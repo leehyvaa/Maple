@@ -1,0 +1,175 @@
+@Logic
+script ChampionsMatchRosterDomainLogic extends Logic
+
+	property table Tuning = nil
+
+	@ExecSpace("ServerOnly")
+	method table GetTuning()
+		-- Cache procedural roster defaults and role coefficients from the tournament catalog.
+		if self.Tuning ~= nil then return self.Tuning end
+		self.Tuning = {
+			memberHp = _ChampionsLeaguePolicyLogic:GetRuleInteger("PROCEDURAL_MEMBER_DEFAULT_HP"),
+			memberOffense = _ChampionsLeaguePolicyLogic:GetRuleInteger("PROCEDURAL_MEMBER_DEFAULT_OFFENSE"),
+			memberDefense = _ChampionsLeaguePolicyLogic:GetRuleInteger("PROCEDURAL_MEMBER_DEFAULT_DEFENSE"),
+			memberPower = _ChampionsLeaguePolicyLogic:GetRuleInteger("PROCEDURAL_MEMBER_DEFAULT_POWER"),
+			emptyHp = _ChampionsLeaguePolicyLogic:GetRuleInteger("PROCEDURAL_EMPTY_HP"),
+			emptyOffense = _ChampionsLeaguePolicyLogic:GetRuleInteger("PROCEDURAL_EMPTY_OFFENSE"),
+			emptyDefense = _ChampionsLeaguePolicyLogic:GetRuleInteger("PROCEDURAL_EMPTY_DEFENSE"),
+			emptyPower = _ChampionsLeaguePolicyLogic:GetRuleInteger("PROCEDURAL_EMPTY_POWER"),
+			statMin = _ChampionsLeaguePolicyLogic:GetRuleInteger("PROCEDURAL_BASE_STAT_MIN"),
+			powerDivisor = _ChampionsLeaguePolicyLogic:GetRuleInteger("PROCEDURAL_POWER_STAT_DIVISOR"),
+			defenseRate = _ChampionsLeaguePolicyLogic:GetRuleInteger("PROCEDURAL_DEFENSE_POWER_BP") / 10000,
+			primaryRate = _ChampionsLeaguePolicyLogic:GetRuleInteger("PROCEDURAL_PRIMARY_STAT_BP") / 10000,
+			secondaryRate = _ChampionsLeaguePolicyLogic:GetRuleInteger("PROCEDURAL_SECONDARY_STAT_BP") / 10000,
+			warriorVitalityRate = _ChampionsLeaguePolicyLogic:GetRuleInteger("PROCEDURAL_WARRIOR_VIT_BP") / 10000,
+			rosterSize = _ChampionsLeaguePolicyLogic:GetRuleInteger("ROSTER_SIZE")
+		}
+		return self.Tuning
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildPartyFromPlan(table registration, table plan)
+		-- Frozen championship combatants keep the submitted schema-v1 plan when present.
+		local memberCount = _SquadRuleCatalogLogic:GetInteger("REGULAR_MEMBER_REQUIRED")
+		if plan == nil or plan.memberIds == nil or #plan.memberIds ~= memberCount then return nil end
+		local heavy = {}
+		for _, characterId in ipairs(plan.heavyInjuredIds or {}) do heavy[characterId] = true end
+		local combatants = {}
+		local seen = {}
+		for _, characterId in ipairs(plan.memberIds) do
+			if characterId == nil or characterId == "" or seen[characterId] == true or heavy[characterId] == true then return nil end
+			seen[characterId] = true
+			local found = nil
+			for _, row in ipairs(registration.roster or {}) do
+				if row.sourceCharacterId == characterId then
+					found = _AsyncSnapshotLogic:CopyValue(row)
+					break
+				end
+			end
+			if found == nil then return nil end
+			table.insert(combatants, found)
+		end
+		return { teamId = registration.registrationId, combatants = combatants, memberIds = plan.memberIds,
+			strategyId = plan.strategyId, huntToken = plan.huntToken or "", avoidToken = plan.avoidToken or "",
+			strategyPlan = _AutoExplorationPolicyCatalogLogic:NormalizeStrategyPlan(plan.strategyPlan)
+				or _AutoExplorationPolicyCatalogLogic:TryBuildStrategyPlanFromDirective(plan.strategyId, plan) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsRegistrationEligibleForPhase(table registration, string league, string phase)
+		if registration == nil or registration.league ~= league then return false end
+		if phase == "PRELIMINARY" then return true end
+		if phase == "MAIN_TOURNAMENT" then return registration.qualifiedMain == true end
+		if phase == "FINALS" then return registration.qualifiedFinals == true end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ComputeProceduralAverages(table season, string league, string phase, table humanPlayers)
+		-- Computes only population aggregates; procedural AI never inherits a specific player's combat loadout.
+		local tuning = self:GetTuning()
+		local sumHp, sumAtk, sumMag, sumDef, sumMagDef, sumPwr, sumLevel, count = 0, 0, 0, 0, 0, 0, 0, 0
+		local function AccumulateRegistration(reg)
+			if reg == nil or reg.roster == nil then return end
+			for _, c in ipairs(reg.roster) do
+				if type(c) == "table" then
+					sumHp += tonumber(c.maxHp) or tuning.memberHp
+					sumAtk += tonumber(c.attack) or tuning.memberOffense
+					sumMag += tonumber(c.magic) or tuning.memberOffense
+					sumDef += tonumber(c.defense) or tuning.memberDefense
+					sumMagDef += tonumber(c.magicDefense) or tuning.memberDefense
+					sumPwr += tonumber(c.power) or tuning.memberPower
+					sumLevel += tonumber(c.level) or 1
+					count += 1
+				end
+			end
+		end
+		for id, reg in pairs(season ~= nil and season.registrations or {}) do
+			if id ~= "schemaVersion" and self:IsRegistrationEligibleForPhase(reg, league, phase) then AccumulateRegistration(reg) end
+		end
+		if count == 0 then
+			for _, p in ipairs(humanPlayers or {}) do
+				local reg = season.registrations ~= nil and season.registrations[p.registrationId] or nil
+				AccumulateRegistration(reg)
+			end
+		end
+		if count == 0 then
+			return { avgMaxHp = tuning.emptyHp, avgAttack = tuning.emptyOffense, avgMagic = tuning.emptyOffense, avgDefense = tuning.emptyDefense,
+				avgMagicDefense = tuning.emptyDefense, avgPower = tuning.emptyPower, avgLevel = 1 }
+		end
+		return {
+			avgMaxHp = math.max(1, math.floor((sumHp / count) + 0.5)),
+			avgAttack = math.max(1, math.floor((sumAtk / count) + 0.5)),
+			avgMagic = math.max(1, math.floor((sumMag / count) + 0.5)),
+			avgDefense = math.max(1, math.floor((sumDef / count) + 0.5)),
+			avgMagicDefense = math.max(1, math.floor((sumMagDef / count) + 0.5)),
+			avgPower = math.max(1, math.floor((sumPwr / count) + 0.5)),
+			avgLevel = math.max(1, math.floor((sumLevel / count) + 0.5)) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GenerateProceduralRoster(table season, string league, string phase, table aiPlayer)
+		-- Builds a deterministic neutral roster without copying skills, visuals, or defenses from a real registration.
+		local tuning = self:GetTuning()
+		local prof = aiPlayer.proceduralProfile or {}
+		local roles = { "WARRIOR", "MAGE", "ROGUE", "ARCHER", "PRIEST" }
+		local elements = { "PHYSICAL", "FIRE", "ICE", "LIGHTNING", "HOLY" }
+		local ranges = { "MELEE", "RANGED", "MELEE", "RANGED", "RANGED" }
+		local roster = {}
+		local avgPower = math.max(1, tonumber(prof.avgPower) or tuning.emptyPower)
+		local baseStat = math.max(tuning.statMin, math.floor(avgPower / tuning.powerDivisor))
+		local defense = math.max(1, tonumber(prof.avgDefense) or math.floor(avgPower * tuning.defenseRate))
+		local magicDefense = math.max(1, tonumber(prof.avgMagicDefense) or defense)
+		local level = math.max(1, tonumber(prof.avgLevel) or 1)
+		for slot = 1, tuning.rosterSize do
+			local roleIdx = ((slot - 1) % #roles) + 1
+			local charId = aiPlayer.ownerToken .. ":C" .. tostring(slot)
+			table.insert(roster, {
+				schemaVersion = 1, characterId = charId, sourceCharacterId = charId,
+				name = "AI_MEMBER_" .. tostring(slot), role = roles[roleIdx],
+				combatElement = elements[roleIdx], attackRange = ranges[roleIdx], level = level,
+				maxHp = math.max(1, tonumber(prof.avgMaxHp) or tuning.emptyHp),
+				attack = math.max(1, tonumber(prof.avgAttack) or tuning.emptyOffense),
+				magic = math.max(1, tonumber(prof.avgMagic) or tuning.emptyOffense),
+				defense = defense, magicDefense = magicDefense, power = avgPower,
+				stats = {
+					str = math.max(tuning.statMin, math.floor(baseStat * (roleIdx == 1 and tuning.primaryRate or tuning.secondaryRate))),
+					agi = math.max(tuning.statMin, math.floor(baseStat * ((roleIdx == 3 or roleIdx == 4) and tuning.primaryRate or tuning.secondaryRate))),
+					int = math.max(tuning.statMin, math.floor(baseStat * ((roleIdx == 2 or roleIdx == 5) and tuning.primaryRate or tuning.secondaryRate))),
+					vit = math.max(tuning.statMin, math.floor(baseStat * (roleIdx == 1 and tuning.warriorVitalityRate or 1.0))),
+					sense = baseStat, luck = baseStat },
+				injurySeverity = "NONE", skillIds = {}, generalSkillIds = {}, visual = nil })
+		end
+		return roster
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveMatchPlayerRegistration(table season, table player)
+		if player == nil then return nil end
+		if player.aiSourceKind == "PROCEDURAL" then
+			return { schemaVersion = 6, league = player.league or "", ownerToken = player.ownerToken,
+				registrationId = player.ownerToken,
+				roster = self:GenerateProceduralRoster(season, player.league or "", "", player) }
+		end
+		return season.registrations ~= nil and season.registrations[player.registrationId] or nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MergeInjuredIds(table currentIds, table nextIds)
+		local merged, seen = {}, {}
+		for _, characterId in ipairs(currentIds or {}) do
+			if characterId ~= nil and characterId ~= "" and seen[characterId] ~= true then
+				seen[characterId] = true
+				table.insert(merged, characterId)
+			end
+		end
+		for _, characterId in ipairs(nextIds or {}) do
+			if characterId ~= nil and characterId ~= "" and seen[characterId] ~= true then
+				seen[characterId] = true
+				table.insert(merged, characterId)
+			end
+		end
+		return merged
+	end
+
+end

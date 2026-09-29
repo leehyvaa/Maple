@@ -1,0 +1,58 @@
+@Logic
+script AutoExplorationPathIndexDomainLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method boolean IsLegalTraversal(table run, table party, string fromId, string toId)
+		-- Family D may only walk currently visible edges and remembered visited corridors.
+		local observer = run ~= nil and run.legalPathParty or nil
+		if observer == nil then return true end
+		if fromId == nil or fromId == "" or toId == nil or toId == "" then return false end
+		if fromId == observer.nodeId then return true end
+		local visited = observer.visited or {}
+		-- A sensed rest node (GDD10 port detection) and the corridor leading to it are known, so the
+		-- squad may walk them before it has stood on them.
+		local routes = observer.sensedPortRoutes or {}
+		if visited[fromId] ~= true and routes[fromId] ~= true then return false end
+		local sensedPort = observer.knownPortNodes ~= nil and observer.knownPortNodes[toId] == true
+		return visited[toId] == true or toId == observer.nodeId or sensedPort or routes[toId] == true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetIndexedNeighbors(table run, string nodeId, table edgeIndex)
+		-- Same stable traversal filter as the former pathfinding-local helper.
+		local result = {}
+		for _, neighbor in ipairs(_ExplorationRunQueryLogic:GetRunNeighbors(run, nodeId)) do
+			if self:IsIndexedEdgeOpen(edgeIndex, nodeId, neighbor)
+				and self:IsLegalTraversal(run, nil, nodeId, neighbor) then
+				table.insert(result, neighbor)
+			end
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method number GetIndexedEdgeCost(table edgeIndex, string fromNodeId, string toNodeId)
+		if edgeIndex.costByNode ~= nil then
+			local row = edgeIndex.costByNode[fromNodeId]
+			if row ~= nil and row[toNodeId] ~= nil then return row[toNodeId] end
+			return 1
+		end
+		return edgeIndex.cost[fromNodeId .. "|" .. toNodeId] or 1
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsIndexedEdgeOpen(table edgeIndex, string fromNodeId, string toNodeId)
+		if edgeIndex.openByNode ~= nil then
+			local row = edgeIndex.openByNode[fromNodeId]
+			return row ~= nil and row[toNodeId] == true
+		end
+		return edgeIndex.open[fromNodeId .. "|" .. toNodeId] == true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveSearchEdgeIndex(table run)
+		if run ~= nil and run.cachedEdgeIndex ~= nil then return run.cachedEdgeIndex end
+		return _ExplorationRunQueryLogic:BuildRunEdgeIndex(run)
+	end
+
+end

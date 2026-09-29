@@ -23,9 +23,15 @@ script PersistencePayloadCodecLogic extends Logic
 	-- Reader-first guard for the next lossless ActiveRun alias dictionary.
 	property boolean EnableActiveRunV5Writes = false
 
-	-- Reader-first release gate. This is not a quota, gameplay timer, or client setting.
-	-- Host acceptance selects it explicitly; operating flags are not changed here.
-	property boolean EnableActiveRunPacked8191Writes = false
+	-- Lossless server-only writer; selected only when it saves at least one 4000-byte credit.
+	-- Rollback disables new packed writes without removing the compatible reader.
+	property boolean EnableActiveRunPacked8191Writes = true
+
+	-- Independent rollout: stopping writes never removes the account readers.
+	property boolean EnableAccountPacked8191Writes = true
+
+	-- Immutable record representation only; readers remain enabled during rollback.
+	property boolean EnableRecordShapeWrites = true
 
 	property string LegacyActiveRunCodecId = "ACTIVE_RUN_TEXT_KEYS_2"
 
@@ -72,6 +78,12 @@ script PersistencePayloadCodecLogic extends Logic
 			or codecId == self.LegacyActiveRunCodecId
 			or codecId == self.RunHistoryCodecId
 			or codecId == self.RunHistoryRowCodecId
+			or codecId == "INVENTORY_PACKED_8191_1"
+			or codecId == "CHARACTERS_PACKED_8191_1"
+			or codecId == "ACHIEVEMENT_PROGRESS_PACKED_8191_1"
+			or codecId == "PENDING_JOBS_PACKED_8191_1"
+			or codecId == "EXPLORATION_RECORD_SHAPES_1"
+			or codecId == "EXPLORATION_RECORD_PACKED_8191_1"
 	end
 
 	@ExecSpace("ServerOnly")
@@ -91,12 +103,42 @@ script PersistencePayloadCodecLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method string AccountPackedCodecId(table descriptor)
+		-- Bind each packed format to its domain and public inner codec, not a caller's flag.
+		if descriptor.domainKey == "Characters" and descriptor.codecId == self.CharactersCodecId then
+			return "CHARACTERS_PACKED_8191_1"
+		end
+		if descriptor.codecId == self.PassThroughCodecId then
+			if descriptor.domainKey == "Inventory" then return "INVENTORY_PACKED_8191_1" end
+			if descriptor.domainKey == "AchievementProgress" then return "ACHIEVEMENT_PROGRESS_PACKED_8191_1" end
+			if descriptor.domainKey == "PendingJobs" then return "PENDING_JOBS_PACKED_8191_1" end
+		end
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PackAccountPayload(table encoded, table descriptor)
+		-- Compress the existing wire only if the stored-value credit actually decreases.
+		local codec = self:AccountPackedCodecId(descriptor)
+		if encoded.ok and self.EnableAccountPacked8191Writes and codec ~= "" and #encoded.storedJson > 4000 then
+			local packed = _PersistenceTextKeyCodecLogic:TryEncodePacked8191(encoded.storedJson, codec)
+			if packed.ok and packed.selected == true
+				and math.ceil(#packed.value / 4000) < math.ceil(#encoded.storedJson / 4000) then
+				return { ok = true, code = "OK", storedJson = packed.value,
+					logicalBytes = encoded.logicalBytes, storedBytes = #packed.value }
+			end
+		end
+		return encoded
+	end
+
+	@ExecSpace("ServerOnly")
 	method table EncodePayload(string raw, table descriptor)
 		-- Builds payload from validated input without changing authority.
 		if raw == nil or raw == "" or descriptor == nil then
 			return { ok = false, code = "PERSIST_CODEC_INPUT", storedJson = "" }
 		end
-		if descriptor.codecId == self.PassThroughCodecId then
+
+		if descriptor.codecId == self.PassThroughCodecId and self:AccountPackedCodecId(descriptor) == "" then
 			return { ok = true, code = "OK", storedJson = raw,
 				logicalBytes = string.len(raw), storedBytes = string.len(raw) }
 		end
@@ -110,6 +152,16 @@ script PersistencePayloadCodecLogic extends Logic
 				return { ok = false, code = decoded.code, storedJson = "" }
 			end
 			raw = decoded.logicalJson
+			parsed = _HttpService:JSONDecode(raw)
+		end
+		if descriptor.codecId == self.PassThroughCodecId then
+			local unchanged = { ok = true, code = "OK", storedJson = raw, logicalBytes = #raw, storedBytes = #raw }
+			-- Leave unsupported logical schemas to the existing domain validation/migration boundary.
+			-- Never wrap a value that this packed reader would refuse to restore.
+			if type(parsed) ~= "table" or type(parsed.schemaVersion) ~= "number"
+				or parsed.schemaVersion < 1 or parsed.schemaVersion ~= math.floor(parsed.schemaVersion)
+				or parsed.schemaVersion > descriptor.schemaVersion then return unchanged end
+			return self:PackAccountPayload(unchanged, descriptor)
 		end
 		if descriptor.codecId == self.RunHistoryRowCodecId then
 			return _PersistenceTextKeyCodecLogic:EncodeHistoryRows(raw, descriptor,
@@ -134,11 +186,25 @@ script PersistencePayloadCodecLogic extends Logic
 			local packed = _PersistenceTextKeyCodecLogic:TryEncodeActiveRunPacked8191(encoded.storedJson)
 			if packed.ok and packed.selected == true
 				and math.ceil(#packed.value / 4000) < math.ceil(#encoded.storedJson / 4000) then
-				return { ok = true, code = "OK", storedJson = packed.value,
+				encoded = { ok = true, code = "OK", storedJson = packed.value,
 					logicalBytes = encoded.logicalBytes, storedBytes = #packed.value }
 			end
 		end
-		return encoded
+		if encoded.ok and descriptor.codecId == self.ActiveRunCodecId and self.EnableRecordShapeWrites
+			and #encoded.storedJson > 4000 and _PersistenceRecordShapeCodecLogic:IsRecord(parsed) then
+			local shaped = _PersistenceRecordShapeCodecLogic:Encode(raw)
+			if shaped.ok then
+				local selected = shaped.value
+				if self.EnableActiveRunPacked8191Writes then
+					local packed = _PersistenceTextKeyCodecLogic:TryEncodePacked8191(selected, "EXPLORATION_RECORD_PACKED_8191_1")
+					if packed.ok and packed.selected then selected = packed.value end
+				end
+				if math.ceil(#selected / 4000) < math.ceil(#encoded.storedJson / 4000) then
+					encoded = { ok = true, code = "OK", storedJson = selected, logicalBytes = #raw, storedBytes = #selected }
+				end
+			end
+		end
+		return self:PackAccountPayload(encoded, descriptor)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -165,6 +231,67 @@ script PersistencePayloadCodecLogic extends Logic
 				needsRewrite = unwrappedRewrite, rewriteReason = unwrappedReason }
 		end
 		local storedCodecId = wrapper.storageCodec
+		if storedCodecId == "EXPLORATION_RECORD_SHAPES_1" or storedCodecId == "EXPLORATION_RECORD_PACKED_8191_1" then
+			if descriptor.codecId ~= self.ActiveRunCodecId or type(descriptor.schemaVersion) ~= "number"
+				or descriptor.schemaVersion < 1 or #raw > 280000 then
+				return { ok = false, code = "PERSIST_RECORD_CODEC_BOUNDARY", logicalJson = "", needsRewrite = false,
+					rewriteReason = self.RewriteReasonNone }
+			end
+			local shapeRaw, shapeEnvelope = raw, wrapper
+			if storedCodecId == "EXPLORATION_RECORD_PACKED_8191_1" then
+				local expanded = _PersistenceTextKeyCodecLogic:DecodePacked8191(wrapper, storedCodecId)
+				if not expanded.ok then
+					return { ok = false, code = "PERSIST_RECORD_PACKED_" .. tostring(expanded.code), logicalJson = "",
+						needsRewrite = false, rewriteReason = self.RewriteReasonNone }
+				end
+				shapeRaw = expanded.value
+				shapeEnvelope = _HttpService:JSONDecode(shapeRaw)
+			end
+			if type(shapeEnvelope) ~= "table" or shapeEnvelope.storageCodec ~= "EXPLORATION_RECORD_SHAPES_1" then
+				return { ok = false, code = "PERSIST_RECORD_INNER_CODEC", logicalJson = "", needsRewrite = false,
+					rewriteReason = self.RewriteReasonNone }
+			end
+			local expanded = _PersistenceRecordShapeCodecLogic:Decode(shapeRaw, shapeEnvelope)
+			if not expanded.ok then
+				return { ok = false, code = "PERSIST_RECORD_SHAPE_" .. tostring(expanded.code), logicalJson = "",
+					needsRewrite = false, rewriteReason = self.RewriteReasonNone }
+			end
+			return { ok = true, code = "OK", logicalJson = expanded.value, logicalBytes = #expanded.value,
+				storedBytes = #raw, needsRewrite = false, rewriteReason = self.RewriteReasonNone }
+		end
+		if storedCodecId == "INVENTORY_PACKED_8191_1" or storedCodecId == "CHARACTERS_PACKED_8191_1"
+			or storedCodecId == "ACHIEVEMENT_PROGRESS_PACKED_8191_1" or storedCodecId == "PENDING_JOBS_PACKED_8191_1" then
+			if storedCodecId ~= self:AccountPackedCodecId(descriptor) then
+				return { ok = false, code = "PERSIST_CODEC_UNSUPPORTED", logicalJson = "", needsRewrite = false,
+					rewriteReason = self.RewriteReasonNone }
+			end
+			if #raw > 280000 then
+				return { ok = false, code = "PERSIST_ACCOUNT_PACKED_ENVELOPE_LIMIT", logicalJson = "", needsRewrite = false,
+					rewriteReason = self.RewriteReasonNone }
+			end
+			local expanded = _PersistenceTextKeyCodecLogic:DecodePacked8191(wrapper, storedCodecId)
+			if not expanded.ok then
+				return { ok = false, code = "PERSIST_ACCOUNT_PACKED_" .. tostring(expanded.code), logicalJson = "",
+					needsRewrite = false, rewriteReason = self.RewriteReasonNone }
+			end
+			local inner = _HttpService:JSONDecode(expanded.value)
+			local validInner = type(inner) == "table" and type(inner.schemaVersion) == "number"
+				and inner.schemaVersion >= 1 and inner.schemaVersion == math.floor(inner.schemaVersion)
+				and inner.schemaVersion <= descriptor.schemaVersion
+			if validInner and descriptor.codecId == self.CharactersCodecId then
+				validInner = inner.storageCodec == self.CharactersCodecId or inner.storageCodec == self.LegacyCharactersCodecId
+			elseif validInner then
+				validInner = inner.storageCodec == nil
+			end
+			if not validInner then
+				-- Older logical schemas reach the existing migration path; reject future/invalid schemas.
+				return { ok = false, code = "PERSIST_ACCOUNT_PACKED_INNER_CODEC", logicalJson = "", needsRewrite = false,
+					rewriteReason = self.RewriteReasonNone }
+			end
+			local restored = self:DecodePayload(expanded.value, descriptor)
+			if restored.ok then restored.storedBytes = #raw end
+			return restored
+		end
 		if storedCodecId == self.PackedActiveRunCodecId then
 			if descriptor.codecId ~= self.ActiveRunCodecId then
 				return { ok = false, code = "PERSIST_CODEC_UNSUPPORTED", logicalJson = "", needsRewrite = false,

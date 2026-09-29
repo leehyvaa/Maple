@@ -1,0 +1,50 @@
+@Logic
+script SkillInheritancePolicyLogic extends Logic
+
+	method table BuildCandidates(table character)
+		-- Both the retirement UI and the server use this list; fifth-grade skills stay visible but disabled.
+		local result = {}
+		if not _SkillInheritanceCatalogLogic:EnsureLoaded() then return result end
+			for _, rule in ipairs(_UniqueSkillEvolutionCatalogLogic:GetUnlockedSkills(character)) do
+				table.insert(result, { skillId = rule.stageSkillId, source = "UNIQUE", legacyLevel = rule.stage,
+					allowed = _SkillInheritanceCatalogLogic:IsAllowedLevel(rule.stage), reason = _SkillInheritanceCatalogLogic:IsAllowedLevel(rule.stage) and "" or _PresentationCopyCatalogLogic:Text("skill.inheritance.reason.unique_grade5"),
+				name = rule.name, sourceSlot = "" })
+		end
+		local unlockedSlots = _SkillInheritanceCatalogLogic:GetUnlockedSlots(math.max(0, math.floor(character.promotion or 0)))
+		for index = 1, unlockedSlots do
+			local slot = "slot" .. tostring(index)
+			local id = character.skillSlots ~= nil and character.skillSlots[slot] or ""
+			if id ~= "" then
+				local metadata = character.skillSlotMetadata ~= nil and character.skillSlotMetadata[slot] or {}
+				local monster = _MonsterSkillCatalogLogic:Get(id)
+				local unique = _UniqueSkillEvolutionCatalogLogic:Get(id, math.max(1, metadata.inheritedLevel or 1))
+				local level = monster ~= nil and _SkillInheritanceCatalogLogic:GetGradeLevel(monster.grade)
+					or unique ~= nil and unique.stage or (metadata.inheritedLevel or 0)
+				local inherited = metadata.source == "INHERITED"
+				local ultimate = monster ~= nil and _SkillLoadoutPolicyLogic:PlacementGrade(monster) == "ULTIMATE"
+				local allowed = _SkillInheritanceCatalogLogic:IsAllowedLevel(level) and not ultimate and (monster ~= nil or inherited)
+					table.insert(result, { skillId = unique ~= nil and unique.stageSkillId or id,
+						ownedSkillId = id, source = inherited and "INHERITED" or "SLOT", legacyLevel = level,
+						allowed = allowed, reason = allowed and "" or ultimate and "궁극 유형 스킬은 전승할 수 없습니다." or level > 0 and not _SkillInheritanceCatalogLogic:IsAllowedLevel(level)
+							and _PresentationCopyCatalogLogic:Text("skill.inheritance.reason.grade5")
+							or _PresentationCopyCatalogLogic:Text("skill.inheritance.reason.unavailable"),
+					name = monster ~= nil and monster.name or unique ~= nil and unique.name or "",
+					sourceSlot = slot, originInstructorId = metadata.originInstructorId or "" })
+			end
+		end
+		return result
+	end
+
+	method table SelectCandidate(table character, string skillId)
+		-- Exact stage identities prevent an unlocked family from granting an unowned stage.
+		if (skillId or "") == "" then return { ok = false, code = "LEGACY_SKILL_REQUIRED" } end
+		for _, candidate in ipairs(self:BuildCandidates(character)) do
+			if candidate.skillId == skillId then
+				if not candidate.allowed then return { ok = false, code = "LEGACY_TOP_GRADE_FORBIDDEN" } end
+				candidate.ok, candidate.code = true, "OK"
+				return candidate
+			end
+		end
+		return { ok = false, code = "LEGACY_SKILL_NOT_OWNED" }
+	end
+end

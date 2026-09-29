@@ -42,40 +42,8 @@ script ResourceLedgerSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer ReportMisfiledBalances(table balances, string expectedStore)
-		-- Names every balance sitting in the wrong store's map, and returns how many it found.
-		--
-		-- The counterpart to the write guard: `ResourceLedgerCatalogLogic:AcceptsIntoStore` stops new
-		-- misfilings, this finds the ones already persisted. Both mistakes really happened -- the
-		-- welcome mail put gold in the wallet map, and a quest reward put a wallet currency in the
-		-- stackables map -- and in both cases the amount is invisible to every reader, so nothing
-		-- surfaces it on its own.
-		--
-		-- Reported, not repaired, and that is a constraint rather than a preference: moving a balance
-		-- means writing the aggregate that owns the destination store, and a migration only holds the
-		-- one it was loaded for. `PlayerResourceMigrationSupportLogic:SupportRepairMisfiledWalletKeys`
-		-- is the one exception -- gold and the wallet map live on the same payload, so it can move it.
-		-- Everything else recovers through the operator path: the log names the account's item, and
-		-- `MAIL_USER <userId> <templateId> <deliveryId>` delivers it back to that one player.
-		--
-		-- Retire this -- the call sites with it -- once `LEDGER_MISFILED_BALANCE` has been absent from
-		-- production logs for longer than the returning-player window, since it can only fire on an
-		-- account that has not logged in since the writers were guarded.
-		if type(balances) ~= "table" then
-			return 0
-		end
-		local found = 0
-		for itemId, amount in pairs(balances) do
-			if itemId ~= "schemaVersion" and type(amount) == "number" and amount > 0 then
-				local store = _ResourceLedgerDomainLogic:ResolveStore(itemId)
-				if store ~= "" and store ~= expectedStore then
-					log_warning("DE-DATA LEDGER_MISFILED_BALANCE itemId=" .. tostring(itemId)
-						.. " amount=" .. tostring(amount) .. " foundIn=" .. tostring(expectedStore)
-						.. " belongsTo=" .. tostring(store) .. " action=manual-recovery-required")
-					found += 1
-				end
-			end
-		end
-		return found
+		-- Compatibility surface; the ledger domain owns the misfiled-balance report.
+		return _ResourceLedgerDomainLogic:ReportMisfiledBalances(balances, expectedStore)
 	end
 
 	@ExecSpace("ServerOnly")

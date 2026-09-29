@@ -41,6 +41,13 @@ script PartyStatusHudSinkLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string CurrentOwner()
+		local handlers = self.Handlers
+		if handlers == nil or handlers.currentOwner == nil then return "" end
+		return tostring(handlers.currentOwner() or "")
+	end
+
+	@ExecSpace("ClientOnly")
 	method void PresentManual(table party)
 		-- Projected player party arrived from the manual map presenter.
 		local handlers = self.Handlers
@@ -98,6 +105,26 @@ script PartyStatusHudSinkLogic extends Logic
 			return
 		end
 		handlers.clearCombatStatuses(reason)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PresentBossSpawn(table cue)
+		-- A boss unit spawned in a combat replay; the screen owns the boss card.
+		local handlers = self.Handlers
+		if handlers == nil or handlers.presentBossSpawn == nil then
+			return
+		end
+		handlers.presentBossSpawn(cue)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyBossHpCue(string unitId, integer currentHp, integer maxHp)
+		-- Hot path twin of ApplyReplayHpCue for the boss card.
+		local handlers = self.Handlers
+		if handlers == nil or handlers.applyBossHpCue == nil then
+			return
+		end
+		handlers.applyBossHpCue(unitId, currentHp, maxHp)
 	end
 
 end

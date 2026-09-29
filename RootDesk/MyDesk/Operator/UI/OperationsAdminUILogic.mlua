@@ -1,6 +1,14 @@
 @Logic
 script OperationsAdminUILogic extends Logic
 
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Cache validated operational limits before processing operator requests.
+		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
+
 	property Entity ScreenRoot = "7d5a5bb0-7a96-41f9-b173-4317321c8882"
 	property ButtonComponent CloseButton = "0e04c904-0ec4-48db-b712-a8978612ebe6"
 	property ButtonComponent EventTab = "d5b8a593-8688-4c8d-9986-c3a8d798cb0c"
@@ -38,6 +46,9 @@ script OperationsAdminUILogic extends Logic
 	property string AuthorizationRequestId = ""
 	property string CurrentTab = "EVENT"
 	property string PendingCommand = ""
+	property string PendingFormAction = ""
+	property table PendingFormFields = {}
+	property boolean SnapshotRefresh = false
 	property table GridRows = {}
 	property table AdminSnapshot = {}
 	property table AuthorizedCommandCandidates = {}
@@ -114,10 +125,10 @@ script OperationsAdminUILogic extends Logic
 		end
 		local toggle = self:Control("Content/Editor/Toggle")
 		toggle.Enable = tab == "EVENT" or tab == "FLAG"
-		toggle.UITransformComponent.anchoredPosition = Vector2(150, tab == "EVENT" and -127 or 81)
+		toggle.UITransformComponent.anchoredPosition = Vector2(126, tab == "EVENT" and -104 or 132)
 		self:SetToggle(true)
 		self.BodyText.Text = self:Copy("guide_" .. tab)
-		self.StatusText.Text = self:Copy("steps")
+			self.StatusText.Text = self:Copy("steps_review")
 		self.ApplyButton.Entity.Enable = tab ~= "AUDIT"
 		self.ApplyButton.Entity.TextGUIRendererComponent.Text = self:Copy("review")
 		self.AccountDetail.Entity.Enable = tab == "ACCOUNT"
@@ -134,6 +145,11 @@ script OperationsAdminUILogic extends Logic
 		self:Control("New").TextGUIRendererComponent.Text = self:Copy("new_" .. tab)
 		self.ConfirmPopup.Enable = false
 		self.PendingCommand = ""
+		self.PendingFormAction = ""
+		self.PendingFormFields = {}
+		self:Control("Content/Editor/TemplatePicker").Enable = tab == "MAIL"
+		self:Control("Content/Editor/TemplateSummary").Enable = tab == "MAIL"
+			self:Control("Content/Editor/TemplateSummary").TextGUIRendererComponent.Text = self:Copy("template_summary_hint")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -168,8 +184,9 @@ script OperationsAdminUILogic extends Logic
 	method void ReviewCommand(string draft, string explanation)
 		if draft ~= "player-commit" then self.PendingPlayerCommit = false end
 		self.PendingCommand = draft
-		self:Control("ConfirmPopup/Message").TextGUIRendererComponent.Text = explanation .. "\n\n" .. self:Copy("review_note")
+			self:Control("ConfirmPopup/Message").TextGUIRendererComponent.Text = explanation .. "\n\n" .. self:Copy("review_execute_note")
 		self.ConfirmPopup.Enable = true
+		_UILogic:SetSiblingIndex(self.ConfirmPopup.UITransformComponent, 1000000)
 		log("DE-OPS REVIEW tab=" .. self.CurrentTab .. " draftReady=" .. tostring(draft ~= ""))
 	end
 
@@ -219,6 +236,56 @@ script OperationsAdminUILogic extends Logic
 		self:WireExtra("Intro", "intro")
 		self:WireExtra("Tutorial", "tutorialreset")
 		self:WireExtra("Invasion", "invasion")
+		_OperatorWorkspaceUILogic:Install(self:BuildWorkspaceContext())
+		_OperatorPlayerManagementUILogic:Install(self:BuildPlayerContext())
+	end
+
+	@ExecSpace("ClientOnly")
+	method any BuildWorkspaceContext()
+		-- Builds the context the workspace reads admin state through, so the workspace never names this facade.
+		-- Getters keep state live; handles are stable input components; callbacks reach facade commands.
+		local view = self
+		local context = {}
+		context.GetPendingSupportProfile = function() return view.PendingSupportProfile end
+		context.SetPendingSupportProfile = function(value) view.PendingSupportProfile = value end
+		context.CanInspect = function() return view.CanInspectAccount end
+		context.SelectTab = function(tab) view:SelectTab(tab) end
+		context.OpenCommandConsole = function(draft) view:OpenCommandConsole(draft) end
+		context.RefreshSnapshot = function() view:RefreshSnapshot() end
+		context.GetAdminSnapshot = function() return view.AdminSnapshot end
+		context.NewEntry = function() view:NewEntry() end
+		context.GetAuthorizationRequestId = function() return view.AuthorizationRequestId end
+		context.GetGridRowCount = function() return #view.GridRows end
+		context.GetCurrentTab = function() return view.CurrentTab end
+		context.GetSelectedIndex = function() return view.SelectedIndex end
+		context.KeyInput = self.KeyInput
+		context.ValueInput = self.ValueInput
+		context.UpdateTemplateSummary = function() view:UpdateTemplateSummary() end
+		context.FormatDate = function(utcMs) return view:FormatDate(utcMs) end
+		return context
+	end
+
+	@ExecSpace("ClientOnly")
+	method any BuildPlayerContext()
+		-- Builds the context player management reports through, so it never names this facade or the workspace.
+		-- Getters/setters keep state live; callbacks reach admin copy/status and workspace visit/apply entry points.
+		local view = self
+		local context = {}
+		context.CanInspect = function() return view.CanInspectAccount end
+		context.ScreenEnabled = function() return view.ScreenRoot.Enable end
+		context.SetStatus = function(text) if isvalid(view.StatusText) then view.StatusText.Text = text end end
+		context.Copy = function(key) return view:Copy(key) end
+		context.ParseDate = function(text) return view:ParseDate(text) end
+		context.VisitId = function() return _OperatorWorkspaceUILogic.VisitId end
+		context.ProfileCode = function() return _OperatorWorkspaceUILogic.ProfileCode end
+		context.ApplyList = function(payload, ok, code, visit) _OperatorWorkspaceUILogic:ApplyList(payload, ok, code, visit) end
+		context.ApplyDetail = function(payload, ok, code) _OperatorWorkspaceUILogic:ApplyDetail(payload, ok, code) end
+		context.ApplyPreview = function(payload, ok, code) _OperatorWorkspaceUILogic:ApplyPreview(payload, ok, code) end
+		context.ApplyCommit = function(payload, ok, code) _OperatorWorkspaceUILogic:ApplyCommit(payload, ok, code) end
+		context.ApplyAudit = function(payload, ok, code) _OperatorWorkspaceUILogic:ApplyAudit(payload, ok, code) end
+		context.OnSnapshotExpired = function() _OperatorWorkspaceUILogic:OnSnapshotExpired() end
+		context.ResetGrid = function() _OperatorWorkspaceUILogic:ResetGrid() end
+		return context
 	end
 
 	@ExecSpace("ClientOnly")
@@ -282,6 +349,9 @@ script OperationsAdminUILogic extends Logic
 		elseif self.CurrentTab == "MESSAGE" then self.PendingCommand = "messagedelete " .. row.key
 		elseif self.CurrentTab == "MAIL" and row.revoked ~= true then self.PendingCommand = "mailrevoke " .. row.key
 		else return end
+		if self.CurrentTab == "EVENT" then self.PendingFormAction = "eventdelete" self.PendingFormFields = { eventId = row.key }
+		elseif self.CurrentTab == "MESSAGE" then self.PendingFormAction = "messagedelete" self.PendingFormFields = { messageId = row.key }
+		else self.PendingFormAction = "mailrevoke" self.PendingFormFields = { campaignId = row.key } end
 		self:ReviewCommand(self.PendingCommand, self:Copy("delete_" .. self.CurrentTab) .. "\n" .. row.key)
 	end
 
@@ -319,17 +389,22 @@ script OperationsAdminUILogic extends Logic
 		self.SelectedIndex = index
 		self.KeyInput.Text = row.key or ""
 		if self.CurrentTab == "EVENT" or self.CurrentTab == "MESSAGE" then
-			local i = 1
-			local pattern = self.CurrentTab == "EVENT" and "[^,]+" or "[^|]+"
-			for part in string.gmatch(row.value, pattern) do
+			local delimiter = self.CurrentTab == "EVENT" and "," or "|"
+			local count = self.CurrentTab == "EVENT" and 5 or 6
+			local rest = row.value or ""
+			for i = 1, count do
+				local boundary = i < count and string.find(rest, delimiter, 1, true) or nil
+				local part = boundary ~= nil and string.sub(rest, 1, boundary - 1) or rest
+				rest = boundary ~= nil and string.sub(rest, boundary + 1) or ""
 				if self.CurrentTab == "EVENT" and i == 5 then self:SetToggle(part == "true")
 				elseif (self.CurrentTab == "EVENT" and i <= 4) or (self.CurrentTab == "MESSAGE" and i <= 2) then self:Field(i).Text = self:FormatDate(tonumber(part) or 0)
 				elseif i <= 6 then self:Field(i).Text = part end
-				i = i + 1
 			end
 		elseif self.CurrentTab == "FLAG" then self:SetToggle(row.value == "true")
 		elseif self.CurrentTab == "MAIL" then
 			self.ValueInput.Text = row.value
+			self:Control("Content/Editor/TemplatePicker").Enable = false
+			self:UpdateTemplateSummary()
 			self.ApplyButton.Entity.Enable = false
 			self.BodyText.Text = self:Copy(row.revoked and "mail_revoked" or "mail_active")
 		else self.BodyText.Text = row.detail end
@@ -369,7 +444,8 @@ script OperationsAdminUILogic extends Logic
 			table.insert(numbers, value)
 		end
 		local message = self:Field(6).Text or ""
-		if message == "" or string.find(message, '[|\\"\r\n]') ~= nil then self.StatusText.Text = self:Copy("invalid_message") return "" end
+			if message == "" or string.find(message, '[\r\n]') ~= nil then self.StatusText.Text = self:Copy("invalid_message_line") return "" end
+		-- LiveOpsCatalogLogic contract: start | end | interval | duration | priority | message.
 		return "messageupsert " .. key .. " \"" .. tostring(times[1]) .. "|" .. tostring(times[2]) .. "|" .. tostring(numbers[1]) .. "|" .. tostring(numbers[2]) .. "|" .. tostring(numbers[3]) .. "|" .. message .. "\""
 	end
 
@@ -380,7 +456,7 @@ script OperationsAdminUILogic extends Logic
 			local value = self.ValueInput.Text or ""
 			if value == "diag" then self:RequestAccount() return end
 			if text == "audit" or text == "next-audit" or string.sub(text, 1, 6) == "audit " then
-				_OperatorPlayerManagementUILogic:RequestAudit(text)
+				_OperatorPlayerManagementUILogic:RequestAudit(text, "")
 				return
 			end
 			if text == "filter clear" then
@@ -393,7 +469,7 @@ script OperationsAdminUILogic extends Logic
 				local field = string.match(text, "^filter (%S+)")
 				local compareOp = string.match(text, "^filter %S+ (%S+)")
 				local filterValue = string.match(text, "^filter %S+ %S+ (.+)$")
-				if field == nil or compareOp == nil or filterValue == nil or #_OperatorPlayerManagementUILogic.Filters >= 10 then self.StatusText.Text = self:Copy("invalid_profile") return end
+				if field == nil or compareOp == nil or filterValue == nil or #_OperatorPlayerManagementUILogic.Filters >= self:GetPolicy().OPS_FILTER_MAX then self.StatusText.Text = self:Copy("invalid_profile") return end
 				local row = { field = field, value = filterValue }
 				row["operator"] = compareOp
 				table.insert(_OperatorPlayerManagementUILogic.Filters, row)
@@ -444,13 +520,31 @@ script OperationsAdminUILogic extends Logic
 			return
 		end
 		self.PendingCommand = self:BuildCommandDraft()
+		self.PendingFormAction = ""
+		self.PendingFormFields = {}
 		if self.PendingCommand == "" then return end
+		local key = self.KeyInput.Text or ""
+		local schedule = string.match(self.PendingCommand, '"(.+)"$') or ""
+		if self.CurrentTab == "EVENT" then self.PendingFormAction = "eventupsert" self.PendingFormFields = { eventId = key, schedule = schedule }
+		elseif self.CurrentTab == "MESSAGE" then self.PendingFormAction = "messageupsert" self.PendingFormFields = { messageId = key, schedule = schedule }
+		elseif self.CurrentTab == "FLAG" then self.PendingFormAction = "flag" self.PendingFormFields = { flagId = key, value = tostring(self.ToggleValue) }
+		elseif self.CurrentTab == "MAIL" then
+			local template = self:FindMailTemplate(self.ValueInput.Text or "")
+				if template == nil then self.StatusText.Text = self:Copy("mail_template_required") self.PendingCommand = "" return end
+			self.PendingFormAction = "mailglobal" self.PendingFormFields = { templateId = self.ValueInput.Text, campaignId = key }
+		end
 		local summary = self:Copy("review_" .. self.CurrentTab)
 		for i, label in ipairs(self.FieldLabels) do
 			local value = label == "enabled" and self:Copy(self.ToggleValue and "on_short" or "off_short") or self:Field(i-1).Text
 			summary = summary .. "\n" .. self:Copy(label) .. ": " .. value
 		end
-		self.StatusText.Text = self:Copy("steps")
+			self.StatusText.Text = self:Copy("steps_review")
+		if self.CurrentTab == "MAIL" then
+			local template = self:FindMailTemplate(self.ValueInput.Text)
+				if template ~= nil then summary = summary .. "\n" .. string.format(self:Copy("mail_review_title"), tostring(template.title))
+					.. "\n" .. self:Copy("mail_target_all")
+				.. _OperatorOperationPresenterLogic:MailAttachments(template.attachmentJson) end
+		end
 		self:ReviewCommand(self.PendingCommand, summary)
 	end
 
@@ -465,9 +559,46 @@ script OperationsAdminUILogic extends Logic
 		end
 		if self.PendingCommand == "" then return end
 		local draft = self.PendingCommand
+		local action = self.PendingFormAction
+		local fields = self.PendingFormFields
 		self.PendingCommand = ""
+		self.PendingFormAction = ""
+		self.PendingFormFields = {}
 		self.ConfirmPopup.Enable = false
-		self:OpenCommandConsole(draft)
+		if action ~= "" then _OperatorWorkspaceUILogic:SubmitForm(action, fields)
+		else self:OpenCommandConsole(draft) end
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method table FindMailTemplate(string templateId)
+		for _, row in ipairs(self.AdminSnapshot.mailTemplates or {}) do
+			if row.templateId == templateId then return row end
+		end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UpdateTemplateSummary()
+		local template = self:FindMailTemplate(self.ValueInput.Text or "")
+			local summary = self:Copy("mail_template_missing")
+			if template ~= nil then
+				summary = string.format(self:Copy("mail_template_summary"), tostring(template.title or ""), tostring(template.sender or ""),
+					tostring(template.retentionDays or ""))
+					.. _OperatorOperationPresenterLogic:MailAttachments(template.attachmentJson) .. "\n" .. tostring(template.message or "")
+		end
+		self:Control("Content/Editor/TemplateSummary").TextGUIRendererComponent.Text = summary
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshSnapshot()
+		if self.AuthorizationRequestId ~= "" then return end
+		local bridge = self:GetBridge()
+		if bridge == nil then return end
+		self.SnapshotRefresh = true
+		self.AuthorizationRequestId = "admin-refresh:" .. _UtilLogic:NewGuid()
+			self.StatusText.Text = self:Copy("refreshing_authorization")
+		_GameRequestBridgeFeatureLogic:RequestGetOperatorCommands(bridge, "", self.AuthorizationRequestId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -482,6 +613,7 @@ script OperationsAdminUILogic extends Logic
 		-- Opens the audited operator surface without bypassing authorization on mutations.
 		self.ScreenRoot.Enable = false
 		if isvalid(self.ConfirmPopup) then self.ConfirmPopup.Enable = false end
+		self.SnapshotRefresh = false
 		self.AuthorizationRequestId = "admin-auth:" .. _UtilLogic:NewGuid()
 		local bridge = self:GetBridge()
 		if bridge ~= nil then _GameRequestBridgeFeatureLogic:RequestGetOperatorCommands(bridge, "", self.AuthorizationRequestId)
@@ -506,8 +638,8 @@ script OperationsAdminUILogic extends Logic
 		self.AccountProfileCode = ""
 		self.CanInspectAccount = false
 		self.PendingSupportProfile = ""
-		_OperatorWorkspaceUILogic:Invalidate()
-		_OperatorPlayerManagementUILogic:ClearDetailCache()
+		_OperatorWorkspaceUILogic:ResetSession()
+		_OperatorPlayerManagementUILogic:ResetSession()
 		self.GridRows = {}
 		self.AccountDetail.Text = ""
 		self.KeyInput.Text = ""
@@ -560,9 +692,16 @@ script OperationsAdminUILogic extends Logic
 		self:Control("Tutorial").Enable = false
 		self:Control("Invasion").Enable = false
 		self.CanInspectAccount = allowed.accountinspect == true
-		self.AccountTab.Entity.Enable = self.CanInspectAccount
+		self.AccountTab.Entity.Enable = false
 		self.ScreenRoot.Enable = true
-		_OperatorWorkspaceUILogic:Enter()
+		if self.SnapshotRefresh then
+			self.SnapshotRefresh = false
+			-- Applying a response must not issue another refresh or replace an unrelated form.
+			local page = _OperatorWorkspaceUILogic.PageId
+			if page == "EVENTS" or page == "ANNOUNCEMENTS" or page == "FLAGS" or page == "GLOBAL_MAIL" then
+				_OperatorWorkspaceUILogic:Show(page)
+			end
+		else _OperatorWorkspaceUILogic:Enter() end
 		log("DE-OPS READY page=" .. _OperatorWorkspaceUILogic.PageId)
 	end
 
@@ -594,7 +733,7 @@ script OperationsAdminUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
-		if self.AccountRequestId ~= "" and _UtilLogic.ElapsedSeconds - self.AccountRequestStarted > 30 then
+		if self.AccountRequestId ~= "" and _UtilLogic.ElapsedSeconds - self.AccountRequestStarted > self:GetPolicy().OPS_UI_ACCOUNT_TIMEOUT_SECONDS then
 			self.AccountRequestId = ""
 			self.StatusText.Text = self:Copy("account_timeout")
 		end

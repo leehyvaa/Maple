@@ -144,7 +144,8 @@ def _prepare_recovery_cycle(*, telemetry_fault: bool = False,
     replay_raws = [lua.eval(f"cycleRecords[{json.dumps(key)}]") for key in replay_keys]
 
     prior_get_descriptor = lua.globals()._PersistenceDomainRegistryLogic.GetDescriptor
-    registry = h.load_class("PersistenceDomainRegistryLogic", {"DecodePayloads"})
+    registry = h.load_class("PersistenceDomainRegistryLogic")
+    h.load_class("PersistenceAccountLayoutLogic")
     registry.PendingJobsKey = "PendingJobs"
     registry.ActiveRunKey = "ActiveRun"
     registry.CachedDescriptorsByKey = lua.table_from(

@@ -271,8 +271,19 @@ script PersistenceTextKeyCodecLogic extends Logic
 			or data.storageCodec ~= nil then
 			return { ok = false, code = "PERSIST_CODEC_SCHEMA", storedJson = "" }
 		end
-		local logicalJson = self:EncodeJsonTable(data)
-		local aliasPrefix = self:ChooseAliasPrefix(logicalJson)
+		-- The source is already validated JSON. Keep its bytes instead of serializing every leaf.
+		-- Check ASCII unicode escapes in a SEPARATE prefix probe: an escaped dollar sign
+		-- becomes visible after JSONDecode. The stored payload itself is never unescaped here.
+		-- Escaped backslashes may exclude an extra prefix, which is conservative and lossless.
+		local logicalJson = raw
+		local prefixProbe = raw
+		if string.find(raw, "\\u00", 1, true) ~= nil then
+			local decodedProbe, escapeCount = string.gsub(raw, "\\u00(%x%x)", function(hex)
+				return string.char(tonumber(hex, 16))
+			end)
+			if escapeCount > 0 then prefixProbe = decodedProbe end
+		end
+		local aliasPrefix = self:ChooseAliasPrefix(prefixProbe)
 		if aliasPrefix == "" then
 			return { ok = false, code = "PERSIST_CODEC_ALIAS_COLLISION", storedJson = "" }
 		end
@@ -335,7 +346,24 @@ script PersistenceTextKeyCodecLogic extends Logic
 			-- pattern whose meaning is no longer known.
 			return { ok = false, code = "PERSIST_CODEC_ALIAS_PREFIX", logicalJson = "", needsRewrite = false }
 		end
-		local logicalJson, restoredKeyCount = string.gsub(self:EncodeJsonTable(wrapper.payload),
+		-- Our canonical writer already supplied valid JSON. Extract that exact payload
+		-- instead of invoking native JSONEncode once per scalar during every inline check.
+		-- Validate the slice independently: trailing/duplicate envelope fields must not
+		-- be mistaken for part of the payload. Noncanonical and Unicode-escaped wires
+		-- retain the generic reader, which normalizes escaped alias keys before matching.
+		local payloadJson = nil
+		local header = "{\"schemaVersion\":" .. tostring(wrapper.schemaVersion)
+			.. ",\"storageCodec\":\"" .. descriptor.codecId
+			.. "\",\"aliasFingerprint\":" .. tostring(wrapper.aliasFingerprint)
+			.. ",\"aliasPrefix\":\"" .. wrapper.aliasPrefix .. "\",\"payload\":"
+		if string.sub(raw, 1, #header) == header and string.sub(raw, -1) == "}"
+			and string.find(raw, "\\u", 1, true) == nil then
+			local candidate = string.sub(raw, #header + 1, -2)
+			local parsed, value = pcall(function() return _HttpService:JSONDecode(candidate) end)
+			if parsed and type(value) == "table" then payloadJson = candidate end
+		end
+		if payloadJson == nil then payloadJson = self:EncodeJsonTable(wrapper.payload) end
+		local logicalJson, restoredKeyCount = string.gsub(payloadJson,
 			"\"" .. escapedPrefix .. "(%d+)\":", function(aliasKey)
 				local propertyName = propertyByAliasKey[aliasKey]
 				if propertyName == nil then
@@ -362,8 +390,18 @@ script PersistenceTextKeyCodecLogic extends Logic
 	method integer Packed8191Adler32(string raw)
 		local modulus = 65521
 		local a, b = 1, 0
-		for index = 1, #raw do
-			a = (a + string.byte(raw, index)) % modulus
+		local index = 1
+		-- Eight sequential Adler updates in one native byte read. Reduce each block,
+		-- keeping every intermediate below 2^20 and preserving the exact checksum.
+		while index + 7 <= #raw do
+			local c1, c2, c3, c4, c5, c6, c7, c8 = string.byte(raw, index, index + 7)
+			b = (b + 8 * a + 8 * c1 + 7 * c2 + 6 * c3 + 5 * c4
+				+ 4 * c5 + 3 * c6 + 2 * c7 + c8) % modulus
+			a = (a + c1 + c2 + c3 + c4 + c5 + c6 + c7 + c8) % modulus
+			index = index + 8
+		end
+		for offset = index, #raw do
+			a = (a + string.byte(raw, offset)) % modulus
 			b = (b + a) % modulus
 		end
 		return b * 65536 + a
@@ -377,11 +415,11 @@ script PersistenceTextKeyCodecLogic extends Logic
 			return { ok = false, code = "BASE64_LIMIT" }
 		end
 		local alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+		local digits = {}
+		for index = 1, #alphabet do digits[index - 1] = string.sub(alphabet, index, index) end
 		local output = {}
 		for index = 1, #raw, 3 do
-			local b1 = string.byte(raw, index)
-			local b2 = string.byte(raw, index + 1)
-			local b3 = string.byte(raw, index + 2)
+			local b1, b2, b3 = string.byte(raw, index, math.min(index + 2, #raw))
 			local has2 = b2 ~= nil
 			local has3 = b3 ~= nil
 			b2 = b2 or 0
@@ -390,10 +428,8 @@ script PersistenceTextKeyCodecLogic extends Logic
 			local v2 = (b1 % 4) * 16 + math.floor(b2 / 16)
 			local v3 = (b2 % 16) * 4 + math.floor(b3 / 64)
 			local v4 = b3 % 64
-			output[#output + 1] = string.sub(alphabet, v1 + 1, v1 + 1)
-				.. string.sub(alphabet, v2 + 1, v2 + 1)
-				.. (has2 and string.sub(alphabet, v3 + 1, v3 + 1) or "=")
-				.. (has3 and string.sub(alphabet, v4 + 1, v4 + 1) or "=")
+			output[#output + 1] = digits[v1] .. digits[v2]
+				.. (has2 and digits[v3] or "=") .. (has3 and digits[v4] or "=")
 		end
 		return { ok = true, value = table.concat(output) }
 	end
@@ -476,6 +512,25 @@ script PersistenceTextKeyCodecLogic extends Logic
 			return string.byte(raw, left) == string.byte(raw, right)
 		end
 
+		local function compareSpan(left, right)
+			-- Fetch eight bytes per native call, then compare in the original order.
+			-- Caller reserves eight comparisons; mismatch accounting is exactly byte-wise.
+			local a1, a2, a3, a4, a5, a6, a7, a8 = string.byte(raw, left, left + 7)
+			local b1, b2, b3, b4, b5, b6, b7, b8 = string.byte(raw, right, right + 7)
+			local matched = 8
+			if a1 ~= b1 then matched = 0
+			elseif a2 ~= b2 then matched = 1
+			elseif a3 ~= b3 then matched = 2
+			elseif a4 ~= b4 then matched = 3
+			elseif a5 ~= b5 then matched = 4
+			elseif a6 ~= b6 then matched = 5
+			elseif a7 ~= b7 then matched = 6
+			elseif a8 ~= b8 then matched = 7 end
+			if matched == 8 then comparisons = comparisons + 8
+			else comparisons = comparisons + matched + 1 end
+			return matched
+		end
+
 		local function purge(bucket, minimum)
 			while #bucket > 0 and bucket[1] < minimum do
 				table.remove(bucket, 1)
@@ -500,8 +555,8 @@ script PersistenceTextKeyCodecLogic extends Logic
 			end
 			bucket[#bucket + 1] = position
 			totalPositions = totalPositions + 1
-			peakPositions = math.max(peakPositions, totalPositions)
-			peakBucketPositions = math.max(peakBucketPositions, #bucket)
+			if totalPositions > peakPositions then peakPositions = totalPositions end
+			if #bucket > peakBucketPositions then peakBucketPositions = #bucket end
 			return true
 		end
 
@@ -539,7 +594,13 @@ script PersistenceTextKeyCodecLogic extends Logic
 								if prefixEqual then
 									local length = minMatch
 									local limit = math.min(maxMatch, #raw - index + 1)
-									while length < limit do
+									local mismatch = false
+									while length + 8 <= limit and comparisons + 8 <= maxComparisons do
+										local matched = compareSpan(candidate + length, index + length)
+										length = length + matched
+										if matched < 8 then mismatch = true break end
+									end
+									while not mismatch and length < limit do
 										if not compareByte(candidate + length, index + length) then break end
 										if comparisonLimitHit then break end
 										length = length + 1
@@ -619,18 +680,23 @@ script PersistenceTextKeyCodecLogic extends Logic
 		local ring = {}
 		local chunks = {}
 		local chunk = {}
+		local characters = {}
+		for value = 0, 255 do characters[value] = string.char(value) end
 		local outputCount = 0
 		local a, b = 1, 0
 		local function emit(value)
 			outputCount = outputCount + 1
 			ring[((outputCount - 1) % window) + 1] = value
-			chunk[#chunk + 1] = string.char(value)
+			chunk[#chunk + 1] = characters[value]
+			a = a + value
+			b = b + a
 			if #chunk >= 512 then
 				chunks[#chunks + 1] = table.concat(chunk)
 				chunk = {}
+				-- At most 512 bytes between reductions: sums remain below 2^27.
+				a = a % 65521
+				b = b % 65521
 			end
-			a = (a + value) % 65521
-			b = (b + a) % 65521
 		end
 		local cursor = 1
 		while outputCount < expectedSize do
@@ -678,14 +744,20 @@ script PersistenceTextKeyCodecLogic extends Logic
 			end
 		end
 		if cursor ~= #stream + 1 then return { ok = false, code = "TRAILING" } end
-		if b * 65536 + a ~= checksum then return { ok = false, code = "CHECKSUM" } end
+		if (b % 65521) * 65536 + (a % 65521) ~= checksum then return { ok = false, code = "CHECKSUM" } end
 		if #chunk > 0 then chunks[#chunks + 1] = table.concat(chunk) end
 		return { ok = true, value = table.concat(chunks) }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table TryEncodeActiveRunPacked8191(string raw)
-		local codec = "ACTIVE_RUN_PACKED_8191_1"
+		-- Preserve the original ActiveRun entry point and exact wire representation.
+		return self:TryEncodePacked8191(raw, "ACTIVE_RUN_PACKED_8191_1")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table TryEncodePacked8191(string raw, string codec)
+		-- Share bounded byte compression; domain selection belongs to the payload boundary.
 		local rawBytes = type(raw) == "string" and #raw or 0
 		if type(raw) ~= "string" then return { ok = false, code = "RAW_TYPE" } end
 		if rawBytes < 1 then
@@ -739,6 +811,13 @@ script PersistenceTextKeyCodecLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table DecodeActiveRunPacked8191(table envelope)
+		-- Preserve the original reader, including its strict codec identity.
+		return self:DecodePacked8191(envelope, "ACTIVE_RUN_PACKED_8191_1")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DecodePacked8191(table envelope, string codec)
+		-- Validate one bounded envelope before expanding; never recursively unpack here.
 		if type(envelope) ~= "table" then return { ok = false, code = "ENVELOPE_TYPE" } end
 		local count = 0
 		for key, _ in pairs(envelope) do
@@ -749,7 +828,7 @@ script PersistenceTextKeyCodecLogic extends Logic
 			end
 		end
 		if count ~= 5 then return { ok = false, code = "ENVELOPE_FIELDS" } end
-		if envelope.storageCodec ~= "ACTIVE_RUN_PACKED_8191_1" then return { ok = false, code = "CODEC" } end
+		if envelope.storageCodec ~= codec then return { ok = false, code = "CODEC" } end
 		if type(envelope.schemaVersion) ~= "number" or envelope.schemaVersion % 1 ~= 0
 			or envelope.schemaVersion ~= 1 then return { ok = false, code = "SCHEMA" } end
 		if type(envelope.rawBytes) ~= "number" or envelope.rawBytes % 1 ~= 0

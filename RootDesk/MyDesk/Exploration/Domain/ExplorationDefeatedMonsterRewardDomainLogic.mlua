@@ -1,0 +1,82 @@
+@Logic
+script ExplorationDefeatedMonsterRewardDomainLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void Record(table party, table battle, table pendingBattle, table run)
+		-- Records one defeated-monster source set at combat resolution time; settlement later consumes the frozen sources.
+		if party == nil or battle == nil then return end
+		local defeatedMonsterIds = battle.defeatedMonsterIds or {}
+		if #defeatedMonsterIds < 1 then return end
+		local pending = pendingBattle or {}
+		local battleKey = pending.battleKey or ""
+		if battleKey == "" then return end
+		party.monsterDropBattleKeys = party.monsterDropBattleKeys or { schemaVersion = 1 }
+		if party.monsterDropBattleKeys[battleKey] == true then return end
+		_DungeonExperienceLogic:RecordMonsterBattle(run, party, battle, pending)
+		party.monsterDropSources = party.monsterDropSources or {}
+		local isHiddenBoss = pending.encounterKind == "HIDDEN_BOSS"
+		local context = isHiddenBoss and "HIDDEN" or "BASE"
+		local rewardBp = pending.repeatRewardBp or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+		local extraSkillRecorded = false
+		for index, monsterId in ipairs(defeatedMonsterIds) do
+			if _DimensionalInvasionDomainLogic:IsInvadingMonster(monsterId) then
+				_DimensionalInvasionDomainLogic:RecordMonsterDrop(run, party, battleKey, index, monsterId)
+				table.insert(party.monsterDropSources, { monsterId = monsterId, dropContext = "BASE",
+					encounterKind = pending.encounterKind or "MONSTER", battleKey = battleKey, sourceIndex = index,
+					rewardBp = rewardBp, skillBooksOnly = true })
+			elseif pending.encounterKind == "DIMENSIONAL_BOSS" and battle.winner == "PARTY" then
+				-- Crystal currency is paid by ResolveDimensionalBossBattle; skill stones come from the tier table.
+				table.insert(party.monsterDropSources, { monsterId = monsterId, dropContext = "BASE",
+					encounterKind = "DIMENSIONAL_BOSS", battleKey = battleKey, sourceIndex = index,
+					rewardBp = rewardBp, skillBooksOnly = true, tierRole = "DIMENSIONAL_BOSS" })
+			elseif pending.encounterKind ~= "DIMENSIONAL_BOSS" and battle.winner == "PARTY" then
+				table.insert(party.monsterDropSources, { monsterId = monsterId, dropContext = context,
+					encounterKind = pending.encounterKind or "", battleKey = battleKey, sourceIndex = index,
+					rewardBp = rewardBp })
+				-- Hidden boss rewards add the ordinary table rather than replacing it; its skill stones
+				-- come from the tier table (one roll per carried skill), not from the authored rows.
+				if isHiddenBoss then
+					table.insert(party.monsterDropSources, { monsterId = monsterId, dropContext = "BASE",
+						encounterKind = pending.encounterKind or "", battleKey = battleKey, sourceIndex = index,
+						rewardBp = rewardBp })
+					table.insert(party.monsterDropSources, { monsterId = monsterId, dropContext = "BASE",
+						encounterKind = "HIDDEN_BOSS", battleKey = battleKey, sourceIndex = index,
+						rewardBp = rewardBp, tierRole = "HIDDEN_BOSS" })
+				end
+				-- A normal boss also rolls the stone of its run-rolled extra skill (synthesized entry, not in MonsterDropData).
+				if pending.encounterKind == "BOSS" and extraSkillRecorded ~= true then
+					local extraSkillId = _BossSkillLoadoutPolicyLogic:ResolveForRun(run)
+					if extraSkillId ~= "" then
+						table.insert(party.monsterDropSources, { monsterId = monsterId, dropContext = "BASE",
+							encounterKind = "BOSS", battleKey = battleKey, sourceIndex = index,
+							rewardBp = rewardBp, extraSkillId = extraSkillId })
+					end
+					extraSkillRecorded = true
+				end
+				if run ~= nil then
+					local drops = _ManaStoneGradeUpDropPolicyLogic:RollForDefeatedMonster(
+						run, party, battleKey, index, monsterId, rewardBp, pending.encounterKind or "")
+					if drops ~= nil then
+						party.recoveredResources = party.recoveredResources or { schemaVersion = 2 }
+						if drops.resourceId ~= nil then
+							local cur = party.recoveredResources[drops.resourceId] or 0
+							party.recoveredResources[drops.resourceId] = cur + drops.quantity
+							log("DE-DROP MANA_STONE_AWARDED id=" .. drops.resourceId .. " qty=" .. drops.quantity)
+						elseif drops.items ~= nil then
+							for _, drop in ipairs(drops.items) do
+								local cur = party.recoveredResources[drop.resourceId] or 0
+								party.recoveredResources[drop.resourceId] = cur + drop.quantity
+								log("DE-DROP MANA_STONE_AWARDED id=" .. drop.resourceId .. " qty=" .. drop.quantity)
+							end
+						end
+					end
+				end
+			end
+		end
+		party.monsterDropBattleKeys[battleKey] = true
+		log("DE-DROP MONSTER_SOURCES_RECORDED battle=" .. tostring(battleKey)
+			.. " context=" .. tostring(context) .. " count=" .. tostring(#defeatedMonsterIds)
+			.. " baseAlso=" .. tostring(isHiddenBoss))
+	end
+
+end

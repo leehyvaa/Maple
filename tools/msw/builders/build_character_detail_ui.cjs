@@ -171,8 +171,7 @@ appearanceRow("ScreenRoot/Window/Right/GloveRow", "장갑", 108, -322, 17);
 appearanceRow("ScreenRoot/Window/Right/ShoesRow", "신발", -108, -410, 18);
 appearanceRow("ScreenRoot/Window/Right/WingPartRow", "날개", 108, -410, 22);
 button("ScreenRoot/Window/Right/SaveAppearanceButton", "외형 변경하기", { anchor: "top-center", pos: [0, -500], rect_size: [390, 88], font_size: 25, image_ruid: R.ok });
-button("ScreenRoot/Window/Right/PersonalityKeepButton", "기존 성격 유지", { anchor: "top-center", pos: [-105, -590], rect_size: [195, 88], font_size: 22 });
-button("ScreenRoot/Window/Right/PersonalityApplyButton", "새 성격 선택", { anchor: "top-center", pos: [105, -590], rect_size: [195, 88], font_size: 22, image_ruid: R.ok });
+require('./remove_retired_personality_controls.cjs').removeRetiredPersonalityControls(b);
 button("ScreenRoot/Window/Right/InstructorCycleButton", "교관 성향 후보", { anchor: "top-center", pos: [-105, -680], rect_size: [195, 88], font_size: 22 });
 button("ScreenRoot/Window/Right/InstructorConfirmButton", "교관 성향 확정", { anchor: "top-center", pos: [105, -680], rect_size: [195, 88], font_size: 22, image_ruid: R.ok });
 
@@ -268,8 +267,6 @@ b.write(UI_PATH, {
       AppearanceConfirmMessage: "ScreenRoot/AppearanceConfirm/Panel/Message",
       AppearanceConfirmYesButton: "ScreenRoot/AppearanceConfirm/Panel/YesButton",
       AppearanceConfirmNoButton: "ScreenRoot/AppearanceConfirm/Panel/NoButton",
-      PersonalityKeepButton: "ScreenRoot/Window/Right/PersonalityKeepButton",
-      PersonalityApplyButton: "ScreenRoot/Window/Right/PersonalityApplyButton",
       PersonalityTooltip: "ScreenRoot/PersonalityTooltip",
       PersonalityTooltipTitle: "ScreenRoot/PersonalityTooltip/Title",
       PersonalityTooltipDescription: "ScreenRoot/PersonalityTooltip/Description",

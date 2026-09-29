@@ -30,6 +30,7 @@ for relative in ("tools/msw", "tools/msw/probes", "tools/msw/tests/exploration",
 import credit_authored_exploration_flow_probe as authored
 import credit_full_flow_probe as full_flow
 import credit_connected_account_probe as connected_account
+from credit_tagged_storage_ports import TaggedUserStoragePort
 
 
 ACCOUNT_DOMAINS = (
@@ -103,7 +104,7 @@ def _response_meta(dto: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _run_and_capture_authored_live(dispatch: dict[str, Any], max_commands: int) -> tuple[dict[str, Any], Any]:
+def _run_and_capture_authored_live(dispatch: dict[str, Any], max_commands: int | None) -> tuple[dict[str, Any], Any]:
     """Retain the exact Lua case used by worker1's authored live helper."""
     holder: dict[str, Any] = {}
     original = authored.cycle_probe.prepare_cycle
@@ -126,7 +127,7 @@ def _run_and_capture_authored_live(dispatch: dict[str, Any], max_commands: int) 
     return live, case
 
 
-def _capture_authored_finished(max_commands: int = 192,
+def _capture_authored_finished(max_commands: int | None = 192,
                                corpus: dict[str, Any] | None = None) -> tuple[dict[str, Any], dict[str, Any], Any, dict[str, Any]]:
     """Run the existing authored path from one exact pre-dispatch account corpus."""
     if corpus is None:
@@ -354,7 +355,7 @@ def _install_settlement_products(case: Any) -> None:
                                          "FinalizeUnitOfWork", "Result"},
         "AutoSnapshotRetentionLogic": {"EnsurePolicy", "EnsureBuckets", "ProjectReplayNodeLayout",
             "BuildArchiveRecord", "BuildScrubbedReplayParties", "BuildScrubbedReplayDecisionTrace",
-            "Archive", "SaveArchive", "LoadArchive", "DeleteArchive", "RetainAcknowledgedDetail",
+            "Archive", "SaveArchive", "LoadArchive", "DeleteArchive", "ValidateReplayManifest", "RetainAcknowledgedDetail",
             "TrimSummaryHistory", "Cleanup"},
         "SharedEndgameStorageLogic": {"SaveUserJson", "LoadUserJson", "DeleteUserJson",
             "EnsurePolicy", "EnsureMakerCaches", "IsDurableRelease", "AppendIndexedSnapshotKeys",
@@ -368,7 +369,7 @@ def _install_settlement_products(case: Any) -> None:
         "LiveOpsCatalogLogic": None,
         "OperationalFlagLogic": None,
         "ObjectiveCatalogLogic": None,
-        "GameplayFactOutboxLogic": {"Stage", "Drain"},
+        "GameplayFactOutboxLogic": {"Stage", "Drain", "PrepareDrain"},
         "ObjectiveProgressLogic": None,
         "PlayerResourceSupportLogic": {"SupportAddWalletOnce", "SupportAddGoldOnce"},
         "CharacterMetaDomainSupportLogic": None,
@@ -406,6 +407,8 @@ def _install_exact_account(case: Any, live: dict[str, Any], dispatch: dict[str, 
                            shared_stores: dict[str, dict[str, str]]) -> None:
     lua, g = case.lua, case.lua.globals()
     _install_settlement_products(case)
+    g._ExplorationSettlementApplicationLogic.CombineAutoFactsEnabled = bool(dispatch.get('_combineAutoFacts', True))
+    g.owner.GetComponent(g.owner, 'script.PendingJobComponent').CompactSettledCheckpointsEnabled = bool(dispatch.get('_compactSettledCheckpoints', True))
     lua.execute(r'''
         -- Observe product-internal duplicate/mutated flags before their stable RPC
         -- envelopes intentionally omit them. These wrappers call the current methods
@@ -520,8 +523,11 @@ def _install_exact_account(case: Any, live: dict[str, Any], dispatch: dict[str, 
             local port=setmetatable({StorageName=storageName},{__index=settlementGlobalStorage})
             return port
         end
-        cycleRecords[settlementDispatchKey]=settlementDispatchRaw
-        coordinator._T={};coordinator:Initialize()
+        local job=pending:CreateWorkingCopy().jobs['AUTO:'..authoredSquadId]
+        if job.liveCheckpoint.kind~='LIVE_JOURNAL_V1' then cycleRecords[settlementDispatchKey]=settlementDispatchRaw end
+        local accountLayout=_PersistenceAccountLayoutLogic:Expand(cycleRecords,_PersistenceDomainRegistryLogic:GetStorageKeys())
+        assert(accountLayout.ok,accountLayout.code)
+        coordinator._T={accountLayout=accountLayout.state};coordinator:Initialize()
         manager.LoadComplete=true;manager.LoadSucceeded=true;manager.RequestReady=true;manager.UnsafeSession=false
         manager.Entity=owner; coordinator.Entity=owner
         -- Replace the harness-wide permissive flag stub with the current storage-backed
@@ -543,6 +549,11 @@ def _install_exact_account(case: Any, live: dict[str, Any], dispatch: dict[str, 
         assert(_OperationalFlagLogic:IsFeatureEnabled('OBJECTIVES_ENABLED'),
             'current OBJECTIVES_ENABLED storage/default policy disabled settlement fact drain')
     ''')
+    # Archive bodies now use the authored tagged Batch API. Reuse the bounded
+    # native port: it preserves underlying writes/ACKs and labels their one trace.
+    if not hasattr(case, 'tagged_storage_port'):
+        case.tagged_storage_port = TaggedUserStoragePort()
+    case.tagged_storage_port.install(case.h, g.owner)
 
 
 def _current_payloads(g: Any) -> dict[str, str]:
@@ -578,8 +589,9 @@ def _prepare_initial_durable(case: Any, payloads: dict[str, str], initial_stored
     """Preserve existing durable account bytes; fill only absent domains from the initial corpus."""
     g = case.lua.globals()
     existing, filled = [], []
+    expanded = codec.expand_physical(dict(g.cycleRecords.items()))
     for domain in ACCOUNT_DOMAINS:
-        current = g.cycleRecords[domain]
+        current = expanded.get(domain)
         if current is not None:
             stored = str(current)
             decoded = codec.decode(domain, stored)
@@ -685,8 +697,9 @@ def _restore_account_from_durable(case: Any, codec: full_flow.CodecMeter) -> dic
     """Cold-decode the exact 13 durable account values back into the same host owner."""
     g = case.lua.globals()
     restored: dict[str, str] = {}
+    expanded = codec.expand_physical(dict(g.cycleRecords.items()))
     for domain in ACCOUNT_DOMAINS:
-        stored = g.cycleRecords[domain]
+        stored = expanded.get(domain)
         if stored is None:
             raise AssertionError("cold retry durable domain missing: " + domain)
         logical = codec.decode(domain, str(stored))
@@ -697,7 +710,9 @@ def _restore_account_from_durable(case: Any, codec: full_flow.CodecMeter) -> dic
         restored[domain] = logical
     case.lua.execute(r'''
         pending._T={}
-        coordinator._T={};coordinator:Initialize()
+        local accountLayout=_PersistenceAccountLayoutLogic:Expand(cycleRecords,_PersistenceDomainRegistryLogic:GetStorageKeys())
+        assert(accountLayout.ok,accountLayout.code)
+        coordinator._T={accountLayout=accountLayout.state};coordinator:Initialize()
         manager.LoadComplete=true;manager.LoadSucceeded=true;manager.RequestReady=true;manager.UnsafeSession=false
     ''')
     return restored
@@ -888,7 +903,7 @@ def _json_diff_paths(left: Any, right: Any, path: str = "$", limit: int = 24) ->
 
 
 def measure_connected_settlement(
-        account_corpus: dict[str, Any] | None = None, *, max_commands: int = 192,
+        account_corpus: dict[str, Any] | None = None, *, max_commands: int | None = 192,
         supplied_front: tuple[dict[str, Any], dict[str, Any], Any] | None = None,
         include_diagnostics: bool = True) -> dict[str, Any]:
     if type(include_diagnostics) is not bool:

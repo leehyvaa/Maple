@@ -1,19 +1,38 @@
 @Logic
 script ManualExplorationEncounterScenePresenterLogic extends Logic
+	property table InstalledContexts = nil
 
 	@ExecSpace("ClientOnly")
-	method void RenderSquadEncounter(ManualExplorationUILogic facade, table playerParty)
-		local facadeView = facade
-		if not isvalid(facadeView.EncounterRoot) then
+	method void Install(string sessionKey, table context)
+		-- Stores the facade context the manual view builds; this class never names that view.
+		if self.InstalledContexts == nil then
+			self.InstalledContexts = {}
+		end
+		self.InstalledContexts[sessionKey or ""] = context
+	end
+
+	@ExecSpace("ClientOnly")
+	method any GetContext(string sessionKey)
+		-- Returns the installed facade context for the given key, or nil when not installed.
+		if self.InstalledContexts == nil then
+			return nil
+		end
+		return self.InstalledContexts[sessionKey or ""]
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderSquadEncounter(string sessionKey, table playerParty)
+		local c = self:GetContext(sessionKey)
+		if c == nil or not isvalid(c.EncounterRoot) then
 			return
 		end
 		local dto = _ManualExplorationMapViewPolicyLogic:BuildEncounter(playerParty,
-			facadeView.Run ~= nil and (facadeView.Run.runId or "") or "")
+			c.GetRun() ~= nil and (c.GetRun().runId or "") or "")
 		if dto.visible ~= true then
-			facadeView.EncounterRoot.Enable = false
-			facadeView.EncounterSceneKey = ""
-			facadeView.EncounterSceneReady = false
-			facadeView:SetEncounterChoiceButtonsVisible(false, false)
+			c.EncounterRoot.Enable = false
+			c.SetEncounterSceneKey("")
+			c.SetEncounterSceneReady(false)
+			c.SetEncounterChoiceButtonsVisible(false, false)
 			return
 		end
 		if dto.encounter ~= nil and dto.encounter.memberAppearances ~= nil and #dto.encounter.memberAppearances > 0 then
@@ -21,48 +40,49 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 		end
 		local mode = dto.encounter.presentationMode or "APPROACH_CHOICE"
 		local sceneKey = tostring(dto.encounter.otherPartyId) .. ":" .. mode
-		if mode == "APPROACH_CHOICE" and facadeView.EncounterSceneKey ~= sceneKey then
-			self:StartSquadApproachScene(facade, dto, sceneKey)
+		if mode == "APPROACH_CHOICE" and c.GetEncounterSceneKey() ~= sceneKey then
+			self:StartSquadApproachScene(sessionKey, dto, sceneKey)
 			return
 		end
-		if mode == "APPROACH_CHOICE" and facadeView.EncounterSceneReady ~= true then
+		if mode == "APPROACH_CHOICE" and c.GetEncounterSceneReady() ~= true then
 			return
 		end
-		_ManualExplorationMapPresenterLogic:ApplyEncounter(dto, facadeView.EncounterRoot, facadeView.EncounterTitle,
-			facadeView.EncounterBody)
-		facadeView:SetEncounterChoiceButtonsVisible(true, dto.encounter.retreatAvailable == true)
-		facadeView:SetNodeButtonsEnabled(false)
+		_ManualExplorationMapPresenterLogic:ApplyEncounter(dto, c.EncounterRoot, c.EncounterTitle,
+			c.EncounterBody)
+		c.SetEncounterChoiceButtonsVisible(true, dto.encounter.retreatAvailable == true)
+		c.SetNodeButtonsEnabled(false)
 		log("DE-MANUAL ENCOUNTER_PRESENTED other=" .. tostring(dto.encounter.otherPartyId)
 			.. " source=" .. tostring(dto.encounter.otherSourceKind) .. " mode=" .. mode)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void StartSquadApproachScene(ManualExplorationUILogic facade, table dto, string sceneKey)
-		local facadeView = facade
-		facadeView.EncounterSceneKey = sceneKey
-		facadeView.EncounterSceneReady = false
-		facadeView.EncounterSceneElapsed = 0
-		facadeView.EncounterRoot.Enable = false
-		facadeView:SetEncounterChoiceButtonsVisible(false, false)
-		local mapWindow = facadeView:GetMapWindow()
+	method void StartSquadApproachScene(string sessionKey, table dto, string sceneKey)
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
+		c.SetEncounterSceneKey(sceneKey)
+		c.SetEncounterSceneReady(false)
+		c.SetEncounterSceneElapsed(0)
+		c.EncounterRoot.Enable = false
+		c.SetEncounterChoiceButtonsVisible(false, false)
+		local mapWindow = c.GetMapWindow()
 		if isvalid(mapWindow) then
 			mapWindow.Enable = false
 		end
-		facadeView.ActivityRoot.Enable = true
-		facadeView.EventRoot.Enable = false
-		facadeView.MiniGamePopup.Enable = false
-		facadeView.TrapNotice.Enable = false
-		facadeView.Ore1.Enable = false
-		facadeView.Ore2.Enable = false
-		facadeView.Ore3.Enable = false
-		facadeView.SealedChest.Enable = false
-		if isvalid(facadeView.EncounterSlash) then
-			facadeView.EncounterSlash.Enable = false
+		c.ActivityRoot.Enable = true
+		c.EventRoot.Enable = false
+		c.MiniGamePopup.Enable = false
+		c.TrapNotice.Enable = false
+		c.Ore1.Enable = false
+		c.Ore2.Enable = false
+		c.Ore3.Enable = false
+		c.SealedChest.Enable = false
+		if isvalid(c.EncounterSlash) then
+			c.EncounterSlash.Enable = false
 		end
-		facadeView.ActivityTitle.Text = _PresentationCopyCatalogLogic:Text("ui.manual.153")
-		facadeView.ActivityLog.Text = _PresentationCopyCatalogLogic:Text("ui.manual.154")
+		c.ActivityTitle.Text = _PresentationCopyCatalogLogic:Text("ui.manual.153")
+		c.ActivityLog.Text = _PresentationCopyCatalogLogic:Text("ui.manual.154")
 		local layout = self:SupportComputeSquadApproachLayout(dto)
-		self:SupportStartSquadApproachAnimation(facadeView, dto, layout, sceneKey)
+		self:SupportStartSquadApproachAnimation(sessionKey, dto, layout, sceneKey)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -111,17 +131,19 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportStartSquadApproachAnimation(ManualExplorationUILogic facadeView, table dto, table layout, string sceneKey)
-		local allies = { facadeView.GatherGuardian, facadeView.GatherScout, facadeView.GatherMage }
-		local rivals = { facadeView.EncounterRival1, facadeView.EncounterRival2, facadeView.EncounterRival3 }
+	method void SupportStartSquadApproachAnimation(string sessionKey, table dto, table layout, string sceneKey)
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
+		local allies = { c.GatherGuardian, c.GatherScout, c.GatherMage }
+		local rivals = { c.EncounterRival1, c.EncounterRival2, c.EncounterRival3 }
 		local walkPlayRate = _ManualExplorationPresentationCatalogLogic:GetSharedWalkPlayRate()
-		_ManualExplorationMapGraphPresenterLogic:SupportApplyPartyActivityAppearances(facadeView, "SQUAD_APPROACH")
+		_ManualExplorationMapGraphPresenterLogic:SupportApplyPartyActivityAppearances(sessionKey, "SQUAD_APPROACH")
 		for index, actor in ipairs(allies) do
 			if isvalid(actor) then
 				actor.Enable = true
 				actor.UITransformComponent.anchoredPosition = Vector2(layout.allyStart[index], layout.actorYBase)
 				actor.AvatarGUIRendererComponent.FlipX = false
-				facadeView:PlayAvatarBodyState(actor, MapleAvatarBodyActionState.Walk, true, walkPlayRate)
+				c.PlayAvatarBodyState(actor, MapleAvatarBodyActionState.Walk, true, walkPlayRate)
 			end
 		end
 		local appearances = {}
@@ -131,30 +153,32 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 				actor.UITransformComponent.anchoredPosition = Vector2(layout.rivalStart[index], layout.actorYBase)
 				actor.AvatarGUIRendererComponent.FlipX = true
 				appearances[index] = (dto.encounter.memberAppearances or {})[index] or dto.appearance
-				facadeView:PlayAvatarBodyState(actor, MapleAvatarBodyActionState.Walk, true, walkPlayRate)
+				c.PlayAvatarBodyState(actor, MapleAvatarBodyActionState.Walk, true, walkPlayRate)
 			end
 		end
-		self:SupportPreloadRivalAppearances(facadeView, rivals, appearances, sceneKey)
-		if facadeView.EncounterSceneTimerId > 0 then
-			_TimerService:ClearTimer(facadeView.EncounterSceneTimerId)
+		self:SupportPreloadRivalAppearances(sessionKey, rivals, appearances, sceneKey)
+		if c.GetEncounterSceneTimerId() > 0 then
+			_TimerService:ClearTimer(c.GetEncounterSceneTimerId())
 		end
 		local previous = _UtilLogic.ElapsedSeconds
-		facadeView.EncounterSceneTimerId = _TimerService:SetTimerRepeat(function()
-			previous = self:SupportTickSquadApproach(facadeView, dto, layout, sceneKey, allies, rivals, previous)
-		end, _ManualExplorationPresentationCatalogLogic:GetSharedMotionTickSeconds(), 0)
+		c.SetEncounterSceneTimerId(_TimerService:SetTimerRepeat(function()
+			previous = self:SupportTickSquadApproach(sessionKey, dto, layout, sceneKey, allies, rivals, previous)
+		end, _ManualExplorationPresentationCatalogLogic:GetSharedMotionTickSeconds(), 0))
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportPreloadRivalAppearances(ManualExplorationUILogic facadeView, table rivals, table appearances, string sceneKey)
+	method void SupportPreloadRivalAppearances(string sessionKey, table rivals, table appearances, string sceneKey)
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
 		local capturedGeneration = _AvatarAppearanceUILogic:GetSessionGeneration()
 		_AvatarAppearanceUILogic:PreloadAppearances(appearances, function()
 			local currentGeneration = _AvatarAppearanceUILogic:GetSessionGeneration()
-			if capturedGeneration ~= currentGeneration or not facadeView.SessionActive
-				or not facadeView.ScreenRoot.Enable or facadeView.EncounterSceneKey ~= sceneKey then
+			if capturedGeneration ~= currentGeneration or not c.GetSessionActive()
+				or not c.ScreenRoot.Enable or c.GetEncounterSceneKey() ~= sceneKey then
 				log("DE-AVATAR PRELOAD_DROPPED_STALE capturedGeneration=" .. tostring(capturedGeneration)
 					.. " currentGeneration=" .. tostring(currentGeneration)
 					.. " sceneKey=" .. tostring(sceneKey)
-					.. " currentSceneKey=" .. tostring(facadeView.EncounterSceneKey))
+					.. " currentSceneKey=" .. tostring(c.GetEncounterSceneKey()))
 				return
 			end
 			for index, actor in ipairs(rivals) do
@@ -167,17 +191,19 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method number SupportTickSquadApproach(ManualExplorationUILogic facadeView, table dto, table layout, string sceneKey,
+	method number SupportTickSquadApproach(string sessionKey, table dto, table layout, string sceneKey,
 			table allies, table rivals, number previousElapsed)
-		if not facadeView.SessionActive or not facadeView.ScreenRoot.Enable
-			or facadeView.EncounterSceneKey ~= sceneKey then
-			_TimerService:ClearTimer(facadeView.EncounterSceneTimerId)
-			facadeView.EncounterSceneTimerId = 0
+		local c = self:GetContext(sessionKey)
+		if c == nil then return previousElapsed end
+		if not c.GetSessionActive() or not c.ScreenRoot.Enable
+			or c.GetEncounterSceneKey() ~= sceneKey then
+			_TimerService:ClearTimer(c.GetEncounterSceneTimerId())
+			c.SetEncounterSceneTimerId(0)
 			return previousElapsed
 		end
 		local now = _UtilLogic.ElapsedSeconds
-		facadeView.EncounterSceneElapsed += now - previousElapsed
-		local progress = math.min(1, facadeView.EncounterSceneElapsed / layout.approachDuration)
+		c.SetEncounterSceneElapsed(c.GetEncounterSceneElapsed() + now - previousElapsed)
+		local progress = math.min(1, c.GetEncounterSceneElapsed() / layout.approachDuration)
 		if progress >= 0.25 then
 			for _, actor in ipairs(rivals) do
 				if isvalid(actor) and not actor.Enable then actor.Enable = true end
@@ -200,21 +226,23 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 			end
 		end
 		if progress >= 1 then
-			self:SupportCompleteSquadApproach(facadeView, dto, layout, allies, rivals)
+			self:SupportCompleteSquadApproach(sessionKey, dto, layout, allies, rivals)
 		end
 		return now
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportCompleteSquadApproach(ManualExplorationUILogic facadeView, table dto, table layout,
+	method void SupportCompleteSquadApproach(string sessionKey, table dto, table layout,
 			table allies, table rivals)
-		_TimerService:ClearTimer(facadeView.EncounterSceneTimerId)
-		facadeView.EncounterSceneTimerId = 0
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
+		_TimerService:ClearTimer(c.GetEncounterSceneTimerId())
+		c.SetEncounterSceneTimerId(0)
 		for index, actor in ipairs(allies) do
 			if isvalid(actor) then
 				actor.UITransformComponent.anchoredPosition = Vector2(layout.allyTarget[index], layout.actorYBase)
 				actor.AvatarGUIRendererComponent.FlipX = false
-				facadeView:PlayAvatarBodyState(actor, MapleAvatarBodyActionState.Stand, false, 1)
+				c.PlayAvatarBodyState(actor, MapleAvatarBodyActionState.Stand, false, 1)
 			end
 		end
 		for index, actor in ipairs(rivals) do
@@ -222,13 +250,13 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 				actor.UITransformComponent.anchoredPosition = Vector2(layout.rivalTarget[index], layout.actorYBase)
 				actor.AvatarGUIRendererComponent.FlipX = true
 				actor.Enable = true
-				facadeView:PlayAvatarBodyState(actor, MapleAvatarBodyActionState.Stand, false, 1)
+				c.PlayAvatarBodyState(actor, MapleAvatarBodyActionState.Stand, false, 1)
 			end
 		end
-		facadeView.EncounterSceneReady = true
-		_ManualExplorationMapPresenterLogic:ApplyEncounter(dto, facadeView.EncounterRoot,
-			facadeView.EncounterTitle, facadeView.EncounterBody)
-		facadeView:SetEncounterChoiceButtonsVisible(true, dto.encounter.retreatAvailable == true)
+		c.SetEncounterSceneReady(true)
+		_ManualExplorationMapPresenterLogic:ApplyEncounter(dto, c.EncounterRoot,
+			c.EncounterTitle, c.EncounterBody)
+		c.SetEncounterChoiceButtonsVisible(true, dto.encounter.retreatAvailable == true)
 		log("DE-GDD10 APPROACH_SCENE_COMPLETE other=" .. tostring(dto.encounter.otherPartyId)
 			.. " partyCenterMilli=" .. tostring(layout.partyCenterMilli)
 			.. " rivalCenterMilli=" .. tostring(layout.rivalCenterMilli))

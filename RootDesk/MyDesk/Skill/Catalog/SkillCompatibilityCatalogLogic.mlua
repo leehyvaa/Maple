@@ -1,0 +1,166 @@
+@Logic
+script SkillCompatibilityCatalogLogic extends Logic
+
+	property table LegacyUnique = nil
+	property table LegacySlot = nil
+	property table UniqueCandidates = nil
+	property table SlotCandidates = nil
+
+	method boolean EnsureLoaded()
+		-- Loads the frozen migration roster before any live catalog can change a saved result.
+		if self.LegacyUnique ~= nil and self.UniqueCandidates ~= nil then return true end
+		local rules = _DataService:GetTable("SkillCompatibilityData")
+		local pool = _DataService:GetTable("SkillLegacyPoolData")
+		if rules == nil or pool == nil or rules:GetRowCount() < 1 or pool:GetRowCount() < 1 then
+			log_error("DE-SKILL COMPATIBILITY_DATA_MISSING")
+			return false
+		end
+		local legacyUnique, legacySlot = {}, {}
+		local seenSource, aliases, sourceClass = {}, {}, {}
+		for row = 1, rules:GetRowCount() do
+			local skillClass = rules:GetCell(row, "skillClass")
+			local sourceId = rules:GetCell(row, "sourceId")
+			local resolutionKind = rules:GetCell(row, "resolutionKind")
+			local targetId = rules:GetCell(row, "targetId") or ""
+			local migrationRuleId = rules:GetCell(row, "migrationRuleId") or ""
+			if sourceId == nil or sourceId == "" or seenSource[sourceId] then
+				log_error("DE-SKILL COMPATIBILITY_SOURCE_DUPLICATE row=" .. tostring(row))
+				return false
+			end
+			seenSource[sourceId] = true
+			sourceClass[sourceId] = skillClass
+			if resolutionKind == "ALIAS" then
+				if targetId == "" or targetId == sourceId then
+					log_error("DE-SKILL COMPATIBILITY_ALIAS_INVALID row=" .. tostring(row))
+					return false
+				end
+				aliases[sourceId] = targetId
+			elseif resolutionKind == "LEGACY_POLICY" then
+				if migrationRuleId ~= "LEGACY_UNIQUE_V1" and migrationRuleId ~= "LEGACY_SLOT_V1" then
+					log_error("DE-SKILL COMPATIBILITY_RULE_UNKNOWN row=" .. tostring(row))
+					return false
+				end
+				if skillClass == "UNIQUE_STAGE" then
+					log_error("DE-SKILL COMPATIBILITY_STAGE_ALIAS_UNSUPPORTED row=" .. tostring(row))
+					return false
+				end
+			else
+				log_error("DE-SKILL COMPATIBILITY_KIND_UNKNOWN row=" .. tostring(row))
+				return false
+			end
+			if migrationRuleId == "LEGACY_UNIQUE_V1" then legacyUnique[sourceId] = true
+			elseif migrationRuleId == "LEGACY_SLOT_V1" then legacySlot[sourceId] = true end
+		end
+		if not self:RejectAliasGraph(aliases, sourceClass) then return false end
+		local poolRows = self:ReadLegacyPool(pool)
+		if poolRows == nil then return false end
+		local uniqueCandidates, slotCandidates = poolRows.unique, poolRows.slot
+		local denseUnique, denseSlot = {}, {}
+		for index = 1, #uniqueCandidates do
+			if uniqueCandidates[index] == nil then return false end
+			table.insert(denseUnique, uniqueCandidates[index])
+		end
+		for index = 1, #slotCandidates do
+			if slotCandidates[index] == nil then return false end
+			table.insert(denseSlot, slotCandidates[index])
+		end
+		if #denseUnique < 1 or #denseSlot < 1 then return false end
+		self.LegacyUnique = legacyUnique
+		self.LegacySlot = legacySlot
+		self.UniqueCandidates = denseUnique
+		self.SlotCandidates = denseSlot
+		log("DE-SKILL COMPATIBILITY_READY uniqueSources=" .. tostring(#denseUnique)
+			.. " slotCandidates=" .. tostring(#denseSlot))
+		return true
+	end
+
+	method table ReadLegacyPool(any pool)
+		-- Keeps the frozen candidate order. A gap or unknown rule rejects the catalog.
+		local uniqueCandidates, slotCandidates = {}, {}
+		local seenUniqueOrder, seenSlotOrder = {}, {}
+		for row = 1, pool:GetRowCount() do
+			local ruleId = pool:GetCell(row, "ruleId")
+			local order = tonumber(pool:GetCell(row, "sortOrder"))
+			local candidateId = pool:GetCell(row, "candidateId")
+			if order == nil or order < 1 or order ~= math.floor(order) or candidateId == nil or candidateId == "" then
+				log_error("DE-SKILL LEGACY_POOL_ROW_INVALID row=" .. tostring(row))
+				return nil
+			end
+			if ruleId == "LEGACY_UNIQUE_V1" then
+				if seenUniqueOrder[order] then return nil end
+				seenUniqueOrder[order] = true
+				uniqueCandidates[order] = candidateId
+			elseif ruleId == "LEGACY_SLOT_V1" then
+				if seenSlotOrder[order] then return nil end
+				seenSlotOrder[order] = true
+				slotCandidates[order] = { candidateId = candidateId, kind = pool:GetCell(row, "kind"),
+					grade = pool:GetCell(row, "grade") }
+			else
+				log_error("DE-SKILL LEGACY_POOL_RULE_UNKNOWN row=" .. tostring(row))
+				return nil
+			end
+		end
+		return { unique = uniqueCandidates, slot = slotCandidates }
+	end
+
+	method boolean RejectAliasGraph(table aliases, table sourceClass)
+		-- An alias target must be another declared row, of the same class, with no cycle.
+		for sourceId, targetId in pairs(aliases) do
+			if sourceClass[targetId] == nil then
+				log_error("DE-SKILL COMPATIBILITY_ALIAS_TARGET_MISSING source=" .. tostring(sourceId))
+				return false
+			end
+			if sourceClass[targetId] ~= sourceClass[sourceId] then
+				log_error("DE-SKILL COMPATIBILITY_ALIAS_CLASS_MISMATCH source=" .. tostring(sourceId))
+				return false
+			end
+			local seen, cursor = {}, sourceId
+			while aliases[cursor] ~= nil do
+				if seen[cursor] then
+					log_error("DE-SKILL COMPATIBILITY_ALIAS_CYCLE source=" .. tostring(sourceId))
+					return false
+				end
+				seen[cursor] = true
+				cursor = aliases[cursor]
+			end
+		end
+		return true
+	end
+
+	method boolean IsKnownLegacyUnique(string skillId)
+		-- True only for an id captured in the frozen compatibility table.
+		if not self:EnsureLoaded() then return false end
+		return self.LegacyUnique[skillId or ""] == true
+	end
+
+	method boolean IsKnownLegacySlot(string skillId)
+		-- True only for a retired slot id, not for an unknown future monster skill.
+		if not self:EnsureLoaded() then return false end
+		return self.LegacySlot[skillId or ""] == true
+	end
+
+	method table GetLegacyUniqueCandidates()
+		-- Detached frozen family order. Live generation must not read this list.
+		if not self:EnsureLoaded() then return {} end
+		return _MasterDataValueLogic:CopyValue(self.UniqueCandidates)
+	end
+
+	method table GetLegacySlotCandidates()
+		-- Detached frozen monster-skill order used only by retired slot migration.
+		if not self:EnsureLoaded() then return {} end
+		return _MasterDataValueLogic:CopyValue(self.SlotCandidates)
+	end
+
+	method string ResolveLegacyUnique(table character)
+		-- Same hash and index rule as the original ten-family backfill, on the frozen order.
+		if not self:EnsureLoaded() or character == nil then return "" end
+		local pool = self.UniqueCandidates
+		local seed = _CharacterGenerationCatalogLogic:StableHash("unique-first-job-backfill:"
+			.. (character.characterId or "") .. ":" .. (character.templateId or "")
+			.. ":" .. (character.baseName or character.displayName or ""))
+		local index = seed % #pool
+		if index < 0 then index += #pool end
+		return pool[index + 1]
+	end
+
+end

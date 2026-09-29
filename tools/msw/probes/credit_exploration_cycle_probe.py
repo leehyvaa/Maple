@@ -6,6 +6,7 @@ authored. No existing test methods, Maker, network or production database are ru
 """
 from __future__ import annotations
 
+import importlib
 import argparse
 import csv
 import datetime
@@ -22,9 +23,29 @@ sys.path.insert(0, str(ROOT / "tools/msw/tests/exploration"))
 sys.path.insert(0, str(ROOT / "tools/msw/tests/storage"))
 
 from gameplay_domain_review_combat_range_regression import GameplayDomainReviewCombatLivenessRegression
-import live_auto_checkpoint_regression as live_fixture
-import frozen_session_schema_regression as frozen_fixture
 from checkpoint_decode_failure_regression import connect_actual_codec
+
+
+class _RemovedLegacyFixture:
+    """Lazy handle for a regression module deleted with the legacy exploration writer (c29c9abe).
+
+    Codec/cost helpers in this probe stay importable; only the legacy writer measurements that
+    need the old harness fail, with an explicit reason instead of an import-time crash."""
+
+    def __init__(self, module_name):
+        self._module_name = module_name
+
+    def __getattr__(self, name):
+        try:
+            module = importlib.import_module(self._module_name)
+        except ModuleNotFoundError as exc:
+            raise RuntimeError("LEGACY_EXPLORATION_WRITER_REMOVED: " + self._module_name
+                               + " was deleted with the legacy writer; measure EPHEMERAL_RUN_V1 via"
+                               + " tools/msw/probes/stage3_integration_completion_probe.py") from exc
+        return getattr(module, name)
+
+live_fixture = _RemovedLegacyFixture("live_auto_checkpoint_regression")
+frozen_fixture = _RemovedLegacyFixture("frozen_session_schema_regression")
 
 
 def canonical(value) -> str:
@@ -42,6 +63,8 @@ def produce_replays(hit_points: int, count: int) -> list[dict]:
     h, lua = case.h, case.lua
     h.load_class("MasterDataValueLogic", {"CopyJsonSafe", "CopyValue"})
     h.load_class("HeadlessCombatEngagementLogic")
+    h.load_class("CombatElementKeyLogic")
+    h.load_class("MonsterSkillCombatLogic")
     h.classes.pop("HeadlessCombatLogic")
     h.load_class("HeadlessCombatLogic", {
         "RunBattleTickLoop", "IsBattleActionStepDue", "FindNextRelevantBattleTick",
@@ -120,7 +143,7 @@ def produce_frozen_session() -> dict:
 
 
 def prepare_cycle(replays: list[dict], *, baseline: bool = False, initial_session: dict | None = None,
-                  inline: bool = False):
+                  inline: bool = False, buffered: bool = False, fixed: bool = False):
     """Use authored storage/coordinator/UoW with explicitly ported domain collection.
 
     The fixture provides a known session and public projection. Its one-battle
@@ -137,7 +160,9 @@ def prepare_cycle(replays: list[dict], *, baseline: bool = False, initial_sessio
     h.classes.pop("MasterDataValueLogic", None)
     h.load_class("MasterDataValueLogic", {"CopyValue", "CopyJsonSafe", "IsInteger", "ContainsEveryKey"})
     h.load_class("LiveOpsJournalStorageLogic")
+    h.load_class("OperatorOperationReceiptLogic", {"Normalize", "ValidKey"})
     h.load_class("PlayerSaveCoordinatorComponent")
+    h.load_class("PendingJobSupportLogic")
     h.load_class("PlayerDBManagerComponent", {"SaveDomainsAtomicAndWait", "MarkDomainsDirty", "BlockUnsafeSaves"})
     h.load_class("PersistenceBootstrapWriteBatchLogic", {"ReportAutosaveWriteBudget", "EvaluateAutosaveWriteBudget"})
     if initial_session:
@@ -159,17 +184,28 @@ def prepare_cycle(replays: list[dict], *, baseline: bool = False, initial_sessio
         assert hashlib.sha256(old['saveSessionBody'].encode()).hexdigest() == old['bodySha256']
         lua.globals()._LiveAutoExplorationApplicationLogic.SaveSession = lua.eval(
             'function(self,owner,session)\n' + old['saveSessionBody'] + '\nend')
+        lua.globals()._LiveAutoExplorationApplicationLogic.SaveSessionForJob = lua.eval(
+            'function(self,owner,session,data,job) return self:SaveSession(owner,session) end')
+    # Existing per-action durability regressions explicitly retain their old writer contract.
+    # Buffered integration tests and production cost probes opt into the new contract here.
+    lua.globals().cycleBufferExploration = buffered
+    lua.globals().cycleFixedSession = fixed
     lua.execute(CYCLE_PORTS)
     # Include the actual aggregate validators/overflow escape in BOTH measured modes.
     # Other domain payload collection and native I/O remain the explicitly documented ports.
     h.load_class('PendingJobComponent', {'ValidatePayload', 'ValidateInlineCheckpoint',
-                                       'PrepareInlineCheckpointsForPersistence', 'DiscardInlinePreparation',
+                                       'PrepareInlineCheckpointsForPersistence', 'PrepareInlineOverflow', 'PrepareSettledInline',
+                                       'ConfirmBufferedCheckpoints', 'DiscardInlinePreparation',
                                        'ProjectAutoJobForClient'})
     lua.execute('''
         pending.Entity=owner
         pending.ValidatePayload=_PendingJobComponent.ValidatePayload
         pending.ValidateInlineCheckpoint=_PendingJobComponent.ValidateInlineCheckpoint
         pending.PrepareInlineCheckpointsForPersistence=_PendingJobComponent.PrepareInlineCheckpointsForPersistence
+        pending.PrepareInlineOverflow=_PendingJobComponent.PrepareInlineOverflow
+        pending.PrepareSettledInline=_PendingJobComponent.PrepareSettledInline
+        pending.CompactSettledCheckpointsEnabled=true
+        pending.ConfirmBufferedCheckpoints=_PendingJobComponent.ConfirmBufferedCheckpoints
         pending.DiscardInlinePreparation=_PendingJobComponent.DiscardInlinePreparation
         pending.ProjectAutoJobForClient=_PendingJobComponent.ProjectAutoJobForClient
         local collect=_PersistenceDomainRegistryLogic.CollectPayloadsResult
@@ -183,7 +219,7 @@ def prepare_cycle(replays: list[dict], *, baseline: bool = False, initial_sessio
         end
     ''')
     # The dispatch/main construction remains identical; migration starts at the first real command.
-    lua.globals()._LiveAutoExplorationApplicationLogic.InlineSessionWritesEnabled = inline
+    lua.globals()._LiveExplorationCheckpointStorageLogic.InlineSessionWritesEnabled = inline
     return case
 
 
@@ -272,7 +308,9 @@ CYCLE_PORTS = r'''
         return {ok=true,values=values}
     end
     setmetatable(coordinator,{__index=_PlayerSaveCoordinatorComponent})
-    coordinator.Entity=owner;coordinator._T={};coordinator:Initialize()
+    coordinator.Entity=owner;coordinator._T={accountLayout={bundles={},confirmed={}}};coordinator:Initialize()
+    coordinator.BufferExplorationEnabled=cycleBufferExploration==true
+    _LiveExplorationCheckpointStorageLogic.FixedSessionWritesEnabled=cycleFixedSession==true
     setmetatable(manager,{__index=_PlayerDBManagerComponent})
     manager.RequestReady=true;manager._T={};manager.Entity=owner
     manager.MarkDomainsDirty=_PlayerDBManagerComponent.MarkDomainsDirty
@@ -283,6 +321,9 @@ CYCLE_PORTS = r'''
     if cycleInitialSession then
         session=copy(cycleInitialSession)
         session.jobId=job.jobId;session.run.runId=job.jobId
+        -- This excluded setup fixture has its own identity. The connected runner replaces
+        -- these records with the exact dispatch records before any measured command.
+        session.fixedRunCheckpoint=nil;session.fixedRunOmissions=nil;session._fixedRunSnapshot=nil
         job.snapshot.memberIds={}
         for _,member in ipairs(session.run.parties[session.run.playerPartyId].snapshots) do
             table.insert(job.snapshot.memberIds,member.characterId)
@@ -326,7 +367,7 @@ CYCLE_PORTS = r'''
         _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+2
         local current=pending:CreateWorkingCopy().jobs['AUTO:S01']
         local result=executeAuto(command,argument or '',current.version,action)
-        assert(result.ok,result.code)
+        assert(result.ok,tostring(result.code)..' reference='.._HttpService:JSONEncode(current.liveCheckpoint))
         return result.payloadJson
     end
     function cycleReconnect()
@@ -334,7 +375,11 @@ CYCLE_PORTS = r'''
         -- and actual live-cache reconstruction, not a synthetic cached load.
         local code,pages=storage:BatchGetAndWait({'PendingJobs'})
         assert(code==0)
-        pending:RestorePayload(pages:GetCurrentPageDatas()[1].Value)
+        local row=pages:GetCurrentPageDatas()[1]
+        assert(row~=nil)
+        local decoded=_PersistencePayloadCodecLogic:DecodePayload(row.Value,cycleDescriptors.PendingJobs)
+        assert(decoded.ok,decoded.code)
+        pending:RestorePayload(decoded.logicalJson)
         pending._T={}
         return cycleCall('AUTO_LOAD','','reload')
     end

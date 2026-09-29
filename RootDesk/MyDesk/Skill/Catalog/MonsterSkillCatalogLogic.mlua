@@ -3,6 +3,8 @@ script MonsterSkillCatalogLogic extends Logic
 
 	property table Rules = nil
 	property table Order = nil
+	-- monsterId -> ordered tier skill ids (skill_monster_<monsterId>_g<grade>) for hidden/dimensional bosses.
+	property table TierSkills = nil
 	property table LegacyIds = nil
 
 	method boolean ValidateV2(table rule)
@@ -33,12 +35,12 @@ script MonsterSkillCatalogLogic extends Logic
 		-- Clients load the public skill projection; only servers validate the private monster catalog.
 		if self.Rules ~= nil then return true end
 		local data = _DataService:GetTable("MonsterSkillData")
-		if data == nil or data:GetRowCount() < 1 then return false end
+		if data == nil or data:GetRowCount() < 1 then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(0) .. " column=catalog reason=MISSING_OR_EMPTY") return false end
 		local validateMonsters = self:IsServer()
-		local expected, covered, rules, order, visualOwners, bossSlots = {}, {}, {}, {}, {}, {}
+		local expected, covered, rules, order, visualOwners, bossSlots, tierSkills = {}, {}, {}, {}, {}, {}, {}
 		if validateMonsters then
 			local monsters = _DataService:GetTable("MonsterFullData")
-			if monsters == nil or data:GetRowCount() < monsters:GetRowCount() then return false end
+			if monsters == nil or data:GetRowCount() < monsters:GetRowCount() then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(0) .. " column=monsterId reason=MONSTER_COVERAGE_COUNT") return false end
 			for row = 1, monsters:GetRowCount() do expected[monsters:GetCell(row,"monsterId")] = true end
 		end
 		local legacyIds = {}
@@ -49,67 +51,84 @@ script MonsterSkillCatalogLogic extends Logic
 			local id, monster = data:GetCell(row,"skillId"), data:GetCell(row,"monsterId")
 			local kind, grade = data:GetCell(row,"kind"), data:GetCell(row,"grade")
 			local ok, p = pcall(function() return _HttpService:JSONDecode(data:GetCell(row,"parametersJson")) end)
-			if not ok or type(p) ~= "table" or monster == "" or (validateMonsters and not expected[monster]) or rules[id] ~= nil then return false end
+			local identity = self:ParseSkillIdentity(id, monster, grade)
+			local tierGrade = identity.tierGrade
+			if not ok or type(p) ~= "table" or monster == "" or (validateMonsters and not expected[monster]) or rules[id] ~= nil then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row or 0) .. " column=identity reason=ROW_INVALID") return false end
 			local primaryId = "skill_monster_"..monster
 			if id == primaryId then
-				if p.bossSkillOrder ~= nil then return false end
+				if p.bossSkillOrder ~= nil then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row or 0) .. " column=identity reason=ROW_INVALID") return false end
 				covered[monster] = true
+			elseif tierGrade ~= nil then
+				if not identity.ok then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row or 0) .. " column=identity reason=ROW_INVALID") return false end
 			else
 				local slot = p.bossSkillOrder
 				if string.sub(monster,1,5) ~= "boss_" or string.sub(id,1,#primaryId+2) ~= primaryId.."__"
 					or #id <= #primaryId+2 or type(slot) ~= "number" or slot < 1 or slot > 5 or slot ~= math.floor(slot)
-					or (p.bossSkillFamily ~= "HIDDEN" and p.bossSkillFamily ~= "DIMENSIONAL") then return false end
+					or (p.bossSkillFamily ~= "HIDDEN" and p.bossSkillFamily ~= "DIMENSIONAL") then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row or 0) .. " column=identity reason=ROW_INVALID") return false end
 				bossSlots[monster] = bossSlots[monster] or {}
-				if bossSlots[monster][slot] then return false end
+				if bossSlots[monster][slot] then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row or 0) .. " column=identity reason=ROW_INVALID") return false end
 				bossSlots[monster][slot] = true
 			end
+			if kind ~= "ACTIVE" and kind ~= "PASSIVE" then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=kind reason=KIND_INVALID") return false end
 			local skillType = p.skillType or (kind == "PASSIVE" and "PASSIVE" or grade == "ULTIMATE" and "ULTIMATE" or "ACTIVE")
-			if skillType ~= "ACTIVE" and skillType ~= "PASSIVE" and skillType ~= "ULTIMATE" then return false end
-			if (skillType == "PASSIVE") ~= (kind == "PASSIVE") then return false end
-			if kind ~= "ACTIVE" and kind ~= "PASSIVE" then return false end
+			if skillType ~= "ACTIVE" and skillType ~= "PASSIVE" and skillType ~= "ULTIMATE" then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row or 0) .. " column=identity reason=ROW_INVALID") return false end
+			if (skillType == "PASSIVE") ~= (kind == "PASSIVE") then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row or 0) .. " column=identity reason=ROW_INVALID") return false end
+			if kind ~= "ACTIVE" and kind ~= "PASSIVE" then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row or 0) .. " column=kind reason=KIND_INVALID") return false end
 			if grade ~= "COMMON" and grade ~= "RARE" and grade ~= "EPIC"
-				and grade ~= "LEGENDARY" and grade ~= "ULTIMATE" then return false end
+				and grade ~= "LEGENDARY" and grade ~= "ULTIMATE" then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=grade reason=GRADE_INVALID") return false end
 			for _, key in ipairs({"coefficientBp","hits","targets","cooldownSec","durationSec","valueBp","intervalSec","healBp","shieldBp","thresholdBp","statusBp","statusSec"}) do
 				local value = p[key]
-				if type(value) ~= "number" or value ~= value or value < 0 or value == math.huge then return false end
+				if type(value) ~= "number" or value ~= value or value < 0 or value == math.huge then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=parametersJson reason=NUMBER_INVALID") return false end
 			end
 			if p.hits < 1 or p.hits > 3 or p.hits ~= math.floor(p.hits) or p.targets < 1 or p.targets > 5 or p.targets ~= math.floor(p.targets)
 				or p.coefficientBp > 50000 or p.durationSec > 10 or p.statusSec > 6 or p.intervalSec < 1
-				or p.valueBp > 5000 or p.shieldBp > 3000 or p.healBp > 5000 then return false end
-			if kind == "PASSIVE" and not passives[p.passive] and not (p.passive == "V2" and type(p.v2) == "table") then return false end
-			if kind == "ACTIVE" and (p.cooldownSec < 1 or p.cooldownSec > 60) then return false end
-			if p.v2 ~= nil and (type(p.v2) ~= "table" or not self:ValidateV2(p.v2)) then return false end
-			if p.damageType ~= "PHYSICAL" and p.damageType ~= "MAGICAL" then return false end
+				or p.valueBp > 5000 or p.shieldBp > 3000 or p.healBp > 5000 then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=parametersJson reason=LIMIT_INVALID") return false end
+			if kind == "PASSIVE" and not passives[p.passive] and not (p.passive == "V2" and type(p.v2) == "table") then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=parametersJson reason=PASSIVE_INVALID") return false end
+			if kind == "ACTIVE" and (p.cooldownSec < 1 or p.cooldownSec > 60) then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=parametersJson reason=COOLDOWN_INVALID") return false end
+			if p.damageType ~= "PHYSICAL" and p.damageType ~= "MAGICAL" then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=parametersJson reason=DAMAGE_TYPE_INVALID") return false end
+			if p.v2 ~= nil and (type(p.v2) ~= "table" or not self:ValidateV2(p.v2)) then log_error("DE-DATA MONSTERSKILLDATA_INVALID reason=V2_INVALID") return false end
 			local statuses = {[""]=true,WEAKEN=true,SLOW=true,MANA_SEAL=true,STUN=true,VULNERABLE=true}
-			if not statuses[p.status] then return false end
+			if not statuses[p.status] then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=parametersJson reason=STATUS_INVALID") return false end
 			for _,key in ipairs({"dotBp","dotSec","healReductionBp","hitBonusBp","executeBp","secondaryBp","ignorePhysicalReductionBp"}) do
 				local value=p[key]
-				if value ~= nil and (type(value) ~= "number" or value~=value or value<0 or value>10000) then return false end
+				if value ~= nil and (type(value) ~= "number" or value~=value or value<0 or value>10000) then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=parametersJson reason=OPTIONAL_NUMBER_INVALID") return false end
 			end
-			if p.dotSec ~= nil and p.dotSec>10 then return false end
-			if p.support ~= nil and p.support ~= "GUARD" and p.support ~= "POWER" then return false end
+				if p.dotSec ~= nil and p.dotSec>10 then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=parametersJson reason=DOT_DURATION_INVALID") return false end
+				-- Optional, backwards-compatible passive tuning fields. Existing absent values
+				-- retain the shipped effects; limits are not widened for balance fitting.
+				for key, limit in pairs({storeRateBp=10000,storeCapBp=10000,curseBp=5000,curseSec=6,chaseSec=10}) do
+					local value = p[key]
+					if value ~= nil and (type(value) ~= "number" or value ~= value or value < 0 or value > limit
+						or string.sub(key,-2) == "Bp" and value ~= math.floor(value)) then
+						log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row)
+							.. " column=parametersJson reason=PASSIVE_TUNING_INVALID") return false
+					end
+				end
+			if p.support ~= nil and p.support ~= "GUARD" and p.support ~= "POWER" then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=parametersJson reason=SUPPORT_INVALID") return false end
 			local selectors={NEAREST_ENEMY=true,ALL_IN_BOX_ENEMIES=true,SELF=true,LOWEST_HP_RATE_ENEMY=true,
 				HIGHEST_ATTACK_ENEMY=true,MOST_ACTIVE_SKILLS_ENEMY=true,CHAIN_NEAREST_ENEMIES=true,SEALED_ENEMY=true}
-			if not selectors[data:GetCell(row,"selector")] then return false end
+			if not selectors[data:GetCell(row,"selector")] then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=selector reason=SELECTOR_INVALID") return false end
 			for _,key in ipairs({"primaryOnly","chain","physicalOnly","preferSealed","movement","knockback"}) do
-				if p[key] ~= nil and type(p[key]) ~= "boolean" then return false end
+				if p[key] ~= nil and type(p[key]) ~= "boolean" then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=parametersJson reason=BOOLEAN_INVALID") return false end
 			end
-			if tonumber(data:GetCell(row,"cooldownSec")) ~= p.cooldownSec then return false end
-			if data:GetCell(row,"displayName") == "" or data:GetCell(row,"description") == "" then return false end
+			if tonumber(data:GetCell(row,"cooldownSec")) ~= p.cooldownSec then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=cooldownSec reason=COOLDOWN_MISMATCH") return false end
+			if data:GetCell(row,"displayName") == "" or data:GetCell(row,"description") == "" then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=displayName/description reason=TEXT_MISSING") return false end
+			local visualOwner = id
 			for _, key in ipairs({"casterRuid","hitRuid","iconRuid"}) do
 				local ruid = data:GetCell(row,key) or ""
-				if ruid ~= "" and (#ruid ~= 32 or string.match(ruid,"^[0-9a-f]+$") == nil) then return false end
+				if ruid ~= "" and (#ruid ~= 32 or string.match(ruid,"^[0-9a-f]+$") == nil) then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=visual reason=RUID_INVALID") return false end
 				if ruid ~= "" then
-					if visualOwners[ruid] ~= nil and visualOwners[ruid] ~= id then
+					if visualOwners[ruid] ~= nil and visualOwners[ruid] ~= visualOwner then
 						log_error("DE-MONSTER-SKILL DUPLICATE_VISUAL skill="..id.." owner="..visualOwners[ruid])
 						return false
 					end
-					visualOwners[ruid] = id
+					visualOwners[ruid] = visualOwner
 				end
 			end
 			local tags = {"monster",kind == "PASSIVE" and "passive" or "active"}
 			if skillType == "ULTIMATE" then table.insert(tags,"ultimate") end
 			local rule = {id=id,skillId=id,name=data:GetCell(row,"displayName"),monsterId=monster,monsterName=data:GetCell(row,"monsterName"),
+				acquisitionEnabled=data:GetCell(row,"acquisitionEnabled") ~= "false",tierGrade=tierGrade,
 				kind=kind,grade=grade,skillType=skillType,parameters=p,tags=tags,requirements={},cooldown_sec=p.cooldownSec,
 				target_selector=data:GetCell(row,"selector"),target_params={hitType=p.v2 ~= nil and "SINGLE" or p.targets > 1 and not p.chain and "AREA" or "SINGLE",maxTargets=p.v2 ~= nil and 1 or p.targets},
 				effects={{op=kind == "PASSIVE" and "MONSTER_PASSIVE" or "MONSTER_STRIKE",skillId=id,parameters=p}},
@@ -117,17 +136,28 @@ script MonsterSkillCatalogLogic extends Logic
 				hitRuid=data:GetCell(row,"hitRuid"),iconRuid=data:GetCell(row,"iconRuid"),visualName=data:GetCell(row,"visualName"),visualStatus=data:GetCell(row,"visualStatus"),
 				dropSummary=data:GetCell(row,"dropSummary") or ""}
 			if p.previousSkillId ~= nil and p.previousSkillId ~= id then
-				if type(p.previousSkillId) ~= "string" or legacyIds[p.previousSkillId] ~= nil then return false end
+				if type(p.previousSkillId) ~= "string" or legacyIds[p.previousSkillId] ~= nil then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row or 0) .. " column=identity reason=ROW_INVALID") return false end
 				legacyIds[p.previousSkillId] = id
 			end
+			if p.replacesSkillIds ~= nil and type(p.replacesSkillIds) ~= "table" then
+				log_error("DE-MONSTER-SKILL REPLACEMENT_INVALID skill=" .. id) return false
+			end
+			for _, previous in ipairs(p.replacesSkillIds or {}) do
+				if type(previous) ~= "string" or string.sub(previous, 1, 14) ~= "skill_monster_"
+					or previous == id or legacyIds[previous] ~= nil then
+					log_error("DE-MONSTER-SKILL REPLACEMENT_INVALID skill=" .. id) return false
+				end
+				legacyIds[previous] = id
+			end
 			rules[id] = rule table.insert(order,id)
+			if tierGrade ~= nil then tierSkills[monster] = tierSkills[monster] or {} table.insert(tierSkills[monster],id) end
 		end
-		for monster,_ in pairs(expected) do if not covered[monster] and bossSlots[monster] == nil then return false end end
+		for monster,_ in pairs(expected) do if not covered[monster] and bossSlots[monster] == nil then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(0) .. " column=monsterId reason=MONSTER_COVERAGE_MISSING") return false end end
 		for monster,slots in pairs(bossSlots) do
-			for slot=1,5 do if not slots[slot] then return false end end
+			for slot=1,5 do if not slots[slot] then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row or 0) .. " column=identity reason=ROW_INVALID") return false end end
 		end
-		for oldId,_ in pairs(legacyIds) do if rules[oldId] ~= nil then return false end end
-		self.Rules, self.Order, self.LegacyIds = rules, order, legacyIds
+		for oldId,_ in pairs(legacyIds) do if rules[oldId] ~= nil then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(0) .. " column=identity reason=ROW_INVALID") return false end end
+		self.Rules, self.Order, self.LegacyIds, self.TierSkills = rules, order, legacyIds, tierSkills
 		log("DE-MONSTER-SKILL CATALOG_READY count="..tostring(#order))
 		return true
 	end
@@ -143,12 +173,52 @@ script MonsterSkillCatalogLogic extends Logic
 		return _MasterDataValueLogic:CopyValue(self.Order)
 	end
 
+	method table GetAcquisitionIds()
+		-- New offers and drops use current definitions; retired ids only resolve to replacements.
+		if not self:EnsureLoaded() then return {} end
+		local ids = {}
+		for _, id in ipairs(self.Order) do
+			if self.Rules[id].acquisitionEnabled ~= false then table.insert(ids, id) end
+		end
+		return ids
+	end
+
+	method table ParseSkillIdentity(string id, string monster, string grade)
+		-- skillId must be skill_monster_<monsterId> (representative) or skill_monster_<monsterId>_g<N>,
+		-- where N is the skill's own grade order (1..5). Returns {tierGrade (nil for the representative), ok}.
+		local gradeOrders = {COMMON=1,RARE=2,EPIC=3,LEGENDARY=4,ULTIMATE=5}
+		local baseId = "skill_monster_" .. (monster or "")
+		local tierGrade = string.sub(id or "", 1, #baseId + 2) == baseId .. "_g" and tonumber(string.sub(id, #baseId + 3)) or nil
+		local identityOk = id == baseId or (tierGrade ~= nil and #id == #baseId + 3 and gradeOrders[grade] == tierGrade)
+		return {tierGrade = tierGrade, ok = identityOk}
+	end
+
+	method table GetBossTierSkillIds(string monsterId)
+		-- Representative skill plus graded tier skills of one boss, each with its skill grade order (1..5).
+		if not self:EnsureLoaded() then return {} end
+		local gradeOrders = {COMMON=1,RARE=2,EPIC=3,LEGENDARY=4,ULTIMATE=5}
+		local result = {}
+		for _, id in ipairs(self:GetMonsterIds(monsterId)) do
+			local rule = self.Rules[id]
+			if rule.parameters.bossSkillOrder ~= nil then table.insert(result, {skillId=id,gradeOrder=gradeOrders[rule.grade] or 0}) end
+		end
+		if #result > 0 then return result end
+		local baseId = "skill_monster_" .. (monsterId or "")
+		if self.Rules[baseId] ~= nil then
+			table.insert(result, {skillId = baseId, gradeOrder = gradeOrders[self.Rules[baseId].grade] or 0})
+		end
+		for _, id in ipairs((self.TierSkills or {})[monsterId or ""] or {}) do
+			table.insert(result, {skillId = id, gradeOrder = self.Rules[id].tierGrade or 0})
+		end
+		return result
+	end
+
 	method table GetMonsterIds(string monsterId)
 		-- Active bosses use exactly five authored skills; representatives remain readable for old saves.
 		if not self:EnsureLoaded() then return {} end
 		local ids, additions = {}, {}
 		for _,id in ipairs(self.Order) do
-			if self.Rules[id].monsterId == monsterId then
+			if self.Rules[id].monsterId == monsterId and self.Rules[id].tierGrade == nil then
 				table.insert(ids,id)
 				if self.Rules[id].parameters.bossSkillOrder ~= nil then table.insert(additions,id) end
 			end
@@ -176,7 +246,9 @@ script MonsterSkillCatalogLogic extends Logic
 	method string Describe(string id)
 		local rule = self:Get(id)
 		if rule == nil then return "" end
-		return rule.monsterName.." · "..(rule.kind == "PASSIVE" and "패시브" or rule.skillType == "ULTIMATE" and "궁극" or "액티브")
-			.."\nLv1 기준: "..rule.description.."\n전용 연출: "..rule.visualName.."\n추천 조합: "..rule.synergy.." (추가 시너지 미적용)"
+		local kind = _PresentationCopyCatalogLogic:Text(rule.kind == "PASSIVE" and "skill.kind.passive_short"
+			or rule.skillType == "ULTIMATE" and "skill.grade.ultimate" or "skill.kind.active_short")
+		return string.format(_PresentationCopyCatalogLogic:Text("skill.monster.describe"), rule.monsterName, kind,
+			rule.description, rule.visualName, rule.synergy)
 	end
 end

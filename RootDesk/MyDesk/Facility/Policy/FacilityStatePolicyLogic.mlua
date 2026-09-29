@@ -106,6 +106,31 @@ script FacilityStatePolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean MigrateRetiredMonsterSkills(table state)
+		-- Update usable instructor rights and pending retirement choices, leaving history intact.
+		local changed = false
+		for _, instructor in pairs(state.instructors or {}) do
+			if type(instructor) == "table" then
+				local previous = instructor.inheritedSkillId or ""
+				local lookupId, replacementCount = string.gsub(previous, "^MONSTER_", "skill_monster_")
+				local skill = _MonsterSkillCatalogLogic:Get(lookupId)
+				if skill ~= nil and skill.id ~= previous then
+					instructor.inheritedSkillId = skill.id changed = true
+				end
+			end
+		end
+		for _, job in pairs(state.jobs or {}) do
+			if type(job) == "table" and job.kind == "RETIRE" and (job.state == "RUNNING" or job.state == "READY") then
+				local previous = job.legacySkillId or ""
+				local lookupId, replacementCount = string.gsub(previous, "^MONSTER_", "skill_monster_")
+				local skill = _MonsterSkillCatalogLogic:Get(lookupId)
+				if skill ~= nil and skill.id ~= previous then job.legacySkillId = skill.id changed = true end
+			end
+		end
+		return changed
+	end
+
+	@ExecSpace("ServerOnly")
 	method table NormalizeState(table stateIn)
 		local state = stateIn
 		-- Executes the preserved NormalizeState contract inside this bounded service.
@@ -121,6 +146,7 @@ script FacilityStatePolicyLogic extends Logic
 		state.appliedOps = state.appliedOps or { schemaVersion = 1 }
 		self:NormalizeState_AppliedOps(state)
 		state.instructors = state.instructors or { schemaVersion = 1 }
+		self:MigrateRetiredMonsterSkills(state)
 		state.assignments = state.assignments or { schemaVersion = 1 }
 		state.retired = state.retired or { schemaVersion = 1 }
 		state.retirementContributions = state.retirementContributions or { schemaVersion = 1, totalPoints = 0 }

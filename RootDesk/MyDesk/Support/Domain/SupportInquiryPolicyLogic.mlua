@@ -1,8 +1,13 @@
 @Logic
 script SupportInquiryPolicyLogic extends Logic
-	property integer WindowSeconds = 7200
-	property integer BufferLimit = 500
-	property integer AttachmentBytes = 420000
+
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Reuse the validated public support policy without querying storage or datasets per event.
+		if self.PolicyRules == nil then self.PolicyRules = _SupportPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
 	property string BuildId = "ece44eb58c-68652c6aaf31"
 	property table DetailFields = {"phase","code","requestId","subjectKind","subjectId","screen","tab","build","content","balance"}
 	property string ContentVersion = "1.2.0"
@@ -22,7 +27,7 @@ script SupportInquiryPolicyLogic extends Logic
 			local value=self:SafeToken(source,key,(key=="requestId" or key=="subjectId") and 120 or 64)
 			if value~="" then clean[key]=value end
 		end
-		if source.elapsedMs~=nil then clean.elapsedMs=self:BoundedCount(source,"elapsedMs",0,7200000) end
+		if source.elapsedMs~=nil then clean.elapsedMs=self:BoundedCount(source,"elapsedMs",0,(self:GetPolicy().WINDOW_SECONDS * 1000)) end
 		return clean
 	end
 	property table EconomicActions = { PAYMENT_PROMPT=true, PurchaseShop=true, ClaimGeneralMail=true,
@@ -31,7 +36,7 @@ script SupportInquiryPolicyLogic extends Logic
 	property table DiagnosticActions = { OPEN_PRODUCT_HOME=true, OPEN_MANAGEMENT=true, OPEN_MANUAL=true, OPEN_AUTO=true,
 		OPEN_SHOP=true, OPEN_MAILBOX=true, OPEN_SCOUT=true, OPEN_TRANSFER_MARKET=true,
 		OPEN_SETTINGS=true, OPEN_CHAMPIONS=true, OPEN_SUPPORT=true, OPEN_DUNGEON_EXPEDITION=true,
-		OPEN_SQUAD_FORMATION=true, PAYMENT_PROMPT=true, PurchaseShop=true,
+		PAYMENT_PROMPT=true, PurchaseShop=true,
 		ClaimGeneralMail=true, ClaimAllGeneralMail=true, StartRun=true, ChooseNode=true,
 		ManualCommand=true, ClaimResult=true, StartAuto=true, ClaimAuto=true,
 		InstantCompleteClinicJob=true, ExecuteOperatorCommand=true, PlaceTransferBid=true,
@@ -62,7 +67,7 @@ script SupportInquiryPolicyLogic extends Logic
 
 	method boolean ValidIncidentFields(table data)
 		-- Optional fields keep older clients/tickets compatible; client clocks are untrusted hints.
-		if data.incidentTime~=nil and (type(data.incidentTime)~="string" or #data.incidentTime>240) then return false end
+		if data.incidentTime~=nil and (type(data.incidentTime)~="string" or #data.incidentTime>self:GetPolicy().INCIDENT_TEXT_BYTES) then return false end
 		local captured=data.clientCapturedAtUtcMs
 		return captured==nil or (type(captured)=="number" and captured==captured and captured>=1
 			and captured<=253402300799999 and captured==math.floor(captured))
@@ -75,8 +80,9 @@ script SupportInquiryPolicyLogic extends Logic
 
 	method table SanitizeDiagnostics(table entries)
 		-- Validate the bounded collection without a cross-method dispatch per scalar field.
+		local policy = self:GetPolicy()
 		local clean = {}
-		local allowed, window, limit = self.DiagnosticActions, self.WindowSeconds, self.BufferLimit
+		local allowed, window, limit = self.DiagnosticActions, policy.WINDOW_SECONDS, policy.BUFFER_LIMIT
 		local detailFields=self.DetailFields
 		for i, entry in ipairs(entries or {}) do
 			if i > limit then break end
@@ -86,7 +92,7 @@ script SupportInquiryPolicyLogic extends Logic
 				and (entry.status=="OPEN" or entry.status=="REQUEST" or entry.status=="OK" or entry.status=="FAILED" or entry.status=="TIMEOUT") then
 				local count, span = entry.count, entry.spanSeconds
 				if type(count)~="number" or count~=count or count<1 or count>999999 or count~=math.floor(count) then count=1 end
-				if type(span)~="number" or span~=span or span<0 or span>60 or span~=math.floor(span) then span=0 end
+				if type(span)~="number" or span~=span or span<0 or span>policy.DIAGNOSTIC_GROUP_SPAN_SECONDS or span~=math.floor(span) then span=0 end
 				if entry.secondsAgo + span <= window then
 					-- Inline scalar checks avoid thousands of managed method dispatches for a full buffer.
 					local row={}
@@ -97,7 +103,7 @@ script SupportInquiryPolicyLogic extends Logic
 					end
 					if entry.elapsedMs~=nil then
 						local elapsed=entry.elapsedMs
-						row.elapsedMs=(type(elapsed)=="number" and elapsed==elapsed and elapsed>=0 and elapsed<=7200000 and elapsed==math.floor(elapsed)) and elapsed or 0
+						row.elapsedMs=(type(elapsed)=="number" and elapsed==elapsed and elapsed>=0 and elapsed<=(policy.WINDOW_SECONDS * 1000) and elapsed==math.floor(elapsed)) and elapsed or 0
 					end
 					row.action=entry.action row.secondsAgo=math.floor(entry.secondsAgo) row.status=entry.status
 					row.count=row.requestId~=nil and 1 or count row.spanSeconds=row.requestId~=nil and 0 or span
@@ -110,10 +116,10 @@ script SupportInquiryPolicyLogic extends Logic
 
 	method table DecodeCompact(string raw)
 		-- Bounded flat format: no nested JSON, request payload or user text.
-		if type(raw) ~= "string" or #raw > self.AttachmentBytes then return {} end
+		if type(raw) ~= "string" or #raw > self:GetPolicy().ATTACHMENT_BYTES then return {} end
 		local entries = {}
 		for line in string.gmatch(raw, "[^\n]+") do
-			if #entries >= self.BufferLimit then break end
+			if #entries >= self:GetPolicy().BUFFER_LIMIT then break end
 			local base,tail=string.match(line,"^(.-)~(.*)$")
 			local action, status, age, count, span = string.match(base or line, "^([%w_]+)|([A-Z]+)|(%d+)|(%d+)|(%d+)$")
 			if action ~= nil then

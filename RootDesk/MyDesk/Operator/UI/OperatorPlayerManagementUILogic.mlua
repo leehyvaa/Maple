@@ -1,6 +1,14 @@
 @Logic
 script OperatorPlayerManagementUILogic extends Logic
 
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Cache validated operational limits before processing operator requests.
+		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
+
 	property string ListRequestId = ""
 	property string DetailRequestId = ""
 	property string PreviewRequestId = ""
@@ -21,27 +29,38 @@ script OperatorPlayerManagementUILogic extends Logic
 	property table LastRows = {}
 	property string SortField = "expeditionLevel"
 	property string SortDirection = "desc"
+	property any Context = nil
+
+	@ExecSpace("ClientOnly")
+	method void Install(any context)
+		-- Stores the facade-built context (Admin copy/status and workspace visit/apply callbacks) for this session.
+		self.Context = context
+	end
 
 	@ExecSpace("ClientOnly")
 	method string Encode(table value)
+		-- Encodes a request payload to JSON.
 		return _HttpService:JSONEncode(value)
 	end
 
 	@ExecSpace("ClientOnly")
 	method GameRequestBridgeComponent Bridge()
+		-- Returns the authorized request bridge on the local player.
 		local player = _UserService.LocalPlayer
 		return isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
 	end
 
 	@ExecSpace("ClientOnly")
 	method string SafeId(string prefix)
+		-- Builds a colon-free correlation id.
 		return prefix .. "-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RequestDirectory(string mode, string text, string cursor, table filters, string sortField, string sortDirection, integer visit)
 		-- Search mode is explicit. The workspace does not require a code: prefix.
-		if not _OperationsAdminUILogic.CanInspectAccount then return end
+		local ctx = self.Context
+		if ctx == nil or not ctx.CanInspect() then return end
 		local bridge = self:Bridge()
 		if bridge == nil then return end
 		self.SortField = sortField or self.SortField
@@ -53,7 +72,7 @@ script OperatorPlayerManagementUILogic extends Logic
 		self.ListRequestId = self:SafeId("player-list")
 		self.RequestStarted = _UtilLogic.ElapsedSeconds
 		self._T.listVisit = visit or 0
-		local payload = { searchField = field, searchValue = value, pageSize = 25, cursor = cursor or "",
+		local payload = { searchField = field, searchValue = value, pageSize = self:GetPolicy().OPS_PAGE_SIZE, cursor = cursor or "",
 			sortField = self.SortField, sortDirection = self.SortDirection }
 		payload["searchOperator"] = compareOp
 		if #self.Filters > 0 then payload.filters = self.Filters end
@@ -64,11 +83,12 @@ script OperatorPlayerManagementUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RequestList(string searchText, string cursor)
 		-- Legacy callers still map code: to an exact profile search.
+		local ctx = self.Context
 		local text = searchText or ""
 		local mode = "name"
 		if text == "next" then cursor = self.NextCursor text = "" end
 		if string.sub(text, 1, 5) == "code:" then mode = "exact" text = string.sub(text, 6) end
-		self:RequestDirectory(mode, text, cursor, self.Filters, self.SortField, self.SortDirection, _OperatorWorkspaceUILogic.VisitId)
+		self:RequestDirectory(mode, text, cursor, self.Filters, self.SortField, self.SortDirection, ctx ~= nil and ctx.VisitId() or 0)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -83,14 +103,73 @@ script OperatorPlayerManagementUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean IsCommitPending()
+		-- True while a commit request is outstanding.
+		return self.CommitRequestId ~= ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsRequestPending()
+		-- True while a list, detail or audit read is outstanding.
+		return self.ListRequestId ~= "" or self.DetailRequestId ~= "" or self.AuditRequestId ~= ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearApproval()
+		-- Drops any reviewed preview approval.
+		self.PreviewRequestId = ""
+		self._T.previewId = ""
+		self._T.highRisk = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearCommit()
+		-- Drops the outstanding commit correlation.
+		self.CommitRequestId = ""
+		self._T.commitActionId = ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearRequests()
+		-- Drops all outstanding read correlations.
+		self.ListRequestId = ""
+		self.DetailRequestId = ""
+		self.AuditRequestId = ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Invalidate visit-owned reads and preview approval while retaining submitted mutation ids for late-result correlation.
+		self:ClearRequests()
+		self:ClearDetailCache()
+		self:ClearApproval()
+		self.SelectedProfile = ""
+		self.NextCursor = ""
+		self.NextAuditCursor = ""
+		self.ActiveSection = "summary"
+		self.RequestStarted = 0
+		self.LastRows = {}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequestDetailWithContext(string profileCode, string section, string cursor, integer visit, string pageId)
+		-- Records the owning visit/page before issuing the detail read.
+		self._T.detailVisit = visit or 0
+		self._T.detailPage = pageId or ""
+		self:RequestDetail(profileCode, section, cursor)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean MatchesDetailRequest(integer visitId, string pageId)
+		-- True when the stored detail visit/page matches the caller's.
+		return (self._T.detailVisit or 0) == (visitId or 0) and (self._T.detailPage or "") == (pageId or "")
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ShowDetailFailure(string message)
 		-- Keeps the selected account and asks for an explicit refresh after a failed read.
-		if _OperationsAdminUILogic ~= nil and isvalid(_OperationsAdminUILogic.StatusText) then
-			_OperationsAdminUILogic.StatusText.Text = message
-		end
-		if _OperatorWorkspaceUILogic ~= nil and _OperatorWorkspaceUILogic.SetText ~= nil then
-			_OperatorWorkspaceUILogic:SetText("PageHost/GridPage/Coverage", message)
-		end
+		local ctx = self.Context
+		if ctx ~= nil then ctx.SetStatus(message) end
 		log("DE-OPS PLAYER_DETAIL_FAILED profile=" .. tostring(self.SelectedProfile))
 	end
 
@@ -120,43 +199,70 @@ script OperatorPlayerManagementUILogic extends Logic
 		self._T.detailSection = self.ActiveSection
 		_GameRequestBridgeFeatureLogic:RequestGetOperatorPlayerDetail(bridge, self:Encode({ targetProfileCode = profileCode,
 			section = self.ActiveSection, snapshotId = snapshotId, cursor = pageCursor }), self.DetailRequestId)
-		log("DE-OPS PLAYER_DETAIL_REQUEST profile=" .. profileCode .. " section=" .. self.ActiveSection
+		log("DE-OPS PLAYER_DETAIL_REQUEST section=" .. self.ActiveSection
 			.. " reuse=" .. tostring(snapshotId ~= "") .. " recover=" .. tostring(recovering == true))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RequestPreview(string profileCode, string kind, string assetId, string quantity, string reasonText)
+		-- Preview without an associated case id.
+		self:RequestPreviewWithCase(profileCode, kind, assetId, quantity, reasonText, "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequestPreviewWithCase(string profileCode, string kind, string assetId, string quantity, string reasonText, string caseId)
+		-- Requests a reclaim preview for one asset with an optional case id.
 		local bridge = self:Bridge()
 		if bridge == nil then return end
 		self.PreviewRequestId = "player-preview:" .. _UtilLogic:NewGuid()
 		self.RequestStarted = _UtilLogic.ElapsedSeconds
-		_GameRequestBridgeFeatureLogic:RequestPreviewOperatorAssetAction(bridge, self:Encode({ targetProfileCode = profileCode, reason = reasonText,
+		_GameRequestBridgeFeatureLogic:RequestPreviewOperatorAssetAction(bridge, self:Encode({ targetProfileCode = profileCode, reason = reasonText, caseId = caseId,
 			acknowledgeHighRisk = false, assets = { { kind = kind, id = assetId, quantity = quantity } } }), self.PreviewRequestId)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RequestRestore(string sourceOperationId, string reasonText)
+		-- Requests an asset restore for a prior committed operation.
+		local ctx = self.Context
 		local bridge = self:Bridge()
 		if bridge == nil then return end
 		self.RestoreRequestId = "player-restore:" .. _UtilLogic:NewGuid()
 		self.RequestStarted = _UtilLogic.ElapsedSeconds
 		_GameRequestBridgeFeatureLogic:RequestRestoreOperatorAssets(bridge, self:Encode({
 			sourceOperationId = sourceOperationId, reason = reasonText }), self.RestoreRequestId)
-		_OperationsAdminUILogic.StatusText.Text = _OperationsAdminUILogic:Copy("account_loading")
+		if ctx ~= nil then ctx.SetStatus(ctx.Copy("account_loading")) end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RequestCommit(string previewId, boolean acknowledgeHighRisk)
+		-- Commits a reviewed preview once, reusing the asset-action idempotency key when present.
+		local ctx = self.Context
 		local bridge = self:Bridge()
 		if bridge == nil or previewId == nil or previewId == "" then return end
-		if self._T.commitActionId == nil or self._T.commitActionId == "" then self._T.commitActionId = self:SafeId("player-commit") end
-		self.CommitRequestId = self._T.commitActionId
+		if self.CommitRequestId ~= "" then return end
+		if _OperatorAssetActionUILogic ~= nil and _OperatorAssetActionUILogic:HasInFlight()
+			and _OperatorAssetActionUILogic.CurrentActionId ~= self._T.commitActionId then return end
+		local target = ctx ~= nil and ctx.ProfileCode() or ""
+		local actionId = ""
+		if _OperatorAssetActionUILogic ~= nil then
+			actionId = _OperatorAssetActionUILogic:PrepareActionId("RECLAIM", target)
+		else
+			if self._T.commitActionId == nil or self._T.commitActionId == "" then self._T.commitActionId = self:SafeId("player-commit") end
+			actionId = self._T.commitActionId
+		end
+		self.CommitRequestId = actionId
+		self._T.commitActionId = actionId
 		self.RequestStarted = _UtilLogic.ElapsedSeconds
-		_GameRequestBridgeFeatureLogic:RequestCommitOperatorAction(bridge, self:Encode({ previewId = previewId, acknowledgeHighRisk = acknowledgeHighRisk }), self.CommitRequestId)
+		local payload = self:Encode({ previewId = previewId, acknowledgeHighRisk = acknowledgeHighRisk })
+		if _OperatorAssetActionUILogic ~= nil then
+			_OperatorAssetActionUILogic:MarkInFlight(actionId, payload)
+		end
+		_GameRequestBridgeFeatureLogic:RequestCommitOperatorAction(bridge, payload, self.CommitRequestId)
 	end
 
 	@ExecSpace("ClientOnly")
 	method string Cell(string value)
+		-- Normalizes a nil/empty cell to a dash.
 		local text = tostring(value or "-")
 		if text == "nil" then return "-" end
 		return text
@@ -164,6 +270,7 @@ script OperatorPlayerManagementUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string GroupDigits(string text)
+		-- Adds thousands separators to a pure integer string.
 		local digits = string.match(text, "^-?(%d+)$")
 		if digits == nil then return text end
 		local sign = string.sub(text, 1, 1) == "-" and "-" or ""
@@ -187,6 +294,7 @@ script OperatorPlayerManagementUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void EnsureColumns()
+		-- Initializes the default visible numeric columns once.
 		if self.Columns.gold ~= nil then return end
 		self.Columns = { gold = true, dimensionCrystal = true, expeditionToken = true, dimensionCrystalFragment = true,
 			scoutLevel = true, clinicLevel = true, activeCharacters = true, instructors = true }
@@ -194,32 +302,41 @@ script OperatorPlayerManagementUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ToggleColumn(string name)
+		-- Toggles one known numeric column.
 		self:EnsureColumns()
 		if self.Columns[name] == nil then return end
 		self.Columns[name] = not self.Columns[name]
 	end
 
+	@ExecSpace("ClientOnly")
 	method void HideTable()
+		-- Hides the legacy identity/column text panels.
 		if isvalid(self.IdentityText) then self.IdentityText.Entity.Enable = false end
 		if isvalid(self.ColumnText) then self.ColumnText.Entity.Enable = false end
 	end
 
+	@ExecSpace("ClientOnly")
 	method void ShowTable(table rows)
 		-- Identity stays fixed. Chosen numeric columns sit in the horizontal scroller, right aligned.
-		self:EnsureColumns()
-		local order = {
-			{ id = "gold", title = "메소" }, { id = "dimensionCrystal", title = "차원결정" },
-			{ id = "expeditionToken", title = "원정대토큰" }, { id = "dimensionCrystalFragment", title = "조각" },
-			{ id = "scoutLevel", title = "스카우트" }, { id = "clinicLevel", title = "치료소" },
-			{ id = "activeCharacters", title = "대원" }, { id = "instructors", title = "교관" } }
-		local identity = "계정코드 | 원정대명 | 레벨"
+			local ctx = self.Context
+			self:EnsureColumns()
+			local order = {
+				{ id = "gold", title = ctx.Copy("account_col_gold") },
+				{ id = "dimensionCrystal", title = ctx.Copy("account_col_crystal") },
+				{ id = "expeditionToken", title = ctx.Copy("account_col_token") },
+				{ id = "dimensionCrystalFragment", title = ctx.Copy("account_col_fragment") },
+				{ id = "scoutLevel", title = ctx.Copy("account_col_scout") },
+				{ id = "clinicLevel", title = ctx.Copy("account_col_clinic") },
+				{ id = "activeCharacters", title = ctx.Copy("account_col_members") },
+				{ id = "instructors", title = ctx.Copy("account_col_instructors") } }
+			local identity = ctx.Copy("account_identity_header")
 		local columns = ""
 		for _, column in ipairs(order) do
 			if self.Columns[column.id] then columns = columns .. self:PadCell(column.title, false) end
 		end
 		for _, row in ipairs(rows or {}) do
 			local name = row.expeditionName
-			if name == nil or name == "" then name = "(이름 없음)" end
+				if name == nil or name == "" then name = ctx.Copy("account_unnamed") end
 			identity = identity .. "\n" .. self:Cell(row.profileCode) .. " | " .. name .. " | " .. self:Cell(row.expeditionLevel)
 			columns = columns .. "\n"
 			for _, column in ipairs(order) do
@@ -236,31 +353,36 @@ script OperatorPlayerManagementUILogic extends Logic
 		end
 	end
 
+	@ExecSpace("ClientOnly")
 	method string RowLabel(table row)
+		-- Builds a single-line account row label.
+		local ctx = self.Context
 		local name = row.expeditionName
-		if name == nil or name == "" then name = "(이름 없음)" end
+			if name == nil or name == "" then name = ctx.Copy("account_unnamed") end
 		local level = row.expeditionLevel == nil and "?" or tostring(row.expeditionLevel)
 		return tostring(row.profileCode) .. " | " .. tostring(name) .. " | Lv" .. level
 			.. " | gold=" .. tostring(row.gold) .. " | crystal=" .. tostring(row.dimensionCrystal)
 	end
 
-	method void RequestAudit(string mode)
+	@ExecSpace("ClientOnly")
+	method void RequestAudit(string mode, string cursor)
 		-- KST text is converted to UTC before the server compares audit timestamps.
+		local ctx = self.Context
 		local bridge = self:Bridge()
 		if bridge == nil then return end
-		local request = { cursor = "" }
-		if mode == "next-audit" then request.cursor = self.NextAuditCursor
-		else
+		local request = { cursor = cursor or "" }
+		if request.cursor == "" and mode == "next-audit" then request.cursor = self.NextAuditCursor
+		elseif request.cursor == "" then
 			local fromText = string.match(mode or "", "from:(%d%d%d%d%-%d%d%-%d%d %d%d:%d%d)")
 			local toText = string.match(mode or "", "to:(%d%d%d%d%-%d%d%-%d%d %d%d:%d%d)")
 			if fromText ~= nil then
-				local parsed = _OperationsAdminUILogic:ParseDate(fromText)
-				if parsed < 0 then _OperationsAdminUILogic.StatusText.Text = _OperationsAdminUILogic:Copy("invalid_date") return end
+				local parsed = ctx.ParseDate(fromText)
+				if parsed < 0 then ctx.SetStatus(ctx.Copy("invalid_date")) return end
 				request.fromUtcMs = parsed
 			end
 			if toText ~= nil then
-				local parsed = _OperationsAdminUILogic:ParseDate(toText)
-				if parsed < 0 then _OperationsAdminUILogic.StatusText.Text = _OperationsAdminUILogic:Copy("invalid_date") return end
+				local parsed = ctx.ParseDate(toText)
+				if parsed < 0 then ctx.SetStatus(ctx.Copy("invalid_date")) return end
 				request.toUtcMs = parsed
 			end
 			request.targetProfileCode = string.match(mode or "", "target:(%S+)") or ""
@@ -274,14 +396,15 @@ script OperatorPlayerManagementUILogic extends Logic
 		self.AuditRequestId = "player-audit-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
 		self.RequestStarted = _UtilLogic.ElapsedSeconds
 		_GameRequestBridgeFeatureLogic:RequestListOperatorAudit(bridge, self:Encode(request), self.AuditRequestId)
-		_OperationsAdminUILogic.StatusText.Text = _OperationsAdminUILogic:Copy("account_loading")
+		ctx.SetStatus(ctx.Copy("account_loading"))
 	end
 
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnPlayerList(UIPresentationEvent event)
 		if event.Topic ~= "REQUEST_RESULT" or event.Action ~= "ListOperatorPlayers" or self.ListRequestId == "" then return end
-		if not _OperationsAdminUILogic.ScreenRoot.Enable then return end
+		local ctx = self.Context
+		if ctx == nil or not ctx.ScreenEnabled() then return end
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
 		if envelope == nil or envelope.clientActionId ~= self.ListRequestId then return end
 		self.ListRequestId = ""
@@ -289,10 +412,8 @@ script OperatorPlayerManagementUILogic extends Logic
 		if not envelope.ok or payload == nil then
 			if tostring(envelope.code) == "SNAPSHOT_EXPIRED" then
 				self.NextCursor = ""
-				_OperatorWorkspaceUILogic.Cursor = ""
-				_OperatorWorkspaceUILogic.PageStack = {}
 			end
-			_OperatorWorkspaceUILogic:ApplyList(nil, false, tostring(envelope.code), self._T.listVisit or 0)
+			ctx.ApplyList(nil, false, tostring(envelope.code), self._T.listVisit or 0)
 			log("DE-OPS PLAYER_LIST_REJECTED code=" .. tostring(envelope.code))
 			return
 		end
@@ -300,7 +421,7 @@ script OperatorPlayerManagementUILogic extends Logic
 		local scanning = payload.provisional == true
 		if payload.coverage ~= nil and payload.coverage.state == "SCAN_IN_PROGRESS" then scanning = true end
 		self.LastRows = scanning and {} or (payload.rows or {})
-		_OperatorWorkspaceUILogic:ApplyList(payload, true, "OK", self._T.listVisit or 0)
+		ctx.ApplyList(payload, true, "OK", self._T.listVisit or 0)
 		log("DE-OPS PLAYER_LIST_READY rows=" .. tostring(#self.LastRows) .. " complete=" .. tostring(payload.globalSortComplete)
 			.. " scanning=" .. tostring(scanning))
 	end
@@ -309,6 +430,7 @@ script OperatorPlayerManagementUILogic extends Logic
 	@EventSender("LocalPlayer")
 	handler OnPlayerDetail(UIPresentationEvent event)
 		if event.Topic ~= "REQUEST_RESULT" or event.Action ~= "GetOperatorPlayerDetail" or self.DetailRequestId == "" then return end
+		local ctx = self.Context
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
 		if envelope == nil or envelope.clientActionId ~= self.DetailRequestId then return end
 		self.DetailRequestId = ""
@@ -317,43 +439,52 @@ script OperatorPlayerManagementUILogic extends Logic
 		if tostring(envelope.code) == "SNAPSHOT_EXPIRED" and currentSelection then
 			self.SnapshotId = ""
 			self.SnapshotProfileCode = ""
+			-- A fresh snapshot starts from its first batch, not the old grid's page history.
+			if ctx ~= nil and ctx.OnSnapshotExpired ~= nil then
+				ctx.OnSnapshotExpired()
+			elseif ctx ~= nil and ctx.ResetGrid ~= nil then
+				ctx.ResetGrid()
+			end
 			if self._T.detailRetryUsed ~= true then
 				self._T.detailRetryUsed = true
 				log("DE-OPS PLAYER_DETAIL_SNAPSHOT_RETRY profile=" .. tostring(self.SelectedProfile))
 				self:SendDetail(self.SelectedProfile, self.ActiveSection, "", true)
 				return
 			end
-			self:ShowDetailFailure(_OperationsAdminUILogic:Copy("account_failed") .. " 새로고침으로 다시 불러오세요.")
+				self:ShowDetailFailure(ctx.Copy("account_failed") .. " "
+					.. ctx.Copy("account_retry_refresh"))
 			log("DE-OPS PLAYER_DETAIL_SNAPSHOT_EXHAUSTED profile=" .. tostring(self.SelectedProfile))
 			return
 		end
 		if not envelope.ok or payload == nil or payload.targetProfileCode ~= self.SelectedProfile then
-			self:ShowDetailFailure(_OperationsAdminUILogic:Copy("account_failed"))
+			self:ShowDetailFailure(ctx.Copy("account_failed"))
 			return
 		end
 		self.SnapshotId = payload.snapshotId or ""
 		self.SnapshotProfileCode = payload.targetProfileCode or ""
 		self._T.detailRetryUsed = false
-		_OperatorWorkspaceUILogic:ApplyDetail(payload, true, "OK")
-		log("DE-OPS PLAYER_DETAIL_READY section=" .. tostring(payload.section) .. " rows=" .. tostring(payload.returnedCount)
-			.. " profile=" .. tostring(self.SnapshotProfileCode))
+		ctx.ApplyDetail(payload, true, "OK")
+		log("DE-OPS PLAYER_DETAIL_READY section=" .. tostring(payload.section)
+			.. " rows=" .. tostring(payload.returnedCount))
 	end
 
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnPreview(UIPresentationEvent event)
 		if event.Topic ~= "REQUEST_RESULT" or event.Action ~= "PreviewOperatorAssetAction" or self.PreviewRequestId == "" then return end
+		local ctx = self.Context
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
 		if envelope == nil or envelope.clientActionId ~= self.PreviewRequestId then return end
 		self.PreviewRequestId = ""
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
 		if not envelope.ok or payload == nil then
-			_OperationsAdminUILogic.StatusText.Text = tostring(envelope.code)
+			ctx.SetStatus(tostring(envelope.code))
+			ctx.ApplyPreview(nil, false, tostring(envelope.code))
 			return
 		end
 		self._T.previewId = payload.previewId
 		self._T.highRisk = payload.highRisk == true
-		_OperatorWorkspaceUILogic:ApplyPreview(payload, true, "OK")
+		ctx.ApplyPreview(payload, true, "OK")
 		log("DE-OPS RECLAIM_PREVIEW_READY id=" .. tostring(payload.previewId))
 	end
 
@@ -361,24 +492,34 @@ script OperatorPlayerManagementUILogic extends Logic
 	@EventSender("LocalPlayer")
 	handler OnRestore(UIPresentationEvent event)
 		if event.Topic ~= "REQUEST_RESULT" or event.Action ~= "RestoreOperatorAssets" or self.RestoreRequestId == "" then return end
+		local ctx = self.Context
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
 		if envelope == nil or envelope.clientActionId ~= self.RestoreRequestId then return end
 		self.RestoreRequestId = ""
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
-		_OperationsAdminUILogic.StatusText.Text = tostring(envelope.code) .. " / " .. tostring(payload and payload.effectState or "")
-			.. " / " .. tostring(payload and payload.operationId or "")
+		ctx.SetStatus(tostring(envelope.code) .. " / " .. tostring(payload and payload.effectState or "")
+			.. " / " .. tostring(payload and payload.operationId or ""))
 		log("DE-OPS RESTORE_READY code=" .. tostring(envelope.code))
 	end
 
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnCommit(UIPresentationEvent event)
-		if event.Topic ~= "REQUEST_RESULT" or event.Action ~= "CommitOperatorAction" or self.CommitRequestId == "" then return end
+		if event.Topic ~= "REQUEST_RESULT" or event.Action ~= "CommitOperatorAction" then return end
+		local ctx = self.Context
+		local matchId = self.CommitRequestId
+		if (matchId == nil or matchId == "") and _OperatorAssetActionUILogic ~= nil then
+			matchId = _OperatorAssetActionUILogic.CurrentActionId
+		end
+		if matchId == nil or matchId == "" then return end
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
-		if envelope == nil or envelope.clientActionId ~= self.CommitRequestId then return end
+		if envelope == nil or envelope.clientActionId ~= matchId then return end
 		self.CommitRequestId = ""
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
-		_OperatorWorkspaceUILogic:ApplyCommit(payload, envelope.ok, envelope.code)
+		if _OperatorAssetActionUILogic ~= nil then
+			_OperatorAssetActionUILogic:RecordResult(envelope.clientActionId, envelope.ok, envelope.code, payload)
+		end
+		ctx.ApplyCommit(payload, envelope.ok, envelope.code)
 		log("DE-OPS RECLAIM_COMMIT_READY code=" .. tostring(envelope.code))
 	end
 
@@ -386,16 +527,17 @@ script OperatorPlayerManagementUILogic extends Logic
 	@EventSender("LocalPlayer")
 	handler OnAudit(UIPresentationEvent event)
 		if event.Topic ~= "REQUEST_RESULT" or event.Action ~= "ListOperatorAudit" or self.AuditRequestId == "" then return end
+		local ctx = self.Context
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
 		if envelope == nil or envelope.clientActionId ~= self.AuditRequestId then return end
 		self.AuditRequestId = ""
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
 		if not envelope.ok or payload == nil then
-			_OperationsAdminUILogic.StatusText.Text = tostring(envelope.code)
+			ctx.SetStatus(tostring(envelope.code))
 			return
 		end
 		self.NextAuditCursor = payload.nextCursor or ""
-		_OperatorWorkspaceUILogic:ApplyAudit(payload, true, "OK")
+		ctx.ApplyAudit(payload, true, "OK")
 		log("DE-OPS AUDIT_READY rows=" .. tostring(payload.knownCount))
 	end
 end

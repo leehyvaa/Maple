@@ -1,5 +1,13 @@
 @Logic
 script SupportInquiryStorageLogic extends Logic
+
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Reuse the validated public support policy without querying storage or datasets per event.
+		if self.PolicyRules == nil then self.PolicyRules = _SupportPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
 	property string StorageName = "DE_SUPPORT_INQUIRIES_V1"
 	property integer CleanupTimer = 0
 
@@ -7,9 +15,12 @@ script SupportInquiryStorageLogic extends Logic
 	method table CheckQuota(string profile, number now)
 		-- One account-owned record survives reconnects; the authenticated request queue
 		-- serializes submissions and Write commits this counter with the ticket atomically.
-		if not _OperatorAccountInspectionLogic:IsProfileCode(profile) then return {ok=false,code="AUTH_INVALID"} end
+		if not _OperatorProfileCodeLogic:IsValid(profile) then return {ok=false,code="AUTH_INVALID"} end
 		local key="quota:"..profile
+		local observation=nil
+		pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation("SUPPORT_READ","GetAndWait",nil,1,"",1) end)
 		local code,raw=_DataStorageService:GetGlobalDataStorage(self.StorageName):GetAndWait(key)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,code,raw or "") end)
 		if code~=0 and code~=1000002 then return {ok=false,code="STORAGE_READ_FAILED"} end
 		local day=math.floor((now+32400000)/86400000)
 		local quota={schemaVersion=1,day=day,count=0,lastAcceptedUtcMs=0}
@@ -22,8 +33,8 @@ script SupportInquiryStorageLogic extends Logic
 			quota=value
 			if quota.day~=day then quota.day=day quota.count=0 end
 		end
-		if quota.count>=10 then return {ok=false,code="DAILY_LIMITED"} end
-		if quota.lastAcceptedUtcMs>0 and now-quota.lastAcceptedUtcMs<30000 then return {ok=false,code="RATE_LIMITED"} end
+		if quota.count>=self:GetPolicy().DAILY_LIMIT then return {ok=false,code="DAILY_LIMITED"} end
+		if quota.lastAcceptedUtcMs>0 and now-quota.lastAcceptedUtcMs<self:GetPolicy().SUBMIT_COOLDOWN_MS then return {ok=false,code="RATE_LIMITED"} end
 		quota.count=quota.count+1 quota.lastAcceptedUtcMs=now
 		return {ok=true,code="OK",key=key,value=quota}
 	end
@@ -61,9 +72,13 @@ script SupportInquiryStorageLogic extends Logic
 		if code~=0 or pages==nil then return {ok=false,code="STORAGE_READ_FAILED"} end
 		local values={}
 		while true do
-			for _,item in ipairs(pages:GetCurrentPageDatas()) do values[item.KeyInfo.Key]=item.Value end
+			local rows=pages:GetCurrentPageDatas()
+			pcall(function() _DiagnosticLogLogic:ObserveStorageReadPage(observation,rows,pages.IsLastPage) end)
+			for _,item in ipairs(rows) do values[item.KeyInfo.Key]=item.Value end
 			if pages.IsLastPage then break end
+			pcall(function() _DiagnosticLogLogic:BeginStoragePageObservation(observation) end)
 			local nextCode=pages:LoadNextPageAndWait()
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation,nextCode,"") end)
 			if nextCode~=0 then return {ok=false,code="STORAGE_READ_FAILED"} end
 			pages:MoveToNextPageAndWait()
 		end
@@ -113,7 +128,7 @@ script SupportInquiryStorageLogic extends Logic
 			header.serverEvidence=nil header.serverResponses=nil header.diagnostics=nil
 			local lines={} for line in string.gmatch(ticket.diagnosticsCompact or "","[^\n]+") do table.insert(lines,line) end
 			header.diagnosticTotalGroups=#lines
-			while #lines>15 do table.remove(lines,1) end
+			while #lines>self:GetPolicy().INDEX_RETAINED do table.remove(lines,1) end
 			header.diagnosticsCompact=table.concat(lines,"\n") header.previewOnly=true header.blob=manifest
 			headerRaw=_HttpService:JSONEncode(header)
 			if #headerRaw>18000 then return {ok=false,code="INVALID_INPUT"} end
@@ -151,14 +166,14 @@ script SupportInquiryStorageLogic extends Logic
 			local code, pages = _DataStorageService:GetGlobalDataStorage(self.StorageName):GetPagesAndWait("inquiry")
 			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
 			if code ~= 0 or pages == nil then return {ok=false, code="STORAGE_READ_FAILED"} end
-			session = {pages=pages, offset=1, token="", expires=now+300000, storageObservation=observation}
+			session = {pages=pages, offset=1, token="", expires=now+self:GetPolicy().LIST_SESSION_TTL_MS, storageObservation=observation}
 			ownerState.supportInboxCursor = session
 		elseif session == nil or session.token ~= cursor or session.expires < now then
 			return {ok=false, code="CURSOR_EXPIRED"}
 		end
 		local rows, scanned = {}, 0
 		local finished = false
-		while #rows < 5 and scanned < 50 do
+		while #rows < self:GetPolicy().LIST_PAGE_SIZE and scanned < self:GetPolicy().LIST_SCAN_MAX do
 			local items = session.pages:GetCurrentPageDatas()
 			if session.offset > #items then
 				if session.pages.IsLastPage then finished=true break end
@@ -188,8 +203,6 @@ script SupportInquiryStorageLogic extends Logic
 	method table Delete(string key)
 		if not _SupportInquiryPolicyLogic:IsTicketKey(key) then return {ok=false,code="INVALID_INPUT"} end
 		local observation = nil
-		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
-			"SUPPORT_DELETE", "DeleteAndWait", nil, 1, "", 1) end)
 		local header=self:ReadHeader(key)
 		if not header.ok then return header end
 		local storage=_DataStorageService:GetGlobalDataStorage(self.StorageName)
@@ -199,8 +212,14 @@ script SupportInquiryStorageLogic extends Logic
 			if not self:ValidManifest(manifest) then return {ok=false,code="INVALID_STORAGE"} end
 			local keys={key}
 			for i=1,manifest.total do table.insert(keys,"supportblob:"..manifest.id..":"..tostring(i)) end
+			pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation(
+				"SUPPORT_DELETE","TransactDeleteAndWait",nil,#keys,"",1) end)
 			code=storage:TransactDeleteAndWait(keys)
-		else code=storage:DeleteAndWait(key) end
+		else
+			pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation(
+				"SUPPORT_DELETE","DeleteAndWait",nil,1,"",1) end)
+			code=storage:DeleteAndWait(key)
+		end
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
 		return {ok=code==0 or code==1000002, code=(code==0 or code==1000002) and "OK" or "STORAGE_WRITE_FAILED"}
 	end
@@ -225,7 +244,7 @@ script SupportInquiryStorageLogic extends Logic
 			local pages=self._T.sweepPages
 			local items=pages:GetCurrentPageDatas()
 			local now=_UtcSchedulePolicyLogic:NowUtcMs()
-			for i=self._T.sweepOffset, math.min(#items,self._T.sweepOffset+19) do
+			for i=self._T.sweepOffset, math.min(#items,self._T.sweepOffset+self:GetPolicy().CLEANUP_BATCH-1) do
 				local item=items[i]
 				local parsed,ticket=pcall(function() return _HttpService:JSONDecode(item.Value) end)
 				if parsed and type(ticket)=="table" and type(ticket.expiresAtUtcMs)=="number" and ticket.expiresAtUtcMs <= now
@@ -234,7 +253,7 @@ script SupportInquiryStorageLogic extends Logic
 					if not deleted.ok then self._T.sweepPages=nil return end
 				end
 			end
-			self._T.sweepOffset=self._T.sweepOffset+20
+			self._T.sweepOffset=self._T.sweepOffset+self:GetPolicy().CLEANUP_BATCH
 			if self._T.sweepOffset > #items then
 				if pages.IsLastPage then self._T.sweepPages=nil
 				else
@@ -252,7 +271,8 @@ script SupportInquiryStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
-		self.CleanupTimer=_TimerService:SetTimerRepeat(function() self:SweepExpired() end,60,30)
+		-- Retention sweep only; a 10-minute cadence keeps the list read off the per-minute credit budget.
+		self.CleanupTimer=_TimerService:SetTimerRepeat(function() self:SweepExpired() end,self:GetPolicy().CLEANUP_INTERVAL_SECONDS,self:GetPolicy().CLEANUP_DELAY_SECONDS)
 	end
 
 	@ExecSpace("ServerOnly")

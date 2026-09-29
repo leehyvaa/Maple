@@ -20,7 +20,7 @@ const OPS = {
   PARTY_HEAL_MAX_HP_RATE: { params: { value: "rate" }, required: ["value"], note: "최대 HP 대비 비율 회복" },
   PARTY_MAX_HP_DAMAGE_RATE: { params: { value: "rate" }, required: ["value"], note: "최대 HP 대비 비율 피해(원정대 전체)" },
   TARGET_MAX_HP_DAMAGE_RATE: { params: { value: "rate" }, required: ["value"], note: "PARTY_MAX_HP_DAMAGE_RATE와 동일 처리" },
-  DROP_SKILL_STONE: { params: { grade: "string", rate: "rate" }, required: ["grade", "rate"], note: "스킬석 보류 보상 +1. grade=COMMON|RARE|EPIC|LEGENDARY|ULTIMATE" },
+  DROP_SKILL_STONE: { params: { rate: "rate" }, required: ["rate"], note: "이벤트 스킬석 +1. 등급은 행에 적지 않고 정산 때 해당 던전 일반 몬스터의 스킬 등급을 따른다" },
   ROLL_EQUIPMENT_DROP: { params: { count: "integer" }, required: ["count"], note: "장비 굴림 횟수 추가(최소 1)" },
   ROLL_EQUIPMENT_DROP_KEEP_HIGHEST: { params: { count: "integer" }, required: ["count"], note: "count회 굴려 최상위 1개 유지. JSON 키는 rolls" },
   ROLL_INJURY: { params: { cause: "string" }, required: ["cause"], note: "부상 판정 예약. 최초 원인만 기록" },

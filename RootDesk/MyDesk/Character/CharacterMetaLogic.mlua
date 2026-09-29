@@ -88,8 +88,15 @@ script CharacterMetaLogic extends Logic
 	method void ReceiveMetaResult(string operation, boolean ok, string code, string payloadJson)
 		-- Publishes the character-meta result and invalidates the general snapshot after any mutation channel.
 		self.ClientSequence += 1
-		_UIPresentationEventBusLogic:Publish("CHARACTER_META_RESULT", operation, _HttpService:JSONEncode({
-			ok = ok, code = code, payloadJson = payloadJson or "", sequence = self.ClientSequence }))
+		local player = _UserService.LocalPlayer
+		if isvalid(player) then
+			local event = UIPresentationEvent()
+			event.Topic = "CHARACTER_META_RESULT"
+			event.Action = operation or ""
+			event.PayloadJson = _HttpService:JSONEncode({
+				ok = ok, code = code, payloadJson = payloadJson or "", sequence = self.ClientSequence })
+			player:SendEvent(event)
+		end
 		log("DE-GDD09 CLIENT_RESULT operation=" .. operation .. " ok=" .. tostring(ok) .. " code=" .. code)
 	end
 

@@ -579,7 +579,7 @@ def _skill_build_value(state: dict[str, Any], target: dict[str, Any], snapshot: 
     character_id = str(target.get("character_id", target.get("characterId", "")))
     if character_id:
         rows = [row for row in rows if str(row.get("characterId", "")) == character_id]
-    required = [str(skill_id) for skill_id in target.get("skill_ids", []) if str(skill_id)]
+    required = [requirement for requirement in target.get("skill_ids", []) if requirement]
     if not required:
         return None
     required_count = int(target.get("character_count", 1) or 1)
@@ -594,10 +594,16 @@ def _skill_build_value(state: dict[str, Any], target: dict[str, Any], snapshot: 
             continue
         metadata = character.get("skillSlotMetadata") if isinstance(character.get("skillSlotMetadata"), dict) else {}
         found_all = True
-        for skill_id in required:
+        for requirement in required:
+            skill_id = str(requirement.get("skill_id", "")) if isinstance(requirement, dict) else str(requirement)
+            # Per-skill conditions supplement the build-wide constraints.
+            skill_mastery = max(minimum_mastery, int(requirement.get("min_mastery", 1))) if isinstance(requirement, dict) else minimum_mastery
+            skill_slot = str(requirement.get("slot", "")) if isinstance(requirement, dict) else ""
             matching_slots = [slot for slot, equipped in slots.items() if equipped == skill_id]
             if exact_slot:
                 matching_slots = [slot for slot in matching_slots if slot == exact_slot]
+            if skill_slot:
+                matching_slots = [slot for slot in matching_slots if slot == skill_slot]
             if snapshot is not None:
                 from .player_policies import _slot_accepts_skill
                 matching_slots = [slot for slot in matching_slots
@@ -605,13 +611,13 @@ def _skill_build_value(state: dict[str, Any], target: dict[str, Any], snapshot: 
             if not matching_slots:
                 found_all = False
                 break
-            if minimum_mastery > 1:
+            if skill_mastery > 1:
                 levels = []
                 for slot in matching_slots:
                     entry = metadata.get(slot)
                     if isinstance(entry, dict) and isinstance(entry.get("masteryLevel"), (int, float)):
                         levels.append(int(entry["masteryLevel"]))
-                if not levels or max(levels) < minimum_mastery:
+                if not levels or max(levels) < skill_mastery:
                     found_all = False
                     break
         if found_all:
@@ -675,7 +681,9 @@ def _engraving_build_value(snapshot: Any, state: dict[str, Any], target: dict[st
             continue
         occupied = [socket for socket in sockets if isinstance(socket, dict) and socket.get("occupied") is True]
         ok = True
-        used: set[int] = set()
+        # Keep all viable assignments across the equipment's three sockets:
+        # a broad requirement must not consume a later exact-tier/index match.
+        assignments: set[frozenset[int]] = {frozenset()}
         for requirement in requirements:
             if isinstance(requirement, str):
                 option = requirement
@@ -688,9 +696,9 @@ def _engraving_build_value(snapshot: Any, state: dict[str, Any], target: dict[st
                 break
             if minimum and minimum not in tier_ranks:
                 return None
-            match_index = None
+            matching_indices = []
             for index, socket in enumerate(occupied):
-                if index in used or str(socket.get("optionType", "")) != option:
+                if str(socket.get("optionType", "")) != option:
                     continue
                 tier = str(socket.get("tier", "")).upper()
                 if tier not in tier_ranks:
@@ -704,12 +712,12 @@ def _engraving_build_value(snapshot: Any, state: dict[str, Any], target: dict[st
                         continue
                     if requirement.get("socket_index") is not None and socket.get("socketIndex") != requirement["socket_index"]:
                         continue
-                match_index = index
-                break
-            if match_index is None:
+                matching_indices.append(index)
+            assignments = {used | {index} for used in assignments
+                           for index in matching_indices if index not in used}
+            if not assignments:
                 ok = False
                 break
-            used.add(match_index)
         if ok and requirements:
             return True
     return False
@@ -1577,7 +1585,9 @@ def _simulate_account(snapshot: Any, adapter: Any, scenario: dict[str, Any], pro
                     account_clock_advance_ms = max(0, event_ms - cursor_ms) if completed or paused else 0
                     declared_user_ms = (max(0, end_ms - cursor_ms) if paused
                                         else planned_activity_ms if completed else 0)
-                    engine_overrun_ms = (max(0, int(source_completed_ms) - declared_end_ms)
+                    if completed and resumed and declared_user_ms == 0:
+                        declared_user_ms = min(account_clock_advance_ms, max(0, end_ms - cursor_ms))
+                    engine_overrun_ms = (max(0, int(source_completed_ms) - (cursor_ms + declared_user_ms))
                                          if completed else 0)
                     if completed or paused:
                         _sync_run_energy(before, state, energy_tracker, cursor_ms, event_ms,
@@ -1734,7 +1744,9 @@ def _simulate_account(snapshot: Any, adapter: Any, scenario: dict[str, Any], pro
                 account_clock_advance_ms = max(0, event_ms - cursor_ms) if completed or paused else 0
                 declared_user_ms = (max(0, end_ms - cursor_ms) if paused
                                     else planned_activity_ms if completed else 0)
-                engine_overrun_ms = (max(0, int(source_completed_ms) - declared_end_ms)
+                if completed and resumed and declared_user_ms == 0:
+                    declared_user_ms = min(account_clock_advance_ms, max(0, end_ms - cursor_ms))
+                engine_overrun_ms = (max(0, int(source_completed_ms) - (cursor_ms + declared_user_ms))
                                      if completed else 0)
                 if completed or paused:
                     _sync_run_energy(before, state, energy_tracker, cursor_ms, event_ms,

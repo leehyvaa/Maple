@@ -41,20 +41,20 @@ script ChampionsBracketDomainLogic extends Logic
 		end
 		local safeLeague = league or registration.league or "TRACK_A"
 		if (registration.finalsMatchesPlayed or 0) > 0 then
-			local placement = (registration.finalPlacement or 0) > 0 and registration.finalPlacement or 6
+			local placement = (registration.finalPlacement or 0) > 0 and registration.finalPlacement or _ChampionsLeaguePolicyLogic:GetRuleInteger("MATCH_PLAYER_COUNT")
 			return { stageId = "FINALS", placement = placement,
 				rewardTier = _ChampionsLeaguePolicyLogic:GetRewardTier(safeLeague, "FINALS", placement) }
 		elseif registration.qualifiedFinals == true then
 			-- Unplayed Finals participant guarantee: 6th place baseline
-			return { stageId = "FINALS", placement = 6,
-				rewardTier = _ChampionsLeaguePolicyLogic:GetRewardTier(safeLeague, "FINALS", 6) }
+			return { stageId = "FINALS", placement = _ChampionsLeaguePolicyLogic:GetRuleInteger("MATCH_PLAYER_COUNT"),
+				rewardTier = _ChampionsLeaguePolicyLogic:GetRewardTier(safeLeague, "FINALS", _ChampionsLeaguePolicyLogic:GetRuleInteger("MATCH_PLAYER_COUNT")) }
 		elseif (registration.mainMatchesPlayed or 0) > 0 or registration.qualifiedMain == true then
 			-- Unplayed Main tournament participant guarantee or main dropped
-			local placement = (registration.mainBestPlacement or 0) > 0 and registration.mainBestPlacement or 6
+			local placement = (registration.mainBestPlacement or 0) > 0 and registration.mainBestPlacement or _ChampionsLeaguePolicyLogic:GetRuleInteger("MATCH_PLAYER_COUNT")
 			return { stageId = "MAIN_TOURNAMENT", placement = placement,
 				rewardTier = _ChampionsLeaguePolicyLogic:GetRewardTier(safeLeague, "MAIN_TOURNAMENT", placement) }
 		elseif (registration.prelimMatchesPlayed or 0) > 0 then
-			local placement = (registration.prelimBestPlacement or 0) > 0 and registration.prelimBestPlacement or 6
+			local placement = (registration.prelimBestPlacement or 0) > 0 and registration.prelimBestPlacement or _ChampionsLeaguePolicyLogic:GetRuleInteger("MATCH_PLAYER_COUNT")
 			return { stageId = "PRELIMINARY", placement = placement,
 				rewardTier = _ChampionsLeaguePolicyLogic:GetRewardTier(safeLeague, "PRELIMINARY", placement) }
 		end

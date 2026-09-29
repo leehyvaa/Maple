@@ -1,5 +1,71 @@
 # 성장·경제·플레이타임 분석 도구
 
+최신 아이템 밸런싱 정책은 [POWER_BALANCE.md](POWER_BALANCE.md)를 따른다. 장비는 **전투+범용유틸+테마전용활성유틸/2≤총예산**으로1.2배성장을우선하고전투는참고한다. 스킬은실제단독70%·시너지30%와독립시드에서1.5배성장을맞춘다. 유틸을포함한집단평균을정수로반올림해프론트점수로쓰며개별총가치±20%를검사한다. 장비는슬롯별절대예산을보존한 `EQUIPMENT_<SLOT>_LEVEL`을사용한다. Lv×25와프론트부상보정은폐기했다. 실제부상및매칭안전규칙은그대로다. `power_display_calibration`은평균을검증/발행하고 `power_skill_survey`는음수값도빠짐없이포함한156스킬의완전한모집단평균을측정한다. 개별아이템/스킬값은프론트에서공개하지않는다.
+
+전투력 배분 검토는 [전투력 시뮬레이터](POWER_SIMULATOR.md)를 사용한다.
+현재 mLua 캐릭터·장비·전투 함수를 실행해 1v1/3v3, 스탯·무기 레벨·스킬 등급·개수의
+통제 비교와 등급 내 이상치를 출력한다. 현재 고정 진입점은 `SimulationReports/combat-power-value/index.html`이다.
+[`power_value`](POWER_VALUE.md)는 단독 기여 70%와 별도 검증 시드에서 측정한 시너지 고점 기여 30%를 합산한다.
+단독·고점 원점수, 고점을 만든 조합, 재현 여부와 잠정 상태를 함께 제공하며 게임 점수에 자동 적용하지 않는다.
+`power_study`는 여러 성장·스탯 분배·장비·스킬·동료 조건에서 짝비교 평균과 편차,
+스킬 개수의 무작위 합법 장착 순서, 네 구성 시너지, 반복 이상치의 ID별 중복 제거 목록을 제공한다.
+기존 `power_study`는 완료 조건 체크포인트 재개와 기준 상대를 고정한 수치 후보 비교를 지원한다.
+호스트 PvP 실험의 대칭화 조건과 표본 한계를 결과에 남기며 게임 수치를 자동 적용하지 않는다.
+
+## 활동 경험치 전환 (2026-09-22)
+
+루트의 `SimulationReports/index.html`은 한글 성장 밸런스 연구실이다. `SimulationReports/새로고침.cmd` 또는 `python -B -m tools.msw.balance.workbench`로 현재 입력 자료를 다시 만든다. 작업대는 읽은 스냅샷을 출력 직전에 다시 검증하며, 입력이 바뀌었으면 기존 고정 보고서를 덮어쓰기 전에 실패한다. 날짜별 예상 성장과 DB 수치 조정을 제공하며 저장한 JSON은 기존 `overlay` 명령과 호환된다. 화면 계산은 행동량 가정을 적용하는 수학적 예상이며 실제 전투·에너지·장비·부상 시뮬레이션은 아니다.
+
+새 규칙은 채광·몬스터·보스 경험치를 `dungeonExperience`에 누적한 뒤 탈출 보존율을 한 번 적용한다. `runtime_adapter`는 `xpCargoSources.experienceSettlement`와 원본 활동 장부를 함께 내보낸다. 옛 스냅샷은 원래 규칙을 유지하며 새 `DungeonExperienceLogic`을 혼합하지 않는다.
+
+`good_player_model`은 새 규칙에서 전리품 경험치를 계산하지 않는다. 기준 코호트와 분석 스냅샷이 다르면 재실행하도록 거부한다. 동일 스냅샷 내 등급 확장은 관측 처치량과 몬스터 풀 가중치, 채광·보스 기본량 비율을 이용하는 근사다. 경험치 DB를 바꾼 후보는 실제 탐험 기준 자료부터 재생성한다. 기존 10일·30일 코호트는 새 규칙의 검증 자료가 아니다.
+
+계산 시작과 최종 보고서 저장 직전에 스냅샷 해시를 검증한다. 계산 중 스냅샷 입력 파일이 바뀌면 결과를 저장하지 않고 오류로 종료하며, 출력 폴더가 새로 생기거나 기존 보고서가 덮어써지지 않는다. 회귀 검증: `python -B -m unittest tools.msw.balance.tests.test_good_player_publication -v`.
+
+기준 코호트도 완료 상태만 믿지 않고 모든 계획 계정의 확정 파일 해시와 탐험 사건의 순번·건수를 검증한다. `account.json` 또는 `events.jsonl.gz`가 확정 후 바뀌었거나 검증에 필요한 명세가 없으면 예상 성장 계산에 사용하지 않는다. 계산 중 기준 manifest가 바뀌거나 저장 직전 파일 해시가 달라진 경우에도 새 결과를 게시하지 않아 기존 보고서를 보존한다. 원본 자료를 자동 수정하거나 해시를 다시 매겨 수용하지 않으며, 손상된 기준 자료는 정상 보관본을 사용하거나 실제 기준 코호트를 재실행해야 한다. 이 검사는 입력 무결성 확인이며 외부 동시 쓰기를 잠그는 기능은 아니다.
+
+이 모델의 접속은 창 길이와 무관하게 보유 에너지를 소진하되, `start_utc_ms + horizon_days × 24시간` 안에 완료할 수 있는 탐험만 계산한다. 마지막 탐험이 기간을 넘기면 그 탐험의 비용·보상·성장을 미리 반영하지 않는다. 자연 회복량이 입장 비용 이상이어도 관측 종료에서 멈추며, 긴 접속이 이미 지나간 다음 날짜의 접속 시각은 다시 실행하지 않는다. 일반적인 짧은 탐험에서는 원정대 레벨업 에너지와 탐험 중 자연 회복분을 같은 접속에서 사용하는 동작을 유지한다.
+
+접속 시작은 하루의 모든 `login_windows`를 시각순으로 적용한다. 주말에는 기준 날짜와 `calendar_timezone_offset_minutes`(기본 +540분)로 선택한 `weekend_login_windows`가 평일 일정을 대체하며, 빈 일정이나 `absent_days`에는 접속을 만들지 않는다. 오전 소진 이후 저녁까지 자연 회복한 에너지도 다음 접속에서 사용한다. 일일 에너지 교환 한도는 접속마다 초기화하지 않고, 월정액 일일 지급도 기존 게임 날짜 기준의 중복 방지를 유지한다. 이전 예상 보고서는 자동 갱신되지 않으므로 다중·주말 접속이 있는 결과는 모델을 다시 실행해야 한다.
+
+## 기대값 모델 `ev_model` 확장 (2026-09-27)
+
+시나리오 루트와 프로필에 `ev_model`을 넣으면 good-player 모델이 아래 규칙으로 동작한다. 없으면 기존 동작과 같다.
+
+- **던전 선택**: `clear_curve`(전투력 비율 → 4연전 완주율)를 등급별로 보간해 `min_clear_rate` 이상인 가장 높은 던전을 고른다. 곡선은 `dungeon_combat_bench`의 16개 성장 상태 × 20던전 측정값에 단조 보정을 적용한 것이다. 승급 재료 던전은 `material_min_clear_rate`를 쓴다.
+- **탈출 확률**: `escape_base`(프로필 값, 없으면 CLI `--safe-escape-probability`) × 전투 계수. 보존율·장비·재료·골드도 탐험별 탈출 확률로 계산한다. 활동 경험치의 탈출 분기는 기준 코호트의 실제 탈출 표본을 쓴다.
+- **야영 탈출 모델 `escape_model`** (`clear_curve`보다 우선): 플레이어·AI 모두 전투 후 야영으로 HP를 채우므로 연전 누적 대신 **풀피 단일 전투 승률**을 쓴다. 전투 계수 = Π역할 `(1 − loss_failure_share × (1 − win_역할(r)))^battles_per_run[역할]`. `win_curves`는 역할(`normal`/`elite`/`rival`)별 `default`·`by_grade` 곡선, `r`은 파티 전투력 ÷ 권장 전투력이다. `escape_base`는 전투와 무관한 실패(항구 미발견·보급 고갈)를 뺀 기본 탈출률로, 사람 프로필은 권장 전투력에서 하급 탈출이 80%가 되도록 정하고(현재 0.853), AI 프로필은 성향별 실측값을 넣는다. 곡선만 바꿔 다시 계산하면 되므로 성향·밴드 조정마다 시뮬레이션을 다시 돌릴 필요가 없다.
+  - **`loss_failure_curve`**(있으면 `loss_failure_share` 대신 사용): 전투력 비율별 패배→실패 비율. 약할수록 한 번 진 전투가 전멸·실패로 이어지므로 비율이 오를수록 감소해야 한다(스키마가 검사). 고정 φ를 쓰면 권장의 1/3 전투력으로 첫날 중급·둘째 날 최상급에 들어가는 비현실적 결과가 나온다.
+  - 현재 측정값(2026-09-28 재밸런스 후, `scenarios/ev_profiles_365.json`, 상세 `ev_profiles_365.evidence.json`): 사냥 성향 36회 기준 탐험당 일반 1.78·정예 1.03전, 사람 라이벌 조우 0.3회/탐험(선언 가정). 시작 파티 1,644. 실측 탈출: 하급 숲(비율 1.03) 1.0, 하급 유적(0.84) 0.917, 하급 설원·수중(0.73/0.57) 1.0, 중급 숲(0.51) 0.583, 중급 설원(0.46) 0.917, 상급 숲(0.40) 0.083, 최상급 숲(0.28) 0.25. 12회 표본의 잡음으로 φ 단조 회귀가 두 점(0.336→0.508, 0.688 이상→0.454)으로 뭉쳤다. 라이벌 곡선은 `DEFAULT_PROFILE_COMBAT_PERCENT` 172에서 권장=파티 슬롯 평균 0.626(LOW 0.798 / SIMILAR 0.498 / HIGH 0.193). AI 성향별 하급 숲 탈출률은 MONSTER_HUNT·BALANCE·PARTY_HUNT·TREASURE·TREASURE_HUNTER 1.0, BOSS 0.25(4회 중 3회가 전투 없이 시간 초과)다.
+  - 기준 코호트는 제품의 EPHEMERAL_RUN_V1(자동 탐험 RAM 전용) 경로로 돈다. 접속 종료 시 진행 중이던 자동 탐험은 제품 규칙대로 포기되며(`EPHEMERAL_ABANDONED_ON_DISCONNECT`, 코호트 1,020회 중 26회), 이런 탐험은 표본에서 빠진다.
+  - 성향 곡선을 다시 만들 때: `dungeon_combat_bench`(`--rival-ratios`는 라이벌만 측정하므로 몬스터 곡선은 옵션 없이 따로 실행) → 등급별 단조 곡선, 캠핑 AI 탐험 배치 → 전투 수·φ·성향별 `escape_base`.
+- **시간**: `run_minutes_by_grade`의 등급별 탈출/실패 분을 탈출 확률로 가중한다. 프로필 `daily_play_minutes`는 하루 누적 플레이 상한이다. 현재 표는 수동 조작 1명령 2.5초(선언 가정), 탐험 1회 진입·결과 30초, 턴당 행동 0.35회(추적 36행동/102턴), 하급 탈출 90.5턴(2026-09-28), 등급별 포트 개방 360/420/480/540틱 비례, 전투는 등급별 중앙 틱×50ms, 실패는 탈출의 0.8배다: 하급 1.83분, 중급 2.14분, 상급 2.40분, 최상급 2.61분.
+- **원정대 레벨**: `ExpeditionProgressionDomainLogic.RequiredXp`(BASE + STEP × L, 소프트캡 이후 배율)와 `ENERGY_HOLD_MAX` 상한을 그대로 따른다. 옛 카탈로그는 `L × STEP`을 유지한다.
+- **에너지 구매**: 프로필 `energy_purchase_bundles_per_day`·`daily_crystal_income`, 제품 규칙 `ENERGY_PURCHASE_AMOUNT`/`ENERGY_PURCHASE_CRYSTAL_COST`/`ENERGY_HOLD_MAX`. 에너지가 떨어졌을 때 그날 남은 묶음·보유 결정·보유 상한 안에서 산다. `monthly_pass_renew`는 월정액을 만료 때마다 갱신한다.
+- **예비 분대 `reserve_squad`**: 승급 작업 중인 대원은 탐험에 보낼 수 없다(`CharacterDataComponent.GetEligibility` → `GetExpeditionEligibility`). 이 항목이 없으면 승급 기간(3·6·9·12시간) 내내 탐험 0회로 계산되고, 있으면 시작 파티 전투력 × `power_ratio`의 예비 3인이 그동안 에너지를 쓴다. 예비 탐험은 원정대 경험치·골드·재료·장비 드롭을 주고, 주력 캐릭터 경험치와 예비 대원 자체 성장은 계산하지 않는다(보수적). 행별 `squad`, 일별 `reserve_runs`, 요약 `reserve_squad_runs`로 구분한다.
+- **보스 도전 `boss_attempt`**(2026-09-28 채택): 승급 정수는 보스 전용이고 코호트 AI는 보스를 잡지 않으므로, 승급 재료가 부족하면 사람이 **그 정수 등급·테마의 던전**에서 일반 보스를 한 소대로 최대 3회 재도전한다고 선언한다(던전 인스턴스 안에서 보스 HP 유지, 부상 없음→경상→중상). `kill_curve`는 `ev_pipeline/boss_retry_bench.py` 실측(20던전 × 권장의 60~150% × 16시드)의 3차까지 처치율이며, 권장 전투력에서 0.65~0.78, 110%에서 1.0, 90%에서 0.06~0.14다. 처치율이 `min_kill_rate`(0.5) 이상인 던전만 재료 던전으로 고르고, 3패하면 중상 소대는 실패(`failed_escape` 0)로 본다. 도전 시간은 `attempt_seconds_by_grade`(시도당 중앙 전투 틱 × 50ms)를 더한다. 보스 활동 경험치와 탐험 후 부상 치료는 계산하지 않는다(보수적). 요약 `boss_attempt_runs`·`boss_expected_kills`.
+- **드롭 각인**(`ev_model`이 있으면 항상): 처치당 `MonsterDropData`의 `engraving_scroll*` 기대 개수 × 보존율을 누적한다. 주문서 1장은 소켓 하나를 `RollEngravingTier`로 다시 굴리고 기존 티어 이상만 남기므로(`max(oldRank, newRank)`), 소켓당 n회면 티어 k 확률이 F(k)^n − F(k−1)^n이다. 대원당 무기·방어구·장신구 × 3소켓에 고르게 나눈 기대 전투력을 쓰고, 선언 예산(`engraving`)과 둘 중 큰 값을 적용한다. 정제석(상점)과 옵션 종류는 계산하지 않는다. 요약 `drop_engraving_scrolls`.
+- **각인**: `engraving`의 등급(T7 등) 소켓당 `EngravingRuleData.powerScore`를 하루 `sockets_per_day`씩 채우는 예산 가정이다. 비용·실패 확률은 계산하지 않는다.
+- **보호 재조정 메소 소비**(2026-09-29): 처치당 `engraving_refine_stone` 기대 개수 × 보존율을 쌓고, 다음 승급 골드 비용 × 대원 수를 남긴 뒤 `SkillSystemRuleData.ENGRAVING_PROTECTED_REFINE_GOLD_COST`(2026-09-29부터 20,000)씩 써서 드롭 각인과 같은 `max(old, new)` 굴림에 더한다. 요약 `engraving_refine_rolls`·`engraving_refine_meso_spent`·`engraving_refine_stones_unspent`. 프로필 `daily_refine_stones`(0~100)는 임무·리그로 매일 받는 정제석을 선언하며(현재 시나리오 3개), 요약 `engraving_refine_stones_daily_income`에 누계를 남긴다. 상점 정제석(차원결정)과 장비 교체 시 각인 계승 비용(`ENGRAVING_INHERIT_GOLD_COST`)은 계산하지 않는다.
+- **마나석(메소) 수입**(2026-09-29 경제 개편): 스냅샷에 `ExplorationNumericRuleData.MANUAL_ITEM_BATTLE_MANA_DROP_CHANCE_BP`가 있으면 새 규칙, 없으면 옛 규칙(전투마다 묶음 + 등급 상승 4%)을 쓴다. 새 규칙은 세 갈래를 더해 정산 환율(`MANA_STONE_EXCHANGE_RATES`)로 메소를 만든다.
+  - 전투 묶음: 기존 묶음 × 드롭 확률(현재 0).
+  - 몬스터 개체별: 승리한 전투의 처치마다 `SettlementRuleData.MONSTER_MANA_DROP_BY_TIER`의 등급 표를 쓴다(`ManaStoneGradeUpDropPolicyLogic.RollForDefeatedMonster`, 모델도 같은 행을 스냅샷에서 읽는다). 표 등급 = max(몬스터 `sourceGradeOrder`, 던전 등급 + 정예 노드면 1)이다. 몬스터 자체에는 일반/정예 구분이 없고, 하급 정예 노드의 종은 중급 던전의 일반 몬스터이므로 같은 표를 쓴다. 최상급 정예 노드만 5등급이다. 현재 1~5등급 마리당 기대 메소는 30/170/350/700/1,400이다. 확정 수량은 그대로, 확률은 floor(확률 × 보상 bp)로 반복 전투(5,000bp)에서 줄어든다. 처치 수는 기준 표본의 보상 대상 처치(상한 60)와 반복 처치, 역할 비율이며, 역할별 몬스터 등급은 목표 던전 풀의 가중치로 평균한다.
+  - 채광: 루트 `mining`(선언 가정) — `activities_per_run`(프로필 `mining_activities_per_run`으로 덮기), 단계 비율 `stage_share`, `score_fraction`, `seconds_per_activity`, `evidence`. ORE 채광 1회는 등급별 표(`ManualRewardSummaryDomainLogic.BuildMiningResourceBundleWithDungeon`)의 확정 수량 + floor(확률 × 단계 보상 bp)(`ExplorationGradeRuleData.stage*RewardBp`, 장애물 패널티 0 가정)다. 기준 코호트의 사냥 AI는 채광을 하지 않으므로(0회/탐험), 선언 횟수에서 표본 평균을 뺀 만큼 채광 경험치(`miningExpMin~Max` × 점수 보너스)도 더하고 탐험 시간에 채광 시간을 더한다. 현재 값은 광석 순회 AI 실측 1.42회/탐험(1·2·3단계 71/24/6%)이다.
+  - 채광 표만 Lua 수치를 옮긴 것이며 `tests/test_mana_income_model.py`가 Lua 소스와 대조한다. Lua를 바꾸면 표도 같이 바꾼다.
+  - 프로필 `daily_meso`는 일일임무 메소(40점 보상 5,000, 출석 + 탐험 완료 1·3회로 도달)를 접속한 날마다 더한다.
+  - 요약 `meso_income_by_source`(`mana_mining`/`mana_monster`/`mana_battle_bundle`/`base_gold`/`daily_mission`, 보존율·월정액 배율 적용 후), `meso_spent_promotion`, `mining_activities_per_run`. 시설 강화(`LifecycleFacilityData.upgradeGold`)·치료 즉시완료·각인 계승 메소는 계산하지 않는다.
+- **숙련 유저 보정**(2026-09-29, 프로필 `ev_model`): `combat_power_multiplier`(0.5~3)는 스킬 시너지로 실전투력이 표시 전투력보다 높다는 가정으로 던전 완주·보스 처치의 전투력 비율에만 곱한다(표시 전투력·던전 권장 비교는 그대로). `boss_join_attempts`(1~10)는 AI 파티가 이미 싸우는 보스에 합류하는 기회 수로 처치율을 1 − (1 − k)^n으로 올린다. `boss_min_kill_rate`는 공유 `boss_attempt.min_kill_rate`를 프로필별로 덮는다. 요약 `combat_power_multiplier`·`boss_join_attempts`. 회귀 `tests/test_skilled_player_model.py`.
+- **표본 공유**: `reference_profile_id`로 다른 기준 프로필의 표본을 쓰고, `ALL`이면 기준 코호트 전체 표본을 합친다. 목록(예: 사냥 프로필 4종)을 주면 그 프로필들의 표본만 합친다. 기준 코호트는 프로필을 다양하게, 복제본은 적게 둔다(`ev_pipeline/reference_cohort_mixed_x3.json`: 사냥 4종 + TREASURE + BALANCE, 각 3복제).
+- **출력**: 보고서 `profiles[].ev_model`에 하루 평균 플레이 분·탐험 수, 접속 종료 사유, 원정대 레벨·승급·등급 첫 진입 일차, 정체 구간(`plateaus`)과 그 병목을 기록한다. `daily_timeline.csv`는 일별 상태와 병목(`CHARACTER_XP`, `PROMOTION_MATERIAL_LOCKED:<재료>`, `POWER_FOR_NEXT_DUNGEON` 등)을 담는다.
+
+- **작업대 보정**: `python -B -m tools.msw.balance.workbench --calibration <good_player_report.json>`은 프로필별 하루 탐험 수·탈출률·중급/상급/최상급 첫 진입 일차를 `SimulationReports` 작업대의 선택 목록으로 넣는다(도달하지 못한 등급은 366일).
+
+회귀 검증: `python -B -m unittest tools.msw.balance.tests.test_good_player_ev_model -v`.
+
+사용자가 최종 결과를 확인하는 고정 진입점은 프로젝트 루트의
+[`SimulationReports/index.html`](../../../SimulationReports/index.html)입니다. 새 최종 보고서를 전달할 때
+이 목록을 함께 갱신합니다. 원본 실행 결과와 상세 파일은 기존 `runs/` 경로에 보존합니다.
+
 이 폴더는 **운영 게임과 분리된 호스트 분석 도구**입니다. 현재 mLua와 CSV를 읽기 전용 스냅샷으로 고정하고,
 실제 계정 생성·탐험·정산·성장 메서드를 호출하여 가상 계정의 상태를 이어갑니다.
 CSV 숫자만 합산한 결과를 플레이 검증이라고 부르지 않습니다. Native MSW/Maker 실행 결과도 아닙니다.
@@ -88,6 +154,7 @@ python -B -m tools.msw.balance cohort-report --out tools/msw/balance/runs/cohort
 재개는 **완료 계정은 재사용하고 미확정 계정은 동일 초기 seed부터 다시 실행**하는 방식입니다.
 중단된 Lua 객체를 복원하거나 계정 중간부터 상수 시간으로 재개하는 기능은 아닙니다.
 source·scenario·tool·bank·계산/디스크 예산이 달라지면 재개를 거부합니다.
+이전 실행이 `INVALIDATED_INPUT_CHANGED_DURING_EXECUTION`이면 입력을 원래 값으로 되돌렸더라도 재개하지 않고 새 출력에서 다시 실행합니다.
 `--max-accounts`는 이번 호출에서 처리할 계정 수만 제한하므로 다음 호출에서 나머지를 이어 실행할 수 있습니다.
 작업량 제한으로 남은 계정, 오류 계정, 기간 내 미달성을 분리하고 전체 예정 계정을 분모에 남깁니다.
 

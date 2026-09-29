@@ -1,5 +1,6 @@
 """Execute authored closing, committed injury projection and map-only loss feedback."""
 import sys
+import csv
 import unittest
 from pathlib import Path
 
@@ -12,9 +13,16 @@ class CombatOutcomeRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.h.load_class('ManualCombatOutcomePresenterLogic', None)
-        self.h.load_class('PlacementCombatPresenterLogic', {'BeginOutro', 'FinishOutro', 'OnUpdate', 'UpdateHealthTrail', 'QueueImpact', 'ReleasePassiveEffects'})
+        self.h.load_class('PlacementCombatPresenterLogic', {'BeginOutro', 'FinishOutro', 'OnUpdate', 'UpdateHealthTrail', 'BuildPresenterContext'})
+        self.h.load_class('PlacementCombatEffectsPresenterLogic', {'Install', 'GetContext', 'QueueImpact', 'ReleasePassiveEffects'})
         self.h.load_class('ManualExplorationProjectionPolicyLogic', {'ProjectClientCombatDefeat'})
         self.h.load_class('ManualRewardSummaryHandoffLogic', {'PresentStaged', 'Consume'})
+        locale = {}
+        for path in (ROOT / 'RootDesk/MyDesk/Data/Catalogs').glob('Locale*Data.csv'):
+            with path.open(encoding='utf-8-sig', newline='') as stream:
+                locale.update({row['Key']: row['ko'].replace('\\n', '\n') for row in csv.DictReader(stream)})
+        self.h.lua.globals()._PresentationCopyCatalogLogic = self.h.lua.table_from(
+            {'Text': lambda _, key: locale.get(key, key)})
         self.h.lua.execute('''
             function isvalid(e) return type(e)=='table' and not e.destroyed end
             function Vector2(x,y) return {x=x,y=y} end
@@ -39,21 +47,33 @@ class CombatOutcomeRegression(unittest.TestCase):
             end
             _SpawnService={SpawnByEntity=function() return entity() end}
             _ManualExplorationProjectionPolicyLogic.SupportApplyInventoryCell=function() end
+            _ManualExplorationInventoryPresentationLogic={ApplyInventoryCell=function() end}
             p=_PlacementCombatPresenterLogic
+            fx=_PlacementCombatEffectsPresenterLogic
+            fx:Install('default', p:BuildPresenterContext())
             p.Units={}; p.Active=true; p.ImpactEffects={}; p.OutcomePanel=entity()
             p.OutroStarted=false; p.OutroFinished=false; p.OutroArmed=false
             p.Generation=1; finished=0; sounds=0
             p.CompletionCallback=function() finished=finished+1 end
             function p:Find() return nil end
-            function p:ResetSkillEffect() end
-            function p:ReleaseMotion() end
-            function p:RestoreLocomotion() end
+            function fx:ResetSkillEffect() end
+            function fx:ReleaseMotion() end
+            function fx:RestoreLocomotion() end
             _AudioCueLogic={Play=function() sounds=sounds+1 end}
             f=_ManualCombatOutcomePresenterLogic
             f.EffectLayer=entity(); f.EffectTemplate=entity(); f.Notice=entity()
             view={Run={runId='RUN'},SessionActive=true,ScreenRoot=entity(),
                 InventoryRows={{resourceId='low_ore',quantity=5}}}
+            view._T={InventoryCellRows={}}
             _ManualExplorationUILogic=view
+            f:Install('default', {
+                GetRun=function() return view.Run end,
+                GetManual=function() return view.Manual end,
+                GetSessionActive=function() return view.SessionActive end,
+                GetTemp=function() return view._T end,
+                GetPlayerParty=function() return view.PlayerParty end,
+                ScreenRoot=view.ScreenRoot,
+                IsPlacementCombatActive=function() return p.Active end })
             f:UseRun('RUN')
         ''')
 
@@ -80,18 +100,18 @@ class CombatOutcomeRegression(unittest.TestCase):
     def test_late_cues_are_consumed_after_outro_and_skip_finishes_once(self):
         self.run_lua('''
             p:BeginOutro({winner='PARTY'})
-            assert(p:QueueImpact({}, {type='DAMAGE',targetId='a',amount=99}))
-            assert(p:QueueImpact({}, {type='HEAL',targetId='a',amount=99}))
+            assert(fx:QueueImpact('default', {type='DAMAGE',targetId='a',amount=99}))
+            assert(fx:QueueImpact('default', {type='HEAL',targetId='a',amount=99}))
             assert(finished==0)
-            assert(p:QueueImpact({}, {type='END',suppressAudio=true}))
-            assert(p:QueueImpact({}, {type='END',suppressAudio=true}))
+            assert(fx:QueueImpact('default', {type='END',suppressAudio=true}))
+            assert(fx:QueueImpact('default', {type='END',suppressAudio=true}))
             assert(finished==1)
         ''')
 
     def test_replacement_during_native_cleanup_cannot_arm_old_outro(self):
         self.run_lua('''
             p.Units.a={}
-            function p:RestoreLocomotion() p.Generation=2; p.Active=false end
+            function fx:RestoreLocomotion() p.Generation=2; p.Active=false end
             p:BeginOutro({winner='PARTY'})
             assert(not p.OutroArmed and finished==0 and sounds==0)
         ''')
@@ -111,6 +131,23 @@ class CombatOutcomeRegression(unittest.TestCase):
             text=f:InjuryText(out)
             assert(text:find('가온 중상',1,true) and text:find('나래 경상',1,true))
             assert(not text:find('다온',1,true))
+        ''')
+
+    def test_missing_member_name_is_localized_only_by_client_presenter(self):
+        self.run_lua('''
+            _PresentationCopyCatalogLogic={Text=function() error('server called client localization') end}
+            local manual={combatDefeatPolicy={algorithm='player-combat-injury-v3'},
+                lastCombatDefeat={battleKey='B'}}
+            local party={snapshots={{injurySeverity='HEAVY'},
+                {characterId='B',displayName='Named',injurySeverity='LIGHT'}}}
+            local projected=_ManualExplorationProjectionPolicyLogic:ProjectClientCombatDefeat(manual,party).latest
+            assert(projected.members[1].displayName==nil and projected.members[1].severity=='HEAVY')
+            assert(projected.members[2].displayName=='Named')
+            -- Native translation is a port; actual client fallback/formatting executes.
+            _PresentationCopyCatalogLogic.Text=function(_,key) return '['..key..']' end
+            local rendered=f:InjuryText(projected)
+            assert(rendered:find('[ui.manual.projection.member_fallback]',1,true))
+            assert(rendered:find('Named',1,true))
         ''')
 
     def test_no_injury_and_unresolved_legacy_are_distinct(self):
@@ -167,6 +204,7 @@ class CombatOutcomeRegression(unittest.TestCase):
             local j=_ExplorationJournalPresenterLogic
             j.Grid={CellSize={x=1264}}; j.RowText=nil
             j.Copy=function(_,key) return key end
+            _GrowthItemCatalogLogic={GetSnapshot=function() return {} end}
             _ManualExplorationPresentationCatalogLogic={GetRecoveredResourcePresentation=function() return {label='철광석'} end}
             local rows=j:BuildJournalRows({{nodeId='N01',kind='RIVAL_LOSS',details={
                 defeat={injuryResolved=true,members={{displayName='전사',severity='LIGHT',newInjury=true}}},

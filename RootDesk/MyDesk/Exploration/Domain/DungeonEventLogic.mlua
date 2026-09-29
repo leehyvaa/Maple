@@ -91,7 +91,7 @@ script DungeonEventLogic extends Logic
 		if triggerId ~= "" and hidden ~= nil and hidden.triggerIds ~= nil and hidden.triggerIds[triggerId] == true then
 			return false
 		end
-		if eventData.id == "evt_dungeon_earthquake" then
+		if eventData.containsEarthquakeOp == true or eventData.id == "evt_dungeon_earthquake" then
 			local earthquakeActive = _ManualExplorationEnvironmentDomainLogic:IsEarthquakeActive(run)
 			if earthquakeActive or #_ManualExplorationEnvironmentDomainLogic:SupportCollectEarthquakeEdgeCandidates(run) < 1 then
 				return false
@@ -209,7 +209,8 @@ script DungeonEventLogic extends Logic
 		local promptLocaleKey = event.promptLocaleKey or ""
 		local containsEmpowerBossOp = (event.containsEmpowerBossOp == true)
 		local requiresBinaryDecision = (promptLocaleKey ~= "")
-		local isForcedSingleAction = (event.id == "evt_dungeon_earthquake" or (event.hiddenBossTriggerId or "") ~= "")
+		local isForcedSingleAction = (event.containsEarthquakeOp == true or event.id == "evt_dungeon_earthquake"
+			or (event.hiddenBossTriggerId or "") ~= "")
 		local hasMultipleChoices = false
 		local choice2Label = ""
 		local choice2LocaleKey = ""
@@ -290,7 +291,7 @@ script DungeonEventLogic extends Logic
 			end
 		end
 		-- Earthquake fires on event-node entry selection, not after the player confirms a choice.
-		if event.id == "evt_dungeon_earthquake" then
+		if event.containsEarthquakeOp == true or event.id == "evt_dungeon_earthquake" then
 			_ManualExplorationEnvironmentDomainLogic:TriggerEarthquake(run)
 		end
 		return activity
@@ -346,17 +347,18 @@ script DungeonEventLogic extends Logic
 		if result.appliedOps == nil then
 			result.appliedOps = {}
 		end
+		local handled = self:SupportApplyCanonicalResourceOp(run, party, activity, operation, result, salt, bpFull, op)
+			or self:SupportApplyCanonicalPartyEffectOp(run, party, activity, operation, result, salt, bpFull, op)
+			or self:SupportApplyCanonicalRevealOp(run, party, activity, operation, result, salt, bpFull, op)
+			or self:SupportApplyCanonicalEncounterOp(run, party, activity, operation, result, salt, bpFull, op)
+		if not handled or result.failureCode ~= nil then
+			if result.failureCode == nil then
+				result.failureCode = "UNSUPPORTED_EVENT_OPERATION"
+				log_error("DE-EVENT UNSUPPORTED_EVENT_OPERATION op=" .. tostring(op))
+			end
+			return
+		end
 		table.insert(result.appliedOps, op)
-		if self:SupportApplyCanonicalResourceOp(run, party, activity, operation, result, salt, bpFull, op) then
-			return
-		end
-		if self:SupportApplyCanonicalPartyEffectOp(run, party, activity, operation, result, salt, bpFull, op) then
-			return
-		end
-		if self:SupportApplyCanonicalRevealOp(run, party, activity, operation, result, salt, bpFull, op) then
-			return
-		end
-		self:SupportApplyCanonicalEncounterOp(run, party, activity, operation, result, salt, bpFull, op)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -366,11 +368,9 @@ script DungeonEventLogic extends Logic
 				or _ExplorationRuleCatalogLogic:GetInteger("START_MAX_SUPPLY_BASE"),
 				(party.supply or 0) + math.floor(operation.value or 0))))
 		elseif op == "RESOURCE_FLAT" then
+			-- Expedition tokens are never a dungeon resource; they come only from the daily reward and operator mail.
 			local amount = math.floor(operation.value or 0)
-			self:AddRecovered(party, operation.resource_id or "expedition_token", amount)
-			if operation.resource_id == "expedition_token" then
-				party.eventGrowthCurrency = math.max(0, (party.eventGrowthCurrency or 0) + amount)
-			end
+			self:AddRecovered(party, operation.resource_id or "low_ore", amount)
 		elseif op == "RESOURCE_RANGE" then
 			local range = operation.value or { 0, 0 }
 			local minimum = math.floor(range[1] or 0)
@@ -378,22 +378,19 @@ script DungeonEventLogic extends Logic
 			local amount = minimum + (_DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn,
 				salt) % math.max(1,
 				maximum - minimum + 1))
-			self:AddRecovered(party, operation.resource_id or "expedition_token", amount)
+			self:AddRecovered(party, operation.resource_id or "low_ore", amount)
 		elseif op == "RESOURCE_FLAT_CHANCE" then
 			local roll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn, salt) % bpFull
 			if roll < math.floor((operation.rate or 0) * bpFull) then
 				self:AddRecovered(party, operation.resource_id or "rare_resource", math.floor(operation.value or 0))
 			end
 		elseif op == "RESOURCE_RATE_LOSS" then
-			local resourceId = operation.resource_id or "expedition_token"
+			local resourceId = operation.resource_id or "low_ore"
 			local current = party.recoveredResources ~= nil and (party.recoveredResources[resourceId] or 0) or 0
 			local loss = math.max(math.floor(operation.min or 0),
 				math.min(math.floor(operation.max or current),
 				math.floor(current * (operation.rate or 0))))
 			self:AddRecovered(party, resourceId, 0 - loss)
-			if resourceId == "expedition_token" then
-				party.eventGrowthCurrency = math.max(0, (party.eventGrowthCurrency or 0) - loss)
-			end
 		else
 			return false
 		end
@@ -413,7 +410,8 @@ script DungeonEventLogic extends Logic
 		elseif op == "DROP_SKILL_STONE" then
 			local roll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn, salt) % bpFull
 			if roll < math.floor((operation.rate or 0) * bpFull) then
-				party.pendingSkillStoneRewards = (party.pendingSkillStoneRewards or 0) + 1
+				-- Event stones are graded by the run dungeon's normal monsters at materialization, not by the row.
+				party.pendingEventSkillStoneRewards = (party.pendingEventSkillStoneRewards or 0) + 1
 			end
 		elseif op == "ROLL_EQUIPMENT_DROP" then
 			party.pendingEquipmentRewardRolls = (party.pendingEquipmentRewardRolls or 0) + math.max(1,
@@ -485,7 +483,7 @@ script DungeonEventLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void SupportApplyCanonicalEncounterOp(table run, table party, table activity, table operation, table result, string salt, integer bpFull, string op)
+	method boolean SupportApplyCanonicalEncounterOp(table run, table party, table activity, table operation, table result, string salt, integer bpFull, string op)
 		if op == "START_MONSTER_ENCOUNTER" then
 			party.pendingNodeBattle = { nodeId = activity.nodeId, encounterKind = "NORMAL",
 				repeatRewardBp = bpFull, poolId = operation.pool_id or "" }
@@ -561,7 +559,10 @@ script DungeonEventLogic extends Logic
 					break
 				end
 			end
+		else
+			return false
 		end
+		return result.failureCode == nil
 	end
 
 	@ExecSpace("ServerOnly")

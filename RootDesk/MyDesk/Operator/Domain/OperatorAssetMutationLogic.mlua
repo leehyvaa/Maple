@@ -32,13 +32,19 @@ script OperatorAssetMutationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ReadBalance(table resources, table inventory, string kind, string assetId)
+	method any ReadBalance(table resources, table inventory, string kind, string assetId)
 		-- Missing stored values stay missing. They are not compared as zero.
 		if kind == "GOLD" then
 			if type(resources) ~= "table" or type(resources.gold) ~= "number" then return nil end
 			return resources.gold
 		end
 		if kind == "WALLET" then
+			-- Dimension crystals are reclaimed per share: `dimension_crystal` = free, `paid_dimension_crystal` = paid.
+			if _DimensionCrystalSplitLogic:IsGradedAsset(assetId) then
+				local graded = _DimensionCrystalSplitLogic:GradedBalance(resources, assetId)
+				if graded < 0 then return nil end
+				return graded
+			end
 			if type(resources) ~= "table" or type(resources.wallet) ~= "table" or type(resources.wallet[assetId]) ~= "number" then return nil end
 			return resources.wallet[assetId]
 		end
@@ -215,7 +221,14 @@ script OperatorAssetMutationLogic extends Logic
 		if not again.ok then return again end
 		for _, change in ipairs(evaluated.changes) do
 			if change.kind == "GOLD" then resources.gold = resources.gold - change.quantity
-			elseif change.kind == "WALLET" then resources.wallet[change.id] = resources.wallet[change.id] - change.quantity
+			elseif change.kind == "WALLET" then
+				if _DimensionCrystalSplitLogic:IsGradedAsset(change.id) then
+					-- The operator chose the share (paid or free); only that share is reduced.
+					local debited = _DimensionCrystalSplitLogic:DebitGraded(resources, change.id, change.quantity)
+					if not debited.ok then return { ok = false, code = "INSUFFICIENT_ASSET", id = change.id } end
+				else
+					resources.wallet[change.id] = resources.wallet[change.id] - change.quantity
+				end
 			elseif change.kind == "STACKABLE" then
 				local nextValue = inventory.stackables[change.id] - change.quantity
 				if nextValue == 0 then inventory.stackables[change.id] = nil else inventory.stackables[change.id] = nextValue end

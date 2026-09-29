@@ -1,6 +1,14 @@
 @Logic
 script GlobalMailCampaignLogic extends Logic
 
+	property table OperationsPolicy = nil
+
+	method table GetOperationsPolicy()
+		-- Cache validated public operational values without storage calls.
+		if self.OperationsPolicy == nil then self.OperationsPolicy = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.OperationsPolicy
+	end
+
 	property string StorageName = "DE_GLOBAL_MAIL_V1"
 	property string StorageKey = "campaigns"
 
@@ -33,8 +41,8 @@ script GlobalMailCampaignLogic extends Logic
 	method boolean SaveOnlineMail(Entity owner, string reason, integer revision)
 		local manager = isvalid(owner) and owner:GetComponent("script.PlayerDBManagerComponent") or nil
 		if manager == nil or not manager:SaveDomainsAtomicAndWait({ _PersistenceDomainRegistryLogic.GeneralMailKey }, reason) then return false end
-		local bridge = owner:GetComponent("script.GameRequestBridgeComponent")
-		if bridge ~= nil then bridge:NotifyGeneralMailChanged(reason, revision) end
+		-- Mailbox intentionally refreshes on reopen; its GENERAL_MAIL notification handler is deferred-only.
+		-- Do not make this server-side component support depend on the client Bridge for a no-op notification.
 		return true
 	end
 
@@ -49,9 +57,11 @@ script GlobalMailCampaignLogic extends Logic
 		end
 		local mailbox = component:GetData()
 		local changed = false
+		local now = _UtcSchedulePolicyLogic:NowUtcMs()
 		for mailId, mail in pairs(mailbox.mails or {}) do
 			if mailId ~= "schemaVersion" and revokedMailIds[mail.mailId] and not mail.claimed and not mail.revoked then
 				mail.revoked = true
+				mail.revokedAtUtcMs = now
 				changed = true
 			end
 		end
@@ -74,10 +84,12 @@ script GlobalMailCampaignLogic extends Logic
 			-- Disabling a template blocks new campaigns, not retries of accepted campaign IDs.
 			local template = _MailCatalogLogic.MailTemplates[templateId]
 			if template == nil or not template.enabled then return { ok = false, code = "MAIL_CAMPAIGN_INVALID" } end
-			if #data.campaigns >= 64 then return { ok = false, code = "MAIL_CAMPAIGN_LIMIT" } end
+			if #data.campaigns >= self:GetOperationsPolicy().MAIL_CAMPAIGNS_MAX then return { ok = false, code = "MAIL_CAMPAIGN_LIMIT" } end
 			table.insert(data.campaigns, { campaignId = campaignId, templateId = templateId, createdAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs(), revoked = false })
 			data.revision += 1
-			local committed = _SharedStorageLogic:CompareAndSwap(self.StorageName, self.StorageKey, state.raw, _HttpService:JSONEncode(data))
+			local committed = nil
+			if state.raw == "" then committed = _SharedStorageLogic:InitializeMailDocument(self.StorageName, self.StorageKey, _HttpService:JSONEncode(data))
+			else committed = _SharedStorageLogic:CompareAndSwap(self.StorageName, self.StorageKey, state.raw, _HttpService:JSONEncode(data)) end
 			if committed.ok then
 				for _, owner in ipairs(_UserService.UserEntities.Values) do
 					self:ReconcileCampaigns(owner, data)

@@ -122,7 +122,8 @@ def build_cohort_report(output: Path) -> dict[str, Any]:
                                 battle_trace_rows.append({**identity, "activity_kind": kind,
                                     "activity_event_sequence": event_sequence,
                                     "activity_started_at_ms": details.get("started_at_ms"),
-                                    "activity_settled_at_ms": event.get("time_ms"), **battle})
+                                    "activity_settled_at_ms": event.get("time_ms") if event.get("delta") == 1 else None,
+                                    **battle})
                     event_sequence += 1
                 for row in account.get("metrics", {}).get("run_history", []):
                     cleared = row.get("cleared")
@@ -168,8 +169,9 @@ def build_cohort_report(output: Path) -> dict[str, Any]:
                     "missing_accounts": target["account_count"] - count,
                     "estimate_kind": "OBSERVED_COMPLETE_DAY_CONDITIONAL_ON_AVAILABLE_ACCOUNTS"})
             else:
-                target["metrics"][metric] = {**stats, "unknown": target["incomplete_account_count"],
-                    "status": "OBSERVED" if not target["incomplete_account_count"] else "PARTIAL_POPULATION"}
+                missing = target["account_count"] - count
+                target["metrics"][metric] = {**stats, "unknown": missing,
+                    "status": "OBSERVED" if not missing else "PARTIAL_POPULATION"}
         for profile, resource, reason, count, inflow, outflow, net in database.execute("""
                 SELECT profile,resource,reason,count(*),sum(max(delta,0)),sum(max(-delta,0)),sum(delta)
                 FROM flows GROUP BY profile,resource,reason ORDER BY profile,resource,reason"""):

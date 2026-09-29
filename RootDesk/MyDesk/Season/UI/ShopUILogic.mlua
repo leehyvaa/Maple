@@ -167,9 +167,83 @@ script ShopUILogic extends Logic
 
 	property boolean PurchaseInFlight = false
 
+	property string PendingGetShopId = ""
+
+	property string PendingPurchaseId = ""
+
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		_ShopUIViewBindingLogic:Bind(self)
+		-- UI-BINDING-APPLY:BEGIN
+		-- The view owns its properties; the resolver only returns UUID-backed references.
+		local bindings = _ShopUIViewBindingLogic:Resolve()
+		if bindings.ScreenRoot ~= nil then self.ScreenRoot = bindings.ScreenRoot end
+		if bindings.CloseButton ~= nil then self.CloseButton = bindings.CloseButton end
+		if bindings.PackageTabButton ~= nil then self.PackageTabButton = bindings.PackageTabButton end
+		if bindings.CashTabButton ~= nil then self.CashTabButton = bindings.CashTabButton end
+		if bindings.SupplyTabButton ~= nil then self.SupplyTabButton = bindings.SupplyTabButton end
+		if bindings.ChargeTabButton ~= nil then self.ChargeTabButton = bindings.ChargeTabButton end
+		if bindings.PaginationEntity ~= nil then self.PaginationEntity = bindings.PaginationEntity end
+		if bindings.BalanceText ~= nil then self.BalanceText = bindings.BalanceText end
+		if bindings.InventoryText ~= nil then self.InventoryText = bindings.InventoryText end
+		if bindings.SelectionText ~= nil then self.SelectionText = bindings.SelectionText end
+		if bindings.StatusText ~= nil then self.StatusText = bindings.StatusText end
+		if bindings.ProductButton1 ~= nil then self.ProductButton1 = bindings.ProductButton1 end
+		if bindings.ProductButton2 ~= nil then self.ProductButton2 = bindings.ProductButton2 end
+		if bindings.ProductButton3 ~= nil then self.ProductButton3 = bindings.ProductButton3 end
+		if bindings.ProductButton4 ~= nil then self.ProductButton4 = bindings.ProductButton4 end
+		if bindings.ProductButton5 ~= nil then self.ProductButton5 = bindings.ProductButton5 end
+		if bindings.ProductButton6 ~= nil then self.ProductButton6 = bindings.ProductButton6 end
+		if bindings.ProductName1 ~= nil then self.ProductName1 = bindings.ProductName1 end
+		if bindings.ProductName2 ~= nil then self.ProductName2 = bindings.ProductName2 end
+		if bindings.ProductName3 ~= nil then self.ProductName3 = bindings.ProductName3 end
+		if bindings.ProductName4 ~= nil then self.ProductName4 = bindings.ProductName4 end
+		if bindings.ProductName5 ~= nil then self.ProductName5 = bindings.ProductName5 end
+		if bindings.ProductName6 ~= nil then self.ProductName6 = bindings.ProductName6 end
+		if bindings.ProductDesc1 ~= nil then self.ProductDesc1 = bindings.ProductDesc1 end
+		if bindings.ProductDesc2 ~= nil then self.ProductDesc2 = bindings.ProductDesc2 end
+		if bindings.ProductDesc3 ~= nil then self.ProductDesc3 = bindings.ProductDesc3 end
+		if bindings.ProductDesc4 ~= nil then self.ProductDesc4 = bindings.ProductDesc4 end
+		if bindings.ProductDesc5 ~= nil then self.ProductDesc5 = bindings.ProductDesc5 end
+		if bindings.ProductDesc6 ~= nil then self.ProductDesc6 = bindings.ProductDesc6 end
+		if bindings.ProductPrice1 ~= nil then self.ProductPrice1 = bindings.ProductPrice1 end
+		if bindings.ProductPrice2 ~= nil then self.ProductPrice2 = bindings.ProductPrice2 end
+		if bindings.ProductPrice3 ~= nil then self.ProductPrice3 = bindings.ProductPrice3 end
+		if bindings.ProductPrice4 ~= nil then self.ProductPrice4 = bindings.ProductPrice4 end
+		if bindings.ProductPrice5 ~= nil then self.ProductPrice5 = bindings.ProductPrice5 end
+		if bindings.ProductPrice6 ~= nil then self.ProductPrice6 = bindings.ProductPrice6 end
+		if bindings.ProductDoubleBadge1 ~= nil then self.ProductDoubleBadge1 = bindings.ProductDoubleBadge1 end
+		if bindings.ProductDoubleBadge2 ~= nil then self.ProductDoubleBadge2 = bindings.ProductDoubleBadge2 end
+		if bindings.ProductDoubleBadge3 ~= nil then self.ProductDoubleBadge3 = bindings.ProductDoubleBadge3 end
+		if bindings.ProductDoubleBadge4 ~= nil then self.ProductDoubleBadge4 = bindings.ProductDoubleBadge4 end
+		if bindings.ProductDoubleBadge5 ~= nil then self.ProductDoubleBadge5 = bindings.ProductDoubleBadge5 end
+		if bindings.ProductDoubleBadge6 ~= nil then self.ProductDoubleBadge6 = bindings.ProductDoubleBadge6 end
+		if bindings.ProductLimitBadge1 ~= nil then self.ProductLimitBadge1 = bindings.ProductLimitBadge1 end
+		if bindings.ProductLimitBadge2 ~= nil then self.ProductLimitBadge2 = bindings.ProductLimitBadge2 end
+		if bindings.ProductLimitBadge3 ~= nil then self.ProductLimitBadge3 = bindings.ProductLimitBadge3 end
+		if bindings.ProductLimitBadge4 ~= nil then self.ProductLimitBadge4 = bindings.ProductLimitBadge4 end
+		if bindings.ProductLimitBadge5 ~= nil then self.ProductLimitBadge5 = bindings.ProductLimitBadge5 end
+		if bindings.ProductLimitBadge6 ~= nil then self.ProductLimitBadge6 = bindings.ProductLimitBadge6 end
+		if bindings.ProductBonusAmount1 ~= nil then self.ProductBonusAmount1 = bindings.ProductBonusAmount1 end
+		if bindings.ProductBonusAmount2 ~= nil then self.ProductBonusAmount2 = bindings.ProductBonusAmount2 end
+		if bindings.ProductBonusAmount3 ~= nil then self.ProductBonusAmount3 = bindings.ProductBonusAmount3 end
+		if bindings.ProductBonusAmount4 ~= nil then self.ProductBonusAmount4 = bindings.ProductBonusAmount4 end
+		if bindings.ProductBonusAmount5 ~= nil then self.ProductBonusAmount5 = bindings.ProductBonusAmount5 end
+		if bindings.ProductBonusAmount6 ~= nil then self.ProductBonusAmount6 = bindings.ProductBonusAmount6 end
+		if bindings.ConfirmPopup ~= nil then self.ConfirmPopup = bindings.ConfirmPopup end
+		if bindings.ConfirmIcon ~= nil then self.ConfirmIcon = bindings.ConfirmIcon end
+		if bindings.ConfirmName ~= nil then self.ConfirmName = bindings.ConfirmName end
+		if bindings.ConfirmDesc ~= nil then self.ConfirmDesc = bindings.ConfirmDesc end
+		if bindings.ConfirmOwned ~= nil then self.ConfirmOwned = bindings.ConfirmOwned end
+		if bindings.ConfirmPayBalance ~= nil then self.ConfirmPayBalance = bindings.ConfirmPayBalance end
+		if bindings.ConfirmPrice ~= nil then self.ConfirmPrice = bindings.ConfirmPrice end
+		if bindings.ConfirmPrompt ~= nil then self.ConfirmPrompt = bindings.ConfirmPrompt end
+		if bindings.ConfirmQuantityRow ~= nil then self.ConfirmQuantityRow = bindings.ConfirmQuantityRow end
+		if bindings.ConfirmQuantityMinus ~= nil then self.ConfirmQuantityMinus = bindings.ConfirmQuantityMinus end
+		if bindings.ConfirmQuantityPlus ~= nil then self.ConfirmQuantityPlus = bindings.ConfirmQuantityPlus end
+		if bindings.ConfirmQuantityText ~= nil then self.ConfirmQuantityText = bindings.ConfirmQuantityText end
+		if bindings.ConfirmYesButton ~= nil then self.ConfirmYesButton = bindings.ConfirmYesButton end
+		if bindings.ConfirmNoButton ~= nil then self.ConfirmNoButton = bindings.ConfirmNoButton end
+		-- UI-BINDING-APPLY:END
 		-- Initializes shop ui logic and its owned runtime resources.
 		self.ScreenRoot.Enable = false
 		self.Handlers = {}
@@ -321,11 +395,12 @@ script ShopUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string ProductCopy(table product, string field)
-		if product ~= nil and product.productId == "CASH_STARTER_WEAPON" then
-			if field == "name" then return "원정대 개척 패키지" end
-			if field == "description" then return product.accountPurchased == true and "계정당 1회 · 구매 완료" or "계정당 1회 · 무기는 구매 후 선택" end
-			if field == "grant" then return "차원 결정 170개 + Lv.7 무기 선택권 1개" end
+		method string ProductCopy(table product, string field)
+			if product ~= nil and product.productId == "CASH_STARTER_WEAPON" then
+				if field == "name" then return _PresentationCopyCatalogLogic:Text("ui.shop.starter.name") end
+				if field == "description" then return _PresentationCopyCatalogLogic:Text(product.accountPurchased == true
+					and "ui.shop.starter.description_purchased" or "ui.shop.starter.description_available") end
+				if field == "grant" then return _PresentationCopyCatalogLogic:Text("ui.shop.starter.grant") end
 		end
 		if product == nil or product.productId == nil or product.productId == "" then
 			return ""
@@ -341,7 +416,7 @@ script ShopUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Open()
-		_StarterWeaponUILogic:Install()
+		_StarterWeaponUILogic:InstallSnapshot(self.Snapshot)
 		-- Opens the owning client UI surface.
 		self.ScreenRoot.Enable = true
 		self.Category = "PACKAGE"
@@ -349,6 +424,8 @@ script ShopUILogic extends Logic
 		self.SelectedProductId = ""
 		self.SelectedQuantity = 1
 		self.PurchaseInFlight = false
+		self.PendingGetShopId = ""
+		self.PendingPurchaseId = ""
 		self:CloseConfirmPopup()
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.shop.001")
 		self:BringChromeForward()
@@ -397,6 +474,8 @@ script ShopUILogic extends Logic
 		-- Closes the owning client UI surface.
 		self.ScreenRoot.Enable = false
 		self.PurchaseInFlight = false
+		self.PendingGetShopId = ""
+		self.PendingPurchaseId = ""
 		self:CloseConfirmPopup()
 		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
 	end
@@ -413,7 +492,9 @@ script ShopUILogic extends Logic
 			return
 		end
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.shop.003")
-		_GameRequestBridgeSeasonLogic:RequestGetShop(bridge, "shop-get-" .. _UtilLogic:NewGuid())
+		local requestId = "shop-get-" .. _UtilLogic:NewGuid()
+		self.PendingGetShopId = requestId
+		_GameRequestBridgeSeasonLogic:RequestGetShop(bridge, requestId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -553,9 +634,9 @@ script ShopUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string ProductIconRuid(table product)
-		if product.productId == "CASH_MONTHLY_PASS" then
-			return "34a85d26b2e044a6857986de2f2900c5"
+		method string ProductIconRuid(table product)
+			if product.productId == "CASH_MONTHLY_PASS" then
+				return _PresentationAssetCatalogLogic:GetRuid("UI.SHOP.MONTHLY_SUPPORT_CONTRACT")
 		end
 		local itemId = tostring(product.grantItemId or "")
 		if itemId == "" and product.category == "CHARGE" then itemId = "dimension_crystal" end
@@ -622,11 +703,13 @@ script ShopUILogic extends Logic
 			or (self:CurrencyCopy(product.currencyKey) .. " " .. tostring(totalPrice))
 		self.ConfirmPrompt.Text = _PresentationCopyCatalogLogic:Text(product.purchaseAvailable == false
 			and "ui.shop.monthly_pending" or "ui.shop.044")
-		if product.grantKind == "STARTER" then
-			self.ConfirmOwned.Text = product.accountPurchased and "계정당 1회 · 구매 완료" or "계정당 1회 구매 가능"
-			self.ConfirmPrice.Text = "월드코인 " .. tostring(totalPrice)
-			self.ConfirmPrompt.Text = product.accountPurchased and "구매 완료 · 미수령 무기는 상점에서 선택해 받으세요."
-				or (product.purchaseAvailable == false and "판매 준비 중" or "차원 결정 즉시 지급 · 무기는 구매 후 1개 선택")
+			if product.grantKind == "STARTER" then
+				self.ConfirmOwned.Text = _PresentationCopyCatalogLogic:Text(product.accountPurchased
+					and "ui.shop.starter.owned_purchased" or "ui.shop.starter.owned_available")
+				self.ConfirmPrice.Text = self:CurrencyCopy(product.currencyKey) .. " " .. tostring(totalPrice)
+				self.ConfirmPrompt.Text = product.accountPurchased and _PresentationCopyCatalogLogic:Text("ui.shop.starter.confirm_purchased")
+					or (product.purchaseAvailable == false and _PresentationCopyCatalogLogic:Text("ui.shop.monthly_pending_short")
+						or _PresentationCopyCatalogLogic:Text("ui.shop.starter.confirm_available"))
 		end
 		self:ApplyConfirmIcon(product)
 		if isvalid(self.ConfirmQuantityRow) then
@@ -750,7 +833,10 @@ script ShopUILogic extends Logic
 		self:CloseConfirmPopup()
 		self:Render()
 		log("DE-SHOP ORDER_REQUEST product=" .. product.productId .. " quantity=" .. tostring(quantity))
-		_GameRequestBridgeSeasonLogic:RequestPurchaseShopProduct(bridge, product.productId, quantity, _SupportDiagnosticLogic:BeginRequest("PurchaseShop", "shop-buy-" .. _UtilLogic:NewGuid(), "PRODUCT", product.productId))
+		local requestId = _SupportDiagnosticLogic:BeginRequest("PurchaseShop", "shop-buy-" .. _UtilLogic:NewGuid(), "PRODUCT", product.productId)
+		self.PendingGetShopId = ""
+		self.PendingPurchaseId = requestId
+		_GameRequestBridgeSeasonLogic:RequestPurchaseShopProduct(bridge, product.productId, quantity, requestId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -765,12 +851,12 @@ script ShopUILogic extends Logic
 				end
 			end
 		end
-		local messages = { SHOP_ALREADY_OWNED = _PresentationCopyCatalogLogic:Text("ui.shop.010"),
-			STARTER_ALREADY_PURCHASED = "계정당 한 번만 구매할 수 있습니다.",
-			STARTER_NOT_PURCHASED = "패키지 구매 후 무기를 선택할 수 있습니다.",
-			STARTER_ALREADY_CLAIMED = "이미 무기를 수령했습니다.",
-			STARTER_WEAPON_INVALID = "선택 가능한 7레벨 무기를 골라 주세요.",
-			INVENTORY_FULL = "창고가 가득 찼습니다. 빈 칸을 만든 뒤 다시 받아 주세요.",
+			local messages = { SHOP_ALREADY_OWNED = _PresentationCopyCatalogLogic:Text("ui.shop.010"),
+				STARTER_ALREADY_PURCHASED = _PresentationCopyCatalogLogic:Text("ui.shop.starter.error_already_purchased"),
+				STARTER_NOT_PURCHASED = _PresentationCopyCatalogLogic:Text("ui.shop.starter.error_not_purchased"),
+				STARTER_ALREADY_CLAIMED = _PresentationCopyCatalogLogic:Text("ui.shop.starter.error_already_claimed"),
+				STARTER_WEAPON_INVALID = _PresentationCopyCatalogLogic:Text("ui.shop.starter.error_weapon_invalid"),
+				INVENTORY_FULL = _PresentationCopyCatalogLogic:Text("ui.shop.starter.error_inventory_full"),
 			ROSTER_CAPACITY_MAX = _PresentationCopyCatalogLogic:Text("ui.shop.011"),
 			SHOP_PRODUCT_INVALID = _PresentationCopyCatalogLogic:Text("ui.shop.012"),
 			SHOP_QUANTITY_INVALID = _PresentationCopyCatalogLogic:Text("ui.shop.013"),
@@ -789,7 +875,7 @@ script ShopUILogic extends Logic
 		self:RenderProductGrid()
 		self:RenderPurchaseControls()
 		self:RenderConfirmPopup()
-		_StarterWeaponUILogic:Refresh()
+		_StarterWeaponUILogic:ApplySnapshot(self.Snapshot)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -814,6 +900,11 @@ script ShopUILogic extends Logic
 		self.BalanceText.Text = tostring(tokenAmount)
 		local crystalHud = _EntityService:GetEntityByPath("/ui/ShopUI/ScreenRoot/Window/HeaderBar/DimensionCrystalHudText")
 		if isvalid(crystalHud) then crystalHud.TextGUIRendererComponent.Text = tostring(crystalAmount) end
+		if self.Snapshot.crystal ~= nil then
+			_DimensionCrystalTooltipPresenterLogic:Remember(self.Snapshot.crystal)
+		else
+			_DimensionCrystalTooltipPresenterLogic:RememberTotal(tonumber(tostring(crystalAmount)) or 0)
+		end
 		if isvalid(self.InventoryText) then
 			self.InventoryText.Entity.Enable = false
 			self.InventoryText.Text = ""
@@ -829,7 +920,8 @@ script ShopUILogic extends Logic
 		for i, tab in ipairs(tabs) do
 			local selected = self.Category == categories[i]
 			tab.Entity.SpriteGUIRendererComponent.Color = Color.white
-			tab.Entity.SpriteGUIRendererComponent.ImageRUID = DataRef(selected and "36385d1c78824b3fb424cb06c9d79613" or "ec1990ab72944d96b7d52caa2424fe24")
+				tab.Entity.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid(
+					selected and "UI.BLUE_SOFT_TAB.SELECTED" or "UI.BLUE_SOFT_TAB.AVAILABLE"))
 			tab.Entity.TextGUIRendererComponent.FontColor = selected
 				and Color(0.169, 0.184, 0.227, 1) or Color(1, 0.973, 0.902, 1)
 			tab.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(copyKeys[i])
@@ -977,6 +1069,15 @@ script ShopUILogic extends Logic
 		if operation ~= "GetShop" and operation ~= "PurchaseShop" and operation ~= "WorldShopCrystal" and operation ~= "ClaimStarterWeapon" then
 			return
 		end
+		if operation == "GetShop" then
+			local expectedId = tostring(self.PendingGetShopId or "")
+			if expectedId == "" or tostring(envelope.clientActionId or "") ~= expectedId then return end
+			self.PendingGetShopId = ""
+		elseif operation == "PurchaseShop" then
+			local expectedId = tostring(self.PendingPurchaseId or "")
+			if expectedId == "" or tostring(envelope.clientActionId or "") ~= expectedId then return end
+			self.PendingPurchaseId = ""
+		end
 		if operation == "ClaimStarterWeapon" then _StarterWeaponUILogic.Waiting = false end
 		if envelope.ok ~= true then
 			if operation == "PurchaseShop" then
@@ -996,12 +1097,17 @@ script ShopUILogic extends Logic
 			self:Render()
 			return
 		end
+		if operation == "PurchaseShop" or operation == "WorldShopCrystal" or operation == "ClaimStarterWeapon" then
+			self.PendingGetShopId = ""
+		end
 		self.Snapshot = payload.shop
 		self:RebuildVisibleProducts()
 		if operation == "PurchaseShop" or operation == "WorldShopCrystal" then
 			local result = payload.result or {}
-			self.PurchaseInFlight = false
-			self:CloseConfirmPopup()
+			if operation == "PurchaseShop" then
+				self.PurchaseInFlight = false
+				self:CloseConfirmPopup()
+			end
 			local resultProduct = { productId = tostring(result.productId or "") }
 			if result.grantKind == "MONTHLY" then
 				self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.shop.monthly_purchased")
@@ -1015,10 +1121,12 @@ script ShopUILogic extends Logic
 						or _PresentationCopyCatalogLogic:Text("ui.shop.034"))
 					.. _PresentationCopyCatalogLogic:Text("ui.shop.035") .. tostring(result.orderQuantity or 1)
 			end
-			self.SelectedProductId = ""
-			self.SelectedQuantity = 1
-		elseif operation == "ClaimStarterWeapon" then
-			self.StatusText.Text = "선택한 7레벨 무기를 창고에 지급했습니다."
+			if operation == "PurchaseShop" then
+				self.SelectedProductId = ""
+				self.SelectedQuantity = 1
+			end
+			elseif operation == "ClaimStarterWeapon" then
+				self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.shop.starter.claimed")
 		else
 			self.StatusText.Text = self.Snapshot.makerTestBalance
 				and _PresentationCopyCatalogLogic:Text("ui.shop.036")
@@ -1027,6 +1135,14 @@ script ShopUILogic extends Logic
 		self:Render()
 	end
 
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnStarterWeaponRefreshRequested(UIPresentationEvent event)
+		-- The shop owns query correlation; the picker only emits a retry intent.
+		if event.Topic == "SHOP" and event.Action == "REFRESH_STARTER_WEAPON"
+			and self.ScreenRoot.Enable then self:Refresh() end
+	end
 
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
@@ -1039,11 +1155,14 @@ script ShopUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
-		_StarterWeaponUILogic:Dispose()
+		_StarterWeaponUILogic:ResetSession()
 		-- Clears session-scoped UI state before another screen owns presentation.
 		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
 		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.
 		-- This screen owns no session timer, so routing away releases nothing.
+		self.PendingGetShopId = ""
+		self.PendingPurchaseId = ""
+		self.PurchaseInFlight = false
 	end
 
 end

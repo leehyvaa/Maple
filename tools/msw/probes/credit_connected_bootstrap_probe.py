@@ -30,6 +30,8 @@ from credit_capacity_scenario import producer_hashes, PRODUCER_MANIFEST_KIND
 
 
 BOOTSTRAP_CLASSES = (
+    'SkillCompatibilityCatalogLogic', 'ItemUseCatalogLogic', 'ContentBuildCatalogLogic',
+    'EquipmentOptionContractLogic',
     'StorageRetryBackoffLogic',
     'CharacterRelationshipCatalogLogic', 'MasterDataRepositoryLogic',
     'GrowthPolicyRulesLogic', 'SkillCatalogIntegrityPolicyLogic', 'SkillCatalogSupportLogic',
@@ -42,17 +44,22 @@ BOOTSTRAP_CLASSES = (
     'ContentValidatorLogic', 'ProjectReadinessLogic',
     'SharedStorageLogic', 'LiveOpsOverrideSupportLogic', 'LiveOpsCatalogLogic',
     'OperationalFlagLogic', 'MailCatalogLogic', 'ObjectiveCatalogLogic',
+    # Login facts resolve league milestones (ObjectiveProgressLogic -> LeagueSeasonRewardDomainLogic).
+    'LeagueCatalogLogic', 'LeagueSeasonRewardDomainLogic',
     'ObjectiveProgressLogic', 'ExpeditionProgressionDomainLogic',
     'ManualExplorationRivalPlunderPolicyLogic',
     'AccountLoginHookRegistryLogic', 'GameplayFactOutboxLogic',
     'GeneralMailLogic', 'GlobalMailCampaignLogic', 'PersonalMailDeliveryLogic',
+    'PersonalMailQueueStorageLogic',
     'PersistenceBootstrapWriteBatchLogic', 'PersistenceRecoveryLogic',
-    'PersistenceSessionOwnershipLogic', 'PlayerSaveCoordinatorComponent',
+    'PersistenceSessionOwnershipLogic', 'LiveOpsJournalStorageLogic',
+    'OperatorOperationReceiptLogic', 'PlayerSaveCoordinatorComponent',
     'PlayerDBManagerComponent',
 )
 
 
 NATIVE_PORTS = r'''
+    DataStorageKeyInfo=function(key,version,tag)return {Key=key,Version=version,Tag=tag}end
     bootPhase='WORLD_START'
     bootIo={};bootTimers={};bootLogs={};bootKickCount=0;bootFailure=nil
     local serial=0
@@ -162,7 +169,7 @@ NATIVE_PORTS = r'''
                 assert(type(raw)=='string' and #raw<=300000 and #key<=100)
                 table.insert(keys,key)
             end
-            if method=='TransactSetAndWait' then assert(#keys<=20) end
+            if method=='TransactSetAndWait' or method=='TransactSetByInfoAndWait' then assert(#keys<=20) end
             local fail=injected(method)
             local code=fail and bootFailure.code or 0
             bootRecord(method,name,values,keys,code)
@@ -173,6 +180,14 @@ NATIVE_PORTS = r'''
         end
         function result:BatchSetAndWait(values)return write('BatchSetAndWait',values)end
         function result:TransactSetAndWait(values)return write('TransactSetAndWait',values)end
+        function result:TransactSetByInfoAndWait(tagged)
+            local values={}
+            for info,raw in pairs(tagged) do values[info.Key]=raw end
+            local code,keys=write('TransactSetByInfoAndWait',values)
+            local infos={}
+            for _,key in ipairs(keys) do table.insert(infos,{Key=key}) end
+            return code,infos
+        end
         function result:SetAndWait(key,raw)local code=write('SetAndWait',{[key]=raw});return code end
         function result:UpdateAndWait(key,expected,raw)
             assert(#raw<=50000)
@@ -310,16 +325,16 @@ def summarize(events: list[dict]) -> dict:
     phases: dict[str, dict[str, int]] = {}
     for event in events:
         method = event['method']
-        group = 'Delete' if 'Delete' in method else 'Get' if 'Get' in method else 'Set'
-        cost = (len(event['keys']) if group == 'Delete' else
+        group = 'List' if method == 'GetPagesAndWait' else 'Delete' if 'Delete' in method else 'Get' if 'Get' in method else 'Set'
+        cost = (1 if group == 'List' else len(event['keys']) if group == 'Delete' else
                 sum(max(1, (size + 3999) // 4000) for size in event['values'].values()))
-        if method == 'TransactSetAndWait':
+        if method in ('TransactSetAndWait', 'TransactSetByInfoAndWait'):
             cost *= 2
-        totals[group] += cost
+        totals[group] = totals.get(group, 0) + cost
         row = phases.setdefault(event['phase'], {'Get': 0, 'Set': 0, 'Delete': 0, 'nativeCalls': 0})
-        row[group] += cost
+        row[group] = row.get(group, 0) + cost
         row['nativeCalls'] += 1
-    if any(sum(row[group] for row in phases.values()) != totals[group] for group in totals):
+    if any(sum(row.get(group, 0) for row in phases.values()) != totals[group] for group in totals):
         raise AssertionError('bootstrap phase sum diverged from native-port trace')
     return {'totals': totals, 'byPhase': phases,
             'actualBillingMeasured': False, 'allNativeCallsMetered': True}
@@ -339,6 +354,12 @@ def load_once(case, *, failure: dict | None = None) -> dict:
             logical[row['key']] = str(component.PayloadJson)
     stores = plain(case, g.bootStores)
     stored = stores.get('USER:' + str(g.owner.PlayerComponent.ProfileCode), {})
+    # Native-port storage inspection is independent of admission success. A
+    # rejected partial account still owns its persisted domains; do not report
+    # an empty store merely because the real load gate correctly stayed closed.
+    expanded = g._PersistenceAccountLayoutLogic.Expand(g._PersistenceAccountLayoutLogic,
+        case.lua.table_from(stored), case.lua.table_from(keys))
+    domains = plain(case, expanded['values']) if expanded.ok else {}
     logs = plain(case, g.bootLogs)
     terminal_reason = ''
     login_hook_count = 0
@@ -363,7 +384,8 @@ def load_once(case, *, failure: dict | None = None) -> dict:
         'generalMailEnabled': bool(g._OperationalFlagLogic.IsFeatureEnabled(g._OperationalFlagLogic, 'GENERAL_MAIL_ENABLED')),
         'registeredDomainCount': len(keys),
         'hydratedDomainCount': len(logical),
-        'persistedDomains': sorted(key for key in stored if key in keys),
+        'persistedDomains': sorted(key for key in domains if key in keys),
+        'physicalDomainKeys': sorted(key for key in stored if key in keys),
         'dirtyAfterLogin': bool(g.coordinator.IsDirty(g.coordinator)),
         'loadAttempt': int(g.manager.LoadAttempt),
         'loadRetryTimerId': int(g.manager.LoadRetryTimerId),
@@ -378,7 +400,7 @@ def load_once(case, *, failure: dict | None = None) -> dict:
         'kickCount': int(g.bootKickCount),
         'nativeLoadExecuted': False,
         '_case': case, '_stores': stores, '_logical': logical, '_preHookLogical': pre_hook,
-        '_stored': stored, '_events': plain(case, g.bootIo), '_logs': logs,
+        '_stored': stored, '_domains': domains, '_events': plain(case, g.bootIo), '_logs': logs,
         '_engineContext': getattr(case, 'engine_context', None),
     }
 
@@ -402,7 +424,10 @@ def _component_json(case, component_type: str) -> dict:
 def _decode_profile_store(case, stored: dict) -> dict[str, str]:
     g = case.lua.globals()
     keys = [row['key'] for row in case.descriptors]
-    encoded = {key: stored[key] for key in keys}
+    expanded = g._PersistenceAccountLayoutLogic.Expand(g._PersistenceAccountLayoutLogic,
+        case.lua.table_from(stored), case.lua.table_from(keys))
+    assert expanded.ok, expanded.code
+    encoded = dict(expanded['values'].items())
     decoded = g._PersistenceDomainRegistryLogic.DecodePayloads(
         g._PersistenceDomainRegistryLogic,
         case.lua.table_from(encoded, recursive=True),
@@ -410,6 +435,20 @@ def _decode_profile_store(case, stored: dict) -> dict[str, str]:
     if not decoded.ok:
         raise AssertionError('stored profile decode failed: ' + str(decoded.code))
     return {key: str(decoded['values'][key]) for key in keys}
+
+
+def _expand_profile_store(case, stored: dict) -> dict[str, str]:
+    """Read logical encoded bytes through the actual physical-layout decoder."""
+    g = case.lua.globals()
+    keys = [row['key'] for row in case.descriptors]
+    expanded = g._PersistenceAccountLayoutLogic.Expand(g._PersistenceAccountLayoutLogic,
+        case.lua.table_from(stored), case.lua.table_from(keys))
+    if not expanded.ok:
+        raise AssertionError('stored layout expansion failed: ' + str(expanded.code))
+    values = dict(expanded['values'].items())
+    if set(values) != set(keys):
+        raise AssertionError('stored layout does not contain exactly all thirteen domains')
+    return {key: str(values[key]) for key in keys}
 
 
 def _collect_current_stored(case) -> dict[str, str]:
@@ -460,9 +499,10 @@ def run_dispatch_handoff_scenario(*, engine_context: dict[str, Any] | None = Non
         raise AssertionError('normal dirty save mutated logical account state')
     stores = plain(case, g.bootStores)
     stored = dict(_profile_store(stores))
-    if set(stored).intersection(keys) != set(keys):
-        raise AssertionError('dispatch handoff store does not contain all thirteen domains')
-    stored = {key: stored[key] for key in keys}
+    _expand_profile_store(case, stored)
+    physical_keys = {str(g._PersistenceAccountLayoutLogic.Anchor(
+        g._PersistenceAccountLayoutLogic, key)) for key in keys}
+    stored = {key: stored[key] for key in physical_keys}
     decoded = _decode_profile_store(case, stored)
     changed = [key for key in keys if json.loads(decoded[key]) != json.loads(logical_after[key])]
     if changed:
@@ -470,8 +510,8 @@ def run_dispatch_handoff_scenario(*, engine_context: dict[str, Any] | None = Non
     bootstrap_writes = [row for row in login['_events']
                         if row['phase'] == 'BOOTSTRAP_COMMIT' and 'Set' in row['method']]
     bootstrap_keys = sorted({key for row in bootstrap_writes for key in row['keys']})
-    if bootstrap_keys != sorted(keys):
-        raise AssertionError('empty-account bootstrap did not write exactly the missing domains')
+    if bootstrap_keys != sorted(physical_keys):
+        raise AssertionError('empty-account bootstrap did not write exactly the physical domain roots')
     return {
         'login': public(login),
         'dirtyKeysBeforeFlush': sorted(dirty_before),
@@ -496,7 +536,8 @@ def run_mail_enabled_scenario() -> dict:
     case = bootstrap_case(mail_enabled_fixture=True)
     first = load_once(case)
     if not first['requestReady'] or not first['generalMailEnabled']:
-        raise AssertionError('mail-enabled first login rejected: ' + canonical(public(first)))
+        raise AssertionError('mail-enabled first login rejected: ' + canonical(public(first))
+                             + '\n' + canonical(first['_logs'][-12:]))
     first_mail = _component_json(case, 'script.PlayerGeneralMailComponent')
     first_achievements = _component_json(case, 'script.PlayerAchievementProgressComponent')
     first_resources = _component_json(case, 'script.PlayerResourceComponent')
@@ -602,8 +643,7 @@ def run_after_commit_failure_scenario() -> dict:
     })
     failed_stores = failed['_stores']
     committed = dict(_profile_store(failed_stores))
-    if len([key for key in committed if key in {row['key'] for row in failed_case.descriptors}]) != 13:
-        raise AssertionError('after-commit failure did not retain all 13 committed domains')
+    _expand_profile_store(failed_case, committed)
 
     cold_case = bootstrap_case(failed_stores)
     decoded_committed = _decode_profile_store(cold_case, committed)
@@ -651,7 +691,8 @@ def run_dirty_all13_scenario(seed_stores: dict) -> dict:
         raise AssertionError('periodic autosave timer was not registered')
     periodic_events = plain(case, g.bootIo)[periodic_start:]
     periodic_store = dict(_profile_store(plain(case, g.bootStores)))
-    periodic_exact = all(periodic_store.get(key) == periodic_expected[key] for key in keys)
+    periodic_encoded = _expand_profile_store(case, periodic_store)
+    periodic_exact = all(periodic_encoded[key] == periodic_expected[key] for key in keys)
     if not periodic_exact or g.coordinator.IsDirty(g.coordinator):
         raise AssertionError('periodic all-13 dirty save was not exact')
 
@@ -663,7 +704,8 @@ def run_dirty_all13_scenario(seed_stores: dict) -> dict:
         raise AssertionError('dirty-all13 leave failed')
     leave_events = plain(case, g.bootIo)[leave_start:]
     leave_store = dict(_profile_store(plain(case, g.bootStores)))
-    leave_exact = all(leave_store.get(key) == leave_expected[key] for key in keys)
+    leave_encoded = _expand_profile_store(case, leave_store)
+    leave_exact = all(leave_encoded[key] == leave_expected[key] for key in keys)
     if not leave_exact:
         raise AssertionError('leave all-13 dirty save was not exact')
     return {
@@ -699,10 +741,12 @@ def run_probe() -> dict:
         raise AssertionError('actual cold login rejected: ' + canonical(public(cold))
                              + '\n' + canonical(cold['_logs'][-12:]))
     profile_store = after_leave['USER:' + str(g.owner.PlayerComponent.ProfileCode)]
+    encoded_before = _expand_profile_store(first_case, profile_store)
+    encoded_after = _expand_profile_store(cold['_case'], cold['_stored'])
     preserved = {}
     for row in first_case.descriptors:
         key = row['key']
-        preserved[key] = profile_store[key] == cold['_stored'].get(key)
+        preserved[key] = encoded_before[key] == encoded_after[key]
     mail_enabled = run_mail_enabled_scenario()
     after = producer_hashes()
     changed = sorted(name for name in before.keys() | after.keys() if before.get(name) != after.get(name))

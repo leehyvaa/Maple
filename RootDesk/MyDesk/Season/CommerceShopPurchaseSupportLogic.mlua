@@ -38,7 +38,9 @@ script CommerceShopPurchaseSupportLogic extends Logic
 			totalPrice = product.price * orderQuantity,
 			quantity = totalGrantQuantity, totalGrantQuantity = totalGrantQuantity,
 			grantLabel = grantLabel,
-			newBalance = resourceData.wallet[product.currencyKey] or 0 }
+			newBalance = product.currencyKey == _DimensionCrystalSplitLogic.PaidCurrencyKey
+				and _DimensionCrystalSplitLogic:Paid(resourceData) or (resourceData.wallet[product.currencyKey] or 0),
+			crystal = _DimensionCrystalSplitLogic:BuildView(resourceData) }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -74,7 +76,7 @@ script CommerceShopPurchaseSupportLogic extends Logic
 			end
 		end
 		if product.grantKind ~= "ITEM" and product.grantKind ~= "ROSTER_SLOT"
-			and product.grantKind ~= "COSMETIC" then
+			and product.grantKind ~= "COSMETIC" and product.grantKind ~= "MONTHLY" then
 			return { ok = false, code = "SHOP_GRANT_INVALID", mutated = false }
 		end
 		if product.grantKind == "ITEM" then
@@ -89,7 +91,14 @@ script CommerceShopPurchaseSupportLogic extends Logic
 			end
 		end
 		local totalPrice = product.price * orderQuantity
+		if product.currencyKey == "expedition_token" and product.category ~= "SUPPLY" then
+			return { ok = false, code = "EXPEDITION_TOKEN_SHOP_ONLY", mutated = false }
+		end
 		local balance = resourceData.wallet[product.currencyKey] or 0
+		if product.currencyKey == _DimensionCrystalSplitLogic.PaidCurrencyKey then
+			-- A paid-only price reads the paid share; free crystals cannot cover it.
+			balance = _DimensionCrystalSplitLogic:Paid(resourceData)
+		end
 		if balance < totalPrice then
 			return { ok = false, code = "RESOURCE_LOW_" .. product.currencyKey, mutated = false }
 		end

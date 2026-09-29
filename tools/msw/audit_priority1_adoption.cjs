@@ -6,10 +6,12 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { UIBuilder } = require("../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
 const { runPriority1BehaviorAudit } = require("./lib/audit_priority1_behavior.cjs");
+const { inspectUiStructure, countObservations } = require("./lib/ui_structure_review.cjs");
 
 const root = path.resolve(__dirname, "..", "..");
 const failures = [];
 const counts = {};
+const structureReviews = [];
 
 function projectPath(relative) { return path.join(root, ...relative.split("/")); }
 function read(relative) { return fs.readFileSync(projectPath(relative), "utf8"); }
@@ -117,7 +119,7 @@ requireComponent(shop, "/ui/ShopUI/ScreenRoot/Window/BottomBar/Pagination", "scr
 forbidSource("RootDesk/MyDesk/Season/UI/ShopUILogic.mlua", /method void (?:PreviousPage|NextPage)\(/, "shop-legacy-pagination-methods");
 
 const headquarters = load("HeadquartersUI.ui");
-const settings = "/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/SETTINGS";
+const settings = "/ui/HeadquartersUI/SettingsRoot/Window/Content";
 for (const [name, component] of [
   ["LanguageDropdown", "script.UIDropdown"],
   ["VolumeSlider", "script.UISlider"],
@@ -157,15 +159,16 @@ requireSource(priorityQueueShadow, /fallback=LEGACY[\s\S]*return legacy/, "pathf
 
 const uiDependencyFiles = [
   "UICompoundButtonStyleLogic.mlua", "UIStyleCheckBox.mlua", "UIStyleRadioButton.mlua",
-  "UIStyleSwitch.mlua", "UIStyleToggle.mlua", "UICheckBoxStyleStruct.mlua",
-  "UIRadioButtonStyleStruct.mlua", "UISwitchStyleStruct.mlua", "UIToggleStyleStruct.mlua",
+  "UIStyleSwitch.mlua", "UIStyleToggle.mlua",
 ];
 for (const file of uiDependencyFiles) requireFile(`RootDesk/MyDesk/Shared/UIShell/Widgets/${file}`);
+for (const file of ["UICheckBoxStyleStruct.mlua", "UIRadioButtonStyleStruct.mlua",
+  "UISwitchStyleStruct.mlua", "UIToggleStyleStruct.mlua"]) requireFile(`RootDesk/MyDesk/Shared/Common/${file}`);
 forbidSource("RootDesk/MyDesk/Shared/UIShell/Widgets/UICompoundButtonStyleLogic.mlua", /_Util:/, "ui-component-util-dependency");
 
 const registry = JSON.parse(read("tools/msw/builders/canonical_ui_registry.json"));
 const expectedReferences = [
-  "DefaultGroup.ui", "WoodReferenceButtonGroup.ui", "WoodReferenceDefaultGroup.ui",
+  "ReferenceUI.ui", "DefaultGroup.ui", "WoodReferenceButtonGroup.ui", "WoodReferenceDefaultGroup.ui",
   "WoodReferenceHUDGroup.ui", "WoodReferencePopupGroup.ui", "WoodReferenceToastGroup.ui",
 ].sort();
 if (JSON.stringify([...(registry.referenceOnlyUi || [])].sort()) !== JSON.stringify(expectedReferences)) {
@@ -181,6 +184,9 @@ requireSource("tools/msw/builders/build_priority1_ui_suite.cjs", /uuidIdentityGu
 requireSource("tools/msw/builders/build_priority1_ui_suite.cjs", /referenceBoundaryGuard/, "canonical-reference-guard");
 for (const uiName of registry.productionUi || []) {
   const builder = UIBuilder.read(projectPath(`ui/${uiName}`));
+  const structure = inspectUiStructure(builder, uiName);
+  failures.push(...structure.failures);
+  structureReviews.push(structure);
   forbidInertVisibleSprites(builder, uiName,
     uiName === "ExpeditionMaintenanceUI.ui"
       ? ["/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/EquipmentTab/EquipmentGridPanel/EquipmentGrid/EquipmentGridSlot1/MotionContent/Icon"]
@@ -214,27 +220,23 @@ const bindingTargets = [
   ["RootDesk/MyDesk/Season/UI/ShopUILogic.mlua", "ShopUIViewBindingLogic"],
 ];
 for (const [view, binder] of bindingTargets) {
-  requireSource(view, new RegExp(`_${binder}:Bind\\(self\\)`), `view-binding-call-${binder}`);
+  requireSource(view, new RegExp(`local bindings = _${binder}:Resolve\\(\\)`), `view-binding-call-${binder}`);
+  requireSource(view, /if bindings\.\w+ ~= nil then self\.\w+ = bindings\.\w+ end/, `view-owned-binding-apply-${binder}`);
+  forbidSource(view, new RegExp(`_${binder}:Bind\\(self\\)`), `view-binding-injection-${binder}`);
   forbidSource(view, /PRIORITY1-UI-BINDING-RECOVERY|SupportRecoverPriority1UiBindings/, `legacy-binding-recovery-${binder}`);
   const binderPath = `RootDesk/MyDesk/Shared/UIShell/Bindings/${binder}.mlua`;
   requireFile(binderPath);
   requireSource(binderPath, /_EntityService:GetEntity\("[0-9a-f-]{36}"\)/, `uuid-binding-${binder}`);
+  requireSource(binderPath, /method table Resolve\(\)/, `read-only-binding-resolver-${binder}`);
+  requireSource(binderPath, /return bindings/, `binding-result-${binder}`);
+  forbidSource(binderPath, /method boolean Bind\(|\bview\./, `reverse-view-binding-${binder}`);
   forbidSource(binderPath, /GetEntityByPath/, `path-binding-${binder}`);
 }
 
-const budgets = {
-  // The roster virtualization removed the former 30 authored member rows. The remaining
-  // authored nodes include three rich squad summary cards (51 descendants) and the
-  // four-step dispatch flow, so 130 is the measured structural ceiling, not a waiver.
-  "ExpeditionDispatchUI.ui": 130,
-  // The instructor tab adds a six-button tab row and two detail panels while continuing
-  // to reuse the virtualized CharacterRail instead of authoring a second list.
-  "ExpeditionMaintenanceUI.ui": 190,
-  "MailboxUI.ui": 24,
-};
-for (const [name, limit] of Object.entries(budgets)) {
-  if (counts[name] > limit) failures.push(`ENTITY_BUDGET:${name}:${counts[name]}>${limit}`);
-}
+// Owner-approved policy (2026-09-27): review growth; fail on actual structure defects.
+const uiPolicy = JSON.parse(read("tools/msw/audit_baseline.json")).uiReviewPolicy;
+const countReview = Object.entries(counts).map(([name, count]) =>
+  countObservations(name, count, uiPolicy?.countReviewReferences));
 
 const manifest = JSON.parse(read("tools/msw/package_adoption_manifest.json"));
 const priority1PackageNames = new Set(["RecycleScrollView", "MapleStoryToast", "UIComponent", "SimpleFantasy", "Collections"]);
@@ -274,6 +276,8 @@ for (const [script, label] of (process.argv.includes("--skip-integration") ? [] 
 console.log(JSON.stringify({
   ok: failures.length === 0,
   counts,
+  countReview,
+  structureReviews,
   packageCount: packageEntries.length,
   packageHashesVerified: packageEntries.length - failures.filter((failure) => failure.startsWith("PACKAGE_")).length,
   behavior,

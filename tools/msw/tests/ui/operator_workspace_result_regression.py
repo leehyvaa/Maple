@@ -16,6 +16,7 @@ class OperatorWorkspaceResultRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.h.load_class('UIPresentationEventBusLogic')
+        self.h.load_class('UIPresentationBridgeSupportLogic', {'DecodeObject'})
         view = self.h.load_class('OperatorWorkspaceUILogic', set())
         source = (ROOT / 'RootDesk/MyDesk/Operator/UI/OperatorWorkspaceUILogic.mlua').read_text(encoding='utf-8')
         match = re.search(r'^\thandler OnWorkspaceResult\(UIPresentationEvent event\)\s*\n(.*?)^\tend\s*$', source, re.M | re.S)
@@ -31,11 +32,18 @@ class OperatorWorkspaceResultRegression(unittest.TestCase):
                 return nativeDecode(self,raw)
             end
             view.SetText=function(_,path,value) texts[path]=value end
+            view.ProfileCode='profile-1';view.PageId='COMPENSATION_EDIT';view.DraftKind='COMPENSATION'
+            view._T.draftTarget='profile-1';view._T.restoreSource='operation-1'
+            view.ShowOperationControls=function() end
+            view.ShowExportPart=function(_,report) texts.export=report end
+            _OperatorWorkspaceViewSupportLogic={SetText=view.SetText,SetEnabled=function() end,
+                W=function(_,key) return key end,Reason=function(_,code) return code end}
             view.NavigatePage=function(_,page) table.insert(pages,page) end
             view.ApplyCommit=function(_,payload,ok,code)
                 table.insert(commits,{payload=payload,ok=ok,code=code})
             end
-            _OperatorOperationPresenterLogic={Describe=function(_,payload,ok,code) return code end}
+            _OperatorOperationPresenterLogic={Describe=function(_,payload,ok,code) return code end,
+                RestoreAssets=function() return '' end,MailAttachments=function() return '' end}
             routes={
                 PreviewOperatorRestore='restorePreviewRequest', CommitOperatorRestore='restoreActionId',
                 PreviewOperatorCompensation='mailRequest', CommitOperatorCompensation='mailActionId',
@@ -88,6 +96,10 @@ class OperatorWorkspaceResultRegression(unittest.TestCase):
             for action,field in pairs(routes) do
                 texts={};commits={};pages={}
                 view._T[field]='owned-request'
+                view.PageId=action=='PreviewOperatorRestore' and 'RESTORE_REVIEW'
+                    or action=='PreviewOperatorCompensation' and 'COMPENSATION_EDIT'
+                    or action=='BeginOperatorAccountExport' and 'ACCOUNT_EXPORT' or 'OPERATION_RESULT'
+                view.DraftKind=action=='PreviewOperatorRestore' and 'RESTORE' or 'COMPENSATION'
                 local before=decodeCount
                 result(action,'owned-request',true,raw)
                 assert(decodeCount==before+2,action)

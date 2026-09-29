@@ -13,7 +13,6 @@
 | [Runtime_UI_Verification.md](Runtime_UI_Verification.md) | Navigate 진입, 화면 소유권·비동기 완료 확인 |
 | [Maker_Runtime_Performance.md](Maker_Runtime_Performance.md) | 성능 계측 절차와 과거 측정 해석 시 주의점 |
 | [Any_Parameter_Migration.md](Any_Parameter_Migration.md) | 파라미터 타입 변경의 필수 사전 확인 |
-| [ChatGPT_Oracle_Routing.md](ChatGPT_Oracle_Routing.md) | 명시적 GPT/Oracle 요청의 실행 경로 |
 
 기획·데이터 계약은 GDD와 부록, 구조 규칙은 Architecture_Guide, 최신 감사 수치·구조 미결은 Architecture_Audit_Report가 소유한다. 운영 지침 대신 새 날짜별 보고서를 이 폴더에 계속 추가하지 않는다.
 
@@ -94,7 +93,7 @@
 
 ### 작업 환경과 증거 수집
 
-- 호스트 Codex는 로컬 파일·PowerShell·Git·Node 도구를 사용한다. DevSpace를 파일 접근 대체 수단으로 사용하지 않는다. 도구 경계는 루트 `AGENTS.md`가 정본이다.
+- 호스트 Codex는 로컬 파일·PowerShell·Git·Node 도구를 사용한다. 도구 경계는 루트 `AGENTS.md`가 정본이다.
 - 과거 특정 터미널의 출력 재사용 문제에 썼던 `.builder-work/run.cjs`·고정 `out.txt`는 현재 환경의 필수 실행 경로가 아니다. 명령·종료 코드·현재 출력 파일을 함께 확인한다. 결과 파일을 쓰는 명령과 그 파일 읽기는 순서대로 실행한다.
 - `.builder-work/`는 Git에서 제외된 검증 작업 폴더다. 로그는 실행별 이름과 대상 커밋을 기록하고 한국어 출력의 UTF-8 인코딩을 확인한다.
 - `maker_logs`는 실제 연결 도구의 스키마로 호출하고 build/normal을 구분한다. 과거의 로그 수나 지원되지 않는 필터를 고정 가정하지 않으며, 기존 로그를 지워 실패 증거를 감추지 않는다.
@@ -157,8 +156,8 @@ Maker에서 온보딩을 처음부터 재검증할 때는 본부 HOME 화면 시
 - 부분 성공이면 성공 key를 재기록하지 않고 dirty generation을 유지한다.
 - schema가 없거나 손상된 payload는 기본값으로 덮어쓰지 않고 save를 차단한다.
 - settlement는 operation ID로 마지막 미완료 단계부터 재개한다.
-- 신규 자동 탐험은 시작 스냅샷과 `RUNNING` 작업을 저장한다. `AUTO_LOAD`로 마지막 체크포인트를 복구하고 `AUTO_STEP`으로 행동별 계산·저장을 진행한다. 미확인 전투는 같은 기록을 재생·확인한 뒤 진행하며, 종료·모든 전투 확인 후 `CLAIMABLE` 정산은 저장된 결과만 사용한다. 화면 이탈·접속 종료 중에는 진행하지 않는다. 기존 비-live 작업의 일괄 계산·정산 재개와 스카우트·치료·승급의 deadline 작업을 구분한다.
-- 미확인 전투·자동 진행 복구 시 `pendingBattle`·`liveCheckpoint`·`battleReplayCheckpoint`를 지우거나 새 탐험으로 대체하지 않는다. 기록 저장 실패·누락·크기 초과는 진행을 막는 실패다. 수동 전환은 기존 Run과 잠금을 인계하며 리그 모드도 함께 저장한다. 인계 응답 유실은 `AUTO_LOAD`로 복구한다. 신규 live 작업을 취소해 초기화·환불하는 경로는 없다.
+- 신규 자동 탐험은 시작 시 작은 `EPHEMERAL_RUN_V1` 헤더만 durable하게 저장하고 진행은 Player Entity RAM이 권위다. `AUTO_STEP`은 RAM에서 행동별로 진행하며 DataStorage 진행 저장을 하지 않는다. 미확인 전투는 같은 기록을 재생·확인한 뒤 진행하며, 종료·모든 전투 확인 후 `CLAIMABLE` 정산은 RAM 런타임 결과만 사용한다. 화면 이탈·접속 종료 중에는 진행하지 않는다. 기존 비-live 작업의 일괄 계산·정산 재개와 스카우트·치료·승급의 deadline 작업을 구분한다.
+- 접속 종료 시 ACTIVE 판은 0보상·입장비 미환불로 정리하고 재접속에서 복구하지 않는다. 로그인 시 남은 `liveCheckpoint` 등 pre-ephemeral 저장본과 non-ephemeral AUTO_EXPLORATION job은 `LEGACY_RUN_DISCARD`로 폐기하며 관련 lock을 해제한다(보상 없음). 같은 접속의 자동→수동 인계(리그 포함)는 기존 Run과 잠금을 인계하며 인계 응답 유실은 `AUTO_LOAD`로 복구한다. 이미 terminal인 정산만 draft로 fence해 재개한다.
 - 큰 자동 정산의 `auto-snapshot:*` 값은 schemaVersion=3 manifest일 수 있다. `AutoSnapshotRetentionLogic.LoadArchive/DeleteArchive` 경로를 사용해 상세를 복원·정리한다. 청크 삭제 실패 시 manifest를 보존하여 다시 정리할 수 있게 한다. 비정상 종료 후 참조 없는 임시 레코드의 자동 청소는 미구현이며, 저장 키 접두사만 보고 진행 중 기록을 일괄 삭제하지 않는다. 키·형식은 [저장 명세](../GDD_Appendices/02_DB_Table_Spec.md#탐험-전투-재생과-분할-체크포인트)를 따른다.
 - 이전 UserId 저장은 첫 로그인에서 ProfileCode 저장소로 복사하고 원본은 자동 삭제하지 않는다.
 - 로그인 write 예산은 bootstrap 1회 + 선택적 run-lock reconcile 1회, dirty autosave는 batch 1회다.
@@ -204,9 +203,9 @@ Maker에서 온보딩을 처음부터 재검증할 때는 본부 HOME 화면 시
 | 전투 cue 드롭·강등 | `HeadlessCombatResultLogic` + 위 키 | `droppedCues=0`, `budgetOk=true` 필수 | `droppedCues > 0` 또는 `budgetOk=false`는 릴리스 차단. 연출 전용 cue 강등(`degradedCues`)은 허용 |
 | 자동 탐험 결정 기록 | `AutoExplorationScalarRuleData` · `AUTO_MAX_TRACE` | 128 | 자동 시뮬에 보존하는 결정 trace 행 상한 |
 | 수동 런 저장 결정 기록 | `ExplorationNumericRuleData` · `MANUAL_DECISION_TRACE_MAX_ROWS` | 256 | 수동 탐험 run에 영속하는 trace 행 상한 |
-| 자동 시뮬 스텝 | `AutoExplorationScalarRuleData` · `AUTO_MAX_STEPS` | 96 | 자동 탐험 1회 시뮬레이션 최대 스텝 |
+| 자동 시뮬 스텝 | `AutoExplorationScalarRuleData` · `AUTO_MAX_STEPS` | 800 | 자동 탐험 1회 시뮬레이션 최대 스텝 |
 | 수동 명령 후 NPC 진행 | `ExplorationNumericRuleData` · `MANUAL_RUN_ADVANCE_MAX_STEPS` | 500 | 수동 탐험에서 명령 1회 후 서버가 진행하는 최대 스텝 |
-| Server RPC 함수별 제한 | `RequestRateLimitData` | 실제 선언과 동일한 행 집합의 `maxCalls`/`refillPerSecond` (대원 대화 RPC 제거 후 123행) | functionName/logicName 1:1 매핑, native 및 계정별 로컬 제한에 같은 정책 적용 |
+| Server RPC 함수별 제한 | `RequestRateLimitData` | 실제 선언과 동일한 행 집합의 `maxCalls`/`refillPerSecond` (현재 155행; 운영자 RPC 19개 140~158 포함) | functionName/logicName 1:1 매핑, native 및 계정별 로컬 제한에 같은 정책 적용 |
 | Server RPC 총량 제한 | `PersistenceRuntimePolicyData` · `RPC_TOTAL_MAX_CALLS`/`RPC_TOTAL_REFILL_PER_SECOND` | 용량 80 / 초당 40 충전 | 함수별 한도와 별도로 적용. 계정 요청 FIFO 대기는 최대 16개 |
 | 개인 도메인 저장 상한 | `PersistenceRuntimePolicyData` · `DATASTORAGE_SET_MAX_BYTES` | 300000 | MSW DataStorage set UTF-8 문자열 공식 상한 |
 | 수동 미확인 전투 기록 | `ExplorationBattleReplayPersistenceLogic.Prepare` | 290000 bytes | JSON-safe 정규화 후 검사. 초과 시 결과 공개 차단 |
@@ -226,7 +225,7 @@ Maker에서 온보딩을 처음부터 재검증할 때는 본부 HOME 화면 시
 |---|---|---|
 | 레거시 persistence 코덱 sunset | `tools/msw/codec_sunset_status.cjs` | **종결 (2026-07-28)**. `operationalGate="SUNSET_COMPLETE"`, `legacyDecoderPresent=false`가 매 게이트 실행에서 재확인된다. 이 값이 뒤집히면 게이트가 실패한다 |
 | `PlayerResource` 에너지·지갑 행위 로직 이관 | `Docs/Architecture_Audit_Report.md` §9 | **종결 (2026-07-27)**. 추가 이관 불필요로 판정 |
-| 튜닝 후보 기준선 | `tools/msw/audit_baseline.json` | 2026-09-11 실측 1,180 / 기준선 143으로 실패. 과거 종결 수치를 재사용하거나 기준선을 올려 통과시키지 않는다 |
+| 튜닝 후보 기준선 | `tools/msw/audit_baseline.json` | 2026-09-27 실측 1,491 / 기준선 143으로 실패(표현·플랫폼 계약 분류 정정 후). 과거 종결 수치를 재사용하거나 기준선을 올려 통과시키지 않는다. 남은 후보는 [하드코딩 정리 계획](../plan/DungeonExplorers_Hardcode_Tuning_Cleanup_Plan_20260927.md) H3·H4에서 이관한다 |
 
 ## 문서 보관 규칙
 
@@ -258,9 +257,9 @@ PC/mobile 가독성, SafeArea, focus order, 색각 비의존 표현과 장시간
 | 탐험 진행 | MANUAL_DUNGEON·AUTO_REPLAY·NODE에는 뒤로가기·홈을 표시하지 않는다. ESC는 열린 보조 창만 닫는다. |
 | M·S 창 | M은 우상단 X, M·S는 바깥 클릭과 ESC로 최상위 창을 닫는다. 창 내부 빈 공간 클릭은 유지하며, 확인·구매를 대신 실행하지 않는다. |
 | 치료소 | `OPEN_LIFECYCLE` → `MODAL/LIFECYCLE`. 빈 슬롯 +→대원 선택→확인 뒤 선택한 1~5 자리에 치료 작업과 작업 비용 스냅샷(등록 무료)이 함께 반영된다. 점유 자리 재등록·6번째 등록은 거절한다. 완료 수령·취소 후 해당 자리가 비는지 확인한다. |
-| 시설 강화 | `OPEN_SCOUT` 및 치료소의 우측 하단 업그레이드 팝업에서 보유/필요 재료를 비교한다. Lv1→2는 스카우트 토큰 400·하급 광석 40, 치료소 토큰 280·하급 광석 28이다. 팝업 X·바깥·ESC는 확정 없이 팝업만 닫는다. |
+| 시설 강화 | `OPEN_SCOUT` 및 치료소의 우측 하단 업그레이드 팝업에서 보유/필요 재료를 비교한다. Lv1→2는 스카우트 메소 30,000·하급 광석 100, 치료소도 메소 30,000·하급 광석 100이다. 팝업 상단에 현재→다음 레벨 효과가 표시되는지 확인한다. Lv5→6부터 원정대 레벨 10·20·30·40·50(Lv9→10)이 필요하며 미달이면 `EXPEDITION_LEVEL_LOW`로 거부되고 팝업 확정 버튼이 비활성이다. 팝업 X·바깥·ESC는 확정 없이 팝업만 닫는다. |
 | 창고 재료 | `OPEN_MANAGEMENT` → 창고(GROWTH_ITEMS) → 재료(MATERIAL). 광석 2종·희귀 자원 수량이 지갑과 일치하고 마나석 3종은 목록에 없다. 기존 마나석 잔액은 로드 후 0이며 정리로 메소가 증가하지 않는다. |
-| 제거 기능 | 승급 가속권 판매 상품은 비활성이고 가속 요청은 FEATURE_DISABLED다. 치료소에 교관 해제·승급 인장·초월 핵을 표시하지 않는다. |
+| 제거 기능 | 치료소에 교관 해제·승급 인장·초월 핵을 표시하지 않는다. |
 
 Maker HOME의 미니게임 테스트는 종류 선택→스탯(1~9999 정수)·등급·테마 설정→설정 적용→테스트 시작 순서다. 채광은 힘·감각, 자물쇠는 감각, 쇠창살 경로·화살 회피는 민첩·감각을 설정한다. `DE-MINIGAME_TEST CALCULATED/PREVIEW/START/COMPLETE`로 요청·실행을 구분한다. 설정 변경 시 이전 미리보기를 무효화하며, 실행 중 ESC는 테스트 타이머 정리 후 선택창으로 돌아간다. 실제 대원·보상·탐험은 변경하지 않는다.
 
@@ -268,4 +267,4 @@ Maker HOME의 미니게임 테스트는 종류 선택→스탯(1~9999 정수)·�
 
 ## 라이브 운영 확장 도구 (2026-09-21)
 
-[라이브 운영·읽기 전용 분석](LiveOps_Console.md)의 accounts/opscase/opsbulk/opsrestrict/opsrole을 사용한다. 배포는 RELEASE 사건에 buildId·검증 결과·복구 참조를 기록한다. 비공개 게시 환경에서 명부 부여/철회와 계정 조회, 제한 정책 전파, 운영 계정의 결과 접근 범위를 확인한다. Maker 데이터와 게시 데이터는 분리된다. 새 관측은 5분 표본/30일 보존이므로 종료 직전 손실과 크레딧 비용을 고려한다. 기존 결제/저장 복구 검증은 유지하며 플랫폼 내부 장애를 임의 재현하는 출시 조건은 추가하지 않는다.
+[라이브 운영·읽기 전용 분석](LiveOps_Console.md)의 accounts/opscase/opsbulk/opsrestrict/opsrole을 사용한다. 최초 제작자 로그인과 운영 기능 접근으로 `roster:v2`가 자동 생성되는지 확인한 뒤, 제작자가 친구의 ProfileCode에 `SECURITY_ADMIN`을 한 번 부여해 공동 관리자 등록을 끝낸다. 세 번째 보안 관리자부터의 승격과 활성 보안 관리자 해임은 서로 다른 기존 관리자 두 명의 7일 내 승인을 확인한다. `SECURITY_REVOKE`의 운영 역할 보존, `REVOKE`의 전체 해임, 마지막 보안 관리자 보호도 비공개 게시 환경에서 확인한다. 배포는 RELEASE 사건에 buildId·검증 결과·복구 참조를 기록한다. 계정 조회, 제한 정책 전파, 운영 계정의 결과 접근 범위를 확인하며 Maker 데이터와 게시 데이터는 분리한다. 새 관측은 5분 표본/30일 보존이므로 종료 직전 손실과 크레딧 비용을 고려한다. 기존 결제/저장 복구 검증은 유지하며 플랫폼 내부 장애를 임의 재현하는 출시 조건은 추가하지 않는다.

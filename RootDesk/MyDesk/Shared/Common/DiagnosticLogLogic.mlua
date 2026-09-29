@@ -1,16 +1,23 @@
 @Logic
 script DiagnosticLogLogic extends Logic
 
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Reuse validated operational limits; no per-event dataset or storage lookup.
+		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
+
 	property string ServerChannels = ""
 	property string ClientChannels = ""
-	property integer ChannelBudget = 200
 	property boolean StorageMetricsEnabled = true
-	property integer StorageMetricBucketLimit = 128
 	property table StorageMetricSites = {
 		PLAYER_ATOMIC = true, PLAYER_DIRTY = true, BOOTSTRAP_WRITE = true,
 		BOOTSTRAP_READ = true, LEGACY_BOOTSTRAP_READ = true, PAID_RECEIPT_READ = true,
 		SHARED_GET = true, SHARED_SET = true, SHARED_CAS = true,
 		CHECKPOINT_WRITE = true, CHECKPOINT_READ = true, CHECKPOINT_DELETE = true,
+		ARCHIVE_DETAIL_TAG_READ = true,
 		USER_JSON_WRITE = true, USER_JSON_READ = true, USER_JSON_DELETE = true,
 		SNAPSHOT_PUBLISH = true, SNAPSHOT_INDEX_WRITE = true, SNAPSHOT_DELETE = true,
 		SNAPSHOT_QUERY = true, SNAPSHOT_INDEX_QUERY = true, SNAPSHOT_STALE_DELETE = true,
@@ -53,7 +60,7 @@ script DiagnosticLogLogic extends Logic
 		-- Maker-only opt-in; never adds a remotely callable diagnostics endpoint.
 		self.ServerChannels = channels
 		self._T.serverCounts = {}
-		log("DE-DIAGNOSTICS SERVER channels=" .. channels .. " budget=" .. tostring(self.ChannelBudget))
+		log("DE-DIAGNOSTICS SERVER channels=" .. channels .. " budget=" .. tostring(self:GetPolicy().DIAGNOSTIC_CHANNEL_BUDGET))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -61,7 +68,7 @@ script DiagnosticLogLogic extends Logic
 		-- Client diagnostics are independent of server configuration and gameplay settings.
 		self.ClientChannels = channels
 		self._T.clientCounts = {}
-		log("DE-DIAGNOSTICS CLIENT channels=" .. channels .. " budget=" .. tostring(self.ChannelBudget))
+		log("DE-DIAGNOSTICS CLIENT channels=" .. channels .. " budget=" .. tostring(self:GetPolicy().DIAGNOSTIC_CHANNEL_BUDGET))
 	end
 
 	@ExecSpace("ServerOnly")
@@ -71,7 +78,7 @@ script DiagnosticLogLogic extends Logic
 		if string.find("|" .. self.ServerChannels .. "|", "|" .. channel .. "|", 1, true) == nil then return false end
 		self._T.serverCounts = self._T.serverCounts or {}
 		local count = self._T.serverCounts[channel] or 0
-		if count >= self.ChannelBudget then return false end
+		if count >= self:GetPolicy().DIAGNOSTIC_CHANNEL_BUDGET then return false end
 		self._T.serverCounts[channel] = count + 1
 		return true
 	end
@@ -83,7 +90,7 @@ script DiagnosticLogLogic extends Logic
 		if string.find("|" .. self.ClientChannels .. "|", "|" .. channel .. "|", 1, true) == nil then return false end
 		self._T.clientCounts = self._T.clientCounts or {}
 		local count = self._T.clientCounts[channel] or 0
-		if count >= self.ChannelBudget then return false end
+		if count >= self:GetPolicy().DIAGNOSTIC_CHANNEL_BUDGET then return false end
 		self._T.clientCounts[channel] = count + 1
 		return true
 	end
@@ -106,11 +113,14 @@ script DiagnosticLogLogic extends Logic
 		if methodName == "DeleteAndWait" or methodName == "BatchDeleteAndWait" then
 			return { group = "Delete", kind = "DELETE" }
 		end
+		if methodName == "TransactDeleteAndWait" then
+			return { group = "Delete", kind = "DELETE", multiplier = 2 }
+		end
 		if methodName == "SortableSetAndWait" or methodName == "IncreaseAndWait" then
 			return { group = "Set", kind = "SCALAR" }
 		end
 		if methodName == "SetAndWait" or methodName == "BatchSetAndWait"
-			or methodName == "SetByInfoAndWait" or methodName == "UpdateAndWait" then
+			or methodName == "SetByInfoAndWait" or methodName == "BatchSetByInfoAndWait" or methodName == "UpdateAndWait" then
 			return { group = "Set", kind = "WRITE", multiplier = 1 }
 		end
 		if methodName == "TransactSetAndWait" or methodName == "TransactSetByInfoAndWait" then
@@ -135,6 +145,10 @@ script DiagnosticLogLogic extends Logic
 		if spec == nil then return nil end
 		local site = self.StorageMetricSites[siteId] == true and siteId or "OTHER"
 		local category = self.StorageMetricReasons[reason or ""] == true and reason or "OTHER"
+		-- Unlisted but well-formed persistence reasons stay visible (bucket cap still bounds cardinality).
+		if category == "OTHER" and type(reason) == "string" and #reason <= 40 and string.match(reason, "^[A-Z][A-Z0-9_]*$") ~= nil then
+			category = reason
+		end
 		local now = _UtilLogic.ElapsedSeconds or 0
 		local state = self._T.storageMetricState
 		if state == nil then
@@ -145,7 +159,7 @@ script DiagnosticLogLogic extends Logic
 		local bucket = state.buckets[bucketId]
 		if bucket == nil then
 			-- Reserve native methods plus the zero-I/O activity overflow inside the same total cap.
-			if #state.order >= math.max(15, math.min(256, self.StorageMetricBucketLimit)) - 15 then
+			if #state.order >= math.max(16, math.min(256, self:GetPolicy().DIAGNOSTIC_STORAGE_BUCKET_LIMIT)) - 16 then
 				site, category = "OTHER", "OTHER"
 				bucketId = "OTHER|" .. methodName .. "|OTHER"
 				bucket = state.buckets[bucketId]
@@ -176,7 +190,7 @@ script DiagnosticLogLogic extends Logic
 		elseif spec.kind == "BATCH_READ" then credits = math.min(25, count)
 		elseif spec.kind == "SORTED" or spec.kind == "LIST" then count, credits = 0, 1
 		elseif spec.kind == "SCALAR" then count, credits = 1, 1
-		else credits = count end
+		else credits = count * (spec.multiplier or 1) end
 		local accounted = spec.kind == "BATCH_READ" and math.min(25, count) or count
 		bucket.attempts += 1
 		if (attemptNumber or 1) > 1 then bucket.knownRetries += 1 end
@@ -235,7 +249,7 @@ script DiagnosticLogLogic extends Logic
 		local state = self._T.storageMetricState
 		if observation == nil or state == nil or observation.generation ~= state.generation
 			or observation.pending or observation.lastCode ~= 0 or observation.readComplete
-			or observation.kind ~= "BATCH_READ" then return end
+			or (observation.kind ~= "BATCH_READ" and observation.kind ~= "LIST") then return end
 		local count, bytes, extra = 0, 0, 0
 		for _, item in pairs(rows or {}) do
 			local raw = item.Value
@@ -248,6 +262,11 @@ script DiagnosticLogLogic extends Logic
 		observation.observedCount += count
 		bucket.observedKeys += count
 		bucket.returnedBytes += bytes
+		if observation.kind == "LIST" then
+			-- List charges per native request; returned bytes are evidence, never Get credits.
+			if isLastPage then observation.readComplete = true end
+			return
+		end
 		bucket.attemptedModelCredits += extra
 		local accounted = math.max(observation.accountedCount, observation.observedCount)
 		if isLastPage then accounted = math.max(accounted, observation.requestedCount) end

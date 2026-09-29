@@ -34,6 +34,8 @@ class CharacterMetaWalletReceiptRegression(unittest.TestCase):
         cls.h = FIXTURE.LoginHookFailureRegression.h
         cls.lua = cls.h.lua
         g = cls.lua.globals()
+        # Run the current authored mutation authorization gate instead of a success stub.
+        cls.h.load_class("OperatorRestrictionLogic", {"Check"})
         for name in (
             "CharacterMetaApplicationLogic", "CharacterMetaDomainLogic", "CharacterMetaDomainPolicyLogic",
             "CharacterGenerationCatalogLogic", "CharacterAvatarPartCatalogSupportLogic",
@@ -184,11 +186,12 @@ assert(resources:GetData().wallet.appearance_token==98)
 """)
 
     def test_appearance_completion_does_not_send_personality_request(self):
-        self.h.load_class("MaintenanceAppearanceLayoutLogic", {"HandleResult"})
+        self.h.load_class("MaintenanceAppearanceLayoutLogic", {"HandleResult", "Install", "GetContext"})
         self.lua.execute(r"""
 _UIScreenStateLogic={CurrentScreen='APPEARANCE'}
 appearanceBacks=0
-_MaintenanceDetailLayoutLogic={Back=function() appearanceBacks=appearanceBacks+1 end}
+-- The detail layout now installs a callback context; HandleResult reaches Back through it.
+_MaintenanceAppearanceLayoutLogic:Install("detail", {Back=function() appearanceBacks=appearanceBacks+1 end})
 -- A personality-bearing character remains in the actual fixture; resolving it is forbidden here.
 _CharacterDetailUILogic={ResolvePersonality=function() error('cosmetic completion resolved personality') end}
 local before=characters.PayloadJson
@@ -265,6 +268,30 @@ _DataStorageService.GetUserDataStorage=function(self,profile)
   if mode=='EXCEPTION_COMMITTED' then error('injected exception after commit') end
   if mode=='ACK_COMMITTED' then return 0,{} end
   assert(mode=='OK');return 0,keys
+ end,
+ TransactSetByInfoAndWait=function(self,tagged)
+  local values,infos,journalCount={},{},0
+  for info,value in pairs(tagged) do
+   assert(type(info)=='table' and type(info.Key)=='string' and values[info.Key]==nil)
+   values[info.Key]=value;table.insert(infos,info)
+   if info.Key=='Resources' or info.Key=='Characters' then assert(info.Tag=='')
+   else
+    assert(string.sub(info.Key,1,11)=='opsjournal:' and info.Tag=='opsjournal')
+    journalCount=journalCount+1
+   end
+  end
+  -- A free personality decision changes Characters only; paid cosmetics also change Resources.
+  assert(values.Characters~=nil and journalCount==1)
+  assert((values.Resources~=nil)==(requestedKind~='Personality'))
+  assert(#infos==(requestedKind=='Personality' and 2 or 3))
+  writes=writes+1
+  if mode=='ERROR' then return 1000001,nil end
+  if mode=='EXCEPTION' then error('injected exception before commit') end
+  for key,value in pairs(values) do durable[key]=value end
+  if mode=='ERROR_COMMITTED' then return 1000001,nil end
+  if mode=='EXCEPTION_COMMITTED' then error('injected exception after commit') end
+  if mode=='ACK_COMMITTED' then return 0,{} end
+  assert(mode=='OK');return 0,infos
  end}
 end
 bridge=setmetatable({Entity=owner,SecurityReady=true,_T={}},{__index=_GameRequestBridgeComponent})
@@ -276,6 +303,7 @@ _CharacterMetaLogic.ReceiveMetaResult=function(self,operation,ok,code,payload,us
  assert(user==senderUserId);table.insert(responses,{ok=ok,code=code,operation=operation})
 end
 function request(kind,action,value,expectOK)
+ requestedKind=kind
  local before=#responses
  if kind=='Customize' then
   _GameRequestBridgeCharacterLogic:RequestCharacterMetaCustomizeParts(bridge,'C001',
@@ -285,7 +313,9 @@ function request(kind,action,value,expectOK)
  else _GameRequestBridgeCharacterLogic:RequestCharacterMetaPersonality(bridge,'C001',false,action) end
  assert(#responses==before+1,'missing or duplicate result')
  local result=responses[#responses]
- if expectOK~=false then assert(result.ok,result.code) end
+ if expectOK~=false then
+  assert(result.ok,tostring(result.code)..' kind='..tostring(kind)..' action='..tostring(action)..' writes='..tostring(writes))
+ end
  assert(not coordinator.OperationInProgress and not coordinator.WriteInProgress)
  return result
 end

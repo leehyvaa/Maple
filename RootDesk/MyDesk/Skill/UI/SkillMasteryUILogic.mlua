@@ -105,6 +105,8 @@ script SkillMasteryUILogic extends Logic
 
 	property string CharacterId = ""
 
+	property string ItemId = ""
+
 	property integer StoneBalance = 0
 
 	property integer StoneExp = 1
@@ -418,8 +420,22 @@ script SkillMasteryUILogic extends Logic
 		local stackables = inventory.stackables or {}
 		local rules = snapshot.skillRules or {}
 		local stoneId = rules.masteryStoneItemId or ""
-		local balance = stoneId ~= "" and math.floor(stackables[stoneId] or 0) or 0
+		self:OpenForItem(snapshot, characterId, skillEntries, stoneId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenForItem(table snapshot, string characterId, table skillEntries, string itemId)
+		-- Opens the existing mastery window for one catalogued mastery item.
+		if snapshot == nil or characterId == nil or characterId == "" or itemId == nil or itemId == "" then
+			return
+		end
+		local inventory = snapshot.inventory or {}
+		local stackables = inventory.stackables or {}
+		local rules = snapshot.skillRules or {}
+		self.ItemId = itemId
+		local balance = math.floor(stackables[itemId] or 0)
 		self:Open(characterId, skillEntries, rules, balance, math.floor(inventory.dataVersion or 0))
+		log("DE-UI SKILL_MASTERY_ITEM item=" .. itemId .. " balance=" .. tostring(balance))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -495,8 +511,10 @@ script SkillMasteryUILogic extends Logic
 			end
 		end
 		local actionId = "ui-mastery-" .. self.CharacterId .. "-" .. tostring(_UtilLogic:NewGuid())
-		_GameRequestBridgeCharacterLogic:RequestUseMasteryStones(self.bridgeHandle, self.CharacterId,
-			spends, self.InventoryVersion, actionId)
+		local itemId = self.ItemId
+		if itemId == nil or itemId == "" then itemId = "mastery_stone" end
+		_GameRequestBridgeCharacterLogic:RequestUseMasteryItem(self.bridgeHandle, self.CharacterId,
+			itemId, spends, self.InventoryVersion, actionId)
 		log("DE-UI SKILL_MASTERY_CONFIRM character=" .. self.CharacterId
 			.. " total=" .. tostring(total) .. " rows=" .. tostring(#spends))
 		self:Close()

@@ -1,4 +1,4 @@
-@Logic
+﻿@Logic
 script EndgameAllianceCommandLogic extends Logic
 
 	@ExecSpace("ServerOnly")
@@ -21,10 +21,10 @@ script EndgameAllianceCommandLogic extends Logic
 			newOwnerPublicId = result.newOwnerPublicId
 		}
 		if result.alliance ~= nil and result.alliance.status ~= "DISSOLVED" then
-			safe.alliance = _AllianceLogic:BuildClientDto(result.alliance, viewerProfileCode)
+			safe.alliance = _AllianceProjectionDomainLogic:BuildClientDto(result.alliance, viewerProfileCode)
 		end
 		if result.dispatch ~= nil then
-			safe.dispatch = _AllianceLogic:BuildWarDto(result.dispatch, viewerProfileCode)
+			safe.dispatch = _AllianceProjectionDomainLogic:BuildWarDto(result.dispatch, viewerProfileCode)
 		end
 		return safe
 	end
@@ -36,7 +36,7 @@ script EndgameAllianceCommandLogic extends Logic
 		if not loaded.ok then
 			return loaded
 		end
-		_AllianceLogic:EnsureSchema(loaded.alliance)
+		_AllianceAggregatePolicyLogic:EnsureSchema(loaded.alliance)
 		return loaded
 	end
 
@@ -49,11 +49,11 @@ script EndgameAllianceCommandLogic extends Logic
 			if not loaded.ok then
 				return loaded
 			end
-			local migration = _AllianceLogic:EnsureSuccessionState(loaded.alliance, nowUtcMs)
-			local autoSuccession = _AllianceLogic:EvaluateAutoSuccession(loaded.alliance, nowUtcMs)
+			local migration = _AllianceOwnershipDomainLogic:EnsureSuccessionState(loaded.alliance, nowUtcMs)
+			local autoSuccession = _AllianceOwnershipDomainLogic:EvaluateAutoSuccession(loaded.alliance, nowUtcMs)
 			local activityTouched = false
 			if actorProfileCode ~= nil and actorProfileCode ~= "" then
-				activityTouched = _AllianceLogic:TouchMemberActivity(loaded.alliance, actorProfileCode, nowUtcMs)
+				activityTouched = _AllianceOwnershipDomainLogic:TouchMemberActivity(loaded.alliance, actorProfileCode, nowUtcMs)
 			end
 			local needsSave = (migration ~= nil and migration.mutated == true)
 				or (autoSuccession ~= nil and autoSuccession.mutated == true)
@@ -109,50 +109,50 @@ script EndgameAllianceCommandLogic extends Logic
 		local argumentValue = argument
 		local nowUtcMs = nowUtcMsIn or DateTime.UtcNow.Elapsed
 		-- This is the domain-command adapter. The persistence port never imports AllianceLogic.
-		_AllianceLogic:EnsureSchema(alliance)
+		_AllianceAggregatePolicyLogic:EnsureSchema(alliance)
 		alliance.warDispatches = alliance.warDispatches or { schemaVersion = 1 }
 		if action == "DONATE_COMMIT" then
 			if alliance.status == "DISSOLVED" then return { ok = false, code = "ALLIANCE_DISSOLVED" } end
-			return _AllianceLogic:Donate(alliance, memberProfileCode, amount, operationId)
+			return _AllianceEconomyDomainLogic:Donate(alliance, memberProfileCode, amount, operationId)
 		end
 		if action == "JOIN" then
-			return _AllianceLogic:Join(alliance, memberProfileCode, tostring(argument), nowUtcMs)
+			return _AllianceMemberIdentityDomainLogic:Join(alliance, memberProfileCode, tostring(argument), nowUtcMs)
 		end
 		if action == "LEAVE" then
-			return _AllianceLogic:Leave(alliance, memberProfileCode, nowUtcMs, operationId)
+			return _AllianceMemberIdentityDomainLogic:Leave(alliance, memberProfileCode, nowUtcMs, operationId)
 		end
 		if action == "TRANSFER_OWNER" then
 			local targetMemberPublicId = tostring(argument)
-			local targetMemberId = _AllianceLogic:ResolveMemberIdByPublicId(alliance, targetMemberPublicId)
+			local targetMemberId = _AllianceOwnershipDomainLogic:ResolveMemberIdByPublicId(alliance, targetMemberPublicId)
 			if targetMemberId == "" then
 				return { ok = false, code = "TRANSFER_TARGET_INVALID" }
 			end
-			return _AllianceLogic:TransferOwnership(alliance, memberProfileCode, targetMemberId, nowUtcMs, operationId)
+			return _AllianceOwnershipDomainLogic:TransferOwnership(alliance, memberProfileCode, targetMemberId, nowUtcMs, operationId)
 		end
 		if action == "ATTEND" then
 			if alliance.status == "DISSOLVED" then return { ok = false, code = "ALLIANCE_DISSOLVED" } end
-			return _AllianceLogic:Attend(alliance, memberProfileCode, argumentValue.dayId, nowUtcMs)
+			return _AllianceSocialDomainLogic:Attend(alliance, memberProfileCode, argumentValue.dayId, nowUtcMs)
 		end
 		if action == "MISSION" then
 			if alliance.status == "DISSOLVED" then return { ok = false, code = "ALLIANCE_DISSOLVED" } end
-			return _AllianceLogic:CompleteMission(alliance, memberProfileCode, argumentValue.canonicalId, argumentValue.score)
+			return _AllianceSocialDomainLogic:CompleteMission(alliance, memberProfileCode, argumentValue.canonicalId, argumentValue.score)
 		end
 		if action == "SHOP" then
 			if alliance.status == "DISSOLVED" then return { ok = false, code = "ALLIANCE_DISSOLVED" } end
-			return _AllianceLogic:PurchaseShop(alliance, memberProfileCode, argumentValue.itemId,
+			return _AllianceEconomyDomainLogic:PurchaseShop(alliance, memberProfileCode, argumentValue.itemId,
 				argumentValue.contributionCost, operationId)
 		end
 		if action == "SHOP_ACK" then
 			if alliance.status == "DISSOLVED" then return { ok = false, code = "ALLIANCE_DISSOLVED" } end
-			return _AllianceLogic:AcknowledgeShopDelivery(alliance, memberProfileCode, tostring(argument), operationId)
+			return _AllianceEconomyDomainLogic:AcknowledgeShopDelivery(alliance, memberProfileCode, tostring(argument), operationId)
 		end
 		if action == "SHOP_CANCEL" then
 			if alliance.status == "DISSOLVED" then return { ok = false, code = "ALLIANCE_DISSOLVED" } end
-			return _AllianceLogic:CancelShopReservation(alliance, memberProfileCode, tostring(argument), operationId)
+			return _AllianceEconomyDomainLogic:CancelShopReservation(alliance, memberProfileCode, tostring(argument), operationId)
 		end
 		if action == "WAR_DISPATCH" then
 			if alliance.status == "DISSOLVED" then return { ok = false, code = "ALLIANCE_DISSOLVED" } end
-			return _AllianceLogic:DispatchWarParty(alliance, memberProfileCode, argumentValue.snapshot,
+			return _AllianceWarDomainLogic:DispatchWarParty(alliance, memberProfileCode, argumentValue.snapshot,
 				argumentValue.warId, argumentValue.nowUtcMs or 0, operationId)
 		end
 		if action == "WAR_CLAIM" then
@@ -161,21 +161,21 @@ script EndgameAllianceCommandLogic extends Logic
 			if dispatch == nil then
 				return { ok = false, code = "WAR_NOT_FOUND" }
 			end
-			return _AllianceLogic:ClaimWarResult(dispatch, memberProfileCode, 0, operationId, false)
+			return _AllianceWarDomainLogic:ClaimWarResult(dispatch, memberProfileCode, 0, operationId, false)
 		end
 		if action == "CHAT_SEND" then
 			if alliance.status == "DISSOLVED" then return { ok = false, code = "ALLIANCE_DISSOLVED" } end
-			return _AllianceLogic:SendChat(alliance, memberProfileCode, argumentValue.message or "",
+			return _AllianceSocialDomainLogic:SendChat(alliance, memberProfileCode, argumentValue.message or "",
 				argumentValue.nowUtcMs or 0, operationId)
 		end
 		if action == "NOTICE_SET" then
 			if alliance.status == "DISSOLVED" then return { ok = false, code = "ALLIANCE_DISSOLVED" } end
-			return _AllianceLogic:SetNotice(alliance, memberProfileCode, argumentValue.message or "",
+			return _AllianceSocialDomainLogic:SetNotice(alliance, memberProfileCode, argumentValue.message or "",
 				argumentValue.nowUtcMs or 0, operationId)
 		end
 		if action == "IDENTITY_UNLOCK_SELECT" then
 			if alliance.status == "DISSOLVED" then return { ok = false, code = "ALLIANCE_DISSOLVED" } end
-			return _AllianceLogic:UnlockAndSelectIdentity(alliance, memberProfileCode, argumentValue.itemId or "",
+			return _AllianceMemberIdentityDomainLogic:UnlockAndSelectIdentity(alliance, memberProfileCode, argumentValue.itemId or "",
 				argumentValue.nowUtcMs or 0, operationId)
 		end
 		return { ok = false, code = "ALLIANCE_ACTION_INVALID" }
@@ -189,14 +189,14 @@ script EndgameAllianceCommandLogic extends Logic
 			return { ok = true, value = { dayId = "D" .. tostring(dayIndex) } }
 		end
 		if action == "MISSION" then
-			local definition = _AllianceLogic:ResolveMissionDefinition(tostring(argument), DateTime.UtcNow.Elapsed)
+			local definition = _AllianceSocialDomainLogic:ResolveMissionDefinition(tostring(argument), DateTime.UtcNow.Elapsed)
 			if not definition.ok then
 				return definition
 			end
 			return { ok = true, value = definition }
 		end
 		if action == "SHOP" then
-			local definition = _AllianceLogic:GetShopDefinition(tostring(argument))
+			local definition = _AllianceEconomyDomainLogic:GetShopDefinition(tostring(argument))
 			if not definition.ok then
 				return definition
 			end
@@ -260,5 +260,6 @@ script EndgameAllianceCommandLogic extends Logic
 	end
 
 end
+
 
 

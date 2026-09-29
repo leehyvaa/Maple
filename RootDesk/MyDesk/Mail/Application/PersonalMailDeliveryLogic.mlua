@@ -1,18 +1,22 @@
 @Logic
 script PersonalMailDeliveryLogic extends Logic
 
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Reuse validated operational limits; no per-event dataset or storage lookup.
+		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
+
 	property string StorageName = "DE_GENERAL_MAIL_DELIVERY_V1"
-	property integer MaxDeliveriesPerRecipient = 64
-	property integer MaxDeliveryReceiptsPerRecipient = 256
 	property number PollDelta = 0
-	property number PollSeconds = 5
 	-- A missed inter-instance hint is reconciled without polling every idle recipient each tick.
-	property number ReconcileSeconds = 30
 
 	@ExecSpace("ServerOnly")
 	method void OnUpdate(number delta)
 		self.PollDelta += delta
-		if self.PollDelta < self.PollSeconds then return end
+		if self.PollDelta < self:GetPolicy().MAIL_POLL_SECONDS then return end
 		self.PollDelta = 0
 		if not _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") then return end
 		for _, owner in ipairs(_UserService.UserEntities.Values) do
@@ -42,7 +46,7 @@ script PersonalMailDeliveryLogic extends Logic
 			local now = _UtilLogic.ElapsedSeconds
 			local last = component._T.deliveryReadAtElapsedSeconds
 			-- UI refresh and repeated hints share the existing five-second read ceiling.
-			if last ~= nil and now < last + self.PollSeconds then return false end
+			if last ~= nil and now < last + self:GetPolicy().MAIL_POLL_SECONDS then return false end
 			local due = component._T.deliveryNextDueUtcMs
 			return explicitRead or now >= (component._T.deliveryNextReadElapsedSeconds or 0)
 				or (due ~= nil and _UtcSchedulePolicyLogic:NowUtcMs() >= due)
@@ -71,7 +75,7 @@ script PersonalMailDeliveryLogic extends Logic
 			if component == nil then return end
 			local now = _UtcSchedulePolicyLogic:NowUtcMs()
 			local elapsed = _UtilLogic.ElapsedSeconds
-			local nextRead, nextDue = elapsed + self.ReconcileSeconds, nil
+			local nextRead, nextDue = elapsed + self:GetPolicy().MAIL_RECONCILE_SECONDS, nil
 		-- Known scheduled deliveries retain their existing poll-time eligibility; a full mailbox or
 		-- unavailable template is retried at the old cadence rather than hidden by the idle cache.
 			for _, delivery in ipairs(state.data.deliveries) do
@@ -79,11 +83,11 @@ script PersonalMailDeliveryLogic extends Logic
 				if due > now then
 					nextDue = nextDue == nil and due or math.min(nextDue, due)
 				else
-					nextRead = math.min(nextRead, elapsed + self.PollSeconds)
+					nextRead = math.min(nextRead, elapsed + self:GetPolicy().MAIL_POLL_SECONDS)
 				end
 			end
 			if state.stale or (component._T.deliveryHintGeneration or 0) ~= hintGeneration then
-				nextRead = math.min(nextRead, elapsed + self.PollSeconds)
+				nextRead = math.min(nextRead, elapsed + self:GetPolicy().MAIL_POLL_SECONDS)
 			end
 			component._T.deliveryNextReadElapsedSeconds = nextRead
 			component._T.deliveryNextDueUtcMs = nextDue
@@ -136,9 +140,9 @@ script PersonalMailDeliveryLogic extends Logic
 	method void CompactReceipts(table receipts)
 		local ids = {}
 		for deliveryId, _ in pairs(receipts or {}) do if deliveryId ~= "schemaVersion" then table.insert(ids, deliveryId) end end
-		if #ids <= self.MaxDeliveryReceiptsPerRecipient then return end
+		if #ids <= self:GetPolicy().MAIL_RECEIPTS_MAX then return end
 		table.sort(ids, function(a, b) return (receipts[a] or 0) > (receipts[b] or 0) end)
-		for index = self.MaxDeliveryReceiptsPerRecipient + 1, #ids do receipts[ids[index]] = nil end
+		for index = self:GetPolicy().MAIL_RECEIPTS_MAX + 1, #ids do receipts[ids[index]] = nil end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -203,15 +207,13 @@ script PersonalMailDeliveryLogic extends Logic
 			component._T.deliveryRefreshFailure = nil
 			local changed, now = false, _UtcSchedulePolicyLogic:NowUtcMs()
 			local deliveredIds = { schemaVersion = 1 }
-			local pendingBeforeTemplates = {}
+			-- Keep completed frozen deliveries until the shared ACK below records their receipts.
 			for _, delivery in ipairs(state.data.deliveries) do
 				if delivery.payloadKind == "FROZEN" and (delivery.deliverAtUtcMs or 0) <= now then
 					local frozen = self:DeliverFrozen(owner, delivery)
-					if frozen.ok then deliveredIds[delivery.deliveryId] = true changed = true
-					else table.insert(pendingBeforeTemplates, delivery) end
-				else table.insert(pendingBeforeTemplates, delivery) end
+					if frozen.ok then deliveredIds[delivery.deliveryId] = true changed = true end
+				end
 			end
-			state.data.deliveries = pendingBeforeTemplates
 			local unit = _PersistenceUnitOfWorkLogic:Begin(owner, {
 				{ target = component, domainKey = _PersistenceDomainRegistryLogic.GeneralMailKey }
 			})
@@ -224,12 +226,24 @@ script PersonalMailDeliveryLogic extends Logic
 					end
 					state.data.deliveries = pending
 					state.data.revision = state.data.revision + 1
-					_SharedStorageLogic:CompareAndSwap(self.StorageName, state.key, state.raw, _HttpService:JSONEncode(state.data))
+					_SharedStorageLogic:CompareAndSwap(self.StorageName, state.key, state.raw, _PersonalMailQueueStorageLogic:EncodeState(state.data))
 				end
 				local failure = { ok = false, code = unit.code or "PERSONAL_MAIL_UOW_FAILED" }
 				component._T.deliveryRefreshFailure = failure
 				log_error("DE-P2 PERSONAL_MAIL_UOW_FAILED")
 				return failure
+			end
+			local mailbox = component:CreateWorkingCopy()
+			if mailbox ~= nil then
+				local receiptCompaction = _GeneralMailLogic:CompactAcknowledgedDeliveryReceipts(mailbox, state.data.deliveries)
+				local historyCompaction = _GeneralMailLogic:CompactData(mailbox, now)
+				historyCompaction.removedDeliveryReceipts = receiptCompaction.removedDeliveryReceipts or 0
+				historyCompaction.changed = historyCompaction.changed or receiptCompaction.changed
+				if historyCompaction.changed then
+					component:Store(mailbox)
+					_GeneralMailLogic:LogCompaction(historyCompaction, "PERSONAL_ACK")
+					changed = true
+				end
 			end
 			for _, delivery in ipairs(state.data.deliveries) do
 				if delivery.payloadKind ~= "FROZEN" and (delivery.deliverAtUtcMs or 0) <= now then
@@ -248,7 +262,7 @@ script PersonalMailDeliveryLogic extends Logic
 			if not committed.ok then
 				local failure = { ok = false, code = committed.code or "SAVE_FAILED" }
 				component._T.deliveryRefreshFailure = failure
-				log_error("DE-P2 PERSONAL_MAIL_SAVE_FAILED user=" .. userId)
+				log_error("DE-P2 PERSONAL_MAIL_SAVE_FAILED")
 				return failure
 			end
 			local pending = {}
@@ -259,13 +273,12 @@ script PersonalMailDeliveryLogic extends Logic
 			state.data.deliveries = pending
 			self:CompactReceipts(state.data.receipts)
 			state.data.revision += 1
-			local saved = _SharedStorageLogic:CompareAndSwap(self.StorageName, state.key, state.raw, _HttpService:JSONEncode(state.data))
+			local saved = _SharedStorageLogic:CompareAndSwap(self.StorageName, state.key, state.raw, _PersonalMailQueueStorageLogic:EncodeState(state.data))
 			if saved.ok then
 				state.stale = false
 				self:RememberDeliveryRead(owner, state, hintGeneration)
-				local bridge = owner:GetComponent("script.GameRequestBridgeComponent")
-				if bridge ~= nil then bridge:NotifyGeneralMailChanged("PERSONAL_MAIL_INGEST", state.data.revision) end
-				return { ok = true, code = "OK" }
+					-- Mailbox refreshes from durable state on reopen; the GENERAL_MAIL client event is deferred-only.
+					return { ok = true, code = "OK" }
 			end
 			-- The personal mailbox already committed. Keep its receipt; defer only the delivery acknowledgement.
 			if saved.retryable == false then
@@ -274,7 +287,7 @@ script PersonalMailDeliveryLogic extends Logic
 			end
 			if attempt < 3 then _SharedStoragePolicyCatalogLogic:WaitBeforeCasRetry(attempt) end
 		end
-		log_warning("DE-P2 PERSONAL_MAIL_INGEST_CONFLICT user=" .. userId)
+		log_warning("DE-P2 PERSONAL_MAIL_INGEST_CONFLICT")
 		return { ok = true, code = "DELIVERY_ACK_DEFERRED", ackDeferred = true }
 	end
 

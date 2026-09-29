@@ -8,7 +8,8 @@ from mlua_test_harness import create_harness
 
 class LiveOpsTests(unittest.TestCase):
     def setUp(self):
-        self.h=create_harness(); self.lua=self.h.lua
+        self.h=create_harness()
+        self.h.load_class('OperatorCompensationMailLogic', {'ApplyCrystalGrade'}); self.lua=self.h.lua
         for name in ['OperatorDataExplorerLogic','OperatorCaseManagementLogic','OperatorRestrictionLogic','OperatorBulkMailLogic','LiveOpsObservationLogic']:
             self.h.load_class(name)
         self.h.load_class('MasterDataValueLogic', {'CopyJsonSafe'})
@@ -66,7 +67,7 @@ class LiveOpsTests(unittest.TestCase):
         ''')
 
     def test_collect_copy_ack_and_pause_preserve_buffer(self):
-        self.h.load_class('OperatorCommandConsoleUILogic', {'ShowReport','ContinueCollection','Execute'})
+        self.h.load_class('OperatorCommandConsoleUILogic', {'GetPolicy','ShowReport','ContinueCollection','Execute'})
         self.lua.execute('''local c=_OperatorCommandConsoleUILogic
             c.ReportOutput={Text=''};c.ResultText={Text=''};c.Collecting=true;c.CollectPaused=false
             local report={kind='DE_ACCOUNT_EXPORT_PART',page=1,total=10,exportId='id',data=string.rep('a',9000)}
@@ -187,17 +188,22 @@ class LiveOpsTests(unittest.TestCase):
         ''')
 
     def test_bulk_persists_unknown_before_queue_and_cannot_double_step(self):
+        self.h.load_class('OperatorAccountFieldCatalogLogic', {'FeatureOn'})
         self.lua.execute('''local b=_OperatorBulkMailLogic
+            _OperationalFlagLogic={IsFeatureEnabled=function(_,flag)return flag=='OPERATOR_COMPENSATION_MAIL_ENABLED' end}
             local template={enabled=true,id='mail'};local calls=0
             local raw=_HttpService:JSONEncode({schemaVersion=1,id='job-test-1234',revision=1,status='READY',templateId='mail',
-                templateJson=_HttpService:JSONEncode(template),createdAtUtcMs=1000000,targets={{userId='target',deliveryId='fixed',status='PENDING'}}})
+                templateJson=_HttpService:JSONEncode(template),createdAtUtcMs=1000000,targets={{userId='target',deliveryId='fixed-delivery',status='PENDING'}}})
             _SharedStorageLogic.Get=function()return {ok=true,value=raw}end
             _SharedStorageLogic.CompareAndSwap=function(_,storage,key,expected,nextRaw)
                 if expected~=raw then return {ok=false,code='CAS_CONFLICT'} end
                 raw=nextRaw;writes=writes+1;return {ok=true}end
             _MailCatalogLogic={EnsureLoaded=function()return true end,MailTemplates={mail=template}}
-            _PersonalMailQueueStorageLogic={Queue=function()
-                assert(_HttpService:JSONDecode(raw).targets[1].status=='UNKNOWN');calls=calls+1;return {ok=true,code='OK'}end}
+            -- The bulk job delegates approved rewards to the frozen compensation boundary.
+            _OperatorCompensationMailLogic={ApplyCrystalGrade=_OperatorCompensationMailLogic.ApplyCrystalGrade,QueueFrozen=function(_,actor,recipient,profile,payload,id)
+                assert(actor=='op' and recipient=='target' and profile=='' and id=='fixed-delivery')
+                assert(payload.sourceTemplateId=='mail' and payload.attachmentJson=='{}' and payload.retentionDays==7)
+                assert(_HttpService:JSONDecode(raw).targets[1].status=='UNKNOWN');calls=calls+1;return {ok=true,code='QUEUE_CONFIRMED'}end}
             local r=b:Execute('op',{'opsbulk','step','job-test-1234','1'})
             assert(r.ok and r.report.status=='COMPLETE' and calls==1 and writes==2)
             assert(b:Execute('op',{'opsbulk','step','job-test-1234','1'}).code=='JOB_REVISION_CONFLICT')
@@ -205,10 +211,12 @@ class LiveOpsTests(unittest.TestCase):
         ''')
 
     def test_automatic_bulk_rediscovers_approved_job_and_runs_real_cas_step(self):
+        self.h.load_class('OperatorAccountFieldCatalogLogic', {'FeatureOn'})
         self.lua.execute('''local b=_OperatorBulkMailLogic
+            _OperationalFlagLogic={IsFeatureEnabled=function(_,flag)return flag=='OPERATOR_COMPENSATION_MAIL_ENABLED' end}
             local template={id='mail',enabled=true};local calls=0;local audits=0
             local raw=_HttpService:JSONEncode({schemaVersion=1,kind='DE_BULK_MAIL_JOB',id='job-auto-1234',revision=1,status='READY',templateId='mail',
-                templateJson=_HttpService:JSONEncode(template),createdAtUtcMs=1000000,targets={{userId='target',deliveryId='fixed',status='PENDING'}}})
+                templateJson=_HttpService:JSONEncode(template),createdAtUtcMs=1000000,targets={{userId='target',deliveryId='fixed-delivery',status='PENDING'}}})
             _SharedStorageLogic.Get=function()return {ok=true,value=raw}end
             _SharedStorageLogic.CompareAndSwap=function(_,storage,key,expected,value)
                 if expected~=raw then return {ok=false,code='CAS_CONFLICT'}end
@@ -216,8 +224,10 @@ class LiveOpsTests(unittest.TestCase):
             _SharedStorageLogic.ReadLiveOpsPages=function()return {code=0,pages={IsLastPage=true,
                 GetCurrentPageDatas=function()return {{KeyInfo={Key='job:job-auto-1234'},Value=raw}}end}}end
             _MailCatalogLogic={EnsureLoaded=function()return true end,MailTemplates={mail=template}}
-            _PersonalMailQueueStorageLogic={Queue=function()
-                assert(_HttpService:JSONDecode(raw).targets[1].status=='UNKNOWN');calls=calls+1;return {ok=true,code='OK'}end}
+            _OperatorCompensationMailLogic={ApplyCrystalGrade=_OperatorCompensationMailLogic.ApplyCrystalGrade,QueueFrozen=function(_,actor,recipient,profile,payload,id)
+                assert(actor=='op' and recipient=='target' and profile=='' and id=='fixed-delivery')
+                assert(payload.sourceTemplateId=='mail' and payload.attachmentJson=='{}' and payload.retentionDays==7)
+                assert(_HttpService:JSONDecode(raw).targets[1].status=='UNKNOWN');calls=calls+1;return {ok=true,code='QUEUE_CONFIRMED'}end}
             _OperatorAuditStorageLogic={Record=function()audits=audits+1;return {ok=true}end}
             assert(b:Execute('op',{'opsbulk','run','job-auto-1234','1'}).ok)
             b:OnEndPlay();assert(next(b.AutomaticJobs)==nil)
@@ -237,27 +247,40 @@ class LiveOpsTests(unittest.TestCase):
             assert(job.targets[1].status=='PENDING' and job.revision==2)
         ''')
 
-    def test_creator_role_is_explicit_and_revoke_serializes_without_empty_tables(self):
+    def test_bootstrap_owner_requires_explicit_roster_and_role_changes_require_security_admin(self):
         self.h.load_class('OperatorAuthorizationLogic')
-        self.h.load_class('OperatorCommandLogic', {'ManageRole'})
+        self.h.load_class('OperatorCommandLogic', {'GetPolicy','ManageRole'})
         self.lua.execute('''local auth=_OperatorAuthorizationLogic
-            local entity={PlayerComponent={ProfileCode=auth.SupportOwnerProfileCode}}
+            local owner={PlayerComponent={ProfileCode=auth.BootstrapOwnerProfileCode}}
+            local stranger={PlayerComponent={ProfileCode='stranger-profile'}}
             isvalid=function(v)return v~=nil end
-            _UserService={GetUserEntityByUserId=function(_,id)return id=='creator' and entity or nil end}
+            _UserService={GetUserEntityByUserId=function(_,id)
+                if id=='creator' then return owner end
+                if id=='stranger' then return stranger end
+                return nil
+            end}
             Environment.IsPublishedPlay=function()return true end
-            _OperatorRosterStorageLogic={StorageName='roster',Load=function()return nil end}
-            assert(auth:HasCapability('creator','ACCOUNT_READ'))
-            assert(not auth:HasCapability('creator','GENERAL_MAIL_WRITE'))
-            assert(_OperatorCommandLogic:ManageRole('stranger',{'opsrole','self','OPERATIONS','reason123'}).code=='CREATOR_ONLY')
-            local raw=''
-            _SharedStorageLogic.Get=function()return {ok=true,value=raw}end
-            _SharedStorageLogic.SetOnce=function(_,s,k,value)raw=value;return {ok=true}end
-            _SharedStorageLogic.CompareAndSwap=function(_,s,k,old,value)assert(old==raw);raw=value;return {ok=true}end
+            local rosterActive=true
+            _OperatorRosterStorageLogic={
+                EnsureBootstrap=function(_,profile)assert(profile==auth.BootstrapOwnerProfileCode);return {ok=true}end,
+                Load=function(_,userId,profile)
+                    if rosterActive and userId=='creator' and profile==auth.BootstrapOwnerProfileCode then
+                        return {enabled=true,roles={SECURITY_ADMIN=true,OPERATIONS=true}}
+                    end
+                    return nil
+                end,
+                ApplyRoleChange=function(_,actor,subject,role,reason)
+                    assert(actor==auth.BootstrapOwnerProfileCode and subject==actor and reason=='reason123')
+                    if role=='REVOKE' then return {ok=false,code='LAST_SECURITY_ADMIN'} end
+                    return {ok=true,code='OK',securityAdminCount=1,revision=2}
+                end}
+            assert(auth:HasCapability('creator','SECURITY_ADMIN'))
+            assert(auth:HasCapability('creator','GENERAL_MAIL_WRITE'))
+            assert(_OperatorCommandLogic:ManageRole('stranger',{'opsrole','self','OPERATIONS','reason123'}).code=='SECURITY_ADMIN_REQUIRED')
             assert(_OperatorCommandLogic:ManageRole('creator',{'opsrole','self','OPERATIONS','reason123'}).ok)
-            assert(_HttpService:JSONDecode(raw).capabilities.GENERAL_MAIL_WRITE)
-            assert(_OperatorCommandLogic:ManageRole('creator',{'opsrole','self','REVOKE','reason123'}).ok)
-            local revoked=_HttpService:JSONDecode(raw)
-            assert(revoked.enabled==false and revoked.capabilities==nil)
+            assert(_OperatorCommandLogic:ManageRole('creator',{'opsrole','self','REVOKE','reason123'}).code=='LAST_SECURITY_ADMIN')
+            rosterActive=false
+            assert(not auth:HasCapability('creator','ACCOUNT_READ'))
         ''')
 
     def test_case_native_encoder_rejects_empty_branches_but_create_is_safe(self):

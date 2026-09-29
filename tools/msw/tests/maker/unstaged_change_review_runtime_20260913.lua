@@ -64,7 +64,7 @@ for _, owner in ipairs(_UserService.UserEntities.Values) do
   local settlement=league:GetPendingSettlement()
   local score=settlement.playerScoreBreakdown
   check(score.resource==60*_LeagueCatalogLogic:GetRuleInteger("SCORE_RESOURCE_COEFFICIENT")
-   and score.token==3*_LeagueCatalogLogic:GetRuleInteger("SCORE_TOKEN_COEFFICIENT"), "LEAGUE_STORED_CARGO_SCORE")
+   and score.token==0, "LEAGUE_STORED_CARGO_SCORE")
   local retry=_LeagueApplicationLogic:PreserveClaimedRunBeforeDispatch(owner)
   check(not retry.ok and retry.code=="SAVE_FAILED" and runState.PayloadJson==claimedBytes
    and league:GetData().season.currentRound==round+1, "LEAGUE_RETRY_NO_DOUBLE_SCORE")

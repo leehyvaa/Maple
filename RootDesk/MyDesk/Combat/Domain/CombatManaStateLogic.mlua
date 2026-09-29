@@ -1,0 +1,139 @@
+@Logic
+script CombatManaStateLogic extends Logic
+
+	property table Tuning = nil
+	property number NaturalRecoveryPerSecond = 0.3
+
+	@ExecSpace("ServerOnly")
+	method table GetTuning()
+		-- Resolve static combat rules once; subsequent combat ticks reuse this cache.
+		if self.Tuning ~= nil then return self.Tuning end
+		self.Tuning = {
+			maxMp = _CombatRuntimeCatalogLogic:GetInteger("MANA_MAX_MP"),
+			damageDealtGain = _CombatRuntimeCatalogLogic:GetInteger("MANA_DAMAGE_DEALT_GAIN_MILLI") / 1000,
+			damageTakenGain = _CombatRuntimeCatalogLogic:GetInteger("MANA_DAMAGE_TAKEN_GAIN_MILLI") / 1000
+		}
+		return self.Tuning
+	end
+
+	-- Owns shared MP gain, tick regeneration, timed bonuses, and passive cues.
+	-- Extracted from PlacementCombatManaLogic so lower-level damage resolution and
+	-- skill modules do not depend back on the high-level mana casting coordinator.
+
+
+	@ExecSpace("ServerOnly")
+	method integer SecondsToTicks(number seconds)
+		-- Use the simulation clock for every buff and regeneration interval.
+		return math.max(1, math.ceil(seconds * 1000 / _CombatRuntimeCatalogLogic:GetInteger("STEP_MS")))
+	end
+
+	@ExecSpace("ServerOnly")
+	method void PushPassiveCue(table source, table target, string skillId, string eventKind, table cues, integer tick)
+		-- Limit only presentation traffic; every combat effect has already resolved independently.
+		if source == nil or target == nil or skillId == "" then return end
+		source.passiveCueTicks = source.passiveCueTicks or {}
+		local key = skillId .. ":" .. target.id
+		local previous = source.passiveCueTicks[key]
+		if previous ~= nil and tick - previous < self:SecondsToTicks(0.75) then return end
+		source.passiveCueTicks[key] = tick
+		_HeadlessCombatResultLogic:PushCue(cues, {type="UNIQUE_EFFECT", tick=tick,
+			unitId=source.id, sourceId=source.id, targetId=target.id, skillId=skillId,
+			visualSkillId=skillId, eventKind=eventKind})
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyTimedBonus(table unit, string key, table bonuses, integer expireTick)
+		-- Recasting replaces the same buff instead of stacking; expiration restores only its delta.
+		unit.uniqueTimedBonuses = unit.uniqueTimedBonuses or {}
+		local previous = unit.uniqueTimedBonuses[key]
+		if previous ~= nil then
+			for field, value in pairs(previous.bonuses) do unit[field] = (unit[field] or 0) - value end
+		end
+		for field, value in pairs(bonuses) do unit[field] = (unit[field] or 0) + value end
+		unit.uniqueTimedBonuses[key] = { bonuses = bonuses, expireTick = expireTick }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void TickPassives(table units, table cues, integer tick)
+		-- Apply regeneration on simulation ticks, bounded by max HP and never resurrecting units.
+		for _, unit in ipairs(units) do
+			self:TickNaturalRecovery(unit, cues, tick)
+			local expired = {}
+			for key, buff in pairs(unit.uniqueTimedBonuses or {}) do
+				if tick >= buff.expireTick then table.insert(expired, key) end
+			end
+			table.sort(expired)
+			for _, key in ipairs(expired) do
+				local previousMaxHp = unit.maxHp
+				for field, value in pairs(unit.uniqueTimedBonuses[key].bonuses) do unit[field] = (unit[field] or 0) - value end
+				unit.uniqueTimedBonuses[key] = nil
+				unit.hp = math.min(unit.hp, unit.maxHp)
+				if previousMaxHp ~= unit.maxHp then
+					_HeadlessCombatResultLogic:PushCue(cues, {type="MAX_HP",tick=tick,unitId=unit.id,maxHp=unit.maxHp,hp=unit.hp})
+				end
+				_HeadlessCombatResultLogic:PushCue(cues, { type = "STATUS_EXPIRE", tick = tick, targetId = unit.id, statusId = key })
+			end
+			if unit.alive and unit.hp > 0 and unit.nextPassiveHealTick ~= nil and tick >= unit.nextPassiveHealTick then
+				unit.nextPassiveHealTick = tick + unit.passiveHealInterval
+				local amount = math.max(0, math.min(unit.passiveHealAmount, unit.maxHp - unit.hp))
+				if amount > 0 then
+					unit.hp += amount
+					unit.healingDone = (unit.healingDone or 0) + amount
+					_HeadlessCombatResultLogic:PushCue(cues, { type = "HEAL", tick = tick, sourceId = unit.id,
+						targetId = unit.id, amount = amount, remainingHp = unit.hp, skillId = unit.uniqueSkillId })
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Gain(table unit, number amount, table cues, integer tick)
+		if unit == nil or unit.cell == nil or not unit.alive or unit.hp <= 0
+			or (unit.uniquePassive and not unit.monsterManaSkills) or (unit.maxMp or 0) <= 0 then return end
+		local before = unit.mp or 0
+		unit.mp = math.min(unit.maxMp, math.floor((before + amount) * 1000000 + 0.5) / 1000000)
+		if unit.mp ~= before then
+			_HeadlessCombatResultLogic:PushCue(cues, {type = "MP", tick = tick, unitId = unit.id,
+				mp = unit.mp, maxMp = unit.maxMp})
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnDamage(table source, table target, number damage, table cues, integer tick)
+		-- One grant per successful damage event, including periodic damage; misses/shields grant none.
+		if damage <= 0 or source == nil or target == nil or source.team == target.team then return end
+		self:Gain(source, self:GetTuning().damageDealtGain, cues, tick)
+		self:Gain(target, self:GetTuning().damageTakenGain, cues, tick)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void TickNaturalRecovery(table unit, table cues, integer tick)
+		-- Integrate elapsed simulation time so sub-second stops cannot miss a one-second pulse.
+		if unit.naturalManaLastTick == nil then return end
+		local previous = unit.naturalManaLastTick
+		unit.naturalManaLastTick = tick
+		if not unit.alive or unit.hp <= 0 or (unit.maxMp or 0) <= 0 then
+			unit.nextNaturalManaTick = nil
+			return
+		end
+		local startTick = math.max(previous, unit.naturalManaStopUntil or 0)
+		local rate = self.NaturalRecoveryPerSecond * math.max(0, 10000 + (unit.naturalManaRateBp or 0)) / 10000
+		local stepSeconds = _CombatRuntimeCatalogLogic:GetInteger("STEP_MS") / 1000
+		if tick > startTick and rate > 0 and unit.cell ~= nil and (not unit.uniquePassive or unit.monsterManaSkills) then
+			local before=unit.mp or 0
+			unit.mp=math.min(unit.maxMp,math.floor((before+(tick-startTick)*stepSeconds*rate)*1000000+.5)/1000000)
+			-- Quantize only the gauge traffic, never the authoritative mana or full-mana deadline.
+			local displayed=unit.naturalManaDisplay or 0
+			if unit.mp~=before and (math.abs(unit.mp-displayed)>=.1 or unit.mp>=unit.maxMp) then
+				unit.naturalManaDisplay=unit.mp
+				_HeadlessCombatResultLogic:PushCue(cues,{type="MP",tick=tick,unitId=unit.id,mp=unit.mp,maxMp=unit.maxMp})
+			end
+		end
+		unit.nextNaturalManaTick = nil
+		if (unit.mp or 0) < unit.maxMp and rate > 0 then
+			local untilFull = math.max(1, math.ceil((unit.maxMp - unit.mp) / rate / stepSeconds - 0.000001))
+			unit.nextNaturalManaTick = math.max(tick, unit.naturalManaStopUntil or 0) + math.min(self:SecondsToTicks(1), untilFull)
+		end
+	end
+
+end

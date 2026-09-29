@@ -1,0 +1,285 @@
+@Logic
+script MutationCatalogLogic extends Logic
+
+	property table MutationDungeons = nil
+	property table MutationDungeonsById = nil
+	property table RotationByDay = nil
+	property table EncounterPools = nil
+	property table OptionsByField = nil
+	property table DefaultOptionByField = nil
+	property table RulesById = nil
+	property boolean IsReady = false
+	property boolean IsPublicReady = false
+
+	method void OnBeginPlay()
+		-- Public difficulty and rotation data must be identical on both sides.
+		local ready = false
+		if self:IsServer() then ready = self:EnsureLoaded() else ready = self:EnsurePublicLoaded() end
+		if ready then
+			log("DE-DATA MUTATION_READY server=" .. tostring(self:IsServer()))
+		else
+			log_error("DE-DATA MUTATION_CATALOG_INVALID server=" .. tostring(self:IsServer()))
+		end
+	end
+
+	method boolean EnsurePublicLoaded()
+		-- Publish public tables atomically; malformed or missing rows never enable a mutation run.
+		if self.IsPublicReady then return true end
+		local rotationTable = _DataService:GetTable("MutationRotationData")
+		local optionTable = _DataService:GetTable("MutationDifficultyOptionData")
+		local ruleTable = _DataService:GetTable("MutationRuleData")
+		if rotationTable == nil or optionTable == nil or ruleTable == nil then
+			log_error("DE-DATA MUTATION_PUBLIC_MISSING")
+			return false
+		end
+		local rotation = {}
+		local seenRotation = {}
+		for day = 1, 7 do rotation[day] = {} end
+		for row = 1, rotationTable:GetRowCount() do
+			local day = tonumber(rotationTable:GetCell(row, "weekday"))
+			local order = tonumber(rotationTable:GetCell(row, "sortOrder"))
+			local id = rotationTable:GetCell(row, "dungeonId")
+			if day == nil or day ~= math.floor(day) or rotation[day] == nil or order == nil or order < 1 or order ~= math.floor(order) or id == nil or string.sub(id, 1, 8) ~= "DUN_MUT_" then return false end
+			local key = tostring(day) .. ":" .. id
+			local orderKey = tostring(day) .. ":" .. tostring(order)
+			if seenRotation[key] or seenRotation[orderKey] then return false end
+			seenRotation[key] = true
+			seenRotation[orderKey] = true
+			table.insert(rotation[day], {weekday = day, dungeonId = id, sortOrder = order})
+		end
+		for day = 1, 7 do
+			if #rotation[day] == 0 then return false end
+			table.sort(rotation[day], function(a, b) return a.sortOrder < b.sortOrder end)
+		end
+		local types = {monsterTier = "TEXT", supplyShortage = "BOOLEAN", trapOverload = "BOOLEAN", recoveryReduction = "BOOLEAN", physicalDef = "INTEGER", magicRes = "INTEGER", monsterAtk = "INTEGER", rivalBuff = "BOOLEAN"}
+		local options = {}
+		local defaults = {}
+		local byKey = {}
+		for row = 1, optionTable:GetRowCount() do
+			local field = optionTable:GetCell(row, "fieldId")
+			local key = optionTable:GetCell(row, "optionKey")
+			local kind = optionTable:GetCell(row, "valueType")
+			local intValue = tonumber(optionTable:GetCell(row, "intValue"))
+			local points = tonumber(optionTable:GetCell(row, "points"))
+			local effect = tonumber(optionTable:GetCell(row, "effectValue"))
+			local boolText = tostring(optionTable:GetCell(row, "boolValue"))
+			local defaultText = tostring(optionTable:GetCell(row, "isDefault"))
+			if types[field] ~= kind or key == nil or key == "" or intValue == nil or intValue < 0 or intValue ~= math.floor(intValue) or points == nil or points < 0 or points ~= math.floor(points) or effect == nil or effect < 0 or (boolText ~= "true" and boolText ~= "false") or (defaultText ~= "true" and defaultText ~= "false") then return false end
+			local stringValue = optionTable:GetCell(row, "stringValue")
+			if kind == "TEXT" and (stringValue == nil or stringValue == "" or key ~= stringValue) then return false end
+			if kind == "INTEGER" and key ~= "LEVEL_" .. tostring(math.floor(intValue)) then return false end
+			if kind == "BOOLEAN" and (key ~= "ENABLED" or boolText ~= "true" or defaultText == "true") then return false end
+			local identity = field .. ":" .. key
+			if byKey[identity] ~= nil then return false end
+			local option = {fieldId = field, optionKey = key, valueType = kind, stringValue = stringValue, intValue = intValue, boolValue = boolText == "true", points = points, effectValue = effect, label = optionTable:GetCell(row, "label"), isDefault = defaultText == "true"}
+			byKey[identity] = option
+			options[field] = options[field] or {}
+			table.insert(options[field], option)
+			if option.isDefault then
+				if defaults[field] ~= nil then return false end
+				defaults[field] = option
+			end
+		end
+		for field, kind in pairs(types) do
+			if options[field] == nil then return false end
+			if kind == "BOOLEAN" then
+				if byKey[field .. ":ENABLED"] == nil then return false end
+			else
+				if defaults[field] == nil then return false end
+				if kind == "INTEGER" then
+					for level = 0, #options[field] - 1 do
+						if byKey[field .. ":LEVEL_" .. tostring(level)] == nil then return false end
+					end
+				end
+			end
+		end
+		local rules = {}
+		for row = 1, ruleTable:GetRowCount() do
+			local id = ruleTable:GetCell(row, "ruleId")
+			local value = tonumber(ruleTable:GetCell(row, "intValue"))
+			if id == nil or id == "" or rules[id] ~= nil or value == nil or value < 0 or value ~= math.floor(value) then return false end
+			rules[id] = {ruleId = id, unit = ruleTable:GetCell(row, "unit"), intValue = value}
+		end
+		for _, id in ipairs({"EXP_BUFF_PER_POINT", "DROP_BUFF_PER_POINT", "MESO_BUFF_PER_POINT", "SUPPLY_SHORTAGE_START_SUPPLY", "SUPPLY_SHORTAGE_MAX_SUPPLY", "TRAP_OVERLOAD_DAMAGE_BP", "RECOVERY_REDUCTION_REST_HEAL_BP", "RIVAL_BUFF_POWER_PERCENT", "RIVAL_BUFF_MOBILITY_FLAT"}) do
+			if rules[id] == nil then return false end
+		end
+		self.RotationByDay = rotation
+		self.OptionsByField = options
+		self.DefaultOptionByField = defaults
+		self.RulesById = rules
+		self.IsPublicReady = true
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean EnsureLoaded()
+		-- Server-only private rows depend on the validated public catalog.
+		if self.IsReady == true then return true end
+		if not self:EnsurePublicLoaded() then return false end
+
+		local dungeonTable = _GameDataRepositoryLogic ~= nil and _GameDataRepositoryLogic:GetTable("MutationDungeonData") or nil
+		local poolTable = _GameDataRepositoryLogic ~= nil and _GameDataRepositoryLogic:GetTable("MutationEncounterPoolData") or nil
+
+		if dungeonTable == nil or dungeonTable:GetRowCount() < 1 or poolTable == nil or poolTable:GetRowCount() < 1 then
+			-- Missing authored data must not create a synthetic production dungeon catalog.
+			log_error("DE-DATA MUTATION_CATALOG_MISSING source=MutationDungeonData")
+			return false
+		end
+
+		local dungeons = {}
+		local dungeonsById = {}
+		for row = 1, dungeonTable:GetRowCount() do
+			local d = {
+				dungeonId = dungeonTable:GetCell(row, "dungeonId"),
+				grade = dungeonTable:GetCell(row, "grade"),
+				gradeOrder = tonumber(dungeonTable:GetCell(row, "gradeOrder")),
+				themeId = dungeonTable:GetCell(row, "themeId"),
+				displayName = dungeonTable:GetCell(row, "displayName"),
+				recommendedPower = tonumber(dungeonTable:GetCell(row, "recommendedPower")),
+				nodeMapId = dungeonTable:GetCell(row, "nodeMapId"),
+				nodeCount = tonumber(dungeonTable:GetCell(row, "nodeCount")),
+				durationMs = tonumber(dungeonTable:GetCell(row, "durationMs")),
+				lifetimeTicks = tonumber(dungeonTable:GetCell(row, "lifetimeTicks")),
+				rivalCount = tonumber(dungeonTable:GetCell(row, "rivalCount")),
+				environmentSummary = dungeonTable:GetCell(row, "environmentSummary"),
+				enabled = dungeonTable:GetCell(row, "enabled") == "true" or dungeonTable:GetCell(row, "enabled") == true
+			}
+			if d.dungeonId == nil or d.dungeonId == "" or dungeonsById[d.dungeonId] ~= nil then return false end
+			for _, field in ipairs({"gradeOrder", "recommendedPower", "nodeCount", "durationMs", "lifetimeTicks", "rivalCount"}) do
+				local value = d[field]
+				if value == nil or value < 0 or value ~= math.floor(value) then return false end
+			end
+			table.insert(dungeons, d)
+			dungeonsById[d.dungeonId] = d
+		end
+
+		local encounterPools = {}
+		if poolTable ~= nil and poolTable:GetRowCount() > 0 then
+			for row = 1, poolTable:GetRowCount() do
+				local mutId = poolTable:GetCell(row, "mutationDungeonId")
+				local tier = poolTable:GetCell(row, "monsterTier")
+				local baseId = poolTable:GetCell(row, "baseDungeonId")
+				local key = mutId .. ":" .. tier
+				if dungeonsById[mutId] == nil or self:GetOption("monsterTier", tier) == nil or baseId == nil or baseId == "" or encounterPools[key] ~= nil then return false end
+				encounterPools[key] = baseId
+			end
+		end
+
+		for _, entries in pairs(self.RotationByDay) do
+			for _, item in ipairs(entries) do
+				if dungeonsById[item.dungeonId] == nil then return false end
+			end
+		end
+		for _, dungeon in ipairs(dungeons) do
+			for _, option in ipairs(self.OptionsByField.monsterTier) do
+				if encounterPools[dungeon.dungeonId .. ":" .. option.optionKey] == nil then return false end
+			end
+		end
+		self.MutationDungeons = dungeons
+		self.MutationDungeonsById = dungeonsById
+		self.EncounterPools = encounterPools
+		self.IsReady = true
+		return true
+	end
+
+
+	method table CopyValue(table value)
+		if type(value) ~= "table" then return value end
+		local copy = {}
+		for k, v in pairs(value) do
+			copy[k] = type(v) == "table" and self:CopyValue(v) or v
+		end
+		return copy
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetMutationDungeons()
+		self:EnsureLoaded()
+		local result = {}
+		for _, d in ipairs(self.MutationDungeons or {}) do
+			table.insert(result, self:CopyValue(d))
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetMutationDungeon(string dungeonId)
+		self:EnsureLoaded()
+		local d = self.MutationDungeonsById ~= nil and self.MutationDungeonsById[dungeonId] or nil
+		return d ~= nil and self:CopyValue(d) or nil
+	end
+
+	method table GetRotation(integer weekday)
+		self:EnsurePublicLoaded()
+		local day = math.max(1, math.min(7, weekday or 1))
+		local list = self.RotationByDay ~= nil and self.RotationByDay[day] or {}
+		local result = {}
+		for _, item in ipairs(list) do
+			table.insert(result, self:CopyValue(item))
+		end
+		return result
+	end
+
+	method table GetOpenDungeonIdsForDay(integer weekday)
+		self:EnsurePublicLoaded()
+		local day = math.max(1, math.min(7, weekday or 1))
+		local list = self.RotationByDay ~= nil and self.RotationByDay[day] or {}
+		local result = {}
+		for _, item in ipairs(list) do
+			table.insert(result, item.dungeonId)
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetEncounterPool(string mutationDungeonId, string monsterTier)
+		self:EnsureLoaded()
+		local key = tostring(mutationDungeonId or "") .. ":" .. tostring(monsterTier or "")
+		return self.EncounterPools ~= nil and self.EncounterPools[key] or nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveEncounterPool(string mutationDungeonId, string monsterTier)
+		-- Missing authored pools cannot synthesize a production encounter.
+		return self:GetEncounterPool(mutationDungeonId, monsterTier)
+	end
+
+	method table GetOptions(string fieldId)
+		self:EnsurePublicLoaded()
+		local list = self.OptionsByField ~= nil and self.OptionsByField[fieldId] or {}
+		local result = {}
+		for _, opt in ipairs(list) do
+			table.insert(result, self:CopyValue(opt))
+		end
+		return result
+	end
+
+	method table GetDefaultOption(string fieldId)
+		self:EnsurePublicLoaded()
+		local opt = self.DefaultOptionByField ~= nil and self.DefaultOptionByField[fieldId] or nil
+		return opt ~= nil and self:CopyValue(opt) or nil
+	end
+
+	method table GetRule(string ruleId)
+		self:EnsurePublicLoaded()
+		local rule = self.RulesById ~= nil and self.RulesById[ruleId] or nil
+		return rule ~= nil and self:CopyValue(rule) or nil
+	end
+
+	method table GetOption(string fieldId, string optionKey)
+		-- Return a detached option from the same public rules used by the server.
+		if not self:EnsurePublicLoaded() then return nil end
+		for _, option in ipairs(self.OptionsByField[fieldId] or {}) do
+			if option.optionKey == optionKey then return self:CopyValue(option) end
+		end
+		return nil
+	end
+
+	method integer GetRequiredRule(string ruleId)
+		self:EnsurePublicLoaded()
+		local rule = self.RulesById ~= nil and self.RulesById[ruleId] or nil
+		if rule == nil then log_error("DE-DATA MUTATION_RULE_MISSING id=" .. ruleId) return 0 end
+		return rule.intValue
+	end
+
+end

@@ -1,0 +1,34 @@
+@Logic
+script GameRequestBridgeClientCompositionLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Composition root of the client request bridge (dependency-cycle plan 2026-09-27 P2).
+		-- The per-player GameRequestBridgeComponent is the lowest bridge layer; it calls only the ports
+		-- installed here. This root is the one place that knows both the channel and the session/support
+		-- bridges above it, and nothing calls this root. It wires each new local component exactly once.
+		if isvalid(self._T.wiredBridge) then return end
+		local player = _UserService.LocalPlayer
+		if not isvalid(player) then return end
+		---@type GameRequestBridgeComponent
+		local bridge = player:GetComponent("script.GameRequestBridgeComponent")
+		if bridge == nil then return end
+		self._T.wiredBridge = bridge
+		bridge:RegisterResultPort(function(operation, ok, code, messageKey, payloadJson, currentVersion, clientActionId)
+			_GameRequestBridgeSupportLogic:ApplyResult(bridge, operation, ok, code, messageKey, payloadJson,
+				currentVersion, clientActionId)
+			-- Same trigger as before: every successful Load application in Maker requests the startup smoke.
+			if operation == "Load" and ok and Environment:IsMakerPlay() then
+				_GameRequestBridgeSessionLogic:RequestStartupSmokeAfterLoad(bridge)
+			end
+		end)
+		bridge:RegisterMailChangedPort(function(reason, revision)
+			_GameRequestBridgeSupportLogic:PublishGeneralMailChanged(reason, revision)
+		end)
+		bridge:RegisterLoadPort(function(requestId)
+			_GameRequestBridgeSessionLogic:RequestLoad(bridge, requestId)
+		end)
+		log("DE-PH1 BRIDGE_PORTS_WIRED")
+	end
+
+end

@@ -19,7 +19,6 @@ const motionTargets = [
   { file: "ui/ExpeditionPresentationUI.ui", path: "/ui/ExpeditionPresentationUI/SafeArea/ResultScreen/Header", preset: "CASCADE_ITEM" },
   { file: "ui/ExpeditionPresentationUI.ui", path: "/ui/ExpeditionPresentationUI/SafeArea/ResultScreen/RewardPanel", preset: "CASCADE_ITEM" },
   { file: "ui/ExpeditionPresentationUI.ui", path: "/ui/ExpeditionPresentationUI/SafeArea/ResultScreen/ResultClaimButton", preset: "CASCADE_ITEM" },
-  { file: "ui/ExpeditionPresentationUI.ui", path: "/ui/ExpeditionPresentationUI/SafeArea/SquadScreen", preset: "FADE_IN" },
   { file: "ui/CombatReportUI.ui", path: "/ui/CombatReportUI/ScreenRoot", preset: "FADE_IN" },
   { file: "ui/CombatReportUI.ui", path: "/ui/CombatReportUI/ScreenRoot/SafeArea/Window", preset: "POP_IN" },
   { file: "ui/RuleCodexUI.ui", path: "/ui/RuleCodexUI/ScreenRoot", preset: "FADE_IN" },

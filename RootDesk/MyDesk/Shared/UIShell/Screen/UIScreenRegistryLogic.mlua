@@ -25,6 +25,20 @@ script UIScreenRegistryLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string ResolveModalRootPath(string screen)
+		return self:GetModalRootMap()[screen] or ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ResolvePresentationRootPath(string layer, string screen)
+		if layer == "MODAL" then return self:ResolveModalRootPath(screen) end
+		local roots = { HOME = "HomeScreen", NODE = "NodeScreen", RESULT = "ResultScreen" }
+		local rootName = roots[screen]
+		if rootName == nil then return "" end
+		return "/ui/ExpeditionPresentationUI/SafeArea/" .. rootName
+	end
+
+	@ExecSpace("ClientOnly")
 	method boolean Reset(string screen)
 		-- Refuses unregistered exits instead of silently retaining handlers or request state.
 		local entry = self.Screens ~= nil and self.Screens[screen] or nil

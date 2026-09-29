@@ -42,9 +42,12 @@ function audit() {
 module.exports={csv,audit,root};
 if(require.main===module) {
   const a=audit();
-  const p=path.join(root,'Docs/plan/Skill_Presentation_Completion_Mapping.json');
-  const mapped=fs.existsSync(p)?JSON.parse(fs.readFileSync(p,'utf8')).rows:[];
-  const remaining=a.missing.filter(g=>!mapped.some(r=>r.id===g.id));
-  console.log(JSON.stringify({sourceRows:a.sources.length,baselineMissingIdentities:a.missing.length,baselineMissingRows:a.missing.reduce((n,g)=>n+g.keys.length,0),mappedIdentities:mapped.length,remaining:remaining.map(g=>g.id)},null,2));
-  if(remaining.length)process.exitCode=1;
+  // Identities without a primary clip are covered at runtime by SkillSourcePresentationFallbackData, keyed the
+  // same way SkillSourceCatalogLogic:GetPresentationFallback keys them (sourceSkillId, else sourceSkillKey).
+  // The former Docs/plan mapping JSON was the migration input for this dataset and was removed on 2026-09-25.
+  const fallbacks=new Map(csv('SkillSourcePresentationFallbackData').map(r=>[r.fallbackKey,r]));
+  const invalid=[...fallbacks.values()].filter(r=>!/^[a-f0-9]{32}$/.test(r.animationRuid)||!['caster','hit'].includes(r.slot)||!(Number(r.frameCount)>0)).map(r=>r.fallbackKey);
+  const remaining=a.missing.filter(g=>!fallbacks.has(g.id));
+  console.log(JSON.stringify({sourceRows:a.sources.length,baselineMissingIdentities:a.missing.length,baselineMissingRows:a.missing.reduce((n,g)=>n+g.keys.length,0),fallbackRows:fallbacks.size,remaining:remaining.map(g=>g.id),invalidFallbacks:invalid},null,2));
+  if(remaining.length||invalid.length)process.exitCode=1;
 }

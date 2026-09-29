@@ -13,13 +13,15 @@ const {
   finalizeOutputs,
 } = require("./dataset_generation_support.cjs");
 const { loadLocaleCatalog, readExpectedCoreVersion } = require("../lib/locale_catalog.cjs");
+const { loadLiveDungeonCatalog, hiddenBossRows, themeEventIncluded } = require("./lib/live_dungeon_catalog.cjs");
 
 const ROOT = path.resolve(__dirname, "../../..");
 const OUT = path.join(ROOT, "RootDesk/MyDesk/Data/Catalogs");
 const MONSTER_SOURCE = path.join(ROOT, "master/monsters.json");
 const EVENT_SOURCE = path.join(ROOT, "master/events.json");
 const DUNGEON_MONSTER_POOL_SOURCE = path.join(ROOT, "master/dungeon_monster_pools.json");
-const generationMode = parseGenerationArgs(process.argv.slice(2), { rootDir: ROOT, liveDir: OUT });
+function runContentGenerator(argv = []) {
+const generationMode = parseGenerationArgs(argv, { rootDir: ROOT, liveDir: OUT });
 const outputs = new Map();
 const manifest = readManifest(OUT);
 const expectedCoreVersion = readExpectedCoreVersion(ROOT);
@@ -36,12 +38,24 @@ function readJson(filePath) {
   return JSON.parse(fs.readFileSync(filePath, "utf8"));
 }
 
+function hydrateChoiceEffects(choices) {
+  const { buildEventChoicePlan } = require("./build_event_effect_data.cjs");
+  const effectTable = readCsv(path.join(OUT, "EventEffectData.csv"));
+  const choiceTable = readCsv(path.join(OUT, "EventChoiceData.csv"));
+  const plan = buildEventChoicePlan(effectTable, { ...choiceTable, rows: choices });
+  const columns = ["costJson", "successJson", "failureJson", "majorFailureJson"];
+  for (const choice of plan.rebuilt) {
+    for (const column of columns) validateEventOperations(JSON.parse(choice[column]), `${choice.choiceId}.${column}`);
+  }
+  return plan.rebuilt;
+}
+
 function queueCsv(name, headers, rows) {
   const target = path.join(OUT, name);
   outputs.set(name, serializeCsv(headers, rows, existingTextFormat(target, { bom: true })));
 }
 
-function queueMeta(name) {
+function queueMeta(name, serveronly = true) {
   const target = path.join(OUT, `${name}.userdataset`);
   if (fs.existsSync(target)) return;
   const id = randomUUID();
@@ -59,7 +73,7 @@ function queueMeta(name) {
     DynamicLoading: 0,
     ContentProto: {
       Use: "Json",
-      Json: { name, id, serveronly: true, syncDataSetWebUrl: "", dynamicloading: 0 },
+      Json: { name, id, serveronly, syncDataSetWebUrl: "", dynamicloading: 0 },
     },
   };
   outputs.set(`${name}.userdataset`, `${JSON.stringify(data, null, 2)}\n`);
@@ -133,7 +147,7 @@ assert(Array.isArray(monstersSource), "master/monsters.json monsters must be an 
 assert(Array.isArray(eventsSource), "master/events.json events must be an array");
 assert(Array.isArray(trapsSource), "master/events.json traps must be an array");
 requireMinimum(manifest, "MonsterFullData", monstersSource);
-// EventData also includes two generated one-shot hidden-boss seal events per dungeon.
+// EventData also includes two shared one-shot seal events per theme, across all grades.
 requireMinimum(manifest, "TrapData", trapsSource);
 
 const monsterIds = uniqueBy(monstersSource, "id", "monster");
@@ -149,6 +163,9 @@ const supportedMonsterOperations = new Set([
 ]);
 
 for (const monster of monstersSource) {
+  for (const grade of ["LOW", "MID", "HIGH", "TOP"]) {
+    requiredNumber(monster.experience_by_dungeon_grade?.[grade], `${monster.id}.experience_by_dungeon_grade.${grade}`, { integer: true, min: 0, max: 100000000 });
+  }
   assert(validMonsterGrades.has(monster.grade), `monster ${monster.id} has invalid grade ${monster.grade}`);
   assert(validRanks.has(monster.rank), `monster ${monster.id} has invalid rank ${monster.rank}`);
   assert(validMonsterThemes.has(monster.theme), `monster ${monster.id} has invalid theme ${monster.theme}`);
@@ -213,6 +230,7 @@ const runtimeThemeBySource = {
 };
 const monsters = monstersSource.map((monster) => ({
   monsterId: monster.id,
+  ...Object.fromEntries(["LOW", "MID", "HIGH", "TOP"].map(grade => ["experience" + grade, monster.experience_by_dungeon_grade[grade]])),
   displayName: monster.name,
   sourceGrade: monster.grade,
   sourceGradeOrder: gradeOrderBySource[monster.grade],
@@ -232,80 +250,17 @@ const monsters = monstersSource.map((monster) => ({
   localeKey: `monster.${monster.id}`,
 }));
 
-const dungeonGrades = [
-  { prefix: "LOW", grade: "LOWER", order: 1, nodeMapId: "GRAPH_39_LOWER", nodeCount: 39, durationMs: 14400000 },
-  { prefix: "MID", grade: "INTERMEDIATE", order: 2, nodeMapId: "GRAPH_49_INTERMEDIATE", nodeCount: 49, durationMs: 21600000 },
-  { prefix: "UP", grade: "UPPER", order: 3, nodeMapId: "GRAPH_59_UPPER", nodeCount: 59, durationMs: 28800000 },
-  { prefix: "TOP", grade: "HIGHEST", order: 4, nodeMapId: "GRAPH_59_UPPER", nodeCount: 59, durationMs: 43200000 },
-];
-// Theme order is part of the emitted CSV contract: DungeonCatalogData / DungeonMonsterPoolData /
-// EventPoolData are all written in `for grade { for theme }` order, so this array's order is the row
-// order the gate compares byte for byte. It is FOREST -> RUINS -> SNOW -> LAVA -> UNDERWATER, which
-// is also the ascending `recommendedPower` order inside every grade.
-//
-// `powers` is the shipped recommended-power ladder (base 1500 / 3400 / 5700 / 9000 per grade, +300 /
-// +400 / +600 / +800 per theme step). The earlier 90..1100 values were the pre-flat-combat scale and
-// no longer match any shipped dataset.
-const dungeonThemes = [
-  {
-    id: "FOREST",
-    names: ["초록 이끼 숲", "엘리니아 심층림", "고대 정령의 숲", "세계수의 심연"],
-    powers: [1500, 3400, 5700, 9000],
-    environments: ["수풀과 오래된 유적", "거대 수목과 독성 포자", "고대 정령과 변이 식물", "세계수 뿌리 아래의 봉인지"],
-  },
-  {
-    id: "RUINS",
-    names: ["잊힌 석문 유적", "룬 기계 회랑", "고대 기록 보관소", "차원의 문 심층부"],
-    powers: [1800, 3800, 6300, 9800],
-    environments: ["봉인 장치와 초급 함정", "룬 장치와 회전식 함정", "고대 장치와 고난도 퍼즐", "차원 왜곡과 최상급 봉인 장치"],
-  },
-  {
-    id: "SNOW",
-    names: ["서리바람 오솔길", "빙결 요새", "눈보라 협곡", "백룡 설봉"],
-    powers: [2100, 4200, 6900, 10600],
-    environments: ["빙판과 감각 대응 안개", "빙결 요새와 감각 대응 안개", "시야를 삼키는 눈보라와 빙벽", "백룡의 둥지가 있는 영구동토"],
-  },
-  {
-    id: "LAVA",
-    names: ["붉은 재 동굴", "용암 단층지대", "마그마 심장부", "발록의 용광로"],
-    powers: [2400, 4600, 7500, 11400],
-    environments: ["고열 지대와 지진 간선", "용암 단층과 지진 간선", "화산의 심장과 고열 지대", "발록의 불꽃과 용암 폭풍"],
-  },
-  {
-    id: "CANYON", stableId: "UNDERWATER",
-    names: ["바람깎인 절벽길", "칼바람 협곡", "폭풍의 첨봉", "천공룡의 둥지"],
-    powers: [2700, 5000, 8100, 12200],
-    environments: Array(4).fill("깎아지른 절벽과 강풍·비행형 몬스터·높은 회피율"),
-  },
-];
-
-// Second shipped theme order. TrapPoolData, the hidden-seal EventData rows and the EventPoolData pool
-// sequence were all frozen before the catalog order above was settled, so they still ship as
-// FOREST -> LAVA -> SNOW -> RUINS -> UNDERWATER. Reusing `dungeonThemes` for those tables silently
-// rewrites their row order, which is why this list is explicit rather than derived.
-const legacyThemeOrder = ["FOREST", "LAVA", "SNOW", "RUINS", "CANYON"];
-
-const dungeons = [];
+const themeTable = readCsv(path.join(OUT, "ContentThemeData.csv"));
+const adventureLocale = readCsv(path.join(OUT, "LocaleAdventureData.csv"));
+const liveDungeons = loadLiveDungeonCatalog(path.join(ROOT, "master/live_dungeon_catalog.json"), {
+  themeRows: themeTable.rows,
+  localeKeys: new Set(adventureLocale.rows.map((row) => row.Key)),
+});
+// Catalog order and the older event/trap order are explicit fields on the dungeon canonical.
+// Supported grades and graphs are validated by the loader; this file does not list dungeon ids.
+const dungeons = liveDungeons.dungeons;
+const legacyOrderedDungeons = liveDungeons.eventPoolOrder;
 const dungeonMonsterPoolRows = [];
-for (const grade of dungeonGrades) {
-  for (const theme of dungeonThemes) {
-    const dungeonId = `DUN_${grade.prefix}_${theme.stableId || theme.id}`;
-    const sizeSummary = grade.nodeCount === 39 ? "39노드·외곽 4개 출발점" : grade.nodeCount === 49 ? "49노드·외곽 6개 출발점" : "59노드·외곽 8개 출발점";
-    dungeons.push({
-      dungeonId,
-      grade: grade.grade,
-      gradeOrder: grade.order,
-      themeId: theme.id,
-      displayName: theme.names[grade.order - 1],
-      recommendedPower: theme.powers[grade.order - 1],
-      nodeMapId: grade.nodeMapId,
-      nodeCount: grade.nodeCount,
-      durationMs: grade.durationMs,
-      environmentSummary: `${sizeSummary}·${theme.environments[grade.order - 1]}`,
-      enabled: true,
-    });
-  }
-}
 
 // The dungeon encounter roster is authored, not derived.
 //
@@ -401,11 +356,8 @@ for (const event of eventsSource) {
   });
   event.choices.forEach((choice, index) => {
     assert(typeof choice.id === "string" && choice.id.length > 0, `${event.id} has an empty choice id`);
-    assert(Array.isArray(choice.cost) && Array.isArray(choice.success) && Array.isArray(choice.failure), `${event.id}:${choice.id} has malformed operation lists`);
-    validateEventOperations(choice.cost, `${event.id}:${choice.id}.cost`);
-    validateEventOperations(choice.success, `${event.id}:${choice.id}.success`);
-    validateEventOperations(choice.failure, `${event.id}:${choice.id}.failure`);
-    validateEventOperations(choice.major_failure || [], `${event.id}:${choice.id}.major_failure`);
+    assert(["cost", "success", "failure", "major_failure"].every((key) => choice[key] === undefined),
+      `${event.id}:${choice.id} must author effects only in EventEffectData`);
     const check = choice.check || {};
     if (choice.check !== null) {
       assert(typeof check.stat === "string" && check.stat.length > 0, `${event.id}:${choice.id} check.stat is required`);
@@ -424,54 +376,30 @@ for (const event of eventsSource) {
       aggregation: choice.check === null ? "NONE" : basisToAggregation(check.basis),
       difficulty: check.difficulty || "NONE",
       majorFailEnabled: check.major_fail_enabled === true,
-      costJson: JSON.stringify(choice.cost),
-      successJson: JSON.stringify(choice.success),
-      failureJson: JSON.stringify(choice.failure),
-      majorFailureJson: JSON.stringify(choice.major_failure || []),
+      costJson: "[]",
+      successJson: "[]",
+      failureJson: "[]",
+      majorFailureJson: "[]",
       localeKey: `event.choice.${event.id}.${choice.id}`,
     });
   });
 }
-// The hidden-seal events and the event pools ship in the legacy theme order, the same one TrapPoolData
-// uses, while DungeonCatalogData / DungeonMonsterPoolData ship in the catalog order above. Two orders
-// coexist in the shipped data; iterate the matching one per table instead of quietly rewriting rows.
-const legacyOrderedDungeons = [];
-for (const grade of dungeonGrades) {
-  for (const themeId of legacyThemeOrder) {
-    const dungeon = dungeons.find((candidate) => candidate.gradeOrder === grade.order && candidate.themeId === themeId);
-    assert(dungeon !== undefined, `legacy dungeon order references unknown dungeon DUN_${grade.prefix}_${themeId}`);
-    legacyOrderedDungeons.push(dungeon);
-  }
-}
 assert(legacyOrderedDungeons.length === dungeons.length, "legacy dungeon order must cover every dungeon");
 
-for (const dungeon of legacyOrderedDungeons) {
-  for (const triggerId of ["A", "B"]) {
-    const eventId = `evt_hidden_seal_${dungeon.dungeonId.toLowerCase()}_${triggerId.toLowerCase()}`;
-    eventIds.add(eventId);
-    events.push({ eventId, displayName: "봉인의 전조", poolKind: "THEME", themeId: dungeon.themeId,
-      // Shipped weight is 1. The generator still carried the pre-tuning 3.
-      weight: 1, localeKey: "event.hidden_seal.trigger", hiddenBossTriggerId: triggerId,
-      notificationLocaleKey: `event.hidden_seal.${dungeon.dungeonId.toLowerCase()}.${triggerId.toLowerCase()}`,
-      promptLocaleKey: "" });
-    choices.push({ choiceId: `${eventId}__observe`, eventId, actionId: "observe", displayName: "징조를 살핀다",
-      sortOrder: 1, nature: "NEUTRAL", stat: "", basis: "", aggregation: "NONE", difficulty: "NONE",
-      majorFailEnabled: false, costJson: "[]", successJson: "[]", failureJson: "[]", majorFailureJson: "[]",
-      localeKey: "event.choice.hidden_seal.observe" });
-  }
-}
+// A/B seal events are retired. Hidden encounters are summoned at the dedicated altar node.
 requireMinimum(manifest, "EventChoiceData", choices);
 uniqueBy(choices, "choiceId", "event choice");
+const choicesWithEffects = hydrateChoiceEffects(choices);
+choices.splice(0, choices.length, ...choicesWithEffects);
 for (const choice of choices) assert(eventIds.has(choice.eventId), `${choice.choiceId} references missing event ${choice.eventId}`);
 
 const commonEventIds = events.filter((event) => event.poolKind === "COMMON").map((event) => event.eventId);
 assert(commonEventIds.length > 0, "canonical event catalog must contain at least one common event");
 const eventPoolRows = [];
 for (const dungeon of legacyOrderedDungeons) {
-  const themeEvents = events.filter((event) => event.themeId === dungeon.themeId
-    && (event.hiddenBossTriggerId === "" || event.eventId.includes(dungeon.dungeonId.toLowerCase())));
+  const themeEvents = events.filter((event) => themeEventIncluded(event, dungeon));
   // Inside a pool the empowered-boss event leads the THEME block, then the ordinary themed events in
-  // master order, then the two hidden-seal triggers (which are appended to `events` last). The
+  // master order. Altar interactions are not part of this random pool. The
   // empowered-boss event is identified by its authored prompt key, not by a hardcoded id list.
   const themeEventIds = [
     ...themeEvents.filter((event) => event.promptLocaleKey !== ""),
@@ -504,12 +432,16 @@ const traps = trapsSource.map((trap) => {
     majorFailureJson: JSON.stringify(trap.major_failure),
   };
 });
-// TrapPoolData is one of the tables on the legacy theme order (see `legacyThemeOrder`).
-const trapPoolThemes = legacyThemeOrder.map((id) => {
-  const theme = dungeonThemes.find((candidate) => candidate.id === id);
-  assert(theme !== undefined, `trap pool theme order references unknown theme ${id}`);
-  return theme;
-});
+const trapPoolThemes = [];
+const seenTrapTokens = new Set();
+for (const dungeon of legacyOrderedDungeons) {
+  if (seenTrapTokens.has(dungeon.trapPoolThemeToken)) continue;
+  seenTrapTokens.add(dungeon.trapPoolThemeToken);
+  trapPoolThemes.push({
+    id: dungeon.themeId,
+    stableId: dungeon.trapPoolThemeToken === dungeon.themeId ? undefined : dungeon.trapPoolThemeToken,
+  });
+}
 const trapPoolRows = [];
 for (const sourcePool of eventMaster.trap_pools || []) {
   for (const theme of trapPoolThemes) {
@@ -546,6 +478,7 @@ const generatedTables = new Map([
   ["MonsterEncounterPoolData", monsterEncounterRows],
   ["DungeonCatalogData", dungeons],
   ["DungeonMonsterPoolData", dungeonMonsterPoolRows],
+  ["DungeonHiddenBossPoolData", hiddenBossRows(legacyOrderedDungeons)],
   ["EventData", events],
   ["EventChoiceData", choices],
   ["EventPoolData", eventPoolRows],
@@ -553,12 +486,21 @@ const generatedTables = new Map([
   ["TrapPoolData", trapPoolRows],
   ["AutoDirectiveData", autoDirectives],
 ]);
+if (liveDungeons.mutation) {
+  const mut = liveDungeons.mutation;
+  generatedTables.set("MutationDungeonData", mut.dungeons);
+  generatedTables.set("MutationRotationData", mut.rotation);
+  generatedTables.set("MutationEncounterPoolData", mut.encounterPools);
+  generatedTables.set("MutationDifficultyOptionData", mut.options);
+  generatedTables.set("MutationRuleData", mut.rules);
+}
 for (const [name, rows] of generatedTables) requireMinimum(manifest, name, rows);
 
-queueCsv("MonsterFullData.csv", ["monsterId", "displayName", "sourceGrade", "sourceGradeOrder", "themeId", "monsterKind", "hp", "attack", "damageType", "attackIntervalMs", "physicalReductionBp", "magicReductionBp", "dodgeBp", "elementDefenseJson", "basicAttackJson", "patternsJson", "dropTableId", "localeKey"], monsters);
+queueCsv("MonsterFullData.csv", ["monsterId", "displayName", "sourceGrade", "sourceGradeOrder", "themeId", "monsterKind", "hp", "attack", "damageType", "attackIntervalMs", "physicalReductionBp", "magicReductionBp", "dodgeBp", "elementDefenseJson", "basicAttackJson", "patternsJson", "dropTableId", "localeKey", "experienceLOW", "experienceMID", "experienceHIGH", "experienceTOP"], monsters);
 queueCsv("MonsterEncounterPoolData.csv", ["poolId", "encounterId", "encounterWeight", "slotOrder", "monsterId", "minCount", "maxCount"], monsterEncounterRows);
 queueCsv("DungeonCatalogData.csv", ["dungeonId", "grade", "gradeOrder", "themeId", "displayName", "recommendedPower", "nodeMapId", "nodeCount", "durationMs", "environmentSummary", "enabled"], dungeons);
 queueCsv("DungeonMonsterPoolData.csv", ["dungeonId", "monsterId", "monsterRole", "weight"], dungeonMonsterPoolRows);
+queueCsv("DungeonHiddenBossPoolData.csv", ["dungeonId", "monsterId", "weight", "mobility"], hiddenBossRows(legacyOrderedDungeons));
 queueCsv("EventData.csv", ["eventId", "displayName", "poolKind", "themeId", "weight", "localeKey", "hiddenBossTriggerId", "notificationLocaleKey", "promptLocaleKey"], events);
 queueCsv("EventChoiceData.csv", ["choiceId", "eventId", "actionId", "displayName", "sortOrder", "nature", "stat", "basis", "aggregation", "difficulty", "majorFailEnabled", "costJson", "successJson", "failureJson", "majorFailureJson", "localeKey"], choices);
 queueCsv("EventPoolData.csv", ["poolId", "dungeonId", "themeId", "scope", "scopeWeight", "eventId"], eventPoolRows);
@@ -566,11 +508,40 @@ queueCsv("TrapData.csv", ["trapId", "displayName", "weight", "stat", "basis", "a
 queueCsv("TrapPoolData.csv", ["poolId", "themeId", "trapId", "weight"], trapPoolRows);
 queueCsv("AutoDirectiveData.csv", ["directiveId", "scoreProfile", "target", "nodeScore"], autoDirectives);
 
+if (liveDungeons.mutation) {
+  const mut = liveDungeons.mutation;
+  queueCsv("MutationDungeonData.csv", [
+    "dungeonId", "grade", "gradeOrder", "themeId", "displayName",
+    "recommendedPower", "nodeMapId", "nodeCount", "durationMs",
+    "lifetimeTicks", "rivalCount", "environmentSummary", "enabled"
+  ], mut.dungeons);
+
+  queueCsv("MutationRotationData.csv", ["weekday", "dungeonId", "sortOrder"], mut.rotation);
+
+  queueCsv("MutationEncounterPoolData.csv", ["mutationDungeonId", "monsterTier", "baseDungeonId"], mut.encounterPools);
+
+  queueCsv("MutationDifficultyOptionData.csv", [
+    "fieldId", "optionKey", "valueType", "stringValue", "intValue",
+    "boolValue", "points", "effectValue", "label", "isDefault"
+  ], mut.options);
+
+  queueCsv("MutationRuleData.csv", ["ruleId", "unit", "intValue"], mut.rules);
+
+  for (const name of [
+    "MutationDungeonData",
+    "MutationRotationData",
+    "MutationEncounterPoolData",
+    "MutationDifficultyOptionData",
+    "MutationRuleData",
+  ]) queueMeta(name, !["MutationRotationData", "MutationDifficultyOptionData", "MutationRuleData"].includes(name));
+}
+
 for (const name of [
   "MonsterFullData",
   "MonsterEncounterPoolData",
   "DungeonCatalogData",
   "DungeonMonsterPoolData",
+  "DungeonHiddenBossPoolData",
   "EventData",
   "EventChoiceData",
   "EventPoolData",
@@ -600,3 +571,8 @@ console.log(JSON.stringify({
   refs: "ok",
   generation,
 }, null, 2));
+return generation;
+}
+
+if (require.main === module) runContentGenerator(process.argv.slice(2));
+module.exports = { runContentGenerator };

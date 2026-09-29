@@ -47,9 +47,12 @@ script OperatorOperationReceiptLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table Read(string profileCode, string key)
 		if not self:ValidKey(key) then return { ok = false, code = "RECEIPT_INVALID" } end
-		local storage = _DataStorageService:GetUserDataStorage(profileCode)
-		local code, value = storage:GetAndWait(key)
-		if code == _SharedStorageLogic:MissingCode() then return { ok = true, code = "MISSING", missing = true, value = "" } end
+		local loaded = _OperatorOperationReceiptStorageLogic:ReadRaw(profileCode, key)
+		local code = loaded.nativeCode
+		local value = loaded.value
+		if code == _SharedStorageLogic:MissingCode() or (code == 0 and (value == nil or value == "")) then
+			return { ok = true, code = "MISSING", missing = true, value = "" }
+		end
 		if code ~= 0 then return { ok = false, code = "OPERATION_OUTCOME_UNKNOWN", nativeCode = code, uncertain = true,
 			resourceExhausted = code == 1000005 } end
 		return { ok = true, code = "OK", missing = false, value = value or "" }

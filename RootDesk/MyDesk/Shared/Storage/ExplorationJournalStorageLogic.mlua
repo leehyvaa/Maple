@@ -1,0 +1,302 @@
+@Logic
+script ExplorationJournalStorageLogic extends Logic
+
+	property string ReferenceKind = "LIVE_JOURNAL_V1"
+	property string InlineTailReferenceKind = "LIVE_JOURNAL_TAIL_V2"
+	property string PacketKind = "EXPLORATION_JOURNAL_V1"
+	property string PackedCodec = "EXPLORATION_JOURNAL_PACKED_8191_1"
+
+	@ExecSpace("ServerOnly")
+	method boolean IsReference(table reference)
+		-- Preserve the public entry point while the pure implementation lives in the codec.
+		return _ExplorationCheckpointCodecLogic:IsJournalReference(reference)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateReference(table reference, string jobId)
+		-- Preserve the public entry point while the pure implementation lives in the codec.
+		return _ExplorationCheckpointCodecLogic:ValidateJournalReference(reference, jobId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Snapshot(table session)
+		-- Omit only known persistence caches; future gameplay fields are retained as ordinary data.
+		local value = {}
+		local private = { _journalReference = true, _fixedRunSnapshot = true, _runRecordSnapshot = true }
+		for key, item in pairs(session) do if not private[key] then value[key] = item end end
+		return _MasterDataValueLogic:CopyJsonSafe(value)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateState(table state, string jobId)
+		-- The journal identity and live counters must be valid before any command can resume.
+		local session = type(state) == "table" and state.session or nil
+		if type(session) ~= "table" or type(state.dispatch) ~= "table" or session.schemaVersion ~= 1
+			or session.jobId ~= jobId or type(session.run) ~= "table" or session.run.runId ~= jobId
+			or type(session.normalized) ~= "table" or type(session.summary) ~= "table" or session.summary.schemaVersion ~= 1
+			or type(session.run.parties) ~= "table" or type(session.run.playerPartyId) ~= "string"
+			or type(session.run.parties[session.run.playerPartyId]) ~= "table"
+			or session.fixedRunOmissions ~= nil or session.runRecordManifest ~= nil
+			or session.battleReplayCheckpoint ~= nil or session.battleReplaySegments ~= nil
+			or session._journalReference ~= nil then return { ok = false, code = "JOURNAL_STATE_INVALID" } end
+		if session.finished ~= nil and type(session.finished) ~= "boolean" then return { ok = false, code = "JOURNAL_STATE_INVALID" } end
+		local function count(value) return type(value) == "number" and value >= 0 and value < math.huge and value % 1 == 0 end
+		for _, name in ipairs({ "playerMoveCount", "rivalMoveCount", "nodeResolutionCount", "miniGameCount",
+			"eventCount", "combatCount", "encounterCount", "cooperationCount", "rivalBattleCount", "obstacleRetryCount" }) do
+			if not count(session.summary[name]) then return { ok = false, code = "JOURNAL_STATE_INVALID" } end
+		end
+		if not count(session.steps) or not count(session.acknowledgedBattles or 0)
+			or (session.noProgressRepeat ~= nil and not count(session.noProgressRepeat))
+			or (session.acknowledgedBattles or 0) > #(session.run.autoBattleReplays or {}) then return { ok = false, code = "JOURNAL_STATE_INVALID" } end
+		return { ok = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadContext(Entity owner, table reference, string jobId, table readContext)
+		-- One per-job cache is bound to the complete owner reference, including ordering and sizes.
+		if not self:ValidateReference(reference, jobId) then return { ok = false, code = "CHECKPOINT_REFERENCE_INVALID" } end
+		local identity = _ExplorationJournalCodecLogic:Canonical(reference)
+		if not identity.ok then return identity end
+		local cached = readContext
+		if cached ~= nil and cached.identity == identity.value then return { ok = true, context = cached } end
+		local loaded = _ExplorationCheckpointStorageLogic:LoadMany(owner, reference.parts)
+		if not loaded.ok then return loaded end
+		local decoded = self:DecodeChain(reference, loaded.values, jobId)
+		if not decoded.ok then return decoded end
+		local state, dictionary = decoded.state, decoded.dictionary
+		local context = { identity = identity.value, state = state, dictionary = dictionary }
+		return { ok = true, context = context }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DecodeChain(table reference, table values, string jobId)
+		-- Pure chain validation is shared by online reads and complete offline recovery snapshots.
+		if not self:ValidateReference(reference, jobId) or type(values) ~= "table" or #values ~= #reference.parts then
+			return { ok = false, code = "JOURNAL_CHAIN_INVALID" }
+		end
+		local state, dictionary = {}, nil
+		for index, envelope in ipairs(values) do
+			local expected = reference.firstSequence + index - 1
+			if type(envelope) ~= "table" or envelope.schemaVersion ~= 1 or envelope.kind ~= self.PacketKind
+				or envelope.jobId ~= jobId or envelope.sequence ~= expected or envelope.base ~= (index == 1)
+				or envelope.previousSequence ~= (index == 1 and -1 or expected - 1)
+				or type(envelope.packet) ~= "string" or #envelope.packet > 2240000 then return { ok = false, code = "JOURNAL_CHAIN_INVALID" } end
+			local expanded = self:DecodePacket(envelope.packet, dictionary)
+			if not expanded.ok then return expanded end
+			if index == 1 and (expanded.value[1] ~= 1 or #expanded.value ~= 2) then return { ok = false, code = "JOURNAL_BASE_INVALID" } end
+			local applied = _ExplorationJournalCodecLogic:Apply(state, expanded.value)
+			if not applied.ok then return applied end
+			state, dictionary = applied.value, expanded.dictionary
+		end
+		if reference.kind == self.InlineTailReferenceKind then
+			local tail = reference.inlineTail
+			local expanded = self:DecodePacket(tail.packet, dictionary)
+			if not expanded.ok then return expanded end
+			local applied = _ExplorationJournalCodecLogic:Apply(state, expanded.value)
+			if not applied.ok then return applied end
+			state, dictionary = applied.value, expanded.dictionary
+		end
+		local valid = self:ValidateState(state, jobId)
+		if not valid.ok then return valid end
+		return { ok = true, state = state, dictionary = dictionary }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DecodePacket(string raw, table dictionary)
+		-- The envelope is bounded before either JSON or the existing text decoder can expand it.
+		if raw == "" or #raw > 2240000 then return { ok = false, code = "JOURNAL_PACKET_LIMIT" } end
+		local ok, packet = pcall(function()
+			local decoded = _HttpService:JSONDecode(raw)
+			if type(decoded) == "table" and decoded.storageCodec ~= nil then
+				local expanded = _PersistenceTextKeyCodecLogic:DecodePacked8191(decoded, self.PackedCodec)
+				if not expanded.ok then error(expanded.code) end
+				decoded = _HttpService:JSONDecode(expanded.value)
+			end
+			return decoded
+		end)
+		if not ok or type(packet) ~= "table" then return { ok = false, code = "JOURNAL_PACKET_INVALID" } end
+		return _ExplorationJournalCodecLogic:Unpack(packet, dictionary)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PrepareInlineTail(Entity owner, table session, table reference, integer maxBytes, table readContext)
+		-- Keep one terminal delta in the owner only when the physical anchor is already durable.
+		maxBytes = math.min(maxBytes or 4000, 4000)
+		if maxBytes < 1 or reference == nil or reference.kind ~= self.ReferenceKind
+			or session == nil or session.finished ~= true or _ExplorationCheckpointCodecLogic:PendingBattle(session) ~= nil then
+			return { ok = true, eligible = false }
+		end
+		if not self:ValidateReference(reference, session.jobId) then return { ok = false, code = "CHECKPOINT_REFERENCE_INVALID" } end
+		local physical = _ExplorationCheckpointCodecLogic:CollectReferenceKeys(reference.parts)
+		if not physical.ok or #physical.keys > 7 or reference.sequence >= 2147483647 then
+			return { ok = true, eligible = false }
+		end
+		local loaded = self:ReadContext(owner, reference, session.jobId, readContext)
+		if not loaded.ok then return loaded end
+		local state = { dispatch = _MasterDataValueLogic:CopyJsonSafe(loaded.context.state.dispatch), session = self:Snapshot(session) }
+		local valid = self:ValidateState(state, session.jobId)
+		if not valid.ok then return valid end
+		if not _ExplorationJournalCodecLogic:WithinLogicalLimits(state) or #_HttpService:JSONEncode(state) > 2240000 then
+			return { ok = false, code = "JOURNAL_VALUE_LIMIT" }
+		end
+		local patch = _ExplorationJournalCodecLogic:Diff(loaded.context.state, state)
+		if not patch.ok then return patch end
+		local packed = _ExplorationJournalCodecLogic:Pack(patch.value, loaded.context.dictionary)
+		if not packed.ok then return packed end
+		local raw = _HttpService:JSONEncode(packed.packet)
+		if #raw > 2240000 then return { ok = false, code = "JOURNAL_PACKET_LIMIT" } end
+		local compressed = _PersistenceTextKeyCodecLogic:TryEncodePacked8191(raw, self.PackedCodec)
+		if compressed.ok and compressed.selected == true then raw = compressed.value end
+		local sequence = reference.sequence + 1
+		local tail = { schemaVersion = 1, kind = self.PacketKind, jobId = session.jobId,
+			sequence = sequence, previousSequence = sequence - 1, base = false, packet = raw }
+		local tailBytes = #_HttpService:JSONEncode(tail)
+		if tailBytes > maxBytes then return { ok = true, eligible = false, tailBytes = tailBytes } end
+		local nextReference = { kind = self.InlineTailReferenceKind, jobId = session.jobId,
+			firstSequence = reference.firstSequence, sequence = sequence, prefix = reference.prefix,
+			parts = _MasterDataValueLogic:CopyValue(reference.parts), inlineTail = tail }
+		if not self:ValidateReference(nextReference, session.jobId) then return { ok = false, code = "JOURNAL_REFERENCE_LIMIT" } end
+		local identity = _ExplorationJournalCodecLogic:Canonical(nextReference)
+		if not identity.ok then return identity end
+		return { ok = true, eligible = true, reference = nextReference, tailBytes = tailBytes,
+			nextJournalContext = { identity = identity.value, state = state, dictionary = packed.dictionary } }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AcceptInlineTail(Entity owner, table session, table prepared)
+		if prepared == nil or prepared.eligible ~= true or not self:ValidateReference(prepared.reference, session.jobId) then return end
+		session._journalReference = _MasterDataValueLogic:CopyValue(prepared.reference)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EncodeArchive(table archive)
+		-- A completed archive owns an independent dictionary, so ACK can release every live body.
+		local packed = _ExplorationJournalCodecLogic:Pack({ schemaVersion = 1, archive = archive }, nil)
+		if not packed.ok then return packed end
+		local raw = _HttpService:JSONEncode(packed.packet)
+		if #raw > 2240000 then return { ok = false, code = "JOURNAL_PACKET_LIMIT" } end
+		local compressed = _PersistenceTextKeyCodecLogic:TryEncodePacked8191(raw, self.PackedCodec)
+		if compressed.ok and compressed.selected == true then raw = compressed.value end
+		local wire = _HttpService:JSONEncode({ schemaVersion = 1, kind = "EXPLORATION_ARCHIVE_PACKET_V1",
+			jobId = archive.explorationId, packet = raw })
+		if #wire > 2240000 then return { ok = false, code = "JOURNAL_PACKET_LIMIT" } end
+		return { ok = true, storedJson = wire }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DecodeArchive(table envelope)
+		-- Independent completed detail uses the same strict dictionary decoder and identity binding.
+		local allowed = { schemaVersion = true, kind = true, jobId = true, packet = true }
+		for key, _ in pairs(envelope) do if not allowed[key] then return { ok = false, code = "JOURNAL_ARCHIVE_INVALID" } end end
+		if envelope.schemaVersion ~= 1 or envelope.kind ~= "EXPLORATION_ARCHIVE_PACKET_V1"
+			or type(envelope.jobId) ~= "string" or envelope.jobId == "" or type(envelope.packet) ~= "string" then
+			return { ok = false, code = "JOURNAL_ARCHIVE_INVALID" }
+		end
+		local decoded = self:DecodePacket(envelope.packet, nil)
+		if not decoded.ok then return decoded end
+		if decoded.value.schemaVersion ~= 1 or type(decoded.value.archive) ~= "table"
+			or decoded.value.archive.explorationId ~= envelope.jobId then return { ok = false, code = "JOURNAL_ARCHIVE_INVALID" } end
+		return { ok = true, value = _MasterDataValueLogic:CopyValue(decoded.value) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Load(Entity owner, table reference, string jobId)
+		-- Return detached gameplay data; no caller can mutate the dictionary or its confirmed baseline.
+		local loaded = self:ReadContext(owner, reference, jobId, nil)
+		if not loaded.ok then return loaded end
+		local session = _MasterDataValueLogic:CopyValue(loaded.context.state.session)
+		session._journalReference = _MasterDataValueLogic:CopyValue(reference)
+		return { ok = true, code = "OK", value = session }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table LoadDispatch(Entity owner, table reference, string jobId)
+		-- Frozen entry data shares the initial baseline and remains unchanged through every rebase.
+		local loaded = self:ReadContext(owner, reference, jobId, nil)
+		if not loaded.ok then return loaded end
+		return { ok = true, value = _MasterDataValueLogic:CopyValue(loaded.context.state.dispatch) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Save(Entity owner, table session, table reference, table frozen, table readContext)
+		-- Prepare immutable content first. Only PendingJobs' existing confirmed write publishes authority.
+		local context, parts, sequence, firstSequence = nil, {}, 0, 0
+		if reference ~= nil then
+			local loaded = self:ReadContext(owner, reference, session.jobId, readContext)
+			if not loaded.ok then return loaded end
+			context = loaded.context
+			parts = _MasterDataValueLogic:CopyValue(reference.parts)
+			sequence, firstSequence = reference.sequence + 1, reference.firstSequence
+			frozen = context.state.dispatch
+		end
+		local state = { dispatch = _MasterDataValueLogic:CopyJsonSafe(frozen), session = self:Snapshot(session) }
+		local valid = self:ValidateState(state, session.jobId)
+		if not valid.ok then return valid end
+		-- Snapshot is JSON-safe and contains no empty optional tables; use one native encode for the logical size.
+		if not _ExplorationJournalCodecLogic:WithinLogicalLimits(state) or #_HttpService:JSONEncode(state) > 2240000 then
+			return { ok = false, code = "JOURNAL_VALUE_LIMIT", legacyFallback = true, dispatch = frozen }
+		end
+			local base = context == nil or #parts >= 8 or (reference ~= nil and reference.kind == self.InlineTailReferenceKind)
+		local function prepare(asBase)
+			local patch = asBase and { ok = true, value = { 1, state } }
+				or _ExplorationJournalCodecLogic:Diff(context.state, state)
+			if not patch.ok then return patch end
+			local dictionary = nil
+			if not asBase then dictionary = context.dictionary end
+			local packed = _ExplorationJournalCodecLogic:Pack(patch.value, dictionary)
+			if not packed.ok then return packed end
+			local raw = _HttpService:JSONEncode(packed.packet)
+			if #raw > 2240000 then return { ok = false, code = "JOURNAL_PACKET_LIMIT" } end
+			local compressed = _PersistenceTextKeyCodecLogic:TryEncodePacked8191(raw, self.PackedCodec)
+			if compressed.ok and compressed.selected == true then raw = compressed.value end
+			local envelope = { schemaVersion = 1, kind = self.PacketKind, jobId = session.jobId,
+				sequence = sequence, previousSequence = asBase and -1 or sequence - 1, base = asBase, packet = raw }
+			return { ok = true, wire = _HttpService:JSONEncode(envelope), dictionary = packed.dictionary }
+		end
+		local prepared = prepare(base)
+		if not prepared.ok and not base then base = true; prepared = prepare(true) end
+		if not prepared.ok then return { ok = false, code = prepared.code, legacyFallback = true, dispatch = frozen } end
+		if not base then
+			local chunks = math.ceil(#prepared.wire / 279997)
+			for _, part in ipairs(parts) do chunks = chunks + part.count end
+			if chunks > 8 then base = true; prepared = prepare(true) end
+		end
+		if not prepared.ok then return { ok = false, code = prepared.code, legacyFallback = true, dispatch = frozen } end
+		if #prepared.wire > 2240000 or math.ceil(#prepared.wire / 279997) > 8 or sequence > 2147483647 then
+			return { ok = false, code = "JOURNAL_PACKET_LIMIT", legacyFallback = true, dispatch = frozen }
+		end
+		if base then parts, firstSequence = {}, sequence end
+		local saved = _ExplorationCheckpointStorageLogic:SaveEncoded(owner, prepared.wire)
+		if not saved.ok then return saved end
+		table.insert(parts, saved.reference)
+		local nextReference = { kind = self.ReferenceKind, jobId = session.jobId, prefix = saved.reference.prefix,
+			firstSequence = firstSequence, sequence = sequence, parts = parts }
+		if not self:ValidateReference(nextReference, session.jobId) then
+			_ExplorationCheckpointStorageLogic:DiscardUnpublished(owner, saved.reference)
+			return { ok = false, code = "JOURNAL_REFERENCE_LIMIT" }
+		end
+		local nextContext = {
+			identity = _ExplorationJournalCodecLogic:Canonical(nextReference).value,
+			state = state, dictionary = prepared.dictionary }
+		session._journalReference = _MasterDataValueLogic:CopyValue(nextReference)
+		log("DE-AUTO JOURNAL_PREPARED sequence=" .. tostring(sequence) .. " base=" .. tostring(base) .. " bytes=" .. tostring(#prepared.wire))
+		-- Existing preparation cleanup owns exactly this fresh body, never the chain's retained predecessors.
+		return { ok = true, code = "OK", reference = nextReference, unpublishedRecord = saved.reference, nextJournalContext = nextContext }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ReleaseSuperseded(Entity owner, table previous, table current)
+		-- Called only after owner confirmation, or confirmed terminal removal. Preserve bodies on uncertainty.
+		if not self:ValidateReference(previous, previous.jobId or "") then return end
+		local keep, removed = {}, {}
+		if current ~= nil then
+			if self:IsReference(current) then
+				if not self:ValidateReference(current, previous.jobId) then return end
+				for _, part in ipairs(current.parts) do keep[part.prefix] = true end
+			elseif current.kind ~= nil or not _ExplorationCheckpointStorageLogic:CollectReferenceKeys({ current }).ok then return end
+		end
+		for _, part in ipairs(previous.parts) do if not keep[part.prefix] then table.insert(removed, part) end end
+		if #removed > 0 then _ExplorationCheckpointStorageLogic:DeleteMany(owner, removed) end
+	end
+
+end

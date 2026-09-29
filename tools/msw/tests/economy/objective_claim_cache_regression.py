@@ -14,7 +14,7 @@ import objective_claim_cycle_regression as cycle_fixture
 class ObjectiveClaimCacheRegression(unittest.TestCase):
     def setUp(self):
         cycle_fixture.ObjectiveClaimCycleRegression.setUp(self)
-        self.h.load_class("GameplayFactOutboxLogic", {"OnAccountLogin", "Drain"})
+        self.h.load_class("GameplayFactOutboxLogic", {"OnAccountLogin", "Drain", "PrepareDrain"})
         self.h.load_class("PlayerGameplayFactOutboxComponent")
         self.lua.execute('''
             outbox = _PlayerGameplayFactOutboxComponent

@@ -64,6 +64,10 @@ marker(auto, "RECOVERY_REQUIRED", "AUTO_RECOVERY_REQUIRED");
 marker(combat, "frozenDungeonDefinition", "FROZEN_COMBAT_DEFINITION");
 marker(jobs, "local jobId = \"auto:\" .. _UtilLogic:NewGuid()", "AUTO_JOB_ID_FIRST");
 marker(loader, "AUTHORED_NODE_COORDINATE_MUTATED", "AUTHORED_NODE_COORDINATE_INVARIANT");
+// The mirrored EVENT->ALTAR exchange (placeAltar below) must match the owner's selection rule.
+const altar = read("RootDesk/MyDesk/Exploration/Domain/HiddenBossAltarDomainLogic.mlua");
+marker(altar, "_DeterministicRandomLogic:HashV1(seed, \"ALTAR_ROLE\") % #candidates", "ALTAR_ROLE_SELECTION");
+marker(altar, "node.nodeType == \"EVENT\" then table.insert(candidates, nodeId)", "ALTAR_EVENT_CANDIDATES");
 
 // Negative markers for removed procedural generators
 assertThat(!parser.includes("AddRuntimeExplorationNodes"), "NO_PARSER_ADD_RUNTIME_NODES");
@@ -229,8 +233,23 @@ function choosePorts(graph, eligible, required, layoutSeed) {
   return null;
 }
 
+// Mirrors HiddenBossAltarDomainLogic:PlaceAltar: after the role shuffle one EVENT role (any EVENT node in
+// authored order, including fixed ones) becomes the run's single ALTAR; topology and node count stay.
+function placeAltar(graph, nodeLayout, layoutSeed) {
+  const candidates = [];
+  for (const id of graph.nodeOrder) {
+    if (nodeLayout[id].nodeType === "ALTAR") return id;
+    if (nodeLayout[id].nodeType === "EVENT") candidates.push(id);
+  }
+  if (candidates.length === 0) return "";
+  const id = candidates[hashV1(layoutSeed, "ALTAR_ROLE") % candidates.length];
+  nodeLayout[id].nodeType = "ALTAR";
+  return id;
+}
+
 function buildLayout(graph, identity, seed) {
-  const layoutSeed = hashV1(seed, `${identity}:DUNGEON:2:session-role-shuffle-v2`);
+  // Same domain string as DungeonExplorationRulesSupportLogic:BuildNodeLayoutSeed, read from the pin.
+  const layoutSeed = hashV1(seed, `${identity}:DUNGEON:${expected.versions.nodeLayoutVersion}:${expected.versions.nodeLayoutAlgorithmVersion}`);
   const starts = shuffle(graph.startOrder, layoutSeed, "START_ORDER");
   const movable = graph.nodeOrder.filter(id => {
     const role = graph.nodes[id].nodeType;
@@ -249,7 +268,8 @@ function buildLayout(graph, identity, seed) {
   const nodeLayout = Object.fromEntries(graph.nodeOrder.map(id => [id, { ...graph.nodes[id] }]));
   portIds.forEach((id, index) => Object.assign(nodeLayout[id], portBundles[index % portBundles.length]));
   remaining.forEach((id, index) => Object.assign(nodeLayout[id], shuffledBundles[index]));
-  return { starts, nodeLayout };
+  const altarNodeId = placeAltar(graph, nodeLayout, layoutSeed);
+  return { starts, nodeLayout, altarNodeId };
 }
 
 const graphIdMap = {
@@ -272,7 +292,9 @@ for (const [count, roleCounts] of Object.entries(expected.counts)) {
   Object.values(layoutA.nodeLayout).forEach(node => { actual[node.nodeType] = (actual[node.nodeType] || 0) + 1; });
   assertThat(Object.keys(roleCounts).every(role => actual[role] === roleCounts[role])
     && Object.keys(actual).every(role => roleCounts[role] === actual[role]), `ROLE_COUNTS_${count}`);
-  assertThat(layoutA.nodeLayout.N20.nodeType === "EVENT", `FIXED_N20_${count}`);
+  // N20 is excluded from the role shuffle; the altar exchange may still pick it as one of the EVENT roles.
+  assertThat(["EVENT", "ALTAR"].includes(layoutA.nodeLayout.N20.nodeType), `FIXED_N20_${count}`);
+  assertThat(layoutA.altarNodeId !== "" && actual.ALTAR === 1, `SINGLE_ALTAR_${count}`);
   assertThat(layoutA.nodeLayout.N21.nodeType === "BOSS", `FIXED_N21_${count}`);
   if (numericCount >= 59) assertThat(layoutA.nodeLayout.N59.nodeType === "FARMING", "FIXED_N59_59");
   const restIds = Object.entries(layoutA.nodeLayout).filter(([, node]) => node.nodeType === "PORT").map(([id]) => id);

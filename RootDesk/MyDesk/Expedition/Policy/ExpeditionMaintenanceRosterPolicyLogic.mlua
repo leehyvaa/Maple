@@ -518,6 +518,7 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 			table.insert(entries, { name = name, detail = detail, locked = locked, isUnique = false,
 				grade = rule ~= nil and (rule.grade or "") or "", skillId = skillId,
 				slot = "slot" .. tostring(index),
+				level = inherited ~= nil and inherited.stage or nil,
 				masteryLevel = metadata ~= nil and math.max(1, math.floor(metadata.masteryLevel or 1)) or 1,
 				masteryExp = metadata ~= nil and math.max(0, math.floor(metadata.masteryExp or 0)) or 0,
 				activeAllowed = slot.activeAllowed == true, topAllowed = slot.topAllowed == true })
@@ -550,9 +551,10 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 		dto.radarStats = detail.practicalStats or character.stats or {}
 		dto.radarScaleMax = combatDetails.radarScaleMax or 20
 		dto.derivedStats = detail.derivedStats
-		local tag = _CharacterPersonalityDisplaySupportLogic:NormalizePersonalityTag(character.personalityTag or "")
-		dto.personalityName = tag ~= "" and _PresentationCopyCatalogLogic:Text(
-			"personality." .. string.lower(tag) .. ".name") or "없음"
+				local tag = _PersonalityTagLogic:Normalize(character.personalityTag or "")
+			dto.personalityName = tag ~= "" and _PresentationCopyCatalogLogic:Text(
+				"personality." .. string.lower(tag) .. ".name")
+				or _PresentationCopyCatalogLogic:Text("ui.maintenance.profile.personality_none")
 		dto.characterPromotion = _PresentationCopyCatalogLogic:Text("ui.maintenance.151")
 			.. tostring(character.promotion)
 		dto.characterStatus = _PresentationCopyCatalogLogic:Text("ui.maintenance.077")

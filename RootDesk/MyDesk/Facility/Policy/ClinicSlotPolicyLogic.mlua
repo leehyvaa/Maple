@@ -1,5 +1,13 @@
 @Logic
 script ClinicSlotPolicyLogic extends Logic
+	@ExecSpace("ServerOnly")
+	method integer GetOpenSlotCount()
+		-- Authored capacity can close empty beds without reinterpreting occupied legacy indexes.
+		local rule = _CharacterLifecycleCatalogLogic:GetLifecycleRule()
+		if rule == nil then error("DE-DATA CLINIC_RULE_UNAVAILABLE") end
+		return rule.clinicOpenSlots
+	end
+
 	method table BuildSlots(table lifecycle)
 		-- Keeps persisted bed numbers stable and assigns legacy jobs in deterministic order.
 		local slots, legacy = {}, {}
@@ -20,10 +28,11 @@ script ClinicSlotPolicyLogic extends Logic
 		return slots
 	end
 
+	@ExecSpace("ServerOnly")
 	method integer FirstFree(table lifecycle)
 		-- All entry paths share the five-bed capacity limit.
 		local slots = self:BuildSlots(lifecycle)
-		for slot = 1, 5 do if slots[slot] == nil then return slot end end
+		for slot = 1, self:GetOpenSlotCount() do if slots[slot] == nil then return slot end end
 		return 0
 	end
 end

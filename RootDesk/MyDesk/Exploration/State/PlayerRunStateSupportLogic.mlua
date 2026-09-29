@@ -8,60 +8,66 @@ script PlayerRunStateSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportApplyManualCommand(table dataIn, Entity ownerEntity, PlayerRunStateComponent runState, string ownerProfileCode, string runId, string command, string argument, integer expectedVersion, string clientActionId)
+	method table SupportApplyManualCommand(table dataIn, Entity ownerEntity, table runStateHandle, string ownerProfileCode, string runId, string command, string argument, integer expectedVersion, string clientActionId, table placementCells)
 		local data = dataIn
 		-- Applies a versioned Phase 7 command to the Player-owned ActiveRun only.
 		local percentCap = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
 		local percentFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PERCENT_FULL")
 		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		if data == nil then
-			return runState:Failure("LOAD_NOT_READY", 0)
+			return runStateHandle:Failure("LOAD_NOT_READY", 0)
 		end
 		if data.run == nil or data.run.ownerProfileCode ~= ownerProfileCode or data.run.runId ~= runId then
-			return runState:Failure("NOT_OWNER", data.version)
+			return runStateHandle:Failure("NOT_OWNER", data.version)
 		end
 		if data.lastActionId == clientActionId then
-			return runState:Success(data.run, data.version, false)
+			return runStateHandle:Success(data.run, data.version, false)
 		end
 		if data.version ~= expectedVersion then
-			return runState:Failure("VERSION_CONFLICT", data.version)
+			return runStateHandle:Failure("VERSION_CONFLICT", data.version)
 		end
 		if command == "ACK_BATTLE_REPLAY" then
-			return _ExplorationBattleReplayPersistenceLogic:Acknowledge(data, runState, argument, clientActionId)
+			return self:SupportAcknowledgeBattleReplay(data, runStateHandle, argument, clientActionId)
 		end
 		if data.run.pendingBattle ~= nil then
-			return runState:Failure("BATTLE_REPLAY_PENDING", data.version)
+			return runStateHandle:Failure("BATTLE_REPLAY_PENDING", data.version)
 		end
 		if data.state ~= "ACTIVE_WAITING_INPUT" then
-			return runState:Failure("STATE_INVALID", data.version)
+			return runStateHandle:Failure("STATE_INVALID", data.version)
 		end
 		if data.run.ownerProfileCode ~= ownerProfileCode or data.run.runId ~= runId then
-			return runState:Failure("NOT_OWNER", data.version)
+			return runStateHandle:Failure("NOT_OWNER", data.version)
 		end
 		if data.run.manual == nil then
-			return runState:Failure("MANUAL_RUN_MISSING", data.version)
+			return runStateHandle:Failure("MANUAL_RUN_MISSING", data.version)
 		end
 		if data.run.manual.layoutRecoveryRequired == true then
-			return runState:Failure("RECOVERY_REQUIRED", data.version)
+			return runStateHandle:Failure("RECOVERY_REQUIRED", data.version)
 		end
 		-- Resume old bags (including authored MATERIAL drops) before any new human command or plunder.
 		if data.run.manual.carriedItemRuleVersion == "manual-carried-items-v1"
 			and data.run.manual.carriedRewardsMaterializedVersion ~= 1 then
 			local carriedRecovery = _ManualProgressionCargoSupportLogic:EnsureCarriedRewardsCurrent(data.run.manual)
-			if not carriedRecovery.ok then return runState:Failure(carriedRecovery.code, data.version) end
+			if not carriedRecovery.ok then return runStateHandle:Failure(carriedRecovery.code, data.version) end
 		end
 		if data.run.manual.preparedCombat ~= nil and command ~= "ABANDON_RUN" then
-			if command ~= "START_COMBAT" then return runState:Failure("COMBAT_PREPARATION_REQUIRED", data.version) end
-			return self:SupportStartPreparedCombat(data, ownerEntity, runState, argument, clientActionId)
+			if command ~= "START_COMBAT" then return runStateHandle:Failure("COMBAT_PREPARATION_REQUIRED", data.version) end
+			return self:SupportStartPreparedCombat(data, ownerEntity, runStateHandle, argument, clientActionId)
 		elseif command == "START_COMBAT" then
-			return runState:Failure("COMBAT_NOT_PREPARED", data.version)
+			return runStateHandle:Failure("COMBAT_NOT_PREPARED", data.version)
 		end
-		local recoveredBattle = self:SupportRecoverPendingRivalBattle(data, runState, command, clientActionId)
+		local recoveredBattle = self:SupportRecoverPendingRivalBattle(data, runStateHandle, command, clientActionId)
 		if recoveredBattle ~= nil then
 			return recoveredBattle
 		end
 		
 		local cooperationContext = nil
+		if command == "BAG_SWAP" or command == "BAG_DISCARD" then
+			local bagResult = _ManualProgressionCargoSupportLogic:ApplyBagCommand(data.run.manual, command, argument)
+			if not bagResult.ok then return runStateHandle:Failure(bagResult.code, data.version) end
+			-- Sorting and discarding consume neither dungeon time nor supply and cannot trigger NPC actions.
+			return self:SupportBuildManualCommandResult(data, runStateHandle, bagResult, nil, command, clientActionId)
+		end
 		if command == "ENCOUNTER_CHOICE" and argument == "COOPERATE" then
 			local proposer = data.run.manual.parties[data.run.manual.playerPartyId]
 			local pending = proposer ~= nil and proposer.pendingEncounter or nil
@@ -87,19 +93,19 @@ script PlayerRunStateSupportLogic extends Logic
 			data.run.manual, data.run.manual.playerPartyId, command, argument)
 		data.run.manual.cooperationResponseContext = nil
 		if not applied.ok then
-			return runState:Failure(applied.code, data.version)
+			return runStateHandle:Failure(applied.code, data.version)
 		end
 		local commandPartyAfter = data.run.manual.parties[data.run.manual.playerPartyId]
 		if commandPartyAfter ~= nil then
 			local materialized = _ManualProgressionCargoSupportLogic:MaterializePendingRewards(
 				data.run, commandPartyAfter, "manual-action:" .. tostring(clientActionId))
-			if not materialized.ok then return runState:Failure(materialized.code, data.version) end
+			if not materialized.ok then return runStateHandle:Failure(materialized.code, data.version) end
 			if (materialized.added or 0) > 0 and commandRewardBefore ~= nil then
 				local sourceKind = applied.rewardSummaryCandidate ~= nil and applied.rewardSummaryCandidate.sourceKind or nil
 				if sourceKind == nil and command == "EVENT_CHOICE" then sourceKind = "EVENT" end
 				if sourceKind ~= nil then
 					local rebuilt = _ManualRewardSummaryDomainLogic:TryBuildImmediateCandidate(sourceKind, commandRewardBefore, commandPartyAfter)
-					if not rebuilt.ok then return runState:Failure(rebuilt.code, data.version) end
+					if not rebuilt.ok then return runStateHandle:Failure(rebuilt.code, data.version) end
 					applied.rewardSummaryCandidate = rebuilt.candidate
 				end
 			end
@@ -113,12 +119,12 @@ script PlayerRunStateSupportLogic extends Logic
 			applied = _ManualExplorationLogic:AdvanceUntilStop(data.run.manual, data.run.manual.playerPartyId,
 				_ExplorationRuleCatalogLogic:GetInteger("MANUAL_RUN_ADVANCE_MAX_STEPS"))
 			if not applied.ok then
-				return runState:Failure(applied.code, data.version)
+				return runStateHandle:Failure(applied.code, data.version)
 			end
 			if preservedRewardSummaryCandidate ~= nil then
 				if applied.rewardSummaryCandidate ~= nil then
 					log_error("DE-REWARD SUMMARY_PRESERVE_COLLISION command=" .. tostring(command))
-					return runState:Failure("REWARD_SUMMARY_CANDIDATE_COLLISION", data.version)
+					return runStateHandle:Failure("REWARD_SUMMARY_CANDIDATE_COLLISION", data.version)
 				end
 				applied.rewardSummaryCandidate = preservedRewardSummaryCandidate
 				log("DE-REWARD SUMMARY_PRESERVED_AFTER_ADVANCE command=" .. tostring(command)
@@ -140,39 +146,59 @@ script PlayerRunStateSupportLogic extends Logic
 		local currentNode = _ManualExplorationLogic:GetNodeForRun(data.run.manual, playerParty.nodeId)
 		data.run.manual.currentNodeType = currentNode ~= nil and currentNode.nodeType or "UNKNOWN"
 		data.run.currentNodeId = playerParty.nodeId
-		local replayResult = self:SupportHandleManualCombatReplay(data, runState, applied, playerParty, currentNode,
-			percentCap, percentFull, bpFull, rewardWindowBefore, rewardWindowSourceKind)
+			local replayResult = self:SupportHandleManualCombatReplay(data, runStateHandle, applied, playerParty, currentNode,
+				percentCap, percentFull, bpFull, rewardWindowBefore, rewardWindowSourceKind, placementCells)
 		if replayResult.ok ~= true then
 			return replayResult
 		end
 		local replay = replayResult.replay
 		applied = replayResult.applied
 		self:SupportFinalizeManualCommandSettlement(data, applied, bpFull)
-		return self:SupportBuildManualCommandResult(data, runState, applied, replay, command, clientActionId)
+		return self:SupportBuildManualCommandResult(data, runStateHandle, applied, replay, command, clientActionId)
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportRecoverPendingRivalBattle(table data, PlayerRunStateComponent runState, string command,
+	method table SupportAcknowledgeBattleReplay(table data, table runStateHandle, string battleId, string clientActionId)
+		-- Acknowledgement only releases presentation; HP, loot and the battle result are already committed.
+		local run = data.run
+		if run.pendingBattle == nil then
+			if run.lastAcknowledgedBattleId == battleId and battleId ~= "" then
+				return runStateHandle:Success(run, data.version, false)
+			end
+			return runStateHandle:Failure("BATTLE_REPLAY_NOT_PENDING", data.version)
+		end
+		if run.pendingBattle.battleId ~= battleId then
+			return runStateHandle:Failure("BATTLE_REPLAY_ID_MISMATCH", data.version)
+		end
+		run.lastAcknowledgedBattleId = battleId
+		run.pendingBattle = nil
+		return self:SupportBuildManualCommandResult(data, runStateHandle,
+			{ stopReason = run.manual ~= nil and (run.manual.stopReason or "NONE") or "NONE" }, nil,
+			"ACK_BATTLE_REPLAY", clientActionId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportRecoverPendingRivalBattle(table data, table runStateHandle, string command,
 			string clientActionId)
 		local manual = data.run.manual
 		if manual == nil or manual.pendingRivalBattle == nil then return nil end
 		local playerParty = manual.parties[manual.playerPartyId]
 		if playerParty == nil then
-			return runState:Failure("PARTY_NOT_FOUND", data.version)
+			return runStateHandle:Failure("PARTY_NOT_FOUND", data.version)
 		end
 		local currentNode = _ManualExplorationLogic:GetNodeForRun(manual, playerParty.nodeId)
 		local applied = { ok = true, code = "OK", run = manual, stopReason = "RIVAL_REPLAY" }
 		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
-		local replayResult = self:SupportHandleManualCombatReplay(data, runState, applied, playerParty, currentNode,
-			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP"),
-			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_PERCENT_FULL"),
-			bpFull, nil, nil)
+			local replayResult = self:SupportHandleManualCombatReplay(data, runStateHandle, applied, playerParty, currentNode,
+				_ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP"),
+				_ExplorationRuleCatalogLogic:GetInteger("MANUAL_PERCENT_FULL"),
+				bpFull, nil, nil, nil)
 		if replayResult.ok ~= true then
 			return replayResult
 		end
 		self:SupportFinalizeManualCommandSettlement(data, replayResult.applied, bpFull)
 		log("DE-MANUAL STALE_RIVAL_BATTLE_RECOVERED run=" .. tostring(data.run.runId) .. " cmd=" .. tostring(command))
-		return self:SupportBuildManualCommandResult(data, runState, replayResult.applied, replayResult.replay,
+		return self:SupportBuildManualCommandResult(data, runStateHandle, replayResult.applied, replayResult.replay,
 			command, clientActionId)
 	end
 
@@ -300,14 +326,14 @@ script PlayerRunStateSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportBuildManualCommandResult(table data, PlayerRunStateComponent runState, table applied, table replay, string command, string clientActionId)
+	method table SupportBuildManualCommandResult(table data, table runStateHandle, table applied, table replay, string command, string clientActionId)
 		local nextVersion = data.version + 1
 		data.version = nextVersion
 		data.lastActionId = clientActionId
 		data.lastActionKind = "MANUAL_COMMAND:" .. command
 		data.run.version = nextVersion
-		local payloadJson = runState:EncodeData(data, "MANUAL_COMMAND")
-		local result = runState:Success(data.run, nextVersion, true)
+		local payloadJson = runStateHandle:EncodeData(data, "MANUAL_COMMAND")
+		local result = runStateHandle:Success(data.run, nextVersion, true)
 		result.payloadJson = payloadJson
 		result.stopReason = applied.stopReason
 		if replay ~= nil then
@@ -362,7 +388,7 @@ script PlayerRunStateSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportCreateManualRunRecord(table data, PlayerRunStateComponent runState, string ownerProfileCode,
+	method table SupportCreateManualRunRecord(table data, table runStateHandle, string ownerProfileCode,
 			integer nextVersion, string clientActionId, string runId, integer manualSeed, table activeSquad,
 			table activeMemberIds, table dungeon, table manualRun, string rewardMode, string chargeOperationId)
 		-- Materializes the persisted manual run envelope after rival matching succeeds.
@@ -372,6 +398,8 @@ script PlayerRunStateSupportLogic extends Logic
 			runRulesVersion = _ExplorationRunVersionLogic.RunRulesVersion,
 			balanceVersion = _ManualExplorationLogic.BalanceVersion,
 			contentVersion = _ManualExplorationLogic.ContentVersion,
+			contentBundleId = _ContentBuildCatalogLogic:GetContentBundleId(),
+			patchPolicyId = _ContentBuildCatalogLogic:GetPatchPolicyId(),
 			runId = runId,
 			startActionId = clientActionId,
 			entryChargeOperationId = chargeOperationId,
@@ -396,52 +424,52 @@ script PlayerRunStateSupportLogic extends Logic
 		}
 		run.manual.currentNodeType = "START"
 		_ExplorationJournalDomainLogic:Append(manualRun, manualRun.parties[manualRun.playerPartyId],
-			run.currentNodeId, "ARRIVAL", {})
+			run.currentNodeId, "DUNGEON_ENTRY", {})
 		data.state = run.state
 		data.version = nextVersion
 		data.lastActionId = clientActionId
 		data.lastActionKind = "START_RUN"
 		data.run = run
-		local payloadJson = runState:EncodeData(data, "START_RUN")
+		local payloadJson = runStateHandle:EncodeData(data, "START_RUN")
 		local closureDeadline = run.manual.environment.collapseTick or run.manual.environment.collapseTurn or 0
 		log("DE-MANUAL RUN_SNAPSHOT run=" .. tostring(runId) .. " rules=" .. tostring(run.runRulesVersion)
 			.. " balance=" .. tostring(run.balanceVersion) .. " content=" .. tostring(run.contentVersion)
 			.. " closureDeadline=" .. tostring(closureDeadline))
-		local result = runState:Success(data.run, nextVersion, true)
+		local result = runStateHandle:Success(data.run, nextVersion, true)
 		result.payloadJson = payloadJson
 		return { run = run, result = result, payloadJson = payloadJson }
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportStartRun(table dataIn, Entity ownerEntity, PlayerRunStateComponent runState, string ownerProfileCode, integer expectedVersion, string clientActionId, string dungeonId, string squadId, any squadComponent, any characterData, any inventory, any pendingJobs, any resources, string requestedRewardMode, table rivalSnapshotCandidates, table mutationDifficulty)
+	method table SupportStartRun(table dataIn, Entity ownerEntity, table runStateHandle, string ownerProfileCode, integer expectedVersion, string clientActionId, string dungeonId, string squadId, any squadComponent, any characterData, any inventory, any pendingJobs, any resources, string requestedRewardMode, table rivalSnapshotCandidates, table mutationDifficulty)
 		local data = dataIn
 		local squadComponentHandle = squadComponent
 		local characterDataRows = characterData
 		local resourcesHandle = resources
 		-- Builds local run state from injected rival snapshots; the transport/application layer owns external I/O.
 		if data == nil then
-			return runState:Failure("LOAD_NOT_READY", 0)
+			return runStateHandle:Failure("LOAD_NOT_READY", 0)
 		end
 		if data.version ~= expectedVersion then
-			return runState:Failure("VERSION_CONFLICT", data.version)
+			return runStateHandle:Failure("VERSION_CONFLICT", data.version)
 		end
 		if data.lastActionId == clientActionId then
-			return runState:Success(data.run, data.version, false)
+			return runStateHandle:Success(data.run, data.version, false)
 		end
 		if data.state ~= "NONE" and data.state ~= "CLAIMED" then
-			return runState:Failure("STATE_INVALID", data.version)
+			return runStateHandle:Failure("STATE_INVALID", data.version)
 		end
 		
 		local dungeon = _DungeonCatalogLogic:GetDungeon(dungeonId)
 		if dungeon == nil or not dungeon.enabled then
-			return runState:Failure("DUNGEON_INVALID", data.version)
+			return runStateHandle:Failure("DUNGEON_INVALID", data.version)
 		end
 		local frozenMutationConfig = nil
 		if dungeon.grade == "MUTATION" or mutationDifficulty ~= nil then
 			local savedResources = resourcesHandle ~= nil and resourcesHandle:GetData() or nil
 			local entry = _MutationDifficultyPolicyLogic:ResolveEntryConfig(dungeon, mutationDifficulty,
 				savedResources ~= nil and savedResources.mutationConfigs or nil, DateTime.UtcNow.Elapsed)
-			if not entry.ok then return runState:Failure(entry.code, data.version) end
+			if not entry.ok then return runStateHandle:Failure(entry.code, data.version) end
 			frozenMutationConfig = entry.config
 		end
 		local squadValidation = self:SupportValidateStartRunSquad({
@@ -449,7 +477,7 @@ script PlayerRunStateSupportLogic extends Logic
 				characterData = characterDataRows,
 				inventory = inventory,
 				pendingJobs = pendingJobs
-			}, squadId, data.version, runState)
+			}, squadId, data.version, runStateHandle)
 		if squadValidation.ok ~= true then
 			return squadValidation.result
 		end
@@ -480,7 +508,7 @@ script PlayerRunStateSupportLogic extends Logic
 		manualRun.carriedRewardsMaterializedVersion = 1
 		local plunderPolicy = _ManualExplorationRivalPlunderPolicyLogic:EnsureRivalPlunderPolicy(manualRun)
 		if not plunderPolicy.ok then
-			return runState:Failure(plunderPolicy.code, data.version)
+			return runStateHandle:Failure(plunderPolicy.code, data.version)
 		end
 		if frozenMutationConfig ~= nil then
 			manualRun.environment.mutationDifficulty = frozenMutationConfig
@@ -488,20 +516,20 @@ script PlayerRunStateSupportLogic extends Logic
 		local configured = _ManualExplorationLogic:ConfigureDungeonSession(
 			manualRun, dungeon.dungeonId, dungeon.themeId, dungeon.grade)
 		if configured.ok ~= true then
-			return runState:Failure(configured.code or "NODE_LAYOUT_INVALID", data.version)
+			return runStateHandle:Failure(configured.code or "NODE_LAYOUT_INVALID", data.version)
 		end
 		local chargeResult = self:SupportChargeAndLockStartRun(rewardMode, {
 				resources = resources,
 				resourcesHandle = resourcesHandle,
 				characterDataRows = characterDataRows
-			}, activeSquad, clientActionId, runId, rivalMatch.nowUtcMs, data.version, runState)
+			}, activeSquad, clientActionId, runId, rivalMatch.nowUtcMs, data.version, runStateHandle)
 		if chargeResult.ok ~= true then
 			return chargeResult.result
 		end
 		---@type PlayerResourceComponent
 		local invasionResources = resourcesHandle
 		_ExplorationTestOverrideLogic:ConsumeInvasion(invasionResources, manualRun.environment)
-		local created = self:SupportCreateManualRunRecord(data, runState, ownerProfileCode, nextVersion,
+		local created = self:SupportCreateManualRunRecord(data, runStateHandle, ownerProfileCode, nextVersion,
 			clientActionId, runId, manualSeed, activeSquad, activeMemberIds, dungeon, manualRun, rewardMode,
 			chargeResult.chargeOperationId)
 		created.result.publicSnapshot = ownedPublic
@@ -510,7 +538,7 @@ script PlayerRunStateSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SupportValidateStartRunSquad(table domains, string squadId, integer dataVersion,
-			PlayerRunStateComponent runState)
+			table runStateHandle)
 		-- Validates the manual-run squad through one explicit domain bundle.
 		local squadComponent = domains.squadComponent
 		local characterData = domains.characterData
@@ -520,17 +548,17 @@ script PlayerRunStateSupportLogic extends Logic
 		local activeMemberIds = activeSquad ~= nil and activeSquad.memberIds or nil
 		if activeMemberIds == nil or #activeMemberIds
 				~= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RUN_SQUAD_MEMBER_COUNT") then
-			return { ok = false, result = runState:Failure("SQUAD_INVALID", dataVersion) }
+			return { ok = false, result = runStateHandle:Failure("SQUAD_INVALID", dataVersion) }
 		end
 		local snapshots = {}
 		for _, characterId in ipairs(activeMemberIds) do
 			local eligibility = characterData:GetEligibility(characterId, pendingJobs)
 			if not eligibility.ok then
-				return { ok = false, result = runState:Failure(eligibility.code, dataVersion) }
+				return { ok = false, result = runStateHandle:Failure(eligibility.code, dataVersion) }
 			end
 			local snapshot = characterData:BuildCombatantSnapshot(characterId, inventory)
 			if snapshot == nil then
-				return { ok = false, result = runState:Failure("SNAPSHOT_FAILED", dataVersion) }
+				return { ok = false, result = runStateHandle:Failure("SNAPSHOT_FAILED", dataVersion) }
 			end
 			table.insert(snapshots, snapshot)
 		end
@@ -540,7 +568,7 @@ script PlayerRunStateSupportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table SupportChargeAndLockStartRun(string rewardMode, table domains,
 			table activeSquad, string clientActionId, string runId, integer nowUtcMs, integer dataVersion,
-			PlayerRunStateComponent runState)
+			table runStateHandle)
 		-- Charges and locks the run through one explicit domain bundle.
 		local resources = domains.resources
 		local resourcesHandle = domains.resourcesHandle
@@ -548,12 +576,12 @@ script PlayerRunStateSupportLogic extends Logic
 		local chargeOperationId = ""
 		if rewardMode == "STANDARD" then
 			if resources == nil then
-				return { ok = false, result = runState:Failure("RESOURCE_COMPONENT_MISSING", dataVersion) }
+				return { ok = false, result = runStateHandle:Failure("RESOURCE_COMPONENT_MISSING", dataVersion) }
 			end
 			chargeOperationId = "manual-charge:" .. clientActionId
 			local charge = resourcesHandle:ConsumeRewardCharge(chargeOperationId, nowUtcMs)
 			if not charge.ok then
-				return { ok = false, result = runState:Failure(charge.code, dataVersion) }
+				return { ok = false, result = runStateHandle:Failure(charge.code, dataVersion) }
 			end
 		end
 		if not characterDataRows:SetRunLock(activeSquad.memberIds, runId) then
@@ -561,47 +589,47 @@ script PlayerRunStateSupportLogic extends Logic
 				resourcesHandle:RefundConsumedRewardCharge(chargeOperationId,
 					"manual-charge-lock-failure:" .. runId, nowUtcMs)
 			end
-			return { ok = false, result = runState:Failure("RUN_LOCK_FAILED", dataVersion) }
+			return { ok = false, result = runStateHandle:Failure("RUN_LOCK_FAILED", dataVersion) }
 		end
 		return { ok = true, chargeOperationId = chargeOperationId }
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportCancelBeforeFirstAction(table dataIn, Entity ownerEntity, PlayerRunStateComponent runState, string ownerProfileCode, string runId, integer expectedVersion, string clientActionId, any resources, any characterData)
+	method table SupportCancelBeforeFirstAction(table dataIn, Entity ownerEntity, table runStateHandle, string ownerProfileCode, string runId, integer expectedVersion, string clientActionId, any resources, any characterData)
 		local data = dataIn
 		local resourcesHandle = resources
 		local characterDataRows = characterData
 		-- Restores the exact pre-dispatch account state only while the local squad has taken no action.
 		if data == nil then
-			return runState:Failure("LOAD_NOT_READY", 0)
+			return runStateHandle:Failure("LOAD_NOT_READY", 0)
 		end
 		if data.lastActionId == clientActionId then
 			if data.lastActionKind ~= "CANCEL_BEFORE_FIRST_ACTION" and data.lastActionKind ~= "DISCARD_RECOVERY_RUN" then
-				return runState:Failure("ACTION_ID_REUSED", data.version)
+				return runStateHandle:Failure("ACTION_ID_REUSED", data.version)
 			end
-			local duplicate = runState:Success(data.run, data.version, false)
+			local duplicate = runStateHandle:Success(data.run, data.version, false)
 			duplicate.cancelled = true
 			duplicate.recoveryDiscarded = data.lastActionKind == "DISCARD_RECOVERY_RUN"
 			duplicate.requiresSave = true
 			return duplicate
 		end
 		if data.version ~= expectedVersion then
-			return runState:Failure("VERSION_CONFLICT", data.version)
+			return runStateHandle:Failure("VERSION_CONFLICT", data.version)
 		end
 		if data.state ~= "ACTIVE_WAITING_INPUT" then
-			return runState:Failure("STATE_INVALID", data.version)
+			return runStateHandle:Failure("STATE_INVALID", data.version)
 		end
 		if data.run == nil or data.run.ownerProfileCode ~= ownerProfileCode or data.run.runId ~= runId then
-			return runState:Failure("NOT_OWNER", data.version)
+			return runStateHandle:Failure("NOT_OWNER", data.version)
 		end
 		local manual = data.run.manual
-		if data.run.pendingBattle ~= nil then return runState:Failure("BATTLE_REPLAY_PENDING", data.version) end
+		if data.run.pendingBattle ~= nil then return runStateHandle:Failure("BATTLE_REPLAY_PENDING", data.version) end
 		if manual == nil then
-			return runState:Failure("MANUAL_RUN_MISSING", data.version)
+			return runStateHandle:Failure("MANUAL_RUN_MISSING", data.version)
 		end
 		local recoveryDiscard = manual.layoutRecoveryRequired == true
 		local party = manual.parties ~= nil and manual.parties[manual.playerPartyId] or nil
-		if not recoveryDiscard and party == nil then return runState:Failure("PARTY_NOT_FOUND", data.version) end
+		if not recoveryDiscard and party == nil then return runStateHandle:Failure("PARTY_NOT_FOUND", data.version) end
 		local pendingActivity = party ~= nil and party.pendingActivity or nil
 		local pendingEncounter = party ~= nil and party.pendingEncounter or nil
 		-- A live handoff has already committed dispatch; only the explicit recovery exit may discard it.
@@ -609,12 +637,12 @@ script PlayerRunStateSupportLogic extends Logic
 			or (manual.turn or 0) ~= 0 or (party.commandIndex or 0) ~= 0
 			or #(manual.decisionTrace or {}) > 1 or (pendingActivity ~= nil and pendingActivity.kind ~= "NONE")
 			or (pendingEncounter ~= nil and pendingEncounter.kind ~= "NONE")) then
-			return runState:Failure("FIRST_ACTION_ALREADY_TAKEN", data.version)
+			return runStateHandle:Failure("FIRST_ACTION_ALREADY_TAKEN", data.version)
 		end
-		if characterData == nil then return runState:Failure("CHARACTER_COMPONENT_MISSING", data.version) end
+		if characterData == nil then return runStateHandle:Failure("CHARACTER_COMPONENT_MISSING", data.version) end
 		local refundMutated = false
 		if data.run.rewardMode == "STANDARD" then
-			if resources == nil then return runState:Failure("RESOURCE_COMPONENT_MISSING", data.version) end
+			if resources == nil then return runStateHandle:Failure("RESOURCE_COMPONENT_MISSING", data.version) end
 			local consumeOperationId = data.run.entryChargeOperationId or ""
 			if consumeOperationId == "" then
 				local startActionId = data.run.startActionId or data.lastActionId or ""
@@ -623,7 +651,7 @@ script PlayerRunStateSupportLogic extends Logic
 			local refund = resourcesHandle:RefundConsumedRewardCharge(consumeOperationId,
 				"manual-charge-cancel:" .. data.run.runId, DateTime.UtcNow.Elapsed)
 			if not refund.ok then
-				return runState:Failure(refund.code, data.version)
+				return runStateHandle:Failure(refund.code, data.version)
 			end
 			refundMutated = refund.mutated == true
 		end
@@ -636,8 +664,8 @@ script PlayerRunStateSupportLogic extends Logic
 		data.lastActionId = clientActionId
 		data.lastActionKind = recoveryDiscard and "DISCARD_RECOVERY_RUN" or "CANCEL_BEFORE_FIRST_ACTION"
 		data.run = { runId = "" }
-		local payloadJson = runState:EncodeData(data, data.lastActionKind)
-		local result = runState:Success(data.run, nextVersion, true)
+		local payloadJson = runStateHandle:EncodeData(data, data.lastActionKind)
+		local result = runStateHandle:Success(data.run, nextVersion, true)
 		result.payloadJson = payloadJson
 		result.cancelled = true
 		result.recoveryDiscarded = recoveryDiscard
@@ -650,19 +678,48 @@ script PlayerRunStateSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportHandleManualCombatReplay(table dataIn, PlayerRunStateComponent runState, table appliedIn, table playerPartyIn, table currentNode, integer percentCap, integer percentFull, integer bpFull, table rewardWindowBefore, string rewardWindowSourceKind)
+	method table SupportHandleManualCombatReplay(table dataIn, table runStateHandle, table appliedIn, table playerPartyIn, table currentNode, integer percentCap, integer percentFull, integer bpFull, table rewardWindowBefore, string rewardWindowSourceKind, table placementCells)
 		local data, applied, playerParty = dataIn, appliedIn, playerPartyIn
 		local replay = nil
+		if applied.stopReason == "BOSS_SESSION_WAITING" then
+			local encounter = nil
+			if _SharedBossEncounterDomainLogic ~= nil and data.run ~= nil and data.run.manual ~= nil then
+				encounter = _SharedBossEncounterDomainLogic:GetEncounterForParty(data.run.manual, playerParty.partyId)
+			end
+			if encounter ~= nil and encounter.runtime ~= nil then
+				local stepSeconds = 0.05
+				if _CombatRuntimeCatalogLogic ~= nil then
+					local configured = _CombatRuntimeCatalogLogic:GetInteger("STEP_MS")
+					if configured ~= nil and configured > 0 then stepSeconds = configured / 1000 end
+				end
+				local liveReplay = {
+					streamMode = "LIVE",
+					presentationKind = "BOSS",
+					boss = true,
+					combatId = encounter.combatSerial or 0,
+					roundSerial = encounter.combatSerial or 0,
+					stepSeconds = stepSeconds,
+					cues = _AsyncSnapshotLogic:CopyValue(encounter.runtime.cues or {}),
+					terminal = (encounter.runtime.terminal == true or encounter.state == "DEFEATED" or encounter.state == "SETTLED"),
+					bossInstanceId = encounter.bossInstanceId or "",
+					bossHp = encounter.hp or 0,
+					bossMaxHp = encounter.maxHp or 0,
+					currentTick = encounter.runtime.currentTick or 0
+				}
+				return { ok = true, replay = liveReplay, applied = applied }
+			end
+			return { ok = true, replay = nil, applied = applied }
+		end
 		if applied.stopReason ~= "REPLAY" and applied.stopReason ~= "RIVAL_REPLAY" then
 			return { ok = true, replay = replay, applied = applied }
 		end
 		if applied.stopReason == "REPLAY" and (data.run.manual.preparedCombat == nil
 			or data.run.manual.preparedCombat.confirmed ~= true) then
 			local encounter = self:SupportBuildManualCombatEncounter(data, applied, playerParty, currentNode, percentFull)
-			local snapshots = runState:BuildCurrentBattleSnapshots(playerParty, nil)
+			local snapshots = runStateHandle:BuildCurrentBattleSnapshots(playerParty, nil, placementCells)
 			if not snapshots.ok then return snapshots end
 			local state = _HeadlessCombatLogic:InitializeBattleState(snapshots.snapshots, encounter, data.run.seed + data.run.manual.turn)
-			if state == nil or state.invalid then return runState:Failure("COMBAT_PREVIEW_INVALID", data.version) end
+			if state == nil or state.invalid then return runStateHandle:Failure("COMBAT_PREVIEW_INVALID", data.version) end
 			_HeadlessCombatLogic:EmitBattleSpawnCues(state.units, state.cues)
 			local savedApplied = {}
 			for key, value in pairs(applied) do
@@ -701,7 +758,7 @@ script PlayerRunStateSupportLogic extends Logic
 			local combatEncounter = data.run.manual.preparedCombat ~= nil and data.run.manual.preparedCombat.encounter
 				or self:SupportBuildManualCombatEncounter(data, applied, playerParty, currentNode, percentFull)
 			local battleSeed = data.run.seed + data.run.manual.turn
-			local snapshotResult = runState:BuildCurrentBattleSnapshots(playerParty, nil)
+				local snapshotResult = runStateHandle:BuildCurrentBattleSnapshots(playerParty, nil, placementCells)
 			if not snapshotResult.ok then return { ok = false, code = snapshotResult.code, version = data.version } end
 			local prepared = data.run.manual.preparedCombat
 			if prepared ~= nil and prepared.confirmed == true then
@@ -721,15 +778,15 @@ script PlayerRunStateSupportLogic extends Logic
 		replay.ambushByPlayer = rivalBattleMeta ~= nil and rivalBattleMeta.ambushByPlayer == true
 		replay.preBattleDamageBp = rivalBattleMeta ~= nil and (rivalBattleMeta.preBattleDamageBp or 0) or 0
 		if applied.stopReason ~= "RIVAL_REPLAY" then
-			local hpResult = runState:ApplyBattleResultToParty(playerParty, replay)
+			local hpResult = runStateHandle:ApplyBattleResultToParty(playerParty, replay)
 			if not hpResult.ok then return { ok = false, code = hpResult.code, version = data.version } end
 			data.run.combat = { status = "COMPLETE", winner = replay.winner,
 				resolutionMode = replay.resolutionMode or "HEADLESS_FULL",
 				resolutionRuleVersion = replay.simRuleVersion or "",
 				endTick = replay.endTick, rngDrawIndex = replay.rngDrawIndex }
 			data.run.winner = replay.winner
-			local themeResult = _DungeonExplorationRulesLogic:ApplyThemeAction(
-				playerParty, data.run.dungeonTheme or "", "COMBAT_END")
+			local themeResult = _ExplorationResourceDeltaDomainLogic:ApplyThemeActionResult(playerParty, _DungeonExplorationRulesLogic:ApplyThemeAction(
+				playerParty, data.run.dungeonTheme or "", "COMBAT_END"))
 			if type(themeResult) == "table" and themeResult.ok == false then return { ok = false, code = themeResult.code, version = data.version } end
 		end
 		if applied.stopReason == "RIVAL_REPLAY" and data.run.manual.pendingRivalBattle ~= nil then
@@ -802,16 +859,16 @@ script PlayerRunStateSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportStartPreparedCombat(table data, Entity ownerEntity, PlayerRunStateComponent runState, string argument, string clientActionId)
+	method table SupportStartPreparedCombat(table data, Entity ownerEntity, table runStateHandle, string argument, string clientActionId)
 		-- Validate final formation and resolve the persisted encounter once inside the existing transaction.
 		local decoded, cells = pcall(function() return _HttpService:JSONDecode(argument) end)
 		if not decoded or type(cells) ~= "table" or not _CoreSchemaLogic:IsDenseArray(cells, 3)
-			or #cells ~= 3 then return runState:Failure("PLACEMENT_INVALID", data.version) end
+			or #cells ~= 3 then return runStateHandle:Failure("PLACEMENT_INVALID", data.version) end
 		local seen = {}
 		for _, cell in ipairs(cells) do
 			if type(cell) ~= "number" or cell ~= math.floor(cell) or cell < 1
 				or cell > _PlacementCombatGridLogic.CellCount or _PlacementCombatGridLogic:IsReserved(cell) or seen[cell] then
-				return runState:Failure("PLACEMENT_INVALID", data.version)
+				return runStateHandle:Failure("PLACEMENT_INVALID", data.version)
 			end
 			seen[cell] = true
 		end
@@ -821,14 +878,14 @@ script PlayerRunStateSupportLogic extends Logic
 		local node = _ManualExplorationLogic:GetNodeForRun(data.run.manual, party.nodeId)
 		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		log("DE-PLACEMENT SERVER_START cells=" .. tostring(cells[1]) .. "," .. tostring(cells[2]) .. "," .. tostring(cells[3]))
-		local result = self:SupportHandleManualCombatReplay(data, runState, prepared.applied, party, node,
-			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP"),
-			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_PERCENT_FULL"), bpFull,
-			prepared.rewardWindowBefore, prepared.rewardWindowSourceKind)
+			local result = self:SupportHandleManualCombatReplay(data, runStateHandle, prepared.applied, party, node,
+				_ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP"),
+				_ExplorationRuleCatalogLogic:GetInteger("MANUAL_PERCENT_FULL"), bpFull,
+				prepared.rewardWindowBefore, prepared.rewardWindowSourceKind, cells)
 		if not result.ok then prepared.confirmed = false return result end
 		data.run.manual.preparedCombat = nil
 		self:SupportFinalizeManualCommandSettlement(data, result.applied, bpFull)
-		return self:SupportBuildManualCommandResult(data, runState, result.applied, result.replay, "START_COMBAT", clientActionId)
+		return self:SupportBuildManualCommandResult(data, runStateHandle, result.applied, result.replay, "START_COMBAT", clientActionId)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -880,6 +937,7 @@ script PlayerRunStateSupportLogic extends Logic
 			combatEncounter = _DungeonExplorationRulesLogic:ApplyRunBossTierForGrade(
 				combatEncounter, data.run.manual.environment, encounterKind,
 				effectiveGradeOrder)
+			combatEncounter = _BossSkillLoadoutPolicyLogic:ApplyToEncounter(combatEncounter, encounterKind, data.run)
 		-- A dungeon boss never heals. Whatever HP the previous challenger left it at is the HP the
 		-- next expedition faces, so the persisted value overrides the freshly built spec.
 		if encounterKind == "BOSS" or encounterKind == "HIDDEN_BOSS" or encounterKind == "DIMENSIONAL_BOSS" then
@@ -899,12 +957,9 @@ script PlayerRunStateSupportLogic extends Logic
 			end
 		end
 		if mutationDifficulty ~= nil then
-			local defOpt = _MutationDifficultyPolicyLogic.DefOptions[mutationDifficulty.physicalDef or 0]
-			local defBonus = defOpt ~= nil and defOpt.percent or 0
-			local resOpt = _MutationDifficultyPolicyLogic.ResOptions[mutationDifficulty.magicRes or 0]
-			local resBonus = resOpt ~= nil and resOpt.percent or 0
-			local atkOpt = _MutationDifficultyPolicyLogic.AtkOptions[mutationDifficulty.monsterAtk or 0]
-			local atkBonus = atkOpt ~= nil and atkOpt.percent or 0
+			local defBonus = _MutationDifficultyPolicyLogic:GetLevelPercent("physicalDef", mutationDifficulty.physicalDef or 0)
+			local resBonus = _MutationDifficultyPolicyLogic:GetLevelPercent("magicRes", mutationDifficulty.magicRes or 0)
+			local atkBonus = _MutationDifficultyPolicyLogic:GetLevelPercent("monsterAtk", mutationDifficulty.monsterAtk or 0)
 			for _, monster in ipairs(combatEncounter.monsters or {}) do
 				if defBonus > 0 then
 					monster.defense = math.floor((monster.defense or 0) * (100 + defBonus) / 100)
@@ -933,7 +988,7 @@ script PlayerRunStateSupportLogic extends Logic
 		if not hpResult.ok then return hpResult end
 		transactionRun.combat = { status = "COMPLETE", winner = replay.winner, resolutionMode = replay.resolutionMode or "HEADLESS_FULL", resolutionRuleVersion = replay.simRuleVersion or "", endTick = replay.endTick, rngDrawIndex = replay.rngDrawIndex }
 		transactionRun.winner = replay.winner
-		local themeResult = _DungeonExplorationRulesLogic:ApplyThemeAction(playerParty, transactionRun.dungeonTheme or "", "COMBAT_END")
+		local themeResult = _ExplorationResourceDeltaDomainLogic:ApplyThemeActionResult(playerParty, _DungeonExplorationRulesLogic:ApplyThemeAction(playerParty, transactionRun.dungeonTheme or "", "COMBAT_END"))
 		if type(themeResult) == "table" and themeResult.ok == false then return themeResult end
 		local policyResult = _ManualExplorationRivalPlunderPolicyLogic:EnsureRivalPlunderPolicy(manual)
 		if not policyResult.ok then return policyResult end

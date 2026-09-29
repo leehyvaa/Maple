@@ -1,0 +1,367 @@
+@Logic
+script HeadquartersEnergyPurchaseUILogic extends Logic
+	property integer PurchaseMaxBundles = 0
+	-- Product-home energy "+" button and its crystal-to-energy purchase popup.
+
+	property table RegisteredContexts = nil
+
+	@ExecSpace("ClientOnly")
+	method void Install(string sessionKey, any context)
+		-- Stores the facade-built context so the purchase result repaints the HUD without naming the facade.
+		if self.RegisteredContexts == nil then
+			self.RegisteredContexts = {}
+		end
+		self.RegisteredContexts[sessionKey or ""] = context
+	end
+
+	@ExecSpace("ClientOnly")
+	method any GetContext(string sessionKey)
+		-- Returns the installed context for this session, or nil before install.
+		if self.RegisteredContexts == nil then
+			return nil
+		end
+		return self.RegisteredContexts[sessionKey or ""]
+	end
+
+	property ButtonComponent HudPlusButton = "c1840e22-8306-498d-835b-ed12e5ca1a61"
+
+	property Entity PopupRoot = "dca5a693-0173-4fcd-8268-da4f81889448"
+
+	property ButtonComponent DimButton = "664bd7d2-f31a-46de-a082-9272582b0376"
+
+	property TextGUIRendererComponent TitleText = "9b9eea14-3d72-4d61-85cb-7ef2cdb8e14d"
+
+	property TextGUIRendererComponent DescText = "d7844709-7f3c-489a-828d-8ca1ffbae386"
+
+	property TextGUIRendererComponent QuantityText = "24e9b3be-60bc-4f84-aa58-00262dc72648"
+
+	property TextGUIRendererComponent EnergyText = "ba4088d2-812e-49f0-8cac-446cc3345c6e"
+
+	property TextGUIRendererComponent CostText = "69a8f79f-728f-4e01-83e1-01feace3bedd"
+
+	property TextGUIRendererComponent StatusText = "c227b323-a368-46bc-aa20-8559629bb5ca"
+
+	property ButtonComponent MinusButton = "2614a876-2a8d-4c70-9086-c84e4b2af530"
+
+	property ButtonComponent PlusButton = "403211cb-c8c7-454e-9683-e8dd455d28be"
+
+	property ButtonComponent CancelButton = "5d3a5ecb-76d9-4f3a-b61b-2ab9e26d63ac"
+
+	property ButtonComponent ConfirmButton = "8fcc802f-2cfa-43ad-9805-fe430e2b507a"
+
+	property integer Bundles = 1
+
+	property integer EnergyCurrent = 0
+
+	property integer EnergyMax = 0
+
+	property integer Crystals = 0
+
+	property integer HoldMax = 0
+
+	property integer BundleAmount = 0
+
+	property integer CrystalCost = 0
+
+	property string PendingActionId = ""
+
+	property string StatusKey = ""
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- The popup starts hidden; every button is wired once for the whole session.
+		if isvalid(self.PopupRoot) then self.PopupRoot.Enable = false end
+		self._T.handlers = {}
+		self:Wire(self.HudPlusButton, "hud", self.Open)
+		self:Wire(self.DimButton, "dim", self.Cancel)
+		self:Wire(self.CancelButton, "cancel", self.Cancel)
+		self:Wire(self.MinusButton, "minus", self.Decrease)
+		self:Wire(self.PlusButton, "plus", self.Increase)
+		self:Wire(self.ConfirmButton, "confirm", self.Confirm)
+		log("DE-UI ENERGY_PURCHASE_READY popup=" .. tostring(isvalid(self.PopupRoot))
+			.. " hudButton=" .. tostring(isvalid(self.HudPlusButton)))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Wire(ButtonComponent button, string name, any callback)
+		-- Stores each connection with its button so OnEndPlay can release it.
+		if not isvalid(button) then
+			log_warning("DE-UI ENERGY_PURCHASE_BUTTON_MISSING name=" .. name)
+			return
+		end
+		self._T.handlers[name] = { button = button, connection = button.Entity:ConnectEvent(ButtonClickEvent, callback) }
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases every click connection made in OnBeginPlay.
+		for _, entry in pairs(self._T.handlers or {}) do
+			if isvalid(entry.button) then entry.button.Entity:DisconnectEvent(ButtonClickEvent, entry.connection) end
+		end
+		self._T.handlers = {}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyHud(any gold, any energy, any wallet)
+		-- Mirrors the headquarters resource strip; partial HUD updates keep the missing half.
+		local fields = _ResourceHudPresentationLogic:ParseWalletFields(energy, wallet)
+		if type(energy) == "table" then
+			self.EnergyCurrent = math.floor(fields.energyCurrent)
+			self.EnergyMax = math.floor(fields.energyMax)
+		end
+		if type(wallet) == "table" then self.Crystals = math.floor(fields.dimensionCrystal) end
+		self:RenderHudButton()
+		if self:IsOpen() then self:Render() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyRule(table rule)
+		-- Rules come from the server projection because the rule dataset is server-only.
+		if rule == nil then return end
+		self.PurchaseMaxBundles = math.floor(tonumber(rule.maxBundles) or 0)
+		self.HoldMax = math.floor(tonumber(rule.holdMax) or 0)
+		self.BundleAmount = math.floor(tonumber(rule.amount) or 0)
+		self.CrystalCost = math.floor(tonumber(rule.crystalCost) or 0)
+		self:RenderHudButton()
+		if self:IsOpen() then self:Render() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsOpen()
+		return isvalid(self.PopupRoot) and self.PopupRoot.Enable
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer RoomBundles()
+		-- Whole bundles that still fit under the hold limit.
+		if self.BundleAmount <= 0 or self.HoldMax <= 0 then return 0 end
+		return math.max(0, (self.HoldMax - self.EnergyCurrent) // self.BundleAmount)
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer AffordableBundles()
+		if self.CrystalCost <= 0 then return 0 end
+		return math.max(0, self.Crystals // self.CrystalCost)
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer MaxBundles()
+		-- Use the same request bound projected from the server policy.
+		return math.min(self.PurchaseMaxBundles, self:RoomBundles(), self:AffordableBundles())
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderHudButton()
+		-- Like the league "+", the button is off only when nothing more can be held.
+		if not isvalid(self.HudPlusButton) then return end
+		self.HudPlusButton.Enable = self.HoldMax <= 0 or self:RoomBundles() > 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Open()
+		-- Starts at one bundle; the status line explains why buying is not possible.
+		if not isvalid(self.PopupRoot) then
+			log_warning("DE-UI ENERGY_PURCHASE_OPEN_UNAVAILABLE")
+			return
+		end
+		self.Bundles = 1
+		self.PendingActionId = ""
+		self.StatusKey = ""
+		self.PopupRoot.Enable = true
+		_UILogic:SetSiblingIndex(self.PopupRoot.UITransformComponent, 1000000)
+		self:Render()
+		log("DE-UI ENERGY_PURCHASE_OPEN energy=" .. tostring(self.EnergyCurrent) .. " crystals=" .. tostring(self.Crystals)
+			.. " holdMax=" .. tostring(self.HoldMax) .. " maxBundles=" .. tostring(self:MaxBundles()))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close(string reason)
+		-- Hiding is safe while a request is in flight; its result still repaints the HUD.
+		if not isvalid(self.PopupRoot) or not self.PopupRoot.Enable then return end
+		self.PopupRoot.Enable = false
+		log("DE-UI ENERGY_PURCHASE_CLOSE reason=" .. tostring(reason))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Cancel()
+		self:Close("CANCEL")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Increase()
+		self:ChangeQuantity(1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Decrease()
+		self:ChangeQuantity(-1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ChangeQuantity(integer delta)
+		-- Quantity stays within 1..MaxBundles; at the edge the status line names the limit.
+		if self.PendingActionId ~= "" then return end
+		local maximum = math.max(1, self:MaxBundles())
+		local nextValue = self.Bundles + delta
+		self.StatusKey = ""
+		if nextValue > maximum then
+			nextValue = maximum
+			self.StatusKey = self:RoomBundles() <= self:AffordableBundles() and "LIMIT" or "CRYSTAL_LOW"
+		end
+		self.Bundles = math.max(1, nextValue)
+		self:Render()
+		log("DE-UI ENERGY_PURCHASE_QUANTITY bundles=" .. tostring(self.Bundles) .. " max=" .. tostring(self:MaxBundles()))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Confirm()
+		-- One request at a time; the action id makes a resend the same purchase on the server.
+		if self.PendingActionId ~= "" then return end
+		if self:RoomBundles() <= 0 then self.StatusKey = "FULL" self:Render() return end
+		if self:AffordableBundles() < self.Bundles then self.StatusKey = "CRYSTAL_LOW" self:Render() return end
+		local player = _UserService.LocalPlayer
+		local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+		if bridge == nil then
+			log_warning("DE-UI ENERGY_PURCHASE_BRIDGE_MISSING")
+			return
+		end
+		self.PendingActionId = "energy-purchase-" .. _UtilLogic:NewGuid()
+		self.StatusKey = "SUBMITTING"
+		self:Render()
+		log("DE-UI ENERGY_PURCHASE_SUBMIT bundles=" .. tostring(self.Bundles) .. " action=" .. self.PendingActionId)
+		_GameRequestBridgeSessionLogic:RequestPurchaseEnergy(bridge, self.Bundles, self.PendingActionId)
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnPurchaseResult(UIPresentationEvent event)
+		-- Only the result of this popup's own pending request is consumed.
+		if event.Action ~= "PurchaseEnergy" then return end
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action,
+			event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil or self.PendingActionId == "" then return end
+		if tostring(envelope.clientActionId or "") ~= self.PendingActionId then return end
+		self.PendingActionId = ""
+		local result = nil
+		if (envelope.payloadJson or "") ~= "" then
+			result = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, "PurchaseEnergy")
+		end
+		local hud = result ~= nil and result.hud or nil
+		if type(hud) == "table" then
+			self:ApplyRule(hud.energyPurchase)
+			_DimensionCrystalTooltipPresenterLogic:Remember(hud.crystal)
+			local context = self:GetContext("default")
+			if context ~= nil then
+				context.ApplyResourceHud(hud.gold, hud.energy, hud.wallet)
+			end
+		end
+		log("DE-UI ENERGY_PURCHASE_RESULT ok=" .. tostring(envelope.ok == true) .. " code=" .. tostring(envelope.code)
+			.. " granted=" .. tostring(result ~= nil and result.granted or 0) .. " energy=" .. tostring(self.EnergyCurrent)
+			.. " crystals=" .. tostring(self.Crystals))
+		if envelope.ok == true then
+			self:Close("PURCHASED")
+			_NoticePopupLogic:Show(self:Fill(_PresentationCopyCatalogLogic:Text("ui.headquarters.energy_purchase.done"),
+				tostring(result ~= nil and result.granted or 0), ""), "ENERGY_PURCHASE_DONE")
+			return
+		end
+		local code = tostring(envelope.code or "")
+		if code == "ENERGY_HOLD_LIMIT" then
+			self.StatusKey = self:RoomBundles() > 0 and "LIMIT" or "FULL"
+		elseif code == "RESOURCE_LOW_dimension_crystal" then
+			self.StatusKey = "CRYSTAL_LOW"
+		else
+			self.StatusKey = "FAILED:" .. code
+		end
+		self.Bundles = math.max(1, math.min(self.Bundles, self:MaxBundles()))
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method string Fill(string template, string first, string second)
+		-- Plain token replacement; values are digits so no pattern escaping is needed.
+		local text, replaced = string.gsub(template or "", "{0}", first)
+		text, replaced = string.gsub(text, "{1}", second)
+		return text
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Render()
+		-- Paints quantity, resulting energy, crystal cost and the limit reason.
+		local gain = self.Bundles * self.BundleAmount
+		local cost = self.Bundles * self.CrystalCost
+		local copy = _PresentationCopyCatalogLogic
+		if isvalid(self.TitleText) then self.TitleText.Text = copy:Text("ui.headquarters.energy_purchase.title") end
+		if isvalid(self.DescText) then
+			self.DescText.Text = self:Fill(copy:Text("ui.headquarters.energy_purchase.desc"),
+				tostring(self.CrystalCost), tostring(self.BundleAmount))
+		end
+		if isvalid(self.QuantityText) then self.QuantityText.Text = "x" .. tostring(self.Bundles) end
+		if isvalid(self.EnergyText) then
+			self.EnergyText.Text = self:Fill(copy:Text("ui.headquarters.energy_purchase.energy"),
+				tostring(self.EnergyCurrent), tostring(self.EnergyCurrent + gain))
+		end
+		if isvalid(self.CostText) then
+			self.CostText.Text = self:Fill(copy:Text("ui.headquarters.energy_purchase.cost"),
+				tostring(cost), tostring(self.Crystals))
+		end
+		if isvalid(self.StatusText) then self.StatusText.Text = self:StatusMessage() end
+		self:SetButtonLabel(self.ConfirmButton, copy:Text("ui.headquarters.energy_purchase.confirm"))
+		self:SetButtonLabel(self.CancelButton, copy:Text("ui.headquarters.energy_purchase.cancel"))
+		local idle = self.PendingActionId == ""
+		local maximum = self:MaxBundles()
+		if isvalid(self.MinusButton) then self.MinusButton.Enable = idle and self.Bundles > 1 end
+		if isvalid(self.PlusButton) then self.PlusButton.Enable = idle and self.Bundles < maximum end
+		if isvalid(self.ConfirmButton) then self.ConfirmButton.Enable = idle and maximum >= self.Bundles end
+		if isvalid(self.CancelButton) then self.CancelButton.Enable = true end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetButtonLabel(ButtonComponent button, string text)
+		if isvalid(button) and button.Entity.TextGUIRendererComponent ~= nil then
+			button.Entity.TextGUIRendererComponent.Text = text
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string StatusMessage()
+		-- An empty status still reports a blocking limit so a disabled Buy button is explained.
+		local copy = _PresentationCopyCatalogLogic
+		local key = self.StatusKey
+		if key == "" and self.HoldMax > 0 then
+			if self:RoomBundles() <= 0 then key = "FULL"
+			elseif self:AffordableBundles() <= 0 then key = "CRYSTAL_LOW" end
+		end
+		if key == "LIMIT" then
+			return self:Fill(copy:Text("ui.headquarters.energy_purchase.limit"), tostring(self.HoldMax), "")
+		elseif key == "FULL" then
+			return self:Fill(copy:Text("ui.headquarters.energy_purchase.full"), tostring(self.HoldMax), "")
+		elseif key == "CRYSTAL_LOW" then
+			return copy:Text("ui.headquarters.energy_purchase.crystal_low")
+		elseif key == "SUBMITTING" then
+			return copy:Text("ui.headquarters.energy_purchase.submitting")
+		elseif string.sub(key, 1, 7) == "FAILED:" then
+			return self:Fill(copy:Text("ui.headquarters.energy_purchase.failed"), string.sub(key, 8), "")
+		end
+		return ""
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnLocalizationChanged(UIPresentationEvent event)
+		-- Every popup label is copy-catalog text, so a language change repaints the open popup.
+		if event.Topic == "LOCALIZATION" and event.Action == "LOCALE_CHANGED" and self:IsOpen() then
+			self:Render()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Clears session-scoped popup state before another screen owns presentation.
+		-- Must not call OnEndPlay: it disconnects the button handlers and this Logic never re-runs OnBeginPlay.
+		-- An in-flight PendingActionId is kept so its result still repaints the resource HUD.
+		self:Close("SESSION_RESET")
+		self.Bundles = 1
+		self.StatusKey = ""
+	end
+
+end

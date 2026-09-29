@@ -1,6 +1,7 @@
 """Actual claim application + UoW + operator projection with explicit storage/reward ports.
 Reward calculation, MSW storage atomicity and published transport are not simulated proofs.
 """
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -33,8 +34,10 @@ class SettlementEvidenceTests(unittest.TestCase):
             characters=component('CharacterDataComponent',{})
             inventory=component('PlayerInventoryComponent',{})
             core=component('PlayerCoreDataComponent',{})
-            facts=component('PlayerGameplayFactOutboxComponent',{})
-            pending=component('PendingJobComponent',{})
+	            facts=component('PlayerGameplayFactOutboxComponent',{})
+	            quests=component('PlayerQuestProgressComponent',{schemaVersion=1})
+	            achievements=component('PlayerAchievementProgressComponent',{schemaVersion=1})
+	            pending=component('PendingJobComponent',{})
             function characters:ClearRunLock() end
             function core:GrantExpeditionExperience() end
             function run:PrepareRunClaim(profile,id,version)
@@ -47,7 +50,9 @@ class SettlementEvidenceTests(unittest.TestCase):
             owner={GetComponent=function(_,name)return components[name]end}
             local names={ActiveRun='PlayerRunStateComponent',Resources='PlayerResourceComponent',
                 RunHistory='RunHistoryComponent',Characters='CharacterDataComponent',Inventory='PlayerInventoryComponent',
-                PlayerCore='PlayerCoreDataComponent',GameplayFactOutbox='PlayerGameplayFactOutboxComponent',PendingJobs='PendingJobComponent'}
+	                PlayerCore='PlayerCoreDataComponent',GameplayFactOutbox='PlayerGameplayFactOutboxComponent',
+	                QuestProgress='PlayerQuestProgressComponent',AchievementProgress='PlayerAchievementProgressComponent',
+	                PendingJobs='PendingJobComponent'}
             _PersistenceDomainRegistryLogic={GetDescriptor=function(_,key)return {componentType='script.'..names[key]}end}
             for key,name in pairs(names)do _PersistenceDomainRegistryLogic[key..'Key']=key;saved[key]=components['script.'..name].PayloadJson end
             manager={LoadComplete=true,LoadSucceeded=true,MarkDomainsDirty=function()end,
@@ -59,7 +64,8 @@ class SettlementEvidenceTests(unittest.TestCase):
             components['script.PlayerSaveCoordinatorComponent']={WriteInProgress=false}
             app.SaveManualReplayArchive=function()return {ok=true,storageKey='manual-replay:run-1'}end
             app.ApplyManualCharacterMeta=function()end
-            _GameplayFactOutboxLogic={Drain=function()end}
+	            _GameplayFactOutboxLogic={Drain=function()end,Stage=function()return true end,
+	                PrepareDrain=function()return {ok=true,applied=0}end}
             -- Reward engine port: deterministic result only; the actual claim/UoW/evidence path is under test.
             _SettlementLogic={ResumeAll=function(_,value,domains)
                 local d=resources:GetData();d.gold=d.gold+25;resources:ReplaceData(d)
@@ -152,5 +158,100 @@ class SettlementEvidenceTests(unittest.TestCase):
             app:RecordClaimEvidence(history,{state='BLOCKED_INVENTORY',settlementId='legacy'},'req',{})
             assert(before==history.PayloadJson)
         """)
+
+    def prepare_analytics_claim(self, cause='', winner='', outcome='', exit_code=''):
+        """Use the authored claim/UoW/analytics queue; only reward/native IO are ports."""
+        self.h.load_class('LiveOpsAnalyticsLogic')
+        self.lua.globals().analyticsCase = self.lua.table_from({
+            'cause': cause, 'winner': winner, 'outcome': outcome, 'exit_code': exit_code})
+        self.lua.execute("""
+            analyticsEnabled=true
+            _OperationalFlagLogic={IsFeatureEnabled=function()return analyticsEnabled end}
+            _UtcSchedulePolicyLogic.NowUtcMs=function()return 1000000 end
+            Environment.WorldId='synthetic-claim-analytics'
+            _LiveOpsAnalyticsLogic:OnBeginPlay()
+            local data=run:GetData()
+            data.version=1;data.run.state='FINISHED_UNCLAIMED';data.run.settlement=nil
+            data.run.settlementOutcome=analyticsCase.cause;data.run.winner=analyticsCase.winner
+            data.run.resultReport={summary={outcomeCode=analyticsCase.outcome,exitCode=analyticsCase.exit_code}}
+            run:ReplaceData(data)
+        """)
+
+    def analytics_settlements(self):
+        rows = json.loads(self.lua.eval("""(function()
+            local result={}
+            for _,event in ipairs(_LiveOpsAnalyticsLogic._T.queue)do
+                if event.event_name=='settlement_committed' then table.insert(result,event) end
+            end
+            return _HttpService:JSONEncode(result)
+        end)()"""))
+        # The native JSON port encodes an empty Lua table as an object.
+        return [] if rows == {} else rows
+
+    def test_analytics_uses_actual_terminal_category_not_reward_claim_success(self):
+        cases = [
+            ('SUCCESS', 'PARTY', 'SUCCESS', 'FORMAL_PORT', 'SUCCESS'),
+            ('SUCCESS', 'PARTY', 'SUCCESS', 'CENTRAL_GATE', 'SUCCESS'),
+            ('SUCCESS', 'PARTY', 'SUCCESS', 'BOSS_DIRECT_EXIT', 'SUCCESS'),
+            ('MONSTER_DEFEAT', 'MONSTER', 'FAILED', 'ROUTED', 'DEFEAT'),
+            ('DUNGEON_TIMEOUT', 'MONSTER', 'FAILED', 'TIMEOUT', 'DEFEAT'),
+            ('SUPPLY_EXHAUSTION', 'MONSTER', 'FAILED', 'SUPPLY_EXHAUSTION', 'DEFEAT'),
+            # Escape has a successful report but is not an ordinary clear.
+            ('EMERGENCY_ESCAPE', 'MONSTER', 'SUCCESS', 'EMERGENCY_ESCAPE', 'ESCAPE'),
+            ('ABANDON_RUN', 'MONSTER', 'FAILED', 'ABANDON', 'CANCEL'),
+        ]
+        for cause, winner, outcome, exit_code, expected in cases:
+            with self.subTest(exit_code=exit_code):
+                self.prepare_analytics_claim(cause, winner, outcome, exit_code)
+                gold = self.lua.eval('resources:GetData().gold')
+                result = self.lua.eval("claim('analytics-result')")
+                self.assertTrue(result['ok'])
+                rows = self.analytics_settlements()
+                self.assertEqual(len(rows), 1)
+                self.assertEqual(rows[0]['payload']['outcome'], expected)
+                self.assertEqual((rows[0]['payload']['run_id'], rows[0]['payload']['settlement_id']),
+                                 ('run-1', 'settlement:run-1'))
+                self.assertEqual(self.lua.eval('resources:GetData().gold'), gold + 25)
+
+    def test_analytics_unknown_terminal_facts_do_not_invent_a_success(self):
+        self.prepare_analytics_claim()
+        self.assertTrue(self.lua.eval("claim('unknown-result').ok"))
+        rows = self.analytics_settlements()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['payload']['outcome'], 'UNKNOWN')
+        self.assertEqual(self.lua.eval('resources:GetData().gold'), 25)
+
+    def test_analytics_legacy_fallback_uses_only_existing_run_facts(self):
+        for cause, winner, expected in (('SUCCESS', 'PARTY', 'SUCCESS'),
+                                       ('MONSTER_DEFEAT', 'MONSTER', 'DEFEAT'),
+                                       ('EMERGENCY_ESCAPE', 'MONSTER', 'ESCAPE'),
+                                       ('ABANDON_RUN', 'MONSTER', 'CANCEL')):
+            with self.subTest(cause=cause):
+                self.prepare_analytics_claim(cause, winner)
+                self.lua.execute('local data=run:GetData();data.run.resultReport=nil;run:ReplaceData(data)')
+                self.assertTrue(self.lua.eval("claim('legacy-result').ok"))
+                self.assertEqual(self.analytics_settlements()[0]['payload']['outcome'], expected)
+
+    def test_analytics_failed_save_retry_and_duplicate_keep_one_committed_result(self):
+        self.prepare_analytics_claim('MONSTER_DEFEAT', 'MONSTER', 'FAILED', 'ROUTED')
+        self.lua.execute('failSave=true')
+        self.assertEqual(self.lua.eval("claim('retry-result').code"), 'SAVE_FAILED')
+        self.assertEqual(self.analytics_settlements(), [])
+        self.assertEqual(self.lua.eval('resources:GetData().gold'), 0)
+        self.lua.execute('failSave=false')
+        self.assertTrue(self.lua.eval("claim('retry-result').ok"))
+        before = self.analytics_settlements()
+        self.assertEqual(len(before), 1)
+        self.assertEqual(before[0]['payload']['outcome'], 'DEFEAT')
+        self.assertTrue(self.lua.eval("claim('duplicate-result').duplicate"))
+        self.assertEqual(self.analytics_settlements(), before)
+        self.assertEqual(self.lua.eval('resources:GetData().gold'), 25)
+
+    def test_analytics_disabled_does_not_change_claim_or_rewards(self):
+        self.prepare_analytics_claim('MONSTER_DEFEAT', 'MONSTER', 'FAILED', 'ROUTED')
+        self.lua.execute('analyticsEnabled=false')
+        self.assertTrue(self.lua.eval("claim('disabled-result').ok"))
+        self.assertEqual(self.lua.eval('#_LiveOpsAnalyticsLogic._T.queue'), 0)
+        self.assertEqual(self.lua.eval('resources:GetData().gold'), 25)
 
 if __name__=='__main__':unittest.main()

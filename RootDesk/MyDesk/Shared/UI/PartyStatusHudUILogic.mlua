@@ -15,6 +15,14 @@ script PartyStatusHudUILogic extends Logic
 	property table SlotStatusIds = nil
 	property table RequestedAppearanceSig = nil
 	property string HoveredHandlerKey = ""
+	property any MobilityTextPort = nil
+
+	@ExecSpace("ClientOnly")
+	method void RegisterMobilityTextPort(any callback)
+		-- The UI composition root supplies the exploration header's mobility label provider, so this HUD
+		-- never names the manual-exploration facade (ui_composition_ports.csv).
+		self.MobilityTextPort = callback
+	end
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -48,8 +56,9 @@ script PartyStatusHudUILogic extends Logic
 		-- so no class token travels back to the port (that would recreate the edge and add a
 		-- selfInjection param). Bound once per world session and deliberately never released -
 		-- section 6.3 forbids unbinding OnBeginPlay registrations on session reset.
-		_PartyStatusHudSinkLogic:RegisterHandlers({
-			presentManual = function(party) self:PresentManual(party) end,
+			_PartyStatusHudSinkLogic:RegisterHandlers({
+				currentOwner = function() return self.Owner end,
+				presentManual = function(party) self:PresentManual(party) end,
 			presentRivalReplaySpawn = function(memberIndex, appearance, currentHp, maxHp)
 				self:PresentRivalReplaySpawn(memberIndex, appearance, currentHp, maxHp)
 			end,
@@ -62,7 +71,14 @@ script PartyStatusHudUILogic extends Logic
 			enterManualReplay = function(contextHint, presentationKind)
 				self:EnterManualReplay(contextHint, presentationKind)
 			end,
-			clearCombatStatuses = function(reason) self:ClearCombatStatuses(reason) end
+			clearCombatStatuses = function(reason) self:ClearCombatStatuses(reason) end,
+			presentBossSpawn = function(cue)
+				-- The boss card belongs to the manual combat replay/preparation only.
+				if self.Owner == "MANUAL_REPLAY" then _BossStatusCardPresenterLogic:Present(cue) end
+			end,
+			applyBossHpCue = function(unitId, currentHp, maxHp)
+				_BossStatusCardPresenterLogic:ApplyHp(unitId, currentHp, maxHp)
+			end
 		})
 	end
 
@@ -73,6 +89,7 @@ script PartyStatusHudUILogic extends Logic
 		_PartyStatusHudSinkLogic:RegisterHandlers(nil)
 		_PartyStatusHudPresenterLogic:DisconnectStatusHandlers(self)
 		_PartyStatusHudPresenterLogic:HideTooltip(self)
+		_BossStatusCardPresenterLogic:ReleaseBindings()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -154,6 +171,7 @@ script PartyStatusHudUILogic extends Logic
 		self.SlotStatusIds = {}
 		self.HoveredHandlerKey = ""
 		_PartyStatusHudPresenterLogic:HideTooltip(self)
+		_BossStatusCardPresenterLogic:Hide()
 		for index = 1, 3 do
 			_PartyStatusHudPresenterLogic:ApplyStatuses("player", index, { schemaVersion = 1 }, self)
 		end
@@ -174,7 +192,9 @@ script PartyStatusHudUILogic extends Logic
 		if self._T.ExplorationLayout == exploration then return end
 		if not isvalid(self.PlayerPartyRoot) then return end
 		self.PlayerPartyRoot.SpriteGUIRendererComponent.Enable = exploration
-		local mobilityText = _ManualExplorationUILogic.HeaderMobilityText
+		-- The composition root supplies the shared mobility-chip label so the HUD never names the exploration facade.
+		local mobilityPort = self.MobilityTextPort
+		local mobilityText = mobilityPort ~= nil and mobilityPort() or nil
 		local chip = isvalid(mobilityText) and mobilityText.Entity.Parent or nil
 		if isvalid(chip) then
 			local transform = chip.UITransformComponent
@@ -402,6 +422,7 @@ script PartyStatusHudUILogic extends Logic
 			_PartyStatusHudPresenterLogic:ApplyStatuses("player", index, { schemaVersion = 1 }, self)
 			_PartyStatusHudPresenterLogic:ApplyStatuses("rival", index, { schemaVersion = 1 }, self)
 		end
+		_BossStatusCardPresenterLogic:Hide()
 		log("DE-HUD CLEAR_COMBAT_STATUSES reason=" .. tostring(reason or ""))
 	end
 
@@ -415,6 +436,7 @@ script PartyStatusHudUILogic extends Logic
 		-- routing is torn down here. Lifetime teardown stays in OnEndPlay.
 		_PartyStatusHudPresenterLogic:HideTooltip(self)
 		_PartyStatusHudPresenterLogic:DisconnectStatusHandlers(self)
+		_BossStatusCardPresenterLogic:Hide()
 		-- Cached card handles are transient state, not a subscription: dropping them here is what makes
 		-- the open-cache / close-clear policy true instead of "cache and hope isvalid catches it".
 		_PartyStatusHudPresenterLogic:ClearEntityCache("RESET_" .. tostring(reason))

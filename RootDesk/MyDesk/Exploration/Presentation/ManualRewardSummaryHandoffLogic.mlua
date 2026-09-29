@@ -5,6 +5,7 @@ script ManualRewardSummaryHandoffLogic extends Logic
 
 	property any PendingSummary = nil
 	property table FinalEncounterSummary = nil
+	property table PendingFinalSettlement = nil
 
 	@ExecSpace("ClientOnly")
 	method table Validate(table summary, string ownedActionId)
@@ -55,6 +56,20 @@ script ManualRewardSummaryHandoffLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void StageFinalSettlement(table pending)
+		-- Final settlement uses a different payload contract from immediate reward summaries.
+		-- Keep it in the presentation handoff so upstream presenters never write UI state directly.
+		self.PendingFinalSettlement = pending
+	end
+
+	@ExecSpace("ClientOnly")
+	method table ConsumeFinalSettlement()
+		local pending = self.PendingFinalSettlement
+		self.PendingFinalSettlement = nil
+		return pending
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Reset(string reason)
 		local hadPending = self.PendingSummary ~= nil
 		self.PendingSummary = nil
@@ -87,8 +102,8 @@ script ManualRewardSummaryHandoffLogic extends Logic
 		end
 		local view = _ManualExplorationMapGraphPresenterLogic:GetRegisteredView("default")
 		local run = view ~= nil and view.Run or nil
-		if run ~= nil and run.state == "FINISHED_UNCLAIMED" and run.runId == pending.runId
-			and run.version == pending.version then
+		if run ~= nil and (run.state == "FINISHED_UNCLAIMED" or (run.state == "CLAIMED" and run.terminalSettled == true))
+			and run.runId == pending.runId and run.version == pending.version then
 			-- These items already belong to run cargo. Retain only explanatory presentation data.
 			self.FinalEncounterSummary = pending
 			log("DE-REWARD TERMINAL_LOOT_INTEGRATED run=" .. pending.runId .. " rows=" .. tostring(#(pending.rows or {})))
@@ -117,6 +132,7 @@ script ManualRewardSummaryHandoffLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		self.FinalEncounterSummary = nil
+		self.PendingFinalSettlement = nil
 		self:Reset("END_PLAY")
 	end
 

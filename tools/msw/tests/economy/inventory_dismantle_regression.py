@@ -33,6 +33,9 @@ class InventoryDismantleRegression(unittest.TestCase):
         self.h.load_class("InventoryOperationCatalogLogic", {
             "GetDismantleReward", "GetRuleInteger", "EnsureLoaded", "CopyValue"})
         self.h.load_class("ResourceLedgerCatalogLogic")
+        # Dismantle pays through the ledger: gold goes to the scalar, ores to the wallet.
+        self.h.load_class("ResourceLedgerDomainLogic", {"Classify", "ResolveStore"})
+        self.h.load_class("ResourceLedgerSupportLogic", {"Grant", "BuildOperationId", "FailWithMutated"})
         self.lua = self.h.lua
         inventory_rules = {row["ruleKey"]: {"value": int(row["value"])}
                            for row in catalog_rows("InventoryOperationRuleData.csv")}
@@ -90,6 +93,7 @@ class InventoryDismantleRegression(unittest.TestCase):
                     wallet = {schemaVersion = 1, low_ore = 10, high_ore = 2, rare_resource = 0, expedition_token = 5},
                     appliedOps = {schemaVersion = 1}}))
                 saveAttempts, saveFails, attemptedKeys = 0, false, {}
+                expectedGold = 100 + 4 * 100
                 saved = {Inventory = inventory.PayloadJson, Resources = resources.PayloadJson}
             end
             function dismantle(action, version, item)
@@ -101,8 +105,10 @@ class InventoryDismantleRegression(unittest.TestCase):
             end
             function assertSinglePayout()
                 local wallet = resources:GetData().wallet
+                -- Level 4 pays 400 gold; expedition tokens are never a dismantle reward.
                 assert(wallet.low_ore == 18 and wallet.high_ore == 3
-                    and wallet.rare_resource == 0 and wallet.expedition_token == 45,
+                    and wallet.rare_resource == 0 and wallet.expedition_token == 5
+                    and resources:GetData().gold == expectedGold,
                     "dismantle payout was not exactly once")
             end
         ''')
@@ -196,8 +202,11 @@ class InventoryDismantleRegression(unittest.TestCase):
                     for index = 1, resourceHistoryMax do
                         assert(resources:AddGoldOnce("other-economy-" .. tostring(index), 1).ok)
                     end
-                    local key = "equipment-dismantle-reward:dismantle-one"
-                    assert(resources:GetData().appliedOps[key] == nil, "real writer did not evict receipt")
+                    expectedGold = expectedGold + resourceHistoryMax
+                    for _, key in ipairs({"equipment-dismantle-reward:dismantle-one:gold",
+                            "equipment-dismantle-reward:dismantle-one:wallet"}) do
+                        assert(resources:GetData().appliedOps[key] == nil, "real writer did not evict receipt " .. key)
+                    end
                     assert(inventory:GetData().dismantleReceipts["dismantle-one"] ~= nil)
                     assert(manager:SaveDomainsAtomicAndWait({"Resources"}, "INTERVENING_ECONOMY"))
                     if reloadBeforeReplay then reloadSaved() end

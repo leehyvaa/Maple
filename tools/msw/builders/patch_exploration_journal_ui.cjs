@@ -41,6 +41,22 @@ function patchFootprintTooltip(b) {
   b.patchComponent(content+'/Text','MOD.Core.TextGUIRendererComponent',{IsRichText:false,BestFit:false,SizeFit:false});
   return b;
 }
+function patchJournalTouchTargets(b) {
+  const journal='ScreenRoot/Window/Journal';
+  const width=b.getComponent(journal,'MOD.Core.UITransformComponent').RectSize.x;
+  // Keep the existing log viewport height; reserve a separate right-hand action
+  // column instead of placing the larger button over the scroll hit area.
+  const gridWidth=width-236, cellWidth=gridWidth-26;
+  if (cellWidth < 400) throw new Error('Journal is too narrow for the touch action column');
+  const rows=b.getComponent(journal+'/Rows','MOD.Core.UITransformComponent');
+  const grid=b.getComponent(journal+'/Rows','MOD.Core.GridViewComponent');
+  const template=b.getComponent(journal+'/RowTemplate','MOD.Core.UITransformComponent');
+  b.patch(journal+'/Latest',{anchor:'top-right',pivot:[1,1],pos:[-16,-16],rect_size:[180,88]});
+  b.patch(journal+'/Rows',{anchor:'top-left',pivot:[0,1],pos:[20,rows.anchoredPosition.y],rect_size:[gridWidth,rows.RectSize.y]});
+  b.patchComponent(journal+'/Rows','MOD.Core.GridViewComponent',{CellSize:{x:cellWidth,y:grid.CellSize.y}});
+  b.patch(journal+'/RowTemplate',{rect_size:[cellWidth,template.RectSize.y]});
+  return b;
+}
 function patchJournal(b) {
   patchHeaderLayout(b);
   const root='ScreenRoot/Window', map=root+'/MapPanel', graph=map+'/GraphClip/GraphHost';
@@ -50,23 +66,25 @@ function patchJournal(b) {
   const journal=root+'/Journal';
   b.panel(journal,{pos:[-245,-352],rect_size:[1320,190],color:'#211B15',alpha:0.94,raycast:true,display_order:30});
   b.text(journal+'/Title','',{anchor:'top-left',pos:[18,-8],rect_size:[760,28],size:20,color:'#D6BF8F',alignment:3});
-  b.button(journal+'/Latest','',{anchor:'top-right',pos:[-16,-4],rect_size:[180,34],font_size:18,bg_color:'#4A3E2B'});
+  b.button(journal+'/Latest','',{anchor:'top-right',pos:[-16,-16],rect_size:[180,88],font_size:24,bg_color:'#4A3E2B'});
   b.gridView(journal+'/Rows',{anchor:'top-left',pos:[12,-40],rect_size:[1292,138],cell_size:[1264,26],fixed_count:1,fixed_type:0,spacing:[0,1],use_scroll:true,scroll_bar_visible:1,scroll_bar_thickness:10});
   b.text(journal+'/RowTemplate','',{rect_size:[1264,26],size:20,color:'#EBDDC5',alignment:0,overflow:1,enable:false});
   b.patchComponent(journal+'/RowTemplate','MOD.Core.TextGUIRendererComponent',{Font:'Maple',IsRichText:false});
   b.empty(graph+'/FootprintLayer',{anchor:'stretch',rect_size:[1320,590],display_order:850});
-  b.sprite(graph+'/FootprintLayer/Template',{rect_size:[32,40],image_ruid:'d6472fa501f54833b037f1af514594f6',sprite_type:0,color:'#F3D495',alpha:0.85,raycast:true,enable:false});
+  b.sprite(graph+'/FootprintLayer/Template',{rect_size:[32,40],image_ruid:'dfed2717bb6944e880a4c982925f3c8b',sprite_type:0,color:'#F3D495',alpha:0.85,raycast:true,enable:false});
   b.upsertComponent(graph+'/FootprintLayer/Template','MOD.Core.UITouchReceiveComponent',{Enable:true});
-  b.sprite(graph+'/FootprintLayer/Template/Glow',{rect_size:[50,58],image_ruid:'d6472fa501f54833b037f1af514594f6',sprite_type:0,color:'#FFF7CF',alpha:1,raycast:false,enable:false});
+  b.sprite(graph+'/FootprintLayer/Template/Glow',{rect_size:[50,58],image_ruid:'dfed2717bb6944e880a4c982925f3c8b',sprite_type:0,color:'#FFF7CF',alpha:1,raycast:false,enable:false});
   b.upsertComponent(graph+'/FootprintLayer/Template/Glow','MOD.Core.CanvasGroupComponent',{GroupAlpha:0,BlocksRaycasts:false,Interactable:false});
   b.polygon(graph+'/FootprintLayer/Template/BloodDrop',{pos:[22,-7],rect_size:[16,22],points:[[0,11],[-6,1],[-7,-3],[-5,-8],[0,-10],[5,-8],[7,-3],[6,1]],color:'#C94B4B',enable:false});
   patchFootprintTooltip(b);
+  patchJournalTouchTargets(b);
   return b;
 }
-module.exports={patchJournal,patchHeaderLayout,patchFootprintTooltip};
+module.exports={patchJournal,patchHeaderLayout,patchFootprintTooltip,patchJournalTouchTargets};
 if(require.main===module) {
   const b=UIBuilder.read('ui/ManualExplorationUI.ui');
-  if(process.argv.includes('--footprints-only')) patchFootprintTooltip(b).write('ui/ManualExplorationUI.ui');
+  if(process.argv.includes('--touch-only')) patchJournalTouchTargets(b).write('ui/ManualExplorationUI.ui');
+  else if(process.argv.includes('--footprints-only')) patchFootprintTooltip(b).write('ui/ManualExplorationUI.ui');
   else patchJournal(b).write('ui/ManualExplorationUI.ui',{
     bind:{mlua:'RootDesk/MyDesk/Exploration/UI/ManualExplorationUILogic.mlua',props:{AbandonButton:'ScreenRoot/Window/AbandonButton'}}
   });

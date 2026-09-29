@@ -20,10 +20,16 @@ script LeagueTicketPolicyLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table NormalizeTicketState(any source)
 		-- Normalizes a persisted league pass record so a corrupt payload cannot grant free entries.
-		local state = self:NewTicketState()
 		if type(source) ~= "table" then
-			return state
+			return self:NewTicketState()
 		end
+		return self:NormalizeTicketTable(source)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table NormalizeTicketTable(table source)
+		-- Interpret fields only after the untrusted persistence boundary validates table shape.
+		local state = self:NewTicketState()
 		local balance = tonumber(source.balance)
 		if balance ~= nil and balance == balance and balance >= 0 then
 			state.balance = math.floor(balance)
@@ -50,9 +56,36 @@ script LeagueTicketPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method integer GetNextRechargeCost(table state)
+		-- Each paid recharge of the day costs one step more than the previous one (1, 2, 3 ...).
+		local step = math.max(0, _LeagueCatalogLogic:GetRuleInteger("TICKET_RECHARGE_COST_STEP"))
+		local count = math.max(0, state.rechargeCount or 0)
+		return self:GetRechargeCost() + step * count
+	end
+
+	@ExecSpace("ServerOnly")
 	method integer GetRechargeDailyLimit()
 		-- Returns how many extra league passes one account may buy per day.
 		return math.max(0, _LeagueCatalogLogic:GetRuleInteger("TICKET_RECHARGE_DAILY_LIMIT"))
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetRechargeAmount()
+		-- Returns how many league passes one paid recharge adds.
+		return math.max(1, _LeagueCatalogLogic:GetRuleInteger("TICKET_RECHARGE_AMOUNT"))
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer CountElapsedGrantDays(string grantCycleId, integer nowUtcMs)
+		-- Counts game days since the last granted cycle; a new or unreadable record counts as one day.
+		local prefix = self.DailyCycleId .. ":"
+		local stored = string.sub(grantCycleId or "", 1, #prefix) == prefix
+			and tonumber(string.sub(grantCycleId, #prefix + 1)) or nil
+		if stored == nil then
+			return 1
+		end
+		local current = _UtcSchedulePolicyLogic:GetCycleStartUtcMs(self.DailyCycleId, nowUtcMs)
+		return math.max(1, math.floor((current - stored) / 86400000))
 	end
 
 	@ExecSpace("ServerOnly")
@@ -65,7 +98,10 @@ script LeagueTicketPolicyLogic extends Logic
 		local grant = math.max(0, _LeagueCatalogLogic:GetRuleInteger("TICKET_DAILY_GRANT"))
 		local ceiling = self:GetTicketMax()
 		local before = state.balance
-		state.balance = math.min(ceiling, math.max(state.balance, grant))
+		-- Every game day adds the daily grant, including days the player was away, and unused
+		-- passes carry over up to the storage ceiling.
+		local days = self:CountElapsedGrantDays(state.grantCycleId, nowUtcMs)
+		state.balance = math.max(state.balance, math.min(ceiling, state.balance + grant * days))
 		state.grantCycleId = cycleId
 		state.rechargeCycleId = cycleId
 		state.rechargeCount = 0
@@ -101,20 +137,21 @@ script LeagueTicketPolicyLogic extends Logic
 			state.rechargeCycleId = cycleId
 			state.rechargeCount = 0
 		end
-		if state.balance >= self:GetTicketMax() then
+		if state.balance + self:GetRechargeAmount() > self:GetTicketMax() then
+			-- A bundle that would overflow the ceiling is refused instead of silently wasting passes.
 			return { ok = false, code = "LEAGUE_TICKET_FULL", state = state }
 		end
 		if state.rechargeCount >= self:GetRechargeDailyLimit() then
 			return { ok = false, code = "LEAGUE_TICKET_RECHARGE_LIMIT", state = state }
 		end
-		return { ok = true, code = "OK", state = state, cost = self:GetRechargeCost(),
+		return { ok = true, code = "OK", state = state, cost = self:GetNextRechargeCost(state),
 			currencyId = self.RechargeCurrencyId }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table CommitRecharge(table state)
-		-- Applies one paid league pass after the wallet debit has been committed.
-		state.balance = math.min(self:GetTicketMax(), state.balance + 1)
+		-- Applies one paid league pass bundle after the wallet debit has been committed.
+		state.balance = math.min(self:GetTicketMax(), state.balance + self:GetRechargeAmount())
 		state.rechargeCount = state.rechargeCount + 1
 		log("DE-LEAGUE TICKET_RECHARGED balance=" .. tostring(state.balance)
 			.. " count=" .. tostring(state.rechargeCount))
@@ -127,7 +164,8 @@ script LeagueTicketPolicyLogic extends Logic
 		return {
 			balance = state.balance,
 			maximum = self:GetTicketMax(),
-			rechargeCost = self:GetRechargeCost(),
+			rechargeCost = self:GetNextRechargeCost(state),
+			rechargeAmount = self:GetRechargeAmount(),
 			rechargeRemaining = math.max(0, self:GetRechargeDailyLimit() - state.rechargeCount),
 			rechargeCurrencyId = self.RechargeCurrencyId,
 			nextGrantUtcMs = _UtcSchedulePolicyLogic:GetNextBoundaryUtcMs(self.DailyCycleId, nowUtcMs)

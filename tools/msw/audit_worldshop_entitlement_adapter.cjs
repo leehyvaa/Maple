@@ -81,9 +81,16 @@ try {
   if (!/paidReceipt\s*=\s*result\.receipt/.test(applyCrystal)) fail("purchase does not enlist its permanent receipt");
   const saves = read("RootDesk/MyDesk/Shared/Persistence/PlayerSaveCoordinatorComponent.mlua");
   const atomic = methodBody(saves, "WriteAtomicKeysAndWait");
-  for (const pattern of [/values\[receiptKey\]\s*=\s*rawReceipt/, /TransactSetAndWait\(values\)/,
+  for (const pattern of [/values\[receiptKey\]\s*=\s*rawReceipt/,
+    /_LiveOpsJournalStorageLogic:Write\s*\(\s*self\.Entity\s*,\s*values\s*,\s*journal\s*,\s*reason\s*\)/,
     /ContainsEveryKey\(successKeys, committedKeys\)/, /BlockUnsafeSaves/]) {
     if (!pattern.test(atomic)) fail(`atomic paid receipt persistence missing: ${pattern}`);
+  }
+  const journalStorage = read("RootDesk/MyDesk/LiveOps/Storage/LiveOpsJournalStorageLogic.mlua");
+  const journalWrite = methodBody(journalStorage, "Write");
+  for (const pattern of [/tagged\[DataStorageKeyInfo\(key/, /TransactSetByInfoAndWait\(tagged\)/,
+    /saved\[i\]\.Key/]) {
+    if (!pattern.test(journalWrite)) fail(`journal-backed atomic persistence missing: ${pattern}`);
   }
   const manager = read("RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua");
   const bootstrap = methodBody(manager, "RunBootstrapMigrationStages");

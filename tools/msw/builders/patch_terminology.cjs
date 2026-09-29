@@ -18,7 +18,7 @@ function normalize(text) {
 }
 function walk(dir) {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => {
-    if (['Archive', '.ai-bridge', 'ApiReference', 'MapleStoryWorldsOfficialDocs', 'MapleStoryWorldsOfficialRef', '__pycache__', 'node_modules'].includes(e.name)) return [];
+    if (['Archive', 'ApiReference', 'MapleStoryWorldsOfficialDocs', 'MapleStoryWorldsOfficialRef', '__pycache__', 'node_modules'].includes(e.name)) return [];
     const p = path.join(dir, e.name);
     return e.isDirectory() ? walk(p) : [p];
   });

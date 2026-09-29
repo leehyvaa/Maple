@@ -13,25 +13,14 @@ script UIPresentationEventBusLogic extends Logic
 		self.CachedRequestJson = ""
 		self.CachedRequestEnvelope = nil
 		self.HasCachedRequest = false
-		self._T.snapshotJson = nil
-		self._T.snapshotObject = nil
+		_UIPresentationBridgeSupportLogic:ResetSnapshot()
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Publish(string topic, string action, string payloadJson)
 		-- Lowest-level client presentation port. Producers know only this event contract,
 		-- never a screen-state coordinator or a concrete UI controller.
-		local player = _UserService.LocalPlayer
-		if not isvalid(player) then
-			log_error("DE-UI EVENT_DROPPED noLocalPlayer topic=" .. tostring(topic)
-				.. " action=" .. tostring(action))
-			return
-		end
-		local event = UIPresentationEvent()
-		event.Topic = topic or ""
-		event.Action = action or ""
-		event.PayloadJson = payloadJson or ""
-		player:SendEvent(event)
+		_UIPresentationBridgeSupportLogic:Publish(topic, action, payloadJson)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -83,24 +72,13 @@ script UIPresentationEventBusLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RememberSnapshot(string payloadJson, table snapshot)
 		-- Retains one decoded server snapshot; callers always receive detached copies.
-		self._T.snapshotJson = payloadJson
-		self._T.snapshotObject = _MasterDataValueLogic:CopyValue(snapshot)
+		_UIPresentationBridgeSupportLogic:RememberSnapshot(payloadJson, snapshot)
 	end
 
 	@ExecSpace("ClientOnly")
 	method table DecodeObject(string payloadJson, string context)
 		-- Request envelopes carry their authoritative DTO as a nested JSON string.
-		if self._T.snapshotObject ~= nil and self._T.snapshotJson == payloadJson then
-			return _MasterDataValueLogic:CopyValue(self._T.snapshotObject)
-		end
-		local decodeOk, payload = pcall(function()
-			return _HttpService:JSONDecode(payloadJson or "")
-		end)
-		if not decodeOk or type(payload) ~= "table" then
-			log_error("DE-UI RESULT_PAYLOAD_INVALID context=" .. tostring(context))
-			return nil
-		end
-		return payload
+		return _UIPresentationBridgeSupportLogic:DecodeObject(payloadJson, context)
 	end
 
 end

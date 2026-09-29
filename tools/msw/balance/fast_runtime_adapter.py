@@ -109,6 +109,11 @@ class FastRuntimeAdapter(RuntimeAdapter):
         }
         self._fast_handles: dict[int, dict[str, Any]] = {}
         self._active_fast_bucket: dict[str, Any] | None = None
+        # League uses a temporary authored squad.  Keep the lightweight scheduler
+        # batching there, but do not cross the Lua/Python battle-provider boundary:
+        # league battles stay source-exact while ordinary expeditions remain eligible
+        # for source/cache/model battle acceleration.
+        self._force_source_battle_depth = 0
 
     def create_account(self, seed: int, profile: dict) -> object:
         recipe_before = self.source_recipe_cache_statistics()
@@ -317,6 +322,9 @@ class FastRuntimeAdapter(RuntimeAdapter):
     @contextlib.contextmanager
     def _live_dependency_patch(self, squad_id: str | None = None) -> Iterator[None]:
         with super()._live_dependency_patch(squad_id):
+            if self._force_source_battle_depth > 0:
+                yield
+                return
             base_prepare = self._authored._prepare_account_components
 
             def prepare(case: Any, staged_account: dict[str, Any]) -> dict[str, Any]:
@@ -476,5 +484,9 @@ class FastRuntimeAdapter(RuntimeAdapter):
                              *, online_until_ms: int | None = None) -> dict[str, Any]:
         bucket = self._fast_handles[id(handle)]
         before = self.battle_statistics()
-        result = super().execute_league_match(handle, policy, now_ms, online_until_ms=online_until_ms)
+        self._force_source_battle_depth += 1
+        try:
+            result = super().execute_league_match(handle, policy, now_ms, online_until_ms=online_until_ms)
+        finally:
+            self._force_source_battle_depth -= 1
         return self._decorate_result(result, before, bucket)

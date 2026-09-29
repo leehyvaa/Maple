@@ -1,22 +1,39 @@
 @Logic
 script OperatorAccountAuditStorageLogic extends Logic
 
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Cache validated operational limits before processing operator requests.
+		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
+
 	property table Queries = {}
+	property number CleanupAge = 0
 
 	@ExecSpace("ServerOnly")
-	method table ResolveActor(string userId)
-		-- The authenticated bridge user is the only actor. Client-supplied ids are not accepted here.
-		local owner = _UserService:GetUserEntityByUserId(userId)
-		if not isvalid(owner) or owner.PlayerComponent == nil then return { ok = false, code = "ACTOR_NOT_ONLINE" } end
-		local profileCode = owner.PlayerComponent.ProfileCode or ""
-		if not _OperatorInspectionPolicyLogic:IsProfileCode(profileCode) then return { ok = false, code = "ACTOR_PROFILE_INVALID" } end
-		local displayName = ""
-		local core = owner:GetComponent("script.PlayerCoreDataComponent")
-		if core ~= nil and core.GetExpeditionProfile ~= nil then
-			local profile = core:GetExpeditionProfile()
-			displayName = profile.name or ""
+	method void ReleaseProfile(string profileCode)
+		-- Invalidate this inspection only; durable audit records remain unchanged.
+		self.Queries[profileCode] = nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnUpdate(number delta)
+		-- Bound abandoned page cursors by ten minutes of inactivity without querying storage.
+		self.CleanupAge += math.max(0, delta)
+		if self.CleanupAge < self:GetPolicy().OPS_DETAIL_CLEANUP_SECONDS then return end
+		self.CleanupAge = 0
+		for profileCode, query in pairs(self.Queries) do
+			if (query.expires or 0) <= _UtilLogic.ElapsedSeconds then self:ReleaseProfile(profileCode) end
 		end
-		return { ok = true, code = "OK", userId = userId, profileCode = profileCode, displayName = displayName }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Release native page handles and accumulated projection rows at teardown.
+		self.Queries = {}
+		self.CleanupAge = 0
 	end
 
 	@ExecSpace("ServerOnly")
@@ -34,7 +51,7 @@ script OperatorAccountAuditStorageLogic extends Logic
 		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation("OPERATOR_AUDIT_READ", "GetAndWait", nil, 1, "", 1) end)
 		local code, value = storage:GetAndWait(key)
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
-		if code == _SharedStorageLogic:MissingCode() then return { ok = true, code = "MISSING", value = "", missing = true } end
+		if code == _SharedStorageLogic:MissingCode() or (code == 0 and (value == nil or value == "")) then return { ok = true, code = "MISSING", value = "", missing = true } end
 		if code ~= 0 then return { ok = false, code = "AUDIT_UNAVAILABLE", nativeCode = code, resourceExhausted = code == 1000005 } end
 		return { ok = true, code = "OK", value = value or "", missing = false }
 	end
@@ -42,7 +59,7 @@ script OperatorAccountAuditStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table Append(string profileCode, string key, table record)
 		-- Append-only from the application. A different payload for the same key is a conflict, not an overwrite.
-		if not _OperatorInspectionPolicyLogic:IsProfileCode(profileCode) or string.sub(key, 1, 10) ~= "opsadm:v1:" then
+		if not _OperatorProfileCodeLogic:IsValid(profileCode) or string.sub(key, 1, 10) ~= "opsadm:v1:" then
 			return { ok = false, code = "AUDIT_UNAVAILABLE" }
 		end
 		record.kind = "DE_OPERATOR_AUDIT"
@@ -96,78 +113,115 @@ script OperatorAccountAuditStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table List(string profileCode, table request)
 		-- Pages the operator's own audit tag. A short page is not reported as a complete history.
-		if not _OperatorInspectionPolicyLogic:IsProfileCode(profileCode) then return { ok = false, code = "PROFILE_CODE_INVALID" } end
+		if not _OperatorProfileCodeLogic:IsValid(profileCode) then return { ok = false, code = "PROFILE_CODE_INVALID" } end
 		local query = self.Queries[profileCode]
+		if query ~= nil and (query.expires or 0) <= (_UtilLogic.ElapsedSeconds or 0) then
+			self:ReleaseProfile(profileCode)
+			query = nil
+		end
 		local cursor = request.cursor or ""
 		if cursor == "" or query == nil or query.cursor ~= cursor then
 			if cursor ~= "" then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
-			local storage = _DataStorageService:GetUserDataStorage(profileCode)
-			local code, pages = storage:GetPagesAndWait("opsadm")
-			if code ~= 0 or pages == nil then return { ok = false, code = "AUDIT_UNAVAILABLE", nativeCode = code, resourceExhausted = code == 1000005 } end
-			query = { pages = pages, offset = 1, cursor = _UtilLogic:NewGuid(), matches = {}, returned = 0, complete = false,
-				request = request, merged = {}, matchOrder = {}, emitted = {} }
+			query = { offset = 1, cursor = _UtilLogic:NewGuid(), matches = {}, returned = 0, complete = false,
+				request = request, merged = {}, matchOrder = {}, groupedFinalized = false,
+				expires = (_UtilLogic.ElapsedSeconds or 0) + self:GetPolicy().OPS_CURSOR_TTL_SECONDS }
 			self.Queries[profileCode] = query
+			local storage = _DataStorageService:GetUserDataStorage(profileCode)
+			local observation = nil
+			pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
+				"LIVEOPS_STORAGE", "GetPagesAndWait", nil, 0, "", 1) end)
+			local code, pages = storage:GetPagesAndWait("opsadm")
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
+			if self.Queries[profileCode] ~= query then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
+			if code ~= 0 or pages == nil then
+				self:ReleaseProfile(profileCode)
+				return { ok = false, code = "AUDIT_UNAVAILABLE", nativeCode = code, resourceExhausted = code == 1000005 }
+			end
+			query.pages, query.storageObservation = pages, observation
 		else
 			request = query.request or request
 		end
-		local items = query.pages:GetCurrentPageDatas()
-		if query.offset > #items then
-			if query.pages.IsLastPage then query.complete = true
-			else
-				local code = query.pages:LoadNextPageAndWait()
-				if code ~= 0 then return { ok = false, code = "AUDIT_UNAVAILABLE", nativeCode = code, uncertain = true } end
-				query.pages:MoveToNextPageAndWait()
-				query.offset = 1
-				items = query.pages:GetCurrentPageDatas()
-				if query.offset > #items and query.pages.IsLastPage then query.complete = true end
-			end
-		end
-		local scanned = 0
-		while query.offset <= #items and scanned < 25 do
-			local item = items[query.offset]
-			query.offset = query.offset + 1
-			scanned = scanned + 1
-			local decoded, record = pcall(function() return _HttpService:JSONDecode(item.Value or "") end)
-			if decoded and type(record) == "table" and record.kind == "DE_OPERATOR_AUDIT" then
-				if request.groupByOperation == true and (record.operationId or "") ~= "" then
-					local id = record.operationId
-					local merged = query.merged[id]
-					if merged == nil then
-						merged = { operationId = id, phase = "OPERATION", action = "", effectState = "", atUtcMs = 0, targetProfileCode = "" }
-						query.merged[id] = merged
-						table.insert(query.matchOrder, id)
-					end
-					if (record.action or "") ~= "" then merged.action = record.action end
-					if (record.effectState or "") ~= "" then merged.effectState = record.effectState end
-					if record.phase == "INTENT" and (record.atUtcMs or 0) > 0 then merged.atUtcMs = record.atUtcMs
-					elseif (merged.atUtcMs or 0) == 0 then merged.atUtcMs = record.atUtcMs or 0 end
-					if type(record.target) == "table" and (record.target.profileCode or "") ~= "" then
-						merged.target = record.target
-						merged.targetProfileCode = record.target.profileCode
-					end
-					if type(record.reason) == "table" then merged.reason = record.reason end
-					if not query.emitted[id] and self:MatchesRecord(merged, request) then
-						query.emitted[id] = true
-						table.insert(query.matches, { operationId = id, phase = "OPERATION", action = merged.action,
-							effectState = merged.effectState, atUtcMs = merged.atUtcMs, targetProfileCode = merged.targetProfileCode })
-					end
-				elseif self:MatchesRecord(record, request) then
-					table.insert(query.matches, { operationId = record.operationId or "", phase = record.phase or "",
-						action = record.action or "", effectState = record.effectState or "", atUtcMs = record.atUtcMs or 0,
-						targetProfileCode = type(record.target) == "table" and record.target.profileCode or "" })
+		query.expires = (_UtilLogic.ElapsedSeconds or 0) + self:GetPolicy().OPS_CURSOR_TTL_SECONDS
+		if not query.complete then
+			if query.pages == nil then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
+			local items = query.pages:GetCurrentPageDatas()
+			if query.offset > #items then
+				if query.pages.IsLastPage then query.complete = true
+				else
+					pcall(function() _DiagnosticLogLogic:BeginStoragePageObservation(query.storageObservation) end)
+					local code = query.pages:LoadNextPageAndWait()
+					pcall(function() _DiagnosticLogLogic:FinishStorageObservation(query.storageObservation, code, "") end)
+					if self.Queries[profileCode] ~= query then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
+					if code ~= 0 then return { ok = false, code = "AUDIT_UNAVAILABLE", nativeCode = code, uncertain = true } end
+					query.pages:MoveToNextPageAndWait()
+					if self.Queries[profileCode] ~= query then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
+					query.offset = 1
+					items = query.pages:GetCurrentPageDatas()
+					if query.offset > #items and query.pages.IsLastPage then query.complete = true end
 				end
 			end
+			local scanned = 0
+			while query.offset <= #items and scanned < self:GetPolicy().OPS_PAGE_SIZE do
+				local item = items[query.offset]
+				query.offset = query.offset + 1
+				scanned = scanned + 1
+				local decoded, record = pcall(function() return _HttpService:JSONDecode(item.Value or "") end)
+				if decoded and type(record) == "table" and record.kind == "DE_OPERATOR_AUDIT" then
+					if request.groupByOperation == true and (record.operationId or "") ~= "" then
+						local id = record.operationId
+						local merged = query.merged[id]
+						if merged == nil then
+							merged = { operationId = id, phase = "OPERATION", action = "", effectState = "", atUtcMs = 0, targetProfileCode = "" }
+							query.merged[id] = merged
+							table.insert(query.matchOrder, id)
+						end
+						if (record.action or "") ~= "" then merged.action = record.action end
+						if (record.effectState or "") ~= "" then merged.effectState = record.effectState end
+						if record.phase == "INTENT" and (record.atUtcMs or 0) > 0 then merged.atUtcMs = record.atUtcMs
+						elseif (merged.atUtcMs or 0) == 0 then merged.atUtcMs = record.atUtcMs or 0 end
+						if type(record.target) == "table" and (record.target.profileCode or "") ~= "" then
+							merged.target = record.target
+							merged.targetProfileCode = record.target.profileCode
+						end
+						if type(record.reason) == "table" then merged.reason = record.reason end
+					elseif self:MatchesRecord(record, request) then
+						table.insert(query.matches, { operationId = record.operationId or "", phase = record.phase or "",
+							action = record.action or "", effectState = record.effectState or "", atUtcMs = record.atUtcMs or 0,
+							targetProfileCode = type(record.target) == "table" and record.target.profileCode or "" })
+					end
+				end
+			end
+			if query.offset > #items and query.pages.IsLastPage then query.complete = true end
 		end
-		if query.offset > #items and query.pages.IsLastPage then query.complete = true end
+		if query.complete then query.pages, query.storageObservation = nil, nil end
+		-- INTENT, BIND, and RESULT can arrive in any page/order. Do not publish or
+		-- filter an operation until its remaining phases have been enumerated.
+		if request.groupByOperation == true and query.complete and not query.groupedFinalized then
+			for _, id in ipairs(query.matchOrder) do
+				local merged = query.merged[id]
+				if self:MatchesRecord(merged, request) then
+					table.insert(query.matches, { operationId = id, phase = "OPERATION", action = merged.action,
+						effectState = merged.effectState, atUtcMs = merged.atUtcMs, targetProfileCode = merged.targetProfileCode })
+				end
+			end
+			query.groupedFinalized = true
+			query.merged, query.matchOrder = nil, nil
+		end
 		local rows = {}
-		for index = (query.returned or 0) + 1, #query.matches do table.insert(rows, query.matches[index]) end
-		query.returned = #query.matches
-		query.cursor = query.complete and "" or _UtilLogic:NewGuid()
+		local pageEnd = #query.matches
+		if request.groupByOperation == true then
+			pageEnd = math.min(pageEnd, (query.returned or 0) + _OperatorAccountFieldCatalogLogic:PageSizeLimit())
+		end
+		for index = (query.returned or 0) + 1, pageEnd do table.insert(rows, query.matches[index]) end
+		query.returned = pageEnd
+		local enumerationComplete = query.complete and query.returned >= #query.matches
+		query.cursor = enumerationComplete and "" or _UtilLogic:NewGuid()
 		log("DE-OPS CREDIT operation=LIST_AUDIT functionGroup=OPERATOR_READ nativeMethod=GetPagesAndWait keyCount=UNMEASURED requestBytes=UNMEASURED responseBytes=UNMEASURED nativePageCalls=1 retryCount=0 durationMs=UNMEASURED cacheHit="
 			.. tostring((request.cursor or "") ~= "") .. " accountCount=1 operatorCount=1 instanceCount=1 x4Enabled=UNMEASURED sourceRevision=UNMEASURED coverage="
-			.. tostring(query.complete))
-		log("DE-OPS AUDIT_PAGE rows=" .. tostring(#rows) .. " complete=" .. tostring(query.complete))
-		return { ok = true, code = "OK", rows = rows, nextCursor = query.cursor, enumerationComplete = query.complete == true,
+			.. tostring(enumerationComplete))
+		log("DE-OPS AUDIT_PAGE rows=" .. tostring(#rows) .. " complete=" .. tostring(enumerationComplete))
+		if enumerationComplete and self.Queries[profileCode] == query then self:ReleaseProfile(profileCode) end
+		return { ok = true, code = "OK", rows = rows, nextCursor = query.cursor, enumerationComplete = enumerationComplete,
 			knownCount = #query.matches, totalCount = query.complete and #query.matches or nil, scope = "ACTOR_LEDGER" }
 	end
 

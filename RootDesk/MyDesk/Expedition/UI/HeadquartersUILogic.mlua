@@ -199,15 +199,300 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void EnsureInitialized()
+		-- Builds the shared presentation context and installs it into every lower support/presenter so
+		-- none of them names or reads this facade directly; the type edges back to this facade are gone.
 		if self.ScreenEntities == nil or self.Handlers == nil then
-			_HeadquartersUIViewBindingLogic:Bind(self)
-			_HeadquartersLifecycleSupportLogic:RegisterView("default", self)
+			local context = self:BuildHeadquartersContext()
+			_HeadquartersLifecycleSupportLogic:Install("default", context)
+			_HeadquartersNavigationSupportLogic:Install("default", context)
+			_HeadquartersSettingsSupportLogic:Install("default", context)
+			_HeadquartersLeaguePresenterLogic:Install("default", context)
+			_HeadquartersEnergyPurchaseUILogic:Install("default", context)
+			_HeadquartersExplorationEntryLogic:Install("default", context)
 			_HeadquartersLifecycleSupportLogic:SupportOnBeginPlay("default")
 		end
 	end
 
 	@ExecSpace("ClientOnly")
+	method any BuildHeadquartersContext()
+		-- Builds the shared context with individually written, literal-key entries: stable handles the
+		-- facade never reassigns after binding are copied by value, mutable state uses explicit
+		-- getters/setters, and commands are named closures. Never stores this facade object; each
+		-- consumer fetches this table via its own GetContext into a local.
+		local c = {}
+		self:PopulateHeadquartersHandles(c)
+		self:PopulateHeadquartersStrategyHandles(c)
+		self:PopulateHeadquartersStateAccessors(c)
+		self:PopulateHeadquartersNavigationCommands(c)
+		self:PopulateHeadquartersAllianceCommands(c)
+		self:PopulateHeadquartersChampionsCommands(c)
+		self:PopulateHeadquartersSettingsCommands(c)
+		return c
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PopulateHeadquartersHandles(table cIn)
+		-- Copies the stable entity/component handles the facade never reassigns after binding, each as
+		-- an explicit literal-key assignment so no consumer ever indexes the facade by a computed name.
+		local view = self
+		local c = cIn
+		c.ScreenRoot = view.ScreenRoot
+		c.HeaderText = view.HeaderText
+		c.StateText = view.StateText
+		c.LoadingSpinnerEntity = view.LoadingSpinnerEntity
+		c.CloseButton = view.CloseButton
+		c.ManagementButton = view.ManagementButton
+		c.ManualButton = view.ManualButton
+		c.TransferMarketButton = view.TransferMarketButton
+		c.ShopButton = view.ShopButton
+		c.MailboxButton = view.MailboxButton
+		c.HistoryButton = view.HistoryButton
+		c.OperationsButton = view.OperationsButton
+		c.AllianceButton = view.AllianceButton
+		c.ChampionsButton = view.ChampionsButton
+		c.ReportBody = view.ReportBody
+		c.ReportPreviousButton = view.ReportPreviousButton
+		c.ReportNextButton = view.ReportNextButton
+		c.CreateAllianceButton = view.CreateAllianceButton
+		c.AllianceRefreshButton = view.AllianceRefreshButton
+		c.JoinAllianceButton = view.JoinAllianceButton
+		c.LeaveAllianceButton = view.LeaveAllianceButton
+		c.AttendAllianceButton = view.AttendAllianceButton
+		c.MissionAllianceButton = view.MissionAllianceButton
+		c.ShopAllianceButton = view.ShopAllianceButton
+		c.WarDispatchButton = view.WarDispatchButton
+		c.WarClaimButton = view.WarClaimButton
+		c.DonateAllianceButton = view.DonateAllianceButton
+		c.SocialOpenButton = view.SocialOpenButton
+		c.SendChatButton = view.SendChatButton
+		c.RefreshSocialButton = view.RefreshSocialButton
+		c.SetNoticeButton = view.SetNoticeButton
+		c.IdentityEmblemButton = view.IdentityEmblemButton
+		c.IdentityHallButton = view.IdentityHallButton
+		c.IdentityTrophyButton = view.IdentityTrophyButton
+		c.IdentityMonumentButton = view.IdentityMonumentButton
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PopulateHeadquartersStrategyHandles(table cIn)
+		-- Copies the champions/league/settings stable handles used by wiring and rendering, again as
+		-- explicit literal-key assignments so no consumer indexes the facade by a computed name.
+		local view = self
+		local c = cIn
+		c.RegisterSeasonButton = view.RegisterSeasonButton
+		c.ChampionsRefreshButton = view.ChampionsRefreshButton
+		c.MajorLeagueButton = view.MajorLeagueButton
+		c.MinorLeagueButton = view.MinorLeagueButton
+		c.JoinChampionsQueueButton = view.JoinChampionsQueueButton
+		c.SubmitChampionsRoundButton = view.SubmitChampionsRoundButton
+		c.StrategyBossButton = view.StrategyBossButton
+		c.StrategyMonsterHuntButton = view.StrategyMonsterHuntButton
+		c.StrategyTreasureButton = view.StrategyTreasureButton
+		c.StrategyBalanceButton = view.StrategyBalanceButton
+		c.StrategyPartyHuntButton = view.StrategyPartyHuntButton
+		c.StrategyFarmToggleButton = view.StrategyFarmToggleButton
+		c.StrategyHuntTokenButton = view.StrategyHuntTokenButton
+		c.StrategyAvoidTokenButton = view.StrategyAvoidTokenButton
+		c.StrategyCooperateTokenButton = view.StrategyCooperateTokenButton
+		c.LeagueStartButton = view.LeagueStartButton
+		c.LeagueRechargeButton = view.LeagueRechargeButton
+		c.LeagueSummaryText = view.LeagueSummaryText
+		c.SettingsButton = view.SettingsButton
+		c.SettingsBackButton = view.SettingsBackButton
+		c.SettingsBodyText = view.SettingsBodyText
+		c.LanguageFieldLabel = view.LanguageFieldLabel
+		c.LanguageDropdownEntity = view.LanguageDropdownEntity
+		c.VolumeSliderEntity = view.VolumeSliderEntity
+		c.BGMVolumeSliderEntity = view.BGMVolumeSliderEntity
+		c.SFXVolumeSliderEntity = view.SFXVolumeSliderEntity
+		c.ReducedMotionButton = view.ReducedMotionButton
+		c.AccountCodeLabel = view.AccountCodeLabel
+		c.AccountCodeInput = view.AccountCodeInput
+		c.AccountCodeHelp = view.AccountCodeHelp
+		c.AccountCodeSelectButton = view.AccountCodeSelectButton
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PopulateHeadquartersStateAccessors(table cIn)
+		-- Explicit read/write closures for mutable state plus the shared _T bag; each names one field.
+		local view = self
+		local c = cIn
+		c.GetTemp = function() return view._T end
+		c.GetHandles = function() return view.Handlers end
+		c.SetHandles = function(value) view.Handlers = value end
+		c.GetScreenEntities = function() return view.ScreenEntities end
+		c.SetScreenEntities = function(value) view.ScreenEntities = value end
+		c.SetHistory = function(value) view.History = value end
+		c.GetCurrentScreen = function() return view.CurrentScreen end
+		c.SetCurrentScreen = function(value) view.CurrentScreen = value end
+		c.SetCurrentState = function(value) view.CurrentState = value end
+		c.GetIsRefreshingSettingsControls = function() return view.IsRefreshingSettingsControls end
+		c.SetIsRefreshingSettingsControls = function(value) view.IsRefreshingSettingsControls = value end
+		c.SetLanguageOptionIds = function(value) view.LanguageOptionIds = value end
+		c.GetLanguageOptionIds = function() return view.LanguageOptionIds end
+		c.GetLatestLeague = function() return view.LatestLeague end
+		c.SetLatestLeague = function(value) view.LatestLeague = value end
+		c.GetBridge = function() return view:GetBridge() end
+		c.GetScreenOrder = function() return view:GetScreenOrder() end
+		c.GetChampionsRosterButtons = function() return view:GetChampionsRosterButtons() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PopulateHeadquartersNavigationCommands(table cIn)
+		-- Explicit navigation/state command closures with literal keys forwarding the real parameters.
+		local view = self
+		local c = cIn
+		c.Navigate = function(screenId, state, pushHistory) view:Navigate(screenId, state, pushHistory) end
+		c.SetState = function(state, message) view:SetState(state, message) end
+		c.ShowToast = function(message) view:ShowToast(message) end
+		c.Back = function() view:Back() end
+		c.OpenHistory = function() view:OpenHistory() end
+		c.RenderHistory = function() view:RenderHistory() end
+		c.ReportPrevious = function() view:ReportPrevious() end
+		c.ReportNext = function() view:ReportNext() end
+		c.LayoutSettingsChrome = function(screenId) view:LayoutSettingsChrome(screenId) end
+		c.RefreshSettingsScreen = function() view:RefreshSettingsScreen() end
+		c.RefreshSettingsChrome = function() view:RefreshSettingsChrome() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PopulateHeadquartersAllianceCommands(table cIn)
+		-- Explicit alliance command closures with literal keys forwarding to the same-named methods.
+		local view = self
+		local c = cIn
+		c.AlliancePrimaryAction = function() view:AlliancePrimaryAction() end
+		c.AllianceSecondaryAction = function() view:AllianceSecondaryAction() end
+		c.RefreshAlliance = function() view:RefreshAlliance() end
+		c.LeaveAlliance = function() view:LeaveAlliance() end
+		c.AttendAlliance = function() view:AttendAlliance() end
+		c.CompleteAllianceMission = function() view:CompleteAllianceMission() end
+		c.PurchaseAllianceShop = function() view:PurchaseAllianceShop() end
+		c.DispatchAllianceWar = function() view:DispatchAllianceWar() end
+		c.ClaimAllianceWar = function() view:ClaimAllianceWar() end
+		c.DonateAlliance = function() view:DonateAlliance() end
+		c.OpenAllianceSocial = function() view:OpenAllianceSocial() end
+		c.SendAllianceChat = function() view:SendAllianceChat() end
+		c.RefreshAllianceSocial = function() view:RefreshAllianceSocial() end
+		c.SetAllianceNotice = function() view:SetAllianceNotice() end
+		c.SelectAllianceIdentity = function(itemId) view:SelectAllianceIdentity(itemId) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PopulateHeadquartersChampionsCommands(table cIn)
+		-- Explicit champions/league command closures with literal keys forwarding the real parameters.
+		local view = self
+		local c = cIn
+		c.RegisterSeason = function() view:RegisterSeason() end
+		c.RefreshSeason = function() view:RefreshSeason() end
+		c.JoinChampionsQueue = function() view:JoinChampionsQueue() end
+		c.SubmitChampionsRound = function() view:SubmitChampionsRound() end
+		c.SelectLeague = function(league) view:SelectLeague(league) end
+		c.UpdateLeagueButtons = function() view:UpdateLeagueButtons() end
+		c.SelectChampionsStrategy = function(strategyId) view:SelectChampionsStrategy(strategyId) end
+		c.CycleChampionsRoster = function(slotIndex) view:CycleChampionsRoster(slotIndex) end
+		c.ToggleStrategyFarming = function() view:ToggleStrategyFarming() end
+		c.CycleStrategyHuntToken = function() view:CycleStrategyHuntToken() end
+		c.CycleStrategyAvoidToken = function() view:CycleStrategyAvoidToken() end
+		c.CycleStrategyCooperateToken = function() view:CycleStrategyCooperateToken() end
+		c.OpenLeagueEntry = function() view:OpenLeagueEntry() end
+		c.RechargeLeagueTicket = function() view:RechargeLeagueTicket() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PopulateHeadquartersSettingsCommands(table cIn)
+		-- Explicit settings command closures with literal keys forwarding the real parameters.
+		local view = self
+		local c = cIn
+		c.OpenSettings = function() view:OpenSettings() end
+		c.ToggleReducedMotion = function() view:ToggleReducedMotion() end
+		c.SelectLanguageOption = function(index) view:SelectLanguageOption(index) end
+		c.ApplyResourceHud = function(gold, energy, wallet) view:ApplyResourceHud(gold, energy, wallet) end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
+		-- UI-BINDING-APPLY:BEGIN
+		-- The view owns its properties; the resolver only returns UUID-backed references.
+		local bindings = _HeadquartersUIViewBindingLogic:Resolve()
+		if bindings.ScreenRoot ~= nil then self.ScreenRoot = bindings.ScreenRoot end
+		if bindings.ContentRoot ~= nil then self.ContentRoot = bindings.ContentRoot end
+		if bindings.HeaderText ~= nil then self.HeaderText = bindings.HeaderText end
+		if bindings.ResourceHudText ~= nil then self.ResourceHudText = bindings.ResourceHudText end
+		if bindings.EnergyHudText ~= nil then self.EnergyHudText = bindings.EnergyHudText end
+		if bindings.DimensionCrystalHudText ~= nil then self.DimensionCrystalHudText = bindings.DimensionCrystalHudText end
+		if bindings.DimensionCrystalIcon ~= nil then self.DimensionCrystalIcon = bindings.DimensionCrystalIcon end
+		if bindings.StateText ~= nil then self.StateText = bindings.StateText end
+		if bindings.CloseButton ~= nil then self.CloseButton = bindings.CloseButton end
+		if bindings.ManagementButton ~= nil then self.ManagementButton = bindings.ManagementButton end
+		if bindings.ManualButton ~= nil then self.ManualButton = bindings.ManualButton end
+		if bindings.TransferMarketButton ~= nil then self.TransferMarketButton = bindings.TransferMarketButton end
+		if bindings.ShopButton ~= nil then self.ShopButton = bindings.ShopButton end
+		if bindings.MailboxButton ~= nil then self.MailboxButton = bindings.MailboxButton end
+		if bindings.AllianceButton ~= nil then self.AllianceButton = bindings.AllianceButton end
+		if bindings.ChampionsButton ~= nil then self.ChampionsButton = bindings.ChampionsButton end
+		if bindings.HistoryButton ~= nil then self.HistoryButton = bindings.HistoryButton end
+		if bindings.OperationsButton ~= nil then self.OperationsButton = bindings.OperationsButton end
+		if bindings.LeagueSummaryText ~= nil then self.LeagueSummaryText = bindings.LeagueSummaryText end
+		if bindings.LeagueStartButton ~= nil then self.LeagueStartButton = bindings.LeagueStartButton end
+		if bindings.LeagueRechargeButton ~= nil then self.LeagueRechargeButton = bindings.LeagueRechargeButton end
+		if bindings.AllianceBody ~= nil then self.AllianceBody = bindings.AllianceBody end
+		if bindings.ChatFeedText ~= nil then self.ChatFeedText = bindings.ChatFeedText end
+		if bindings.ChatInput ~= nil then self.ChatInput = bindings.ChatInput end
+		if bindings.NoticeText ~= nil then self.NoticeText = bindings.NoticeText end
+		if bindings.IdentityText ~= nil then self.IdentityText = bindings.IdentityText end
+		if bindings.ChampionsBody ~= nil then self.ChampionsBody = bindings.ChampionsBody end
+		if bindings.ReportBody ~= nil then self.ReportBody = bindings.ReportBody end
+		if bindings.CreateAllianceButton ~= nil then self.CreateAllianceButton = bindings.CreateAllianceButton end
+		if bindings.AllianceRefreshButton ~= nil then self.AllianceRefreshButton = bindings.AllianceRefreshButton end
+		if bindings.JoinAllianceButton ~= nil then self.JoinAllianceButton = bindings.JoinAllianceButton end
+		if bindings.LeaveAllianceButton ~= nil then self.LeaveAllianceButton = bindings.LeaveAllianceButton end
+		if bindings.AttendAllianceButton ~= nil then self.AttendAllianceButton = bindings.AttendAllianceButton end
+		if bindings.MissionAllianceButton ~= nil then self.MissionAllianceButton = bindings.MissionAllianceButton end
+		if bindings.ShopAllianceButton ~= nil then self.ShopAllianceButton = bindings.ShopAllianceButton end
+		if bindings.WarDispatchButton ~= nil then self.WarDispatchButton = bindings.WarDispatchButton end
+		if bindings.WarClaimButton ~= nil then self.WarClaimButton = bindings.WarClaimButton end
+		if bindings.DonateAllianceButton ~= nil then self.DonateAllianceButton = bindings.DonateAllianceButton end
+		if bindings.SocialOpenButton ~= nil then self.SocialOpenButton = bindings.SocialOpenButton end
+		if bindings.SendChatButton ~= nil then self.SendChatButton = bindings.SendChatButton end
+		if bindings.RefreshSocialButton ~= nil then self.RefreshSocialButton = bindings.RefreshSocialButton end
+		if bindings.SetNoticeButton ~= nil then self.SetNoticeButton = bindings.SetNoticeButton end
+		if bindings.IdentityEmblemButton ~= nil then self.IdentityEmblemButton = bindings.IdentityEmblemButton end
+		if bindings.IdentityHallButton ~= nil then self.IdentityHallButton = bindings.IdentityHallButton end
+		if bindings.IdentityTrophyButton ~= nil then self.IdentityTrophyButton = bindings.IdentityTrophyButton end
+		if bindings.IdentityMonumentButton ~= nil then self.IdentityMonumentButton = bindings.IdentityMonumentButton end
+		if bindings.RegisterSeasonButton ~= nil then self.RegisterSeasonButton = bindings.RegisterSeasonButton end
+		if bindings.ChampionsRefreshButton ~= nil then self.ChampionsRefreshButton = bindings.ChampionsRefreshButton end
+		if bindings.MajorLeagueButton ~= nil then self.MajorLeagueButton = bindings.MajorLeagueButton end
+		if bindings.MinorLeagueButton ~= nil then self.MinorLeagueButton = bindings.MinorLeagueButton end
+		if bindings.ChampionsRoster1Button ~= nil then self.ChampionsRoster1Button = bindings.ChampionsRoster1Button end
+		if bindings.JoinChampionsQueueButton ~= nil then self.JoinChampionsQueueButton = bindings.JoinChampionsQueueButton end
+		if bindings.StrategyBossButton ~= nil then self.StrategyBossButton = bindings.StrategyBossButton end
+		if bindings.StrategyMonsterHuntButton ~= nil then self.StrategyMonsterHuntButton = bindings.StrategyMonsterHuntButton end
+		if bindings.StrategyTreasureButton ~= nil then self.StrategyTreasureButton = bindings.StrategyTreasureButton end
+		if bindings.StrategyBalanceButton ~= nil then self.StrategyBalanceButton = bindings.StrategyBalanceButton end
+		if bindings.StrategyPartyHuntButton ~= nil then self.StrategyPartyHuntButton = bindings.StrategyPartyHuntButton end
+		if bindings.StrategyFarmToggleButton ~= nil then self.StrategyFarmToggleButton = bindings.StrategyFarmToggleButton end
+		if bindings.StrategyHuntTokenButton ~= nil then self.StrategyHuntTokenButton = bindings.StrategyHuntTokenButton end
+		if bindings.StrategyAvoidTokenButton ~= nil then self.StrategyAvoidTokenButton = bindings.StrategyAvoidTokenButton end
+		if bindings.StrategyCooperateTokenButton ~= nil then self.StrategyCooperateTokenButton = bindings.StrategyCooperateTokenButton end
+		if bindings.SubmitChampionsRoundButton ~= nil then self.SubmitChampionsRoundButton = bindings.SubmitChampionsRoundButton end
+		if bindings.ReportPreviousButton ~= nil then self.ReportPreviousButton = bindings.ReportPreviousButton end
+		if bindings.ReportNextButton ~= nil then self.ReportNextButton = bindings.ReportNextButton end
+		if bindings.SettingsButton ~= nil then self.SettingsButton = bindings.SettingsButton end
+		if bindings.LanguageDropdownEntity ~= nil then self.LanguageDropdownEntity = bindings.LanguageDropdownEntity end
+		if bindings.VolumeSliderEntity ~= nil then self.VolumeSliderEntity = bindings.VolumeSliderEntity end
+		if bindings.BGMVolumeSliderEntity ~= nil then self.BGMVolumeSliderEntity = bindings.BGMVolumeSliderEntity end
+		if bindings.SFXVolumeSliderEntity ~= nil then self.SFXVolumeSliderEntity = bindings.SFXVolumeSliderEntity end
+		if bindings.LoadingSpinnerEntity ~= nil then self.LoadingSpinnerEntity = bindings.LoadingSpinnerEntity end
+		if bindings.SettingsBodyText ~= nil then self.SettingsBodyText = bindings.SettingsBodyText end
+		if bindings.LanguageFieldLabel ~= nil then self.LanguageFieldLabel = bindings.LanguageFieldLabel end
+		if bindings.ReducedMotionButton ~= nil then self.ReducedMotionButton = bindings.ReducedMotionButton end
+		if bindings.SettingsBackButton ~= nil then self.SettingsBackButton = bindings.SettingsBackButton end
+		if bindings.AccountCodeLabel ~= nil then self.AccountCodeLabel = bindings.AccountCodeLabel end
+		if bindings.AccountCodeInput ~= nil then self.AccountCodeInput = bindings.AccountCodeInput end
+		if bindings.AccountCodeHelp ~= nil then self.AccountCodeHelp = bindings.AccountCodeHelp end
+		if bindings.AccountCodeSelectButton ~= nil then self.AccountCodeSelectButton = bindings.AccountCodeSelectButton end
+		-- UI-BINDING-APPLY:END
 		-- EnsureInitialized owns the single binding and handler setup pass.
 		self:EnsureInitialized()
 	end
@@ -225,17 +510,19 @@ script HeadquartersUILogic extends Logic
 		if isvalid(self.DimensionCrystalHudText) then
 			self.DimensionCrystalHudText.Text = tostring(fields.dimensionCrystal)
 		end
-		if isvalid(self.DimensionCrystalIcon) then
-			-- HOME theme asset; the wallet's authoritative value is unchanged.
-			self.DimensionCrystalIcon.ImageRUID = DataRef("bea517be95374337a66192db5221e35e")
-		end
+		_DimensionCrystalTooltipPresenterLogic:RememberTotal(fields.dimensionCrystal)
+			if isvalid(self.DimensionCrystalIcon) then
+				-- HOME theme asset; the wallet's authoritative value is unchanged.
+				self.DimensionCrystalIcon.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid("UI.REWARD_ITEM.DIMENSION_CRYSTAL"))
+			end
 		_ResourceHudPresentationLogic:LogApplied(gold, energy, wallet, "HQ")
+		_HeadquartersEnergyPurchaseUILogic:ApplyHud(gold, energy, wallet)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RefreshResourceHud()
 		-- Delegates the cached resource request to the headquarters navigation support owner.
-		_HeadquartersNavigationSupportLogic:RefreshResourceHud(self)
+		_HeadquartersNavigationSupportLogic:RefreshResourceHud("default")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -248,6 +535,8 @@ script HeadquartersUILogic extends Logic
 		self._T.hqMutationIds = {}
 		self._T.hqMutationScreens = {}
 		self:EnsureInitialized()
+		-- A purchase popup left open before navigating away must not reappear on return.
+		_HeadquartersEnergyPurchaseUILogic:Close("HQ_OPEN")
 		self.ScreenRoot.Enable = true
 		-- Establish the visit before issuing reads, including any synchronous response path.
 		self:Navigate(screenId, "CONTENT", false)
@@ -262,7 +551,7 @@ script HeadquartersUILogic extends Logic
 			end
 			self:RefreshResourceHud()
 			self:RefreshLeague()
-			_HeadquartersLifecycleSupportLogic:ScheduleEntryWarmup(self)
+			_HeadquartersLifecycleSupportLogic:ScheduleEntryWarmup("default")
 		end
 		if screenId == "CHAMPIONS" then
 			-- Opening and refreshing share one request-correlation owner.
@@ -279,25 +568,25 @@ script HeadquartersUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Navigate(string screenId, string state, boolean pushHistory)
 		-- Delegates internal screen ownership while preserving the public UI binding surface.
-		_HeadquartersNavigationSupportLogic:Navigate(self, screenId, state, pushHistory)
+		_HeadquartersNavigationSupportLogic:Navigate("default", screenId, state, pushHistory)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RefreshSettingsScreen()
 		-- Refreshes settings copy and the data-driven language dropdown.
-		_HeadquartersSettingsSupportLogic:RefreshScreen(self)
+		_HeadquartersSettingsSupportLogic:RefreshScreen("default")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void LayoutSettingsChrome(string screenId)
 		-- Settings lives only on HOME. Other headquarters tabs keep the back action without carrying settings along.
-		_HeadquartersSettingsSupportLogic:LayoutChrome(self, screenId)
+		_HeadquartersSettingsSupportLogic:LayoutChrome("default", screenId)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RefreshSettingsChrome()
 		-- Delegates localized settings chrome rendering to its dedicated support owner.
-		_HeadquartersSettingsSupportLogic:RefreshChrome(self)
+		_HeadquartersSettingsSupportLogic:RefreshChrome("default")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -327,13 +616,13 @@ script HeadquartersUILogic extends Logic
 			_UIPresentationMotionLogic:Play(self.ReducedMotionButton.Entity, "PRESS")
 		end
 		_ClientDisplaySettingsLogic:SetReducedMotion(not _ClientDisplaySettingsLogic:IsReducedMotion())
-		_HeadquartersSettingsSupportLogic:RefreshScreen(self)
+		_HeadquartersSettingsSupportLogic:RefreshScreen("default")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SelectLanguageOption(integer index)
 		-- Applies a validated locale option and redraws the visible settings screen.
-		if _HeadquartersSettingsSupportLogic:SelectLanguage(self, index) then
+		if _HeadquartersSettingsSupportLogic:SelectLanguage("default", index) then
 			self:RefreshSettingsScreen()
 		end
 	end
@@ -341,7 +630,7 @@ script HeadquartersUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SetState(string state, string message)
 		-- Delegates validated state rendering to the headquarters navigation support owner.
-		_HeadquartersNavigationSupportLogic:SetState(self, state, message)
+		_HeadquartersNavigationSupportLogic:SetState("default", state, message)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -380,19 +669,19 @@ script HeadquartersUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RenderHistory()
 		-- Delegates current run-history page rendering.
-		_HeadquartersNavigationSupportLogic:RenderHistory(self)
+		_HeadquartersNavigationSupportLogic:RenderHistory("default")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ReportPrevious()
 		-- Delegates previous-page history navigation.
-		_HeadquartersNavigationSupportLogic:ReportPrevious(self)
+		_HeadquartersNavigationSupportLogic:ReportPrevious("default")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ReportNext()
 		-- Delegates next-page history navigation.
-		_HeadquartersNavigationSupportLogic:ReportNext(self)
+		_HeadquartersNavigationSupportLogic:ReportNext("default")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -536,31 +825,31 @@ script HeadquartersUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RefreshLeague()
 		-- Requests the latest league standings for the product-home panel.
-		_HeadquartersLeaguePresenterLogic:RefreshLeague(self)
+		_HeadquartersLeaguePresenterLogic:RefreshLeague("default")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OpenLeagueEntry()
 		-- Opens the league match entry screen where three members are chosen for this round.
-		_HeadquartersLeaguePresenterLogic:OpenLeagueEntry(self)
+		_HeadquartersLeaguePresenterLogic:OpenLeagueEntry("default")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RechargeLeagueTicket()
 		-- Buys one additional league pass with dimension crystals.
-		_HeadquartersLeaguePresenterLogic:RechargeTicket(self)
+		_HeadquartersLeaguePresenterLogic:RechargeTicket("default")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OpenExpeditionProfile()
 		-- Opens the expedition identity screen so the name and mark stay changeable after first play.
-		_HeadquartersLeaguePresenterLogic:OpenExpeditionProfile(self)
+		_HeadquartersLeaguePresenterLogic:OpenExpeditionProfile("default")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void HandleHeadquartersLeagueResult(string operation, table result)
 		-- Renders one league read or recharge response into the product-home standings panel.
-		_HeadquartersLeaguePresenterLogic:RenderLeagueResult(self, operation, result)
+		_HeadquartersLeaguePresenterLogic:RenderLeagueResult("default", operation, result)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -630,6 +919,34 @@ script HeadquartersUILogic extends Logic
 	method void CycleChampionsRoster(integer slotIndex)
 		-- Cycles one championship roster slot through eligible characters.
 		_HeadquartersChampionsPresenterLogic:CycleRosterSlot(self, slotIndex)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ToggleStrategyFarming()
+		-- Flips aggressive farming in the shared draft and repaints the strategy summary.
+		_StrategyPlanSelectionLogic:ToggleAggressiveFarming(self)
+		_HeadquartersChampionsPresenterLogic:RefreshStrategySummary(self)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CycleStrategyHuntToken()
+		-- Cycles the next public rival into or out of huntTokens and repaints the summary.
+		_StrategyPlanSelectionLogic:CycleHuntToken(self)
+		_HeadquartersChampionsPresenterLogic:RefreshStrategySummary(self)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CycleStrategyAvoidToken()
+		-- Cycles the next public rival into or out of avoidTokens and repaints the summary.
+		_StrategyPlanSelectionLogic:CycleAvoidToken(self)
+		_HeadquartersChampionsPresenterLogic:RefreshStrategySummary(self)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CycleStrategyCooperateToken()
+		-- Cycles the next public rival into or out of cooperateTokens and repaints the summary.
+		_StrategyPlanSelectionLogic:CycleCooperateToken(self)
+		_HeadquartersChampionsPresenterLogic:RefreshStrategySummary(self)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -774,7 +1091,6 @@ script HeadquartersUILogic extends Logic
 			if envelope.ok then
 				local overview = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
 				_HeadquartersLifecycleSupportLogic:WarmEntryAppearances(overview)
-				_HeadquartersExplorationEntryLogic:UpdateBadge(overview)
 			end
 			return
 		end
@@ -838,14 +1154,15 @@ script HeadquartersUILogic extends Logic
 			return
 		end
 		if operation == "Load" or operation == "GetResourceHud" then
+			_HeadquartersEnergyPurchaseUILogic:ApplyRule(result.energyPurchase)
+			_DimensionCrystalTooltipPresenterLogic:Remember(result.crystal)
 			self:ApplyResourceHud(result.gold, result.energy, result.wallet)
-			if _LiveAutoExplorationUILogic:ResumeCommittedBattle(result) then return end
 			_IllustratedLoadingLogic:Complete("STARTUP", "STARTUP", "", "")
 			return
 		end
 		if operation == "GetPriority2Features" then
 			_FeatureClientLogic:ApplySnapshot(result.flags or {}, result.adminAuthorized == true)
-			_HeadquartersLifecycleSupportLogic:ApplyFeatureVisibility(self)
+			_HeadquartersLifecycleSupportLogic:ApplyFeatureVisibility("default")
 			return
 		end
 		if operation == "GetRunHistory" then
@@ -896,6 +1213,7 @@ script HeadquartersUILogic extends Logic
 		-- Must not call OnEndPlay: that disconnects every ButtonClickEvent handler and this
 		-- Logic never re-runs OnBeginPlay, which left the whole screen unclickable.
 		_HeadquartersLifecycleSupportLogic:SupportResetSession("default")
+		_HeadquartersEnergyPurchaseUILogic:ResetSession()
 	end
 
 end

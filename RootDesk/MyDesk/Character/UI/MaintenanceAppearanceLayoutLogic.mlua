@@ -1,6 +1,14 @@
 @Logic
 script MaintenanceAppearanceLayoutLogic extends Logic
 
+	property table OperationsPolicy = nil
+
+	method table GetOperationsPolicy()
+		-- Cache validated public operational values without storage calls.
+		if self.OperationsPolicy == nil then self.OperationsPolicy = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.OperationsPolicy
+	end
+
 	property integer Category = 1
 	property boolean CurrentPreview = false
 	property table Connections = nil
@@ -11,6 +19,37 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 	property string PageRequestId = ""
 	property string PageKey = ""
 	property number PageTimeout = 0
+	property table InstalledContexts = nil
+
+	@ExecSpace("ClientOnly")
+	method void Install(string sessionKey, table context)
+		-- Stores a context an upper class builds (maintenance facade / detail layout); never names them.
+		if self.InstalledContexts == nil then
+			self.InstalledContexts = {}
+		end
+		self.InstalledContexts[sessionKey or ""] = context
+	end
+
+	@ExecSpace("ClientOnly")
+	method any GetContext(string sessionKey)
+		-- Returns the installed context for the given key, or nil when not installed.
+		if self.InstalledContexts == nil then
+			return nil
+		end
+		return self.InstalledContexts[sessionKey or ""]
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildCharacterCallbackContext()
+		-- Builds the appearance-layout callback context the character-detail screen reads through a
+		-- local; each is an explicit literal-key closure forwarding to this layout's own method.
+		local layout = self
+		local c = {}
+		c.Render = function() layout:Render() end
+		c.ReceivePage = function(envelope) layout:ReceivePage(envelope) end
+		c.HandleResult = function(action, success) layout:HandleResult(action, success) end
+		return c
+	end
 
 	@ExecSpace("ClientOnly")
 	method Entity Control(string path)
@@ -22,17 +61,18 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 	method void OnBeginPlay()
 		-- Wires category selection and non-destructive preview controls once.
 		self.Connections={}
+		_CharacterDetailUILogic:Install("appearanceLayout", self:BuildCharacterCallbackContext())
 		local view=_CharacterDetailUILogic
 		local candidate=view.AppearanceConfirmPopup:GetChildByName("Panel"):GetChildByName("ApplyCandidate")
 		if isvalid(candidate) then candidate.Enable=false end
 		local actions={
-			Current=function() self.CurrentPreview=true; view.AppearancePreviewActionId=""; _CharacterAppearanceSelectionSupportLogic:ApplyAvatarPreview(view); self:Render() end,
-			After=function() self.CurrentPreview=false; _CharacterAppearanceSelectionSupportLogic:RequestAppearancePreview(view); self:Render() end,
-			Reset=function() self.CurrentPreview=false; view.AppearancePreviewActionId=""; _CharacterAppearanceSelectionSupportLogic:ResetAppearanceSelection(view); view:RenderActionLabels(); _CharacterAppearanceSelectionSupportLogic:ApplyAvatarPreview(view) end,
-			Cancel=function() _MaintenanceDetailLayoutLogic:Back() end,
-			Save=function() _CharacterAppearanceSelectionSupportLogic:RequestAppearanceChange(view) end,
-			Shop=function() _CharacterAppearanceSelectionSupportLogic:OpenAppearanceConfirm(view,"BUY") end,
-			RemoveLongcoat=function() self.CurrentPreview=false; view.LongcoatIndex=0; view.OutfitMode="COAT_PANTS"; view:RenderActionLabels(); _CharacterAppearanceSelectionSupportLogic:RequestAppearancePreview(view) end
+			Current=function() self.CurrentPreview=true; view.AppearancePreviewActionId=""; _CharacterAppearanceSelectionSupportLogic:ApplyAvatarPreview(view:GetAppearanceContext()); self:Render() end,
+			After=function() self.CurrentPreview=false; _CharacterAppearanceSelectionSupportLogic:RequestAppearancePreview(view:GetAppearanceContext()); self:Render() end,
+			Reset=function() self.CurrentPreview=false; view.AppearancePreviewActionId=""; _CharacterAppearanceSelectionSupportLogic:ResetAppearanceSelection(view:GetAppearanceContext()); view:RenderActionLabels(); _CharacterAppearanceSelectionSupportLogic:ApplyAvatarPreview(view:GetAppearanceContext()) end,
+			Cancel=function() local detail=self:GetContext("detail"); if detail~=nil then detail.Back() end end,
+			Save=function() _CharacterAppearanceSelectionSupportLogic:RequestAppearanceChange(view:GetAppearanceContext()) end,
+			Shop=function() _CharacterAppearanceSelectionSupportLogic:OpenAppearanceConfirm(view:GetAppearanceContext(),"BUY") end,
+			RemoveLongcoat=function() self.CurrentPreview=false; view.LongcoatIndex=0; view.OutfitMode="COAT_PANTS"; view:RenderActionLabels(); _CharacterAppearanceSelectionSupportLogic:RequestAppearancePreview(view:GetAppearanceContext()) end
 		}
 		for i=1,10 do local index=i; actions["Part"..tostring(i-1)]=function() self:SelectCategory(index) end end
 		actions.PreviousPage=function() self:ChangePage(-1) end
@@ -45,24 +85,12 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RenderConfirmation(string mode)
-		-- Pure appearance confirmation; never touches or alters personality.
-		self.ApplyPersonality=false
-		local view=_CharacterDetailUILogic
-		local candidate=view.AppearanceConfirmPopup:GetChildByName("Panel"):GetChildByName("ApplyCandidate")
-		if isvalid(candidate) then candidate.Enable=false end
-		if _UIScreenStateLogic.CurrentScreen=="APPEARANCE" then
-			view.AppearanceConfirmYesButton.Entity.TextGUIRendererComponent.Text=mode=="BUY" and "구매 후 변경" or "외형 변경"
-			view.AppearanceConfirmNoButton.Entity.TextGUIRendererComponent.Text="취소"
-		end
-	end
-
-	@ExecSpace("ClientOnly")
 	method void HandleResult(string action, boolean success)
 		-- Appearance change is purely cosmetic; returns to previous screen on success.
 		if not success or _UIScreenStateLogic.CurrentScreen~="APPEARANCE" then return end
 		if action=="Customize" then
-			_MaintenanceDetailLayoutLogic:Back()
+			local detail=self:GetContext("detail")
+			if detail~=nil then detail.Back() end
 		end
 	end
 
@@ -73,7 +101,8 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 		self.Category=1
 		self.Page=1; self.PageData=nil; self.PageCache={}; self.PageKey=""; self.PageRequestId=""
 		_CharacterDetailUILogic._T.appearanceLoading=true
-		_ExpeditionMaintenanceUILogic.SelectedCharacterId=characterId
+		local maintenance=self:GetContext("maintenance")
+		if maintenance~=nil then maintenance.SetSelectedCharacterId(characterId) end
 		self:PrepareShell()
 		_UIScreenStateLogic:OpenExclusive("APPEARANCE")
 		_CharacterDetailUILogic:Open(characterId)
@@ -104,9 +133,20 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 		if _UIScreenStateLogic.CurrentScreen~="APPEARANCE" then return end
 		local view=_CharacterDetailUILogic
 		self:PrepareShell()
-		local labels={"헤어","얼굴","모자","상의","한벌옷","하의","장갑","신발","망토","날개"}
+			local labels={
+				_PresentationCopyCatalogLogic:Text("ui.character.appearance.category.hair"),
+				_PresentationCopyCatalogLogic:Text("ui.character.appearance.category.face"),
+				_PresentationCopyCatalogLogic:Text("ui.character.appearance.category.cap"),
+				_PresentationCopyCatalogLogic:Text("ui.character.appearance.category.coat"),
+				_PresentationCopyCatalogLogic:Text("ui.character.appearance.category.longcoat"),
+				_PresentationCopyCatalogLogic:Text("ui.character.appearance.category.pants"),
+				_PresentationCopyCatalogLogic:Text("ui.character.appearance.category.glove"),
+				_PresentationCopyCatalogLogic:Text("ui.character.appearance.category.shoes"),
+				_PresentationCopyCatalogLogic:Text("ui.character.appearance.category.cape"),
+				_PresentationCopyCatalogLogic:Text("ui.character.appearance.category.wing")
+			}
 		local fields={"hairIndex","faceIndex","capIndex","coatIndex","longcoatIndex","pantsIndex","gloveIndex","shoesIndex","capeIndex","wingCosmeticId"}
-		local values={view.HairIndex,view.FaceIndex,view.CapIndex,view.CoatIndex,view.LongcoatIndex,view.PantsIndex,view.GloveIndex,view.ShoesIndex,view.CapeIndex,_CharacterAppearanceSelectionSupportLogic:CurrentWingCosmeticId(view)}
+		local values={view.HairIndex,view.FaceIndex,view.CapIndex,view.CoatIndex,view.LongcoatIndex,view.PantsIndex,view.GloveIndex,view.ShoesIndex,view.CapeIndex,_CharacterAppearanceSelectionSupportLogic:CurrentWingCosmeticId(view:GetAppearanceContext())}
 		local character=view:CurrentCharacter()
 		local saved=character ~= nil and character.appearance or {}
 		local busy=character==nil or character.retired or character.runLocked or view.AppearancePurchaseInFlight
@@ -118,7 +158,8 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 			tab.TextGUIRendererComponent.Text=label..(changed and " •" or "")
 			tab.ButtonComponent.Enable=not busy
 			tab.SpriteGUIRendererComponent.Color=Color.white
-			tab.SpriteGUIRendererComponent.ImageRUID=DataRef(i==self.Category and "36385d1c78824b3fb424cb06c9d79613" or "ec1990ab72944d96b7d52caa2424fe24")
+			tab.SpriteGUIRendererComponent.ImageRUID=DataRef(_PresentationAssetCatalogLogic:GetRuid(
+				i==self.Category and "UI.BLUE_SOFT_TAB.SELECTED" or "UI.BLUE_SOFT_TAB.AVAILABLE"))
 			tab.ButtonComponent.Transition=TransitionType.None
 		end
 		self:Control("AppearanceLayout/Category").TextGUIRendererComponent.Text=labels[self.Category]
@@ -126,12 +167,15 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 			local button=self:Control("AppearanceLayout/"..name)
 			local selected=(name=="Current")==self.CurrentPreview
 			button.SpriteGUIRendererComponent.Color=Color.white
-			button.SpriteGUIRendererComponent.ImageRUID=DataRef(selected and "36385d1c78824b3fb424cb06c9d79613" or "ec1990ab72944d96b7d52caa2424fe24")
+			button.SpriteGUIRendererComponent.ImageRUID=DataRef(_PresentationAssetCatalogLogic:GetRuid(
+				selected and "UI.BLUE_SOFT_TAB.SELECTED" or "UI.BLUE_SOFT_TAB.AVAILABLE"))
 			button.ButtonComponent.Transition=TransitionType.None
 		end
 		self:Control("AppearanceLayout/RemoveLongcoat").Enable=view.OutfitMode=="LONGCOAT"
 		local tokens=view.Snapshot ~= nil and (view.Snapshot.appearanceTokens or 0) or 0
-		self:Control("AppearanceLayout/Cost").TextGUIRendererComponent.Text="외모 변경권 1개 사용\n보유 "..tostring(tokens).."개"
+			self:Control("AppearanceLayout/Cost").TextGUIRendererComponent.Text =
+				_PresentationCopyCatalogLogic:Text("ui.character.appearance.cost_prefix")
+				.. tostring(tokens) .. _PresentationCopyCatalogLogic:Text("ui.character.appearance.cost_suffix")
 		self:Control("AppearanceLayout/Cost").TextGUIRendererComponent.FontColor=Color.FromHexCode(tokens>0 and "#2B2F3A" or "#C94A3A")
 		self:Control("AppearanceLayout/Save").ButtonComponent.Enable=not busy and tokens>0
 		self:Control("AppearanceLayout/Shop").Enable=tokens<=0
@@ -174,7 +218,7 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 		local bridge=view:GetBridge()
 		if bridge==nil then self.PageKey=""; return end
 		self.PageRequestId="appearance-page-".._UtilLogic:NewGuid()
-		self.PageTimeout=8
+		self.PageTimeout=self:GetOperationsPolicy().UI_APPEARANCE_TIMEOUT_SECONDS
 		_GameRequestBridgeCharacterLogic:RequestCharacterAppearancePage(bridge,character.characterId,self:CategoryKey(),self.Page,self.PageRequestId)
 	end
 
@@ -186,7 +230,8 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 		self.PageTimeout-=delta
 		if self.PageTimeout>0 then return end
 		self.PageRequestId=""; self.PageKey=""
-		self:Control("AppearanceLayout/PageLabel").TextGUIRendererComponent.Text="탭을 다시 눌러 불러오세요"
+			self:Control("AppearanceLayout/PageLabel").TextGUIRendererComponent.Text =
+				_PresentationCopyCatalogLogic:Text("ui.character.appearance.retry_load")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -197,7 +242,8 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 		if payload==nil or payload.requestId~=self.PageRequestId then return end
 		self.PageRequestId=""
 		if not envelope.ok then
-			self.PageKey=""; self:Control("AppearanceLayout/PageLabel").TextGUIRendererComponent.Text="목록 로딩 실패 · 탭을 다시 선택하세요"
+				self.PageKey=""; self:Control("AppearanceLayout/PageLabel").TextGUIRendererComponent.Text =
+					_PresentationCopyCatalogLogic:Text("ui.character.appearance.load_failed")
 			return
 		end
 		self.PageData=payload; self.Page=payload.page
@@ -221,17 +267,21 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 			card.Enable=option~=nil
 			if option~=nil then
 				card.ButtonComponent.Enable=not busy
-				card.SpriteGUIRendererComponent.ImageRUID=DataRef(selected==option.index and "4852d4d4985b4351baaed0b8c4e4e7f9" or "6b142026b5db472c9b6b73395cf6d120")
+				card.SpriteGUIRendererComponent.ImageRUID=DataRef(_PresentationAssetCatalogLogic:GetRuid(
+					selected==option.index and "UI.BLUE_SOFT_CARD.SELECTED" or "UI.BLUE_SOFT_CARD.AVAILABLE"))
 				card.SpriteGUIRendererComponent.Color=Color.white
 				card.SpriteGUIRendererComponent.Outline=false
 				local icon=card:GetChildByName("Icon")
 				icon.Enable=option.ruid~=""
 				icon.SpriteGUIRendererComponent.ImageRUID=option.ruid~="" and "thumbnail://"..option.ruid or ""
-				card:GetChildByName("Label").TextGUIRendererComponent.Text=option.label
+					card:GetChildByName("Label").TextGUIRendererComponent.Text =
+						(option.labelKey or "") ~= "" and _PresentationCopyCatalogLogic:Text(option.labelKey) or option.label
 			end
 		end
 		local pages=self.PageData~=nil and math.max(1,math.ceil(self.PageData.totalCount/12)) or 1
-		self:Control("AppearanceLayout/PageLabel").TextGUIRendererComponent.Text=self.PageData~=nil and (tostring(self.Page).." / "..tostring(pages)) or "불러오는 중…"
+			self:Control("AppearanceLayout/PageLabel").TextGUIRendererComponent.Text = self.PageData ~= nil
+				and (tostring(self.Page).." / "..tostring(pages))
+				or _PresentationCopyCatalogLogic:Text("ui.character.appearance.loading")
 		self:Control("AppearanceLayout/PreviousPage").ButtonComponent.Enable=self.PageData~=nil and self.Page>1
 		self:Control("AppearanceLayout/NextPage").ButtonComponent.Enable=self.PageData~=nil and self.Page<pages
 	end
@@ -250,7 +300,7 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 		if self.Category==9 then view.WingIndex=1 end
 		self.CurrentPreview=false
 		view:RenderActionLabels()
-		_CharacterAppearanceSelectionSupportLogic:RequestAppearancePreview(view)
+		_CharacterAppearanceSelectionSupportLogic:RequestAppearancePreview(view:GetAppearanceContext())
 		log("DE-MAINT APPEARANCE_CARD category="..self:CategoryKey().." index="..tostring(option.index))
 	end
 

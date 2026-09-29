@@ -35,7 +35,8 @@ script FacilityJobApplicationLogic extends Logic
 		if payloadChanged and (result.ok or result.mutated) then
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, {
 				reason = finalizeOptions.reason or "",
-				forceSave = false
+				forceSave = false,
+				deferKeys = finalizeOptions.deferKeys
 			})
 			result.saveOk = committed.ok
 			if not committed.ok then
@@ -65,6 +66,7 @@ script FacilityJobApplicationLogic extends Logic
 		if core == nil or core:GetOrCreatePublicOwnerId() == "" then
 			return self:Result({ ok = false, code = "SAVE_FAILED", mutated = false }, "", 0)
 		end
+		---@type PendingJobComponent
 		local pending = owner:GetComponent("script.PendingJobComponent")
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local squads = owner:GetComponent("script.SquadDataComponent")
@@ -107,9 +109,21 @@ script FacilityJobApplicationLogic extends Logic
 		local result = pending:StartAutoExploration(autoStartRequest)
 		local publicSnapshot = result.publicSnapshot
 		result.publicSnapshot = nil
-		self:FinalizeUnitOfWork(unitOfWork, result,
-			{ reason = "AUTO_DISPATCH", failureDomain = "PendingJobs" })
-		if result.saveOk == false then
+			-- Credit budget: the RAM-only job header and its entry charge ride the periodic/leave flush.
+			self:FinalizeUnitOfWork(unitOfWork, result,
+				{ reason = "AUTO_DISPATCH", failureDomain = "PendingJobs",
+					deferKeys = { _PersistenceDomainRegistryLogic.PendingJobsKey, _PersistenceDomainRegistryLogic.ResourcesKey } })
+			if result.ephemeralToken ~= nil and result.job ~= nil then
+				if result.ok and result.saveOk then
+						if not _PendingJobSupportLogic:SupportPublishEphemeralAutoRuntime(pending:BuildSupportHandle(), result.job.jobId, result.ephemeralToken) then
+						owner:GetComponent("script.PlayerDBManagerComponent"):BlockUnsafeSaves("EPHEMERAL_AUTO_RUNTIME_PUBLISH_FAILED")
+						result.ok, result.code, result.saveOk = false, "RUNTIME_PUBLISH_FAILED", false
+					end
+				else
+						_PendingJobSupportLogic:SupportDiscardEphemeralAutoDraft(pending:BuildSupportHandle(), result.job.jobId, result.ephemeralToken)
+				end
+			end
+			if result.saveOk == false then
 			result.job = nil
 		end
 		if result.ok and result.saveOk and publicSnapshot ~= nil then
@@ -174,10 +188,20 @@ script FacilityJobApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetAutoExploration(Entity owner, string squadId)
-		-- Materializes lazy auto-exploration completion and persists the transition once.
-		local nowUtcMs = DateTime.UtcNow.Elapsed
-		local pending = owner:GetComponent("script.PendingJobComponent")
-		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			-- Materializes lazy auto-exploration completion and persists the transition once.
+			local nowUtcMs = DateTime.UtcNow.Elapsed
+			---@type PendingJobComponent
+			local pending = owner:GetComponent("script.PendingJobComponent")
+			local currentData = pending ~= nil and pending:GetData() or nil
+			local currentHeader = currentData ~= nil and pending:GetAutoJobFromData(currentData, squadId) or nil
+				if currentHeader ~= nil and _PendingJobSupportLogic:SupportIsEphemeralAutoHeader(currentHeader) then
+					local runtime = _PendingJobSupportLogic:SupportGetEphemeralAutoRuntime(pending:BuildSupportHandle(), currentHeader.jobId)
+				if runtime == nil then return self:Result({ ok = false, code = "EPHEMERAL_RUN_NOT_AVAILABLE", mutated = false }, "", currentHeader.version or 0) end
+				local result = { ok = true, code = "OK", mutated = false, job = runtime.job, saveOk = true }
+				local payload = { job = pending:ProjectAutoJobForClient(runtime.job, { includeReplay = false }), serverNowUtcMs = nowUtcMs }
+				return self:Result(result, _HttpService:JSONEncode(payload), runtime.job.version or 0)
+			end
+			local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey }
 		})
 		if not unitOfWork.ok then
@@ -217,13 +241,14 @@ script FacilityJobApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table CancelAutoExploration(Entity owner, string squadId, string jobId, string clientActionId)
 		-- Deletes one unsettled auto-exploration job and persists the released character availability immediately.
-		local pending = owner:GetComponent("script.PendingJobComponent")
-		local resources = owner:GetComponent("script.PlayerResourceComponent")
-		local before = pending ~= nil and pending:GetAutoJobFromData(pending:GetData(), squadId) or nil
-		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
-			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
-			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
-		})
+			---@type PendingJobComponent
+			local pending = owner:GetComponent("script.PendingJobComponent")
+			local resources = owner:GetComponent("script.PlayerResourceComponent")
+			local before = pending ~= nil and pending:GetAutoJobFromData(pending:GetData(), squadId) or nil
+				local ephemeral = before ~= nil and _PendingJobSupportLogic:SupportIsEphemeralAutoHeader(before)
+			local participants = { { target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey } }
+			if not ephemeral then table.insert(participants, { target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }) end
+			local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
 		if not unitOfWork.ok then
 			return self:Result({ ok = false, code = unitOfWork.code, mutated = false }, "", 0)
 		end
@@ -240,13 +265,11 @@ script FacilityJobApplicationLogic extends Logic
 				end
 			end
 		end
-		self:FinalizeUnitOfWork(unitOfWork, result,
-			{ reason = "AUTO_CANCEL", failureDomain = "PendingJobs" })
-		if result.ok and result.saveOk == true and before ~= nil and before.jobId == jobId
-			and before.liveCheckpoint ~= nil then
-			_LiveAutoExplorationApplicationLogic:DeleteSession(owner, before)
-			if pending._T.liveAutoSessions ~= nil then pending._T.liveAutoSessions[jobId] = nil end
-		end
+			self:FinalizeUnitOfWork(unitOfWork, result,
+				{ reason = "AUTO_CANCEL", failureDomain = "PendingJobs" })
+				if result.ok and result.saveOk == true and ephemeral then
+					_PendingJobSupportLogic:SupportRemoveEphemeralAutoRuntime(pending:BuildSupportHandle(), jobId)
+			end
 		if result.saveOk == false then
 			result.job = nil
 		end
@@ -275,10 +298,6 @@ script FacilityJobApplicationLogic extends Logic
 		local result = pending:AcknowledgeAutoExploration(squadId, jobId, clientActionId)
 		self:FinalizeUnitOfWork(unitOfWork, result,
 			{ reason = "AUTO_SETTLEMENT_ACK", failureDomain = "PendingJobs" })
-		if result.ok and result.saveOk == true and before ~= nil and before.liveCheckpoint ~= nil then
-			_LiveAutoExplorationApplicationLogic:DeleteSession(owner, before)
-			if pending._T.liveAutoSessions ~= nil then pending._T.liveAutoSessions[jobId] = nil end
-		end
 		local payloadJson = _HttpService:JSONEncode({ job = result.job, saveOk = result.saveOk == true })
 		return self:Result(result, payloadJson, 0)
 	end
@@ -326,7 +345,7 @@ script FacilityJobApplicationLogic extends Logic
 		if requestedSlot > 0 then
 			local lifecycle = pending:EnsureLifecycle()
 			if lifecycle == nil then return self:SnapshotResult(owner, { ok = false, code = "LOAD_NOT_READY" }) end
-			if lifecycle.appliedOps[clientActionId] ~= true and (requestedSlot > 5
+			if lifecycle.appliedOps[clientActionId] ~= true and (requestedSlot > _ClinicSlotPolicyLogic:GetOpenSlotCount()
 				or _ClinicSlotPolicyLogic:BuildSlots(lifecycle)[requestedSlot] ~= nil) then
 				return self:SnapshotResult(owner, { ok = false, code = "CLINIC_SLOT_OCCUPIED" })
 			end
@@ -378,14 +397,26 @@ script FacilityJobApplicationLogic extends Logic
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local outbox = owner:GetComponent("script.PlayerGameplayFactOutboxComponent")
-		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+		local currentData = pending ~= nil and pending:GetData() or nil
+		local currentJob = currentData ~= nil and currentData.lifecycle ~= nil
+			and currentData.lifecycle.jobs[jobId] or nil
+		local lifecycleFactKind = currentJob ~= nil
+			and (currentJob.kind == "SCOUT" or currentJob.kind == "PROMOTE" or currentJob.kind == "RETIRE")
+		local participants = {
 			{ target = outbox, domainKey = _PersistenceDomainRegistryLogic.GameplayFactOutboxKey },
 			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
 			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
 			{ target = squads, domainKey = _PersistenceDomainRegistryLogic.SquadsKey },
 			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
-		})
+		}
+		if lifecycleFactKind then
+			table.insert(participants, { target = owner:GetComponent("script.PlayerQuestProgressComponent"),
+				domainKey = _PersistenceDomainRegistryLogic.QuestProgressKey })
+			table.insert(participants, { target = owner:GetComponent("script.PlayerAchievementProgressComponent"),
+				domainKey = _PersistenceDomainRegistryLogic.AchievementProgressKey })
+		end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
 		if not unitOfWork.ok then
 			return self:SnapshotResult(owner, { ok = false, code = unitOfWork.code, mutated = false })
 		end
@@ -439,9 +470,18 @@ script FacilityJobApplicationLogic extends Logic
 				log("DE-OPT META_EVENT_APPLIED kind=RETIREMENT job=" .. tostring(jobId))
 			end
 		end
+		local combinedFacts = lifecycleFactKind and result.ok and result.mutated and result.duplicate ~= true and result.job ~= nil
+			and (result.job.kind == "SCOUT" or result.job.kind == "PROMOTE" or result.job.kind == "RETIRE")
 		if result.ok and not _GameplayFactOutboxLogic:StageLifecycle(owner, result) then
 			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
 			return self:SnapshotResult(owner, { ok = false, code = "FACT_STAGE_FAILED", mutated = false })
+		end
+		if combinedFacts then
+			local completed, factDrain = pcall(function() return _GameplayFactOutboxLogic:PrepareDrain(unitOfWork) end)
+			if not completed or not factDrain.ok then
+				_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+				return self:SnapshotResult(owner, { ok = false, code = "FACT_OUTBOX_PREPARE_FAILED", mutated = false })
+			end
 		end
 		self:FinalizeUnitOfWork(unitOfWork, result, {
 			reason = result.retirementCleanup and "RETIREMENT_CLAIM" or "LIFECYCLE_CLAIM",
@@ -451,7 +491,10 @@ script FacilityJobApplicationLogic extends Logic
 			log("DE-LIFECYCLE RETIREMENT_CLEANUP job=" .. jobId .. " ok=" .. tostring(result.ok)
 				.. " mutated=" .. tostring(result.cleanupMutated == true) .. " saveOk=" .. tostring(result.saveOk == true))
 		end
-		if result.ok and result.saveOk then _GameplayFactOutboxLogic:Drain(owner) end
+		if result.ok and result.saveOk then
+			if combinedFacts then log("DE-P2 FACTS_COMMITTED_WITH_LIFECYCLE job=" .. tostring(jobId))
+			else _GameplayFactOutboxLogic:Drain(owner) end
+		end
 		return self:SnapshotResult(owner, result)
 	end
 
@@ -460,6 +503,27 @@ script FacilityJobApplicationLogic extends Logic
 		-- Upgrades a lifecycle facility and records the resource debit atomically.
 		local pending = owner:GetComponent("script.PendingJobComponent")
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		-- Levels past Lv5 require an expedition level. A replay of an applied upgrade passes through so
+		-- retries stay idempotent even when the next level has a higher requirement.
+		local pendingData = pending ~= nil and pending:GetData() or nil
+		local gateLifecycle = pendingData ~= nil and pendingData.lifecycle or nil
+		if gateLifecycle ~= nil and (gateLifecycle.appliedOps or {})[clientActionId] ~= true then
+			local currentLevel = (gateLifecycle.facilities or {})[facility]
+			local requiredLevel = currentLevel ~= nil
+				and _FacilityLogic:GetFacilityUpgradeRequiredExpeditionLevel(facility, currentLevel) or nil
+			if requiredLevel ~= nil and requiredLevel > 0 then
+				---@type PlayerCoreDataComponent
+				local core = owner:GetComponent("script.PlayerCoreDataComponent")
+				local progression = core ~= nil and core:GetExpeditionProgression() or nil
+				local expeditionLevel = progression ~= nil and (progression.level or 1) or 1
+				if expeditionLevel < requiredLevel then
+					log("DE-FACILITY UPGRADE_LEVEL_GATE facility=" .. tostring(facility)
+						.. " current=" .. tostring(currentLevel) .. " required=" .. tostring(requiredLevel)
+						.. " expeditionLevel=" .. tostring(expeditionLevel))
+					return self:SnapshotResult(owner, { ok = false, code = "EXPEDITION_LEVEL_LOW", mutated = false })
+				end
+			end
+		end
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
@@ -495,8 +559,23 @@ script FacilityJobApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table AcceleratePromotionJob(Entity owner, string jobId, string clientActionId)
-		-- Promotion acceleration is retired; stale clients cannot spend retained tickets.
-		return self:Result({ ok = false, code = "FEATURE_DISABLED" }, "", 0)
+		-- Spends one promotion instant-complete ticket; the authored reduction (12h) finishes any promotion.
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+		})
+		if not unitOfWork.ok then
+			return self:SnapshotResult(owner, { ok = false, code = unitOfWork.code, mutated = false })
+		end
+		local result = pending:AcceleratePromotionJob(jobId, clientActionId, resources)
+		self:FinalizeUnitOfWork(unitOfWork, result,
+			{ reason = "PROMOTION_ACCELERATE", failureDomain = "PendingJobs" })
+		if result.ok and result.mutated then
+			log("DE-PROMOTION INSTANT_COMPLETE job=" .. tostring(jobId) .. " state=" .. tostring(result.job ~= nil and result.job.state or ""))
+		end
+		return self:SnapshotResult(owner, result)
 	end
 
 	@ExecSpace("ServerOnly")

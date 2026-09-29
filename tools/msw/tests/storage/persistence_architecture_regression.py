@@ -77,7 +77,13 @@ class PersistenceArchitectureRegressionTests(unittest.TestCase):
             """
             _ResourceLedgerCatalogLogic = {
                 AcceptsIntoStore = function(self, store, itemId)
-                    return store == 'WALLET' and itemId == 'ore'
+                    return store == 'WALLET' and (itemId == 'ore' or itemId == 'expedition_token')
+                end,
+                GetStore = function(self, itemId)
+                    if itemId == 'gold' then return 'GOLD' end
+                    if itemId == 'ore' or itemId == 'expedition_token' then return 'WALLET' end
+                    if itemId == 'skill_stone' then return 'STACKABLE' end
+                    return ''
                 end
             }
             """
@@ -85,7 +91,8 @@ class PersistenceArchitectureRegressionTests(unittest.TestCase):
         data = self.lua.table_from(
             {
                 "dataVersion": 1,
-                "wallet": {"ore": 10, "gold": 10},
+                "gold": 10,
+                "wallet": {"ore": 10, "gold": 10, "expedition_token": 10},
                 "financialOps": {"schemaVersion": 1},
             },
             recursive=True,
@@ -106,11 +113,24 @@ class PersistenceArchitectureRegressionTests(unittest.TestCase):
             data,
             "operation-456",
             "fingerprint-456",
-            self.lua.table_from({"gold": 1}),
+            self.lua.table_from({"skill_stone": 1}),
         )
         self.assertFalse(wrong_store["ok"])
         self.assertEqual("WALLET_KEY_INVALID", wrong_store["code"])
+
+        # Donations debit gold: the ledger gold id routes to the scalar, never the wallet map.
+        gold = support.SupportBeginWalletDebit(
+            support, data, "operation-789", "fingerprint-789", self.lua.table_from({"gold": 1}))
+        self.assertTrue(gold["ok"])
+        self.assertEqual(9, data["gold"])
         self.assertEqual(10, data["wallet"]["gold"])
+
+        # Expedition tokens are spent only by expedition token shop orders.
+        token = support.SupportBeginWalletDebit(
+            support, data, "operation-790", "fingerprint-790", self.lua.table_from({"expedition_token": 1}))
+        self.assertFalse(token["ok"])
+        self.assertEqual("EXPEDITION_TOKEN_SHOP_ONLY", token["code"])
+        self.assertEqual(10, data["wallet"]["expedition_token"])
 
     def test_gold_spend_rejects_fractional_amount(self):
         support = self.harness.classes["PlayerResourceSupportLogic"]
@@ -192,6 +212,12 @@ class PersistenceArchitectureRegressionTests(unittest.TestCase):
         )
         self.lua.globals().test_bridge = bridge
         self.lua.execute("setmetatable(test_bridge, {__index = _GameRequestBridgeComponent})")
+        # 2026-09-27 cycle plan P2: load retries leave through the port the client composition root installs.
+        self.lua.execute("""
+            test_bridge.LoadPort = function(id) _GameRequestBridgeSessionLogic:RequestLoad(test_bridge, id) end
+            test_bridge.ResultPort = function() end
+            test_bridge.MailChangedPort = function() end
+        """)
         return bridge
 
     def _load_result(self, bridge, request_id, ok=False):

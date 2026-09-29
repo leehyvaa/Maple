@@ -59,10 +59,11 @@ for i=1,20 do support:RunRequest(bridge,'owner-user','queued',function() end) en
 check(#support._T.requestQueues[owner.Id].items==16, 'waiting queue has a hard bound')
 coroutine.resume(waiter)
 local originalGet = nil
-_SharedStorageLogic = {Get=function() return {ok=true,stale=true,value='{"schemaVersion":1,"enabled":true,"capabilities":{"ALL":true}}'} end}
-check(_OperatorRosterStorageLogic:Load('operator')==nil, 'stale operator privilege rejected')
-_SharedStorageLogic.Get=function() return {ok=true,value='{"schemaVersion":1,"enabled":true,"capabilities":{"ALL":true}}'} end
-check(_OperatorRosterStorageLogic:Load('operator')~=nil, 'fresh operator privilege accepted')
+local rosterDocument = '{"schemaVersion":2,"entries":{"operator-profile":{"enabled":true,"roles":{"READ":true},"expiresAtUtcMs":0}},"pendingAdminGrants":{},"pendingAdminRevokes":{}}'
+_SharedStorageLogic = {Get=function() return {ok=true,stale=true,value=rosterDocument} end}
+check(_OperatorRosterStorageLogic:Load('operator-user','operator-profile')==nil, 'stale operator privilege rejected')
+_SharedStorageLogic.Get=function() return {ok=true,value=rosterDocument} end
+check(_OperatorRosterStorageLogic:Load('operator-user','operator-profile')~=nil, 'fresh operator privilege accepted')
 
 local app, market, storage = _TransferMarketApplicationLogic, _TransferMarketLogic, _TransferMarketStorageLogic
 local resource = _PlayerResourceComponent

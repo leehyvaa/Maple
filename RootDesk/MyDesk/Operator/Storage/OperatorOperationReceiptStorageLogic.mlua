@@ -1,0 +1,15 @@
+@Logic
+script OperatorOperationReceiptStorageLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table ReadRaw(string profileCode, string key)
+		local storage = _DataStorageService:GetUserDataStorage(profileCode)
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
+			"LIVEOPS_STORAGE", "GetAndWait", nil, 1, "", 1) end)
+		local code, value = storage:GetAndWait(key)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, value or "") end)
+		return { nativeCode = code, value = value or "" }
+	end
+
+end

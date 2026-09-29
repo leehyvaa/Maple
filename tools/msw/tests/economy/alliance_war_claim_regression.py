@@ -25,6 +25,8 @@ class AllianceWarClaimRegression(unittest.TestCase):
         FIXTURE.LoginHookFailureRegression.setUpClass()
         cls.h, cls.lua = FIXTURE.LoginHookFailureRegression.h, FIXTURE.LoginHookFailureRegression.lua
         cls.clock = cls.h.load_class("UtcSchedulePolicyLogic")
+        # Run the authored authorization gate; alliance-war claim is not a restricted scope.
+        cls.h.load_class("OperatorRestrictionLogic", {"Check"})
         cls.h.load_class("CalendarRuleCatalogLogic", {"GetUtcWeekIndex"})
         cls.h.load_class("EndgameAllianceCommandLogic")
         cls.h.load_class("AllianceLogic", {"ClaimWarResult"})
@@ -65,7 +67,7 @@ class AllianceWarClaimRegression(unittest.TestCase):
             resources = setmetatable({Entity=owner}, {__index=_PlayerResourceComponent})
             components["script.PlayerResourceComponent"] = resources
             resources:ReplaceData({
-                schemaVersion=4, dataVersion=1, wallet={expedition_token=100},
+                schemaVersion=4, dataVersion=1, gold=100, wallet={expedition_token=100},
                 appliedOps={schemaVersion=1}, appliedOpOrder={"__ORDER_SENTINEL__"},
                 convenience={schemaVersion=1, cosmetics={schemaVersion=1}}
             })
@@ -87,29 +89,40 @@ class AllianceWarClaimRegression(unittest.TestCase):
             end
             _DataStorageService = {GetUserDataStorage=function(self, profile)
                 assert(profile == "login-test-profile")
-                return {TransactSetAndWait=function(self, values)
+                return {TransactSetByInfoAndWait=function(self, tagged)
+                    local values, infos = {}, {}
+                    for info, raw in pairs(tagged) do
+                        assert(type(info) == "table" and type(info.Key) == "string")
+                        values[info.Key] = raw
+                        table.insert(infos, info)
+                    end
                     writes = writes + 1
                     assert(values.Resources ~= nil)
                     if mode == "EXCEPTION" then error("personal exception before commit") end
                     if mode == "ERROR" then return 1000001, nil end
                     durable = values.Resources
+                    durable_tagged_values = values
                     if mode == "EXCEPTION_COMMITTED" then error("personal exception after commit") end
                     if mode == "ERROR_COMMITTED" then return 1000001, nil end
                     if mode == "ACK_COMMITTED" then return 0, {} end
                     assert(mode == "OK")
-                    return 0, {"Resources"}
+                    return 0, infos
                 end}
             end}
             _AllianceCatalogLogic = {GetWarScoringSnapshot=function()
                 return {WAR_REWARD_DIVISOR=probe_divisor}
             end}
             -- The selected aggregate has already completed unrelated succession/activity work.
-            _AllianceLogic.EnsureSchema = function(self, data) return data end
-            _AllianceLogic.EnsureSuccessionState = function() return {mutated=false} end
-            _AllianceLogic.EvaluateAutoSuccession = function() return {mutated=false} end
-            _AllianceLogic.TouchMemberActivity = function() return false end
-            _AllianceLogic.BuildClientDto = function() return {allianceId="probe-alliance"} end
-            _AllianceLogic.BuildWarDto = function(self, dispatch)
+            -- These same out-of-scope ports now live behind the extracted owners;
+            -- the RPC, application, war-claim domain and persistence still execute unchanged.
+            _AllianceAggregatePolicyLogic = {EnsureSchema = function(self, data) return data end}
+            _AllianceOwnershipDomainLogic = {
+                EnsureSuccessionState = function() return {mutated=false} end,
+                EvaluateAutoSuccession = function() return {mutated=false} end,
+                TouchMemberActivity = function() return false end
+            }
+            _AllianceProjectionDomainLogic = {BuildClientDto = function() return {allianceId="probe-alliance"} end}
+            _AllianceProjectionDomainLogic.BuildWarDto = function(self, dispatch)
                 return {warId=dispatch.warId, status=dispatch.status}
             end
             shared_writes, shared_version = 0, 0
@@ -177,7 +190,7 @@ class AllianceWarClaimRegression(unittest.TestCase):
                     assert(#responses == count)
                     return nil
                 end
-                assert(#responses == count + 1)
+                assert(#responses == count + 1, table.concat(test_logs, "\n"))
                 local result = responses[#responses]
                 assert(result.action == id)
                 if result.raw ~= "" then result.payload = _HttpService:JSONDecode(result.raw) end
@@ -191,7 +204,8 @@ class AllianceWarClaimRegression(unittest.TestCase):
                 coordinator:Initialize()
             end
             function assert_paid(balance)
-                assert(resources:GetData().wallet.expedition_token == balance)
+                -- The personal war reward is gold; unrelated wallet operations never touch it.
+                assert(resources:GetData().gold == balance)
                 assert(resources:GetData().appliedOps[reward_key] == true)
                 local dispatch = _HttpService:JSONDecode(shared_durable).warDispatches[war]
                 assert(dispatch.personalClaims["public-user"].reward == 10)
@@ -206,7 +220,8 @@ class AllianceWarClaimRegression(unittest.TestCase):
 
     def test_current_war_survives_count_trim_and_reload(self):
         self.lua.execute("""
-            assert(claim().ok)
+            local first = claim()
+            assert(first.ok, tostring(first.code) .. " | " .. table.concat(test_logs, " | "))
             unrelated_operations(probe_limit)
             assert(resources:GetData().appliedOps[reward_key] == true,
                 "replayable current-war receipt was evicted by ordinary operations")
@@ -216,7 +231,7 @@ class AllianceWarClaimRegression(unittest.TestCase):
             local saved_writes = writes
             local duplicate = claim("claim-action-0002")
             assert(duplicate.ok and duplicate.payload.duplicate and duplicate.payload.personalSaveOk)
-            assert_paid(110 + probe_limit)
+            assert_paid(110)
             assert(writes == saved_writes and shared_writes == 1)
         """)
 
@@ -241,7 +256,7 @@ class AllianceWarClaimRegression(unittest.TestCase):
             reload_personal()
             local saved_writes = writes
             assert(claim("claim-action-0002").ok)
-            assert_paid(120)
+            assert_paid(110)
             assert(writes == saved_writes)
         """)
 
@@ -257,7 +272,7 @@ class AllianceWarClaimRegression(unittest.TestCase):
             assert(not missing.ok and missing.code == "WAR_NOT_FOUND")
             seed_war()
             assert(claim("claim-next-week-0002").ok)
-            assert_paid(121 + probe_limit)
+            assert_paid(120)
         """)
 
     def test_inflight_prior_week_replay_checks_receipt_before_cleanup(self):
@@ -274,7 +289,7 @@ class AllianceWarClaimRegression(unittest.TestCase):
             local saved_writes = writes
             local duplicate = claim("claim-boundary-0001")
             assert(duplicate.ok and duplicate.payload.duplicate)
-            assert_paid(110 + probe_limit)
+            assert_paid(110)
             assert(writes == saved_writes and shared_writes == 1)
             local old_key = reward_key
             assert(resources:AddWalletOnce("probe-after-boundary", {expedition_token=1}).ok)

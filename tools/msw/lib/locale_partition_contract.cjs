@@ -31,7 +31,7 @@ const CONTRACT = Object.freeze({
       target: "LocaleAdventureData",
       prefixes: Object.freeze([
         "ui.manual.", "ui.minigame.", "ui.auto.", "ui.autobattler.", "ui.expedition.", "ui.dispatch.", "ui.loading.",
-        "ui.coordinator.", "ui.report.", "ui.reward_summary.", "ui.runhistory.",
+        "ui.coordinator.", "ui.report.", "ui.reward_summary.", "ui.runhistory.", "ui.warehouse.",
         "ui.partyhud.", "ui.combat.",
         "dungeon.", "monster.", "trap.", "modifier.", "event.", "report.",
         "exploration.", "expedition.", "combat.", "replay.", "settlement.",
@@ -87,7 +87,7 @@ const CONTRACT = Object.freeze({
       owner: "Operations",
       target: "LocaleOperationsData",
       prefixes: Object.freeze([
-        "ui.p2.admin.", "ui.p2.admin2.", "ui.p2.command.", "command.", "operator.", "admin.",
+        "ui.p2.admin.", "ui.p2.admin2.", "ui.p2.command.", "command.", "operator.", "admin.", "support.discord.",
       ]),
     }),
     Object.freeze({

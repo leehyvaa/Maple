@@ -109,7 +109,7 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 			state.Events[eventId] = { eventId = eventId, id = eventId, displayName = displayName, name = displayName,
 				poolKind = poolKind, themeId = themeId, theme = themeId, weight = weight, localeKey = localeKey,
 				hiddenBossTriggerId = hiddenBossTriggerId, notificationLocaleKey = notificationLocaleKey,
-				promptLocaleKey = promptLocaleKey, containsEmpowerBossOp = false, choices = {} }
+				promptLocaleKey = promptLocaleKey, containsEmpowerBossOp = false, containsEarthquakeOp = false, choices = {} }
 			table.insert(state.EventOrder, state.Events[eventId])
 			state.EventChoicesByEvent[eventId] = state.Events[eventId].choices
 		end
@@ -164,6 +164,8 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 						for _, opItem in ipairs(opList) do
 							if type(opItem) == "table" and opItem.op == "EMPOWER_BOSS" then
 								event.containsEmpowerBossOp = true
+							elseif type(opItem) == "table" and opItem.op == "TRIGGER_EARTHQUAKE" then
+								event.containsEarthquakeOp = true
 							end
 						end
 					end
@@ -314,7 +316,11 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 			local role = _DungeonContentRepositoryParseLogic:ReadRequiredString(dungeonPoolData, row, "monsterRole")
 			local weight = _DungeonContentRepositoryParseLogic:ReadRequiredInteger(dungeonPoolData, row, "weight", 1, 1000000)
 			local duplicateKey = dungeonId .. ":" .. role .. ":" .. monsterId
-			if dungeonId == "" or state.Monsters[monsterId] == nil or state.Monsters[monsterId].monsterKind ~= role
+			-- A species is authored once: it fields as ELITE one grade below the grade where it is NORMAL,
+			-- so an ELITE slot also accepts a NORMAL-kind species (top-grade elites stay ELITE-kind).
+			local monsterKind = state.Monsters[monsterId] ~= nil and state.Monsters[monsterId].monsterKind or ""
+			local roleCompatible = monsterKind == role or (role == "ELITE" and monsterKind == "NORMAL")
+			if dungeonId == "" or state.Monsters[monsterId] == nil or not roleCompatible
 				or (role ~= "NORMAL" and role ~= "ELITE" and role ~= "BOSS") or weight == nil or dungeonPoolSeen[duplicateKey] then
 				log_error("DE-DATA DUNGEON_MONSTER_POOL_INVALID row=" .. tostring(row))
 				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
@@ -355,6 +361,12 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 			local sourceGradeOrder = _DungeonContentRepositoryParseLogic:ReadRequiredInteger(monsterData, row, "sourceGradeOrder", 1, 4)
 			local themeId = _DungeonContentRepositoryParseLogic:NormalizeContentTheme(_DungeonContentRepositoryParseLogic:ReadRequiredString(monsterData, row, "themeId"), state.ContentThemeAliases)
 			local monsterKind = _DungeonContentRepositoryParseLogic:ReadRequiredString(monsterData, row, "monsterKind")
+			local experienceByGrade = {}
+			for _, grade in ipairs({ "LOW", "MID", "HIGH", "TOP" }) do
+				local value = _DungeonContentRepositoryParseLogic:ReadRequiredInteger(monsterData, row, "experience" .. grade, 0, 100000000)
+				if value == nil then return _ValidationResultLogic:Fail("DE-DATA MONSTER_XP_INVALID", "MonsterFullData", row, "experience" .. grade) end
+				experienceByGrade[grade] = value
+			end
 			local hp = _DungeonContentRepositoryParseLogic:ReadRequiredInteger(monsterData, row, "hp", 1, 100000000)
 			local attack = _DungeonContentRepositoryParseLogic:ReadRequiredInteger(monsterData, row, "attack", 1, 1000000)
 			local damageType = _DungeonContentRepositoryParseLogic:ReadRequiredString(monsterData, row, "damageType")
@@ -382,7 +394,7 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 			end
 			state.Monsters[monsterId] = { monsterId = monsterId, displayName = displayName,
 				sourceGrade = sourceGrade, sourceGradeOrder = sourceGradeOrder, themeId = themeId,
-				monsterKind = monsterKind, hp = hp, attack = attack, damageType = damageType,
+				monsterKind = monsterKind, experienceByGrade = experienceByGrade, hp = hp, attack = attack, damageType = damageType,
 				attackKind = damageType == "MAGIC" and "RANGED" or "MELEE", attackIntervalMs = attackIntervalMs,
 				physicalReductionBp = physicalReductionBp, magicReductionBp = magicReductionBp,
 				dodgeBp = dodgeBp, elementDefense = elementDefense, basicAttack = basicAttack,

@@ -19,11 +19,14 @@ from mlua_test_harness import create_harness
 class CampaignRevokeRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.load_class("MailCatalogLogic", {"FindInvalidEquipmentAttachment"})
         for name in ("GeneralMailLogic", "PlayerGeneralMailComponent", "GlobalMailCampaignLogic",
                      "SharedStorageLogic", "UtcSchedulePolicyLogic", "ResourceLedgerCatalogLogic",
                      "ResourceLedgerDomainLogic", "ResourceLedgerSupportLogic",
                      "AccountLoginHookRegistryLogic", "PlayerSaveCoordinatorComponent"):
             self.h.load_class(name)
+        self.h.load_class("LiveOpsJournalStorageLogic", {"Balances", "Prepare", "Write"})
+        self.h.load_class("OperatorOperationReceiptLogic", {"Normalize"})
         self.h.load_class("PlayerDBManagerComponent", {
             "SupportFinalizeBootstrapSuccess", "EnsureAutosaveTimer", "SaveDomainsAtomicAndWait",
             "BlockUnsafeSaves", "FailLoad", "HandleTerminalLoadFailure", "MarkDomainsDirty"})
@@ -51,7 +54,8 @@ class CampaignRevokeRegression(unittest.TestCase):
             enabled, readCode, accountCode, casConflict = true, 0, 0, false
             accountWrites, globalReads, casCalls, notifications, timers, personalHooks = 0, 0, 0, 0, 0, 0
             _OperationalFlagLogic = { IsFeatureEnabled = function() return enabled end }
-            _MailCatalogLogic = { EnsureLoaded = function() return true end, MailTemplates = {
+            _MailCatalogLogic = { FindInvalidEquipmentAttachment = _MailCatalogLogic.FindInvalidEquipmentAttachment,
+                EnsureLoaded = function() return true end, MailTemplates = {
                 TEST = { enabled = true, title = "Campaign", message = "Original", sender = "System",
                     attachmentJson = '{"items":{"gold":25}}', retentionDays = 7 } } }
             _SharedStoragePolicyCatalogLogic = { EnsureLoaded = function() return true end,
@@ -114,15 +118,18 @@ class CampaignRevokeRegression(unittest.TestCase):
                     globalRaw = replacement
                     return 0, replacement
                 end }
+            DataStorageKeyInfo = function(key, version, tag)
+                return {Key = key, Version = version, Tag = tag}
+            end
             _DataStorageService = {
                 GetGlobalDataStorage = function() return globalStore end,
                 GetUserDataStorage = function(self, profile)
                     assert(profile == "profile")
-                    return {TransactSetAndWait = function(self, values)
+                    return {TransactSetByInfoAndWait = function(self, values)
                         accountWrites = accountWrites + 1
                         if accountCode ~= 0 then return accountCode, nil end
                         local keys = {}
-                        for key, value in pairs(values) do persisted[key] = value table.insert(keys, key) end
+                        for key, value in pairs(values) do persisted[key.Key] = value table.insert(keys, key) end
                         return 0, keys
                     end}
                 end }

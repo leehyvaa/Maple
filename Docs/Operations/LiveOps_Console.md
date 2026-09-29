@@ -14,13 +14,15 @@
 
 ## 조회·분석 계약
 
+계정 내보내기는 서버의 `OperatorDataExplorerLogic.ExportAccount`에서 대상 DB를 읽기 전과 읽은 후에 `ACCOUNT_READ` 권한을 확인하고, `ExportPart`도 매 조각 요청마다 같은 권한을 확인한다. 화면 RPC·`accounts` 명령·아카이브 작업에 공통 적용된다. 게시 환경에서는 활성 운영자 명부의 운영자 또는 계정 조회 권한을 위임받은 역할(`READ` 포함)만 허용한다. 일반 사용자·만료/비활성 명부·명부 조회 실패는 거절하고, 권한이 회수되면 해당 호출자의 캐시된 내보내기도 폐기한다. 조각은 생성한 호출자에게만 반환한다. 기존 Maker 개발용 권한 정책은 유지한다.
+
 공식 `DataStorageService.GetUserDataStoragePagesAndWait` → `UserDataStoragePages.GetCurrentPageDatas` → `LoadNextPageAndWait`/`MoveToNextPageAndWait`를 사용한다. 존재하는 사용자 저장소를 열거하며, MSW 전체 회원 명단을 제공하는 기능은 아니다. 저장소 ID를 ProfileCode로 단정하지 않고 PlayerCore의 소유자와 일치할 때만 확인된 계정으로 표시한다.
 
 | 명령 | 결과 |
 |---|---|
 | `accounts list`, `accounts next <cursor>` | PlayerCore·Resources 요약, 계정 확인 여부, 스캔 ID·페이지·완주 여부 |
 | `accounts export <ProfileCode>` | PlayerCore, Characters, Squads, ActiveRun, Resources, Inventory, PendingJobs, RunHistory, QuestProgress, AchievementProgress, GeneralMail, GameplayFactOutbox, League |
-| `accounts part <exportId> <page>` | 동일 내보내기의 조각 재조회. DB를 다시 읽지 않음 |
+| `accounts part <exportId> <page>` | 동일 내보내기의 조각 재조회. 대상 계정 DB는 다시 읽지 않고 운영자 명부 권한은 재확인 |
 | `accounts scan <1..1000>` | 공식 저장소 열거 + 13도메인 순차 수집 시작. 클라이언트가 복사 묶음마다 멈춤 |
 | `accounts scan-status` | DB 호출 없이 진행·상한·실패·완주 상태 확인 |
 | `accounts scan-next <scanId> <scanned>` | 진행 위치를 확인한 한 단계. 같은 직전 위치 재시도는 캐시된 첫 조각 재전송 |
@@ -40,6 +42,8 @@
 분석 화면은 로컬 분석 프로그램(`analytics.py serve`)이 127.0.0.1에서만 제공한다. 지표 계산의 권위는 Python과 SQLite(`analytics_metrics.py`)에 있고, 브라우저는 요청 결과 페이지·품질 표시·CSV/HTML 보고서 내보내기와 영구 자료 리텐션 표시만 담당한다. 외부 네트워크 접속·로그인·DB 쓰기·외부 스크립트 가져오기는 제공하지 않는다. 화면은 다음 지표 화면을 제공한다.
 
 - 개요, 신규 여정, 리텐션, 행동 경로, 콘텐츠, 성장·에너지, 경제, 기술 품질, 버전 비교, 사용자·계정, 컬렉션, 데이터 관리.
+- 각 화면은 "이 화면이 답하는 질문·읽는 법" → 품질 표시(한국어 설명 + 원래 코드) → 숫자 카드 → 그림(단계 막대·재방문 히트맵·던전 결과 비율·재화 획득/소모) → 상세 표(한국어 열 이름, 원래 필드명은 열 이름 툴팁) 순서다. 기록이 없는 화면은 필요한 게임 기록을 안내한다. 화면은 계산하지 않고 `analytics_metrics.py` 결과를 이름 붙이고 형식만 바꾼다. 행동 경로 그림은 서버 요청·재화·경험치·에너지처럼 플레이 사이사이 기록이 들어간 흐름을 빼고 그리며, 상세 표와 CSV에는 모두 남는다.
+- "데모 보기"는 고정 시드 가상 플레이어 약 150명·28일의 합성 자료(`analytics_demo.py`)로 모든 화면을 채워 보여 주며 계속 `SYNTHETIC_TEST_ONLY`로 표시한다.
 - 사용자·계정과 컬렉션 화면은 기존 계정 상세·컬렉션 조회를 이관한 읽기 전용 표·상세다. 조회 계약은 [개별 계정 조회](Account_Inspection.md)를 따른다.
 - 영구 자료 리텐션은 확인된 관측 종료(`observationEndUtcMsExclusive`)와 근거(`coverageBasis` METADATA/OPERATOR_CONFIRMED/UNKNOWN)로 D1/D7 분모를 정하고, 근거가 없으면 0%가 아니라 미산정으로 표시한다.
 - 새로 생성하는 계정의 `PlayerCore.createdAtUtcMs`와 성공한 게임 계정 로드 관측을 이용한 가입 코호트이며 기존 계정 가입일은 만들지 않는다.
@@ -89,17 +93,25 @@ UNKNOWN은 중단·불확실 결과다. reconcile은 현재 큐/보존 영수증
 opsrestrict <ProfileCode> read
 opsrestrict <ProfileCode> MARKET 24 "case-id 확인된 사유"
 opsrestrict <ProfileCode> MARKET 0 "case-id 해제 사유"
-opsrole self OPERATIONS "출시 운영 담당 지정"
-opsrole <UserId> READ "조회 담당자 지정"
-opsrole <UserId> SUPPORT "문의 담당자 지정"
-opsrole <UserId> REVOKE "담당 업무 종료"
+opsrole <친구 ProfileCode> SECURITY_ADMIN "공동 개발 관리자 지정"
+opsrole <ProfileCode> READ "조회 담당자 지정"
+opsrole <ProfileCode> SUPPORT "문의 담당자 지정"
+opsrole <ProfileCode> OPERATIONS "라이브 운영 담당자 지정"
+opsrole <ProfileCode> PLAYER_OPS "계정 조치 담당자 지정"
+opsrole <ProfileCode> AUDITOR "운영 감사 담당자 지정"
+opsrole <ProfileCode> SECURITY_REVOKE "보안 관리자 직위 해제"
+opsrole <ProfileCode> REVOKE "담당 업무 전체 종료"
 ```
 
 게임 제한은 MARKET/SHOP/EQUIPMENT의 지정된 **신규 업무**에만 적용하며 0시간은 해제, 최대 720시간이다. 증거·사유를 남기고 재확인한다. 다른 인스턴스 정책 캐시는 최대 30초 뒤 반영된다. 유료 지급·정산·우편 수령·복구는 제한 대상이 아니다. 로그인 금지·강제 퇴장·플랫폼 제재 기능이 아니다.
 
-고정 제작자 ProfileCode `QlJpXE`만 역할을 지정한다. 기본 고정 역할은 OPERATOR_READ/ACCOUNT_READ/SUPPORT_READ이며 변경 권한은 명시적으로 부여해야 한다. READ는 이 3개, SUPPORT는 SUPPORT_WRITE 추가, OPERATIONS는 문의 변경·개인/공용 우편·운영 플래그/공지/이벤트·게임 업무 제한을 추가한다. REVOKE는 명부 권한을 끈다. 고정 제작자는 조회 기본 역할이 남으며 그 역할 자체를 제거하려면 설정 변경 배포가 필요하다. 오래되거나 실패한 명부 읽기로 변경 권한을 인정하지 않는다. Maker의 개발 권한과 게시 권한은 다르다.
+게시 환경에서 최초 제작자 ProfileCode `QlJpXE`가 운영 기능을 처음 요청하면 공유 `roster:v2` 명부가 자동 생성되고 해당 계정이 `SECURITY_ADMIN + OPERATIONS`가 된다. 이 값은 최초 생성에만 쓰인다. 명부가 존재하면 제작자도 저장된 역할만 따르며 `REVOKE` 뒤 자동 복구되거나 소스 폴백으로 권한을 얻지 않는다. 기존 v1 사용자별 명부는 해당 운영자가 로그인할 때 ProfileCode 기준 v2 항목으로 자동 이관한다.
 
-모든 명령은 기존 서버 허용 목록·권한·시도/결과 감사 경계를 통과한다. 감사 기록이 시작되지 않으면 명령을 실행하지 않는다. 콘솔 변경 명령은 같은 내용을 두 번 실행해 확인한다. 각 업무 자료에는 담당자·시각·사유/참조가 남는다. 감사 결과가 PENDING이면 실제 업무가 실패했다고 단정하거나 다시 지급하지 않는다.
+첫 공동 `SECURITY_ADMIN`은 제작자가 위 명령을 한 번 실행하면 즉시 등록된다. 보안 관리자가 이미 두 명 이상인 상태에서 새 보안 관리자를 추가하면 첫 명령은 `ADMIN_APPROVAL_PENDING`을 반환하고, **7일 안에 다른 SECURITY_ADMIN이 같은 대상에 같은 명령을 실행**해야 등록된다. 활성 보안 관리자의 `SECURITY_REVOKE` 또는 전체 `REVOKE`도 첫 명령이 `ADMIN_REVOKE_APPROVAL_PENDING`을 반환하며 다른 보안 관리자의 같은 명령으로 확정한다. 따라서 탈취된 관리자 한 명만으로 다른 관리자를 제거하거나 새 관리자를 만들 수 없다. 같은 관리자가 반복해도 승인 수가 늘지 않으며, 첫 승인자가 그 전에 해임·만료되면 승인은 새 첫 요청으로 다시 시작한다. `SECURITY_REVOKE`는 보안 관리자 직위만 제거하고 기존 운영 역할은 유지한다. `REVOKE`는 모든 역할을 중지한다. 마지막 활성 SECURITY_ADMIN의 직위 해제·전체 해임은 `LAST_SECURITY_ADMIN`으로 거절된다.
+
+READ는 기본 조회, SUPPORT는 문의 변경, OPERATIONS는 문의·우편·플래그·공지·이벤트·게임 업무 제한, PLAYER_OPS는 보상 우편·자산 회수, AUDITOR는 전체 감사·원본 계정 조회 권한이다. SECURITY_ADMIN은 이 권한과 역할 관리 권한을 모두 가진다. 일반 역할 지정은 한 명의 SECURITY_ADMIN으로 충분하며 대상의 기존 일반 역할을 새 역할로 교체한다. 오래되거나 실패한 명부 읽기로 권한을 인정하지 않는다. Maker의 개발 권한과 게시 권한은 다르다.
+
+모든 명령은 기존 서버 허용 목록·권한·시도/결과 감사 경계를 통과한다. 감사 기록이 시작되지 않으면 명령을 실행하지 않는다. 변경 뒤에는 결과 코드와 현재 상태를 다시 조회해 확인한다. SECURITY_ADMIN 승격·해임의 두 번째 승인은 위 규칙대로 다른 관리자가 수행한다. 각 업무 자료에는 담당자·시각·사유/참조가 남는다. 감사 결과가 PENDING이면 실제 업무가 실패했다고 단정하거나 다시 지급하지 않는다.
 
 ## 감시·비용·보존
 
@@ -126,6 +138,8 @@ Maker에서는 실제 계정 목록·13도메인 상세 내보내기와 Navigate
 ## 자동 보관·영구 분석·Discord
 
 `accounts archive <상한:1..1000> [scanId]`는 외부 수집기에 계정·거래 이력·활동일을 자동 보관한다. 수집기 활성화 전에는 TRANSPORT_DISABLED다. 같은 scanId 재실행은 보관된 checkpoint로 상세 재읽기를 생략한다. `scan-status`, `scan-more`, `scan-skip`, `cancel`의 명시적 진행/실패 표시를 유지한다. 전체 목록 완료와 모든 계정 읽기 성공은 다르다.
+
+수집기가 활성화되어 있으면 접속 중인 계정의 스냅샷은 운영자 명령 없이도 모인다. 5분 보관 워커가 접속자를 한 명씩 돌며 거래·활동 보관 뒤에 UTC 하루 한 번 저장본 스냅샷(`trigger=AUTO_DAILY`)을 보낸다. 따라서 `StartAnalytics.cmd`의 다운로드에 플레이한 계정의 대원·장비·탐험 기록이 들어간다. 접속하지 않은 계정은 여전히 `accounts archive`로 훑는다. 분석기의 사용자·계정 화면은 스냅샷 목록과 별도로 사건·재화 일지·활동일·스냅샷 중 하나라도 있는 모든 계정을 최근 활동 순으로 보여 주며, 개요에는 관측된 계정 수가 나온다. 이벤트 수집(`ANALYTICS_CAPTURE_ENABLED`)은 기본값이 켜짐이다.
 
 `opsbulk run <jobId> <revision>`을 확인 실행하면 고정 대상 작업을 60초 간격 한 단계씩 자동 진행한다. 재시작 시 저장된 automatic 작업을 다시 찾고 매 단계 최신 권한과 감사를 확인한다. pause/resume, UNKNOWN 증거 대조, 템플릿 변경 거절, 명확한 사전 실패만 retry하는 경계를 유지한다. 증거 없는 UNKNOWN은 작업을 PAUSED로 남겨 반복 지급을 막는다. QUEUED는 수령 완료를 뜻하지 않는다.
 

@@ -34,6 +34,12 @@ class FeedbackRegression(unittest.TestCase):
             view={Run={},RequestPhase='IDLE',SendCommand=function(self) requests=requests+1; self.RequestPhase='PENDING' end}
             _ManualExplorationMapGraphPresenterLogic={GetRegisteredView=function() return view end}
             _SkillLoadoutUILogic={IsOpen=false}; _ExpeditionPresentationUILogic={}
+            _PlacementCombatDragLogic={Reset=function() end}
+            p:Install("default", {
+                GetGuardianPlacementCell=function() return 19 end,
+                GetScoutPlacementCell=function() return 27 end,
+                GetMagePlacementCell=function() return 35 end
+            })
             _HttpService={JSONEncode=function() return '[]' end}
             definitions={HIT_CRITICAL={priority=20,intensity=.35,durationMs=180,cooldownMs=80,mobileIntensityBp=7000,reducedMotionBp=0},
                 HIT_BOSS={priority=40,intensity=.55,durationMs=280,cooldownMs=120,mobileIntensityBp=7000,reducedMotionBp=0}}

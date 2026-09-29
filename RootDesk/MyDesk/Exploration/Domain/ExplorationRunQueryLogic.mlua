@@ -24,7 +24,11 @@ script ExplorationRunQueryLogic extends Logic
 		-- Provides the shared exploration query contract for GetNodeForRun.
 		if run ~= nil then
 			local node = run.frozenNodeLayout ~= nil and run.frozenNodeLayout[nodeId] or nil
-			if node ~= nil and _DimensionalInvasionDomainLogic:IsEroded(run, nodeId) then
+			-- Reads the persistent erosion marker inline (pure lookup of run.environment.erodedNodes)
+			-- to keep this query layer free of a content-module dependency; behavior is identical.
+			local erosionEnv = run.environment
+			local isEroded = erosionEnv ~= nil and erosionEnv.erodedNodes ~= nil and erosionEnv.erodedNodes[nodeId] ~= nil
+			if node ~= nil and isEroded then
 				local eroded = _AsyncSnapshotLogic:CopyValue(node)
 				eroded.eroded = true; eroded.nodeType = "MONSTER"; eroded.resourceSiteKind = "NONE"
 				eroded.encounterId = "DIMENSIONAL_INVASION_MONSTER"

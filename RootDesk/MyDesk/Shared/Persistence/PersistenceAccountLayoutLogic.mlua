@@ -1,0 +1,197 @@
+@Logic
+script PersistenceAccountLayoutLogic extends Logic
+
+	property boolean EnableBundleMigrations = true
+	property string BundleCodec = "ACCOUNT_BUNDLE_1"
+	property string PackedCodec = "ACCOUNT_BUNDLE_PACKED_8191_1"
+
+	@ExecSpace("ServerOnly")
+	method table Groups()
+		-- Logical component contracts remain independent; only these physical values are shared.
+		return { PlayerCore = { "PlayerCore", "Resources" },
+			QuestProgress = { "QuestProgress", "AchievementProgress", "GameplayFactOutbox" } }
+	end
+
+	@ExecSpace("ServerOnly")
+	method string Anchor(string key)
+		-- Unknown keys, receipts and exploration bodies pass through unchanged.
+		for anchor, members in pairs(self:Groups()) do
+			for _, domainKey in ipairs(members) do if domainKey == key then return anchor end end
+		end
+		return key
+	end
+
+	@ExecSpace("ServerOnly")
+	method string RenderJson(table node)
+		-- Reuse the bounded lexical parser to retain null, array/object identity and numeric lexemes.
+		if node.kind == 0 then return node.raw end
+		local parts = {}
+		for _, child in ipairs(node.items) do
+			if node.kind == 2 then table.insert(parts, child.key .. ":" .. self:RenderJson(child.value))
+			else table.insert(parts, self:RenderJson(child)) end
+		end
+		if node.kind == 2 then return "{" .. table.concat(parts, ",") .. "}" end
+		return "[" .. table.concat(parts, ",") .. "]"
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DecodeBundle(string raw, string anchor)
+		-- A recognized or unknown wrapper never falls back to abandoned legacy domainKey keys.
+		if raw == nil or raw == "" then return { ok = true, bundled = false } end
+		if type(raw) ~= "string" or #raw > 280000 then return { ok = false, code = "ACCOUNT_BUNDLE_LIMIT" } end
+		local parsed, envelope = pcall(function() return _HttpService:JSONDecode(raw) end)
+		if not parsed or type(envelope) ~= "table" then return { ok = false, code = "ACCOUNT_BUNDLE_JSON" } end
+		if envelope.storageCodec == nil then return { ok = true, bundled = false } end
+		if envelope.storageCodec == self.PackedCodec then
+			local expanded = _PersistenceTextKeyCodecLogic:DecodePacked8191(envelope, self.PackedCodec)
+			if not expanded.ok then return { ok = false, code = "ACCOUNT_BUNDLE_PACKED_" .. tostring(expanded.code) } end
+			raw = expanded.value
+			parsed, envelope = pcall(function() return _HttpService:JSONDecode(raw) end)
+		end
+		if not parsed or type(envelope) ~= "table" or envelope.storageCodec ~= self.BundleCodec
+			or envelope.schemaVersion ~= 1 or envelope.anchor ~= anchor or type(envelope.domains) ~= "table" then
+			return { ok = false, code = "ACCOUNT_BUNDLE_FORMAT" }
+		end
+		local tree = _PersistenceRecordShapeCodecLogic:ParseJson(raw)
+		if not tree.ok or tree.root.kind ~= 2 then return { ok = false, code = "ACCOUNT_BUNDLE_TREE" } end
+		local fields = {}
+		for _, field in ipairs(tree.root.items) do
+			if fields[field.key] ~= nil then return { ok = false, code = "ACCOUNT_BUNDLE_FIELDS" } end
+			fields[field.key] = field.value
+		end
+		local domains = fields['"domains"']
+		if #tree.root.items ~= 4 or fields['"schemaVersion"'] == nil or fields['"storageCodec"'] == nil
+			or fields['"anchor"'] == nil or domains == nil or domains.kind ~= 2 then
+			return { ok = false, code = "ACCOUNT_BUNDLE_FIELDS" }
+		end
+		local members = self:Groups()[anchor]
+		if members == nil or #domains.items ~= #members then return { ok = false, code = "ACCOUNT_BUNDLE_MEMBERS" } end
+		local expected, values = {}, {}
+		for _, key in ipairs(members) do expected['"' .. key .. '"'] = key end
+		for _, field in ipairs(domains.items) do
+			local key = expected[field.key]
+			if key == nil or values[key] ~= nil or field.value.kind ~= 2 then return { ok = false, code = "ACCOUNT_BUNDLE_MEMBERS" } end
+			local value = self:RenderJson(field.value)
+			local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(key)
+			if descriptor == nil or #value > descriptor.maxBytes then return { ok = false, code = "ACCOUNT_BUNDLE_MEMBER_LIMIT" } end
+			local succeeded, decoded = pcall(function() return _PersistencePayloadCodecLogic:DecodePayload(value, descriptor) end)
+			if not succeeded or not decoded.ok then return { ok = false, code = "ACCOUNT_BUNDLE_MEMBER_CODEC" } end
+			values[key] = value
+		end
+		return { ok = true, bundled = true, values = values }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Expand(table physical, table keys)
+		-- Expand only requested groups; read-only callers never hydrate, migrate or repair an account.
+		local values, bundles, inspected = {}, {}, {}
+		for _, key in ipairs(keys) do values[key] = physical[key] end
+		for _, key in ipairs(keys) do
+			local anchor = self:Anchor(key)
+			if self:Groups()[anchor] ~= nil and not inspected[anchor] then
+				inspected[anchor] = true
+				local decoded = self:DecodeBundle(physical[anchor], anchor)
+				if not decoded.ok then return decoded end
+				if decoded.bundled then
+					bundles[anchor] = true
+					for domainKey, raw in pairs(decoded.values) do values[domainKey] = raw end
+				end
+			end
+		end
+		local roots = {}
+		for _, key in ipairs(keys) do
+			if physical[key] ~= nil and (self:Anchor(key) == key or not bundles[self:Anchor(key)]) then table.insert(roots, key) end
+		end
+		local confirmed = {}
+		for key, raw in pairs(values) do confirmed[key] = raw end
+		return { ok = true, values = values, roots = roots, state = { bundles = bundles, confirmed = confirmed } }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table InspectionKeys(table keys)
+		-- Include anchors for partial operator queries; legacy keys remain in the same single BatchGet.
+		local result, seen = {}, {}
+		for _, key in ipairs(keys) do
+			for _, candidate in ipairs({ key, self:Anchor(key) }) do
+				if not seen[candidate] then table.insert(result, candidate) seen[candidate] = true end
+			end
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MigrationKeys(table state)
+		-- The switch stops new conversions only. Existing bundles remain authoritative on rollback.
+		local keys = {}
+		if self.EnableBundleMigrations then
+			for anchor, members in pairs(self:Groups()) do
+				if not state.bundles[anchor] then for _, key in ipairs(members) do table.insert(keys, key) end end
+			end
+		end
+		table.sort(keys)
+		return keys
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Prepare(table state, table values, table keys, boolean migrate)
+		-- Never read live components for unselected members. Carry immutable confirmed bytes instead.
+		if state == nil or type(state.confirmed) ~= "table" or type(state.bundles) ~= "table" then
+			return { ok = false, code = "ACCOUNT_LAYOUT_NOT_LOADED" }
+		end
+		local bundled, selected, physical, physicalKeys, seen = {}, {}, {}, {}, {}
+		for anchor, _ in pairs(self:Groups()) do
+			bundled[anchor] = state.bundles[anchor] == true or (migrate and self.EnableBundleMigrations)
+		end
+		for _, key in ipairs(keys) do
+			if type(values[key]) ~= "string" or values[key] == "" then return { ok = false, code = "ACCOUNT_LAYOUT_VALUE_MISSING" } end
+			selected[key] = values[key]
+		end
+		local mapping = {}
+		for _, key in ipairs(keys) do
+			local anchor = self:Anchor(key)
+			local target = bundled[anchor] and anchor or key
+			mapping[key] = target
+			if not seen[target] then
+				seen[target] = true
+				table.insert(physicalKeys, target)
+				if bundled[anchor] then
+					local parts = {}
+					for _, domainKey in ipairs(self:Groups()[anchor]) do
+						local raw = selected[domainKey] or state.confirmed[domainKey]
+						if type(raw) ~= "string" or raw == "" then return { ok = false, code = "ACCOUNT_LAYOUT_BASE_MISSING" } end
+						local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(domainKey)
+						if descriptor == nil or #raw > descriptor.maxBytes then return { ok = false, code = "ACCOUNT_BUNDLE_MEMBER_LIMIT" } end
+						table.insert(parts, '"' .. domainKey .. '":' .. raw)
+					end
+					local raw = '{"schemaVersion":1,"storageCodec":"' .. self.BundleCodec
+						.. '","anchor":"' .. anchor .. '","domains":{' .. table.concat(parts, ",") .. '}}'
+					if #raw > 280000 then return { ok = false, code = "ACCOUNT_BUNDLE_LIMIT" } end
+					if #raw > 4000 then
+						local packed = _PersistenceTextKeyCodecLogic:TryEncodePacked8191(raw, self.PackedCodec)
+						if packed.ok and packed.selected and math.ceil(#packed.value / 4000) < math.ceil(#raw / 4000) then raw = packed.value end
+					end
+					physical[target] = raw
+				else physical[target] = selected[key] end
+			end
+		end
+		return { ok = true, values = physical, keys = physicalKeys, mapping = mapping,
+			selected = selected, bundles = bundled }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Acknowledge(table state, table prepared, any successKeys)
+		-- Translate native physical ACKs to only the selected logical generations of this exact write.
+		local succeeded, logical = {}, {}
+		if successKeys ~= nil then for index = 1, #successKeys do succeeded[successKeys[index]] = true end end
+		for key, raw in pairs(prepared.selected) do
+			local target = prepared.mapping[key]
+			if succeeded[target] and _PersistenceDomainRegistryLogic:GetDescriptor(key) ~= nil then
+				state.confirmed[key] = raw
+				if prepared.bundles[target] then state.bundles[target] = true end
+				table.insert(logical, key)
+			end
+		end
+		return logical
+	end
+
+end

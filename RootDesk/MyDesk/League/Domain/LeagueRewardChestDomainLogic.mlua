@@ -1,0 +1,187 @@
+@Logic
+script LeagueRewardChestDomainLogic extends Logic
+
+	property string DataSetName = "LeagueRewardChestData"
+
+	property integer MaxSlotCount = 3
+
+	property table CachedRewards = nil
+
+	property table CachedRewardsById = nil
+
+	property integer CachedTotalWeight = 0
+
+	property boolean IsReady = false
+
+	property string LastErrorCode = ""
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Loads the league reward chest table so a broken row is reported before any match settles.
+		if self:EnsureLoaded() then
+			log("DE-LEAGUE REWARD_CHEST_CATALOG_OK rewards=" .. tostring(#self.CachedRewards)
+				.. " totalWeight=" .. tostring(self.CachedTotalWeight)
+				.. " slots=" .. tostring(self:GetSlotCount()))
+		else
+			log_error("DE-LEAGUE REWARD_CHEST_CATALOG_INVALID code=" .. tostring(self.LastErrorCode))
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean FailLoad(string code)
+		-- Marks the chest catalog unusable so no settlement rolls from partial data.
+		self.IsReady = false
+		self.LastErrorCode = code
+		self.CachedRewards = nil
+		self.CachedRewardsById = nil
+		self.CachedTotalWeight = 0
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean EnsureLoaded()
+		-- Parses enabled chest rewards; only gold or wallet ledger items may be granted by a chest.
+		if self.IsReady and self.CachedRewards ~= nil then
+			return true
+		end
+		local handle = _DataService:GetTable(self.DataSetName)
+		if handle == nil then
+			return self:FailLoad("LEAGUE_REWARD_CHEST_DATASET_MISSING")
+		end
+		if not _DataSetManifestCatalogLogic:HasDeclaredRows(handle, self.DataSetName) then
+			return self:FailLoad("LEAGUE_REWARD_CHEST_DATASET_ROWS")
+		end
+		local rewards = {}
+		local byId = {}
+		local total = 0
+		for row = 1, handle:GetRowCount() do
+			if handle:GetCell(row, "enabled") == "true" then
+				local reward = {
+					rewardId = handle:GetCell(row, "rewardId") or "",
+					itemId = handle:GetCell(row, "itemId") or "",
+					amount = tonumber(handle:GetCell(row, "amount")) or 0,
+					weight = tonumber(handle:GetCell(row, "weight")) or 0,
+					labelKey = handle:GetCell(row, "labelKey") or "",
+					iconRuid = handle:GetCell(row, "iconRuid") or ""
+				}
+				local store = _ResourceLedgerCatalogLogic:GetStore(reward.itemId)
+				if reward.rewardId == "" or byId[reward.rewardId] ~= nil or reward.labelKey == ""
+					or not _MasterDataValueLogic:IsInteger(reward.amount) or reward.amount < 1
+					or not _MasterDataValueLogic:IsInteger(reward.weight) or reward.weight < 1 then
+					return self:FailLoad("LEAGUE_REWARD_CHEST_ROW_INVALID")
+				end
+				if store ~= "GOLD" and store ~= "WALLET" then
+					return self:FailLoad("LEAGUE_REWARD_CHEST_ITEM_STORE_INVALID")
+				end
+				if reward.itemId == "expedition_token" then
+					return self:FailLoad("LEAGUE_REWARD_CHEST_ITEM_FORBIDDEN")
+				end
+				reward.store = store
+				total = total + reward.weight
+				table.insert(rewards, reward)
+				byId[reward.rewardId] = reward
+			end
+		end
+		if #rewards < 1 or total < 1 then
+			return self:FailLoad("LEAGUE_REWARD_CHEST_EMPTY")
+		end
+		self.CachedRewards = rewards
+		self.CachedRewardsById = byId
+		self.CachedTotalWeight = total
+		self.IsReady = true
+		self.LastErrorCode = "OK"
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FindItemPresentation(string itemId)
+		-- Returns the authored name key and icon of the first chest row paying this item so other league reward views match.
+		if not self:EnsureLoaded() then
+			return nil
+		end
+		for _, reward in ipairs(self.CachedRewards) do
+			if reward.itemId == itemId and reward.iconRuid ~= "" then
+				return { labelKey = reward.labelKey, iconRuid = reward.iconRuid }
+			end
+		end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetSlotCount()
+		-- Reads the chest count from the league rules; the settlement screen carries three chest slots.
+		local count = _LeagueCatalogLogic:GetRuleInteger("REWARD_CHEST_COUNT")
+		if count < 1 or count > self.MaxSlotCount then
+			return 0
+		end
+		return count
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RollOneReward()
+		-- Draws one reward by weight from the server random source; the client never sees the roll.
+		local roll = math.floor(_UtilLogic:RandomDouble() * self.CachedTotalWeight)
+		local cursor = 0
+		for _, reward in ipairs(self.CachedRewards) do
+			cursor = cursor + reward.weight
+			if roll < cursor then
+				return reward
+			end
+		end
+		return self.CachedRewards[#self.CachedRewards]
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Roll()
+		-- Fixes every chest's content at settlement time so reopening, reconnecting, or retrying cannot reroll.
+		if not self:EnsureLoaded() then
+			log_error("DE-LEAGUE REWARD_CHEST_ROLL_SKIPPED code=" .. tostring(self.LastErrorCode))
+			return nil
+		end
+		local count = self:GetSlotCount()
+		if count < 1 then
+			log_error("DE-LEAGUE REWARD_CHEST_ROLL_SKIPPED code=LEAGUE_REWARD_CHEST_COUNT_INVALID")
+			return nil
+		end
+		local slots = {}
+		for slot = 1, count do
+			local reward = self:RollOneReward()
+			table.insert(slots, { slot = slot, rewardId = reward.rewardId, itemId = reward.itemId,
+				amount = reward.amount })
+		end
+		return { schemaVersion = 1, grantOperationId = "league-chest:" .. _UtilLogic:NewGuid(),
+			slots = slots, pickedSlot = 0, pickedAtUtcMs = 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasUnopenedChest(table settlement)
+		-- Reports whether a settlement still owes the player one chest pick before it can be acknowledged.
+		local chest = settlement ~= nil and settlement.rewardChest or nil
+		return type(chest) == "table" and type(chest.slots) == "table" and #chest.slots > 0
+			and (tonumber(chest.pickedSlot) or 0) < 1
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildView(table chest)
+		-- Hides every chest's content until one is opened, then reveals all slots for the missed-reward display.
+		if type(chest) ~= "table" or type(chest.slots) ~= "table" or #chest.slots < 1 then
+			return { available = false }
+		end
+		local pickedSlot = tonumber(chest.pickedSlot) or 0
+		if pickedSlot < 1 then
+			return { available = true, count = #chest.slots, picked = false, pickedSlot = 0 }
+		end
+		self:EnsureLoaded()
+		local slots = {}
+		for _, entry in ipairs(chest.slots) do
+			local reward = self.CachedRewardsById ~= nil and self.CachedRewardsById[entry.rewardId or ""] or nil
+			table.insert(slots, { slot = entry.slot or 0, rewardId = entry.rewardId or "",
+				itemId = entry.itemId or "", amount = entry.amount or 0,
+				labelKey = reward ~= nil and reward.labelKey or "",
+				iconRuid = reward ~= nil and reward.iconRuid or "",
+				picked = (entry.slot or 0) == pickedSlot })
+		end
+		return { available = true, count = #chest.slots, picked = true, pickedSlot = pickedSlot, slots = slots }
+	end
+
+end

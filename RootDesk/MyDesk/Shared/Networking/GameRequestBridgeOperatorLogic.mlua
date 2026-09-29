@@ -26,7 +26,8 @@ script GameRequestBridgeOperatorLogic extends Logic
 			elseif kind == "flags" then table.insert(encoded, "{\"flagId\":" .. _GameRequestBridgeSupportLogic:JsonString(row.flagId or "") .. ",\"value\":" .. _GameRequestBridgeSupportLogic:JsonString(row.value or "") .. ",\"clientSync\":" .. _GameRequestBridgeSupportLogic:JsonBoolean(row.clientSync == true) .. "}")
 			elseif kind == "messages" then table.insert(encoded, "{\"messageId\":" .. _GameRequestBridgeSupportLogic:JsonString(row.messageId or "") .. ",\"message\":" .. _GameRequestBridgeSupportLogic:JsonString(row.message or "") .. ",\"priority\":" .. _GameRequestBridgeSupportLogic:JsonNumber(row.priority) .. ",\"startUtcMs\":" .. _GameRequestBridgeSupportLogic:JsonNumber(row.startUtcMs) .. ",\"endUtcMs\":" .. _GameRequestBridgeSupportLogic:JsonNumber(row.endUtcMs) .. ",\"intervalSeconds\":" .. _GameRequestBridgeSupportLogic:JsonNumber(row.intervalSeconds) .. ",\"showSeconds\":" .. _GameRequestBridgeSupportLogic:JsonNumber(row.showSeconds) .. ",\"enabled\":" .. _GameRequestBridgeSupportLogic:JsonBoolean(row.enabled == true) .. "}")
 			elseif kind == "campaigns" then table.insert(encoded, "{\"campaignId\":" .. _GameRequestBridgeSupportLogic:JsonString(row.campaignId or "") .. ",\"templateId\":" .. _GameRequestBridgeSupportLogic:JsonString(row.templateId or "") .. ",\"createdAtUtcMs\":" .. _GameRequestBridgeSupportLogic:JsonNumber(row.createdAtUtcMs) .. ",\"revoked\":" .. _GameRequestBridgeSupportLogic:JsonBoolean(row.revoked == true) .. "}")
-			elseif kind == "audit" then table.insert(encoded, "{\"recordId\":" .. _GameRequestBridgeSupportLogic:JsonString(row.recordId or "") .. ",\"action\":" .. _GameRequestBridgeSupportLogic:JsonString(row.action or "") .. ",\"target\":" .. _GameRequestBridgeSupportLogic:JsonString(row.target or "") .. ",\"ok\":" .. _GameRequestBridgeSupportLogic:JsonBoolean(row.ok == true) .. ",\"code\":" .. _GameRequestBridgeSupportLogic:JsonString(row.code or "") .. ",\"atUtcMs\":" .. _GameRequestBridgeSupportLogic:JsonNumber(row.atUtcMs) .. "}") end
+			elseif kind == "audit" then table.insert(encoded, "{\"recordId\":" .. _GameRequestBridgeSupportLogic:JsonString(row.recordId or "") .. ",\"action\":" .. _GameRequestBridgeSupportLogic:JsonString(row.action or "") .. ",\"target\":" .. _GameRequestBridgeSupportLogic:JsonString(row.target or "") .. ",\"ok\":" .. _GameRequestBridgeSupportLogic:JsonBoolean(row.ok == true) .. ",\"code\":" .. _GameRequestBridgeSupportLogic:JsonString(row.code or "") .. ",\"atUtcMs\":" .. _GameRequestBridgeSupportLogic:JsonNumber(row.atUtcMs) .. "}")
+			elseif kind == "mailTemplates" then table.insert(encoded, "{\"templateId\":" .. _GameRequestBridgeSupportLogic:JsonString(row.templateId or "") .. ",\"title\":" .. _GameRequestBridgeSupportLogic:JsonString(row.title or "") .. ",\"message\":" .. _GameRequestBridgeSupportLogic:JsonString(row.message or "") .. ",\"sender\":" .. _GameRequestBridgeSupportLogic:JsonString(row.sender or "") .. ",\"retentionDays\":" .. _GameRequestBridgeSupportLogic:JsonNumber(row.retentionDays) .. ",\"attachmentJson\":" .. _GameRequestBridgeSupportLogic:JsonString(row.attachmentJson or "{}") .. "}") end
 		end
 		return "[" .. table.concat(encoded, ",") .. "]"
 	end
@@ -41,7 +42,8 @@ script GameRequestBridgeOperatorLogic extends Logic
 			.. ",\"flags\":" .. self:EncodeAdminArray("flags", admin.flags)
 			.. ",\"messages\":" .. self:EncodeAdminArray("messages", admin.messages)
 			.. ",\"campaigns\":" .. self:EncodeAdminArray("campaigns", admin.campaigns)
-			.. ",\"audit\":" .. self:EncodeAdminArray("audit", admin.audit) .. "}" end
+			.. ",\"audit\":" .. self:EncodeAdminArray("audit", admin.audit)
+			.. ",\"mailTemplates\":" .. self:EncodeAdminArray("mailTemplates", admin.mailTemplates) .. "}" end
 		return "{\"candidates\":" .. self:EncodeCandidates(resolved.candidates) .. ",\"admin\":" .. adminJson .. "}"
 	end
 
@@ -50,7 +52,7 @@ script GameRequestBridgeOperatorLogic extends Logic
 		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
 		if authCode ~= "OK" then bridge:SendTrackedResult("ExecuteOperatorCommand", false, authCode, "", "", 0, clientActionId, userId) return end
 		local result = nil
-		if not _OperationalFlagLogic:IsFeatureEnabled("OPERATOR_CONSOLE_ENABLED") then
+		if not _OperationalFlagBridgeValidatorLogic:IsFeatureEnabled("OPERATOR_CONSOLE_ENABLED") then
 			result = { ok = false, code = "FEATURE_DISABLED", payloadJson = "{}", version = 2 }
 		else
 			result = _OperatorCommandLogic:ExecuteForUser(userId, commandText)
@@ -134,6 +136,15 @@ script GameRequestBridgeOperatorLogic extends Logic
 		if authCode ~= "OK" then bridge:SendTrackedResult("CancelOperatorOperation", false, authCode, "", "", 0, clientActionId, userId) return end
 		local result = _OperatorOperationLogic:Cancel(userId, operationId, reason)
 		bridge:SendTrackedResult("CancelOperatorOperation", result.ok == true, result.code or "UNKNOWN", "", bridge:EncodeJsonSafe(result), 1, clientActionId, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ResumeOperation(GameRequestBridgeComponent bridge, string userId, string operationId, string requestId)
+		-- Keep mutation authorization and the domain's actor/capability/receipt guards.
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, requestId)
+		if authCode ~= "OK" then bridge:SendTrackedResult("ResumeOperatorOperation", false, authCode, "", "", 0, requestId, userId) return end
+		local result = _OperatorOperationLogic:Resume(userId, operationId)
+		bridge:SendTrackedResult("ResumeOperatorOperation", result.ok == true, result.code or "UNKNOWN", "", bridge:EncodeJsonSafe(result), 1, requestId, userId)
 	end
 
 	@ExecSpace("ServerOnly")

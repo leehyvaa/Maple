@@ -1,0 +1,441 @@
+@Logic
+script LeagueStandingsTransitionAnimatorLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	property string AnimState = "IDLE" -- "IDLE", "RUNNING", "DONE"
+
+	@ExecSpace("ClientOnly")
+	property table ActiveTimers = {}
+
+	@ExecSpace("ClientOnly")
+	property table RowBindings = {}
+
+	@ExecSpace("ClientOnly")
+	property any OnCompleteCallback = nil
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Confirms standings transition animator logic ready on client.
+		log("DE-LEAGUE STANDINGS_ANIMATOR_READY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method number SlotY(integer rank)
+		-- Calculates the vertical center position inside StandingsPanel for a given rank slot (1..12).
+		local clampedRank = math.max(1, math.min(12, rank or 1))
+		return 280 - (clampedRank - 1) * 52
+	end
+
+	@ExecSpace("ClientOnly")
+	method table GetZoneColor(integer rank, table tierConfig)
+		-- Returns the zone indicator color {r, g, b, a} for a given ranking tier cutoff.
+		local direct = tierConfig ~= nil and (tierConfig.promoteDirectRank or 0) or 0
+		local playoffTo = tierConfig ~= nil and (tierConfig.playoffToRank or 0) or 0
+		local relegateFrom = tierConfig ~= nil and (tierConfig.relegateFromRank or 0) or 0
+		local hasRelegation = tierConfig ~= nil and tierConfig.hasRelegation == true
+
+		if direct > 0 and rank <= direct then
+			return { r = 1.0, g = 0.84, b = 0.0, a = 1.0 } -- Gold (Direct Promotion)
+		elseif playoffTo > 0 and rank <= playoffTo then
+			return { r = 0.2, g = 0.75, b = 1.0, a = 1.0 } -- Cyan (Playoff)
+		elseif hasRelegation and relegateFrom > 0 and rank >= relegateFrom then
+			return { r = 0.95, g = 0.26, b = 0.21, a = 1.0 } -- Red (Relegation)
+		else
+			return { r = 0.6, g = 0.6, b = 0.6, a = 0.6 } -- Muted Gray (Stay)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearTimers()
+		-- Cancels all pending transition animation timers.
+		for _, timerId in ipairs(self.ActiveTimers) do
+			if timerId > 0 then
+				_TimerService:ClearTimer(timerId)
+			end
+		end
+		self.ActiveTimers = {}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Prepare(table rowEntities, table transitionRows, table tierConfig)
+		-- Binds rows to their initial pre-round positions, scores, and indicators.
+		self:Cancel()
+		self.AnimState = "IDLE"
+		self.RowBindings = {}
+
+		local rows = transitionRows or {}
+		for i = 1, 12 do
+			local entity = rowEntities[i]
+			local data = rows[i]
+			if isvalid(entity) and data ~= nil then
+				local binding = {
+					entity = entity,
+					data = data,
+					rowIndex = i,
+					beforeRank = data.beforeRank or data.afterRank or i,
+					afterRank = data.afterRank or i,
+					beforePoints = data.beforePoints or 0,
+					afterPoints = data.afterPoints or 0,
+					beforePerformance = data.beforePerformance or 0,
+					afterPerformance = data.afterPerformance or 0,
+					gainedPoints = data.gainedPoints or 0,
+					gainedPerformance = data.gainedPerformance or 0,
+					rankDelta = data.rankDelta or 0,
+					isPlayer = data.isPlayer == true,
+					matchGroup = data.matchGroup or "NONE",
+					-- A fixed label (e.g. playoff "2/3") replaces the rolling points column when supplied.
+					pointsLabel = data.pointsLabel
+				}
+				table.insert(self.RowBindings, binding)
+				self:ApplyInitialRowState(binding, tierConfig)
+			elseif isvalid(entity) then
+				entity.Enable = false
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ResolveTeamName(table entry, integer index)
+		-- Resolves a real expedition name first, then the generated team catalog key, then a safe fallback.
+		local name = tostring(entry ~= nil and entry.displayName or "")
+		if name == "" and entry ~= nil and entry.teamNameId ~= nil and entry.teamNameId ~= "" then
+			name = _PresentationCopyCatalogLogic:ContentText("league_team", entry.teamNameId, entry.teamNameId)
+		end
+		if name == "" then
+			name = tostring(entry ~= nil and (entry.teamId or entry.teamIndex or index) or index)
+		end
+		return name
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyInitialRowState(table b, table tierConfig)
+		-- Sets the row entity's visual components to pre-round values and initial slot position.
+		local entity = b.entity
+		entity.Enable = true
+
+		-- Position at SlotY(beforeRank)
+		if entity.UITransformComponent ~= nil then
+			local pos = entity.UITransformComponent.anchoredPosition
+			pos.y = self:SlotY(b.beforeRank)
+			entity.UITransformComponent.anchoredPosition = pos
+		end
+
+		-- Rank text (beforeRank)
+		local rankText = entity:GetChildByName("RankText")
+		if isvalid(rankText) and rankText.TextGUIRendererComponent ~= nil then
+			local rankUnit = _PresentationCopyCatalogLogic:Text("ui.league.035")
+			rankText.TextGUIRendererComponent.Text = tostring(b.beforeRank) .. rankUnit
+			rankText.TextGUIRendererComponent.FontColor = b.beforeRank == 1
+				and Color(1.0, 0.84, 0.0, 1.0) or Color(0.2, 0.15, 0.1, 1.0)
+		end
+
+		-- Emblem
+		local emblem = entity:GetChildByName("Emblem")
+		if isvalid(emblem) and emblem.SpriteGUIRendererComponent ~= nil then
+			local ruid = _LeagueEmblemCatalogLogic:GetEmblemRuid(tostring(b.data.emblemId or ""))
+			if ruid ~= "" then
+				emblem.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid)
+			end
+		end
+
+		-- Team Name
+		local teamName = entity:GetChildByName("TeamNameText")
+		if isvalid(teamName) and teamName.TextGUIRendererComponent ~= nil then
+			teamName.TextGUIRendererComponent.Text = self:ResolveTeamName(b.data, b.rowIndex or b.afterRank)
+		end
+
+		-- Match Group Badge
+		local groupBadge = entity:GetChildByName("MatchGroupBadge")
+		if isvalid(groupBadge) then
+			local groupLabel = groupBadge:GetChildByName("Text")
+			if isvalid(groupLabel) and groupLabel.TextGUIRendererComponent ~= nil then
+				local labelKey = b.matchGroup == "PLAYER" and "ui.league.045" or "ui.league.046"
+				groupLabel.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(labelKey)
+			end
+		end
+
+		-- Points
+		local pointsText = entity:GetChildByName("PointsText")
+		if isvalid(pointsText) and pointsText.TextGUIRendererComponent ~= nil then
+			pointsText.TextGUIRendererComponent.Text = b.pointsLabel ~= nil and tostring(b.pointsLabel)
+				or (tostring(b.beforePoints) .. "P")
+		end
+
+		-- Points Gain
+		local pointsGain = entity:GetChildByName("PointsGainText")
+		if isvalid(pointsGain) and pointsGain.TextGUIRendererComponent ~= nil then
+			pointsGain.TextGUIRendererComponent.Text = b.gainedPoints > 0 and ("+" .. tostring(b.gainedPoints) .. "P") or ""
+			pointsGain.Enable = false
+		end
+
+		-- Performance Score
+		local perfText = entity:GetChildByName("PerformanceText")
+		if isvalid(perfText) and perfText.TextGUIRendererComponent ~= nil then
+			perfText.TextGUIRendererComponent.Text = tostring(b.beforePerformance)
+		end
+
+		-- Performance Gain
+		local perfGain = entity:GetChildByName("PerformanceGainText")
+		if isvalid(perfGain) and perfGain.TextGUIRendererComponent ~= nil then
+			perfGain.TextGUIRendererComponent.Text = b.gainedPerformance > 0 and ("+" .. tostring(b.gainedPerformance)) or ""
+			perfGain.Enable = false
+		end
+
+		-- Delta Badge (initial "-")
+		local deltaBadge = entity:GetChildByName("DeltaBadge")
+		if isvalid(deltaBadge) then
+			local deltaText = deltaBadge:GetChildByName("DeltaText")
+			if isvalid(deltaText) and deltaText.TextGUIRendererComponent ~= nil then
+				deltaText.TextGUIRendererComponent.Text = "-"
+				deltaText.TextGUIRendererComponent.FontColor = Color(0.5, 0.5, 0.5, 1.0)
+			end
+			local arrow = deltaBadge:GetChildByName("DeltaArrowText")
+			if isvalid(arrow) and arrow.TextGUIRendererComponent ~= nil then
+				arrow.TextGUIRendererComponent.Text = "-"
+				arrow.TextGUIRendererComponent.FontColor = Color(0.5, 0.5, 0.5, 1.0)
+			end
+			local num = deltaBadge:GetChildByName("DeltaNumberText")
+			if isvalid(num) and num.TextGUIRendererComponent ~= nil then
+				num.TextGUIRendererComponent.Text = ""
+			end
+		end
+
+		-- Player Highlight
+		local highlight = entity:GetChildByName("PlayerHighlight")
+		if isvalid(highlight) then
+			highlight.Enable = b.isPlayer == true
+		end
+
+		-- Zone Indicator
+		local zone = entity:GetChildByName("ZoneIndicator")
+		if isvalid(zone) and zone.SpriteGUIRendererComponent ~= nil then
+			local col = self:GetZoneColor(b.beforeRank, tierConfig)
+			zone.SpriteGUIRendererComponent.Color = Color(col.r, col.g, col.b, col.a)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlayAnimation(table tierConfig, any onComplete)
+		-- Orchestrates the 2-phase sequence: 1.2s count-up followed by 0.6s row translation.
+		self.OnCompleteCallback = onComplete
+
+		if _ClientDisplaySettingsLogic:IsReducedMotion() then
+			self:CompleteOnce(tierConfig)
+			return
+		end
+
+		self.AnimState = "RUNNING"
+
+		-- Phase 1: Show Gain Badges & Roll Counts (0.0s - 1.2s)
+		for _, b in ipairs(self.RowBindings) do
+			local entity = b.entity
+			if isvalid(entity) then
+				local pointsGain = entity:GetChildByName("PointsGainText")
+				if isvalid(pointsGain) and b.gainedPoints > 0 then
+					pointsGain.Enable = true
+				end
+				local perfGain = entity:GetChildByName("PerformanceGainText")
+				if isvalid(perfGain) and b.gainedPerformance > 0 then
+					perfGain.Enable = true
+				end
+
+				local pointsText = entity:GetChildByName("PointsText")
+				if isvalid(pointsText) and pointsText.TextGUIRendererComponent ~= nil and b.pointsLabel == nil then
+					_UIMotionLogic:CountUp(pointsText.TextGUIRendererComponent, b.beforePoints, b.afterPoints, 1.2, {
+						suffix = "P"
+					})
+				end
+
+				local perfText = entity:GetChildByName("PerformanceText")
+				if isvalid(perfText) and perfText.TextGUIRendererComponent ~= nil then
+					_UIMotionLogic:CountUp(perfText.TextGUIRendererComponent, b.beforePerformance, b.afterPerformance, 1.2, nil)
+				end
+			end
+		end
+
+		-- Phase 2: Slide Rows to New Ranking Slots (Starts at 1.4s)
+		local t1 = _TimerService:SetTimerOnce(function()
+			self:StartRowSlideAnimation(tierConfig)
+		end, 1.4)
+		table.insert(self.ActiveTimers, t1)
+
+		-- Phase 3: Fallback Completion (at 2.2s)
+		local t2 = _TimerService:SetTimerOnce(function()
+			self:CompleteOnce(tierConfig)
+		end, 2.2)
+		table.insert(self.ActiveTimers, t2)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StartRowSlideAnimation(table tierConfig)
+		-- Smoothly interpolates the vertical position of all moving row entities.
+		local preset = _UIMotionPresetCatalogLogic:Get("LEAGUE_RANK_SHIFT")
+		local duration = preset ~= nil and preset.durationSeconds or 0.6
+		local easeKind = preset ~= nil and preset.easeKind or "IN_OUT_CUBIC"
+		local startTime = _UtilLogic.ElapsedSeconds
+
+		local slideTimer = 0
+		slideTimer = _TimerService:SetTimerRepeat(function()
+			local elapsed = math.max(0, _UtilLogic.ElapsedSeconds - startTime)
+			local progress = math.min(1.0, elapsed / duration)
+			local eased = _UIMotionRunnerSupportLogic:Ease(easeKind, progress)
+
+			for _, b in ipairs(self.RowBindings) do
+				local entity = b.entity
+				if isvalid(entity) and entity.UITransformComponent ~= nil then
+					local startY = self:SlotY(b.beforeRank)
+					local targetY = self:SlotY(b.afterRank)
+					local currentY = startY + (targetY - startY) * eased
+					local pos = entity.UITransformComponent.anchoredPosition
+					pos.y = currentY
+					entity.UITransformComponent.anchoredPosition = pos
+				end
+			end
+
+			if progress >= 1.0 then
+				self:CompleteOnce(tierConfig)
+			end
+		end, 1 / 60)
+
+		table.insert(self.ActiveTimers, slideTimer)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CompleteOnce(table tierConfig)
+		-- Concludes animation sequence idempotently with a single callback dispatch.
+		if self.AnimState == "DONE" then
+			return
+		end
+
+		self:ClearTimers()
+		self:FinalizeRowBadges(tierConfig)
+		self.AnimState = "DONE"
+
+		local callback = self.OnCompleteCallback
+		self.OnCompleteCallback = nil
+		if callback ~= nil then
+			callback()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FinalizeRowBadges(table tierConfig)
+		-- Snaps all row texts, rank numbers, delta badges, and zone indicators to final post-settlement values.
+		for _, b in ipairs(self.RowBindings) do
+			local entity = b.entity
+			if isvalid(entity) then
+				-- Final Position
+				if entity.UITransformComponent ~= nil then
+					local pos = entity.UITransformComponent.anchoredPosition
+					pos.y = self:SlotY(b.afterRank)
+					entity.UITransformComponent.anchoredPosition = pos
+				end
+
+				-- Final Rank Text
+				local rankText = entity:GetChildByName("RankText")
+				if isvalid(rankText) and rankText.TextGUIRendererComponent ~= nil then
+					local rankUnit = _PresentationCopyCatalogLogic:Text("ui.league.035")
+					rankText.TextGUIRendererComponent.Text = tostring(b.afterRank) .. rankUnit
+					rankText.TextGUIRendererComponent.FontColor = b.afterRank == 1
+						and Color(1.0, 0.84, 0.0, 1.0) or Color(0.2, 0.15, 0.1, 1.0)
+				end
+
+				-- Final Points & Performance
+				local pointsText = entity:GetChildByName("PointsText")
+				if isvalid(pointsText) and pointsText.TextGUIRendererComponent ~= nil then
+					_UIMotionLogic:CancelCountUp(pointsText.TextGUIRendererComponent)
+					pointsText.TextGUIRendererComponent.Text = b.pointsLabel ~= nil and tostring(b.pointsLabel)
+						or (tostring(b.afterPoints) .. "P")
+				end
+
+				local perfText = entity:GetChildByName("PerformanceText")
+				if isvalid(perfText) and perfText.TextGUIRendererComponent ~= nil then
+					_UIMotionLogic:CancelCountUp(perfText.TextGUIRendererComponent)
+					perfText.TextGUIRendererComponent.Text = tostring(b.afterPerformance)
+				end
+
+				-- Delta Badge
+				local deltaBadge = entity:GetChildByName("DeltaBadge")
+				if isvalid(deltaBadge) then
+					local deltaText = deltaBadge:GetChildByName("DeltaText")
+					if isvalid(deltaText) and deltaText.TextGUIRendererComponent ~= nil then
+						if b.rankDelta > 0 then
+							deltaText.TextGUIRendererComponent.Text = "▲ " .. tostring(b.rankDelta)
+							deltaText.TextGUIRendererComponent.FontColor = Color(0.18, 0.8, 0.44, 1.0) -- Green
+						elseif b.rankDelta < 0 then
+							deltaText.TextGUIRendererComponent.Text = "▼ " .. tostring(math.abs(b.rankDelta))
+							deltaText.TextGUIRendererComponent.FontColor = Color(0.95, 0.26, 0.21, 1.0) -- Red
+						else
+							deltaText.TextGUIRendererComponent.Text = "-"
+							deltaText.TextGUIRendererComponent.FontColor = Color(0.5, 0.5, 0.5, 1.0)
+						end
+					end
+					local arrow = deltaBadge:GetChildByName("DeltaArrowText")
+					local num = deltaBadge:GetChildByName("DeltaNumberText")
+					if isvalid(arrow) and arrow.TextGUIRendererComponent ~= nil and isvalid(num) and num.TextGUIRendererComponent ~= nil then
+						if b.rankDelta > 0 then
+							arrow.TextGUIRendererComponent.Text = "▲"
+							arrow.TextGUIRendererComponent.FontColor = Color(0.18, 0.8, 0.44, 1.0) -- Green
+							num.TextGUIRendererComponent.Text = tostring(b.rankDelta)
+							num.TextGUIRendererComponent.FontColor = Color(0.18, 0.8, 0.44, 1.0)
+						elseif b.rankDelta < 0 then
+							arrow.TextGUIRendererComponent.Text = "▼"
+							arrow.TextGUIRendererComponent.FontColor = Color(0.95, 0.26, 0.21, 1.0) -- Red
+							num.TextGUIRendererComponent.Text = tostring(math.abs(b.rankDelta))
+							num.TextGUIRendererComponent.FontColor = Color(0.95, 0.26, 0.21, 1.0)
+						else
+							arrow.TextGUIRendererComponent.Text = "-"
+							arrow.TextGUIRendererComponent.FontColor = Color(0.5, 0.5, 0.5, 1.0)
+							num.TextGUIRendererComponent.Text = ""
+						end
+					end
+				end
+
+				-- Final Zone Indicator
+				local zone = entity:GetChildByName("ZoneIndicator")
+				if isvalid(zone) and zone.SpriteGUIRendererComponent ~= nil then
+					local col = self:GetZoneColor(b.afterRank, tierConfig)
+					zone.SpriteGUIRendererComponent.Color = Color(col.r, col.g, col.b, col.a)
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SnapToFinal(table tierConfig)
+		-- Instantly finishes the animation and renders final standings values.
+		self:Cancel()
+		self:FinalizeRowBadges(tierConfig)
+		self.AnimState = "DONE"
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Cancel()
+		-- Cancels all active timers, count-up animations, and resets state.
+		self:ClearTimers()
+
+		for _, b in ipairs(self.RowBindings) do
+			if isvalid(b.entity) then
+				local points = b.entity:GetChildByName("PointsText")
+				if isvalid(points) and points.TextGUIRendererComponent ~= nil then
+					_UIMotionLogic:CancelCountUp(points.TextGUIRendererComponent)
+				end
+
+				local perf = b.entity:GetChildByName("PerformanceText")
+				if isvalid(perf) and perf.TextGUIRendererComponent ~= nil then
+					_UIMotionLogic:CancelCountUp(perf.TextGUIRendererComponent)
+				end
+			end
+		end
+
+		self.OnCompleteCallback = nil
+		self.AnimState = "IDLE"
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Cleans up on lifecycle end.
+		self:Cancel()
+	end
+
+end

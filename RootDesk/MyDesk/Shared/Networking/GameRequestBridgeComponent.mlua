@@ -1,6 +1,14 @@
 @Component
 script GameRequestBridgeComponent extends Component
 
+	property table OperationsPolicy = nil
+
+	method table GetOperationsPolicy()
+		-- Cache validated public operational values without storage calls.
+		if self.OperationsPolicy == nil then self.OperationsPolicy = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.OperationsPolicy
+	end
+
 	property table PlacementCells = nil
 
 	property boolean SecurityReady = false
@@ -10,7 +18,7 @@ script GameRequestBridgeComponent extends Component
 		-- Only the authenticated exploration bridge can submit a validated placement.
 		local cells, seen = {first, second, third}, {}
 		for _, cell in ipairs(cells) do
-			if cell < 1 or cell > _PlacementCombatGridLogic.CellCount or seen[cell] or _PlacementCombatGridLogic:IsReserved(cell) then return end
+			if not _PlacementCombatGridValidatorLogic:IsValidPartyCell(cell) or seen[cell] then return end
 			seen[cell] = true
 		end
 		self.PlacementCells = cells
@@ -43,6 +51,76 @@ script GameRequestBridgeComponent extends Component
 	property string CachedDomainStamp = ""
 	property number SnapshotCacheAge = 0
 
+	@HideFromInspector
+	property any LoadPort = nil
+	@HideFromInspector
+	property any ResultPort = nil
+	@HideFromInspector
+	property any MailChangedPort = nil
+
+	@ExecSpace("ClientOnly")
+	method void RegisterLoadPort(any callback)
+		-- Receives the bootstrap/screen load request callback from the bridge composition root.
+		-- Client ports are installed by GameRequestBridgeClientCompositionLogic (listed in ui_composition_ports.csv).
+		-- This component is the per-player request channel at the bottom of the bridge graph: it never names
+		-- the session/support/exploration bridges above it, it only calls these callbacks.
+		self.LoadPort = callback
+		self:FlushPendingPortCalls()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RegisterResultPort(any callback)
+		-- Receives the result applier callback from the bridge composition root.
+		self.ResultPort = callback
+		self:FlushPendingPortCalls()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RegisterMailChangedPort(any callback)
+		-- Receives the general-mail change publisher callback from the bridge composition root.
+		self.MailChangedPort = callback
+		self:FlushPendingPortCalls()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RunWhenWired(any portCall)
+		-- Runs a port call now, or defers it until the composition root has installed every port
+		-- (only possible during the first client frame of the local player).
+		if self.LoadPort ~= nil and self.ResultPort ~= nil and self.MailChangedPort ~= nil then
+			portCall()
+			return
+		end
+		self._T.pendingPortCalls = self._T.pendingPortCalls or {}
+		table.insert(self._T.pendingPortCalls, portCall)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FlushPendingPortCalls()
+		-- Replays deferred port calls in arrival order once all ports exist.
+		if self.LoadPort == nil or self.ResultPort == nil or self.MailChangedPort == nil then return end
+		local pending = self._T.pendingPortCalls or {}
+		self._T.pendingPortCalls = {}
+		for _, pendingCall in ipairs(pending) do pendingCall() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequestLoadThroughPort(string requestId)
+		-- Sends one Load RPC through the installed session port.
+		self:RunWhenWired(function()
+			local loadPort = self.LoadPort
+			loadPort(requestId)
+		end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void DeliverResult(string operation, boolean ok, string code, string messageKey, string payloadJson, integer currentVersion, string clientActionId)
+		-- Hands one result to the installed result port; the response domain stamp is left as the caller set it.
+		self:RunWhenWired(function()
+			local resultPort = self.ResultPort
+			resultPort(operation, ok, code, messageKey, payloadJson, currentVersion, clientActionId)
+		end)
+	end
+
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
 		-- Bound freshness even if a timer changes the server while no response is in flight.
@@ -56,31 +134,51 @@ script GameRequestBridgeComponent extends Component
 		self._T.dispatchPending = {}
 		self._T.entryCacheEpoch = 0
 		self._T.entryDomainStamp = ""
+		self._T.miniGameTestPreview = nil
 		local readyText = _PresentationCopyCatalogLogic:Text("foundation.ready")
 		if readyText == nil or readyText == "" then
 			log_error("DE-PH1 LOCALE_INVALID")
 			return
 		end
 		log("DE-PH1 LOCALE_OK")
-		_GameRequestBridgeSessionLogic:RequestLoad(self, "load-" .. _UtilLogic:NewGuid())
+		self:RequestLoadThroughPort("load-" .. _UtilLogic:NewGuid())
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SendMiniGameTestPreview(integer requestId, string payloadJson, string forUserId)
+		-- Delivers the Maker-only response to the same player-owned bridge that admitted the request.
+		self:ReceiveMiniGameTestPreview(requestId, payloadJson, forUserId)
+	end
+
+	@ExecSpace("Client")
+	method void ReceiveMiniGameTestPreview(integer requestId, string payloadJson)
+		self._T.miniGameTestPreview = { requestId = requestId, payloadJson = payloadJson }
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ConsumeMiniGameTestPreview(integer requestId)
+		local response = self._T.miniGameTestPreview
+		if response == nil or response.requestId ~= requestId then return "" end
+		self._T.miniGameTestPreview = nil
+		return response.payloadJson or ""
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RequestLoadCached(string requestId, boolean requireFresh)
 		-- Reuses one server-authored snapshot for presentation-only screen changes and falls back after every mutation.
-		if not requireFresh and self.SnapshotCacheValid and self.CachedSnapshotJson ~= "" and self.SnapshotCacheAge < 5 then
+		if not requireFresh and self.SnapshotCacheValid and self.CachedSnapshotJson ~= "" and self.SnapshotCacheAge < self:GetOperationsPolicy().REQUEST_SNAPSHOT_CACHE_SECONDS then
 			log("DE-OPT CLIENT_SNAPSHOT_CACHE_HIT action=" .. tostring(requestId)
 				.. " version=" .. tostring(self.CachedSnapshotVersion))
 			local cacheAge = self.SnapshotCacheAge
 			local replayStarted = _UtilLogic.ElapsedSeconds
-			_GameRequestBridgeSupportLogic:ApplyResult(self, "Load", true, "OK", "", self.CachedSnapshotJson,
+			self:DeliverResult("Load", true, "OK", "", self.CachedSnapshotJson,
 				self.CachedSnapshotVersion, requestId)
 			self.SnapshotCacheAge = cacheAge + math.max(0, _UtilLogic.ElapsedSeconds - replayStarted)
 			return
 		end
 		log("DE-OPT CLIENT_SNAPSHOT_CACHE_MISS action=" .. tostring(requestId)
 			.. " fresh=" .. tostring(requireFresh))
-		_GameRequestBridgeSessionLogic:RequestLoad(self, requestId)
+		self:RequestLoadThroughPort(requestId)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -122,15 +220,42 @@ script GameRequestBridgeComponent extends Component
 	@ExecSpace("Client")
 	method void ReceiveVersionedResult(string operation, boolean ok, string code, string messageKey, string payloadJson, integer currentVersion, string clientActionId, string domainStamp)
 		-- Consume metadata before publishing the ordinary screen result.
-		local waiters = _GameRequestBridgeSessionLogic:ObserveDispatchResult(self, operation, ok,
+		local waiters = self:ObserveDispatchResult(operation, ok,
 			payloadJson, currentVersion, clientActionId, domainStamp)
 		self._T.responseDomainStamp = domainStamp
-		_GameRequestBridgeSupportLogic:ApplyResult(self, operation, ok, code, messageKey, payloadJson, currentVersion, clientActionId)
+		self:DeliverResult(operation, ok, code, messageKey, payloadJson, currentVersion, clientActionId)
 		for _, waitingId in ipairs(waiters) do
 			self._T.responseDomainStamp = domainStamp
-			_GameRequestBridgeSupportLogic:ApplyResult(self, operation, ok, code, messageKey, payloadJson, currentVersion, waitingId)
+			self:DeliverResult(operation, ok, code, messageKey, payloadJson, currentVersion, waitingId)
 		end
 		self._T.responseDomainStamp = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method table ObserveDispatchResult(string operation, boolean ok, string payloadJson, integer version, string requestId, string domainStamp)
+		-- Version metadata invalidates cached projections even for nominal reads with side effects.
+		-- Owned here because the dispatch cache is this component's state; the session bridge only reads it.
+		if domainStamp == "" or self._T.entryDomainStamp ~= domainStamp then
+			self._T.dispatchCache = {}
+			if (self._T.entryDomainStamp or "") ~= "" then
+				-- A read started before an observed dependency change cannot seed a reusable cache.
+				self._T.entryCacheEpoch = (self._T.entryCacheEpoch or 0) + 1
+			end
+		end
+		self._T.entryDomainStamp = domainStamp
+		if operation ~= "GetDispatchData" then return {} end
+		local pending = (self._T.dispatchPending or {})[requestId]
+		if pending == nil then return {} end
+		self._T.dispatchPending[requestId] = nil
+		if ok and payloadJson ~= "" and domainStamp ~= ""
+			and pending.epoch == (self._T.entryCacheEpoch or 0)
+			and _UtilLogic.ElapsedSeconds - pending.started < self:GetOperationsPolicy().REQUEST_DISPATCH_CACHE_SECONDS then
+			self._T.dispatchCache = self._T.dispatchCache or {}
+			self._T.dispatchCache[pending.scope] = { json = payloadJson, version = version,
+				stamp = domainStamp, started = pending.started }
+			log("DE-OPT DISPATCH_CACHE_STORE scope=" .. pending.scope)
+		end
+		return pending.waiters
 	end
 
 	@ExecSpace("ClientOnly")
@@ -166,7 +291,7 @@ script GameRequestBridgeComponent extends Component
 			if not isvalid(self) then return end
 			if (self._T.loadRetries or {})[requestId] ~= retry then return end
 			retry.timerId = 0
-			_GameRequestBridgeSessionLogic:RequestLoad(self, requestId)
+			self:RequestLoadThroughPort(requestId)
 		end, retryPolicy.delayMs / retryPolicy.millisecondsPerSecond)
 		return retry.timerId > 0
 	end
@@ -185,6 +310,8 @@ script GameRequestBridgeComponent extends Component
 		-- Release outstanding readers and cached account projections at world-session end.
 		self._T.dispatchCache = {}
 		self._T.dispatchPending = {}
+		self._T.miniGameTestPreview = nil
+		self._T.pendingPortCalls = {}
 		self._T.entryCacheEpoch = (self._T.entryCacheEpoch or 0) + 1
 		local retries = self._T.loadRetries or {}
 		self._T.loadRetries = {}
@@ -196,26 +323,8 @@ script GameRequestBridgeComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void SendApplicationResult(string operation, table result, string forUserId)
 		-- Adapts an application-service envelope to the single client RPC contract.
-		if result ~= nil and result.claimRequest ~= nil then
-			local request = result.claimRequest
-			local claim = _ExplorationSettlementApplicationLogic:ClaimAuto(
-				self.Entity, request.squadId, request.jobId, request.claimActionId)
-			if claim == nil or claim.ok ~= true then
-				_FacilityJobApplicationLogic:CompensateAutoStartFailure(self.Entity, request)
-				log("DE-APP AUTO_IMMEDIATE_CLAIM_FAIL code="
-					.. tostring(claim ~= nil and claim.code or "NIL"))
-				result = claim ~= nil and claim
-					or { ok = false, code = "AUTO_CLAIM_FAILED", payloadJson = "", version = 0 }
-			else
-				log("DE-APP JOB_START_IMMEDIATE squad=" .. tostring(request.squadId)
-					.. " dungeon=" .. tostring(request.dungeonId)
-					.. " directive=" .. tostring(request.directive)
-					.. " claimCode=" .. tostring(claim.code))
-				claim = _GameRequestBridgeExplorationLogic:AttachAutoLeagueSettlement(
-					self, request.jobId, claim, request.claimActionId)
-				result = claim
-			end
-		end
+		-- The immediate auto claim that some StartAuto envelopes request is resolved by the
+		-- exploration bridge before this call; this channel never reaches back into the bridges above it.
 		self:SendLegacyResult(operation, result.ok, result.code, "", result.payloadJson or "", result.version or 0, forUserId)
 	end
 
@@ -265,22 +374,24 @@ script GameRequestBridgeComponent extends Component
 	@ExecSpace("Client")
 	method void ReceiveTrackedResult(string operation, boolean ok, string code, string messageKey, string payloadJson, integer currentVersion, string clientActionId)
 		-- Receives a response whose clientActionId must round-trip to the owning UI request.
-		_GameRequestBridgeSessionLogic:ObserveDispatchResult(self, operation, false, "", 0, clientActionId, "")
-		_GameRequestBridgeSupportLogic:ApplyResult(self,
-			operation, ok, code, messageKey, payloadJson, currentVersion, clientActionId)
+		self:ObserveDispatchResult(operation, false, "", 0, clientActionId, "")
+		self:DeliverResult(operation, ok, code, messageKey, payloadJson, currentVersion, clientActionId)
 	end
 
 	@ExecSpace("Client")
 	method void ReceiveResult(string operation, boolean ok, string code, string messageKey, string payloadJson, integer currentVersion)
 		-- Keeps legacy callers compatible while explicitly marking their result as untracked.
-		_GameRequestBridgeSessionLogic:ObserveDispatchResult(self, operation, false, "", 0, "", "")
-		_GameRequestBridgeSupportLogic:ApplyResult(self, operation, ok, code, messageKey, payloadJson, currentVersion, "")
+		self:ObserveDispatchResult(operation, false, "", 0, "", "")
+		self:DeliverResult(operation, ok, code, messageKey, payloadJson, currentVersion, "")
 	end
 
 	@ExecSpace("Client")
 	method void NotifyGeneralMailChanged(string reason, integer revision)
-		-- RPC entry point only; the publish itself belongs to the support class (A-4 bundle D #11).
-		_GameRequestBridgeSupportLogic:PublishGeneralMailChanged(reason, revision)
+		-- RPC entry point only; the publish itself belongs to the support class behind the mail port.
+		self:RunWhenWired(function()
+			local mailChangedPort = self.MailChangedPort
+			mailChangedPort(reason, revision)
+		end)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -296,12 +407,6 @@ script GameRequestBridgeComponent extends Component
 			self.CachedSnapshotVersion = 0
 			log("DE-OPT CLIENT_SNAPSHOT_CACHE_INVALIDATE reason=CharacterMeta:" .. tostring(event.Action))
 		end
-	end
-
-	@ExecSpace("ServerOnly")
-	method void ReleaseRequestState()
-		-- The attached Bridge releases its account queue and admission state before logout persistence.
-		_GameRequestBridgeSupportLogic:ReleaseRequestState(self.Entity)
 	end
 
 end

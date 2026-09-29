@@ -1,6 +1,8 @@
 """Loopback analytics viewer. It serves only its own files and read-only queries."""
 import json
+from html import escape
 import secrets
+import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -19,7 +21,7 @@ MAX_BODY = 8 * 1024 * 1024
 
 
 class Viewer:
-    def __init__(self, root, data_path=None, idle_seconds=120):
+    def __init__(self, root, data_path=None, idle_seconds=120, source_notice=''):
         self.root = Path(root)
         self.data_path = Path(data_path) if data_path else None
         self.capability = secrets.token_urlsafe(32)
@@ -30,6 +32,7 @@ class Viewer:
         self.lock = threading.Lock()
         self.server = None
         self.profile_label = 'UNKNOWN'
+        self.source_notice = source_notice
 
     def touch(self):
         self.last_seen = time.time()
@@ -83,6 +86,9 @@ def make_handler(viewer):
             if path in ('/', '/index.html', '/app.js', '/analysis.js', '/style.css'):
                 name = 'index.html' if path == '/' else path[1:]
                 body = (viewer.root / name).read_bytes()
+                if name == 'index.html' and viewer.source_notice:
+                    banner = '<aside class="source-notice" role="status">' + escape(viewer.source_notice) + '</aside>'
+                    body = body.replace(b'<header>', (banner + '<header>').encode('utf-8'), 1)
                 self._send_bytes(200, body, STATIC_FILES[name])
                 return
             self._send(404, {'ok': False, 'code': 'NOT_FOUND', 'message': '없는 주소입니다.'})
@@ -122,7 +128,10 @@ def make_handler(viewer):
                     self._send(200, {'ok': True, 'format': kind, 'body': text, 'quality_flags': result['quality_flags']})
                     return
                 if path == '/api/dataset/open':
-                    self._open(raw)
+                    # Imports share staging paths. Hold ownership through
+                    # publication so another request cannot replace that DB.
+                    with viewer.lock:
+                        self._open(raw)
                     return
                 if path == '/api/jobs/cancel':
                     job_id = loads_strict(raw).get('job_id')
@@ -153,9 +162,21 @@ def make_handler(viewer):
                 text = raw.decode('utf-8')
                 destination = viewer.root / 'data' / 'opened.sqlite'
                 destination.parent.mkdir(exist_ok=True)
-                import_json_text(destination, text, 'ANALYTICS', viewer.subject_secret)
+                try:
+                    import_json_text(destination, text, 'ANALYTICS', viewer.subject_secret)
+                except ContractError as exc:
+                    if exc.code != 'JSON_INVALID' or not text.strip():
+                        raise
+                    # The file chooser accepts line-delimited collector exports
+                    # too. Keep pretty JSON on its original path and reuse the
+                    # bounded NDJSON importer without publishing partial data.
+                    with tempfile.TemporaryDirectory(prefix='viewer-import-', dir=destination.parent) as folder:
+                        source = Path(folder) / 'input.ndjson'
+                        source.write_bytes(raw)
+                        import_ndjson(destination, source, 'ANALYTICS', viewer.subject_secret)
                 viewer.data_path = destination
-                self._send(200, {'ok': True, 'dataset': 'opened'})
+                viewer.profile_label = 'UNKNOWN'
+                self._send(200, {'ok': True, 'dataset': 'opened', 'label': viewer.profile_label})
                 return
             payload = loads_strict(raw)
             kind = payload.get('kind')
@@ -175,7 +196,8 @@ def make_handler(viewer):
                 destination = viewer.root / 'data' / 'package.sqlite'
                 export_sqlite_from_package(source, destination)
                 viewer.data_path = destination
-                self._send(200, {'ok': True, 'dataset': 'package'})
+                viewer.profile_label = 'UNKNOWN'
+                self._send(200, {'ok': True, 'dataset': 'package', 'label': viewer.profile_label})
                 return
             raise ContractError('OPEN_UNSUPPORTED')
 
@@ -195,8 +217,8 @@ def make_handler(viewer):
     return Handler
 
 
-def serve(root, data_path=None, port=8766, idle_seconds=120, open_browser=True):
-    viewer = Viewer(root, data_path, idle_seconds)
+def serve(root, data_path=None, port=8766, idle_seconds=120, open_browser=True, source_notice=''):
+    viewer = Viewer(root, data_path, idle_seconds, source_notice)
     handler = make_handler(viewer)
     bind_port = port or 0
     try:

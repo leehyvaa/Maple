@@ -17,7 +17,8 @@
 
 숫자는 네 종류로 분류했습니다.
 
-1. **라이브 튜닝값**: 확률, 시간, 비용, 상한, 좌표, 색상, 속도, 가중치. typed CSV가 소유합니다.
+1. **라이브 튜닝값**: 확률, 시간, 비용, 상한, 속도, 가중치. typed CSV가 소유합니다. 연출·색상·UI 좌표는
+   2026-09-27 사용자 결정으로 코드에 두며 표현 분류로 따로 셉니다([Hardcode_Tuning_Exceptions](Hardcode_Tuning_Exceptions.md)).
 2. **검증 계약**: CSV 값의 허용 범위, 필수 행 수, FK와 정렬 연속성. Catalog 코드가 보호합니다.
 3. **구조·프로토콜 계약**: `schemaVersion`, 배열 index, MSW DataStorage 결과 코드, 영속 ID 포맷입니다.
 4. **결정론 알고리즘·fixture**: hash/mixer와 readiness 표본입니다. 밸런스값으로 위장해 DB에 넣지 않고
@@ -109,7 +110,7 @@
 
 Aggregate의 분리된 작업 사본, 정확한 저장 원문 복원, UoW 참여자 검증, 원자 저장의 불확실한 ACK에서 재접속을 요구하는 정책, 개인 우편의 로컬 저장 후 전역 ACK, durable fact outbox, 전투 기록을 재시뮬레이션하지 않는 checkpoint/ACK 경계는 유지했다. 계층·역할·카탈로그의 기본 구분은 있으나 전역 Logic 상호참조와 큰 책임 집중이 남아 있어 프로젝트 전체의 낮은 결합도나 확장성이 검증 완료됐다고 판단하지 않는다. 단순 순환/줄 수 경고만으로 public surface와 Maker 등록이 필요한 대규모 분할은 하지 않았다.
 
-일반 우편에는 확정된 장기 저장 위험이 남아 있다. `GeneralMailLogic`은 활성 우편 수만 제한하지만 만료/수령된 본문과 배송·수령 영수증은 계속 남는다. `PersistenceDomainData.csv`의 GeneralMail 최대 30,720바이트를 활성 100개 한도만으로 보장하지 못한다. 현재 WELCOME 형태와 `personal:<36자 ID>`를 쓴 compact UTF-8 JSON 모형에서 수령 이력 57개는 31,174바이트, 만료·미수령 이력 64개는 30,829바이트였다. 이는 전체 계정 공통 임계 개수가 아니라 해당 입력 모형의 측정값이다. 부록 02의 GeneralMail 생명주기는 REVIEW이며 정책 확정 전 자동 삭제가 금지된다. 영수증을 단순 삭제하면 welcome/캠페인 재지급이나 철회 누락이 생길 수 있으므로 보관 기간·재지급 방지 증거의 소유권 없이 삭제/압축 정책을 추가하지 않았다.
+2026-09-23 후속에서 일반 우편 장기 저장 위험을 닫았다. `GeneralMailLogic`은 활성 우편과 welcome/global campaign 배송 증거를 보존하고, 수령·만료·철회된 표시용 본문을 30일·최대 32건·24,576바이트 경고 한도 안에서 정리한다. personal/frozen 로컬 배송 영수증은 `PersonalMailDeliveryLogic`이 공유 배송 큐의 pending 목록에서 빠진 것을 확인한 뒤 제거하므로 ACK 유실 중인 우편을 다시 지급하지 않는다. 신규 우편이 terminal 이력 정리 뒤에도 경고 한도를 넘으면 `MAILBOX_STORAGE_LIMIT`로 저장 전에 거절한다. `PersistenceDomainData.lifecyclePolicy=REVIEW`는 계정 리셋 분류이므로 그대로 유지한다. 이전 WELCOME 입력 모형의 31,174/30,829바이트 측정은 수정 전 근거이며 현행 용량값으로 재사용하지 않는다.
 
 검증은 Node/Python/Lua 5.4 호스트 검사다. 공식 Skill 및 Maker 실행 도구가 현재 연결에 노출되지 않아 Foundation Skill 로드, Maker Refresh·빌드·Play·native DataStorage·게시 환경 검증을 수행했다고 주장하지 않는다. 기존 회귀 전체는 변경 전 **59/70개 파일 묶음 통과**, 변경 후 **60/70개 통과**다. 변경 후에는 기존 실행기를 서로 겹치지 않는 7개 그룹으로 실행하고 70개 파일이 중복·누락 없이 포함됐는지 확인했다. 이전 통과에서 실패로 바뀐 묶음은 없고, `review2_request_lifecycle_regression.py`가 실패에서 통과로 복구됐다. 변경한 네 회귀 파일은 **31/31개 테스트 통과**다. 원시 명령 출력과 요약은 로컬 `.builder-work/review-20260917/`의 `audit-before.json`·`audit-after.json`·`host-before-summary.json`·`host-after-summary.json` 및 그룹별 로그에 보관한다.
 

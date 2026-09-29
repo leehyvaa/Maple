@@ -1,7 +1,14 @@
 @Logic
 script LiveOpsAnalyticsLogic extends Logic
 
-	property number FlushSeconds = 15
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Reuse validated operational limits; no per-event dataset or storage lookup.
+		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
+
 	property number AccDelta = 0
 
 	@ExecSpace("ServerOnly")
@@ -10,9 +17,12 @@ script LiveOpsAnalyticsLogic extends Logic
 		self._T.queue = {}
 		self._T.bytes = 0
 		self._T.seq = 0
+		self._T.batchSeq = 0
 		self._T.boot = _UtilLogic:NewGuid()
 		self._T.drops = 0
 		self._T.inflight = false
+		self._T.pending = nil
+		self._T.pendingIds = nil
 		self._T.windowStart = 0
 		self._T.windowAttempts = 0
 	end
@@ -83,7 +93,7 @@ script LiveOpsAnalyticsLogic extends Logic
 	method void OnUpdate(number delta)
 		-- Flushes outside business locks. PostAndWait stays on this timer, not inside a save.
 		self.AccDelta = self.AccDelta + delta
-		if self.AccDelta < self.FlushSeconds then return end
+		if self.AccDelta < self:GetPolicy().ANALYTICS_FLUSH_SECONDS then return end
 		self.AccDelta = 0
 		self:Flush()
 	end
@@ -92,48 +102,79 @@ script LiveOpsAnalyticsLogic extends Logic
 	method void Flush()
 		if self._T.inflight == true or self._T.queue == nil or #self._T.queue == 0 then return end
 		local now = _UtcSchedulePolicyLogic:NowUtcMs()
-		if now - (self._T.windowStart or 0) >= 60000 then
+		if now - (self._T.windowStart or 0) >= self:GetPolicy().ANALYTICS_WINDOW_MS then
 			self._T.windowStart = now
 			self._T.windowAttempts = 0
 		end
-		if (self._T.windowAttempts or 0) >= 8 then return end
+		if (self._T.windowAttempts or 0) >= self:GetPolicy().ANALYTICS_WINDOW_ATTEMPTS then return end
 		local kept = {}
-		local batch = {}
 		local bytes = 0
 		for _, item in ipairs(self._T.queue) do
-			if now - (item.queued_at or now) > 600000 then
+			if now - (item.queued_at or now) > self:GetPolicy().ANALYTICS_ITEM_TTL_MS then
 				self._T.drops = (self._T.drops or 0) + 1
-			elseif #batch < 128 and bytes < 65536 then
+				if self._T.pendingIds ~= nil and self._T.pendingIds[item.event_id] then
+					-- A changed retry body needs a new identity, even after an ACK was lost.
+					self._T.pending = nil
+					self._T.pendingIds = nil
+				end
+			else
+				table.insert(kept, item)
+				bytes = bytes + (item.bytes or 0)
+			end
+		end
+		self._T.queue = kept
+		self._T.bytes = bytes
+		if #kept == 0 then return end
+		if self._T.pending == nil then
+			local batch = {}
+			for _, item in ipairs(kept) do
+				if #batch >= self:GetPolicy().ANALYTICS_BATCH_MAX then break end
 				table.insert(batch, {
 					event_name = item.event_name, event_version = 1, event_id = item.event_id,
 					source_authority = item.source_authority, occurred_at_utc_ms = item.occurred_at_utc_ms,
 					subject_ref = item.subject_ref, payload = item.payload
 				})
-				bytes = bytes + (item.bytes or 0)
-			else
-				table.insert(kept, item)
 			end
+			self._T.batchSeq = (self._T.batchSeq or 0) + 1
+			local document = {
+				kind = "DE_ANALYTICS_BATCH", schemaVersion = 1,
+				batchId = self._T.boot .. ":batch:" .. tostring(self._T.batchSeq),
+				worldId = Environment.WorldId,
+				environment = Environment:IsPublishedPlay() and "PUBLISHED" or "MAKER",
+				producerBootId = self._T.boot, events = batch
+			}
+			-- The receiver limits the complete UTF-8 envelope, not payload bytes.
+			-- Its existing single-event exception remains available for an outlier.
+			while #batch > 1 and #_HttpService:JSONEncode(document) > 65536 do
+				table.remove(batch)
+			end
+			local ids = {}
+			for _, item in ipairs(batch) do ids[item.event_id] = true end
+			self._T.pending = document
+			self._T.pendingIds = ids
 		end
-		if #batch == 0 then
-			self._T.queue = kept
-			return
-		end
+		local document = self._T.pending
+		local ids = self._T.pendingIds
 		self._T.inflight = true
 		self._T.windowAttempts = (self._T.windowAttempts or 0) + 1
-		local document = {
-			kind = "DE_ANALYTICS_BATCH", schemaVersion = 1,
-			batchId = self._T.boot .. ":batch:" .. tostring(self._T.seq),
-			worldId = Environment.WorldId,
-			environment = Environment:IsPublishedPlay() and "PUBLISHED" or "MAKER",
-			producerBootId = self._T.boot, events = batch
-		}
 		local sent = false
 		pcall(function() sent = _LiveOpsTransportStorageLogic:Send(document) == true end)
 		self._T.inflight = false
 		if sent then
+			-- PostAndWait may yield: remove only acknowledged IDs from the current
+			-- queue, including any commits recorded while this request was waiting.
+			kept = {}
+			bytes = 0
+			for _, item in ipairs(self._T.queue) do
+				if not ids[item.event_id] then
+					table.insert(kept, item)
+					bytes = bytes + (item.bytes or 0)
+				end
+			end
 			self._T.queue = kept
-			self._T.bytes = 0
-			for _, item in ipairs(kept) do self._T.bytes = self._T.bytes + (item.bytes or 0) end
+			self._T.bytes = bytes
+			self._T.pending = nil
+			self._T.pendingIds = nil
 		end
 	end
 end

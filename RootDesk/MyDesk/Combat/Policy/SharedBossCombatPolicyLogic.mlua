@@ -1,0 +1,277 @@
+@Logic
+script SharedBossCombatPolicyLogic extends Logic
+
+	property table ThreatRules = nil
+
+	method table GetThreatRules()
+		-- Resolve immutable dataset values once, outside subsequent hit and retarget loops.
+		if self.ThreatRules == nil then
+			self.ThreatRules = {
+				damage = _ExplorationRuleCatalogLogic:GetInteger("SHARED_BOSS_THREAT_DAMAGE_WEIGHT"),
+				heal = _ExplorationRuleCatalogLogic:GetInteger("SHARED_BOSS_THREAT_HEAL_WEIGHT"),
+				switch = _ExplorationRuleCatalogLogic:GetInteger("SHARED_BOSS_THREAT_SWITCH_NUMERATOR"),
+				percent = _ExplorationRuleCatalogLogic:GetInteger("PERCENT_FULL")
+			}
+		end
+		return self.ThreatRules
+	end
+
+	method boolean InShared(table unit)
+		-- Shared-boss rules apply only to units explicitly marked for this mode.
+		return unit ~= nil and unit.bossCombatMode == "SHARED_BOSS"
+	end
+
+	method integer BossAnchorCell()
+		-- Center-upper hex used as the boss's fixed combat anchor.
+		local deployment = _CombatSpatialCatalogLogic:GetDeploymentRules()
+		return deployment ~= nil and deployment.boss or 0
+	end
+
+	method integer SlotAnchorCell(integer slotId, integer memberIndex)
+		-- Slot 1 left, slot 2 right, slot 3 bottom. Front cells are one hex from the boss.
+		local deployment = _CombatSpatialCatalogLogic:GetDeploymentRules()
+		if deployment == nil then return 0 end
+		local cells = deployment.slots
+		local row = cells[slotId] or cells[1]
+		return row[memberIndex] or row[1]
+	end
+
+	method table PresentationAnchor(integer slotId)
+		-- Normalized anchors inside the boss safe area. y=0 is the top of that area.
+		if slotId == 0 then return { x = 0.50, y = 0.25 } end
+		if slotId == 2 then return { x = 0.78, y = 0.48 } end
+		if slotId == 3 then return { x = 0.50, y = 0.78 } end
+		return { x = 0.22, y = 0.48 }
+	end
+
+	method void PlaceUnit(table unit, integer slotId, integer memberIndex, any cellResolver)
+		-- Writes judgment cells for one shared-boss unit without moving other parties.
+		if unit == nil then return end
+		local cell = slotId == 0 and self:BossAnchorCell() or self:SlotAnchorCell(slotId, memberIndex)
+		unit.cell = cell
+		unit.slotId = slotId
+		unit.bossCombatMode = "SHARED_BOSS"
+		unit.presentationAnchor = self:PresentationAnchor(slotId)
+		if slotId == 2 then unit.facing = -1 else unit.facing = 1 end
+		if unit.boss == true then
+			unit.sharedBossAnchored = true
+			unit.rangeCells = math.max(unit.rangeCells or 1, 2)
+			unit.lastHitTickByParty = unit.lastHitTickByParty or {}
+			unit.partyThreat = unit.partyThreat or {}
+		end
+		-- The caller resolves grid geometry so this policy never names the placement grid.
+		if cellResolver ~= nil then
+			local point = cellResolver(cell)
+			unit.gridQ, unit.gridR = point.q, point.r
+			unit.positionMilli = math.floor((point.x or 0) * 10)
+		end
+	end
+
+	method void PlaceInitialUnits(table units, table encounter, any cellResolver)
+		-- Places a freshly built roster: the boss at the anchor and party members in slot 1.
+		local memberIndex = 0
+		for _, unit in ipairs(units or {}) do
+			unit.bossCombatMode = "SHARED_BOSS"
+			if unit.boss == true or unit.team == "MONSTER" then
+				self:PlaceUnit(unit, 0, 1, cellResolver)
+			else
+				memberIndex += 1
+				local slotId = unit.slotId or (encounter ~= nil and encounter.defaultSlotId) or 1
+				self:PlaceUnit(unit, slotId, memberIndex, cellResolver)
+			end
+		end
+	end
+
+	method boolean IsAlly(table source, table target)
+		-- Allies are the same expedition. Other expeditions are not allies in a shared boss fight.
+		if source == nil or target == nil then return false end
+		if not self:InShared(source) and not self:InShared(target) then
+			return source.team == target.team
+		end
+		if source.boss == true or target.boss == true then return false end
+		local left = source.ownerPartyId or source.partyId or ""
+		local right = target.ownerPartyId or target.partyId or ""
+		return left ~= "" and left == right
+	end
+
+	method boolean IsHostile(table source, table target)
+		-- Parties do not hit each other. The boss hits only its committed target party.
+		if source == nil or target == nil or source.id == target.id then return false end
+		if not self:InShared(source) and not self:InShared(target) then
+			return source.team ~= target.team
+		end
+		if source.boss == true then
+			if target.boss == true or target.alive == false then return false end
+			local bound = source.committedAttackPartyId or source.targetPartyId or ""
+			local partyId = target.ownerPartyId or target.partyId or ""
+			return bound ~= "" and partyId == bound
+		end
+		if target.boss == true then return source.boss ~= true end
+		return false
+	end
+
+	method boolean CanReceiveEffect(table source, table target, table effect)
+		-- Neutral expeditions receive neither help nor harm. Boss debuffs stay on the one boss.
+		if source == nil or target == nil then return false end
+		if not self:InShared(source) and not self:InShared(target) then return true end
+		if source.id ~= nil and source.id == target.id then return true end
+		local kind = effect ~= nil and (effect.kind or "") or ""
+		if kind == "DAMAGE" or kind == "PIERCE_DAMAGE" or kind == "MONSTER_STRIKE" then
+			return self:IsHostile(source, target)
+		end
+		if kind == "HEAL" or kind == "SHIELD" or kind == "BUFF" or kind == "DISPEL" then
+			return self:IsAlly(source, target)
+		end
+		if target.boss == true and source.boss ~= true then return true end
+		if self:IsAlly(source, target) or self:IsHostile(source, target) then return true end
+		return false
+	end
+
+	method boolean BlocksCell(table source, table other)
+		-- Another expedition is not a body, a wall, or a projectile shield.
+		if not self:InShared(source) and not self:InShared(other) then return true end
+		if other ~= nil and (other.boss == true or source.boss == true) then return true end
+		local left = source.partyId or ""
+		local right = other ~= nil and (other.partyId or "") or ""
+		if left ~= "" and right ~= "" and left ~= right then return false end
+		return true
+	end
+
+	method integer ReadLastHitTick(table target, table source)
+		-- Boss hit spacing is per attacking party so one party cannot blank the others.
+		if target ~= nil and target.boss == true and self:InShared(target) then
+			local partyId = source ~= nil and (source.ownerPartyId or source.partyId or "") or ""
+			local byParty = target.lastHitTickByParty or {}
+			return byParty[partyId] or -1000000
+		end
+		return target ~= nil and (target.lastHitTick or -1000000) or -1000000
+	end
+
+	method void WriteLastHitTick(table target, table source, integer tick)
+		-- Records the hit clock on the boss for the source party only.
+		if target == nil then return end
+		if target.boss == true and self:InShared(target) then
+			target.lastHitTickByParty = target.lastHitTickByParty or {}
+			local partyId = source ~= nil and (source.ownerPartyId or source.partyId or "") or ""
+			target.lastHitTickByParty[partyId] = tick
+			return
+		end
+		target.lastHitTick = tick
+	end
+
+	property table ActiveContextStack = {}
+	property table ActiveContext = nil
+
+	method void PushCombatContext(table encounter)
+		self.ActiveContextStack = self.ActiveContextStack or {}
+		table.insert(self.ActiveContextStack, self.ActiveContext)
+		self.ActiveContext = encounter
+	end
+
+	method void PopCombatContext()
+		self.ActiveContextStack = self.ActiveContextStack or {}
+		self.ActiveContext = table.remove(self.ActiveContextStack)
+	end
+
+	method table ResolveContextBossUnit(table encounter)
+		-- Resolves the canonical boss unit from the active combat context without querying the
+		-- encounter domain; mirrors the domain resolver exactly, including caching encounter.bossUnit.
+		if encounter == nil then return nil end
+		if encounter.bossUnit ~= nil and (encounter.bossUnit.boss == true or encounter.bossUnit.id == encounter.bossInstanceId) then
+			return encounter.bossUnit
+		end
+		if encounter.runtime ~= nil and encounter.runtime.units ~= nil then
+			for _, unit in ipairs(encounter.runtime.units) do
+				if unit.boss == true or unit.id == encounter.bossInstanceId or (encounter.bossUnitId ~= nil and unit.id == encounter.bossUnitId) then
+					encounter.bossUnit = unit
+					return unit
+				end
+			end
+		end
+		return nil
+	end
+
+	method void RecordMeasuredEvent(table source, table target, string kind, integer amount)
+		-- Adds real HP change to the boss-lifetime ledger. Time spent is not a multiplier.
+		if amount == nil or amount <= 0 or source == nil then return end
+		if not self:InShared(source) and not (target ~= nil and self:InShared(target)) then return end
+		local ctx = self.ActiveContext
+		local partyId = source.ownerPartyId or source.partyId or ""
+		local ledger = (ctx ~= nil and ctx.contributionLedger) or source.contributionLedger
+		if kind == "TANK" and target ~= nil then
+			partyId = target.ownerPartyId or target.partyId or partyId
+			ledger = (ctx ~= nil and ctx.contributionLedger) or target.contributionLedger or ledger
+		end
+		if ledger == nil or partyId == "" then return end
+		local row = ledger[partyId]
+		if row == nil or row.exited == true then return end
+		if kind == "DAMAGE" and target ~= nil and target.boss == true then
+			row.damage = (row.damage or 0) + amount
+			target.partyThreat = target.partyThreat or {}
+			target.partyThreat[partyId] = (target.partyThreat[partyId] or 0) + amount * self:GetThreatRules().damage
+		elseif kind == "HEAL" then
+			row.healing = (row.healing or 0) + amount
+			local boss = (ctx ~= nil and (ctx.bossUnit or self:ResolveContextBossUnit(ctx))) or source.bossThreatUnit
+			if boss ~= nil then
+				boss.partyThreat = boss.partyThreat or {}
+				boss.partyThreat[partyId] = (boss.partyThreat[partyId] or 0) + amount * self:GetThreatRules().heal
+			end
+		elseif kind == "TANK" then
+			row.tanking = (row.tanking or 0) + amount
+		end
+	end
+
+	method void RefreshBossTarget(table units, table boss, integer tick)
+		-- Keeps the current target unless another party exceeds 110 percent threat on a later choice.
+		if boss == nil or boss.boss ~= true then return end
+		if boss.state == "WINDUP" or boss.state == "RECOVERY" then return end
+		local living = {}
+		local order = {}
+		for _, unit in ipairs(units or {}) do
+			if unit.alive and (unit.hp or 0) > 0 and unit.boss ~= true then
+				local partyId = unit.partyId or ""
+				if partyId ~= "" then
+					living[partyId] = true
+					local joinOrder = unit.joinOrder or 0
+					if order[partyId] == nil or joinOrder < order[partyId] then order[partyId] = joinOrder end
+				end
+			end
+		end
+		local now = tick or 0
+		if boss.tauntPartyId ~= nil and boss.tauntPartyId ~= "" and (boss.tauntUntilTick or 0) > now
+			and living[boss.tauntPartyId] == true then
+			boss.targetPartyId = boss.tauntPartyId
+			boss.committedAttackPartyId = boss.tauntPartyId
+			return
+		end
+		local partyIds = {}
+		for partyId, _ in pairs(living) do table.insert(partyIds, partyId) end
+		table.sort(partyIds, function(a, b)
+			local left = order[a] or 0
+			local right = order[b] or 0
+			if left ~= right then return left < right end
+			return a < b
+		end)
+		local threat = boss.partyThreat or {}
+		local current = boss.targetPartyId or ""
+		if current == "" or living[current] ~= true then
+			current = partyIds[1] or ""
+		else
+			local baseline = threat[current] or 0
+			local winner = current
+			local winnerScore = baseline
+			local rules = self:GetThreatRules()
+			for _, partyId in ipairs(partyIds) do
+				local score = threat[partyId] or 0
+				if partyId ~= current and score * rules.percent > baseline * rules.switch and score > winnerScore then
+					winner = partyId
+					winnerScore = score
+				end
+			end
+			current = winner
+		end
+		boss.targetPartyId = current
+		boss.committedAttackPartyId = current
+	end
+
+end

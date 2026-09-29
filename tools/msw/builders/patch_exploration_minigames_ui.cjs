@@ -197,6 +197,7 @@ function patchMinigames(b) {
   label('ArrowPanel/PhaseLabel','화살 함정 회피',[0,180],[860,38],24,C.gold,{bold:true});
   label('ArrowPanel/Hint','경고선을 확인하고 빈 공간으로 이동하세요.',[0,-172],[900,44],23,C.muted);
 
+  require('./patch_manual_exploration_entity_budget.cjs').apply(b);
   return b;
 }
 

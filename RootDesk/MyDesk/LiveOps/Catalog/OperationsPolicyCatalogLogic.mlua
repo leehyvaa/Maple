@@ -1,0 +1,61 @@
+@Logic
+script OperationsPolicyCatalogLogic extends Logic
+
+    property table Rules = nil
+
+    method void OnBeginPlay()
+        -- Load public operational limits once on each side; no DataStorage access.
+        if self:EnsureLoaded() then log("DE-DATA OPERATIONS_POLICY_READY rules=" .. tostring(#self:GetRequiredKeys())) end
+    end
+
+    method table GetRequiredKeys()
+        -- Required names are a schema contract, while values live in the dataset.
+        return {"OPS_UI_CASE_INPUT_MAX", "MAILBOX_ENTRIES_MAX", "MAIL_TERMINAL_RETENTION_DAYS", "MAIL_TERMINAL_HISTORY_MAX", "MAIL_CAMPAIGNS_MAX", "ENGRAVING_INHERITANCE_RECEIPTS_MAX", "FACT_RECEIPTS_MAX", "ATTENDANCE_CHECK_SECONDS", "COMMERCE_DAILY_CHECK_SECONDS", "RESOURCE_SUPPORT_RECEIPTS_MAX", "REQUEST_SNAPSHOT_CACHE_SECONDS", "REQUEST_DISPATCH_CACHE_SECONDS", "REQUEST_QUEUE_MAX", "UI_REQUEST_TIMEOUT_SECONDS", "UI_APPEARANCE_TIMEOUT_SECONDS", "UI_PROMOTION_TIMEOUT_SECONDS", "OPS_CASE_ITEM_SUMMARY_MAX", "SUPPORT_CASE_ENTITLEMENTS_MAX", "MARKET_RETIRED_LISTINGS_MAX", "MAIL_DELIVERIES_MAX", "ACCOUNT_ACTIVITY_SECONDS", "OPS_CASE_RESPONSE_RETAINED", "OPS_CASE_RESPONSE_WINDOW_MS", "OPS_CASE_REFERENCE_MAX", "OPS_CASE_RECORD_MAX", "OPS_BULK_TARGET_MAX", "OPS_BULK_RECIPIENT_TEXT_MAX", "OPS_CURSOR_TTL_SECONDS", "OPS_BULK_CLEANUP_SECONDS", "OPS_REASON_MIN", "OPS_PRIVILEGED_REASON_MIN", "OPS_REASON_MAX", "OPS_CASE_BODY_MAX", "OPS_CASE_HISTORY_RETAINED", "OPS_CLEANUP_SECONDS", "OPS_LEAGUE_RECHARGE_AMOUNT", "OPS_NOTICE_SECONDS", "OPS_MAIL_RETENTION_DAYS", "OPS_STORAGE_READ_INTERVAL_SECONDS", "OPS_USER_READ_INTERVAL_SECONDS", "OPS_SCAN_TTL_SECONDS", "OPS_SCAN_LIMIT_MAX", "OPS_ARCHIVE_INTERVAL_SECONDS", "OPS_AUDIT_FLUSH_SECONDS", "OPS_DETAIL_CLEANUP_SECONDS", "OPS_DETAIL_CACHE_SECONDS", "OPS_PAGE_SIZE", "OPS_PAGE_MAX", "OPS_FILTER_MAX", "OPS_ASSET_SELECTION_MAX", "OPS_PREVIEW_TTL_MS", "OPS_RECLAIM_CURRENCY_MAX", "OPS_RECLAIM_CRYSTAL_MAX", "OPS_RECLAIM_ITEM_MAX", "OPS_DIRECTORY_SCAN_BUDGET", "OPS_DIRECTORY_MATCH_MAX", "OPS_DIRECTORY_SUMMARY_SECONDS", "OPS_RESTRICTION_CACHE_SECONDS", "OPS_RESTRICTION_MAX_HOURS", "OPS_AUDIT_RECORDS_PER_DAY_MAX", "OPS_AUDIT_SNAPSHOT_DAYS", "OPS_AUDIT_SNAPSHOT_MAX", "OPS_INBOX_MAX", "OPS_ROSTER_MAX", "OPS_PENDING_GRANTS_MAX", "OPS_APPROVAL_TTL_DAYS", "OPS_UI_ACCOUNT_TIMEOUT_SECONDS", "OPS_UI_COMMAND_TIMEOUT_SECONDS", "OPS_UI_HISTORY_MAX", "OPS_UI_EXPORT_TIMEOUT_SECONDS", "ANALYTICS_FLUSH_SECONDS", "ANALYTICS_WINDOW_MS", "ANALYTICS_WINDOW_ATTEMPTS", "ANALYTICS_ITEM_TTL_MS", "ANALYTICS_BATCH_MAX", "OBSERVATION_GROUP_MAX", "OBSERVATION_PROFILE_MAX", "OBSERVATION_CHANGE_MAX", "OBSERVATION_ECONOMY_MAX", "OBSERVATION_RETENTION_MS", "OBSERVATION_CURSOR_TTL_SECONDS", "OBSERVATION_ARCHIVE_SECONDS", "OBSERVATION_URGENT_FLUSH_SECONDS", "OBSERVATION_FLUSH_SECONDS", "CATALOG_RECONCILE_SECONDS", "CATALOG_REFRESH_DELAY_SECONDS", "FLAG_RECONCILE_SECONDS", "FLAG_MAX_VERIFIED_AGE_SECONDS", "ACTIVITY_RETRY_MS", "ACTIVITY_FLUSH_SECONDS", "JOURNAL_ARCHIVE_BATCH_MAX", "JOURNAL_ARCHIVE_SECONDS", "TRANSPORT_CONFIG_CACHE_SECONDS", "MAIL_RECEIPTS_MAX", "MAIL_POLL_SECONDS", "MAIL_RECONCILE_SECONDS", "DIAGNOSTIC_CHANNEL_BUDGET", "DIAGNOSTIC_STORAGE_BUCKET_LIMIT"}
+    end
+
+    method table ParseRules(any data)
+        -- Validate a private candidate before publication, including finite values and relationships.
+        if data == nil then return nil end
+        local rules = {}
+        for row = 1, data:GetRowCount() do
+            local key = data:GetCell(row, "ruleId")
+            local value = tonumber(data:GetCell(row, "value"))
+            local minimum = tonumber(data:GetCell(row, "minValue"))
+            local maximum = tonumber(data:GetCell(row, "maxValue"))
+            local integerOnly = data:GetCell(row, "integerOnly")
+            if key == nil or key == "" or rules[key] ~= nil
+                or data:GetCell(row, "enabled") ~= "true"
+                or value == nil or value ~= value or value <= 0 or value == math.huge or value == -math.huge
+                or minimum == nil or maximum == nil or minimum ~= minimum or maximum ~= maximum
+                or minimum == math.huge or minimum == -math.huge or maximum == math.huge or maximum == -math.huge
+                or minimum > maximum or value < minimum or value > maximum
+                or (integerOnly ~= "true" and integerOnly ~= "false")
+                or (key ~= "CATALOG_REFRESH_DELAY_SECONDS" and integerOnly ~= "true")
+                or (integerOnly == "true" and value ~= math.floor(value)) then return nil end
+            rules[key] = value
+        end
+        for _, key in ipairs(self:GetRequiredKeys()) do if rules[key] == nil then return nil end end
+        if rules.OPS_PAGE_SIZE > rules.OPS_PAGE_MAX
+            or rules.OPS_REASON_MIN > rules.OPS_REASON_MAX
+            or rules.OPS_PRIVILEGED_REASON_MIN > rules.OPS_REASON_MAX
+            or rules.FLAG_MAX_VERIFIED_AGE_SECONDS < rules.FLAG_RECONCILE_SECONDS
+            or rules.MAIL_RECONCILE_SECONDS < rules.MAIL_POLL_SECONDS
+            or rules.OBSERVATION_URGENT_FLUSH_SECONDS > rules.OBSERVATION_FLUSH_SECONDS then return nil end
+        return rules
+    end
+
+    method boolean EnsureLoaded()
+        -- Publish only a complete valid policy; failures never install zero-valued limits.
+        if self.Rules ~= nil then return true end
+        local rules = self:ParseRules(_DataService:GetTable("OperationsPolicyData"))
+        if rules == nil then log_error("DE-DATA OPERATIONS_POLICY_INVALID") return false end
+        self.Rules = rules
+        return true
+    end
+
+    method table GetRules()
+        -- Callers abort on unavailable policy rather than relaxing rate or payload limits.
+        if not self:EnsureLoaded() then error("DE-DATA OPERATIONS_POLICY_UNAVAILABLE") end
+        return self.Rules
+    end
+end

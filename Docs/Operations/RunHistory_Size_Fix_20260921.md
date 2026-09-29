@@ -15,3 +15,8 @@
 
 - Maker 재시작·재로드 후 loaded=true, state=CLAIMED, version=662, latest=true, bytes=29919 확인.
 - run_history_size_regression.py 5개, abandon_run_experience_regression.py 5개, persistence_architecture_regression.py 10개: 총 20개 통과. git diff --check 통과.
+
+
+## 후속
+
+- 보관 정리 바이트 기준을 maxBytes(30,720)에서 경고선 warnBytes(24,576)로 낮췄다. 평상시 정산에서 PAYLOAD_SIZE_WARNING이 나지 않고 실측 계정 기준 약 15건을 보관한다. maxBytes는 저장 조정자의 최종 거부선으로 유지한다. 현재 계약은 `Docs/GDD_Appendices/02_DB_Table_Spec.md` §5.5를 따른다.

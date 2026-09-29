@@ -20,8 +20,15 @@ class PresentationCoverage(unittest.TestCase):
         h = create_harness()
         h.load_class('SkillSourceCatalogLogic', only={
             'GetSourcePresentation', 'GetPresentationFallback', 'GetPresentationAnimations'})
+        fallbacks = rows('SkillSourcePresentationFallbackData')
+        fallback_map = {r['fallbackKey']: {
+            'ruid': r['animationRuid'], 'reference': r['presentationReference'],
+            'slot': r['slot'], 'frameCount': int(r['frameCount'])} for r in fallbacks}
+        h.lua.globals().fallbacks = h.lua.table_from(fallback_map, recursive=True)
         h.lua.execute('''
             c=_SkillSourceCatalogLogic
+            c.PresentationFallbacks=fallbacks
+            c.EnsureLoaded=function() return true end
             c.Get=function() return source end
             c.GetAnimations=function()
                 local copy={} for i,v in ipairs(clips) do copy[i]=v end return copy
@@ -45,10 +52,9 @@ class PresentationCoverage(unittest.TestCase):
                     self.assertEqual(visual['casterRuid'], original['animationRuid'])
 
     def test_new_clips_are_unique_and_exclude_existing_combat_mappings(self):
-        manifest = json.loads((ROOT / 'Docs/plan/Skill_Presentation_Completion_Mapping.json').read_text(encoding='utf-8'))
-        entries = manifest['rows']
+        entries = rows('SkillSourcePresentationFallbackData')
         self.assertEqual(len(entries), 172)
-        self.assertEqual(len({r['ruid'] for r in entries}), len(entries))
+        self.assertEqual(len({r['animationRuid'] for r in entries}), len(entries))
         reserved = set()
         import re
         for name in ['MonsterSkillData', 'UniqueSkillEvolutionData', 'SkillVisualData']:
@@ -56,9 +62,9 @@ class PresentationCoverage(unittest.TestCase):
             if p.exists():
                 reserved.update(re.findall(r'\b[a-f0-9]{32}\b', p.read_text(encoding='utf-8')))
         for r in entries:
-            self.assertRegex(r['ruid'], r'^[a-f0-9]{32}$')
-            self.assertGreaterEqual(r['frameCount'], 2)
-            self.assertNotIn(r['ruid'], reserved, r['name'])
+            self.assertRegex(r['animationRuid'], r'^[a-f0-9]{32}$')
+            self.assertGreaterEqual(int(r['frameCount']), 2)
+            self.assertNotIn(r['animationRuid'], reserved, r['fallbackKey'])
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

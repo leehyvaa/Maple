@@ -3,6 +3,8 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { readCsv } = require("./builders/dataset_generation_support.cjs");
+const { UIBuilder } = require("../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
+const { engravingDropCoverageFailures } = require("./lib/engraving_drop_contract.cjs");
 
 const ROOT = path.resolve(__dirname, "../..");
 const DATA = path.join(ROOT, "RootDesk/MyDesk/Data/Catalogs");
@@ -19,8 +21,8 @@ const policySource = source("RootDesk/MyDesk/Shared/Persistence/PersistenceRunti
 const maintenanceSource = source("RootDesk/MyDesk/Expedition/UI/ExpeditionMaintenanceUILogic.mlua");
 const cargoSource = source("RootDesk/MyDesk/Exploration/Domain/ManualProgressionCargoSupportLogic.mlua");
 const settlementSource = source("RootDesk/MyDesk/Settlement/SettlementRewardSupportLogic.mlua");
-const uiSource = source("ui/ExpeditionMaintenanceUI.ui");
-const engravingUiSource = source("RootDesk/MyDesk/Engraving/MagicEngravingUILogic.mlua");
+const maintenanceUi = UIBuilder.read(path.join(ROOT, "ui/ExpeditionMaintenanceUI.ui"));
+const engravingUiSource = source("RootDesk/MyDesk/Engraving/UI/MagicEngravingUILogic.mlua");
 
 // Rate limit manifest cardinality check
 const rateLimitManifest = manifestRows.find((row) => row.dataSetName === "RequestRateLimitData");
@@ -89,25 +91,18 @@ const engravingDrops = drops.filter((row) => row.entryId.startsWith("engraving_"
 const targeted = engravingDrops.filter((row) => row.entryId === "engraving_targeted");
 const chaos = engravingDrops.filter((row) => row.entryId === "engraving_chaos");
 const refine = engravingDrops.filter((row) => row.entryId === "engraving_refine");
-assert(targeted.length === monsters.length, `TARGETED_DROP_COVERAGE:${targeted.length}/${monsters.length}`);
-assert(chaos.length === monsters.length, `CHAOS_DROP_COVERAGE:${chaos.length}/${monsters.length}`);
+failures.push(...engravingDropCoverageFailures(monsters, engravingDrops));
 assert(new Set(targeted.map((row) => row.itemTemplateId)).size === 37, "TARGETED_DROP_TYPE_COVERAGE_NOT_37");
-assert(refine.length === monsters.filter((row) => row.monsterKind !== "NORMAL").length,
-  "REFINE_DROP_ELITE_BOSS_COVERAGE_MISMATCH");
 assert(engravingDrops.every((row) => row.itemKind === "CONSUMABLE"), "ENGRAVING_DROP_KIND_NOT_CONSUMABLE");
 
 assert(cargoSource.includes('item.kind == "CONSUMABLE"'), "CARRIED_CONSUMABLE_SUPPORT_MISSING");
 assert(settlementSource.includes('reward.kind == "CONSUMABLE"'), "SETTLEMENT_CONSUMABLE_GRANT_MISSING");
-assert(uiSource.includes("EngravingButton"), "EQUIPMENT_ENGRAVING_BUTTON_MISSING");
+assert(maintenanceUi.listEntities().some(entity => entity.name === "EngravingButton"), "EQUIPMENT_ENGRAVING_BUTTON_MISSING");
 assert(maintenanceSource.includes("OpenSelectedEquipmentEngraving"), "EQUIPMENT_ENGRAVING_ROUTE_MISSING");
 
 // Magic Engraving UI Layout & Flow Audits
-const magicUiJson = JSON.parse(source("ui/MagicEngravingUI.ui"));
-const magicEntities = (magicUiJson.ContentProto && magicUiJson.ContentProto.Entities) || [];
-const findEntityByPath = (targetPath) => magicEntities.find((e) => {
-  const js = typeof e.jsonString === "string" ? JSON.parse(e.jsonString) : e.jsonString;
-  return js && js.path === targetPath;
-});
+const magicUi = UIBuilder.read(path.join(ROOT, "ui/MagicEngravingUI.ui"));
+const findEntityByPath = (targetPath) => magicUi.find(targetPath);
 
 // 1. GridView check
 const gridEntity = findEntityByPath("/ui/MagicEngravingUI/ScreenRoot/Window/EquipmentPanel/EquipmentGrid");

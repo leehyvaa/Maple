@@ -1,9 +1,13 @@
 """Production presenter lifetime methods; native events/timers are deterministic ports."""
+import csv
 import sys
 import unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from mlua_test_harness import create_harness
+
+ROOT = Path(__file__).resolve().parents[4]
+DATA = ROOT / 'RootDesk/MyDesk/Data/Catalogs'
 
 
 class CombatEffectLifetime(unittest.TestCase):
@@ -92,8 +96,16 @@ class MissingBuffPresentation(unittest.TestCase):
     def test_missing_buffs_have_distinct_clips_without_overriding_source(self):
         h = create_harness()
         h.load_class('SkillSourceCatalogLogic', only={'GetSourcePresentation', 'GetPresentationFallback'})
+        with (DATA / 'SkillSourcePresentationFallbackData.csv').open(encoding='utf-8-sig', newline='') as f:
+            fallback_rows = list(csv.DictReader(f))
+        fallbacks = {r['fallbackKey']: {
+            'ruid': r['animationRuid'], 'reference': r['presentationReference'],
+            'slot': r['slot'], 'frameCount': int(r['frameCount'])} for r in fallback_rows}
+        h.lua.globals().fallbacks = h.lua.table_from(fallbacks, recursive=True)
         h.lua.execute('''
             local c=_SkillSourceCatalogLogic
+            c.PresentationFallbacks=fallbacks
+            c.EnsureLoaded=function() return true end
             local source={sourceSkillKey='test',sourceSkillId='2001003',displayName='Armor',skillKind='ACTIVE'}
             local clips={}
             c.Get=function() return source end

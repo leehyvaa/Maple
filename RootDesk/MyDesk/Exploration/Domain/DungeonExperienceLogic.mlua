@@ -1,0 +1,110 @@
+@Logic
+script DungeonExperienceLogic extends Logic
+
+	property table Tuning = nil
+
+	@ExecSpace("ServerOnly")
+	method table GetTuning()
+		-- Cache validated exploration policy values for subsequent run decisions.
+		if self.Tuning ~= nil then return self.Tuning end
+		self.Tuning = {
+			miningBonusCap = _ExplorationRuleCatalogLogic:GetInteger("MINING_EXPERIENCE_BONUS_CAP_BP")
+		}
+		return self.Tuning
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetLedger(table party)
+		-- Activity XP belongs to the expedition, independently of carried or stolen loot.
+		if party.dungeonExperience == nil then
+			party.dungeonExperience = { schemaVersion = 1, total = 0, mining = 0, monster = 0,
+				boss = 0, appliedKeys = {} }
+		end
+		return party.dungeonExperience
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetGrade(table run)
+		-- Accepts both a logical exploration session and its account Run wrapper.
+		local session = run.manual or (run.autoSimulation ~= nil and run.autoSimulation.run) or run
+		return _ResourceEconomyCatalogLogic:NormalizeSettlementGrade(run.dungeonGrade or session.dungeonGrade or "LOW")
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer Accumulate(table run, table party, string source, string activityKey, integer amount)
+		-- Records each authoritative activity once; never changes a character level inside a dungeon.
+		if party == nil or activityKey == "" or (source ~= "mining" and source ~= "monster" and source ~= "boss") then return 0 end
+		local ledger = self:GetLedger(party)
+		if ledger.appliedKeys[activityKey] == true then return 0 end
+		local session = run.manual or (run.autoSimulation ~= nil and run.autoSimulation.run) or run
+		local mutation = session.environment ~= nil and session.environment.mutationDifficulty or nil
+		local bonus = 0
+		if type(mutation) == "table" then
+			bonus = _MutationDifficultyPolicyLogic:GetExpBuffPercent(_MutationDifficultyPolicyLogic:ComputeTotalScore(mutation))
+		end
+		local earned = math.max(0, math.floor(amount * (100 + bonus) / 100))
+		ledger[source] += earned
+		ledger.total += earned
+		ledger.appliedKeys[activityKey] = true
+		log("DE-XP ACCUMULATED source=" .. source .. " earned=" .. tostring(earned)
+			.. " total=" .. tostring(ledger.total) .. " party=" .. tostring(party.partyId))
+		return earned
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer RecordMining(table run, table party, table activity, integer verifiedScore)
+		-- Only completed ore mining earns XP. Loot quantities, luck and equipment do not enter this formula.
+		if activity.siteKind ~= "ORE" or _ResourceEconomyCatalogLogic == nil then return 0 end
+		local rule = _ResourceEconomyCatalogLogic:GetSettlementGrade(self:GetGrade(run))
+		if rule == nil then return 0 end
+		local key = "mining:" .. tostring(activity.nodeId) .. ":" .. tostring(activity.stage or 1)
+		local minimum = rule.miningExpMin
+		local maximum = rule.miningExpMax
+		local base = minimum + _DungeonExplorationRulesLogic:HashDeterministic(run.seed, key) % (maximum - minimum + 1)
+		local scoreMax = math.max(1, _ExplorationRuleCatalogLogic:GetInteger("MINIGAME_SCORE_MAX"))
+		local score = math.max(0, math.min(scoreMax, verifiedScore))
+		local bonusBp = math.floor(math.min(self:GetTuning().miningBonusCap, rule.miningExpMaxBonusBp) * score / scoreMax)
+		return self:Accumulate(run, party, "mining", key, math.floor(base * (10000 + bonusBp) / 10000))
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer RecordMonsterBattle(table run, table party, table battle, table pending)
+		-- Counts actual defeated normal/elite identities, including kills before a lost battle; bosses settle separately.
+		if run == nil or pending == nil or (pending.battleKey or "") == "" then return 0 end
+		local grade = self:GetGrade(run)
+		local total = 0
+		for _, monsterId in ipairs(battle.defeatedMonsterIds or {}) do
+			local monster = _DungeonContentRepositoryLogic:GetMonsterDefinition(monsterId)
+			if monster ~= nil and monster.monsterKind ~= "BOSS" then
+				total += monster.experienceByGrade[grade] or 0
+			end
+		end
+		return self:Accumulate(run, party, "monster", "battle:" .. pending.battleKey, total)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer RecordBoss(table run, table party, string tier, integer contributionBp)
+		-- Freezes a defeated boss's XP once, before exit; main, hidden and dimensional rewards can all accumulate.
+		if party == nil or _ResourceEconomyCatalogLogic == nil then return 0 end
+		local rule = _ResourceEconomyCatalogLogic:GetSettlementGrade(self:GetGrade(run))
+		if rule == nil then return 0 end
+		local field = tier == "DIMENSIONAL" and "bossExpDimensional" or (tier == "HIDDEN" and "bossExpHidden"
+			or (tier == "EMPOWERED" and "bossExpEmpowered" or "bossExpStandard"))
+		local rate = _ResourceEconomyCatalogLogic:ResolveSettlementContributionRateBp("BOSS_EXP_RATE_BANDS", contributionBp)
+		local key = (tier == "STANDARD" or tier == "EMPOWERED") and "boss:MAIN" or ("boss:" .. tier)
+		return self:Accumulate(run, party, "boss", key, math.floor((rule[field] * rate + 5000) / 10000))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildSettlementReceipt(table party, integer retainedBp)
+		-- A missing ledger is a pre-migration expedition: only new recorded activities can earn XP; never infer it from loot.
+		local ledger = party ~= nil and party.dungeonExperience or nil
+		local total = ledger ~= nil and ledger.total or 0
+		local retained = math.max(0, math.min(10000, retainedBp))
+		if party ~= nil and party.exitCause == "ABANDON_RUN" then retained = 0 end
+		local granted = math.floor(total * retained / 10000)
+		return { schemaVersion = 1, ruleVersion = "dungeon-activity-xp-v1", accumulated = total,
+			mining = ledger ~= nil and ledger.mining or 0, monster = ledger ~= nil and ledger.monster or 0,
+			boss = ledger ~= nil and ledger.boss or 0, retainedBp = retained, granted = granted, lost = total - granted }
+	end
+end

@@ -264,9 +264,47 @@ class RuntimeAdapter:
         self._bootstrap = self._modules.import_module("credit_connected_bootstrap_probe")
         self._authored = self._modules.import_module("credit_authored_exploration_flow_probe")
         self._settlement = self._modules.import_module("credit_connected_settlement_probe")
+        # Import the dispatch host port while no snapshot scope is active.  Importing
+        # it lazily from inside execute_expedition's active _modules.scope() would
+        # recursively enter _SnapshotModuleRuntime.scope and temporarily reshuffle
+        # the same flat probe modules that own the in-flight Lua case.
+        self._dispatch_ports = self._modules.import_module("credit_connected_dispatch_ports")
+        self._layout_codec: Any = None
         self._install_harness_source_index()
         self._enabled_dungeons = self._read_enabled_dungeons()
         self._verified_dungeons: set[str] = set()
+
+    def _durable_domains(self, records: dict[str, str]) -> dict[str, str]:
+        """Return the durable account view the connected probes accept.
+
+        Older snapshots store one DataStorage key per logical domain.  The current
+        account layout packs the thirteen domains into fewer physical roots; the
+        probes then take exactly those roots and expand them with the product's own
+        PersistenceAccountLayoutLogic.  Both shapes are verified, never rewritten.
+        """
+        if all(domain in records for domain in ACCOUNT_DOMAINS):
+            return {domain: records[domain] for domain in ACCOUNT_DOMAINS}
+        if self._layout_codec is None:
+            with self._modules.scope():
+                self._layout_codec = self._authored.full_flow.CodecMeter()
+        layout = self._layout_codec.lua.globals()._PersistenceAccountLayoutLogic
+        physical = sorted({str(layout.Anchor(layout, domain)) for domain in ACCOUNT_DOMAINS})
+        missing = [key for key in physical if key not in records]
+        if missing:
+            raise RuntimeError("account corpus is missing physical roots: " + ",".join(missing))
+        stored = {key: records[key] for key in physical}
+        expanded = self._layout_codec.expand_physical(stored)
+        if set(ACCOUNT_DOMAINS) - set(expanded):
+            raise RuntimeError("physical account layout did not expand to all thirteen domains")
+        return stored
+
+    def _expanded_domains(self, stored: dict[str, str]) -> dict[str, str]:
+        """Per-domain stored payloads for probes that validate the 13 logical domains."""
+        if all(domain in stored for domain in ACCOUNT_DOMAINS):
+            return {domain: stored[domain] for domain in ACCOUNT_DOMAINS}
+        self._durable_domains(stored)  # validates the roots and builds the codec
+        expanded = self._layout_codec.expand_physical(stored)
+        return {domain: str(expanded[domain]) for domain in ACCOUNT_DOMAINS}
 
     def _install_harness_source_index(self) -> None:
         by_name: dict[str, list[Path]] = {}
@@ -289,6 +327,113 @@ class RuntimeAdapter:
             if dungeon_id and enabled == "true":
                 result.add(dungeon_id)
         return result
+
+    def _install_bootstrap_snapshot_compatibility(self, case: Any) -> None:
+        """Install authored dependencies/native ports added after the shared bootstrap probe.
+
+        The balance runtime may execute older frozen snapshots as well as the current
+        project snapshot.  Only load classes that are actually present in that
+        snapshot and keep engine-port shims local to this offline host.
+        """
+        snapshot_names = {Path(relative).name for relative in self.snapshot.manifest.get("files", {})}
+        for compatibility_class in (
+                "MonsterSkillCatalogLogic", "SkillSelectionPolicyLogic", "LiveOpsJournalStorageLogic",
+                "OperatorOperationReceiptLogic", "MonsterSkillCombatLogic", "LiveOpsAnalyticsLogic"):
+            if compatibility_class + ".mlua" not in snapshot_names:
+                continue
+            compatibility = self._bootstrap._reload(case, compatibility_class)
+            if compatibility.IsServer is None:
+                compatibility.IsServer = lambda _: True
+        if "LiveOpsJournalStorageLogic.mlua" not in snapshot_names:
+            return
+        case.lua.execute(r'''
+            if DataStorageKeyInfo == nil then
+                function DataStorageKeyInfo(key, scope, tag)
+                    return {Key=key, Scope=scope or '', Tag=tag or ''}
+                end
+            end
+            if _DataStorageService ~= nil and _DataStorageService.GetUserDataStorage ~= nil
+                    and _DataStorageService.__balanceOriginalGetUserDataStorage == nil then
+                _DataStorageService.__balanceOriginalGetUserDataStorage = _DataStorageService.GetUserDataStorage
+                _DataStorageService.GetUserDataStorage = function(self, id)
+                    local storage = self:__balanceOriginalGetUserDataStorage(id)
+                    if storage.TransactSetByInfoAndWait == nil then
+                        function storage:TransactSetByInfoAndWait(tagged)
+                            local values, byKey = {}, {}
+                            for info, raw in pairs(tagged or {}) do
+                                local key = info.Key or ''
+                                values[key] = raw
+                                byKey[key] = info
+                            end
+                            local code, keys = self:TransactSetAndWait(values)
+                            if code ~= 0 then return code, {} end
+                            local saved = {}
+                            for _, key in ipairs(keys or {}) do
+                                table.insert(saved, byKey[key] or DataStorageKeyInfo(key, '', ''))
+                            end
+                            return code, saved
+                        end
+                    end
+                    return storage
+                end
+            end
+        ''')
+
+    @contextlib.contextmanager
+    def _authored_case_compatibility_patch(self) -> Iterator[None]:
+        """Install snapshot compatibility on every transient authored Lua case.
+
+        The connected probes construct independent cases for dispatch and authored
+        live execution instead of reusing the bootstrap case.  Keep those shared
+        probes frozen and wrap only their case factories for the duration of one
+        adapter expedition.  Current-only dependencies are still gated by the
+        snapshot manifest inside ``_install_bootstrap_snapshot_compatibility``.
+
+        Dispatch installs its connected storage ports *after* fixture ``setUp``;
+        re-run the compatibility installer after that port activation so the
+        current ``TransactSetByInfoAndWait`` API is layered over the final user
+        storage handle rather than over the fixture handle it replaces.
+        """
+        dispatch_cls = self._authored.full_flow.dispatch_fixture.AutoStartSchemaRetryRegression
+        original_dispatch_setup = dispatch_cls.setUp
+        live_cls = self._authored.cycle_probe.live_fixture.LiveAutoCheckpointRegression
+        original_live_setup = live_cls.setUp
+        original_prepare_cycle = self._authored.cycle_probe.prepare_cycle
+        dispatch_ports = self._dispatch_ports
+        original_install_dispatch_ports = dispatch_ports.install_dispatch_ports
+
+        def compatible_dispatch_setup(case: Any) -> None:
+            original_dispatch_setup(case)
+            self._install_bootstrap_snapshot_compatibility(case)
+
+        def compatible_live_setup(case: Any) -> None:
+            original_live_setup(case)
+            # prepare_cycle performs an initial authored PendingJobs commit before
+            # it returns the case to its caller.  Install current-only dependencies
+            # immediately after fixture creation so that first save sees them.
+            self._install_bootstrap_snapshot_compatibility(case)
+
+        def compatible_prepare_cycle(*args: Any, **kwargs: Any) -> Any:
+            case = original_prepare_cycle(*args, **kwargs)
+            self._install_bootstrap_snapshot_compatibility(case)
+            return case
+
+        def compatible_install_dispatch_ports(case: Any, initial_stores: dict[str, Any]) -> dict[str, Any]:
+            result = original_install_dispatch_ports(case, initial_stores)
+            self._install_bootstrap_snapshot_compatibility(case)
+            return result
+
+        dispatch_cls.setUp = compatible_dispatch_setup
+        live_cls.setUp = compatible_live_setup
+        self._authored.cycle_probe.prepare_cycle = compatible_prepare_cycle
+        dispatch_ports.install_dispatch_ports = compatible_install_dispatch_ports
+        try:
+            yield
+        finally:
+            dispatch_cls.setUp = original_dispatch_setup
+            live_cls.setUp = original_live_setup
+            self._authored.cycle_probe.prepare_cycle = original_prepare_cycle
+            dispatch_ports.install_dispatch_ports = original_install_dispatch_ports
 
     def capabilities(self) -> dict[str, Any]:
         authored_actions = [
@@ -375,6 +520,7 @@ class RuntimeAdapter:
 
         with self._modules.scope():
             case = self._bootstrap.bootstrap_case(profile=profile_code)
+            self._install_bootstrap_snapshot_compatibility(case)
             g = case.lua.globals()
             context = {
                 "utcMs": int(g.DateTime.UtcNow.Elapsed),
@@ -403,11 +549,26 @@ class RuntimeAdapter:
             if not login.get("requestReady") or login.get("hydratedDomainCount") != len(ACCOUNT_DOMAINS):
                 raise RuntimeError("authored bootstrap did not produce a ready 13-domain account")
             if login.get("dirtyAfterLogin"):
-                raise RuntimeError("authored bootstrap left unsaved account domains")
+                # Login fact hooks (quest/achievement/outbox) legitimately dirty
+                # domains. Persist them through the product's normal dirty save,
+                # exactly like the connected dispatch handoff does.
+                g.bootPhase = "BALANCE_LOGIN_FLUSH"
+                if not g.manager.SaveDirtyAndWait(g.manager, "CONNECTED_DISPATCH_HANDOFF"):
+                    raise RuntimeError("authored bootstrap login dirty flush failed")
+                if g.coordinator.IsDirty(g.coordinator):
+                    raise RuntimeError("authored bootstrap left unsaved account domains")
+                stores_after = self._bootstrap.plain(case, g.bootStores)
+                login["_stores"] = stores_after
+                login["_stored"] = stores_after.get("USER:" + str(g.owner.PlayerComponent.ProfileCode), {})
+                login["_logical"] = {
+                    row["key"]: str(g.owner.GetComponent(g.owner, row["componentType"]).PayloadJson)
+                    for row in case.descriptors
+                }
             self._authored._capture_connected_engine_context(case, context)
             logical = {key: str(login["_logical"][key]) for key in ACCOUNT_DOMAINS}
-            stored = {key: str(login["_stored"][key]) for key in ACCOUNT_DOMAINS}
+            raw_stored = {str(key): str(value) for key, value in login["_stored"].items()}
             stores = copy.deepcopy(login["_stores"])
+        stored = self._durable_domains(raw_stored)
 
         state = _AccountState(
             seed=seed,
@@ -716,6 +877,8 @@ class RuntimeAdapter:
             "battleTrace": battle_trace,
             "expPerCharacter": int(cargo.get("expPerCharacter", 0) or 0),
             "xpCargoSources": {
+                "experienceSettlement": copy.deepcopy(cargo.get("experienceSettlement", {})),
+                "dungeonExperience": copy.deepcopy(player.get("dungeonExperience", {})),
                 "retainedBp": cargo.get("retainedBp"),
                 "walletRewards": copy.deepcopy(cargo.get("walletRewards", {}))
                     if isinstance(cargo.get("walletRewards"), dict) else {},
@@ -746,11 +909,14 @@ class RuntimeAdapter:
             original(case)
             g = case.lua.globals()
             for name in (
+                "DungeonExperienceLogic",
                 "ManualExplorationRivalPlunderPolicyLogic",
                 "ManualExplorationActivitySupportLogic",
                 "TreasureChestUnlockSupportLogic",
                 "TreasureChestRewardCatalogLogic",
             ):
+                if name == "DungeonExperienceLogic" and "miningExpMin" not in self.snapshot.rows("SettlementProgressionGradeData")[0]:
+                    continue  # Frozen legacy snapshots keep their original loot-XP contract.
                 if g["_" + name] is None:
                     case.h.load_class(name)
             if self.fast_json:
@@ -788,6 +954,199 @@ class RuntimeAdapter:
             self._authored._restore_authored_scheduler = original
             self._authored._prepare_account_components = original_prepare
 
+    def _ephemeral_live_model(self) -> bool:
+        """Current product (c29c9abe+) keeps live auto only in RAM and has no LoadSession.
+
+        Older snapshots (with or without the split checkpoint storage class) still expose
+        ``LiveAutoExplorationApplicationLogic:LoadSession`` and use the legacy host path.
+        """
+        cached = getattr(self, "_ephemeral_live_cached", None)
+        if cached is None:
+            paths = list(Path(self.snapshot.root, "RootDesk").rglob("LiveAutoExplorationApplicationLogic.mlua"))
+            text = paths[0].read_text(encoding="utf-8-sig") if len(paths) == 1 else ""
+            cached = ("SupportGetEphemeralAutoRuntime" in text
+                      and re.search(r"method\s+\w+\s+LoadSession\(", text) is None)
+            self._ephemeral_live_cached = cached
+        return cached
+
+    def _execute_ephemeral_expedition(self, handle: object, state: _AccountState,
+                                      committed_context: dict[str, Any], account_corpus: dict[str, Any],
+                                      action_id: str, dungeon_id: str, policy: str, now_ms: int, *,
+                                      squad_id: str | None, before_auto_ack: Any | None,
+                                      online_until_ms: int | None) -> dict:
+        if __package__:
+            ephemeral = importlib.import_module(f"{__package__}.ephemeral_expedition")
+        else:
+            ephemeral = importlib.import_module("ephemeral_expedition")
+        total_started = time.perf_counter()
+        dispatch_ms = live_ms = settlement_ms = 0.0
+        with self._modules.scope(), self._native_random_scope(state), self._dispatch_only_compatibility_patch():
+            try:
+                phase_started = time.perf_counter()
+                codec = self._authored.full_flow.CodecMeter()
+                with self._dispatch_dungeon_override(dungeon_id, squad_id), self._live_dependency_patch(squad_id):
+                    dispatch = self._authored._measure_connected_dispatch(
+                        codec,
+                        state.logical["GameplayFactOutbox"],
+                        policy,
+                        pre_dispatch_account={"logical": dict(state.logical), "stored": dict(state.stored)},
+                        engine_context=state.engine_context,
+                        request_action_id=action_id,
+                        pre_dispatch_records=dict(state.records),
+                        initial_stores=copy.deepcopy(state.stores),
+                        ephemeral_writer=True,
+                        ephemeral_return=True,
+                    )
+                if dispatch.get("storageModel") != "EPHEMERAL_RUN_V1":
+                    raise RuntimeError("current snapshot dispatch did not publish an EPHEMERAL_RUN_V1 header")
+                case = dispatch["_case"]
+                dispatch_ms = (time.perf_counter() - phase_started) * 1000.0
+            except Exception as exc:
+                return self._runtime_failure(
+                    state, committed_context, exc, "DISPATCH",
+                    "credit_authored_exploration_flow_probe.py:_measure_connected_dispatch(ephemeral)",
+                    dungeon_id, policy)
+            g = case.lua.globals()
+            try:
+                phase_started = time.perf_counter()
+                with self._live_dependency_patch(squad_id):
+                    ephemeral.install_products(self, case, league=before_auto_ack is not None)
+                self._authored._install_connected_engine_context(case, state.engine_context)
+                deadline_utc = (None if online_until_ms is None else
+                                state.epoch_offset_ms + state.origin_utc_ms + online_until_ms)
+                prefix = f"balance-e{state.expedition_index + 1}"
+                ran = ephemeral.run(case, dispatch, max_commands=self.max_commands,
+                                    deadline_utc_ms=deadline_utc, action_prefix=prefix)
+                live_ms = (time.perf_counter() - phase_started) * 1000.0
+            except Exception as exc:
+                return self._runtime_failure(
+                    state, committed_context, exc, "AUTHORED_LIVE",
+                    "LiveAutoExplorationApplicationLogic.Execute(ephemeral)", dungeon_id, policy)
+            if not ran["completed"]:
+                # Product rule: a non-terminal RAM run does not survive disconnect.
+                try:
+                    coordinator = g.owner.GetComponent(g.owner, "script.PlayerSaveCoordinatorComponent")
+                    abandoned = coordinator.AbandonEphemeralActiveOnLeave(coordinator, None)
+                    if abandoned is None or abandoned.ok is not True:
+                        raise RuntimeError("EPHEMERAL_LEAVE_ABANDON_FAILED "
+                                           + ("nil" if abandoned is None else str(abandoned.code)))
+                except Exception as exc:
+                    return self._runtime_failure(
+                        state, committed_context, exc, "EPHEMERAL_ABANDON",
+                        "PlayerSaveCoordinatorComponent.AbandonEphemeralActiveOnLeave", dungeon_id, policy)
+                settled = None
+            else:
+                try:
+                    phase_started = time.perf_counter()
+                    if before_auto_ack is not None:
+                        before_auto_ack(case, str(dispatch["jobId"]), str(dispatch["squadId"]))
+                    with self._settlement_action_ids(state.expedition_index + 1):
+                        ack = self._settlement._ack(case, str(dispatch["jobId"]), str(dispatch["squadId"]),
+                                                    "balance-auto-ack")
+                    if ack is None or not ack.ok:
+                        raise RuntimeError("EPHEMERAL_RESULT_ACK_FAILED "
+                                           + ("nil" if ack is None else str(ack.code)))
+                    settlement_ms = (time.perf_counter() - phase_started) * 1000.0
+                    settled = ran
+                except Exception as exc:
+                    return self._runtime_failure(
+                        state, committed_context, exc, "SETTLEMENT_ACK",
+                        "FacilityJobApplicationLogic.AcknowledgeAutoExploration(ephemeral)", dungeon_id, policy)
+            self._authored._capture_connected_engine_context(case, state.engine_context)
+            logical = ephemeral.logical(case)
+            if set(logical) != set(ACCOUNT_DOMAINS):
+                raise RuntimeError("ephemeral expedition did not preserve the complete account corpus")
+            records = ephemeral.records(case)
+            ports = dispatch.get("_dispatchPortContext")
+            stores = (self._dispatch_ports.export_dispatch_stores(ports) if ports is not None
+                      else copy.deepcopy(state.stores))
+
+        stores["USER:" + state.profile_code] = dict(records)
+        state.logical = logical
+        state.records = records
+        state.stored = self._durable_domains(records)
+        state.stores = stores
+        state.active_expedition = None
+        state.expedition_index += 1
+        state.last_case = case
+        current = self.export_state(handle)
+        base = {
+            "supported": True, "authoritative": True,
+            "snapshotId": self.snapshot.snapshot_id, "seed": state.seed,
+            "expeditionIndex": state.expedition_index, "dungeonId": dungeon_id, "policy": policy,
+            "jobId": str(dispatch.get("jobId", "")), "state": current,
+            "hostTimingMs": {"dispatch": round(dispatch_ms, 3), "authoredLive": round(live_ms, 3),
+                             "settlementAck": round(settlement_ms, 3),
+                             "total": round((time.perf_counter() - total_started) * 1000.0, 3)},
+            "storageModel": "EPHEMERAL_RUN_V1",
+        }
+        elapsed_now = int(state.engine_context["utcMs"]) - state.epoch_offset_ms - state.origin_utc_ms
+        if settled is None:
+            return {**base, "ok": True, "code": "EPHEMERAL_ABANDONED_ON_DISCONNECT",
+                    "status": "ABANDONED_ON_DISCONNECT", "completed": False, "resumable": False,
+                    "timing": {"nowMs": now_ms, "onlineUntilMs": online_until_ms, "abandonedAtMs": elapsed_now,
+                               "commandCount": ran["commands"], "ackCount": ran["acks"]},
+                    "elapsed_ms": max(0, elapsed_now - now_ms)}
+        self._verified_dungeons.add(dungeon_id)
+        session = settled["terminalSession"]
+        live = {"_logicalSession": session, "_result": settled.get("settlementPayload")}
+        settlement = {"_actualDomainPayloads": {"afterClaim": {"PendingJobs": settled["afterClaimPending"]}}}
+        resolved_squad = str(dispatch.get("squadId", squad_id or ""))
+        terminal = self._terminal_outcome(live, settlement, resolved_squad)
+        state.last_result = {"dungeonId": dungeon_id, "policy": policy,
+                             "liveResult": copy.deepcopy(live["_result"])}
+        run = session.get("run") or {}
+        return {
+            **base, "ok": True, "code": "OK", "status": "OK", "completed": True,
+            **({"cleared": terminal["cleared"]} if "cleared" in terminal else {}),
+            "timing": {
+                "nowMs": now_ms, "completedAtMs": elapsed_now,
+                "commandCount": ran["commands"], "ackCount": ran["acks"],
+                "steps": int(session.get("steps", 0) or 0),
+                "battleReplayCount": len(run.get("autoBattleReplays") or []),
+                "decisionTraceCount": len(run.get("decisionTrace") or []),
+            },
+            "outcome": copy.deepcopy(live["_result"]),
+            "terminal": terminal,
+            "elapsed_ms": max(0, elapsed_now - now_ms),
+            "storageCostEvidence": {"dispatch": copy.deepcopy(dispatch.get("cost", {})),
+                                    "dispatchIndependent": copy.deepcopy(dispatch.get("independentAdditionalCosts", {}))},
+            "sourceAssertions": {"actualAuthoredSchedulerExecuted": True, "actualSettlementExecuted": True,
+                                 "syntheticOutcomeGenerated": False, "ephemeralInlineClaimAuto": True},
+        }
+
+    @contextlib.contextmanager
+    def _dispatch_only_compatibility_patch(self) -> Iterator[None]:
+        """Compatibility layering for the dispatch fixture only (no legacy live fixture exists)."""
+        dispatch_fixture = self._authored.full_flow.dispatch_fixture
+        try:
+            dispatch_cls = dispatch_fixture.AutoStartSchemaRetryRegression
+        except RuntimeError:
+            # c29c9abe deleted the legacy fixture module; use the rebuilt current fixture.
+            dispatch_fixture = self._modules.import_module("ephemeral_auto_dispatch_fixture")
+            self._authored.full_flow.dispatch_fixture = dispatch_fixture
+            dispatch_cls = dispatch_fixture.AutoStartSchemaRetryRegression
+        original_dispatch_setup = dispatch_cls.setUp
+        dispatch_ports = self._dispatch_ports
+        original_install_dispatch_ports = dispatch_ports.install_dispatch_ports
+
+        def compatible_dispatch_setup(case: Any) -> None:
+            original_dispatch_setup(case)
+            self._install_bootstrap_snapshot_compatibility(case)
+
+        def compatible_install_dispatch_ports(case: Any, initial_stores: dict[str, Any]) -> dict[str, Any]:
+            result = original_install_dispatch_ports(case, initial_stores)
+            self._install_bootstrap_snapshot_compatibility(case)
+            return result
+
+        dispatch_cls.setUp = compatible_dispatch_setup
+        dispatch_ports.install_dispatch_ports = compatible_install_dispatch_ports
+        try:
+            yield
+        finally:
+            dispatch_cls.setUp = original_dispatch_setup
+            dispatch_ports.install_dispatch_ports = original_install_dispatch_ports
+
     def execute_expedition(self, handle: object, dungeon_id: str, policy: str, now_ms: int,
                            *, squad_id: str | None = None,
                            before_auto_ack: Any | None = None,
@@ -821,14 +1180,20 @@ class RuntimeAdapter:
             "scope": "runtime-adapter committed account",
             "profileCode": state.profile_code,
             "_logical": dict(state.logical),
-            "_stored": dict(state.stored),
+            # The settlement probe compares against the dispatch's normalized
+            # per-domain view, so pass the expanded domains even for packed roots.
+            "_stored": self._expanded_domains(state.stored),
         })
         action_id = f"balance-expedition-{state.expedition_index + 1}"
+        if self._ephemeral_live_model():
+            return self._execute_ephemeral_expedition(
+                handle, state, committed_context, account_corpus, action_id, dungeon_id, policy, now_ms,
+                squad_id=squad_id, before_auto_ack=before_auto_ack, online_until_ms=online_until_ms)
         total_started = time.perf_counter()
         dispatch_ms = float(active.get("dispatchMs", 0.0)) if active is not None else 0.0
         live_ms = settlement_ms = 0.0
 
-        with self._modules.scope(), self._native_random_scope(state):
+        with self._modules.scope(), self._native_random_scope(state), self._authored_case_compatibility_patch():
             if active is None:
                 try:
                     phase_started = time.perf_counter()
@@ -883,12 +1248,11 @@ class RuntimeAdapter:
                         records = dict(state.records)
                         records.update(partial["records"])
                         logical = dict(partial["logical"])
-                        if set(logical) != set(ACCOUNT_DOMAINS) \
-                                or any(domain not in records for domain in ACCOUNT_DOMAINS):
+                        if set(logical) != set(ACCOUNT_DOMAINS):
                             raise RuntimeError("continuation pause did not preserve complete account corpus")
                         state.logical = logical
                         state.records = records
-                        state.stored = {domain: records[domain] for domain in ACCOUNT_DOMAINS}
+                        state.stored = self._durable_domains(records)
                         state.engine_context = continuation["engineContext"]
                         stores = copy.deepcopy(dispatch.get("_connectedStores", state.stores))
                         stores["USER:" + state.profile_code] = dict(records)
@@ -994,9 +1358,9 @@ class RuntimeAdapter:
 
         logical = dict(settlement["_actualDomainPayloads"]["afterAck"])
         records = {str(key): str(value) for key, value in settlement["_afterAckRecords"].items()}
-        if set(logical) != set(ACCOUNT_DOMAINS) or any(domain not in records for domain in ACCOUNT_DOMAINS):
+        if set(logical) != set(ACCOUNT_DOMAINS):
             raise RuntimeError("settlement did not preserve the complete committed account corpus")
-        stored = {domain: records[domain] for domain in ACCOUNT_DOMAINS}
+        stored = self._durable_domains(records)
 
         stores = copy.deepcopy(dispatch.get("_connectedStores", state.stores))
         for namespace, bucket in settlement.get("_sharedStores", {}).items():
@@ -1199,14 +1563,20 @@ class RuntimeAdapter:
                 records = {str(key): str(value) for key, value in
                            stores.get("USER:" + state.profile_code, {}).items()}
                 state.stores = copy.deepcopy(stores)
+            elif g.connectedStorageRecords is not None and g.balanceEphLogicalJson is not None:
+                # EPHEMERAL_RUN_V1 expeditions finish on their dispatch VM (no settlement case).
+                logical = {str(key): str(value) for key, value in
+                           json.loads(str(g.balanceEphLogicalJson())).items()}
+                records = {str(key): str(value) for key, value in g.connectedStorageRecords.items()}
             else:
                 raise RuntimeError("ACTION_DURABLE_RECORDS_UNAVAILABLE")
-            if set(logical) != set(ACCOUNT_DOMAINS) or any(domain not in records for domain in ACCOUNT_DOMAINS):
+            if set(logical) != set(ACCOUNT_DOMAINS):
                 raise RuntimeError("action host did not preserve the complete committed account corpus")
             self._authored._capture_connected_engine_context(case, state.engine_context)
             state.logical = dict(logical)
             state.records = records
-            state.stored = {domain: records[domain] for domain in ACCOUNT_DOMAINS}
+            # create_account already built the layout codec, so this never nests a module scope.
+            state.stored = self._durable_domains(records)
             state.stores["USER:" + state.profile_code] = dict(records)
             if g.settlementGlobalRecords is not None:
                 for storage_name, bucket in g.settlementGlobalRecords.items():
@@ -1221,7 +1591,8 @@ class RuntimeAdapter:
         # application/domain classes required by the supported action methods.
         selections: dict[str, set[str] | None] = {
             "FacilityTrainingDomainLogic": {"NormalizeCharacter"},
-            "FacilityTrainingPolicyLogic": {"NormalizeCharacter"},
+            # NormalizeCharacter resolves the clinic job rule; loading it alone leaves a nil method call.
+            "FacilityTrainingPolicyLogic": {"NormalizeCharacter", "ResolveClinicJobRule"},
             "FacilityRandomPolicyLogic": {"LegacySequenceSeedV1"},
             "SkillSelectionPolicyLogic": None,
             "SkillMasteryProgressPolicyLogic": None,
@@ -1233,6 +1604,8 @@ class RuntimeAdapter:
                 "ResolveSkillChoice", "RejectSkillChoice",
             },
             "PlayerClientSnapshotProjectorLogic": None,
+            # The projector's resource view now includes the paid/free crystal split.
+            "DimensionCrystalSplitLogic": None,
             "GrowthPolicyRulesLogic": None,
             "SkillCatalogIntegrityPolicyLogic": None,
             "SkillGrowthRuleCatalogLogic": None,
@@ -1248,6 +1621,9 @@ class RuntimeAdapter:
         for name, methods in selections.items():
             if methods is None:
                 actions._complete_class(self, case, name)
+            elif name == "FacilityTrainingPolicyLogic":
+                # Older snapshots have no ResolveClinicJobRule; load only what the source declares.
+                actions._load_selected(self, case, name, actions._authored_methods(self, name, methods))
             else:
                 actions._load_selected(self, case, name, methods)
         # Dispatch intentionally loaded a narrow PlayerDBManager surface.  Add its

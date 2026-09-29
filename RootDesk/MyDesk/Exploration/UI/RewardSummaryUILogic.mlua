@@ -24,7 +24,27 @@ script RewardSummaryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		_RewardSummaryUIViewBindingLogic:Bind(self)
+		-- UI-BINDING-APPLY:BEGIN
+		-- The view owns its properties; the resolver only returns UUID-backed references.
+		local bindings = _RewardSummaryUIViewBindingLogic:Resolve()
+		if bindings.ScreenRoot ~= nil then self.ScreenRoot = bindings.ScreenRoot end
+		if bindings.TitleText ~= nil then self.TitleText = bindings.TitleText end
+		if bindings.SubtitleText ~= nil then self.SubtitleText = bindings.SubtitleText end
+		if bindings.RewardRecyclerEntity ~= nil then self.RewardRecyclerEntity = bindings.RewardRecyclerEntity end
+		if bindings.EmptyText ~= nil then self.EmptyText = bindings.EmptyText end
+		if bindings.CombatReportButton ~= nil then self.CombatReportButton = bindings.CombatReportButton end
+		if bindings.ConfirmButton ~= nil then self.ConfirmButton = bindings.ConfirmButton end
+		if bindings.SettlementMesoPanel ~= nil then self.SettlementMesoPanel = bindings.SettlementMesoPanel end
+		if bindings.SettlementMesoLabel ~= nil then self.SettlementMesoLabel = bindings.SettlementMesoLabel end
+		if bindings.SettlementMesoAmount ~= nil then self.SettlementMesoAmount = bindings.SettlementMesoAmount end
+		if bindings.SettlementFxRoot ~= nil then self.SettlementFxRoot = bindings.SettlementFxRoot end
+		if bindings.FloatingCoinTemplate ~= nil then self.FloatingCoinTemplate = bindings.FloatingCoinTemplate end
+		if bindings.FlyingCoinTemplate ~= nil then self.FlyingCoinTemplate = bindings.FlyingCoinTemplate end
+		if bindings.SettlementHudProxy ~= nil then self.SettlementHudProxy = bindings.SettlementHudProxy end
+		if bindings.SettlementHudGoldText ~= nil then self.SettlementHudGoldText = bindings.SettlementHudGoldText end
+		if bindings.RewardWindow ~= nil then self.RewardWindow = bindings.RewardWindow end
+		if bindings.SettlementBreakdown ~= nil then self.SettlementBreakdown = bindings.SettlementBreakdown end
+		-- UI-BINDING-APPLY:END
 		if isvalid(self.RewardRecyclerEntity) and self.RewardRecyclerEntity.RecycleScrollView ~= nil then
 			self.RewardRecyclerEntity.RecycleScrollView.onUpdateCell = function(index, entity)
 				self:UpdateRewardCell(index, entity)
@@ -189,7 +209,6 @@ script RewardSummaryUILogic extends Logic
 
 	property string PresentationMode = "IMMEDIATE_REWARD"
 	property table SettlementPayload = nil
-	property table PendingFinalSettlement = nil
 	property table RowEntityByResourceId = nil
 	property table RowEntityByIndex = nil
 	property integer AccumulatedConvertedMeso = 0
@@ -345,8 +364,8 @@ script RewardSummaryUILogic extends Logic
 		if isvalid(self.SettlementMesoPanel) then
 			self.SettlementMesoPanel.Enable = true
 		end
-		if isvalid(self.SettlementMesoLabel) then
-			self.SettlementMesoLabel.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.acquired_meso") or "획득 메소"
+			if isvalid(self.SettlementMesoLabel) then
+				self.SettlementMesoLabel.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.acquired_meso")
 		end
 		if isvalid(self.SettlementMesoAmount) then
 			self.SettlementMesoAmount.Text = "0"
@@ -360,8 +379,8 @@ script RewardSummaryUILogic extends Logic
 			_ResourceHudPresentationLogic:ApplyAnimatedGold(self.SettlementHudGoldText, prevGold, payload.energy, payload.wallet)
 		end
 
-		self.TitleText.Text = "보상 획득 확정"
-		self.SubtitleText.Text = "마나석은 메소로 변환됩니다. 결과 바로 보기로 연출을 마칠 수 있습니다."
+			self.TitleText.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.settlement_title")
+			self.SubtitleText.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.settlement_subtitle")
 		self:RenderSettlementTotals()
 		self.SettlementMesoAmount.Text = "0"
 		self.SettlementBreakdown.Entity.Enable = true
@@ -389,7 +408,7 @@ script RewardSummaryUILogic extends Logic
 		self.SettlementRemaining = 2
 		self.AccumulatedConvertedMeso = 0
 		self.ConfirmButton.Enable = true
-		self.ConfirmButton.Entity.TextGUIRendererComponent.Text = "결과 바로 보기"
+			self.ConfirmButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.settlement_skip")
 		log("DE-REWARD SETTLEMENT_BEGIN generation=" .. tostring(generation))
 		if _ClientDisplaySettingsLogic:IsReducedMotion() then self:CompleteFinalSettlementPresentation() return end
 		self.SequenceStepTimerId = _TimerService:SetTimerOnce(function()
@@ -413,8 +432,8 @@ script RewardSummaryUILogic extends Logic
 		local entity = (self.RowEntityByIndex or {})[firstIndex]
 		if isvalid(entity) then
 			_UISequentialItemConsumerLogic:SlideOut(entity, 750, 0.28, nil)
-			_UIFloatingIconFxLogic:Play(self.ScreenRoot, entity, self.SettlementFxRoot,
-				self.FloatingCoinTemplate, "b52e57c7de6948e89ba291abb678aca6",
+				_UIFloatingIconFxLogic:Play(self.ScreenRoot, entity, self.SettlementFxRoot,
+					self.FloatingCoinTemplate, _PresentationAssetCatalogLogic:GetRuid("UI.REWARD_COIN_FX"),
 				{ risePixels = 90, durationSeconds = 0.35 }, nil)
 		end
 		_UIRollingNumberTickerLogic:Play(self.ScreenRoot, self.SettlementMesoAmount, 0,
@@ -447,7 +466,8 @@ script RewardSummaryUILogic extends Logic
 		self.RowEntityByIndex = {} self.RowEntityByResourceId = {}
 		self.EmptyText.Entity.Enable = #remaining == 0
 		local converted = (((self.SettlementPayload or {}).cargo or {}).manaSettlement or {}).totalMeso or 0
-		self.EmptyText.Text = converted > 0 and "마나석 변환 완료" or "추가 아이템 없음"
+			self.EmptyText.Text = _PresentationCopyCatalogLogic:Text(converted > 0
+				and "ui.reward_summary.settlement_conversion_complete" or "ui.reward_summary.settlement_no_extra")
 		self.RewardRecyclerEntity.RecycleScrollView:SetTotalCount(#remaining, true)
 	end
 
@@ -476,8 +496,8 @@ script RewardSummaryUILogic extends Logic
 		local generation = self.SettlementGeneration
 		if not self:IsCurrentSettlement(generation) then return end
 		local targetIcon = isvalid(self.SettlementHudProxy) and self.SettlementHudProxy:GetChildByName("GoldIcon", false) or nil
-		_UIFlyingProjectileEmitterLogic:Emit(self.ScreenRoot, self.SettlementMesoPanel, targetIcon,
-			self.SettlementFxRoot, self.FlyingCoinTemplate, "b52e57c7de6948e89ba291abb678aca6", 6,
+			_UIFlyingProjectileEmitterLogic:Emit(self.ScreenRoot, self.SettlementMesoPanel, targetIcon,
+				self.SettlementFxRoot, self.FlyingCoinTemplate, _PresentationAssetCatalogLogic:GetRuid("UI.REWARD_COIN_FX"), 6,
 			{ durationSeconds = 0.42, staggerSeconds = 0.015 }, nil, function()
 				if self:IsCurrentSettlement(generation) then self:StartHudGoldTicker() end
 			end)
@@ -525,9 +545,9 @@ script RewardSummaryUILogic extends Logic
 		local base = total - bonus - conversion
 		local format = function(value) return _UIMotionSequenceSupportLogic:FormatInteger(value, true) end
 		self.SettlementMesoAmount.Text = format(total)
-		self.SettlementMesoLabel.Text = "최종 획득 메소"
-		self.SettlementBreakdown.Text = "기본 " .. format(base) .. " + 마나석 변환 " .. format(conversion)
-			.. "\n+ 추가 보너스 " .. format(bonus) .. " = " .. format(total) .. " 메소"
+			self.SettlementMesoLabel.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.settlement_final_meso")
+			self.SettlementBreakdown.Text = string.format(_PresentationCopyCatalogLogic:Text("ui.reward_summary.settlement_breakdown"),
+				format(base), format(conversion), format(bonus), format(total))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -544,7 +564,7 @@ script RewardSummaryUILogic extends Logic
 			payload.newGold or payload.previousGold or 0, payload.energy, payload.wallet)
 		self.AccumulatedConvertedMeso = ((payload.cargo or {}).manaSettlement or {}).totalMeso or 0
 		self.ConfirmButton.Enable = true
-		self.ConfirmButton.Entity.TextGUIRendererComponent.Text = "확인"
+			self.ConfirmButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.confirm")
 		self.ConfirmDebounceRemaining = 0.18
 		log("DE-REWARD SETTLEMENT_SETTLED gold=" .. tostring(payload.newGold) .. " rows=" .. tostring(#self.CurrentSummary.rows))
 	end
@@ -639,7 +659,6 @@ script RewardSummaryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
-		self.PendingFinalSettlement = nil
 		self:ResetSession()
 		_ManualRewardSummaryHandoffLogic:Reset("POPUP_END_PLAY")
 		if self.Handlers.confirm ~= nil and self.ConfirmButton ~= nil and isvalid(self.ConfirmButton.Entity) then

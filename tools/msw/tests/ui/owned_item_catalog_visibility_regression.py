@@ -1,0 +1,338 @@
+"""Owned materials and consumables stay visible without a special adapter."""
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from mlua_test_harness import create_harness
+from ui_request_ownership_regression import load_authored_handler
+
+
+class OwnedItemVisibility(unittest.TestCase):
+    def test_empty_roster_builds_account_material_and_consumable_views(self):
+        h = create_harness()
+        h.load_class("ExpeditionMaintenanceGrowthItemPolicyLogic", only={
+            "BuildGrowthItemView", "AppendUnlistedOwnedSlots", "OwnedCount"})
+        h.lua.execute("""
+            local view=_ExpeditionMaintenanceGrowthItemPolicyLogic
+            view.GetSkillRuleSnapshot=function()return {} end
+            view.FindOwnedSkillStone=function()return "" end
+            view.FindEngravingCandidate=function()return nil end
+            view.AppendGrowthEngravingSlots=function()end
+            view.AppendGrowthMaterialSlots=function()end
+            view.DecorateGrowthSlots=function()end
+            _ExpeditionMaintenanceRosterPolicyLogic={StackableCount=function(_,snapshot,id)
+                return snapshot.stackables[id] or 0 end}
+            _PresentationCopyCatalogLogic={Text=function(_,key)return key end}
+            local catalog={entries={
+                mat_new={itemId="mat_new",storageCategory="MATERIAL",quantitySource="STACKABLE",matchMode="EXACT"},
+                potion_new={itemId="potion_new",storageCategory="CONSUMABLE",quantitySource="STACKABLE",matchMode="EXACT"},
+                mastery_stone_b={itemId="mastery_stone_b",storageCategory="CONSUMABLE",quantitySource="STACKABLE",matchMode="EXACT"}}}
+            _GrowthItemCatalogLogic={GetSnapshot=function()return catalog end}
+            _ItemUseCatalogLogic={Resolve=function(_,id)
+                if id=="mastery_stone_b" then return {useKind="MASTERY",enabled=true} end
+                return {useKind="NONE",enabled=true}
+            end}
+            local snapshot={wallet={},stackables={mat_new=3,potion_new=2,mastery_stone_b=1}}
+            local materials=view:BuildGrowthItemView(snapshot,nil,"","","MATERIAL")
+            local consumables=view:BuildGrowthItemView(snapshot,nil,"","","CONSUMABLE")
+            byCategory={materials=materials,consumables=consumables}
+        """)
+        result = h.lua.globals().byCategory
+        self.assertEqual(len(list(result.materials.slots.values())), 1)
+        self.assertEqual(result.materials.slots[1].itemId, "mat_new")
+        self.assertEqual(result.materials.slots[1].count, 3)
+        consumables = {slot.itemId: slot for slot in result.consumables.slots.values()}
+        self.assertEqual(set(consumables), {"potion_new", "mastery_stone_b"})
+        self.assertEqual(consumables["potion_new"].disabledReason, "USE_UNSUPPORTED")
+        self.assertFalse(consumables["mastery_stone_b"].usable)
+
+    def test_owned_rows_keep_use_reasons_and_ignore_empty_retired_items(self):
+        h = create_harness()
+        h.load_class("ExpeditionMaintenanceGrowthItemPolicyLogic", only={"AppendUnlistedOwnedSlots", "OwnedCount"})
+        h.load_class("GrowthItemCatalogLogic", only={"Resolve"})
+        h.load_class("SkillMasteryUILogic", only={"Confirm", "Close", "TotalSpend"})
+        h.lua.execute("""
+            _ExpeditionMaintenanceRosterPolicyLogic={StackableCount=function(self, snapshot, itemId)
+                return snapshot.stackables[itemId] or 0
+            end}
+            _ItemUseCatalogLogic={Resolve=function(self, itemId)
+                if itemId=="mat_new" then return {useKind="NONE", enabled=true} end
+                if itemId=="potion_new" then return {useKind="NONE", enabled=true} end
+                if itemId=="mastery_stone_b" then return {useKind="MASTERY", enabled=true} end
+                return nil
+            end}
+            local slots={}
+            local function push(entry) table.insert(slots, entry) end
+            local catalog={entries={
+                mat_new={itemId="mat_new", storageCategory="MATERIAL", quantitySource="STACKABLE", matchMode="EXACT"},
+                potion_new={itemId="potion_new", storageCategory="CONSUMABLE", quantitySource="STACKABLE", matchMode="EXACT"},
+                mastery_stone_b={itemId="mastery_stone_b", storageCategory="CONSUMABLE", quantitySource="STACKABLE", matchMode="EXACT"},
+                retired_remedy={itemId="retired_remedy", storageCategory="CONSUMABLE", quantitySource="STACKABLE", matchMode="EXACT"},
+            }}
+            local snapshot={stackables={mat_new=3, potion_new=2, mastery_stone_b=1, retired_remedy=0}}
+            _ExpeditionMaintenanceGrowthItemPolicyLogic:AppendUnlistedOwnedSlots(snapshot, catalog, "MATERIAL", false, slots, push)
+            _ExpeditionMaintenanceGrowthItemPolicyLogic:AppendUnlistedOwnedSlots(snapshot, catalog, "CONSUMABLE", false, slots, push)
+            local byId={}
+            for _,slot in ipairs(slots) do byId[slot.itemId]=slot end
+            materialId, materialCount = byId.mat_new.itemId, byId.mat_new.count
+            potionReason, potionUsable = byId.potion_new.disabledReason, byId.potion_new.usable
+            masteryUsable = byId.mastery_stone_b.usable
+            listed = #slots
+            local resolved=_GrowthItemCatalogLogic:Resolve({
+                entries={},
+                prefixes={
+                    {itemId="skill_stone.", matchMode="PREFIX"},
+                    {itemId="skill_stone.skill_monster_", matchMode="PREFIX"},
+                },
+            }, "skill_stone.skill_monster_mon_slime")
+            longest = resolved.itemId
+            local ui=_SkillMasteryUILogic
+            ui.ItemId="mastery_stone_b"
+            ui.RowViews=function() return {} end
+            ui.TotalSpend=function() return 0 end
+            ui.SetOpen=function() end
+            requests=0
+            _GameRequestBridgeCharacterLogic={RequestUseMasteryItem=function() requests=requests+1 end}
+            ui:Confirm()
+            ui:Close()
+        """)
+        self.assertEqual(h.lua.globals().materialId, "mat_new")
+        self.assertEqual(h.lua.globals().materialCount, 3)
+        self.assertEqual(h.lua.globals().potionReason, "USE_UNSUPPORTED")
+        self.assertEqual(h.lua.globals().potionUsable, False)
+        self.assertEqual(h.lua.globals().masteryUsable, False)
+        self.assertEqual(h.lua.globals().listed, 3)
+        self.assertEqual(h.lua.globals().longest, "skill_stone.skill_monster_")
+        self.assertEqual(h.lua.globals().requests, 0)
+
+    def test_new_material_and_consumable_round_trip_keeps_inventory_keys(self):
+        h = create_harness()
+        h.load_class("PersistencePayloadCacheLogic", only={"Resolve"})
+        h.load_class("PlayerInventoryComponent", only={
+            "GetData", "CreateWorkingCopy", "RestorePayload", "ReplaceData", "ValidatePayload"})
+        h.lua.execute("""
+            local inventory = _PlayerInventoryComponent
+            local original = {
+                schemaVersion=2, dataVersion=4, capacity=200,
+                items={schemaVersion=1},
+                equippedByCharacter={schemaVersion=1},
+                stackables={schemaVersion=1, low_ore=4, mat_new=3, potion_new=2},
+                growthDataVersion=1,
+                appliedOps={schemaVersion=1},
+                lastActionId="prior"
+            }
+            local function keysOf(value)
+                local names = {}
+                for key, _ in pairs(value) do table.insert(names, key) end
+                table.sort(names)
+                return table.concat(names, ",")
+            end
+            rootBefore = keysOf(original)
+            stackBefore = keysOf(original.stackables)
+            inventory:ReplaceData(original)
+            local loaded = inventory:GetData()
+            local draft = inventory:CreateWorkingCopy()
+            inventory:ReplaceData(draft)
+            local again = inventory:GetData()
+            rootAfter = keysOf(again)
+            stackAfter = keysOf(again.stackables)
+            valid = inventory:ValidatePayload()
+            amounts = {again.schemaVersion, again.dataVersion, again.capacity, again.growthDataVersion,
+                again.lastActionId, again.stackables.low_ore, again.stackables.mat_new, again.stackables.potion_new,
+                again.stackables.schemaVersion, loaded.stackables.mat_new, loaded.stackables.potion_new}
+        """)
+        g = h.lua.globals()
+        self.assertEqual(g.rootBefore, g.rootAfter)
+        self.assertEqual(g.stackBefore, g.stackAfter)
+        self.assertNotIn("MATERIAL", g.rootAfter)
+        self.assertNotIn("CONSUMABLE", g.rootAfter)
+        self.assertTrue(g.valid)
+        self.assertEqual(list(g.amounts.values()), [2, 4, 200, 1, "prior", 4, 3, 2, 1, 3, 2])
+
+    def test_late_mastery_use_response_does_not_cover_another_screen(self):
+        h = create_harness()
+        h.load_class("SkillMasteryUILogic", only={"Close", "SetOpen"})
+        h.load_class("ExpeditionMaintenanceUILogic", only=set())
+        h.load_class(
+            "ExpeditionMaintenanceLifecycleSupportLogic",
+            only={"SupportHandleCharacterActionResult"})
+        load_authored_handler(h, "SkillMasteryUILogic", "OnSkillMasteryScreenState")
+        load_authored_handler(h, "ExpeditionMaintenanceUILogic", "OnMaintenanceRequestResult")
+        h.lua.execute("""
+            _UIMotionLogic = { Cancel = function() end, Hide = function() end, Show = function() end }
+            _UIScreenStateLogic = { CurrentScreen = "SHOP" }
+            local ui = _SkillMasteryUILogic
+            local root = { Enable = true, CanvasGroupComponent = { GroupAlpha = 1, Interactable = true } }
+            ui.windowPanel = { Enable = true, Parent = root }
+            ui.IsOpen = true
+            ui.CharacterId = "hero-a"
+            local row = { spendCount = 2 }
+            ui.RowViews = function() return { row } end
+            ui:OnSkillMasteryScreenState({ Topic = "SCREEN_STATE", Action = "CHANGED", PayloadJson = "" })
+            local view = _ExpeditionMaintenanceUILogic
+            view.ScreenRoot = { Enable = true }
+            view.SelectedCharacterId = "hero-b"
+            view.StatusText = { Text = "shop-copy" }
+            loadCalls = 0
+            view.Bridge = { RequestLoadCached = function() loadCalls = loadCalls + 1 end }
+            _UIPresentationEventBusLogic = {
+                DecodePresentationEnvelope = function()
+                    return { ok = true, code = "OK", messageKey = "", payloadJson = '{"characterId":"hero-a"}',
+                        clientActionId = "ui-mastery-hero-a-late", currentVersion = 9 }
+                end,
+                DecodeObject = function() loadCalls = loadCalls + 1 return { characterId = "hero-a" } end
+            }
+            view:OnMaintenanceRequestResult({ Topic = "REQUEST_RESULT", Action = "UseMasteryItem", PayloadJson = "{}" })
+            keptCharacter = view.SelectedCharacterId
+            keptScreen = _UIScreenStateLogic.CurrentScreen
+            keptText = view.StatusText.Text
+            keptOpen = ui.IsOpen
+            keptRoot = root.Enable
+            keptSpend = row.spendCount
+            keptMasteryCharacter = ui.CharacterId
+        """)
+        g = h.lua.globals()
+        self.assertEqual(g.keptCharacter, "hero-b")
+        self.assertEqual(g.keptScreen, "SHOP")
+        self.assertEqual(g.keptText, "shop-copy")
+        self.assertEqual(g.loadCalls, 0)
+        self.assertFalse(g.keptOpen)
+        self.assertFalse(g.keptRoot)
+        self.assertEqual(g.keptSpend, 0)
+        self.assertEqual(g.keptMasteryCharacter, "hero-a")
+
+    def test_empty_roster_screen_lists_account_items_and_disables_character_use(self):
+        h = create_harness()
+        h.load_class("ExpeditionMaintenanceInteractionSupportLogic", only={
+            "Install", "GetContext", "SupportRender"})
+        h.load_class("ExpeditionMaintenanceLifecycleSupportLogic", only={
+            "Install", "GetContext", "SupportRenderGrowthItems"})
+        h.load_class("ExpeditionMaintenanceRosterPolicyLogic", only={"FindCharacter", "StackableCount"})
+        h.load_class("ExpeditionMaintenanceGrowthItemPolicyLogic", only={
+            "BuildGrowthItemView", "AppendUnlistedOwnedSlots", "AppendGrowthMaterialSlots",
+            "AppendGrowthEngravingSlots", "DecorateGrowthSlots", "OwnedCount",
+            "GetSkillRuleSnapshot", "FindOwnedSkillStone", "FindEngravingCandidate"})
+        h.load_class("ExpeditionMaintenancePresenterLogic", only={
+            "ApplyGrowthItems", "ApplyGrowthItemDetailCard"})
+        h.load_class("ExpeditionMaintenanceGridPresenterLogic", only={
+            "UpdateGrowth", "SupportGrowthSlotLayoutEquals"})
+        h.load_class("ExpeditionMaintenanceActionControllerLogic", only={"UseSelectedGrowthSlot"})
+        h.lua.execute("""
+            local policy = _ExpeditionMaintenanceGrowthItemPolicyLogic
+            policy.FindFragmentExchange = function() return nil end
+            policy.FindAwakeningTier = function() return "" end
+            policy.AppendGrowthFragmentSlots = function() end
+            policy.AppendGrowthAwakeningSlots = function() end
+            policy.GradeLabel = function() return "" end
+            _PresentationCopyCatalogLogic = { Text = function(_, key) return key end }
+            _GrowthItemCatalogLogic = {
+                GetSnapshot = function() return { entries = {
+                    mat_new = { itemId = "mat_new", storageCategory = "MATERIAL", quantitySource = "STACKABLE", matchMode = "EXACT" },
+                    potion_new = { itemId = "potion_new", storageCategory = "CONSUMABLE", quantitySource = "STACKABLE", matchMode = "EXACT" },
+                    mastery_stone_b = { itemId = "mastery_stone_b", storageCategory = "CONSUMABLE", quantitySource = "STACKABLE", matchMode = "EXACT" },
+                } } end,
+                ItemName = function(_, _, itemId) return itemId end,
+                ItemIconRuid = function() return "" end,
+                ItemSortOrder = function() return 1 end,
+                ItemDescription = function() return "" end,
+            }
+            _ItemUseCatalogLogic = { Resolve = function(_, itemId)
+                if itemId == "mastery_stone_b" then return { useKind = "MASTERY", enabled = true } end
+                if itemId == "potion_new" or itemId == "mat_new" then return { useKind = "NONE", enabled = true } end
+                return nil
+            end }
+            local button = { Enable = true, Entity = { Enable = true, TextGUIRendererComponent = { Text = "use" } } }
+            local presenterView = {
+                tooltipRoot = { Enable = false },
+                tooltipNameText = { Text = "" },
+                tooltipIcon = { Entity = { Enable = false }, ImageRUID = "" },
+                useDetailText = { Text = "" },
+                useActionButton = button,
+                selectedSlotIndex = 1,
+            }
+            local view = {
+                Snapshot = { characters = {}, inventory = { stackables = { mat_new = 3, potion_new = 2, mastery_stone_b = 1 } } },
+                SelectedCharacterId = "", SelectedItemId = "", StorageCategory = "CONSUMABLE",
+                SelectedGrowthSlotIndex = 1, CurrentTab = "GROWTH_ITEMS",
+                CharacterAvatar = { Enable = true },
+                GrowthItemSlot1 = { Entity = {} },
+            }
+            function view:FindCharacter()
+                return _ExpeditionMaintenanceRosterPolicyLogic:FindCharacter(self.Snapshot, self.SelectedCharacterId)
+            end
+            function view:RenderGrowthItems()
+                _ExpeditionMaintenanceLifecycleSupportLogic:SupportRenderGrowthItems("default")
+            end
+            function view:SelectGrowthSlot() end
+            function view:BuildGrowthItemsPresenterView() return presenterView end
+            local grid = _ExpeditionMaintenanceGridPresenterLogic
+            function grid:SupportConfigureGrowthGrid(_, dto)
+                gridConfigured = #(dto.slots or {})
+                self.GrowthDto = dto
+            end
+            function grid:SupportScheduleStorageReveal() end
+            local maintContext = {
+                ScreenRoot = view.ScreenRoot,
+                GrowthItemSlot1 = view.GrowthItemSlot1,
+                GetSnapshot = function() return view.Snapshot end,
+                GetSelectedCharacterId = function() return view.SelectedCharacterId end,
+                GetSelectedItemId = function() return view.SelectedItemId end,
+                GetStorageCategory = function() return view.StorageCategory end,
+                GetCurrentTab = function() return view.CurrentTab end,
+                GetEquipmentBrowseSlot = function() return view.EquipmentBrowseSlot or "" end,
+                GetItemIdsBySlot = function() return view.ItemIdsBySlot end,
+                GetGrowthSlotDtos = function() return view.GrowthSlotDtos end,
+                SetGrowthSlotDtos = function(value) view.GrowthSlotDtos = value end,
+                GetSelectedGrowthSlotIndex = function() return view.SelectedGrowthSlotIndex end,
+                SetSelectedGrowthSlotIndex = function(value) view.SelectedGrowthSlotIndex = value end,
+                GetCharacterAvatar = function() return view.CharacterAvatar end,
+                FindCharacter = function() return view:FindCharacter() end,
+                RefreshRosterEntries = function() end,
+                RenderGrowthItems = function() view:RenderGrowthItems() end,
+                SelectGrowthSlot = function(index) view:SelectGrowthSlot(index) end,
+                BuildGrowthItemsPresenterView = function() return view:BuildGrowthItemsPresenterView() end,
+                SelectItem = function() end,
+            }
+            _ExpeditionMaintenanceInteractionSupportLogic:Install("default", maintContext)
+            _ExpeditionMaintenanceLifecycleSupportLogic:Install("default", maintContext)
+            _ExpeditionMaintenanceInteractionSupportLogic:SupportRender("default")
+            local slots = view.GrowthSlotDtos.slots
+            local byId = {}
+            for _, slot in ipairs(slots) do byId[slot.itemId] = slot end
+            view.StorageCategory = "MATERIAL"
+            view.GrowthSlotDtos = nil
+            view:RenderGrowthItems()
+            local materials = {}
+            for _, slot in ipairs(view.GrowthSlotDtos.slots) do materials[slot.itemId] = slot.count end
+            masteryReason = byId.mastery_stone_b.disabledReason
+            masteryUsable = byId.mastery_stone_b.usable
+            potionReason = byId.potion_new.disabledReason
+            useEnabled = button.Enable
+            listedConsumable = byId.potion_new.count
+            listedMastery = byId.mastery_stone_b.count
+            listedMaterial = materials.mat_new
+            avatarEnabled = view.CharacterAvatar.Enable
+            requests = 0
+            _GameRequestBridgeCharacterLogic = { RequestUseMasteryItem = function() requests = requests + 1 end }
+            local use = _ExpeditionMaintenanceActionControllerLogic:UseSelectedGrowthSlot(
+                {}, view.Snapshot, nil, "", "", byId.mastery_stone_b, { Text = "" })
+            useHandled = use.handled
+        """)
+        g = h.lua.globals()
+        self.assertEqual(g.listedConsumable, 2)
+        self.assertEqual(g.listedMastery, 1)
+        self.assertEqual(g.listedMaterial, 3)
+        self.assertGreater(g.gridConfigured, 0)
+        self.assertEqual(g.potionReason, "USE_UNSUPPORTED")
+        self.assertEqual(g.masteryReason, "CHARACTER_REQUIRED")
+        self.assertFalse(g.masteryUsable)
+        self.assertFalse(g.useEnabled)
+        self.assertFalse(g.avatarEnabled)
+        self.assertFalse(g.useHandled)
+        self.assertEqual(g.requests, 0)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

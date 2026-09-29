@@ -47,11 +47,22 @@ script LiveOpsOverrideSupportLogic extends Logic
 				nativeCode = state.nativeCode, resourceExhausted = true, retryable = false } end
 			if remove then state.data.items[itemId] = { deleted = true } else state.data.items[itemId] = item end
 			state.data.revision = (state.data.revision or 0) + 1
+			if state.raw == "" then
+				-- UpdateAndWait returns NotFound for an absent key. Only the elected first writer may create it.
+				local elected = _SharedStorageLogic:ElectInitializer("DE_LIVEOPS_INIT_V1", "override:" .. state.storageName .. ":" .. stateKey)
+				if not elected.ok then return { ok = false, code = "LIVEOPS_INITIALIZATION_PENDING", nativeCode = elected.nativeCode } end
+				local created = _SharedStorageLogic:SetOnce(state.storageName, stateKey, _HttpService:JSONEncode(state.data))
+				if not created.ok then return { ok = false, code = "LIVEOPS_INITIALIZATION_UNCONFIRMED", nativeCode = created.nativeCode, retryable = false } end
+				return { ok = true, code = "OK", revision = state.data.revision }
+			end
 			local saved = _SharedStorageLogic:CompareAndSwap(state.storageName, stateKey, state.raw,
 				_HttpService:JSONEncode(state.data))
 			if saved.ok then return { ok = true, code = "OK", revision = state.data.revision } end
+			log_warning("DE-P2 LIVEOPS_SAVE_FAILED key=" .. stateKey .. " attempt=" .. tostring(attempt)
+				.. " code=" .. tostring(saved.code) .. " native=" .. tostring(saved.nativeCode) .. " empty=" .. tostring(state.raw == ""))
 			if saved.retryable == false then return { ok = false, code = saved.code,
 				nativeCode = saved.nativeCode, resourceExhausted = saved.resourceExhausted, retryable = false } end
+			if attempt == 3 and not saved.conflict then return saved end
 			if attempt < 3 then _SharedStoragePolicyCatalogLogic:WaitBeforeCasRetry(attempt) end
 		end
 		return { ok = false, code = "LIVEOPS_OVERRIDE_CONFLICT" }

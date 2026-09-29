@@ -1,0 +1,393 @@
+@Logic
+script ExplorationJournalCodecLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method boolean WithinLogicalLimits(table value)
+		-- Cheap whole-state guard matches Canonical's logical depth and visit budget after a small delta.
+		local count = 0
+		local visit
+		visit = function(item, depth)
+			count += 1
+			if depth > 64 or count > 250000 then return false end
+			if type(item) ~= "table" then return true end
+			for key, child in pairs(item) do
+				if type(key) == "string" then count += 1 end
+				if not visit(child, depth + 1) then return false end
+			end
+			return count <= 250000
+		end
+		return visit(value, 0)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Canonical(table value)
+		-- Stable JSON identities preserve every persisted scalar and object field; never hashes with collisions.
+		local visited, identities, strings, numbers, count = {}, {}, {}, {}, 0
+		local visit
+		visit = function(item, depth)
+			count = count + 1
+			if depth > 64 or count > 250000 then error("JOURNAL_VALUE_LIMIT") end
+			if type(item) ~= "table" then
+				if type(item) ~= "string" and type(item) ~= "number" and type(item) ~= "boolean" then error("JOURNAL_SCALAR") end
+				if type(item) == "boolean" then return item and "true" or "false" end
+				local cache = type(item) == "string" and strings or numbers
+				if cache[item] == nil then
+					local raw = _HttpService:JSONEncode({ item })
+					cache[item] = string.sub(raw, 2, -2)
+				end
+				return cache[item]
+			end
+			if visited[item] then error("JOURNAL_CYCLE") end
+			if identities[item] ~= nil then return identities[item] end
+			visited[item] = true
+			local keys, size, array = {}, #item, #item > 0
+			for key, _ in pairs(item) do
+				table.insert(keys, key)
+				if type(key) ~= "number" or key % 1 ~= 0 or key < 1 or key > size then array = false end
+			end
+			local rows = {}
+			if array and #keys == size then
+				for index = 1, size do rows[index] = visit(item[index], depth + 1) end
+			else
+				for _, key in ipairs(keys) do if type(key) ~= "string" then error("JOURNAL_KEY") end end
+				table.sort(keys)
+				for _, key in ipairs(keys) do table.insert(rows, visit(key, depth + 1) .. ":" .. visit(item[key], depth + 1)) end
+			end
+			visited[item] = nil
+			local bytes = 2 + math.max(0, #rows - 1)
+			for _, row in ipairs(rows) do bytes = bytes + #row end
+			if bytes > 2240000 then error("JOURNAL_VALUE_LIMIT") end
+			local raw = (array and "[" or "{") .. table.concat(rows, ",") .. (array and "]" or "}")
+			identities[item] = raw
+			return raw
+		end
+		local ok, raw = pcall(function() return visit(value, 0) end)
+		if not ok or #raw > 2240000 then return { ok = false, code = "JOURNAL_VALUE_LIMIT" } end
+		return { ok = true, value = raw, identities = identities }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Diff(table before, table after)
+		-- Compare exact values in memory. Do not stringify the entire saved history for every changed counter.
+		local visits = 0
+		local equal = function(a, b, depth)
+			local stack = { { a, b, depth } }
+			while #stack > 0 do
+				local row = table.remove(stack)
+				local left, right, level = row[1], row[2], row[3]
+				visits = visits + 1
+				if visits > 1000000 or level > 64 then error("JOURNAL_DIFF_LIMIT") end
+				if type(left) ~= type(right) then return false end
+				if type(left) == "table" then
+					for key, value in pairs(left) do
+						local other = right[key]
+						visits = visits + 1
+						if visits > 1000000 or level + 1 > 64 then error("JOURNAL_DIFF_LIMIT") end
+						if type(value) ~= type(other) then return false end
+						if type(value) == "table" then table.insert(stack, { value, other, level + 1 })
+						elseif value ~= other then return false end
+					end
+					for key, _ in pairs(right) do if left[key] == nil then return false end end
+				elseif left ~= right then return false end
+			end
+			return true
+		end
+		local visit
+		visit = function(old, current)
+			if equal(old, current, 0) then return { 0 } end
+			if type(old) ~= "table" or type(current) ~= "table" or (#old > 0) ~= (#current > 0) then return { 1, current } end
+			if #current > 0 then
+				local changes, appended, prefix = {}, {}, #current >= #old
+				for index = 1, #current do
+					if index > #old then
+						table.insert(appended, current[index])
+						table.insert(changes, { index, { 1, current[index] } })
+					elseif not equal(old[index], current[index], 0) then
+						prefix = false
+						table.insert(changes, { index, visit(old[index], current[index]) })
+					end
+				end
+				return prefix and { 4, #old, appended } or { 3, #current, changes }
+			end
+			local changes, deleted, keys = {}, {}, {}
+			for key, _ in pairs(current) do table.insert(keys, key) end
+			table.sort(keys)
+			for _, key in ipairs(keys) do
+				if old[key] == nil then table.insert(changes, { key, { 1, current[key] } })
+				elseif not equal(old[key], current[key], 0) then
+					local changed = (key == "replay" or key == "lastCombatReplay") and { 1, current[key] } or visit(old[key], current[key])
+					table.insert(changes, { key, changed })
+				end
+			end
+			for key, _ in pairs(old) do if current[key] == nil then table.insert(deleted, key) end end
+			table.sort(deleted)
+			return { 2, changes, deleted }
+		end
+		local ok, patch = pcall(function() return visit(before, after) end)
+		if not ok then return { ok = false, code = "JOURNAL_DIFF_INVALID" } end
+		return { ok = true, value = patch }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Apply(table before, table patch)
+		-- Strict bounded after-image decoder; malformed input never becomes a partial game state.
+		local count = 0
+		local function dense(value, maximum)
+			if type(value) ~= "table" or #value > maximum then error("JOURNAL_ARRAY") end
+			local size = 0
+			for key, _ in pairs(value) do
+				if type(key) ~= "number" or key % 1 ~= 0 or key < 1 or key > #value then error("JOURNAL_ARRAY") end
+				size = size + 1
+			end
+			if size ~= #value then error("JOURNAL_ARRAY") end
+			return size
+		end
+		local visit
+		visit = function(old, change, depth)
+			count = count + 1
+			if count > 250000 or depth > 64 then error("JOURNAL_PATCH_LIMIT") end
+			local size = dense(change, 3)
+			local tag = change[1]
+			if tag == 0 and size == 1 and old ~= nil then return _MasterDataValueLogic:CopyValue(old) end
+			if tag == 1 and size == 2 then return _MasterDataValueLogic:CopyValue(change[2]) end
+			if type(old) ~= "table" or size ~= 3 then error("JOURNAL_PATCH") end
+			local result, seen = _MasterDataValueLogic:CopyValue(old), {}
+			if tag == 2 then
+				if #old > 0 then error("JOURNAL_PATCH_OBJECT") end
+				dense(change[2], 250000)
+				dense(change[3], 250000)
+				for _, key in ipairs(change[3]) do
+					if type(key) ~= "string" or seen[key] or old[key] == nil then error("JOURNAL_DELETE") end
+					seen[key] = true
+					result[key] = nil
+				end
+				for _, row in ipairs(change[2]) do
+					if dense(row, 2) ~= 2 or type(row[1]) ~= "string" or seen[row[1]] then error("JOURNAL_CHANGE") end
+					seen[row[1]] = true
+					result[row[1]] = visit(old[row[1]], row[2], depth + 1)
+				end
+			elseif tag == 3 or tag == 4 then
+				local length = change[2]
+				if type(length) ~= "number" or length % 1 ~= 0 or length < 0 or length > 250000 then error("JOURNAL_LENGTH") end
+				dense(old, 250000)
+				dense(change[3], 250000)
+				if tag == 4 then
+					if length ~= #old or length + #change[3] > 250000 then error("JOURNAL_APPEND") end
+					for _, item in ipairs(change[3]) do table.insert(result, _MasterDataValueLogic:CopyValue(item)) end
+				else
+					for index = length + 1, #old do result[index] = nil end
+					for _, row in ipairs(change[3]) do
+						if dense(row, 2) ~= 2 then error("JOURNAL_ROW") end
+						local index = row[1]
+						if type(index) ~= "number" or index % 1 ~= 0 or index < 1 or index > length or seen[index] then error("JOURNAL_INDEX") end
+						seen[index] = true
+						result[index] = visit(old[index], row[2], depth + 1)
+					end
+					if dense(result, 250000) ~= length then error("JOURNAL_LENGTH") end
+				end
+			else error("JOURNAL_TAG") end
+			return result
+		end
+		local ok, value = pcall(function() return visit(before, patch, 0) end)
+		if not ok or type(value) ~= "table" then return { ok = false, code = "JOURNAL_PATCH_INVALID" } end
+		local checked = self:Canonical(value)
+		if not checked.ok then return checked end
+		return { ok = true, value = value }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Pack(table value, table previous)
+		-- Dictionaries are per immutable chain; a failed preparation never mutates its committed predecessor.
+		local source = previous or {}
+		local state = { shapes = {}, strings = {}, nodes = {}, shapeIds = {}, stringIds = {}, nodeIds = {}, nodeRaw = {}, nodeBytes = source.nodeBytes or 0 }
+		for _, name in ipairs({ "shapes", "strings", "nodes", "shapeIds", "stringIds", "nodeIds", "nodeRaw" }) do
+			for key, item in pairs(source[name] or {}) do state[name][key] = item end
+		end
+		local packet = { version = 1, shapeBase = #state.shapes, stringBase = #state.strings, nodeBase = #state.nodes, shapes = {}, strings = {} }
+		local checked = self:Canonical(value)
+		if not checked.ok then return checked end
+		local identities, visits = checked.identities, 0
+		local visit
+		visit = function(item, depth)
+			visits = visits + 1
+			if depth > 64 or visits > 250000 then error("JOURNAL_PACK_LIMIT") end
+			if type(item) ~= "table" then
+				if type(item) == "string" and #item >= 4 then
+					local id = state.stringIds[item]
+					if id == nil and #state.strings < 8192 and #item <= 16384 then
+						id = #state.strings + 1
+						state.strings[id], state.stringIds[item] = item, id
+						table.insert(packet.strings, item)
+					end
+					if id ~= nil then return { -2, id } end
+				end
+				return item
+			end
+			local canonical = identities[item]
+			if canonical == nil then
+				local result = self:Canonical(item)
+				if not result.ok then error(result.code) end
+				canonical = result.value
+				identities[item] = canonical
+			end
+			local nodeId = state.nodeIds[canonical]
+			if nodeId ~= nil then return { -4, nodeId } end
+			local intern = #canonical >= 256 and #state.nodes < 8192 and state.nodeBytes + #canonical <= 16777216
+			if intern then
+				nodeId = #state.nodes + 1
+				state.nodeIds[canonical], state.nodes[nodeId] = nodeId, item
+				state.nodeRaw[nodeId] = canonical
+				state.nodeBytes = state.nodeBytes + #canonical
+			end
+			local encoded
+			if #item > 0 then
+				encoded = { -1 }
+				for _, child in ipairs(item) do table.insert(encoded, visit(child, depth + 1)) end
+			else
+				local keys = {}
+				for key, _ in pairs(item) do
+					if #key > 4096 then error("JOURNAL_KEY_LIMIT") end
+					table.insert(keys, key)
+				end
+				table.sort(keys)
+				local shape = #keys == 0 and "{}" or _HttpService:JSONEncode(keys)
+				local id = state.shapeIds[shape]
+				if id == nil then
+					if #state.shapes >= 1024 or #keys > 512 then error("JOURNAL_SHAPE_LIMIT") end
+					id = #state.shapes + 1
+					state.shapes[id], state.shapeIds[shape] = keys, id
+					table.insert(packet.shapes, keys)
+				end
+				encoded = { id }
+				for _, key in ipairs(keys) do table.insert(encoded, visit(item[key], depth + 1)) end
+			end
+			if intern then return { -3, nodeId, encoded } end
+			return encoded
+		end
+		local ok, root = pcall(function() return visit(value, 0) end)
+		if not ok then return { ok = false, code = "JOURNAL_PACK_INVALID" } end
+		packet.root, packet.nodeCount = root, #state.nodes - packet.nodeBase
+		-- MSW cannot JSONEncode nested empty Lua tables. False explicitly denotes an empty dictionary/list.
+		for index, shape in ipairs(packet.shapes) do if #shape == 0 then packet.shapes[index] = false end end
+		if #packet.shapes == 0 then packet.shapes = false end
+		if #packet.strings == 0 then packet.strings = false end
+		return { ok = true, packet = packet, dictionary = state }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Unpack(table packet, table previous)
+		-- Reject missing/forward/cyclic dictionary references and bound expanded output before use.
+		local source, state = previous or {}, { shapes = {}, strings = {}, nodes = {}, nodeRaw = {} }
+		for _, name in ipairs({ "shapes", "strings", "nodes", "nodeRaw" }) do
+			for index, item in ipairs(source[name] or {}) do state[name][index] = item end
+		end
+		local function integer(value, maximum)
+			return type(value) == "number" and value % 1 == 0 and value >= 0 and value <= maximum
+		end
+		local function dense(value, maximum)
+			if type(value) ~= "table" or #value > maximum then error("JOURNAL_ARRAY") end
+			local size = 0
+			for key, _ in pairs(value) do
+				if not integer(key, #value) or key == 0 then error("JOURNAL_ARRAY") end
+				size = size + 1
+			end
+			if size ~= #value then error("JOURNAL_ARRAY") end
+			return size
+		end
+		local ok, value = pcall(function()
+			local allowed = { version = true, shapeBase = true, stringBase = true, nodeBase = true, nodeCount = true, shapes = true, strings = true, root = true }
+			for key, _ in pairs(packet) do if not allowed[key] then error("JOURNAL_PACKET_FIELD") end end
+			if packet.version ~= 1 or packet.shapeBase ~= #state.shapes or packet.stringBase ~= #state.strings
+				or packet.nodeBase ~= #state.nodes or not integer(packet.nodeCount, 8192 - #state.nodes) then error("JOURNAL_DICTIONARY_BASE") end
+			local shapes = packet.shapes == false and {} or packet.shapes
+			local strings = packet.strings == false and {} or packet.strings
+			dense(shapes, 1024 - #state.shapes)
+			dense(strings, 8192 - #state.strings)
+			for _, encodedShape in ipairs(shapes) do
+				local shape = encodedShape == false and {} or encodedShape
+				dense(shape, 512)
+				local seen = {}
+				for _, key in ipairs(shape) do
+					if type(key) ~= "string" or #key > 4096 or seen[key] then error("JOURNAL_SHAPE") end
+					seen[key] = true
+				end
+				table.insert(state.shapes, shape)
+			end
+			for _, item in ipairs(strings) do
+				if type(item) ~= "string" or #item > 16384 then error("JOURNAL_STRING") end
+				table.insert(state.strings, item)
+			end
+			local visits, definitions, expandedBytes, decoding = 0, 0, 0, {}
+			local visit
+			visit = function(item, depth)
+				visits = visits + 1
+				-- Definition wrappers add one physical level per logical node; Canonical checks logical depth.
+				if depth > 130 or visits > 270000 then error("JOURNAL_EXPANSION_LIMIT") end
+				if type(item) ~= "table" then
+					if type(item) ~= "string" and type(item) ~= "number" and type(item) ~= "boolean" then error("JOURNAL_SCALAR") end
+					return item
+				end
+				local size = dense(item, 250001)
+				local tag, result = item[1], {}
+				if tag == -2 and size == 2 then
+					if not integer(item[2], #state.strings) or state.strings[item[2]] == nil then error("JOURNAL_STRING_REF") end
+					return state.strings[item[2]]
+				elseif tag == -4 and size == 2 then
+					if not integer(item[2], packet.nodeBase + packet.nodeCount) or state.nodes[item[2]] == nil or decoding[item[2]] then error("JOURNAL_NODE_REF") end
+					local raw = state.nodeRaw[item[2]]
+					if raw == nil then
+						local checked = self:Canonical(state.nodes[item[2]])
+						if not checked.ok then error(checked.code) end
+						raw = checked.value
+						state.nodeRaw[item[2]] = raw
+					end
+					expandedBytes = expandedBytes + #raw
+					if expandedBytes > 16777216 then error("JOURNAL_EXPANSION_BYTES") end
+					-- Decode nodes remain immutable. Apply is the sole boundary that creates mutable state.
+					return state.nodes[item[2]]
+				elseif tag == -3 and size == 3 then
+					local id = item[2]
+					if not integer(id, packet.nodeBase + packet.nodeCount) or id <= packet.nodeBase or state.nodes[id] ~= nil or decoding[id] then error("JOURNAL_NODE_DEF") end
+					decoding[id] = true
+					result = visit(item[3], depth + 1)
+					if type(result) ~= "table" then error("JOURNAL_NODE_TYPE") end
+					state.nodes[id] = result
+					decoding[id], definitions = nil, definitions + 1
+					return result
+				elseif tag == -1 then
+					for index = 2, size do result[index - 1] = visit(item[index], depth + 1) end
+				elseif integer(tag, #state.shapes) and tag > 0 then
+					local shape = state.shapes[tag]
+					if size ~= #shape + 1 then error("JOURNAL_SHAPE_ARITY") end
+					for index, key in ipairs(shape) do result[key] = visit(item[index + 1], depth + 1) end
+				else error("JOURNAL_TOKEN") end
+				return result
+			end
+			local decoded = visit(packet.root, 0)
+			if definitions ~= packet.nodeCount then error("JOURNAL_NODE_COUNT") end
+			for index = 1, packet.nodeBase + packet.nodeCount do if state.nodes[index] == nil then error("JOURNAL_NODE_HOLE") end end
+			return decoded
+		end)
+		if not ok or type(value) ~= "table" then return { ok = false, code = "JOURNAL_PACKET_INVALID" } end
+		local checked = self:Canonical(value)
+		if not checked.ok then return checked end
+		-- Rebuild writer indexes only from validated values; cold load and warm write share the same dictionary.
+		state.shapeIds, state.stringIds, state.nodeIds, state.nodeBytes = {}, {}, {}, 0
+		for id, shape in ipairs(state.shapes) do state.shapeIds[#shape == 0 and "{}" or _HttpService:JSONEncode(shape)] = id end
+		for id, item in ipairs(state.strings) do state.stringIds[item] = id end
+		for id, item in ipairs(state.nodes) do
+			local raw = state.nodeRaw[id] or checked.identities[item]
+			if raw == nil then
+				local canonical = self:Canonical(item)
+				if not canonical.ok then return canonical end
+				raw = canonical.value
+			end
+			state.nodeRaw[id] = raw
+			state.nodeBytes = state.nodeBytes + #raw
+			if state.nodeBytes > 16777216 then return { ok = false, code = "JOURNAL_DICTIONARY_LIMIT" } end
+			state.nodeIds[raw] = id
+		end
+		return { ok = true, value = value, dictionary = state }
+	end
+
+end

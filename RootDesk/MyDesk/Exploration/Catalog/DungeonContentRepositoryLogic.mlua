@@ -140,7 +140,7 @@ script DungeonContentRepositoryLogic extends Logic
 		end
 		local resolvedId = dungeonId
 		if string.sub(resolvedId or "", 1, 8) == "DUN_MUT_" then
-			resolvedId = _MutationDifficultyPolicyLogic:ResolveEncounterDungeonId(resolvedId, "HIGHEST")
+			resolvedId = _MutationCatalogLogic:ResolveEncounterPool(resolvedId, "HIGHEST")
 		end
 		local pool = self.DungeonMonsterPools[resolvedId]
 		if pool == nil then
@@ -155,7 +155,7 @@ script DungeonContentRepositoryLogic extends Logic
 		if not self:EnsureLoaded() then return {} end
 		local resolvedId = dungeonId
 		if string.sub(resolvedId or "", 1, 8) == "DUN_MUT_" then
-			resolvedId = _MutationDifficultyPolicyLogic:ResolveEncounterDungeonId(resolvedId, "HIGHEST")
+			resolvedId = _MutationCatalogLogic:ResolveEncounterPool(resolvedId, "HIGHEST")
 		end
 		return _MasterDataValueLogic:CopyValue(self.DungeonHiddenBossPools[resolvedId] or {})
 	end
@@ -165,9 +165,24 @@ script DungeonContentRepositoryLogic extends Logic
 		if not self:EnsureLoaded() then return {} end
 		local resolvedId = dungeonId
 		if string.sub(resolvedId or "", 1, 8) == "DUN_MUT_" then
-			resolvedId = _MutationDifficultyPolicyLogic:ResolveEncounterDungeonId(resolvedId, "HIGHEST")
+			resolvedId = _MutationCatalogLogic:ResolveEncounterPool(resolvedId, "HIGHEST")
 		end
 		return _MasterDataValueLogic:CopyValue(self.DungeonDimensionalBossPools[resolvedId] or {})
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsTierBossMonster(string monsterId)
+		-- True for any hidden or dimensional boss candidate: these carry grade-tiered skill loadouts
+		-- and their skills are drop-only (never level-up candidates).
+		if not self:EnsureLoaded() or (monsterId or "") == "" then return false end
+		for _, pools in ipairs({ self.DungeonHiddenBossPools or {}, self.DungeonDimensionalBossPools or {} }) do
+			for _, pool in pairs(pools) do
+				for _, entry in ipairs(pool or {}) do
+					if entry.monsterId == monsterId then return true end
+				end
+			end
+		end
+		return false
 	end
 
 	@ExecSpace("ServerOnly")

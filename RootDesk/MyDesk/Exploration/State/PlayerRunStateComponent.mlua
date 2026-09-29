@@ -61,6 +61,272 @@ script PlayerRunStateComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method any EnsureEphemeralRuntimeState()
+		-- Stage3 keeps only a small durable header; live dungeon state is owned by this Player Entity.
+		-- _T is the engine ScriptVariableTable, not a serializable Lua table.
+		if self._T == nil then self._T = {} end
+		if self._T.ephemeralRuns == nil then self._T.ephemeralRuns = {} end
+		if self._T.ephemeralDrafts == nil then self._T.ephemeralDrafts = {} end
+		if self._T.ephemeralSettlementDrafts == nil then self._T.ephemeralSettlementDrafts = {} end
+		return self._T
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsEphemeralHeader(table data)
+		return type(data) == "table" and type(data.run) == "table"
+			and data.run.storageModel == "EPHEMERAL_RUN_V1"
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildEphemeralHeader(table dataIn, string currentMode, string originMode,
+			string transferOperationId, integer headerRevision)
+		local data = dataIn
+		local run = data ~= nil and data.run or nil
+		if type(data) ~= "table" or type(run) ~= "table" or type(run.runId) ~= "string" or run.runId == "" then
+			return nil
+		end
+		local memberIds = _MasterDataValueLogic:CopyJsonSafe(run.memberIds or {})
+		if memberIds == nil then return nil end
+		local mode = currentMode ~= "" and currentMode or (run.currentMode or "MANUAL")
+		local origin = originMode ~= "" and originMode or (run.originMode or mode)
+		local settlement = nil
+		if type(run.settlement) == "table" and (run.settlement.state == "COMPLETE" or data.state == "CLAIMED") then
+			settlement = { state = run.settlement.state or "COMPLETE",
+				settlementId = run.settlement.settlementId or run.settlementId or ("claim:" .. run.runId),
+				reportFacts = _MasterDataValueLogic:CopyJsonSafe(run.settlement.reportFacts or {}) }
+		end
+		local terminal = data.state == "CLAIMED" or data.state == "FINISHED_UNCLAIMED"
+		-- Native JSONEncode rejects nested empty tables (LEA-3001 UnknownType); omit empty
+		-- optional branches (CopyJsonSafe returns nil) and let readers restore them with `or {}`.
+		local combat = { status = "PENDING" }
+		local resultReport = nil
+		if terminal then
+			combat = _MasterDataValueLogic:CopyJsonSafe(run.combat or {})
+			resultReport = _MasterDataValueLogic:CopyJsonSafe(run.resultReport or {})
+		end
+		return {
+			schemaVersion = 1,
+			dataVersion = data.dataVersion or 1,
+			ownerProfileCode = data.ownerProfileCode or run.ownerProfileCode or "",
+			version = data.version or run.version or 0,
+			state = data.state or run.state or "ACTIVE_WAITING_INPUT",
+			lastActionId = data.lastActionId or "",
+			lastActionKind = data.lastActionKind or "",
+			run = {
+				schemaVersion = 1, storageModel = "EPHEMERAL_RUN_V1",
+				runId = run.runId, ownerProfileCode = run.ownerProfileCode or data.ownerProfileCode or "",
+				state = data.state or run.state or "ACTIVE_WAITING_INPUT", version = data.version or run.version or 0,
+				dungeonId = run.dungeonId or "", dungeonName = run.dungeonName or "",
+				dungeonGrade = run.dungeonGrade or "", dungeonTheme = run.dungeonTheme or "",
+				squadId = run.squadId or "", memberIds = memberIds,
+				rewardMode = run.rewardMode or "STANDARD", settlementId = run.settlementId or ("claim:" .. run.runId),
+				currentNodeId = terminal and (run.currentNodeId or "") or "",
+				winner = terminal and (run.winner or "PENDING") or "PENDING",
+				rewardAmount = terminal and (run.rewardAmount or 0) or 0,
+				settlementOutcome = terminal and (run.settlementOutcome or "") or "",
+				injuryCause = terminal and (run.injuryCause or "NONE") or "NONE",
+				combat = combat,
+				resultReport = resultReport,
+				startActionId = run.startActionId or "", entryChargeOperationId = run.entryChargeOperationId or "",
+				originMode = origin, currentMode = mode,
+				transferredFromAuto = run.transferredFromAuto == true,
+				transferOperationId = transferOperationId ~= "" and transferOperationId or (run.transferOperationId or ""),
+				headerRevision = headerRevision or run.headerRevision or 1,
+				settlementDraftStorageKey = run.settlementDraftStorageKey or "",
+				settlement = settlement
+			}
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PrepareEphemeralRuntime(table fullDataIn, string currentMode, string originMode,
+			string operationId, integer headerRevision)
+		local fullData = _MasterDataValueLogic:CopyJsonSafe(fullDataIn)
+		if fullData == nil or type(fullData.run) ~= "table" or (fullData.run.runId or "") == "" then
+			return { ok = false, code = "EPHEMERAL_RUNTIME_INVALID" }
+		end
+		fullData.run.storageModel = "EPHEMERAL_RUN_V1"
+		fullData.run.originMode = originMode ~= "" and originMode or currentMode
+		fullData.run.currentMode = currentMode
+		fullData.run.headerRevision = headerRevision or 1
+		if operationId ~= "" then fullData.run.transferOperationId = operationId end
+		local header = self:BuildEphemeralHeader(fullData, currentMode, originMode, operationId, headerRevision or 1)
+		if header == nil then return { ok = false, code = "EPHEMERAL_HEADER_INVALID" } end
+		local state = self:EnsureEphemeralRuntimeState()
+		local token = {}
+		state.ephemeralDrafts[fullData.run.runId] = { token = token, data = fullData,
+			mode = currentMode, originMode = originMode, headerRevision = header.run.headerRevision }
+		return { ok = true, code = "OK", runId = fullData.run.runId, token = token,
+			header = header, headerJson = _HttpService:JSONEncode(header) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean PublishEphemeralRuntime(string runId, any token)
+		local state = self:EnsureEphemeralRuntimeState()
+		local draft = state.ephemeralDrafts[runId]
+		if draft == nil or draft.token ~= token then return false end
+		state.ephemeralRuns[runId] = draft
+		state.ephemeralDrafts[runId] = nil
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void DiscardEphemeralRuntimeDraft(string runId, any token)
+		local state = self:EnsureEphemeralRuntimeState()
+		local draft = state.ephemeralDrafts[runId]
+		if draft ~= nil and (token == nil or draft.token == token) then state.ephemeralDrafts[runId] = nil end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetEphemeralRuntimeData(string runId)
+		local state = self:EnsureEphemeralRuntimeState()
+		local record = state.ephemeralRuns[runId]
+		if record == nil or type(record.data) ~= "table" then return nil end
+		return record.data
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CreateEphemeralRuntimeWorkingCopy(string runId)
+		local data = self:GetEphemeralRuntimeData(runId)
+		if data == nil then return nil end
+		return _MasterDataValueLogic:CopyJsonSafe(data)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ReplaceEphemeralRuntimeData(string runId, table dataIn)
+		local state = self:EnsureEphemeralRuntimeState()
+		local record = state.ephemeralRuns[runId]
+		local data = _MasterDataValueLogic:CopyJsonSafe(dataIn)
+		if record == nil or data == nil or type(data.run) ~= "table" or data.run.runId ~= runId then return false end
+		data.run.storageModel = "EPHEMERAL_RUN_V1"
+		data.run.currentMode = record.mode or data.run.currentMode or "MANUAL"
+		data.run.originMode = record.originMode or data.run.originMode or data.run.currentMode
+		record.data = data
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasEphemeralRuntime(string runId)
+		return self:GetEphemeralRuntimeData(runId) ~= nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetAuthoritativeRunData(string runId)
+		local persisted = self:GetData()
+		if self:IsEphemeralHeader(persisted) and persisted.run.runId == runId then
+			return self:GetEphemeralRuntimeData(runId)
+		end
+		return persisted
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ReleaseEphemeralRuntime(string runId)
+		local state = self:EnsureEphemeralRuntimeState()
+		state.ephemeralRuns[runId] = nil
+		state.ephemeralDrafts[runId] = nil
+		state.ephemeralSettlementDrafts[runId] = nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PrepareEphemeralAbandon(string ownerProfileCode, string runId, integer expectedVersion, string clientActionId)
+		local persisted = self:CreateWorkingCopy()
+		local runtime = self:CreateEphemeralRuntimeWorkingCopy(runId)
+		if not self:IsEphemeralHeader(persisted) or persisted.run.runId ~= runId or runtime == nil then
+			return self:Failure("EPHEMERAL_RUN_NOT_AVAILABLE", persisted ~= nil and (persisted.version or 0) or 0)
+		end
+		if runtime.run.ownerProfileCode ~= ownerProfileCode then return self:Failure("NOT_OWNER", runtime.version or 0) end
+		if runtime.version ~= expectedVersion then return self:Failure("VERSION_CONFLICT", runtime.version or 0) end
+		if runtime.state == "FINISHED_UNCLAIMED" or runtime.state == "CLAIMED" then
+			return self:Failure("SETTLEMENT_ALREADY_TERMINAL", runtime.version or 0)
+		end
+		local nextVersion = (runtime.version or 0) + 1
+		local cleared = {
+			schemaVersion = 1, dataVersion = (persisted.dataVersion or 1) + 1,
+			ownerProfileCode = persisted.ownerProfileCode, version = nextVersion, state = "NONE",
+			lastActionId = clientActionId, lastActionKind = "EPHEMERAL_ABANDON",
+			lastEphemeralClosure = { kind = "ABANDON", runId = runId },
+			run = { runId = "", state = "NONE", version = nextVersion }
+		}
+		self:RestorePayload(_HttpService:JSONEncode(cleared))
+		local result = self:Success({ runId = "", state = "NONE", version = nextVersion }, nextVersion, true)
+		result.abandoned = true
+		result.refunded = false
+		result.ephemeral = true
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method void FinalizeEphemeralAbandon(string runId)
+		self:ReleaseEphemeralRuntime(runId)
+		if self._T ~= nil and self._T.ephemeralBattleReplays ~= nil then self._T.ephemeralBattleReplays[runId] = nil end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PrepareEphemeralDisconnectAbandon()
+		local persisted = self:CreateWorkingCopy()
+		if type(persisted) == "table" and type(persisted.run) == "table" and (persisted.run.runId or "") ~= ""
+			and persisted.state ~= "NONE" and not self:IsEphemeralHeader(persisted) then
+			-- A pre-ephemeral full ActiveRun body is no longer playable or resumable: discard it.
+			local legacyRunId = persisted.run.runId
+			local legacyVersion = (persisted.version or 0) + 1
+			self:RestorePayload(_HttpService:JSONEncode({ schemaVersion = 1,
+				dataVersion = (persisted.dataVersion or 1) + 1, ownerProfileCode = persisted.ownerProfileCode or "",
+				version = legacyVersion, state = "NONE", lastActionId = "legacy-discard:" .. legacyRunId,
+				lastActionKind = "LEGACY_RUN_DISCARD", run = { runId = "", state = "NONE", version = legacyVersion } }))
+			log_warning("DE-EPHEMERAL LEGACY_RUN_DISCARDED run=" .. tostring(legacyRunId)
+				.. " state=" .. tostring(persisted.state))
+			return { ok = true, changed = true, runId = legacyRunId, legacy = true,
+				squadId = tostring(persisted.run.squadId or ""), memberIds = {} }
+		end
+		if not self:IsEphemeralHeader(persisted) then return { ok = true, changed = false } end
+		local runId = persisted.run.runId
+		if persisted.state == "CLAIMED" or (persisted.run.settlementDraftStorageKey or "") ~= "" then
+			return { ok = true, changed = false, preserved = true, runId = runId }
+		end
+		local runtime = self:GetEphemeralRuntimeData(runId)
+		if runtime ~= nil and (runtime.state == "FINISHED_UNCLAIMED" or runtime.state == "CLAIMED")
+			and type(runtime.run) == "table" and runtime.run.pendingBattle == nil then
+			return { ok = false, code = "EPHEMERAL_TERMINAL_NOT_SETTLED", changed = false, runId = runId }
+		end
+		local members = runtime ~= nil and type(runtime.run) == "table" and (runtime.run.memberIds or {}) or (persisted.run.memberIds or {})
+		local nextVersion = (persisted.version or 0) + 1
+		local cleared = { schemaVersion = 1, dataVersion = (persisted.dataVersion or 1) + 1,
+			ownerProfileCode = persisted.ownerProfileCode or "", version = nextVersion, state = "NONE",
+			lastActionId = "leave-abandon:" .. runId, lastActionKind = "EPHEMERAL_LEAVE_ABANDON",
+			lastEphemeralClosure = { kind = "DISCONNECT_ABANDON", runId = runId },
+			run = { runId = "", state = "NONE", version = nextVersion } }
+		self:RestorePayload(_HttpService:JSONEncode(cleared))
+		return { ok = true, changed = true, runId = runId, squadId = tostring(persisted.run.squadId or ""),
+			memberIds = _MasterDataValueLogic:CopyJsonSafe(members) or {} }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PrepareEphemeralTerminalFenceForLeave()
+		-- A terminal result outranks disconnect abandonment. Persist its exact final input before RAM can vanish.
+		local persisted = self:CreateWorkingCopy()
+		if not self:IsEphemeralHeader(persisted) then return { ok = true, changed = false } end
+		if persisted.state == "CLAIMED" or (persisted.run.settlementDraftStorageKey or "") ~= "" then
+			return { ok = true, changed = false, preserved = true, runId = persisted.run.runId }
+		end
+		local runId = persisted.run.runId
+		local runtime = self:CreateEphemeralRuntimeWorkingCopy(runId)
+		if runtime == nil or runtime.state ~= "FINISHED_UNCLAIMED" or type(runtime.run) ~= "table"
+			or runtime.run.pendingBattle ~= nil then return { ok = true, changed = false } end
+		local draftKey = "manual-settlement-draft:" .. runId
+		runtime.run.settlementDraftStorageKey = draftKey
+		local saved = _SharedEndgameStorageLogic:SaveUserJson(self.Entity, draftKey,
+			{ schemaVersion = 1, runData = runtime })
+		if not saved.ok then return { ok = false, code = "SETTLEMENT_DRAFT_SAVE_FAILED", changed = false, runId = runId } end
+		local header = self:BuildEphemeralHeader(runtime, runtime.run.currentMode or "MANUAL",
+			runtime.run.originMode or "MANUAL", runtime.run.transferOperationId or "", runtime.run.headerRevision or 1)
+		if header == nil then return { ok = false, code = "EPHEMERAL_HEADER_INVALID", changed = false, runId = runId } end
+		self:RestorePayload(_HttpService:JSONEncode(header))
+		self:ReplaceEphemeralRuntimeData(runId, runtime)
+		return { ok = true, changed = true, runId = runId, version = runtime.version,
+			draftKey = draftKey }
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean IsNonNegativeInteger(any value)
 		-- Returns whether the current state satisfies the non negative integer condition.
 		return type(value) == "number" and value >= 0 and _CoreSchemaLogic:IsRequestInteger(value)
@@ -114,9 +380,18 @@ script PlayerRunStateComponent extends Component
 			or run.state ~= data.state or not self:IsNonNegativeInteger(run.version)
 			or run.version ~= data.version or type(run.dungeonId) ~= "string" or run.dungeonId == ""
 			or type(run.squadId) ~= "string" or run.squadId == ""
-			or not self:ValidateRunMemberIds(run.memberIds) or type(run.manual) ~= "table" then
+			or not self:ValidateRunMemberIds(run.memberIds) then
 			return false
 		end
+		if run.storageModel == "EPHEMERAL_RUN_V1" then
+			local modes = { MANUAL = true, LIVE_AUTO = true }
+			if modes[run.currentMode or ""] ~= true or modes[run.originMode or ""] ~= true
+				or type(run.settlementId) ~= "string" or run.settlementId == ""
+				or type(run.headerRevision) ~= "number" or run.headerRevision < 1 or run.headerRevision % 1 ~= 0
+				or run.manual ~= nil or run.seed ~= nil or run.pendingBattle ~= nil then return false end
+			return run.rewardMode == "STANDARD" or run.rewardMode == "PRACTICE"
+		end
+		if type(run.manual) ~= "table" then return false end
 		local playerParty = type(run.manual.parties) == "table"
 			and run.manual.parties[run.manual.playerPartyId or ""] or nil
 		if type(playerParty) ~= "table" or type(playerParty.snapshots) ~= "table" then
@@ -151,7 +426,7 @@ script PlayerRunStateComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table ProjectClientManual(table manual)
 		-- Keeps persistence ownership here while the exploration policy owns the disclosure projection.
-		return _ManualExplorationProjectionPolicyLogic:ProjectClientManual(manual)
+		return _PlayerRunStateClientProjectionSupportLogic:ProjectClientManual(manual)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -185,25 +460,35 @@ script PlayerRunStateComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table BuildClientData()
-		-- Projects the persisted ActiveRun wrapper without its account owner or idempotency metadata.
-		local data = self:GetData()
-		if data == nil then
-			return nil
-		end
-		log("DE-SEC ACTIVE_RUN_CLIENT_PROJECTED source=SNAPSHOT state=" .. tostring(data.state)
+			-- Projects the persisted ActiveRun wrapper without its account owner or idempotency metadata.
+			local data = self:GetData()
+			if data == nil then
+				return nil
+			end
+			if self.IsEphemeralHeader ~= nil and self:IsEphemeralHeader(data) then
+				local runtime = self:GetEphemeralRuntimeData(data.run.runId)
+				if runtime ~= nil then data = runtime end
+			end
+			log("DE-SEC ACTIVE_RUN_CLIENT_PROJECTED source=SNAPSHOT state=" .. tostring(data.state)
 			.. " version=" .. tostring(data.version))
-		return { schemaVersion = data.schemaVersion or 1, dataVersion = data.dataVersion or 1,
-			state = data.state or "NONE", version = data.version or 0, run = self:BuildClientRun(data.run) }
+			return { schemaVersion = data.schemaVersion or 1, dataVersion = data.dataVersion or 1,
+				state = data.state or "NONE", version = data.version or 0,
+				lastEphemeralClosure = _MasterDataValueLogic:CopyJsonSafe(data.lastEphemeralClosure),
+				run = self:BuildClientRun(data.run) }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildClientSummaryData()
 		-- Ordinary screens only need resumability and settlement state. The large manual graph is
 		-- fetched explicitly by the manual-exploration screen when it actually opens.
-		local data = self:GetData()
-		if data == nil then
-			return nil
-		end
+			local data = self:GetData()
+			if data == nil then
+				return nil
+			end
+			if self.IsEphemeralHeader ~= nil and self:IsEphemeralHeader(data) then
+				local runtime = self:GetEphemeralRuntimeData(data.run.runId)
+				if runtime ~= nil then data = runtime end
+			end
 		local run = data.run or {}
 		local summaryRun = { schemaVersion = run.schemaVersion or 1,
 			runId = run.runId or "", state = run.state or data.state or "NONE",
@@ -225,8 +510,9 @@ script PlayerRunStateComponent extends Component
 				turn = run.manual.turn or 0, currentNodeType = run.manual.currentNodeType or "START",
 				stopReason = run.manual.stopReason or "NONE" }
 		end
-		return { schemaVersion = data.schemaVersion or 1, dataVersion = data.dataVersion or 1,
-			state = data.state or "NONE", version = data.version or 0, run = summaryRun }
+			return { schemaVersion = data.schemaVersion or 1, dataVersion = data.dataVersion or 1,
+				state = data.state or "NONE", version = data.version or 0,
+				lastEphemeralClosure = _MasterDataValueLogic:CopyJsonSafe(data.lastEphemeralClosure), run = summaryRun }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -253,7 +539,20 @@ script PlayerRunStateComponent extends Component
 		if type(data) ~= "table" then return { ok = false, changed = false, code = "LOAD_NOT_READY" } end
 		local run = type(data.run) == "table" and data.run or nil
 		local manual = run ~= nil and type(run.manual) == "table" and run.manual or nil
-		if manual == nil then return { ok = true, changed = false, code = "OK" } end; local changed = false
+		if manual == nil then return { ok = true, changed = false, code = "OK" } end
+		if (manual.patchPolicyId ~= nil and type(manual.patchPolicyId) ~= "string")
+			or (run.patchPolicyId ~= nil and type(run.patchPolicyId) ~= "string") then
+			log("DE-RUN MIGRATE_REJECTED code=UNSUPPORTED_PATCH_POLICY")
+			return { ok = false, changed = false, code = "UNSUPPORTED_PATCH_POLICY" }
+		end
+		local manualPolicyId = manual.patchPolicyId or ""
+		local runPolicyId = run.patchPolicyId or ""
+		if not _ContentBuildCatalogLogic:IsSupportedStoredPatchPolicy(manualPolicyId)
+			or not _ContentBuildCatalogLogic:IsSupportedStoredPatchPolicy(runPolicyId) then
+			log("DE-RUN MIGRATE_REJECTED code=UNSUPPORTED_PATCH_POLICY")
+			return { ok = false, changed = false, code = "UNSUPPORTED_PATCH_POLICY" }
+		end
+		local changed = false
 		local defeatMigration = _ExplorationCombatDefeatDomainLogic:MigrateLegacyCombatDefeatState(run, manual)
 		if not defeatMigration.ok then return { ok = false, changed = changed, code = defeatMigration.code } end; changed = changed or defeatMigration.changed
 		local plunderPolicy = _ManualExplorationRivalPlunderPolicyLogic:EnsureRivalPlunderPolicy(manual)
@@ -395,10 +694,19 @@ script PlayerRunStateComponent extends Component
 		-- Accepts one named manual-start request while preserving the existing support-logic contract.
 		manualStartRequest = manualStartRequest or {}
 		local data = self:CreateWorkingCopy()
+		if self.IsEphemeralHeader ~= nil and self:IsEphemeralHeader(data)
+			and data.lastActionId == (manualStartRequest.clientActionId or "") then
+			local runtime = self:GetEphemeralRuntimeData(data.run.runId)
+			if runtime == nil then return self:Failure("EPHEMERAL_RUN_NOT_AVAILABLE", data.version or 0) end
+			local duplicate = self:Success(runtime.run, runtime.version, false)
+			duplicate.duplicate = true
+			duplicate.ephemeral = true
+			return duplicate
+		end
 		local result = _PlayerRunStateSupportLogic:SupportStartRun(
 			data,
 			self.Entity,
-			self,
+			self:BuildSupportHandle(),
 			manualStartRequest.ownerProfileCode or "",
 			manualStartRequest.expectedVersion or 0,
 			manualStartRequest.clientActionId or "",
@@ -423,17 +731,33 @@ script PlayerRunStateComponent extends Component
 		-- Retires the prototype N01→N02→N03 route while preserving the legacy RPC as a canonical move delegate.
 		log("DE-MANUAL LEGACY_CHOOSE_NODE_DELEGATED target=" .. tostring(targetNodeId))
 		return self:ApplyManualCommand(ownerProfileCode, runId, "MOVE_PARTY", targetNodeId,
-			expectedVersion, clientActionId)
+			expectedVersion, clientActionId, nil)
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildCurrentBattleSnapshots(table partyIn, table fallbackSnapshots)
+	method table BuildSupportHandle()
+		-- The explicit operations PlayerRunStateSupportLogic needs, so the support never names this component.
+		-- Colon calls stay unchanged: every closure ignores the handle passed as its first argument.
+		return {
+			Failure = function(_, code, version) return self:Failure(code, version) end,
+			Success = function(_, run, version, mutated) return self:Success(run, version, mutated) end,
+			EncodeData = function(_, data, source) return self:EncodeData(data, source) end,
+			BuildCurrentBattleSnapshots = function(_, partyIn, fallbackSnapshots, placementCells)
+				return self:BuildCurrentBattleSnapshots(partyIn, fallbackSnapshots, placementCells)
+			end,
+			ApplyBattleResultToParty = function(_, partyIn, replay)
+				return self:ApplyBattleResultToParty(partyIn, replay)
+			end
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildCurrentBattleSnapshots(table partyIn, table fallbackSnapshots, table placementCells)
 		-- The authenticated session placement becomes immutable battle input.
 		local result = _ExplorationPartyHpDomainLogic:BuildCombatSnapshots(partyIn, fallbackSnapshots)
-		local bridge = self.Entity:GetComponent("script.GameRequestBridgeComponent")
-		if result.ok and bridge ~= nil then
+		if result.ok and placementCells ~= nil then
 			for index, snapshot in ipairs(result.snapshots or {}) do
-				snapshot.placementCell = (bridge.PlacementCells or {})[index]
+				snapshot.placementCell = placementCells[index]
 			end
 		end
 		return result
@@ -444,7 +768,9 @@ script PlayerRunStateComponent extends Component
 		-- Backfills member display names into frozen combat snapshots so in-run presentation never
 		-- falls back to the raw characterId. A run frozen before the snapshot carried identity fields
 		-- would otherwise show code-like names in the combat report for its whole remaining lifetime.
-		local data = characterData ~= nil and self:CreateWorkingCopy() or nil
+			local persisted = characterData ~= nil and self:CreateWorkingCopy() or nil
+			local ephemeralRunId = self.IsEphemeralHeader ~= nil and self:IsEphemeralHeader(persisted) and persisted.run.runId or ""
+			local data = ephemeralRunId ~= "" and self:CreateEphemeralRuntimeWorkingCopy(ephemeralRunId) or persisted
 		local manual = data ~= nil and type(data.run) == "table" and type(data.run.manual) == "table"
 			and data.run.manual or nil
 		local party = manual ~= nil and type(manual.parties) == "table"
@@ -464,8 +790,9 @@ script PlayerRunStateComponent extends Component
 				end
 			end
 		end
-		if count > 0 then
-			self:RestorePayload(_HttpService:JSONEncode(data))
+			if count > 0 then
+				if ephemeralRunId ~= "" then self:ReplaceEphemeralRuntimeData(ephemeralRunId, data)
+				else self:RestorePayload(_HttpService:JSONEncode(data)) end
 			log("DE-RUN_IDENTITY SNAPSHOT_NAMES_BACKFILLED count=" .. tostring(count)
 				.. " runId=" .. tostring(data.run.runId))
 		end
@@ -485,22 +812,33 @@ script PlayerRunStateComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ApplyManualCommand(string ownerProfileCode, string runId, string command, string argument, integer expectedVersion, string clientActionId)
+	method table ApplyManualCommand(string ownerProfileCode, string runId, string command, string argument, integer expectedVersion, string clientActionId, table placementCells)
 		-- Delegates ApplyManualCommand while this class preserves its public compatibility boundary.
-		local data = self:CreateWorkingCopy()
+		local persisted = self:CreateWorkingCopy()
+		local ephemeral = self.IsEphemeralHeader ~= nil and self:IsEphemeralHeader(persisted) and persisted.run.runId == runId
+		local data = ephemeral and self:CreateEphemeralRuntimeWorkingCopy(runId) or persisted
+		if ephemeral and data == nil then return self:Failure("EPHEMERAL_RUN_NOT_AVAILABLE", persisted.version or expectedVersion) end
 		local result = _PlayerRunStateSupportLogic:SupportApplyManualCommand(
 			data,
 			self.Entity,
-			self,
+			self:BuildSupportHandle(),
 			ownerProfileCode,
 			runId,
 			command,
 			argument,
 			expectedVersion,
-			clientActionId)
+			clientActionId,
+			placementCells)
 		if result.mutated == true and result.payloadJson ~= nil then
-			self:RestorePayload(result.payloadJson)
+			if ephemeral then
+				local decoded = _HttpService:JSONDecode(result.payloadJson)
+				if not self:ReplaceEphemeralRuntimeData(runId, decoded) then return self:Failure("EPHEMERAL_RUNTIME_INVALID", expectedVersion) end
+				result.payloadJson = nil
+			else
+				self:RestorePayload(result.payloadJson)
+			end
 		end
+		result.ephemeral = ephemeral
 		return result
 	end
 
@@ -511,7 +849,7 @@ script PlayerRunStateComponent extends Component
 		local result = _PlayerRunStateSupportLogic:SupportCancelBeforeFirstAction(
 			data,
 			self.Entity,
-			self,
+			self:BuildSupportHandle(),
 			ownerProfileCode,
 			runId,
 			expectedVersion,
@@ -575,10 +913,26 @@ script PlayerRunStateComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table PrepareRunClaim(string ownerProfileCode, string runId, integer expectedVersion)
-		-- Validates only this aggregate's claim invariant. Cross-domain settlement belongs
-		-- to ExplorationSettlementApplicationLogic.
-		local data = self:CreateWorkingCopy()
-		if data == nil then
+			-- Validates only this aggregate's claim invariant. Cross-domain settlement belongs
+			-- to ExplorationSettlementApplicationLogic.
+			local persisted = self:CreateWorkingCopy()
+			local data = persisted
+			if self.IsEphemeralHeader ~= nil and self:IsEphemeralHeader(persisted) and persisted.run.runId == runId then
+				local runtime = self:CreateEphemeralRuntimeWorkingCopy(runId)
+				if runtime ~= nil then data = runtime
+				elseif (persisted.run.settlementDraftStorageKey or "") ~= "" then
+					local loaded = _SharedEndgameStorageLogic:LoadUserJson(self.Entity, persisted.run.settlementDraftStorageKey)
+					local restored = loaded.ok and type(loaded.value) == "table" and loaded.value.runData or nil
+					if type(restored) ~= "table" or type(restored.run) ~= "table" or restored.run.runId ~= runId
+						or restored.run.ownerProfileCode ~= ownerProfileCode then
+						return { ok = false, code = "SETTLEMENT_DRAFT_INVALID", version = persisted.version or 0 }
+					end
+					data = restored
+				elseif persisted.state ~= "CLAIMED" then
+					return { ok = false, code = "EPHEMERAL_RUN_NOT_AVAILABLE", version = persisted.version or 0 }
+				end
+			end
+			if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", version = 0 }
 		end
 		if data.run.ownerProfileCode ~= ownerProfileCode or data.run.runId ~= runId then
@@ -620,12 +974,52 @@ script PlayerRunStateComponent extends Component
 		data.run.state = "CLAIMED"
 		data.run.version = nextVersion
 		data.run.rewardAmount = settlementResult.settlement.cargo.gold
-		self:RestorePayload(self:EncodeData(data, "SETTLEMENT_COMPLETE"))
+		local ephemeral = data.run.storageModel == "EPHEMERAL_RUN_V1"
+		if ephemeral then
+			local state = self:EnsureEphemeralRuntimeState()
+			state.ephemeralSettlementDrafts[data.run.runId] = { data = _MasterDataValueLogic:CopyJsonSafe(data),
+				mode = data.run.currentMode or "MANUAL", originMode = data.run.originMode or "MANUAL" }
+			local header = self:BuildEphemeralHeader(data, data.run.currentMode or "MANUAL",
+				data.run.originMode or "MANUAL", data.run.transferOperationId or "", (data.run.headerRevision or 1) + 1)
+			if header == nil then return self:Failure("EPHEMERAL_HEADER_INVALID", data.version) end
+			self:RestorePayload(_HttpService:JSONEncode(header))
+		else
+			self:RestorePayload(self:EncodeData(data, "SETTLEMENT_COMPLETE"))
+		end
 		local result = self:Success(data.run, nextVersion, true)
 		result.saveOk = false
 		result.cargo = settlementResult.settlement.cargo
 		result.reportFacts = settlementResult.settlement.reportFacts
+		result.ephemeral = ephemeral
 		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method void FinalizeEphemeralSettlement(string runId)
+		local state = self:EnsureEphemeralRuntimeState()
+		local draft = state.ephemeralSettlementDrafts[runId]
+		if draft ~= nil and type(draft.data) == "table" then
+			state.ephemeralRuns[runId] = { data = draft.data, mode = draft.mode,
+				originMode = draft.originMode, headerRevision = (draft.data.run.headerRevision or 1) + 1 }
+		end
+		state.ephemeralSettlementDrafts[runId] = nil
+		if state.ephemeralBattleReplays ~= nil then state.ephemeralBattleReplays[runId] = nil end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean UpdateEphemeralSettlementDraft(string runId, table dataIn)
+		local state = self:EnsureEphemeralRuntimeState()
+		local draft = state.ephemeralSettlementDrafts[runId]
+		local data = _MasterDataValueLogic:CopyJsonSafe(dataIn)
+		if draft == nil or data == nil or type(data.run) ~= "table" or data.run.runId ~= runId then return false end
+		draft.data = data
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void DiscardEphemeralSettlement(string runId)
+		local state = self:EnsureEphemeralRuntimeState()
+		state.ephemeralSettlementDrafts[runId] = nil
 	end
 
 	@ExecSpace("ServerOnly")
@@ -654,12 +1048,48 @@ script PlayerRunStateComponent extends Component
 		}
 	end
 
+	method void OnUpdate(number delta)
+		-- Server frame time advances an active shared boss. Client playback does not.
+		if not self:IsServer() then return end
+		if self.PayloadJson == nil then return end
+		local sharedHint = string.find(self.PayloadJson, "SHARED_INCREMENTAL_V1", 1, true) ~= nil
+		local ephemeralHint = string.find(self.PayloadJson, "EPHEMERAL_RUN_V1", 1, true) ~= nil
+		if not sharedHint and not ephemeralHint then
+			return
+		end
+		if _SharedBossClockSupportLogic == nil then return end
+		local persisted = self:GetData()
+		local ephemeralRunId = self.IsEphemeralHeader ~= nil and self:IsEphemeralHeader(persisted)
+			and persisted.run.runId or ""
+		local data = ephemeralRunId ~= "" and self:GetEphemeralRuntimeData(ephemeralRunId) or persisted
+		local manual = data ~= nil and data.run ~= nil and data.run.manual or nil
+		if manual == nil or not _SharedBossEncounterDomainLogic:HasActiveEncounter(manual) then return end
+		local stepMs = math.floor((delta or 0) * 1000)
+		if stepMs <= 0 then return end
+		local before = manual.elapsedTicks or 0
+		local advanced = _SharedBossClockSupportLogic:AdvanceAuthority(manual, stepMs)
+		if advanced ~= nil and advanced.ok ~= false then
+			local tickChanged = (advanced.dungeonTicks or 0) > 0 or manual.elapsedTicks ~= before
+			local combatProgressed = (advanced.advancedCombatTicks or 0) > 0 or tickChanged
+			if combatProgressed or manual.state == "TIMEOUT" or not _SharedBossEncounterDomainLogic:HasActiveEncounter(manual) then
+				if ephemeralRunId ~= "" then self:ReplaceEphemeralRuntimeData(ephemeralRunId, data)
+				else self:ReplaceData(data) end
+				if ephemeralRunId == "" and (tickChanged or manual.state == "TIMEOUT" or not _SharedBossEncounterDomainLogic:HasActiveEncounter(manual)) then
+					_PersistenceHooksLogic:MarkDomainDirty(self.Entity, _PersistenceDomainRegistryLogic.ActiveRunKey)
+				end
+				log("DE-BOSS SERVER_CLOCK elapsed=" .. tostring(manual.elapsedTicks or 0)
+					.. " subMs=" .. tostring(advanced.subTickMs or 0))
+			end
+		end
+	end
+
 	@ExecSpace("ServerOnly")
 	method void RestorePayload(string payloadJson)
 		-- Restores exact persisted bytes and invalidates every decoded reference, even for identical bytes.
 		self.PayloadJson = payloadJson or ""
 		self.CachedJson = ""
 		self.CachedData = nil
+		if self._T ~= nil then self._T.pendingBattleReplay = nil end
 	end
 
 	@ExecSpace("ServerOnly")

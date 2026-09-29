@@ -1,0 +1,20 @@
+@Logic
+script OperatorActorIdentitySupportLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table ResolveActor(string userId)
+		-- The authenticated bridge user is the only actor. Client-supplied ids are never accepted here.
+		local owner = _UserService:GetUserEntityByUserId(userId)
+		if not isvalid(owner) or owner.PlayerComponent == nil then return { ok = false, code = "ACTOR_NOT_ONLINE" } end
+		local profileCode = owner.PlayerComponent.ProfileCode or ""
+		if not _OperatorInspectionPolicyLogic:IsProfileCode(profileCode) then return { ok = false, code = "ACTOR_PROFILE_INVALID" } end
+		local displayName = ""
+		local core = owner:GetComponent("script.PlayerCoreDataComponent")
+		if core ~= nil and core.GetExpeditionProfile ~= nil then
+			local profile = core:GetExpeditionProfile()
+			displayName = profile.name or ""
+		end
+		return { ok = true, code = "OK", userId = userId, profileCode = profileCode, displayName = displayName }
+	end
+
+end

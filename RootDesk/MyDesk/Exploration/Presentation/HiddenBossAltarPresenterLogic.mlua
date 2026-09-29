@@ -1,0 +1,78 @@
+@Logic
+script HiddenBossAltarPresenterLogic extends Logic
+	property Entity AltarRoot = "a1d0821b-99cc-4480-b126-899f9ac996b4"
+	property TextGUIRendererComponent AltarBody = "b7a1a63c-64ee-4201-b8d9-fc52ab2a8ef5"
+	property ButtonComponent FlowerButton = "bf8b9ff0-393d-447e-85b3-a2a973d6e1ba"
+	property ButtonComponent CrystalButton = "db26061d-27fb-4ca7-a816-c5e3b0ff2b54"
+	property ButtonComponent SkipButton = "227c3bc8-b94b-4b43-abd1-7d86b09e0092"
+	property table ClickHandlers = {}
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Registers the three choices on real buttons; all commands use the existing manual request flow.
+		local buttons = { self.FlowerButton, self.CrystalButton, self.SkipButton }
+		for index, button in ipairs(buttons) do
+			local choice = "CHOICE_" .. tostring(index)
+			if isvalid(button) then
+				local eventHandler = button.Entity:ConnectEvent(ButtonClickEvent, function() self:Submit(choice) end)
+				table.insert(self.ClickHandlers, { entity = button.Entity, eventHandler = eventHandler })
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases event subscriptions when Maker play ends.
+		for _, entry in ipairs(self.ClickHandlers) do
+			if isvalid(entry.entity) then entry.entity:DisconnectEvent(ButtonClickEvent, entry.eventHandler) end
+		end
+		self.ClickHandlers = {}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Hide()
+		-- Keeps the specialized altar panel out of all ordinary event presentations.
+		if isvalid(self.AltarRoot) then self.AltarRoot.Enable = false end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetChoice(ButtonComponent button, string label, boolean enabled)
+		-- Disabled choices stay visible and dark while the ButtonComponent rejects clicks.
+		button.Enable = enabled
+		button.Entity.TextGUIRendererComponent.Text = label
+		button.Entity.TextGUIRendererComponent.FontColor = enabled and Color(0.95, 0.93, 0.86, 1) or Color(0.43, 0.43, 0.46, 1)
+		button.Entity.SpriteGUIRendererComponent.Color = enabled and Color(0.28, 0.23, 0.35, 1) or Color(0.10, 0.10, 0.12, 1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Show(table activity)
+		-- Uses only the server's current offering DTO; no client inventory or summon calculation.
+		local state = activity.altar or {}
+		local flower = _PresentationCopyCatalogLogic:Text("ui.growthitem." .. tostring(state.flowerId or "") .. ".name")
+		local flowerLabel = string.gsub(_PresentationCopyCatalogLogic:Text("event.altar.flower"), "{0}", flower)
+		self.AltarBody.Text = _PresentationCopyCatalogLogic:Text("event.altar.body")
+		self:SetChoice(self.FlowerButton, flowerLabel .. "  (" .. tostring(state.flowerCount or 0) .. "/1)", state.flowerEnabled == true)
+		self:SetChoice(self.CrystalButton, _PresentationCopyCatalogLogic:Text("event.altar.crystal")
+			.. "  (" .. tostring(state.crystalCount or 0) .. "/5)", state.crystalEnabled == true)
+		self:SetChoice(self.SkipButton, _PresentationCopyCatalogLogic:Text("event.altar.pass"), true)
+		self.AltarRoot.Enable = true
+		log("DE-ALTAR PRESENTED flowerEnabled=" .. tostring(self.FlowerButton.Enable)
+			.. " crystalEnabled=" .. tostring(self.CrystalButton.Enable))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Submit(string choice)
+		-- Defends direct calls too; the server repeats every item, location and shared-state check.
+		local view = _ManualExplorationViewRegistryLogic:GetRegisteredView("default")
+		if view == nil or not isvalid(self.AltarRoot) or not self.AltarRoot.Enable
+			or view.ActiveActivity == nil or view.ActiveActivity.isAltar ~= true then return end
+		if choice == "CHOICE_1" and not self.FlowerButton.Enable then return end
+		if choice == "CHOICE_2" and not self.CrystalButton.Enable then return end
+		if choice == "CHOICE_3" and not self.SkipButton.Enable then return end
+		self.FlowerButton.Enable = false
+		self.CrystalButton.Enable = false
+		-- Keep the exit available after a stale offering is rejected; SendCommand gates in-flight requests.
+		self.SkipButton.Enable = true
+		view:SendCommand("EVENT_CHOICE", choice)
+	end
+end

@@ -1,13 +1,14 @@
-// GDD appendix 12: per-monster BASE chance. Invasion uses kind + source grade.
+// GDD appendix 12 / redesign 2026-09-28: per-kill BASE skill-stone chance. Normal and elite 2%
+// regardless of grade, every boss-kind definition 8% (its own skill). Hidden rows are authored separately.
 "use strict";
 const CHANCES = {
-  NORMAL: [400, 600, 900, 1200],
-  ELITE: [1800, 2500, 3500, 5000],
-  BOSS: [3500, 5000, 6500, 8000],
+  NORMAL: [200, 200, 200, 200],
+  ELITE: [200, 200, 200, 200],
+  BOSS: [800, 800, 800, 800],
 };
 
 function syncMonsterSkillDrops(monsters, skills, drops) {
-  const skillByMonster = new Map(skills.filter(s => !s.parameters?.bossSkillOrder).map(s => [s.monsterId, s.skillId]));
+  const skillByMonster = new Map(skills.filter(s => s.skillId === 'skill_monster_' + s.monsterId).map(s => [s.monsterId, s.skillId]));
   const monsterById = new Map(monsters.map(m => [m.monsterId, m]));
   const activeBosses = new Set(skills.filter(s => s.parameters?.bossSkillOrder).map(s => s.monsterId));
   if (monsters.some(m => !skillByMonster.has(m.monsterId) && !activeBosses.has(m.monsterId)))
@@ -56,4 +57,40 @@ function baseChance(monster) {
   if (!chance) throw Error('Unknown monster kind/grade: ' + monster.monsterId);
   return chance;
 }
-module.exports = {syncMonsterSkillDrops, baseChance};
+function validateMonsterSkillDrops(monsters, skills, drops) {
+  const known = new Map(skills.map(s => [s.skillId, s]));
+  const monsterIds = new Set(monsters.map(m => m.monsterId));
+  const bossSkills = skills.filter(s => s.parameters?.bossSkillOrder);
+  const activeBosses = new Set(bossSkills.map(s => s.monsterId));
+  const baseSeen = new Set(), bossSeen = new Set();
+  const keys = new Set();
+  for (const row of drops) {
+    const key = [row.monsterId, row.dropContext, row.entryId].join(':');
+    if (keys.has(key)) throw Error('Duplicate drop key: ' + key);
+    keys.add(key);
+    if (row.itemKind !== 'SKILL_STONE') continue;
+    const skill = known.get(row.itemTemplateId.replace(/^skill_stone\./, ''));
+    if (!monsterIds.has(row.monsterId) || !skill || skill.monsterId !== row.monsterId)
+      throw Error('Unknown monster skill drop: ' + key);
+    if (activeBosses.has(row.monsterId)) {
+      if (!skill.parameters?.bossSkillOrder || row.dropContext !== skill.dropContext
+          || Number(row.minGradeOrder) !== skill.dropMinGradeOrder || bossSeen.has(skill.skillId))
+        throw Error('Invalid boss skillbook: ' + key);
+      bossSeen.add(skill.skillId);
+    } else if (row.dropContext === 'BASE') {
+      if (skill.skillId !== 'skill_monster_' + row.monsterId || baseSeen.has(row.monsterId))
+        throw Error('Invalid representative skillbook: ' + key);
+      baseSeen.add(row.monsterId);
+    }
+  }
+  for (const monster of monsters) {
+    if (!activeBosses.has(monster.monsterId) && !baseSeen.has(monster.monsterId))
+      throw Error('Missing BASE skillbook: ' + monster.monsterId);
+  }
+  for (const skill of bossSkills) {
+    if (!bossSeen.has(skill.skillId)) throw Error('Missing boss skillbook: ' + skill.skillId);
+  }
+  return drops;
+}
+
+module.exports = {syncMonsterSkillDrops, validateMonsterSkillDrops, baseChance};

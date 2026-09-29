@@ -1,7 +1,24 @@
 @Logic
 script PersonalMailQueueStorageLogic extends Logic
+
+	property table OperationsPolicy = nil
+
+	@ExecSpace("ServerOnly")
+	method table GetOperationsPolicy()
+		-- Cache public operational limits without changing native storage calls.
+		if self.OperationsPolicy == nil then self.OperationsPolicy = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.OperationsPolicy
+	end
 	property string StorageName = "DE_GENERAL_MAIL_DELIVERY_V1"
-	property integer MaxDeliveriesPerRecipient = 64
+
+	@ExecSpace("ServerOnly")
+	method string EncodeState(table data)
+		-- MSW JSONEncode cannot infer an empty Lua table's kind; preserve the required array explicitly.
+		local deliveries = "[]"
+		if #(data.deliveries or {}) > 0 then deliveries = _HttpService:JSONEncode(data.deliveries) end
+		return '{"schemaVersion":2,"revision":' .. tostring(math.floor(data.revision or 0))
+			.. ',"deliveries":' .. deliveries .. ',"receipts":' .. _HttpService:JSONEncode(data.receipts or { schemaVersion = 1 }) .. '}'
+	end
 
 	@ExecSpace("ServerOnly")
 	method table LoadState(string userId)
@@ -49,11 +66,13 @@ script PersonalMailQueueStorageLogic extends Logic
 					return { ok = true, code = "ALREADY_QUEUED", operationId = delivery.operationId, deliveryId = deliveryId, effectState = "QUEUED" }
 				end
 			end
-			if #state.data.deliveries >= self.MaxDeliveriesPerRecipient then return { ok = false, code = "MAIL_QUEUE_FULL" } end
+			if #state.data.deliveries >= self:GetOperationsPolicy().MAIL_DELIVERIES_MAX then return { ok = false, code = "MAIL_QUEUE_FULL" } end
 			table.insert(state.data.deliveries, { deliveryId = deliveryId, operationId = operationId, payloadKind = "FROZEN",
 				targetProfileCode = targetProfileCode or "", deliverAtUtcMs = math.max(0, deliverAtUtcMs) })
 			state.data.revision = state.data.revision + 1
-			local saved = _SharedStorageLogic:CompareAndSwap(self.StorageName, state.key, state.raw, _HttpService:JSONEncode(state.data))
+			local saved = nil
+			if state.raw == "" then saved = _SharedStorageLogic:InitializeMailDocument(self.StorageName, state.key, self:EncodeState(state.data))
+			else saved = _SharedStorageLogic:CompareAndSwap(self.StorageName, state.key, state.raw, self:EncodeState(state.data)) end
 			if saved.ok then return { ok = true, code = "OK", revision = state.data.revision, operationId = operationId,
 				deliveryId = deliveryId, effectState = "QUEUED" } end
 			if saved.retryable == false then return { ok = false, code = saved.code, nativeCode = saved.nativeCode,
@@ -74,10 +93,12 @@ script PersonalMailQueueStorageLogic extends Logic
 			if state.data.receipts[deliveryId] ~= nil then return { ok = true, code = "ALREADY_DELIVERED" } end
 			for _, delivery in ipairs(state.data.deliveries) do if delivery.deliveryId == deliveryId then return { ok = true, code = "ALREADY_QUEUED" } end end
 			if not template.enabled then return { ok = false, code = "PERSONAL_MAIL_INVALID" } end
-			if #state.data.deliveries >= self.MaxDeliveriesPerRecipient then return { ok = false, code = "PERSONAL_MAIL_QUEUE_FULL" } end
+			if #state.data.deliveries >= self:GetOperationsPolicy().MAIL_DELIVERIES_MAX then return { ok = false, code = "PERSONAL_MAIL_QUEUE_FULL" } end
 			table.insert(state.data.deliveries, { deliveryId = deliveryId, templateId = templateId, deliverAtUtcMs = math.max(0, deliverAtUtcMs) })
 			state.data.revision += 1
-			local saved = _SharedStorageLogic:CompareAndSwap(self.StorageName, state.key, state.raw, _HttpService:JSONEncode(state.data))
+			local saved = nil
+			if state.raw == "" then saved = _SharedStorageLogic:InitializeMailDocument(self.StorageName, state.key, self:EncodeState(state.data))
+			else saved = _SharedStorageLogic:CompareAndSwap(self.StorageName, state.key, state.raw, self:EncodeState(state.data)) end
 			if saved.ok then
 				return { ok = true, code = "OK", revision = state.data.revision }
 			end

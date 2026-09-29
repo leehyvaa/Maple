@@ -8,6 +8,15 @@ script FacilityClinicUILogic extends Logic
 	property table CellBindings = {}
 	property table Candidates = nil
 	property boolean Busy = false
+	property string PendingOperation = ""
+	property string PendingActionId = ""
+	property any Context = nil
+
+	@ExecSpace("ClientOnly")
+	method void Install(any context)
+		-- Receives the facade-built presentation context so this part never reads the facade directly.
+		self.Context = context
+	end
 
 	@ExecSpace("ClientOnly")
 	method Entity Node(string path)
@@ -38,19 +47,19 @@ script FacilityClinicUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Bind()
 		-- Registers controls in the existing view's teardown-owned connection table.
-		local view = _FacilityManagementUILogic
+		local handlers = self.Context.GetHandlers()
 		for slot = 1, 5 do
 			local index = slot
-			_UIScreenStateLogic:BindClick(view.Handlers, self:Node("Clinic/Slot" .. tostring(slot) .. "/Action"), function() self:SlotAction(index) end)
-			_UIScreenStateLogic:BindClick(view.Handlers, self:Node("Clinic/Slot" .. tostring(slot) .. "/Cancel"), function() self:CancelSlot(index) end)
+			_UIScreenStateLogic:BindClick(handlers, self:Node("Clinic/Slot" .. tostring(slot) .. "/Action"), function() self:SlotAction(index) end)
+			_UIScreenStateLogic:BindClick(handlers, self:Node("Clinic/Slot" .. tostring(slot) .. "/Cancel"), function() self:CancelSlot(index) end)
 		end
-		_UIScreenStateLogic:BindClick(view.Handlers, self:Node("Clinic/Upgrade"), function() self:OpenUpgrade("clinic") end)
-		_UIScreenStateLogic:BindClick(view.Handlers, self:Node("ScoutFocusPanel/Upgrade"), function() self:OpenUpgrade("scout") end)
-		_UIScreenStateLogic:BindClick(view.Handlers, self:Node("ScoutFocusPanel/Preference"), view.CycleScoutPreference)
+		_UIScreenStateLogic:BindClick(handlers, self:Node("Clinic/Upgrade"), function() self:OpenUpgrade("clinic") end)
+		_UIScreenStateLogic:BindClick(handlers, self:Node("ScoutFocusPanel/Upgrade"), function() self:OpenUpgrade("scout") end)
+		_UIScreenStateLogic:BindClick(handlers, self:Node("ScoutFocusPanel/Preference"), self.Context.CycleScoutPreference)
 		for _, path in ipairs({ "Dim", "Panel/Close", "Panel/Cancel" }) do
-			_UIScreenStateLogic:BindClick(view.Handlers, self:Node("FacilityDialog/" .. path), function() self:CloseDialog() end)
+			_UIScreenStateLogic:BindClick(handlers, self:Node("FacilityDialog/" .. path), function() self:CloseDialog() end)
 		end
-		_UIScreenStateLogic:BindClick(view.Handlers, self:Node("FacilityDialog/Panel/Confirm"), function() self:Confirm() end)
+		_UIScreenStateLogic:BindClick(handlers, self:Node("FacilityDialog/Panel/Confirm"), function() self:Confirm() end)
 		self.CellBindings = {}
 		local grid = self:Node("FacilityDialog/Panel/RosterGrid").GridViewComponent
 		grid.ItemEntity = self:Node("FacilityDialog/Panel/RosterGrid/Template")
@@ -58,6 +67,28 @@ script FacilityClinicUILogic extends Logic
 		grid.OnClear = function(index, card)
 			_AvatarAppearanceUILogic:ApplyVisible(card:GetChildByName("Avatar"):GetChildByName("Portrait"), nil)
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginRequestOwnership(string operation, string actionId)
+		-- Own the exact request before it is sent so late responses cannot affect a later dialog.
+		self.PendingOperation = operation or ""
+		self.PendingActionId = actionId or ""
+		self.Busy = self.PendingOperation ~= "" and self.PendingActionId ~= ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearRequestOwnership()
+		self.PendingOperation = ""
+		self.PendingActionId = ""
+		self.Busy = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean OwnsResult(string operation, table envelope)
+		if envelope == nil or self.PendingOperation == "" or self.PendingActionId == "" then return false end
+		return operation == self.PendingOperation
+			and tostring(envelope.clientActionId or "") == self.PendingActionId
 	end
 
 	@ExecSpace("ClientOnly")
@@ -80,7 +111,7 @@ script FacilityClinicUILogic extends Logic
 		if binding == nil then
 			binding = { index = index }
 			self.CellBindings[key] = binding
-			_UIScreenStateLogic:BindClick(_FacilityManagementUILogic.Handlers, card, function() self:SelectCandidate(binding.index) end)
+			_UIScreenStateLogic:BindClick(self.Context.GetHandlers(), card, function() self:SelectCandidate(binding.index) end)
 		end
 		binding.index = index
 		local available = self:Eligible(character)
@@ -89,13 +120,14 @@ script FacilityClinicUILogic extends Logic
 		card.CanvasGroupComponent.GroupAlpha = available and 1 or 0.6
 		card.SpriteGUIRendererComponent.Color = Color.FromHexCode(self.SelectedCharacter == character.characterId and "#95D5B2" or "#FFFFFF")
 		local band = card:GetChildByName("Band")
-		band:GetChildByName("Name").TextGUIRendererComponent.Text = _FacilityManagementUILogic:CharacterDisplayName(character)
-		band:GetChildByName("Promotion").TextGUIRendererComponent.Text = injury == "LIGHT" and "자연 회복 중" or (available and "치료 가능" or self:T("unavailable"))
+		band:GetChildByName("Name").TextGUIRendererComponent.Text = _FacilityManagementPresentationPolicyLogic:CharacterDisplayName(character)
+			band:GetChildByName("Promotion").TextGUIRendererComponent.Text = injury == "LIGHT"
+				and self:T("natural_recovery") or (available and self:T("available") or self:T("unavailable"))
 		card:GetChildByName("Level").TextGUIRendererComponent.Text = "Lv." .. tostring(character.level or 1)
 		local badge = card:GetChildByName("Status")
 		badge.Enable = true
 		badge.SpriteGUIRendererComponent.Color = Color.FromHexCode(injury == "LIGHT" and "#E6B94A" or "#D94838")
-		badge:GetChildByName("Label").TextGUIRendererComponent.Text = _FacilityManagementUILogic:InjuryLabel(injury)
+		badge:GetChildByName("Label").TextGUIRendererComponent.Text = _FacilityManagementPresentationPolicyLogic:InjuryLabel(injury)
 		_AvatarAppearanceUILogic:ApplyVisible(card:GetChildByName("Avatar"):GetChildByName("Portrait"), character.renderAppearance or character.appearance)
 	end
 
@@ -103,8 +135,9 @@ script FacilityClinicUILogic extends Logic
 	method void RebuildCandidates()
 		-- Keeps healthy and retired members out and invalidates selections after a snapshot change.
 		self.Candidates = {}
-		self._T.pickerSnapshot = _FacilityManagementUILogic.Snapshot
-		for _, character in ipairs((_FacilityManagementUILogic.Snapshot or {}).characters or {}) do
+		local snapshot = self.Context.GetSnapshot()
+		self._T.pickerSnapshot = snapshot
+		for _, character in ipairs((snapshot or {}).characters or {}) do
 			local injury = (character.injury or {}).severity or "NONE"
 			if not character.retired and (injury == "LIGHT" or injury == "HEAVY") then table.insert(self.Candidates, character) end
 		end
@@ -122,7 +155,7 @@ script FacilityClinicUILogic extends Logic
 		-- Mirrors visible eligibility; the server remains authoritative for every start.
 		local injury = (character.injury or {}).severity or "NONE"
 		if character.retired or injury ~= "HEAVY" or (character.runLockId or "") ~= "" then return false end
-		local snapshot = _FacilityManagementUILogic.Snapshot or {}
+		local snapshot = self.Context.GetSnapshot() or {}
 		for _, job in pairs((snapshot.lifecycle or {}).jobs or {}) do
 			if type(job) == "table" and job.characterId == character.characterId and (job.state == "RUNNING" or job.state == "READY") then return false end
 		end
@@ -132,7 +165,8 @@ script FacilityClinicUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method table Character(string characterId)
 		-- Looks up a character in the latest facility response.
-		for _, character in ipairs((_FacilityManagementUILogic.Snapshot or {}).characters or {}) do
+		local snapshot = self.Context.GetSnapshot() or {}
+		for _, character in ipairs(snapshot.characters or {}) do
 			if character.characterId == characterId then return character end
 		end
 		return nil
@@ -141,14 +175,13 @@ script FacilityClinicUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Render()
 		-- Keeps scout information in scout and treatment beds in clinic.
-		local view = _FacilityManagementUILogic
-		local snapshot = view.Snapshot
+		local snapshot = self.Context.GetSnapshot()
 		if snapshot == nil or snapshot.lifecycle == nil then return end
-		local scout = view.OpenMode == "SCOUT"
+		local scout = self.Context.GetOpenMode() == "SCOUT"
 		self:Show("FacilityPanel", false)
 		self:Show("JobPanel", false)
 		self:Show("Clinic", not scout)
-		self:Text("Title", scout and "스카우트본부" or self:T("title"))
+			self:Text("Title", scout and self:T("scout") or self:T("title"))
 		local rules = snapshot.facilityRules or {}
 		local level = (snapshot.lifecycle.facilities or {}).clinic or 1
 		self:Text("Clinic/Title", self:T("title") .. " Lv." .. tostring(level))
@@ -177,12 +210,12 @@ script FacilityClinicUILogic extends Logic
 				local character = self:Character(job.characterId)
 				local remain = math.max(0, (job.completeAtUtcMs or 0) - DateTime.UtcNow.Elapsed)
 				local ready = job.state == "READY" or remain <= 0
-				self:Text(path .. "/Info", (character ~= nil and view:CharacterDisplayName(character) or job.characterId)
-					.. "\n" .. (ready and self:T("ready") or (self:T("healing") .. "\n" .. view:FormatScoutRemaining(remain))))
-				self:Text(path .. "/Action", ready and self:T("claim") or "즉시완료")
+				self:Text(path .. "/Info", (character ~= nil and _FacilityManagementPresentationPolicyLogic:CharacterDisplayName(character) or job.characterId)
+					.. "\n" .. (ready and self:T("ready") or (self:T("healing") .. "\n" .. self.Context.FormatScoutRemaining(remain))))
+				self:Text(path .. "/Action", ready and self:T("claim") or self:T("instant"))
 				self:Node(path .. "/Action").ButtonComponent.Enable = true
 			end
-			if job == nil then self:Node(path .. "/Action").ButtonComponent.Enable = true end
+			if job == nil then self:Node(path .. "/Action").ButtonComponent.Enable = index <= (rules.clinicSlots or 0) end
 		end
 		if self.DialogMode == "SELECT" and self._T.pickerSnapshot ~= snapshot then self:RenderDialog() end
 	end
@@ -191,14 +224,17 @@ script FacilityClinicUILogic extends Logic
 	method void SlotAction(integer slot)
 		-- Selects a bed or claims that bed's completed treatment only.
 		if self.Busy then return end
-		local view = _FacilityManagementUILogic
-		if view.Snapshot == nil then return end
-		local job = _ClinicSlotPolicyLogic:BuildSlots(view.Snapshot.lifecycle)[slot]
+		local snapshot = self.Context.GetSnapshot()
+		if snapshot == nil then return end
+		local job = _ClinicSlotPolicyLogic:BuildSlots(snapshot.lifecycle)[slot]
+		if job == nil and slot > ((snapshot.facilityRules or {}).clinicSlots or 0) then return end
 		if job ~= nil then
 			if job.state == "READY" or DateTime.UtcNow.Elapsed >= (job.completeAtUtcMs or 0) then
-				self.Busy = true
-				_GameRequestBridgeFacilityLogic:RequestClaimLifecycleJob(view:GetBridge(), job.jobId, "clinic-claim-" .. _UtilLogic:NewGuid())
+				local actionId = "clinic-claim-" .. _UtilLogic:NewGuid()
+				self:BeginRequestOwnership("ClaimLifecycleJob", actionId)
+				_GameRequestBridgeFacilityLogic:RequestClaimLifecycleJob(self.Context.GetBridge(), job.jobId, actionId)
 			else
+				self:ClearRequestOwnership()
 				self.SelectedJob = job.jobId
 				self.DialogMode = "INSTANT"
 				self:Show("FacilityDialog", true)
@@ -206,6 +242,7 @@ script FacilityClinicUILogic extends Logic
 			end
 			return
 		end
+		self:ClearRequestOwnership()
 		self.SelectedSlot = slot
 		self.SelectedCharacter = ""
 		self.DialogMode = "SELECT"
@@ -216,32 +253,106 @@ script FacilityClinicUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string Costs(table costs)
-		-- Lists required and owned materials before the user confirms a spend.
-		local wallet = (_FacilityManagementUILogic.Snapshot or {}).wallet or {}
-		local lines = {}
-		for _, key in ipairs({ "expedition_token", "low_ore", "high_ore", "rare_resource" }) do
-			if (costs[key] or 0) > 0 then table.insert(lines, self:T(key) .. " " .. tostring(wallet[key] or 0) .. " / " .. tostring(costs[key])) end
-		end
+		method string Costs(table costs)
+			-- Lists required and owned materials before the user confirms a spend.
+			local snapshot = self.Context.GetSnapshot() or {}
+			local wallet = snapshot.wallet or {}
+			local lines = {}
+			local labels = {
+				gold = _PresentationCopyCatalogLogic:Text("ui.runhistory.gold"),
+				low_ore = _PresentationCopyCatalogLogic:Text("ui.reward_summary.resource.low_ore"),
+				high_ore = _PresentationCopyCatalogLogic:Text("ui.reward_summary.resource.high_ore"),
+				rare_resource = _PresentationCopyCatalogLogic:Text("ui.reward_summary.resource.rare_resource")
+			}
+			for _, key in ipairs({ "gold", "low_ore", "high_ore", "rare_resource" }) do
+				local owned = key == "gold" and (snapshot.gold or 0) or (wallet[key] or 0)
+				if (costs[key] or 0) > 0 then table.insert(lines, (labels[key] or key) .. " " .. tostring(owned) .. " / " .. tostring(costs[key])) end
+			end
 		local pointCost = costs.facilityPoints or 0
 		if pointCost > 0 then
-			local snapshot = _FacilityManagementUILogic.Snapshot or {}
+			local snapshot = self.Context.GetSnapshot() or {}
 			local points = (((snapshot.lifecycle or {}).retirementContributions or {}).totalPoints) or 0
-			table.insert(lines, self:T("facility_points") .. " " .. tostring(points) .. " / " .. tostring(pointCost))
+				table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.facility.points.label") .. " " .. tostring(points) .. " / " .. tostring(pointCost))
+		end
+		local requiredLevel = costs.requiredExpeditionLevel or 0
+		if requiredLevel > 0 then
+			local expeditionLevel = self:ExpeditionLevel()
+			table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.facility.expedition_level.label")
+				.. " " .. tostring(expeditionLevel) .. " / " .. tostring(requiredLevel))
 		end
 		return table.concat(lines, "\n")
 	end
 
 	@ExecSpace("ClientOnly")
+	method string Benefits(string facility, integer level)
+		-- Explains what the next level improves, from server-projected master rows.
+		local rules = (self.Context.GetSnapshot() or {}).facilityRules or {}
+		local byLevel = (rules.levelBenefits or {})[facility] or {}
+		local now, nextLevel = byLevel[tostring(level)], byLevel[tostring(level + 1)]
+		if now == nil or nextLevel == nil then return "-" end
+		local policy = _FacilityManagementPresentationPolicyLogic
+		local units = rules.displayUnits
+		local lines = {}
+		if facility == "scout" then
+			table.insert(lines, string.format(self:T("benefit_slots"), tostring(now.slots), tostring(nextLevel.slots)))
+			table.insert(lines, string.format(self:T("benefit_time"),
+				policy:FormatReduction(now.durationMs, units), policy:FormatReduction(nextLevel.durationMs, units)))
+			-- Highlights the upper potential bands (third band onward) and the top band.
+			local function tierChance(entry, fromIndex)
+				local total = 0
+				for index, chance in ipairs(entry.chances or {}) do
+					if index >= fromIndex then total += chance.chanceBp or 0 end
+				end
+				return policy:FormatBasisPoints(total, units)
+			end
+			local chances = now.chances or {}
+			local highIndex = math.min(3, #chances)
+			if highIndex >= 1 then
+				table.insert(lines, string.format(self:T("benefit_potential"), tostring(chances[highIndex].potentialMin),
+					tierChance(now, highIndex), tierChance(nextLevel, highIndex)))
+			end
+			if #chances > highIndex then
+				table.insert(lines, string.format(self:T("benefit_potential"), tostring(chances[#chances].potentialMin),
+					tierChance(now, #chances), tierChance(nextLevel, #chances)))
+			end
+			local function boost(value)
+				return (value or 0) > 0 and ("+" .. tostring(value)) or self:T("benefit_none")
+			end
+			table.insert(lines, string.format(self:T("benefit_preference"), boost(now.preferenceBoost), boost(nextLevel.preferenceBoost)))
+		else
+			table.insert(lines, string.format(self:T("benefit_heal"),
+				policy:FormatReduction(now.healDurationMs, units), policy:FormatReduction(nextLevel.healDurationMs, units)))
+			local scale = (units or {}).basisPointsPerPercent or 100
+			local fullBp = scale * 100
+			table.insert(lines, string.format(self:T("benefit_instant"),
+				policy:FormatBasisPoints(fullBp - (now.instantCostBp or fullBp), units),
+				policy:FormatBasisPoints(fullBp - (nextLevel.instantCostBp or fullBp), units)))
+		end
+		return table.concat(lines, "\n")
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer ExpeditionLevel()
+		-- Scout reads carry expeditionLevel; full snapshots carry it under the expedition header.
+		local snapshot = self.Context.GetSnapshot() or {}
+		local level = snapshot.expeditionLevel or (((snapshot.expedition or {}).progression or {}).level) or 1
+		return math.floor(level)
+	end
+
+	@ExecSpace("ClientOnly")
 	method boolean Affordable(table costs)
 		-- Disables confirmation when the latest wallet cannot cover the displayed price.
-		local snapshot = _FacilityManagementUILogic.Snapshot or {}
+		local snapshot = self.Context.GetSnapshot() or {}
 		local wallet = snapshot.wallet or {}
 		local points = (((snapshot.lifecycle or {}).retirementContributions or {}).totalPoints) or 0
 		for key, amount in pairs(costs or {}) do
 			if type(amount) == "number" and key ~= "schemaVersion" then
 				if key == "facilityPoints" then
 					if points < amount then return false end
+				elseif key == "requiredExpeditionLevel" then
+					if self:ExpeditionLevel() < amount then return false end
+				elseif key == "gold" then
+					if (snapshot.gold or 0) < amount then return false end
 				elseif (wallet[key] or 0) < amount then
 					return false
 				end
@@ -253,7 +364,8 @@ script FacilityClinicUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OpenUpgrade(string facility)
 		-- Uses server-projected prices and an explicit confirmation popup.
-		if self.Busy or _FacilityManagementUILogic.Snapshot == nil then return end
+		if self.Busy or self.Context.GetSnapshot() == nil then return end
+		self:ClearRequestOwnership()
 		self.UpgradeFacility = facility
 		self.DialogMode = "UPGRADE"
 		self:Show("FacilityDialog", true)
@@ -263,10 +375,11 @@ script FacilityClinicUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void CancelSlot(integer slot)
 		-- Confirms cancellation for the chosen bed, never an arbitrary lifecycle job.
-		local snapshot = _FacilityManagementUILogic.Snapshot
+		local snapshot = self.Context.GetSnapshot()
 		if self.Busy or snapshot == nil then return end
 		local job = _ClinicSlotPolicyLogic:BuildSlots(snapshot.lifecycle)[slot]
 		if job == nil then return end
+		self:ClearRequestOwnership()
 		self.SelectedJob = job.jobId
 		self.DialogMode = "CANCEL"
 		self:Show("FacilityDialog", true)
@@ -276,7 +389,7 @@ script FacilityClinicUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RenderDialog()
 		-- Draws the current selection, upgrade quote, or cancellation confirmation.
-		local snapshot = _FacilityManagementUILogic.Snapshot or {}
+		local snapshot = self.Context.GetSnapshot() or {}
 		local select = self.DialogMode == "SELECT"
 		local d = "FacilityDialog/Panel/"
 		self:Show(d .. "RosterGrid", select)
@@ -297,23 +410,25 @@ script FacilityClinicUILogic extends Logic
 			local rules = ((snapshot.facilityRules or {}).clinicRules or {})[tostring((snapshot.lifecycle.facilities or {}).clinic or 1)] or {}
 			local rule = character ~= nil and ((character.injury or {}).severity == "HEAVY" and rules.heavy or rules.light) or nil
 			if rule ~= nil then
-				self:Text(d .. "Summary", "등록 무료 · " .. _FacilityManagementUILogic:FormatReduction(rule.durationMs))
+					self:Text(d .. "Summary", string.format(self:T("free_summary"), self.Context.FormatReduction(rule.durationMs)))
 				allowed = self:Eligible(character) and self:Affordable(rule.costs or {})
-			else self:Text(d .. "Summary", self:T("select_hint")) end
+				else self:Text(d .. "Summary", self:T("select")) end
 		elseif self.DialogMode == "INSTANT" then
 			local job = ((snapshot.lifecycle or {}).jobs or {})[self.SelectedJob]
 			local price = job ~= nil and job.instantGoldCost or nil
 			local ready = job ~= nil and (job.state == "READY" or DateTime.UtcNow.Elapsed >= (job.completeAtUtcMs or 0))
 			if ready then price = 0 end
-			self:Text(d .. "Title", "치료 즉시완료")
-			self:Text(d .. "Details", price ~= nil and ("지금 치료를 완료합니다.\n비용: " .. tostring(price)
-				.. " 메소\n보유: " .. tostring(snapshot.gold or 0) .. " 메소") or "치료 정보를 다시 불러와 주세요.")
+				self:Text(d .. "Title", self:T("instant_title"))
+				self:Text(d .. "Details", price ~= nil and string.format(self:T("instant_details"), tostring(price), tostring(snapshot.gold or 0))
+					or self:T("instant_reload"))
 			allowed = price ~= nil and (snapshot.gold or 0) >= price
 		elseif self.DialogMode == "UPGRADE" then
 			local level = snapshot.lifecycle.facilities[self.UpgradeFacility] or 1
 			local costs = (((snapshot.facilityRules or {}).facilityUpgrades or {})[self.UpgradeFacility] or {})[tostring(level)]
-			self:Text(d .. "Title", self:T(self.UpgradeFacility) .. " · " .. self:T("upgrade"))
+				local facilityName = self.UpgradeFacility == "scout" and self:T("scout") or self:T("title")
+				self:Text(d .. "Title", facilityName .. " · " .. self:T("upgrade"))
 			self:Text(d .. "Details", costs ~= nil and ("Lv." .. tostring(level) .. " → Lv." .. tostring(level + 1)
+				.. "\n\n" .. self:T("benefit_hint") .. "\n" .. self:Benefits(self.UpgradeFacility, level)
 				.. "\n\n" .. self:T("cost_hint") .. "\n" .. self:Costs(costs)) or self:T("max"))
 			allowed = costs ~= nil and self:Affordable(costs)
 		else
@@ -328,37 +443,65 @@ script FacilityClinicUILogic extends Logic
 	method void Confirm()
 		-- Sends the exact selected treatment or upgrade through the existing authorized bridge.
 		if self.Busy then return end
-		local view = _FacilityManagementUILogic
-		local bridge = view:GetBridge()
+		local bridge = self.Context.GetBridge()
 		if bridge == nil then return end
+		self:ClearRequestOwnership()
+		local sent = false
 		if self.DialogMode == "SELECT" then
 			local character = self:Character(self.SelectedCharacter)
 			if character == nil or not self:Eligible(character) then return end
 			local kind = (character.injury.severity == "HEAVY" and "HEAL_HEAVY" or "HEAL_LIGHT") .. ":" .. tostring(self.SelectedSlot)
-			_GameRequestBridgeFacilityLogic:RequestStartLifecycleJob(bridge, kind, self.SelectedCharacter, "clinic-start-" .. _UtilLogic:NewGuid())
+			local actionId = "clinic-start-" .. _UtilLogic:NewGuid()
+			self:BeginRequestOwnership("StartLifecycleJob", actionId)
+			_GameRequestBridgeFacilityLogic:RequestStartLifecycleJob(bridge, kind, self.SelectedCharacter, actionId)
+			sent = true
 		elseif self.DialogMode == "INSTANT" then
-			_GameRequestBridgeFacilityLogic:RequestInstantCompleteClinicJob(bridge, self.SelectedJob, _SupportDiagnosticLogic:BeginRequest("InstantCompleteClinicJob", "clinic-instant-" .. _UtilLogic:NewGuid(), "JOB", self.SelectedJob))
-		elseif self.DialogMode == "UPGRADE" then view:Upgrade(self.UpgradeFacility)
+			local actionId = _SupportDiagnosticLogic:BeginRequest("InstantCompleteClinicJob",
+				"clinic-instant-" .. _UtilLogic:NewGuid(), "JOB", self.SelectedJob)
+			self:BeginRequestOwnership("InstantCompleteClinicJob", actionId)
+			_GameRequestBridgeFacilityLogic:RequestInstantCompleteClinicJob(bridge, self.SelectedJob, actionId)
+			sent = true
+		elseif self.DialogMode == "UPGRADE" then
+			self.Context.Upgrade(self.UpgradeFacility)
+			sent = self.Busy
 		elseif self.DialogMode == "CANCEL" then
-			_GameRequestBridgeFacilityLogic:RequestCancelLifecycleJob(bridge, self.SelectedJob, "clinic-cancel-" .. _UtilLogic:NewGuid())
+			local actionId = "clinic-cancel-" .. _UtilLogic:NewGuid()
+			self:BeginRequestOwnership("CancelLifecycleJob", actionId)
+			_GameRequestBridgeFacilityLogic:RequestCancelLifecycleJob(bridge, self.SelectedJob, actionId)
+			sent = true
 		else return end
-		self.Busy = true
-		self:RenderDialog()
+		if sent and self.Busy then self:RenderDialog() end
 	end
 
 	@ExecSpace("ClientOnly")
 	method boolean CloseDialog()
 		-- Shared X, outside-click and Escape behavior for the local medium dialog.
-		if self.DialogMode == "" then return false end
+		local hadDialog = self.DialogMode ~= ""
+		self:ClearRequestOwnership()
+		if not hadDialog then return false end
 		self.DialogMode = ""
 		self:Show("FacilityDialog", false)
 		return true
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Clears visit-owned clinic request/selection state while preserving the parent's fixed click bindings.
+		self:ClearRequestOwnership()
+		self.DialogMode = ""
+		self.SelectedSlot = 0
+		self.SelectedCharacter = ""
+		self.SelectedJob = ""
+		self.UpgradeFacility = ""
+		self.Candidates = nil
+		self._T.pickerSnapshot = nil
+		self:Show("FacilityDialog", false)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OnResult(boolean success)
 		-- Releases submission lock only on the corresponding lifecycle response.
-		self.Busy = false
+		self:ClearRequestOwnership()
 		if success then self:CloseDialog() else self:RenderDialog() end
 	end
 end

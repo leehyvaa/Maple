@@ -35,6 +35,10 @@ script MiniGameTestUILogic extends Logic
 	method void OnBeginPlay()
 		self.Connections = {}
 		self.IsRunning = false
+		-- Install the practice running-state probe on the manual facade so it can block live map
+		-- commands during a practice run without naming this Maker-only fixture.
+		local fixture = self
+		_ManualExplorationUILogic:InstallTestGuard(function() return fixture.IsRunning end)
 		self.ScreenRoot.Enable = false
 		self.PrimaryInput.Text = "10"
 		self.SenseInput.Text = "10"
@@ -93,7 +97,9 @@ script MiniGameTestUILogic extends Logic
 		self:Invalidate()
 	end
 
+	@ExecSpace("ClientOnly")
 	method boolean IsSupported(string kind)
+		-- Validate the practice menu selection on the same client as SelectKind.
 		return kind == "MINING" or kind == "LOCKPICK" or kind == "SPIKE_PATH" or kind == "ARROW_DODGE"
 	end
 
@@ -137,35 +143,20 @@ script MiniGameTestUILogic extends Logic
 		self:Part("Apply").ButtonComponent.Enable = false
 		self:SetText("Preview", self:Copy("loading"))
 		local grades = { "LOWER", "MIDDLE", "UPPER", "HIGHEST" }
-		self:Calculate(self.PendingRequest, self.Kind, primary, sense, grades[self.GradeIndex], self.Theme)
-	end
-
-	@ExecSpace("Server")
-	method void Calculate(integer requestId, string kind, integer primary, integer sense, string grade, string theme)
-		-- Pure production rule evaluation against synthetic snapshots; no account/run writes.
-		local userId = senderUserId
-		if Environment:IsPublishedPlay() or userId == nil or userId == ""
-			or not _OperatorAuthorizationLogic:HasCapability(userId, "FEATURE_ADMIN") then return end
-		if not self:IsSupported(kind) or primary < 1 or primary > 9999 or sense < 1 or sense > 9999 then return end
-		if grade ~= "LOWER" and grade ~= "MIDDLE" and grade ~= "UPPER" and grade ~= "HIGHEST" then return end
-		if theme ~= "FOREST" and theme ~= "RUINS" then return end
-		if kind == "LOCKPICK" then sense = primary end
-		local snapshots = {}
-		for index = 1, 3 do
-			table.insert(snapshots, { characterId = "practice-" .. tostring(index), personalityApplied = true,
-				stats = { str = primary, agi = primary, int = primary, sense = sense }, explorationModifiers = {} })
+		local player = _UserService.LocalPlayer
+		local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+		if bridge == nil then
+			self.PendingRequest = 0
+			self.RequestRemaining = 0
+			self:Part("Apply").ButtonComponent.Enable = true
+			self:SetText("Preview", self:Copy("timeout"))
+			return
 		end
-		local envelope = _DungeonExplorationRulesLogic:ResolveMiniGameEnvelope(1, 1, "practice", kind, snapshots, grade, theme, 0)
-		envelope.grade = grade
-		envelope.theme = theme
-		envelope.basisPointsPerPercent = _DungeonExplorationRulesSupportLogic:BasisPointsPerPercent()
-		self:ReceivePreview(requestId, _HttpService:JSONEncode(envelope), userId)
-		log("DE-MINIGAME_TEST CALCULATED kind=" .. kind .. " primary=" .. tostring(envelope.primaryStat)
-			.. " sense=" .. tostring(envelope.senseValue) .. " required=" .. tostring(envelope.requiredStat)
-			.. " threshold=" .. tostring(envelope.inputThreshold) .. " senseBp=" .. tostring(envelope.senseModifierBp))
+		_GameRequestBridgeSessionLogic:RequestCalculateMiniGameTest(bridge, self.PendingRequest, self.Kind,
+			primary, sense, grades[self.GradeIndex], self.Theme)
 	end
 
-	@ExecSpace("Client")
+	@ExecSpace("ClientOnly")
 	method void ReceivePreview(integer requestId, string payloadJson)
 		if requestId ~= self.PendingRequest or requestId == 0 or _UIScreenStateLogic.CurrentScreen ~= "MINIGAME_TEST" then return end
 		self.PendingRequest = 0
@@ -216,8 +207,11 @@ script MiniGameTestUILogic extends Logic
 			table.insert(self.SavedVisibility, { entity = child, enabled = child.Enable })
 			child.Enable = child.Name == "Forest" or child.Name == "Shade" or child.Name == "MiniGamePopup"
 		end
-		self.IsRunning = true
-		self.Generation += 1
+			self.IsRunning = true
+			_ManualExplorationMiniGameControllerLogic:SetPracticeCompletionHandler(function(score)
+				self:Complete(score)
+			end)
+			self.Generation += 1
 		view.SessionActive = true
 		view.ScreenRoot.Enable = true
 		view.ActiveActivity = { activityToken = "minigame-test:" .. tostring(self.Generation),
@@ -226,7 +220,7 @@ script MiniGameTestUILogic extends Logic
 		local result = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/TestControls/Result")
 		result.TextGUIRendererComponent.Text = self:Copy("threshold") .. " " .. tostring(self.Preview.inputThreshold)
 			.. " / " .. tostring(self.Preview.scoreCeiling) .. "    |    " .. self:Copy("isolated")
-		_ManualExplorationMiniGameControllerLogic:OpenMiniGame(view, self.Preview.kind)
+		_ManualExplorationMiniGameControllerLogic:OpenMiniGame("default", self.Preview.kind)
 		log("DE-MINIGAME_TEST START kind=" .. self.Preview.kind .. " token=" .. view.ActiveActivity.activityToken)
 	end
 
@@ -253,6 +247,7 @@ script MiniGameTestUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void StopPractice()
+		_ManualExplorationMiniGameControllerLogic:ClearPracticeCompletionHandler()
 		if not self.IsRunning then return end
 		_ManualExplorationUILogic:ResetSession()
 		for _, entry in ipairs(self.SavedVisibility or {}) do
@@ -282,6 +277,12 @@ script MiniGameTestUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
 		if self.RequestRemaining <= 0 then return end
+		local player = _UserService.LocalPlayer
+		local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+		if bridge ~= nil then
+			local payloadJson = bridge:ConsumeMiniGameTestPreview(self.PendingRequest)
+			if payloadJson ~= "" then self:ReceivePreview(self.PendingRequest, payloadJson) return end
+		end
 		self.RequestRemaining -= delta
 		if self.RequestRemaining <= 0 then
 			self.PendingRequest = 0

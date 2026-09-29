@@ -1,6 +1,22 @@
 @Logic
 script OperatorAccountInspectionLogic extends Logic
 
+	property table OperationsPolicy = nil
+
+	method table GetOperationsPolicy()
+		-- Cache validated public operational values without storage calls.
+		if self.OperationsPolicy == nil then self.OperationsPolicy = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.OperationsPolicy
+	end
+
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Cache validated operational limits before processing operator requests.
+		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
+
 	-- A projection of persisted bytes only. Never hydrate, migrate, repair or settle a target.
 	@ExecSpace("ServerOnly")
 	method boolean IsProfileCode(string value)
@@ -34,12 +50,12 @@ script OperatorAccountInspectionLogic extends Logic
 			end
 		end
 		local items=type(summary.items)=="table" and summary.items or {}
-		for index=1,math.min(20,#items) do
+		for index=1,math.min(self:GetOperationsPolicy().OPS_CASE_ITEM_SUMMARY_MAX,#items) do
 			if type(items[index])=="table" then
 				table.insert(parts,"rewardItem["..tostring(index).."]\n"..self:Fields(items[index],{"kind","templateId","skillId","quantity"}))
 			end
 		end
-		table.insert(parts,"rewardItemsOmitted="..tostring(math.max(0,#items-20)))
+		table.insert(parts,"rewardItemsOmitted="..tostring(math.max(0,#items-self:GetOperationsPolicy().OPS_CASE_ITEM_SUMMARY_MAX)))
 		return table.concat(parts,"\n")
 	end
 
@@ -339,7 +355,7 @@ script OperatorAccountInspectionLogic extends Logic
 		local now=_UtcSchedulePolicyLogic:NowUtcMs()
 		table.insert(rows,{operation=string.sub(operation,1,80),ok=ok,code=string.sub(code,1,80),version=version,
 			requestId=string.sub(requestId,1,120),atUtcMs=now,build=_SupportInquiryPolicyLogic.BuildId})
-		while #rows>128 or (#rows>0 and rows[1].atUtcMs<now-7200000) do table.remove(rows,1) end
+		while #rows>self:GetPolicy().OPS_CASE_RESPONSE_RETAINED or (#rows>0 and rows[1].atUtcMs<now-self:GetPolicy().OPS_CASE_RESPONSE_WINDOW_MS) do table.remove(rows,1) end
 		return rows
 	end
 
@@ -350,7 +366,7 @@ script OperatorAccountInspectionLogic extends Logic
 		local now=_UtcSchedulePolicyLogic:NowUtcMs()
 		local source=session.supportResponses or {}
 		for i=#source,1,-1 do
-			if source[i].atUtcMs>=now-7200000 then
+			if source[i].atUtcMs>=now-self:GetPolicy().OPS_CASE_RESPONSE_WINDOW_MS then
 				table.insert(rows,source[i])
 			end
 		end
@@ -368,7 +384,7 @@ script OperatorAccountInspectionLogic extends Logic
 				local failure=row.status=="FAILED" or row.status=="ERROR" or row.status=="TIMEOUT" or row.phase=="TIMEOUT"
 				if (pass==1 and failure) or (pass==2 and not failure) then
 					for _,value in ipairs({row.requestId or "",row.subjectId or ""}) do
-						if #refs<32 and _SupportInquiryPolicyLogic:IsReference(value) and not seen[value] then seen[value]=true table.insert(refs,value) end
+						if #refs<self:GetPolicy().OPS_CASE_REFERENCE_MAX and _SupportInquiryPolicyLogic:IsReference(value) and not seen[value] then seen[value]=true table.insert(refs,value) end
 					end
 				end
 			end
@@ -406,7 +422,7 @@ script OperatorAccountInspectionLogic extends Logic
 		local keys={"PlayerCore","Resources","Characters","Inventory","ActiveRun","PendingJobs","GeneralMail","GameplayFactOutbox","RunHistory"}
 		local refs=self:CaseReferences(ticket,reference)
 		local out={observedAtUtcMs=_UtcSchedulePolicyLogic:NowUtcMs(),source="SERVER_PERSISTED",domains={},records={},references=refs,
-			unmatchedReferences={},omittedRecords=0,referenceLimit=32,recordLimit=80,observationIsAtomic=false,absenceProvesNonGrant=false}
+			unmatchedReferences={},omittedRecords=0,referenceLimit=self:GetPolicy().OPS_CASE_REFERENCE_MAX,recordLimit=self:GetPolicy().OPS_CASE_RECORD_MAX,observationIsAtomic=false,absenceProvesNonGrant=false}
 		local read=_SharedStorageLogic:ReadAccountInspectionKeys(ticket.profileCode,keys)
 		if not read.ok then out.status="READ_FAILED" return out end
 		out.status="OK"
@@ -427,7 +443,7 @@ script OperatorAccountInspectionLogic extends Logic
 							local matches={}
 							for _,ref in ipairs(refs) do if self:MatchesReference(id,row,ref) then table.insert(matches,ref) matched[ref]=true end end
 							if #matches>0 then
-								if #out.records<80 then
+								if #out.records<self:GetPolicy().OPS_CASE_RECORD_MAX then
 									local record=self:CaseRecord(domain,field,id,row,matches)
 									record.evidenceId="S"..tostring(#out.records+1)
 									if type(value)~="table" then record.scalarReceipt=value end

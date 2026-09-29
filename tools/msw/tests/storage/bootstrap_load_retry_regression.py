@@ -184,6 +184,9 @@ class BootstrapCodecRewriteRegressionTests(unittest.TestCase):
         from checkpoint_decode_failure_regression import connect_actual_codec
         harness.load_class("ExplorationCheckpointStorageLogic", set())
         connect_actual_codec(harness)
+        # Isolate the existing RunHistory rewrite on a legacy layout. Enabled bundle
+        # conversion and its original-copy/commit gates have their own lifecycle tests.
+        lua.execute('_PersistenceAccountLayoutLogic.EnableBundleMigrations=false')
         for name in ("MasterDataValueLogic", "PersistenceDomainRegistryLogic",
                      "PlayerDBManagerComponent", "LiveOpsJournalStorageLogic", "PlayerSaveCoordinatorComponent",
                      "RunHistoryComponent", "PersistenceBootstrapWriteBatchLogic",
@@ -275,8 +278,9 @@ class BootstrapCodecRewriteRegressionTests(unittest.TestCase):
                 assert(id=='rewrite-user' and reason==KickReason.WorldError);rewrite_kicks=rewrite_kicks+1
             end}
             _TimerService={SetTimerRepeat=function(_,callback,interval,delay)
-                assert(interval==rewrite_policy.AUTOSAVE_INTERVAL_SECONDS and delay==interval)
-                table.insert(rewrite_timers,{kind='autosave',callback=callback});return #rewrite_timers
+                local kind=interval==30 and 'exploration' or 'autosave'
+                assert((interval==30 or interval==rewrite_policy.AUTOSAVE_INTERVAL_SECONDS) and delay==interval)
+                table.insert(rewrite_timers,{kind=kind,callback=callback});return #rewrite_timers
             end,SetTimerOnce=function(_,callback,delay)
                 table.insert(rewrite_timers,{kind='retry',callback=callback});return #rewrite_timers
             end,ClearTimer=function() end}
@@ -394,6 +398,7 @@ class BootstrapCodecRewriteRegressionTests(unittest.TestCase):
                 assert(rewrite_manager.LoadComplete and rewrite_manager.LoadSucceeded and rewrite_manager.RequestReady)
                 assert(not rewrite_manager.IsLoading and rewrite_manager.LoadRetryTimerId==0)
                 assert(rewrite_hooks==#_AccountLoginHookRegistryLogic.RequiredHookIds)
+                -- The 30s exploration checkpoint timer was removed with the legacy writer; only autosave remains.
                 assert(#rewrite_timers==1 and rewrite_timers[1].kind=='autosave')
                 assert(_GameRequestBridgeSupportLogic:AuthorizeRead(rewrite_bridge,'rewrite-user',
                     'rewrite-read-002')=='OK')

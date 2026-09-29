@@ -1,0 +1,219 @@
+@Logic
+script BossStatusCardPresenterLogic extends Logic
+	-- In-dungeon boss card on the party-status HUD (top right, where the rival strip sits in PvP).
+	-- The card shows the portrait, name and HP; hovering it opens a detail panel with the fielded stats and
+	-- carried skill icons, and hovering an icon opens the shared skill tooltip. Data comes only from the
+	-- boss SPAWN cue (`bossDetail`, built by HeadlessCombatLogic:BuildBossSpawnDetail) and later HP cues.
+	-- Client-only presentation; the owning screen (PartyStatusHudUILogic) decides when it is shown.
+
+	property table Bindings = nil
+
+	@ExecSpace("ClientOnly")
+	method Entity Control(string path)
+		-- Resolves one card control under the HUD screen root.
+		return _EntityService:GetEntityByPath("/ui/PartyStatusHudUI/ScreenRoot/" .. path)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Present(table cue)
+		-- A boss SPAWN cue arrived: remember the boss, paint the card and keep the detail closed.
+		if cue == nil or cue.boss ~= true then return end
+		local card = self:Control("BossCard")
+		if not isvalid(card) then return end
+		self._T.boss = { unitId = cue.unitId or "", monsterId = cue.monsterId or "", displayName = cue.displayName or "",
+			hp = cue.currentHp or cue.maxHp or 0, maxHp = cue.maxHp or 0, detail = cue.bossDetail or {} }
+		self:EnsureBindings()
+		local boss = self._T.boss
+		local visual = _PresentationAssetCatalogLogic:GetMonsterVisual(boss.monsterId)
+		local portrait = self:Control("BossCard/PortraitFrame/Portrait")
+		local ruid = visual ~= nil and (visual.stand or "") or ""
+		if isvalid(portrait) then
+			portrait.Enable = ruid ~= ""
+			if ruid ~= "" then portrait.SpriteGUIRendererComponent.ImageRUID = DataRef("thumbnail://" .. ruid) end
+		end
+		self:Control("BossCard/Name").TextGUIRendererComponent.Text = self:BossName()
+		self:Control("BossCard/Role").TextGUIRendererComponent.Text =
+			_MonsterInfoTooltipPresenterLogic:BossRoleLabel(boss.detail.encounterKind or "")
+		local hint = self:Control("BossCard/Hint")
+		if isvalid(hint) then hint.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.monster_info.boss.hint") end
+		self:PaintHp()
+		self:HideDetail()
+		card.Enable = true
+		log("DE-HUD BOSS_CARD monster=" .. boss.monsterId .. " skills=" .. tostring(#(boss.detail.skillIds or {})))
+	end
+
+	@ExecSpace("ClientOnly")
+	method string BossName()
+		-- Localized monster name with the cue name as fallback.
+		local boss = self._T.boss
+		if boss == nil then return "" end
+		return _PresentationCopyCatalogLogic:ContentText("monster", boss.monsterId, boss.displayName)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyHp(string unitId, integer currentHp, integer maxHp)
+		-- HP cue for the tracked boss unit; other units are ignored.
+		local boss = self._T.boss
+		if boss == nil or boss.unitId ~= (unitId or "") then return end
+		boss.hp = math.max(0, currentHp or 0)
+		if (maxHp or 0) > 0 then boss.maxHp = maxHp end
+		self:PaintHp()
+		local detail = self:Control("BossDetail")
+		if isvalid(detail) and detail.Enable then self:PaintDetail() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PaintHp()
+		-- Sliced fill width follows the HP ratio; the label shows current / max.
+		local boss = self._T.boss
+		local bar = self:Control("BossCard/HPBar")
+		if boss == nil or not isvalid(bar) then return end
+		local ratio = boss.maxHp > 0 and math.max(0, math.min(1, boss.hp / boss.maxHp)) or 0
+		local fill = bar:GetChildByName("Fill")
+		local label = bar:GetChildByName("Text")
+		if not isvalid(fill) or not isvalid(label) then return end
+		local full = bar.UITransformComponent.RectSize.x - 6
+		fill.Enable = ratio > 0
+		fill.UITransformComponent.RectSize = Vector2(math.max(1, full * ratio), fill.UITransformComponent.RectSize.y)
+		label.TextGUIRendererComponent.Text = tostring(boss.hp) .. " / " .. tostring(boss.maxHp)
+	end
+
+	@ExecSpace("ClientOnly")
+	method table SkillIds()
+		-- Carried skills in combat order; a passive representative skill folds into modifiers in combat,
+		-- so it is appended from the catalog when missing.
+		local boss = self._T.boss
+		if boss == nil then return {} end
+		local ids, seen = {}, {}
+		for _, id in ipairs(boss.detail.skillIds or {}) do
+			if not seen[id] then seen[id] = true table.insert(ids, id) end
+		end
+		local bookId = "skill_monster_" .. boss.monsterId
+		if not seen[bookId] and _MonsterSkillCatalogLogic:Get(bookId) ~= nil then table.insert(ids, bookId) end
+		return ids
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PaintDetail()
+		-- Name, role, stat block and skill icons of the tracked boss.
+		local boss = self._T.boss
+		local panel = self:Control("BossDetail")
+		if boss == nil or not isvalid(panel) then return end
+		panel:GetChildByName("Title").TextGUIRendererComponent.Text = self:BossName() .. "  "
+			.. _MonsterInfoTooltipPresenterLogic:BossRoleLabel(boss.detail.encounterKind or "")
+		panel:GetChildByName("Stats").TextGUIRendererComponent.Text =
+			_MonsterInfoTooltipPresenterLogic:BossStatsText(boss.detail, boss.hp, boss.maxHp)
+		panel:GetChildByName("SkillsLabel").TextGUIRendererComponent.Text =
+			_PresentationCopyCatalogLogic:Text("ui.monster_info.skills_label")
+		_MonsterInfoTooltipPresenterLogic:PaintSkillRow(panel:GetChildByName("Skills"), self:SkillIds(), false)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowDetail()
+		-- Opens the detail panel under the card.
+		if self._T.boss == nil then return end
+		self._T.hideSerial = (self._T.hideSerial or 0) + 1
+		local panel = self:Control("BossDetail")
+		if not isvalid(panel) then return end
+		self:PaintDetail()
+		panel.Enable = true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ScheduleHideDetail()
+		-- Closes the panel shortly after the pointer leaves the card/panel unless it comes back.
+		self._T.hideSerial = (self._T.hideSerial or 0) + 1
+		local serial = self._T.hideSerial
+		_TimerService:SetTimerOnce(function()
+			if serial == self._T.hideSerial then self:HideDetail() end
+		end, 0.25)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideDetail()
+		-- Hides the detail panel and the skill tooltip.
+		local panel = self:Control("BossDetail")
+		if isvalid(panel) then panel.Enable = false end
+		_MonsterInfoTooltipPresenterLogic:Hide(self:Control("BossSkillTooltip"))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowSkill(integer index)
+		-- Skill tooltip for one detail icon; the phase-two extra skill carries its usage note.
+		local boss = self._T.boss
+		local skillId = self:SkillIds()[index or 0]
+		if boss == nil or skillId == nil then return end
+		self._T.hideSerial = (self._T.hideSerial or 0) + 1
+		local note = skillId == (boss.detail.extraSkillId or "")
+			and _MonsterInfoTooltipPresenterLogic:PhaseTwoNote(boss.detail.phaseTwoHpBp or 0) or ""
+		_MonsterInfoTooltipPresenterLogic:ShowSkill(self:Control("BossSkillTooltip"), skillId, note)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnHoverState(string target, integer index, ButtonState state)
+		-- One hover router for the card, the panel and the six skill slots.
+		if state == ButtonState.Hover then
+			if target == "SLOT" then self:ShowSkill(index) else self:ShowDetail() end
+		elseif state == ButtonState.Normal then
+			if target == "SLOT" then
+				_MonsterInfoTooltipPresenterLogic:Hide(self:Control("BossSkillTooltip"))
+			else
+				self:ScheduleHideDetail()
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void EnsureBindings()
+		-- Connects hover handlers once per session; tap on the card toggles the panel on touch devices.
+		if self.Bindings ~= nil then return end
+		self.Bindings = {}
+		local targets = { { path = "BossCard", target = "CARD", index = 0 }, { path = "BossDetail", target = "PANEL", index = 0 } }
+		for index = 1, 6 do
+			table.insert(targets, { path = "BossDetail/Skills/Slot" .. tostring(index), target = "SLOT", index = index })
+		end
+		for _, entry in ipairs(targets) do
+			local entity = self:Control(entry.path)
+			if isvalid(entity) then
+				local target, index = entry.target, entry.index
+				local callback = entity:ConnectEvent(ButtonStateChangeEvent, function(event)
+					self:OnHoverState(target, index, event.state)
+				end)
+				table.insert(self.Bindings, { entity = entity, eventType = ButtonStateChangeEvent, callback = callback })
+				if target ~= "PANEL" then
+					local click = entity:ConnectEvent(ButtonClickEvent, function()
+						if target == "SLOT" then self:ShowSkill(index) else self:ToggleDetail() end
+					end)
+					table.insert(self.Bindings, { entity = entity, eventType = ButtonClickEvent, callback = click })
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ToggleDetail()
+		-- Touch devices have no hover; a tap on the card opens or closes the panel.
+		local panel = self:Control("BossDetail")
+		if isvalid(panel) and panel.Enable then self:HideDetail() else self:ShowDetail() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Hide()
+		-- Battle ended or a new one started: hide every boss control and forget the boss.
+		self._T.boss = nil
+		self._T.hideSerial = (self._T.hideSerial or 0) + 1
+		self:HideDetail()
+		local card = self:Control("BossCard")
+		if isvalid(card) then card.Enable = false end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReleaseBindings()
+		-- Lifetime teardown from the owning screen's OnEndPlay.
+		for _, binding in ipairs(self.Bindings or {}) do
+			if isvalid(binding.entity) then binding.entity:DisconnectEvent(binding.eventType, binding.callback) end
+		end
+		self.Bindings = nil
+	end
+
+end

@@ -26,11 +26,28 @@ class ManualReplayRetentionFailureRegression(base._ManualReplayRetentionBacklogB
             assert(failedIndex>0 and #deleteAttempts==0)
             checkpointDomains()
             local pending=reservationCount(durable.RunHistory)
+            local beforeData=_HttpService:JSONDecode(durable.RunHistory)
+            local retainedBefore=0
+            for id,_ in pairs(beforeData.entries or {}) do
+                if id~='schemaVersion' then retainedBefore=retainedBefore+1 end
+            end
             assert(pending>retentionLimit)
+            assert(retainedBefore<retentionLimit,
+                'byte-bounded backlog fixture did not prune old history entries')
             assertReply(claimNext(failedIndex),true,'OK')
-            assert(#deleteAttempts==pending and reservationCount(durable.RunHistory)==1)
+            local remaining=reservationCount(durable.RunHistory)
+            assert(#deleteAttempts==pending and remaining==0,
+                'pending='..tostring(pending)..' deleteAttempts='..tostring(#deleteAttempts)
+                ..' remaining='..tostring(remaining)..' missingDeletes='..tostring(missingDeletes))
             assert(#durableStored.RunHistory<=retentionDescriptors.RunHistory.maxBytes)
-            assertRetainedReplays()
+            local projected=_HttpService:JSONDecode(_PlayerClientSnapshotProjectorLogic:BuildRunHistoryJson(owner))
+            _RunHistoryPresenterLogic:SetEntries(projected.runHistory)
+            assert(#_RunHistoryPresenterLogic.Entries==retainedBefore+1)
+            for _,row in ipairs(_RunHistoryPresenterLogic.Entries) do
+                assert(row.replayAvailable and row.replayStorageKey=='manual-replay:'..row.runId)
+                local loaded=_ExplorationSettlementApplicationLogic:LoadManualReplay(owner,row.runId)
+                assert(loaded.ok and loaded.replay.runId==row.runId)
+            end
         ''')
 
     def test_failed_claim_commit_restores_reservation_after_cleanup(self):

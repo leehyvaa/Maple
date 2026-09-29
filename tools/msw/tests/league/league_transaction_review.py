@@ -28,7 +28,7 @@ class LeagueTransactionReview(unittest.TestCase):
                 EnsureLoaded = function() return true end,
                 GetRuleInteger = function(self, key)
                     return ({TICKET_MAX=10, TICKET_RECHARGE_COST=30,
-                        TICKET_RECHARGE_DAILY_LIMIT=3, TICKET_DAILY_GRANT=1})[key] or 0
+                        TICKET_RECHARGE_DAILY_LIMIT=3, TICKET_DAILY_GRANT=1, SEASON_HISTORY_RETAINED=6})[key] or 0
                 end
             }
             _UtcSchedulePolicyLogic = {
@@ -64,7 +64,7 @@ class LeagueTransactionReview(unittest.TestCase):
                     end
                     return true
                 end}
-            league = setmetatable({CachedJson='', _T={}, SeasonHistoryLimit=6}, {__index=_PlayerLeagueComponent})
+            league = setmetatable({CachedJson='', _T={}, TuningValue=0}, {__index=_PlayerLeagueComponent})
             resources = setmetatable({CachedJson='', _T={}}, {__index=_PlayerResourceComponent})
             owner = {GetComponent=function(self, name)
                 return ({['script.PlayerDBManagerComponent']=manager,

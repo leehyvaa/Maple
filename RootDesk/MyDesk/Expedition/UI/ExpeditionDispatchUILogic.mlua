@@ -9,7 +9,6 @@ script ExpeditionDispatchUILogic extends Logic
 
 	property Entity DungeonStep = "e0ab1e9f-83f4-4e67-b2d7-4529e7926f10"
 
-	property Entity SquadStep = "0f7c37c5-87a5-49ba-a3ac-48a725831b2a"
 
 	property Entity AutoExploreToggle = nil
 
@@ -46,24 +45,15 @@ script ExpeditionDispatchUILogic extends Logic
 
 	property ButtonComponent Dungeon5Button = "2b5375fd-e8ba-4165-9769-fafd236d627a"
 
-	property ButtonComponent Squad1Button = "0b395d5b-a36c-49af-9eb3-ad7c8fdbf9aa"
 
 	-- Authored compatibility rows remain bound, but the one-squad catalog keeps them hidden at runtime.
-	property ButtonComponent Squad2Button = "d20915f0-7b98-4c52-838d-8ec2790a3777"
 
-	property ButtonComponent Squad3Button = "6a1ffb38-e49e-4510-8e60-3065ed19f50e"
 
-	property ButtonComponent Formation1Button = "597453ca-9842-42b1-8ebe-a3c5e81557a5"
 
-	property ButtonComponent Formation2Button = "dd62305d-43bf-4f9f-a9e8-cc0444dfbd78"
 
-	property ButtonComponent Formation3Button = "ecda9f95-87da-43f1-8cb7-6384436a688a"
 
-	property ButtonComponent ManualEmergencyExit1Button = "baa6483e-252b-4f15-a1ec-3a3e2f0c4b54"
 
-	property ButtonComponent ManualEmergencyExit2Button = "a862e5a8-c71f-494f-ba95-3c85554d1d16"
 
-	property ButtonComponent ManualEmergencyExit3Button = "89326fe9-c8aa-401d-82f7-f7f233f55aa5"
 
 	property Entity ManualEmergencyConfirmRoot = "dc4e5a40-801c-44cc-b565-2e52f2a1a9b4"
 
@@ -121,7 +111,6 @@ script ExpeditionDispatchUILogic extends Logic
 
 	property any MemberAvatarEntities = nil
 
-	property table SquadPreviewAvatarEntities = nil
 
 	property any MemberRecycler = nil
 
@@ -162,9 +151,7 @@ script ExpeditionDispatchUILogic extends Logic
 
 	-- Mirrors the fixed first-step Content background from ExpeditionDispatchUI.ui. The background
 	-- support logic applies this RUID after every cancelled or exited dungeon preview.
-	property string OriginalContentImageRuid = "c26a3cc43a2347979a54ad4d35292271"
 
-	property boolean DispatchBackgroundCaptured = false
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
@@ -176,18 +163,230 @@ script ExpeditionDispatchUILogic extends Logic
 			self.RequestPhase = self.CurrentStep == "MEMBERS" and "LOADING:REFRESH" or "LOADING:INITIAL"
 			local bridge = self:GetBridge()
 			if bridge ~= nil then
-				_ExpeditionDispatchLifecycleSupportLogic:RequestDispatchData(self, bridge, self._T.dispatchReadScope)
+				_ExpeditionDispatchLifecycleSupportLogic:RequestDispatchData("default", bridge, self._T.dispatchReadScope)
 			end
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		_ExpeditionDispatchUIViewBindingLogic:Bind(self)
-		_ExpeditionDispatchLifecycleSupportLogic:RegisterView("default", self)
+		-- UI-BINDING-APPLY:BEGIN
+		-- The view owns its properties; the resolver only returns UUID-backed references.
+		local bindings = _ExpeditionDispatchUIViewBindingLogic:Resolve()
+		if bindings.ScreenRoot ~= nil then self.ScreenRoot = bindings.ScreenRoot end
+		if bindings.ContentEntity ~= nil then self.ContentEntity = bindings.ContentEntity end
+		if bindings.DungeonStep ~= nil then self.DungeonStep = bindings.DungeonStep end
+		if bindings.CloseButton ~= nil then self.CloseButton = bindings.CloseButton end
+		if bindings.BackButton ~= nil then self.BackButton = bindings.BackButton end
+		if bindings.LowerButton ~= nil then self.LowerButton = bindings.LowerButton end
+		if bindings.IntermediateButton ~= nil then self.IntermediateButton = bindings.IntermediateButton end
+		if bindings.UpperButton ~= nil then self.UpperButton = bindings.UpperButton end
+		if bindings.HighestButton ~= nil then self.HighestButton = bindings.HighestButton end
+		if bindings.MutationButton ~= nil then self.MutationButton = bindings.MutationButton end
+		if bindings.EditDifficultyButton ~= nil then self.EditDifficultyButton = bindings.EditDifficultyButton end
+		if bindings.Dungeon1Button ~= nil then self.Dungeon1Button = bindings.Dungeon1Button end
+		if bindings.Dungeon2Button ~= nil then self.Dungeon2Button = bindings.Dungeon2Button end
+		if bindings.Dungeon3Button ~= nil then self.Dungeon3Button = bindings.Dungeon3Button end
+		if bindings.Dungeon4Button ~= nil then self.Dungeon4Button = bindings.Dungeon4Button end
+		if bindings.Dungeon5Button ~= nil then self.Dungeon5Button = bindings.Dungeon5Button end
+		if bindings.ManualEmergencyConfirmRoot ~= nil then self.ManualEmergencyConfirmRoot = bindings.ManualEmergencyConfirmRoot end
+		if bindings.ManualEmergencyConfirmTitle ~= nil then self.ManualEmergencyConfirmTitle = bindings.ManualEmergencyConfirmTitle end
+		if bindings.ManualEmergencyConfirmBody ~= nil then self.ManualEmergencyConfirmBody = bindings.ManualEmergencyConfirmBody end
+		if bindings.ManualEmergencyConfirmYesButton ~= nil then self.ManualEmergencyConfirmYesButton = bindings.ManualEmergencyConfirmYesButton end
+		if bindings.ManualEmergencyConfirmNoButton ~= nil then self.ManualEmergencyConfirmNoButton = bindings.ManualEmergencyConfirmNoButton end
+		if bindings.StepText ~= nil then self.StepText = bindings.StepText end
+		if bindings.DetailText ~= nil then self.DetailText = bindings.DetailText end
+		if bindings.StatusText ~= nil then self.StatusText = bindings.StatusText end
+		-- UI-BINDING-APPLY:END
+		-- Installs the presentation context both supports render through, so neither support names
+		-- nor reads this facade directly; the type edge back to the facade is removed.
+		local context = self:BuildDispatchContext()
+		_ExpeditionDispatchLifecycleSupportLogic:Install("default", context)
+		_ExpeditionDispatchRosterViewSupportLogic:Install("default", context)
 		-- Delegates OnBeginPlay while this class preserves its public compatibility boundary.
 		_ExpeditionDispatchLifecycleSupportLogic:SupportOnBeginPlay("default")
 		log("DE-U4 DISPATCH_REQUEST_PHASE_READY phase=" .. self.RequestPhase)
+	end
+
+	@ExecSpace("ClientOnly")
+	method any BuildDispatchContext()
+		-- Builds the shared presentation context with individually written, literal-key closures: no
+		-- string method/field-name dispatch. Stable handles the facade never reassigns after wiring
+		-- are copied by value; mutable state uses explicit getters/setters; commands are named closures.
+		-- Never stores this facade object; supports fetch this via their own GetContext into a local.
+		local view = self
+		local c = {}
+		self:PopulateDispatchHandles(c)
+		self:PopulateDispatchStateGetters(c)
+		self:PopulateDispatchStateSetters(c)
+		self:PopulateDispatchEntityAccessors(c)
+		self:PopulateDispatchCommandCallbacks(c)
+		return c
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PopulateDispatchHandles(table cIn)
+		-- Copies the stable entity/component handles the facade never reassigns after wiring, each as
+		-- an explicit literal-key assignment so no support ever indexes the facade by a computed name.
+		local view = self
+		local c = cIn
+		c.ScreenRoot = view.ScreenRoot
+		c.DetailText = view.DetailText
+		c.StatusText = view.StatusText
+		c.CloseButton = view.CloseButton
+		c.BackButton = view.BackButton
+		c.LowerButton = view.LowerButton
+		c.IntermediateButton = view.IntermediateButton
+		c.UpperButton = view.UpperButton
+		c.HighestButton = view.HighestButton
+		c.MutationButton = view.MutationButton
+		c.EditDifficultyButton = view.EditDifficultyButton
+		c.Dungeon1Button = view.Dungeon1Button
+		c.Dungeon2Button = view.Dungeon2Button
+		c.Dungeon3Button = view.Dungeon3Button
+		c.Dungeon4Button = view.Dungeon4Button
+		c.Dungeon5Button = view.Dungeon5Button
+		c.ManualEmergencyConfirmYesButton = view.ManualEmergencyConfirmYesButton
+		c.ManualEmergencyConfirmNoButton = view.ManualEmergencyConfirmNoButton
+		c.ManualEmergencyConfirmRoot = view.ManualEmergencyConfirmRoot
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PopulateDispatchStateGetters(table cIn)
+		-- Explicit read closures for mutable scalar/table state; each returns one literally named field.
+		local view = self
+		local c = cIn
+		c.GetSnapshot = function() return view.Snapshot end
+		c.GetCatalogByGrade = function() return view.CatalogByGrade end
+		c.GetVisibleDungeons = function() return view.VisibleDungeons end
+		c.GetSelectedDungeon = function() return view.SelectedDungeon end
+		c.GetRosterCharacters = function() return view.RosterCharacters end
+		c.GetSelectedMemberIds = function() return view.SelectedMemberIds end
+		c.GetSelectedGrade = function() return view.SelectedGrade end
+		c.GetSelectedSquadId = function() return view.SelectedSquadId end
+		c.GetSelectedDetailCharacterId = function() return view.SelectedDetailCharacterId end
+		c.GetSelectedPresetSlot = function() return view.SelectedPresetSlot end
+		c.GetRequestPhase = function() return view.RequestPhase end
+		c.GetSessionActive = function() return view.SessionActive end
+		c.GetDispatchPurpose = function() return view.DispatchPurpose end
+		c.GetDungeonPage = function() return view.DungeonPage end
+		c.GetRosterAvatarsReady = function() return view.RosterAvatarsReady end
+		c.GetAvatarRevealTimerId = function() return view.AvatarRevealTimerId end
+		c.GetDetailAvatarTimerId = function() return view.DetailAvatarTimerId end
+		c.GetMutationConfigs = function() return view.MutationConfigs end
+		c.GetPendingManualEmergencyRunId = function() return view.PendingManualEmergencyRunId end
+		c.GetAutomaticExploration = function() return view.AutomaticExploration end
+		c.GetCurrentStep = function() return view.CurrentStep end
+		c.GetDetailAvatarSerial = function() return view.DetailAvatarSerial end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PopulateDispatchStateSetters(table cIn)
+		-- Explicit write closures for mutable state plus the two serial bumps; each names one field.
+		local view = self
+		local c = cIn
+		c.SetSnapshot = function(value) view.Snapshot = value end
+		c.SetVisibleDungeons = function(value) view.VisibleDungeons = value end
+		c.SetSelectedDungeon = function(value) view.SelectedDungeon = value end
+		c.SetRosterCharacters = function(value) view.RosterCharacters = value end
+		c.SetSelectedMemberIds = function(value) view.SelectedMemberIds = value end
+		c.SetSelectedGrade = function(value) view.SelectedGrade = value end
+		c.SetSelectedSquadId = function(value) view.SelectedSquadId = value end
+		c.SetSelectedDetailCharacterId = function(value) view.SelectedDetailCharacterId = value end
+		c.SetSelectedPresetSlot = function(value) view.SelectedPresetSlot = value end
+		c.SetRequestPhase = function(value) view.RequestPhase = value end
+		c.SetSessionActive = function(value) view.SessionActive = value end
+		c.SetDispatchPurpose = function(value) view.DispatchPurpose = value end
+		c.SetDungeonPage = function(value) view.DungeonPage = value end
+		c.SetRosterAvatarsReady = function(value) view.RosterAvatarsReady = value end
+		c.SetAvatarRevealTimerId = function(value) view.AvatarRevealTimerId = value end
+		c.SetDetailAvatarTimerId = function(value) view.DetailAvatarTimerId = value end
+		c.SetDungeonPageCount = function(value) view.DungeonPageCount = value end
+		c.SetManualOccupied = function(value) view.ManualOccupied = value end
+		c.SetManualSquadId = function(value) view.ManualSquadId = value end
+		c.SetPendingManualEmergencyRunId = function(value) view.PendingManualEmergencyRunId = value end
+		c.SetAutomaticExploration = function(value) view.AutomaticExploration = value end
+		c.SetMemberCascadePlayed = function(value) view.MemberCascadePlayed = value end
+		c.BumpAvatarWarmSerial = function() view.AvatarWarmSerial = view.AvatarWarmSerial + 1 end
+		c.BumpDetailAvatarSerial = function() view.DetailAvatarSerial = view.DetailAvatarSerial + 1 end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PopulateDispatchEntityAccessors(table cIn)
+		-- Explicit getter/setter closures for the member-surface entity/component handles and the
+		-- handler table (Handlers), each written by hand with a literal key and a named field.
+		local view = self
+		local c = cIn
+		c.SetMembersStep = function(value) view.MembersStep = value end
+		c.SetAutoExploreToggle = function(value) view.AutoExploreToggle = value end
+		c.SetSelectionTextEntity = function(value) view.SelectionTextEntity = value end
+		c.GetConfirmMembersEntity = function() return view.ConfirmMembersEntity end
+		c.SetConfirmMembersEntity = function(value) view.ConfirmMembersEntity = value end
+		c.SetMemberRecycler = function(value) view.MemberRecycler = value end
+		c.GetDetailAvatarEntity = function() return view.DetailAvatarEntity end
+		c.SetDetailAvatarEntity = function(value) view.DetailAvatarEntity = value end
+		c.GetDetailNameEntity = function() return view.DetailNameEntity end
+		c.SetDetailNameEntity = function(value) view.DetailNameEntity = value end
+		c.GetDetailStatusEntity = function() return view.DetailStatusEntity end
+		c.SetDetailStatusEntity = function(value) view.DetailStatusEntity = value end
+		c.GetDetailStatsEntity = function() return view.DetailStatsEntity end
+		c.SetDetailStatsEntity = function(value) view.DetailStatsEntity = value end
+		c.GetDetailEquipmentEntity = function() return view.DetailEquipmentEntity end
+		c.SetDetailEquipmentEntity = function(value) view.DetailEquipmentEntity = value end
+		c.GetEquipmentChangeEntity = function() return view.EquipmentChangeEntity end
+		c.SetEquipmentChangeEntity = function(value) view.EquipmentChangeEntity = value end
+		c.GetMemberAvatarEntities = function() return view.MemberAvatarEntities end
+		c.SetMemberAvatarEntities = function(value) view.MemberAvatarEntities = value end
+		c.GetMemberCellIndexes = function() return view.MemberCellIndexes end
+		c.SetMemberCellIndexes = function(value) view.MemberCellIndexes = value end
+		c.GetMemberCellBindings = function() return view.MemberCellBindings end
+		c.SetMemberCellBindings = function(value) view.MemberCellBindings = value end
+		c.GetMemberEntries = function() return view.MemberEntries end
+		c.GetHandles = function() return view.Handlers end
+		c.SetHandles = function(value) view.Handlers = value end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PopulateDispatchCommandCallbacks(table cIn)
+		-- Explicit command closures with literal keys, each forwarding the real parameter list to the
+		-- same-named facade method (no varargs, no name lookup). Covers every command the supports call.
+		local view = self
+		local c = cIn
+		c.GetTemp = function() return view._T end
+		c.GetBridge = function() return view:GetBridge() end
+		c.GetManualRun = function() return view:GetManualRun() end
+		c.LoadCatalog = function() return view:LoadCatalog() end
+		c.FindRosterCharacter = function(characterId) return view:FindRosterCharacter(characterId) end
+		c.CharacterName = function(character) return view:CharacterName(character) end
+		c.CharacterLockLabel = function(character) return view:CharacterLockLabel(character) end
+		c.GetMutationConfig = function(dungeonIdOrTheme) return view:GetMutationConfig(dungeonIdOrTheme) end
+		c.SetStep = function(step) view:SetStep(step) end
+		c.SelectGrade = function(grade) view:SelectGrade(grade) end
+		c.SelectDungeon = function(index) view:SelectDungeon(index) end
+		c.SelectEntryStep = function() view:SelectEntryStep() end
+		c.SetButtonText = function(buttonIn, value) view:SetButtonText(buttonIn, value) end
+		c.RenderDungeonButton = function(buttonIn, index) view:RenderDungeonButton(buttonIn, index) end
+		c.SetChoiceButtonVisual = function(buttonIn, selected) view:SetChoiceButtonVisual(buttonIn, selected) end
+		c.RefreshDungeonSelection = function() view:RefreshDungeonSelection() end
+		c.RefreshMemberSelectionState = function(rebuildCells) view:RefreshMemberSelectionState(rebuildCells) end
+		c.RebuildRosterCharacters = function() view:RebuildRosterCharacters() end
+		c.ApplyMutationConfigs = function(configs) view:ApplyMutationConfigs(configs) end
+		c.CancelMemberCascade = function() view:CancelMemberCascade() end
+		c.StartAuto = function() view:StartAuto() end
+		c.StartManual = function() view:StartManual() end
+		c.ToggleMember = function(index) view:ToggleMember(index) end
+		c.OpenDifficultyEdit = function() view:OpenDifficultyEdit() end
+		c.OpenEquipmentChange = function() view:OpenEquipmentChange() end
+		c.ConfirmCurrentStep = function() view:ConfirmCurrentStep() end
+		c.ConfirmManualEmergencyExit = function() view:ConfirmManualEmergencyExit() end
+		c.CloseManualEmergencyExit = function() view:CloseManualEmergencyExit() end
+		c.ToggleAutomaticExploration = function() view:ToggleAutomaticExploration() end
+		c.Back = function() view:Back() end
+		c.RequestDispatchMembers = function()
+			-- Reloads the member projection through the facade so the roster support never calls up.
+			view.RequestPhase = "LOADING:REFRESH"
+			_ExpeditionDispatchLifecycleSupportLogic:RequestDispatchData("default", view:GetBridge(), "DISPATCH_MEMBERS")
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -203,7 +402,7 @@ script ExpeditionDispatchUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Open()
 		-- Delegates Open while this class preserves its public compatibility boundary.
-		_ExpeditionDispatchBackgroundSupportLogic:RestoreDungeonSelectionBackground(self)
+		_ExpeditionDispatchBackgroundSupportLogic:RestoreDefaultBackground()
 		self.DispatchPurpose = ""
 		_ExpeditionDispatchLifecycleSupportLogic:SupportOpen("default")
 	end
@@ -211,7 +410,7 @@ script ExpeditionDispatchUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OpenWithPurpose(string payloadJson)
 		-- Opens a fresh dispatch session after restoring any stale preview background.
-		_ExpeditionDispatchBackgroundSupportLogic:RestoreDungeonSelectionBackground(self)
+		_ExpeditionDispatchBackgroundSupportLogic:RestoreDefaultBackground()
 		self.DispatchPurpose = ""
 		if string.find(payloadJson or "", "ALLIANCE_WAR", 1, true) ~= nil then
 			self.DispatchPurpose = "ALLIANCE_WAR"
@@ -232,7 +431,10 @@ script ExpeditionDispatchUILogic extends Logic
 		for _, dungeon in ipairs(rows) do
 			local grade = dungeon.grade
 			local bucket = self.CatalogByGrade[grade]
-			if bucket ~= nil and dungeon.enabled == true then
+			if bucket == nil then
+				log_warning("DE-DISPATCH UNSUPPORTED_GRADE dungeon=" .. tostring(dungeon.dungeonId)
+					.. " grade=" .. tostring(grade))
+			elseif dungeon.enabled == true then
 				table.insert(bucket, { dungeonId = dungeon.dungeonId, grade = grade,
 					themeId = dungeon.themeId,
 					dungeonName = _PresentationCopyCatalogLogic:ContentText(
@@ -369,17 +571,6 @@ script ExpeditionDispatchUILogic extends Logic
 		_UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "DISPATCH_SQUAD_SELECTED")
 	end
 
-	@ExecSpace("ClientOnly")
-	method void OpenFormation(integer index)
-		-- Opens formation in the owning client UI surface.
-		local squad = self:GetSquad(index)
-		if squad == nil then
-			return
-		end
-		self.SessionActive = false
-		self.ScreenRoot.Enable = false
-		_UIScreenStateLogic:Navigate("OPEN_SQUAD_FORMATION", _HttpService:JSONEncode({ squadId = squad.squadId }))
-	end
 
 	@ExecSpace("ClientOnly")
 	method void OpenManualForRun(table run)
@@ -387,7 +578,7 @@ script ExpeditionDispatchUILogic extends Logic
 		if run == nil then
 			return
 		end
-		_ExpeditionDispatchBackgroundSupportLogic:RestoreDungeonSelectionBackground(self)
+		_ExpeditionDispatchBackgroundSupportLogic:RestoreDefaultBackground()
 		self.SessionActive = false
 		self.ScreenRoot.Enable = false
 		_UIScreenStateLogic:Navigate("OPEN_MANUAL", _HttpService:JSONEncode({ squadId = self.SelectedSquadId,
@@ -460,16 +651,17 @@ script ExpeditionDispatchUILogic extends Logic
 	method void SelectGrade(string grade)
 		-- Delegates SelectGrade and clears the explicit dungeon confirmation state.
 		_ExpeditionDispatchLifecycleSupportLogic:SupportSelectGrade("default", grade)
-		_ExpeditionDispatchBackgroundSupportLogic:RestoreDungeonSelectionBackground(self)
+		_ExpeditionDispatchBackgroundSupportLogic:RestoreDefaultBackground()
 		self:RefreshDungeonSelection()
 		log("DE-DISPATCH GRADE_VISUAL grade=" .. tostring(self.SelectedGrade))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RenderDungeonButton(ButtonComponent buttonIn, integer index)
+		-- Keeps dungeon names separate from right-aligned terrain/power and hides closed-day details.
 		local button = buttonIn
 		-- Updates client presentation state for render dungeon button.
-		local dungeon = self.VisibleDungeons[index]
+		local dungeon = self.VisibleDungeons ~= nil and self.VisibleDungeons[index] or nil
 		button.Entity.Enable = dungeon ~= nil
 		if dungeon == nil then
 			return
@@ -479,31 +671,38 @@ script ExpeditionDispatchUILogic extends Logic
 			SNOW = _PresentationCopyCatalogLogic:Text("ui.dispatch.029"),
 			RUINS = _PresentationCopyCatalogLogic:Text("ui.dispatch.030"),
 			CANYON = _PresentationCopyCatalogLogic:Text("ui.dispatch.031") }
-		local openPrefix = ""
-		if dungeon.grade == "MUTATION" then
-			local openToday = _MutationSchedulePolicyLogic:IsDungeonOpenToday(dungeon.dungeonId, DateTime.UtcNow.Elapsed)
-			if not openToday then
-				openPrefix = "[" .. _PresentationCopyCatalogLogic:Text("ui.dispatch.098") .. "] "
-			end
-		end
-		self:SetButtonText(button, openPrefix .. dungeon.dungeonName .. "\n" .. tostring(themes[dungeon.themeId] or dungeon.themeId)
-				.. " · "
-				.. tostring(dungeon.nodeCount)
-				.. _PresentationCopyCatalogLogic:Text("ui.dispatch.032")
-				.. tostring(dungeon.recommendedPower))
+		local available = self:IsDungeonAvailable(dungeon)
+		local name = button.Entity:GetChildByName("DungeonName")
+		local summary = button.Entity:GetChildByName("DungeonSummary")
+		name.Enable = available
+		summary.Enable = available
+		name.TextGUIRendererComponent.Text = available and dungeon.dungeonName or ""
+		summary.TextGUIRendererComponent.Text = available and (tostring(themes[dungeon.themeId] or dungeon.themeId)
+			.. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.recommended_power_prefix")
+			.. tostring(dungeon.recommendedPower)) or ""
+		self:SetButtonText(button, available and "" or _PresentationCopyCatalogLogic:Text("ui.dispatch.closed_day"))
+		button.Entity.TextGUIRendererComponent.HorizontalAlignment = TextHorizontalAlignmentOption.Center
+		button.Enable = available
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsDungeonAvailable(table dungeon)
+		-- Uses the existing schedule for both rendering and click handling.
+		return dungeon ~= nil and (dungeon.grade ~= "MUTATION"
+			or _MutationSchedulePolicyLogic:IsDungeonOpenToday(dungeon.dungeonId, DateTime.UtcNow.Elapsed))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SelectDungeon(integer index)
 		-- Selects one dungeon for review without advancing until the shared confirmation button is pressed.
 		local dungeon = self.VisibleDungeons ~= nil and self.VisibleDungeons[index] or nil
-		if dungeon == nil then
+		if not self:IsDungeonAvailable(dungeon) then
 			return
 		end
 		self.SelectedDungeon = dungeon
 		self.SelectedMemberIds = {}
 		self:RefreshDungeonSelection()
-		_ExpeditionDispatchBackgroundSupportLogic:ApplyDungeonSelectionBackground(self)
+		_ExpeditionDispatchBackgroundSupportLogic:ApplyDungeonSelectionBackground(self.SelectedDungeon ~= nil and (self.SelectedDungeon.dungeonId or "") or "")
 		log("DE-DISPATCH DUNGEON_VISUAL dungeon=" .. tostring(dungeon.dungeonId))
 		_UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "DISPATCH_DUNGEON_SELECTED")
 	end
@@ -575,7 +774,8 @@ script ExpeditionDispatchUILogic extends Logic
 		buttonIn.Selectable = false
 		if buttonIn.Entity.SpriteGUIRendererComponent ~= nil then
 			buttonIn.Entity.SpriteGUIRendererComponent.Color = colors.NormalColor
-			buttonIn.Entity.SpriteGUIRendererComponent.ImageRUID = DataRef(selected and "36385d1c78824b3fb424cb06c9d79613" or "ec1990ab72944d96b7d52caa2424fe24")
+			buttonIn.Entity.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid(
+				selected and "UI.DISPATCH_CHOICE.SELECTED" or "UI.DISPATCH_CHOICE.AVAILABLE"))
 			buttonIn.Entity.SpriteGUIRendererComponent.Type = string.match(buttonIn.Entity.Name, "^Dungeon%dButton$") ~= nil and ImageType.Sliced or ImageType.Simple
 		end
 		if buttonIn.Entity.TextGUIRendererComponent ~= nil then
@@ -599,7 +799,7 @@ script ExpeditionDispatchUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RefreshDungeonSelection()
 		-- Synchronizes dungeon markers, recommendation details, and the step confirmation gate.
-		_ExpeditionDispatchRosterViewSupportLogic:RenderDungeonPreview(self)
+		_ExpeditionDispatchRosterViewSupportLogic:RenderDungeonPreview("default")
 		self:RefreshGradeSelection()
 		local buttons = { self.Dungeon1Button, self.Dungeon2Button, self.Dungeon3Button, self.Dungeon4Button, self.Dungeon5Button }
 		for index, button in ipairs(buttons) do
@@ -608,8 +808,24 @@ script ExpeditionDispatchUILogic extends Logic
 			local selected = self.SelectedDungeon ~= nil and row ~= nil
 				and row.dungeonId == self.SelectedDungeon.dungeonId
 			self:SetChoiceButtonVisual(button, selected)
+			self:RenderDungeonButton(button, index)
+			local available = self:IsDungeonAvailable(row)
+			if row ~= nil and not available then
+				button.Transition = TransitionType.None
+				button.Entity.SpriteGUIRendererComponent.ImageRUID = DataRef(
+					_PresentationAssetCatalogLogic:GetRuid("UI.DISPATCH_CHOICE.DISABLED"))
+				button.Entity.TextGUIRendererComponent.FontColor = Color(0.3, 0.32, 0.36, 1)
+			else
+				button.Transition = TransitionType.ColorTint
+			end
+			for _, childName in ipairs({"DungeonName", "DungeonSummary"}) do
+				button.Entity:GetChildByName(childName).TextGUIRendererComponent.FontColor =
+					selected and Color(0.12, 0.20, 0.35, 1) or Color.white
+			end
+			local leaf = button.Entity:GetChildByName("ThemeLeaf")
+			if isvalid(leaf) then leaf.Enable = false end
 			if isvalid(marker) then
-				marker.Enable = selected
+				marker.Enable = selected and available
 			end
 		end
 		local isMutation = self.SelectedDungeon ~= nil and self.SelectedDungeon.grade == "MUTATION"
@@ -622,7 +838,7 @@ script ExpeditionDispatchUILogic extends Logic
 			self.ConfirmMembersEntity.ButtonComponent.Enable = self.SelectedDungeon ~= nil and isOpenToday and requestIdle
 		end
 		if isvalid(self.EditDifficultyButton) then
-			self.EditDifficultyButton.Entity.Enable = isMutation and self.CurrentStep == "DUNGEON" and requestIdle
+			self.EditDifficultyButton.Entity.Enable = isMutation and isOpenToday and self.CurrentStep == "DUNGEON" and requestIdle
 		end
 		if self.SelectedDungeon == nil then
 			return
@@ -738,7 +954,7 @@ script ExpeditionDispatchUILogic extends Logic
 			self.RequestPhase = "IDLE"
 			return
 		end
-		_ExpeditionDispatchLifecycleSupportLogic:RequestDispatchData(self, bridge, "DISPATCH_MEMBERS")
+		_ExpeditionDispatchLifecycleSupportLogic:RequestDispatchData("default", bridge, "DISPATCH_MEMBERS")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -749,7 +965,7 @@ script ExpeditionDispatchUILogic extends Logic
 		if character == nil then
 			return
 		end
-		_ExpeditionDispatchRosterViewSupportLogic:RenderSelectedCharacterDetail(self, character)
+		_ExpeditionDispatchRosterViewSupportLogic:RenderSelectedCharacterDetail("default", character)
 		local lock = self:CharacterLockLabel(character)
 		local transition = _ExpeditionDispatchSelectionPolicyLogic:ToggleMember(
 			self.Snapshot, self.SelectedMemberIds, character.characterId, lock)
@@ -809,15 +1025,15 @@ script ExpeditionDispatchUILogic extends Logic
 				end
 			end
 		end
-		_ExpeditionDispatchRosterViewSupportLogic:RenderSelectedCharacterDetail(self, dto.detailCharacter)
+		_ExpeditionDispatchRosterViewSupportLogic:RenderSelectedCharacterDetail("default", dto.detailCharacter)
 		_ExpeditionDispatchRosterPresenterLogic:ApplySelectionSummary(dto, {
 			selectionTextEntity = self.SelectionTextEntity,
 			confirmMembersEntity = self.ConfirmMembersEntity,
 			detailText = self.DetailText
 		})
 		self:RefreshSelectedMemberSlots()
-		_ExpeditionDispatchRosterViewSupportLogic:RenderSquadPower(self)
-		_ExpeditionDispatchRosterViewSupportLogic:RenderPresets(self)
+		_ExpeditionDispatchRosterViewSupportLogic:RenderSquadPower("default")
+		_ExpeditionDispatchRosterViewSupportLogic:RenderPresets("default")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -883,7 +1099,7 @@ script ExpeditionDispatchUILogic extends Logic
 					local bridge = self:GetBridge()
 					if bridge == nil then return end
 					self.RequestPhase = "LOADING:REFRESH"
-					_ExpeditionDispatchLifecycleSupportLogic:RequestDispatchData(self, bridge, "DISPATCH_MEMBERS")
+					_ExpeditionDispatchLifecycleSupportLogic:RequestDispatchData("default", bridge, "DISPATCH_MEMBERS")
 				else
 					self:SetStep("MEMBERS")
 				end
@@ -971,7 +1187,7 @@ script ExpeditionDispatchUILogic extends Logic
 			log("DE-DUNGEON-UI SQUAD_JOB_LOCK_BLOCK squad=" .. tostring(self.SelectedSquadId) .. " step=MANUAL")
 			return
 		end
-		_ExpeditionDispatchBackgroundSupportLogic:RestoreDungeonSelectionBackground(self)
+		_ExpeditionDispatchBackgroundSupportLogic:RestoreDefaultBackground()
 		self.SessionActive = false
 		self.ScreenRoot.Enable = false
 		local payload = { squadId = self.SelectedSquadId, dungeonId = self.SelectedDungeon.dungeonId,
@@ -1011,7 +1227,7 @@ script ExpeditionDispatchUILogic extends Logic
 			log("DE-DUNGEON-UI SQUAD_JOB_LOCK_BLOCK squad=" .. tostring(self.SelectedSquadId) .. " step=AUTO")
 			return
 		end
-		_ExpeditionDispatchBackgroundSupportLogic:RestoreDungeonSelectionBackground(self)
+		_ExpeditionDispatchBackgroundSupportLogic:RestoreDefaultBackground()
 		self.SessionActive = false
 		self.ScreenRoot.Enable = false
 		local payload = { squadId = self.SelectedSquadId, dungeonId = self.SelectedDungeon.dungeonId,
@@ -1025,21 +1241,19 @@ script ExpeditionDispatchUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SetStep(string step)
+		-- Legacy history aliases return to the canonical dungeon/member flow.
+		if step == "SQUADS" then step = "DUNGEON" end
 		-- Capture the current completed step before changing the visible L page.
 		_UIScreenHistoryLogic:CaptureCurrent()
 		-- Updates client presentation state for set step.
 		if step == "MEMBERS" and self.CurrentStep ~= "MEMBERS" then self.MemberCascadePlayed = false end
 		if step ~= "MEMBERS" then self:CancelMemberCascade() end
-		if step == "SQUADS" then
-			_ExpeditionDispatchBackgroundSupportLogic:RestoreDungeonSelectionBackground(self)
-		end
 		self.CurrentStep = step
 		local background = self.DungeonStep.Parent.SpriteGUIRendererComponent
 		if background ~= nil then background.Color = Color(1, 1, 1, step == "DUNGEON" and 1 or 0) end
 		local history = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/Footer/HistoryButton")
 		if isvalid(history) then history.Enable = step == "DUNGEON" end
 		log("DE-DISPATCH LAYOUT_STEP step=" .. step .. " history=" .. tostring(isvalid(history) and history.Enable))
-		self.SquadStep.Enable = step == "SQUADS"
 		self.DungeonStep.Enable = step == "DUNGEON"
 		if isvalid(self.MembersStep) then
 			self.MembersStep.Enable = step == "MEMBERS"
@@ -1063,16 +1277,11 @@ script ExpeditionDispatchUILogic extends Logic
 		end
 		self.DetailText.Entity.Enable = false
 		_ExpeditionDispatchRosterViewSupportLogic:HideMonsterDrops()
-		self.StepText.Text = step == "SQUADS"
-			and _PresentationCopyCatalogLogic:Text("ui.dispatch.076")
-			or step == "DUNGEON"
+		self.StepText.Text = step == "DUNGEON"
 			and _PresentationCopyCatalogLogic:Text("ui.dispatch.077")
 				or step == "MEMBERS"
 				and _PresentationCopyCatalogLogic:Text("ui.dispatch.078")
 				or _PresentationCopyCatalogLogic:Text("ui.dispatch.001")
-		if step == "SQUADS" and self.Snapshot ~= nil then
-			self:RenderSquadOverview()
-		end
 		if step == "DUNGEON" then
 			self.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.080")
 			self:RefreshDungeonSelection()
@@ -1113,7 +1322,7 @@ script ExpeditionDispatchUILogic extends Logic
 	method void Close()
 		-- Closes the dispatch flow and releases its countdown timer.
 		_MutationDifficultyEditUILogic:Close()
-		_ExpeditionDispatchBackgroundSupportLogic:RestoreDungeonSelectionBackground(self)
+		_ExpeditionDispatchBackgroundSupportLogic:RestoreDefaultBackground()
 		self.SessionActive = false
 		self.RequestPhase = "IDLE"
 		self.RosterAvatarsReady = false
@@ -1133,7 +1342,7 @@ script ExpeditionDispatchUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Delegates OnEndPlay while this class preserves its public compatibility boundary.
-		_ExpeditionDispatchBackgroundSupportLogic:RestoreDungeonSelectionBackground(self)
+		_ExpeditionDispatchBackgroundSupportLogic:RestoreDefaultBackground()
 		_ExpeditionDispatchLifecycleSupportLogic:SupportOnEndPlay("default")
 	end
 
@@ -1149,7 +1358,7 @@ script ExpeditionDispatchUILogic extends Logic
 		if envelope == nil then
 			return
 		end
-		_ExpeditionDispatchLifecycleSupportLogic:ApplyDispatchRequestResult(self, event, envelope)
+		_ExpeditionDispatchLifecycleSupportLogic:ApplyDispatchRequestResult("default", event, envelope)
 	end
 
 
@@ -1170,7 +1379,7 @@ script ExpeditionDispatchUILogic extends Logic
 		-- Clears session-scoped UI state before another screen owns presentation.
 		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
 		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.
-		_ExpeditionDispatchBackgroundSupportLogic:RestoreDungeonSelectionBackground(self)
+		_ExpeditionDispatchBackgroundSupportLogic:RestoreDefaultBackground()
 		_ExpeditionDispatchLifecycleSupportLogic:SupportResetSession("default")
 	end
 

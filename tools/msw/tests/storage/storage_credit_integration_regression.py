@@ -140,23 +140,28 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
 
     def install_support_storage(self):
         # Authored storage/policy/metrics; only native I/O, page objects and clock are ports.
+        self.h.load_class("OperatorProfileCodeLogic")
+        self.h.load_class("OperatorInspectionPolicyLogic", {"IsProfileCode"})
+        self.h.load_class("OperatorAccountInspectionLogic", {"IsProfileCode"})
         self.h.load_class("SupportInquiryPolicyLogic")
         self.h.load_class("SupportInquiryStorageLogic")
         self.lua.execute(r'''
             nativeCalls={read=0,write=0,list=0,page=0,move=0,delete=0}
-            writeCode=0; readCode=0; pageCode=0; supportRaw=''; expiredFirst=false
+            writeCode=0; readCode=0; pageCode=0; supportRaw=''; quotaRaw=''; supportPageRaw={}; expiredFirst=false
             _UtcSchedulePolicyLogic={NowUtcMs=function()return 1000 end}
             DataStorageKeyInfo=function(key,version,tag)return {Key=key,Version=version,Tag=tag}end
-            supportTicket={schemaVersion=1,ticketId='ticket:private:entry0001',
-                body=string.rep('x',4001),expiresAtUtcMs=2000}
+            supportTicket={schemaVersion=1,ticketId='ticket:private:entry0001',profileCode='private',
+                createdAtUtcMs=1000,body=string.rep('x',4001),expiresAtUtcMs=2000}
             local function makePages()
                 local rows={{},{}}
+                supportPageRaw={}
                 for i=1,5 do
                     local ticket={schemaVersion=1,ticketId='ticket:private:entry000'..i,
                         body='PRIVATE_PAYLOAD',category='BUG',createdAtUtcMs=100,
                         expiresAtUtcMs=expiredFirst and i<=3 and 999 or 2000}
-                    table.insert(rows[i<=3 and 1 or 2],{KeyInfo={Key=ticket.ticketId},
-                        Value=_HttpService:JSONEncode(ticket)})
+                    local raw=_HttpService:JSONEncode(ticket)
+                    supportPageRaw[ticket.ticketId]=raw
+                    table.insert(rows[i<=3 and 1 or 2],{KeyInfo={Key=ticket.ticketId},Value=raw})
                 end
                 local index=1
                 return {IsLastPage=false,GetCurrentPageDatas=function()return rows[index] end,
@@ -168,11 +173,29 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
             end
             supportStorage={
                 GetAndWait=function(_,key)
-                    assert(key==supportTicket.ticketId);nativeCalls.read=nativeCalls.read+1
+                    nativeCalls.read=nativeCalls.read+1
+                    if supportPageRaw[key]~=nil then return 0,supportPageRaw[key] end
+                    if key=='quota:'..supportTicket.profileCode then
+                        return quotaRaw~='' and 0 or 1000002,quotaRaw
+                    end
+                    assert(key==supportTicket.ticketId)
                     return readCode,supportRaw end,
                 SetByInfoAndWait=function(_,key,raw)
                     assert(key.Key==supportTicket.ticketId and key.Tag=='inquiry')
                     nativeCalls.write=nativeCalls.write+1;supportRaw=raw;return writeCode end,
+                TransactSetByInfoAndWait=function(_,tagged)
+                    nativeCalls.write=nativeCalls.write+1
+                    for key,raw in pairs(tagged) do
+                        if key.Tag=='inquiry' then
+                            assert(key.Key==supportTicket.ticketId);supportRaw=raw
+                        elseif key.Tag=='inquiry-quota' then
+                            assert(key.Key=='quota:'..supportTicket.profileCode);quotaRaw=raw
+                        else
+                            error('unexpected support transaction tag '..tostring(key.Tag))
+                        end
+                    end
+                    return writeCode
+                end,
                 GetPagesAndWait=function(_,tag)
                     assert(tag=='inquiry');nativeCalls.list=nativeCalls.list+1;return 0,makePages() end,
                 DeleteAndWait=function(_,key)
@@ -194,18 +217,18 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
                 self.lua.execute('''
                     writeCode=1000004
                     assert(_SupportInquiryStorageLogic:Write(supportTicket).ok)
-                    assert(nativeCalls.write==1 and nativeCalls.read==1)
+                    assert(nativeCalls.write==1 and nativeCalls.read==2)
                     assert(_HttpService:JSONDecode(supportRaw).body==supportTicket.body)
                     readCode=1000002;supportRaw=''
                     assert(_SupportInquiryStorageLogic:Read(supportTicket.ticketId).missing)
-                    assert(nativeCalls.read==2 and nativeCalls.write==1)
+                    assert(nativeCalls.read==3 and nativeCalls.write==1)
                 ''')
                 if not broken_metrics:
                     write, read = self.bucket('SUPPORT_WRITE'), self.bucket('SUPPORT_READ')
                     self.assertEqual((write['attempts'], write['attemptedModelCredits'], write['lastErrorCode']),
-                                     (1, 2, 1000004))
+                                     (1, 6, 1000004))
                     self.assertEqual((read['attempts'], read['attemptedModelCredits'], read['missingKeys']),
-                                     (2, 3, 1))
+                                     (3, 4, 2))
                     self.assertNotIn('ticket:private', json.dumps(self.snapshot()))
 
     def test_support_list_counts_native_pages_not_rows_or_cached_cursor_views(self):
@@ -253,7 +276,7 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
                     _SupportInquiryStorageLogic:SweepExpired()
                     _SupportInquiryStorageLogic:SweepExpired()
                     assert(nativeCalls.list==1 and nativeCalls.page==1 and nativeCalls.move==1)
-                    assert(nativeCalls.delete==3 and nativeCalls.read==0 and nativeCalls.write==0)
+                    assert(nativeCalls.delete==3 and nativeCalls.read==3 and nativeCalls.write==0)
                     assert(_SupportInquiryStorageLogic._T.sweepPages==nil and not _SupportInquiryStorageLogic._T.sweeping)
                 ''')
                 if not broken_metrics:
@@ -318,6 +341,7 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
         ''')
 
     def install_coordinator(self):
+        self.h.load_class("OperatorOperationReceiptLogic")
         self.h.load_class("LiveOpsJournalStorageLogic")
         self.h.load_class("PlayerSaveCoordinatorComponent")
         self.h.load_class("PersistenceBootstrapWriteBatchLogic")
@@ -337,9 +361,11 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
             _PersistenceDomainRegistryLogic.PlayerCoreKey='PlayerCore'
             _PersistenceDomainRegistryLogic.ResourcesKey='Resources'
             _PersistenceDomainRegistryLogic.PendingJobsKey='PendingJobs'
-            _PersistenceDomainRegistryLogic.GetStorageKeys=function()return {'Resources','PlayerCore','PendingJobs'} end
+            _PersistenceDomainRegistryLogic.ActiveRunKey='ActiveRun'
+            _PersistenceDomainRegistryLogic.GetStorageKeys=function()return {'Resources','PlayerCore','PendingJobs','ActiveRun'} end
             _PersistenceDomainRegistryLogic.GetDescriptor=function()return {warnBytes=100000,maxBytes=200000} end
             payloads={Resources=string.rep('r',4000),PlayerCore=string.rep('c',4001),PendingJobs=string.rep('j',4001)}
+            payloads.ActiveRun=string.rep('a',8001)
             _PersistenceDomainRegistryLogic.CollectPayloadsResult=function(_,entity,keys)
                 local values={}
                 for _,key in ipairs(keys) do values[key]=payloads[key] end
@@ -381,6 +407,8 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
                 local infos={};for _,key in ipairs(keys)do table.insert(infos,{Key=key})end
                 return code,infos
             end
+            -- Synthetic byte-bucket payloads use an explicit legacy physical layout.
+            coordinator._T.accountLayout={bundles={},confirmed={}}
             coordinator:Initialize()
         """)
 
@@ -488,6 +516,7 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
         cases = [("Resources", reason, 1) for reason in ("AUDIO_SETTINGS", "DISPLAY_SETTINGS", "MUTATION_CONFIG")]
         cases += [("PendingJobs", reason, 2) for reason in
                   ("SCOUT_PREFERENCE", "AUTO_STEP", "AUTO_ACK_REPLAY", "AUTO_TAKEOVER")]
+        cases += [("ActiveRun", "MANUAL_COMMAND", 3)]
         for key, reason, expected in cases:
             with self.subTest(key=key, reason=reason):
                 self.install_coordinator()
@@ -514,6 +543,10 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
             assert(sent['PaidCrystalV1:purchase-test']~=nil)
             assert(not coordinator:CanUseSingleKeyBatch({'Resources'},'AUDIO_SETTINGS',receipt))
             assert(not coordinator:CanUseSingleKeyBatch({},'AUDIO_SETTINGS',nil))
+            assert(not coordinator:CanUseSingleKeyBatch({'ActiveRun'},'MANUAL_CANCEL_BEFORE_ACTION',nil))
+            assert(not coordinator:CanUseSingleKeyBatch({'ActiveRun'},'MANUAL_RECOVERY_DISCARD',nil))
+            assert(not coordinator:CanUseSingleKeyBatch({'ActiveRun','Resources'},'MANUAL_COMMAND',nil))
+            assert(not coordinator:CanUseSingleKeyBatch({'Resources'},'MANUAL_COMMAND',nil))
         """)
 
     def test_reviewed_batch_incomplete_ack_and_ambiguous_outcomes_keep_write_block(self):
@@ -567,6 +600,51 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
             assert(not result.ok and resources.PayloadJson=='{"gold":10}' and not manager.RequestReady)
             assert(stored.Resources=='{"gold":20}', 'memory rollback must not pretend to undo uncertain durable write')
         """)
+
+    def test_manual_checkpoint_batch_uncertainty_preserves_durable_receipt_and_blocks_retry(self):
+        for failure in ('missing_ack', 'timeout', 'partial', 'exception'):
+            with self.subTest(failure=failure):
+                self.install_coordinator()
+                self.h.load_class('PersistenceUnitOfWorkLogic')
+                self.lua.globals().failureKind = failure
+                self.lua.execute('''
+                    local before='{"schemaVersion":1,"version":7,"lastAction":"old","cargo":{"gold":3}}'
+                    local after='{"schemaVersion":1,"version":8,"lastAction":"once","cargo":{"gold":9}}'
+                    local state={PayloadJson=before,RestorePayload=function(self,raw)self.PayloadJson=raw end}
+                    local resolve=owner.GetComponent
+                    owner.GetComponent=function(self,name)
+                        if name=='script.PlayerRunStateComponent' then return state end
+                        return resolve(self,name)
+                    end
+                    _PersistenceDomainRegistryLogic.GetDescriptor=function()
+                        return {componentType='script.PlayerRunStateComponent',warnBytes=100000,maxBytes=200000}
+                    end
+                    _PersistenceDomainRegistryLogic.CollectPayloadsResult=function()
+                        return {ok=true,values={ActiveRun=state.PayloadJson}}
+                    end
+                    manager.MarkDomainsDirty=function(_,keys)coordinator:MarkDomainsDirty(keys)end
+                    manager.SaveDomainsAtomicAndWait=function(_,keys,reason)
+                        return coordinator:SaveAtomicKeysAndWait(keys,reason)
+                    end
+                    storage.BatchSetAndWait=function(_,values)
+                        batchWrites=batchWrites+1
+                        stored.ActiveRun=values.ActiveRun -- lost response AFTER the complete one-value commit
+                        if failureKind=='exception' then error('lost native response') end
+                        if failureKind=='missing_ack' then return 0,{} end
+                        return failureKind=='partial' and 1000006 or 1000004,{'ActiveRun'}
+                    end
+                    local work=_PersistenceUnitOfWorkLogic:Begin(owner,{{target=state,domainKey='ActiveRun'}})
+                    assert(work.ok)
+                    state.PayloadJson=after
+                    local result=_PersistenceUnitOfWorkLogic:Commit(work,{reason='MANUAL_COMMAND'})
+                    assert(not result.ok and state.PayloadJson==before and stored.ActiveRun==after,'memory/durable split')
+                    assert(not manager.RequestReady and coordinator:IsDirty(),'uncertain commit lost its save gate or dirty generation')
+                    assert(not coordinator:SaveDirtyAndWait('USER_LEAVE'))
+                    assert(not coordinator:SaveAtomicKeysAndWait({'ActiveRun'},'MANUAL_COMMAND'))
+                    assert(batchWrites==1 and transactWrites==0)
+                    local cold=_HttpService:JSONDecode(stored.ActiveRun)
+                    assert(cold.version==8 and cold.lastAction=='once' and cold.cargo.gold==9)
+                ''')
 
     def test_native_error_and_exception_keep_unsafe_save_gate(self):
         for throw_native in (False, True):
@@ -681,9 +759,11 @@ class StorageCreditIntegrationRegression(unittest.TestCase):
                     manager=_PlayerDBManagerComponent; manager.Entity=owner
                     _ProjectReadinessLogic={EnsureReady=function()return true end}
                     manager.GetLegacyStorageKeys=function()return {} end
-                    manager.LoadBootstrapStoragePayloads=function()
+                    manager.LoadBootstrapStoragePayloads=function(_,context)
                         _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+0.25
-                        return {ok=true,payloads={Resources='{}',PlayerCore='{}',PendingJobs='{}'}}
+                        local values={Resources='{}',PlayerCore='{}',PendingJobs='{}',ActiveRun='{}'}
+                        context.layout={bundles={},confirmed=copy(values)}
+                        return {ok=true,payloads=values,physicalValues=copy(values),physicalRoots={'Resources','PlayerCore','PendingJobs','ActiveRun'}}
                     end
                     manager.MigrateBootstrapPayloads=function(_,context,values)
                         return {ok=true,payloads=values,migratedKeyCount=0}

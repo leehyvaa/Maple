@@ -13,8 +13,7 @@ class DamagePresentationRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.lua = self.h.lua
-        self.h.load_class("HeadlessCombatResultLogic", {
-            "ResetCueBudget", "PushCue", "IsEvidenceOnlyCue", "IsPresentationOnlyCue"})
+        self.h.load_class("HeadlessCombatResultLogic")
         self.h.load_class("DamageNumberPresenterLogic", {"ResolveOutcome"})
         with (ROOT / "RootDesk/MyDesk/Data/Catalogs/CombatRuntimeRuleData.csv").open(
                 encoding="utf-8-sig", newline="") as stream:

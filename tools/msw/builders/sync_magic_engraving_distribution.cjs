@@ -50,7 +50,11 @@ invariant(monsters.rows.length >= targetedScrollIds.length,
   "monster catalog must be large enough to distribute every targeted scroll");
 
 const generatedDrops = [];
-for (const [index, monster] of monsters.rows.entries()) {
+// Dimensional invaders and dimensional bosses keep only their fragment/crystal contract rows
+// (same "ordinary" rule as tools/msw/lib/engraving_drop_contract.cjs).
+const ordinaryMonsters = monsters.rows.filter((row) => row.dropTableId !== "dt_dimensional_invasion"
+  && !row.monsterId.startsWith("boss_dimensional_"));
+for (const [index, monster] of ordinaryMonsters.entries()) {
   const chance = dropChances(monster);
   const common = {
     monsterId: monster.monsterId,

@@ -1,0 +1,47 @@
+@Logic
+script StarterPackageLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table ApplyPurchase(table resources, table core, table product, string purchaseId, integer nowUtcMs)
+		return _StarterPackageDomainLogic:ApplyPurchase(resources, core, product, purchaseId, nowUtcMs)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table WeaponChoices()
+		return _StarterPackageDomainLogic:WeaponChoices()
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ClaimState(table core, table inventory, string templateId)
+		return _StarterPackageDomainLogic:ClaimState(core, inventory, templateId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Claim(Entity owner, string templateId)
+		-- Commits the weapon and its claim flag together; failures retain the unclaimed entitlement.
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		local core = owner:GetComponent("script.PlayerCoreDataComponent")
+		local work = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey},
+			{target = core, domainKey = _PersistenceDomainRegistryLogic.PlayerCoreKey} })
+		if not work.ok then return { ok = false, code = work.code, payloadJson = "", version = 0 } end
+		local data, items = core:CreateWorkingCopy(), inventory:CreateWorkingCopy()
+		local result = self:ClaimState(data, items, templateId)
+		if result.ok and result.mutated then
+			core:ReplaceData(data)
+			inventory:RestorePayload(_HttpService:JSONEncode(items))
+			local committed = _PersistenceUnitOfWorkLogic:Commit(work, {reason = "STARTER_WEAPON_CLAIM", forceSave = false})
+			if not committed.ok then result = {ok = false, code = "SAVE_FAILED"} end
+			log("DE-STARTER CLAIM template=" .. templateId .. " ok=" .. tostring(result.ok))
+		end
+		if not result.ok then return {ok = false, code = result.code, payloadJson = "", version = 0} end
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local snapshot = _CommerceEntitlementDomainLogic:BuildShopSnapshot(resources:CreateWorkingCopy(),
+			characters:GetData(), items, DateTime.UtcNow.Elapsed, data)
+		return { ok = snapshot.ok, code = snapshot.code,
+			payloadJson = _HttpService:JSONEncode({ shop = _CommerceShopPresentationLogic:BuildClientShopSnapshot(snapshot) }),
+			version = tonumber(tostring(resources:CreateWorkingCopy().dataVersion or 0)) or 0 }
+	end
+
+end

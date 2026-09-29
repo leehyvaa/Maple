@@ -1,0 +1,100 @@
+@Logic
+script ItemUseCatalogLogic extends Logic
+
+	property table ByItemId = nil
+	property table Prefixes = nil
+
+	method boolean EnsureLoaded()
+		-- Publishes the use catalog only after every row names an implemented flow.
+		if self.ByItemId ~= nil then return true end
+		local data = _DataService:GetTable("ItemUseData")
+		if data == nil or data:GetRowCount() < 1 then
+			log_error("DE-ITEM USE_CATALOG_MISSING")
+			return false
+		end
+		local allowedTarget = {
+			MASTERY = { CHARACTER = true },
+			AWAKENING = { CHARACTER = true },
+			ENGRAVING = { EQUIPMENT = true },
+			SKILL_BOOK = { CHARACTER_SKILL_SLOTS = true },
+			FRAGMENT_EXCHANGE = { CHARACTER = true },
+			DIMENSION_FRAGMENT = { ACCOUNT = true },
+			EXPEDITION_RENAME = { ACCOUNT = true },
+			NONE = { ACCOUNT = true },
+		}
+		local allowedSource = {
+			SKILL_SYSTEM_RULE = true, AWAKENING_RULE = true, ENGRAVING_RULE = true,
+			SKILL_BOOK_RULE = true, FRAGMENT_EXCHANGE_RULE = true, DIMENSION_EXCHANGE_RULE = true,
+			EXPEDITION_PROFILE_RULE = true, NONE = true,
+		}
+		local byId, prefixes, seenPrefix = {}, {}, {}
+		for row = 1, data:GetRowCount() do
+			local itemId = data:GetCell(row, "itemId")
+			local matchMode = data:GetCell(row, "matchMode")
+			local useKind = data:GetCell(row, "useKind")
+			local targetKind = data:GetCell(row, "targetKind")
+			local parameterSource = data:GetCell(row, "parameterSource")
+			local parameterKey = data:GetCell(row, "parameterKey") or ""
+			local enabledText = data:GetCell(row, "enabled")
+			local targets = allowedTarget[useKind or ""]
+			if itemId == nil or itemId == "" or (matchMode ~= "EXACT" and matchMode ~= "PREFIX")
+				or targets == nil or targets[targetKind] ~= true or allowedSource[parameterSource] ~= true
+				or (enabledText ~= "true" and enabledText ~= "false") then
+				log_error("DE-ITEM USE_ROW_INVALID row=" .. tostring(row) .. " item=" .. tostring(itemId))
+				return false
+			end
+			if useKind == "MASTERY" and (parameterSource ~= "SKILL_SYSTEM_RULE" or parameterKey ~= "MASTERY_STONE_EXP") then
+				log_error("DE-ITEM USE_MASTERY_REFERENCE_INVALID row=" .. tostring(row))
+				return false
+			end
+			if useKind == "NONE" and (parameterSource ~= "NONE" or parameterKey ~= "") then
+				log_error("DE-ITEM USE_NONE_REFERENCE_INVALID row=" .. tostring(row))
+				return false
+			end
+			if useKind ~= "NONE" and useKind ~= "MASTERY" and parameterKey == "" then
+				log_error("DE-ITEM USE_PARAMETER_MISSING row=" .. tostring(row))
+				return false
+			end
+			if matchMode == "PREFIX" and useKind ~= "SKILL_BOOK" then
+				log_error("DE-ITEM USE_PREFIX_UNSUPPORTED row=" .. tostring(row))
+				return false
+			end
+			local entry = { itemId = itemId, matchMode = matchMode, useKind = useKind, targetKind = targetKind,
+				parameterSource = parameterSource, parameterKey = parameterKey, enabled = enabledText == "true" }
+			if matchMode == "EXACT" then
+				if byId[itemId] ~= nil then
+					log_error("DE-ITEM USE_DUPLICATE row=" .. tostring(row))
+					return false
+				end
+				byId[itemId] = entry
+			else
+				if seenPrefix[itemId] then return false end
+				seenPrefix[itemId] = true
+				table.insert(prefixes, entry)
+			end
+		end
+		self.ByItemId = byId
+		self.Prefixes = prefixes
+		log("DE-ITEM USE_CATALOG_READY rows=" .. tostring(data:GetRowCount()))
+		return true
+	end
+
+	method table Resolve(string itemId)
+		-- Exact id, then the longest approved prefix. No dynamic method lookup.
+		if not self:EnsureLoaded() then return nil end
+		local exact = self.ByItemId[itemId or ""]
+		if exact ~= nil then return _MasterDataValueLogic:CopyValue(exact) end
+		local best, bestLength = nil, -1
+		for _, entry in ipairs(self.Prefixes) do
+			local prefix = entry.itemId
+			local length = string.len(prefix)
+			if length > bestLength and string.sub(itemId or "", 1, length) == prefix then
+				best = entry
+				bestLength = length
+			end
+		end
+		if best == nil then return nil end
+		return _MasterDataValueLogic:CopyValue(best)
+	end
+
+end

@@ -11,6 +11,25 @@ script WarehouseItemDialogLogic extends Logic
 	property table Connections = nil
 	property table CellConnections = nil
 	property integer Page = 1
+	property table InstalledContexts = nil
+
+	@ExecSpace("ClientOnly")
+	method void Install(string sessionKey, any context)
+		-- Stores the presentation context the facade builds; this class never names the facade.
+		if self.InstalledContexts == nil then
+			self.InstalledContexts = {}
+		end
+		self.InstalledContexts[sessionKey or ""] = context
+	end
+
+	@ExecSpace("ClientOnly")
+	method any GetContext(string sessionKey)
+		-- Returns the installed presentation context for the current UI session.
+		if self.InstalledContexts == nil then
+			return nil
+		end
+		return self.InstalledContexts[sessionKey or ""]
+	end
 
 	@ExecSpace("ClientOnly")
 	method Entity Control(string path)
@@ -85,25 +104,26 @@ script WarehouseItemDialogLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OpenUse(table slot)
 		self:Close()
-		if slot == nil or _ExpeditionMaintenanceUILogic.Snapshot == nil then return end
+		local context = self:GetContext("default")
+		if slot == nil or context == nil or context.GetSnapshot() == nil then return end
 		self.Mode = "USE"
 		self.PendingItemId = slot.itemId or ""
 		self.PendingKind = slot.kind or ""
-		self.Category = _ExpeditionMaintenanceUILogic.StorageCategory
+		self.Category = context.GetStorageCategory()
 		self.Rows = {}
-		for _, character in ipairs(_ExpeditionMaintenanceUILogic.Snapshot.characters or {}) do table.insert(self.Rows,character) end
+		for _, character in ipairs(context.GetSnapshot().characters or {}) do table.insert(self.Rows,character) end
 		self:ShowPicker()
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OpenEquipment(string category)
 		self:Close()
-		local view = _ExpeditionMaintenanceUILogic
-		if view.Snapshot == nil or view.SelectedCharacterId == "" then return end
+		local context = self:GetContext("default")
+		if context == nil or context.GetSnapshot() == nil or context.GetSelectedCharacterId() == "" then return end
 		self.Mode = "EQUIP"
 		self.Category = category
-		self.TargetCharacterId = view.SelectedCharacterId
-		self.Rows = _ExpeditionMaintenanceRosterPolicyLogic:BuildEquipmentGrid(view.Snapshot,self.TargetCharacterId,"",category,view.ItemIdsBySlot)
+		self.TargetCharacterId = context.GetSelectedCharacterId()
+		self.Rows = _ExpeditionMaintenanceRosterPolicyLogic:BuildEquipmentGrid(context.GetSnapshot(),self.TargetCharacterId,"",category,context.GetItemIdsBySlot())
 		self:ShowPicker()
 	end
 
@@ -125,7 +145,7 @@ script WarehouseItemDialogLogic extends Logic
 		grid.OnRefresh = function(index,entity) self:RenderCell(index+1+offset,entity) end
 		grid.TotalCount = self.Mode=="EQUIP" and math.min(12,#(self.Rows or {})-offset) or #(self.Rows or {})
 		grid:Refresh(true,true)
-		self:Control("Picker/Window/Title").TextGUIRendererComponent.Text = self.Mode == "USE" and self:Copy("choose_character") or (self:Copy("choose_equipment") .. " · " .. _ExpeditionMaintenanceUILogic:SlotLabel(self.Category))
+		self:Control("Picker/Window/Title").TextGUIRendererComponent.Text = self.Mode == "USE" and self:Copy("choose_character") or (self:Copy("choose_equipment") .. " · " .. self:GetContext("default").SlotLabel(self.Category))
 		self:Control("Picker/Window/Confirm").TextGUIRendererComponent.Text = self.Mode == "USE" and self:Copy("confirm") or self:Copy("equip")
 		self:Control("Picker/Window/Confirm").ButtonComponent.Enable = false
 		self:Control("Picker/Window/Unequip").Enable = self.Mode == "EQUIP"
@@ -139,9 +159,10 @@ script WarehouseItemDialogLogic extends Logic
 		local row = self.Rows ~= nil and self.Rows[index] or nil
 		if row == nil then entity.Enable = false; return end
 		entity.Enable = true
+		local context = self:GetContext("default")
 		if self.Mode == "USE" then
-			_ExpeditionMaintenanceUILogic:SetTabVisual(entity.ButtonComponent,index == self.SelectedIndex)
-			entity:GetChildByName("Name").TextGUIRendererComponent.Text = _ExpeditionMaintenanceUILogic:CharacterDisplayName(row) .. " · Lv." .. tostring(row.level or 1)
+			context.SetTabVisual(entity.ButtonComponent,index == self.SelectedIndex)
+			entity:GetChildByName("Name").TextGUIRendererComponent.Text = context.CharacterDisplayName(row) .. " · Lv." .. tostring(row.level or 1)
 			_ExpeditionDispatchRosterPresenterLogic:ApplyRosterAvatarCell(entity:GetChildByName("Avatar"),row,true)
 		else
 			row.selected = index == self.SelectedIndex
@@ -155,10 +176,10 @@ script WarehouseItemDialogLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table ResolveUseSlot()
-		local view = _ExpeditionMaintenanceUILogic
-		local character = _ExpeditionMaintenanceRosterPolicyLogic:FindCharacter(view.Snapshot,self.TargetCharacterId)
+		local context = self:GetContext("default")
+		local character = _ExpeditionMaintenanceRosterPolicyLogic:FindCharacter(context.GetSnapshot(),self.TargetCharacterId)
 		if character == nil then return nil end
-		local dto = _ExpeditionMaintenanceGrowthItemPolicyLogic:BuildGrowthItemView(view.Snapshot,character,self.TargetCharacterId,view.SelectedItemId,self.Category)
+		local dto = _ExpeditionMaintenanceGrowthItemPolicyLogic:BuildGrowthItemView(context.GetSnapshot(),character,self.TargetCharacterId,context.GetSelectedItemId(),self.Category)
 		for _, slot in ipairs(dto ~= nil and (dto.slots or {}) or {}) do
 			if slot.itemId == self.PendingItemId and slot.kind == self.PendingKind then return slot end
 		end
@@ -173,14 +194,15 @@ script WarehouseItemDialogLogic extends Logic
 		local row = self.Rows[index]
 		local status = ""
 		local allowed = true
+		local context = self:GetContext("default")
 		if self.Mode == "USE" then
 			self.TargetCharacterId = row.characterId
 			local slot = self:ResolveUseSlot()
 			allowed = slot ~= nil and slot.usable == true
-			status = allowed and _ExpeditionMaintenanceUILogic:CharacterDisplayName(row) or (slot ~= nil and slot.disabledReason or self:Copy("unavailable"))
+			status = allowed and context.CharacterDisplayName(row) or (slot ~= nil and slot.disabledReason or self:Copy("unavailable"))
 		else
 			self.PendingItemId = row.itemId
-			local item = _ExpeditionMaintenanceUILogic.Snapshot.inventory.items[row.itemId]
+			local item = context.GetSnapshot().inventory.items[row.itemId]
 			status = _ExpeditionMaintenanceRosterPolicyLogic:EquipmentDisplayName(item)
 		end
 		self:Control("Picker/Window/Confirm").ButtonComponent.Enable = allowed
@@ -190,9 +212,8 @@ script WarehouseItemDialogLogic extends Logic
 		if old > offset and old <= offset+grid.TotalCount then grid:RefreshIndex(old-1-offset) end
 		grid:RefreshIndex(index-1-offset)
 		if self.Mode=="EQUIP" then
-			local view=_ExpeditionMaintenanceUILogic
-			local item=view.Snapshot.inventory.items[self.PendingItemId]
-			self:Control("Picker/Window/EquipmentDetail/Info").TextGUIRendererComponent.Text=_ExpeditionMaintenanceRosterPolicyLogic:FormatItemSpec(view.Snapshot,item)
+			local item=context.GetSnapshot().inventory.items[self.PendingItemId]
+			self:Control("Picker/Window/EquipmentDetail/Info").TextGUIRendererComponent.Text=_ExpeditionMaintenanceRosterPolicyLogic:FormatItemSpec(context.GetSnapshot(),item)
 			self:Control("Picker/Window/EquipmentDetail/Engrave").ButtonComponent.Enable=true
 			self:Control("Picker/Window/EquipmentDetail/Dismantle").ButtonComponent.Enable=true
 		end
@@ -215,7 +236,8 @@ script WarehouseItemDialogLogic extends Logic
 		_UILogic:SetSiblingIndex(self:Control("Picker/Window/EquipmentDetail").UITransformComponent,1)
 		if not equip then return end
 		self.SelectedIndex=0
-		self:Control("Picker/Window/EquipmentDetail/Info").TextGUIRendererComponent.Text="장비를 선택하세요."
+			self:Control("Picker/Window/EquipmentDetail/Info").TextGUIRendererComponent.Text =
+				_PresentationCopyCatalogLogic:Text("ui.warehouse.dialog.select_equipment")
 		local pages=math.max(1,math.ceil(#self.Rows/12))
 		self:Control("Picker/Window/EquipmentDetail/Page").TextGUIRendererComponent.Text=tostring(self.Page).." / "..tostring(pages)
 		self:Control("Picker/Window/EquipmentDetail/Previous").ButtonComponent.Enable=self.Page>1
@@ -228,25 +250,29 @@ script WarehouseItemDialogLogic extends Logic
 	method void OpenEquipmentAction(boolean dismantle)
 		-- Reuses the existing engraving and dismantle confirmation paths.
 		if self.Mode~="EQUIP" or self.PendingItemId=="" then return end
-		local view=_ExpeditionMaintenanceUILogic
-		view.SelectedItemId=self.PendingItemId
+		local context=self:GetContext("default")
+		context.SetSelectedItemId(self.PendingItemId)
 		self:Close()
-		if dismantle then view:DismantleSelected() else view:OpenSelectedEquipmentEngraving() end
+		if dismantle then context.DismantleSelected() else context.OpenSelectedEquipmentEngraving() end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ConfirmSelection()
 		if self.Stage ~= "PICKER" or self.SelectedIndex == 0 then return end
-		local view = _ExpeditionMaintenanceUILogic
+		local context = self:GetContext("default")
 		local message = ""
 		if self.Mode == "USE" then
 			local slot = self:ResolveUseSlot()
 			if slot == nil or slot.usable ~= true then self:Select(self.SelectedIndex); return end
-			message = string.format(self:Copy("use_question"),view:CharacterNameById(self.TargetCharacterId),slot.name or self.PendingItemId)
+				message = string.format(self:Copy("use_question"),
+					_ExpeditionMaintenanceRosterPolicyLogic:CharacterNameById(context.GetSnapshot(), self.TargetCharacterId),
+					slot.name or self.PendingItemId)
 		else
-			local owner = _ExpeditionMaintenanceRosterPolicyLogic:EquippedOwnerCharacterId(view.Snapshot,self.PendingItemId)
+			local owner = _ExpeditionMaintenanceRosterPolicyLogic:EquippedOwnerCharacterId(context.GetSnapshot(),self.PendingItemId)
 			if owner == "" or owner == self.TargetCharacterId then self:Commit(); return end
-			message = string.format(self:Copy("swap_question"),view:CharacterNameById(owner),view:CharacterNameById(self.TargetCharacterId))
+				message = string.format(self:Copy("swap_question"),
+					_ExpeditionMaintenanceRosterPolicyLogic:CharacterNameById(context.GetSnapshot(), owner),
+					_ExpeditionMaintenanceRosterPolicyLogic:CharacterNameById(context.GetSnapshot(), self.TargetCharacterId))
 		end
 		self.Stage = "CONFIRM"
 		self:Control("Picker").Enable = false
@@ -259,42 +285,47 @@ script WarehouseItemDialogLogic extends Logic
 	method void Commit()
 		if self.Stage == "" then return end
 		if self.Mode == "USE" and self.Stage ~= "CONFIRM" then return end
-		local view = _ExpeditionMaintenanceUILogic
+		local context = self:GetContext("default")
 		local slot = self.Mode == "USE" and self:ResolveUseSlot() or nil
 		if self.Mode == "USE" and (slot == nil or slot.usable ~= true) then self:Back(); return end
 		local mode, target, itemId = self.Mode,self.TargetCharacterId,self.PendingItemId
-		local character = _ExpeditionMaintenanceRosterPolicyLogic:FindCharacter(view.Snapshot,target)
-		self:Close()
-		if mode == "USE" then
-			_ExpeditionMaintenanceActionControllerLogic:UseSelectedGrowthSlot(view.Bridge,view.Snapshot,character,target,view.SelectedItemId,slot,view.StatusText)
-		else
-			local item = view.Snapshot.inventory.items[itemId]
+		local character = _ExpeditionMaintenanceRosterPolicyLogic:FindCharacter(context.GetSnapshot(),target)
+			self:Close()
+			if mode == "USE" then
+				local result = _ExpeditionMaintenanceActionControllerLogic:UseSelectedGrowthSlot(
+					context.GetBridge(),context.GetSnapshot(),character,target,context.GetSelectedItemId(),slot,context.StatusText)
+				if result ~= nil and result.openSkillMastery == true then
+					_SkillMasteryUILogic:OpenForItem(context.GetSnapshot(), result.characterId or target,
+						result.entries or {}, result.itemId or "")
+				end
+			else
+			local item = context.GetSnapshot().inventory.items[itemId]
 			if item == nil then return end
-			local owner = _ExpeditionMaintenanceRosterPolicyLogic:EquippedOwnerCharacterId(view.Snapshot,itemId)
+			local owner = _ExpeditionMaintenanceRosterPolicyLogic:EquippedOwnerCharacterId(context.GetSnapshot(),itemId)
 			if owner ~= "" and owner ~= target then
-				_ExpeditionMaintenanceActionControllerLogic:SwapSelected(view.Bridge,view.Snapshot,target,itemId,view.StatusText)
-			else _ExpeditionMaintenanceActionControllerLogic:EquipSelected(view.Bridge,view.Snapshot,target,itemId,view.StatusText) end
+				_ExpeditionMaintenanceActionControllerLogic:SwapSelected(context.GetBridge(),context.GetSnapshot(),target,itemId,context.StatusText)
+			else _ExpeditionMaintenanceActionControllerLogic:EquipSelected(context.GetBridge(),context.GetSnapshot(),target,itemId,context.StatusText) end
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Unequip()
 		if self.Mode ~= "EQUIP" or self.Stage ~= "PICKER" then return end
-		local view = _ExpeditionMaintenanceUILogic
+		local context = self:GetContext("default")
 		local target,category = self.TargetCharacterId,self.Category
 		self:Close()
-		_ExpeditionMaintenanceActionControllerLogic:UnequipSelected(view.Bridge,view.Snapshot,target,category,view.StatusText)
+		_ExpeditionMaintenanceActionControllerLogic:UnequipSelected(context.GetBridge(),context.GetSnapshot(),target,category,context.StatusText)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RefreshSlots()
-		local view = _ExpeditionMaintenanceUILogic
-		if view.Snapshot == nil or view.Snapshot.inventory == nil then return end
-		local equipped = (view.Snapshot.inventory.equippedByCharacter or {})[view.SelectedCharacterId] or {}
+		local context = self:GetContext("default")
+		if context.GetSnapshot() == nil or context.GetSnapshot().inventory == nil then return end
+		local equipped = (context.GetSnapshot().inventory.equippedByCharacter or {})[context.GetSelectedCharacterId()] or {}
 		for _, category in ipairs({"WEAPON","ARMOR","ACCESSORY"}) do
 			local root = _WarehousePresentationLogic:Control("CharacterTab/AvatarPanel/Equipment" .. category)
 			local id = equipped[string.lower(category)] or ""
-			local item = view.Snapshot.inventory.items[id]
+			local item = context.GetSnapshot().inventory.items[id]
 			_ItemGradePresentationLogic:ApplyItemStripe(root, item ~= nil and id or "", "EQUIPMENT",
 				item ~= nil and (item.equipmentLevel or item.minLevel or 1) or 0)
 			root:GetChildByName("Plus").Enable = item == nil

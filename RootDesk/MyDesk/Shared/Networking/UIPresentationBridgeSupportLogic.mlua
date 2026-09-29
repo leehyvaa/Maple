@@ -1,0 +1,46 @@
+@Logic
+script UIPresentationBridgeSupportLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method void Publish(string topic, string action, string payloadJson)
+		local player = _UserService.LocalPlayer
+		if not isvalid(player) then
+			log_error("DE-UI EVENT_DROPPED noLocalPlayer topic=" .. tostring(topic)
+				.. " action=" .. tostring(action))
+			return
+		end
+		local event = UIPresentationEvent()
+		event.Topic = topic or ""
+		event.Action = action or ""
+		event.PayloadJson = payloadJson or ""
+		player:SendEvent(event)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RememberSnapshot(string payloadJson, table snapshot)
+		self._T.snapshotJson = payloadJson
+		self._T.snapshotObject = _MasterDataValueLogic:CopyValue(snapshot)
+	end
+
+	@ExecSpace("ClientOnly")
+	method table DecodeObject(string payloadJson, string context)
+		if self._T.snapshotObject ~= nil and self._T.snapshotJson == payloadJson then
+			return _MasterDataValueLogic:CopyValue(self._T.snapshotObject)
+		end
+		local decodeOk, payload = pcall(function()
+			return _HttpService:JSONDecode(payloadJson or "")
+		end)
+		if not decodeOk or type(payload) ~= "table" then
+			log_error("DE-UI RESULT_PAYLOAD_INVALID context=" .. tostring(context))
+			return nil
+		end
+		return payload
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetSnapshot()
+		self._T.snapshotJson = nil
+		self._T.snapshotObject = nil
+	end
+
+end

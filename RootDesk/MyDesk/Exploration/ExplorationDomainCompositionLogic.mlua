@@ -1,0 +1,60 @@
+@Logic
+script ExplorationDomainCompositionLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Composition root of the server exploration domain (dependency-cycle plan 2026-09-27 P5).
+		-- A dungeon tick can spawn a boss, the spawn starts a fight, and the fight advances the dungeon
+		-- clock again. The lower services below keep that recursion, but they call only the ports
+		-- installed here. This root is the one place that knows both sides, and nothing calls it.
+		self:InstallSharedBossClockSupportLogicPorts()
+		self:InstallHiddenBossAltarDomainLogicPorts()
+		self:InstallDimensionalInvasionDomainLogicPorts()
+		self:InstallManualProgressionCargoSupportLogicPorts()
+		self:InstallManualExplorationPartyDomainLogicPorts()
+		log("DE-EXPLORATION PORTS_WIRED")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InstallSharedBossClockSupportLogicPorts()
+		-- The shared-boss clock drives NPC parties with the manual simulation's AI step.
+		_SharedBossClockSupportLogic:RegisterNpcPartyStepPort(function(run, party, playerPartyId, graphSchemaVersion,
+				runRuleVersion, runRulesVersion)
+			return _ManualExplorationSimulationDomainLogic:SupportAdvanceNpcPartyStep(run, party, playerPartyId,
+				graphSchemaVersion, runRuleVersion, runRulesVersion)
+		end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InstallHiddenBossAltarDomainLogicPorts()
+		-- The altar awakens the hidden boss; the hidden-boss domain moves it and resolves the collision.
+		_HiddenBossAltarDomainLogic:RegisterSummonCollisionPort(function(run, hidden, fromNodeId, toNodeId)
+			return _ManualExplorationHiddenBossDomainLogic:ApplyMoveAndResolveCollision(run, hidden, fromNodeId, toNodeId)
+		end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InstallDimensionalInvasionDomainLogicPorts()
+		-- The invasion spawns the invader; the dimensional-boss domain places it and resolves the collision.
+		_DimensionalInvasionDomainLogic:RegisterSpawnCollisionPort(function(run, boss, fromNodeId, toNodeId)
+			return _ManualExplorationDimensionalBossDomainLogic:ApplyMoveAndResolveCollision(run, boss, fromNodeId, toNodeId)
+		end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InstallManualProgressionCargoSupportLogicPorts()
+		-- The cargo bag reads shared-boss drops; the encounter domain rolls them once per settled fight.
+		_ManualProgressionCargoSupportLogic:RegisterSharedDropClaimPort(function(encounter, chanceBp)
+			return _SharedBossEncounterDomainLogic:ClaimSharedDropItems(encounter, chanceBp, nil, nil)
+		end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InstallManualExplorationPartyDomainLogicPorts()
+		-- Every party exit forfeits the boss contribution share through the ledger's own enforcement point.
+		_ManualExplorationPartyDomainLogic:RegisterExitForfeitPort(function(run, party, reason)
+			return _BossContributionDomainLogic:ForfeitBossContributionOnExit(run, party, reason)
+		end)
+	end
+
+end

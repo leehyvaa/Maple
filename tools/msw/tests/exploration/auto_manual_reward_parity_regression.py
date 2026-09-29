@@ -49,6 +49,11 @@ class AutoManualRewardParityRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.lua = self.h.lua
+        rates = self.structures["MANA_STONE_EXCHANGE_RATES"]  # authored per-stone meso
+        globals_ = self.lua.globals()
+        globals_.RATE_LOW, globals_.RATE_MID = rates["low_mana_stone"], rates["mid_mana_stone"]
+        globals_.RATE_HIGH = rates["high_mana_stone"]
+        self.h.load_class("DungeonExperienceLogic")
         self.h.load_class("SettlementLogic", {
             "BuildRewardCargo", "BuildRecoveredWallet", "BuildProgressionDropItems",
             "ComputeCargoExperience"})
@@ -81,6 +86,7 @@ class AutoManualRewardParityRegression(unittest.TestCase):
             -- The run below is the same object in both cases: only its storage envelope differs.
             function buildCargo(kind, retainedBp)
                 local party={partyId='P', retainedRewardBp=retainedBp, resourceScore=30, snapshots={},
+                    dungeonExperience={schemaVersion=1,total=137,mining=80,monster=57,boss=0,appliedKeys={}},
                     recoveredResources={schemaVersion=2, low_mana_stone=8, mid_mana_stone=3,
                         high_mana_stone=1, low_ore=10, high_ore=4, rare_resource=2,
                         dimension_crystal_fragment=5, dimension_crystal=1}}
@@ -112,16 +118,14 @@ class AutoManualRewardParityRegression(unittest.TestCase):
         self.lua.execute("""
             local cargo=verifyParity(10000)
             assert(cargo.retainedBp==10000, cargo.retainedBp)
-            assert(cargo.manaSettlement.totalMeso==8*100+3*1000+1*10000,
+            assert(cargo.manaSettlement.totalMeso==8*RATE_LOW+3*RATE_MID+1*RATE_HIGH,
                 cargo.manaSettlement.totalMeso)
             assert(cargo.walletRewards.low_ore==10 and cargo.walletRewards.high_ore==4)
             assert(cargo.walletRewards.rare_resource==2 and cargo.walletRewards.dimension_crystal==1)
             -- Base gold 100 + exploration score 30, plus every mana stone converted to meso.
             assert(cargo.gold==130+cargo.manaSettlement.totalMeso, cargo.gold)
-            -- Experience counts the converted mana stones through their receipt rows.
-            local weights=fixtureStructures.RESOURCE_EXP_WEIGHTS
-            local expected=8*weights.low_mana_stone+3*weights.mid_mana_stone+1*weights.high_mana_stone
-                +10*weights.low_ore+4*weights.high_ore+2*weights.rare_resource
+            -- Only the activity ledger grants XP; all converted/recovered loot is independent.
+            local expected=137
             assert(cargo.expPerCharacter==expected, cargo.expPerCharacter..' expected '..expected)
         """)
 
@@ -130,9 +134,10 @@ class AutoManualRewardParityRegression(unittest.TestCase):
             local cargo=verifyParity(5000)
             assert(cargo.retainedBp==5000, cargo.retainedBp)
             assert(cargo.walletRewards.low_mana_stone==0 and cargo.walletRewards.mid_mana_stone==0)
-            assert(cargo.manaSettlement.totalMeso==4*100+1*1000, cargo.manaSettlement.totalMeso)
+            assert(cargo.manaSettlement.totalMeso==4*RATE_LOW+1*RATE_MID, cargo.manaSettlement.totalMeso)
             assert(cargo.walletRewards.low_ore==5 and cargo.walletRewards.high_ore==2)
             assert(cargo.gold>0)
+            assert(cargo.expPerCharacter==68)
         """)
 
     def test_legacy_recovered_map_keeps_the_score_fallback_for_both_envelopes(self):
@@ -154,6 +159,7 @@ class AutoManualRewardParityRegression(unittest.TestCase):
             assert(auto.walletRewards.low_mana_stone==0 and auto.manaSettlement.totalMeso==0,
                 'legacy map gained mana stones')
             assert(auto.walletRewards.low_ore>0 and auto.walletRewards.high_ore>0)
+            assert(auto.expPerCharacter==0, 'legacy loot reconstructed activity XP')
             assert(_HttpService:JSONEncode(manual)==_HttpService:JSONEncode(auto),
                 'legacy path diverged by envelope')
         """)

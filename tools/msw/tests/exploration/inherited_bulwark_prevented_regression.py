@@ -110,8 +110,8 @@ class InheritedBulwarkPreventedRegression(unittest.TestCase):
                     prevented=lastPrevented})
             end
 
-            local resolve = _HeadlessCombatEffectLogic.ResolveDamageKindModifiers
-            _HeadlessCombatEffectLogic.ResolveDamageKindModifiers = function(self, source, target, effect, rng, basisPoints)
+            local resolve = _HeadlessCombatDamageResolutionLogic.ResolveDamageKindModifiers
+            _HeadlessCombatDamageResolutionLogic.ResolveDamageKindModifiers = function(self, source, target, effect, rng, basisPoints)
                 local result = resolve(self, source, target, effect, rng, basisPoints)
                 local prevented = result.evolutionPreventedByStage
                 if prevented ~= nil and next(prevented) ~= nil then lastPrevented = prevented end

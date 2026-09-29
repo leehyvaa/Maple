@@ -52,6 +52,23 @@ script IllustratedLoadingLogic extends Logic
 	property number ResolutionRetry = 0
 	property number ObservedWidth = 0
 	property number ObservedHeight = 0
+	property table Ports = nil
+
+	@ExecSpace("ClientOnly")
+	method void RegisterLoadingPort(string key, any callback)
+		-- Screen values needed by the startup warmup ("presentationSnapshotJson",
+		-- "dispatchMemberRecycler") come from the UI composition root; this shell never names a screen.
+		if self.Ports == nil then self.Ports = {} end
+		self.Ports[key] = callback
+	end
+
+	@ExecSpace("ClientOnly")
+	method any ReadPort(string key)
+		-- Returns nil when the value provider is not installed.
+		local port = (self.Ports or {})[key]
+		if port == nil then return nil end
+		return port()
+	end
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -65,22 +82,8 @@ script IllustratedLoadingLogic extends Logic
 		self.UIWarmFailures=0
 		self._T.dispatchWarmRoster=nil
 		self._T.dispatchWarmIndex=1
-		self.Themes = {}
-		self.TipPools = {}
-		local data = _DataService:GetTable("LoadingScreenData")
-		for i = 1, data:GetRowCount() do
-			self.Themes[data:GetCell(i, "themeId")] = { ruid = data:GetCell(i, "ruid"),
-				phoneRuid = data:GetCell(i, "phoneRuid"), tabletRuid = data:GetCell(i, "tabletRuid"),
-				nameKey = data:GetCell(i, "nameKey") }
-		end
-		local tips = _DataService:GetTable("LoadingTipData")
-		for i = 1, tips:GetRowCount() do
-			if tips:GetCell(i, "enabled") == "true" then
-				local pool = tips:GetCell(i, "routeTag")
-				if self.TipPools[pool] == nil then self.TipPools[pool] = {} end
-				table.insert(self.TipPools[pool], tips:GetCell(i, "localeKey"))
-			end
-		end
+		self.Themes = _LoadingPresentationCatalogLogic:BuildThemes()
+		self.TipPools = _LoadingPresentationCatalogLogic:BuildTipPools()
 		self.Root.Enable = false
 		log("DE-LOADING READY themes=5")
 	end
@@ -224,7 +227,7 @@ script IllustratedLoadingLogic extends Logic
 		self.Root.Enable = true
 		self:SetProgress(0)
 		_UITransitionStatusLogic:SetBusy("ILLUSTRATED", true)
-		_ResourceService:PreloadAsync({ artworkRuid, "9c90236aa2d2448e9ebb0836e75025ed" }, function(statuses)
+			_ResourceService:PreloadAsync({ artworkRuid, _PresentationAssetCatalogLogic:GetRuid("UI.LOADING.CHROME") }, function(statuses)
 			if self.Generation ~= generation or self.Mode == "" then return end
 			self.AssetsReady = statuses ~= nil and statuses[1] == PreloadResultStatus.Success
 				and statuses[2] == PreloadResultStatus.Success
@@ -240,14 +243,8 @@ script IllustratedLoadingLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void CoverInitialLayout()
-		self._T.initialLayoutPending=true
-		self._T.initialLayoutKey=""
-		self._T.initialLayoutStable=0
-		self.StartupBlackoutCanvas.GroupAlpha=1
-		self.StartupBlackout.Enable=true
-		self.Canvas.GroupAlpha=0
-		_UILogic:SetSiblingIndex(self.StartupBlackout.UITransformComponent,#self.StartupBlackout.Parent.Children:ToTable())
-		log("DE-LOADING LAYOUT_COVER alpha=1")
+		-- The layout owner controls its own blackout and stabilization state.
+		_UIViewportLayoutLogic:CoverInitialLoadingLayout()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -298,17 +295,17 @@ script IllustratedLoadingLogic extends Logic
 			self.UIWarmQueue={}
 			self.UIWarmSeen={}
 			-- These existing renderer assets reject PreloadAsync (LEA-3015); keep engine loading.
-			self.UIWarmAssets={
-				["2860136c06ab075439721c027de365af"]=true,
-				["5a990aca536417e40bb5e01452fe374e"]=true,
-				["004e5fc9c660a1342a055ae7157e5aeb"]=true,
-				["d6472fa501f54833b037f1af514594f6"]=true
-			}
+				self.UIWarmAssets={
+					[_PresentationAssetCatalogLogic:GetRuid("UI.WARM_BYPASS.COMMON")]=true,
+					[_PresentationAssetCatalogLogic:GetRuid("UI.WARM_BYPASS.EXPEDITION_A")]=true,
+					[_PresentationAssetCatalogLogic:GetRuid("UI.WARM_BYPASS.EXPEDITION_B")]=true,
+					[_PresentationAssetCatalogLogic:GetRuid("UI.WARM_BYPASS.MANUAL")]=true
+				}
 			for _,profile in ipairs(_UISafeContentLayoutLogic.Profiles) do
 				local root=_EntityService:GetEntityByPath("/ui/"..profile.group.."/"..profile.root)
 				if isvalid(root) then table.insert(self.UIWarmQueue,root) end
 			end
-			local snapshotJson=_ExpeditionPresentationUILogic.SnapshotJson
+			local snapshotJson=self:ReadPort("presentationSnapshotJson") or ""
 			local snapshot=snapshotJson~="" and _HttpService:JSONDecode(snapshotJson) or {}
 			_AvatarAppearanceUILogic:PreloadCharacters(snapshot.characters or {},function(ready)
 				if generation~=self.Generation then return end
@@ -355,10 +352,10 @@ script IllustratedLoadingLogic extends Logic
 	method boolean TickDispatchCardWarmup()
 		-- Populate the actual recycler pool while the startup overlay owns the screen.
 		-- No navigation, draft selection or server state is changed by this preparation.
-		local recycler=_ExpeditionDispatchUILogic.MemberRecycler
+		local recycler=self:ReadPort("dispatchMemberRecycler")
 		if recycler==nil or not isvalid(recycler.Item) or not isvalid(recycler.ViewPort) then return false end
 		if self._T.dispatchWarmRoster==nil then
-			local json=_ExpeditionPresentationUILogic.SnapshotJson
+			local json=self:ReadPort("presentationSnapshotJson") or ""
 			local snapshot=json~="" and _HttpService:JSONDecode(json) or {}
 			self._T.dispatchWarmRoster=_ExpeditionDispatchSelectionPolicyLogic:BuildRosterCharacters(snapshot)
 		end
@@ -391,26 +388,10 @@ script IllustratedLoadingLogic extends Logic
 		self.Elapsed += delta
 		self:TickStartupWarmup()
 		self:TickArtworkResolution(delta, _UILogic.ScreenWidth, _UILogic.ScreenHeight)
-		if self._T.initialLayoutPending then
-			local key=_UIViewportLayoutLogic.ViewportKey .. tostring(self.Root.UITransformComponent.UIScale)
-				.. tostring(self.Root.UITransformComponent.anchoredPosition)
-				.. tostring(self.Artwork.Entity.UITransformComponent.RectSize)
-				.. tostring(self.Artwork.Entity.UITransformComponent.anchoredPosition)
-			if key~=self._T.initialLayoutKey then
-				self._T.initialLayoutKey=key
-				self._T.initialLayoutStable=0
-			else
-				self._T.initialLayoutStable+=delta
-			end
+		if _UIViewportLayoutLogic.InitialLayoutPending then
 			if self.Elapsed>=30 then self:Cancel("TIMEOUT") return end
-			if not self.AssetsReady or self.ArtworkPending or self.ResolutionStable<0.4
-				or self._T.initialLayoutStable<0.5
-				or _UIViewportLayoutLogic.SettlePasses>0 then return end
-			self._T.initialLayoutPending=false
-			self.Canvas.GroupAlpha=1
-			self.StartupBlackout.Enable=false
-			self.StartupBlackoutCanvas.GroupAlpha=0
-			log("DE-LOADING INITIAL_LAYOUT_VISIBLE cut=true stable="..tostring(self._T.initialLayoutStable).." viewport="..key)
+			if not _UIViewportLayoutLogic:AdvanceInitialLoadingLayout(delta, self.AssetsReady,
+				self.ArtworkPending, self.ResolutionStable) then return end
 		end
 		if self.AssetsReady then self.VisibleElapsed += delta end
 		if self.Elapsed >= 30 then self:Cancel("TIMEOUT") return end
@@ -434,6 +415,7 @@ script IllustratedLoadingLogic extends Logic
 			end
 			if _UITransitionStatusLogic:IsBusy("STANDARD") or _UITransitionStatusLogic:IsBusy("STYLE") then return end
 			self.Revealing = true
+			_UIViewportLayoutLogic:StopLoadingLayout()
 			if self.Mode == "STARTUP" then self.StartupBlackout.Enable = true end
 			self:SetProgress(1)
 			log("DE-LOADING REVEAL mode=" .. self.Mode .. " theme=" .. self.Theme
@@ -473,6 +455,7 @@ script IllustratedLoadingLogic extends Logic
 		self.Generation += 1
 		self.Mode = ""
 		self.Ticket = ""
+		_UIViewportLayoutLogic:StopLoadingLayout()
 		self.Root.Enable = false
 		self.StartupBlackout.Enable = false
 		self.StartupBlackoutCanvas.GroupAlpha = 0

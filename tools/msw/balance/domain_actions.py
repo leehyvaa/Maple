@@ -274,7 +274,12 @@ def _initial_profile(adapter, case, owner, state, now, operation_id):
             product = catalog.FindShopProduct(catalog, "CASH_MONTHLY_PASS")
             if product is None:
                 return {"ok": False, "code": "MONTHLY_PRODUCT_UNAVAILABLE"}
-            result = commerce.ApplyMonthlyPurchaseState(commerce, data, core, product, operation_id, now)
+            if product["currencyKey"] != "world_coin" and commerce["ApplyMonthlyExtensionState"] is not None:
+                # Current catalog prices the pass in paid crystals; ownership is extended
+                # (with today's benefit) exactly like a crystal purchase, without charging.
+                result = commerce.ApplyMonthlyExtensionState(commerce, data, product, now)
+            else:
+                result = commerce.ApplyMonthlyPurchaseState(commerce, data, core, product, operation_id, now)
             if result["ok"] is not True:
                 return result
         balance_after = int(data["wallet"]["dimension_crystal"] or 0)
@@ -299,7 +304,8 @@ def _install_action_dependencies(adapter, case, application):
         "EngravingInheritanceLogic": ("PlayerInventorySupportLogic", "SkillGrowthRuleCatalogLogic", "SkillEquipmentApplicationLogic"),
         "FacilityJobApplicationLogic": ("CharacterLifecycleLogic", "CharacterLifecycleCatalogLogic", "FacilityTrainingDomainLogic",
                                           "FacilityJobDomainLogic", "FacilityJobPolicyLogic"),
-        "CommerceApplicationLogic": ("CommerceEntitlementDomainLogic", "CommerceShopPurchaseSupportLogic", "ResourceLedgerDomainLogic", "StarterPackageLogic"),
+        "CommerceApplicationLogic": ("CommerceEntitlementDomainLogic", "CommerceShopPurchaseSupportLogic", "ResourceLedgerDomainLogic", "StarterPackageLogic",
+                                     "CommerceShopPresentationLogic"),
         "ObjectiveProgressLogic": ("ObjectiveCatalogLogic", "ResourceLedgerDomainLogic", "ResourceLedgerSupportLogic",
                                     "ObjectiveProgressConditionSupportLogic", "ObjectiveProgressActivitySupportLogic"),
     }
@@ -310,10 +316,19 @@ def _install_action_dependencies(adapter, case, application):
             _complete_class(adapter, case, name)
     if application in {"FacilityJobApplicationLogic", "SkillEquipmentApplicationLogic", "EngravingInheritanceLogic"}:
         _load_selected(adapter, case, "ExpeditionProfileDomainLogic", {"ResolveDisplay"})
+        # The client snapshot's scout rules include clinic heal rules for every facility level.
+        clinic_rule = _authored_methods(adapter, "FacilityTrainingPolicyLogic", {"ResolveClinicJobRule"})
+        if clinic_rule:
+            _load_selected(adapter, case, "FacilityTrainingPolicyLogic", clinic_rule)
         _load_selected(adapter, case, "LeagueEmblemCatalogLogic", {
             "FailLoad", "ParseRows", "EnsureLoaded", "IsKnownEmblemId", "GetFallbackEmblemId"})
+    if application == "CommerceApplicationLogic" and any(
+            p.endswith("/StarterPackageDomainLogic.mlua") for p in adapter.snapshot.manifest["files"]):
+        # Shop snapshots list starter weapon choices; ClaimState's one-line `+=` loop does not transpile in the host.
+        _load_selected(adapter, case, "StarterPackageDomainLogic", {"WeaponChoices", "ApplyPurchase"})
     if application == "FacilityJobApplicationLogic":
-        _load_selected(adapter, case, "FacilityTrainingPolicyLogic", {"NormalizeCharacter", "GetPotentialGain"})
+        _load_selected(adapter, case, "FacilityTrainingPolicyLogic", {"NormalizeCharacter", "GetPotentialGain"}
+                       | _authored_methods(adapter, "FacilityTrainingPolicyLogic", {"ResolveClinicJobRule"}))
         _load_selected(adapter, case, "ClinicSlotPolicyLogic", {"BuildSlots", "FirstFree"})
         for name in ("PendingJobComponent", "CharacterMetaDomainLogic", "GameplayFactOutboxLogic"):
             _complete_class(adapter, case, name)
@@ -336,6 +351,8 @@ def _install_action_dependencies(adapter, case, application):
         _load_selected(adapter, case, "PlayerCoreDataComponent", {
             "GetExpeditionProfile", "GetExpeditionProgression"})
         _complete_class(adapter, case, "PlayerClientSnapshotProjectorLogic")
+        # The projector's resource view includes the paid/free crystal split.
+        _complete_class(adapter, case, "DimensionCrystalSplitLogic")
         _complete_class(adapter, case, "PlayerRunStateClientProjectionSupportLogic")
         for name in ("FacilityPromotionCatalogLogic", "FacilityStateDomainLogic", "FacilityJobDomainLogic",
                      "FacilityScoutPolicyLogic", "AvatarEquipmentAppearanceLogic", "HeadlessCombatUnitTargetLogic",
@@ -355,6 +372,17 @@ def _complete_class(adapter, case, name):
         if target[method] is None:
             adapter._authored._install_source_method(case, paths[0], name, method)
     return target
+
+
+def _authored_methods(adapter, name, methods):
+    """Keep only methods the snapshot's source declares; older snapshots predate some boundaries."""
+    import re
+    paths = [p for p in adapter.snapshot.manifest["files"] if p.endswith("/" + name + ".mlua")]
+    if len(paths) != 1:
+        return set()
+    text = (adapter.snapshot.root / paths[0]).read_text(encoding="utf-8-sig")
+    declared = set(re.findall(r"^\s*method\s+\w+\s+(\w+)\(", text, re.M))
+    return {method for method in methods if method in declared}
 
 
 def _load_selected(adapter, case, name, methods):

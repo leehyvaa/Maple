@@ -160,10 +160,17 @@ script SkillChoiceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OnBeginPlay()
-		-- Initializes skill choice ui logic and its owned runtime resources.
-		self:InitializeModeHandlers()
-		self:BindRetirementButtons()
+		method void OnBeginPlay()
+			-- Initializes skill choice ui logic and its owned runtime resources.
+			self:InitializeModeHandlers()
+			_SkillChoicePresentationSinkLogic:RegisterHandlers({
+				isLevelUpSummaryOpen = function()
+					return isvalid(self.ScreenRoot) and self.ScreenRoot.Enable and self.Mode == "LEVEL_UP_SUMMARY"
+				end,
+				openLevelUpSummary = function(payload) self:OpenLevelUpSummary(payload) end,
+				openSkillChoice = function(payload) self:Open(payload) end
+			})
+			self:BindRetirementButtons()
 		self.Handlers = {}
 		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
 		self.Handlers.general = self.GeneralButton.Entity:ConnectEvent(ButtonClickEvent, self.OnGeneral)
@@ -758,7 +765,7 @@ script SkillChoiceUILogic extends Logic
 		self.GeneralButton.Entity.Enable = true
 		self.InheritedButton.Entity.Enable = false
 		self.RejectButton.Entity.Enable = false
-		self.GeneralButton.Entity.TextGUIRendererComponent.Text = "계속"
+		self.GeneralButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.retirement.continue")
 		self.InheritedButton.Entity.TextGUIRendererComponent.Text = ""
 		self.RejectButton.Entity.TextGUIRendererComponent.Text = ""
 		for _, button in ipairs(self:GetSlotButtons()) do
@@ -778,9 +785,12 @@ script SkillChoiceUILogic extends Logic
 			row.Enable = candidate ~= nil
 			if candidate ~= nil then
 				local name = candidate.name ~= "" and candidate.name or self:DisplaySkillName(candidate.skillId)
-				row.TextGUIRendererComponent.Text = (candidate.source == "UNIQUE" and "고유" or "일반")
-					.. " · " .. tostring(candidate.legacyLevel) .. "등급 · " .. name
-					.. (not candidate.allowed and "\n" .. candidate.reason or index == self.RetirementIndex and "\n선택됨" or "")
+				row.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(candidate.source == "UNIQUE"
+					and "ui.skillchoice.retirement.source_unique" or "ui.skillchoice.retirement.source_general")
+					.. " · " .. string.format(_PresentationCopyCatalogLogic:Text("ui.skillchoice.retirement.grade"), tostring(candidate.legacyLevel))
+					.. " · " .. name
+					.. (not candidate.allowed and "\n" .. candidate.reason or index == self.RetirementIndex
+						and "\n" .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.retirement.selected_mark") or "")
 				row.ButtonComponent.Enable = candidate.allowed
 				row.SpriteGUIRendererComponent.Color = not candidate.allowed and Color(0.24, 0.24, 0.24, 1)
 					or index == self.RetirementIndex and Color(0.20, 0.42, 0.37, 1) or Color(0.12, 0.18, 0.23, 1)
@@ -910,9 +920,10 @@ script SkillChoiceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OnEndPlay()
-		-- Releases retirement button subscriptions and the shared popup resources.
-		for _, record in ipairs(self.RetirementHandlers) do
+		method void OnEndPlay()
+			-- Releases retirement button subscriptions and the shared popup resources.
+			_SkillChoicePresentationSinkLogic:RegisterHandlers(nil)
+			for _, record in ipairs(self.RetirementHandlers) do
 			if isvalid(record.entity) then record.entity:DisconnectEvent(ButtonClickEvent, record.eventHandler) end
 		end
 		self.RetirementHandlers = {}

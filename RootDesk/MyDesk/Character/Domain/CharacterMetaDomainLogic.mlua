@@ -539,7 +539,8 @@ script CharacterMetaDomainLogic extends Logic
 		local normalized, replaced = string.gsub(baseName or "", "^%s*(.-)%s*$", "%1")
 		local length = self:Utf8Length(normalized)
 		local minimumLength = _CharacterGenerationCatalogLogic:GetRuleInteger("BASE_NAME_MIN_LENGTH", 2)
-		local maximumLength = _CharacterGenerationCatalogLogic:GetRuleInteger("BASE_NAME_MAX_LENGTH", 12)
+		local maximumLength = _CharacterGenerationCatalogLogic:GetRuleInteger("BASE_NAME_MAX_LENGTH", 0)
+		if maximumLength < 1 then return "LOAD_NOT_READY" end
 		if minimumLength < 1 or maximumLength < minimumLength
 			or length < minimumLength or length > maximumLength then
 			return "NAME_LENGTH_INVALID"

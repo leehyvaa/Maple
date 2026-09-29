@@ -9,6 +9,8 @@ from mlua_test_harness import create_harness
 class SupportInquiryTests(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.load_class('DimensionCrystalSplitLogic')
+        self.h.load_class('OperatorProfileCodeLogic')
         self.lua = self.h.lua
         for name in ['MasterDataValueLogic', 'OperatorAccountInspectionLogic', 'SupportCaseEvidenceLogic', 'SupportInquiryPolicyLogic', 'SupportInquiryApplicationLogic', 'SupportDiagnosticLogic']:
             self.h.load_class(name)
@@ -216,7 +218,9 @@ class DetailedDiagnosticTests(unittest.TestCase):
 
 class EconomicEvidenceTests(unittest.TestCase):
     def setUp(self):
-        self.h=create_harness(); self.lua=self.h.lua
+        self.h=create_harness()
+        self.h.load_class('DimensionCrystalSplitLogic')
+        self.h.load_class('OperatorProfileCodeLogic'); self.lua=self.h.lua
         for name in ['PlayerResourceSupportLogic','CommerceEntitlementDomainLogic','CommerceShopPurchaseSupportLogic']:
             self.h.load_class(name)
 
@@ -251,6 +255,7 @@ class EconomicEvidenceTests(unittest.TestCase):
 class InquiryStorageTests(unittest.TestCase):
     def setUp(self):
         self.h=create_harness()
+        self.h.load_class('OperatorProfileCodeLogic')
         self.lua=self.h.lua
         self.h.load_class('SupportInquiryPolicyLogic')
         self.h.load_class('SupportInquiryStorageLogic')

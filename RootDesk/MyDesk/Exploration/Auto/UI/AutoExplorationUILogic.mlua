@@ -63,9 +63,9 @@ script AutoExplorationUILogic extends Logic
 
 	property string SelectedDirective = "BOSS"
 
-	property string SelectedStrategyRuid = "c2660e96661c4a6e8dc8eaa17eb0655c"
+	property string SelectedStrategyRuid = ""
 
-	property string UnselectedStrategyRuid = "50426b5b1ee44bc5a1c10355b0e9ad03"
+	property string UnselectedStrategyRuid = ""
 
 	property any StrategySelection = nil
 	property table MutationDifficulty = nil
@@ -152,9 +152,43 @@ script AutoExplorationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OnBeginPlay()
-		_AutoExplorationUIViewBindingLogic:Bind(self)
-		-- Initializes auto exploration ui logic and its owned runtime resources.
+		method void OnBeginPlay()
+		-- UI-BINDING-APPLY:BEGIN
+		-- The view owns its properties; the resolver only returns UUID-backed references.
+		local bindings = _AutoExplorationUIViewBindingLogic:Resolve()
+		if bindings.ScreenRoot ~= nil then self.ScreenRoot = bindings.ScreenRoot end
+		if bindings.DispatchPanel ~= nil then self.DispatchPanel = bindings.DispatchPanel end
+		if bindings.WaitingPanel ~= nil then self.WaitingPanel = bindings.WaitingPanel end
+		if bindings.CompletePanel ~= nil then self.CompletePanel = bindings.CompletePanel end
+		if bindings.ReplayPanel ~= nil then self.ReplayPanel = bindings.ReplayPanel end
+		if bindings.CloseButton ~= nil then self.CloseButton = bindings.CloseButton end
+		if bindings.MonsterHuntButton ~= nil then self.MonsterHuntButton = bindings.MonsterHuntButton end
+		if bindings.BalanceButton ~= nil then self.BalanceButton = bindings.BalanceButton end
+		if bindings.TreasureButton ~= nil then self.TreasureButton = bindings.TreasureButton end
+		if bindings.BossButton ~= nil then self.BossButton = bindings.BossButton end
+		if bindings.PartyHuntButton ~= nil then self.PartyHuntButton = bindings.PartyHuntButton end
+		if bindings.FarmToggleButton ~= nil then self.FarmToggleButton = bindings.FarmToggleButton end
+		if bindings.HuntTokenButton ~= nil then self.HuntTokenButton = bindings.HuntTokenButton end
+		if bindings.AvoidTokenButton ~= nil then self.AvoidTokenButton = bindings.AvoidTokenButton end
+		if bindings.CooperateTokenButton ~= nil then self.CooperateTokenButton = bindings.CooperateTokenButton end
+		if bindings.DispatchButton ~= nil then self.DispatchButton = bindings.DispatchButton end
+		if bindings.RefreshButton ~= nil then self.RefreshButton = bindings.RefreshButton end
+		if bindings.ClaimButton ~= nil then self.ClaimButton = bindings.ClaimButton end
+		if bindings.CancelButton ~= nil then self.CancelButton = bindings.CancelButton end
+		if bindings.ReturnButton ~= nil then self.ReturnButton = bindings.ReturnButton end
+		if bindings.ReplayNextButton ~= nil then self.ReplayNextButton = bindings.ReplayNextButton end
+		if bindings.ReplaySkipButton ~= nil then self.ReplaySkipButton = bindings.ReplaySkipButton end
+		if bindings.ReplaySpeed1Button ~= nil then self.ReplaySpeed1Button = bindings.ReplaySpeed1Button end
+		if bindings.ReplaySpeed2Button ~= nil then self.ReplaySpeed2Button = bindings.ReplaySpeed2Button end
+		if bindings.ReplaySpeed4Button ~= nil then self.ReplaySpeed4Button = bindings.ReplaySpeed4Button end
+		if bindings.DirectiveText ~= nil then self.DirectiveText = bindings.DirectiveText end
+		if bindings.WaitingText ~= nil then self.WaitingText = bindings.WaitingText end
+		if bindings.CompleteText ~= nil then self.CompleteText = bindings.CompleteText end
+		if bindings.ReplayText ~= nil then self.ReplayText = bindings.ReplayText end
+		-- UI-BINDING-APPLY:END
+			self.SelectedStrategyRuid = _PresentationAssetCatalogLogic:GetRuid("UI.AUTO_STRATEGY.SELECTED")
+			self.UnselectedStrategyRuid = _PresentationAssetCatalogLogic:GetRuid("UI.AUTO_STRATEGY.AVAILABLE")
+			-- Initializes auto exploration ui logic and its owned runtime resources.
 		self:InitializePresentationCache()
 		self.Handlers = {}
 		_StrategyPlanSelectionLogic:EnsureSelection(self)
@@ -337,7 +371,7 @@ script AutoExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string FormatThreeLevelReport(table report)
 		-- Formats the current report after discarding retired fields in older payloads.
-		_DungeonResultReportLogic:PruneRetiredFields(report)
+		_DungeonResultReportPresentationLogic:PruneRetiredFields(report)
 		if report == nil or report.summary == nil then
 			return ""
 		end
@@ -481,9 +515,10 @@ script AutoExplorationUILogic extends Logic
 	method void ApplyRivalTargetAvailability(ButtonComponent button, string labelKey, boolean available)
 		-- Empty public rival lists cannot cycle; make that state explicit instead of accepting no-op clicks.
 		if not isvalid(button) then return end
-		button.Enable = available
-		if not available then
-			self:SetButtonText(button, _PresentationCopyCatalogLogic:Text(labelKey) .. "대상 없음")
+			button.Enable = available
+			if not available then
+				self:SetButtonText(button, _PresentationCopyCatalogLogic:Text(labelKey)
+					.. _PresentationCopyCatalogLogic:Text("ui.auto.070"))
 		end
 	end
 
@@ -553,7 +588,7 @@ script AutoExplorationUILogic extends Logic
 		log("DE-AUTO START_REQUEST_SENT action=" .. actionId
 			.. " squad=" .. tostring(self.SelectedSquadId)
 			.. " dungeon=" .. tostring(self.SelectedDungeonId))
-		local planJson = _StrategyPlanSelectionLogic:EncodePlanJson(self)
+		local planJson = _StrategyPlanSelectionLogic:EncodePlanJson(_StrategyPlanSelectionLogic:EnsureSelection(self), self.MutationDifficulty)
 		_GameRequestBridgeExplorationLogic:RequestStartAutoExploration(bridge, self.SelectedSquadId,
 			self.SelectedDungeonId,
 			planJson, _SupportDiagnosticLogic:BeginRequest("StartAuto", actionId, "DUNGEON", self.SelectedDungeonId))
@@ -617,12 +652,12 @@ script AutoExplorationUILogic extends Logic
 			return _PresentationCopyCatalogLogic:Text("ui.auto.055")
 		elseif code == "AUTO_SLOT_FULL" then
 			return _PresentationCopyCatalogLogic:Text("ui.auto.056")
-		elseif code == "VERSION_CONFLICT" then
-			return _PresentationCopyCatalogLogic:Text("ui.auto.057")
-		elseif code == "AUTO_JOB_ACTIVE" then
-			return "남아 있는 자동 탐험을 확인하고 있습니다. 결과를 받은 뒤 다시 파견해 주세요."
-		elseif code == "AUTO_ENCOUNTER_RESOLVE_FAILED" then
-			return "탐험 처리가 중단되었습니다. 결과 받기를 눌러 기존 탐험을 다시 처리해 주세요."
+			elseif code == "VERSION_CONFLICT" then
+				return _PresentationCopyCatalogLogic:Text("ui.auto.057")
+			elseif code == "AUTO_JOB_ACTIVE" then
+				return _PresentationCopyCatalogLogic:Text("ui.auto.071")
+			elseif code == "AUTO_ENCOUNTER_RESOLVE_FAILED" then
+				return _PresentationCopyCatalogLogic:Text("ui.auto.072")
 		elseif code == "ENERGY_EMPTY" or code == "REWARD_CHARGE_EMPTY" then
 			return _PresentationCopyCatalogLogic:Text("ui.manual.152")
 		end

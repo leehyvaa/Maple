@@ -8,12 +8,100 @@ script PlayerBootstrapLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Connects entry/leave handling and repairs already-present Player Entities for Maker play startup.
+		_AccountLoginHookRegistryLogic:RegisterOrdered("EPHEMERAL_EXPLORATION", 50,
+			function(owner) self:RecoverEphemeralExplorationOnLogin(owner) end)
 		self.UserEnterHandler = _UserService:ConnectEvent(UserEnterEvent, self.OnUserEnter)
 		self.UserLeaveHandler = _UserService:ConnectEvent(UserLeaveEvent, self.OnUserLeave)
 		for _, playerEntity in ipairs(_UserService.UserEntities.Values) do
 			self:EnsurePlayerFoundation(playerEntity)
 		end
 		log("DE-PH1 BOOTSTRAP_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RecoverEphemeralExplorationOnLogin(Entity owner)
+		-- A new Player Entity never receives the old runtime. Recover only durable settlement drafts; abandon ACTIVE headers.
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		local runState = owner:GetComponent("script.PlayerRunStateComponent")
+		---@type PendingJobComponent
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local player = owner.PlayerComponent
+		if manager == nil or runState == nil or pending == nil or characters == nil or player == nil then
+			if manager ~= nil then manager:FailLoad("EPHEMERAL_LOGIN_DOMAIN_MISSING") end
+			return
+		end
+		local manual = runState:GetData()
+		if runState.IsEphemeralHeader ~= nil and runState:IsEphemeralHeader(manual)
+			and (manual.run.settlementDraftStorageKey or "") ~= "" and manual.state ~= "CLAIMED" then
+			local result = _ExplorationSettlementApplicationLogic:ClaimManual(owner, player.ProfileCode,
+				manual.run.runId, manual.version or 0, "login-settle:" .. manual.run.runId)
+			if not result.ok and result.code ~= "BLOCKED_USER_CHOICE" then
+				log_error("DE-EPHEMERAL LOGIN_MANUAL_SETTLEMENT_FAILED run=" .. tostring(manual.run.runId)
+					.. " code=" .. tostring(result.code))
+				manager:FailLoad("EPHEMERAL_SETTLEMENT_RECOVERY_FAILED")
+				return
+			end
+			if result.ok then _LeagueApplicationLogic:SettleMatch(owner, manual.run.runId, {}, "login-settle:" .. manual.run.runId) end
+		end
+		local pendingData = pending:CreateWorkingCopy()
+		for _, job in pairs(pendingData ~= nil and pendingData.jobs or {}) do
+				if _PendingJobSupportLogic:SupportIsEphemeralAutoHeader(job)
+				and (job.settlementDraftStorageKey or "") ~= "" and job.state ~= "SETTLEMENT" then
+				local result = _ExplorationSettlementApplicationLogic:ClaimAuto(owner, job.snapshot.squadId, job.jobId,
+					"login-settle:" .. job.jobId)
+				if not result.ok and result.code ~= "BLOCKED_USER_CHOICE" then
+					log_error("DE-EPHEMERAL LOGIN_AUTO_SETTLEMENT_FAILED run=" .. tostring(job.jobId)
+						.. " code=" .. tostring(result.code))
+					manager:FailLoad("EPHEMERAL_SETTLEMENT_RECOVERY_FAILED")
+					return
+				end
+				local claimed = result.ok and type(result.payloadJson) == "string" and result.payloadJson ~= ""
+					and _HttpService:JSONDecode(result.payloadJson) or nil
+				if type(claimed) == "table" and type(claimed.job) == "table" then
+					_LeagueApplicationLogic:SettleAutoMatch(owner, job.jobId, claimed.job, "login-settle:" .. job.jobId)
+				end
+			end
+		end
+		if not manager.LoadComplete or not manager.LoadSucceeded then return end
+		local work = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = runState, domainKey = _PersistenceDomainRegistryLogic.ActiveRunKey },
+			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey } })
+		if not work.ok then manager:FailLoad("EPHEMERAL_LOGIN_CLEANUP_BEGIN_FAILED"); return end
+		local manualCleanup = runState.PrepareEphemeralDisconnectAbandon ~= nil
+			and runState:PrepareEphemeralDisconnectAbandon() or { ok = true, changed = false }
+		if not manualCleanup.ok then
+			_PersistenceUnitOfWorkLogic:Rollback(work)
+			manager:FailLoad("EPHEMERAL_LOGIN_MANUAL_CLEANUP_FAILED")
+			return
+		end
+			local autoCleanup = _PendingJobSupportLogic:SupportPrepareEphemeralDisconnectAbandon(pending:BuildSupportHandle())
+		if not autoCleanup.ok then
+			_PersistenceUnitOfWorkLogic:Rollback(work)
+			manager:FailLoad("EPHEMERAL_LOGIN_AUTO_CLEANUP_FAILED")
+			return
+		end
+		if manualCleanup.changed and manualCleanup.runId ~= nil and manualCleanup.runId ~= "" then
+			characters:ClearRunLock(manualCleanup.runId)
+		end
+		for _, item in ipairs(autoCleanup.removed or {}) do
+			if item.legacy == true and (item.jobId or "") ~= "" then characters:ClearRunLock(item.jobId) end
+		end
+		if manualCleanup.changed or autoCleanup.changed then
+			local committed = _PersistenceUnitOfWorkLogic:Commit(work,
+				{ reason = "EPHEMERAL_LOGIN_ABANDON", forceSave = false })
+			if not committed.ok then manager:FailLoad("EPHEMERAL_LOGIN_CLEANUP_SAVE_FAILED"); return end
+			log("DE-EPHEMERAL LOGIN_ACTIVE_ABANDONED manual=" .. tostring(manualCleanup.changed == true)
+				.. " legacyManual=" .. tostring(manualCleanup.legacy == true)
+				.. " auto=" .. tostring(#(autoCleanup.removed or {})))
+		else
+			_PersistenceUnitOfWorkLogic:Rollback(work)
+		end
+		local league = _LeagueApplicationLogic:ResolveEntryAfterAbandon(owner, manualCleanup, autoCleanup, true)
+		if not league.ok then
+			log_warning("DE-LEAGUE LOGIN_ENTRY_RESOLVE_FAILED code=" .. tostring(league.code))
+		end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -39,16 +127,38 @@ script PlayerBootstrapLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void OnUserLeave(UserLeaveEvent event)
 		-- UserLeaveEvent keeps the Player Entity alive until this handler returns.
+		_DialogFlowLogic:Cancel(event.UserId)
+		_OperatorPlayerDetailLogic:ReleaseUser(event.UserId)
+		_OperatorPlayerDirectoryLogic:ReleaseUser(event.UserId)
 		local playerEntity = _UserService:GetUserEntityByUserId(event.UserId)
 		if not isvalid(playerEntity) then
 			return
 		end
-		local bridge = playerEntity:GetComponent("script.GameRequestBridgeComponent")
-		if bridge ~= nil then bridge:ReleaseRequestState() end
+		if playerEntity.PlayerComponent ~= nil then
+			_OperatorAccountAuditStorageLogic:ReleaseProfile(playerEntity.PlayerComponent.ProfileCode)
+		end
+		_PlayerRequestBridgeBootstrapSupportLogic:Release(playerEntity)
 		local coordinator = playerEntity:GetComponent("script.PlayerSaveCoordinatorComponent")
 		if coordinator ~= nil then
-			coordinator:FlushOnLeave()
+			coordinator:FlushOnLeave(self:BuildLeaveLeagueHooks(playerEntity))
 		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildLeaveLeagueHooks(Entity playerEntity)
+		-- The leave flush reports settled/abandoned runs; league scoring is applied here so persistence
+		-- never depends on League. Each hook runs before the single USER_LEAVE write.
+		return {
+			manualSettled = function(runId)
+				_LeagueApplicationLogic:SettleMatch(playerEntity, runId, {}, "leave-settle:" .. runId)
+			end,
+			autoSettled = function(jobId, job)
+				_LeagueApplicationLogic:SettleAutoMatch(playerEntity, jobId, job, "leave-settle:" .. jobId)
+			end,
+			abandoned = function(manual, auto)
+				return _LeagueApplicationLogic:ResolveEntryAfterAbandon(playerEntity, manual, auto, false)
+			end,
+		}
 	end
 
 	@ExecSpace("ServerOnly")
@@ -106,62 +216,8 @@ script PlayerBootstrapLogic extends Logic
 		if playerEntity:GetComponent("script.PlayerDBManagerComponent") == nil then
 			playerEntity:AddComponent("script.PlayerDBManagerComponent")
 		end
-		if not _PersistenceRuntimePolicyCatalogLogic:EnsureLoaded() then
-			log_error("DE-SECURITY RATE_LIMITS_BLOCKED entity=" .. playerEntity.Id
-				.. " code=" .. tostring(_PersistenceRuntimePolicyCatalogLogic:GetLastErrorCode()))
-			return
-		end
-		if playerEntity:GetComponent("script.GameRequestBridgeComponent") == nil then
-			playerEntity:AddComponent("script.GameRequestBridgeComponent")
-		end
-		
-		local bridge = playerEntity:GetComponent("script.GameRequestBridgeComponent")
-		bridge.SecurityReady = false
-		if not self:ConfigureBridgeRateLimits(playerEntity) then
-			return
-		end
-		
-		bridge.SecurityReady = true
+		if not _PlayerRequestBridgeBootstrapSupportLogic:Ensure(playerEntity) then return end
 		log("DE-PH3 PLAYER_COMPONENTS_READY entity=" .. playerEntity.Id .. " domains=13")
-	end
-
-	@ExecSpace("ServerOnly")
-	method boolean ConfigureBridgeRateLimits(Entity playerEntity)
-		-- Registers Logic-owned Request* RPC rate limits. Request methods live on bridge Logic
-		-- scripts, so Component-targeted limits reject functionName with LEA-3005.
-		if self._T.rateLimitsReady == true then return true end
-		local specs = _PersistenceRuntimePolicyCatalogLogic:GetRequestRateLimitSpecs()
-		if specs == nil or #specs < 1 then
-			log_error("DE-SECURITY RATE_LIMITS_BLOCKED entity=" .. playerEntity.Id
-				.. " code=" .. tostring(_PersistenceRuntimePolicyCatalogLogic:GetLastErrorCode()))
-			return false
-		end
-		-- Validate the entire mapping before registering anything.
-		for _, spec in ipairs(specs) do
-			local logicName = _PersistenceRuntimePolicyCatalogLogic:GetRequestBridgeLogicName(spec.functionName)
-			if logicName == nil or logicName == "" then
-				log_error("DE-SECURITY RATE_LIMITS_BLOCKED entity=" .. playerEntity.Id
-					.. " function=" .. tostring(spec.functionName) .. " code=LOGIC_UNMAPPED")
-				return false
-			end
-		end
-		local configured = pcall(function()
-			_RateLimitService:SetTotalServerFunctionRateLimit(
-				_PersistenceRuntimePolicyCatalogLogic:GetInteger("RPC_TOTAL_MAX_CALLS"),
-				_PersistenceRuntimePolicyCatalogLogic:GetInteger("RPC_TOTAL_REFILL_PER_SECOND"))
-			for _, spec in ipairs(specs) do
-				_RateLimitService:SetServerFunctionRateLimitForLogic(
-					_PersistenceRuntimePolicyCatalogLogic:GetRequestBridgeLogicName(spec.functionName),
-					spec.functionName, spec.maxCalls, spec.refillPerSecond)
-			end
-		end)
-		if not configured then
-			log_error("DE-SECURITY RATE_LIMITS_BLOCKED code=REGISTRATION_FAILED")
-			return false
-		end
-		self._T.rateLimitsReady = true
-		log("DE-SECURITY RATE_LIMITS_READY entity=" .. playerEntity.Id .. " functions=" .. tostring(#specs))
-		return true
 	end
 
 end

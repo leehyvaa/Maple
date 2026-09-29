@@ -65,11 +65,14 @@ script SkillSelectionPolicyLogic extends Logic
 		local resolved = _SkillDefinitionCatalogLogic:ResolveRetiredSlotSkill(skillId, {})
 		local skill = _MonsterSkillCatalogLogic:Get(resolved)
 		if skill == nil then return "" end
-		if skill.grade ~= "ULTIMATE" and _SkillLoadoutPolicyLogic:PlacementGrade(skill) ~= "ULTIMATE" then return resolved end
+		local grade = skill.grade ~= "ULTIMATE" and skill.grade or "LEGENDARY"
+		if skill.grade ~= "ULTIMATE" and _SkillLoadoutPolicyLogic:PlacementGrade(skill) ~= "ULTIMATE"
+			and not _DungeonContentRepositoryLogic:IsTierBossMonster(skill.monsterId or "") then return resolved end
 		local pool = {}
-		for _, id in ipairs(_SkillDefinitionCatalogLogic:GetSkillIdsByGrade("LEGENDARY")) do
+		for _, id in ipairs(_SkillDefinitionCatalogLogic:GetSkillIdsByGrade(grade)) do
 			local candidate = _MonsterSkillCatalogLogic:Get(id)
-			if candidate ~= nil and _SkillLoadoutPolicyLogic:PlacementGrade(candidate) ~= "ULTIMATE" then
+			if candidate ~= nil and _SkillLoadoutPolicyLogic:PlacementGrade(candidate) ~= "ULTIMATE"
+				and not _DungeonContentRepositoryLogic:IsTierBossMonster(candidate.monsterId or "") then
 				table.insert(pool, id)
 			end
 		end
@@ -97,9 +100,28 @@ script SkillSelectionPolicyLogic extends Logic
 		for _, offer in pairs(pending ~= nil and pending.offersById or {}) do
 			if type(offer) == "table" and offer.state == "SKILL_CHOICE" and offer.result ~= nil then
 				local result = offer.result
+				local used, resolvedByPrevious = {}, {}
+				local resolveCandidate = function(previous)
+					if previous == "" then return "" end
+					if resolvedByPrevious[previous] ~= nil then return resolvedByPrevious[previous] end
+					local resolved = self:ResolveLevelUpSkillId(previous)
+					if resolved ~= "" and used[resolved] then
+						local skill = _MonsterSkillCatalogLogic:Get(resolved)
+						for _, id in ipairs(_SkillDefinitionCatalogLogic:GetSkillIdsByGrade(skill.grade)) do
+							local candidate = _MonsterSkillCatalogLogic:Get(id)
+							if not used[id] and candidate.kind == skill.kind
+								and _SkillLoadoutPolicyLogic:PlacementGrade(candidate) ~= "ULTIMATE"
+								and not _DungeonContentRepositoryLogic:IsTierBossMonster(candidate.monsterId or "") then
+								resolved = id break
+							end
+						end
+					end
+					if resolved ~= "" then used[resolved] = true resolvedByPrevious[previous] = resolved end
+					return resolved
+				end
 				for _, key in ipairs({ "generalSkillId", "generalSkillId2" }) do
 					local previous = result[key] or ""
-					local resolved = self:ResolveLevelUpSkillId(previous)
+					local resolved = resolveCandidate(previous)
 					if resolved ~= "" and previous ~= resolved then result[key] = resolved changed = true end
 				end
 				local inherited = result.inheritedSkillId or ""
@@ -108,7 +130,7 @@ script SkillSelectionPolicyLogic extends Logic
 					result.inheritedSkillId = resolvedInherited changed = true
 				end
 				for index, previous in ipairs(result.generalSkillCandidates or {}) do
-					local resolved = self:ResolveLevelUpSkillId(previous)
+					local resolved = resolveCandidate(previous)
 					if resolved ~= "" and previous ~= resolved then
 						result.generalSkillCandidates[index] = resolved changed = true
 					end
@@ -129,9 +151,13 @@ script SkillSelectionPolicyLogic extends Logic
 			or not _SkillGrowthRuleCatalogLogic:EnsureLoaded() then return {} end
 		context = context or _SkillLoadoutPolicyLogic:BuildCharacterContext(character)
 		local pool = {}
-		for _, skillId in ipairs(_MonsterSkillCatalogLogic:GetIds()) do
+		for _, skillId in ipairs(_MonsterSkillCatalogLogic:GetAcquisitionIds()) do
 			local skill = _MonsterSkillCatalogLogic:Get(skillId)
-			if skill ~= nil and skill.grade == grade and _SkillLoadoutPolicyLogic:PlacementGrade(skill) ~= "ULTIMATE"
+			-- Level-up offers normal/elite and normal-boss skills only: hidden and dimensional boss skills
+			-- (their representative and graded tier skills) are drop-only; reserve rows are acquisition-disabled.
+			local levelUpSource = skill ~= nil and skill.tierGrade == nil
+				and not _DungeonContentRepositoryLogic:IsTierBossMonster(skill.monsterId or "")
+			if levelUpSource and skill.grade == grade and _SkillLoadoutPolicyLogic:PlacementGrade(skill) ~= "ULTIMATE"
 				and not _SkillLoadoutPolicyLogic:HasSkill(character, skillId, "") then
 				local eligibility = _SkillLoadoutPolicyLogic:MeetsRequirements(character, skillId, context)
 				if eligibility.ok and _SkillLoadoutPolicyLogic:HasSlotForSkill(character, eligibility.skill) then

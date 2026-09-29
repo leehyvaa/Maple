@@ -6,6 +6,18 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 	property table RivalPresentationCache = nil
 
 	@ExecSpace("ClientOnly")
+	method string MutationName(table environment)
+		-- Resolves mutable player-language copy only on the client, using the frozen difficulty config.
+		local mutation = environment ~= nil and environment.weeklyMutation or nil
+		if mutation == nil then return _PresentationCopyCatalogLogic:Text("ui.manual.052") end
+		if mutation.id == "MUTATION" and type(environment.mutationDifficulty) == "table" then
+			return string.format(_PresentationCopyCatalogLogic:Text("ui.manual.mutation.display_name"),
+				tostring(_MutationDifficultyPolicyLogic:ComputeTotalScore(environment.mutationDifficulty)))
+		end
+		return _PresentationCopyCatalogLogic:ContentText("modifier", mutation.id, mutation.displayName or mutation.id or "")
+	end
+
+	@ExecSpace("ClientOnly")
 	method table BuildLocalRivalPresentation(string runId, string partyId, string sourceKind)
 		-- Generates and caches cosmetic-only rival identity locally for the lifetime of one dungeon run.
 		local sessionId = runId or ""
@@ -188,6 +200,7 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 			TRAP = _PresentationCopyCatalogLogic:Text("ui.manual.075"),
 			REST = _PresentationCopyCatalogLogic:Text("ui.manual.076"),
 				EVENT = _PresentationCopyCatalogLogic:Text("ui.manual.077"),
+				ALTAR = _PresentationCopyCatalogLogic:Text("event.altar.title"),
 				PORT = _PresentationCopyCatalogLogic:Text("ui.manual.078"),
 				ELITE = _PresentationCopyCatalogLogic:Text("ui.manual.079"),
 			BOSS_GATE = _PresentationCopyCatalogLogic:Text("ui.manual.080"),
@@ -387,6 +400,9 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 				wasVisited = wasVisited, discoveredType = discoveredType,
 				eroded = _DimensionalInvasionDomainLogic:IsEroded(manual, nodeId),
 				typeLabel = self:BuildNodeDisplayTypeLabel(manual, nodeId, discoveredType),
+				altarFlashTick = manual.environment ~= nil and manual.environment.hiddenBossHealth ~= nil
+					and manual.environment.hiddenBossHealth.summonNodeId == nodeId
+					and (manual.environment.hiddenBossHealth.spawnFlashTick or 0) or 0,
 				bossVisible = bossVisible, bossTier = bossHealth.tier,
 				bossHpPercent = bossHealth.hpPercent, bossDefeated = bossHealth.defeated,
 				bossHpText = bossVisible and (tostring(bossHealth.hpPercent) .. "%") or "" })
@@ -491,10 +507,7 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 					appearance = presentation ~= nil and presentation.appearance or nil,
 				isUser = isUser })
 		end
-		local mutation = manual.environment.weeklyMutation
-		result.mutationName = mutation ~= nil
-			and _PresentationCopyCatalogLogic:ContentText("modifier", mutation.id, mutation.displayName or mutation.id)
-			or result.mutationName
+		result.mutationName = self:MutationName(manual.environment)
 		return result
 	end
 
@@ -677,6 +690,13 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 			second = _PresentationCopyCatalogLogic:Text("ui.manual.089")
 			firstVisible = true
 			firstEnabled = true
+		elseif nodeType == "ALTAR" then
+			local altarStatus = party ~= nil and party.currentNodeFunction or nil
+			if altarStatus ~= nil and altarStatus.available == true then
+				first = _PresentationCopyCatalogLogic:Text("ui.manual.094")
+				firstVisible = true
+				firstEnabled = true
+			end
 		elseif nodeType == "EVENT" and not self:IsCurrentNodeConsumed(manual) then
 			first = _PresentationCopyCatalogLogic:Text("ui.manual.094")
 			second = _PresentationCopyCatalogLogic:Text("ui.manual.089")
@@ -781,7 +801,7 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 			if nodeType == "EVENT" and self:IsCurrentEventPending(manual) then
 				return { command = "EVENT_CHOICE", argument = "INVESTIGATE" }
 			end
-			if nodeType == "EVENT" then
+			if nodeType == "EVENT" or nodeType == "ALTAR" then
 				return { command = "USE_NODE", argument = "" }
 			end
 			if nodeType == "TREASURE" then

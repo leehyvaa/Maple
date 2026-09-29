@@ -66,7 +66,7 @@ class GameplayDomainReviewCombatRangeRegression(unittest.TestCase):
                 end,
                 GetString=function() return 'MONSTER' end,
             }
-            _CombatSpatialCatalogLogic = {GetInteger=function() return 1 end}
+            _CombatSpatialCatalogLogic = { GetDeploymentRules=function() return authoredCombatDeployment end,GetInteger=function() return 1 end}
 
             local function unit(id, team)
                 return {id=id, team=team, alive=true, hp=1, state='IDLE',
@@ -132,8 +132,10 @@ class GameplayDomainReviewCombatLivenessRegression(unittest.TestCase):
         for name in (
             "HeadlessCombatActionLogic", "HeadlessCombatEffectLogic", "HeadlessCombatResultLogic",
             "PlacementCombatGridLogic", "CombatColliderLogic", "HeadlessCombatTargetSelectionLogic",
-            "HeadlessCombatDamageResolutionLogic", "CombatFormulaLogic", "PlacementCombatManaLogic",
-            "FixedPointMathLogic", "UniqueSkillEvolutionCombatLogic",
+            "HeadlessCombatDamageResolutionLogic", "HeadlessCombatVitalEffectLogic", "HeadlessCombatHitPipelineLogic",
+            "CombatFormulaLogic", "CombatElementKeyLogic", "PlacementCombatManaLogic",
+            "CombatManaStateLogic", "UniqueSkillEffectPolicyLogic", "UniqueSkillEvolutionRuntimeDomainLogic",
+            "FixedPointMathLogic", "UniqueSkillEvolutionCombatLogic", "MonsterSkillCombatLogic", "MonsterSkillPassiveLogic",
         ):
             self.h.load_class(name)
         self.h.load_class("HeadlessCombatUnitTargetLogic", {"GetUnitById", "PickByRule"})
@@ -160,6 +162,7 @@ class GameplayDomainReviewCombatLivenessRegression(unittest.TestCase):
                 method: lambda _, key, data=values: data[key],
             })
         self.lua.execute("""
+            _CombatSpatialCatalogLogic.GetDeploymentRules=function() return authoredCombatDeployment end
             function makeUnit(id, team, cell, index, hp)
                 local point = _PlacementCombatGridLogic:Cell(cell)
                 local basic = {id='BASIC', targetRule='NEAREST', cooldownTicks=20,

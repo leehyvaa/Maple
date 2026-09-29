@@ -4,16 +4,16 @@ script OperatorWorkbenchReadLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table Get(string userId)
 		-- Entry facts for the operator shell. This does not read player accounts.
-		local actor = _OperatorAccountAuditStorageLogic:ResolveActor(userId)
+		local actor = _OperatorActorIdentitySupportLogic:ResolveActor(userId)
 		if not actor.ok then return actor end
 		if not _OperatorAuthorizationLogic:HasCapability(userId, "OPERATOR_READ") then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
 		local flagIds = { "OPERATOR_CONSOLE_ENABLED", "OPERATOR_PLAYER_DIRECTORY_ENABLED", "OPERATOR_ASSET_RECLAIM_ENABLED", "OPERATOR_COMPENSATION_MAIL_ENABLED" }
 		local features = {}
 		for _, flagId in ipairs(flagIds) do
-			local enabled = _OperatorAccountFieldCatalogLogic:FeatureOn(flagId)
+			local enabled = _OperatorFeatureGateSupportLogic:IsEnabled(flagId)
 			table.insert(features, { flagId = flagId, enabled = enabled, reason = enabled and "ON" or "FEATURE_DISABLED" })
 		end
-		log("DE-OPS WORKBENCH actor=" .. actor.profileCode)
+		log("DE-OPS WORKBENCH authorized=true")
 		return { ok = true, code = "OK", environment = Environment:IsPublishedPlay() and "PUBLISHED" or "MAKER",
 			serverNowUtcMs = _UtcSchedulePolicyLogic:NowUtcMs(),
 			actor = { profileCode = actor.profileCode, displayName = actor.displayName },
@@ -24,3 +24,4 @@ script OperatorWorkbenchReadLogic extends Logic
 			previewTtlMs = _OperatorAccountFieldCatalogLogic:PreviewTtlMs() }
 	end
 end
+

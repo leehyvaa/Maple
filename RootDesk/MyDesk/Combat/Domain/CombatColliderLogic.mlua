@@ -48,6 +48,13 @@ script CombatColliderLogic extends Logic
 		if source == nil or target == nil or not target.alive then
 			return false
 		end
+		if source.bossCombatMode == "SHARED_BOSS" or target.bossCombatMode == "SHARED_BOSS" then
+			if _SharedBossCombatPolicyLogic ~= nil
+				and not _SharedBossCombatPolicyLogic:IsAlly(source, target)
+				and not _SharedBossCombatPolicyLogic:IsHostile(source, target) then
+				return false
+			end
+		end
 		if source.cell ~= nil then
 			if source.team == target.team then return true end
 			local q, r = source.gridQ - target.gridQ, source.gridR - target.gridR
@@ -146,7 +153,13 @@ script CombatColliderLogic extends Logic
 		if source.cell ~= nil then
 			local targets = {}
 			for _, candidate in ipairs(units) do
-				if candidate.alive and candidate.team == desiredTeam and candidate.cell == projectile.landingCell then
+				local accept = candidate.alive and candidate.team == desiredTeam and candidate.cell == projectile.landingCell
+				if accept and _SharedBossCombatPolicyLogic ~= nil and source.bossCombatMode == "SHARED_BOSS" then
+					local bound = projectile.boundPartyId or ""
+					if bound ~= "" and (candidate.partyId or "") ~= bound then accept = false end
+					if accept and not _SharedBossCombatPolicyLogic:IsHostile(source, candidate) then accept = false end
+				end
+				if accept then
 					table.insert(targets, candidate)
 				end
 			end

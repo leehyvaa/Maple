@@ -28,7 +28,8 @@ REFERENCE_FIELDS = {
 def analytics_reference(secret, scope, value):
     if value is None or value == '':
         return value
-    return 'ref:' + subject_key(secret, canonical(['reference-v1', scope]), str(value))
+    # Full 64-character digest also fits the catalog's character/connection IDs.
+    return subject_key(secret, canonical(['reference-v1', scope]), str(value))
 
 
 DDL = '''
@@ -255,6 +256,17 @@ def meta_map(db):
 
 def mark_ready(db, package_id, as_of):
     fingerprint = logical_fingerprint(db)
+    if package_id is None:
+        metadata = meta_map(db)
+        # Final facts and analysis context identify a dataset; its filename and
+        # import counts do not. Keep wall-clock publication time out of the ID.
+        context = [metadata.get(key, '') for key in (
+            'schema_version', 'adapter_version', 'metric_version',
+            'profile', 'identity_policy_version')]
+        package_id = sha256_text(canonical([
+            'ANALYTICS_DATASET_V1', fingerprint, context,
+            as_of if as_of is not None else '',
+        ]))[:32]
     _meta(db, {
         'completion_state': 'READY',
         'package_id': package_id,
@@ -262,6 +274,7 @@ def mark_ready(db, package_id, as_of):
         'logical_fingerprint': fingerprint,
         'finalized_at_ms': int(time.time() * 1000),
     })
+    return package_id
 
 
 def logical_fingerprint(db):
@@ -330,14 +343,35 @@ class Importer:
             raise ContractError('CANCELLED')
 
     def add_raw(self, db, source_ref, kind, body, seq=None):
+        encoded = self._stored_raw_body(body)
+        db.execute('''INSERT INTO raw_records(source_ref,source_kind,schema_name,source_document_ref,occurrence_index,body_json,body_hash,ingest_seq)
+                      VALUES(?,?,?,?,0,?,?,?)''',
+                   (source_ref, kind, 'v1', source_ref, encoded, sha256_text(encoded), seq))
+
+    def _stored_raw_body(self, body):
         if self.profile == 'ANALYTICS':
             # Do not write private input first and redact it later: SQLite free
             # pages/journals could otherwise retain the original save payload.
             body = self._analytics_raw(body)
-        encoded = canonical(body) if not isinstance(body, str) else body
-        db.execute('''INSERT INTO raw_records(source_ref,source_kind,schema_name,source_document_ref,occurrence_index,body_json,body_hash,ingest_seq)
-                      VALUES(?,?,?,?,0,?,?,?)''',
-                   (source_ref, kind, 'v1', source_ref, encoded, sha256_text(encoded), seq))
+        return canonical(body) if not isinstance(body, str) else body
+
+    def _registered_event_producer(self, db, source_ref, fallback):
+        if not isinstance(source_ref, str):
+            return fallback
+        document_ref, separator, index_text = source_ref.rpartition(':')
+        if not separator or not index_text.isdigit():
+            return fallback
+        raw = db.execute('SELECT body_json FROM raw_records WHERE source_ref=?', (document_ref,)).fetchone()
+        if raw is None:
+            return fallback
+        try:
+            document = json.loads(raw['body_json'])
+            events = document.get('events') if isinstance(document, dict) else None
+            index = int(index_text)
+            item = events[index] if isinstance(events, list) and 0 <= index < len(events) else None
+        except (ValueError, TypeError, IndexError):
+            return fallback
+        return item.get('producer_boot_id') if isinstance(item, dict) else fallback
 
     def subject(self, scope, profile_code, legacy):
         if not profile_code:
@@ -384,7 +418,7 @@ class Importer:
             'DE_ACCOUNT_ACTIVITY': ('atUtcMs', 'dayUtc', 'createdAtUtcMs'),
             'DE_ACCOUNT_EXPORT': ('observedAtUtcMs', 'complete'),
             'DE_ACCOUNT_EXPORT_FAILURE': ('observedAtUtcMs', 'code'),
-            'DE_LIVEOPS_HEALTH': ('observedAtUtcMs', 'droppedGroups', 'droppedProfiles', 'economyOmitted', 'loginOmitted'),
+            'DE_LIVEOPS_HEALTH': ('observedAtUtcMs', 'droppedGroups', 'droppedProfiles', 'economyOmitted', 'loginOmitted', 'omittedStorageBuckets'),
         }[kind]
         for key in fields:
             if key in doc and isinstance(doc[key], (str, int, bool)):
@@ -399,6 +433,12 @@ class Importer:
                  if key in row and isinstance(row[key], (str, int))}
                 for row in rows if isinstance(row, dict)
             ]
+        elif kind == 'DE_ACCOUNT_EXPORT':
+            # Projections use domains that must not enter the analytics raw JSON.
+            # Retain only a keyed fingerprint so changed character/equipment/run
+            # facts under the same export ID cannot be accepted as an exact retry.
+            safe['source_content_hmac'] = subject_key(
+                self.secret, canonical(['document-content-v1', scope]), canonical(doc))
         elif kind == 'DE_LIVEOPS_HEALTH':
             safe['groups'] = [
                 {key: row[key] for key in ('operation', 'code', 'successes', 'failures', 'latencyCount', 'latencyTotalMs')
@@ -409,8 +449,12 @@ class Importer:
             if isinstance(storage, dict):
                 safe['storage'] = {
                     'generation': storage.get('generation') if isinstance(storage.get('generation'), int) else None,
-                    'buckets': [{'attempts': row['attempts']} for row in (storage.get('buckets') or [])
-                                if isinstance(row, dict) and isinstance(row.get('attempts'), int)],
+                    'instanceToken': storage.get('instanceToken') if type(storage.get('instanceToken')) is int else None,
+                    'instanceTokenKnown': storage.get('instanceTokenKnown') is True,
+                    'droppedPageObservations': storage.get('droppedPageObservations') if type(storage.get('droppedPageObservations')) is int else None,
+                    'buckets': [{key: row[key] for key in ('attempts', 'methodName', 'group')
+                                 if key in row and isinstance(row[key], (int, str))}
+                                for row in (storage.get('buckets') or []) if isinstance(row, dict)],
                 }
         # Account domains are deliberately not raw-exported in ANALYTICS.
         # The existing typed projections retain their numeric collection facts.
@@ -430,18 +474,45 @@ class Importer:
     def add_event(self, db, event):
         payload = event.get('payload') or {}
         scope = event['scope']
+        semantic = {
+            'subject_key': event.get('subject_key'),
+            'event_name': event['event_name'],
+            'event_version': event.get('event_version', 1),
+            'occurred_at_ms': event.get('occurred_at_ms'),
+            'time_precision': event.get('time_precision', 'EXACT' if event.get('occurred_at_ms') is not None else 'UNKNOWN'),
+            'authority': event.get('authority', 'SERVER_OBSERVED'),
+            'producer_boot_id': event.get('producer_boot_id'),
+            'producer_seq': event.get('producer_seq'),
+            'connection_id': event.get('connection_id'),
+            'run_id': event.get('run_id') or payload.get('run_id'),
+            'operation_id': event.get('operation_id'),
+            'build_id': event.get('build_id'),
+            'balance_version': event.get('balance_version') or payload.get('balance_version'),
+            'level_at_event': event.get('level_at_event'),
+            'play_mode': event.get('play_mode'),
+            'payload_json': canonical(payload),
+        }
+        identity_semantic = dict(semantic)
+        identity_semantic['producer_boot_id'] = event.get('registered_producer_boot_id')
         try:
             db.execute('''INSERT INTO events(scope,event_id,subject_key,event_name,event_version,occurred_at_ms,time_precision,received_at_ms,authority,producer_boot_id,producer_seq,connection_id,run_id,operation_id,build_id,balance_version,level_at_event,play_mode,source_ref,payload_json)
                           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''', (
-                scope, event['event_id'], event.get('subject_key'), event['event_name'], event.get('event_version', 1),
-                event.get('occurred_at_ms'), event.get('time_precision', 'EXACT' if event.get('occurred_at_ms') is not None else 'UNKNOWN'),
-                event.get('received_at_ms', 0), event.get('authority', 'SERVER_OBSERVED'), event.get('producer_boot_id'),
-                event.get('producer_seq'), event.get('connection_id'), event.get('run_id') or payload.get('run_id'),
-                event.get('operation_id'), event.get('build_id'), event.get('balance_version') or payload.get('balance_version'),
-                event.get('level_at_event'), event.get('play_mode'), event['source_ref'], canonical(payload)))
+                scope, event['event_id'], semantic['subject_key'], semantic['event_name'], semantic['event_version'],
+                semantic['occurred_at_ms'], semantic['time_precision'], event.get('received_at_ms', 0), semantic['authority'],
+                semantic['producer_boot_id'], semantic['producer_seq'], semantic['connection_id'], semantic['run_id'],
+                semantic['operation_id'], semantic['build_id'], semantic['balance_version'], semantic['level_at_event'],
+                semantic['play_mode'], event['source_ref'], semantic['payload_json']))
         except sqlite3.IntegrityError:
-            old = db.execute('SELECT payload_json FROM events WHERE scope=? AND event_id=?', (scope, event['event_id'])).fetchone()
-            if old and old['payload_json'] == canonical(payload):
+            columns = ','.join(semantic)
+            old = db.execute(f'SELECT {columns},source_ref FROM events WHERE scope=? AND event_id=?',
+                             (scope, event['event_id'])).fetchone()
+            if old:
+                old_semantic = {key: old[key] for key in semantic}
+                old_semantic['producer_boot_id'] = self._registered_event_producer(
+                    db, old['source_ref'], old['producer_boot_id'])
+            else:
+                old_semantic = None
+            if old_semantic and all(old_semantic[key] == value for key, value in identity_semantic.items()):
                 self.counts['duplicate'] += 1
                 return False
             raise ContractError('EVENT_CONFLICT')
@@ -470,15 +541,27 @@ class Importer:
                           balance_version=COALESCE(runs.balance_version,excluded.balance_version)''',
                        (scope, subject, payload['run_id'], when, payload.get('mode'), payload.get('dungeon_id'), event.get('balance_version'), event['source_ref']))
         if name == 'expedition_terminal' and payload.get('run_id'):
+            # A later UNKNOWN observation cannot erase a classified result.
+            # Known terminal results still take precedence over settlement.
             db.execute('''INSERT INTO runs(scope,subject_key,run_id,ended_at_ms,outcome,terminal_known,source_ref)
                           VALUES(?,?,?,?,?,1,?)
-                          ON CONFLICT(scope,run_id) DO UPDATE SET ended_at_ms=excluded.ended_at_ms,outcome=excluded.outcome,terminal_known=1''',
+                          ON CONFLICT(scope,run_id) DO UPDATE SET ended_at_ms=excluded.ended_at_ms,
+                          outcome=CASE WHEN excluded.outcome='UNKNOWN' AND
+                          runs.outcome IN ('SUCCESS','DEFEAT','ESCAPE','CANCEL')
+                          THEN runs.outcome ELSE excluded.outcome END,
+                          terminal_known=1''',
                        (scope, subject, payload['run_id'], when, payload.get('outcome'), event['source_ref']))
         if name == 'settlement_committed' and payload.get('run_id'):
+            # A native history cause (or UNKNOWN) is not yet a registered
+            # terminal category. Refine it from a known event, but preserve an
+            # already classified terminal result and never downgrade to UNKNOWN.
             db.execute('''INSERT INTO runs(scope,subject_key,run_id,settled_at_ms,outcome,terminal_known,source_ref)
                           VALUES(?,?,?,?,?,1,?)
                           ON CONFLICT(scope,run_id) DO UPDATE SET settled_at_ms=excluded.settled_at_ms,
-                          outcome=CASE WHEN runs.terminal_known=1 THEN runs.outcome ELSE excluded.outcome END,
+                          outcome=CASE WHEN runs.terminal_known=1 AND
+                          (runs.outcome IN ('SUCCESS','DEFEAT','ESCAPE','CANCEL') OR
+                           excluded.outcome NOT IN ('SUCCESS','DEFEAT','ESCAPE','CANCEL'))
+                          THEN runs.outcome ELSE excluded.outcome END,
                           terminal_known=1''',
                        (scope, subject, payload['run_id'], when, payload.get('outcome') or 'SUCCESS', event['source_ref']))
         if name == 'economy_detail_committed' and payload.get('coverage') == 'GROSS':
@@ -488,12 +571,13 @@ class Importer:
                           VALUES(?,?,?,?,?,?,?,?,?,?,?,?)''',
                        (scope, subject, payload.get('character_id'), 'CHARACTER_XP', payload.get('level_before'), payload.get('level_after'),
                         payload.get('applied_xp'), payload.get('source_xp'), (payload.get('source_xp') or 0) - (payload.get('applied_xp') or 0),
-                        when, payload.get('run_id'), event['source_ref']))
+                        when, payload.get('run_id') or event.get('run_id'), event['source_ref']))
         if name == 'expedition_progress_committed':
             db.execute('''INSERT INTO growth_changes(scope,subject_key,target_id,kind,before_value,after_value,applied,source_amount,capped,occurred_at_ms,run_id,source_ref)
                           VALUES(?,?,?,?,?,?,?,?,?,?,?,?)''',
                        (scope, subject, 'expedition', 'EXPEDITION_LEVEL', payload.get('level_before'), payload.get('level_after'),
-                        payload.get('levelup_count'), None, None, when, payload.get('run_id'), event['source_ref']))
+                        payload.get('levelup_count'), None, None, when,
+                        payload.get('run_id') or event.get('run_id'), event['source_ref']))
         if name == 'activity_window':
             db.execute('''INSERT INTO activity_windows(scope,subject_key,connection_id,start_ms,end_ms,active_ms,watching_ms,idle_ms,unknown_ms,source_ref)
                           VALUES(?,?,?,?,?,?,?,?,?,?)''',
@@ -510,10 +594,19 @@ class Importer:
         direction = payload['direction']
         amount = payload['amount']
         signed = amount if direction == 'IN' else -amount if direction == 'OUT' else 0
+        # A linked journal already supplies the authoritative net. Gross legs
+        # explain that transaction; even later legs must not add its net again.
         db.execute('''INSERT INTO economy_transactions(scope,transaction_id,subject_key,resource_id,net,opening,closing,coverage,occurred_at_ms,source_ref,transfer_id)
                       VALUES(?,?,?,?,?,?,?,?,?,?,?)
                       ON CONFLICT(scope,transaction_id,resource_id) DO UPDATE SET
-                      net=COALESCE(economy_transactions.net,0)+excluded.net,
+                      net=CASE WHEN EXISTS (
+                          SELECT 1 FROM raw_records r
+                          WHERE r.source_ref=economy_transactions.source_ref
+                          AND r.source_kind='DE_ACCOUNT_JOURNAL'
+                      ) THEN economy_transactions.net
+                      ELSE COALESCE(economy_transactions.net,0)+excluded.net END,
+                      opening=COALESCE(economy_transactions.opening,excluded.opening),
+                      closing=COALESCE(economy_transactions.closing,excluded.closing),
                       coverage='GROSS' ''',
                    (scope, payload['transaction_id'], event.get('subject_key'), payload['resource_id'], signed,
                     payload.get('opening'), payload.get('closing'), 'GROSS', event.get('occurred_at_ms'), event['source_ref'], payload.get('transfer_id')))
@@ -539,7 +632,8 @@ class Importer:
                     continue
                 self.add_document(db, item, seq)
             return
-        if self.world and (doc.get('worldId') != self.world or doc.get('environment') != self.environment):
+        if ((self.world and doc.get('worldId') != self.world)
+                or (self.environment and doc.get('environment') != self.environment)):
             self.counts['excluded'] += 1
             return
         try:
@@ -548,9 +642,6 @@ class Importer:
             self.counts['unsupported'] += 1
             return
         identity = self.reference(scope, identity)
-        if db.execute('SELECT 1 FROM raw_records WHERE source_ref=?', (identity,)).fetchone():
-            self.counts['duplicate'] += 1
-            return
         known = {'DE_ANALYTICS_BATCH', 'DE_ACCOUNT_JOURNAL', 'DE_ACCOUNT_ACTIVITY', 'DE_ACCOUNT_EXPORT',
                  'DE_ACCOUNT_EXPORT_FAILURE', 'DE_LIVEOPS_HEALTH'}
         if kind not in known:
@@ -560,6 +651,15 @@ class Importer:
             return
         if kind == 'DE_ANALYTICS_BATCH':
             validate_batch(doc)
+        old = db.execute('SELECT body_json,body_hash FROM raw_records WHERE source_ref=?', (identity,)).fetchone()
+        if old:
+            stored_body = self._stored_raw_body(doc)
+            digest = sha256_text(stored_body)
+            if old['body_hash'] == digest and old['body_json'] == stored_body:
+                self.counts['duplicate'] += 1
+                return
+            self.counts['conflict'] += 1
+            raise ContractError('DOCUMENT_CONFLICT')
         self.add_raw(db, identity, kind, doc, seq)
         if kind == 'DE_ANALYTICS_BATCH':
             for index, event in enumerate(doc['events']):
@@ -584,15 +684,25 @@ class Importer:
         subject, label = self.subject(scope, profile, False) if profile else (None, '')
         if self.profile == 'ANALYTICS':
             event = self._analytics_event(scope, event)
+        registered_producer_boot_id = event.get('producer_boot_id')
         when = event.get('occurred_at_utc_ms')
         if when is not None and (self.as_of is None or when > self.as_of):
             self.as_of = when
+        payload = event.get('payload') or {}
         self.add_event(db, {
             'scope': scope, 'event_id': event['event_id'], 'subject_key': subject, 'display_label': label,
             'event_name': event['event_name'], 'event_version': event['event_version'], 'occurred_at_ms': when,
             'received_at_ms': when or 0, 'authority': event['source_authority'],
-            'producer_boot_id': self.reference(scope, doc.get('producerBootId')), 'run_id': (event.get('payload') or {}).get('run_id'),
-            'balance_version': event.get('balance_version'), 'source_ref': source_ref, 'payload': event.get('payload') or {},
+            # Preserve the registered envelope after profile conversion; using
+            # only payload loses growth/run and activity/connection joins.
+            'producer_boot_id': event.get('producer_boot_id') or self.reference(scope, doc.get('producerBootId')),
+            'registered_producer_boot_id': registered_producer_boot_id,
+            'producer_seq': event.get('producer_seq'),
+            'connection_id': event.get('connection_id') or payload.get('connection_id'),
+            'run_id': payload.get('run_id') or event.get('run_id'),
+            'operation_id': event.get('operation_id'), 'build_id': event.get('build_id'),
+            'level_at_event': event.get('level_at_event'), 'play_mode': event.get('play_mode'),
+            'balance_version': event.get('balance_version'), 'source_ref': source_ref, 'payload': payload,
         })
 
     def _journal(self, db, doc, scope, identity):
@@ -606,8 +716,15 @@ class Importer:
             if not isinstance(change, dict) or isinstance(change.get('delta'), bool) or not isinstance(change.get('delta'), int):
                 continue
             path = change.get('path') or 'UNKNOWN'
-            db.execute('''INSERT OR IGNORE INTO economy_transactions(scope,transaction_id,subject_key,resource_id,net,opening,closing,coverage,occurred_at_ms,source_ref)
-                          VALUES(?,?,?,?,?,?,?,?,?,?)''',
+            # Gross details may arrive first. Preserve their legs/coverage, but
+            # use this exact journal identity for net and known balance values.
+            db.execute('''INSERT INTO economy_transactions(scope,transaction_id,subject_key,resource_id,net,opening,closing,coverage,occurred_at_ms,source_ref)
+                          VALUES(?,?,?,?,?,?,?,?,?,?)
+                          ON CONFLICT(scope,transaction_id,resource_id) DO UPDATE SET
+                          net=excluded.net,
+                          opening=COALESCE(excluded.opening,economy_transactions.opening),
+                          closing=COALESCE(excluded.closing,economy_transactions.closing),
+                          source_ref=excluded.source_ref''',
                        (scope, self.reference(scope, doc.get('eventId')), subject, path, change['delta'], change.get('before') if isinstance(change.get('before'), int) else None,
                         change.get('after') if isinstance(change.get('after'), int) else None, 'NET_ONLY', when, identity))
         self.ensure_user(db, scope, subject, None, False, when, None, True, label)
@@ -652,22 +769,32 @@ class Importer:
         for item in sequence:
             if not isinstance(item, dict):
                 continue
-            power = item.get('power') if isinstance(item.get('power'), int) else item.get('level') if isinstance(item.get('level'), int) else None
+            # BuildInventoryItem's persisted names come first; keep older export
+            # aliases readable, without substituting a guessed numeric value.
+            power = next((item[key] for key in ('powerScore', 'power', 'equipmentLevel', 'level')
+                          if isinstance(item.get(key), int)), None)
             db.execute('''INSERT INTO collection_items(scope,snapshot_id,subject_key,item_kind,item_id,sort_value,label,source_ref)
                           VALUES(?,?,?,?,?,?,?,?)''',
-                       (scope, snapshot_id, subject, 'equipment', self.reference(scope, str(item.get('itemId') or item.get('id') or '')), power, '', identity))
+                       (scope, snapshot_id, subject, 'equipment', self.reference(scope, str(item.get('itemInstanceId') or item.get('itemId') or item.get('id') or '')), power, '', identity))
         history = ((domains.get('RunHistory') or {}).get('data') or {}).get('entries') or {}
         entries = history.values() if isinstance(history, dict) else []
         for entry in entries:
             if not isinstance(entry, dict):
                 continue
-            run_id = str(entry.get('settlementId') or entry.get('runId') or '')
+            # Native history stores a distinct receipt ID as well as the run ID.
+            # Events join by run_id; a receipt must not create a second run.
+            run_id = str(entry.get('runId') or entry.get('settlementId') or '')
             if not run_id:
                 continue
             outcome = entry.get('settlementOutcome') or ('SUCCESS' if entry.get('winner') == 'PARTY' else 'UNKNOWN')
             db.execute('''INSERT INTO runs(scope,subject_key,run_id,dungeon_id,balance_version,outcome,terminal_known,source_ref,mode)
                           VALUES(?,?,?,?,?,?,1,?,'LEGACY_RUN_HISTORY')
-                          ON CONFLICT(scope,run_id) DO NOTHING''',
+                          ON CONFLICT(scope,run_id) DO UPDATE SET
+                          subject_key=COALESCE(runs.subject_key,excluded.subject_key),
+                          dungeon_id=COALESCE(runs.dungeon_id,excluded.dungeon_id),
+                          balance_version=COALESCE(runs.balance_version,excluded.balance_version),
+                          outcome=CASE WHEN runs.terminal_known=1 THEN runs.outcome ELSE excluded.outcome END,
+                          terminal_known=1''',
                        (scope, subject, self.reference(scope, run_id), entry.get('dungeonId'), entry.get('balanceVersion'), outcome, identity))
 
     def _health(self, db, doc, scope, identity):
@@ -679,27 +806,42 @@ class Importer:
                        (scope, group.get('operation'), None, doc.get('observedAtUtcMs'), None, group.get('successes') or 0,
                         group.get('failures') or 0, 0, None, group.get('latencyCount') or 0, identity))
         storage = doc.get('storage') or {}
-        if isinstance(storage, dict) and isinstance(storage.get('generation'), int):
+        if isinstance(storage, dict) and type(storage.get('generation')) is int:
+            token = storage.get('instanceToken')
+            known = storage.get('instanceTokenKnown') is True and type(token) is int
+            producer = f'storage:{token}' if known else 'storage:unknown'
+            buckets = storage.get('buckets')
+            if buckets == {}:  # Native JSON may encode an empty Lua table as {}.
+                buckets = []
+            complete = (isinstance(buckets, list) and doc.get('omittedStorageBuckets', 0) == 0
+                        and storage.get('droppedPageObservations', 0) == 0)
             attempts = 0
-            for bucket in storage.get('buckets') or []:
-                if isinstance(bucket, dict) and isinstance(bucket.get('attempts'), int):
-                    attempts = bucket['attempts']
+            for bucket in buckets if isinstance(buckets, list) else []:
+                if not isinstance(bucket, dict):
+                    complete = False
+                elif bucket.get('methodName') == 'Activity':
+                    continue  # Local timing observations issue no storage request.
+                elif (bucket.get('group') not in ('Get', 'Set', 'Delete', 'List', 'ListSorted')
+                      or type(bucket.get('attempts')) is not int or bucket['attempts'] < 0):
+                    complete = False
+                else:
+                    attempts += bucket['attempts']
             db.execute('''INSERT INTO metric_windows(scope,producer,generation,observed_at_ms,cumulative,successes,failures,unknown_count,latency_bucket,latency_count,source_ref)
                           VALUES(?,?,?,?,?,?,?,?,?,?,?)''',
-                       (scope, 'storage', storage.get('generation'), doc.get('observedAtUtcMs'), attempts, 0, 0, 0, None, 0, identity))
+                       (scope, producer, storage['generation'], doc.get('observedAtUtcMs'),
+                        attempts if complete and known else None, 0, 0, 0 if complete and known else 1, None, 0, identity))
 
     def finish(self):
         db = connect(self.partial)
         try:
             if meta_map(db).get('completion_state') != 'BUILDING':
                 raise ContractError('DATASET_STATE')
-            package_id = sha256_text(canonical([self.output.name, self.counts, meta_map(db).get('logical_fingerprint', '')]))[:32]
             _meta(db, {'completion_state': 'VALIDATING', 'profile': self.profile,
                        'identity_policy_version': 'HMAC_SCOPE_V1' if self.profile == 'ANALYTICS' else 'OWNER_INSPECTION_V1'})
-            mark_ready(db, package_id, self.as_of if self.as_of is not None else '')
             for reason, count in self.counts.items():
                 db.execute('INSERT INTO quality_intervals(scope,channel,reason,count,note) VALUES(?,?,?,?,?)',
                            ('', 'import', reason.upper(), count, ''))
+            package_id = mark_ready(db, None, self.as_of)
             db.commit()
         except Exception:
             db.close()
@@ -709,8 +851,8 @@ class Importer:
             raise
         else:
             db.close()
-            if self.output.exists():
-                self.output.unlink()
+            # Keep the previous READY dataset if final publication fails.
+            # Path.replace replaces an existing destination without a delete gap.
             self.partial.replace(self.output)
         return {'ok': True, 'path': str(self.output), 'counts': self.counts, 'package_id': package_id}
 

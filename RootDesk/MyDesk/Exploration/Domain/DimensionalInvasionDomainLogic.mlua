@@ -1,6 +1,26 @@
 @Logic
 script DimensionalInvasionDomainLogic extends Logic
 
+	property table Tuning = nil
+
+	@ExecSpace("ServerOnly")
+	method table GetTuning()
+		-- Cache validated exploration policy values for subsequent run decisions.
+		if self.Tuning ~= nil then return self.Tuning end
+		self.Tuning = {
+			dimMobility = _ExplorationRuleCatalogLogic:GetInteger("DIMENSIONAL_BOSS_DEFAULT_MOBILITY")
+		}
+		return self.Tuning
+	end
+
+	property any SpawnCollisionPort = nil
+
+	@ExecSpace("ServerOnly")
+	method void RegisterSpawnCollisionPort(any callback)
+		-- Plugged by ExplorationDomainCompositionLogic: places the spawned invader and resolves the collision it causes.
+		self.SpawnCollisionPort = callback
+	end
+
 	method boolean IsEroded(table run, string nodeId)
 		-- Reads the persistent erosion marker independently of the invader's life state.
 		local env = run ~= nil and run.environment or nil
@@ -111,7 +131,7 @@ script DimensionalInvasionDomainLogic extends Logic
 			local picked = pool[1]
 			local hp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP")
 			env.dimensionalBoss = { schemaVersion = 1, active = true, defeated = false,
-				encounterState = "NONE", monsterId = picked.monsterId, mobility = picked.mobility or 6,
+				encounterState = "NONE", monsterId = picked.monsterId, mobility = picked.mobility or self:GetTuning().dimMobility,
 				nodeId = nodeId, lastNodeId = "", actionGauge = 0, actionIndex = 0, hp = hp, maxHp = hp }
 			env.invasionActive = true
 			env.invasionStartTick = tick
@@ -119,8 +139,8 @@ script DimensionalInvasionDomainLogic extends Logic
 			run.graph.dimensionalBossNodeId = nodeId
 			self:ErodeNode(run, nodeId, tick)
 			log("DE-INVASION START node=" .. nodeId .. " tick=" .. tostring(tick) .. " forced=" .. tostring(forced))
-			local collision = _ManualExplorationDimensionalBossDomainLogic:ApplyMoveAndResolveCollision(
-				run, env.dimensionalBoss, nodeId, nodeId)
+			local spawnCollision = self.SpawnCollisionPort
+			local collision = spawnCollision(run, env.dimensionalBoss, nodeId, nodeId)
 			if collision ~= "NONE" and collision ~= "REPLAY" then
 				return { ok = false, code = collision or "INVASION_SPAWN_COMBAT_FAILED" }
 			end
@@ -161,21 +181,11 @@ script DimensionalInvasionDomainLogic extends Logic
 	end
 	@ExecSpace("ServerOnly")
 	method table GetMonsterPool(integer gradeOrder, string role)
-		-- Reads the two normal species or one elite belonging to this dungeon grade.
-		local pool = {}
-		local prefix = "invader_g" .. tostring(math.floor(gradeOrder)) .. "_"
-		for id, definition in pairs(_DungeonContentRepositoryLogic:GetMonsterDefinitions()) do
-			if string.sub(id, 1, #prefix) == prefix and definition.monsterKind == role then
-				table.insert(pool, { monsterId = id, monsterRole = role, weight = 1 })
-			end
-		end
-		table.sort(pool, function(a, b) return a.monsterId < b.monsterId end)
-		return pool
+		return _DimensionalInvasionCatalogSupportLogic:GetMonsterPool(gradeOrder, role)
 	end
 
 	method boolean IsInvadingMonster(string monsterId)
-		-- Identifies the invasion roster without affecting ordinary dungeon drop tables.
-		return string.match(monsterId or "", "^invader_g[1-4]_") ~= nil
+		return _DimensionalInvasionCatalogSupportLogic:IsInvadingMonster(monsterId)
 	end
 
 	@ExecSpace("ServerOnly")

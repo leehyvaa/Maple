@@ -1,0 +1,35 @@
+@Logic
+script LoadingPresentationCatalogLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method table BuildThemes()
+		local result = {}
+		local data = _DataService:GetTable("LoadingScreenData")
+		if data == nil then return result end
+		for row = 1, data:GetRowCount() do
+			result[data:GetCell(row, "themeId")] = {
+				ruid = data:GetCell(row, "ruid"),
+				phoneRuid = data:GetCell(row, "phoneRuid"),
+				tabletRuid = data:GetCell(row, "tabletRuid"),
+				nameKey = data:GetCell(row, "nameKey")
+			}
+		end
+		return result
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildTipPools()
+		local result = {}
+		local tips = _DataService:GetTable("LoadingTipData")
+		if tips == nil then return result end
+		for row = 1, tips:GetRowCount() do
+			if tips:GetCell(row, "enabled") == "true" then
+				local pool = tips:GetCell(row, "routeTag")
+				if result[pool] == nil then result[pool] = {} end
+				table.insert(result[pool], tips:GetCell(row, "localeKey"))
+			end
+		end
+		return result
+	end
+
+end

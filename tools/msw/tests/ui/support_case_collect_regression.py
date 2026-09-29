@@ -10,7 +10,7 @@ from mlua_test_harness import create_harness
 class CaseCollectTests(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
-        self.h.load_class('SupportInquiryUILogic', {'CollectCasePage','ShowCaseExport','RequestCase','Submit'})
+        self.h.load_class('SupportInquiryUILogic', {'GetPolicy','CollectCasePage','ShowCaseExport','RequestCase','Submit'})
         self.lua = self.h.lua
         self.lua.execute('''
             view=_SupportInquiryUILogic; view._T.caseParts={}; controls={}; requested=0; status=''
@@ -54,12 +54,12 @@ class CaseCollectTests(unittest.TestCase):
             assert(status=='failed' and controls['Inbox/Export/Text']==nil)
         ''')
 
-    def test_default_export_requests_discord_and_frozen_submission(self):
+    def test_default_export_requests_oracle_and_frozen_submission(self):
         self.lua.execute('''
             view.SelectedTicket={}; view.SelectedTicketId='ticket:fixture'; view.RequestId=''
             view.Request=function(_,action,raw) query=_HttpService:JSONDecode(raw); assert(action=='READ') end
             authoredRequestCase(view,0)
-            assert(query.kind=='CASE' and query.delivery=='DISCORD' and query.mode=='SUBMISSION')
+            assert(query.kind=='CASE' and query.delivery=='ORACLE' and query.mode=='SUBMISSION')
             assert(view._T.caseParts==nil)
         ''')
 
@@ -83,13 +83,17 @@ class CaseCollectTests(unittest.TestCase):
             v:Submit();assert(v.SubmissionJson==raw and captures==1)
         ''')
 
-    def test_progress_distinguishes_discord_delivery_from_pc_save(self):
+    def test_progress_distinguishes_oracle_storage_from_pc_download(self):
         self.lua.execute('''
             _UtilLogic.ElapsedSeconds=1
             view:ShowCaseExport({id='export-id',ticketId='ticket:fixture',state='SENDING',sent=1,total=4})
             assert(view._T.caseExport~=nil and status=='case_sending')
-            view:ShowCaseExport({id='export-id',ticketId='ticket:fixture',state='SENT',sent=4,total=4})
+            view:ShowCaseExport({id='export-id',ticketId='ticket:fixture',state='STORED',sent=1,total=1,
+                downloadUrl='https://archive.example/support/download#abc.def'})
             assert(view._T.caseExport==nil and status=='case_sent')
+            assert(controls['Inbox/Export/Text'].TextGUIRendererInputComponent.Text=='https://archive.example/support/download#abc.def')
+            view:ShowCaseExport({id='export-id',ticketId='ticket:fixture',state='STORED',sent=1,total=1})
+            assert(status=='case_failed')
             assert(not controls['Inbox/Export/Next'].Enable)
         ''')
 

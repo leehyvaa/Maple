@@ -60,10 +60,12 @@ class MiniGameProjectionRegression(unittest.TestCase):
                 -- Cross the same JSON value boundary before the real client consumers.
                 v.ActiveActivity = _HttpService:JSONDecode(_HttpService:JSONEncode(projected))
                 v.MiniGameKind = v.ActiveActivity.miniGameKind
-                _ManualExplorationMiniGameTimingLogic:Begin()
+                _ManualExplorationMiniGameTimingLogic:Begin(function(value)
+                    _ManualExplorationMiniGameControllerLogic:CompleteMiniGame('default', value)
+                end)
                 local round = _ManualExplorationMiniGameTimingLogic._T.round
                 local maximum, speed = round.scoreMax, round.speedRate
-                _ManualExplorationMiniGameControllerLogic:CompleteMiniGame(v, score)
+                _ManualExplorationMiniGameControllerLogic:CompleteMiniGame('default', score)
                 local callback = timers[v.ActivityTimerId]
                 local countBefore = #submissions
                 _UtilLogic.ElapsedSeconds = _UtilLogic.ElapsedSeconds + 0.3

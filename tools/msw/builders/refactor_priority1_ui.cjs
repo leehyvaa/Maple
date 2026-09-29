@@ -5,6 +5,8 @@ const path = require("path");
 const { UIBuilder } = require("./lib/project_ui_builder.cjs");
 const { R } = require("./lib/dungeon_explorers_theme.cjs");
 const { applySimpleFantasyTheme } = require("./lib/apply_simplefantasy_theme.cjs");
+const { apply: applyHeadquartersEntityBudget } = require("./patch_headquarters_entity_budget.cjs");
+const { apply: applyShopEntityBudget } = require("./patch_shop_entity_budget.cjs");
 const registry = require("./canonical_ui_registry.json");
 
 const ROOT = path.resolve(__dirname, "../../..");
@@ -297,6 +299,7 @@ function refactorHeadquartersControls() {
   }
   builder.upsertComponent(spinner, "script.UILoadingSpinner", { RotationAngle: 30, Interval: 0.08 });
   applySimpleFantasyTheme(builder, "HeadquartersUI");
+  applyHeadquartersEntityBudget(builder);
   builder.patchComponent(`${settings}/Body`, "MOD.Core.TextGUIRendererComponent", {
     FontColor: { r: 0.20, g: 0.15, b: 0.10, a: 1 },
   });
@@ -447,6 +450,7 @@ function refactorPartyHudProgressBars() {
     }
   }
   applySimpleFantasyTheme(builder, "PartyStatusHudUI");
+  applyShopEntityBudget(builder);
   builder.write(file, { lint: true, strict: true, lint_verbose: true });
 }
 

@@ -418,6 +418,10 @@ script TutorialFlowLogic extends Logic
 	@EventSender("LocalPlayer")
 	handler OnTutorialSignal(UIPresentationEvent event)
 		-- Receives decoupled success signals from scout and expedition UI flows.
+		if event.Topic == "DIALOG" and event.Action == "INTRO_QUEUED" then
+			self:Hide()
+			return
+		end
 		if event.Topic == "TUTORIAL" and event.Action == "SIGNAL" then
 			self:ObserveSignal(event.PayloadJson)
 		end
@@ -468,6 +472,15 @@ script TutorialFlowLogic extends Logic
 		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
 		self:ApplySnapshot(tutorialState)
 		log("DE-TUTORIAL RESET_APPLIED generation=" .. tostring(self.GrantGeneration))
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnResetPresentation(UIPresentationEvent event)
+		if event.Topic ~= "TUTORIAL" or event.Action ~= "RESET_APPLY" then return end
+		local payload = _UIPresentationEventBusLogic:DecodeObject(event.PayloadJson, "TUTORIAL_RESET_APPLY")
+		if payload == nil or type(payload.tutorialState) ~= "table" then return end
+		self:ReceiveResetResult(payload.tutorialState)
 	end
 
 	@ExecSpace("ClientOnly")

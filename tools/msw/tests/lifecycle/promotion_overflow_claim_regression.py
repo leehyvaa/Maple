@@ -9,7 +9,7 @@ No Maker, native persistence, real-time wait or full growth-choice flow runs.
 import unittest
 import promotion_auto_occupancy_regression as base
 
-ROOT, h, lua, g, rows = base.ROOT, base.h, base.lua, base.g, base.rows
+ROOT, h, lua, g, rows, dataset = base.ROOT, base.h, base.lua, base.g, base.rows, base.dataset
 csv_inputs = base.csv_inputs
 
 def extend(name, methods):
@@ -32,11 +32,28 @@ selections = {
     "FacilityLogic": {"ClaimJob"},
     "FacilityJobDomainLogic": {"RefreshJob", "ClaimJob", "ClaimJob_HandlePromote"},
     "FacilityTrainingPolicyLogic": {"GetPotentialGain"},
+    "CharacterDomainLogic": {"ResolveDefaultUniqueSkillId", "MigrateRetiredSlotSkills"},
+    "SkillSelectionPolicyLogic": {"ResolveLevelUpSkillId", "ResolveInheritedSkillId", "MigratePendingLevelUpSkills"},
+    "UniqueSkillEvolutionCatalogLogic": {"EnsureLoaded", "Get", "GetIds", "GetGenerationIds", "GetUnlockedLevel", "GetEquipped", "NormalizeSelection"},
+    "SkillCompatibilityCatalogLogic": {"EnsureLoaded", "ReadLegacyPool", "RejectAliasGraph",
+        "IsKnownLegacyUnique", "IsKnownLegacySlot", "GetLegacyUniqueCandidates",
+        "GetLegacySlotCandidates", "ResolveLegacyUnique"},
+    "MasterDataValueLogic": {"CopyValue"},
+    "MonsterSkillCatalogLogic": {"EnsureLoaded", "ParseSkillIdentity", "Get", "GetIds"},
+    "CharacterGenerationCatalogLogic": {"IsValidRuid", "ParseGenerationRulesFromData", "ValidateGenerationRulePolicy",
+        "LoadGenerationRules", "LoadReservedNameRules", "LoadScoutBandCatalog", "LoadNamePoolCatalog",
+        "LoadAvatarCategoryPolicies", "LoadAvatarPartPools", "LoadAvatarPoolCatalog", "EnsureLoaded",
+        "GetRuleInteger", "GetRosterBaseCapacity", "GetRosterMaxExtraSlots", "StableHash"},
+    "CharacterAvatarPartCatalogSupportLogic": {"IsValidOutfitSet", "ParseRows", "BuildIndexes", "ValidatePools", "Load"},
+    "CombatSkillCatalogLogic": {"EnsureLoaded", "SelectUniqueSkillId"},
+    "SkillDefinitionCatalogLogic": {"EnsureLoaded_StageUniqueSkillRow", "EnsureLoaded_ParseSkillRows",
+        "EnsureLoaded_ParseAliasRows", "EnsureLoaded", "ValidateState", "CanonicalSkillId", "ResolveRetiredSlotSkill"},
     "CharacterProgressionRepositoryLogic": {"GetLevelGrowth", "ResolvePotentialGain"},
     "CharacterLifecycleCatalogLogic": {"GetLifecycleRule", "GetPromotionRule", "ComputeRequiredExp", "CopyValue"},
     "SkillGrowthRuleCatalogLogic": {"GetMaximumPowerScoreLevel", "GetSystemNumber", "GetMasteryLevel"},
-    "SkillCatalogCodecLogic": {"CopyValue"},
-    "DeterministicRandomLogic": {"LegacyFacilityPersonalitySeedV1"},
+    "SkillCatalogCodecLogic": {"DecodeOptionalJsonCell", "CopyValue"},
+    "DeterministicRandomLogic": {"LegacyFacilityPersonalitySeedV1", "GetLegacyCharacterGenerationVersion",
+        "GetLegacyCharacterGenerationPolicyFingerprintV1", "Djb2HashFromSeedV1", "Djb2HashV1", "LegacyCharacterHashV1"},
     "FacilityScoutPolicyLogic": {"RollPersonalityTag"},
     "SettlementRewardPolicyLogic": {"ApplyExperienceToCharacter", "RequiredExpForPromotion"},
     "FixedPointMathLogic": {"BasisPointsFull"},
@@ -57,6 +74,31 @@ skill.PowerScores = lua.table_from({r["sourceKind"] + ":" + r["sourceKey"]: int(
     for r in rows("SkillPowerScoreData.csv") if r["enabled"] == "true"})
 skill.MasteryLevels = lua.table_from({int(r["masteryLevel"]): numbers(r) for r in rows("SkillMasteryRuleData.csv")
     if r["enabled"] == "true"}, recursive=True)
+catalog_data = {
+    "UniqueSkillEvolutionData": dataset("UniqueSkillEvolutionData.csv"),
+    "MonsterSkillData": dataset("MonsterSkillData.csv"),
+    "MonsterFullData": dataset("MonsterFullData.csv"),
+    "SkillCatalogData": dataset("SkillCatalogData.csv"),
+    "SkillAliasData": dataset("SkillAliasData.csv"),
+    "SkillCompatibilityData": dataset("SkillCompatibilityData.csv"),
+    "SkillLegacyPoolData": dataset("SkillLegacyPoolData.csv"),
+    "CharacterNamePoolData": dataset("CharacterNamePoolData.csv"),
+    "AvatarPartPoolData": dataset("AvatarPartPoolData.csv"),
+    "AvatarPartCategoryData": dataset("AvatarPartCategoryData.csv"),
+    "CharacterGenerationRuleData": dataset("CharacterGenerationRuleData.csv"),
+    "ScoutGenerationBandData": dataset("ScoutGenerationBandData.csv"),
+    "CharacterReservedNameData": dataset("CharacterReservedNameData.csv"),
+}
+g._DataService = lua.table_from({"GetTable": lambda _, name: catalog_data.get(name)})
+generation = g._CharacterGenerationCatalogLogic
+assert generation.EnsureLoaded(generation)
+unique = g._UniqueSkillEvolutionCatalogLogic
+assert unique.EnsureLoaded(unique)
+monster = g._MonsterSkillCatalogLogic
+monster.IsServer = lambda _: True
+assert monster.EnsureLoaded(monster)
+assert g._SkillDefinitionCatalogLogic.EnsureLoaded(g._SkillDefinitionCatalogLogic)
+assert g._CombatSkillCatalogLogic.EnsureLoaded(g._CombatSkillCatalogLogic)
 g.slotSkillId = next(r["skillId"] for r in rows("SkillCatalogData.csv")
     if r["skillClass"] == "SLOT" and r["enabled"] == "true")
 
@@ -64,12 +106,20 @@ lua.execute("""
 squads = _SquadDataComponent
 outbox = {PayloadJson = "{}"}
 function outbox:RestorePayload(raw) self.PayloadJson = raw end
+quests = {PayloadJson = '{"schemaVersion":1,"applied":0}'}
+achievements = {PayloadJson = '{"schemaVersion":1,"applied":0}'}
+function quests:RestorePayload(raw) self.PayloadJson = raw end
+function achievements:RestorePayload(raw) self.PayloadJson = raw end
 components["script.SquadDataComponent"] = squads
 components["script.PlayerGameplayFactOutboxComponent"] = outbox
-squads.Entity, outbox.Entity = owner, owner
+components["script.PlayerQuestProgressComponent"] = quests
+components["script.PlayerAchievementProgressComponent"] = achievements
+squads.Entity, outbox.Entity, quests.Entity, achievements.Entity = owner, owner, owner, owner
 owner.PlayerComponent = {ProfileCode = "fixture-owner"}
 _PersistenceDomainRegistryLogic.SquadsKey = "Squads"
 _PersistenceDomainRegistryLogic.GameplayFactOutboxKey = "GameplayFactOutbox"
+_PersistenceDomainRegistryLogic.QuestProgressKey = "QuestProgress"
+_PersistenceDomainRegistryLogic.AchievementProgressKey = "AchievementProgress"
 _PersonalityPolicyLogic = {SelectTag = function() return "fixture-personality" end}
 function _GameplayFactOutboxLogic:Stage(owner, factId, factType, amount, payload)
     if stageFails then return false end
@@ -79,15 +129,29 @@ function _GameplayFactOutboxLogic:Stage(owner, factId, factType, amount, payload
     return true
 end
 function _GameplayFactOutboxLogic:Drain(owner) drainCalls = drainCalls + 1 end
+function _GameplayFactOutboxLogic:PrepareDrain(unit)
+    local captured = {}
+    for _, entry in ipairs(unit.entries or {}) do captured[entry.domainKey] = entry.target end
+    assert(captured.GameplayFactOutbox == outbox and captured.QuestProgress == quests
+        and captured.AchievementProgress == achievements, "fact participants missing from lifecycle UoW")
+    local q = _HttpService:JSONDecode(quests.PayloadJson); q.applied = (q.applied or 0) + 1
+    local a = _HttpService:JSONDecode(achievements.PayloadJson); a.applied = (a.applied or 0) + 1
+    quests:RestorePayload(_HttpService:JSONEncode(q)); achievements:RestorePayload(_HttpService:JSONEncode(a))
+    prepareDrainCalls = prepareDrainCalls + 1
+    return {ok = true, applied = 1}
+end
 function payloads()
     return {PendingJobs = pending.PayloadJson, Resources = resources.PayloadJson,
         Inventory = inventory.PayloadJson, Characters = characters.PayloadJson,
-        Squads = squads.PayloadJson, GameplayFactOutbox = outbox.PayloadJson}
+        Squads = squads.PayloadJson, GameplayFactOutbox = outbox.PayloadJson,
+        QuestProgress = quests.PayloadJson, AchievementProgress = achievements.PayloadJson}
 end
 function overflowFixture(rank, amountKind, oldResolved)
     fixture("")
     squads:Hydrate(_HttpService:JSONEncode({schemaVersion = 1, dataVersion = 1, squads = {}}))
     outbox:RestorePayload("{}")
+    quests:RestorePayload('{"schemaVersion":1,"applied":0}')
+    achievements:RestorePayload('{"schemaVersion":1,"applied":0}')
     local data = characters:CreateWorkingCopy()
     local character = _CharacterDomainLogic:NormalizeCharacter(data.characters[1])
     character.promotion, character.uniqueSkillLevel = rank, rank + 1
@@ -126,7 +190,7 @@ function overflowFixture(rank, amountKind, oldResolved)
     pending:ReplaceData(pendingData)
     DateTime.UtcNow.Elapsed = result.job.completeAtUtcMs
     beforeCharacter = characters:CreateWorkingCopy().characters[1]
-    saved, attempts, saveFails, stageFails, drainCalls = payloads(), 0, false, false, 0
+    saved, attempts, saveFails, stageFails, drainCalls, prepareDrainCalls = payloads(), 0, false, false, 0, 0
 end
 function claim(action)
     return app:ClaimLifecycleJob(owner, claimJobId, action or "claim-original")
@@ -209,7 +273,7 @@ class PromotionOverflowClaimRegression(unittest.TestCase):
             assert(drainCalls == 0)
             saveFails = false
             assert(claim().ok); assertPromoted()
-            assert(attempts == 2 and drainCalls == 1)
+            assert(attempts == 2 and drainCalls == 0 and prepareDrainCalls == 2)
         """)
 
     def test_fact_stage_failure_restores_all_six_domains_before_retry(self):

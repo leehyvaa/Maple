@@ -10,9 +10,11 @@ from mlua_test_harness import create_harness
 
 h = create_harness()
 h.load_class('SupportInquiryPolicyLogic', {'IsTicketKey'})
-h.load_class('SupportInquiryStorageLogic', {'List'})
+h.load_class('SupportInquiryStorageLogic', {'GetPolicy', 'List'})
 h.load_class('SupportDiscordStorageLogic')
 h.lua.execute(r'''
+-- Delivery tests isolate copy/localization from storage traversal.
+_PresentationCopyCatalogLogic={Text=function(_,key)return key end}
 base = 1000000000
 now = base
 _UtilLogic.ElapsedSeconds = 0

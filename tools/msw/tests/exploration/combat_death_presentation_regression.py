@@ -12,8 +12,9 @@ class DeathPresentationRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.h.load_class("PlacementCombatPresenterLogic", {
-            "BeginDeath", "UpdateDeath", "FinishDeath", "Render", "ResetHitTint",
-            "QueueImpact", "DrainImpacts", "MonsterState", "ReleasePassiveEffects"})
+            "BeginDeath", "UpdateDeath", "FinishDeath", "Render", "BuildPresenterContext"})
+        self.h.load_class("PlacementCombatEffectsPresenterLogic", {
+            "Install", "GetContext", "ResetHitTint", "QueueImpact", "DrainImpacts", "MonsterState", "ReleasePassiveEffects"})
         self.lua = self.h.lua
         self.lua.execute("""
             function isvalid(e) return e ~= nil end
@@ -26,10 +27,12 @@ class DeathPresentationRegression(unittest.TestCase):
             _AvatarMotionPresenterLogic={PlayBodyActionState=function(_,e,s) e.state=s end}
             _ExpeditionReplayCueSupportLogic={PlayMonsterSfx=function() end}
             p=_PlacementCombatPresenterLogic
+            fx=_PlacementCombatEffectsPresenterLogic
+            fx:Install('default', p:BuildPresenterContext())
             p.Units={}; p.Moves={}; p.Timers={}; p.ImpactJobs={}; p.ImpactQueues={}
             drops=0; ended=0
-            function p:ReleaseMotion(r) r.motionKind=nil end
-            function p:ResetSkillEffect(r) end
+            function fx:ReleaseMotion(r) r.motionKind=nil end
+            function fx:ResetSkillEffect(r) end
             function p:ShowDeathDrops() drops=drops+1 end
             function p:RenderBars(r) end
             function p:WriteActorPosition(e,h,c,v) e.UITransformComponent.anchoredPosition=v end
@@ -57,22 +60,22 @@ class DeathPresentationRegression(unittest.TestCase):
             a=actor('a',false); b=actor('b',true)
             p:BeginDeath('a',a,false); p:BeginDeath('b',b,false)
             assert(b.entity.state=='dead' and drops==2)
-            p:QueueImpact({}, {type='END'})
+            fx:QueueImpact('default', {type='END'})
             p:UpdateDeath('a',a,0.25); p:UpdateDeath('b',b,0.25)
             local alpha=a.entity.SpriteGUIRendererComponent.Color.a
             assert(alpha>0 and alpha<1)
             p:UpdateDeath('a',a,0); assert(a.entity.SpriteGUIRendererComponent.Color.a==alpha)
-            p:UpdateDeath('a',a,0.1); p:UpdateDeath('b',b,0.1); p:DrainImpacts(false)
+            p:UpdateDeath('a',a,0.1); p:UpdateDeath('b',b,0.1); fx:DrainImpacts(false)
             assert(a.visualGone and not a.entity.Enable and b.entity.Enable and ended==0)
-            p:UpdateDeath('b',b,1.0); p:DrainImpacts(false); p:DrainImpacts(false)
+            p:UpdateDeath('b',b,1.0); fx:DrainImpacts(false); fx:DrainImpacts(false)
             assert(b.visualGone and ended==1)
         """)
 
     def test_skip_finishes_existing_and_new_deaths(self):
         self.lua.execute("""
             a=actor('a',true); p:BeginDeath('a',a,false)
-            p:QueueImpact({}, {type='END'})
-            p:QueueImpact({}, {type='END',suppressAudio=true})
+            fx:QueueImpact('default', {type='END'})
+            fx:QueueImpact('default', {type='END',suppressAudio=true})
             assert(a.visualGone and a.deathElapsed==nil and ended==1)
             b=actor('b',true); p:BeginDeath('b',b,true)
             assert(b.visualGone and b.entity.state==nil and b.deathElapsed==nil)
@@ -84,10 +87,10 @@ class DeathPresentationRegression(unittest.TestCase):
             b=actor('boss2',false); b.boss=true
             p:BeginDeath('boss1',a,false); p:BeginDeath('boss2',b,false)
             assert(a.deathHold==0.35 and a.deathFade==0.25)
-            p:QueueImpact({}, {type='END'})
-            p:UpdateDeath('boss1',a,0.4); p:UpdateDeath('boss2',b,0.4); p:DrainImpacts(false)
+            fx:QueueImpact('default', {type='END'})
+            p:UpdateDeath('boss1',a,0.4); p:UpdateDeath('boss2',b,0.4); fx:DrainImpacts(false)
             assert(ended==0 and a.entity.Enable and b.entity.Enable)
-            p:UpdateDeath('boss1',a,0.2); p:UpdateDeath('boss2',b,0.2); p:DrainImpacts(false)
+            p:UpdateDeath('boss1',a,0.2); p:UpdateDeath('boss2',b,0.2); fx:DrainImpacts(false)
             assert(ended==1 and a.visualGone and b.visualGone and drops==2)
         """)
 

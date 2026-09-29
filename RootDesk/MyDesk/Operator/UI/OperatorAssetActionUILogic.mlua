@@ -1,0 +1,105 @@
+@Logic
+script OperatorAssetActionUILogic extends Logic
+
+	-- Tracks asset mutation submission intent across screen navigation.
+	-- Prevents losing tracking IDs on late responses and prevents re-issuing new IDs for in-flight requests.
+	property string CurrentIntentKind = ""
+	property string CurrentIntentTarget = ""
+	property string CurrentActionId = ""
+	property string CurrentPayloadJson = ""
+	property string CurrentState = "NONE"
+	property string OperationId = ""
+	property boolean InFlight = false
+	property table LastResult = nil
+
+	@ExecSpace("ClientOnly")
+	method boolean HasInFlight()
+		return self.InFlight == true and self.CurrentActionId ~= ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method table GetActiveIntent()
+		if self.CurrentActionId == "" then return nil end
+		return {
+			kind = self.CurrentIntentKind,
+			targetProfileCode = self.CurrentIntentTarget,
+			clientActionId = self.CurrentActionId,
+			payloadJson = self.CurrentPayloadJson,
+			state = self.CurrentState,
+			operationId = self.OperationId,
+			inFlight = self.InFlight,
+			lastResult = self.LastResult,
+		}
+	end
+
+	@ExecSpace("ClientOnly")
+	method string PrepareActionId(string kind, string targetProfileCode)
+		if self.InFlight and self.CurrentActionId ~= "" then
+			return self.CurrentActionId
+		end
+		if self.CurrentActionId == "" or self.CurrentIntentKind ~= kind or self.CurrentIntentTarget ~= targetProfileCode then
+			self.CurrentIntentKind = kind or ""
+			self.CurrentIntentTarget = targetProfileCode or ""
+			local prefix = (kind == "RESTORE" and "restore-commit-")
+				or (kind == "COMPENSATION" and "mail-commit-")
+				or "player-commit-"
+			self.CurrentActionId = prefix .. string.gsub(_UtilLogic:NewGuid(), ":", "")
+			self.CurrentState = "PREPARED"
+			self.OperationId = ""
+			self.LastResult = nil
+		end
+		return self.CurrentActionId
+	end
+
+	@ExecSpace("ClientOnly")
+	method void MarkInFlight(string actionId, string payloadJson)
+		self.CurrentActionId = actionId
+		self.CurrentPayloadJson = payloadJson or ""
+		self.InFlight = true
+		self.CurrentState = "IN_FLIGHT"
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RecordResult(string actionId, boolean ok, string code, table payload)
+		if actionId == "" or actionId ~= self.CurrentActionId then return end
+		self.InFlight = false
+		self.LastResult = payload
+		if ok and payload ~= nil and type(payload.operationId) == "string" and payload.operationId ~= "" then
+			self.OperationId = payload.operationId
+			self.CurrentState = "ACKNOWLEDGED"
+		elseif not ok then
+			self.CurrentState = "REJECTED_NO_EFFECT"
+		else
+			self.CurrentState = "ACKNOWLEDGED"
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetDraftOnly()
+		if not self.InFlight and self.CurrentState == "PREPARED" then
+			self.CurrentActionId = ""
+			self.CurrentState = "NONE"
+			self.CurrentIntentKind = ""
+			self.CurrentIntentTarget = ""
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Screen navigation may discard an unsent draft, but must retain in-flight/acknowledged intent correlation.
+		self:ResetDraftOnly()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearTerminalIntent()
+		self.InFlight = false
+		self.CurrentActionId = ""
+		self.CurrentPayloadJson = ""
+		self.CurrentState = "NONE"
+		self.CurrentIntentKind = ""
+		self.CurrentIntentTarget = ""
+		self.OperationId = ""
+		self.LastResult = nil
+	end
+
+end

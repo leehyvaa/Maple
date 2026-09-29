@@ -319,11 +319,11 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 				local count = entry.quantitySource == "WALLET" and ((snapshot.wallet or {})[itemId] or 0)
 					or _ExpeditionMaintenanceRosterPolicyLogic:StackableCount(snapshot, itemId)
 				local isDimensionFragment = itemId == "dimension_crystal_fragment"
-				local exchangeCost = snapshot.dimensionFragmentExchangeCost or 100
+				local exchangeCost = snapshot.dimensionFragmentExchangeCost
 				if count > 0 then
 					pushSlot({
 						kind = isDimensionFragment and "DIMENSION_FRAGMENT" or "MATERIAL", itemId = itemId,
-						count = count, usable = isDimensionFragment and count >= exchangeCost, disabledReason = "",
+						count = count, usable = isDimensionFragment and type(exchangeCost) == "number" and exchangeCost > 0 and count >= exchangeCost, disabledReason = "",
 						exchangeCost = exchangeCost,
 						actionPayload = {}
 					})
@@ -359,17 +359,50 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method integer OwnedCount(table snapshot, table entry)
+		-- Reads the balance from the source the display row names.
+		local itemId = entry.itemId or ""
+		if entry.quantitySource == "WALLET" then return (snapshot.wallet or {})[itemId] or 0 end
+		return _ExpeditionMaintenanceRosterPolicyLogic:StackableCount(snapshot, itemId)
+	end
+
+	method void AppendUnlistedOwnedSlots(table snapshot, table catalog, string storageCategory, boolean hasCharacter, table slots, any pushSlot)
+		-- A held catalog item stays visible even when no special adapter named it.
+		local seen = {}
+		for _, slot in ipairs(slots) do seen[slot.itemId or ""] = true end
+		for itemId, entry in pairs(catalog.entries or {}) do
+			if entry.storageCategory == storageCategory and seen[itemId] ~= true and entry.matchMode ~= "PREFIX" then
+				local count = self:OwnedCount(snapshot, entry)
+				if count > 0 then
+					local use = _ItemUseCatalogLogic:Resolve(itemId)
+					local useKind = use ~= nil and use.useKind or "NONE"
+					local needsCharacter = useKind == "MASTERY" or useKind == "AWAKENING" or useKind == "FRAGMENT_EXCHANGE"
+						or useKind == "SKILL_BOOK"
+					local missingCharacter = needsCharacter and not hasCharacter
+					pushSlot({
+						kind = useKind, itemId = itemId, count = count,
+						usable = use ~= nil and use.enabled == true and useKind ~= "NONE"
+							and not missingCharacter,
+						disabledReason = (use == nil or useKind == "NONE") and "USE_UNSUPPORTED"
+							or (missingCharacter and "CHARACTER_REQUIRED" or ""),
+						actionPayload = { itemId = itemId },
+					})
+				end
+			end
+		end
+	end
+
 	method table BuildGrowthItemView(table snapshot, table character, string selectedCharacterId, string selectedItemId, string selectedStorageCategory)
 		-- Builds growth item view from validated input without changing authority.
-		if snapshot == nil or character == nil then
+		if snapshot == nil then
 			return nil
 		end
 		local storageCategory = (selectedStorageCategory ~= nil and selectedStorageCategory ~= "") and selectedStorageCategory or "CONSUMABLE"
 		local skillRules = self:GetSkillRuleSnapshot(snapshot)
 		local skillId = self:FindOwnedSkillStone(snapshot)
-		local exchange = self:FindFragmentExchange(snapshot, character)
+		local exchange = character ~= nil and self:FindFragmentExchange(snapshot, character) or nil
 		local engraving = self:FindEngravingCandidate(snapshot, selectedCharacterId, selectedItemId)
-		local awakening = self:FindAwakeningTier(snapshot, character)
+		local awakening = character ~= nil and self:FindAwakeningTier(snapshot, character) or ""
 		local catalog = _GrowthItemCatalogLogic:GetSnapshot()
 		local slots = {}
 		local slotIndex = 0
@@ -390,13 +423,19 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 				count = (snapshot.wallet or {}).expedition_rename_ticket or 0,
 				usable = false, disabledReason = _PresentationCopyCatalogLogic:Text("ui.profile.026"),
 				actionPayload = {} })
-			self:AppendGrowthFragmentSlots(snapshot, character, skillRules, slots, pushSlot)
-			self:AppendGrowthAwakeningSlots(snapshot, character, skillRules, slots, pushSlot)
+			if character ~= nil then
+				self:AppendGrowthFragmentSlots(snapshot, character, skillRules, slots, pushSlot)
+				self:AppendGrowthAwakeningSlots(snapshot, character, skillRules, slots, pushSlot)
+			end
 			self:AppendGrowthEngravingSlots(snapshot, selectedCharacterId, selectedItemId, skillRules, slots, pushSlot)
+			self:AppendUnlistedOwnedSlots(snapshot, catalog, storageCategory, character ~= nil, slots, pushSlot)
 		elseif storageCategory == "MATERIAL" then
 			self:AppendGrowthMaterialSlots(snapshot, catalog, slots, pushSlot)
+			self:AppendUnlistedOwnedSlots(snapshot, catalog, storageCategory, character ~= nil, slots, pushSlot)
 		elseif storageCategory == "SKILL_STONE" then
-			self:AppendGrowthSkillStoneSlots(snapshot, character, skillRules, slots, pushSlot)
+			if character ~= nil then
+				self:AppendGrowthSkillStoneSlots(snapshot, character, skillRules, slots, pushSlot)
+			end
 		end
 		self:DecorateGrowthSlots(catalog, slots)
 		local engravingSummaryText = _PresentationCopyCatalogLogic:Text("ui.maintenance.060")

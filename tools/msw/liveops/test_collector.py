@@ -1,8 +1,13 @@
 import json
+import base64
+import contextlib
+import sqlite3
 import tempfile
+import threading
 import unittest
 from pathlib import Path
-from collector import Archive, DiscordWorker, webhook_url
+from unittest.mock import patch
+from collector import Archive, DiscordWorker, SupportArchive, handler, support_checksum, webhook_url
 
 
 class CollectorTests(unittest.TestCase):
@@ -68,6 +73,60 @@ class CollectorTests(unittest.TestCase):
         self.archive.export(destination, 'w', 'PUBLISHED')
         self.assertEqual(json.loads(destination.read_text(encoding='utf-8')), doc)
 
+    def test_stream_export_rejects_source_path_before_truncating_the_archive(self):
+        for alias in (False, True):
+            with self.subTest(alias=alias):
+                folder = Path(self.temp.name) / ('alias' if alias else 'exact')
+                folder.mkdir()
+                source = folder / 'source.sqlite'
+                archive = Archive(source)
+                archive.ingest(self.doc)
+                before = source.read_bytes()
+                destination = source
+                if alias:
+                    bridge = folder / 'bridge'
+                    bridge.mkdir()
+                    destination = bridge / '..' / source.name
+                error = None
+                try:
+                    archive.export(destination)
+                except Exception as exc:
+                    error = exc
+                # Check the real file before querying SQLite: even an error
+                # response is unsafe if opening the output already destroyed it.
+                self.assertEqual(source.read_bytes(), before, 'export changed its source archive')
+                self.assertIsInstance(error, ValueError)
+                self.assertEqual(str(error), 'EXPORT_SOURCE_COLLISION')
+                with archive.connect() as db:
+                    self.assertEqual(db.execute('SELECT COUNT(*) FROM documents').fetchone()[0], 1)
+
+    def test_stream_export_rejects_sqlite_companions_before_any_io(self):
+        self.archive.ingest(self.doc)
+        before = self.path.read_bytes()
+        for suffix in ('-wal', '-shm', '-journal'):
+            with self.subTest(suffix=suffix):
+                destination = Path(str(self.path) + suffix)
+                sentinel = ('synthetic path sentinel ' + suffix).encode('utf-8')
+                destination.write_bytes(sentinel)
+                # These are path-preservation sentinels, not valid SQLite
+                # recovery files. Rejection must precede connecting to SQLite.
+                with patch.object(self.archive, 'connect', side_effect=AssertionError('unexpected source IO')) as connection:
+                    with self.assertRaisesRegex(ValueError, '^EXPORT_SOURCE_COLLISION$'):
+                        self.archive.export(destination)
+                    connection.assert_not_called()
+                self.assertEqual(destination.read_bytes(), sentinel)
+                self.assertEqual(self.path.read_bytes(), before)
+                destination.unlink()
+
+    def test_stream_export_can_replace_a_separate_output_without_changing_source(self):
+        self.archive.ingest(self.doc)
+        before = self.path.read_bytes()
+        destination = Path(self.temp.name) / 'previous.ndjson'
+        destination.write_text('previous export', encoding='utf-8')
+        self.archive.export(destination, 'world', 'MAKER')
+        self.assertEqual(json.loads(destination.read_text(encoding='utf-8')), self.doc)
+        self.assertEqual(self.path.read_bytes(), before)
+
     def test_webhook_host_and_mention_protection(self):
         for url in ['http://discord.com/api/webhooks/1/x', 'https://evil.test/api/webhooks/1/x',
                     'https://discord.com@evil.test/api/webhooks/1/x']:
@@ -131,7 +190,6 @@ class CollectorTests(unittest.TestCase):
         import urllib.request
         import urllib.error
         from http.server import ThreadingHTTPServer
-        from collector import handler
         server = ThreadingHTTPServer(('127.0.0.1', 0), handler(self.archive, 'x' * 32))
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -147,6 +205,117 @@ class CollectorTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
             thread.join(3)
+
+    def test_support_archive_is_separate_idempotent_and_download_authenticated(self):
+        import threading
+        import urllib.request
+        import urllib.error
+        from http.server import ThreadingHTTPServer
+        support = SupportArchive(Path(self.temp.name) / 'support.sqlite')
+        bundle = {'kind': 'DE_SUPPORT_CASE', 'schemaVersion': 1, 'caseId': 'case-1',
+                  'inquiry': {'body': 'private'}}
+        body = json.dumps(bundle, ensure_ascii=False, separators=(',', ':'))
+        raw = body.encode('utf-8')
+        document = dict(kind='DE_SUPPORT_CASE_EXPORT', schemaVersion=1,
+                        exportId='support-export-0001', ticketId='ticket:profile:one',
+                        worldId='world', environment='MAKER', bytes=len(raw),
+                        checksum=support_checksum(raw), bodyBase64=base64.b64encode(raw).decode())
+        server = ThreadingHTTPServer(('127.0.0.1', 0),
+                                     handler(self.archive, 'i' * 32, None, support, 's' * 32))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            origin = f'http://127.0.0.1:{server.server_port}'
+            ingest = urllib.request.Request(origin + '/ingest', data=json.dumps(document).encode(),
+                                            headers={'Authorization': 'Bearer ' + 'i' * 32})
+            with urllib.request.urlopen(ingest, timeout=3) as response:
+                self.assertEqual(json.load(response)['durability'], 'LOCAL_COMMITTED')
+            with self.archive.connect() as db:
+                self.assertEqual(db.execute('SELECT COUNT(*) FROM documents').fetchone()[0], 0)
+            request = urllib.request.Request(origin + '/support/exports/list',
+                                             data=json.dumps({'worldId': 'world', 'environment': 'MAKER'}).encode(),
+                                             headers={'Authorization': 'Bearer ' + 's' * 32})
+            with urllib.request.urlopen(request, timeout=3) as response:
+                listed = json.load(response)
+            self.assertEqual(listed['cases'][0]['exportId'], document['exportId'])
+            file_request = urllib.request.Request(origin + '/support/exports/file/' + document['exportId'],
+                                                  headers={'Authorization': 'Bearer ' + 's' * 32})
+            with urllib.request.urlopen(file_request, timeout=3) as response:
+                self.assertEqual(json.load(response), bundle)
+            with self.assertRaises(urllib.error.HTTPError) as error:
+                urllib.request.urlopen(urllib.request.Request(
+                    origin + '/support/exports/file/' + document['exportId']), timeout=3)
+            self.assertEqual(error.exception.code, 401)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(3)
+
+    def test_concurrent_support_retries_share_the_committed_ack(self):
+        path = Path(self.temp.name) / 'support-concurrent.sqlite'
+        SupportArchive(path)
+        barrier = threading.Barrier(2)
+
+        class ConnectionProxy:
+            def __init__(self, inner):
+                self.inner = inner
+                self.serialized = False
+
+            def __getattr__(self, name):
+                return getattr(self.inner, name)
+
+            def execute(self, sql, params=()):
+                normalized = ' '.join(sql.split()).upper()
+                if normalized == 'BEGIN IMMEDIATE':
+                    self.serialized = True
+                cursor = self.inner.execute(sql, params)
+                if (not self.serialized
+                        and normalized.startswith('SELECT SCOPE,TICKET_ID,CASE_ID,BYTES,CHECKSUM,SHA256,BODY')
+                        and 'FROM SUPPORT_CASES WHERE EXPORT_ID=?' in normalized):
+                    barrier.wait(timeout=5)
+                return cursor
+
+        class BarrierArchive(SupportArchive):
+            @contextlib.contextmanager
+            def connect(self):
+                db = sqlite3.connect(self.filename, timeout=5)
+                try:
+                    db.execute('PRAGMA journal_mode=WAL')
+                    db.execute('PRAGMA synchronous=FULL')
+                    with db:
+                        yield ConnectionProxy(db)
+                finally:
+                    db.close()
+
+        archive = BarrierArchive(path)
+        bundle = {'kind': 'DE_SUPPORT_CASE', 'schemaVersion': 1, 'caseId': 'case-concurrent',
+                  'inquiry': {'body': 'private'}}
+        raw = json.dumps(bundle, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+        document = dict(kind='DE_SUPPORT_CASE_EXPORT', schemaVersion=1,
+                        exportId='support-export-concurrent-0001', ticketId='ticket:concurrent',
+                        worldId='world', environment='MAKER', bytes=len(raw),
+                        checksum=support_checksum(raw), bodyBase64=base64.b64encode(raw).decode())
+        outcomes = []
+        lock = threading.Lock()
+
+        def ingest():
+            try:
+                value = archive.ingest(document)
+                outcome = ('ok', value['ackId'])
+            except Exception as exc:
+                outcome = (type(exc).__name__, str(exc))
+            with lock:
+                outcomes.append(outcome)
+
+        workers = [threading.Thread(target=ingest) for _ in range(2)]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join(8)
+
+        self.assertEqual(outcomes, [('ok', document['exportId']), ('ok', document['exportId'])])
+        with SupportArchive(path).connect() as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM support_cases').fetchone()[0], 1)
 
 
 if __name__ == '__main__':

@@ -1,5 +1,6 @@
 @Logic
 script ExplorationSettlementApplicationLogic extends Logic
+	property boolean CombineAutoFactsEnabled = true
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
@@ -47,7 +48,19 @@ script ExplorationSettlementApplicationLogic extends Logic
 		end
 		if reportChanged then
 			runData.dataVersion = (runData.dataVersion or 1) + 1
-			runStateHandle:RestorePayload(runStateHandle:EncodeData(runData, "META_MANUAL_REPORT"))
+			if runData.run ~= nil and runData.run.storageModel == "EPHEMERAL_RUN_V1" then
+				if runStateHandle.UpdateEphemeralSettlementDraft ~= nil then
+					runStateHandle:UpdateEphemeralSettlementDraft(runData.run.runId, runData)
+				end
+				if runStateHandle.BuildEphemeralHeader ~= nil then
+					local header = runStateHandle:BuildEphemeralHeader(runData,
+						runData.run.currentMode or "MANUAL", runData.run.originMode or "MANUAL",
+						runData.run.transferOperationId or "", (runData.run.headerRevision or 1) + 1)
+					if header ~= nil then runStateHandle:RestorePayload(_HttpService:JSONEncode(header)) end
+				end
+			else
+				runStateHandle:RestorePayload(runStateHandle:EncodeData(runData, "META_MANUAL_REPORT"))
+			end
 		end
 		if characterChanged or reportChanged then
 			log("DE-OPT META_EVENT_APPLIED kind=MANUAL run="
@@ -122,6 +135,11 @@ script ExplorationSettlementApplicationLogic extends Logic
 			partyOrder = manual.partyOrder, playerPartyId = manual.playerPartyId,
 			decisionTrace = manual.decisionTrace or {} }
 		local archiveValue = _MasterDataValueLogic:CopyJsonSafe(archive)
+		-- Each party's last full combat replay is live-play state only (boss/defeat resolution); no
+		-- archive reader uses it, and it was ~60% of the archive bytes (credit budget).
+		for _, party in pairs(archiveValue ~= nil and archiveValue.parties or {}) do
+			if type(party) == "table" then party.lastCombatReplay = nil end
+		end
 		local archiveJson = _HttpService:JSONEncode(archiveValue)
 		local byteCount = string.len(archiveJson or "")
 		local validation = self:ValidateManualReplayArchive(archive)
@@ -129,8 +147,18 @@ script ExplorationSettlementApplicationLogic extends Logic
 			validation.byteCount = byteCount
 			return validation
 		end
+		local storedValue = archiveValue
+		if byteCount > 4000 then
+			local wrapped = self:BuildCompactManualReplay(archiveJson)
+			if wrapped ~= nil then
+				local storedJson = _HttpService:JSONEncode(wrapped)
+				if math.ceil(#storedJson / 4000) < math.ceil(byteCount / 4000) then
+					storedValue = wrapped
+				end
+			end
+		end
 		local saved = _SharedEndgameStorageLogic:SaveUserJson(owner,
-			"manual-replay:" .. tostring(run.runId), archiveValue)
+			"manual-replay:" .. tostring(run.runId), storedValue)
 		if not saved.ok then
 			-- A prior claim attempt may have saved this run before its aggregate commit failed.
 			local readOk, retained = pcall(function() return self:LoadManualReplay(owner, run.runId) end)
@@ -140,6 +168,29 @@ script ExplorationSettlementApplicationLogic extends Logic
 			log("DE-MANUAL REPLAY_ARCHIVE_REUSED run=" .. tostring(run.runId))
 		end
 		return { ok = true, code = "OK", storageKey = "manual-replay:" .. tostring(run.runId), byteCount = byteCount }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildCompactManualReplay(string archiveJson)
+		-- Keeps the smaller of plain Packed8191 and lossless packed shapes; shapes only after an exact read-back.
+		local codec = _PersistenceRecordShapeCodecLogic
+		local best, bestBytes = nil, nil
+		local packed = _PersistenceTextKeyCodecLogic:TryEncodePacked8191(archiveJson, codec.ManualReplayPackedCodecId)
+		if packed.ok and packed.selected == true then
+			best = _HttpService:JSONDecode(packed.value)
+			bestBytes = #packed.value
+		end
+		local shaped = codec:EncodePackedRecord(archiveJson)
+		if shaped.ok and (bestBytes == nil or #shaped.value < bestBytes) then
+			local wrapped = _HttpService:JSONDecode(shaped.value)
+			local check = codec:DecodeManualReplay(wrapped)
+			if check.ok and _ExplorationCheckpointCodecLogic:SameTableValue(check.value,
+				_HttpService:JSONDecode(archiveJson)) then
+				return wrapped
+			end
+			log_warning("DE-MANUAL REPLAY_SHAPES_REJECTED code=" .. tostring(check.code))
+		end
+		return best
 	end
 
 	@ExecSpace("ServerOnly")
@@ -159,42 +210,53 @@ script ExplorationSettlementApplicationLogic extends Logic
 		if not loaded.ok or type(loaded.value) ~= "table" then
 			return { ok = false, code = "MANUAL_REPLAY_LOAD_FAILED" }
 		end
-		local validation = self:ValidateManualReplayArchive(loaded.value)
+		local archive = loaded.value
+		if archive.storageCodec ~= nil then
+			local decoded = _PersistenceRecordShapeCodecLogic:DecodeManualReplay(archive)
+			if not decoded.ok then return { ok = false, code = "MANUAL_REPLAY_CODEC_" .. tostring(decoded.code) } end
+			archive = decoded.value
+		end
+		local validation = self:ValidateManualReplayArchive(archive)
 		if not validation.ok then
 			log_error("DE-MANUAL REPLAY_ARCHIVE_INVALID run=" .. tostring(runId)
 				.. " code=" .. tostring(validation.code))
 			return validation
 		end
 		-- A valid layout does not bind this stored archive to the requested run.
-		if loaded.value.runId ~= runId then
+		if archive.runId ~= runId then
 			return { ok = false, code = "MANUAL_REPLAY_ID_MISMATCH" }
 		end
-		return { ok = true, code = "OK", replay = _MasterDataValueLogic:CopyJsonSafe(loaded.value),
-			payloadJson = _HttpService:JSONEncode({ schemaVersion = 1, replay = loaded.value }) }
+		return { ok = true, code = "OK", replay = _MasterDataValueLogic:CopyJsonSafe(archive),
+			payloadJson = _HttpService:JSONEncode({ schemaVersion = 1, replay = archive }) }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ClaimManual(Entity owner, string ownerProfileCode, string runId, integer expectedVersion, string clientActionId)
-		-- Claims rewards and character progression through one server-authoritative transaction.
-		local runState, resources = owner:GetComponent("script.PlayerRunStateComponent"), owner:GetComponent("script.PlayerResourceComponent")
-		local characters, inventory = owner:GetComponent("script.CharacterDataComponent"), owner:GetComponent("script.PlayerInventoryComponent")
-		---@type RunHistoryComponent
-		local history = owner:GetComponent("script.RunHistoryComponent")
-		local factOutbox = owner:GetComponent("script.PlayerGameplayFactOutboxComponent")
-		local core = owner:GetComponent("script.PlayerCoreDataComponent")
-		if runState == nil or resources == nil or characters == nil
-			or inventory == nil or history == nil or factOutbox == nil or core == nil then
-			return { ok = false, code = "SETTLEMENT_DOMAIN_MISSING", version = expectedVersion, mutated = false }
-		end
-		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
-			{ target = runState, domainKey = _PersistenceDomainRegistryLogic.ActiveRunKey },
-			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey },
-			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
-			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
-			{ target = history, domainKey = _PersistenceDomainRegistryLogic.RunHistoryKey },
-			{ target = factOutbox, domainKey = _PersistenceDomainRegistryLogic.GameplayFactOutboxKey },
-			{ target = core, domainKey = _PersistenceDomainRegistryLogic.PlayerCoreKey }
-		})
+			-- Claims rewards and character progression through one server-authoritative transaction.
+			local runState, resources = owner:GetComponent("script.PlayerRunStateComponent"), owner:GetComponent("script.PlayerResourceComponent")
+			local characters, inventory = owner:GetComponent("script.CharacterDataComponent"), owner:GetComponent("script.PlayerInventoryComponent")
+			---@type RunHistoryComponent
+			local history = owner:GetComponent("script.RunHistoryComponent")
+			local factOutbox = owner:GetComponent("script.PlayerGameplayFactOutboxComponent")
+			local quests = owner:GetComponent("script.PlayerQuestProgressComponent")
+			local achievements = owner:GetComponent("script.PlayerAchievementProgressComponent")
+			local core = owner:GetComponent("script.PlayerCoreDataComponent")
+			if runState == nil or resources == nil or characters == nil
+				or inventory == nil or history == nil or factOutbox == nil or quests == nil
+				or achievements == nil or core == nil then
+				return { ok = false, code = "SETTLEMENT_DOMAIN_MISSING", version = expectedVersion, mutated = false }
+			end
+			local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+				{ target = runState, domainKey = _PersistenceDomainRegistryLogic.ActiveRunKey },
+				{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey },
+				{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
+				{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
+				{ target = history, domainKey = _PersistenceDomainRegistryLogic.RunHistoryKey },
+				{ target = factOutbox, domainKey = _PersistenceDomainRegistryLogic.GameplayFactOutboxKey },
+				{ target = quests, domainKey = _PersistenceDomainRegistryLogic.QuestProgressKey },
+				{ target = achievements, domainKey = _PersistenceDomainRegistryLogic.AchievementProgressKey },
+				{ target = core, domainKey = _PersistenceDomainRegistryLogic.PlayerCoreKey }
+			})
 		if not unitOfWork.ok then return runState:Failure(unitOfWork.code, expectedVersion) end
 		local prepared = runState:PrepareRunClaim(ownerProfileCode, runId, expectedVersion)
 		if not prepared.ok then return runState:Failure(prepared.code, prepared.version or expectedVersion) end
@@ -235,49 +297,110 @@ script ExplorationSettlementApplicationLogic extends Logic
 						return runState:Failure(carriedRecovery.code, data.version)
 					end
 				end
-				local settlement = _SettlementLogic:ResumeAll(data.run, {
+					local settlement = _SettlementLogic:ResumeAll(data.run, {
 				resources = resources,
 				inventory = inventory,
 				characters = characters,
 				history = history
-			})
-			if not settlement.ok then
-				runState:RestorePayload(runState:EncodeData(data, "SETTLEMENT_BLOCKED"))
-				result = runState:Failure(settlement.code, data.version)
-			else
-				core:GrantExpeditionExperience(settlement.settlement, data.run.rewardMode or "STANDARD")
-				result = runState:CommitRunClaim(data, clientActionId, settlement)
+					})
+				if not settlement.ok then
+					if data.run.storageModel == "EPHEMERAL_RUN_V1" then
+						local draftKey = "manual-settlement-draft:" .. runId
+						data.run.settlementDraftStorageKey = draftKey
+						local savedDraft = _SharedEndgameStorageLogic:SaveUserJson(owner, draftKey,
+							{ schemaVersion = 1, runData = data })
+						if not savedDraft.ok then
+							_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+							return runState:Failure("SETTLEMENT_DRAFT_SAVE_FAILED", data.version)
+						end
+						runState:ReplaceEphemeralRuntimeData(runId, data)
+						local header = runState:BuildEphemeralHeader(data, data.run.currentMode or "MANUAL",
+							data.run.originMode or "MANUAL", data.run.transferOperationId or "", data.run.headerRevision or 1)
+						if header == nil then
+							_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+							return runState:Failure("EPHEMERAL_HEADER_INVALID", data.version)
+						end
+						runState:RestorePayload(_HttpService:JSONEncode(header))
+					else runState:RestorePayload(runState:EncodeData(data, "SETTLEMENT_BLOCKED")) end
+					result = runState:Failure(settlement.code, data.version)
+				else
+					core:GrantExpeditionExperience(settlement.settlement, data.run.rewardMode or "STANDARD")
+					local settlementDraftStorageKey = data.run.settlementDraftStorageKey or ""
+					data.run.settlementDraftStorageKey = nil
+					result = runState:CommitRunClaim(data, clientActionId, settlement)
+					result.settlementDraftStorageKey = settlementDraftStorageKey
 				if result.ok then self:RecordClaimEvidence(history, settlement.settlement, clientActionId, {}) end
 				characters:ClearRunLock(runId)
 				result.gold = resources:GetData().gold
 			end
 		end
-		if result ~= nil and result.ok then
-			self:ApplyManualCharacterMeta(owner, characters, runState, data, ownerProfileCode)
-			if not result.duplicate and (data.run.rewardMode or "STANDARD") ~= "PRACTICE"
-				and not _GameplayFactOutboxLogic:Stage(owner, "manual-clear:" .. runId, "DUNGEON_CLEAR", 1,
-				_HttpService:JSONEncode({ subjectProfileCode = ownerProfileCode,
-					occurredAtUtcMs = data.run.settlement.settlementAtUtcMs,
-					dimensions = { runId = runId }, sourceOperationId = clientActionId,
-					sourceFactOrdinal = 0, sourceVersion = result.version or expectedVersion })) then
-				_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
-				return runState:Failure("FACT_OUTBOX_STAGE_FAILED", expectedVersion)
+			local combinedFacts = false
+				if result ~= nil and result.ok then
+					if not result.duplicate then self:ApplyManualCharacterMeta(owner, characters, runState, data, ownerProfileCode) end
+				if not result.duplicate and (data.run.rewardMode or "STANDARD") ~= "PRACTICE"
+					and not _GameplayFactOutboxLogic:Stage(owner, "manual-clear:" .. runId, "DUNGEON_CLEAR", 1,
+						_HttpService:JSONEncode({ subjectProfileCode = ownerProfileCode,
+						occurredAtUtcMs = data.run.settlement.settlementAtUtcMs,
+						dimensions = { runId = runId }, sourceOperationId = clientActionId,
+							sourceFactOrdinal = 0, sourceVersion = result.version or expectedVersion })) then
+						_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+						if result.ephemeral == true then runState:DiscardEphemeralSettlement(runId) end
+						return runState:Failure("FACT_OUTBOX_STAGE_FAILED", expectedVersion)
+				end
+				combinedFacts = not result.duplicate and (data.run.rewardMode or "STANDARD") ~= "PRACTICE"
+				if combinedFacts then
+					local completed, factDrain = pcall(function() return _GameplayFactOutboxLogic:PrepareDrain(unitOfWork) end)
+						if not completed or not factDrain.ok then
+							_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+							if result.ephemeral == true then runState:DiscardEphemeralSettlement(runId) end
+							return runState:Failure("FACT_OUTBOX_PREPARE_FAILED", expectedVersion)
+					end
+				end
 			end
-		end
 		if result ~= nil and result.ok and result.duplicate ~= true and data.run ~= nil then
 			local settlementRecord = data.run.settlement
 			local settlementId = settlementRecord ~= nil and settlementRecord.settlementId or runId
+			-- A successful reward save is not a successful expedition. Use only
+			-- the already-frozen result, with escape/abandon before report success.
+			local report = data.run.resultReport or {}
+			local summary = report.summary or {}
+			local exitCode = summary.exitCode or ""
+			local cause = data.run.settlementOutcome or ""
+			local outcome = "UNKNOWN"
+			if exitCode == "ABANDON" or cause == "ABANDON_RUN" or cause == "CANCEL" then
+				outcome = "CANCEL"
+			elseif exitCode == "EMERGENCY_ESCAPE" or cause == "EMERGENCY_ESCAPE" or cause == "ESCAPE" then
+				outcome = "ESCAPE"
+			elseif summary.outcomeCode == "FAILED" then
+				outcome = "DEFEAT"
+			elseif summary.outcomeCode == "SUCCESS" then
+				outcome = "SUCCESS"
+			elseif cause == "SUCCESS" or data.run.winner == "PARTY" then
+				outcome = "SUCCESS"
+			elseif cause == "DEFEAT" or data.run.winner == "MONSTER" or data.run.winner == "RIVAL" then
+				outcome = "DEFEAT"
+			end
 			unitOfWork.analyticsEvents = { {
 				event_name = "settlement_committed",
 				subject_ref = ownerProfileCode,
-				payload = { run_id = runId, settlement_id = settlementId ~= "" and settlementId or runId, outcome = "SUCCESS" }
+				payload = { run_id = runId, settlement_id = settlementId ~= "" and settlementId or runId, outcome = outcome }
 			} }
 		end
+		-- Credit budget: an in-session claim (no durable draft) leaves its domains dirty for the periodic /
+		-- leave flush. A draft-backed claim must commit before its draft is deleted.
+		local deferSettlement = result ~= nil and result.ok and (result.settlementDraftStorageKey or "") == ""
+			and data.run ~= nil and data.run.storageModel == "EPHEMERAL_RUN_V1"
 		local commit = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-			{ reason = "SETTLEMENT_ACK", forceSave = false })
+			{ reason = "SETTLEMENT_ACK", forceSave = false, deferKeys = deferSettlement and {
+				_PersistenceDomainRegistryLogic.ActiveRunKey, _PersistenceDomainRegistryLogic.ResourcesKey,
+				_PersistenceDomainRegistryLogic.CharactersKey, _PersistenceDomainRegistryLogic.InventoryKey,
+				_PersistenceDomainRegistryLogic.RunHistoryKey, _PersistenceDomainRegistryLogic.GameplayFactOutboxKey,
+				_PersistenceDomainRegistryLogic.QuestProgressKey, _PersistenceDomainRegistryLogic.AchievementProgressKey,
+				_PersistenceDomainRegistryLogic.PlayerCoreKey } or nil })
 		result.saveOk = commit.ok
-		if not commit.ok then
-			result.ok = false
+			if not commit.ok then
+				if result.ephemeral == true then runState:DiscardEphemeralSettlement(runId) end
+				result.ok = false
 			result.code = "SAVE_FAILED"
 			result.mutated = false
 			result.version = expectedVersion
@@ -285,9 +408,15 @@ script ExplorationSettlementApplicationLogic extends Logic
 			result.cargo = nil
 			result.reportFacts = nil
 			log_error("DE-PH1 SETTLEMENT_ACK_SAVE_FAILED run=" .. runId)
-		else
-			_GameplayFactOutboxLogic:Drain(owner)
-		end
+				else
+					if result.ephemeral == true then runState:FinalizeEphemeralSettlement(runId) end
+					if (result.settlementDraftStorageKey or "") ~= "" then
+						local removed = _SharedEndgameStorageLogic:DeleteUserJson(owner, result.settlementDraftStorageKey)
+						if not removed.ok then log_warning("DE-EPHEMERAL MANUAL_SETTLEMENT_DRAFT_DELETE_DEFERRED run=" .. runId) end
+					end
+					if combinedFacts then log("DE-P2 FACTS_COMMITTED_WITH_MANUAL_SETTLEMENT run=" .. tostring(runId))
+				else _GameplayFactOutboxLogic:Drain(owner) end
+			end
 		return result
 	end
 
@@ -338,12 +467,24 @@ script ExplorationSettlementApplicationLogic extends Logic
 		-- Keep Component handles inside one table so the public settlement contract is serializable.
 		local settled = _SettlementLogic:ResumeAll(simulationResult.run, domains)
 		-- Persist the same envelope when a resumable settlement pauses; never rebuild its clock/cargo.
-		job.settlement = simulationResult.run.settlement
-		if not settled.ok then
-			self:RevertAutoJobToClaimable(job, claimableVersion, transitionCount)
-			if settled.code == "BLOCKED_USER_CHOICE" then
-				pending:ReplaceData(data)
-				return { result = { ok = false, code = settled.code, mutated = true, job = job }, refreshed = refreshed }
+			job.settlement = simulationResult.run.settlement
+			if not settled.ok then
+				self:RevertAutoJobToClaimable(job, claimableVersion, transitionCount)
+				if settled.code == "BLOCKED_USER_CHOICE" then
+					if job.storageModel == "EPHEMERAL_RUN_V1" then
+						local draftKey = "auto-settlement-draft:" .. jobId
+						local savedDraft = _SharedEndgameStorageLogic:SaveUserJson(owner, draftKey, {
+							schemaVersion = 1, jobId = jobId, run = simulationResult.run,
+							frozenSnapshot = simulationResult.frozenSnapshot, simulation = simulationResult.simulation })
+						if not savedDraft.ok then
+							_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+							return { result = { ok = false, code = "SETTLEMENT_DRAFT_SAVE_FAILED", mutated = false, job = job },
+								refreshed = refreshed }
+						end
+						job.settlementDraftStorageKey = draftKey
+					end
+					pending:ReplaceData(data)
+					return { result = { ok = false, code = settled.code, mutated = true, job = job }, refreshed = refreshed }
 			end
 			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
 			refreshed = pending:RefreshAutoExploration(squadId, jobId, DateTime.UtcNow.Elapsed)
@@ -358,8 +499,32 @@ script ExplorationSettlementApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SupportSimulateAutoSettleJob(Entity owner, table job, integer claimableVersion, integer transitionCount)
-		local frozenSnapshot = nil
-		if (job.dispatchStorageKey or "") ~= "" then
+			local frozenSnapshot = nil
+			local runtimeSession = nil
+			local durableDraft = nil
+			if job.storageModel == "EPHEMERAL_RUN_V1" then
+				---@type PendingJobComponent
+				local pending = owner:GetComponent("script.PendingJobComponent")
+					local runtime = pending ~= nil
+						and _PendingJobSupportLogic:SupportGetEphemeralAutoRuntime(pending:BuildSupportHandle(), job.jobId) or nil
+				if runtime == nil and (job.settlementDraftStorageKey or "") ~= "" then
+					local loaded = _SharedEndgameStorageLogic:LoadUserJson(owner, job.settlementDraftStorageKey)
+					if loaded.ok and type(loaded.value) == "table" and loaded.value.jobId == job.jobId
+						and type(loaded.value.run) == "table" and type(loaded.value.frozenSnapshot) == "table"
+						and type(loaded.value.simulation) == "table" then durableDraft = loaded.value end
+				end
+				if runtime == nil and durableDraft == nil then
+					self:RevertAutoJobToClaimable(job, claimableVersion, transitionCount)
+					return { ok = false, result = { ok = false, code = "EPHEMERAL_RUN_NOT_AVAILABLE", mutated = false, job = job } }
+				end
+				if durableDraft ~= nil then
+					return { ok = true, run = _MasterDataValueLogic:CopyJsonSafe(durableDraft.run),
+						frozenSnapshot = _MasterDataValueLogic:CopyJsonSafe(durableDraft.frozenSnapshot),
+						simulation = _MasterDataValueLogic:CopyJsonSafe(durableDraft.simulation) }
+				end
+				frozenSnapshot = _MasterDataValueLogic:CopyJsonSafe(runtime.frozen)
+				runtimeSession = _MasterDataValueLogic:CopyJsonSafe(runtime.session)
+			elseif (job.dispatchStorageKey or "") ~= "" then
 			frozenSnapshot = _AutoSnapshotRetentionLogic:LoadArchive(owner, job.dispatchStorageKey)
 		end
 			if frozenSnapshot == nil then
@@ -370,22 +535,33 @@ script ExplorationSettlementApplicationLogic extends Logic
 			-- upgrades legacy dispatch archives that predate a serialized runId without rewriting them.
 			frozenSnapshot.runId = job.jobId
 			local rivalRoster = frozenSnapshot.rivalRoster or _AutoExplorationLogic:BuildLegacyNpcRivalRoster(job.seed)
-		local simulation = nil
-		if job.liveAuto == true then
-			local loaded = _LiveAutoExplorationApplicationLogic:LoadSession(owner, job)
-			if not loaded.ok or loaded.value.finished ~= true
-				or _LiveAutoExplorationApplicationLogic:PendingBattle(loaded.value) ~= nil then
-				self:RevertAutoJobToClaimable(job, claimableVersion, transitionCount)
-				return { ok = false, result = { ok = false, code = "AUTO_NOT_FINISHED", mutated = false, job = job } }
-			end
-			local session = loaded.value
-			-- Older finished jobs may reach ClaimAuto without first reopening their live bag.
-			local carried = _LiveAutoExplorationApplicationLogic:MaterializeDeferredCargo(session, job)
+			local simulation = nil
+				if job.liveAuto == true then
+					local session = runtimeSession
+				if session == nil or session.finished ~= true
+					or _ExplorationCheckpointCodecLogic:PendingBattle(session) ~= nil then
+					self:RevertAutoJobToClaimable(job, claimableVersion, transitionCount)
+					return { ok = false, result = { ok = false, code = "AUTO_NOT_FINISHED", mutated = false, job = job } }
+				end
+				-- Older finished jobs may reach ClaimAuto without first reopening their live bag.
+			local carried = _ManualProgressionCargoSupportLogic:MaterializeDeferredCargo(session, job)
 			if not carried.ok then
 				self:RevertAutoJobToClaimable(job, claimableVersion, transitionCount)
 				return { ok = false, result = { ok = false, code = carried.code, mutated = false, job = job } }
 			end
 			simulation = _AutoExplorationSimulationLogic:BuildFrozenSimulationResult(session.run, session.summary, job.directive, session.normalized)
+			if simulation.ok and simulation.run == session.run and session.savedBattleReplayCount == #(session.run.autoBattleReplays or {})
+				and session.battleReplayCheckpoint ~= nil then
+				local parts, first = {}, 1
+				for _, segment in ipairs(session.battleReplaySegments or {}) do
+					table.insert(parts, _MasterDataValueLogic:CopyValue(segment))
+					first += segment.replayCount
+				end
+				table.insert(parts, { firstReplayIndex = first, replayCount = session.savedBattleReplayCount - first + 1,
+					reference = _MasterDataValueLogic:CopyValue(session.battleReplayCheckpoint) })
+				simulation.liveReplayManifest = { schemaVersion = 1, jobId = job.jobId,
+					replayCount = session.savedBattleReplayCount, parts = parts }
+			end
 		else
 			simulation = _AutoExplorationLogic:SimulateWithFrozenSnapshot(job.seed,
 				frozenSnapshot.combatants, job.directive, rivalRoster, job.dungeonId, frozenSnapshot)
@@ -436,13 +612,16 @@ script ExplorationSettlementApplicationLogic extends Logic
 			snapshotStorageKey = archive.storageKey, snapshotPurgeAtUtcMs = archive.purgeAtUtcMs,
 			replay = archive.record.replay or { schemaVersion = 1,
 				dungeonId = job.dungeonId, dungeonName = job.dungeonName } })
-		job.settlement = nil
-		table.insert(job.transitionTrace, { state = "SETTLEMENT", atUtcMs = completedAtUtcMs })
+			job.settlement = nil
+			local settlementDraftStorageKey = job.settlementDraftStorageKey or ""
+			job.settlementDraftStorageKey = nil
+			table.insert(job.transitionTrace, { state = "SETTLEMENT", atUtcMs = completedAtUtcMs })
 			pending:MarkAppliedOperation(data, clientActionId)
 			self:RecordClaimEvidence(domains.history, settled.settlement, clientActionId, archive)
 		data.dataVersion += 1
 		pending:ReplaceData(data)
-		local result = { ok = true, code = settled.code, mutated = true, job = job }
+			local result = { ok = true, code = settled.code, mutated = true, job = job,
+				settlementDraftStorageKey = settlementDraftStorageKey }
 		return { result = result, refreshed = refreshed }
 	end
 
@@ -473,7 +652,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 				pending:ReplaceData(data)
 			end
 		end
-		if result ~= nil and result.ok and result.mutated and result.job ~= nil
+			if result ~= nil and result.ok and result.mutated and result.job ~= nil
 			and (result.job.rewardMode or "STANDARD") ~= "PRACTICE" then
 			local factId = result.job ~= nil and result.job.jobId or jobId
 			if not _GameplayFactOutboxLogic:Stage(owner, "auto-clear:" .. tostring(factId), "DUNGEON_CLEAR", 1,
@@ -482,14 +661,42 @@ script ExplorationSettlementApplicationLogic extends Logic
 					sourceOperationId = "auto-settle:" .. tostring(factId), sourceFactOrdinal = 0,
 					sourceVersion = result.job ~= nil and (result.job.version or 1) or 1 })) then
 				_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
-				return self:AutoEnvelope({ ok = false, code = "FACT_OUTBOX_STAGE_FAILED", mutated = false }, "")
+					return self:AutoEnvelope({ ok = false, code = "FACT_OUTBOX_STAGE_FAILED", mutated = false }, "")
+				end
 			end
-		end
-		local payloadChanged = #_PersistenceUnitOfWorkLogic:ChangedEntries(unitOfWork) > 0
+			local ephemeralResult = result ~= nil and result.job ~= nil
+				and result.job.storageModel == "EPHEMERAL_RUN_V1"
+			if ephemeralResult then
+					local compact = _PendingJobSupportLogic:SupportBuildEphemeralAutoHeader(result.job)
+				if compact == nil then
+					_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+					return self:AutoEnvelope({ ok = false, code = "EPHEMERAL_AUTO_HEADER_INVALID", mutated = false }, "")
+				end
+				data.jobs[pending:AutoJobKey(compact.snapshot.squadId)] = compact
+				pending:ReplaceData(data)
+			end
+			local payloadChanged = #_PersistenceUnitOfWorkLogic:ChangedEntries(unitOfWork) > 0
 		if payloadChanged and (result.ok or result.mutated or refreshed.mutated) then
 			local saveReason = (result.ok or result.mutated) and "AUTO_SETTLEMENT" or "AUTO_LAZY_READY"
+			local combined = false
+			if result.ok and domains.combinedFacts == true then
+				local completed, prepared = pcall(function() return _GameplayFactOutboxLogic:PrepareDrain(unitOfWork) end)
+				if not completed or not prepared.ok then
+					_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+					return self:AutoEnvelope({ ok = false, code = "FACT_OUTBOX_PREPARE_FAILED", mutated = false }, "")
+				end
+				combined = true
+			end
+			-- Credit budget: an in-session ephemeral auto settlement (no durable draft) rides the periodic /
+			-- leave flush; a draft-backed claim must commit before its draft is deleted.
+			local deferAuto = ephemeralResult and result.ok and (result.settlementDraftStorageKey or "") == ""
+			local deferKeys = nil
+			if deferAuto then
+				deferKeys = {}
+				for _, entry in ipairs(unitOfWork.entries or {}) do table.insert(deferKeys, entry.domainKey) end
+			end
 			local commit = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = saveReason, forceSave = false })
+				{ reason = saveReason, forceSave = false, deferKeys = deferKeys })
 			result.saveOk = commit.ok
 			if not result.saveOk then
 				result.ok = false
@@ -497,8 +704,16 @@ script ExplorationSettlementApplicationLogic extends Logic
 				result.mutated = false
 				result.job = nil
 				log_error("DE-PERSIST MUTATION_ACK_FAILED domain=PendingJobs")
-			elseif result.ok then
-				_GameplayFactOutboxLogic:Drain(owner)
+				elseif result.ok then
+						if ephemeralResult then
+							_PendingJobSupportLogic:SupportRemoveEphemeralAutoRuntime(pending:BuildSupportHandle(), jobId)
+					end
+					if (result.settlementDraftStorageKey or "") ~= "" then
+						local removed = _SharedEndgameStorageLogic:DeleteUserJson(owner, result.settlementDraftStorageKey)
+						if not removed.ok then log_warning("DE-EPHEMERAL AUTO_SETTLEMENT_DRAFT_DELETE_DEFERRED run=" .. jobId) end
+					end
+					if combined then log("DE-P2 FACTS_COMMITTED_WITH_AUTO_SETTLEMENT")
+				else _GameplayFactOutboxLogic:Drain(owner) end
 			end
 		elseif payloadChanged then
 			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
@@ -515,6 +730,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ClaimAuto(Entity owner, string squadId, string jobId, string clientActionId)
 		-- Claims an automatic expedition and its character progression through one transaction.
+		---@type PendingJobComponent
 		local pending = owner:GetComponent("script.PendingJobComponent")
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
@@ -528,7 +744,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 		end
 		local domains = { pending = pending, resources = resources, inventory = inventory,
 			characters = characters, history = history, core = core }
-		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+		local participants = {
 			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey },
 			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
@@ -536,7 +752,15 @@ script ExplorationSettlementApplicationLogic extends Logic
 			{ target = history, domainKey = _PersistenceDomainRegistryLogic.RunHistoryKey },
 			{ target = factOutbox, domainKey = _PersistenceDomainRegistryLogic.GameplayFactOutboxKey },
 			{ target = core, domainKey = _PersistenceDomainRegistryLogic.PlayerCoreKey }
-		})
+		}
+		local quests = owner:GetComponent("script.PlayerQuestProgressComponent")
+		local achievements = owner:GetComponent("script.PlayerAchievementProgressComponent")
+		if self.CombineAutoFactsEnabled and quests ~= nil and achievements ~= nil then
+			table.insert(participants, { target = quests, domainKey = _PersistenceDomainRegistryLogic.QuestProgressKey })
+			table.insert(participants, { target = achievements, domainKey = _PersistenceDomainRegistryLogic.AchievementProgressKey })
+			domains.combinedFacts = true
+		end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
 		if not unitOfWork.ok then
 			return self:AutoEnvelope({ ok = false, code = unitOfWork.code }, "")
 		end
@@ -544,11 +768,22 @@ script ExplorationSettlementApplicationLogic extends Logic
 		if not refreshed.ok then
 			return self:AutoEnvelope(refreshed, "")
 		end
-		local data = pending:CreateWorkingCopy()
-		local job = pending:GetAutoJobFromData(data, squadId)
-		if job == nil or job.jobId ~= jobId then
-			return self:AutoEnvelope({ ok = false, code = "JOB_NOT_FOUND", job = job }, "")
-		end
+			local data = pending:CreateWorkingCopy()
+			local headerJob = pending:GetAutoJobFromData(data, squadId)
+			if headerJob == nil or headerJob.jobId ~= jobId then
+				return self:AutoEnvelope({ ok = false, code = "JOB_NOT_FOUND", job = headerJob }, "")
+			end
+				local ephemeral = _PendingJobSupportLogic:SupportIsEphemeralAutoHeader(headerJob)
+				local runtime = ephemeral and _PendingJobSupportLogic:SupportGetEphemeralAutoRuntime(pending:BuildSupportHandle(), jobId) or nil
+			local job = headerJob
+				if ephemeral and headerJob.state ~= "SETTLEMENT" then
+					if runtime == nil and (headerJob.settlementDraftStorageKey or "") == "" then
+						return self:AutoEnvelope({ ok = false, code = "EPHEMERAL_RUN_NOT_AVAILABLE", job = headerJob }, "")
+					end
+					job = runtime ~= nil and _MasterDataValueLogic:CopyJsonSafe(runtime.job)
+						or _MasterDataValueLogic:CopyJsonSafe(headerJob)
+					data.jobs[pending:AutoJobKey(squadId)] = job
+				end
 		local result = nil
 		if job.state == "SETTLEMENT" and job.result ~= nil and job.result.status == "COMPLETE" then
 			result = { ok = true, code = "OK", mutated = false, duplicate = true, job = job }

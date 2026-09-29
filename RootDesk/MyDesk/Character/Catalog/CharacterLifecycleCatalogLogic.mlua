@@ -69,7 +69,7 @@ script CharacterLifecycleCatalogLogic extends Logic
 					"vitBaseline", "vitPointResistanceBp", "vitResistanceCapBp", "totalResistanceCapBp",
 					"historyMaxEntries", "promotionMultiplierScaleBp", "promotionRequiredExpRoundUnit",
 					"promotionPotentialCap", "practicalStatCap", "lightInjuryPowerBp", "heavyInjuryPowerBp",
-					"clinicInstantBaseGold", "clinicInstantMaxGold" }) do
+					"clinicInstantBaseGold", "clinicInstantMaxGold", "clinicInstantStepGold", "clinicInstantMinGold", "clinicOpenSlots" }) do
 					entry[field] = self:ParseInteger(lifecycleData, row, field)
 					if entry[field] == nil then
 						return { ok = false }
@@ -86,7 +86,10 @@ script CharacterLifecycleCatalogLogic extends Logic
 					or entry.lightInjuryPowerBp < 0 or entry.lightInjuryPowerBp > entry.probabilityScale
 					or entry.heavyInjuryPowerBp < 0
 					or entry.heavyInjuryPowerBp > entry.lightInjuryPowerBp
-					or entry.clinicInstantBaseGold < 1 or entry.clinicInstantMaxGold < entry.clinicInstantBaseGold then
+					or entry.clinicInstantBaseGold < 1 or entry.clinicInstantMaxGold < entry.clinicInstantBaseGold
+					or entry.clinicOpenSlots < 1 or entry.clinicOpenSlots > 5
+					or entry.clinicInstantStepGold < 1 or entry.clinicInstantStepGold > entry.clinicInstantMaxGold
+					or entry.clinicInstantMinGold < 1 or entry.clinicInstantMinGold > entry.clinicInstantBaseGold then
 					return { ok = false }
 				end
 				lifecycleRule = entry
@@ -221,7 +224,7 @@ script CharacterLifecycleCatalogLogic extends Logic
 			return { ok = false }
 		end
 		seenSortOrders[entry.sortOrder] = true
-		for _, field in ipairs({ "minimumReward", "scoreDivisor", "tokenMinimum", "tokenScoreDivisor",
+		for _, field in ipairs({ "minimumReward", "scoreDivisor",
 			"lowOreMinimum", "lowOrePromotionOffset", "highOreMinimum", "highOrePromotionOffset",
 			"rarePromotionThreshold", "rareResourceAmount" }) do
 			entry[field] = self:ParseInteger(retirementRewardData, row, field)
@@ -229,8 +232,8 @@ script CharacterLifecycleCatalogLogic extends Logic
 				return { ok = false }
 			end
 		end
-		if entry.minimumReward < 0 or entry.scoreDivisor < 0 or entry.tokenMinimum < 0
-			or entry.tokenScoreDivisor < 0 or entry.lowOreMinimum < 0 or entry.highOreMinimum < 0
+		if entry.minimumReward < 0 or entry.scoreDivisor < 0
+			or entry.lowOreMinimum < 0 or entry.highOreMinimum < 0
 			or entry.rarePromotionThreshold < 0 or entry.rareResourceAmount < 0 then
 			return { ok = false }
 		end
@@ -242,9 +245,6 @@ script CharacterLifecycleCatalogLogic extends Logic
 			return { ok = false }
 		end
 		if entry.payoutMode ~= "SCORE_DIVISION" and entry.resultField ~= "" then
-			return { ok = false }
-		end
-		if entry.payoutMode == "CURRENCY_BUNDLE" and entry.tokenScoreDivisor < 1 then
 			return { ok = false }
 		end
 		return { ok = true, entry = entry }

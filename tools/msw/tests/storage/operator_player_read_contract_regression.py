@@ -125,6 +125,38 @@ class OperatorPlayerReadContractTests(unittest.TestCase):
             admin.Control = function() return nil end
             workspace.PageId = "ACCOUNTS"
             workspace.VisitId = 1
+            workspace:Install({
+                GetPendingSupportProfile = function() return admin.PendingSupportProfile end,
+                SetPendingSupportProfile = function(value) admin.PendingSupportProfile = value end,
+                CanInspect = function() return admin.CanInspectAccount end,
+                SelectTab = function(tab) if admin.SelectTab ~= nil then admin:SelectTab(tab) end end,
+                OpenCommandConsole = function(draft) if admin.OpenCommandConsole ~= nil then admin:OpenCommandConsole(draft) end end,
+                RefreshSnapshot = function() if admin.RefreshSnapshot ~= nil then admin:RefreshSnapshot() end end,
+                GetAdminSnapshot = function() return admin.AdminSnapshot end,
+                NewEntry = function() if admin.NewEntry ~= nil then admin:NewEntry() end end,
+                GetAuthorizationRequestId = function() return admin.AuthorizationRequestId or "" end,
+                GetGridRowCount = function() return admin.GridRows ~= nil and #admin.GridRows or 0 end,
+                GetCurrentTab = function() return admin.CurrentTab end,
+                GetSelectedIndex = function() return admin.SelectedIndex or 0 end,
+                KeyInput = admin.KeyInput,
+                ValueInput = admin.ValueInput,
+                UpdateTemplateSummary = function() if admin.UpdateTemplateSummary ~= nil then admin:UpdateTemplateSummary() end end,
+                FormatDate = function(ms) if admin.FormatDate ~= nil then return admin:FormatDate(ms) end return tostring(ms) end })
+            ui:Install({
+                CanInspect = function() return admin.CanInspectAccount end,
+                ScreenEnabled = function() return admin.ScreenRoot.Enable end,
+                SetStatus = function(text) if admin.StatusText ~= nil then admin.StatusText.Text = text end end,
+                Copy = function(key) return admin:Copy(key) end,
+                ParseDate = function(text) return admin:ParseDate(text) end,
+                VisitId = function() return workspace.VisitId end,
+                ProfileCode = function() return workspace.ProfileCode end,
+                ApplyList = function(payload, ok, code, visit) workspace:ApplyList(payload, ok, code, visit) end,
+                ApplyDetail = function(payload, ok, code) workspace:ApplyDetail(payload, ok, code) end,
+                ApplyPreview = function(payload, ok, code) workspace:ApplyPreview(payload, ok, code) end,
+                ApplyCommit = function(payload, ok, code) workspace:ApplyCommit(payload, ok, code) end,
+                ApplyAudit = function(payload, ok, code) workspace:ApplyAudit(payload, ok, code) end,
+                OnSnapshotExpired = function() workspace:OnSnapshotExpired() end,
+                ResetGrid = function() workspace:ResetGrid() end })
             function install(count, mode)
                 db = {}
                 stores = {}
