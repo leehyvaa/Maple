@@ -24,6 +24,12 @@
 
 `PlacementCombatPresenterLogic:PlayPassiveEffect`는 몬스터/진화 카탈로그의 원본 클립을 조회하여 액티브와 별도의 UI 스프라이트 풀(유닛당 최대 8쌍)에서 재생한다. 각 대상별 클라이언트 간격도 0.75초이며 정상 종료 이벤트 또는 8초 복구 제한으로 슬롯을 반환한다. `PASSIVE_START`는 상시 스킬 아이콘을 유지한다. `ReleasePassiveEffects`는 사망·Stop에서 대상에게 재부착된 노드까지 파괴한다. 시연도 같은 경로를 사용하되 `PassivePreview`로 발동 조건만 재현한다. 회귀 검사는 `tools/msw/tests/ui/passive_presentation_regression.py`에 있다.
 
+## 전투 상세·스택 표시 경계 (2026-09-29)
+
+`CombatInspectionProjectionLogic`은 서버 유닛을 공개 스탯·상태 목록으로 복사한다. SPAWN에 시작 snapshot을 싣고 승패 평가 시점에 변경된 유닛만 `INSPECTION`으로 발행한다. HP/MP는 기존 cue를 사용하고 AI/RNG/계정 내부 값은 공개하지 않는다. `STACK_PROC`는 실제 효과 발동 분기에서 고유 발동 ID와 전후 스택을 기록한다. 두 cue는 연출 예산에 포함하여 DAMAGE/DEATH/END 예약 공간을 보존한다. 판정·난수·시뮬레이션 버전은 변경하지 않는다.
+
+`CombatInspectionPresenterLogic`은 기존 보드 아래의 선택 상세·보스 상세·머리 위 아이콘과 툴팁을 소유한다. `PlacementCombatPresenterLogic`의 Begin/Spawn/ApplyCue/OnUpdate/Stop에 연결하며 서버 명령이나 별도 Navigate 화면을 만들지 않는다. 몬스터 상시 패시브 아이콘은 이 목록으로 통합하고 아군 HUD·스킬 시연은 기존 경로를 유지한다. 모바일 탭과 PC UITouchUp(-3)로 대상을 선택한다. 효과는 12개씩 페이지를 나누고 머리 위는 4개+초과 개수로 제한한다. 스택 투사체는 최대 8개, 별도 UI 엔티티로 생성하여 배우 모션과 피해 FIFO를 바꾸지 않는다. 스킵은 INSPECTION·MP를 포함한 최종 상태를 적용하고 발동 연출은 생략한다. 새 파일의 Maker 자동 등록·빌드/실기 검증은 대기 상태다. 상세 계약·로컬 증거는 `Docs/plan/Combat_Inspection_Status_Plan_20260929.md`에 기록한다.
+
 ## 보유 스킬 UI 연결 (2026-09-15)
 
 `SkillLoadoutUILogic` / `SkillLoadoutUI`는 `OPEN_CHARACTER_SKILLS` Navigate 경로로 여는 보유 스킬 창이다. `UIScreenCoordinatorLogic`은 부모 세션을 유지하고 `UITransitionLogic`은 부모 화면 전환 없이 자식 창을 연다. 배치 화면은 `activeRun.run.memberIds[unitIndex]`로 실제 출전 대원을 해석하며, 본부에서는 선택 대원 ID를 사용한다. 진입은 `MANAGEMENT`, `MEMBER_DETAIL`, 배치 준비 중인 `NODE`에서 허용하며, 현재 본부 버튼은 대원 상세 개요 탭의 스킬 영역 하단에 있다. `BuildCharacterSkillEntries`를 재사용해 일반 슬롯 5개와 고유 스킬을 표시한다. 스킬석 변경은 기존 `RequestUseSkillStone` → `SkillEquipmentApplicationLogic.UseSkillStone` → `PersistenceUnitOfWorkLogic` 경로를 사용한다. 고유 슬롯 교체는 `MANAGEMENT`와 `MEMBER_DETAIL`에서만 `RequestEquipUniqueSkill`로 보내며, `NODE`와 출전·시설 작업 잠금은 막는다. 새 저장 키나 무료 일반 슬롯 변경 RPC는 추가하지 않는다. 스냅샷 조회·변경 응답은 `clientActionId`로 현재 창의 요청과 일치할 때만 반영한다. 부모 화면 이탈·전투 준비 종료·세션 종료 시 창을 닫는다.
@@ -468,7 +474,7 @@ GlobalDataStorage가 섞이면 로컬 UoW만으로 원자성이 생기지 않습
 - 에셋 RUID 및 renderer 계약
 - UI 문구·번역, 서버가 생성하는 우편·소대명·판정 문구, 이름 금칙어
 
-던전 선택 화면의 테마 배경은 `PresentationAssetData.csv`의 `DUNGEON.<dungeonId>.SELECT_BACKGROUND` sprite를 사용한다. `ExpeditionDispatchBackgroundSupportLogic`이 `PresentationAssetCatalogLogic`으로 조회하여 `Content.SpriteGUIRendererComponent.ImageRUID`에 적용하고, 화면 이탈·등급 변경 시 기존 기본 패널 RUID로 복원한다. 던전별 출현 정보는 `PlayerClientSnapshotProjectorLogic.BuildDispatchDungeonPreviews`가 서버 카탈로그에서 공개용 필드만 투영한다. `ExpeditionDispatchRosterViewSupportLogic`은 우측 상세·드롭 팝업·선택 소대의 장비 적용 능력치 합계를 그리며 전투 판정이나 보상 지급을 변경하지 않는다.
+던전 선택 화면의 테마 배경은 `PresentationAssetData.csv`의 `DUNGEON.<dungeonId>.SELECT_BACKGROUND` sprite를 사용한다. 정확한 행이 없으면 `PresentationAssetCatalogLogic.FindRuid`가 같은 테마의 DUN_LOW 행으로 조회하며 MAP_BACKDROP에도 같은 규칙을 적용한다. `ExpeditionDispatchBackgroundSupportLogic`이 `PresentationAssetCatalogLogic`으로 조회하여 `Content.SpriteGUIRendererComponent.ImageRUID`에 적용하고, 화면 이탈·등급 변경 시 기존 기본 패널 RUID로 복원한다. 던전별 출현 정보는 `PlayerClientSnapshotProjectorLogic.BuildDispatchDungeonPreviews`가 서버 카탈로그에서 공개용 필드만 투영한다. `ExpeditionDispatchRosterViewSupportLogic`은 우측 상세·드롭 팝업·선택 소대의 장비 적용 능력치 합계를 그리며 전투 판정이나 보상 지급을 변경하지 않는다.
 
 코드에 남겨도 되는 값은 구조적 불변식과 프로토콜 계약입니다. 예를 들어 `schemaVersion`, 안정 해시 알고리즘의 seed·modulus, 영속 ID 호환 길이, basis-point 계산 방식, DTO 필드명, 정확히 세 명을 요구하는 게임의 핵심 불변식은 코드 검증에 남길 수 있습니다. 다만 entitlement ID 허용 길이, 확률 분모처럼 운영 정책인 숫자는 이름 있는 dataset rule로 이동합니다.
 
@@ -860,6 +866,10 @@ ExpeditionDispatchUILogic.SelectEntryStep는 기본 정규 소대를 내부 선�
 
 ### 계정 작업 경계와 UI 응답 복구 (2026-09-10)
 
+운영 복원(2026-09-29)은 `OperatorOperationLogic.ReadRestoreReceipt`에서 대상 측 RECLAIM 영수증의 식별자·형식·자산 수량을 검증하고 실제 changes를 사용한다. PreviewRestore와 Restore가 이 경로를 공유하며, Restore는 `RunAccountOperation` 안에서 원본 BIND를 다시 조회하고 감사 저장 후에도 자산별 권한을 확인한다. INTENT의 오래된 장비 스냅샷을 복원 근거로 사용하지 않는다. 미확정 응답은 자동 재지급하지 않으며 자세한 범위는 `Docs/Operations/LiveOps_Console.md`를 따른다.
+
+운영 예약은 `LiveOpsEventLogic`의 진단용 StatusById와 요청 시각의 상태 계산을 분리한다. `GMMessageScheduleLogic`은 이전 공지 정의의 값 사본과 NextAtById를 보관해 동일 공지의 반복 시각을 카탈로그 교체 후에도 유지한다. 새 정의/수정된 공지만 재예약하고 세션 종료 시 두 상태를 정리한다. 별도 저장 호출이나 계정별 공지 수신 이력은 추가하지 않는다.
+
 `PlayerSaveCoordinatorComponent.RunAccountOperation`은 RPC 작업, 월정액·온라인 출석 타이머, 실제 구매 콜백에 같은 계정 소유권을 부여한다. `OperationInProgress`는 외부 저장 대기와 UoW 롤백까지 유지하며, 이 동안 주기 dirty 저장을 건너뛴다. `WriteInProgress`는 그 내부의 실제 저장 중첩을 막는다. 대기 요청은 최대 30초 기다리며, 주기 타이머는 혼잡 시 다음 주기에 확인한다. 예외로 메모리 상태가 불확실해지면 `BlockUnsafeSaves`로 격리한다.
 
 `PlayerDBManagerComponent.RequestReady`는 hydrate 완료 플래그와 별개다. 복구 저장과 로그인 훅까지 성공한 뒤 외부 요청을 허용한다. DBManager가 전달하는 계속 실행 조건은 소유 Entity·Component의 유효성과 `LoadComplete`·`LoadSucceeded`이며, 훅 실행 중에는 `RequestReady=false`가 정상이다. 훅 저장 실패로 `BlockUnsafeSaves`가 호출되면 뒤 훅·autosave 등록·`LOAD_OK`를 실행하지 않고 원래 terminal 실패를 유지한다. `PlayerBootstrapLogic.OnUserLeave`는 `FlushOnLeave`로 `Closing`을 설정하고 신규 작업을 차단한다. 진행 중 작업·저장·bootstrap을 최대 30초 기다린 다음 남은 dirty 도메인을 다시 수집한다. 대기에서 깨어날 때 소유 Entity·Component 생존 여부를 다시 검사하며, Maker 종료로 파괴됐으면 저장 메서드를 호출하지 않고 LEAVE_ABORTED_ENTITY_DESTROYED와 실패를 반환한다. 제한 시간 초과와 최종 저장 실패는 명시적으로 오류 로그를 남긴다. 엔진이 종료 대기를 보장하지 않는 강제 종료까지 보장하는 계약은 아니다.
@@ -1178,3 +1188,7 @@ Discord 채널 분리: `config.webhook`은 문의 알림용, `config.exportWebho
 `HeadlessCombatActionLogic`은 기본 행동마다 독립 `basicAttackId`를 만들어 WINDUP과 복사한 피해 effect에 전달한다. `HeadlessCombatEffectLogic`은 PROJECTILE/DAMAGE/MISS/IFRAME_BLOCK/PROJECTILE_IMPACT에 ID를 보존하고 발사 cue에 도착 칸을 담는다. cue 수·난수·판정·시뮬레이션 버전은 유지한다. `PlacementCombatPresenterLogic`은 아바타 기본 공격에 검격/마법탄 프로필을 적용한다. 검격은 선딜+0.12초의 표시 대기, 마법탄은 `max(BasicProjectileMinSeconds=0.25초, flightTicks × stepSeconds)`의 표시 비행을 사용한다. `CompleteBasicFlight`는 서버 결과를 `confirmed`로 기록하고, 비행도 끝난 뒤 `ready`로 전환해 대상별 피해·사망 FIFO를 해제한다. END는 미확정 탄만 취소하며 확정 탄의 비행·타격 표시를 기다린다. 빈 칸에 도착한 확정 탄도 종료 전 비행을 마친다. 일시정지·배속을 따르고 Skip은 대기 결과를 즉시 순서대로 반영한다. 마법탄은 원본 크기 1배와 발사 방향 FlipX를 적용한다. 도착 칸은 발사 때 고정하며 피해를 클라이언트에서 계산하지 않는다. 일반 몬스터 몸통 공격과 고유 스킬 연출은 기존 경로를 유지한다. v2 투사체형 몬스터 스킬은 같은 발사 동기화 경로에 해당 스킬의 연출을 연결한다. 구체 RUID·확장 계획은 `plan/Combat_Projectile_Design.md`에 기록한다.
 
 보스 구현(2026-09-29): 일반 보스의 20개 던전 배정·패턴을 보존하고 히든 5종을 전용 monsterId로 분리했다. 히든은 중급·상급(RARE/EPIC) 5개씩, 차원 스우·데미안·루시드·윌은 상급·최상급(EPIC/LEGENDARY) 5개씩 사용한다. 신규 45종/전체 151종이며 등급 분포는 35/43/38/27/8이다. 구형 히든 스킬·책 25종은 별칭으로 호환하고 수액 회복은 8%/4초 보호막으로 대체했다. 로컬 Lua 회귀 96개 통과; Maker 빌드/Play·전체 연출은 미검증이다. 상세: `Docs/plan/Boss_Skill_Expansion_20260929.md`, `Docs/plan/Boss_Skill_Theme_RUID_20260929.json`.
+
+### 전투 테마 표시 경계 (2026-09-29)
+
+`HeadlessCombatLogic.AssembleBattleResult`와 수동 준비 preview가 dungeonId/themeId를 전달한다. `DungeonThemePresentationLogic`은 BeginWithCompletion에서 맵 배경·밝은 상세 패널·입력을 받지 않는 배경 조명을 적용한다. SPAWN.boss와 MONSTER 팀 및 boss_dimensional_* ID가 일치할 때만 ManualThemeColorData의 차원 보스 색을 사용한다. dungeonId 없는 전투는 유효한 themeId, 구형 수동은 현재 수동 뷰 순으로 조회하며 무관한 재생에는 수동 배경을 섞지 않는다. Stop/세션 종료 시 원래 렌더러 상태를 복원한다. 전투 판정·RNG·보상·simRuleVersion은 변경하지 않는다. 코드/UI·로컬 검증 결과와 Maker 잔여 항목은 `Docs/plan/Theme_Audio_Plan_20260929.md`를 따른다.

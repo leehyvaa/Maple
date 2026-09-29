@@ -375,6 +375,16 @@ script PresentationAssetCatalogLogic extends Logic
 				return _PresentationAssetVariantCatalogLogic:Resolve(entry.assetKey, entry.ruid)
 			end
 		end
+		-- Higher grades share the registered artwork of their theme; an exact row always wins.
+		if category == "DUNGEON" and (slot == "SELECT_BACKGROUND" or slot == "MAP_BACKDROP") then
+			local suffix = string.match(string.upper(ownerId or ""), "^DUN_[A-Z]+_(.+)$") or ""
+			if suffix == "CANYON" then suffix = "UNDERWATER" end
+			if suffix == "VOLCANO" then suffix = "LAVA" end
+			if suffix == "GLACIER" then suffix = "SNOW" end
+			local key = "DUNGEON.DUN_LOW_" .. suffix .. "." .. slot
+			local entry = self.Entries[key]
+			if entry ~= nil then return _PresentationAssetVariantCatalogLogic:Resolve(key, entry.ruid) end
+		end
 		return ""
 	end
 

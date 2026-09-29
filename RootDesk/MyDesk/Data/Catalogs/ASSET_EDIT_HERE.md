@@ -34,6 +34,7 @@
 | 던전 노드 위치·연결·그래프 변형 | `DungeonNodeData.csv`, `DungeonEdgeData.csv`, `DungeonGraphData.csv`, `DungeonGraphNodeData.csv` |
 | 던전 선택 화면의 던전별 UI 패널 배경 | `PresentationAssetData.csv`의 `DUNGEON.<dungeonId>.SELECT_BACKGROUND`; `resourceType=sprite`, `rendererUsage=IMAGE_RUID` |
 | 수동 탐험 지도 화면의 던전별 배경 | `PresentationAssetData.csv`와 `PresentationAssetVariantData.csv`의 `DUNGEON.<dungeonId>.MAP_BACKDROP`; `resourceType=sprite`, `rendererUsage=IMAGE_RUID` |
+| 전투 배경·테마 조명 | 배경은 위 MAP_BACKDROP를 공유. 정확한 던전 행이 없으면 같은 테마 DUN_LOW 행과 그 variant 사용. 색은 `ManualThemeColorData.csv`, 조명 UI는 `patch_dungeon_theme.cjs`로 수정 |
 | 자동 탐험 지도 진행 아이콘 | `ui/ManualExplorationUI.ui`의 `ScreenRoot/Window/AutoProgress/Icon`을 UIBuilder로 수정. 주황색 순환 화살표 RUID는 `dbf7486b22c1471ba0d68d59d3c637fc` (`sprite`, 그룹 `D3vBO` 등록). 투명 PNG 원본: `Assets/UI/AutoExploration/auto-cycle-orange.png`. `AUTO` 글자는 별도 Label이며 회전하지 않는다 |
 | 수동 탐험 미니게임 장식 | `tools/msw/builders/patch_exploration_minigames_ui.cjs`가 `ui/ManualExplorationUI.ui`의 `MiniGamePopup` 아래 황동 프레임·다이얼·광맥·균열·안전 경로·화살을 Polygon/Line/Sprite GUI로 구성. 전용 생성 이미지나 별도 RUID 등록은 없으며, 공용 패널 skin `2860136c06ab075439721c027de365af`과 진행 fill `f0911af597259044aa624a11332c0595`만 사용 |
 | 실제 월드 맵 배경·타일·오브젝트·NPC·포털 | `map/map01.map`을 Maker 또는 MapBuilder로 수정; 먼저 아래 인벤토리 명령으로 대상 path와 RUID 확인 |
@@ -260,3 +261,7 @@ L 화면은 텍스트 `<` 뒤로가기와 조건부 집 모양 홈 버튼을 사
 차원 침략자 배역은 던전 등급 순으로 **하급 스우 → 중급 데미안 → 상급 루시드 → 최상급 윌**이다. 검은 마법사 세력으로 설정하며 전기·중력 / 마검·낙인 / 꿈·나비 / 거울·거미줄 테마를 사용한다. 기존 boss_dimensional_forest/snow/lava/ruins ID와 스킬 ID는 호환용으로 유지한다. 런타임 외형·표시 이름·스킬 테마를 연결했다. Maker 실제 재생은 미검증이다.
 
 연결한 공식 팩은 스우 mob/8240099.img, 데미안 mob/8880120.img, 루시드 mob/8880150.img, 윌 mob/8880300.img다. MonsterVisualData는 팩의 실제 몸체 클립을 사용하고 상세는 `Docs/plan/Boss_Skill_Theme_RUID_20260929.json`의 dimensionalBosses에 기록한다. 데미안 팩은 die1이 없어 hit1 후 기존 사망 제거 경로를 사용한다. 차원 VFX 20개는 전기·마검·나비·거미줄/거울 테마로 재선정했고 히든 25개와 함께 runtime/출처 manifest를 동기화했다. 몸체를 스킬 VFX로 쓰지 않는다. API·대표 프레임만 확인했으며 전체 애니메이션·앵커·타격 시점은 Maker에서 검증해야 한다.
+
+### 던전 테마 연결 (2026-09-29)
+
+숲·설원·용암·유적·협곡의 기존 등록 그림 5종을 20개 던전에서 공용 사용한다. CANYON은 UNDERWATER, VOLCANO는 LAVA, GLACIER는 SNOW의 호환 별칭이다. 개별 던전 그림을 등록하면 그 행이 우선한다. `DungeonThemePresentationLogic`은 차원 보스의 실제 monsterId로 LOTUS/DAMIEN/LUCID/WILL 색을 선택하며 맵 그림은 유지한다. BGM·새 그림·보스 애니메이션 추가는 이번 테마 변경에 포함되지 않는다. Maker 표시 확인은 미완료다.

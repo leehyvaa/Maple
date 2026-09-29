@@ -1,12 +1,32 @@
 # 전투 상세 UI·버프/디버프·스택 구현 계획
 
-상태: 후속 구현 계획. 2026-09-29.
+상태: 코드·UI 반영 및 로컬 회귀 검증 완료. Maker 등록·빌드·실기 시각/입력 검증 대기. 2026-09-29.
+
+## 구현 결과
+
+`CombatInspectionProjectionLogic`이 SPAWN의 시작 스탯과 변경 시 `INSPECTION` 전체 효과 목록을 투영한다. 기존 HP/MP cue는 재사용한다. 서버 스탯, 일반 상태, 시간제 보너스, 보호막, v2 표식·준비 효과·스택, 폭탄, 고유 스킬의 시전자별 스택·콤보·충전·압력을 표시한다. 같은 v2 스킬의 스택은 기존 전투 규칙대로 공유하며 마지막 부여자를 기록하고, 고유 스킬은 시전자와 단계별로 구별한다. 스탯의 ‘시작’은 장비를 벗은 기본값이 아닌 전투 시작값이다.
+
+`CombatInspectionPresenterLogic`은 기존 배치 보드에 상대 우클릭 상세, 독립 보스 상세, 머리 위 상태 아이콘을 연결한다. PC 우클릭은 네이티브 `UITouchUpEvent.TouchId == -3`, 모바일은 `TouchId >= 1` 탭이다. 상세에는 이름·초상화·HP/MP, 3페이지 스탯, 페이지당 12개 효과를 표시한다. 보스 ‘다음’ 버튼은 생존 보스를 안정적인 ID 순서로 순환하며 일반 몬스터에는 고정 패널이 없다. 머리 위는 최대 5칸이고 5개를 초과하면 4개 아이콘과 `+N`으로 전환한다. 초과 슬롯을 누르면 모든 효과를 상세에서 볼 수 있다. 몬스터의 기존 상시 패시브 아이콘과 중복 표시하지 않는다.
+
+툴팁에는 부여 스킬, 시전자, 실제 적용값, 현재/최대 스택, 공유 여부, 재생 시계 기준 남은 시간을 표시한다. 수치가 없는 상시/특수 효과는 카탈로그 설명을 사용한다. 만료·해제·횟수 소모는 전체 목록 교체와 만료 tick으로 제거한다. 오래된 리플레이는 상세 정보 미제공으로 표시한다.
+
+`STACK_PROC`는 임계 스택의 실제 발동 분기에서만 생성하고 발동 ID·시전자·대상·스킬·전후 스택을 보존한다. v2 누적 폭발/회복·반격·3타 강화, 고유 점화·빙결·수확·방전·분신·공명·중력 압력 발동을 연결했다. 발동 ID를 중복 소비하지 않으며 전투 전체에서 최대 8개 투사체가 독립적으로 재생된다. 비행 0.32초, 전체 수명 0.95초이고 배속·정지를 따른다. 도착 위치는 발동 시 고정하여 대상의 사망에도 짧은 잔상을 마무리한다. 스킵·종료·다음 전투에서는 전부 제거한다. 모션 감소 설정은 비행 없이 도착 효과를 표시한다. 기존 스킬의 투사체/시전자/타격 RUID를 재사용하고 미지정 시 기존 마법탄으로 대체한다.
+
+UI는 `tools/msw/builders/build_combat_inspection.cjs`로 재생성한다. 별도 게임 상태·저장 명령·피해 판정은 추가하지 않는다. `INSPECTION`과 `STACK_PROC`는 기존 연출 cue 예산을 공유하고, 포화 시 피해·사망·종료 기록을 우선한다. 포화된 리플레이 상세에는 ‘기록 일부 누락’을 표시하며 마지막 수치를 확정 최신값으로 보장하지 않는다.
+
+## 검증 결과와 남은 실행 확인
+
+- 새 `tools/msw/tests/combat_inspection_regression.py`: 실제 mLua 메서드 회귀 10개 통과. 출처/스택 분리, 스탯 갱신·만료, 폭탄·횟수 소비, 우클릭 콜백·툴팁·페이지·초과 아이콘, 보스 전환, 일시정지·4배속·수명 정리를 검사했다. 네이티브 UI 포트는 테스트 대역이다.
+- 기존 `exploration/combat_*regression.py` 45개, 보스 확장 11개, 몬스터 v2 효과 19개, 패시브 연출 6개 통과. 새 회귀를 포함해 총 91개다. 빈 틱 생략 비교는 표시 전용 `INSPECTION` 발생 시점만 제외하며 게임 판정·발동 cue는 그대로 비교한다. 기존 테스트의 누락된 드래그 포트와 몬스터 훅 로딩도 보완했다.
+- 1,800틱 차원 보스 고정 입력에서 표시 투영 유무의 HP·마나/피해/사망 cue·난수 사용량 일치. 해당 JSON 측정은 149,679 UTF-8 바이트, 828 cue(테스트 포트 직렬화 기준). 실제 전송 압축·Maker 로딩 시간은 미측정이다. 예산 포화 시험에서 피해·사망·END 예약 공간 보존.
+- UIBuilder strict lint 오류 없음. 기존 보드와 작은 버튼·예약 영역 관련 경고는 남아 있어 Maker 실기 레이아웃 판정으로 대체하지 않는다.
+- 현재 세션에 Maker refresh/play/logs 도구가 없으므로 새 `.mlua` 2개의 `.codeblock`은 수작업으로 만들지 않았다. Maker Refresh로 자동 등록 후 빌드 로그와 실제 전투를 확인해야 한다. 아래 검증 항목 중 실제 PC 입력, 화면 배치·텍스트 넘침, 아바타/리소스 렌더링은 미완료다.
 
 ## 현재 연결 지점
 
-RootDesk/MyDesk/Replay/PlacementCombatPresenterLogic.mlua는 배우·cue·스킬/패시브 연출·사망·종료를 담당한다. Shared/Presentation/PartyStatusHudPresenterLogic.mlua에는 상태 아이콘과 툴팁, PartyStatusHudSinkLogic에는 전투 상태 수신 경로가 있다. 이를 재사용하되 몬스터 머리 위 아이콘·우클릭 공통 상세·실제 적용 수치가 모두 완성됐다고 간주하지 않는다. 서버 효과는 Combat/Domain의 MonsterSkillV2EffectLogic, MonsterSkillV2PassiveLogic, UniqueSkillEvolutionCombatLogic에서 확인한다.
+RootDesk/MyDesk/Replay/PlacementCombatPresenterLogic.mlua는 배우·cue·스킬/패시브 연출·사망·종료를 담당하며 새 상세 presenter의 시작·cue·프레임 갱신·정리를 호출한다. 기존 PartyStatusHudSinkLogic의 아군 HUD 수신은 유지한다. 서버 효과는 Combat/Domain의 MonsterSkillV2EffectLogic, MonsterSkillV2PassiveLogic, UniqueSkillEvolutionCombatLogic에서 확인한다.
 
-## 해야 할 일과 해결 방법
+## 구현 범위와 실기 완료 기준
 
 | 순서 | 작업 | 구현 방법 | 완료 기준 |
 |---|---|---|---|
@@ -22,7 +42,7 @@ UI 파일은 UIBuilder로 수정한다. 새 효과 RUID는 msw-search로 검색�
 
 ## 검증
 
-- PC 우클릭은 KeyDownEvent와 KeyboardKey.Mouse1 경로를 확인한다. Maker mouse_input은 이 경로를 대체하지 못하므로 실제 PC 입력 검증이 필요하다. 모바일은 길게 누르기/선택 버튼을 입력 대안으로 마련한다.
+- PC 우클릭은 `UITouchUpEvent.TouchId == -3` 경로를 실제 PC에서 확인한다. 모바일은 상대 탭, 효과 아이콘 탭으로 상세와 툴팁을 연다. 로컬 콜백 시험은 네이티브 hit testing 검증을 대체하지 않는다.
 - UIScreenStateLogic.Navigate로 진입한다. 툴팁은 화면 밖으로 나가지 않고 대상 교체 후 잔류하지 않아야 한다.
 - 1/2/4배속, 일시정지, 연속 발동, 도중 스킵, 패배/후퇴, 다음 전투를 검사한다. 남은 시간·투사체는 동일한 재생 시계를 사용한다.
 - 회복/마나 증감은 실제 회복량, 스턴은 행동 중단/재개, 넉백은 서버 최종 위치와 대조한다.

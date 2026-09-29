@@ -79,7 +79,7 @@ opsbulk reconcile <jobId> <revision> <targetIndex>
 opsbulk retry <jobId> <revision> <targetIndex>
 ```
 
-대상 최대 20명, 한 step에 1명이다. 미리보기에 고정 대상·템플릿·deliveryId가 나온다. 상태 저장을 먼저 하고 기존 개인 우편과 공유하는 `PersonalMailQueueStorageLogic.Queue`를 호출한다. 동시 step은 CAS로 충돌 처리한다. QUEUED/COMPLETE는 큐 접수를 뜻하며 우편 수령 완료가 아니다. 기존 로그인·우편함·주기 갱신에서 배달하므로 즉시 화면 반영을 보장하지 않는다. 배달 전까지 템플릿 정의를 변경하지 않는다. 템플릿이 준비 시점과 달라지면 step을 거절한다.
+대상 최대 20명, 한 step에 1명이다. 미리보기에 고정 대상·템플릿·deliveryId가 나온다. UNKNOWN 의도를 먼저 저장하고 `OperatorCompensationMailLogic.QueueFrozen`으로 고정된 본문·첨부·deliveryId를 전달한다. `OPERATOR_COMPENSATION_MAIL_ENABLED`를 확인하며 하위 개인 우편 큐의 중복 방지 계약을 공유한다. 동시 step은 CAS로 충돌 처리한다. QUEUED/COMPLETE는 큐 접수를 뜻하며 우편 수령 완료가 아니다. 기존 로그인·우편함·주기 갱신에서 배달하므로 즉시 화면 반영을 보장하지 않는다. 배달 전까지 템플릿 정의를 변경하지 않는다. 템플릿이 준비 시점과 달라지면 step을 거절한다.
 
 UNKNOWN은 중단·불확실 결과다. reconcile은 현재 큐/보존 영수증에 동일 deliveryId가 있을 때만 해결한다. 기록이 없다는 이유로 재지급하지 않는다. retry는 명확히 큐 진입 전 실패한 FAILED_BEFORE_QUEUE에만 허용한다. 기록 보관 한도를 넘은 불확실 건은 문의 근거·게임 지급 기록과 함께 수동 조사한다. 중복 방지 영수증을 지우거나 다른 deliveryId로 우회 재시도하지 않는다.
 
@@ -99,6 +99,8 @@ opsrole <UserId> REVOKE "담당 업무 종료"
 
 고정 제작자 ProfileCode `QlJpXE`만 역할을 지정한다. 기본 고정 역할은 OPERATOR_READ/ACCOUNT_READ/SUPPORT_READ이며 변경 권한은 명시적으로 부여해야 한다. READ는 이 3개, SUPPORT는 SUPPORT_WRITE 추가, OPERATIONS는 문의 변경·개인/공용 우편·운영 플래그/공지/이벤트·게임 업무 제한을 추가한다. REVOKE는 명부 권한을 끈다. 고정 제작자는 조회 기본 역할이 남으며 그 역할 자체를 제거하려면 설정 변경 배포가 필요하다. 오래되거나 실패한 명부 읽기로 변경 권한을 인정하지 않는다. Maker의 개발 권한과 게시 권한은 다르다.
 
+`PLAYER_OPS`는 기본 조회 3개에 `GENERAL_MAIL_WRITE`, `ASSET_RECLAIM_CURRENCY`, `ASSET_RECLAIM_ITEM`, `OPERATOR_AUDIT_SELF_READ`를 추가한다. `AUDITOR`는 기본 조회 3개에 `OPERATOR_AUDIT_ALL_READ`, `ACCOUNT_RAW_READ`를 추가한다. `OPERATIONS`만으로 자산 회수·복원을 허용하지 않는다. 복원할 자산이 재화와 아이템을 함께 포함하면 두 자산 권한이 모두 필요하다.
+
 모든 명령은 기존 서버 허용 목록·권한·시도/결과 감사 경계를 통과한다. 감사 기록이 시작되지 않으면 명령을 실행하지 않는다. 콘솔 변경 명령은 같은 내용을 두 번 실행해 확인한다. 각 업무 자료에는 담당자·시각·사유/참조가 남는다. 감사 결과가 PENDING이면 실제 업무가 실패했다고 단정하거나 다시 지급하지 않는다.
 
 ## 감시·비용·보존
@@ -117,7 +119,21 @@ opsrole <UserId> REVOKE "담당 업무 종료"
 
 공지·이벤트 일정·기능 차단/재개·공용 우편은 기존 운영 관리 탭과 명령을 그대로 사용한다. 데이터 정의/상점 가격 변경과 호환 롤백은 기존 카탈로그·배포 절차를 따른다. RELEASE 사건에 버전·검증 결과·공지/복구 참조를 남긴다. 원본 계정 JSON의 온라인 덮어쓰기, 플랫폼 결제 승인/환불, MSW 계정 제재, 서버 수명·세션 잠금·장애 강제 인계는 구현하지 않았다. 저장 복구는 기존 실패 차단·원본 보관·검증된 게임 복구 경로를 유지한다.
 
+## 회수 복원과 예약 처리 계약 (2026-09-29)
+
+복원은 운영 화면의 원본 회수 작업 선택 → 복원 미리보기 → 사유 검토 → 확정 순서다. `OperatorOperationLogic.ReadRestoreReceipt`가 대상 계정의 확정 `RECLAIM` 영수증에서 실제 회수 자산을 읽는다. 미리보기 당시 INTENT의 자산 스냅샷으로 되돌리지 않는다. 영수증 종류·버전·대상 ProfileCode·원본 operationId·양의 정수 수량·자산별 한도를 확인하고, 미리보기와 실행 모두 자산별 권한을 검사한다. 저장 대기 뒤와 실제 변경 직전에도 권한을 재검사한다.
+
+복원 원본의 BIND를 계정 작업 경계 안에서 다시 확인해 대기 중 다른 복원이 연결됐으면 중단한다. 이미 연결된 복원은 `RESTORE_ALREADY_BOUND`로 기존 작업을 안내하고 새로 지급하지 않는다. BIND 이후 중단된 건은 이 응답만으로 지급 완료를 단정하지 말고 영수증·감사를 조사한다. 영수증 읽기 실패는 `OPERATION_OUTCOME_UNKNOWN`, 미존재는 `RESTORE_SOURCE_UNCOMMITTED`, 형식/대상 불일치는 `RECEIPT_INVALID`다. 장비는 잠금 해제로 복구하며 장착·탐험·자동 탐험·에너지·보상 상태는 복구하지 않는다. 이미 같은 장비가 있으면 전체 복원을 거부한다. 결과 감사가 늦어도 자산 저장이 완료됐다면 `COMMITTED / AUDIT_RESULT_PENDING`이며 재지급하지 않는다.
+
+이벤트 목록은 조회 시점의 현재 UTC와 최신 카탈로그로 Preview/Active/Grace를 계산한다. 시작·종료 직전의 1초 주기 캐시를 응답 권위로 사용하지 않는다. 삭제·비활성 이벤트는 다음 상태 갱신에서 캐시에서도 제거된다. 겹치는 활성 이벤트는 각각 표시한다.
+
+예약 공지는 시작 시각 이상·종료 시각 미만에서 1초 주기로 확인한다. 다른 이벤트나 다른 공지 수정으로 카탈로그 revision이 바뀌어도 **내용·일정이 같은 공지의 다음 반복 시각은 유지**한다. 해당 공지의 본문·시작/종료·간격·노출 시간·우선순위가 바뀌면 그 공지만 현재 시각/새 시작 시각부터 다시 예약한다. 삭제·비활성·종료 항목은 제외하고 `EnsureLoaded`가 실패하면 그 틱에는 발행하지 않는다. 정상 카탈로그를 이미 보유한 경우의 공유 저장소 재조회 실패는 기존 마지막 정상 카탈로그 유지 정책을 따른다.
+
+동시에 기한이 된 공지는 기존 정책대로 높은 priority 1개만 출력하고, 같은 priority는 messageId 오름차순으로 선택한다. 선택되지 않은 공지도 다음 반복 시각으로 이동하므로 겹치는 공지의 전부 노출을 보장하지 않는다. 기능 정지 동안 놓친 공지를 몰아서 보내지 않는다. 반복 이력은 인스턴스 메모리에만 있으므로 월드 재시작 시 활성 공지가 다시 나올 수 있고, 늦게 접속한 유저에게 과거 공지를 소급 표시하지 않는다. 이 정책을 계정별 영구 1회 공지로 해석하지 않는다.
+
 ## 검증 범위
+
+2026-09-29 운영 관리 QA의 로컬 실행·수정 결과와 Maker 미검증 항목은 [운영 관리 검증 계획](../plan/Operator_Management_QA_Plan_20260929.md)에 기록한다. 아래 과거 검증 범위를 이번 실기 결과로 간주하지 않는다.
 
 호스트: `tools/msw/tests/storage/liveops_expansion_regression.py`, `operator_account_inspection_regression.py`, `live_release_safety_regression.py`, `tools/msw/liveops/analysis.test.cjs`. 브라우저: `tools/msw/liveops/browser_test.cjs` (외부 임시 Playwright 설치 + 로컬 Edge 사용).
 

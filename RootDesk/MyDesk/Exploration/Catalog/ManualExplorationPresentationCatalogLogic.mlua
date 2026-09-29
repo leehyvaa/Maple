@@ -458,6 +458,10 @@ script ManualExplorationPresentationCatalogLogic extends Logic
 			return nil
 		end
 		local source = self:Upper(dungeonId)
+		-- Keep legacy dungeon IDs while accepting the canonical presentation aliases.
+		source = string.gsub(source, "CANYON", "UNDERWATER")
+		source = string.gsub(source, "VOLCANO", "LAVA")
+		source = string.gsub(source, "GLACIER", "SNOW")
 		for _, theme in ipairs(self.OrderedThemes) do
 			if theme.matchToken ~= "" and string.find(source, theme.matchToken, 1, true) ~= nil then
 				return self:Copy(theme)

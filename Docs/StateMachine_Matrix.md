@@ -382,7 +382,15 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 | 모든 상태 | `OnEndPlay` | — | 두 타이머·대기 플래그 해제, 준비 상태 해제, 세대 증가 | 종료 |
 | 이전 세대 조회 중 | 종료 후 지연 응답 | 세대 불일치 | 카탈로그·타이머를 갱신하지 않고 반환 | 종료/새 세션 상태 유지 |
 
+### 운영 예약·복원 보완 (2026-09-29)
+
+`LiveOpsEventLogic.BuildVisibleSnapshot`은 상태 캐시와 무관하게 현재 UTC로 1(미공개) → 2(Preview) → 3(Active) → 4(Grace) → 5(Closed)를 판정하고 2~4만 반환한다. 삭제/비활성은 다음 `RefreshStatuses`에서 캐시도 제거한다. `GMMessageScheduleLogic`은 카탈로그 교체 시 동일 공지의 NextAt을 유지하고 바뀐 공지만 재예약한다. 취소/종료는 제외, 준비 실패는 해당 틱 발행 중단, 세션 종료는 반복 이력 정리다. 동시 기한 도달 시 priority/id로 1개를 출력하고 모든 기한 도달 공지의 반복 시각을 이동하는 기존 정책을 유지한다.
+
+복원은 검증된 RECLAIM 영수증 → 미리보기 → 계정 작업 경계/BIND 재검사 → 자산별 권한·감사 → 복원 자산+RESTORE 영수증 저장 → 결과 감사 순서다. 읽기 불확실·미확정·대상/종류 불일치·권한 부족은 효과 적용 전 중단한다. 기존 BIND는 재지급을 차단하며 BIND만으로 완료를 뜻하지 않는다. 자산 저장 이후 결과 감사 실패는 COMMITTED/RESULT_PENDING으로 구분한다.
+
 ## 배치 전투 상태 전이 (2026-09-07)
+
+전투 상세 오버레이(2026-09-29): `Begin`은 선택/보스/툴팁/발동 중복 기록을 초기화하고, SPAWN으로 표시 유닛을 등록한다. 상대 우클릭 또는 모바일 탭은 `SelectedId`만 변경하며 `BossId`는 생존 보스 순환과 사망으로만 바뀐다. `INSPECTION`은 상태 전체를 교체하고 만료 tick은 재생 CursorTick으로 판정한다. `STACK_PROC`는 발동 ID당 한 번 `FLIGHT → IMPACT → RELEASE`를 실행하며 0.32초에 도착, 0.95초에 제거한다. Pause는 이동과 클립을 함께 정지하고 배속은 동일 delta에 적용한다. Skip은 남은 INSPECTION·MP를 포함해 최종 상태를 반영하고 발동 연출을 지운다. Stop은 구독·툴팁·아이콘·투사체·초상화 캐시를 정리한다. 독립 게임 상태 전이는 없고 기존 전투 표시 수명을 따른다. Maker 실기 검증은 대기 상태다.
 
 `HeadlessCombatActionLogic`의 기절·선딜·피해 해결·회복·쿨타임은 유지합니다. 적이 자신의 `rangeCells` 밖에 있으면 PARTY와 MONSTER 모두 `PlacementCombatGridLogic.Approach`로 빈 칸을 한 칸씩 이동합니다. 사거리 안에 도달하면 멈추며 자동 후퇴는 하지 않습니다. 수동 몬스터 전투는 입장 → `PREPARING`(대원을 드래그해 왼쪽 28칸에 배치, 점유 칸은 자리 교환) → `START_COMBAT`(최종 배치 검증 및 서버 계산) → 리플레이 순서입니다. 준비 상태에서는 전투 계산·재생 타이머를 시작하지 않습니다. 드래그는 단일 TouchId를 잡고 놓을 때만 배치를 확정하며, 영역 밖은 복귀합니다. 드래그 중에는 시작 요청을 막고 짧은 탭만 스킬 조회로 연결합니다. 화면 이탈·재생 시작은 잡기와 착지 표시를 정리합니다. 클라이언트 `StartPending` 또는 `PlacementCombatPresenterLogic.Active` 동안 재배치를 잠그며 END에서 기존 결과 전환을 예약하고 Release/OnEndPlay에서 표시 타이머를 전부 해제합니다. 전투 동작은 `motionKind`(ATTACK/SKILL)로 보호하고 `pendingMotion` 하나를 스킬 우선으로 예약합니다. 엔진 종료 신호 또는 신호 누락 복구 제한에 도달하면 예약 동작으로 전환하며, 예약이 없으면 현재 이동·대기로 복귀합니다. 사망·Stop/OnEndPlay에서는 예약 동작과 아바타·몬스터 재생 이벤트 연결도 해제합니다.
 
@@ -636,3 +644,13 @@ Discord 채널 분리: `config.webhook`은 문의 알림용, `config.exportWebho
 정비 화면의 고유 슬롯 선택은 해금 상태를 변경하지 않는다. 서버는 `CHARACTER_RUN_LOCKED`, `CHARACTER_JOB_LOCKED`, `CHARACTER_RETIRED`, `UNIQUE_SKILL_INVALID`, `UNIQUE_SKILL_LOCKED`, `VERSION_CONFLICT`를 검증한 뒤 장착 단계와 버전을 갱신한다. 승급 완료는 다음 단계만 해금한다. 은퇴 화면은 해금한 고유 목록과 장착 일반 목록에서 1~4등급 하나를 선택하고 등급을 유지한다. 5등급은 `LEGACY_TOP_GRADE_FORBIDDEN`, 미소유 단계는 `LEGACY_SKILL_NOT_OWNED`로 거부한다. 전승 액티브/혼합은 공유 MP 3에서 발동 가능 항목을 순환하며 실패한 조건 검사로 MP나 순서를 소비하지 않는다.
 
 보스 구현(2026-09-29): 일반 보스의 20개 던전 배정·패턴을 보존하고 히든 5종을 전용 monsterId로 분리했다. 히든은 중급·상급(RARE/EPIC) 5개씩, 차원 스우·데미안·루시드·윌은 상급·최상급(EPIC/LEGENDARY) 5개씩 사용한다. 신규 45종/전체 151종이며 등급 분포는 35/43/38/27/8이다. 구형 히든 스킬·책 25종은 별칭으로 호환하고 수액 회복은 8%/4초 보호막으로 대체했다. 로컬 Lua 회귀 96개 통과; Maker 빌드/Play·전체 연출은 미검증이다. 상세: `Docs/plan/Boss_Skill_Expansion_20260929.md`, `Docs/plan/Boss_Skill_Theme_RUID_20260929.json`.
+
+### 전투 테마 렌더러 수명 (2026-09-29)
+
+| 전환 | 표시 처리 |
+|---|---|
+| 배치 준비/BeginWithCompletion | 이전 테마 복원 → replay dungeonId/themeId로 배경 적용 → 실제 차원 보스 SPAWN이면 전용 색상 조명 |
+| 일반·히든 전투 | 현재 던전 배경·맵 조명 유지 |
+| 새 리플레이/Stop/OnEndPlay | 원래 ImageRUID/Color/Type/PreserveSprite 복원, ThemeLighting 비활성, 보관 참조 정리 |
+
+테마 처리는 클라이언트 표시 전용이며 전투 상태·배치·피해·보상을 변경하지 않는다. Maker 화면 검증은 남아 있다.

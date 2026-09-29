@@ -468,3 +468,7 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 `UniqueSkillEvolutionData`의 10계통×5단계에서 승급마다 하나를 해금한다. 계통 ID·최고 해금 단계·장착 단계 ID는 각각 `uniqueSkillId`·`uniqueSkillLevel`·`equippedUniqueSkillId`로 저장한다. `RETIREMENT_MIN_SKILL_LEVEL=1`: 은퇴 시 해금한 고유 또는 장착한 일반 중 1~4등급을 그대로 전승하며 5등급은 제외한다. `RequestEquipUniqueSkill` 속도 제한과 `DataSetManifestData` 행 수를 함께 유지한다. 전승 액티브/혼합은 기본 고유와 공유 MP 3을 사용하고 발동 가능한 항목을 순환한다.
 
 보스 구현(2026-09-29): 일반 보스의 20개 던전 배정·패턴을 보존하고 히든 5종을 전용 monsterId로 분리했다. 히든은 중급·상급(RARE/EPIC) 5개씩, 차원 스우·데미안·루시드·윌은 상급·최상급(EPIC/LEGENDARY) 5개씩 사용한다. 신규 45종/전체 151종이며 등급 분포는 35/43/38/27/8이다. 구형 히든 스킬·책 25종은 별칭으로 호환하고 수액 회복은 8%/4초 보호막으로 대체했다. 로컬 Lua 회귀 96개 통과; Maker 빌드/Play·전체 연출은 미검증이다. 상세: `Docs/plan/Boss_Skill_Expansion_20260929.md`, `Docs/plan/Boss_Skill_Theme_RUID_20260929.json`.
+
+### 탐험·전투 테마 색상 (2026-09-29)
+
+`ManualThemeColorData.csv`는 9행(DEFAULT/숲·LAVA·SNOW·RUINS·CANYON 및 LOTUS·DAMIEN·LUCID·WILL)이다. `matchPriority`는 작은 정수가 우선하며 중복을 허용하지 않는다. 차원 보스 행은 맵 접미사보다 먼저 일치하도록 음수 우선순위를 사용한다. `map`은 지도/전투 상세 패널, `badge`는 지도 이름 배지, `scene`은 활동/이벤트 장면과 전투 조명의 색이다. 전투 상세 패널은 어두운 글자를 위해 map 색을 흰색에 16% 혼합한다. 차원 보스 ID는 호환용이며 등급별 실제 배역은 스우/데미안/루시드/윌이다. 서버 능력치나 전투 RNG에는 영향을 주지 않는다.

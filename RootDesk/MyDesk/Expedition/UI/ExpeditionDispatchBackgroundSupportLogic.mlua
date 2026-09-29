@@ -50,6 +50,11 @@ script ExpeditionDispatchBackgroundSupportLogic extends Logic
 		if view.DispatchBackgroundCaptured then
 			return
 		end
+		local content = self:ResolveContentEntity(view)
+		if isvalid(content) and isvalid(content.SpriteGUIRendererComponent) then
+			view._T.themeOriginalType = content.SpriteGUIRendererComponent.Type
+			view._T.themeOriginalPreserve = content.SpriteGUIRendererComponent.PreserveSprite
+		end
 		view.OriginalContentImageRuid = self:GetDefaultDungeonSelectionBackgroundRuid()
 		view.DispatchBackgroundCaptured = true
 		log("DE-DISPATCH UI_CONTENT_BACKGROUND_CAPTURED source=fixed contentRuid="
@@ -63,10 +68,7 @@ script ExpeditionDispatchBackgroundSupportLogic extends Logic
 		local ruid = dungeonId ~= ""
 			and _PresentationAssetCatalogLogic:FindRuid("DUNGEON", dungeonId, "SELECT_BACKGROUND")
 			or ""
-		-- PresentationAssetData owns DUNGEON.<dungeonId>.SELECT_BACKGROUND. Same reasoning and the same
-		-- measured content gap as the manual-exploration backdrop (17 of 20 dungeons have no row yet):
-		-- the removed literals duplicated existing CSV rows for the same 3 dungeons, so the same dungeon
-		-- could show a different background here and on the exploration screen. Dev-only warning.
+		-- The shared catalog resolves exact rows first, then theme artwork across grades.
 		if ruid == "" and dungeonId ~= "" and not Environment:IsPublishedPlay() then
 			log_warning("DE-DATA PRESENTATION_ASSET_MISSING key=DUNGEON." .. tostring(dungeonId)
 				.. ".SELECT_BACKGROUND")
@@ -79,6 +81,8 @@ script ExpeditionDispatchBackgroundSupportLogic extends Logic
 		local contentEntity = self:ResolveContentEntity(view)
 		if isvalid(contentEntity) and contentEntity.SpriteGUIRendererComponent ~= nil then
 			contentEntity.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid)
+			contentEntity.SpriteGUIRendererComponent.Type = ImageType.Simple
+			contentEntity.SpriteGUIRendererComponent.PreserveSprite = PreserveSpriteType.AspectOnly
 			log("DE-DISPATCH UI_CONTENT_BACKGROUND_APPLIED dungeon=" .. tostring(dungeonId) .. " ruid=" .. tostring(ruid))
 		else
 			log_warning("DE-DISPATCH UI_CONTENT_BACKGROUND_APPLY_FAILED dungeon=" .. tostring(dungeonId))
@@ -93,6 +97,10 @@ script ExpeditionDispatchBackgroundSupportLogic extends Logic
 		local defaultRuid = self:GetDefaultDungeonSelectionBackgroundRuid()
 		if isvalid(contentEntity) and contentEntity.SpriteGUIRendererComponent ~= nil then
 			contentEntity.SpriteGUIRendererComponent.ImageRUID = DataRef(defaultRuid)
+			if view._T.themeOriginalType ~= nil then
+				contentEntity.SpriteGUIRendererComponent.Type = view._T.themeOriginalType
+				contentEntity.SpriteGUIRendererComponent.PreserveSprite = view._T.themeOriginalPreserve
+			end
 			log("DE-DISPATCH UI_CONTENT_BACKGROUND_RESTORED ruid=" .. tostring(defaultRuid)
 				.. " previewActive=" .. tostring(wasPreviewActive))
 		else

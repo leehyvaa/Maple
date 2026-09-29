@@ -17,6 +17,7 @@ class LiveOpsTests(unittest.TestCase):
             _UtilLogic={ElapsedSeconds=0,NewGuid=function() return 'test-guid-1234' end}
             Environment={WorldId='test-world',IsPublishedPlay=function() return false end}
             _OperatorAuthorizationLogic={HasCapability=function() return allowed end}
+            _OperatorAccountFieldCatalogLogic={FeatureOn=function() return true end}
             _UtcSchedulePolicyLogic={NowUtcMs=function() return 1000000 end}
             _OperatorInspectionPolicyLogic={IsProfileCode=function(_,id) return #id>0 and string.match(id,'^[%w_%-]+$')~=nil end,
                 InspectDomain=function(_,key,raw) return raw and {status='READABLE',data={ownerProfileCode='target',gold=500}} or {status='MISSING'} end}
@@ -196,7 +197,9 @@ class LiveOpsTests(unittest.TestCase):
                 if expected~=raw then return {ok=false,code='CAS_CONFLICT'} end
                 raw=nextRaw;writes=writes+1;return {ok=true}end
             _MailCatalogLogic={EnsureLoaded=function()return true end,MailTemplates={mail=template}}
-            _PersonalMailQueueStorageLogic={Queue=function()
+            _OperatorCompensationMailLogic={QueueFrozen=function(_,actor,recipient,profile,payload,delivery)
+                assert(actor=='op' and recipient=='target' and profile=='' and delivery=='fixed')
+                assert(payload.sourceTemplateId=='mail' and payload.attachmentJson=='{}')
                 assert(_HttpService:JSONDecode(raw).targets[1].status=='UNKNOWN');calls=calls+1;return {ok=true,code='OK'}end}
             local r=b:Execute('op',{'opsbulk','step','job-test-1234','1'})
             assert(r.ok and r.report.status=='COMPLETE' and calls==1 and writes==2)
@@ -216,7 +219,9 @@ class LiveOpsTests(unittest.TestCase):
             _SharedStorageLogic.ReadLiveOpsPages=function()return {code=0,pages={IsLastPage=true,
                 GetCurrentPageDatas=function()return {{KeyInfo={Key='job:job-auto-1234'},Value=raw}}end}}end
             _MailCatalogLogic={EnsureLoaded=function()return true end,MailTemplates={mail=template}}
-            _PersonalMailQueueStorageLogic={Queue=function()
+            _OperatorCompensationMailLogic={QueueFrozen=function(_,actor,recipient,profile,payload,delivery)
+                assert(actor=='op' and recipient=='target' and profile=='' and delivery=='fixed')
+                assert(payload.sourceTemplateId=='mail' and payload.attachmentJson=='{}')
                 assert(_HttpService:JSONDecode(raw).targets[1].status=='UNKNOWN');calls=calls+1;return {ok=true,code='OK'}end}
             _OperatorAuditStorageLogic={Record=function()audits=audits+1;return {ok=true}end}
             assert(b:Execute('op',{'opsbulk','run','job-auto-1234','1'}).ok)
@@ -275,6 +280,46 @@ class LiveOpsTests(unittest.TestCase):
                 writes=writes+1;assert(_HttpService:JSONDecode(raw).history==nil);return 0 end}end
             assert(_OperatorCaseManagementLogic:Execute('op',{'opscase','create','INCIDENT','reference','title'}).ok)
             assert(writes==1)
+        ''')
+
+    def test_published_role_matrix_and_stale_or_revoked_roster(self):
+        self.h.load_class('OperatorAuthorizationLogic')
+        self.h.load_class('OperatorRosterStorageLogic')
+        self.h.load_class('OperatorCommandLogic', {'ManageRole'})
+        self.lua.execute('''local auth=_OperatorAuthorizationLogic
+            isvalid=function(v)return v~=nil end
+            _UserService={GetUserEntityByUserId=function(_,id)
+                if id=='creator' then return {PlayerComponent={ProfileCode=auth.SupportOwnerProfileCode}}end
+                return {PlayerComponent={ProfileCode='ordinary'}}
+            end}
+            Environment.IsPublishedPlay=function()return true end
+            local roster={};local stale=false;local readOk=true
+            _SharedStorageLogic.Get=function(_,s,k)return {ok=readOk,stale=stale,value=roster[k] or ''}end
+            _SharedStorageLogic.SetOnce=function(_,s,k,v)roster[k]=v;return {ok=true}end
+            _SharedStorageLogic.CompareAndSwap=function(_,s,k,old,v)assert(old==roster[k]);roster[k]=v;return {ok=true}end
+            assert(not auth:HasCapability('subject','ACCOUNT_READ'))
+            local expected={
+                READ={OPERATOR_READ=true,ACCOUNT_READ=true,SUPPORT_READ=true},
+                SUPPORT={OPERATOR_READ=true,ACCOUNT_READ=true,SUPPORT_READ=true,SUPPORT_WRITE=true},
+                OPERATIONS={OPERATOR_READ=true,ACCOUNT_READ=true,SUPPORT_READ=true,SUPPORT_WRITE=true,
+                    GENERAL_MAIL_WRITE=true,GLOBAL_MAIL_WRITE=true,LIVEOPS_FLAG_WRITE=true,LIVEOPS_MESSAGE_WRITE=true,
+                    LIVEOPS_EVENT_WRITE=true,GAMEPLAY_RESTRICT=true},
+                PLAYER_OPS={OPERATOR_READ=true,ACCOUNT_READ=true,SUPPORT_READ=true,GENERAL_MAIL_WRITE=true,
+                    ASSET_RECLAIM_CURRENCY=true,ASSET_RECLAIM_ITEM=true,OPERATOR_AUDIT_SELF_READ=true},
+                AUDITOR={OPERATOR_READ=true,ACCOUNT_READ=true,SUPPORT_READ=true,OPERATOR_AUDIT_ALL_READ=true,ACCOUNT_RAW_READ=true},
+                REVOKE={}}
+            local all={}
+            for _,caps in pairs(expected)do for cap in pairs(caps)do all[cap]=true end end
+            for role,caps in pairs(expected)do
+                assert(_OperatorCommandLogic:ManageRole('creator',{'opsrole','subject',role,'verified test'}).ok)
+                for cap in pairs(all)do assert(auth:HasCapability('subject',cap)==(caps[cap]==true),role..':'..cap)end
+            end
+            assert(_OperatorCommandLogic:ManageRole('creator',{'opsrole','subject','OPERATIONS','verified test'}).ok)
+            stale=true;assert(not auth:HasCapability('subject','GENERAL_MAIL_WRITE'))
+            stale=false;readOk=false;assert(not auth:HasCapability('subject','GENERAL_MAIL_WRITE'))
+            readOk=true
+            assert(_OperatorCommandLogic:ManageRole('creator',{'opsrole','subject','REVOKE','verified test'}).ok)
+            assert(not auth:HasCapability('subject','GENERAL_MAIL_WRITE'))
         ''')
 
     def test_economy_observes_only_successful_net_commit(self):

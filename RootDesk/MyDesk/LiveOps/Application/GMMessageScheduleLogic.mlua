@@ -2,25 +2,40 @@
 script GMMessageScheduleLogic extends Logic
 
 	property table NextAtById = {}
+	property table ScheduleById = {}
 	property number AccDelta = 0
 	property integer CatalogRevision = 0
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Initializes announcement schedules without spawning package model UI.
+		self:OnEndPlay()
 		self:RebuildSchedule()
 	end
 
 	@ExecSpace("ServerOnly")
 	method void RebuildSchedule()
-		-- Recomputes next emissions from current UTC so stale timers cannot survive reloads.
-		table.clear(self.NextAtById)
+		-- Keeps unchanged announcements on their repeat deadline across catalog revisions.
 		if not _LiveOpsCatalogLogic:EnsureLoaded() then return end
-		self.CatalogRevision = _LiveOpsCatalogLogic.Revision
 		local now = _UtcSchedulePolicyLogic:NowUtcMs()
+		local nextAtById, schedules = {}, {}
 		for id, message in pairs(_LiveOpsCatalogLogic.Messages) do
-			if message.enabled and now < message.endUtcMs then self.NextAtById[id] = math.max(now, message.startUtcMs) end
+			if message.enabled and now < message.endUtcMs then
+				local previous = self.ScheduleById[id]
+				local unchanged = previous ~= nil and previous.startUtcMs == message.startUtcMs and previous.endUtcMs == message.endUtcMs
+					and previous.intervalSeconds == message.intervalSeconds and previous.showSeconds == message.showSeconds
+					and previous.priority == message.priority and previous.message == message.message
+				local nextAt = self.NextAtById[id]
+				if not unchanged or nextAt == nil then nextAt = math.max(now, message.startUtcMs) end
+				nextAtById[id] = nextAt
+				schedules[id] = { startUtcMs = message.startUtcMs, endUtcMs = message.endUtcMs,
+					intervalSeconds = message.intervalSeconds, showSeconds = message.showSeconds,
+					priority = message.priority, message = message.message }
+			end
 		end
+		self.NextAtById = nextAtById
+		self.ScheduleById = schedules
+		self.CatalogRevision = _LiveOpsCatalogLogic.Revision
 	end
 
 	@ExecSpace("ServerOnly")
@@ -29,7 +44,7 @@ script GMMessageScheduleLogic extends Logic
 		self.AccDelta += delta
 		if self.AccDelta < 1 then return end
 		self.AccDelta = 0
-		_LiveOpsCatalogLogic:EnsureLoaded()
+		if not _LiveOpsCatalogLogic:EnsureLoaded() then return end
 		if _LiveOpsCatalogLogic.Revision ~= self.CatalogRevision then
 			self:RebuildSchedule()
 			if not Environment:IsPublishedPlay() then log("DE-P2 MESSAGE_CATALOG_REVISION revision=" .. tostring(self.CatalogRevision)) end
@@ -40,13 +55,18 @@ script GMMessageScheduleLogic extends Logic
 		local due = {}
 		for id, nextAt in pairs(self.NextAtById) do
 			local item = _LiveOpsCatalogLogic.Messages[id]
-			if item == nil or now >= item.endUtcMs then self.NextAtById[id] = nil
-			elseif now >= nextAt then
+			if item == nil or not item.enabled or now >= item.endUtcMs then
+				self.NextAtById[id] = nil
+				self.ScheduleById[id] = nil
+			elseif now >= item.startUtcMs and now >= nextAt then
 				table.insert(due, item)
 			end
 		end
 		table.sort(due, function(a, b) if a.priority == b.priority then return a.messageId < b.messageId end return a.priority > b.priority end)
-		if due[1] ~= nil then self:PublishToAll(due[1].messageId, due[1].message, due[1].showSeconds) end
+		if due[1] ~= nil then
+			self:PublishToAll(due[1].messageId, due[1].message, due[1].showSeconds)
+			if not Environment:IsPublishedPlay() then log("DE-P2 MESSAGE_PUBLISH id=" .. due[1].messageId .. " at=" .. tostring(now)) end
+		end
 		for _, item in ipairs(due) do self.NextAtById[item.messageId] = now + item.intervalSeconds * 1000 end
 	end
 
@@ -54,6 +74,15 @@ script GMMessageScheduleLogic extends Logic
 	method void PublishToAll(string messageId, string message, integer showSeconds)
 		-- Delivers a server-authored ambient announcement to the dedicated banner UI.
 		_GMMessageBannerUILogic:Show(messageId, message, showSeconds)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Drops instance-local repeat history at the end of this world session.
+		self.NextAtById = {}
+		self.ScheduleById = {}
+		self.AccDelta = 0
+		self.CatalogRevision = 0
 	end
 
 end

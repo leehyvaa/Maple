@@ -1,6 +1,6 @@
 # 테마 배경·사운드·팬더 주변 UI 정리 계획
 
-상태: 계획 작성. 리소스 확정·UI 수정·사운드 청취는 미실행. 2026-09-29.
+상태: 5테마 배경·차원 보스 조명의 코드/UI 및 로컬 검증 완료(2026-09-29). Maker 등록·빌드·실기는 미검증. 사운드와 팬더 사각형 원인 확인은 남아 있다.
 
 ## 테마 작업
 
@@ -12,7 +12,26 @@
 | 팬더 옆 사각형 제거 | 실제 장면에서 엔티티 식별 후 부모·렌더러·입력 영역·디버그 표시 조사. 장식/placeholder면 제거, 클릭 영역이면 렌더만 제거 | 팬더 입력·배치 유지, 시작/화면 크기 변경/재진입에도 사각형 없음 |
 | 가독성 | 외곽선·반투명 패널·버프/디버프 구분 적용 | 모든 테마에서 HP·스택·툴팁 판독 가능 |
 
-팬더와 사각형의 소유 파일은 아직 확인하지 않았다. 좌표만 보고 임의 엔티티를 삭제하지 않는다.
+사용자가 팬더 옆 사각형의 위치를 **전투 화면**으로 확인했다. 현재 입력 노드와 장식의 정적 조사만으로 소유 엔티티는 특정하지 못했다. 실제 화면 확인 전 임의로 입력 노드를 삭제하지 않는다.
+
+## 반영한 테마 구현
+
+- `PresentationAssetCatalogLogic.FindRuid`는 정확한 던전 행을 먼저 적용하고, SELECT_BACKGROUND/MAP_BACKDROP가 없으면 같은 테마의 DUN_LOW 행을 사용한다. 등록된 5종을 4개 등급·20개 던전에 연결하며 PC/mobile variant 선택을 그대로 거친다. 새 RUID를 만들거나 던전 ID를 바꾸지 않는다.
+- `ManualThemeColorData.csv`는 기존 DEFAULT/숲·LAVA·SNOW에 RUINS·CANYON 및 LOTUS·DAMIEN·LUCID·WILL을 더한 9행이다. UNDERWATER는 협곡의 호환 ID로 유지한다. 차원 색상은 던전 이름이 아니라 실제 SPAWN의 monsterId로 선택한다.
+- 수동 탐험 지도·활동·이벤트 장면은 같은 테마 이미지를 사용한다. 선택 해제·미등록 테마에는 기존 패널을 복원하며 이전 이미지가 남지 않는다. 이미지는 Simple/AspectOnly로 표시한다.
+- `HeadlessCombatLogic.AssembleBattleResult`와 수동 전투 준비 payload에 dungeonId/themeId를 보존한다. `DungeonThemePresentationLogic`은 새 리플레이의 메타데이터를 우선하고, themeId만 있는 라이벌/복구 전투도 공통 테마 그림으로 연결한다. 구형 수동 전투만 현재 수동 뷰를 보조 조회한다.
+- 전투 배경은 맵 그림을 유지한다. 일반·히든은 맵 조명, 차원 스우는 청색 전기·데미안은 적색·루시드는 분홍·윌은 보라색 조명을 적용한다. 이 작업의 조명은 정적인 반투명 색 레이어이며 새 보스 애니메이션이나 BGM은 추가하지 않았다.
+- UIBuilder로 ArenaViewport/Background의 비균등 배율·오프셋을 정리하고 ThemeLighting을 추가했다. 조명은 입력을 받지 않으며 캐릭터/배치 칸 뒤에 있다. 상세·툴팁 패널은 기존 어두운 글자가 보이도록 밝은 색으로 유지한다. Stop/리플레이 교체/세션 종료 시 원래 이미지·색·표시 모드를 복원한다.
+
+## 테마 검증 기록
+
+- [x] `dungeon_theme_regression.py` 9개: 실제 CSV/로더·20개 던전 이미지·정확한 행 우선·variant·별칭·4보스·장면 전환·복원·서버 메타데이터 검증. 네이티브 렌더러는 테스트 대역이다.
+- [x] 기존 전투 상세 10개, exploration/combat 회귀 45개, 전체 데이터 manifest 시작 검증 10개 통과. 이번 실행 합계 74개.
+- [x] UIBuilder 구조 검증 오류 0. 저장 lint 경고 243개는 남아 있으며 실제 표시 품질 합격을 뜻하지 않는다.
+- [ ] Maker Refresh로 새 DungeonThemePresentationLogic 및 앞선 CombatInspection 스크립트 자동 등록 → 빌드 로그 확인. .codeblock은 직접 생성하지 않는다.
+- [ ] `_UIScreenStateLogic:Navigate` 정상 진입으로 5테마 선택→배치→일반/히든/차원 전투→귀환 확인. `DE-THEME COMBAT_APPLIED`의 dungeon/palette/boss/art와 실제 화면을 대조한다.
+- [ ] 재접속·연속 전투·자동/라이벌·모바일 비율에서 배경/HP/스택/툴팁, 드래그·우클릭 입력 확인.
+- [ ] 팬더 사각형의 실제 엔티티를 식별하고 렌더만 제거할지 결정 후 입력 회귀 확인.
 
 ## 필요한 사운드
 

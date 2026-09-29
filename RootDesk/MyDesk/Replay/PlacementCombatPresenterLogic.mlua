@@ -198,7 +198,10 @@ script PlacementCombatPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Stop()
+		-- Theme ownership follows the combat stage lifetime.
+		_DungeonThemePresentationLogic:Reset()
 		-- Clear emphasis before an actor is reused by another replay.
+		_CombatInspectionPresenterLogic:Stop()
 		_PlacementCombatDragLogic:Reset()
 		self:EndIntro()
 		_UIPresentationWidgetMotionLogic:Cancel(self:Find("/GridSurface"))
@@ -250,11 +253,13 @@ script PlacementCombatPresenterLogic extends Logic
 	method void BeginWithCompletion(ExpeditionPresentationUILogic facade, table replay, any onCompleted)
 		self:Stop()
 		self.Active = true
+		_CombatInspectionPresenterLogic:Begin(replay)
 		self.CompletionCallback = onCompleted
 		self.DefeatPresentation = replay.defeatPresentation
 		self.PartyCount, self.MonsterCount = 0, 0
 		facade.ReplayComplete = false
 		self:PrepareBoardGraphics()
+		_DungeonThemePresentationLogic:ApplyCombat(replay)
 		self:PrepareDrops(replay)
 		local selector = self:Find("/UnitSelector")
 		if isvalid(selector) then selector.Enable = false end
@@ -460,6 +465,7 @@ script PlacementCombatPresenterLogic extends Logic
 		-- Frame-delta interpolation stays smooth and respects replay pause/speed changes.
 		if self.Active then
 			local rate = _CombatReplayDirectorLogic.IsPaused and 0 or math.max(0.01, _CombatReplayDirectorLogic.Speed)
+			_CombatInspectionPresenterLogic:Update(delta * rate, rate)
 			if self.OutroStarted then
 				if self.OutroArmed and not self.OutroFinished and rate > 0 then
 					self.OutroRemaining = math.max(0, self.OutroRemaining - delta * math.min(rate, 1.5))
@@ -714,6 +720,7 @@ script PlacementCombatPresenterLogic extends Logic
 		end
 		self:Render(record)
 		log("DE-PLACEMENT SPAWN id=" .. cue.unitId .. " cell=" .. tostring(record.cell) .. " hp=" .. tostring(record.hp))
+		_CombatInspectionPresenterLogic:Spawn(cue, record)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -950,6 +957,7 @@ script PlacementCombatPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ShowPassiveIcon(table record, string skillId, table visual)
 		-- Permanent stat effects keep a small skill icon after their opening clip ends.
+		if record.team == "MONSTER" and _CombatInspectionPresenterLogic.Active then return end
 		record.passiveIcons = record.passiveIcons or {}
 		if record.passiveIcons[skillId] ~= nil then return end
 		local ruid = visual.iconRuid or ""
@@ -1414,6 +1422,7 @@ script PlacementCombatPresenterLogic extends Logic
 		if not self.Active then return end
 		local kind = string.upper(cue.type or "")
 		if not self.ApplyingImpact and self:QueueImpact(facade, cue) then return end
+		if kind == "INSPECTION" or kind == "STACK_PROC" then _CombatInspectionPresenterLogic:Apply(cue) return end
 		if kind == "SPAWN" then self:Spawn(facade, cue) return end
 		if kind == "OBSTACLE_ADD" then self:SpawnObstacle(cue) return end
 		if kind == "SKILL_AREA" then self:ShowSkillArea(cue) return end
@@ -1508,6 +1517,7 @@ script PlacementCombatPresenterLogic extends Logic
 		elseif kind == "END" then
 			self:BeginOutro(cue)
 		end
+		_CombatInspectionPresenterLogic:Apply(cue)
 	end
 
 	@ExecSpace("ClientOnly")

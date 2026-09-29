@@ -197,6 +197,9 @@ def create_harness():
         load_class(path.stem)
     load_class('PaidCrystalLedgerLogic', {'IsCount', 'NewLedger', 'ValidateReceipt', 'AddReceipt', 'CheckReceipt'})
     # Shared combat hooks are production methods, including when an older focused fixture has no v2 state.
+    load_class('CombatInspectionProjectionLogic')
+    load_class('CombatInspectionPresenterLogic')
+    load_class('DungeonThemePresentationLogic')
     for name in ['MonsterSkillV2CombatLogic', 'MonsterSkillV2EffectLogic',
                  'MonsterSkillV2SpatialLogic', 'MonsterSkillV2PassiveLogic']:
         load_class(name)

@@ -64,7 +64,7 @@ script HeadlessCombatResultLogic extends Logic
 			or cueType == "STATUS_ADD" or cueType == "STATUS_EXPIRE" or cueType == "STATUS_DISPEL"
 			or cueType == "SHIELD_ADD" or cueType == "SHIELD_EXPIRE"
 			or cueType == "MISS" or cueType == "IFRAME_BLOCK"
-			or cueType == "UNIQUE_EFFECT"
+			or cueType == "UNIQUE_EFFECT" or cueType == "INSPECTION" or cueType == "STACK_PROC"
 			or self:IsEvidenceOnlyCue(cueType)
 	end
 
@@ -77,6 +77,7 @@ script HeadlessCombatResultLogic extends Logic
 	method string EvaluateWinner(table units, table cues, integer tick)
 		-- Resolve deaths first so the winner reflects effects applied on this simulation tick.
 		self:MarkDeaths(units, cues, tick)
+		_CombatInspectionProjectionLogic:Publish(units, cues, tick)
 		local partyAlive = 0
 		local monsterAlive = 0
 		for _, unit in ipairs(units) do

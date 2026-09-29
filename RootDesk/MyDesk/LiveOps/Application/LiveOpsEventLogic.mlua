@@ -9,6 +9,7 @@ script LiveOpsEventLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Initializes official five-state event projections.
+		self:OnEndPlay()
 		if _LiveOpsCatalogLogic:EnsureLoaded() then self.CatalogRevision = _LiveOpsCatalogLogic.Revision self:RefreshStatuses(true) end
 	end
 
@@ -18,7 +19,7 @@ script LiveOpsEventLogic extends Logic
 		self.AccDelta += delta
 		if self.AccDelta < 1 then return end
 		self.AccDelta = 0
-		_LiveOpsCatalogLogic:EnsureLoaded()
+		if not _LiveOpsCatalogLogic:EnsureLoaded() then return end
 		if _LiveOpsCatalogLogic.Revision ~= self.CatalogRevision then
 			self.CatalogRevision = _LiveOpsCatalogLogic.Revision
 			self:RefreshStatuses(true)
@@ -36,17 +37,19 @@ script LiveOpsEventLogic extends Logic
 		if not _LiveOpsCatalogLogic:EnsureLoaded() then return end
 		local now = _UtcSchedulePolicyLogic:NowUtcMs()
 		self.NextBoundaryAtUtcMs = 0
+		local statuses = {}
 		for id, item in pairs(_LiveOpsCatalogLogic.Events) do
 			if item.enabled then
 				local nextStatus = _UtcSchedulePolicyLogic:ResolveStatus(item.previewUtcMs, item.startUtcMs, item.endUtcMs, item.closeUtcMs)
 				local previous = self.StatusById[id] or 0
-				self.StatusById[id] = nextStatus
+				statuses[id] = nextStatus
 				if (isInit or previous ~= nextStatus) and not Environment:IsPublishedPlay() then log("DE-P2 EVENT_STATUS id=" .. id .. " prev=" .. tostring(previous) .. " current=" .. tostring(nextStatus)) end
 				for _, boundary in ipairs({ item.previewUtcMs, item.startUtcMs, item.endUtcMs, item.closeUtcMs }) do
 					if boundary > now and (self.NextBoundaryAtUtcMs == 0 or boundary < self.NextBoundaryAtUtcMs) then self.NextBoundaryAtUtcMs = boundary end
 				end
 			end
 		end
+		self.StatusById = statuses
 	end
 
 	@ExecSpace("ServerOnly")
@@ -56,11 +59,21 @@ script LiveOpsEventLogic extends Logic
 		if not _LiveOpsCatalogLogic:EnsureLoaded() then return rows end
 		if not _OperationalFlagLogic:IsFeatureEnabled("EVENT_BOARD_ENABLED") then return rows end
 		for id, item in pairs(_LiveOpsCatalogLogic.Events) do
-			local status = self.StatusById[id] or _UtcSchedulePolicyLogic:ResolveStatus(item.previewUtcMs, item.startUtcMs, item.endUtcMs, item.closeUtcMs)
+			-- The last tick is diagnostic state, not authority for a newly requested snapshot.
+			local status = _UtcSchedulePolicyLogic:ResolveStatus(item.previewUtcMs, item.startUtcMs, item.endUtcMs, item.closeUtcMs)
 			if item.enabled and status >= 2 and status <= 4 then table.insert(rows, { eventId = id, titleKey = item.titleKey, descriptionKey = item.descriptionKey, status = status, startUtcMs = item.startUtcMs, endUtcMs = item.endUtcMs, closeUtcMs = item.closeUtcMs, ctaAction = item.ctaAction }) end
 		end
-		table.sort(rows, function(a, b) return a.startUtcMs < b.startUtcMs end)
+		table.sort(rows, function(a, b) if a.startUtcMs == b.startUtcMs then return a.eventId < b.eventId end return a.startUtcMs < b.startUtcMs end)
 		return rows
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Releases session projections so the next play starts from the current catalog.
+		self.StatusById = {}
+		self.AccDelta = 0
+		self.NextBoundaryAtUtcMs = 0
+		self.CatalogRevision = 0
 	end
 
 end
