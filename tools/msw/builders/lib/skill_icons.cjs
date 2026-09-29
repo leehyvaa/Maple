@@ -11,11 +11,20 @@ function validateSkillIcons(root, monsterRows) {
   const sources = JSON.parse(fs.readFileSync(path.join(root, 'master/skill_icons.json'), 'utf8')).rows;
   const byId = new Map(sources.map(row => [row.skillId, row]));
   const rows = [...monsters, ...uniques.map(row => ({...row, skillId: row.stageSkillId}))];
-  if (byId.size !== sources.length || sources.length !== rows.length) throw Error('Skill icon coverage mismatch');
+  if (byId.size !== sources.length) throw Error('Skill icon coverage mismatch');
+  const animations = JSON.parse(fs.readFileSync(path.join(root, 'master/monster_skill_animations.json'), 'utf8')).rows;
+  const animationById = new Map(animations.map(row => [row.skillId, row]));
   const ruids = new Set(), images = new Set();
   for (const row of rows) {
     const source = byId.get(row.skillId);
-    if (!source || source.iconRuid !== row.iconRuid) throw Error(`${row.skillId}: icon mapping differs`);
+    if (!source) {
+      const animation = animationById.get(row.skillId);
+      if (!animation || animation.source?.type !== 'animationclip' || animation.source.id !== row.iconRuid
+          || animation.iconRuid !== row.iconRuid || new Set(animation.source.payload?.frames || []).size < 3
+          || ruids.has(row.iconRuid)) throw Error(`${row.skillId}: unverified animation icon`);
+      ruids.add(row.iconRuid); continue;
+    }
+    if (source.iconRuid !== row.iconRuid) throw Error(`${row.skillId}: icon mapping differs`);
     if (source.type !== 'sprite' || source.relPath !== 'icon'
         || !/^skill\//.test(source.packId) || !/^[0-9a-f]{32}$/.test(source.iconRuid)
         || !/^[0-9a-f]{64}$/.test(source.sha256)) throw Error(`${row.skillId}: invalid static skill icon source`);

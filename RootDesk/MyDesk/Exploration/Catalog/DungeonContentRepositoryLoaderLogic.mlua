@@ -542,7 +542,7 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 				or minQuantity == nil or maxQuantity == nil or maxQuantity < minQuantity or seen[key]
 				or minGradeOrder == nil
 				or (itemKind == "SKILL_STONE" and (skillStoneIds[skillStoneId] ~= true
-					or skillStoneId ~= "skill_monster_" .. monsterId)) then
+					or not _MonsterSkillCatalogLogic:BelongsToMonster(skillStoneId, monsterId))) then
 				log_error("DE-DATA MONSTER_DROP_INVALID row=" .. tostring(row))
 				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 			end
@@ -566,7 +566,7 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 				log_error("DE-DATA MONSTER_DROP_BASE_MISSING monster=" .. tostring(monsterId))
 				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 			end
-			if baseSkillStoneCoverage[monsterId] ~= true then
+			if baseSkillStoneCoverage[monsterId] ~= true and #_MonsterSkillCatalogLogic:GetMonsterIds(monsterId) < 2 then
 				log_error("DE-DATA MONSTER_DROP_SKILL_STONE_BASE_MISSING monster=" .. tostring(monsterId))
 				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 			end

@@ -1,5 +1,7 @@
 # 에셋 편집 시작점
 
+몬스터 스킬 v2 바위 장애물은 `PlacementCombatPresenterLogic:SpawnObstacle`에서 공식 sprite `7cb7abdeb4294018acb6c0565908a0a9`(128×124)를 사용한다. `SKILL_AREA`는 기존 몬스터 스킬의 검증된 hit/caster animationclip을 영역 크기에 맞춰 반복 표시하고 서버 만료 시각에 정리한다. 투사체형 v2 스킬은 해당 스킬의 caster clip을 비행 표시로 재사용한다.
+
 자주 교체하는 실제 플레이 에셋의 logical key와 기본 RUID는 `PresentationAssetData.csv`에서 수정합니다. PC/모바일별 실제 해석 RUID는 `PresentationAssetVariantData.csv`에서 수정하며, 새 logical key를 추가할 때는 두 파일에 같은 key를 함께 추가합니다.
 
 ## 가장 자주 하는 작업
@@ -184,7 +186,7 @@ Maker Workspace에서 두 이미지 항목은 `MyDesk/UIAssets/Currency`에 둔�
 - `SkillSourceData.csv`: 전사·도적·궁수·마법사·해적 12개 직업 분기, 스킬트리 357행. 원본 이름·ID·최대 레벨·레벨별 수치를 보존한다. 숫자 ID가 없는 원본 5행은 빈 ID와 안정적인 로컬 키를 사용한다.
 - `SkillSourceVisualData.csv`: 스킬별 리소스 패키지·아이콘 RUID·이름/ID 일치 상태·애니메이션 확보 상태 357행.
 - `SkillSourceAnimationData.csv`: 찾은 패키지의 모든 animationclip 역할/변형 694행, 고유 RUID 501개.
-- `SkillSourceCatalogLogic`과 원본 3개 CSV는 과거 저장·리플레이 해석용 내부 호환 자료다. 현행 시연·선택·필수 시작 로드에서 제외한다. 시연과 보유 스킬의 정본은 `UniqueSkillEvolutionData` 10계열/50단계와 `MonsterSkillData` 106종이다.
+- `SkillSourceCatalogLogic`과 원본 3개 CSV는 과거 저장·리플레이 해석용 내부 호환 자료다. 현행 시연·선택·필수 시작 로드에서 제외한다. 시연과 보유 스킬의 정본은 `UniqueSkillEvolutionData` 10계열/50단계와 `MonsterSkillData` 151종이다.
 - 에너지 볼트 원본 ID `2001004`는 공식 리소스 검색에 패키지가 없어 기존 이름 대응 후보 `skill/200.img/skill/2001008`을 유지한다. `ball`(`d393500fd23f4537a2dd1f65089fc4a1`) → `hit/0` 순서로 재생하며 현대 리소스를 구버전 원본과 동일하다고 표시하지 않는다. 럭키 세븐 `effect`(`0ae88fa494e743158da6ddb81c0c55f2`)의 프레임 피벗 X가 약 104~111px인 점을 공식 리소스 상세로 확인했고, 재생 코드에서 원점을 보정한다. 원본 카탈로그·리소스 자체는 수정하지 않는다.
 - 기존 `unique_first_job_*` 및 이전 고유 스킬은 캐릭터 로드 시 10계열로 전환한다. 구형 일반 슬롯은 몬스터 스킬로 전환하며 레벨·숙련도·빈 슬롯을 유지한다. 기존 정의는 저장 해석용이며 신규 선택 목록에 포함하지 않는다. 전환 구현: `CharacterDomainLogic:BackfillCharacterSkills`, `SkillDefinitionCatalogLogic:ResolveRetiredSlotSkill`.
 - 상세 결과와 재검토 대상: `Archive/Operations/20260911/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.
@@ -257,3 +259,26 @@ L 화면은 텍스트 `<` 뒤로가기와 조건부 집 모양 홈 버튼을 사
 - UI ???? `patch_event_illustrations_ui.cjs`? ?????. ?? ?? ? ???? ????? RUID? ??? CSV? ?? ?????.
 
 UI.DISPATCH_CHOICE.DISABLED는 비개방 변이 던전의 회색 버튼 표면이다. 선택/일반 버튼과 별도로 PresentationAssetData에서 관리한다.
+
+## 기본 공격 이펙트 (2026-09-22)
+
+보드의 원거리 기본 공격은 서버 `PROJECTILE` 수신과 연결된 아바타 Onetime 모션 종료를 모두 기다린 뒤 탄을 생성한다. `ReleaseBasicMotion`→`StartBasicFlight`가 발사를 담당하며, 발사 시점부터 아래 비행 시간을 센다. `heal` 시전보다 탄이 먼저 도착해 모션 종료 시 탄이 사라져 있던 문제를 방지한다.
+
+마법탄의 `LocalScale`은 1배이며 발사 방향에 맞춰 `FlipX`를 설정한다. 표시 비행 시간은 `max(BasicProjectileMinSeconds=0.25초, 서버 비행 시간)`으로, 짧은 탄도 이동을 보여 준 뒤 확인된 피해·타격을 표시한다. 최소 시간은 리플레이 배속·일시정지를 따르는 클라이언트 값이며 서버 투사체 속도·명중 tick은 바꾸지 않는다.
+
+현재 아바타 기본 공격 두 외형은 `PlacementCombatPresenterLogic:BasicAttackVisual()`에서 관리한다. 검격은 Power Strike effect `522793cef4ff4b79bdf73b9eda9386f8` / hit `dad03b3a528348bf98295b01edd621a4`, 마법탄은 Energy Bolt ball `d393500fd23f4537a2dd1f65089fc4a1` / hit `6beb8d728a7d4cca92eb7f4d2d9c45f9`를 사용한다. 모두 animationclip 원본 RUID이며 공식 상세 조회와 Maker 로드를 확인했다. 기존 SkillSourceAnimationData의 원본 행은 수정하지 않는다. 외형 변경은 이 매핑에서 하고 사거리·피해·투사체 속도는 변경하지 않는다. 범용 CSV 분리는 `Docs/plan/Combat_Projectile_Design.md`의 후속 단계다.
+
+히든 5종·차원 4종은 각각 신규 5개 스킬을 사용한다(신규 45종). 구형 히든 스킬·책 25종은 별칭으로 해석한다. 보스 원안과 리소스 출처는 `Docs/plan/Boss_Skill_Expansion_20260929.md`를 참조하며, 병합본의 경제·전승·보유 호환은 이 문서의 현행 계약을 따른다.
+
+
+### 차원 침략자 외형·스킬 연결 (2026-09-29)
+
+차원 침략자 배역은 던전 등급 순으로 **하급 스우 → 중급 데미안 → 상급 루시드 → 최상급 윌**이다. 검은 마법사 세력으로 설정하며 전기·중력 / 마검·낙인 / 꿈·나비 / 거울·거미줄 테마를 사용한다. 기존 boss_dimensional_forest/snow/lava/ruins ID와 스킬 ID는 호환용으로 유지한다. 런타임 외형·표시 이름·스킬 테마를 연결했다. Maker 실제 재생은 미검증이다.
+
+연결한 공식 팩은 스우 mob/8240099.img, 데미안 mob/8880120.img, 루시드 mob/8880150.img, 윌 mob/8880300.img다. MonsterVisualData는 팩의 실제 몸체 클립을 사용하고 상세는 `Docs/plan/Boss_Skill_Theme_RUID_20260929.json`의 dimensionalBosses에 기록한다. 데미안 팩은 die1이 없어 hit1 후 기존 사망 제거 경로를 사용한다. 차원 VFX 20개는 전기·마검·나비·거미줄/거울 테마로 재선정했고 히든 25개와 함께 runtime/출처 manifest를 동기화했다. 몸체를 스킬 VFX로 쓰지 않는다. API·대표 프레임만 확인했으며 전체 애니메이션·앵커·타격 시점은 Maker에서 검증해야 한다.
+
+아이콘은 기존 정적 sprite 출처 검증을 유지한다. 신규 50종의 아이콘은 친구 브랜치의 검증된 animationclip 매핑을 사용하며 `skill_icons.cjs`가 프레임·RUID를 검사한다. 구형 5개 호환 스킬과 새 정예 스킬의 동일 시전 리소스는 `parameters.compatibilityVisualOf`로 명시한다. 생성기를 재실행해도 호환 전용 행을 삭제하지 않는다.
+
+### 몬스터·스킬 병합 (2026-09-29)
+
+던전 출현 풀과 활성 몬스터 스킬은 친구 브랜치(`9120f444`)를 우선한다. 몬스터 정의·외형은 151행, 던전 출현 풀은 105행이다. 스킬은 활성 151종과 기존 보유 호환 전용 75종, 총 226행이며 호환 전용 행은 `acquisitionEnabled=false`로 레벨업 신규 후보에서 제외한다. 히든 5종·차원 4종은 `bossSkillOrder` 순서의 5개 스킬을 사용한다. 현재 브랜치의 고유 스킬 Lv5·승급별 레벨업 등급표·공유 보스·마나석 경제·저장 보호는 유지한다.

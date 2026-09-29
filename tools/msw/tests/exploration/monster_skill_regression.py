@@ -1,4 +1,7 @@
-"""Execute authored mLua. Native/data ports are mocks; not a Maker build/play test."""
+"""Legacy effect compatibility plus current book/drop/visual ports. V2 effects have a dedicated suite.
+
+Native/data ports are mocks; not a Maker build/play test.
+"""
 import csv
 import copy
 import json
@@ -29,6 +32,15 @@ class MonsterSkills(unittest.TestCase):
                 if not p.exists(): return None
                 with p.open(encoding='utf-8-sig', newline='') as stream:
                     self.rows[name] = list(csv.DictReader(stream))
+                if name == 'MonsterSkillData':
+                    frozen = json.loads((ROOT / 'tools/msw/fixtures/monster_skill_v1_effects.json').read_text(encoding='utf-8'))
+                    for row in self.rows[name]:
+                        compatibility_owner = json.loads(row['parametersJson']).get('compatibilityVisualOf')
+                        row.update(frozen.get(row['skillId'], {}))
+                        if compatibility_owner:
+                            parameters = json.loads(row['parametersJson'])
+                            parameters['compatibilityVisualOf'] = compatibility_owner
+                            row['parametersJson'] = json.dumps(parameters)
             rows = self.rows[name]
             return h.lua.table_from({'GetRowCount': lambda _:len(rows), 'GetCell':lambda _,i,k:rows[i-1].get(k,'')})
         h.lua.globals()._DataService = h.lua.table_from({'GetTable':table})
@@ -42,6 +54,13 @@ class MonsterSkills(unittest.TestCase):
         h.load_class('HeadlessCombatUnitTargetLogic', only={'ResolveMonsterBookLoadout', 'AppendBossExtraSkill', 'BuildBossTierLoadout'})
         h.lua.globals().SKILL_COUNT = SKILL_COUNT
         h.lua.globals().PASSIVE_COUNT = PASSIVE_COUNT
+        frozen_ids = json.loads((ROOT / 'tools/msw/fixtures/monster_skill_v1_effects.json').read_text(encoding='utf-8'))
+        h.lua.globals().V1_SKILL_IDS = h.lua.table_from(list(frozen_ids))
+        locale = {}
+        for locale_file in (ROOT / 'RootDesk/MyDesk/Data/Catalogs').glob('Locale*Data.csv'):
+            with locale_file.open(encoding='utf-8-sig', newline='') as stream:
+                locale.update({row['Key']: row['ko'].replace('\\n', '\n') for row in csv.DictReader(stream)})
+        h.lua.globals()._PresentationCopyCatalogLogic = h.lua.table_from({'Text': lambda _, key: locale.get(key, key)})
         h.lua.execute('''
             _MonsterSkillCatalogLogic.IsServer=function() return true end
             _CombatRuntimeCatalogLogic = {GetInteger=function(self,key)
@@ -126,7 +145,7 @@ class MonsterSkills(unittest.TestCase):
                 ui.Filtered[1]={monster=true,sourceSkillKey=id}
                 ui:RenderMonsterDetails()
                 assert(string.find(labels['/Details'],'Lv1',1,true))
-                assert(string.find(labels['/Status'],'%',1,true))
+                assert(string.find(labels['/Status'],'%',1,true) or string.find(labels['/Status'],'신규 드롭 없음',1,true))
             end
             -- Normal boss: its own BASE row. Hidden boss: the per-dungeon-grade tier table (ULTIMATE = TOP only).
             ui.Filtered[1]={monster=true,sourceSkillKey='skill_monster_boss_mano'}
@@ -148,6 +167,7 @@ class MonsterSkills(unittest.TestCase):
             local mock={TextGUIRendererInputComponent={Text='old'},GetChildByName=function() return {} end}
             ui.Find=function() return mock end
             ui.ResetSession=function() end;ui.Filter=function() end
+            ui.InitializeBoardVisuals=function() end; ui.ResetPlacement=function() end -- Board input is covered by skill_showcase_board_regression.py.
             ui.Query='old';ui:Open()
             assert(#ui.Entries==SKILL_COUNT and #sourceRows==0)
             assert(ui.FamilyIndex==2 and ui.Tier==0 and ui.Query=='' and mock.TextGUIRendererInputComponent.Text=='')
@@ -156,7 +176,7 @@ class MonsterSkills(unittest.TestCase):
 
     def test_every_catalog_skill_has_executable_effects_and_visuals(self):
         self.runlua('''
-            local ids=_MonsterSkillCatalogLogic:GetIds();assert(#ids==SKILL_COUNT)
+            local ids=V1_SKILL_IDS;assert(#ids==106)
             local active,passive=0,0
             for _,id in ipairs(ids) do
                 setup()
@@ -164,7 +184,9 @@ class MonsterSkills(unittest.TestCase):
                 local visual=_MonsterSkillCatalogLogic:GetPresentation(id)
                 assert(visual.casterRuid~='' or visual.hitRuid~='',id)
                 assert(_MonsterSkillCatalogLogic:Describe(id)~='',id)
-                if rule.kind=='ACTIVE' then
+                if rule.parameters.bossSkillOrder then
+                    -- The new V2 effects are exercised by boss_skill_expansion_regression.
+                elseif rule.kind=='ACTIVE' then
                     active=active+1;cast(rule.monsterId)
                     assert(#cues>0,id..' produced no effect')
                 else
@@ -178,7 +200,7 @@ class MonsterSkills(unittest.TestCase):
 
     def test_mon06_monster_and_player_use_the_same_book_definition_in_combat(self):
         self.runlua('''
-            local ids=_MonsterSkillCatalogLogic:GetIds()
+            local ids=V1_SKILL_IDS
             local frozen=_HeadlessCombatUnitTargetLogic:ResolveMonsterBookLoadout({
                 monsterId='mon_slime',skill={id='OLD_PATTERN'},skills={{id='OLD_PATTERN'}}})
             assert(#frozen.skills==1 and frozen.skill.id=='OLD_PATTERN')
@@ -221,11 +243,11 @@ class MonsterSkills(unittest.TestCase):
     def test_mon06_real_monster_assembly_replaces_legacy_patterns(self):
         self.h.classes.pop('HeadlessCombatUnitTargetLogic')
         self.h.load_class('HeadlessCombatUnitTargetLogic',
-                          only={'ResolveMonsterBookLoadout', 'AppendMonsterUnits'})
-        self.h.load_class('DungeonCombatCatalogLogic', only={'BuildDungeonMonsterFromDefinition'})
+                          only={'ResolveMonsterBookLoadout', 'AppendMonsterUnits', 'AppendBossExtraSkill', 'BuildBossTierLoadout'})
+        self.h.load_class('DungeonCombatCatalogLogic', only={'BuildDungeonMonsterFromDefinition', 'BuildCanonicalMonsterSkills'})
         self.runlua('''
             _CombatSpatialCatalogLogic={ GetDeploymentRules=function() return authoredCombatDeployment end,GetInteger=function() return 1 end}
-            _DimensionalInvasionDomainLogic={IsInvadingMonster=function() return false end}
+            _DimensionalInvasionCatalogSupportLogic={IsInvadingMonster=function() return false end}
             _HeadlessCombatLoadoutCatalogLogic={BuildMonsterBasicSkill=function()
                 return {id='BASIC',targetRule='NEAREST'} end}
             local source={sourceGradeOrder=1,hp=1000,attack=100,attackKind='MELEE',
@@ -244,7 +266,7 @@ class MonsterSkills(unittest.TestCase):
             assert(units[1].skills[1].effect.skillId=='skill_monster_mon_orange_mushroom')
             assert(#units[2].skills==0 and units[2].skill==nil)
             assert(units[2].modifiers.monsterPassives[1].skillId=='skill_monster_mon_slime')
-            for _,bookId in ipairs(_MonsterSkillCatalogLogic:GetIds()) do
+            for _,bookId in ipairs(V1_SKILL_IDS) do
                 local book=_MonsterSkillCatalogLogic:Get(bookId)
                 local spec=_DungeonCombatCatalogLogic:BuildDungeonMonsterFromDefinition(source,
                     {monsterId=book.monsterId,monsterRole='NORMAL'},1,1,'')
@@ -462,9 +484,15 @@ class MonsterSkills(unittest.TestCase):
         monsters = {r['monsterId']:r for r in self.rows['MonsterFullData']}
         books = [r for r in self.rows['MonsterDropData'] if r['itemKind']=='SKILL_STONE']
         base = [r for r in books if r['dropContext']=='BASE']
-        self.assertEqual(len(base), len(monsters))
-        self.assertEqual(len({r['itemTemplateId'] for r in books}), len(monsters))
+        named_bosses = {r['monsterId'] for r in SKILL_ROWS
+                        if json.loads(r['parametersJson']).get('bossSkillOrder')}
+        self.assertEqual(len(named_bosses), 9)
+        self.assertEqual(len(base), len(monsters) - len(named_bosses))
+        self.assertEqual(len({r['itemTemplateId'] for r in books}), len(monsters) - len(named_bosses) + 45)
         for row in books:
+            if row['entryId'].startswith('boss_skill_'):
+                self.assertEqual(int(row['chanceBp']),200)
+                continue
             self.assertEqual(row['itemTemplateId'], 'skill_stone.skill_monster_'+row['monsterId'])
             if row['dropContext']=='BASE':
                 monster = monsters[row['monsterId']]
@@ -581,6 +609,33 @@ class MonsterSkills(unittest.TestCase):
                 assert(found,id)
                 assert(not _PlayerInventorySupportLogic:BuildApplySkillStone(inv,{promotion=4,skillSlots={}},id,'',3,'learn2',{}).ok)
             end
+        ''')
+
+    def test_legacy_hidden_books_and_equipped_aliases_remain_usable(self):
+        self.test_production_catalog_registration_uses_monster_reward_pools()
+        for name in ['SettlementRewardSupportLogic','PlayerInventorySupportLogic','SkillLoadoutPolicyLogic']:
+            self.h.load_class(name)
+        self.runlua('''
+            local count=0
+            for _,id in ipairs(_MonsterSkillCatalogLogic:GetIds()) do
+                local rule=_MonsterSkillCatalogLogic:Get(id)
+                local old=rule.parameters.previousSkillId
+                if old and old~=id then
+                    count=count+1
+                    assert(_SkillDefinitionCatalogLogic:CanonicalSkillId(old)==id)
+                    assert(_SkillDefinitionCatalogLogic:CanonicalSkillId(string.gsub(old,'^skill_monster_','MONSTER_'))==id)
+                    assert(_MonsterSkillCatalogLogic:Get(old).id==id)
+                    local owned={promotion=4,skillSlots={slot1=old}}
+                    assert(_SkillLoadoutPolicyLogic:HasSkill(owned,id,''),'old equipped skill lost')
+                    local inv={items={},stackables={['skill_stone.'..old]=1},appliedOps={},dataVersion=1,capacity=10}
+                    local ch={promotion=4,skillSlots={}}
+                    local result=_PlayerInventorySupportLogic:BuildApplySkillStone(inv,ch,id,'',1,'legacy-learn',{})
+                    assert(result.ok,old..':'..tostring(result.code))
+                    assert(inv.stackables['skill_stone.'..old]==0 and result.skillId==id)
+                    assert(not _PlayerInventorySupportLogic:BuildApplySkillStone(inv,{promotion=4,skillSlots={}},old,'',2,'again',{}).ok)
+                end
+            end
+            assert(count==25)
         ''')
 
     def test_chain_target_cap_heal_reduction_and_push(self):

@@ -167,12 +167,13 @@ script PlacementCombatGridLogic extends Logic
 	method boolean Approach(table ctx, table unit, table target)
 		-- Both teams advance at most one unoccupied cell per decision interval.
 		if unit.sharedBossAnchored == true then return false end
-		if self:Distance(unit.cell, target.cell) <= (unit.rangeCells or 1) then return false end
+		if unit.statuses.V2_ROOT ~= nil then return false end
+		if _MonsterSkillV2CombatLogic:Distance(unit,target) <= (unit.rangeCells or 1) then return false end
 		if unit.state ~= "RECOVERY" then ctx.setState(unit, "MOVING", 0) end
 		if ctx.tick < (unit.nextCellMoveTick or 1) then return true end
 		local slow = unit.statuses["SLOW"]
 		local slowBp = math.max(slow ~= nil and slow.magnitudeBp or 0, unit.evolutionSlowBp or 0)
-		local speedBp = math.max(1, ctx.basisPoints - slowBp)
+		local speedBp = math.max(1, ctx.basisPoints - slowBp + (unit.v2MoveSpeedBp or 0))
 		if ctx.tick < (unit.monsterChaseUntil or 0) then speedBp = math.floor(speedBp * self:GetTuning().chaseSpeed) end
 		unit.nextCellMoveTick = ctx.tick + math.ceil(ctx.decisionIntervalTicks * ctx.basisPoints / speedBp)
 		local nextCell = self:NextCell(ctx.units, unit, target)
@@ -196,6 +197,7 @@ script PlacementCombatGridLogic extends Logic
 			unit.gridQ, unit.gridR = point.q, point.r
 			unit.positionMilli = math.floor(point.x * 10)
 			ctx.pushCue({type = "CELL_MOVE", tick = ctx.tick, unitId = unit.id, fromCell = fromCell, cell = nextCell})
+			_MonsterSkillV2EffectLogic:VoluntaryMove(unit,ctx.units,ctx.cues,ctx.tick,ctx.rng)
 		end
 		return true
 	end

@@ -229,6 +229,12 @@ script ManualExplorationRunEnvironmentSchemaSupportLogic extends Logic
 				or run.environment.hiddenBoss.maxHp
 		end
 		local hidden = run.environment.hiddenBoss
+		-- Move legacy shared hidden identities to their dedicated theme pool; preserve remaining HP and state.
+		local legacyHidden = {boss_mix_golem=true,boss_papulatus=true,boss_zakum=true,boss_crimson_balrog=true,boss_horntail=true}
+		if legacyHidden[hidden.monsterId or ""] then
+			local pool = _DungeonContentRepositoryLogic:GetDungeonHiddenBossPool(run.dungeonId or "")
+			if #pool > 0 then hidden.monsterId = pool[1].monsterId end
+		end
 		if hidden.movementSchemaVersion == nil then
 			hidden.movementSchemaVersion = 1
 		end
@@ -238,7 +244,7 @@ script ManualExplorationRunEnvironmentSchemaSupportLogic extends Logic
 				hidden.monsterId = pool[1].monsterId
 				hidden.mobility = hidden.mobility or pool[1].mobility or self:GetTuning().hiddenMobility
 			else
-				hidden.monsterId = "boss_mix_golem"
+				hidden.monsterId = "boss_hidden_stumpy"
 				hidden.mobility = hidden.mobility or self:GetTuning().hiddenMobility
 			end
 		end

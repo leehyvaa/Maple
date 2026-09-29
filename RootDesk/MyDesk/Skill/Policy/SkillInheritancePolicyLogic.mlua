@@ -21,10 +21,11 @@ script SkillInheritancePolicyLogic extends Logic
 				local level = monster ~= nil and _SkillInheritanceCatalogLogic:GetGradeLevel(monster.grade)
 					or unique ~= nil and unique.stage or (metadata.inheritedLevel or 0)
 				local inherited = metadata.source == "INHERITED"
-				local allowed = _SkillInheritanceCatalogLogic:IsAllowedLevel(level) and (monster ~= nil or inherited)
+				local ultimate = monster ~= nil and _SkillLoadoutPolicyLogic:PlacementGrade(monster) == "ULTIMATE"
+				local allowed = _SkillInheritanceCatalogLogic:IsAllowedLevel(level) and not ultimate and (monster ~= nil or inherited)
 					table.insert(result, { skillId = unique ~= nil and unique.stageSkillId or id,
 						ownedSkillId = id, source = inherited and "INHERITED" or "SLOT", legacyLevel = level,
-						allowed = allowed, reason = allowed and "" or level > 0 and not _SkillInheritanceCatalogLogic:IsAllowedLevel(level)
+						allowed = allowed, reason = allowed and "" or ultimate and "궁극 유형 스킬은 전승할 수 없습니다." or level > 0 and not _SkillInheritanceCatalogLogic:IsAllowedLevel(level)
 							and _PresentationCopyCatalogLogic:Text("skill.inheritance.reason.grade5")
 							or _PresentationCopyCatalogLogic:Text("skill.inheritance.reason.unavailable"),
 					name = monster ~= nil and monster.name or unique ~= nil and unique.name or "",

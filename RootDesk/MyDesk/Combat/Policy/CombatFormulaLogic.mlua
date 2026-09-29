@@ -24,7 +24,9 @@ script CombatFormulaLogic extends Logic
 		-- Evaluates resolve damage without presentation side effects.
 		local dodgeCapBp = _CombatRuntimeCatalogLogic:GetInteger("DAMAGE_DODGE_CAP_BP")
 		local basisPoints = _CombatDefinitionRepositoryLogic:GetCombatInteger("BASIS_POINTS")
-		local rawDodgeBp = self:Clamp(defender.dodgeBp or 0, 0, dodgeCapBp)
+		local rawDodgeBp = self:Clamp((defender.dodgeBp or 0)
+			+ ((effect.damageType or "PHYSICAL") == "PHYSICAL" and (defender.physicalDodgeBp or 0) or 0), 0,
+			(defender.physicalDodgeBp or 0)>0 and math.min(3500,dodgeCapBp) or dodgeCapBp)
 		local evasionIgnoreBp = self:Clamp(effect.targetEvasionIgnoreBp or 0, 0, basisPoints)
 		local ignoredDodgeBp = self:MulBp(rawDodgeBp, evasionIgnoreBp)
 		local generalAccuracyBp = attacker.accuracyBp or 0
@@ -56,6 +58,8 @@ script CombatFormulaLogic extends Logic
 		end
 		if damageType == "PHYSICAL" then
 			reductionBp = reductionBp - (effect.ignorePhysicalReductionBp or 0)
+			reductionBp = reductionBp - (defender.basePhysicalReductionBp or defender.physicalReductionBp or 0)
+				* (effect.ignoreDefenseRateBp or 0) / basisPoints
 		end
 		reductionBp = self:Clamp(reductionBp, 0,
 			_CombatDefinitionRepositoryLogic:GetCombatInteger("DAMAGE_REDUCTION_CAP_BP"))
@@ -78,10 +82,10 @@ script CombatFormulaLogic extends Logic
 			or 0),
 			0,
 			_CombatDefinitionRepositoryLogic:GetCombatInteger("CRITICAL_CAP_BP"))
-		local critical = critRoll < criticalBp
+		local critical = effect.forcedCriticalBp ~= nil or critRoll < criticalBp
 		if critical then
 			amount = self:MulBp(amount,
-				attacker.criticalDamageBp or _CombatDefinitionRepositoryLogic:GetCombatInteger("DEFAULT_CRITICAL_DAMAGE_BP"))
+				effect.forcedCriticalBp or attacker.criticalDamageBp or _CombatDefinitionRepositoryLogic:GetCombatInteger("DEFAULT_CRITICAL_DAMAGE_BP"))
 		end
 		return { hit = true, critical = critical, amount = math.max(1, amount), absorbed = 0 }
 	end

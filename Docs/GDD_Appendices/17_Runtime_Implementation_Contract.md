@@ -220,14 +220,14 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 
 - `HeadlessCombatLogic`과 leaf들이 배치부터 승패까지 유일한 결과 권위다.
 - 클라이언트 입력·로컬 좌표·로컬 감지는 타겟, 피해, 상태, 사망에 영향을 주지 않는다.
-- 리플레이 스키마는 2, `simRuleVersion=placement-hex-56-inherited-unique-v11`다. v11은 고유 슬롯과 일반 슬롯의 전승 고유를 각각 독립 상태로 실행하고 MP 3을 공유해 발동 가능한 액티브를 순환 사용한다. 기존 몬스터 스킬·패시브 표현 및 모든 고유 효과의 예약·만료 시각을 빈 틱 건너뛰기에 반영한다.
+- 리플레이 스키마는 2, `simRuleVersion=placement-hex-56-monster-balance-v12`다. v12는 몬스터 스킬 v2·희귀도/유형 분리·자연 MP 회복·장판·장애물을 포함한다. 고유 슬롯과 전승 고유는 독립 상태와 공유 MP 3을 유지하고, 행동 가능한 시점에 준비된 몬스터 마나 스킬을 우선한다. 기존 몬스터 스킬·패시브 표현 및 모든 고유 효과의 예약·만료 시각을 빈 틱 건너뛰기에 반영한다.
 - 스키마 2 미만 또는 현재 보드 규칙 버전과 다른 구버전 리플레이는 결과만 표시하며 신규 규칙으로 재시뮬레이션하지 않는다. 스키마가 2라는 이유만으로 현재 보드 재생 호환을 보장하지 않는다.
 - 수동 진행 런은 replay cue 스트림을 저장하지 않는다.
 - **`PATROL_BEGIN` / `PATROL_STEP` 호환 창은 2026-07-28에 닫혔다.** 서버는 v9부터 발행하지 않고,
   클라이언트의 호환 분기도 `LEGACY_CODEC_SUNSET` 집행과 같은 창에서 제거했다. 지금 이 cue 이름이
   코드에 남아 있는 곳은 `CombatDeterminismFixtureLogic`의 **도달 불가 회귀 가드** 하나뿐이며,
   "patrol cue가 다시 생기지 않음"을 지키는 용도이므로 삭제하지 않는다.
-- cue: `SPAWN`(+`cell`, 실제 `rangeCells`, `mp`, `maxMp`), `CELL_MOVE`(+`fromCell`, `cell`), `MP`, `MANA_SKILL`, 기존 공격·투사체·피해·회복·상태·사망·종료 cue.
+- cue: `SPAWN`(+`cell`, 실제 `rangeCells`, `mp`, `maxMp`), `CELL_MOVE`(+`fromCell`, `cell`), `MP`, `MANA_SKILL`, `SKILL_AREA`, `OBSTACLE_ADD/REMOVE`, 기존 공격·투사체·피해·회복·상태·사망·종료 cue.
 - 아군과 몬스터 모두 `CELL_MOVE`를 발행하며 인접한 비점유 칸으로 이동합니다. 시작 배치의 왼쪽/오른쪽 영역 제한은 전투 중 이동에 적용하지 않습니다. 기존 `MOVE_TO` 발행과 횡스크롤 재생 경로는 비활성화했습니다.
 - 결정론 진단 시나리오에서 `droppedCues>0` 또는 `budgetOk=false`는 릴리스 실패다.
 - 실전 런타임에서 예산이 포화되면 cue를 통째로 버리지 않고 **연출 전용 cue만 강등**한다
@@ -277,7 +277,7 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 
 ### MP 고유 스킬 발동 계약
 
-- `PlacementCombatManaLogic`은 아군 `mp=0`, `maxMp=3`, 적 기본 `maxMp=0`으로 초기화한다. 패시브 고유 스킬 보유자는 `maxMp=0`이며 MP 발동에 참여하지 않는다.
+- `PlacementCombatManaLogic`은 고유 액티브/혼합 또는 `MONSTER_STRIKE` 장착자에게 팀과 무관하게 `mp=0`, `maxMp=3`을 부여한다. 마나 사용형 스킬이 없는 패시브 전용 유닛은 MP 발동에 참여하지 않는다. 자연 회복은 초당 0.3이며 적중 +1·피격 +0.5 충전을 유지한다. 자연 회복률 변화와 회복 정지는 이 자연 회복분만 바꾼다.
 - 상대 팀에 실제 HP 피해를 준 이벤트마다 공격자는 +1, 생존 피격자는 +0.5를 얻는다. 지속 피해도 포함한다. 빗나감·0 피해·보호막 전부 흡수는 충전하지 않는다.
 - `TryCast`는 기절·선딜·회복·쿨다운 처리를 지난 행동 가능한 결정에서 실행한다. MP가 가득 차면 일반 공격 선택보다 먼저 전량 소모하고 발동 횟수를 증가시킨다. 다음 행동·결정 틱을 의사결정 주기 뒤로 잡고 `RECOVERY`로 전환한다.
 - `ExecuteSkill`은 `MANA_SKILL(skillId=보유 고유 스킬 ID, targetId, castCount)` cue 및 진단 로그와 함께 `GetCombatRule`의 실제 피해·버프·약화를 적용한다. 공격·디스오더는 사거리 내 살아 있는 적이 있어야 MP를 소모하며 자기 버프는 시전자를 대상으로 한다. 연타는 동일 시전 안에서만 피격 무적을 우회하며, 시전 전 무적은 유지한다. 시간제 스탯 보정은 재시전 시 갱신하고 만료 시 해당 증감분만 복원한다. 클라이언트는 네이티브 모션 시작 후 충돌 시점에 타격 이펙트·숫자·HP·사망을 함께 반영한다. 같은 시전자·tick의 결과는 대상별 순서를 보존하며 충돌까지 대기하고, 독립 타격 이펙트는 사망 후에도 마무리한다. 이동·모션·투사체는 같은 배속·일시정지 정책을 사용하며 종료 결과는 대기열 소진과 사망 연출 완료 뒤 전달한다. 패시브는 MP 발동에서 제외하고 서버에서 스탯·주기 회복 효과를 처리한다.
@@ -313,7 +313,7 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 
 무기를 장착한 상대 캐릭터도 `ManualExplorationEncounterDomainLogic.BuildRivalCombatEncounter`에서 `rangeCells`와 `MAGIC → MAGICAL` 공격 타입을 보존합니다. 일반 몬스터는 별도 칸 수가 없으면 기존 1칸을 사용합니다.
 
-2026-09-18 드롭 연결: `MonsterDropData` 720행 중 대표 스킬북 121행(BASE 106/HIDDEN 15), 몬스터별 책 1종·총 106종. BASE는 처치당 1권을 판정하며 2026-09-28부터 일반·정예 2%, 보스 종류 정의 8%(등급 무관)에 던전 테마 배율(×1.00~×1.20)을 곱한다. 일반 보스는 런 시드로 정한 +1단계 추가 스킬의 스킬석을 5%로 별도 판정한다. 히든·차원 보스는 들고 나온 등급별 스킬마다 `BOSS_TIER_SKILL_STONE_CHANCE_BP`로 판정하고 저작된 SKILL_STONE 행은 쓰지 않는다(2026-09-28, 이후 로스터 재구성으로 몬스터 141종·`MonsterDropData` 595행). 침공 17종도 같은 기준을 적용하고 기존 파편·결정은 별도 경로에서 중복 없이 지급한다. HIDDEN 확률·등급 제한은 유지하며 같은 책으로 통일했다. 드롭·인벤토리 지급·소모·장착과 신규 전투의 스킬북 공통 정의 실행은 호스트 회귀로 확인했다. Maker 실전투 검증과 조건 연계 통합은 남아 있다. 내부 `SKILL_STONE`/`skill_stone.*` 저장 키는 호환 유지한다. 상세: `Docs/plan/Monster_Skill_Implementation.md`.
+현재 `MonsterDropData`는 686행이다. 일반·정예 BASE 스킬석은 2%, 일반 보스는 8%이며 기존 테마·기여도·행운 보정을 유지한다. 히든·차원 보스는 친구 브랜치의 신규 5개 스킬을 사용하고, 실제 스킬석 지급은 현재 브랜치의 `BOSS_TIER_SKILL_STONE_CHANCE_BP`로 각각 판정한다. CSV의 신규 보스 스킬석 45행은 소유권·설명 자료이며 해당 정산에서 중복 추첨하지 않는다. 영수증 키는 서로 같은 등급인 스킬도 구별하도록 skillId를 포함한다. 내부 `SKILL_STONE` 저장 키와 과거 보유 스킬은 유지한다.
 
 
 ## 활동 경험치 장부와 정산 (2026-09-22)
@@ -323,3 +323,11 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 장부가 없는 이전 진행 중 탐험은 새 규칙 이후 발생한 활동부터 0에서 누적합니다. 과거 전리품·드롭·보스 플래그로 소급 생성하지 않습니다. 이미 확정된 settlement cargo는 기존 금액·버전을 유지해 재시도하며 재산정하지 않습니다. 새 cargo 버전은 `settlement-v8-activity-experience`, 내역은 `experienceSettlement={schemaVersion=1,ruleVersion,accumulated,mining,monster,boss,retainedBp,granted,lost}`입니다. 기존 settlement ID의 중복 지급 방지와 레벨업·숙련도 처리를 유지합니다.
 
 누적 경험치는 가방 약탈로 이전되지 않으며 최종 종료 사유의 보존율을 적용합니다. 보스 처치 전에 이탈한 참가자는 적립 대상에서 제외하고 일반/강화·히든·차원 보스의 중복 방지는 각각 독립입니다.
+
+### 몬스터·스킬 병합 (2026-09-29)
+
+던전 출현 풀과 활성 몬스터 스킬은 친구 브랜치(`9120f444`)를 우선한다. 몬스터 정의·외형은 151행, 던전 출현 풀은 105행이다. 스킬은 활성 151종과 기존 보유 호환 전용 75종, 총 226행이며 호환 전용 행은 `acquisitionEnabled=false`로 레벨업 신규 후보에서 제외한다. 히든 5종·차원 4종은 `bossSkillOrder` 순서의 5개 스킬을 사용한다. 현재 브랜치의 고유 스킬 Lv5·승급별 레벨업 등급표·공유 보스·마나석 경제·저장 보호는 유지한다.
+
+마나 자연 회복은 `CombatManaStateLogic`, v2 피격·회복은 `HeadlessCombatHitPipelineLogic`·`HeadlessCombatDamageResolutionLogic`·`HeadlessCombatVitalEffectLogic`, 투사체·장판 표시는 `PlacementCombatEffectsPresenterLogic`에 연결한다. `PlacementCombatPresenterLogic`은 설치형 화면 컨텍스트와 장애물 액터를 유지한다.
+
+전투 즉시 결산 버그: 서버의 `placement-hex-56-monster-balance-v12`를 화면이 v11 외 구형 기록으로 오판했다. `ExpeditionCombatSessionOrchestratorLogic.BeginCombatReplay`는 v11·v12 모두 인트로와 cue를 재생하고 더 오래된 기록만 결과 화면을 표시한다. 저장 전투를 재계산하거나 보상을 다시 지급하지 않는다. `combat_intro_presentation_regression.py::ReplayVersionRegression`은 서버 생성 버전과 화면 허용 버전의 연결을 검사한다.

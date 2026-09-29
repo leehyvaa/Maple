@@ -2,6 +2,7 @@
 script CombatManaStateLogic extends Logic
 
 	property table Tuning = nil
+	property number NaturalRecoveryPerSecond = 0.3
 
 	@ExecSpace("ServerOnly")
 	method table GetTuning()
@@ -56,6 +57,7 @@ script CombatManaStateLogic extends Logic
 	method void TickPassives(table units, table cues, integer tick)
 		-- Apply regeneration on simulation ticks, bounded by max HP and never resurrecting units.
 		for _, unit in ipairs(units) do
+			self:TickNaturalRecovery(unit, cues, tick)
 			local expired = {}
 			for key, buff in pairs(unit.uniqueTimedBonuses or {}) do
 				if tick >= buff.expireTick then table.insert(expired, key) end
@@ -86,10 +88,10 @@ script CombatManaStateLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void Gain(table unit, number amount, table cues, integer tick)
-		if unit == nil or unit.cell == nil or unit.team ~= "PARTY" or not unit.alive or unit.hp <= 0
-			or unit.uniquePassive or (unit.maxMp or 0) <= 0 then return end
+		if unit == nil or unit.cell == nil or not unit.alive or unit.hp <= 0
+			or (unit.uniquePassive and not unit.monsterManaSkills) or (unit.maxMp or 0) <= 0 then return end
 		local before = unit.mp or 0
-		unit.mp = math.min(unit.maxMp, before + amount)
+		unit.mp = math.min(unit.maxMp, math.floor((before + amount) * 1000000 + 0.5) / 1000000)
 		if unit.mp ~= before then
 			_HeadlessCombatResultLogic:PushCue(cues, {type = "MP", tick = tick, unitId = unit.id,
 				mp = unit.mp, maxMp = unit.maxMp})
@@ -102,6 +104,36 @@ script CombatManaStateLogic extends Logic
 		if damage <= 0 or source == nil or target == nil or source.team == target.team then return end
 		self:Gain(source, self:GetTuning().damageDealtGain, cues, tick)
 		self:Gain(target, self:GetTuning().damageTakenGain, cues, tick)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void TickNaturalRecovery(table unit, table cues, integer tick)
+		-- Integrate elapsed simulation time so sub-second stops cannot miss a one-second pulse.
+		if unit.naturalManaLastTick == nil then return end
+		local previous = unit.naturalManaLastTick
+		unit.naturalManaLastTick = tick
+		if not unit.alive or unit.hp <= 0 or (unit.maxMp or 0) <= 0 then
+			unit.nextNaturalManaTick = nil
+			return
+		end
+		local startTick = math.max(previous, unit.naturalManaStopUntil or 0)
+		local rate = self.NaturalRecoveryPerSecond * math.max(0, 10000 + (unit.naturalManaRateBp or 0)) / 10000
+		local stepSeconds = _CombatRuntimeCatalogLogic:GetInteger("STEP_MS") / 1000
+		if tick > startTick and rate > 0 and unit.cell ~= nil and (not unit.uniquePassive or unit.monsterManaSkills) then
+			local before=unit.mp or 0
+			unit.mp=math.min(unit.maxMp,math.floor((before+(tick-startTick)*stepSeconds*rate)*1000000+.5)/1000000)
+			-- Quantize only the gauge traffic, never the authoritative mana or full-mana deadline.
+			local displayed=unit.naturalManaDisplay or 0
+			if unit.mp~=before and (math.abs(unit.mp-displayed)>=.1 or unit.mp>=unit.maxMp) then
+				unit.naturalManaDisplay=unit.mp
+				_HeadlessCombatResultLogic:PushCue(cues,{type="MP",tick=tick,unitId=unit.id,mp=unit.mp,maxMp=unit.maxMp})
+			end
+		end
+		unit.nextNaturalManaTick = nil
+		if (unit.mp or 0) < unit.maxMp and rate > 0 then
+			local untilFull = math.max(1, math.ceil((unit.maxMp - unit.mp) / rate / stepSeconds - 0.000001))
+			unit.nextNaturalManaTick = math.max(tick, unit.naturalManaStopUntil or 0) + math.min(self:SecondsToTicks(1), untilFull)
+		end
 	end
 
 end

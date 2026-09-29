@@ -105,8 +105,10 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 
 | 현재 상태 | 입력 | 처리 | 다음 상태 |
 |---|---|---|---|
-| PRODUCT_HOME | 스킬 시연 (`OPEN_SKILL_SHOWCASE`) | Maker Play 검사, 독립 시전자·표적 준비, 기본 몬스터 스킬 106종 필터 | SKILL_SHOWCASE |
-| SKILL_SHOWCASE | 필터·검색·스킬·클립 선택 | 이전 재생 정리, 로컬 원본 카탈로그 조회 및 연출 | SKILL_SHOWCASE |
+| PRODUCT_HOME | 스킬 시연 (`OPEN_SKILL_SHOWCASE`) | Maker Play 검사, 4×3 육각형 판의 시전자·표적 배치 준비, 기본 몬스터 스킬 151종 필터 | SKILL_SHOWCASE |
+| SKILL_SHOWCASE | 필터·검색·스킬 선택 | 이전 재생 정리, 로컬 원본 카탈로그 조회 및 사용 대기 | SKILL_SHOWCASE |
+| SKILL_SHOWCASE | 시전자·표적 배치 또는 배치 초기화 | 반복·재생 정리, 진영별 배치 칸 갱신 | SKILL_SHOWCASE |
+| SKILL_SHOWCASE | 스킬 사용·클립 선택 | 현재 배치에서 공용 모션·이펙트 재생 | SKILL_SHOWCASE |
 | SKILL_SHOWCASE | 반복/자동 순회 | 5초 간격 현재 스킬/다음 스킬 재생 | SKILL_SHOWCASE |
 | SKILL_SHOWCASE | 정지 | 반복·순회 해제, 모션·이펙트 구독 정리 | SKILL_SHOWCASE |
 | SKILL_SHOWCASE | 본부로 돌아가기 또는 화면 이탈 | ResetSession으로 임시 연출 정리, 서버 명령 없음 | PRODUCT_HOME 또는 요청 화면 |
@@ -593,7 +595,7 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 ### 문의 CASE 내보내기 (2026-09-21)
 
-운영 문의함의 **통합 기록 내보내기**는 공식 HttpService와 기존 LiveOps HTTPS 설정으로 Oracle 수집기의 `/ingest`에 전송한다. 수집기는 분석 자료와 분리된 `support.sqlite`에 export ID 단위로 원자 저장하며 동일 재시도는 멱등 처리하고 충돌은 거절한다. `DownloadSupportExports.cmd`가 인증된 목록·파일 API에서 새 자료를 내려받아 루트 `SupportExports/MAKER/` 또는 `SupportExports/PUBLISHED/`에 원본 JSON과 HTML을 저장한다. ID를 비우면 접수 당시 자료만 사용하고, 입력하면 기존 현재 계정/관련 기록 심화 조회를 사용한다. 최대 1,200,000바이트이며 길이·체크섬·SHA-256·스키마 검증 전에는 저장 완료나 PC 커서를 전진시키지 않는다. 게임의 STORED는 Oracle 로컬 커밋이고 PC 저장은 다운로드 도구의 SAVED로 구분한다. Discord에는 문의 알림만 보내며 MSW 엔진 전체 로그는 사용하지 않는다.
+운영 문의함의 **통합 기록 내보내기**는 공식 HttpService와 기존 LiveOps HTTPS 설정으로 Oracle 수집기의 `/ingest`에 전송한다. 수집기는 분석 자료와 분리된 `support.sqlite`에 export ID 단위로 원자 저장하며 동일 재시도는 멱등 처리하고 충돌은 거절한다. `StartSupportExports.cmd`가 인증된 목록·파일 API에서 새 자료를 내려받아 루트 `SupportExports/MAKER/` 또는 `SupportExports/PUBLISHED/`에 원본 JSON과 HTML을 저장한다. ID를 비우면 접수 당시 자료만 사용하고, 입력하면 기존 현재 계정/관련 기록 심화 조회를 사용한다. 최대 1,200,000바이트이며 길이·체크섬·SHA-256·스키마 검증 전에는 저장 완료나 PC 커서를 전진시키지 않는다. 게임의 STORED는 Oracle 로컬 커밋이고 PC 저장은 다운로드 도구의 SAVED로 구분한다. Discord에는 문의 알림만 보내며 MSW 엔진 전체 로그는 사용하지 않는다.
 
 SUPPORT_INBOX의 문의 선택 → 선택 ID/구매 ID 입력 → CASE 생성 → 페이지 조회 → 돌아가기. 생성은 SUPPORT_READ+ACCOUNT_READ와 감사 성공 후 진행한다. 페이지 토큰은 문의/세션에 묶이고 5분 후 CASE_EXPIRED가 된다. 선택 변경·세션 종료·권한 거부 때 UI 자료를 지운다. READ 실패나 자료 없음은 지급 없음 상태가 아니다. 게임 계정의 정산 상태를 전이시키지 않는다.
 
@@ -624,9 +626,9 @@ SUPPORT_INBOX의 문의 선택 → 선택 ID/구매 ID 입력 → CASE 생성 �
 
 문의하기(`SUPPORT`)는 임무 패널과 같은 M 팝업으로 홈을 유지하고, 닫을 때 홈을 다시 페이드인하지 않는다. 운영탭(`OPERATIONS_ADMIN`)은 창고와 같은 L 화면·전체 배경·상단 제목·좌상단 뒤로가기를 사용하며 바깥 클릭으로 닫지 않는다. 서버 권한 조회와 레이아웃 준비가 끝난 뒤 운영 화면 페이드를 시작한다. 두 화면의 종료 중 루트 표시 상태는 공통 전환기가 소유한다.
 
-2026-09-18 드롭 연결: `MonsterDropData` 720행 중 대표 스킬북 121행(BASE 106/HIDDEN 15), 몬스터별 책 1종·총 106종. BASE는 처치당 1권을 판정하며 2026-09-28부터 일반·정예 2%, 보스 종류 정의 8%(등급 무관)에 던전 테마 배율(×1.00~×1.20)을 곱한다. 일반 보스는 런 시드로 정한 +1단계 추가 스킬의 스킬석을 5%로 별도 판정한다. 히든·차원 보스는 들고 나온 등급별 스킬마다 `BOSS_TIER_SKILL_STONE_CHANCE_BP`로 판정하고 저작된 SKILL_STONE 행은 쓰지 않는다(2026-09-28 로스터 재구성 후 몬스터 141종·`MonsterDropData` 595행). 침공 17종도 같은 기준을 적용하고 기존 파편·결정은 별도 경로에서 중복 없이 지급한다. HIDDEN 확률·등급 제한은 유지하며 같은 책으로 통일했다. 드롭·인벤토리 지급·소모·장착과 신규 전투의 스킬북 공통 정의 실행은 호스트 회귀로 확인했다. Maker 실전투 검증과 조건 연계 통합은 남아 있다. 내부 `SKILL_STONE`/`skill_stone.*` 저장 키는 호환 유지한다. 상세: `Docs/plan/Monster_Skill_Implementation.md`.
+현재 `MonsterDropData`는 686행이다. 일반·정예 BASE 스킬석은 2%, 일반 보스는 8%이며 기존 테마·기여도·행운 보정을 유지한다. 히든·차원 보스는 친구 브랜치의 신규 5개 스킬을 사용하고, 실제 스킬석 지급은 현재 브랜치의 `BOSS_TIER_SKILL_STONE_CHANCE_BP`로 각각 판정한다. CSV의 신규 보스 스킬석 45행은 소유권·설명 자료이며 해당 정산에서 중복 추첨하지 않는다. 영수증 키는 서로 같은 등급인 스킬도 구별하도록 skillId를 포함한다. 내부 `SKILL_STONE` 저장 키와 과거 보유 스킬은 유지한다.
 
-스킬 시연의 몬스터 보기: `OPEN_SKILL_SHOWCASE` 진입 시 전체 106종·빈 검색어·효과 설명으로 시작한다. `획득 정보` ↔ `효과 설명`은 `ShowDropInfo`만 전환하며 선택·재생 상태는 유지한다. 액티브/패시브/궁극 필터와 계열 변경은 효과 설명으로 돌아온다.
+스킬 시연의 몬스터 보기: `OPEN_SKILL_SHOWCASE` 진입 시 전체 151종·빈 검색어·효과 설명으로 시작한다. `획득 정보` ↔ `효과 설명`은 `ShowDropInfo`만 전환하며 선택·재생 상태는 유지한다. 액티브/패시브/궁극 필터와 계열 변경은 효과 설명으로 돌아온다.
 
 ### 레벨업 스킬 선택 호환 경계 (2026-09-21)
 
@@ -648,3 +650,13 @@ SUPPORT_INBOX의 문의 선택 → 선택 ID/구매 ID 입력 → CASE 생성 �
 ### 탐험가방 명령
 
 `ACTIVE_WAITING_INPUT`에서 `BAG_SWAP`·`BAG_DISCARD`를 처리하고 같은 상태를 유지합니다. 가방 변경은 ActiveRun 버전만 올리며 턴·틱·행동 게이지·보급품은 유지합니다. 전투 재생·자동 관전·진행 중 활동에서는 거절합니다. 비상 탈출은 `FINISHED_ESCAPE / EMERGENCY_ESCAPE`로 종료하며 경험치 100%, 가방 위쪽 10종류 전량을 정산합니다.
+
+히든 5종·차원 4종은 각각 신규 5개 스킬을 사용한다(신규 45종). 구형 히든 스킬·책 25종은 별칭으로 해석한다. 보스 원안과 리소스 출처는 `Docs/plan/Boss_Skill_Expansion_20260929.md`를 참조하며, 병합본의 경제·전승·보유 호환은 이 문서의 현행 계약을 따른다.
+
+### 몬스터·스킬 병합 (2026-09-29)
+
+던전 출현 풀과 활성 몬스터 스킬은 친구 브랜치(`9120f444`)를 우선한다. 몬스터 정의·외형은 151행, 던전 출현 풀은 105행이다. 스킬은 활성 151종과 기존 보유 호환 전용 75종, 총 226행이며 호환 전용 행은 `acquisitionEnabled=false`로 레벨업 신규 후보에서 제외한다. 히든 5종·차원 4종은 `bossSkillOrder` 순서의 5개 스킬을 사용한다. 현재 브랜치의 고유 스킬 Lv5·승급별 레벨업 등급표·공유 보스·마나석 경제·저장 보호는 유지한다.
+
+마나 자연 회복은 `CombatManaStateLogic`, v2 피격·회복은 `HeadlessCombatHitPipelineLogic`·`HeadlessCombatDamageResolutionLogic`·`HeadlessCombatVitalEffectLogic`, 투사체·장판 표시는 `PlacementCombatEffectsPresenterLogic`에 연결한다. `PlacementCombatPresenterLogic`은 설치형 화면 컨텍스트와 장애물 액터를 유지한다.
+
+전투 즉시 결산 버그: 서버의 `placement-hex-56-monster-balance-v12`를 화면이 v11 외 구형 기록으로 오판했다. `ExpeditionCombatSessionOrchestratorLogic.BeginCombatReplay`는 v11·v12 모두 인트로와 cue를 재생하고 더 오래된 기록만 결과 화면을 표시한다. 저장 전투를 재계산하거나 보상을 다시 지급하지 않는다. `combat_intro_presentation_regression.py::ReplayVersionRegression`은 서버 생성 버전과 화면 허용 버전의 연결을 검사한다.

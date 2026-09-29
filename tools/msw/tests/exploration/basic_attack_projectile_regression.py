@@ -1,0 +1,319 @@
+"""Execute basic attack correlation and impact ordering in authored mLua."""
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / 'tools/msw'))
+from mlua_test_harness import create_harness
+
+
+class BasicProjectileRegression(unittest.TestCase):
+    def setUp(self):
+        self.h = create_harness()
+        self.h.load_class('PlacementCombatPresenterLogic', {'BuildPresenterContext'})
+        self.h.load_class('PlacementCombatEffectsPresenterLogic', {'GetContext',
+            'QueueImpact', 'DrainImpacts', 'UpdateImpacts', 'CompleteBasicFlight'})
+        self.lua = self.h.lua
+        self.lua.execute('''
+            p=_PlacementCombatEffectsPresenterLogic
+            p.ImpactJobs={}; p.ImpactQueues={}; p.ImpactEffects={}
+            p.BasicProjectileMinSeconds=.25; p.Generation=0
+            p.InstalledContexts={default=_PlacementCombatPresenterLogic.BuildPresenterContext(p)}
+            p.Units={a={hp=100},b={hp=100}}; applied={}; effects=0
+            function p:CreateImpactEffect(t,r,l) effects=effects+1 end
+            function p:ApplyCue(f,c)
+                table.insert(applied,c)
+                if c.remainingHp then self.Units[c.targetId].hp=c.remainingHp end
+            end
+            function shot(id, authoritative)
+                local j={sourceId='s',targetId='a',basic=true,authoritative=authoritative,
+                    started=true,duration=.2,elapsed=0,hits={},visual={hitRuid='hit'}}
+                p.ImpactJobs[id]=j; return j
+            end
+            function result(id,kind,hp)
+                return {basicAttackId=id,sourceId='s',targetId='a',type=kind,tick=9,
+                    remainingHp=hp,amount=10}
+            end
+        ''')
+
+    def test_overlapping_shots_same_source_tick_are_independent(self):
+        self.lua.execute('''
+            first=shot('s:basic:1',true); second=shot('s:basic:2',true)
+            p:QueueImpact({},result('s:basic:2','DAMAGE',80)); p:DrainImpacts(false)
+            assert(second.confirmed and not second.ready and #applied==0)
+            p:UpdateImpacts(.2,1)
+            assert(second.ready and not first.ready and #applied==1)
+            p:QueueImpact({},result('s:basic:1','DAMAGE',60)); p:DrainImpacts(false)
+            assert(first.ready and #applied==2 and p.Units.a.hp==60)
+        ''')
+
+    def test_pause_and_arrival_do_not_apply_unconfirmed_damage(self):
+        self.lua.execute('''
+            j=shot('x',true)
+            p:UpdateImpacts(0,0); assert(j.elapsed==0)
+            p:UpdateImpacts(.4,2); assert(not j.ready and #applied==0)
+            p:QueueImpact({},result('x','DAMAGE',70)); p:DrainImpacts(false)
+            assert(j.ready and p.Units.a.hp==70 and #applied==1)
+        ''')
+
+    def test_melee_preserves_damage_death_end_order(self):
+        self.lua.execute('''
+            j=shot('sword',false)
+            p:QueueImpact({},result('sword','DAMAGE',0))
+            p:QueueImpact({}, {type='DEATH',unitId='a',tick=9})
+            p:QueueImpact({}, {type='END',tick=9})
+            assert(#applied==0)
+            p:UpdateImpacts(.2,1)
+            assert(#applied==3 and applied[2].type=='DEATH' and applied[3].type=='END')
+        ''')
+
+    def test_miss_and_empty_landing_have_no_hit_clip(self):
+        self.lua.execute('''
+            j=shot('miss',true)
+            p:QueueImpact({},result('miss','MISS')); p:DrainImpacts(false)
+            p:UpdateImpacts(.2,1)
+            assert(j.ready and effects==0 and #applied==1)
+            k=shot('empty',true)
+            p:CompleteBasicFlight({basicAttackId='empty',type='PROJECTILE_IMPACT',hitCount=0})
+            p:UpdateImpacts(.2,1)
+            assert(k.ready and effects==0 and p.Units.a.hp==100)
+        ''')
+
+    def test_fast_lethal_result_and_end_wait_for_visible_flight(self):
+        self.lua.execute('''
+            j=shot('fast',true); j.duration=.25
+            p:UpdateImpacts(.05,1)
+            p:QueueImpact({},result('fast','DAMAGE',0))
+            p:QueueImpact({}, {type='DEATH',unitId='a',tick=9})
+            p:QueueImpact({}, {type='END',tick=9})
+            assert(j.confirmed and not j.ready and #applied==0)
+            p:UpdateImpacts(0,0)
+            assert(j.elapsed==.05 and p.Units.a.hp==100)
+            p:UpdateImpacts(.19,1); assert(#applied==0)
+            p:UpdateImpacts(.02,1)
+            assert(j.ready and #applied==3 and p.Units.a.hp==0)
+            assert(applied[2].type=='DEATH' and applied[3].type=='END')
+        ''')
+
+    def test_empty_confirmed_flight_delays_outro_but_skip_releases_it(self):
+        self.lua.execute('''
+            j=shot('empty',true); j.duration=.25
+            p:CompleteBasicFlight({basicAttackId='empty',type='PROJECTILE_IMPACT',hitCount=0})
+            p:QueueImpact({}, {type='END',tick=9})
+            assert(#applied==0 and not j.ready)
+            p:UpdateImpacts(.25,1)
+            assert(#applied==1 and applied[1].type=='END' and effects==0)
+            k=shot('skip',true)
+            p:QueueImpact({},result('skip','DAMAGE',40))
+            local ending={type='END',tick=10,suppressAudio=true}
+            assert(not p:QueueImpact({},ending)); p:ApplyCue({},ending)
+            assert(k.ready and p.Units.a.hp==40 and applied[#applied].type=='END')
+        ''')
+
+    def test_skip_flushes_old_results_before_new_result(self):
+        self.lua.execute('''
+            j=shot('sword',false)
+            p:QueueImpact({},result('sword','DAMAGE',80))
+            local c=result('later','DAMAGE',40); c.suppressAudio=true
+            assert(not p:QueueImpact({},c)); p:ApplyCue({},c)
+            assert(#applied==2 and applied[1].suppressAudio and p.Units.a.hp==40)
+        ''')
+
+    def test_end_cancels_unresolved_shots_and_releases_jobs(self):
+        self.lua.execute('''
+            j=shot('orphan',true)
+            p:QueueImpact({}, {type='END',tick=9})
+            assert(j.ready and #applied==1)
+            p:UpdateImpacts(1.1,1); assert(p.ImpactJobs.orphan==nil)
+        ''')
+
+
+class BasicMotionReleaseRegression(unittest.TestCase):
+    def setUp(self):
+        self.h = create_harness()
+        self.h.load_class('PlacementCombatPresenterLogic', {'BuildPresenterContext'})
+        self.h.load_class('PlacementCombatEffectsPresenterLogic', {'GetContext',
+            'BeginBasicImpact', 'StartBasicFlight', 'ReleaseBasicMotion', 'BasicAttackVisual',
+            'RequestMotion', 'UpdateMotion', 'ObserveMotion', 'CompleteBasicFlight',
+            'QueueImpact', 'DrainImpacts', 'UpdateImpacts'})
+        self.lua = self.h.lua
+        self.lua.execute('''
+            local vector={}
+            function Vector2(x,y) return setmetatable({x=x,y=y},vector) end
+            vector.__add=function(a,b) return Vector2(a.x+b.x,a.y+b.y) end
+            vector.__sub=function(a,b) return Vector2(a.x-b.x,a.y-b.y) end
+            vector.__mul=function(a,b) return Vector2(a.x*b,a.y*b) end
+            SpriteAnimClipPlayType={Onetime='once'}; ActionStateChangedEvent={}
+            _CombatReplayDirectorLogic={IsPaused=false,ReplayStepSeconds=.05}
+            _EntityService={Destroy=function(self,e) e.destroyed=true end}
+            _PlacementCombatGridLogic={Cell=function() return {x=200,y=0} end}
+            body={ConnectEvent=function(self,event,fn) self.callback=fn; return fn end}
+            _AvatarMotionPresenterLogic={PlayBasicAttack=function()
+                body.callback({PlayType='once'})
+            end}
+            p=_PlacementCombatEffectsPresenterLogic; p.ImpactJobs={}; p.ImpactQueues={}; p.ImpactEffects={}
+            p.BasicProjectileMinSeconds=.25; p.Generation=0
+            p.InstalledContexts={default=_PlacementCombatPresenterLogic.BuildPresenterContext(p)}
+            local function actor()
+                return {UITransformComponent={anchoredPosition=Vector2(0,0),RectSize=Vector2(100,100)},
+                    AvatarGUIRendererComponent={GetBodyEntity=function() return body end}}
+            end
+            source={entity=actor(),hp=100,avatar=true,basicMotion='heal'}
+            target={entity=actor(),hp=100,avatar=false}
+            p.Units={s=source,a=target}; launches=0; applied={}
+            function p:RestoreLocomotion() end
+            function p:CreateImpactEffect()
+                launches=launches+1
+                return {UITransformComponent={anchoredPosition=Vector2(0,0)},SpriteGUIRendererComponent={}}
+            end
+            function p:ApplyCue(f,c) table.insert(applied,c) end
+            function windup(id)
+                p:BeginBasicImpact({type='WINDUP',basicAttackId=id,basicProjectile=true,sourceId='s',targetId='a'})
+                local j=p.ImpactJobs[id]
+                p:RequestMotion('s',source,'ATTACK','a','',j)
+                return j
+            end
+            function launch(id)
+                p:BeginBasicImpact({type='PROJECTILE',basicAttackId=id,sourceId='s',targetId='a',flightTicks=1,landingCell=2})
+            end
+        ''')
+
+    def test_early_server_result_waits_for_native_end_then_full_flight(self):
+        self.lua.execute('''
+            j=windup('x'); launch('x')
+            p:CompleteBasicFlight({basicAttackId='x'})
+            p:UpdateImpacts(.6,1)
+            assert(j.confirmed and not j.started and not j.ready and j.elapsed==0 and launches==0)
+            body.callback({PlayType='loop'})
+            assert(source.motionFinished and j.started and j.elapsed==0 and launches==1)
+            p:UpdateMotion('s',source,.01)
+            assert(launches==1)
+            p:UpdateImpacts(.24,1); assert(not j.ready)
+            p:UpdateImpacts(.01,1); assert(j.ready)
+        ''')
+
+    def test_late_launch_and_duplicate_native_end_emit_only_once(self):
+        self.lua.execute('''
+            j=windup('x'); body.callback({PlayType='loop'})
+            assert(j.motionReleased and not j.started and launches==0)
+            launch('x'); launch('x'); body.callback({PlayType='loop'})
+            assert(j.started and launches==1)
+        ''')
+
+    def test_queued_attack_keeps_its_own_native_release(self):
+        self.lua.execute('''
+            first=windup('one'); launch('one')
+            second=windup('two'); launch('two')
+            p:UpdateImpacts(1,1)
+            assert(not first.started and not second.started)
+            body.callback({PlayType='loop'}); p:UpdateMotion('s',source,.01)
+            assert(first.started and not second.started and source.motionImpact==second)
+            body.callback({PlayType='loop'})
+            assert(second.started and launches==2)
+        ''')
+
+    def test_pause_and_missing_end_watchdog_release_without_stranding(self):
+        self.lua.execute('''
+            j=windup('x'); launch('x')
+            _CombatReplayDirectorLogic.IsPaused=true
+            body.callback({PlayType='loop'}); p:UpdateImpacts(0,0)
+            assert(j.motionReleased and not j.started)
+            _CombatReplayDirectorLogic.IsPaused=false
+            p:UpdateImpacts(.02,1); p:UpdateMotion('s',source,.02)
+            assert(j.started and launches==1)
+            k=windup('noend'); launch('noend')
+            p:UpdateMotion('s',source,3)
+            assert(k.started and launches==2)
+        ''')
+
+    def test_replaced_motion_dead_source_and_skip_do_not_duplicate(self):
+        self.lua.execute('''
+            first=windup('one'); launch('one')
+            second=windup('two'); launch('two')
+            third=windup('three'); launch('three')
+            assert(second.started and not first.started and not third.started)
+            source.dead=true; p:UpdateImpacts(.01,1)
+            assert(first.started and third.started and launches==3)
+            source.dead=false; source.motionKind=nil; source.pendingMotion=nil
+            skipped=windup('skip'); launch('skip')
+            p:QueueImpact({}, {type='END',suppressAudio=true})
+            body.callback({PlayType='loop'})
+            assert(skipped.ready and launches==3)
+        ''')
+
+
+class BasicServerMetadataRegression(unittest.TestCase):
+    def test_derived_skill_effect_does_not_inherit_basic_presentation(self):
+        h = create_harness()
+        h.load_class('HeadlessCombatEffectLogic', {'ApplyDamageKindEffect'})
+        h.load_class('HeadlessCombatHitPipelineLogic')
+        h.lua.execute('''
+            local p=_HeadlessCombatEffectLogic
+            _HeadlessCombatDamageResolutionLogic={ResolveDamageKindModifiers=function() return {hit=false} end}
+            _MonsterSkillV2PassiveLogic={ModifyEffect=function(self,source,effect) return effect end,Miss=function() end}
+            _HeadlessCombatResultLogic={PushCue=function(s,c,q) table.insert(c,q) end}
+            local cues={}
+            p:ApplyDamageKindEffect({id='s'},{id='t'},
+                {basicAttackId='x'}, {},{},cues,10,{},10000)
+            p:ApplyDamageKindEffect({id='s'},{id='t'},
+                {basicAttackId='x',evolutionDerived=true}, {},{},cues,10,{},10000)
+            assert(cues[1].basicAttackId=='x' and cues[2].basicAttackId==nil)
+        ''')
+
+    def test_overlapping_action_snapshots_survive_source_death(self):
+        h = create_harness()
+        h.load_class('HeadlessCombatActionLogic', {'StepUnitsAdvanceUnitHandleWindup'})
+        h.load_class('HeadlessCombatEffectLogic', {'ApplyProjectileKindEffects', 'LandProjectiles'})
+        h.lua.execute('''
+            _CombatRuntimeCatalogLogic={GetInteger=function(s,k) return 64 end}
+            _CombatSpatialCatalogLogic={GetInteger=function(s,k) return 1000 end}
+            _PlacementCombatGridLogic={Distance=function(s,a,b) return 3 end}
+            _MonsterSkillCombatLogic={AfterAction=function() end}
+            _CombatColliderLogic={
+                AttackInterval=function() return {minX=0,maxX=3} end,
+                ResolveHitType=function() return 'SINGLE' end,
+                ResolveMaxTargets=function() return 1 end,
+                CollectProjectileHitTargets=function(s,u,source,p,skill)
+                    assert(skill.effect.basicAttackId==p.impact.basicAttackId)
+                    return {targets={u[2]},interval={minX=0,maxX=3}}
+                end}
+            _HeadlessCombatResultLogic={PushCue=function(s,c,q) table.insert(c,q) end}
+            _HeadlessCombatUnitTargetLogic={GetUnitById=function(s,u,id) return u[1] end}
+            local effectLogic=_HeadlessCombatEffectLogic
+            applied={}
+            function effectLogic:ApplyEffect(c)
+                if c.effect.kind=='SPAWN_PROJECTILE' then
+                    self:ApplyProjectileKindEffects(c.source,c.target,c.effect,c.units,c.projectiles,c.cues,c.tick,c.rng,c.coverage,c.depth)
+                else table.insert(applied,c.effect.basicAttackId) end
+            end
+            local skill={id='BASIC_MAGIC',targetRule='NEAREST',projectile=true,
+                projectileKind='MAGIC',projectileSpeedMilliPerTick=1000,
+                effect={kind='DAMAGE',coefficientBp=10000},recoveryTicks=1,cooldownTicks=20}
+            local source={id='s',cell=1,positionMilli=0,bodyWidthMilli=1,basicSkill=skill,
+                statuses={},cooldownUntil={},state='WINDUP',stateUntil=10,pendingSkill=skill,
+                pendingTargetId='t',pendingBasicAttackId='s:basic:9'}
+            local target={id='t',alive=true,cell=4,positionMilli=3}
+            local ctx={units={source,target},projectiles={},cues={},tick=10,rng={},coverage={},
+                basisPoints=10000,activePadding=1,activeFloorBp=1}
+            ctx.setState=function(u,state,t) u.state=state; u.stateUntil=t end
+            ctx.pushCue=function(c) table.insert(ctx.cues,c) end
+            _HeadlessCombatActionLogic:StepUnitsAdvanceUnitHandleWindup(ctx,source)
+            source.state='WINDUP'; source.stateUntil=11; source.pendingSkill=skill
+            source.pendingBasicAttackId='s:basic:10'; ctx.tick=11
+            _HeadlessCombatActionLogic:StepUnitsAdvanceUnitHandleWindup(ctx,source)
+            assert(skill.effect.basicAttackId==nil)
+            assert(#ctx.projectiles==2 and ctx.projectiles[1].landingTick==13 and ctx.projectiles[2].landingTick==14)
+            assert(ctx.projectiles[1].impact.basicAttackId=='s:basic:9')
+            assert(ctx.projectiles[2].impact.basicAttackId=='s:basic:10')
+            source.alive=false
+            effectLogic:LandProjectiles(ctx.units,ctx.projectiles,ctx.cues,13,{}, {})
+            effectLogic:LandProjectiles(ctx.units,ctx.projectiles,ctx.cues,14,{}, {})
+            assert(#ctx.projectiles==0 and applied[1]=='s:basic:9' and applied[2]=='s:basic:10')
+            assert(ctx.cues[2].basicAttackId=='s:basic:9' and ctx.cues[2].landingCell==4)
+            assert(ctx.cues[5].type=='PROJECTILE_IMPACT' and ctx.cues[5].basicAttackId=='s:basic:9')
+        ''')
+
+
+if __name__ == '__main__':
+    unittest.main()

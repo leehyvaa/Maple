@@ -380,6 +380,11 @@ def create_harness():
     for path in (ROOT / 'RootDesk/MyDesk/Shared/Networking').glob('GameRequestBridge*Logic.mlua'):
         load_class(path.stem)
     load_class('PaidCrystalLedgerLogic', {'IsCount', 'NewLedger', 'ValidateReceipt', 'AddReceipt', 'CheckReceipt'})
+    # Shared combat hooks are production methods, including when an older focused fixture has no v2 state.
+    for name in ['MonsterSkillV2CombatLogic', 'MonsterSkillV2EffectLogic',
+                 'MonsterSkillV2SpatialLogic', 'MonsterSkillV2PassiveLogic']:
+        load_class(name)
+    load_class('SkillLoadoutPolicyLogic')
     load_class('PlayerClientSnapshotProjectorLogic', {'CopyValue', 'ProjectInventory', 'ProjectPendingJobs', 'BuildScreenDataJson', 'BuildJson', 'BuildExpeditionHeader', 'ProjectClinicQuotes'})
     # Aggregates, the save coordinator and the DB manager reach the layers above only through this hub.
     load_class('PersistenceHooksLogic')

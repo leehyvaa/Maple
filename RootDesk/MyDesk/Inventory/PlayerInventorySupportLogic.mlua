@@ -812,6 +812,19 @@ script PlayerInventorySupportLogic extends Logic
 			return { ok = false, code = "SKILL_NOT_FOUND", mutated = false, version = data.dataVersion }
 		end
 		local stoneId = "skill_stone." .. canonical
+		-- Consume an already-owned legacy book through the same canonical skill without rewriting saves.
+		if (data.stackables[stoneId] or 0) < 1 then
+			local legacyBooks = {}
+			for itemId, quantity in pairs(data.stackables) do
+				if type(itemId) == "string" and type(quantity) == "number" and quantity > 0
+					and string.sub(itemId,1,12) == "skill_stone."
+					and _SkillDefinitionCatalogLogic:CanonicalSkillId(string.sub(itemId,13)) == canonical then
+					table.insert(legacyBooks,itemId)
+				end
+			end
+			table.sort(legacyBooks)
+			if legacyBooks[1] ~= nil then stoneId = legacyBooks[1] end
+		end
 		if (data.stackables[stoneId] or 0) < 1 then
 			return { ok = false, code = "SKILL_STONE_LOW", mutated = false, version = data.dataVersion }
 		end

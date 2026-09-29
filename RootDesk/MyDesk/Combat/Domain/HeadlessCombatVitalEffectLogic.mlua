@@ -123,6 +123,7 @@ script HeadlessCombatVitalEffectLogic extends Logic
 	method void ApplyHealKindEffect(table source, table targetIn, table effect, table units, table cues, integer tick,
 		integer basisPoints)
 		local target = targetIn
+		if _MonsterSkillV2PassiveLogic:OutsideIsolation(source, target, tick) then return end
 		local base = (effect.baseHeal or 0)
 			+ (source.stats ~= nil and source.stats.int
 			or 0) * (effect.intScale
@@ -160,7 +161,7 @@ script HeadlessCombatVitalEffectLogic extends Logic
 		if _SkillDefinitionCatalogLogic:HasNormalizedTag(source.resolvingSkill, "lucky") then
 			amount = _CombatFormulaLogic:MulBp(amount, basisPoints + ((source.modifiers or {}).luckySkillEffectBp or 0))
 		end
-		amount = _CombatFormulaLogic:MulBp(amount, math.max(0, basisPoints - math.max(target.evolutionHealReductionBp or 0,target.monsterHealReductionBp or 0)))
+		amount = _CombatFormulaLogic:MulBp(amount, math.max(0, basisPoints - math.max(target.evolutionHealReductionBp or 0,target.monsterHealReductionBp or 0,target.v2HealingReductionBp or 0)))
 		local before = target.hp
 		target.hp = math.min(target.maxHp, target.hp + amount)
 		source.healingDone = (source.healingDone or 0) + (target.hp - before)

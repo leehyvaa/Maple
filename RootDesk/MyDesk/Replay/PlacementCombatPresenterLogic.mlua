@@ -1,4 +1,4 @@
-﻿@Logic
+@Logic
 script PlacementCombatPresenterLogic extends Logic
 
 	property any CompletionCallback = nil
@@ -27,6 +27,7 @@ script PlacementCombatPresenterLogic extends Logic
 	property table PendingEnd = nil
 	property boolean ApplyingImpact = false
 	property number CellMoveSeconds = 0.25
+	property number BasicProjectileMinSeconds = 0.25
 	property number CasterEffectHeightRatio = 0
 	property string BoardPath = "/ui/ExpeditionPresentationUI/SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame"
 	property table InstalledContexts = nil
@@ -85,6 +86,7 @@ script PlacementCombatPresenterLogic extends Logic
 		p.GetImpactQueues = function() return presenter.ImpactQueues end
 		p.GetImpactEffects = function() return presenter.ImpactEffects end
 		p.GetGeneration = function() return presenter.Generation end
+		p.GetBasicProjectileMinSeconds = function() return presenter.BasicProjectileMinSeconds end
 		p.GetOutroStarted = function() return presenter.OutroStarted end
 		p.GetPreparing = function() return presenter.Preparing end
 		p.GetStartPending = function() return presenter.StartPending end
@@ -348,6 +350,7 @@ script PlacementCombatPresenterLogic extends Logic
 			_PlacementCombatEffectsPresenterLogic:ReleasePassiveEffects(record)
 			_PlacementCombatEffectsPresenterLogic:ResetSkillEffect(record)
 			_PlacementCombatEffectsPresenterLogic:ReleaseMotion(record)
+			if record.isSkillObstacle and isvalid(record.entity) then _EntityService:Destroy(record.entity) end
 		end
 		self.Preparing, self.StartPending = false, false
 		self:RefreshPlacementHighlights()
@@ -438,6 +441,11 @@ script PlacementCombatPresenterLogic extends Logic
 		-- Resolve once before the intro; no catalog scan or blocking asset load at a monster's death.
 		local catalog = _GrowthItemCatalogLogic:GetSnapshot()
 		local preload, seen = {}, {}
+		for _, projectile in ipairs({false, true}) do
+			local visual = _PlacementCombatEffectsPresenterLogic:BasicAttackVisual(projectile)
+			table.insert(preload, visual.projectileRuid)
+			table.insert(preload, visual.hitRuid)
+		end
 		for _, cue in ipairs(replay.cues or {}) do
 			if string.upper(cue.type or "") == "DEATH" and cue.drops ~= nil then
 				local icons = {}
@@ -516,7 +524,7 @@ script PlacementCombatPresenterLogic extends Logic
 	method void Render(table record)
 		-- HP updates must not snap an actor out of an in-flight cell movement.
 		local point = _PlacementCombatGridLogic:Cell(record.cell)
-		local position = Vector2(point.x, point.y)
+		local position = record.authoritativePosition or Vector2(point.x, point.y)
 		if record.deathPosition ~= nil then
 			position = record.deathPosition
 		elseif isvalid(record.entity) and self.Moves ~= nil and self.Moves[record.entity.Id] ~= nil then
@@ -735,13 +743,32 @@ script PlacementCombatPresenterLogic extends Logic
 		local kind = string.upper(cue.type or "")
 		if not self.ApplyingImpact and _PlacementCombatEffectsPresenterLogic:QueueImpact(sessionKey, cue) then return end
 		if kind == "SPAWN" then self:Spawn(sessionKey, cue) if cue.boss == true then _PartyStatusHudSinkLogic:PresentBossSpawn(cue) end return end
+		if kind == "OBSTACLE_ADD" then self:SpawnObstacle(cue) return end
+		if kind == "SKILL_AREA" then _PlacementCombatEffectsPresenterLogic:ShowSkillArea(cue) return end
+		if kind == "OBSTACLE_REMOVE" then
+			local rock=self.Units[cue.unitId]
+			if rock ~= nil then
+				rock.dead=true rock.hp=0 rock.visualGone=true
+				if isvalid(rock.entity) then rock.entity.Enable=false end
+			end
+			return
+		end
+		if kind == "PROJECTILE" then _PlacementCombatEffectsPresenterLogic:BeginBasicImpact(cue) return end
+		if kind == "PROJECTILE_IMPACT" then _PlacementCombatEffectsPresenterLogic:CompleteBasicFlight(cue) return end
+		if kind == "WINDUP" then _PlacementCombatEffectsPresenterLogic:BeginBasicImpact(cue) end
 		local unitId = cue.unitId or cue.targetId or ""
 		local record = self.Units[unitId]
 		if kind == "CELL_MOVE" and record ~= nil and not record.dead and record.hp > 0 then
 			local right = _PlacementCombatGridLogic:Cell(cue.cell).x >= _PlacementCombatGridLogic:Cell(record.cell).x
 			record.cell = cue.cell
+			record.authoritativePosition=cue.x ~= nil and Vector2(cue.x,cue.y) or nil
 			record.moving = true
 			self:MoveActor(record.entity, record.hpText, record.cueText, record.cell, true)
+			if record.authoritativePosition ~= nil then
+				local start=record.entity.UITransformComponent.anchoredPosition
+				self.Moves[record.entity.Id]={entity=record.entity,hpText=record.hpText,cueText=record.cueText,
+					start=start,target=record.authoritativePosition,cell=record.cell,elapsed=0,replay=true}
+			end
 			self:Render(record)
 			if record.motionKind ~= nil then return end
 			if record.avatar then
@@ -784,7 +811,9 @@ script PlacementCombatPresenterLogic extends Logic
 				end
 				source.windupTarget = kind == "WINDUP" and cue.targetId or nil
 				local monster = _MonsterSkillCatalogLogic:Get(cue.skillId or "")
-				_PlacementCombatEffectsPresenterLogic:RequestMotion(cue.sourceId, source, monster ~= nil and "SKILL" or "ATTACK", cue.targetId or "", monster ~= nil and monster.id or "", nil)
+				local basic = self.ImpactJobs[cue.basicAttackId or ""]
+				_PlacementCombatEffectsPresenterLogic:RequestMotion(cue.sourceId, source, monster ~= nil and "SKILL" or "ATTACK", cue.targetId or "", monster ~= nil and monster.id or "",
+					basic ~= nil and basic.authoritative and basic or nil)
 			end
 		elseif kind == "DAMAGE" or kind == "STATUS_TICK" or kind == "HEAL" then
 			if record ~= nil and not record.dead then
@@ -794,7 +823,7 @@ script PlacementCombatPresenterLogic extends Logic
 				if kind == "HEAL" then
 					_DamageNumberPresenterLogic:PlayHealAt(record.entity, record.cueText, self:Find("/GridSurface"), cue.amount or 0)
 				else _PlacementCombatEffectsPresenterLogic:PresentHit(unitId, record, cue) end
-				self:PublishReplayHpCue(sessionKey, unitId, record)
+				if not record.isSkillObstacle then self:PublishReplayHpCue(sessionKey, unitId, record) end
 			end
 		elseif kind == "MISS" or kind == "IFRAME_BLOCK" then
 			if record ~= nil and not record.dead then _PlacementCombatEffectsPresenterLogic:PresentHit(unitId, record, cue) end
@@ -841,7 +870,7 @@ script PlacementCombatPresenterLogic extends Logic
 		for _, record in pairs(self.Units or {}) do
 			boss = boss or record.boss == true
 			self:UpdateHealthTrail(record, 1)
-				if record.team == "PARTY" and record.dead then table.insert(fallen, record.displayName
+				if record.team == "PARTY" and record.dead and not record.isSkillObstacle then table.insert(fallen, record.displayName
 					or _PresentationCopyCatalogLogic:Text("ui.manual.projection.member_fallback")) end
 			_PlacementCombatEffectsPresenterLogic:ReleasePassiveEffects(record)
 			_PlacementCombatEffectsPresenterLogic:ResetSkillEffect(record)
@@ -958,6 +987,26 @@ script PlacementCombatPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		self:Stop()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SpawnObstacle(table cue)
+		-- Reuse the authored sprite template; lifetime is driven by replay cues, including pause/skip.
+		local entity=_SpawnService:SpawnByEntity(self.DropTemplate,"SkillRock",Vector3(0,0,0),self:Find("/GridSurface"),false)
+		if not isvalid(entity) then return end
+		local transform=entity.UITransformComponent
+		transform.AnchorsMin,transform.AnchorsMax,transform.Pivot=Vector2(.5,.5),Vector2(.5,.5),Vector2(.5,.5)
+		transform.RectSize=Vector2(88,85.25)
+		local renderer=entity.SpriteGUIRendererComponent
+		renderer.ImageRUID=DataRef("7cb7abdeb4294018acb6c0565908a0a9")
+		renderer.PreserveSprite=PreserveSpriteType.AspectOnly renderer.LocalScale=Vector2(1,1)
+		renderer.Color=Color.white renderer.RaycastTarget=false
+		local record={entity=entity,isSkillObstacle=true,cell=cue.cell,team=cue.team,hp=cue.hp,maxHp=cue.maxHp,
+			mp=0,maxMp=0,avatar=false,dead=false,monsterId="",displayName="바위 장애물"}
+		self.Units[cue.unitId]=record
+		self:Render(record)
+		_UILogic:SetSiblingIndex(transform,1000000)
+		log("DE-MONSTER-V2 ROCK_SHOWN hp="..tostring(cue.hp).." cell="..tostring(cue.cell))
 	end
 
 end

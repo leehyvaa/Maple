@@ -1,4 +1,4 @@
-﻿@Logic
+@Logic
 script OperatorWorkspaceUILogic extends Logic
 
 	property table PolicyRules = nil
@@ -1565,15 +1565,36 @@ script OperatorWorkspaceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnWorkspaceResult(UIPresentationEvent event)
+		-- Decode only this workspace's outstanding response; other screens share this topic.
 		if event.Topic ~= "REQUEST_RESULT" then return end
-		local supported = { PreviewOperatorRestore = true, CommitOperatorRestore = true, PreviewOperatorCompensation = true,
-			CommitOperatorCompensation = true, ExecuteOperatorForm = true, GetOperatorAuditDetail = true,
-			BeginOperatorAccountExport = true, GetOperatorAccountExportPart = true, GetOperatorOperation = true, ResumeOperatorOperation = true,
-			GetOperatorCompensationStatus = true, CancelOperatorOperation = true }
-		if supported[event.Action] ~= true then return end
+		local requestFields = {
+			PreviewOperatorRestore = {"restorePreviewRequest"}, CommitOperatorRestore = {"restoreActionId"},
+			PreviewOperatorCompensation = {"mailRequest"}, CommitOperatorCompensation = {"mailActionId"},
+			ExecuteOperatorForm = {"formRequest", "caseListRequest", "caseReadRequest", "restrictionRequest", "bulkListRequest"},
+			GetOperatorAuditDetail = {"auditDetailRequest"}, BeginOperatorAccountExport = {"exportRequest"},
+			GetOperatorAccountExportPart = {"exportRequest"}, GetOperatorOperation = {"statusRequest"},
+			ResumeOperatorOperation = {"resumeRequest"}, GetOperatorCompensationStatus = {"deliveryRequest"},
+			CancelOperatorOperation = {"cancelRequest"}
+		}
+		local fields = requestFields[event.Action]
+		if fields == nil then return end
+		local expected = {}
+		for _, field in ipairs(fields) do
+			local id = self._T[field]
+			if type(id) == "string" and id ~= "" then expected[id] = true end
+		end
+		if (event.Action == "CommitOperatorRestore" or event.Action == "CommitOperatorCompensation")
+			and _OperatorAssetActionUILogic ~= nil then
+			local id = _OperatorAssetActionUILogic.CurrentActionId
+			if type(id) == "string" and id ~= "" then expected[id] = true end
+		end
+		if next(expected) == nil then return end
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
-		if envelope == nil then return end
-		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
+		if envelope == nil or expected[envelope.clientActionId or ""] ~= true then return end
+		local payload = nil
+		if envelope.ok == true or (envelope.payloadJson ~= nil and envelope.payloadJson ~= "") then
+			payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
+		end
 		if event.Action == "ExecuteOperatorForm" and envelope.clientActionId == self._T.caseListRequest then
 			self._T.caseListRequest = ""
 			if self.PageId ~= "CASE_LIST" then return end

@@ -18,6 +18,7 @@ function validateMonsterSkillIdentity(monsters, skills) {
   const monsterSet = new Set(monsterIds);
   if (monsterSet.size !== monsterIds.length) throw Error("Duplicate monster definition id");
   const representative = new Set();
+  const bossSlots = new Map();
   const seen = new Set();
   for (const skill of skills) {
     if (seen.has(skill.skillId)) throw Error("Duplicate monster skill id: " + skill.skillId);
@@ -28,11 +29,22 @@ function validateMonsterSkillIdentity(monsters, skills) {
       representative.add(skill.monsterId);
       continue;
     }
+    const slot = skill.parameters?.bossSkillOrder;
+    if (slot !== undefined) {
+      if (!skill.monsterId.startsWith("boss_") || !skill.skillId.startsWith(base + "__")
+          || !Number.isInteger(slot) || slot < 1 || slot > 5
+          || !["HIDDEN", "DIMENSIONAL"].includes(skill.parameters.bossSkillFamily)) throw Error("Invalid boss skill: " + skill.skillId);
+      const slots = bossSlots.get(skill.monsterId) || new Set();
+      if (slots.has(slot)) throw Error("Duplicate boss slot: " + skill.skillId);
+      slots.add(slot); bossSlots.set(skill.monsterId, slots); representative.add(skill.monsterId);
+      continue;
+    }
     const tier = skill.skillId.startsWith(base + "_g") ? Number(skill.skillId.slice(base.length + 2)) : NaN;
     if (!(tier >= 1 && tier <= 5) || skill.skillId.length !== base.length + 3 || GRADE_ORDER[skill.grade] !== tier) {
       throw Error(skill.skillId + ": skillId must be skill_monster_<monsterId> or skill_monster_<monsterId>_g<grade>");
     }
   }
+  for (const [id, slots] of bossSlots) if (slots.size !== 5) throw Error("Incomplete boss rotation: " + id);
   for (const monsterId of monsterSet) {
     if (!representative.has(monsterId)) throw Error("Missing representative skill: " + monsterId);
   }
@@ -49,14 +61,15 @@ function buildMonsterSkillRows(root) {
   const monsters = readCsv(path.join(dir, "MonsterFullData.csv")).rows;
   validateMonsterSkillIdentity(monsters, rows);
   const visualOwners = new Map();
+  const visualOwner = row => row.acquisitionEnabled === "false" && row.parameters?.compatibilityVisualOf || row.skillId;
   for (const row of rows) {
     for (const key of ["casterRuid", "hitRuid", "iconRuid"]) {
       const ruid = row[key];
       if (!ruid) continue;
       if (!/^[0-9a-f]{32}$/.test(ruid)) throw Error(`${row.skillId}: invalid ${key}`);
       const owner = visualOwners.get(ruid);
-      if (owner && owner !== row.skillId) throw Error(`Duplicate visual: ${owner} / ${row.skillId} (${key})`);
-      visualOwners.set(ruid, row.skillId);
+      if (owner && owner !== visualOwner(row)) throw Error(`Duplicate visual: ${owner} / ${row.skillId} (${key})`);
+      visualOwners.set(ruid, visualOwner(row));
     }
     if (!row.casterRuid && !row.hitRuid) throw Error(`${row.skillId}: missing effect`);
   }
@@ -81,11 +94,11 @@ function buildMonsterSkillRows(root) {
       if (row[role] && row[role] !== mapping.source.id) throw Error(`${row.skillId}: unverified animation role (${role})`);
     }
     const signature = [...new Set(frames)].sort().join(",");
-    if (frameOwners.has(signature)) throw Error(`Duplicate animation frames: ${row.skillId}`);
-    frameOwners.set(signature, row.skillId);
+    if (frameOwners.has(signature) && frameOwners.get(signature) !== visualOwner(row)) throw Error(`Duplicate animation frames: ${row.skillId}`);
+    frameOwners.set(signature, visualOwner(row));
   }
   const drops = readCsv(path.join(dir, "MonsterDropData.csv"));
-  validateMonsterSkillDrops(monsters, data.filter((skill) => skill.skillId === "skill_monster_" + skill.monsterId), drops.rows);
+  validateMonsterSkillDrops(monsters, data, drops.rows);
   const tierRoles = new Map();
   for (const [file, role] of [["DungeonHiddenBossPoolData.csv", "HIDDEN_BOSS"], ["DungeonDimensionalBossPoolData.csv", "DIMENSIONAL_BOSS"]]) {
     for (const pool of readCsv(path.join(dir, file)).rows) tierRoles.set(pool.monsterId, role);
@@ -94,6 +107,7 @@ function buildMonsterSkillRows(root) {
   const tierRates = JSON.parse(settlementRules.find((rule) => rule.ruleId === "BOSS_TIER_SKILL_STONE_CHANCE_BP").jsonValue);
   const gradeLabels = ["", "하급", "중급", "상급", "최상급"];
   for (const row of rows) {
+    if (row.acquisitionEnabled === "false") { row.dropSummary = "기존 보유 호환용 · 신규 획득 없음"; continue; }
     const tierRole = tierRoles.get(row.monsterId);
     if (tierRole) {
       // Tier bosses drop every carried skill from the per-grade table; the authored rows do not roll.

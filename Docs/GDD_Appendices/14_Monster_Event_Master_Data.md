@@ -78,14 +78,14 @@
 두 보스는 서로 다른 축으로 배정됩니다. 위 표는 몬스터 마스터 데이터이고, 어느 던전에 무엇이 나오는지는
 아래 계약과 두 풀 CSV가 권위입니다.
 
-- **히든 보스 = 테마별 1종, 등급 무관**: 숲 `boss_mix_golem`, 고대 유적 `boss_papulatus`,
-  빙하 `boss_zakum`, 화산 `boss_crimson_balrog`, 협곡 `boss_dark_wyvern`(비행, 2026-09-28 혼테일 대체).
-  `DungeonHiddenBossPoolData.csv`는 던전당 1행(테마 5종 × 등급 4단 = 20행)입니다.
+- **히든 보스 = 테마별 1종, 등급 무관**: 일반 보스와 별도로 숲 스텀피 `boss_hidden_stumpy`, 유적 파우스트 `boss_hidden_faust`, 빙하 설산의 마녀 `boss_hidden_snow_witch`, 화산 마뇽 `boss_hidden_manon`, 협곡 그리프 `boss_hidden_griffey`를 배정했다. `DungeonHiddenBossPoolData.csv`는 던전당 1행(5테마 × 4등급 = 20행)이며 전용 스킬은 각 RARE 3 + EPIC 2개다.
 - **차원 침략자 = 등급별 1종, 테마 무관**: 하급 `boss_dimensional_forest`,
   중급 `boss_dimensional_snow`, 상급 `boss_dimensional_lava`, 최상급 `boss_dimensional_ruins`.
   `DungeonDimensionalBossPoolData.csv`도 던전당 1행(20행)이며 `boss_dimensional_underwater`는
   현재 어느 풀에도 편성되지 않은 예비 스탯 행입니다.
 - 두 풀 모두 키당 후보가 1개이므로 런타임은 추첨하지 않고 그 행을 그대로 사용합니다.
+- **차원 보스 배역 구현(2026-09-29):** 차원 침략자 배역은 던전 등급 순으로 **하급 스우 → 중급 데미안 → 상급 루시드 → 최상급 윌**이다. 검은 마법사 세력으로 설정하며 전기·중력 / 마검·낙인 / 꿈·나비 / 거울·거미줄 테마를 사용한다. 기존 boss_dimensional_forest/snow/lava/ruins ID와 스킬 ID는 호환용으로 유지한다. 런타임 외형·표시 이름·스킬 테마를 연결했으며 Maker 실제 재생 검증은 남아 있다.
+- 일반 보스는 `DungeonMonsterPoolData.csv`의 기존 20개 던전 배정을 유지합니다. 히든은 중급·상급 스킬 5개, 차원은 상급·최상급 스킬 5개를 사용하며 던전 등급과 스킬 등급은 구분합니다. 최신 45개 효과·RUID·이전 계획은 [보스 수정 기획](../plan/Boss_Skill_Expansion_20260929.md)을 따릅니다.
 
 #### 1.2.2 던전 출현 로스터 (2026-09-28 재구성)
 
@@ -130,7 +130,7 @@
 | `standard` | ×1.00 | ×1.00 | 변화 없음 | 변화 없음 | ×1.00 | ×1.00 | 기본값 |
 | `empowered` | ×1.50 | ×1.50 | 각각 +5%p | +2%p | ×0.95 | ×1.25 | 각각 +15%p |
 | `hidden` | ×1.75 | ×1.30 | 각각 +8%p | +3%p | ×0.90 | ×1.60 | 각각 +25%p |
-| `dimensional` | ×2.50 | ×1.60 | 각각 +12%p | +5%p | ×0.80 | 차원 결정 1개 확정 | 추가 드롭 없음 |
+| `dimensional` | ×2.50 | ×1.60 | 각각 +12%p | +5%p | ×0.80 | 차원 결정 1개 확정 | 스킬북은 BASE/DIMENSIONAL 별도 데이터 판정 |
 
 #### 1.3.0 일반 보스 추가 스킬·2페이즈 (2026-09-28)
 
@@ -171,8 +171,8 @@
 
 ### 1.3.2 몬스터별 드롭 데이터 계약
 
-- `MonsterDropData.csv`의 복합키는 `(monsterId, dropContext, entryId)`입니다. `BASE`는 일반·정예·보스 전투, `HIDDEN`은 히든 보스 전투에서 사용합니다. 런타임은 `DIMENSIONAL` 컨텍스트도 읽을 수 있지만 현재 저작된 행은 없습니다. 침략 전용 파편/결정 행은 `BASE`로 저작하되 전용 지급 경계를 사용합니다.
-- 각 행은 `itemTemplateId`, `itemKind`, `chanceBp`, `minQuantity`, `maxQuantity`, `minGradeOrder`를 소유합니다. 스킬석은 `itemKind=SKILL_STONE`, `itemTemplateId=skill_stone.<canonical skillId>`로 특정 스킬과 확률을 몬스터 행에 직접 저작합니다. 현재 `MonsterDropData.csv`는 595행입니다(2026-09-28 승급 정수 BASE 272행 삭제 후 로스터 재구성 신규 35종·각인 재배분 반영). 일반 드롭 대상의 재료·스킬석·숙련석·각인 주문서·정제석과 HIDDEN 전용 보상 외에, 침략 전용 일반/엘리트 12종의 파편 행과 차원 침략자 보스 5개 정의의 결정 행이 포함됩니다. 보스 정의 중 4종만 실제 출현 풀에서 사용하며 나머지 1종은 호환용입니다. 침략 전용 정의에는 일반 재료·스킬석 드롭을 추가하지 않습니다.
+- `MonsterDropData.csv`의 복합키는 `(monsterId, dropContext, entryId)`입니다. `BASE`는 일반·정예·보스 전투, `HIDDEN`은 히든 보스 전투에서 사용합니다. 런타임은 `DIMENSIONAL` 컨텍스트도 읽을 수 있지만 신규 보스 스킬북 20행이 저작되어 있으며 실제 지급은 별도 보스 정산을 따릅니다. 침략 전용 파편/결정 행은 `BASE`로 저작하되 전용 지급 경계를 사용합니다.
+- 각 행은 `itemTemplateId`, `itemKind`, `chanceBp`, `minQuantity`, `maxQuantity`, `minGradeOrder`를 소유합니다. 스킬석은 `itemKind=SKILL_STONE`, `itemTemplateId=skill_stone.<canonical skillId>`로 특정 스킬과 확률을 몬스터 행에 직접 저작합니다. 현재 `MonsterDropData.csv`는 686행입니다. 일반 드롭 대상의 재료·스킬석·숙련석·각인 주문서·정제석과 HIDDEN 전용 보상 외에, 침략 전용 일반/엘리트 12종의 파편 행과 차원 침략자 보스 5개 정의의 결정 행이 포함됩니다. 보스 정의 중 4종만 실제 출현 풀에서 사용하며 나머지 1종은 호환용입니다. 침략 전용 정의에는 일반 재료·스킬석 드롭을 추가하지 않습니다.
 - **`minGradeOrder`는 히든 테이블의 등급 노출을 결정합니다.** 승급 정수는 2026-09-28부터 `BASE`에서 제거되어 일반·정예 몬스터가 주지 않으며, 보스 처치 시 정산이 런의 던전 등급·테마 정수를 지급합니다(부록 12 §2.8). 스킬석 등 `BASE` 행은 `minGradeOrder=1`입니다. 히든 보스는 테마당 1종이라 드롭 테이블도 네 등급이 공유하므로, 등급이 낮아질수록 도달 가능한 엔트리 수를 줄입니다 (최상급 4개 → 상급 3개 → 중급 2개 → 하급 1개).
   - 히든 4엔트리 순서: `1` 각성 정수 → `2` 봉인 조각 → `3` 스킬석 → `4` 각성 스킬석.
 - **히든 드롭 확률은 등급별로 크게 감쇠합니다.** `MANUAL_HIDDEN_DROP_CHANCE_BP_GRADE_1..4` = 2500 / 4500 / 7000 / 10000 bp를 `HIDDEN` 엔트리 확률에 곱합니다(최상급만 감쇠 없음).
@@ -183,7 +183,7 @@
 
 ### 1.4 몬스터 노드 편성 규칙
 
-현재 몬스터 원본/런타임 능력치(`master/monsters.json` → `MonsterFullData`)와 표시 자료(`MonsterVisualData`)는 141종이며, `master/dungeon_monster_pools.json`에서 생성하는 `DungeonMonsterPoolData`는 100행(던전당 일반 2·정예 2·보스 1)입니다. 일반 후보 풀의 최소 종수는 `DUNGEON_NORMAL_POOL_MIN_ROWS=2`입니다. 후보 종수와 아래 실제 조우 마릿수를 혼동하지 않습니다. 표시 자료의 직접 편집·생성 소유권은 [ASSET_EDIT_HERE](../../RootDesk/MyDesk/Data/Catalogs/ASSET_EDIT_HERE.md)를 따릅니다.
+현재 몬스터 원본/런타임 능력치(`master/monsters.json` → `MonsterFullData`)와 표시 자료(`MonsterVisualData`)는 151종이며, `master/dungeon_monster_pools.json`에서 생성하는 `DungeonMonsterPoolData`는 105행입니다. 일반 후보 풀의 최소 종수는 `DUNGEON_NORMAL_POOL_MIN_ROWS=2`입니다. 후보 종수와 아래 실제 조우 마릿수를 혼동하지 않습니다. 표시 자료의 직접 편집·생성 소유권은 [ASSET_EDIT_HERE](../../RootDesk/MyDesk/Data/Catalogs/ASSET_EDIT_HERE.md)를 따릅니다.
 
 - **미침식 노드**: 일반은 동일한 단일 종류(Single-species Pack) 3~4마리, 정예는 정예 2마리이며 부하 몬스터가 없습니다(2026-09-28, `DUNGEON_ELITE_COUNT_MIN/MAX`=2/2, `DUNGEON_ELITE_MINION_COUNT_MIN/MAX`=0/0). 정예는 역할 강화 배율이 없습니다(2026-09-28 역할 배율 `DUNGEON_ELITE_ROLE_*_BP` 제거: 정예가 다음 등급 종이라 이미 일반보다 1마리당 HP ×1.4~2.7·공격 ×1.4~2.2이고, 최상급 정예는 최상급 위 1단계로 작성). 무작위 등장 약화와 스위치 `DUNGEON_ELITE_ENTRY_DEBUFF_ENABLED`는 제거됐고, 대신 던전별 고정 약화 `DUNGEON_ELITE_DEBUFF_BP_JSON`(HP·공격·마법 동일 bp)을 둡니다. 기준은 권장 전투력 파티가 풀피로 정예 2마리를 상대할 때 승률 약 60%이며, 약화가 필요 없는 던전(하급 전체·중급 숲/폐허/수중·상급 설원/용암/수중)은 미기재입니다.
 - **침식 노드**: 등급별 전용 일반 2종·엘리트 1종만 사용합니다. 일반 편성 3~4개체, 엘리트 편성(20%)은 미침식과 같은 정예 2개체·부하 없음 규칙이며 던전별 정예 약화는 적용하지 않습니다. HP·공격력은 같은 등급·역할 기준 1.5배입니다.
@@ -501,3 +501,7 @@ graph TD
 플레이어에게 보여주는 도입·결과·알림에서는 일반 보스를 ‘던전의 지배자’, 봉인된 존재를 ‘고대의 몬스터’로 표현합니다. ‘히든 보스’, ‘토큰 데이터’, ‘스폰’, ‘트리거’ 같은 내부 분류는 이야기 문장에 노출하지 않습니다. 시스템 수치·보상 표와 내부 식별자는 별개입니다. 확률 보상은 결과 서사에서 확정 획득처럼 단정하지 않습니다.
 
 기존 봉인 로케일 키는 과거 저장 표시용으로 보존합니다. 신규 풀에는 A/B 이벤트가 없으며 `RegisterHiddenBossSealTrigger`는 발동하지 않는 호환 메서드입니다.
+
+### 몬스터·스킬 병합 (2026-09-29)
+
+던전 출현 풀과 활성 몬스터 스킬은 친구 브랜치(`9120f444`)를 우선한다. 몬스터 정의·외형은 151행, 던전 출현 풀은 105행이다. 스킬은 활성 151종과 기존 보유 호환 전용 75종, 총 226행이며 호환 전용 행은 `acquisitionEnabled=false`로 레벨업 신규 후보에서 제외한다. 히든 5종·차원 4종은 `bossSkillOrder` 순서의 5개 스킬을 사용한다. 현재 브랜치의 고유 스킬 Lv5·승급별 레벨업 등급표·공유 보스·마나석 경제·저장 보호는 유지한다.

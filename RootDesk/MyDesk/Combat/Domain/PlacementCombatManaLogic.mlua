@@ -15,6 +15,9 @@ script PlacementCombatManaLogic extends Logic
 
 	-- Legacy replay cues without maxMp use this client-visible format default.
 	property number MaxMp = 3
+	property number DamageDealtGain = 1
+	property number DamageTakenGain = 0.5
+	property number NaturalRecoveryPerSecond = 0.3
 
 	@ExecSpace("ServerOnly")
 	method void Initialize(table unit)
@@ -22,13 +25,14 @@ script PlacementCombatManaLogic extends Logic
 		-- Passives are always on and never enter the MP action queue.
 		unit.mp = 0
 		unit.manaSkillCasts = 0
-		if _UniqueSkillEvolutionCombatLogic ~= nil and _UniqueSkillEvolutionCombatLogic:Initialize(unit) then return end
+		if _UniqueSkillEvolutionCombatLogic ~= nil and _UniqueSkillEvolutionCombatLogic:Initialize(unit) then self:InitializeNaturalRecovery(unit) return end
 		local unique = _SkillSourceCatalogLogic ~= nil and _SkillSourceCatalogLogic:GetFirstJobUnique(unit.uniqueSkillId or "") or nil
 		unit.uniquePassive = unique ~= nil and unique.sourceKind == "PASSIVE"
 		unit.mp = 0
 		unit.maxMp = unit.team == "PARTY" and not unit.uniquePassive and self:GetTuning().maxMp or 0
 		unit.manaSkillCasts = 0
 		unit.uniqueCombatRule = _SkillSourceCatalogLogic ~= nil and _SkillSourceCatalogLogic:GetCombatRule(unit.uniqueSkillId or "", unit.uniqueSkillLevel or 1) or nil
+		self:InitializeNaturalRecovery(unit)
 		local rule = unit.uniqueCombatRule
 		if rule == nil then return end
 		if rule.kind == "ACCURACY_EVASION" or rule.kind == "ACCURACY" then
@@ -78,6 +82,25 @@ script PlacementCombatManaLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method void InitializeNaturalRecovery(table unit)
+		-- Equipped mana skills share the existing MP pool even when the unique slot is passive.
+		unit.monsterManaSkills = false
+		unit.bossSkillRotation, unit.bossSkillCursor = false, 0
+		for _, skill in ipairs(unit.skills or {}) do
+			if skill.effect ~= nil and skill.effect.kind == "MONSTER_STRIKE" then unit.monsterManaSkills = true end
+			if unit.boss and ((skill.effect or {}).parameters or {}).bossSkillOrder ~= nil then unit.bossSkillRotation = true end
+		end
+		if unit.monsterManaSkills then unit.maxMp = self:GetTuning().maxMp end
+		unit.naturalManaLastTick = 0
+		unit.nextNaturalManaTick = (unit.maxMp or 0) > 0 and self:SecondsToTicks(1) or nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method void TickNaturalRecovery(table unit, table cues, integer tick)
+		_CombatManaStateLogic:TickNaturalRecovery(unit,cues,tick)
+	end
+
+	@ExecSpace("ServerOnly")
 	method void TickPassives(table units, table cues, integer tick)
 		if _CombatManaStateLogic ~= nil then
 			_CombatManaStateLogic:TickPassives(units, cues, tick)
@@ -104,6 +127,12 @@ script PlacementCombatManaLogic extends Logic
 		if unit.team ~= "PARTY" or unit.cell == nil or not unit.alive or unit.hp <= 0
 			or unit.uniquePassive
 			or (unit.maxMp or 0) <= 0 or (unit.mp or 0) < unit.maxMp then return false end
+		-- Ready equipped mana skills get their turn before an always-ready unique skill consumes the pool.
+		for _, skill in ipairs(unit.skills or {}) do
+			if skill.effect ~= nil and skill.effect.kind == "MONSTER_STRIKE"
+				and (unit.cooldownUntil[skill.id] or 0)<=ctx.tick and ctx.conditionMet(unit,skill)
+				and ctx.selectTarget(unit,skill.targetRule) ~= nil then return false end
+		end
 		if unit.evolution ~= nil then return _UniqueSkillEvolutionCombatLogic:TryCast(ctx, unit) end
 		local rule = unit.uniqueCombatRule
 		if rule == nil then return false end
@@ -118,6 +147,7 @@ script PlacementCombatManaLogic extends Logic
 		unit.manaSkillCasts = (unit.manaSkillCasts or 0) + 1
 		ctx.pushCue({type = "MP", tick = ctx.tick, unitId = unit.id, mp = 0, maxMp = unit.maxMp})
 		self:ExecuteSkill(ctx, unit, target)
+		_MonsterSkillV2PassiveLogic:AfterAction(unit,{id=unit.uniqueSkillId,skillType="ACTIVE"},ctx.units,ctx.cues,ctx.tick,ctx.rng)
 		unit.decisionSkill, unit.decisionTargetId = nil, ""
 		unit.nextActionTick = ctx.tick + ctx.decisionIntervalTicks
 		unit.nextDecisionTick = unit.nextActionTick

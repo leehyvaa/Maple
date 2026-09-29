@@ -52,7 +52,7 @@ class LevelUpMonsterSkills(unittest.TestCase):
                 local ids={}
                 for _,id in ipairs(_MonsterSkillCatalogLogic:GetAcquisitionIds()) do
                     local s=_MonsterSkillCatalogLogic:Get(id)
-                    if s.grade==grade and s.tierGrade==nil
+                    if s.grade==grade and s.tierGrade==nil and _SkillLoadoutPolicyLogic:PlacementGrade(s)~='ULTIMATE'
                         and not _DungeonContentRepositoryLogic:IsTierBossMonster(s.monsterId or '') then
                         table.insert(ids,id)
                     end
@@ -78,10 +78,12 @@ class LevelUpMonsterSkills(unittest.TestCase):
     def test_all_general_skills_have_one_grade_and_a_monster_drop(self):
         with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/MonsterDropData.csv').open(encoding='utf-8-sig',newline='') as stream:
             drops = {r['itemTemplateId'] for r in csv.DictReader(stream) if r['itemKind']=='SKILL_STONE'}
-        rows = self.rows['MonsterSkillData']
+        rows = [r for r in self.rows['MonsterSkillData'] if r.get('acquisitionEnabled') != 'false']
         self.assertEqual(Counter(r['grade'] for r in rows),
-                         {'COMMON':61,'RARE':39,'EPIC':32,'LEGENDARY':28,'ULTIMATE':16})
+                         {'COMMON':35,'RARE':43,'EPIC':38,'LEGENDARY':27,'ULTIMATE':8})
         for row in rows:
+            if row['monsterId'].startswith('boss_dimensional_') and '__' not in row['skillId']:
+                continue  # Previous representatives remain readable; only the new five drop.
             # Graded hidden/dimensional boss skills (_g<N>) drop through synthesized tier entries, not rows.
             if row['skillId'][-3:-1] == '_g' and row['skillId'][-1].isdigit():
                 continue

@@ -83,6 +83,48 @@ class IntroRegression(unittest.TestCase):
             p:EndIntro(); p:EndIntro(); assert(not p.IntroVisible and boss.entity.SpriteGUIRendererComponent.Color==Color.white)
         ''')
 
+class ReplayVersionRegression(unittest.TestCase):
+    def test_current_server_version_and_v11_reach_intro_while_legacy_keeps_result_only(self):
+        h = create_harness()
+        h.load_class('HeadlessCombatLogic', {'InitializeBattleState'})
+        h.load_class('ExpeditionCombatSessionOrchestratorLogic', {'Install', 'GetContext', 'BeginCombatReplay'})
+        # Read the actual producer's version so a future version bump cannot silently
+        # skip presentation again. Engine rendering and timer ports remain isolated.
+        source = (ROOT / 'RootDesk/MyDesk/Combat/HeadlessCombatLogic.mlua').read_text(encoding='utf-8-sig')
+        versions = re.findall(r'self\.SimRuleVersion\s*=\s*"([^"]+)"', source)
+        self.assertEqual(len(versions), 1)
+        h.lua.globals().currentVersion = versions[0]
+        h.lua.execute('''
+            local o=_ExpeditionCombatSessionOrchestratorLogic
+            local complete=false;local panel={Enable=false}
+            local calls={begin=0,intro=0,stop=0,terminal=0}
+            _PlacementCombatPresenterLogic={
+                BeginWithCompletion=function(self,key,replay,callback)
+                    calls.begin=calls.begin+1;complete=false
+                end,
+                ApplyCue=function(self,key,cue)
+                    assert(cue.type=='END');calls.terminal=calls.terminal+1
+                end}
+            _CombatReplayDirectorLogic={
+                StopReplay=function() calls.stop=calls.stop+1 end,
+                ContinueStartupAfterReady=function() calls.intro=calls.intro+1 end}
+            _PartyStatusHudSinkLogic={EnterManualReplay=function() end}
+            o.ClearPostCombatTransitionTimer=function() end
+            o:Install('test',{
+                SetCombatPresentationKind=function() end,SetScreen=function() end,
+                SetCombatPresentation=function() end,GetBattlePanel=function() return panel end,
+                GetReplayOwner=function() return 'MANUAL' end,GetCombatPresentationKind=function() return 'MONSTER' end,
+                SetReplayComplete=function(value) complete=value end})
+            for _,version in ipairs({currentVersion,'placement-hex-56-inherited-unique-v11'}) do
+                o:BeginCombatReplay('test',{simRuleVersion=version,winner='PARTY',endTick=80})
+                assert(panel.Enable and not complete)
+            end
+            assert(calls.begin==2 and calls.intro==2 and calls.stop==0 and calls.terminal==0)
+            o:BeginCombatReplay('test',{simRuleVersion='legacy-v1',winner='PARTY',endTick=80})
+            assert(calls.intro==2 and calls.stop==1 and calls.terminal==1)
+        ''')
+
+
 class DialogTutorialOwnershipRegression(unittest.TestCase):
     def test_intro_signal_hides_only_tutorial_and_preserves_duplicate_guards(self):
         h = create_harness()

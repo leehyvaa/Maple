@@ -97,6 +97,11 @@ script BossSkillLoadoutPolicyLogic extends Logic
 	method table ResolveTierSkills(string monsterId, integer dungeonGradeOrder)
 		-- Hidden/dimensional bosses carry every owned skill up to the dungeon grade's cap
 		-- (BOSS_TIER_SKILL_MAX_GRADE_<grade>: LOW 3, MID 4, HIGH 4, TOP 5). Strongest first.
+		local authored = _MonsterSkillCatalogLogic:GetMonsterIds(monsterId or "")
+		if #authored > 0 then
+			local first = _MonsterSkillCatalogLogic:Get(authored[1])
+			if first ~= nil and first.parameters.bossSkillOrder ~= nil then return _MonsterSkillCatalogLogic:GetBossTierSkillIds(monsterId) end
+		end
 		local order = math.max(1, math.min(4, dungeonGradeOrder or 1))
 		local maxGrade = _CombatRuntimeCatalogLogic:GetInteger("BOSS_TIER_SKILL_MAX_GRADE_" .. tostring(order))
 		local result = {}
@@ -167,7 +172,7 @@ script BossSkillLoadoutPolicyLogic extends Logic
 			local chanceBp = math.floor(tonumber(byGrade[entry.gradeOrder]) or 0)
 			if chanceBp > 0 then
 				table.insert(entries, self:BuildSkillStoneEntry(entry.skillId, chanceBp,
-					"boss_tier_skill_stone_" .. tostring(entry.gradeOrder)))
+					"boss_tier_skill_stone_" .. entry.skillId))
 			end
 		end
 		return entries

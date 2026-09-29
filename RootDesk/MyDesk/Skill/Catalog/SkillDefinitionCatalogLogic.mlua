@@ -202,6 +202,11 @@ script SkillDefinitionCatalogLogic extends Logic
 			table.insert(staged.SkillOrder,id)
 			staged.SlotAliasToSkillId[alias] = id
 			staged.SkillIdToPrimaryAlias[id] = alias
+			local previous = rule.parameters.previousSkillId
+			if previous ~= nil and previous ~= id then
+				staged.SlotAliasToSkillId[previous] = id
+				staged.SlotAliasToSkillId[string.gsub(previous, "^skill_monster_", "MONSTER_")] = id
+			end
 			-- Acquisition is a separate rollout: existing grade reward pools remain authored.
 		end
 		if not self:ValidateState(staged) then

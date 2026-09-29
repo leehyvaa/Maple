@@ -63,7 +63,22 @@ script HeadlessCombatEngagementLogic extends Logic
 			or _PlacementCombatGridLogic:Distance(source.cell, locked.cell) <= (source.rangeCells or 1)) then
 			return locked
 		end
-		return self:FindNearestDetectedEnemy(units, source)
+		local smoke=source.v2Smoke
+		if smoke ~= nil and tick<smoke.expireTick then
+			local existing=self:GetAliveUnitById(units,source.v2AcquiredTargetId or "")
+			if existing ~= nil and existing.hp>0 then return existing end
+			local candidates={}
+			for _,candidate in ipairs(units) do
+				if candidate.team ~= source.team and (_MonsterSkillV2CombatLogic:Distance(smoke.center,candidate)<=smoke.radius
+					or _MonsterSkillV2CombatLogic:Distance(source,candidate)<=1) then table.insert(candidates,candidate) end
+			end
+			local found=self:FindNearestDetectedEnemy(candidates,source)
+			source.v2AcquiredTargetId=found ~= nil and found.id or ""
+			return found
+		end
+		local found=self:FindNearestDetectedEnemy(units, source)
+		source.v2AcquiredTargetId=found ~= nil and found.id or ""
+		return found
 	end
 
 	@ExecSpace("ServerOnly")
