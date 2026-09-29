@@ -313,7 +313,7 @@ def validate_scenario(source: Any, snapshot: Any = None) -> dict:
             raise InputError("Arbitrary initial_state restoration is not verified against the 13 source domains; "
                              "do not mix invented account state into authored-play samples")
         if "maintenance" in profile:
-            maintenance = _object(profile["maintenance"], "maintenance", {"auto_skill", "auto_promote", "auto_equip", "auto_heal", "auto_engrave", "auto_inherit", "auto_claim_objectives", "auto_scout"})
+            maintenance = _object(profile["maintenance"], "maintenance", {"auto_skill", "auto_promote", "auto_equip", "auto_heal", "auto_engrave", "auto_inherit", "auto_claim_objectives", "auto_scout", "auto_dismantle"})
             if any(not isinstance(v, bool) for v in maintenance.values()):
                 raise InputError("maintenance flags must be boolean")
         if "policy" in profile and profile["policy"] not in AUTO_DIRECTIVES:
