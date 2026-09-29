@@ -174,6 +174,28 @@ script LiveOpsJournalStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method void SnapshotDaily(string profile)
+		-- One persisted account snapshot per online account per UTC day, so the analyzer sees holdings
+		-- without an operator scan (one batch read + one transport call; retried on the next pass if unacknowledged).
+		local day=math.floor(_UtcSchedulePolicyLogic:NowUtcMs()/86400000)
+		if self._T.snapshotDay~=day then self._T.snapshotDay=day self._T.snapshotDone={} end
+		if self._T.snapshotDone[profile] then return end
+		local built=_OperatorDataExplorerLogic:BuildAccountExport(profile)
+		if not built.ok then
+			-- A read failure is retried; an unverified identity waits for tomorrow instead of re-reading every pass.
+			if built.code~="ACCOUNT_READ_FAILED" then self._T.snapshotDone[profile]=true end
+			log_warning("DE-OPS SNAPSHOT_SKIPPED code="..tostring(built.code))
+			return
+		end
+		built.report.trigger="AUTO_DAILY"
+		local document=_MasterDataValueLogic:CopyJsonSafe(built.report)
+		if #_HttpService:JSONEncode(document)>2000000 then self._T.snapshotDone[profile]=true log_warning("DE-OPS SNAPSHOT_SKIPPED code=EXPORT_TOO_LARGE") return end
+		if not _LiveOpsTransportStorageLogic:Send(document) then log_warning("DE-OPS SNAPSHOT_DEFERRED") return end
+		self._T.snapshotDone[profile]=true
+		log("DE-OPS SNAPSHOT_SENT complete="..tostring(built.report.complete))
+	end
+
+	@ExecSpace("ServerOnly")
 	method void OnUpdate(number delta)
 		-- A 5-minute bounded archive worker observes MSW users without claiming connection ownership
 		-- (two list reads per tick; the slower cadence keeps it off the per-minute credit budget).
@@ -192,6 +214,7 @@ script LiveOpsJournalStorageLogic extends Logic
 			local index=((self._T.index or 0)%#profiles)+1 self._T.index=index
 			self:ArchivePage(profiles[index],"opsjournal")
 			self:ArchivePage(profiles[index],"opsactivity")
+			self:SnapshotDaily(profiles[index])
 		end)
 		self._T.busy=false
 		if not ok then log_warning("DE-OPS JOURNAL_ARCHIVE_DEFERRED") end
@@ -201,5 +224,6 @@ script LiveOpsJournalStorageLogic extends Logic
 	method void OnEndPlay()
 		-- No late account writes on shutdown; the durable journal is retried on normal activity.
 		self._T.archiveAge=0 self._T.busy=false self._T.index=0
+		self._T.snapshotDay=nil self._T.snapshotDone=nil
 	end
 end

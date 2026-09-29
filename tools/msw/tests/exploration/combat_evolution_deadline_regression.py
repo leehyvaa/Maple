@@ -206,7 +206,7 @@ class CombatEvolutionDeadlineRegression(unittest.TestCase):
         # Rendering, timer cleanup and startup are observable ports, not native UI execution.
         source = (ROOT / "RootDesk/MyDesk/Combat/HeadlessCombatLogic.mlua").read_text(encoding="utf-8-sig")
         versions = re.findall(r'self\.SimRuleVersion\s*=\s*"([^"]+)"', source)
-        self.assertEqual(versions, ["placement-hex-56-inherited-unique-v11"])
+        self.assertEqual(len(versions), 1, "Read the producer version so future upgrades exercise the client gate")
         self.h.load_class("ExpeditionCombatSessionOrchestratorLogic", {"BeginCombatReplay", "Install", "GetContext"})
         self.lua.execute("""
             local session = _ExpeditionCombatSessionOrchestratorLogic
@@ -214,16 +214,17 @@ class CombatEvolutionDeadlineRegression(unittest.TestCase):
             session.StopMotionInterpolation = function() end
             _MonsterNodeCombatFSMLogic = {Stop=function() end}
             _PlacementCombatPresenterLogic = {
-                BeginWithCompletion=function() end,
+                BeginWithCompletion=function(_, sessionKey, replay, completed) replayPort.completed=completed end,
                 ApplyCue=function(_, sessionKey, cue) replayPort.endCue=cue end
             }
             _CombatReplayDirectorLogic = {
                 StopReplay=function() replayPort.stops=replayPort.stops+1 end,
                 ContinueStartupAfterReady=function() replayPort.starts=replayPort.starts+1 end
             }
-            function checkReplayVersion(version)
+            _PartyStatusHudSinkLogic = {EnterManualReplay=function() end}
+            function checkReplayVersion(version, owner, kind)
                 replayPort = {starts=0,stops=0}
-                local facade = {ReplayOwner='AUTO',BattlePanel={Enable=false},
+                local facade = {ReplayOwner=owner,ReplayComplete=false,BattlePanel={Enable=false},
                     ClearAllReplayTimers=function() end,SetScreen=function() end,
                     SetCombatPresentation=function() end}
                 local context = {
@@ -236,20 +237,30 @@ class CombatEvolutionDeadlineRegression(unittest.TestCase):
                     SetReplayComplete=function(value) facade.ReplayComplete=value end
                 }
                 session:Install("default", context)
-                local replay = {simRuleVersion=version,winner='MONSTER',endTick=100,
+                local replay = {simRuleVersion=version,presentationKind=kind,winner='MONSTER',endTick=100,
                     cues={{type='DAMAGE',tick=20,amount=10}}}
                 local before = _MasterDataValueLogic:CopyValue(replay)
                 session:BeginCombatReplay("default",replay)
+                assert(not facade.ReplayComplete, 'Startup must wait for presentation completion')
+                assert(replayPort.completed ~= nil)
+                assert(facade.CombatPresentationKind == kind)
+                replayPort.completed = nil
                 return _HttpService:JSONEncode({ports=replayPort,before=before,after=replay})
             end
         """)
-        for version in (versions[0], "placement-hex-56-evolution-v8", ""):
-            with self.subTest(version=version):
-                result = json.loads(self.lua.globals().checkReplayVersion(version))
+        import itertools
+        for version, owner, kind in itertools.product(
+            (versions[0], "placement-hex-56-inherited-unique-v11", "placement-hex-56-evolution-v8", ""),
+            ("MANUAL", "AUTO"), ("MONSTER", "BOSS", "RIVAL")
+        ):
+            with self.subTest(version=version, owner=owner, kind=kind):
+                result = json.loads(self.lua.globals().checkReplayVersion(version, owner, kind))
                 self.assertEqual(result["before"], result["after"])
-                current = version == versions[0]
+                current = version in (versions[0], "placement-hex-56-inherited-unique-v11")
                 self.assertEqual(result["ports"]["starts"], int(current))
                 self.assertEqual(result["ports"]["stops"], int(not current))
+                if current:
+                    self.assertNotIn("endCue", result["ports"])
                 if not current:
                     self.assertEqual(result["ports"]["endCue"], {"type": "END", "winner": "MONSTER", "tick": 100})
 

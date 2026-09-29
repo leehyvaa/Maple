@@ -139,6 +139,8 @@ Maker에서는 실제 계정 목록·13도메인 상세 내보내기와 Navigate
 
 `accounts archive <상한:1..1000> [scanId]`는 외부 수집기에 계정·거래 이력·활동일을 자동 보관한다. 수집기 활성화 전에는 TRANSPORT_DISABLED다. 같은 scanId 재실행은 보관된 checkpoint로 상세 재읽기를 생략한다. `scan-status`, `scan-more`, `scan-skip`, `cancel`의 명시적 진행/실패 표시를 유지한다. 전체 목록 완료와 모든 계정 읽기 성공은 다르다.
 
+수집기가 활성화되어 있으면 접속 중인 계정의 스냅샷은 운영자 명령 없이도 모인다. 5분 보관 워커가 접속자를 한 명씩 돌며 거래·활동 보관 뒤에 UTC 하루 한 번 저장본 스냅샷(`trigger=AUTO_DAILY`)을 보낸다. 따라서 `StartAnalytics.cmd`의 다운로드에 플레이한 계정의 대원·장비·탐험 기록이 들어간다. 접속하지 않은 계정은 여전히 `accounts archive`로 훑는다. 분석기의 사용자·계정 화면은 스냅샷 목록과 별도로 사건·재화 일지·활동일·스냅샷 중 하나라도 있는 모든 계정을 최근 활동 순으로 보여 주며, 개요에는 관측된 계정 수가 나온다. 이벤트 수집(`ANALYTICS_CAPTURE_ENABLED`)은 기본값이 켜짐이다.
+
 `opsbulk run <jobId> <revision>`을 확인 실행하면 고정 대상 작업을 60초 간격 한 단계씩 자동 진행한다. 재시작 시 저장된 automatic 작업을 다시 찾고 매 단계 최신 권한과 감사를 확인한다. pause/resume, UNKNOWN 증거 대조, 템플릿 변경 거절, 명확한 사전 실패만 retry하는 경계를 유지한다. 증거 없는 UNKNOWN은 작업을 PAUSED로 남겨 반복 지급을 막는다. QUEUED는 수령 완료를 뜻하지 않는다.
 
 영구 opsjournal은 기존 원자 저장과 함께 남기는 거래별 순증감 이력이며 표본 20건 제한과 별개다. 활동일은 opsactivity로 별도 보존한다. HTML의 영구 기록 영역에서 재화/활동/가입 코호트를 조회·CSV로 내보낸다. 30일 진단 표본과 이 영구 자료를 합산하지 않는다. 추가 크레딧·외부 보관 ACK 후 정리·Discord 비밀 설정·분할 파일 내보내기·웹훅 오류 재개는 [수집기 사용법](../../tools/msw/liveops/README.md)을 따른다.

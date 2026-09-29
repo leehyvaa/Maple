@@ -580,3 +580,7 @@ AI 에이전트가 구현 작업을 맡을 때는 이 색인을 기준으로 필
 마나 자연 회복은 `CombatManaStateLogic`, v2 피격·회복은 `HeadlessCombatHitPipelineLogic`·`HeadlessCombatDamageResolutionLogic`·`HeadlessCombatVitalEffectLogic`, 투사체·장판 표시는 `PlacementCombatEffectsPresenterLogic`에 연결한다. `PlacementCombatPresenterLogic`은 설치형 화면 컨텍스트와 장애물 액터를 유지한다.
 
 전투 즉시 결산 버그: 서버의 `placement-hex-56-monster-balance-v12`를 화면이 v11 외 구형 기록으로 오판했다. `ExpeditionCombatSessionOrchestratorLogic.BeginCombatReplay`는 v11·v12 모두 인트로와 cue를 재생하고 더 오래된 기록만 결과 화면을 표시한다. 저장 전투를 재계산하거나 보상을 다시 지급하지 않는다. `combat_intro_presentation_regression.py::ReplayVersionRegression`은 서버 생성 버전과 화면 허용 버전의 연결을 검사한다.
+보스 구성 상세: 일반 보스의 20개 던전 배정·패턴을 보존하고 히든 5종을 전용 monsterId로 분리했다. 히든은 중급·상급(RARE/EPIC) 5개씩, 차원 스우·데미안·루시드·윌은 상급·최상급(EPIC/LEGENDARY) 5개씩 사용한다. 신규 45종/전체 151종이며 등급 분포는 35/43/38/27/8이다. 구형 히든 스킬·책 25종은 별칭으로 현행 스킬을 가리키고 수액 회복은 8%/4초 보호막으로 대체했다. 보스별 설계·리소스 출처는 `Docs/plan/Boss_Skill_Expansion_20260929.md`, `Docs/plan/Boss_Skill_Theme_RUID_20260929.json`을 따른다.
+
+
+2026-09-29 수동 전투 재생 수정: 서버 v12와 클라이언트 재생 허용 버전을 일치시켰다. 새 전투를 과거 기록으로 오인해 즉시 결과만 표시하던 경로를 수정했다. 후속 우클릭 상세·상태/스택 연출·테마/사운드·운영 QA는 [분리 작업 계획](plan/Gameplay_Followup_20260929.md)에 기록했으며 아직 구현/실행 완료로 간주하지 않는다.

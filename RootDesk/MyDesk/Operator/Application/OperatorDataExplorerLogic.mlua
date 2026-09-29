@@ -153,14 +153,12 @@ script OperatorDataExplorerLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ExportAccount(string userId, string profileCode)
+	method table BuildAccountExport(string profileCode)
 		-- Only the canonical account domain allowlist is read, never arbitrary keys or recovery records.
-		-- Enforce the same roster capability for commands, direct UI RPCs and archive jobs.
-		if not self:Allowed(userId) then self.Sessions[userId]=nil return {ok=false,code="CAPABILITY_FORBIDDEN"} end
+		-- Server-internal: callers own authorization (operator capability or the automatic archive worker).
 		if not _OperatorInspectionPolicyLogic:IsProfileCode(profileCode) then return {ok=false,code="PROFILE_CODE_INVALID"} end
 		local started=_UtcSchedulePolicyLogic:NowUtcMs()
 		local read=_SharedStorageLogic:ReadAccountInspectionKeys(profileCode,self.DomainKeys)
-		if not self:Allowed(userId) then self.Sessions[userId]=nil return {ok=false,code="CAPABILITY_FORBIDDEN"} end
 		if not read.ok then return {ok=false,code="ACCOUNT_READ_FAILED"} end
 		local domains={}
 		local complete=true
@@ -182,6 +180,19 @@ script OperatorDataExplorerLogic extends Logic
 			startedAtUtcMs=started,observedAtUtcMs=_UtcSchedulePolicyLogic:NowUtcMs(),source="PERSISTED_ONLY",buildId=_SupportInquiryPolicyLogic.BuildId,
 			atomicSnapshot=false,complete=complete,domains=domains,
 			coverage="ALLOWLISTED_ACCOUNT_DOMAINS; RETAINED_HISTORY_ONLY; NO_PLATFORM_PAYMENT_STATUS"}
+		return {ok=true,report=report}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ExportAccount(string userId, string profileCode)
+		-- Enforce the same roster capability for commands, direct UI RPCs and archive jobs.
+		if not self:Allowed(userId) then self.Sessions[userId]=nil return {ok=false,code="CAPABILITY_FORBIDDEN"} end
+		local built=self:BuildAccountExport(profileCode)
+		if not self:Allowed(userId) then self.Sessions[userId]=nil return {ok=false,code="CAPABILITY_FORBIDDEN"} end
+		if not built.ok then return built end
+		local report=built.report
+		local id=report.exportId
+		report.trigger="OPERATOR"
 		local active=self.Sessions[userId]
 		if active~=nil and active.scan~=nil then report.scanId=active.scan.id report.scanIndex=active.scan.scanned+1 end
 		local raw=_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(report))

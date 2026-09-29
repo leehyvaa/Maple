@@ -549,6 +549,77 @@ def version_compare(db, filters, cancel=None):
     return envelope(db, 'version_compare', filters, flags, {}, output)
 
 
+DIRECTORY_LIMIT = 200
+
+
+def account_directory(db, filters):
+    """Every account observed in the period from any source, newest first.
+
+    Snapshots alone miss accounts that only produced journals or activity
+    days (for example legacy accounts before event capture). Exact times
+    come from events, wallet journals and snapshots; activity days count
+    their own calendars separately because KST gameplay days and legacy
+    UTC days cannot be merged exactly.
+    """
+    people = {}
+
+    def entry(scope, subject):
+        return people.setdefault((scope, subject), {
+            'subject_key': subject, 'display_label': '', 'created_at_ms': None,
+            'first_seen_ms': None, 'last_seen_ms': None, 'events': 0, 'wallet_changes': 0,
+            'gameplay_days': 0, 'legacy_days': 0, 'snapshots': 0, 'last_snapshot_ms': None})
+
+    def seen(item, first, last):
+        for value in (first, last):
+            if value is None:
+                continue
+            if item['first_seen_ms'] is None or value < item['first_seen_ms']:
+                item['first_seen_ms'] = value
+            if item['last_seen_ms'] is None or value > item['last_seen_ms']:
+                item['last_seen_ms'] = value
+
+    where, args = _time_where(filters)
+    for row in db.execute(f'''SELECT scope,subject_key,COUNT(*) n,MIN(occurred_at_ms) a,MAX(occurred_at_ms) b FROM events
+                             WHERE subject_key IS NOT NULL AND {where} GROUP BY scope,subject_key''', args):
+        item = entry(row['scope'], row['subject_key'])
+        item['events'] = row['n']
+        seen(item, row['a'], row['b'])
+    for row in db.execute(f'''SELECT scope,subject_key,COUNT(DISTINCT transaction_id) n,MIN(occurred_at_ms) a,MAX(occurred_at_ms) b
+                             FROM economy_transactions WHERE subject_key IS NOT NULL AND {where} GROUP BY scope,subject_key''', args):
+        item = entry(row['scope'], row['subject_key'])
+        item['wallet_changes'] = row['n']
+        seen(item, row['a'], row['b'])
+    where, args = _time_where(filters, 'observed_at_ms')
+    for row in db.execute(f'''SELECT scope,subject_key,COUNT(*) n,MIN(observed_at_ms) a,MAX(observed_at_ms) b
+                             FROM account_snapshots WHERE subject_key IS NOT NULL AND {where} GROUP BY scope,subject_key''', args):
+        item = entry(row['scope'], row['subject_key'])
+        item['snapshots'] = row['n']
+        item['last_snapshot_ms'] = row['b']
+        seen(item, row['a'], row['b'])
+    # A day belongs to the period when its calendar start does.
+    day_starts = {'KST': f'(day_index*{DAY_MS}-{KST_OFFSET_MS})', 'UTC': f'(day_index*{DAY_MS})'}
+    for zone, column, key in (('KST', 'GAMEPLAY', 'gameplay_days'), ('UTC', 'LEGACY_UTC_ACTIVE_DAY', 'legacy_days')):
+        where, args = _time_where(filters, day_starts[zone])
+        for row in db.execute(f'''SELECT scope,subject_key,COUNT(*) n,MIN({day_starts[zone]}) a,MAX({day_starts[zone]}) b FROM activity_days
+                                 WHERE timezone=? AND activity_definition=? AND {where} GROUP BY scope,subject_key''',
+                              [zone, column, *args]):
+            item = entry(row['scope'], row['subject_key'])
+            item[key] = row['n']
+            if item['first_seen_ms'] is None:
+                # Only a day is known; keep its start so the account still sorts by recency.
+                seen(item, row['a'], row['b'])
+    for row in db.execute('SELECT scope,subject_key,created_at_ms,created_known,display_label FROM users'):
+        item = people.get((row['scope'], row['subject_key']))
+        if item is not None:
+            item['display_label'] = row['display_label'] or ''
+            item['created_at_ms'] = row['created_at_ms'] if row['created_known'] else None
+    query = filters.get('query') or ''
+    rows = [item for item in people.values()
+            if not query or query in item['display_label'] or query in item['subject_key']]
+    rows.sort(key=lambda item: (-(item['last_seen_ms'] if item['last_seen_ms'] is not None else -1), item['subject_key']))
+    return rows
+
+
 def accounts(db, filters, cancel=None):
     query = filters.get('query') or ''
     rows = []
@@ -559,7 +630,10 @@ def accounts(db, filters, cancel=None):
         if query and query not in label and query not in (row['subject_key'] or ''):
             continue
         rows.append(dict(row))
-    return envelope(db, 'accounts', filters, [], {'matched': len(rows)}, rows, observed_users=len(rows))
+    directory = account_directory(db, filters)
+    # The summary travels with every page; the most recent accounts are enough to browse.
+    return envelope(db, 'accounts', filters, [], {'matched': len(rows), 'observed_accounts': len(directory),
+                                                  'directory': directory[:DIRECTORY_LIMIT]}, rows, observed_users=len(directory))
 
 
 def collection(db, filters, cancel=None):
@@ -617,8 +691,11 @@ def overview(db, filters, cancel=None):
             mature.append({'cohort_day': row['cohort_day'], 'd1': row['d1'], 'd7': row.get('d7')})
     # Use the same known, distinct users as the first funnel step, not event rows.
     created = funnel['observed_users']
+    directory = account_directory(db, {key: value for key, value in filters.items() if key != 'query'})
     return envelope(db, 'overview', filters, funnel['quality_flags'] + retain['quality_flags'], {
         'new_users': created,
+        'observed_accounts': len(directory),
+        'last_seen_ms': directory[0]['last_seen_ms'] if directory else None,
         'unattributed_events': funnel['summary']['unattributed_events'],
         'funnel': funnel['rows'],
         'retention': mature,

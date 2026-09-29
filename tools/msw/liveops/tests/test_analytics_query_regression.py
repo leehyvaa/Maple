@@ -115,6 +115,31 @@ class QueryFilterRegressionTests(unittest.TestCase):
         self.assertEqual(len(selected['rows']), 1)
         self.assertEqual(selected['rows'][0]['subject_key'], subject)
 
+    def test_account_directory_lists_accounts_without_events_or_snapshots(self):
+        # A legacy account sends only wallet journals and daily activity; it must still be visible.
+        day = 20000
+        when = day * 86400000 + 3600000
+        self.load([
+            {'kind': 'DE_ACCOUNT_JOURNAL', 'schemaVersion': 1, 'eventId': 'legacy-1', 'worldId': 'test-world',
+             'environment': 'MAKER', 'profileCode': 'legacy', 'atUtcMs': when,
+             'changes': [{'path': 'Resources.gold', 'before': 0, 'after': 5, 'delta': 5}]},
+            {'kind': 'DE_ACCOUNT_ACTIVITY', 'schemaVersion': 1, 'eventId': 'legacy:day', 'worldId': 'test-world',
+             'environment': 'MAKER', 'profileCode': 'legacy', 'atUtcMs': when, 'dayUtc': day},
+            snapshot('snapshot-only', when + 10),
+        ])
+        result = calculate(self.db, 'accounts')
+        self.assertEqual(result['summary']['observed_accounts'], 2)
+        self.assertEqual(result['observed_users'], 2)
+        newest, legacy = result['summary']['directory']
+        self.assertEqual((newest['snapshots'], newest['last_seen_ms']), (1, when + 10))
+        self.assertEqual((legacy['wallet_changes'], legacy['legacy_days'], legacy['events']), (1, 1, 0))
+        self.assertEqual((legacy['first_seen_ms'], legacy['last_seen_ms']), (when, when))
+        self.assertIsNone(legacy['created_at_ms'])
+        self.assertEqual(calculate(self.db, 'overview')['summary']['observed_accounts'], 2)
+        later = calculate(self.db, 'accounts', {'from_utc_ms': when + 1})
+        self.assertEqual([row['snapshots'] for row in later['summary']['directory']], [1])
+        self.assertEqual(calculate(self.db, 'overview', {'from_utc_ms': when + 11})['summary']['observed_accounts'], 0)
+
     def test_overview_new_users_and_first_funnel_step_share_the_period(self):
         self.load_periods()
         result = calculate(self.db, 'overview', PERIOD)

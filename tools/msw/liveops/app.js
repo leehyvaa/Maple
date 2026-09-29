@@ -213,11 +213,12 @@ const INFO = {
   },
   accounts: {
     group: '조회·관리', title: '사용자·계정',
-    question: '계정 스냅샷(특정 시점에 읽어 온 계정 상태) 목록을 찾아봅니다.',
-    howto: ['분석용 자료에서는 개인정보 보호를 위해 이름 대신 암호화된 사용자 키만 보입니다.',
-      '검색칸에 사용자 키 일부를 넣고 “조건 적용”을 누르면 그 계정만 봅니다.',
-      '읽기 상태 “일부”는 스냅샷을 읽을 때 일부 항목을 읽지 못했다는 뜻입니다.'],
-    chart: '', needs: '계정 스냅샷(DE_ACCOUNT_EXPORT) 기록이 필요합니다.', query: '사용자 키 검색'
+    question: '어떤 계정이 언제 활동했는지, 그리고 계정 스냅샷(특정 시점에 읽어 온 계정 상태)을 찾아봅니다.',
+    howto: ['위 표 = 선택한 기간에 어떤 기록으로든 관측된 계정입니다. 최근에 활동한 계정이 위에 옵니다.',
+      '“플레이한 날”은 탐험·정산 같은 실제 플레이가 있던 날(한국 시간), “접속한 날(예전 방식)”은 이벤트 수집 전부터 남던 하루 접속 기록(UTC)입니다.',
+      '분석용 자료에서는 개인정보 보호를 위해 이름 대신 암호화된 사용자 키만 보입니다. 검색칸에 키 일부를 넣으면 그 계정만 봅니다.',
+      '스냅샷은 접속 중인 계정마다 하루 한 번 자동으로 저장됩니다. 아래 상세 표가 스냅샷 목록이며, 읽기 상태 “일부”는 일부 항목을 읽지 못했다는 뜻입니다.'],
+    chart: '관측된 계정 (최근 활동 순)', needs: '게임 분석 이벤트, 계정 재화 일지, 접속 기록, 계정 스냅샷 중 하나라도 있어야 합니다.', query: '사용자 키 검색'
   },
   collection: {
     group: '조회·관리', title: '컬렉션 (대원·장비)',
@@ -248,7 +249,8 @@ const GLOSSARY = [
   ['잔액 검산', '거래 전 잔액 + 획득 − 소모가 거래 후 잔액과 같은지 확인하는 것. 틀리면 재화 기록 오류입니다.'],
   ['서버 저장 확정', '서버가 처리하고 저장까지 끝낸 기록. 클라이언트 보고보다 믿을 수 있습니다.'],
   ['표본 적음', '대상이 30명 미만이라 비율이 우연에 크게 흔들리는 상태.'],
-  ['사용자 키', '분석용 자료에서 플레이어를 구분하는 암호화된 값. 실제 계정 이름으로 되돌릴 수 없습니다.']
+  ['사용자 키', '분석용 자료에서 플레이어를 구분하는 암호화된 값. 실제 계정 이름으로 되돌릴 수 없습니다.'],
+  ['계정 스냅샷', '저장된 계정 상태(대원·장비·탐험 기록 등)를 한 시점에 읽어 온 기록. 접속 중인 계정마다 하루 한 번 자동으로 남습니다.']
 ];
 
 function el(tag, className, text) {
@@ -540,8 +542,17 @@ const RENDER = {
       kpi('첫 탐험 정산', pct(step('settlement_committed').from_first), num(step('settlement_committed').users) + '명이 첫 보상을 받음'),
       kpi('두 번째 탐험', pct(step('second_expedition').from_first), '핵심 반복 루프에 들어온 비율'),
       kpi('최근 D1 재방문', latest ? pct(latest.d1) : '–', latest ? kstDay(latest.cohort_day) + ' 가입자 기준' : '계산 가능한 가입일이 아직 없음'),
-      kpi('최근 D7 재방문', latestD7 ? pct(latestD7.d7) : '–', latestD7 ? kstDay(latestD7.cohort_day) + ' 가입자 기준' : '가입 7일이 지난 날이 아직 없음'));
-    if (!summary.new_users) { chart.append(emptyState(INFO.overview)); return; }
+      kpi('최근 D7 재방문', latestD7 ? pct(latestD7.d7) : '–', latestD7 ? kstDay(latestD7.cohort_day) + ' 가입자 기준' : '가입 7일이 지난 날이 아직 없음'),
+      kpi('관측된 계정', num(summary.observed_accounts) + '개', summary.last_seen_ms == null ? '기존 계정 포함, 어떤 기록이든 남긴 계정' :
+        '마지막 활동 ' + dateTime(summary.last_seen_ms)));
+    if (!summary.new_users) {
+      chart.append(emptyState(INFO.overview));
+      if (summary.observed_accounts) {
+        chart.append(el('p', 'muted', '이 기간에 가입 기록은 없지만 활동한 계정 ' + num(summary.observed_accounts) +
+          '개가 있습니다(기존 계정 등). 신규 여정에는 들어가지 않으니 “사용자·계정” 화면에서 활동을 확인하세요.'));
+      }
+      return;
+    }
     chart.append(funnelBars(funnel));
     if (mature.length) {
       chart.append(subheading('최근 가입일의 재방문율 (계산 가능한 날만)'));
@@ -711,8 +722,28 @@ const RENDER = {
       value: num(row.users) + '명'})));
     chart.append(box);
   },
-  accounts(result, kpis) {
-    kpis.append(kpi('찾은 계정 스냅샷', num((result.summary || {}).matched ?? result.matched) + '건', '검색 조건에 맞는 스냅샷'));
+  accounts(result, kpis, chart) {
+    const summary = result.summary || {};
+    const directory = summary.directory || [];
+    const latest = directory[0];
+    kpis.append(
+      kpi('관측된 계정', num(summary.observed_accounts) + '개', '선택한 기간에 기록이 있는 계정'),
+      kpi('가장 최근 활동', latest ? dateTime(latest.last_seen_ms) : '–', '한국 시간', 'text'),
+      kpi('스냅샷이 있는 계정', num(directory.filter(row => row.snapshots > 0).length) + '개', '보유 대원·장비를 볼 수 있는 계정'),
+      kpi('찾은 계정 스냅샷', num(summary.matched ?? result.matched) + '건', '아래 상세 표의 행'));
+    if (!directory.length) { chart.append(emptyState(INFO.accounts)); return; }
+    const list = miniTable([['계정'], ['가입 시각'], ['처음 관측'], ['마지막 관측'], ['게임 기록', true], ['재화 변동', true],
+      ['플레이한 날', true], ['접속한 날(예전 방식)', true], ['스냅샷', true], ['최근 스냅샷']],
+    directory.map(row => [row.display_label || ident(row.subject_key), row.created_at_ms == null ? '미상' : dateTime(row.created_at_ms),
+      dateTime(row.first_seen_ms), dateTime(row.last_seen_ms), num(row.events) + '건', num(row.wallet_changes) + '건',
+      num(row.gameplay_days) + '일', num(row.legacy_days) + '일', num(row.snapshots) + '건',
+      row.last_snapshot_ms == null ? '없음' : dateTime(row.last_snapshot_ms)]));
+    // Keep the snapshot table below reachable when many accounts are listed.
+    list.className += ' scroll';
+    chart.append(list);
+    if ((summary.observed_accounts || 0) > directory.length) {
+      chart.append(el('p', 'muted', '최근 활동한 ' + num(directory.length) + '개만 표시했습니다. 검색칸으로 특정 계정을 찾으세요.'));
+    }
   },
   collection(result, kpis) {
     kpis.append(kpi('찾은 대원·장비', num((result.summary || {}).matched ?? result.matched) + '개', '레벨·전투력 높은 순'));

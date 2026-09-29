@@ -11,7 +11,8 @@ class IntroRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.h.load_class('CombatReplayDirectorLogic', {'BuildIntro','ContinueStartupAfterReady','BeginReplayAfterIntro','OnUpdate','ScheduleTick','SetSpeed','SetPaused','StopReplay'})
-        self.h.load_class('PlacementCombatPresenterLogic', {'BeginIntro','EndIntro','ResetHitTint'})
+        self.h.load_class('PlacementCombatPresenterLogic', {'BeginIntro','EndIntro'})
+        self.h.load_class('PlacementCombatEffectsPresenterLogic', {'ResetHitTint'})
         self.lua = self.h.lua
         self.lua.execute('''
             function isvalid(e) return type(e)=='table' end
