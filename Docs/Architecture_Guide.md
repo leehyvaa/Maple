@@ -398,7 +398,7 @@ canonical이 0 이하이면 `BASIS_POINTS_CANONICAL_INVALID`, consumer가 다르
 |---|---|---|
 | `UTIL` | 동급 유틸리티만 | 그 외 전부 (최하위 계층) |
 | `CODEC` | Catalog, Util | Domain 상태 |
-| `LOADER` | Repository, Catalog, Codec, 동급 Loader, Validator, Util | 소비자 역참조 |
+| `LOADER` | Repository, Catalog, Codec, 동급 Loader, Util | 소비자 역참조, Validator(검증기가 Loader를 읽는 한 방향만) |
 | `REPOSITORY` | Loader, Catalog, Codec, Registry, Util | 플레이어 상태 변경 |
 | `CATALOG` | **Repository**, Loader, Codec, Registry, 자기 Support, Util | Application, UI, Bridge, Storage |
 | `REGISTRY` | Catalog, Codec, 자기 Support, Util | 실제 도메인 mutation |
@@ -417,7 +417,7 @@ canonical이 0 이하이면 `BASIS_POINTS_CANONICAL_INVALID`, consumer가 다르
 | `EXPLORATION_COMPOSITION` | Domain, Support, Policy, Catalog, Util | 누구도 이 역할을 부를 수 없음. `ExplorationDomainCompositionLogic`만 가짐. 던전 틱→보스 출현→전투→던전 시계로 되돌아오는 재귀를 하위 서비스 포트(`NpcPartyStep`·`SummonCollision`·`SpawnCollision`·`SharedDropClaim`·`ExitForfeit`, 목록은 `tools/msw/ui_composition_ports.csv`)로 꽂아, 하위 도메인이 위 오케스트레이터 이름을 모르게 함 |
 | `PERSISTENCE_COMPOSITION` | Component, Application, Support, Registry, Catalog, Util | 누구도 이 역할을 부를 수 없음. `PersistenceCompositionLogic`만 가짐. 애그리거트·`PlayerSaveCoordinatorComponent`·`PlayerDBManagerComponent`·`PersistenceUnitOfWorkLogic`·`ExplorationBattleReplayPersistenceLogic`는 위 계층(조정자 dirty 세대·저장 호출·상태 플래그, 계정 초기화·이관, 퇴장 정산, 운영자 디렉터리)을 이름으로 부르지 않고 최하위 포트 허브 `PersistenceHooksLogic`만 부름. `PlayerRunStateSupportLogic`·`PendingJobSupportLogic`은 컴포넌트 대신 각 컴포넌트의 `BuildSupportHandle()`이 만든 명시 핸들을 받음(대기 작업 핸들은 휘발 런타임 `_T`를 참조로 공유) |
 | `SUPPORT` | `tools/msw/support_contracts.csv`의 클래스별 실제 역할 | 계약 미등록·와일드카드 권한. 호출자와 피호출자 양쪽에 실제 역할 적용 |
-| `VALIDATOR` | 검증 대상 전 계층 읽기 | 쓰기 전부 |
+| `VALIDATOR` | 검증 대상 전 계층 읽기(Component 제외) | 쓰기 전부, Component(Component가 부팅 게이트로 Validator를 부르는 한 방향만) |
 | `FIXTURE` | 전 계층 | 프로덕션 경로에서 호출되는 것 |
 
 이름만 바꿔 금지 참조를 숨기지 않습니다. 역할이 애매하면 “이 코드는 권위 상태를 바꾸는가?”, “실패하면 어떤 데이터까지 함께 되돌려야 하는가?”, “운영자가 코드 없이 바꿀 값인가?” 순서로 소유자를 정합니다.

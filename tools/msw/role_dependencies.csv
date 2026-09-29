@@ -1,7 +1,7 @@
 role,allowedRoles,note
 UTIL,UTIL,Lowest layer. Pure computation with no user-class dependencies beyond peer utilities.
 CODEC,UTIL|CODEC|CATALOG,Serialization and encoding. May read alias/format catalogs; never domain state.
-LOADER,UTIL|CODEC|LOADER|CATALOG|REPOSITORY|SUPPORT|VALIDATOR,Raw-table parsing extracted from a catalog. May call a peer parse helper (the Phase 1 split that avoids SCC) and the repository that owns the raw tables. May call its own extracted Support - same allowance CATALOG/DOMAIN/POLICY already carry (W6). Must not reference its consumer.
+LOADER,UTIL|CODEC|LOADER|CATALOG|REPOSITORY|SUPPORT,Raw-table parsing extracted from a catalog. May call a peer parse helper (the Phase 1 split that avoids SCC) and the repository that owns the raw tables. May call its own extracted Support - same allowance CATALOG/DOMAIN/POLICY already carry (W6). Must not reference its consumer.
 CATALOG,UTIL|CODEC|LOADER|CATALOG|REPOSITORY|REGISTRY|SUPPORT,Curated static dataset load and defensive reads. Sits above Repository - raw _DataService access lives there - and may call its own extracted Support.
 REPOSITORY,UTIL|CODEC|LOADER|CATALOG|REPOSITORY|REGISTRY,Raw static definition access over _DataService plus projections for lookup.
 REGISTRY,UTIL|CODEC|CATALOG|REGISTRY|SUPPORT,Stable key and descriptor ordering/validation. May reach the codec that reads its descriptors and its own Support.
@@ -21,6 +21,6 @@ BRIDGE_COMPOSITION,UTIL|CATALOG|SUPPORT|BRIDGE|COMPONENT,Client request-bridge c
 EXPLORATION_COMPOSITION,UTIL|CATALOG|POLICY|DOMAIN|SUPPORT,Server exploration composition root (ExplorationDomainCompositionLogic only). Plugs the recursion ports (dungeon tick -> boss spawn -> fight -> dungeon clock) into lower domain services so they never name the orchestrators above them. No role may depend on it; ports are listed in ui_composition_ports.csv (dependency-cycle plan 2026-09-27 P5).
 PERSISTENCE_COMPOSITION,UTIL|CATALOG|REGISTRY|SUPPORT|COMPONENT|APPLICATION,Server persistence composition root (PersistenceCompositionLogic only). Plugs PersistenceHooksLogic ports so aggregates / the save coordinator / the DB manager never name the components and applications above them. No role may depend on it; ports are listed in ui_composition_ports.csv (dependency-cycle plan 2026-09-27 P6).
 SUPPORT,,No blanket allowance. Resolve every Support through support_contracts.csv; missing contracts fail closed.
-VALIDATOR,UTIL|CODEC|LOADER|CATALOG|REPOSITORY|REGISTRY|POLICY|DOMAIN|AGGREGATE|STORAGE|SUPPORT|FACADE|COMPONENT|VALIDATOR|FIXTURE,Boot readiness and content validation. Reads broadly and writes nothing.
+VALIDATOR,UTIL|CODEC|LOADER|CATALOG|REPOSITORY|REGISTRY|POLICY|DOMAIN|AGGREGATE|STORAGE|SUPPORT|FACADE|VALIDATOR|FIXTURE,Boot readiness and content validation. Reads broadly and writes nothing.
 FIXTURE,*,Test asset. Excluded from layer direction because it exercises every layer on purpose.
 FACADE_OR_SERVICE,*,Dissolved fallback bucket. Kept only so an unregistered class cannot silently gain a strict allowance.
