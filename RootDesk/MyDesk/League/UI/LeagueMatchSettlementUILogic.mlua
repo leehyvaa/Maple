@@ -17,6 +17,30 @@ script LeagueMatchSettlementUILogic extends Logic
 	property any NextButtonHandler = nil
 
 	@ExecSpace("ClientOnly")
+	property Entity ChestPopup = nil
+
+	@ExecSpace("ClientOnly")
+	property table ChestButtons = {}
+
+	@ExecSpace("ClientOnly")
+	property table ChestHandlers = {}
+
+	@ExecSpace("ClientOnly")
+	property any ChestConfirmButton = nil
+
+	@ExecSpace("ClientOnly")
+	property any ChestConfirmHandler = nil
+
+	@ExecSpace("ClientOnly")
+	property string PendingChestActionId = ""
+
+	@ExecSpace("ClientOnly")
+	property integer ChestTimerId = 0
+
+	@ExecSpace("ClientOnly")
+	property string ChestPopupPath = "/ui/LeagueMatchSettlementUI/ScreenRoot/Window/RewardChestPopup"
+
+	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Binds UI entity references on startup.
 		self:BindEntityReferences()
@@ -52,6 +76,35 @@ script LeagueMatchSettlementUILogic extends Logic
 			end)
 		end
 		_LeagueSettlementFlowLogic:RegisterStage("STAGE1", self.NextButtonEntity, function() self:Close() end)
+		self:BindRewardChestReferences()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BindRewardChestReferences()
+		-- Locates the reward chest popup and wires its three chest buttons and confirm button once.
+		local popup = _EntityService:GetEntityByPath(self.ChestPopupPath)
+		if not isvalid(popup) then
+			log_warning("DE-LEAGUE REWARD_CHEST_POPUP_MISSING")
+			return
+		end
+		self.ChestPopup = popup
+		for slot = 1, 3 do
+			local button = _EntityService:GetEntityByPath(self.ChestPopupPath .. "/Panel/Chest" .. tostring(slot))
+			if isvalid(button) and self.ChestHandlers[slot] == nil then
+				local capturedSlot = slot
+				self.ChestButtons[slot] = button
+				self.ChestHandlers[slot] = button:ConnectEvent(ButtonClickEvent, function()
+					self:OnChestClicked(capturedSlot)
+				end)
+			end
+		end
+		local confirm = _EntityService:GetEntityByPath(self.ChestPopupPath .. "/Panel/ConfirmButton")
+		if isvalid(confirm) and self.ChestConfirmHandler == nil then
+			self.ChestConfirmButton = confirm
+			self.ChestConfirmHandler = confirm:ConnectEvent(ButtonClickEvent, function()
+				self:OnChestConfirmClicked()
+			end)
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -76,6 +129,7 @@ script LeagueMatchSettlementUILogic extends Logic
 
 		local settlement = payload.settlement
 		self.CachedSettlement = settlement
+		self:HideRewardChestPopup()
 		self:RenderSettlement(settlement)
 		self.ScreenRoot.Enable = true
 	end
@@ -83,6 +137,7 @@ script LeagueMatchSettlementUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Close()
 		-- Hides the Stage 1 match settlement screen.
+		self:HideRewardChestPopup()
 		if isvalid(self.ScreenRoot) then
 			self.ScreenRoot.Enable = false
 		end
@@ -93,6 +148,9 @@ script LeagueMatchSettlementUILogic extends Logic
 		-- Re-renders localized static and dynamic text when locale changes.
 		if isvalid(self.ScreenRoot) and self.ScreenRoot.Enable and self.CachedSettlement ~= nil then
 			self:RenderSettlement(self.CachedSettlement)
+			if isvalid(self.ChestPopup) and self.ChestPopup.Enable then
+				self:RenderRewardChest(self.CachedSettlement.rewardChest)
+			end
 		end
 	end
 
@@ -231,9 +289,12 @@ script LeagueMatchSettlementUILogic extends Logic
 			resVal.TextGUIRendererComponent.Text = "+" .. tostring(breakdown.resource or 0)
 		end
 
-		local tokenVal = _EntityService:GetEntityByPath("/ui/LeagueMatchSettlementUI/ScreenRoot/Window/PlayerSummary/BreakdownPanel/TokenValue")
-		if isvalid(tokenVal) and tokenVal.TextGUIRendererComponent ~= nil then
-			tokenVal.TextGUIRendererComponent.Text = "+" .. tostring(breakdown.token or 0)
+		-- Expedition tokens are no longer a dungeon reward, so the token score row is retired and hidden.
+		for _, retiredName in ipairs({ "TokenLabel", "TokenValue" }) do
+			local retired = _EntityService:GetEntityByPath("/ui/LeagueMatchSettlementUI/ScreenRoot/Window/PlayerSummary/BreakdownPanel/" .. retiredName)
+			if isvalid(retired) then
+				retired.Enable = false
+			end
 		end
 
 		local rivalVal = _EntityService:GetEntityByPath("/ui/LeagueMatchSettlementUI/ScreenRoot/Window/PlayerSummary/BreakdownPanel/RivalDefeatValue")
@@ -254,7 +315,229 @@ script LeagueMatchSettlementUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnNextButtonClicked()
-		-- Keeps Stage 1 visible until navigation or ACK completion hands screen ownership elsewhere.
+		-- A played match first asks for its one chest pick; Stage 1 stays visible until navigation or ACK completes.
+		local chest = self.CachedSettlement ~= nil and self.CachedSettlement.rewardChest or nil
+		if chest ~= nil and chest.available == true and chest.picked ~= true then
+			self:OpenRewardChestPopup()
+			return
+		end
+		_LeagueSettlementFlowLogic:OnStage1NextClicked()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenRewardChestPopup()
+		-- Shows the three closed chests over the settlement window.
+		self:BindRewardChestReferences()
+		if not isvalid(self.ChestPopup) or self.CachedSettlement == nil then
+			return
+		end
+		self:RenderRewardChest(self.CachedSettlement.rewardChest)
+		self.ChestPopup.Enable = true
+		log("DE-LEAGUE REWARD_CHEST_POPUP_OPEN id=" .. tostring(self.CachedSettlement.settlementId))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideRewardChestPopup()
+		-- Hides the chest popup and drops any pick request correlation for this screen session.
+		self:ClearChestRequest()
+		if isvalid(self.ChestPopup) then
+			self.ChestPopup.Enable = false
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearChestRequest()
+		-- Invalidates the outstanding pick request and its timeout timer.
+		if self.ChestTimerId > 0 then
+			_TimerService:ClearTimer(self.ChestTimerId)
+		end
+		self.ChestTimerId = 0
+		self.PendingChestActionId = ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity ChestChild(integer slot, string childName)
+		-- Resolves one named child of a chest card.
+		local button = self.ChestButtons[slot]
+		if not isvalid(button) then
+			return nil
+		end
+		return button:GetChildByName(childName)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetChestText(Entity entity, string text)
+		-- Writes one text field when the entity carries a text renderer.
+		if isvalid(entity) and entity.TextGUIRendererComponent ~= nil then
+			entity.TextGUIRendererComponent.Text = text
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatAmount(integer amount)
+		-- Formats a reward amount with thousands separators (30000 -> 30,000).
+		local digits = tostring(math.floor(amount or 0))
+		local formatted = digits
+		while true do
+			local replaced, count = string.gsub(formatted, "^(-?%d+)(%d%d%d)", "%1,%2")
+			formatted = replaced
+			if count == 0 then
+				break
+			end
+		end
+		return formatted
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetChestButtonsInteractable(boolean interactable)
+		-- Enables chest clicks only while no pick is committed or in flight.
+		for slot = 1, 3 do
+			local button = self.ChestButtons[slot]
+			if isvalid(button) and button.ButtonComponent ~= nil then
+				button.ButtonComponent.Enable = interactable
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderRewardChest(table chest)
+		-- Renders closed chests before the pick, then the obtained reward and every missed reward after it.
+		local panelPath = self.ChestPopupPath .. "/Panel"
+		local prompt = _EntityService:GetEntityByPath(panelPath .. "/Prompt")
+		local status = _EntityService:GetEntityByPath(panelPath .. "/StatusText")
+		local picked = chest ~= nil and chest.picked == true
+		local count = chest ~= nil and (chest.count or 0) or 0
+		self:SetChestText(prompt, _PresentationCopyCatalogLogic:Text("ui.league.063"))
+		self:SetChestText(_EntityService:GetEntityByPath(panelPath .. "/HeaderBackground/Title"),
+			_PresentationCopyCatalogLogic:Text("ui.league.061"))
+		self:SetChestText(self.ChestConfirmButton, _PresentationCopyCatalogLogic:Text("ui.league.047"))
+		self:SetChestText(status, picked and _PresentationCopyCatalogLogic:Text("ui.league.068") or "")
+		local revealed = {}
+		for _, entry in ipairs(picked and (chest.slots or {}) or {}) do
+			revealed[entry.slot or 0] = entry
+		end
+		for slot = 1, 3 do
+			local button = self.ChestButtons[slot]
+			if isvalid(button) then
+				button.Enable = slot <= count
+				local entry = revealed[slot]
+				local closedIcon = self:ChestChild(slot, "ClosedIcon")
+				local rewardIcon = self:ChestChild(slot, "RewardIcon")
+				local highlight = self:ChestChild(slot, "PickedHighlight")
+				if isvalid(closedIcon) then closedIcon.Enable = entry == nil end
+				if isvalid(highlight) then highlight.Enable = entry ~= nil and entry.picked == true end
+				if isvalid(rewardIcon) then
+					rewardIcon.Enable = entry ~= nil and (entry.iconRuid or "") ~= ""
+					if entry ~= nil and (entry.iconRuid or "") ~= "" and rewardIcon.SpriteGUIRendererComponent ~= nil then
+						rewardIcon.SpriteGUIRendererComponent.ImageRUID = DataRef(entry.iconRuid)
+					end
+				end
+				if entry ~= nil then
+					local label = (entry.labelKey or "") ~= "" and _PresentationCopyCatalogLogic:Text(entry.labelKey)
+						or tostring(entry.itemId or "")
+					self:SetChestText(self:ChestChild(slot, "AmountText"), label .. " " .. self:FormatAmount(entry.amount or 0))
+					self:SetChestText(self:ChestChild(slot, "StateText"), entry.picked == true
+						and _PresentationCopyCatalogLogic:Text("ui.league.064")
+						or _PresentationCopyCatalogLogic:Text("ui.league.065"))
+				else
+					self:SetChestText(self:ChestChild(slot, "AmountText"), _PresentationCopyCatalogLogic:Text("ui.league.062"))
+					self:SetChestText(self:ChestChild(slot, "StateText"), "")
+				end
+			end
+		end
+		self:SetChestButtonsInteractable(not picked and self.PendingChestActionId == "")
+		if isvalid(self.ChestConfirmButton) and self.ChestConfirmButton.ButtonComponent ~= nil then
+			self.ChestConfirmButton.ButtonComponent.Enable = picked
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnChestClicked(integer slot)
+		-- Sends one pick request; the server alone decides and commits what the chest contained.
+		local settlement = self.CachedSettlement
+		local chest = settlement ~= nil and settlement.rewardChest or nil
+		if chest == nil or chest.available ~= true or chest.picked == true or self.PendingChestActionId ~= "" then
+			return
+		end
+		local player = _UserService.LocalPlayer
+		---@type GameRequestBridgeComponent
+		local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+		if bridge == nil then
+			return
+		end
+		self.PendingChestActionId = "league-chest-" .. _UtilLogic:NewGuid()
+		local actionId = self.PendingChestActionId
+		self:SetChestButtonsInteractable(false)
+		self:SetChestText(_EntityService:GetEntityByPath(self.ChestPopupPath .. "/Panel/StatusText"),
+			_PresentationCopyCatalogLogic:Text("ui.league.066"))
+		self.ChestTimerId = _TimerService:SetTimerOnce(function()
+			self:OnChestRequestTimeout(actionId)
+		end, 5.0)
+		_GameRequestBridgeLeagueLogic:RequestPickLeagueRewardChest(bridge, settlement.settlementId or "", slot, actionId)
+		log("DE-LEAGUE REWARD_CHEST_PICK_SENT id=" .. tostring(settlement.settlementId) .. " slot=" .. tostring(slot))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnChestRequestTimeout(string actionId)
+		-- Lets the player retry; a late success is still applied because the server pick is idempotent.
+		if self.PendingChestActionId ~= actionId then
+			return
+		end
+		self.ChestTimerId = 0
+		self.PendingChestActionId = ""
+		self:SetChestText(_EntityService:GetEntityByPath(self.ChestPopupPath .. "/Panel/StatusText"),
+			_PresentationCopyCatalogLogic:Text("ui.league.067"))
+		self:SetChestButtonsInteractable(true)
+		log_warning("DE-LEAGUE REWARD_CHEST_PICK_TIMEOUT actionId=" .. actionId)
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnRewardChestResult(UIPresentationEvent event)
+		-- Applies the server-committed chest result, revealing the obtained and the missed rewards.
+		if event.Topic ~= "REQUEST_RESULT" or event.Action ~= "PickLeagueRewardChest" then
+			return
+		end
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(
+			event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil or (envelope.clientActionId or "") == "" then
+			return
+		end
+		local expected = self.PendingChestActionId == envelope.clientActionId
+		if expected then
+			self:ClearChestRequest()
+		end
+		if envelope.ok ~= true then
+			if expected then
+				log_warning("DE-LEAGUE REWARD_CHEST_PICK_FAILED code=" .. tostring(envelope.code))
+				self:SetChestText(_EntityService:GetEntityByPath(self.ChestPopupPath .. "/Panel/StatusText"),
+					_PresentationCopyCatalogLogic:Text("ui.league.067"))
+				self:SetChestButtonsInteractable(true)
+			end
+			return
+		end
+		local result = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson or "", "PickLeagueRewardChest")
+		local settlement = result ~= nil and result.league ~= nil and result.league.settlement or nil
+		if settlement == nil or settlement.available ~= true or self.CachedSettlement == nil
+			or (settlement.settlementId or "") ~= (self.CachedSettlement.settlementId or "") then
+			return
+		end
+		self.CachedSettlement = settlement
+		_LeagueSettlementFlowLogic:ReplaceSettlement(settlement)
+		self:RenderRewardChest(settlement.rewardChest)
+		local chest = settlement.rewardChest or {}
+		log("DE-LEAGUE REWARD_CHEST_REVEALED id=" .. tostring(settlement.settlementId)
+			.. " picked=" .. tostring(chest.pickedSlot) .. " slots=" .. tostring(#(chest.slots or {})))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnChestConfirmClicked()
+		-- Continues to the standings stage once the chest pick is committed.
+		local chest = self.CachedSettlement ~= nil and self.CachedSettlement.rewardChest or nil
+		if chest == nil or chest.picked ~= true then
+			return
+		end
+		self:HideRewardChestPopup()
 		_LeagueSettlementFlowLogic:OnStage1NextClicked()
 	end
 
@@ -266,6 +549,20 @@ script LeagueMatchSettlementUILogic extends Logic
 			self.NextButtonHandler = nil
 			self.NextButtonEntity = nil
 		end
+		self:ClearChestRequest()
+		for slot, chestHandler in pairs(self.ChestHandlers) do
+			local button = self.ChestButtons[slot]
+			if isvalid(button) and chestHandler ~= nil then
+				button:DisconnectEvent(ButtonClickEvent, chestHandler)
+			end
+		end
+		self.ChestHandlers = {}
+		self.ChestButtons = {}
+		if isvalid(self.ChestConfirmButton) and self.ChestConfirmHandler ~= nil then
+			self.ChestConfirmButton:DisconnectEvent(ButtonClickEvent, self.ChestConfirmHandler)
+		end
+		self.ChestConfirmHandler = nil
+		self.ChestConfirmButton = nil
 	end
 
 end

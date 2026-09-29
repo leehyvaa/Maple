@@ -236,7 +236,8 @@ class ManualClaimRecoveryRegression(unittest.TestCase):
             assertPublicClaim(normal)
             local score=scoreClaim(normal,'claim-original')
             assert(score.resource==60*league_rule('SCORE_RESOURCE_COEFFICIENT'))
-            assert(score.token==3*league_rule('SCORE_TOKEN_COEFFICIENT'))
+            -- Expedition tokens are no longer a dungeon reward; stored token cargo never scores.
+            assert(score.token==0)
             assert(score.rivalDefeat==0,'recovery must preserve the existing projected run metrics')
             assert(#writes==1 and grants==1 and league:GetData().season.currentRound==2)
         """)

@@ -55,7 +55,6 @@ script LeagueProjectionSupportLogic extends Logic
 		local wallet = type(cargo.walletRewards) == "table" and cargo.walletRewards or {}
 		summary.escaped = tostring(run.settlementOutcome or "") == "SUCCESS"
 		summary.resourceAmount = self:ReadNumber(cargo.explorationScore)
-		summary.tokenAmount = self:ReadNumber(wallet.expedition_token)
 		summary.bossDefeated = summary.escaped and tostring(run.winner or "") == "PARTY"
 		local combat = type(run.combat) == "table" and run.combat or {}
 		summary.rivalDefeatCount = self:ReadNumber(combat.rivalDefeatCount)
@@ -80,7 +79,6 @@ script LeagueProjectionSupportLogic extends Logic
 		local reportSummary = type(report.summary) == "table" and report.summary or {}
 		summary.escaped = tostring(reportSummary.outcomeCode or "") == "SUCCESS"
 		summary.resourceAmount = self:ReadNumber(cargo.explorationScore)
-		summary.tokenAmount = self:ReadNumber(wallet.expedition_token)
 		-- The manual path reads run.winner, which is only ever "PARTY" on a successful exit; the auto
 		-- report exposes the same fact as outcomeCode, so both modes score a clear the same way.
 		summary.bossDefeated = summary.escaped
@@ -236,19 +234,26 @@ script LeagueProjectionSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildPlayoffView(table season)
+	method table BuildPlayoffView(table season, table profile)
 		-- Projects the promotion playoff progress and its running score ranking.
 		if season == nil or season.playoff == nil then
-			return { active = false, currentMatch = 0, totalMatches = 0, ranking = {} }
+			return { active = false, currentMatch = 0, totalMatches = 0, playedMatches = 0, ranking = {} }
 		end
 		local playoff = season.playoff
+		local totalMatches = playoff.rounds ~= nil and #playoff.rounds or 0
+		local playedMatches = math.max(0, math.min(totalMatches, (playoff.currentRound or 1) - 1))
 		local ranking = {}
 		for _, row in ipairs(_LeaguePromotionDomainLogic:BuildPlayoffRanking(season)) do
+			local view = _LeagueSettlementProjectionSupportLogic:BuildEntryView(
+				{ teamIndex = row.teamIndex, teamId = row.teamId }, season, profile)
 			table.insert(ranking, { rank = row.rank, teamId = row.teamId, teamNameId = row.teamNameId,
-				isPlayer = row.isPlayer, score = row.score })
+				isPlayer = row.isPlayer, score = row.score, displayName = view ~= nil and view.displayName or "",
+				emblemId = view ~= nil and view.emblemId or "", played = playedMatches })
 		end
+		local tier = _LeagueCatalogLogic:GetTier(season.tierId or "")
 		return { active = season.phase == "PLAYOFF", currentMatch = playoff.currentRound or 1,
-			totalMatches = playoff.rounds ~= nil and #playoff.rounds or 0, ranking = ranking }
+			totalMatches = totalMatches, playedMatches = playedMatches,
+			promoteSlots = tier ~= nil and (tier.playoffPromoteSlots or 0) or 0, ranking = ranking }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -294,7 +299,9 @@ script LeagueProjectionSupportLogic extends Logic
 			pendingMatchOpen = data.pendingMatch ~= nil and data.pendingMatch.active == true,
 			lastMatch = self:BuildLastMatchView(season),
 			settlement = _LeagueSettlementProjectionSupportLogic:BuildSettlementView(data, profile),
-			playoff = self:BuildPlayoffView(season),
+			playoff = self:BuildPlayoffView(season, profile),
+			-- Playoff rounds are earned by the regular season and never spend a league pass.
+			ticketRequired = not (season ~= nil and season.phase == "PLAYOFF"),
 			seasonHistory = self:BuildSeasonHistoryView(data),
 			themes = tier ~= nil and _LeagueDungeonSelectionPolicyLogic:ListTierThemes(tier.dungeonGrade) or {},
 			promoteDirectRank = tier ~= nil and tier.promoteDirectRank or 0,

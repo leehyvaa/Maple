@@ -17,6 +17,12 @@ script LeagueSettlementFlowLogic extends Logic
 	property table StagePorts = nil
 
 	@ExecSpace("ClientOnly")
+	property table RewardPresenters = nil
+
+	@ExecSpace("ClientOnly")
+	property boolean PresentingReward = false
+
+	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Confirms league settlement flow coordinator ready on client.
 		log("DE-LEAGUE SETTLEMENT_FLOW_READY")
@@ -66,6 +72,19 @@ script LeagueSettlementFlowLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ReplaceSettlement(table settlement)
+		-- Adopts the server's refreshed settlement (e.g. after a chest pick) so later stages show the revealed chest.
+		if self.ActiveFlow == nil or settlement == nil
+			or (settlement.settlementId or "") ~= self.ActiveFlow.settlementId then
+			return
+		end
+		self.ActiveFlow.settlement = settlement
+		if self.ActiveFlow.league ~= nil then
+			self.ActiveFlow.league.settlement = settlement
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OnStage1NextClicked()
 		-- Transitions from Stage 1 match settlement to Stage 2 standings transition modal.
 		if self.ActiveFlow == nil or self.ActiveFlow.settlement == nil then
@@ -73,8 +92,12 @@ script LeagueSettlementFlowLogic extends Logic
 		end
 
 		local settlement = self.ActiveFlow.settlement
-		-- Playoff matches have no regular-standings transition; proceed directly to ACK
-		if settlement.standingsTransition == nil or settlement.standingsTransition.available ~= true then
+		-- Regular rounds show the standings transition; playoff rounds show the playoff table on the same
+		-- screen. Only a settlement with neither goes straight to ACK.
+		local hasStandings = settlement.standingsTransition ~= nil and settlement.standingsTransition.available == true
+		local hasPlayoffBoard = settlement.playoffBoard ~= nil and settlement.playoffBoard.available == true
+			and settlement.playoffBoard.variant == "ROUND"
+		if not hasStandings and not hasPlayoffBoard then
 			self:RequestSettlementAck("STAGE1")
 			return
 		end
@@ -127,6 +150,8 @@ script LeagueSettlementFlowLogic extends Logic
 		self.ActiveFlow = nil
 		self.AckReturnStage = ""
 		self.StagePorts = nil
+		self.RewardPresenters = nil
+		self.PresentingReward = false
 	end
 
 	@ExecSpace("ClientOnly")
@@ -167,6 +192,89 @@ script LeagueSettlementFlowLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string BuildRewardItemText(table items)
+		-- Joins one delivered reward's items into "name xN" pairs using the shared item copy keys.
+		local parts = {}
+		for _, item in ipairs(items or {}) do
+			local itemId = tostring(item.itemId or "")
+			local key = itemId == "gold" and "ui.runhistory.gold" or ("ui.growthitem." .. itemId .. ".name")
+			table.insert(parts, _PresentationCopyCatalogLogic:Text(key) .. " x" .. tostring(item.amount or 0))
+		end
+		return table.concat(parts, ", ")
+	end
+
+	@ExecSpace("ClientOnly")
+	method table DecodeSeasonRewards(string payloadJson)
+		-- Extracts the season rewards the server paid in this ACK commit; empty when none were due.
+		local result = _UIPresentationEventBusLogic:DecodeObject(payloadJson, "AcknowledgeLeagueSettlement")
+		local rewards = result ~= nil and result.league ~= nil and result.league.seasonRewards or nil
+		if type(rewards) ~= "table" then
+			return {}
+		end
+		return rewards
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowSeasonRewardToast(table rewards)
+		-- Fallback announcement when no reward popup can be shown (e.g. a playoff final with no standings screen).
+		for _, reward in ipairs(rewards or {}) do
+			local titleKey = "ui.league.069"
+			local text = _PresentationCopyCatalogLogic:Text(titleKey) .. "\n" .. self:BuildRewardItemText(reward.items)
+			_ToastPresenterLogic:ShowText(text, {}, "INFO", "league", 4.0)
+			log("DE-LEAGUE SEASON_REWARD_TOAST kind=" .. tostring(reward.kind) .. " tier=" .. tostring(reward.tierId)
+				.. " rank=" .. tostring(reward.rank) .. " items=" .. tostring(#(reward.items or {})))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RegisterRewardPresenter(string stage, any presenter)
+		-- Binds a stage's after-ACK presentation as a port: presenter(rewards, onClosed) returns true when it takes
+		-- over (reward popup and/or the playoff table) and calls onClosed when done; false lets the flow finish.
+		if self.RewardPresenters == nil then self.RewardPresenters = {} end
+		self.RewardPresenters[stage] = presenter
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean PresentSeasonRewards(string stage, table rewards, any onClosed)
+		-- Hands the ACK result to the owning stage's presenter; the caller falls back to a toast on false.
+		local presenter = self.RewardPresenters ~= nil and self.RewardPresenters[stage] or nil
+		if presenter == nil then
+			return false
+		end
+		return presenter(rewards, onClosed) == true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CancelRewardPresentation()
+		-- Releases the back/home lock when the presenting screen is torn down before its confirm.
+		if self.PresentingReward then
+			log_warning("DE-LEAGUE REWARD_PRESENTATION_CANCELLED")
+		end
+		self.PresentingReward = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FinishAcknowledgedFlow(string finishedSettlementId, any onFinished, string returnAction)
+		-- Closes every stage and returns to the caller's screen once the ACK (and any reward popup) is done.
+		self.PresentingReward = false
+		for _, port in pairs(self.StagePorts or {}) do
+			if port.close ~= nil then port.close() end
+		end
+
+		if onFinished ~= nil then
+			onFinished()
+		end
+		if returnAction ~= "" then
+			log("DE-LEAGUE SETTLEMENT_RETURN action=" .. returnAction
+				.. " id=" .. tostring(finishedSettlementId))
+			_UIScreenStateLogic:Navigate(returnAction, "")
+		elseif onFinished == nil then
+			log("DE-LEAGUE SETTLEMENT_DEFAULT_RETURN id=" .. tostring(finishedSettlementId))
+			_UIScreenStateLogic:Navigate("OPEN_LEAGUE_ENTRY", "")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnLeagueSettlementAckResult(UIPresentationEvent event)
 		-- Handles ACK request response asynchronously from the server.
@@ -193,25 +301,26 @@ script LeagueSettlementFlowLogic extends Logic
 		local finishedSettlementId = self.ActiveFlow ~= nil and self.ActiveFlow.settlementId or ""
 		local onFinished = self.ActiveFlow ~= nil and self.ActiveFlow.onFinished or nil
 		local returnAction = self.ActiveFlow ~= nil and tostring(self.ActiveFlow.returnAction or "") or ""
+		local ackStage = self.AckReturnStage
 		log("DE-LEAGUE SETTLEMENT_ACK_CONFIRMED id=" .. tostring(finishedSettlementId))
 		self.ActiveFlow = nil
 		self.AckReturnStage = ""
 
-		for _, port in pairs(self.StagePorts or {}) do
-			if port.close ~= nil then port.close() end
+		-- Paid season rewards get the stage's obtained popup and a freshly opened playoff gets its table; the flow
+		-- finishes only after the stage confirms. A stage that shows neither leaves rewards to the toast.
+		local rewards = self:DecodeSeasonRewards(envelope.payloadJson or "")
+		self.PresentingReward = true
+		local presented = self:PresentSeasonRewards(ackStage, rewards, function()
+			self:FinishAcknowledgedFlow(finishedSettlementId, onFinished, returnAction)
+		end)
+		if presented then
+			return
 		end
-
-		if onFinished ~= nil then
-			onFinished()
+		self.PresentingReward = false
+		if #rewards > 0 then
+			self:ShowSeasonRewardToast(rewards)
 		end
-		if returnAction ~= "" then
-			log("DE-LEAGUE SETTLEMENT_RETURN action=" .. returnAction
-				.. " id=" .. tostring(finishedSettlementId))
-			_UIScreenStateLogic:Navigate(returnAction, "")
-		elseif onFinished == nil then
-			log("DE-LEAGUE SETTLEMENT_DEFAULT_RETURN id=" .. tostring(finishedSettlementId))
-			_UIScreenStateLogic:Navigate("OPEN_LEAGUE_ENTRY", "")
-		end
+		self:FinishAcknowledgedFlow(finishedSettlementId, onFinished, returnAction)
 	end
 
 	@ExecSpace("ClientOnly")

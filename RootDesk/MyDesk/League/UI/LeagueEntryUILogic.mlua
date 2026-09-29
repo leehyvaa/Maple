@@ -603,11 +603,15 @@ script LeagueEntryUILogic extends Logic
 		for _, themeId in ipairs(league.themes or {}) do
 			table.insert(themes, _PresentationCopyCatalogLogic:ContentText("league_theme", themeId, themeId))
 		end
+		local passLabel = _PresentationCopyCatalogLogic:Text("ui.league.034")
+			.. " " .. tostring(league.ticket ~= nil and league.ticket.balance or 0)
+		if league.ticketRequired == false then
+			passLabel = _PresentationCopyCatalogLogic:Text("ui.league.079")
+		end
 		self.InfoText.Text = tierName .. " · " .. _PresentationCopyCatalogLogic:Text("ui.league.032")
 			.. " " .. roundLabel .. " · " .. _PresentationCopyCatalogLogic:Text("ui.league.033")
 			.. " " .. table.concat(themes, ", ")
-			.. " · " .. _PresentationCopyCatalogLogic:Text("ui.league.034")
-			.. " " .. tostring(league.ticket ~= nil and league.ticket.balance or 0)
+			.. " · " .. passLabel
 	end
 
 	@ExecSpace("ClientOnly")

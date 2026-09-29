@@ -79,10 +79,22 @@ script LeagueApplicationSupportLogic extends Logic
 			domains.league:Store(data)
 			return self:Failure(completion.code)
 		end
+		-- The regular-season rank reward belongs to the regular rounds, so it is queued the moment they end --
+		-- in this same League write -- even when a playoff follows. The settlement ACK pays it.
+		if pending.phase ~= "PLAYOFF" and season.phase ~= "REGULAR" then
+			_LeagueSeasonRewardDomainLogic:EnqueueRegularSeasonReward(data, season)
+		end
 		data.lastSettledRunId = runId or ""
 		data.lastSettledActionId = clientActionId or ""
 		local settlementId = "S" .. tostring(season.seasonIndex or 1) .. ":" .. tostring(pending.phase or "REGULAR")
 			.. ":R" .. tostring(applied.roundIndex or 1)
+		-- A played match earns one chest pick; the contents are fixed now and stored with the settlement.
+		-- An abandoned entry (forfeit) scores zero and earns no chest, so leaving cannot farm rewards.
+		local forfeited = string.sub(tostring(runId or ""), 1, 8) == "forfeit:"
+		local rewardChest = nil
+		if not forfeited then
+			rewardChest = _LeagueRewardChestDomainLogic:Roll()
+		end
 		local settlement = {
 			active = true,
 			schemaVersion = 1,
@@ -97,7 +109,9 @@ script LeagueApplicationSupportLogic extends Logic
 			beforeStandings = applied.beforeStandings or {},
 			afterStandings = applied.afterStandings or {},
 			postSettlementPhase = season.phase or "REGULAR",
+			regularFinalRank = season.finalRank or 0,
 			playerScoreBreakdown = scoreBreakdown,
+			rewardChest = rewardChest,
 			outcome = season.outcome ~= nil and {
 				classification = season.outcome.classification or "STAYED",
 				rank = season.outcome.rank or 0,
@@ -112,7 +126,8 @@ script LeagueApplicationSupportLogic extends Logic
 			.. " mode=" .. self:ResolveProgressMode(pending)
 			.. " phase=" .. tostring(pending.phase) .. " score=" .. tostring(score)
 			.. " placement=" .. tostring(season.lastMatch ~= nil and season.lastMatch.placement or 0)
-			.. " settlementId=" .. tostring(settlementId))
+			.. " settlementId=" .. tostring(settlementId)
+			.. " rewardChests=" .. tostring(rewardChest ~= nil and #rewardChest.slots or 0))
 		return { ok = true, code = "OK", league = view }
 	end
 

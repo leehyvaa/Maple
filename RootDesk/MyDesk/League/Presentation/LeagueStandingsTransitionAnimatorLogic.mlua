@@ -82,7 +82,9 @@ script LeagueStandingsTransitionAnimatorLogic extends Logic
 					gainedPerformance = data.gainedPerformance or 0,
 					rankDelta = data.rankDelta or 0,
 					isPlayer = data.isPlayer == true,
-					matchGroup = data.matchGroup or "NONE"
+					matchGroup = data.matchGroup or "NONE",
+					-- A fixed label (e.g. playoff "2/3") replaces the rolling points column when supplied.
+					pointsLabel = data.pointsLabel
 				}
 				table.insert(self.RowBindings, binding)
 				self:ApplyInitialRowState(binding, tierConfig)
@@ -121,7 +123,7 @@ script LeagueStandingsTransitionAnimatorLogic extends Logic
 		-- Rank text (beforeRank)
 		local rankText = entity:GetChildByName("RankText")
 		if isvalid(rankText) and rankText.TextGUIRendererComponent ~= nil then
-			local rankUnit = _PresentationCopyCatalogLogic:Text("ui.league.044")
+			local rankUnit = _PresentationCopyCatalogLogic:Text("ui.league.035")
 			rankText.TextGUIRendererComponent.Text = tostring(b.beforeRank) .. rankUnit
 			rankText.TextGUIRendererComponent.FontColor = b.beforeRank == 1
 				and Color(1.0, 0.84, 0.0, 1.0) or Color(0.2, 0.15, 0.1, 1.0)
@@ -155,7 +157,8 @@ script LeagueStandingsTransitionAnimatorLogic extends Logic
 		-- Points
 		local pointsText = entity:GetChildByName("PointsText")
 		if isvalid(pointsText) and pointsText.TextGUIRendererComponent ~= nil then
-			pointsText.TextGUIRendererComponent.Text = tostring(b.beforePoints) .. "P"
+			pointsText.TextGUIRendererComponent.Text = b.pointsLabel ~= nil and tostring(b.pointsLabel)
+				or (tostring(b.beforePoints) .. "P")
 		end
 
 		-- Points Gain
@@ -237,7 +240,7 @@ script LeagueStandingsTransitionAnimatorLogic extends Logic
 				end
 
 				local pointsText = entity:GetChildByName("PointsText")
-				if isvalid(pointsText) and pointsText.TextGUIRendererComponent ~= nil then
+				if isvalid(pointsText) and pointsText.TextGUIRendererComponent ~= nil and b.pointsLabel == nil then
 					_UIMotionLogic:CountUp(pointsText.TextGUIRendererComponent, b.beforePoints, b.afterPoints, 1.2, {
 						suffix = "P"
 					})
@@ -331,7 +334,7 @@ script LeagueStandingsTransitionAnimatorLogic extends Logic
 				-- Final Rank Text
 				local rankText = entity:GetChildByName("RankText")
 				if isvalid(rankText) and rankText.TextGUIRendererComponent ~= nil then
-					local rankUnit = _PresentationCopyCatalogLogic:Text("ui.league.044")
+					local rankUnit = _PresentationCopyCatalogLogic:Text("ui.league.035")
 					rankText.TextGUIRendererComponent.Text = tostring(b.afterRank) .. rankUnit
 					rankText.TextGUIRendererComponent.FontColor = b.afterRank == 1
 						and Color(1.0, 0.84, 0.0, 1.0) or Color(0.2, 0.15, 0.1, 1.0)
@@ -341,7 +344,8 @@ script LeagueStandingsTransitionAnimatorLogic extends Logic
 				local pointsText = entity:GetChildByName("PointsText")
 				if isvalid(pointsText) and pointsText.TextGUIRendererComponent ~= nil then
 					_UIMotionLogic:CancelCountUp(pointsText.TextGUIRendererComponent)
-					pointsText.TextGUIRendererComponent.Text = tostring(b.afterPoints) .. "P"
+					pointsText.TextGUIRendererComponent.Text = b.pointsLabel ~= nil and tostring(b.pointsLabel)
+						or (tostring(b.afterPoints) .. "P")
 				end
 
 				local perfText = entity:GetChildByName("PerformanceText")

@@ -17,6 +17,30 @@ script LeagueStandingsTransitionUILogic extends Logic
 	property any ActionButtonHandler = nil
 
 	@ExecSpace("ClientOnly")
+	property any PopupConfirmEntity = nil
+
+	@ExecSpace("ClientOnly")
+	property any PopupConfirmHandler = nil
+
+	@ExecSpace("ClientOnly")
+	property any PopupOnClosed = nil
+
+	@ExecSpace("ClientOnly")
+	property integer PopupFinishTimerId = 0
+
+	@ExecSpace("ClientOnly")
+	property string BasePath = "/ui/LeagueStandingsTransitionUI/ScreenRoot"
+
+	@ExecSpace("ClientOnly")
+	property string BoardMode = ""
+
+	@ExecSpace("ClientOnly")
+	property any BoardFinish = nil
+
+	@ExecSpace("ClientOnly")
+	property table ActiveZones = nil
+
+	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Binds UI entity references on startup.
 		self:BindEntityReferences()
@@ -53,6 +77,17 @@ script LeagueStandingsTransitionUILogic extends Logic
 			end)
 		end
 		_LeagueSettlementFlowLogic:RegisterStage("STAGE2", self.ActionButtonEntity, function() self:Close() end)
+
+		local confirm = _EntityService:GetEntityByPath(self.BasePath .. "/SeasonRewardPopup/Panel/ConfirmButton")
+		if isvalid(confirm) and self.PopupConfirmHandler == nil then
+			self.PopupConfirmEntity = confirm
+			self.PopupConfirmHandler = confirm:ConnectEvent(ButtonClickEvent, function()
+				self:OnSeasonRewardConfirmClicked()
+			end)
+		end
+		_LeagueSettlementFlowLogic:RegisterRewardPresenter("STAGE2", function(rewards, onClosed)
+			return self:PresentAfterAck(rewards, onClosed)
+		end)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -77,15 +112,8 @@ script LeagueStandingsTransitionUILogic extends Logic
 
 		local settlement = payload.settlement
 		self.CachedSettlement = settlement
-
-		-- Header and Subtitle
-		local tierName = _PresentationCopyCatalogLogic:ContentText("league_tier", settlement.tierId or "", tostring(settlement.tierId or ""))
-		local sub = _EntityService:GetEntityByPath("/ui/LeagueStandingsTransitionUI/ScreenRoot/Window/TierSeasonText")
-		if isvalid(sub) and sub.TextGUIRendererComponent ~= nil then
-			local roundText = _PresentationCopyCatalogLogic:Text("ui.league.032")
-			local transitionText = _PresentationCopyCatalogLogic:Text("ui.league.048")
-			sub.TextGUIRendererComponent.Text = tierName .. " · " .. tostring(settlement.seasonIndex or 1) .. " " .. roundText .. " " .. transitionText
-		end
+		self.BoardMode = ""
+		self.BoardFinish = nil
 
 		-- Set initial ActionButton & Status text
 		if isvalid(self.ActionButtonEntity) and self.ActionButtonEntity.ButtonComponent ~= nil then
@@ -93,9 +121,31 @@ script LeagueStandingsTransitionUILogic extends Logic
 		end
 		self:SetActionButtonText(_PresentationCopyCatalogLogic:Text("ui.league.052"))
 		self:SetStatusText(_PresentationCopyCatalogLogic:Text("ui.league.048"))
+		self:HideSeasonRewardPopup()
 
-		-- Prepare and play animator
+		-- A playoff round replays the playoff table (score gain, then rank shift) on this same screen.
+		local board = settlement.playoffBoard
+		if settlement.phase == "PLAYOFF" and board ~= nil and board.available == true and board.variant == "ROUND" then
+			self.BoardMode = "ROUND"
+			self:RenderSeasonRewardStrip(nil)
+			self:ApplyBoardChrome(board)
+			self.ActiveZones = self:BuildBoardZones(board)
+			_LeagueStandingsTransitionAnimatorLogic:Prepare(self.RowEntities, self:BuildBoardRows(board), self.ActiveZones)
+			self:SetRowBadgesVisible(false)
+			self.ScreenRoot.Enable = true
+			_LeagueStandingsTransitionAnimatorLogic:PlayAnimation(self.ActiveZones, function()
+				self:OnAnimationFinished()
+			end)
+			log("DE-LEAGUE PLAYOFF_BOARD_ROUND match=" .. tostring(board.matchIndex) .. "/" .. tostring(board.totalMatches)
+				.. " finished=" .. tostring(board.finished) .. " promoted=" .. tostring(board.promoted))
+			return
+		end
+
+		self:ApplyRegularChrome(settlement)
+		self:RenderSeasonRewardStrip(settlement)
+		self.ActiveZones = settlement.standingsTransition
 		_LeagueStandingsTransitionAnimatorLogic:Prepare(self.RowEntities, settlement.transitionRows, settlement.standingsTransition)
+		self:SetRowBadgesVisible(true)
 		self.ScreenRoot.Enable = true
 
 		_LeagueStandingsTransitionAnimatorLogic:PlayAnimation(settlement.standingsTransition, function()
@@ -104,24 +154,163 @@ script LeagueStandingsTransitionUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method Entity FindWindowChild(string relativePath)
+		-- Resolves one entity under the transition window by its relative path.
+		return _EntityService:GetEntityByPath(self.BasePath .. "/Window/" .. relativePath)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetEntityText(string relativePath, string value)
+		-- Writes a label under the transition window when that entity carries a text renderer.
+		self:SetText(self:FindWindowChild(relativePath), value)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetRowBadgesVisible(boolean visible)
+		-- The per-round match badge only means something in the regular round-robin; the playoff hides it.
+		local header = self:FindWindowChild("StandingsPanel/HeaderGroup")
+		if isvalid(header) then
+			header.Enable = visible
+		end
+		for _, row in pairs(self.RowEntities or {}) do
+			local badge = isvalid(row) and row:GetChildByName("MatchGroupBadge") or nil
+			if isvalid(badge) then
+				badge.Enable = visible
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyRegularChrome(table settlement)
+		-- Restores the regular standings headings: round subtitle and the points / exploration score columns.
+		local tierName = _PresentationCopyCatalogLogic:ContentText("league_tier", settlement.tierId or "", tostring(settlement.tierId or ""))
+		self:SetEntityText("TierSeasonText", tierName .. " · " .. tostring(settlement.roundIndex or 1) .. " "
+			.. _PresentationCopyCatalogLogic:Text("ui.league.032") .. " " .. _PresentationCopyCatalogLogic:Text("ui.league.048"))
+		self:SetEntityText("StandingsPanel/HeaderPoints", _PresentationCopyCatalogLogic:Text("ui.league.031"))
+		self:SetEntityText("StandingsPanel/HeaderPerformance", _PresentationCopyCatalogLogic:Text("ui.league.044"))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyBoardChrome(table board)
+		-- Relabels the table for the playoff race: matches played and the running total score.
+		local settlement = self.CachedSettlement
+		local tierName = _PresentationCopyCatalogLogic:ContentText("league_tier", settlement.tierId or "", tostring(settlement.tierId or ""))
+		local progress = board.variant == "INTRO" and _PresentationCopyCatalogLogic:Text("ui.league.076")
+			or (tostring(board.matchIndex or 1) .. "/" .. tostring(board.totalMatches or 0))
+		self:SetEntityText("TierSeasonText", tierName .. " · " .. _PresentationCopyCatalogLogic:Text("ui.league.004")
+			.. " " .. progress)
+		self:SetEntityText("StandingsPanel/HeaderPoints", _PresentationCopyCatalogLogic:Text("ui.league.074"))
+		self:SetEntityText("StandingsPanel/HeaderPerformance", _PresentationCopyCatalogLogic:Text("ui.league.075"))
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildBoardZones(table board)
+		-- Only the promotion slots are marked; the playoff has no playoff band and no relegation.
+		return { promoteDirectRank = board.promoteSlots or 0, playoffFromRank = 0, playoffToRank = 0,
+			relegateFromRank = 0, hasRelegation = false }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildBoardRows(table board)
+		-- Maps the server playoff rows onto the animator's row contract; the points column shows matches played.
+		local played = tostring(board.playedMatches or 0) .. "/" .. tostring(board.totalMatches or 0)
+		local rows = {}
+		for _, row in ipairs(board.rows or {}) do
+			table.insert(rows, { teamIndex = row.teamIndex, teamId = row.teamId, teamNameId = row.teamNameId,
+				displayName = row.displayName, emblemId = row.emblemId, isPlayer = row.isPlayer == true,
+				beforeRank = row.beforeRank, afterRank = row.afterRank, rankDelta = row.rankDelta or 0,
+				beforePoints = 0, afterPoints = 0, gainedPoints = 0,
+				beforePerformance = row.beforeScore or 0, afterPerformance = row.afterScore or 0,
+				gainedPerformance = row.gainedScore or 0, matchGroup = "NONE", pointsLabel = played })
+		end
+		return rows
+	end
+
+	@ExecSpace("ClientOnly")
+	method string BuildBoardStatus(table board)
+		-- The playoff footer: the final verdict once the last match is in, otherwise the promotion rule.
+		if board.finished == true then
+			return _PresentationCopyCatalogLogic:Text(board.promoted == true and "ui.league.077" or "ui.league.078")
+		end
+		local rule = (string.gsub(_PresentationCopyCatalogLogic:Text("ui.league.073"), "{n}",
+			tostring(board.promoteSlots or 0)))
+		return rule .. " · " .. _PresentationCopyCatalogLogic:Text("ui.league.079")
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean PresentAfterAck(table rewards, any onClosed)
+		-- Runs what follows a confirmed settlement on this screen: the reward popup for paid season rewards, then
+		-- the playoff table when this settlement just opened the playoff. False means nothing to show.
+		local continueFlow = function()
+			if not self:EnterPlayoffIntro(onClosed) then
+				onClosed()
+			end
+		end
+		if #(rewards or {}) > 0 and self:ShowSeasonRewardPopup(rewards, continueFlow) then
+			return true
+		end
+		return self:EnterPlayoffIntro(onClosed)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean EnterPlayoffIntro(any onClosed)
+		-- Swaps the finished regular table for the qualified playoff field (seeded by final rank) and waits for
+		-- the player's confirm before the flow returns home.
+		local settlement = self.CachedSettlement
+		local board = settlement ~= nil and settlement.playoffBoard or nil
+		if not isvalid(self.ScreenRoot) or not self.ScreenRoot.Enable or board == nil or board.available ~= true
+			or board.variant ~= "INTRO" then
+			return false
+		end
+		self.BoardMode = "INTRO"
+		self.BoardFinish = onClosed
+		self:RenderSeasonRewardStrip(nil)
+		self:ApplyBoardChrome(board)
+		self.ActiveZones = self:BuildBoardZones(board)
+		_LeagueStandingsTransitionAnimatorLogic:Prepare(self.RowEntities, self:BuildBoardRows(board), self.ActiveZones)
+		_LeagueStandingsTransitionAnimatorLogic:SnapToFinal(self.ActiveZones)
+		self:SetRowBadgesVisible(false)
+		if isvalid(self.ActionButtonEntity) and self.ActionButtonEntity.ButtonComponent ~= nil then
+			self.ActionButtonEntity.ButtonComponent.Enable = true
+		end
+		self:SetActionButtonText(_PresentationCopyCatalogLogic:Text("ui.league.047"))
+		self:SetStatusText(self:BuildBoardStatus(board))
+		self:SetDismissEnabled(false)
+		local panel = self:FindWindowChild("StandingsPanel")
+		if isvalid(panel) then
+			_UIMotionLogic:PlayTuned(panel, "PANEL_SETTLE", { channels = "SCALE" })
+		end
+		log("DE-LEAGUE PLAYOFF_BOARD_INTRO teams=" .. tostring(#(board.rows or {}))
+			.. " matches=" .. tostring(board.totalMatches) .. " promote=" .. tostring(board.promoteSlots))
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
 	method void RefreshLocalizedView()
 		-- Re-renders localized headers and button states on locale update.
 		if isvalid(self.ScreenRoot) and self.ScreenRoot.Enable and self.CachedSettlement ~= nil then
 			local settlement = self.CachedSettlement
-			local tierName = _PresentationCopyCatalogLogic:ContentText("league_tier", settlement.tierId or "", tostring(settlement.tierId or ""))
-			local sub = _EntityService:GetEntityByPath("/ui/LeagueStandingsTransitionUI/ScreenRoot/Window/TierSeasonText")
-			if isvalid(sub) and sub.TextGUIRendererComponent ~= nil then
-				local roundText = _PresentationCopyCatalogLogic:Text("ui.league.032")
-				local transitionText = _PresentationCopyCatalogLogic:Text("ui.league.048")
-				sub.TextGUIRendererComponent.Text = tierName .. " · " .. tostring(settlement.seasonIndex or 1) .. " " .. roundText .. " " .. transitionText
+			if self.BoardMode ~= "" and settlement.playoffBoard ~= nil then
+				-- The playoff table keeps its own headings and footer.
+				self:ApplyBoardChrome(settlement.playoffBoard)
+				if self.BoardMode == "INTRO" or _LeagueStandingsTransitionAnimatorLogic.AnimState == "DONE" then
+					self:SetActionButtonText(_PresentationCopyCatalogLogic:Text("ui.league.047"))
+					self:SetStatusText(self:BuildBoardStatus(settlement.playoffBoard))
+				else
+					self:SetActionButtonText(_PresentationCopyCatalogLogic:Text("ui.league.052"))
+					self:SetStatusText(_PresentationCopyCatalogLogic:Text("ui.league.048"))
+				end
+				return
 			end
+			self:ApplyRegularChrome(settlement)
 			if _LeagueStandingsTransitionAnimatorLogic.AnimState == "DONE" then
-				self:SetActionButtonText(_PresentationCopyCatalogLogic:Text("ui.league.047"))
+				self:SetActionButtonText(self:ResolveConfirmText())
 				self:SetStatusText(_PresentationCopyCatalogLogic:Text("ui.league.043"))
 			else
 				self:SetActionButtonText(_PresentationCopyCatalogLogic:Text("ui.league.052"))
 				self:SetStatusText(_PresentationCopyCatalogLogic:Text("ui.league.048"))
 			end
+			self:RenderSeasonRewardStrip(settlement)
 		end
 	end
 
@@ -146,6 +335,15 @@ script LeagueStandingsTransitionUILogic extends Logic
 	method void Close()
 		-- Cancels active animator and hides the Stage 2 standings transition screen.
 		_LeagueStandingsTransitionAnimatorLogic:Cancel()
+		-- Torn down before its confirm (another route took the screen): release the flow's back/home lock.
+		if self.PopupOnClosed ~= nil or self.BoardFinish ~= nil then
+			_LeagueSettlementFlowLogic:CancelRewardPresentation()
+		end
+		self.PopupOnClosed = nil
+		self.BoardFinish = nil
+		self.BoardMode = ""
+		self:HideSeasonRewardPopup()
+		self:SetDismissEnabled(true)
 		if isvalid(self.ActionButtonEntity) and self.ActionButtonEntity.ButtonComponent ~= nil then
 			self.ActionButtonEntity.ButtonComponent.Enable = true
 		end
@@ -175,15 +373,241 @@ script LeagueStandingsTransitionUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnAnimationFinished()
 		-- Switches button state from skip to confirm once transition completes.
-		self:SetActionButtonText(_PresentationCopyCatalogLogic:Text("ui.league.047"))
+		local board = self.CachedSettlement ~= nil and self.CachedSettlement.playoffBoard or nil
+		if self.BoardMode == "ROUND" and board ~= nil then
+			self:SetActionButtonText(_PresentationCopyCatalogLogic:Text("ui.league.047"))
+			self:SetStatusText(self:BuildBoardStatus(board))
+			return
+		end
+		self:SetActionButtonText(self:ResolveConfirmText())
 		self:SetStatusText(_PresentationCopyCatalogLogic:Text("ui.league.043"))
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean HasSeasonReward()
+		-- True when this settlement closes the season and the server previewed a rank reward for it.
+		local reward = self.CachedSettlement ~= nil and self.CachedSettlement.seasonReward or nil
+		return reward ~= nil and reward.available == true and type(reward.items) == "table" and #reward.items > 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ResolveConfirmText()
+		-- A season-final settlement confirms by claiming its reward; every other one is a plain confirm.
+		if self:HasSeasonReward() then
+			return _PresentationCopyCatalogLogic:Text("ui.league.070")
+		end
+		return _PresentationCopyCatalogLogic:Text("ui.league.047")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatAmount(integer amount)
+		-- Formats a reward count as "x1,234" so meso and stone counts read the same way.
+		local digits = tostring(math.max(0, math.floor(amount or 0)))
+		local grouped = digits
+		while true do
+			local replaced, count = string.gsub(grouped, "^(%d+)(%d%d%d)", "%1,%2")
+			grouped = replaced
+			if count == 0 then
+				break
+			end
+		end
+		return "x" .. grouped
+	end
+
+	@ExecSpace("ClientOnly")
+	method string BuildRewardDetail(string tierId, integer rank)
+		-- "Silver · 3rd" style line naming whose final rank the reward belongs to.
+		local tierName = _PresentationCopyCatalogLogic:ContentText("league_tier", tierId or "", tostring(tierId or ""))
+		return tierName .. " · " .. tostring(rank or 0) .. _PresentationCopyCatalogLogic:Text("ui.league.035")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyIcon(Entity icon, string ruid)
+		-- Shows an item icon only when the server resolved an authored image for it.
+		if not isvalid(icon) then
+			return
+		end
+		local hasIcon = ruid ~= nil and ruid ~= ""
+		if hasIcon and icon.SpriteGUIRendererComponent ~= nil then
+			icon.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid)
+		end
+		icon.Enable = hasIcon
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetText(Entity entity, string value)
+		-- Writes a label when the entity carries a text renderer.
+		if isvalid(entity) and entity.TextGUIRendererComponent ~= nil then
+			entity.TextGUIRendererComponent.Text = value
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderSeasonRewardStrip(table settlement)
+		-- Fills the bottom strip with the previewed season reward, or hides it for ordinary rounds.
+		local strip = _EntityService:GetEntityByPath(self.BasePath .. "/Window/SeasonRewardStrip")
+		if not isvalid(strip) then
+			return
+		end
+		if settlement == nil or not self:HasSeasonReward() then
+			strip.Enable = false
+			return
+		end
+		local reward = settlement.seasonReward
+		self:SetText(strip:GetChildByName("Title"), _PresentationCopyCatalogLogic:Text("ui.league.071"))
+		self:SetText(strip:GetChildByName("Detail"), self:BuildRewardDetail(reward.tierId, reward.rank))
+		for index = 1, 3 do
+			local slot = strip:GetChildByName("Slot" .. tostring(index))
+			local item = reward.items[index]
+			if isvalid(slot) then
+				slot.Enable = item ~= nil
+				if item ~= nil then
+					local frame = slot:GetChildByName("Frame")
+					self:ApplyIcon(isvalid(frame) and frame:GetChildByName("Icon") or nil, item.iconRuid)
+					self:SetText(slot:GetChildByName("Amount"), self:FormatAmount(item.amount))
+				end
+			end
+		end
+		strip.Enable = true
+		log("DE-LEAGUE SEASON_REWARD_STRIP tier=" .. tostring(reward.tierId) .. " rank=" .. tostring(reward.rank)
+			.. " items=" .. tostring(#reward.items))
+	end
+
+	@ExecSpace("ClientOnly")
+	method table CollectRewardItems(table rewards)
+		-- Flattens every delivered reward entry into at most three display items, in server order.
+		local items = {}
+		for _, reward in ipairs(rewards or {}) do
+			for _, item in ipairs(reward.items or {}) do
+				if #items < 3 then
+					table.insert(items, item)
+				end
+			end
+		end
+		return items
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetDismissEnabled(boolean enabled)
+		-- Locks back/home while the reward popup owns the screen so the flow can only end through its confirm.
+		for _, name in ipairs({ "DismissBackButton", "DismissHomeButton" }) do
+			local button = _EntityService:GetEntityByPath(self.BasePath .. "/Window/" .. name)
+			if isvalid(button) and button.ButtonComponent ~= nil then
+				button.ButtonComponent.Enable = enabled
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ShowSeasonRewardPopup(table rewards, any onClosed)
+		-- Presents the paid season reward with a burst, a panel pop and a card cascade; false lets the caller fall back.
+		local popup = _EntityService:GetEntityByPath(self.BasePath .. "/SeasonRewardPopup")
+		if not isvalid(self.ScreenRoot) or not self.ScreenRoot.Enable or not isvalid(popup) then
+			return false
+		end
+		local items = self:CollectRewardItems(rewards)
+		local panel = popup:GetChildByName("Panel")
+		local itemsRoot = isvalid(panel) and panel:GetChildByName("Items") or nil
+		if #items == 0 or not isvalid(itemsRoot) then
+			return false
+		end
+		local first = rewards[1]
+		self:SetText(panel:GetChildByName("Header"):GetChildByName("Title"), _PresentationCopyCatalogLogic:Text("ui.league.072"))
+		self:SetText(panel:GetChildByName("Detail"), self:BuildRewardDetail(first.tierId, first.rank))
+		self:SetText(self.PopupConfirmEntity, _PresentationCopyCatalogLogic:Text("ui.league.047"))
+		local spacing = 290
+		local startX = -spacing * (#items - 1) / 2
+		local labels = {}
+		for index = 1, 3 do
+			local slot = itemsRoot:GetChildByName("Slot" .. tostring(index))
+			local item = items[index]
+			if isvalid(slot) then
+				slot.Enable = item ~= nil
+				if item ~= nil then
+					slot.UITransformComponent.anchoredPosition = Vector2(startX + spacing * (index - 1), 0)
+					self:ApplyIcon(slot:GetChildByName("Icon"), item.iconRuid)
+					local labelKey = tostring(item.labelKey or "")
+					self:SetText(slot:GetChildByName("Name"),
+						labelKey ~= "" and _PresentationCopyCatalogLogic:Text(labelKey) or tostring(item.itemId or ""))
+					local amountEntity = slot:GetChildByName("Amount")
+					self:SetText(amountEntity, self:FormatAmount(item.amount))
+					if isvalid(amountEntity) and amountEntity.TextGUIRendererComponent ~= nil then
+						table.insert(labels, { label = amountEntity.TextGUIRendererComponent,
+							amount = math.floor(tonumber(item.amount) or 0) })
+					end
+				end
+			end
+		end
+		self.PopupOnClosed = onClosed
+		if isvalid(self.PopupConfirmEntity) and self.PopupConfirmEntity.ButtonComponent ~= nil then
+			self.PopupConfirmEntity.ButtonComponent.Enable = true
+		end
+		self:SetDismissEnabled(false)
+		popup.Enable = true
+		_UIMotionOverlayPresenterLogic:PresentReward(panel)
+		_UIMotionLogic:Cascade(itemsRoot, { delaySeconds = 0.26, staggerSeconds = 0.12, riseHeightRatio = 0.2 })
+		for _, entry in ipairs(labels) do
+			_UIMotionLogic:CountUp(entry.label, 0, entry.amount, 0.8, { prefix = "x", groupDigits = true })
+		end
+		log("DE-LEAGUE SEASON_REWARD_POPUP_OPEN items=" .. tostring(#items)
+			.. " tier=" .. tostring(first.tierId) .. " rank=" .. tostring(first.rank))
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnSeasonRewardConfirmClicked()
+		-- Plays the popup exit once, then hands control back to the settlement flow to finish.
+		local onClosed = self.PopupOnClosed
+		if onClosed == nil then
+			return
+		end
+		self.PopupOnClosed = nil
+		if isvalid(self.PopupConfirmEntity) and self.PopupConfirmEntity.ButtonComponent ~= nil then
+			self.PopupConfirmEntity.ButtonComponent.Enable = false
+		end
+		local panel = _EntityService:GetEntityByPath(self.BasePath .. "/SeasonRewardPopup/Panel")
+		if isvalid(panel) then
+			_UIMotionLogic:Hide(panel, "POP_OUT")
+		end
+		log("DE-LEAGUE SEASON_REWARD_POPUP_CONFIRMED")
+		self.PopupFinishTimerId = _TimerService:SetTimerOnce(function()
+			self.PopupFinishTimerId = 0
+			self:HideSeasonRewardPopup()
+			onClosed()
+		end, 0.14)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideSeasonRewardPopup()
+		-- Parks the popup and restores back/home; the pending callback is owned by the caller.
+		if self.PopupFinishTimerId > 0 then
+			_TimerService:ClearTimer(self.PopupFinishTimerId)
+			self.PopupFinishTimerId = 0
+		end
+		local popup = _EntityService:GetEntityByPath(self.BasePath .. "/SeasonRewardPopup")
+		if isvalid(popup) and popup.Enable then
+			popup.Enable = false
+			self:SetDismissEnabled(true)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OnActionButtonClicked()
-		-- Handles click on the bottom action button (Skip if running, Confirm if done).
+		-- Handles click on the bottom action button (Skip if running, Confirm if done, or leave the playoff intro).
+		if self.BoardFinish ~= nil then
+			-- The settlement is already acknowledged; confirming the playoff intro only ends the flow.
+			local finish = self.BoardFinish
+			self.BoardFinish = nil
+			if isvalid(self.ActionButtonEntity) and self.ActionButtonEntity.ButtonComponent ~= nil then
+				self.ActionButtonEntity.ButtonComponent.Enable = false
+			end
+			self:SetDismissEnabled(true)
+			log("DE-LEAGUE PLAYOFF_BOARD_INTRO_CONFIRMED")
+			finish()
+			return
+		end
 		if _LeagueStandingsTransitionAnimatorLogic.AnimState == "RUNNING" then
-			_LeagueStandingsTransitionAnimatorLogic:SnapToFinal(self.CachedSettlement.standingsTransition)
+			_LeagueStandingsTransitionAnimatorLogic:SnapToFinal(self.ActiveZones or self.CachedSettlement.standingsTransition)
 			self:OnAnimationFinished()
 		else
 			if isvalid(self.ActionButtonEntity) and self.ActionButtonEntity.ButtonComponent ~= nil then
@@ -201,6 +625,11 @@ script LeagueStandingsTransitionUILogic extends Logic
 			self.ActionButtonEntity:DisconnectEvent(ButtonClickEvent, self.ActionButtonHandler)
 			self.ActionButtonHandler = nil
 			self.ActionButtonEntity = nil
+		end
+		if isvalid(self.PopupConfirmEntity) and self.PopupConfirmHandler ~= nil then
+			self.PopupConfirmEntity:DisconnectEvent(ButtonClickEvent, self.PopupConfirmHandler)
+			self.PopupConfirmHandler = nil
+			self.PopupConfirmEntity = nil
 		end
 	end
 

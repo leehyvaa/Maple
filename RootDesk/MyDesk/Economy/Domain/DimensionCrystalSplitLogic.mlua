@@ -1,0 +1,215 @@
+@Logic
+script DimensionCrystalSplitLogic extends Logic
+
+	-- Dimension crystals keep ONE spendable balance, `wallet.dimension_crystal`, so every existing price,
+	-- balance check and display keeps working. The paid share of that balance is tracked beside it in
+	-- `paidDimensionCrystal` (Resources payload, outside the wallet map so no ledger path treats it as a
+	-- currency of its own). Free = total - paid.
+	--
+	-- Free crystals are always spent first. That rule needs no bookkeeping at spend time: a spend only
+	-- lowers the total, and the paid share is clamped to whatever total is left (Settle). Paid crystals
+	-- therefore disappear only once the free ones are gone. Every writer that lowers the total calls
+	-- Settle; the persistence boundary settles once more as a final guard.
+	--
+	-- Paid crystals enter only through GrantPaid (World Coin charge, starter package, operator mail);
+	-- every other grant just raises the total and is free by construction.
+
+	property string WalletKey = "dimension_crystal"
+
+	property string PaidCurrencyKey = "paid_dimension_crystal"
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Announces the paid/free crystal split rules on the server.
+		log("DE-ECON CRYSTAL_SPLIT_READY wallet=" .. self.WalletKey .. " paidCurrency=" .. self.PaidCurrencyKey)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer Total(table data)
+		-- The whole spendable balance (paid + free).
+		if type(data) ~= "table" or type(data.wallet) ~= "table" then
+			return 0
+		end
+		return math.max(0, math.floor(tonumber(data.wallet[self.WalletKey]) or 0))
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer Paid(table data)
+		-- The paid share, never above the total (a stale stored value reads as already clamped).
+		if type(data) ~= "table" then
+			return 0
+		end
+		local stored = math.max(0, math.floor(tonumber(data.paidDimensionCrystal) or 0))
+		return math.min(stored, self:Total(data))
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer Free(table data)
+		-- The free share: everything that is not paid.
+		return self:Total(data) - self:Paid(data)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Settle(table data)
+		-- Clamps the paid share to the remaining total after a spend (free-first). Returns true when it changed.
+		-- Accounts that never received paid crystals carry no field and are left untouched.
+		if type(data) ~= "table" or data.paidDimensionCrystal == nil then
+			return false
+		end
+		local settled = self:Paid(data)
+		if settled == data.paidDimensionCrystal then
+			return false
+		end
+		data.paidDimensionCrystal = settled
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GrantPaid(table data, integer amount)
+		-- Adds paid crystals: both the total and the paid share rise by the same amount.
+		if type(data) ~= "table" or type(data.wallet) ~= "table" then
+			return { ok = false, code = "LOAD_NOT_READY" }
+		end
+		if not _CoreSchemaLogic:IsFiniteInteger(amount, 0, 9007199254740991) then
+			return { ok = false, code = "AMOUNT_INVALID" }
+		end
+		local total = self:Total(data)
+		local paid = self:Paid(data)
+		if not _CoreSchemaLogic:IsFiniteInteger(total, 0, 9007199254740991 - amount) then
+			return { ok = false, code = "RESOURCE_RANGE_INVALID" }
+		end
+		data.wallet[self.WalletKey] = total + amount
+		data.paidDimensionCrystal = paid + amount
+		return { ok = true, code = "OK", total = total + amount, paid = paid + amount }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SpendPaid(table data, integer amount)
+		-- Spends paid crystals only (paid-only prices such as the monthly pass); free crystals cannot cover it.
+		if type(data) ~= "table" or type(data.wallet) ~= "table" then
+			return { ok = false, code = "LOAD_NOT_READY" }
+		end
+		if not _CoreSchemaLogic:IsFiniteInteger(amount, 0, 9007199254740991) then
+			return { ok = false, code = "AMOUNT_INVALID" }
+		end
+		local total = self:Total(data)
+		local paid = self:Paid(data)
+		if paid < amount then
+			return { ok = false, code = "RESOURCE_LOW_" .. self.PaidCurrencyKey, paid = paid }
+		end
+		data.wallet[self.WalletKey] = total - amount
+		data.paidDimensionCrystal = paid - amount
+		return { ok = true, code = "OK", total = total - amount, paid = paid - amount }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SpendFree(table data, integer amount)
+		-- Spends free crystals only (an operator reclaim that the operator marked as free); paid crystals stay.
+		if type(data) ~= "table" or type(data.wallet) ~= "table" then
+			return { ok = false, code = "LOAD_NOT_READY" }
+		end
+		if not _CoreSchemaLogic:IsFiniteInteger(amount, 0, 9007199254740991) then
+			return { ok = false, code = "AMOUNT_INVALID" }
+		end
+		local total = self:Total(data)
+		local paid = self:Paid(data)
+		if total - paid < amount then
+			return { ok = false, code = "RESOURCE_LOW_" .. self.WalletKey, free = total - paid }
+		end
+		data.wallet[self.WalletKey] = total - amount
+		return { ok = true, code = "OK", total = total - amount, paid = paid }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsGradedAsset(string assetId)
+		-- Operator reclaim/restore rows: `dimension_crystal` means the FREE share, `paid_dimension_crystal` the PAID share.
+		return assetId == self.WalletKey or assetId == self.PaidCurrencyKey
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GradedBalance(table data, string assetId)
+		-- Balance of one graded crystal row, or -1 when the wallet has no stored crystal value.
+		if type(data) ~= "table" or type(data.wallet) ~= "table" or type(data.wallet[self.WalletKey]) ~= "number" then
+			return -1
+		end
+		if assetId == self.PaidCurrencyKey then
+			return self:Paid(data)
+		end
+		return self:Free(data)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DebitGraded(table data, string assetId, integer amount)
+		-- Removes crystals from exactly the share the operator chose.
+		if assetId == self.PaidCurrencyKey then
+			return self:SpendPaid(data, amount)
+		end
+		return self:SpendFree(data, amount)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CreditGraded(table data, string assetId, integer amount)
+		-- Returns crystals to the share they were taken from (operator restore).
+		if assetId == self.PaidCurrencyKey then
+			return self:GrantPaid(data, amount)
+		end
+		if type(data) ~= "table" or type(data.wallet) ~= "table" then
+			return { ok = false, code = "LOAD_NOT_READY" }
+		end
+		data.wallet[self.WalletKey] = self:Total(data) + math.max(0, amount)
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer AttachmentCrystal(table attachment)
+		-- Every dimension crystal an authored attachment would pay, paid or free.
+		if type(attachment) ~= "table" then
+			return 0
+		end
+		local amount = 0
+		for _, shape in ipairs({ "items", "wallet" }) do
+			local source = attachment[shape]
+			if type(source) == "table" and type(source[self.WalletKey]) == "number" then
+				amount = amount + math.max(0, math.floor(source[self.WalletKey]))
+			end
+		end
+		if type(attachment.paidDimensionCrystal) == "number" then
+			amount = amount + math.max(0, math.floor(attachment.paidDimensionCrystal))
+		end
+		return amount
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer RegradeAttachment(table attachment, string grade)
+		-- Puts every crystal of an operator mail into the share the operator checked. Returns the crystal count.
+		-- PAID -> top-level `paidDimensionCrystal`; FREE -> ordinary `items.dimension_crystal`.
+		local amount = self:AttachmentCrystal(attachment)
+		if amount < 1 or (grade ~= "PAID" and grade ~= "FREE") then
+			return amount
+		end
+		for _, shape in ipairs({ "items", "wallet" }) do
+			if type(attachment[shape]) == "table" then
+				attachment[shape][self.WalletKey] = nil
+			end
+		end
+		attachment.paidDimensionCrystal = nil
+		if grade == "PAID" then
+			attachment.paidDimensionCrystal = amount
+		else
+			if type(attachment.items) ~= "table" then
+				attachment.items = {}
+			end
+			attachment.items[self.WalletKey] = amount
+		end
+		return amount
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildView(table data)
+		-- Client-safe split for HUD tooltips.
+		local total = self:Total(data)
+		local paid = self:Paid(data)
+		return { total = total, paid = paid, free = total - paid }
+	end
+
+end
