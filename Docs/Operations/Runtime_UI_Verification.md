@@ -19,7 +19,7 @@
 이 목록은 **스냅샷이다.** 권위는 코드에 있으므로, 불일치가 의심되면
 `SupportRegisterScreenActionHandlers` / `SupportRegisterReplayActionHandlers` 및 위임받은 `UIScreenRouteLogic.Register`를 직접 읽는다.
 
-`CLOSE_OVERLAY` · `OPEN_AUTO` · `OPEN_AUTO_CLAIM` · `OPEN_AUTO_REPLAY` · `OPEN_CHAMPIONS` · `OPEN_CHARACTER_META` · `OPEN_COMBAT_REPORT` · `OPEN_DIALOG` · `OPEN_DUNGEON_EXPEDITION` · `OPEN_EXPEDITION_PROFILE` · `OPEN_LEAGUE_ENTRY` · `OPEN_LEAGUE_MATCH_SETTLEMENT` · `OPEN_LEAGUE_STANDINGS_TRANSITION` · `OPEN_LEVEL_UP_SUMMARY` · `OPEN_LIFECYCLE` · `OPEN_LIVEOPS` · `OPEN_MAGIC_ENGRAVING` · `OPEN_MAILBOX` · `OPEN_MANAGEMENT` · `OPEN_MEMBER_DETAIL` · `OPEN_APPEARANCE` · `OPEN_MANAGEMENT_FOR_DISPATCH` · `OPEN_MANUAL` · `OPEN_MINIGAME_TEST` · `OPEN_OBJECTIVES` · `OPEN_OPERATIONS_ADMIN` · `OPEN_OPERATOR_COMMAND` · `OPEN_PRODUCT_HOME` · `OPEN_RETIREMENT` · `OPEN_REWARD_SUMMARY` · `OPEN_RULE_CODEX` · `OPEN_SCOUT` · `OPEN_SETTINGS` · `OPEN_SHOP` · `OPEN_SKILL_CHOICE` · `OPEN_SQUAD_FORMATION` · `OPEN_TRANSFER_MARKET` · `RESUME_AUTO_REPLAY` · `RESUME_MANUAL` · `RETURN_DUNGEON_EXPEDITION` · `RETURN_MAGIC_ENGRAVING_PARENT` · `RETURN_SKILL_PARENT` · `SHOW_AUTO_SETTLEMENT` · `SHOW_BASE` · `SHOW_EXPEDITION_LEVEL_UP` · `SHOW_MANUAL_SETTLEMENT` · `START_AUTO_BATTLE_REPLAY` · `START_MANUAL_REPLAY` · `START_MINIGAME_TEST`
+`CLOSE_OVERLAY` · `OPEN_AUTO` · `OPEN_AUTO_CLAIM` · `OPEN_AUTO_REPLAY` · `OPEN_CHAMPIONS` · `OPEN_CHARACTER_META` · `OPEN_COMBAT_REPORT` · `OPEN_DIALOG` · `OPEN_DUNGEON_EXPEDITION` · `OPEN_EXPEDITION_PROFILE` · `OPEN_LEAGUE_ENTRY` · `OPEN_LEAGUE_MATCH_SETTLEMENT` · `OPEN_LEAGUE_STANDINGS_TRANSITION` · `OPEN_LEVEL_UP_SUMMARY` · `OPEN_LIFECYCLE` · `OPEN_LIVEOPS` · `OPEN_MAGIC_ENGRAVING` · `OPEN_MAILBOX` · `OPEN_MANAGEMENT` · `OPEN_MEMBER_DETAIL` · `OPEN_APPEARANCE` · `OPEN_MANAGEMENT_FOR_DISPATCH` · `OPEN_MANUAL` · `OPEN_MINIGAME_TEST` · `OPEN_OBJECTIVES` · `OPEN_OPERATIONS_ADMIN` · `OPEN_OPERATOR_COMMAND` · `OPEN_PRODUCT_HOME` · `OPEN_RETIREMENT` · `OPEN_REWARD_SUMMARY` · `OPEN_RULE_CODEX` · `OPEN_SCOUT` · `OPEN_SETTINGS` · `OPEN_SHOP` · `OPEN_SKILL_CHOICE` · `OPEN_TRANSFER_MARKET` · `RESUME_AUTO_REPLAY` · `RESUME_MANUAL` · `RETURN_DUNGEON_EXPEDITION` · `RETURN_MAGIC_ENGRAVING_PARENT` · `RETURN_SKILL_PARENT` · `SHOW_AUTO_SETTLEMENT` · `SHOW_BASE` · `SHOW_EXPEDITION_LEVEL_UP` · `SHOW_MANUAL_SETTLEMENT` · `START_AUTO_BATTLE_REPLAY` · `START_MANUAL_REPLAY` · `START_MINIGAME_TEST`
 
 미등록 액션은 `DE-UI ROUTE_UNKNOWN` 경고만 남기고 조용히 무시된다.
 
@@ -91,7 +91,7 @@ _ExpeditionMaintenanceUILogic:Open()              -- 뷰 내용 구성
 
 - **`HideModalRoots()`** — `UIScreenStateLogic:GetModalRootMap()`에 등록된 다른 모달 루트를 전부 끄기 ← **이게 결정적**
 - `HideLegacyControls()`
-- `HomeScreen` / `SquadScreen` / `NodeScreen` / `ResultScreen` 끄기
+- `HomeScreen` / `NodeScreen` / `ResultScreen` 끄기
 - `Backdrop` 끄기
 - `CurrentLayer = "MODAL"` / `CurrentScreen` 갱신 + `PublishStateChanged()`
 
@@ -141,6 +141,23 @@ _ExpeditionMaintenanceUILogic:Open()              -- 뷰 내용 구성
 - **R3** (스크린샷으로 화면 내용을 판정하지 않는다) — 축소되어 판독 불가
 - **R5** (서술 무결성) — 확인 못 한 것은 "확인하지 못했다"고 쓴다
 
+## 2026-09-29 UI 축소·로케일 삭제 커밋 추가 점검
+
+대상은 `eb6e3b34`(엔티티 축소)와 `05ccfcf8`(로케일 정리)이며 각각 부모 커밋 및 현재 작업본을 비교했다. 전자는 7개 `.ui`에서 엔티티 1,100개를 삭제했다. 반복 셀의 템플릿 전환도 포함되므로 삭제 수를 결함 수로 해석하지 않는다. 기존 엔티티의 위치·크기·displayOrder 변경은 없었으며, 삭제·템플릿 전환과 런타임 배치가 주요 점검 대상이다. 앞서 복구한 본부 리그·임무 아이콘·임무 문구 13개는 아래 미해결 목록에서 제외한다.
+
+| 추가 발견 | 근거 / 현재 상태 |
+|---|---|
+| 화살 회피의 플레이어·공격 예고가 보이지 않음 | `patch_manual_exploration_entity_budget.cjs`가 Player 자식 7개와 Telegraph1..6의 Lane/Warning을 삭제했다. Maker의 `OPEN_MINIGAME_TEST` → ARROW_DODGE 선택·미리보기 → `START_MINIGAME_TEST` 완료 후 Player는 자식 0·spriteAlpha=0, Telegraph1은 자식 0·렌더러 없음으로 확인했다. |
+| 쇠창살 드래그 커서가 보이지 않음 | DragCursor/Halo·Core 삭제. 같은 런타임에서 DragCursor는 자식 0·spriteAlpha=0이다. 쇠창살 게임을 실제 조작한 결과와는 구분한다. |
+| 미니게임 안내·표현 손실 | InputHint 엔티티가 없어 Controller의 SetLabel이 무시된다(Maker exists=false). 활성 안내·범례·단계 제목도 삭제됐고 화살촉/깃·채광 결정 그림도 빠졌다. 채광은 Rock과 Crack1..4가 남아 있으므로 광석 전체가 없다고 표현하지 않는다. |
+| 상점 등급 띠 축소 | `patch_shop_entity_budget.cjs`가 7개 GradeFrame의 Shade2..12를 삭제했다. 상품 카드 Shade1은 약 1.39 UI 단위 높이의 첫 조각뿐이다. `ItemGradePresentationLogic.ApplyStripe`는 여전히 12개 띠의 색·투명도를 갱신하며 빠진 띠를 재생성하지 않는다. |
+| 본부 내비게이션 아이콘 추가 삭제 | AdminButton·MiniGameTestButton·SkillShowcaseButton·LeagueStartButton의 ThemeIcon이 현재도 없다. 같은 축소 빌더가 다시 삭제한다. |
+| 동적 로케일 55개 추가 누락 | `ui.manual.journal.*` 36개, `ui.minigame.test.*` 16개, `ui.runhistory.001..003` 3개. 각 Copy 메서드는 접두사와 인자를 결합한다. Maker에서 화살 설명·민첩 라벨·성공 기준 미리보기와 journal.title/trace.recent·runhistory.001이 키 자체로 반환됨을 확인했다. 한국어·영어 모두 원본 행 복구 대상이다. |
+
+구분한 변경: 탐험 출발 몬스터 아이콘은 부모 renderer에 직접 그리는 대체 경로가 있다. 출발 대원 분석의 6개 막대는 삭제되고 행 안의 수치 텍스트로 바뀌어 시각적 정보량이 줄었다. 운영 행의 임시 -72/76 배치는 `PlaceGrid`가 82/70 또는 180/70으로 다시 배치한다. 전투 셀·HP·배우는 런타임 풀과 표시 순서 보정이 있고, 스킬 선택 레이더는 Polygon/Line 렌더러로 대체되어 있어 삭제만으로 소실로 판정하지 않았다. 이들 모든 콘텐츠·해상도 조합을 실행 검증한 것은 아니다.
+
+이 추가 점검은 결함 식별까지 수행했으며 위 항목의 복구는 아직 적용하지 않았다. 복구 시 축소 빌더도 함께 수정하고, 네 미니게임의 입력 경로·상점 등급 표시·동적 번역 및 재생성 후 구조를 검증한다. 일회성 비교 결과와 조사 스크립트는 시스템 임시 폴더에 두었다.
+
 ## 치료소·미니게임 진입과 종료 확인 (2026-09-14)
 
 | 목적 | Navigate 액션 | 완료 후 소유권 |
@@ -182,3 +199,10 @@ _ExpeditionMaintenanceUILogic:Open()              -- 뷰 내용 구성
 - 캐릭터/교관 버튼 왕복 시 `FINAL_TAB_I legacy=false`, `FINAL_TAB_C legacy=false portraits=12`를 두 차례 확인했다. 갱신할 필요 없는 GridView Refresh와 아바타 재적용을 제거했다.
 - 최종 Maker 빌드 오류 0, 기존 경고 16; 초기화한 실행 로그의 오류 0. 외모 카드 화면·갤러리 스크린샷을 확인했다. 변경권 사용·구매·교관 배정의 저장 거래는 실행하지 않았다.
 - 코드 리뷰에서 클릭 가림, 가상화 셀 재사용, 복귀 상태, 요청 소유권·정수 경계·페이지 상한·늦은 응답·캐시 무효화·초기화 취소를 점검했다. `audit_security_hardening.cjs`의 신규 페이지 RPC 항목은 해결됐지만 기존 `Exploration/Testing/MiniGameTestUILogic.Calculate`의 RPC 정책 및 전체 RPC 수 불일치 때문에 전역 검사는 실패 상태다.
+
+### 레거시 독립 소대 편성 제거 검증 (2026-09-29)
+
+- `SquadScreen` 하위 78개 엔티티와 전용 presenter·진입 함수·액션·방문 기록 등록을 제거했다. 현재 편성은 `OPEN_DUNGEON_EXPEDITION`의 대원 선택 단계를 사용한다.
+- Maker에서 `rootAbsent=true`, `actionAbsent=true`, `directOpenAbsent=true`, `retiredPresenterAbsent=true`를 확인했다. 옛 액션은 `ROUTE_UNKNOWN`, `SHOW_BASE`에 옛 화면 키를 넘기는 우회 호출은 `BASE_SCREEN_UNKNOWN`으로 거부됐으며 `MODAL/PRODUCT_HOME`, `homeEnabled=true`, `modalCount=1`이 유지됐다.
+- 현행 탐험 화면은 `TRANSITION_DONE action=OPEN_DUNGEON_EXPEDITION layer=MODAL screen=DUNGEON_EXPEDITION` 및 `ENTRY step=DUNGEON`으로 확인했다. 회귀 테스트 `dispatch_entry_boundary_regression.py` 3건 통과, Maker 빌드 오류 0·경고 48, 해당 최종 실행 로그 오류 0.
+- 전체 `audit_ui_motion_input.cjs`는 별도 `PartyStatusHudUI`의 입력 차단 8건 때문에 실패 상태다. 삭제 대상 UI의 검사 실패는 없다.

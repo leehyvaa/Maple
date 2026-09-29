@@ -102,11 +102,17 @@ script OperatorOperationPresenterLogic extends Logic
 		local rows = {}
 		for _, group in ipairs({ "items", "wallet", "stackables" }) do
 			for id, amount in pairs(data[group] or {}) do
-				if id ~= "schemaVersion" then table.insert(rows, self:AssetName(tostring(id)) .. " × " .. tostring(amount)) end
+				if id == "dimension_crystal" then
+					-- Crystals in a mail are always free unless listed as paid below; say so on the approval screen.
+					table.insert(rows, self:O("asset_free_crystal") .. " × " .. tostring(amount))
+				elseif id ~= "schemaVersion" then table.insert(rows, self:AssetName(tostring(id)) .. " × " .. tostring(amount)) end
 			end
 		end
 		for _, equipment in ipairs(data.equipment or {}) do
 			table.insert(rows, string.format(self:O("equipment"), tostring(equipment.templateId or "")))
+		end
+		if type(data.paidDimensionCrystal) == "number" and data.paidDimensionCrystal > 0 then
+			table.insert(rows, self:O("asset_paid_crystal") .. " × " .. tostring(data.paidDimensionCrystal))
 		end
 		table.sort(rows)
 		return "\n" .. string.format(self:O("attachments"), #rows > 0 and table.concat(rows, ", ") or self:O("none"))

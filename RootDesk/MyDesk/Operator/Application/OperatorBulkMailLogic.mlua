@@ -33,7 +33,7 @@ script OperatorBulkMailLogic extends Logic
 		if not _OperatorAuthorizationLogic:HasCapability(userId,"GENERAL_MAIL_WRITE") then return {ok=false,code="CAPABILITY_FORBIDDEN"} end
 		local action=tokens[2] or "help"
 		if action=="help" then return {ok=true,code="OK",report={commands={
-			"opsbulk prepare <templateId> <caseId> <UserId1,UserId2,...>","opsbulk prepare-profiles <templateId> <caseId> <ProfileCode1,ProfileCode2,...>","opsbulk list [cursor]","opsbulk status <jobId>",
+			"opsbulk prepare <templateId> <caseId> <UserId1,UserId2,...> [PAID|FREE]","opsbulk prepare-profiles <templateId> <caseId> <ProfileCode1,ProfileCode2,...> [PAID|FREE]","opsbulk list [cursor]","opsbulk status <jobId>",
 			"opsbulk step <jobId> <revision>","opsbulk run <jobId> <revision>","opsbulk pause <jobId> <revision>","opsbulk resume <jobId> <revision>",
 			"opsbulk reconcile <jobId> <revision> <targetIndex>","opsbulk retry <jobId> <revision> <targetIndex>"},
 			note="Up to 20 MSW UserIds, not ProfileCodes; one recipient per step. UNKNOWN requires retained evidence before any further action."}} end
@@ -47,7 +47,7 @@ script OperatorBulkMailLogic extends Logic
 				if found==nil or found.ProfileCode~=profile or (found.UserId or "")=="" then return {ok=false,code="PROFILE_USER_ID_UNRESOLVED",report={profileCode=profile}} end
 				table.insert(ids,found.UserId)
 			end
-			return self:Prepare(userId,{"opsbulk","prepare",tokens[3],tokens[4],table.concat(ids,",")})
+			return self:Prepare(userId,{"opsbulk","prepare",tokens[3],tokens[4],table.concat(ids,","),tokens[6] or ""})
 		end
 		if action=="prepare" then return self:Prepare(userId,tokens) end
 		local loaded=self:Read(tokens[3] or "")
@@ -89,8 +89,9 @@ script OperatorBulkMailLogic extends Logic
 		if not _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_COMPENSATION_MAIL_ENABLED") then
 			ok, result = true, { ok = false, code = "FEATURE_DISABLED" }
 		else
+			local graded = _OperatorCompensationMailLogic:ApplyCrystalGrade(frozen.attachmentJson or "{}", loaded.data.crystalGrade or "", false)
 			local payload = { title = frozen.title or "", message = frozen.message or "", sender = frozen.sender or "",
-				attachmentJson = frozen.attachmentJson or "{}", retentionDays = frozen.retentionDays or 7,
+				attachmentJson = graded.ok and graded.attachmentJson or (frozen.attachmentJson or "{}"), retentionDays = frozen.retentionDays or 7,
 				sourceTemplateId = loaded.data.templateId }
 			ok, result = pcall(function() return _OperatorCompensationMailLogic:QueueFrozen(userId, target.userId, "", payload, target.deliveryId) end)
 		end
@@ -138,8 +139,13 @@ script OperatorBulkMailLogic extends Logic
 		end
 		if #targets<1 or #targets>20 then return {ok=false,code="TARGET_LIMIT"} end
 		if not _OperatorAuthorizationLogic:HasCapability(userId,"GENERAL_MAIL_WRITE") then return {ok=false,code="CAPABILITY_FORBIDDEN"} end
+		-- Optional 6th token: PAID/FREE crystal share for every recipient. Empty keeps the template as authored.
+		local crystalGrade=string.upper(tokens[6] or "")
+		local graded=_OperatorCompensationMailLogic:ApplyCrystalGrade(template.attachmentJson or "{}",crystalGrade,false)
+		if not graded.ok then return {ok=false,code=graded.code} end
 		local now=_UtcSchedulePolicyLogic:NowUtcMs()
 		local data={schemaVersion=1,kind="DE_BULK_MAIL_JOB",id=id,caseId=caseId,templateId=templateId,templateJson=_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(template)),
+			crystalGrade=graded.grade,crystalAmount=graded.crystal,
 			targets=targets,status="READY",revision=1,createdBy=userId,createdAtUtcMs=now,updatedAtUtcMs=now,
 			meaning="QUEUED_IS_NOT_CLAIMED; DO_NOT_CHANGE_TEMPLATE_UNTIL_DELIVERY"}
 		local raw=_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(data))

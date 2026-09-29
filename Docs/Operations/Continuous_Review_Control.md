@@ -58,7 +58,7 @@
 | `LIFECYCLE-CANCEL-REFUND-BINDING-20260913` | **DONE / 로컬5사례 / 과거피해복구 DEFERRED** | 환불을서버job별별도namespace로결합. 동일job재전송/실패복원/옛receipt보존. 엔진대기. |
 | `SCOUT-INSTANT-JOB-BINDING-20260913` | **DONE / 로컬5사례 / 엔진 대기** | 비용 영수증만으로 다른 남은대기 종료 거절. 같은 완료job·실패retry·자연완료 보존, 영구ID정책 아님. |
 | `SCOUT-INSTANT-DEADLINE-20260913` | **DONE / 로컬11사례 / 엔진 대기** | 만료 RUNNING은 티켓 없이 기존 수령. 정상 즉시완료·완료 재전송·수령/저장실패 복원 유지. |
-| `PROMOTION-ACCELERATOR-DEADLINE-20260913` | **과거 검증 보존 / 현행 기능 비활성** | 2026-09-14 승급 가속 사용·판매 폐지. Application은 FEATURE_DISABLED를 반환한다. 당시 로컬 11사례는 하위 호환 코드의 기록이며 현행 가속 기능 활성화 근거가 아니다. |
+| `PROMOTION-ACCELERATOR-DEADLINE-20260913` | **재활성 (2026-09-29)** | 2026-09-14 폐지했던 승급 가속을 '승급 즉시완료권'으로 재활성했다. Application은 PendingJobs+Resources 원자 저장으로 1장을 소비한다. 회귀 `promotion_accelerator_deadline_regression.py`가 현행 계약(1장 소비·단일 저장·재시도 무중복)을 검사한다. |
 | `AUTO-SETTLEMENT-FINAL-RETRY-20260913 / MIXED_LEGACY_JOB_INPUT` | **입력선택 확인 / 도달성·복구정책 DEFERRED** | 실제5입력. 정상 forward생성근거 없음. 실제저장본·버전/codec경로·지원복구정책 확보 시 재개. |
 | `AUTO-SETTLEMENT-FINAL-RETRY-20260913` — 정상 완료 저장 후 응답 유실 | **REJECTED / 종결 유지** | 완료job·보상 원자저장/duplicate 유지. 혼합입력 후속과 구분. |
 | `LEVELUP-COMMIT-RETRY-20260913` — 레벨업 저장·같은 offer | **REJECTED / native 순서 DEFERRED** | 단일Characters/Transact원자성 및 로드상태별중복분기 확인. timeout완료·재접속read순서 공식/실증근거 필요. |

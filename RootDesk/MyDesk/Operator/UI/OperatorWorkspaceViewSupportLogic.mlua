@@ -171,6 +171,8 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 		if code == "INSUFFICIENT_AVAILABLE" then return self:W("reason_insufficient_available") end
 		if code == "FORBIDDEN" or code == "CAPABILITY_FORBIDDEN" then return self:W("reason_forbidden") end
 		if code == "ARGUMENT_INVALID" then return self:W("reason_argument_invalid") end
+		if code == "CRYSTAL_GRADE_REQUIRED" or code == "CRYSTAL_GRADE_INVALID" then return self:W("crystal_grade_required") end
+		if code == "INSUFFICIENT_ASSET" then return self:W("crystal_grade_insufficient") end
 		if code == nil or code == "" or code == "OK" then return "" end
 		return string.format(self:W("reason_generic"), tostring(code))
 	end
@@ -200,7 +202,10 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 		local resources = type(summary.resources) == "table" and summary.resources or summary
 		local wallet = type(resources.wallet) == "table" and resources.wallet or {}
 		table.insert(rows, { name = _PresentationCopyCatalogLogic:Text("ui.p2.admin2.operation_presenter.asset_gold"), id = "gold", kind = "GOLD", quantity = resources.gold })
-		table.insert(rows, { name = _PresentationCopyCatalogLogic:Text("ui.p2.admin2.operation_presenter.asset_crystal"), id = "dimension_crystal", kind = "WALLET", quantity = wallet.dimension_crystal })
+		local crystalTotal = tonumber(wallet.dimension_crystal) or 0
+		local crystalPaid = math.min(crystalTotal, math.max(0, tonumber(resources.paidDimensionCrystal) or 0))
+		table.insert(rows, { name = _PresentationCopyCatalogLogic:Text("ui.p2.admin2.operation_presenter.asset_crystal"), id = "dimension_crystal", kind = "WALLET", quantity = wallet.dimension_crystal,
+			paid = crystalPaid, free = crystalTotal - crystalPaid })
 		table.insert(rows, { name = _PresentationCopyCatalogLogic:Text("ui.p2.admin2.operation_presenter.asset_token"), id = "expedition_token", kind = "WALLET", quantity = wallet.expedition_token })
 		table.insert(rows, { name = _PresentationCopyCatalogLogic:Text("ui.p2.admin2.operation_presenter.asset_fragment"), id = "dimension_crystal_fragment", kind = "WALLET", quantity = wallet.dimension_crystal_fragment })
 		return rows
@@ -344,6 +349,34 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 		-- Formats a row's four visible cells for a result body under the current page layout.
 		local cells = self:DetailCells(pageId, row)
 		return cells[2] .. "\n" .. cells[1] .. "\n" .. cells[3] .. "\n" .. cells[8]
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method integer AttachmentCrystal(string attachmentJson)
+		-- Counts the dimension crystals an authored mail attachment pays (free rows plus the paid field).
+		local ok, data = pcall(function() return _HttpService:JSONDecode(attachmentJson or "{}") end)
+		if not ok or type(data) ~= "table" then return 0 end
+		local amount = 0
+		for _, shape in ipairs({ "items", "wallet" }) do
+			if type(data[shape]) == "table" and type(data[shape].dimension_crystal) == "number" then
+				amount = amount + math.max(0, math.floor(data[shape].dimension_crystal))
+			end
+		end
+		if type(data.paidDimensionCrystal) == "number" then amount = amount + math.max(0, math.floor(data.paidDimensionCrystal)) end
+		return amount
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method void ShowCrystalGrade(boolean visible, string grade)
+		-- Shows the paid/free checkbox pair and marks the checked one ("" = nothing checked yet).
+		self:SetEnabled("PageHost/ActionPage/CrystalGrade", visible)
+		self:SetText("PageHost/ActionPage/CrystalGrade/Title", self:W("crystal_grade_title"))
+		self:SetText("PageHost/ActionPage/CrystalGrade/Paid/Label", self:W("crystal_grade_paid"))
+		self:SetText("PageHost/ActionPage/CrystalGrade/Free/Label", self:W("crystal_grade_free"))
+		self:SetEnabled("PageHost/ActionPage/CrystalGrade/Paid/Box/Mark", grade == "PAID")
+		self:SetEnabled("PageHost/ActionPage/CrystalGrade/Free/Box/Mark", grade == "FREE")
 	end
 
 

@@ -175,11 +175,26 @@ script GeneralMailLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table GrantAttachment(Entity owner, table attachment, string operationId)
+	method boolean IsOperatorIssued(table mail)
+		-- Only a frozen delivery an operator approved may carry paid dimension crystals.
+		return type(mail) == "table" and mail.payloadKind == "FROZEN"
+			and type(mail.operatorOperationId) == "string" and mail.operatorOperationId ~= ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GrantAttachment(Entity owner, table attachment, string operationId, boolean operatorIssued)
 		-- Pays out one attachment. Counted resources go through the ledger as a single flat map, so
 		-- this method no longer decides which of them is a currency and which is a warehouse item --
 		-- that was the branch that let `{"wallet":{"gold":1000}}` write a key nothing reads. Equipment
 		-- instances stay on their own path because they are objects, not balances.
+		-- `paidDimensionCrystal` pays PAID crystals only on an operator-issued mail; anywhere else it is
+		-- paid out as ordinary (free) dimension crystals so an authoring mistake never mints paid currency.
+		local paidAmount = attachment ~= nil and attachment.paidDimensionCrystal or nil
+		if paidAmount ~= nil and (not _CoreSchemaLogic:IsRequestInteger(paidAmount) or paidAmount < 0) then
+			log_warning("DE-MAIL ATTACHMENT_REJECTED operation=" .. operationId .. " entry=paidDimensionCrystal#amount")
+			return { ok = false, code = "MAIL_ATTACHMENT_ITEM_INVALID" }
+		end
+		paidAmount = paidAmount or 0
 		local badEquipment = _MailCatalogLogic:FindInvalidEquipmentAttachment(attachment)
 		if badEquipment ~= "" then
 			log_warning("DE-MAIL ATTACHMENT_REJECTED operation=" .. operationId .. " entry=" .. badEquipment)
@@ -191,6 +206,10 @@ script GeneralMailLogic extends Logic
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		if resources == nil then return { ok = false, code = "RESOURCE_DOMAIN_MISSING" } end
 		local items = _ResourceLedgerDomainLogic:ReadAttachmentItems(attachment)
+		if paidAmount > 0 and not operatorIssued then
+			items[_DimensionCrystalSplitLogic.WalletKey] = (items[_DimensionCrystalSplitLogic.WalletKey] or 0) + paidAmount
+			log_warning("DE-MAIL PAID_CRYSTAL_AS_FREE operation=" .. operationId .. " amount=" .. tostring(paidAmount))
+		end
 		local granted = _ResourceLedgerSupportLogic:Grant(resources, inventory, operationId, items)
 		if granted == nil or not granted.ok then return granted or { ok = false, code = "MAIL_REWARD_FAILED" } end
 		if attachment.equipment ~= nil then
@@ -201,6 +220,14 @@ script GeneralMailLogic extends Logic
 			end
 		end
 		local evidence=resources:CreateWorkingCopy()
+		if paidAmount > 0 and operatorIssued then
+			-- The claim transaction (mail.claimed + this Resources write) is the once-only guard.
+			local paidGrant = _DimensionCrystalSplitLogic:GrantPaid(evidence, paidAmount)
+			if not paidGrant.ok then return { ok = false, code = paidGrant.code } end
+			items["paid:" .. _DimensionCrystalSplitLogic.WalletKey] = paidAmount
+			log("DE-MAIL PAID_CRYSTAL_GRANTED operation=" .. operationId .. " amount=" .. tostring(paidAmount)
+				.. " paid=" .. tostring(paidGrant.paid))
+		end
 		local parts={}
 		for itemId,quantity in pairs(items or {}) do table.insert(parts,tostring(itemId).."="..tostring(quantity)) end
 		table.sort(parts)
@@ -286,7 +313,8 @@ script GeneralMailLogic extends Logic
 		if inventory ~= nil then table.insert(participants, { target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey }) end
 		local unit = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
 		if not unit.ok then return unit end
-		local grant = self:GrantAttachment(owner, attachment, "mail:" .. mailId .. ":" .. clientActionId)
+		local grant = self:GrantAttachment(owner, attachment, "mail:" .. mailId .. ":" .. clientActionId,
+			self:IsOperatorIssued(target))
 		if grant == nil or grant.ok ~= true then _PersistenceUnitOfWorkLogic:Rollback(unit) return grant or { ok = false, code = "MAIL_REWARD_FAILED" } end
 		target.claimed, target.read = true, true
 		data.claimed[mailId] = _UtcSchedulePolicyLogic:NowUtcMs()
@@ -327,7 +355,8 @@ script GeneralMailLogic extends Logic
 		for mailId, mail in pairs(data.mails) do
 			if mailId ~= "schemaVersion" and not mail.revoked and not mail.claimed and mail.expiresAtUtcMs > now then
 				local attachment = _HttpService:JSONDecode(mail.attachmentJson or "{}")
-				local grant = self:GrantAttachment(owner, attachment, "mail-all:" .. mailId .. ":" .. clientActionId)
+				local grant = self:GrantAttachment(owner, attachment, "mail-all:" .. mailId .. ":" .. clientActionId,
+					self:IsOperatorIssued(mail))
 				if not grant.ok then _PersistenceUnitOfWorkLogic:Rollback(unit) return grant end
 				mail.claimed, mail.read = true, true
 				data.claimed[mailId] = now

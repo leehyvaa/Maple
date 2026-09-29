@@ -49,6 +49,11 @@ script MailCatalogLogic extends Logic
 			-- carries no copy of either -- including the rowless skill-stone prefix.
 			local badItemId = _ResourceLedgerCatalogLogic:FindInvalidAttachmentEntry(attachment)
 			if badItemId ~= "" then return { ok = false, code = "MAIL_ATTACHMENT_ITEM_INVALID:" .. id .. ":" .. badItemId } end
+			-- Paid dimension crystals are a top-level count, honored only on operator-issued deliveries.
+			local paidCrystal = attachment.paidDimensionCrystal
+			if paidCrystal ~= nil and (not _CoreSchemaLogic:IsRequestInteger(paidCrystal) or paidCrystal < 0) then
+				return { ok = false, code = "MAIL_ATTACHMENT_ITEM_INVALID:" .. id .. ":paidDimensionCrystal#amount" }
+			end
 			local badEquipment = self:FindInvalidEquipmentAttachment(attachment)
 			if badEquipment ~= "" then return { ok = false, code = "MAIL_ATTACHMENT_EQUIPMENT_INVALID:" .. id .. ":" .. badEquipment } end
 			templates[id] = item

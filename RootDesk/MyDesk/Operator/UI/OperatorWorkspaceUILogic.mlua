@@ -20,6 +20,8 @@ script OperatorWorkspaceUILogic extends Logic
 	property string DraftKind = ""
 	property string DraftAssetKind = ""
 	property string DraftAssetId = ""
+	property boolean CrystalChoice = false
+	property string CrystalGrade = ""
 	property table PageStack = {}
 	property integer RowOffset = 0
 	property integer VisibleRows = 5
@@ -70,6 +72,8 @@ script OperatorWorkspaceUILogic extends Logic
 		self:Wire("PageHost/ActionPage/TemplatePicker", "MAIL_TEMPLATE_PICK")
 		for index = 0, 9 do self:Wire("PageHost/GridPage/Section" .. tostring(index), "SECTION" .. tostring(index)) end
 		for index = 1, self.VisibleRows do self:Wire("PageHost/GridPage/Row" .. tostring(index), "ROW" .. tostring(index)) end
+		self:Wire("PageHost/ActionPage/CrystalGrade/Paid", "CRYSTAL_PAID")
+		self:Wire("PageHost/ActionPage/CrystalGrade/Free", "CRYSTAL_FREE")
 		log("DE-OPS WORKSPACE_WIRED")
 	end
 
@@ -168,7 +172,7 @@ script OperatorWorkspaceUILogic extends Logic
 		return { pageId = self.PageId, profile = self.ProfileCode, section = self.Section, searchMode = self.SearchMode,
 			searchText = self.SearchText, sortField = self.SortField, sortDirection = self.SortDirection,
 			cursor = self.Cursor, snapshotId = self.SnapshotId, rowKey = self.SelectedKey, auditSearchText = self.AuditSearchText,
-			draftKind = self.DraftKind, draftAssetKind = self.DraftAssetKind, draftAssetId = self.DraftAssetId,
+			draftKind = self.DraftKind, draftAssetKind = self.DraftAssetKind, draftAssetId = self.DraftAssetId, crystalChoice = self.CrystalChoice,
 			restoreSource = self.DraftKind == "RESTORE" and self._T.restoreSource or "",
 			quantity = _OperatorWorkspaceViewSupportLogic:Input("PageHost/ActionPage/Quantity"), reason = _OperatorWorkspaceViewSupportLogic:Input("PageHost/ActionPage/Reason"),
 			caseId = _OperatorWorkspaceViewSupportLogic:Input("PageHost/ActionPage/CaseId"), caseRecordId = self._T.caseRecord ~= nil and self._T.caseRecord.id or "" }
@@ -201,6 +205,9 @@ script OperatorWorkspaceUILogic extends Logic
 			self.DraftAssetKind = state.draftAssetKind or ""
 			self.DraftAssetId = state.draftAssetId or ""
 			self._T.restoreSource = state.restoreSource or ""
+			-- The paid/free choice is part of the approval, so it is shown again unchecked rather than restored.
+			self.CrystalChoice = state.crystalChoice == true
+			self.CrystalGrade = ""
 			if self.DraftKind ~= "RESTORE" then self.PageId = self.DraftKind .. "_EDIT" end
 			_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Quantity", state.quantity or "")
 			_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Reason", state.reason or "")
@@ -256,6 +263,9 @@ script OperatorWorkspaceUILogic extends Logic
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ResultPage/AuditButton", true)
 		_OperatorWorkspaceViewSupportLogic:SetText("StatusText", "")
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/TemplatePicker", pageId == "BULK_EDIT")
+		-- The paid/free checkbox belongs to the editable reclaim/mail drafts only; review pages show the result in the body.
+		local gradePage = pageId == "RECLAIM_EDIT" or pageId == "COMPENSATION_EDIT" or pageId == "BULK_EDIT"
+		_OperatorWorkspaceViewSupportLogic:ShowCrystalGrade(self.CrystalChoice and gradePage, self.CrystalGrade)
 		local grid = pageId == "CASE_LIST" or pageId == "CASE_FIELDS" or pageId == "BULK_JOBS" or pageId == "ACCOUNTS" or pageId == "AUDIT" or pageId == "EVENTS" or pageId == "ANNOUNCEMENTS"
 			or pageId == "FLAGS" or pageId == "GLOBAL_MAIL" or pageId == "COMPENSATION_PICK" or pageId == "MAIL_TEMPLATE_PICK" or (string.sub(pageId, 1, 8) == "ACCOUNT_" and pageId ~= "ACCOUNT_EXPORT")
 		local action = pageId == "CASE_CREATE" or pageId == "CASE_EDIT" or pageId == "RECLAIM_EDIT" or pageId == "RECLAIM_REVIEW" or pageId == "COMPENSATION_EDIT"
@@ -318,6 +328,8 @@ script OperatorWorkspaceUILogic extends Logic
 		self.DraftKind = ""
 		self.DraftAssetKind = ""
 		self.DraftAssetId = ""
+		self.CrystalChoice = false
+		self.CrystalGrade = ""
 		self._T.draftTarget = ""
 		if not self._T.mailRequestInFlight then
 			self._T.mailActionId = ""
@@ -346,6 +358,7 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnAction(string action)
+		if action == "CRYSTAL_PAID" or action == "CRYSTAL_FREE" then self:ChooseCrystalGrade(action == "CRYSTAL_PAID" and "PAID" or "FREE") return end
 		if string.sub(action, 1, 8) == "CATEGORY" then self:CategoryAction(tonumber(string.sub(action, 9)) or 0) return end
 		if action == "PageHost/GridPage/FilterEditor/Clear" then self:ClearFilters() return end
 		if action == "PageHost/GridPage/FilterEditor/ChooseField" then self:ChooseFilterField() return end
@@ -784,10 +797,49 @@ script OperatorWorkspaceUILogic extends Logic
 			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/CommitButton", _OperatorWorkspaceViewSupportLogic:W("reclaim_execute"))
 			_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/CommitButton", true)
 			_OperatorPlayerManagementUILogic:ClearCommit()
+			if self.DraftAssetKind == "WALLET" and self.DraftAssetId == "dimension_crystal" then
+				-- Dimension crystals are reclaimed per share; the operator must check paid or free first.
+				self:BeginCrystalChoice()
+				_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/Body", string.format(_OperatorWorkspaceViewSupportLogic:W("reclaim_body"), self.ProfileCode, _OperatorWorkspaceViewSupportLogic:ReadableRow(self.PageId, row))
+					.. "\n" .. string.format(_OperatorWorkspaceViewSupportLogic:W("crystal_grade_balance"), tostring(row.paid or 0), tostring(row.free or 0)))
+			end
 			return
 		end
 		self:NavigatePage("OPERATION_RESULT")
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ResultPage/Body", _OperatorAccountPresenterLogic:DetailLine(row))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginCrystalChoice()
+		-- Opens the paid/free checkbox with nothing checked, so every crystal operation is an explicit choice.
+		self.CrystalChoice = true
+		self.CrystalGrade = ""
+		_OperatorWorkspaceViewSupportLogic:ShowCrystalGrade(true, "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ChooseCrystalGrade(string grade)
+		-- Checks one box (the two are exclusive). A changed choice voids any earlier server review.
+		if not self.CrystalChoice then return end
+		if self.PageId ~= "RECLAIM_EDIT" and self.PageId ~= "COMPENSATION_EDIT" and self.PageId ~= "BULK_EDIT" then return end
+		if self.CrystalGrade ~= grade then self:ClearApproval() end
+		self.CrystalGrade = grade
+		_OperatorWorkspaceViewSupportLogic:ShowCrystalGrade(true, grade)
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ErrorText", "")
+		log("DE-OPS CRYSTAL_GRADE_CHECKED page=" .. self.PageId .. " grade=" .. grade)
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer TemplateCrystal(string templateId)
+		-- Crystals the named mail template would pay, from the loaded admin catalog.
+		local templates = (self.AdminContext ~= nil and self.AdminContext.GetAdminSnapshot() or {}).mailTemplates or {}
+		for _, row in ipairs(templates) do
+			local body = type(row.value) == "table" and row.value or row
+			if tostring(body.templateId or "") == templateId then
+				return _OperatorWorkspaceViewSupportLogic:AttachmentCrystal(body.attachmentJson or "{}")
+			end
+		end
+		return 0
 	end
 
 	@ExecSpace("ClientOnly")
@@ -823,6 +875,15 @@ script OperatorWorkspaceUILogic extends Logic
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ReviewButton", _OperatorWorkspaceViewSupportLogic:W("review_server_impact"))
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/CommitButton", _OperatorWorkspaceViewSupportLogic:W("compensation_send"))
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/CommitButton", true)
+		self.CrystalChoice = false
+		self.CrystalGrade = ""
+		local crystal = _OperatorWorkspaceViewSupportLogic:AttachmentCrystal(body.attachmentJson or "{}")
+		if crystal > 0 then
+			self:BeginCrystalChoice()
+			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ErrorText", string.format(_OperatorWorkspaceViewSupportLogic:W("crystal_grade_mail_hint"), tostring(crystal)))
+		else
+			_OperatorWorkspaceViewSupportLogic:ShowCrystalGrade(false, "")
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -896,6 +957,9 @@ script OperatorWorkspaceUILogic extends Logic
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/Body", _OperatorWorkspaceViewSupportLogic:W("bulk_body"))
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ReviewButton", _OperatorWorkspaceViewSupportLogic:W("bulk_prepare"))
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/CommitButton", false)
+		-- The template is picked later on this page, so the checkbox is always offered; it is required only
+		-- when the picked template pays dimension crystals.
+		self:BeginCrystalChoice()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -944,8 +1008,16 @@ script OperatorWorkspaceUILogic extends Logic
 			return
 		end
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ErrorText", "")
+		local gradeMissing = self.CrystalChoice and self.CrystalGrade == ""
+		if self.DraftKind == "BULK" then gradeMissing = gradeMissing and self:TemplateCrystal(quantity) > 0 end
+		if gradeMissing and (self.DraftKind == "RECLAIM" or self.DraftKind == "COMPENSATION" or self.DraftKind == "BULK") then
+			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ErrorText", _OperatorWorkspaceViewSupportLogic:W("crystal_grade_required"))
+			return
+		end
 		if self.DraftKind == "RECLAIM" then
-			_OperatorPlayerManagementUILogic:RequestPreviewWithCase(self.ProfileCode, self.DraftAssetKind, self.DraftAssetId, quantity, reason, caseId)
+			local assetId = self.DraftAssetId
+			if self.CrystalChoice and self.CrystalGrade == "PAID" then assetId = "paid_dimension_crystal" end
+			_OperatorPlayerManagementUILogic:RequestPreviewWithCase(self.ProfileCode, self.DraftAssetKind, assetId, quantity, reason, caseId)
 			return
 		end
 		if self.DraftKind == "RESTORE" then
@@ -977,7 +1049,7 @@ script OperatorWorkspaceUILogic extends Logic
 			return
 		end
 		if self.DraftKind == "BULK" then
-			self:SubmitForm("opsbulk", { verb = "prepare-profiles", arg1 = quantity, arg2 = caseId, arg3 = reason })
+			self:SubmitForm("opsbulk", { verb = "prepare-profiles", arg1 = quantity, arg2 = caseId, arg3 = reason, arg4 = self.CrystalGrade })
 			return
 		end
 		if self.DraftKind == "MAIL" then
@@ -1010,7 +1082,8 @@ script OperatorWorkspaceUILogic extends Logic
 		for _, change in ipairs(payload.changes or {}) do
 			local label = tostring(change.id)
 			if label == "gold" then label = _PresentationCopyCatalogLogic:Text("ui.p2.admin2.operation_presenter.asset_gold")
-			elseif label == "dimension_crystal" then label = _PresentationCopyCatalogLogic:Text("ui.p2.admin2.operation_presenter.asset_crystal")
+			elseif label == "dimension_crystal" then label = _OperatorWorkspaceViewSupportLogic:W("crystal_grade_free_asset")
+			elseif label == "paid_dimension_crystal" then label = _OperatorWorkspaceViewSupportLogic:W("crystal_grade_paid_asset")
 			elseif label == "expedition_token" then label = _PresentationCopyCatalogLogic:Text("ui.p2.admin2.operation_presenter.asset_token")
 			elseif label == "dimension_crystal_fragment" then label = _PresentationCopyCatalogLogic:Text("ui.p2.admin2.operation_presenter.asset_fragment") end
 			lines = lines .. "\n" .. label .. "  " .. tostring(change.before) .. " -> " .. tostring(change.after)
@@ -1061,7 +1134,8 @@ script OperatorWorkspaceUILogic extends Logic
 		self:ClearApproval()
 		self._T.mailRequest = "mail-preview-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
 		_GameRequestBridgeFeatureLogic:RequestPreviewOperatorCompensation(bridge, _HttpService:JSONEncode({
-			targetProfileCode = self.ProfileCode, templateId = templateId, reason = reason, caseId = caseId }), self._T.mailRequest)
+			targetProfileCode = self.ProfileCode, templateId = templateId, reason = reason, caseId = caseId,
+			crystalGrade = self.CrystalChoice and self.CrystalGrade or "" }), self._T.mailRequest)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1557,6 +1631,10 @@ script OperatorWorkspaceUILogic extends Logic
 				_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/Body", string.format(_OperatorWorkspaceViewSupportLogic:W("compensation_preview"),
 					tostring(payload.targetProfileCode), tostring(payload.title), tostring(payload.retentionDays))
 					.. _OperatorOperationPresenterLogic:MailAttachments(payload.attachmentJson)
+					.. ((payload.crystalGrade == "PAID" or payload.crystalGrade == "FREE")
+						and ("\n" .. string.format(_OperatorWorkspaceViewSupportLogic:W("crystal_grade_mail_review"),
+							_OperatorWorkspaceViewSupportLogic:W(payload.crystalGrade == "PAID" and "crystal_grade_paid" or "crystal_grade_free"),
+							tostring(payload.crystalAmount or 0))) or "")
 					.. "\n" .. tostring(payload.message))
 			else _OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/ErrorText", _OperatorWorkspaceViewSupportLogic:Reason(envelope.code)) end
 		elseif event.Action == "CommitOperatorCompensation" and (envelope.clientActionId == self._T.mailActionId or (_OperatorAssetActionUILogic ~= nil and envelope.clientActionId == _OperatorAssetActionUILogic.CurrentActionId)) then

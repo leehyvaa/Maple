@@ -505,7 +505,13 @@ script OperatorOperationLogic extends Logic
 				touchedResources = true
 			elseif change.kind == "WALLET" then
 				if type(resourceData.wallet) ~= "table" then return { ok = false, code = "ASSET_NOT_FOUND" } end
-				resourceData.wallet[change.id] = (resourceData.wallet[change.id] or 0) + (change.quantity or 0)
+				if _DimensionCrystalSplitLogic:IsGradedAsset(change.id) then
+					-- Crystals return to the share (paid/free) they were reclaimed from.
+					local credited = _DimensionCrystalSplitLogic:CreditGraded(resourceData, change.id, change.quantity or 0)
+					if not credited.ok then return { ok = false, code = credited.code } end
+				else
+					resourceData.wallet[change.id] = (resourceData.wallet[change.id] or 0) + (change.quantity or 0)
+				end
 				touchedResources = true
 			elseif change.kind == "STACKABLE" then
 				if type(inventoryData.stackables) ~= "table" then return { ok = false, code = "ASSET_NOT_FOUND" } end

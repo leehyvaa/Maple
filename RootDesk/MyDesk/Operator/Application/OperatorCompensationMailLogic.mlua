@@ -14,6 +14,23 @@ script OperatorCompensationMailLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ApplyCrystalGrade(string attachmentJson, string grade, boolean required)
+		-- Rewrites an operator mail attachment so every dimension crystal pays the share the operator checked.
+		-- grade "" keeps the authored attachment (console path); PAID/FREE regrade; anything else is refused.
+		if grade ~= "" and grade ~= "PAID" and grade ~= "FREE" then return { ok = false, code = "CRYSTAL_GRADE_INVALID" } end
+		local decoded, attachment = pcall(function() return _HttpService:JSONDecode(attachmentJson or "{}") end)
+		if not decoded or type(attachment) ~= "table" then return { ok = false, code = "PERSONAL_MAIL_INVALID" } end
+		local crystal = _DimensionCrystalSplitLogic:AttachmentCrystal(attachment)
+		if crystal > 0 and grade == "" and required then return { ok = false, code = "CRYSTAL_GRADE_REQUIRED" } end
+		if crystal < 1 or grade == "" then
+			return { ok = true, code = "OK", attachmentJson = attachmentJson or "{}", crystal = crystal, grade = "" }
+		end
+		_DimensionCrystalSplitLogic:RegradeAttachment(attachment, grade)
+		log("DE-OPS MAIL_CRYSTAL_GRADE grade=" .. grade .. " amount=" .. tostring(crystal))
+		return { ok = true, code = "OK", attachmentJson = _HttpService:JSONEncode(attachment), crystal = crystal, grade = grade }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table StorePayload(string operationId, table payload, string targetProfileCode, string recipientUserId)
 		payload.kind = "DE_OPERATOR_MAIL_PAYLOAD"
 		payload.schemaVersion = 1
@@ -264,6 +281,10 @@ script OperatorCompensationMailLogic extends Logic
 		if #reason < 4 then return { ok = false, code = "ARGUMENT_INVALID" } end
 		local snapshot = self:SnapshotTemplate(request.templateId or "")
 		if not snapshot.ok then return snapshot end
+		-- The operator's paid/free checkbox is required whenever the template pays dimension crystals.
+		local graded = self:ApplyCrystalGrade(snapshot.payload.attachmentJson, tostring(request.crystalGrade or ""), true)
+		if not graded.ok then return graded end
+		snapshot.payload.attachmentJson = graded.attachmentJson
 		local previewId = _UtilLogic:NewGuid()
 		local deliveryId = "mail-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
 		local payload = snapshot.payload
@@ -276,6 +297,7 @@ script OperatorCompensationMailLogic extends Logic
 		self.Previews = stored
 		return { ok = true, code = "OK", previewId = previewId, deliveryId = deliveryId, targetProfileCode = resolved.profileCode,
 			title = payload.title, message = payload.message, attachmentJson = payload.attachmentJson,
+			crystalGrade = graded.grade, crystalAmount = graded.crystal,
 			retentionDays = payload.retentionDays, expiresAtUtcMs = self.Previews[previewId].expires }
 	end
 
