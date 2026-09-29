@@ -50,9 +50,10 @@ script MaintenanceDetailLayoutLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OnInitialize()
+	method void InstallDetailContext()
 		-- Installs the detail callback context into the instructor/appearance siblings and the character
-		-- detail screen before any OnBeginPlay reads it, so none of them names this layout.
+		-- detail screen, so none of them names this layout. Runs from OnBeginPlay: a client-only Logic
+		-- OnInitialize does not leave its installs visible on the client (verified in Play, 2026-09-29).
 		local context = self:BuildDetailCallbackContext()
 		_MaintenanceInstructorLayoutLogic:Install("detail", context)
 		_MaintenanceAppearanceLayoutLogic:Install("detail", context)
@@ -68,6 +69,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Wires the retained eight-card gallery once per client session.
+		self:InstallDetailContext()
 		self.Connections = {}
 		local dim=self:Control("DetailDim")
 		table.insert(self.Connections,{entity=dim,connection=dim:ConnectEvent(ButtonClickEvent,function() self:Back() end)})

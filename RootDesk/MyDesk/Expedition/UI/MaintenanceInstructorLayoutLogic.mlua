@@ -34,16 +34,26 @@ script MaintenanceInstructorLayoutLogic extends Logic
 	method Entity Control(string path)
 		-- Resolves the authored instructor gallery through the detail layout's control resolver.
 		local detail = self:GetContext("detail")
+		if detail == nil then return nil end
 		return detail.Control("Gallery/Instructors/" .. path)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		-- Shares the authoritative instructor assignment callbacks with both views.
-		self.Connections = {}
-		self.CellBindings={}
+		-- Wires now when both upper contexts are installed; otherwise the first Render/CyclePicker does it.
+		self:EnsureWired()
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean EnsureWired()
+		-- Shares the authoritative instructor assignment callbacks with both views. Logic OnBeginPlay order
+		-- is not fixed, so wiring waits until the facade and detail layout have installed their contexts.
+		if self.Connections ~= nil then return true end
 		local detail = self:GetContext("detail")
 		local maintenance = self:GetContext("maintenance")
+		if detail == nil or maintenance == nil then return false end
+		self.Connections = {}
+		self.CellBindings={}
 		local grid=self:Control("RosterGrid").GridViewComponent
 		grid.ItemEntity=self:Control("RosterGrid/Template")
 		grid.OnRefresh=function(index,entity) self:RenderCard(index+1,entity) end
@@ -82,6 +92,7 @@ script MaintenanceInstructorLayoutLogic extends Logic
 			local e=detail.Control("MemberChrome/InstructorPicker/"..name)
 			table.insert(self.Connections,{entity=e,connection=e:ConnectEvent(ButtonClickEvent,action)})
 		end
+		return true
 	end
 
 	@ExecSpace("ClientOnly")
@@ -130,6 +141,7 @@ script MaintenanceInstructorLayoutLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Render()
 		-- Draws six instructor cards and the selected instructor assignment panel.
+		if not self:EnsureWired() then return end
 		local maintenance=self:GetContext("maintenance")
 		local detail=self:GetContext("detail")
 		local snapshot=maintenance.GetSnapshot()
@@ -250,6 +262,7 @@ script MaintenanceInstructorLayoutLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void CyclePicker(integer direction)
 		-- Selects a free instructor before an explicit assignment confirmation.
+		if not self:EnsureWired() then return end
 		local maintenance=self:GetContext("maintenance")
 		local detail=self:GetContext("detail")
 		local ids=self:BuildEntries(true); local index=1

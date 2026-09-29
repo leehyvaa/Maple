@@ -56,9 +56,10 @@ script PlacementCombatPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OnInitialize()
-		-- Installs this presenter's callback context into the drag and effects helpers before use,
-		-- so neither of them names this presenter; each reads the shared board state through a local.
+	method void OnBeginPlay()
+		-- Installs this presenter's callback context into the drag and effects helpers before any input,
+		-- so neither of them names this presenter; each reads the shared board state at call time.
+		-- (A client-only Logic OnInitialize install is not visible on the client; verified in Play.)
 		local presenterContext = self:BuildPresenterContext()
 		_PlacementCombatDragLogic:Install("default", presenterContext)
 		_PlacementCombatEffectsPresenterLogic:Install("default", presenterContext)
