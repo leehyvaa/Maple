@@ -1,0 +1,284 @@
+@Logic
+script PersistenceRecordShapeCodecLogic extends Logic
+
+	property string CodecId = "EXPLORATION_RECORD_SHAPES_1"
+	property string PackedCodecId = "EXPLORATION_RECORD_PACKED_8191_1"
+	property string ManualReplayPackedCodecId = "MANUAL_REPLAY_PACKED_8191_1"
+
+	@ExecSpace("ServerOnly")
+	method boolean IsRecord(table value)
+		-- Only immutable record bodies participate; never transform mutable run/account state.
+		if type(value) ~= "table" or value.schemaVersion ~= 1 or value.storageCodec ~= nil then return false end
+		if value.kind == "EXPLORATION_RUN_RECORDS_V1" then return true end
+		if type(value.jobId) == "string" and type(value.replays) == "table" and value.run == nil then return true end
+		-- A settled manual replay archive is written once and never mutated afterwards.
+		if value.replayKind == "MANUAL" and type(value.runId) == "string" and type(value.graph) == "table" then
+			return true
+		end
+		return type(value.runId) == "string" and type(value.battleId) == "string" and type(value.replay) == "table"
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ParseJson(string raw)
+		-- Native JSON validates syntax; the bounded lexical tree preserves null, []/{}, and number spelling.
+		if type(raw) ~= "string" or #raw < 1 or #raw > 280000 then return { ok = false, code = "LIMIT" } end
+		local valid = pcall(function() return _HttpService:JSONDecode(raw) end)
+		if not valid then return { ok = false, code = "JSON" } end
+		local cursor, nodes = 1, 0
+		local maximumDepth = 0
+		local failed = false
+		local function skip()
+			cursor = string.find(raw, "[^ \t\r\n]", cursor) or (#raw + 1)
+		end
+		local function quoted()
+			local start = cursor
+			cursor = cursor + 1
+			while cursor <= #raw do
+				local found, foundEnd = string.find(raw, '["\\]', cursor)
+				if found == nil then failed = true return "" end
+				if string.sub(raw, found, found) == '"' then
+					cursor = foundEnd + 1
+					return string.sub(raw, start, found)
+				end
+				cursor = foundEnd + 2
+			end
+			failed = true
+			return ""
+		end
+		local visit
+		visit = function(depth)
+			nodes = nodes + 1
+			maximumDepth = math.max(maximumDepth, depth)
+			if failed or depth > 64 or nodes > 80000 then failed = true return nil end
+			skip()
+			local first = string.sub(raw, cursor, cursor)
+			if first == '"' then return { kind = 0, raw = quoted() } end
+			if first ~= "[" and first ~= "{" then
+				local last = (string.find(raw, "[,}%]%s]", cursor) or (#raw + 1)) - 1
+				if last < cursor then failed = true return nil end
+				local token = string.sub(raw, cursor, last)
+				cursor = last + 1
+				return { kind = 0, raw = token }
+			end
+			local object = first == "{"
+			local close = object and "}" or "]"
+			local node = { kind = object and 2 or 1, items = {} }
+			cursor = cursor + 1
+			skip()
+			if string.sub(raw, cursor, cursor) == close then cursor = cursor + 1 return node end
+			while not failed do
+				local key = nil
+				if object then
+					if string.sub(raw, cursor, cursor) ~= '"' then failed = true break end
+					key = quoted()
+					skip()
+					if string.sub(raw, cursor, cursor) ~= ":" then failed = true break end
+					cursor = cursor + 1
+				end
+				local child = visit(depth + 1)
+				if failed then break end
+				if object then child = { key = key, value = child } end
+				node.items[#node.items + 1] = child
+				skip()
+				local separator = string.sub(raw, cursor, cursor)
+				cursor = cursor + 1
+				if separator == close then return node end
+				if separator ~= "," then failed = true break end
+				skip()
+			end
+			return nil
+		end
+		local root = visit(1)
+		skip()
+		if failed or root == nil or cursor ~= #raw + 1 then return { ok = false, code = "TREE" } end
+		return { ok = true, root = root, depth = maximumDepth }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Encode(string raw)
+		-- Build self-contained dictionaries; every scalar lexeme and every unknown field is retained.
+		local parsed = self:ParseJson(raw)
+		if not parsed.ok then return parsed end
+		if parsed.depth > 60 then return { ok = false, code = "DEPTH" } end
+		local shapes, shapeIds, frequency = {}, {}, {}
+		local function scan(node)
+			if node.kind == 0 then
+				if string.sub(node.raw, 1, 1) == '"' then frequency[node.raw] = (frequency[node.raw] or 0) + 1 end
+				return true
+			end
+			if node.kind == 2 then
+				if #node.items > 256 then return false end
+				table.sort(node.items, function(left, right) return left.key < right.key end)
+				local keys, previous = {}, nil
+				for _, field in ipairs(node.items) do
+					if #field.key > 1024 or field.key == previous then return false end
+					previous = field.key
+					keys[#keys + 1] = field.key
+				end
+				local shape = "[" .. table.concat(keys, ",") .. "]"
+				if shapeIds[shape] == nil then
+					if #shapes >= 512 then return false end
+					-- Match the reader's semantic key uniqueness check, including escaped spellings.
+					-- Validate once per distinct shape, not once per event/object.
+					local names = _HttpService:JSONDecode(shape)
+					local seen = {}
+					for _, name in ipairs(names) do
+						if seen[name] then return false end
+						seen[name] = true
+					end
+					shapes[#shapes + 1] = shape
+					shapeIds[shape] = #shapes
+				end
+				node.shape = shapeIds[shape]
+			end
+			for _, child in ipairs(node.items) do
+				if not scan(node.kind == 2 and child.value or child) then return false end
+			end
+			return true
+		end
+		if not scan(parsed.root) then return { ok = false, code = "DICTIONARY_LIMIT" } end
+		local strings, stringIds = {}, {}
+		for token, count in pairs(frequency) do
+			if count > 1 and (#token - 10) * count > #token + 5 then strings[#strings + 1] = token end
+		end
+		if #strings > 4096 then return { ok = false, code = "STRING_LIMIT" } end
+		table.sort(strings)
+		for index, token in ipairs(strings) do stringIds[token] = index end
+		local encode
+		encode = function(node)
+			if node.kind == 0 then
+				local reference = stringIds[node.raw]
+				if reference ~= nil then return "[-1," .. tostring(reference) .. "]" end
+				return node.raw
+			end
+			local values = { tostring(node.kind == 2 and node.shape or 0) }
+			for _, child in ipairs(node.items) do values[#values + 1] = encode(node.kind == 2 and child.value or child) end
+			return "[" .. table.concat(values, ",") .. "]"
+		end
+		local value = '{"schemaVersion":1,"storageCodec":"' .. self.CodecId
+			.. '","shapes":[' .. table.concat(shapes, ",") .. '],"strings":[' .. table.concat(strings, ",")
+			.. '],"root":' .. encode(parsed.root) .. '}'
+		if #value > 280000 then return { ok = false, code = "LIMIT" } end
+		return { ok = true, value = value }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Decode(string raw, table envelope)
+		-- Expand once with strict framing, reference bounds and an output budget before game validation.
+		local fieldCount = 0
+		for key, _ in pairs(envelope) do
+			if key ~= "schemaVersion" and key ~= "storageCodec" and key ~= "shapes" and key ~= "strings" and key ~= "root" then
+				return { ok = false, code = "FIELDS" }
+			end
+			fieldCount = fieldCount + 1
+		end
+		if fieldCount ~= 5 or envelope.schemaVersion ~= 1 or envelope.storageCodec ~= self.CodecId then
+			return { ok = false, code = "SCHEMA" }
+		end
+		local parsed = self:ParseJson(raw)
+		if not parsed.ok or parsed.root.kind ~= 2 then return { ok = false, code = "TREE" } end
+		local fields = {}
+		for _, field in ipairs(parsed.root.items) do
+			if fields[field.key] ~= nil then return { ok = false, code = "FIELDS" } end
+			fields[field.key] = field.value
+		end
+		local shapes, strings, root = fields['"shapes"'], fields['"strings"'], fields['"root"']
+		if #parsed.root.items ~= 5 or fields['"schemaVersion"'] == nil or fields['"storageCodec"'] == nil
+			or shapes == nil or shapes.kind ~= 1 or #shapes.items > 512
+			or strings == nil or strings.kind ~= 1 or #strings.items > 4096 or root == nil then
+			return { ok = false, code = "DICTIONARY" }
+		end
+		for index, shape in ipairs(shapes.items) do
+			if shape.kind ~= 1 or #shape.items > 256 then return { ok = false, code = "SHAPE" } end
+			local seen = {}
+			for column, key in ipairs(shape.items) do
+				if key.kind ~= 0 or #key.raw > 1024 or string.sub(key.raw, 1, 1) ~= '"' then return { ok = false, code = "KEY" } end
+				local name = envelope.shapes[index][column]
+				if type(name) ~= "string" or seen[name] then return { ok = false, code = "KEY" } end
+				seen[name] = true
+			end
+		end
+		for _, token in ipairs(strings.items) do
+			if token.kind ~= 0 or string.sub(token.raw, 1, 1) ~= '"' then return { ok = false, code = "STRING" } end
+		end
+		local chunks, bytes, failed = {}, 0, false
+		local function emit(token)
+			bytes = bytes + #token
+			if bytes > 280000 then failed = true return end
+			chunks[#chunks + 1] = token
+		end
+		local function integer(node)
+			if node == nil or node.kind ~= 0 or string.match(node.raw, "^%-?%d+$") == nil then return nil end
+			return tonumber(node.raw)
+		end
+		local expand
+		expand = function(node)
+			if failed then return end
+			if node.kind == 0 then emit(node.raw) return end
+			if node.kind ~= 1 then failed = true return end
+			local tag = integer(node.items[1])
+			if tag == nil then failed = true return end
+			if tag == -1 then
+				local index = integer(node.items[2])
+				if #node.items ~= 2 or index == nil or index < 1 or index > #strings.items then failed = true return end
+				emit(strings.items[index].raw)
+				return
+			end
+			local keys = nil
+			if tag ~= 0 then
+				if tag < 1 or tag > #shapes.items then failed = true return end
+				keys = shapes.items[tag].items
+				if #keys ~= #node.items - 1 then failed = true return end
+			end
+			emit(keys ~= nil and "{" or "[")
+			for index = 2, #node.items do
+				if failed then return end
+				if index > 2 then emit(",") end
+				if keys ~= nil then emit(keys[index - 1].raw) emit(":") end
+				expand(node.items[index])
+			end
+			emit(keys ~= nil and "}" or "]")
+		end
+		expand(root)
+		if failed then return { ok = false, code = "REFERENCE_OR_OUTPUT_LIMIT" } end
+		local logical = table.concat(chunks)
+		local valid, value = pcall(function() return _HttpService:JSONDecode(logical) end)
+		if not valid or not self:IsRecord(value) then return { ok = false, code = "RECORD" } end
+		return { ok = true, value = logical }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EncodePackedRecord(string raw)
+		-- Shape dictionaries inside Packed8191 keep every lexeme exact across a table round trip.
+		local shaped = self:Encode(raw)
+		if not shaped.ok then return { ok = false, code = "SHAPES_" .. tostring(shaped.code) } end
+		local packed = _PersistenceTextKeyCodecLogic:TryEncodePacked8191(shaped.value, self.PackedCodecId)
+		if not packed.ok or packed.selected ~= true then
+			return { ok = false, code = "PACKED_" .. tostring(packed.code or packed.reason) }
+		end
+		return { ok = true, value = packed.value }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DecodeManualReplay(table envelope)
+		-- Expands a stored manual replay (packed shapes, or the older plain Packed8191) to its table.
+		local codec = type(envelope) == "table" and envelope.storageCodec or nil
+		if codec ~= self.PackedCodecId and codec ~= self.ManualReplayPackedCodecId then
+			return { ok = false, code = "UNKNOWN_CODEC" }
+		end
+		-- The Packed8191 checksum rejects any altered byte before the body is interpreted.
+		local expanded = _PersistenceTextKeyCodecLogic:DecodePacked8191(envelope, codec)
+		if not expanded.ok then return { ok = false, code = tostring(expanded.code) } end
+		local raw = expanded.value
+		if codec == self.PackedCodecId then
+			local innerOk, inner = pcall(function() return _HttpService:JSONDecode(raw) end)
+			if not innerOk or type(inner) ~= "table" then return { ok = false, code = "SHAPES_JSON" } end
+			local shaped = self:Decode(raw, inner)
+			if not shaped.ok then return { ok = false, code = "SHAPES_" .. tostring(shaped.code) } end
+			raw = shaped.value
+		end
+		local valueOk, value = pcall(function() return _HttpService:JSONDecode(raw) end)
+		if not valueOk or type(value) ~= "table" then return { ok = false, code = "JSON" } end
+		return { ok = true, value = value }
+	end
+end

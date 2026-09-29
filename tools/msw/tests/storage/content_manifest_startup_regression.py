@@ -99,6 +99,25 @@ class ContentManifestStartupRegression(unittest.TestCase):
         self.rows[name].append(row)
         self.assert_valid()
 
+    def test_extensible_exact_catalogs_require_matching_authored_counts(self):
+        # These are exact for bundle integrity, not fixed product-size ceilings.
+        for name, key in (
+            ("UniqueSkillEvolutionData", "stageSkillId"),
+            ("MonsterSkillData", "skillId"),
+            ("ItemUseData", "itemId"),
+        ):
+            with self.subTest(name=name):
+                self.setUp()
+                original = int(self.declaration(name)["minRows"])
+                self.assertEqual(original, len(self.rows[name]))
+                self.rows[name].append(dict(self.rows[name][0], **{key: "TEST_NEW_" + name}))
+                self.assert_rejected("ROW_COUNT_NOT_EXACT", name)
+                self.declaration(name)["minRows"] = str(original + 1)
+                self.assert_valid()
+                self.rows[name].pop()
+                self.validator.ManifestSummary = None
+                self.assert_rejected("ROW_COUNT_NOT_EXACT", name)
+
     def test_duplicate_action_cannot_pad_the_row_count(self):
         name = "ExplorationActionRuleData"
         self.rows[name].append(dict(self.rows[name][0]))

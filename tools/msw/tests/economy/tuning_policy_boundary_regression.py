@@ -1,0 +1,166 @@
+"""Authored-policy failures must not guess prices or relax inheritance/clinic rules."""
+import csv
+import sys
+import unittest
+from pathlib import Path
+ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / "tools/msw"))
+from mlua_test_harness import create_harness
+
+class TuningPolicyBoundaryRegression(unittest.TestCase):
+    def setUp(self):
+        self.h = create_harness()
+        self.lua = self.h.lua
+
+    def dataset(self, name, override=None):
+        with (ROOT / "RootDesk/MyDesk/Data/Catalogs" / (name + ".csv")).open(encoding="utf-8-sig", newline="") as stream:
+            rows = list(csv.DictReader(stream))
+        if override:
+            rows = override(rows)
+        return self.lua.table_from({
+            "GetRowCount": lambda _: len(rows),
+            "GetCell": lambda _, index, key: rows[int(index)-1].get(key, "")})
+
+    def test_boss_extra_grade_mapping_is_authored_and_atomic(self):
+        self.h.load_class("BossSkillLoadoutPolicyLogic", {"ExtraSkillGrade"})
+        self.lua.execute('''
+            local c = _BossSkillLoadoutPolicyLogic
+            local mapping = { ["1"]="RARE", ["2"]="EPIC", ["3"]="LEGENDARY", ["4"]="ULTIMATE" }
+            _CombatRuntimeCatalogLogic = {GetString=function() return _HttpService:JSONEncode(mapping) end}
+            assert(c:ExtraSkillGrade(1)=="RARE" and c:ExtraSkillGrade(4)=="ULTIMATE")
+            assert(c:ExtraSkillGrade(0)=="" and c:ExtraSkillGrade(5)=="ULTIMATE")
+            c.ExtraGrades=nil
+            mapping["2"]="COMMON"
+            assert(c:ExtraSkillGrade(2)=="COMMON")
+            for _, value in ipairs({"", "UNKNOWN"}) do
+                c.ExtraGrades=nil
+                mapping["3"]=value
+                assert(not pcall(function() c:ExtraSkillGrade(1) end))
+                assert(c.ExtraGrades==nil)
+            end
+            mapping["3"]=nil
+            assert(not pcall(function() c:ExtraSkillGrade(1) end))
+        ''')
+
+    def test_inheritance_public_projection_preserves_all_grades_and_slots(self):
+        self.lua.execute("""
+            local c = _SkillInheritanceCatalogLogic
+            for level=1,4 do assert(c:IsAllowedLevel(level)) end
+            assert(not c:IsAllowedLevel(0) and not c:IsAllowedLevel(5))
+            for promotion=0,6 do assert(c:GetUnlockedSlots(promotion)==math.min(5,promotion+1)) end
+            assert(c:GetGradeLevel("ULTIMATE")==5)
+        """)
+        c = self.lua.globals()._SkillInheritanceCatalogLogic
+        slots = self.dataset("SkillSlotUnlockData")
+        bad = self.dataset("SkillGradeEconomyData", lambda rows: rows[:-1])
+        c.AllowedLevels = None
+        c.SlotRules = None
+        self.lua.globals()._DataService = self.lua.table_from({
+            "GetTable": lambda _, name: slots if name=="SkillSlotUnlockData" else bad})
+        self.assertFalse(c.EnsureLoaded(c))
+        self.assertIsNone(c.AllowedLevels)
+        self.assertIsNone(c.SlotRules)
+
+    def test_clinic_rounding_values_are_required_and_bounded(self):
+        self.h.load_class("CharacterLifecycleCatalogLogic", {"LoadLifecycleRuleCatalog", "ParseInteger"})
+        c = self.lua.globals()._CharacterLifecycleCatalogLogic
+        parsed = c.LoadLifecycleRuleCatalog(c, self.dataset("CharacterLifecycleRuleData"))
+        self.assertTrue(parsed.ok)
+        self.assertEqual(parsed.lifecycleRule.clinicInstantStepGold, 100)
+        self.assertEqual(parsed.lifecycleRule.clinicInstantMinGold, 100)
+        self.assertEqual(parsed.lifecycleRule.clinicOpenSlots, 5)
+        for key in ("clinicInstantStepGold", "clinicInstantMinGold", "clinicOpenSlots"):
+            for value in ("", "0", "-1", "0.5", "1000000"):
+                bad = self.dataset("CharacterLifecycleRuleData",
+                    lambda rows: [dict(row, **{key:value}) for row in rows])
+                self.assertFalse(c.LoadLifecycleRuleCatalog(c,bad).ok)
+
+    def test_missing_client_refine_price_never_dispatches(self):
+        self.h.load_class("UIScreenRequestSessionLogic")
+        self.h.load_class("MagicEngravingActionControllerLogic", {"ExecuteRefine"})
+        self.lua.execute("""
+            local session = _UIScreenRequestSessionLogic:Begin()
+            local snapshot = {gold=999999,inventory={stackables={engraving_refine_stone=1}}}
+            local result = _MagicEngravingActionControllerLogic:ExecuteRefine({},snapshot,"item",1,true,nil,session)
+            assert(not result.handled and session.actionId=="")
+        """)
+
+    def test_mana_exchange_uses_catalog_and_rejects_partial_rates(self):
+        self.h.load_class("ManaStoneSettlementPolicyLogic")
+        self.lua.execute("""
+            local rates={low_mana_stone=100,mid_mana_stone=1000,high_mana_stone=10000}
+            _ResourceEconomyCatalogLogic={GetSettlementJson=function()return rates end}
+            local c=_ManaStoneSettlementPolicyLogic
+            local receipt=c:BuildConversionReceipt({low_mana_stone=2,mid_mana_stone=3,high_mana_stone=4})
+            assert(receipt.totalMeso==43200 and #receipt.rows==3)
+            rates.mid_mana_stone=nil
+            assert(not pcall(function()c:BuildConversionReceipt({low_mana_stone=2})end))
+            rates.mid_mana_stone=-1
+            assert(not pcall(function()c:GetExchangeRates()end))
+        """)
+
+    def test_equipment_score_follows_authored_rows_not_a_literal_level_ceiling(self):
+        self.h.load_class("SkillGrowthRuleCatalogLogic", {"GetEquipmentSlotLevelScore"})
+        self.lua.execute("""
+            local c=_SkillGrowthRuleCatalogLogic
+            c.GetPowerScore=function(self,kind,key) return key=="11" and 123 or 0 end
+            assert(c:GetEquipmentSlotLevelScore("WEAPON",11)==123)
+            assert(c:GetEquipmentSlotLevelScore("WEAPON",12)==0)
+            assert(c:GetEquipmentSlotLevelScore("WEAPON",1.5)==0)
+            assert(c:GetEquipmentSlotLevelScore("BAD",11)==0)
+        """)
+
+    def test_closed_empty_clinic_slots_preserve_occupied_legacy_slots(self):
+        self.h.load_class("ClinicSlotPolicyLogic")
+        self.lua.execute("""
+            _CharacterLifecycleCatalogLogic={GetLifecycleRule=function()return {clinicOpenSlots=2}end}
+            local p=_ClinicSlotPolicyLogic
+            local lifecycle={jobs={a={jobId='a',kind='HEAL_HEAVY',state='RUNNING',clinicSlotIndex=5}}}
+            assert(p:BuildSlots(lifecycle)[5].jobId=='a')
+            assert(p:FirstFree(lifecycle)==1)
+            lifecycle.jobs.b={jobId='b',kind='HEAL_HEAVY',state='RUNNING',clinicSlotIndex=1}
+            lifecycle.jobs.c={jobId='c',kind='HEAL_HEAVY',state='RUNNING',clinicSlotIndex=2}
+            assert(p:FirstFree(lifecycle)==0)
+        """)
+
+    def test_energy_rules_are_required_and_shared_with_ui_projection(self):
+        self.h.load_class("ResourceEconomyCatalogSupportLogic", {"SupportLoadPlayerResourceRules", "IsNonNegativeInteger"})
+        c=self.lua.globals()._ResourceEconomyCatalogSupportLogic
+        result=c.SupportLoadPlayerResourceRules(c,self.dataset("PlayerResourceRuleData"))
+        self.assertTrue(result.ok)
+        self.assertEqual(result.numberRules.ENERGY_PER_LEVEL,100)
+        self.assertEqual(result.numberRules.ENERGY_PURCHASE_MAX_BUNDLES,1000)
+        self.lua.globals()._ResourceEconomyCatalogLogic=self.lua.table_from({
+            "GetNumber":lambda _,key:result.numberRules[key]})
+        self.h.classes.pop("PlayerClientSnapshotProjectorLogic", None)
+        self.h.load_class("PlayerClientSnapshotProjectorLogic", {"BuildEnergyPurchaseRule"})
+        self.h.load_class("ExpeditionProgressionDomainLogic", {"ApplyLevelEnergy"})
+        self.lua.execute("""
+            local rule=_PlayerClientSnapshotProjectorLogic:BuildEnergyPurchaseRule()
+            assert(rule.maxBundles==1000 and rule.amount==100)
+            _PlayerResourceSupportLogic.SupportRefreshEnergy=function()return {ok=true}end
+            local resources={dataVersion=1,energy={current=950,max=100}}
+            local added=_ExpeditionProgressionDomainLogic:ApplyLevelEnergy(resources,{changed=true,level=3,fromLevel=1},0)
+            assert(added==50 and resources.energy.current==1000)
+        """)
+        for key in ("ENERGY_PER_LEVEL","ENERGY_PURCHASE_MAX_BUNDLES"):
+            bad=self.dataset("PlayerResourceRuleData",lambda rows:[r for r in rows if r["ruleId"]!=key])
+            self.assertFalse(c.SupportLoadPlayerResourceRules(c,bad).ok)
+
+    def test_unique_stage_feature_flags_preserve_previous_activation_stages(self):
+        import json
+        with (ROOT/"RootDesk/MyDesk/Data/Catalogs/UniqueSkillEvolutionData.csv").open(encoding="utf-8-sig",newline="") as stream:
+            rows=list(csv.DictReader(stream))
+        flags={"vitality":("allowFullHpRefresh",3),"frost":("secondaryColdEnabled",4),
+               "shadow":("markCapEnabled",4),"gravity":("pullEnabled",4)}
+        checked=0
+        for row in rows:
+            behavior=row.get("behaviorKey") or row["familyId"]
+            if behavior in flags:
+                key,minimum=flags[behavior]
+                self.assertEqual(json.loads(row["parametersJson"])[key],int(int(row["stage"])>=minimum))
+                checked+=1
+        self.assertGreaterEqual(checked,20)
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

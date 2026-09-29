@@ -1,16 +1,17 @@
 className,contractRole,note
 LiveOpsObservationLogic,STORAGE,Bounded response and persistence observation storage helper; no authority or online delivery
 ChampionsLeagueCatalogSupportLogic,LOADER,Enforce the actual boundary on both incoming and outgoing dependencies
+DimensionalInvasionCatalogSupportLogic,CATALOG,Invasion monster-id and grade/role pool lookup over DungeonContentRepository
 CharacterAvatarPartCatalogSupportLogic,LOADER,Enforce the actual boundary on both incoming and outgoing dependencies
 CharacterMetaLogic,BRIDGE,Enforce the actual boundary on both incoming and outgoing dependencies
-CharacterAppearanceGenerationSupportLogic,DOMAIN,Enforce the actual boundary on both incoming and outgoing dependencies
+CharacterAppearanceGenerationSupportLogic,CATALOG,Deterministic appearance selection helper owned by CharacterGenerationCatalog; reads only caller-provided catalog tables and deterministic RNG util
 CharacterDataSupportLogic,DOMAIN,Enforce the actual boundary on both incoming and outgoing dependencies
 CharacterMetaDomainSupportLogic,DOMAIN,Enforce the actual boundary on both incoming and outgoing dependencies
 CharacterAppearanceSelectionSupportLogic,UI,Enforce the actual boundary on both incoming and outgoing dependencies
 CharacterPersonalityDisplaySupportLogic,UI,Enforce the actual boundary on both incoming and outgoing dependencies
 ResourceLedgerSupportLogic,COMPONENT,Enforce the actual boundary on both incoming and outgoing dependencies
-EndgameAllianceCommandLogic,APPLICATION,Enforce the actual boundary on both incoming and outgoing dependencies
-EndgameApplicationSupportLogic,APPLICATION,Enforce the actual boundary on both incoming and outgoing dependencies
+EndgameAllianceCommandLogic,FACADE,Shared alliance command/storage facade extracted from EndgameApplication; Applications call it while it delegates directly to domain/policy/storage layers
+EndgameApplicationSupportLogic,COMPONENT,Shared entity-scoped endgame UoW helper coordinating player components, catalogs and endgame facades for EndgameApplication
 ExpeditionPresentationSupportLogic,PRESENTATION,Enforce the actual boundary on both incoming and outgoing dependencies
 PowerChangeFeedbackSupportLogic,PRESENTATION,Enforce the actual boundary on both incoming and outgoing dependencies
 ExpeditionDispatchBackgroundSupportLogic,UI,Enforce the actual boundary on both incoming and outgoing dependencies
@@ -34,21 +35,30 @@ ManualExplorationRunEnvironmentSchemaSupportLogic,DOMAIN,Enforce the actual boun
 ManualProgressionCargoSupportLogic,DOMAIN,Enforce the actual boundary on both incoming and outgoing dependencies
 TreasureChestUnlockSupportLogic,DOMAIN,Enforce the actual boundary on both incoming and outgoing dependencies
 PendingJobSupportLogic,COMPONENT,Enforce the actual boundary on both incoming and outgoing dependencies
-PlayerRunStateClientProjectionSupportLogic,PRESENTATION,Enforce the actual boundary on both incoming and outgoing dependencies
+PlayerRunStateClientProjectionSupportLogic,POLICY,Server-side client disclosure/projection policy for run-state fields; pure payload narrowing over lower exploration rules
 PlayerRunStateSupportLogic,COMPONENT,Enforce the actual boundary on both incoming and outgoing dependencies
 ManualExplorationEventPresentationSupportLogic,UI,Enforce the actual boundary on both incoming and outgoing dependencies
 ManualExplorationRequestPollSupportLogic,UI,Enforce the actual boundary on both incoming and outgoing dependencies
+LiveAutoExplorationHandoffLogic,UISHELL,Live-auto/manual handoff adapter; presentation callers use it while it delegates to the owning LiveAuto UI
+ExplorationTestOverrideLogic,COMPONENT,Maker-only exploration override service over PlayerResourceComponent and persistence UoW; production calls are no-ops in published play
 FacilityManagementLifecycleSupportLogic,UI,Enforce the actual boundary on both incoming and outgoing dependencies
 PlayerInventorySupportLogic,COMPONENT,Enforce the actual boundary on both incoming and outgoing dependencies
 LeagueProjectionSupportLogic,PRESENTATION,Enforce the actual boundary on both incoming and outgoing dependencies
+LeagueApplicationSupportLogic,APPLICATION,Shared league application flow extracted so peer Applications depend on Support instead of each other
 LeagueSettlementProjectionSupportLogic,PRESENTATION,Enforce the actual boundary on both incoming and outgoing dependencies
 GMMessageScheduleLogic,APPLICATION,Enforce the actual boundary on both incoming and outgoing dependencies
 OperationalFlagLogic,STORAGE,Enforce the actual boundary on both incoming and outgoing dependencies
 LiveOpsOverrideSupportLogic,STORAGE,Enforce the actual boundary on both incoming and outgoing dependencies
-GlobalMailCampaignLogic,APPLICATION,Enforce the actual boundary on both incoming and outgoing dependencies
-PersonalMailDeliveryLogic,APPLICATION,Enforce the actual boundary on both incoming and outgoing dependencies
-GameplayFactOutboxLogic,APPLICATION,Enforce the actual boundary on both incoming and outgoing dependencies
+LiveOpsRuntimeCatalogSupportLogic,COMPONENT,Runtime effective LiveOps event/message service coordinating static catalog definitions shared override storage and revision notifications
+GlobalMailCampaignLogic,COMPONENT,Global campaign support synchronizes shared campaign storage into each online PlayerGeneralMailComponent; mailbox presentation refreshes on reopen
+PersonalMailDeliveryLogic,COMPONENT,Recipient-partitioned delivery support coordinating mailbox component, queue storage, UoW and frozen operator payload ingestion
+GameplayFactOutboxLogic,COMPONENT,Shared entity-scoped fact outbox/UoW helper; callable from Applications while coordinating player components and objective application
 OperatorCommandLogic,APPLICATION,Enforce the actual boundary on both incoming and outgoing dependencies
+OperatorFeatureGateSupportLogic,COMPONENT,Shared runtime operator feature gate; Applications call it while it reads persisted OperationalFlag service state
+OperatorActorIdentitySupportLogic,COMPONENT,Entity-scoped authenticated operator identity projection over PlayerCoreDataComponent and inspection policy
+OperatorCompensationMailLogic,COMPONENT,Shared audited mail service coordinating recipient mail components, frozen queue/storage, catalog and audit policy
+OperatorOperationLogic,COMPONENT,Shared audited account-operation service coordinating target player components, UoW, durable operation storage and receipts
+OperatorAuthorizationLogic,STORAGE,Shared authorization service backed by durable operator roster storage; exposes authenticated profile and capability checks
 OperatorRosterStorageLogic,STORAGE,Enforce the actual boundary on both incoming and outgoing dependencies
 PlayerResourceMigrationSupportLogic,AGGREGATE,Enforce the actual boundary on both incoming and outgoing dependencies
 PlayerResourceSupportLogic,DOMAIN,Enforce the actual boundary on both incoming and outgoing dependencies
@@ -56,17 +66,21 @@ ExpeditionReplayCueSupportLogic,PRESENTATION,Enforce the actual boundary on both
 CommerceShopPurchaseSupportLogic,DOMAIN,Enforce the actual boundary on both incoming and outgoing dependencies
 ResourceEconomyCatalogSupportLogic,CATALOG,Enforce the actual boundary on both incoming and outgoing dependencies
 SettlementRewardSupportLogic,COMPONENT,Enforce the actual boundary on both incoming and outgoing dependencies
+SettlementLogic,COMPONENT,Resumable settlement service coordinating passed player components and lower settlement domain/policy/catalog helpers
 GameRequestBridgeSupportLogic,BRIDGE,Enforce the actual boundary on both incoming and outgoing dependencies
-PersistenceDomainRegistrySupportLogic,LOADER,Enforce the actual boundary on both incoming and outgoing dependencies
-NotificationBadgeProjectionLogic,APPLICATION,Enforce the actual boundary on both incoming and outgoing dependencies
+GameRequestBridgeMakerTestingSupportLogic,COMPONENT,Maker-only synthetic smoke and minigame preview service; never reads or writes player save state
+UIPresentationBridgeSupportLogic,BRIDGE,Bridge-owned local presentation event sender and decoded snapshot cache shared with UIShell bus
+PlayerRequestBridgeBootstrapSupportLogic,BRIDGE,Bridge-specific bootstrap support; creates/releases GameRequestBridgeComponent and configures request rate limits
+PersistenceDomainRegistrySupportLogic,CATALOG,Builds and validates the curated PersistenceDomainData descriptor catalog over repository rows for the registry consumer
+NotificationBadgeProjectionLogic,COMPONENT,Entity-scoped notification-count aggregator over existing feature application snapshots and player components
+PlayerClientSnapshotBridgeSupportLogic,COMPONENT,Bridge-facing entity snapshot projection adapter; COMPONENT contract may delegate to Presentation projector
 SharedEndgameStorageSupportLogic,STORAGE,Enforce the actual boundary on both incoming and outgoing dependencies
 UIMotionRunnerSupportLogic,UISHELL,Enforce the actual boundary on both incoming and outgoing dependencies
 UIMotionSequenceSupportLogic,UISHELL,Enforce the actual boundary on both incoming and outgoing dependencies
 UIPresentationWidgetMotionLogic,UISHELL,Enforce the actual boundary on both incoming and outgoing dependencies
-UITransitionOverlaySupportLogic,UISHELL,Enforce the actual boundary on both incoming and outgoing dependencies
-UITransitionStyleSupportLogic,UISHELL,Enforce the actual boundary on both incoming and outgoing dependencies
-ScrollLogic,UISHELL,Enforce the actual boundary on both incoming and outgoing dependencies
-UICompoundButtonStyleLogic,UISHELL,Enforce the actual boundary on both incoming and outgoing dependencies
+ScrollLogic,COMPONENT,Shared recycler/scrollbar touch-coordinate helper; consumed only by component widgets
+UICompoundButtonStyleLogic,CATALOG,Static client widget-style registry returning pure style structs
 SkillCatalogSupportLogic,LOADER,Enforce the actual boundary on both incoming and outgoing dependencies
 TutorialProgressSupportLogic,APPLICATION,Enforce the actual boundary on both incoming and outgoing dependencies
 LiveOpsRevisionChangedEvent,CODEC,Primitive event DTO shared by catalog and storage; no service or application behavior
+SharedBossClockSupportLogic,DOMAIN,Enforce the actual boundary on both incoming and outgoing dependencies

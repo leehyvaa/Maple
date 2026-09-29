@@ -1,6 +1,18 @@
 @Logic
 script TransferMarketApplicationLogic extends Logic
 
+	property integer MinimumActiveRoster = 0
+
+	@ExecSpace("ServerOnly")
+	method integer GetMinimumActiveRoster()
+		-- Preserve enough active members to form the required regular expedition squad.
+		if self.MinimumActiveRoster < 1 then
+			self.MinimumActiveRoster = _SquadRuleCatalogLogic:GetInteger("REGULAR_MEMBER_REQUIRED")
+			if self.MinimumActiveRoster < 1 then error("DE-DATA SQUAD_RULE_UNAVAILABLE") end
+		end
+		return self.MinimumActiveRoster
+	end
+
 	@ExecSpace("ServerOnly")
 	method string ExpeditionName(Entity owner)
 		-- Executes expedition name and returns a stable operation result.
@@ -210,7 +222,7 @@ script TransferMarketApplicationLogic extends Logic
 				activeCount += 1
 			end
 		end
-		if activeCount <= 3 then
+		if activeCount <= self:GetMinimumActiveRoster() then
 			return { ok = false, code = "CHARACTER_MIN_ROSTER" }
 		end
 		local preparation = self:ValidateReleasePreparationData(squads:GetData(), inventory:GetData(), characterId)

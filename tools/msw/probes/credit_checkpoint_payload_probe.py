@@ -5,6 +5,7 @@ UoW, session shape and one-battle simulation port. It replaces only checkpoint
 transport with a measuring port using the frozen v3 encoder, then compares the
 current v4 public codec. It does not run existing test bodies, Maker, or live DataStorage.
 """
+import importlib
 import json
 import sys
 from collections import Counter, defaultdict
@@ -15,9 +16,29 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools/msw/tests/exploration"))
 sys.path.insert(0, str(ROOT / "tools/msw/tests/storage"))
 
-import live_auto_checkpoint_regression as live_fixture
-import frozen_session_schema_regression as frozen_fixture
 from checkpoint_decode_failure_regression import connect_actual_codec
+
+
+class _RemovedLegacyFixture:
+    """Lazy handle for a regression module deleted with the legacy exploration writer (c29c9abe).
+
+    Codec/cost helpers in this probe stay importable; only the legacy writer measurements that
+    need the old harness fail, with an explicit reason instead of an import-time crash."""
+
+    def __init__(self, module_name):
+        self._module_name = module_name
+
+    def __getattr__(self, name):
+        try:
+            module = importlib.import_module(self._module_name)
+        except ModuleNotFoundError as exc:
+            raise RuntimeError("LEGACY_EXPLORATION_WRITER_REMOVED: " + self._module_name
+                               + " was deleted with the legacy writer; measure EPHEMERAL_RUN_V1 via"
+                               + " tools/msw/probes/stage3_integration_completion_probe.py") from exc
+        return getattr(module, name)
+
+live_fixture = _RemovedLegacyFixture("live_auto_checkpoint_regression")
+frozen_fixture = _RemovedLegacyFixture("frozen_session_schema_regression")
 
 
 CODEC_ID = "ACTIVE_RUN_TEXT_KEYS_3"

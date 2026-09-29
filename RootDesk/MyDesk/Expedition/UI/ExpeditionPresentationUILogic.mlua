@@ -3,8 +3,6 @@ script ExpeditionPresentationUILogic extends Logic
 
 	property Entity HomeScreen = "a37944b1-cf10-43b5-8efb-70d3ad7b4133"
 
-	property Entity SquadScreen = "aab43450-3505-4339-9e58-684a8cdaf596"
-
 	property Entity NodeScreen = "13b03539-b5e8-444b-9518-63a42b1feb12"
 
 	property Entity ResultScreen = "f148776b-4eee-4879-bc46-8cc24b0ab826"
@@ -40,10 +38,6 @@ script ExpeditionPresentationUILogic extends Logic
 	property ButtonComponent SystemMenuButton = "fd2a3a26-fe14-404c-ac77-d6199d8900be"
 
 	property ButtonComponent HomeStartButton = "917ae48c-b095-4763-9441-7a0b06817ad6"
-
-	property ButtonComponent SquadConfirmButton = "19e87742-9f05-43df-ba2b-2e80f6187e5f"
-
-	property ButtonComponent SquadBackButton = "c7d5f377-b331-4bd8-8785-15e8ce8fb98d"
 
 	property ButtonComponent PlacementGuardianButton = "e08998c3-f190-4464-b06c-6608c0d485ee"
 
@@ -103,53 +97,42 @@ script ExpeditionPresentationUILogic extends Logic
 
 	property boolean InitialMenuOpened = false
 
-	property string FormationSquadId = ""
-
-	property table FormationSelectedIds = nil
-
-	property integer FormationPage = 1
-
-	property integer FormationPageSize = 10
-
-	property string FormationFocusCharacterId = ""
-
-	property string FormationStatusMessage = ""
-
-	property boolean FormationStatusIsError = false
-
-	property boolean FormationInitialized = false
-
-	property boolean FormationCandidateSlotsReady = false
-
 	property boolean LeagueSettlementFlowOwnsResult = false
 
-	property boolean FormationAppearanceReady = false
-
-	property boolean FormationReloadOnDismiss = false
-
-	property integer FormationRenderGeneration = 0
-
-	@ExecSpace("ClientOnly")
-	method void EnsureFormationCandidateSlots()
-		-- Builds the roster card grid by cloning slot 1 so the .ui keeps a single authored card.
-		if self.FormationCandidateSlotsReady then return end
-		local template = _ExpeditionFormationPresenterLogic:GetFormationEntity("Window/RosterArea/Candidate1")
-		if not isvalid(template) then return end
-		local columns = { -420, -210, 0, 210, 420 }
-		for index = 2, self.FormationPageSize do
-			local clone = template:Clone("Candidate" .. tostring(index))
-			local transform = clone.UITransformComponent
-			local row = math.floor((index - 1) / 5)
-			transform.anchoredPosition = Vector2(columns[((index - 1) % 5) + 1], row == 0 and 78 or -120)
-			transform.RectSize = Vector2(190, row == 0 and 198 or 188)
-		end
-		self.FormationCandidateSlotsReady = true
-		log("DE-UI FORMATION_ROSTER_SLOTS built=" .. tostring(self.FormationPageSize))
-	end
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		_ExpeditionPresentationUIViewBindingLogic:Bind(self)
+		-- UI-BINDING-APPLY:BEGIN
+		-- The view owns its properties; the resolver only returns UUID-backed references.
+		local bindings = _ExpeditionPresentationUIViewBindingLogic:Resolve()
+		if bindings.HomeScreen ~= nil then self.HomeScreen = bindings.HomeScreen end
+		if bindings.NodeScreen ~= nil then self.NodeScreen = bindings.NodeScreen end
+		if bindings.ResultScreen ~= nil then self.ResultScreen = bindings.ResultScreen end
+		if bindings.BattlePanel ~= nil then self.BattlePanel = bindings.BattlePanel end
+		if bindings.Backdrop ~= nil then self.Backdrop = bindings.Backdrop end
+		if bindings.BackdropForest ~= nil then self.BackdropForest = bindings.BackdropForest end
+		if bindings.MainWindow ~= nil then self.MainWindow = bindings.MainWindow end
+		if bindings.PlacementGuardianAvatar ~= nil then self.PlacementGuardianAvatar = bindings.PlacementGuardianAvatar end
+		if bindings.PlacementScoutAvatar ~= nil then self.PlacementScoutAvatar = bindings.PlacementScoutAvatar end
+		if bindings.PlacementMageAvatar ~= nil then self.PlacementMageAvatar = bindings.PlacementMageAvatar end
+		if bindings.GuardianPortrait ~= nil then self.GuardianPortrait = bindings.GuardianPortrait end
+		if bindings.ScoutPortrait ~= nil then self.ScoutPortrait = bindings.ScoutPortrait end
+		if bindings.MagePortrait ~= nil then self.MagePortrait = bindings.MagePortrait end
+		if bindings.RewardEffectEntity ~= nil then self.RewardEffectEntity = bindings.RewardEffectEntity end
+		if bindings.LoadingOverlay ~= nil then self.LoadingOverlay = bindings.LoadingOverlay end
+		if bindings.ErrorOverlay ~= nil then self.ErrorOverlay = bindings.ErrorOverlay end
+		if bindings.SubmittingOverlay ~= nil then self.SubmittingOverlay = bindings.SubmittingOverlay end
+		if bindings.SystemMenuButton ~= nil then self.SystemMenuButton = bindings.SystemMenuButton end
+		if bindings.HomeStartButton ~= nil then self.HomeStartButton = bindings.HomeStartButton end
+		if bindings.PlacementGuardianButton ~= nil then self.PlacementGuardianButton = bindings.PlacementGuardianButton end
+		if bindings.PlacementScoutButton ~= nil then self.PlacementScoutButton = bindings.PlacementScoutButton end
+		if bindings.PlacementMageButton ~= nil then self.PlacementMageButton = bindings.PlacementMageButton end
+		if bindings.ResultClaimButton ~= nil then self.ResultClaimButton = bindings.ResultClaimButton end
+		if bindings.ErrorDismissButton ~= nil then self.ErrorDismissButton = bindings.ErrorDismissButton end
+		if bindings.GoldText ~= nil then self.GoldText = bindings.GoldText end
+		if bindings.ResultText ~= nil then self.ResultText = bindings.ResultText end
+		if bindings.ErrorText ~= nil then self.ErrorText = bindings.ErrorText end
+		-- UI-BINDING-APPLY:END
 		if isvalid(self.HomeScreen) then self.HomeScreen.Enable = false end
 		if isvalid(self.Backdrop) then self.Backdrop.Enable = false end
 		if isvalid(self.MainWindow) then self.MainWindow.Enable = false end
@@ -157,10 +140,68 @@ script ExpeditionPresentationUILogic extends Logic
 		_ExpeditionPresentationSinkLogic:RegisterHandlers({
 			releaseCombatPresentation = function(reason) self:ReleaseCombatPresentation(reason) end
 		})
-		_ExpeditionPresentationSupportLogic:RegisterView("default", self)
+		_ExpeditionPresentationViewRegistryLogic:RegisterView("default", self)
+		local presentationContext = self:BuildPresentationContext()
+		_ExpeditionCombatSessionOrchestratorLogic:Install("default", presentationContext)
+		_PlacementCombatPresenterLogic:Install("default", presentationContext)
 		_ExpeditionPresentationSupportLogic:SupportOnBeginPlay("default")
 		self:BindPlacementBoard()
 	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildPresentationContext()
+		-- Builds the explicit literal-key closure context the presentation/replay classes read through a
+		-- local, so none of them names this view. Split into helpers only to keep each method bounded.
+		local view = self
+		local c = {}
+		c.SetScreen = function(screen) view:SetScreen(screen) end
+		c.SetCombatPresentation = function(active) view:SetCombatPresentation(active) end
+		c.SetUiState = function(state, code) view:SetUiState(state, code) end
+		c.PlayClick = function() view:PlayClick() end
+		c.ConnectButton = function(button, callback) view:ConnectButton(button, callback) end
+		c.OnNodeExit = function() view:OnNodeExit() end
+		c.PrepareReplayOwner = function(owner) view:PrepareReplayOwner(owner) end
+		c.BeginCombatReplay = function(replay) view:BeginCombatReplay(replay) end
+		c.ApplyExpeditionRequestEnvelope = function(operation, envelope)
+			view:ApplyExpeditionRequestEnvelope(operation, envelope) end
+		c.ReleaseCombatPresentation = function(reason) view:ReleaseCombatPresentation(reason) end
+		c.ClaimManualPostCombatTransition = function(reason) view:ClaimManualPostCombatTransition(reason) end
+		c.GetBridge = function() return view:GetBridge() end
+		c.GetPlacementAvatar = function(unitIndex) return view:GetPlacementAvatar(unitIndex) end
+		c.GetPlacementCell = function(unitIndex) return view:GetPlacementCell(unitIndex) end
+		c.GetPlacementCellOccupant = function(cellIndex) return view:GetPlacementCellOccupant(cellIndex) end
+		c.GetPlacementCellPosition = function(cellIndex) return view:GetPlacementCellPosition(cellIndex) end
+		c.SetPlacementCell = function(unitIndex, cellIndex) view:SetPlacementCell(unitIndex, cellIndex) end
+		c.RefreshPlacementBoard = function() view:RefreshPlacementBoard() end
+		c.SelectPlacementUnit = function(unitIndex) view:SelectPlacementUnit(unitIndex) end
+		self:AddPresentationStateAccessors(c, view)
+		return c
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AddPresentationStateAccessors(table c, ExpeditionPresentationUILogic view)
+		-- Adds live combat/placement state accessors so readers never hold a stale reassigned handle.
+		c.GetReplayComplete = function() return view.ReplayComplete end
+		c.SetReplayComplete = function(value) view.ReplayComplete = value end
+		c.GetReplayOwner = function() return view.ReplayOwner end
+		c.SetReplayOwner = function(value) view.ReplayOwner = value end
+		c.GetCombatPresentationKind = function() return view.CombatPresentationKind end
+		c.SetCombatPresentationKind = function(value) view.CombatPresentationKind = value end
+		c.GetManualPostCombatTransitionClaimed = function() return view.ManualPostCombatTransitionClaimed end
+		c.SetManualPostCombatTransitionClaimed = function(value) view.ManualPostCombatTransitionClaimed = value end
+		c.GetPostCombatTransitionTimerId = function() return view.PostCombatTransitionTimerId end
+		c.SetPostCombatTransitionTimerId = function(value) view.PostCombatTransitionTimerId = value end
+		c.GetPostCombatTransitionSeconds = function() return view.PostCombatTransitionSeconds end
+		c.GetSelectedPlacementUnit = function() return view.SelectedPlacementUnit end
+		c.SetSelectedPlacementUnit = function(value) view.SelectedPlacementUnit = value end
+		c.GetGuardianPlacementCell = function() return view.GuardianPlacementCell end
+		c.GetScoutPlacementCell = function() return view.ScoutPlacementCell end
+		c.GetMagePlacementCell = function() return view.MagePlacementCell end
+		c.GetBattlePanel = function() return view.BattlePanel end
+		c.GetMainWindow = function() return view.MainWindow end
+		c.GetNodeScreen = function() return view.NodeScreen end
+	end
+
 
 	@ExecSpace("ClientOnly")
 	method boolean ApplyAssetCatalog()
@@ -191,7 +232,7 @@ script ExpeditionPresentationUILogic extends Logic
 		_PlacementCombatDragLogic:Bind()
 		local start = _PlacementCombatPresenterLogic:Find("/StartBattleButton")
 		if isvalid(start) then self:ConnectButton(start.ButtonComponent, function() _PlacementCombatPresenterLogic:StartPreparedBattle() end) end
-		for index = 1, _PlacementCombatGridLogic.CellCount do
+		for index = 1, _PlacementCombatPresenterLogic:GetCellCount() do
 			local cellIndex = index
 			local cell = _EntityService:GetEntityByPath(
 				"/ui/ExpeditionPresentationUI/SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame/GridSurface/Cell"
@@ -228,16 +269,18 @@ script ExpeditionPresentationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string GetPlacementUnitName(integer unitIndex)
-		if unitIndex == 1 then return "리온" end
-		if unitIndex == 2 then return "로빈" end
-		if unitIndex == 3 then return "루미" end
-		return "빈 칸"
-	end
+		method string GetPlacementUnitName(integer unitIndex)
+			if unitIndex == 1 then return _PresentationCopyCatalogLogic:Text("ui.expedition.placement.guardian_name") end
+			if unitIndex == 2 then return _PresentationCopyCatalogLogic:Text("ui.expedition.placement.scout_name") end
+			if unitIndex == 3 then return _PresentationCopyCatalogLogic:Text("ui.expedition.placement.mage_name") end
+			return _PresentationCopyCatalogLogic:Text("ui.expedition.placement.empty")
+		end
 
 	@ExecSpace("ClientOnly")
 	method string GetPlacementEnemyName(integer cellIndex)
-		if _PlacementCombatGridLogic:IsReserved(cellIndex) then return "몬스터 배치 칸" end
+			if _PlacementCombatPresenterLogic:IsReservedCell(cellIndex) then
+				return _PresentationCopyCatalogLogic:Text("ui.expedition.placement.enemy_slot")
+			end
 		return ""
 	end
 
@@ -252,8 +295,7 @@ script ExpeditionPresentationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method Vector2 GetPlacementCellPosition(integer cellIndex)
 		-- Share the authoritative 56-cell geometry with combat and replay.
-		local point = _PlacementCombatGridLogic:Cell(cellIndex)
-		return Vector2(point.x, point.y)
+		return _PlacementCombatPresenterLogic:GetCellPosition(cellIndex)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -323,12 +365,6 @@ script ExpeditionPresentationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RestoreSavedRun(table activeRun)
-		-- Delegates RestoreSavedRun while this class preserves its public compatibility boundary.
-		_ExpeditionPresentationSupportLogic:SupportRestoreSavedRun("default", activeRun)
-	end
-
-	@ExecSpace("ClientOnly")
 	method void OnSystemMenu()
 		-- Requests product-home navigation through the presentation boundary.
 		self:PlayClick()
@@ -342,32 +378,8 @@ script ExpeditionPresentationUILogic extends Logic
 		_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
 	end
 
-	@ExecSpace("ClientOnly")
-	method void OpenSquadFormation(string payloadJson)
-		-- Opens the requested squad loadout and refreshes cross-squad exploration occupancy.
-		local payload = payloadJson ~= nil and payloadJson ~= "" and _HttpService:JSONDecode(payloadJson) or {}
-		self.FormationSquadId = payload.squadId or ""
-		_ExpeditionFormationPresenterLogic:ResetFormationState(self, true)
-		self:SetUiState("LOADING", "")
-		self:SetScreen("SQUAD")
-		local bridge = self:GetBridge()
-		if bridge ~= nil then
-			bridge:RequestLoadCached("formation-load-" .. _UtilLogic:NewGuid(), false)
-		end
-		log("DE-DUNGEON FORMATION_OPEN squad=" .. self.FormationSquadId)
-	end
 
-	@ExecSpace("ClientOnly")
-	method void OnSquadBack()
-		-- The coordinator performs session cleanup after the common history chooses a destination.
-		_UIScreenDismissLogic:Back()
-	end
 
-	@ExecSpace("ClientOnly")
-	method void OnSquadConfirm()
-		-- Delegates OnSquadConfirm while this class preserves its public compatibility boundary.
-		_ExpeditionPresentationSupportLogic:SupportOnSquadConfirm("default")
-	end
 
 	@ExecSpace("ClientOnly")
 	method void OnNodeExit()
@@ -405,17 +417,6 @@ script ExpeditionPresentationUILogic extends Logic
 	method void OnErrorDismiss()
 		-- Handles the error dismiss lifecycle or interaction event.
 		self:PlayClick()
-		if self.FormationReloadOnDismiss and self.FormationSquadId ~= "" then
-			self.FormationReloadOnDismiss = false
-			self.FormationInitialized = false
-			self:SetUiState("LOADING", "")
-			local bridge = self:GetBridge()
-			if bridge ~= nil then
-				bridge:RequestLoadCached("formation-conflict-reload-" .. _UtilLogic:NewGuid(), false)
-			end
-			log("DE-DUNGEON FORMATION_CONFLICT_RELOAD squad=" .. tostring(self.FormationSquadId))
-			return
-		end
 		self:SetUiState("CONTENT", "")
 	end
 
@@ -429,7 +430,7 @@ script ExpeditionPresentationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ReleaseCombatPresentation(string reason)
 		-- Delegates combat-owned visual and timer release before another screen takes ownership.
-		_ExpeditionCombatSessionOrchestratorLogic:ReleaseCombatPresentation(self, reason)
+		_ExpeditionCombatSessionOrchestratorLogic:ReleaseCombatPresentation("default", reason)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -468,7 +469,7 @@ script ExpeditionPresentationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void BeginCombatReplay(table replay)
-		_ExpeditionCombatSessionOrchestratorLogic:BeginCombatReplay(self, replay)
+		_ExpeditionCombatSessionOrchestratorLogic:BeginCombatReplay("default", replay)
 	end
 
 
@@ -500,17 +501,17 @@ script ExpeditionPresentationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ClearPostCombatTransitionTimer()
-		_ExpeditionCombatSessionOrchestratorLogic:ClearPostCombatTransitionTimer(self)
+		_ExpeditionCombatSessionOrchestratorLogic:ClearPostCombatTransitionTimer("default")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SchedulePostCombatTransition()
-		_ExpeditionCombatSessionOrchestratorLogic:SchedulePostCombatTransition(self)
+		_ExpeditionCombatSessionOrchestratorLogic:SchedulePostCombatTransition("default")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ClaimManualPostCombatTransition(string reason)
-		_ExpeditionCombatSessionOrchestratorLogic:ClaimManualPostCombatTransition(self, reason)
+		_ExpeditionCombatSessionOrchestratorLogic:ClaimManualPostCombatTransition("default", reason)
 	end
 
 
@@ -559,13 +560,13 @@ script ExpeditionPresentationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnNavigationPresentationEvent(UIPresentationEvent event)
-		_ExpeditionCombatSessionOrchestratorLogic:HandleNavigationPresentationEvent(self, event)
+		_ExpeditionCombatSessionOrchestratorLogic:HandleNavigationPresentationEvent("default", event)
 	end
 
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnReplayPresentationEvent(UIPresentationEvent event)
-		_ExpeditionCombatSessionOrchestratorLogic:HandleReplayPresentationEvent(self, event)
+		_ExpeditionCombatSessionOrchestratorLogic:HandleReplayPresentationEvent("default", event)
 	end
 
 end

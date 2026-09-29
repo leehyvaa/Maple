@@ -130,6 +130,15 @@ script AutoExplorationSimulationLogic extends Logic
 		local summary = summaryIn
 		-- Consumes every non-interactive stop so a claimed job can finish without client input.
 		local currentStop = stop
+		-- The command's post-action exhaustion/environment step can terminalize an NPC
+		-- after its node already returned USER_CHOICE. Use the published party and do
+		-- not issue another exit command; still materialize its cargo below.
+		party = run.parties[party.partyId]
+		if party == nil then return "AUTO_PARTY_MISSING_FAILED" end
+		if currentStop == "USER_CHOICE" and party.state ~= "ACTIVE" then
+			log("DE-AUTO TERMINAL_EXIT_SKIPPED state=" .. tostring(party.state))
+			currentStop = "NONE"
+		end
 		if currentStop == "SQUAD_ENCOUNTER" then
 			if _AutoExplorationPolicyCatalogLogic:HasStrategyPlan(party) then
 				currentStop = "NONE"
@@ -336,13 +345,13 @@ script AutoExplorationSimulationLogic extends Logic
 					weeklyStart + math.floor(equipmentStart))
 				if mutationDifficulty ~= nil and mutationDifficulty.supplyShortage == true
 					and partyId == run.playerPartyId then
-					party.maxSupply = math.min(70, party.maxSupply or defaultMaxSupply)
-					party.supply = math.min(party.maxSupply, 50 + math.floor(equipmentStart))
+					party.maxSupply = math.min(_MutationCatalogLogic:GetRequiredRule("SUPPLY_SHORTAGE_MAX_SUPPLY"), party.maxSupply or defaultMaxSupply)
+					party.supply = math.min(party.maxSupply, _MutationCatalogLogic:GetRequiredRule("SUPPLY_SHORTAGE_START_SUPPLY") + math.floor(equipmentStart))
 				end
 					if mutationDifficulty ~= nil and mutationDifficulty.rivalBuff == true
 						and partyId ~= run.playerPartyId then
-						party.mobility = (party.mobility or 1) + 1
-						local scaledRivals = _AsyncSnapshotLogic:ScaleCombatantsByPowerPercent(party.snapshots or {}, 125)
+						party.mobility = (party.mobility or 1) + _MutationCatalogLogic:GetRequiredRule("RIVAL_BUFF_MOBILITY_FLAT")
+						local scaledRivals = _AsyncSnapshotLogic:ScaleCombatantsByPowerPercent(party.snapshots or {}, _MutationCatalogLogic:GetRequiredRule("RIVAL_BUFF_POWER_PERCENT"))
 						party.snapshots = scaledRivals.combatants
 					end
 			end
@@ -385,7 +394,8 @@ script AutoExplorationSimulationLogic extends Logic
 			schemaVersion = 1,
 			id = isMutation and "MUTATION" or "NONE",
 			weeklyModifierId = isMutation and "MUTATION" or "NONE",
-			displayName = isMutation and "변이 던전" or _SystemTextCatalogLogic:Get("dungeon.no_mutation"),
+				displayName = isMutation and (dungeon.displayName or dungeon.dungeonId or "MUTATION")
+					or _SystemTextCatalogLogic:Get("dungeon.no_mutation"),
 			modifiers = {},
 			modifierCount = 0,
 			startingSupply = _ExplorationRuleCatalogLogic:GetInteger("WEEKLY_DEFAULT_STARTING_SUPPLY"),
@@ -851,6 +861,40 @@ script AutoExplorationSimulationLogic extends Logic
 			encounterCount = 0, cooperationCount = 0, rivalBattleCount = 0,
 			obstacleRetryCount = 0, partyCount = partyCount, graphId = run.graph.graphId }
 		return { ok = true, code = "OK", run = run, summary = summary, normalized = normalized }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CreateInitialLiveSession(table job, table frozen)
+		-- Freezes live exploration initial session state, rules versions and runtime counters.
+		local session = self:CreateFrozenSession(job.seed, frozen.combatants,
+			job.directive, frozen.rivalRoster, job.dungeonId, frozen)
+		if not session.ok then return session end
+		session.schemaVersion = 1
+		session.jobId = job.jobId
+		session.run.runId = job.jobId
+		session.run.simRuleVersion = _HeadlessCombatLogic.SimRuleVersion
+		session.run.runRulesVersion = _ExplorationRunVersionLogic.RunRulesVersion
+		session.run.balanceVersion = _ManualExplorationLogic.BalanceVersion
+		session.run.contentVersion = _ManualExplorationLogic.ContentVersion
+		session.run.contentBundleId = _ContentBuildCatalogLogic:GetContentBundleId()
+		session.run.patchPolicyId = _ContentBuildCatalogLogic:GetPatchPolicyId()
+		session.run.liveAuto = true
+		session.run.liveCarriedRewardsVersion = 1
+		session.run.carriedRewardsMaterializedVersion = 1
+		session.steps = 0
+		session.noProgressRepeat = 0
+		session.acknowledgedBattles = 0
+		return session
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PendingBattle(table session)
+		-- Selects the earliest committed battle whose playback has not been acknowledged.
+		if type(session) ~= "table" or type(session.run) ~= "table" then return nil end
+		local index = (session.acknowledgedBattles or 0) + 1
+		local row = (session.run.autoBattleReplays or {})[index]
+		if row == nil then return nil end
+		return { battleId = tostring(session.jobId or "") .. ":" .. tostring(index), replay = row.replay }
 	end
 
 	@ExecSpace("ServerOnly")

@@ -20,6 +20,7 @@ script ManualExplorationMapPresenterLogic extends Logic
 	property table RivalPoolList = nil
 
 	property boolean PoolReadyLogged = false
+	property table AltarFlashTicks = {}
 
 	@ExecSpace("ClientOnly")
 	method void ApplySpriteStyleColor(SpriteGUIRendererComponent sprite, string styleId)
@@ -85,6 +86,7 @@ script ManualExplorationMapPresenterLogic extends Logic
 				entity:Destroy()
 			end
 		end
+		self.AltarFlashTicks = {}
 		self.NodeByKey = {}
 		self.EdgeByKey = {}
 		self.RivalByPartyId = {}
@@ -347,6 +349,14 @@ script ManualExplorationMapPresenterLogic extends Logic
 							and Color(0.66, 0.28, 0.90, 1) or Color.white
 					end
 				end
+				local flash = node:GetChildByName("AltarFlash")
+				local flashTick = dto.altarFlashTick or 0
+				if dto.active and flashTick > 0 and self.AltarFlashTicks[dto.nodeId] ~= flashTick
+					and isvalid(flash) and isvalid(flash.UIBasicParticleComponent) then
+					self.AltarFlashTicks[dto.nodeId] = flashTick
+					flash.UIBasicParticleComponent:Play()
+					log("DE-ALTAR FLASH node=" .. tostring(dto.nodeId) .. " tick=" .. tostring(flashTick))
+				end
 				self:ApplyBossNodeMarker(node, dto)
 			end
 		end
@@ -496,7 +506,8 @@ script ManualExplorationMapPresenterLogic extends Logic
 		end
 		if isvalid(firstButton) and isvalid(firstButton.Entity) then
 			firstButton.Entity.Enable = true
-			firstButton.Entity.TextGUIRendererComponent.Text = dto.firstVisible == false and "노드 기능 없음" or (dto.first or "")
+				firstButton.Entity.TextGUIRendererComponent.Text = dto.firstVisible == false
+					and _PresentationCopyCatalogLogic:Text("ui.manual.node_function_none") or (dto.first or "")
 			if dto.firstEnabled ~= nil then firstButton.Enable = dto.firstEnabled == true and dto.firstVisible ~= false end
 		end
 		if isvalid(secondButton) and isvalid(secondButton.Entity) then

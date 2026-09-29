@@ -15,6 +15,8 @@ class DiscordTests(unittest.TestCase):
         for name in ['SupportInquiryPolicyLogic', 'SupportDiscordStorageLogic']:
             self.h.load_class(name)
         self.lua.execute('''
+            -- Copy is an explicit port; this test owns delivery/CAS behavior, not localization.
+            _PresentationCopyCatalogLogic={Text=function(_,key)return key end}
             d=_SupportDiscordStorageLogic; d._T={}; now=1000000; calls=0; conflict=false; failAck=false
             _UtcSchedulePolicyLogic={NowUtcMs=function()return now end}
             _UtilLogic={ElapsedSeconds=1000}

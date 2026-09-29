@@ -1,0 +1,181 @@
+@Logic
+script EngravingInheritanceUILogic extends Logic
+	property Entity Panel = "1b73e998-b4fb-4075-b1bb-369b7ade5587"
+	property ButtonComponent OpenButton = "b9b1bfa6-8fc1-4be4-809c-6f65a92758ce"
+	property ButtonComponent CloseButton = "aaca0bb2-04f2-448e-b23b-512d615b29ac"
+	property ButtonComponent PreviousButton = "eaa0d1f5-f694-4c75-a20f-31a188139fe7"
+	property ButtonComponent NextButton = "95df684a-178f-4493-a5f4-ac24b42de07f"
+	property ButtonComponent ConfirmButton = "628de294-519e-4d8b-9b6f-d325f224e032"
+	property TextGUIRendererComponent SourceText = "d26a1aac-c14b-4742-ae15-af85797f6e3e"
+	property TextGUIRendererComponent DestinationText = "5623285d-1bbf-4ae1-bfa6-cba82700b93b"
+	property TextGUIRendererComponent NoticeText = "186f1b0d-4234-4996-a7bd-fffeb4c712b2"
+	property table Connections = {}
+	property table Candidates = {}
+	property string SourceId = ""
+	property integer CandidateIndex = 1
+	property boolean ConfirmArmed = false
+	@HideFromInspector
+	property any SnapshotProvider = nil
+	@HideFromInspector
+	property any OpenHandler = nil
+	@HideFromInspector
+	property any SelectionHandler = nil
+	@HideFromInspector
+	property table RequestSession = nil
+
+	@ExecSpace("ClientOnly")
+	method void Install(any snapshotProvider, table requestSession, any openHandler, any selectionHandler)
+		-- Owns only the nested inheritance dialog and releases its subscriptions per screen visit.
+		-- The owning screen injects its live snapshot, this visit's request session, its open step and
+		-- a selection callback, so this dialog never reads or names the screen that hosts it.
+		self:Dispose()
+		self.SnapshotProvider = snapshotProvider
+		self.RequestSession = requestSession
+		self.OpenHandler = openHandler
+		self.SelectionHandler = selectionHandler
+		local actions = {
+			{self.OpenButton, function() if self.OpenHandler ~= nil then self.OpenHandler() end end},
+			{self.CloseButton, function() self:Close() end},
+			{self.PreviousButton, function() self:Select(-1) end},
+			{self.NextButton, function() self:Select(1) end},
+			{self.ConfirmButton, function() self:Confirm() end} }
+		for _, action in ipairs(actions) do
+			if isvalid(action[1]) then
+				table.insert(self.Connections, {entity = action[1].Entity,
+					connection = action[1].Entity:ConnectEvent(ButtonClickEvent, action[2])})
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Dispose()
+		-- Removes callbacks when the parent screen closes or changes ownership.
+		self:Close()
+		for _, entry in ipairs(self.Connections or {}) do
+			if isvalid(entry.entity) then entry.entity:DisconnectEvent(ButtonClickEvent, entry.connection) end
+		end
+		self.Connections = {}
+		self.SnapshotProvider = nil
+		self.RequestSession = nil
+		self.OpenHandler = nil
+		self.SelectionHandler = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Clears visit-owned inheritance state so a later screen visit cannot reuse stale source/candidate ids.
+		self:Dispose()
+		self.Candidates = {}
+		self.SourceId = ""
+		self.CandidateIndex = 1
+		self.ConfirmArmed = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close()
+		-- Cancels a preview without spending anything.
+		if isvalid(self.Panel) then self.Panel.Enable = false end
+		self.ConfirmArmed = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Open(string sourceId, table equipmentList)
+		-- Freezes the source and lists compatible unequipped destination gear from the owner's latest snapshot.
+		local items = self:CurrentItems()
+		if items == nil then return end
+		self.SourceId = sourceId
+		local source = items[self.SourceId]
+		self.Candidates = {}
+		self.CandidateIndex = 1
+		self.ConfirmArmed = false
+		if source ~= nil then
+			for _, entry in ipairs(equipmentList or {}) do
+				if entry.id ~= self.SourceId and entry.item.slot == source.slot
+					and (entry.item.equipmentLevel or 0) >= (source.equipmentLevel or 1)
+					and (entry.item.boundCharacterId or "") == "" and entry.item.locked ~= true then
+					table.insert(self.Candidates, entry.id)
+				end
+			end
+		end
+		self.Panel.Enable = true
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method table CurrentItems()
+		-- Reads the owner's live inventory map at render time, exactly as before the dialog was decoupled.
+		local snapshot = self.SnapshotProvider ~= nil and self.SnapshotProvider() or nil
+		if snapshot == nil or snapshot.inventory == nil then return nil end
+		return snapshot.inventory.items
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Select(integer delta)
+		-- Cycles destination choices and resets destructive-action confirmation.
+		if #self.Candidates > 0 then self.CandidateIndex = ((self.CandidateIndex - 1 + delta) % #self.Candidates) + 1 end
+		self.ConfirmArmed = false
+		self:Render()
+	end
+
+		@ExecSpace("ClientOnly")
+		method string Describe(table item)
+			-- Formats the exact three sockets without rerolling or estimating their values.
+			if item == nil then return _PresentationCopyCatalogLogic:Text("ui.engraving.inherit.no_candidate") end
+			local lines = { _ExpeditionMaintenanceRosterPolicyLogic:EquipmentDisplayName(item),
+				_PresentationCopyCatalogLogic:Text("ui.engraving.inherit.equipment_level_prefix")
+					.. tostring(item.equipmentLevel or 1), "" }
+		for i = 1, 3 do
+			local socket = item.engravingSockets ~= nil and item.engravingSockets[i] or nil
+			table.insert(lines, tostring(i) .. "  " .. _MagicEngravingPresenterLogic:FormatSocketLine(socket).title)
+		end
+		return table.concat(lines, "\n")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Render()
+		-- Shows source consumption, overwritten destination sockets and the explicit confirmation state.
+		local items = self:CurrentItems() or {}
+		local source = items[self.SourceId]
+		local destination = items[self.Candidates[self.CandidateIndex] or ""]
+		self.SourceText.Text = self:Describe(source)
+		self.DestinationText.Text = self:Describe(destination)
+			self.NoticeText.Text = _PresentationCopyCatalogLogic:Text("ui.engraving.inherit.notice")
+			if source ~= nil and ((source.boundCharacterId or "") ~= "" or source.locked == true) then
+				self.NoticeText.Text = _PresentationCopyCatalogLogic:Text("ui.engraving.inherit.source_busy")
+			end
+			self.ConfirmButton.Entity.TextGUIRendererComponent.Text = self.ConfirmArmed
+				and _PresentationCopyCatalogLogic:Text("ui.engraving.inherit.confirm_execute")
+				or _PresentationCopyCatalogLogic:Text("ui.engraving.inherit.confirm_review")
+		self.ConfirmButton.Enable = destination ~= nil and source ~= nil
+			and (source.boundCharacterId or "") == "" and source.locked ~= true
+		log("DE-INHERIT PREVIEW source=" .. self.SourceId .. " candidates=" .. tostring(#self.Candidates))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Confirm()
+		-- Requires a second explicit click before submitting the destructive server mutation.
+		local destinationId = self.Candidates[self.CandidateIndex]
+		if destinationId == nil or not _UIScreenRequestSessionLogic:CanRequest(self.RequestSession) then return end
+		if not self.ConfirmArmed then self.ConfirmArmed = true self:Render() return end
+		local player = _UserService.LocalPlayer
+		local bridge = player ~= nil and player:GetComponent("script.GameRequestBridgeComponent") or nil
+		if bridge == nil then return end
+		local actionId = "inherit-" .. _UtilLogic:NewGuid()
+		if not _UIScreenRequestSessionLogic:Track(self.RequestSession, "InheritEngraving", actionId) then return end
+		_GameRequestBridgeCharacterLogic:RequestInheritEngraving(bridge, self.SourceId, destinationId,
+			self.SnapshotProvider().inventory.dataVersion, actionId)
+		if self.SelectionHandler ~= nil then self.SelectionHandler(destinationId) end
+		self:Close()
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnLocalizationChanged(UIPresentationEvent event)
+		-- Repaint the active preview without changing its source, candidate or confirmation state.
+		if event.Topic == "LOCALIZATION" and event.Action == "LOCALE_CHANGED"
+			and isvalid(self.Panel) and self.Panel.EnabledInHierarchy and self:CurrentItems() ~= nil then
+			self:Render()
+		end
+	end
+
+end

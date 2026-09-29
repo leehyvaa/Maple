@@ -1,0 +1,125 @@
+@Logic
+script EquipmentOptionContractLogic extends Logic
+
+	method boolean FiniteNumber(any value)
+		-- Accepts only real finite numbers. Strings and infinities are rejected.
+		return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
+	end
+
+	method boolean KnownTheme(string theme)
+		-- Canonical theme ids and the aliases already stored on shipped options.
+		local token = string.upper(theme or "")
+		return token == "FOREST" or token == "LAVA" or token == "VOLCANO" or token == "SNOW"
+			or token == "GLACIER" or token == "RUINS" or token == "CANYON" or token == "UNDERWATER"
+	end
+
+	method boolean KnownStat(string stat)
+		-- The six character stats. No extra combat attributes are invented here.
+		return stat == "str" or stat == "agi" or stat == "int" or stat == "vit" or stat == "sense" or stat == "luck"
+	end
+
+	method boolean KnownElement(string element)
+		local token = string.upper(element or "")
+		return token == "FIRE" or token == "ICE" or token == "WIND" or token == "EARTH"
+	end
+
+	method table Contract(string op)
+		-- Required fields extracted from the current combat and exploration consumers.
+		local rate = { value = "number" }
+		local contracts = {
+			STAT_FLAT = { fields = { stat = "stat", value = "integer" }, consumer = "COMBAT" },
+			MAX_HP_FLAT = { fields = { value = "integer" }, consumer = "COMBAT" },
+			-- The consumer adds a global statusReductionBp; it does not select a status.
+			STATUS_DURATION_REDUCTION_RATE = { fields = rate, consumer = "COMBAT" },
+			ACTIVE_ATTACK_SKILL_DAMAGE_RATE = { fields = rate, consumer = "COMBAT" },
+			AMBUSH_DAMAGE_RATE = { fields = rate, consumer = "COMBAT" },
+			MAGIC_DAMAGE_RATE = { fields = rate, consumer = "COMBAT" },
+			HEALING_DONE_RATE = { fields = rate, consumer = "COMBAT" },
+			ACTIVE_COOLDOWN_RATE = { fields = rate, consumer = "COMBAT" },
+			SHIELD_EFFECT_RATE = { fields = rate, consumer = "COMBAT" },
+			INJURY_RESIST_PP = { fields = { value = "number" }, consumer = "COMBAT" },
+			PRECISION_HIT_PP = { fields = { value = "number" }, consumer = "COMBAT" },
+			ELEMENT_RESIST_PP = { fields = { element = "element", value = "number" }, consumer = "COMBAT" },
+			-- An omitted theme applies to every environment; supplied themes are still validated.
+			ENVIRONMENT_DAMAGE_RATE = { fields = rate, optional = { theme = "theme" }, consumer = "EXPLORATION" },
+			EXPLORATION_CHECK_RATE = { fields = { targets = "strings", value_pp = "number" }, consumer = "EXPLORATION" },
+			EXTRA_RESOURCE_RATE_PP = { fields = { value = "number" }, consumer = "EXPLORATION" },
+			GOOD_EVENT_WEIGHT_RATE = { fields = rate, consumer = "EXPLORATION" },
+			MINING_YIELD_RATE = { fields = rate, consumer = "EXPLORATION" },
+			MOVE_SUPPLY_FLAT = { fields = { theme = "theme", value = "number" }, consumer = "EXPLORATION" },
+			PARTY_MOBILITY_FLAT = { fields = { value = "number" }, optional = { stacking = "stacking" }, consumer = "EXPLORATION" },
+			POST_COMBAT_SUPPLY_FLAT = { fields = { theme = "theme", value = "number" }, consumer = "EXPLORATION" },
+			RARE_REWARD_WEIGHT_RATE = { fields = rate, consumer = "EXPLORATION" },
+			RETREAT_MOBILITY_FLAT = { fields = { value = "number" }, consumer = "EXPLORATION" },
+			RETREAT_SUPPLY_COST_FLAT = { fields = { value = "number" }, consumer = "EXPLORATION" },
+			REVEAL_ADJACENT_LINK_RISK = { fields = { value = "boolean" }, consumer = "EXPLORATION" },
+			START_MAX_SUPPLY_FLAT = { fields = { value = "number", party_cap = "integer" }, consumer = "EXPLORATION" },
+			STATUS_DURATION_FLAT_SEC = { fields = { status = "status", value = "number" }, consumer = "EXPLORATION" },
+			STATUS_DURATION_RATE = { fields = { status = "status", value = "number" }, consumer = "EXPLORATION" },
+			STATUS_MAGNITUDE_PP = { fields = { status = "status", value = "number" }, consumer = "EXPLORATION" },
+			TAGGED_DAMAGE_RATE = { fields = { tag = "text", value = "number" }, consumer = "EXPLORATION" },
+			TAGGED_SKILL_DAMAGE_RATE = { fields = { tag = "text", value = "number" }, consumer = "EXPLORATION" },
+			THEME_MOBILITY_PENALTY_PP = { fields = { theme = "theme", value = "number" }, consumer = "EXPLORATION" },
+			TRACE_INTERPRETATION_LEVEL_FLAT = { fields = { value = "number" }, consumer = "EXPLORATION" },
+		}
+		return contracts[op or ""]
+	end
+
+	method boolean FieldOk(string kind, any value)
+		-- Checks one contract field without applying the option.
+		if kind == "number" then return self:FiniteNumber(value) end
+		if kind == "integer" then return self:FiniteNumber(value) and value == math.floor(value) end
+		if kind == "stat" then return self:KnownStat(value) end
+		if kind == "element" then return self:KnownElement(value) end
+		if kind == "theme" then return self:KnownTheme(value) end
+		if kind == "status" then return value == "WEAKEN" or value == "STUN" or value == "SLOW" end
+		if kind == "text" then return type(value) == "string" and value ~= "" end
+		if kind == "boolean" then return type(value) == "boolean" end
+		if kind == "stacking" then return value == nil or value == "HIGHEST_ONLY" end
+		if kind == "strings" then
+			if type(value) ~= "table" then return false end
+			for _, entry in ipairs(value) do
+				if type(entry) ~= "string" or entry == "" then return false end
+			end
+			return #value > 0
+		end
+		return false
+	end
+
+	method boolean ValidateOption(string templateId, integer index, table option)
+		-- Rejects an unknown op or a missing field before the option can be stored as effective.
+		if type(option) ~= "table" then
+			log_error("DE-EQUIPMENT EQUIPMENT_OPTION_FIELD_REQUIRED template=" .. tostring(templateId)
+				.. " index=" .. tostring(index))
+			return false
+		end
+		local contract = self:Contract(option.op)
+		if contract == nil then
+			log_error("DE-EQUIPMENT EQUIPMENT_OPTION_UNKNOWN template=" .. tostring(templateId)
+				.. " index=" .. tostring(index) .. " op=" .. tostring(option.op))
+			return false
+		end
+		for field, kind in pairs(contract.fields) do
+			if not self:FieldOk(kind, option[field]) then
+				log_error("DE-EQUIPMENT EQUIPMENT_OPTION_FIELD_REQUIRED template=" .. tostring(templateId)
+					.. " index=" .. tostring(index) .. " field=" .. field)
+				return false
+			end
+		end
+		if contract.optional ~= nil then
+			for field, kind in pairs(contract.optional) do
+				if option[field] ~= nil and not self:FieldOk(kind, option[field]) then
+					log_error("DE-EQUIPMENT EQUIPMENT_OPTION_FIELD_REQUIRED template=" .. tostring(templateId)
+						.. " index=" .. tostring(index) .. " field=" .. field)
+					return false
+				end
+			end
+		end
+		if option.op == "MAX_HP_FLAT" and (option.value < 0 or option.value > 10000) then
+			log_error("DE-EQUIPMENT EQUIPMENT_HP_OPTION_OUT_OF_RANGE template=" .. tostring(templateId))
+			return false
+		end
+		return true
+	end
+
+end

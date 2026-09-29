@@ -1,6 +1,22 @@
 @Logic
 script ManualExplorationMiniGameMotionLogic extends Logic
 
+	property table Tuning = nil
+
+	@ExecSpace("ClientOnly")
+	method table GetTuning()
+		-- Cache authored mechanics once; timer and gesture loops reuse the parsed values.
+		if self.Tuning ~= nil then return self.Tuning end
+		self.Tuning = {
+			spikeHalfWidth = _ManualExplorationPresentationCatalogLogic:GetNumber("SPIKE_TARGET_HALF_WIDTH"),
+			spikeHalfHeight = _ManualExplorationPresentationCatalogLogic:GetNumber("SPIKE_TARGET_HALF_HEIGHT"),
+			samplePixels = _ManualExplorationPresentationCatalogLogic:GetNumber("SPIKE_SWEEP_SAMPLE_PIXELS"),
+			arenaHalfWidth = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_ARENA_HALF_WIDTH"),
+			arenaHalfHeight = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_ARENA_HALF_HEIGHT")
+		}
+		return self.Tuning
+	end
+
 	@ExecSpace("ClientOnly")
 	method table StepNeedle(number value, number direction, number delta, number senseBp)
 		local speedMin = _ManualExplorationPresentationCatalogLogic:GetNumber("NEEDLE_SPEED_RATE_MIN")
@@ -131,7 +147,7 @@ script ManualExplorationMiniGameMotionLogic extends Logic
 		local routeRows = _ManualExplorationPresentationCatalogLogic:GetPattern("SPIKE_ROUTE")
 		local step = currentStep
 		local position = origin
-		local sampleCount = math.max(1, math.ceil(math.max(math.abs(target.x - origin.x), math.abs(target.y - origin.y)) / 6))
+		local sampleCount = math.max(1, math.ceil(math.max(math.abs(target.x - origin.x), math.abs(target.y - origin.y)) / self:GetTuning().samplePixels))
 		for sampleIndex = 1, sampleCount do
 			local fraction = sampleIndex / sampleCount
 			local point = Vector2(origin.x + (target.x - origin.x) * fraction, origin.y + (target.y - origin.y) * fraction)
@@ -143,7 +159,7 @@ script ManualExplorationMiniGameMotionLogic extends Logic
 			elseif nextRow ~= nil and cellIndex == nextRow.cellIndex then
 				local center = self:SpikeCellCenter(cellIndex)
 				position = point
-				if math.abs(point.x - center.x) <= 62 and math.abs(point.y - center.y) <= 28 then
+				if math.abs(point.x - center.x) <= self:GetTuning().spikeHalfWidth and math.abs(point.y - center.y) <= self:GetTuning().spikeHalfHeight then
 					step += 1
 				end
 			else
@@ -159,8 +175,8 @@ script ManualExplorationMiniGameMotionLogic extends Logic
 	method Vector2 ProjectArrowPlayer(Vector2 touchPoint, UITransformComponent panelTransform)
 		-- Constrains the player's whole marker within the authored arrow arena.
 		local position = _UILogic:ScreenToLocalUIPosition(touchPoint, panelTransform)
-		local boundX = math.min(350, _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_PLAYER_BOUND_X"))
-		local boundY = math.min(110, _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_PLAYER_BOUND_Y"))
+		local boundX = math.min(self:GetTuning().arenaHalfWidth, _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_PLAYER_BOUND_X"))
+		local boundY = math.min(self:GetTuning().arenaHalfHeight, _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_PLAYER_BOUND_Y"))
 		return Vector2(math.max(0 - boundX, math.min(boundX, position.x)),
 			math.max(0 - boundY, math.min(boundY, position.y)))
 	end
@@ -170,7 +186,7 @@ script ManualExplorationMiniGameMotionLogic extends Logic
 		-- Arrows enter from the right edge only, after a separately timed lane warning.
 		local row = _ManualExplorationPresentationCatalogLogic:GetPatternItem("ARROW", index)
 		return Vector2(_ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_RESPAWN_X"),
-			row ~= nil and math.max(-110, math.min(110, row.initialY)) or 0)
+			row ~= nil and math.max(0 - self:GetTuning().arenaHalfHeight, math.min(self:GetTuning().arenaHalfHeight, row.initialY)) or 0)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -204,7 +220,7 @@ script ManualExplorationMiniGameMotionLogic extends Logic
 		local hit = self:SweptArrowHit(current, position, playerPosition, playerPosition, hitWidth, hitHeight)
 		local wrapped = position.x < wrapMin
 		if wrapped then
-			position = Vector2(respawnX, math.max(-110, math.min(110,
+			position = Vector2(respawnX, math.max(0 - self:GetTuning().arenaHalfHeight, math.min(self:GetTuning().arenaHalfHeight,
 				baseY + ((row.respawnPhase + math.floor(elapsed * phaseRate)) % math.max(1, laneModulus)))))
 		end
 		return { position = position, hit = hit, wrapped = wrapped }

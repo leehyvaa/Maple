@@ -13,7 +13,7 @@ class DungeonThemes(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         for name, methods in {
-            'PresentationAssetCatalogLogic': {'FindRuid'},
+            'PresentationAssetCatalogLogic': {'FindRuid', 'GetRuid', 'Get', 'CopyValue'},
             'ManualExplorationPresentationCatalogLogic': None,
             'ManualExplorationMapViewPolicyLogic': {'BuildTheme'},
             'ManualExplorationMapPresenterLogic': {'ApplyTheme'},
@@ -158,13 +158,13 @@ class DungeonThemes(unittest.TestCase):
 
     def test_dispatch_cancel_restores_rendering_mode(self):
         self.h.lua.execute('''
-            local view={_T={},ContentEntity=entity('dispatch'),SelectedDungeon={dungeonId='DUN_TOP_LAVA'}}
+            local view=_ExpeditionDispatchBackgroundSupportLogic;view.ContentEntity=entity('dispatch')
             local logic=_ExpeditionDispatchBackgroundSupportLogic
-            logic:ApplyDungeonSelectionBackground(view)
+            logic:ApplyDungeonSelectionBackground('DUN_TOP_LAVA')
             local sprite=view.ContentEntity.SpriteGUIRendererComponent
             assert(sprite.Type==0 and sprite.PreserveSprite==1)
-            view.SelectedDungeon={dungeonId='DUN_TOP_SNOW'};logic:ApplyDungeonSelectionBackground(view)
-            logic:RestoreDungeonSelectionBackground(view)
+            logic:ApplyDungeonSelectionBackground('DUN_TOP_SNOW')
+            logic:RestoreDefaultBackground()
             assert(sprite.ImageRUID==logic:GetDefaultDungeonSelectionBackgroundRuid())
             assert(sprite.Type==1 and sprite.PreserveSprite==0 and not view.DispatchBackgroundCaptured)
         ''')

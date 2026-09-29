@@ -1,5 +1,7 @@
 @Logic
 script AutoSnapshotRetentionLogic extends Logic
+	property boolean ArchivePacketWritesEnabled = true
+	property boolean TaggedArchiveWritesEnabled = true
 
 	-- A-4 bundle D (#12): this class used to deep-copy snapshot subtrees through
 	-- `AsyncSnapshotLogic:CopyValue`, which is a STORAGE -> DOMAIN edge. That method is a one-line
@@ -14,6 +16,8 @@ script AutoSnapshotRetentionLogic extends Logic
 	-- One expired detached detail per ordinary call bounds cleanup I/O without
 	-- delaying gameplay, shortening retention or discarding queued references.
 	property integer MaxDetachedPurgesPerCleanup = 1
+
+	property boolean CompressArchiveWritesEnabled = true
 
 	@ExecSpace("ServerOnly")
 	method void EnsurePolicy()
@@ -205,6 +209,7 @@ script AutoSnapshotRetentionLogic extends Logic
 		-- Performs archive within the script's declared authority.
 		self:EnsureBuckets(data)
 		local record = self:BuildArchiveRecord(job, simulation, completedAtUtcMs)
+		record.liveReplayManifest = simulation.liveReplayManifest
 		local save = self:SaveArchive(owner, record)
 		if not save.ok then
 			return { ok = false, code = "AUTO_ARCHIVE_SAVE_" .. tostring(save.code) }
@@ -213,6 +218,7 @@ script AutoSnapshotRetentionLogic extends Logic
 		job.snapshotStorageKey = jsonSafeRecord.storageKey
 		job.snapshotPurgeAtUtcMs = jsonSafeRecord.purgeAtUtcMs
 		job.snapshotRetained = true
+		if save.sharedReplayChunks == true then job.replayArchiveOwnsLiveChunks = true end
 		log("DE-GDD10 AUTO_SNAPSHOT_ARCHIVED storage=separate-key job=" .. tostring(job.jobId)
 			.. " purgeAt=" .. tostring(jsonSafeRecord.purgeAtUtcMs))
 		return { ok = true, code = "OK", record = jsonSafeRecord, storageKey = jsonSafeRecord.storageKey,
@@ -224,17 +230,92 @@ script AutoSnapshotRetentionLogic extends Logic
 		-- Large battle histories use a small manifest so settlement cannot exceed the per-key storage limit.
 		local safe = _MasterDataValueLogic:CopyJsonSafe(record)
 		if safe == nil then return { ok = false, code = "AUTO_ARCHIVE_INVALID" } end
-		if #_HttpService:JSONEncode(safe) <= 290000 then
-			return _SharedEndgameStorageLogic:SaveUserJson(owner, safe.storageKey, safe)
+		local shared = safe.liveReplayManifest ~= nil
+		local physical = safe
+		if shared then
+			local valid = self:ValidateReplayManifest(safe.liveReplayManifest, safe.explorationId)
+			if not valid.ok or type(safe.replay) ~= "table" or type(safe.replay.battleReplays) ~= "table"
+				or #safe.replay.battleReplays ~= safe.liveReplayManifest.replayCount then
+				return { ok = false, code = "AUTO_ARCHIVE_REPLAY_INVALID" }
+			end
+			physical = _MasterDataValueLogic:CopyValue(safe)
+			physical.schemaVersion = 4
+			local last = safe.replay.battleReplays[#safe.replay.battleReplays]
+			local player = (physical.replay.parties or {})[physical.replay.playerPartyId]
+			if type(last) == "table" and last.partyId == physical.replay.playerPartyId
+				and type(player) == "table" and type(player.lastCombatReplay) == "table"
+				and type(last.replay) == "table" and _ExplorationCheckpointStorageLogic:SameTableValue(player.lastCombatReplay, last.replay) then
+				physical.liveReplayManifest.playerLastCombatReplayIndex = #safe.replay.battleReplays
+				player.lastCombatReplay = nil
+			end
+			physical.replay.battleReplays = nil
+			safe.liveReplayManifest = nil
 		end
-		local detail = _ExplorationCheckpointStorageLogic:Save(owner, { schemaVersion = 1, archive = safe })
-		if not detail.ok then return detail end
-		local saved = _SharedEndgameStorageLogic:SaveUserJson(owner, safe.storageKey, {
-			schemaVersion = 3, explorationId = safe.explorationId, storageKey = safe.storageKey,
-			purgeAtUtcMs = safe.purgeAtUtcMs, detailCheckpoint = detail.reference })
+		local saved = nil
+		local physicalBytes = #_HttpService:JSONEncode(physical)
+		local encoded = nil
+		local useChunks = physicalBytes > 290000
+		if self.CompressArchiveWritesEnabled and physicalBytes > 4000 then
+			encoded = _ExplorationCheckpointStorageLogic:EncodeValue({ schemaVersion = 1, archive = physical })
+			if self.ArchivePacketWritesEnabled and _ExplorationJournalStorageLogic ~= nil then
+				local compact = _ExplorationJournalStorageLogic:EncodeArchive(physical)
+				if compact.ok and (not encoded.ok or math.ceil(#compact.storedJson / 4000) < math.ceil(#encoded.storedJson / 4000)) then encoded = compact end
+			end
+			-- Price the owner as well as the compressed body, using the largest allowed reference metadata.
+			local manifestBytes = #_HttpService:JSONEncode({ schemaVersion = 3, explorationId = safe.explorationId,
+				storageKey = safe.storageKey, purgeAtUtcMs = safe.purgeAtUtcMs,
+				detailCheckpoint = { prefix = string.rep("p", 98), count = 8, bytes = 2240000 },
+				liveReplayManifest = physical.liveReplayManifest })
+			if encoded.ok and math.ceil(#encoded.storedJson / 4000) + math.ceil(manifestBytes / 4000)
+				< math.ceil(physicalBytes / 4000) then useChunks = true end
+		end
+		if not useChunks then
+			saved = _SharedEndgameStorageLogic:SaveUserJson(owner, safe.storageKey, physical)
+		else
+			local detail = nil
+			if encoded ~= nil and encoded.ok then
+				if self.TaggedArchiveWritesEnabled and #encoded.storedJson > 4000 then
+					detail = _ExplorationCheckpointStorageLogic:SaveTaggedEncoded(owner, encoded.storedJson)
+				else detail = _ExplorationCheckpointStorageLogic:SaveEncoded(owner, encoded.storedJson) end
+			else detail = _ExplorationCheckpointStorageLogic:Save(owner, { schemaVersion = 1, archive = physical }) end
+			if not detail.ok then return detail end
+			local manifest = {
+				schemaVersion = 3, explorationId = safe.explorationId, storageKey = safe.storageKey,
+				purgeAtUtcMs = safe.purgeAtUtcMs, detailCheckpoint = detail.reference,
+				liveReplayManifest = physical.liveReplayManifest }
+			if detail.tagged == true then
+				local oldTier = math.ceil(#_HttpService:JSONEncode(manifest) / 4000)
+				manifest.taggedDetail = true
+				-- Tag metadata is free; the optional read hint must not raise the manifest's Set tier.
+				if math.ceil(#_HttpService:JSONEncode(manifest) / 4000) > oldTier then manifest.taggedDetail = nil end
+			end
+			saved = _SharedEndgameStorageLogic:SaveUserJson(owner, safe.storageKey, manifest)
+		end
 		if not saved.ok then return saved end
-		log("DE-AUTO ARCHIVE_CHUNKED job=" .. tostring(safe.explorationId) .. " chunks=" .. tostring(detail.reference.count))
-		return { ok = true, code = "OK", value = safe }
+		return { ok = true, code = "OK", value = safe, sharedReplayChunks = shared }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateReplayManifest(table manifest, string jobId)
+		-- Bounded immutable references remain bound to the same exploration and original replay order.
+		if type(manifest) ~= "table" or manifest.schemaVersion ~= 1 or manifest.jobId ~= jobId
+			or type(manifest.replayCount) ~= "number" or manifest.replayCount < 1 or manifest.replayCount % 1 ~= 0
+			or type(manifest.parts) ~= "table" or #manifest.parts < 1 or #manifest.parts > 8 then return { ok = false } end
+		local references, first, entries = {}, 1, 0
+		for index, _ in pairs(manifest.parts) do
+			if type(index) ~= "number" or index % 1 ~= 0 or index < 1 or index > #manifest.parts then return { ok = false } end
+			entries += 1
+		end
+		if entries ~= #manifest.parts then return { ok = false } end
+		for _, part in ipairs(manifest.parts) do
+			if type(part) ~= "table" or part.firstReplayIndex ~= first or type(part.replayCount) ~= "number"
+				or part.replayCount < 1 or part.replayCount % 1 ~= 0 then return { ok = false } end
+			first += part.replayCount
+			table.insert(references, part.reference)
+		end
+		if first ~= manifest.replayCount + 1 or #references ~= #manifest.parts
+			or not _ExplorationCheckpointStorageLogic:CollectReferenceKeys(references).ok then return { ok = false } end
+		return { ok = true, references = references }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -247,15 +328,58 @@ script AutoSnapshotRetentionLogic extends Logic
 		if load.ok and type(load.value) == "table" and load.value.detailCheckpoint ~= nil then
 			-- Stored JSON must satisfy the reference parameter type before crossing the script call boundary.
 			if type(load.value.detailCheckpoint) ~= "table" then return nil end
-			local detail = _ExplorationCheckpointStorageLogic:Load(owner, load.value.detailCheckpoint)
+			if load.value.taggedDetail ~= nil and load.value.taggedDetail ~= true then return nil end
+			local detail = load.value.taggedDetail == true
+				and _ExplorationCheckpointStorageLogic:LoadTagged(owner, load.value.detailCheckpoint)
+				or _ExplorationCheckpointStorageLogic:Load(owner, load.value.detailCheckpoint)
+			if detail.ok and type(detail.value) == "table" and detail.value.kind == "EXPLORATION_ARCHIVE_PACKET_V1" then
+				detail = _ExplorationJournalStorageLogic:DecodeArchive(detail.value)
+			end
 			local archive = detail.ok and detail.value.archive or nil
 			if type(archive) ~= "table" or archive.explorationId ~= load.value.explorationId
 				or archive.storageKey ~= storageKey then return nil end
 			load.value = archive
 		end
 		if load.ok and type(load.value) == "table" then
-			_DungeonResultReportLogic:PruneRetiredFields(load.value.report)
-			_DungeonResultReportLogic:PruneRetiredFields(load.value.resultSummary)
+			local archive = load.value
+			if archive.liveReplayManifest ~= nil then
+				local manifest = archive.liveReplayManifest
+				local valid = self:ValidateReplayManifest(manifest, archive.explorationId)
+				if not valid.ok or type(archive.replay) ~= "table" then return nil end
+				local replayData = _ExplorationCheckpointStorageLogic:LoadMany(owner, valid.references)
+				if not replayData.ok then return nil end
+				local replays = {}
+				for index, body in ipairs(replayData.values) do
+					local part = manifest.parts[index]
+					if type(body) ~= "table" or body.schemaVersion ~= 1 or body.jobId ~= manifest.jobId
+						or (body.firstReplayIndex or 1) ~= part.firstReplayIndex or type(body.replays) ~= "table"
+						or #body.replays ~= part.replayCount then return nil end
+					local count = 0
+					for position, replay in pairs(body.replays) do
+						if type(position) ~= "number" or position % 1 ~= 0 or position < 1
+							or position > part.replayCount or type(replay) ~= "table" then return nil end
+						count += 1
+					end
+					if count ~= part.replayCount then return nil end
+					for _, replay in ipairs(body.replays) do table.insert(replays, replay) end
+				end
+				if #replays ~= manifest.replayCount then return nil end
+				archive.replay.battleReplays = replays
+					if manifest.playerLastCombatReplayIndex ~= nil then
+						local parties = archive.replay.parties or {}
+						local player = parties[archive.replay.playerPartyId] or {}
+						local last = replays[#replays]
+						if manifest.playerLastCombatReplayIndex ~= #replays or type(player) ~= "table"
+							or type(last) ~= "table" or last.partyId ~= archive.replay.playerPartyId
+							or type(last.replay) ~= "table" then return nil end
+						player.lastCombatReplay = _MasterDataValueLogic:CopyValue(last.replay)
+						parties[archive.replay.playerPartyId] = player
+						archive.replay.parties = parties
+				end
+				archive.schemaVersion, archive.liveReplayManifest = 2, nil
+			end
+				_ExplorationResultCodecLogic:PruneRetiredReportFields(load.value.report)
+				_ExplorationResultCodecLogic:PruneRetiredReportFields(load.value.resultSummary)
 		end
 		return load.ok and load.value or nil
 	end
@@ -279,8 +403,14 @@ script AutoSnapshotRetentionLogic extends Logic
 		end
 		if string.sub(storageKey or "", 1, 14) == "auto-snapshot:"
 			and loaded.value.schemaVersion ~= 1 and loaded.value.schemaVersion ~= 2
-			and loaded.value.schemaVersion ~= 3 then
+			and loaded.value.schemaVersion ~= 3 and loaded.value.schemaVersion ~= 4 then
 			return { ok = false, code = "AUTO_ARCHIVE_DELETE_SCHEMA" }
+		end
+		if loaded.value.liveReplayManifest ~= nil then
+			local valid = self:ValidateReplayManifest(loaded.value.liveReplayManifest, loaded.value.explorationId)
+			if not valid.ok or not _ExplorationCheckpointStorageLogic:DeleteMany(owner, valid.references) then
+				return { ok = false, code = "AUTO_ARCHIVE_REPLAY_DELETE_FAILED" }
+			end
 		end
 		if loaded.value.detailCheckpoint ~= nil
 			and (type(loaded.value.detailCheckpoint) ~= "table"

@@ -8,7 +8,7 @@ const current = JSON.parse(fs.readFileSync(file, 'utf8'));
 const plan = JSON.parse(fs.readFileSync(path.join(root, 'master/monster_skill_balance_v2.json'), 'utf8'));
 const next = buildRows(current, plan);
 const counts = {};
-for (const row of next.filter(row=>!row.parameters.bossSkillOrder)) counts[row.grade] = (counts[row.grade] || 0) + 1;
+for (const row of next.filter(row=>row.acquisitionEnabled !== false && !row.parameters.bossSkillOrder)) counts[row.grade] = (counts[row.grade] || 0) + 1;
 for (const [grade, expected] of Object.entries({COMMON:35, RARE:28, EPIC:22, LEGENDARY:13, ULTIMATE:8})) {
   if (counts[grade] !== expected) throw Error('Grade count mismatch: '+grade);
 }

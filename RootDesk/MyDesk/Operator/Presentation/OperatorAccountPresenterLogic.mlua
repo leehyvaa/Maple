@@ -1,0 +1,72 @@
+@Logic
+script OperatorAccountPresenterLogic extends Logic
+
+	method string GroupDigits(string text)
+		-- Display grouping only. Mutation requests keep the raw integer text.
+		local digits = string.match(text or "", "^-?(%d+)$")
+		if digits == nil then return text or "" end
+		local sign = string.sub(text, 1, 1) == "-" and "-" or ""
+		local grouped = ""
+		while #digits > 3 do
+			grouped = "," .. string.sub(digits, -3) .. grouped
+			digits = string.sub(digits, 1, #digits - 3)
+		end
+		return sign .. digits .. grouped
+	end
+
+	method string Missing(string value, string availability)
+		if value == nil or value == "nil" then
+			if availability == "READ" then return "0" end
+			return _PresentationCopyCatalogLogic:Text("ui.p2.admin2.account_presenter.unavailable")
+		end
+		return value
+	end
+
+	method string AccountCell(table row, string field)
+		if row == nil then return "" end
+		local availability = type(row.availability) == "table" and row.availability or {}
+		if field == "profileCode" then return tostring(row.profileCode or "") end
+		if field == "expeditionName" then
+			local name = row.expeditionName
+			if name == nil or name == "" then return _PresentationCopyCatalogLogic:Text("ui.p2.admin2.account_presenter.no_name") end
+			return tostring(name)
+		end
+		if field == "expeditionLevel" then return self:Missing(row.expeditionLevel == nil and nil or tostring(row.expeditionLevel), row.progressionLegacy and "UNAVAILABLE" or "READ") end
+		if field == "gold" then return self:GroupDigits(self:Missing(row.gold == nil and nil or tostring(row.gold), availability.gold)) end
+		if field == "dimensionCrystal" then return self:GroupDigits(self:Missing(row.dimensionCrystal == nil and nil or tostring(row.dimensionCrystal), availability.gold)) end
+		if field == "expeditionToken" then return self:GroupDigits(self:Missing(row.expeditionToken == nil and nil or tostring(row.expeditionToken), availability.gold)) end
+		if field == "activeCharacters" then return self:Missing(row.activeCharacters == nil and nil or tostring(row.activeCharacters), availability.activeCharacters) end
+		if field == "state" then
+			if row.presence == "UNCONFIRMED" then return _PresentationCopyCatalogLogic:Text("ui.p2.admin2.account_presenter.presence_unconfirmed") end
+			if type(row.errors) == "table" and #row.errors > 0 then return _PresentationCopyCatalogLogic:Text("ui.p2.admin2.account_presenter.partial_read_failed") end
+			return _PresentationCopyCatalogLogic:Text("ui.p2.admin2.account_presenter.stored_info")
+		end
+		local value = row[field]
+		if value == nil then return _PresentationCopyCatalogLogic:Text("ui.p2.admin2.account_presenter.unavailable") end
+		return tostring(value)
+	end
+
+	method string Coverage(table payload)
+		if payload == nil then return _PresentationCopyCatalogLogic:Text("ui.p2.admin2.account_presenter.no_result") end
+		local coverage = payload.coverage or {}
+		local matched = tostring(payload.knownMatchedCount or 0)
+		if coverage.state == "SCAN_IN_PROGRESS" or payload.provisional == true then
+			return string.format(_PresentationCopyCatalogLogic:Text("ui.p2.admin2.account_presenter.coverage_scanning"), matched)
+		end
+		if payload.exactResult == true then
+			return string.format(_PresentationCopyCatalogLogic:Text("ui.p2.admin2.account_presenter.coverage_exact"), matched)
+		end
+		return string.format(_PresentationCopyCatalogLogic:Text("ui.p2.admin2.account_presenter.coverage_partial"), matched)
+	end
+
+	method string DetailLine(table row)
+		if row == nil then return _PresentationCopyCatalogLogic:Text("ui.p2.admin2.account_presenter.name_unavailable") end
+		local body = type(row.value) == "table" and row.value or row
+		local name = body.displayName or body.baseName or body.name or body.title or body.expeditionName or ""
+		local id = body.characterId or body.instanceId or body.eventId or row.id or body.profileCode or ""
+		if name == nil or name == "" then
+			return string.format(_PresentationCopyCatalogLogic:Text("ui.p2.admin2.account_presenter.name_unavailable_with_id"), tostring(id))
+		end
+		return tostring(name) .. "  " .. tostring(id)
+	end
+end

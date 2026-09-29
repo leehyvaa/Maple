@@ -52,7 +52,7 @@ script EquipmentCatalogLogic extends Logic
 					or bySlot[slot] == nil or sortOrder == nil or sortOrder ~= math.floor(sortOrder)
 					or sortOrder < 1 or seenSortOrders[slot .. ":" .. tostring(sortOrder)]
 					or level == nil or level ~= math.floor(level) or level < 1
-					or powerScore == nil or powerScore ~= math.floor(powerScore) or powerScore <= 0 then
+						or powerScore == nil or powerScore ~= math.floor(powerScore) or powerScore < 0 then
 					return _ValidationResultLogic:FailFalse("DE-DATA EQUIPMENT_ROW_INVALID", "EquipmentCatalogData", row, "")
 				end
 				local options = _SkillCatalogCodecLogic:DecodeOptionalJsonCell(dataSet, row, "optionsJson")
@@ -164,7 +164,7 @@ script EquipmentCatalogLogic extends Logic
 			return _ValidationResultLogic:FailFalse("DE-DATA EQUIPMENT_DATASET_MISSING", "EquipmentCatalogData", 0, "")
 		end
 		local parsed = self:EnsureLoaded_ParseTemplateRows(dataSet)
-		if parsed == nil or parsed.templates == nil then
+			if type(parsed) ~= "table" or parsed.templates == nil then
 			return false
 		end
 		if not self:EnsureLoaded_ApplyLocaleKeys(localeDataSet, parsed.templates, parsed.entries) then
@@ -220,11 +220,14 @@ script EquipmentCatalogLogic extends Logic
 			local entry = self.Templates[templateId]
 			if entry == nil or entry.id ~= templateId or entry.legacyAlias == nil
 				or self.Templates[entry.legacyAlias] ~= entry or entry.level == nil or entry.level < 1
-				or entry.power_score == nil or entry.power_score <= 0 or type(entry.options) ~= "table" then
+					or entry.power_score == nil or entry.power_score < 0 or type(entry.options) ~= "table" then
 				return nil
 			end
-			for _, option in ipairs(entry.options) do
-				if type(option) ~= "table" or type(option.op) ~= "string" or option.op == "" then
+			for key, _ in pairs(entry.options) do
+				if type(key) ~= "number" then return nil end
+			end
+			for index, option in ipairs(entry.options) do
+				if not _EquipmentOptionContractLogic:ValidateOption(templateId, index, option) then
 					return nil
 				end
 			end
@@ -257,7 +260,7 @@ script EquipmentCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method string ElementKey(string element)
 		-- Performs element key within the script's declared authority.
-		element = _CombatFormulaLogic:NormalizeElementKey(element)
+		element = _CombatElementKeyLogic:Normalize(element)
 		if element == "FIRE" or element == "ICE" or element == "WIND" or element == "EARTH" then
 			return element
 		end
@@ -276,6 +279,8 @@ script EquipmentCatalogLogic extends Logic
 		local op = option.op or ""
 		if op == "STAT_FLAT" then
 			bonuses[option.stat] = (bonuses[option.stat] or 0) + (option.value or 0)
+		elseif op == "MAX_HP_FLAT" then
+			bonuses.maxHp = (bonuses.maxHp or 0) + (option.value or 0)
 		elseif op == "STATUS_DURATION_REDUCTION_RATE" then
 			bonuses.statusReductionBp = (bonuses.statusReductionBp or 0) + math.floor((option.value or 0) * basisPoints)
 		elseif op == "ACTIVE_ATTACK_SKILL_DAMAGE_RATE" then
@@ -306,9 +311,34 @@ script EquipmentCatalogLogic extends Logic
 		table.insert(bonuses.masterOptions, _SkillCatalogCodecLogic:CopyValue(option))
 	end
 
+		@ExecSpace("ServerOnly")
+		method table ProjectCurrentItem(table item)
+			-- Read-through projection: balance patches affect owned equipment without a save,
+			-- receipt, instance-ID rewrite, or destruction of lock/binding/engraving metadata.
+			if item == nil then return nil end
+			local projected = _MasterDataValueLogic:CopyValue(item)
+			if item.kind ~= "EQUIPMENT" then return projected end
+			local current = self:BuildInventoryItem(item.itemInstanceId or "", item.templateId or "", item.accountBound == true)
+			if current == nil then return projected end
+			local bonuses = _MasterDataValueLogic:CopyValue(item.bonuses or {})
+			-- Clear template-owned optional fields too: a removed catalog option must not
+			-- survive merely because the fresh item omits its zero-valued property.
+			for _, key in ipairs({"str","agi","int","vit","sense","luck","attack","magic","maxHp",
+				"criticalBp","physicalReductionBp","magicReductionBp","statusReductionBp","elementResistBp",
+				"activeAttackSkillDamageBp","ambushDamageBp","magicDamageBp","healingDoneBp","activeCooldownBp",
+				"shieldEffectBp","injuryResistBp","precisionHitBp","masterOptions","rangeBonusCells","rangeMilli",
+				"weaponType","weaponReachType","colliderHeightMilli","spriteSwingWidthPx","preferredRangeMilli",
+				"attackIntervalMs","attackType","attackElement","elementShareBp","powerScore"}) do bonuses[key] = nil end
+			for key, value in pairs(current.bonuses) do bonuses[key] = value end
+			projected.bonuses = bonuses
+			projected.powerScore = current.powerScore
+			projected.equipmentLevel = current.equipmentLevel
+			return projected
+		end
+
 	@ExecSpace("ServerOnly")
 	method table BuildInventoryItem(string instanceId, string templateId, boolean accountBound)
-		-- Builds inventory item from validated input without changing authority.
+		-- Builds current effects with the canonical slot-level mean, never a saved individual score.
 		local entry = self:Get(templateId)
 		if entry == nil then
 			return nil
@@ -365,7 +395,8 @@ script EquipmentCatalogLogic extends Logic
 		end
 		return {
 			itemInstanceId = instanceId, templateId = entry.id, kind = "EQUIPMENT", slot = entry.slot,
-			minLevel = 1, equipmentLevel = entry.level, powerScore = entry.power_score, locked = false,
+			minLevel = 1, equipmentLevel = entry.level,
+			powerScore = _SkillGrowthRuleCatalogLogic:GetEquipmentSlotLevelScore(entry.slot, entry.level), locked = false,
 			boundCharacterId = "", accountBound = accountBound == true, decomposable = accountBound ~= true,
 			engraving = nil, bonuses = bonuses
 		}

@@ -1,8 +1,14 @@
 @Logic
 script OperatorAuditStorageLogic extends Logic
 
-	property integer MaxRecordsPerDay = 2048
-	property integer SnapshotDays = 7
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Cache validated operational limits before processing operator requests.
+		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
+
 
 	@ExecSpace("ServerOnly")
 	method string StorageName()
@@ -22,7 +28,7 @@ script OperatorAuditStorageLogic extends Logic
 		local reserved = _SharedStorageLogic:ReserveOperatorAuditSequence(storageName, day)
 		if not reserved.ok then return reserved end
 		local sequence = reserved.sequence
-		if sequence < 1 or sequence > self.MaxRecordsPerDay then return { ok = false, code = "OPERATOR_AUDIT_PARTITION_FULL" } end
+		if sequence < 1 or sequence > self:GetPolicy().OPS_AUDIT_RECORDS_PER_DAY_MAX then return { ok = false, code = "OPERATOR_AUDIT_PARTITION_FULL" } end
 		local recordId = _UtilLogic:NewGuid()
 		local key = day .. ":record:" .. tostring(sequence)
 		local payload = { schemaVersion = 2, recordId = recordId, userId = userId, action = action,
@@ -36,7 +42,7 @@ script OperatorAuditStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ReadAppendRows(string storageName, string day)
-		local read = _SharedStorageLogic:ReadOperatorAuditPartition(storageName, day, self.MaxRecordsPerDay)
+		local read = _SharedStorageLogic:ReadOperatorAuditPartition(storageName, day, self:GetPolicy().OPS_AUDIT_RECORDS_PER_DAY_MAX)
 		if not read.ok then return {} end
 		local rows = {}
 		for _, key in ipairs(read.keys) do
@@ -56,11 +62,11 @@ script OperatorAuditStorageLogic extends Logic
 	method table BuildSnapshot()
 		local rows = {}
 		local storageName, now = self:StorageName(), _UtcSchedulePolicyLogic:NowUtcMs()
-		for dayOffset = 0, self.SnapshotDays - 1 do
+		for dayOffset = 0, self:GetPolicy().OPS_AUDIT_SNAPSHOT_DAYS - 1 do
 			local day = self:DayKey(now - dayOffset * 86400000)
 			for _, record in ipairs(self:ReadAppendRows(storageName, day)) do
 				table.insert(rows, record)
-				if #rows >= 50 then return rows end
+				if #rows >= self:GetPolicy().OPS_AUDIT_SNAPSHOT_MAX then return rows end
 			end
 			local loaded = _SharedStorageLogic:Get(storageName, self:DayKey(now - dayOffset * 86400000))
 			if loaded.ok and loaded.value ~= "" then
@@ -70,7 +76,7 @@ script OperatorAuditStorageLogic extends Logic
 						local record = decoded.records[index]
 						table.insert(rows, { recordId = record.recordId, action = record.action, target = record.target,
 							ok = record.ok, code = record.code, atUtcMs = _UtcSchedulePolicyLogic:NormalizePersistedUtcMs(math.floor(record.atUtcMs or 0)) })
-						if #rows >= 50 then return rows end
+						if #rows >= self:GetPolicy().OPS_AUDIT_SNAPSHOT_MAX then return rows end
 					end
 				end
 			end

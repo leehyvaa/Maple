@@ -21,6 +21,13 @@ class MonsterSkillSchedulerRegression(unittest.TestCase):
     def setUp(self):
         evolution_tests.CombatEvolutionDeadlineRegression.setUp(self)
         self.h.load_class("MonsterSkillCatalogLogic")
+        with (ROOT / "RootDesk/MyDesk/Data/Catalogs/CombatRuntimeRuleData.csv").open(
+            encoding="utf-8-sig", newline=""
+        ) as stream:
+            runtime = {row["ruleId"]: int(row["integerValue"])
+                       for row in csv.DictReader(stream) if row["valueType"] == "INTEGER"}
+        # Independent oracle: authored milliseconds, not the Ticks implementation under test.
+        self.one_second_ticks = (runtime["MILLISECONDS_PER_SECOND"] + runtime["STEP_MS"] - 1) // runtime["STEP_MS"]
         tables = {}
 
         def data_table(_, name):
@@ -32,7 +39,7 @@ class MonsterSkillSchedulerRegression(unittest.TestCase):
                     tables[name] = list(csv.DictReader(stream))
                 if name == 'MonsterSkillData':
                     # Keep legacy scheduled effects covered; v2 jobs are tested separately.
-                    frozen = json.loads((Path(__file__).parents[1] / 'fixtures/monster_skill_v1_effects.json').read_text(encoding='utf-8'))
+                    frozen = json.loads((ROOT / 'tools/msw/fixtures/monster_skill_v1_effects.json').read_text(encoding='utf-8'))
                     tables[name] = [{**r, **frozen.get(r['skillId'], {})} for r in tables[name]]
             rows = tables[name]
             return self.lua.table_from({
@@ -133,15 +140,17 @@ class MonsterSkillSchedulerRegression(unittest.TestCase):
         return skipped, skipped_visits, reference
 
     def test_dot_deadline_is_not_skipped_and_matches_integer_ticks(self):
+        window = 11 + 2 * self.one_second_ticks + 9
+        self.lua.globals().dotObservationWindow = window
         self.lua.execute("""
             freshDuel(10000)
             local step = _MonsterSkillCombatLogic:Ticks(1)
             second.monsterDots.burn = {sourceId=first.id, skillId='synthetic-dot', coefficientBp=2000,
                 nextTick=11, expireTick=11 + step * 2}
-            lockCheckpoint(40)
-            scheduled = _HeadlessCombatLogic:FindNextRelevantBattleTick(units, projectiles, 1, 40, 5)
+            lockCheckpoint(dotObservationWindow)
+            scheduled = _HeadlessCombatLogic:FindNextRelevantBattleTick(units, projectiles, 1, dotObservationWindow, 5)
             beforeNext, beforeHp, beforeDraw = second.monsterDots.burn.nextTick, second.hp, rng.drawIndex
-            again = _HeadlessCombatLogic:FindNextRelevantBattleTick(units, projectiles, 1, 40, 5)
+            again = _HeadlessCombatLogic:FindNextRelevantBattleTick(units, projectiles, 1, dotObservationWindow, 5)
             assert(second.monsterDots.burn.nextTick == beforeNext)
             assert(second.hp == beforeHp and rng.drawIndex == beforeDraw)
             assert(again == scheduled)
@@ -153,15 +162,16 @@ class MonsterSkillSchedulerRegression(unittest.TestCase):
             local step = _MonsterSkillCombatLogic:Ticks(1)
             second.monsterDots.burn = {sourceId=first.id, skillId='synthetic-dot', coefficientBp=2000,
                 nextTick=11, expireTick=11 + step * 2}
-            lockCheckpoint(40)
+            lockCheckpoint(dotObservationWindow)
         """
-        skipped, skipped_visits, reference = self.run_prepared(prepare, 40)
+        skipped, skipped_visits, reference = self.run_prepared(prepare, window)
         self.assertEqual(skipped, reference)
         damage_ticks = [event["tick"] for event in skipped["events"] if event["type"] == "DAMAGE"]
-        self.assertEqual(damage_ticks, [11, 21, 31])
+        expected_ticks = [11 + pulse * self.one_second_ticks for pulse in range(3)]
+        self.assertEqual(damage_ticks, expected_ticks)
         self.assertEqual(skipped["dots"], 0)
         self.assertLess(skipped["secondHp"], 10000)
-        self.assertEqual(skipped_visits, [1, 11, 21, 31])
+        self.assertEqual(skipped_visits, [1, *expected_ticks])
         self.assertLess(len(skipped_visits), 20)
 
     def test_last_dot_pulse_on_the_expire_tick_is_applied_once(self):
@@ -203,7 +213,7 @@ class MonsterSkillSchedulerRegression(unittest.TestCase):
             assert(scheduled == frozenNext)
             assert(second.evolution == nil)
         """)
-        self.assertEqual(self.lua.globals().scheduled, 15)
+        self.assertEqual(self.lua.globals().scheduled, 5 + self.one_second_ticks)
 
     def test_unrelated_units_keep_the_previous_skip(self):
         self.lua.execute("""

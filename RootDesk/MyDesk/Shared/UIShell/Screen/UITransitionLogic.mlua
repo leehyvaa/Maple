@@ -1,4 +1,4 @@
-@Logic
+﻿@Logic
 script UITransitionLogic extends Logic
 
 	property table Routes = nil
@@ -29,6 +29,33 @@ script UITransitionLogic extends Logic
 	property table CrossFade = nil
 
 	property table RestingFadeAlphas = nil
+	property table Ports = nil
+
+	@ExecSpace("ClientOnly")
+	method void RegisterRoutePort(string key, any callback)
+		-- "dispatch" runs one route and "known" reports a registered action; both come from the UI
+		-- composition root (ui_composition_ports.csv), so this shell never names the root.
+		if self.Ports == nil then self.Ports = {} end
+		self.Ports[key] = callback
+	end
+
+	@ExecSpace("ClientOnly")
+	method void DispatchRoute(string action, string payloadJson)
+		-- Before the composition root is wired no route exists, as with an unknown action.
+		local dispatch = (self.Ports or {}).dispatch
+		if dispatch == nil then
+			log_warning("DE-UI ROUTE_UNKNOWN action=" .. tostring(action) .. " reason=ROUTER_UNWIRED")
+			return
+		end
+		dispatch(action, payloadJson)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean HasRoute(string action)
+		-- Reports whether the composition root registered the action.
+		local known = (self.Ports or {}).known
+		return known ~= nil and known(action) == true
+	end
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -116,9 +143,9 @@ script UITransitionLogic extends Logic
 		self.CrossFade = nil
 		_UIScreenStateLogic.TransitionRetainedRoot = nil
 		if fade == nil then return end
-		local owner = _EntityService:GetEntityByPath(_UIScreenStateLogic:ResolvePresentationRootPath(
+		local owner = _EntityService:GetEntityByPath(_UIScreenRegistryLogic:ResolvePresentationRootPath(
 			_UIScreenStateLogic.CurrentLayer, _UIScreenStateLogic.CurrentScreen))
-		local home = _EntityService:GetEntityByPath(_UIScreenStateLogic:ResolveModalRootPath("PRODUCT_HOME"))
+		local home = _EntityService:GetEntityByPath(_UIScreenRegistryLogic:ResolveModalRootPath("PRODUCT_HOME"))
 		for _, key in ipairs({ "outgoing", "incoming" }) do
 			local entry = fade[key]
 			if entry ~= nil and isvalid(entry.root) then
@@ -166,7 +193,7 @@ script UITransitionLogic extends Logic
 		self.LastTickSeconds = _UtilLogic.ElapsedSeconds
 		self.State = "PREPARING"
 		_UITransitionStatusLogic:SetBusy("STANDARD", true)
-		local path = _UIScreenStateLogic:ResolvePresentationRootPath(
+		local path = _UIScreenRegistryLogic:ResolvePresentationRootPath(
 			_UIScreenStateLogic.CurrentLayer, _UIScreenStateLogic.CurrentScreen)
 		local outgoing = _EntityService:GetEntityByPath(path)
 		local fade = { outgoing = self:CaptureFadeRoot(outgoing),
@@ -176,7 +203,7 @@ script UITransitionLogic extends Logic
 			outgoing.Enable = true
 			_UIScreenStateLogic.TransitionRetainedRoot = outgoing
 		end
-		local home = _EntityService:GetEntityByPath(_UIScreenStateLogic:ResolveModalRootPath("PRODUCT_HOME"))
+		local home = _EntityService:GetEntityByPath(_UIScreenRegistryLogic:ResolveModalRootPath("PRODUCT_HOME"))
 		fade.deferHomeReturn = action == "OPEN_PRODUCT_HOME" and fade.homeWasUnderlay
 			and isvalid(home) and home.Enable and outgoing ~= home
 		if fade.deferHomeReturn then
@@ -186,7 +213,7 @@ script UITransitionLogic extends Logic
 		else
 			self:DispatchPendingRoute()
 			if self.Generation ~= generation or self.State == "IDLE" then return end
-			path = _UIScreenStateLogic:ResolvePresentationRootPath(
+			path = _UIScreenRegistryLogic:ResolvePresentationRootPath(
 				_UIScreenStateLogic.CurrentLayer, _UIScreenStateLogic.CurrentScreen)
 			self.LocalMotionRoot = _EntityService:GetEntityByPath(path)
 		end
@@ -208,10 +235,9 @@ script UITransitionLogic extends Logic
 		end
 		_UILargeScreenLayoutLogic:PrepareCurrentLayout()
 		log("DE-UI LAYOUT_BEFORE_FADE action=" .. action)
-		fade.waitDispatch = _UIScreenStateLogic.CurrentScreen == "DUNGEON_EXPEDITION"
-			and _ExpeditionDispatchUILogic.RequestPhase == "LOADING:REFRESH"
-		fade.waitAdmin = _UIScreenStateLogic.CurrentScreen == "OPERATIONS_ADMIN"
-			and _OperationsAdminUILogic.AuthorizationRequestId ~= ""
+		-- A screen still loading its read (dispatch refresh, admin authorization) holds the fade via its gate port.
+		local gate = (self.Ports or {})["fadeGate." .. _UIScreenStateLogic.CurrentScreen]
+		fade.waitGate = gate ~= nil and gate.begin() == true and gate or nil
 		local preset = _UIMotionPresetCatalogLogic:Resolve("FADE_IN", nil)
 		fade.duration = preset ~= nil and preset.durationSeconds or 0.16
 		self.State = "CROSS_FADING"
@@ -221,7 +247,7 @@ script UITransitionLogic extends Logic
 			.. " generation=" .. tostring(generation)
 			.. " deferredHomeReturn=" .. tostring(fade.deferHomeReturn)
 			.. " outgoingAlpha=" .. tostring(fade.outgoing ~= nil and fade.outgoing.startAlpha or 0))
-		if _ClientDisplaySettingsLogic:IsReducedMotion() and not fade.waitDispatch and not fade.waitAdmin then
+		if _ClientDisplaySettingsLogic:IsReducedMotion() and fade.waitGate == nil then
 			self:Finish()
 			return
 		end
@@ -236,27 +262,17 @@ script UITransitionLogic extends Logic
 		-- Writes both opacities from one progress value; neither root is disabled until completion.
 		local fade = self.CrossFade
 		if fade == nil then self:Finish(); return end
-		if fade.waitAdmin then
-			if _OperationsAdminUILogic.AuthorizationRequestId ~= "" then
+		if fade.waitGate ~= nil then
+			-- Retain the outgoing screen until the incoming read and final geometry are ready.
+			if fade.waitGate.pending() == true then
 				self.StateElapsed = 0
 				return
 			end
 			_UILargeScreenLayoutLogic:PrepareCurrentLayout()
-			fade.waitAdmin = false
+			local readyLog = fade.waitGate.readyLog
+			fade.waitGate = nil
 			self.StateElapsed = 0
-			log("DE-UI ADMIN_READY_BEFORE_FADE")
-		end
-		if fade.waitDispatch then
-			-- Retain the outgoing screen until refreshed cards and final geometry are ready.
-			if _ExpeditionDispatchUILogic.RequestPhase ~= "IDLE" then
-				self.StateElapsed = 0
-				return
-			end
-			_UILargeScreenLayoutLogic:PrepareCurrentLayout()
-			fade.waitDispatch = false
-			self.StateElapsed = 0
-			log("DE-UI DISPATCH_RETURN_READY_BEFORE_FADE")
-			if _ClientDisplaySettingsLogic:IsReducedMotion() then self:Finish(); return end
+			log(readyLog)
 		end
 		if _ClientDisplaySettingsLogic:IsReducedMotion() then self:Finish(); return end
 		local progress = math.min(1, self.StateElapsed / math.max(0.001, fade.duration))
@@ -284,7 +300,7 @@ script UITransitionLogic extends Logic
 		-- Exploration rewards open and resume immediately; final settlement retains its animation.
 		if action == "OPEN_CHARACTER_SKILLS" then
 			if self.State ~= "IDLE" then return end
-			_UIScreenCoordinatorLogic:RouteImmediate(action, payloadJson)
+			self:DispatchRoute(action, payloadJson)
 			return
 		end
 		local immediateReward = action == "OPEN_REWARD_SUMMARY" and payloadJson ~= "FINAL_SETTLEMENT"
@@ -294,7 +310,7 @@ script UITransitionLogic extends Logic
 		if immediateReward or immediateHelp or immediateReturn then
 			self:AbortInFlight(action)
 			_UIScreenStateLogic.ImmediatePresentation = true
-			_UIScreenCoordinatorLogic:RouteImmediate(action, payloadJson)
+			self:DispatchRoute(action, payloadJson)
 			_UILargeScreenLayoutLogic:PrepareCurrentLayout()
 			_UIScreenStateLogic.ImmediatePresentation = false
 			self:FinishImmediate(action)
@@ -307,9 +323,9 @@ script UITransitionLogic extends Logic
 			return
 		end
 		self:AbortInFlight("UNROUTED")
-		_UIScreenCoordinatorLogic:RouteImmediate(action, payloadJson)
+		self:DispatchRoute(action, payloadJson)
 		_UILargeScreenLayoutLogic:PrepareCurrentLayout()
-		if _UIScreenCoordinatorLogic.ActionHandlers ~= nil and _UIScreenCoordinatorLogic.ActionHandlers[action] ~= nil then
+		if self:HasRoute(action) then
 			self:FinishImmediate(action)
 		end
 	end
@@ -317,7 +333,7 @@ script UITransitionLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void FinishImmediate(string action)
 		-- Immediate routes must settle SCREEN_ENTER preparation and retired fade opacity without a timer.
-		local owner = _EntityService:GetEntityByPath(_UIScreenStateLogic:ResolvePresentationRootPath(
+		local owner = _EntityService:GetEntityByPath(_UIScreenRegistryLogic:ResolvePresentationRootPath(
 			_UIScreenStateLogic.CurrentLayer, _UIScreenStateLogic.CurrentScreen))
 		if isvalid(owner) and owner.CanvasGroupComponent ~= nil then
 			_UIPresentationMotionLogic:Cancel(owner)
@@ -372,7 +388,7 @@ script UITransitionLogic extends Logic
 		if self.RouteDispatched then return end
 		self.RouteDispatched = true
 		local ok, errorText = pcall(function()
-			_UIScreenCoordinatorLogic:RouteImmediate(self.PendingAction, self.PendingPayloadJson)
+			self:DispatchRoute(self.PendingAction, self.PendingPayloadJson)
 			_UILargeScreenLayoutLogic:PrepareCurrentLayout()
 		end)
 		if not ok then
@@ -397,7 +413,8 @@ script UITransitionLogic extends Logic
 			if self.State == "IDLE" or self.CrossFade ~= fade then return end
 		end
 		self:ReleaseOverlay(false)
-		_SupportDiagnosticLogic:ObserveRoute(action,"TRANSITION_DONE","",elapsed)
+		local observeRoute = (self.Ports or {}).routeObserved
+		if observeRoute ~= nil then observeRoute(action, "TRANSITION_DONE", "", elapsed) end
 		_UIScreenStateLogic:LogOwnershipInvariant(_UIScreenStateLogic.CurrentLayer,
 			_UIScreenStateLogic.CurrentScreen, _UIScreenStateLogic.CurrentLayer == "MODAL"
 				and (_UIScreenStateLogic.ProductHomeUnderlay and 2 or 1) or 0)
@@ -409,11 +426,12 @@ script UITransitionLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Recover(string reason)
 		-- Restores a usable route and clears blocked transition state after a bounded failure.
-		_SupportDiagnosticLogic:ObserveRoute(self.PendingAction,"RECOVER",reason,self.TotalElapsed)
+		local observeRecover = (self.Ports or {}).routeObserved
+		if observeRecover ~= nil then observeRecover(self.PendingAction, "RECOVER", reason, self.TotalElapsed) end
 		if not self.RouteDispatched and self.PendingAction ~= "" then
 			self.RouteDispatched = true
 			local ok = pcall(function()
-				_UIScreenCoordinatorLogic:RouteImmediate(self.PendingAction, self.PendingPayloadJson)
+				self:DispatchRoute(self.PendingAction, self.PendingPayloadJson)
 			end)
 			if not ok then log_error("DE-UI TRANSITION_RECOVERY_ROUTE_FAILED") end
 		end

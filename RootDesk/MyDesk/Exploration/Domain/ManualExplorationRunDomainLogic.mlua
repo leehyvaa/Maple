@@ -1,6 +1,19 @@
 @Logic
 script ManualExplorationRunDomainLogic extends Logic
 
+	property table Tuning = nil
+
+	@ExecSpace("ServerOnly")
+	method table GetTuning()
+		-- Cache validated exploration policy values for subsequent run decisions.
+		if self.Tuning ~= nil then return self.Tuning end
+		self.Tuning = {
+			hiddenMobility = _ExplorationRuleCatalogLogic:GetInteger("HIDDEN_BOSS_DEFAULT_MOBILITY"),
+			dimMobility = _ExplorationRuleCatalogLogic:GetInteger("DIMENSIONAL_BOSS_DEFAULT_MOBILITY")
+		}
+		return self.Tuning
+	end
+
 	@ExecSpace("ServerOnly")
 	method table CreateRun(integer seed, table playerSnapshots, integer graphSchemaVersion, string runRuleVersion, string runRulesVersion)
 		-- Compatibility entry point used by probes and auto exploration.
@@ -124,6 +137,7 @@ script ManualExplorationRunDomainLogic extends Logic
 		local built = initialRunRequest.built
 		local partyCount = initialRunRequest.partyCount
 		return { schemaVersion = 1,
+			rules = { bossCombatMode = "SHARED_INCREMENTAL_V1" },
 			graphSchemaVersion = initialRunRequest.graphSchemaVersion, nodeSemanticVersion = 1,
 			runRuleVersion = initialRunRequest.runRuleVersion,
 			runRulesVersion = initialRunRequest.runRulesVersion,
@@ -339,7 +353,12 @@ script ManualExplorationRunDomainLogic extends Logic
 	method table ConfigureDungeonSession(table runIn, string dungeonId, string themeId, string grade)
 		-- Freezes all dungeon-wide modifiers in the run so reconnects and auto/manual playback stay deterministic.
 		local run = runIn
-		run.dungeonId = dungeonId or "DUN_LOW_FOREST"
+		local requestedDungeonId = dungeonId or ""
+		if requestedDungeonId ~= "" and _DungeonCatalogLogic:GetDungeon(requestedDungeonId) == nil then
+			log_error("DE-MANUAL DUNGEON_REFERENCE_UNRESOLVED dungeon=" .. requestedDungeonId)
+			return { ok = false, code = "CONTENT_REFERENCE_UNRESOLVED" }
+		end
+		run.dungeonId = requestedDungeonId ~= "" and requestedDungeonId or "DUN_LOW_FOREST"
 		run.dungeonTheme = themeId or "FOREST"
 		run.dungeonGrade = grade or "LOWER"
 		local dungeon = _DungeonCatalogLogic:GetDungeon(run.dungeonId)
@@ -394,12 +413,12 @@ script ManualExplorationRunDomainLogic extends Logic
 			party.supply = math.min(party.maxSupply, weeklyStart + math.floor(equipmentStart))
 				if isMutation then
 				if mutDiff.supplyShortage == true and partyId == run.partyOrder[1] then
-					party.maxSupply = math.min(70, party.maxSupply)
-					party.supply = math.min(party.maxSupply, 50 + math.floor(equipmentStart))
+					party.maxSupply = math.min(_MutationCatalogLogic:GetRequiredRule("SUPPLY_SHORTAGE_MAX_SUPPLY"), party.maxSupply)
+					party.supply = math.min(party.maxSupply, _MutationCatalogLogic:GetRequiredRule("SUPPLY_SHORTAGE_START_SUPPLY") + math.floor(equipmentStart))
 				end
 					if mutDiff.rivalBuff == true and partyId ~= run.partyOrder[1] then
-						party.mobility = (party.mobility or 1) + 1
-						local scaledRivals = _AsyncSnapshotLogic:ScaleCombatantsByPowerPercent(party.snapshots or {}, 125)
+						party.mobility = (party.mobility or 1) + _MutationCatalogLogic:GetRequiredRule("RIVAL_BUFF_MOBILITY_FLAT")
+						local scaledRivals = _AsyncSnapshotLogic:ScaleCombatantsByPowerPercent(party.snapshots or {}, _MutationCatalogLogic:GetRequiredRule("RIVAL_BUFF_POWER_PERCENT"))
 						party.snapshots = scaledRivals.combatants
 					end
 			end
@@ -461,6 +480,9 @@ script ManualExplorationRunDomainLogic extends Logic
 	method table AdvanceDungeonTick(table run)
 		-- Advances dungeon-global elapsed ticks by 1, updating closure and boss session clocks,
 		-- and charging action gauges for active non-frozen non-boss-engaged parties.
+		if run ~= nil and run.clock ~= nil and run.clock.drive == true and run.clock.inAuthorityAdvance ~= true then
+			return { ok = true, timeout = false, deferred = true }
+		end
 		if run == nil or run.environment == nil then
 			return { ok = false, timeout = false }
 		end
@@ -473,6 +495,8 @@ script ManualExplorationRunDomainLogic extends Logic
 			return { ok = true, timeout = true }
 		end
 
+		local summon = _HiddenBossAltarDomainLogic:AdvanceSummon(run)
+		if not summon.ok then return { ok = false, code = summon.code, timeout = false } end
 		local gaugeMax = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_MAX")
 		local mobilityDefault = _ExplorationRuleCatalogLogic:GetInteger("MOBILITY_BASE")
 		for _, gaugePartyId in ipairs(run.partyOrder or {}) do
@@ -491,13 +515,13 @@ script ManualExplorationRunDomainLogic extends Logic
 		local hidden = run.environment ~= nil and run.environment.hiddenBoss or nil
 		if hidden ~= nil and hidden.active == true and hidden.defeated ~= true
 			and hidden.encounterState ~= "ENGAGED" then
-			local bossMobility = hidden.mobility or 5
+			local bossMobility = hidden.mobility or self:GetTuning().hiddenMobility
 			hidden.actionGauge = math.min(gaugeMax, (hidden.actionGauge or 0) + bossMobility)
 		end
 		local dimensional = run.environment ~= nil and run.environment.dimensionalBoss or nil
 		if dimensional ~= nil and dimensional.active == true and dimensional.defeated ~= true
 			and dimensional.encounterState ~= "ENGAGED" then
-			local dimMobility = dimensional.mobility or 6
+			local dimMobility = dimensional.mobility or self:GetTuning().dimMobility
 			dimensional.actionGauge = math.min(gaugeMax, (dimensional.actionGauge or 0) + dimMobility)
 		end
 		local invasion = _DimensionalInvasionDomainLogic:Advance(run)
@@ -895,6 +919,7 @@ script ManualExplorationRunDomainLogic extends Logic
 		end
 		_ManualExplorationRunEnvironmentSchemaSupportLogic:SupportEnsureRunEnvironmentCoreSchema(run)
 		_ManualExplorationRunEnvironmentSchemaSupportLogic:SupportEnsureRunHiddenBossSchema(run)
+		_HiddenBossAltarDomainLogic:EnsureLayout(run)
 		_ManualExplorationRunEnvironmentSchemaSupportLogic:SupportEnsureRunBossSessionSchema(run)
 	end
 

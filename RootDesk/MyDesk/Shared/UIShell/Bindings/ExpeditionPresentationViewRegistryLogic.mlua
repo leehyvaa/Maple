@@ -1,0 +1,21 @@
+@Logic
+script ExpeditionPresentationViewRegistryLogic extends Logic
+	property table RegisteredViews = nil
+
+	@ExecSpace("ClientOnly")
+	method void RegisterView(string sessionKey, any view)
+		if self.RegisteredViews == nil then
+			self.RegisteredViews = {}
+		end
+		self.RegisteredViews[sessionKey or ""] = view
+	end
+
+	@ExecSpace("ClientOnly")
+	method any GetRegisteredView(string sessionKey)
+		if self.RegisteredViews == nil then
+			return nil
+		end
+		return self.RegisteredViews[sessionKey or ""]
+	end
+
+end

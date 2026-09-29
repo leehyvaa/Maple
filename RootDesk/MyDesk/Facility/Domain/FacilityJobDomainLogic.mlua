@@ -1,6 +1,18 @@
 @Logic
 script FacilityJobDomainLogic extends Logic
 
+	property integer MinimumActiveRoster = 0
+
+	@ExecSpace("ServerOnly")
+	method integer GetMinimumActiveRoster()
+		-- Preserve enough active members to form the required regular expedition squad.
+		if self.MinimumActiveRoster < 1 then
+			self.MinimumActiveRoster = _SquadRuleCatalogLogic:GetInteger("REGULAR_MEMBER_REQUIRED")
+			if self.MinimumActiveRoster < 1 then error("DE-DATA SQUAD_RULE_UNAVAILABLE") end
+		end
+		return self.MinimumActiveRoster
+	end
+
 	@ExecSpace("ServerOnly")
 	method table GetJobRule(string kind)
 		-- Returns a base lifecycle job rule from UserDataSet.
@@ -20,18 +32,7 @@ script FacilityJobDomainLogic extends Logic
 			return { durationMs = config.durationMs, costs = base.costs, goldCost = base.goldCost or 0, refundRate = base.refundRate }
 		end
 		if kind == "HEAL_LIGHT" or kind == "HEAL_HEAVY" then
-			local light = kind == "HEAL_LIGHT"
-			local base = self:GetJobRule(kind)
-			local baseDuration = base.durationMs
-			local lv = state.facilities.clinic
-			local config = _CharacterProgressionRepositoryLogic:GetLifecycleFacility(lv)
-			if config == nil then return nil end
-			local basisPoints = _CharacterLifecycleCatalogLogic:GetProbabilityScale()
-			if basisPoints <= 0 then return nil end
-			local duration = math.ceil((baseDuration * config.clinicDurationBp / basisPoints) / config.clinicRoundMs)
-				* config.clinicRoundMs
-			-- Native JSONEncode rejects nested empty tables; the ledger ignores this schema marker.
-			return { durationMs = duration, costs = { schemaVersion = 1 }, goldCost = 0, refundRate = 0 }
+			return _FacilityTrainingPolicyLogic:ResolveClinicJobRule(kind, state.facilities.clinic)
 		end
 		if kind == "PROMOTE" then
 			if character == nil then
@@ -153,7 +154,20 @@ script FacilityJobDomainLogic extends Logic
 		local progress = promotion * maxLevel + level - 1
 		local maximum = math.max(1, maxPromotion * maxLevel + maxLevel - 1)
 		return math.min(rule.clinicInstantMaxGold, rule.clinicInstantBaseGold
-			+ math.ceil((rule.clinicInstantMaxGold - rule.clinicInstantBaseGold) * progress / maximum / 100) * 100)
+			+ math.ceil((rule.clinicInstantMaxGold - rule.clinicInstantBaseGold) * progress / maximum / rule.clinicInstantStepGold) * rule.clinicInstantStepGold)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetClinicInstantGoldCostForLevel(table character, integer clinicLevel)
+		-- Applies the clinic level's clinicCostBp discount to the base instant price, rounded up by the authored gold step.
+		local basePrice = self:GetClinicInstantGoldCost(character)
+		if basePrice <= 0 then return basePrice end
+		local config = _CharacterProgressionRepositoryLogic:GetLifecycleFacility(math.max(1, math.floor(clinicLevel or 1)))
+		local basisPoints = _CharacterLifecycleCatalogLogic:GetProbabilityScale()
+		if config == nil or basisPoints <= 0 or type(config.clinicCostBp) ~= "number" then return basePrice end
+		local rule = _CharacterLifecycleCatalogLogic:GetLifecycleRule()
+		if rule == nil then return 0 end
+		return math.max(rule.clinicInstantMinGold, math.ceil(basePrice * config.clinicCostBp / basisPoints / rule.clinicInstantStepGold) * rule.clinicInstantStepGold)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -173,8 +187,10 @@ script FacilityJobDomainLogic extends Logic
 		end
 		-- Old LIGHT jobs can be closed for free after natural healing; do not charge for no benefit.
 		local severity = (character.injury or {}).severity or "NONE"
-		local price = severity == "HEAVY" and (job.instantGoldCost or self:GetClinicInstantGoldCost(character)) or 0
-		if not _CoreSchemaLogic:IsFiniteInteger(price, 0, 50000) or (severity == "HEAVY" and price < 1000) then
+		local price = severity == "HEAVY" and (job.instantGoldCost
+			or self:GetClinicInstantGoldCostForLevel(character, (state.facilities or {}).clinic or 1)) or 0
+		-- Clinic level discounts can take the 1,000 meso base below 1,000; a heavy job still costs at least 100.
+		if not _CoreSchemaLogic:IsFiniteInteger(price, 0, 50000) or (severity == "HEAVY" and price < 100) then
 			return { ok = false, code = "CLINIC_PRICE_INVALID" }
 		end
 		job.instantGoldCost = price
@@ -206,7 +222,7 @@ script FacilityJobDomainLogic extends Logic
 			for _, job in pairs(state.jobs or {}) do
 				if type(job) == "table" and job.kind == "RETIRE" and (job.state == "RUNNING" or job.state == "READY") then reserved += 1 end
 			end
-			if self:CountActiveMembers(characters) - reserved <= 3 then return { ok = false, code = "CHARACTER_MIN_ROSTER", state = state } end
+			if self:CountActiveMembers(characters) - reserved <= self:GetMinimumActiveRoster() then return { ok = false, code = "CHARACTER_MIN_ROSTER", state = state } end
 		end
 		local character = characters[characterId]
 		local characterResult = self:StartJob_ValidateCharacter(state, kind, characterId, character)
@@ -247,7 +263,8 @@ script FacilityJobDomainLogic extends Logic
 			seed = _DeterministicRandomLogic:LegacyFacilityJobSeedV1(nowUtcMs, state.nextSequence),
 			scoutSlotIndex = scoutSlotIndex, clinicSlotIndex = clinicSlotIndex }
 		if kind == "HEAL_HEAVY" or kind == "HEAL_LIGHT" then
-			state.jobs[jobId].instantGoldCost = self:GetClinicInstantGoldCost(character)
+			state.jobs[jobId].instantGoldCost = self:GetClinicInstantGoldCostForLevel(character,
+				(state.facilities or {}).clinic or 1)
 		end
 		state.appliedOps[operationId] = true
 		return { ok = true, code = "OK", duplicate = false, state = state, job = state.jobs[jobId] }
@@ -368,7 +385,7 @@ script FacilityJobDomainLogic extends Logic
 		if reward == nil or reward.ok ~= true or type(reward.facilityPoints) ~= "number" or reward.facilityPoints < 0 then
 			return { ok = false, code = "RETIREMENT_REWARD_RULE_MISSING" }
 		end
-		if self:CountActiveMembers(characters) <= 3 then return { ok = false, code = "CHARACTER_MIN_ROSTER" } end
+		if self:CountActiveMembers(characters) <= self:GetMinimumActiveRoster() then return { ok = false, code = "CHARACTER_MIN_ROSTER" } end
 		local assignedInstructorId = state.assignments[character.characterId] or character.instructorId or ""
 		if assignedInstructorId ~= "" and state.instructors[assignedInstructorId] ~= nil
 			and state.instructors[assignedInstructorId].assignedCharacterId == character.characterId then

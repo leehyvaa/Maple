@@ -1,0 +1,109 @@
+@Logic
+script GameRequestBridgeMakerTestingSupportLogic extends Logic
+	property boolean StartupSmokeScheduled = false
+	property integer StartupSmokeTimerId = 0
+	property integer StartupSmokeStep = 0
+	property string StartupSmokeSignature = ""
+	property boolean StartupSmokeOk = true
+	property number StartupSmokeWorstMs = 0
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		self:ResetStartupSmoke()
+		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH MAKER_TEST_BRIDGE_SUPPORT_READY") end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ResetStartupSmoke()
+		self:ClearStartupSmokeTimer()
+		self.StartupSmokeScheduled = false
+		self.StartupSmokeStep = 0
+		self.StartupSmokeSignature = ""
+		self.StartupSmokeOk = true
+		self.StartupSmokeWorstMs = 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ClearStartupSmokeTimer()
+		if self.StartupSmokeTimerId ~= 0 then _TimerService:ClearTimer(self.StartupSmokeTimerId) end
+		self.StartupSmokeTimerId = 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ScheduleStartupSmokeAfterLoad()
+		-- Called only after the session bridge authenticates a loaded Maker session.
+		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() or self.StartupSmokeScheduled then return end
+		self.StartupSmokeScheduled = true
+		log("DE-TEST STARTUP_SMOKE_SCHEDULED trigger=HOME_READY delaySeconds=1")
+		self.StartupSmokeTimerId = _TimerService:SetTimerOnce(function() self:RunStartupSmokeStep() end, 1)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RunStartupSmokeStep()
+		-- Synthetic simulation only: no player payload, reward, or persistence state is touched.
+		self.StartupSmokeTimerId = 0
+		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() or self.StartupSmokeStep >= 3 then return end
+		if not _ProjectReadinessLogic.IsReady then
+			log_warning("DE-TEST STARTUP_SMOKE_SKIPPED reason=PROJECT_NOT_READY")
+			return
+		end
+		self.StartupSmokeStep += 1
+		local step = self.StartupSmokeStep
+		local seed = step == 2 and 7 or 1
+		local directive = step == 2 and "BOSS" or "SAFE"
+		local snapshots = { { characterId = "C001", power = 120 }, { characterId = "C002", power = 100 },
+			{ characterId = "C003", power = 90 } }
+		local startedAtMs = DateTime.UtcNow.Elapsed
+		local executed, result = pcall(function() return _AutoExplorationLogic:Simulate(seed, snapshots, directive) end)
+		local elapsedMs = math.max(0, DateTime.UtcNow.Elapsed - startedAtMs)
+		self.StartupSmokeWorstMs = math.max(self.StartupSmokeWorstMs, elapsedMs)
+		local passed = executed and type(result) == "table" and result.ok == true
+		if passed and step == 1 then self.StartupSmokeSignature = result.signature or "" end
+		if step == 3 then
+			passed = passed and self.StartupSmokeSignature ~= "" and result.signature == self.StartupSmokeSignature
+		end
+		self.StartupSmokeOk = self.StartupSmokeOk and passed
+		local message = "DE-TEST STARTUP_SMOKE_STEP step=" .. tostring(step) .. " seed=" .. tostring(seed)
+			.. " directive=" .. directive .. " ok=" .. tostring(passed) .. " elapsedMs=" .. tostring(elapsedMs)
+		if passed then log(message) else log_warning(message .. " detail=" .. tostring(result)) end
+		if step < 3 then
+			self.StartupSmokeTimerId = _TimerService:SetTimerOnce(function() self:RunStartupSmokeStep() end, 0.5)
+			return
+		end
+		local summary = " samples=2 replayChecks=1 ok=" .. tostring(self.StartupSmokeOk)
+			.. " replayMatch=" .. tostring(passed) .. " worstRunMs=" .. tostring(self.StartupSmokeWorstMs)
+		if not self.StartupSmokeOk or self.StartupSmokeWorstMs > 240 then
+			log_warning("DE-TEST STARTUP_SMOKE_WARN" .. summary)
+		else
+			log("DE-TEST STARTUP_SMOKE_OK" .. summary)
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method string BuildMiniGameTestPreview(string kind, integer primary, integer sense, string grade, string theme)
+		-- Defense in depth: direct callers cannot turn the synthetic endpoint on in published play.
+		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return "" end
+		if kind == "LOCKPICK" then sense = primary end
+		local snapshots = {}
+		for index = 1, 3 do
+			table.insert(snapshots, { characterId = "practice-" .. tostring(index), personalityApplied = true,
+				stats = { str = primary, agi = primary, int = primary, sense = sense }, explorationModifiers = {} })
+		end
+		local envelope = _DungeonExplorationRulesLogic:ResolveMiniGameEnvelope(
+			1, 1, "practice", kind, snapshots, grade, theme, 0)
+		if envelope == nil then return "" end
+		envelope.grade = grade
+		envelope.theme = theme
+		envelope.basisPointsPerPercent = _DungeonExplorationRulesSupportLogic:BasisPointsPerPercent()
+		log("DE-MINIGAME_TEST CALCULATED kind=" .. kind .. " primary=" .. tostring(envelope.primaryStat)
+			.. " sense=" .. tostring(envelope.senseValue) .. " required=" .. tostring(envelope.requiredStat)
+			.. " threshold=" .. tostring(envelope.inputThreshold) .. " senseBp=" .. tostring(envelope.senseModifierBp))
+		return _HttpService:JSONEncode(envelope)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		self:ClearStartupSmokeTimer()
+	end
+
+end

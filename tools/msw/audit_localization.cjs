@@ -3,6 +3,7 @@ const path = require("node:path");
 const { UIBuilder } = require("../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
 const { loadLocaleCatalog } = require("./lib/locale_catalog.cjs");
 const { evaluateLocaleRoutes } = require("./lib/locale_partition_contract.cjs");
+const { shopCopyFailures } = require("./lib/shop_locale_contract.cjs");
 
 const root = path.resolve(__dirname, "..", "..");
 const catalogRoot = path.join(root, "RootDesk", "MyDesk", "Data", "Catalogs");
@@ -87,14 +88,7 @@ for (const key of registeredKeys) {
 }
 
 for (const product of shopRows) {
-  const baseKey = `shop.product.${product.productId.toLowerCase()}`;
-  for (const field of ["name", "description", "grant"]) {
-    const key = `${baseKey}.${field}`;
-    if (!localeByKey.has(key)) failures.push(`LOCALE_SHOP_PRODUCT_KEY_MISSING:${product.productId}:${field}`);
-  }
-  if (localeByKey.get(`${baseKey}.name`)?.ko !== product.displayName) {
-    failures.push(`LOCALE_KO_SOURCE_MISMATCH:ShopProductData.csv:${product.productId}`);
-  }
+  failures.push(...shopCopyFailures(product, localeByKey));
   const currencyKey = `shop.currency.${product.currencyKey.toLowerCase()}`;
   if (!localeByKey.has(currencyKey)) failures.push(`LOCALE_SHOP_CURRENCY_KEY_MISSING:${product.currencyKey}`);
   // Reads `grantItemId`: the column was renamed from `walletKey` when shop grants moved from the

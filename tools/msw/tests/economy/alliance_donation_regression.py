@@ -24,6 +24,8 @@ class AllianceDonationRegression(unittest.TestCase):
         FIXTURE.LoginHookFailureRegression.setUpClass()
         cls.h = FIXTURE.LoginHookFailureRegression.h
         cls.lua = FIXTURE.LoginHookFailureRegression.lua
+        # Run the authored authorization gate; donation is not a restricted scope.
+        cls.h.load_class("OperatorRestrictionLogic", {"Check"})
         cls.h.load_class("EndgameAllianceCommandLogic")
         cls.h.load_class("AllianceLogic", {"Donate", "EnsureSchema"})
         cls.h.load_class("AllianceEconomyDomainLogic", {"Donate"})
@@ -63,7 +65,7 @@ _PersistenceDomainRegistryLogic.GetStorageKeys=function() return {"Resources"} e
 resources=setmetatable({Entity=owner},{__index=_PlayerResourceComponent})
 components["script.PlayerResourceComponent"]=resources
 resources:ReplaceData({
- schemaVersion=4,dataVersion=1,wallet={dimension_crystal=10,expedition_token=100},
+ schemaVersion=4,dataVersion=1,gold=100,wallet={dimension_crystal=10,expedition_token=100},
  appliedOps={schemaVersion=1},appliedOpOrder={"__ORDER_SENTINEL__"},
  convenience={schemaVersion=1,cosmetics={schemaVersion=1}}
 })
@@ -87,7 +89,9 @@ end
 
     def test_completed_receipt_eviction_reuses_shared_donation(self):
         self.lua.execute(r"""
-assert(donate().ok)
+local first=donate()
+assert(first~=nil,table.concat(test_logs or {},"|").."|"..table.concat(security_error_logs or {},"|"))
+assert(first.ok,first.code)
 for n=1,probe_limit do assert(donate("other-donation:"..n,1).ok) end
 assert(resources:GetData().financialOps[financial_key]==nil,"terminal receipt not evicted")
 local before=balances()
@@ -153,7 +157,7 @@ stage_modes.COMMITTED=failure_mode
 local failed=donate()
 assert(failed and not failed.ok and failed.code=="DONATION_COMMIT_SAVE_FAILED")
 local localData=resources:GetData()
-assert(localData.wallet.expedition_token==90 and localData.financialOps[financial_key].status=="DEBITED")
+assert(localData.gold==90 and localData.financialOps[financial_key].status=="DEBITED")
 assert(shared_writes==1 and balances().contribution==40)
 fresh_load();stage_modes={}
 assert(donate().ok)
@@ -175,7 +179,7 @@ local failed=donate()
 assert(failed and not failed.ok and failed.code=="DONATION_COMPENSATION_SAVE_FAILED")
 assert(shared_durable==shared_before)
 local localData=resources:GetData()
-assert(localData.wallet.expedition_token==90 and localData.financialOps[financial_key].status=="DEBITED")
+assert(localData.gold==90 and localData.financialOps[financial_key].status=="DEBITED")
 fresh_load();stage_modes={}
 local retried=donate()
 assert(retried and not retried.ok
@@ -208,7 +212,7 @@ elseif failure_mode=="ACK_COMMITTED" then
  assert(donate().ok)
 else
  assert(first==nil and not manager.RequestReady)
- assert(resources:GetData().wallet.expedition_token==90)
+ assert(resources:GetData().gold==90)
  fresh_load();shared_mode="OK"
  assert(donate().ok)
 end
@@ -224,6 +228,9 @@ PERSONAL_MODES = ("CODEC", "ERROR", "ERROR_COMMITTED", "ACK_COMMITTED", "EXCEPTI
 DONATION_SETUP = r"""
 _ResourceLedgerCatalogLogic={AcceptsIntoStore=function(self,store,key)
  return store=="WALLET" and wallet_ids[key]==true
+end,GetStore=function(self,key)
+ if key=="gold" then return "GOLD" end
+ return wallet_ids[key]==true and "WALLET" or ""
 end}
 _AllianceCatalogLogic={
  GetRuleInteger=function(self,key) assert(alliance_rules[key],key);return alliance_rules[key] end,
@@ -234,7 +241,15 @@ _AllianceLogic.EnsureSuccessionState=function() return {mutated=false} end
 _AllianceLogic.EvaluateAutoSuccession=function() return {mutated=false} end
 _AllianceLogic.TouchMemberActivity=function() return false end
 _AllianceLogic.BuildClientDto=function(self,a) return {allianceId=a.allianceId} end
-local d=resources:CreateWorkingCopy();d.wallet.expedition_token=100
+-- Succession/activity/DTO moved behind extracted owners; keep them as out-of-scope ports.
+_AllianceOwnershipDomainLogic={
+ EnsureSuccessionState=function() return {mutated=false} end,
+ EvaluateAutoSuccession=function() return {mutated=false} end,
+ TouchMemberActivity=function() return false end
+}
+_AllianceProjectionDomainLogic={BuildClientDto=function(self,a) return {allianceId=a.allianceId} end}
+-- Donations are paid in gold; the expedition token balance must never move.
+local d=resources:CreateWorkingCopy();d.gold=100;d.wallet.expedition_token=100
 resources:ReplaceData(d);beforeR=resources.PayloadJson;durable=beforeR
 shared_state={allianceId="probe-alliance",status="ACTIVE",treasury=1000,
  members={["login-test-profile"]={publicId="M001",displayName="Fixture",contribution=30}}}
@@ -290,8 +305,21 @@ _DataStorageService.GetGlobalDataStorage=function(self,name)
 end
 _DataStorageService.GetUserDataStorage=function(self,profile)
  assert(profile=="login-test-profile")
- return {TransactSetAndWait=function(self,values)
-  assert(values.Resources and next(values,"Resources")==nil)
+ return {TransactSetByInfoAndWait=function(self,tagged)
+  local values,infos,journalCount={},{},0
+  for info,raw in pairs(tagged) do
+   assert(type(info)=="table" and type(info.Key)=="string" and values[info.Key]==nil)
+   values[info.Key]=raw;table.insert(infos,info)
+   if info.Key=="Resources" then assert(info.Tag=="")
+   else
+    assert(info.Key:sub(1,11)=="opsjournal:" and info.Tag=="opsjournal")
+    local document=_HttpService:JSONDecode(raw)
+    assert(document.kind=="DE_ACCOUNT_JOURNAL" and document.profileCode==profile
+     and info.Key=="opsjournal:"..document.eventId)
+    journalCount=journalCount+1
+   end
+  end
+  assert(values.Resources and #infos==2 and journalCount==1)
   writes=writes+1
   local stage=stage_of(values.Resources)
   local selected=stage_modes[stage] or "OK"
@@ -303,7 +331,7 @@ _DataStorageService.GetUserDataStorage=function(self,profile)
   if selected=="ERROR_COMMITTED" then return 1000001,nil end
   if selected=="ACK_COMMITTED" then return 0,{} end
   assert(selected=="OK",selected)
-  return 0,{"Resources"}
+  return 0,infos
  end}
 end
 bridge=setmetatable({Entity=owner,SecurityReady=true,_T={}},{__index=_GameRequestBridgeComponent})
@@ -333,7 +361,8 @@ end
 function balances()
  local personal=_HttpService:JSONDecode(durable)
  local shared=_HttpService:JSONDecode(shared_durable)
- return {wallet=personal.wallet.expedition_token,treasury=shared.treasury,
+ assert(personal.wallet.expedition_token==100,"donation touched expedition tokens")
+ return {wallet=personal.gold,treasury=shared.treasury,
  contribution=shared.members["login-test-profile"].contribution,
  receipt=personal.financialOps and personal.financialOps[financial_key] and personal.financialOps[financial_key].status or "NONE",
  personal_writes=writes,shared_writes=shared_writes,ready=manager.RequestReady}

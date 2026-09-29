@@ -1,0 +1,79 @@
+@Logic
+script PersistenceCompositionLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Composition root of player persistence (dependency-cycle plan 2026-09-27 P6).
+		-- PersistenceHooksLogic is the lowest persistence service; aggregates, the save coordinator and
+		-- the DB manager call only its ports. This root is the one place that knows the components and
+		-- applications behind them, and nothing calls it.
+		self:InstallPersistenceHooksLogicPorts()
+		log("DE-PERSIST PORTS_WIRED")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InstallPersistenceHooksLogicPorts()
+		_PersistenceHooksLogic:RegisterDomainDirtyPort(function(owner, key)
+			local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+			if save ~= nil then save:MarkDomainDirty(key) end
+		end)
+		_PersistenceHooksLogic:RegisterFirstLoginPayloadsPort(function(owner, ownerProfileCode)
+			return _AccountInitializationLogic:BuildFirstLoginPayloads(owner, ownerProfileCode)
+		end)
+		_PersistenceHooksLogic:RegisterExpansionPayloadsPort(function(owner)
+			return _AccountInitializationLogic:BuildExpansionPayloads(owner)
+		end)
+		_PersistenceHooksLogic:RegisterMigrateDomainPayloadsPort(function(owner, payloads)
+			return _AccountMigrationLogic:MigrateDomainPayloads(owner, payloads)
+		end)
+		_PersistenceHooksLogic:RegisterClaimFencedManualPort(function(owner, ownerProfileCode, runId, version, requestId)
+			return _ExplorationSettlementApplicationLogic:ClaimManual(owner, ownerProfileCode, runId, version, requestId)
+		end)
+		_PersistenceHooksLogic:RegisterClaimFencedAutoPort(function(owner, squadId, jobId, requestId)
+			return _ExplorationSettlementApplicationLogic:ClaimAuto(owner, squadId, jobId, requestId)
+		end)
+		_PersistenceHooksLogic:RegisterAccountChangedPort(function(owner)
+			_OperatorPlayerDirectoryLogic:NoteAccountChanged(owner)
+		end)
+		_PersistenceHooksLogic:RegisterSaveCoordinatorStatePort(function(owner)
+			local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+			return { present = save ~= nil, closing = save ~= nil and save.Closing == true,
+				writeInProgress = save ~= nil and save.WriteInProgress == true,
+				bufferExploration = save ~= nil and save.BufferExplorationEnabled == true }
+		end)
+		_PersistenceHooksLogic:RegisterSetAccountLayoutPort(function(owner, layout)
+			owner:GetComponent("script.PlayerSaveCoordinatorComponent")._T.accountLayout = layout
+		end)
+		_PersistenceHooksLogic:RegisterInitializeSaveGenerationsPort(function(owner)
+			owner:GetComponent("script.PlayerSaveCoordinatorComponent"):Initialize()
+		end)
+		_PersistenceHooksLogic:RegisterBuildByteReportPort(function(owner, values, keys)
+			return owner:GetComponent("script.PlayerSaveCoordinatorComponent"):BuildByteReport(values, keys)
+		end)
+		_PersistenceHooksLogic:RegisterSaveEveryDomainAtomicPort(function(owner, reason)
+			return owner:GetComponent("script.PlayerSaveCoordinatorComponent"):SaveEveryDomainAtomicAndWait(reason)
+		end)
+		_PersistenceHooksLogic:RegisterSaveAtomicKeysPort(function(owner, keys, reason)
+			return owner:GetComponent("script.PlayerSaveCoordinatorComponent"):SaveAtomicKeysAndWait(keys, reason)
+		end)
+		_PersistenceHooksLogic:RegisterSaveDirtyPort(function(owner, reason)
+			return owner:GetComponent("script.PlayerSaveCoordinatorComponent"):SaveDirtyAndWait(reason)
+		end)
+		_PersistenceHooksLogic:RegisterSaveDirtySerializedPort(function(owner, reason)
+			owner:GetComponent("script.PlayerSaveCoordinatorComponent"):SaveDirtySerialized(reason)
+		end)
+		_PersistenceHooksLogic:RegisterMarkDomainsDirtyPort(function(owner, keys)
+			owner:GetComponent("script.PlayerSaveCoordinatorComponent"):MarkDomainsDirty(keys)
+		end)
+		_PersistenceHooksLogic:RegisterIsAnyDomainDirtyPort(function(owner)
+			return owner:GetComponent("script.PlayerSaveCoordinatorComponent"):IsDirty()
+		end)
+		_PersistenceHooksLogic:RegisterSavePaidCrystalPort(function(owner, keys, reason, receipt)
+			return owner:GetComponent("script.PlayerSaveCoordinatorComponent"):SavePaidCrystalAndWait(keys, reason, receipt)
+		end)
+		_PersistenceHooksLogic:RegisterSaveOperatorReceiptPort(function(owner, keys, reason, operatorReceipt)
+			return owner:GetComponent("script.PlayerSaveCoordinatorComponent"):SaveOperatorReceiptAndWait(keys, reason, operatorReceipt)
+		end)
+	end
+
+end

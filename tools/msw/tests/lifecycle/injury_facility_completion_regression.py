@@ -27,14 +27,14 @@ class InjuryFacilityCompletionRegression(unittest.TestCase):
                                    "EnsureLifecycle", "HasActiveJobForCharacter", "StartLifecycleJob", "ClaimLifecycleJob"},
             "PendingJobSupportLogic": {"SupportStartLifecycleJob", "SupportBuildCharacterMap", "SupportClaimLifecycleJob", "SupportCommitCharacterMap"},
             "FacilityLogic": {"CreateState", "NormalizeState", "GetJobRuleForState", "StartJob", "ClaimJob", "CancelJob"},
-            "FacilityJobDomainLogic": {"GetJobRule", "GetJobRuleForState", "StartJob", "StartJob_ValidateCharacter",
-                "StartJob_ValidateKindRequirements", "RefreshJob", "ClaimJob", "CancelJob", "GetClinicInstantGoldCost", "PrepareClinicInstantCompletion", "CountActiveMembers", "ClaimJob_HandleRetire"},
+            "FacilityJobDomainLogic": {"GetMinimumActiveRoster", "GetJobRule", "GetJobRuleForState", "StartJob", "StartJob_ValidateCharacter",
+                "StartJob_ValidateKindRequirements", "RefreshJob", "ClaimJob", "CancelJob", "GetClinicInstantGoldCost", "GetClinicInstantGoldCostForLevel", "PrepareClinicInstantCompletion", "CountActiveMembers", "ClaimJob_HandleRetire"},
             "FacilityStatePolicyLogic": None,
-            "ClinicSlotPolicyLogic": {"FirstFree", "BuildSlots"},
+            "ClinicSlotPolicyLogic": {"GetOpenSlotCount", "FirstFree", "BuildSlots"},
             "FacilityStateDomainLogic": {"CreateState", "NormalizeState"},
-            "FacilityTrainingPolicyLogic": {"NormalizeCharacter"},
+            "FacilityTrainingPolicyLogic": {"NormalizeCharacter", "ResolveClinicJobRule"},
             "CharacterDomainLogic": None,
-            "CharacterDataComponent": {"Hydrate", "GetData", "RestorePayload", "ReplaceData", "CreateWorkingCopy",
+            "CharacterDataComponent": {"GetMinimumActiveRoster", "Hydrate", "GetData", "RestorePayload", "ReplaceData", "CreateWorkingCopy",
                                        "FindCharacter", "GetEligibility", "RemoveForMarket"},
             "PlayerInventoryComponent": {"Hydrate", "GetData", "RestorePayload", "ReplaceData", "CreateWorkingCopy",
                                          "SpendStackablesOnce", "AddStackablesOnce"},
@@ -43,10 +43,16 @@ class InjuryFacilityCompletionRegression(unittest.TestCase):
             "CharacterLifecycleCatalogLogic": {"EnsureLoaded", "GetProbabilityScale", "GetLifecycleRule", "GetMaxPromotion", "CopyValue"},
             "SkillGrowthRuleCatalogLogic": {"EnsureLoaded", "GetMasteryMaxLevel", "GetUnlockedSlotCount", "GetMaximumSlotCount",
                 "GetMaximumPowerScoreLevel", "ParseSkillPowerScoreData"},
+            "SkillSelectionPolicyLogic": {"MigratePendingLevelUpSkills"},
+            "UniqueSkillEvolutionCatalogLogic": {"EnsureLoaded", "Get", "GetIds", "GetGenerationIds", "GetUnlockedLevel", "GetEquipped", "NormalizeSelection"},
+            "SkillCompatibilityCatalogLogic": None,
+            "MonsterSkillCatalogLogic": {"EnsureLoaded", "ParseSkillIdentity", "Get"},
+            "CharacterGenerationCatalogLogic": {"EnsureLoaded", "GetRuleInteger", "GetRosterBaseCapacity", "GetRosterMaxExtraSlots", "StableHash"},
+            "CombatSkillCatalogLogic": {"EnsureLoaded", "SelectUniqueSkillId"},
             "ResourceLedgerCatalogLogic": None,
             "ResourceLedgerDomainLogic": None,
             "ResourceLedgerSupportLogic": None,
-            "DeterministicRandomLogic": {"LegacyFacilityJobSeedV1"},
+            "DeterministicRandomLogic": {"LegacyFacilityJobSeedV1", "Djb2HashFromSeedV1", "Djb2HashV1", "LegacyCharacterHashV1"},
         }.items():
             self.h.load_class(name, methods)
         self.lua = self.h.lua
@@ -79,6 +85,30 @@ class InjuryFacilityCompletionRegression(unittest.TestCase):
         assert power and power.powerScores is not None
         growth.PowerScores = power.powerScores
         growth.IsReady = True
+        generation = g._CharacterGenerationCatalogLogic
+        generation.Rules = self.lua.table_from({
+            row["ruleId"]: int(row["numberValue"])
+            for row in catalog_rows("CharacterGenerationRuleData.csv")})
+        generation.IsReady = True
+        catalog_data = {
+            "UniqueSkillEvolutionData": dataset("UniqueSkillEvolutionData.csv"),
+            "MonsterSkillData": dataset("MonsterSkillData.csv"),
+            "MonsterFullData": dataset("MonsterFullData.csv"),
+            "SkillCompatibilityData": dataset("SkillCompatibilityData.csv"),
+            "SkillLegacyPoolData": dataset("SkillLegacyPoolData.csv"),
+        }
+        g._DataService = self.lua.table_from({
+            "GetTable": lambda _, name: catalog_data.get(name)})
+        unique = g._UniqueSkillEvolutionCatalogLogic
+        assert unique.EnsureLoaded(unique)
+        compatibility = g._SkillCompatibilityCatalogLogic
+        assert compatibility.EnsureLoaded(compatibility)
+        monster = g._MonsterSkillCatalogLogic
+        monster.IsServer = lambda _: True
+        assert monster.EnsureLoaded(monster)
+        # Legacy fixture ids now follow the authored migration path, whose selection pool is the
+        # validated unique-evolution catalog above. No combat-effect catalog state is needed here.
+        g._CombatSkillCatalogLogic.IsReady = True
         lifecycle = g._CharacterLifecycleCatalogLogic
         lifecycle.LifecycleRule = self.lua.table_from({
             k: int(v) for k, v in catalog_rows("CharacterLifecycleRuleData.csv")[0].items()

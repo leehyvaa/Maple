@@ -536,6 +536,10 @@ def audit_cohort(root: Path) -> dict[str, Any]:
 
     profile_accumulators: dict[str, dict[str, Any]] = {}
     integrity_errors: list[str] = []
+    # Intact account shards cannot restore a cohort whose frozen tool/bank
+    # inputs changed while it ran. Keep its observations for diagnosis only.
+    if manifest.get("status") == "INVALIDATED_INPUT_CHANGED_DURING_EXECUTION":
+        integrity_errors.append("INVALIDATED_INPUT_CHANGED_DURING_EXECUTION")
     integrity_error_overflow = 0
     planned = 0
     complete = 0

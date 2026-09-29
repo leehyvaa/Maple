@@ -1,0 +1,60 @@
+@Logic
+script SupportPolicyCatalogLogic extends Logic
+
+    property table Rules = nil
+
+    method void OnBeginPlay()
+        -- Load public operational limits once on each side; no DataStorage access.
+        if self:EnsureLoaded() then log("DE-DATA SUPPORT_POLICY_READY rules=" .. tostring(#self:GetRequiredKeys())) end
+    end
+
+    method table GetRequiredKeys()
+        -- Required names are a schema contract, while values live in the dataset.
+        return {"DAILY_LIMIT", "WINDOW_SECONDS", "BUFFER_LIMIT", "ATTACHMENT_BYTES", "INCIDENT_TEXT_BYTES", "BODY_BYTES", "UPLOAD_CHUNK_BYTES", "UPLOAD_COOLDOWN_MS", "UPLOAD_TTL_MS", "SUBMIT_COOLDOWN_MS", "TICKET_RETENTION_MS", "LIST_SESSION_TTL_MS", "LIST_PAGE_SIZE", "LIST_SCAN_MAX", "INDEX_RETAINED", "CLEANUP_BATCH", "CLEANUP_INTERVAL_SECONDS", "CLEANUP_DELAY_SECONDS", "DISCORD_CONFIG_CACHE_SECONDS", "DISCORD_PENDING_MAX", "DISCORD_DISCOVERY_PAGE_SIZE", "DISCORD_DISCOVERY_SCAN_MAX", "DISCORD_DISCOVERY_SECONDS", "DISCORD_RETRY_MAX_SECONDS", "DISCORD_SENDING_TIMEOUT_MS", "DISCORD_MAX_ATTEMPTS", "DISCORD_RETRY_BASE_SECONDS", "DISCORD_PROCESS_SECONDS", "CASE_QUEUE_TTL_MS", "CASE_COMPLETE_TTL_MS", "CASE_BACKOFF_MAX_SECONDS", "CASE_BACKOFF_BASE_SECONDS", "CASE_PROCESS_SECONDS", "EVIDENCE_INTERVAL_MS", "EVIDENCE_TTL_MS", "EVIDENCE_PAGE_BYTES", "UPLOAD_INTERVAL_SECONDS", "EXPORT_POLL_SECONDS", "REQUEST_TIMEOUT_SECONDS", "DIAGNOSTIC_PRUNE_SECONDS", "DIAGNOSTIC_GROUP_SPAN_SECONDS"}
+    end
+
+    method table ParseRules(any data)
+        -- Validate a private candidate before publication, including finite values and relationships.
+        if data == nil then return nil end
+        local rules = {}
+        for row = 1, data:GetRowCount() do
+            local key = data:GetCell(row, "ruleId")
+            local value = tonumber(data:GetCell(row, "value"))
+            local minimum = tonumber(data:GetCell(row, "minValue"))
+            local maximum = tonumber(data:GetCell(row, "maxValue"))
+            local integerOnly = data:GetCell(row, "integerOnly")
+            if key == nil or key == "" or rules[key] ~= nil
+                or data:GetCell(row, "enabled") ~= "true"
+                or value == nil or value ~= value or value <= 0 or value == math.huge or value == -math.huge
+                or minimum == nil or maximum == nil or minimum ~= minimum or maximum ~= maximum
+                or minimum == math.huge or minimum == -math.huge or maximum == math.huge or maximum == -math.huge
+                or minimum > maximum or value < minimum or value > maximum
+                or (integerOnly ~= "true" and integerOnly ~= "false")
+                or (key ~= "UPLOAD_INTERVAL_SECONDS" and integerOnly ~= "true")
+                or (integerOnly == "true" and value ~= math.floor(value)) then return nil end
+            rules[key] = value
+        end
+        for _, key in ipairs(self:GetRequiredKeys()) do if rules[key] == nil then return nil end end
+        if rules.LIST_PAGE_SIZE > rules.LIST_SCAN_MAX
+            or rules.DISCORD_DISCOVERY_PAGE_SIZE > rules.DISCORD_DISCOVERY_SCAN_MAX
+            or rules.DISCORD_DISCOVERY_PAGE_SIZE > rules.DISCORD_PENDING_MAX
+            or rules.CASE_BACKOFF_BASE_SECONDS > rules.CASE_BACKOFF_MAX_SECONDS
+            or rules.DIAGNOSTIC_GROUP_SPAN_SECONDS > rules.WINDOW_SECONDS then return nil end
+        return rules
+    end
+
+    method boolean EnsureLoaded()
+        -- Publish only a complete valid policy; failures never install zero-valued limits.
+        if self.Rules ~= nil then return true end
+        local rules = self:ParseRules(_DataService:GetTable("SupportPolicyData"))
+        if rules == nil then log_error("DE-DATA SUPPORT_POLICY_INVALID") return false end
+        self.Rules = rules
+        return true
+    end
+
+    method table GetRules()
+        -- Callers abort on unavailable policy rather than relaxing rate or payload limits.
+        if not self:EnsureLoaded() then error("DE-DATA SUPPORT_POLICY_UNAVAILABLE") end
+        return self.Rules
+    end
+end

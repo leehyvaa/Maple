@@ -44,6 +44,7 @@ class FirstEscapeObjectiveRegression(unittest.TestCase):
         fixture.setUp()
         self.fixture = fixture
         self.h, self.lua = fixture.h, fixture.lua
+        self.h.load_class("OperatorRestrictionLogic", {"Check"})
         self.h.load_class("SettlementRewardSupportLogic", {
             "SupportResolveBossMaterialPityOnce",
             "SupportMarkFirstNormalEscapeEligibilityOnce",
@@ -110,6 +111,13 @@ class FirstEscapeObjectiveRegression(unittest.TestCase):
                 owner.PlayerComponent = {UserId = 'player-one'}
                 manager.RequestReady = true
                 manager.LoadAttempt = 1
+                -- Native elapsed time and the fake manager's exception sink are explicit ports.
+                _UtilLogic.ElapsedSeconds = 100
+                manager._unsafeSaveBlocks = 0
+                manager.BlockUnsafeSaves = function(self, reason)
+                    self._unsafeSaveBlocks = self._unsafeSaveBlocks + 1
+                    self._unsafeSaveBlockReason = reason
+                end
                 coordinator.Closing = false
                 coordinator.DomainGenerations = {}
                 coordinator.RunAccountOperation = function(self, functionName, isMutation, invoke)
@@ -402,6 +410,7 @@ class FirstEscapeObjectiveRegression(unittest.TestCase):
             assert(view.PendingClaimId ~= '')
             assert(bridge.ResultSequence == beforeForeignSequence)
             assert(stoneAmount('skill_guard') == 1 and #publishedEvents == 2)
+            assert(manager._unsafeSaveBlocks == 0, 'request entered the unsafe-save exception path')
         """)
 
     def test_grant_resources_stage_persists_first_escape_eligibility_in_returned_payload(self):

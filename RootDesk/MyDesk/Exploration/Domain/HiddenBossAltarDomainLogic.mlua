@@ -1,0 +1,226 @@
+@Logic
+script HiddenBossAltarDomainLogic extends Logic
+
+	property table Tuning = nil
+
+	@ExecSpace("ServerOnly")
+	method table GetTuning()
+		-- Cache validated exploration policy values for subsequent run decisions.
+		if self.Tuning ~= nil then return self.Tuning end
+		self.Tuning = {
+			crystalCount = _ExplorationRuleCatalogLogic:GetInteger("ALTAR_CRYSTAL_OFFERING_COUNT"),
+			summonDelay = _ExplorationRuleCatalogLogic:GetInteger("ALTAR_SUMMON_DELAY_TICKS")
+		}
+		return self.Tuning
+	end
+	property any SummonCollisionPort = nil
+
+	@ExecSpace("ServerOnly")
+	method void RegisterSummonCollisionPort(any callback)
+		-- Plugged by ExplorationDomainCompositionLogic: moves the awakened boss and resolves the collision it causes.
+		self.SummonCollisionPort = callback
+	end
+
+	@ExecSpace("ServerOnly")
+	method void EnsureLayout(table run)
+		-- Migrates saved event roles once, retaining the original row and fingerprint for recovery.
+		if run.graph == nil or run.frozenNodeLayout == nil or run.environment == nil
+			or run.environment.hiddenBoss == nil then return end
+		local hidden = run.environment.hiddenBoss
+		if hidden.altarLayoutVersion == 1 then return end
+		if self:GetAltarNodeId(run) == "" then
+			local original = _AsyncSnapshotLogic:CopyValue(run.frozenNodeLayout)
+			local altarId = self:PlaceAltar(run.graph, run.frozenNodeLayout, run.roleCounts, run.layoutSeed or run.seed or 1)
+			if altarId == "" then return end
+			hidden.altarMigration = { originalNode = original[altarId], originalFingerprint = run.layoutFingerprint or "" }
+			run.layoutFingerprint = _DungeonExplorationRulesSupportLogic:BuildNodeLayoutFingerprint(
+				run.graph, run.frozenNodeLayout, run)
+			for _, partyId in ipairs(run.partyOrder or {}) do
+				local party = run.parties[partyId]
+				if party ~= nil and party.discoveredNodeTypes ~= nil and party.discoveredNodeTypes[altarId] ~= nil then
+					party.discoveredNodeTypes[altarId] = "ALTAR"
+				end
+			end
+			log("DE-ALTAR LAYOUT_MIGRATED node=" .. altarId)
+		end
+		hidden.altarLayoutVersion = 1
+	end
+
+	@ExecSpace("ServerOnly")
+	method string PlaceAltar(table graph, table nodes, table counts, integer seed)
+		-- Exchanges one event role for an altar without changing topology or total node count.
+		local candidates = {}
+		for _, nodeId in ipairs(graph.nodeOrder or {}) do
+			local node = nodes[nodeId]
+			if node ~= nil and node.nodeType == "ALTAR" then return nodeId end
+			if node ~= nil and node.nodeType == "EVENT" then table.insert(candidates, nodeId) end
+		end
+		if #candidates == 0 then return "" end
+		local index = 1 + _DeterministicRandomLogic:HashV1(seed, "ALTAR_ROLE") % #candidates
+		local nodeId = candidates[index]
+		nodes[nodeId].nodeType = "ALTAR"
+		graph.altarNodeId = nodeId
+		if counts ~= nil then
+			counts.EVENT = math.max(0, (counts.EVENT or #candidates) - 1)
+			counts.ALTAR = 1
+		end
+		return nodeId
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetAltarNodeId(table run)
+		-- Reads the frozen role, including saved layouts that predate graph.altarNodeId.
+		for _, nodeId in ipairs(run.graph ~= nil and (run.graph.nodeOrder or {}) or {}) do
+			local node = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
+			if node ~= nil and node.nodeType == "ALTAR" then return nodeId end
+		end
+		return ""
+	end
+
+	method string FlowerId(string theme)
+		-- Keeps the shipped canyon flower identifier while presenting its localized canyon name.
+		local ids = { FOREST = "luminous_bloom_forest", LAVA = "luminous_bloom_lava",
+			SNOW = "luminous_bloom_snow", RUINS = "luminous_bloom_ruins",
+			CANYON = "luminous_bloom_underwater", UNDERWATER = "luminous_bloom_underwater" }
+		return ids[string.upper(theme or "")] or ""
+	end
+
+	method integer CountOffering(table party, string itemId)
+		-- Counts actual carried items; account inventory and previously consumed drops do not count.
+		local count = 0
+		for _, row in ipairs(party ~= nil and party.recoveredItems ~= nil and (party.recoveredItems.rows or {}) or {}) do
+			if row.kind == "GATHERING_MATERIAL" and row.templateId == itemId then
+				count += math.max(0, math.floor(row.quantity or 0))
+			end
+		end
+		return count
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsSpent(table run)
+		-- A dungeon's altar remains spent through the countdown, combat, escape and monster defeat.
+		local hidden = run.environment ~= nil and run.environment.hiddenBoss or {}
+		return (hidden.summonDueTick or 0) > 0 or hidden.active == true or hidden.defeated == true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table OfferingState(table run, table party)
+		-- Public availability is derived from current server inventory and the shared summon state.
+		local hidden = run.environment ~= nil and run.environment.hiddenBoss or {}
+		local flowerId = self:FlowerId(run.dungeonTheme)
+		local available = not self:IsSpent(run)
+		local flowerCount = self:CountOffering(party, flowerId)
+		local crystalCount = self:CountOffering(party, "resentment_crystal")
+		return { flowerId = flowerId, flowerCount = flowerCount, crystalCount = crystalCount,
+			flowerEnabled = available and flowerId ~= "" and flowerCount >= 1,
+			crystalEnabled = available and crystalCount >= self:GetTuning().crystalCount,
+			remainingTicks = math.max(0, (hidden.summonDueTick or 0) - (run.elapsedTicks or 0)) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method string OpenAltar(table run, table party, table node)
+		-- Reuses the event presentation and command transaction, with three explicit altar choices.
+		_ManualExplorationNodeFunctionLedgerSupportLogic:SupportClearDeferredNodeFunction(party)
+		if self:IsSpent(run) then
+			if party.pendingActivity ~= nil and party.pendingActivity.isAltar == true then
+				party.pendingActivity = { kind = "NONE" }
+			end
+			return "NONE"
+		end
+		party.pendingActivity = { kind = "EVENT", isAltar = true, eventId = "evt_altar",
+			nodeId = node.nodeId, localeKey = "event.altar.title", promptLocaleKey = "event.altar.body",
+			hasMultipleChoices = true, difficulty = "NONE" }
+		log("DE-ALTAR OPEN party=" .. tostring(party.partyId) .. " node=" .. tostring(node.nodeId))
+		return "EVENT_PRESENTATION"
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveOffering(table run, table party, string choice)
+		-- Checks location, shared availability and inventory before consuming anything; repeats cannot charge twice.
+		local activity = party.pendingActivity
+		if activity == nil or activity.isAltar ~= true or activity.nodeId ~= party.nodeId
+			or self:GetAltarNodeId(run) ~= party.nodeId then
+			return { ok = false, code = "ALTAR_NOT_PENDING" }
+		end
+		if choice == "AUTO" then
+			local state = self:OfferingState(run, party)
+			choice = state.flowerEnabled and "CHOICE_1" or (state.crystalEnabled and "CHOICE_2" or "PASS")
+		end
+		if choice == "PASS" or choice == "CHOICE_3" or choice == "SKIP" then
+			party.pendingActivity = { kind = "NONE" }
+			party.lastEventResult = nil
+			return { ok = true, code = "OK", stopReason = "NONE" }
+		end
+		local state = self:OfferingState(run, party)
+		local itemId, required = "", 0
+		if choice == "CHOICE_1" and state.flowerEnabled then itemId, required = state.flowerId, 1 end
+		if choice == "CHOICE_2" and state.crystalEnabled then itemId, required = "resentment_crystal", self:GetTuning().crystalCount end
+		if itemId == "" then return { ok = false, code = "ALTAR_OFFERING_UNAVAILABLE" } end
+		local hidden = run.environment.hiddenBoss
+		if hidden == nil then return { ok = false, code = "ALTAR_STATE_INVALID" } end
+		local remaining, kept = required, {}
+		for _, row in ipairs(party.recoveredItems.rows or {}) do
+			if row.kind == "GATHERING_MATERIAL" and row.templateId == itemId and remaining > 0 then
+				local spent = math.min(remaining, row.quantity or 0)
+				row.quantity -= spent
+				remaining -= spent
+			end
+			if (row.quantity or 0) > 0 then table.insert(kept, row) end
+		end
+		party.recoveredItems.rows = #kept > 0 and kept or nil
+		hidden.summonNodeId = party.nodeId
+		hidden.summonDueTick = (run.elapsedTicks or 0) + self:GetTuning().summonDelay
+		hidden.summonedByPartyId = party.partyId
+		hidden.offeringItemId = itemId
+		hidden.encounterState = "SUMMONING"
+		party.pendingActivity = { kind = "NONE" }
+		party.lastEventResult = nil
+		_DungeonEventLogic:BroadcastWorldNotification(run, "event.altar.summoning")
+		log("DE-ALTAR OFFERED party=" .. tostring(party.partyId) .. " item=" .. itemId
+			.. " quantity=" .. tostring(required) .. " dueTick=" .. tostring(hidden.summonDueTick))
+		return { ok = true, code = "OK", stopReason = "NONE", resolution = { ok = true, summoned = true } }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AdvanceSummon(table run)
+		-- The persisted deadline uses dungeon elapsed ticks, never party actions or wall-clock seconds.
+		local hidden = run.environment ~= nil and run.environment.hiddenBoss or nil
+		if hidden == nil or hidden.summonDueTick == nil or hidden.active == true or hidden.defeated == true
+			or (run.elapsedTicks or 0) < hidden.summonDueTick then return { ok = true } end
+		local nodeId = _DungeonExplorationRulesLogic:EnsureHiddenBossSpawnNode(run)
+		if nodeId == "" then return { ok = false, code = "ALTAR_SUMMON_NODE_MISSING" } end
+		hidden.active = true
+		hidden.encounterState = "AWAKENED"
+		hidden.activatedTurn = run.turn or 0
+		hidden.spawnFlashTick = run.elapsedTicks or 0
+		_DungeonEventLogic:BroadcastWorldNotification(run, "event.altar.awakened")
+		log("DE-ALTAR SUMMONED node=" .. nodeId .. " tick=" .. tostring(run.elapsedTicks)
+			.. " dueTick=" .. tostring(hidden.summonDueTick))
+		for _, partyId in ipairs(run.partyOrder or {}) do
+			local party = run.parties[partyId]
+			if party ~= nil and party.nodeId == nodeId and party.pendingActivity ~= nil
+				and party.pendingActivity.isAltar == true then party.pendingActivity = { kind = "NONE" } end
+		end
+		local summonCollision = self.SummonCollisionPort
+		local stop = summonCollision(run, hidden, nodeId, nodeId)
+		if stop ~= "NONE" and stop ~= "REPLAY" and stop ~= "BOSS_SESSION_WAITING" then
+			return { ok = false, code = stop }
+		end
+		return { ok = true, stopReason = stop }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ChooseAltarGoal(table run, table party)
+		-- A flower-bearing expedition seeks the altar; away from it the goal names the target and the
+		-- auto decision turns it into one legal hop, so this domain never calls the decision above it.
+		local state = self:OfferingState(run, party)
+		if not state.flowerEnabled and not state.crystalEnabled then return nil end
+		local altarId = self:GetAltarNodeId(run)
+		if altarId == "" then return nil end
+		if altarId == party.nodeId then
+			return { status = "SUCCESS", command = "USE_NODE", argument = "", nodeId = altarId,
+				targetNodeId = altarId, reason = "ALTAR_OFFERING" }
+		end
+		return { moveToward = true, targetNodeId = altarId, reason = "ALTAR_OFFERING" }
+	end
+end

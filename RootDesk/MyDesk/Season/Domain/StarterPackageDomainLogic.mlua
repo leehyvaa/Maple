@@ -1,0 +1,81 @@
+@Logic
+script StarterPackageDomainLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table ApplyPurchase(table resources, table core, table product, string purchaseId, integer nowUtcMs)
+		-- Sells the once-per-account starter package for paid dimension crystals; it grants one Lv.7 weapon choice.
+		-- Free crystals never cover the price, and the package no longer grants crystals of its own.
+		if core.starterPackage ~= nil then
+			if core.starterPackage.purchaseId == purchaseId then
+				return { ok = true, code = "OK", mutated = false, duplicate = true, grantKind = "STARTER",
+					productId = product.productId, displayName = product.displayName, currencyKey = product.currencyKey,
+					orderQuantity = 1, quantity = 1, totalGrantQuantity = 1, grantLabel = product.grantLabel,
+					crystal = _DimensionCrystalSplitLogic:BuildView(resources) }
+			end
+			return { ok = false, code = "STARTER_ALREADY_PURCHASED", mutated = false }
+		end
+		if product.productId ~= "CASH_STARTER_WEAPON" or product.grantKind ~= "STARTER"
+			or product.currencyKey ~= _DimensionCrystalSplitLogic.PaidCurrencyKey then
+			return { ok = false, code = "SHOP_GRANT_INVALID", mutated = false }
+		end
+		local price = math.max(0, math.floor(product.price or 0))
+		local spent = _DimensionCrystalSplitLogic:SpendPaid(resources, price)
+		if not spent.ok then
+			return { ok = false, code = spent.code, mutated = false }
+		end
+		core.starterPackage = { schemaVersion = 1, purchaseId = purchaseId, weaponClaimed = false,
+			purchasedAtUtcMs = nowUtcMs, paidPrice = price }
+		core.dataVersion += 1
+		_PlayerResourceSupportLogic:SupportAppendReceipt(resources, { kind = "SHOP_PURCHASE", requestId = purchaseId,
+			subjectId = product.productId, currencyKey = product.currencyKey, totalPrice = price, quantity = 1,
+			grantItemId = "", grantKind = "STARTER", atUtcMs = nowUtcMs })
+		resources.dataVersion = (resources.dataVersion or 1) + 1
+		log("DE-STARTER PURCHASE price=" .. tostring(price) .. " paidLeft=" .. tostring(spent.paid))
+		return { ok = true, code = "OK", mutated = true, duplicate = false, grantKind = "STARTER", coreMutated = true,
+			productId = product.productId, displayName = product.displayName, currencyKey = product.currencyKey,
+			unitPrice = price, price = price, orderQuantity = 1, totalPrice = price, quantity = 1, totalGrantQuantity = 1,
+			grantLabel = product.grantLabel, newBalance = _DimensionCrystalSplitLogic:Paid(resources),
+			crystal = _DimensionCrystalSplitLogic:BuildView(resources) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table WeaponChoices()
+		local choices = {}
+		if not _EquipmentCatalogLogic:EnsureLoaded() then return choices end
+		for _, templateId in ipairs(_EquipmentCatalogLogic.TemplateOrder or {}) do
+			local entry = _EquipmentCatalogLogic:Get(templateId)
+			if entry ~= nil and entry.slot == "WEAPON" and entry.level == 7 then
+				table.insert(choices, { templateId = entry.id, name = entry.name or entry.displayName or entry.id })
+			end
+		end
+		return choices
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ClaimState(table core, table inventory, string templateId)
+		local entitlement = core.starterPackage
+		if entitlement == nil then return { ok = false, code = "STARTER_NOT_PURCHASED" } end
+		if entitlement.weaponClaimed == true then
+			return { ok = entitlement.templateId == templateId,
+				code = entitlement.templateId == templateId and "OK" or "STARTER_ALREADY_CLAIMED", duplicate = true }
+		end
+		local allowed = false
+		for _, choice in ipairs(self:WeaponChoices()) do if choice.templateId == templateId then allowed = true end end
+		if not allowed then return { ok = false, code = "STARTER_WEAPON_INVALID" } end
+		local count = 0
+		for key, _ in pairs(inventory.items) do if key ~= "schemaVersion" then count += 1 end end
+		if count >= (inventory.capacity or 0) then return { ok = false, code = "INVENTORY_FULL" } end
+		local instanceId = "starter-package-weapon"
+		if inventory.items[instanceId] ~= nil then return { ok = false, code = "STARTER_ITEM_COLLISION" } end
+		local item = _EquipmentCatalogLogic:BuildInventoryItem(instanceId, templateId, true)
+		if item == nil then return { ok = false, code = "STARTER_WEAPON_INVALID" } end
+		_PlayerInventorySupportLogic:EnsureItemEngravingSockets(item)
+		inventory.items[instanceId] = item
+		inventory.dataVersion += 1
+		entitlement.weaponClaimed = true
+		entitlement.templateId = templateId
+		core.dataVersion += 1
+		return { ok = true, code = "OK", mutated = true, itemInstanceId = instanceId }
+	end
+
+end

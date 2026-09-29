@@ -1,5 +1,13 @@
 @Logic
 script LiveOpsCatalogLogic extends Logic
+
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Reuse validated operational limits; no per-event dataset or storage lookup.
+		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
 	property table Events = nil
 	property table Flags = nil
 	property table Messages = nil
@@ -15,14 +23,14 @@ script LiveOpsCatalogLogic extends Logic
 	property boolean ForceRefreshRequested = false
 	property integer RefreshGeneration = 0
 	-- Storage consistency recovery contract; successful notifications refresh without this delay.
-	property number ReconcileIntervalSeconds = 30
+	-- Slow on purpose: every reconcile is a shared-storage read billed per server (credit budget).
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Changes arrive through instance events; a slow reconciliation covers missed notifications.
 		self.ReconcileTimerId = _TimerService:SetTimerRepeat(function()
 			self:RefreshSharedOverrides(false)
-		end, self.ReconcileIntervalSeconds, self.ReconcileIntervalSeconds)
+		end, self:GetPolicy().CATALOG_RECONCILE_SECONDS, self:GetPolicy().CATALOG_RECONCILE_SECONDS)
 		self:EnsureLoaded()
 	end
 
@@ -45,7 +53,7 @@ script LiveOpsCatalogLogic extends Logic
 		self.RefreshTimerId = _TimerService:SetTimerOnce(function()
 			self.RefreshTimerId = 0
 			self:RefreshSharedOverrides(false)
-		end, 0.1)
+		end, self:GetPolicy().CATALOG_REFRESH_DELAY_SECONDS)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -65,22 +73,13 @@ script LiveOpsCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table LoadOverrideState(string policyKey, string stateKey)
-		return _LiveOpsOverrideSupportLogic:Load(policyKey, stateKey)
+		-- Runtime overrides are owned by LiveOpsRuntimeCatalogSupportLogic; the catalog builds the static baseline only.
+		return { ok = true, data = { schemaVersion = 1, revision = 0, items = { schemaVersion = 1 } } }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table MutateOverride(string policyKey, string stateKey, string itemId, table item, boolean remove)
-		-- Notifies peers after durable CAS, then reports the result of applying a fresh local snapshot.
-		local generation = self.RefreshGeneration
-		local result = _LiveOpsOverrideSupportLogic:Mutate(policyKey, stateKey, itemId, item, remove)
-		if result.ok then
-			_LiveOpsOverrideSupportLogic:NotifyRevision(policyKey, result.revision)
-			if generation ~= self.RefreshGeneration then return { ok = false, code = "LOAD_SESSION_ENDED" } end
-			local reloaded = self:Reload()
-			if generation ~= self.RefreshGeneration then return { ok = false, code = "LOAD_SESSION_ENDED" } end
-			if not reloaded then return { ok = false, code = self.LastErrorCode } end
-		end
-		return result
+		return { ok = false, code = "CATALOG_READ_ONLY" }
 	end
 
 	@ExecSpace("ServerOnly")

@@ -1,7 +1,18 @@
 @Logic
 script LeagueSeasonDomainLogic extends Logic
 
-	property integer HistoryLimit = 8
+	property integer TuningValue = 0
+
+	@ExecSpace("ServerOnly")
+	method integer GetTuningValue()
+		-- Cache the validated league rule; unavailable data cannot turn a bound into zero.
+		if self.TuningValue < 1 then
+			self.TuningValue = _LeagueCatalogLogic:GetRuleInteger("MATCH_HISTORY_RETAINED")
+			if self.TuningValue < 1 then error("DE-DATA LEAGUE_RULE_UNAVAILABLE") end
+		end
+		return self.TuningValue
+	end
+
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
@@ -142,7 +153,7 @@ script LeagueSeasonDomainLogic extends Logic
 			season.history = {}
 		end
 		table.insert(season.history, record)
-		while #season.history > self.HistoryLimit do
+		while #season.history > self:GetTuningValue() do
 			table.remove(season.history, 1)
 		end
 	end

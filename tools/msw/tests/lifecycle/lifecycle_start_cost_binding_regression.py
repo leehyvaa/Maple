@@ -35,14 +35,24 @@ selections = {
     "FacilityTrainingDomainLogic": {"AssignInstructor", "UnassignInstructor"},
     "FacilityTrainingPolicyLogic": {"NormalizeCharacter", "AssignInstructor", "UnassignInstructor"},
     "FacilityScoutPolicyLogic": {"GetScoutConfig"},
-    "CharacterDomainLogic": {"NormalizeCharacter", "BackfillCharacter", "BackfillCharacterCoreFields",
-        "BackfillCharacterSkills", "BackfillSlotSkillMastery", "ReconcileSkillSlotUnlocks",
+    "CharacterDomainLogic": {"NormalizeCharacter", "BackfillCharacter", "ResolveDefaultUniqueSkillId", "BackfillCharacterCoreFields",
+        "BackfillCharacterSkills", "MigrateRetiredSlotSkills", "BackfillSlotSkillMastery", "ReconcileSkillSlotUnlocks",
         "BackfillCharacterLifecycleFields", "BackfillCharacterPendingLevelUps", "GetUnlockedSkillSlotCount"},
+    "SkillSelectionPolicyLogic": {"MigratePendingLevelUpSkills"},
+    "UniqueSkillEvolutionCatalogLogic": {"EnsureLoaded", "Get", "GetIds", "GetGenerationIds", "GetUnlockedLevel", "GetEquipped", "NormalizeSelection"},
+    "SkillCompatibilityCatalogLogic": None,
+    "MasterDataValueLogic": {"CopyValue", "Count"},
+    "MonsterSkillCatalogLogic": {"EnsureLoaded", "ParseSkillIdentity", "Get", "GetIds"},
+    "SkillDefinitionCatalogLogic": {"EnsureLoaded_StageUniqueSkillRow", "EnsureLoaded_ParseSkillRows",
+        "EnsureLoaded_ParseAliasRows", "EnsureLoaded", "ValidateState"},
+    "SkillCatalogCodecLogic": {"DecodeOptionalJsonCell"},
+    "CombatSkillCatalogLogic": {"EnsureLoaded", "SelectUniqueSkillId"},
+    "CharacterGenerationCatalogLogic": {"StableHash"},
     "CharacterProgressionRepositoryLogic": {"EnsureLoaded", "LoadLifecycleFacilityCatalog",
         "GetLifecycleFacility", "GetLifecycleFacilityCount", "GetLifecycleJob", "GetGrowthPolicyCatalog"},
     "SkillGrowthRuleCatalogLogic": {"EnsureLoaded", "GetMasteryMaxLevel", "GetMaximumSlotCount", "GetUnlockedSlotCount",
         "GetMaximumPowerScoreLevel", "ParseSkillPowerScoreData"},
-    "DeterministicRandomLogic": {"LegacyFacilityJobSeedV1"},
+    "DeterministicRandomLogic": {"LegacyFacilityJobSeedV1", "Djb2HashFromSeedV1", "Djb2HashV1", "LegacyCharacterHashV1"},
     "ResourceLedgerCatalogLogic": None,
     "ResourceLedgerDomainLogic": {"WithGold", "MergeInto", "Classify", "ResolveStore"},
     "ResourceLedgerSupportLogic": {"Spend", "CanAfford", "BuildOperationId", "FailWithMutated"},
@@ -82,6 +92,25 @@ power = skill.ParseSkillPowerScoreData(skill, dataset("SkillPowerScoreData.csv")
 assert power and power.powerScores is not None
 skill.PowerScores = power.powerScores
 skill.IsReady = True
+catalog_data = {
+    "UniqueSkillEvolutionData": dataset("UniqueSkillEvolutionData.csv"),
+    "MonsterSkillData": dataset("MonsterSkillData.csv"),
+    "MonsterFullData": dataset("MonsterFullData.csv"),
+    "SkillCatalogData": dataset("SkillCatalogData.csv"),
+    "SkillAliasData": dataset("SkillAliasData.csv"),
+    "SkillCompatibilityData": dataset("SkillCompatibilityData.csv"),
+    "SkillLegacyPoolData": dataset("SkillLegacyPoolData.csv"),
+}
+g._DataService = lua.table_from({"GetTable": lambda _, name: catalog_data.get(name)})
+unique = g._UniqueSkillEvolutionCatalogLogic
+assert unique.EnsureLoaded(unique)
+monster = g._MonsterSkillCatalogLogic
+monster.IsServer = lambda _: True
+assert monster.EnsureLoaded(monster)
+skill_definition = g._SkillDefinitionCatalogLogic
+assert skill_definition.EnsureLoaded(skill_definition)
+combat = g._CombatSkillCatalogLogic
+assert combat.EnsureLoaded(combat)
 starter = rows("StarterRosterData.csv")[0]
 g.starter = lua.table_from(starter)
 

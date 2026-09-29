@@ -29,7 +29,9 @@ class AccountInspectionTests(unittest.TestCase):
             _DataStorageService={GetUserDataStorage=function(_,profile)
                 assert(profile=='target'); reads=reads+1
                 return setmetatable({BatchGetAndWait=function(_,keys)
-                    assert(#keys==9)
+                    assert(#keys==10)
+                    local anchors={}; for _,key in ipairs(keys)do anchors[key]=true end
+                    assert(anchors.PlayerCore and anchors.QuestProgress)
                     if fail then return 42,nil end
                     if revoke then allowed=false end
                     local items={}

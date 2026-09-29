@@ -10,11 +10,11 @@ from mlua_test_harness import create_harness
 class FullLogsTests(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
-        for name in ['MasterDataValueLogic', 'SupportInquiryPolicyLogic', 'SupportInquiryApplicationLogic',
+        for name in ['OperatorProfileCodeLogic', 'MasterDataValueLogic', 'SupportInquiryPolicyLogic', 'SupportInquiryApplicationLogic',
                      'SupportInquiryStorageLogic', 'RequestPayloadCodecLogic']:
             self.h.load_class(name)
         self.h.load_class('SupportCaseDiscordStorageLogic', {'Checksum'})
-        self.h.load_class('SupportInquiryUILogic', {'SendSubmissionPart'})
+        self.h.load_class('SupportInquiryUILogic', {'GetPolicy', 'SendSubmissionPart'})
         self.lua = self.h.lua
         self.lua.execute('''
             now=1000000; db={}; atomic=0; reads=0; fail=false; ackLost=false

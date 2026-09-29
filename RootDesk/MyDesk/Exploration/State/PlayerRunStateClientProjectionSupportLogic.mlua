@@ -108,6 +108,8 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			eventChecks = _DungeonEventLogic:BuildActivityCheckPreviews(run, party, activity)
 		end
 		return {
+			isAltar = activity.isAltar == true,
+			altar = activity.isAltar == true and _HiddenBossAltarDomainLogic:OfferingState(run, party) or nil,
 			kind = activity.kind or "NONE", nodeId = activity.nodeId or "", phase = activity.phase or "",
 			siteKind = activity.siteKind or "", miniGameKind = activity.miniGameKind or "",
 			activityToken = minigameActivity and (activity.activityToken or "") or "",
@@ -169,34 +171,10 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ProjectClientCargo(table party)
-		-- Projects only the local squad's recovered item counts in canonical presentation order.
-		-- Empty rows are omitted: MSW JSONEncode rejects bare `{}` as LuaTableToJsonType.UnknownType.
-		local rows = {}
+		-- The server bag order is shared with emergency escape selection.
+		local rows = _ManualProgressionCargoSupportLogic:BuildOrderedBagRows(party)
 		local totalItems = 0
-		local recovered = type(party) == "table" and party.recoveredResources or nil
-		for _, resourceId in ipairs(_ManualRewardSummaryDomainLogic:GetOrderedResourceIds()) do
-			local quantity = math.max(0, math.floor(type(recovered) == "table"
-				and (recovered[resourceId] or 0) or 0))
-			if quantity > 0 then
-				table.insert(rows, { resourceId = resourceId, quantity = quantity })
-				totalItems += quantity
-			end
-		end
-		-- Run-scoped session state, not a recovered resource: a presentation row only, so it never
-		-- reaches settlement (it must not leave the dungeon) yet still lists as a carried item.
-		if _TreasureChestDomainLogic:HasKey(party) then
-			table.insert(rows, { resourceId = "treasure_key", quantity = 1, runScoped = true }); totalItems += 1
-		end
-		for _, item in ipairs(type(party) == "table" and type(party.recoveredItems) == "table"
-			and (party.recoveredItems.rows or {}) or {}) do
-			local quantity = math.max(0, math.floor(item.quantity or 0))
-			if quantity > 0 then
-				table.insert(rows, { itemKey = item.itemKey or "", kind = item.kind or "", templateId = item.templateId or "",
-					skillId = item.skillId or "", grade = item.grade or "", itemLevel = item.itemLevel or 0,
-					displayName = item.displayName or "", quantity = quantity })
-				totalItems += quantity
-			end
-		end
+		for _, row in ipairs(rows) do totalItems += row.quantity or 0 end
 		local cargo = { schemaVersion = 2, totalItems = totalItems }
 		if #rows > 0 then
 			cargo.rows = rows
@@ -404,7 +382,8 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 				hpPercent = bossHpPercent, defeated = source.bossDefeated == true },
 			hiddenBossHealth = { schemaVersion = 1, healthVisibility = "PERCENT_ONLY",
 				hpPercent = hiddenHpPercent, defeated = hidden.defeated == true,
-				awakened = hidden.active == true }
+				awakened = hidden.active == true, spawnFlashTick = hidden.spawnFlashTick or 0,
+				summonNodeId = hidden.summonNodeId or "", summonDueTick = hidden.summonDueTick or 0 }
 		}
 	end
 
@@ -565,6 +544,138 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			log_error("DE-HUD RIVAL_HP_PROJECTION_FAILED code=" .. tostring(hpSummary.code))
 		end
 		return { schemaVersion = 1, healthVisibility = "PERCENT_ONLY", rows = rows }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProjectClientManual(table manual)
+		-- Produces the reconnect-safe fog-of-war view while the component retains persistence ownership.
+		if manual == nil then
+			return nil
+		end
+		local playerPartyId = manual.playerPartyId or "P01"
+		local sourceParties = manual.parties or {}
+		local playerParty = sourceParties[playerPartyId]
+		local parties = self:BuildClientPartyProjection(manual, sourceParties, playerPartyId, playerParty)
+		local graphProjection = self:BuildClientGraphProjection(manual, playerParty)
+		local clientPartyOrder = {}
+		for _, partyId in ipairs(manual.partyOrder or {}) do
+			if parties[partyId] ~= nil then
+				table.insert(clientPartyOrder, partyId)
+			end
+		end
+		if #clientPartyOrder == 0 and parties[playerPartyId] ~= nil then
+			table.insert(clientPartyOrder, playerPartyId)
+		end
+		local combatDefeat = _ManualExplorationProjectionPolicyLogic:ProjectClientCombatDefeat(manual, playerParty)
+		local moveTargets = {}
+		if playerParty ~= nil then
+			moveTargets = _ExplorationRunQueryLogic:BuildAvailableMoves(manual, playerParty.nodeId or "")
+		end
+		return {
+			schemaVersion = manual.schemaVersion or 1, graphSchemaVersion = manual.graphSchemaVersion or 1,
+			runRuleVersion = manual.runRuleVersion or "", runRulesVersion = manual.runRulesVersion or "",
+			turn = manual.turn or 0, elapsedTicks = manual.elapsedTicks or 0, state = manual.state or "ACTIVE",
+			playerPartyId = playerPartyId, parties = parties, partyOrder = clientPartyOrder,
+			graph = graphProjection.graph,
+			matchSummary = manual.matchSummary or {},
+			nodeStates = self:ProjectClientNodeStates(manual, playerParty),
+			dungeonId = manual.dungeonId or "", dungeonTheme = manual.dungeonTheme or "",
+			dungeonGrade = manual.dungeonGrade or "",
+			environment = self:ProjectClientEnvironment(manual.environment),
+			combatDefeat = combatDefeat,
+			moveTargets = moveTargets,
+			currentNodeType = manual.currentNodeType or "START", stopReason = manual.stopReason or "NONE"
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildClientPartyProjection(table manual, table sourceParties, string playerPartyId, table playerParty)
+		-- Projects player and rival parties with this support's per-party projections.
+		local parties = { schemaVersion = sourceParties.schemaVersion or 1 }
+		if playerParty ~= nil then
+			parties[playerPartyId] = self:ProjectClientPlayerParty(manual, playerParty)
+		end
+		for partyId, party in pairs(sourceParties) do
+			if partyId ~= "schemaVersion" and partyId ~= playerPartyId and type(party) == "table" and party.state == "ACTIVE" then
+				local isContact = playerParty ~= nil and playerParty.nodeId == party.nodeId
+				local knownNodeId = playerParty ~= nil and _RivalEncounterPolicyLogic:GetKnownRivalNodeId(manual, playerParty, party) or ""
+				if isContact or knownNodeId ~= "" then
+					local displayNodeId = isContact and party.nodeId or knownNodeId
+					parties[partyId] = self:ProjectClientRivalParty(party, displayNodeId)
+				end
+			end
+		end
+		return parties
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildClientGraphProjection(table manual, table playerParty)
+		-- Projects the visible graph with this support's visibility sets.
+		local graph = manual.graph or {}
+		local visitedNodes = self:BuildClientVisitedNodeSet(playerParty)
+		local visibleNodes = self:BuildClientVisibleNodeSet(manual, playerParty)
+		local presentationNodes = graph.presentationNodes or {}
+		local presentationEdges = graph.presentationEdges or {}
+		local clientNodeOrder = {}
+		local clientActiveNodes = { schemaVersion = 1 }
+		local clientAdjacency = { schemaVersion = 1 }
+		local clientPresentationNodes = {}
+		local nodeLayout = { schemaVersion = 1 }
+		for _, nodeId in ipairs(graph.nodeOrder or {}) do
+			if visibleNodes[nodeId] == true then
+				table.insert(clientNodeOrder, nodeId)
+				clientActiveNodes[nodeId] = true
+				if visitedNodes[nodeId] == true then
+					clientAdjacency[nodeId] = {}
+					for _, neighborId in ipairs(graph.adjacency ~= nil and (graph.adjacency[nodeId] or {}) or {}) do
+						if visibleNodes[neighborId] == true then
+							table.insert(clientAdjacency[nodeId], neighborId)
+						end
+					end
+				end
+				local source = _ExplorationRunQueryLogic:GetNodeForRun(manual, nodeId)
+				if source ~= nil then
+					nodeLayout[nodeId] = { nodeId = nodeId,
+						nodeType = visitedNodes[nodeId] == true and (source.nodeType or "UNKNOWN") or "UNKNOWN",
+						resourceSiteKind = source.resourceSiteKind or "NONE",
+						x = source.x or 0, y = source.y or 0, presentationOrder = source.presentationOrder or 0,
+						presentationKey = source.presentationKey or nodeId }
+				end
+			end
+		end
+		for _, presentation in ipairs(presentationNodes or {}) do
+			if visibleNodes[presentation.nodeId] == true then
+				table.insert(clientPresentationNodes, { nodeId = presentation.nodeId,
+					presentationOrder = presentation.presentationOrder,
+					presentationKey = presentation.presentationKey or presentation.nodeId })
+			end
+		end
+		local clientEdgeOrder = {}
+		local clientEdgeIds = {}
+		for _, edge in ipairs(graph.edgeOrder or {}) do
+			local revealEdge = visibleNodes[edge.fromNodeId] == true and visibleNodes[edge.toNodeId] == true
+				and (visitedNodes[edge.fromNodeId] == true or visitedNodes[edge.toNodeId] == true)
+			if revealEdge then
+				table.insert(clientEdgeOrder, self:CopyClientSafe(edge))
+				clientEdgeIds[edge.edgeId] = true
+			end
+		end
+		local clientPresentationEdges = {}
+		for _, presentation in ipairs(presentationEdges or {}) do
+			if clientEdgeIds[presentation.edgeId] == true then
+				table.insert(clientPresentationEdges, { edgeId = presentation.edgeId,
+					fromNodeId = presentation.fromNodeId, toNodeId = presentation.toNodeId,
+					presentationOrder = presentation.presentationOrder,
+					presentationKey = presentation.presentationKey })
+			end
+		end
+		return { graph = { schemaVersion = graph.schemaVersion or 1, graphId = graph.graphId or "",
+			nodeCount = graph.nodeCount or 0,
+			bossNodeId = visibleNodes[graph.bossNodeId] == true and (graph.bossNodeId or "") or "",
+			hiddenBossNodeId = visibleNodes[graph.hiddenBossNodeId] == true and (graph.hiddenBossNodeId or "") or "",
+			nodeOrder = clientNodeOrder, nodeLayout = nodeLayout, activeNodes = clientActiveNodes,
+			adjacency = clientAdjacency, edgeOrder = clientEdgeOrder,
+			presentationNodes = clientPresentationNodes, presentationEdges = clientPresentationEdges } }
 	end
 
 end

@@ -1,44 +1,6 @@
 @Logic
 script MutationDifficultyPolicyLogic extends Logic
 
-	-- Points by monster tier
-	property table TierPoints = {
-		LOWER = 0,
-		INTERMEDIATE = 2,
-		UPPER = 5,
-		HIGHEST = 9
-	}
-
-	-- Tier names for display
-	property table TierDisplayNames = {
-		LOWER = "하급",
-		INTERMEDIATE = "중급",
-		UPPER = "상급",
-		HIGHEST = "최상급"
-	}
-
-	-- Buff values and points for physical defense, magic resistance, and monster attack
-	property table DefOptions = {
-		[0] = { percent = 0, points = 0, label = "없음 (+0%)" },
-		[1] = { percent = 30, points = 1, label = "+30% (1점)" },
-		[2] = { percent = 50, points = 2, label = "+50% (2점)" },
-		[3] = { percent = 100, points = 3, label = "+100% (3점)" }
-	}
-
-	property table ResOptions = {
-		[0] = { percent = 0, points = 0, label = "없음 (+0%)" },
-		[1] = { percent = 30, points = 1, label = "+30% (1점)" },
-		[2] = { percent = 50, points = 2, label = "+50% (2점)" },
-		[3] = { percent = 100, points = 3, label = "+100% (3점)" }
-	}
-
-	property table AtkOptions = {
-		[0] = { percent = 0, points = 0, label = "없음 (+0%)" },
-		[1] = { percent = 20, points = 1, label = "+20% (1점)" },
-		[2] = { percent = 40, points = 2, label = "+40% (2점)" },
-		[3] = { percent = 80, points = 3, label = "+80% (3점)" }
-	}
-
 	method table GetDefaultConfig()
 		-- Returns default mutation difficulty configuration.
 		return {
@@ -57,34 +19,44 @@ script MutationDifficultyPolicyLogic extends Logic
 	method integer ComputeTotalScore(table configIn)
 		-- Calculates total difficulty score from selected options.
 		local config = self:NormalizeConfig(configIn)
-		local score = 0
-		score += self.TierPoints[config.monsterTier or "UPPER"] or 0
-		if config.supplyShortage == true then score += 3 end
-		if config.trapOverload == true then score += 2 end
-		if config.recoveryReduction == true then score += 2 end
-		local defOpt = self.DefOptions[config.physicalDef or 0] or self.DefOptions[0]
-		score += defOpt.points
-		local resOpt = self.ResOptions[config.magicRes or 0] or self.ResOptions[0]
-		score += resOpt.points
-		local atkOpt = self.AtkOptions[config.monsterAtk or 0] or self.AtkOptions[0]
-		score += atkOpt.points
-		if config.rivalBuff == true then score += 2 end
+		local score = self:GetOptionPoints("monsterTier", config.monsterTier)
+		for _, field in ipairs({"supplyShortage", "trapOverload", "recoveryReduction", "rivalBuff"}) do
+			if config[field] == true then score += self:GetOptionPoints(field, "ENABLED") end
+		end
+		for _, field in ipairs({"physicalDef", "magicRes", "monsterAtk"}) do
+			score += self:GetOptionPoints(field, "LEVEL_" .. tostring(math.floor(config[field])))
+		end
 		return score
+	end
+
+	method integer GetOptionPoints(string fieldId, string optionKey)
+		-- Scores come from the validated public option table.
+		local option = _MutationCatalogLogic:GetOption(fieldId, optionKey)
+		return option ~= nil and option.points or 0
+	end
+
+	method number GetLevelPercent(string fieldId, integer level)
+		-- Read the authored level effect without duplicating the option table.
+		local option = _MutationCatalogLogic:GetOption(fieldId, "LEVEL_" .. tostring(math.floor(level)))
+		return option ~= nil and option.effectValue or 0
 	end
 
 	method integer GetExpBuffPercent(integer score)
 		-- Returns EXP buff percent: +5% per difficulty point.
-		return math.max(0, score * 5)
+		local perPoint = _MutationCatalogLogic:GetRequiredRule("EXP_BUFF_PER_POINT")
+		return math.max(0, score * perPoint)
 	end
 
 	method integer GetDropRateBuffPercent(integer score)
 		-- Returns drop rate buff percent: +3% per difficulty point.
-		return math.max(0, score * 3)
+		local perPoint = _MutationCatalogLogic:GetRequiredRule("DROP_BUFF_PER_POINT")
+		return math.max(0, score * perPoint)
 	end
 
 	method integer GetMesoMultiplierPercent(integer score)
 		-- Returns extra Meso bonus percent: +4% per difficulty point.
-		return math.max(0, score * 4)
+		local perPoint = _MutationCatalogLogic:GetRequiredRule("MESO_BUFF_PER_POINT")
+		return math.max(0, score * perPoint)
 	end
 
 	method string FormatRewardSummary(integer score)
@@ -92,27 +64,13 @@ script MutationDifficultyPolicyLogic extends Logic
 		local exp = self:GetExpBuffPercent(score)
 		local drop = self:GetDropRateBuffPercent(score)
 		local meso = self:GetMesoMultiplierPercent(score)
-		return "[난이도 " .. tostring(score) .. "점] EXP +" .. tostring(exp) .. "% · 드롭 +" .. tostring(drop) .. "% · 메소 +" .. tostring(meso) .. "%"
+		return string.format(_PresentationCopyCatalogLogic:Text("ui.manual.mutation.reward_summary"),
+			tostring(score), tostring(exp), tostring(drop), tostring(meso))
 	end
 
 	method string ResolveEncounterDungeonId(string mutationDungeonId, string monsterTier)
 		-- Maps a mutation dungeon and chosen monster tier to the corresponding base dungeon for monster pools.
-		local themePrefix = ""
-		if mutationDungeonId == "DUN_MUT_FOREST" then themePrefix = "FOREST"
-		elseif mutationDungeonId == "DUN_MUT_LAVA" then themePrefix = "LAVA"
-		elseif mutationDungeonId == "DUN_MUT_SNOW" then themePrefix = "SNOW"
-		elseif mutationDungeonId == "DUN_MUT_RUINS" then themePrefix = "RUINS"
-		elseif mutationDungeonId == "DUN_MUT_UNDERWATER" then themePrefix = "UNDERWATER"
-		else themePrefix = "FOREST" end
-
-		local tierCode = "UP"
-		if monsterTier == "LOWER" then tierCode = "LOW"
-		elseif monsterTier == "INTERMEDIATE" then tierCode = "MID"
-		elseif monsterTier == "UPPER" then tierCode = "UP"
-		elseif monsterTier == "HIGHEST" then tierCode = "TOP"
-		end
-
-		return "DUN_" .. tierCode .. "_" .. themePrefix
+		return _MutationCatalogLogic:ResolveEncounterPool(mutationDungeonId, monsterTier)
 	end
 
 	method integer ResolveEncounterGradeOrder(string monsterTier)
@@ -138,14 +96,15 @@ script MutationDifficultyPolicyLogic extends Logic
 	method table NormalizeConfig(table savedConfig)
 		-- Recover saved settings into a detached, bounded v1 DTO; unrecognized data is never frozen into a run.
 		local result = self:GetDefaultConfig()
+		if not _MutationCatalogLogic:EnsurePublicLoaded() then return result end
 		if type(savedConfig) ~= "table" then return result end
 		for key, defaultValue in pairs(result) do
 			if type(savedConfig[key]) == type(defaultValue) then result[key] = savedConfig[key] end
 		end
-		if self.DefOptions[result.physicalDef] == nil then result.physicalDef = 0 end
-		if self.ResOptions[result.magicRes] == nil then result.magicRes = 0 end
-		if self.AtkOptions[result.monsterAtk] == nil then result.monsterAtk = 0 end
-		if self.TierPoints[result.monsterTier] == nil then result.monsterTier = "UPPER" end
+		if _MutationCatalogLogic:GetOption("physicalDef", "LEVEL_" .. tostring(math.floor(result.physicalDef))) == nil or result.physicalDef ~= math.floor(result.physicalDef) then result.physicalDef = 0 end
+		if _MutationCatalogLogic:GetOption("magicRes", "LEVEL_" .. tostring(math.floor(result.magicRes))) == nil or result.magicRes ~= math.floor(result.magicRes) then result.magicRes = 0 end
+		if _MutationCatalogLogic:GetOption("monsterAtk", "LEVEL_" .. tostring(math.floor(result.monsterAtk))) == nil or result.monsterAtk ~= math.floor(result.monsterAtk) then result.monsterAtk = 0 end
+		if _MutationCatalogLogic:GetOption("monsterTier", result.monsterTier) == nil then result.monsterTier = "UPPER" end
 		result.schemaVersion = 1
 		return result
 	end
@@ -195,6 +154,7 @@ script MutationDifficultyPolicyLogic extends Logic
 		if dungeon.grade ~= "MUTATION" then
 			return { ok = requested == nil, code = requested == nil and "OK" or "MUTATION_CONFIG_NOT_ALLOWED" }
 		end
+		if not _MutationCatalogLogic:EnsureLoaded() then return { ok = false, code = "MUTATION_CONFIG_INVALID" } end
 		if not _MutationSchedulePolicyLogic:IsDungeonOpenToday(dungeon.dungeonId, nowUtcMs) then
 			return { ok = false, code = "MUTATION_DUNGEON_CLOSED" }
 		end
@@ -209,12 +169,12 @@ script MutationDifficultyPolicyLogic extends Logic
 		local config = configIn ~= nil and self:NormalizeConfig(configIn) or nil
 		local mutationId = config ~= nil and "MUTATION" or "NONE"
 		return { schemaVersion = 1, id = mutationId, weeklyModifierId = mutationId,
-			displayName = config ~= nil and ("변이 던전 (" .. tostring(self:ComputeTotalScore(config)) .. "점)")
+			displayName = config ~= nil and mutationId
 				or _SystemTextCatalogLogic:Get("dungeon.no_mutation"),
 			modifiers = {}, modifierCount = 0,
-			startingSupply = config ~= nil and config.supplyShortage == true and 50
+			startingSupply = config ~= nil and config.supplyShortage == true and _MutationCatalogLogic:GetRequiredRule("SUPPLY_SHORTAGE_START_SUPPLY")
 				or _ExplorationRuleCatalogLogic:GetInteger("WEEKLY_DEFAULT_STARTING_SUPPLY"),
-			trapDamageBp = config ~= nil and config.trapOverload == true and 20000
+			trapDamageBp = config ~= nil and config.trapOverload == true and _MutationCatalogLogic:GetRequiredRule("TRAP_OVERLOAD_DAMAGE_BP")
 				or _ExplorationRuleCatalogLogic:GetInteger("WEEKLY_DEFAULT_TRAP_DAMAGE_BP"),
 			monsterAttackIncreased = false, monsterRewardIncreased = false, closureAccelerated = false,
 			restHealingReduced = config ~= nil and config.recoveryReduction == true }

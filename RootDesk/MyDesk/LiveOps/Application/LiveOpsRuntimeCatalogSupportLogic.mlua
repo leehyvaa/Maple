@@ -1,0 +1,171 @@
+@Logic
+script LiveOpsRuntimeCatalogSupportLogic extends Logic
+
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Reuse validated operational limits; no per-event dataset or storage lookup.
+		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
+
+	property table Events = nil
+	property table Messages = nil
+	property boolean IsReady = false
+	property integer Revision = 0
+	property string LastErrorCode = ""
+	property integer EventStorageRevision = 0
+	property integer AnnouncementStorageRevision = 0
+	property integer ReconcileTimerId = 0
+	property integer RefreshTimerId = 0
+	property boolean RefreshInProgress = false
+	property boolean RefreshRequested = false
+	property boolean ForceRefreshRequested = false
+	property integer RefreshGeneration = 0
+	-- Notifications refresh immediately; this slow reconcile covers a missed hint (credit budget).
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		self.ReconcileTimerId = _TimerService:SetTimerRepeat(function()
+			self:Refresh(false)
+		end, self:GetPolicy().CATALOG_RECONCILE_SECONDS, self:GetPolicy().CATALOG_RECONCILE_SECONDS)
+		self:EnsureLoaded()
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		if self.ReconcileTimerId ~= 0 then _TimerService:ClearTimer(self.ReconcileTimerId) end
+		if self.RefreshTimerId ~= 0 then _TimerService:ClearTimer(self.RefreshTimerId) end
+		self.ReconcileTimerId, self.RefreshTimerId = 0, 0
+		self.RefreshRequested, self.RefreshInProgress = false, false
+		self.ForceRefreshRequested, self.IsReady = false, false
+		self.RefreshGeneration += 1
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestRefresh()
+		self.RefreshRequested = true
+		if self.RefreshInProgress or self.RefreshTimerId ~= 0 then return end
+		self.RefreshTimerId = _TimerService:SetTimerOnce(function()
+			self.RefreshTimerId = 0
+			self:Refresh(false)
+		end, self:GetPolicy().CATALOG_REFRESH_DELAY_SECONDS)
+	end
+
+	@ExecSpace("ServerOnly")
+	@EventSender("Service", "WorldInstanceService")
+	handler OnSharedRevisionChanged(LiveOpsRevisionChangedEvent event)
+		local known = nil
+		if event.PolicyKey == "LIVEOPS_EVENT_SCHEDULE_STORAGE_NAME" then known = self.EventStorageRevision end
+		if event.PolicyKey == "LIVEOPS_ANNOUNCEMENT_STORAGE_NAME" then known = self.AnnouncementStorageRevision end
+		if known == nil or event.Revision <= known then return end
+		self:RequestRefresh()
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Refresh(boolean force)
+		if self.RefreshInProgress then
+			self.RefreshRequested = true
+			self.ForceRefreshRequested = self.ForceRefreshRequested or force
+			return self.IsReady
+		end
+		if not _LiveOpsCatalogLogic:EnsureLoaded() then
+			self.LastErrorCode = _LiveOpsCatalogLogic.LastErrorCode or "CATALOG_NOT_READY"
+			return false
+		end
+		force = force or self.ForceRefreshRequested
+		self.ForceRefreshRequested = false
+		local generation = self.RefreshGeneration
+		self.RefreshInProgress, self.RefreshRequested = true, false
+		local executed, result = pcall(function()
+			local events = _LiveOpsOverrideSupportLogic:Load("LIVEOPS_EVENT_SCHEDULE_STORAGE_NAME", "event-schedules")
+			local announcements = _LiveOpsOverrideSupportLogic:Load("LIVEOPS_ANNOUNCEMENT_STORAGE_NAME", "announcements")
+			if generation ~= self.RefreshGeneration then return { ok = false, code = "LOAD_SESSION_ENDED" } end
+			if not events.ok or not announcements.ok then
+				return { ok = false, code = not events.ok and events.code or announcements.code }
+			end
+			if self.IsReady and not force and (events.data.revision or 0) == self.EventStorageRevision
+				and (announcements.data.revision or 0) == self.AnnouncementStorageRevision then
+				return { ok = true }
+			end
+			local candidate = _LiveOpsCatalogLogic:BuildCandidate(events, announcements)
+			if not candidate.ok then return candidate end
+			self.Events, self.Messages = candidate.events, candidate.messages
+			self.EventStorageRevision = candidate.eventStorageRevision or 0
+			self.AnnouncementStorageRevision = candidate.announcementStorageRevision or 0
+			self.IsReady, self.LastErrorCode = true, ""
+			self.Revision += 1
+			return { ok = true }
+		end)
+		if generation ~= self.RefreshGeneration then return false end
+		self.RefreshInProgress = false
+		if self.RefreshRequested then self:RequestRefresh() end
+		if not executed or result == nil or not result.ok then
+			self.LastErrorCode = executed and result ~= nil and result.code or "LOAD_EXCEPTION"
+			log_error("DE-P2 LIVEOPS_RUNTIME_REJECTED code=" .. tostring(self.LastErrorCode)
+				.. " servingRevision=" .. tostring(self.Revision))
+			return false
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean EnsureLoaded()
+		if self.IsReady then return true end
+		return self:Refresh(false)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Reload()
+		return self:Refresh(true)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MutateOverride(string policyKey, string stateKey, string itemId, table item, boolean remove)
+		local generation = self.RefreshGeneration
+		local result = _LiveOpsOverrideSupportLogic:Mutate(policyKey, stateKey, itemId, item, remove)
+		if result.ok then
+			_LiveOpsOverrideSupportLogic:NotifyRevision(policyKey, result.revision)
+			if generation ~= self.RefreshGeneration then return { ok = false, code = "LOAD_SESSION_ENDED" } end
+			if not self:Reload() then return { ok = false, code = self.LastErrorCode } end
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table UpsertEventSchedule(string eventId, integer previewUtcMs, integer startUtcMs, integer endUtcMs,
+			integer closeUtcMs, boolean enabled)
+		if not self:EnsureLoaded() then return { ok = false, code = self.LastErrorCode } end
+		if not _UtcSchedulePolicyLogic:IsValidWindow(previewUtcMs, startUtcMs, endUtcMs, closeUtcMs) then
+			return { ok = false, code = "EVENT_WINDOW_INVALID" }
+		end
+		if _LiveOpsCatalogLogic.Events == nil or _LiveOpsCatalogLogic.Events[eventId] == nil then
+			return { ok = false, code = "EVENT_NOT_FOUND" }
+		end
+		return self:MutateOverride("LIVEOPS_EVENT_SCHEDULE_STORAGE_NAME", "event-schedules", eventId, {
+			eventId = eventId, previewUtcMs = previewUtcMs, startUtcMs = startUtcMs, endUtcMs = endUtcMs,
+			closeUtcMs = closeUtcMs, enabled = enabled }, false)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DeleteEventSchedule(string eventId)
+		return self:MutateOverride("LIVEOPS_EVENT_SCHEDULE_STORAGE_NAME", "event-schedules", eventId, {}, true)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table UpsertAnnouncement(string messageId, integer startUtcMs, integer endUtcMs, integer intervalSeconds,
+			integer showSeconds, integer priority, string message)
+		if messageId == "" or message == "" or startUtcMs >= endUtcMs or intervalSeconds <= 0 or showSeconds <= 0 then
+			return { ok = false, code = "ANNOUNCEMENT_INVALID" }
+		end
+		return self:MutateOverride("LIVEOPS_ANNOUNCEMENT_STORAGE_NAME", "announcements", messageId, {
+			messageId = messageId, message = message, priority = priority, startUtcMs = startUtcMs,
+			endUtcMs = endUtcMs, intervalSeconds = intervalSeconds, showSeconds = showSeconds, enabled = true }, false)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DeleteAnnouncement(string messageId)
+		return self:MutateOverride("LIVEOPS_ANNOUNCEMENT_STORAGE_NAME", "announcements", messageId, {}, true)
+	end
+
+end

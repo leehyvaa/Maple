@@ -67,8 +67,6 @@ function alias(n,screen,owner,target,action='') {
   const b=ui(n),p=owner+'/DismissBackButton'; chrome(b,p,'L');
   entries.push({screen,owner:abs(n,owner),target:target?abs(n,target):'',size:'L',dim:'',alias:abs(n,p),action});
 }
-alias('ExpeditionPresentationUI','SQUAD','SafeArea/SquadScreen','SafeArea/SquadScreen/Window/ActionBar/BackButton');
-hide(ui('ExpeditionPresentationUI'),'SafeArea/SquadScreen/Window/ActionBar/BackButton');
 if(ui('ExpeditionPresentationUI').find('SafeArea/NodeScreen/DismissBackButton'))
   ui('ExpeditionPresentationUI').patch('SafeArea/NodeScreen/DismissBackButton',{enable:false});
 hide(ui('ExpeditionPresentationUI'),'SafeArea/NodeScreen/BattlePanel/ControlDock/ReplayExitButton');

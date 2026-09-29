@@ -174,8 +174,14 @@ script MutationDifficultyEditUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OnEndPlay()
+	method void ResetSession()
+		-- Drop visit-owned edit/callback state while preserving the fixed button bindings for the next open.
 		self:Close()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		self:ResetSession()
 		self:UnwireEvents()
 	end
 
@@ -256,12 +262,13 @@ script MutationDifficultyEditUILogic extends Logic
 		local drop = _MutationDifficultyPolicyLogic:GetDropRateBuffPercent(score)
 		local meso = _MutationDifficultyPolicyLogic:GetMesoMultiplierPercent(score)
 
-		if self.SummaryScoreText ~= nil then
-			self.SummaryScoreText.Text = "최종 난이도 점수: +" .. tostring(score) .. "점"
-		end
-		if self.SummaryBuffText ~= nil then
-			self.SummaryBuffText.Text = "경험치 +" .. tostring(exp) .. "% · 드롭률 +" .. tostring(drop) .. "% · 메소 +" .. tostring(meso) .. "%"
-		end
+			if self.SummaryScoreText ~= nil then
+				self.SummaryScoreText.Text = string.format(_PresentationCopyCatalogLogic:Text("ui.manual.mutation.score_summary"), tostring(score))
+			end
+			if self.SummaryBuffText ~= nil then
+				self.SummaryBuffText.Text = string.format(_PresentationCopyCatalogLogic:Text("ui.manual.mutation.buff_summary"),
+					tostring(exp), tostring(drop), tostring(meso))
+			end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -273,6 +280,14 @@ script MutationDifficultyEditUILogic extends Logic
 			cb(cfg)
 		end
 		log("DE-MUTATION-UI APPLIED dungeon=" .. tostring(self.CurrentDungeonId) .. " score=" .. tostring(_MutationDifficultyPolicyLogic:ComputeTotalScore(cfg)))
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnLocalizationChanged(UIPresentationEvent event)
+		-- Preserve the user's uncommitted difficulty choices while translating the summary.
+		if event.Topic == "LOCALIZATION" and event.Action == "LOCALE_CHANGED"
+			and isvalid(self.ScreenRoot) and self.ScreenRoot.EnabledInHierarchy then self:RefreshVisuals() end
 	end
 
 end

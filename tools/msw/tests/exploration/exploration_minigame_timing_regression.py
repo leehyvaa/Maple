@@ -49,7 +49,21 @@ class MiniGameTimingRegression(unittest.TestCase):
                     MiniGameActionButton={Enable=true},MiniGameScore={},
                     LockNeedle={UITransformComponent={}},MiningNeedle={UITransformComponent={}}}
                 _ManualExplorationUILogic=v
-                _ManualExplorationMiniGameTimingLogic:Begin()
+                -- The facade installs an explicit-closure context; the fixture mirrors its keys.
+                _ManualExplorationMiniGameTimingLogic:Install('default', {
+                    GetMiniGameKind=function() return v.MiniGameKind end,
+                    GetActiveActivity=function() return v.ActiveActivity end,
+                    GetSessionActive=function() return v.SessionActive end,
+                    GetMiniGameTimerId=function() return v.MiniGameTimerId end,
+                    SetMiniGameTimerId=function(value) v.MiniGameTimerId=value end,
+                    SetMiniGameValue=function(value) v.MiniGameValue=value end,
+                    ScreenRoot=v.ScreenRoot, MiniGamePopup=v.MiniGamePopup,
+                    MiniGameActionButton=v.MiniGameActionButton, MiniGameScore=v.MiniGameScore,
+                    LockNeedle=v.LockNeedle, MiningNeedle=v.MiningNeedle,
+                })
+                _ManualExplorationMiniGameTimingLogic:Begin(function(score)
+                    _ManualExplorationMiniGameControllerLogic:CompleteMiniGame(v, score)
+                end)
                 return v
             end
             function advance(seconds)
@@ -58,8 +72,56 @@ class MiniGameTimingRegression(unittest.TestCase):
             end
         ''')
         self.h.load_class("ManualExplorationMiniGameMotionLogic", {"ScoreNeedle"})
+        self.h.load_class("ManualExplorationViewRegistryLogic")
         self.h.load_class("ManualExplorationMiniGameTimingLogic")
         self.h.load_class("MiniGameTestUILogic", {"Complete"})
+
+    def test_completion_callback_is_one_shot_and_rejects_changed_owner(self):
+        self.h.load_class("ManualExplorationMiniGameControllerLogic", {"CreateCompletionCallback", "Install", "GetContext"})
+        self.lua.execute('''
+            local owner = _ManualExplorationMiniGameControllerLogic
+            local calls = {}
+            owner.CompleteMiniGame = function(_, sessionKey, score) table.insert(calls, score) end
+            local view = {SessionActive=true, MiniGameKind='MINING',
+                ActiveActivity={activityToken='active'}}
+            -- Install an explicit-closure context over the fake view, matching the facade contract.
+            owner:Install('default', {
+                GetSessionActive=function() return view.SessionActive end,
+                GetMiniGameKind=function() return view.MiniGameKind end,
+                GetActiveActivity=function() return view.ActiveActivity end,
+            })
+            local once = owner:CreateCompletionCallback('default')
+            once(83); once(99)
+            assert(#calls==1 and calls[1]==83)
+            local stale = owner:CreateCompletionCallback('default')
+            view.ActiveActivity.activityToken='new'
+            stale(100); assert(#calls==1)
+            local wrongKind = owner:CreateCompletionCallback('default')
+            view.MiniGameKind='LOCKPICK'
+            wrongKind(100); assert(#calls==1)
+            local closed = owner:CreateCompletionCallback('default')
+            view.SessionActive=false
+            closed(100); assert(#calls==1)
+            view.SessionActive=true
+            view.ActiveActivity=nil
+            closed(100); assert(#calls==1)
+        ''')
+
+    def test_hazard_completion_consumes_callback_before_reentry(self):
+        self.h.load_class("ManualExplorationMiniGameHazardLogic", {"Complete"})
+        self.lua.execute('''
+            _ManualExplorationMiniGameControllerLogic=nil
+            local hazard = _ManualExplorationMiniGameHazardLogic
+            local calls = 0
+            local state = {}
+            state.onCompleted = function(score)
+                calls=calls+1
+                assert(score==83 and state.onCompleted==nil)
+                hazard:Complete(state,99)
+            end
+            hazard:Complete(state,83); hazard:Complete(state,99)
+            assert(calls==1 and state.onCompleted==nil)
+        ''')
 
     def test_lock_wrap_and_target_boundaries(self):
         self.lua.execute('''
@@ -69,6 +131,52 @@ class MiniGameTimingRegression(unittest.TestCase):
             assert(g:ScoreLock(202,180,22,6,100)==72)
             assert(g:ScoreLock(202.01,180,22,6,100)==0)
         ''')
+
+    def test_authored_lock_coefficients_drive_score_and_cache_once(self):
+        self.lua.execute('''
+            rules.LOCK_NORMAL_SCORE_BASE=0.5
+            rules.LOCK_NORMAL_SCORE_ACCURACY_GAIN=0.25
+            local g=_ManualExplorationMiniGameTimingLogic
+            assert(g:ScoreLock(202,180,22,6,100)==50)
+            assert(g:ScoreLock(194,180,22,6,100)==62)
+            assert(g:ScoreLock(186,180,22,6,100)==100)
+            _ManualExplorationPresentationCatalogLogic.GetNumber=function() error('uncached lookup') end
+            assert(g:ScoreLock(202,180,22,6,100)==50)
+        ''')
+
+    def test_mechanic_catalog_rejects_missing_rows_and_invalid_relationships(self):
+        self.h.load_class('ManualExplorationPresentationCatalogLogic', {
+            'LoadPresentationNumberRules', 'ParseBoolean', 'Upper'
+        })
+        with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/ManualPresentationRuleData.csv').open(encoding='utf-8-sig', newline='') as stream:
+            authored = list(csv.DictReader(stream))
+
+        def validate(rows):
+            table = self.lua.table_from({
+                'GetRowCount': lambda _: len(rows),
+                'GetCell': lambda _, index, column: rows[int(index) - 1][column],
+            })
+            catalog = self.lua.globals()._ManualExplorationPresentationCatalogLogic
+            return catalog.LoadPresentationNumberRules(catalog, table)['ok']
+
+        self.assertTrue(validate(authored))
+        required = ('LOCK_NORMAL_SCORE_BASE', 'LOCK_NORMAL_SCORE_ACCURACY_GAIN',
+                    'LOCK_TARGET_MIN_DEGREES', 'LOCK_TARGET_MAX_DEGREES',
+                    'TIMING_GOOD_SCORE_RATIO', 'TIMING_PERFECT_SCORE_RATIO',
+                    'SPIKE_TARGET_HALF_WIDTH', 'SPIKE_TARGET_HALF_HEIGHT',
+                    'SPIKE_SWEEP_SAMPLE_PIXELS', 'ARROW_TELEGRAPH_SECONDS',
+                    'ARROW_INITIAL_STAGGER_SECONDS', 'ARROW_INVULNERABLE_SECONDS',
+                    'ARROW_ARENA_HALF_WIDTH', 'ARROW_ARENA_HALF_HEIGHT')
+        for key in required:
+            with self.subTest(missing=key):
+                self.assertFalse(validate([row for row in authored if row['ruleId'] != key]))
+        for key, value in (('LOCK_NORMAL_SCORE_BASE', '0.99'),
+                           ('LOCK_TARGET_MIN_DEGREES', '300'),
+                           ('TIMING_GOOD_SCORE_RATIO', '0.99'),
+                           ('SPIKE_SWEEP_SAMPLE_PIXELS', '0')):
+            with self.subTest(invalid=key):
+                rows = [dict(row, value=value) if row['ruleId'] == key else row for row in authored]
+                self.assertFalse(validate(rows))
 
     def test_five_lock_checks_submit_once_and_ignore_double_press(self):
         self.lua.execute('''
@@ -144,7 +252,7 @@ class MiniGameTimingRegression(unittest.TestCase):
 
     def load_result_controller(self):
         """Keep the authored result lifecycle, replacing only UI output and the network port."""
-        self.h.load_class("ManualExplorationMiniGameControllerLogic", {"CompleteMiniGame"})
+        self.h.load_class("ManualExplorationMiniGameControllerLogic", {"CompleteMiniGame", "Install", "GetContext", "RunMiniGameResultTimer"})
         self.lua.execute('''
             submissions={}
             _ManualExplorationActivityPresenterLogic={
@@ -161,6 +269,23 @@ class MiniGameTimingRegression(unittest.TestCase):
                 v.SendCommand=function(self,command,argument)
                     table.insert(submissions,{command=command,argument=argument})
                 end
+                -- Install the explicit-closure context so CompleteMiniGame reads the fake view.
+                _ManualExplorationMiniGameControllerLogic:Install('default', {
+                    GetMiniGameKind=function() return v.MiniGameKind end,
+                    SetMiniGameKind=function(value) v.MiniGameKind=value end,
+                    GetActiveActivity=function() return v.ActiveActivity end,
+                    GetSessionActive=function() return v.SessionActive end,
+                    GetMiniGameTimerId=function() return v.MiniGameTimerId end,
+                    SetMiniGameTimerId=function(value) v.MiniGameTimerId=value end,
+                    GetActivityTimerId=function() return v.ActivityTimerId end,
+                    SetActivityTimerId=function(value) v.ActivityTimerId=value end,
+                    MiniGameActionButton=v.MiniGameActionButton,
+                    MiniGameTitle=v.MiniGameTitle, MiniGameInstruction=v.MiniGameInstruction,
+                    MiniGameScore=v.MiniGameScore, Ore1=v.Ore1, Ore2=v.Ore2, Ore3=v.Ore3,
+                    SealedChest=v.SealedChest,
+                    SetActivityActorsEnabled=function(enabled, phase) v:SetActivityActorsEnabled(enabled, phase) end,
+                    SendCommand=function(command, argument) v:SendCommand(command, argument) end,
+                })
                 return v
             end
         ''')
@@ -169,7 +294,7 @@ class MiniGameTimingRegression(unittest.TestCase):
         self.load_result_controller()
         self.lua.execute('''
             local v=resultFixture()
-            _ManualExplorationMiniGameControllerLogic:CompleteMiniGame(v,83)
+            _ManualExplorationMiniGameControllerLogic:CompleteMiniGame('default',83)
             local callback=timers[v.ActivityTimerId]
             callback(); assert(#submissions==0)
             _UtilLogic.ElapsedSeconds=0.3
@@ -185,7 +310,7 @@ class MiniGameTimingRegression(unittest.TestCase):
         self.load_result_controller()
         self.lua.execute('''
             local v=resultFixture()
-            _ManualExplorationMiniGameControllerLogic:CompleteMiniGame(v,83)
+            _ManualExplorationMiniGameControllerLogic:CompleteMiniGame('default',83)
             local oldId=v.ActivityTimerId
             local callback=timers[oldId]
             local newId=_TimerService:SetTimerRepeat(function() end)
@@ -200,7 +325,7 @@ class MiniGameTimingRegression(unittest.TestCase):
         self.load_result_controller()
         self.lua.execute('''
             local v=resultFixture()
-            _ManualExplorationMiniGameControllerLogic:CompleteMiniGame(v,83)
+            _ManualExplorationMiniGameControllerLogic:CompleteMiniGame('default',83)
             local callback=timers[v.ActivityTimerId]
             v.ActiveActivity.activityToken='new-activity'
             _UtilLogic.ElapsedSeconds=1

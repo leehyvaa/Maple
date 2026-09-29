@@ -33,13 +33,20 @@ class EntryLoadingRegression(unittest.TestCase):
                 for i=1,#loads[index].ruids do statuses[i] = fail and 2 or 1 end
                 loads[index].done(statuses)
             end
-            bridge = {_T={entryCacheEpoch=0, entryDomainStamp='v1'}}
+            bridge = setmetatable({_T={entryCacheEpoch=0, entryDomainStamp='v1'}}, {__index=_GameRequestBridgeComponent})
             requests, delivered = {}, {}
             _GameRequestBridgeSessionLogic.RequestScreenData = function(self, b, scope, id)
                 table.insert(requests, {scope=scope, id=id})
             end
             _GameRequestBridgeSupportLogic.ApplyResult = function(self,b,op,ok,code,key,json,version,id)
                 table.insert(delivered, {id=id, json=json})
+            end
+            -- 2026-09-27 cycle plan P2: the component delivers results through the ports that the client
+            -- composition root installs; wire the same support applier the root installs.
+            bridge.LoadPort = function(id) end
+            bridge.MailChangedPort = function() end
+            bridge.ResultPort = function(op,ok,code,key,json,version,id)
+                _GameRequestBridgeSupportLogic:ApplyResult(bridge,op,ok,code,key,json,version,id)
             end
         """)
 
@@ -112,7 +119,7 @@ class EntryLoadingRegression(unittest.TestCase):
         self.lua.execute("""
             local cache = _GameRequestBridgeSessionLogic
             cache:RequestCachedDispatch(bridge, 'DISPATCH_OVERVIEW', 'warm')
-            cache:ObserveDispatchResult(bridge, 'GetDispatchData', true, 'overview', 1, 'warm', 'v1')
+            bridge:ObserveDispatchResult('GetDispatchData', true, 'overview', 1, 'warm', 'v1')
             _UtilLogic.ElapsedSeconds = 104
             cache:RequestCachedDispatch(bridge, 'DISPATCH_OVERVIEW', 'open')
             assert(#requests == 1 and delivered[1].id == 'open')
@@ -154,17 +161,20 @@ class EntryLoadingRegression(unittest.TestCase):
         self.lua.execute("""
             local cache = _GameRequestBridgeSessionLogic
             cache:RequestCachedDispatch(bridge, 'DISPATCH_OVERVIEW', 'old')
-            cache:ObserveDispatchResult(bridge, 'EquipItem', true, '', 2, 'mutation', 'v2')
-            cache:ObserveDispatchResult(bridge, 'GetDispatchData', true, 'old-json', 1, 'old', 'v1')
+            bridge:ObserveDispatchResult('EquipItem', true, '', 2, 'mutation', 'v2')
+            bridge:ObserveDispatchResult('GetDispatchData', true, 'old-json', 1, 'old', 'v1')
             assert(bridge._T.dispatchCache.DISPATCH_OVERVIEW == nil)
             cache:RequestCachedDispatch(bridge, 'DISPATCH_OVERVIEW', 'new')
             _GameRequestBridgeComponent.InvalidateSnapshotCache(bridge, 'character-meta')
-            cache:ObserveDispatchResult(bridge, 'GetDispatchData', true, 'new-json', 1, 'new', 'v1')
+            bridge:ObserveDispatchResult('GetDispatchData', true, 'new-json', 1, 'new', 'v1')
             assert(bridge._T.dispatchCache.DISPATCH_OVERVIEW == nil)
         """)
 
     def test_home_warmup_is_bounded_to_selected_squad_and_initial_rows(self):
-        self.h.load_class("HeadquartersLifecycleSupportLogic", {"WarmEntryAppearances", "ScheduleEntryWarmup"})
+        self.h.load_class(
+            "HeadquartersLifecycleSupportLogic",
+            {"WarmEntryAppearances", "ScheduleEntryWarmup", "Install", "GetContext"},
+        )
         self.lua.execute("""
             _ExpeditionMaintenanceUILogic = {SelectedCharacterId='c099'}
             _HeadquartersExplorationEntryLogic = {UpdateBadge=function() end}
@@ -180,22 +190,48 @@ class EntryLoadingRegression(unittest.TestCase):
             local ids={}
             for _, appearance in ipairs(warmed) do ids[appearance.bodyRuid]=true end
             assert(ids.c099 and ids.c001 and ids.c004 and ids.c020 and not ids.c005)
-            local home={_T={}, ScreenRoot={Enable=true}, CurrentScreen='HOME'}
+            -- Install a "default" context exposing exactly the keys ScheduleEntryWarmup reads
+            -- (GetTemp / ScreenRoot / GetCurrentScreen / GetBridge), mirroring the facade builder.
+            local homeTemp = {}
+            local home = {_T=homeTemp, ScreenRoot={Enable=true}, CurrentScreen='HOME'}
+            local context = {
+                GetTemp=function() return homeTemp end,
+                ScreenRoot=home.ScreenRoot,
+                GetCurrentScreen=function() return home.CurrentScreen end,
+                GetBridge=function() return home.GetBridge() end,
+            }
+            _HeadquartersLifecycleSupportLogic:Install("default", context)
             _UIScreenStateLogic={CurrentScreen='PRODUCT_HOME'}
             home.GetBridge=function() error('closed HOME must not request data') end
-            _HeadquartersLifecycleSupportLogic:ScheduleEntryWarmup(home)
+            _HeadquartersLifecycleSupportLogic:ScheduleEntryWarmup("default")
             home.ScreenRoot.Enable=false
-            timers[home._T.entryWarmTimer]()
+            timers[homeTemp.entryWarmTimer]()
         """)
 
     def test_maintenance_shell_precedes_synchronous_cache_and_cancels_on_exit(self):
-        self.h.load_class('ExpeditionMaintenanceInteractionSupportLogic', {'SupportOpen', 'SupportResetSession'})
+        self.h.load_class('ExpeditionMaintenanceInteractionSupportLogic', {'SupportOpen', 'SupportResetSession', 'Install', 'GetContext'})
         self.h.load_class('ExpeditionMaintenanceUILogic', {'OnUpdate'})
         self.lua.execute("""
             local support=_ExpeditionMaintenanceInteractionSupportLogic
             local view={_T={}, ScreenRoot={Enable=false}, StatusText={}, CurrentTab='CHARACTER',
                 SnapshotLoadSerial=0, AvatarApplySerial=0, AvatarSettleTimerId=0}
-            support.GetRegisteredView=function() return view end
+            support:Install('default', {
+                ScreenRoot=view.ScreenRoot,
+                StatusText=view.StatusText,
+                GetTemp=function() return view._T end,
+                GetBridge=function() return view.Bridge end,
+                SetBridge=function(value) view.Bridge=value end,
+                GetCurrentTab=function() return view.CurrentTab end,
+                SetReturnRoute=function(value) view.ReturnRoute=value end,
+                SetPendingReleaseVersion=function(value) view.PendingReleaseVersion=value end,
+                SetPendingCharacterAction=function(value) view.PendingCharacterAction=value end,
+                GetAvatarSettleTimerId=function() return view.AvatarSettleTimerId end,
+                SetAvatarSettleTimerId=function(value) view.AvatarSettleTimerId=value end,
+                GetCharacterAvatar=function() return view.CharacterAvatar end,
+                BumpSnapshotLoadSerial=function() view.SnapshotLoadSerial=view.SnapshotLoadSerial+1 end,
+                BumpAvatarApplySerial=function() view.AvatarApplySerial=view.AvatarApplySerial+1 end,
+                FindCharacter=function() return nil end,
+            })
             local reveals=0
             _ExpeditionMaintenanceGridPresenterLogic={ResetSession=function() end,
                 PrepareEquipmentReveal=function()

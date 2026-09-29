@@ -20,7 +20,7 @@ import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-EVIDENCE = ROOT / "Docs/Operations/ReviewEvidence/2026-09-19"
+EVIDENCE = ROOT / "tools/msw/fixtures/review_baselines"
 EVIDENCE_ROOT = ROOT / "Docs/Operations/ReviewEvidence"
 sys.path.insert(0, str(ROOT / "tools/msw"))
 from mlua_test_harness import create_harness, _LUA_WORDS

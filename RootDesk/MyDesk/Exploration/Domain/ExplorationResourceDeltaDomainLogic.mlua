@@ -1,6 +1,18 @@
 @Logic
 script ExplorationResourceDeltaDomainLogic extends Logic
 
+	property table Tuning = nil
+
+	@ExecSpace("ServerOnly")
+	method table GetTuning()
+		-- Cache validated exploration policy values for subsequent run decisions.
+		if self.Tuning ~= nil then return self.Tuning end
+		self.Tuning = {
+			deltaRetained = _ExplorationRuleCatalogLogic:GetInteger("RESOURCE_DELTA_RETAINED")
+		}
+		return self.Tuning
+	end
+
 	@ExecSpace("ServerOnly")
 	method void Record(table party, string resource, integer before, integer after)
 		-- Keeps ordered actual deltas, including opposite changes within a single command.
@@ -9,7 +21,7 @@ script ExplorationResourceDeltaDomainLogic extends Logic
 		party.resourceDeltas = party.resourceDeltas or {}
 		table.insert(party.resourceDeltas, { sequence = party.resourceDeltaSequence,
 			resource = resource, before = before, after = after, amount = after - before })
-		while #party.resourceDeltas > 128 do table.remove(party.resourceDeltas, 1) end
+		while #party.resourceDeltas > self:GetTuning().deltaRetained do table.remove(party.resourceDeltas, 1) end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -21,6 +33,15 @@ script ExplorationResourceDeltaDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ApplyThemeActionResult(table party, table themeResult)
+		-- Records the post-combat supply a theme action computed (rules return values; this domain applies them).
+		if type(themeResult) == "table" and themeResult.supplyAfter ~= nil then
+			self:SetSupply(party, themeResult.supplyAfter)
+		end
+		return themeResult
+	end
+
+	@ExecSpace("ServerOnly")
 	method integer GetMobilityBonus(table party)
 		-- Run-scoped modifiers are additive; individual temporary grants expire independently.
 		local bonus = 0
@@ -29,10 +50,20 @@ script ExplorationResourceDeltaDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method integer ResolveMobility(table party, string themeId)
+		-- Owns the final mobility projection shared by grants, expiry, and party schema queries.
+		return _DungeonExplorationRulesSupportLogic:ClampInteger(
+			_DungeonExplorationRulesLogic:GetPartyMobility(party.snapshots or {}, themeId)
+			+ self:GetMobilityBonus(party),
+			_ExplorationRuleCatalogLogic:GetInteger("MOBILITY_FINAL_MIN"),
+			_ExplorationRuleCatalogLogic:GetInteger("MOBILITY_FINAL_MAX"))
+	end
+
+	@ExecSpace("ServerOnly")
 	method void RefreshMobility(table run, table party)
 		-- Recomputes from snapshots rather than subtracting a clamped grant at expiration.
 		local before = math.floor(party.mobility or 0)
-		party.mobility = _ManualExplorationPartyDomainLogic:GetPartySchemaMobility(party, run.dungeonTheme or "")
+		party.mobility = self:ResolveMobility(party, run.dungeonTheme or "")
 		self:Record(party, "MOBILITY", before, party.mobility)
 	end
 

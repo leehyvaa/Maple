@@ -26,15 +26,14 @@ script PlayerResourceComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table CollectLedgerPinSet(table data)
+	method table CollectLedgerPinSet(table data, table activeRunData, table pendingJobsData)
 		-- Builds the owner-derived pin set: receipts still referenced by an active run or a
 		-- pending job (refundable energy spends) plus every trusted-entitlement receipt (never
-		-- double-grant). Pinned receipts are never evicted by count or byte trim.
+		-- double-grant). Pinned receipts are never evicted by count or byte trim. The caller passes
+		-- the run and pending-job payloads so this aggregate never names its peer aggregates.
 		local pinSet = {}
-		---@type PlayerRunStateComponent
-		local activeRun = self.Entity:GetComponent("script.PlayerRunStateComponent")
-		if activeRun ~= nil then
-			local wrapped = activeRun:GetData()
+		if activeRunData ~= nil then
+			local wrapped = activeRunData
 			local run = type(wrapped) == "table" and wrapped.run or nil
 			-- PlayerRunStateComponent:GetData() returns the whole persisted wrapper; the active run
 			-- lives under .run and its refundable charge under .run.entryChargeOperationId, with the
@@ -50,10 +49,8 @@ script PlayerResourceComponent extends Component
 				if type(runCharge) == "string" and runCharge ~= "" then pinSet[runCharge] = true end
 			end
 		end
-		---@type PendingJobComponent
-		local pendingJobs = self.Entity:GetComponent("script.PendingJobComponent")
-		if pendingJobs ~= nil then
-			local jobs = pendingJobs:GetData()
+		if pendingJobsData ~= nil then
+			local jobs = pendingJobsData
 			if type(jobs) == "table" and type(jobs.jobs) == "table" then
 				for _, job in pairs(jobs.jobs) do
 					local energyOp = type(job) == "table" and job.entryEnergyOperationId or nil
@@ -76,7 +73,7 @@ script PlayerResourceComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table PrepareForPersistence()
+	method table PrepareForPersistence(table activeRunData, table pendingJobsData)
 		-- Final defense: normalizes the resource ledger with owner-derived pins and enforces the
 		-- byte watermark before any save that includes the Resources domain. Pinned receipts
 		-- (active run charge, pending job energy, trusted entitlement) are never evicted.
@@ -84,14 +81,16 @@ script PlayerResourceComponent extends Component
 		if data == nil or type(data.appliedOps) ~= "table" then
 			return { ok = true, changed = false }
 		end
-		local pinSet = self:CollectLedgerPinSet(data)
+		local pinSet = self:CollectLedgerPinSet(data, activeRunData, pendingJobsData)
 		local ledgerResult = _PlayerResourceSupportLogic:SupportNormalizeAppliedLedger(data, pinSet)
 		local financialTrims = _PlayerResourceSupportLogic:SupportNormalizeFinancialLedger(data)
+		-- Last guard for the free-first rule: no save may persist a paid share above the balance.
+		local crystalSettled = _DimensionCrystalSplitLogic:Settle(data)
 		local warnBytes = _PersistenceDomainRegistryLogic:GetDescriptor(_PersistenceDomainRegistryLogic.ResourcesKey)
 		local warnLimit = 0
 		if warnBytes ~= nil then warnLimit = warnBytes.warnBytes or 0 end
 		local byteResult = _PlayerResourceSupportLogic:SupportEnforceByteWatermark(data, warnLimit, pinSet)
-		local changed = ledgerResult.changed or financialTrims > 0 or byteResult.changed or false
+		local changed = ledgerResult.changed or financialTrims > 0 or byteResult.changed or crystalSettled or false
 		if changed then
 			local encoded = byteResult.payloadJson or _PlayerResourceSupportLogic:SupportEncodePayload(data)
 			self:RestorePayload(encoded)
@@ -135,12 +134,12 @@ script PlayerResourceComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table MigrateToCurrent()
+	method table MigrateToCurrent(table activeRunData, table pendingJobsData)
 		-- Delegates MigrateToCurrent while this class preserves its public compatibility boundary.
 		-- Owner-derived pins are passed so the login-time v3→v4 migration never evicts receipts
 		-- that an active run or pending job still references for refund/retry safety.
 		local data = self:CreateWorkingCopy()
-		local pinSet = self:CollectLedgerPinSet(data)
+		local pinSet = self:CollectLedgerPinSet(data, activeRunData, pendingJobsData)
 		local result = _PlayerResourceMigrationSupportLogic:SupportMigrateToCurrent(data, pinSet)
 		self:ApplySupportPayload(result)
 		return result
@@ -177,6 +176,14 @@ script PlayerResourceComponent extends Component
 		local data = self:CreateWorkingCopy()
 		local result = _PlayerResourceSupportLogic:SupportRefundConsumedEnergy(data,
 			consumeOperationId, refundOperationId, nowUtcMs)
+		self:ApplySupportPayload(result)
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PurchaseEnergy(string operationId, integer bundles, integer nowUtcMs)
+		local data = self:CreateWorkingCopy()
+		local result = _PlayerResourceSupportLogic:SupportPurchaseEnergy(data, operationId, bundles, nowUtcMs)
 		self:ApplySupportPayload(result)
 		return result
 	end
@@ -284,7 +291,7 @@ script PlayerResourceComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table SetAudioSettings(number masterVolume, number bgmVolume, number sfxVolume)
 		local data = self:CreateWorkingCopy()
-		local result = _PlayerResourceSupportLogic:SupportSetAudioSettings(data,
+		local result = _PlayerResourceSettingsDomainLogic:SetAudioSettings(data,
 			masterVolume, bgmVolume, sfxVolume)
 		self:ApplySupportPayload(result)
 		return result
@@ -293,7 +300,7 @@ script PlayerResourceComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table SetDisplaySettings(boolean reducedMotion)
 		local data = self:CreateWorkingCopy()
-		local result = _PlayerResourceSupportLogic:SupportSetDisplaySettings(data, reducedMotion)
+		local result = _PlayerResourceSettingsDomainLogic:SetDisplaySettings(data, reducedMotion)
 		self:ApplySupportPayload(result)
 		return result
 	end
@@ -301,7 +308,7 @@ script PlayerResourceComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table SetMutationConfig(string themeOrDungeonId, table config)
 		local data = self:CreateWorkingCopy()
-		local result = _PlayerResourceSupportLogic:SupportSetMutationConfig(data, themeOrDungeonId, config)
+		local result = _PlayerResourceSettingsDomainLogic:SetMutationConfig(data, themeOrDungeonId, config)
 		self:ApplySupportPayload(result)
 		return result
 	end
@@ -330,7 +337,7 @@ script PlayerResourceComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table BeginMarketBid(string clientActionId, table intent)
 		-- Applies the market ledger transition through the same payload/cache contract as other resources.
-		local result = _PlayerResourceSupportLogic:SupportBeginMarketBid(self:CreateWorkingCopy(), clientActionId, intent)
+		local result = _PlayerResourceMarketDomainLogic:BeginMarketBid(self:CreateWorkingCopy(), clientActionId, intent)
 		self:ApplySupportPayload(result)
 		return result
 	end
@@ -338,7 +345,7 @@ script PlayerResourceComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table ResolveMarketBid(string key, string fingerprint, boolean accepted, string code)
 		-- Applies the market ledger transition through the same payload/cache contract as other resources.
-		local result = _PlayerResourceSupportLogic:SupportResolveMarketBid(self:CreateWorkingCopy(), key, fingerprint, accepted, code)
+		local result = _PlayerResourceMarketDomainLogic:ResolveMarketBid(self:CreateWorkingCopy(), key, fingerprint, accepted, code)
 		self:ApplySupportPayload(result)
 		return result
 	end
@@ -346,7 +353,7 @@ script PlayerResourceComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table AcknowledgeMarketBid(string key, string fingerprint)
 		-- Applies the market ledger transition through the same payload/cache contract as other resources.
-		local result = _PlayerResourceSupportLogic:SupportAcknowledgeMarketBid(self:CreateWorkingCopy(), key, fingerprint)
+		local result = _PlayerResourceMarketDomainLogic:AcknowledgeMarketBid(self:CreateWorkingCopy(), key, fingerprint)
 		self:ApplySupportPayload(result)
 		return result
 	end
@@ -354,7 +361,7 @@ script PlayerResourceComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table AcknowledgeMarketRefunds(table ids)
 		-- Persist the release of refund receipt pins only after a confirmed shared acknowledgement.
-		local result = _PlayerResourceSupportLogic:SupportAcknowledgeMarketRefunds(self:CreateWorkingCopy(), ids)
+		local result = _PlayerResourceMarketDomainLogic:AcknowledgeMarketRefunds(self:CreateWorkingCopy(), ids)
 		self:ApplySupportPayload(result)
 		return result
 	end

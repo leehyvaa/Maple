@@ -5,10 +5,21 @@ const {loadClassRoles,loadRoleDependencies,roleOf:roleOfRegistry}=require("./lib
 const {runPhase0Audit}=require("./lib/audit_phase0.cjs");
 const {runMasterDataAudit}=require("./lib/audit_master_data.cjs");
 const {runPollingAudit}=require("./lib/audit_polling.cjs");
+const {evaluatePorts,evaluateSubranks}=require("./lib/audit_ports.cjs");
 const {loadLocaleCatalog,readExpectedCoreVersion}=require("./lib/locale_catalog.cjs");
 const {runLogTierAudit}=require("./lib/audit_log_tier.cjs");
 const {evaluateLocaleRoutes}=require("./lib/locale_partition_contract.cjs");
+const releaseRules=require("./lib/audit_release_rules.cjs");
+const incrementalAudit=require("./lib/audit_release_select.cjs");
 const root=process.cwd();
+const incrementalArgs=process.argv.slice(2);
+const incrementalSelection=incrementalAudit.parseArgs(incrementalArgs);
+if(incrementalSelection){
+  const result=incrementalAudit.main(incrementalArgs,{rootDir:root});
+  console.log(JSON.stringify(result,null,2));
+  if(result.status==="FAIL_OPEN")process.exitCode=1;
+  else if(result.status==="BLOCKED")process.exitCode=2;
+}else{
 const expectedCoreVersion=readExpectedCoreVersion(root);
 const walk=(dir,exts)=>{
   let entries=[];
@@ -28,8 +39,34 @@ const ui=walk(path.join(root,"ui"),[".ui"]);
 const datasets=walk(path.join(root,"RootDesk","MyDesk","Data"),[".userdataset"]);
 const localeDatasets=walk(path.join(root,"RootDesk","MyDesk","Data"),[".localedataset"]);
 const csv=walk(path.join(root,"RootDesk","MyDesk","Data"),[".csv"]);
-const mswTools=walk(path.join(root,"tools","msw"),[".cjs",".js",".mjs"]);
+// Balance run inputs are immutable copies of older tool revisions, not authored
+// generator sources. Auditing them as live tools produces false direct-write
+// violations and lets historical snapshots dominate the release result.
+const mswTools=walk(path.join(root,"tools","msw"),[".cjs",".js",".mjs"])
+  .filter(file=>!path.relative(root,file).replaceAll("\\","/").startsWith("tools/msw/balance/runs/"));
 const failures=[];
+const logCalls=text=>{
+  const calls=[];
+  const pattern=/\blog(?:_error|_warning)?\s*\(/g;
+  for(const match of text.matchAll(pattern)){
+    let depth=0,quote="",escaped=false,end=match.index;
+    for(let index=match.index;index<text.length;index++){
+      const char=text[index];
+      if(quote){
+        if(escaped)escaped=false;
+        else if(char==="\\")escaped=true;
+        else if(char===quote)quote="";
+      }else if(char==='"'||char==="'")quote=char;
+      else if(char==="(")depth++;
+      else if(char===")"){
+        depth--;
+        if(depth===0){end=index+1;break;}
+      }
+    }
+    calls.push({source:text.slice(match.index,end),index:match.index});
+  }
+  return calls;
+};
 
 // Milestone labels are not part of the production naming contract. The only
 // allowed old value is the read-time squad alias required to migrate existing saves.
@@ -73,22 +110,12 @@ for(const file of milestoneSources){
 
 // Dataset generators/synchronizers must plan in memory and delegate every live
 // mutation to the reviewed staging/publish transaction implementation.
-const directWriterWhitelist=new Set([
-  "tools/msw/builders/dataset_generation_support.cjs",
-  "tools/msw/builders/generate_class_roles.cjs",
-  "tools/msw/builders/generate_domain_fixtures.cjs",
-  // Canonical UUID binder generator writes only generated .mlua adapters and
-  // their single OnBeginPlay hook; UI content remains builder-owned.
-  "tools/msw/generate_priority1_view_bindings.cjs",
-]);
 for(const file of mswTools){
   const relative=path.relative(root,file).replaceAll("\\","/");
-  // Node test fixtures write only disposable temporary inputs; they are not live-data generators.
-  if(relative.startsWith("tools/msw/tests/") && /\.test\.cjs$/.test(relative))continue;
-  if(!/(?:generate|generation|sync)/i.test(path.basename(file))||directWriterWhitelist.has(relative))continue;
   const text=fs.readFileSync(file,"utf8");
-  const directCalls=[...text.matchAll(/\b(?:fs\s*\.\s*)?(writeFileSync|renameSync)\s*\(/g)].map(match=>match[1]);
-  for(const operation of new Set(directCalls))failures.push(`GENERATOR_DIRECT_WRITE:${relative}:${operation}`);
+  for(const operation of releaseRules.generatorDirectWriteOperations(relative,text)){
+    failures.push(`GENERATOR_DIRECT_WRITE:${relative}:${operation}`);
+  }
 }
 const codeblockSet=new Set(codeblocks.map(file=>path.resolve(file)));
 const mluaSet=new Set(mlua.map(file=>path.resolve(file)));
@@ -214,57 +241,24 @@ const supportLogicText=(()=>{
   const f=bridgeLogicFiles.find(file=>path.basename(file)==="GameRequestBridgeSupportLogic.mlua");
   return f?fs.readFileSync(f,"utf8"):"";
 })();
+const bridgeTexts=new Map(bridgeLogicFiles.map(file=>[path.basename(file),fs.readFileSync(file,"utf8")]));
 const directAuthRpcs=[];
-const authorizingDispatchHelpers=[...supportLogicText.matchAll(/method void (Dispatch[A-Za-z0-9_]+)\(/g)]
-  .filter(([,name])=>{
-    const start=supportLogicText.indexOf(`method void ${name}(`);
-    const next=supportLogicText.indexOf("@ExecSpace",start);
-    const body=supportLogicText.slice(start,next>0?next:supportLogicText.length);
-    return /self:Authorize(Mutation|Read|Bootstrap)\(/.test(body);
-  })
-  .map(([,name])=>`_GameRequestBridgeSupportLogic:${name}(`);
+const authorizingDispatchHelpers=releaseRules.collectAuthorizingDispatchHelpers(supportLogicText);
 if(authorizingDispatchHelpers.length<1)failures.push("RPC_AUTH_DISPATCH_HELPERS_MISSING");
-function hasAuthorizedLeafDelegation(body){
-  if(!body.includes("senderUserId"))return false;
-  for(const match of body.matchAll(/_GameRequestBridge([A-Za-z0-9_]+)Logic:([A-Za-z0-9_]+)\(/g)){
-    const leafFile=bridgeLogicFiles.find(file=>path.basename(file)===`GameRequestBridge${match[1]}Logic.mlua`);
-    if(!leafFile)continue;
-    const leafText=fs.readFileSync(leafFile,"utf8");
-    const marker=`method void ${match[2]}(`;
-    const start=leafText.indexOf(marker);
-    if(start<0)continue;
-    const nextExec=leafText.indexOf("@ExecSpace",start+marker.length);
-    const leafBody=leafText.slice(start,nextExec>0?nextExec:leafText.length);
-    if(authorizingDispatchHelpers.some(call=>leafBody.includes(call)))return true;
-    // A leaf that calls Authorize* directly in its OWN body is authorized by the same standard the
-    // top-level RPC is held to. Judging the two paths differently was the bug, not the code.
-    if(/Authorize(Mutation|Read|Bootstrap)\(/.test(leafBody))return true;
-  }
-  return false;
-}
 for(const file of bridgeLogicFiles){
-  const text=fs.readFileSync(file,"utf8");
+  const text=bridgeTexts.get(path.basename(file));
   const methods=[...text.matchAll(/@ExecSpace\("Server"\)\s+method void (Request[A-Za-z0-9_]+)\(/g)];
   serverRpcCount+=methods.length;
   for(const [,name] of methods){
-    const marker=`method void ${name}(`;
-    const start=text.indexOf(marker);
-    if(start<0)continue;
-    const nextExec=text.indexOf("@ExecSpace",start+marker.length);
-    const body=text.slice(start,nextExec>0?nextExec:text.length);
-    const hasDirectAuthorization=body.includes("AuthorizeMutation")
-      ||body.includes("AuthorizeRead")
-      ||body.includes("AuthorizeBootstrap");
-    const hasDispatchAuthorization=authorizingDispatchHelpers.some(call=>body.includes(call));
-    const hasDelegatedAuthorization=hasAuthorizedLeafDelegation(body);
-    if(!hasDirectAuthorization&&!hasDispatchAuthorization&&!hasDelegatedAuthorization){
+    const authorization=releaseRules.rpcAuthorizationStatus(text,name,supportLogicText,bridgeTexts);
+    if(!authorization.authorized){
       failures.push(`RPC_AUTH:${path.basename(file)}:${name}`);
     }
     // Step 20 (A-7). Session 3 kept a handful of RPCs on inline Authorize* because their envelopes are
     // real branches, not boilerplate, and the plan accepted that judgement (2.5). But the reason lived
     // only in comments while the gate accepted BOTH shapes, so a new RPC could copy the inline form for
     // no reason at all and still pass. The exception is now a registered contract.
-    if(hasDirectAuthorization&&!hasDispatchAuthorization){
+    if(authorization.direct&&!authorization.dispatch){
       directAuthRpcs.push(`${path.basename(file)}:${name}`);
     }
   }
@@ -307,10 +301,16 @@ for(const file of mlua){
   const relativeFile=path.relative(root,file).replaceAll("\\","/");
   // `token` was matched as a bare substring, so gameplay currencies named `tokens` tripped the gate.
   // Only real secret identifiers and secret-shaped literals count as sensitive.
-  if(/log(?:_error)?\([^\n]*(PayloadJson|profileCode|ProfileCode|(?:auth|session|access|refresh|bearer|csrf|Auth|Session|Access|Refresh|Bearer|Csrf)[Tt]oken|\bbearer\b|["'][0-9a-fA-F]{32,}["']|seed\s*=)/.test(t))failures.push(`SENSITIVE_LOG:${path.relative(root,file)}`);
+  const sensitiveLog=/(PayloadJson|profileCode|ProfileCode|userId|UserId|purchaseId|PurchaseId|(?:auth|session|access|refresh|bearer|csrf|Auth|Session|Access|Refresh|Bearer|Csrf)[Tt]oken|\bbearer\b|["'][0-9a-fA-F]{32,}["']|seed\s*=)/;
+  for(const call of logCalls(t)){
+    const sensitiveMatch=call.source.match(sensitiveLog);
+    if(sensitiveMatch===null)continue;
+    const line=t.slice(0,call.index).split(/\r?\n/).length;
+    failures.push(`SENSITIVE_LOG:${path.relative(root,file)}:${line}:${sensitiveMatch[0]}`);
+  }
   if(/SetTimerRepeat\(/.test(t)&&!/ClearTimer\(/.test(t))failures.push(`TIMER_CLEANUP:${path.relative(root,file)}`);
-  if(/["'](?:thumbnail:\/\/)?[0-9a-f]{32}["']/i.test(t)&&!packageRuidLiteralFiles.has(relativeFile))failures.push(`RUID_LITERAL:${path.relative(root,file)}`);
-  if(/["']char-(?:guardian|scout|mage)["']|리온|로빈|루미|EQ_STARTER_/i.test(t))failures.push(`LEGACY_CONTENT_LITERAL:${path.relative(root,file)}`);
+  if(releaseRules.hasRuidLiteral(relativeFile,t,packageRuidLiteralFiles))failures.push(`RUID_LITERAL:${path.relative(root,file)}`);
+  if(releaseRules.hasLegacyContentLiteral(t))failures.push(`LEGACY_CONTENT_LITERAL:${path.relative(root,file)}`);
 }
 const dataSetIds=new Map();
 const dataSetNames=new Set();
@@ -366,15 +366,10 @@ for(const file of mlua){
   for(const match of text.matchAll(/_DataService:GetTable\("([^"]+)"\)/g)){
     if(!dataSetNames.has(match[1]))failures.push(`DATASET_REFERENCE:${path.relative(root,file)}:${match[1]}`);
   }
-  for(const match of text.matchAll(/_PresentationCopyCatalogLogic:Text\("([^"]+)"\)/g)){
-    presentationCopyReferences.add(match[1]);
-    if(!localizedKeys.has(match[1]))failures.push(`PRESENTATION_COPY_KEY_MISSING:${path.relative(root,file)}:${match[1]}`);
-  }
-  // Presentation keys can be selected in a controller and passed to Text()
-  // later. Count exact localized ui.* literals so those dynamic dispatch paths
-  // are not reported as orphaned merely because the call site uses a variable.
-  for(const match of text.matchAll(/["'](ui\.[a-z0-9_.-]+)["']/gi)){
-    if(localizedKeys.has(match[1]))presentationCopyReferences.add(match[1]);
+  const presentation=releaseRules.presentationReferencesFromMlua(text,localizedKeys);
+  for(const key of presentation.references)presentationCopyReferences.add(key);
+  for(const key of presentation.directKeys){
+    if(!localizedKeys.has(key))failures.push(`PRESENTATION_COPY_KEY_MISSING:${path.relative(root,file)}:${key}`);
   }
   for(const match of text.matchAll(/_SystemTextCatalogLogic:(?:Get|Format)\("([^"]+)"/g))systemTextReferences.add(match[1]);
 }
@@ -385,15 +380,30 @@ for(const file of csv){
   if(localeCsvPaths.has(path.resolve(file))||name==="ContentLocaleKeys.csv")continue;
   const rows=csvRows.get(file)||[];
   const header=rows[0]||[];
-  const keyColumns=[];
-  for(let index=0;index<header.length;index+=1){
-    if(/^(?:labelKey|localeKey|titleKey|descriptionKey|textKey)$/i.test(header[index]||""))keyColumns.push(index);
-  }
+  const keyColumns=releaseRules.presentationLocaleKeyColumns(header);
   for(const row of rows.slice(1))for(const index of keyColumns){
     const key=row[index]||"";
     if(!key.startsWith("ui."))continue;
     presentationCopyReferences.add(key);
     if(!localizedKeys.has(key))failures.push(`PRESENTATION_COPY_DATA_KEY_MISSING:${name}:${key}`);
+  }
+}
+// A .ui text node flagged IsLocalizationKey is localized by the engine at runtime, so its Text is a live
+// reference even when no script names the key. Unflagged key-looking text is a placeholder and does not count.
+{
+  const { UIBuilder:ReferenceUIBuilder }=require("./builders/lib/project_ui_builder.cjs");
+  const quietLog=console.log;
+  for(const file of ui){
+    let builder=null;
+    console.log=()=>{};
+    try{builder=ReferenceUIBuilder.read(file);}catch{builder=null;}finally{console.log=quietLog;}
+    if(!builder)continue;
+    for(const entity of builder.listEntities()){
+      for(const type of ["MOD.Core.TextGUIRendererComponent","MOD.Core.TextComponent"]){
+        const text=builder.getComponent(entity.path,type);
+        if(text&&text.IsLocalizationKey===true&&localizedKeys.has(text.Text||""))presentationCopyReferences.add(text.Text);
+      }
+    }
   }
 }
 for(const key of generatedUiKeys)if(!presentationCopyReferences.has(key))failures.push(`PRESENTATION_COPY_ORPHAN:${key}`);
@@ -537,74 +547,22 @@ for(const component of scc)failures.push(`DEPENDENCY_SCC:${component.join("->")}
 const applicationPeerEdges=[];
 const layerViolations=[];
 const facadeBackReferences=[];
-const forbiddenStorageDomains=new Set([
-  "TransferMarketLogic","AllianceLogic","ChampionsLeagueLogic","CommerceEntitlementLogic",
-  "FacilityLogic","GrowthLogic","ManualExplorationLogic","AutoExplorationLogic","SettlementLogic",
-  "CharacterDomainLogic","CharacterMetaDomainLogic"
-]);
-// Compatibility facades may know their lower-level implementation modules;
-// those modules must never know the facade. Keep this direction executable.
-const facadeLowerLayerRules=[
-  {
-    facade:"MasterDataRepositoryLogic",
-    matches:(name)=>new Set([
-      "CalendarRuleCatalogLogic","CharacterProgressionRepositoryLogic","CharacterLifecycleCatalogLogic",
-      "SkillGrowthRuleCatalogLogic","AutoExplorationPolicyCatalogLogic",
-      "CombatDefinitionRepositoryLogic","DungeonContentRepositoryLogic",
-      "DungeonCombatCatalogLogic","MasterDataValueLogic"
-    ]).has(name)
-  },
-  {facade:"AllianceLogic",matches:(name)=>/^Alliance.*(?:Domain|Policy|Catalog)Logic$/.test(name)},
-  {facade:"ChampionsLeagueLogic",matches:(_name,file)=>file.includes("RootDesk/MyDesk/Champions/")},
-  {facade:"FacilityLogic",matches:(_name,file)=>file.includes("RootDesk/MyDesk/Facility/")},
-  {facade:"HeadlessCombatLogic",matches:(name)=>/^HeadlessCombat.+Logic$/.test(name)&&name!=="HeadlessCombatLogic"},
-  {facade:"AutoExplorationLogic",matches:(_name,file)=>file.includes("RootDesk/MyDesk/Exploration/Auto/")},
-  {facade:"ManualExplorationLogic",matches:(_name,file)=>/RootDesk\/MyDesk\/Exploration\/(?:Application|Domain|Presentation)\//.test(file)},
-  {facade:"SkillCatalogLogic",matches:(_name,file)=>file.includes("RootDesk/MyDesk/Skill/")},
-  {facade:"ExpeditionPresentationUILogic",matches:(_name,file)=>file.includes("RootDesk/MyDesk/Replay/Expedition")},
-  {facade:"ExpeditionMaintenanceUILogic",matches:(name)=>new Set([
-    "ExpeditionMaintenanceRosterPolicyLogic","ExpeditionMaintenanceGrowthItemPolicyLogic",
-    "ExpeditionMaintenanceGrowthPolicyLogic","ExpeditionMaintenancePresenterLogic",
-    "ExpeditionMaintenanceActionControllerLogic","ExpeditionMaintenanceSpecialFormationViewLogic"
-  ]).has(name)},
-  {facade:"ExpeditionDispatchUILogic",matches:(name)=>new Set([
-    "ExpeditionDispatchSelectionPolicyLogic","ExpeditionDispatchRosterPresenterLogic"
-  ]).has(name)},
-  {facade:"ManualExplorationUILogic",matches:(name)=>new Set([
-    "ManualExplorationMapViewPolicyLogic","ManualExplorationMapPresenterLogic",
-    "ManualExplorationActivityPresenterLogic","ManualExplorationRequestViewPolicyLogic"
-  ]).has(name)}
-];
 for(const [name,entry] of classes){
   const relativeFile=path.relative(root,entry.file).replaceAll("\\","/");
-  for(const rule of facadeLowerLayerRules){
-    if(rule.matches(name,relativeFile)&&entry.deps.has(rule.facade))facadeBackReferences.push(`${name}->${rule.facade}`);
+  for(const dep of entry.deps){
+    if(releaseRules.facadeBackReferenceViolation(name,relativeFile,dep))facadeBackReferences.push(`${name}->${dep}`);
   }
-  if(entry.text.includes("_DataService")&&!/(?:CatalogLogic|RepositoryLogic|RegistryLogic|ValidatorLogic|PolicyLogic)$/.test(name))failures.push(`DIRECT_DATA_SERVICE:${name}`);
-  if(entry.text.includes("_DataStorageService")&&!/(?:StorageLogic|DBManagerComponent|SaveCoordinatorComponent)$/.test(name))failures.push(`DIRECT_DATA_STORAGE:${name}`);
+  if(releaseRules.directDataServiceViolation(name,entry.text))failures.push(`DIRECT_DATA_SERVICE:${name}`);
+  if(releaseRules.directDataStorageViolation(name,entry.text))failures.push(`DIRECT_DATA_STORAGE:${name}`);
   if(/UILogic$/.test(name)&&entry.text.includes("_DataService"))failures.push(`UI_DATA_SERVICE:${name}`);
   if(/UILogic$/.test(name)){
     if(/\b(?:ResultSequence|ClientSequence)\b/.test(entry.text))failures.push(`UI_RESPONSE_SEQUENCE_POLLING:${name}`);
-    const lines=entry.text.split(/\r?\n/);
-    for(let index=0;index<lines.length;index+=1){
-      if(!/^\s*(?:method|handler)\s+/.test(lines[index]))continue;
-      let previous=index-1;
-      let clientOnly=false;
-      while(previous>=0){
-        const annotation=lines[previous].trim();
-        if(annotation===""){previous-=1;continue;}
-        if(!annotation.startsWith("@"))break;
-        if(/@ExecSpace\("ClientOnly"\)/.test(annotation))clientOnly=true;
-        previous-=1;
-      }
-      if(!clientOnly)failures.push(`UI_EXEC_SPACE:${name}:line=${index+1}`);
-    }
+    for(const line of releaseRules.uiExecSpaceViolationLines(entry.text))failures.push(`UI_EXEC_SPACE:${name}:line=${line}`);
   }
   {
     const lines=entry.text.split(/\r?\n/);
     for(let index=0;index<lines.length;index+=1){
-      if(/^\s*--/.test(lines[index]))continue;
-      if(/"(?:\\.|[^"\\])*[가-힣](?:\\.|[^"\\])*"/.test(lines[index])){
+      if(releaseRules.codeTextLiteralViolation(lines[index])){
         failures.push(`CODE_TEXT_LITERAL:${name}:line=${index+1}`);
       }
     }
@@ -612,13 +570,8 @@ for(const [name,entry] of classes){
   if(/ApplicationLogic$/.test(name)&&/(Save(?:All|Dirty)AndWait|MarkDomain(?:s)?Dirty)/.test(entry.text))failures.push(`APPLICATION_UOW_BYPASS:${name}`);
   if(/(?:DomainLogic|PolicyLogic|RulesLogic)$/.test(name)&&/(?:_EntityService|_UserService|GetComponent\()/.test(entry.text))failures.push(`DOMAIN_ENTITY_ACCESS:${name}`);
   for(const dep of entry.deps){
-    if(/ApplicationLogic$/.test(name)&&/ApplicationLogic$/.test(dep))applicationPeerEdges.push(`${name}->${dep}`);
-    if(/UILogic$/.test(name)&&/(?:ApplicationLogic|DomainLogic|StorageLogic)$/.test(dep))layerViolations.push(`${name}->${dep}`);
-    if(/BridgeComponent$/.test(name)&&/(?:DomainLogic|StorageLogic)$/.test(dep))layerViolations.push(`${name}->${dep}`);
-    if(/(?:CatalogLogic|RepositoryLogic|RegistryLogic)$/.test(name)&&/(?:ApplicationLogic|UILogic|BridgeComponent|StorageLogic)$/.test(dep))layerViolations.push(`${name}->${dep}`);
-    if(/(?:DomainLogic|PolicyLogic|RulesLogic)$/.test(name)&&/(?:ApplicationLogic|UILogic|BridgeComponent|StorageLogic)$/.test(dep))layerViolations.push(`${name}->${dep}`);
-    if(/StorageLogic$/.test(name)&&(/(?:ApplicationLogic|UILogic|BridgeComponent)$/.test(dep)||forbiddenStorageDomains.has(dep)))layerViolations.push(`${name}->${dep}`);
-    if(/Component$/.test(name)&&!/BridgeComponent$/.test(name)&&/(?:ApplicationLogic|UILogic|BridgeComponent)$/.test(dep))layerViolations.push(`${name}->${dep}`);
+    if(releaseRules.applicationPeerViolation(name,dep))applicationPeerEdges.push(`${name}->${dep}`);
+    if(releaseRules.layerDirectionViolation(name,dep))layerViolations.push(`${name}->${dep}`);
   }
 }
 for(const edge of applicationPeerEdges)failures.push(`APPLICATION_PEER:${edge}`);
@@ -678,6 +631,13 @@ for(const edge of phase0.selfInjectionEdges||[])addEdge(couplingAdjacency,edge);
 const augmentedAdjacency=new Map();
 for(const [name,deps] of couplingAdjacency)augmentedAdjacency.set(name,new Set(deps));
 for(const edge of phase0.topicEdges||[])addEdge(augmentedAdjacency,edge);
+// Dependency-cycle plan 2026-09-27 D1: composition-root ports are callbacks, invisible to the token
+// graph. Their listed service -> implementation edges join the augmented graph so a cycle routed
+// through a port is still reported; unlisted registrations fail closed (lib/audit_ports.cjs).
+const portAudit=evaluatePorts({root,classes,roleOf});
+for(const failure of portAudit.failures)failures.push(failure);
+for(const edge of portAudit.edges)addEdge(augmentedAdjacency,edge);
+const subrankAudit=evaluateSubranks({root,adjacency:couplingAdjacency});
 
 const augmentedMutual=[];
 for(const [name,deps] of augmentedAdjacency){
@@ -720,7 +680,7 @@ for(const name of classes.keys()){
     failures.push(`SUPPORT_CONTRACT_MISSING:${name}`);
 }
 for(const [name,role] of supportContracts.map){
-  if(!classes.has(name)||roleOf(name)!=="SUPPORT")failures.push(`SUPPORT_CONTRACT_STALE:${name}`);
+  if(releaseRules.supportContractStale(name,classes,roleOf,supportContracts))failures.push(`SUPPORT_CONTRACT_STALE:${name}`);
   if(!roleDependencyRegistry.map.has(role)||role==="FIXTURE"||role==="FACADE_OR_SERVICE")
     failures.push(`SUPPORT_CONTRACT_INVALID:${name}:${role}`);
 }
@@ -734,11 +694,6 @@ else{
   }
   // Evaluated on the coupling graph, not `entry.deps`: a role contract broken through a support
   // self-injection is broken just the same, and the token graph cannot see those edges.
-  const roleAllows=(fromRole,toRole)=>{
-    if(!roleDependencyRegistry.map.has(fromRole))return true;
-    const allowed=roleDependencyRegistry.map.get(fromRole);
-    return allowed===null||allowed.has(toRole);
-  };
   for(const [name,deps] of couplingAdjacency){
     const role=contractRoleOf(name);
     for(const dep of deps){
@@ -749,7 +704,7 @@ else{
       // (20 -> 0 across F1..F6 plus the special-formation extraction), so the rule now holds the
       // line. A warning does not defend against regression: cf5d49c silently reverted 85 role
       // declarations and took this count 1 -> 258 while the gate stayed ok=true (section 9.4-14).
-      if(!roleAllows(role,depRole))roleDependencyViolations.push(`ROLE_DEPENDENCY:${role}->${depRole}:${name}->${dep}`);
+      if(!releaseRules.roleAllows(roleDependencyRegistry.map,role,depRole))roleDependencyViolations.push(`ROLE_DEPENDENCY:${role}->${depRole}:${name}->${dep}`);
     }
   }
   // Event-mediated role crossings. Reported separately from ROLE_DEPENDENCY because the publisher
@@ -759,39 +714,15 @@ else{
     const [from,to]=edge.split("->");
     if(!classes.has(from)||!classes.has(to))continue;
     const fromRole=contractRoleOf(from),toRole=contractRoleOf(to);
-    if(!roleAllows(fromRole,toRole))topicRoleCrossings.push(`TOPIC_ROLE_CROSSING:${fromRole}->${toRole}:${from}->${to}`);
+    if(!releaseRules.roleAllows(roleDependencyRegistry.map,fromRole,toRole))topicRoleCrossings.push(`TOPIC_ROLE_CROSSING:${fromRole}->${toRole}:${from}->${to}`);
   }
 }
 for(const edge of roleDependencyViolations.sort())failures.push(edge);
-const classBudgets={
-  UI:{lines:900,methods:80},BRIDGE:{lines:1000,methods:90},APPLICATION:{lines:750,methods:45},
-  DOMAIN:{lines:600,methods:35},POLICY:{lines:750,methods:65},CATALOG:{lines:850,methods:45},
-  REPOSITORY:{lines:550,methods:60},REGISTRY:{lines:350,methods:25},STORAGE:{lines:500,methods:30},
-  PRESENTATION:{lines:450,methods:35},AGGREGATE:{lines:500,methods:30},COMPONENT:{lines:900,methods:50},
-  FACADE_OR_SERVICE:{lines:750,methods:50},SUPPORT:{lines:650,methods:40},LOADER:{lines:700,methods:20},
-  FIXTURE:{lines:900,methods:60},VALIDATOR:{lines:700,methods:40},
-  // R-6a: the FACADE_OR_SERVICE fallback is dissolved. A real compatibility facade keeps the
-  // former 750/50 allowance because its job is a broad public surface over a narrow delegation
-  // body; the other three are narrow by construction and get tighter limits than the fallback
-  // ever imposed. FACADE_OR_SERVICE stays above only as a guard for unregistered classes.
-  FACADE:{lines:750,methods:70},CODEC:{lines:450,methods:20},
-  UTIL:{lines:250,methods:20},UISHELL:{lines:250,methods:20}
-};
-const classBudgetOverrides={
-  ManualExplorationLogic:{lines:450,methods:70},
-  AutoExplorationLogic:{lines:500,methods:75},
-  // 7th A-2: SkillCatalogLogic was a ghost facade -- 30 of its 32 methods had zero
-  // callers and were deleted, leaving OnBeginPlay + EnsureLoaded (35 lines / 2 methods).
-  // The override is kept rather than dropped because dropping it would fall back to
-  // CATALOG's 850/45 and thereby LOOSEN the line ceiling from the former 400. This is
-  // now a ratchet: it pins the class near its measured size so the ghost surface cannot
-  // silently grow back. Raise it only with a named consumer for each added method.
-  SkillCatalogLogic:{lines:60,methods:6}
-};
 const oversized=[];
 for(const [name,entry] of classes){
   const role=roleOf(name);
-  const budget=classBudgetOverrides[name]||classBudgets[role];
+  const budget=releaseRules.classBudget(name,role);
+  if(!budget)continue;
   const lines=entry.text.split(/\r?\n/).length;
   const methods=[...entry.text.matchAll(/^\s*method\s+/gm)].length;
   if(lines>budget.lines){failures.push(`CLASS_LINE_BUDGET:${name}:role=${role}:actual=${lines}:limit=${budget.lines}`);oversized.push(name);}
@@ -811,6 +742,7 @@ for(const failure of masterData.failures)failures.push(failure);
 const baselineFile=path.join(root,"tools","msw","audit_baseline.json");
 let tuningNumberCandidates=null;
 let tuningCandidateBaseline=null;
+let tuningFileWarnings=[];
 const fillerCommentPatterns=[
   ["performsDeclaredAuthority",/^\s*--\s+Performs .+ within the script's declared authority\.\s*$/],
   ["returnsCurrentCaller",/^\s*--\s+Returns .+ for the current caller\.\s*$/],
@@ -867,7 +799,9 @@ else{
     const {execFileSync:runInventory}=require("node:child_process");
     try{
       const stdout=runInventory(process.execPath,[inventoryScript,"--summary"],{cwd:root,stdio:"pipe",maxBuffer:64*1024*1024});
-      const measured=JSON.parse(stdout.toString("utf8"))?.summary?.tuningNumberCandidates;
+      const inventory=JSON.parse(stdout.toString("utf8"));
+      tuningFileWarnings=inventory.fileWarnings||[];
+      const measured=inventory?.summary?.tuningNumberCandidates;
       if(!Number.isInteger(measured))failures.push("TUNING_INVENTORY_REPORT:summary.tuningNumberCandidates");
       else{
         tuningNumberCandidates=measured;
@@ -891,40 +825,7 @@ const {execFileSync}=require("node:child_process");
 // whole time. That is the same structure R-4 already fixed once for personality_catalog_regression,
 // so every audit_*/*_regression entry point in tools/msw root now runs here. Adding a new one
 // without wiring it is what makes a red script invisible.
-const regressionScripts=[
-  ["architecture_contract_regression.cjs","ARCHITECTURE_CONTRACT_REGRESSION_FAILED"],
-
-  ["audit_security_hardening.cjs","SECURITY_HARDENING_AUDIT_FAILED"],
-  ["dataset_generation_regression.cjs","DATASET_GENERATION_REGRESSION_FAILED"],
-  ["locale_catalog_regression.cjs","LOCALE_CATALOG_REGRESSION_FAILED"],
-  ["combat_regression.cjs","COMBAT_REGRESSION_FAILED"],
-  ["combat_defeat_regression.cjs","COMBAT_DEFEAT_REGRESSION_FAILED"],
-  ["character_generation_fingerprint.cjs","CHARACTER_GENERATION_FINGERPRINT_FAILED"],
-  ["personality_catalog_regression.cjs","PERSONALITY_CATALOG_REGRESSION_FAILED"],
-  ["codec_sunset_status.cjs","CODEC_SUNSET_STATUS_FAILED"],
-  ["codec_rewrite_completion.cjs","CODEC_REWRITE_COMPLETION_FAILED"],
-  ["weapon_reach_alignment.cjs","WEAPON_REACH_ALIGNMENT_FAILED"],
-  ["audit_phase10_data.cjs","PHASE10_DATA_AUDIT_FAILED"],
-  ["audit_avatar_motion_contract.cjs","AVATAR_MOTION_CONTRACT_AUDIT_FAILED"],
-  ["audit_worldshop_entitlement_adapter.cjs","WORLDSHOP_ENTITLEMENT_ADAPTER_AUDIT_FAILED"],
-  ["audit_canonical_dungeon_content.cjs","CANONICAL_DUNGEON_CONTENT_AUDIT_FAILED"],
-  ["audit_weapon_sources.cjs","WEAPON_SOURCE_AUDIT_FAILED"],
-  ["weapon_launch_regression.cjs","WEAPON_LAUNCH_REGRESSION_FAILED"],
-  ["audit_skill_sources.cjs","SKILL_SOURCE_AUDIT_FAILED"],
-  ["audit_builder_header_drift.cjs","BUILDER_HEADER_DRIFT_AUDIT_FAILED"],
-  // Deleting a method while a self-call to it survives is not a build error in mlua - it is an
-  // LIA-1115 Info among hundreds and an LEA-2011 at runtime. It shipped that way twice.
-  ["audit_self_call_resolution.cjs","SELF_CALL_RESOLUTION_AUDIT_FAILED"],
-  ["exploration_node_layout_regression.cjs","EXPLORATION_NODE_LAYOUT_REGRESSION_FAILED"],
-  ["dimensional_invasion_regression.cjs","DIMENSIONAL_INVASION_REGRESSION_FAILED"],
-  ["rival_symmetry_ai_regression.cjs","RIVAL_SYMMETRY_AI_REGRESSION_FAILED"],
-  ["audit_ui_qa.cjs","UI_QA_AUDIT_FAILED"],
-  ["audit_ui_motion_input.cjs","UI_MOTION_INPUT_AUDIT_FAILED"],
-  ["audit_localization.cjs","LOCALIZATION_AUDIT_FAILED"],
-  ["audit_priority1_adoption.cjs","PRIORITY1_ADOPTION_AUDIT_FAILED"],
-  ["audit_priority2_adoption.cjs","PRIORITY2_ADOPTION_AUDIT_FAILED"],
-  ["audit_magic_engraving.cjs","MAGIC_ENGRAVING_AUDIT_FAILED"]
-];
+const regressionScripts=releaseRules.regressionScripts;
 // Structural guard against the recurrence itself: every gate entry point sitting in tools/msw root
 // must either run above or be listed here with a reason. Without this, "wired it in" stays a habit
 // rather than a contract, and the next unwired script is invisible again in exactly the same way.
@@ -963,7 +864,8 @@ const logTier=runLogTierAudit(root);
 const result={ok:failures.length===0,serverRpcCount,mluaFiles:mlua.length,codeBlockFiles:codeblocks.length,uiFiles:ui.length,userDataSets:datasets.length,localeDataSets:localeDatasets.length,csvFiles:csv.length,manifestRows,
   localization:{keys:localeCatalog.entries.length,datasets:localeCatalog.datasets.length,routing:{layout:localeRoutes.layout,assigned:localeRoutes.assigned,plannedTargets:localeRoutes.plannedTargets}},
   architecture:{classes:classes.size,edges:[...classes.values()].reduce((sum,entry)=>sum+entry.deps.size,0),mutual:mutual.length,scc:scc.length,applicationPeerEdges:applicationPeerEdges.length,layerViolations:[...new Set(layerViolations)].length,facadeBackReferences:[...new Set(facadeBackReferences)].length,oversizedClasses:[...new Set(oversized)].length,
-    augmentedEdges:[...augmentedAdjacency.values()].reduce((sum,deps)=>sum+deps.size,0),augmentedMutual:augmentedMutual.length,augmentedScc:augmentedScc.length},
+    augmentedEdges:[...augmentedAdjacency.values()].reduce((sum,deps)=>sum+deps.size,0),augmentedMutual:augmentedMutual.length,augmentedScc:augmentedScc.length,
+    compositionPorts:{listed:portAudit.listed,registrations:portAudit.registrations,edges:portAudit.edges.length},subranks:{classes:subrankAudit.classes,warnings:subrankAudit.warnings.length}},
   roleDependency:{tableLoaded:roleDependencyRegistry.loaded,violations:roleDependencyViolations.length,topicRoleCrossings:topicRoleCrossings.length},
   phase0:{metrics:phase0.metrics,warningCount:phase0.warnings.length,registryLoaded:phase0.registryLoaded},
   masterData:masterData.metrics,
@@ -971,7 +873,8 @@ const result={ok:failures.length===0,serverRpcCount,mluaFiles:mlua.length,codeBl
   conventions:{fillerComments:{total:Object.values(fillerCommentCounts).reduce((sum,count)=>sum+count,0),counts:fillerCommentCounts,baselines:fillerCommentBaselines}},
   gateScripts:{wired:regressionScripts.map(([script])=>script),deferred:[...deferredGateScripts.keys()]},
   logTier:{metrics:logTier.metrics,warningCount:logTier.warnings.length},
-  warnings:[...phase0.warnings,...augmentedWarnings,...topicRoleCrossings,...masterData.warnings,...logTier.warnings],
+  warnings:[...tuningFileWarnings,...phase0.warnings,...augmentedWarnings,...subrankAudit.warnings,...topicRoleCrossings,...masterData.warnings,...logTier.warnings],
   failures};
 console.log(JSON.stringify(result,null,2));
 if(!result.ok)process.exitCode=1;
+}

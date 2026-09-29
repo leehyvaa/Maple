@@ -1,6 +1,14 @@
 @Logic
 script LiveOpsActivityStorageLogic extends Logic
 
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Reuse validated operational limits; no per-event dataset or storage lookup.
+		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
+
 	@ExecSpace("ServerOnly")
 	method boolean RecordDay(Entity owner, number createdAtUtcMs)
 		-- A durable UTC activity marker is independent of the bounded diagnostic response sample.
@@ -11,7 +19,7 @@ script LiveOpsActivityStorageLogic extends Logic
 		self._T.days=self._T.days or {} self._T.retry=self._T.retry or {}
 		if self._T.days[profile]==day then return true end
 		if (self._T.retry[profile] or 0)>now then return false end
-		self._T.retry[profile]=now+30000
+		self._T.retry[profile]=now+self:GetPolicy().ACTIVITY_RETRY_MS
 		local key="opsactivity:"..tostring(day)
 		local storage=_DataStorageService:GetUserDataStorage(profile)
 		local observation=nil
@@ -42,7 +50,7 @@ script LiveOpsActivityStorageLogic extends Logic
 	method void OnUpdate(number delta)
 		-- Bound only the local lookup cache; account readiness and day rollover belong to the owner component.
 		self._T.age=(self._T.age or 0)+delta
-		if self._T.age<300 or self._T.busy then return end
+		if self._T.age<self:GetPolicy().ACTIVITY_FLUSH_SECONDS or self._T.busy then return end
 		self._T.age=0 self._T.busy=true
 		local ok=pcall(function()
 			local present={}

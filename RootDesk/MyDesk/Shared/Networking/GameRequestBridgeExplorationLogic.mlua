@@ -86,8 +86,28 @@ script GameRequestBridgeExplorationLogic extends Logic
 					userId)
 				return
 			end
-			local result = _ManualExplorationApplicationLogic:ManualCommand(bridge.Entity, runId,
-				command, argument, expectedVersion, clientActionId)
+			if _RequestPayloadCodecLogic ~= nil and _RequestPayloadCodecLogic.ValidateExplorationCommand ~= nil then
+				local validation = _RequestPayloadCodecLogic:ValidateExplorationCommand(command, argument)
+				if not validation.ok then
+					bridge:SendTrackedResult("ManualCommand",
+						false,
+						validation.code,
+						"",
+						"",
+						expectedVersion,
+						clientActionId,
+						userId)
+					return
+				end
+			end
+			local result = nil
+			if command ~= nil and string.sub(command, 1, 5) == "AUTO_" then
+				result = _LiveAutoExplorationApplicationLogic:Execute(bridge.Entity, runId,
+					command, argument, expectedVersion, clientActionId)
+				else
+					result = _ManualExplorationApplicationLogic:ManualCommand(bridge.Entity, runId,
+						command, argument, expectedVersion, clientActionId, bridge.PlacementCells)
+				end
 			bridge:SendTrackedResult("ManualCommand", result.ok, result.code, result.messageKey or "",
 				result.payloadJson or "", result.version, clientActionId, userId)
 		end)
@@ -142,8 +162,8 @@ script GameRequestBridgeExplorationLogic extends Logic
 				local parsed = self:DecodeAutoDirective(directiveOrPlanJson)
 				if not parsed.ok then return { ok = false, code = "INVALID_PAYLOAD" } end
 				local directive, strategyPlanJson = parsed.directive, parsed.strategyPlanJson
-				return _FacilityJobApplicationLogic:StartAutoExploration(
-					bridge.Entity, squadId, dungeonId, directive, clientActionId, strategyPlanJson)
+				return self:ResolveImmediateAutoClaim(bridge, _FacilityJobApplicationLogic:StartAutoExploration(
+					bridge.Entity, squadId, dungeonId, directive, clientActionId, strategyPlanJson))
 			end)
 		end)
 	end
@@ -161,10 +181,33 @@ script GameRequestBridgeExplorationLogic extends Logic
 				local parsed = self:DecodeAutoDirective(directiveOrPlanJson)
 				if not parsed.ok then return { ok = false, code = "INVALID_PAYLOAD" } end
 				local directive, strategyPlanJson = parsed.directive, parsed.strategyPlanJson
-				return _FacilityJobApplicationLogic:StartAutoExplorationMode(
-					bridge.Entity, squadId, dungeonId, directive, clientActionId, "PRACTICE", strategyPlanJson)
+				return self:ResolveImmediateAutoClaim(bridge, _FacilityJobApplicationLogic:StartAutoExplorationMode(
+					bridge.Entity, squadId, dungeonId, directive, clientActionId, "PRACTICE", strategyPlanJson))
 			end)
 		end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveImmediateAutoClaim(GameRequestBridgeComponent bridge, table result)
+		-- Completes a StartAuto envelope that asks for an immediate claim, in the same request and in the
+		-- same order as before (after the start, before the reply). Moved out of the bridge component so the
+		-- per-player channel never calls back into this bridge.
+		if result == nil or result.claimRequest == nil then return result end
+		local request = result.claimRequest
+		local claim = _ExplorationSettlementApplicationLogic:ClaimAuto(
+			bridge.Entity, request.squadId, request.jobId, request.claimActionId)
+		if claim == nil or claim.ok ~= true then
+			_FacilityJobApplicationLogic:CompensateAutoStartFailure(bridge.Entity, request)
+			log("DE-APP AUTO_IMMEDIATE_CLAIM_FAIL code="
+				.. tostring(claim ~= nil and claim.code or "NIL"))
+			return claim ~= nil and claim
+				or { ok = false, code = "AUTO_CLAIM_FAILED", payloadJson = "", version = 0 }
+		end
+		log("DE-APP JOB_START_IMMEDIATE squad=" .. tostring(request.squadId)
+			.. " dungeon=" .. tostring(request.dungeonId)
+			.. " directive=" .. tostring(request.directive)
+			.. " claimCode=" .. tostring(claim.code))
+		return self:AttachAutoLeagueSettlement(bridge, request.jobId, claim, request.claimActionId)
 	end
 
 	@ExecSpace("Server")

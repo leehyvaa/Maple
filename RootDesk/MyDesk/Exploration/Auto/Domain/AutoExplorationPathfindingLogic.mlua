@@ -1,4 +1,4 @@
-@Logic
+﻿@Logic
 script AutoExplorationPathfindingLogic extends Logic
 
 	-- PQ search is kept for optional verification. On GRAPH_21 6-party Maker runs the
@@ -98,43 +98,6 @@ script AutoExplorationPathfindingLogic extends Logic
 			return { nodeId = nodeId, blocked = true }
 		end
 		return { nodeId = best, blocked = false }
-	end
-
-	@ExecSpace("ServerOnly")
-	method boolean IsLegalTraversal(table run, table party, string fromId, string toId)
-		-- Family D may only walk currently visible edges and remembered visited corridors.
-		local observer = run ~= nil and run.legalPathParty or nil
-		if observer == nil then
-			return true
-		end
-		if fromId == nil or fromId == "" or toId == nil or toId == "" then
-			return false
-		end
-		if fromId == observer.nodeId then
-			return true
-		end
-		local visited = observer.visited or {}
-		if visited[fromId] ~= true then
-			return false
-		end
-		return visited[toId] == true or toId == observer.nodeId
-	end
-
-	@ExecSpace("ServerOnly")
-	method table GetIndexedNeighbors(table run, string nodeId, table edgeIndex)
-		-- Same filter as GetAvailableNeighbors, but reuses one prebuilt edge index across a whole search.
-		-- Without the index each neighbor test rescanned every edge, so a single search paid O(E^2).
-		-- Iteration order over the source list is untouched, so the produced list is byte-identical.
-		-- edgeIndex is required rather than optional: an optional `any` parameter would have to be
-		-- dereferenced defensively, which is exactly the self-injection shape the release gate forbids.
-		local result = {}
-		for _, neighbor in ipairs(_ExplorationRunQueryLogic:GetRunNeighbors(run, nodeId)) do
-			if self:IsIndexedEdgeOpen(edgeIndex, nodeId, neighbor)
-				and self:IsLegalTraversal(run, nil, nodeId, neighbor) then
-				table.insert(result, neighbor)
-			end
-		end
-		return result
 	end
 
 	@ExecSpace("ServerOnly")
@@ -466,38 +429,6 @@ script AutoExplorationPathfindingLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method number GetIndexedEdgeCost(table edgeIndex, string fromNodeId, string toNodeId)
-		-- Missing authored edges retain the legacy default cost of 1.
-		if edgeIndex.costByNode ~= nil then
-			local row = edgeIndex.costByNode[fromNodeId]
-			if row ~= nil and row[toNodeId] ~= nil then
-				return row[toNodeId]
-			end
-			return 1
-		end
-		return edgeIndex.cost[fromNodeId .. "|" .. toNodeId] or 1
-	end
-
-	@ExecSpace("ServerOnly")
-	method boolean IsIndexedEdgeOpen(table edgeIndex, string fromNodeId, string toNodeId)
-		-- Reads the prebuilt open map without allocating a neighbor array or concatenating edge keys.
-		if edgeIndex.openByNode ~= nil then
-			local row = edgeIndex.openByNode[fromNodeId]
-			return row ~= nil and row[toNodeId] == true
-		end
-		return edgeIndex.open[fromNodeId .. "|" .. toNodeId] == true
-	end
-
-	@ExecSpace("ServerOnly")
-	method table ResolveSearchEdgeIndex(table run)
-		-- Reuses the decision-scoped index when CollectTargetCandidates already built one.
-		if run ~= nil and run.cachedEdgeIndex ~= nil then
-			return run.cachedEdgeIndex
-		end
-		return _ExplorationRunQueryLogic:BuildRunEdgeIndex(run)
-	end
-
-	@ExecSpace("ServerOnly")
 	method table DijkstraWeightedForParty(table run, table party, string startId, string targetId)
 		if startId == targetId then
 			return { ok = true, nextNodeId = startId, cost = 0, cost10 = 0, etaTicks = 0,
@@ -554,7 +485,7 @@ script AutoExplorationPathfindingLogic extends Logic
 		local riskWeight10 = _AutoExplorationPolicyCatalogLogic:GetInteger("ROUTE_RISK_WEIGHT_10")
 		local routeScale10 = _AutoExplorationPolicyCatalogLogic:GetInteger("ROUTE_COST_SCALE_10")
 		local nodeIds = self:GetNodeIds(run)
-		local edgeIndex = self:ResolveSearchEdgeIndex(run)
+		local edgeIndex = _AutoExplorationPathIndexDomainLogic:ResolveSearchEdgeIndex(run)
 		local moveTicksFirst = self:GetMoveTicks(party, 1)
 		local moveTicksLater = self:GetMoveTicks(party, 2)
 		local entryRiskByNode = { schemaVersion = 1 }
@@ -575,8 +506,8 @@ script AutoExplorationPathfindingLogic extends Logic
 			end
 			visited[current] = true
 			for _, neighbor in ipairs(_ExplorationRunQueryLogic:GetRunNeighbors(run, current)) do
-				if self:IsIndexedEdgeOpen(edgeIndex, current, neighbor)
-					and self:IsLegalTraversal(run, party, current, neighbor) then
+				if _AutoExplorationPathIndexDomainLogic:IsIndexedEdgeOpen(edgeIndex, current, neighbor)
+					and _AutoExplorationPathIndexDomainLogic:IsLegalTraversal(run, party, current, neighbor) then
 				local stepIndex = (edges[current] or 0) + 1
 				local moveTicks = stepIndex <= 1 and moveTicksFirst or moveTicksLater
 				local entryRisk = entryRiskByNode[neighbor]
@@ -584,7 +515,7 @@ script AutoExplorationPathfindingLogic extends Logic
 					entryRisk = self:GetEntryRiskCost(run, party, neighbor)
 					entryRiskByNode[neighbor] = entryRisk
 				end
-				local authoredCost = self:GetIndexedEdgeCost(edgeIndex, current, neighbor)
+				local authoredCost = _AutoExplorationPathIndexDomainLogic:GetIndexedEdgeCost(edgeIndex, current, neighbor)
 				local edgeCost10 = math.floor((moveSupply * supplyWeight10
 					+ math.floor(moveTicks * timeWeight10 * timeFactor10 / routeScale10)) * authoredCost)
 					+ entryRisk * riskWeight10
@@ -625,7 +556,7 @@ script AutoExplorationPathfindingLogic extends Logic
 		local routeScale10 = _AutoExplorationPolicyCatalogLogic:GetInteger("ROUTE_COST_SCALE_10")
 		local distanceInfinity = _AutoExplorationPolicyCatalogLogic:GetInteger("PATH_DISTANCE_INFINITY")
 		local nodeIds = self:GetNodeIds(run)
-		local edgeIndex = self:ResolveSearchEdgeIndex(run)
+		local edgeIndex = _AutoExplorationPathIndexDomainLogic:ResolveSearchEdgeIndex(run)
 		local moveTicksFirst = self:GetMoveTicks(party, 1)
 		local moveTicksLater = self:GetMoveTicks(party, 2)
 		-- Entry risk is stable per destination during one search.
@@ -645,8 +576,8 @@ script AutoExplorationPathfindingLogic extends Logic
 			end
 			visited[current] = true
 			for _, neighbor in ipairs(_ExplorationRunQueryLogic:GetRunNeighbors(run, current)) do
-				if self:IsIndexedEdgeOpen(edgeIndex, current, neighbor)
-					and self:IsLegalTraversal(run, party, current, neighbor) then
+				if _AutoExplorationPathIndexDomainLogic:IsIndexedEdgeOpen(edgeIndex, current, neighbor)
+					and _AutoExplorationPathIndexDomainLogic:IsLegalTraversal(run, party, current, neighbor) then
 				local stepIndex = (edges[current] or 0) + 1
 				local moveTicks = stepIndex <= 1 and moveTicksFirst or moveTicksLater
 				local entryRisk = entryRiskByNode[neighbor]
@@ -654,7 +585,7 @@ script AutoExplorationPathfindingLogic extends Logic
 					entryRisk = self:GetEntryRiskCost(run, party, neighbor)
 					entryRiskByNode[neighbor] = entryRisk
 				end
-				local authoredCost = self:GetIndexedEdgeCost(edgeIndex, current, neighbor)
+				local authoredCost = _AutoExplorationPathIndexDomainLogic:GetIndexedEdgeCost(edgeIndex, current, neighbor)
 				local edgeCost10 = math.floor((moveSupply * supplyWeight10
 					+ math.floor(moveTicks * timeWeight10 * timeFactor10 / routeScale10)) * authoredCost)
 					+ entryRisk * riskWeight10
@@ -686,13 +617,13 @@ script AutoExplorationPathfindingLogic extends Logic
 		hops[originNodeId] = 0
 		local queue = { originNodeId }
 		local head = 1
-		local edgeIndex = self:ResolveSearchEdgeIndex(run)
+		local edgeIndex = _AutoExplorationPathIndexDomainLogic:ResolveSearchEdgeIndex(run)
 		while head <= #queue do
 			local current = queue[head]
 			head += 1
 			local best = hops[current]
 			for _, neighbor in ipairs(_ExplorationRunQueryLogic:GetRunNeighbors(run, current)) do
-				if hops[neighbor] == nil and self:IsIndexedEdgeOpen(edgeIndex, current, neighbor) then
+				if hops[neighbor] == nil and _AutoExplorationPathIndexDomainLogic:IsIndexedEdgeOpen(edgeIndex, current, neighbor) then
 					hops[neighbor] = best + 1
 					table.insert(queue, neighbor)
 				end
@@ -744,7 +675,7 @@ script AutoExplorationPathfindingLogic extends Logic
 		local routeScale10 = _AutoExplorationPolicyCatalogLogic:GetInteger("ROUTE_COST_SCALE_10")
 		local distanceInfinity = _AutoExplorationPolicyCatalogLogic:GetInteger("PATH_DISTANCE_INFINITY")
 		local nodeIds = self:GetNodeIds(run)
-		local edgeIndex = self:ResolveSearchEdgeIndex(run)
+		local edgeIndex = _AutoExplorationPathIndexDomainLogic:ResolveSearchEdgeIndex(run)
 		local moveTicks = self:GetMoveTicks(proxy, 1)
 		local entryRiskByNode = { schemaVersion = 1 }
 		for _, exit in ipairs(exits) do
@@ -771,14 +702,14 @@ script AutoExplorationPathfindingLogic extends Logic
 			end
 			visited[current] = true
 			for _, neighbor in ipairs(_ExplorationRunQueryLogic:GetRunNeighbors(run, current)) do
-				if self:IsIndexedEdgeOpen(edgeIndex, current, neighbor) then
+				if _AutoExplorationPathIndexDomainLogic:IsIndexedEdgeOpen(edgeIndex, current, neighbor) then
 					local stepIndex = (edges[current] or 0) + 1
 					local entryRisk = entryRiskByNode[neighbor]
 					if entryRisk == nil then
 						entryRisk = self:GetEntryRiskCost(run, proxy, neighbor)
 						entryRiskByNode[neighbor] = entryRisk
 					end
-					local authoredCost = self:GetIndexedEdgeCost(edgeIndex, current, neighbor)
+					local authoredCost = _AutoExplorationPathIndexDomainLogic:GetIndexedEdgeCost(edgeIndex, current, neighbor)
 					local edgeCost10 = math.floor((moveSupply * supplyWeight10
 						+ math.floor(moveTicks * timeWeight10 * timeFactor10 / routeScale10)) * authoredCost)
 						+ entryRisk * riskWeight10
@@ -967,7 +898,7 @@ script AutoExplorationPathfindingLogic extends Logic
 		-- Graph-only probes pass run == nil and keep the unindexed neighbor path. Building an empty
 		-- index for that case keeps the parameter table-typed at every call site.
 		local indexed = run ~= nil
-		local edgeIndex = indexed and self:ResolveSearchEdgeIndex(run)
+		local edgeIndex = indexed and _AutoExplorationPathIndexDomainLogic:ResolveSearchEdgeIndex(run)
 			or { cost = { schemaVersion = 1 }, open = { schemaVersion = 1 } }
 		for iteration = 1, #self:GetNodeIds(run) do
 			local current = ""
@@ -988,8 +919,8 @@ script AutoExplorationPathfindingLogic extends Logic
 			visited[current] = true
 			if indexed then
 				for _, neighbor in ipairs(_ExplorationRunQueryLogic:GetRunNeighbors(run, current)) do
-					if self:IsIndexedEdgeOpen(edgeIndex, current, neighbor)
-						and self:IsLegalTraversal(run, nil, current, neighbor) then
+					if _AutoExplorationPathIndexDomainLogic:IsIndexedEdgeOpen(edgeIndex, current, neighbor)
+						and _AutoExplorationPathIndexDomainLogic:IsLegalTraversal(run, nil, current, neighbor) then
 						local candidate = best + 1
 						if distance[neighbor] == nil or candidate < distance[neighbor] then
 							distance[neighbor] = candidate

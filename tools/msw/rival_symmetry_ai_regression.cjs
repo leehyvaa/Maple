@@ -44,7 +44,7 @@ marker(autoEncounter, "ApplyRegularCombatDefeat(\n\t\t\t\trun, party, battleKey,
 // 4. NPC vs NPC proxy
 marker(manualEncounter, "npc-rival-proxy:v1:", "MANUAL_NPC_CANONICAL_PROXY_KEY");
 marker(manualEncounter, "ApplyPartyHpDeltaBp(loser, -10000)", "MANUAL_NPC_PROXY_LOSER_SYNTHETIC_HP");
-marker(manualEncounter, "ApplyRegularCombatDefeat(\n\t\t\t\t\trun, loser, battleKey, \"RIVAL\", \"RIVAL_DEFEAT\"", "MANUAL_NPC_PROXY_LOSER_DEFEAT");
+marker(manualEncounter, "ApplyRegularCombatDefeat(\n\t\t\t\t\ttransaction, loser, battleKey, \"RIVAL\", \"RIVAL_DEFEAT\"", "MANUAL_NPC_PROXY_LOSER_DEFEAT");
 marker(autoEncounter, "ResolveNpcRivalProxy", "AUTO_NPC_PROXY_METHOD");
 marker(autoEncounter, "resolutionMode = \"NPC_PROXY\"", "AUTO_NPC_PROXY_RESOLUTION_MODE");
 

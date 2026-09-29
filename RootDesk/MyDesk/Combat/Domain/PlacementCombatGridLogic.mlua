@@ -1,6 +1,30 @@
 @Logic
 script PlacementCombatGridLogic extends Logic
 
+	property table Tuning = nil
+
+	@ExecSpace("ServerOnly")
+	method table GetTuning()
+		-- Resolve static combat rules once; subsequent combat ticks reuse this cache.
+		if self.Tuning ~= nil then return self.Tuning end
+		self.Tuning = {
+			chaseSpeed = _CombatRuntimeCatalogLogic:GetInteger("PLACEMENT_CHASE_SPEED_BP") / 10000
+		}
+		return self.Tuning
+	end
+
+	property table CoordinateRules = nil
+
+	method table GetCoordinateRules()
+		-- Cache public geometry shared by authoritative positions and replay placement.
+		if self.CoordinateRules == nil then
+			local deployment = _CombatSpatialCatalogLogic:GetDeploymentRules()
+			if deployment == nil then error("DE-DATA COMBAT_GEOMETRY_UNAVAILABLE") end
+			self.CoordinateRules = deployment.geometry
+		end
+		return self.CoordinateRules
+	end
+
 	property table Distances = nil
 	property table Neighbors = nil
 	property integer CellCount = 56
@@ -28,10 +52,11 @@ script PlacementCombatGridLogic extends Logic
 	method table Cell(integer cell)
 		-- Seven staggered rows of eight hexes: four columns per team.
 		if cell < 1 or cell > self.CellCount then return { q = 0, r = 0, x = 0, y = 0 } end
+		local geometry = self:GetCoordinateRules()
 		local row = math.floor((cell - 1) / self.Columns)
 		local column = (cell - 1) % self.Columns
 		return { q = column - math.floor(row / 2), r = row,
-			x = -516.2 + column * 137.75 + (row % 2) * 68.15, y = 250.125 - row * 83.375 }
+			x = geometry.originX + column * geometry.columnStep + (row % 2) * geometry.oddRowX, y = geometry.originY - row * geometry.rowStep }
 	end
 
 	method integer Distance(integer first, integer second)
@@ -46,7 +71,9 @@ script PlacementCombatGridLogic extends Logic
 
 	method integer DefaultCell(string team, integer index)
 		-- Start both teams in matching rows, facing inward from their own half.
-		local cells = team == "PARTY" and {19, 27, 35, 11, 43} or {22, 30, 38, 14, 46}
+		local deployment = _CombatSpatialCatalogLogic:GetDeploymentRules()
+		if deployment == nil then return 0 end
+		local cells = team == "PARTY" and deployment.PARTY or deployment.MONSTER
 		return cells[index] or 0
 	end
 
@@ -73,9 +100,6 @@ script PlacementCombatGridLogic extends Logic
 			end
 			occupied[cell] = true
 			unit.cell = cell
-			_PlacementCombatManaLogic:Initialize(unit)
-			-- Capture relative v2 stat bases after permanent unique passives have been applied.
-			_MonsterSkillV2CombatLogic:Initialize(unit)
 			local point = self:Cell(cell)
 			unit.gridQ, unit.gridR = point.q, point.r
 			unit.rangeCells = math.max(1, unit.rangeCells or 1)
@@ -91,7 +115,12 @@ script PlacementCombatGridLogic extends Logic
 		-- Both teams prefer an adjacent enemy before approaching a distant one.
 		local nearest, best = nil, 1000
 		for _, candidate in ipairs(units) do
-			if candidate.alive and candidate.team ~= source.team then
+			local hostile = candidate.team ~= source.team
+			if _SharedBossCombatPolicyLogic ~= nil and (source.bossCombatMode == "SHARED_BOSS"
+				or candidate.bossCombatMode == "SHARED_BOSS") then
+				hostile = _SharedBossCombatPolicyLogic:IsHostile(source, candidate)
+			end
+			if candidate.alive and hostile then
 				local q, r = source.gridQ - candidate.gridQ, source.gridR - candidate.gridR
 				local distance = math.max(math.abs(q), math.abs(r), math.abs(q + r))
 				if distance < best then nearest = candidate best = distance end
@@ -107,7 +136,13 @@ script PlacementCombatGridLogic extends Logic
 		local distances, neighbors = self.Distances, self.Neighbors
 		local occupied, seen, queue, firstStep = {}, {}, {source.cell}, {}
 		for _, unit in ipairs(units) do
-			if unit.alive and unit.id ~= source.id then occupied[unit.cell] = true end
+			if unit.alive and unit.id ~= source.id then
+				local blocks = true
+				if _SharedBossCombatPolicyLogic ~= nil then
+					blocks = _SharedBossCombatPolicyLogic:BlocksCell(source, unit)
+				end
+				if blocks then occupied[unit.cell] = true end
+			end
 		end
 		seen[source.cell] = true
 		local head = 1
@@ -131,6 +166,7 @@ script PlacementCombatGridLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean Approach(table ctx, table unit, table target)
 		-- Both teams advance at most one unoccupied cell per decision interval.
+		if unit.sharedBossAnchored == true then return false end
 		if unit.statuses.V2_ROOT ~= nil then return false end
 		if _MonsterSkillV2CombatLogic:Distance(unit,target) <= (unit.rangeCells or 1) then return false end
 		if unit.state ~= "RECOVERY" then ctx.setState(unit, "MOVING", 0) end
@@ -138,13 +174,17 @@ script PlacementCombatGridLogic extends Logic
 		local slow = unit.statuses["SLOW"]
 		local slowBp = math.max(slow ~= nil and slow.magnitudeBp or 0, unit.evolutionSlowBp or 0)
 		local speedBp = math.max(1, ctx.basisPoints - slowBp + (unit.v2MoveSpeedBp or 0))
-		if ctx.tick < (unit.monsterChaseUntil or 0) then speedBp = math.floor(speedBp * 1.15) end
+		if ctx.tick < (unit.monsterChaseUntil or 0) then speedBp = math.floor(speedBp * self:GetTuning().chaseSpeed) end
 		unit.nextCellMoveTick = ctx.tick + math.ceil(ctx.decisionIntervalTicks * ctx.basisPoints / speedBp)
 		local nextCell = self:NextCell(ctx.units, unit, target)
 		if nextCell == unit.cell then
 			-- If this opponent is fully surrounded, try another reachable enemy.
 			for _, candidate in ipairs(ctx.units) do
-				if candidate.alive and candidate.team ~= unit.team then
+				local hostile = candidate.team ~= unit.team
+				if _SharedBossCombatPolicyLogic ~= nil and unit.bossCombatMode == "SHARED_BOSS" then
+					hostile = _SharedBossCombatPolicyLogic:IsHostile(unit, candidate)
+				end
+				if candidate.alive and hostile then
 					nextCell = self:NextCell(ctx.units, unit, candidate)
 					if nextCell ~= unit.cell then break end
 				end
@@ -169,7 +209,15 @@ script PlacementCombatGridLogic extends Logic
 		if team ~= source.team then self:EnsureGeometry() end
 		local distances = self.Distances ~= nil and self.Distances[source.cell] or nil
 		for _, candidate in ipairs(units) do
-			if candidate.alive and candidate.team == team
+			local accept = candidate.alive and candidate.team == team
+			if accept and _SharedBossCombatPolicyLogic ~= nil and source.bossCombatMode == "SHARED_BOSS" then
+				if team == source.team then
+					accept = _SharedBossCombatPolicyLogic:IsAlly(source, candidate)
+				else
+					accept = _SharedBossCombatPolicyLogic:IsHostile(source, candidate)
+				end
+			end
+			if accept
 				and (team == source.team or (distances ~= nil and (distances[candidate.cell] or 1000) <= (source.rangeCells or 1))) then
 				table.insert(result, candidate)
 			end

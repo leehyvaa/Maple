@@ -1,0 +1,191 @@
+@Logic
+script UIScreenHistoryHubAdaptersLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method void Register()
+		-- Part of the UI composition root: installs the hub/commerce/league L-history adapters.
+		_UIScreenHistoryStateLogic:RegisterHistoryPort("PRODUCT_HOME", self:ProductHomeAdapter())
+		_UIScreenHistoryStateLogic:RegisterHistoryPort("SHOP", self:ShopAdapter())
+		_UIScreenHistoryStateLogic:RegisterHistoryPort("TRANSFER_MARKET", self:TransferMarketAdapter())
+		_UIScreenHistoryStateLogic:RegisterHistoryPort("LEAGUE_ENTRY", self:LeagueEntryAdapter())
+		_UIScreenHistoryStateLogic:RegisterHistoryPort("LIFECYCLE", self:LifecycleAdapter())
+		_UIScreenHistoryStateLogic:RegisterHistoryPort("LEAGUE_MATCH_SETTLEMENT", self:LeagueSettlementAdapter("LEAGUE_MATCH_SETTLEMENT"))
+		_UIScreenHistoryStateLogic:RegisterHistoryPort("LEAGUE_STANDINGS_TRANSITION", self:LeagueSettlementAdapter("LEAGUE_STANDINGS_TRANSITION"))
+		_UIScreenHistoryStateLogic:RegisterHistoryPort("OPERATIONS_ADMIN", self:OperationsAdminAdapter())
+	end
+
+	@ExecSpace("ClientOnly")
+	method table ProductHomeAdapter()
+		-- HQ restores its section, report index and league/strategy selection.
+		return {
+			capture = function()
+				local view = _HeadquartersUILogic
+				local state = {section = view.CurrentScreen, reportIndex = _RunHistoryPresenterLogic.Index,
+					league = view.SelectedLeague, strategy = view.SelectedStrategy}
+				return state, "PRODUCT_HOME:" .. state.section
+			end,
+			open = function(state, pending)
+				pending.beforeData = _RunHistoryPresenterLogic.Entries
+				local plan = { action = state.section == "REPORT" and "OPEN_RUN_HISTORY" or "OPEN_PRODUCT_HOME", payload = "" }
+				if state.section ~= "HOME" and state.section ~= "REPORT" then
+					plan.after = function() _HeadquartersUILogic:Open(state.section) end
+				end
+				return plan
+			end,
+			apply = function(state, pending)
+				if state.section == "REPORT" then
+					if _RunHistoryPresenterLogic.Entries == pending.beforeData then return false end
+					_RunHistoryPresenterLogic.Index = math.max(1, math.min(state.reportIndex or 1, #(_RunHistoryPresenterLogic.Entries or {})))
+					_HeadquartersUILogic:RenderHistory()
+				end
+				_HeadquartersUILogic.SelectedLeague = state.league or "TRACK_A"
+				_HeadquartersUILogic.SelectedStrategy = state.strategy or "BOSS"
+				return true
+			end }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table ShopAdapter()
+		-- Shop restores category, page and the selected product quantity on the fresh snapshot.
+		return {
+			capture = function()
+				local view = _ShopUILogic
+				return {category = view.Category, page = view.Page, product = view.SelectedProductId, quantity = view.SelectedQuantity}, nil
+			end,
+			open = function(state, pending)
+				pending.beforeData = _ShopUILogic.Snapshot
+				return { action = "OPEN_SHOP", payload = "" }
+			end,
+			apply = function(state, pending)
+				local view = _ShopUILogic
+				if view.Snapshot == pending.beforeData then return false end
+				view.Category = state.category
+				view.Page = state.page
+				view.SelectedProductId = state.product
+				view.SelectedQuantity = state.quantity
+				view:RebuildVisibleProducts()
+				view:Render()
+				return true
+			end }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table TransferMarketAdapter()
+		-- Transfer market restores the page and the listing by id, not by row index.
+		return {
+			capture = function()
+				local view = _TransferMarketUILogic
+				local listing = (view.Listings or {})[view.SelectedIndex]
+				return {page = view.PageIndex, listingId = listing ~= nil and listing.listingId or ""}, nil
+			end,
+			open = function(state, pending)
+				pending.beforeData = _TransferMarketUILogic.Listings
+				return { action = "OPEN_TRANSFER_MARKET", payload = "" }
+			end,
+			apply = function(state, pending)
+				local view = _TransferMarketUILogic
+				if view.Listings == pending.beforeData then return false end
+				view.PageIndex = math.max(1, math.min(state.page, math.max(1, math.ceil(#(view.Listings or {}) / #view:GetRowButtons()))))
+				view.SelectedIndex = 0
+				for index, listing in ipairs(view.Listings or {}) do
+					if listing.listingId == state.listingId then view.SelectedIndex = index break end
+				end
+				view:Render()
+				return true
+			end }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table LeagueEntryAdapter()
+		-- League entry restores the still-available members, rival and auto-progress choice.
+		local history = _UIScreenHistoryStateLogic
+		return {
+			capture = function()
+				local view = _LeagueEntryUILogic
+				if view.PendingActionId ~= "" then return nil end
+				return {members = history:Copy(view.Selected), rival = view.RivalIndex,
+					detail = view.SelectedDetailCharacterId, automatic = view.AutoProgress}, nil
+			end,
+			open = function(state, pending)
+				pending.beforeData = _LeagueEntryUILogic.League
+				return { action = "OPEN_LEAGUE_ENTRY", payload = "" }
+			end,
+			apply = function(state, pending)
+				local view = _LeagueEntryUILogic
+				if view.League == pending.beforeData then return false end
+				view.Selected = {}
+				for _, id in ipairs(state.members) do
+					local candidate = view:FindCandidate(id)
+					if candidate ~= nil and candidate.available == true then table.insert(view.Selected, id) end
+				end
+				view.SelectedDetailCharacterId = state.detail
+				view.AutoProgress = state.automatic
+				view.RivalIndex = math.max(1, math.min(state.rival, math.max(1, #(view.Rivals or {}))))
+				view:RenderSelection()
+				view:RenderRival()
+				view:RenderAutoProgress()
+				return true
+			end }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table LifecycleAdapter()
+		-- Facility lifecycle restores the selected character.
+		return {
+			capture = function()
+				return {character = _FacilityManagementUILogic.SelectedCharacterId, index = _FacilityManagementUILogic.SelectedIndex}, nil
+			end,
+			open = function(state, pending)
+				pending.beforeData = _FacilityManagementUILogic.Snapshot
+				return { action = "OPEN_LIFECYCLE", payload = "" }
+			end,
+			apply = function(state, pending)
+				local view = _FacilityManagementUILogic
+				if view.Snapshot == pending.beforeData then return false end
+				view.SelectedCharacterId = state.character
+				view.SelectedIndex = state.index
+				view:Render()
+				return true
+			end }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table LeagueSettlementAdapter(string screen)
+		-- League settlement screens re-open from their cached settlement payload.
+		return {
+			capture = function()
+				if screen == "LEAGUE_MATCH_SETTLEMENT" then
+					return {settlement = _LeagueMatchSettlementUILogic.CachedSettlement}, nil
+				end
+				return {settlement = _LeagueStandingsTransitionUILogic.CachedSettlement}, nil
+			end,
+			open = function(state, pending)
+				return { action = "OPEN_" .. screen, payload = _HttpService:JSONEncode(state) }
+			end }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table OperationsAdminAdapter()
+		-- The operator workspace restores its page after server authorization completes.
+		return {
+			capture = function()
+				local view = _OperatorWorkspaceUILogic
+				if view.PageId == "OPERATION_RESULT" and (view._T.formRequest or "") ~= "" then return nil end
+				local state = view:CaptureState()
+				return state, "OPERATIONS_ADMIN:" .. tostring(state.pageId) .. ":" .. tostring(state.profile) .. ":" .. tostring(state.section)
+			end,
+			open = function(state, pending)
+				if pending.sameScreen then return nil end
+				return { action = "OPEN_OPERATIONS_ADMIN", payload = "" }
+			end,
+			apply = function(state, pending)
+				if _UIScreenStateLogic.CurrentScreen ~= "OPERATIONS_ADMIN" then return false end
+				-- Enter initializes the workspace after server authorization; restore after it completes.
+				local view = _OperationsAdminUILogic
+				if view.AuthorizationRequestId ~= "" or not isvalid(view.ScreenRoot) or not view.ScreenRoot.Enable then return false end
+				_OperatorWorkspaceUILogic:RestorePageState(state)
+				return true
+			end }
+	end
+
+end

@@ -4,6 +4,14 @@ script UISafeContentLayoutLogic extends Logic
 	property table Profiles = nil
 	property table Geometry = nil
 	property number Elapsed = 0
+	property table Ports = nil
+
+	@ExecSpace("ClientOnly")
+	method void RegisterSafeContentPort(string key, any callback)
+		-- "dispatchMemberRecycler" returns the dispatch roster recycler; installed by the UI composition root.
+		if self.Ports == nil then self.Ports = {} end
+		self.Ports[key] = callback
+	end
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -18,19 +26,17 @@ script UISafeContentLayoutLogic extends Logic
 			{screen="LIFECYCLE",group="FacilityManagementUI",root="ScreenRoot/Window",width=1480,names="Clinic|FacilityPanel|JobPanel"},
 			{screen="LEAGUE_ENTRY",group="LeagueEntryUI",root="ScreenRoot/Window",width=1740,names="ContentRoot"},
 			{screen="LEAGUE_MATCH_SETTLEMENT",group="LeagueMatchSettlementUI",root="ScreenRoot/Window",width=1640,names="MatchPanel|PlayerSummary|NextButton"},
-			{screen="LEAGUE_STANDINGS_TRANSITION",group="LeagueStandingsTransitionUI",root="ScreenRoot/Window",width=1620,names="StandingsPanel|ActionButton|StatusText"},
+			{screen="LEAGUE_STANDINGS_TRANSITION",group="LeagueStandingsTransitionUI",root="ScreenRoot/Window",width=1620,names="StandingsPanel|ActionButton|StatusText|SeasonRewardStrip"},
 			{screen="MANUAL_DUNGEON|AUTO_REPLAY|MINIGAME_TEST_RUN",group="ManualExplorationUI",root="ScreenRoot/Window",width=1872,names="MapPanel|Journal|InventoryRoot|CommandPanel|HeaderStatus|AbandonButton|RuleCodexButton|AutoProgress"},
 			{screen="APPEARANCE",group="CharacterDetailUI",root="ScreenRoot/Window",width=1840,names="AppearanceLayout"},
-			{screen="SQUAD",group="ExpeditionPresentationUI",root="SafeArea/SquadScreen",width=1840,names="Window"},
 			{screen="RESULT",group="ExpeditionPresentationUI",root="SafeArea/ResultScreen",width=920,names="Header|RewardPanel|ResultClaimButton"}
 		}
 	end
 
 	@ExecSpace("ClientOnly")
-	method void PrepareCurrent()
+	method void PrepareCurrent(string screen)
 		-- Route preparation can invoke this while the transition still owns input and opacity.
 		if self.Profiles == nil then return end
-		local screen = _UILargeScreenLayoutLogic:GetLayoutScreen()
 		for _, profile in ipairs(self.Profiles) do
 			local active = false
 			for name in string.gmatch(profile.screen,"[^|]+") do if name == screen then active = true end end
@@ -116,7 +122,7 @@ script UISafeContentLayoutLogic extends Logic
 		if name == "GraphHost" then return end
 		if name == "MemberScroll" then
 			-- The recycler owns pooled card positions and sizes; never stretch its live cells.
-			local recycler = _ExpeditionDispatchUILogic.MemberRecycler
+			local recycler = (self.Ports or {}).dispatchMemberRecycler ~= nil and self.Ports.dispatchMemberRecycler() or nil
 			if recycler ~= nil and isvalid(recycler.Item) and isvalid(recycler.ViewPort) then
 				local columns = math.min(3,math.max(1,math.floor((t.RectSize.x-recycler.Padding.x-recycler.Padding.z+recycler.Spacing.x)
 					/math.max(1,recycler.Item.UITransformComponent.RectSize.x+recycler.Spacing.x))))

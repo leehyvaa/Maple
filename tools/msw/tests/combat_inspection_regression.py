@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).parent))
+sys.path.insert(0, str(Path(__file__).parent / "exploration"))
 from mlua_test_harness import create_harness
 import monster_skill_v2_effect_regression as effects
 import boss_skill_expansion_regression as bosses
@@ -113,6 +114,7 @@ class InspectionClient(unittest.TestCase):
             _UIScreenStateLogic={CurrentLayer='BASE',CurrentScreen='NODE'}
             _UITransitionStatusLogic={IsIdle=function() return true end}
             _SkillLoadoutUILogic={IsOpen=false}
+            _SkillLoadoutViewStateLogic={IsOpen=function() return _SkillLoadoutUILogic.IsOpen end}
             _PlacementCombatPresenterLogic={}
             p=_CombatInspectionPresenterLogic;p.Active=true
             function p:Find() return nil end

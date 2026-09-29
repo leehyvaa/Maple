@@ -1,6 +1,14 @@
 @Logic
 script OperatorRestrictionLogic extends Logic
 
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Cache validated operational limits before processing operator requests.
+		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
+
 	property string StorageName = "DE_GAMEPLAY_RESTRICTIONS_V1"
 	property table Cache = {}
 	property table Scopes = {
@@ -33,7 +41,7 @@ script OperatorRestrictionLogic extends Logic
 		if cached==nil or cached.expires<_UtilLogic.ElapsedSeconds then
 			local loaded=self:Load(profileCode)
 			if not loaded.ok then return loaded.code end
-			cached={data=loaded.data,expires=_UtilLogic.ElapsedSeconds+30} self.Cache[profileCode]=cached
+			cached={data=loaded.data,expires=_UtilLogic.ElapsedSeconds+self:GetPolicy().OPS_RESTRICTION_CACHE_SECONDS} self.Cache[profileCode]=cached
 		end
 		local rule=cached.data.rules[scope]
 		if type(rule)=="table" and type(rule.untilUtcMs)=="number" and rule.untilUtcMs>_UtcSchedulePolicyLogic:NowUtcMs() then return "GAMEPLAY_RESTRICTED" end
@@ -56,7 +64,7 @@ script OperatorRestrictionLogic extends Logic
 		if not ({MARKET=true,SHOP=true,EQUIPMENT=true})[scope] then return {ok=false,code="INVALID_INPUT"} end
 		local hours=tonumber(tokens[4])
 		local reason=tokens[5] or ""
-		if hours==nil or hours<0 or hours>720 or #reason<8 or #reason>180 then return {ok=false,code="REASON_AND_EXPIRY_REQUIRED"} end
+		if hours==nil or hours<0 or hours>self:GetPolicy().OPS_RESTRICTION_MAX_HOURS or #reason<self:GetPolicy().OPS_PRIVILEGED_REASON_MIN or #reason>self:GetPolicy().OPS_REASON_MAX then return {ok=false,code="REASON_AND_EXPIRY_REQUIRED"} end
 		if not _OperatorAuthorizationLogic:HasCapability(userId,"GAMEPLAY_RESTRICT") then return {ok=false,code="CAPABILITY_FORBIDDEN"} end
 		-- First creation uses the same one-time initializer election as existing operational flags.
 		if loaded.raw=="" then
@@ -82,14 +90,14 @@ script OperatorRestrictionLogic extends Logic
 		local saved=_SharedStorageLogic:CompareAndSwap(self.StorageName,"policies:v1",loaded.raw,raw)
 		self.Cache[profile]=nil
 		return {ok=saved.ok,code=saved.ok and "OK" or saved.code,report={profileCode=profile,scope=scope,revision=loaded.data.revision,
-			untilUtcMs=loaded.data.rules[scope].untilUtcMs,propagationSeconds=30,platformAccountUnaffected=true}}
+			untilUtcMs=loaded.data.rules[scope].untilUtcMs,propagationSeconds=self:GetPolicy().OPS_RESTRICTION_CACHE_SECONDS,platformAccountUnaffected=true}}
 	end
 
 	@ExecSpace("ServerOnly")
 	method void OnUpdate(number delta)
 		-- Retain only recently used policy cache entries without enumerating account sessions.
 		self._T.age=(self._T.age or 0)+delta
-		if self._T.age<60 then return end
+		if self._T.age<self:GetPolicy().OPS_CLEANUP_SECONDS then return end
 		self._T.age=0
 		for profile,entry in pairs(self.Cache) do if entry.expires<_UtilLogic.ElapsedSeconds then self.Cache[profile]=nil end end
 	end

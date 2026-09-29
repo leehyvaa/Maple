@@ -2,7 +2,7 @@
 script UIScreenFocusPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
-	method void ApplyOwner(string screen, string rootPath)
+	method void ApplyOwner(string screen, string rootPath, boolean immediatePresentation)
 		-- Applies the registered focus policy for one owner. Unknown screens stay no-op.
 		if screen == "" or rootPath == "" then
 			return
@@ -19,7 +19,7 @@ script UIScreenFocusPresenterLogic extends Logic
 		end
 		-- The motion module owns the dim from here: it seals input, applies this policy's alpha to
 		-- the dim sprite, and fades the backdrop in instead of snapping it on.
-		if _UIScreenStateLogic.ImmediatePresentation then
+		if immediatePresentation then
 			_UIMotionLogic:Cancel(dimEntity)
 			local sprite = dimEntity.SpriteGUIRendererComponent
 			local color = sprite.Color

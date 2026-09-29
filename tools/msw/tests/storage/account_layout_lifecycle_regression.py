@@ -1,0 +1,144 @@
+"""Full authored bootstrap and save coordinator with explicit native storage ports."""
+import copy
+import json
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / 'tools/msw/probes'))
+from credit_connected_bootstrap_probe import bootstrap_case, load_once, plain
+
+
+class AccountLayoutFixture(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.initial = load_once(bootstrap_case())
+        assert cls.initial['requestReady'], cls.initial['terminalReason']
+        cls.stores = cls.initial['_stores']
+        cls.namespace = 'USER:host-connected-account'
+
+
+    def loaded(self, stores=None):
+        case = bootstrap_case(copy.deepcopy(self.stores if stores is None else stores))
+        result = load_once(case)
+        self.assertTrue(result['requestReady'], result['terminalReason'])
+        return case, result
+
+
+    def assert_logical_equal(self, left, right):
+        # RunHistory's existing row decoder may reorder object properties. Compare all values;
+        # separate physical-store assertions below still require unchanged stored bytes.
+        self.assertEqual({k: json.loads(v) for k, v in left.items()},
+                         {k: json.loads(v) for k, v in right.items()})
+
+
+    def legacy_stores(self):
+        stores = copy.deepcopy(self.stores)
+        stores[self.namespace].update(self.initial['_domains'])
+        return stores
+
+
+class AccountLayoutLifecycleRegression(AccountLayoutFixture):
+    def test_new_and_cold_load_keep_thirteen_domains_and_ten_physical_roots(self):
+        self.assertEqual(len(self.initial['persistedDomains']), 13)
+        self.assertEqual(len(self.initial['physicalDomainKeys']), 10)
+        _, cold = self.loaded()
+        self.assert_logical_equal(cold['_logical'], self.initial['_logical'])
+        self.assertEqual(cold['_stored'], self.initial['_stored'])
+        self.assertFalse(cold['dirtyAfterLogin'])
+
+
+    def test_selected_resources_never_save_unselected_dirty_core(self):
+        case, _ = self.loaded()
+        case.lua.execute('''
+            local core=owner:GetComponent('script.PlayerCoreDataComponent')
+            local before=coordinator._T.accountLayout.confirmed.PlayerCore
+            local changed=_HttpService:JSONDecode(core.PayloadJson)
+            changed.publicOwnerId='00000000-0000-0000-0000-999999999999'
+            core:RestorePayload(_HttpService:JSONEncode(changed))
+            coordinator:MarkDomainDirty('PlayerCore')
+            coordinator:MarkDomainDirty('Resources')
+            assert(coordinator:SaveAtomicKeysAndWait({'Resources'},'AUDIO_SETTINGS'))
+            assert(coordinator:IsDirty())
+            assert(coordinator.DomainGenerations.PlayerCore~=coordinator.SavedDomainGenerations.PlayerCore)
+            assert(coordinator.DomainGenerations.Resources==coordinator.SavedDomainGenerations.Resources)
+            local read=_SharedStorageLogic:ReadAccountInspectionKeys(owner.PlayerComponent.ProfileCode,{'Resources','PlayerCore'})
+            assert(read.ok)
+            assert(_HttpService:JSONDecode(read.values.PlayerCore).publicOwnerId==_HttpService:JSONDecode(before).publicOwnerId)
+        ''')
+
+
+    def test_partial_batch_acks_only_selected_logical_keys_and_latest_generation(self):
+        case, _ = self.loaded()
+        case.lua.execute('''
+            coordinator:MarkDomainDirty('PlayerCore');coordinator:MarkDomainDirty('QuestProgress')
+            local native=_DataStorageService.GetUserDataStorage
+            _DataStorageService.GetUserDataStorage=function(service,id)
+                local storage=native(service,id)
+                local write=storage.BatchSetAndWait
+                storage.BatchSetAndWait=function(self,values)
+                    assert(values.PlayerCore~=nil and values.QuestProgress~=nil)
+                    local code,keys=write(self,{PlayerCore=values.PlayerCore})
+                    assert(code==0)
+                    return 1000006,keys
+                end
+                return storage
+            end
+            assert(not coordinator:SaveDirtyAndWait('LAYOUT_PARTIAL_TEST'))
+            assert(manager.RequestReady and not manager.UnsafeSession)
+            assert(coordinator.DomainGenerations.PlayerCore==coordinator.SavedDomainGenerations.PlayerCore)
+            assert(coordinator.DomainGenerations.QuestProgress~=coordinator.SavedDomainGenerations.QuestProgress)
+            _DataStorageService.GetUserDataStorage=native
+            assert(coordinator:SaveDirtyAndWait('LAYOUT_PARTIAL_RETRY'))
+            coordinator:MarkDomainDirty('Resources')
+            _DataStorageService.GetUserDataStorage=function(service,id)
+                local storage=native(service,id)
+                local write=storage.BatchSetAndWait
+                storage.BatchSetAndWait=function(self,values)
+                    coordinator:MarkDomainDirty('Resources')
+                    return write(self,values)
+                end
+                return storage
+            end
+            assert(coordinator:SaveAtomicKeysAndWait({'Resources'},'AUDIO_SETTINGS'))
+            assert(coordinator:IsDirty(),'a newer generation must remain dirty after ACK')
+        ''')
+
+
+    def test_atomic_timeout_keeps_shadow_unconfirmed_and_blocks_further_saves(self):
+        case, _ = self.loaded()
+        case.lua.execute('''
+            local before=coordinator._T.accountLayout.confirmed.Resources
+            coordinator:MarkDomainDirty('Resources')
+            bootFailure={method='TransactSetByInfoAndWait',code=1000004,afterCommit=true}
+            assert(not coordinator:SaveAtomicKeysAndWait({'PlayerCore','Resources'},'LAYOUT_TIMEOUT'))
+            assert(manager.UnsafeSession and not manager.RequestReady)
+            assert(coordinator._T.accountLayout.confirmed.Resources==before)
+            local calls=#bootIo
+            assert(not coordinator:SaveAtomicKeysAndWait({'Resources'},'AUDIO_SETTINGS'))
+            assert(#bootIo==calls)
+        ''')
+
+
+    def test_recovery_copies_physical_bundles_and_validates_all_logical_domains(self):
+        case, _ = self.loaded()
+        case.lua.execute('''
+            local keys=_PersistenceDomainRegistryLogic:GetStorageKeys()
+            local values=bootStores['USER:'..owner.PlayerComponent.ProfileCode]
+            local layout=_PersistenceAccountLayoutLogic:Expand(values,keys)
+            assert(layout.ok and #layout.roots==10)
+            local storage=_SharedStorageLogic:GetUserStorage(owner)
+            local preserved=_PersistenceRecoveryLogic:Preserve({storage=storage,originalPayloads=values},layout.roots)
+            assert(preserved.ok,preserved.code)
+            local raw=values['recovery:'.._PersistenceRecoveryLogic.ReleaseId]
+            local manifest=_HttpService:JSONDecode(raw)
+            assert(#manifest.roots==10)
+            local read=_PersistenceRecoveryLogic:ReadSnapshot({storage=storage},manifest)
+            assert(read.ok,read.code)
+            for _,key in ipairs(layout.roots) do assert(read.values[key]==values[key]) end
+        ''')
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

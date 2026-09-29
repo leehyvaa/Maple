@@ -26,7 +26,7 @@ class PromotionPersonalityPopupTests(unittest.TestCase):
             "function(self,event)\n" + handler.group(1) + "\nend")
         self.h.load_class("CharacterPersonalityDisplaySupportLogic", {
             "NormalizePersonalityTag", "PersonalityNameFromSnapshot", "PersonalityDescriptionFromSnapshot",
-            "FormatPersonalityModifiersFromSnapshot",
+            "FormatPersonalityModifiersFromSnapshot", "CodeMessage",
         })
         self.lua.execute('''
             p = _PromotionPersonalityUILogic
@@ -308,7 +308,7 @@ class PromotionPersonalityPopupTests(unittest.TestCase):
         ''')
 
     def test_claim_is_tracked_before_synchronous_response(self):
-        self.h.load_class("ExpeditionMaintenanceActionControllerLogic", {"RequestPromotionOperation"})
+        self.h.load_class("ExpeditionMaintenanceActionControllerLogic", {"RequestPromotionOperation", "Install", "GetContext"})
         self.lua.execute("savedMaintenance=_ExpeditionMaintenanceUILogic")
         self.h.load_class("ExpeditionMaintenanceUILogic", {"TrackPromotionClaim"})
         self.lua.execute("for k,v in pairs(savedMaintenance) do _ExpeditionMaintenanceUILogic[k]=v end")
@@ -317,7 +317,15 @@ class PromotionPersonalityPopupTests(unittest.TestCase):
                 assert(job=="job-A" and p.CharacterId=="A" and p.ClaimRequestId==id)
                 p:HandleClaimResult({ok=true,clientActionId=id})
             end}
-            _ExpeditionMaintenanceActionControllerLogic:RequestPromotionOperation(_ExpeditionMaintenanceUILogic,"A","CLAIM","job-A")
+            -- The facade installs a context whose bridge and claim tracker forward to the view.
+            local ctx = {
+                GetBridge = function() return _ExpeditionMaintenanceUILogic.Bridge end,
+                TrackPromotionClaim = function(characterId, requestId)
+                    return _ExpeditionMaintenanceUILogic:TrackPromotionClaim(characterId, requestId)
+                end,
+            }
+            _ExpeditionMaintenanceActionControllerLogic:Install("default", ctx)
+            _ExpeditionMaintenanceActionControllerLogic:RequestPromotionOperation("default","A","CLAIM","job-A")
             assert(p.PopupRoot.Enable and #requests==1)
         ''')
 

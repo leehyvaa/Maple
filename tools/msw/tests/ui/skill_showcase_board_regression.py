@@ -19,9 +19,10 @@ class ShowcaseBoard(unittest.TestCase):
             ui.Label=function(self,path,value) labels[path]=value end
             ui.Actor={entity=entity()}; ui.Target={entity=entity()}
             _UILogic={SetSiblingIndex=function() end,ScreenToLocalUIPosition=function(self,p) return p end}
-            _PlacementCombatPresenterLogic={ReleasePassiveEffects=function() end,ResetSkillEffect=function() calls.reset=calls.reset+1 end,
+            _PlacementCombatEffectsPresenterLogic={ReleasePassiveEffects=function() end,ResetSkillEffect=function() calls.reset=calls.reset+1 end,
                 ReleaseMotion=function() end,UpdateSkillProjectile=function() end,UpdatePassiveEffects=function() end}
             _AvatarMotionPresenterLogic={PlayBodyActionState=function() end}
+            _PresentationCopyCatalogLogic={Text=function(self,key) return key end}
             MapleAvatarBodyActionState={Stand=0}
             ui:ResetPlacement()
         ''')

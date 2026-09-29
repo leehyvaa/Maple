@@ -26,10 +26,15 @@ SELECTIONS = {
     "SettlementRewardSupportLogic": {"SupportApplyCurrentStage", "SupportUpdateHistory", "BuildHistorySummary", "SupportGrantInventory", "SupportGrantInventoryData", "SupportResolveBossMaterialPityOnce", "SupportMarkFirstNormalEscapeEligibilityOnce"},
     "SettlementRewardPolicyLogic": {"GetExplorationParty", "FinishStage", "AddFact", "HasBlockedSkillChoice", "Contains", "BuildBossMaterialPityContext", "NormalizeProgressionGrade"},
     "ExplorationRunQueryLogic": {"IsPlayerTerminalForSettlement"},
-    "RunHistoryComponent": {"GetData", "RestorePayload", "ReplaceData", "CreateWorkingCopy"},
+    "RunHistoryComponent": {"GetData", "RestorePayload", "ReplaceData", "BuildBoundedPayload", "CreateWorkingCopy"},
+    "OperatorRestrictionLogic": {"Check"},
     "PlayerSaveCoordinatorComponent": {"RunAccountOperation"},
-    "ManualExplorationProjectionPolicyLogic": {"ProjectClientManual"},
-    "ExpeditionPresentationSupportLogic": {"RegisterView", "GetRegisteredView", "SupportApplyExpeditionRequestEnvelope"},
+    "PlayerRunStateClientProjectionSupportLogic": {"ProjectClientManual"},
+    "ManualExplorationProjectionPolicyLogic": {"ProjectClientCombatDefeat"},
+    "ExpeditionPresentationSupportLogic": {"SupportApplyExpeditionRequestEnvelope"},
+    "ExpeditionPresentationViewRegistryLogic": {"RegisterView", "GetRegisteredView"},
+    "UIPresentationBridgeSupportLogic": {"Publish", "RememberSnapshot", "DecodeObject"},
+    "ManualRewardSummaryHandoffLogic": {"StageFinalSettlement"},
     "ExpeditionPresentationUILogic": {"OnResultClaim"}, "RunHistoryPresenterLogic": {"SetEntries"},
     "PlayerClientSnapshotProjectorLogic": {"CopyValue", "BuildRunHistoryJson"},
     "LiveAutoExplorationApplicationLogic": {"BuildRun"},
@@ -57,8 +62,8 @@ _PlayerResourceSupportLogic.SupportAddWalletOnce=function() return {ok=true} end
 _PlayerResourceSupportLogic.SupportAddGoldOnce=function() return {ok=true} end
 _EquipmentCatalogLogic={Get=function(_,id) return id=='fixture-equipment' and {templateId=id} or nil end,
  BuildInventoryItem=function(_,id,template) return {itemInstanceId=id,templateId=template,kind='EQUIPMENT'} end}
-_ManualExplorationProjectionPolicyLogic.BuildClientPartyProjection=function() return {schemaVersion=1} end
-_ManualExplorationProjectionPolicyLogic.BuildClientGraphProjection=function() return {graph={schemaVersion=1}} end
+_PlayerRunStateClientProjectionSupportLogic.BuildClientPartyProjection=function() return {schemaVersion=1} end
+_PlayerRunStateClientProjectionSupportLogic.BuildClientGraphProjection=function() return {graph={schemaVersion=1}} end
 _ManualExplorationProjectionPolicyLogic.ProjectClientCombatDefeat=function() return {schemaVersion=1} end
 _ExplorationRunQueryLogic.BuildAvailableMoves=function() return {} end
 _PlayerRunStateClientProjectionSupportLogic.ProjectClientNodeStates=function() return {schemaVersion=1} end
@@ -115,7 +120,8 @@ end
 components['script.PlayerSaveCoordinatorComponent']=coordinator
 manager.RequestReady=true;manager.LoadAttempt=1
 manager.BlockUnsafeSaves=function(self,reason) blocked=blocked+1;self.RequestReady=false;blockReason=reason end
-local domainKeys={'ActiveRun','Resources','Inventory','Characters','RunHistory','GameplayFactOutbox','PlayerCore'}
+	local domainKeys={'ActiveRun','Resources','Inventory','Characters','RunHistory','GameplayFactOutbox',
+	 'QuestProgress','AchievementProgress','PlayerCore'}
 durable={}
 function checkpointDomains()
  for _,key in ipairs(domainKeys) do durable[key]=components[_PersistenceDomainRegistryLogic:GetDescriptor(key).componentType].PayloadJson end
@@ -142,22 +148,24 @@ view=setmetatable({SettlementShown=false,LeagueSettlementFlowOwnsResult=false,Cu
  GetBridge=function() return bridge end,PlayClick=function() end,
  SetUiState=function(self,state,code) self.uiState=state;self.errorCode=code end,
  ApplyResourceHud=function() end}, {__index=_ExpeditionPresentationUILogic})
-_ExpeditionPresentationSupportLogic.RegisteredViews={}
-_ExpeditionPresentationSupportLogic:RegisterView('claim-check',view)
+_ExpeditionPresentationViewRegistryLogic.RegisteredViews={}
+_ExpeditionPresentationViewRegistryLogic:RegisterView('claim-check',view)
 _PostSettlementGrowthQueueLogic={Active=false,BeginWithSnapshotWithOptions=function() growthCalls=growthCalls+1 end,
  BeginWithLoadWithOptions=function() growthCalls=growthCalls+1 end}
 _SupportDiagnosticLogic={BeginRequest=function(_,action,id) return id end}
-_ManualRewardSummaryHandoffLogic={}
-_RewardSummaryUILogic={}
+_ManualRewardSummaryHandoffLogic.PendingFinalSettlement=nil
 _UIScreenStateLogic={Navigate=function() end}
 _UIPresentationEventBusLogic={DecodeObject=function(_,raw) return _HttpService:JSONDecode(raw) end,
  Publish=function(_,topic,op,raw)
   assert(topic=='REQUEST_RESULT' and op=='ClaimResult')
   local envelope=_HttpService:JSONDecode(raw);table.insert(responses,envelope)
   _ExpeditionPresentationSupportLogic:SupportApplyExpeditionRequestEnvelope('claim-check',op,envelope)
-  local pending=_RewardSummaryUILogic.PendingFinalSettlement
-  if pending then _RewardSummaryUILogic.PendingFinalSettlement=nil;pending.onCompleted() end
+  local pending=_ManualRewardSummaryHandoffLogic.PendingFinalSettlement
+  if pending then _ManualRewardSummaryHandoffLogic.PendingFinalSettlement=nil;pending.onCompleted() end
  end}
+_UIPresentationBridgeSupportLogic.Publish=function(_,topic,op,raw)
+ _UIPresentationEventBusLogic:Publish(topic,op,raw)
+end
 function sendClaim(reuseId)
  -- Defer generated RPC dispatch until OnResultClaim returns, as with asynchronous transport.
  view.SettlementShown=false
@@ -198,15 +206,19 @@ function assertFlags(available,hasHistory)
 end
 function assertReply(envelope,ok,code)
  assert(envelope and envelope.ok==ok and envelope.code==code,
-  'reply='..tostring(envelope and envelope.code)..' exception='..observedException)
+ 'reply='..tostring(envelope and envelope.code)..' exception='..observedException)
  local result=_HttpService:JSONDecode(envelope.payloadJson)
- assert(result.ok==ok and result.code==code)
+ assert(result.ok==ok and result.code==code,
+  'payload result='..tostring(result.code)..' ok='..tostring(result.ok))
  if not ok then
-  assert(view.uiState=='ERROR' and not view.SettlementShown)
-  assert(result.snapshot==nil and result.cargo==nil)
+  assert(view.uiState=='ERROR' and not view.SettlementShown,
+   'failure view state='..tostring(view.uiState)..' shown='..tostring(view.SettlementShown))
+  assert(result.snapshot==nil and result.cargo==nil,'failure exposed snapshot/cargo')
  else
-  assert(view.SettlementShown and view.uiState=='CONTENT')
-  assert(result.run.manual.replayAvailable==nil and result.run.manual.replayStorageKey==nil)
+  assert(view.uiState=='CONTENT',
+   'success view state='..tostring(view.uiState)..' shown='..tostring(view.SettlementShown))
+  assert(result.run.manual.replayAvailable==nil and result.run.manual.replayStorageKey==nil,
+   'public result exposed replay storage metadata')
  end
  return result
 end

@@ -1,6 +1,18 @@
 @Logic
 script ManualExplorationNodeDomainLogic extends Logic
 
+	property table Tuning = nil
+
+	@ExecSpace("ServerOnly")
+	method table GetTuning()
+		-- Cache validated exploration policy values for subsequent run decisions.
+		if self.Tuning ~= nil then return self.Tuning end
+		self.Tuning = {
+			ruinsChance = _ExplorationRuleCatalogLogic:GetInteger("RUINS_FARMING_ENCOUNTER_CHANCE_PERCENT")
+		}
+		return self.Tuning
+	end
+
 	@ExecSpace("ServerOnly")
 	method string HandleNode(table runIn, table partyIn)
 		-- Immediate node-function entry shared by NPCs, AUTO, the right-side USE_NODE button, and
@@ -47,6 +59,9 @@ script ManualExplorationNodeDomainLogic extends Logic
 		local hiddenStop = node.eroded == true and "" or self:SupportHandleHiddenBossNode(run, party, node)
 		if hiddenStop ~= "" then
 			return hiddenStop
+		end
+		if node.nodeType == "ALTAR" then
+			return _HiddenBossAltarDomainLogic:OpenAltar(run, party, node)
 		end
 		if node.encounterId == nil or node.encounterId == "" then
 			return "NONE"
@@ -120,6 +135,21 @@ script ManualExplorationNodeDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string SupportHandleDimensionalBossNode(table run, table party, table node)
+		if run ~= nil and run.rules ~= nil and run.rules.bossCombatMode == "SHARED_INCREMENTAL_V1"
+			and _SharedBossEncounterDomainLogic ~= nil then
+			local dimensional = run.environment ~= nil and run.environment.dimensionalBoss or nil
+			if dimensional == nil or dimensional.active ~= true or dimensional.nodeId ~= node.nodeId then
+				return ""
+			end
+			if dimensional.defeated == true then return "NODE_CONSUMED" end
+			local joined = _SharedBossEncounterDomainLogic:TryJoinFromLegacy(run, party, "DIMENSIONAL", {})
+			if joined.joined == true then
+				party.pendingNodeBattle = nil
+				return "BOSS_SESSION_WAITING"
+			end
+			if joined.code == "BOSS_NODE_CONGESTED" then return "BOSS_NODE_CONGESTED" end
+			return ""
+		end
 		local dimensional = run.environment ~= nil and run.environment.dimensionalBoss or nil
 		if dimensional == nil or dimensional.active ~= true
 			or dimensional.nodeId ~= node.nodeId or dimensional.encounterState == "ENGAGED" then
@@ -138,6 +168,23 @@ script ManualExplorationNodeDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string SupportHandleHiddenBossNode(table run, table party, table node)
+		if run ~= nil and run.rules ~= nil and run.rules.bossCombatMode == "SHARED_INCREMENTAL_V1"
+			and _SharedBossEncounterDomainLogic ~= nil then
+			local hidden = run.environment ~= nil and run.environment.hiddenBoss or nil
+			if hidden ~= nil and hidden.nodeId == node.nodeId and hidden.defeated == true then
+				return "NODE_CONSUMED"
+			end
+			if hidden == nil or hidden.active ~= true or hidden.nodeId ~= node.nodeId then
+				return ""
+			end
+			local joined = _SharedBossEncounterDomainLogic:TryJoinFromLegacy(run, party, "HIDDEN", {})
+			if joined.joined == true then
+				party.pendingNodeBattle = nil
+				return "BOSS_SESSION_WAITING"
+			end
+			if joined.code == "BOSS_NODE_CONGESTED" then return "BOSS_NODE_CONGESTED" end
+			return ""
+		end
 		local hidden = run.environment.hiddenBoss
 		if hidden ~= nil and hidden.nodeId == node.nodeId and hidden.defeated == true then
 			return "NODE_CONSUMED"
@@ -174,7 +221,7 @@ script ManualExplorationNodeDomainLogic extends Logic
 		if siteKind == "SEALED_CHEST" then
 			local roll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed,
 				"RUINS_ENCOUNTER:" .. node.nodeId .. ":" .. party.partyId .. ":" .. tostring(run.turn) .. ":" .. tostring(party.commandIndex or 0)) % 100
-			if roll < 30 then
+			if roll < self:GetTuning().ruinsChance then
 				local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 				party.pendingNodeBattle = {
 					nodeId = node.nodeId,
@@ -297,6 +344,10 @@ script ManualExplorationNodeDomainLogic extends Logic
 					- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CONGESTION_SUPPLY_LOSS")))
 				return "BOSS_NODE_CONGESTED"
 			end
+			if run.rules ~= nil and run.rules.bossCombatMode == "SHARED_INCREMENTAL_V1" then
+				party.pendingNodeBattle = nil
+				return "BOSS_SESSION_WAITING"
+			end
 			local bossEntry = run.environment.bossSession.participants[party.partyId]
 			if bossEntry ~= nil and bossEntry.battleResolved == true then
 				return "BOSS_SESSION_WAITING"
@@ -407,9 +458,13 @@ script ManualExplorationNodeDomainLogic extends Logic
 			end
 			if pending.eroded ~= true and (pending.encounterKind == "MONSTER" or pending.encounterKind == "NORMAL"
 				or pending.encounterKind == "ELITE") then
-				local itemBundle = _ManualRewardSummaryDomainLogic:BuildBattleResourceBundle(
-					party.lastBattleRewardBp, false)
-				_ManualRewardSummaryDomainLogic:AddRecoveredResources(party, itemBundle.resources)
+				local manaKey = (pending.battleKey ~= nil and pending.battleKey ~= "") and pending.battleKey
+					or (tostring(pending.nodeId) .. ":" .. tostring(run.turn) .. ":" .. tostring(party.partyId))
+				if _ManualRewardSummaryDomainLogic:RollBattleManaDrop(run, manaKey) then
+					local itemBundle = _ManualRewardSummaryDomainLogic:BuildBattleResourceBundle(
+						party.lastBattleRewardBp, false)
+					_ManualRewardSummaryDomainLogic:AddRecoveredResources(party, itemBundle.resources)
+				end
 			end
 			if pending.encounterKind == "BOSS" then
 				run.environment.bossHp = 0

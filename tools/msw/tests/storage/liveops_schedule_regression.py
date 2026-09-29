@@ -14,16 +14,18 @@ class ScheduleTests(unittest.TestCase):
         self.h.load_class('UtcSchedulePolicyLogic', {'ResolveStatus', 'IsValidWindow'})
         self.h.load_class('LiveOpsEventLogic')
         self.h.load_class('GMMessageScheduleLogic')
+        self.h.load_class('GMMessagePublishLogic')
         self.lua.execute('''
             now=0; ready=true; enabled=true; sent={}
             table.clear=function(t)for k in pairs(t)do t[k]=nil end end
             _UtcSchedulePolicyLogic.NowUtcMs=function()return now end
             Environment={IsPublishedPlay=function()return false end}
-            _LiveOpsCatalogLogic={Revision=1,Events={},Messages={},EnsureLoaded=function()return ready end}
+            _LiveOpsRuntimeCatalogSupportLogic={Revision=1,Events={},Messages={},EnsureLoaded=function()return ready end}
             _OperationalFlagLogic={IsFeatureEnabled=function()return enabled end}
-            _GMMessageBannerUILogic={Show=function(_,id,message,seconds)
-                table.insert(sent,{id=id,message=message,seconds=seconds,at=now}) end}
-            events=_LiveOpsEventLogic; messages=_GMMessageScheduleLogic; catalog=_LiveOpsCatalogLogic
+            _UIPresentationEventBusLogic={Publish=function(_,topic,action,raw)
+                local d=_HttpService:JSONDecode(raw)
+                table.insert(sent,{id=d.messageId,message=d.message,seconds=d.showSeconds,at=now}) end}
+            events=_LiveOpsEventLogic; messages=_GMMessageScheduleLogic; catalog=_LiveOpsRuntimeCatalogSupportLogic
             function event(id)
                 catalog.Events[id]={enabled=true,previewUtcMs=1000,startUtcMs=2000,endUtcMs=3000,closeUtcMs=4000,
                     titleKey='title',descriptionKey='description',ctaAction='OPEN_MAILBOX'}

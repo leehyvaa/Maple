@@ -150,16 +150,16 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 
 자동 탐험은 시작 요청에서 고정 snapshot과 RUNNING Job을 저장한다. 인증된 RequestManualCommand에 AUTO_LOAD·AUTO_STEP·AUTO_ACK_REPLAY·AUTO_TAKEOVER를 보내 저장된 작업을 진행한다. CLAIMABLE 수령은 완료된 체크포인트만 정산한다. 신규 Job에는 예약 완료 시각 `completeAtUtcMs`가 없으며 현실 시간 대기 상품이 아니다. 결과와 정산 가능 여부는 서버가 확정한다.
 
-이 명령은 `runId` 자리에 서버 job ID, `argument`에 `{squadId, battleId}` JSON, 기존 `expectedVersion`·`clientActionId`를 전달한다. `battleId`는 재생 확인 대상이며 그 외에는 빈 문자열을 사용한다. 서버는 소유자·작업·소대·버전과 전투 ID를 검증하고, 클라이언트가 보낸 HP·보상·시드·저장 참조를 진행 근거로 사용하지 않는다. `AUTO_LOAD`는 저장된 상태를 조회하며, 인계 응답이 유실되어도 같은 ID의 수동 Run으로 복구한다. `AUTO_STEP`은 미확인 전투·종료 상태·서버의 다음 행동 허용 시각 이전에는 진행하지 않는다. `AUTO_TAKEOVER`는 미확인 전투가 있으면 예약하고, 확인 완료 후 미종료 탐험만 인계한다. 수동 전투 ACK도 저장된 대기 표시만 해제하며 피해·화물을 재적용하지 않는다.
+이 명령은 `runId` 자리에 서버 job ID, `argument`에 `{squadId, battleId}` JSON, 기존 `expectedVersion`·`clientActionId`를 전달한다. `battleId`는 재생 확인 대상이며 그 외에는 빈 문자열을 사용한다. 서버는 소유자·작업·소대·버전과 전투 ID를 검증하고, 클라이언트가 보낸 HP·보상·시드·저장 참조를 진행 근거로 사용하지 않는다. `AUTO_LOAD`는 서버 메모리의 현재 상태 또는 저장본에서 복원한 상태를 조회하며, 인계 응답이 유실되어도 같은 ID의 수동 Run으로 복구한다. `AUTO_STEP`은 미확인 전투·종료 상태·서버의 다음 행동 허용 시각 이전에는 진행하지 않는다. 일반 진행은 메모리에 반영하고 주기 저장하며, 종료·수동 인계·계정 정산은 즉시 저장한다. `AUTO_TAKEOVER`는 미확인 전투가 있으면 예약하고, 확인 완료 후 미종료 탐험만 인계한다. 수동 전투 ACK도 서버의 대기 표시만 해제하며 피해·화물을 재적용하지 않는다.
 
 ### 5.4 대원·시설·성장
 
 - 스카우트, 치료, 승급, 은퇴 작업
 - 치료소 슬롯 지정은 기존 `RequestStartLifecycleJob(bridge, kind, characterId, clientActionId)`을 사용한다. `kind=HEAL_HEAVY:1`처럼 1~5 자리 번호를 전달하며, 접미사 없는 기존 요청은 첫 빈 슬롯을 선택한다. 서버가 부상·대원 점유·비용을 재검사하고 전체 만석은 `CLINIC_FULL`, 지정 슬롯 점유는 `CLINIC_SLOT_OCCUPIED`로 거절한다. 수령·취소는 선택 슬롯의 `jobId`로 기존 `RequestClaimLifecycleJob`·`RequestCancelLifecycleJob`을 호출한다.
 - 각 시설 업그레이드는 `RequestUpgradeLifecycleFacility(bridge, facility, clientActionId)`의 `facility=scout/clinic`을 사용한다. 팝업 비용은 서버 `facilityRules.facilityUpgrades[facility][현재 레벨 문자열]`, 치료 무료 등록·기간은 `clinicRules[레벨 문자열].heavy`, 즉시완료 견적은 작업의 `instantGoldCost`를 표시한다. 서버가 비용·레벨·저장 성공을 확정한다.
-- 성장 선호는 스카우트 화면에서 `RequestSetScoutPreference`로 변경한다. `RequestAcceleratePromotionJob`의 진입점은 호환용으로 남지만 Application은 `FEATURE_DISABLED`를 반환하고 가속권을 소비하지 않는다. 교관 해제 API는 남아 있으나 치료소에는 해당 버튼이 없다.
+- 성장 선호는 스카우트 화면에서 `RequestSetScoutPreference`로 변경한다. `RequestAcceleratePromotionJob`은 RUNNING 승급에 승급 즉시완료권 1장을 소비해 완료 시각을 당기고 PendingJobs·Resources를 한 번에 원자 저장한다(보유 부족 시 무차감 거절). 교관 해제 API는 남아 있으나 치료소에는 해당 버튼이 없다.
 - 승급 성격 선택: `RequestResolvePromotionChoice(characterId, decision, clientActionId)`로 승급 완료 후 추첨된 성격 후보에 대해 기존 성격 유지(`KEEP`) 또는 새 성격 적용(`APPLY`)을 확정한다. 팝업은 `PromotionPersonalityPopup`이 소유한다.
-- 보유 스킬 조회 및 슬롯 변경: `OPEN_CHARACTER_SKILLS` 화면 라우트로 `SkillLoadoutUI`를 열고, 일반 슬롯 스킬석 장착은 `RequestUseSkillStone(characterId, skillId, targetSlot, clientActionId)`을 호출한다.
+- 보유 스킬 조회 및 슬롯 변경: `OPEN_CHARACTER_SKILLS` 화면 라우트로 `SkillLoadoutUI`를 열고, 일반 슬롯 스킬석 장착은 `RequestUseSkillStone(characterId, skillId, targetSlot, clientActionId)`을 호출한다. 정비하기 대원 상세의 고유 슬롯 교체(무료)는 `RequestEquipUniqueSkill(characterId, skillId, clientActionId)`을 호출하며, 전투 준비 화면의 고유 슬롯은 조회만 가능하다.
 - Maker 전용 스킬 시연실: `OPEN_SKILL_SHOWCASE` 라우트로 `SkillShowcaseUI`를 연다.
 - 방출 견적과 방출 확정
 - 이름·외형·성격·교관 성향 변경
@@ -211,14 +211,28 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 
 - `RequestGetLeague(requestId)`: 현재 리그 순위표 12팀 스냅샷, 진행권 잔액, 보유 상한, 남은 일일 충전 횟수, 경기 가능 여부, 미확인 정산 유무를 조회합니다.
 - `RequestGetLeagueEntry(requestId)`: 출전 대원 3명 선택을 위한 후보 대원 목록과 상대 11팀의 고정 출전 로스터 정보를 조회합니다. 열린 수동 경기와 일치하는 CLAIMED run·COMPLETE settlement cargo가 저장돼 있으면 시즌 처리 전에 리그 결산 대기를 복구하여 기존 정산 화면으로 연결합니다. 보상·진행권·run을 다시 만들지 않으며 HOME의 `RequestGetLeague`에는 이 복구가 없습니다.
-- `RequestRechargeLeagueTicket(clientActionId)`: 보유 상한(10장) 및 일일 충전 한도(5회)를 검증하고 차원 결정 60개를 지갑에서 원자적으로 차감한 뒤 리그 진행권 1장을 추가 지급합니다.
+- `RequestRechargeLeagueTicket(clientActionId)`: 보유 상한(10장, 충전 후 보유량 기준) 및 일일 충전 한도(3회)를 검증하고 그날 충전 횟수에 따른 차원 결정(1·2·3개)을 지갑에서 원자적으로 차감한 뒤 리그 진행권 5장을 추가 지급합니다.
 - `RequestStartLeagueMatch(rosterJson, autoProgress, clientActionId)`: 출전 대원 3명과 진행 스택(수동/자동)을 검증하고 새 경기일 때만 진행권 1장을 소모하며, `progressMode`를 포함한 `pendingMatch`를 저장합니다. 수동은 후속 `StartRun`으로 ActiveRun을 생성하고, 자동은 ActiveRun 없이 자동 파견 화면 계약을 반환합니다. 이미 열린 경기는 기존 모드로 재개합니다.
 - `RequestAcknowledgeLeagueSettlement(settlementId, clientActionId)`: 경기 완료 후 2단계 연출(매치 결산 → 12팀 순위 변동)이 끝난 정산 결과를 클라이언트가 확인(ACK)하고, `pendingSettlement`를 해제하며 시즌 종료 라운드일 경우 롤오버를 진행합니다.
 
-### 5.10 운영자 관리 콘솔
+### 5.10 운영자 관리 워크스페이스 및 고객 문의
 
 - `RequestGetOperatorCandidates(prefix, requestId)`: 운영자 권한을 검증하고 등록된 허용 명령어 키워드 및 자동완성 후보 목록을 반환합니다.
 - `RequestExecuteOperatorCommand(commandText, clientActionId)`: 운영자 권한을 검증하고 허용된 화이트리스트 명령어를 서버에서 실행합니다 (`tutorialreset`, `leagueticket` 등).
+- `OperationsAdminUI` (L 화면) 워크스페이스 RPC:
+  - 계정 디렉터리 및 상세: `RequestListOperatorPlayers(queryJson, requestId)`, `RequestGetOperatorPlayerDetail(targetProfileCode, requestId)`
+  - 자산 회수 미리보기 및 실행: `RequestPreviewOperatorAssetAction(payloadJson, requestId)`, `RequestCommitOperatorAction(payloadJson, clientActionId)`
+  - 개인 보상 미리보기 및 발송: `RequestPreviewOperatorCompensation(payloadJson, requestId)`, `RequestCommitOperatorCompensation(payloadJson, clientActionId)`, `RequestGetOperatorCompensationStatus(operationId, requestId)`
+  - 자산 복원 미리보기 및 실행: `RequestPreviewOperatorRestore(payloadJson, requestId)`, `RequestCommitOperatorRestore(payloadJson, clientActionId)`, `RequestRestoreOperatorAssets(payloadJson, clientActionId)`
+  - 작업 조회·취소·재개: `RequestGetOperatorOperation(operationId, requestId)`, `RequestCancelOperatorOperation(operationId, clientActionId)`, `RequestResumeOperatorOperation(operationId, clientActionId)` (재개 및 영수증 조정, RPC 158)
+  - 감사 이력 조회: `RequestListOperatorAudit(queryJson, requestId)`, `RequestGetOperatorAuditDetail(auditId, requestId)`
+  - 폼 실행 (이벤트·공지·우편·기능): `RequestExecuteOperatorForm(formId, actionType, payloadJson, clientActionId)`
+  - 계정 내보내기: `RequestBeginOperatorAccountExport(exportConfigJson, clientActionId)`, `RequestGetOperatorAccountExportPart(exportId, partIndex, requestId)`
+- 게임 내 고객 문의 접수 및 조회 (`SupportInquiryUI`):
+  - `RequestSubmitSupportInquiry(category, content, incidentDetails, consentIntegration, clientActionId)`: 서버 유효성 및 호출 제한(계정당 30초, 분당 2회)을 검증하고 문의를 접수한다.
+  - `RequestListSupportInquiries(requestId)`: 내 접수 문의 목록을 조회한다.
+  - `RequestReadSupportInquiry(inquiryId, requestId)`: 특정 문의 상세 및 처리 상태를 조회한다.
+
 
 ## 6. 오류와 복구
 
@@ -231,6 +245,7 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 - 선택이 필요한 업적은 일괄 수령에서 건너뛰며, 자동으로 후보를 선택해 지급하지 않는다. 조회 DTO는 `rewardChoices`와 `selectedChoiceId`를 제공한다.
 - `RequestGetExpeditionProfile(requestId)` / `RequestSetExpeditionProfile(...)`: 계정 이름·마크 조회와 변경이다.
 - `RequestAcknowledgeExpeditionLevel(level, clientActionId)`: 서버가 이미 부여한 레벨의 안내 확인만 저장한다. XP·레벨·에너지를 추가 지급하지 않는다.
+- `RequestPurchaseEnergy(bundles, clientActionId)`: `GameRequestBridgeSessionLogic` 소유. 1~1000묶음을 받아 묶음당 차원결정 `ENERGY_PURCHASE_CRYSTAL_COST`를 차감하고 에너지 `ENERGY_PURCHASE_AMOUNT`를 Resources UoW 한 번에 지급합니다. 보유 상한 `ENERGY_HOLD_MAX`를 넘는 수량은 `ENERGY_HOLD_LIMIT`(가능 묶음 `maxBundles` 포함), 차원결정 부족은 `RESOURCE_LOW_dimension_crystal`로 거절합니다. `energy-purchase:<clientActionId>` 영수증으로 재전송은 중복 지급하지 않으며, 응답 `hud`는 RESOURCE_HUD와 같은 gold·energy·wallet과 구매 규칙(`energyPurchase`)을 담습니다.
 
 ### 실패 응답과 무응답
 

@@ -1,13 +1,46 @@
-@Logic
+﻿@Logic
 script OperatorPlayerDetailLogic extends Logic
 
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Cache validated operational limits before processing operator requests.
+		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
+
 	property table Snapshots = {}
+	property number CleanupAge = 0
+
+	@ExecSpace("ServerOnly")
+	method void ReleaseUser(string userId)
+		-- Drop the query object so late reads cannot republish a departed user's snapshot.
+		self.Snapshots[userId] = nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnUpdate(number delta)
+		-- Reclaim expired snapshots without performing any storage reads.
+		self.CleanupAge += math.max(0, delta)
+		if self.CleanupAge < self:GetPolicy().OPS_DETAIL_CLEANUP_SECONDS then return end
+		self.CleanupAge = 0
+		for userId, bucket in pairs(self.Snapshots) do
+			if (bucket.expires or 0) <= _UtilLogic.ElapsedSeconds then self:ReleaseUser(userId) end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Release all account projections when the world ends.
+		self.Snapshots = {}
+		self.CleanupAge = 0
+	end
 
 	@ExecSpace("ServerOnly")
 	method table Get(string userId, table request)
 		-- Section pages share one persisted read. A newer selection cannot reuse another account's snapshot.
 		if not _OperatorAuthorizationLogic:HasCapability(userId, "ACCOUNT_READ") then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
-		if not _OperatorAccountFieldCatalogLogic:FeatureOn("OPERATOR_PLAYER_DIRECTORY_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
+		if not _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_PLAYER_DIRECTORY_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
 		local profileCode = request.targetProfileCode or ""
 		local section = request.section or "summary"
 		if section == "diagnostic" and not _OperatorAuthorizationLogic:HasCapability(userId, "ACCOUNT_RAW_READ") then
@@ -18,17 +51,26 @@ script OperatorPlayerDetailLogic extends Logic
 			facilities = true, mail = true, diagnostic = true }
 		if not allowed[section] then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
 		local bucket = self.Snapshots[userId]
+		if bucket ~= nil and (bucket.expires or 0) <= _UtilLogic.ElapsedSeconds then
+			self:ReleaseUser(userId)
+			bucket = nil
+		end
 		local snapshotId = request.snapshotId or ""
 		if bucket == nil or bucket.profileCode ~= profileCode or bucket.snapshotId ~= snapshotId or snapshotId == ""
 			or (bucket.expires or 0) < _UtilLogic.ElapsedSeconds then
 			if snapshotId ~= "" then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
-			local read = _OperatorAccountReadAdapterLogic:ReadDomains(profileCode)
-			if not read.ok then return { ok = false, code = read.code } end
-			if not _OperatorAuthorizationLogic:HasCapability(userId, "ACCOUNT_READ") then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
-			bucket = { snapshotId = _UtilLogic:NewGuid(), profileCode = profileCode, read = read,
-				expires = _UtilLogic.ElapsedSeconds + 120, source = "PERSISTED_PER_DOMAIN" }
+			bucket = { snapshotId = _UtilLogic:NewGuid(), profileCode = profileCode,
+				expires = _UtilLogic.ElapsedSeconds + self:GetPolicy().OPS_DETAIL_CACHE_SECONDS, source = "PERSISTED_PER_DOMAIN" }
 			self.Snapshots[userId] = bucket
+			local read = _OperatorAccountReadAdapterLogic:ReadDomains(profileCode)
+			if self.Snapshots[userId] ~= bucket then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
+			if not read.ok then self:ReleaseUser(userId) return { ok = false, code = read.code } end
+			if not _OperatorAuthorizationLogic:HasCapability(userId, "ACCOUNT_READ") then
+				self:ReleaseUser(userId) return { ok = false, code = "OPERATOR_FORBIDDEN" }
+			end
+			bucket.read = read
 		end
+		if bucket.read == nil then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
 		if section == "diagnostic" then
 			local versions = {}
 			for key, domain in pairs(bucket.read.domains) do
@@ -39,7 +81,7 @@ script OperatorPlayerDetailLogic extends Logic
 				section = section, source = bucket.source, rows = { versions }, totalKnownCount = 1, returnedCount = 1,
 				nextCursor = "", enumerationComplete = true }
 		end
-		local page = _OperatorAccountReadAdapterLogic:SectionRows(bucket.read, section, request.cursor or "", tonumber(request.pageSize) or 25)
+		local page = _OperatorAccountReadAdapterLogic:SectionRows(bucket.read, section, request.cursor or "", tonumber(request.pageSize) or self:GetPolicy().OPS_PAGE_SIZE)
 		if not page.ok then return page end
 		page.snapshotId = bucket.snapshotId
 		page.targetProfileCode = profileCode
@@ -54,3 +96,4 @@ script OperatorPlayerDetailLogic extends Logic
 		return page
 	end
 end
+

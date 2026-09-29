@@ -1,0 +1,12 @@
+@Logic
+script GMMessagePublishLogic extends Logic
+
+	@ExecSpace("Client")
+	method void PublishToAll(string messageId, string message, integer showSeconds)
+		-- Server callers cross to each client here, then publish through the presentation bus instead of depending on a concrete UI.
+		_UIPresentationEventBusLogic:Publish("GM_MESSAGE", "SHOW", _HttpService:JSONEncode({
+			messageId = messageId or "", message = message or "", showSeconds = math.max(1, showSeconds or 1)
+		}))
+	end
+
+end

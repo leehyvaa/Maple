@@ -1,0 +1,145 @@
+@Logic
+script DimensionCrystalTooltipPresenterLogic extends Logic
+
+	-- Hover tooltip under the dimension crystal counter on the home screen and the shop: how many of the
+	-- player's crystals are paid and how many are free. The server sends `crystal = {total, paid, free}` with
+	-- every resource projection; this presenter keeps the latest split and renders it on hover (tap toggles
+	-- it on touch screens).
+
+	@ExecSpace("ClientOnly")
+	property integer PaidAmount = 0
+
+	@ExecSpace("ClientOnly")
+	property integer TotalAmount = 0
+
+	@ExecSpace("ClientOnly")
+	property table Anchors = nil
+
+	@ExecSpace("ClientOnly")
+	property table Handlers = nil
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Declares the two hover anchors and wires them once their UI entities exist.
+		self.Anchors = {
+			{ key = "HQ", hover = "/ui/HeadquartersUI/ScreenRoot/Window/CrystalHoverArea",
+				tooltip = "/ui/HeadquartersUI/ScreenRoot/Window/CrystalTooltip" },
+			{ key = "SHOP", hover = "/ui/ShopUI/ScreenRoot/Window/HeaderBar/CrystalChip/HoverArea",
+				tooltip = "/ui/ShopUI/ScreenRoot/Window/HeaderBar/CrystalTooltip" }
+		}
+		self.Handlers = {}
+		self:EnsureBound()
+		log("DE-UI CRYSTAL_TOOLTIP_READY anchors=" .. tostring(#self.Anchors))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void EnsureBound()
+		-- Connects hover/tap handlers for any anchor not wired yet; safe to call repeatedly.
+		if self.Anchors == nil or self.Handlers == nil then
+			return
+		end
+		for _, anchor in ipairs(self.Anchors) do
+			if self.Handlers[anchor.key] == nil then
+				local hover = _EntityService:GetEntityByPath(anchor.hover)
+				local tooltip = _EntityService:GetEntityByPath(anchor.tooltip)
+				if isvalid(hover) and isvalid(tooltip) then
+					tooltip.Enable = false
+					local tooltipPath = anchor.tooltip
+					self.Handlers[anchor.key] = {
+						entity = hover,
+						enter = hover:ConnectEvent(UITouchEnterEvent, function() self:Show(tooltipPath) end),
+						exit = hover:ConnectEvent(UITouchExitEvent, function() self:Hide(tooltipPath) end),
+						click = hover:ConnectEvent(ButtonClickEvent, function() self:Toggle(tooltipPath) end)
+					}
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Remember(table crystal)
+		-- Stores the latest server split; ignores responses that carry none.
+		if type(crystal) ~= "table" then
+			return
+		end
+		local total = math.max(0, math.floor(tonumber(crystal.total) or 0))
+		self.TotalAmount = total
+		self.PaidAmount = math.max(0, math.min(total, math.floor(tonumber(crystal.paid) or 0)))
+		self:EnsureBound()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RememberTotal(integer total)
+		-- A HUD refresh without a split still moves the total; free-first keeps paid <= total.
+		self.TotalAmount = math.max(0, total or 0)
+		self.PaidAmount = math.min(self.PaidAmount, self.TotalAmount)
+		self:EnsureBound()
+	end
+
+	@ExecSpace("ClientOnly")
+	method string BuildText()
+		-- "Paid N / Free M" lines plus the spending-order hint.
+		local paid = math.min(self.PaidAmount, self.TotalAmount)
+		local free = self.TotalAmount - paid
+		local paidLine = (string.gsub(_PresentationCopyCatalogLogic:Text("ui.crystal.tooltip_paid"), "{n}", tostring(paid)))
+		local freeLine = (string.gsub(_PresentationCopyCatalogLogic:Text("ui.crystal.tooltip_free"), "{n}", tostring(free)))
+		return paidLine .. "\n" .. freeLine
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Show(string tooltipPath)
+		-- Fills and reveals one tooltip.
+		local tooltip = _EntityService:GetEntityByPath(tooltipPath)
+		if not isvalid(tooltip) then
+			return
+		end
+		local body = tooltip:GetChildByName("Body")
+		if isvalid(body) and body.TextGUIRendererComponent ~= nil then
+			body.TextGUIRendererComponent.Text = self:BuildText()
+		end
+		local hint = tooltip:GetChildByName("Hint")
+		if isvalid(hint) and hint.TextGUIRendererComponent ~= nil then
+			hint.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.crystal.tooltip_hint")
+		end
+		tooltip.Enable = true
+		log("DE-UI CRYSTAL_TOOLTIP_SHOW paid=" .. tostring(math.min(self.PaidAmount, self.TotalAmount))
+			.. " total=" .. tostring(self.TotalAmount))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Hide(string tooltipPath)
+		-- Hides one tooltip.
+		local tooltip = _EntityService:GetEntityByPath(tooltipPath)
+		if isvalid(tooltip) then
+			tooltip.Enable = false
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Toggle(string tooltipPath)
+		-- Tap support for touch screens, where hover never fires.
+		local tooltip = _EntityService:GetEntityByPath(tooltipPath)
+		if not isvalid(tooltip) then
+			return
+		end
+		if tooltip.Enable then
+			self:Hide(tooltipPath)
+		else
+			self:Show(tooltipPath)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Disconnects every hover handler.
+		for _, wired in pairs(self.Handlers or {}) do
+			if isvalid(wired.entity) then
+				wired.entity:DisconnectEvent(UITouchEnterEvent, wired.enter)
+				wired.entity:DisconnectEvent(UITouchExitEvent, wired.exit)
+				wired.entity:DisconnectEvent(ButtonClickEvent, wired.click)
+			end
+		end
+		self.Handlers = {}
+	end
+
+end

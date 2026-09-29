@@ -1,0 +1,949 @@
+"""Host checks for the equipment option contract."""
+import sys
+import csv
+import json
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from mlua_test_harness import create_harness
+
+
+class EquipmentOptionContract(unittest.TestCase):
+    def setUp(self):
+        self.h = create_harness()
+        self.h.load_class("EquipmentOptionContractLogic")
+        self.h.load_class("CombatElementKeyLogic")
+        self.h.load_class("MasterDataValueLogic")
+        # These isolated inventory fixtures do not run the complete skill-system
+        # startup. Use its actual level-score accessors with the authored score
+        # table, rather than replacing the new dependency with a fixed answer.
+        # Full parser/coverage rejection is covered by test_public_power_separation.
+        self.h.load_class("SkillGrowthRuleCatalogLogic", only={
+            "GetEquipmentSlotLevelScore", "GetPowerScore"})
+        root = Path(__file__).resolve().parents[4]
+        with (root / "RootDesk/MyDesk/Data/Catalogs/SkillPowerScoreData.csv").open(
+                encoding="utf-8-sig", newline="") as stream:
+            scores = {row["sourceKind"].upper() + ":" + row["sourceKey"].upper(): int(row["powerScore"])
+                      for row in csv.DictReader(stream) if row["enabled"] == "true"}
+        self.h.lua.globals()._SkillGrowthRuleCatalogLogic.PowerScores = self.h.lua.table_from(scores)
+        self.h.lua.execute("_SkillGrowthRuleCatalogLogic.EnsureLoaded = function() return true end")
+
+    def test_current_stat_flat_passes_and_unknown_op_fails(self):
+        result = self.h.lua.eval("""function()
+            local logic=_EquipmentOptionContractLogic
+            local good=logic:ValidateOption("eq_test", 1, {op="STAT_FLAT", stat="str", value=2})
+            local typo=logic:ValidateOption("eq_test", 2, {op="STAT_FLATT", stat="str", value=2})
+            local missing=logic:ValidateOption("eq_test", 3, {op="STAT_FLAT", value=2})
+            local exploration=logic:ValidateOption("eq_test", 4, {op="ENVIRONMENT_DAMAGE_RATE", theme="volcano", value=-0.1})
+            local nan=logic:ValidateOption("eq_test", 5, {op="STAT_FLAT", stat="str", value=0/0})
+            return {good, typo, missing, exploration, nan}
+        end""")()
+        values = list(result.values())
+        self.assertEqual(values, [True, False, False, True, False])
+
+    def test_global_status_duration_reduction_requires_only_a_finite_value(self):
+        check = self.h.lua.eval('''function(option)
+            return _EquipmentOptionContractLogic:ValidateOption("ar_recruit_mail", 1, option)
+        end''')
+        self.assertTrue(check(self.h.lua.table_from({"op": "STATUS_DURATION_REDUCTION_RATE", "value": 0.03})))
+        self.assertFalse(check(self.h.lua.table_from({"op": "STATUS_DURATION_REDUCTION_RATE"})))
+        self.assertFalse(check(self.h.lua.table_from({"op": "STATUS_DURATION_REDUCTION_RATE", "value": "0.03"})))
+
+    def test_environment_reduction_allows_all_themes_but_rejects_unknown_theme(self):
+        check = self.h.lua.eval('''function(option)
+            return _EquipmentOptionContractLogic:ValidateOption("ar_world_aegis", 1, option)
+        end''')
+        self.assertTrue(check(self.h.lua.table_from({"op": "ENVIRONMENT_DAMAGE_RATE", "value": -0.15})))
+        self.assertFalse(check(self.h.lua.table_from({"op": "ENVIRONMENT_DAMAGE_RATE", "theme": "TYPO", "value": -0.15})))
+
+    def test_all_enabled_catalog_options_match_the_runtime_contract(self):
+        root = Path(__file__).resolve().parents[4]
+        check = self.h.lua.eval('''function(id, index, option)
+            return _EquipmentOptionContractLogic:ValidateOption(id, index, option)
+        end''')
+        count = 0
+        with (root / "RootDesk/MyDesk/Data/Catalogs/EquipmentCatalogData.csv").open(encoding="utf-8-sig", newline="") as stream:
+            for row in csv.DictReader(stream):
+                if row["enabled"] != "true":
+                    continue
+                for index, option in enumerate(json.loads(row["optionsJson"] or "[]"), 1):
+                    with self.subTest(template=row["templateId"], option=option):
+                        self.assertTrue(check(row["templateId"], index, self.h.lua.table_from(option, recursive=True)))
+                    count += 1
+        self.assertGreater(count, 0)
+
+    def test_build_inventory_item_keeps_stat_flat_and_does_not_rewrite_a_stored_bonus(self):
+        self.h.load_class("EquipmentCatalogLogic", only={"ApplyOption", "BuildInventoryItem", "ElementKey"})
+        self.h.load_class("PersistencePayloadCacheLogic", only={"Resolve"})
+        self.h.load_class("PlayerInventoryComponent", only={
+            "BuildEquipmentExplorationModifiers", "GetData", "ReplaceData", "RestorePayload"})
+        self.h.load_class("SettlementRewardPolicyLogic", only={"SelectDroppedEquipmentTemplate", "SelectDroppedEquipmentTemplateFor", "StableRewardRoll", "RollEquipmentLevel"})
+        self.h.lua.execute("""
+            _CombatRuntimeCatalogLogic={EnsureLoaded=function() return true end, GetInteger=function(self, key)
+                local values={MILLI_PER_WORLD_UNIT=1000, EQUIPMENT_RANGED_THRESHOLD_MILLI=1800,
+                    EQUIPMENT_PREFERRED_RANGE_MILLI_PER_WORLD=700, MILLISECONDS_PER_SECOND=1000,
+                    BASIC_ATTACK_DEFAULT_INTERVAL_MS=800, BASIS_POINTS=10000}
+                return values[key] or 1
+            end}
+            _CombatSpatialCatalogLogic={ GetDeploymentRules=function() return authoredCombatDeployment end,
+                GetWeaponRuleForTemplate=function() return nil end,
+                GetInteger=function() return 100 end
+            }
+            _SkillCatalogCodecLogic={CopyValue=function(self, value) return value end}
+            _EquipmentCatalogLogic.Get=function(self, templateId)
+                if templateId=="eq_fixture_new" or templateId=="eq_fixture_retired" then
+                    return {id=templateId, slot="WEAPON", damage_type="physical", attack=10, range=1.2,
+                        range_bonus_cells=0, critical_rate=0, element="", element_ratio=0,
+                        level=1, power_score=1, drop_enabled=templateId=="eq_fixture_new",
+                        options={{op="STAT_FLAT", stat="str", value=4},
+                            {op="ENVIRONMENT_DAMAGE_RATE", theme="VOLCANO", value=-0.1}}}
+                end
+            end
+        """)
+        result = self.h.lua.eval("""function()
+            local built=_EquipmentCatalogLogic:BuildInventoryItem("item-1", "eq_fixture_new", false)
+            local again=_EquipmentCatalogLogic:BuildInventoryItem("item-1", "eq_fixture_new", false)
+            local stored={bonuses={str=99, attack=10}}
+            _EquipmentOptionContractLogic:ValidateOption("eq_fixture_retired", 1, stored.bonuses)
+            local modifiers=_PlayerInventoryComponent:BuildEquipmentExplorationModifiers(built.bonuses.masterOptions)
+            _EquipmentCatalogLogic.EnsureLoaded=function() return true end
+            _EquipmentCatalogLogic.BySlot={WEAPON={"eq_fixture_new", "eq_fixture_retired"}}
+            _EquipmentCatalogLogic.Templates={
+                eq_fixture_new={drop_enabled=true, slot="WEAPON", level=1},
+                eq_fixture_retired={drop_enabled=false, slot="WEAPON", level=1},
+            }
+            _ResourceEconomyCatalogLogic={GetSettlementGrade=function()
+                return {equipmentSlotWeights={{slot="WEAPON", weight=1}}}
+            end}
+            _SettlementRewardPolicyLogic.StableRewardRoll=function() return 0 end
+            _SettlementRewardPolicyLogic.RollEquipmentLevelFor=function() return 1 end
+            _SettlementRewardPolicyLogic.ReportRewardFault=function() end
+            local dropped=_SettlementRewardPolicyLogic:SelectDroppedEquipmentTemplate({seed=1}, "LOWER", "salt")
+            local saved=_EquipmentCatalogLogic:BuildInventoryItem("item-1", "eq_fixture_new", false)
+            saved.bonuses.str = 99
+            _PlayerInventoryComponent:ReplaceData({schemaVersion=2, dataVersion=1, capacity=1,
+                items={schemaVersion=1, ["item-1"]=saved}, equippedByCharacter={schemaVersion=1},
+                stackables={schemaVersion=1}, growthDataVersion=1, appliedOps={schemaVersion=1}, lastActionId=""})
+            local kept=_PlayerInventoryComponent:GetData().items["item-1"].bonuses.str
+            return {built.bonuses.str, again.bonuses.str, built.bonuses.attack, stored.bonuses.str,
+                modifiers.ENVIRONMENT_DAMAGE_RATE.total, dropped, kept}
+        end""")()
+        self.assertEqual(list(result.values()), [4, 4, 10, 99, -0.1, "eq_fixture_new", 99])
+
+    def test_every_enabled_template_survives_inventory_json_round_trip(self):
+        root = Path(__file__).resolve().parents[4]
+        templates = {}
+        with (root / "RootDesk/MyDesk/Data/Catalogs/EquipmentCatalogData.csv").open(
+                encoding="utf-8-sig", newline="") as stream:
+            for row in csv.DictReader(stream):
+                if row["enabled"] != "true":
+                    continue
+                entry = {
+                    "id": row["templateId"],
+                    "slot": row["slot"],
+                    "level": int(row["level"]),
+                    "power_score": int(row["powerScore"]),
+                    "options": json.loads(row["optionsJson"] or "[]"),
+                    "range_bonus_cells": int(row["rangeBonusCells"] or 0),
+                }
+                for target, column in (
+                        ("damage_type", "damageType"), ("element", "element")):
+                    if row[column]:
+                        entry[target] = row[column]
+                for target, column in (
+                        ("element_ratio", "elementRatio"), ("attack", "attack"),
+                        ("base_attack_interval_sec", "attackIntervalSec"), ("range", "range"),
+                        ("reach_milli_override", "reachMilliOverride"),
+                        ("critical_rate", "criticalRate"),
+                        ("physical_reduction", "physicalReduction"),
+                        ("magic_reduction", "magicReduction")):
+                    if row[column] != "":
+                        entry[target] = float(row[column])
+                if row["elementResistJson"]:
+                    entry["element_resist"] = json.loads(row["elementResistJson"])
+                templates[row["templateId"]] = entry
+        self.assertGreater(len(templates), 1)
+        self.h.load_class("CombatFormulaLogic", only={"NormalizeElementKey"})
+        self.h.load_class("PersistencePayloadCacheLogic", only={"Resolve"})
+        self.h.load_class("EquipmentCatalogLogic", only={
+            "Get", "BuildInventoryItem", "ApplyOption", "ElementKey"})
+        self.h.load_class("PlayerInventoryComponent", only={
+            "GetData", "ReplaceData", "RestorePayload"})
+        self.h.lua.globals().authoredTemplates = self.h.lua.table_from(templates, recursive=True)
+        checked = self.h.lua.eval("""function()
+            local catalog = _EquipmentCatalogLogic
+            catalog.Templates = authoredTemplates
+            catalog.EnsureLoaded = function() return true end
+            _SkillCatalogCodecLogic = {CopyValue=function(_, value) return value end}
+            _CombatRuntimeCatalogLogic = {EnsureLoaded=function() return true end, GetInteger=function(_, key)
+                local values = {MILLI_PER_WORLD_UNIT=1000, EQUIPMENT_RANGED_THRESHOLD_MILLI=3000,
+                    EQUIPMENT_PREFERRED_RANGE_MILLI_PER_WORLD=850, MILLISECONDS_PER_SECOND=1000,
+                    BASIC_ATTACK_DEFAULT_INTERVAL_MS=1000, BASIS_POINTS=10000, PERCENTAGE_POINT_BP=100}
+                return values[key]
+            end}
+            _CombatSpatialCatalogLogic = { GetDeploymentRules=function() return authoredCombatDeployment end,GetWeaponRuleForTemplate=function() return nil end,
+                GetInteger=function() return 100 end}
+            local function same(left, right)
+                if type(left) ~= type(right) then return false end
+                if type(left) ~= "table" then return left == right end
+                for key, value in pairs(left) do
+                    if not same(value, right[key]) then return false end
+                end
+                for key, _ in pairs(right) do
+                    if left[key] == nil then return false end
+                end
+                return true
+            end
+            local data = {schemaVersion=2, dataVersion=1, capacity=200,
+                items={schemaVersion=1}, equippedByCharacter={schemaVersion=1},
+                stackables={schemaVersion=1}, growthDataVersion=1,
+                appliedOps={schemaVersion=1}, lastActionId=""}
+            local expected = {}
+            local count = 0
+            for templateId, _ in pairs(authoredTemplates) do
+                local instanceId = "item-" .. templateId
+                local built = catalog:BuildInventoryItem(instanceId, templateId, false)
+                if built == nil or built.templateId ~= templateId or built.itemInstanceId ~= instanceId then
+                    return {count, templateId}
+                end
+                data.items[instanceId] = built
+                expected[instanceId] = _HttpService:JSONDecode(_HttpService:JSONEncode(built))
+                count = count + 1
+            end
+            _PlayerInventoryComponent:ReplaceData(data)
+            local loaded = _PlayerInventoryComponent:GetData()
+            for instanceId, item in pairs(expected) do
+                local stored = loaded.items[instanceId]
+                if stored == nil or stored.templateId ~= item.templateId
+                    or stored.itemInstanceId ~= item.itemInstanceId
+                    or not same(stored.bonuses, item.bonuses) then
+                    return {count, instanceId}
+                end
+            end
+            return {count, ""}
+        end""")()
+        values = list(checked.values())
+        self.assertEqual(values[1], "")
+        self.assertEqual(values[0], len(templates))
+
+    def test_one_template_per_slot_stays_equipped_after_reload(self):
+        root = Path(__file__).resolve().parents[4]
+        chosen = {}
+        with (root / "RootDesk/MyDesk/Data/Catalogs/EquipmentCatalogData.csv").open(
+                encoding="utf-8-sig", newline="") as stream:
+            for row in csv.DictReader(stream):
+                if row["enabled"] == "true" and row["slot"] not in chosen:
+                    entry = {
+                        "id": row["templateId"],
+                        "slot": row["slot"],
+                        "level": int(row["level"]),
+                        "power_score": int(row["powerScore"]),
+                        "options": json.loads(row["optionsJson"] or "[]"),
+                        "range_bonus_cells": int(row["rangeBonusCells"] or 0),
+                    }
+                    for target, column in (("damage_type", "damageType"), ("element", "element")):
+                        if row[column]:
+                            entry[target] = row[column]
+                    for target, column in (
+                            ("element_ratio", "elementRatio"), ("attack", "attack"),
+                            ("base_attack_interval_sec", "attackIntervalSec"), ("range", "range"),
+                            ("reach_milli_override", "reachMilliOverride"),
+                            ("critical_rate", "criticalRate"),
+                            ("physical_reduction", "physicalReduction"),
+                            ("magic_reduction", "magicReduction")):
+                        if row[column] != "":
+                            entry[target] = float(row[column])
+                    if row["elementResistJson"]:
+                        entry["element_resist"] = json.loads(row["elementResistJson"])
+                    chosen[row["slot"]] = entry
+        self.assertEqual(set(chosen), {"WEAPON", "ARMOR", "ACCESSORY"})
+        self.h.load_class("CombatFormulaLogic", only={"NormalizeElementKey"})
+        self.h.load_class("PersistencePayloadCacheLogic", only={"Resolve"})
+        self.h.load_class("EquipmentCatalogLogic", only={
+            "Get", "BuildInventoryItem", "ApplyOption", "ElementKey"})
+        self.h.load_class("PlayerInventorySupportLogic", only={
+            "EquipmentSlotField", "FindEquippedOwner", "BuildSimulateEquip", "BuildApplyEquip"})
+        self.h.load_class("PlayerInventoryComponent", only={
+            "GetData", "CreateWorkingCopy", "ReplaceData", "RestorePayload",
+            "ApplyEquip", "IsValidEquippedItem"})
+        self.h.lua.globals().slotTemplates = self.h.lua.table_from(chosen, recursive=True)
+        checked = self.h.lua.eval("""function()
+            local catalog = _EquipmentCatalogLogic
+            catalog.Templates = {}
+            for _, template in pairs(slotTemplates) do
+                catalog.Templates[template.id] = template
+            end
+            catalog.EnsureLoaded = function() return true end
+            _SkillCatalogCodecLogic = {CopyValue=function(_, value) return value end}
+            _CombatRuntimeCatalogLogic = {EnsureLoaded=function() return true end, GetInteger=function(_, key)
+                local values = {MILLI_PER_WORLD_UNIT=1000, EQUIPMENT_RANGED_THRESHOLD_MILLI=3000,
+                    EQUIPMENT_PREFERRED_RANGE_MILLI_PER_WORLD=850, MILLISECONDS_PER_SECOND=1000,
+                    BASIC_ATTACK_DEFAULT_INTERVAL_MS=1000, BASIS_POINTS=10000, PERCENTAGE_POINT_BP=100}
+                return values[key]
+            end}
+            _CombatSpatialCatalogLogic = { GetDeploymentRules=function() return authoredCombatDeployment end,GetWeaponRuleForTemplate=function() return nil end,
+                GetInteger=function() return 100 end}
+            local function same(left, right)
+                if type(left) ~= type(right) then return false end
+                if type(left) ~= "table" then return left == right end
+                for key, value in pairs(left) do
+                    if not same(value, right[key]) then return false end
+                end
+                for key, _ in pairs(right) do
+                    if left[key] == nil then return false end
+                end
+                return true
+            end
+            local inventory = _PlayerInventoryComponent
+            local data = {schemaVersion=2, dataVersion=1, capacity=200,
+                items={schemaVersion=1}, equippedByCharacter={schemaVersion=1},
+                stackables={schemaVersion=1}, growthDataVersion=1,
+                appliedOps={schemaVersion=1}, lastActionId=""}
+            local expected = {}
+            for slot, template in pairs(slotTemplates) do
+                local instanceId = "equip-" .. template.id
+                local built = catalog:BuildInventoryItem(instanceId, template.id, false)
+                data.items[instanceId] = built
+                expected[slot] = {instanceId=instanceId, templateId=template.id,
+                    bonuses=_HttpService:JSONDecode(_HttpService:JSONEncode(built.bonuses))}
+            end
+            inventory:ReplaceData(data)
+            local characters = {FindCharacter=function(_, id)
+                if id == "hero" then return {level=99, retired=false, runLockId=""} end
+            end, BumpEquipmentVersion=function() end}
+            for _, sample in pairs(expected) do
+                local version = inventory:GetData().dataVersion
+                local applied = inventory:ApplyEquip("hero", sample.instanceId, version,
+                    "equip-" .. sample.instanceId, characters)
+                if not applied.ok then return {applied.code or "EQUIP_FAILED", sample.templateId} end
+            end
+            local loaded = inventory:GetData()
+            local slots = loaded.equippedByCharacter.hero
+            for slot, sample in pairs(expected) do
+                local field = _PlayerInventorySupportLogic:EquipmentSlotField(slot)
+                local item = loaded.items[sample.instanceId]
+                if slots[field] ~= sample.instanceId or item.templateId ~= sample.templateId
+                    or item.boundCharacterId ~= "hero" or not same(item.bonuses, sample.bonuses) then
+                    return {field, sample.templateId}
+                end
+            end
+            return {"", 3}
+        end""")()
+        values = list(checked.values())
+        self.assertEqual(values[0], "")
+        self.assertEqual(values[1], 3)
+
+    def test_equipped_slot_representatives_change_combat_bonuses_by_authored_amounts(self):
+        root = Path(__file__).resolve().parents[4]
+        chosen = {}
+        with (root / "RootDesk/MyDesk/Data/Catalogs/EquipmentCatalogData.csv").open(
+                encoding="utf-8-sig", newline="") as stream:
+            for row in csv.DictReader(stream):
+                if row["enabled"] == "true" and row["slot"] not in chosen:
+                    entry = {
+                        "id": row["templateId"],
+                        "slot": row["slot"],
+                        "level": int(row["level"]),
+                        "power_score": int(row["powerScore"]),
+                        "options": json.loads(row["optionsJson"] or "[]"),
+                        "range_bonus_cells": int(row["rangeBonusCells"] or 0),
+                    }
+                    for target, column in (("damage_type", "damageType"), ("element", "element")):
+                        if row[column]:
+                            entry[target] = row[column]
+                    for target, column in (
+                            ("element_ratio", "elementRatio"), ("attack", "attack"),
+                            ("base_attack_interval_sec", "attackIntervalSec"), ("range", "range"),
+                            ("reach_milli_override", "reachMilliOverride"),
+                            ("critical_rate", "criticalRate"),
+                            ("physical_reduction", "physicalReduction"),
+                            ("magic_reduction", "magicReduction")):
+                        if row[column] != "":
+                            entry[target] = float(row[column])
+                    if row["elementResistJson"]:
+                        entry["element_resist"] = json.loads(row["elementResistJson"])
+                    chosen[row["slot"]] = entry
+        self.assertEqual(set(chosen), {"WEAPON", "ARMOR", "ACCESSORY"})
+        self.h.load_class("CombatFormulaLogic", only={"NormalizeElementKey"})
+        self.h.load_class("PersistencePayloadCacheLogic", only={"Resolve"})
+        self.h.load_class("EquipmentCatalogLogic", only={
+            "Get", "BuildInventoryItem", "ApplyOption", "ElementKey", "ProjectCurrentItem"})
+        self.h.load_class("PlayerInventorySupportLogic", only={
+            "EquipmentSlotField", "FindEquippedOwner", "BuildSimulateEquip", "BuildApplyEquip",
+            "BuildEquippedCombatBonuses", "EnsureItemEngravingSockets"})
+        self.h.load_class("PlayerInventoryComponent", only={
+            "GetData", "CreateWorkingCopy", "ReplaceData", "RestorePayload",
+            "ApplyEquip", "IsValidEquippedItem",
+            "GetEquippedCombatBonuses", "GetEquippedStatBonuses"})
+        self.h.lua.globals().slotTemplates = self.h.lua.table_from(chosen, recursive=True)
+        measured = self.h.lua.eval("""function()
+            local catalog = _EquipmentCatalogLogic
+            catalog.Templates = {}
+            for _, template in pairs(slotTemplates) do catalog.Templates[template.id] = template end
+            catalog.EnsureLoaded = function() return true end
+            _SkillCatalogCodecLogic = {CopyValue=function(_, value) return value end}
+            _CombatRuntimeCatalogLogic = {EnsureLoaded=function() return true end, GetInteger=function(_, key)
+                local values = {MILLI_PER_WORLD_UNIT=1000, EQUIPMENT_RANGED_THRESHOLD_MILLI=3000,
+                    EQUIPMENT_PREFERRED_RANGE_MILLI_PER_WORLD=850, MILLISECONDS_PER_SECOND=1000,
+                    BASIC_ATTACK_DEFAULT_INTERVAL_MS=1000, BASIS_POINTS=10000, PERCENTAGE_POINT_BP=100}
+                return values[key]
+            end}
+            _CombatSpatialCatalogLogic = { GetDeploymentRules=function() return authoredCombatDeployment end,GetWeaponRuleForTemplate=function() return nil end,
+                GetInteger=function() return 100 end}
+            local inventory = _PlayerInventoryComponent
+            local data = {schemaVersion=2, dataVersion=1, capacity=200,
+                items={schemaVersion=1}, equippedByCharacter={schemaVersion=1},
+                stackables={schemaVersion=1}, growthDataVersion=1,
+                appliedOps={schemaVersion=1}, lastActionId=""}
+            local ids = {}
+            for slot, template in pairs(slotTemplates) do
+                local instanceId = "combat-" .. template.id
+                data.items[instanceId] = catalog:BuildInventoryItem(instanceId, template.id, false)
+                ids[slot] = instanceId
+            end
+            inventory:ReplaceData(data)
+            local function combatOf()
+                local combat = inventory:GetEquippedCombatBonuses("hero")
+                local stats = inventory:GetEquippedStatBonuses("hero")
+                return {attack=combat.attack, magic=combat.magic, defense=combat.defense,
+                    criticalBp=combat.criticalBp, physicalReductionBp=combat.physicalReductionBp,
+                    magicReductionBp=combat.magicReductionBp, statusReductionBp=combat.statusReductionBp,
+                    str=stats.str, agi=stats.agi, intStat=stats.int, vit=stats.vit, sense=stats.sense, luck=stats.luck}
+            end
+            local before = combatOf()
+            local characters = {FindCharacter=function(_, id)
+                if id == "hero" then return {level=99, retired=false, runLockId=""} end
+            end, BumpEquipmentVersion=function() end}
+            for _, instanceId in pairs(ids) do
+                local version = inventory:GetData().dataVersion
+                local applied = inventory:ApplyEquip("hero", instanceId, version, "combat-" .. instanceId, characters)
+                if not applied.ok then return {ok=false, code=applied.code} end
+            end
+            local after = combatOf()
+            local expected = {attack=0, magic=0, defense=0, criticalBp=0, physicalReductionBp=0,
+                magicReductionBp=0, statusReductionBp=0, str=0, agi=0, intStat=0, vit=0, sense=0, luck=0}
+            for _, instanceId in pairs(ids) do
+                local bonuses = inventory:GetData().items[instanceId].bonuses
+                expected.attack = expected.attack + (bonuses.attack or 0)
+                expected.magic = expected.magic + (bonuses.magic or 0)
+                expected.defense = expected.defense + (bonuses.defense or 0)
+                expected.criticalBp = expected.criticalBp + (bonuses.criticalBp or 0)
+                expected.physicalReductionBp = expected.physicalReductionBp + (bonuses.physicalReductionBp or 0)
+                expected.magicReductionBp = expected.magicReductionBp + (bonuses.magicReductionBp or 0)
+                expected.statusReductionBp = expected.statusReductionBp + (bonuses.statusReductionBp or 0)
+                expected.str = expected.str + (bonuses.str or 0)
+                expected.agi = expected.agi + (bonuses.agi or 0)
+                expected.intStat = expected.intStat + (bonuses.int or 0)
+                expected.vit = expected.vit + (bonuses.vit or 0)
+                expected.sense = expected.sense + (bonuses.sense or 0)
+                expected.luck = expected.luck + (bonuses.luck or 0)
+            end
+            local mismatch = ""
+            for key, authored in pairs(expected) do
+                if after[key] - before[key] ~= authored then mismatch = key end
+            end
+            return {ok=mismatch == "", code=mismatch, ids=ids, before=before, after=after, expected=expected}
+        end""")()
+        self.assertTrue(measured["ok"], measured["code"])
+        for key in ("attack", "magic", "defense", "criticalBp", "physicalReductionBp",
+                    "magicReductionBp", "statusReductionBp", "str", "agi", "intStat", "vit", "sense", "luck"):
+            before, after, authored = (measured["before"][key], measured["after"][key], measured["expected"][key])
+            self.assertEqual(after - before, authored, key)
+
+    def test_world_aegis_environment_rate_reduces_theme_action_damage(self):
+        root = Path(__file__).resolve().parents[4]
+        with (root / "RootDesk/MyDesk/Data/Catalogs/EquipmentCatalogData.csv").open(
+                encoding="utf-8-sig", newline="") as stream:
+            row = next(item for item in csv.DictReader(stream) if item["templateId"] == "ar_world_aegis")
+        template = {
+            "id": row["templateId"],
+            "slot": row["slot"],
+            "level": int(row["level"]),
+            "power_score": int(row["powerScore"]),
+            "options": json.loads(row["optionsJson"]),
+            "range_bonus_cells": int(row["rangeBonusCells"] or 0),
+            "physical_reduction": float(row["physicalReduction"]),
+            "magic_reduction": float(row["magicReduction"]),
+            "element_resist": json.loads(row["elementResistJson"]),
+        }
+        authored = next(option["value"] for option in template["options"]
+                        if option["op"] == "ENVIRONMENT_DAMAGE_RATE")
+        self.assertEqual(authored, -0.15)
+        self.h.load_class("FixedPointMathLogic", only={"BasisPointsFull", "BasisPointsPerPercent"})
+        self.h.load_class("ExplorationPartyHpDomainLogic")
+        self.h.load_class("DungeonExplorationRulesSupportLogic", only={
+            "BuildApplyThemeAction", "BuildPartyExplorationModifier", "ExplorationEffectMatches"})
+        self.h.load_class("PlayerInventoryComponent", only={"BuildEquipmentExplorationModifiers"})
+        self.h.load_class("EquipmentCatalogLogic", only={"Get", "BuildInventoryItem", "ApplyOption", "ElementKey"})
+        self.h.load_class("CombatFormulaLogic", only={"NormalizeElementKey"})
+        self.h.lua.globals().aegis = self.h.lua.table_from(template, recursive=True)
+        measured = self.h.lua.eval("""function()
+            local catalog = _EquipmentCatalogLogic
+            catalog.Templates = {ar_world_aegis=aegis}
+            catalog.EnsureLoaded = function() return true end
+            _SkillCatalogCodecLogic = {CopyValue=function(_, value) return value end}
+            _CombatRuntimeCatalogLogic = {EnsureLoaded=function() return true end, GetInteger=function(_, key)
+                local values = {MILLI_PER_WORLD_UNIT=1000, EQUIPMENT_RANGED_THRESHOLD_MILLI=3000,
+                    EQUIPMENT_PREFERRED_RANGE_MILLI_PER_WORLD=850, MILLISECONDS_PER_SECOND=1000,
+                    BASIC_ATTACK_DEFAULT_INTERVAL_MS=1000, BASIS_POINTS=10000, PERCENTAGE_POINT_BP=100}
+                return values[key]
+            end}
+            _CombatSpatialCatalogLogic = { GetDeploymentRules=function() return authoredCombatDeployment end,GetWeaponRuleForTemplate=function() return nil end,
+                GetInteger=function() return 100 end}
+            _ExplorationRuleCatalogLogic = {
+                GetThemeRules=function() return {actionMaxHpDamageBp=10000, ambushBonusBp=0,
+                    guardedAmbushBonusBp=0, traceBonusTurns=0, gimmickDifficultyBp=10000,
+                    failedGimmickRewardQualityBp=0} end,
+                GetAction=function() return {consumesAction=true, themeEffect=""} end,
+                NormalizeTheme=function(_, theme) return string.upper(theme or "") end
+            }
+            local built = catalog:BuildInventoryItem("aegis-1", "ar_world_aegis", false)
+            local modifiers = _PlayerInventoryComponent:BuildEquipmentExplorationModifiers(built.bonuses.masterOptions)
+            local function party(withGear)
+                return {snapshots={{characterId="hero",
+                    explorationModifiers=withGear and modifiers or {}}},
+                    memberHpBp={schemaVersion=2, hero=10000}}
+            end
+            local plain = _DungeonExplorationRulesSupportLogic:BuildApplyThemeAction(party(false), "FOREST", "SEARCH")
+            local geared = _DungeonExplorationRulesSupportLogic:BuildApplyThemeAction(party(true), "FOREST", "SEARCH")
+            return {plain.ok, plain.code or "", plain.appliedHpDeltaBp or 0,
+                geared.ok, geared.code or "", geared.appliedHpDeltaBp or 0,
+                modifiers.ENVIRONMENT_DAMAGE_RATE.total}
+        end""")()
+        values = list(measured.values())
+        self.assertTrue(values[0], values[1])
+        self.assertTrue(values[3], values[4])
+        self.assertEqual(values[2], -10000)
+        self.assertEqual(values[5], -8500)
+        self.assertEqual(values[6], authored)
+        self.assertEqual(values[5] - values[2], 1500)
+
+    def test_drop_disabled_owned_gear_stays_equippable_and_out_of_new_drops(self):
+        root = Path(__file__).resolve().parents[4]
+        owned = None
+        droppable = None
+        with (root / "RootDesk/MyDesk/Data/Catalogs/EquipmentCatalogData.csv").open(
+                encoding="utf-8-sig", newline="") as stream:
+            catalog = list(csv.DictReader(stream))
+        for row in catalog:
+            if row["enabled"] != "true" or row["dropEnabled"] != "false":
+                continue
+            owned = row
+            break
+        self.assertIsNotNone(owned)
+        for row in catalog:
+            if (row["enabled"] == "true" and row["slot"] == owned["slot"]
+                    and row["dropEnabled"] == "true"):
+                droppable = row
+                break
+        self.h.load_class("CombatFormulaLogic", only={"NormalizeElementKey"})
+        self.h.load_class("PersistencePayloadCacheLogic", only={"Resolve"})
+        self.h.load_class("EquipmentCatalogLogic", only={
+            "Get", "BuildInventoryItem", "ApplyOption", "ElementKey"})
+        self.h.load_class("PlayerInventorySupportLogic", only={
+            "EquipmentSlotField", "FindEquippedOwner", "BuildSimulateEquip", "BuildApplyEquip"})
+        self.h.load_class("PlayerInventoryComponent", only={
+            "GetData", "CreateWorkingCopy", "ReplaceData", "RestorePayload",
+            "ApplyEquip", "IsValidEquippedItem"})
+        self.h.load_class("SettlementRewardPolicyLogic", only={"SelectDroppedEquipmentTemplate", "SelectDroppedEquipmentTemplateFor"})
+        weapon_ids = [row["templateId"] for row in catalog
+                      if row["enabled"] == "true" and row["slot"] == owned["slot"]]
+        templates = {}
+        for row in catalog:
+            if row["enabled"] == "true" and row["slot"] == owned["slot"]:
+                templates[row["templateId"]] = {
+                    "drop_enabled": row["dropEnabled"] == "true",
+                    "slot": row["slot"],
+                    "level": int(row["level"]),
+                }
+        if droppable is None:
+            templates["eq_drop_probe"] = {"drop_enabled": True, "slot": owned["slot"], "level": 1}
+            weapon_ids.append("eq_drop_probe")
+        self.h.lua.globals().ownedTemplate = self.h.lua.table_from(
+            self._equipment_entry(owned), recursive=True)
+        self.h.lua.globals().dropTemplates = self.h.lua.table_from(templates, recursive=True)
+        self.h.lua.globals().slotIds = self.h.lua.table_from(weapon_ids)
+        result = self.h.lua.eval("""function()
+            local catalog = _EquipmentCatalogLogic
+            catalog.Templates = { [ownedTemplate.id] = ownedTemplate }
+            catalog.EnsureLoaded = function() return true end
+            _SkillCatalogCodecLogic = {CopyValue=function(_, value) return value end}
+            _CombatRuntimeCatalogLogic = {EnsureLoaded=function() return true end, GetInteger=function(_, key)
+                local values = {MILLI_PER_WORLD_UNIT=1000, EQUIPMENT_RANGED_THRESHOLD_MILLI=3000,
+                    EQUIPMENT_PREFERRED_RANGE_MILLI_PER_WORLD=850, MILLISECONDS_PER_SECOND=1000,
+                    BASIC_ATTACK_DEFAULT_INTERVAL_MS=1000, BASIS_POINTS=10000, PERCENTAGE_POINT_BP=100}
+                return values[key]
+            end}
+            _CombatSpatialCatalogLogic = { GetDeploymentRules=function() return authoredCombatDeployment end,GetWeaponRuleForTemplate=function() return nil end,
+                GetInteger=function() return 100 end}
+            local built = catalog:BuildInventoryItem("owned-retired", ownedTemplate.id, false)
+            local data = {schemaVersion=2, dataVersion=1, capacity=200,
+                items={schemaVersion=1, ["owned-retired"]=built},
+                equippedByCharacter={schemaVersion=1}, stackables={schemaVersion=1},
+                growthDataVersion=3, appliedOps={schemaVersion=1}, lastActionId=""}
+            local inventory = _PlayerInventoryComponent
+            inventory:ReplaceData(data)
+            local visible = inventory:GetData().items["owned-retired"]
+            local characters = {FindCharacter=function(_, id)
+                if id == "hero" then return {level=99, retired=false, runLockId=""} end
+            end, BumpEquipmentVersion=function() end}
+            local applied = inventory:ApplyEquip("hero", "owned-retired", 1, "equip-owned", characters)
+            local reloaded = inventory:GetData()
+            catalog.BySlot = {}
+            catalog.BySlot[ownedTemplate.slot] = slotIds
+            catalog.Templates = dropTemplates
+            local policy = _SettlementRewardPolicyLogic
+            policy.ReportRewardFault = function() end
+            policy.StableRewardRoll = function() return 0 end
+            policy.RollEquipmentLevelFor = function() return 99 end
+            _ResourceEconomyCatalogLogic = {GetSettlementGrade=function()
+                return {equipmentSlotWeights={{slot=ownedTemplate.slot, weight=1}}}
+            end}
+            local dropped = policy:SelectDroppedEquipmentTemplate({seed=1}, "LOWER", "eq05")
+            local droppedEntry = dropTemplates[dropped]
+            return {visible ~= nil and visible.templateId or "", applied.ok, applied.code or "",
+                reloaded.equippedByCharacter.hero ~= nil, dropped,
+                droppedEntry ~= nil and droppedEntry.drop_enabled == true}
+        end""")()
+        values = list(result.values())
+        self.assertEqual(values[0], owned["templateId"])
+        self.assertTrue(values[1], values[2])
+        self.assertTrue(values[3])
+        self.assertNotEqual(values[4], owned["templateId"])
+        self.assertTrue(values[5])
+
+    def test_saved_bonuses_survive_reload_and_migration_without_catalog_rebuild(self):
+        root = Path(__file__).resolve().parents[4]
+        with (root / "RootDesk/MyDesk/Data/Catalogs/EquipmentCatalogData.csv").open(
+                encoding="utf-8-sig", newline="") as stream:
+            row = next(item for item in csv.DictReader(stream) if item["templateId"] == "wp_rust_sword")
+        self.h.load_class("CombatFormulaLogic", only={"NormalizeElementKey"})
+        self.h.load_class("PersistencePayloadCacheLogic", only={"Resolve"})
+        self.h.load_class("EquipmentCatalogLogic", only={
+            "Get", "BuildInventoryItem", "ApplyOption", "ElementKey"})
+        self.h.load_class("PlayerInventorySupportLogic", only={
+            "BuildMigrateToCurrent", "EnsureItemEngravingSockets", "FindEquippedOwner"})
+        self.h.load_class("PlayerInventoryComponent", only={
+            "GetData", "CreateWorkingCopy", "ReplaceData", "RestorePayload",
+            "MigrateToCurrent", "RepairEquipmentBindings", "FindEquippedOwner",
+            "BuildDefaultStackables"})
+        self.h.lua.globals().sword = self.h.lua.table_from(
+            self._equipment_entry(row), recursive=True)
+        result = self.h.lua.eval("""function()
+            local catalog = _EquipmentCatalogLogic
+            catalog.Templates = {wp_rust_sword=sword}
+            catalog.EnsureLoaded = function() return true end
+            _SkillCatalogCodecLogic = {CopyValue=function(_, value) return value end}
+            _CombatRuntimeCatalogLogic = {EnsureLoaded=function() return true end, GetInteger=function(_, key)
+                local values = {MILLI_PER_WORLD_UNIT=1000, EQUIPMENT_RANGED_THRESHOLD_MILLI=3000,
+                    EQUIPMENT_PREFERRED_RANGE_MILLI_PER_WORLD=850, MILLISECONDS_PER_SECOND=1000,
+                    BASIC_ATTACK_DEFAULT_INTERVAL_MS=1000, BASIS_POINTS=10000, PERCENTAGE_POINT_BP=100}
+                return values[key]
+            end}
+            _CombatSpatialCatalogLogic = { GetDeploymentRules=function() return authoredCombatDeployment end,GetWeaponRuleForTemplate=function() return nil end,
+                GetInteger=function() return 100 end}
+            _SkillProjectionDomainLogic = {NormalizeSkillStoneStackables=function() return false end}
+            _ResourceLedgerDomainLogic = {ReportMisfiledBalances=function() end}
+            local inventory = _PlayerInventoryComponent
+            inventory.BuildDefaultStackables = function() return {schemaVersion=1} end
+            local current = catalog:BuildInventoryItem("saved-sword", "wp_rust_sword", false)
+            local stored = catalog:BuildInventoryItem("saved-sword", "wp_rust_sword", false)
+            stored.bonuses.str = 99
+            stored.bonuses.masterOptions[1].value = 99
+            local data = {schemaVersion=2, dataVersion=4, capacity=200,
+                items={schemaVersion=1, ["saved-sword"]=stored},
+                equippedByCharacter={schemaVersion=1}, stackables={schemaVersion=1},
+                growthDataVersion=2, appliedOps={schemaVersion=1}, lastActionId=""}
+            inventory:ReplaceData(data)
+            local migrated = inventory:MigrateToCurrent()
+            local reloaded = inventory:GetData().items["saved-sword"]
+            return {migrated.ok, current.bonuses.str, reloaded.bonuses.str,
+                reloaded.bonuses.masterOptions[1].value, reloaded.templateId}
+        end""")()
+        values = list(result.values())
+        self.assertTrue(values[0])
+        self.assertEqual(values[1], 1)
+        self.assertEqual(values[2], 99)
+        self.assertEqual(values[3], 99)
+        self.assertEqual(values[4], "wp_rust_sword")
+
+    def test_isolated_aegis_options_drop_grant_and_reload_inventory_json(self):
+        """EQ02: drop, grant, equip, then JSON reload before combat and exploration consumption."""
+        root = Path(__file__).resolve().parents[4]
+        catalog_path = root / "RootDesk/MyDesk/Data/Catalogs/EquipmentCatalogData.csv"
+        template_id = "eq_eq02_isolated_aegis"
+        with catalog_path.open(encoding="utf-8-sig", newline="") as stream:
+            rows = list(csv.DictReader(stream))
+        self.assertNotIn(template_id, {row["templateId"] for row in rows})
+        source = next(row for row in rows if row["templateId"] == "ar_world_aegis")
+        isolated = self._equipment_entry(source)
+        isolated["id"] = template_id
+        with (root / "RootDesk/MyDesk/Data/Catalogs/SettlementProgressionGradeData.csv").open(
+                encoding="utf-8-sig", newline="") as stream:
+            top = next(row for row in csv.DictReader(stream) if row["grade"] == "TOP")
+        with (root / "RootDesk/MyDesk/Data/Catalogs/ExplorationThemeRuleData.csv").open(
+                encoding="utf-8-sig", newline="") as stream:
+            lava = next(row for row in csv.DictReader(stream) if row["themeId"] == "LAVA")
+        lava_rules = {
+            column: int(lava[column]) for column in (
+                "actionMaxHpDamageBp", "ambushBonusBp", "guardedAmbushBonusBp", "traceBonusTurns",
+                "gimmickDifficultyBp", "failedGimmickRewardQualityBp")}
+        self.assertEqual(lava_rules["actionMaxHpDamageBp"], 300)
+        self.h.load_class("DeterministicRandomLogic", only={"Djb2HashFromSeedV1"})
+        self.h.load_class("FixedPointMathLogic", only={"BasisPointsFull", "BasisPointsPerPercent"})
+        self.h.load_class("ExplorationPartyHpDomainLogic")
+        self.h.load_class("CombatFormulaLogic", only={
+            "NormalizeElementKey", "Clamp", "MulBp", "ReduceStatusDuration"})
+        self.h.load_class("PersistencePayloadCacheLogic", only={"Resolve"})
+        self.h.load_class("EquipmentCatalogLogic", only={
+            "Get", "BuildInventoryItem", "ApplyOption", "ElementKey", "ProjectCurrentItem"})
+        self.h.load_class("PlayerInventorySupportLogic", only={
+            "EquipmentSlotField", "FindEquippedOwner", "BuildSimulateEquip", "BuildApplyEquip",
+            "BuildEquippedCombatBonuses", "EnsureItemEngravingSockets"})
+        self.h.load_class("PlayerInventoryComponent", only={
+            "GetData", "CreateWorkingCopy", "ReplaceData", "RestorePayload",
+            "ApplyEquip", "IsValidEquippedItem", "GetEquippedCombatBonuses",
+            "BuildEquipmentExplorationModifiers"})
+        self.h.load_class("SettlementRewardPolicyLogic", only={
+            "AppendEquipmentDrop", "AppendEquipmentDropFor", "SelectDroppedEquipmentTemplate",
+            "SelectDroppedEquipmentTemplateFor", "StableRewardRoll", "RollEquipmentLevel", "RollEquipmentLevelFor",
+            "ResolveEquipmentLevelWeights", "RetainDiscreteDrop", "ReportRewardFault", "AddFact"})
+        self.h.load_class("SettlementRewardSupportLogic", only={
+            "SupportGrantInventory", "SupportGrantInventoryData"})
+        self.h.load_class("ExpeditionMaintenanceRosterPolicyLogic", only={
+            "BuildDynamicSelections", "SlotLabel"})
+        self.h.load_class("WarehousePresentationLogic", only={
+            "EquipmentStatLines", "FormatEquipmentValue"})
+        self.h.load_class("ClientDisplaySettingsLogic", only={"StatLabel", "UsesEnglishStatLabels"})
+        # Feed the current authored Korean labels to the real formatters. The
+        # old echo-key port cannot verify the visible status-reduction line.
+        translations = {}
+        for path in (root / "RootDesk/MyDesk/Data/Catalogs").glob("Locale*Data.csv"):
+            with path.open(encoding="utf-8-sig", newline="") as stream:
+                for row in csv.DictReader(stream):
+                    if "Key" in row and "ko" in row:
+                        translations[row["Key"]] = row["ko"]
+        self.h.lua.globals().equipmentPresentationStrings = self.h.lua.table_from(translations)
+        self.h.load_class("DungeonExplorationRulesSupportLogic", only={
+            "BuildApplyThemeAction", "BuildPartyExplorationModifier", "ExplorationEffectMatches"})
+        self.h.lua.globals().isolatedTemplate = self.h.lua.table_from(isolated, recursive=True)
+        self.h.lua.globals().topGrade = self.h.lua.table_from({
+            "equipmentLevelWeights": json.loads(top["equipmentLevelWeightsJson"]),
+            "equipmentSlotWeights": json.loads(top["equipmentSlotWeightsJson"]),
+        }, recursive=True)
+        self.h.lua.globals().lavaRules = self.h.lua.table_from(lava_rules)
+        result = self.h.lua.eval("""function()
+            local catalog = _EquipmentCatalogLogic
+            catalog.Templates = { [isolatedTemplate.id] = isolatedTemplate }
+            catalog.BySlot = { ARMOR = { isolatedTemplate.id } }
+            catalog.EnsureLoaded = function() return true end
+            _SkillCatalogCodecLogic = {CopyValue=function(_, value) return value end}
+            _CombatRuntimeCatalogLogic = {EnsureLoaded=function() return true end, GetInteger=function(_, key)
+                local values = {BASIS_POINTS=10000, PERCENTAGE_POINT_BP=100}
+                return values[key]
+            end}
+            _CombatDefinitionRepositoryLogic = {GetCombatInteger=function(_, key)
+                local values = {STATUS_REDUCTION_CAP_BP=8000, BASIS_POINTS=10000, HALF_UP_OFFSET=5000}
+                return values[key]
+            end}
+            _ResourceEconomyCatalogLogic = {
+                GetSettlementNumber=function(_, key)
+                    if key == "BASIS_POINTS" then return 10000 end
+                    return 0
+                end,
+                GetSettlementGrade=function(_, grade)
+                    if grade == "TOP" then return topGrade end
+                    return nil
+                end,
+                GetSettlementJson=function() return nil end
+            }
+            _PresentationCopyCatalogLogic = {
+                Text=function(_, key) return assert(equipmentPresentationStrings[key], key) end,
+                CurrentLocaleId=function() return "ko" end
+            }
+            _ExplorationRuleCatalogLogic = {
+                GetThemeRules=function(_, theme)
+                    if string.upper(theme or "") == "LAVA" then return lavaRules end
+                    return nil
+                end,
+                GetAction=function(_, action)
+                    if action == "ACTION" then return {consumesAction=true, themeEffect=""} end
+                    return nil
+                end,
+                NormalizeTheme=function(_, theme) return string.upper(theme or "") end
+            }
+            local policy = _SettlementRewardPolicyLogic
+            local droppedSeed = 0
+            local cargoItems = nil
+            for seed = 1, 240 do
+                local items = {}
+                local accepted = policy:AppendEquipmentDrop(items, {runId="eq02", seed=seed}, "TOP", 10000, "eq02")
+                if accepted and items[1] ~= nil and items[1].templateId == isolatedTemplate.id then
+                    droppedSeed = seed
+                    cargoItems = items
+                    break
+                end
+            end
+            if droppedSeed == 0 then return {0, "", false, "", "", "", false, "", 0, 0, 0, 0} end
+            local inventory = _PlayerInventoryComponent
+            inventory:ReplaceData({schemaVersion=2, dataVersion=1, capacity=8,
+                items={schemaVersion=1}, equippedByCharacter={schemaVersion=1},
+                stackables={schemaVersion=1}, growthDataVersion=1,
+                appliedOps={schemaVersion=1}, lastActionId=""})
+            local settlement = {settlementId="eq02-settlement", cargo={items=cargoItems}, reportFacts={}}
+            local granted = _SettlementRewardSupportLogic:SupportGrantInventory(settlement, inventory)
+            local instanceId = "eq02-settlement:inventory:1:1"
+            local grantedData = inventory:GetData()
+            local characters = {FindCharacter=function(_, id)
+                if id == "hero" then return {level=99, retired=false, runLockId=""} end
+            end, BumpEquipmentVersion=function() end}
+            local applied = inventory:ApplyEquip("hero", instanceId, grantedData.dataVersion, "eq02-equip", characters)
+            if not applied.ok then
+                return {droppedSeed, instanceId, false, "", "", "", false, applied.code or "", 0, 0, 0, 0}
+            end
+            local saved = inventory.PayloadJson
+            inventory:RestorePayload(saved)
+            local reloaded = inventory:GetData()
+            local item = reloaded.items[instanceId]
+            local slots = reloaded.equippedByCharacter.hero
+            local first = item ~= nil and item.bonuses.masterOptions[1] or nil
+            local second = item ~= nil and item.bonuses.masterOptions[2] or nil
+            local kept = granted.ok == true and item ~= nil and slots ~= nil and slots.armor == instanceId
+                and item.templateId == isolatedTemplate.id
+                and first.op == "ENVIRONMENT_DAMAGE_RATE" and first.value == -0.15
+                and second.op == "STATUS_DURATION_REDUCTION_RATE" and second.value == 0.2
+            local selection = _ExpeditionMaintenanceRosterPolicyLogic:BuildDynamicSelections({
+                characters={{characterId="hero", retired=false}}, inventory=reloaded}, "hero", instanceId, "ARMOR")
+            local lines = _WarehousePresentationLogic:EquipmentStatLines(item)
+            local shownId = selection.itemIdsBySlot.ARMOR[1] or ""
+            local statusLine = ""
+            for _, line in ipairs(lines) do
+                if string.find(line, "상태이상 감소", 1, true) ~= nil then statusLine = line end
+            end
+            local bonuses = item.bonuses
+            local formula = _CombatFormulaLogic
+            local plainDuration = formula:ReduceStatusDuration(10000, {statusReductionBp=0})
+            local gearedDuration = formula:ReduceStatusDuration(10000, {statusReductionBp=bonuses.statusReductionBp})
+            local modifiers = inventory:BuildEquipmentExplorationModifiers(bonuses.masterOptions)
+            local function party(withGear)
+                return {snapshots={{characterId="hero",
+                    explorationModifiers=withGear and modifiers or {}}},
+                    memberHpBp={schemaVersion=2, hero=10000}}
+            end
+            local rules = _DungeonExplorationRulesSupportLogic
+            local plainTheme = rules:BuildApplyThemeAction(party(false), "LAVA", "ACTION")
+            local gearedTheme = rules:BuildApplyThemeAction(party(true), "LAVA", "ACTION")
+            return {droppedSeed, instanceId, kept, saved,
+                shownId, statusLine, true, "",
+                plainDuration, gearedDuration,
+                plainTheme.appliedHpDeltaBp or 0, gearedTheme.appliedHpDeltaBp or 0}
+        end""")()
+        values = list(result.values())
+        self.assertGreater(values[0], 0)
+        self.assertEqual(values[1], "eq02-settlement:inventory:1:1")
+        self.assertTrue(values[2])
+        self.assertIn(template_id, values[3])
+        self.assertEqual(values[4], values[1])
+        self.assertEqual(values[5], "상태이상 감소  20%")
+        self.assertTrue(values[6], values[7])
+        self.assertEqual(values[8], 10000)
+        self.assertEqual(values[9], 8000)
+        self.assertEqual(values[8] - values[9], 2000)
+        self.assertEqual(values[10], -300)
+        self.assertEqual(values[11], -255)
+        self.assertEqual(values[11] - values[10], 45)
+
+    def test_enabled_catalog_loads_and_builds_every_template(self):
+        """Real EnsureLoaded and ValidateCatalog, then Get and BuildInventoryItem for every enabled row."""
+        root = Path(__file__).resolve().parents[4]
+        catalog_dir = root / "RootDesk/MyDesk/Data/Catalogs"
+        with (catalog_dir / "EquipmentCatalogData.csv").open(encoding="utf-8-sig", newline="") as stream:
+            equipment_rows = list(csv.DictReader(stream))
+        enabled_ids = [row["templateId"] for row in equipment_rows if row["enabled"] == "true"]
+        self.assertEqual(len(equipment_rows), 72)
+        self.assertEqual(len(enabled_ids), 72)
+        for name in (
+                "MasterDataValueLogic", "ValidationResultLogic", "SkillCatalogCodecLogic",
+                "CombatDefinitionRepositoryLogic", "CombatRuntimeCatalogLogic",
+                "CombatSpatialCatalogLogic", "EquipmentOptionContractLogic"):
+            self.h.load_class(name)
+        self.h.load_class("CombatFormulaLogic", only={"NormalizeElementKey"})
+        self.h.load_class("EquipmentCatalogLogic")
+        handles = {}
+        for name in (
+                "CombatRuntimeRuleData", "DataSetManifestData", "CombatRoleAliasData",
+                "CombatSkillData", "CombatEffectData", "CombatEncounterData", "CombatFormulaData",
+                "CombatSpatialRuleData", "WeaponReachRuleData",
+                "EquipmentCatalogData", "EquipmentAliasData", "EquipmentData"):
+            with (catalog_dir / (name + ".csv")).open(encoding="utf-8-sig", newline="") as stream:
+                rows = list(csv.DictReader(stream))
+            handles[name] = self.h.lua.table_from({
+                "GetRowCount": lambda _, rows=rows: len(rows),
+                "GetCell": lambda _, index, key, rows=rows: rows[index - 1].get(key, ""),
+            })
+        self.h.lua.globals()._DataService = self.h.lua.table_from({
+            "GetTable": lambda _, name: handles.get(name),
+        })
+        checked = self.h.lua.eval("""function()
+            local catalog = _EquipmentCatalogLogic
+            if catalog:EnsureLoaded() ~= true or catalog.IsReady ~= true then
+                local errors = security_error_logs or {}
+                return {false, 0, errors[#errors] or "ENSURE_LOADED_FAILED"}
+            end
+            local built = 0
+            for _, templateId in ipairs(catalog.TemplateOrder) do
+                local entry = catalog:Get(templateId)
+                local item = catalog:BuildInventoryItem("item-" .. templateId, templateId, false)
+                local optionCount = 0
+                for _, _ in ipairs(entry ~= nil and entry.options or {}) do
+                    optionCount = optionCount + 1
+                end
+                local storedCount = 0
+                local stored = item ~= nil and item.bonuses ~= nil and item.bonuses.masterOptions or nil
+                if stored ~= nil then
+                    for _, _ in ipairs(stored) do storedCount = storedCount + 1 end
+                end
+                if entry == nil or entry.id ~= templateId or item == nil
+                    or item.templateId ~= templateId or item.itemInstanceId ~= "item-" .. templateId
+                    or type(item.bonuses) ~= "table" or optionCount ~= storedCount then
+                    return {false, built, templateId}
+                end
+                built = built + 1
+            end
+            return {true, built, ""}
+        end""")()
+        values = list(checked.values())
+        self.assertTrue(values[0], values[2])
+        self.assertEqual(values[1], len(enabled_ids))
+        self.assertEqual(values[2], "")
+
+    def _equipment_entry(self, row):
+        entry = {
+            "id": row["templateId"],
+            "slot": row["slot"],
+            "level": int(row["level"]),
+            "power_score": int(row["powerScore"]),
+            "options": json.loads(row["optionsJson"] or "[]"),
+            "range_bonus_cells": int(row["rangeBonusCells"] or 0),
+            "drop_enabled": row["dropEnabled"] == "true",
+        }
+        for target, column in (("damage_type", "damageType"), ("element", "element")):
+            if row[column]:
+                entry[target] = row[column]
+        for target, column in (
+                ("element_ratio", "elementRatio"), ("attack", "attack"),
+                ("base_attack_interval_sec", "attackIntervalSec"), ("range", "range"),
+                ("reach_milli_override", "reachMilliOverride"),
+                ("critical_rate", "criticalRate"),
+                ("physical_reduction", "physicalReduction"),
+                ("magic_reduction", "magicReduction")):
+            if row[column] != "":
+                entry[target] = float(row[column])
+        if row["elementResistJson"]:
+            entry["element_resist"] = json.loads(row["elementResistJson"])
+        return entry
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

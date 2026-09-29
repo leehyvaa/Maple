@@ -41,7 +41,7 @@ class DimensionalBossStepRegression(unittest.TestCase):
             "ManualExplorationBossDomainLogic": {"ResolveDimensionalBossBattle", "ApplyBossDamageFromBattle",
                 "GetPersistentBossHpState", "ApplyPersistentBossHpToEncounter"},
             "ManualRewardSummaryDomainLogic": None,
-            "ManualProgressionCargoSupportLogic": {"CreateRecoveredItems", "MaterializeAutomaticRewards",
+            "ManualProgressionCargoSupportLogic": {"GetOrderedResourceIds", "CreateRecoveredItems", "MaterializeAutomaticRewards",
                 "MaterializeCombatRewards"},
             "DimensionalInvasionDomainLogic": {"IsEroded", "ErodeNode", "ApplyFailureLoss", "HasPendingPlayerBattle"},
             "ResourceEconomyCatalogLogic": {"EnsureSettlementLoaded", "NormalizeSettlementGrade",

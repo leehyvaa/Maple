@@ -1,6 +1,26 @@
 @Logic
 script OperatorCommandLogic extends Logic
+
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Cache validated operational limits before processing operator requests.
+		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
 	property table ServerHandlers = {}
+
+	@ExecSpace("ServerOnly")
+	method Entity FindOwner(string userId)
+		-- Operator command routing only needs a read-only online owner lookup; keep it local so this Support never depends on a peer Application helper.
+		for _, candidate in ipairs(_UserService.UserEntities.Values) do
+			if isvalid(candidate) and candidate.PlayerComponent ~= nil
+				and candidate.PlayerComponent.UserId == userId then
+				return candidate
+			end
+		end
+		return nil
+	end
 
 	method table SplitSpec(string value, string separator)
 		local parts, startIndex = {}, 1
@@ -16,18 +36,19 @@ script OperatorCommandLogic extends Logic
 	method table ExecuteEventUpsert(table tokens)
 		local parts = self:SplitSpec(tokens[3] or "", ",")
 		if #parts ~= 5 or (parts[5] ~= "true" and parts[5] ~= "false") then return { ok = false, code = "EVENT_SPEC_INVALID" } end
-		return _LiveOpsCatalogLogic:UpsertEventSchedule(tokens[2] or "",
+			return _LiveOpsRuntimeCatalogSupportLogic:UpsertEventSchedule(tokens[2] or "",
 			_UtcSchedulePolicyLogic:ParseUtcMs(parts[1]), _UtcSchedulePolicyLogic:ParseUtcMs(parts[2]),
 			_UtcSchedulePolicyLogic:ParseUtcMs(parts[3]), _UtcSchedulePolicyLogic:ParseUtcMs(parts[4]), parts[5] == "true")
 	end
 
 	method table ExecuteAnnouncementUpsert(table tokens)
+		-- The first five separators delimit schedule fields; remaining pipes belong to the literal message.
 		local parts = self:SplitSpec(tokens[3] or "", "|")
-		if #parts ~= 6 then return { ok = false, code = "ANNOUNCEMENT_SPEC_INVALID" } end
-		return _LiveOpsCatalogLogic:UpsertAnnouncement(tokens[2] or "",
+		if #parts < 6 then return { ok = false, code = "ANNOUNCEMENT_SPEC_INVALID" } end
+			return _LiveOpsRuntimeCatalogSupportLogic:UpsertAnnouncement(tokens[2] or "",
 			_UtcSchedulePolicyLogic:ParseUtcMs(parts[1]), _UtcSchedulePolicyLogic:ParseUtcMs(parts[2]),
 			math.floor(tonumber(parts[3]) or 0), math.floor(tonumber(parts[4]) or 0),
-			math.floor(tonumber(parts[5]) or 0), parts[6])
+			math.floor(tonumber(parts[5]) or 0), table.concat(parts, "|", 6))
 	end
 
 	@ExecSpace("ServerOnly")
@@ -54,9 +75,8 @@ script OperatorCommandLogic extends Logic
 			resource:RestorePayload(previousPayload)
 			return { ok = false, code = "SAVE_FAILED" }
 		end
-		_TutorialFlowLogic:ReceiveResetResult(state, owner.PlayerComponent.UserId)
-		log("DE-TUTORIAL RESET_OK generation=" .. tostring(generation)
-			.. " owner=" .. tostring(owner.PlayerComponent.UserId))
+			_TutorialResetPresentationLogic:ApplyReset(state, owner.PlayerComponent.UserId)
+		log("DE-TUTORIAL RESET_OK generation=" .. tostring(generation))
 		return { ok = true, code = "OK", generation = generation }
 	end
 
@@ -66,8 +86,8 @@ script OperatorCommandLogic extends Logic
 		if Environment:IsPublishedPlay() then return { ok = false, code = "PUBLISHED_COMMAND_FORBIDDEN" } end
 		if not isvalid(owner) then return { ok = false, code = "OWNER_NOT_FOUND" } end
 		if not _OperationalFlagLogic:IsFeatureEnabled("DIALOG_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
-		_DungeonDialogUILogic:ReceiveIntroReplay(owner.PlayerComponent.UserId)
-		log("DE-INTRO REPLAY_COMMAND owner=" .. tostring(owner.PlayerComponent.UserId))
+			_DialogIntroReplayPresentationLogic:RequestIntroReplay(owner.PlayerComponent.UserId)
+		log("DE-INTRO REPLAY_COMMAND")
 		return { ok = true, code = "OK" }
 	end
 
@@ -81,7 +101,7 @@ script OperatorCommandLogic extends Logic
 		if leagueComponent == nil or save == nil then return { ok = false, code = "DOMAIN_MISSING" } end
 		local data = leagueComponent:CreateWorkingCopy()
 		if data == nil then return { ok = false, code = "LOAD_NOT_READY" } end
-		local amount = 10
+		local amount = self:GetPolicy().OPS_LEAGUE_RECHARGE_AMOUNT
 		if tokens ~= nil and tokens[2] ~= nil and tokens[2] ~= "" then
 			local parsed = tonumber(tokens[2])
 			if parsed ~= nil and parsed > 0 then
@@ -99,18 +119,15 @@ script OperatorCommandLogic extends Logic
 			return { ok = false, code = "SAVE_FAILED" }
 		end
 		log("DE-LEAGUE TICKET_RECHARGE_COMMAND before=" .. tostring(before)
-			.. " after=" .. tostring(data.ticket.balance) .. " owner=" .. tostring(owner.PlayerComponent.UserId))
-		local bridge = owner:GetComponent("script.GameRequestBridgeComponent")
-		if bridge ~= nil then
-			pcall(function()
-				local nowUtcMs = _UtcSchedulePolicyLogic:NowUtcMs()
-				local domains = _LeagueApplicationLogic:ResolveDomains(owner)
-				local profile = domains ~= nil and _LeagueApplicationLogic:ResolveProfile(domains) or nil
-				local view = _LeagueProjectionSupportLogic:BuildLeagueView(data, nowUtcMs, profile)
-				local payload = { ok = true, code = "OK", league = view }
-				bridge:SendLegacyResult("RechargeLeagueTicket", true, "OK", "", bridge:EncodeJsonSafe(payload), 1, owner.PlayerComponent.UserId)
-			end)
-		end
+			.. " after=" .. tostring(data.ticket.balance))
+		pcall(function()
+			local nowUtcMs = _UtcSchedulePolicyLogic:NowUtcMs()
+			local core = owner:GetComponent("script.PlayerCoreDataComponent")
+			local profile = core ~= nil and _ExpeditionProfileDomainLogic:ResolveDisplay(core:GetExpeditionProfile()) or nil
+			local view = _LeagueProjectionSupportLogic:BuildLeagueView(data, nowUtcMs, profile)
+			local payload = { ok = true, code = "OK", league = view }
+			_LeagueProjectionSupportLogic:SendLeagueTicketRechargeResult(owner, payload)
+		end)
 		return { ok = true, code = "OK", balance = data.ticket.balance, granted = amount }
 	end
 
@@ -128,28 +145,28 @@ script OperatorCommandLogic extends Logic
 			end
 			return _OperatorAccountInspectionLogic:Inspect(forUserId, tokens[2] or "")
 		end
-		self.ServerHandlers.NOTICE = function(tokens) local message = tokens[2] or "" if message == "" then return { ok = false, code = "ARGUMENT_INVALID" } end _GMMessageScheduleLogic:PublishToAll("OPERATOR", message, 8) return { ok = true, code = "OK" } end
+			self.ServerHandlers.NOTICE = function(tokens) local message = tokens[2] or "" if message == "" then return { ok = false, code = "ARGUMENT_INVALID" } end _GMMessagePublishLogic:PublishToAll("OPERATOR", message, self:GetPolicy().OPS_NOTICE_SECONDS) return { ok = true, code = "OK" } end
 		self.ServerHandlers.FLAG_SET = function(tokens) local ok = _OperationalFlagLogic:SetValue(tokens[2] or "", tokens[3] or "") return { ok = ok, code = ok and "OK" or "FLAG_INVALID" } end
 		self.ServerHandlers.MAIL_GLOBAL = function(tokens) return _GlobalMailCampaignLogic:Register(tokens[2] or "", tokens[3] or "") end
 		self.ServerHandlers.MAIL_REVOKE = function(tokens) return _GlobalMailCampaignLogic:Revoke(tokens[2] or "") end
 		self.ServerHandlers.MAIL_USER = function(tokens, forUserId) return _OperatorCompensationMailLogic:QueueFromCommand(forUserId, tokens) end
 		self.ServerHandlers.RELOAD_FEATURE_CATALOG = function(tokens) local ok = _FeatureCatalogLogic:Reload() return { ok = ok, code = ok and "OK" or _FeatureCatalogLogic.LastErrorCode } end
 		self.ServerHandlers.EVENT_UPSERT = function(tokens) return self:ExecuteEventUpsert(tokens) end
-		self.ServerHandlers.EVENT_DELETE = function(tokens) return _LiveOpsCatalogLogic:DeleteEventSchedule(tokens[2] or "") end
+			self.ServerHandlers.EVENT_DELETE = function(tokens) return _LiveOpsRuntimeCatalogSupportLogic:DeleteEventSchedule(tokens[2] or "") end
 		self.ServerHandlers.MESSAGE_UPSERT = function(tokens) return self:ExecuteAnnouncementUpsert(tokens) end
-		self.ServerHandlers.MESSAGE_DELETE = function(tokens) return _LiveOpsCatalogLogic:DeleteAnnouncement(tokens[2] or "") end
-		self.ServerHandlers.TUTORIAL_RESET = function(tokens, forUserId)
-			return self:ExecuteTutorialReset(_CharacterMetaApplicationLogic:FindOwner(forUserId))
-		end
-		self.ServerHandlers.INTRO_REPLAY = function(tokens, forUserId)
-			return self:ExecuteIntroReplay(_CharacterMetaApplicationLogic:FindOwner(forUserId))
-		end
-		self.ServerHandlers.INVASION_NEXT = function(tokens, forUserId)
-			return _ExplorationTestOverrideLogic:ArmInvasion(_CharacterMetaApplicationLogic:FindOwner(forUserId))
-		end
-		self.ServerHandlers.LEAGUE_TICKET_RECHARGE = function(tokens, forUserId)
-			return self:ExecuteLeagueTicketRecharge(_CharacterMetaApplicationLogic:FindOwner(forUserId), tokens)
-		end
+			self.ServerHandlers.MESSAGE_DELETE = function(tokens) return _LiveOpsRuntimeCatalogSupportLogic:DeleteAnnouncement(tokens[2] or "") end
+			self.ServerHandlers.TUTORIAL_RESET = function(tokens, forUserId)
+				return self:ExecuteTutorialReset(self:FindOwner(forUserId))
+			end
+			self.ServerHandlers.INTRO_REPLAY = function(tokens, forUserId)
+				return self:ExecuteIntroReplay(self:FindOwner(forUserId))
+			end
+			self.ServerHandlers.INVASION_NEXT = function(tokens, forUserId)
+				return self:ExecuteInvasionNext(self:FindOwner(forUserId))
+			end
+			self.ServerHandlers.LEAGUE_TICKET_RECHARGE = function(tokens, forUserId)
+				return self:ExecuteLeagueTicketRecharge(self:FindOwner(forUserId), tokens)
+			end
 	end
 
 	method table Tokenize(string commandText)
@@ -214,19 +231,23 @@ script OperatorCommandLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetAdminSnapshot(string userId)
 		if not _OperatorAuthorizationLogic:HasCapability(userId, "OPERATOR_READ") then return nil end
-		_LiveOpsCatalogLogic:EnsureLoaded()
+			_LiveOpsCatalogLogic:EnsureLoaded()
+			_LiveOpsRuntimeCatalogSupportLogic:EnsureLoaded()
 		local events = _HttpService:JSONDecode("[]")
-		local flags = _HttpService:JSONDecode("[]")
-		local messages = _HttpService:JSONDecode("[]")
-		for id, event in pairs(_LiveOpsCatalogLogic.Events or {}) do
-			table.insert(events, { eventId = id, status = _LiveOpsEventLogic.StatusById[id] or 0,
+			local flags = _HttpService:JSONDecode("[]")
+			local messages = _HttpService:JSONDecode("[]")
+			local nowUtcMs = _UtcSchedulePolicyLogic:NowUtcMs()
+			for id, event in pairs(_LiveOpsRuntimeCatalogSupportLogic.Events or {}) do
+				local status = event.enabled and _UtcSchedulePolicyLogic:ResolveStatus(
+					event.previewUtcMs, event.startUtcMs, event.endUtcMs, event.closeUtcMs) or 0
+				table.insert(events, { eventId = id, status = status,
 				previewUtcMs = event.previewUtcMs, startUtcMs = event.startUtcMs, endUtcMs = event.endUtcMs,
 				closeUtcMs = event.closeUtcMs, enabled = event.enabled })
 		end
 		for id, flag in pairs(_LiveOpsCatalogLogic.Flags or {}) do
 			table.insert(flags, { flagId = id, value = tostring(_OperationalFlagLogic:GetValue(id)), clientSync = flag.clientSync })
 		end
-		for id, message in pairs(_LiveOpsCatalogLogic.Messages or {}) do
+			for id, message in pairs(_LiveOpsRuntimeCatalogSupportLogic.Messages or {}) do
 			table.insert(messages, { messageId = id, message = message.message, priority = message.priority,
 				startUtcMs = message.startUtcMs, endUtcMs = message.endUtcMs,
 				intervalSeconds = message.intervalSeconds, showSeconds = message.showSeconds, enabled = message.enabled })
@@ -235,7 +256,14 @@ script OperatorCommandLogic extends Logic
 		table.sort(flags, function(a, b) return a.flagId < b.flagId end)
 		table.sort(messages, function(a, b) return a.messageId < b.messageId end)
 		local campaigns = _GlobalMailCampaignLogic:LoadCampaigns().campaigns or {}
-		return { events = events, flags = flags, messages = messages, campaigns = campaigns,
+		local mailTemplates = {}
+		if _MailCatalogLogic:EnsureLoaded() then
+			for id, template in pairs(_MailCatalogLogic.MailTemplates or {}) do
+				if template.enabled == true then table.insert(mailTemplates, { templateId = id, title = template.title, message = template.message, sender = template.sender, retentionDays = template.retentionDays, attachmentJson = template.attachmentJson }) end
+			end
+			table.sort(mailTemplates, function(a, b) return a.title < b.title end)
+		end
+		return { events = events, flags = flags, messages = messages, campaigns = campaigns, mailTemplates = mailTemplates,
 			audit = _OperatorAuditStorageLogic:BuildSnapshot(), eventRevision = _LiveOpsCatalogLogic.EventStorageRevision,
 			announcementRevision = _LiveOpsCatalogLogic.AnnouncementStorageRevision }
 	end
@@ -270,33 +298,41 @@ script OperatorCommandLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ExecuteStructured(string userId, table request)
-		-- Typed fields become the existing allowlisted command. The client never supplies the command string.
+		-- Preserve literal field boundaries; only the advanced console parses command text.
 		if type(request) ~= "table" then return { ok = false, code = "ARGUMENT_INVALID" } end
+		if request.fields ~= nil and type(request.fields) ~= "table" then return { ok = false, code = "ARGUMENT_INVALID" } end
 		local action = request.actionId or ""
 		local fields = request.fields or {}
-		local commandText = ""
-		if action == "eventupsert" then commandText = "eventupsert " .. tostring(fields.eventId or "") .. " \"" .. tostring(fields.schedule or "") .. "\""
-		elseif action == "eventdelete" then commandText = "eventdelete " .. tostring(fields.eventId or "")
-		elseif action == "messageupsert" then commandText = "messageupsert " .. tostring(fields.messageId or "") .. " \"" .. tostring(fields.schedule or "") .. "\""
-		elseif action == "messagedelete" then commandText = "messagedelete " .. tostring(fields.messageId or "")
-		elseif action == "notice" then commandText = "notice \"" .. tostring(fields.message or "") .. "\""
-		elseif action == "flag" then commandText = "flag " .. tostring(fields.flagId or "") .. " " .. tostring(fields.value or "")
-		elseif action == "mailglobal" then commandText = "mailglobal " .. tostring(fields.templateId or "") .. " " .. tostring(fields.campaignId or "")
-		elseif action == "mailrevoke" then commandText = "mailrevoke " .. tostring(fields.campaignId or "")
-		elseif action == "opscase" then commandText = "opscase " .. tostring(fields.verb or "help") .. " " .. tostring(fields.arg1 or "") .. " " .. tostring(fields.arg2 or "") .. " " .. tostring(fields.arg3 or "")
-		elseif action == "opsrestrict" then commandText = "opsrestrict " .. tostring(fields.profileCode or "") .. " " .. tostring(fields.scope or "") .. " " .. tostring(fields.hours or "") .. " " .. tostring(fields.caseId or "")
-		elseif action == "opsrole" then commandText = "opsrole " .. tostring(fields.target or "") .. " " .. tostring(fields.role or "") .. " " .. tostring(fields.reason or "")
-		elseif action == "opsbulk" then commandText = "opsbulk " .. tostring(fields.verb or "help") .. " " .. tostring(fields.arg1 or "") .. " " .. tostring(fields.arg2 or "") .. " " .. tostring(fields.arg3 or "")
-		elseif action == "intro" or action == "tutorialreset" or action == "invasion" or action == "reloadcatalog" then commandText = action
-		elseif action == "leagueticket" then commandText = "leagueticket"
+		local tokens = {}
+		if action == "eventupsert" then tokens = { action, tostring(fields.eventId or ""), tostring(fields.schedule or "") }
+		elseif action == "eventdelete" then tokens = { action, tostring(fields.eventId or "") }
+		elseif action == "messageupsert" then tokens = { action, tostring(fields.messageId or ""), tostring(fields.schedule or "") }
+		elseif action == "messagedelete" then tokens = { action, tostring(fields.messageId or "") }
+		elseif action == "notice" then tokens = { action, tostring(fields.message or "") }
+		elseif action == "flag" then tokens = { action, tostring(fields.flagId or ""), tostring(fields.value or "") }
+		elseif action == "mailglobal" then tokens = { action, tostring(fields.templateId or ""), tostring(fields.campaignId or "") }
+		elseif action == "mailrevoke" then tokens = { action, tostring(fields.campaignId or "") }
+		elseif action == "opscase" then tokens = { action, tostring(fields.verb or "help"), tostring(fields.arg1 or ""), tostring(fields.arg2 or ""), tostring(fields.arg3 or ""), tostring(fields.arg4 or "") }
+		elseif action == "opsrestrict" then tokens = { action, tostring(fields.profileCode or ""), tostring(fields.scope or ""), tostring(fields.hours or ""), tostring(fields.caseId or "") }
+		elseif action == "opsrole" then tokens = { action, tostring(fields.target or ""), tostring(fields.role or ""), tostring(fields.reason or "") }
+		elseif action == "opsbulk" then tokens = { action, tostring(fields.verb or "help"), tostring(fields.arg1 or ""), tostring(fields.arg2 or ""), tostring(fields.arg3 or ""), tostring(fields.arg4 or "") }
+		elseif action == "intro" or action == "tutorialreset" or action == "invasion" or action == "reloadcatalog" then tokens = { action }
+		elseif action == "leagueticket" then tokens = { action }
 		else return { ok = false, code = "COMMAND_NOT_ALLOWED" } end
-		return self:ExecuteForUser(userId, commandText)
+		-- Omitted trailing arguments stay optional; a missing interior field must not shift its neighbor.
+		while #tokens > 1 and tokens[#tokens] == "" do table.remove(tokens) end
+		return self:ExecuteTokens(userId, tokens)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ExecuteForUser(string userId, string commandText)
+		-- Keep the existing console syntax, sharing every authorization and audit gate with typed forms.
+		return self:ExecuteTokens(userId, self:Tokenize(commandText))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ExecuteTokens(string userId, table tokens)
 		-- Validates and executes one allowlisted operator command for its authenticated player owner.
-		local tokens = self:Tokenize(commandText)
 		if not _OperationalFlagLogic:IsFeatureEnabled("OPERATOR_CONSOLE_ENABLED") then return self:Finish(userId, nil, tokens, { ok = false, code = "FEATURE_DISABLED" }) end
 		if not _OperatorAuthorizationLogic:IsAuthorized(userId) then return self:Finish(userId, nil, tokens, { ok = false, code = "FORBIDDEN" }) end
 		if not _OperatorCatalogLogic:EnsureLoaded() then return self:Finish(userId, nil, tokens, { ok = false, code = "COMMAND_CATALOG_INVALID" }) end
@@ -322,36 +358,50 @@ script OperatorCommandLogic extends Logic
 	end
 	@ExecSpace("ServerOnly")
 	method table ManageRole(string userId, table tokens)
-		-- Only the configured project creator can explicitly grant/revoke named operating roles.
-		if not _OperatorAuthorizationLogic:IsSupportOwner(userId) then return {ok=false,code="CREATOR_ONLY"} end
+		-- Active security administrators manage the durable roster; the bootstrap identity has no fallback here.
+		if not _OperatorAuthorizationLogic:HasCapability(userId, "SECURITY_ADMIN") then
+			return { ok = false, code = "SECURITY_ADMIN_REQUIRED" }
+		end
+		local actorProfileCode = _OperatorAuthorizationLogic:GetAuthenticatedProfileCode(userId)
+		if actorProfileCode == "" then return { ok = false, code = "AUTH_INVALID" } end
 		local subject=tokens[2] or ""
 		local role=tokens[3] or ""
 		local reason=tokens[4] or ""
-		if subject=="self" then subject=userId end
-		if #subject<1 or #subject>100 or string.match(subject,"^[%w_%-]+$")==nil or #reason<8 or #reason>180 then return {ok=false,code="ROLE_REASON_REQUIRED"} end
-		local capabilities={OPERATOR_READ=true,ACCOUNT_READ=true,SUPPORT_READ=true}
-		if role=="SUPPORT" then capabilities.SUPPORT_WRITE=true
-		elseif role=="OPERATIONS" then
-			for _,cap in ipairs({"SUPPORT_WRITE","GENERAL_MAIL_WRITE","GLOBAL_MAIL_WRITE","LIVEOPS_FLAG_WRITE","LIVEOPS_MESSAGE_WRITE","LIVEOPS_EVENT_WRITE","GAMEPLAY_RESTRICT"}) do capabilities[cap]=true end
-		elseif role=="PLAYER_OPS" then
-			for _, cap in ipairs({"GENERAL_MAIL_WRITE","ASSET_RECLAIM_CURRENCY","ASSET_RECLAIM_ITEM","OPERATOR_AUDIT_SELF_READ"}) do capabilities[cap]=true end
-		elseif role=="AUDITOR" then
-			capabilities["OPERATOR_AUDIT_ALL_READ"]=true
-			capabilities["ACCOUNT_RAW_READ"]=true
-		elseif role~="READ" and role~="REVOKE" then return {ok=false,code="ROLE_INVALID"} end
-		local storage=_OperatorRosterStorageLogic.StorageName
-		local key="operator:"..subject
-		local loaded=_SharedStorageLogic:Get(storage,key)
-		if not loaded.ok or loaded.stale then return {ok=false,code="ROSTER_READ_FAILED"} end
-		if not _OperatorAuthorizationLogic:IsSupportOwner(userId) then return {ok=false,code="CREATOR_ONLY"} end
-		local raw=_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe({schemaVersion=1,enabled=role~="REVOKE",capabilities=role=="REVOKE" and {} or capabilities,
-			updatedAtUtcMs=_UtcSchedulePolicyLogic:NowUtcMs(),updatedBy=userId,reason=reason,role=role}))
-		-- Initial grants are creator-only; later edits use CAS and fail rather than overwriting a concurrent revocation.
-		local saved=nil
-		if loaded.value=="" then saved=_SharedStorageLogic:SetOnce(storage,key,raw)
-		else saved=_SharedStorageLogic:CompareAndSwap(storage,key,loaded.value,raw) end
-		return {ok=saved.ok,code=saved.ok and "OK" or saved.code,report={userId=subject,role=role,
-			creatorReadFallback=_OperatorAuthorizationLogic:IsSupportOwner(subject),note="Creator fallback grants read access only; mutation roles require this explicit command."}}
+		if subject=="self" then subject=actorProfileCode end
+		if #subject<1 or #subject>100 or string.match(subject,"^[%w_%-]+$")==nil or #reason<self:GetPolicy().OPS_PRIVILEGED_REASON_MIN or #reason>self:GetPolicy().OPS_REASON_MAX then return {ok=false,code="ROLE_REASON_REQUIRED"} end
+		if role ~= "READ" and role ~= "SUPPORT" and role ~= "OPERATIONS" and role ~= "PLAYER_OPS"
+			and role ~= "AUDITOR" and role ~= "SECURITY_ADMIN" and role ~= "SECURITY_REVOKE" and role ~= "REVOKE" then
+			return { ok = false, code = "ROLE_INVALID" }
+		end
+		local changed = _OperatorRosterStorageLogic:ApplyRoleChange(actorProfileCode, subject, role, reason)
+		if not changed.ok then return changed end
+		changed.report = { profileCode = subject, role = role, approvalPending = changed.approvalPending == true,
+			securityAdminCount = changed.securityAdminCount or 0, revision = changed.revision or 0 }
+		return changed
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ExecuteInvasionNext(Entity owner)
+		-- Persists one Maker-only reservation; repeated commands do not stack charges.
+		if Environment:IsPublishedPlay() then return { ok = false, code = "PUBLISHED_COMMAND_FORBIDDEN" } end
+		if not isvalid(owner) then return { ok = false, code = "OWNER_NOT_FOUND" } end
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		if resources == nil then return { ok = false, code = "DOMAIN_MISSING" } end
+		local work = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+		})
+		if not work.ok then return { ok = false, code = work.code } end
+		local data = resources:CreateWorkingCopy()
+		if data == nil then return { ok = false, code = "LOAD_NOT_READY" } end
+		if data.nextExplorationInvasion ~= true then
+			data.nextExplorationInvasion = true
+			data.dataVersion = (data.dataVersion or 0) + 1
+			resources:ApplySupportPayload({ payloadJson = _HttpService:JSONEncode(data) })
+		end
+		local committed = _PersistenceUnitOfWorkLogic:Commit(work, { reason = "INVASION_NEXT" })
+		if not committed.ok then return { ok = false, code = committed.code } end
+		log("DE-INVASION TEST_ARMED remaining=1")
+		return { ok = true, code = "OK", remaining = 1 }
 	end
 
 end

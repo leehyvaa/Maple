@@ -1,7 +1,7 @@
 @Logic
 script PersistenceRecoveryLogic extends Logic
 
-	property string ReleaseId = "launch-safety-20260920"
+	property string ReleaseId = "account-bundle-20260924"
 
 	method integer Fingerprint(string raw)
 		local hash = 17
@@ -21,9 +21,6 @@ script PersistenceRecoveryLogic extends Logic
 				roots[key] = true
 			end
 			local required = context.requiredRoots or _PersistenceDomainRegistryLogic:GetStorageKeys()
-			for _, key in ipairs(required) do
-				if not roots[key] then return { ok = false, code = "BACKUP_ROOT_MISSING" } end
-			end
 			local values = {}
 			for _, entry in ipairs(manifest.entries) do
 				if type(entry) ~= "table" or type(entry.sourceKey) ~= "string" or entry.sourceKey == "" or type(entry.backupKey) ~= "string"
@@ -42,10 +39,16 @@ script PersistenceRecoveryLogic extends Logic
 			for _, key in ipairs(manifest.roots) do
 				if values[key] == nil then return { ok = false, code = "BACKUP_ROOT_MISSING" } end
 			end
-			local decoded = _PersistenceDomainRegistryLogic:DecodePayloads(values, manifest.roots)
+			local logicalKeys = _PersistenceDomainRegistryLogic:GetStorageKeys()
+			local expanded = _PersistenceAccountLayoutLogic:Expand(values, logicalKeys)
+			if not expanded.ok then return { ok = false, code = "BACKUP_DECODE_FAILED" } end
+			for _, key in ipairs(required) do
+				if expanded.values[key] == nil then return { ok = false, code = "BACKUP_ROOT_MISSING" } end
+			end
+			local decoded = _PersistenceDomainRegistryLogic:DecodePayloads(expanded.values, logicalKeys)
 			if not decoded.ok then return { ok = false, code = "BACKUP_DECODE_FAILED" } end
 			local graph = { values = values, keys = {}, visited = {}, snapshotOnly = true }
-			for _, key in ipairs(manifest.roots) do
+			for _, key in ipairs(logicalKeys) do
 				local parsed, value = pcall(function() return _HttpService:JSONDecode(decoded.values[key]) end)
 				if not parsed or type(value) ~= "table" then return { ok = false, code = "BACKUP_DECODE_FAILED" } end
 				local checked = self:CollectReferences(graph, value, 0)
@@ -111,9 +114,31 @@ script PersistenceRecoveryLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table CollectReferences(table context, table value, integer depth)
+		-- Include every immutable dependency and validate journal chains before accepting a backup.
 		if depth > 80 then return { ok = false, code = "BACKUP_DEPTH_LIMIT" } end
-		if value.kind == "LIVE_INLINE_V1" then
-			if type(value.body) ~= "string" or value.body == "" or #value.body > 32768 then return { ok = false, code = "BACKUP_INLINE_INVALID" } end
+		if value.kind == "EXPLORATION_ARCHIVE_PACKET_V1" then
+			local decoded = _ExplorationJournalStorageLogic:DecodeArchive(value)
+			if not decoded.ok then return decoded end
+			return self:CollectReferences(context, decoded.value, depth + 1)
+		end
+		if _ExplorationJournalStorageLogic ~= nil and _ExplorationJournalStorageLogic:IsReference(value) then
+			if not _ExplorationJournalStorageLogic:ValidateReference(value, value.jobId or "") then return { ok = false, code = "BACKUP_JOURNAL_INVALID" } end
+			local envelopes = {}
+			for _, part in ipairs(value.parts) do
+				local collected = self:CollectReferences(context, part, depth + 1)
+				if not collected.ok then return collected end
+				local chunks = {}
+				for index = 1, part.count do table.insert(chunks, context.values[part.prefix .. ":" .. tostring(index)]) end
+				local decoded = _ExplorationCheckpointStorageLogic:DecodeValue(table.concat(chunks), part)
+				if not decoded.ok then return decoded end
+				table.insert(envelopes, decoded.value)
+			end
+			local decoded = _ExplorationJournalStorageLogic:DecodeChain(value, envelopes, value.jobId)
+			if not decoded.ok then return decoded end
+			return self:CollectReferences(context, decoded.state, depth + 1)
+		end
+		if value.kind == "LIVE_INLINE_V1" or value.kind == "LIVE_INLINE_V2" or value.kind == "LIVE_INLINE_V3" then
+			if type(value.body) ~= "string" or value.body == "" or #value.body > 49152 then return { ok = false, code = "BACKUP_INLINE_INVALID" } end
 			local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(_PersistenceDomainRegistryLogic.ActiveRunKey)
 			local decoded = _PersistencePayloadCodecLogic:DecodePayload(value.body, descriptor)
 			if not decoded.ok or #decoded.logicalJson > 196608 then return { ok = false, code = "BACKUP_INLINE_INVALID" } end
@@ -195,10 +220,13 @@ script PersistenceRecoveryLogic extends Logic
 			context.values[key] = raw
 			table.insert(context.keys, key)
 		end
-		local decoded = _PersistenceDomainRegistryLogic:DecodePayloads(originals, rootKeys)
+		local logicalKeys = _PersistenceDomainRegistryLogic:GetStorageKeys()
+		local expanded = _PersistenceAccountLayoutLogic:Expand(originals, logicalKeys)
+		if not expanded.ok then return { ok = false, code = "BACKUP_DECODE_FAILED" } end
+		local decoded = _PersistenceDomainRegistryLogic:DecodePayloads(expanded.values, logicalKeys)
 		if not Environment:IsPublishedPlay() then log("DE-SAFETY BACKUP_STAGE roots-decoded") end
 		if not decoded.ok then return { ok = false, code = "BACKUP_DECODE_FAILED" } end
-		for _, key in ipairs(rootKeys) do
+		for _, key in ipairs(logicalKeys) do
 			local value = _HttpService:JSONDecode(decoded.values[key])
 			local result = self:CollectReferences(context, value, 0)
 			if not result.ok then return result end

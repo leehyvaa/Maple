@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const {execFile} = require('node:child_process');
+const {atomicReplace} = require('./dataset_generation_support.cjs');
 const root = path.resolve(__dirname, '../../..');
 const out = path.join(root, 'Assets/MonsterSkillVFX');
 const evidence = JSON.parse(fs.readFileSync(path.join(root,'Docs/plan/Monster_Skill_RUID_Evidence.json'),'utf8'));
@@ -113,18 +114,18 @@ async function main(){
   const n=Number(r.key.slice(-3)),dir=path.join(out,r.key);fs.mkdirSync(dir,{recursive:true});
   let row={key:r.key,skillId:r.skillId,name:r.name,priorStatus:r.status,shape:r.shape,planRow:plan.find(l=>l.startsWith('| '+r.key+' '))?.trim(),frames:[]};
   for(let phase=0;phase<3;phase++){
-   const stem=path.join(dir,`frame-${phase}`);fs.writeFileSync(stem+'.svg',draw(n,phase));
+   const stem=path.join(dir,`frame-${phase}`);atomicReplace(stem+'.svg',Buffer.from(draw(n,phase),'utf8'));
    row.frames.push({phase,source:path.relative(root,stem+'.svg').replaceAll('\\','/'),png:path.relative(root,stem+'.png').replaceAll('\\','/'),ruid:null,role:'source frame; not a complete animation clip'});
   }manifest.rows.push(row);
  }
  const jobs=manifest.rows.flatMap(r=>r.frames);let cursor=0;
  await Promise.all(Array.from({length:3},async()=>{while(cursor<jobs.length){let f=jobs[cursor++];await new Promise((resolve,reject)=>execFile(process.execPath,[path.join(root,'.agents/skills/msw-painter/scripts/render.cjs'),'--type','svg','--in',path.join(root,f.source),'--out',path.join(root,f.png),'--width','128','--height','128'],{windowsHide:true},(err)=>err?reject(err):resolve()));f.sha256=crypto.createHash('sha256').update(fs.readFileSync(path.join(root,f.png))).digest('hex');f.bytes=fs.statSync(path.join(root,f.png)).size;}}));
- fs.writeFileSync(path.join(out,'manifest.json'),JSON.stringify(manifest,null,2)+'\n');
+ atomicReplace(path.join(out,'manifest.json'),Buffer.from(JSON.stringify(manifest,null,2)+'\n','utf8'));
  for(let page=0;page<3;page++){
   let rows=manifest.rows.slice(page*18,page*18+18);
   let html='<html><head><style>body{margin:0;background:#222634;color:#eee;font:12px sans-serif}.grid{display:grid;grid-template-columns:repeat(3,440px)}.card{height:157px;border:1px solid #4b5362;padding:5px}.frames{display:flex;gap:6px}.frames img{width:128px;height:128px;image-rendering:pixelated;background:repeating-conic-gradient(#33394b 0% 25%,#293042 0% 50%) 50%/16px 16px}</style></head><body><div class="grid">';
   for(let r of rows)html+=`<div class="card">${r.key} ${r.name}<div class="frames">`+r.frames.map(f=>`<img src="data:image/png;base64,${fs.readFileSync(path.join(root,f.png)).toString('base64')}"/>`).join('')+'</div></div>';
-  fs.writeFileSync(path.join(out,`review-${page+1}.html`),html+'</div></body></html>');
+  atomicReplace(path.join(out,`review-${page+1}.html`),Buffer.from(html+'</div></body></html>','utf8'));
  }
  console.log(JSON.stringify({skills:manifest.rows.length,frames:jobs.length,output:out}));
 }

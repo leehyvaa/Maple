@@ -1,6 +1,164 @@
 @Logic
 script ManualProgressionCargoSupportLogic extends Logic
 
+	property integer EmergencyBagLimit = 0
+
+	@ExecSpace("ServerOnly")
+	method integer GetEmergencyBagLimit()
+		-- Cache the authored limit shared by preview and actual emergency settlement.
+		if self.EmergencyBagLimit < 1 then
+			self.EmergencyBagLimit = _ExplorationRuleCatalogLogic:GetInteger("EMERGENCY_BAG_TYPE_LIMIT")
+			if self.EmergencyBagLimit < 1 then error("DE-DATA EMERGENCY_BAG_RULE_UNAVAILABLE") end
+		end
+		return self.EmergencyBagLimit
+	end
+
+	property any SharedDropClaimPort = nil
+
+	@ExecSpace("ServerOnly")
+	method void RegisterSharedDropClaimPort(any callback)
+		-- Plugged by ExplorationDomainCompositionLogic: rolls one settled shared-boss encounter's drops once.
+		self.SharedDropClaimPort = callback
+	end
+
+	method table GetOrderedResourceIds()
+		-- Shared by server cargo and client summary validation; must run locally on both sides.
+		return { "low_mana_stone", "mid_mana_stone", "high_mana_stone",
+			"low_ore", "high_ore", "rare_resource", "dimension_crystal_fragment", "dimension_crystal" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildOrderedBagRows(table party)
+		-- One canonical type order drives the bag, drag commands and emergency settlement.
+		local rows = {}; local byKey = {}
+		local recovered = party ~= nil and (party.recoveredResources or {}) or {}
+		for _, resourceId in ipairs(self:GetOrderedResourceIds()) do
+			local quantity = math.max(0, math.floor(recovered[resourceId] or 0))
+			if quantity > 0 then
+				local row = { bagKey = "R:" .. resourceId, resourceId = resourceId, quantity = quantity }
+				table.insert(rows, row); byKey[row.bagKey] = row
+			end
+		end
+		-- Same held-and-unspent rule as TreasureChestDomainLogic:HasKey; read directly so the bag never names the chest domain.
+		local treasureKey = party ~= nil and party.treasureKey or nil
+		if treasureKey ~= nil and treasureKey.held == true and treasureKey.spent ~= true then
+			local row = { bagKey = "R:treasure_key", resourceId = "treasure_key", quantity = 1, runScoped = true }
+			table.insert(rows, row); byKey[row.bagKey] = row
+		end
+		for _, item in ipairs(party ~= nil and type(party.recoveredItems) == "table" and (party.recoveredItems.rows or {}) or {}) do
+			local key = self:BuildRecoveredItemKey(item)
+			local quantity = math.max(0, math.floor(item.quantity or 0))
+			if key ~= "" and quantity > 0 then
+				local bagKey = "I:" .. key
+				if byKey[bagKey] ~= nil then
+					byKey[bagKey].quantity += quantity
+				else
+					local row = { bagKey = bagKey, itemKey = key, kind = item.kind,
+						templateId = item.templateId, skillId = item.skillId, grade = item.grade,
+						itemLevel = item.itemLevel, displayName = item.displayName or "", quantity = quantity }
+					table.insert(rows, row); byKey[bagKey] = row
+				end
+			end
+		end
+		local ordered = {}; local seen = {}
+		for _, key in ipairs(party ~= nil and (party.cargoOrder or {}) or {}) do
+			if byKey[key] ~= nil and not seen[key] then table.insert(ordered, byKey[key]); seen[key] = true end
+		end
+		for _, row in ipairs(rows) do
+			if not seen[row.bagKey] then table.insert(ordered, row); seen[row.bagKey] = true end
+		end
+		local rank = 0
+		for _, row in ipairs(ordered) do
+			if row.runScoped ~= true then
+				rank = rank + 1
+				row.escapeRank = rank
+				row.emergencyRetained = rank <= self:GetEmergencyBagLimit()
+			end
+		end
+		return ordered
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyBagCommand(table manual, string command, string argument)
+		-- The caller checks owner, run version and action id inside the existing ActiveRun transaction.
+		local party = manual ~= nil and manual.parties[manual.playerPartyId] or nil
+		if party == nil or party.state ~= "ACTIVE" or manual.autoMode == true then
+			return { ok = false, code = "BAG_STATE_INVALID" }
+		end
+		if party.bossEngaged == true or party.pendingNodeBattle ~= nil
+			or (party.pendingEncounter ~= nil and party.pendingEncounter.kind == "SQUAD")
+			or (party.pendingActivity ~= nil and party.pendingActivity.kind ~= "NONE") then
+			return { ok = false, code = "BAG_STATE_INVALID" }
+		end
+		local request = _RequestPayloadCodecLogic:DecodeRequestJson(argument)
+		if type(request) ~= "table" or type(request.sourceKey) ~= "string" then
+			return { ok = false, code = "BAG_ITEM_INVALID" }
+		end
+		local rows = self:BuildOrderedBagRows(party); local source = nil; local target = nil
+		for index, row in ipairs(rows) do
+			if row.bagKey == request.sourceKey then source = index end
+			if row.bagKey == request.targetKey then target = index end
+		end
+		if source == nil then return { ok = false, code = "BAG_ITEM_STALE" } end
+		if command == "BAG_SWAP" then
+			if target == nil or source == target then return { ok = false, code = "BAG_ITEM_STALE" } end
+			rows[source], rows[target] = rows[target], rows[source]
+		elseif command == "BAG_DISCARD" then
+			local row = rows[source]
+			if row.runScoped == true then
+				party.treasureKey.held = false
+			elseif row.resourceId ~= nil then
+				party.recoveredResources[row.resourceId] = 0
+			else
+				local kept = {}
+				for _, item in ipairs(party.recoveredItems.rows or {}) do
+					if self:BuildRecoveredItemKey(item) ~= row.itemKey then table.insert(kept, item) end
+				end
+				party.recoveredItems.rows = #kept > 0 and kept or nil
+			end
+			table.remove(rows, source)
+		else return { ok = false, code = "COMMAND_NOT_ALLOWED" } end
+		local order = {}
+		for _, row in ipairs(rows) do table.insert(order, row.bagKey) end
+		party.cargoOrder = #order > 0 and order or nil
+		log("DE-BAG COMMAND command=" .. command .. " types=" .. tostring(#rows) .. " turn=" .. tostring(manual.turn))
+		return { ok = true, code = "OK", stopReason = manual.stopReason or "USER_CHOICE" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildEmergencyBagSelection(table party)
+		-- Select whole types, never units; dungeon-only keys do not occupy a take-home slot.
+		local selected = {}; local kept = {}; local discarded = {}; local count = 0
+		for _, row in ipairs(self:BuildOrderedBagRows(party)) do
+			if row.runScoped ~= true then
+				count += 1
+				if count <= self:GetEmergencyBagLimit() then selected[row.bagKey] = true; table.insert(kept, row)
+				else table.insert(discarded, row) end
+			end
+		end
+		local receipt = { schemaVersion = 1, typeLimit = self:GetEmergencyBagLimit(), keptTypeCount = math.min(self:GetEmergencyBagLimit(), count), discardedTypeCount = math.max(0, count - self:GetEmergencyBagLimit()) }
+		if #kept > 0 then receipt.kept = kept end
+		if #discarded > 0 then receipt.discarded = discarded end
+		return { selected = selected, receipt = receipt }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FilterEmergencyBag(table party, table selected)
+		-- Work on a copy: the immutable settlement receipt retains the original loss audit.
+		local filtered = _AsyncSnapshotLogic:CopyValue(party)
+		for _, resourceId in ipairs(self:GetOrderedResourceIds()) do
+			if filtered.recoveredResources ~= nil and selected["R:" .. resourceId] ~= true then filtered.recoveredResources[resourceId] = 0 end
+		end
+		if type(filtered.recoveredItems) == "table" then
+			local kept = {}
+			for _, row in ipairs(filtered.recoveredItems.rows or {}) do
+				if selected["I:" .. self:BuildRecoveredItemKey(row)] == true then table.insert(kept, row) end
+			end
+			filtered.recoveredItems.rows = #kept > 0 and kept or nil
+		end
+		return filtered
+	end
+
 	method table CreateRecoveredItems()
 		-- Creates a persistence-safe carried-item ledger; empty row arrays are omitted for MSW JSON encoding.
 		return { schemaVersion = 1, appliedDropKeys = { schemaVersion = 1 } }
@@ -220,10 +378,20 @@ script ManualProgressionCargoSupportLogic extends Logic
 			_SettlementRewardPolicyLogic:AppendSkillStoneDrop({ items = items, run = run, grade = grade,
 				retainedBp = basisPoints, salt = sourceKey .. ":skill:" .. tostring(index), isBossDrop = false })
 		end
-		for index = 1, math.max(0, party.pendingEquipmentRewardRolls or 0) do _SettlementRewardPolicyLogic:AppendEquipmentDrop(items, run, grade, basisPoints, sourceKey .. ":equipment:" .. tostring(index)) end
+		for index = 1, math.max(0, party.pendingEventSkillStoneRewards or 0) do
+			_SettlementRewardPolicyLogic:AppendSkillStoneDrop({ items = items, run = run, grade = grade,
+				retainedBp = basisPoints, salt = sourceKey .. ":event-skill:" .. tostring(index), isBossDrop = false,
+				gradeSource = "DUNGEON_NORMAL_MONSTER" })
+		end
+		for index = 1, math.max(0, party.pendingEquipmentRewardRolls or 0) do
+			_SettlementRewardPolicyLogic:AppendEquipmentDropFor({ items = items, run = run, grade = grade,
+				retainedBp = basisPoints, salt = sourceKey .. ":equipment:" .. tostring(index),
+				themeId = self:ResolveRunThemeId(run), sourceRole = "NORMAL" })
+		end
 		local stored = self:StoreCarriedProgressionItems(party, items, sourceKey)
 		if not stored.ok then return stored end
-		party.pendingSkillStoneRewards = 0; party.pendingEquipmentRewardRolls = 0; party.keepHighestEquipmentRoll = false
+		party.pendingSkillStoneRewards = 0; party.pendingEventSkillStoneRewards = 0
+		party.pendingEquipmentRewardRolls = 0; party.keepHighestEquipmentRoll = false
 		return stored
 	end
 
@@ -279,6 +447,31 @@ script ManualProgressionCargoSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method string ResolveRunThemeId(table run)
+		-- Resolves the run's content theme from the authored dungeon catalog for theme-weighted drops.
+		if run == nil then
+			return ""
+		end
+		local dungeonId = run.dungeonId or (run.manual ~= nil and run.manual.dungeonId)
+			or (run.autoSimulation ~= nil and run.autoSimulation.run ~= nil and run.autoSimulation.run.dungeonId) or ""
+		local dungeonEntry = _DungeonCatalogLogic:GetDungeon(dungeonId)
+		return dungeonEntry ~= nil and string.upper(dungeonEntry.themeId or "") or ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveSourceDropEntries(table source, string context, table run)
+		-- A boss extra-skill source rolls its synthesized stone, a tier source rolls the graded boss stones,
+		-- and every other source rolls its authored MonsterDropData rows.
+		if (source.extraSkillId or "") ~= "" then
+			return { _BossSkillLoadoutPolicyLogic:BuildExtraSkillStoneEntry(source.extraSkillId) }
+		end
+		if (source.tierRole or "") ~= "" then
+			return _BossSkillLoadoutPolicyLogic:BuildTierSkillStoneEntriesForRun(source.tierRole, source.monsterId or "", run)
+		end
+		return _DungeonContentRepositoryLogic:GetMonsterDropEntries(source.monsterId or "", context)
+	end
+
+	@ExecSpace("ServerOnly")
 	method void AppendAuthoredMonsterDropsForBattle(table items, table run, table party, integer retainedBp, integer basisPoints, string battleKey)
 		-- Resolves authored monster item drops; callers decide which item kinds they can carry immediately.
 		local snapshots = party.snapshots or {}
@@ -291,22 +484,55 @@ script ManualProgressionCargoSupportLogic extends Logic
 		-- constant. It was being rebuilt and re-read for every hidden drop entry.
 		local hiddenDropChanceBp = _ExplorationRuleCatalogLogic:GetInteger(
 			"MANUAL_HIDDEN_DROP_CHANCE_BP_GRADE_" .. tostring(dungeonGradeOrder))
+		local claimSharedDrops = self.SharedDropClaimPort
+		if run ~= nil and party ~= nil and claimSharedDrops ~= nil then
+			local manual = run.manual or run
+			if manual.rules ~= nil and manual.rules.bossCombatMode == "SHARED_INCREMENTAL_V1" then
+				local encounters = manual.environment ~= nil and manual.environment.bossEncounters or {}
+				for _, encounter in pairs(encounters) do
+					if encounter.settlementReceipt ~= nil and encounter.sharedDropItems == nil then
+						local chanceBp = 0
+						local source = (encounter.dropSources or {})[1]
+						if source ~= nil and _DungeonContentRepositoryLogic ~= nil then
+							local entries = _DungeonContentRepositoryLogic:GetMonsterDropEntries(
+								source.monsterId or "", source.dropContext or "BASE")
+							if entries ~= nil and entries[1] ~= nil then
+								chanceBp = entries[1].chanceBp or entries[1].dropChanceBp or 0
+							end
+						end
+						claimSharedDrops(encounter, chanceBp)
+					end
+					party.sharedBossDropClaimed = party.sharedBossDropClaimed or {}
+					for _, item in ipairs((encounter.sharedDropItems or {})[party.partyId] or {}) do
+						local claimKey = tostring(item.battleKey or "") .. ":" .. tostring(item.dropKey or item.templateId or (item.dropContext or ""))
+						if (battleKey == "" or item.battleKey == battleKey) and party.sharedBossDropClaimed[claimKey] ~= true then
+							party.sharedBossDropClaimed[claimKey] = true
+							table.insert(items, item)
+						end
+					end
+				end
+			end
+		end
+		local runThemeId = self:ResolveRunThemeId(run)
 		for sourceIndex, source in ipairs(party.monsterDropSources or {}) do
 			if battleKey == "" or source.battleKey == battleKey then
 			local context = source.dropContext == "HIDDEN" and "HIDDEN" or "BASE"
 			local sourceMonster = _DungeonContentRepositoryLogic:GetMonsterDefinition(source.monsterId or "")
 			local sourceIsBoss = context == "HIDDEN" or source.encounterKind == "BOSS" or source.encounterKind == "HIDDEN_BOSS"
 				or (sourceMonster ~= nil and sourceMonster.monsterKind == "BOSS")
-			local dropEntries = {}
-			for _, entry in ipairs(_DungeonContentRepositoryLogic:GetMonsterDropEntries(source.monsterId or "", context)) do table.insert(dropEntries, entry) end
-			if source.encounterKind == "DIMENSIONAL_BOSS" then
-				for _, entry in ipairs(_DungeonContentRepositoryLogic:GetMonsterDropEntries(source.monsterId or "", "DIMENSIONAL")) do table.insert(dropEntries, entry) end
-			end
-			for entryIndex, entry in ipairs(dropEntries) do
+			local sourceEntries = self:ResolveSourceDropEntries(source, context, run)
+			-- Hidden/dimensional boss stones come only from their tier source; the authored rows are skipped.
+			local tierBossRows = (source.tierRole or "") == ""
+				and (source.encounterKind == "HIDDEN_BOSS" or source.encounterKind == "DIMENSIONAL_BOSS")
+			for entryIndex, entry in ipairs(sourceEntries) do
 				if (entry.minGradeOrder or 1) <= dungeonGradeOrder
-					and (source.skillBooksOnly ~= true or entry.itemKind == "SKILL_STONE") then
+					and (source.skillBooksOnly ~= true or entry.itemKind == "SKILL_STONE")
+					and not (tierBossRows and entry.itemKind == "SKILL_STONE") then
 				local salt = "monster-drop:" .. tostring(source.battleKey or "") .. ":" .. tostring(sourceIndex) .. ":" .. tostring(entry.entryId or entryIndex)
 				local chanceBp = self:ResolveAuthoredMonsterDropChanceBp(party, source, entry, basisPoints, snapshots, sourceIsBoss)
+					if entry.itemKind == "SKILL_STONE" then
+						chanceBp = _SettlementRewardPolicyLogic:ApplyThemeDropRateBp(chanceBp, runThemeId)
+					end
 					if context == "HIDDEN" then
 						chanceBp = math.floor(chanceBp * hiddenDropChanceBp / basisPoints)
 					end
@@ -346,11 +572,15 @@ script ManualProgressionCargoSupportLogic extends Logic
 		end
 			local equipmentChance = _DungeonExplorationRulesLogic:GetRareRewardChanceBp(party.snapshots or {}, math.min(basisPoints, gradeRule.normalEquipmentChanceBp + (party.equipmentBonusBp or 0)))
 			equipmentChance = self:ApplyMutationDropRateBonusBp(run, equipmentChance, basisPoints)
+		local themeId = self:ResolveRunThemeId(run)
+		equipmentChance = _SettlementRewardPolicyLogic:ApplyThemeDropRateBp(equipmentChance, themeId)
 		local killCap = _ResourceEconomyCatalogLogic:GetSettlementNumber("NORMAL_DROP_KILL_CAP")
 		for index = 1, math.min(killCap, math.max(0, party.rewardEligibleMonsterKills or 0)) do
 			local salt = "normal-equipment:" .. tostring(index)
 			if _SettlementRewardPolicyLogic:StableRewardRoll(run, salt, basisPoints) < equipmentChance then
-				local before = #items; _SettlementRewardPolicyLogic:AppendEquipmentDrop(items, run, grade, basisPoints, salt)
+				local before = #items
+				_SettlementRewardPolicyLogic:AppendEquipmentDropFor({ items = items, run = run, grade = grade,
+					retainedBp = basisPoints, salt = salt, themeId = themeId, sourceRole = "NORMAL" })
 				if #items > before then items[#items].dropKey = salt end
 			end
 		end
@@ -369,8 +599,15 @@ script ManualProgressionCargoSupportLogic extends Logic
 			local party = run.manual.parties[partyId]
 			if party ~= nil and party.bossContributionForfeited ~= true and (party.bossContributionBp or 0) >= minimum then
 				local items = {}; local salt = "boss-equipment:" .. tostring(partyId)
-				_SettlementRewardPolicyLogic:AppendEquipmentDrop(items, run, grade, basisPoints, salt)
+				local themeId = self:ResolveRunThemeId(run)
+				_SettlementRewardPolicyLogic:AppendEquipmentDropFor({ items = items, run = run, grade = grade,
+					retainedBp = basisPoints, salt = salt, themeId = themeId,
+					sourceRole = environment.hiddenBossDefeated == true and "HIDDEN_BOSS" or "BOSS" })
 				if #items > 0 then items[1].dropKey = salt end
+				-- Promotion essence: one grant per defeated boss kind, keyed so re-materializing is idempotent.
+				_SettlementRewardPolicyLogic:AppendDefeatedBossEssences({ items = items, run = run, grade = grade,
+					retainedBp = basisPoints, themeId = themeId, environment = environment,
+					saltSuffix = ":" .. tostring(partyId) })
 				local stored = self:StoreCarriedProgressionItems(party, items, "boss:" .. tostring(partyId))
 				if not stored.ok then return stored end; added += stored.added or 0
 			end
@@ -488,6 +725,54 @@ script ManualProgressionCargoSupportLogic extends Logic
 			end
 		end
 		return items
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MaterializeDeferredCargo(table session, table job)
+		-- Upgrades only unsettled live checkpoints; drop receipts preserve existing and transferred items.
+		if type(session) ~= "table" or type(session.run) ~= "table" then
+			return { ok = true, code = "OK", mutated = false }
+		end
+		local run = session.run
+		if (run.liveCarriedRewardsVersion == 1 and run.carriedRewardsMaterializedVersion == 1)
+			or run.carriedItemRuleVersion ~= "manual-carried-items-v1" then
+			return { ok = true, code = "OK", mutated = false }
+		end
+		run.runId = job ~= nil and job.jobId or run.runId
+		local carried = self:EnsureCarriedRewardsCurrent(run)
+		if not carried.ok then return carried end
+		run.liveCarriedRewardsVersion = 1
+		return { ok = true, code = "OK", mutated = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MaterializeTakeoverProgression(table run, table job)
+		-- Closes the automatic phase's deferred progression cargo at the manual handoff boundary so a
+		-- takeover run settles the same items a manual run would have carried. Returns the first failing
+		-- materializer result unchanged so the caller can roll the takeover transaction back.
+		if run == nil or run.manual == nil then
+			return { ok = true, code = "OK", added = 0 }
+		end
+		local manual = run.manual
+		if manual.liveCarriedRewardsVersion == 1 and manual.carriedRewardsMaterializedVersion == 1 then
+			return { ok = true, code = "OK", added = 0 }
+		end
+		local playerParty = manual.parties ~= nil and manual.parties[manual.playerPartyId] or nil
+		if playerParty == nil then
+			return { ok = true, code = "OK", added = 0 }
+		end
+		local combat = self:MaterializeCombatRewards(run, playerParty)
+		if not combat.ok then return combat end
+		local pending = self:MaterializePendingRewards(run, playerParty,
+			"auto-takeover:" .. tostring(run.runId or (job ~= nil and job.jobId or "")))
+		if not pending.ok then return pending end
+		local boss = self:MaterializeBossRewards(run)
+		if not boss.ok then return boss end
+		log("DE-AUTO TAKEOVER_PROGRESSION_MATERIALIZED run=" .. tostring(run.runId or "")
+			.. " combat=" .. tostring(combat.added or 0) .. " pending=" .. tostring(pending.added or 0)
+			.. " boss=" .. tostring(boss.added or 0))
+		return { ok = true, code = "OK",
+			added = (combat.added or 0) + (pending.added or 0) + (boss.added or 0) }
 	end
 
 end

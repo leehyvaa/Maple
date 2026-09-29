@@ -1,5 +1,13 @@
 @Logic
 script GameplayFactOutboxLogic extends Logic
+
+	property table OperationsPolicy = nil
+
+	method table GetOperationsPolicy()
+		-- Cache validated public operational values without storage calls.
+		if self.OperationsPolicy == nil then self.OperationsPolicy = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.OperationsPolicy
+	end
 	property integer AttendanceCheckTimerId = 0
 
 	@ExecSpace("ServerOnly")
@@ -29,10 +37,13 @@ script GameplayFactOutboxLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean Append(Entity owner, string factId, string factType, integer amount, string payloadJson)
-		-- Persists a standalone fact when there is no source-domain UoW (for example login).
+		-- Stages a standalone fact when there is no source-domain UoW (for example login). Objective
+		-- progress is not a grant receipt, so it rides the periodic/leave flush (credit budget).
 		if not self:Stage(owner, factId, factType, amount, payloadJson) then return false end
-		local save = owner:GetComponent("script.PlayerDBManagerComponent")
-		return save ~= nil and save:SaveDomainsAtomicAndWait({ _PersistenceDomainRegistryLogic.GameplayFactOutboxKey }, "FACT_OUTBOX_APPEND")
+		local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if save == nil then return false end
+		save:MarkDomainDirty(_PersistenceDomainRegistryLogic.GameplayFactOutboxKey)
+		return true
 	end
 
 	@ExecSpace("ServerOnly")
@@ -51,6 +62,38 @@ script GameplayFactOutboxLogic extends Logic
 			{ target = outbox, domainKey = _PersistenceDomainRegistryLogic.GameplayFactOutboxKey }
 		})
 		if not unit.ok then log_error("DE-P2 FACTS_DRAIN_UOW_FAILED") return end
+		local prepared = self:PrepareDrain(unit)
+		if not prepared.ok then _PersistenceUnitOfWorkLogic:Rollback(unit) return end
+		local applied = prepared.applied
+		local committed = _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "FACT_OUTBOX_DRAIN",
+			-- Quest/achievement progress and its outbox receipt stay together in memory and ride the
+			-- periodic/leave flush together (credit budget); reward claims keep their own atomic commits.
+			deferKeys = { _PersistenceDomainRegistryLogic.QuestProgressKey, _PersistenceDomainRegistryLogic.AchievementProgressKey,
+				_PersistenceDomainRegistryLogic.GameplayFactOutboxKey } })
+		if not committed.ok then
+			log_error("DE-P2 FACTS_DRAIN_SAVE_FAILED count=" .. tostring(applied))
+			return
+		end
+		if applied > 0 then log("DE-P2 FACTS_DRAINED count=" .. tostring(applied)) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PrepareDrain(table unit)
+		-- Apply facts within an already captured source transaction; never commit objectives separately here.
+		if unit == nil or not unit.ok or unit.owner == nil then return { ok = false, code = "FACT_UOW_INVALID" } end
+		local owner = unit.owner
+		local required = {
+			[_PersistenceDomainRegistryLogic.GameplayFactOutboxKey] = "script.PlayerGameplayFactOutboxComponent",
+			[_PersistenceDomainRegistryLogic.QuestProgressKey] = "script.PlayerQuestProgressComponent",
+			[_PersistenceDomainRegistryLogic.AchievementProgressKey] = "script.PlayerAchievementProgressComponent" }
+		for key, componentType in pairs(required) do
+			local target, captured = owner:GetComponent(componentType), false
+			for _, entry in ipairs(unit.entries or {}) do
+				if entry.domainKey == key and entry.target == target and target ~= nil then captured = true break end
+			end
+			if not captured then return { ok = false, code = "FACT_UOW_PARTICIPANT_MISSING" } end
+		end
+		local outbox = owner:GetComponent("script.PlayerGameplayFactOutboxComponent")
 		local data = outbox:CreateWorkingCopy()
 		local applied = 0
 		local pendingIds = {}
@@ -75,17 +118,12 @@ script GameplayFactOutboxLogic extends Logic
 		for factId, _ in pairs(data.receipts) do
 			if factId ~= "schemaVersion" then table.insert(ids, factId) end
 		end
-		if #ids > 256 then
+		if #ids > self:GetOperationsPolicy().FACT_RECEIPTS_MAX then
 			table.sort(ids, function(a, b) return data.receipts[a] > data.receipts[b] end)
-			for index = 257, #ids do data.receipts[ids[index]] = nil end
+			for index = self:GetOperationsPolicy().FACT_RECEIPTS_MAX + 1, #ids do data.receipts[ids[index]] = nil end
 		end
 		outbox:Store(data)
-		local committed = _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "FACT_OUTBOX_DRAIN"})
-		if not committed.ok then
-			log_error("DE-P2 FACTS_DRAIN_SAVE_FAILED count=" .. tostring(applied))
-			return
-		end
-		if applied > 0 then log("DE-P2 FACTS_DRAINED count=" .. tostring(applied)) end
+		return { ok = true, applied = applied }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -104,7 +142,7 @@ script GameplayFactOutboxLogic extends Logic
 		_AccountLoginHookRegistryLogic:RegisterOrdered("LOGIN_FACT", 100, function(owner) self:OnAccountLogin(owner) end)
 		self.AttendanceCheckTimerId = _TimerService:SetTimerRepeat(function()
 			self:CheckOnlineAttendance()
-		end, 60, 60)
+		end, self:GetOperationsPolicy().ATTENDANCE_CHECK_SECONDS, self:GetOperationsPolicy().ATTENDANCE_CHECK_SECONDS)
 	end
 
 	@ExecSpace("ServerOnly")

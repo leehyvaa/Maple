@@ -1,7 +1,18 @@
 @Logic
 script LeagueScheduleDomainLogic extends Logic
 
-	property integer CandidateCountPerRound = 24
+	property integer TuningValue = 0
+
+	@ExecSpace("ServerOnly")
+	method integer GetTuningValue()
+		-- Cache the validated league rule; unavailable data cannot turn a bound into zero.
+		if self.TuningValue < 1 then
+			self.TuningValue = _LeagueCatalogLogic:GetRuleInteger("SCHEDULE_CANDIDATES_PER_ROUND")
+			if self.TuningValue < 1 then error("DE-DATA LEAGUE_RULE_UNAVAILABLE") end
+		end
+		return self.TuningValue
+	end
+
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
@@ -121,7 +132,7 @@ script LeagueScheduleDomainLogic extends Logic
 		for roundIndex = 1, roundCount do
 			local bestSplit = nil
 			local bestScore = 0
-			for candidateIndex = 1, self.CandidateCountPerRound do
+			for candidateIndex = 1, self:GetTuningValue() do
 				local seed = _DeterministicRandomLogic:HashV1(seasonSeed,
 					"ROUND_" .. tostring(roundIndex) .. "_" .. tostring(candidateIndex))
 				local order = self:BuildCandidateOrder(seed, teamCount)

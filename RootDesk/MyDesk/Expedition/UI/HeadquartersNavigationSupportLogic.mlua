@@ -1,6 +1,26 @@
 @Logic
 script HeadquartersNavigationSupportLogic extends Logic
 
+	property table RegisteredContexts = nil
+
+	@ExecSpace("ClientOnly")
+	method void Install(string sessionKey, any context)
+		-- Stores the facade-built presentation context (handles, getters/setters, callbacks) for this session.
+		if self.RegisteredContexts == nil then
+			self.RegisteredContexts = {}
+		end
+		self.RegisteredContexts[sessionKey or ""] = context
+	end
+
+	@ExecSpace("ClientOnly")
+	method any GetContext(string sessionKey)
+		-- Returns the installed presentation context for this session, or nil before install.
+		if self.RegisteredContexts == nil then
+			return nil
+		end
+		return self.RegisteredContexts[sessionKey or ""]
+	end
+
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Confirms that headquarters navigation support is available on the client.
@@ -8,80 +28,95 @@ script HeadquartersNavigationSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RefreshResourceHud(HeadquartersUILogic view)
+	method void RefreshResourceHud(string sessionKey)
 		-- Requests the latest cached resource snapshot for the product-home HUD.
-		if view == nil then return end
-		local bridge = view:GetBridge()
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
+		local bridge = context.GetBridge()
 		if bridge == nil then return end
 		local requestId = "hq-resource-load-" .. _UtilLogic:NewGuid()
-		view._T.hqReadIds = view._T.hqReadIds or {}
-		view._T.hqReadScreens = view._T.hqReadScreens or {}
-		view._T.hqReadIds.GetResourceHud = requestId
-		view._T.hqReadScreens.GetResourceHud = "HOME"
+		local temp = context.GetTemp()
+		temp.hqReadIds = temp.hqReadIds or {}
+		temp.hqReadScreens = temp.hqReadScreens or {}
+		temp.hqReadIds.GetResourceHud = requestId
+		temp.hqReadScreens.GetResourceHud = "HOME"
 		_GameRequestBridgeSessionLogic:RequestScreenData(bridge, "RESOURCE_HUD", requestId)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void Navigate(HeadquartersUILogic view, string screenId, string state, boolean pushHistory)
+	method void Navigate(string sessionKey, string screenId, string state, boolean pushHistory)
 		-- Applies one internal headquarters screen transition without changing top-level UI ownership.
-		if view == nil then return end
-		if view.ScreenEntities[screenId] == nil then
-			view:ShowToast(_PresentationCopyCatalogLogic:Text("ui.headquarters.002"))
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
+		local screenEntities = context.GetScreenEntities()
+		if screenEntities[screenId] == nil then
+			context.ShowToast(_PresentationCopyCatalogLogic:Text("ui.headquarters.002"))
 			return
 		end
-		if view.CurrentScreen ~= screenId then
+		local temp = context.GetTemp()
+		if context.GetCurrentScreen() ~= screenId then
 			-- Leaving an internal tab ends its visit even when the top-level root stays visible.
-			local readIds = view._T.hqReadIds or {}
-			local readScreens = view._T.hqReadScreens or {}
+			local readIds = temp.hqReadIds or {}
+			local readScreens = temp.hqReadScreens or {}
 			for operation, ownerScreen in pairs(readScreens) do
 				if ownerScreen ~= "" then
 					readIds[operation] = nil
 					readScreens[operation] = nil
 				end
 			end
-			view._T.hqMutationIds = {}
-			view._T.hqMutationScreens = {}
+			temp.hqMutationIds = {}
+			temp.hqMutationScreens = {}
 		end
-		if pushHistory and view.CurrentScreen ~= screenId and _UITransitionStatusLogic:IsIdle() then
+		if pushHistory and context.GetCurrentScreen() ~= screenId and _UITransitionStatusLogic:IsIdle() then
 			_UIScreenHistoryLogic:CaptureCurrent()
 		end
-		for id, entity in pairs(view.ScreenEntities) do entity.Enable = id == screenId end
-		view.CurrentScreen = screenId
+		for id, entity in pairs(screenEntities) do entity.Enable = id == screenId end
+		context.SetCurrentScreen(screenId)
 		_UIScreenStateLogic:SetProductSection(screenId)
-		view.CurrentState = state
+		context.SetCurrentState(state)
+		self:ApplyNavigationChrome(context, screenId, state)
+		context.LayoutSettingsChrome(screenId)
+		_HeadquartersLifecycleSupportLogic:ApplyFeatureVisibility(sessionKey)
+		if screenId == "SETTINGS" then context.RefreshSettingsScreen() end
+		local closeText = tostring(context.CloseButton.Entity.Enable)
+		if not Environment:IsPublishedPlay() then log("DE-UI NAV screen=" .. screenId .. " close=" .. closeText) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyNavigationChrome(table contextIn, string screenId, string state)
+		-- Applies header, state label, spinner and close-button visibility for one transition.
+		local context = contextIn
 		local names = { HOME = _PresentationCopyCatalogLogic:Text("ui.headquarters.003"),
 			SETTINGS = _PresentationCopyCatalogLogic:Text("ui.settings.001"),
 			ALLIANCE = _PresentationCopyCatalogLogic:Text("ui.headquarters.004"),
 			ALLIANCE_SOCIAL = _PresentationCopyCatalogLogic:Text("ui.headquarters.005"),
 			CHAMPIONS = _PresentationCopyCatalogLogic:Text("ui.headquarters.006") }
-		view.HeaderText.Text = names[screenId] or ""
-		view.HeaderText.Entity.Enable = screenId ~= "HOME"
+		context.HeaderText.Text = names[screenId] or ""
+		context.HeaderText.Entity.Enable = screenId ~= "HOME"
 		_ExpeditionHeaderUILogic.HeaderRoot.Enable = screenId == "HOME"
 		if Environment:IsPublishedPlay() then
-			view.StateText.Text = ""
-			if isvalid(view.StateText.Entity) then view.StateText.Entity.Enable = false end
+			context.StateText.Text = ""
+			if isvalid(context.StateText.Entity) then context.StateText.Entity.Enable = false end
 		else
-			view.StateText.Text = state == "LOADING" and _PresentationCopyCatalogLogic:Text("ui.headquarters.007")
+			context.StateText.Text = state == "LOADING" and _PresentationCopyCatalogLogic:Text("ui.headquarters.007")
 				or state == "ERROR" and _PresentationCopyCatalogLogic:Text("ui.headquarters.008")
 				or _PresentationCopyCatalogLogic:Text("ui.headquarters.009")
-			if isvalid(view.StateText.Entity) then view.StateText.Entity.Enable = true end
+			if isvalid(context.StateText.Entity) then context.StateText.Entity.Enable = true end
 		end
-		if isvalid(view.LoadingSpinnerEntity) then view.LoadingSpinnerEntity.Enable = state == "LOADING" end
-		view.CloseButton.Entity.Enable = screenId ~= "HOME"
-		view:LayoutSettingsChrome(screenId)
-		_HeadquartersLifecycleSupportLogic:ApplyFeatureVisibility(view)
-		if screenId == "SETTINGS" then view:RefreshSettingsScreen() end
-		if not Environment:IsPublishedPlay() then log("DE-UI NAV screen=" .. screenId .. " close=" .. tostring(view.CloseButton.Entity.Enable)) end
+		if isvalid(context.LoadingSpinnerEntity) then context.LoadingSpinnerEntity.Enable = state == "LOADING" end
+		context.CloseButton.Entity.Enable = screenId ~= "HOME"
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SetState(HeadquartersUILogic view, string state, string message)
+	method void SetState(string sessionKey, string state, string message)
 		-- Applies one validated headquarters loading or content state label.
-		if view == nil then return end
-		local allowed = state == "CLOSED" or state == "LOADING" or state == "CONTENT"
-			or state == "EMPTY" or state == "ERROR" or state == "SUBMITTING"
-		if not allowed then state = "ERROR" end
-		view.CurrentState = state
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
+		local resolved = state
+		local allowed = resolved == "CLOSED" or resolved == "LOADING" or resolved == "CONTENT"
+			or resolved == "EMPTY" or resolved == "ERROR" or resolved == "SUBMITTING"
+		if not allowed then resolved = "ERROR" end
+		context.SetCurrentState(resolved)
 		local labels = { CLOSED = _PresentationCopyCatalogLogic:Text("ui.headquarters.010"),
 			LOADING = _PresentationCopyCatalogLogic:Text("ui.headquarters.007"),
 			CONTENT = _PresentationCopyCatalogLogic:Text("ui.headquarters.011"),
@@ -89,12 +124,12 @@ script HeadquartersNavigationSupportLogic extends Logic
 			ERROR = _PresentationCopyCatalogLogic:Text("ui.headquarters.008"),
 			SUBMITTING = _PresentationCopyCatalogLogic:Text("ui.headquarters.013") }
 		if Environment:IsPublishedPlay() then
-			view.StateText.Text = ""
-			if isvalid(view.StateText.Entity) then view.StateText.Entity.Enable = false end
+			context.StateText.Text = ""
+			if isvalid(context.StateText.Entity) then context.StateText.Entity.Enable = false end
 		else
-			local label = labels[state] or _PresentationCopyCatalogLogic:Text("ui.headquarters.008")
-			view.StateText.Text = state == "CONTENT" and label or label .. (message ~= "" and " · " .. message or "")
-			if isvalid(view.StateText.Entity) then view.StateText.Entity.Enable = true end
+			local label = labels[resolved] or _PresentationCopyCatalogLogic:Text("ui.headquarters.008")
+			context.StateText.Text = resolved == "CONTENT" and label or label .. (message ~= "" and " · " .. message or "")
+			if isvalid(context.StateText.Entity) then context.StateText.Entity.Enable = true end
 		end
 	end
 
@@ -113,51 +148,50 @@ script HeadquartersNavigationSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void Back(HeadquartersUILogic view)
-		-- All L pages share one navigation history.
-		_UIScreenDismissLogic:Back()
-	end
-
-	@ExecSpace("ClientOnly")
-	method void OpenHistory(HeadquartersUILogic view)
+	method void OpenHistory(string sessionKey)
 		-- Opens the run-history section and requests its latest server projection.
-		if view == nil then return end
-		view:Navigate("REPORT", "LOADING", true)
-		local bridge = view:GetBridge()
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
+		context.Navigate("REPORT", "LOADING", true)
+		local bridge = context.GetBridge()
 		if bridge == nil then
-			view:SetState("ERROR", _PresentationCopyCatalogLogic:Text("ui.headquarters.021"))
+			context.SetState("ERROR", _PresentationCopyCatalogLogic:Text("ui.headquarters.021"))
 			return
 		end
 		local requestId = "history-" .. _UtilLogic:NewGuid()
-		view._T.hqReadIds = view._T.hqReadIds or {}
-		view._T.hqReadScreens = view._T.hqReadScreens or {}
-		view._T.hqReadIds.GetRunHistory = requestId
-		view._T.hqReadScreens.GetRunHistory = "REPORT"
+		local temp = context.GetTemp()
+		temp.hqReadIds = temp.hqReadIds or {}
+		temp.hqReadScreens = temp.hqReadScreens or {}
+		temp.hqReadIds.GetRunHistory = requestId
+		temp.hqReadScreens.GetRunHistory = "REPORT"
 		_GameRequestBridgeExplorationLogic:RequestGetRunHistory(bridge, requestId)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RenderHistory(HeadquartersUILogic view)
+	method void RenderHistory(string sessionKey)
 		-- Renders the current run-history page through the shared presenter.
-		if view == nil then return end
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
 		local result = _RunHistoryPresenterLogic:Render()
-		view:SetState(result.state, result.message)
+		context.SetState(result.state, result.message)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ReportPrevious(HeadquartersUILogic view)
+	method void ReportPrevious(string sessionKey)
 		-- Moves the shared run-history presenter to the previous page.
-		if view == nil then return end
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
 		local result = _RunHistoryPresenterLogic:Previous()
-		view:SetState(result.state, result.message)
+		context.SetState(result.state, result.message)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ReportNext(HeadquartersUILogic view)
+	method void ReportNext(string sessionKey)
 		-- Moves the shared run-history presenter to the next page.
-		if view == nil then return end
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
 		local result = _RunHistoryPresenterLogic:Next()
-		view:SetState(result.state, result.message)
+		context.SetState(result.state, result.message)
 	end
 
 end

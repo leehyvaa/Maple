@@ -1,5 +1,13 @@
-@Logic
+﻿@Logic
 script OperatorBulkMailLogic extends Logic
+
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Cache validated operational limits before processing operator requests.
+		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
 
 	property string StorageName = "DE_OPERATOR_BULK_MAIL_V1"
 	property table Cursors = {}
@@ -33,7 +41,7 @@ script OperatorBulkMailLogic extends Logic
 		if not _OperatorAuthorizationLogic:HasCapability(userId,"GENERAL_MAIL_WRITE") then return {ok=false,code="CAPABILITY_FORBIDDEN"} end
 		local action=tokens[2] or "help"
 		if action=="help" then return {ok=true,code="OK",report={commands={
-			"opsbulk prepare <templateId> <caseId> <UserId1,UserId2,...>","opsbulk prepare-profiles <templateId> <caseId> <ProfileCode1,ProfileCode2,...>","opsbulk list [cursor]","opsbulk status <jobId>",
+			"opsbulk prepare <templateId> <caseId> <UserId1,UserId2,...> [PAID|FREE]","opsbulk prepare-profiles <templateId> <caseId> <ProfileCode1,ProfileCode2,...> [PAID|FREE]","opsbulk list [cursor]","opsbulk status <jobId>",
 			"opsbulk step <jobId> <revision>","opsbulk run <jobId> <revision>","opsbulk pause <jobId> <revision>","opsbulk resume <jobId> <revision>",
 			"opsbulk reconcile <jobId> <revision> <targetIndex>","opsbulk retry <jobId> <revision> <targetIndex>"},
 			note="Up to 20 MSW UserIds, not ProfileCodes; one recipient per step. UNKNOWN requires retained evidence before any further action."}} end
@@ -41,13 +49,13 @@ script OperatorBulkMailLogic extends Logic
 		if action=="prepare-profiles" then
 			local ids,seen={},{}
 			for profile in string.gmatch(tokens[5] or "","[^,]+") do
-				if not _OperatorInspectionPolicyLogic:IsProfileCode(profile) or seen[profile] or #ids>=20 then return {ok=false,code="PROFILE_CODE_INVALID"} end
+				if not _OperatorInspectionPolicyLogic:IsProfileCode(profile) or seen[profile] or #ids>=self:GetPolicy().OPS_BULK_TARGET_MAX then return {ok=false,code="PROFILE_CODE_INVALID"} end
 				seen[profile]=true
 				local found=_UserService:GetUserByProfileCode(profile)
 				if found==nil or found.ProfileCode~=profile or (found.UserId or "")=="" then return {ok=false,code="PROFILE_USER_ID_UNRESOLVED",report={profileCode=profile}} end
 				table.insert(ids,found.UserId)
 			end
-			return self:Prepare(userId,{"opsbulk","prepare",tokens[3],tokens[4],table.concat(ids,",")})
+			return self:Prepare(userId,{"opsbulk","prepare",tokens[3],tokens[4],table.concat(ids,","),tokens[6] or ""})
 		end
 		if action=="prepare" then return self:Prepare(userId,tokens) end
 		local loaded=self:Read(tokens[3] or "")
@@ -86,11 +94,12 @@ script OperatorBulkMailLogic extends Logic
 		if not reserved.ok then return {ok=false,code=reserved.code} end
 		if not _OperatorAuthorizationLogic:HasCapability(userId,"GENERAL_MAIL_WRITE") then return {ok=false,code="CAPABILITY_FORBIDDEN"} end
 		local ok, result
-		if not _OperatorAccountFieldCatalogLogic:FeatureOn("OPERATOR_COMPENSATION_MAIL_ENABLED") then
+		if not _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_COMPENSATION_MAIL_ENABLED") then
 			ok, result = true, { ok = false, code = "FEATURE_DISABLED" }
 		else
+			local graded = _OperatorCompensationMailLogic:ApplyCrystalGrade(frozen.attachmentJson or "{}", loaded.data.crystalGrade or "", false)
 			local payload = { title = frozen.title or "", message = frozen.message or "", sender = frozen.sender or "",
-				attachmentJson = frozen.attachmentJson or "{}", retentionDays = frozen.retentionDays or 7,
+				attachmentJson = graded.ok and graded.attachmentJson or (frozen.attachmentJson or "{}"), retentionDays = frozen.retentionDays or 7,
 				sourceTemplateId = loaded.data.templateId }
 			ok, result = pcall(function() return _OperatorCompensationMailLogic:QueueFrozen(userId, target.userId, "", payload, target.deliveryId) end)
 		end
@@ -126,7 +135,7 @@ script OperatorBulkMailLogic extends Logic
 		local templateId,caseId,recipients=tokens[3] or "",tokens[4] or "",tokens[5] or ""
 		if not _MailCatalogLogic:EnsureLoaded() then return {ok=false,code="CATALOG_UNAVAILABLE"} end
 		local template=_MailCatalogLogic.MailTemplates[templateId]
-		if template==nil or not template.enabled or #recipients>1800 then return {ok=false,code="INVALID_INPUT"} end
+		if template==nil or not template.enabled or #recipients>self:GetPolicy().OPS_BULK_RECIPIENT_TEXT_MAX then return {ok=false,code="INVALID_INPUT"} end
 		local caseRecord=_SharedStorageLogic:ReadLiveOpsRecord("DE_OPERATOR_CASES_V1","case:"..caseId,caseId)
 		if not caseRecord.ok then return {ok=false,code="CASE_REQUIRED"} end
 		local id=_UtilLogic:NewGuid()
@@ -136,10 +145,15 @@ script OperatorBulkMailLogic extends Logic
 			seen[recipient]=true
 			table.insert(targets,{userId=recipient,deliveryId="ops:"..id..":"..tostring(#targets+1),status="PENDING"})
 		end
-		if #targets<1 or #targets>20 then return {ok=false,code="TARGET_LIMIT"} end
+		if #targets<1 or #targets>self:GetPolicy().OPS_BULK_TARGET_MAX then return {ok=false,code="TARGET_LIMIT"} end
 		if not _OperatorAuthorizationLogic:HasCapability(userId,"GENERAL_MAIL_WRITE") then return {ok=false,code="CAPABILITY_FORBIDDEN"} end
+		-- Optional 6th token: PAID/FREE crystal share for every recipient. Empty keeps the template as authored.
+		local crystalGrade=string.upper(tokens[6] or "")
+		local graded=_OperatorCompensationMailLogic:ApplyCrystalGrade(template.attachmentJson or "{}",crystalGrade,false)
+		if not graded.ok then return {ok=false,code=graded.code} end
 		local now=_UtcSchedulePolicyLogic:NowUtcMs()
 		local data={schemaVersion=1,kind="DE_BULK_MAIL_JOB",id=id,caseId=caseId,templateId=templateId,templateJson=_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(template)),
+			crystalGrade=graded.grade,crystalAmount=graded.crystal,
 			targets=targets,status="READY",revision=1,createdBy=userId,createdAtUtcMs=now,updatedAtUtcMs=now,
 			meaning="QUEUED_IS_NOT_CLAIMED; DO_NOT_CHANGE_TEMPLATE_UNTIL_DELIVERY"}
 		local raw=_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(data))
@@ -175,7 +189,7 @@ script OperatorBulkMailLogic extends Logic
 		if cursor=="" then
 			local listing=_SharedStorageLogic:ReadLiveOpsPages(self.StorageName,"job")
 			if listing.code~=0 or listing.pages==nil then return {ok=false,code="JOB_READ_FAILED"} end
-			state={pages=listing.pages,offset=1,expires=_UtilLogic.ElapsedSeconds+600} self.Cursors[userId]=state
+			state={pages=listing.pages,offset=1,expires=_UtilLogic.ElapsedSeconds+self:GetPolicy().OPS_CURSOR_TTL_SECONDS} self.Cursors[userId]=state
 		elseif state==nil or state.cursor~=cursor then return {ok=false,code="CURSOR_EXPIRED"} end
 		local items=state.pages:GetCurrentPageDatas()
 		if state.offset>#items and not state.pages.IsLastPage then
@@ -197,16 +211,16 @@ script OperatorBulkMailLogic extends Logic
 			state.offset=index+1
 		end
 		state.cursor=state.offset>#items and state.pages.IsLastPage and "" or _UtilLogic:NewGuid()
-		state.expires=_UtilLogic.ElapsedSeconds+600
+		state.expires=_UtilLogic.ElapsedSeconds+self:GetPolicy().OPS_CURSOR_TTL_SECONDS
 		if not _OperatorAuthorizationLogic:HasCapability(userId,"GENERAL_MAIL_WRITE") then self.Cursors[userId]=nil return {ok=false,code="CAPABILITY_FORBIDDEN"} end
 		return {ok=true,code="OK",report={kind="DE_BULK_MAIL_JOBS",rows=rows,cursor=state.cursor}}
 	end
 
 	@ExecSpace("ServerOnly")
 	method void OnUpdate(number delta)
-		-- Expire idle browsing handles without any storage request.
+		-- Expire idle browsing handles; the durable job scan runs every five minutes (credit budget).
 		self._T.cleanup=(self._T.cleanup or 0)+delta
-		if self._T.cleanup<60 then return end
+		if self._T.cleanup<self:GetPolicy().OPS_BULK_CLEANUP_SECONDS then return end
 		self._T.cleanup=0
 		for id,state in pairs(self.Cursors) do if state.expires<_UtilLogic.ElapsedSeconds then self.Cursors[id]=nil end end
 		self:AdvanceAutomatic()
@@ -272,3 +286,4 @@ script OperatorBulkMailLogic extends Logic
 		self.AutomaticJobs={} self._T.jobPages=nil self._T.workerBusy=false self._T.cleanup=0
 	end
 end
+

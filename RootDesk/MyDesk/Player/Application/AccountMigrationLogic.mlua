@@ -21,17 +21,23 @@ script AccountMigrationLogic extends Logic
 		pending:Hydrate(payloads[_PersistenceDomainRegistryLogic.PendingJobsKey])
 		activeRun:Hydrate(payloads[_PersistenceDomainRegistryLogic.ActiveRunKey])
 		local charResult = characters:MigrateToCurrent()
-		local resourceResult = resources:MigrateToCurrent()
+		if not charResult.ok then
+			local code = charResult.code == "CONTENT_REFERENCE_UNRESOLVED" and charResult.code
+				or "DOMAIN_MIGRATION_FAILED"
+			return { ok = false, code = code, changedCount = 0, skillId = charResult.skillId }
+		end
+		local resourceResult = resources:MigrateToCurrent(activeRun:GetData(), pending:GetData())
 		local inventoryResult = inventory:MigrateToCurrent()
 		local squadResult = squads:MigrateToCurrent()
 		local pendingResult = pending:MigrateToCurrent()
 		local activeRunResult = activeRun:MigrateToCurrent()
-		if not charResult.ok
-			or not resourceResult.ok
-			or not inventoryResult.ok
-			or not squadResult.ok
-			or not pendingResult.ok or not activeRunResult.ok then
-			return { ok = false, code = "DOMAIN_MIGRATION_FAILED", changedCount = 0 }
+		if not charResult.ok or not resourceResult.ok or not inventoryResult.ok
+			or not squadResult.ok or not pendingResult.ok or not activeRunResult.ok then
+			local code = "DOMAIN_MIGRATION_FAILED"
+			if charResult.ok ~= true and charResult.code == "CONTENT_REFERENCE_UNRESOLVED" then
+				code = charResult.code
+			end
+			return { ok = false, code = code, changedCount = 0, skillId = charResult.skillId }
 		end
 		local characterData = characters:CreateWorkingCopy()
 		local inventoryData = inventory:CreateWorkingCopy()

@@ -47,6 +47,7 @@ function patchMissionWindow(file = "ui/QuestAchievementUI.ui") {
   b.patch(path, { anchor: "center", pivot: [0.5, 0.5], pos: [0, 0] });
   b.patchComponent(path, type, { UIScale: scale, Scale: scale });
   b.patchComponent(path, S, { LocalScale: { x: 1, y: 1 } });
+  require("./patch_modal_close_scale.cjs").compensateCloseScale(b, path);
   b.write(file, { lint: true, strict: true });
 }
 

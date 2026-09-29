@@ -1,6 +1,19 @@
 @Logic
 script HeadlessCombatLoadoutCatalogLogic extends Logic
 
+	property table BasicBox = nil
+
+	@ExecSpace("ServerOnly")
+	method table GetBasicBox()
+		-- Cache authored default hitbox dimensions before battle simulation.
+		if self.BasicBox == nil then
+			self.BasicBox = {melee = _CombatRuntimeCatalogLogic:GetInteger("BASIC_MELEE_BOX_WIDTH_MILLI") / 1000,
+				magic = _CombatRuntimeCatalogLogic:GetInteger("BASIC_MAGIC_BOX_WIDTH_MILLI") / 1000,
+				height = _CombatRuntimeCatalogLogic:GetInteger("BASIC_BOX_HEIGHT_MILLI") / 1000}
+		end
+		return self.BasicBox
+	end
+
 	@ExecSpace("ServerOnly")
 	method table CombatSkillsForOwner(string owner)
 		return _CombatDefinitionRepositoryLogic:GetCombatSkillsForOwner(owner)
@@ -245,8 +258,8 @@ script HeadlessCombatLoadoutCatalogLogic extends Logic
 		return { id = magical and "BASIC_MAGIC" or "BASIC_ATTACK", targetRule = "NEAREST", windupTicks = 1,
 			recoveryTicks = 1,
 				targetParams = { hitType = "SINGLE",
-					boxWidth = magical and 6 or 1.5,
-					boxHeight = 1.2,
+					boxWidth = magical and self:GetBasicBox().magic or self:GetBasicBox().melee,
+					boxHeight = self:GetBasicBox().height,
 					maxTargets = 1 },
 				cooldownTicks = math.max(1,
 				math.ceil(intervalMs / _CombatRuntimeCatalogLogic:GetInteger("STEP_MS"))),
@@ -264,8 +277,8 @@ script HeadlessCombatLoadoutCatalogLogic extends Logic
 		skill.targetRule = _DungeonCombatCatalogLogic:MapMonsterSelector(basic.selector or "NEAREST_ENEMY")
 		skill.targetParams = {
 			hitType = basic.hit_type or "SINGLE",
-			boxWidth = basic.box_width or 1.5,
-			boxHeight = basic.box_height or 1.2,
+			boxWidth = basic.box_width or self:GetBasicBox().melee,
+			boxHeight = basic.box_height or self:GetBasicBox().height,
 			maxTargets = basic.max_targets or 1
 		}
 		skill.effect.coefficientBp = math.max(1, math.floor(skill.effect.coefficientBp * (basic.multiplier or 1)))

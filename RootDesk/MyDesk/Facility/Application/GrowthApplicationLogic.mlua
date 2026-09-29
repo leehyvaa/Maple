@@ -155,9 +155,12 @@ script GrowthApplicationLogic extends Logic
 			data.dataVersion += 1
 			component:ReplaceData(data)
 			local boosterMutated = boosterSpent ~= nil and boosterSpent.mutated
+			-- A plain level-up spends nothing: it rides the periodic/leave flush (credit budget). A booster
+			-- spend stays an atomic wallet receipt.
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, {
 				reason = boosterMutated and "GROWTH_INHERITANCE_BOOSTER" or "GROWTH_LEVEL_UP",
-				forceSave = false
+				forceSave = false,
+				deferKeys = not boosterMutated and { _PersistenceDomainRegistryLogic.CharactersKey } or nil
 			})
 			if not committed.ok then
 				result.ok = false

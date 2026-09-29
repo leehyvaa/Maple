@@ -16,24 +16,48 @@ script ManaStoneGradeUpDropPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table RollForDefeatedMonster(table run, table party, string battleKey, integer sourceIndex, string monsterId, integer rewardBp)
+	method integer ResolveMonsterManaTier(integer sourceGradeOrder, integer dungeonGradeOrder, string encounterKind)
+		-- A monster drops by its own grade; an elite node fields next-grade monsters (the same species is a
+		-- normal monster one dungeon grade up), so the node itself is worth one grade above the dungeon.
+		local nodeTier = (dungeonGradeOrder or 1) + (string.upper(encounterKind or "") == "ELITE" and 1 or 0)
+		return math.max(1, math.max(sourceGradeOrder or 1, nodeTier))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RollForDefeatedMonster(table run, table party, string battleKey, integer sourceIndex, string monsterId, integer rewardBp, string encounterKind)
 		if run == nil or monsterId == nil or monsterId == "" then return nil end
 		local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS") or 10000
-		if (rewardBp or basisPoints) < basisPoints then
-			return nil
-		end
-		local monsterDef = _DungeonContentRepositoryLogic:GetMonsterDefinition(monsterId)
-		if monsterDef == nil then return nil end
-		local targetStone = self:ResolveNextManaStone(monsterDef.grade or "")
-		if targetStone == "" then return nil end
+		local bpRatio = math.max(0, math.min(basisPoints, rewardBp or basisPoints)) / basisPoints
+		if bpRatio <= 0 then return nil end
 
-		local chanceBp = _ExplorationRuleCatalogLogic:GetInteger("MANA_STONE_GRADE_UP_DROP_CHANCE_BP") or 400
-		local salt = "mana-grade-up:" .. tostring(battleKey or "") .. ":" .. tostring(sourceIndex or 1) .. ":" .. tostring(monsterId) .. ":" .. targetStone
-		local roll = _SettlementRewardPolicyLogic:StableRewardRoll(run, salt, basisPoints)
-		if roll < chanceBp then
-			log("DE-DROP MANA_GRADE_UP_SUCCESS monster=" .. tostring(monsterId) .. " grade=" .. tostring(monsterDef.grade)
-				.. " awarded=" .. tostring(targetStone) .. " roll=" .. tostring(roll) .. " chance=" .. tostring(chanceBp))
-			return { resourceId = targetStone, quantity = 1 }
+		local dungeon = _DungeonCatalogLogic:GetDungeon(run.dungeonId)
+		local dungeonGradeOrder = (dungeon ~= nil and dungeon.gradeOrder ~= nil) and dungeon.gradeOrder or 1
+		local monsterDef = _DungeonContentRepositoryLogic:GetMonsterDefinition(monsterId)
+		local sourceGradeOrder = (monsterDef ~= nil and monsterDef.sourceGradeOrder ~= nil)
+			and monsterDef.sourceGradeOrder or dungeonGradeOrder
+		-- SettlementRuleData.MONSTER_MANA_DROP_BY_TIER: tier -> rows {resourceId, quantity, chanceBp}.
+		local tiers = _ResourceEconomyCatalogLogic:GetSettlementJson("MONSTER_MANA_DROP_BY_TIER") or {}
+		local tier = self:ResolveMonsterManaTier(sourceGradeOrder, dungeonGradeOrder, encounterKind)
+		while tier > 1 and tiers[tostring(tier)] == nil do
+			tier -= 1
+		end
+
+		local items = {}
+		local saltPrefix = "mana-drop:" .. tostring(battleKey or "") .. ":" .. tostring(sourceIndex or 1) .. ":" .. tostring(monsterId) .. ":"
+		for index, row in ipairs(tiers[tostring(tier)] or {}) do
+			-- Guaranteed stones stay whole; the extra stone's chance scales with the battle reward bp.
+			local quantity = math.floor(row.quantity or 0)
+			local chanceBp = math.floor((row.chanceBp or 0) * bpRatio)
+			if chanceBp > 0 and _SettlementRewardPolicyLogic:StableRewardRoll(run, saltPrefix .. tostring(index), basisPoints) < chanceBp then
+				quantity += 1
+			end
+			if quantity > 0 then
+				table.insert(items, { resourceId = row.resourceId, quantity = quantity })
+			end
+		end
+
+		if #items > 0 then
+			return { items = items }
 		end
 		return nil
 	end

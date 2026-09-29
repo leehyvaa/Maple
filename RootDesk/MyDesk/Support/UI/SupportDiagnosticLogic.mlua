@@ -1,9 +1,23 @@
 @Logic
 script SupportDiagnosticLogic extends Logic
+
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Reuse the validated public support policy without querying storage or datasets per event.
+		if self.PolicyRules == nil then self.PolicyRules = _SupportPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
 	property table Entries = {}
 	property integer EvictedEvents = 0
 	property integer ExpiredEvents = 0
-	property number PruneCountdown = 30
+	property number PruneCountdown = 0
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Preserve the initial prune delay using the same policy as subsequent cycles.
+		self.PruneCountdown = self:GetPolicy().DIAGNOSTIC_PRUNE_SECONDS
+	end
 	property table Pending = {}
 	property number PollCountdown = 1
 	property table Tabs = {}
@@ -18,7 +32,7 @@ script SupportDiagnosticLogic extends Logic
 	method void ObserveRoute(string action, string phase, string code, number elapsed)
 		-- Observe the route owner after dispatch/transition; no assertion about rendered pixels.
 		local detail=self:Context() detail.phase=phase detail.code=code
-		detail.elapsedMs=math.min(7200000,math.max(0,math.floor(elapsed*1000)))
+		detail.elapsedMs=math.min((self:GetPolicy().WINDOW_SECONDS * 1000),math.max(0,math.floor(elapsed*1000)))
 		self:RecordDetail(action,phase=="RECOVER" and "FAILED" or "OPEN",detail)
 	end
 
@@ -64,7 +78,7 @@ script SupportDiagnosticLogic extends Logic
 		local detail=pending~=nil and pending.detail or self:Context()
 		detail.requestId=id detail.code=envelope.code
 		detail.phase=pending~=nil and (pending.timedOut and "LATE_RESPONSE" or "RESPONSE") or "UNTRACKED_RESPONSE"
-		if pending~=nil then detail.elapsedMs=math.min(7200000,math.max(0,math.floor((_UtilLogic.ElapsedSeconds-pending.at)*1000))) end
+		if pending~=nil then detail.elapsedMs=math.min((self:GetPolicy().WINDOW_SECONDS * 1000),math.max(0,math.floor((_UtilLogic.ElapsedSeconds-pending.at)*1000))) end
 		self:RecordDetail(action,envelope.ok and "OK" or "FAILED",detail)
 		self.Pending[key]=nil
 	end
@@ -74,11 +88,11 @@ script SupportDiagnosticLogic extends Logic
 		-- A diagnostic twelve-second deadline is independent of feature retry/recovery policies.
 		local now=_UtilLogic.ElapsedSeconds
 		for key,entry in pairs(self.Pending) do
-			if now-entry.at>7200 then self.Pending[key]=nil
+			if now-entry.at>self:GetPolicy().WINDOW_SECONDS then self.Pending[key]=nil
 			elseif not entry.timedOut and now-entry.at>=12 then
 				entry.timedOut=true
 				local detail=entry.detail detail.phase="TIMEOUT" detail.code="CLIENT_WAIT_EXCEEDED"
-				detail.elapsedMs=math.min(7200000,math.floor((now-entry.at)*1000))
+				detail.elapsedMs=math.min((self:GetPolicy().WINDOW_SECONDS * 1000),math.floor((now-entry.at)*1000))
 				self:RecordDetail(entry.action,"TIMEOUT",detail)
 			end
 		end
@@ -88,8 +102,9 @@ script SupportDiagnosticLogic extends Logic
 	method void Prune()
 		-- Delete expired groups physically; each group spans at most sixty seconds.
 		local now, kept = _UtilLogic.ElapsedSeconds, {}
+		local windowSeconds = self:GetPolicy().WINDOW_SECONDS
 		for _, entry in ipairs(self.Entries) do
-			if now - entry.firstAt <= _SupportInquiryPolicyLogic.WindowSeconds then table.insert(kept,entry)
+			if now - entry.firstAt <= windowSeconds then table.insert(kept,entry)
 			else self.ExpiredEvents = math.min(999999,self.ExpiredEvents+entry.count) end
 		end
 		self.Entries = kept
@@ -114,12 +129,12 @@ script SupportDiagnosticLogic extends Logic
 		if same then
 			for _,key in ipairs(policy.DetailFields) do if detail[key]~=(last.detail or {})[key] then same=false break end end
 		end
-		if same and last.action == action and last.status == status and now-last.firstAt <= 60 and last.count < 999999 then
+		if same and last.action == action and last.status == status and now-last.firstAt <= self:GetPolicy().DIAGNOSTIC_GROUP_SPAN_SECONDS and last.count < 999999 then
 			last.at=now last.count=last.count+1
 			return
 		end
 		table.insert(self.Entries,{action=action,status=status,at=now,firstAt=now,count=1,detail=next(detail)~=nil and detail or nil,priority=policy:Priority(action,status)})
-		if #self.Entries > policy.BufferLimit then
+		if #self.Entries > policy:GetPolicy().BUFFER_LIMIT then
 			local drop, priority = 1, 4
 			for index, entry in ipairs(self.Entries) do
 				local candidate=entry.priority
@@ -171,13 +186,13 @@ script SupportDiagnosticLogic extends Logic
 		self.PruneCountdown=self.PruneCountdown-delta
 		self.PollCountdown=self.PollCountdown-delta
 		if self.PollCountdown<=0 then self.PollCountdown=1 self:PollRequests() end
-		if self.PruneCountdown <= 0 then self.PruneCountdown=30 self:Prune() end
+		if self.PruneCountdown <= 0 then self.PruneCountdown=self:GetPolicy().DIAGNOSTIC_PRUNE_SECONDS self:Prune() end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- A later session cannot inherit activity or omission counters.
-		self.Entries={} self.EvictedEvents=0 self.ExpiredEvents=0 self.PruneCountdown=30
+		self.Entries={} self.EvictedEvents=0 self.ExpiredEvents=0 self.PruneCountdown=self:GetPolicy().DIAGNOSTIC_PRUNE_SECONDS
 		self.Pending={} self.PollCountdown=1 self.Tabs={}
 		self._T.captureFailed=nil
 	end

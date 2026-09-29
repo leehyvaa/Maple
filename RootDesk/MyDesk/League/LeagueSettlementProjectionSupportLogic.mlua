@@ -63,6 +63,80 @@ script LeagueSettlementProjectionSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table BuildPlayoffBoard(table p, table season, table profile)
+		-- Projects the promotion-playoff table for the settlement that opens the playoff (INTRO, seeded by the
+		-- final regular rank) or that plays one playoff round (ROUND, with this round's score as the gain).
+		local empty = { available = false, variant = "", rows = {} }
+		if p == nil or season == nil or season.playoff == nil
+			or (season.seasonIndex or 1) ~= (p.seasonIndex or 1) then
+			return empty
+		end
+		local variant = ""
+		if p.phase == "PLAYOFF" then
+			variant = "ROUND"
+		elseif tostring(p.postSettlementPhase or "") == "PLAYOFF" then
+			variant = "INTRO"
+		else
+			return empty
+		end
+		local seedRank = {}
+		for _, row in ipairs(season.finalStandings or {}) do
+			seedRank[tostring(row.teamIndex)] = row.rank or 99
+		end
+		local gained = {}
+		if variant == "ROUND" then
+			for _, entry in ipairs(p.playerEntries or {}) do
+				gained[tostring(entry.teamIndex)] = entry.score or 0
+			end
+		end
+		local rows = {}
+		for _, ranked in ipairs(_LeaguePromotionDomainLogic:BuildPlayoffRanking(season)) do
+			local key = tostring(ranked.teamIndex)
+			local view = self:BuildEntryView({ teamIndex = ranked.teamIndex, teamId = ranked.teamId }, season, profile)
+			local gain = gained[key] or 0
+			view.afterScore = ranked.score or 0
+			view.gainedScore = gain
+			view.beforeScore = view.afterScore - gain
+			view.afterRank = ranked.rank
+			view.seedRank = seedRank[key] or 99
+			table.insert(rows, view)
+		end
+		-- Ties before the first round are broken by the regular-season seed, so the opening table reads in the
+		-- order the teams qualified; the authoritative ranking keeps its own order afterwards.
+		local before = {}
+		for _, row in ipairs(rows) do
+			table.insert(before, row)
+		end
+		table.sort(before, function(left, right)
+			if left.beforeScore ~= right.beforeScore then
+				return left.beforeScore > right.beforeScore
+			end
+			return left.seedRank < right.seedRank
+		end)
+		for rank, row in ipairs(before) do
+			row.beforeRank = rank
+			if variant == "INTRO" then
+				row.afterRank = rank
+			end
+			row.rankDelta = row.beforeRank - row.afterRank
+		end
+		table.sort(rows, function(left, right) return left.afterRank < right.afterRank end)
+		local tier = _LeagueCatalogLogic:GetTier(p.tierId or "")
+		local totalMatches = season.playoff.rounds ~= nil and #season.playoff.rounds or 0
+		return {
+			available = #rows > 0,
+			variant = variant,
+			matchIndex = variant == "ROUND" and (p.roundIndex or 1) or 0,
+			playedMatches = math.max(0, math.min(totalMatches, (season.playoff.currentRound or 1) - 1)),
+			totalMatches = totalMatches,
+			promoteSlots = tier ~= nil and (tier.playoffPromoteSlots or 0) or 0,
+			finished = season.phase == "COMPLETE",
+			promoted = season.outcome ~= nil and season.outcome.classification == "PROMOTED_PLAYOFF",
+			rows = rows
+		}
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildSettlementView(table data, table profile)
 		-- Builds the full settlement projection DTO containing Stage 1 match entries and Stage 2 transition data.
 		if data == nil or data.pendingSettlement == nil or data.pendingSettlement.active ~= true then
@@ -199,7 +273,10 @@ script LeagueSettlementProjectionSupportLogic extends Logic
 			transitionRows = transitionRows,
 			playerSummary = playerSummary,
 			standingsTransition = standingsTransition,
-			outcome = outcome
+			outcome = outcome,
+			seasonReward = _LeagueSeasonRewardDomainLogic:BuildPreview(p),
+			playoffBoard = self:BuildPlayoffBoard(p, season, profile),
+			rewardChest = _LeagueRewardChestDomainLogic:BuildView(p.rewardChest)
 		}
 	end
 

@@ -85,7 +85,7 @@ script GameRequestBridgeObjectiveLogic extends Logic
 	method void GetObjectives(GameRequestBridgeComponent bridge, string userId, string requestId)
 		-- Recheck account readiness after attendance processing can wait on storage.
 		_GameRequestBridgeSupportLogic:DispatchRead(bridge, "GetObjectives", userId, requestId, function()
-			if not _OperationalFlagLogic:IsFeatureEnabled("OBJECTIVES_ENABLED") then return { ok = false, code = "FEATURE_DISABLED", payloadJson = "{}", version = 2 } end
+			if not _OperationalFlagBridgeValidatorLogic:IsFeatureEnabled("OBJECTIVES_ENABLED") then return { ok = false, code = "FEATURE_DISABLED", payloadJson = "{}", version = 2 } end
 			_GameplayFactOutboxLogic:OnAccountLogin(bridge.Entity)
 			---@type PlayerDBManagerComponent
 			local manager = bridge.Entity:GetComponent("script.PlayerDBManagerComponent")
@@ -101,7 +101,7 @@ script GameRequestBridgeObjectiveLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void ClaimObjective(GameRequestBridgeComponent bridge, string userId, string objectiveId, string clientActionId)
 		_GameRequestBridgeSupportLogic:DispatchMutation(bridge, "ClaimObjective", userId, clientActionId, function()
-			if not _OperationalFlagLogic:IsFeatureEnabled("OBJECTIVES_ENABLED") then return { ok = false, code = "FEATURE_DISABLED", payloadJson = "{}", version = 2 } end
+			if not _OperationalFlagBridgeValidatorLogic:IsFeatureEnabled("OBJECTIVES_ENABLED") then return { ok = false, code = "FEATURE_DISABLED", payloadJson = "{}", version = 2 } end
 			local result = _ObjectiveProgressLogic:Claim(bridge.Entity, objectiveId, clientActionId)
 			result.payloadJson = "{\"requestId\":" .. self:EncodeString(clientActionId) .. ",\"result\":" .. (result.payloadJson or "{}") .. "}"
 			return result
@@ -111,7 +111,7 @@ script GameRequestBridgeObjectiveLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void ClaimObjectiveChoice(GameRequestBridgeComponent bridge, string userId, string objectiveId, string choiceId, string clientActionId)
 		_GameRequestBridgeSupportLogic:DispatchMutation(bridge, "ClaimObjectiveChoice", userId, clientActionId, function()
-			if not _OperationalFlagLogic:IsFeatureEnabled("OBJECTIVES_ENABLED") then return { ok = false, code = "FEATURE_DISABLED", payloadJson = "{}", version = 2 } end
+			if not _OperationalFlagBridgeValidatorLogic:IsFeatureEnabled("OBJECTIVES_ENABLED") then return { ok = false, code = "FEATURE_DISABLED", payloadJson = "{}", version = 2 } end
 			local result = _ObjectiveProgressLogic:ClaimChoice(bridge.Entity, objectiveId, choiceId, clientActionId)
 			result.payloadJson = "{\"requestId\":" .. self:EncodeString(clientActionId) .. ",\"result\":" .. (result.payloadJson or "{}") .. "}"
 			return result
@@ -121,7 +121,7 @@ script GameRequestBridgeObjectiveLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void ClaimAllObjectives(GameRequestBridgeComponent bridge, string userId, string kind, string clientActionId)
 		_GameRequestBridgeSupportLogic:DispatchMutation(bridge, "ClaimAllObjectives", userId, clientActionId, function()
-			if not _OperationalFlagLogic:IsFeatureEnabled("OBJECTIVES_ENABLED") then return { ok = false, code = "FEATURE_DISABLED", payloadJson = "{}", version = 2 } end
+			if not _OperationalFlagBridgeValidatorLogic:IsFeatureEnabled("OBJECTIVES_ENABLED") then return { ok = false, code = "FEATURE_DISABLED", payloadJson = "{}", version = 2 } end
 			local result = _ObjectiveProgressLogic:ClaimAll(bridge.Entity, kind, clientActionId)
 			result.payloadJson = "{\"requestId\":" .. self:EncodeString(clientActionId) .. ",\"result\":" .. (result.payloadJson or "{}") .. "}"
 			return result

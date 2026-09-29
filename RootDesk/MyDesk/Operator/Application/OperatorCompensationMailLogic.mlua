@@ -1,6 +1,14 @@
 @Logic
 script OperatorCompensationMailLogic extends Logic
 
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Cache validated operational limits before processing operator requests.
+		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
+
 	property table Previews = {}
 
 	@ExecSpace("ServerOnly")
@@ -10,7 +18,24 @@ script OperatorCompensationMailLogic extends Logic
 		if template == nil or not template.enabled then return { ok = false, code = "PERSONAL_MAIL_INVALID" } end
 		return { ok = true, code = "OK", payload = { title = template.title or "", message = template.message or "",
 			sender = template.sender or "", attachmentJson = template.attachmentJson or "{}",
-			retentionDays = template.retentionDays or 7, sourceTemplateId = templateId } }
+			retentionDays = template.retentionDays or self:GetPolicy().OPS_MAIL_RETENTION_DAYS, sourceTemplateId = templateId } }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyCrystalGrade(string attachmentJson, string grade, boolean required)
+		-- Rewrites an operator mail attachment so every dimension crystal pays the share the operator checked.
+		-- grade "" keeps the authored attachment (console path); PAID/FREE regrade; anything else is refused.
+		if grade ~= "" and grade ~= "PAID" and grade ~= "FREE" then return { ok = false, code = "CRYSTAL_GRADE_INVALID" } end
+		local decoded, attachment = pcall(function() return _HttpService:JSONDecode(attachmentJson or "{}") end)
+		if not decoded or type(attachment) ~= "table" then return { ok = false, code = "PERSONAL_MAIL_INVALID" } end
+		local crystal = _DimensionCrystalSplitLogic:AttachmentCrystal(attachment)
+		if crystal > 0 and grade == "" and required then return { ok = false, code = "CRYSTAL_GRADE_REQUIRED" } end
+		if crystal < 1 or grade == "" then
+			return { ok = true, code = "OK", attachmentJson = attachmentJson or "{}", crystal = crystal, grade = "" }
+		end
+		_DimensionCrystalSplitLogic:RegradeAttachment(attachment, grade)
+		log("DE-OPS MAIL_CRYSTAL_GRADE grade=" .. grade .. " amount=" .. tostring(crystal))
+		return { ok = true, code = "OK", attachmentJson = _HttpService:JSONEncode(attachment), crystal = crystal, grade = grade }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -27,7 +52,7 @@ script OperatorCompensationMailLogic extends Logic
 	method table RequireMailAuthority(string operatorUserId)
 		-- Compensation mail, including an operator's own account, uses the normal mail capability.
 		if not _OperatorAuthorizationLogic:HasCapability(operatorUserId, "GENERAL_MAIL_WRITE") then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
-		if not _OperatorAccountFieldCatalogLogic:FeatureOn("OPERATOR_COMPENSATION_MAIL_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
+		if not _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_COMPENSATION_MAIL_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
 		return { ok = true, code = "OK" }
 	end
 
@@ -111,7 +136,7 @@ script OperatorCompensationMailLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ConfirmedExisting(string operationId, string deliveryId, string recipientUserId)
 		-- Returns the reward that is already bound to this recipient and delivery id.
-		log("DE-OPS COMPENSATION_QUEUED operation=" .. operationId .. " recipient=" .. recipientUserId
+		log("DE-OPS COMPENSATION_QUEUED operation=" .. operationId
 			.. " delivery=" .. deliveryId .. " audit=existing")
 		return { ok = true, code = "QUEUE_CONFIRMED", operationId = operationId, effectState = "QUEUE_CONFIRMED",
 			auditState = "EXISTING", deliveryId = deliveryId, idempotent = true }
@@ -124,7 +149,7 @@ script OperatorCompensationMailLogic extends Logic
 		if not authority.ok then return authority end
 		if recipientUserId == "" or type(deliveryId) ~= "string" or #deliveryId < 8 or #deliveryId > 80
 			or string.match(deliveryId, "^[%w%:%-]+$") == nil then return { ok = false, code = "MAIL_IDENTITY_INVALID" } end
-		local actor = _OperatorAccountAuditStorageLogic:ResolveActor(operatorUserId)
+		local actor = _OperatorActorIdentitySupportLogic:ResolveActor(operatorUserId)
 		if not actor.ok then return actor end
 		local recipient = self:ResolveRecipient(recipientUserId, targetProfileCode or "")
 		if not recipient.ok then return recipient end
@@ -156,7 +181,7 @@ script OperatorCompensationMailLogic extends Logic
 			local result = _OperatorAccountAuditStorageLogic:Append(actor.profileCode, _OperatorAccountAuditStorageLogic:EventKey(operationId, "RESULT", "QUEUE"),
 				{ phase = "RESULT", operationId = operationId, action = "COMPENSATION_MAIL", effectState = "QUEUE_CONFIRMED", deliveryId = deliveryId,
 					atUtcMs = _UtcSchedulePolicyLogic:NowUtcMs() })
-			log("DE-OPS COMPENSATION_QUEUED operation=" .. operationId .. " recipient=" .. recipientUserId
+		log("DE-OPS COMPENSATION_QUEUED operation=" .. operationId
 				.. " delivery=" .. deliveryId .. " audit=" .. tostring(result.ok))
 			return { ok = true, code = "QUEUE_CONFIRMED", operationId = operationId, effectState = "QUEUE_CONFIRMED",
 				auditState = result.ok and "RESULT_COMMITTED" or "RESULT_PENDING", deliveryId = deliveryId }
@@ -183,7 +208,7 @@ script OperatorCompensationMailLogic extends Logic
 		local targetUserId = tokens[2] or ""
 		local templateId = tokens[3] or ""
 		local deliveryId = tokens[4] or ""
-		if not _OperatorAccountFieldCatalogLogic:FeatureOn("OPERATOR_COMPENSATION_MAIL_ENABLED") then
+		if not _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_COMPENSATION_MAIL_ENABLED") then
 			return { ok = false, code = "FEATURE_DISABLED" }
 		end
 		local snapshot = self:SnapshotTemplate(templateId)
@@ -200,13 +225,15 @@ script OperatorCompensationMailLogic extends Logic
 		if payload.targetUserId ~= "" and payload.targetUserId ~= owner.PlayerComponent.UserId then return { ok = false, code = "MAIL_IDENTITY_INVALID" } end
 		if payload.targetProfileCode ~= "" and payload.targetProfileCode ~= owner.PlayerComponent.ProfileCode then return { ok = false, code = "TARGET_IDENTITY_MISMATCH" } end
 		local now = _UtcSchedulePolicyLogic:NowUtcMs()
+		_GeneralMailLogic:CompactData(mailData, now)
+		-- An already committed delivery needs only its queue ACK, not another mailbox slot.
+		local deliveryId = delivery.deliveryId or ""
+		if mailData.delivered[deliveryId] ~= nil then return { ok = true, code = "ALREADY_DELIVERED", duplicate = true } end
 		local activeCount = 0
 		for mailId, mail in pairs(mailData.mails or {}) do
 			if mailId ~= "schemaVersion" and not mail.revoked and (mail.expiresAtUtcMs or 0) > now then activeCount = activeCount + 1 end
 		end
-		if activeCount >= _GeneralMailLogic.MaxMailboxEntries then return { ok = false, code = "MAILBOX_FULL" } end
-		local deliveryId = delivery.deliveryId or ""
-		if mailData.delivered[deliveryId] ~= nil then return { ok = true, code = "ALREADY_DELIVERED", duplicate = true } end
+		if activeCount >= self:GetPolicy().MAILBOX_ENTRIES_MAX then return { ok = false, code = "MAILBOX_FULL" } end
 		local mailId = "mail:" .. deliveryId
 		local retention = math.max(1, math.floor(tonumber(payload.retentionDays) or 7))
 		mailData.mails[mailId] = { mailId = mailId, templateId = payload.sourceTemplateId or "", title = payload.title or "",
@@ -214,6 +241,8 @@ script OperatorCompensationMailLogic extends Logic
 			createdAtUtcMs = now, expiresAtUtcMs = now + retention * 86400000, read = false, claimed = false, revoked = false,
 			payloadKind = "FROZEN", operatorOperationId = payload.operationId, operatorActorProfileCode = payload.actorProfileCode or "" }
 		mailData.delivered[deliveryId] = now
+		local finalCompaction = _GeneralMailLogic:CompactData(mailData, now)
+		if not finalCompaction.ok then return { ok = false, code = "MAILBOX_STORAGE_LIMIT" } end
 		local receipt = _OperatorOperationReceiptLogic:Build(owner.PlayerComponent.ProfileCode, payload.operationId, "MAIL_DELIVERED",
 			{ deliveryId = deliveryId, mailId = mailId, atUtcMs = now })
 		if not receipt.ok then return receipt end
@@ -252,23 +281,31 @@ script OperatorCompensationMailLogic extends Logic
 		-- Freezes the template that the operator is reviewing. A later template edit does not replace it.
 		local authority = self:RequireMailAuthority(operatorUserId)
 		if not authority.ok then return authority end
+		if not _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") then return { ok = false, code = "GENERAL_MAIL_DISABLED" } end
 		if type(request) ~= "table" then return { ok = false, code = "ARGUMENT_INVALID" } end
 		local resolved = self:ResolveProfile(request.targetProfileCode or "")
 		if not resolved.ok then return resolved end
-		local reason = _OperatorAccountFieldCatalogLogic:SanitizeText(request.reason or "", 180)
-		if #reason < 4 then return { ok = false, code = "ARGUMENT_INVALID" } end
+		local reason = _OperatorAccountFieldCatalogLogic:SanitizeText(request.reason or "", self:GetPolicy().OPS_REASON_MAX)
+		if #reason < self:GetPolicy().OPS_REASON_MIN then return { ok = false, code = "ARGUMENT_INVALID" } end
 		local snapshot = self:SnapshotTemplate(request.templateId or "")
 		if not snapshot.ok then return snapshot end
+		-- The operator's paid/free checkbox is required whenever the template pays dimension crystals.
+		local graded = self:ApplyCrystalGrade(snapshot.payload.attachmentJson, tostring(request.crystalGrade or ""), true)
+		if not graded.ok then return graded end
+		snapshot.payload.attachmentJson = graded.attachmentJson
 		local previewId = _UtilLogic:NewGuid()
 		local deliveryId = "mail-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
 		local payload = snapshot.payload
 		payload.operatorReason = reason
 		payload.caseId = _OperatorAccountFieldCatalogLogic:SanitizeText(request.caseId or "", 80)
-		self.Previews[previewId] = { actorUserId = operatorUserId, recipientUserId = resolved.userId, targetProfileCode = resolved.profileCode,
+		local stored = self.Previews
+		stored[previewId] = { actorUserId = operatorUserId, recipientUserId = resolved.userId, targetProfileCode = resolved.profileCode,
 			templateId = request.templateId, payload = payload, deliveryId = deliveryId,
 			expires = _UtcSchedulePolicyLogic:NowUtcMs() + _OperatorAccountFieldCatalogLogic:PreviewTtlMs() }
+		self.Previews = stored
 		return { ok = true, code = "OK", previewId = previewId, deliveryId = deliveryId, targetProfileCode = resolved.profileCode,
 			title = payload.title, message = payload.message, attachmentJson = payload.attachmentJson,
+			crystalGrade = graded.grade, crystalAmount = graded.crystal,
 			retentionDays = payload.retentionDays, expiresAtUtcMs = self.Previews[previewId].expires }
 	end
 
@@ -283,7 +320,11 @@ script OperatorCompensationMailLogic extends Logic
 		local clientActionId = request.clientActionId or ""
 		if not _OperatorAccountFieldCatalogLogic:IsOperationId(clientActionId) then return { ok = false, code = "ARGUMENT_INVALID" } end
 		local result = self:QueueFrozen(operatorUserId, preview.recipientUserId, preview.targetProfileCode, preview.payload, preview.deliveryId)
-		if result.ok then self.Previews[request.previewId] = nil end
+		if result.ok then
+			local stored = self.Previews
+			stored[request.previewId] = nil
+			self.Previews = stored
+		end
 		result.targetProfileCode = preview.targetProfileCode
 		return result
 	end
@@ -300,3 +341,4 @@ script OperatorCompensationMailLogic extends Logic
 		return described
 	end
 end
+

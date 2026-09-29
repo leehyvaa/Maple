@@ -1,4 +1,4 @@
-@Logic
+﻿@Logic
 script UIScreenCoordinatorLogic extends Logic
 	property table ActionHandlers = nil
 	property boolean StartupPending = true
@@ -8,16 +8,33 @@ script UIScreenCoordinatorLogic extends Logic
 		local coordinator = self
 		self.ActionHandlers = {}
 		self:RegisterScreenLifecycles()
+		-- Composition parts (role UI_COMPOSITION) plug screen knowledge into the shell services.
+		_UIScreenShellPortsLogic:Register()
+		_UIScreenHistoryHubAdaptersLogic:Register()
+		_UIScreenHistoryExpeditionAdaptersLogic:Register()
+		-- The transition shell routes through these two ports instead of naming this root.
+		_UITransitionLogic:RegisterRoutePort("dispatch", function(action, payloadJson) coordinator:RouteImmediate(action, payloadJson) end)
+		_UITransitionLogic:RegisterRoutePort("known", function(action) local handlers = coordinator.ActionHandlers or {} return handlers[action] ~= nil end)
 		self.StartupPending = true
 		self:SupportRegisterScreenActionHandlers(coordinator, self.ActionHandlers)
 		self:SupportRegisterReplayActionHandlers(coordinator, self.ActionHandlers)
+		_UIScreenShellPortsLogic:VerifyComplete(coordinator:CountRouteHandlers())
 		log("DE-UI COORDINATOR_READY dependencyDirection=coordinator-to-screens routes="
 			.. tostring(coordinator:CountRouteHandlers()))
 	end
 	@ExecSpace("ClientOnly")
 	method void SupportRegisterScreenActionHandlers(UIScreenCoordinatorLogic coordinator, table handlers)
 		-- Register screen routes, including the common history restoration action.
-		handlers.RESTORE_L_HISTORY = function(payloadJson) _UIScreenHistoryLogic:RestoreRoute() end
+		handlers.RESTORE_L_HISTORY = function(payloadJson)
+			-- The history shell plans the visit; only this composition root routes it.
+			local plan = _UIScreenHistoryLogic:BeginRestoreRoute()
+			if plan == nil then return end
+			local ok = pcall(function()
+				if plan.action ~= nil then coordinator:RouteImmediate(plan.action, plan.payload or "") end
+				if plan.after ~= nil then plan.after() end
+			end)
+			_UIScreenHistoryLogic:EndRestoreRoute(ok)
+		end
 		self:SupportRegisterHubScreenHandlers(handlers)
 		self:SupportRegisterExplorationScreenHandlers(handlers)
 		self:SupportRegisterFeatureScreenHandlers(handlers)
@@ -51,7 +68,7 @@ script UIScreenCoordinatorLogic extends Logic
 		handlers.OPEN_RUN_HISTORY = function(payloadJson)
 			_UIScreenStateLogic:OpenExclusive("PRODUCT_HOME")
 			_HeadquartersUILogic:Open("HOME")
-			_HeadquartersNavigationSupportLogic:OpenHistory(_HeadquartersUILogic)
+			_HeadquartersNavigationSupportLogic:OpenHistory("default")
 		end
 		handlers.OPEN_CHAMPIONS = function(payloadJson) _UIScreenStateLogic:OpenExclusive("PRODUCT_HOME"); _HeadquartersUILogic:Open("CHAMPIONS") end
 		handlers.OPEN_MANAGEMENT = function(payloadJson)
@@ -78,10 +95,6 @@ script UIScreenCoordinatorLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportRegisterExplorationScreenHandlers(table handlers)
-		handlers.OPEN_SQUAD_FORMATION = function(payloadJson)
-			_UIScreenStateLogic:ForceBase("SQUAD")
-			_ExpeditionPresentationUILogic:OpenSquadFormation(payloadJson or "")
-		end
 		handlers.OPEN_MANUAL = function(payloadJson)
 			_UIScreenStateLogic:OpenExclusive("MANUAL_DUNGEON")
 			_ManualExplorationUILogic:Open(payloadJson)
@@ -184,7 +197,7 @@ script UIScreenCoordinatorLogic extends Logic
 			local replay = payload ~= nil and payload.replay or nil
 			if replay ~= nil and replay.preparation == true then
 				_CombatReplayDirectorLogic:StopReplay()
-				_PlacementCombatPresenterLogic:PreparePlacement(_ExpeditionPresentationUILogic, replay)
+				_PlacementCombatPresenterLogic:PreparePlacement("default", replay)
 				return
 			end
 			local presentationKind = replay ~= nil and (replay.presentationKind or "MONSTER") or "MONSTER"
@@ -194,11 +207,10 @@ script UIScreenCoordinatorLogic extends Logic
 		handlers.SHOW_MANUAL_SETTLEMENT = function(payloadJson)
 			_UIScreenStateLogic:ForceBase("RESULT")
 		end
-		handlers.OPEN_REWARD_SUMMARY = function(payloadJson)
-			if payloadJson == "FINAL_SETTLEMENT" then
-				local pending = _RewardSummaryUILogic.PendingFinalSettlement
-				_RewardSummaryUILogic.PendingFinalSettlement = nil
-				if pending == nil or not _RewardSummaryUILogic:HasValidBindings() then
+			handlers.OPEN_REWARD_SUMMARY = function(payloadJson)
+				if payloadJson == "FINAL_SETTLEMENT" then
+					local pending = _ManualRewardSummaryHandoffLogic:ConsumeFinalSettlement()
+					if pending == nil or not _RewardSummaryUILogic:HasValidBindings() then
 					coordinator:RecoverRewardSummaryFailure("FINAL_PREPARE") return
 				end
 				_UIScreenStateLogic:OpenExclusive("REWARD_SUMMARY")
@@ -261,7 +273,7 @@ script UIScreenCoordinatorLogic extends Logic
 	method void Route(string action, string payloadJson)
 		-- Compatibility entry point. Navigation events are normally owned by UITransitionLogic.
 		self:RouteImmediate(action, payloadJson)
-		_UIPresentationMotionLogic:PresentRoot(_UIScreenStateLogic:ResolvePresentationRootPath(
+		_UIPresentationMotionLogic:PresentRoot(_UIScreenRegistryLogic:ResolvePresentationRootPath(
 			_UIScreenStateLogic.CurrentLayer, _UIScreenStateLogic.CurrentScreen))
 	end
 
@@ -271,6 +283,11 @@ script UIScreenCoordinatorLogic extends Logic
 		local routeFn = self.ActionHandlers ~= nil and self.ActionHandlers[action] or nil
 		if routeFn == nil then
 			log_warning("DE-UI ROUTE_UNKNOWN action=" .. tostring(action))
+			return
+		end
+		if action == "SHOW_BASE" and _UIScreenRegistryLogic:ResolvePresentationRootPath("BASE", payloadJson) == "" then
+			-- Reject removed base screens before resetting the current screen's session or history.
+			log_warning("DE-UI BASE_SCREEN_UNKNOWN screen=" .. tostring(payloadJson))
 			return
 		end
 		_UIScreenHistoryLogic:BeforeRoute(action)

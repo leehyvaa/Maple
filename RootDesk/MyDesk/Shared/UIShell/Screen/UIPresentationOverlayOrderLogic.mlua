@@ -1,0 +1,25 @@
+@Logic
+script UIPresentationOverlayOrderLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method boolean EnsureGlobalOrder()
+		-- Preserve screen < shared notice < toast after Maker import or dynamic screen ordering.
+		local popup = _EntityService:GetEntityByPath("/ui/PopupGroup")
+		local toast = _EntityService:GetEntityByPath("/ui/ToastGroup")
+		if not isvalid(popup) or not isvalid(toast) or not isvalid(popup.Parent)
+			or popup.Parent ~= toast.Parent then
+			log_warning("DE-UI GLOBAL_OVERLAY_ROOT_MISSING")
+			return false
+		end
+		local last = #popup.Parent.Children:ToTable()
+		if _UILogic:GetSiblingIndex(popup.UITransformComponent) ~= last - 1
+			or _UILogic:GetSiblingIndex(toast.UITransformComponent) ~= last then
+			_UILogic:SetSiblingIndex(popup.UITransformComponent, last)
+			_UILogic:SetSiblingIndex(toast.UITransformComponent, last)
+			log("DE-UI GLOBAL_OVERLAY_ORDER popup=" .. tostring(_UILogic:GetSiblingIndex(popup.UITransformComponent))
+				.. " toast=" .. tostring(_UILogic:GetSiblingIndex(toast.UITransformComponent)))
+		end
+		return true
+	end
+
+end

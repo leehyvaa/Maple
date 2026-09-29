@@ -126,6 +126,8 @@ script ExplorationJournalPresenterLogic extends Logic
 		if row.kind == "TRACE" or row.kind == "TRACE_UPGRADE" then text = self:TraceText(details)
 		else text = self:Copy("action." .. string.lower(row.kind or "event")) end
 		local items = {}
+		-- Taken once per row, before the item loop; per-item name lookups then reuse the same snapshot.
+		local growthCatalog = _GrowthItemCatalogLogic:GetSnapshot()
 		for _, item in ipairs(details.rows or {}) do
 			local label = item.displayName ~= nil and item.displayName ~= ""
 				and item.displayName or item.templateId or ""
@@ -133,6 +135,11 @@ script ExplorationJournalPresenterLogic extends Logic
 			elseif item.kind == "RESOURCE_ITEM" then
 				local presentation = _ManualExplorationPresentationCatalogLogic:GetRecoveredResourcePresentation(item.resourceId or "")
 				label = presentation ~= nil and presentation.label or tostring(item.resourceId or "")
+			elseif (item.displayName == nil or item.displayName == "")
+				and (item.kind == "GATHERING_MATERIAL" or item.kind == "MATERIAL" or item.kind == "CONSUMABLE") then
+				-- Server-granted growth items carry only templateId; the name is resolved in the player's locale.
+				local name = growthCatalog ~= nil and _GrowthItemCatalogLogic:ItemName(growthCatalog, item.templateId or "") or ""
+				if name ~= "" then label = name end
 			end
 			local quantity = item.quantity or 0
 			table.insert(items, label .. " " .. (quantity > 0 and "+" or "") .. tostring(quantity))
@@ -213,7 +220,8 @@ script ExplorationJournalPresenterLogic extends Logic
 				for _, item in ipairs(details.rows or {}) do
 					local formatted = self:FormatRow({ nodeId = row.nodeId, kind = row.kind, details = { rows = { item } } })
 					local prefix = tostring(row.nodeId or "?") .. " - " .. self:Copy("action." .. string.lower(row.kind)) .. " · "
-					self:AppendJournalLine(rows, row.nodeId, row.kind, ((item.quantity or 0) < 0 and "손실: " or "") .. string.sub(formatted, #prefix + 1))
+					self:AppendJournalLine(rows, row.nodeId, row.kind, ((item.quantity or 0) < 0
+						and _PresentationCopyCatalogLogic:Text("ui.manual.journal.loss_prefix") or "") .. string.sub(formatted, #prefix + 1))
 				end
 			else table.insert(rows, row) end
 		end

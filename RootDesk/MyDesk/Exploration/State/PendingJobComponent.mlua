@@ -1,10 +1,11 @@
-@Component
+﻿@Component
 script PendingJobComponent extends Component
 
 	property string PayloadJson = ""
 	-- C-5 decode memo; see PersistencePayloadCacheLogic for the shared-table contract.
 	property string CachedJson = ""
 	property any CachedData = nil
+	property boolean CompactSettledCheckpointsEnabled = true
 
 	@ExecSpace("ServerOnly")
 	method void Hydrate(string payloadJson)
@@ -46,52 +47,9 @@ script PendingJobComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean NormalizeAppliedOperations(table dataIn)
-		local data = dataIn
-		-- Builds applied operations from validated input without changing authority.
-		if data == nil then
-			return false
-		end
-		local changed = false
-		data.appliedOps = data.appliedOps or { schemaVersion = 1, entries = { schemaVersion = 1 } }
-		data.appliedOps.entries = data.appliedOps.entries or { schemaVersion = 1 }
-		local sourceOrder = type(data.appliedOpOrder) == "table" and data.appliedOpOrder or {}
-		local order = { "__ORDER_SENTINEL__" }
-		local retained = {}
-		for _, operationId in ipairs(sourceOrder) do
-			if operationId ~= "__ORDER_SENTINEL__" and type(operationId) == "string"
-				and operationId ~= "" and data.appliedOps.entries[operationId] ~= nil
-				and retained[operationId] ~= true then
-				retained[operationId] = true table.insert(order, operationId)
-			end
-		end
-		local missing = {}
-		for operationId, _ in pairs(data.appliedOps.entries) do
-			if operationId ~= "schemaVersion" and retained[operationId] ~= true then
-				table.insert(missing, operationId)
-			end
-		end
-		table.sort(missing)
-		for _, operationId in ipairs(missing) do
-			retained[operationId] = true table.insert(order, operationId)
-		end
-		local limit = _PersistenceRuntimePolicyCatalogLogic:GetInteger("CHARACTER_OPERATION_HISTORY_MAX")
-		while limit > 0 and #order > limit + 1 do
-			local expired = table.remove(order, 2)
-			data.appliedOps.entries[expired] = nil
-			changed = true
-		end
-		if _HttpService:JSONEncode(data.appliedOpOrder or {}) ~= _HttpService:JSONEncode(order) then
-			data.appliedOpOrder = order
-			changed = true
-		end
-		return changed
-	end
-
-	@ExecSpace("ServerOnly")
 	method boolean HasAppliedOperation(table data, string operationId)
 		-- Returns whether the current state satisfies the applied operation condition.
-		self:NormalizeAppliedOperations(data)
+		_PendingJobSupportLogic:SupportNormalizeAppliedOperations(data)
 		return data ~= nil and data.appliedOps ~= nil and data.appliedOps.entries ~= nil
 			and data.appliedOps.entries[operationId] == true
 	end
@@ -102,7 +60,7 @@ script PendingJobComponent extends Component
 		if data == nil or operationId == nil or operationId == "" then
 			return
 		end
-		self:NormalizeAppliedOperations(data)
+		_PendingJobSupportLogic:SupportNormalizeAppliedOperations(data)
 		if data.appliedOps.entries[operationId] == true then
 			return
 		end
@@ -130,11 +88,15 @@ script PendingJobComponent extends Component
 		local snapshot = projected.snapshot or {}
 		if projected.liveAuto == true then
 			projected.liveCheckpoint = nil
+			projected.replayArchiveOwnsLiveChunks = nil
 			projected.seed = nil
 			projected.dispatchStorageKey = nil
 			projected.snapshotStorageKey = nil
 			projected.lastLiveAction = nil
 			projected.nextStepUtcMs = nil
+			projected.settlementDraftStorageKey = nil
+			projected.headerRevision = nil
+			projected.transferOperationId = nil
 		end
 		projected.snapshot = { schemaVersion = 1, squadId = snapshot.squadId or projected.squadId or "" }
 		if type(snapshot.memberIds) == "table" and #snapshot.memberIds > 0 then
@@ -147,27 +109,6 @@ script PendingJobComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean NormalizePersistedSquadIds(any value)
-		-- Recursively updates persisted squad ID values without changing unrelated strings or table keys.
-		if type(value) ~= "table" then
-			return false
-		end
-		local changed = false
-		for key, child in pairs(value) do
-			if type(child) == "string" then
-				local normalized = _SquadRuleCatalogLogic:NormalizePersistedSquadId(child)
-				if normalized ~= child then
-					value[key] = normalized
-					changed = true
-				end
-			elseif type(child) == "table" and self:NormalizePersistedSquadIds(child) then
-				changed = true
-			end
-		end
-		return changed
-	end
-
-	@ExecSpace("ServerOnly")
 	method table MigrateToCurrent()
 		-- Performs migrate to current within the script's declared authority.
 		local data = self:CreateWorkingCopy()
@@ -175,7 +116,7 @@ script PendingJobComponent extends Component
 			return { ok = false, changed = false }
 		end
 		data.jobs = data.jobs or { schemaVersion = 1 }
-		local changed = self:NormalizeAppliedOperations(data)
+		local changed = _PendingJobSupportLogic:SupportNormalizeAppliedOperations(data)
 		if data.autoSnapshotArchive == nil then
 			data.autoSnapshotArchive = { schemaVersion = 1 }
 			changed = true
@@ -202,7 +143,7 @@ script PendingJobComponent extends Component
 			data.jobs[legacyAutoKey] = nil
 			changed = true
 		end
-		if self:NormalizePersistedSquadIds(data) then
+		if _PendingJobSupportLogic:SupportNormalizePersistedSquadIds(data) then
 			changed = true
 		end
 		local lifecycleBefore = data.lifecycle ~= nil and _HttpService:JSONEncode(data.lifecycle) or ""
@@ -327,7 +268,7 @@ script PendingJobComponent extends Component
 		return _PendingJobSupportLogic:SupportPreflightAutoExploration(
 			data,
 			self.Entity,
-			self,
+			self:BuildSupportHandle(),
 			autoStartRequest.squadId or "",
 			autoStartRequest.dungeonId or "",
 			autoStartRequest.directive or "",
@@ -350,7 +291,7 @@ script PendingJobComponent extends Component
 		local result = _PendingJobSupportLogic:SupportStartAutoExploration(
 			data,
 			self.Entity,
-			self,
+			self:BuildSupportHandle(),
 			autoStartRequest.squadId or "",
 			autoStartRequest.dungeonId or "",
 			autoStartRequest.directive or "",
@@ -575,7 +516,7 @@ script PendingJobComponent extends Component
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
 		local result = _PendingJobSupportLogic:SupportStartLifecycleJob(
-			data, self, kind, characterId, clientActionId, characterData, resources, inventory)
+			data, self:BuildSupportHandle(), kind, characterId, clientActionId, characterData, resources, inventory)
 		if result.payloadJson ~= nil then
 			self:RestorePayload(result.payloadJson)
 		end
@@ -590,7 +531,7 @@ script PendingJobComponent extends Component
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
 		local result = _PendingJobSupportLogic:SupportStartRetirementJob(
-			data, self, characterId, legacySkillId,
+			data, self:BuildSupportHandle(), characterId, legacySkillId,
 			clientActionId, characterData, resources, inventory)
 		if result.payloadJson ~= nil then
 			self:RestorePayload(result.payloadJson)
@@ -608,7 +549,7 @@ script PendingJobComponent extends Component
 		local result = _PendingJobSupportLogic:SupportClaimLifecycleJob(
 			data,
 			self.Entity,
-			self,
+			self:BuildSupportHandle(),
 			jobId,
 			clientActionId,
 			characterData,
@@ -629,7 +570,7 @@ script PendingJobComponent extends Component
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
 		local result = _PendingJobSupportLogic:SupportCancelLifecycleJob(
-			data, self, jobId, clientActionId, resources, inventory)
+			data, self:BuildSupportHandle(), jobId, clientActionId, resources, inventory)
 		if result.payloadJson ~= nil then
 			self:RestorePayload(result.payloadJson)
 		end
@@ -644,7 +585,7 @@ script PendingJobComponent extends Component
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
 		local result = _PendingJobSupportLogic:SupportAcceleratePromotionJob(
-			data, self.Entity, self, jobId, clientActionId, resources)
+			data, self.Entity, self:BuildSupportHandle(), jobId, clientActionId, resources)
 		if result.mutated == true and result.payloadJson ~= nil then
 			self:RestorePayload(result.payloadJson)
 		end
@@ -659,7 +600,7 @@ script PendingJobComponent extends Component
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
 		local result = _PendingJobSupportLogic:SupportAssignLifecycleInstructor(
-			data, self, instructorId, characterId, clientActionId, characterData)
+			data, self:BuildSupportHandle(), instructorId, characterId, clientActionId, characterData)
 		if result.payloadJson ~= nil then
 			self:RestorePayload(result.payloadJson)
 		end
@@ -674,7 +615,7 @@ script PendingJobComponent extends Component
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
 		local result = _PendingJobSupportLogic:SupportUnassignLifecycleInstructor(
-			data, self, characterId, clientActionId, characterData)
+			data, self:BuildSupportHandle(), characterId, clientActionId, characterData)
 		if result.payloadJson ~= nil then
 			self:RestorePayload(result.payloadJson)
 		end
@@ -689,115 +630,11 @@ script PendingJobComponent extends Component
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
 		local result = _PendingJobSupportLogic:SupportUpgradeLifecycleFacility(
-			data, self, facility, clientActionId, resources)
+			data, self:BuildSupportHandle(), facility, clientActionId, resources)
 		if result.payloadJson ~= nil then
 			self:RestorePayload(result.payloadJson)
 		end
 		return result
-	end
-
-	@ExecSpace("ServerOnly")
-	method table PrepareInlineCheckpointsForPersistence()
-		-- Saving other jobs must not lose capacity merely because a live checkpoint was inlined.
-		-- Called under the coordinator write guard (or exclusive bootstrap), never by client RPC.
-		local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(_PersistenceDomainRegistryLogic.PendingJobsKey)
-		if descriptor == nil or descriptor.codecId ~= "PASS_THROUGH"
-			or #self.PayloadJson <= math.min(descriptor.warnBytes, descriptor.maxBytes) then return { ok = true } end
-		local originalPayload = self.PayloadJson
-		local data = self:CreateWorkingCopy()
-		if type(data) ~= "table" or type(data.jobs) ~= "table" then return { ok = false, code = "PERSIST_PAYLOAD_INVALID" } end
-		local keys = {}
-		for key, job in pairs(data.jobs) do
-			if type(job) == "table" and type(job.liveCheckpoint) == "table"
-				and (job.liveCheckpoint.kind ~= nil or job.liveCheckpoint.body ~= nil) then table.insert(keys, key) end
-		end
-		if #keys == 0 then return { ok = true } end
-			table.sort(keys)
-			local created = {}
-			local completed, result = pcall(function()
-				-- Validate every retained body before any write: an early stop must not hide
-				-- a malformed later job. None of these detached candidates is owner authority.
-				local references, bodyCredits = {}, {}
-				local remainingCredits = 0
-				for _, key in ipairs(keys) do
-					local job = data.jobs[key]
-					local valid = _LiveAutoExplorationApplicationLogic:DecodeInlineCheckpoint(job.liveCheckpoint, job.jobId)
-					if not valid.ok then return valid end
-					references[key] = job.liveCheckpoint
-					bodyCredits[key] = math.max(1, math.ceil(#job.liveCheckpoint.body / 4000))
-					remainingCredits += bodyCredits[key]
-				end
-				-- An exact whole-owner lower bound, including OTHER jobs, receipts and text
-				-- escaping. Omit only these references; do not invent physical GUID sizes.
-				local omittedCredits = 0
-				if #keys > 1 then
-					for _, key in ipairs(keys) do data.jobs[key].liveCheckpoint = nil end
-					omittedCredits = math.max(1, math.ceil(#_HttpService:JSONEncode(data) / 4000))
-					for _, key in ipairs(keys) do data.jobs[key].liveCheckpoint = references[key] end
-				end
-				local preparedPayload = nil
-				for _, key in ipairs(keys) do
-					local job = data.jobs[key]
-					local saved = _ExplorationCheckpointStorageLogic:SaveEncoded(self.Entity, job.liveCheckpoint.body)
-					if not saved.ok then return saved end
-					table.insert(created, saved.reference)
-					job.liveCheckpoint = saved.reference
-					remainingCredits -= bodyCredits[key]
-					preparedPayload = _HttpService:JSONEncode(data)
-					-- A Transact owner costs twice a Batch owner. Only stop when retaining the
-					-- remaining inline bodies cannot exceed even the all-external lower bound
-					-- under that stricter multiplier. Already prepared bodies cancel on both
-					-- sides. Otherwise keep the former all-external escape, with the same caps.
-					if remainingCredits > 0 and #preparedPayload <= math.min(descriptor.warnBytes, descriptor.maxBytes)
-						and 2 * math.max(1, math.ceil(#preparedPayload / 4000)) <= 2 * omittedCredits + remainingCredits then
-						break
-					end
-				end
-				-- A yielded preparation cannot overwrite a later dirty mutation, even in a standalone flush.
-				if self.PayloadJson ~= originalPayload then return { ok = false, code = "PERSIST_GENERATION_CHANGED" } end
-				-- The owner is still the only authority. Do not mutate its draft on partial preparation.
-				self:RestorePayload(preparedPayload)
-			return { ok = true, createdReferences = created, originalPayload = originalPayload,
-				preparedPayload = self.PayloadJson }
-		end)
-		if not completed or not result.ok then
-			for _, reference in ipairs(created) do
-				_ExplorationCheckpointStorageLogic:DiscardUnpublished(self.Entity, reference)
-			end
-			if not completed then error(result) end
-			return result
-		end
-		-- If the following owner commit is uncertain, these prepared bodies MUST remain recoverable.
-		return result
-	end
-
-	@ExecSpace("ServerOnly")
-	method void DiscardInlinePreparation(table prepared)
-		-- Only callers that have NOT submitted the owner write may use this cleanup.
-		if prepared == nil or prepared.createdReferences == nil or #prepared.createdReferences == 0 then return end
-		if self.PayloadJson ~= prepared.preparedPayload then
-			-- A later local mutation could still name a prepared body. Preserve it rather than guess.
-			log_warning("DE-PERSIST INLINE_PREPARATION_CLEANUP_DEFERRED")
-			return
-		end
-		self:RestorePayload(prepared.originalPayload)
-		for _, reference in ipairs(prepared.createdReferences) do
-			_ExplorationCheckpointStorageLogic:DiscardUnpublished(self.Entity, reference)
-		end
-	end
-
-	@ExecSpace("ServerOnly")
-	method boolean ValidateInlineCheckpoint(table reference, string jobId)
-		-- Keep ONE positive validation of an immutable raw string, not a decoded mutable game state.
-		-- Shape and identity are always rechecked. A changed body/owner cannot reuse this witness.
-		if not _LiveAutoExplorationApplicationLogic:IsInlineCheckpoint(reference)
-			or type(jobId) ~= "string" or jobId == "" then return false end
-		local cached = self._T.inlineCheckpointValidation
-		if cached ~= nil and cached.body == reference.body and cached.jobId == jobId then return true end
-		local decoded = _LiveAutoExplorationApplicationLogic:DecodeInlineCheckpoint(reference, jobId)
-		if not decoded.ok then return false end
-		self._T.inlineCheckpointValidation = { body = reference.body, jobId = jobId }
-		return true
 	end
 
 	@ExecSpace("ServerOnly")
@@ -806,12 +643,8 @@ script PendingJobComponent extends Component
 		local data = self:CreateWorkingCopy()
 		if data == nil or data.schemaVersion ~= 1 or type(data.jobs) ~= "table" then return false end
 		for _, job in pairs(data.jobs) do
-			if type(job) == "table" and type(job.liveCheckpoint) == "table"
-				and (job.liveCheckpoint.kind ~= nil or job.liveCheckpoint.body ~= nil) then
-				-- Inline data is authoritative state, not opaque metadata that may bypass hydration checks.
-				if job.liveAuto ~= true or type(job.jobId) ~= "string" then return false end
-				if not self:ValidateInlineCheckpoint(job.liveCheckpoint, job.jobId) then return false end
-			end
+			if type(job) == "table" and job.storageModel == "EPHEMERAL_RUN_V1"
+				and not _PendingJobSupportLogic:SupportValidateEphemeralAutoHeader(job) then return false end
 		end
 		return true
 	end
@@ -822,6 +655,26 @@ script PendingJobComponent extends Component
 		self.PayloadJson = payloadJson or ""
 		self.CachedJson = ""
 		self.CachedData = nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildSupportHandle()
+		-- The explicit operations PendingJobSupportLogic needs, so the support never names this component.
+		-- Colon calls stay unchanged: every closure ignores the handle passed as its first argument.
+		-- _T is shared by reference so the ephemeral runtime maps survive across handles.
+		if self._T == nil then self._T = {} end
+		return {
+			_T = self._T,
+			Entity = self.Entity,
+			AutoJobKey = function(_, squadId) return self:AutoJobKey(squadId) end,
+			HasAppliedOperation = function(_, data, operationId) return self:HasAppliedOperation(data, operationId) end,
+			MarkAppliedOperation = function(_, data, operationId) self:MarkAppliedOperation(data, operationId) end,
+			GetAutoJobFromData = function(_, data, squadId) return self:GetAutoJobFromData(data, squadId) end,
+			HasActiveJobForCharacter = function(_, characterId) return self:HasActiveJobForCharacter(characterId) end,
+			EnsureLifecycle = function(_) return self:EnsureLifecycle() end,
+			CreateWorkingCopy = function(_) return self:CreateWorkingCopy() end,
+			ReplaceData = function(_, data) self:ReplaceData(data) end
+		}
 	end
 
 	@ExecSpace("ServerOnly")

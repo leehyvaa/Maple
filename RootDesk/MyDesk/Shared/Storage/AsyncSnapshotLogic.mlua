@@ -325,7 +325,13 @@ script AsyncSnapshotLogic extends Logic
 		local copy = template ~= nil and self:CopyValue(template) or {}
 		local targetPower = self:GetBandTargetPower(playerPower, band, bandOrdinal)
 		local combatants = copy.combatants or {}
+		local scalingPower = targetPower
 		if #combatants == 0 then
+			-- The default NPC profile has no equipment or skills, so its matching power buys far less
+			-- combat than a real squad's. Scale its stats past the band target to fight like that target.
+			scalingPower = _FixedPointMathLogic:RoundHalfUp(targetPower
+				* _SnapshotMatchCatalogLogic:GetRuleInteger("DEFAULT_PROFILE_COMBAT_PERCENT")
+				/ _SnapshotMatchCatalogLogic:GetRuleInteger("POWER_RATIO_SCALE"))
 			local npcMembers = _SnapshotMatchCatalogLogic:GetNpcMembers()
 			for _, npcMember in ipairs(npcMembers) do
 				table.insert(combatants, { schemaVersion = 2, slotId = "S" .. tostring(npcMember.memberIndex),
@@ -339,7 +345,7 @@ script AsyncSnapshotLogic extends Logic
 		-- skills). A generated template's authored `power` column is a separate, much smaller design
 		-- number, so scaling stats by (targetPower / template.power) inflated rival stats ~17x.
 		-- Reuse the same detached matching-power projection used by mutation rival scaling.
-		local scaled = self:ScaleCombatantsToTargetPower(combatants, targetPower)
+		local scaled = self:ScaleCombatantsToTargetPower(combatants, scalingPower)
 		combatants = scaled.combatants
 		for memberIndex, combatant in ipairs(combatants) do
 			combatant.schemaVersion = 2

@@ -9,7 +9,7 @@ from mlua_test_harness import create_harness
 class FeedbackRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
-        self.h.load_class('PlacementCombatPresenterLogic', {'RenderHealthTrail', 'UpdateHealthTrail', 'RefreshStartButton', 'StartPreparedBattle'})
+        self.h.load_class('PlacementCombatPresenterLogic', {'Install', 'GetContext', 'GetFacadeContext', 'RenderHealthTrail', 'UpdateHealthTrail', 'RefreshStartButton', 'StartPreparedBattle'})
         self.h.load_class('ScreenShakePresenterLogic', {'PlayLocalGated', 'PlayLocal', 'ResolveIntensity', 'ResolveHitShakeKey', 'WouldAccept', 'RememberPlay', 'ResetGate'})
         self.lua = self.h.lua
         self.lua.execute('''
@@ -27,15 +27,20 @@ class FeedbackRegression(unittest.TestCase):
             end
             f=fill(); bar={GetChildByName=function() return f end}
             r={hp=100,maxHp=100,hpText={GetChildByName=function() return bar end}}
+            _PresentationCopyCatalogLogic={Text=function(_,key) return key=="ui.combat.placement.start_button_pending" and "시작 중..." or key end}
             p=_PlacementCombatPresenterLogic
             b={ButtonComponent={},TextGUIRendererComponent={}}
             function p:Find() return b end
             function p:RefreshPlacementHighlights() end
             view={Run={},RequestPhase='IDLE',SendCommand=function(self) requests=requests+1; self.RequestPhase='PENDING' end}
             _ManualExplorationMapGraphPresenterLogic={GetRegisteredView=function() return view end}
-            _SkillLoadoutUILogic={IsOpen=false}; _ExpeditionPresentationUILogic={}
-            -- Preparation's native drag port is outside this request-lock fixture.
+            _SkillLoadoutViewStateLogic={IsOpen=function() return false end}; _ExpeditionPresentationUILogic={}
             _PlacementCombatDragLogic={Reset=function() end}
+            p:Install("default", {
+                GetGuardianPlacementCell=function() return 19 end,
+                GetScoutPlacementCell=function() return 27 end,
+                GetMagePlacementCell=function() return 35 end
+            })
             _HttpService={JSONEncode=function() return '[]' end}
             definitions={HIT_CRITICAL={priority=20,intensity=.35,durationMs=180,cooldownMs=80,mobileIntensityBp=7000,reducedMotionBp=0},
                 HIT_BOSS={priority=40,intensity=.55,durationMs=280,cooldownMs=120,mobileIntensityBp=7000,reducedMotionBp=0}}

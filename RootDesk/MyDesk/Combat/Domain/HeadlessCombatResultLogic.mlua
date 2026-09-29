@@ -73,6 +73,78 @@ script HeadlessCombatResultLogic extends Logic
 		return self.DamageEventCount
 	end
 
+	method table PushCueBudget(table budget)
+		-- Binds per-battle cue counters so interleaved sessions cannot overwrite each other.
+		local frame = { budget = self._T.boundCueBudget }
+		self._T.boundCueBudget = budget
+		return frame
+	end
+
+	method void PopCueBudget(table frame)
+		-- Restores the previous battle's cue counter binding.
+		self._T.boundCueBudget = frame ~= nil and frame.budget or nil
+	end
+
+	method void MirrorBudgetToSingleton(table budget)
+		-- Publishes one finished battle's counters for callers that still read the singleton.
+		if budget == nil then return end
+		self.DroppedCueCount = budget.dropped or 0
+		self.DamageEventCount = budget.damageEvents or 0
+		self.DegradedCueCount = budget.degraded or 0
+		self.CueBudgetErrorLogged = budget.budgetLogged == true
+		self.CueDegradeLogged = budget.degradeLogged == true
+	end
+
+	method void NoteDamageEvent()
+		-- Counts one damage event on the bound session, or the legacy singleton.
+		local budget = self._T ~= nil and self._T.boundCueBudget or nil
+		if budget ~= nil then
+			budget.damageEvents = (budget.damageEvents or 0) + 1
+			return
+		end
+		self.DamageEventCount += 1
+	end
+
+	method void NoteDegradedCue(string cueType, integer cueCount, integer criticalReserve)
+		-- Counts a dropped presentation cue on the bound session.
+		local budget = self._T ~= nil and self._T.boundCueBudget or nil
+		if budget ~= nil then
+			budget.degraded = (budget.degraded or 0) + 1
+			if budget.degradeLogged ~= true then
+				budget.degradeLogged = true
+				log("DE-COMBAT CUE_BUDGET_DEGRADED firstKind=" .. tostring(cueType)
+					.. " cues=" .. tostring(cueCount) .. " reserve=" .. tostring(criticalReserve))
+			end
+			return
+		end
+		self.DegradedCueCount += 1
+		if not self.CueDegradeLogged then
+			self.CueDegradeLogged = true
+			log("DE-COMBAT CUE_BUDGET_DEGRADED firstKind=" .. tostring(cueType)
+				.. " cues=" .. tostring(cueCount) .. " reserve=" .. tostring(criticalReserve))
+		end
+	end
+
+	method void NoteDroppedCue(integer cueCount)
+		-- Counts a lost authoritative cue on the bound session.
+		local budget = self._T ~= nil and self._T.boundCueBudget or nil
+		if budget ~= nil then
+			budget.dropped = (budget.dropped or 0) + 1
+			if budget.budgetLogged ~= true then
+				budget.budgetLogged = true
+				log_error("DE-COMBAT CUE_BUDGET_EXHAUSTED dropped="
+					.. tostring(budget.dropped) .. " cues=" .. tostring(cueCount))
+			end
+			return
+		end
+		self.DroppedCueCount += 1
+		if not self.CueBudgetErrorLogged then
+			self.CueBudgetErrorLogged = true
+			log_error("DE-COMBAT CUE_BUDGET_EXHAUSTED dropped="
+				.. tostring(self.DroppedCueCount) .. " cues=" .. tostring(cueCount))
+		end
+	end
+
 	@ExecSpace("ServerOnly")
 	method string EvaluateWinner(table units, table cues, integer tick)
 		-- Resolve deaths first so the winner reflects effects applied on this simulation tick.
@@ -153,7 +225,7 @@ script HeadlessCombatResultLogic extends Logic
 	method void PushCue(table cues, table cue)
 		-- Every cue writer routes here so a dropped authoritative event can never stay silent.
 		if cue.type == "DAMAGE" then
-			self.DamageEventCount += 1
+			self:NoteDamageEvent()
 		end
 		if self:IsEvidenceOnlyCue(cue.type or "")
 			and _CombatRuntimeCatalogLogic:GetInteger("EMIT_EVIDENCE_CUES") == 0 then
@@ -166,12 +238,7 @@ script HeadlessCombatResultLogic extends Logic
 			-- Long battles saturate the budget with motion samples. Degrading them here keeps the
 			-- reserve free for authoritative evidence, so the replay stays playable instead of being
 			-- rejected wholesale by the client.
-			self.DegradedCueCount += 1
-			if not self.CueDegradeLogged then
-				self.CueDegradeLogged = true
-				log("DE-COMBAT CUE_BUDGET_DEGRADED firstKind=" .. tostring(cue.type)
-					.. " cues=" .. tostring(#cues) .. " reserve=" .. tostring(criticalReserve))
-			end
+			self:NoteDegradedCue(cue.type or "", #cues, criticalReserve)
 			return
 		end
 		local accepted = false
@@ -188,12 +255,7 @@ script HeadlessCombatResultLogic extends Logic
 			accepted = true
 		end
 		if not accepted then
-			self.DroppedCueCount += 1
-			if not self.CueBudgetErrorLogged then
-				self.CueBudgetErrorLogged = true
-				log_error("DE-COMBAT CUE_BUDGET_EXHAUSTED dropped="
-					.. tostring(self.DroppedCueCount) .. " cues=" .. tostring(#cues))
-			end
+			self:NoteDroppedCue(#cues)
 		end
 	end
 

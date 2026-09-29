@@ -33,6 +33,8 @@ class ActiveRunReplaySizeRegression(unittest.TestCase):
                      'PersistenceTextKeyCodecLogic', 'PersistenceCodecAliasCatalogLogic'):
             cls.h.load_class(name)
         cls.h.load_class('PlayerSaveCoordinatorComponent', {'BuildByteReport'})
+        cls.h.classes.pop('PlayerRunStateComponent', None)
+        cls.h.load_class('PlayerRunStateComponent')
 
     def setUp(self):
         responses.ManualCommandResponseRegression.setUp(self)
@@ -68,9 +70,16 @@ class ActiveRunReplaySizeRegression(unittest.TestCase):
             battle.winner='PARTY';battle.bossMaxHpTotal=1000000;battle.bossHpRemaining=123456
             battle.unitResults={{id='C001',hp=4321,mp=37,alive=true}}
             battle.partyDamageDealt=876544;battle.loot={gold=17}
+            for i=3,12 do initial.run.manual.parties['P'..i]={partyId='P'..i,lastCombatReplay=copy(battle)} end
             for _,party in pairs(initial.run.manual.parties) do party.lastCombatReplay=copy(battle) end
             before_payload=_HttpService:JSONEncode(initial)
-            runState:RestorePayload(before_payload)
+            local prepared=runState:PrepareEphemeralRuntime(initial,'MANUAL','MANUAL','',1)
+            assert(prepared.ok);runState:RestorePayload(prepared.headerJson)
+            assert(runState:PublishEphemeralRuntime('run-1',prepared.token))
+            headerBefore=runState.PayloadJson
+            characters.ClearRunLock=function() end
+            _PersistenceUnitOfWorkLogic={Begin=function() return {ok=true} end,
+                Commit=function() return {ok=true} end}
             local persist=manager.SaveDomainsAtomicAndWait
             manager.SaveDomainsAtomicAndWait=function(self,keys,reason)
                 latestReport=sizeReport(runState.PayloadJson)
@@ -88,27 +97,23 @@ class ActiveRunReplaySizeRegression(unittest.TestCase):
         self.lua.globals().commandName = command
         return self.lua.eval("_ManualExplorationApplicationLogic:ManualCommand(owner,'run-1',commandName,'',4,'action-1')")
 
-    def test_oversize_wait_move_and_abandon_save_with_current_limit(self):
+    def test_oversize_wait_move_and_abandon_keep_progress_out_of_storage(self):
         before = self.lua.eval('sizeReport(before_payload)')
-        self.assertEqual(before.overLimitKey, 'ActiveRun', 'fixture must reproduce the size refusal')
+        self.assertEqual(before.overLimitKey, 'ActiveRun')
         for command in ('WAIT', 'MOVE_PARTY', 'ABANDON_RUN'):
             with self.subTest(command=command):
                 self.setUp()
                 result = self.command(command)
                 self.assertTrue(result.ok, result.code)
-                self.assertEqual(self.lua.globals().latestReport.overLimitKey, '')
-                saved = json.loads(self.lua.globals().saved_payload)
-                original = json.loads(self.lua.globals().before_payload)
-                expected = copy.deepcopy(original)
-                for party in expected['run']['manual']['parties'].values():
-                    party['lastCombatReplay'].pop('cues')
-                # Only command id/version advancement and duplicated cues may change.
-                for key in ('dataVersion', 'version', 'lastActionId'):
-                    expected[key] = saved[key]
-                expected['lastActionKind'] = 'MANUAL_COMMAND:' + command
-                expected['run']['version'] = saved['run']['version']
-                self.assertEqual(saved, expected)
-        print(f'ACTIVE_RUN_REPLAY_SIZE before={before.totalBytes} after={self.lua.globals().latestReport.totalBytes} limit=196608')
+                self.assertEqual(self.lua.eval('sizeReport(runState.PayloadJson).overLimitKey'), '')
+                self.assertEqual(self.lua.globals().save_calls, 0)
+                if command == 'ABANDON_RUN':
+                    self.assertEqual(self.lua.eval('runState:GetData().state'), 'NONE')
+                    self.assertIsNone(self.lua.eval("runState:GetEphemeralRuntimeData('run-1')"))
+                else:
+                    self.assertEqual(self.lua.globals().runState.PayloadJson, self.lua.globals().headerBefore)
+                    self.assertEqual(self.lua.eval("#runState:GetAuthoritativeRunData('run-1').run.manual.parties.P01.lastCombatReplay.cues"), len(self.battle['cues']))
+        print(f'ACTIVE_RUN_REPLAY_SIZE full={before.totalBytes} headerLimit=196608')
 
     def test_encoding_does_not_strip_pending_preparation_or_live_replay(self):
         self.lua.execute('''
@@ -125,28 +130,21 @@ class ActiveRunReplaySizeRegression(unittest.TestCase):
             assert(#battle.cues>0,'live replay mutated')
         ''')
 
-    def test_full_replay_survives_separate_save_reload_and_ack(self):
+    def test_full_replay_survives_ram_load_and_ack_without_storage(self):
         result = self.command('START_COMBAT')
         self.assertTrue(result.ok, result.code)
         self.lua.execute('''
-            local saved=runState.PayloadJson
-            local run=runState:GetData().run
-            local key=run.pendingBattle.storageKey
-            assert(#replay_records[key].replay.cues==#battle.cues)
-            runState:RestorePayload(saved)
-            local loaded=_ExplorationBattleReplayPersistenceLogic:Load(owner,runState:GetData().run)
+            local run=runState:GetAuthoritativeRunData('run-1').run
+            local loaded=_ExplorationBattleReplayPersistenceLogic:Load(owner,run)
             assert(loaded.ok and #loaded.replay.cues==#battle.cues)
-            expectedCues=_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(
-                _PlayerRunStateClientProjectionSupportLogic:CopyClientSafe(battle)).cues)
-            loadedCues=_HttpService:JSONEncode(loaded.replay.cues)
+            assert(next(replay_records)==nil and save_calls==0)
             _PlayerRunStateSupportLogic.SupportApplyManualCommand=actualApplyManualCommand
             local ack=_ManualExplorationApplicationLogic:ManualCommand(owner,'run-1',
                 'ACK_BATTLE_REPLAY',run.pendingBattle.battleId,5,'ack-1')
             assert(ack.ok,ack.code)
-            assert(runState:GetData().run.pendingBattle==nil and replay_records[key]==nil)
-            assert(runState:GetData().run.manual.parties.P01.lastCombatReplay.bossHpRemaining==123456)
+            assert(runState:GetAuthoritativeRunData('run-1').run.pendingBattle==nil)
+            assert(runState:GetAuthoritativeRunData('run-1').run.manual.parties.P01.lastCombatReplay.bossHpRemaining==123456)
         ''')
-        self.assertEqual(json.loads(self.lua.globals().loadedCues), json.loads(self.lua.globals().expectedCues))
 
     def test_existing_save_migrates_once_without_changing_command_version(self):
         h = responses.create_harness()
@@ -154,6 +152,7 @@ class ActiveRunReplaySizeRegression(unittest.TestCase):
             'BuildPersistenceData', 'CreateWorkingCopy', 'RestorePayload', 'EncodeData'})
         h.lua.globals().oldPayload = self.lua.globals().before_payload
         h.lua.execute('''
+            _ContentBuildCatalogLogic={IsSupportedStoredPatchPolicy=function() return true end}
             _ExplorationCombatDefeatDomainLogic={MigrateLegacyCombatDefeatState=function() return {ok=true} end}
             _ManualExplorationRivalPlunderPolicyLogic={EnsureRivalPlunderPolicy=function() return {ok=true} end}
             _ManualRewardSummaryDomainLogic={EnsureRunRecoveredResources=function() return {ok=true} end}
@@ -197,14 +196,19 @@ class ActiveRunReplaySizeRegression(unittest.TestCase):
             end
         ''')
 
-    def test_failed_commit_restores_exact_oversize_payload_for_retry(self):
-        self.lua.globals().save_ok = False
-        result = self.command()
+    def test_replay_staging_failure_restores_large_runtime_for_retry(self):
+        self.lua.execute('''
+            runtimeBefore=_HttpService:JSONEncode(runState:GetAuthoritativeRunData('run-1'))
+            actualPrepare=_ExplorationBattleReplayPersistenceLogic.PrepareEphemeral
+            _ExplorationBattleReplayPersistenceLogic.PrepareEphemeral=function() return {ok=false,code='REPLAY_STAGE_FAILED'} end
+        ''')
+        result = self.command('START_COMBAT')
         self.assertFalse(result.ok)
-        self.assertEqual(result.code, 'SAVE_FAILED')
-        self.assertEqual(self.lua.globals().runState.PayloadJson, self.lua.globals().before_payload)
-        self.lua.globals().save_ok = True
-        self.assertTrue(self.command().ok)
+        self.assertEqual(result.code, 'REPLAY_STAGE_FAILED')
+        self.assertEqual(json.loads(self.lua.eval("_HttpService:JSONEncode(runState:GetAuthoritativeRunData('run-1'))")), json.loads(self.lua.globals().runtimeBefore))
+        self.assertEqual(self.lua.globals().runState.PayloadJson, self.lua.globals().headerBefore)
+        self.lua.execute('_ExplorationBattleReplayPersistenceLogic.PrepareEphemeral=actualPrepare')
+        self.assertTrue(self.command('START_COMBAT').ok)
 
 
 if __name__ == '__main__':

@@ -1,0 +1,306 @@
+@Logic
+script ExplorationCheckpointCodecLogic extends Logic
+	property string ReferenceKind = "LIVE_JOURNAL_V1"
+	property string JournalTailReferenceKind = "LIVE_JOURNAL_TAIL_V2"
+
+	@ExecSpace("ServerOnly")
+	method boolean SameTableValue(table left, table right)
+		-- Exact bounded equality avoids relying on JSON object-key iteration order when sharing immutable data.
+		local remaining = 200000
+		local function equal(a, b, depth)
+			remaining -= 1
+			if remaining < 0 or depth > 32 or type(a) ~= type(b) then return false end
+			if type(a) ~= "table" then return a == b end
+			for key, value in pairs(a) do if not equal(value, b[key], depth + 1) then return false end end
+			for key, _ in pairs(b) do if a[key] == nil then return false end end
+			return true
+		end
+		return equal(left, right, 0)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FixedRunFields()
+		-- Only these frozen input branches can be omitted; unknown/new fields stay in the current checkpoint.
+		return { "graph", "frozenNodeLayout", "frozenEncounterLayout", "frozenDungeonDefinition",
+			"nodeSemanticVersion", "nodeLayoutVersion", "nodeLayoutAlgorithmVersion", "layoutSeed",
+			"layoutFingerprint", "selectedStartNodeId", "roleCounts", "restSpacing", "partyOrder" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CollectReferenceKeys(table references)
+		-- A replay may span several immutable bodies, but never more than eight total chunks.
+		if type(references) ~= "table" or #references > 8 then return { ok = false, code = "CHECKPOINT_REFERENCE_INVALID" } end
+		local entries = 0
+		for index, _ in pairs(references) do
+			if type(index) ~= "number" or index % 1 ~= 0 or index < 1 or index > #references then
+				return { ok = false, code = "CHECKPOINT_REFERENCE_INVALID" }
+			end
+			entries += 1
+		end
+		if entries ~= #references then return { ok = false, code = "CHECKPOINT_REFERENCE_INVALID" } end
+		local keys, seen = {}, {}
+		for _, reference in ipairs(references) do
+			if type(reference) ~= "table" or type(reference.prefix) ~= "string"
+				or string.sub(reference.prefix, 1, 23) ~= "exploration-checkpoint:"
+				or #reference.prefix > 98 or type(reference.count) ~= "number"
+				or reference.count < 1 or reference.count > 8 or reference.count % 1 ~= 0
+				or type(reference.bytes) ~= "number" or reference.bytes < 1
+				or reference.bytes > reference.count * 280000 or reference.bytes % 1 ~= 0 then
+				return { ok = false, code = "CHECKPOINT_REFERENCE_INVALID" }
+			end
+			for index = 1, reference.count do
+				local key = reference.prefix .. ":" .. tostring(index)
+				if seen[key] or #keys >= 8 then return { ok = false, code = "CHECKPOINT_REFERENCE_INVALID" } end
+				seen[key] = true
+				table.insert(keys, key)
+			end
+		end
+		return { ok = true, keys = keys }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateFixedRunReference(table session)
+		-- Validate the compact envelope before native reads; only server-selected fields may be restored.
+		if type(session.fixedRunCheckpoint) ~= "table" or type(session.fixedRunOmissions) ~= "table"
+			or not self:CollectReferenceKeys({ session.fixedRunCheckpoint }).ok then return false end
+		local omitted = session.fixedRunOmissions
+		if type(omitted.run) ~= "table" or type(omitted.parties) ~= "table"
+			or (omitted.normalized ~= nil and omitted.normalized ~= true) then return false end
+		local allowed, seen = {}, {}
+		for _, key in ipairs(self:FixedRunFields()) do allowed[key] = true end
+		for index, key in pairs(omitted.run) do
+			if type(index) ~= "number" or index % 1 ~= 0 or index < 1 or index > #omitted.run
+				or not allowed[key] or seen[key] or session.run[key] ~= nil then return false end
+			seen[key] = true
+		end
+		seen = {}
+		for index, id in pairs(omitted.parties) do
+			local party = type(session.run.parties) == "table" and session.run.parties[id] or nil
+			if type(index) ~= "number" or index % 1 ~= 0 or index < 1 or index > #omitted.parties
+				or type(id) ~= "string" or seen[id] or type(party) ~= "table" or party.snapshots ~= nil then return false end
+			seen[id] = true
+		end
+		return omitted.normalized ~= true or session.normalized == nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean DenseRecordRows(table rows, integer expected)
+		-- Stored histories are dense arrays; holes or extra keys must never silently disappear.
+		if type(rows) ~= "table" or expected < 0 or expected > 16384 or #rows ~= expected then return false end
+		local count = 0
+		for key, row in pairs(rows) do
+			if type(key) ~= "number" or key % 1 ~= 0 or key < 1 or key > expected or type(row) ~= "table" then return false end
+			count += 1
+		end
+		return count == expected
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RunRecordReferences(table session)
+		-- One bounded family of immutable records, independent of player battle archive ownership.
+		local references = {}
+		for _, segment in ipairs(session.runRecordManifest ~= nil and session.runRecordManifest.segments or {}) do
+			table.insert(references, segment.reference)
+		end
+		return references
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateRunRecordManifest(table session, boolean packed)
+		-- Validate every index and reference before storage access or restoration into the game state.
+		local manifest = session.runRecordManifest
+		if type(manifest) ~= "table" or manifest.schemaVersion ~= 1 or type(session.run) ~= "table"
+			or type(session.run.parties) ~= "table" or type(manifest.traceCount) ~= "number"
+			or manifest.traceCount < 0 or manifest.traceCount > 16384 or manifest.traceCount % 1 ~= 0
+			or type(manifest.segments) ~= "table" or #manifest.segments < 1 or #manifest.segments > 8
+			or not self:DenseRecordRows(manifest.segments, #manifest.segments)
+			or (manifest.partySegments ~= nil and type(manifest.partySegments) ~= "table")
+			or (packed and session.run.decisionTrace ~= nil) then return false end
+		for key, _ in pairs(manifest) do
+			if key ~= "schemaVersion" and key ~= "traceCount" and key ~= "segments" and key ~= "partySegments" then return false end
+		end
+		local count, references, seen = 0, {}, {}
+		for _, segment in ipairs(manifest.segments) do
+			if segment.firstTraceIndex ~= count + 1 or type(segment.traceCount) ~= "number"
+				or segment.traceCount < 0 or segment.traceCount % 1 ~= 0
+				or segment.traceCount > manifest.traceCount - count or type(segment.reference) ~= "table" then return false end
+			for key, _ in pairs(segment) do
+				if key ~= "firstTraceIndex" and key ~= "traceCount" and key ~= "reference" then return false end
+			end
+			for key, _ in pairs(segment.reference) do
+				if key ~= "prefix" and key ~= "count" and key ~= "bytes" then return false end
+			end
+			if type(segment.reference.prefix) ~= "string" or seen[segment.reference.prefix] then return false end
+			seen[segment.reference.prefix] = true
+			count += segment.traceCount
+			table.insert(references, segment.reference)
+		end
+		if count ~= manifest.traceCount or not self:CollectReferenceKeys(references).ok then return false end
+		local parties = 0
+		for id, index in pairs(manifest.partySegments or {}) do
+			local party = session.run.parties[id]
+			if type(id) ~= "string" or type(party) ~= "table" or type(index) ~= "number"
+				or index % 1 ~= 0 or index < 1 or index > #manifest.segments
+				or (packed and party.lastCombatReplay ~= nil)
+				or (id == session.run.playerPartyId and session.playerLastCombatReplayIndex ~= nil) then return false end
+			parties += 1
+			if parties > 64 then return false end
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsInlineCheckpoint(table reference)
+		-- The tagged form is disjoint from physical references, including unknown future fields.
+		if type(reference) ~= "table" or (reference.kind ~= "LIVE_INLINE_V1" and reference.kind ~= "LIVE_INLINE_V2" and reference.kind ~= "LIVE_INLINE_V3")
+			or type(reference.body) ~= "string" or #reference.body < 1 or #reference.body > 49152 then return false end
+		for key, _ in pairs(reference) do
+			if key ~= "kind" and key ~= "body" then return false end
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DecodeInlineCheckpoint(table reference, string jobId)
+		-- Pure bounded validation; used by persistence collection and cold reads, never native I/O.
+		local function failure() return { ok = false, code = "CHECKPOINT_REFERENCE_INVALID" } end
+		if not self:IsInlineCheckpoint(reference) or type(jobId) ~= "string" or jobId == "" then return failure() end
+		local parsed, decoded = pcall(function()
+				local descriptor = _PersistencePayloadDescriptorCatalogLogic:ActiveRun()
+			local result = _PersistencePayloadCodecLogic:DecodePayload(reference.body, descriptor)
+			if not result.ok then return result end
+			if #result.logicalJson > 196608 then return failure() end
+			local value = _HttpService:JSONDecode(result.logicalJson)
+			if type(value) ~= "table" then return failure() end
+			return { ok = true, code = "OK", value = value }
+		end)
+		if not parsed then return failure() end
+		if not decoded.ok then return decoded end
+		local value = decoded.value
+		if value.schemaVersion ~= 1 or value.jobId ~= jobId or type(value.run) ~= "table"
+			or value.run.runId ~= jobId
+			or value.run.autoBattleReplays ~= nil or type(value.summary) ~= "table"
+			or value.summary.schemaVersion ~= 1 or (type(value.normalized) ~= "table" and value.fixedRunOmissions == nil)
+			or type(value.run.parties) ~= "table" or type(value.run.playerPartyId) ~= "string"
+			or type(value.run.parties[value.run.playerPartyId]) ~= "table"
+			or (value.finished ~= nil and type(value.finished) ~= "boolean") then return failure() end
+		if reference.kind == "LIVE_INLINE_V2" and not self:ValidateFixedRunReference(value) then return failure() end
+		if reference.kind == "LIVE_INLINE_V1" and value.fixedRunOmissions ~= nil then return failure() end
+		if reference.kind == "LIVE_INLINE_V3" then
+			if not self:ValidateRunRecordManifest(value, true) then return failure() end
+			if value.fixedRunOmissions ~= nil and not self:ValidateFixedRunReference(value) then return failure() end
+		elseif value.runRecordManifest ~= nil then return failure() end
+		local function count(number)
+			return type(number) == "number" and number >= 0 and number < math.huge and number % 1 == 0
+		end
+		for _, key in ipairs({ "playerMoveCount", "rivalMoveCount", "nodeResolutionCount",
+			"miniGameCount", "eventCount", "combatCount", "encounterCount", "cooperationCount",
+			"rivalBattleCount", "obstacleRetryCount" }) do
+			if not count(value.summary[key]) then return failure() end
+		end
+		local acknowledged = value.acknowledgedBattles == nil and 0 or value.acknowledgedBattles
+		local total = value.savedBattleReplayCount == nil and 0 or value.savedBattleReplayCount
+		if not count(value.steps) or not count(acknowledged) or not count(total) or acknowledged > total then return failure() end
+		if value.noProgressRepeat ~= nil and not count(value.noProgressRepeat) then return failure() end
+		local references, first = {}, 1
+		if value.battleReplaySegments ~= nil then
+			local segments = value.battleReplaySegments
+			if type(segments) ~= "table" or #segments < 1 or #segments > 7 then return failure() end
+			local entries = 0
+			for key, _ in pairs(segments) do
+				if not count(key) or key < 1 or key > #segments then return failure() end
+				entries += 1
+			end
+			if entries ~= #segments then return failure() end
+			for _, segment in ipairs(segments) do
+				if type(segment) ~= "table" or segment.firstReplayIndex ~= first
+					or not count(segment.replayCount) or segment.replayCount < 1 then return failure() end
+				for key, _ in pairs(segment) do
+					if key ~= "firstReplayIndex" and key ~= "replayCount" and key ~= "reference" then return failure() end
+				end
+				first += segment.replayCount
+				if first > total or segment.reference == nil then return failure() end
+				table.insert(references, segment.reference)
+			end
+		end
+		if value.battleReplayCheckpoint ~= nil then
+			if total < 1 then return failure() end
+			table.insert(references, value.battleReplayCheckpoint)
+		elseif total ~= 0 or #references ~= 0 then return failure() end
+		for _, item in ipairs(references) do
+			if type(item) ~= "table" then return failure() end
+			for key, _ in pairs(item) do
+				if key ~= "prefix" and key ~= "count" and key ~= "bytes" then return failure() end
+			end
+		end
+		if #references > 0 and not self:CollectReferenceKeys(references).ok then return failure() end
+		local binding = value.playerLastCombatReplayIndex
+		if binding ~= nil then
+			local player = type(value.run.parties) == "table" and value.run.parties[value.run.playerPartyId] or nil
+			if not count(binding) or binding < 1 or binding ~= total or type(player) ~= "table"
+				or player.lastCombatReplay ~= nil then return failure() end
+		end
+		return decoded
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReplayReferences(table session)
+		-- Physical references stay private; callers hold a detached session under account ownership.
+		local references = {}
+		for _, segment in ipairs(session.battleReplaySegments or {}) do table.insert(references, segment.reference) end
+		if session.battleReplayCheckpoint ~= nil then table.insert(references, session.battleReplayCheckpoint) end
+		return references
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsJournalReference(table reference)
+		-- Only recognize reviewed journal versions; unknown tagged formats remain failures in the owning reader.
+		return type(reference) == "table"
+			and (reference.kind == self.ReferenceKind or reference.kind == self.JournalTailReferenceKind)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateJournalReference(table reference, string jobId)
+		-- The owner names a flat chain with at most eight physical chunks, never an unbounded linked list.
+		if not self:IsJournalReference(reference) or reference.jobId ~= jobId or jobId == ""
+			or type(reference.sequence) ~= "number" or reference.sequence % 1 ~= 0
+			or reference.sequence < 0 or reference.sequence > 2147483647
+			or type(reference.firstSequence) ~= "number" or reference.firstSequence % 1 ~= 0
+			or reference.firstSequence < 0 or reference.firstSequence > reference.sequence
+			or type(reference.parts) ~= "table" or #reference.parts < 1 then return false end
+		local hasTail = reference.kind == self.JournalTailReferenceKind
+		local expectedParts = reference.sequence - reference.firstSequence + (hasTail and 0 or 1)
+		if #reference.parts ~= expectedParts then return false end
+		local allowed = { kind = true, jobId = true, sequence = true, firstSequence = true,
+			prefix = true, parts = true, inlineTail = hasTail }
+		for key, _ in pairs(reference) do if not allowed[key] then return false end end
+		for _, part in ipairs(reference.parts) do
+			if type(part) ~= "table" then return false end
+			for key, _ in pairs(part) do if key ~= "prefix" and key ~= "count" and key ~= "bytes" then return false end end
+		end
+		local collected = self:CollectReferenceKeys(reference.parts)
+		if not collected.ok or reference.prefix ~= reference.parts[#reference.parts].prefix then return false end
+		if not hasTail then return true end
+		local tail = reference.inlineTail
+		if #collected.keys > 7 or type(tail) ~= "table" then return false end
+		local tailAllowed = { schemaVersion = true, kind = true, jobId = true, sequence = true,
+			previousSequence = true, base = true, packet = true }
+		for key, _ in pairs(tail) do if not tailAllowed[key] then return false end end
+		return tail.schemaVersion == 1 and tail.kind == "EXPLORATION_JOURNAL_V1"
+			and tail.jobId == jobId and tail.sequence == reference.sequence
+			and tail.previousSequence == reference.sequence - 1 and tail.base == false
+			and type(tail.packet) == "string" and #tail.packet > 0 and #tail.packet <= 4000
+			and #_HttpService:JSONEncode(tail) <= 4000
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PendingBattle(table session)
+		-- Selects the earliest committed battle whose playback has not been acknowledged.
+		if type(session) ~= "table" or type(session.run) ~= "table" then return nil end
+		local index = (session.acknowledgedBattles or 0) + 1
+		local row = (session.run.autoBattleReplays or {})[index]
+		if row == nil then return nil end
+		return { battleId = tostring(session.jobId or "") .. ":" .. tostring(index), replay = row.replay }
+	end
+
+end

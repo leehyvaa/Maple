@@ -206,11 +206,12 @@ script QuestAchievementUILogic extends Logic
 				if id ~= "schemaVersion" then items[id] = (items[id] or 0) + amount end
 			end
 		end
-		local keys, lines = {}, {}
-		for id, _ in pairs(items) do table.insert(keys, id) end
-		table.sort(keys)
-		for _, id in ipairs(keys) do
-			local label = id == "gold" and self:Copy("gold") or _GrowthItemCatalogLogic:ItemName(_GrowthItemCatalogLogic:GetSnapshot(), id)
+			local keys, lines = {}, {}
+			for id, _ in pairs(items) do table.insert(keys, id) end
+			table.sort(keys)
+			local growthCatalog = _GrowthItemCatalogLogic:GetSnapshot()
+			for _, id in ipairs(keys) do
+				local label = id == "gold" and self:Copy("gold") or _GrowthItemCatalogLogic:ItemName(growthCatalog, id)
 			table.insert(lines, label .. " " .. tostring(items[id]))
 		end
 		return table.concat(lines, "\n")

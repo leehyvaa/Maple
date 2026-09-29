@@ -1,0 +1,77 @@
+@Logic
+script ExplorationResultCodecLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table Failure(string code, string messageKey, integer version)
+		-- Executes failure and returns a stable operation result envelope.
+		return {
+			ok = false,
+			code = code,
+			messageKey = messageKey or "",
+			payloadJson = "",
+			version = version or 0,
+			updateActiveVersion = false
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Result(table domainResult)
+		-- Executes result and returns a stable operation result envelope.
+		-- CopyJsonSafe drops empty `{}` branches that MSW JSONEncode rejects as UnknownType.
+		local safe = _MasterDataValueLogic:CopyJsonSafe(domainResult)
+		if safe == nil then
+			log_error("DE-APP MANUAL_RESULT_JSON_NORMALIZE_FAILED code=" .. tostring(domainResult ~= nil and domainResult.code or "UNKNOWN"))
+			return self:Failure(domainResult ~= nil and domainResult.code or "ENCODE_FAILED",
+				domainResult ~= nil and domainResult.messageKey or "",
+				domainResult ~= nil and domainResult.version or 0)
+		end
+		-- Component handoff bytes contain the full private ActiveRun; only projected fields cross the wire.
+		safe.payloadJson = nil
+		return {
+			ok = domainResult.ok,
+			code = domainResult.code,
+			messageKey = domainResult.messageKey or "",
+			payloadJson = _HttpService:JSONEncode(safe),
+			version = domainResult.version or 0,
+			updateActiveVersion = true
+		}
+	end
+
+	method boolean PruneRetiredReportFields(table report)
+		-- Compatibility migration for persisted/projected result reports; no domain judgement is performed here.
+		if type(report) ~= "table" then return false end
+		local changed = report.bondHighlights ~= nil
+		report.bondHighlights = nil
+		if type(report.summary) == "table" and report.summary.specialBondDialogueCount ~= nil then
+			report.summary.specialBondDialogueCount = nil
+			changed = true
+		end
+		if report.specialBondDialogueCount ~= nil then
+			report.specialBondDialogueCount = nil
+			changed = true
+		end
+		if type(report.keyTimeline) == "table" then
+			if report.keyTimeline.schemaVersion ~= nil then
+				report.keyTimeline.schemaVersion = nil
+				changed = true
+			end
+			for index = #report.keyTimeline, 1, -1 do
+				local row = report.keyTimeline[index]
+				if type(row) == "table" and (row.code == "BOND_DIALOGUE" or row.command == "BOND_DIALOGUE") then
+					table.remove(report.keyTimeline, index)
+					changed = true
+				end
+			end
+			if #report.keyTimeline == 0 then
+				report.keyTimeline = nil
+				changed = true
+			end
+		end
+		if report.reportVersion == "gdd10-report-v2-bonds" then
+			report.reportVersion = "gdd10-report-v3"
+			changed = true
+		end
+		return changed
+	end
+
+end

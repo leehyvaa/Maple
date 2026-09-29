@@ -79,6 +79,28 @@ script ChampionsLeagueCatalogLogic extends Logic
 	method table BuildRuleSpecs()
 		-- Defines stable rule types and safety envelopes while leaving live values in data.
 		return {
+			PROCEDURAL_MEMBER_DEFAULT_HP = { unit = "HP", minimum = 1, maximum = 1000000000 },
+			PROCEDURAL_MEMBER_DEFAULT_OFFENSE = { unit = "STAT", minimum = 1, maximum = 1000000 },
+			PROCEDURAL_MEMBER_DEFAULT_DEFENSE = { unit = "STAT", minimum = 1, maximum = 1000000 },
+			PROCEDURAL_MEMBER_DEFAULT_POWER = { unit = "SCORE", minimum = 1, maximum = 1000000000 },
+			PROCEDURAL_EMPTY_HP = { unit = "HP", minimum = 1, maximum = 1000000000 },
+			PROCEDURAL_EMPTY_OFFENSE = { unit = "STAT", minimum = 1, maximum = 1000000 },
+			PROCEDURAL_EMPTY_DEFENSE = { unit = "STAT", minimum = 1, maximum = 1000000 },
+			PROCEDURAL_EMPTY_POWER = { unit = "SCORE", minimum = 1, maximum = 1000000000 },
+			PROCEDURAL_BASE_STAT_MIN = { unit = "STAT", minimum = 1, maximum = 1000000 },
+			PROCEDURAL_POWER_STAT_DIVISOR = { unit = "DIVISOR", minimum = 1, maximum = 1000000 },
+			PROCEDURAL_DEFENSE_POWER_BP = { unit = "BASIS_POINTS", minimum = 0, maximum = 100000 },
+			PROCEDURAL_PRIMARY_STAT_BP = { unit = "BASIS_POINTS", minimum = 0, maximum = 100000 },
+			PROCEDURAL_SECONDARY_STAT_BP = { unit = "BASIS_POINTS", minimum = 0, maximum = 100000 },
+			PROCEDURAL_WARRIOR_VIT_BP = { unit = "BASIS_POINTS", minimum = 0, maximum = 100000 },
+			COMPLETED_MATCH_KEEP_COUNT = { unit = "COUNT", minimum = 1, maximum = 10000 },
+			STRATEGY_SCORE_MULTIPLIER_DEFAULT = { unit = "PERCENT", minimum = 1, maximum = 10000 },
+			STRATEGY_SCORE_MULTIPLIER_BOSS = { unit = "PERCENT", minimum = 1, maximum = 10000 },
+			STRATEGY_SCORE_MULTIPLIER_FAST = { unit = "PERCENT", minimum = 1, maximum = 10000 },
+			STRATEGY_SCORE_MULTIPLIER_TREASURE = { unit = "PERCENT", minimum = 1, maximum = 10000 },
+			BOSS_STRATEGY_WIN_MODULUS = { unit = "DIVISOR", minimum = 1, maximum = 1000000 },
+			OTHER_STRATEGY_WIN_MODULUS = { unit = "DIVISOR", minimum = 1, maximum = 1000000 },
+			REPLAY_BUNDLE_KEEP_COUNT = { unit = "COUNT", minimum = 1, maximum = 10000 },
 			REGISTRATION_CAP = { unit = "COUNT", minimum = 1, maximum = 10000 },
 			ROSTER_SIZE = { unit = "COUNT", minimum = 9, maximum = 9 },
 			MATCH_PLAYER_COUNT = { unit = "COUNT", minimum = 6, maximum = 6 },
@@ -398,7 +420,7 @@ script ChampionsLeagueCatalogLogic extends Logic
 				operatorNote = data:GetCell(row, "operatorNote") or "" }
 			if leagues.byId[item.leagueId] == nil or not allowedStages[item.stageId]
 				or item.rewardTier == "" or item.operatorNote == ""
-				or _ChampionsRewardDomainLogic:GetChampionsReward(item.rewardTier) == nil
+					or _MonetizationCatalogLogic:GetChampionsReward(item.rewardTier) == nil
 				or not _MasterDataValueLogic:IsInteger(item.minPlacement) or not _MasterDataValueLogic:IsInteger(item.maxPlacement)
 				or item.minPlacement < 1 or item.maxPlacement < item.minPlacement or item.maxPlacement > rules.MATCH_PLAYER_COUNT.value
 				or not _MasterDataValueLogic:IsInteger(item.sortOrder) or item.sortOrder < 1 or seenOrder[item.sortOrder]
@@ -697,7 +719,7 @@ script ChampionsLeagueCatalogLogic extends Logic
 		end
 		local stageMap = self.RewardTiersByLeague[leagueId or ""] or nil
 		local stageRows = stageMap ~= nil and stageMap[stageId or ""] or nil
-		local safePlacement = _MasterDataValueLogic:IsInteger(placement) and placement or 6
+		local safePlacement = _MasterDataValueLogic:IsInteger(placement) and placement or self:GetRuleInteger("MATCH_PLAYER_COUNT")
 		for _, item in ipairs(stageRows or {}) do
 			if safePlacement >= item.minPlacement and safePlacement <= item.maxPlacement then
 				return item.rewardTier

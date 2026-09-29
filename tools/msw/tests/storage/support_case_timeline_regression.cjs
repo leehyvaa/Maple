@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict');
-const {timeline,select,subset}=require('../../support_case_timeline.js');
+const {timeline,select,subset}=require('../../liveops/support_case_timeline.js');
 const anchor=1700000000000;
 const bundle={kind:'DE_SUPPORT_CASE',schemaVersion:1,caseId:'test',clientCapturedAtUtcMs:anchor,submittedAtUtcMs:anchor+30000,
   inquiry:{incidentTime:'약 5분 전'},clientTimeline:[

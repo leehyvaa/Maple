@@ -28,10 +28,14 @@ class ManualClaimRecoveryRegression(unittest.TestCase):
         for name, methods in [
             ("LeagueApplicationLogic", {"Failure", "ResolveProgressMode",
                 "ResolveSettlementTarget", "SettleMatch", "ApplyMatchSettlement"}),
+            ("LeagueApplicationSupportLogic", {"Failure", "ResolveDomains", "ResolveProfile", "ResolveProgressMode",
+                "ResolveSettlementTarget", "SettleMatch", "PreserveClaimedRunBeforeDispatch",
+                "ApplyMatchSettlement"}),
             ("PlayerLeagueComponent", None),
             ("PlayerRunStateComponent", {"Hydrate", "GetData", "PrepareRunClaim",
                 "CommitRunClaim", "RestorePayload", "CreateWorkingCopy", "Success",
-                "BuildClientRun", "ProjectClientManual", "Failure"}),
+                "BuildClientRun", "ProjectClientManual", "Failure",
+                "IsEphemeralHeader", "GetAuthoritativeRunData"}),
             ("ExplorationSettlementApplicationLogic", {"ClaimManual"}),
             ("SettlementLogic", {"EnsureSettlement", "ResumeAll"}),
             ("LeagueMatchDomainLogic", {"ReadCount", "BuildPerformanceScoreBreakdown"}),
@@ -51,25 +55,39 @@ class ManualClaimRecoveryRegression(unittest.TestCase):
             _MasterDataValueLogic.CopyJsonSafe = _MasterDataValueLogic.CopyValue
             _PersistenceDomainRegistryLogic.ActiveRunKey = 'ActiveRun'
             _PersistenceDomainRegistryLogic.RunHistoryKey = 'RunHistory'
-            _PersistenceDomainRegistryLogic.GameplayFactOutboxKey = 'GameplayFactOutbox'
-            _PersistenceDomainRegistryLogic.PlayerCoreKey = 'PlayerCore'
+	            _PersistenceDomainRegistryLogic.GameplayFactOutboxKey = 'GameplayFactOutbox'
+	            _PersistenceDomainRegistryLogic.QuestProgressKey = 'QuestProgress'
+	            _PersistenceDomainRegistryLogic.AchievementProgressKey = 'AchievementProgress'
+	            _PersistenceDomainRegistryLogic.PlayerCoreKey = 'PlayerCore'
             _PersistenceDomainRegistryLogic.LeagueKey = 'League'
             _UtcSchedulePolicyLogic = {NowUtcMs=function() return 1000 end}
             _LeagueCatalogLogic = {GetRuleInteger=function(self,key) return league_rule(key) end}
             _LeagueTicketPolicyLogic = {NormalizeTicketState=function(self,state) return state end}
             _ResourceEconomyCatalogLogic = {GetSettlementNumber=function() return 64 end}
             _ExplorationRunQueryLogic = {IsPlayerTerminalForSettlement=function() return true end}
-            _ManualExplorationProjectionPolicyLogic = {ProjectClientManual=function() return nil end}
+            _PlayerRunStateClientProjectionSupportLogic.ProjectClientManual = function() return nil end
             _ExplorationSettlementApplicationLogic.SaveManualReplayArchive =
                 function() return {ok=true, storageKey='replay-test'} end
             _ExplorationSettlementApplicationLogic.ApplyManualCharacterMeta = function() return false end
             -- This fixture ports history; archive/evidence regressions exercise its actual writer.
             _ExplorationSettlementApplicationLogic.RecordClaimEvidence = function() end
-            grants, stages, drains, dirty, writes, persisted = 0, 0, 0, {}, {}, {}
-            _GameplayFactOutboxLogic = {
-                Stage=function() stages=stages+1 return true end,
-                Drain=function() drains=drains+1 end
-            }
+	            grants, stages, drains, prepares, prepareFails, prepareThrows, stageFails, dirty, writes, persisted = 0, 0, 0, 0, false, false, false, {}, {}, {}
+	            _GameplayFactOutboxLogic = {
+	                Stage=function() stages=stages+1 return not stageFails end,
+	                Drain=function() drains=drains+1 end,
+	                PrepareDrain=function(self,unit)
+	                    if prepareThrows then error('INJECTED_PREPARE_EXCEPTION') end
+	                    local captured={}
+	                    for _,entry in ipairs(unit.entries or {}) do captured[entry.domainKey]=entry.target end
+	                    assert(captured.GameplayFactOutbox==factOutbox and captured.QuestProgress==quests
+	                        and captured.AchievementProgress==achievements,'manual fact participants missing')
+	                    local q=quests:GetData();q.applied=(q.applied or 0)+1;quests:RestorePayload(_HttpService:JSONEncode(q))
+	                    local a=achievements:GetData();a.applied=(a.applied or 0)+1;achievements:RestorePayload(_HttpService:JSONEncode(a))
+	                    prepares=prepares+1
+	                    if prepareFails then return {ok=false,code='INJECTED'} end
+	                    return {ok=true,applied=1}
+	                end
+	            }
             _SettlementLogic.ApplyCurrentStage = function(self,run,settlement,domains)
                 -- Deterministic reward-stage port; retry must never reenter it.
                 grants=grants+1
@@ -91,6 +109,8 @@ class ManualClaimRecoveryRegression(unittest.TestCase):
             _LeaguePromotionDomainLogic = {ResolveCompletionIfDue=function()
                 return {ok=true, code='IN_PROGRESS'} end}
             _LeagueApplicationLogic.ResolveProfile=function() return {} end
+            -- Current ownership: ResolveSettlementTarget/ApplyMatchSettlement live on the support Logic.
+            _LeagueApplicationSupportLogic.ResolveProfile=_LeagueApplicationLogic.ResolveProfile
             _LeagueProjectionSupportLogic.BuildLeagueView=function(self,data)
                 return {settlement=copy(data.pendingSettlement), currentRound=data.season.currentRound}
             end
@@ -114,8 +134,9 @@ class ManualClaimRecoveryRegression(unittest.TestCase):
                     GetData=function(self) return _HttpService:JSONDecode(self.PayloadJson) end}
             end
             resources=makeComponent({gold=20})
-            characters,inventory,history,factOutbox,core=
-                makeComponent(),makeComponent(),makeComponent(),makeComponent(),makeComponent()
+	            characters,inventory,history,factOutbox,quests,achievements,core=
+	                makeComponent(),makeComponent(),makeComponent(),makeComponent(),
+	                makeComponent({schemaVersion=1,applied=0}),makeComponent({schemaVersion=1,applied=0}),makeComponent()
             characters.ClearRunLock=function() end
             core.GrantExpeditionExperience=function() end
             function makeRunState(raw)
@@ -161,11 +182,14 @@ class ManualClaimRecoveryRegression(unittest.TestCase):
             components['script.PlayerResourceComponent']=resources
             components['script.CharacterDataComponent']=characters
             components['script.PlayerInventoryComponent']=inventory
-            components['script.RunHistoryComponent']=history
-            components['script.PlayerGameplayFactOutboxComponent']=factOutbox
-            components['script.PlayerCoreDataComponent']=core
+	            components['script.RunHistoryComponent']=history
+	            components['script.PlayerGameplayFactOutboxComponent']=factOutbox
+	            components['script.PlayerQuestProgressComponent']=quests
+	            components['script.PlayerAchievementProgressComponent']=achievements
+	            components['script.PlayerCoreDataComponent']=core
             _LeagueApplicationLogic.ResolveDomains=function()
                 return {league=league,runState=runState} end
+            _LeagueApplicationSupportLogic.ResolveDomains=_LeagueApplicationLogic.ResolveDomains
             function claimNormally()
                 local claim=_ExplorationSettlementApplicationLogic:ClaimManual(
                     owner,'private-owner','run-league',7,'claim-original')
@@ -207,12 +231,91 @@ class ManualClaimRecoveryRegression(unittest.TestCase):
     def test_original_claim_uses_current_catalog_score_and_keeps_storage_private(self):
         self.lua.execute("""
             local normal=claimNormally()
+            assert(stages==1 and prepares==1 and drains==0)
+            assert(quests:GetData().applied==1 and achievements:GetData().applied==1)
             assertPublicClaim(normal)
             local score=scoreClaim(normal,'claim-original')
             assert(score.resource==60*league_rule('SCORE_RESOURCE_COEFFICIENT'))
-            assert(score.token==3*league_rule('SCORE_TOKEN_COEFFICIENT'))
+            -- Expedition tokens are no longer a dungeon reward; stored token cargo never scores.
+            assert(score.token==0)
             assert(score.rivalDefeat==0,'recovery must preserve the existing projected run metrics')
             assert(#writes==1 and grants==1 and league:GetData().season.currentRound==2)
+        """)
+
+    def test_fact_prepare_failure_rolls_back_all_manual_participants_without_save(self):
+        self.lua.execute("""
+            local beforeRun=runState.PayloadJson
+            local beforeResources=resources.PayloadJson
+            local beforeHistory=history.PayloadJson
+            local beforeQuest=quests.PayloadJson
+            local beforeAchievement=achievements.PayloadJson
+            prepareFails=true
+            local result=_ExplorationSettlementApplicationLogic:ClaimManual(
+                owner,'private-owner','run-league',7,'claim-prepare-fails')
+            assert(not result.ok and result.code=='FACT_OUTBOX_PREPARE_FAILED')
+            assert(#writes==0 and drains==0 and prepares==1)
+            assert(runState.PayloadJson==beforeRun and resources.PayloadJson==beforeResources
+                and history.PayloadJson==beforeHistory and quests.PayloadJson==beforeQuest
+                and achievements.PayloadJson==beforeAchievement)
+        """)
+
+    def test_fact_stage_failure_rolls_back_all_manual_participants_without_save(self):
+        self.lua.execute("""
+            local beforeRun=runState.PayloadJson
+            local beforeResources=resources.PayloadJson
+            local beforeHistory=history.PayloadJson
+            local beforeFact=factOutbox.PayloadJson
+            local beforeQuest=quests.PayloadJson
+            local beforeAchievement=achievements.PayloadJson
+            stageFails=true
+            local result=_ExplorationSettlementApplicationLogic:ClaimManual(
+                owner,'private-owner','run-league',7,'claim-stage-fails')
+            assert(not result.ok and result.code=='FACT_OUTBOX_STAGE_FAILED')
+            assert(#writes==0 and drains==0 and prepares==0 and stages==1)
+            assert(runState.PayloadJson==beforeRun and resources.PayloadJson==beforeResources
+                and history.PayloadJson==beforeHistory and factOutbox.PayloadJson==beforeFact
+                and quests.PayloadJson==beforeQuest and achievements.PayloadJson==beforeAchievement)
+        """)
+
+    def test_practice_claim_does_not_stage_new_fact_and_uses_existing_drain_path(self):
+        self.lua.execute("""
+            local data=runState:GetData()
+            data.run.rewardMode='PRACTICE'
+            runState:RestorePayload(_HttpService:JSONEncode(data))
+            local result=_ExplorationSettlementApplicationLogic:ClaimManual(
+                owner,'private-owner','run-league',7,'claim-practice')
+            assert(result.ok and result.duplicate~=true)
+            assert(stages==0 and prepares==0 and drains==1)
+            assert(#writes==1 and quests:GetData().applied==0 and achievements:GetData().applied==0)
+        """)
+
+    def test_fact_prepare_exception_rolls_back_all_manual_participants_without_save(self):
+        self.lua.execute("""
+            local beforeRun=runState.PayloadJson
+            local beforeResources=resources.PayloadJson
+            local beforeHistory=history.PayloadJson
+            local beforeFact=factOutbox.PayloadJson
+            local beforeQuest=quests.PayloadJson
+            local beforeAchievement=achievements.PayloadJson
+            prepareThrows=true
+            local result=_ExplorationSettlementApplicationLogic:ClaimManual(
+                owner,'private-owner','run-league',7,'claim-prepare-throws')
+            assert(not result.ok and result.code=='FACT_OUTBOX_PREPARE_FAILED')
+            assert(#writes==0 and drains==0 and prepares==0 and stages==1)
+            assert(runState.PayloadJson==beforeRun and resources.PayloadJson==beforeResources
+                and history.PayloadJson==beforeHistory and factOutbox.PayloadJson==beforeFact
+                and quests.PayloadJson==beforeQuest and achievements.PayloadJson==beforeAchievement)
+        """)
+
+    def test_missing_objective_participant_rejects_before_manual_mutation(self):
+        self.lua.execute("""
+            local beforeRun=runState.PayloadJson
+            components['script.PlayerQuestProgressComponent']=nil
+            local result=_ExplorationSettlementApplicationLogic:ClaimManual(
+                owner,'private-owner','run-league',7,'claim-missing-quest')
+            assert(not result.ok and result.code=='SETTLEMENT_DOMAIN_MISSING')
+            assert(#writes==0 and grants==0 and stages==0 and prepares==0 and drains==0)
+            assert(runState.PayloadJson==beforeRun and resources:GetData().gold==20)
         """)
 
     def test_duplicate_claim_after_hydrate_preserves_score_for_same_or_new_action(self):
@@ -236,7 +339,7 @@ class ManualClaimRecoveryRegression(unittest.TestCase):
                     assert(grants==1 and stages==1 and #writes==1,'duplicate issued another reward/write')
                     assert(league:GetData().season.currentRound==2)
                     local repeated=_LeagueApplicationLogic:SettleMatch(owner,'run-league',retry,retry_action)
-                    assert(repeated.ok and repeated.code=='LEAGUE_NO_PENDING_MATCH')
+                    assert(repeated.ok and repeated.duplicate==true,'repeated settle did not report an idempotent duplicate')
                     assert(league:GetData().season.currentRound==2 and #writes==1)
                 """)
 

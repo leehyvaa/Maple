@@ -1,13 +1,26 @@
 @Logic
 script ExplorationJournalDomainLogic extends Logic
 
+	property table Tuning = nil
+
+	@ExecSpace("ServerOnly")
+	method table GetTuning()
+		-- Cache validated exploration policy values for subsequent run decisions.
+		if self.Tuning ~= nil then return self.Tuning end
+		self.Tuning = {
+			healthyThreshold = _ExplorationRuleCatalogLogic:GetInteger("JOURNAL_HEALTHY_PERCENT_MIN"),
+			wornThreshold = _ExplorationRuleCatalogLogic:GetInteger("JOURNAL_WORN_PERCENT_MIN")
+		}
+		return self.Tuning
+	end
+
 	@ExecSpace("ServerOnly")
 	method table CaptureCondition(table party)
 		-- Freezes coarse health and injury evidence at creation; never queries a rival on observation.
 		local plan = _ExplorationPartyHpDomainLogic:BuildPartyHpPlan(party, false, {})
 		local health = "UNKNOWN"
 		if plan.ok then
-			health = plan.averagePercent > 70 and "HEALTHY" or (plan.averagePercent > 30 and "WORN" or "EXHAUSTED")
+			health = plan.averagePercent > self:GetTuning().healthyThreshold and "HEALTHY" or (plan.averagePercent > self:GetTuning().wornThreshold and "WORN" or "EXHAUSTED")
 		end
 		local injured = party.exhaustionInjuryPending == true or party.injurySeverity == "LIGHT" or party.injurySeverity == "HEAVY"
 		for _, snapshot in ipairs(party.snapshots or {}) do

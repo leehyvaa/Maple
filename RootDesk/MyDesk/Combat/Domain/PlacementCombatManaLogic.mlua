@@ -1,6 +1,19 @@
 @Logic
 script PlacementCombatManaLogic extends Logic
 
+	property table Tuning = nil
+
+	@ExecSpace("ServerOnly")
+	method table GetTuning()
+		-- Resolve static combat rules once; subsequent combat ticks reuse this cache.
+		if self.Tuning ~= nil then return self.Tuning end
+		self.Tuning = {
+			maxMp = _CombatRuntimeCatalogLogic:GetInteger("MANA_MAX_MP")
+		}
+		return self.Tuning
+	end
+
+	-- Legacy replay cues without maxMp use this client-visible format default.
 	property number MaxMp = 3
 	property number DamageDealtGain = 1
 	property number DamageTakenGain = 0.5
@@ -8,18 +21,17 @@ script PlacementCombatManaLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void Initialize(table unit)
-		_MonsterSkillCombatLogic:Initialize(unit)
 		unit.passiveCueTicks = {}
 		-- Passives are always on and never enter the MP action queue.
 		unit.mp = 0
 		unit.manaSkillCasts = 0
-		if _UniqueSkillEvolutionCombatLogic:Initialize(unit) then self:InitializeNaturalRecovery(unit) return end
-		local unique = _SkillSourceCatalogLogic:GetFirstJobUnique(unit.uniqueSkillId or "")
+		if _UniqueSkillEvolutionCombatLogic ~= nil and _UniqueSkillEvolutionCombatLogic:Initialize(unit) then self:InitializeNaturalRecovery(unit) return end
+		local unique = _SkillSourceCatalogLogic ~= nil and _SkillSourceCatalogLogic:GetFirstJobUnique(unit.uniqueSkillId or "") or nil
 		unit.uniquePassive = unique ~= nil and unique.sourceKind == "PASSIVE"
 		unit.mp = 0
-		unit.maxMp = unit.team == "PARTY" and not unit.uniquePassive and self.MaxMp or 0
+		unit.maxMp = unit.team == "PARTY" and not unit.uniquePassive and self:GetTuning().maxMp or 0
 		unit.manaSkillCasts = 0
-		unit.uniqueCombatRule = _SkillSourceCatalogLogic:GetCombatRule(unit.uniqueSkillId or "", unit.uniqueSkillLevel or 1)
+		unit.uniqueCombatRule = _SkillSourceCatalogLogic ~= nil and _SkillSourceCatalogLogic:GetCombatRule(unit.uniqueSkillId or "", unit.uniqueSkillLevel or 1) or nil
 		self:InitializeNaturalRecovery(unit)
 		local rule = unit.uniqueCombatRule
 		if rule == nil then return end
@@ -41,7 +53,7 @@ script PlacementCombatManaLogic extends Logic
 			unit.modifiers.activeCooldownBp = (unit.modifiers.activeCooldownBp or 0) - rule.percent * 100
 		elseif rule.kind == "CRITICAL" then
 			unit.criticalBp = (unit.criticalBp or 0) + rule.percent * 100
-			unit.criticalDamageBp = (unit.criticalDamageBp or 15000) + rule.criticalDamage * 100
+			unit.criticalDamageBp = (unit.criticalDamageBp or _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_CRITICAL_DAMAGE_BP")) + rule.criticalDamage * 100
 		elseif rule.kind == "RANGE" then
 			unit.rangeCells = (unit.rangeCells or 1) + rule.cells
 		end
@@ -49,34 +61,24 @@ script PlacementCombatManaLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void PushPassiveCue(table source, table target, string skillId, string eventKind, table cues, integer tick)
-		-- Limit only presentation traffic; every combat effect has already resolved independently.
-		if source == nil or target == nil or skillId == "" then return end
-		source.passiveCueTicks = source.passiveCueTicks or {}
-		local key = skillId .. ":" .. target.id
-		local previous = source.passiveCueTicks[key]
-		if previous ~= nil and tick - previous < self:SecondsToTicks(0.75) then return end
-		source.passiveCueTicks[key] = tick
-		_HeadlessCombatResultLogic:PushCue(cues, {type="UNIQUE_EFFECT", tick=tick,
-			unitId=source.id, sourceId=source.id, targetId=target.id, skillId=skillId,
-			visualSkillId=skillId, eventKind=eventKind})
+		if _CombatManaStateLogic ~= nil then
+			_CombatManaStateLogic:PushPassiveCue(source, target, skillId, eventKind, cues, tick)
+		end
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer SecondsToTicks(number seconds)
-		-- Use the simulation clock for every buff and regeneration interval.
+		if _CombatManaStateLogic ~= nil then
+			return _CombatManaStateLogic:SecondsToTicks(seconds)
+		end
 		return math.max(1, math.ceil(seconds * 1000 / _CombatRuntimeCatalogLogic:GetInteger("STEP_MS")))
 	end
 
 	@ExecSpace("ServerOnly")
 	method void ApplyTimedBonus(table unit, string key, table bonuses, integer expireTick)
-		-- Recasting replaces the same buff instead of stacking; expiration restores only its delta.
-		unit.uniqueTimedBonuses = unit.uniqueTimedBonuses or {}
-		local previous = unit.uniqueTimedBonuses[key]
-		if previous ~= nil then
-			for field, value in pairs(previous.bonuses) do unit[field] = (unit[field] or 0) - value end
+		if _CombatManaStateLogic ~= nil then
+			_CombatManaStateLogic:ApplyTimedBonus(unit, key, bonuses, expireTick)
 		end
-		for field, value in pairs(bonuses) do unit[field] = (unit[field] or 0) + value end
-		unit.uniqueTimedBonuses[key] = { bonuses = bonuses, expireTick = expireTick }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -88,92 +90,35 @@ script PlacementCombatManaLogic extends Logic
 			if skill.effect ~= nil and skill.effect.kind == "MONSTER_STRIKE" then unit.monsterManaSkills = true end
 			if unit.boss and ((skill.effect or {}).parameters or {}).bossSkillOrder ~= nil then unit.bossSkillRotation = true end
 		end
-		if unit.monsterManaSkills then unit.maxMp = self.MaxMp end
+		if unit.monsterManaSkills then unit.maxMp = self:GetTuning().maxMp end
 		unit.naturalManaLastTick = 0
 		unit.nextNaturalManaTick = (unit.maxMp or 0) > 0 and self:SecondsToTicks(1) or nil
 	end
 
 	@ExecSpace("ServerOnly")
 	method void TickNaturalRecovery(table unit, table cues, integer tick)
-		-- Integrate elapsed simulation time so sub-second stops cannot miss a one-second pulse.
-		if unit.naturalManaLastTick == nil then return end
-		local previous = unit.naturalManaLastTick
-		unit.naturalManaLastTick = tick
-		if not unit.alive or unit.hp <= 0 or (unit.maxMp or 0) <= 0 then
-			unit.nextNaturalManaTick = nil
-			return
-		end
-		local startTick = math.max(previous, unit.naturalManaStopUntil or 0)
-		local rate = self.NaturalRecoveryPerSecond * math.max(0, 10000 + (unit.naturalManaRateBp or 0)) / 10000
-		local stepSeconds = _CombatRuntimeCatalogLogic:GetInteger("STEP_MS") / 1000
-		if tick > startTick and rate > 0 and unit.cell ~= nil and (not unit.uniquePassive or unit.monsterManaSkills) then
-			local before=unit.mp or 0
-			unit.mp=math.min(unit.maxMp,math.floor((before+(tick-startTick)*stepSeconds*rate)*1000000+.5)/1000000)
-			-- Quantize only the gauge traffic, never the authoritative mana or full-mana deadline.
-			local displayed=unit.naturalManaDisplay or 0
-			if unit.mp~=before and (math.abs(unit.mp-displayed)>=.1 or unit.mp>=unit.maxMp) then
-				unit.naturalManaDisplay=unit.mp
-				_HeadlessCombatResultLogic:PushCue(cues,{type="MP",tick=tick,unitId=unit.id,mp=unit.mp,maxMp=unit.maxMp})
-			end
-		end
-		unit.nextNaturalManaTick = nil
-		if (unit.mp or 0) < unit.maxMp and rate > 0 then
-			local untilFull = math.max(1, math.ceil((unit.maxMp - unit.mp) / rate / stepSeconds - 0.000001))
-			unit.nextNaturalManaTick = math.max(tick, unit.naturalManaStopUntil or 0) + math.min(self:SecondsToTicks(1), untilFull)
-		end
+		_CombatManaStateLogic:TickNaturalRecovery(unit,cues,tick)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void TickPassives(table units, table cues, integer tick)
-		-- Apply regeneration on simulation ticks, bounded by max HP and never resurrecting units.
-		for _, unit in ipairs(units) do
-			self:TickNaturalRecovery(unit, cues, tick)
-			local expired = {}
-			for key, buff in pairs(unit.uniqueTimedBonuses or {}) do
-				if tick >= buff.expireTick then table.insert(expired, key) end
-			end
-			table.sort(expired)
-			for _, key in ipairs(expired) do
-				local previousMaxHp = unit.maxHp
-				for field, value in pairs(unit.uniqueTimedBonuses[key].bonuses) do unit[field] = (unit[field] or 0) - value end
-				unit.uniqueTimedBonuses[key] = nil
-				unit.hp = math.min(unit.hp, unit.maxHp)
-				if previousMaxHp ~= unit.maxHp then
-					_HeadlessCombatResultLogic:PushCue(cues, {type="MAX_HP",tick=tick,unitId=unit.id,maxHp=unit.maxHp,hp=unit.hp})
-				end
-				_HeadlessCombatResultLogic:PushCue(cues, { type = "STATUS_EXPIRE", tick = tick, targetId = unit.id, statusId = key })
-			end
-			if unit.alive and unit.hp > 0 and unit.nextPassiveHealTick ~= nil and tick >= unit.nextPassiveHealTick then
-				unit.nextPassiveHealTick = tick + unit.passiveHealInterval
-				local amount = math.max(0, math.min(unit.passiveHealAmount, unit.maxHp - unit.hp))
-				if amount > 0 then
-					unit.hp += amount
-					unit.healingDone = (unit.healingDone or 0) + amount
-					_HeadlessCombatResultLogic:PushCue(cues, { type = "HEAL", tick = tick, sourceId = unit.id,
-						targetId = unit.id, amount = amount, remainingHp = unit.hp, skillId = unit.uniqueSkillId })
-				end
-			end
+		if _CombatManaStateLogic ~= nil then
+			_CombatManaStateLogic:TickPassives(units, cues, tick)
 		end
 	end
 
 	@ExecSpace("ServerOnly")
 	method void Gain(table unit, number amount, table cues, integer tick)
-		if unit == nil or unit.cell == nil or not unit.alive or unit.hp <= 0
-			or (unit.uniquePassive and not unit.monsterManaSkills) or (unit.maxMp or 0) <= 0 then return end
-		local before = unit.mp or 0
-		unit.mp = math.min(unit.maxMp or self.MaxMp, math.floor((before + amount) * 1000000 + 0.5) / 1000000)
-		if unit.mp ~= before then
-			_HeadlessCombatResultLogic:PushCue(cues, {type = "MP", tick = tick, unitId = unit.id,
-				mp = unit.mp, maxMp = unit.maxMp or self.MaxMp})
+		if _CombatManaStateLogic ~= nil then
+			_CombatManaStateLogic:Gain(unit, amount, cues, tick)
 		end
 	end
 
 	@ExecSpace("ServerOnly")
 	method void OnDamage(table source, table target, number damage, table cues, integer tick)
-		-- One grant per successful damage event, including periodic damage; misses/shields grant none.
-		if damage <= 0 or source == nil or target == nil or source.team == target.team then return end
-		self:Gain(source, self.DamageDealtGain, cues, tick)
-		self:Gain(target, self.DamageTakenGain, cues, tick)
+		if _CombatManaStateLogic ~= nil then
+			_CombatManaStateLogic:OnDamage(source, target, damage, cues, tick)
+		end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -221,7 +166,7 @@ script PlacementCombatManaLogic extends Logic
 			self:ExecuteDamage(ctx, unit, target, rule)
 		else
 			self:ExecuteSupport(ctx, unit, target, rule)
-			_MonsterSkillCombatLogic:AfterAction(unit,{targetRule="SELF"},ctx.units,ctx.cues,ctx.tick)
+			_MonsterSkillPassiveLogic:AfterAction(unit,{targetRule="SELF"},ctx.units,ctx.cues,ctx.tick)
 		end
 		log("DE-MANA SKILL_RESOLVED skill=" .. unit.uniqueSkillId .. " kind=" .. rule.kind)
 	end
@@ -232,7 +177,11 @@ script PlacementCombatManaLogic extends Logic
 		local targets = { target }
 		if (rule.targets or 1) > 1 then
 			for _, candidate in ipairs(ctx.units) do
-				if candidate.id ~= target.id and candidate.team ~= unit.team and candidate.alive and candidate.hp > 0
+				local hostile = candidate.team ~= unit.team
+				if _SharedBossCombatPolicyLogic ~= nil and unit.bossCombatMode == "SHARED_BOSS" then
+					hostile = _SharedBossCombatPolicyLogic:IsHostile(unit, candidate)
+				end
+				if candidate.id ~= target.id and hostile and candidate.alive and candidate.hp > 0
 					and _PlacementCombatGridLogic:Distance(unit.cell, candidate.cell) <= (unit.rangeCells or 1) then
 					table.insert(targets, candidate)
 				end
@@ -241,7 +190,11 @@ script PlacementCombatManaLogic extends Logic
 		local previous = unit.resolvingSkill
 		unit.resolvingSkill = { id = unit.uniqueSkillId, tags = {} }
 		for index = 1, math.min(rule.targets or 1, #targets) do
-			local blocked = ctx.tick - (targets[index].lastHitTick or -1000000) < (targets[index].hitIFrameTicks or 0)
+			local lastHit = targets[index].lastHitTick or -1000000
+			if _SharedBossCombatPolicyLogic ~= nil then
+				lastHit = _SharedBossCombatPolicyLogic:ReadLastHitTick(targets[index], unit)
+			end
+			local blocked = ctx.tick - lastHit < (targets[index].hitIFrameTicks or 0)
 			for hit = 1, rule.hits do
 				if targets[index].hp > 0 and (hit == 1 or not blocked) then
 					_HeadlessCombatEffectLogic:ApplyEffect({ source = unit, target = targets[index],

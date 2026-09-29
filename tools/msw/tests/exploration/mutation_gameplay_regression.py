@@ -4,6 +4,7 @@ Native combat completion, catalog rows and storage are narrow ports. The difficu
 manual/auto encounter transforms, trap multiplier, carried-drop chance, frozen-party setup and
 settlement calculations under test are the authored production methods.
 """
+import csv
 import sys
 import unittest
 from pathlib import Path
@@ -57,9 +58,24 @@ class MutationGameplayRegression(unittest.TestCase):
             "ScaleCombatantsByPowerPercent", "GetBandTargetPower", "BuildGeneratedBandSnapshot",
         })
         self.h.load_class("MutationDifficultyPolicyLogic")
+        self.h.load_class("ExplorationResourceDeltaDomainLogic")
+        tables = {}
+        for name in ("MutationDungeonData", "MutationRotationData", "MutationEncounterPoolData",
+                     "MutationDifficultyOptionData", "MutationRuleData"):
+            with (ROOT / "RootDesk/MyDesk/Data/Catalogs" / (name + ".csv")).open(
+                    encoding="utf-8-sig", newline="") as stream:
+                rows = list(csv.DictReader(stream))
+            tables[name] = self.lua.table_from({
+                "GetRowCount": lambda _, records=rows: len(records),
+                "GetCell": lambda _, index, column, records=rows: records[int(index) - 1][column],
+            })
+        self.lua.globals()._GameDataRepositoryLogic = self.lua.table_from({
+            "GetTable": lambda _, name: tables.get(name),
+        })
+        self.h.load_class("MutationCatalogLogic")
         self.h.load_class("ManualProgressionCargoSupportLogic", {
             "ResolveAuthoredMonsterDropChanceBp", "ApplyMutationDropRateBonusBp",
-            "AppendAuthoredMonsterDropsForBattle",
+            "AppendAuthoredMonsterDropsForBattle", "ResolveSourceDropEntries", "ResolveRunThemeId",
         })
         self.h.load_class("ManualExplorationActivityDomainLogic", {
             "BuildTrapDamageScaledOperations", "SupportResolveMiniGameTrapFailure",
@@ -80,6 +96,7 @@ class MutationGameplayRegression(unittest.TestCase):
 
     def test_environment_snapshot_uses_exact_custom_contract(self):
         self.lua.execute("""
+            _PresentationCopyCatalogLogic={Text=function() error('server called client localization') end}
             cfg={schemaVersion=1,monsterTier='LOWER',supplyShortage=true,trapOverload=true,
                 recoveryReduction=true,physicalDef=0,magicRes=0,monsterAtk=0,rivalBuff=false}
             mutation=_MutationDifficultyPolicyLogic:BuildEnvironmentMutation(cfg)
@@ -92,10 +109,24 @@ class MutationGameplayRegression(unittest.TestCase):
         self.assertTrue(mutation.restHealingReduced)
         self.assertFalse(mutation.monsterAttackIncreased)
         self.assertEqual(self.lua.globals().none.id, "NONE")
+        self.assertEqual(mutation.displayName, "MUTATION")
+        self.h.load_class("ManualExplorationMapViewPolicyLogic", {"MutationName"})
+        with (ROOT / "RootDesk/MyDesk/Data/Catalogs/LocaleAdventureData.csv").open(
+                encoding="utf-8-sig", newline="") as stream:
+            translations = {row["Key"]: row for row in csv.DictReader(stream)}
+        for locale in ("ko", "en"):
+            self.lua.globals()._PresentationCopyCatalogLogic.Text = (
+                lambda _, key, lang=locale: translations[key][lang])
+            rendered = self.lua.eval("_ManualExplorationMapViewPolicyLogic:MutationName("
+                                     "{weeklyMutation=mutation,mutationDifficulty=cfg})")
+            score = self.lua.eval("tostring(_MutationDifficultyPolicyLogic:ComputeTotalScore(cfg))")
+            self.assertEqual(rendered, translations["ui.manual.mutation.display_name"][locale] % score)
 
     def test_manual_and_auto_combat_use_tier_and_custom_stats_once(self):
+        self.h.load_class("ExplorationDefeatedMonsterRewardDomainLogic")
         self.lua.execute("""
             capturedBuilds={};capturedBossTierGrades={};manualEncounters={};capturedAutoEncounters={};autoStops={}
+            _BossSkillLoadoutPolicyLogic={ApplyToEncounter=function(self,encounter) return encounter end}
             function baseMonster()
                 return {attack=100,magic=100,defense=100,resist=100,maxHp=1000}
             end
@@ -142,7 +173,6 @@ class MutationGameplayRegression(unittest.TestCase):
                 return {winner='PARTY',monsterDefeated=0,endTick=1,defeatedMonsterIds={}}
             end}
             _ManualRewardSummaryDomainLogic={CaptureParty=function()return {} end}
-            _SettlementRewardSupportLogic={RecordDefeatedMonsterDrops=function()end}
             _ManualExplorationNodeDomainLogic={ResolveNodeBattle=function()return {ok=true} end}
             _ManualProgressionCargoSupportLogic.MaterializeAutomaticRewards=function()return {ok=true} end
             _AutoExplorationTraceLogic={AppendAutoTrace=function()end}
@@ -250,7 +280,7 @@ class MutationGameplayRegression(unittest.TestCase):
                 BuildPartyHpDeltaPlan=function(_,party,delta)capturedHpDelta=delta;return {ok=true} end,
                 CommitPartyHpDeltaPlan=function()return {ok=true} end,
             }
-            _ExplorationResourceDeltaDomainLogic={SetSupply=function(_,party,value)party.supply=value end}
+            _ExplorationResourceDeltaDomainLogic={ApplyThemeActionResult=function(self,p,r) if type(r)=='table' and r.supplyAfter~=nil then self:SetSupply(p,r.supplyAfter) end return r end,SetSupply=function(_,party,value)party.supply=value end}
             fallbackParty={supply=10}
             fallback=_ManualExplorationActivityDomainLogic:SupportResolveMiniGameTrapFailure(
                 trapRun,fallbackParty,{trapId='fallback'}, {})

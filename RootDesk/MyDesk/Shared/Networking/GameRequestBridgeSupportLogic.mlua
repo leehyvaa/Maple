@@ -1,5 +1,13 @@
 @Logic
 script GameRequestBridgeSupportLogic extends Logic
+
+	property table OperationsPolicy = nil
+
+	method table GetOperationsPolicy()
+		-- Cache validated public operational values without storage calls.
+		if self.OperationsPolicy == nil then self.OperationsPolicy = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.OperationsPolicy
+	end
 	method string JsonString(string value)
 		local encoded = value or ""
 		encoded = string.gsub(encoded, "\\", "\\\\")
@@ -195,8 +203,8 @@ script GameRequestBridgeSupportLogic extends Logic
 		-- already owns every other bridge-originated publish, and SUPPORT is explicitly allowed to
 		-- refresh subscribed screens through the bus (role table note W11), so moving the call here
 		-- closes both findings without changing the wire contract or the topic payload.
-		_UIPresentationEventBusLogic:Publish("GENERAL_MAIL", "CHANGED",
-			_HttpService:JSONEncode({ reason = reason or "", revision = revision }))
+			_UIPresentationBridgeSupportLogic:Publish("GENERAL_MAIL", "CHANGED",
+				_HttpService:JSONEncode({ reason = reason or "", revision = revision }))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -237,7 +245,7 @@ script GameRequestBridgeSupportLogic extends Logic
 		bridge.LastResultCode = code
 		bridge.LastResultOk = ok
 		bridge.ResultSequence += 1
-		_UIPresentationEventBusLogic:Publish("REQUEST_RESULT", operation, _HttpService:JSONEncode({
+			_UIPresentationBridgeSupportLogic:Publish("REQUEST_RESULT", operation, _HttpService:JSONEncode({
 			ok = ok, code = code, messageKey = messageKey or "", payloadJson = payloadJson or "",
 			currentVersion = currentVersion, clientActionId = clientActionId or "",
 			requestContext = bridge.LastRequestContext or "",
@@ -247,9 +255,10 @@ script GameRequestBridgeSupportLogic extends Logic
 		end
 		
 		if operation == "Load" then
-			local snapshot = _UIPresentationEventBusLogic:DecodeObject(payloadJson, "Load")
+				local snapshot = _UIPresentationBridgeSupportLogic:DecodeObject(payloadJson, "Load")
 			log("DE-PH1 HOME_READY gold=" .. tostring(snapshot.gold) .. " productFlow=true")
-			if Environment:IsMakerPlay() then _GameRequestBridgeSessionLogic:RequestStartupSmokeAfterLoad(bridge) end
+			-- The Maker startup smoke that follows a successful Load is issued by the bridge composition
+			-- root right after this call returns, so this support never names the session bridge.
 		end
 	end
 
@@ -269,7 +278,7 @@ script GameRequestBridgeSupportLogic extends Logic
 			bridge.CachedStaticContentJson = _HttpService:JSONEncode({ dungeons = payload.dungeons,
 				skillRules = payload.skillRules, growthPolicyRules = payload.growthPolicyRules,
 				squadRules = payload.squadRules })
-			_UIPresentationEventBusLogic:RememberSnapshot(payloadJson, payload)
+				_UIPresentationBridgeSupportLogic:RememberSnapshot(payloadJson, payload)
 			return payloadJson
 		end
 		if bridge.CachedStaticContentJson == "" then
@@ -284,7 +293,7 @@ script GameRequestBridgeSupportLogic extends Logic
 		payload.growthPolicyRules = staticContent.growthPolicyRules
 		payload.squadRules = staticContent.squadRules
 		local mergedJson = _HttpService:JSONEncode(payload)
-		_UIPresentationEventBusLogic:RememberSnapshot(mergedJson, payload)
+			_UIPresentationBridgeSupportLogic:RememberSnapshot(mergedJson, payload)
 		return mergedJson
 	end
 
@@ -308,7 +317,7 @@ script GameRequestBridgeSupportLogic extends Logic
 		local queue = self._T.requestQueues[key]
 		local entry = { bridge = bridge, owner = bridge.Entity, userId = userId, functionName = functionName, invoke = invoke }
 		if queue ~= nil then
-			if #queue.items >= 16 then queue.dropped = queue.dropped + 1 return end
+			if #queue.items >= self:GetOperationsPolicy().REQUEST_QUEUE_MAX then queue.dropped = queue.dropped + 1 return end
 			table.insert(queue.items, entry)
 			return
 		end
@@ -323,7 +332,13 @@ script GameRequestBridgeSupportLogic extends Logic
 					local manager = work.owner:GetComponent("script.PlayerDBManagerComponent")
 					local coordinator = work.owner:GetComponent("script.PlayerSaveCoordinatorComponent")
 					if coordinator ~= nil and coordinator.Closing then return end
-					if manager ~= nil and manager.RequestReady and coordinator ~= nil then
+					-- These applications enter the TARGET account boundary themselves. Holding the
+					-- actor boundary here deadlocks self-service and reciprocal operator requests.
+					local targetOwned = work.functionName == "RequestCommitOperatorAction" or work.functionName == "RequestCommitOperatorRestore"
+						or work.functionName == "RequestResumeOperatorOperation"
+					if targetOwned then
+						work.invoke()
+					elseif manager ~= nil and manager.RequestReady and coordinator ~= nil then
 						coordinator:RunAccountOperation(work.functionName, true, function()
 							work.invoke()
 							return { ok = true }

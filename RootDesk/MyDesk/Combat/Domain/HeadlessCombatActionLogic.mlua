@@ -9,6 +9,18 @@ script HeadlessCombatActionLogic extends Logic
 		self.CombatConstsScratch = combatConsts
 	end
 
+	method table PushCombatConsts(table combatConsts)
+		-- Saves the previous frozen constants and installs this battle's copy.
+		local frame = { consts = self.CombatConstsScratch }
+		self.CombatConstsScratch = combatConsts
+		return frame
+	end
+
+	method void PopCombatConsts(table frame)
+		-- Restores frozen constants after an interleaved battle returns.
+		self.CombatConstsScratch = frame ~= nil and frame.consts or nil
+	end
+
 	@ExecSpace("ServerOnly")
 	method void StepUnits(table activeUnits, table units, table projectiles, table cues, integer tick, table rng, table coverage)
 		-- Keep the per-unit FSM in one invocation. Reflected cross-Logic calls inside this hot
@@ -67,8 +79,8 @@ script HeadlessCombatActionLogic extends Logic
 			unit.stateUntil = untilTick
 			ctx.pushCue({ type = "STATE", tick = ctx.tick, unitId = unit.id, state = state })
 		end
-		function ctx.hasAllyBelow(team, hpBp)
-			return _HeadlessCombatUnitTargetLogic:HasAllyBelow(ctx.units, team, hpBp)
+		function ctx.hasAllyBelow(team, hpBp, sourceUnit)
+			return _HeadlessCombatUnitTargetLogic:HasAllyBelow(ctx.units, team, hpBp, sourceUnit)
 		end
 	end
 
@@ -76,6 +88,9 @@ script HeadlessCombatActionLogic extends Logic
 	method void StepUnitsBindSelectionHelpers(table ctx)
 		-- Binds action/target selection and unit lookup closures for the per-tick FSM.
 		function ctx.conditionMet(unit, skill)
+			if skill.bossPhaseTwoHpBp ~= nil and unit.hp * ctx.basisPoints > unit.maxHp * skill.bossPhaseTwoHpBp then
+				return false
+			end
 			local trigger = skill.trigger
 			if trigger ~= nil and trigger.combat_elapsed_sec_gte ~= nil
 				and ctx.tick < math.ceil(trigger.combat_elapsed_sec_gte
@@ -94,13 +109,29 @@ script HeadlessCombatActionLogic extends Logic
 				end
 				local desiredTeam = (skill.targetRule == "ALLY_LOWEST_HP" or skill.targetRule == "ALL_ALLIES")
 					and unit.team or (unit.team == "PARTY" and "MONSTER" or "PARTY")
-				return ctx.hasAllyBelow(desiredTeam, thresholdBp)
+				if unit.bossCombatMode == "SHARED_BOSS" and _SharedBossCombatPolicyLogic ~= nil then
+					for _, candidate in ipairs(ctx.units) do
+						local match = candidate.alive and candidate.hp * ctx.basisPoints < candidate.maxHp * thresholdBp
+						if match and desiredTeam == unit.team then
+							match = _SharedBossCombatPolicyLogic:IsAlly(unit, candidate)
+						elseif match then
+							match = _SharedBossCombatPolicyLogic:IsHostile(unit, candidate)
+						end
+						if match then return true end
+					end
+					return false
+				end
+				return ctx.hasAllyBelow(desiredTeam, thresholdBp, unit)
 			end
 			if condition.average_hp_rate_below ~= nil then
 				local currentHp = 0
 				local maximumHp = 0
 				for _, candidate in ipairs(ctx.units) do
-					if candidate.alive and candidate.team == unit.team then
+					local ally = candidate.alive and candidate.team == unit.team
+					if ally and _SharedBossCombatPolicyLogic ~= nil and unit.bossCombatMode == "SHARED_BOSS" then
+						ally = _SharedBossCombatPolicyLogic:IsAlly(unit, candidate)
+					end
+					if ally then
 						currentHp += candidate.hp
 						maximumHp += candidate.maxHp
 					end
@@ -350,7 +381,11 @@ script HeadlessCombatActionLogic extends Logic
 						units = ctx.units, projectiles = ctx.projectiles, cues = ctx.cues, tick = ctx.tick, rng = ctx.rng, coverage = ctx.coverage, depth = 1 })
 				elseif targetRule == "ALL_ALLIES" then
 					for _, candidate in ipairs(ctx.units) do
-						if candidate.alive and candidate.team == unit.team then
+						local ally = candidate.alive and candidate.team == unit.team
+						if ally and _SharedBossCombatPolicyLogic ~= nil and unit.bossCombatMode == "SHARED_BOSS" then
+							ally = _SharedBossCombatPolicyLogic:IsAlly(unit, candidate)
+						end
+						if ally then
 							_HeadlessCombatEffectLogic:ApplyEffect({ source = unit, target = candidate,
 								effect = pendingSkill.effect, units = ctx.units, projectiles = ctx.projectiles,
 								cues = ctx.cues, tick = ctx.tick, rng = ctx.rng, coverage = ctx.coverage, depth = 1 })
@@ -435,7 +470,7 @@ script HeadlessCombatActionLogic extends Logic
 	method boolean StepUnitsAdvanceUnitHandleCooldown(table ctx, table unit)
 		-- Cooldown wakeup. This is the only window where retreat is legal, and tryRetreat keeps
 		-- the target inside the attack box so the next ready ctx.tick can fire without re-approaching.
-		if ctx.tick >= unit.nextActionTick then
+		if unit.nextActionTick == nil or ctx.tick >= unit.nextActionTick then
 			return false
 		end
 		local waitTarget = ctx.resolveMovementTarget(unit)
@@ -473,6 +508,10 @@ script HeadlessCombatActionLogic extends Logic
 		if actionSkill == nil or assignedTargetMissing
 			or (target ~= nil and not target.alive) or decisionDue then
 			actionSkill = ctx.selectAction(unit)
+			if actionSkill == nil then
+				unit.nextDecisionTick = ctx.tick + ctx.decisionIntervalTicks
+				return
+			end
 			target = ctx.selectTarget(unit, actionSkill.targetRule)
 			unit.decisionSkill = actionSkill
 			unit.decisionTargetId = target ~= nil and target.id or ""

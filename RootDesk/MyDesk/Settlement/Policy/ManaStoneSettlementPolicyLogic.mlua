@@ -5,19 +5,17 @@ script ManaStoneSettlementPolicyLogic extends Logic
 		log("DE-ARCH MANA_STONE_SETTLEMENT_POLICY_READY")
 	end
 
+	@ExecSpace("ServerOnly")
 	method table GetExchangeRates()
-		local rule = nil
-		pcall(function()
-			rule = _ResourceEconomyCatalogLogic:GetSettlementJson("MANA_STONE_EXCHANGE_RATES")
-		end)
-		if type(rule) == "table" and type(rule.low_mana_stone) == "number" then
-			return rule
+		-- Settlement rates come only from the validated economy catalog.
+		local rule = _ResourceEconomyCatalogLogic:GetSettlementJson("MANA_STONE_EXCHANGE_RATES")
+		for _, key in ipairs({"low_mana_stone", "mid_mana_stone", "high_mana_stone"}) do
+			local value = type(rule) == "table" and rule[key] or nil
+			if type(value) ~= "number" or value ~= value or value < 1 or value == math.huge or value ~= math.floor(value) then
+				error("DE-DATA MANA_STONE_EXCHANGE_RATES_UNAVAILABLE")
+			end
 		end
-		return {
-			low_mana_stone = 100,
-			mid_mana_stone = 1000,
-			high_mana_stone = 10000
-		}
+		return rule
 	end
 
 	method boolean IsManaStone(string resourceId)

@@ -258,6 +258,7 @@ if (b.find("ScreenRoot/EncounterRoot/Window/Rival3")) b.remove("ScreenRoot/Encou
 if (b.find("ScreenRoot/EncounterRoot/Window/Slash")) b.remove("ScreenRoot/EncounterRoot/Window/Slash");
 
 require('./patch_exploration_journal_ui.cjs').patchJournal(b);
+require('./lib/manual_bag_controls.cjs').addManualBagControls(b);
 b.write("ui/ManualExplorationUI.ui",{lint:true,strict:true,lint_verbose:true,bind:{mlua:"RootDesk/MyDesk/Exploration/UI/ManualExplorationUILogic.mlua",props:{
   ScreenRoot:"ScreenRoot",CloseButton:"ScreenRoot/Window/CloseButton",TitleText:"ScreenRoot/Window/Title",
   ThemeBackdrop:"ScreenRoot/Window/MapPanel/ThemeBackdrop",ThemeBadge:"ScreenRoot/Window/ThemeBadge",ThemeBadgeText:"ScreenRoot/Window/ThemeBadge/Text",
@@ -294,4 +295,6 @@ b.write("ui/ManualExplorationUI.ui",{lint:true,strict:true,lint_verbose:true,bin
 console.log(JSON.stringify({output:"ui/ManualExplorationUI.ui",entities:b.listEntities().length,prefabs:["NodePrefab","EdgePrefab","RivalPrefab"]}));
 
 const { execSync } = require("child_process");
+require("./patch_hidden_boss_altar_ui.cjs").patchAltarUi();
+require("./patch_event_illustrations_ui.cjs").patchEventIllustrationsUi();
 execSync("node tools/msw/generate_priority1_view_bindings.cjs", { stdio: "inherit" });

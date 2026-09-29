@@ -10,4 +10,5 @@ b.text(card+'/Title','',{anchor:'top-center',pos:[0,-36],rect_size:[1000,64],siz
 b.text(card+'/Message','',{pos:[0,0],rect_size:[1000,350],size:28,color:'#493725',alignment:0});
 b.button(card+'/Confirm','확인',{anchor:'bottom-center',pos:[0,32],rect_size:[300,88],font_size:28,image_ruid:R.button,color:'#FFFFFF'});
 for(const part of ['Title','Message','Confirm']) b.patchComponent(card+'/'+part,'MOD.Core.TextGUIRendererComponent',{Font:'Maple',IsRichText:false,IsLocalizationKey:false,Overflow:2});
+require('./patch_readable_button_skins.cjs').apply(b, 'PopupGroup');
 b.write(file);

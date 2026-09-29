@@ -16,6 +16,7 @@ from mlua_test_harness import create_harness
 h = create_harness()
 crud = {"Hydrate", "GetData", "RestorePayload", "ReplaceData", "CreateWorkingCopy"}
 selections = {
+    "ValidationResultLogic": None,
     "MasterDataValueLogic": {"CopyValue", "Count"},
     "FacilityJobApplicationLogic": {"StartLifecycleJob", "FinalizeUnitOfWork", "SnapshotResult", "Result"},
     "PendingJobComponent": crud | {"EnsureLifecycle", "StartLifecycleJob", "HasActiveJobForCharacter"},
@@ -30,8 +31,18 @@ selections = {
     "FacilityTrainingPolicyLogic": {"NormalizeCharacter"},
     "FacilityPromotionCatalogLogic": {"GetPromotionRule"},
     "CharacterDomainLogic": {"NormalizeCharacter", "BackfillCharacter", "BackfillCharacterCoreFields",
-        "BackfillCharacterSkills", "BackfillSlotSkillMastery", "ReconcileSkillSlotUnlocks",
+        "BackfillCharacterSkills", "MigrateRetiredSlotSkills", "BackfillSlotSkillMastery", "ReconcileSkillSlotUnlocks",
         "BackfillCharacterLifecycleFields", "BackfillCharacterPendingLevelUps", "GetUnlockedSkillSlotCount"},
+    "SkillSelectionPolicyLogic": {"MigratePendingLevelUpSkills"},
+    "UniqueSkillEvolutionCatalogLogic": {"EnsureLoaded", "Get", "GetIds", "GetGenerationIds", "GetUnlockedLevel",
+        "GetEquipped", "NormalizeSelection"},
+    "SkillCompatibilityCatalogLogic": None,
+    "MonsterSkillCatalogLogic": {"EnsureLoaded", "ParseSkillIdentity", "Get", "GetIds"},
+    "SkillDefinitionCatalogLogic": {"EnsureLoaded_StageUniqueSkillRow", "EnsureLoaded_ParseSkillRows",
+        "EnsureLoaded_ParseAliasRows", "EnsureLoaded", "ValidateState"},
+    "SkillCatalogCodecLogic": {"DecodeOptionalJsonCell"},
+    "CombatSkillCatalogLogic": {"EnsureLoaded", "SelectUniqueSkillId"},
+    "CharacterGenerationCatalogLogic": {"StableHash"},
     "CharacterProgressionRepositoryLogic": {"EnsureLoaded", "LoadLifecycleFacilityCatalog",
         "GetLifecycleFacility", "GetLifecycleFacilityCount", "GetLifecycleJob", "GetGrowthPolicyCatalog", "GetMaxLevel"},
     "SkillGrowthRuleCatalogLogic": {"EnsureLoaded", "GetMasteryMaxLevel", "GetMaximumSlotCount", "GetUnlockedSlotCount",
@@ -82,6 +93,25 @@ power = skill.ParseSkillPowerScoreData(skill, dataset("SkillPowerScoreData.csv")
 assert power and power.powerScores is not None
 skill.PowerScores = power.powerScores
 skill.IsReady = True
+catalog_data = {
+    "UniqueSkillEvolutionData": dataset("UniqueSkillEvolutionData.csv"),
+    "MonsterSkillData": dataset("MonsterSkillData.csv"),
+    "MonsterFullData": dataset("MonsterFullData.csv"),
+    "SkillCatalogData": dataset("SkillCatalogData.csv"),
+    "SkillAliasData": dataset("SkillAliasData.csv"),
+    "SkillCompatibilityData": dataset("SkillCompatibilityData.csv"),
+    "SkillLegacyPoolData": dataset("SkillLegacyPoolData.csv"),
+}
+g._DataService = lua.table_from({"GetTable": lambda _, name: catalog_data.get(name)})
+unique = g._UniqueSkillEvolutionCatalogLogic
+assert unique.EnsureLoaded(unique)
+monster = g._MonsterSkillCatalogLogic
+monster.IsServer = lambda _: True
+assert monster.EnsureLoaded(monster)
+skill_definition = g._SkillDefinitionCatalogLogic
+assert skill_definition.EnsureLoaded(skill_definition)
+combat = g._CombatSkillCatalogLogic
+assert combat.EnsureLoaded(combat)
 g.starter = lua.table_from(rows("StarterRosterData.csv")[0])
 life = g._CharacterLifecycleCatalogLogic
 for field in ("InjuryOutcomes", "LifecycleRule", "Promotions", "RetirementGrowthRule", "RetirementRewardRules"):
@@ -129,8 +159,8 @@ function fixture(autoState, autoMember)
     end
     pending:Hydrate(_HttpService:JSONEncode(data))
     local rule = _FacilityPromotionCatalogLogic:GetPromotionRule(0)
-    assert(rule ~= nil and rule.goldCost > 0 and rule.durationMs == 0)
-    openingGold, promotionCost = rule.goldCost * 2, rule.goldCost
+    assert(rule ~= nil and rule.goldCost > 0 and rule.durationMs > 0)
+    openingGold, promotionCost, promotionDurationMs = rule.goldCost * 2, rule.goldCost, rule.durationMs
     resources:Hydrate(_HttpService:JSONEncode({schemaVersion = 1, dataVersion = 1, gold = openingGold,
         wallet = {schemaVersion = 1}, appliedOps = {schemaVersion = 1}}))
     inventory:Hydrate(_HttpService:JSONEncode({schemaVersion = 1, dataVersion = 1, items = {}}))
@@ -148,7 +178,8 @@ function expectStart()
     local characterBytes, inventoryBytes = characters.PayloadJson, inventory.PayloadJson
     assert(promote().ok)
     local job = pending:GetData().lifecycle.jobs.JOB_1
-    assert(job.kind == "PROMOTE" and job.state == "READY")
+    assert(job.kind == "PROMOTE" and job.state == "RUNNING", "promotion must wait: " .. tostring(job.state))
+    assert(job.completeAtUtcMs == DateTime.UtcNow.Elapsed + promotionDurationMs)
     assert(resources:GetData().gold == openingGold - promotionCost)
     assert(characters.PayloadJson == characterBytes and inventory.PayloadJson == inventoryBytes)
 end

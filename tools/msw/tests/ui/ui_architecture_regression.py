@@ -104,17 +104,17 @@ class UIArchitectureRegressionTests(unittest.TestCase):
         )
         cls.maintenance_interaction = cls.harness.load_class(
             "ExpeditionMaintenanceInteractionSupportLogic",
-            {"GetRegisteredView", "SupportOpen", "SupportResetSession"},
+            {"Install", "GetContext", "SupportOpen", "SupportResetSession"},
         )
         cls.headquarters = cls.harness.load_class("HeadquartersUILogic", set())
         load_authored_handler(
             cls.harness, "HeadquartersUILogic", "OnHeadquartersRequestResult"
         )
         cls.headquarters_lifecycle = cls.harness.load_class(
-            "HeadquartersLifecycleSupportLogic", {"GetRegisteredView", "SupportResetSession"}
+            "HeadquartersLifecycleSupportLogic", {"Install", "GetContext", "SupportResetSession"}
         )
         cls.headquarters_navigation = cls.harness.load_class(
-            "HeadquartersNavigationSupportLogic", {"RefreshResourceHud"}
+            "HeadquartersNavigationSupportLogic", {"Install", "GetContext", "RefreshResourceHud"}
         )
         cls.codex = cls.harness.load_class(
             "RuleCodexUILogic", {"ResetSession", "CloseContext"}
@@ -162,6 +162,35 @@ class UIArchitectureRegressionTests(unittest.TestCase):
         return self.lua.table_from(
             {"Topic": "REQUEST_RESULT", "Action": action, "PayloadJson": "{}"}
         )
+
+    def _install_maint_context(self, view):
+        # Mirror the facade context: stable handles plus getter/setter closures over one view.
+        self.lua.globals()._test_maint_view = view
+        ctx = self.lua.eval(
+            """
+            (function(view)
+                return {
+                    ScreenRoot = view.ScreenRoot,
+                    StatusText = view.StatusText,
+                    GetTemp = function() return view._T end,
+                    GetBridge = function() return view.Bridge end,
+                    SetBridge = function(value) view.Bridge = value end,
+                    GetCurrentTab = function() return view.CurrentTab end,
+                    SetReturnRoute = function(value) view.ReturnRoute = value end,
+                    SetPendingReleaseVersion = function(value) view.PendingReleaseVersion = value end,
+                    SetPendingCharacterAction = function(value) view.PendingCharacterAction = value end,
+                    GetAvatarSettleTimerId = function() return view.AvatarSettleTimerId end,
+                    SetAvatarSettleTimerId = function(value) view.AvatarSettleTimerId = value end,
+                    GetCharacterAvatar = function() return view.CharacterAvatar end,
+                    BumpSnapshotLoadSerial = function() view.SnapshotLoadSerial = (view.SnapshotLoadSerial or 0) + 1 end,
+                    BumpAvatarApplySerial = function() view.AvatarApplySerial = (view.AvatarApplySerial or 0) + 1 end,
+                    FindCharacter = function() return view.FindCharacter and view:FindCharacter() or nil end,
+                }
+            end)
+            """
+        )(view)
+        support = self.maintenance_interaction
+        support.Install(support, "default", ctx)
 
     def test_maintenance_rejects_previous_visit_load_before_any_handler_side_effect(self):
         view = self.maintenance
@@ -216,7 +245,7 @@ class UIArchitectureRegressionTests(unittest.TestCase):
             """
         )
         support = self.maintenance_interaction
-        support.RegisteredViews = self.lua.table_from({"default": view})
+        self._install_maint_context(view)
 
         support.SupportOpen(support, "default")
         self.assertTrue(view._T.maintenanceLoadQueued)
@@ -233,7 +262,7 @@ class UIArchitectureRegressionTests(unittest.TestCase):
         view.Handlers = self.lua.table_from({"sentinel": "keep"})
         view.AvatarSettleTimerId = 0
         support = self.maintenance_interaction
-        support.RegisteredViews = self.lua.table_from({"default": view})
+        self._install_maint_context(view)
         self.lua.execute(
             "_ExpeditionMaintenanceGridPresenterLogic = { ResetSession = function() end }"
         )
@@ -316,10 +345,18 @@ class UIArchitectureRegressionTests(unittest.TestCase):
                         _HeadquartersUILogic._T.hqReadIds.GetResourceHud == requestId
                 end
             }
+            -- Both supports now read an installed "default" context (GetBridge/GetTemp) instead of a
+            -- passed view; back it by this facade so _T ownership bookkeeping stays shared.
+            __hq_ctx = {
+                GetBridge = function() return _HeadquartersUILogic:GetBridge() end,
+                GetTemp = function() return _HeadquartersUILogic._T end,
+            }
+            _HeadquartersNavigationSupportLogic:Install("default", __hq_ctx)
+            _HeadquartersLifecycleSupportLogic:Install("default", __hq_ctx)
             """
         )
 
-        self.headquarters_navigation.RefreshResourceHud(self.headquarters_navigation, view)
+        self.headquarters_navigation.RefreshResourceHud(self.headquarters_navigation, "default")
 
         request_id = self.lua.globals()._test_last_request_id
         self.assertTrue(request_id.startswith("hq-resource-load-"))
@@ -327,7 +364,6 @@ class UIArchitectureRegressionTests(unittest.TestCase):
         self.assertEqual(view._T.hqReadScreens.GetResourceHud, "HOME")
 
         lifecycle = self.headquarters_lifecycle
-        lifecycle.RegisteredViews = self.lua.table_from({"default": view})
         view.Handlers = self.lua.table_from({"sentinel": "keep"})
         lifecycle.SupportResetSession(lifecycle, "default")
         self.assertIsNone(view._T.hqReadIds.GetResourceHud)
@@ -457,6 +493,7 @@ class UIArchitectureRegressionTests(unittest.TestCase):
                 DisconnectStatusHandlers = function() end,
                 HideTooltip = function() end
             }
+            _BossStatusCardPresenterLogic = { ReleaseBindings = function() _test_boss_card_released = true end }
             """
         )
 
@@ -464,6 +501,7 @@ class UIArchitectureRegressionTests(unittest.TestCase):
 
         self.assertEqual(self.lua.globals()._test_sink_release_calls, 1)
         self.assertIsNone(self.lua.globals()._test_sink_last_handlers)
+        self.assertTrue(self.lua.globals()._test_boss_card_released)
 
 
 if __name__ == "__main__":

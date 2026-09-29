@@ -12,7 +12,7 @@ test("orphan audit ignores tooling copies without hiding authored or sibling pat
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "de-workspace-audit-"));
   try {
     const valid = ["RootDesk/MyDesk/Valid.codeblock", ".builder-work/copy/RootDesk/MyDesk/Copy.codeblock",
-      ".git/copied.codeblock", ".ai-bridge/old/Copy.codeblock"];
+      ".git/copied.codeblock", ".builder-work/old/Copy.codeblock"];
     const invalid = ["Global/Invalid.codeblock", "stray.codeblock", "RootDesk-backup/Invalid.codeblock",
       ".unexpected/Hidden.codeblock", "Assets/.builder-work/Invalid.codeblock"];
     for (const relative of [...valid, ...invalid]) {

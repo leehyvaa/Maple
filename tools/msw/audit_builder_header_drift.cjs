@@ -1,49 +1,43 @@
-// Compares the header list build_dungeon_hidden_boss_data.cjs writes against the
-// header actually shipped in each CSV, so column-dropping drift is visible before the builder runs.
-const fs = require('node:fs');
-const path = require('node:path');
+"use strict";
 
-const ROOT = 'C:/DungeonExplorers';
-const OUT = path.join(ROOT, 'RootDesk/MyDesk/Data/Catalogs');
-const BUILDER = path.join(ROOT, 'tools/msw/builders/build_dungeon_hidden_boss_data.cjs');
+// Check the headers declared by the active content generators, not the retired
+// hidden-boss writer. This does not execute or publish generated content.
+const fs = require("node:fs");
+const path = require("node:path");
 
-const src = fs.readFileSync(BUILDER, 'utf8');
+const root = path.resolve(__dirname, "../..");
+const dataDir = path.join(root, "RootDesk/MyDesk/Data/Catalogs");
+const contentSource = fs.readFileSync(path.join(__dirname, "builders/generate_content_datasets.cjs"), "utf8");
+const skillSource = fs.readFileSync(path.join(__dirname, "builders/generate_monster_skills.cjs"), "utf8");
 const declared = new Map();
-const re = /write\(\s*"([A-Za-z]+)"\s*,\s*\[([^\]]*)\]/g;
-let m;
-while ((m = re.exec(src)) !== null) {
-  const cols = m[2].split(',').map((s) => s.trim().replace(/^"|"$/g, '')).filter(Boolean);
-  declared.set(m[1], cols);
+const contentPattern = /queueCsv\("([A-Za-z]+\.csv)",\s*(\[[^\]]*\])/g;
+let match;
+while ((match = contentPattern.exec(contentSource)) !== null) {
+  declared.set(match[1], JSON.parse(match[2]));
 }
-// Tables written with a pass-through header variable rather than a literal list.
-const passthrough = [];
-const re2 = /write\(\s*"([A-Za-z]+)"\s*,\s*([A-Za-z]+)\.headers/g;
-while ((m = re2.exec(src)) !== null) passthrough.push(m[1]);
-
-function shippedHeader(name) {
-  const p = path.join(OUT, `${name}.csv`);
-  if (!fs.existsSync(p)) return null;
-  const raw = fs.readFileSync(p, 'utf8').replace(/^\uFEFF/, '');
-  return raw.split(/\r?\n/)[0].split(',');
-}
+const skillMatch = skillSource.match(/const headers = (\[[^\]]*\]);/);
+if (skillMatch) declared.set("MonsterSkillData.csv", JSON.parse(skillMatch[1]));
 
 const failures = [];
-console.log('--- literal header lists ---');
-for (const [name, cols] of declared) {
-  const ship = shippedHeader(name);
-  if (ship === null) { failures.push(`${name}:SHIPPED_CSV_MISSING`); console.log(`${name}: shipped CSV missing`); continue; }
-  const missing = ship.filter((c) => !cols.includes(c));
-  const extra = cols.filter((c) => !ship.includes(c));
-  const verdict = missing.length === 0 && extra.length === 0 ? 'OK' : 'DRIFT';
-  if (verdict === 'DRIFT') {
-    failures.push(`${name}:${missing.length ? `WOULD_DROP=[${missing.join(',')}]` : ''}`
-      + `${extra.length ? `WOULD_ADD=[${extra.join(',')}]` : ''}`);
-  }
-  console.log(`${name}: ${verdict}  builder=${cols.length} shipped=${ship.length}`
-    + (missing.length ? `  WOULD_DROP=[${missing.join(',')}]` : '')
-    + (extra.length ? `  WOULD_ADD=[${extra.join(',')}]` : ''));
+// Every queueCsv(...) call site (the function definition excluded) must declare a literal header the
+// parser can read, plus the monster-skill generator's header. A fixed count went stale whenever a
+// content dataset was added (mutation tables, 2026-09-25); deriving it keeps the "no unchecked
+// generator output" guarantee without a number to maintain.
+const callSites = [...contentSource.matchAll(/(^|[^A-Za-z0-9_.])queueCsv\(\s*"/gm)].length;
+const expectedDeclarations = callSites + (skillSource.includes("const headers = [") ? 1 : 0);
+if (callSites === 0 || declared.size !== expectedDeclarations) {
+  failures.push(`GENERATOR_HEADER_DECLARATIONS count=${declared.size} expected=${expectedDeclarations}`);
 }
-console.log('--- header pass-through (safe) ---');
-console.log(passthrough.join(', ') || '(none)');
-console.log(JSON.stringify({ failures }, null, 2));
-if (failures.length > 0) process.exit(1);
+for (const [fileName, headers] of declared) {
+  const target = path.join(dataDir, fileName);
+  if (!fs.existsSync(target)) {
+    failures.push(`${fileName}:SHIPPED_CSV_MISSING`);
+    continue;
+  }
+  const shipped = fs.readFileSync(target, "utf8").replace(/^\uFEFF/, "").split(/\r?\n/, 1)[0].split(",");
+  if (JSON.stringify(shipped) !== JSON.stringify(headers)) {
+    failures.push(`${fileName}:HEADER_DRIFT expected=${headers.join(",")} shipped=${shipped.join(",")}`);
+  }
+}
+console.log(JSON.stringify({ checked: declared.size, failures }, null, 2));
+if (failures.length > 0) process.exitCode = 1;

@@ -25,6 +25,7 @@ class DimensionalSpawnFailureRegression(unittest.TestCase):
         cls.lua = cls.h.lua
         selections = {
             "DimensionalInvasionDomainLogic": None,
+            "HiddenBossAltarDomainLogic": None,
             "ManualExplorationDimensionalBossDomainLogic": None,
             "ManualExplorationNodeDomainLogic": {"SupportHandleDimensionalBossNode", "ResolveNodeBattle"},
             "ManualExplorationSimulationDomainLogic": {"AdvanceUntilStop", "SelectNextSimulationActor",
@@ -50,7 +51,7 @@ class DimensionalSpawnFailureRegression(unittest.TestCase):
             "ManualExplorationBossDomainLogic": {"ResolveDimensionalBossBattle", "ApplyBossDamageFromBattle",
                 "GetPersistentBossHpState", "ApplyPersistentBossHpToEncounter"},
             "ManualRewardSummaryDomainLogic": None,
-            "ManualProgressionCargoSupportLogic": {"CreateRecoveredItems", "MaterializeAutomaticRewards"},
+            "ManualProgressionCargoSupportLogic": {"GetOrderedResourceIds", "CreateRecoveredItems", "MaterializeAutomaticRewards"},
             "DeterministicRandomLogic": {"HashV1"},
         }
         for name, methods in selections.items():
@@ -267,7 +268,7 @@ _ManualExplorationPartyDomainLogic.ExpireRivalIntel=function() end
 _ManualExplorationPartyDomainLogic.ApplyExhaustionIfNeeded=function() end
 _ManualExplorationEncounterDomainLogic={UpdateAlliances=function() end}
 _ManualExplorationNodeFunctionLedgerSupportLogic.SupportClearDeferredNodeFunction=function() end
-_ExplorationResourceDeltaDomainLogic={ExpireMobility=function() end,CaptureReplay=function() return {} end}
+_ExplorationResourceDeltaDomainLogic={ApplyThemeActionResult=function(_,_,r) return r end,ExpireMobility=function() end,CaptureReplay=function() return {} end}
 _ManualExplorationEnvironmentDomainLogic.UpdateDungeonGlobalClocks=function() return {ok=true,timeout=false} end
 _ManualExplorationEnvironmentDomainLogic.UpdateEarthquake=function() end
 _ManualExplorationEnvironmentDomainLogic.UpdateFog=function() end

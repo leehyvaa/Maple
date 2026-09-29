@@ -10,7 +10,7 @@ class ClinicInstantRegression(InjuryFacilityCompletionRegression):
         super().setUp()
         for name, methods in {
             "FacilityJobApplicationLogic": {"ClaimLifecycleJob", "InstantCompleteClinicJob", "ClaimLifecycleJobMode"},
-            "FacilityJobDomainLogic": {"PrepareClinicInstantCompletion", "CountActiveMembers", "ClaimJob_HandleRetire"},
+            "FacilityJobDomainLogic": {"GetMinimumActiveRoster", "PrepareClinicInstantCompletion", "CountActiveMembers", "ClaimJob_HandleRetire"},
             "PendingJobComponent": {"ClaimLifecycleJob"},
             "PendingJobSupportLogic": {"SupportClaimLifecycleJob", "SupportCommitCharacterMap"},
             "CharacterMetaDomainLogic": {"PrepareRetirementSnapshot"},
@@ -57,6 +57,23 @@ class ClinicInstantRegression(InjuryFacilityCompletionRegression):
                 assert(price >= previous and price >= 1000 and price <= 50000)
                 previous = price
             end end
+        """)
+
+    def test_clinic_level_discounts_instant_price(self):
+        self.lua.execute("""
+            local domain = _FacilityJobDomainLogic
+            local maxLevel = _CharacterProgressionRepositoryLogic:GetMaxLevel()
+            local maxPromotion = _CharacterLifecycleCatalogLogic:GetMaxPromotion()
+            local top = {level=maxLevel,promotion=maxPromotion}
+            assert(domain:GetClinicInstantGoldCostForLevel(top, 1) == 50000)
+            assert(domain:GetClinicInstantGoldCostForLevel(top, 10) == 27500, tostring(domain:GetClinicInstantGoldCostForLevel(top, 10)))
+            assert(domain:GetClinicInstantGoldCostForLevel({level=1,promotion=0}, 10) == 600)
+            local previous = math.huge
+            for clinic = 1, 10 do
+                local price = domain:GetClinicInstantGoldCostForLevel(top, clinic)
+                assert(price < previous and price % 100 == 0, tostring(price))
+                previous = price
+            end
         """)
 
     def test_instant_charge_completion_and_retry_are_atomic(self):
@@ -110,9 +127,15 @@ class ClinicInstantRegression(InjuryFacilityCompletionRegression):
             result=domain:ClaimJob_HandleRetire(state,roster,roster.a,{jobId='old'},1000)
             assert(not result.ok and roster.a~=nil)
             roster.d={characterId='d'}
-            state.jobs.old={kind='RETIRE',state='READY',characterId='d',seed=1}
+            -- A reserved retirement must satisfy the current instructor-only
+            -- contract; an obsolete job is correctly canceled before counting.
+            local legacySkillId=_UniqueSkillEvolutionCatalogLogic:GetIds()[1]
+            assert(_UniqueSkillEvolutionCatalogLogic:Get(legacySkillId,1)~=nil)
+            state.jobs.old={kind='RETIRE',state='READY',characterId='d',seed=1,
+                retirementRewardKind='INSTRUCTOR',legacySkillId=legacySkillId}
             result=domain:StartJob(state,roster,'RETIRE','a',1000,'retire-a')
             assert(not result.ok and result.code=='CHARACTER_MIN_ROSTER')
+            assert(state.jobs.old.state=='READY')
         """)
 
     def test_release_never_reduces_owned_roster_below_three(self):

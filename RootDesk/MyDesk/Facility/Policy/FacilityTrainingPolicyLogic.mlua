@@ -29,9 +29,8 @@ script FacilityTrainingPolicyLogic extends Logic
 				math.floor(growthScore / rewardRule.scoreDivisor))
 		elseif rewardRule.payoutMode == "CURRENCY_BUNDLE" then
 			local promotion = math.max(0, character.promotion or 0)
+			-- Materials only; expedition tokens come from the daily reward and operator mail.
 			reward.walletReward = { schemaVersion = 1,
-				expedition_token = math.max(rewardRule.tokenMinimum,
-					math.floor(growthScore / rewardRule.tokenScoreDivisor)),
 				low_ore = math.max(rewardRule.lowOreMinimum, promotion + rewardRule.lowOrePromotionOffset),
 				high_ore = math.max(rewardRule.highOreMinimum, promotion + rewardRule.highOrePromotionOffset),
 				rare_resource = promotion >= rewardRule.rarePromotionThreshold
@@ -44,6 +43,22 @@ script FacilityTrainingPolicyLogic extends Logic
 	method table NormalizeCharacter(table character)
 		-- Preserves the lifecycle API while delegating shared normalization downward.
 		return _CharacterDomainLogic:NormalizeCharacter(character)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveClinicJobRule(string kind, integer clinicLevel)
+		if kind ~= "HEAL_LIGHT" and kind ~= "HEAL_HEAVY" then
+			return nil
+		end
+		local base = _CharacterProgressionRepositoryLogic:GetLifecycleJob(kind)
+		local config = _CharacterProgressionRepositoryLogic:GetLifecycleFacility(clinicLevel)
+		local basisPoints = _CharacterLifecycleCatalogLogic:GetProbabilityScale()
+		if base == nil or config == nil or basisPoints <= 0 then
+			return nil
+		end
+		local duration = math.ceil((base.durationMs * config.clinicDurationBp / basisPoints) / config.clinicRoundMs)
+			* config.clinicRoundMs
+		return { durationMs = duration, costs = { schemaVersion = 1 }, goldCost = 0, refundRate = 0 }
 	end
 
 	@ExecSpace("ServerOnly")

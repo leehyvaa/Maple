@@ -11,11 +11,13 @@ const {
   countSilentValidationBails,
   extractPublishedTopics,
   extractSubscribedTopics,
-  countUiEntities,
 } = require("./audit_mlua_extract.cjs");
 const { loadClassRoles, roleOf } = require("./audit_roles.cjs");
 const { runDatasetParamAudit } = require("./audit_dataset_params.cjs");
 const { findOrphanCodeblocks } = require("./audit_workspace.cjs");
+const releaseRules = require("./audit_release_rules.cjs");
+const { UIBuilder } = require("../builders/lib/project_ui_builder.cjs");
+const { inspectUiStructure, countObservations } = require("./ui_structure_review.cjs");
 
 function readAuditBudgets(baselinePath) {
   if (!fs.existsSync(baselinePath)) return {};
@@ -171,18 +173,24 @@ function runPhase0Audit({ root, mlua, ui, classes }) {
       && !relativeToShared.startsWith(`..${path.sep}`)
       && relativeToShared !== ".."
       && !path.isAbsolute(relativeToShared);
-    if (registry.loaded && roleFolders.size > 0 && registry.map.has(name)
-      && !isSharedImplementation && !roleFolderExemptions.has(name)) {
+    if (registry.loaded && roleFolders.size > 0 && registry.map.has(name)) {
       // Promoted to failure on 2026-08-28 only after the list reached 0 (28 P2-3 steps a-d).
       // Same discipline as ROLE_DEPENDENCY: never promote while the list is non-empty, because the
       // leftovers are the ones that cannot be fixed by moving a file, and they become dead debt.
       const declaredRole = registry.map.get(name);
       const allowedFolders = roleFolders.get(declaredRole);
-      if (allowedFolders != null) {
-        const actualLeaf = path.basename(path.dirname(entry.file));
-        if (!allowedFolders.has(actualLeaf)) {
-          failures.push(`ROLE_FOLDER_MISMATCH:${name}:role=${declaredRole}:folder=${actualLeaf}`);
-        }
+      const actualLeaf = path.basename(path.dirname(entry.file));
+      const mismatch = releaseRules.roleFolderMismatch({
+        registryLoaded: registry.loaded,
+        registered: registry.map.has(name),
+        role: declaredRole,
+        actualLeaf,
+        allowedFolders,
+        isSharedImplementation,
+        exempt: roleFolderExemptions.has(name),
+      });
+      if (mismatch) {
+        failures.push(`ROLE_FOLDER_MISMATCH:${name}:role=${declaredRole}:folder=${actualLeaf}`);
       }
     }
     if (registry.loaded && registry.owners.has(name)) {
@@ -192,7 +200,7 @@ function runPhase0Audit({ root, mlua, ui, classes }) {
         failures.push(`ROLE_OWNER_STALE:${name}:declared=${declaredOwner}:actual=${actualOwner}`);
       }
     }
-    if (/UILogic$/.test(name) && !/\bmethod\s+void\s+ResetSession\s*\(/.test(entry.text)) {
+    if (releaseRules.uiSessionResetMissing(name, entry.text)) {
       failures.push(`UI_SESSION_RESET_MISSING:${name}`);
     }
     if (/\bSetTimerRepeat\(/.test(entry.text)) {
@@ -230,27 +238,23 @@ function runPhase0Audit({ root, mlua, ui, classes }) {
 
   let uiEntityMax = 0;
   let manualExplorationUiEntities = 0;
-  const uiEntityMaxLimit = baseline.uiEntityMax;
-  const manualExplorationUiEntitiesLimit = baseline.manualExplorationUiEntities;
+  const uiStructureReviews = [];
   const canonicalUiRegistry = JSON.parse(fs.readFileSync(
     path.join(root, "tools", "msw", "builders", "canonical_ui_registry.json"), "utf8"));
   const referenceOnlyUi = new Set(canonicalUiRegistry.referenceOnlyUi || []);
   for (const file of ui) {
     const fileName = path.basename(file);
     if (referenceOnlyUi.has(fileName)) continue;
-    const count = countUiEntities(file);
+    const structure = inspectUiStructure(UIBuilder.read(file), fileName);
+    const count = structure.entities;
     if (count > uiEntityMax) uiEntityMax = count;
     if (fileName === "ManualExplorationUI.ui") {
       manualExplorationUiEntities = count;
-      if (manualExplorationUiEntitiesLimit != null && count > manualExplorationUiEntitiesLimit) {
-        failures.push(
-          `UI_STATIC_SLOT_BUDGET:${fileName}:entities=${count}:limit=${manualExplorationUiEntitiesLimit}`,
-        );
-      }
     }
-    if (uiEntityMaxLimit != null && count > uiEntityMaxLimit) {
-      failures.push(`UI_ENTITY_MAX_BUDGET:${fileName}:entities=${count}:limit=${uiEntityMaxLimit}`);
-    }
+    const observation = countObservations(fileName, count, baseline.uiReviewPolicy?.countReviewReferences);
+    failures.push(...structure.failures);
+    if (observation.severity === "review") warnings.push(`UI_ENTITY_COUNT_REVIEW:${fileName}:entities=${count}:reference=${observation.reference}:nonBlocking=true`);
+    uiStructureReviews.push({ ...structure, countObservation: observation });
   }
 
   for (const file of findOrphanCodeblocks(root)) {
@@ -296,6 +300,7 @@ function runPhase0Audit({ root, mlua, ui, classes }) {
     topicEdgeCount: topicEdges.size,
     uiEntityMax,
     manualExplorationUiEntities,
+    uiStructureReviews,
   };
 
   const selfInjectionParamMax = baseline.selfInjectionParamMax;

@@ -69,7 +69,7 @@ The three characters created by account bootstrap remain intact. The tutorial re
 
 The v2 row vocabulary is ordered as item rows `low_mana_stone`, `mid_mana_stone`, `high_mana_stone`, `low_ore`, `high_ore`, `rare_resource`, followed by auxiliary `SUPPLY`. Finalized rows are unique, positive, strictly ordered, and limited to eight. Command-owned mining candidates survive the command-to-advance merge only when the advance result has no candidate; dual candidates fail with `REWARD_SUMMARY_CANDIDATE_COLLISION`.
 
-Settlement materializes schema-v2 recovered resources only through the existing active-run migration lifecycle. Existing settlement cargo is immutable. New cargo uses `settlement-v7-monthly-meso`, applies retained basis points and the winning party's non-stacking personality gold bonus, converts recovered mana stones to meso, then applies the frozen monthly meso multiplier to that combined base amount.
+Settlement materializes schema-v2 recovered resources only through the existing active-run migration lifecycle. Existing settlement cargo is immutable. New cargo uses `settlement-v8-activity-experience`, applies retained basis points and the winning party's non-stacking personality gold bonus, converts recovered mana stones to meso, then applies the frozen monthly meso multiplier to that combined base amount.
 
 장비 공간 부족은 정산 실패 확정이 아니라 `BLOCKED_INVENTORY` 일시 정지다. 사용자가 관리 화면에서 장비를 분해한 뒤 같은 정산을 다시 요청하면 immutable cargo와 기존 settlement ID를 유지한 채 `GRANT_INVENTORY`부터 재개하며, 이미 적용된 단계는 idempotency 영수증으로 중복 지급하지 않는다.
 
@@ -77,13 +77,8 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 
 | 현재 상태 | 입력 / 트리거 | 조건 / 가드 | 처리 / 부수효과 | 다음 상태 |
 |---|---|---|---|---|
-| PRODUCT_HOME | '탐험하기' 버튼 클릭 | 진행 중이거나 미정산인 탐험 없음 (`activeRun == nil` and `job == nil`) | `DISPATCH_OVERVIEW` 확인 후 `OPEN_EXPEDITION_DISPATCH` 라우팅 | DISPATCH (던전 선택) |
-| PRODUCT_HOME | '탐험하기' 버튼 클릭 | 진행 중 또는 미정산 탐험 존재 | `ExplorationEntryUI` 팝업(960×580) 활성화, 던전·소대·진행 요약 표시 | EXPLORATION_ENTRY_POPUP |
-| EXPLORATION_ENTRY_POPUP | '이어하기' 클릭 | 수동 탐험 (`activeRun != nil`) | `OPEN_MANUAL` 내비게이션으로 기존 진행 노드맵 복귀 | MANUAL_DUNGEON |
-| EXPLORATION_ENTRY_POPUP | '이어하기' 클릭 | 자동 탐험 (`job != nil`) | 상태에 따라 `OPEN_AUTO` 또는 `OPEN_AUTO_CLAIM` 내비게이션 | AUTO_REPLAY / AUTO_CLAIM |
-| EXPLORATION_ENTRY_POPUP | '새 탐험' 클릭 | 확인 진행 중 아님 | 기존 수동 run 포기/정산 또는 자동 job 취소/정산 요청, 슬롯 해제 확인 | DISPATCH (던전 선택) |
-| EXPLORATION_ENTRY_POPUP | '탐험 종료' 클릭 | 확인 진행 중 아님 | 기존 탐험 취소/정산 요청 후 "탐험을 취소하고 복귀했습니다." 안내 표시 | PRODUCT_HOME |
-| EXPLORATION_ENTRY_POPUP | 닫기 / ESC / 바깥 클릭 | Phase == READY | 팝업 닫기 및 세션 정리, 본부 메인화면 유지 | PRODUCT_HOME |
+| PRODUCT_HOME | '탐험하기' 버튼 클릭 | 슬롯에 남은 세션 탐험 없음 (`activeRun == nil` and `job == nil`) | `DISPATCH_OVERVIEW` 확인 후 `OPEN_DUNGEON_EXPEDITION` 라우팅 | DISPATCH (던전 선택) |
+| PRODUCT_HOME | '탐험하기' 버튼 클릭 | 슬롯에 남은 세션 탐험 존재 | 자동 정리(대기 replay ACK / 완료 claim / 수동 `ABANDON_RUN` / 자동 ACK·CANCEL), 접속 종료 폐기 판이면 `DISCONNECT_ABANDON` 안내 세션당 1회 후 던전 선택 이동 | DISPATCH (던전 선택) |
 
 ## Skill Loadout Flow
 
@@ -161,8 +156,8 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
-| HOME | 진입 후 0.35초 | 현재 소유권이 PRODUCT_HOME이며 HOME 섹션 | 탐험 개요·기본 배경·외형 사전 준비, 응답으로 우측 정규 소대 진행 카드 갱신 | HOME 유지 |
-| HOME | 진행 카드 이어하기/정산 | 정규 소대의 수동 run 또는 자동 job 존재 | OPEN_MANUAL / OPEN_AUTO / OPEN_AUTO_CLAIM으로 직접 이동; 별도 SQUADS 화면 없음 | 해당 탐험 진행/정산 화면 |
+| HOME | 진입 후 0.35초 | 현재 소유권이 PRODUCT_HOME이며 HOME 섹션 | 탐험 개요·기본 배경·외형 사전 준비 (진행 이어하기 카드·`진행중` 배지 없음) | HOME 유지 |
+| HOME | '탐험하기' 클릭 | 슬롯에 남은 세션 탐험 존재 | 자동 정리 후 던전 선택으로 이동; 별도 SQUADS 화면 없음 | 던전 선택 |
 | 개요/대원 조회 | 화면 진입 또는 단계 전환 | 같은 scope·domain stamp·요청 시작 후 5초 미만 | 캐시 응답을 현재 요청 ID로 전달 | 해당 화면의 데이터 준비 완료 |
 | 같은 범위 조회 중 | 새 방문 요청 | 같은 캐시 세대·5초 미만 | 진행 중 조회에 합류; 각 ID로 결과 전달 | 응답 대기 |
 | 캐시 보유 | 도메인 변경·명시적 무효화·월드 종료 | 항상 | 캐시 폐기; 이전 세대 응답의 재저장 차단 | 다음 요청에서 재조회 |
@@ -177,20 +172,22 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 
 자동 파견 화면은 서버 `GetAuto` 조회 중 새 파견을 비활성화한다. 현재 소대가 `NONE`이면 새 파견을 허용하고, live 작업은 RUNNING/CLAIMABLE 모두 저장된 공용 노드맵으로 복귀한다. 기존 비-live CLAIMABLE은 결과 받기를 표시한다. 파견 실패나 `AUTO_JOB_ACTIVE` 응답 뒤에도 상태를 다시 조회해 기존 작업으로 복귀한다. UI 표시 변경만으로 서버 작업을 삭제하거나 새 작업으로 덮어쓰지 않는다.
 
-## Hidden Boss Seal
+## Hidden Boss Altar
+
+제단은 소환 예약 시점부터 던전 종료까지 소모된 상태입니다. 다른 소대를 포함해 다시 올라가도 선택창·알림을 열지 않으며, 제단 사용 버튼도 표시하지 않습니다. 몬스터를 처치해도 재소환할 수 없습니다.
 
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
-| `SEALED (0/2)` | 던전 전용 A 또는 B 이벤트가 이벤트 노드에서 선정됨 | 해당 trigger ID가 아직 전역 미발동 | Run의 `triggerIds`/`triggerEvents`에 종류별 1회 기록, 모든 소대에 던전별 알림 key 게시 | `SEALED (1/2)` |
-| `SEALED (1/2)` | 남은 종류의 이벤트가 선정됨 | A와 B가 모두 참, 히든 보스 미처치 | `DungeonHiddenBossPoolData`에서 `{ monsterId, mobility }` 동결, 스폰 노드에 오버레이 배치, 광역 혼란 적용 및 이동 액터 활성화 | `AWAKENED` |
+| `SEALED` | 제단에서 꽃 또는 결정 선택 | 제단 위치, 꽃 1개 또는 결정 5개, 미소환 | 제물 소모, 전역 포효 알림, `summonDueTick=elapsedTicks+15` 저장 | `SUMMONING` |
+| `SUMMONING` | 던전 전역 틱 진행 | 예정 틱 도달 | 같은 제단에서 몬스터 활성화, 섬광, 남아 있는 소대와 기존 조우 처리 | `AWAKENED` |
 | `AWAKENED` | 행동 게이지 충전 완료 (100) | 비전투 상태, 잔여 HP > 0 | 인접 활성 원정대 감지 시 100% 추격 이동, 부재 시 무작위 순찰 이동 (`graph.hiddenBossNodeId` 갱신) | `AWAKENED` |
-| `AWAKENED` | 보스가 원정대 노드로 이동하거나, 원정대가 보스 노드로 진입 | 다른 소대가 교전 중이지 않음; 이동 충돌은 해당 파티의 기존 노드 전투·조우를 덮어쓰지 않음 | 같은 `pendingNodeBattle`·`battleKey` 생성. 플레이어는 `REPLAY` 대기, NPC는 공통 자동 전투 결과 적용. 드롭은 전용 `HIDDEN` context와 해당 몬스터의 `BASE` context를 함께 굴린다 | `ENGAGED` |
+| `AWAKENED` | 보스가 원정대 노드로 이동하거나, 원정대가 보스 노드로 진입 | 구형 Run은 다른 소대가 교전 중이면 거절. 신규 `SHARED_INCREMENTAL_V1`은 빈 슬롯이 있으면 같은 전투에 합류하고, 기존 노드 전투·조우는 덮어쓰지 않음 | 신규 Run은 `TryJoin`으로 슬롯을 배정하고 증분 전투에 유닛을 추가한다. 구형 Run은 `pendingNodeBattle`을 만든다. 드롭은 `HIDDEN`과 `BASE`를 함께 남긴다 | `ENGAGED` |
 | `ENGAGED` | 전투 패배 / 도주 | Run 미종료 | 보스 잔여 HP 보존, `FAILED` 기록 후 다시 틱마다 게이지 충전 및 노드 순찰/추격 재개 | `FAILED` |
 | `FAILED` | 행동 게이지 충전 및 이동 처리 | 잔여 HP > 0 | 인접 원정대 추격 또는 순찰 이동을 지속 | `AWAKENED` |
 | `ENGAGED` | 전투 승리 | battle key 미처리 | 히든 드롭 원본 기록, 전역 처치 기록, 보스 이동 액터 영구 비활성화 | `DEFEATED` |
 | `ENGAGED` | 이동 충돌의 전투 처리 오류 | HP 입력·결과 적용 등에서 명시적 오류 반환 | 기존 오류 코드를 상위 시뮬레이션에 전달하고 현재 진행을 중단. 미해결 `pendingNodeBattle`을 성공으로 소비하지 않음 | 오류 반환 |
 
-A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되므로 플레이어와 다른 원정대의 발동이 합산됩니다. 이벤트 노드 자체는 재사용 가능하지만 발동된 A/B 이벤트는 이후 확률표에서 제거됩니다. 히든 보스는 고정 노드에 머무르지 않고 전용 기동력에 따라 노드 간을 순찰하며 인접한 원정대를 적극적으로 추격합니다.
+제단 상태는 던전 Run 전체가 공유합니다. A/B 이벤트는 폐기했습니다. 소환 중에는 누구도 추가 제물을 바칠 수 없고 이동은 가능합니다. 출현 후에는 기존 기동력 기반 순찰·추격을 유지합니다.
 
 ## Notice Popup Queue
 
@@ -211,7 +208,7 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
 | `STANDARD` | 테마 채집 이벤트(`evt_luminous_bloom_*`)에서 [채집한다] 선택 | 보스 생존 (`bossDefeated == false`), 보스 미강화 (`bossTier == "STANDARD"`) | `bossTier = "EMPOWERED"`, 최대 HP ×1.5 및 잔여 HP 비례 스케일링, 공격력/마력 ×1.5, 전역 포효 알림 게시(클라이언트는 `runId`/`turn`/`localeKey` 소비 키로 1회 표시), 희귀 재료 지급 | `EMPOWERED` |
-| `EMPOWERED` | 보스전 승리 | `bossTier == "EMPOWERED"` | `empoweredBossDefeated = true` 기록, 정산 시 자원 배율 1.25배 및 부록 12 경험치 적용 | `DEFEATED` |
+| `EMPOWERED` | 보스전 승리 | `bossTier == "EMPOWERED"` | `empoweredBossDefeated = true` 기록, 자원 배율 1.25배 및 부록 12 보스 경험치 누적, 탈출 시 보존율 적용 | `DEFEATED` |
 | `STANDARD` / `DEFEATED` | 채집 이벤트 노드 진입 | 보스 사망 또는 이미 강화됨 | 이벤트 추첨 후보에서 원샷 제외 | `STANDARD` / `DEFEATED` |
 
 ## Manual Combat Preparation
@@ -326,7 +323,7 @@ A/B 진행도는 소대별 상태가 아니라 하나의 던전 Run에 공유되
 | 결산 ACK 타임아웃 | 늦은 성공 ACK | 재시도 전의 동일 요청 ID | 정상 완료 콜백·복귀 실행, 타이머 정리 | 결산 확인 완료 |
 | pendingSettlement 표시 중 | Stage 1 다음 / Stage 2 확인 | ACK 성공 | active flow를 비운 뒤 명시된 `returnAction`으로 Navigate. League 진입 재개는 `OPEN_LEAGUE_ENTRY`; 경기 직후 정산은 성장 큐가 후속 route를 소유 | League entry 또는 성장 큐 목적지 |
 | `REGULAR` 라운드 30 종료 | 라운드 해소 | 최종 순위 3~8위이고 승격 경로 있는 등급 | 3경기 플레이오프 대진 생성 | `PLAYOFF` |
-| `REGULAR` 라운드 30 종료 | 라운드 해소 | 1~2위 / 9~10위 / 11~12위 | 승격·잔류·강등 결과 확정 (BRONZE 11~12위는 잔류) | `COMPLETE` |
+| `REGULAR` 라운드 30 종료 | 라운드 해소 | 1~2위 / 9위 / 10~12위 | 승격·잔류·강등 결과 확정 (BRONZE 10~12위는 잔류) | `COMPLETE` |
 | `PLAYOFF` | 3경기 모두 해소 | — | 합산 성과 1위 1팀만 승격으로 확정 | `COMPLETE` |
 | `COMPLETE` | 다음 `GetSnapshot` / `GetEntryOptions` / `BeginMatch` | 활성 pendingSettlement 없음 | 시즌 기록에 push 후 `outcome.nextTierId` 등급으로 다음 시즌 생성 | 새 시즌 `REGULAR` 라운드 1 |
 | 새 시즌을 만든 `BeginMatch` | 이후 phase·roster·tier·dungeon 검증 실패 | `EnsureSeason.mutated == true` | 후속 조기 반환 전에 `domains.league:Store(data)`로 새 시즌과 마크 reconciliation을 보존하고 `DE-LEAGUE ENSURE_STORED_BEFORE_FAILURE` 기록 | 새 시즌 `REGULAR` 라운드 1 |
@@ -466,7 +463,7 @@ The account RPC queue admits at most 16 waiting requests, captures engine caller
 
 ### 차원 침략 상태
 
-`invasionActive=false → true`는 런당 1% 초반 판정으로 한 번 발생합니다. `erodedNodes[nodeId]=침식틱`은 해제되지 않으며 30틱 후 인접 노드로 전파됩니다. 보스는 `active → ENGAGED → DEFEATED/FAILED`로 전이하고, DEFEATED여도 invasionActive와 확산은 유지됩니다. 침식 노드의 일반·긴급·게이트 탈출 명령은 INVASION_ESCAPE_BLOCKED로 거절합니다. 해당 지점에서 실패로 종료되면 invasionCargoLost=true, retainedRewardBp=0을 고정합니다. 창고 교환 도메인은 파편 부족 시 무변경, 성공 시 100:1 변경과 operation receipt를 함께 처리하며 재요청은 무변경 성공입니다. 교환 요청은 Character bridge의 소유권·rate 정책을 거치고, 저장 실패 시 두 잔액과 receipt를 함께 복구합니다. 중복 요청은 자원을 다시 차감하지 않고 현재 dataVersion으로 응답합니다. 보스 경험치의 DIMENSIONAL 티어는 처치 소대 ID가 일치할 때만 적용하며, 다른 소대의 처치는 자신의 일반 보스 경험치를 승격하지 않습니다.
+`invasionActive=false → true`는 런당 1% 초반 판정으로 한 번 발생합니다. `erodedNodes[nodeId]=침식틱`은 해제되지 않으며 30틱 후 인접 노드로 전파됩니다. 보스는 `active → ENGAGED → DEFEATED/FAILED`로 전이하고, DEFEATED여도 invasionActive와 확산은 유지됩니다. 침식 노드의 일반·긴급·게이트 탈출 명령은 INVASION_ESCAPE_BLOCKED로 거절합니다. 해당 지점에서 실패로 종료되면 invasionCargoLost=true, retainedRewardBp=0을 고정합니다. 창고 교환 도메인은 파편 부족 시 무변경, 성공 시 100:1 변경과 operation receipt를 함께 처리하며 재요청은 무변경 성공입니다. 교환 요청은 Character bridge의 소유권·rate 정책을 거치고, 저장 실패 시 두 잔액과 receipt를 함께 복구합니다. 중복 요청은 자원을 다시 차감하지 않고 현재 dataVersion으로 응답합니다. 신규 Run의 차원 보스 경험치는 공유 영수증의 자격 파티에 적립합니다. 막타 소대 ID는 조건이 아닙니다. 결정은 총 1개를 최대잔여법으로 나누고, 이미 진행 중인 침식은 처치 후에도 계속됩니다.
 
 수동 게이지 대기·시뮬레이션 중 차원 침략자 보스와 교전하면 `HasPendingPlayerBattle`이 `REPLAY` 정지점을 우선합니다. 전투가 열린 뒤에는 대기 중 이동을 실행하거나 추가 틱을 진행하지 않습니다.
 
@@ -485,7 +482,7 @@ The account RPC queue admits at most 16 waiting requests, captures engine caller
 | 최종 확인 | 두 번째 확인 | InheritEngraving PENDING (기존 화면 요청 세션) |
 | PENDING | 성공 | 새 Inventory 스냅샷·대상 선택 |
 | PENDING | 비용 부족/저장 실패 | 장비·메소 보존, 오류 안내 |
-| 패키지 미구매 | 신뢰된 결제 영수증 저장 성공 | 결정 170 지급 + 무기 미수령 권한 |
+| 패키지 미구매 | 판매 활성 시 유료 차원결정 결제·구매 기록 저장 성공 | 유료분 차감 + 무기 미수령 권한(현재 판매 중지) |
 | 무기 미수령 | 선택 후 두 번 확인 | ClaimStarterWeapon 대기 |
 | 수령 대기 | 창고 부족/저장 실패 | 미수령 권한 유지 |
 | 수령 대기 | 저장 성공 | 무기 1개 지급 + 영구 수령 완료 |
@@ -503,7 +500,7 @@ The account RPC queue admits at most 16 waiting requests, captures engine caller
 
 ### 치료소·스카우트 시설 분리 (2026-09-14)
 
-시설 관리 탭은 치료소로 대체한다. 치료소는 5개 고정 슬롯을 제공하며 빈 슬롯의 + → 대원 목록 → 선택 → 무료 등록·치료 시간 확인 → 확인 순서로 중상 치료를 등록한다. 슬롯별 치료 상태·남은 시간·완료 수령·취소를 제공하며 서버도 동시 5명과 중복 대원·슬롯 점유를 검증한다. 스카우트 확률·잠재력 구간·성장 선호는 스카우트 탭에 표시한다. 스카우트·치료소 각각 우측 하단 업그레이드 버튼을 제공하고 팝업에서 레벨과 보유/필요 재료 및 시설 포인트(Lv5→6부터)를 확인한 뒤 강화한다. 광석·희귀 자원은 창고 > 재료에 표시한다. 마나석 3종은 탐험 정산 시 메소로 환산하므로 창고에 표시하지 않으며, 기존 지갑 보유량은 로드 마이그레이션에서 보상 없이 0으로 정리한다. 승급 가속권 사용·판매와 시설 화면의 교관 해제를 제거한다. 승급 인장·초월 핵은 신규 지급·천장 보정·시설 표시를 폐지하고 과거 저장 필드만 호환용으로 보존한다. 승급은 메소와 던전 파밍 재료(MAT_*_ESSENCE 계열)를 사용한다.
+시설 관리 탭은 치료소로 대체한다. 치료소는 5개 고정 슬롯을 제공하며 빈 슬롯의 + → 대원 목록 → 선택 → 무료 등록·치료 시간 확인 → 확인 순서로 중상 치료를 등록한다. 슬롯별 치료 상태·남은 시간·완료 수령·취소를 제공하며 서버도 동시 5명과 중복 대원·슬롯 점유를 검증한다. 스카우트 확률·잠재력 구간·성장 선호는 스카우트 탭에 표시한다. 스카우트·치료소 각각 우측 하단 업그레이드 버튼을 제공하고 팝업에서 레벨과 보유/필요 재료 및 시설 포인트(Lv5→6부터)를 확인한 뒤 강화한다. 광석·희귀 자원은 창고 > 재료에 표시한다. 마나석 3종은 탐험 정산 시 메소로 환산하므로 창고에 표시하지 않으며, 기존 지갑 보유량은 로드 마이그레이션에서 보상 없이 0으로 정리한다. 승급은 1~4차 각각 3·6·9·12시간 대기하며(승급 중 대원은 정비·탐험대원 선택 화면에 '승급중'으로 표시), 승급 즉시완료권(원정대 토큰 상점 200토큰, 차원결정 상점 1개)으로 진행 중인 승급을 즉시 완료한다. 시설 화면의 교관 해제는 제거한다. 승급 인장·초월 핵은 신규 지급·천장 보정·시설 표시를 폐지하고 과거 저장 필드만 호환용으로 보존한다. 승급은 메소와 던전 파밍 재료(MAT_*_ESSENCE 계열)를 사용한다.
 
 ### 치료 슬롯 및 시설 팝업 전이
 
@@ -525,17 +522,23 @@ Maker 침략 예약은 `미예약 → invasion → Resources.nextExplorationInva
 
 | 현재 상태 | 요청/사건 | 결과 |
 |---|---|---|
-| 수동 전투 실행 | 서버 계산 및 저장 성공 | 피해·보상 확정 + pendingBattle 기록 후 재생 |
-| 미확인 전투 | 종료·재접속 | 같은 battleId와 기록을 처음부터 재생 |
+| Stage3 수동 전투 실행 | 서버 계산 및 메모리 반영 성공 | 피해·가방·pendingBattle·replay를 현재 Player Entity RAM에 함께 반영 후 재생. 일반 진행 저장 0. terminal 정산만 durable 경계 사용 |
+| legacy 수동 미확인 전투 | 일반 재접속 | 저장된 같은 battleId와 기록을 처음부터 재생 |
+| Stage3 ACTIVE 탐험 | 접속 종료 / 새 Player Entity 로그인 | terminal이면 exact settlement draft를 먼저 보존·정산하고, 그 외 ACTIVE는 미정산 보상 0·입장비 미환불로 작은 헤더/잠금을 정리. 같은 판 진행은 복원하지 않음 |
 | 수동 미확인 전투 | 다른 행동·정산·취소 | BATTLE_REPLAY_PENDING, 상태 유지 |
 | 미확인 전투 | ACK_BATTLE_REPLAY / AUTO_ACK_REPLAY | 일치 ID만 확인 처리, 피해·보상 재적용 없음 |
-| RUNNING 자동 작업 | AUTO_STEP | 다음 행동 계산·획득 보상 가방 적립·체크포인트 저장 후 공개, 미확인 전투가 있으면 대기 |
+| RUNNING 자동 작업 | AUTO_STEP | 서버 메모리의 다음 행동·가방·버전을 함께 반영 후 공개, 미확인 전투가 있으면 대기 |
+| Stage3 변경된 진행 | 30초 타이머 / 다른 계정 업무 저장 | Ephemeral 진행 본문을 포함하지 않음. ActiveRun/PendingJobs 작은 헤더가 dirty가 아니면 탐험 관련 write 0 |
+| legacy/J2 변경된 진행 | 30초 타이머 / 다른 계정 업무 저장 | 기존 checkpoint 선저장 → owner 참조 확인 → 이전 참조 차집합 정리 |
+| Stage3 탐험 중 | 서버 메모리 소실 후 재접속 | 진행 복구·재시뮬레이션 금지. ACTIVE 표식은 0보상·미환불 종료; durable terminal/settlement만 정산 복구 |
+| legacy/J2 탐험 중 | 서버 비정상 종료 | 마지막 성공 체크포인트의 같은 던전·난수 상태로 복원 |
 | RUNNING 일반 자동 작업 | 마지막 허용 step 완료 또는 이미 단계 상한에 도달한 저장본의 AUTO_STEP | 추가 시뮬레이션 없이 finished를 확정. 남은 replay는 모두 확인하며, checkpoint·owner commit 성공 후 미확인 전투가 없을 때만 CLAIMABLE. hard/no-progress 실패는 종료 성공으로 바꾸지 않음 |
 | 미정산 구버전 live 작업 | AUTO_LOAD / 첫 명령 | 저장된 획득 근거와 가방 영수증으로 미뤄진 아이템 보충, 저장 실패 시 원본 유지. 저장 성공 뒤 같은 가방 공개, 과거 확정 약탈 계획 재작성 없음 |
-| RUNNING 자동 작업 | AUTO_TAKEOVER | 다른 수동 Run이 없고 미확인 전투도 없으면 즉시 인계, 전투 중이면 예약 저장 후 모든 재생 확인 뒤 미종료 탐험 인계 |
-| 자동→수동 인계 | commit 성공 | PendingJobs 제거·ActiveRun·Characters 잠금을 원자 변경. 리그는 League의 AUTO→MANUAL까지 함께 저장 |
-| 자동→수동 인계 응답 유실 | AUTO_LOAD | 같은 ID·소대·소유자의 transferredFromAuto ActiveRun으로 복구 |
-| RUNNING 자동 작업 | 화면 이탈·접속 종료 | 마지막 저장 지점에서 대기 |
+| Stage3 RUNNING 자동 작업 | AUTO_TAKEOVER | 다른 수동 Run이 없으면 같은 접속 RAM에 전환 의사 예약. 미확인 전투가 있으면 ACK까지 대기하되 예약 자체 저장 0 |
+| Stage3 자동→수동 인계 | ACK 후 미종료 + commit 성공 | current RAM → detached manual draft → PendingJobs 작은 auto 헤더 제거 + ActiveRun 작은 manual 헤더 + Characters 제한을 1 원자 경계로 확정 → 성공 후 RAM publish. 전체 session write 0 |
+| Stage3 자동→수동 인계 응답 유실 | 같은 접속 재요청/AUTO_LOAD | 이미 commit된 ActiveRun과 같은 Entity RAM으로 중복 지급·재차감 없이 응답. 재접속 후 takeover/resume은 지원하지 않음 |
+| Stage3 RUNNING 자동 작업 | 화면 이탈 | 같은 서버 접속이 유지되는 동안 현재 RAM에서 대기 |
+| Stage3 RUNNING 자동 작업 | 접속 종료 | UserLeaveEvent terminal fence 후 ACTIVE는 0보상·미환불 종료. progress checkpoint 저장 없음 |
 | 탐험 종료·모든 전투 확인 | ClaimAuto | 저장된 가방에 수동과 같은 보존율 적용·계정 지급, 전투 재시뮬레이션·아이템 재추첨 없음 |
 | 종료된 자동 탐험·전환 예약 | 마지막 전투 ACK | 수동 Run을 새로 만들지 않고 CLAIMABLE 정산으로 진행 |
 | 자동 UI 요청 대기 | 수동 전환 클릭 | DeferredTakeover 보존, 현재 요청 종료 후 전송 |
@@ -544,7 +547,7 @@ Maker 침략 예약은 `미예약 → invasion → Resources.nextExplorationInva
 | 자동 복구 한도 소진 | 추가 실패 | 오류 표시 후 대기, 화면 재진입으로 재조회 |
 | 수동 ACK 실패·BATTLE_REPLAY_PENDING | ManualRunDetail | 저장된 미확인 전투 우선 재생. 상세 조회 실패는 자동 반복하지 않음 |
 
-live 작업도 R1 탐험 진입 팝업의 CancelAuto 요청으로 종료할 수 있다. 미정산 작업을 제거해 소대 슬롯을 해제하고, 저장 성공 후 체크포인트·세션 캐시를 정리한다. live 작업의 시작 에너지는 환불하지 않는다. SETTLEMENT는 기존 정산 확인 경로로 종료한다.
+Stage3 live 작업도 R1 탐험 진입 팝업의 CancelAuto 요청으로 종료할 수 있다. 미정산 Ephemeral 작업은 작은 PendingJobs 헤더와 RAM을 정리해 소대 슬롯을 해제하고 시작 에너지는 환불하지 않는다. 별도 진행 checkpoint가 없으므로 checkpoint 삭제를 만들지 않는다. legacy live는 기존 checkpoint 정리를 유지하고, SETTLEMENT는 두 형식 모두 기존 정산 확인 경로로 종료한다.
 
 ### 창고 카드 준비·P/M 설명 표시 (2026-09-14)
 
@@ -600,7 +603,7 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 ### 문의 CASE 내보내기 (2026-09-21)
 
-운영 문의함의 **통합 기록 내보내기**는 공식 HttpService로 Discord **로그 채널**에만 조각을 전송한다. Windows 로그인 시 자동 실행되는 PC 봇이 이를 읽어 루트 `SupportExports/MAKER/` 또는 `SupportExports/PUBLISHED/`에 문의·유저 기록·서버 근거·원본 JSON을 포함한 HTML 하나를 저장한다. ID를 비우면 접수 당시 자료만 사용하고, 입력하면 기존 현재 계정/관련 기록 심화 조회를 사용한다. 최대 1,200,000바이트이며 누락/충돌 자료는 완성 파일로 저장하지 않는다. 게임의 SENT는 Discord 수신 확인이고 PC 저장은 도우미의 SAVED로 구분한다. Cloudflare와 MSW 엔진 전체 로그는 사용하지 않는다. 봇 권한·게시 환경 설정과 검증 범위는 `Docs/Operations/Support_Inquiries.md`를 따른다.
+운영 문의함의 **이 문의 로그 다운로드**는 공식 HttpService와 기존 LiveOps HTTPS 설정으로 Oracle 수집기의 `/ingest`에 전송한다. 수집기는 분석 자료와 분리된 `support.sqlite`에 export ID 단위로 원자 저장하며 동일 재시도는 멱등 처리하고 충돌은 거절한다. `tools/msw/liveops/StartSupportExports.cmd`가 인증된 목록·파일 API에서 새 자료를 내려받아 루트 `SupportExports/MAKER/` 또는 `SupportExports/PUBLISHED/`에 원본 JSON과 HTML을 저장한다. ID를 비우면 접수 당시 자료만 사용하고, 입력하면 기존 현재 계정/관련 기록 심화 조회를 사용한다. 최대 1,200,000바이트이며 길이·체크섬·SHA-256·스키마 검증 전에는 저장 완료나 PC 커서를 전진시키지 않는다. 게임의 STORED는 Oracle 커밋 및 선택 문의의 5분 유효 링크 발급 완료다. 표시된 주소를 브라우저에 붙여넣어 해당 문의의 HTML/JSON을 받으며 프로젝트·Python·CMD가 필요하지 않다. 만료 후 다시 요청하며 PC 저장 여부는 브라우저 다운로드 목록에서 확인한다. tools/msw/liveops/StartSupportExports.cmd는 이미 내보낸 자료의 선택적 일괄 보관 도구다. Discord에는 문의 알림만 보내며 MSW 엔진 전체 로그는 사용하지 않는다.
 
 SUPPORT_INBOX의 문의 선택 → 선택 ID/구매 ID 입력 → CASE 생성 → 페이지 조회 → 돌아가기. 생성은 SUPPORT_READ+ACCOUNT_READ와 감사 성공 후 진행한다. 페이지 토큰은 문의/세션에 묶이고 5분 후 CASE_EXPIRED가 된다. 선택 변경·세션 종료·권한 거부 때 UI 자료를 지운다. READ 실패나 자료 없음은 지급 없음 상태가 아니다. 게임 계정의 정산 상태를 전이시키지 않는다.
 
@@ -625,25 +628,46 @@ SUPPORT_INBOX의 문의 선택 → 선택 ID/구매 ID 입력 → CASE 생성 �
 
 ### 문의 직접 알림 (2026-09-21)
 
-문의 안내 버전 7은 통합 동의 후 게임 기록 자동 첨부와 운영자 Discord 전송과 통합 내보내기 시 PC 보관·별도 사본 삭제를 알린다. 기존 버전 5·6 문의의 알림 재시도도 계속 지원한다. 새 문의는 MSW 저장본의 discord 필드에 PENDING/SENDING/SENT/RETRY/BLOCKED 및 시도 횟수를 보존한다. SupportDiscordStorageLogic이 서버 전용 `config.webhook`으로 **알림 채널**에 문의 내용만 발송하며(진단 로그 제외), 기존 수집기의 장애 집계 알림과 구분한다. 과거 문의는 소급 전송하지 않는다. 외부 수집기는 문의 알림에 필수가 아니다. 한도·재시도·Maker/게시 설정은 Docs/Operations/Support_Inquiries.md의 직접 전송 절을 따른다.
+문의 안내 버전 7은 통합 동의 후 게임 기록 자동 첨부, 운영자 Discord 알림, 통합 기록의 개발자 관리 서버 보관을 알린다. 기존 버전 5·6 문의의 알림 재시도도 계속 지원한다. 새 문의는 MSW 저장본의 discord 필드에 PENDING/SENDING/SENT/RETRY/BLOCKED 및 시도 횟수를 보존한다. SupportDiscordStorageLogic이 서버 전용 `config.webhook`으로 **알림 채널**에 문의 내용만 발송하며 진단 로그는 포함하지 않는다. 통합 기록은 운영자가 명시적으로 내보낼 때 Oracle로 전송한다. 과거 문의 알림은 소급 전송하지 않는다.
 
-Discord 채널 분리: `config.webhook`은 문의 알림용, `config.exportWebhook`은 통합 기록 내보내기용이다. 내보내기는 로그 웹훅이 없으면 실패하며 알림 웹훅으로 대체하지 않는다. PC 수신기는 `DE_DISCORD_EXPORT_WEBHOOK_URL`의 로그 채널만 읽는다. 두 설정은 Maker/게시 저장소에 각각 등록한다.
+경로 분리: `DE_SUPPORT_DISCORD_PRIVATE_V1/config.webhook`은 문의 알림 전용이다. 통합 기록은 `DE_LIVEOPS_TRANSPORT_PRIVATE_V1/config`으로 Oracle 수집기에 보내며 Discord 웹훅으로 대체하지 않는다. 다운로드는 수집·분석 토큰과 다른 PC 전용 `DE_SUPPORT_DOWNLOAD_TOKEN`을 사용한다. Maker와 게시 환경의 LiveOps 설정은 각각 등록한다.
 
 문의하기(`SUPPORT`)는 임무 패널과 같은 M 팝업으로 홈을 유지하고, 닫을 때 홈을 다시 페이드인하지 않는다. 운영탭(`OPERATIONS_ADMIN`)은 창고와 같은 L 화면·전체 배경·상단 제목·좌상단 뒤로가기를 사용하며 바깥 클릭으로 닫지 않는다. 서버 권한 조회와 레이아웃 준비가 끝난 뒤 운영 화면 페이드를 시작한다. 두 화면의 종료 중 루트 표시 상태는 공통 전환기가 소유한다.
 
-2026-09-29 드롭 구현: `MonsterDropData` 781행 중 스킬북 152행(BASE 102/HIDDEN 30/DIMENSIONAL 20), 서로 다른 147종이다. 신규 45종은 기본 2%·1권이고 히든 RARE는 하급 이상, EPIC은 중급 이상으로 기존 던전 제한을 유지한다. 차원 책은 출처 던전 등급 이상이며 BASE+DIMENSIONAL 정산을 유지한다. 차원 기존 대표 4종은 보유/카탈로그 호환용으로 남기고 활성 드롭에서 제외했다. HIDDEN 30행 중 5행은 기존 미사용 소스 보존 행이다. 최종 확률은 기여도·히든 배율·보존 규칙을 따른다. 상세·검증 한계: `Docs/plan/Boss_Skill_Expansion_20260929.md`.
+현재 `MonsterDropData`는 515행이다. 일반·정예 BASE 스킬석은 2%, 일반 보스는 8%이며 기존 테마·기여도·행운 보정을 유지한다. 히든·차원 보스는 친구 브랜치의 신규 5개 스킬을 사용하고, 실제 스킬석 지급은 현재 브랜치의 `BOSS_TIER_SKILL_STONE_CHANCE_BP`로 각각 판정한다. CSV의 신규 보스 스킬석 45행은 소유권·설명 자료이며 해당 정산에서 중복 추첨하지 않는다. 영수증 키는 서로 같은 등급인 스킬도 구별하도록 skillId를 포함한다. 내부 `SKILL_STONE` 분류는 유지하고, 제거한 75종의 보유 스킬·스킬북 ID는 현행 교체 대상으로 전환한다.
 
 스킬 시연의 몬스터 보기: `OPEN_SKILL_SHOWCASE` 진입 시 전체 151종·빈 검색어·효과 설명으로 시작한다. `획득 정보` ↔ `효과 설명`은 `ShowDropInfo`만 전환하며 선택·재생 상태는 유지한다. 액티브/패시브/궁극 필터와 계열 변경은 효과 설명으로 돌아온다.
 
 ### 레벨업 스킬 선택 호환 경계 (2026-09-21)
 
-`SKILL_CHOICE` 상태의 일반 후보만 `SkillSelectionPolicyLogic:MigratePendingLevelUpSkills`에서 몬스터 스킬로 정규화한다. 구형 일반 ID는 일반 슬롯 교체 규칙을 사용하고 과거 일반 궁극 후보는 4등급 후보로 결정적으로 교체한다. 고유 전승 후보와 `source=INHERITED`인 고유 장착 슬롯은 ID·레벨·출처를 보존한다. 미결 선택 수·상태와 `RESOLVED` 기록은 유지한다. v2의 궁극 유형은 희귀도가 낮아져도 일반 후보에서 제외하고 궁극 슬롯 조건을 유지한다. 신규 일반 후보는 승급별 80/15/5 추첨(4등급 상한), 교관 후보는 별도 전수 판정을 거친다. 최종 `GrowthChoiceLogic`은 1~4등급 비궁극 몬스터 스킬 또는 고유 전승 후보만 허용하고 미해금 슬롯과 중복을 거부한다.
+`SKILL_CHOICE` 상태의 일반 후보만 `SkillSelectionPolicyLogic:MigratePendingLevelUpSkills`에서 몬스터 스킬로 정규화한다. 구형 일반 ID는 일반 슬롯 교체 규칙을 사용하고 과거 일반 궁극 후보는 4등급 후보로 결정적으로 교체한다. 고유 전승 후보와 `source=INHERITED`인 고유 장착 슬롯은 ID·레벨·출처를 보존한다. 미결 선택 수·상태와 `RESOLVED` 기록은 유지한다. 신규 일반 후보는 승급 차수별 `SkillGradeRollData` 등급표 추첨(1~4등급, 궁극 제외), 교관 후보는 별도 전수 판정을 거친다. 최종 `GrowthChoiceLogic`은 1~4등급 몬스터 스킬 또는 고유 전승 후보만 허용하고 미해금 슬롯과 중복을 거부한다.
 
 ### 고유스킬 선택 및 은퇴 전승 (2026-09-21)
 
 정비 화면의 고유 슬롯 선택은 해금 상태를 변경하지 않는다. 서버는 `CHARACTER_RUN_LOCKED`, `CHARACTER_JOB_LOCKED`, `CHARACTER_RETIRED`, `UNIQUE_SKILL_INVALID`, `UNIQUE_SKILL_LOCKED`, `VERSION_CONFLICT`를 검증한 뒤 장착 단계와 버전을 갱신한다. 승급 완료는 다음 단계만 해금한다. 은퇴 화면은 해금한 고유 목록과 장착 일반 목록에서 1~4등급 하나를 선택하고 등급을 유지한다. 5등급은 `LEGACY_TOP_GRADE_FORBIDDEN`, 미소유 단계는 `LEGACY_SKILL_NOT_OWNED`로 거부한다. 전승 액티브/혼합은 공유 MP 3에서 발동 가능 항목을 순환하며 실패한 조건 검사로 MP나 순서를 소비하지 않는다.
 
-보스 구현(2026-09-29): 일반 보스의 20개 던전 배정·패턴을 보존하고 히든 5종을 전용 monsterId로 분리했다. 히든은 중급·상급(RARE/EPIC) 5개씩, 차원 스우·데미안·루시드·윌은 상급·최상급(EPIC/LEGENDARY) 5개씩 사용한다. 신규 45종/전체 151종이며 등급 분포는 35/43/38/27/8이다. 구형 히든 스킬·책 25종은 별칭으로 호환하고 수액 회복은 8%/4초 보호막으로 대체했다. 로컬 Lua 회귀 96개 통과; Maker 빌드/Play·전체 연출은 미검증이다. 상세: `Docs/plan/Boss_Skill_Expansion_20260929.md`, `Docs/plan/Boss_Skill_Theme_RUID_20260929.json`.
+
+## 활동 경험치 장부와 정산 (2026-09-22)
+
+수동·자동의 논리 탐험 파티에 선택적 `dungeonExperience={schemaVersion=1,total,mining,monster,boss,appliedKeys}`를 저장합니다. 활동 확정과 누적·중복 방지 키는 같은 기존 작업 사본·체크포인트·UoW로 저장합니다. 별도 저장 호출은 추가하지 않습니다. 기존 JSON·텍스트 키·압축 코덱은 미등록 키를 그대로 보존하므로 기존 사전 슬롯을 변경하지 않습니다.
+
+장부가 없는 이전 진행 중 탐험은 새 규칙 이후 발생한 활동부터 0에서 누적합니다. 과거 전리품·드롭·보스 플래그로 소급 생성하지 않습니다. 이미 확정된 settlement cargo는 기존 금액·버전을 유지해 재시도하며 재산정하지 않습니다. 새 cargo 버전은 `settlement-v8-activity-experience`, 내역은 `experienceSettlement={schemaVersion=1,ruleVersion,accumulated,mining,monster,boss,retainedBp,granted,lost}`입니다. 기존 settlement ID의 중복 지급 방지와 레벨업·숙련도 처리를 유지합니다.
+
+누적 경험치는 가방 약탈로 이전되지 않으며 최종 종료 사유의 보존율을 적용합니다. 보스 처치 전에 이탈한 참가자는 적립 대상에서 제외하고 일반/강화·히든·차원 보스의 중복 방지는 각각 독립입니다.
+
+### 탐험가방 명령
+
+`ACTIVE_WAITING_INPUT`에서 `BAG_SWAP`·`BAG_DISCARD`를 처리하고 같은 상태를 유지합니다. 가방 변경은 ActiveRun 버전만 올리며 턴·틱·행동 게이지·보급품은 유지합니다. 전투 재생·자동 관전·진행 중 활동에서는 거절합니다. 비상 탈출은 `FINISHED_ESCAPE / EMERGENCY_ESCAPE`로 종료하며 경험치 100%, 가방 위쪽 10종류 전량을 정산합니다.
+
+히든 5종·차원 4종은 각각 신규 5개 스킬을 사용한다(신규 45종). 구형 히든 스킬·책 25종은 별칭으로 해석한다. 보스 원안과 리소스 출처는 `Docs/plan/Boss_Skill_Expansion_20260929.md`를 참조하며, 병합본의 경제·전승·보유 호환은 이 문서의 현행 계약을 따른다.
+
+### 몬스터·스킬 병합 (2026-09-29)
+
+던전 출현 풀과 활성 몬스터 스킬은 친구 브랜치(`9120f444`)를 우선한다. 몬스터 정의·외형은 111행, 던전 출현 풀은 105행이다. 스킬은 현행 151종(대표 106·보스 전용 45)만 유지한다. 개발 단계 정책에 따라 옛 75종의 실행 정의와 전용 연출 매핑을 제거하고, `parameters.replacesSkillIds`로 지정한 현행 스킬로 보유 데이터를 교체한다. 출현 목록에서 빠진 옛 몬스터 40종과 해당 드롭도 제거했다. 히든 5종·차원 4종은 `bossSkillOrder` 순서의 5개 스킬을 사용한다. 현재 브랜치의 고유 스킬 Lv5·승급별 레벨업 등급표·공유 보스·마나석 경제·저장 보호는 유지한다.
+
+마나 자연 회복은 `CombatManaStateLogic`, v2 피격·회복은 `HeadlessCombatHitPipelineLogic`·`HeadlessCombatDamageResolutionLogic`·`HeadlessCombatVitalEffectLogic`, 투사체·장판 표시는 `PlacementCombatEffectsPresenterLogic`에 연결한다. `PlacementCombatPresenterLogic`은 설치형 화면 컨텍스트와 장애물 액터를 유지한다.
+
+전투 즉시 결산 버그: 서버의 `placement-hex-56-monster-balance-v12`를 화면이 v11 외 구형 기록으로 오판했다. `ExpeditionCombatSessionOrchestratorLogic.BeginCombatReplay`는 v11·v12 모두 인트로와 cue를 재생하고 더 오래된 기록만 결과 화면을 표시한다. 저장 전투를 재계산하거나 보상을 다시 지급하지 않는다. `combat_intro_presentation_regression.py::ReplayVersionRegression`은 서버 생성 버전과 화면 허용 버전의 연결을 검사한다.
 
 ### 전투 테마 렌더러 수명 (2026-09-29)
 

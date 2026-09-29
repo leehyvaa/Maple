@@ -16,10 +16,10 @@ script GMMessageScheduleLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void RebuildSchedule()
 		-- Keeps unchanged announcements on their repeat deadline across catalog revisions.
-		if not _LiveOpsCatalogLogic:EnsureLoaded() then return end
+		if not _LiveOpsRuntimeCatalogSupportLogic:EnsureLoaded() then return end
 		local now = _UtcSchedulePolicyLogic:NowUtcMs()
 		local nextAtById, schedules = {}, {}
-		for id, message in pairs(_LiveOpsCatalogLogic.Messages) do
+		for id, message in pairs(_LiveOpsRuntimeCatalogSupportLogic.Messages) do
 			if message.enabled and now < message.endUtcMs then
 				local previous = self.ScheduleById[id]
 				local unchanged = previous ~= nil and previous.startUtcMs == message.startUtcMs and previous.endUtcMs == message.endUtcMs
@@ -35,7 +35,7 @@ script GMMessageScheduleLogic extends Logic
 		end
 		self.NextAtById = nextAtById
 		self.ScheduleById = schedules
-		self.CatalogRevision = _LiveOpsCatalogLogic.Revision
+		self.CatalogRevision = _LiveOpsRuntimeCatalogSupportLogic.Revision
 	end
 
 	@ExecSpace("ServerOnly")
@@ -44,8 +44,8 @@ script GMMessageScheduleLogic extends Logic
 		self.AccDelta += delta
 		if self.AccDelta < 1 then return end
 		self.AccDelta = 0
-		if not _LiveOpsCatalogLogic:EnsureLoaded() then return end
-		if _LiveOpsCatalogLogic.Revision ~= self.CatalogRevision then
+		if not _LiveOpsRuntimeCatalogSupportLogic:EnsureLoaded() then return end
+		if _LiveOpsRuntimeCatalogSupportLogic.Revision ~= self.CatalogRevision then
 			self:RebuildSchedule()
 			if not Environment:IsPublishedPlay() then log("DE-P2 MESSAGE_CATALOG_REVISION revision=" .. tostring(self.CatalogRevision)) end
 			return
@@ -54,7 +54,7 @@ script GMMessageScheduleLogic extends Logic
 		local now = _UtcSchedulePolicyLogic:NowUtcMs()
 		local due = {}
 		for id, nextAt in pairs(self.NextAtById) do
-			local item = _LiveOpsCatalogLogic.Messages[id]
+			local item = _LiveOpsRuntimeCatalogSupportLogic.Messages[id]
 			if item == nil or not item.enabled or now >= item.endUtcMs then
 				self.NextAtById[id] = nil
 				self.ScheduleById[id] = nil
@@ -72,8 +72,8 @@ script GMMessageScheduleLogic extends Logic
 
 	@ExecSpace("Client")
 	method void PublishToAll(string messageId, string message, integer showSeconds)
-		-- Delivers a server-authored ambient announcement to the dedicated banner UI.
-		_GMMessageBannerUILogic:Show(messageId, message, showSeconds)
+		-- Preserve the schedule API while the presentation port owns the concrete client delivery path.
+		_GMMessagePublishLogic:PublishToAll(messageId, message, showSeconds)
 	end
 
 	@ExecSpace("ServerOnly")

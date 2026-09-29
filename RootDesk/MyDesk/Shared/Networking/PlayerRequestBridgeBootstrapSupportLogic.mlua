@@ -1,0 +1,68 @@
+@Logic
+script PlayerRequestBridgeBootstrapSupportLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void Release(Entity playerEntity)
+		if not isvalid(playerEntity) then return end
+		local bridge = playerEntity:GetComponent("script.GameRequestBridgeComponent")
+		-- The attached Bridge's account queue and admission state are released before logout persistence.
+		if bridge ~= nil then _GameRequestBridgeSupportLogic:ReleaseRequestState(playerEntity) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Ensure(Entity playerEntity)
+		-- Owns the Bridge-specific bootstrap boundary so PlayerBootstrap never depends directly on BRIDGE.
+		if not _PersistenceRuntimePolicyCatalogLogic:EnsureLoaded() then
+			log_error("DE-SECURITY RATE_LIMITS_BLOCKED entity=" .. playerEntity.Id
+				.. " code=" .. tostring(_PersistenceRuntimePolicyCatalogLogic:GetLastErrorCode()))
+			return false
+		end
+		if playerEntity:GetComponent("script.GameRequestBridgeComponent") == nil then
+			playerEntity:AddComponent("script.GameRequestBridgeComponent")
+		end
+		local bridge = playerEntity:GetComponent("script.GameRequestBridgeComponent")
+		if bridge == nil then return false end
+		bridge.SecurityReady = false
+		if not self:ConfigureRateLimits(playerEntity) then return false end
+		bridge.SecurityReady = true
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ConfigureRateLimits(Entity playerEntity)
+		-- Rate limits are process-global; validate the complete mapping before the first registration.
+		if self._T.rateLimitsReady == true then return true end
+		local specs = _PersistenceRuntimePolicyCatalogLogic:GetRequestRateLimitSpecs()
+		if specs == nil or #specs < 1 then
+			log_error("DE-SECURITY RATE_LIMITS_BLOCKED entity=" .. playerEntity.Id
+				.. " code=" .. tostring(_PersistenceRuntimePolicyCatalogLogic:GetLastErrorCode()))
+			return false
+		end
+		for _, spec in ipairs(specs) do
+			local logicName = _PersistenceRuntimePolicyCatalogLogic:GetRequestBridgeLogicName(spec.functionName)
+			if logicName == nil or logicName == "" then
+				log_error("DE-SECURITY RATE_LIMITS_BLOCKED entity=" .. playerEntity.Id
+					.. " function=" .. tostring(spec.functionName) .. " code=LOGIC_UNMAPPED")
+				return false
+			end
+		end
+		local configured = pcall(function()
+			_RateLimitService:SetTotalServerFunctionRateLimit(
+				_PersistenceRuntimePolicyCatalogLogic:GetInteger("RPC_TOTAL_MAX_CALLS"),
+				_PersistenceRuntimePolicyCatalogLogic:GetInteger("RPC_TOTAL_REFILL_PER_SECOND"))
+			for _, spec in ipairs(specs) do
+				_RateLimitService:SetServerFunctionRateLimitForLogic(
+					_PersistenceRuntimePolicyCatalogLogic:GetRequestBridgeLogicName(spec.functionName),
+					spec.functionName, spec.maxCalls, spec.refillPerSecond)
+			end
+		end)
+		if not configured then
+			log_error("DE-SECURITY RATE_LIMITS_BLOCKED code=REGISTRATION_FAILED")
+			return false
+		end
+		self._T.rateLimitsReady = true
+		log("DE-SECURITY RATE_LIMITS_READY entity=" .. playerEntity.Id .. " functions=" .. tostring(#specs))
+		return true
+	end
+
+end

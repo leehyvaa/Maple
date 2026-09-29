@@ -122,6 +122,7 @@ b.upsertComponent("ScreenRoot", "MOD.Core.CanvasGroupComponent", {
   GroupAlpha: 1, Interactable: true, BlocksRaycasts: true,
 });
 
+require("./patch_skill_choice_entity_budget.cjs").apply(b);
 b.write(UI_PATH, {
   lint: true,
   strict: true,

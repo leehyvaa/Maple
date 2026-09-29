@@ -1,6 +1,19 @@
 @Logic
 script ManualExplorationSimulationDomainLogic extends Logic
 
+	property table Tuning = nil
+
+	@ExecSpace("ServerOnly")
+	method table GetTuning()
+		-- Cache validated exploration policy values for subsequent run decisions.
+		if self.Tuning ~= nil then return self.Tuning end
+		self.Tuning = {
+			hiddenMobility = _ExplorationRuleCatalogLogic:GetInteger("HIDDEN_BOSS_DEFAULT_MOBILITY"),
+			dimMobility = _ExplorationRuleCatalogLogic:GetInteger("DIMENSIONAL_BOSS_DEFAULT_MOBILITY")
+		}
+		return self.Tuning
+	end
+
 	@ExecSpace("ServerOnly")
 	method table AdvanceUntilStop(table runIn, string partyId, integer maxSteps, integer maxAdvanceSteps, integer graphSchemaVersion, string runRuleVersion, string runRulesVersion)
 		local run = runIn
@@ -452,12 +465,12 @@ script ManualExplorationSimulationDomainLogic extends Logic
 
 			local bestBoss = nil
 			if hiddenReady and not dimensionalReady then
-				bestBoss = { kind = "HIDDEN_BOSS", actor = hidden, mobility = hidden.mobility or 5, gauge = hidden.actionGauge or 0 }
+				bestBoss = { kind = "HIDDEN_BOSS", actor = hidden, mobility = hidden.mobility or self:GetTuning().hiddenMobility, gauge = hidden.actionGauge or 0 }
 			elseif dimensionalReady and not hiddenReady then
-				bestBoss = { kind = "DIMENSIONAL_BOSS", actor = dimensional, mobility = dimensional.mobility or 6, gauge = dimensional.actionGauge or 0 }
+				bestBoss = { kind = "DIMENSIONAL_BOSS", actor = dimensional, mobility = dimensional.mobility or self:GetTuning().dimMobility, gauge = dimensional.actionGauge or 0 }
 			elseif hiddenReady and dimensionalReady then
-				local hidMobility = hidden.mobility or 5
-				local dimMobility = dimensional.mobility or 6
+				local hidMobility = hidden.mobility or self:GetTuning().hiddenMobility
+				local dimMobility = dimensional.mobility or self:GetTuning().dimMobility
 				if hidden.actionGauge > dimensional.actionGauge then
 					bestBoss = { kind = "HIDDEN_BOSS", actor = hidden, mobility = hidMobility, gauge = hidden.actionGauge }
 				elseif dimensional.actionGauge > hidden.actionGauge then

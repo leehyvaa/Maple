@@ -1,14 +1,50 @@
-@Logic
+﻿@Logic
 script OperatorPlayerDirectoryLogic extends Logic
+
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Cache validated operational limits before processing operator requests.
+		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
 
 	property table Queries = {}
 	property table PendingSummaries = {}
 	property table NextScanAt = {}
+	property number CleanupAge = 0
+
+	@ExecSpace("ServerOnly")
+	method void ReleaseUser(string userId)
+		-- Cancel a read projection without removing queued durable summary writes.
+		self.Queries[userId], self.NextScanAt[userId] = nil, nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SweepQueries(number delta)
+		-- Retain reusable sorted pages only while their query is recently active.
+		self.CleanupAge += math.max(0, delta)
+		if self.CleanupAge < self:GetPolicy().OPS_DETAIL_CLEANUP_SECONDS then return end
+		self.CleanupAge = 0
+		for userId, query in pairs(self.Queries) do
+			if (query.expires or 0) <= _UtilLogic.ElapsedSeconds then self:ReleaseUser(userId) end
+		end
+		for userId, deadline in pairs(self.NextScanAt) do
+			if self.Queries[userId] == nil and deadline <= _UtilLogic.ElapsedSeconds then self.NextScanAt[userId] = nil end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Release transient account-list pages at the world lifecycle boundary.
+		self.Queries, self.NextScanAt = {}, {}
+		self.CleanupAge = 0
+	end
 
 	@ExecSpace("ServerOnly")
 	method boolean Allowed(string userId)
 		return _OperatorAuthorizationLogic:HasCapability(userId, "ACCOUNT_READ")
-			and _OperatorAccountFieldCatalogLogic:FeatureOn("OPERATOR_PLAYER_DIRECTORY_ENABLED")
+			and _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_PLAYER_DIRECTORY_ENABLED")
 	end
 
 	@ExecSpace("ServerOnly")
@@ -81,8 +117,12 @@ script OperatorPlayerDirectoryLogic extends Logic
 			local value = self:FieldValue(summary, filter.field or "")
 			local compareOp = filter["operator"] or ""
 			local numeric = type(value) == "number" or compareOp == "gte" or compareOp == "lte" or compareOp == "gt" or compareOp == "lt" or compareOp == "between"
-			local passed = numeric and self:CompareNumber(type(value) == "number" and value or nil, compareOp, tostring(filter.value or ""), includeUnknown)
-				or self:CompareText(type(value) == "string" and value or nil, compareOp, tostring(filter.value or ""), includeUnknown)
+			local passed = false
+			if numeric then
+				passed = self:CompareNumber(type(value) == "number" and value or nil, compareOp, tostring(filter.value or ""), includeUnknown)
+			else
+				passed = self:CompareText(type(value) == "string" and value or nil, compareOp, tostring(filter.value or ""), includeUnknown)
+			end
 			if not passed then return false end
 		end
 		return true
@@ -122,7 +162,7 @@ script OperatorPlayerDirectoryLogic extends Logic
 	method void NoteAccountChanged(Entity owner)
 		-- Best-effort memory projection after a confirmed save. It does not read storage or roll the save back.
 		if not isvalid(owner) or owner.PlayerComponent == nil then return end
-		if not _OperatorAccountFieldCatalogLogic:FeatureOn("OPERATOR_PLAYER_DIRECTORY_ENABLED") then return end
+		if not _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_PLAYER_DIRECTORY_ENABLED") then return end
 		local core = owner:GetComponent("script.PlayerCoreDataComponent")
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
@@ -143,6 +183,7 @@ script OperatorPlayerDirectoryLogic extends Logic
 			progression = { level = progression and progression.level or nil, xp = progression and progression.xp or nil, legacy = progression == nil },
 			resetEpoch = coreData.resetEpoch, resources = { gold = type(resourceData) == "table" and resourceData.gold or nil,
 				wallet = _OperatorAccountReadAdapterLogic:NumberMap(type(resourceData) == "table" and resourceData.wallet or nil),
+				paidDimensionCrystal = _DimensionCrystalSplitLogic:Paid(resourceData),
 				energyStored = type(resourceData) == "table" and type(resourceData.energy) == "table" and resourceData.energy.current or nil },
 			facilities = { scout = facilities.scout, clinic = facilities.clinic, academy = facilities.academy },
 			facilityPoints = type(lifecycle) == "table" and type(lifecycle.retirementContributions) == "table" and lifecycle.retirementContributions.totalPoints or nil,
@@ -193,15 +234,21 @@ script OperatorPlayerDirectoryLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ScanBudget(table query, integer budget)
 		local pages = query.pages
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:FindStorageReadObservation(pages) end)
 		local consumed, steps = 0, 0
 		while consumed < budget and steps < 40 do
+			if self.Queries[query.actorUserId] ~= query then return end
 			steps = steps + 1
 			local items = pages:GetCurrentPageDatas()
 			if query.offset > #items then
 				if pages.IsLastPage then query.complete = true query.finishedAt = _UtcSchedulePolicyLogic:NowUtcMs() return end
+				pcall(function() _DiagnosticLogLogic:BeginStoragePageObservation(observation) end)
 				local code = pages:LoadNextPageAndWait()
+				pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
 				if code ~= 0 then query.failures = query.failures + 1 query.complete = false return end
 				pages:MoveToNextPageAndWait()
+				if self.Queries[query.actorUserId] ~= query then return end
 				query.offset = 1
 				items = pages:GetCurrentPageDatas()
 			end
@@ -212,6 +259,7 @@ script OperatorPlayerDirectoryLogic extends Logic
 			if _OperatorInspectionPolicyLogic:IsProfileCode(id) then
 				consumed = consumed + 1
 				local read = _OperatorAccountReadAdapterLogic:ReadDomains(id)
+				if self.Queries[query.actorUserId] ~= query then return end
 				if not read.ok then
 					if read.code == "TARGET_NOT_VERIFIED" then query.skipped = (query.skipped or 0) + 1
 					else query.failures = query.failures + 1 end
@@ -231,10 +279,19 @@ script OperatorPlayerDirectoryLogic extends Logic
 	method table List(string userId, table request)
 		-- An unfinished scan keeps its cursor and returns no confirmed rows. Pages start after one sort.
 		if not _OperatorAuthorizationLogic:HasCapability(userId, "ACCOUNT_READ") then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
-		if not _OperatorAccountFieldCatalogLogic:FeatureOn("OPERATOR_PLAYER_DIRECTORY_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
+		if not _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_PLAYER_DIRECTORY_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
 		if type(request) ~= "table" then return { ok = false, code = "ARGUMENT_INVALID" } end
-		if type(request.filters) == "table" and #request.filters > _OperatorAccountFieldCatalogLogic:MaxFilters() then
-			return { ok = false, code = "ARGUMENT_INVALID" }
+		if request.filters ~= nil then
+			if type(request.filters) ~= "table" or #request.filters > _OperatorAccountFieldCatalogLogic:MaxFilters() then
+				return { ok = false, code = "ARGUMENT_INVALID" }
+			end
+			for _, filter in ipairs(request.filters) do
+				if type(filter) ~= "table"
+					or (filter.field ~= nil and type(filter.field) ~= "string")
+					or (filter["operator"] ~= nil and type(filter["operator"]) ~= "string") then
+					return { ok = false, code = "ARGUMENT_INVALID" }
+				end
+			end
 		end
 		local pageSize = tonumber(request.pageSize) or _OperatorAccountFieldCatalogLogic:PageSizeLimit()
 		pageSize = math.max(1, math.min(_OperatorAccountFieldCatalogLogic:MaxPageSize(), math.floor(pageSize)))
@@ -243,6 +300,7 @@ script OperatorPlayerDirectoryLogic extends Logic
 		if now < (self.NextScanAt[userId] or 0) then return { ok = false, code = "RATE_LIMITED" } end
 		local signature = self:QuerySignature(request)
 		local query = self.Queries[userId]
+		if query ~= nil and (query.expires or 0) <= now then self:ReleaseUser(userId) query = nil end
 		local cursor = request.cursor or ""
 		local pageStart = 1
 		local continuingPage = string.sub(cursor, 1, 5) == "PAGE:"
@@ -251,10 +309,12 @@ script OperatorPlayerDirectoryLogic extends Logic
 			if cursor ~= "" then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
 			query = { snapshotId = _UtilLogic:NewGuid(), signature = signature, request = request, matches = {}, offset = 1,
 				discovered = 0, verified = 0, failures = 0, complete = false, sorted = false, truncated = false,
-				startedAt = _UtcSchedulePolicyLogic:NowUtcMs(), actorUserId = userId }
+				startedAt = _UtcSchedulePolicyLogic:NowUtcMs(), actorUserId = userId, expires = now + self:GetPolicy().OPS_CURSOR_TTL_SECONDS }
+			self.Queries[userId] = query
 			if request.searchField == "profileCode" and request.searchValue ~= nil and request.searchValue ~= "" then
 				if not _OperatorInspectionPolicyLogic:IsProfileCode(request.searchValue) then return { ok = false, code = "PROFILE_CODE_INVALID" } end
 				local read = _OperatorAccountReadAdapterLogic:ReadDomains(request.searchValue)
+				if self.Queries[userId] ~= query then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
 				query.discovered = 1
 				query.complete = true
 				query.finishedAt = _UtcSchedulePolicyLogic:NowUtcMs()
@@ -265,17 +325,19 @@ script OperatorPlayerDirectoryLogic extends Logic
 				elseif read.code ~= "TARGET_NOT_VERIFIED" then query.failures = 1 end
 			else
 				local listing = _SharedStorageLogic:ReadAccountDirectoryPages()
-				if listing.code ~= 0 or listing.pages == nil then return { ok = false, code = "ACCOUNT_READ_FAILED", nativeCode = listing.code } end
+				if self.Queries[userId] ~= query then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
+				if listing.code ~= 0 or listing.pages == nil then
+					self:ReleaseUser(userId) return { ok = false, code = "ACCOUNT_READ_FAILED", nativeCode = listing.code }
+				end
 				query.pages = listing.pages
-				self:ScanBudget(query, 8)
+				self:ScanBudget(query, self:GetPolicy().OPS_DIRECTORY_SCAN_BUDGET)
 			end
-			self.Queries[userId] = query
 		elseif not self:Allowed(userId) then
 			self.Queries[userId] = nil
 			return { ok = false, code = "OPERATOR_FORBIDDEN" }
 		elseif continuingScan then
 			if cursor ~= query.scanCursor or query.complete then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
-			self:ScanBudget(query, 8)
+			self:ScanBudget(query, self:GetPolicy().OPS_DIRECTORY_SCAN_BUDGET)
 		elseif continuingPage then
 			if not query.complete or not query.sorted then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
 			local snapshot, indexText = string.match(cursor, "^PAGE:([^:]+):(%d+)$")
@@ -284,7 +346,9 @@ script OperatorPlayerDirectoryLogic extends Logic
 		else
 			return { ok = false, code = "SNAPSHOT_EXPIRED" }
 		end
-		if #query.matches >= 4000 and not query.complete then
+		if self.Queries[userId] ~= query then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
+		query.expires = _UtilLogic.ElapsedSeconds + self:GetPolicy().OPS_CURSOR_TTL_SECONDS
+		if #query.matches >= self:GetPolicy().OPS_DIRECTORY_MATCH_MAX and not query.complete then
 			query.truncated = true
 			query.complete = true
 			query.finishedAt = _UtcSchedulePolicyLogic:NowUtcMs()
@@ -294,6 +358,7 @@ script OperatorPlayerDirectoryLogic extends Logic
 			self:SortMatches(query.matches, stored.sortField or "profileCode", stored.sortDirection or "asc")
 			query.sorted = true
 		end
+		if query.complete then query.pages = nil end
 		self.NextScanAt[userId] = now + 2
 		if not self:Allowed(userId) then self.Queries[userId] = nil return { ok = false, code = "OPERATOR_FORBIDDEN" } end
 		local rows = {}
@@ -323,34 +388,19 @@ script OperatorPlayerDirectoryLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnUpdate(number delta)
+		-- Expire read cursors independently of the existing deferred summary-write cadence.
+		self:SweepQueries(delta)
 		self._T.summaryAge = (self._T.summaryAge or 0) + delta
-		if self._T.summaryAge < 60 or self._T.summaryBusy then return end
+		if self._T.summaryAge < self:GetPolicy().OPS_DIRECTORY_SUMMARY_SECONDS or self._T.summaryBusy then return end
 		self._T.summaryAge = 0
 		local profileCode = nil
 		for key, _ in pairs(self.PendingSummaries) do profileCode = key break end
 		if profileCode == nil then return end
-		local summary = self.PendingSummaries[profileCode]
-		self.PendingSummaries[profileCode] = nil
-		self._T.summaryBusy = true
-		pcall(function()
-			local key = "summary:" .. profileCode
-			local storage = _DataStorageService:GetGlobalDataStorage(_OperatorAccountFieldCatalogLogic:SummaryStorageName())
-			local code, existing = storage:GetAndWait(key)
-			if code == 0 and type(existing) == "string" and existing ~= "" then
-				local decoded, previous = pcall(function() return _HttpService:JSONDecode(existing) end)
-				if decoded and type(previous) == "table" and previous.resetEpoch == summary.resetEpoch
-					and (previous.observedAtUtcMs or 0) > (summary.observedAtUtcMs or 0) then
-					log("DE-OPS SUMMARY_STALE_SKIPPED profile=" .. profileCode)
-					return
-				end
-			elseif code ~= 0 and code ~= _SharedStorageLogic:MissingCode() then
-				log_warning("DE-OPS SUMMARY_READ_FAILED code=" .. tostring(code))
-				return
-			end
-			local raw = _HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(summary) or { schemaVersion = 1 })
-			storage:SetByInfoAndWait(DataStorageKeyInfo(key, "", "summary"), raw)
-			log("DE-OPS SUMMARY_WRITE profile=" .. profileCode .. " bytes=" .. tostring(#raw))
-		end)
-		self._T.summaryBusy = false
+			local summary = self.PendingSummaries[profileCode]
+			self.PendingSummaries[profileCode] = nil
+			self._T.summaryBusy = true
+			pcall(function() _OperatorPlayerSummaryStorageLogic:WriteIfNewer(summary) end)
+			self._T.summaryBusy = false
 	end
 end
+

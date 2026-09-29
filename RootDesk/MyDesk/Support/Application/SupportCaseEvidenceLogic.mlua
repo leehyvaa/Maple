@@ -1,10 +1,18 @@
 @Logic
 script SupportCaseEvidenceLogic extends Logic
 
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Reuse the validated public support policy without querying storage or datasets per event.
+		if self.PolicyRules == nil then self.PolicyRules = _SupportPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
+
 	@ExecSpace("ServerOnly")
 	method boolean Allowed(string userId)
 		-- Both capabilities are required even for cached pages.
-		return _OperatorAuthorizationLogic:HasCapability(userId,"SUPPORT_READ") and _OperatorAuthorizationLogic:HasCapability(userId,"ACCOUNT_READ")
+		return _OperatorAuthorizationLogic:CanReadSupportCase(userId)
 	end
 
 
@@ -71,7 +79,8 @@ script SupportCaseEvidenceLogic extends Logic
 			if type(input.exportId)~="string" then return {ok=false,code="INVALID_INPUT"} end
 			return _SupportCaseDiscordStorageLogic:Status(userId,input.ticketId,input.exportId)
 		end
-		if input.delivery~=nil and input.delivery~="DISCORD" then return {ok=false,code="INVALID_INPUT"} end
+		-- Legacy DISCORD requests are accepted but are routed to the Oracle archive; no full logs go to Discord.
+		if input.delivery~=nil and input.delivery~="ORACLE" and input.delivery~="DISCORD" then return {ok=false,code="INVALID_INPUT"} end
 		local page=tonumber(input.page) or 1
 		if page<1 or page%1~=0 then return {ok=false,code="INVALID_INPUT"} end
 		local cached=session.supportCase
@@ -83,7 +92,7 @@ script SupportCaseEvidenceLogic extends Logic
 				or (purchaseId~="" and not _SupportInquiryPolicyLogic:IsReference(purchaseId)) then return {ok=false,code="INVALID_INPUT"} end
 			local now=_UtcSchedulePolicyLogic:NowUtcMs()
 			if now<(session.supportCaseNextAt or 0) then return {ok=false,code="RATE_LIMITED"} end
-			session.supportCaseNextAt=now+10000 session.supportCase=nil
+			session.supportCaseNextAt=now+self:GetPolicy().EVIDENCE_INTERVAL_MS session.supportCase=nil
 			local audit=_OperatorAuditStorageLogic:Record(userId,"SUPPORT_CASE",input.ticketId,true,"ATTEMPT")
 			if audit==nil or not audit.ok then return {ok=false,code="AUDIT_FAILED"} end
 			local read=_SupportInquiryStorageLogic:Read(input.ticketId)
@@ -96,7 +105,7 @@ script SupportCaseEvidenceLogic extends Logic
 			local bundle=input.mode=="SUBMISSION" and self:BuildSubmission(read.ticket) or self:Build(read.ticket,reference,purchaseId)
 			if not self:Allowed(userId) then return {ok=false,code="FORBIDDEN"} end
 			local raw=_OperatorAccountInspectionLogic:CaseEncode(bundle)
-			if input.delivery=="DISCORD" then
+			if input.delivery=="ORACLE" or input.delivery=="DISCORD" then
 				return _SupportCaseDiscordStorageLogic:Queue(userId,input.ticketId,raw,read.ticket.expiresAtUtcMs)
 			end
 			if #raw>4000000 then
@@ -105,11 +114,11 @@ script SupportCaseEvidenceLogic extends Logic
 			end
 			local pages,first={},1
 			while first<=#raw do
-				local last=math.min(first+5999,#raw)
+				local last=math.min(first+self:GetPolicy().EVIDENCE_PAGE_BYTES-1,#raw)
 				while last<#raw and string.byte(raw,last+1)>=128 and string.byte(raw,last+1)<192 do last=last-1 end
 				table.insert(pages,string.sub(raw,first,last)) first=last+1
 			end
-			cached={ticketId=input.ticketId,token=_UtilLogic:NewGuid(),expires=math.min(now+300000,read.ticket.expiresAtUtcMs),pages=pages}
+			cached={ticketId=input.ticketId,token=_UtilLogic:NewGuid(),expires=math.min(now+self:GetPolicy().EVIDENCE_TTL_MS,read.ticket.expiresAtUtcMs),pages=pages}
 			session.supportCase=cached
 			log("DE-SUPPORT CASE_READY pages="..tostring(#pages).." records="..tostring(#(bundle.serverEvidence.records or {})))
 		end

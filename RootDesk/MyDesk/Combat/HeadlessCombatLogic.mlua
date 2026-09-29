@@ -58,7 +58,17 @@ script HeadlessCombatLogic extends Logic
 		self.SimRuleVersion = "placement-hex-56-monster-balance-v12"
 		local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
 		local units = self:BuildUnits(combatantSnapshots, encounter)
+		if units == nil then return {invalid = true} end
 		_PlacementCombatGridLogic:InitializeUnits(units, combatantSnapshots)
+		for _, unit in ipairs(units) do
+			if _MonsterSkillCombatLogic ~= nil then
+				_MonsterSkillCombatLogic:Initialize(unit)
+			end
+			if _PlacementCombatManaLogic ~= nil then
+				_PlacementCombatManaLogic:Initialize(unit)
+			end
+			_MonsterSkillV2CombatLogic:Initialize(unit)
+		end
 		if #units > self.MaxUnits then
 			return { invalid = true }
 		end
@@ -80,6 +90,9 @@ script HeadlessCombatLogic extends Logic
 			arenaMax = _CombatSpatialCatalogLogic:GetInteger("ARENA_MAX_POSITION_MILLI")
 		}
 		_HeadlessCombatActionLogic:SetCombatConstsScratch(combatConsts)
+		if (encounter.bossCombatMode or "") == "SHARED_BOSS" and _SharedBossCombatPolicyLogic ~= nil then
+			_SharedBossCombatPolicyLogic:PlaceInitialUnits(units, encounter, _PlacementCombatGridLogic ~= nil and function(cell) return _PlacementCombatGridLogic:Cell(cell) end or nil)
+		end
 		return {
 			basisPoints = basisPoints,
 			units = units,
@@ -88,7 +101,16 @@ script HeadlessCombatLogic extends Logic
 			projectiles = projectiles,
 			coverage = coverage,
 			encounter = encounter,
-			seed = seed
+			seed = seed,
+			currentTick = 0,
+			nextTickToProcess = 1,
+			terminal = false,
+			winner = "TIMEOUT",
+			maxTicks = encounter.kind == "BOSS" and self.BossMaxTicks or self.NormalMaxTicks,
+			cueBudget = { dropped = 0, damageEvents = 0, degraded = 0, budgetLogged = false, degradeLogged = false },
+			combatConsts = combatConsts,
+			bossCombatMode = encounter.bossCombatMode or "",
+			barrierTicks = {}
 		}
 	end
 
@@ -97,9 +119,11 @@ script HeadlessCombatLogic extends Logic
 		local defaultMonsterSpeed = math.max(1,
 			_CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_SPEED"))
 		for _, unit in ipairs(units) do
-			local inspection = _CombatInspectionProjectionLogic:Build(unit, units, 0)
+			local inspection = _CombatInspectionProjectionLogic:Build(unit, units, unit.spawnTick or 0)
 			unit.inspectionSignature = _CombatInspectionProjectionLogic:Signature(inspection)
-			_HeadlessCombatResultLogic:PushCue(cues, { type = "SPAWN", tick = 0, unitId = unit.id, team = unit.team,
+			_HeadlessCombatResultLogic:PushCue(cues, { type = "SPAWN", tick = unit.spawnTick or 0, unitId = unit.id, team = unit.team,
+				slotId = unit.slotId or 0, participationId = unit.participationId or "", partyId = unit.partyId or "",
+				bossSlot = unit.boss == true and 0 or (unit.slotId or 0),
 				inspection = inspection,
 				cell = unit.cell, rangeCells = unit.rangeCells, displayName = unit.displayName or "",
 				monsterId = unit.monsterId or "", positionMilli = unit.positionMilli, maxHp = unit.maxHp,
@@ -113,20 +137,129 @@ script HeadlessCombatLogic extends Logic
 				roleLabel = unit.roleLabel or "",
 					skillId = unit.skill ~= nil and unit.skill.id or "",
 					skillSource = unit.skillSource or "",
+				bossDetail = unit.boss == true and self:BuildBossSpawnDetail(unit) or nil,
 				appearanceCode = unit.appearanceCode, appearance = unit.appearance })
 		end
 	end
 
 	@ExecSpace("ServerOnly")
+	method table BuildBossSpawnDetail(table unit)
+		-- Public boss-card detail for the in-dungeon HUD: stats as fielded (after grade, tier and debuff
+		-- scaling), theme weaknesses and carried skill ids. The phase-two extra skill is flagged apart.
+		local skillIds, extraSkillId, phaseTwoHpBp = {}, "", 0
+		for _, skill in ipairs(unit.skills or {}) do
+			if skill ~= nil and (skill.id or "") ~= "" then
+				table.insert(skillIds, skill.id)
+				if (skill.bossPhaseTwoHpBp or 0) > 0 then
+					extraSkillId, phaseTwoHpBp = skill.id, skill.bossPhaseTwoHpBp
+				end
+			end
+		end
+		local weakElements = {}
+		for element, state in pairs(unit.elementDefense or {}) do
+			if state == "WEAK" then table.insert(weakElements, element) end
+		end
+		table.sort(weakElements)
+		return { attack = unit.attack or 0, magic = unit.magic or 0, defense = unit.defense or 0,
+			resist = unit.resist or 0, physicalReductionBp = unit.physicalReductionBp or 0,
+			magicReductionBp = unit.magicReductionBp or 0, dodgeBp = unit.dodgeBp or 0,
+			attackElement = unit.attackElement or "", weakElements = weakElements, skillIds = skillIds,
+			extraSkillId = extraSkillId, phaseTwoHpBp = phaseTwoHpBp, encounterKind = unit.encounterKind or "" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AdvanceBattleTo(table state, integer targetCombatTick)
+		-- Advances a saved battle to a combat tick. A finished round returns without a second END cue.
+		if state == nil then return { status = "INVALID", winner = "INVALID", endTick = 0, maxTicks = 0 } end
+		local budgetFrame = nil
+		if state.cueBudget ~= nil and _HeadlessCombatResultLogic ~= nil then
+			budgetFrame = _HeadlessCombatResultLogic:PushCueBudget(state.cueBudget)
+		end
+		local constsFrame = nil
+		if state.combatConsts ~= nil and _HeadlessCombatActionLogic ~= nil
+			and _HeadlessCombatActionLogic.PushCombatConsts ~= nil then
+			constsFrame = _HeadlessCombatActionLogic:PushCombatConsts(state.combatConsts)
+		end
+		local outcome = self:AdvanceBattleToBody(state, targetCombatTick)
+		if constsFrame ~= nil then _HeadlessCombatActionLogic:PopCombatConsts(constsFrame) end
+		if budgetFrame ~= nil then _HeadlessCombatResultLogic:PopCueBudget(budgetFrame) end
+		return outcome
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AdvanceBattleToBody(table state, integer targetCombatTick)
+		-- One shared step loop for full battles and joined boss rounds.
+		local units = state.units or {}
+		local cues = state.cues or {}
+		local projectiles = state.projectiles or {}
+		local coverage = state.coverage or {}
+		local rng = state.rng or { state = 1, drawIndex = 0 }
+		state.units, state.cues, state.projectiles, state.coverage, state.rng = units, cues, projectiles, coverage, rng
+		local encounter = state.encounter or {}
+		local maxTicks = state.maxTicks
+		if maxTicks == nil then
+			maxTicks = encounter.kind == "BOSS" and self.BossMaxTicks or self.NormalMaxTicks
+			state.maxTicks = maxTicks
+		end
+		if state.terminal == true then
+			return { status = "TERMINAL", winner = state.winner or "TIMEOUT",
+				endTick = state.endTick or 0, maxTicks = maxTicks }
+		end
+		local limit = targetCombatTick
+		if limit == nil or limit > maxTicks then limit = maxTicks end
+		if state.nextTickToProcess == nil then state.nextTickToProcess = 1 end
+		local moveStepMaxTicks = math.max(1, _CombatSpatialCatalogLogic:GetInteger("MOVE_STEP_MAX_TICKS"))
+		local winner = "TIMEOUT"
+		while state.nextTickToProcess <= limit do
+			local tick = state.nextTickToProcess
+			if state.bossCombatMode == "SHARED_BOSS" and _SharedBossCombatPolicyLogic ~= nil then
+				for _, unit in ipairs(units) do
+					if unit.boss == true and (unit.state == "IDLE" or unit.state == "MOVING" or unit.state == nil) then
+						_SharedBossCombatPolicyLogic:RefreshBossTarget(units, unit, tick)
+					end
+				end
+			end
+			_HeadlessCombatEffectLogic:AdvanceTick(units, projectiles, cues, tick, rng, coverage)
+			winner = _HeadlessCombatResultLogic:EvaluateWinner(units, cues, tick)
+			if winner ~= "TIMEOUT" then
+				state.terminal = true
+				state.winner = winner
+				state.endTick = tick
+				state.currentTick = tick
+				state.nextTickToProcess = tick + 1
+				return { status = "TERMINAL", winner = winner, endTick = tick, maxTicks = maxTicks }
+			end
+			if self:IsBattleActionStepDue(units, tick, moveStepMaxTicks) then
+				_HeadlessCombatActionLogic:StepUnits(units, units, projectiles, cues, tick, rng, coverage)
+				winner = _HeadlessCombatResultLogic:EvaluateWinner(units, cues, tick)
+				if winner ~= "TIMEOUT" then
+					state.terminal = true
+					state.winner = winner
+					state.endTick = tick
+					state.currentTick = tick
+					state.nextTickToProcess = tick + 1
+					return { status = "TERMINAL", winner = winner, endTick = tick, maxTicks = maxTicks }
+				end
+			end
+			state.currentTick = tick
+			state.nextTickToProcess = self:FindNextRelevantBattleTick(units, projectiles, tick, maxTicks,
+				moveStepMaxTicks, state.barrierTicks)
+		end
+		state.currentTick = limit
+		state.winner = "TIMEOUT"
+		return { status = "RUNNING", winner = "TIMEOUT", endTick = limit, maxTicks = maxTicks }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table RunBattleTickLoop(table state)
-		local units = state.units
-		local cues = state.cues
-		local projectiles = state.projectiles
-		local coverage = state.coverage
-		local rng = state.rng
-		local encounter = state.encounter
+		-- Full one-shot battle. Inline so callers that load only this method keep the original loop.
+		local units = state.units or {}
+		local cues = state.cues or {}
+		local projectiles = state.projectiles or {}
+		local coverage = state.coverage or {}
+		local rng = state.rng or { state = 1, drawIndex = 0 }
+		local encounter = state.encounter or {}
 		local maxTicks = encounter.kind == "BOSS" and self.BossMaxTicks or self.NormalMaxTicks
-		local movementCueInterval = _CombatRuntimeCatalogLogic:GetInteger("MOVEMENT_CUE_INTERVAL_TICKS")
 		local moveStepMaxTicks = math.max(1, _CombatSpatialCatalogLogic:GetInteger("MOVE_STEP_MAX_TICKS"))
 		local winner = "TIMEOUT"
 		local endTick = maxTicks
@@ -140,17 +273,13 @@ script HeadlessCombatLogic extends Logic
 			end
 			if self:IsBattleActionStepDue(units, tick, moveStepMaxTicks) then
 				_HeadlessCombatActionLogic:StepUnits(units, units, projectiles, cues, tick, rng, coverage)
-				-- Actions can kill the last unit on either team. Resolve that terminal state on the
-				-- same tick so later status/projectile wakes cannot change an already-finished battle.
 				winner = _HeadlessCombatResultLogic:EvaluateWinner(units, cues, tick)
 				if winner ~= "TIMEOUT" then
 					endTick = tick
 					break
 				end
-				-- Retired horizontal MOVE_TO producer; CELL_MOVE is emitted by the grid.
-				-- self:EmitMovementGoalCues(units, cues, tick, movementCueInterval, moveStepMaxTicks)
 			end
-			tick = self:FindNextRelevantBattleTick(units, projectiles, tick, maxTicks, moveStepMaxTicks)
+			tick = self:FindNextRelevantBattleTick(units, projectiles, tick, maxTicks, moveStepMaxTicks, state.barrierTicks)
 		end
 		if winner == "TIMEOUT" then
 			winner = _CombatRuntimeCatalogLogic:GetString("TIMEOUT_WINNER")
@@ -209,7 +338,7 @@ script HeadlessCombatLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer FindNextRelevantBattleTick(table units, table projectiles, integer currentTick, integer maxTicks,
-		integer moveStepMaxTicks)
+		integer moveStepMaxTicks, table barrierTicks)
 		local nextTick = maxTicks + 1
 		for _, unit in ipairs(units) do
 			nextTick=math.min(nextTick,_MonsterSkillV2CombatLogic:FindNextTick(unit,currentTick,maxTicks))
@@ -217,12 +346,14 @@ script HeadlessCombatLogic extends Logic
 				if unit.nextNaturalManaTick ~= nil then
 					nextTick = math.min(nextTick, math.max(currentTick + 1, unit.nextNaturalManaTick))
 				end
-				if unit.evolution ~= nil then
+				if unit.evolution ~= nil and _UniqueSkillEvolutionCombatLogic ~= nil then
 					nextTick = math.min(nextTick,
 						_UniqueSkillEvolutionCombatLogic:FindNextRelevantTick(unit, currentTick, maxTicks))
 				end
-				nextTick = math.min(nextTick,
-					_MonsterSkillCombatLogic:FindNextRelevantTick(unit, currentTick, maxTicks))
+				if _MonsterSkillCombatLogic ~= nil then
+					nextTick = math.min(nextTick,
+						_MonsterSkillCombatLogic:FindNextRelevantTick(unit, currentTick, maxTicks))
+				end
 				for _, buff in pairs(unit.uniqueTimedBonuses or {}) do
 					nextTick = math.min(nextTick, math.max(currentTick + 1, buff.expireTick))
 				end
@@ -258,6 +389,11 @@ script HeadlessCombatLogic extends Logic
 		end
 		for _, projectile in ipairs(projectiles) do
 			nextTick = math.min(nextTick, math.max(currentTick + 1, projectile.landingTick or currentTick + 1))
+		end
+		if barrierTicks ~= nil then
+			for _, barrier in ipairs(barrierTicks) do
+				if barrier > currentTick then nextTick = math.min(nextTick, barrier) end
+			end
 		end
 		return math.max(currentTick + 1, nextTick)
 	end

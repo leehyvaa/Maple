@@ -13,9 +13,11 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 		local projected = self:CopyValue(inventoryData)
 		-- Idempotency receipts are server-only persistence metadata and must not cross the UI boundary.
 		projected.appliedOps = nil
-		for itemId, item in pairs(projected.items or {}) do
-			if itemId ~= "schemaVersion" and type(item) == "table" then
-				local definition = _EquipmentCatalogLogic:Get(item.templateId or "")
+			for itemId, item in pairs(projected.items or {}) do
+				if itemId ~= "schemaVersion" and type(item) == "table" then
+					item = _EquipmentCatalogLogic:ProjectCurrentItem(item)
+					projected.items[itemId] = item
+					local definition = _EquipmentCatalogLogic:Get(item.templateId or "")
 				item.displayName = definition ~= nil and (definition.name or "") or ""
 				item.localeKey = definition ~= nil and (definition.localeKey or "") or ""
 			end
@@ -53,9 +55,22 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildExpeditionHeader(Entity owner)
-		---@type PlayerDBManagerComponent
-		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
-		return manager ~= nil and manager:BuildExpeditionHeader() or nil
+		-- Reads account-owned expedition state for the public DTO.
+		---@type PlayerCoreDataComponent
+		local core = owner:GetComponent("script.PlayerCoreDataComponent")
+		if core == nil then return nil end
+		local profile = _ExpeditionProfileDomainLogic:ResolveDisplay(core:GetExpeditionProfile())
+		profile.progression = core:GetExpeditionProgression()
+		return profile
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildEnergyPurchaseRule()
+		-- The purchase popup clamps quantity with the same server-only rules the purchase validates.
+		return { holdMax = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_HOLD_MAX"),
+			amount = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_PURCHASE_AMOUNT"),
+			crystalCost = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_PURCHASE_CRYSTAL_COST"),
+			maxBundles = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_PURCHASE_MAX_BUNDLES") }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -64,9 +79,13 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 		if resources == nil then return "" end
 		local result = nil
 		if scope == "RESOURCE_HUD" then
-			resources:RefreshEnergy(DateTime.UtcNow.Elapsed)
-			local data = resources:GetData()
+			-- Query-time recharge belongs to this response, never to the committed aggregate.
+			local data = resources:CreateWorkingCopy()
+			if data == nil then return "" end
+			_PlayerResourceSupportLogic:SupportRefreshEnergy(data, DateTime.UtcNow.Elapsed)
 			result = { gold = data.gold, energy = data.energy, wallet = data.wallet,
+				crystal = _DimensionCrystalSplitLogic:BuildView(data),
+				energyPurchase = self:BuildEnergyPurchaseRule(),
 				expedition = self:BuildExpeditionHeader(owner) }
 		elseif scope == "ENGRAVING" then
 			local inventory = owner:GetComponent("script.PlayerInventoryComponent")
@@ -90,7 +109,8 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 				local patient = byId[job.characterId]
 				if patient ~= nil then
 					job.instantGoldCost = (patient.injury or {}).severity == "HEAVY"
-						and (job.instantGoldCost or _FacilityJobDomainLogic:GetClinicInstantGoldCost(patient)) or 0
+						and (job.instantGoldCost or _FacilityJobDomainLogic:GetClinicInstantGoldCostForLevel(patient,
+							(lifecycle.facilities or {}).clinic or 1)) or 0
 				end
 			end
 		end
@@ -148,12 +168,15 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 		local projected = self:SupportProjectCharacterRoster({ characterComponent = characters,
 			inventoryComponent = inventory }, roster, inventory:GetData(), details,
 			_CombatDefinitionRepositoryLogic:GetCombatInteger("DAMAGE_REDUCTION_CAP_BP"))
-		local result = { dispatchOverview = not members, characters = projected,
-			squads = squadData.squads, squadDataVersion = squadData.dataVersion,
-			dispatchPresets = squadData.dispatchPresets or {},
-			activeSquadId = squadData.activeSquadId, specialFormations = squadData.specialFormations,
-			activeRun = owner:GetComponent("script.PlayerRunStateComponent"):BuildClientSummaryData(),
-			pendingJobs = self:ProjectPendingJobs(pending.jobs), lifecycle = self:CopyValue(pending.lifecycle),
+			local activeRunSummary = owner:GetComponent("script.PlayerRunStateComponent"):BuildClientSummaryData()
+			local result = { dispatchOverview = not members, characters = projected,
+				squads = squadData.squads, squadDataVersion = squadData.dataVersion,
+				dispatchPresets = squadData.dispatchPresets or {},
+				activeSquadId = squadData.activeSquadId, specialFormations = squadData.specialFormations,
+				activeRun = activeRunSummary,
+				explorationClosure = activeRunSummary ~= nil and activeRunSummary.lastEphemeralClosure
+					or self:CopyValue(pending.lastEphemeralClosure),
+				pendingJobs = self:ProjectPendingJobs(pending.jobs), lifecycle = self:CopyValue(pending.lifecycle),
 			dungeons = self:BuildDispatchDungeonPreviews(), squadRules = _SquadRuleCatalogLogic:BuildClientRuleSnapshot(),
 			mutationConfigs = self:CopyValue((owner:GetComponent("script.PlayerResourceComponent") ~= nil and owner:GetComponent("script.PlayerResourceComponent"):GetData() ~= nil) and owner:GetComponent("script.PlayerResourceComponent"):GetData().mutationConfigs or { schemaVersion = 1 }) }
 		if result.lifecycle ~= nil then result.lifecycle.appliedOps = nil end
@@ -175,33 +198,52 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 			dungeon.rivalCount = math.max(0, _ManualExplorationLogic:GetPartyCountForDungeon(dungeon) - 1)
 			dungeon.encounters = {}
 			local seen = {}
+			local gradeOrder = gradeOrders[dungeon.grade] or 1
 			for _, role in ipairs({ "BOSS", "NORMAL", "ELITE" }) do
 				for _, entry in ipairs(_DungeonContentRepositoryLogic:GetDungeonMonsterPool(dungeon.dungeonId, role)) do
 					local id = entry.monsterId
 					if not seen[id] and (entry.weight or 0) > 0 then
 						seen[id] = true
-						local definition = _DungeonContentRepositoryLogic:GetMonsterDefinition(id)
-						local monster = { monsterId = id, displayName = definition.displayName, role = role, drops = {} }
-						local items = {}
-						for _, drop in ipairs(_DungeonContentRepositoryLogic:GetMonsterDropEntries(id, "BASE")) do
-							if (drop.chanceBp or 0) > 0 and (drop.minGradeOrder or 1) <= (gradeOrders[dungeon.grade] or 1)
-								and not items[drop.itemTemplateId] then
-								items[drop.itemTemplateId] = true
-								local displayName = drop.itemTemplateId
-								if drop.itemKind == "EQUIPMENT" then
-									local equipment = _EquipmentCatalogLogic:Get(drop.itemTemplateId)
-									if equipment ~= nil then displayName = equipment.name end
-								end
-								table.insert(monster.drops, { templateId = drop.itemTemplateId, kind = drop.itemKind, displayName = displayName })
-							end
-						end
-						table.insert(dungeon.encounters, monster)
+						table.insert(dungeon.encounters, self:BuildDispatchMonsterPreview(id, role, gradeOrder))
 					end
 				end
 			end
 		end
 		self._T.dispatchDungeonPreviews = rows
 		return rows
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildDispatchMonsterPreview(string monsterId, string role, integer gradeOrder)
+		-- One public preview cell: owned skill ids, the normal boss's random extra-skill marker, and drops.
+		-- Skill ids are catalog keys the client already renders; weights and combat stats stay private.
+		local definition = _DungeonContentRepositoryLogic:GetMonsterDefinition(monsterId)
+		local monster = { monsterId = monsterId, displayName = definition.displayName, role = role,
+			drops = {}, skills = {} }
+		local bookId = "skill_monster_" .. monsterId
+		if _MonsterSkillCatalogLogic:Get(bookId) ~= nil then table.insert(monster.skills, bookId) end
+		local items = {}
+		for _, drop in ipairs(_DungeonContentRepositoryLogic:GetMonsterDropEntries(monsterId, "BASE")) do
+			if (drop.chanceBp or 0) > 0 and (drop.minGradeOrder or 1) <= gradeOrder
+				and not items[drop.itemTemplateId] then
+				items[drop.itemTemplateId] = true
+				local displayName = drop.itemTemplateId
+				if drop.itemKind == "EQUIPMENT" then
+					local equipment = _EquipmentCatalogLogic:Get(drop.itemTemplateId)
+					if equipment ~= nil then displayName = equipment.name end
+				end
+				table.insert(monster.drops, { templateId = drop.itemTemplateId, kind = drop.itemKind, displayName = displayName })
+			end
+		end
+		if role == "BOSS" then
+			-- The extra skill is rolled per run, so the preview only shows its grade and the stone slot.
+			local stoneChanceBp = _ResourceEconomyCatalogLogic:GetSettlementNumber("BOSS_EXTRA_SKILL_STONE_CHANCE_BP")
+			monster.extraSkill = { grade = _BossSkillLoadoutPolicyLogic:ExtraSkillGrade(gradeOrder),
+				phaseTwoHpBp = _CombatRuntimeCatalogLogic:GetInteger("BOSS_PHASE_TWO_HP_BP") }
+			table.insert(monster.drops, { templateId = "skill_stone.", kind = "SKILL_STONE", displayName = "",
+				mystery = true, stoneChanceBp = stoneChanceBp })
+		end
+		return monster
 	end
 
 	@ExecSpace("ServerOnly")
@@ -217,7 +259,13 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 		local rules = _FacilityScoutPolicyLogic:BuildClientScoutRuleSnapshot(
 			level, lifecycle.scoutPreference or "BALANCED")
 		local wallet = resourceData.wallet or {}
+		-- The upgrade dialog compares gold and expedition level, so the scout-only read carries both.
+		---@type PlayerCoreDataComponent
+		local core = owner:GetComponent("script.PlayerCoreDataComponent")
+		local progression = core ~= nil and core:GetExpeditionProgression() or nil
 		local result = { scoutOnly = true, lifecycle = lifecycle, facilityRules = rules,
+			gold = resourceData.gold or 0,
+			expeditionLevel = progression ~= nil and (progression.level or 1) or 1,
 			wallet = { scout_ticket = wallet.scout_ticket or 0,
 				expedition_token = wallet.expedition_token or 0,
 				low_ore = wallet.low_ore or 0, high_ore = wallet.high_ore or 0,
@@ -247,8 +295,11 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 		local characterData = characterComponent:GetData()
 		local squadData = squadComponent:GetData()
 		local runData = runComponent:BuildClientSummaryData()
-		resourceComponent:RefreshEnergy(DateTime.UtcNow.Elapsed)
-		local resourceData = resourceComponent:GetData()
+		-- Project current energy without publishing an untracked post-commit mutation.
+		local resourceData = resourceComponent:CreateWorkingCopy()
+		if resourceData ~= nil then
+			_PlayerResourceSupportLogic:SupportRefreshEnergy(resourceData, DateTime.UtcNow.Elapsed)
+		end
 		local inventoryData = inventoryComponent:GetData()
 		local pendingJobData = pendingComponent:GetData()
 		local lifecycle = pendingJobData ~= nil and pendingJobData.lifecycle or nil
@@ -275,8 +326,10 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 			specialFormations = squadData.specialFormations,
 			squadDataVersion = squadData.dataVersion, activeRun = runData,
 			gold = resourceData.gold, wallet = resourceData.wallet,
+			crystal = _DimensionCrystalSplitLogic:BuildView(resourceData),
 			dimensionFragmentExchangeCost = _ExplorationRuleCatalogLogic:GetInteger("INVASION_FRAGMENT_EXCHANGE_COST"),
 			energy = resourceData.energy,
+			energyPurchase = self:BuildEnergyPurchaseRule(),
 			audioSettings = self:CopyValue(resourceData.audioSettings or {
 				schemaVersion = 1, masterVolume = 1, bgmVolume = 1, sfxVolume = 1 }),
 			displaySettings = self:CopyValue(resourceData.displaySettings or {
@@ -310,13 +363,34 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method integer ResolveDisplayPower(table snapshot)
+		-- Injury still affects authoritative combat/matching, never this public sum.
+		if snapshot == nil then return 0 end
+		local breakdown = snapshot.matchingPowerBreakdown
+		if type(breakdown) == "table" then
+			return math.max(0, math.floor((breakdown.statScore or 0) + (breakdown.slotSkillScore or 0)
+				+ (breakdown.uniqueSkillScore or 0) + (breakdown.equipmentScore or 0) + 0.5))
+		end
+		return math.max(0, math.floor((tonumber(snapshot.uninjuredPower) or tonumber(snapshot.power) or 0) + 0.5))
+	end
+
+	@ExecSpace("ServerOnly")
 	method table SupportProjectCharacterRoster(table domains, table characterData,
 		table inventoryData, table combatDetails, integer reductionCapBp)
 		-- Projects the roster while Component handles stay inside one local domain bundle.
-		local characterComponent = domains.characterComponent
-		local inventoryComponent = domains.inventoryComponent
-		local projectedCharacters = {}
-		for _, character in ipairs(characterData.characters or {}) do
+			local characterComponent = domains.characterComponent
+			local inventoryComponent = domains.inventoryComponent
+			local projectedCharacters = {}
+			local combatRuntime = {
+				basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS"),
+				defaultUnitStat = _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_UNIT_STAT"),
+				monsterDefaultDefense = _CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_DEFENSE"),
+				monsterDefaultResist = _CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_RESIST"),
+				partyDodgeCapBp = _CombatRuntimeCatalogLogic:GetInteger("PARTY_DODGE_CAP_BP"),
+				partyAgiDodgePerPointBp = _CombatRuntimeCatalogLogic:GetInteger("PARTY_AGI_DODGE_PER_POINT_BP"),
+				defaultCriticalDamageBp = _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_CRITICAL_DAMAGE_BP")
+			}
+			for _, character in ipairs(characterData.characters or {}) do
 			local projected = {}
 			-- Persisted appearance is only an input to the authoritative render projection. Sending both
 			-- shapes doubled avatar payload size and exposed an implementation detail to presentation.
@@ -330,9 +404,10 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 			table.insert(projectedCharacters, projected)
 			local snapshot = characterComponent:BuildCombatantSnapshot(character.characterId, inventoryComponent)
 			if snapshot ~= nil then
-				projected.power = snapshot.power or 0
+				projected.power = self:ResolveDisplayPower(snapshot)
 				if snapshot.matchingPowerBreakdown ~= nil then
-					projected.matchingPowerBreakdown = snapshot.matchingPowerBreakdown
+					projected.matchingPowerBreakdown = self:CopyValue(snapshot.matchingPowerBreakdown)
+					projected.matchingPowerBreakdown.injuryBp = nil
 				end
 				local equipment = snapshot.equipmentBonuses or {}
 				local equipmentPhysical = equipment.physicalReductionBp or 0
@@ -348,15 +423,15 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 					finalMagicReductionBp = math.min(reductionCapBp, math.max(0, totalMagic)), capBp = reductionCapBp
 				}
 				-- The maintenance sheet shares the combat unit's derived-stat calculation.
-				local derived = _HeadlessCombatUnitTargetLogic:BuildPartyUnitDerivedCombatStats(
-					snapshot, snapshot.stats or {}, equipment, {}, 1,
-					_CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS"),
-					_CombatRuntimeCatalogLogic:GetInteger("DEFAULT_UNIT_STAT"),
-					_CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_DEFENSE"),
-					_CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_RESIST"),
-					_CombatRuntimeCatalogLogic:GetInteger("PARTY_DODGE_CAP_BP"),
-					_CombatRuntimeCatalogLogic:GetInteger("PARTY_AGI_DODGE_PER_POINT_BP"),
-					_CombatRuntimeCatalogLogic:GetInteger("DEFAULT_CRITICAL_DAMAGE_BP"))
+					local derived = _HeadlessCombatUnitTargetLogic:BuildPartyUnitDerivedCombatStats(
+						snapshot, snapshot.stats or {}, equipment, {}, 1,
+						combatRuntime.basisPoints,
+						combatRuntime.defaultUnitStat,
+						combatRuntime.monsterDefaultDefense,
+						combatRuntime.monsterDefaultResist,
+						combatRuntime.partyDodgeCapBp,
+						combatRuntime.partyAgiDodgePerPointBp,
+						combatRuntime.defaultCriticalDamageBp)
 				local detail = combatDetails[character.characterId]
 				detail.practicalStats = snapshot.stats or {}
 				detail.derivedStats = derived
@@ -417,83 +492,30 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method string BuildCachedClientSnapshotJson(PlayerDBManagerComponent manager)
-		-- Reuses the full client projection until a contributing aggregate version changes.
-		local signature = self:BuildClientProjectionSignature(manager)
-		if signature ~= "" and signature == manager.ClientProjectionCacheSignature
-			and manager.ClientProjectionCacheJson ~= "" then
-			return manager.ClientProjectionCacheJson
-		end
-		local payloadJson = self:BuildJson(manager.Entity, false)
-		if payloadJson ~= "" then
-			manager.ClientProjectionCacheSignature = signature
-			manager.ClientProjectionCacheJson = payloadJson
-		end
-		return payloadJson
-	end
-
-	@ExecSpace("ServerOnly")
-	method string BuildCachedBootstrapClientSnapshotJson(PlayerDBManagerComponent manager)
-		-- Caches the bootstrap-safe projection separately from the normal client snapshot.
-		local signature = self:BuildClientProjectionSignature(manager)
-		if signature ~= "" and signature == manager.BootstrapProjectionCacheSignature
-			and manager.BootstrapProjectionCacheJson ~= "" then
-			return manager.BootstrapProjectionCacheJson
-		end
-		local payloadJson = self:BuildJson(manager.Entity, true)
-		if payloadJson ~= "" then
-			manager.BootstrapProjectionCacheSignature = signature
-			manager.BootstrapProjectionCacheJson = payloadJson
-		end
-		return payloadJson
-	end
-
-	@ExecSpace("ServerOnly")
-	method string BuildCachedRunHistoryJson(PlayerDBManagerComponent manager)
-		-- Caches the client-safe run history projection by its aggregate dataVersion.
-		local component = manager.Entity:GetComponent("script.RunHistoryComponent")
+	method string BuildRunHistoryProjectionSignature(Entity owner)
+		-- Cache key of the client-safe run history projection: the aggregate dataVersion.
+		local component = owner:GetComponent("script.RunHistoryComponent")
 		local data = component ~= nil and component:GetData() or nil
-		local signature = data ~= nil and tostring(data.dataVersion or 0) or ""
-		if signature ~= "" and signature == manager.RunHistoryProjectionCacheSignature
-			and manager.RunHistoryProjectionCacheJson ~= "" then
-			return manager.RunHistoryProjectionCacheJson
-		end
-		local payloadJson = self:BuildRunHistoryJson(manager.Entity)
-		if payloadJson ~= "" then
-			manager.RunHistoryProjectionCacheSignature = signature
-			manager.RunHistoryProjectionCacheJson = payloadJson
-		end
-		return payloadJson
+		return data ~= nil and tostring(data.dataVersion or 0) or ""
 	end
 
 	@ExecSpace("ServerOnly")
-	method string BuildCachedManualRunDetailJson(PlayerDBManagerComponent manager)
-		-- Caches manual-run detail by both aggregate dataVersion and run version.
-		local component = manager.Entity:GetComponent("script.PlayerRunStateComponent")
+	method string BuildManualRunProjectionSignature(Entity owner)
+		-- Cache key of the manual-run detail projection: aggregate dataVersion and run version.
+		local component = owner:GetComponent("script.PlayerRunStateComponent")
 		local data = component ~= nil and component:GetData() or nil
-		local signature = data ~= nil
-			and (tostring(data.dataVersion or 0) .. ":" .. tostring(data.version or 0)) or ""
-		if signature ~= "" and signature == manager.ManualRunProjectionCacheSignature
-			and manager.ManualRunProjectionCacheJson ~= "" then
-			return manager.ManualRunProjectionCacheJson
-		end
-		local payloadJson = self:BuildManualRunDetailJson(manager.Entity)
-		if payloadJson ~= "" then
-			manager.ManualRunProjectionCacheSignature = signature
-			manager.ManualRunProjectionCacheJson = payloadJson
-		end
-		return payloadJson
+		return data ~= nil and (tostring(data.dataVersion or 0) .. ":" .. tostring(data.version or 0)) or ""
 	end
 
 	@ExecSpace("ServerOnly")
-	method string BuildClientProjectionSignature(PlayerDBManagerComponent manager)
+	method string BuildClientProjectionSignature(Entity owner)
 		-- Combines public aggregate versions into the cache key for the full client projection.
 		local componentNames = { "script.CharacterDataComponent", "script.SquadDataComponent",
 			"script.PlayerRunStateComponent", "script.PlayerResourceComponent",
 			"script.PlayerInventoryComponent", "script.PendingJobComponent", "script.PlayerCoreDataComponent" }
 		local parts = {}
 		for _, componentName in ipairs(componentNames) do
-			local component = manager.Entity:GetComponent(componentName)
+			local component = owner:GetComponent(componentName)
 			local data = component ~= nil and component:GetData() or nil
 			if data == nil then
 				return ""

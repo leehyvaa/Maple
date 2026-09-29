@@ -1,0 +1,31 @@
+@Logic
+script SkillChoicePresentationSinkLogic extends Logic
+	property table Handlers = nil
+
+	@ExecSpace("ClientOnly")
+	method void RegisterHandlers(table handlers)
+		self.Handlers = handlers
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsLevelUpSummaryOpen()
+		local handlers = self.Handlers
+		if handlers == nil or handlers.isLevelUpSummaryOpen == nil then return false end
+		return handlers.isLevelUpSummaryOpen() == true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenLevelUpSummary(table payload)
+		local handlers = self.Handlers
+		if handlers == nil or handlers.openLevelUpSummary == nil then return end
+		handlers.openLevelUpSummary(payload)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenSkillChoice(table payload)
+		local handlers = self.Handlers
+		if handlers == nil or handlers.openSkillChoice == nil then return end
+		handlers.openSkillChoice(payload)
+	end
+
+end

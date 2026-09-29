@@ -10,6 +10,19 @@ from lupa.lua54 import LuaRuntime, lua_type
 
 ROOT = Path(__file__).resolve().parents[2]
 
+# Composition roots whose Install<Service>Ports methods wire lower services (dependency-cycle plan P5).
+COMPOSITION_ROOTS = ('ExplorationDomainCompositionLogic', 'PersistenceCompositionLogic')
+# Port registrations and explicit support handles are wiring, not behavior: loaded even when a test selects a method subset.
+_PORT_REGISTRATION = re.compile(r'^(Register\w*Port|BuildSupportHandle)$')
+_COMPOSITION_TEXT = {}
+
+
+def _composition_text(root_name: str) -> str:
+    if root_name not in _COMPOSITION_TEXT:
+        matches = list((ROOT / 'RootDesk/MyDesk').rglob(root_name + '.mlua'))
+        _COMPOSITION_TEXT[root_name] = matches[0].read_text(encoding='utf-8-sig') if len(matches) == 1 else ''
+    return _COMPOSITION_TEXT[root_name]
+
 # Ignore strings/comments when locating block keywords; a textual replacement can
 # otherwise turn an asset name or a comment into executable control flow.
 _LUA_WORDS = re.compile(
@@ -99,6 +112,140 @@ def lower_continue(body: str) -> str:
     return body
 
 
+_COMPOUND_ASSIGN = re.compile(
+    r'([A-Za-z_]\w*(?:\.[A-Za-z_]\w*|\[(?:[^\[\]\n]|\[[^\[\]\n]*\])*\])*)\s*([+*/-])=\s*')
+
+
+def _lua_code_tail(text: str) -> str:
+    """Return source with strings and comments removed, for continuation checks only."""
+    index, length, kept = 0, len(text), []
+    while index < length:
+        char = text[index]
+        if char in ('"', "'"):
+            index += 1
+            while index < length:
+                if text[index] == '\\':
+                    index += 2
+                    continue
+                if text[index] == char:
+                    index += 1
+                    break
+                index += 1
+            kept.append(' ')
+            continue
+        if char == '-' and index + 1 < length and text[index + 1] == '-':
+            break
+        kept.append(char)
+        index += 1
+    return ''.join(kept).rstrip()
+
+
+def _unclosed_delimiters(text: str) -> int:
+    """Count unmatched brackets outside strings and comments. This is not a Lua parser."""
+    index, length, stack = 0, len(text), []
+    pairs = {')': '(', ']': '[', '}': '{'}
+    while index < length:
+        char = text[index]
+        if char in ('"', "'"):
+            index += 1
+            while index < length:
+                if text[index] == '\\':
+                    index += 2
+                    continue
+                if text[index] == char:
+                    index += 1
+                    break
+                index += 1
+            continue
+        if char == '-' and index + 1 < length and text[index + 1] == '-':
+            break
+        if char == '[':
+            marker = index + 1
+            while marker < length and text[marker] == '=':
+                marker += 1
+            if marker < length and text[marker] == '[':
+                closer = ']' + ('=' * (marker - index - 1)) + ']'
+                found = text.find(closer, marker + 1)
+                index = length if found < 0 else found + len(closer)
+                continue
+        if char in ('(', '[', '{'):
+            stack.append(char)
+        elif char in pairs and stack and stack[-1] == pairs[char]:
+            stack.pop()
+        index += 1
+    return len(stack)
+
+
+def _needs_compound_continuation(expression: str, next_line: str) -> bool:
+    if _unclosed_delimiters(expression) > 0:
+        return True
+    tail = _lua_code_tail(expression)
+    if tail.endswith((' and', ' or', ',')):
+        return True
+    stripped = next_line.strip()
+    return stripped.startswith(('or ', 'and ', '/', '..', '%', '+', '*'))
+
+
+def lower_compound_assignments(body: str) -> str:
+    """Lower mLua +=, -=, *= and /=, including an RHS that continues on later lines.
+
+    A closed numeric RHS may be followed by another statement on the same line.
+    Continuation lines stay inside the rewritten parentheses. This is not a full compiler.
+    """
+    lines = body.split('\n')
+    index, output = 0, []
+    while index < len(lines):
+        line = lines[index].rstrip('\r')
+        pieces, consumed = [], 0
+        while True:
+            match = _COMPOUND_ASSIGN.search(line)
+            if match is None:
+                pieces.append(line)
+                break
+            pieces.append(line[:match.start()])
+            lhs, operator = match.group(1), match.group(2)
+            expression, separator, comment = line[match.end():].partition('--')
+            ending = ''
+            if expression.rstrip().endswith(' end'):
+                expression = expression.rstrip()[:-4]
+                ending = ' end'
+            following = re.fullmatch(
+                r'\s*([+-]?\d+(?:\.\d+)?)(\s+[A-Za-z_]\w*\s*=\s*[^=].*)', expression)
+            if following:
+                expression = following.group(1)
+                ending = following.group(2) + ending
+            else:
+                while index + consumed + 1 < len(lines) and _needs_compound_continuation(
+                        expression, lines[index + consumed + 1]):
+                    consumed += 1
+                    extra, extra_separator, extra_comment = lines[index + consumed].rstrip('\r').partition('--')
+                    expression = expression.rstrip() + ' ' + extra.strip()
+                    if extra_separator and not separator:
+                        separator, comment = extra_separator, extra_comment
+            pieces.append(lhs + ' = ' + lhs + ' ' + operator + ' (' + expression.rstrip() + ')')
+            line = ending + (' --' + comment if separator else '')
+            if _COMPOUND_ASSIGN.search(line) is None:
+                pieces.append(line)
+                break
+        output.append(''.join(pieces))
+        index += 1 + consumed
+    return '\n'.join(output)
+
+
+def method_bodies(text: str):
+    """Read indented authored methods, matching each end to its declaration indent.
+
+    Whitespace is not mLua syntax. Do not silently omit valid double-tab/space
+    declarations or let an inner Lua block terminate the enclosing method.
+    """
+    pattern = re.compile(
+        r'^(?P<indent>[ \t]*)method[ \t]+\w+[ \t]+(?P<name>\w+)'
+        r'\((?P<params>[^)]*)\)[ \t]*\r?\n(?P<body>.*?)'
+        r'^(?P=indent)end[ \t]*\r?$', re.M | re.S)
+    for match in pattern.finditer(text):
+        yield match.group('name'), match.group('params'), match.group('body')
+
+
 def create_harness():
     lua = LuaRuntime(unpack_returned_tuples=True, max_memory=128 * 1024 * 1024)
     classes = {}
@@ -116,27 +263,32 @@ def create_harness():
         classes[name] = obj
         for field, expression in property_initializers(text):
             obj[field] = lua.eval(expression.strip())
-        for method, params, body in re.findall(r'^\tmethod\s+\w+\s+(\w+)\((.*?)\)\s*\n(.*?)^\tend\s*$', text, re.M | re.S):
-            if only is not None and method not in only:
+        for method, params, body in method_bodies(text):
+            if only is not None and method not in only and not _PORT_REGISTRATION.match(method):
                 continue
             names = [p.strip().split()[-1] for p in params.split(',') if p.strip()]
-            # mLua compound assignments in these files use an ordinary Lua lvalue and expression.
-            def assignment(match):
-                lhs, op, rhs = match.groups()
-                expression, sep, comment = rhs.partition('--')
-                ending = ''
-                if expression.rstrip().endswith(' end'):
-                    expression = expression.rstrip()[:-4]
-                    ending = ' end'
-                return lhs + ' = ' + lhs + ' ' + op + ' (' + expression.rstrip() + ')' + ending + (' --' + comment if sep else '')
-            body = re.sub(r'([A-Za-z_]\w*(?:\.[A-Za-z_]\w*|\[(?:[^\[\]\n]|\[[^\[\]\n]*\])*\])*)\s*([+*/-])=\s*([^\n]+)', assignment, body)
+            body = lower_compound_assignments(body)
             try:
                 body = lower_continue(body)
                 obj[method] = lua.eval('function(self' + (', ' + ', '.join(names) if names else '') + ')\n' + body + '\nend')
             except Exception as exc:
                 raise AssertionError(name + ':' + method + ': ' + str(exc)) from exc
             compiled += 1
+        install_composition_ports(name)
         return obj
+
+    def install_composition_ports(name):
+        # Dependency-cycle plan P5: a lower service calls only the callback its composition root plugs in.
+        # The world wires them in the root's OnBeginPlay, which the harness never runs, so each loaded
+        # port service is wired here by the same root method. The callbacks resolve their implementation
+        # global at call time, exactly like the direct calls they replaced, so stubs keep working.
+        for root_name in COMPOSITION_ROOTS:
+            if name == root_name:
+                continue
+            installer = 'Install' + name + 'Ports'
+            if re.search(r'^\s*method\s+void\s+' + installer + r'\(\)', _composition_text(root_name), re.M):
+                root = load_class(root_name)
+                root[installer](root)
 
     def to_python(value):
         if lua_type(value) != 'table':
@@ -184,12 +336,44 @@ def create_harness():
         exploration_values = {row['ruleId']: int(row['value']) for row in csv.DictReader(rows)}
     lua.globals()._ExplorationRuleCatalogLogic = lua.table_from({
         'GetInteger': lambda _, key: exploration_values[key]})
-    for name in ['OperationalRequestApplicationLogic', 'DiagnosticLogLogic', 'CoreSchemaLogic', 'RequestPayloadCodecLogic', 'MutationDifficultyPolicyLogic',
+    lua.globals().authoredExplorationRules = lua.table_from(exploration_values)
+    with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/CombatRuntimeRuleData.csv').open(encoding='utf-8-sig', newline='') as rows:
+        combat_runtime_values = {row['ruleId']: int(row['integerValue'])
+                                 for row in csv.DictReader(rows) if row['valueType'] == 'INTEGER'}
+    lua.globals()._CombatRuntimeCatalogLogic = lua.table_from({
+        'GetInteger': lambda _, key: combat_runtime_values[key]})
+    lua.globals().authoredCombatRuntimeRules = lua.table_from(combat_runtime_values)
+    # Server-only squad policy port uses authored values, never a magic minimum roster.
+    with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/SquadRuleData.csv').open(encoding='utf-8-sig', newline='') as rows:
+        squad_values = {row['ruleId']: int(row['integerValue']) for row in csv.DictReader(rows)}
+    lua.globals()._SquadRuleCatalogLogic = lua.table_from({
+        'GetInteger': lambda _, key: squad_values[key]})
+    # Public mutation tables are available on clients as well as servers.
+    mutation_tables = {}
+    for table_name in ('MutationRotationData', 'MutationDifficultyOptionData', 'MutationRuleData', 'CombatSpatialRuleData', 'SupportPolicyData', 'OperationsPolicyData', 'SkillGradeEconomyData', 'SkillSlotUnlockData'):
+        with (ROOT / 'RootDesk/MyDesk/Data/Catalogs' / (table_name + '.csv')).open(encoding='utf-8-sig', newline='') as stream:
+            records = list(csv.DictReader(stream))
+        mutation_tables[table_name] = lua.table_from({
+            'GetRowCount': lambda _, rows=records: len(rows),
+            'GetCell': lambda _, index, column, rows=records: rows[int(index) - 1][column],
+        })
+    lua.globals()._DataService = lua.table_from({'GetTable': lambda _, name: mutation_tables.get(name)})
+    load_class('SkillInheritanceCatalogLogic')
+    lua.execute('assert(_SkillInheritanceCatalogLogic:EnsureLoaded())')
+    load_class('OperationsPolicyCatalogLogic')
+    lua.execute('assert(_OperationsPolicyCatalogLogic:EnsureLoaded())')
+    load_class('SupportPolicyCatalogLogic')
+    lua.execute('assert(_SupportPolicyCatalogLogic:EnsureLoaded())')
+    load_class('MutationCatalogLogic')
+    load_class('CombatSpatialCatalogLogic', {'LoadSpatialRules', 'BuildDeploymentRules', 'GetDeploymentRules'})
+    lua.globals().authoredCombatDeployment = lua.eval('_CombatSpatialCatalogLogic:GetDeploymentRules()')
+    for name in ['DungeonExperienceLogic', 'OperationalRequestApplicationLogic', 'DiagnosticLogLogic', 'CoreSchemaLogic', 'RequestPayloadCodecLogic', 'MutationDifficultyPolicyLogic',
                  'MutationSchedulePolicyLogic', 'UtcSchedulePolicyLogic', 'SkillMasteryProgressPolicyLogic', 'GameRequestBridgeSupportLogic',
                  'GameRequestBridgeComponent', 'PlayerBootstrapLogic', 'PersistenceRuntimePolicyCatalogLogic',
-                 'OperatorRosterStorageLogic', 'TransferMarketLogic', 'TransferMarketStorageLogic',
+                 'OperatorProfileCodeLogic', 'OperatorInspectionPolicyLogic', 'OperatorActorIdentitySupportLogic', 'OperatorOperationReceiptStorageLogic', 'DimensionCrystalSplitLogic', 'OperatorFeatureGateSupportLogic', 'OperatorRosterStorageLogic', 'TransferMarketLogic', 'TransferMarketStorageLogic',
                  'TransferMarketApplicationLogic', 'PlayerResourceSupportLogic', 'PlayerResourceComponent',
-                 'PersistenceUnitOfWorkLogic', 'PersistencePayloadCacheLogic', 'WorldShopEntitlementAdapterLogic', 'WorldShopCrystalDomainLogic',
+                 'PersistenceUnitOfWorkLogic', 'PersistencePayloadCacheLogic', 'PersistenceRecordShapeCodecLogic', 'PersistenceAccountLayoutLogic',
+                 'WorldShopEntitlementAdapterLogic', 'WorldShopCrystalDomainLogic',
                  'MonetizationCatalogLogic', 'CommerceApplicationLogic', 'LeagueProjectionSupportLogic',
                  'EndgameApplicationSupportLogic', 'EndgameApplicationLogic']:
         load_class(name)
@@ -205,6 +389,8 @@ def create_harness():
         load_class(name)
     load_class('SkillLoadoutPolicyLogic')
     load_class('PlayerClientSnapshotProjectorLogic', {'CopyValue', 'ProjectInventory', 'ProjectPendingJobs', 'BuildScreenDataJson', 'BuildJson', 'BuildExpeditionHeader', 'ProjectClinicQuotes'})
+    # Aggregates, the save coordinator and the DB manager reach the layers above only through this hub.
+    load_class('PersistenceHooksLogic')
 
     from types import SimpleNamespace
     return SimpleNamespace(lua=lua, classes=classes, load_class=load_class, compiled=lambda: compiled)

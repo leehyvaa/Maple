@@ -30,13 +30,14 @@ class CombatHealingLivenessRegression(unittest.TestCase):
         # The shared fixture loaded only two facade methods; explicitly load this suite's full selection.
         self.h.classes.pop("HeadlessCombatUnitTargetLogic")
         self.h.load_class("HeadlessCombatUnitTargetLogic", {
-            "GetUnitById", "PickByRule", "AppendMonsterUnits",
+            "GetUnitById", "PickByRule", "ResolveMonsterBookLoadout", "AppendBossExtraSkill", "AppendMonsterUnits",
         })
         self.h.load_class("HeadlessCombatLoadoutCatalogLogic", {
             "BuildBasicSkill", "BuildMonsterBasicSkill",
         })
         self.h.load_class("DungeonCombatCatalogLogic", {"MapMonsterSelector"})
         self.h.load_class("MasterDataValueLogic", {"CopyValue"})
+        self.lua.execute("_MonsterSkillCombatLogic={AfterAction=function() end,BeforeHit=function() end,AfterHit=function() end}")
         catalog = Path(__file__).resolve().parents[4] / "RootDesk/MyDesk/Data/Catalogs/SkillCatalogData.csv"
         with catalog.open(encoding="utf-8-sig", newline="") as stream:
             self.skills = {row["skillId"]: row for row in csv.DictReader(stream)

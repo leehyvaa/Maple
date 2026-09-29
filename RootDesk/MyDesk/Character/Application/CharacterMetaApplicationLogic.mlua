@@ -363,6 +363,7 @@ script CharacterMetaApplicationLogic extends Logic
 		local maxExtraSlots = _CharacterGenerationCatalogLogic:GetRosterMaxExtraSlots()
 		local capacity = baseCapacity + math.max(0, math.min(maxExtraSlots, meta.rosterExtraSlots or 0))
 		local offer = _CommerceEntitlementLogic:FindShopProduct("CASH_APPEARANCE_TOKEN")
+		if offer == nil or type(offer.price) ~= "number" then return { ok = false, code = "LOAD_NOT_READY" } end
 		return { ok = true, code = "OK", schemaVersion = 1, characterDataVersion = data.dataVersion,
 			characters = characters, retiredCareers = collections.retiredCareers,
 			instructors = lifecycle.instructors, scoutJobs = lifecycle.scoutJobs,
@@ -370,7 +371,7 @@ script CharacterMetaApplicationLogic extends Logic
 			serverNowUtcMs = DateTime.UtcNow.Elapsed, rosterCurrent = current, rosterCapacity = capacity,
 			appearanceTokens = refreshed.resourceData.wallet.appearance_token or 0,
 			appearanceTokenProductId = (offer ~= nil and offer.productId) or "CASH_APPEARANCE_TOKEN",
-			appearanceTokenPrice = offer ~= nil and offer.price or 3,
+			appearanceTokenPrice = offer.price,
 			appearanceTokenCurrencyKey = (offer ~= nil and offer.currencyKey) or "dimension_crystal",
 			renameTokens = refreshed.resourceData.wallet.rename_token or 0,
 			dimensionCrystals = refreshed.resourceData.wallet.dimension_crystal or 0,
@@ -660,15 +661,17 @@ script CharacterMetaApplicationLogic extends Logic
 					payload.totalCount=#wings
 				else payload.totalCount=_CharacterGenerationCatalogLogic:PoolCount(string.lower(category))+(optional and 1 or 0) end
 				payload.page=math.min(page,math.max(1,math.ceil(payload.totalCount/12)))
-				for ordinal=(payload.page-1)*12+1,math.min(payload.page*12,payload.totalCount) do
-					local index=ordinal-(optional and 1 or 0)
-					local ruid=""
-					local label=index==0 and "해제" or tostring(index)
-					if category=="WING" then
-						local wing=wings[ordinal]; label=wing.displayName or wing.id
-						ruid=wing.id~="NONE" and _CommerceEntitlementLogic:GetWingCosmeticRuid(wing.id) or ""
-					elseif index>0 then ruid=_CharacterGenerationCatalogLogic:PickRuid(string.lower(category),1,index) end
-					table.insert(payload.options,{index=index,ruid=ruid,label=label})
+					for ordinal=(payload.page-1)*12+1,math.min(payload.page*12,payload.totalCount) do
+						local index=ordinal-(optional and 1 or 0)
+						local ruid=""
+						local label=index==0 and "" or tostring(index)
+						local labelKey=index==0 and "ui.character.appearance.unequip" or ""
+						if category=="WING" then
+							local wing=wings[ordinal]; label=wing.displayName or wing.id
+							labelKey=""
+							ruid=wing.id~="NONE" and _CommerceEntitlementLogic:GetWingCosmeticRuid(wing.id) or ""
+						elseif index>0 then ruid=_CharacterGenerationCatalogLogic:PickRuid(string.lower(category),1,index) end
+						table.insert(payload.options,{index=index,ruid=ruid,label=label,labelKey=labelKey})
 				end
 			end
 		end
@@ -817,6 +820,7 @@ script CharacterMetaApplicationLogic extends Logic
 		local code = self:ValidateRequest(userId, operationId)
 		local owner = code == "OK" and self:FindOwner(userId) or nil
 		local reveal = nil
+		local combinedFacts = false
 		if code == "OK" then
 			local pending = owner:GetComponent("script.PendingJobComponent")
 			local resources = owner:GetComponent("script.PlayerResourceComponent")
@@ -824,8 +828,12 @@ script CharacterMetaApplicationLogic extends Logic
 			local squads = owner:GetComponent("script.SquadDataComponent")
 			local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 			local outbox = owner:GetComponent("script.PlayerGameplayFactOutboxComponent")
+			local quests = owner:GetComponent("script.PlayerQuestProgressComponent")
+			local achievements = owner:GetComponent("script.PlayerAchievementProgressComponent")
 			local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 				{ target = outbox, domainKey = _PersistenceDomainRegistryLogic.GameplayFactOutboxKey },
+				{ target = quests, domainKey = _PersistenceDomainRegistryLogic.QuestProgressKey },
+				{ target = achievements, domainKey = _PersistenceDomainRegistryLogic.AchievementProgressKey },
 				{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
 				{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
 				{ target = squads, domainKey = _PersistenceDomainRegistryLogic.SquadsKey },
@@ -870,12 +878,21 @@ script CharacterMetaApplicationLogic extends Logic
 						if code == "OK" then
 							local claimed = pending:ClaimLifecycleJob(jobId, "instant-claim:" .. operationId,
 								characters, squads, inventory, resources)
+							combinedFacts = claimed.ok and claimed.mutated and claimed.duplicate ~= true
+								and claimed.job ~= nil and claimed.job.kind == "SCOUT"
 							if claimed.ok and not _GameplayFactOutboxLogic:StageLifecycle(owner, claimed) then
-							claimed.ok, claimed.code = false, "FACT_STAGE_FAILED"
-						end
-						if not claimed.ok then
-								code = claimed.code
-							else
+								claimed.ok, claimed.code = false, "FACT_STAGE_FAILED"
+							elseif combinedFacts then
+								local completed, factDrain = pcall(function()
+									return _GameplayFactOutboxLogic:PrepareDrain(unitOfWork)
+								end)
+								if not completed or not factDrain.ok then
+									claimed.ok, claimed.code = false, "FACT_OUTBOX_PREPARE_FAILED"
+								end
+							end
+							if not claimed.ok then
+									code = claimed.code
+								else
 								reveal = claimed.job ~= nil and claimed.job.result or nil
 								local committed = self:CommitUnitOfWork(unitOfWork,
 									{ reason = "SCOUT_INSTANT_COMPLETE_AND_CLAIM"})
@@ -894,7 +911,7 @@ script CharacterMetaApplicationLogic extends Logic
 			end
 		end
 		if code == "OK" and reveal ~= nil then
-			_GameplayFactOutboxLogic:Drain(owner)
+			if not combinedFacts then _GameplayFactOutboxLogic:Drain(owner) end
 			log("DE-SCOUT INSTANT_CLAIM_OK job=" .. jobId .. " character="
 				.. tostring(reveal.characterId or ""))
 		end

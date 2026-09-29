@@ -331,6 +331,25 @@ def _skill_definition(snapshot: Any, skill_id: str) -> dict[str, Any] | None:
         if (str(row.get("skillId", "")) == skill_id or (legacy_alias != "" and legacy_alias == skill_id)) \
                 and str(row.get("enabled", "true")).lower() == "true":
             return row
+    return _monster_skill_definition(snapshot, skill_id)
+
+
+def _monster_skill_definition(snapshot: Any, skill_id: str) -> dict[str, Any] | None:
+    """SkillDefinitionCatalogLogic also registers every MonsterSkillData row (alias MONSTER_<monsterId>,
+    requirements={}); level-up offers draw from these, so the policy must resolve them the same way."""
+    try:
+        rows = snapshot.rows("MonsterSkillData")
+    except (KeyError, ValueError):
+        return None
+    for row in rows:
+        monster_id = str(row.get("monsterId", ""))
+        canonical = str(row.get("skillId", ""))
+        if not canonical.startswith("skill_monster_") or not monster_id:
+            continue
+        if skill_id in (canonical, "MONSTER_" + monster_id):
+            return {"skillId": canonical, "legacyAlias": "MONSTER_" + monster_id,
+                    "kind": str(row.get("kind", "")).upper(), "grade": str(row.get("grade", "")).upper(),
+                    "requirementsJson": "", "enabled": "true"}
     return None
 
 
@@ -746,6 +765,41 @@ def _equipment_score(item: dict[str, Any], weights: dict[str, Any]) -> float:
     return score
 
 
+AUTO_DISMANTLE_FREE_SLOTS = 20
+
+
+def _has_engraving(item: dict[str, Any]) -> bool:
+    engravings = item.get("engravings")
+    rows = engravings.values() if isinstance(engravings, dict) else engravings if isinstance(engravings, list) else []
+    return any(isinstance(row, dict) and any(value for key, value in row.items() if key != "schemaVersion")
+               for row in rows)
+
+
+def _dismantle_actions(state: dict[str, Any], keep: set[str] = frozenset(),
+                       free_slots: int = AUTO_DISMANTLE_FREE_SLOTS) -> list[PolicyAction]:
+    """Keep free equipment slots before the next expedition like a player clearing the bag: dismantle
+    unequipped, unlocked, unengraved, decomposable equipment, weakest first. A settlement whose drops
+    do not fit blocks with INVENTORY_FULL (SettlementLogic), which stops a heavy-play cohort account."""
+    inventory = _dict(state.get("inventory", state.get("inventoryData")))
+    capacity = int(inventory.get("capacity", 0) or 0)
+    items = _inventory_entries(state)
+    excess = len(items) - max(0, capacity - free_slots)
+    if capacity <= 0 or excess <= 0:
+        return []
+    equipped = {str(item_id) for slots in _equipped_by_character(state).values()
+                for key, item_id in slots.items() if key != "schemaVersion" and item_id}
+    candidates = [item for item in items
+                  if str(item.get("kind", "EQUIPMENT")).upper() == "EQUIPMENT"
+                  and item.get("decomposable", True) is True and item.get("locked") is not True
+                  and str(item.get("itemInstanceId", "")) not in equipped | set(keep)
+                  and not _has_engraving(item)]
+    candidates.sort(key=lambda item: (int(item.get("powerScore", 0) or 0), int(item.get("equipmentLevel", 0) or 0),
+                                      str(item.get("itemInstanceId", ""))))
+    return [PolicyAction("DISMANTLE_EQUIPMENT", {"item_instance_id": str(item["itemInstanceId"])},
+                         "inventory", "KEEP_FREE_EQUIPMENT_SLOTS")
+            for item in candidates[:excess]]
+
+
 def _equipment_actions(snapshot: Any, state: dict[str, Any], profile: dict[str, Any]) -> list[PolicyAction]:
     policy = _dict(profile.get("equipment_policy"))
     mode = str(policy.get("mode", "HIGHEST_LEVEL_SAME_FAMILY")).upper()
@@ -1134,6 +1188,10 @@ def plan_maintenance(snapshot: Any, state: dict[str, Any], profile: dict[str, An
     # build is not silently moved to another item before the authored engraving action can execute.
     if auto_equip and not investment.get("actions"):
         actions.extend(_equipment_actions(snapshot, state, profile))
+    if maintenance.get("auto_dismantle", False) is True and not investment.get("actions"):
+        # After equipment swaps are planned: items this pass is about to equip are still unequipped here.
+        planned = {str(action.params.get("item_instance_id", "")) for action in actions}
+        actions.extend(_dismantle_actions(state, keep=planned))
 
     # Engraving and inheritance affect random/choice-bearing product state.  If an exported pending
     # decision exists but no measured utility is supplied, make that delay visible rather than pick.

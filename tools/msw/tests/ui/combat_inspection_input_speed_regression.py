@@ -47,6 +47,7 @@ class InspectionInputSpeed(unittest.TestCase):
             _UIScreenStateLogic={CurrentLayer='BASE',CurrentScreen='NODE'}
             _UITransitionStatusLogic={IsIdle=function() return true end}
             _SkillLoadoutUILogic={IsOpen=false}
+            _SkillLoadoutViewStateLogic={IsOpen=function() return _SkillLoadoutUILogic.IsOpen end}
             _PlacementCombatPresenterLogic={Preparing=true,Active=false}
             _ExpeditionPresentationUILogic={PlayClick=function() end}
             _ClientDisplaySettingsLogic={IsReducedMotion=function() return false end}

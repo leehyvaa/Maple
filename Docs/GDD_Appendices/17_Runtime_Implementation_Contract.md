@@ -79,9 +79,10 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 
 - 파견 시 소대, dungeon, 지침과 경쟁 roster를 snapshot으로 고정한다. 완료 예정 시각을 기다리는 방식은 사용하지 않는다.
 - 화면을 닫거나 다른 메뉴로 이동해도 이미 시작한 서버 Job·정산 상태는 유지된다.
-- 시작 시 고정 snapshot과 RUNNING Job을 저장한다. LiveAutoExplorationApplicationLogic이 같은 탐험 core를 한 행동씩 실행하고 저장 성공 뒤 공개 상태와 전투 기록을 전달한다. 미확인 전투 동안 다음 행동은 차단된다. 접속 종료·화면 이탈 중에는 마지막 저장 지점에서 대기한다. 종료 및 재생 확인 후 CLAIMABLE 정산은 확정된 체크포인트를 사용한다.
+- Stage3 일반 정규 자동 탐험은 시작 UoW에서 비용과 `EPHEMERAL_RUN_V1` 작은 PendingJobs header만 저장하고 fixed snapshot/session/RNG/가방/replay는 같은 Player Entity RAM에 둔다. `AUTO_STEP`/`AUTO_ACK_REPLAY`/`AUTO_LOAD` 및 30초·다른 업무 저장은 일반 진행 본문을 쓰지 않는다. 미확인 전투 동안 다음 행동은 차단되며 화면 이탈만으로 접속이 끊기지 않으면 RAM에서 대기한다. 접속 종료 시 terminal을 먼저 fence/정산하고 남은 ACTIVE는 0보상·입장비 미환불로 종료한다. 새 접속에서 ACTIVE runtime을 복원하거나 재시뮬레이션하지 않는다.
+- `LIVE_JOURNAL_V1`·inline·분할 checkpoint는 legacy/J2 저장본, writer-off 및 현재 Stage3 대상 밖인 리그를 위한 호환 경로다. 기존 Reader/ACK/retention과 30초 저장 계약은 유지하며 Stage3 writer 활성화가 이 값을 삭제·변환하지 않는다.
 - 결과 수령은 정산과 RunHistory 반영을 한 번만 수행한다.
-- 신규 live 작업은 `AUTO_TAKEOVER`로 같은 run·고정 입력·HP·보급·화물을 수동 인계한다. 미확인 전투가 있으면 전환을 예약하고, 다른 ActiveRun이 있으면 거절한다. 리그 인계는 현재 경기 모드 변경까지 같은 UoW로 저장한다. live 미정산 작업 취소는 시작 에너지를 환불하지 않고 저장 성공 뒤 체크포인트를 정리하며, 기존 비-live 작업만 종전 시작 에너지 환불 규칙을 유지한다.
+- Stage3 신규 일반 live 작업은 `AUTO_TAKEOVER`로 같은 접속의 현재 RAM run·고정 입력·HP·보급·화물을 수동 인계한다. 미확인 전투 중 전환 의도는 RAM에만 예약한다. ACK 뒤 미종료 상태에서 PendingJobs 작은 header 제거·ActiveRun 작은 header·Characters 제한을 한 UoW로 저장하고 ACK 성공 후 RAM 모드를 바꾼다. 전체 세션 본문 저장·재접속 takeover는 없다. 리그는 이번 writer 대상이 아니므로 기존 인계 UoW를 유지한다. Stage3 미정산 취소는 시작 에너지를 환불하지 않고 작은 header/runtime만 정리한다.
 - 기존 자동 저장은 소대별 Job 구조로 migration한다.
 
 ## 6. 노드 활동
@@ -125,37 +126,43 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 - 한 전투의 step 수와 replay cue 크기에 상한을 둔다.
 
 `HeadlessCombatLogic:RunBattle(combatantSnapshots, encounter, seed)`는 `InitializeBattleState → EmitBattleSpawnCues → RunBattleTickLoop → AssembleBattleResult`로 실행한다. 실제 틱 처리 순서는 [부록 18 §14.3](18_Technical_Design_Document.md#143-step과-budget)에 둔다. 전투 상한은 일반 1,800틱·보스 2,400틱이며 `TIMEOUT_WINNER=MONSTER`다. 틱 시작 효과 뒤와 같은 틱의 `StepUnits` 뒤에 각각 승패를 확인하여 마지막 유닛 사망이 확정된 뒤 다음 틱 효과를 실행하지 않는다. `EvaluateWinner`는 아군 전멸을 먼저 확인하므로 양 팀 전멸도 MONSTER로 판정한다.
+- **공유 증분 보스 런타임 (`SHARED_INCREMENTAL_V1`)**: 세 보스(일반·히든·차원)는 `HeadlessCombatLogic:AdvanceBattleTo(state, targetCombatTick)`를 통해 50ms 스텝 단위로 증분 진행한다. 다중 세션 교차 진행 시 `HeadlessCombatResultLogic:PushCueBudget/PopCueBudget`과 `HeadlessCombatActionLogic:PushCombatConsts/PopCombatConsts` 스택으로 세션별 버짓과 상수를 완전 격리한다.
+- **Run 단일 권위 시계**: `SharedBossClockSupportLogic:AdvanceAuthority`가 50ms 전투 20스텝(1,000ms)마다 던전 정수 1틱을 올리며, 잔여 소수 초(subTickMs)를 보존한다. 진행 중인 보스 수나 참가 소대 수에 비례하여 틱을 중복 가산하지 않는다.
+- **효과 격리 및 파티별 어그로**: 탐험대 간에는 상호 비공격(휴전)하며 아군 버프·힐·보호막은 자기 소대에만 적용된다. 보스의 공격은 단일 `committedAttackPartyId`에 결속되어 해당 파티만 피격되고 다른 참가 소대는 공격을 계속한다. 어그로는 실측 피해×2 + 힐×1(정수 위협)로 계산하며 110% 초과 시 다음 공격부터 전환한다. 보스 본체의 피격 iFrame은 `lastHitTickByParty`로 공격자 파티별로 분리 관리한다.
 
 ## 8. Client replay
 
-- 수동 몬스터·보스 조우는 아래 준비 계약을 거친다. 확정 전투는 서버가 결과와 cue를 만들고 저장을 완료한 뒤 클라이언트에 공개한다. 수동은 `pendingBattle` 참조, 자동은 진행 체크포인트와 전투 이력으로 복구하며, 저장 실패 시 새 결과를 공개하지 않는다.
-- 수동 ActiveRun은 각 party의 `lastCombatReplay`에서 중복 `cues`만 제외해 저장한다. 별도 재생 원문·준비 preview·미해결 라이벌 전투와 모든 전투 결과 수치는 유지한다. 기존 저장본도 로그인 마이그레이션에서 정리하며, 저장 실패 롤백·재생 ACK·자동 체크포인트 계약과 저장 상한은 유지한다.
+- 수동 몬스터·보스 조우는 아래 준비 계약을 거친다. Stage3 Ephemeral 수동은 확정 전투 결과·cue·pendingBattle/replay를 같은 Entity RAM에 원자적으로 게시하고 replay staging 실패 시 명령 전 runtime으로 복원한다. legacy 수동은 `pendingBattle` 저장 참조, legacy 자동은 진행 checkpoint/전투 이력으로 복구한다. terminal 보상 저장 실패 시 새 지급 결과를 공개하지 않는 계약은 두 형식 모두 같다.
+
+`PlayerRunStateComponent.BuildPersistenceData`는 호환 직렬화 경로에서 `run.manual.parties[*].lastCombatReplay.cues`만 복사본에서 제외한다. 승패·HP/MP·보상·RNG 결과와 준비 preview·미해결 라이벌 전투·별도 replay 원문은 보존한다. `EncodeData`는 EPHEMERAL_RUN_V1의 RAM 게시에는 이 축소를 적용하지 않아 다음 명령 이후에도 전체 cue를 보존한다. 현행 Stage3 Ephemeral 진행 본문은 Entity RAM에 남으므로 일반 명령마다 이 본문을 ActiveRun에 저장하지 않는다. 기존 196608바이트 상한은 늘리지 않는다.
 - `PlacementCombatPresenterLogic`이 56칸 보드의 아바타·몬스터, HP 바·수치, 아군 MP 바, 이동·공격·피격·사망·드롭을 표시한다. MP 숫자 텍스트는 표시하지 않는다.
 - HP 0에서는 HP 표시와 이동을 종료하고 배우는 마지막 충돌 위치에 유지한다. `DEATH`에서 기존 드롭을 한 번 시작하며 일반 몬스터는 `dieRuid`를 Onetime으로 재생한다(0.18초 유지 + 0.17초 페이드). 보스는 `SPAWN.boss`로 구분해 0.35초 유지 + 0.25초 페이드를 적용하며 사망 재생 배속은 최대 1.5배로 제한한다(최소 0.4초). 아군·라이벌 아바타는 메이플 기본 `Dead` 사망 동작을 재생한다(1초 유지 + 0.35초 페이드). 사망 시계는 네이티브 초기화 뒤 시작하며 배속·일시정지를 따른다. 동시 사망은 병렬 진행하고 `END`는 충돌 대기열과 모든 사망 연출 종료 뒤 승패 마감을 시작한다. 일반 승리 0.4초·보스 승리 0.6초·패배 1.1초 마감 후 완료 콜백을 한 번 전달하며 기존 후속 2초 대기는 더하지 않는다. 건너뛰기는 즉시 퇴장하고 화면 이탈은 진행 중인 사망을 취소한다.
 - 현재 보드 진입 시 기존 횡스크롤 배우·속도/복귀 조작을 숨긴다. 보드의 Inspection/ReplayControls 전용 버튼은 0.5/1/2배속을 제공하며 준비 단계부터 선택할 수 있다. CombatReplayDirectorLogic.StartReplay는 유효한 기존 속도를 유지하고, 새 클라이언트 세션에서는 기본 1배속을 사용한다. 속도는 시각 재생에만 적용하며 서버 전투 판정·보상은 바꾸지 않는다.
 - `WINDUP`에서 시작한 공격을 같은 대상의 `ATTACK`에서 중복 시작하지 않는다. MP cue는 `SkillVisualData.skill_power_strike`의 동작과 대상 부착 이펙트를 재생한다.
 - 렌더 계층은 육각 칸 → 아군·몬스터 배우 → 드롭 → HP·전투 문구다. 드롭 표시 슬롯은 재사용하며 비활성/수량 0 표시는 비운다.
 - 완료 리플레이는 `BeginWithCompletion`으로 재생한다. 종료·화면 이탈 시 드래그·타이머·이동·스킬 이펙트·드롭·완료 콜백을 정리한다. 화면 이탈은 서버 명령 취소와 같지 않다.
-- 미확인 전투는 재접속 시 저장된 기록을 처음부터 재생한다. `ACK_BATTLE_REPLAY`/`AUTO_ACK_REPLAY`는 대기만 해제하고 피해·화물을 다시 적용하지 않는다. 확인 전에는 다음 행동·포기·정산을 진행하지 않으며 마지막 전투도 같은 규칙을 따른다. UI 재시도·전환 요청 보존은 [부록 16](16_UI_Implementation_Spec.md#live-자동-탐험과-전투-재접속)을 따른다.
+- 미확인 일반 전투는 Stage3 Ephemeral에서는 같은 접속 RAM에서만 다시 보여 주며 접속 종료 뒤 ACTIVE run 자체를 재개하지 않는다. legacy 저장본은 재접속 시 저장된 기록을 처음부터 재생한다. `ACK_BATTLE_REPLAY`/`AUTO_ACK_REPLAY`는 대기만 해제하고 피해·화물을 다시 적용하지 않는다. 신규 공유 보스전의 권위 시간은 이 ACK·재생 배속·일시정지와 분리되어 서버 시계로 진행한다. 일반 전투의 확인 전 행동 잠금은 유지한다.
 - 클라이언트는 피해·target·RNG·승패를 다시 계산하지 않는다. 화면의 크기·자산·레이어 상세는 [부록 10 §6.9](10_Dungeon_Exploration_Details.md#69-현재-2d-표시와-후속-플랫폼-확장), UI 흐름은 [부록 16 §8](16_UI_Implementation_Spec.md#8-전투-화면)에 둔다.
 
 ## 9. 저장과 복구
 
-- PlayerDBManager가 로그인 때 stable key를 일괄 로드한다.
+- PlayerDBManager가 로그인 때 구형 주소를 포함한 13개 stable key를 한 BatchGet으로 조회하고 `PersistenceAccountLayoutLogic`이 물리 묶음을 논리 도메인으로 확장한다. 변환된 계정의 권위 루트는 10개이며 형식 손상 시 구형 잔존 키로 fallback하지 않는다.
 - hydrate·migration 이후 LoadComplete/LoadSucceeded를 설정하고, Run lock 복구 저장·로그인 훅까지 성공한 뒤 RequestReady로 외부 요청 gate를 연다.
 - 로그인 Registry는 DBManager가 전달한 유효성·로드 성공 조건을 실행 시작 전과 각 훅 완료 뒤 확인한다. 훅 저장 실패로 계정이 차단되면 뒤 훅과 autosave 등록·LOAD_OK를 생략하고 원래 terminal 실패를 유지한다. 훅 실행 중 RequestReady=false 자체는 실패가 아니다.
 - ProfileCode 저장소와 UserId 구주소 저장소의 일괄 조회·페이지 조회 오류에는 같은 서버 로드 재시도 정책을 적용한다. 크레딧 소진(1000005), 시도 상한, 비활성 대기 정책은 종료하며 부분 계정·payload 해석 오류를 자동 재시도하지 않는다.
 - setter는 dirty와 SaveGeneration을 증가시킨다.
-- checkpoint와 autosave는 변경 key만 저장한다.
+- checkpoint와 autosave는 변경된 논리 도메인을 선택한다. Stage3 Ephemeral ACTIVE 진행은 PlayerRunState/PendingJobs의 서버 runtime과 분리되어 dirty 대상이 아니므로 30초 checkpoint와 다른 업무 저장에 진행 본문이 포함되지 않는다. legacy/J2 진행은 기존 선택 저장을 유지한다. PlayerCore+Resources와 QuestProgress+AchievementProgress+GameplayFactOutbox 묶음 안의 미선택 멤버는 마지막 성공 저장본으로 채우며 현재 dirty 메모리를 함께 확정하지 않는다.
 - 새 수동 `StartRun`은 사전 검증 이후, 이전 CLAIMED run과 연결된 미확인 리그 결과를 `PreserveClaimedRunBeforeDispatch`로 복구·저장한 뒤 ActiveRun을 교체한다. 이미 메모리에서만 복구된 pendingSettlement도 포함하며 보존 저장 실패 시 기존 완료 run을 유지한다. 불확실한 네이티브 저장은 기존 계정 차단·재접속 재로드를 따른다.
-- Client mutation은 `PersistenceUnitOfWorkLogic`으로 참여 payload를 snapshot하고 변경된 key를 원자 저장한 뒤 전체 success key를 확인해야 성공 응답을 보낸다. `atomic`·`saveAll` 선택지는 없으며 유료 영수증은 전용 원자 저장 경로를 사용한다. 독립 dirty autosave는 Batch 경계를 유지한다.
-- `PlayerSaveCoordinatorComponent.CanUseSingleKeyBatch`는 실제 최종 키가 하나이며 영수증이 없는 `Resources`의 AUDIO_SETTINGS/DISPLAY_SETTINGS/MUTATION_CONFIG와 `PendingJobs`의 SCOUT_PREFERENCE/AUTO_STEP/AUTO_ACK_REPLAY/AUTO_TAKEOVER만 단일 값 Batch로 저장한다. AUTO_TAKEOVER의 한 키 경로는 미확인 전투의 전환 예약뿐이며 실제 인계는 PendingJobs·ActiveRun·Characters(+League)의 Transact를 유지한다. 같은 전투에 이미 전환을 예약한 반복 요청은 버전/ActiveRun 검증 후에만 no-op 응답한다. 다른 이유·키·추가 참여자·유료 영수증은 Transact다. 단일 Batch에도 전체 ACK·generation 대조·불확실 결과 차단과 UoW 메모리 복원을 동일하게 적용한다. 요청자가 저장 모드를 선택할 수 없으며 정산·지급 원자성은 완화하지 않는다.
+- Client mutation은 `PersistenceUnitOfWorkLogic`으로 참여 payload를 snapshot하고 변경된 논리 도메인을 물리 키로 변환해 원자 저장한 뒤 전체 물리 success key를 확인해야 성공 응답을 보낸다. `atomic`·`saveAll` 선택지는 없으며 유료 영수증은 전용 원자 저장 경로를 사용한다. 독립 dirty autosave는 Batch 경계를 유지한다.
+- `PlayerSaveCoordinatorComponent.CanUseSingleKeyBatch`의 AUTO_STEP/AUTO_ACK_REPLAY/AUTO_TAKEOVER/MANUAL_COMMAND 허용 사유는 legacy/J2 저장 진행에 대한 호환 최적화다. Stage3 Ephemeral 일반 진행과 전환 예약은 저장을 열지 않는다. 실제 Stage3 takeover는 PendingJobs 작은 header 제거·ActiveRun 작은 header·Characters(+필요 참가 제한)의 UoW이며, 정산·지급·입장 비용은 기존 원자 저장과 불확실 결과 차단을 그대로 사용한다.
 - UoW 저장 실패 시 참여 소유자의 `RestorePayload`로 메모리를 복원한다. 결과가 불확실하면 `BlockUnsafeSaves`가 후속 저장을 차단한다. 메모리 복원은 이미 반영된 저장을 취소하지 않는다. 개인·공유 저장을 함께 바꾸는 시장 작업은 영속 의도와 outbox를 보존하고 전역 결정 확인 또는 확정 거절에 따른 보상으로 복구한다.
 - 13개 payload 소유자는 공유 읽기 캐시 `GetData()`와 분리된 명령 사본 `CreateWorkingCopy()`를 제공한다. 현재 `ObjectiveProgressLogic.ApplyClaim`은 자격 검사 전에 공유 캐시의 주기·milestone을 계산하며, UoW 시작 전 거절에는 rollback이 실행되지 않는다. 이후 `BuildSnapshot`은 재계산 변화가 없으면 `Store`를 생략할 수 있다. 저장된 진행·facts·core에서 파생한 캐시 계산과 실제 수령의 `Store`·UoW Commit을 구분한다. `RestorePayload`는 같은 문자열을 복원해도 읽기 캐시를 폐기하며 migration을 다시 실행하지 않는다.
-- UserLeaveEvent에서는 부착된 `GameRequestBridgeComponent:ReleaseRequestState()`로 대기 요청·제한 상태를 정리하고 `PlayerSaveCoordinatorComponent:FlushOnLeave()`를 호출한다. Closing으로 신규 작업을 차단한 뒤 진행 중 계정 작업·저장·bootstrap을 최대 30초 기다리고 남은 dirty key를 재수집해 최종 저장한다. timeout·최종 저장 실패는 오류로 기록하며, 이미 진행 중인 요청을 취소했다고 처리하지 않는다. 강제 종료의 저장 보장으로 해석하지 않는다.
-- success key와 저장 당시 generation이 모두 일치할 때만 dirty를 해제한다.
-- `LIVE_INLINE_V1` reader는 항상 유지하고 writer만 `InlineSessionWritesEnabled`로 제어한다(기본 false). 선택한 inline 원문은 다른 모든 작업을 포함한 최종 PendingJobs 한 값과 같이 커밋하며 저장 성공 전 결과·새 참조를 게시하지 않는다. 소유 저장 제출 전 실패는 그 호출에서 만든 미게시 본문만 정리한다. 실제 native 제출 여부의 서버 로컬 객체 witness는 정리 판단에만 사용하며 인스턴스 간 fencing 증거가 아니다. 제출 이후 timeout/불완전 ACK/예외는 본문을 보존하고 기존 안전 차단으로 처리한다. 다른 작업 때문에 owner가 커지면 inline 본문들을 먼저 불변 main으로 외부화한 뒤 owner를 확정하며 세대가 바뀐 초안으로 덮어쓰지 않는다.
-- DataStorage를 전투 내부 tick·렌더링 OnUpdate·짧은 animation timer에서 직접 호출하지 않는다. 자동 `AUTO_STEP`은 서버 탐험 행동 단위 요청으로, 내부 전투 tick과 달리 완료된 행동 상태를 체크포인트에 저장한다. 저장 참조와 크기 제한은 [부록 02](02_DB_Table_Spec.md#탐험-전투-재생과-분할-체크포인트)를 따른다.
+- UserLeaveEvent에서는 `GameRequestBridgeComponent`가 부착된 경우 `GameRequestBridgeSupportLogic:ReleaseRequestState(playerEntity)`로 대기 요청·제한 상태를 정리하고 `PlayerSaveCoordinatorComponent:FlushOnLeave(leaveHooks)`를 호출한다. `leaveHooks`는 `PlayerBootstrapLogic:BuildLeaveLeagueHooks`가 만드는 리그 콜백(`manualSettled`·`autoSettled`·`abandoned`)이며, 저장 계층이 리그를 직접 참조하지 않도록 주입한다. Closing으로 신규 작업을 차단하고 진행 중 계정 작업·저장·bootstrap을 drain한 뒤, Stage3 terminal runtime은 exact settlement draft/header로 fence하여 정상 정산을 시도하고 성공한 판은 리그 콜백으로 채점한다. 그 다음 남은 ACTIVE Ephemeral manual/auto만 0보상·입장비 미환불로 header/Characters 제한을 정리하고(`deferKeys`로 즉시 쓰지 않음) RAM을 해제하며, 유실된 리그 엔트리는 `abandoned` 콜백(`LeagueApplicationLogic:ResolveEntryAfterAbandon`)이 처리한다. 마지막으로 기존 dirty key를 재수집해 `USER_LEAVE` 한 번의 쓰기로 저장한다. terminal fence·abandon 저장 실패는 unsafe save 차단으로 fail closed하며 강제 종료의 플랫폼 저장 보장으로 해석하지 않는다.
+
+- 리그(`squad-league`)를 포함한 모든 탐험이 항상 `EPHEMERAL_RUN_V1` 작은 헤더만 durable하게 남긴다. `EPHEMERAL_EXPLORATION_WRITER` 플래그와 reader-first 전환·리그 legacy 예외는 제거되었고, 로그인 시 pre-ephemeral 저장본(`liveCheckpoint` 포함)은 `LEGACY_RUN_DISCARD`로 폐기한다.
+- 물리 success key를 그 쓰기에서 선택한 논리 도메인으로 매핑한 뒤 저장 당시 generation도 일치할 때만 dirty를 해제한다. timeout·불완전 ACK는 확정본 cache를 갱신하지 않고 기존 안전 차단을 유지한다.
+- `LIVE_INLINE_V1/V2/V3` reader는 항상 유지하고 writer만 `InlineSessionWritesEnabled`로 제어한다(기본 true). V2는 정확히 같은 고정 입력을, V3는 누적 의사결정·완료 파티 전투 기록도 별도 불변 본문으로 분리한다. 기록은 잘라내거나 재시뮬레이션하지 않으며 8구간/총 8청크 한도를 넘으면 새 전체 본문으로 합친다. 선택한 inline 원문은 다른 모든 작업을 포함한 최종 PendingJobs 한 값과 같이 커밋하며, 저장 확인 전에는 이전 저장본이 참조하는 본문을 삭제하지 않는다. 일반 진행 결과는 서버 메모리에서 응답한다. 소유 저장 제출 전 실패는 그 호출에서 만든 미게시 본문만 정리한다. 실제 native 제출 여부의 서버 로컬 객체 witness는 정리 판단에만 사용하며 인스턴스 간 fencing 증거가 아니다. 제출 이후 timeout/불완전 ACK/예외는 본문을 보존하고 기존 안전 차단으로 처리한다. 다른 작업 때문에 owner가 커지면 inline 본문들을 먼저 불변 main으로 외부화한 뒤 owner를 확정하며 세대가 바뀐 초안으로 덮어쓰지 않는다.
+- DataStorage를 전투 내부 tick·렌더링 OnUpdate·짧은 animation timer에서 직접 호출하지 않는다. 자동 `AUTO_STEP`은 서버 탐험 행동 단위 요청으로, 일반 행동 상태는 메모리에 반영하고 변경분을 주기 체크포인트에 저장한다. 저장 참조와 크기 제한은 [부록 02](02_DB_Table_Spec.md#탐험-전투-재생과-분할-체크포인트)를 따른다.
 - 재접속 시 수동 정지점, 소대별 자동 Job, 정산 대기 상태를 복구한다.
 - 자동 리플레이의 닫힌 구간+tail은 총 8청크 안에서 유지하고 초과 전 전체 원문으로 합친다. player `lastCombatReplay`를 별도 이력과 공유 저장한 경우에도 읽기/응답/다음 행동 전에 독립된 원문으로 복원한다. 새 본문 준비·main 성공·PendingJobs 확정·캐시/공개·이전 참조 차집합 삭제 순서와 구/신 reader 호환을 유지한다. writer 플래그 해제는 decoder 제거나 과거 저장본 복귀 권한이 아니다.
 - 크레딧 관측은 `DiagnosticLogLogic`의 제한된 서버 메모리 버킷으로 실제 네이티브 호출과 페이지를 기록한다. 키별 UTF-8·Transact 배수의 추정치이며 실제 플랫폼 잔액이 아니다. 관측 예외는 저장/조회 결과를 바꾸지 않는다. 공용 저장의 1000005는 즉시 재시도를 중단하고 원래 코드·재시도 가능 여부를 상위 CAS 루프까지 전달한다. 정상 탐험 간격을 늦추는 예산 차단은 추가하지 않는다.
@@ -193,7 +200,7 @@ maker_stop
 
 정상 부팅은 Catalog·registry·콘텐츠 검증만 수행한다. 전체 도메인 fixture는 Maker Server의 `_TestingFixtureRunnerLogic:RunReadinessDiagnostics()`로 명시 실행하고 BEGIN·하위 fixture·완료 로그를 확인한다. `PROJECT_READY`만으로 fixture 통과를 판정하지 않는다.
 
-Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이후 `GameRequestBridgeSessionLogic:RequestStartupSmokeAfterLoad(bridge)`가 소유권·rate 정책을 검증하고 ServerOnly `TestingFixtureRunnerLogic:ScheduleStartupSmokeAfterLoad()`를 서버당 한 번만 예약한다. 1초 후 SAFE(seed=1), BOSS(seed=7), SAFE(seed=1) 재검증을 0.5초 간격으로 실행한다. 매번 새 테스트 대원 스냅샷(C001/C002/C003)을 사용하고 첫 결과의 signature와 재실행 결과를 비교한다. 플레이어 저장·재화·보상을 변경하지 않으며, 실패 또는 1회 240ms 초과는 `STARTUP_SMOKE_WARN`으로 기록한다. 클라이언트와 서버 모두 Maker 환경을 확인하고 출시 환경에서는 실행하지 않는다. 세션 종료 시 대기 타이머를 해제한다. 이 검사는 전체 QA나 UI 검증을 대체하지 않는다.
+Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이후 브리지 조립 지점의 결과 포트가 호출하는 `GameRequestBridgeSessionLogic:RequestStartupSmokeAfterLoad(bridge)`가 소유권·rate 정책을 검증하고 ServerOnly `TestingFixtureRunnerLogic:ScheduleStartupSmokeAfterLoad()`를 서버당 한 번만 예약한다. 1초 후 SAFE(seed=1), BOSS(seed=7), SAFE(seed=1) 재검증을 0.5초 간격으로 실행한다. 매번 새 테스트 대원 스냅샷(C001/C002/C003)을 사용하고 첫 결과의 signature와 재실행 결과를 비교한다. 플레이어 저장·재화·보상을 변경하지 않으며, 실패 또는 1회 240ms 초과는 `STARTUP_SMOKE_WARN`으로 기록한다. 클라이언트와 서버 모두 Maker 환경을 확인하고 출시 환경에서는 실행하지 않는다. 세션 종료 시 대기 타이머를 해제한다. 이 검사는 전체 QA나 UI 검증을 대체하지 않는다.
 
 
 필수 확인:
@@ -308,6 +315,21 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 
 무기를 장착한 상대 캐릭터도 `ManualExplorationEncounterDomainLogic.BuildRivalCombatEncounter`에서 `rangeCells`와 `MAGIC → MAGICAL` 공격 타입을 보존합니다. 일반 몬스터는 별도 칸 수가 없으면 기존 1칸을 사용합니다.
 
-2026-09-29 드롭 구현: `MonsterDropData` 781행 중 스킬북 152행(BASE 102/HIDDEN 30/DIMENSIONAL 20), 서로 다른 147종이다. 신규 45종은 기본 2%·1권이고 히든 RARE는 하급 이상, EPIC은 중급 이상으로 기존 던전 제한을 유지한다. 차원 책은 출처 던전 등급 이상이며 BASE+DIMENSIONAL 정산을 유지한다. 차원 기존 대표 4종은 보유/카탈로그 호환용으로 남기고 활성 드롭에서 제외했다. HIDDEN 30행 중 5행은 기존 미사용 소스 보존 행이다. 최종 확률은 기여도·히든 배율·보존 규칙을 따른다. 상세·검증 한계: `Docs/plan/Boss_Skill_Expansion_20260929.md`.
+현재 `MonsterDropData`는 515행이다. 일반·정예 BASE 스킬석은 2%, 일반 보스는 8%이며 기존 테마·기여도·행운 보정을 유지한다. 히든·차원 보스는 친구 브랜치의 신규 5개 스킬을 사용하고, 실제 스킬석 지급은 현재 브랜치의 `BOSS_TIER_SKILL_STONE_CHANCE_BP`로 각각 판정한다. CSV의 신규 보스 스킬석 45행은 소유권·설명 자료이며 해당 정산에서 중복 추첨하지 않는다. 영수증 키는 서로 같은 등급인 스킬도 구별하도록 skillId를 포함한다. 내부 `SKILL_STONE` 분류는 유지하고, 제거한 75종의 보유 스킬·스킬북 ID는 현행 교체 대상으로 전환한다.
 
-보스 구현(2026-09-29): 일반 보스의 20개 던전 배정·패턴을 보존하고 히든 5종을 전용 monsterId로 분리했다. 히든은 중급·상급(RARE/EPIC) 5개씩, 차원 스우·데미안·루시드·윌은 상급·최상급(EPIC/LEGENDARY) 5개씩 사용한다. 신규 45종/전체 151종이며 등급 분포는 35/43/38/27/8이다. 구형 히든 스킬·책 25종은 별칭으로 호환하고 수액 회복은 8%/4초 보호막으로 대체했다. 로컬 Lua 회귀 96개 통과; Maker 빌드/Play·전체 연출은 미검증이다. 상세: `Docs/plan/Boss_Skill_Expansion_20260929.md`, `Docs/plan/Boss_Skill_Theme_RUID_20260929.json`.
+
+## 활동 경험치 장부와 정산 (2026-09-22)
+
+수동·자동의 논리 탐험 파티에 선택적 `dungeonExperience={schemaVersion=1,total,mining,monster,boss,appliedKeys}`를 저장합니다. 활동 확정과 누적·중복 방지 키는 같은 기존 작업 사본·체크포인트·UoW로 저장합니다. 별도 저장 호출은 추가하지 않습니다. 기존 JSON·텍스트 키·압축 코덱은 미등록 키를 그대로 보존하므로 기존 사전 슬롯을 변경하지 않습니다.
+
+장부가 없는 이전 진행 중 탐험은 새 규칙 이후 발생한 활동부터 0에서 누적합니다. 과거 전리품·드롭·보스 플래그로 소급 생성하지 않습니다. 이미 확정된 settlement cargo는 기존 금액·버전을 유지해 재시도하며 재산정하지 않습니다. 새 cargo 버전은 `settlement-v8-activity-experience`, 내역은 `experienceSettlement={schemaVersion=1,ruleVersion,accumulated,mining,monster,boss,retainedBp,granted,lost}`입니다. 기존 settlement ID의 중복 지급 방지와 레벨업·숙련도 처리를 유지합니다.
+
+누적 경험치는 가방 약탈로 이전되지 않으며 최종 종료 사유의 보존율을 적용합니다. 보스 처치 전에 이탈한 참가자는 적립 대상에서 제외하고 일반/강화·히든·차원 보스의 중복 방지는 각각 독립입니다.
+
+### 몬스터·스킬 병합 (2026-09-29)
+
+던전 출현 풀과 활성 몬스터 스킬은 친구 브랜치(`9120f444`)를 우선한다. 몬스터 정의·외형은 111행, 던전 출현 풀은 105행이다. 스킬은 현행 151종(대표 106·보스 전용 45)만 유지한다. 개발 단계 정책에 따라 옛 75종의 실행 정의와 전용 연출 매핑을 제거하고, `parameters.replacesSkillIds`로 지정한 현행 스킬로 보유 데이터를 교체한다. 출현 목록에서 빠진 옛 몬스터 40종과 해당 드롭도 제거했다. 히든 5종·차원 4종은 `bossSkillOrder` 순서의 5개 스킬을 사용한다. 현재 브랜치의 고유 스킬 Lv5·승급별 레벨업 등급표·공유 보스·마나석 경제·저장 보호는 유지한다.
+
+마나 자연 회복은 `CombatManaStateLogic`, v2 피격·회복은 `HeadlessCombatHitPipelineLogic`·`HeadlessCombatDamageResolutionLogic`·`HeadlessCombatVitalEffectLogic`, 투사체·장판 표시는 `PlacementCombatEffectsPresenterLogic`에 연결한다. `PlacementCombatPresenterLogic`은 설치형 화면 컨텍스트와 장애물 액터를 유지한다.
+
+전투 즉시 결산 버그: 서버의 `placement-hex-56-monster-balance-v12`를 화면이 v11 외 구형 기록으로 오판했다. `ExpeditionCombatSessionOrchestratorLogic.BeginCombatReplay`는 v11·v12 모두 인트로와 cue를 재생하고 더 오래된 기록만 결과 화면을 표시한다. 저장 전투를 재계산하거나 보상을 다시 지급하지 않는다. `combat_intro_presentation_regression.py::ReplayVersionRegression`은 서버 생성 버전과 화면 허용 버전의 연결을 검사한다.

@@ -130,7 +130,7 @@ function buildRows(base, plan) {
   const cooldownA={COMMON:8,RARE:10,EPIC:12,LEGENDARY:16,ULTIMATE:20};
   const cooldownU={COMMON:16,RARE:20,EPIC:24,LEGENDARY:28,ULTIMATE:36};
   const entries=new Map(plan.entries.map(e=>[e.monsterId,e]));
-  const primary = base.filter(row=>row.skillId==='skill_monster_'+row.monsterId);
+  const primary = base.filter(row=>row.skillId==='skill_monster_'+row.monsterId && entries.has(row.monsterId));
   if(primary.length!==106 || entries.size!==106 || Object.keys(rules).length!==106) throw Error('Expected exactly 106 representative skills');
   const representatives = primary.map(row=>{
     const e=entries.get(row.monsterId), v2=structuredClone(rules[row.monsterId]);
@@ -144,10 +144,13 @@ function buildRows(base, plan) {
       parameters:{coefficientBp:v2.coefficientBp,hits:v2.hits,targets:v2.targets,cooldownSec,
         damageType:v2.damageType,element:v2.element||'',status:'',statusBp:0,statusSec:0,
         primaryOnly:false,passive:e.type==='P'?'V2':'',durationSec:0,valueBp:0,intervalSec:1,
-        healBp:0,shieldBp:0,thresholdBp:0,skillType,v2}};
+        healBp:0,shieldBp:0,thresholdBp:0,skillType,v2,
+        ...(row.parameters?.replacesSkillIds ? {replacesSkillIds:row.parameters.replacesSkillIds} : {})}};
   });
   const additions = require('../../../../master/boss_skills.json');
   if(additions.length!==45) throw Error('Expected 45 additional boss skills');
-  return representatives.concat(structuredClone(additions));
+  const active = representatives.concat(structuredClone(additions));
+  // Retired definitions are replaced during load; only current skills are executable.
+  return active;
 }
 module.exports={rules,buildRows};

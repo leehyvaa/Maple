@@ -1,6 +1,14 @@
 @Logic
 script OperatorOperationStorageLogic extends Logic
 
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Cache validated operational limits before processing operator requests.
+		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
+
 	@ExecSpace("ServerOnly")
 	method string Name()
 		return _OperatorAccountFieldCatalogLogic:OperationStorageName()
@@ -14,6 +22,16 @@ script OperatorOperationStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method string InboxKey(string profileCode)
 		return "inbox:" .. profileCode
+	end
+
+	@ExecSpace("ServerOnly")
+	method string InboxInitializerStorageName()
+		return "DE_OPERATOR_INBOX_INIT_V1"
+	end
+
+	@ExecSpace("ServerOnly")
+	method string InboxInitializerKey(string profileCode)
+		return self:Name() .. ":" .. profileCode
 	end
 
 	@ExecSpace("ServerOnly")
@@ -99,12 +117,84 @@ script OperatorOperationStorageLogic extends Logic
 			local record = { kind = "DE_OPERATOR_INBOX", schemaVersion = 1, profileCode = profileCode, operationIds = ids }
 			local moved = self:Transition(key, loaded.raw, record)
 			if moved.ok then
-				log("DE-OPS INBOX_UNLINK profile=" .. profileCode .. " operation=" .. operationId)
+				log("DE-OPS INBOX_UNLINK operation=" .. operationId)
 				return { ok = true, code = "OK" }
 			end
 			if not moved.conflict then return moved end
 		end
 		return { ok = false, code = "OPERATION_OUTCOME_UNKNOWN", uncertain = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table InitializeInbox(string profileCode)
+		-- This path cannot treat SetByInfoAndWait as create-if-absent. Elect one first writer so concurrent
+		-- operation links cannot overwrite each other's first inbox document.
+		local key = self:InboxKey(profileCode)
+		local current = self:Read(key)
+		if not current.ok or not current.missing then return current end
+		local election = _DataStorageService:GetSortableDataStorage(self:InboxInitializerStorageName())
+		if election == nil then return { ok = false, code = "STORAGE_UNAVAILABLE", retryable = false } end
+		local electionKey = self:InboxInitializerKey(profileCode)
+		local electionObservation = nil
+		pcall(function() electionObservation = _DiagnosticLogLogic:BeginStorageObservation(
+			"OPERATOR_INBOX_INITIALIZER", "IncreaseAndWait", nil, 1, "", 1) end)
+		local electionCode, ticket = election:IncreaseAndWait(electionKey, 1)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(electionObservation, electionCode, "") end)
+		if electionCode ~= 0 then
+			return { ok = false, code = "OPERATION_OUTCOME_UNKNOWN", nativeCode = electionCode,
+				resourceExhausted = electionCode == 1000005, retryable = electionCode ~= 1000005 }
+		end
+		if ticket ~= 1 then
+			-- The winner may still be inside its yielding Set. Never race it with another Set;
+			-- a later LinkInbox attempt will either see the seed or remain safely pending.
+			local observed = self:Read(key)
+			if not observed.ok or not observed.missing then return observed end
+			return { ok = false, code = "INBOX_INITIALIZATION_PENDING", retryable = true }
+		end
+
+		local seed = { kind = "DE_OPERATOR_INBOX", schemaVersion = 1, profileCode = profileCode, operationIds = {} }
+		local raw = _HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(seed) or { schemaVersion = 1 })
+		local storage = _DataStorageService:GetGlobalDataStorage(self:Name())
+		if storage == nil then
+			local resetObservation = nil
+			pcall(function() resetObservation = _DiagnosticLogLogic:BeginStorageObservation(
+				"OPERATOR_INBOX_INITIALIZER", "SetAndWait", nil, 1, "", 1) end)
+			local resetCode = election:SetAndWait(electionKey, 0)
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(resetObservation, resetCode, "") end)
+			return { ok = false, code = "STORAGE_UNAVAILABLE", retryable = false,
+				initializerReset = resetCode == 0, initializerResetNativeCode = resetCode }
+		end
+		local seedObservation = nil
+		pcall(function() seedObservation = _DiagnosticLogLogic:BeginStorageObservation(
+			"OPERATOR_INBOX_INITIALIZER", "SetByInfoAndWait", { [key] = raw }, 1, "", 1) end)
+		local setCode = storage:SetByInfoAndWait(DataStorageKeyInfo(key, "", "inbox"), raw)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(seedObservation, setCode, "") end)
+		local confirmed = self:Read(key)
+		if confirmed.ok and not confirmed.missing then
+			-- A lost Set response is reconciled from the fresh document. A contender may
+			-- already have CAS-appended while this winner was yielding, so return current.
+			return confirmed
+		end
+		if setCode == 1000005 and confirmed.ok and confirmed.missing then
+			-- Storage-credit exhaustion is a definite rejected write in this project contract.
+			-- Re-open election only after a fresh read proves that no inbox was created.
+			local resetObservation = nil
+			pcall(function() resetObservation = _DiagnosticLogLogic:BeginStorageObservation(
+				"OPERATOR_INBOX_INITIALIZER", "SetAndWait", nil, 1, "", 1) end)
+			local resetCode = election:SetAndWait(electionKey, 0)
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(resetObservation, resetCode, "") end)
+			return { ok = false, code = "OPERATION_OUTCOME_UNKNOWN", nativeCode = setCode,
+				resourceExhausted = true, retryable = false, initializerReset = resetCode == 0,
+				initializerResetNativeCode = resetCode }
+		end
+		if not confirmed.ok then
+			return { ok = false, code = "OPERATION_OUTCOME_UNKNOWN", nativeCode = setCode,
+				resourceExhausted = confirmed.resourceExhausted == true, uncertain = true, retryable = false }
+		end
+		-- Other ambiguous Set outcomes remain fail-closed. Do not reset the election and
+		-- risk a second unconditional Set while the first outcome is still unproven.
+		return { ok = false, code = "OPERATION_OUTCOME_UNKNOWN", nativeCode = setCode,
+			uncertain = true, retryable = false }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -114,6 +204,17 @@ script OperatorOperationStorageLogic extends Logic
 		for _ = 1, 3 do
 			local loaded = self:Read(key)
 			if not loaded.ok then return loaded end
+			if loaded.missing then
+				local initialized = self:InitializeInbox(profileCode)
+				if initialized.ok then
+					loaded = initialized
+				elseif initialized.code == "INBOX_INITIALIZATION_PENDING" then
+					_SharedStoragePolicyCatalogLogic:WaitBeforeCasRetry(1)
+				else
+					return initialized
+				end
+			end
+			if not loaded.missing then
 			local ids = {}
 			local present = false
 			if not loaded.missing and type(loaded.data) == "table" and type(loaded.data.operationIds) == "table" then
@@ -123,22 +224,18 @@ script OperatorOperationStorageLogic extends Logic
 				end
 			end
 			if present then return { ok = true, code = "OK" } end
-			if #ids >= 32 then
+			if #ids >= self:GetPolicy().OPS_INBOX_MAX then
 				local kept = {}
 				for _, id in ipairs(ids) do
 					if not self:ProvenTerminal(profileCode, id) then table.insert(kept, id) end
 				end
 				ids = kept
 			end
-			if #ids >= 32 then return { ok = false, code = "AUDIT_CAPACITY_EXCEEDED" } end
+			if #ids >= self:GetPolicy().OPS_INBOX_MAX then return { ok = false, code = "AUDIT_CAPACITY_EXCEEDED" } end
 			table.insert(ids, operationId)
 			local record = { kind = "DE_OPERATOR_INBOX", schemaVersion = 1, profileCode = profileCode, operationIds = ids }
-			if loaded.missing then
-				local created = self:WriteNew(key, "inbox", record)
-				if created.ok or created.code ~= "STORAGE_CONFLICT" then return created end
-			else
-				local moved = self:Transition(key, loaded.raw, record)
-				if moved.ok or not moved.conflict then return moved end
+			local moved = self:Transition(key, loaded.raw, record)
+			if moved.ok or not moved.conflict then return moved end
 			end
 		end
 		return { ok = false, code = "OPERATION_OUTCOME_UNKNOWN", uncertain = true }

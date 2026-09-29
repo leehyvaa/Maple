@@ -234,39 +234,7 @@ script DungeonResultReportLogic extends Logic
 
 	method boolean PruneRetiredFields(table report)
 		-- Migration only: strip retired pair-dialogue payloads from saved reports on either side.
-		if type(report) ~= "table" then return false end
-		local changed = report.bondHighlights ~= nil
-		report.bondHighlights = nil
-		if type(report.summary) == "table" and report.summary.specialBondDialogueCount ~= nil then
-			report.summary.specialBondDialogueCount = nil
-			changed = true
-		end
-		if report.specialBondDialogueCount ~= nil then
-			report.specialBondDialogueCount = nil
-			changed = true
-		end
-		if type(report.keyTimeline) == "table" then
-			if report.keyTimeline.schemaVersion ~= nil then
-				report.keyTimeline.schemaVersion = nil
-				changed = true
-			end
-			for index = #report.keyTimeline, 1, -1 do
-				local row = report.keyTimeline[index]
-				if type(row) == "table" and (row.code == "BOND_DIALOGUE" or row.command == "BOND_DIALOGUE") then
-					table.remove(report.keyTimeline, index)
-					changed = true
-				end
-			end
-			if #report.keyTimeline == 0 then
-				report.keyTimeline = nil
-				changed = true
-			end
-		end
-		if report.reportVersion == "gdd10-report-v2-bonds" then
-			report.reportVersion = "gdd10-report-v3"
-			changed = true
-		end
-		return changed
+		return _ExplorationResultCodecLogic:PruneRetiredReportFields(report)
 	end
 
 	@ExecSpace("ServerOnly")

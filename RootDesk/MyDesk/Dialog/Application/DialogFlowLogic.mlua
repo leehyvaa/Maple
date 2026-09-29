@@ -4,9 +4,21 @@ script DialogFlowLogic extends Logic
 	property table SessionsByUserId = {}
 
 	@ExecSpace("ServerOnly")
+	method Entity FindOwner(string userId)
+		-- Dialog ownership lookup is read-only; keep it local so one Application never depends on a peer Application helper.
+		for _, candidate in ipairs(_UserService.UserEntities.Values) do
+			if isvalid(candidate) and candidate.PlayerComponent ~= nil
+				and candidate.PlayerComponent.UserId == userId then
+				return candidate
+			end
+		end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean MarkIntroPresented(string userId)
 		-- Saves the first-login presentation flag in the existing Resources aggregate.
-		local owner = _CharacterMetaApplicationLogic:FindOwner(userId)
+		local owner = self:FindOwner(userId)
 		if not isvalid(owner) then return false end
 		local resource = owner:GetComponent("script.PlayerResourceComponent")
 		local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
@@ -23,7 +35,7 @@ script DialogFlowLogic extends Logic
 			resource:RestorePayload(previousPayload)
 			return false
 		end
-		log("DE-INTRO PRESENTED_SAVED owner=" .. userId)
+		log("DE-INTRO PRESENTED_SAVED")
 		return true
 	end
 
@@ -73,10 +85,14 @@ script DialogFlowLogic extends Logic
 		if not _DialogCatalogLogic:EnsureLoaded() then return { ok = false, code = "DIALOG_CATALOG_INVALID" } end
 		local node = _DialogCatalogLogic.DialogFirstById[dialogId]
 		if node == nil or node.enabled == false then return { ok = false, code = "DIALOG_NOT_FOUND" } end
+		local session = { dialogId = dialogId, currentScriptId = node.scriptId, ready = false }
+		self.SessionsByUserId[userId] = session
 		if dialogId == "INTRO" and not self:MarkIntroPresented(userId) then
+			if self.SessionsByUserId[userId] == session then self:Cancel(userId) end
 			return { ok = false, code = "INTRO_SAVE_FAILED" }
 		end
-		self.SessionsByUserId[userId] = { dialogId = dialogId, currentScriptId = node.scriptId }
+		if self.SessionsByUserId[userId] ~= session then return { ok = false, code = "DIALOG_SESSION_NOT_FOUND" } end
+		session.ready = true
 		return { ok = true, code = "OK", node = self:BuildClientNode(node) }
 	end
 
@@ -85,7 +101,7 @@ script DialogFlowLogic extends Logic
 		if not _OperationalFlagLogic:IsFeatureEnabled("DIALOG_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
 		-- Advances only through an authored next node or validated choice target.
 		local session = self.SessionsByUserId[userId]
-		if session == nil then return { ok = false, code = "DIALOG_SESSION_NOT_FOUND" } end
+		if session == nil or session.ready == false then return { ok = false, code = "DIALOG_SESSION_NOT_FOUND" } end
 		if session.currentScriptId ~= scriptId then return { ok = false, code = "DIALOG_SESSION_MISMATCH" } end
 		local current = _DialogCatalogLogic.DialogScripts ~= nil and _DialogCatalogLogic.DialogScripts[scriptId] or nil
 		if current == nil or current.enabled == false then return { ok = false, code = "DIALOG_NODE_NOT_FOUND" } end
@@ -122,6 +138,12 @@ script DialogFlowLogic extends Logic
 	method void Cancel(string userId)
 		-- Releases server-side conversation state when another start replaces the visible dialog.
 		self.SessionsByUserId[userId] = nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Conversation progress is transient and never survives the world lifecycle.
+		self.SessionsByUserId = {}
 	end
 
 end

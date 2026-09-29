@@ -19,6 +19,7 @@ import math
 import re
 import sys
 import uuid
+from itertools import count
 from pathlib import Path
 from typing import Any
 
@@ -64,6 +65,7 @@ RESTORED_FIXTURE_STUBS = {
     "PendingJobComponent.ProjectAutoJobForClient": "RootDesk/MyDesk/Exploration/State/PendingJobComponent.mlua",
     "AsyncSnapshotLogic.Publish": "RootDesk/MyDesk/Shared/Storage/AsyncSnapshotLogic.mlua",
     "SnapshotMatchCatalogLogic": "RootDesk/MyDesk/Exploration/Catalog/SnapshotMatchCatalogLogic.mlua",
+    "ExplorationCheckpointCodecLogic": "RootDesk/MyDesk/Shared/Persistence/ExplorationCheckpointCodecLogic.mlua",
     "ExplorationCheckpointStorageLogic": "RootDesk/MyDesk/Shared/Storage/ExplorationCheckpointStorageLogic.mlua",
 }
 
@@ -295,6 +297,8 @@ def _prepare_account_components(case: Any, staged_account: dict[str, dict[str, s
 
 def _install_actual_dispatch_save_pipeline(case: Any) -> None:
     """Replace the start fixture's raw-copy manager with current manager/coordinator bodies."""
+    _reload(case, "LiveOpsJournalStorageLogic")
+    _reload(case, "OperatorOperationReceiptLogic")
     _reload(case, "PlayerSaveCoordinatorComponent")
     _reload(case, "PlayerDBManagerComponent", {
         "SaveDomainsAtomicAndWait", "MarkDomainDirty", "MarkDomainsDirty", "BlockUnsafeSaves",
@@ -341,7 +345,20 @@ def _validate_pre_dispatch_account(value: dict[str, Any] | None) -> dict[str, di
     if not isinstance(logical, dict) or not isinstance(stored, dict) or not logical:
         raise ValueError("pre_dispatch_account logical/stored must be nonempty maps")
     if set(logical) != set(stored):
-        raise ValueError("pre_dispatch_account logical/stored domain sets differ")
+        if any(not isinstance(key, str) or not isinstance(raw, str) for key, raw in stored.items()):
+            raise ValueError("pre_dispatch_account stored entries must be exact strings")
+        codec = full_flow.CodecMeter()
+        layout = codec.lua.globals()._PersistenceAccountLayoutLogic
+        physical_keys = {str(layout.Anchor(layout, key)) for key in logical}
+        if set(stored) != physical_keys:
+            raise ValueError("pre_dispatch_account physical domain roots differ")
+        try:
+            expanded = codec.expand_physical(stored)
+        except AssertionError as exc:
+            raise ValueError("pre_dispatch_account physical layout rejected") from exc
+        if set(logical) != set(expanded):
+            raise ValueError("pre_dispatch_account expanded logical/stored domain sets differ")
+        stored = expanded
     normalized = {"logical": {}, "stored": {}}
     for domain in sorted(logical):
         if not isinstance(domain, str) or not domain:
@@ -401,13 +418,29 @@ def _capture_connected_engine_context(case: Any, context: dict[str, Any] | None)
     context['utcMs'], context['elapsedSeconds'] = now, elapsed
 
 
+def _default_ephemeral_writer_input() -> bool:
+    """Configuration input for compatibility comparisons, not an admission stub."""
+    rows = [row for row in _rows('OperationalFlagData')
+            if row['flagId'] == 'EPHEMERAL_EXPLORATION_WRITER']
+    if len(rows) != 1 or rows[0]['valueType'] != 'boolean' \
+            or rows[0]['defaultValue'] not in ('true', 'false'):
+        raise AssertionError('current ephemeral writer flag contract changed')
+    return rows[0]['enabled'] == 'true' and rows[0]['defaultValue'] == 'true'
+
+
 def _measure_connected_dispatch(codec: Any, carried_outbox: str, directive: str,
                                 pre_dispatch_account: dict[str, Any] | None = None,
                                 *, engine_context: dict[str, Any] | None = None,
                                 request_action_id: str = 'retry-same-action',
                                 pre_dispatch_records: dict[str, str] | None = None,
-                                initial_stores: dict[str, Any] | None = None) -> dict:
-    """Run dispatch; optionally stage exact account corpus at the pre-dispatch hook."""
+                                initial_stores: dict[str, Any] | None = None,
+                                ephemeral_writer: bool | None = None,
+                                ephemeral_return: bool = False) -> dict:
+    """Run dispatch; optionally stage exact account corpus at the pre-dispatch hook.
+
+    ``ephemeral_return=True`` returns the retained VM for an EPHEMERAL_RUN_V1 header
+    instead of reading the removed legacy ``liveCheckpoint`` (default unchanged).
+    """
     staged_account = _validate_pre_dispatch_account(pre_dispatch_account)
     if not isinstance(request_action_id, str) or re.fullmatch(r'[A-Za-z0-9_-]{1,96}', request_action_id) is None:
         raise ValueError('request_action_id must be a bounded host request identifier')
@@ -428,13 +461,20 @@ def _measure_connected_dispatch(codec: Any, carried_outbox: str, directive: str,
             total_bytes += len(raw.encode('utf-8'))
         if total_bytes > 64 * 1024 * 1024:
             raise ValueError('connected record corpus exceeds 64 MiB')
+        expanded_records = full_flow.CodecMeter().expand_physical(pre_dispatch_records)
         for domain, raw in staged_account['stored'].items():
-            if pre_dispatch_records.get(domain) != raw:
+            if expanded_records.get(domain) != raw:
                 raise ValueError('durable corpus differs from pre-dispatch stored domain: ' + domain)
     cls = full_flow.dispatch_fixture.AutoStartSchemaRetryRegression
     original_setup = cls.setUp
 
     def configured_setup(case: Any) -> None:
+        # The narrow historical dispatch fixture predates this helper extraction.
+        # Install the current delegated methods without replacing its other ports.
+        for method_name in ('SupportNormalizeAppliedOperations', 'SupportNormalizePersistedSquadIds'):
+            _install_source_method(case,
+                'RootDesk/MyDesk/Exploration/State/PendingJobSupportLogic.mlua',
+                'PendingJobSupportLogic', method_name)
         encounter_rows: dict[str, dict[str, Any]] = {}
         for row in _rows("DungeonEncounterData"):
             encounter_rows[row["encounterId"]] = {
@@ -466,6 +506,17 @@ def _measure_connected_dispatch(codec: Any, carried_outbox: str, directive: str,
             end
         ''')
         original_setup(case)
+        if ephemeral_writer is not None:
+            if not isinstance(ephemeral_writer, bool):
+                raise ValueError('ephemeral writer host input must be boolean')
+            # The inherited host configuration port enables every flag. Supply
+            # this one actual CSV input for legacy/inline comparisons. Callers
+            # that inject a Stage3 writer arm leave None to preserve their port.
+            flag_port = case.lua.globals()._OperationalFlagLogic
+            inherited_flag = flag_port.IsFeatureEnabled
+            flag_port.IsFeatureEnabled = lambda self, key: (
+                ephemeral_writer if key == 'EPHEMERAL_EXPLORATION_WRITER'
+                else inherited_flag(self, key))
         _install_connected_engine_context(case, engine_context)
         case.lua.globals().authoredDispatchRequestActionId = request_action_id
         # This is the exact future full-component bridge point.  Preserve both
@@ -480,6 +531,12 @@ def _measure_connected_dispatch(codec: Any, carried_outbox: str, directive: str,
             bridge = _prepare_account_components(case, staged_account)
             case.pre_dispatch_bridge = bridge
             _install_actual_dispatch_save_pipeline(case)
+            layout = case.lua.globals()._PersistenceAccountLayoutLogic
+            loaded_layout = layout.Expand(layout, case.lua.table_from(
+                pre_dispatch_records if pre_dispatch_records is not None else staged_account['stored']),
+                case.lua.table_from(list(staged_account['stored'])))
+            assert loaded_layout.ok, loaded_layout.code
+            case.lua.globals().authoredSaveCoordinator._T.accountLayout = loaded_layout.state
             if bridge["energyCurrent"] < bridge["energyRequired"]:
                 raise AssertionError(
                     "authored initial account has insufficient expedition energy: "
@@ -515,9 +572,13 @@ def _measure_connected_dispatch(codec: Any, carried_outbox: str, directive: str,
         h, lua, g = case.h, case.lua, case.lua.globals()
         h.classes.pop("ExplorationCheckpointStorageLogic", None)
         h.load_class("ExplorationCheckpointStorageLogic")
+        h.classes.pop("ExplorationCheckpointCodecLogic", None)
+        h.load_class("ExplorationCheckpointCodecLogic")
         full_flow.connect_actual_codec(h)
         full_flow.configure_active_run_v5(case, getattr(codec, "active_run_v5", False))
         full_flow.configure_active_run_packed_8191(case, getattr(codec, "active_run_packed_8191", False))
+        full_flow.configure_storage_formats(case, getattr(codec, "account_packed_8191", True),
+                                            getattr(codec, "record_shapes", True))
         g.connectedActiveRunDescriptor = lua.table_from(codec.rows["ActiveRun"], recursive=True)
         actual_outbox = staged_account["logical"]["GameplayFactOutbox"]
         g.connectedLoginOutbox = actual_outbox
@@ -562,6 +623,16 @@ def _measure_connected_dispatch(codec: Any, carried_outbox: str, directive: str,
                 assert(#keys<=20)
                 return 0,keys
             end
+            DataStorageKeyInfo=function(key,version,tag)return {Key=key,Version=version,Tag=tag}end
+            function storage:TransactSetByInfoAndWait(tagged)
+                local values={}
+                for info,raw in pairs(tagged) do values[info.Key]=raw end
+                local code,keys=self:TransactSetAndWait(values)
+                connectedStorageIo[#connectedStorageIo].method='TransactSetByInfoAndWait'
+                local infos={}
+                for _,key in ipairs(keys) do table.insert(infos,{Key=key}) end
+                return code,infos
+            end
             function storage:BatchGetAndWait(keys)
                 local values,rows={},{}
                 for _,key in ipairs(keys) do
@@ -585,6 +656,7 @@ def _measure_connected_dispatch(codec: Any, carried_outbox: str, directive: str,
             local priorLayout=_AutoExplorationLogic.BuildDungeonLayoutSnapshotForSession
             _AutoExplorationLogic.BuildDungeonLayoutSnapshotForSession=function(self,seed,definition,id)
                 local layout=priorLayout(self,seed,definition,id)
+                if layout.invalid == true then return layout end
                 local graph=layout.graph
                 graph.presentationEdges={}
                 for index,edge in ipairs(graph.edgeOrder) do
@@ -619,39 +691,100 @@ def _measure_connected_dispatch(codec: Any, carried_outbox: str, directive: str,
         resources_raw = str(g.resources.PayloadJson)
         if str(g.connectedCarryOutbox.PayloadJson) != actual_outbox:
             raise AssertionError("full-account dispatch changed GameplayFactOutbox")
+        if ephemeral_return and active.get("storageModel") == "EPHEMERAL_RUN_V1":
+            # Current product: thin PendingJobs header + Player-Entity RAM runtime.
+            # Return the same live VM so the caller drives Execute -> in-line ClaimAuto.
+            if "liveCheckpoint" in active:
+                raise AssertionError("ephemeral thin header must not carry a liveCheckpoint")
+            runtime = g._PendingJobSupportLogic.SupportGetEphemeralAutoRuntime(
+                g._PendingJobSupportLogic, g.pending, job_id)
+            if runtime is None:
+                raise AssertionError("ephemeral RAM runtime missing after real dispatch")
+            records = {str(key): str(value) for key, value in g.connectedStorageRecords.items()}
+            storage_io = json.loads(str(g._HttpService.JSONEncode(g._HttpService, g.connectedStorageIo)))
+            native_host_storage = _storage_summary(storage_io)
+            _capture_connected_engine_context(case, engine_context)
+            report = {
+                "scope": "authored full-account dispatch -> EPHEMERAL_RUN_V1 RAM runtime (same VM retained)",
+                "jobId": job_id,
+                "squadId": squad_id,
+                "storageModel": "EPHEMERAL_RUN_V1",
+                "preDispatchAccountStaged": True,
+                "preDispatchAccountApplied": True,
+                "preDispatchAccountBridge": dict(case.pre_dispatch_bridge),
+                "cost": _group_cost(native_host_storage["totals"]),
+                "_pending": pending_raw,
+                "_resources": resources_raw,
+                "_loginOutbox": actual_outbox,
+                "_checkpointRecords": records,
+                "_preDispatchAccount": staged_account,
+                "_engineContext": engine_context,
+                "_case": case,
+            }
+            if dispatch_ports is not None:
+                port_summary = dispatch_port_module.summarize_dispatch_ports(dispatch_ports)
+                report["_connectedStores"] = dispatch_port_module.export_dispatch_stores(dispatch_ports)
+                report["_dispatchPortContext"] = dispatch_ports
+                report["cost"] = full_flow.add_cost(report["cost"], {
+                    group: int(port_summary["groups"][group]["credits"]) for group in ("Get", "Set", "Delete")})
+                report["independentAdditionalCosts"] = {
+                    "ListSorted": int(port_summary["groups"]["ListSorted"]["credits"])}
+            return report
         reference = active["liveCheckpoint"]
         records = {str(key): str(value) for key, value in g.connectedStorageRecords.items()}
-        checkpoint_keys = [f"{reference['prefix']}:{index}" for index in range(1, int(reference["count"]) + 1)]
+        journal = reference.get("kind") == "LIVE_JOURNAL_V1"
+        parts = reference["parts"] if journal else [reference]
+        checkpoint_keys = [f"{part['prefix']}:{index}" for part in parts
+                           for index in range(1, int(part["count"]) + 1)]
         if any(key not in records for key in checkpoint_keys):
             raise AssertionError("full-account dispatch checkpoint chunks are incomplete")
         stored_checkpoint = "".join(records[key] for key in checkpoint_keys)
-        if len(stored_checkpoint.encode("utf-8")) != int(reference["bytes"]):
+        if len(stored_checkpoint.encode("utf-8")) != sum(int(part["bytes"]) for part in parts):
             raise AssertionError("full-account checkpoint reference byte count changed")
-        checkpoint_logical = codec.decode("ActiveRun", stored_checkpoint)
+        checkpoint_logical = "{}" if journal else codec.decode("ActiveRun", stored_checkpoint)
         checkpoint_session = json.loads(checkpoint_logical)
+        if journal or checkpoint_session.get('fixedRunOmissions') is not None:
+            # Preserve the raw chunk witness above, then use the production reader to restore frozen inputs.
+            loaded = g._LiveAutoExplorationApplicationLogic.LoadSession(
+                g._LiveAutoExplorationApplicationLogic, g.owner, case.lua.table_from(active, recursive=True))
+            if not loaded.ok:
+                raise AssertionError('dispatch fixed checkpoint failed: ' + str(loaded.code))
+            checkpoint_logical = str(g._HttpService.JSONEncode(g._HttpService, loaded.value))
+            checkpoint_session = json.loads(checkpoint_logical)
         if checkpoint_session.get("jobId") != job_id or checkpoint_session.get("run", {}).get("runId") != job_id:
             raise AssertionError("full-account checkpoint identity does not match published job")
         dispatch_records = {str(key): str(value) for key, value in g.dispatchRecords.items()}
-        if len(dispatch_records) != 1:
-            raise AssertionError("full-account dispatch did not produce exactly one dispatch archive")
-        dispatch_key, frozen_raw = next(iter(dispatch_records.items()))
-        for key in ("PendingJobs", "Resources"):
+        if journal:
+            if dispatch_records:
+                raise AssertionError("journal dispatch unexpectedly wrote an independent archive")
+            dispatch_key = active["dispatchStorageKey"]
+            loaded = g._ExplorationJournalStorageLogic.LoadDispatch(g._ExplorationJournalStorageLogic,
+                g.owner, case.lua.table_from(reference, recursive=True), job_id)
+            assert loaded.ok, loaded.code
+            frozen_raw = str(g._HttpService.JSONEncode(g._HttpService, loaded.value))
+        else:
+            if len(dispatch_records) != 1:
+                raise AssertionError("full-account dispatch did not produce exactly one dispatch archive")
+            dispatch_key, frozen_raw = next(iter(dispatch_records.items()))
+        resource_key = 'PlayerCore' if g.authoredSaveCoordinator._T.accountLayout.bundles.PlayerCore else 'Resources'
+        for key in ("PendingJobs", resource_key):
             if key not in records:
                 raise AssertionError("actual owner transaction omitted domain: " + key)
         owner_aggregate = [{
             "domain": key,
-            "storedBytes": len(records[key].encode("utf-8")),
-            "storedCredits": value_credits(records[key]),
+            "physicalKey": resource_key if key == 'Resources' else key,
+            "storedBytes": len(records[resource_key if key == 'Resources' else key].encode("utf-8")),
+            "storedCredits": value_credits(records[resource_key if key == 'Resources' else key]),
             "logicalSha256": sha_text(pending_raw if key == "PendingJobs" else resources_raw),
-            "storedSha256": sha_text(records[key]),
+            "storedSha256": sha_text(records[resource_key if key == 'Resources' else key]),
         } for key in ("PendingJobs", "Resources")]
         storage_io = json.loads(str(g._HttpService.JSONEncode(g._HttpService, g.connectedStorageIo)))
         native_host_storage = _storage_summary(storage_io)
         owner_transactions = [row for row in storage_io
-                              if row["method"] == "TransactSetAndWait"
-                              and {"PendingJobs", "Resources"}.issubset(row.get("values", {}))]
+                              if row["method"] == "TransactSetByInfoAndWait"
+                              and {"PendingJobs", resource_key}.issubset(row.get("values", {}))]
         if len(owner_transactions) != 1:
-            raise AssertionError("expected exactly one actual owner TransactSetAndWait")
+            raise AssertionError("expected exactly one actual owner TransactSetByInfoAndWait")
         checkpoint = {
             "storedBytes": len(stored_checkpoint.encode("utf-8")),
             "storedCredits": sum(value_credits(records[key]) for key in checkpoint_keys),
@@ -662,8 +795,10 @@ def _measure_connected_dispatch(codec: Any, carried_outbox: str, directive: str,
         }
         archive = {
             "key": dispatch_key,
-            "storedBytes": len(frozen_raw.encode("utf-8")),
-            "storedCredits": value_credits(frozen_raw),
+            "embeddedInJournal": journal,
+            "logicalBytes": len(frozen_raw.encode("utf-8")),
+            "storedBytes": 0 if journal else len(frozen_raw.encode("utf-8")),
+            "storedCredits": 0 if journal else value_credits(frozen_raw),
             "storedSha256": sha_text(frozen_raw),
         }
         _capture_connected_engine_context(case, engine_context)
@@ -708,11 +843,14 @@ def _measure_connected_dispatch(codec: Any, carried_outbox: str, directive: str,
             "_engineContext": engine_context,
             "_activeRunV5Writes": bool(getattr(codec, "active_run_v5", False)),
             "_activeRunPacked8191Writes": bool(getattr(codec, "active_run_packed_8191", False)),
+            "_accountPacked8191Writes": bool(getattr(codec, "account_packed_8191", True)),
+            "_recordShapeWrites": bool(getattr(codec, "record_shapes", True)),
         }
         if dispatch_ports is not None:
             port_summary = dispatch_port_module.summarize_dispatch_ports(dispatch_ports)
-            if port_summary['actualArchiveSetCalls'] != 1 \
-                    or dispatch_port_module.user_record(dispatch_ports, dispatch_key) != frozen_raw:
+            expected_archive = None if journal else frozen_raw
+            if port_summary['actualArchiveSetCalls'] != (0 if journal else 1) \
+                    or dispatch_port_module.user_record(dispatch_ports, dispatch_key) != expected_archive:
                 raise AssertionError('actual connected dispatch archive was not stored exactly once')
             stores = dispatch_port_module.export_dispatch_stores(dispatch_ports)
             if stores.get('USER:' + str(g.owner.PlayerComponent.ProfileCode)) != records:
@@ -748,7 +886,7 @@ def _install_current_auto_policy(case: Any) -> None:
     lua.globals()._DataService = lua.table_from({
         "GetTable": lambda _, name: _dataset(lua, str(name)),
     })
-    for name in ("ValidationResultLogic", "AutoExplorationPolicyScalarSchemaSupportLogic",
+    for name in ("MasterDataValueLogic", "ValidationResultLogic", "AutoExplorationPolicyScalarSchemaSupportLogic",
                  "AutoExplorationPolicyCatalogLogic"):
         _reload(case, name)
     policy = lua.globals()._AutoExplorationPolicyCatalogLogic
@@ -797,45 +935,63 @@ def _restore_authored_scheduler(case: Any) -> None:
         "DungeonCombatCatalogLogic",
         "HeadlessCombatLoadoutCatalogLogic",
         "CombatSkillCatalogLogic",
+        "MonsterSkillCatalogLogic",
+        "MonsterSkillCombatLogic",
         "SkillMasteryScalingLogic",
         "CombatFormulaLogic",
+        "CombatElementKeyLogic",
         "CombatColliderLogic",
         "PlacementCombatGridLogic",
         "PlacementCombatManaLogic",
+        "CombatManaStateLogic",
         "HeadlessCombatTargetSelectionLogic",
         "HeadlessCombatDamageResolutionLogic",
         "HeadlessCombatEngagementLogic",
         "HeadlessCombatUnitTargetLogic",
         "HeadlessCombatActionLogic",
         "HeadlessCombatEffectLogic",
+        "HeadlessCombatHitPipelineLogic",
+        "HeadlessCombatVitalEffectLogic",
+        "MonsterSkillPassiveLogic",
         "HeadlessCombatResultLogic",
         "HeadlessCombatLogic",
         "UniqueSkillEvolutionCombatLogic",
+        "UniqueSkillEvolutionRuntimeDomainLogic",
         "UniqueSkillEvolutionCatalogLogic",
         "SkillSourceCatalogLogic",
         "SkillCatalogLogic",
+        "SkillCatalogCodecLogic",
+        "SkillCatalogIntegrityPolicyLogic",
+        "SkillCatalogSupportLogic",
         "SkillEconomyCatalogLogic",
         "SkillGrowthRuleCatalogLogic",
         "SkillDefinitionCatalogLogic",
+        "SkillSelectionPolicyLogic",
         "CharacterLifecycleCatalogLogic",
+        "PersonalityTagLogic",
         "GrowthItemCatalogLogic",
         "ResourceLedgerCatalogLogic",
         "DimensionalInvasionDomainLogic",
+        "DimensionalInvasionCatalogSupportLogic",
         "ManualExplorationSimulationDomainLogic",
         "ManualExplorationLogic",
         "ManualExplorationRunDomainLogic",
         "ManualExplorationPartyDomainLogic",
         "ManualExplorationActivityDomainLogic",
+        "ManualExplorationActivitySupportLogic",
         "ManualExplorationEnvironmentDomainLogic",
         "ManualExplorationCommandDomainLogic",
         "ManualExplorationNodeDomainLogic",
         "ManualExplorationNodeStatusSupportLogic",
         "ManualExplorationNodeFunctionLedgerSupportLogic",
         "ManualExplorationEncounterDomainLogic",
+        "ManualExplorationRivalPlunderPolicyLogic",
         "DungeonEventLogic",
         "ManualExplorationBossDomainLogic",
         "ManualExplorationDimensionalBossDomainLogic",
         "ManualExplorationHiddenBossDomainLogic",
+        "HiddenBossAltarDomainLogic",
+        "LeagueApplicationSupportLogic",
         "ManualProgressionCargoSupportLogic",
         "ManualRewardSummaryDomainLogic",
         "ResourceEconomyCatalogSupportLogic",
@@ -845,6 +1001,7 @@ def _restore_authored_scheduler(case: Any) -> None:
         "ManaStoneGradeUpDropPolicyLogic",
         "CombatDropPresentationLogic",
         "ExplorationCombatDefeatDomainLogic",
+        "ExplorationDefeatedMonsterRewardDomainLogic",
         "ExplorationJournalDomainLogic",
         "ExplorationPartyHpDomainLogic",
         "ManualExplorationRunEnvironmentSchemaSupportLogic",
@@ -858,6 +1015,8 @@ def _restore_authored_scheduler(case: Any) -> None:
         "PersonalityCatalogLogic",
         "TreasureChestDomainLogic",
         "AutoExplorationPathfindingLogic",
+        "AutoExplorationPathIndexDomainLogic",
+        "MutationCatalogLogic",
         "AutoExplorationLogic",
         "AutoExplorationRouteTableSupportLogic",
         "AutoExplorationPriorityQueueShadowLogic",
@@ -873,6 +1032,7 @@ def _restore_authored_scheduler(case: Any) -> None:
         "ExplorationTestOverrideLogic",
     )
     selected_methods = {
+        "ManualExplorationActivitySupportLogic": {"ValidateRivalPlunderTransfer"},
         # The shared harness cannot compile SupportComputeFarmingStagedReward's
         # current multiline expression boundary.  Load the reachable activity
         # methods here and compile that one method directly from current source below.
@@ -883,7 +1043,7 @@ def _restore_authored_scheduler(case: Any) -> None:
             "ParseMiniGameArgument", "ApplyMiniGameSiteRewards", "SupportApplyFarmingResourceStage",
             "ResolveMiniGameActivity", "BuildTrapDamageScaledOperations",
             "SupportResolveMiniGameTrapFailure", "BuildMiniGameRewardResult",
-            "ResolveEventActivity", "ApplyRivalPlunderPlan",
+            "ResolveEventActivity", "ApplyRivalPlunderPlan", "BroadcastWorldNotification",
         },
     }
     for name in classes:
@@ -897,6 +1057,7 @@ def _restore_authored_scheduler(case: Any) -> None:
     # PresentationAssetCatalogLogic; the Lua harness has no engine Logic base.
     case.lua.globals()._PresentationAssetCatalogLogic.IsServer = lambda _: True
     case.lua.globals()._GrowthItemCatalogLogic.IsServer = lambda _: True
+    case.lua.globals()._MonsterSkillCatalogLogic.IsServer = lambda _: True
 
 
 def _storage_summary(events: list[dict]) -> dict:
@@ -911,7 +1072,7 @@ def _storage_summary(events: list[dict]) -> dict:
             credits = len(event.get("keys", []))
         else:
             credits = sum(max(1, math.ceil(int(size) / 4000)) for size in event.get("values", {}).values())
-            if method == "TransactSetAndWait":
+            if method in ("TransactSetAndWait", "TransactSetByInfoAndWait"):
                 credits *= 2
         totals[group] += credits
         phase = by_phase.setdefault(event.get("phase", ""), {"Get": 0, "Set": 0, "Delete": 0, "calls": 0})
@@ -941,6 +1102,8 @@ def _storage_summary(events: list[dict]) -> dict:
 
 PHYSICAL_SESSION_KEYS = {
     "battleReplayCheckpoint", "battleReplaySegments", "savedBattleReplayCount",
+    "fixedRunCheckpoint", "fixedRunOmissions", "_fixedRunSnapshot",
+    "runRecordManifest", "_runRecordSnapshot", "_journalReference",
 }
 
 
@@ -971,6 +1134,17 @@ def _logical_session(value: Any, *, _root: bool = True, _path: tuple[str, ...] =
         if len(_path) == 3 and _path[:2] == ("run", "parties"):
             sources = normalized.get("monsterDropSources", [])
             normalized["monsterDropSources"] = [] if sources == {} else sources
+            # GetMobilityBonus/ExpireMobility read the optional sequence with
+            # `or {}`. CopyJsonSafe drops an expired empty sequence on storage.
+            effects = normalized.get("mobilityEffects", [])
+            normalized["mobilityEffects"] = [] if effects == {} else effects
+        # Event results carry an optional operation-name sequence, not the account
+        # receipt map with the same name. CopyJsonSafe omits the empty sequence;
+        # DungeonEventLogic.ApplyCanonicalOperation recreates it before appending.
+        if (len(_path) == 4 and _path[:3] == ("run", "eventHistory", "rows")
+                and "eventId" in normalized and "schemaVersion" in normalized):
+            operations = normalized.get("appliedOps", [])
+            normalized["appliedOps"] = [] if operations == {} else operations
         return normalized
     if isinstance(value, list):
         return [_logical_session(item, _root=False, _path=(*_path, str(index)))
@@ -1001,7 +1175,10 @@ def _first_difference(left: Any, right: Any, path: str = "$") -> str:
         return f"{path}: type {type(left).__name__}!={type(right).__name__}"
     if isinstance(left, dict):
         if set(left) != set(right):
-            return f"{path}: keys {sorted(set(left) ^ set(right))}"
+            missing = sorted(set(left) ^ set(right))
+            detail = {key: {'leftPresent': key in left, 'rightPresent': key in right,
+                            'left': left.get(key), 'right': right.get(key)} for key in missing}
+            return f"{path}: keys {missing}; values {canonical(detail)[:2000]}"
         for key in sorted(left):
             difference = _first_difference(left[key], right[key], f"{path}.{key}")
             if difference:
@@ -1041,21 +1218,50 @@ def _settlement_boundary(job: dict[str, Any], resources_raw: str,
     }
 
 
-def run_authored_live(dispatch: dict, *, max_commands: int = 192,
+def _live_command_budget(max_steps: int, initial: dict, current: dict) -> int:
+    """Bound scheduler requests plus exactly the produced, initially unacked replays."""
+    if max_steps < 1:
+        raise ValueError("AUTO_MAX_STEPS must be positive")
+    initial_steps = int(initial.get("steps", 0))
+    initial_ack = int(initial.get("acknowledgedBattles", 0))
+    replay_count = len(current.get("run", {}).get("autoBattleReplays", []))
+    current_ack = int(current.get("acknowledgedBattles", 0))
+    if initial_steps < 0 or initial_ack < 0 or not initial_ack <= current_ack <= replay_count:
+        raise AssertionError("invalid live command budget checkpoint")
+    # An old checkpoint already at the cap needs one terminal Advance request.
+    return max(1, max_steps - initial_steps) + replay_count - initial_ack
+
+
+def _assert_live_ack_progress(before: dict, after: dict) -> None:
+    """ACK cannot replenish its own budget or consume a replay more than once."""
+    if int(after.get("acknowledgedBattles", 0)) != int(before.get("acknowledgedBattles", 0)) + 1:
+        raise AssertionError("authored replay ACK did not advance exactly once")
+    if len(after.get("run", {}).get("autoBattleReplays", [])) != len(before.get("run", {}).get("autoBattleReplays", [])):
+        raise AssertionError("authored replay ACK changed the generated replay count")
+
+
+def run_authored_live(dispatch: dict, *, max_commands: int | None = 192,
                       legacy_writer: bool = False, inline_writer: bool = False,
-                      include_cold_reconnect: bool = True, source_timing=None) -> dict:
+                      include_cold_reconnect: bool = True, source_timing=None,
+                      buffered: bool = False, fixed: bool = False) -> dict:
     """Run actual Execute->Advance->SimulateFrozenSnapshotStep until CLAIMABLE."""
-    if max_commands < 1:
+    if max_commands is not None and max_commands < 1:
         raise ValueError("max_commands must be positive")
     if legacy_writer and inline_writer:
         raise ValueError("legacy and inline writers are mutually exclusive")
     initial_session = json.loads(dispatch["_checkpointLogical"])
+    # The disposable port bootstrap precedes restoring exact durable dispatch records below.
+    # Its temporary legacy body cannot follow an as-yet uninstalled physical journal reference.
+    initial_session.pop("_journalReference", None)
     # No synthetic combat replay is supplied: any replay must be produced by the
     # authored scheduler/combat path itself.
     case = cycle_probe.prepare_cycle([], initial_session=initial_session,
-                                     baseline=legacy_writer, inline=inline_writer)
+                                     baseline=legacy_writer, inline=inline_writer,
+                                     buffered=buffered, fixed=fixed)
     full_flow.configure_active_run_v5(case, bool(dispatch.get("_activeRunV5Writes", False)))
     full_flow.configure_active_run_packed_8191(case, bool(dispatch.get("_activeRunPacked8191Writes", False)))
+    full_flow.configure_storage_formats(case, bool(dispatch.get("_accountPacked8191Writes", True)),
+                                        bool(dispatch.get("_recordShapeWrites", True)))
     engine_context = dispatch.get('_engineContext')
     _install_connected_engine_context(case, engine_context)
     _restore_authored_scheduler(case)
@@ -1065,8 +1271,28 @@ def run_authored_live(dispatch: dict, *, max_commands: int = 192,
         live_account = _prepare_account_components(case, account_bridge)
         if live_account["squadId"] != dispatch["squadId"]:
             raise AssertionError("live account active squad changed after dispatch handoff")
+    # Account hydration reloads the codec class. Apply the comparison selectors
+    # afterwards so the baseline cannot silently inherit the current writer default.
+    full_flow.configure_active_run_v5(case, bool(dispatch.get("_activeRunV5Writes", False)))
+    full_flow.configure_active_run_packed_8191(case, bool(dispatch.get("_activeRunPacked8191Writes", False)))
+    full_flow.configure_storage_formats(case, bool(dispatch.get("_accountPacked8191Writes", True)),
+                                        bool(dispatch.get("_recordShapeWrites", True)))
     lua, g = case.lua, case.lua.globals()
+    # Storage settings moved out of the application during the storage split.
+    # Select the actual owner so a Lua-table assignment cannot create an unused
+    # application field and silently leave the candidate writer unchanged.
+    checkpoint_storage = g._LiveExplorationCheckpointStorageLogic
+    if checkpoint_storage is None:
+        checkpoint_storage = g._LiveAutoExplorationApplicationLogic
+    checkpoint_storage.InlineSessionWritesEnabled = inline_writer
+    if "_inlineSessionBodyLimitBytes" in dispatch:
+        checkpoint_storage.InlineSessionBodyLimitBytes = int(dispatch["_inlineSessionBodyLimitBytes"])
     g.authoredPendingInput = dispatch["_pending"]
+    g.owner.GetComponent(g.owner, 'script.PlayerSaveCoordinatorComponent').BufferExplorationEnabled = buffered
+    checkpoint_storage.FixedSessionWritesEnabled = fixed
+    checkpoint_storage.RunRecordWritesEnabled = bool(dispatch.get('_runRecordWrites', True))
+    if '_replaySegmentThresholdBytes' in dispatch:
+        checkpoint_storage.ReplaySegmentThresholdBytes = int(dispatch['_replaySegmentThresholdBytes'])
     g.authoredResourcesInput = dispatch["_resources"]
     g.authoredJobId = dispatch["jobId"]
     g.authoredSquadId = dispatch["squadId"]
@@ -1075,7 +1301,10 @@ def run_authored_live(dispatch: dict, *, max_commands: int = 192,
         cycleRecords={}
         for key,value in pairs(authoredCheckpointRecords) do cycleRecords[key]=value end
         cycleRecords.PendingJobs=authoredPendingInput
-        cycleRecords.Resources=authoredResourcesInput
+        if cycleRecords.PlayerCore==nil then cycleRecords.Resources=authoredResourcesInput end
+        local accountLayout=_PersistenceAccountLayoutLogic:Expand(cycleRecords,_PersistenceDomainRegistryLogic:GetStorageKeys())
+        assert(accountLayout.ok,accountLayout.code)
+        coordinator._T.accountLayout=accountLayout.state
         pending:RestorePayload(authoredPendingInput);pending._T={}
         if resources~=nil and resources.RestorePayload~=nil then resources:RestorePayload(authoredResourcesInput) end
         cycleIo={};cycleArchiveValues={};cyclePhase='AUTHORED_LOAD'
@@ -1087,6 +1316,20 @@ def run_authored_live(dispatch: dict, *, max_commands: int = 192,
             local current=authoredJob();assert(current~=nil and current.jobId==authoredJobId)
             local loaded=_LiveAutoExplorationApplicationLogic:LoadSession(owner,current)
             assert(loaded.ok,loaded.code);return loaded.value
+        end
+        -- Observe the current source command result before an outer transaction
+        -- rolls the run back. Never replace its validation or returned outcome.
+        local sourceAutoCommand=_ManualExplorationCommandDomainLogic.ApplyCommandForAutoSimulation
+        _ManualExplorationCommandDomainLogic.ApplyCommandForAutoSimulation=function(self,run,partyId,command,...)
+            local result=sourceAutoCommand(self,run,partyId,command,...)
+            if not result.ok then
+                local actingParty=run.parties[partyId] or {}
+                authoredLastCommandFailure={code=result.code,command=command,partyId=partyId,
+                    runStopReason=run.stopReason,partyState=actingParty.state,
+                    pendingActivity=(actingParty.pendingActivity or {}).kind,
+                    nodeId=actingParty.nodeId}
+            end
+            return result
         end
         function authoredCall(command,battleId,action)
             local current=authoredJob();assert(current~=nil and current.jobId==authoredJobId)
@@ -1131,13 +1374,20 @@ def run_authored_live(dispatch: dict, *, max_commands: int = 192,
     transitions: list[dict] = []
     public_replies: list[dict] = []
     acknowledgements = 0
-    for index in range(max_commands):
+    product_max_steps = int(g._AutoExplorationPolicyCatalogLogic.GetInteger(
+        g._AutoExplorationPolicyCatalogLogic, "AUTO_MAX_STEPS")) if max_commands is None else None
+    command_budget = max_commands
+    for index in count():
         job_before = json.loads(str(g.pending.PayloadJson))["jobs"][f"AUTO:{dispatch['squadId']}"]
         if job_before["state"] == "CLAIMABLE":
             break
         if job_before["state"] != "RUNNING":
             raise AssertionError(f"unexpected live job state before completion: {job_before['state']}")
         session_before = json.loads(str(g._HttpService.JSONEncode(g._HttpService, g.authoredSession())))
+        command_budget = (_live_command_budget(product_max_steps, loaded_initial, session_before)
+                          if max_commands is None else max_commands)
+        if index >= command_budget:
+            break
         pending_index = int(session_before.get("acknowledgedBattles", 0))
         replay_rows = session_before.get("run", {}).get("autoBattleReplays", [])
         if pending_index < len(replay_rows):
@@ -1168,9 +1418,15 @@ def run_authored_live(dispatch: dict, *, max_commands: int = 192,
             raise AssertionError(
                 f"authored live command failed index={index + 1} command={command} code={result.code} "
                 + canonical({"steps": diagnostic.get("steps"), "runState": diagnostic.get("run", {}).get("state"),
-                             "stopReason": diagnostic.get("run", {}).get("stopReason"), "parties": party_rows})
+                             "stopReason": diagnostic.get("run", {}).get("stopReason"), "parties": party_rows,
+                             "sourceCommandFailure": json.loads(str(g._HttpService.JSONEncode(
+                                 g._HttpService, g.authoredLastCommandFailure)))
+                                 if g.authoredLastCommandFailure is not None else None})
             )
         public_replies.append(json.loads(str(result.payloadJson)))
+        if max_commands is None and command == "AUTO_ACK_REPLAY":
+            session_after = json.loads(str(g._HttpService.JSONEncode(g._HttpService, g.authoredSession())))
+            _assert_live_ack_progress(session_before, session_after)
         if str(input_pending) != canonical(json.loads(str(input_pending))):
             # Native JSON ordering is part of this harness's produced bytes.  This
             # branch is diagnostic only; byte equality below remains authoritative.
@@ -1189,14 +1445,23 @@ def run_authored_live(dispatch: dict, *, max_commands: int = 192,
             "stateAfter": after_job["state"],
             "battleId": battle_id,
         })
-    else:
+    if job_before["state"] != "CLAIMABLE":
         session = json.loads(str(g._HttpService.JSONEncode(g._HttpService, g.authoredSession())))
         raise AssertionError("authored live path exceeded bounded command cap: " + canonical({
-            "maxCommands": max_commands,
+            "maxCommands": command_budget,
+            "productMaxSteps": product_max_steps,
             "steps": session.get("steps"),
             "finished": session.get("finished", False),
             "acknowledgedBattles": session.get("acknowledgedBattles", 0),
             "runState": session.get("run", {}).get("state"),
+            "elapsedTicks": session.get("run", {}).get("elapsedTicks"),
+            "lastDecisions": [{key: row.get(key) for key in (
+                "partyId", "command", "argument", "stop", "reason", "targetNodeId")}
+                for row in session.get("run", {}).get("decisionTrace", [])[-8:]],
+            "parties": {key: {field: row.get(field) for field in (
+                "state", "nodeId", "supply", "actionGauge", "pendingActivity", "deferredNodeFunction")}
+                for key, row in session.get("run", {}).get("parties", {}).items()
+                if isinstance(row, dict)},
         }))
 
     final_pending = str(g.pending.PayloadJson)
@@ -1238,7 +1503,7 @@ def run_authored_live(dispatch: dict, *, max_commands: int = 192,
     events = json.loads(str(g._HttpService.JSONEncode(g._HttpService, g.cycleIo)))
     logical_session = _logical_session(reloaded_session)
     determinism = _determinism_projection(logical_session)
-    resources_raw = str(g.cycleRecords["Resources"])
+    resources_raw = full_flow.CodecMeter().expand_physical(dict(g.cycleRecords.items()))['Resources']
     settlement_boundary = _settlement_boundary(reloaded_job, resources_raw, logical_session)
     domain_copies = None
     actual_domain_payloads = None
@@ -1316,6 +1581,8 @@ def run_authored_live(dispatch: dict, *, max_commands: int = 192,
         },
         "commands": {
             "count": len(transitions),
+            "commandBudget": command_budget,
+            "budgetSource": "AUTO_MAX_STEPS+produced-replay-ACKs" if max_commands is None else "explicit",
             "ackCount": acknowledgements,
             "steps": final_session.get("steps", 0),
             "battleReplayCount": len(final_session.get("run", {}).get("autoBattleReplays", [])),
@@ -1352,6 +1619,7 @@ def run_authored_live(dispatch: dict, *, max_commands: int = 192,
         },
         "settlementBoundary": settlement_boundary,
         "storage": _storage_summary(events),
+        "_storageEvents": events,
         "sourceTiming": source_timing.report() if source_timing is not None else None,
         "ports": port_rows,
         "accountBridge": ({
@@ -1406,12 +1674,18 @@ def run_authored_takeover(dispatch: dict, *, max_commands: int = 192) -> dict:
     case = cycle_probe.prepare_cycle([], initial_session=initial_session, baseline=False, inline=False)
     full_flow.configure_active_run_v5(case, bool(dispatch.get("_activeRunV5Writes", False)))
     full_flow.configure_active_run_packed_8191(case, bool(dispatch.get("_activeRunPacked8191Writes", False)))
+    full_flow.configure_storage_formats(case, bool(dispatch.get("_accountPacked8191Writes", True)),
+                                        bool(dispatch.get("_recordShapeWrites", True)))
     engine_context = dispatch.get("_engineContext")
     _install_connected_engine_context(case, engine_context)
     _restore_authored_scheduler(case)
     live_account = _prepare_account_components(case, account_bridge)
     if live_account["squadId"] != dispatch["squadId"]:
         raise AssertionError("takeover account active squad changed after dispatch handoff")
+    full_flow.configure_active_run_v5(case, bool(dispatch.get("_activeRunV5Writes", False)))
+    full_flow.configure_active_run_packed_8191(case, bool(dispatch.get("_activeRunPacked8191Writes", False)))
+    full_flow.configure_storage_formats(case, bool(dispatch.get("_accountPacked8191Writes", True)),
+                                        bool(dispatch.get("_recordShapeWrites", True)))
 
     lua, g = case.lua, case.lua.globals()
     g.authoredPendingInput = dispatch["_pending"]
@@ -1579,7 +1853,8 @@ def run_full_account_bridge(*, strategy: str = "BOSS", max_commands: int = 192,
     """Run one actual 13-domain account through current external and inline writers."""
     corpus = _generate_bridge_account_corpus(profile)
     codec = full_flow.CodecMeter()
-    dispatch = _measure_connected_dispatch(codec, "{}", strategy, corpus)
+    dispatch = _measure_connected_dispatch(codec, "{}", strategy, corpus,
+        ephemeral_writer=_default_ephemeral_writer_input())
     external = run_authored_live(dispatch, max_commands=max_commands)
     inline = run_authored_live(dispatch, max_commands=max_commands, inline_writer=True)
     equality = {
@@ -1662,7 +1937,8 @@ def run_full_account_bridge(*, strategy: str = "BOSS", max_commands: int = 192,
 def run_probe(*, max_commands: int = 192) -> dict:
     hashes = producer_hashes()
     codec = full_flow.CodecMeter()
-    dispatch = _measure_connected_dispatch(codec, "{}", "FAST")
+    dispatch = _measure_connected_dispatch(codec, "{}", "FAST",
+        ephemeral_writer=_default_ephemeral_writer_input())
     legacy = run_authored_live(dispatch, max_commands=max_commands, legacy_writer=True)
     inline = run_authored_live(dispatch, max_commands=max_commands, inline_writer=True)
     equality_fields = {

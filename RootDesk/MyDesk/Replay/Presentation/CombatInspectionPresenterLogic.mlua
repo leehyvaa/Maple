@@ -144,7 +144,7 @@ script CombatInspectionPresenterLogic extends Logic
 		local overlay=self:Find("")
 		return self.Active and isvalid(overlay) and overlay.EnabledInHierarchy
 			and _UIScreenStateLogic.CurrentLayer=="BASE" and _UIScreenStateLogic.CurrentScreen=="NODE"
-			and _UITransitionStatusLogic:IsIdle() and not _SkillLoadoutUILogic.IsOpen
+			and _UITransitionStatusLogic:IsIdle() and not _SkillLoadoutViewStateLogic:IsOpen()
 			and not _PlacementCombatPresenterLogic.StartPending and not _PlacementCombatPresenterLogic.OutroStarted
 	end
 
@@ -429,7 +429,7 @@ script CombatInspectionPresenterLogic extends Logic
 		local from,to=self.Records[cue.sourceId],self.Records[cue.targetId]
 		if from==nil or to==nil or not isvalid(from.record.entity) or not isvalid(to.record.entity) then return end
 		local visual=self:Visual(cue.skillId)
-		local fallback=_PlacementCombatPresenterLogic:BasicAttackVisual(true)
+		local fallback=_PlacementCombatEffectsPresenterLogic:BasicAttackVisual(true)
 		local ruid=(visual.projectileRuid or "")~="" and visual.projectileRuid or ((visual.casterRuid or "")~="" and visual.casterRuid or fallback.projectileRuid)
 		local hit=(visual.hitRuid or "")~="" and visual.hitRuid or fallback.hitRuid
 		local effect=_SpawnService:SpawnByEntity(_PlacementCombatPresenterLogic.DropTemplate,"StackBurst",Vector3(0,0,0),_PlacementCombatPresenterLogic:Find("/GridSurface"),false)
@@ -448,7 +448,7 @@ script CombatInspectionPresenterLogic extends Logic
 		transform.anchoredPosition=start effect.Enable=true
 		_UILogic:SetSiblingIndex(transform,1000000)
 		table.insert(self.Bursts,{entity=effect,start=start,finish=finish,elapsed=0,hit=hit,impact=false})
-		_PlacementCombatPresenterLogic:ShowCue(cue.targetId,tostring(cue.count).." 스택 발동!",Color(1,.8,.25,1))
+		_PlacementCombatEffectsPresenterLogic:ShowCue(cue.targetId,tostring(cue.count).." 스택 발동!",Color(1,.8,.25,1))
 		log("DE-INSPECTION STACK_PROC skill="..cue.skillId.." target="..cue.targetId.." count="..tostring(cue.count))
 	end
 

@@ -69,6 +69,12 @@ script SupportCaseReplayLogic extends Logic
 				or value.storageKey~=selected.key or type(value.replay)~="table" then out.status="ARCHIVE_INVALID" return out end
 			out.validation="IDENTITY_SCHEMA_AND_CHUNK_SIZE_CHECKED"
 		else
+			-- Retained archives above one credit tier are stored packed; expand before binding checks.
+			if value.storageCodec~=nil then
+				local expanded=_PersistenceRecordShapeCodecLogic:DecodeManualReplay(value)
+				if not expanded.ok then out.status="ARCHIVE_CODEC_INVALID" return out end
+				value=expanded.value
+			end
 			if value.runId~=selected.id then out.status="IDENTITY_MISMATCH" return out end
 			local validated=_DungeonExplorationRulesSupportLogic:ValidateManualReplayArchive(value)
 			if not validated.ok then out.status=validated.code return out end

@@ -60,6 +60,68 @@ script ResourceEconomyCatalogSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method string ParseGradeRowExtensions(any gradeData, integer row, table entry)
+		-- Parses the theme equipment weights and boss essence columns; returns the failing column or "".
+		local themedRaw = gradeData:GetCell(row, "themeEquipmentLevelWeightsJson") or ""
+		entry.themeEquipmentLevelWeights = themedRaw ~= "" and _HttpService:JSONDecode(themedRaw) or {}
+		if self:ValidateSettlementWeightedRows(entry.equipmentLevelWeights, "level")
+			and not self:ValidateThemeEquipmentLevelWeights(entry.themeEquipmentLevelWeights, entry.equipmentLevelWeights) then
+			return "themeEquipmentLevelWeightsJson"
+		end
+		entry.bossEssenceItems = self:ParseBossEssenceItems(gradeData:GetCell(row, "bossEssenceItemsJson") or "")
+		if entry.bossEssenceItems == nil then
+			return "bossEssenceItemsJson"
+		end
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ParseBossEssenceItems(string raw)
+		-- Decodes theme -> promotion-essence item id; nil marks a malformed cell (empty means none).
+		if raw == nil or raw == "" then
+			return {}
+		end
+		local decoded = _HttpService:JSONDecode(raw)
+		if type(decoded) ~= "table" then
+			return nil
+		end
+		for themeKey, itemId in pairs(decoded) do
+			if type(themeKey) ~= "string" or themeKey ~= string.upper(themeKey) or type(itemId) ~= "string"
+				or itemId == "" then
+				return nil
+			end
+		end
+		return decoded
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateThemeEquipmentLevelWeights(table themed, table baseRows)
+		-- Each theme override must be valid weighted rows over exactly the base grade's level set,
+		-- so a theme can only shift weight inside the grade range and never widen it.
+		if type(themed) ~= "table" then
+			return false
+		end
+		local baseLevels = {}
+		local baseCount = 0
+		for _, row in ipairs(baseRows or {}) do
+			baseLevels[row.level] = true
+			baseCount += 1
+		end
+		for themeId, rows in pairs(themed) do
+			if type(themeId) ~= "string" or themeId == "" or themeId ~= string.upper(themeId)
+				or not self:ValidateSettlementWeightedRows(rows, "level") or #rows ~= baseCount then
+				return false
+			end
+			for _, row in ipairs(rows) do
+				if baseLevels[row.level] ~= true then
+					return false
+				end
+			end
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
 	method table SupportParseSettlementGradeRow(any gradeData, integer row, table grades, table aliases,
 		table seenSortOrders)
 		local enabled = gradeData:GetCell(row, "enabled")
@@ -78,10 +140,15 @@ script ResourceEconomyCatalogSupportLogic extends Logic
 			equipmentLevelWeights = _HttpService:JSONDecode(gradeData:GetCell(row, "equipmentLevelWeightsJson") or "[]"),
 			equipmentSlotWeights = _HttpService:JSONDecode(gradeData:GetCell(row, "equipmentSlotWeightsJson") or "[]")
 		}
+		local extensionColumn = self:ParseGradeRowExtensions(gradeData, row, entry)
+		if extensionColumn ~= "" then
+			return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_ROW_INVALID",
+				dataSet = "SettlementProgressionGradeData", row = row, column = extensionColumn }
+		end
 		for _, field in ipairs({ "normalSkillStoneChanceBp", "normalEquipmentChanceBp", "bossSkillStoneChanceBp",
 			"bossEquipmentChanceBp", "bossEquipmentFloorBp", "lowOreNumerator", "lowOreDenominator", "highOreNumerator",
 			"highOreDenominator", "promotionSealChanceBp", "ascensionCoreChanceBp",
-			"extraPromotionSealChanceBp", "skillStoneExperience", "bossExpStandard",
+			"extraPromotionSealChanceBp", "miningExpMin", "miningExpMax", "miningExpMaxBonusBp", "bossExpStandard",
 			"bossExpEmpowered", "bossExpHidden", "bossExpDimensional" }) do
 			entry[field] = tonumber(gradeData:GetCell(row, field))
 		end
@@ -108,12 +175,15 @@ script ResourceEconomyCatalogSupportLogic extends Logic
 		for _, field in ipairs({ "normalSkillStoneChanceBp", "normalEquipmentChanceBp", "bossSkillStoneChanceBp",
 			"bossEquipmentChanceBp", "bossEquipmentFloorBp", "lowOreNumerator", "lowOreDenominator", "highOreNumerator",
 			"highOreDenominator", "promotionSealChanceBp", "ascensionCoreChanceBp",
-			"extraPromotionSealChanceBp", "skillStoneExperience", "bossExpStandard",
+			"extraPromotionSealChanceBp", "miningExpMin", "miningExpMax", "miningExpMaxBonusBp", "bossExpStandard",
 			"bossExpEmpowered", "bossExpHidden", "bossExpDimensional" }) do
 			if entry[field] == nil or entry[field] < 0 or entry[field] ~= math.floor(entry[field]) then
 				return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_ROW_INVALID",
 					dataSet = "SettlementProgressionGradeData", row = row, column = field }
 			end
+		end
+		if entry.miningExpMax < entry.miningExpMin or entry.miningExpMaxBonusBp > 2000 then
+			return { ok = false, code = "DE-DATA MINING_XP_INVALID", dataSet = "SettlementProgressionGradeData", row = row, column = "miningExpMax" }
 		end
 		if entry.lowOreDenominator < 1 or entry.highOreDenominator < 1 then
 			return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_ROW_INVALID",
@@ -203,20 +273,77 @@ script ResourceEconomyCatalogSupportLogic extends Logic
 		end
 		for _, ruleId in ipairs({ "BASIS_POINTS", "BOSS_MIN_CONTRIBUTION_BP", "NORMAL_DROP_KILL_CAP",
 			"BOSS_SKILL_GRADE_BOOST_DIVISOR", "SETTLEMENT_GUARD_LIMIT",
-			"EXPEDITION_SETTLEMENT_XP", "EXPEDITION_LEVEL_XP_STEP" }) do
+			"EXPEDITION_SETTLEMENT_XP", "EXPEDITION_LEVEL_XP_STEP", "EXPEDITION_LEVEL_XP_BASE",
+			"EXPEDITION_LEVEL_SOFT_CAP", "EXPEDITION_LEVEL_POST_CAP_MULTIPLIER_BP", "BOSS_EXTRA_SKILL_STONE_CHANCE_BP" }) do
 			if numberRules[ruleId] == nil then
 				return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_RULE_MISSING",
 					dataSet = "SettlementRuleData", row = 0, column = ruleId }
 			end
 		end
-		for _, ruleId in ipairs({ "BOSS_DROP_RATE_BANDS", "BOSS_EXP_RATE_BANDS", "EQUIPMENT_EXP_BY_LEVEL",
-			"RESOURCE_EXP_WEIGHTS" }) do
+		for _, ruleId in ipairs({ "BOSS_DROP_RATE_BANDS", "BOSS_EXP_RATE_BANDS",
+			"THEME_DROP_RATE_BP", "EQUIPMENT_TOP_LEVEL_SOURCE_MULTIPLIER", "BOSS_ESSENCE_DROP",
+			"BOSS_TIER_SKILL_STONE_CHANCE_BP", "MONSTER_MANA_DROP_BY_TIER" }) do
 			if jsonRules[ruleId] == nil then
 				return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_RULE_MISSING",
 					dataSet = "SettlementRuleData", row = 0, column = ruleId }
 			end
 		end
+		local invalidColumn = self:ValidateSettlementJsonShapes(jsonRules, numberRules.BASIS_POINTS or 10000)
+		if invalidColumn ~= "" then
+			return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_ROW_INVALID",
+				dataSet = "SettlementRuleData", row = 0, column = invalidColumn }
+		end
 		return { ok = true, numberRules = numberRules, jsonRules = jsonRules }
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ValidateSettlementJsonShapes(table jsonRules, integer basisPoints)
+		-- Shape checks of the structured settlement rules; returns the first invalid rule id or "".
+		-- Tier boss stones: role -> dungeon grade "1".."4" -> per skill grade chance array (bp, <= BASIS_POINTS).
+		for role, byGrade in pairs(jsonRules.BOSS_TIER_SKILL_STONE_CHANCE_BP) do
+			if type(role) ~= "string" or type(byGrade) ~= "table" then return "BOSS_TIER_SKILL_STONE_CHANCE_BP" end
+			for _, chances in pairs(byGrade) do
+				for _, chance in ipairs(type(chances) == "table" and chances or {}) do
+					if not self:IsNonNegativeInteger(chance) or chance > basisPoints then
+						return "BOSS_TIER_SKILL_STONE_CHANCE_BP"
+					end
+				end
+			end
+		end
+		-- Boss essence: per source role, a guaranteed quantity plus an independent bonus-unit chance.
+		for role, rule in pairs(jsonRules.BOSS_ESSENCE_DROP) do
+			if type(role) ~= "string" or type(rule) ~= "table" or not self:IsNonNegativeInteger(rule.quantity)
+				or rule.quantity < 1 or not self:IsNonNegativeInteger(rule.bonusChanceBp)
+				or rule.bonusChanceBp > basisPoints then
+				return "BOSS_ESSENCE_DROP"
+			end
+		end
+		-- Monster mana: tiers "1".."N" without gaps, each a list of {resourceId, quantity, chanceBp} that can drop.
+		local manaTiers = jsonRules.MONSTER_MANA_DROP_BY_TIER
+		local tierCount = 0
+		for _ in pairs(manaTiers) do tierCount += 1 end
+		if tierCount < 1 then return "MONSTER_MANA_DROP_BY_TIER" end
+		for tier = 1, tierCount do
+			local rows = manaTiers[tostring(tier)]
+			if type(rows) ~= "table" or #rows < 1 then return "MONSTER_MANA_DROP_BY_TIER" end
+			for _, row in ipairs(rows) do
+				if type(row) ~= "table" or type(row.resourceId) ~= "string" or row.resourceId == ""
+					or not self:IsNonNegativeInteger(row.quantity) or not self:IsNonNegativeInteger(row.chanceBp)
+					or row.chanceBp > basisPoints or (row.quantity < 1 and row.chanceBp < 1) then
+					return "MONSTER_MANA_DROP_BY_TIER"
+				end
+			end
+		end
+		-- Theme drop rates and boss top-level multipliers are integer maps keyed by upper-case ids.
+		for _, ruleId in ipairs({ "THEME_DROP_RATE_BP", "EQUIPMENT_TOP_LEVEL_SOURCE_MULTIPLIER" }) do
+			for key, value in pairs(jsonRules[ruleId]) do
+				if type(key) ~= "string" or key ~= string.upper(key) or not self:IsNonNegativeInteger(value)
+					or value < 1 then
+					return ruleId
+				end
+			end
+		end
+		return ""
 	end
 
 	@ExecSpace("ServerOnly")
@@ -239,11 +366,16 @@ script ResourceEconomyCatalogSupportLogic extends Logic
 				numberRules[ruleId] = value
 			end
 		end
-		if numberRules.ENERGY_MAX == nil or numberRules.ENERGY_MAX < 1
+		if numberRules.ENERGY_PER_LEVEL == nil or numberRules.ENERGY_PER_LEVEL < 1
+			or numberRules.ENERGY_PURCHASE_MAX_BUNDLES == nil or numberRules.ENERGY_PURCHASE_MAX_BUNDLES < 1
+			or numberRules.ENERGY_MAX == nil or numberRules.ENERGY_MAX < 1
 			or numberRules.ENERGY_RECHARGE_INTERVAL_MS == nil
 			or numberRules.ENERGY_RECHARGE_INTERVAL_MS < 1000
 			or numberRules.ENERGY_COST_PER_EXPEDITION == nil
 			or numberRules.ENERGY_COST_PER_EXPEDITION < 1
+			or numberRules.ENERGY_HOLD_MAX == nil or numberRules.ENERGY_HOLD_MAX < numberRules.ENERGY_MAX
+			or numberRules.ENERGY_PURCHASE_AMOUNT == nil or numberRules.ENERGY_PURCHASE_AMOUNT < 1
+			or numberRules.ENERGY_PURCHASE_CRYSTAL_COST == nil or numberRules.ENERGY_PURCHASE_CRYSTAL_COST < 1
 			or numberRules.HIGH_ASCENSION_CORE_PITY_FAILURES == nil
 			or numberRules.HIGH_ASCENSION_CORE_PITY_FAILURES < 1 then
 			return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_RULE_MISSING",

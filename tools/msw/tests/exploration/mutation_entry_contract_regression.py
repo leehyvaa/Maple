@@ -19,6 +19,16 @@ class MutationEntryContracts(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.lua = self.h.lua
+        tables = {}
+        for name in ('MutationDungeonData', 'MutationEncounterPoolData'):
+            with (ROOT / 'RootDesk/MyDesk/Data/Catalogs' / (name + '.csv')).open(encoding='utf-8-sig', newline='') as stream:
+                rows = list(csv.DictReader(stream))
+            tables[name] = self.lua.table_from({
+                'GetRowCount': lambda _, rows=rows: len(rows),
+                'GetCell': lambda _, index, column, rows=rows: rows[int(index)-1][column],
+            })
+        self.lua.globals()._GameDataRepositoryLogic = self.lua.table_from({'GetTable': lambda _, name: tables.get(name)})
+        self.h.load_class('PlayerResourceSettingsDomainLogic')
         for name, methods in {
             "AutoExplorationPolicyCatalogLogic": {"NormalizeStrategyPlan", "NormalizeTokenList",
                 "IsCanonicalStrategyId", "GetCanonicalStrategyIds", "TryBuildStrategyPlanFromDirective"},
@@ -70,7 +80,7 @@ class MutationEntryContracts(unittest.TestCase):
         parsed = dict(property_initializers(source))
         self.assertEqual(self.lua.eval(parsed["Rows"]).b[2], 2)
         self.assertEqual(self.lua.eval(parsed["Count"]), 3)
-        self.assertEqual(self.h.classes["MutationDifficultyPolicyLogic"].AtkOptions[3].percent, 80)
+        self.assertEqual(self.lua.eval('_MutationDifficultyPolicyLogic:GetLevelPercent("monsterAtk", 3)'), 80)
 
     def test_config_validation_is_bounded_detached_and_score_is_canonical(self):
         self.lua.execute("""
@@ -206,14 +216,14 @@ class MutationEntryContracts(unittest.TestCase):
 
     def test_resource_setter_rejects_unknown_and_avoids_duplicate_writes(self):
         self.lua.execute("""
-            local p=_PlayerResourceSupportLogic
+            local p=_PlayerResourceSettingsDomainLogic
             local data={dataVersion=7,mutationConfigs={schemaVersion=1}}
-            assert(p:SupportSetMutationConfig(data,'UNKNOWN',{}).code=='MUTATION_THEME_INVALID')
-            assert(p:SupportSetMutationConfig(data,'FOREST',{monsterAtk=1.5}).code=='MUTATION_CONFIG_INVALID')
+            assert(p:SetMutationConfig(data,'UNKNOWN',{}).code=='MUTATION_THEME_INVALID')
+            assert(p:SetMutationConfig(data,'FOREST',{monsterAtk=1.5}).code=='MUTATION_CONFIG_INVALID')
             assert(data.dataVersion==7 and data.mutationConfigs.FOREST==nil)
-            local first=p:SupportSetMutationConfig(data,'DUN_MUT_FOREST',{monsterAtk=2})
+            local first=p:SetMutationConfig(data,'DUN_MUT_FOREST',{monsterAtk=2})
             assert(first.ok and first.mutated and data.dataVersion==8)
-            local again=p:SupportSetMutationConfig(data,'FOREST',{monsterAtk=2})
+            local again=p:SetMutationConfig(data,'FOREST',{monsterAtk=2})
             assert(again.ok and not again.mutated and data.dataVersion==8)
         """)
 
@@ -246,7 +256,7 @@ class MutationEntryContracts(unittest.TestCase):
             migration.SupportMigrateResourceSchemaVersions=function()return {changed=false}end
             migration.SupportMigrateResourceEnergyWallet=function()return {ok=true,changed=false}end
             migration.SupportRepairMisfiledWalletKeys=function()return {changed=false}end
-            _CommerceEntitlementLogic={EnsureData=function()return {ok=true,changed=false}end}
+            _EntitlementStateDomainLogic={EnsureData=function()return {ok=true,changed=false}end}
             _ResourceEconomyCatalogLogic={EnsureLoaded=function()return true end,GetNumber=function()return 100 end}
             _PlayerResourceSupportLogic.SupportNormalizeAppliedLedger=function()return {changed=false}end
             _PlayerResourceSupportLogic.SupportNormalizeFinancialLedger=function()return 0 end

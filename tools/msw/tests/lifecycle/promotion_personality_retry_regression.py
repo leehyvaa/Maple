@@ -23,13 +23,8 @@ for name, methods in {
 
 relationship = {r["ruleId"]: int(r["numberValue"]) for r in base.rows("CharacterRelationshipRuleData.csv")
     if r["numberValue"].lstrip("-").isdigit()}
-generation = {r["ruleId"]: int(r["numberValue"]) for r in base.rows("CharacterGenerationRuleData.csv")
-    if r["numberValue"].lstrip("-").isdigit()}
 g._CharacterRelationshipCatalogLogic = lua.table_from({
     "EnsureLoaded": lambda _: True, "GetInteger": lambda _, key: relationship[key]})
-g._CharacterGenerationCatalogLogic = lua.table_from({
-    "GetRosterBaseCapacity": lambda _: generation["ROSTER_BASE_CAPACITY"],
-    "GetRosterMaxExtraSlots": lambda _: generation["ROSTER_MAX_EXTRA_SLOTS"]})
 
 lua.execute('''
 personalityApp = _CharacterMetaApplicationLogic

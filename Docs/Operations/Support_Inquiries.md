@@ -2,7 +2,7 @@
 
 ## 사용 경로
 
-분류는 밝은 입력 상자·좌측 선택값·우측 독립 ▼ 영역으로 표시하는 드롭다운에서 네 가지 중 하나를 선택하며 선택 후 접힌다. 입력 순서는 분류 → 문의 내용 → 발생 시점과 경과 시간 안내다. 문의 내용 입력칸은 1420×320이고 발송 버튼은 하단 가운데에 둔다. 초기 재현 방법 안내 문구는 표시하지 않으며 전송 상태·오류 안내만 필요할 때 표시한다. 작성 화면에는 통합 동의 한 줄과 **자세히 보기**를 표시한다. 개인정보 입력 주의 문구는 문의 내용 입력칸 위에 상시 표시한다. 안내 팝업은 내부 제목 없이 각 단락을 하이픈(-)과 빈 줄로 구분한다. 안내 팝업은 제목 띠 없는 배경과 글 높이에 맞춘 크기를 사용하고 자세히 보기 재클릭 또는 안내 패널 바깥 클릭으로 닫는다. 별도 닫기 버튼은 표시하지 않고, 본문 위아래 여백을 각각 24로 줄인다. 자세히 보기에는 목적과 수집 항목, 접수 시각 기준 2시간의 게임기록 첨부, MSW 문의 저장본의 30일 보관, Discord 및 개발자 관리 서버 보관 안내, 거부 시 영향을 세 단락으로 안내한다. 묶음 수와 사본 삭제 절차 설명은 사용자 안내에서 생략한다. 사용자 보관 안내는 “문의 저장본은 MSW에 30일간 보관되며, Discord를 경유해 개발자 관리 서버에 보관됩니다.”로 표시한다. 이는 요청된 표시 문구이며, 실제 구현은 통합 기록 내보내기와 개발자 PC 도우미 저장 경로를 유지한다. 서버 이전이나 자동 내보내기를 추가한 것은 아니다. 실제 수집 범위와 사본 보관 동작은 변경하지 않는다. 문의 화면의 나열 구분자는 중간점 대신 쉼표를 사용한다. 통합 수집·이용 동의는 기본 해제이며, 동의 후 전송 시 게임 기록이 자동 첨부된다. 표현을 간소화한 것이며 외부 전송을 없앤 변경은 아니다. 개인정보 보호법 제15조 제2항의 고지 항목을 기준으로 정리했으며, 실제 Discord 처리위탁·국외이전의 적법 근거와 필수 고지 정보까지 검증한 것은 아니다. 해당 정보는 실제 운영 주체·계약·처리방침에 맞춰 확정해야 한다.
+분류는 밝은 입력 상자·좌측 선택값·우측 독립 ▼ 영역으로 표시하는 드롭다운에서 네 가지 중 하나를 선택하며 선택 후 접힌다. 입력 순서는 분류 → 문의 내용 → 발생 시점과 경과 시간 안내다. 문의 내용 입력칸은 1420×320이고 발송 버튼은 하단 가운데에 둔다. 초기 재현 방법 안내 문구는 표시하지 않으며 전송 상태·오류 안내만 필요할 때 표시한다. 작성 화면에는 통합 동의 한 줄과 **자세히 보기**를 표시한다. 개인정보 입력 주의 문구는 문의 내용 입력칸 위에 상시 표시한다. 안내 팝업은 내부 제목 없이 각 단락을 하이픈(-)과 빈 줄로 구분한다. 안내 팝업은 제목 띠 없는 배경과 글 높이에 맞춘 크기를 사용하고 자세히 보기 재클릭 또는 안내 패널 바깥 클릭으로 닫는다. 별도 닫기 버튼은 표시하지 않고, 본문 위아래 여백을 각각 24로 줄인다. 자세히 보기에는 목적과 수집 항목, 접수 시각 기준 2시간의 게임기록 첨부, MSW 문의 저장본의 30일 보관, Discord 알림 및 개발자 관리 서버의 통합 기록 보관, 거부 시 영향을 세 단락으로 안내한다. 묶음 수와 사본 삭제 절차 설명은 사용자 안내에서 생략한다. 사용자 보관 안내는 “문의 저장본은 MSW에 30일간 보관되며, 문의 알림은 Discord로 전송되고 통합 기록은 개발자 관리 서버에 보관됩니다.”로 표시한다. 통합 수집·이용 동의는 기본 해제이며, 동의 후 전송 시 게임 기록이 자동 첨부된다. 실제 Discord 처리위탁·국외이전과 개발자 관리 서버 보관의 적법 근거·필수 고지는 실제 운영 주체·계약·처리방침에 맞춰 확정해야 한다.
 
 운영 화면의 메뉴에는 계정·문의·이벤트·우편·이력·도구가 있고, 전체 계정 목록은 기본 계정 표로, 전체 내보내기는 도구 페이지에서 실행한다. 전체 내보내기는 권한 확인 콘솔의 `accounts archive 1000` 초안으로 연결되며 운영자가 실행한다. 한 번에 최대 1,000개 저장소를 처리하고 추가 범위는 기존 `scan-more` 흐름을 따른다. 문의함의 계정 조회·통합 내보내기·다음 페이지 버튼은 조건 미충족 시 숨기지 않고 비활성화한다.
 
@@ -10,7 +10,7 @@
 
 운영자는 **본부 → 운영 → 문의함**에서 5건씩 조회하고 문의를 선택한다. **서버 기록·계정 조회**는 `OPEN_OPERATIONS_ADMIN`으로 넘겨 운영 계정 표·상세(`OperatorPlayerDetailLogic`)에서 현재 저장본을 읽는다. `accountinspect` 명령은 별도 진단 경로로 남는다. 문의 당시 전체 계정 스냅샷이 아니다. 목록은 플랫폼 페이지 순서이며 최신순을 보장하지 않는다. 답변 전송·보상 지급 기능은 이 문의함에 추가하지 않았다.
 
-사용자가 지정한 Maker 로그인 계정을 확인한 결과 ProfileCode는 `QlJpXE`였다. `OperatorAuthorizationLogic.SupportOwnerProfileCode`로 명시한 계정의 기본 역할은 게시 환경에서 `OPERATOR_READ`, `ACCOUNT_READ`, `SUPPORT_READ`다. 이 고정 기본 역할의 변경·해제는 해당 설정 변경 후 배포가 필요하다. 2026-09-21부터 같은 제작자가 `opsrole`로 READ/SUPPORT/OPERATIONS 역할을 명시 부여·철회할 수 있다. 명부가 없거나 비활성이면 제작자는 기존 조회 역할로 돌아간다. 문의의 분류·담당·조치는 `opscase`에서 문의 ID로 연결한다([사용법](LiveOps_Console.md)). Maker 개발 권한과 게시 권한은 구분한다.
+최초 제작자 ProfileCode `QlJpXE`는 게시 환경의 `roster:v2` 운영 명부가 없을 때 한 번만 `SECURITY_ADMIN + OPERATIONS`로 자동 등록된다. 명부가 만들어진 뒤에는 소스의 ProfileCode가 권한 폴백으로 쓰이지 않으므로 명부에서 전체 해임하면 다시 권한을 얻지 않는다. 제작자는 친구의 ProfileCode에 `opsrole <ProfileCode> SECURITY_ADMIN "공동 개발 관리자 지정"`을 한 번 실행하면 된다. 첫 공동 관리자는 즉시 등록되고, 이후 보안 관리자 추가는 기존 관리자 두 명의 서로 다른 승인이 필요하다. 문의 담당자는 SUPPORT 또는 OPERATIONS로 채용하며 문의의 분류·담당·조치는 `opscase`에서 문의 ID로 연결한다([사용법](LiveOps_Console.md)). Maker 개발 권한과 게시 권한은 구분한다.
 
 ## 진단 기록
 
@@ -149,22 +149,20 @@ UI는 `tools/msw/builders/build_support_inquiry_ui.cjs`, 문구·요청 정책·
 
 ## 2026-09-21 LLM 조사 자료 내보내기
 
-PC 저장 수신기를 한 번 설치하면 Windows 로그인 시 숨김 실행된다. 이후 운영 → 문의함에서 문의를 선택하고 **통합 기록 내보내기**를 누른다. Maker와 게시 게임 모두 서버의 공식 HttpService → 로그 전용 Discord 웹훅 → PC 봇 읽기 경로를 사용한다. 자료는 `SupportExports/MAKER/` 또는 `SupportExports/PUBLISHED/` 아래 HTML 하나로 저장한다. 복사·붙여넣기와 Cloudflare는 필요 없다. 게임 UI의 전송 완료는 Discord 수신 확인이며 PC 파일 저장 확인은 도우미의 `SAVED` 출력과 파일로 구분한다.
+운영 → 문의함에서 문의를 선택하고 **통합 기록 내보내기**를 누르면 Maker와 게시 게임의 서버가 공식 HttpService → LiveOps HTTPS 수집기 경로로 전송한다. Oracle 수집기는 분석 문서와 분리된 `support.sqlite`에 원자 저장한다. `tools/msw/liveops/StartSupportExports.cmd`를 실행하면 아직 받지 않은 자료를 `SupportExports/MAKER/` 또는 `SupportExports/PUBLISHED/` 아래 원본 JSON과 HTML로 저장한다. 게임 UI의 STORED는 Oracle 로컬 커밋이며 PC 파일 저장은 다운로드 도구의 `SAVED` 출력과 파일로 구분한다.
 
 ID 입력칸을 비우면 현재 계정 DB 재조회 없이 문의 본문, 보존된 클라이언트 진단 전체, 접수 당시 서버 응답·저장 근거, 누락/출처/LLM 분석 지침을 묶는다. 요청/탐험/작업 ID 또는 구매 ID를 입력하면 기존 심화 조회 후 같은 전송 경로를 사용한다. 원문 1,200,000바이트를 넘으면 잘라 보내지 않고 내보내기를 거부한다.
 
-HTML에는 원본 JSON 전체, 문의/클라이언트/서버 자료와 분석 지침이 포함되며 외부 접속은 없다. SHA-256 CSP로 허용한 고정 내장 스크립트만 시간 필터를 실행하며 문의·로그 문자열은 일반 텍스트로 출력한다. 같은 자료는 같은 파일명으로 저장하고 변경된 자료는 별도 파일로 보존한다. 생성 보고서는 Git에서 제외한다. 이미 받은 JSON/구형 조각은 `python tools/msw/support_case_html.py <파일들>`로 수동 변환할 수도 있다. 별도 분석 패킷은 `python tools/msw/support_case_review.py <파일들> --output case-output`으로 만들며 이 출력 폴더는 비어 있어야 한다. 외부 LLM·이메일 전송은 자동 실행하지 않는다.
+HTML에는 원본 JSON 전체, 문의/클라이언트/서버 자료와 분석 지침이 포함되며 외부 접속은 없다. SHA-256 CSP로 허용한 고정 내장 스크립트만 시간 필터를 실행하며 문의·로그 문자열은 일반 텍스트로 출력한다. 같은 자료는 같은 파일명으로 저장하고 변경된 자료는 별도 파일로 보존한다. 생성 보고서는 Git에서 제외한다. 이미 받은 JSON/구형 조각은 `python tools/msw/liveops/support_case_html.py <파일들>`로 수동 변환할 수도 있다. 별도 분석 패킷은 `python tools/msw/liveops/support_case_review.py <파일들> --output case-output`으로 만들며 이 출력 폴더는 비어 있어야 한다. 외부 LLM·이메일 전송은 자동 실행하지 않는다.
 
-### PC 자동 저장 연결
+### Oracle 보관과 PC 다운로드
 
-1. [Discord Developer Portal](https://discord.com/developers/applications)에서 앱/봇을 만든다. Bot 설정의 **Message Content Intent**를 켠다.
-2. OAuth2 URL Generator에서 `bot` scope와 **View Channels / Read Message History**만 선택해 기존 알림 서버에 초대한다. 알림 채널에서 두 권한이 실제로 허용되어야 한다. 관리자·메시지 전송 권한은 필요 없다.
-3. `StartSupportExports.cmd`를 **최초 한 번만** 실행한다. 첫 실행의 숨김 입력에 **봇 토큰**을 붙여넣는다. Windows 사용자 환경변수 `DE_DISCORD_BOT_TOKEN`으로 저장한다. `DE_DISCORD_EXPORT_WEBHOOK_URL`에서 로그 웹훅/채널 ID를 자동 확인한다. 알림 웹훅은 읽지 않는다. 연결 확인 후 사용자 시작프로그램 바로가기를 설치하고 pythonw 수신기를 즉시 숨김 실행한다. 관리자 권한은 필요 없다. 토큰·웹훅은 채팅·소스에 넣지 않는다.
-4. 설치 완료 후 창을 닫아도 수신기는 백그라운드에서 계속 실행된다. 내보내기 후 `SupportExports/.receiver.log`의 `SAVED ...html`과 파일을 확인한다. 로그인 때 자동으로 SQLite 커서/조각 상태에서 이어 읽는다. 잘못 입력한 토큰은 Windows 사용자 환경변수에서 수정한다.
+1. 수집 호스트의 `DE_SUPPORT_DOWNLOAD_TOKEN`에는 ingest·분석 반출 토큰과 다른 무작위 32자 이상 값을 둔다. 지원 DB는 기본 `/var/lib/dungeon-liveops/support.sqlite`이며 서비스 계정만 읽고 쓴다.
+2. 운영자 PC의 `%LOCALAPPDATA%\DungeonExplorers\LiveOps\support-remote.json`에는 `origin`, `support_download_token`, `worldId`, `environment`를 둔다. 비밀 파일은 소스·Git·공유 폴더에 넣지 않는다.
+3. `tools/msw/liveops/StartSupportExports.cmd` 또는 호환 진입점 `tools/msw/liveops/StartSupportExports.cmd`를 실행한다. 인증된 목록에서 새 export만 받고, 파일 길이·SHA-256·JSON 스키마를 검증한 뒤 원본 JSON과 오프라인 HTML을 원자 저장한다.
+4. 커서는 `SupportExports/.oracle-fetch.json`에 저장하며 토큰은 포함하지 않는다. 파일 저장이 끝나기 전에는 커서를 전진시키지 않으므로 같은 명령으로 안전하게 재시도할 수 있다.
 
-`python -X utf8 tools/msw/support_case_receiver.py --check`는 연결 확인, `--once`는 한 차례 수집이다. 처음 실행할 때는 최근 30일 메시지를 역방향 페이지 조회하며, 이후 커서부터의 새 메시지만 처리한다. 필요하면 첫 실행에 `--lookback-hours 24`로 범위를 줄인다. 권한 때문에 Discord가 숨긴 메시지, 삭제된 메시지, 초기 범위 이전 메시지는 복구하지 못하므로 해당 문의를 다시 내보낸다. 게시 환경은 별도의 MSW 비밀 저장소에 `webhook`(알림)과 `exportWebhook`(로그) 설정이 필요하다. 코드 배포/게시와 게시 환경 실측은 별도다.
-
-전송 계약은 `DE_SUPPORT_EXPORT_V1` 메타데이터와 Base64 2,700바이트 조각이다. 서버는 운영 권한·감사 후 최대 4건을 메모리에 보관하며 같은 운영자의 진행 중 작업은 중복 생성하지 않는다. 3초당 한 조각, 조각별 최대 6회 지연 재시도/Discord retry_after, 최대 1시간·원문의 만료 시각을 적용한다. 서버 종료 시 미완료 작업은 재내보내기 대상이며 계정 세션 관리나 게임 DB 복구를 추가하지 않는다. PC는 지정 웹훅 ID·월드 ID만 받아 순서/전체 수/크기/체크섬을 검증하고 모두 모였을 때만 원자적으로 HTML을 게시한다. 수신 조각은 로컬 SQLite에 보관하며 30일 후 정리한다. HTML과 Discord 사본은 운영자가 삭제한다. Base64는 암호화가 아니며 체크섬은 서버 서명이 아니다. [Discord 공식 메시지 API](https://docs.discord.com/developers/resources/message#get-channel-messages)를 사용한다.
+게임 전송 계약은 `DE_SUPPORT_CASE_EXPORT` 한 건이며 최대 1,200,000바이트다. 서버는 운영 권한·감사 후 최대 4건을 메모리에 보관하고, 같은 운영자의 진행 중 작업을 중복 생성하지 않는다. 한 번의 HTTPS 요청이 실패하면 최대 6회 지연 재시도한다. Oracle은 export ID·범위·본문 해시가 같은 재시도를 멱등 처리하고 충돌을 거절한다. 지원 자료는 분석 `documents` 테이블과 분석 ZIP에 들어가지 않는다. 기존 Discord 수신기와 `DE_SUPPORT_EXPORT_V1` 조각 계약은 과거 메시지 복구용으로만 남는다.
 
 ### 포함되는 근거와 판단 계약
 
@@ -228,17 +226,17 @@ Discord 직접 첨부는 공식 HttpService 서명/문서와 Maker에서 시험�
 
 ### 문의 Discord 직접 전송 (2026-09-21)
 
-`SupportDiscordStorageLogic`은 문의 저장 후 MSW 서버의 공식 HttpService에서 Discord로 직접 전송한다. 로컬 수집기·Cloudflare·상시 PC 실행은 이 알림에 필요하지 않다. 웹훅은 서버 전용 GlobalDataStorage `DE_SUPPORT_DISCORD_PRIVATE_V1`의 `config`에 `{enabled:true,worldId:실제월드ID,allowMaker:false,webhook:알림채널비밀URL,exportWebhook:로그채널비밀URL}`로 등록한다. Maker와 게시 저장소는 별개이며 설정을 따로 등록한다. 코드·클라이언트·로그에 URL을 넣지 않는다.
+`SupportDiscordStorageLogic`은 문의 저장 후 MSW 서버의 공식 HttpService에서 Discord로 직접 알림을 전송한다. 로컬 수집기·상시 PC 실행은 이 알림에 필요하지 않다. 웹훅은 서버 전용 GlobalDataStorage `DE_SUPPORT_DISCORD_PRIVATE_V1`의 `config`에 `{enabled:true,worldId:실제월드ID,allowMaker:false,webhook:알림채널비밀URL}`로 등록한다. Maker와 게시 저장소는 별개이며 설정을 따로 등록한다. 코드·클라이언트·로그에 URL을 넣지 않는다.
 
 새 문의는 안내 버전 7 통합 동의를 요구하고 같은 저장본에 `discord` 상태를 PENDING으로 기록한다. 기존 버전 5·6의 미완료 알림은 계속 재시도하고, 그보다 오래된 안내의 문의는 자동 소급 전송하지 않는다. 10초 주기로 최대 한 건을 처리한다. 메모리 힌트 큐가 비면 운영자 문의함 목록 커서와 분리된 서버 자체 페이지 스캔으로 문의 저장소를 나눠 읽어, SENT/BLOCKED가 아니고 재시도 대기(`nextAttemptAtUtcMs`)에도 걸리지 않은 미발송 문의를 재시작 후 재발견한다. 한 번 전체를 순회하면 5분 뒤 다음 순회를 시작하며, 페이지 읽기 실패는 순회 완료로 처리하지 않고 다음 기회에 다시 시도한다. 비활성/미설정이면 저장된 문의는 그대로 남는다. CAS는 문의 알림에만 적용하고 계정 세션 소유권과 무관하다. PENDING/RETRY → SENDING → SENT이며 일시 실패는 60초부터 지연을 늘려 최대 6회 시도한다. 중단된 SENDING도 120초 후 재시도 대상이다. 한도 초과·확인 가능한 영구 오류는 BLOCKED로 남겨 운영자가 조사한다. 활성 월드 인스턴스가 없으면 실행도 멈추며 다음 인스턴스에서 다시 발견한다. Discord 수신 후 ACK/상태 저장 유실 시 중복 가능성은 있어 문의 번호로 대조한다.
 
-알림 채널 메시지에는 문의 번호·계정 코드·분류·본문·실행 환경만 포함하며 진단 로그는 포함하지 않는다. 통합 기록 내보내기는 로그 채널 전용 `exportWebhook`으로만 전송한다. 전체 계정 DB·서버 근거 원문·비밀 설정은 보내지 않는다. 멘션은 비활성이다. 전체 근거는 기존 운영 문의함에서 읽는다. MSW 문의는 30일 보관하며, 큰 문의의 원문은 분할 저장하고 발송 상태는 18,000바이트 이하 헤더에 보관한다. Discord 사본의 삭제는 운영자 책임이며 MSW 만료 삭제와 연동되지 않는다.
+알림 채널 메시지에는 문의 번호·계정 코드·분류·본문·실행 환경만 포함하며 진단 로그는 포함하지 않는다. 통합 기록은 Discord가 아니라 운영자 명시 내보내기로 Oracle 수집기에 보낸다. 전체 계정 DB·서버 근거 원문·비밀 설정을 Discord로 보내지 않으며 멘션은 비활성이다. 전체 근거는 기존 운영 문의함에서 읽는다. MSW 문의는 30일 보관하며, 큰 문의의 원문은 분할 저장하고 알림 발송 상태는 18,000바이트 이하 헤더에 보관한다.
 
 수신 확인에는 `wait=true`의 메시지 ID를 사용한다. 네이티브 API가 HTTP 상태/헤더를 직접 제공하지 않으므로 모든 4xx/429 구분을 보장하지 않는다. JSON 응답으로 제공된 retry_after는 반영한다. Maker의 JSONDecode가 Discord timestamp를 Date 토큰으로 거절하므로, 사용하지 않는 timestamp/edited_timestamp 값을 null로 치환해 해석한다. 실패 예외나 응답 원문은 기록하지 않는다.
 
 자료 보관·분석은 MSW 저장본을 필요할 때 기존 accounts export/scan → JSON 복사 → 로컬 HTML/CSV로 이용할 수 있다. 외부 SQLite 수집기와 accounts archive는 선택 기능으로 남으며 문의 직접 알림의 필수 구성 요소가 아니다. 거래·활동 이력을 무기한 쌓는 운영 정책은 별도 용량/보존 검토가 필요하다.
 
-게시 환경 등록용 JSON은 `powershell -File tools/msw/liveops/copy-discord-config.ps1 -WorldId <실제월드ID>`로 준비한다. 사용자 환경 변수 `DE_DISCORD_WEBHOOK_URL`(알림)과 `DE_DISCORD_EXPORT_WEBHOOK_URL`(로그)을 읽어 클립보드에만 넣고 화면·파일에는 출력하지 않는다. 공식 저장소 관리에서 **게시 환경**의 위 저장소/키에 붙여넣은 뒤 클립보드를 비운다. 기본 allowMaker는 false다. 이 스크립트는 게임 게시나 게시 저장소 변경을 자동으로 수행하지 않는다. 이미 실행 중인 인스턴스는 최대 300초의 설정 캐시 후 반영한다.
+게시 환경 알림 등록용 JSON은 `powershell -File tools/msw/liveops/copy-discord-config.ps1 -WorldId <실제월드ID>`로 준비한다. 사용자 환경 변수 `DE_DISCORD_WEBHOOK_URL`만 읽어 클립보드에 넣고 화면·파일에는 출력하지 않는다. 공식 저장소 관리에서 게시 환경의 위 저장소/키에 붙여넣은 뒤 클립보드를 비운다. 통합 기록은 별도 `exportWebhook` 없이 기존 `DE_LIVEOPS_TRANSPORT_PRIVATE_V1/config`을 사용한다. 이미 실행 중인 인스턴스는 최대 300초의 설정 캐시 후 반영한다.
 
 2026-09-21 검증: 호스트 회귀 41건 통과(직접 알림 9, 문의 21, 조사 근거 11), Maker 빌드 Error 0. 실제 MSW Maker HTTP → Discord 응답의 메시지 ID 및 문의 저장본 `attached=true, discord.state=SENT`를 확인했다. Navigate로 연 문의 화면에서 Discord 안내와 초기 동의 해제를 확인했다. Maker 비밀 설정은 등록했고, 게시 저장소 설정·게시 환경 수신은 아직 수행하지 않았다. 저장된 게임 근거를 전부 해석하는 기존 참조 포함 조사 경로의 성능을 이번 무참조 신고 시험으로 보장하지 않는다.
 
@@ -255,7 +253,7 @@ Discord 직접 첨부는 공식 HttpService 서명/문서와 Maker에서 시험�
 - DB 크레딧은 실제 로그 크기에 따라 증가하며 큰 문의 원자 저장은 일반 Batch의 2배 비용이다. 행동마다 저장하지 않고 문의 접수 시에만 전체를 저장한다.
 
 
-### 로그/알림 채널 분리 검증 (2026-09-21)
+### 과거 로그/알림 채널 분리 검증 (2026-09-21, 신규 내보내기에는 미사용)
 
 `Configuration()`은 알림 웹훅, `ExportConfiguration()`은 로그 웹훅만 반환한다. 로그 설정이 없거나 잘못되면 `DISCORD_NOT_CONFIGURED`이며 알림 채널로 내보내지 않는다. 전송 중 로그 웹훅이 바뀌면 기존 조각과 섞이지 않도록 실패 처리하고 다시 내보낸다. 수신기의 선택적 ID 설정도 `DE_DISCORD_EXPORT_WEBHOOK_ID`·`DE_DISCORD_EXPORT_CHANNEL_ID`로 분리했다.
 
@@ -271,3 +269,25 @@ Discord 직접 첨부는 공식 HttpService 서명/문서와 Maker에서 시험�
 심화 조회 모드도 `inquiry.incidentTime`을 포함하되 기존대로 문의 본문·계정 코드는 제외한다. 기본 SUBMISSION 모드는 본문도 포함한다. 기존 저장본의 발생 시점은 미기재로 처리하며 자동 추정하지 않는다. 이전에 저장한 HTML은 그대로 남으며 새로 내보내면 새 필터가 포함된다.
 
 2026-09-21 발생 시점 검증: Maker `OPEN_SUPPORT` → “약 5분 전” 입력 → 실제 SUBMIT → `OPEN_SUPPORT_INBOX` 선택 → CASE 내보내기를 실행했다. 입력칸 80자 제한, 안내/개인정보 문구의 선호 높이가 각 표시 영역 이내임을 확인했다. 서버 저장본·문의 상세·실제 Discord 알림 메시지·자동 생성 HTML에서 입력값을 확인했고, 접수 성공 후 입력칸 초기화도 확인했다. 내보내기 2조각 모두 SENT 및 PC HTML 생성 완료. 실제 Chromium에서 구간/전체 JSON 다운로드와 원본 일치를 확인하고, 별도 500+128행 합성 HTML에서 3~7분 구간 305행(경계·겹침 포함)을 확인했다. 로컬 Python 회귀 62개와 Node 시간 필터 검사 통과, 브라우저 오류 0, Maker 빌드 Error 0·이번 실행 구간 런타임 Error 0. 합성 MSW 문의를 삭제하고 Maker를 종료했다. 게시 게임 실측은 수행하지 않았다. 관련 기획·DB·UI·기술·아키텍처·상태 문서와 카탈로그 편집 안내도 갱신했다.
+
+## 2026-09-22 Oracle 문의 보관 전환
+
+문의 알림의 `SupportDiscordStorageLogic`·저장 재시도는 유지하고, 통합 기록의 기본 `delivery`를 `ORACLE`로 변경했다. 기존 클라이언트의 `DISCORD` 값도 호환 입력으로만 받아 같은 Oracle 경로로 보낸다. `SupportCaseDiscordStorageLogic` 이름은 기존 codeblock 참조 때문에 유지하지만 Discord 전송 메서드는 사용하지 않는다. 원문은 Base64 전송 봉투로 2.1MB HTTP 상한 안에 유지하고, 수집기는 디코딩한 정확한 바이트 길이·체크섬·JSON 스키마를 검사한다.
+
+운영 Oracle VM에 새 수집기를 배포하고 `DE_SUPPORT_DOWNLOAD_TOKEN`을 ingest·분석 반출 토큰과 분리해 등록했다. 실제 TLS 원점과 loopback 수집기에서 합성 문의의 ingest → `support.sqlite` 커밋 → 인증 목록 → 파일 다운로드 → SHA-256 대조를 확인하고 합성 행만 삭제했다. `PRAGMA quick_check=ok`, 서비스·백업 타이머 active, `liveops.sqlite`와 `support.sqlite`의 일일 온라인 백업 생성을 확인했다. PC의 `support-remote.json`은 사용자 LocalAppData에만 저장했고 `tools/msw/liveops/StartSupportExports.cmd`의 빈 증분 다운로드도 성공했다. 구 Discord 수신기의 Windows 자동 실행과 현재 프로세스는 해제했으며 과거 복구용 코드·자격 증명·기존 보고서는 삭제하지 않았다.
+
+호스트 검증은 지원 수집/다운로드, 알림, 문의 원문·HTML·시간 필터, 증거 수집, LiveOps 분석 핵심을 포함해 모두 통과했다. 최종 Maker refresh·빌드·실제 `OPEN_SUPPORT_INBOX` 내보내기는 이 세션에 Maker MCP 도구가 없어 수행하지 않았으며, 로컬 회귀나 Oracle 합성 전송을 그 실측으로 대체하지 않는다. 게시 환경은 출시 시 별도 LiveOps 비밀 설정과 게시 빌드 실측이 필요하다.
+
+## 선택 문의 브라우저 다운로드 (2026-09-29 구현)
+
+문의 선택 → **이 문의 로그 다운로드** → 주소 복사 → 일반 브라우저에서 HTML/JSON 저장. 프로젝트 폴더·Python·CMD·장기 토큰 설정 없이 다른 PC에서도 같은 절차를 사용한다. 해당 export 한 건만 허용하는 링크이며 발급 후 5분 만료된다. 링크 소지자는 자료를 받을 수 있으므로 공유하지 않는다. 만료 시 게임에서 다시 요청한다. 브라우저 자동 실행은 하지 않는다.
+
+SupportCaseDiscordStorageLogic은 보관 ACK 후 /support/exports/link를 호출하고 HTTP 대기마다 운영 권한·작업 만료를 재확인한다. 링크 재시도는 보관을 반복하지 않는다. SupportInquiryUILogic.ShowCaseExport는 완료 시 복사 입력칸에 주소만 표시한다. STORED는 보관 및 링크 준비 완료이지 PC 저장 완료가 아니다. PC 저장은 브라우저에서 확인한다.
+
+tools/msw/liveops/StartSupportExports.cmd는 이미 내보낸 자료의 일괄 보관용 선택 도구다. 예전 Discord 자동 수신·설치 절은 과거 복구 경로이며 신규 다운로드에는 필요하지 않다. 배포 파일·프록시 경로는 tools/msw/liveops/README.md의 선택 문의 다운로드 절을 따른다.
+
+로컬 HTTP 회귀에서 선택 문의 JSON/HTML, 잘못된 문의·월드·환경, 만료·변조·키 교체 거절을 검사했다. mLua 호스트 회귀는 권한 회수·전송 재시도·문의 바인딩·주소만 표시하는 UI를 검사한다. 새 코드의 Maker 전체 실행은 아직 확인하지 않았다. 별도 병합 충돌이 남아 있어 전체 새로고침 검증은 충돌 해소 후 수행해야 한다.
+
+2026-09-29 운영 서버 배포: `/opt/dungeon-liveops`에 collector.py·support_download.py·support_case_html.py·support_case_review.py·support_case_timeline.js를 함께 배포했다. 최초 시도에서 HTML 도구의 개발 폴더 깊이 가정을 발견하여 자동 복구 후 수정·재배포했다. 얕은 서버 경로 import 회귀를 추가했으며 브라우저 다운로드 회귀 5개가 통과했다. 배포 전 코드와 두 SQLite의 온라인 백업은 `/var/backups/dungeon-liveops/support-download-20260929-102330`에 보관한다. secrets.env 내용은 출력하지 않고 변경되지 않았음을 대조했다. 기존 SQLite 파일은 교체·삭제하지 않았으며 수집기 초기화가 지원 저장소 식별자 메타데이터만 추가한다.
+
+실제 HTTPS 원점에서 합성 문의의 ingest → 링크 발급 → 원본 JSON 바이트 일치·HTML 생성, 무인증 발급·다른 문의 접근·변조 링크 거절을 확인했다. 검증용 export 행만 삭제했으며 support.sqlite quick_check=ok, dungeon-liveops.service active를 확인했다. Discord 알림은 보내지 않았다. 이 결과는 서버 다운로드 경로 검증이며 게임 게시나 새 게임 UI의 Maker 실측을 대신하지 않는다.

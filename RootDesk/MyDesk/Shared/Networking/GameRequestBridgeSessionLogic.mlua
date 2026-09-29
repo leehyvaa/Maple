@@ -1,6 +1,14 @@
 @Logic
 script GameRequestBridgeSessionLogic extends Logic
 
+	property table OperationsPolicy = nil
+
+	method table GetOperationsPolicy()
+		-- Cache validated public operational values without storage calls.
+		if self.OperationsPolicy == nil then self.OperationsPolicy = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.OperationsPolicy
+	end
+
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Confirms that session-scoped bridge routing is registered before RPC handling begins.
@@ -63,7 +71,29 @@ script GameRequestBridgeSessionLogic extends Logic
 			if _GameRequestBridgeSupportLogic:AuthorizeRead(bridge, callerUserId, _UtilLogic:NewGuid()) ~= "OK" then return end
 			local manager = bridge.Entity:GetComponent("script.PlayerDBManagerComponent")
 			if manager == nil or not manager.LoadSucceeded or not manager.RequestReady then return end
-			_TestingFixtureRunnerLogic:ScheduleStartupSmokeAfterLoad()
+				_GameRequestBridgeMakerTestingSupportLogic:ScheduleStartupSmokeAfterLoad()
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestCalculateMiniGameTest(GameRequestBridgeComponent bridge, integer requestId, string kind, integer primary, integer sense, string grade, string theme)
+		-- Maker-only preview still uses the production ownership, envelope, queue and rate-limit boundary.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridge, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ requestId, kind, primary, sense, grade, theme }) then return end
+		if not _CoreSchemaLogic:IsRequestInteger(requestId) or not _CoreSchemaLogic:IsRequestInteger(primary)
+			or not _CoreSchemaLogic:IsRequestInteger(sense) then return end
+			local callerUserId = senderUserId
+			_GameRequestBridgeSupportLogic:RunRequest(bridge, callerUserId, "RequestCalculateMiniGameTest", function()
+				local authRequestId = "minigame-test-" .. tostring(requestId)
+				if _GameRequestBridgeSupportLogic:AuthorizeRead(bridge, callerUserId, authRequestId) ~= "OK" then return end
+				if Environment:IsPublishedPlay() or not _OperatorBridgeAuthorizationValidatorLogic:HasCapability(callerUserId, "FEATURE_ADMIN") then return end
+			if requestId < 1 or requestId > 2147483647 or primary < 1 or primary > 9999 or sense < 1 or sense > 9999 then return end
+			if kind ~= "MINING" and kind ~= "LOCKPICK" and kind ~= "SPIKE_PATH" and kind ~= "ARROW_DODGE" then return end
+			if grade ~= "LOWER" and grade ~= "MIDDLE" and grade ~= "UPPER" and grade ~= "HIGHEST" then return end
+			if theme ~= "FOREST" and theme ~= "RUINS" then return end
+				local payloadJson = _GameRequestBridgeMakerTestingSupportLogic:BuildMiniGameTestPreview(kind, primary, sense, grade, theme)
+			if payloadJson == "" then return end
+			bridge:SendMiniGameTestPreview(requestId, payloadJson, callerUserId)
 		end)
 	end
 
@@ -83,10 +113,26 @@ script GameRequestBridgeSessionLogic extends Logic
 				return
 			end
 			if not dispatch and scope ~= "RESOURCE_HUD" and scope ~= "ENGRAVING" then return end
-			local json = dispatch and _PlayerClientSnapshotProjectorLogic:BuildDispatchDataJson(bridge.Entity, scope == "DISPATCH_MEMBERS")
-				or _PlayerClientSnapshotProjectorLogic:BuildScreenDataJson(bridge.Entity, scope)
+			local json = dispatch and _PlayerClientSnapshotBridgeSupportLogic:BuildDispatchDataJson(bridge.Entity, scope == "DISPATCH_MEMBERS")
+				or _PlayerClientSnapshotBridgeSupportLogic:BuildScreenDataJson(bridge.Entity, scope)
 			bridge:SendTrackedResult(operation, json ~= "", json ~= "" and "OK" or "DATA_NOT_READY",
 				"", json, 0, requestId, userId)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestPurchaseEnergy(GameRequestBridgeComponent bridge, integer bundles, string clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _CoreSchemaLogic:IsRequestInteger(bundles) then return end
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridge, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(bridge, callerUserId, "RequestPurchaseEnergy", function()
+			-- Buys energy bundles with dimension crystals up to the account hold limit.
+			_GameRequestBridgeSupportLogic:DispatchJsonMutation(bridge, "PurchaseEnergy", callerUserId, clientActionId,
+				function()
+					return _EnergyPurchaseApplicationLogic:PurchaseEnergy(bridge.Entity, bundles, clientActionId)
+				end)
 		end)
 	end
 
@@ -98,7 +144,7 @@ script GameRequestBridgeSessionLogic extends Logic
 		bridge._T.dispatchCache = bridge._T.dispatchCache or {}
 		bridge._T.dispatchPending = bridge._T.dispatchPending or {}
 		local entry = bridge._T.dispatchCache[scope]
-		if entry ~= nil and now - entry.started < 5 and entry.stamp ~= ""
+		if entry ~= nil and now - entry.started < self:GetOperationsPolicy().REQUEST_DISPATCH_CACHE_SECONDS and entry.stamp ~= ""
 			and entry.stamp == bridge._T.entryDomainStamp then
 			log("DE-OPT DISPATCH_CACHE_HIT scope=" .. scope)
 			local previousStamp = bridge._T.responseDomainStamp
@@ -109,9 +155,9 @@ script GameRequestBridgeSessionLogic extends Logic
 			return
 		end
 		for key, pending in pairs(bridge._T.dispatchPending) do
-			if now - pending.started >= 5 and #pending.waiters == 0 then
+			if now - pending.started >= self:GetOperationsPolicy().REQUEST_DISPATCH_CACHE_SECONDS and #pending.waiters == 0 then
 				bridge._T.dispatchPending[key] = nil
-			elseif now - pending.started < 5 and pending.scope == scope
+			elseif now - pending.started < self:GetOperationsPolicy().REQUEST_DISPATCH_CACHE_SECONDS and pending.scope == scope
 				and pending.epoch == (bridge._T.entryCacheEpoch or 0) then
 				table.insert(pending.waiters, requestId)
 				log("DE-OPT DISPATCH_READ_JOIN scope=" .. scope)
@@ -122,33 +168,6 @@ script GameRequestBridgeSessionLogic extends Logic
 			epoch = bridge._T.entryCacheEpoch or 0, waiters = {} }
 		log("DE-OPT DISPATCH_CACHE_MISS scope=" .. scope)
 		self:RequestScreenData(bridge, scope, requestId)
-	end
-
-	@ExecSpace("ClientOnly")
-	method table ObserveDispatchResult(GameRequestBridgeComponent bridge, string operation, boolean ok,
-		string payloadJson, integer version, string requestId, string domainStamp)
-		-- Version metadata invalidates cached projections even for nominal reads with side effects.
-		if domainStamp == "" or bridge._T.entryDomainStamp ~= domainStamp then
-			bridge._T.dispatchCache = {}
-			if (bridge._T.entryDomainStamp or "") ~= "" then
-				-- A read started before an observed dependency change cannot seed a reusable cache.
-				bridge._T.entryCacheEpoch = (bridge._T.entryCacheEpoch or 0) + 1
-			end
-		end
-		bridge._T.entryDomainStamp = domainStamp
-		if operation ~= "GetDispatchData" then return {} end
-		local pending = (bridge._T.dispatchPending or {})[requestId]
-		if pending == nil then return {} end
-		bridge._T.dispatchPending[requestId] = nil
-		if ok and payloadJson ~= "" and domainStamp ~= ""
-			and pending.epoch == (bridge._T.entryCacheEpoch or 0)
-			and _UtilLogic.ElapsedSeconds - pending.started < 5 then
-			bridge._T.dispatchCache = bridge._T.dispatchCache or {}
-			bridge._T.dispatchCache[pending.scope] = { json = payloadJson, version = version,
-				stamp = domainStamp, started = pending.started }
-			log("DE-OPT DISPATCH_CACHE_STORE scope=" .. pending.scope)
-		end
-		return pending.waiters
 	end
 
 end

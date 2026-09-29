@@ -338,7 +338,8 @@ script EndgameApplicationLogic extends Logic
 			return { ok = false, code = "ALLIANCE_REWARD_DOMAIN_MISSING", retryable = true }
 		end
 		local rewardOperationId = "alliance-war:" .. allianceId .. ":" .. warId
-		local grant = resources:AddWalletOnce(rewardOperationId, { expedition_token = result.reward or 1 })
+		-- The personal war reward is gold; expedition tokens come only from the daily reward and operator mail.
+		local grant = resources:AddGoldOnce(rewardOperationId, result.reward or 1)
 		if not grant.ok then
 			result.ok = false
 			result.code = grant.code or "ALLIANCE_REWARD_FAILED"

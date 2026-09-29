@@ -1,0 +1,240 @@
+@Logic
+script LeagueApplicationSupportLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table Failure(string code)
+		return { ok = false, code = code, payloadJson = "", version = 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveDomains(Entity owner)
+		local league = owner:GetComponent("script.PlayerLeagueComponent")
+		local core = owner:GetComponent("script.PlayerCoreDataComponent")
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local squads = owner:GetComponent("script.SquadDataComponent")
+		local pendingJobs = owner:GetComponent("script.PendingJobComponent")
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		local runState = owner:GetComponent("script.PlayerRunStateComponent")
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		if league == nil or core == nil or characters == nil or squads == nil or pendingJobs == nil
+			or inventory == nil or runState == nil or resources == nil then
+			return nil
+		end
+		return { league = league, core = core, characters = characters, squads = squads,
+			pendingJobs = pendingJobs, inventory = inventory, runState = runState,
+			resources = resources }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveProfile(table domains)
+		return _ExpeditionProfileDomainLogic:ResolveDisplay(domains.core:GetExpeditionProfile())
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveProgressMode(table pendingMatch)
+		local mode = pendingMatch ~= nil and tostring(pendingMatch.progressMode or "") or ""
+		return mode == "AUTO" and "AUTO" or "MANUAL"
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveSettlementTarget(Entity owner, string expectedMode)
+		local domains = self:ResolveDomains(owner)
+		if domains == nil then
+			return { ok = false, answer = self:Failure("LEAGUE_DOMAIN_MISSING") }
+		end
+		local data = domains.league:GetData()
+		if data == nil or data.pendingMatch == nil or data.pendingMatch.active ~= true then
+			return { ok = false, answer = { ok = true, code = "LEAGUE_NO_PENDING_MATCH" } }
+		end
+		local progressMode = self:ResolveProgressMode(data.pendingMatch)
+		if progressMode ~= expectedMode then
+			log("DE-LEAGUE SETTLE_MODE_MISMATCH pending=" .. progressMode
+				.. " settling=" .. tostring(expectedMode))
+			return { ok = false, answer = { ok = true, code = "LEAGUE_MATCH_MODE_MISMATCH" } }
+		end
+		return { ok = true, domains = domains, data = data }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyMatchSettlement(table domains, table data, string runId, table summary,
+			string clientActionId)
+		local pending = data.pendingMatch
+		local scoreBreakdown = _LeagueMatchDomainLogic:BuildPerformanceScoreBreakdown(summary)
+		local score = scoreBreakdown.total
+		local season = data.season
+		local applied = nil
+		if pending.phase == "PLAYOFF" then
+			applied = _LeagueSeasonDomainLogic:ApplyPlayoffMatch(season, score)
+		else
+			applied = _LeagueSeasonDomainLogic:ApplyRegularRound(season, score)
+		end
+		if not applied.ok then
+			domains.league:SetPendingMatch(data, nil)
+			domains.league:Store(data)
+			return self:Failure(applied.code)
+		end
+		domains.league:SetPendingMatch(data, nil)
+		local completion = _LeaguePromotionDomainLogic:ResolveCompletionIfDue(season)
+		if not completion.ok then
+			domains.league:Store(data)
+			return self:Failure(completion.code)
+		end
+		-- The regular-season rank reward belongs to the regular rounds, so it is queued the moment they end --
+		-- in this same League write -- even when a playoff follows. The settlement ACK pays it.
+		if pending.phase ~= "PLAYOFF" and season.phase ~= "REGULAR" then
+			_LeagueSeasonRewardDomainLogic:EnqueueRegularSeasonReward(data, season)
+		end
+		data.lastSettledRunId = runId or ""
+		data.lastSettledActionId = clientActionId or ""
+		local settlementId = "S" .. tostring(season.seasonIndex or 1) .. ":" .. tostring(pending.phase or "REGULAR")
+			.. ":R" .. tostring(applied.roundIndex or 1)
+		-- A played match earns one chest pick; the contents are fixed now and stored with the settlement.
+		-- An abandoned entry (forfeit) scores zero and earns no chest, so leaving cannot farm rewards.
+		local forfeited = string.sub(tostring(runId or ""), 1, 8) == "forfeit:"
+		local rewardChest = nil
+		if not forfeited then
+			rewardChest = _LeagueRewardChestDomainLogic:Roll()
+		end
+		local settlement = {
+			active = true,
+			schemaVersion = 1,
+			settlementId = settlementId,
+			seasonIndex = season.seasonIndex or 1,
+			tierId = season.tierId or "",
+			phase = pending.phase or "REGULAR",
+			roundIndex = applied.roundIndex or 1,
+			playerTeamIndex = season.playerTeamIndex or 1,
+			playerEntries = applied.playerEntries or {},
+			otherEntries = applied.otherEntries or {},
+			beforeStandings = applied.beforeStandings or {},
+			afterStandings = applied.afterStandings or {},
+			postSettlementPhase = season.phase or "REGULAR",
+			regularFinalRank = season.finalRank or 0,
+			playerScoreBreakdown = scoreBreakdown,
+			rewardChest = rewardChest,
+			outcome = season.outcome ~= nil and {
+				classification = season.outcome.classification or "STAYED",
+				rank = season.outcome.rank or 0,
+				playoffRank = season.outcome.playoffRank or 0,
+				nextTierId = season.outcome.nextTierId or ""
+			} or nil
+		}
+		domains.league:SetPendingSettlement(data, settlement)
+		domains.league:Store(data)
+		local view = _LeagueProjectionSupportLogic:BuildLeagueView(data, _UtcSchedulePolicyLogic:NowUtcMs(), self:ResolveProfile(domains))
+		log("DE-LEAGUE MATCH_SETTLED run=" .. tostring(runId)
+			.. " mode=" .. self:ResolveProgressMode(pending)
+			.. " phase=" .. tostring(pending.phase) .. " score=" .. tostring(score)
+			.. " placement=" .. tostring(season.lastMatch ~= nil and season.lastMatch.placement or 0)
+			.. " settlementId=" .. tostring(settlementId)
+			.. " rewardChests=" .. tostring(rewardChest ~= nil and #rewardChest.slots or 0))
+		return { ok = true, code = "OK", league = view }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SettleMatch(Entity owner, string runId, table claimResult, string clientActionId)
+		-- The terminal command settles first; a later explicit claim of the same run is an idempotent view read.
+		local settledDomains = self:ResolveDomains(owner)
+		local settledData = settledDomains ~= nil and settledDomains.league:GetData() or nil
+		if settledData ~= nil and (settledData.pendingMatch == nil or settledData.pendingMatch.active ~= true)
+			and runId ~= nil and runId ~= "" and tostring(settledData.lastSettledRunId or "") == runId
+			and settledDomains.league:HasPendingSettlement(settledData) then
+			return { ok = true, code = "OK", duplicate = true,
+				league = _LeagueProjectionSupportLogic:BuildLeagueView(settledData, _UtcSchedulePolicyLogic:NowUtcMs(),
+					self:ResolveProfile(settledDomains)) }
+		end
+		local target = self:ResolveSettlementTarget(owner, "MANUAL")
+		if not target.ok then
+			return target.answer
+		end
+		local pending = target.data.pendingMatch
+		local runState = target.domains.runState
+		local runData = runState:GetData()
+		if runState:IsEphemeralHeader(runData) and runData.run.runId == runId then
+			-- The persisted header omits settlement cargo; the claimed runtime keeps it for this session.
+			runData = runState:GetAuthoritativeRunData(runId)
+		end
+		local run = runData ~= nil and runData.run or nil
+		local membersMatch = pending ~= nil and type(pending.memberIds) == "table"
+			and run ~= nil and type(run.memberIds) == "table" and #pending.memberIds == #run.memberIds
+		if membersMatch then
+			for index, memberId in ipairs(pending.memberIds) do
+				if run.memberIds[index] ~= memberId then
+					membersMatch = false
+					break
+				end
+			end
+		end
+		local expectedStartActionId = pending ~= nil and tostring(pending.clientActionId or "") .. "-run" or ""
+		local matches = runId ~= nil and runId ~= "" and runData ~= nil and run ~= nil
+			and runData.state == "CLAIMED" and run.state == "CLAIMED" and tostring(run.runId or "") == runId
+			and type(run.settlement) == "table" and run.settlement.state == "COMPLETE"
+			and type(run.settlement.cargo) == "table"
+			and tostring(run.squadId or "") == tostring(pending.squadId or "")
+			and tostring(run.dungeonId or "") == tostring(pending.dungeonId or "")
+			and expectedStartActionId ~= "-run" and tostring(run.startActionId or "") == expectedStartActionId
+			and membersMatch
+		if not matches then
+			log_warning("DE-LEAGUE SETTLE_RUN_MISMATCH run=" .. tostring(runId)
+				.. " actual=" .. tostring(run ~= nil and run.runId or "nil"))
+			return self:Failure("LEAGUE_MATCH_RUN_MISMATCH")
+		end
+		return self:ApplyMatchSettlement(target.domains, target.data, runId,
+			_LeagueProjectionSupportLogic:BuildRunSummary({
+				run = target.domains.runState:BuildClientRun(run), cargo = run.settlement.cargo }), clientActionId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ForfeitMatch(Entity owner, string reason)
+		-- An entry whose RAM run was lost (disconnect/abandon) scores zero; the spent pass is not refunded,
+		-- so leaving cannot reroll a bad round.
+		local domains = self:ResolveDomains(owner)
+		if domains == nil then return self:Failure("LEAGUE_DOMAIN_MISSING") end
+		local data = domains.league:GetData()
+		if data == nil then return self:Failure("LEAGUE_PAYLOAD_INVALID") end
+		if data.pendingMatch == nil or data.pendingMatch.active ~= true then
+			return { ok = true, code = "LEAGUE_NO_PENDING_MATCH" }
+		end
+		local forfeitId = "forfeit:" .. tostring(data.pendingMatch.clientActionId or "")
+		log_warning("DE-LEAGUE MATCH_FORFEIT reason=" .. tostring(reason) .. " entry=" .. forfeitId)
+		return self:ApplyMatchSettlement(domains, data, forfeitId,
+			_LeagueProjectionSupportLogic:BuildRunSummary(nil), forfeitId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PreserveClaimedRunBeforeDispatch(Entity owner)
+		local runState = owner:GetComponent("script.PlayerRunStateComponent")
+		local runData = runState ~= nil and runState:GetData() or nil
+		local run = runData ~= nil and runData.run or nil
+		if runData == nil or runData.state ~= "CLAIMED" or type(run) ~= "table" then
+			return { ok = true, code = "OK" }
+		end
+		local league = owner:GetComponent("script.PlayerLeagueComponent")
+		if league == nil then return self:Failure("LEAGUE_DOMAIN_MISSING") end
+		local data = league:GetData()
+		if data == nil then return self:Failure("LEAGUE_PAYLOAD_INVALID") end
+		local pending = data.pendingMatch
+		if pending ~= nil and pending.active == true and self:ResolveProgressMode(pending) == "MANUAL"
+			and tostring(run.startActionId or "") == tostring(pending.clientActionId or "") .. "-run" then
+			local recovered = self:SettleMatch(owner, run.runId, {}, runData.lastActionId or "")
+			if not recovered.ok then
+				-- The claimed runtime is gone (new session); the entry counts as a scoreless match.
+				recovered = self:ForfeitMatch(owner, "CLAIMED_RUNTIME_LOST")
+				if not recovered.ok then return recovered end
+			end
+			data = league:GetData()
+		end
+		if tostring(data.lastSettledRunId or "") ~= tostring(run.runId or "")
+			or not league:HasPendingSettlement(data) then
+			return { ok = true, code = "OK" }
+		end
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		if manager == nil or not manager:SaveDomainsAtomicAndWait(
+			{ _PersistenceDomainRegistryLogic.LeagueKey }, "LEAGUE_BEFORE_MANUAL_DISPATCH") then
+			return self:Failure("SAVE_FAILED")
+		end
+		log("DE-LEAGUE CLAIMED_RUN_PRESERVED run=" .. tostring(run.runId))
+		return { ok = true, code = "OK" }
+	end
+
+end

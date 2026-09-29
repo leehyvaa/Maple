@@ -89,7 +89,8 @@ script MailboxUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table BuildAttachmentRows(any mail)
+	method table BuildAttachmentRows(table mail)
+		-- Read the validated mailbox DTO; keep nil and legacy attachment compatibility.
 		local rows = {}
 		if mail == nil or mail.attachmentJson == nil or mail.attachmentJson == "" then return rows end
 		local ok, attachment = pcall(function() return _HttpService:JSONDecode(mail.attachmentJson) end)

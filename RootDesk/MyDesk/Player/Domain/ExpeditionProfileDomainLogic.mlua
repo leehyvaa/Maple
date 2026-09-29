@@ -8,9 +8,19 @@ script ExpeditionProfileDomainLogic extends Logic
 
 	-- Mirrors the character base-name bounds so a player cannot make an expedition name that
 	-- would have been rejected as a member name.
-	property integer NameMinLength = 2
+	property table NameBounds = nil
 
-	property integer NameMaxLength = 12
+	@ExecSpace("ServerOnly")
+	method table GetNameBounds()
+		-- Character and expedition display names share the authored name policy.
+		if self.NameBounds == nil then
+			local minimum = _CharacterGenerationCatalogLogic:GetRuleInteger("BASE_NAME_MIN_LENGTH", 0)
+			local maximum = _CharacterGenerationCatalogLogic:GetRuleInteger("BASE_NAME_MAX_LENGTH", 0)
+			if minimum < 1 or maximum < minimum then error("DE-DATA NAME_RULE_UNAVAILABLE") end
+			self.NameBounds = {minimum = minimum, maximum = maximum}
+		end
+		return self.NameBounds
+	end
 
 	@ExecSpace("ServerOnly")
 	method integer Utf8Length(string value)
@@ -50,7 +60,7 @@ script ExpeditionProfileDomainLogic extends Logic
 		-- token list so the project keeps exactly one blocked-word source.
 		local normalized = self:NormalizeName(expeditionName)
 		local length = self:Utf8Length(normalized)
-		if length < self.NameMinLength or length > self.NameMaxLength then
+		if length < self:GetNameBounds().minimum or length > self:GetNameBounds().maximum then
 			return "EXPEDITION_NAME_LENGTH_INVALID"
 		end
 		if string.find(normalized, "[<>%c]") ~= nil then

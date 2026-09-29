@@ -11,12 +11,15 @@ from mlua_test_harness import create_harness
 class BasicProjectileRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
-        self.h.load_class('PlacementCombatPresenterLogic', {
+        self.h.load_class('PlacementCombatPresenterLogic', {'BuildPresenterContext'})
+        self.h.load_class('PlacementCombatEffectsPresenterLogic', {'GetContext',
             'QueueImpact', 'DrainImpacts', 'UpdateImpacts', 'CompleteBasicFlight'})
         self.lua = self.h.lua
         self.lua.execute('''
-            p=_PlacementCombatPresenterLogic
+            p=_PlacementCombatEffectsPresenterLogic
             p.ImpactJobs={}; p.ImpactQueues={}; p.ImpactEffects={}
+            p.BasicProjectileMinSeconds=.25; p.Generation=0
+            p.InstalledContexts={default=_PlacementCombatPresenterLogic.BuildPresenterContext(p)}
             p.Units={a={hp=100},b={hp=100}}; applied={}; effects=0
             function p:CreateImpactEffect(t,r,l) effects=effects+1 end
             function p:ApplyCue(f,c)
@@ -129,7 +132,8 @@ class BasicProjectileRegression(unittest.TestCase):
 class BasicMotionReleaseRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
-        self.h.load_class('PlacementCombatPresenterLogic', {
+        self.h.load_class('PlacementCombatPresenterLogic', {'BuildPresenterContext'})
+        self.h.load_class('PlacementCombatEffectsPresenterLogic', {'GetContext',
             'BeginBasicImpact', 'StartBasicFlight', 'ReleaseBasicMotion', 'BasicAttackVisual',
             'RequestMotion', 'UpdateMotion', 'ObserveMotion', 'CompleteBasicFlight',
             'QueueImpact', 'DrainImpacts', 'UpdateImpacts'})
@@ -145,10 +149,12 @@ class BasicMotionReleaseRegression(unittest.TestCase):
             _EntityService={Destroy=function(self,e) e.destroyed=true end}
             _PlacementCombatGridLogic={Cell=function() return {x=200,y=0} end}
             body={ConnectEvent=function(self,event,fn) self.callback=fn; return fn end}
-            _AvatarMotionPresenterLogic={PlayCustomAction=function()
+            _AvatarMotionPresenterLogic={PlayBasicAttack=function()
                 body.callback({PlayType='once'})
             end}
-            p=_PlacementCombatPresenterLogic; p.ImpactJobs={}; p.ImpactQueues={}; p.ImpactEffects={}
+            p=_PlacementCombatEffectsPresenterLogic; p.ImpactJobs={}; p.ImpactQueues={}; p.ImpactEffects={}
+            p.BasicProjectileMinSeconds=.25; p.Generation=0
+            p.InstalledContexts={default=_PlacementCombatPresenterLogic.BuildPresenterContext(p)}
             local function actor()
                 return {UITransformComponent={anchoredPosition=Vector2(0,0),RectSize=Vector2(100,100)},
                     AvatarGUIRendererComponent={GetBodyEntity=function() return body end}}
@@ -241,9 +247,11 @@ class BasicServerMetadataRegression(unittest.TestCase):
     def test_derived_skill_effect_does_not_inherit_basic_presentation(self):
         h = create_harness()
         h.load_class('HeadlessCombatEffectLogic', {'ApplyDamageKindEffect'})
+        h.load_class('HeadlessCombatHitPipelineLogic')
         h.lua.execute('''
             local p=_HeadlessCombatEffectLogic
-            p.ResolveDamageKindModifiers=function() return {hit=false} end
+            _HeadlessCombatDamageResolutionLogic={ResolveDamageKindModifiers=function() return {hit=false} end}
+            _MonsterSkillV2PassiveLogic={ModifyEffect=function(self,source,effect) return effect end,Miss=function() end}
             _HeadlessCombatResultLogic={PushCue=function(s,c,q) table.insert(c,q) end}
             local cues={}
             p:ApplyDamageKindEffect({id='s'},{id='t'},

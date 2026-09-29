@@ -1,13 +1,24 @@
 @Component
 script PlayerLeagueComponent extends Component
 
+	property integer TuningValue = 0
+
+	@ExecSpace("ServerOnly")
+	method integer GetTuningValue()
+		-- Cache the validated league rule; unavailable data cannot turn a bound into zero.
+		if self.TuningValue < 1 then
+			self.TuningValue = _LeagueCatalogLogic:GetRuleInteger("SEASON_HISTORY_RETAINED")
+			if self.TuningValue < 1 then error("DE-DATA LEAGUE_RULE_UNAVAILABLE") end
+		end
+		return self.TuningValue
+	end
+
 	property string PayloadJson = ""
 
 	property string CachedJson = ""
 
 	property any CachedData = nil
 
-	property integer SeasonHistoryLimit = 6
 
 	@ExecSpace("ServerOnly")
 	method void Hydrate(string payloadJson)
@@ -106,10 +117,7 @@ script PlayerLeagueComponent extends Component
 		self:RestorePayload(_HttpService:JSONEncode(safe))
 		self.CachedJson = ""
 		self.CachedData = nil
-		local save = self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent")
-		if save ~= nil then
-			save:MarkDomainDirty(_PersistenceDomainRegistryLogic.LeagueKey)
-		end
+		_PersistenceHooksLogic:MarkDomainDirty(self.Entity, _PersistenceDomainRegistryLogic.LeagueKey)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -145,14 +153,14 @@ script PlayerLeagueComponent extends Component
 				table.insert(keys, historyKey)
 			end
 		end
-		if #keys <= self.SeasonHistoryLimit then
+		if #keys <= self:GetTuningValue() then
 			return
 		end
 		-- S10 sorts before S2 as text; retention must follow the actual season number.
 		table.sort(keys, function(first, second)
 			return (tonumber(string.sub(first, 2)) or 0) < (tonumber(string.sub(second, 2)) or 0)
 		end)
-		for index = 1, #keys - self.SeasonHistoryLimit do
+		for index = 1, #keys - self:GetTuningValue() do
 			data.seasonHistory[keys[index]] = nil
 		end
 	end

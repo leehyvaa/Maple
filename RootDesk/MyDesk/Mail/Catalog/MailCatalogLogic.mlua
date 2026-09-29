@@ -6,7 +6,31 @@ script MailCatalogLogic extends Logic
 	property string LastErrorCode = ""
 
 	@ExecSpace("ServerOnly")
+	method string FindInvalidEquipmentAttachment(table attachment)
+		-- Check every array key before ipairs can silently skip malformed equipment rewards.
+		if type(attachment) ~= "table" then return "attachment#shape" end
+		local equipment = attachment.equipment
+		if equipment == nil then return "" end
+		if type(equipment) ~= "table" then return "equipment#array" end
+		local count = 0
+		for index, entry in pairs(equipment) do
+			if type(index) ~= "number" or index < 1 or index ~= math.floor(index) then return "equipment#array" end
+			if type(entry) ~= "table" or type(entry.templateId) ~= "string" or entry.templateId == "" then
+				return "equipment#templateId"
+			end
+			count += 1
+		end
+		for index = 1, count do
+			local entry = equipment[index]
+			if entry == nil then return "equipment#array" end
+			if _EquipmentCatalogLogic:Get(entry.templateId) == nil then return entry.templateId end
+		end
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildCandidate()
+		-- Publish only templates whose resource and equipment attachments can be paid.
 		local data = _DataService:GetTable("GeneralMailTemplateData")
 		if data == nil then return { ok = false, code = "DATASET_MISSING" } end
 		local templates = {}
@@ -25,6 +49,13 @@ script MailCatalogLogic extends Logic
 			-- carries no copy of either -- including the rowless skill-stone prefix.
 			local badItemId = _ResourceLedgerCatalogLogic:FindInvalidAttachmentEntry(attachment)
 			if badItemId ~= "" then return { ok = false, code = "MAIL_ATTACHMENT_ITEM_INVALID:" .. id .. ":" .. badItemId } end
+			-- Paid dimension crystals are a top-level count, honored only on operator-issued deliveries.
+			local paidCrystal = attachment.paidDimensionCrystal
+			if paidCrystal ~= nil and (not _CoreSchemaLogic:IsRequestInteger(paidCrystal) or paidCrystal < 0) then
+				return { ok = false, code = "MAIL_ATTACHMENT_ITEM_INVALID:" .. id .. ":paidDimensionCrystal#amount" }
+			end
+			local badEquipment = self:FindInvalidEquipmentAttachment(attachment)
+			if badEquipment ~= "" then return { ok = false, code = "MAIL_ATTACHMENT_EQUIPMENT_INVALID:" .. id .. ":" .. badEquipment } end
 			templates[id] = item
 		end
 		return { ok = true, templates = templates }

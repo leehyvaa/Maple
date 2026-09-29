@@ -1,6 +1,14 @@
 @Logic
 script OperationalFlagLogic extends Logic
 
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Reuse validated operational limits; no per-event dataset or storage lookup.
+		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
+
 	property table Values = {}
 
 	property string StorageName = "DE_OPERATIONAL_FLAGS_V1"
@@ -11,8 +19,7 @@ script OperationalFlagLogic extends Logic
 	property integer RefreshGeneration = 0
 	property boolean RefreshInProgress = false
 	property number LastVerifiedAt = 0
-	property number ReconcileIntervalSeconds = 30
-	property number MaxVerifiedAgeSeconds = 60
+	-- Revision events refresh immediately; this slow reconcile only covers a missed hint (credit budget).
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
@@ -80,13 +87,13 @@ script OperationalFlagLogic extends Logic
 	handler OnFlagRevisionChanged(LiveOpsRevisionChangedEvent event)
 		if event.PolicyKey ~= "OPERATIONAL_FLAGS" or event.Revision <= self.StorageRevision then return end
 		-- Hints accelerate reconciliation; only storage values can enable a feature.
-		self.AccDelta = self.ReconcileIntervalSeconds
+		self.AccDelta = self:GetPolicy().FLAG_RECONCILE_SECONDS
 	end
 
 	@ExecSpace("ServerOnly")
 	method void OnUpdate(number delta)
 		self.AccDelta += delta
-		if self.AccDelta < self.ReconcileIntervalSeconds then return end
+		if self.AccDelta < self:GetPolicy().FLAG_RECONCILE_SECONDS then return end
 		self.AccDelta = 0
 		if _LiveOpsCatalogLogic:EnsureLoaded() then self:RefreshCatalog() end
 	end
@@ -108,12 +115,14 @@ script OperationalFlagLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean IsFeatureEnabled(string flagId)
 		-- Keeps the audited operator console available in Maker while published worlds still obey the flag.
-		if flagId == "OPERATOR_CONSOLE_ENABLED" and not Environment:IsPublishedPlay() then return true end
-		if flagId == "OPERATOR_PLAYER_DIRECTORY_ENABLED" and not Environment:IsPublishedPlay() then return true end
+		if not Environment:IsPublishedPlay() and (flagId == "OPERATOR_CONSOLE_ENABLED" or flagId == "OPERATOR_PLAYER_DIRECTORY_ENABLED"
+			or flagId == "OPERATOR_ASSET_RECLAIM_ENABLED" or flagId == "OPERATOR_EQUIPMENT_RECLAIM_ENABLED"
+			or flagId == "OPERATOR_EQUIPPED_RECLAIM_ENABLED" or flagId == "OPERATOR_COMPENSATION_MAIL_ENABLED"
+			or flagId == "OPERATOR_RESERVED_ACTION_ENABLED") then return true end
 		if not _LiveOpsCatalogLogic:EnsureLoaded() then return false end
 		local flag = _LiveOpsCatalogLogic.Flags[flagId]
 		if flag == nil or not flag.enabled then return false end
-		if self.LastVerifiedAt == 0 or DateTime.UtcNow.Elapsed - self.LastVerifiedAt > self.MaxVerifiedAgeSeconds * 1000 then return false end
+		if self.LastVerifiedAt == 0 or DateTime.UtcNow.Elapsed - self.LastVerifiedAt > self:GetPolicy().FLAG_MAX_VERIFIED_AGE_SECONDS * 1000 then return false end
 		if flagId == "EVENT_BOARD_ENABLED" or flagId == "GM_MESSAGE_ENABLED" then
 			return self.Values.LIVEOPS_ENABLED == true and self.Values[flagId] == true
 		end
@@ -157,7 +166,7 @@ script OperationalFlagLogic extends Logic
 				self.RefreshGeneration += 1
 				self.Values = {}
 				self.LastVerifiedAt = 0
-				self.AccDelta = self.ReconcileIntervalSeconds
+				self.AccDelta = self:GetPolicy().FLAG_RECONCILE_SECONDS
 				self:RefreshCatalog()
 				_LiveOpsOverrideSupportLogic:NotifyRevision("OPERATIONAL_FLAGS", state.data.revision)
 				log("DE-P2 FLAG_CHANGED id=" .. flagId .. " value=" .. raw)

@@ -11,6 +11,10 @@ script BossContributionDomainLogic extends Logic
 		if run == nil or party == nil then
 			return { ok = false, code = "ARGUMENT_MISSING", forfeited = false }
 		end
+		if run.rules ~= nil and run.rules.bossCombatMode == "SHARED_INCREMENTAL_V1"
+			and _SharedBossEncounterDomainLogic ~= nil then
+			_SharedBossEncounterDomainLogic:ForfeitParty(run, party.partyId)
+		end
 		local environment = run.environment
 		local session = environment ~= nil and environment.bossSession or nil
 		-- Once the boss of that tier is dead the session has already settled; a later escape keeps what it earned.

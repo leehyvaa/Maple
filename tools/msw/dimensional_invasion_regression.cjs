@@ -41,7 +41,10 @@ assert.ok(Number(exchangePolicies[0].maxCalls)>0 && Number(exchangePolicies[0].r
 for(const name of ["CombatRuntimeRuleData","ExplorationNumericRuleData","AutoExplorationScoreRuleData","RequestRateLimitData"]){
  const data=rows(name), manifest=rows("DataSetManifestData").find(r=>r.dataSetName===name);
  assert.ok(manifest,"manifest "+name);
- assert.equal(Number(manifest.minRows),data.length,"row count "+name);
+ const minimum=Number(manifest.minRows), mode=manifest.cardinalityMode;
+ if(mode==="EXACT") assert.equal(data.length,minimum,"row count "+name);
+ else if(mode==="MINIMUM") assert.ok(data.length>=minimum,"minimum row count "+name);
+ else assert.fail("unsupported cardinality mode "+name+":"+mode);
 }
 const locale=rows("LocaleAdventureData").find(r=>r.Key==="ui.manual.168");
 assert.equal(locale.ko,"불길한 기분이 들고 주변의 마나가 탁해지고 있습니다.");

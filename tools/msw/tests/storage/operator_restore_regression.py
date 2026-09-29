@@ -16,6 +16,7 @@ class RestoreTests(unittest.TestCase):
         self.h.load_class('MasterDataValueLogic', {'CopyJsonSafe'})
         self.h.load_class('OperatorOperationReceiptLogic', {'Key', 'ValidKey', 'Build'})
         self.lua.execute('''
+            _PresentationCopyCatalogLogic={Text=function(_,key)return key end}
             now=1000;sequence=0;writes=0;commits=0;reads=0;failAudit=false;receiptMissing=false
             capabilities={ASSET_RECLAIM_ITEM=true,ASSET_RECLAIM_CURRENCY=true}
             _OperationalFlagLogic={IsFeatureEnabled=function()return true end}
@@ -46,6 +47,7 @@ class RestoreTests(unittest.TestCase):
                 ownerProfileCode='target',effectKind='RECLAIM',actorProfileCode='actor',
                 changes={{kind='GOLD',id='gold',quantity=20}}}
             ledger={}
+            _OperatorActorIdentitySupportLogic={ResolveActor=function()return {ok=true,profileCode="actor"}end}
             _OperatorAccountAuditStorageLogic={
                 ResolveActor=function()return {ok=true,profileCode='actor'}end,
                 EventKey=function(_,id,phase,suffix)return phase..':'..id..':'..suffix end,
@@ -57,11 +59,14 @@ class RestoreTests(unittest.TestCase):
                     if failAudit then return {ok=false}end
                     if failResult and record.phase=='RESULT' then return {ok=false}end
                     if revokeOnAudit then capabilities={}end
-                    writes=writes+1;ledger[key]=_HttpService:JSONEncode(record);return {ok=true}
+                    record.kind='DE_OPERATOR_AUDIT';writes=writes+1;ledger[key]=_HttpService:JSONEncode(record);return {ok=true}
                 end}
             _OperatorOperationReceiptLogic.Read=function(_,profile,key)
                 reads=reads+1;assert(profile=='target')
                 if revokeOnRead then capabilities={}end
+                if key~=_OperatorOperationReceiptLogic:Key('source-operation','RECLAIM') then
+                    return {ok=true,missing=lastReceipt==nil,value=lastReceipt and lastReceipt.raw or ''}
+                end
                 return {ok=true,missing=receiptMissing,value=_HttpService:JSONEncode(receipt)}
             end
             _PersistenceUnitOfWorkLogic={Begin=function()return {ok=true}end,
@@ -78,7 +83,7 @@ class RestoreTests(unittest.TestCase):
             local r=ops:CommitRestore('op',{previewId=p.previewId,clientActionId='client-action'})
             assert(r.ok and resourceData.gold==120 and resourceData.energy==7 and commits==1)
             assert(_HttpService:JSONDecode(lastReceipt.raw).changes[1].quantity==20)
-            local again=restore();assert(again.code=='RESTORE_ALREADY_BOUND' and commits==1)
+            local again=restore();assert(again.ok and again.idempotent and commits==1)
         ''')
 
     def test_uncommitted_source_is_blocked(self):
@@ -118,7 +123,7 @@ class RestoreTests(unittest.TestCase):
         self.lua.execute('''failResult=true
             local r=restore();assert(r.ok and r.code=='AUDIT_RESULT_PENDING' and r.effectState=='COMMITTED')
             assert(resourceData.gold==120 and commits==1)
-            assert(restore().code=='RESTORE_ALREADY_BOUND' and commits==1)
+            assert(restore().code=='AUDIT_RESULT_PENDING' and commits==1)
         ''')
 
     def test_revoke_during_audit_blocks_effect(self):

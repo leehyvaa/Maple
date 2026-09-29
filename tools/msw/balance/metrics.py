@@ -215,8 +215,8 @@ def summarize(result, scenario):
                          "complete_account_count": len(complete_members), "incomplete_account_count": incomplete_count,
                          "daily_series": series, "economy": dict(economy), "blockers": blocked,
                          "dungeon_statistics": dungeon_stats,
-                         "metrics": {key: {"n": len(values), "population": len(members), "unknown": incomplete_count,
-                                            "status": "OBSERVED" if not incomplete_count else "PARTIAL_POPULATION",
+                         "metrics": {key: {"n": len(values), "population": len(members), "unknown": len(members) - len(values),
+                                            "status": "OBSERVED" if len(values) == len(members) else "PARTIAL_POPULATION",
                                             "mean": statistics.fmean(values),
                                             "p10": percentile(values, .1), "p50": percentile(values, .5),
                                             "p90": percentile(values, .9)}

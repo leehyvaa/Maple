@@ -1,15 +1,17 @@
-"""Run real mLua export encoding and delivery transitions against the PC receiver."""
+"""Run the authored mLua support export against the Oracle support archive contract."""
 import base64
 import json
 from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / 'tools/msw'))
+sys.path.insert(0, str(ROOT / 'tools/msw/liveops'))
 from mlua_test_harness import create_harness
-from support_case_receiver import Archive, PREFIX, WORLD_ID, checksum, parse_part, poll, configuration
+from collector import SupportArchive, support_checksum
+
 
 class TransportTests(unittest.TestCase):
     def setUp(self):
@@ -20,150 +22,120 @@ class TransportTests(unittest.TestCase):
             sender=_SupportCaseDiscordStorageLogic
             _UtilLogic.ElapsedSeconds=1
             _UtilLogic.NewGuid=function() return '01234567-89ab-cdef-0123-456789abcdef' end
-            _SupportCaseEvidenceLogic={Allowed=function(_,u) return u=='operator' end}
-            _SupportDiscordStorageLogic={ExportConfiguration=function() return {enabled=true,webhook='fixture'} end,
-                Configuration=function() error('Exports must never use notification configuration') end,
-                Deliver=function() return {ok=true,messageId='123'} end}
+            _OperatorAuthorizationLogic={CanReadSupportCase=function(_,u) return u=='operator' end}
+            transportEnabled=true; transportResult=true
+            _LiveOpsTransportStorageLogic={
+                Configuration=function() return transportEnabled and {enabled=true,url='https://archive.example'} or {} end,
+                Request=function(_,route,doc) return {ok=true,exportId=doc.exportId,ticketId=doc.ticketId,
+                    downloadToken='abc.def',expiresAtMs=300000} end,
+                Send=function(_,document) deliveredDocument=document return transportResult end}
             _UtcSchedulePolicyLogic={NowUtcMs=function() return 1000 end}
             Environment={WorldId='ce68c2b7c6484eaa9b7651ffbf40fccb',IsPublishedPlay=function() return false end}
         ''')
 
-    def packet(self, bundle=None):
-        bundle = bundle or {'kind':'DE_SUPPORT_CASE','schemaVersion':1,'caseId':'test',
-                            'inquiry':{'body':'한글🙂' * 1000}, 'serverResponses':{'status':'OK'}}
-        raw = json.dumps(bundle, ensure_ascii=False).encode('utf-8')
-        export_id = '01234567-89ab-cdef-0123-456789abcdef'
-        parts = []
-        total = (len(raw) + 2699) // 2700
-        for part in range(1, total+1):
-            meta = dict(exportId=export_id, worldId=WORLD_ID, environment='MAKER',
-                        part=part,total=total,bytes=len(raw),checksum=checksum(raw))
-            parts.append({'id':str(1000+part),'webhook_id':'123',
-                'content':PREFIX+json.dumps(meta),
-                'embeds':[{'description':base64.b64encode(raw[(part-1)*2700:part*2700]).decode()}]})
-        return raw, parts
+    def bundle(self):
+        return {'kind': 'DE_SUPPORT_CASE', 'schemaVersion': 1, 'caseId': 'case-fixture',
+                'inquiry': {'body': '한글🙂' * 1000}, 'serverResponses': {'status': 'OK'}}
 
-    def test_real_mlua_encoder_matches_python_at_binary_boundaries(self):
-        for raw in ['', 'f', 'fo', 'foo', '한글🙂', '한글🙂'*900]:
-            self.lua.globals().sample = raw
-            encoded = self.lua.eval('sender:Base64(sample)')
-            self.assertEqual(base64.b64decode(encoded), raw.encode('utf-8'))
-            self.assertEqual(self.lua.eval('sender:Checksum(sample)'), checksum(raw.encode('utf-8')))
+    def test_checksum_matches_server_for_utf8_bytes(self):
+        for text in ['', 'f', 'fo', 'foo', '한글🙂', '한글🙂' * 900]:
+            self.lua.globals().sample = text
+            self.assertEqual(self.lua.eval('sender:Checksum(sample)'), support_checksum(text.encode('utf-8')))
+            self.assertEqual(base64.b64decode(self.lua.eval('sender:Base64(sample)')), text.encode('utf-8'))
 
-    def test_actual_mlua_payload_is_accepted_and_written(self):
-        raw, _ = self.packet()
-        self.lua.globals().sample = raw.decode('utf-8')
+    def test_actual_mlua_document_is_accepted_and_separate(self):
+        raw = json.dumps(self.bundle(), ensure_ascii=False, separators=(',', ':'))
+        self.lua.globals().sample = raw
         self.lua.execute('''
-            result=sender:Queue('operator','ticket:fixture',sample,9999999)
+            result=sender:Queue('operator','ticket:fixture:1234567890123456',sample,9999999)
             assert(result.ok)
             job=sender._T.jobs[result.caseExport.id]
+            documentJson=_HttpService:JSONEncode(sender:Document(job))
         ''')
+        document = json.loads(self.lua.eval('documentJson'))
         with tempfile.TemporaryDirectory() as directory:
-            archive=Archive(Path(directory)/'state.sqlite',directory,'channel','123',WORLD_ID)
-            saved=None
-            while self.lua.eval('job.state') != 'SENT':
-                message=json.loads(self.lua.eval('sender:Payload(job)'))
-                message['webhook_id']='123'
-                saved=archive.ingest(message) or saved
-                self.lua.execute('sender:Process(job)')
-            self.assertTrue(saved.exists())
-            self.assertIsNone(self.lua.eval('job.raw'))
-            archive.db.close()
+            archive = SupportArchive(Path(directory) / 'support.sqlite')
+            first = archive.ingest(document)
+            self.assertEqual(first['ackId'], document['exportId'])
+            self.assertEqual(archive.ingest(document)['sha256'], first['sha256'])
+            listed = archive.list(document['worldId'], 'MAKER')
+            self.assertEqual((len(listed['cases']), listed['cases'][0]['caseId']), (1, 'case-fixture'))
+            downloaded, status = archive.file(document['exportId'])
+            self.assertEqual(json.loads(downloaded), self.bundle())
+            self.assertEqual(status['sha256'], first['sha256'])
 
-    def test_out_of_order_duplicate_restart_and_wrong_source(self):
-        _,parts=self.packet()
-        with tempfile.TemporaryDirectory() as directory:
-            path=Path(directory)/'state.sqlite'
-            archive=Archive(path,directory,'channel','123',WORLD_ID)
-            self.assertIsNone(archive.ingest(parts[-1]))
-            self.assertIsNone(archive.ingest(parts[-1]))
-            archive.db.close()
-            archive=Archive(path,directory,'channel','123',WORLD_ID)
-            for part in parts[:-1]:
-                saved=archive.ingest(part)
-            self.assertTrue(saved.exists())
-            self.assertIsNone(archive.ingest(parts[0]))
-            bad=dict(parts[0],webhook_id='other')
-            self.assertIsNone(archive.ingest(bad))
-            archive.db.close()
-
-    def test_missing_or_corrupt_parts_never_save(self):
-        _,parts=self.packet()
-        with tempfile.TemporaryDirectory() as directory:
-            archive=Archive(Path(directory)/'state.sqlite',directory,'channel','123',WORLD_ID)
-            for part in parts[:-1]:
-                self.assertIsNone(archive.ingest(part))
-            bad=json.loads(json.dumps(parts[-1]))
-            bad['embeds'][0]['description']='AAAA'
-            with self.assertRaises(ValueError):
-                archive.ingest(bad)
-            self.assertEqual(list(Path(directory).rglob('*.html')),[])
-            archive.db.close()
-
-    def test_access_config_and_failure_states(self):
+    def test_success_retry_configuration_and_access_states(self):
         self.lua.execute('''
             assert(not sender:Queue('intruder','ticket:x','{}',9999999).ok)
+            transportEnabled=false
+            assert(sender:Queue('operator','ticket:x','{}',9999999).code=='ARCHIVE_NOT_CONFIGURED')
+            transportEnabled=true
             local first=sender:Queue('operator','ticket:x','{}',9999999)
             assert(sender:Queue('operator','ticket:x','{}',9999999).caseExport.id==first.caseExport.id)
+            assert(sender:Queue('operator','ticket:x','{"changed":true}',9999999).code=='EXPORT_BUSY')
+            assert(sender._T.jobs[first.caseExport.id].raw=='{}')
             assert(sender:Queue('operator','ticket:y','{}',9999999).code=='EXPORT_BUSY')
             assert(not sender:Status('intruder','ticket:x',first.caseExport.id).ok)
             job=sender._T.jobs[first.caseExport.id]
-            _SupportDiscordStorageLogic.Deliver=function() return {ok=false,retrySeconds=60} end
-            for i=1,6 do sender:Process(job) end
-            assert(job.state=='FAILED' and job.raw==nil and job.attempts==6)
+            transportResult=false
+            sender:Process(job); assert(job.state=='SENDING' and job.attempts==1 and job.raw~=nil)
+            assert(sender:Queue('operator','ticket:x','{"changed":true}',9999999).code=='EXPORT_BUSY')
+            assert(sender._T.jobs[first.caseExport.id].raw=='{}')
+            assert(sender:Queue('operator','ticket:x','{}',9999999).caseExport.id==first.caseExport.id)
+            transportResult=true
+            sender:Process(job); assert(job.state=='STORED' and job.raw==nil)
+            local view=sender:View(job)
+            assert(view.caseExport.state=='STORED' and view.caseExport.sent==1 and view.caseExport.total==1)
+            assert(view.caseExport.downloadUrl=='https://archive.example/support/download#abc.def')
+            assert(not sender:Status('operator','ticket:y',first.caseExport.id).ok)
         ''')
 
-    def test_cursor_not_advanced_when_later_page_fails(self):
-        with tempfile.TemporaryDirectory() as directory:
-            archive=Archive(Path(directory)/'state.sqlite',directory,'channel','123',WORLD_ID)
-            archive.advance(10)
-            class Client:
-                def __init__(self): self.calls=0
-                def get(self,url):
-                    self.calls+=1
-                    if self.calls==2: raise RuntimeError('offline')
-                    return [{'id':str(i),'webhook_id':'other'} for i in range(100,200)]
-            with patch('support_case_receiver.time.sleep'):
-                with self.assertRaises(RuntimeError): poll(Client(),archive,'channel',24)
-            self.assertEqual(archive.cursor(24),10)
-            archive.db.close()
+    def test_permission_revoked_during_upload_never_issues_link(self):
+        self.lua.execute('''
+            local result=sender:Queue('operator','ticket:x','{}',9999999)
+            _LiveOpsTransportStorageLogic.Send=function()
+                _OperatorAuthorizationLogic.CanReadSupportCase=function() return false end
+                return true
+            end
+            _LiveOpsTransportStorageLogic.Request=function() error('must not issue') end
+            local job=sender._T.jobs[result.caseExport.id]
+            sender:Process(job)
+            assert(job.state=='FAILED' and job.downloadUrl==nil)
+        ''')
 
-    def test_receiver_uses_only_export_configuration(self):
-        class Client:
-            def get(self, url, bot=True):
-                assert url == 'https://discord.com/api/webhooks/1234567890123456/log-token'
-                assert bot is False
-                return {'id':'1234567890123456','channel_id':'2234567890123456'}
-        env = {'DE_DISCORD_WEBHOOK_URL':'https://discord.com/api/webhooks/9999999999999999/alert-token'}
-        with patch('support_case_receiver.environment', side_effect=lambda name: env.get(name,'')):
-            with self.assertRaises(RuntimeError): configuration(Client())
-            env['DE_DISCORD_EXPORT_WEBHOOK_URL']='https://discord.com/api/webhooks/1234567890123456/log-token'
-            self.assertEqual(configuration(Client()),('2234567890123456','1234567890123456'))
+    def test_link_retry_does_not_upload_again_and_wrong_case_is_rejected(self):
+        self.lua.execute('''
+            local result=sender:Queue('operator','ticket:x','{}',9999999)
+            local request=_LiveOpsTransportStorageLogic.Request
+            _LiveOpsTransportStorageLogic.Request=function() return {ok=false} end
+            local job=sender._T.jobs[result.caseExport.id]
+            sender:Process(job)
+            assert(job.archived and job.state=='SENDING' and job.downloadUrl==nil)
+            _LiveOpsTransportStorageLogic.Send=function() error('duplicate upload') end
+            _LiveOpsTransportStorageLogic.Request=function(_,route,doc)
+                local response=request(nil,route,doc); response.ticketId='ticket:y'; return response
+            end
+            sender:Process(job); assert(job.state=='SENDING' and job.downloadUrl==nil)
+            _LiveOpsTransportStorageLogic.Request=request
+            sender:Process(job); assert(job.state=='STORED' and job.downloadUrl~=nil)
+            _UtcSchedulePolicyLogic.NowUtcMs=function() return 400000 end
+            assert(sender:Status('operator','ticket:x',job.id).code=='CASE_EXPIRED')
+        ''')
 
-    def test_published_identity_and_paginated_backlog(self):
-        _,parts=self.packet()
-        messages=[{'id':str(i),'webhook_id':'other'} for i in range(11,161)]
-        for index,part in enumerate(parts):
-            meta=json.loads(part['content'][len(PREFIX):])
-            meta['environment']='PUBLISHED'
-            part['content']=PREFIX+json.dumps(meta)
-            position=index*35
-            part['id']=messages[position]['id']
-            messages[position]=part
-        class Client:
-            def get(self,url):
-                before=int(url.split('&before=')[1]) if '&before=' in url else 999999
-                return sorted((m for m in messages if int(m['id'])<before),key=lambda m:int(m['id']),reverse=True)[:100]
+    def test_conflicting_retry_fails_closed(self):
+        raw = json.dumps(self.bundle(), ensure_ascii=False, separators=(',', ':'))
+        checksum = support_checksum(raw.encode())
+        document = dict(schemaVersion=1, kind='DE_SUPPORT_CASE_EXPORT', exportId='export-identity-0001',
+                        ticketId='ticket:a', worldId='world', environment='PUBLISHED',
+                        bytes=len(raw.encode()), checksum=checksum,
+                        bodyBase64=base64.b64encode(raw.encode()).decode())
         with tempfile.TemporaryDirectory() as directory:
-            archive=Archive(Path(directory)/'state.sqlite',directory,'channel','123',WORLD_ID)
-            archive.advance(10)
-            with patch('support_case_receiver.time.sleep'):
-                saved=poll(Client(),archive,'channel',24)
-                self.assertEqual(poll(Client(),archive,'channel',24),[])
-            self.assertEqual(len(saved),1)
-            self.assertEqual(saved[0].parent.name,'PUBLISHED')
-            self.assertEqual(archive.cursor(24),160)
-            archive.db.close()
+            archive = SupportArchive(Path(directory) / 'support.sqlite')
+            archive.ingest(document)
+            changed = dict(document, ticketId='ticket:b')
+            with self.assertRaisesRegex(ValueError, 'SUPPORT_CONFLICT'):
+                archive.ingest(changed)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

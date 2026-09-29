@@ -429,7 +429,8 @@ def write_report(report: dict, output: Path) -> None:
                 if isinstance(battle, dict):
                     battle_trace.append({**identity, "activity_kind": kind, "activity_event_sequence": sequence,
                                          "activity_started_at_ms": (event.get("details") or {}).get("started_at_ms"),
-                                         "activity_settled_at_ms": event.get("time_ms"), **battle})
+                                         "activity_settled_at_ms": event.get("time_ms") if event.get("delta") == 1 else None,
+                                         **battle})
         profile_summary.append(account_profile_summary(account, account_expeditions))
         playtime_milestones.extend(account_playtime_milestones(account))
         wait_intervals.extend(account_wait_intervals(account))

@@ -139,5 +139,296 @@ class OperatorPlayerManagementTests(unittest.TestCase):
         ''')
 
 
+class OperatorAssetRestoreTests(unittest.TestCase):
+    """Real restore/audit/receipt/UoW bodies; native IO and account scheduling are ports."""
+
+    def setUp(self):
+        self.h = create_harness()
+        for name in ['MasterDataValueLogic', 'OperatorInspectionPolicyLogic',
+                     'OperatorAccountFieldCatalogLogic', 'OperatorAccountAuditStorageLogic',
+                     'OperatorOperationReceiptLogic', 'OperatorOperationLogic',
+                     'PersistenceUnitOfWorkLogic', 'OperatorAssetMutationLogic']:
+            self.h.load_class(name)
+        self.h.lua.execute(r'''
+            -- Copy/localization is isolated; this suite verifies restore, audit and durable receipts.
+            _PresentationCopyCatalogLogic={Text=function(_,key)return key end}
+            ops = _OperatorOperationLogic
+            audit = _OperatorAccountAuditStorageLogic
+            receipt = _OperatorOperationReceiptLogic
+            now = 1000000
+            stores = { ['actor-profile'] = {}, ['target-profile'] = {} }
+            failedReads = {}
+            failResultWrite = false
+            failSave = false
+            loseSaveAck = false
+            durableDomains = {}
+            busy = false
+            saveCalls = 0
+            _UtcSchedulePolicyLogic = { NowUtcMs = function() return now end }
+            _OperatorAuthorizationLogic = { HasCapability = function() return true end }
+            _SharedStorageLogic = { MissingCode = function() return 1000002 end }
+            DataStorageKeyInfo = function(key, version, tag) return { Key = key, Tag = tag } end
+            _DataStorageService = { GetUserDataStorage = function(_, profile)
+                return {
+                    GetAndWait = function(_, key)
+                        if failedReads[key] then return 1000005, nil end
+                        local value = stores[profile][key]
+                        if value == nil then return 1000002, nil end
+                        return 0, value
+                    end,
+                    SetByInfoAndWait = function(_, info, raw)
+                        if failResultWrite and string.find(info.Key, ':RESULT:RESTORE', 1, true) then return 1 end
+                        stores[profile][info.Key] = raw
+                        return 0
+                    end
+                }
+            end }
+            function component(data)
+                return {
+                    PayloadJson = _HttpService:JSONEncode(data),
+                    CreateWorkingCopy = function(self) return _HttpService:JSONDecode(self.PayloadJson) end,
+                    RestorePayload = function(self, raw) self.PayloadJson = raw end
+                }
+            end
+            resources = component({ gold = 10, wallet = { token = 2 }, dataVersion = 1 })
+            inventory = component({ items = {}, stackables = { ore = 3 }, dataVersion = 1 })
+            manager = {
+                LoadComplete = true, LoadSucceeded = true, UnsafeSession = false,
+                MarkDomainsDirty = function() end,
+                SaveOperatorReceiptAndWait = function(_, keys, reason, entry)
+                    saveCalls = saveCalls + 1
+                    if failSave then return false end
+                    stores['target-profile'][entry.key] = entry.raw
+                    durableDomains.Resources = resources.PayloadJson
+                    durableDomains.Inventory = inventory.PayloadJson
+                    if loseSaveAck then manager.UnsafeSession = true return false end
+                    return true
+                end
+            }
+            save = {
+                WriteInProgress = false,
+                RunAccountOperation = function(_, reason, waitForTurn, invoke)
+                    if busy then return { ok = false, code = 'ACCOUNT_BUSY' } end
+                    if manager.UnsafeSession then return { ok = false, code = 'PROFILE_NOT_LOADED' } end
+                    return invoke()
+                end
+            }
+            local components = {
+                ['script.PlayerResourceComponent'] = resources,
+                ['script.PlayerInventoryComponent'] = inventory,
+                ['script.PlayerDBManagerComponent'] = manager,
+                ['script.PlayerSaveCoordinatorComponent'] = save
+            }
+            target = { PlayerComponent = { ProfileCode = 'target-profile' },
+                GetComponent = function(_, name) return components[name] end }
+            actor = { PlayerComponent = { ProfileCode = 'actor-profile' }, GetComponent = function() return nil end }
+            _UserService = {
+                UserEntities = { Values = { target, actor } },
+                GetUserEntityByUserId = function(_, userId) if userId == 'actor-user' then return actor end end
+            }
+            function seedReclaim(before, committed)
+                local intent = { phase = 'INTENT', operationId = 'reclaim-source-1', action = 'RECLAIM_ASSETS',
+                    actor = { profileCode = 'actor-profile', userId = 'actor-user' },
+                    target = { profileCode = 'target-profile' }, changes = before,
+                    reason = { text = 'controlled regression' }, atUtcMs = now, resetEpoch = 0 }
+                assert(audit:Append('actor-profile', audit:EventKey('reclaim-source-1', 'INTENT', ''), intent).ok)
+                local entry = receipt:Build('target-profile', 'reclaim-source-1', 'RECLAIM',
+                    { changes = committed or before, actorProfileCode = 'actor-profile', resetEpoch = 0 })
+                assert(entry.ok)
+                stores['target-profile'][entry.key] = entry.raw
+            end
+            function restore()
+                return ops:Restore('actor-user', 'reclaim-source-1', 'controlled restoration')
+            end
+            function gold() return resources:CreateWorkingCopy().gold end
+            function restoreBinding()
+                local key = audit:EventKey('', 'BIND', 'restore-reclaim-source-1')
+                return _HttpService:JSONDecode(stores['actor-profile'][key]).operationId
+            end
+        ''')
+
+    def test_restore_retries_failed_save_with_the_same_operation(self):
+        self.h.lua.execute(r'''
+            seedReclaim({ { kind = 'GOLD', id = 'gold', quantity = 5 } })
+            local original = resources.PayloadJson
+            failSave = true
+            local first = restore()
+            assert(not first.ok and first.code == 'SAVE_FAILED', first.code)
+            local operationId = restoreBinding()
+            assert(resources.PayloadJson == original and gold() == 10)
+            assert(stores['target-profile'][receipt:Key(operationId, 'RESTORE')] == nil)
+            failSave = false
+            now = now + 5000
+            local retried = restore()
+            assert(retried.ok and retried.code == 'COMPLETED', retried.code)
+            assert(retried.operationId == operationId and restoreBinding() == operationId)
+            assert(gold() == 15 and saveCalls == 2)
+            local duplicate = restore()
+            assert(duplicate.ok and duplicate.effectState == 'COMMITTED', duplicate.code)
+            assert(gold() == 15 and saveCalls == 2)
+        ''')
+
+    def test_restore_retries_account_busy_without_creating_another_effect(self):
+        self.h.lua.execute(r'''
+            seedReclaim({ { kind = 'GOLD', id = 'gold', quantity = 5 } })
+            busy = true
+            local first = restore()
+            assert(not first.ok and first.code == 'ACCOUNT_BUSY', first.code)
+            local bindKey = audit:EventKey('', 'BIND', 'restore-reclaim-source-1')
+            assert(stores['actor-profile'][bindKey] == nil)
+            assert(gold() == 10 and saveCalls == 0)
+            busy = false
+            local second = restore()
+            assert(second.ok and second.effectState == 'COMMITTED', second.code)
+            assert(second.operationId == restoreBinding() and gold() == 15 and saveCalls == 1)
+        ''')
+
+    def test_restore_uses_the_committed_equipment_not_the_old_preview(self):
+        self.h.lua.execute(r'''
+            local oldInventory = { items = { sword = { templateId = 'SWORD', locked = true, upgrade = 1 } } }
+            local newInventory = { items = { sword = { templateId = 'SWORD', locked = true, upgrade = 5 } } }
+            local assets = { { kind = 'EQUIPMENT', id = 'sword', quantity = '1' } }
+            local before = _OperatorAssetMutationLogic:Evaluate({}, oldInventory, nil, nil, assets, true)
+            local committed = _OperatorAssetMutationLogic:Evaluate({}, newInventory, nil, nil, assets, true)
+            assert(before.ok and committed.ok)
+            seedReclaim(before.changes, committed.changes)
+            local preview = ops:PreviewRestore('actor-user', {
+                sourceOperationId = 'reclaim-source-1', reason = 'controlled restoration' })
+            assert(preview.ok and preview.changes[1].snapshot.upgrade == 5,
+                'restore preview must use the committed reclaim snapshot')
+            local result = ops:CommitRestore('actor-user', { previewId = preview.previewId, clientActionId = 'restore-client-1' })
+            assert(result.ok and result.code == 'COMPLETED', result.code)
+            local sword = inventory:CreateWorkingCopy().items.sword
+            assert(sword.upgrade == 5 and sword.locked == false)
+            assert(stores['actor-profile'][audit:EventKey('reclaim-source-1', 'INTENT', '')] ~= nil)
+        ''')
+
+    def test_completed_restore_is_readable_offline_and_keeps_the_original_audit(self):
+        self.h.lua.execute(r'''
+            seedReclaim({ { kind = 'GOLD', id = 'gold', quantity = 5 } })
+            local first = restore()
+            assert(first.ok and first.code == 'COMPLETED', first.code)
+            local key = audit:EventKey(first.operationId, 'RESULT', 'RESTORE')
+            local original = stores['actor-profile'][key]
+            _UserService.UserEntities.Values = { actor }
+            now = now + 10000
+            local second = restore()
+            assert(second.ok and second.code == 'COMPLETED' and second.idempotent, second.code)
+            assert(second.operationId == first.operationId and saveCalls == 1 and gold() == 15)
+            assert(stores['actor-profile'][key] == original)
+        ''')
+
+    def test_result_audit_retries_without_reapplying_the_committed_assets(self):
+        self.h.lua.execute(r'''
+            seedReclaim({ { kind = 'GOLD', id = 'gold', quantity = 5 } })
+            failResultWrite = true
+            local first = restore()
+            assert(first.ok and first.code == 'AUDIT_RESULT_PENDING' and first.effectState == 'COMMITTED', first.code)
+            local key = audit:EventKey(first.operationId, 'RESULT', 'RESTORE')
+            assert(stores['actor-profile'][key] == nil and gold() == 15 and saveCalls == 1)
+            failResultWrite = false
+            now = now + 5000
+            local second = restore()
+            assert(second.ok and second.code == 'COMPLETED' and second.idempotent, second.code)
+            assert(stores['actor-profile'][key] ~= nil and gold() == 15 and saveCalls == 1)
+        ''')
+
+    def test_unavailable_effect_receipt_never_replays_an_uncertain_restore(self):
+        self.h.lua.execute(r'''
+            seedReclaim({ { kind = 'GOLD', id = 'gold', quantity = 5 } })
+            local first = restore()
+            assert(first.ok, first.code)
+            local key = receipt:Key(first.operationId, 'RESTORE')
+            failedReads[key] = true
+            local blocked = restore()
+            assert(not blocked.ok and blocked.code == 'OPERATION_OUTCOME_UNKNOWN', blocked.code)
+            assert(gold() == 15 and saveCalls == 1)
+            failedReads[key] = nil
+            assert(restore().code == 'COMPLETED' and gold() == 15 and saveCalls == 1)
+        ''')
+
+    def test_receipt_identity_and_schema_must_match_before_preview_or_restore(self):
+        self.h.lua.execute(r'''
+            seedReclaim({ { kind = 'GOLD', id = 'gold', quantity = 5 } })
+            local key = receipt:Key('reclaim-source-1', 'RECLAIM')
+            local original = stores['target-profile'][key]
+            for field, wrong in pairs({ operationId = 'other-operation', effectKind = 'RESTORE',
+                ownerProfileCode = 'other-profile', actorProfileCode = 'other-actor', schemaVersion = 2 }) do
+                local invalid = _HttpService:JSONDecode(original)
+                invalid[field] = wrong
+                stores['target-profile'][key] = _HttpService:JSONEncode(invalid)
+                local preview = ops:PreviewRestore('actor-user', {
+                    sourceOperationId = 'reclaim-source-1', reason = 'controlled restoration' })
+                local blocked = restore()
+                assert(not preview.ok and not blocked.ok and blocked.code == 'RECEIPT_INVALID', field)
+                assert(gold() == 10 and saveCalls == 0)
+            end
+            stores['target-profile'][key] = '{'
+            assert(restore().code == 'RECEIPT_INVALID')
+            stores['target-profile'][key] = nil
+            assert(restore().code == 'RESTORE_SOURCE_UNCOMMITTED')
+            assert(stores['actor-profile'][audit:EventKey('', 'BIND', 'restore-reclaim-source-1')] == nil)
+        ''')
+
+    def test_waiting_retry_rechecks_receipt_inside_the_account_operation(self):
+        self.h.lua.execute(r'''
+            local changes = { { kind = 'GOLD', id = 'gold', quantity = 5 } }
+            seedReclaim(changes)
+            failSave = true
+            assert(restore().code == 'SAVE_FAILED')
+            local operationId = restoreBinding()
+            failSave = false; saveCalls = 0
+            save.RunAccountOperation = function(_, reason, waitForTurn, invoke)
+                -- The prior request commits after the outer read but before this queued callback runs.
+                local prior = ops:ApplyRestore(target, operationId, 'actor-profile', changes)
+                assert(prior.ok and prior.code == 'COMPLETED', prior.code)
+                return invoke()
+            end
+            local result = restore()
+            assert(result.ok and result.idempotent and result.operationId == operationId, result.code)
+            assert(gold() == 15 and saveCalls == 1)
+        ''')
+
+    def test_multi_domain_failure_rolls_back_then_restores_every_asset_once(self):
+        self.h.lua.execute(r'''
+            seedReclaim({ { kind = 'GOLD', id = 'gold', quantity = 5 },
+                { kind = 'WALLET', id = 'token', quantity = 3 },
+                { kind = 'STACKABLE', id = 'ore', quantity = 7 },
+                { kind = 'EQUIPMENT', id = 'sword', quantity = 1,
+                    snapshot = { templateId = 'SWORD', locked = true, upgrade = 5 } } })
+            local resourceRaw, inventoryRaw = resources.PayloadJson, inventory.PayloadJson
+            failSave = true
+            assert(restore().code == 'SAVE_FAILED')
+            assert(resources.PayloadJson == resourceRaw and inventory.PayloadJson == inventoryRaw)
+            failSave = false
+            assert(restore().code == 'COMPLETED')
+            local r, i = resources:CreateWorkingCopy(), inventory:CreateWorkingCopy()
+            assert(r.gold == 15 and r.wallet.token == 5 and i.stackables.ore == 10)
+            assert(i.items.sword.upgrade == 5 and not i.items.sword.locked)
+            resourceRaw, inventoryRaw = resources.PayloadJson, inventory.PayloadJson
+            assert(restore().code == 'COMPLETED' and saveCalls == 2)
+            assert(resources.PayloadJson == resourceRaw and inventory.PayloadJson == inventoryRaw)
+        ''')
+
+    def test_lost_save_ack_reconciles_durable_receipt_after_reload(self):
+        self.h.lua.execute(r'''
+            seedReclaim({ { kind = 'GOLD', id = 'gold', quantity = 5 } })
+            loseSaveAck = true
+            local first = restore()
+            assert(not first.ok and first.code == 'SAVE_FAILED', first.code)
+            local operationId = restoreBinding()
+            assert(manager.UnsafeSession and gold() == 10)
+            assert(stores['target-profile'][receipt:Key(operationId, 'RESTORE')] ~= nil)
+            -- Native commit was atomic but its ACK was lost; reconnect reloads the persisted domains.
+            resources:RestorePayload(durableDomains.Resources)
+            inventory:RestorePayload(durableDomains.Inventory)
+            manager.UnsafeSession = false
+            loseSaveAck = false
+            local retried = restore()
+            assert(retried.ok and retried.code == 'COMPLETED' and retried.idempotent, retried.code)
+            assert(retried.operationId == operationId and gold() == 15 and saveCalls == 1)
+        ''')
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -18,7 +18,7 @@ script SkillShowcaseUILogic extends Logic
 	property table Actor = nil
 	property table Target = nil
 	property table Handlers = nil
-	property table Families = {"고유 스킬", "몬스터 스킬"}
+	property table Families = {"UNIQUE", "MONSTER"}
 	property number BoardScale = 0.85
 	property integer BoardColumns = 4
 	property integer BoardRows = 3
@@ -35,6 +35,16 @@ script SkillShowcaseUILogic extends Logic
 	method void Label(string suffix, string value)
 		local entity = self:Find(suffix)
 		if isvalid(entity) then entity.TextGUIRendererComponent.Text = value end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string S(string key)
+		return _PresentationCopyCatalogLogic:Text("ui.skillchoice.showcase." .. key)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FamilyLabel(string family)
+		return self:S(family == "MONSTER" and "family_monster" or "family_unique")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -99,9 +109,9 @@ script SkillShowcaseUILogic extends Logic
 		self.Query = ""
 		self.ShowDropInfo = false
 		self:Find("/Search").TextGUIRendererInputComponent.Text = ""
-		self:Find("/Search").TextGUIRendererInputComponent.PlaceHolder = "스킬 이름 또는 몬스터 이름 검색"
-		self:Label("/Subtitle", "작은 전투판에 배치하고 선택한 스킬을 사용해 보세요.")
-		self:Label("/Footnote", "시연 결과는 저장되지 않습니다. 고유 스킬은 성장 단계별로 확인할 수 있습니다.")
+		self:Find("/Search").TextGUIRendererInputComponent.PlaceHolder = self:S("search_placeholder")
+		self:Label("/Subtitle", self:S("subtitle"))
+		self:Label("/Footnote", self:S("footnote"))
 		self.IsOpen = true
 		self._T.root = self:Find("")
 		self._T.root.Enable = true
@@ -109,7 +119,7 @@ script SkillShowcaseUILogic extends Logic
 		for _, id in ipairs(_MonsterSkillCatalogLogic:GetIds()) do
 			local rule = _MonsterSkillCatalogLogic:Get(id)
 			table.insert(self.Entries,{monster=true,sourceSkillKey=id,sourceSkillId=id,monsterName=rule.monsterName,
-				displayName=rule.name,family="몬스터 스킬",jobLine="1차",jobBranch=rule.monsterId,
+				displayName=rule.name,family="MONSTER",tier=1,jobBranch=rule.monsterId,
 				skillKind=rule.kind,skillType=rule.skillType,animationCount=2,matchStatus=rule.visualStatus,grade=rule.grade})
 		end
 		self.FamilyIndex, self.Tier = 2, 0
@@ -117,7 +127,7 @@ script SkillShowcaseUILogic extends Logic
 			for stage=1,5 do
 				local rule=_UniqueSkillEvolutionCatalogLogic:Get(id,stage)
 				table.insert(self.Entries,{evolution=true,sourceSkillKey=rule.stageSkillId,sourceSkillId=rule.stageSkillId,
-					displayName=rule.name,family="고유 스킬",jobLine=tostring(stage).."차 진화",jobBranch=rule.family,
+					displayName=rule.name,family="UNIQUE",tier=stage,jobBranch=rule.family,
 					skillKind=rule.activationMode,animationCount=2,matchStatus=rule.visualStatus})
 			end
 		end
@@ -338,7 +348,7 @@ script SkillShowcaseUILogic extends Logic
 		local family = self.Families[self.FamilyIndex]
 		local query = string.lower(self.Query)
 		for _, entry in ipairs(self.Entries or {}) do
-			local tier = tonumber(string.match(entry.jobLine, "^(%d)")) or 0
+			local tier = entry.tier or 0
 			local tierMatch = entry.monster and (self.Tier == 0 or self.Tier == 1 and entry.skillKind == "ACTIVE" and entry.skillType ~= "ULTIMATE"
 				or self.Tier == 2 and entry.skillKind == "PASSIVE" or self.Tier == 3 and entry.skillType == "ULTIMATE")
 				or not entry.monster and (self.Tier == 0 or tier == self.Tier)
@@ -351,11 +361,13 @@ script SkillShowcaseUILogic extends Logic
 		end
 		self.Page, self.Selected, self.ClipIndex = 1, 0, 0
 		self.Clips = {}
-		self:Label("/Family", "보기: " .. family .. " >")
+		self:Label("/Family", string.format(self:S("family_button"), self:FamilyLabel(family)))
 		for tier = 0, 4 do
-			self:Label("/Tier" .. tostring(tier), (self.Tier == tier and "● " or "") .. (tier == 0 and "전체" or tostring(tier) .. "차"))
-			if family == "몬스터 스킬" then
-				local names = {[0]="전체",[1]="액티브",[2]="패시브",[3]="궁극",[4]="획득 정보"}
+			self:Label("/Tier" .. tostring(tier), (self.Tier == tier and "● " or "")
+				.. (tier == 0 and self:S("tier_all") or string.format(self:S("tier_stage"), tostring(tier))))
+			if family == "MONSTER" then
+				local names = {[0]=self:S("tier_all"),[1]=self:S("tier_active"),[2]=self:S("tier_passive"),
+					[3]=self:S("tier_ultimate"),[4]=self:S("tier_drop")}
 				self:Label("/Tier" .. tostring(tier),(self.Tier == tier and "● " or "")..names[tier])
 			end
 			self:Find("/Tier"..tostring(tier)).Enable = true
@@ -367,8 +379,8 @@ script SkillShowcaseUILogic extends Logic
 			end
 			self:Select(first)
 		else
-			self:Label("/SkillName", "검색 결과 없음")
-			self:Label("/Details", "다른 차수·계열 또는 검색어를 선택해 주세요.")
+			self:Label("/SkillName", self:S("no_results"))
+			self:Label("/Details", self:S("no_results_hint"))
 			self:Label("/Status", "")
 			self:RenderList() self:RenderControls()
 		end
@@ -384,12 +396,13 @@ script SkillShowcaseUILogic extends Logic
 			entity.Enable = entry ~= nil
 			if entry ~= nil then
 				entity.TextGUIRendererComponent.Text = (index == self.Selected and "▶ " or "") .. entry.displayName
-					.. "  · " .. string.sub(entry.jobLine, 1, 4) .. " / " .. entry.family
+					.. "  · " .. string.format(self:S("tier_stage"), tostring(entry.tier or 1)) .. " / " .. self:FamilyLabel(entry.family)
 				if entry.monster then entity.TextGUIRendererComponent.Text=(index == self.Selected and "▶ " or "")..entry.displayName.." · "..entry.monsterName end
 				entity.SpriteGUIRendererComponent.Color = index == self.Selected and Color(0.2, 0.42, 0.48, 1) or Color(0.12, 0.19, 0.28, 1)
 			end
 		end
-		self:Label("/PageLabel", tostring(self.Page) .. " / " .. tostring(math.max(1, math.ceil(count / 10))) .. "   ·   " .. tostring(count) .. "개")
+		self:Label("/PageLabel", string.format(self:S("page_count"), tostring(self.Page),
+			tostring(math.max(1, math.ceil(count / 10))), tostring(count)))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -410,11 +423,13 @@ script SkillShowcaseUILogic extends Logic
 			if visual.hitRuid~="" then table.insert(self.Clips,{relativePath="hit/0",animationRuid=visual.hitRuid}) end
 		end
 		self:Label("/SkillName", entry.displayName)
-		local resource = #self.Clips == 0 and "연출 리소스 없음" or "연출 " .. tostring(#self.Clips) .. "개"
-		self:Label("/Status", "전투 연결됨  |  " .. resource)
+		local resource = #self.Clips == 0 and self:S("resource_none")
+			or string.format(self:S("resource_count"), tostring(#self.Clips))
+		self:Label("/Status", self:S("combat_connected") .. "  |  " .. resource)
 		if entry.evolution then
 			local rule=_UniqueSkillEvolutionCatalogLogic:Get(entry.sourceSkillKey,1)
-			self:Label("/Details",_UniqueSkillEvolutionCatalogLogic:Describe(entry.sourceSkillKey,1).."\n사용 이펙트: "..rule.visualName)
+			self:Label("/Details",_UniqueSkillEvolutionCatalogLogic:Describe(entry.sourceSkillKey,1).."\n"
+				.. string.format(self:S("visual_used"), rule.visualName))
 		end
 		if entry.monster then
 			self:RenderMonsterDetails()
@@ -431,12 +446,11 @@ script SkillShowcaseUILogic extends Logic
 		if entry == nil or not entry.monster then return end
 		local rule = _MonsterSkillCatalogLogic:Get(entry.sourceSkillKey)
 		if rule == nil then return end
-		local drops = rule.dropSummary ~= "" and rule.dropSummary or "드롭 정보 없음 · 데이터 갱신 필요"
-		self:Label("/Tier4", self.ShowDropInfo and "효과 설명" or "획득 정보")
-		self:Label("/Status", rule.monsterName .. " · " .. (string.match(drops,"^[^\n]+") or drops) .. " · 전용 연출")
+		local drops = rule.dropSummary ~= "" and rule.dropSummary or self:S("drop_missing")
+		self:Label("/Tier4", self:S(self.ShowDropInfo and "effect_details" or "drop_info"))
+		self:Label("/Status", rule.monsterName .. " · " .. (string.match(drops,"^[^\n]+") or drops) .. " · " .. self:S("exclusive_visual"))
 		if self.ShowDropInfo then
-			self:Label("/Details", rule.name .. " 스킬북 · " .. rule.monsterName .. " 처치 보상\n" .. drops
-				.. "\n보정 전 확률 · 기여도·행운·회수 조건 적용\n책 1권 소모 → 같은 스킬 습득·장착")
+			self:Label("/Details", string.format(self:S("drop_detail"), rule.name, rule.monsterName, drops))
 		else
 			self:Label("/Details", _MonsterSkillCatalogLogic:Describe(entry.sourceSkillKey))
 		end
@@ -444,12 +458,11 @@ script SkillShowcaseUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RenderControls()
-		-- Name the primary action as a skill use and retain optional repeat controls.
 		self:Label("/Play", "스킬 사용")
-		self:Label("/Repeat", self.CycleMode == 1 and "반복 재생 ●" or "반복 재생")
-		self:Label("/Cycle", self.CycleMode == 2 and "자동 순회 ●" or "자동 순회")
+		self:Label("/Repeat", self:S(self.CycleMode == 1 and "repeat_on" or "repeat"))
+		self:Label("/Cycle", self:S(self.CycleMode == 2 and "cycle_on" or "cycle"))
 		local clip = (self.Clips or {})[self.ClipIndex]
-		self:Label("/Clip", clip ~= nil and "개별 클립: " .. clip.relativePath .. " >" or "조합 재생 / 클립 선택 >")
+		self:Label("/Clip", clip ~= nil and string.format(self:S("clip_single"), clip.relativePath) or self:S("clip_combined"))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -470,7 +483,7 @@ script SkillShowcaseUILogic extends Logic
 			if clip.relativePath == "ball" then visual.casterRuid, visual.projectileRuid = "", clip.animationRuid end
 		end
 		if visual.casterRuid == "" and visual.hitRuid == "" and visual.projectileRuid == "" then
-			self:Label("/Playback", #self.Clips == 0 and "보유 연출 없음 · 다른 스킬을 선택해 주세요." or "기본 시전/타격 클립 없음 · 개별 클립 버튼으로 확인하세요.")
+			self:Label("/Playback", self:S(#self.Clips == 0 and "playback_none" or "playback_no_primary"))
 			return
 		end
 		self.Actor.motionVisual = visual
@@ -480,8 +493,8 @@ script SkillShowcaseUILogic extends Logic
 			local preview = self:PassivePreview(entry)
 			local target = preview.selfTarget and self.Actor or self.Target
 			self._T.passive = true
-			local played = _PlacementCombatPresenterLogic:PlayPassiveEffect(self.Actor,target,visual,entry.sourceSkillKey,preview.eventKind)
-			self:Label("/Playback", played and "패시브 · "..preview.label.." 조건 재현 · 마나 소모 없음" or "패시브 연출을 준비하지 못했습니다.")
+			local played = _PlacementCombatEffectsPresenterLogic:PlayPassiveEffect(self.Actor,target,visual,entry.sourceSkillKey,preview.eventKind)
+			self:Label("/Playback", played and string.format(self:S("passive_played"), preview.label) or self:S("passive_failed"))
 			log("DE-SHOWCASE PASSIVE key="..entry.sourceSkillKey.." trigger="..preview.eventKind.." played="..tostring(played))
 			return
 		end
@@ -496,7 +509,7 @@ script SkillShowcaseUILogic extends Logic
 		end
 		self._T.pending = true
 		self.MotionAge = 0
-		self:Label("/Playback", "모션 준비 중…")
+		self:Label("/Playback", self:S("motion_preparing"))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -505,20 +518,20 @@ script SkillShowcaseUILogic extends Logic
 		if entry.evolution then
 			local rule = _UniqueSkillEvolutionCatalogLogic:Get(entry.sourceSkillKey,1)
 			if rule.family == "bulwark" or rule.family == "flurry" then
-				return {eventKind="PASSIVE_START",selfTarget=true,label="전투 시작"}
+				return {eventKind="PASSIVE_START",selfTarget=true,label=self:S("trigger_battle_start")}
 			end
-			return {eventKind="HIT",selfTarget=false,label="평타 적중 / 추가 효과 발동"}
+			return {eventKind="HIT",selfTarget=false,label=self:S("trigger_basic_hit_extra")}
 		end
 		local rule = _MonsterSkillCatalogLogic:Get(entry.sourceSkillKey)
 		local mode = rule.parameters.passive
-		if mode == "START_GUARD" or mode == "START_PHYSICAL" then return {eventKind="MONSTER_PROC",selfTarget=true,label="전투 시작"} end
+		if mode == "START_GUARD" or mode == "START_PHYSICAL" then return {eventKind="MONSTER_PROC",selfTarget=true,label=self:S("trigger_battle_start")} end
 		if mode == "LOW_HEAL" or mode == "LOW_HEAL_SHIELD" or mode == "LOW_GUARD" or mode == "LOW_SLOW_RESIST" then
-			return {eventKind="MONSTER_PROC",selfTarget=true,label="체력 임계치 도달"}
+			return {eventKind="MONSTER_PROC",selfTarget=true,label=self:S("trigger_hp_threshold")}
 		end
-		if mode == "STORE" or mode == "CHASE" then return {eventKind="MONSTER_PROC",selfTarget=false,label="평타 적중"} end
-		if mode == "CURSE" then return {eventKind="MONSTER_PROC",selfTarget=false,label="피격 후 공격자에게 저주"} end
-		if mode == "SUPPORT_SHIELD" then return {eventKind="MONSTER_PROC",selfTarget=true,label="지원 스킬 사용 후 보호막"} end
-		return {eventKind="MONSTER_PROC",selfTarget=true,label="피격 / 보호막 발동"}
+		if mode == "STORE" or mode == "CHASE" then return {eventKind="MONSTER_PROC",selfTarget=false,label=self:S("trigger_basic_hit")} end
+		if mode == "CURSE" then return {eventKind="MONSTER_PROC",selfTarget=false,label=self:S("trigger_curse_after_hit")} end
+		if mode == "SUPPORT_SHIELD" then return {eventKind="MONSTER_PROC",selfTarget=true,label=self:S("trigger_support_shield")} end
+		return {eventKind="MONSTER_PROC",selfTarget=true,label=self:S("trigger_hit_shield")}
 	end
 
 	@ExecSpace("ClientOnly")
@@ -531,14 +544,14 @@ script SkillShowcaseUILogic extends Logic
 			if not self.IsOpen then return end
 			if event.PlayType == SpriteAnimClipPlayType.Onetime and not self._T.started then
 				self._T.started = true
-				_PlacementCombatPresenterLogic:PlaySkillEffectClips(self.Actor, self.Target, self.Actor.motionVisual)
-				self:Label("/Playback", "재생 중 · 피해·버프 수치와 저장 데이터는 변경하지 않습니다.")
+				_PlacementCombatEffectsPresenterLogic:PlaySkillEffectClips(self.Actor, self.Target, self.Actor.motionVisual)
+					self:Label("/Playback", self:S("playing_safe"))
 				log("DE-SHOWCASE PLAY native=true key=" .. self.Filtered[self.Selected].sourceSkillKey .. " clip=" .. tostring(self.ClipIndex))
 			end
 		end)
 		local visual = self.Actor.motionVisual
 		if not _AvatarMotionPresenterLogic:PlayCustomAction(self.Actor.entity, visual.coreAction, visual.coreAction, SpriteAnimClipPlayType.Onetime, 1) then
-			self:StopPlayback() self:Label("/Playback", "캐릭터 모션을 준비하지 못했습니다. 다시 재생해 주세요.")
+			self:StopPlayback() self:Label("/Playback", self:S("motion_failed"))
 		end
 	end
 
@@ -550,12 +563,24 @@ script SkillShowcaseUILogic extends Logic
 		self._T.passive = false
 		self.MotionAge = 0
 		if self.Actor ~= nil then
-			_PlacementCombatPresenterLogic:ReleasePassiveEffects(self.Actor)
-			_PlacementCombatPresenterLogic:ResetSkillEffect(self.Actor)
-			_PlacementCombatPresenterLogic:ReleaseMotion(self.Actor)
+			_PlacementCombatEffectsPresenterLogic:ReleasePassiveEffects(self.Actor)
+			_PlacementCombatEffectsPresenterLogic:ResetSkillEffect(self.Actor)
+			_PlacementCombatEffectsPresenterLogic:ReleaseMotion(self.Actor)
 			_AvatarMotionPresenterLogic:PlayBodyActionState(self.Actor.entity, MapleAvatarBodyActionState.Stand, true, 1)
 		end
-		self:Label("/Playback", "정지")
+		self:Label("/Playback", self:S("stopped"))
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnLocalizationChanged(UIPresentationEvent event)
+		-- Repaint translated controls without restarting the selected demonstration.
+		if event.Topic ~= "LOCALIZATION" or event.Action ~= "LOCALE_CHANGED" or not self.IsOpen then return end
+		self:Find("/Search").TextGUIRendererInputComponent.PlaceHolder = self:S("search_placeholder")
+		self:Label("/Subtitle", self:S("subtitle"))
+		self:Label("/Footnote", self:S("footnote"))
+		self:RenderList()
+		self:RenderControls()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -564,8 +589,8 @@ script SkillShowcaseUILogic extends Logic
 		if not self.IsOpen then return end
 		if not isvalid(self._T.root) or not self._T.root.EnabledInHierarchy then self:ResetSession() return end
 		self.Elapsed += delta
-		_PlacementCombatPresenterLogic:UpdateSkillProjectile(self.Actor, delta)
-		_PlacementCombatPresenterLogic:UpdatePassiveEffects(self.Actor, delta)
+		_PlacementCombatEffectsPresenterLogic:UpdateSkillProjectile(self.Actor, delta)
+		_PlacementCombatEffectsPresenterLogic:UpdatePassiveEffects(self.Actor, delta)
 		if self._T.pending or self._T.started then
 			self.MotionAge += delta
 			if self._T.pending then self:StartReadyMotion() end

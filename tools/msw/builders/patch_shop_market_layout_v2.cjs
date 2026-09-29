@@ -7,7 +7,49 @@ const S = 'MOD.Core.SpriteGUIRendererComponent';
 const U = 'MOD.Core.UITransformComponent';
 const B = 'MOD.Core.ButtonComponent';
 const W = 'ScreenRoot/Window';
+const MARKET_ROW_COUNT = 6;
+function removeRetiredMarketRows(b) {
+  // GetRowButtons and pagination use six slots. These two old bindings have no caller.
+  for (const index of [7, 8]) {
+    const p = W + '/ListPanel/ListingRow' + index;
+    if (b.find(p)) b.remove(p);
+  }
+  return b;
+}
 const C = { paper:'#FBF3DC', paper2:'#F3E9CF', card:'#FFF8E6', border:'#E6D8B6', navy:'#3A4868', deep:'#2B3650', gold:'#F5C531', ink:'#2B2F3A', muted:'#5B6274' };
+function patchHeaderDismissOrder(b) {
+  // Mirror the existing runtime chrome order without regenerating the layout.
+  const parent = b.find(W).path;
+  const targets = ['CloseButton', 'DismissHomeButton'].map(name => parent + '/' + name)
+    .filter(p => b.find(p));
+  const siblings = b.listEntities().filter(e => e.path.slice(0, e.path.lastIndexOf('/')) === parent
+    && !targets.includes(e.path));
+  const last = Math.max(0, ...siblings.map(e => b.find(e.path).jsonString.displayOrder ?? 0));
+  targets.forEach((p, index) => b.patch(p, { display_order: last + index + 1 }));
+  return b;
+}
+function patchTransactionTouchTargets(b, name) {
+  // Preserve transaction fields and callbacks while reserving space for 88px controls.
+  if (name === 'ShopUI') {
+    const p = 'ScreenRoot/ConfirmPopup/Panel';
+    b.patch(p, { pos: [-480, -224], rect_size: [960, 632] });
+    b.patch(p + '/QuantityRow', { pos: [612, -208], rect_size: [316, 88] });
+    for (const [child, width] of [['Minus',88],['Count',116],['Plus',88]]) {
+      b.patch(p + '/QuantityRow/' + child, { rect_size: [width, 88] });
+    }
+    for (const [child, x, y] of [['CostRows',32,312],['Price',56,316],['PayBalance',56,366],
+      ['Prompt',32,432],['NoButton',200,520],['YesButton',496,520]]) b.patch(p + '/' + child, { pos: [x, -y] });
+  } else if (name === 'TransferMarketUI') {
+    b.patch(W + '/RefreshButton', { rect_size: [464, 88] });
+    const p = W + '/DetailPanel';
+    b.patch(p + '/InfoScroll', { rect_size: [432, 168] });
+    b.patch(p + '/BidText', { pos: [24, -456] });
+    b.patch(p + '/BidButton', { pos: [252, -512], rect_size: [204, 88] });
+    b.patch(p + '/BidAmountInput', { pos: [24, -512], rect_size: [204, 88] });
+    b.patch(p + '/PolicyText', { pos: [24, -616] });
+  } else throw Error('Unsupported transaction UI: ' + name);
+  return b;
+}
 function rgba(hex) { return { r:parseInt(hex.slice(1,3),16)/255, g:parseInt(hex.slice(3,5),16)/255, b:parseInt(hex.slice(5,7),16)/255, a:1 }; }
 function helpers(b) {
   function box(p,x,y,w,h,screen=false) {
@@ -73,7 +115,7 @@ function patchShop() {
   for(const n of ['Title','TokenIcon','DimensionCrystalIcon','BalanceText','DimensionCrystalHudText']) b.patch(W+'/HeaderBar/'+n,{display_order:10});
   box(W+'/TopBar',240,136,1440,88,true); skin(W+'/TopBar',C.paper);
   if(!b.find(W+'/TopBar/PackageTabButton')) b.button(W+'/TopBar/PackageTabButton','패키지',{});
-  ['PackageTabButton','CashTabButton','SupplyTabButton','ChargeTabButton'].forEach((n,i)=>button(W+'/TopBar/'+n,i*366,0,342,80,i===0?C.gold:C.navy));
+  ['PackageTabButton','CashTabButton','SupplyTabButton','ChargeTabButton'].forEach((n,i)=>button(W+'/TopBar/'+n,i*366,0,342,88,i===0?C.gold:C.navy));
   b.patch(W+'/TopBar/InventoryText',{enable:false});
   panel(W+'/InnerFill',264,248,1416,688,C.paper2,true,0);
   for(let i=1;i<=6;i++) {
@@ -131,6 +173,8 @@ function patchShop() {
   button(p+'/NoButton',200,488,264,88,C.navy);
   button(p+'/YesButton',496,488,264,88,C.gold);
   for(const n of ['Desc','Owned','Price','PayBalance','Icon','QuantityRow','Prompt','NoButton','YesButton']) b.patch(p+'/'+n,{display_order:10});
+  patchHeaderDismissOrder(b);
+  patchTransactionTouchTargets(b, 'ShopUI');
   b.write(path,{lint:true,strict:true});
 }
 
@@ -162,12 +206,12 @@ function patchMarket() {
     if(name==='Stats') box(W+'/ListPanel/Column'+name,x,12,width,56);
     x+=width;
   }
-  for(let i=1;i<=8;i++) {
+  removeRetiredMarketRows(b);
+  for(let i=1;i<=MARKET_ROW_COUNT;i++) {
     const p=W+'/ListPanel/ListingRow'+i;
     button(p,16,80+(i-1)*100,880,88,C.card);
-    b.patch(p,{enable:i<=6,display_order:10});
+    b.patch(p,{enable:true,display_order:10});
     b.patchComponent(p,T,{Text:''});
-    if(i>6) { box(p,0,0,1,1); continue; }
     let x=8;
     for(const [name,width] of columns) {
       label(p+'/'+name,'',x+4,8,width-8,72,name==='Stats'?24:26,C.ink,name==='Name'?1:2);
@@ -200,12 +244,30 @@ function patchMarket() {
   // Policy remains readable beneath the actions, in two compact lines.
   label(d+'/PolicyText','',24,628,432,56,24,C.muted);
   label(W+'/StatusText','',944,984,712,64,28,C.muted,1,true);
+  patchHeaderDismissOrder(b);
+  patchTransactionTouchTargets(b, 'TransferMarketUI');
   b.write(path,{lint:true,strict:true,bind:{mlua:'RootDesk/MyDesk/Market/UI/TransferMarketUILogic.mlua',props:{DetailText:d+'/InfoScroll/DetailContent'}}});
 }
 
-module.exports={patchShop,patchMarket};
+module.exports={patchShop,patchMarket,patchHeaderDismissOrder,patchTransactionTouchTargets,removeRetiredMarketRows,MARKET_ROW_COUNT};
 if(require.main===module) {
   const target=process.argv[2]||'all';
+  if(target==='retired-market-only') {
+    const file='ui/TransferMarketUI.ui';
+    removeRetiredMarketRows(UIBuilder.read(file)).write(file);
+  }
+  if(target==='chrome-only') {
+    for(const name of ['ShopUI','TransferMarketUI']) {
+      const file='ui/'+name+'.ui';
+      patchHeaderDismissOrder(UIBuilder.read(file)).write(file);
+    }
+  }
+  if(target==='touch-only') {
+    for(const name of ['ShopUI','TransferMarketUI']) {
+      const file='ui/'+name+'.ui';
+      patchTransactionTouchTargets(UIBuilder.read(file), name).write(file);
+    }
+  }
   if(target==='all'||target==='shop') patchShop();
   if(target==='all'||target==='market') patchMarket();
 }

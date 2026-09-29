@@ -3,14 +3,48 @@ script CharacterDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string ResolveDefaultUniqueSkillId(table character)
-		-- Repairs retired unique skills from the ten evolution families with a stable per-character roll.
+		-- Repairs known retired unique skills from the frozen family order.
 		if character == nil then
 			return ""
 		end
-		local seed = _CharacterGenerationCatalogLogic:StableHash("unique-first-job-backfill:"
-			.. (character.characterId or "") .. ":" .. (character.templateId or "")
-			.. ":" .. (character.baseName or character.displayName or ""))
-		return _CombatSkillCatalogLogic:SelectUniqueSkillId(character.uniqueSkillGrade or "COMMON", seed)
+		return _SkillCompatibilityCatalogLogic:ResolveLegacyUnique(character)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PreflightCharacterSkills(table character)
+		-- Classifies one saved character without writing. Unknown ids fail the whole load.
+		if character == nil then return { ok = false, code = "CHARACTER_NOT_FOUND" } end
+		if not _SkillCompatibilityCatalogLogic:EnsureLoaded()
+			or not _UniqueSkillEvolutionCatalogLogic:EnsureLoaded()
+			or not _MonsterSkillCatalogLogic:EnsureLoaded()
+			or not _SkillDefinitionCatalogLogic:EnsureLoaded() then
+			return { ok = false, code = "CATALOG_NOT_READY" }
+		end
+		local uniqueId = character.uniqueSkillId or ""
+		if uniqueId ~= "" and _UniqueSkillEvolutionCatalogLogic:Get(uniqueId, 1) == nil
+			and not _SkillCompatibilityCatalogLogic:IsKnownLegacyUnique(uniqueId)
+			and not _SkillCompatibilityCatalogLogic:IsKnownLegacyUnique(
+				_SkillDefinitionCatalogLogic:CanonicalUniqueSkillId(uniqueId)) then
+			log_error("DE-SKILL CONTENT_REFERENCE_UNRESOLVED character=" .. tostring(character.characterId or "")
+				.. " skill=" .. uniqueId)
+			return { ok = false, code = "CONTENT_REFERENCE_UNRESOLVED", skillId = uniqueId }
+		end
+		for index = 1, 5 do
+			local slot = "slot" .. tostring(index)
+			local previous = character.skillSlots ~= nil and (character.skillSlots[slot] or "") or ""
+			local metadata = character.skillSlotMetadata ~= nil and character.skillSlotMetadata[slot] or nil
+			local inheritedUnique = metadata ~= nil and metadata.source == "INHERITED"
+				and _SkillDefinitionCatalogLogic:CanonicalSkillId(previous) == ""
+				and _SkillDefinitionCatalogLogic:GetUniqueSkill(previous) ~= nil
+			if previous ~= "" and not inheritedUnique and _MonsterSkillCatalogLogic:Get(previous) == nil
+				and _MonsterSkillCatalogLogic:Get(_SkillDefinitionCatalogLogic:CanonicalSkillId(previous)) == nil
+				and not _SkillCompatibilityCatalogLogic:IsKnownLegacySlot(previous) then
+				log_error("DE-SKILL CONTENT_REFERENCE_UNRESOLVED character=" .. tostring(character.characterId or "")
+					.. " slot=" .. slot .. " skill=" .. previous)
+				return { ok = false, code = "CONTENT_REFERENCE_UNRESOLVED", skillId = previous }
+			end
+		end
+		return { ok = true, code = "OK" }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -81,12 +115,13 @@ script CharacterDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean BackfillCharacterSkills(table character)
 		local changed = false
-		if _UniqueSkillEvolutionCatalogLogic:Get(character.uniqueSkillId or "", 1) == nil then
-			local previous = character.uniqueSkillId or ""
+		local previousUnique = character.uniqueSkillId or ""
+		if _UniqueSkillEvolutionCatalogLogic:Get(previousUnique, 1) == nil
+			and (previousUnique == "" or _SkillCompatibilityCatalogLogic:IsKnownLegacyUnique(previousUnique)) then
 			character.uniqueSkillId = self:ResolveDefaultUniqueSkillId(character)
 			changed = character.uniqueSkillId ~= "" or changed
 			log("DE-SKILL UNIQUE_MIGRATED character=" .. tostring(character.characterId or "")
-				.. " from=" .. previous .. " to=" .. character.uniqueSkillId)
+				.. " from=" .. previousUnique .. " to=" .. character.uniqueSkillId)
 		end
 		-- Normalize persisted levels against the authored power-score ceiling without changing skill identity.
 		local maximumUniqueLevel = _SkillGrowthRuleCatalogLogic:GetMaximumPowerScoreLevel("UNIQUE_LEVEL")
@@ -123,10 +158,11 @@ script CharacterDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean MigrateRetiredSlotSkills(table character)
-		-- Convert occupied slots deterministically, preserving mastery and existing monster skills.
+		-- Replace retired ids once, preserving mastery and reserving current skills before conversion.
 		local used, changed = {}, false
 		for _, id in pairs(character.skillSlots or {}) do
-			if _MonsterSkillCatalogLogic:Get(id) ~= nil then used[id] = true end
+			local rule = _MonsterSkillCatalogLogic:Get(id)
+			if rule ~= nil and rule.id == id then used[id] = true end
 		end
 		for index = 1, 5 do
 			local slot = "slot" .. tostring(index)
@@ -135,7 +171,8 @@ script CharacterDomainLogic extends Logic
 			local inheritedUnique = metadata ~= nil and metadata.source == "INHERITED"
 				and _SkillDefinitionCatalogLogic:CanonicalSkillId(previous) == ""
 				and _SkillDefinitionCatalogLogic:GetUniqueSkill(previous) ~= nil
-			if previous ~= "" and not inheritedUnique and _MonsterSkillCatalogLogic:Get(previous) == nil then
+			local current = _MonsterSkillCatalogLogic:Get(previous)
+			if previous ~= "" and not inheritedUnique and (current == nil or current.id ~= previous) then
 				local replacement = _SkillDefinitionCatalogLogic:ResolveRetiredSlotSkill(previous, used)
 				if replacement ~= "" then
 					character.skillSlots[slot] = replacement

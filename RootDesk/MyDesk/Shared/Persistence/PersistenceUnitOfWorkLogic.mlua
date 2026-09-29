@@ -14,9 +14,9 @@ script PersistenceUnitOfWorkLogic extends Logic
 		if manager == nil then
 			return { ok = false, code = "PERSISTENCE_MANAGER_MISSING", entries = {} }
 		end
-		local coordinator = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
-		if not manager.LoadComplete or not manager.LoadSucceeded or coordinator == nil
-			or coordinator.WriteInProgress then
+		local save = _PersistenceHooksLogic:SaveCoordinatorState(owner)
+		if not manager.LoadComplete or not manager.LoadSucceeded or not save.present
+			or save.writeInProgress then
 			return { ok = false, code = "PERSISTENCE_NOT_READY", entries = {} }
 		end
 		local entries = {}
@@ -40,7 +40,7 @@ script PersistenceUnitOfWorkLogic extends Logic
 				payloadJson = target.PayloadJson or ""
 			})
 		end
-		return { ok = true, code = "OK", manager = manager, entries = entries, observationId = _UtilLogic:NewGuid() }
+		return { ok = true, code = "OK", owner = owner, manager = manager, entries = entries, observationId = _UtilLogic:NewGuid() }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -67,6 +67,21 @@ script PersistenceUnitOfWorkLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean CanBufferExploration(table unitOfWork, string reason)
+		-- Only reviewed, single-domain ordinary progress may acknowledge server memory before storage.
+		if unitOfWork == nil or not unitOfWork.ok or #unitOfWork.entries ~= 1 then return false end
+		if unitOfWork.owner == nil or not _PersistenceHooksLogic:SaveCoordinatorState(unitOfWork.owner).bufferExploration then return false end
+		local entry = unitOfWork.entries[1]
+		if entry.domainKey == _PersistenceDomainRegistryLogic.PendingJobsKey then
+			return reason == "AUTO_STEP" or reason == "AUTO_ACK_REPLAY"
+		end
+		if entry.domainKey ~= _PersistenceDomainRegistryLogic.ActiveRunKey
+			or (reason ~= "MANUAL_COMMAND" and reason ~= "LEGACY_CHOOSE_NODE") then return false end
+		local data = entry.target:GetData()
+		return data ~= nil and (data.state == "ACTIVE" or data.state == "ACTIVE_WAITING_INPUT")
+	end
+
+	@ExecSpace("ServerOnly")
 	method table Commit(table unitOfWork, table commitOptions)
 		-- Marks only mutated aggregates dirty, persists once, and restores every participant atomically on failure.
 		commitOptions = commitOptions or {}
@@ -89,6 +104,30 @@ script PersistenceUnitOfWorkLogic extends Logic
 			return { ok = true, code = "OK", mutated = false, changedEntries = changed }
 		end
 		unitOfWork.manager:MarkDomainsDirty(keys)
+		if commitOptions.deferExploration == true and not forceSave
+			and commitOptions.paidReceipt == nil and commitOptions.operatorReceipt == nil
+			and self:CanBufferExploration(unitOfWork, reason) then
+			return { ok = true, code = "OK", mutated = #changed > 0,
+				deferred = true, changedEntries = changed }
+		end
+		-- Reviewed callers may leave some changed keys dirty for the periodic/leave flush instead of this
+		-- transaction (credit budget). They stay in memory as the authoritative copy; a server loss drops
+		-- them together with the unsaved run, never duplicating a grant.
+		local deferSet = {}
+		if commitOptions.paidReceipt == nil and commitOptions.operatorReceipt == nil and not forceSave then
+			for _, key in ipairs(commitOptions.deferKeys or {}) do deferSet[key] = true end
+		end
+		local atomicKeys = {}
+		for _, key in ipairs(keys) do
+			if deferSet[key] ~= true then table.insert(atomicKeys, key) end
+		end
+		if #atomicKeys == 0 then
+			pcall(function() _LiveOpsObservationLogic:ObserveCommit(unitOfWork,reason,true) end)
+			pcall(function() _LiveOpsAnalyticsLogic:ObserveCommit(unitOfWork,reason,true) end)
+			log("DE-PERSIST COMMIT_DEFERRED reason=" .. tostring(reason) .. " keys=" .. table.concat(keys, ","))
+			return { ok = true, code = "OK", mutated = #changed > 0, deferred = true, changedEntries = changed }
+		end
+		keys = atomicKeys
 		local saved = false
 		if commitOptions.paidReceipt ~= nil and commitOptions.operatorReceipt ~= nil then
 			return { ok = false, code = "PERSISTENCE_RECEIPT_CONFLICT", mutated = false, changedEntries = changed }

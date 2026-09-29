@@ -14,14 +14,17 @@ class ProgressPresentationRegression(unittest.TestCase):
         self.h = create_harness()
         for name in ('CharacterGrowthPresentationLogic', 'FacilityProgressPresentationLogic'):
             self.h.load_class(name, None)
-        self.h.load_class('FacilityManagementLifecycleSupportLogic', {'SupportPresentScoutReveal'})
+        self.h.load_class('FacilityManagementLifecycleSupportLogic', {'SupportPresentScoutReveal', 'Install', 'GetContext'})
         self.h.load_class('ExpeditionMaintenanceLifecycleSupportLogic',
-                          {'SupportConfirmRelease', 'SupportCancelRelease', 'SupportHandleCharacterActionResult'})
-        self.h.load_class('FacilityManagementUILogic', {'OnFacilityPresentationResult'})
+                          {'SupportConfirmRelease', 'SupportCancelRelease', 'SupportHandleCharacterActionResult', 'Install', 'GetContext'})
+        self.h.load_class('FacilityManagementUILogic', {'Upgrade', 'OnFacilityPresentationResult'})
         source = (ROOT / 'RootDesk/MyDesk/Facility/UI/FacilityManagementUILogic.mlua').read_text(encoding='utf-8')
         body = re.search(r'\thandler OnFacilityPresentationResult\([^\n]+\)\n(.*?)^\tend', source, re.M | re.S).group(1)
         self.h.lua.globals()._FacilityManagementUILogic.OnFacilityPresentationResult = self.h.lua.eval(
             'function(self,event)\n' + body + '\nend')
+        self.h.load_class('FacilityClinicUILogic',
+                          {'BeginRequestOwnership', 'ClearRequestOwnership', 'OwnsResult', 'SlotAction',
+                           'Confirm', 'CloseDialog', 'OnResult', 'Install'})
         self.h.lua.execute('''
             function isvalid(e) return type(e)=='table' end
             function Vector2(x,y) return {x=x,y=y} end
@@ -62,8 +65,41 @@ class ProgressPresentationRegression(unittest.TestCase):
             for _,k in ipairs({'ScoutRevealAvatarEntity','ScoutRevealOverlayEntity','ScoutRevealStatsEntity',
                 'StatusText','ReleaseTitleText','ReleaseQuoteText','ReleaseConfirm','ReleaseConfirmButton','ReleaseCancelButton'}) do v[k]=entity() end
             v.Bridge={RequestLoadCached=function() end}
-            r=_ExpeditionMaintenanceLifecycleSupportLogic;r.GetRegisteredView=function() return v end
-            scout=_FacilityManagementLifecycleSupportLogic;scout.GetRegisteredView=function() return v end
+            r=_ExpeditionMaintenanceLifecycleSupportLogic
+            local maintContext={
+                ScreenRoot=v.ScreenRoot,
+                StatusText=v.StatusText,
+                ReleaseTitleText=v.ReleaseTitleText,
+                ReleaseQuoteText=v.ReleaseQuoteText,
+                ReleaseConfirm=v.ReleaseConfirm,
+                ReleaseConfirmButton=v.ReleaseConfirmButton,
+                ReleaseCancelButton=v.ReleaseCancelButton,
+                PromotionConfirmPopup=v.PromotionConfirmPopup,
+                GetTemp=function() return v._T end,
+                GetBridge=function() return v.Bridge end,
+                GetSelectedCharacterId=function() return v.SelectedCharacterId end,
+                GetPendingCharacterAction=function() return v.PendingCharacterAction end,
+                SetPendingCharacterAction=function(value) v.PendingCharacterAction=value end,
+                GetPendingReleaseVersion=function() return v.PendingReleaseVersion end,
+                SetPendingReleaseVersion=function(value) v.PendingReleaseVersion=value end,
+                SetSnapshot=function(value) v.Snapshot=value end,
+                Render=function() end,
+                RefreshDynamicSelections=function() end,
+            }
+            r:Install('default', maintContext)
+            scout=_FacilityManagementLifecycleSupportLogic
+            local scoutContext={
+                ScoutRevealAvatarEntity=v.ScoutRevealAvatarEntity,
+                ScoutRevealStatsEntity=v.ScoutRevealStatsEntity,
+                ScoutRevealOverlayEntity=v.ScoutRevealOverlayEntity,
+                ScreenRootEnabled=function() return v.ScreenRoot.Enable end,
+                GetScoutRevealSerial=function() return v.ScoutRevealSerial end,
+                GetScoutRevealTimerId=function() return v.ScoutRevealTimerId end,
+                SetScoutRevealTimerId=function(value) v.ScoutRevealTimerId=value end,
+                GetRevealFinished=function() return v._T.scoutRevealFinished end,
+                SetRevealFinished=function(value) v._T.scoutRevealFinished=value end
+            }
+            scout:Install('default', scoutContext)
         ''')
 
     def test_graph_uses_fixed_scale_and_settles_exactly(self):
@@ -116,6 +152,17 @@ class ProgressPresentationRegression(unittest.TestCase):
 
     def test_release_farewell_then_existing_receipt_without_second_grant(self):
         self.h.lua.execute('''
+            local presentationCopy={
+                ['ui.maintenance.lifecycle.farewell_title']='새로운 여정',
+                ['ui.maintenance.lifecycle.farewell_suffix']='는 새로운 여정을 떠났습니다.',
+                ['ui.maintenance.lifecycle.payout_title']='이적자금 수령',
+                ['ui.maintenance.lifecycle.payout_prefix']='이적자금으로 <color=#B17A18>',
+                ['ui.maintenance.lifecycle.payout_suffix']=' 메소</color>를 받았습니다.'
+            }
+            local fallbackText=_PresentationCopyCatalogLogic.Text
+            _PresentationCopyCatalogLogic.Text=function(self,key)
+                return presentationCopy[key] or fallbackText(self,key)
+            end
             v._T.releaseCharacterName='루나'
             r:SupportHandleCharacterActionResult('default','ReleaseCharacter',{ok=true,payloadJson={releasePayout=2500}})
             assert(v.PendingCharacterAction=='RELEASE_FAREWELL')
@@ -135,7 +182,7 @@ class ProgressPresentationRegression(unittest.TestCase):
             view.PendingUpgradeId='request';view.PendingUpgradeFacility='clinic'
             view.PendingUpgradeSnapshot={lifecycle={facilities={clinic=3}}}
             _UIPresentationEventBusLogic.DecodePresentationEnvelope=function(_,topic,action,p) return p end
-            _FacilityClinicUILogic={OnResult=function() end,Text=function() end}
+            _FacilityClinicUILogic={OnResult=function() end,Text=function() end,OwnsResult=function() return false end}
             local count=0;f.Show=function(_,facility,a,b) count=count+1;assert(a==3 and b==4) end
             local payload={lifecycle={facilities={clinic=4}}}
             local event={Topic='REQUEST_RESULT',Action='UpgradeLifecycleFacility',
@@ -145,6 +192,153 @@ class ProgressPresentationRegression(unittest.TestCase):
             view:OnFacilityPresentationResult(event);assert(count==1 and view.PendingUpgradeId=='')
             view.PendingUpgradeId='failed';event.PayloadJson={clientActionId='failed',ok=false,code='COST'}
             view:OnFacilityPresentationResult(event);assert(count==1 and view.PendingUpgradeId=='')
+        ''')
+
+    def test_unrelated_facility_response_cannot_close_or_unlock_clinic_dialog(self):
+        self.h.lua.execute('''
+            local view=_FacilityManagementUILogic
+            local clinic=_FacilityClinicUILogic
+            clinic:Install({
+                GetSnapshot=function() return view.Snapshot end,
+                GetOpenMode=function() return view.OpenMode end,
+                GetHandlers=function() return view.Handlers end,
+                GetBridge=function() return view:GetBridge() end,
+                Upgrade=function(facility) view:Upgrade(facility) end
+            })
+            view.StatusText=entity();view.OpenMode='ALL';view.PendingScoutClaimJobId=''
+            view.PendingUpgradeId='';view.PendingUpgradeFacility='';view.PendingUpgradeSnapshot=nil
+            view.RebuildCharacterIds=function() end;view.Render=function() end
+            clinic.Show=function(self,path,visible) if path=='FacilityDialog' then clinicVisible=visible end end
+            clinic.RenderDialog=function() end;clinic.Text=function() end
+            clinic.DialogMode='SELECT';clinicVisible=true;clinic:ClearRequestOwnership()
+            _UIPresentationEventBusLogic.DecodePresentationEnvelope=function(_,topic,action,p) return p end
+            _UIPresentationEventBusLogic.DecodeObject=function() return {lifecycle={facilities={},jobs={}},characters={},wallet={}} end
+
+            local unrelated={Topic='REQUEST_RESULT',Action='SetScoutPreference',
+                PayloadJson={clientActionId='scout-preference-old',ok=true,payloadJson={}}}
+            view:OnFacilityPresentationResult(unrelated)
+            assert(clinic.DialogMode=='SELECT' and clinicVisible and not clinic.Busy)
+
+            clinicSummary='unchanged'
+            clinic.Text=function(self,path,value) if path=='FacilityDialog/Panel/Summary' then clinicSummary=value end end
+            unrelated.PayloadJson={clientActionId='scout-preference-old',ok=false,code='STALE'}
+            view:OnFacilityPresentationResult(unrelated)
+            assert(clinic.DialogMode=='SELECT' and clinicVisible and clinicSummary=='unchanged')
+
+            clinic:BeginRequestOwnership('StartLifecycleJob','clinic-start-owned')
+            local stale={Topic='REQUEST_RESULT',Action='StartLifecycleJob',
+                PayloadJson={clientActionId='clinic-start-stale',ok=true,payloadJson={}}}
+            view:OnFacilityPresentationResult(stale)
+            assert(clinic.DialogMode=='SELECT' and clinicVisible and clinic.Busy)
+
+            local owned={Topic='REQUEST_RESULT',Action='StartLifecycleJob',
+                PayloadJson={clientActionId='clinic-start-owned',ok=true,payloadJson={}}}
+            view:OnFacilityPresentationResult(owned)
+            assert(clinic.DialogMode=='' and not clinicVisible and not clinic.Busy)
+
+            clinic.DialogMode='SELECT';clinicVisible=true
+            clinic:BeginRequestOwnership('StartLifecycleJob','clinic-start-closed')
+            assert(clinic:CloseDialog())
+            clinic.DialogMode='SELECT';clinicVisible=true
+            view:OnFacilityPresentationResult({Topic='REQUEST_RESULT',Action='StartLifecycleJob',
+                PayloadJson={clientActionId='clinic-start-closed',ok=true,payloadJson={}}})
+            assert(clinic.DialogMode=='SELECT' and clinicVisible and not clinic.Busy)
+
+            clinic.DialogMode=''
+            clinic:BeginRequestOwnership('ClaimLifecycleJob','clinic-claim-closed')
+            assert(not clinic:CloseDialog() and not clinic.Busy and clinic.PendingActionId=='')
+
+            view.GetBridge=function() return {} end
+            clinic.DialogMode='CANCEL';clinic.SelectedJob='job-inline';clinicVisible=true
+            clinic.RenderDialog=function() inlineRender=(inlineRender or 0)+1 end
+            _UtilLogic.NewGuid=function() return 'inline' end
+            _GameRequestBridgeFacilityLogic={
+                RequestCancelLifecycleJob=function(_,bridge,job,actionId)
+                    assert(job=='job-inline' and clinic.Busy and clinic.PendingActionId==actionId)
+                    view:OnFacilityPresentationResult({Topic='REQUEST_RESULT',Action='CancelLifecycleJob',
+                        PayloadJson={clientActionId=actionId,ok=true,payloadJson={}}})
+                end
+            }
+            inlineRender=0
+            clinic:Confirm()
+            assert(clinic.DialogMode=='' and not clinicVisible and not clinic.Busy and inlineRender==0)
+        ''')
+
+    def test_clinic_dispatch_owns_action_before_inline_response_for_every_mutation(self):
+        self.h.lua.execute('''
+            local view=_FacilityManagementUILogic
+            local clinic=_FacilityClinicUILogic
+            clinic:Install({
+                GetSnapshot=function() return view.Snapshot end,
+                GetOpenMode=function() return view.OpenMode end,
+                GetHandlers=function() return view.Handlers end,
+                GetBridge=function() return view:GetBridge() end,
+                Upgrade=function(facility) view:Upgrade(facility) end
+            })
+            view.ScreenRoot=entity();view.StatusText=entity();view.OpenMode='ALL'
+            view.PendingUpgradeId='';view.PendingUpgradeFacility='';view.PendingUpgradeSnapshot=nil
+            view.PendingScoutClaimJobId='';view.Snapshot={lifecycle={facilities={clinic=1},jobs={}},characters={},wallet={}}
+            view.GetBridge=function() return {} end
+            view.RebuildCharacterIds=function() end;view.Render=function() end
+            clinic.Show=function(self,path,visible) if path=='FacilityDialog' then clinicVisible=visible end end
+            clinic.RenderDialog=function() inlineRender=(inlineRender or 0)+1 end
+            clinic.Text=function() end
+            clinic.Character=function(self,id) return {characterId=id,injury={severity='HEAVY'}} end
+            clinic.Eligible=function() return true end
+            _FacilityProgressPresentationLogic.Show=function() end
+            _UIPresentationEventBusLogic.DecodePresentationEnvelope=function(_,topic,action,p) return p end
+            _UIPresentationEventBusLogic.DecodeObject=function() return {lifecycle={facilities={clinic=2},jobs={}},characters={},wallet={}} end
+            _UtilLogic.NewGuid=function() guid=(guid or 0)+1;return 'g'..tostring(guid) end
+            _SupportDiagnosticLogic={BeginRequest=function(_,operation,id) return id end}
+
+            function deliver(operation, actionId)
+                assert(clinic:OwnsResult(operation,{clientActionId=actionId}),
+                    operation..' dispatch reached bridge before clinic owned action id')
+                view:OnFacilityPresentationResult({Topic='REQUEST_RESULT',Action=operation,
+                    PayloadJson={clientActionId=actionId,ok=true,payloadJson={}}})
+            end
+            function reset(mode)
+                clinic:ClearRequestOwnership();clinic.DialogMode=mode;clinicVisible=true;inlineRender=0
+            end
+
+            _GameRequestBridgeFacilityLogic={
+                RequestStartLifecycleJob=function(_,bridge,kind,characterId,actionId)
+                    assert(kind=='HEAL_HEAVY:2' and characterId=='A');deliver('StartLifecycleJob',actionId)
+                end,
+                RequestCancelLifecycleJob=function(_,bridge,jobId,actionId)
+                    assert(jobId=='job-cancel');deliver('CancelLifecycleJob',actionId)
+                end,
+                RequestInstantCompleteClinicJob=function(_,bridge,jobId,actionId)
+                    assert(jobId=='job-instant');deliver('InstantCompleteClinicJob',actionId)
+                end,
+                RequestUpgradeLifecycleFacility=function(_,bridge,facility,actionId)
+                    assert(facility=='clinic');deliver('UpgradeLifecycleFacility',actionId)
+                end,
+                RequestClaimLifecycleJob=function(_,bridge,jobId,actionId)
+                    assert(jobId=='job-ready');deliver('ClaimLifecycleJob',actionId)
+                end,
+            }
+
+            reset('SELECT');clinic.SelectedCharacter='A';clinic.SelectedSlot=2
+            clinic:Confirm()
+            assert(clinic.DialogMode=='' and not clinicVisible and not clinic.Busy and inlineRender==0)
+
+            reset('CANCEL');clinic.SelectedJob='job-cancel'
+            clinic:Confirm()
+            assert(clinic.DialogMode=='' and not clinicVisible and not clinic.Busy and inlineRender==0)
+
+            reset('INSTANT');clinic.SelectedJob='job-instant'
+            clinic:Confirm()
+            assert(clinic.DialogMode=='' and not clinicVisible and not clinic.Busy and inlineRender==0)
+
+            reset('UPGRADE');clinic.UpgradeFacility='clinic';view.PendingUpgradeId='';view.Snapshot={lifecycle={facilities={clinic=1},jobs={}},characters={},wallet={}}
+            clinic:Confirm()
+            assert(clinic.DialogMode=='' and not clinicVisible and not clinic.Busy and inlineRender==0)
+
+            reset('');view.Snapshot={lifecycle={}}
+            _ClinicSlotPolicyLogic={BuildSlots=function() return {[3]={jobId='job-ready',state='READY',completeAtUtcMs=0}} end}
+            clinic:SlotAction(3)
+            assert(not clinic.Busy and clinic.PendingActionId=='')
         ''')
 
 

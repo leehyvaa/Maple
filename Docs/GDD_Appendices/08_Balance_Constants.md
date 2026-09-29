@@ -126,13 +126,13 @@
 | `MASTERY_SWAP_REFUND_BP` | 5000 (50%) |
 | `숙련도 Lv1→Lv10 총비용` | 6,200 exp (= 숙련의 돌 62개) |
 | `숙련도 Lv10 powerBp / sensitiveBp` | 13600 (+36%) / 10900 (+9%) |
-| 숙련의 돌 보급 상점가 | 원정대 토큰 300 / 1개 (`SUPPLY_MASTERY_STONE`) |
+| 숙련의 돌 원정대 토큰 상점가 | 원정대 토큰 300 / 1개 (`SUPPLY_MASTERY_STONE`) |
 | 숙련의 돌 캐시 상점가 | 차원 결정 20 / 5개 (`CASH_MASTERY_STONE`) |
 | 혼돈 마법각인 주문서 캐시 상점가 | 차원 결정 2 / 1개 (`CASH_ENGRAVING_CHAOS`) |
 | 마법각인 정제석 캐시 상점가 | 차원 결정 1 / 1개 (`CASH_ENGRAVING_REFINE`) |
 | `ENGRAVING_INHERIT_GOLD_COST` | 10,000 메소 / 장비 1회 계승 |
-| `CASH_STARTER_WEAPON` | 6,800 월드코인 / 차원 결정 170개 + Lv.7 무기 1개 선택, 계정당 평생 1회 |
-| `ENGRAVING_PROTECTED_REFINE_GOLD_COST` | 10,000 Meso (정제석 수치 하락 방지 보호 비용) |
+| `CASH_STARTER_WEAPON` | 유료 차원결정 60개(임시·확정 대기) / Lv.7 무기 1개 선택, 차원결정 지급 없음, 계정당 평생 1회, 현재 판매 중지·목록 숨김 |
+| `ENGRAVING_PROTECTED_REFINE_GOLD_COST` | 20,000 Meso (정제석 수치 하락 방지 보호 비용) |
 
 숙련도 4개 키는 `SkillSystemRuleData`, 레벨별 곡선(`requiredExp`/`powerBp`/`sensitiveBp`)은
 `SkillMasteryRuleData`가 소유합니다 — [부록 13 §1.2.1](13_Skill_Equipment_Master_Data.md#121-슬롯-스킬-숙련도-lv110) 참조.
@@ -340,7 +340,7 @@
 | `ENERGY_COST_PER_EXPEDITION` | 10 (STANDARD 수동·자동 시작 시 소비) |
 | `PRACTICE_RUN_PERSISTENT_REWARD_RATE` | 0% (PRACTICE는 에너지 미소비) |
 
-- STANDARD 자동 탐험 시작 시 에너지 10을 소비하고 `RUNNING` 작업을 저장한다. 서버가 행동별 진행과 전투 결과를 저장한 뒤 클라이언트에 표시하며, 미확인 전투가 있으면 재생 확인을 기다린다. 탐험 종료·전투 확인 후 정산하고 탐험 선택(`OPEN_DUNGEON_EXPEDITION`)으로 복귀한다. 예약 완료 시각이나 오프라인 누적 진행은 없다. 수동 전환은 같은 탐험을 인계하므로 에너지를 다시 소비하지 않으며, 신규 live 작업은 자동 취소 환불을 허용하지 않는다.
+- STANDARD 자동 탐험 시작 시 에너지 10을 소비하고 `RUNNING` 작업을 시작한다. 서버가 일반 행동과 전투 결과를 메모리(Ephemeral RAM)에 반영한 뒤 클라이언트에 표시하며 진행 자체는 저장하지 않는다. 미확인 전투가 있으면 재생 확인을 기다린다. 탐험이 끝나면 전투 확인 후 계정 보상을 정산하고(영속화는 10분 주기·퇴장 저장) 탐험 선택(`OPEN_DUNGEON_EXPEDITION`)으로 복귀한다. 예약 완료 시각이나 오프라인 누적 진행은 없다. 수동 전환은 같은 탐험을 저장해 인계하므로 에너지를 다시 소비하지 않으며, 신규 live 작업은 자동 취소 환불을 허용하지 않는다.
 
 ## 보급품
 
@@ -352,7 +352,7 @@
 | `REST_NODE_SUPPLY_GAIN` | 40 |
 | `SUPPLY_DEPLETION_RETIRE_COUNT` | 4 |
 | `SUPPLY_RETIRE_RESOURCE_KEEP_RATE` | 30% |
-| `EMERGENCY_ESCAPE_RESOURCE_KEEP_RATE` | 70% |
+| `MANUAL_ESCAPE_RETAINED_REWARD_BP` | 10000 (경험치·선택된 10종류 전량) |
 | `ABANDON_RUN_RESOURCE_KEEP_RATE` | 0% |
 | `SUPPLY_DEPLETION_1_COMBAT_MOD` | -10% |
 | `SUPPLY_DEPLETION_2_COMBAT_MOD` | -20% |
@@ -389,7 +389,7 @@
 | `REST_PORT_OPEN_TICK_MID` | 210 |
 | `REST_PORT_OPEN_TICK_HIGH` | 240 |
 | `REST_PORT_OPEN_TICK_TOP` | 270 |
-| `EMERGENCY_ESCAPE_RESOURCE_KEEP_RATE` | 50% |
+| `MANUAL_ESCAPE_RETAINED_REWARD_BP` | 10000 (경험치·선택된 10종류 전량) |
 | `TIMEOUT_RESOURCE_KEEP_RATE` | 30% |
 | `SUPPLY_RETIRE_RESOURCE_KEEP_RATE` | 30% |
 | `CLOSURE_WARNING_TICKS_BEFORE` | 80 |
@@ -402,8 +402,14 @@
 |----|---:|------|
 | `DUNGEON_NORMAL_MONSTER_COUNT_MIN` | 3 | 평상시 일반 몬스터 노드 최소 등장 개체 수 |
 | `DUNGEON_NORMAL_MONSTER_COUNT_MAX` | 4 | 평상시 일반 몬스터 노드 최대 등장 개체 수 (단일 종 팩) |
-| `DUNGEON_ELITE_MINION_COUNT_MIN` | 2 | 평상시 엘리트 노드 최소 일반 미니언 수 |
-| `DUNGEON_ELITE_MINION_COUNT_MAX` | 2 | 평상시 엘리트 노드 최대 일반 미니언 수 (엘리트 1 + 미니언 2) |
+| `DUNGEON_ELITE_MINION_COUNT_MIN` | 0 | 평상시 정예 노드 최소 일반 부하 수 (2026-09-28 부하 폐지) |
+| `DUNGEON_ELITE_MINION_COUNT_MAX` | 0 | 평상시 정예 노드 최대 일반 부하 수 |
+| `DUNGEON_ELITE_COUNT_MIN` | 2 | 정예 노드 최소 정예 수 (2026-09-28 정예 2마리 고정) |
+| `DUNGEON_ELITE_COUNT_MAX` | 2 | 정예 노드 최대 정예 수 |
+| `DUNGEON_ELITE_DEBUFF_BP_JSON` | 던전별 JSON | 정예 역할 개체 HP·공격·마법 약화 bp(1~10000, 미기재 10000). 권장 전투력 파티가 정예 2마리를 풀피로 상대해 약 60% 이기도록 던전별로 맞춘 값. 침식 노드와 침략 몬스터에는 적용하지 않음. 정예 강화는 하지 않으므로 약화가 없는 던전은 60%보다 쉬울 수 있음 |
+| `HIDDEN_BOSS_DUNGEON_SCALE_BP_JSON` | 던전별 JSON | 히든 보스 HP·공격·마법 던전별 배율 bp(1~50000). 공용 히든 규칙(아래 `HIDDEN_BOSS_*`, 등급 약화 단계) 뒤에 곱함. 최종 HP·공격 기하평균이 같은 던전 일반 보스의 1.5배가 되도록 맞춘 값 |
+| `DIMENSIONAL_BOSS_DUNGEON_SCALE_BP_JSON` | 던전별 JSON | 차원 보스 던전별 배율 bp(1~50000). 공용 차원 규칙 뒤에 곱함. 같은 던전 일반 보스의 2배 기준 |
+| `BOSS_PHASE_TWO_HP_BP` | 5000 | 일반 보스 2페이즈 시작 HP 비율. 런 추가 스킬은 이 이하에서만 사용 |
 | `DIMENSIONAL_BOSS_HP_BP` | 25000 | 차원 침략자 HP 배율 (250%) |
 | `DIMENSIONAL_BOSS_ATTACK_BP` | 16000 | 차원 침략자 물리 공격력 배율 (160%) |
 | `DIMENSIONAL_BOSS_MAGIC_BP` | 16000 | 차원 침략자 마법 공격력 배율 (160%) |
@@ -446,6 +452,8 @@
 ### 최초 테스트 합격 기준
 
 `BalanceTargetData.csv`는 목표 정의이며 실측 결과가 아니다. `ContentValidatorLogic:ValidateBalanceTargets()`는 행의 범위·중복·필수값만 검사한다. `hardGate=true`도 해당 목표를 실제 달성했다는 의미가 아니다. 아래 확률·성장·경제 목표는 현재 전투·부상·무료 치료 규칙으로 시나리오를 실행해 별도로 검증해야 한다.
+
+2026-09-28 획득 시간 목표 6행(`hardGate=false`, 측정 전 초안): `TOP_LEVEL10_EQUIPMENT_DAYS` 21~35일, `FIRST_LEGENDARY_SKILL_RUNS` 40~90회, `FIRST_ULTIMATE_SKILL_RUNS` 120~250회, `PROMOTION2_DAYS` 5~10일, `PROMOTION3_DAYS` 14~24일, `PROMOTION4_DAYS` 30~50일. 시뮬레이터(`good_player_model.py`)는 보스 전용 승급 정수(`BOSS_ESSENCE_DROP`×`bossEssenceItemsJson`)와 스킬석 테마 배율을 반영한다.
 
 `DAILY_NORMAL_REWARD_RUNS`는 기존 식별자를 유지하되, 의미를 **자연 회복 에너지의 하루 탐험 환산량**으로 정리한다. 86,400,000ms / 360,000ms / 10 = 24회분이며 실제 완료 횟수·일일 제한·평균 유저 행동 목표가 아니다. 자연 회복 상한 도달로 버려지는 회복량, 시작 보유 에너지, 레벨업 지급은 별도 계산한다.
 
@@ -490,7 +498,7 @@ GENERAL_SKILL_RATE_BY_TARGET_LEVEL
 GENERAL_SKILL_GRADE_RATE_BY_PROMOTION
 GENERAL_SKILL_FAIL_STREAK_BONUS
 SUPPLY_RETIRE_RESOURCE_KEEP_RATE = 0.30
-EMERGENCY_ESCAPE_RESOURCE_KEEP_RATE = 0.50
+MANUAL_ESCAPE_RETAINED_REWARD_BP = 10000 -- 경험치 100%, 가방 회수는 위쪽 10종류
 ABANDON_RUN_RESOURCE_KEEP_RATE = 0.00
 CRITICAL_DAMAGE_MULTIPLIER = 1.50
 AI_NODE_BASE_VALUES
@@ -519,7 +527,7 @@ DAILY_ECONOMY_TARGETS
 
 | 데이터 | 주요 키 |
 |---|---|
-| `CombatSpatialRuleData.csv` (26행 EXACT) | `PARTY_SPAWN_X_1..3`, `RIVAL_SPAWN_X_1..3`, `MONSTER_CENTER_X`, `MONSTER_SPAWN_SPACING`, `STANDOFF_GAP_MILLI=4000`, `MOVE_STEP_MAX_TICKS=4`, `FIRST_WINDUP_TICK_MIN_NODE=30`, `FIRST_WINDUP_TICK_MAX_NODE=50`, `FIRST_WINDUP_TICK_MIN_RIVAL=1`, `FIRST_WINDUP_TICK_MAX_RIVAL=10`, `RETREAT_BOX_MARGIN_MILLI=300`, `BODY_WIDTH_MILLI`, `BODY_HEIGHT_MILLI`, `PROJECTILE_SIZE_BP`, `DEFAULT_MAX_TARGETS=6`, `HIT_IFRAME_TICKS`, `KNOCKBACK_MILLI`, `COMBAT_ENTRY_MIN_HP=1` |
+| `CombatSpatialRuleData.csv` (54행 EXACT) | `PARTY_SPAWN_X_1..3`, `RIVAL_SPAWN_X_1..3`, `MONSTER_CENTER_X`, `MONSTER_SPAWN_SPACING`, `STANDOFF_GAP_MILLI=4000`, `MOVE_STEP_MAX_TICKS=4`, `FIRST_WINDUP_TICK_MIN_NODE=30`, `FIRST_WINDUP_TICK_MAX_NODE=50`, `FIRST_WINDUP_TICK_MIN_RIVAL=1`, `FIRST_WINDUP_TICK_MAX_RIVAL=10`, `RETREAT_BOX_MARGIN_MILLI=300`, `BODY_WIDTH_MILLI`, `BODY_HEIGHT_MILLI`, `PROJECTILE_SIZE_BP`, `DEFAULT_MAX_TARGETS=6`, `HIT_IFRAME_TICKS`, `KNOCKBACK_MILLI`, `COMBAT_ENTRY_MIN_HP=1` |
 | `WeaponReachRuleData.csv` | `weaponType`, `reachMilli`, `colliderHeightMilli`, `spriteSwingWidthPx`, `attackClass` |
 | `EquipmentCatalogData.csv` | 선택적 `reachMilliOverride` |
 

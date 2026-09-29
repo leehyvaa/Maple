@@ -39,16 +39,23 @@ for (const name of ['Boss','Selected']) {
 b.sprite(overlay+'/Tooltip',{anchor:'bottom-center',pos:[0,22],rect_size:[520,270],image_ruid:skin,sprite_type:1,raycast:false,enable:false});
 text(overlay+'/Tooltip/Title','',18,14,484,30,23);
 text(overlay+'/Tooltip/Body','',18,50,484,205,18);
-// Detached strips follow HP labels, avoiding monster native sprite scale/pivot differences.
+// Runtime clones inherit their input receiver and overhead strip from these templates.
+// Remove children left by pre-template branch merges, whose numbered parents no longer exist.
 for(let i=1;i<=5;i++) {
-  const strip=board+'/GridSurface/MonsterHP'+i+'/InspectionStrip';
-  b.empty(strip,{anchor:'top-center',pos:[0,38],rect_size:[146,28],enable:false});
-  for(let j=1;j<=5;j++)slot(strip+'/Slot'+j,(j-1)*29,0,27);
+  for(const prefix of ['EnemySlime','RivalAvatar']) {
+    const old=board+'/GridSurface/'+prefix+i+'/InspectTarget';
+    if(b.find(old)) b.remove(old);
+  }
+  const old=board+'/GridSurface/MonsterHP'+i+'/InspectionStrip';
+  if(b.find(old)) b.remove(old);
 }
-for(const prefix of ['EnemySlime','RivalAvatar'])for(let i=1;i<=5;i++) {
-  const actor=board+'/GridSurface/'+prefix+i;
+const strip=board+'/GridSurface/MonsterHPTemplate/InspectionStrip';
+b.empty(strip,{anchor:'top-center',pos:[0,38],rect_size:[146,28],enable:false});
+for(let j=1;j<=5;j++)slot(strip+'/Slot'+j,(j-1)*29,0,27);
+for(const prefix of ['EnemySlime','RivalAvatar']) {
+  const actor=board+'/GridSurface/'+prefix+'Template';
   b.panel(actor+'/InspectTarget',{anchor:'stretch',color:'#FFFFFF',alpha:0,raycast:true});
   b.addComponent(actor+'/InspectTarget','MOD.Core.UITouchReceiveComponent');
 }
 b.write(file,{lint:true,strict:true,lint_verbose:true});
-console.log('Combat inspection panels, 5 overhead strips, and 10 input targets authored.');
+console.log('Combat inspection panels and cloneable actor/HP templates authored.');

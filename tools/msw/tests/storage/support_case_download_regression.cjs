@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const {createAssembler} = require('../../support_case_download.js');
+const {createAssembler} = require('../../liveops/support_case_download.js');
 const bundle = {kind:'DE_SUPPORT_CASE',schemaVersion:1,caseId:'case-한글',constraints:{automaticCompensationAllowed:false},inquiry:{body:'<script>throw 1</script> 한글'},clientTimeline:[{evidenceId:'C1'}]};
 const raw = JSON.stringify(bundle);
 let a = createAssembler();

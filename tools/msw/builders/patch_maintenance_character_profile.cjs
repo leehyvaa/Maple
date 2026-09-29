@@ -107,6 +107,7 @@ b.patch(w+'/CharacterRail',{pos:[-640,-90],rect_size:[360,620]});
 b.patch(w+'/CharacterRail/Label',{rect_size:[324,42]});
 b.patch(w+'/CharacterRail/RosterScroll',{pos:[0,-28],rect_size:[340,526]});
 b.patch(w+'/CharacterRail/RosterScroll/ItemTemplate',{rect_size:[320,88]});
+require('./patch_maintenance_radar_geometry.cjs').applyMaintenanceRadarGeometry(b);
 b.write(file);
 b.injectBindings('RootDesk/MyDesk/Expedition/Presentation/ExpeditionMaintenancePresenterLogic.mlua',{
   CharacterRadarRoot:radar,CharacterDetailedStats:details,CharacterTraitText:a+'/Personality/Label'

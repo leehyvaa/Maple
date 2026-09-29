@@ -1,5 +1,7 @@
 """Real application/UoW/wallet rollback; native storage is a failing test port."""
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 import inventory_dismantle_regression as shared
 
 
@@ -69,6 +71,14 @@ class EngravingInheritanceRegression(unittest.TestCase):
 
     def test_weapon_claim_save_failure_preserves_entitlement_then_claims_once(self):
         self.h.load_class("StarterPackageLogic")
+        original_read = Path.read_text
+        def read_for_lua(path, *args, **kwargs):
+            text = original_read(path, *args, **kwargs)
+            if path.name == "StarterPackageDomainLogic.mlua":
+                text = text.replace("count += 1 end end", "count = count + 1 end end")
+            return text
+        with patch.object(Path, "read_text", read_for_lua):
+            self.h.load_class("StarterPackageDomainLogic", {"WeaponChoices", "ClaimState"})
         self.h.load_class("PlayerCoreDataComponent", {"RestorePayload", "ReplaceData", "CreateWorkingCopy"})
         self.lua.execute('''
             inheritFixture()
@@ -83,7 +93,9 @@ class EngravingInheritanceRegression(unittest.TestCase):
             _EquipmentCatalogLogic={TemplateOrder={"test-lv7"},EnsureLoaded=function() return true end,
                 Get=function() return {id="test-lv7",name="test",slot="WEAPON",level=7} end,
                 BuildInventoryItem=function(self,id) return {itemInstanceId=id,kind="EQUIPMENT",slot="WEAPON",equipmentLevel=7} end}
-            _CommerceApplicationLogic.GetShopSnapshot=function() return {ok=true} end
+            owner:GetComponent("script.CharacterDataComponent").GetData=function() return {} end
+            _CommerceEntitlementDomainLogic={BuildShopSnapshot=function() return {ok=true,code="OK"} end}
+            _CommerceShopPresentationLogic={BuildClientShopSnapshot=function(self,snapshot)return snapshot end}
             local i,c=inventory.PayloadJson,core.PayloadJson
             saveFails=true
             assert(_StarterPackageLogic:Claim(owner,"test-lv7").code=="SAVE_FAILED")

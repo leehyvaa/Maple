@@ -1,35 +1,61 @@
 @Logic
 script ExpeditionDispatchRosterViewSupportLogic extends Logic
+	property table RegisteredContexts = nil
+
+	@ExecSpace("ClientOnly")
+	method void Install(string sessionKey, any context)
+		-- Stores the facade-built presentation context so this support never names the facade.
+		if self.RegisteredContexts == nil then
+			self.RegisteredContexts = {}
+		end
+		self.RegisteredContexts[sessionKey or ""] = context
+	end
+
+	@ExecSpace("ClientOnly")
+	method any GetContext(string sessionKey)
+		-- Returns the installed presentation context for this session, or nil before install.
+		if self.RegisteredContexts == nil then
+			return nil
+		end
+		return self.RegisteredContexts[sessionKey or ""]
+	end
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Owns how the dispatch screen paints roster and squad cards: avatar warm-up and reveal timing,
 		-- one squad row, the selected-character detail panel, and the detail avatar slot. The screen keeps
-		-- its bindings and selection state and passes itself in.
+		-- its bindings and selection state in the shared context installed by the facade.
 		if _DiagnosticLogLogic:ShouldLogClient("ARCH") then log("DE-ARCH EXPEDITION_DISPATCH_ROSTER_VIEW_READY") end
 	end
 
 	@ExecSpace("ClientOnly")
-	method void WireExplorationPreview(ExpeditionDispatchUILogic view)
+	method void WireExplorationPreview(string sessionKey)
+		-- Binds the dungeon-preview toolbar, drop popup, and monster cells through context callbacks.
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
+		local handlers = context.GetHandles()
 		local base = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/"
 		for index = 1, 3 do
 			local slot = index
-			_UIScreenStateLogic:BindClick(view.Handlers, _EntityService:GetEntityByPath(base .. "MembersStep/Toolbar/Preset" .. tostring(slot)), function()
-				self:SelectPreset(view, slot)
+			_UIScreenStateLogic:BindClick(handlers, _EntityService:GetEntityByPath(base .. "MembersStep/Toolbar/Preset" .. tostring(slot)), function()
+				-- Loads the preset assigned to this toolbar slot.
+				self:SelectPreset(sessionKey, slot)
 			end)
 		end
-		_UIScreenStateLogic:BindClick(view.Handlers, _EntityService:GetEntityByPath(base .. "MembersStep/Toolbar/SavePreset"), function()
-			self:SavePreset(view)
+		_UIScreenStateLogic:BindClick(handlers, _EntityService:GetEntityByPath(base .. "MembersStep/Toolbar/SavePreset"), function()
+			-- Saves the current selection into the active preset slot.
+			self:SavePreset(sessionKey)
 		end)
-		_UIScreenStateLogic:BindClick(view.Handlers, _EntityService:GetEntityByPath(base .. "MembersStep/SquadAnalysis/Equipment"), function()
-			view:OpenEquipmentChange()
+		_UIScreenStateLogic:BindClick(handlers, _EntityService:GetEntityByPath(base .. "MembersStep/SquadAnalysis/Equipment"), function()
+			-- Opens the equipment change flow for the selected member.
+			context.OpenEquipmentChange()
 		end)
 		self._T.previewBindings = {}
 		for index = 0, 12 do
 			local key = index == 0 and "Boss" or ("Monster" .. tostring(index))
 			local cell = _EntityService:GetEntityByPath(base .. "DungeonStep/DungeonInfo/" .. key)
 			if isvalid(cell) then
-				local enter = cell:ConnectEvent(UITouchEnterEvent, function() self:ShowMonsterDrops(view, key, false) end)
+				local enter = cell:ConnectEvent(UITouchEnterEvent, function() self:ShowMonsterDrops(sessionKey, key, false) end)
 				local exit = cell:ConnectEvent(UITouchExitEvent, function()
 					-- Leave a short crossing interval so the popup itself can receive wheel/touch input.
 					self._T.dropExitSerial = (self._T.dropExitSerial or 0) + 1
@@ -39,138 +65,260 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 					end, 0.2)
 				end)
 				table.insert(self._T.previewBindings, { entity = cell, enter = enter, exit = exit })
-				_UIScreenStateLogic:BindClick(view.Handlers, cell, function() self:ShowMonsterDrops(view, key, true) end)
+				_UIScreenStateLogic:BindClick(handlers, cell, function() self:ShowMonsterDrops(sessionKey, key, true) end)
 			end
 		end
 		local popup = _EntityService:GetEntityByPath(base .. "DungeonStep/DropPopup")
 		if isvalid(popup) then
 			local enter = popup:ConnectEvent(UITouchEnterEvent, function()
+				-- Cancels a pending hide while the pointer rests on the popup.
 				self._T.dropExitSerial = (self._T.dropExitSerial or 0) + 1
 			end)
 			local exit = popup:ConnectEvent(UITouchExitEvent, function()
-				if not self._T.dropPinned then self:HideMonsterDrops() end
+				-- Hides the popup shortly after the pointer leaves unless a cell pinned it or a child
+				-- skill/drop slot took the pointer (child hover bumps the serial).
+				self._T.dropExitSerial = (self._T.dropExitSerial or 0) + 1
+				local serial = self._T.dropExitSerial
+				_TimerService:SetTimerOnce(function()
+					if serial == self._T.dropExitSerial and not self._T.dropPinned then self:HideMonsterDrops() end
+				end, 0.2)
 			end)
 			table.insert(self._T.previewBindings, { entity = popup, enter = enter, exit = exit })
-			_UIScreenStateLogic:BindClick(view.Handlers, popup:GetChildByName("Close"), function() self:HideMonsterDrops() end)
+			_UIScreenStateLogic:BindClick(handlers, popup:GetChildByName("Close"), function() self:HideMonsterDrops() end)
+			for index = 1, 6 do
+				local slotIndex = index
+				local slot = popup:GetChildByName("Skills") ~= nil and popup:GetChildByName("Skills"):GetChildByName("Slot" .. tostring(index)) or nil
+				if isvalid(slot) then self:BindInfoHover(handlers, slot, "SKILL", slotIndex) end
+			end
 		end
-		_UIScreenStateLogic:BindClick(view.Handlers, _EntityService:GetEntityByPath(base .. "MembersStep/Toolbar/RecommendButton"), function()
-			if view.CurrentStep ~= "MEMBERS" or view.RequestPhase ~= "IDLE" then return end
-			local candidates = {}
-			for _, character in ipairs(view.RosterCharacters or {}) do
-				if view:CharacterLockLabel(character) == "" then table.insert(candidates, character) end
-			end
-			table.sort(candidates, function(a, b)
-				if (a.power or 0) == (b.power or 0) then return a.characterId < b.characterId end
-				return (a.power or 0) > (b.power or 0)
-			end)
-			view.SelectedMemberIds = {}
-			local required = view.Snapshot.squadRules.regularMemberRequired or 3
-			for index = 1, math.min(required, #candidates) do table.insert(view.SelectedMemberIds, candidates[index].characterId) end
-			view:RefreshMemberSelectionState(false)
-			if #view.SelectedMemberIds == required then
-				_UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "DISPATCH_MEMBERS_READY")
-			end
+		_UIScreenStateLogic:BindClick(handlers, _EntityService:GetEntityByPath(base .. "MembersStep/Toolbar/RecommendButton"), function()
+			-- Auto-selects the strongest unlocked members for the required squad size.
+			self:RecommendMembers(sessionKey)
 		end)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RenderPresets(ExpeditionDispatchUILogic view)
+	method void RecommendMembers(string sessionKey)
+		-- Fills the selection with the highest-power unlocked candidates and signals readiness.
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
+		if context.GetCurrentStep() ~= "MEMBERS" or context.GetRequestPhase() ~= "IDLE" then return end
+		local candidates = {}
+		for _, character in ipairs(context.GetRosterCharacters() or {}) do
+			if context.CharacterLockLabel(character) == "" then table.insert(candidates, character) end
+		end
+		table.sort(candidates, function(a, b)
+			if (a.power or 0) == (b.power or 0) then return a.characterId < b.characterId end
+			return (a.power or 0) > (b.power or 0)
+		end)
+		local selectedMemberIds = {}
+		local snapshot = context.GetSnapshot()
+		local required = snapshot.squadRules.regularMemberRequired or 3
+		for index = 1, math.min(required, #candidates) do table.insert(selectedMemberIds, candidates[index].characterId) end
+		context.SetSelectedMemberIds(selectedMemberIds)
+		context.RefreshMemberSelectionState(false)
+		if #selectedMemberIds == required then
+			_UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "DISPATCH_MEMBERS_READY")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderPresets(string sessionKey)
+		-- Repaints the three preset buttons and the save button from authoritative preset state.
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
+		local snapshot = context.GetSnapshot()
 		local base = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/Toolbar/"
-		local presets = view.Snapshot ~= nil and view.Snapshot.dispatchPresets or {}
-		for slot = 1, 3 do
-			local button = _EntityService:GetEntityByPath(base .. "Preset" .. tostring(slot))
-			if isvalid(button) then
-				local preset = presets ~= nil and presets["PRESET:" .. tostring(slot)] or nil
-				button.TextGUIRendererComponent.Text = "프리셋 " .. tostring(slot) .. (preset ~= nil and "\n저장됨" or "\n빈 슬롯")
-				button.ButtonComponent.Enable = view.RequestPhase == "IDLE"
-				view:SetChoiceButtonVisual(button.ButtonComponent, view.SelectedPresetSlot == slot)
+		local presets = snapshot ~= nil and snapshot.dispatchPresets or {}
+			for slot = 1, 3 do
+				local button = _EntityService:GetEntityByPath(base .. "Preset" .. tostring(slot))
+				if isvalid(button) then
+					local preset = presets ~= nil and presets["PRESET:" .. tostring(slot)] or nil
+					button.TextGUIRendererComponent.Text =
+						_PresentationCopyCatalogLogic:Text("ui.dispatch.roster.preset_prefix") .. tostring(slot)
+						.. _PresentationCopyCatalogLogic:Text(preset ~= nil
+							and "ui.dispatch.roster.preset_saved_suffix" or "ui.dispatch.roster.preset_empty_suffix")
+				button.ButtonComponent.Enable = context.GetRequestPhase() == "IDLE"
+				context.SetChoiceButtonVisual(button.ButtonComponent, context.GetSelectedPresetSlot() == slot)
 			end
 		end
 		local save = _EntityService:GetEntityByPath(base .. "SavePreset")
 		if isvalid(save) then
-			save.TextGUIRendererComponent.Text = view.RequestPhase == "COMMAND:SAVE_PRESET" and "저장 중…" or "저장하기"
-			save.ButtonComponent.Enable = view.RequestPhase == "IDLE" and #view.SelectedMemberIds == 3
+				save.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(
+					context.GetRequestPhase() == "COMMAND:SAVE_PRESET"
+						and "ui.dispatch.roster.save_in_progress" or "ui.dispatch.roster.save_action")
+			save.ButtonComponent.Enable = context.GetRequestPhase() == "IDLE" and #context.GetSelectedMemberIds() == 3
 		end
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SelectPreset(ExpeditionDispatchUILogic view, integer slot)
-		if view.CurrentStep ~= "MEMBERS" or view.RequestPhase ~= "IDLE" or slot < 1 or slot > 3 then return end
-		view.SelectedPresetSlot = slot
-		local preset = (view.Snapshot.dispatchPresets or {})["PRESET:" .. tostring(slot)]
+	method void SelectPreset(string sessionKey, integer slot)
+		-- Loads a saved preset into the selection, skipping members that are no longer usable.
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
+		if context.GetCurrentStep() ~= "MEMBERS" or context.GetRequestPhase() ~= "IDLE" or slot < 1 or slot > 3 then return end
+		context.SetSelectedPresetSlot(slot)
+		local preset = (context.GetSnapshot().dispatchPresets or {})["PRESET:" .. tostring(slot)]
 		if preset == nil then
-			self:RenderPresets(view)
-			view.StatusText.Text = "프리셋 " .. tostring(slot) .. " · 대원 3명을 선택하고 저장하기를 누르세요."
+			self:RenderPresets(sessionKey)
+				context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.preset_prefix")
+					.. tostring(slot) .. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.preset_empty_hint_suffix")
 			return
 		end
-		view.SelectedMemberIds = {}
+		local selectedMemberIds = {}
 		local skipped = {}
 		for _, id in ipairs(preset.memberIds or {}) do
-			local character = view:FindRosterCharacter(id)
-			if character ~= nil and view:CharacterLockLabel(character) == "" then
-				table.insert(view.SelectedMemberIds, id)
+			local character = context.FindRosterCharacter(id)
+			if character ~= nil and context.CharacterLockLabel(character) == "" then
+				table.insert(selectedMemberIds, id)
 			else
-				table.insert(skipped, character ~= nil and view:CharacterName(character) or "미보유 대원")
+					table.insert(skipped, character ~= nil and context.CharacterName(character)
+						or _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.unowned_member"))
 			end
 		end
-		view:RefreshMemberSelectionState(false)
-		view.StatusText.Text = #skipped == 0 and ("프리셋 " .. tostring(slot) .. "을 불러왔습니다.")
-			or ("선택 불가: " .. table.concat(skipped, ", ") .. " · 다른 대원을 선택하세요.")
-		if #view.SelectedMemberIds == 3 then _UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "DISPATCH_MEMBERS_READY") end
-		log("DE-PRESET LOADED slot=" .. tostring(slot) .. " selected=" .. tostring(#view.SelectedMemberIds) .. " skipped=" .. tostring(#skipped))
+		context.SetSelectedMemberIds(selectedMemberIds)
+		context.RefreshMemberSelectionState(false)
+			context.StatusText.Text = #skipped == 0
+				and (_PresentationCopyCatalogLogic:Text("ui.dispatch.roster.preset_prefix") .. tostring(slot)
+					.. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.preset_loaded_suffix"))
+				or (_PresentationCopyCatalogLogic:Text("ui.dispatch.roster.selection_unavailable_prefix")
+					.. table.concat(skipped, ", ")
+					.. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.choose_other_suffix"))
+		if #selectedMemberIds == 3 then _UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "DISPATCH_MEMBERS_READY") end
+		log("DE-PRESET LOADED slot=" .. tostring(slot) .. " selected=" .. tostring(#selectedMemberIds) .. " skipped=" .. tostring(#skipped))
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SavePreset(ExpeditionDispatchUILogic view)
-		if view.CurrentStep ~= "MEMBERS" or view.RequestPhase ~= "IDLE" or #view.SelectedMemberIds ~= 3 then return end
-		local bridge = view:GetBridge()
-		if bridge == nil or not _UIScreenRequestSessionLogic:CanRequest(view._T.dispatchSession) then return end
-		local key = "PRESET:" .. tostring(view.SelectedPresetSlot)
-		local preset = (view.Snapshot.dispatchPresets or {})[key]
+	method void SavePreset(string sessionKey)
+		-- Persists the exact three-member selection into the active preset slot.
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
+		if context.GetCurrentStep() ~= "MEMBERS" or context.GetRequestPhase() ~= "IDLE" or #context.GetSelectedMemberIds() ~= 3 then return end
+		local bridge = context.GetBridge()
+		local temp = context.GetTemp()
+		if bridge == nil or not _UIScreenRequestSessionLogic:CanRequest(temp.dispatchSession) then return end
+		local key = "PRESET:" .. tostring(context.GetSelectedPresetSlot())
+		local preset = (context.GetSnapshot().dispatchPresets or {})[key]
 		local actionId = "dispatch-preset-" .. _UtilLogic:NewGuid()
-		if not _UIScreenRequestSessionLogic:Track(view._T.dispatchSession, "SaveDispatchPreset", actionId) then return end
-		view.RequestPhase = "COMMAND:SAVE_PRESET"
-		view.StatusText.Text = "프리셋 " .. tostring(view.SelectedPresetSlot) .. " 저장 중…"
-		self:RenderPresets(view)
-		_GameRequestBridgeCharacterLogic:RequestSetSquad(bridge, key, view.SelectedMemberIds[1], view.SelectedMemberIds[2],
-			view.SelectedMemberIds[3], preset ~= nil and preset.version or 1, actionId)
+		if not _UIScreenRequestSessionLogic:Track(temp.dispatchSession, "SaveDispatchPreset", actionId) then return end
+		context.SetRequestPhase("COMMAND:SAVE_PRESET")
+			context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.preset_prefix")
+				.. tostring(context.GetSelectedPresetSlot())
+				.. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.preset_saving_suffix")
+		self:RenderPresets(sessionKey)
+		local selectedMemberIds = context.GetSelectedMemberIds()
+		_GameRequestBridgeCharacterLogic:RequestSetSquad(bridge, key, selectedMemberIds[1], selectedMemberIds[2],
+			selectedMemberIds[3], preset ~= nil and preset.version or 1, actionId)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyPresetResult(ExpeditionDispatchUILogic view, table envelope)
-		if view.RequestPhase ~= "COMMAND:SAVE_PRESET"
-			or not _UIScreenRequestSessionLogic:Accept(view._T.dispatchSession, "SaveDispatchPreset", envelope.clientActionId) then return end
-		view.RequestPhase = "IDLE"
+	method void ApplyPresetResult(string sessionKey, table envelope)
+		-- Applies the authoritative preset-save acknowledgement correlated to this session.
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
+		local temp = context.GetTemp()
+		if context.GetRequestPhase() ~= "COMMAND:SAVE_PRESET"
+			or not _UIScreenRequestSessionLogic:Accept(temp.dispatchSession, "SaveDispatchPreset", envelope.clientActionId) then return end
+		context.SetRequestPhase("IDLE")
+		local snapshot = context.GetSnapshot()
 		if envelope.ok then
 			local result = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, "SaveDispatchPreset")
 			if result ~= nil and result.dispatchPresets ~= nil then
-				view.Snapshot.dispatchPresets = result.dispatchPresets
-				view.StatusText.Text = "프리셋 " .. tostring(view.SelectedPresetSlot) .. "에 대원 3명을 저장했습니다."
-				log("DE-PRESET UI_SAVE_CONFIRMED slot=" .. tostring(view.SelectedPresetSlot))
-			else view.StatusText.Text = "저장 결과를 확인하지 못했습니다. 화면을 다시 열어 확인하세요." end
-		else
-			view.StatusText.Text = "프리셋 저장 실패: " .. tostring(envelope.code)
+				snapshot.dispatchPresets = result.dispatchPresets
+					context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.preset_prefix")
+						.. tostring(context.GetSelectedPresetSlot())
+						.. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.preset_saved_members_suffix")
+					log("DE-PRESET UI_SAVE_CONFIRMED slot=" .. tostring(context.GetSelectedPresetSlot()))
+				else context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.preset_result_unknown") end
+			else
+				context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.preset_save_failed_prefix")
+					.. tostring(envelope.code)
 			if envelope.code == "VERSION_CONFLICT" then
-				view.RequestPhase = "LOADING:REFRESH"
-				_ExpeditionDispatchLifecycleSupportLogic:RequestDispatchData(view, view:GetBridge(), "DISPATCH_MEMBERS")
+				context.RequestDispatchMembers()
 			end
 		end
-		self:RenderPresets(view)
+		self:RenderPresets(sessionKey)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void HideMonsterDrops()
+		-- Hides the shared monster-drop popup and its info tooltip.
 		self._T.dropPinned = false
 		local popup = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/DungeonStep/DropPopup")
 		if isvalid(popup) then popup.Enable = false end
+		self:HideInfoTooltip()
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RenderDungeonPreview(ExpeditionDispatchUILogic view)
+	method void BindInfoHover(table handlers, Entity entity, string kind, integer slotIndex)
+		-- Button hover (PC) or tap (mobile) opens the info tooltip; leaving hides it. Buttons do not take
+		-- the drag, so recycled drop rows keep scrolling. Hover also cancels a pending popup hide.
+		-- kind SKILL uses the fixed slot index; kind ITEM reads the cell's current row mapping.
+		local entityKey = tostring(entity.Id)
+		local show = function()
+			self._T.dropExitSerial = (self._T.dropExitSerial or 0) + 1
+			if kind == "SKILL" then self:ShowPreviewSkill(slotIndex)
+			else self:ShowPreviewItem((self._T.dropRowIndex or {})[entityKey] or 0) end
+		end
+		local change = entity:ConnectEvent(ButtonStateChangeEvent, function(event)
+			if event.state == ButtonState.Hover then show()
+			elseif event.state == ButtonState.Normal then self:HideInfoTooltip() end
+		end)
+		table.insert(self._T.previewBindings, { entity = entity, eventType = ButtonStateChangeEvent, callback = change })
+		_UIScreenStateLogic:BindClick(handlers, entity, show)
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity InfoTooltip()
+		-- Shared skill/item card of the dungeon preview (sibling above the drop popup).
+		return _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/DungeonStep/InfoTooltip")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideInfoTooltip()
+		-- Hides the preview info card.
+		_MonsterInfoTooltipPresenterLogic:Hide(self:InfoTooltip())
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowPreviewSkill(integer index)
+		-- Owned skill slot of the open monster, or the "?" slot of a normal boss's random extra skill.
+		local monster = self._T.dropMonster
+		if monster == nil then return end
+		local skillId = (monster.skills or {})[index]
+		if skillId ~= nil then
+			_MonsterInfoTooltipPresenterLogic:ShowSkill(self:InfoTooltip(), skillId, "")
+		elseif monster.extraSkill ~= nil and index == #(monster.skills or {}) + 1 then
+			_MonsterInfoTooltipPresenterLogic:ShowRandomSkill(self:InfoTooltip(), monster.extraSkill)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowPreviewItem(integer index)
+		-- Drop row of the open monster mapped to a recycled cell.
+		local item = self._T.dropRows ~= nil and self._T.dropRows[index or 0] or nil
+		if item == nil then return end
+		_MonsterInfoTooltipPresenterLogic:ShowItem(self:InfoTooltip(), _GrowthItemCatalogLogic:GetSnapshot(), item)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PaintPreviewSkills(Entity popup, table monster)
+		-- Skill icon row: owned skills, then one "?" slot when the monster is a normal boss.
+		_MonsterInfoTooltipPresenterLogic:PaintSkillRow(popup:GetChildByName("Skills"), monster.skills or {},
+			monster.extraSkill ~= nil)
+		popup:GetChildByName("SkillsLabel").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.monster_info.skills_label")
+		popup:GetChildByName("DropsLabel").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.monster_info.drops_label")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderDungeonPreview(string sessionKey)
+		-- Paints the dungeon preview: boss/monster cells, title, description, and mutation summary.
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
 		self:HideMonsterDrops()
 		local root = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/DungeonStep/DungeonInfo")
 		if not isvalid(root) then return end
-		local dungeon = view.SelectedDungeon
+		local dungeon = context.GetSelectedDungeon()
 		self._T.previewMonsters = {}
 		local cells = self._T.previewMonsters
 		local count = 0
@@ -186,108 +334,151 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 			if monster ~= nil then
 				local visual = _PresentationAssetCatalogLogic:GetMonsterVisual(monster.monsterId)
 				local ruid = visual ~= nil and visual.stand or ""
-				local icon = entity:GetChildByName("Icon")
-				icon.Enable = ruid ~= ""
-				if ruid ~= "" then icon.SpriteGUIRendererComponent.ImageRUID = DataRef("thumbnail://" .. ruid) end
+					local renderer = entity.SpriteGUIRendererComponent
+					renderer.Enable = ruid ~= ""
+					if ruid ~= "" then renderer.ImageRUID = DataRef("thumbnail://" .. ruid) end
 			end
 		end
-		root:GetChildByName("Title").TextGUIRendererComponent.Text = dungeon ~= nil and dungeon.dungeonName or "던전을 선택하세요"
-		local boss = cells.Boss
-		root:GetChildByName("BossName").TextGUIRendererComponent.Text = boss ~= nil
-			and _PresentationCopyCatalogLogic:ContentText("monster", boss.monsterId, boss.displayName) or "출현 보스"
-		local themes = { FOREST = "수풀", LAVA = "용암", SNOW = "설원", RUINS = "유적", CANYON = "협곡", UNDERWATER = "수중" }
-		local desc = "출현 정보는 던전을 선택하면 표시됩니다."
-		if dungeon ~= nil then
-			if dungeon.grade == "MUTATION" then
-				local openToday = _MutationSchedulePolicyLogic:IsDungeonOpenToday(dungeon.dungeonId, DateTime.UtcNow.Elapsed)
-				local openStatus = openToday and "[오늘 개방]" or "[" .. _PresentationCopyCatalogLogic:Text("ui.dispatch.098") .. "]"
-				local cfg = view:GetMutationConfig(dungeon.dungeonId)
-				local score = _MutationDifficultyPolicyLogic:ComputeTotalScore(cfg)
-				local rewardSummary = _MutationDifficultyPolicyLogic:FormatRewardSummary(score)
-				desc = openStatus .. " " .. (themes[dungeon.themeId] or dungeon.themeId) .. " 테마 · " .. tostring(dungeon.nodeCount) .. "노드 (유지 " .. tostring(dungeon.lifetimeTicks) .. "틱)"
-					.. "\n권장 전투력 " .. tostring(dungeon.recommendedPower) .. " · 경쟁 소대 " .. tostring(dungeon.rivalCount)
-					.. "\n" .. rewardSummary
-			else
-				desc = (themes[dungeon.themeId] or dungeon.themeId) .. " 테마 · " .. tostring(dungeon.nodeCount) .. "노드"
-					.. "\n던전 유지시간 " .. tostring(dungeon.lifetimeTicks) .. "틱"
-					.. "\n권장 전투력 " .. tostring(dungeon.recommendedPower) .. " · 경쟁 소대 " .. tostring(dungeon.rivalCount)
-			end
-		end
-		root:GetChildByName("Description").TextGUIRendererComponent.Text = desc
+			root:GetChildByName("Title").TextGUIRendererComponent.Text = dungeon ~= nil and dungeon.dungeonName
+				or _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.select_dungeon")
+			local boss = cells.Boss
+			root:GetChildByName("BossName").TextGUIRendererComponent.Text = boss ~= nil
+				and _PresentationCopyCatalogLogic:ContentText("monster", boss.monsterId, boss.displayName)
+				or _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.boss_fallback")
+			local themes = {
+				FOREST = _PresentationCopyCatalogLogic:Text("ui.dispatch.027"),
+				LAVA = _PresentationCopyCatalogLogic:Text("ui.dispatch.028"),
+				SNOW = _PresentationCopyCatalogLogic:Text("ui.dispatch.029"),
+				RUINS = _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.theme_ruins"),
+				CANYON = _PresentationCopyCatalogLogic:Text("ui.dispatch.031"),
+				UNDERWATER = _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.theme_underwater")
+			}
+			root:GetChildByName("Description").TextGUIRendererComponent.Text = self:BuildPreviewDescription(context, dungeon, themes)
 		log("DE-DISPATCH PREVIEW dungeon=" .. tostring(dungeon ~= nil and dungeon.dungeonId or "NONE") .. " monsters=" .. tostring(count))
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ShowMonsterDrops(ExpeditionDispatchUILogic view, string key, boolean pinned)
-		if view.CurrentStep ~= "DUNGEON" or not view.SessionActive then return end
+	method string BuildPreviewDescription(table contextIn, table dungeon, table themes)
+		-- Builds the preview description line for a normal or mutation dungeon (or the empty fallback).
+		local context = contextIn
+		local desc = _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.preview_empty")
+		if dungeon == nil then
+			return desc
+		end
+		if dungeon.grade == "MUTATION" then
+			local openToday = _MutationSchedulePolicyLogic:IsDungeonOpenToday(dungeon.dungeonId, DateTime.UtcNow.Elapsed)
+			local openStatus = openToday
+				and _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.open_today")
+				or "[" .. _PresentationCopyCatalogLogic:Text("ui.dispatch.098") .. "]"
+			local cfg = context.GetMutationConfig(dungeon.dungeonId)
+			local score = _MutationDifficultyPolicyLogic:ComputeTotalScore(cfg)
+			local rewardSummary = _MutationDifficultyPolicyLogic:FormatRewardSummary(score)
+			return openStatus .. " " .. (themes[dungeon.themeId] or dungeon.themeId)
+				.. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.theme_separator")
+				.. tostring(dungeon.nodeCount) .. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.node_suffix")
+				.. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.retention_prefix")
+				.. tostring(dungeon.lifetimeTicks) .. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.tick_close_suffix")
+				.. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.recommended_power_prefix")
+				.. tostring(dungeon.recommendedPower) .. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.rival_squad_separator")
+				.. tostring(dungeon.rivalCount)
+				.. "\n" .. rewardSummary
+		end
+		return (themes[dungeon.themeId] or dungeon.themeId)
+			.. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.theme_separator")
+			.. tostring(dungeon.nodeCount) .. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.node_suffix")
+			.. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.lifetime_prefix")
+			.. tostring(dungeon.lifetimeTicks) .. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.tick_suffix")
+			.. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.recommended_power_prefix")
+			.. tostring(dungeon.recommendedPower) .. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.rival_squad_separator")
+			.. tostring(dungeon.rivalCount)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowMonsterDrops(string sessionKey, string key, boolean pinned)
+		-- Opens the monster-drop popup for one preview cell and fills its recycled drop rows.
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
+		if context.GetCurrentStep() ~= "DUNGEON" or not context.GetSessionActive() then return end
 		local monster = self._T.previewMonsters ~= nil and self._T.previewMonsters[key] or nil
 		if monster == nil then return end
 		self._T.dropExitSerial = (self._T.dropExitSerial or 0) + 1
 		self._T.dropPinned = pinned
 		local root = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/DungeonStep/DropPopup")
 		root.Enable = true
-		root:GetChildByName("Title").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:ContentText("monster", monster.monsterId, monster.displayName) .. " · 드롭"
-		local list = root:GetChildByName("List")
-		local catalog = _GrowthItemCatalogLogic:GetSnapshot()
-		for index = 1, 40 do
-			local row = list:GetChildByName("Item" .. tostring(index))
-			local item = monster.drops[index]
-			row.Enable = item ~= nil
-			if item ~= nil then
-				local name = _GrowthItemCatalogLogic:ItemName(catalog, item.templateId)
-				local ruid = _GrowthItemCatalogLogic:ItemIconRuid(catalog, item.templateId)
-				if item.kind == "EQUIPMENT" then
-					local visual = _PresentationAssetCatalogLogic:GetEquipmentVisual(item.templateId)
-					ruid = visual ~= nil and visual.iconImageRuid or ""
-					name = _PresentationCopyCatalogLogic:ContentText("equipment", item.templateId, item.displayName or item.templateId)
-				elseif item.kind == "SKILL_STONE" then
-					local skillId = string.gsub(item.templateId, "^skill_stone%.", "")
-					name = name .. " · " .. _PresentationAssetCatalogLogic:GetSkillDisplayName(skillId)
-				end
-				row:GetChildByName("Name").TextGUIRendererComponent.Text = name
+		self._T.dropMonster = monster
+		self:HideInfoTooltip()
+			root:GetChildByName("Title").TextGUIRendererComponent.Text =
+				_PresentationCopyCatalogLogic:ContentText("monster", monster.monsterId, monster.displayName)
+				.. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.drop_suffix")
+			self:PaintPreviewSkills(root, monster)
+			local list = root:GetChildByName("List")
+			local recycler = isvalid(list) and list.RecycleScrollView or nil
+			if recycler == nil then return end
+			local catalog = _GrowthItemCatalogLogic:GetSnapshot()
+			self._T.dropRows = monster.drops or {}
+			self._T.dropRowIndex = self._T.dropRowIndex or {}
+			recycler.onUpdateCell = function(index, row)
+				-- Renders one drop row (stones show the skill they teach) and maps the cell for its hover card.
+				local item = self._T.dropRows[index]
+				if item == nil or not isvalid(row) then return end
+				local resolved = _MonsterInfoTooltipPresenterLogic:ResolveItem(catalog, item)
+				row:GetChildByName("Name").TextGUIRendererComponent.Text = resolved.name
 				local icon = row:GetChildByName("Icon")
-				icon.Enable = ruid ~= nil and ruid ~= ""
-				if icon.Enable then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid) end
+				icon.Enable = resolved.iconRuid ~= ""
+				if icon.Enable then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(resolved.iconRuid) end
+				local key = tostring(row.Id)
+				local firstBind = self._T.dropRowIndex[key] == nil
+				self._T.dropRowIndex[key] = index
+				if firstBind then self:BindInfoHover(context.GetHandles(), row, "ITEM", 0) end
 			end
-		end
+			recycler:SetTotalCount(#self._T.dropRows, true)
 		log("DE-DISPATCH DROPS monster=" .. monster.monsterId .. " count=" .. tostring(#monster.drops) .. " pinned=" .. tostring(pinned))
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RenderSquadPower(ExpeditionDispatchUILogic view)
+	method void RenderSquadPower(string sessionKey)
+		-- Sums selected-member power/stats and repaints the squad-analysis gauge and stat rows.
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
+		local snapshot = context.GetSnapshot()
 		local power = 0
 		local stats = { str = 0, agi = 0, int = 0, vit = 0, sense = 0, luck = 0 }
-		for _, id in ipairs(view.SelectedMemberIds or {}) do
-			local character = view:FindRosterCharacter(id)
+		for _, id in ipairs(context.GetSelectedMemberIds() or {}) do
+			local character = context.FindRosterCharacter(id)
 			if character ~= nil then
 				power += character.power or 0
-				local detail = (view.Snapshot.combatDetails or {})[id]
+				local detail = (snapshot.combatDetails or {})[id]
 				local values = detail ~= nil and detail.practicalStats or character.stats or {}
 				for key, value in pairs(stats) do stats[key] = value + (values[key] or 0) end
 			end
 		end
 		local root = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/SquadAnalysis")
 		if not isvalid(root) then return end
-		local recommended = view.SelectedDungeon ~= nil and view.SelectedDungeon.recommendedPower or 0
-		root:GetChildByName("Power").TextGUIRendererComponent.Text = "선택 전투력 " .. tostring(math.floor(power)) .. " / 권장 " .. tostring(recommended)
+		local selectedDungeon = context.GetSelectedDungeon()
+		local recommended = selectedDungeon ~= nil and selectedDungeon.recommendedPower or 0
+			root:GetChildByName("Power").TextGUIRendererComponent.Text =
+				_PresentationCopyCatalogLogic:Text("ui.dispatch.roster.selected_power_prefix")
+				.. tostring(math.floor(power))
+				.. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.recommended_separator")
+				.. tostring(recommended)
 		local bar = root:GetChildByName("PowerBar")
 		local fill = bar:GetChildByName("Fill")
 		self:SetAnalysisGauge(bar, math.min(1, power / math.max(1, recommended)))
 		fill.SpriteGUIRendererComponent.Color = power >= recommended and Color(0.17, 0.67, 0.57, 1) or Color(0.78, 0.39, 0.32, 1)
-		local names = { "힘", "민첩", "지능", "체력", "감각", "행운" }
-		local maximum = 40
+			local maximum = 40
 		for _, value in pairs(stats) do maximum = math.max(maximum, math.ceil(value / 20) * 20) end
 		for index, key in ipairs({ "str", "agi", "int", "vit", "sense", "luck" }) do
 			local row = root:GetChildByName("Stat" .. tostring(index))
-			row.TextGUIRendererComponent.Text = names[index]
+			row.TextGUIRendererComponent.Text = _ClientDisplaySettingsLogic:StatLabel(key)
 			row:GetChildByName("Value").TextGUIRendererComponent.Text = tostring(math.floor(stats[key]))
 			self:SetAnalysisGauge(row:GetChildByName("Bar"), stats[key] / maximum)
 			row:GetChildByName("Bar"):GetChildByName("Fill").SpriteGUIRendererComponent.Color = Color(0.21, 0.67, 0.61, 1)
 		end
 		root:GetChildByName("Selected").Enable = false
-		root:GetChildByName("Equipment").ButtonComponent.Enable = view.RequestPhase == "IDLE"
-		root:GetChildByName("Equipment").TextGUIRendererComponent.Text = "장비변경"
-		root:GetChildByName("Hint").TextGUIRendererComponent.Text = (power < recommended and "권장 전투력보다 낮습니다." or "장비 적용 능력치 합계")
+		root:GetChildByName("Equipment").ButtonComponent.Enable = context.GetRequestPhase() == "IDLE"
+			root:GetChildByName("Equipment").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.061")
+			root:GetChildByName("Hint").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(
+				power < recommended and "ui.dispatch.roster.below_recommended" or "ui.dispatch.roster.applied_stats_total")
 
 	end
 
@@ -305,168 +496,125 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
+		-- Releases the dungeon-preview hover connections owned by this support.
 		for _, binding in ipairs(self._T.previewBindings or {}) do
 			if isvalid(binding.entity) then
-				binding.entity:DisconnectEvent(UITouchEnterEvent, binding.enter)
-				if binding.exit ~= nil then binding.entity:DisconnectEvent(UITouchExitEvent, binding.exit) end
+				if binding.eventType ~= nil then
+					binding.entity:DisconnectEvent(binding.eventType, binding.callback)
+				else
+					binding.entity:DisconnectEvent(UITouchEnterEvent, binding.enter)
+					if binding.exit ~= nil then binding.entity:DisconnectEvent(UITouchExitEvent, binding.exit) end
+				end
 			end
 		end
 		self._T.previewBindings = {}
+		self._T.dropRowIndex = {}
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyRosterAvatars(ExpeditionDispatchUILogic view)
-		-- Updates client presentation state for apply roster avatars.
-		view:RebuildRosterCharacters()
+	method void ApplyRosterAvatars(string sessionKey)
+		-- Rebuilds roster characters and applies their avatars into the member cells.
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
+		context.RebuildRosterCharacters()
 		_ExpeditionDispatchRosterPresenterLogic:ApplyRosterAvatars(
-			view.RosterCharacters, view.MemberAvatarEntities)
-		self:ApplySquadPreviewAvatars(view)
+			context.GetRosterCharacters(), context.GetMemberAvatarEntities())
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplySquadPreviewAvatars(ExpeditionDispatchUILogic view)
-		-- Applies the three authored member previews in each squad row after appearance preloading.
-		local avatars = view.SquadPreviewAvatarEntities or {}
-		for squadIndex = 1, 1 do
-			local squad = view:GetSquad(squadIndex)
-			local memberIds = squad ~= nil and (squad.memberIds or {}) or {}
-			for memberIndex = 1, 3 do
-				local avatarIndex = (squadIndex - 1) * 3 + memberIndex
-				local characterId = memberIds[memberIndex]
-				local character = characterId ~= nil and view:FindRosterCharacter(characterId) or nil
-				_ExpeditionDispatchRosterPresenterLogic:ApplyRosterAvatarCell(
-					avatars[avatarIndex], character, view.RosterAvatarsReady)
-			end
-		end
+	method void WarmRosterAvatars(string sessionKey)
+		-- Member cells own their lazy appearance loading; the removed overview needs none.
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
+		log("DE-UI LOAD_SCOPE screen=DISPATCH step=" .. context.GetCurrentStep() .. " fullRosterPreload=false")
 	end
 
 	@ExecSpace("ClientOnly")
-	method void UpdateSquadRowStatus(integer index, string status)
-		-- Updates only the live status label without rebuilding the whole squad overview.
-		local path = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/SquadStep/Squad"
-			.. tostring(index) .. "Button/InfoPanel/StatusText"
-		local statusEntity = _EntityService:GetEntityByPath(path)
-		if isvalid(statusEntity) then
-			statusEntity.TextGUIRendererComponent.Text = status
-		end
-	end
-
-	@ExecSpace("ClientOnly")
-	method void RenderSquadRow(ExpeditionDispatchUILogic view, integer index, table squad, string status)
-		-- Renders one structured squad row with member names, assignment summary, and combat power.
-		local basePath = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/SquadStep/Squad"
-			.. tostring(index) .. "Button"
-		local titleEntity = _EntityService:GetEntityByPath(basePath .. "/SquadTitle")
-		local summaryEntity = _EntityService:GetEntityByPath(basePath .. "/InfoPanel/SummaryText")
-		local powerEntity = _EntityService:GetEntityByPath(basePath .. "/InfoPanel/PowerText")
-		if isvalid(titleEntity) then
-			local localizedTitle, replacementCount = string.gsub(
-				_PresentationCopyCatalogLogic:Text("ui.dispatch.092"), "{0}", tostring(index))
-			titleEntity.TextGUIRendererComponent.Text = localizedTitle
-		end
-		self:UpdateSquadRowStatus(index, status)
-		if isvalid(summaryEntity) then
-			summaryEntity.TextGUIRendererComponent.Text = view:MemberSummary(squad)
-		end
-		local power = 0
-		local memberIds = squad ~= nil and (squad.memberIds or {}) or {}
-		for memberIndex = 1, 3 do
-			local characterId = memberIds[memberIndex]
-			local character = characterId ~= nil and view:FindRosterCharacter(characterId) or nil
-			local namePath = basePath .. "/MemberGroup/Member" .. tostring(memberIndex) .. "/NameText"
-			local nameEntity = _EntityService:GetEntityByPath(namePath)
-			if isvalid(nameEntity) then
-				nameEntity.TextGUIRendererComponent.Text = character ~= nil and view:CharacterName(character) or "—"
-			end
-			if character ~= nil then
-				power += character.power or 0
-			end
-		end
-		if isvalid(powerEntity) then
-			powerEntity.TextGUIRendererComponent.Text = "CP " .. tostring(math.floor(power))
-		end
-	end
-
-	@ExecSpace("ClientOnly")
-	method void WarmRosterAvatars(ExpeditionDispatchUILogic view)
-		-- Only recovery squad previews are visible before the member-selection step.
-		if view.CurrentStep == "SQUADS" then self:ApplySquadPreviewAvatars(view) end
-		log("DE-UI LOAD_SCOPE screen=DISPATCH step=" .. view.CurrentStep .. " fullRosterPreload=false")
-	end
-
-	@ExecSpace("ClientOnly")
-	method void PrepareDetailAvatar(ExpeditionDispatchUILogic view, table character)
-		-- Updates client presentation state for prepare detail avatar.
-		if not isvalid(view.DetailAvatarEntity) then
+	method void PrepareDetailAvatar(string sessionKey, table character)
+		-- Preloads and settles the selected character's detail avatar without flashing a partial costume.
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
+		local detailAvatarEntity = context.GetDetailAvatarEntity()
+		if not isvalid(detailAvatarEntity) then
 			return
 		end
-		view.DetailAvatarSerial += 1
-		local requestSerial = view.DetailAvatarSerial
-		view.DetailAvatarEntity.Enable = false
+		context.BumpDetailAvatarSerial()
+		local requestSerial = context.GetDetailAvatarSerial()
+		detailAvatarEntity.Enable = false
 		if character == nil or (character.renderAppearance == nil and character.appearance == nil) then
 			return
 		end
 		local appearance = character.renderAppearance or character.appearance
-		if view.DetailAvatarTimerId > 0 then
-			_TimerService:ClearTimer(view.DetailAvatarTimerId)
-			view.DetailAvatarTimerId = 0
+		if context.GetDetailAvatarTimerId() > 0 then
+			_TimerService:ClearTimer(context.GetDetailAvatarTimerId())
+			context.SetDetailAvatarTimerId(0)
 		end
-		if _AvatarAppearanceUILogic:IsApplied(view.DetailAvatarEntity, appearance) then
-			view.DetailAvatarEntity.Enable = view.CurrentStep == "MEMBERS"
+		if _AvatarAppearanceUILogic:IsApplied(detailAvatarEntity, appearance) then
+			detailAvatarEntity.Enable = context.GetCurrentStep() == "MEMBERS"
 			log("DE-OPT DISPATCH_DETAIL_REUSE")
 			return
 		end
 		_AvatarAppearanceUILogic:PreloadAppearance(appearance, function(loaded)
-			if requestSerial ~= view.DetailAvatarSerial or not view.SessionActive then
+			-- Applies the detail avatar once its appearance has finished loading for this request.
+			if requestSerial ~= context.GetDetailAvatarSerial() or not context.GetSessionActive() then
 				return
 			end
 			if not loaded then
 				return
 			end
-			_ExpeditionDispatchRosterPresenterLogic:ApplyDetailAvatar(view.DetailAvatarEntity, appearance)
-			if view.DetailAvatarTimerId > 0 then
-				_TimerService:ClearTimer(view.DetailAvatarTimerId)
+			_ExpeditionDispatchRosterPresenterLogic:ApplyDetailAvatar(detailAvatarEntity, appearance)
+			if context.GetDetailAvatarTimerId() > 0 then
+				_TimerService:ClearTimer(context.GetDetailAvatarTimerId())
 			end
-			view.DetailAvatarTimerId = _TimerService:SetTimerOnce(function()
-				view.DetailAvatarTimerId = 0
-				if requestSerial == view.DetailAvatarSerial and view.SessionActive and view.CurrentStep == "MEMBERS" then
-					view.DetailAvatarEntity.Enable = true
+			context.SetDetailAvatarTimerId(_TimerService:SetTimerOnce(function()
+				-- Reveals the settled detail avatar only while its request is still current.
+				context.SetDetailAvatarTimerId(0)
+				if requestSerial == context.GetDetailAvatarSerial() and context.GetSessionActive() and context.GetCurrentStep() == "MEMBERS" then
+					detailAvatarEntity.Enable = true
 				end
-			end, _UIPresentationRuleCatalogLogic:GetNumber("DISPATCH_AVATAR_SETTLE_SECONDS"))
+			end, _UIPresentationRuleCatalogLogic:GetNumber("DISPATCH_AVATAR_SETTLE_SECONDS")))
 		end)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RenderSelectedCharacterDetail(ExpeditionDispatchUILogic view, table character)
-		-- Updates client presentation state for render selected character detail.
-		local dto = _ExpeditionDispatchSelectionPolicyLogic:BuildCharacterDetail(view.Snapshot, character)
+	method void RenderSelectedCharacterDetail(string sessionKey, table character)
+		-- Repaints the selected-character detail panel and refreshes the squad-power analysis.
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
+		local dto = _ExpeditionDispatchSelectionPolicyLogic:BuildCharacterDetail(context.GetSnapshot(), character)
 		_ExpeditionDispatchRosterPresenterLogic:ApplyCharacterDetail(dto, {
-			detailAvatarEntity = view.DetailAvatarEntity,
-			detailNameEntity = view.DetailNameEntity,
-			detailStatusEntity = view.DetailStatusEntity,
-			detailStatsEntity = view.DetailStatsEntity,
-			detailEquipmentEntity = view.DetailEquipmentEntity,
-			equipmentChangeEntity = view.EquipmentChangeEntity
+			detailAvatarEntity = context.GetDetailAvatarEntity(),
+			detailNameEntity = context.GetDetailNameEntity(),
+			detailStatusEntity = context.GetDetailStatusEntity(),
+			detailStatsEntity = context.GetDetailStatsEntity(),
+			detailEquipmentEntity = context.GetDetailEquipmentEntity(),
+			equipmentChangeEntity = context.GetEquipmentChangeEntity()
 		})
 		if character ~= nil then
-			view.SelectedDetailCharacterId = character.characterId
+			context.SetSelectedDetailCharacterId(character.characterId)
 		end
-		self:RenderSquadPower(view)
+		self:RenderSquadPower(sessionKey)
 	end
 
 
 	@ExecSpace("ClientOnly")
-	method void UpdateMemberRecycleCell(ExpeditionDispatchUILogic view, integer index, Entity entity)
+	method void UpdateMemberRecycleCell(string sessionKey, integer index, Entity entity)
+		-- Rebinds one recycled member cell to its index and (re)connects its toggle handler.
+		local context = self:GetContext(sessionKey)
+		if context == nil then return end
 		if not isvalid(entity) then return end
 		if entity.CanvasGroupComponent == nil then entity:AddComponent(CanvasGroupComponent) end
+		local memberCellIndexes = context.GetMemberCellIndexes()
+		local memberAvatarEntities = context.GetMemberAvatarEntities()
+		local memberCellBindings = context.GetMemberCellBindings()
 		local entityKey = tostring(entity.Id)
-		local previousIndex = view.MemberCellIndexes[entityKey]
+		local previousIndex = memberCellIndexes[entityKey]
 		if previousIndex ~= nil and previousIndex ~= index then
 			_UIMotionLogic:Cancel(entity)
-			view.MemberAvatarEntities[previousIndex] = nil
+			memberAvatarEntities[previousIndex] = nil
 		end
-		view.MemberCellIndexes[entityKey] = index
-		view.MemberAvatarEntities[index] = entity:GetChildByName("Avatar")
+		memberCellIndexes[entityKey] = index
+		memberAvatarEntities[index] = entity:GetChildByName("Avatar")
 		local nameEntity = entity:GetChildByName("NameLevelText")
 		local stateEntity = entity:GetChildByName("StateBadge")
 		local starEntities = {
@@ -476,22 +624,24 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 			entity:GetChildByName("Star4"),
 			entity:GetChildByName("Star5")
 		}
-		if view.MemberCellBindings[entityKey] == nil then
+		if memberCellBindings[entityKey] == nil then
 			local connection = entity:ConnectEvent(ButtonClickEvent, function()
-				local currentIndex = view.MemberCellIndexes[entityKey]
-				if currentIndex ~= nil then view:ToggleMember(currentIndex) end
+				-- Toggles the member currently mapped to this recycled cell.
+				local currentIndex = context.GetMemberCellIndexes()[entityKey]
+				if currentIndex ~= nil then context.ToggleMember(currentIndex) end
 			end)
-			view.MemberCellBindings[entityKey] = { entity = entity, connection = connection }
+			memberCellBindings[entityKey] = { entity = entity, connection = connection }
 		end
 		_ExpeditionDispatchRosterPresenterLogic:ApplyRosterCard(
-			view.MemberEntries[index], entity, nameEntity, stateEntity, starEntities)
+			context.GetMemberEntries()[index], entity, nameEntity, stateEntity, starEntities)
 		-- RecycleScrollView disables cells before rebinding; mount before ApplyVisible
 		-- so an already warmed costume is reused instead of being treated as hidden.
 		entity.Enable = true
+		local rosterCharacters = context.GetRosterCharacters()
 		_ExpeditionDispatchRosterPresenterLogic:ApplyRosterAvatarCell(
-			view.MemberAvatarEntities[index],
-			view.RosterCharacters ~= nil and view.RosterCharacters[index] or nil,
-			view.RosterAvatarsReady)
+			memberAvatarEntities[index],
+			rosterCharacters ~= nil and rosterCharacters[index] or nil,
+			context.GetRosterAvatarsReady())
 	end
 
 end

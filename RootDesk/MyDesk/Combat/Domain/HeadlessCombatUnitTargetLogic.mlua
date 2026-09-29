@@ -191,16 +191,101 @@ script HeadlessCombatUnitTargetLogic extends Logic
 			standoffHalfGap, standoffSpacing, entryMinHp, basicAttackDefaultIntervalMs, projectileSpeedMilliPerTick,
 			defaultUnitStat, monsterDefaultDefense, monsterDefaultResist, partyDodgeCapBp, partyAgiDodgePerPointBp,
 			defaultCriticalDamageBp, starts)
-		self:AppendMonsterUnits(units, encounter, encounterKind, standoffHalfGap, standoffSpacing, basisPoints)
+		if not self:AppendMonsterUnits(units, encounter, encounterKind, standoffHalfGap, standoffSpacing, basisPoints) then
+			return nil
+		end
 		table.sort(units, function(a, b) return a.stableIndex < b.stableIndex end)
 		return units
 	end
 
 	@ExecSpace("ServerOnly")
-	method void AppendMonsterUnits(table units, table encounter, string encounterKind, integer standoffHalfGap, integer standoffSpacing, integer basisPoints)
+	method table ResolveMonsterBookLoadout(table spec)
+		local monsterId = spec.monsterId or ""
+		local bookId = spec.bookSkillId or ""
+		if bookId == "" then
+			-- Old frozen runs and non-catalog rivals retain their authored snapshot.
+			return {skill = spec.skill, skills = spec.skills or {spec.skill}, modifiers = spec.modifiers or {}}
+		end
+		if bookId ~= "skill_monster_" .. monsterId then
+			log_error("DE-MONSTER-SKILL BOOK_LINK_INVALID id=" .. bookId)
+			return nil
+		end
+		local book = _SkillDefinitionCatalogLogic:GetSkill(bookId)
+		if book == nil or book.monsterId ~= monsterId then
+			log_error("DE-MONSTER-SKILL BOOK_MISSING id=" .. bookId)
+			return nil
+		end
+		if spec.bossSkillIds ~= nil and #spec.bossSkillIds > 0 then
+			return self:BuildBossTierLoadout(spec)
+		end
+		local modifiers = _MasterDataValueLogic:CopyValue(spec.modifiers or {})
+		if book.kind == "PASSIVE" then
+			local snapshot = {modifiers = modifiers}
+			for _, effect in ipairs(book.effects or {}) do
+				_CombatSkillCatalogLogic:ApplyPassiveEffect(snapshot, effect)
+			end
+			return self:AppendBossExtraSkill({skill = nil, skills = {}, modifiers = snapshot.modifiers}, spec)
+		end
+		local skill = _CombatSkillCatalogLogic:GetHeadlessSkill(bookId)
+		if skill == nil then
+			log_error("DE-MONSTER-SKILL RUNTIME_MISSING id=" .. bookId)
+			return nil
+		end
+		return self:AppendBossExtraSkill({skill = skill, skills = {skill}, modifiers = modifiers}, spec)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildBossTierLoadout(table spec)
+		-- Hidden/dimensional bosses field exactly the graded skills stamped for this dungeon grade
+		-- (strongest first); passives fold into modifiers and actives form the ready list.
+		local snapshot = {modifiers = _MasterDataValueLogic:CopyValue(spec.modifiers or {})}
+		local skills = {}
+		for _, skillId in ipairs(spec.bossSkillIds) do
+			local rule = _SkillDefinitionCatalogLogic:GetSkill(skillId)
+			if rule == nil or rule.monsterId ~= (spec.monsterId or "") then
+				log_error("DE-MONSTER-SKILL BOSS_TIER_MISSING id=" .. tostring(skillId))
+				return nil
+			end
+			if rule.kind == "PASSIVE" then
+				for _, effect in ipairs(rule.effects or {}) do
+					_CombatSkillCatalogLogic:ApplyPassiveEffect(snapshot, effect)
+				end
+			else
+				local skill = _CombatSkillCatalogLogic:GetHeadlessSkill(skillId)
+				if skill == nil then
+					log_error("DE-MONSTER-SKILL RUNTIME_MISSING id=" .. tostring(skillId))
+					return nil
+				end
+				table.insert(skills, skill)
+			end
+		end
+		return {skill = skills[1], skills = skills, modifiers = snapshot.modifiers}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AppendBossExtraSkill(table loadout, table spec)
+		-- A normal boss's run-rolled extra skill fires only in phase two (HP at or below BOSS_PHASE_TWO_HP_BP).
+		-- It is listed first so it wins the ready check once the threshold is crossed.
+		local extraId = spec.bossExtraSkillId or ""
+		if extraId == "" then return loadout end
+		local extra = _CombatSkillCatalogLogic:GetHeadlessSkill(extraId)
+		if extra == nil then
+			log_error("DE-MONSTER-SKILL BOSS_EXTRA_MISSING id=" .. extraId)
+			return loadout
+		end
+		extra.bossPhaseTwoHpBp = _CombatRuntimeCatalogLogic:GetInteger("BOSS_PHASE_TWO_HP_BP")
+		local skills = {extra}
+		for _, skill in ipairs(loadout.skills or {}) do table.insert(skills, skill) end
+		loadout.skills = skills
+		return loadout
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean AppendMonsterUnits(table units, table encounter, string encounterKind, integer standoffHalfGap, integer standoffSpacing, integer basisPoints)
 		-- A party-only encounter (fixture smoke rows, escort setups) carries no monsters table,
 		-- so read it through an explicit empty default instead of indexing nil.
 		local monsterSpecs = encounter.monsters or {}
+		local stagedMonsters = {}
 		local themeDefense = nil
 		if encounterKind == "DIMENSIONAL_BOSS" or (encounter.themeId or "") ~= "" then
 			themeDefense = _DungeonCombatCatalogLogic:BuildThemeElementDefense(encounter.themeId or "", encounterKind)
@@ -229,13 +314,15 @@ script HeadlessCombatUnitTargetLogic extends Logic
 				local centeredOffset = math.floor((2 * index - count - 1) * monsterSpawnSpacing / 2)
 				positionMilli = monsterCenterX + centeredOffset
 			end
-			local monsterSkills = spec.skills or { spec.skill }
+			local bookLoadout = self:ResolveMonsterBookLoadout(spec)
+			if bookLoadout == nil then return false end
+			local monsterSkills = bookLoadout.skills
 			local monsterSkillSources = {}
 			for skillIndex = 1, #monsterSkills do
 				table.insert(monsterSkillSources, "MONSTER")
 			end
 			local monsterBasicSkill = _HeadlessCombatLoadoutCatalogLogic:BuildMonsterBasicSkill(spec)
-			table.insert(units, {
+			table.insert(stagedMonsters, {
 				id = spec.id,
 					monsterId = spec.monsterId or spec.id,
 					team = "MONSTER",
@@ -254,7 +341,7 @@ script HeadlessCombatUnitTargetLogic extends Logic
 				vulnerableBp = basisPoints, element = themeDefense ~= nil and "" or (spec.element or ""),
 				attackElement = spec.attackElement or "",
 				elementShareBp = spec.elementShareBp or 0,
-					modifiers = spec.modifiers or {},
+					modifiers = bookLoadout.modifiers,
 				positionMilli = positionMilli,
 				encounterKind = encounterKind,
 				dungeonTheme = encounter.themeId or "",
@@ -273,12 +360,14 @@ script HeadlessCombatUnitTargetLogic extends Logic
 				lastHitTick = -1000000, aggroLockUntilTick = 0, aggroLockSourceId = "",
 				damageDealt = 0, damageTaken = 0, prevented = 0, healingDone = 0, protectionDone = 0,
 				statuses = {}, shieldStacks = {},
-				skill = spec.skill, skills = monsterSkills, skillSources = monsterSkillSources, cooldownUntil = {},
+				skill = bookLoadout.skill, skills = monsterSkills, skillSources = monsterSkillSources, cooldownUntil = {},
 				attackIntervalMs = spec.attackIntervalMs or defaultAttackIntervalMs,
 				basicSkill = monsterBasicSkill, boss = spec.boss == true, elite = spec.elite == true,
 				appearanceCode = spec.appearanceCode, appearance = spec.appearance
 			})
 		end
+		for _, monster in ipairs(stagedMonsters) do table.insert(units, monster) end
+		return true
 	end
 
 	@ExecSpace("ServerOnly")
@@ -509,11 +598,15 @@ script HeadlessCombatUnitTargetLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean HasAllyBelow(table units, string team, integer hpBp)
+	method boolean HasAllyBelow(table units, string team, integer hpBp, table sourceUnit)
 		-- Returns whether the current state satisfies the ally below condition.
 		local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
 		for _, unit in ipairs(units) do
-			if unit.alive and unit.team == team and unit.hp * basisPoints < unit.maxHp * hpBp then
+			local accept = unit.alive and unit.team == team
+			if accept and sourceUnit ~= nil and sourceUnit.bossCombatMode == "SHARED_BOSS" and _SharedBossCombatPolicyLogic ~= nil then
+				accept = _SharedBossCombatPolicyLogic:IsAlly(sourceUnit, unit)
+			end
+			if accept and unit.hp * basisPoints < unit.maxHp * hpBp then
 				return true
 			end
 		end

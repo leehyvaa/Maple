@@ -97,7 +97,10 @@ script PersistenceBootstrapWriteBatchLogic extends Logic
 		if not pageRead.ok then
 			return { ok = false, code = "BATCH_GET_PAGE_" .. tostring(pageRead.code) }
 		end
-		local payloads = pageRead.values
+		local physical = pageRead.values
+		local expanded = _PersistenceAccountLayoutLogic:Expand(physical, keys)
+		if not expanded.ok then return expanded end
+		local payloads = expanded.values
 		local foundCount = self:CountPresentPayloads(payloads, keys)
 		if foundCount == 0 and storageContext.legacyStorage ~= nil then
 			local legacyStorage = storageContext.legacyStorage
@@ -116,7 +119,9 @@ script PersistenceBootstrapWriteBatchLogic extends Logic
 			if not legacyPageRead.ok then
 				return { ok = false, code = "LEGACY_BATCH_GET_PAGE_" .. tostring(legacyPageRead.code) }
 			end
-			local legacyPayloads = legacyPageRead.values
+			local legacyExpanded = _PersistenceAccountLayoutLogic:Expand(legacyPageRead.values, keys)
+			if not legacyExpanded.ok then return legacyExpanded end
+			local legacyPayloads = legacyExpanded.values
 			local legacyCount = self:CountPresentPayloads(legacyPayloads, keys)
 			if legacyCount > 0 then
 				local legacyBaseCount = self:CountPresentPayloads(legacyPayloads, legacyKeys)
@@ -131,13 +136,16 @@ script PersistenceBootstrapWriteBatchLogic extends Logic
 				end
 				self:Stage(storageContext.batch, legacyPayloads, copiedKeys, "legacyOwnerCopy")
 				payloads = legacyPayloads
+				physical, expanded = legacyPageRead.values, legacyExpanded
 				storageContext.sourceStorage = legacyStorage
 				foundCount = legacyCount
 				log("DE-DATA STORAGE_OWNER_MIGRATED legacy-owner-to-stable-owner keys="
 					.. tostring(legacyCount))
 			end
 		end
-		return { ok = true, payloads = payloads, foundCount = foundCount }
+		storageContext.layout = expanded.state
+		return { ok = true, payloads = payloads, foundCount = foundCount,
+			physicalValues = physical, physicalRoots = expanded.roots }
 	end
 
 	@ExecSpace("ServerOnly")

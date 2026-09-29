@@ -55,6 +55,7 @@ function patchHomePopups() {
  event.patch(w,{anchor:"center",pivot:[.5,.5],pos:[0,0]});
  event.patchComponent(w,U,{UIScale:scale,Scale:scale});
  event.patchComponent(w,S,{LocalScale:{x:1,y:1}});
+ require('./patch_modal_close_scale.cjs').compensateCloseScale(event,w);
  event.write("ui/LiveOpsEventBoardUI.ui");
 }
 module.exports={patchHomePopups};

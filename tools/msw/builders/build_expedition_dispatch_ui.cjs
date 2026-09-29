@@ -161,48 +161,7 @@ b.patchComponent(
   { BestFit: true, MinSize: 18, MaxSize: 24 },
 );
 
-b.empty("ScreenRoot/Window/Content/SquadStep", { anchor: "stretch" });
-text("ScreenRoot/Window/Content/SquadStep/Guide", "출격할 소대를 선택하세요", {
-  anchor: "top-center",
-  pos: [0, -34],
-  rect_size: [1120, 56],
-  size: 32,
-  bold: true,
-  color: C.cream,
-});
-for (const [index, y] of [[1, 165], [2, 10], [3, -145]]) {
-  button(
-    `ScreenRoot/Window/Content/SquadStep/Squad${index}Button`,
-    `${index}소대  ·  출격 안 함`,
-    {
-      pos: [-120, y],
-      rect_size: [1100, 142],
-      font_size: 28,
-      image_ruid: index === 1 ? R.ok : R.button,
-    },
-  );
-  button(
-    `ScreenRoot/Window/Content/SquadStep/ManualEmergencyExit${index}Button`,
-    "탐험 종료",
-    {
-      pos: [575, y],
-      rect_size: [250, 118],
-      font_size: 25,
-      image_ruid: R.danger,
-      enable: false,
-    },
-  );
-  button(
-    `ScreenRoot/Window/Content/SquadStep/Formation${index}Button`,
-    "캐릭터 편성",
-    {
-      pos: [575, y],
-      rect_size: [250, 118],
-      font_size: 27,
-      image_ruid: R.button,
-    },
-  );
-}
+// Dispatch enters the dungeon/member flow directly; no legacy squad-card page.
 
 b.empty("ScreenRoot/ManualEmergencyConfirmRoot", { anchor: "stretch", enable: false, display_order: 2100 });
 b.panel("ScreenRoot/ManualEmergencyConfirmRoot/Dim", {
@@ -365,6 +324,7 @@ if (b.find("ScreenRoot/Window/Content/MembersStep/ConfirmMembersButton")) {
 
 require("./patch_dispatch_two_step_flow.cjs").apply(b);
 require("./patch_dispatch_five_dungeons.cjs").apply(b);
+require("./patch_dispatch_selection_layout.cjs").apply(b);
 
 b.write("ui/ExpeditionDispatchUI.ui", {
   lint: true,
@@ -375,7 +335,6 @@ b.write("ui/ExpeditionDispatchUI.ui", {
     props: {
       ScreenRoot: "ScreenRoot",
       DungeonStep: "ScreenRoot/Window/Content/DungeonStep",
-      SquadStep: "ScreenRoot/Window/Content/SquadStep",
       CloseButton: "ScreenRoot/Window/CloseButton",
       BackButton: "ScreenRoot/Window/BackButton",
       LowerButton: "ScreenRoot/Window/Content/DungeonStep/LowerButton",
@@ -387,15 +346,6 @@ b.write("ui/ExpeditionDispatchUI.ui", {
       Dungeon3Button: "ScreenRoot/Window/Content/DungeonStep/Dungeon3Button",
       Dungeon4Button: "ScreenRoot/Window/Content/DungeonStep/Dungeon4Button",
       Dungeon5Button: "ScreenRoot/Window/Content/DungeonStep/Dungeon5Button",
-      Squad1Button: "ScreenRoot/Window/Content/SquadStep/Squad1Button",
-      Squad2Button: "ScreenRoot/Window/Content/SquadStep/Squad2Button",
-      Squad3Button: "ScreenRoot/Window/Content/SquadStep/Squad3Button",
-      Formation1Button: "ScreenRoot/Window/Content/SquadStep/Formation1Button",
-      Formation2Button: "ScreenRoot/Window/Content/SquadStep/Formation2Button",
-      Formation3Button: "ScreenRoot/Window/Content/SquadStep/Formation3Button",
-      ManualEmergencyExit1Button: "ScreenRoot/Window/Content/SquadStep/ManualEmergencyExit1Button",
-      ManualEmergencyExit2Button: "ScreenRoot/Window/Content/SquadStep/ManualEmergencyExit2Button",
-      ManualEmergencyExit3Button: "ScreenRoot/Window/Content/SquadStep/ManualEmergencyExit3Button",
       ManualEmergencyConfirmRoot: "ScreenRoot/ManualEmergencyConfirmRoot",
       ManualEmergencyConfirmTitle: "ScreenRoot/ManualEmergencyConfirmRoot/Window/Title",
       ManualEmergencyConfirmBody: "ScreenRoot/ManualEmergencyConfirmRoot/Window/Body",

@@ -1,0 +1,129 @@
+@Logic
+script UIScreenShellPortsLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method void Register()
+		-- Part of the UI composition root: plugs screen-specific decisions into the shell services.
+		-- Every key is listed in tools/msw/ui_composition_ports.csv; the shells call only these ports.
+		self:RegisterDismissBackPorts()
+		self:RegisterDismissGuardPorts()
+		self:RegisterLayoutPorts()
+		self:RegisterTransitionAndKeyPorts()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RegisterTransitionAndKeyPorts()
+		-- Fade gates hold the crossfade until the incoming screen's read is ready.
+		_UITransitionLogic:RegisterRoutePort("fadeGate.DUNGEON_EXPEDITION", {
+			begin = function() return _ExpeditionDispatchUILogic.RequestPhase == "LOADING:REFRESH" end,
+			pending = function() return _ExpeditionDispatchUILogic.RequestPhase ~= "IDLE" end,
+			readyLog = "DE-UI DISPATCH_RETURN_READY_BEFORE_FADE" })
+		_UITransitionLogic:RegisterRoutePort("fadeGate.OPERATIONS_ADMIN", {
+			begin = function() return _OperationsAdminUILogic.AuthorizationRequestId ~= "" end,
+			pending = function() return _OperationsAdminUILogic.AuthorizationRequestId ~= "" end,
+			readyLog = "DE-UI ADMIN_READY_BEFORE_FADE" })
+		_UITransitionLogic:RegisterRoutePort("routeObserved", function(action, stage, detail, elapsed)
+			_SupportDiagnosticLogic:ObserveRoute(action, stage, detail, elapsed)
+		end)
+		-- Focused-context keys for the dungeon dialog and the operator command console.
+		_UIScreenKeyboardRouterLogic:RegisterKeyPort("DIALOG", function(key)
+			if key == KeyboardKey.Return or key == KeyboardKey.Space then _DungeonDialogUILogic:Next() end
+		end)
+		_UIScreenKeyboardRouterLogic:RegisterKeyPort("OPERATOR_COMMAND", function(key)
+			if key == KeyboardKey.Tab then _OperatorCommandConsoleUILogic:ApplyAutocomplete()
+			elseif key == KeyboardKey.UpArrow then _OperatorCommandConsoleUILogic:MoveHistory(-1)
+			elseif key == KeyboardKey.DownArrow then _OperatorCommandConsoleUILogic:MoveHistory(1) end
+		end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RegisterDismissBackPorts()
+		-- Back/Escape: a nested dialog of any screen first, then the current screen's own rule.
+		_UIScreenDismissLogic:RegisterDismissPort("back.*", function() return _WarehouseItemDialogLogic:Back() end)
+		_UIScreenDismissLogic:RegisterDismissPort("back.MEMBER_DETAIL", function() _MaintenanceDetailLayoutLogic:Back() return true end)
+		_UIScreenDismissLogic:RegisterDismissPort("back.APPEARANCE", function() _MaintenanceDetailLayoutLogic:Back() return true end)
+		_UIScreenDismissLogic:RegisterDismissPort("back.MANAGEMENT", function()
+			if not _WarehousePresentationLogic.PickerOpen then return false end
+			_WarehousePresentationLogic:ClosePicker()
+			return true
+		end)
+		_UIScreenDismissLogic:RegisterDismissPort("back.LIFECYCLE", function() return _FacilityClinicUILogic:CloseDialog() end)
+		_UIScreenDismissLogic:RegisterDismissPort("back.SCOUT", function() return _FacilityClinicUILogic:CloseDialog() end)
+		_UIScreenDismissLogic:RegisterDismissPort("back.MINIGAME_TEST", function() _MiniGameTestUILogic:Back() return true end)
+		_UIScreenDismissLogic:RegisterDismissPort("back.MINIGAME_TEST_RUN", function() _MiniGameTestUILogic:Back() return true end)
+		_UIScreenDismissLogic:RegisterDismissPort("fallback.DIALOG", function() _DungeonDialogUILogic:Close() return true end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RegisterDismissGuardPorts()
+		-- L-page Back is refused while the screen's submission is in flight.
+		_UIScreenDismissLogic:RegisterDismissPort("busy.DUNGEON_EXPEDITION", function()
+			return string.sub(_ExpeditionDispatchUILogic.RequestPhase, 1, 8) == "COMMAND:"
+		end)
+		_UIScreenDismissLogic:RegisterDismissPort("busy.LEAGUE_ENTRY", function() return _LeagueEntryUILogic.PendingActionId ~= "" end)
+		_UIScreenDismissLogic:RegisterDismissPort("busy.SHOP", function() return _ShopUILogic.PurchaseInFlight == true end)
+		-- Screen-owned popups without a cancel button.
+		_UIScreenDismissLogic:RegisterDismissPort("special.CHAOS_DISMISS", function()
+			-- Leave the server's pending choice untouched; no implicit keep/apply on dismissal.
+			_MagicEngravingUILogic.ChaosChoicePopup.Enable = false
+			return true
+		end)
+		_UIScreenDismissLogic:RegisterDismissPort("special.EVENT_DISMISS", function()
+			if _ManualExplorationUILogic.IsShowingEventResult then
+				_ManualExplorationEventPresentationSupportLogic:SupportDismissEventResult("default")
+			else
+				_ManualExplorationUILogic.EventRoot.Enable = false
+			end
+			return true
+		end)
+		_UIScreenDismissLogic:RegisterDismissPort("special.ENCOUNTER_DISMISS", function()
+			_ManualExplorationUILogic.EncounterRoot.Enable = false
+			return true
+		end)
+		-- The HOME shortcut is shown in management only on the warehouse page.
+		_UIScreenDismissLogic:RegisterDismissPort("home.MANAGEMENT", function() return _WarehousePresentationLogic:IsWarehouse() end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RegisterLayoutPorts()
+		-- Layout and loading shells read screen-owned widgets only through these providers.
+		_UILargeScreenLayoutLogic:RegisterLayoutPort("prepare.MEMBER_DETAIL", function() _MaintenanceDetailLayoutLogic:PrepareDetailGeometry() end)
+		_UISafeContentLayoutLogic:RegisterSafeContentPort("dispatchMemberRecycler", function() return _ExpeditionDispatchUILogic.MemberRecycler end)
+		_IllustratedLoadingLogic:RegisterLoadingPort("dispatchMemberRecycler", function() return _ExpeditionDispatchUILogic.MemberRecycler end)
+		_IllustratedLoadingLogic:RegisterLoadingPort("presentationSnapshotJson", function() return _ExpeditionPresentationUILogic.SnapshotJson end)
+		_PartyStatusHudUILogic:RegisterMobilityTextPort(function() return _ManualExplorationUILogic.HeaderMobilityText end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean VerifyComplete(integer routeCount)
+		-- Boot completeness: every screen named by a shell port or history adapter has a registered
+		-- lifecycle, so no navigation can reach a screen the shells half-know. Failure is loud.
+		local missing = {}
+		local screens = {}
+		for key, _ in pairs(_UIScreenDismissLogic.Ports or {}) do
+			local screen = string.match(key, "^[a-z]+%.([A-Z_]+)$")
+			if screen ~= nil and string.match(key, "^special%.") == nil then screens[screen] = true end
+		end
+		for screen, _ in pairs(_UIScreenHistoryStateLogic.Adapters or {}) do screens[screen] = true end
+		for key, _ in pairs(_UILargeScreenLayoutLogic.Ports or {}) do
+			local screen = string.match(key, "^prepare%.([A-Z_]+)$")
+			if screen ~= nil then screens[screen] = true end
+		end
+		local count = 0
+		for screen, _ in pairs(screens) do
+			count += 1
+			local registered = (_UIScreenRegistryLogic.Screens or {})[screen] ~= nil
+				or _UIScreenRegistryLogic:ResolvePresentationRootPath("BASE", screen) ~= ""
+			if not registered then table.insert(missing, screen) end
+		end
+		table.sort(missing)
+		if #missing > 0 or routeCount <= 0 then
+			log_error("DE-UI COMPOSITION_INCOMPLETE routes=" .. tostring(routeCount)
+				.. " missing=" .. table.concat(missing, ","))
+			return false
+		end
+		log("DE-UI COMPOSITION_COMPLETE routes=" .. tostring(routeCount) .. " portScreens=" .. tostring(count))
+		return true
+	end
+
+end

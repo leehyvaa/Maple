@@ -11,7 +11,7 @@ $pythonExe = (& python -c 'import sys; print(sys.executable)').Trim()
 if ($LASTEXITCODE -ne 0) { throw 'Python is required.' }
 $pythonWindowless = Join-Path (Split-Path $pythonExe) 'pythonw.exe'
 if (-not (Test-Path -LiteralPath $pythonWindowless)) { throw 'pythonw.exe was not found.' }
-$receiverPath = Join-Path $projectRoot 'tools/msw/support_case_receiver.py'
+$receiverPath = Join-Path $PSScriptRoot 'support_case_receiver.py'
 & $pythonExe -X utf8 $receiverPath --check
 if ($LASTEXITCODE -ne 0) { throw 'Discord connection check failed. Startup was not installed.' }
 $receiverArguments = '-X utf8 "' + $receiverPath + '" --background'

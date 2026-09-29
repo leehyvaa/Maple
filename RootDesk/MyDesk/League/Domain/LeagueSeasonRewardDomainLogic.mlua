@@ -1,0 +1,376 @@
+@Logic
+script LeagueSeasonRewardDomainLogic extends Logic
+
+	property string DataSetName = "LeagueSeasonRewardData"
+
+	property table CachedSeasonBands = nil
+
+	property boolean IsReady = false
+
+	property string LastErrorCode = ""
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Loads the season reward table so a broken row is reported before any season rolls over.
+		if self:EnsureLoaded() then
+			local bandCount = 0
+			for _, bands in pairs(self.CachedSeasonBands) do
+				bandCount = bandCount + #bands
+			end
+			log("DE-LEAGUE SEASON_REWARD_CATALOG_OK bands=" .. tostring(bandCount))
+		else
+			log_error("DE-LEAGUE SEASON_REWARD_CATALOG_INVALID code=" .. tostring(self.LastErrorCode))
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean FailLoad(string code)
+		-- Marks the season reward catalog unusable so no rollover pays from partial data.
+		self.IsReady = false
+		self.LastErrorCode = code
+		self.CachedSeasonBands = nil
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FindBand(table bands, integer minRank, integer maxRank)
+		-- Returns the band with exactly this rank range, or nil when the range is new.
+		for _, band in ipairs(bands) do
+			if band.minRank == minRank and band.maxRank == maxRank then
+				return band
+			end
+		end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean EnsureLoaded()
+		-- Parses enabled rows; a rank band may carry several items but bands in one tier must not overlap.
+		if self.IsReady and self.CachedSeasonBands ~= nil then
+			return true
+		end
+		if not _LeagueCatalogLogic:EnsureLoaded() then
+			return self:FailLoad("LEAGUE_SEASON_REWARD_TIER_CATALOG")
+		end
+		local handle = _DataService:GetTable(self.DataSetName)
+		if handle == nil then
+			return self:FailLoad("LEAGUE_SEASON_REWARD_DATASET_MISSING")
+		end
+		if not _DataSetManifestCatalogLogic:HasDeclaredRows(handle, self.DataSetName) then
+			return self:FailLoad("LEAGUE_SEASON_REWARD_DATASET_ROWS")
+		end
+		local seasonBands = {}
+		for row = 1, handle:GetRowCount() do
+			if handle:GetCell(row, "enabled") == "true" then
+				local kind = handle:GetCell(row, "rewardKind") or ""
+				local tierId = handle:GetCell(row, "tierId") or ""
+				local minRank = tonumber(handle:GetCell(row, "minRank")) or -1
+				local maxRank = tonumber(handle:GetCell(row, "maxRank")) or -1
+				local itemId = handle:GetCell(row, "itemId") or ""
+				local amount = tonumber(handle:GetCell(row, "amount")) or 0
+				if _LeagueCatalogLogic:GetTier(tierId) == nil then
+					return self:FailLoad("LEAGUE_SEASON_REWARD_TIER_UNKNOWN")
+				end
+				if not _MasterDataValueLogic:IsInteger(amount) or amount < 1 or itemId == "" then
+					return self:FailLoad("LEAGUE_SEASON_REWARD_ROW_INVALID")
+				end
+				local store = _ResourceLedgerCatalogLogic:GetStore(itemId)
+				if store ~= "GOLD" and store ~= "WALLET" and store ~= "STACKABLE" then
+					return self:FailLoad("LEAGUE_SEASON_REWARD_ITEM_STORE_INVALID")
+				end
+				if itemId == "expedition_token" then
+					return self:FailLoad("LEAGUE_SEASON_REWARD_ITEM_FORBIDDEN")
+				end
+				if kind == "SEASON" then
+					if not _MasterDataValueLogic:IsInteger(minRank) or not _MasterDataValueLogic:IsInteger(maxRank)
+						or minRank < 1 or maxRank < minRank then
+						return self:FailLoad("LEAGUE_SEASON_REWARD_RANK_INVALID")
+					end
+					seasonBands[tierId] = seasonBands[tierId] or {}
+					local band = self:FindBand(seasonBands[tierId], minRank, maxRank)
+					if band == nil then
+						for _, other in ipairs(seasonBands[tierId]) do
+							if minRank <= other.maxRank and maxRank >= other.minRank then
+								return self:FailLoad("LEAGUE_SEASON_REWARD_RANK_OVERLAP")
+							end
+						end
+						band = { minRank = minRank, maxRank = maxRank, items = {} }
+						table.insert(seasonBands[tierId], band)
+					end
+					band.items[itemId] = (band.items[itemId] or 0) + amount
+				else
+					return self:FailLoad("LEAGUE_SEASON_REWARD_KIND_INVALID")
+				end
+			end
+		end
+		self.CachedSeasonBands = seasonBands
+		self.IsReady = true
+		self.LastErrorCode = "OK"
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CopyItems(table items)
+		-- Copies an item map so the persisted outbox never aliases the cached catalog table.
+		local copy = {}
+		local count = 0
+		for itemId, amount in pairs(items or {}) do
+			copy[itemId] = amount
+			count = count + 1
+		end
+		return { items = copy, count = count }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetSeasonItems(string tierId, integer rank)
+		-- Resolves the final-rank reward of one tier; ranks outside every band earn nothing.
+		for _, band in ipairs(self.CachedSeasonBands[tierId] or {}) do
+			if rank >= band.minRank and rank <= band.maxRank then
+				return self:CopyItems(band.items)
+			end
+		end
+		return { items = {}, count = 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildItemViews(table items)
+		-- Turns an itemId->amount map into display rows (icon, name key) with growth items first and meso last.
+		local catalog = _GrowthItemCatalogLogic:GetSnapshot()
+		local rows = {}
+		for itemId, amount in pairs(items or {}) do
+			local id = tostring(itemId)
+			local row = { itemId = id, amount = math.floor(tonumber(amount) or 0), iconRuid = "", labelKey = "",
+				sortOrder = 1000000 }
+			local chest = _LeagueRewardChestDomainLogic:FindItemPresentation(id)
+			if chest ~= nil then
+				row.iconRuid = chest.iconRuid
+				row.labelKey = chest.labelKey
+			elseif catalog ~= nil then
+				local entry = _GrowthItemCatalogLogic:Resolve(catalog, id)
+				if entry ~= nil then
+					row.iconRuid = entry.iconRuid or ""
+					row.labelKey = entry.titleKey or ""
+					row.sortOrder = tonumber(entry.sortOrder) or 0
+				end
+			end
+			if row.iconRuid == "" or row.labelKey == "" then
+				log_warning("DE-LEAGUE SEASON_REWARD_ITEM_VIEW_MISSING item=" .. id)
+			end
+			table.insert(rows, row)
+		end
+		table.sort(rows, function(left, right)
+			if left.sortOrder ~= right.sortOrder then
+				return left.sortOrder < right.sortOrder
+			end
+			return left.itemId < right.itemId
+		end)
+		return rows
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildPreview(table settlement)
+		-- Previews the regular-season rank reward on the settlement that ends the regular rounds (whether the
+		-- season completes or moves on to the playoff); every other settlement carries none.
+		local endsRegular = settlement ~= nil and tostring(settlement.phase or "REGULAR") == "REGULAR"
+			and tostring(settlement.postSettlementPhase or "REGULAR") ~= "REGULAR"
+		if not endsRegular or not self:EnsureLoaded() then
+			return { available = false, tierId = "", rank = 0, classification = "", items = {} }
+		end
+		local tierId = tostring(settlement.tierId or "")
+		local rank = math.floor(tonumber(settlement.regularFinalRank) or 0)
+		if rank < 1 and settlement.outcome ~= nil then
+			rank = math.floor(tonumber(settlement.outcome.rank) or 0)
+		end
+		local classification = settlement.outcome ~= nil and tostring(settlement.outcome.classification or "")
+			or tostring(settlement.postSettlementPhase or "")
+		local items = self:BuildItemViews(self:GetSeasonItems(tierId, rank).items)
+		return { available = rank > 0 and #items > 0, tierId = tierId, rank = rank,
+			classification = classification, items = items }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EnsureState(table data)
+		-- Normalizes the league record's season reward block; map tables keep a scalar key so JSON stays an object.
+		local state = data.seasonRewards
+		if type(state) ~= "table" then
+			state = {}
+			data.seasonRewards = state
+		end
+		state.schemaVersion = 1
+		state.lastEnqueuedSeasonIndex = math.max(0, math.floor(tonumber(state.lastEnqueuedSeasonIndex) or 0))
+		if type(state.outbox) ~= "table" then
+			state.outbox = { schemaVersion = 1 }
+		end
+		return state
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer EnqueueRegularSeasonReward(table data, table season)
+		-- Queues the regular-season rank reward once the regular rounds are over, even when a playoff follows.
+		-- Operation ids are derived from the season identity (not random), so even if a League write were lost
+		-- and the season re-enqueued, the ledger receipts turn the second payout into a no-op.
+		if season == nil or season.phase == "REGULAR" then
+			return 0
+		end
+		local rank = math.floor(tonumber(season.finalRank) or 0)
+		if rank < 1 and season.outcome ~= nil then
+			rank = math.floor(tonumber(season.outcome.rank) or 0)
+		end
+		if rank < 1 then
+			return 0
+		end
+		if not self:EnsureLoaded() then
+			log_error("DE-LEAGUE SEASON_REWARD_SKIPPED code=" .. tostring(self.LastErrorCode))
+			return 0
+		end
+		local state = self:EnsureState(data)
+		local seasonIndex = math.floor(tonumber(season.seasonIndex) or 0)
+		if seasonIndex < 1 or seasonIndex <= state.lastEnqueuedSeasonIndex then
+			return 0
+		end
+		state.lastEnqueuedSeasonIndex = seasonIndex
+		local tierId = tostring(season.tierId or "")
+		local added = 0
+		local seasonItems = self:GetSeasonItems(tierId, rank)
+		if seasonItems.count > 0 then
+			local key = "S" .. tostring(seasonIndex) .. ":SEASON"
+			state.outbox[key] = { key = key, kind = "SEASON", seasonIndex = seasonIndex, tierId = tierId,
+				rank = rank, operationId = "league-season:" .. tierId .. ":S" .. tostring(seasonIndex) .. ":"
+					.. tostring(math.floor(tonumber(season.seasonSeed) or 0)), items = seasonItems.items }
+			added = 1
+		end
+		log("DE-LEAGUE SEASON_REWARD_ENQUEUED season=" .. tostring(seasonIndex) .. " tier=" .. tierId
+			.. " rank=" .. tostring(rank) .. " phase=" .. tostring(season.phase) .. " entries=" .. tostring(added))
+		return added
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer EnqueueForCompletedSeason(table data, table season)
+		-- Completes a season's bookkeeping before rollover: the regular reward (if the regular end did not already
+		-- queue it) and the achievement milestones, each exactly once per season.
+		if season == nil or season.phase ~= "COMPLETE" or season.outcome == nil then
+			return 0
+		end
+		local added = self:EnqueueRegularSeasonReward(data, season)
+		local rank = math.floor(tonumber(season.finalRank) or tonumber(season.outcome.rank) or 0)
+		-- First-promotion rewards live in the achievement catalog (ACH_LEAGUE_*); the league only records the
+		-- milestones that the achievement projection reads.
+		self:RecordMilestones(data, tostring(season.tierId or ""), tostring(season.outcome.nextTierId or ""), rank,
+			math.floor(tonumber(season.seasonIndex) or 0))
+		return added
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer TierOrder(string tierId)
+		-- Maps a tier id to its ladder position (1 = entry tier); unknown ids count as zero.
+		local tier = tierId ~= "" and _LeagueCatalogLogic:GetTier(tierId) or nil
+		return tier ~= nil and math.floor(tonumber(tier.tierOrder) or 0) or 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RecordMilestones(table data, string tierId, string nextTierId, integer rank, integer seasonIndex)
+		-- Raises the highest tier reached and counts top-tier championships once per completed season.
+		local milestones = type(data.leagueMilestones) == "table" and data.leagueMilestones or {}
+		local recordedSeason = math.floor(tonumber(milestones.lastRecordedSeasonIndex) or 0)
+		if seasonIndex > 0 and seasonIndex <= recordedSeason then
+			return
+		end
+		milestones.schemaVersion = 1
+		milestones.lastRecordedSeasonIndex = math.max(recordedSeason, seasonIndex)
+		local highest = math.max(math.floor(tonumber(milestones.highestTierOrder) or 0),
+			self:TierOrder(tierId), self:TierOrder(nextTierId))
+		milestones.highestTierOrder = highest
+		milestones.topTierChampionCount = math.max(0, math.floor(tonumber(milestones.topTierChampionCount) or 0))
+		local tiers = _LeagueCatalogLogic:GetTiers()
+		local topTier = tiers ~= nil and tiers[#tiers] or nil
+		if topTier ~= nil and topTier.tierId == tierId and rank == 1 then
+			milestones.topTierChampionCount = milestones.topTierChampionCount + 1
+		end
+		data.leagueMilestones = milestones
+		log("DE-LEAGUE MILESTONES highestTier=" .. tostring(highest)
+			.. " topChampions=" .. tostring(milestones.topTierChampionCount))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveMilestones(table data)
+		-- Projects achievement values without mutating state; older saves fall back to the current season and history.
+		local milestones = type(data) == "table" and type(data.leagueMilestones) == "table" and data.leagueMilestones or {}
+		local highest = math.floor(tonumber(milestones.highestTierOrder) or 0)
+		local champions = math.floor(tonumber(milestones.topTierChampionCount) or 0)
+		if type(data) ~= "table" or not _LeagueCatalogLogic:EnsureLoaded() then
+			return { highestTierOrder = highest, topTierChampionCount = champions }
+		end
+		if data.hasSeason == true and type(data.season) == "table" then
+			highest = math.max(highest, self:TierOrder(tostring(data.season.tierId or "")))
+		end
+		local tiers = _LeagueCatalogLogic:GetTiers()
+		local topTierId = tiers ~= nil and #tiers > 0 and tiers[#tiers].tierId or ""
+		local historyChampions = 0
+		for key, entry in pairs(type(data.seasonHistory) == "table" and data.seasonHistory or {}) do
+			if key ~= "schemaVersion" and type(entry) == "table" then
+				highest = math.max(highest, self:TierOrder(tostring(entry.tierId or "")))
+				if tostring(entry.tierId or "") == topTierId and math.floor(tonumber(entry.rank) or 0) == 1 then
+					historyChampions = historyChampions + 1
+				end
+			end
+		end
+		return { highestTierOrder = highest, topTierChampionCount = math.max(champions, historyChampions) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasOutbox(table data)
+		-- Reports whether an enqueued season or first-promotion reward still waits for delivery.
+		local outbox = type(data.seasonRewards) == "table" and data.seasonRewards.outbox or nil
+		if type(outbox) ~= "table" then
+			return false
+		end
+		for key, _ in pairs(outbox) do
+			if key ~= "schemaVersion" then
+				return true
+			end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Deliver(table domains, table data)
+		-- Pays every waiting entry inside the caller's unit of work; a failed grant stays queued for the next attempt.
+		local delivered = {}
+		if not self:HasOutbox(data) then
+			return delivered
+		end
+		local state = self:EnsureState(data)
+		local keys = {}
+		for key, _ in pairs(state.outbox) do
+			if key ~= "schemaVersion" then
+				table.insert(keys, key)
+			end
+		end
+		table.sort(keys)
+		for _, key in ipairs(keys) do
+			local entry = state.outbox[key]
+			local operationId = type(entry) == "table" and tostring(entry.operationId or "") or ""
+			if operationId == "" or type(entry.items) ~= "table" then
+				log_warning("DE-LEAGUE SEASON_REWARD_ENTRY_INVALID key=" .. tostring(key))
+				state.outbox[key] = nil
+			else
+				-- The ledger keys each store write to the entry's operation id, so a retried delivery is a no-op.
+				local granted = _ResourceLedgerSupportLogic:Grant(domains.resources, domains.inventory,
+					operationId, entry.items)
+				if granted ~= nil and granted.ok then
+					state.outbox[key] = nil
+					local items = self:BuildItemViews(entry.items)
+					table.insert(delivered, { kind = entry.kind or "SEASON", tierId = entry.tierId or "",
+						rank = entry.rank or 0, seasonIndex = entry.seasonIndex or 0, items = items })
+					log("DE-LEAGUE SEASON_REWARD_DELIVERED key=" .. tostring(key) .. " op=" .. operationId
+						.. " items=" .. tostring(#items))
+				else
+					log_warning("DE-LEAGUE SEASON_REWARD_DELIVERY_FAILED key=" .. tostring(key)
+						.. " code=" .. tostring(granted ~= nil and granted.code or "NIL"))
+				end
+			end
+		end
+		return delivered
+	end
+
+end

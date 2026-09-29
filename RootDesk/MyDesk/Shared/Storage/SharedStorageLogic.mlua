@@ -1,6 +1,19 @@
 @Logic
 script SharedStorageLogic extends Logic
+
+	property table OperationsPolicy = nil
+
+	@ExecSpace("ServerOnly")
+	method table GetOperationsPolicy()
+		-- Cache public operational limits without changing native storage calls.
+		if self.OperationsPolicy == nil then self.OperationsPolicy = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.OperationsPolicy
+	end
 	property table LastKnownGood = {}
+	property table LastKnownGoodOrder = {}
+	property integer LastKnownGoodBytes = 0
+	property integer LastKnownGoodEntryLimit = 256
+	property integer LastKnownGoodByteLimit = 2097152
 	property table Quarantine = {}
 	property table QuarantineOrder = {}
 	property table FailureInjection = {}
@@ -30,6 +43,38 @@ script SharedStorageLogic extends Logic
 
 	method string CacheKey(string storageName, string key)
 		return storageName .. "|" .. key
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RememberLastKnownGood(string storageName, string key, string value)
+		-- Bound fallback bytes and keys without changing durable values or issuing storage calls.
+		local cacheKey = self:CacheKey(storageName, key)
+		local previous = self.LastKnownGood[cacheKey]
+		if previous ~= nil then
+			self.LastKnownGoodBytes -= #cacheKey + #previous
+			self.LastKnownGood[cacheKey] = nil
+			for index, existing in ipairs(self.LastKnownGoodOrder) do
+				if existing == cacheKey then table.remove(self.LastKnownGoodOrder, index) break end
+			end
+		end
+		local bytes = #cacheKey + #value
+		if self.LastKnownGoodEntryLimit <= 0 or bytes > self.LastKnownGoodByteLimit then return end
+		self.LastKnownGood[cacheKey] = value
+		table.insert(self.LastKnownGoodOrder, cacheKey)
+		self.LastKnownGoodBytes += bytes
+		while #self.LastKnownGoodOrder > self.LastKnownGoodEntryLimit or self.LastKnownGoodBytes > self.LastKnownGoodByteLimit do
+			local expiredKey = table.remove(self.LastKnownGoodOrder, 1)
+			self.LastKnownGoodBytes -= #expiredKey + #(self.LastKnownGood[expiredKey] or "")
+			self.LastKnownGood[expiredKey] = nil
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Release only transient fallback and diagnostic data at world teardown.
+		self.LastKnownGood, self.LastKnownGoodOrder = {}, {}
+		self.LastKnownGoodBytes = 0
+		self.Quarantine, self.QuarantineOrder, self.FailureInjection = {}, {}, {}
 	end
 
 	@ExecSpace("ServerOnly")
@@ -82,7 +127,7 @@ script SharedStorageLogic extends Logic
 			lastNativeCode = errorCode
 			if errorCode == 0 or errorCode == self:MissingCode() then
 				local resolved = errorCode == self:MissingCode() and "" or (value or "")
-				self.LastKnownGood[self:CacheKey(storageName, key)] = resolved
+				self:RememberLastKnownGood(storageName, key, resolved)
 				return { ok = true, code = "OK", value = resolved, missing = errorCode == self:MissingCode() }
 			end
 			-- Exhaustion is not a transient transport retry; retain stale/failed evidence for the caller.
@@ -110,15 +155,23 @@ script SharedStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ReadAccountInspectionKeys(string profileCode, table keys)
+		-- Resolve bundled members without migrating or writing the inspected account.
+		local readKeys = _PersistenceAccountLayoutLogic:InspectionKeys(keys)
 		local storage = _DataStorageService:GetUserDataStorage(profileCode)
 		local observation = nil
 		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
-			"ACCOUNT_INSPECTION_READ", "BatchGetAndWait", nil, #keys, "", 1) end)
-		local code, pages = storage:BatchGetAndWait(keys)
+			"ACCOUNT_INSPECTION_READ", "BatchGetAndWait", nil, #readKeys, "", 1) end)
+		local code, pages = storage:BatchGetAndWait(readKeys)
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
 		if code ~= 0 or pages == nil then return { ok = false, code = "ACCOUNT_READ_FAILED" } end
 		pcall(function() _DiagnosticLogLogic:TrackStorageReadPages(observation, pages) end)
-		return _MasterDataValueLogic:ReadStoragePages(pages)
+		local read = _MasterDataValueLogic:ReadStoragePages(pages)
+		if not read.ok then return read end
+		local expanded = _PersistenceAccountLayoutLogic:Expand(read.values, keys)
+		if not expanded.ok then return expanded end
+		-- Keep native page items/metadata for existing inspection callers; values are logical domains.
+		read.values = expanded.values
+		return read
 	end
 
 	@ExecSpace("ServerOnly")
@@ -203,7 +256,7 @@ script SharedStorageLogic extends Logic
 		if code ~= 0 or count == nil or count < 1 then return { ok = false } end
 		local keys = {}
 		local upper = math.min(count, maxRecords)
-		for sequence = upper, math.max(1, upper - 49), -1 do table.insert(keys, day .. ":record:" .. tostring(sequence)) end
+		for sequence = upper, math.max(1, upper - self:GetOperationsPolicy().OPS_AUDIT_SNAPSHOT_MAX + 1), -1 do table.insert(keys, day .. ":record:" .. tostring(sequence)) end
 		local storage = _DataStorageService:GetGlobalDataStorage(storageName)
 		local observation = nil
 		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
@@ -232,6 +285,88 @@ script SharedStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table InitializeMailDocument(string storageName, string key, string value)
+		-- Elect one creator of a shared mail document, never an account/session owner.
+		local prefix = ""
+		if storageName == "DE_GLOBAL_MAIL_V1" and key == "campaigns" then prefix = "global:"
+		elseif storageName == "DE_GENERAL_MAIL_DELIVERY_V1" and string.sub(key, 1, 10) == "recipient:" then prefix = "queue:"
+		else return { ok = false, code = "MAIL_INITIALIZER_SCOPE_INVALID", retryable = false } end
+		if #value > _SharedStoragePolicyCatalogLogic:GetInteger("MAX_PAYLOAD_BYTES") then return { ok = false, code = "PAYLOAD_TOO_LARGE", retryable = false } end
+		local counter = _DataStorageService:GetSortableDataStorage("DE_MAIL_INIT_V1")
+		local electionKey = prefix .. key
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
+			"INITIALIZER_ELECTION", "IncreaseAndWait", nil, 1, "", 1) end)
+		local code, ticket = counter:IncreaseAndWait(electionKey, 1)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
+		if code ~= 0 or ticket ~= 1 then return { ok = false, code = "MAIL_INITIALIZATION_PENDING", nativeCode = code, retryable = false } end
+		local saved = self:SetOnce(storageName, key, value)
+		if saved.ok then return saved end
+		-- A lost Set response can still be a committed create. Reconcile with a fresh target read,
+		-- but never repeat an unconditional Set after an ambiguous timeout/internal failure.
+		local confirmed = self:Get(storageName, key)
+		if confirmed.ok and confirmed.stale ~= true and confirmed.value == value then
+			return { ok = true, code = "OK", reconciled = true }
+		end
+		-- ResourceExhausted is a rejected request, not an in-flight target write. If a fresh read
+		-- also proves the target is still absent, release only this mail-election seed so a later
+		-- independent request may elect a creator. The current call remains non-retryable.
+		if saved.nativeCode == 1000005 and confirmed.ok and confirmed.stale ~= true
+			and confirmed.missing == true and confirmed.value == "" then
+			local resetObservation = nil
+			pcall(function() resetObservation = _DiagnosticLogLogic:BeginStorageObservation(
+				"INITIALIZER_ELECTION", "SetAndWait", nil, 1, "", 1) end)
+			local resetCode = counter:SetAndWait(electionKey, 0)
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(resetObservation, resetCode, "") end)
+			return { ok = false, code = "MAIL_INITIALIZATION_UNCONFIRMED", nativeCode = saved.nativeCode,
+				resourceExhausted = true, retryable = false, initializerReset = resetCode == 0,
+				initializerResetNativeCode = resetCode }
+		end
+		return { ok = false, code = "MAIL_INITIALIZATION_UNCONFIRMED", nativeCode = saved.nativeCode,
+			resourceExhausted = saved.nativeCode == 1000005, retryable = false }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table InitializeOperatorRoster(string storageName, string key, string value)
+		-- Elect exactly one creator for the shared roster document. This is game-data
+		-- initialization only; it does not model account sessions or server ownership.
+		if storageName ~= "DE_OPERATOR_ROSTER_V1" or string.sub(key, 1, 7) ~= "roster:" then
+			return { ok = false, code = "ROSTER_INITIALIZER_SCOPE_INVALID", retryable = false }
+		end
+		local electionKey = "operator-roster:" .. key
+		local elected = self:ElectInitializer("DE_LIVEOPS_INIT_V1", electionKey)
+		if not elected.ok then
+			local confirmed = self:Get(storageName, key)
+			if confirmed.ok and confirmed.stale ~= true and confirmed.value ~= "" then
+				return { ok = true, code = "OK", created = false, reconciled = true }
+			end
+			return { ok = false, code = elected.nativeCode == 0 and "ROSTER_INITIALIZATION_PENDING"
+				or "ROSTER_INITIALIZER_UNAVAILABLE", nativeCode = elected.nativeCode,
+				retryable = elected.nativeCode == 0 }
+		end
+		local saved = self:SetOnce(storageName, key, value)
+		if saved.ok then return { ok = true, code = "OK", created = true } end
+		local confirmed = self:Get(storageName, key)
+		if confirmed.ok and confirmed.stale ~= true and confirmed.value ~= "" then
+			return { ok = true, code = "OK", created = false, reconciled = true }
+		end
+		if saved.nativeCode == 1000005 and confirmed.ok and confirmed.stale ~= true
+			and confirmed.missing == true and confirmed.value == "" then
+			local counter = _DataStorageService:GetSortableDataStorage("DE_LIVEOPS_INIT_V1")
+			local resetObservation = nil
+			pcall(function() resetObservation = _DiagnosticLogLogic:BeginStorageObservation(
+				"INITIALIZER_ELECTION", "SetAndWait", nil, 1, "", 1) end)
+			local resetCode = counter:SetAndWait(electionKey, 0)
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(resetObservation, resetCode, "") end)
+			return { ok = false, code = "ROSTER_INITIALIZATION_UNCONFIRMED", nativeCode = saved.nativeCode,
+				resourceExhausted = true, retryable = false, initializerReset = resetCode == 0,
+				initializerResetNativeCode = resetCode }
+		end
+		return { ok = false, code = "ROSTER_INITIALIZATION_UNCONFIRMED", nativeCode = saved.nativeCode,
+			resourceExhausted = saved.nativeCode == 1000005, retryable = false }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table SetOnce(string storageName, string key, string value)
 		-- For a uniquely elected initializer only. Retrying an unconditional Set after a timeout
 		-- could overwrite another server's newer CAS result.
@@ -251,7 +386,8 @@ script SharedStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table Set(string storageName, string key, string value)
 		-- Writes one bounded opaque Priority-2 shared value through the single adapter boundary.
-		local maxBytes = _SharedStoragePolicyCatalogLogic:EnsureLoaded() and _SharedStoragePolicyCatalogLogic:GetInteger("MAX_PAYLOAD_BYTES") or 30720
+		if not _SharedStoragePolicyCatalogLogic:EnsureLoaded() then return { ok = false, code = "STORAGE_POLICY_UNAVAILABLE", value = "" } end
+		local maxBytes = _SharedStoragePolicyCatalogLogic:GetInteger("MAX_PAYLOAD_BYTES")
 		if string.len(value or "") > maxBytes then return { ok = false, code = "PAYLOAD_TOO_LARGE" } end
 		storageName = self:ResolveStorageName(storageName)
 		if self:ShouldInjectFailure("SET") then return { ok = false, code = "STORAGE_WRITE_FAILED", retryable = true, injected = true } end
@@ -265,7 +401,7 @@ script SharedStorageLogic extends Logic
 			local errorCode = storage:SetAndWait(key, value)
 			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, errorCode, "") end)
 			lastNativeCode = errorCode
-			if errorCode == 0 then self.LastKnownGood[self:CacheKey(storageName, key)] = value or "" return { ok = true, code = "OK" } end
+			if errorCode == 0 then self:RememberLastKnownGood(storageName, key, value or "") return { ok = true, code = "OK" } end
 			if errorCode == 1000005 then break end
 			if attempt < 3 then _SharedStoragePolicyCatalogLogic:WaitBeforeCasRetry(attempt) end
 		end
@@ -276,7 +412,8 @@ script SharedStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table CompareAndSwap(string storageName, string key, string expectedValue, string newValue)
 		-- Commits only when the shared value still matches the version that was read.
-		local maxBytes = _SharedStoragePolicyCatalogLogic:EnsureLoaded() and _SharedStoragePolicyCatalogLogic:GetInteger("MAX_PAYLOAD_BYTES") or 30720
+		if not _SharedStoragePolicyCatalogLogic:EnsureLoaded() then return { ok = false, code = "STORAGE_POLICY_UNAVAILABLE", value = "" } end
+		local maxBytes = _SharedStoragePolicyCatalogLogic:GetInteger("MAX_PAYLOAD_BYTES")
 		if string.len(newValue or "") > maxBytes then return { ok = false, code = "PAYLOAD_TOO_LARGE", value = "" } end
 		storageName = self:ResolveStorageName(storageName)
 		if self:ShouldInjectFailure("CAS") then return { ok = false, code = "STORAGE_UPDATE_FAILED", retryable = true, value = "", injected = true } end
@@ -287,7 +424,7 @@ script SharedStorageLogic extends Logic
 			"SHARED_CAS", "UpdateAndWait", { newValue }, 1, "", 1) end)
 		local errorCode, value = storage:UpdateAndWait(key, expectedValue or "", newValue)
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, errorCode, "") end)
-		if errorCode == 0 then self.LastKnownGood[self:CacheKey(storageName, key)] = newValue or "" return { ok = true, code = "OK", value = value or "" } end
+		if errorCode == 0 then self:RememberLastKnownGood(storageName, key, newValue or "") return { ok = true, code = "OK", value = value or "" } end
 		if errorCode == self:ConflictCode() then return { ok = false, code = "STORAGE_CONFLICT", conflict = true,
 			nativeCode = errorCode, retryable = true, value = value or "" } end
 		return { ok = false, code = "STORAGE_UPDATE_FAILED", nativeCode = errorCode,

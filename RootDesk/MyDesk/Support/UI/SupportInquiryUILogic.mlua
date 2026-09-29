@@ -1,5 +1,13 @@
 @Logic
 script SupportInquiryUILogic extends Logic
+
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Reuse the validated public support policy without querying storage or datasets per event.
+		if self.PolicyRules == nil then self.PolicyRules = _SupportPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
 	property Entity ScreenRoot = "8d41ba19-0da5-4954-a468-64bbae4a1d88"
 	property table Bindings = {}
 	property boolean InboxMode = false
@@ -81,8 +89,13 @@ script SupportInquiryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Act(string action)
+		-- Inbox dismissal restores the management visit that opened it.
 		if not self.ScreenRoot.Enable then return end
-		if action=="CLOSE" then _UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME","") return end
+		if action=="CLOSE" then
+			if self.InboxMode then _UIScreenHistoryLogic:Back()
+			else _UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME","") end
+			return
+		end
 		if action=="DETAILS_CLOSE" then self.NoticeExpanded=false self:RefreshForm() return end
 		if action=="DETAILS" then self.NoticeExpanded=not self.NoticeExpanded self.CategoryExpanded=false self:RefreshForm() return end
 		if self.NoticeExpanded then return end
@@ -215,8 +228,8 @@ script SupportInquiryUILogic extends Logic
 		if self.SubmissionJson=="" then
 			local body=self:Control("Form/Body").TextGUIRendererInputComponent.Text or ""
 			local incidentTime=self:Control("Form/IncidentTime").TextGUIRendererInputComponent.Text or ""
-			if #incidentTime>240 then self:Status("invalid") return end
-			if not self.NoticeAccepted or #body>1800 or string.match(body,"%S")==nil then self:Status("invalid") return end
+			if #incidentTime>self:GetPolicy().INCIDENT_TEXT_BYTES then self:Status("invalid") return end
+			if not self.NoticeAccepted or #body>self:GetPolicy().BODY_BYTES or string.match(body,"%S")==nil then self:Status("invalid") return end
 			self.SubmissionId=_UtilLogic:NewGuid()
 			self.AttachDiagnostics=true
 			local capturedAt=_UtcSchedulePolicyLogic:NowUtcMs()
@@ -242,8 +255,8 @@ script SupportInquiryUILogic extends Logic
 		local compact=payload.diagnosticsCompact or ""
 		payload.diagnosticsCompact=nil
 		local part=self._T.uploadPart or 1
-		local envelope={kind="SUPPORT_UPLOAD",submissionId=self.SubmissionId,part=part,total=math.ceil(#compact/6000),bytes=#compact,
-			text=string.sub(compact,(part-1)*6000+1,part*6000)}
+		local envelope={kind="SUPPORT_UPLOAD",submissionId=self.SubmissionId,part=part,total=math.ceil(#compact/self:GetPolicy().UPLOAD_CHUNK_BYTES),bytes=#compact,
+			text=string.sub(compact,(part-1)*self:GetPolicy().UPLOAD_CHUNK_BYTES+1,part*self:GetPolicy().UPLOAD_CHUNK_BYTES)}
 		if part==1 then envelope.header=payload end
 		local raw=_HttpService:JSONEncode(envelope)
 		if #raw>16384 then self:Status("invalid") return end
@@ -319,9 +332,9 @@ script SupportInquiryUILogic extends Logic
 		if not envelope.ok or payload==nil then
 			self._T.caseParts=nil
 			if envelope.code=="FORBIDDEN" then self:ResetSession() self:Status("forbidden") return end
-			if self._T.caseExport~=nil or envelope.code=="DISCORD_NOT_CONFIGURED" or envelope.code=="EXPORT_SIZE_LIMIT" or envelope.code=="EXPORT_BUSY" then
+			if self._T.caseExport~=nil or envelope.code=="ARCHIVE_NOT_CONFIGURED" or envelope.code=="EXPORT_SIZE_LIMIT" or envelope.code=="EXPORT_BUSY" then
 				self._T.caseExport=nil
-				self:Status(envelope.code=="DISCORD_NOT_CONFIGURED" and "case_setup" or "case_failed")
+				self:Status(envelope.code=="ARCHIVE_NOT_CONFIGURED" and "case_setup" or "case_failed")
 				return
 			end
 			self:Status(envelope.code=="FORBIDDEN" and "forbidden" or (self.RequestAction=="SUBMIT" and "unconfirmed" or "failed"))
@@ -330,7 +343,7 @@ script SupportInquiryUILogic extends Logic
 		if self.RequestAction=="SUBMIT" then
 			if payload.upload~=nil then
 				if payload.upload.part~=self._T.uploadPart then self:Status("unconfirmed") return end
-				self._T.uploadPart=payload.upload.part+1 self._T.uploadNextAt=_UtilLogic.ElapsedSeconds+0.6
+				self._T.uploadPart=payload.upload.part+1 self._T.uploadNextAt=_UtilLogic.ElapsedSeconds+self:GetPolicy().UPLOAD_INTERVAL_SECONDS
 				return
 			end
 			if type(payload.ticketId)~="string" or payload.ticketId=="" then self:Status("unconfirmed") return end
@@ -384,6 +397,15 @@ script SupportInquiryUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnLocalizationChanged(UIPresentationEvent event)
+		-- Refresh labels in place; draft text, consent and submission identifiers remain intact.
+		if event.Topic ~= "LOCALIZATION" or event.Action ~= "LOCALE_CHANGED"
+			or not isvalid(self.ScreenRoot) or not self.ScreenRoot.EnabledInHierarchy then return end
+		if self.InboxMode then self:RenderRows() else self:RefreshForm() end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
 		-- Present the receipt only after the inquiry close transition has finished.
 		if self._T.pendingReceipt~=nil and _UITransitionStatusLogic:IsIdle() and not self.ScreenRoot.Enable then
@@ -397,10 +419,10 @@ script SupportInquiryUILogic extends Logic
 		local export=self._T.caseExport
 		if export~=nil and self.ScreenRoot.Enable and self.RequestId=="" and export.ticketId==self.SelectedTicketId
 			and _UtilLogic.ElapsedSeconds>=(self._T.exportPollAt or 0) then
-			self._T.exportPollAt=_UtilLogic.ElapsedSeconds+3
+			self._T.exportPollAt=_UtilLogic.ElapsedSeconds+self:GetPolicy().EXPORT_POLL_SECONDS
 			self:Request("READ",_HttpService:JSONEncode({kind="CASE",ticketId=export.ticketId,exportId=export.id}))
 		end
-		if self.RequestId ~= "" and _UtilLogic.ElapsedSeconds-self.RequestStarted>35 then
+		if self.RequestId ~= "" and _UtilLogic.ElapsedSeconds-self.RequestStarted>self:GetPolicy().REQUEST_TIMEOUT_SECONDS then
 			self.RequestId="" self._T.caseExport=nil self:Status(self.RequestAction=="SUBMIT" and "unconfirmed" or "failed")
 		end
 	end
@@ -443,7 +465,7 @@ script SupportInquiryUILogic extends Logic
 		else
 			self._T.caseParts=nil
 			self._T.caseExport=nil
-			query.delivery="DISCORD"
+			query.delivery="ORACLE"
 			self:Control("Inbox/Export").Enable=false
 			self:Control("Inbox/Export/Text").TextGUIRendererInputComponent.Text=""
 			query.reference=self:Control("Inbox/Reference").TextGUIRendererInputComponent.Text or ""
@@ -457,16 +479,16 @@ script SupportInquiryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ShowCaseExport(table progress)
-		-- SENT acknowledges Discord delivery only, never claims a remote PC has saved the report.
+		-- STORED acknowledges a durable Oracle commit; the PC copy remains an explicit download.
 		local pending=progress.state=="QUEUED" or progress.state=="SENDING"
 		self._T.caseExport=pending and progress or nil
-		self._T.exportPollAt=_UtilLogic.ElapsedSeconds+3
-		local key=pending and "case_sending" or (progress.state=="SENT" and "case_sent" or "case_failed")
+		self._T.exportPollAt=_UtilLogic.ElapsedSeconds+self:GetPolicy().EXPORT_POLL_SECONDS
+		local ready=progress.state=="STORED" and type(progress.downloadUrl)=="string" and progress.downloadUrl~=""
+		local key=pending and "case_sending" or (ready and "case_sent" or "case_failed")
 		self:Control("Inbox/Export").Enable=true
 		self:Control("Inbox/Export/Prev").Enable=false self:Control("Inbox/Export/Next").Enable=false
 		self:Control("Inbox/Export/Hint").TextGUIRendererComponent.Text=self:Copy(key)
-		self:Control("Inbox/Export/Text").TextGUIRendererInputComponent.Text=self:Copy(key).."\n"
-			..tostring(progress.sent).." / "..tostring(progress.total).."\n"..progress.id
+		self:Control("Inbox/Export/Text").TextGUIRendererInputComponent.Text=ready and progress.downloadUrl or self:Copy(key)
 		self:Status(key)
 		log("DE-SUPPORT EXPORT_UI state="..progress.state.." parts="..tostring(progress.sent).."/"..tostring(progress.total))
 	end

@@ -1,6 +1,26 @@
 @Logic
 script SkillMasteryScalingLogic extends Logic
 
+	property table Tuning = nil
+
+	@ExecSpace("ServerOnly")
+	method table GetTuning()
+		-- Resolve static combat rules once; subsequent combat ticks reuse this cache.
+		if self.Tuning ~= nil then return self.Tuning end
+		self.Tuning = {
+			storeRate = _CombatRuntimeCatalogLogic:GetInteger("MONSTER_STORE_RATE_DEFAULT_BP"),
+			storeCap = _CombatRuntimeCatalogLogic:GetInteger("MONSTER_STORE_CAP_DEFAULT_BP"),
+			curseBp = _CombatRuntimeCatalogLogic:GetInteger("MONSTER_CURSE_DEFAULT_BP"),
+			healCap = _CombatRuntimeCatalogLogic:GetInteger("MONSTER_MASTERY_HEAL_CAP_BP"),
+			shieldCap = _CombatRuntimeCatalogLogic:GetInteger("MONSTER_MASTERY_SHIELD_CAP_BP"),
+			valueCap = _CombatRuntimeCatalogLogic:GetInteger("MONSTER_MASTERY_VALUE_CAP_BP"),
+			curseCap = _CombatRuntimeCatalogLogic:GetInteger("MONSTER_MASTERY_CURSE_CAP_BP"),
+			storeRateCap = _CombatRuntimeCatalogLogic:GetInteger("MONSTER_MASTERY_STORE_RATE_CAP_BP"),
+			storeCapCap = _CombatRuntimeCatalogLogic:GetInteger("MONSTER_MASTERY_STORE_CAP_CAP_BP")
+		}
+		return self.Tuning
+	end
+
 	property table PowerFieldsByKind = nil
 
 	property table SensitiveFieldsByKind = nil
@@ -173,6 +193,25 @@ script SkillMasteryScalingLogic extends Logic
 		end
 		return scaled
 	end
+
+		@ExecSpace("ServerOnly")
+		method table ScaleMonsterPassive(table effect, integer level)
+			-- Monster passives are nested parameter records, not the legacy value/value_pp
+			-- scalars. Keep level-one replay results and cap mitigation independently of output.
+			if effect == nil or effect.op ~= "MONSTER_PASSIVE" or (level or 1) <= 1 then return effect end
+			local scaled = _MasterDataValueLogic:CopyValue(effect)
+			local p = scaled.parameters
+			if p.passive == "STORE" then
+				p.storeRateBp = p.storeRateBp or self:GetTuning().storeRate
+				p.storeCapBp = p.storeCapBp or self:GetTuning().storeCap
+			elseif p.passive == "CURSE" then p.curseBp = p.curseBp or self:GetTuning().curseBp end
+			self:ApplyFields(p, {"healBp","shieldBp","storeRateBp","storeCapBp"}, self:GetPowerBp(level))
+			self:ApplyFields(p, {"valueBp","curseBp"}, self:GetSensitiveBp(level))
+			for key, cap in pairs({healBp=self:GetTuning().healCap,shieldBp=self:GetTuning().shieldCap,valueBp=self:GetTuning().valueCap,curseBp=self:GetTuning().curseCap,storeRateBp=self:GetTuning().storeRateCap,storeCapBp=self:GetTuning().storeCapCap}) do
+				if p[key] ~= nil then p[key] = math.min(cap, p[key]) end
+			end
+			return scaled
+		end
 
 	@ExecSpace("ServerOnly")
 	method table ScaleHeadlessEffect(table effect, integer level)

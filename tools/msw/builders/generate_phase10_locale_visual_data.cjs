@@ -27,7 +27,7 @@ const HEADERS = Object.freeze({
   // audit_phase10_data.cjs is not wired into audit_release.cjs, the resulting hard failure stayed
   // invisible. Column order matters: expectHeaders compares the array, not a set.
   EquipmentCatalogData: ["sortOrder", "templateId", "legacyAlias", "slot", "displayName", "level", "powerScore", "damageType", "element", "elementRatio", "attack", "attackIntervalSec", "range", "criticalRate", "physicalReduction", "magicReduction", "elementResistJson", "optionsJson", "enabled", "reachMilliOverride", "dropEnabled", "rangeBonusCells", "sourceItemId"],
-  MonsterFullData: ["monsterId", "displayName", "sourceGrade", "sourceGradeOrder", "themeId", "monsterKind", "hp", "attack", "damageType", "attackIntervalMs", "physicalReductionBp", "magicReductionBp", "dodgeBp", "elementDefenseJson", "basicAttackJson", "patternsJson", "dropTableId", "localeKey"],
+  MonsterFullData: ["monsterId", "displayName", "sourceGrade", "sourceGradeOrder", "themeId", "monsterKind", "hp", "attack", "damageType", "attackIntervalMs", "physicalReductionBp", "magicReductionBp", "dodgeBp", "elementDefenseJson", "basicAttackJson", "patternsJson", "dropTableId", "localeKey", "experienceLOW", "experienceMID", "experienceHIGH", "experienceTOP"],
   EventData: ["eventId", "displayName", "poolKind", "themeId", "weight", "localeKey", "hiddenBossTriggerId", "notificationLocaleKey", "promptLocaleKey"],
   EventChoiceData: ["choiceId", "eventId", "actionId", "displayName", "sortOrder", "nature", "stat", "basis", "aggregation", "difficulty", "majorFailEnabled", "costJson", "successJson", "failureJson", "majorFailureJson", "localeKey"],
   ContentLocaleKeys: ["localeKey"],

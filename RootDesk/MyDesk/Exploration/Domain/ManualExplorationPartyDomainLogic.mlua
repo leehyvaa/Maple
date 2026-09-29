@@ -1,6 +1,14 @@
 @Logic
 script ManualExplorationPartyDomainLogic extends Logic
 
+	property any ExitForfeitPort = nil
+
+	@ExecSpace("ServerOnly")
+	method void RegisterExitForfeitPort(any callback)
+		-- Plugged by ExplorationDomainCompositionLogic: the boss contribution ledger's single exit-forfeit enforcement point.
+		self.ExitForfeitPort = callback
+	end
+
 	@ExecSpace("ServerOnly")
 	method integer GetPartyVisionRadius(table run, table party)
 		-- Implements the GetPartyVisionRadius responsibility behind the manual exploration facade.
@@ -125,7 +133,7 @@ script ManualExplorationPartyDomainLogic extends Logic
 		end
 		local maxRows = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_INTEL_EVENT_MAX_ROWS")
 		if maxRows == nil or maxRows < 1 then
-			maxRows = 256
+			error("DE-DATA MANUAL_INTEL_RULE_UNAVAILABLE")
 		end
 		local seq = run.intelEvents.nextSequence or 1
 		run.intelEvents.nextSequence = seq + 1
@@ -141,6 +149,44 @@ script ManualExplorationPartyDomainLogic extends Logic
 		table.insert(run.intelEvents.rows, row)
 		while #run.intelEvents.rows > maxRows do
 			table.remove(run.intelEvents.rows, 1)
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RevealSensedPorts(table run, table party, string originNodeId, integer radius)
+		-- GDD10 sense-based port detection: rest nodes within the sense radius are known with certainty.
+		-- The radius already folds in the fog penalty, so a foggy dungeon shrinks what the squad can sense.
+		if radius <= 0 then return end
+		if party.discoveredNodeTypes == nil then party.discoveredNodeTypes = { schemaVersion = 1 } end
+		if party.knownPortNodes == nil then party.knownPortNodes = { schemaVersion = 1 } end
+		if party.sensedPortRoutes == nil then party.sensedPortRoutes = { schemaVersion = 1 } end
+		local depth = { [originNodeId] = 0 }
+		local parent = {}
+		local frontier = { originNodeId }
+		local index = 1
+		while index <= #frontier do
+			local nodeId = frontier[index]
+			index += 1
+			if depth[nodeId] < radius then
+				for _, neighborId in ipairs(_ExplorationRunQueryLogic:GetRunNeighbors(run, nodeId)) do
+					if depth[neighborId] == nil then
+						depth[neighborId] = depth[nodeId] + 1
+						parent[neighborId] = nodeId
+						table.insert(frontier, neighborId)
+						local node = _ExplorationRunQueryLogic:GetNodeForRun(run, neighborId)
+						if node ~= nil and node.nodeType == "PORT" then
+							party.discoveredNodeTypes[neighborId] = "PORT"
+							party.knownPortNodes[neighborId] = true
+							-- The sensed location comes with the corridor to it, like the route a player sees on the map.
+							local step = parent[neighborId]
+							while step ~= nil and step ~= originNodeId do
+								party.sensedPortRoutes[step] = true
+								step = parent[step]
+							end
+						end
+					end
+				end
+			end
 		end
 	end
 
@@ -162,6 +208,7 @@ script ManualExplorationPartyDomainLogic extends Logic
 				end
 				moverParty.knownPortNodes[targetNodeId] = true
 			end
+			self:RevealSensedPorts(run, moverParty, targetNodeId, radius)
 		end
 
 		moverParty.lastTraceIntel = nil
@@ -436,7 +483,7 @@ script ManualExplorationPartyDomainLogic extends Logic
 		local mutationDifficulty = environment ~= nil and environment.mutationDifficulty or nil
 		if type(mutationDifficulty) == "table" then
 			if recoveryKind == "REST_NODE" and mutationDifficulty.recoveryReduction == true then
-				adjustedBp = math.floor(adjustedBp / 2)
+				adjustedBp = math.floor(adjustedBp * _MutationCatalogLogic:GetRequiredRule("RECOVERY_REDUCTION_REST_HEAL_BP") / bpFull)
 			end
 		elseif environment ~= nil and environment.weeklyMutation ~= nil
 			and environment.weeklyMutation.restHealingReduced == true and recoveryKind ~= "AMBUSH" then
@@ -504,7 +551,8 @@ script ManualExplorationPartyDomainLogic extends Logic
 		-- the boss aggregate at all and closed the Defeat <-> Boss cycle.
 		--
 		-- Party lifecycle is this class's aggregate, so the exit belongs here. The boss ledger stays
-		-- behind its own owner's single enforcement point; this method only calls it.
+		-- behind its own owner's single enforcement point; this method only calls it through the
+		-- exit-forfeit port, because the boss ledger sits above the party aggregate.
 		-- `run.stopReason` is deliberately NOT set here: whether one party's rout ends the whole
 		-- expedition differs per caller (player-only, championship shared round), so that decision
 		-- stays with the caller.
@@ -513,7 +561,8 @@ script ManualExplorationPartyDomainLogic extends Logic
 		if run == nil or party == nil then
 			return { ok = false, code = "ARGUMENT_MISSING", forfeited = false }
 		end
-		local forfeit = _BossContributionDomainLogic:ForfeitBossContributionOnExit(run, party, reason)
+		local exitForfeit = self.ExitForfeitPort
+		local forfeit = exitForfeit(run, party, reason)
 		if forfeit ~= nil and forfeit.ok == false then
 			return { ok = false, code = forfeit.code or "BOSS_CONTRIBUTION_FORFEIT_FAILED", forfeited = false }
 		end
@@ -635,11 +684,7 @@ script ManualExplorationPartyDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method integer GetPartySchemaMobility(table party, string themeId)
 		-- Event bonuses are applied after the ordinary theme formula and retain its final bounds.
-		return _DungeonExplorationRulesLogic:ClampInteger(
-			_DungeonExplorationRulesLogic:GetPartyMobility(party.snapshots or {}, themeId)
-			+ _ExplorationResourceDeltaDomainLogic:GetMobilityBonus(party),
-			_ExplorationRuleCatalogLogic:GetInteger("MOBILITY_FINAL_MIN"),
-			_ExplorationRuleCatalogLogic:GetInteger("MOBILITY_FINAL_MAX"))
+		return _ExplorationResourceDeltaDomainLogic:ResolveMobility(party, themeId)
 	end
 
 	@ExecSpace("ServerOnly")

@@ -72,6 +72,45 @@ script FacilityManagementPresentationPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string CharacterDisplayName(table character)
+		-- Resolves a member's display name from server-projected fields without touching view state.
+		if character.displayName ~= nil and character.displayName ~= "" then
+			return character.displayName
+		end
+		local id = character.characterId or ""
+		return id ~= "" and id or _PresentationCopyCatalogLogic:Text("ui.facility.053")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string InjuryLabel(string injury)
+		-- Maps an injury severity code to localized copy.
+		local names = { NONE = _PresentationCopyCatalogLogic:Text("ui.facility.054"),
+			LIGHT = _PresentationCopyCatalogLogic:Text("ui.facility.055"),
+			HEAVY = _PresentationCopyCatalogLogic:Text("ui.facility.056") }
+		return names[injury] or _PresentationCopyCatalogLogic:Text("ui.facility.057")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string JobKindLabel(string kind)
+		-- Maps a lifecycle job kind to localized copy.
+		local names = { SCOUT = _PresentationCopyCatalogLogic:Text("ui.facility.058"),
+			HEAL_LIGHT = _PresentationCopyCatalogLogic:Text("ui.facility.059"),
+			HEAL_HEAVY = _PresentationCopyCatalogLogic:Text("ui.facility.060"),
+			PROMOTE = _PresentationCopyCatalogLogic:Text("ui.facility.061") }
+		return names[kind] or _PresentationCopyCatalogLogic:Text("ui.facility.062")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string JobStateLabel(string state)
+		-- Maps a lifecycle job state to localized copy.
+		local names = { RUNNING = _PresentationCopyCatalogLogic:Text("ui.facility.063"),
+			READY = _PresentationCopyCatalogLogic:Text("ui.facility.064"),
+			CLAIMED = _PresentationCopyCatalogLogic:Text("ui.facility.065"),
+			CANCELLED = _PresentationCopyCatalogLogic:Text("ui.facility.066") }
+		return names[state] or _PresentationCopyCatalogLogic:Text("ui.facility.067")
+	end
+
+	@ExecSpace("ClientOnly")
 	method table BuildFacilitySummary(table lifecycle, table wallet, table scoutRules, integer acceleratorOwned)
 		-- Builds the facility summary exclusively from server-projected domain facts and localized copy.
 		local safeLifecycle = lifecycle or {}

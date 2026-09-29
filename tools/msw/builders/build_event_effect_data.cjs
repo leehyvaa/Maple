@@ -7,9 +7,10 @@
 //   node tools/msw/builders/build_event_effect_data.cjs            # dry run (reports drift)
 //   node tools/msw/builders/build_event_effect_data.cjs --publish  # writes EventChoiceData.csv
 
-const fs = require("node:fs");
 const path = require("node:path");
-const { readCsv, serializeCsv, existingTextFormat, invariant } = require("./dataset_generation_support.cjs");
+const {
+  readCsv, serializeCsv, existingTextFormat, invariant, parseGenerationArgs, finalizeOutputs,
+} = require("./dataset_generation_support.cjs");
 const { OPS, PHASES, PHASE_TO_COLUMN, isKnownOp } = require("./lib/event_effect_ops.cjs");
 
 const ROOT = path.resolve(__dirname, "../../..");
@@ -136,10 +137,8 @@ function buildOperation(row, childrenBySeq) {
   return operation;
 }
 
-const effectTable = readCsv(path.join(DATA, "EventEffectData.csv"));
-const choiceTable = readCsv(path.join(DATA, "EventChoiceData.csv"));
-
-const { childrenBySeq } = validateEffectTable(effectTable, choiceTable);
+function buildEventChoicePlan(effectTable, choiceTable) {
+  const { childrenBySeq } = validateEffectTable(effectTable, choiceTable);
 
 const byChoicePhase = new Map();
 for (const row of effectTable.rows) {
@@ -159,16 +158,28 @@ const rebuilt = choiceTable.rows.map((choice) => {
   return next;
 });
 
-const target = path.join(DATA, "EventChoiceData.csv");
-const text = serializeCsv(choiceTable.headers, rebuilt, existingTextFormat(target, { bom: true }));
-const drift = rebuilt.filter((row, index) => Object.values(PHASE_TO_COLUMN)
-  .some((column) => JSON.stringify(JSON.parse(row[column] || "[]")) !== JSON.stringify(JSON.parse(choiceTable.rows[index][column] || "[]"))));
-
-if (process.argv.includes("--publish")) {
-  fs.writeFileSync(target, text, "utf8");
-  console.log(`EVENT_EFFECT_BUILD_PUBLISHED choices=${rebuilt.length} effectRows=${effectTable.rows.length}`);
-} else {
-  console.log(`EVENT_EFFECT_BUILD_DRYRUN choices=${rebuilt.length} effectRows=${effectTable.rows.length} contentDrift=${drift.length}`);
+  const target = path.join(DATA, "EventChoiceData.csv");
+  const text = serializeCsv(choiceTable.headers, rebuilt, existingTextFormat(target, { bom: true }));
+  const drift = rebuilt.filter((row, index) => Object.values(PHASE_TO_COLUMN)
+    .some((column) => JSON.stringify(JSON.parse(row[column] || "[]")) !== JSON.stringify(JSON.parse(choiceTable.rows[index][column] || "[]"))));
+  return { text, drift, rebuilt, effectRows: effectTable.rows.length };
 }
 
-module.exports = { validateEffectTable };
+function runEventEffectBuilder(argv) {
+  const mode = parseGenerationArgs(argv.slice(2), { rootDir: ROOT, liveDir: DATA });
+  const effectTable = readCsv(path.join(DATA, "EventEffectData.csv"));
+  const choiceTable = readCsv(path.join(DATA, "EventChoiceData.csv"));
+  const plan = buildEventChoicePlan(effectTable, choiceTable);
+  if (mode.mode === "check" && plan.drift.length > 0) throw new Error(`EVENT_EFFECT_CHECK_FAILED drift=${plan.drift.length}`);
+  const generation = finalizeOutputs({
+    liveDir: DATA,
+    outputs: new Map([["EventChoiceData.csv", plan.text]]),
+    mode,
+    label: "event-effects",
+  });
+  console.log(`EVENT_EFFECT_BUILD mode=${mode.mode} choices=${plan.rebuilt.length} effectRows=${plan.effectRows} changed=${generation.changed.length}`);
+  return plan;
+}
+
+if (require.main === module) runEventEffectBuilder(process.argv);
+module.exports = { validateEffectTable, buildEventChoicePlan, runEventEffectBuilder };
