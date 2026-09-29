@@ -1,35 +1,6 @@
 @Logic
 script ManaStoneGradeUpDropPolicyLogic extends Logic
 
-	property table ManaDropTuning = nil
-
-	@ExecSpace("ServerOnly")
-	method table GetManaDropTuning()
-		-- Cache authored probabilities and bundle sizes without changing deterministic roll salts.
-		if self.ManaDropTuning ~= nil then return self.ManaDropTuning end
-		self.ManaDropTuning = {
-			ELITE_G1_EXTRA = _ExplorationRuleCatalogLogic:GetInteger("MANA_DROP_ELITE_G1_EXTRA_CHANCE_BP"),
-			ELITE_G1_JACKPOT = _ExplorationRuleCatalogLogic:GetInteger("MANA_DROP_ELITE_G1_JACKPOT_CHANCE_BP"),
-			ELITE_G2_BASE = _ExplorationRuleCatalogLogic:GetInteger("MANA_DROP_ELITE_G2_BASE_CHANCE_BP"),
-			ELITE_G2_JACKPOT = _ExplorationRuleCatalogLogic:GetInteger("MANA_DROP_ELITE_G2_JACKPOT_CHANCE_BP"),
-			ELITE_G3_EXTRA = _ExplorationRuleCatalogLogic:GetInteger("MANA_DROP_ELITE_G3_EXTRA_CHANCE_BP"),
-			ELITE_G3_JACKPOT = _ExplorationRuleCatalogLogic:GetInteger("MANA_DROP_ELITE_G3_JACKPOT_CHANCE_BP"),
-			ELITE_G4_JACKPOT = _ExplorationRuleCatalogLogic:GetInteger("MANA_DROP_ELITE_G4_JACKPOT_CHANCE_BP"),
-			NORMAL_G1_BASE = _ExplorationRuleCatalogLogic:GetInteger("MANA_DROP_NORMAL_G1_BASE_CHANCE_BP"),
-			NORMAL_G1_JACKPOT = _ExplorationRuleCatalogLogic:GetInteger("MANA_DROP_NORMAL_G1_JACKPOT_CHANCE_BP"),
-			NORMAL_G2_BASE = _ExplorationRuleCatalogLogic:GetInteger("MANA_DROP_NORMAL_G2_BASE_CHANCE_BP"),
-			NORMAL_G2_MID = _ExplorationRuleCatalogLogic:GetInteger("MANA_DROP_NORMAL_G2_MID_CHANCE_BP"),
-			NORMAL_G2_JACKPOT = _ExplorationRuleCatalogLogic:GetInteger("MANA_DROP_NORMAL_G2_JACKPOT_CHANCE_BP"),
-			NORMAL_G3_BASE = _ExplorationRuleCatalogLogic:GetInteger("MANA_DROP_NORMAL_G3_BASE_CHANCE_BP"),
-			NORMAL_G3_JACKPOT = _ExplorationRuleCatalogLogic:GetInteger("MANA_DROP_NORMAL_G3_JACKPOT_CHANCE_BP"),
-			NORMAL_G4_BASE = _ExplorationRuleCatalogLogic:GetInteger("MANA_DROP_NORMAL_G4_BASE_CHANCE_BP"),
-			NORMAL_G4_JACKPOT = _ExplorationRuleCatalogLogic:GetInteger("MANA_DROP_NORMAL_G4_JACKPOT_CHANCE_BP"),
-			ELITE_G2_BASE_QUANTITY = _ExplorationRuleCatalogLogic:GetInteger("MANA_DROP_ELITE_G2_BASE_QUANTITY"),
-			ELITE_G4_BASE_QUANTITY = _ExplorationRuleCatalogLogic:GetInteger("MANA_DROP_ELITE_G4_BASE_QUANTITY")
-		}
-		return self.ManaDropTuning
-	end
-
 	method void OnBeginPlay()
 		log("DE-ARCH MANA_STONE_GRADE_UP_DROP_POLICY_READY")
 	end
@@ -45,7 +16,15 @@ script ManaStoneGradeUpDropPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table RollForDefeatedMonster(table run, table party, string battleKey, integer sourceIndex, string monsterId, integer rewardBp)
+	method integer ResolveMonsterManaTier(integer sourceGradeOrder, integer dungeonGradeOrder, string encounterKind)
+		-- A monster drops by its own grade; an elite node fields next-grade monsters (the same species is a
+		-- normal monster one dungeon grade up), so the node itself is worth one grade above the dungeon.
+		local nodeTier = (dungeonGradeOrder or 1) + (string.upper(encounterKind or "") == "ELITE" and 1 or 0)
+		return math.max(1, math.max(sourceGradeOrder or 1, nodeTier))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RollForDefeatedMonster(table run, table party, string battleKey, integer sourceIndex, string monsterId, integer rewardBp, string encounterKind)
 		if run == nil or monsterId == nil or monsterId == "" then return nil end
 		local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS") or 10000
 		local bpRatio = math.max(0, math.min(basisPoints, rewardBp or basisPoints)) / basisPoints
@@ -54,84 +33,26 @@ script ManaStoneGradeUpDropPolicyLogic extends Logic
 		local dungeon = _DungeonCatalogLogic:GetDungeon(run.dungeonId)
 		local dungeonGradeOrder = (dungeon ~= nil and dungeon.gradeOrder ~= nil) and dungeon.gradeOrder or 1
 		local monsterDef = _DungeonContentRepositoryLogic:GetMonsterDefinition(monsterId)
-		local isElite = (monsterDef ~= nil and string.upper(monsterDef.role or "") == "ELITE")
+		local sourceGradeOrder = (monsterDef ~= nil and monsterDef.sourceGradeOrder ~= nil)
+			and monsterDef.sourceGradeOrder or dungeonGradeOrder
+		-- SettlementRuleData.MONSTER_MANA_DROP_BY_TIER: tier -> rows {resourceId, quantity, chanceBp}.
+		local tiers = _ResourceEconomyCatalogLogic:GetSettlementJson("MONSTER_MANA_DROP_BY_TIER") or {}
+		local tier = self:ResolveMonsterManaTier(sourceGradeOrder, dungeonGradeOrder, encounterKind)
+		while tier > 1 and tiers[tostring(tier)] == nil do
+			tier -= 1
+		end
 
 		local items = {}
 		local saltPrefix = "mana-drop:" .. tostring(battleKey or "") .. ":" .. tostring(sourceIndex or 1) .. ":" .. tostring(monsterId) .. ":"
-
-		if isElite then
-			if dungeonGradeOrder == 1 then
-				-- 하급 정예: 하급 마나석 1~2개 확정 (기본 1개 + 50% 1개 추가) + 중급 마나석 1개 (8%)
-				local lowQty = 1
-				if _SettlementRewardPolicyLogic:StableRewardRoll(run, saltPrefix .. "elite-low-extra", basisPoints) < math.floor(self:GetManaDropTuning().ELITE_G1_EXTRA * bpRatio) then
-					lowQty = lowQty + 1
-				end
-				table.insert(items, { resourceId = "low_mana_stone", quantity = lowQty })
-				if _SettlementRewardPolicyLogic:StableRewardRoll(run, saltPrefix .. "elite-jackpot", basisPoints) < math.floor(self:GetManaDropTuning().ELITE_G1_JACKPOT * bpRatio) then
-					table.insert(items, { resourceId = "mid_mana_stone", quantity = 1 })
-				end
-			elseif dungeonGradeOrder == 2 then
-				-- 중급 정예: 하급 마나석 3개 확정 + 중급 마나석 1개 (50%) + 상급 마나석 1개 (2%)
-				table.insert(items, { resourceId = "low_mana_stone", quantity = self:GetManaDropTuning().ELITE_G2_BASE_QUANTITY })
-				if _SettlementRewardPolicyLogic:StableRewardRoll(run, saltPrefix .. "elite-mid-base", basisPoints) < math.floor(self:GetManaDropTuning().ELITE_G2_BASE * bpRatio) then
-					table.insert(items, { resourceId = "mid_mana_stone", quantity = 1 })
-				end
-				if _SettlementRewardPolicyLogic:StableRewardRoll(run, saltPrefix .. "elite-jackpot", basisPoints) < math.floor(self:GetManaDropTuning().ELITE_G2_JACKPOT * bpRatio) then
-					table.insert(items, { resourceId = "high_mana_stone", quantity = 1 })
-				end
-			elseif dungeonGradeOrder == 3 then
-				-- 상급 정예: 중급 마나석 1~2개 확정 (기본 1개 + 50% 1개 추가) + 상급 마나석 1개 (5%)
-				local midQty = 1
-				if _SettlementRewardPolicyLogic:StableRewardRoll(run, saltPrefix .. "elite-mid-extra", basisPoints) < math.floor(self:GetManaDropTuning().ELITE_G3_EXTRA * bpRatio) then
-					midQty = midQty + 1
-				end
-				table.insert(items, { resourceId = "mid_mana_stone", quantity = midQty })
-				if _SettlementRewardPolicyLogic:StableRewardRoll(run, saltPrefix .. "elite-jackpot", basisPoints) < math.floor(self:GetManaDropTuning().ELITE_G3_JACKPOT * bpRatio) then
-					table.insert(items, { resourceId = "high_mana_stone", quantity = 1 })
-				end
-			else
-				-- 최상급 정예: 중급 마나석 3개 확정 + 상급 마나석 1개 (8%)
-				table.insert(items, { resourceId = "mid_mana_stone", quantity = self:GetManaDropTuning().ELITE_G4_BASE_QUANTITY })
-				if _SettlementRewardPolicyLogic:StableRewardRoll(run, saltPrefix .. "elite-jackpot", basisPoints) < math.floor(self:GetManaDropTuning().ELITE_G4_JACKPOT * bpRatio) then
-					table.insert(items, { resourceId = "high_mana_stone", quantity = 1 })
-				end
+		for index, row in ipairs(tiers[tostring(tier)] or {}) do
+			-- Guaranteed stones stay whole; the extra stone's chance scales with the battle reward bp.
+			local quantity = math.floor(row.quantity or 0)
+			local chanceBp = math.floor((row.chanceBp or 0) * bpRatio)
+			if chanceBp > 0 and _SettlementRewardPolicyLogic:StableRewardRoll(run, saltPrefix .. tostring(index), basisPoints) < chanceBp then
+				quantity += 1
 			end
-		else
-			if dungeonGradeOrder == 1 then
-				-- 하급 일반: 하급 마나석 1개 (25%) + 중급 마나석 1개 (0.5%)
-				if _SettlementRewardPolicyLogic:StableRewardRoll(run, saltPrefix .. "norm-low", basisPoints) < math.floor(self:GetManaDropTuning().NORMAL_G1_BASE * bpRatio) then
-					table.insert(items, { resourceId = "low_mana_stone", quantity = 1 })
-				end
-				if _SettlementRewardPolicyLogic:StableRewardRoll(run, saltPrefix .. "norm-jackpot", basisPoints) < math.floor(self:GetManaDropTuning().NORMAL_G1_JACKPOT * bpRatio) then
-					table.insert(items, { resourceId = "mid_mana_stone", quantity = 1 })
-				end
-			elseif dungeonGradeOrder == 2 then
-				-- 중급 일반: 하급 마나석 1개 (40%) + 중급 마나석 1개 (10%) + 상급 마나석 1개 (0.3%)
-				if _SettlementRewardPolicyLogic:StableRewardRoll(run, saltPrefix .. "norm-low", basisPoints) < math.floor(self:GetManaDropTuning().NORMAL_G2_BASE * bpRatio) then
-					table.insert(items, { resourceId = "low_mana_stone", quantity = 1 })
-				end
-				if _SettlementRewardPolicyLogic:StableRewardRoll(run, saltPrefix .. "norm-mid", basisPoints) < math.floor(self:GetManaDropTuning().NORMAL_G2_MID * bpRatio) then
-					table.insert(items, { resourceId = "mid_mana_stone", quantity = 1 })
-				end
-				if _SettlementRewardPolicyLogic:StableRewardRoll(run, saltPrefix .. "norm-jackpot", basisPoints) < math.floor(self:GetManaDropTuning().NORMAL_G2_JACKPOT * bpRatio) then
-					table.insert(items, { resourceId = "high_mana_stone", quantity = 1 })
-				end
-			elseif dungeonGradeOrder == 3 then
-				-- 상급 일반: 중급 마나석 1개 (25%) + 상급 마나석 1개 (1.0%)
-				if _SettlementRewardPolicyLogic:StableRewardRoll(run, saltPrefix .. "norm-mid", basisPoints) < math.floor(self:GetManaDropTuning().NORMAL_G3_BASE * bpRatio) then
-					table.insert(items, { resourceId = "mid_mana_stone", quantity = 1 })
-				end
-				if _SettlementRewardPolicyLogic:StableRewardRoll(run, saltPrefix .. "norm-jackpot", basisPoints) < math.floor(self:GetManaDropTuning().NORMAL_G3_JACKPOT * bpRatio) then
-					table.insert(items, { resourceId = "high_mana_stone", quantity = 1 })
-				end
-			else
-				-- 최상급 일반: 중급 마나석 1개 (50%) + 상급 마나석 1개 (2.0%)
-				if _SettlementRewardPolicyLogic:StableRewardRoll(run, saltPrefix .. "norm-mid", basisPoints) < math.floor(self:GetManaDropTuning().NORMAL_G4_BASE * bpRatio) then
-					table.insert(items, { resourceId = "mid_mana_stone", quantity = 1 })
-				end
-				if _SettlementRewardPolicyLogic:StableRewardRoll(run, saltPrefix .. "norm-jackpot", basisPoints) < math.floor(self:GetManaDropTuning().NORMAL_G4_JACKPOT * bpRatio) then
-					table.insert(items, { resourceId = "high_mana_stone", quantity = 1 })
-				end
+			if quantity > 0 then
+				table.insert(items, { resourceId = row.resourceId, quantity = quantity })
 			end
 		end
 

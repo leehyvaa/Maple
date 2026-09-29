@@ -548,7 +548,7 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 탐험 기본 이동력은 `HIDDEN_BOSS_DEFAULT_MOBILITY`·`DIMENSIONAL_BOSS_DEFAULT_MOBILITY`·`ALTAR_FALLBACK_BOSS_MOBILITY`, 제단 비용/대기 틱은 `ALTAR_CRYSTAL_OFFERING_COUNT`·`ALTAR_SUMMON_DELAY_TICKS`입니다. 채광 경험치 상한·자원 변화 보관·유적 확률·인접 감지·기록 체력 경계·자동 탐색 순위·진행 간격은 `MINING_EXPERIENCE_BONUS_CAP_BP`, `RESOURCE_DELTA_RETAINED`, `RUINS_FARMING_ENCOUNTER_CHANCE_PERCENT`, `ADJACENT_RIVAL_SENSE_DIFFERENCE_MIN`, `JOURNAL_*_PERCENT_MIN`, `FRONTIER_*`, `LIVE_AUTO_STEP_INTERVAL_MS`를 수정합니다. v1 저장본의 붕괴 180턴·경고 30/15턴은 저장 호환 상수이며 현행 v2 tick 설정과 별개입니다.
 
-일반/정예 처치·채광 마나석의 현행 등급별 확률은 `ExplorationNumericRuleData.csv`의 `MANA_DROP_NORMAL_G*`, `MANA_DROP_ELITE_G*`, `MANA_DROP_ORE_G*`가 소유합니다. `*_CHANCE_BP`는 10000분율이며 보상 감쇠율을 곱한 뒤 기존 salt로 추첨합니다. `*_BASE_QUANTITY`는 기존 3·4개 기본 묶음입니다. `MANA_STONE_GRADE_UP_DROP_CHANCE_BP`는 이전 단일 확률 경로의 호환 규칙으로 현행 등급별 드롭을 조정하지 않습니다.
+몬스터 처치 마나석은 `SettlementRuleData.csv`의 `MONSTER_MANA_DROP_BY_TIER`가 소유합니다. 몬스터 원본 등급과 던전 등급(정예 노드는 +1) 중 높은 등급의 표를 사용합니다. 채광 확률·기본 묶음은 `ExplorationNumericRuleData.csv`의 `MANA_DROP_ORE_G*`로 조정합니다. `*_CHANCE_BP`는 10000분율이며 보상 감쇠율을 곱한 뒤 기존 채광 salt로 추첨합니다. `MANA_DROP_NORMAL_G*`, `MANA_DROP_ELITE_G*` 및 `MANA_STONE_GRADE_UP_DROP_CHANCE_BP`는 이전 경로의 호환 데이터이며 현행 몬스터 등급 표를 조정하지 않습니다.
 
 문의 보관·진단 버퍼·첨부/업로드·목록·재시도/처리 주기는 공개 `SupportPolicyData.csv` 41행에서 수정합니다. `SupportPolicyCatalogLogic`은 양쪽에서 한 번 검증·캐시하며 누락·범위 오류·페이지/대기열 관계 오류 시 전체 로드를 거부합니다. 전송 간격은 기존 30초, 일일 한도는 10건, 기록 보관은 30일입니다. `DAILY_LIMIT`은 기존 저장 카운터 스키마 상한 10 이내입니다. `RequestRateLimitData`의 RPC 제한과 별개이며, 저장 분할 크기/원자 저장 구조는 바꾸지 않습니다.
 
