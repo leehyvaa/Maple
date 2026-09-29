@@ -536,6 +536,8 @@ script PlayerResourceSupportLogic extends Logic
 			return { ok = false, code = "RESOURCE_LOW_dimension_crystal", mutated = false, current = data.energy.current }
 		end
 		data.wallet.dimension_crystal -= cost
+		-- Free crystals go first: the paid share only shrinks once the free share is gone.
+		_DimensionCrystalSplitLogic:Settle(data)
 		data.energy.current += bundles * bundleAmount
 		if data.energy.current >= data.energy.max then
 			data.energy.nextRechargeAtUtcMs = 0
@@ -565,6 +567,10 @@ script PlayerResourceSupportLogic extends Logic
 				if not self:SupportIsWalletKey(key) then
 					return { ok = false, code = "WALLET_KEY_INVALID", mutated = false }
 				end
+				if self:SupportIsShopOnlyCurrency(key) and amount > 0 then
+					log_warning("DE-ECON TOKEN_SPEND_REJECTED path=SpendWalletOnce op=" .. tostring(operationId))
+					return { ok = false, code = "EXPEDITION_TOKEN_SHOP_ONLY", mutated = false }
+				end
 				if (data.wallet[key] or 0) < amount then
 					return { ok = false, code = "RESOURCE_LOW_" .. key, mutated = false, wallet = data.wallet }
 				end
@@ -575,6 +581,8 @@ script PlayerResourceSupportLogic extends Logic
 				data.wallet[key] = (data.wallet[key] or 0) - amount
 			end
 		end
+		-- Free crystals go first: the paid share only shrinks once the free share is gone.
+		_DimensionCrystalSplitLogic:Settle(data)
 		self:SupportIndexAppliedOperation(data, operationId, true, nil)
 		data.dataVersion += 1
 		return { ok = true, code = "OK", mutated = true, wallet = data.wallet,
@@ -587,6 +595,22 @@ script PlayerResourceSupportLogic extends Logic
 		-- and its rationale live on the ledger catalog, which the stackable writer shares, so the two
 		-- writers cannot drift apart about what a misfiled key is.
 		return _ResourceLedgerCatalogLogic:AcceptsIntoStore("WALLET", key)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SupportIsFinancialGoldKey(string key)
+		-- Two-phase financial debits (alliance donation) may charge gold. The ledger owns the gold id,
+		-- and gold lives in the Resources scalar rather than the wallet map, so debit and refund route it there.
+		return key ~= nil and key ~= "" and _ResourceLedgerCatalogLogic:GetStore(key) == "GOLD"
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SupportIsShopOnlyCurrency(string key)
+		-- Expedition tokens are spent only by expedition token shop (SUPPLY) orders, which debit the
+		-- Resources payload directly inside their own receipt. Every generic player-side spend writer
+		-- refuses them so no other feature can quietly start charging tokens. Operator reclaim uses
+		-- its own audited path and is unaffected.
+		return key == "expedition_token"
 	end
 
 	@ExecSpace("ServerOnly")
@@ -641,19 +665,30 @@ script PlayerResourceSupportLogic extends Logic
 				if not _CoreSchemaLogic:IsFiniteInteger(amount, 0, 9007199254740991) then
 					return { ok = false, code = "AMOUNT_INVALID", mutated = false }
 				end
-				if not self:SupportIsWalletKey(key) then
+				if self:SupportIsFinancialGoldKey(key) then
+					if not _CoreSchemaLogic:IsFiniteInteger(data.gold, 0, 9007199254740991) or data.gold < amount then
+						return { ok = false, code = "RESOURCE_LOW_" .. key, mutated = false, wallet = data.wallet }
+					end
+				elseif not self:SupportIsWalletKey(key) then
 					return { ok = false, code = "WALLET_KEY_INVALID", mutated = false }
-				end
-				if (data.wallet[key] or 0) < amount then
+				elseif self:SupportIsShopOnlyCurrency(key) and amount > 0 then
+					log_warning("DE-ECON TOKEN_SPEND_REJECTED path=BeginWalletDebit op=" .. tostring(operationId))
+					return { ok = false, code = "EXPEDITION_TOKEN_SHOP_ONLY", mutated = false }
+				elseif (data.wallet[key] or 0) < amount then
 					return { ok = false, code = "RESOURCE_LOW_" .. key, mutated = false, wallet = data.wallet }
 				end
 			end
 		end
 		for key, amount in pairs(costs or {}) do
 			if key ~= "schemaVersion" then
-				data.wallet[key] = (data.wallet[key] or 0) - amount
+				if self:SupportIsFinancialGoldKey(key) then
+					data.gold = data.gold - amount
+				else
+					data.wallet[key] = (data.wallet[key] or 0) - amount
+				end
 			end
 		end
+		_DimensionCrystalSplitLogic:Settle(data)
 		data.financialOps[operationId] = { fingerprint = fingerprint, status = "DEBITED" }
 		self:SupportIndexFinancialOperation(data, operationId)
 		data.dataVersion = (data.dataVersion or 0) + 1
@@ -710,13 +745,20 @@ script PlayerResourceSupportLogic extends Logic
 				if not _CoreSchemaLogic:IsFiniteInteger(amount, 0, 9007199254740991) then
 					return { ok = false, code = "AMOUNT_INVALID", mutated = false }
 				end
-				if not self:SupportIsWalletKey(key) then
-					return { ok = false, code = "WALLET_KEY_INVALID", mutated = false }
+				if self:SupportIsFinancialGoldKey(key) then
+					if not _CoreSchemaLogic:IsFiniteInteger(data.gold, 0, 9007199254740991 - amount) then
+						return { ok = false, code = "RESOURCE_RANGE_INVALID", mutated = false }
+					end
+					data.gold = data.gold + amount
+				else
+					if not self:SupportIsWalletKey(key) then
+						return { ok = false, code = "WALLET_KEY_INVALID", mutated = false }
+					end
+					if not _CoreSchemaLogic:IsFiniteInteger(data.wallet[key] or 0, 0, 9007199254740991 - amount) then
+						return { ok = false, code = "RESOURCE_RANGE_INVALID", mutated = false }
+					end
+					data.wallet[key] = (data.wallet[key] or 0) + amount
 				end
-				if not _CoreSchemaLogic:IsFiniteInteger(data.wallet[key] or 0, 0, 9007199254740991 - amount) then
-					return { ok = false, code = "RESOURCE_RANGE_INVALID", mutated = false }
-				end
-				data.wallet[key] = (data.wallet[key] or 0) + amount
 			end
 		end
 		existing.status = "COMPENSATED"

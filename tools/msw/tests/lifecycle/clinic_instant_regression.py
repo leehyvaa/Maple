@@ -59,6 +59,23 @@ class ClinicInstantRegression(InjuryFacilityCompletionRegression):
             end end
         """)
 
+    def test_clinic_level_discounts_instant_price(self):
+        self.lua.execute("""
+            local domain = _FacilityJobDomainLogic
+            local maxLevel = _CharacterProgressionRepositoryLogic:GetMaxLevel()
+            local maxPromotion = _CharacterLifecycleCatalogLogic:GetMaxPromotion()
+            local top = {level=maxLevel,promotion=maxPromotion}
+            assert(domain:GetClinicInstantGoldCostForLevel(top, 1) == 50000)
+            assert(domain:GetClinicInstantGoldCostForLevel(top, 10) == 27500, tostring(domain:GetClinicInstantGoldCostForLevel(top, 10)))
+            assert(domain:GetClinicInstantGoldCostForLevel({level=1,promotion=0}, 10) == 600)
+            local previous = math.huge
+            for clinic = 1, 10 do
+                local price = domain:GetClinicInstantGoldCostForLevel(top, clinic)
+                assert(price < previous and price % 100 == 0, tostring(price))
+                previous = price
+            end
+        """)
+
     def test_instant_charge_completion_and_retry_are_atomic(self):
         self.lua.execute("""
             readyClinic(1200)

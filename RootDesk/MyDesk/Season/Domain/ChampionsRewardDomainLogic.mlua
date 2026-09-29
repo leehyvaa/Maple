@@ -31,8 +31,11 @@ script ChampionsRewardDomainLogic extends Logic
 			return { ok = true, code = "OK", mutated = false, duplicate = true,
 				reward = reward, titleId = champions.claims[seasonId].titleId }
 		end
-		for walletKey, amount in pairs(reward) do
-			data.wallet[walletKey] = (data.wallet[walletKey] or 0) + amount
+		-- Gold routes to the scalar and wallet ids to the wallet map; the claim record below is the
+		-- duplicate guard, so no per-store receipt is needed.
+		local applied = _ResourceLedgerDomainLogic:ApplyToPayloads(data, nil, reward)
+		if not applied.ok then
+			return { ok = false, code = applied.code or "CHAMPIONS_REWARD_GRANT_INVALID", mutated = false }
 		end
 		local titleId = ""
 		if rewardTier == "TIER_FINAL_1ST" then

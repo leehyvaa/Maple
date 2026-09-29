@@ -568,6 +568,12 @@ script SettlementRewardSupportLogic extends Logic
 			_SettlementRewardPolicyLogic:AppendSkillStoneDrop({ items = items, run = run, grade = grade,
 				retainedBp = retainedBp, salt = "event-stone:" .. tostring(index), isBossDrop = false })
 		end
+		-- Event-choice stones follow the dungeon's normal-monster grade; the counter above is the chest's.
+		for index = 1, math.max(0, party.pendingEventSkillStoneRewards or 0) do
+			_SettlementRewardPolicyLogic:AppendSkillStoneDrop({ items = items, run = run, grade = grade,
+				retainedBp = retainedBp, salt = "event-choice-stone:" .. tostring(index), isBossDrop = false,
+				gradeSource = "DUNGEON_NORMAL_MONSTER" })
+		end
 		local themeId = _ManualProgressionCargoSupportLogic:ResolveRunThemeId(run)
 		for index = 1, math.max(0, party.pendingEquipmentRewardRolls or 0) do
 			_SettlementRewardPolicyLogic:AppendEquipmentDropFor({ items = items, run = run, grade = grade,

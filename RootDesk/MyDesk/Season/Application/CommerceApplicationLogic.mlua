@@ -181,12 +181,20 @@ script CommerceApplicationLogic extends Logic
 		-- Commit persists only participants whose payload actually changed, so an order that touches
 		-- no warehouse item costs nothing for enlisting it.
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		-- The starter package is bought with paid crystals and records its once-per-account right on the core
+		-- payload, so that order also enlists the core aggregate.
+		local shopProduct = _CommerceEntitlementDomainLogic:FindShopProduct(productId)
+		local starterOrder = shopProduct ~= nil and shopProduct.grantKind == "STARTER"
+		local core = starterOrder and owner:GetComponent("script.PlayerCoreDataComponent") or nil
 		local participants = {
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey },
 			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
 		}
 		if inventory ~= nil then
 			table.insert(participants, { target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey })
+		end
+		if core ~= nil then
+			table.insert(participants, { target = core, domainKey = _PersistenceDomainRegistryLogic.PlayerCoreKey })
 		end
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
 		if not unitOfWork.ok then
@@ -195,10 +203,24 @@ script CommerceApplicationLogic extends Logic
 		local resourceData = resources:CreateWorkingCopy()
 		local characterData = characters:CreateWorkingCopy()
 		local inventoryData = inventory ~= nil and inventory:CreateWorkingCopy() or nil
-		local result = _CommerceEntitlementDomainLogic:PurchaseShopProductState(resourceData, characterData,
-			inventoryData, productId, orderQuantity, clientActionId, DateTime.UtcNow.Elapsed)
+		local coreData = core ~= nil and core:CreateWorkingCopy() or nil
+		local result = nil
+		if starterOrder then
+			if core == nil or orderQuantity ~= 1 then
+				result = { ok = false, code = core == nil and "LOAD_NOT_READY" or "SHOP_QUANTITY_INVALID", mutated = false }
+			else
+				result = _StarterPackageDomainLogic:ApplyPurchase(resourceData, coreData, shopProduct, clientActionId,
+					DateTime.UtcNow.Elapsed)
+			end
+		else
+			result = _CommerceEntitlementDomainLogic:PurchaseShopProductState(resourceData, characterData,
+				inventoryData, productId, orderQuantity, clientActionId, DateTime.UtcNow.Elapsed)
+		end
 		if result.ok and result.mutated then
 			resources:ReplaceData(resourceData)
+			if result.coreMutated and core ~= nil then
+				core:ReplaceData(coreData)
+			end
 			if result.characterMutated then
 				characters:ReplaceData(characterData)
 			end

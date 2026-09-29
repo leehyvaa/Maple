@@ -79,8 +79,7 @@ class RetiredRemedyRegression(unittest.TestCase):
             _MonetizationCatalogLogic.ShopProducts=loaded.shopProducts
             _MonetizationCatalogLogic.CatalogReady=true
             _EntitlementStateDomainLogic={EnsureData=function() return {ok=true} end}
-            local retired={'CASH_MINOR_REMEDY','CASH_MAJOR_REMEDY','SUPPLY_MINOR_REMEDY','SUPPLY_MAJOR_REMEDY',
-                'CASH_PROMOTION_SPEED','SUPPLY_PROMOTION_SPEED'}
+            local retired={'CASH_MINOR_REMEDY','CASH_MAJOR_REMEDY','SUPPLY_MINOR_REMEDY','SUPPLY_MAJOR_REMEDY'}
             local wallet={dimension_crystal=100,expedition_token=1000,minor_remedy=0,major_remedy=0,promotion_speed_ticket=0}
             local resource={wallet=wallet,convenience={}}
             saleMiss, purchaseMiss = 0, 0
@@ -91,20 +90,27 @@ class RetiredRemedyRegression(unittest.TestCase):
                     productId,1,'retired-sale',1000)
                 if not result.ok and result.code=='SHOP_PRODUCT_INVALID' and result.mutated~=true
                     and wallet.dimension_crystal+wallet.expedition_token==before
-                    and wallet.minor_remedy==0 and wallet.major_remedy==0 and wallet.promotion_speed_ticket==0 then
+                    and wallet.minor_remedy==0 and wallet.major_remedy==0 then
                     purchaseMiss=purchaseMiss+1
                 end
             end
             listedGrant=0
             for _, product in ipairs(loaded.shopProducts) do
                 local grant=product.grantItemId or ''
-                if grant=='minor_remedy' or grant=='major_remedy' or grant=='promotion_speed_ticket' then
+                if grant=='minor_remedy' or grant=='major_remedy' then
                     listedGrant=listedGrant+1
                 end
             end
-            counts={saleMiss,purchaseMiss,listedGrant,#retired}
+            -- The promotion instant-complete ticket is sold again: 1 crystal or 200 expedition tokens.
+            local cash=_MonetizationCatalogLogic:FindShopProduct('CASH_PROMOTION_SPEED')
+            local supply=_MonetizationCatalogLogic:FindShopProduct('SUPPLY_PROMOTION_SPEED')
+            ticketOffers = (cash~=nil and cash.grantItemId=='promotion_speed_ticket'
+                and cash.currencyKey=='dimension_crystal' and cash.price==1 and 1 or 0)
+                + (supply~=nil and supply.grantItemId=='promotion_speed_ticket'
+                and supply.currencyKey=='expedition_token' and supply.price==200 and 1 or 0)
+            counts={saleMiss,purchaseMiss,listedGrant,#retired,ticketOffers}
         """)
-        self.assertEqual(list(h.lua.globals().counts.values()), [6, 6, 0, 6])
+        self.assertEqual(list(h.lua.globals().counts.values()), [4, 4, 0, 4, 2])
 
     def test_starter_grant_adds_scout_tickets_only(self):
         h = create_harness()

@@ -27,8 +27,10 @@ selections = {
     "CharacterDataComponent": crud,
     "PlayerInventoryComponent": crud,
     "FacilityLogic": {"CreateState", "NormalizeState", "StartJob", "GetJobRuleForState",
-        "AssignInstructor", "UnassignInstructor", "UpgradeFacility", "GetFacilityUpgradeCost", "GetFacilityUpgradePointCost", "CancelJob"},
-    "FacilityStateDomainLogic": {"CreateState", "NormalizeState", "UpgradeFacility", "GetFacilityUpgradeCost", "GetFacilityUpgradePointCost"},
+        "AssignInstructor", "UnassignInstructor", "UpgradeFacility", "GetFacilityUpgradeCost", "GetFacilityUpgradePointCost",
+        "GetFacilityUpgradeRequiredExpeditionLevel", "CancelJob"},
+    "FacilityStateDomainLogic": {"CreateState", "NormalizeState", "UpgradeFacility", "GetFacilityUpgradeCost", "GetFacilityUpgradePointCost",
+        "GetFacilityUpgradeRequiredExpeditionLevel"},
     "FacilityStatePolicyLogic": None,
     "FacilityJobDomainLogic": {"GetJobRule", "GetJobRuleForState", "CountActiveScoutJobs",
         "StartJob", "CancelJob", "StartJob_ValidateCharacter", "StartJob_ResolveScoutSlot", "StartJob_ValidateKindRequirements"},
@@ -100,11 +102,12 @@ app, pending, resources, inventory, characters = _FacilityJobApplicationLogic, _
 coordinator = {WriteInProgress = false, MarkDomainDirty = function() end}
 manager = {LoadComplete = true, LoadSucceeded = true, MarkDomainsDirty = function() end,
     BuildClientSnapshotJson = function() return "{}" end}
-components = {["script.PendingJobComponent"] = pending, ["script.PlayerResourceComponent"] = resources,
+core = {Level = 99, GetExpeditionProgression = function(self) return {level = self.Level} end}
+components = {["script.PlayerCoreDataComponent"] = core, ["script.PendingJobComponent"] = pending, ["script.PlayerResourceComponent"] = resources,
     ["script.PlayerInventoryComponent"] = inventory, ["script.CharacterDataComponent"] = characters,
     ["script.PlayerDBManagerComponent"] = manager, ["script.PlayerSaveCoordinatorComponent"] = coordinator}
 owner = {GetComponent = function(self, name) return components[name] end}
-for _, component in pairs(components) do component.Entity = owner end
+for _, component in pairs(components) do if component ~= core then component.Entity = owner end end
 function payloads()
     return {PendingJobs = pending.PayloadJson, Resources = resources.PayloadJson,
         Inventory = inventory.PayloadJson, Characters = characters.PayloadJson}
@@ -129,12 +132,13 @@ function _FacilityTrainingPolicyLogic:NormalizeCharacter(character) return chara
 function fixture()
     DateTime.UtcNow.Elapsed = 100000
     local state = _FacilityStatePolicyLogic:CreateState()
-    state.retirementContributions.totalPoints = 350
+    state.retirementContributions.totalPoints = 1000
+    core.Level = 99
     state.instructors.INSTRUCTOR_1 = {instructorId = "INSTRUCTOR_1", assignedCharacterId = "",
         tendency = "BALANCED", tendencyResolved = true}
     pending:Hydrate(_HttpService:JSONEncode({schemaVersion = 1, dataVersion = 1,
         jobs = {schemaVersion = 1}, lifecycle = state}))
-    resources:Hydrate(_HttpService:JSONEncode({schemaVersion = 1, dataVersion = 1, gold = 0,
+    resources:Hydrate(_HttpService:JSONEncode({schemaVersion = 1, dataVersion = 1, gold = 100000000,
         wallet = {schemaVersion = 1, scout_ticket = 1, expedition_token = 100000,
             low_ore = 100000, high_ore = 100000, rare_resource = 100000}, appliedOps = {schemaVersion = 1}}))
     inventory:Hydrate(_HttpService:JSONEncode({schemaVersion = 1, dataVersion = 1, items = {}}))
@@ -151,11 +155,18 @@ function paidUpgrade(facility, action)
     local from = pending:GetData().lifecycle.facilities[facility]
     local costs = _FacilityLogic:GetFacilityUpgradeCost(facility, from)
     local wallet = copy(resources:GetData().wallet)
+    local gold = resources:GetData().gold
     local result = upgrade(facility, action)
     assert(result.ok, result.code)
     assert(pending:GetData().lifecycle.facilities[facility] == from + 1)
     for key, value in pairs(costs) do
-        assert(resources:GetData().wallet[key] == wallet[key] - value, "upgrade cost omitted: " .. key)
+        -- Facility upgrades charge gold (scalar) plus wallet ores, never expedition tokens.
+        assert(key ~= "expedition_token", "facility upgrade must not charge expedition tokens")
+        if key == "gold" then
+            assert(resources:GetData().gold == gold - value, "upgrade gold cost omitted")
+        else
+            assert(resources:GetData().wallet[key] == wallet[key] - value, "upgrade cost omitted: " .. key)
+        end
     end
     for key, value in pairs(payloads()) do assert(saved[key] == value, key .. " not saved") end
     return result
@@ -259,11 +270,11 @@ class FacilityUpgradeRetryRegression(unittest.TestCase):
     def test_insufficient_balance_preserves_level_and_receipts(self):
         lua.execute("""
             local data = resources:CreateWorkingCopy()
-            data.wallet.expedition_token = 0
+            data.gold = 0
             resources:ReplaceData(data)
             saved = payloads()
             local result = upgrade("scout", "poor-upgrade")
-            assert(not result.ok and result.code == "RESOURCE_LOW_expedition_token")
+            assert(not result.ok and result.code == "GOLD_LOW", tostring(result.code))
             assertUnchanged(saved)
             assert(attempts == 0)
         """)
@@ -284,35 +295,78 @@ class FacilityUpgradeRetryRegression(unittest.TestCase):
                 data.lifecycle.retirementContributions.totalPoints = points
                 pending:ReplaceData(data)
                 local resourcesData = resources:CreateWorkingCopy()
-                resourcesData.wallet.expedition_token = token
+                resourcesData.gold = token * 1000
                 resources:ReplaceData(resourcesData)
                 saved = payloads()
             end
             for _, facility in ipairs({"scout", "clinic"}) do
-                setLevel(facility, 4, 30, 100000)
+                setLevel(facility, 4, 40, 100000)
                 local before = pending:GetData().lifecycle.retirementContributions.totalPoints
                 paidUpgrade(facility, facility .. "-free-points")
                 assert(pending:GetData().lifecycle.retirementContributions.totalPoints == before)
-                setLevel(facility, 5, 29, 100000)
+                setLevel(facility, 5, 39, 100000)
                 local short = upgrade(facility, facility .. "-short")
                 assert(not short.ok and short.code == "FACILITY_POINTS_LOW", tostring(short.code))
                 assert(pending:GetData().lifecycle.facilities[facility] == 5)
-                assert(pending:GetData().lifecycle.retirementContributions.totalPoints == 29)
-                setLevel(facility, 5, 30, 0)
+                assert(pending:GetData().lifecycle.retirementContributions.totalPoints == 39)
+                setLevel(facility, 5, 40, 0)
                 local poor = upgrade(facility, facility .. "-poor-wallet")
-                assert(not poor.ok and string.sub(poor.code, 1, 13) == "RESOURCE_LOW_")
+                assert(not poor.ok and poor.code == "GOLD_LOW", tostring(poor.code))
                 assert(pending:GetData().lifecycle.facilities[facility] == 5)
-                assert(pending:GetData().lifecycle.retirementContributions.totalPoints == 30)
-                setLevel(facility, 5, 30, 100000)
+                assert(pending:GetData().lifecycle.retirementContributions.totalPoints == 40)
+                setLevel(facility, 5, 40, 100000)
                 paidUpgrade(facility, facility .. "-paid-points")
                 assert(pending:GetData().lifecycle.facilities[facility] == 6)
                 assert(pending:GetData().lifecycle.retirementContributions.totalPoints == 0)
             end
-            assert(_FacilityLogic:GetFacilityUpgradePointCost("scout", 5) == 30)
-            assert(_FacilityLogic:GetFacilityUpgradePointCost("clinic", 6) == 45)
-            assert(_FacilityLogic:GetFacilityUpgradePointCost("scout", 9) == 120)
+            assert(_FacilityLogic:GetFacilityUpgradePointCost("scout", 5) == 40)
+            assert(_FacilityLogic:GetFacilityUpgradePointCost("clinic", 6) == 65)
+            assert(_FacilityLogic:GetFacilityUpgradePointCost("scout", 9) == 170)
             assert(_FacilityLogic:GetFacilityUpgradePointCost("scout", 10) == nil)
             assert(_CharacterProgressionRepositoryLogic:GetLifecycleFacility(1).facilityPointCost == 0)
+        """)
+
+    def test_expedition_level_gates_upgrades_past_level_five(self):
+        lua.execute("""
+            local function setLevel(facility, level)
+                local data = pending:CreateWorkingCopy()
+                data.lifecycle.facilities[facility] = level
+                pending:ReplaceData(data)
+                saved = payloads()
+            end
+            assert(_FacilityLogic:GetFacilityUpgradeRequiredExpeditionLevel("scout", 4) == 0)
+            assert(_FacilityLogic:GetFacilityUpgradeRequiredExpeditionLevel("clinic", 5) == 10)
+            assert(_FacilityLogic:GetFacilityUpgradeRequiredExpeditionLevel("scout", 6) == 20)
+            assert(_FacilityLogic:GetFacilityUpgradeRequiredExpeditionLevel("clinic", 7) == 30)
+            assert(_FacilityLogic:GetFacilityUpgradeRequiredExpeditionLevel("scout", 8) == 40)
+            assert(_FacilityLogic:GetFacilityUpgradeRequiredExpeditionLevel("scout", 9) == 50)
+            for _, facility in ipairs({"scout", "clinic"}) do
+                core.Level = 1
+                setLevel(facility, 4)
+                paidUpgrade(facility, facility .. "-ungated")
+                core.Level = 9
+                local before = payloads()
+                local low = upgrade(facility, facility .. "-low")
+                assert(not low.ok and low.code == "EXPEDITION_LEVEL_LOW", tostring(low.code))
+                assertUnchanged(before)
+                core.Level = 10
+                paidUpgrade(facility, facility .. "-gate-ok")
+                core.Level = 1
+                assert(upgrade(facility, facility .. "-gate-ok").ok, "applied upgrade replay must pass the gate")
+                assert(pending:GetData().lifecycle.facilities[facility] == 6)
+                core.Level = 19
+                local mid = upgrade(facility, facility .. "-mid-low")
+                assert(not mid.ok and mid.code == "EXPEDITION_LEVEL_LOW", tostring(mid.code))
+                core.Level = 20
+                paidUpgrade(facility, facility .. "-mid-ok")
+                core.Level = 49
+                setLevel(facility, 9)
+                local top = upgrade(facility, facility .. "-top-low")
+                assert(not top.ok and top.code == "EXPEDITION_LEVEL_LOW", tostring(top.code))
+                core.Level = 50
+                paidUpgrade(facility, facility .. "-top-ok")
+                assert(pending:GetData().lifecycle.facilities[facility] == 10)
+            end
         """)
 
 if __name__ == "__main__":

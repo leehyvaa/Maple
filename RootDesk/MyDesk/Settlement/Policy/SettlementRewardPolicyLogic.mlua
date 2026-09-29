@@ -43,48 +43,25 @@ script SettlementRewardPolicyLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string RollSkillStoneGrade(table dropRequest)
-		-- Rolls a skill-stone grade from one named drop request.
+		-- Chest stones follow normal monsters, with an 8% one-grade upgrade capped below ULTIMATE.
 		dropRequest = dropRequest or {}
 		local run = dropRequest.run
 		local salt = dropRequest.salt or ""
-		local grade = self:NormalizeProgressionGrade(dropRequest.grade or "")
-		local gradeRule = _ResourceEconomyCatalogLogic:GetSettlementGrade(grade)
-		-- "" still means "no drop" to the caller, but the two data faults below are named. Without
-		-- a log they are indistinguishable from an unlucky roll and read as a balance problem.
-		if gradeRule == nil then
-			self:ReportRewardFault("SETTLEMENT_GRADE_RULE_MISSING", grade)
-			return ""
-		end
-		local gradeOrder = _ResourceEconomyCatalogLogic:GetSettlementGradeOrder()
-		if #gradeOrder < 1 then
-			self:ReportRewardFault("SETTLEMENT_GRADE_ORDER_EMPTY", grade)
-			return ""
-		end
-		local weights = {}
-		for candidate, weight in pairs(gradeRule.skillStoneWeights) do
-			weights[candidate] = weight
-		end
-		if dropRequest.isBossDrop == true then
-			local divisor = math.max(1, _ResourceEconomyCatalogLogic:GetSettlementNumber("BOSS_SKILL_GRADE_BOOST_DIVISOR"))
-			for index = #gradeOrder, 2, -1 do
-				local candidate = gradeOrder[index]
-				local lower = gradeOrder[index - 1]
-				weights[candidate] = (weights[candidate] or 0) + math.floor((weights[lower] or 0) / divisor)
+		local grade = self:ResolveDungeonNormalMonsterSkillGrade(run, salt)
+		if grade == "" then return "" end
+		-- This explicit allowed ladder also prevents future ultimate-grade normal monsters from granting ultimate stones.
+		local gradeOrder = { "COMMON", "RARE", "EPIC", "LEGENDARY" }
+		if grade == "ULTIMATE" then return "LEGENDARY" end
+		for index, candidate in ipairs(gradeOrder) do
+			if candidate == grade then
+				if index < #gradeOrder and self:StableRewardRoll(run, salt .. ":grade", 10000) < 800 then
+					return gradeOrder[index + 1]
+				end
+				return grade
 			end
 		end
-		local total = 0
-		for _, candidate in ipairs(gradeOrder) do
-			total += weights[candidate] or 0
-		end
-		local roll = self:StableRewardRoll(run, salt .. ":grade", total)
-		for _, candidate in ipairs(gradeOrder) do
-			local weight = weights[candidate] or 0
-			if roll < weight then
-				return candidate
-			end
-			roll -= weight
-		end
-		return gradeOrder[1]
+		self:ReportRewardFault("CHEST_STONE_NORMAL_GRADE_INVALID", grade)
+		return ""
 	end
 
 	@ExecSpace("ServerOnly")
@@ -264,18 +241,66 @@ script SettlementRewardPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method string ResolveDungeonNormalMonsterSkillGrade(table run, string salt)
+		-- Resolves the base grade shared by event and chest stones, including automatic mutation runs.
+		local exploration = run ~= nil and (run.manual or (run.autoSimulation ~= nil and run.autoSimulation.run)) or nil
+		local dungeonId = run ~= nil and (run.dungeonId or (exploration ~= nil and exploration.dungeonId)) or nil
+		if type(dungeonId) ~= "string" or dungeonId == "" then
+			self:ReportRewardFault("EVENT_STONE_DUNGEON_MISSING", "")
+			return ""
+		end
+		-- Mutation runs field the base dungeon chosen by the difficulty tier, like the battle encounter path.
+		local environment = run.manual ~= nil and run.manual.environment or run.environment
+		if environment == nil and run.autoSimulation ~= nil and run.autoSimulation.run ~= nil then
+			environment = run.autoSimulation.run.environment
+		end
+		local mutationDifficulty = environment ~= nil and environment.mutationDifficulty or nil
+		local encounterDungeonId = dungeonId
+		if string.sub(dungeonId, 1, 8) == "DUN_MUT_" and mutationDifficulty ~= nil and mutationDifficulty.monsterTier ~= nil then
+			encounterDungeonId = _MutationDifficultyPolicyLogic:ResolveEncounterDungeonId(dungeonId, mutationDifficulty.monsterTier)
+		end
+		local pool = _DungeonContentRepositoryLogic:GetDungeonMonsterPool(encounterDungeonId, "NORMAL")
+		local total = 0
+		for _, entry in ipairs(pool) do
+			total += math.max(0, math.floor(entry.weight or 0))
+		end
+		if total <= 0 then
+			self:ReportRewardFault("EVENT_STONE_NORMAL_POOL_EMPTY", encounterDungeonId)
+			return ""
+		end
+		local roll = self:StableRewardRoll(run, salt .. ":normal-monster", total)
+		for _, entry in ipairs(pool) do
+			local weight = math.max(0, math.floor(entry.weight or 0))
+			if roll < weight then
+				local skill = _MonsterSkillCatalogLogic:Get("skill_monster_" .. tostring(entry.monsterId or ""))
+				if skill == nil or type(skill.grade) ~= "string" or skill.grade == "" then
+					self:ReportRewardFault("EVENT_STONE_MONSTER_SKILL_MISSING", tostring(entry.monsterId or ""))
+					return ""
+				end
+				return skill.grade
+			end
+			roll -= weight
+		end
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean AppendSkillStoneDrop(table dropRequest)
 		-- Appends a non-monster promised skill stone; monster kills resolve specific stones from MonsterDropData.
 		dropRequest = dropRequest or {}
 		local items = dropRequest.items or {}
 		local run = dropRequest.run
-		local grade = dropRequest.grade or ""
 		local retainedBp = dropRequest.retainedBp or 0
 		local salt = dropRequest.salt or ""
 		if not self:RetainDiscreteDrop(run, retainedBp, salt) then
 			return false
 		end
-		local stoneGrade = self:RollSkillStoneGrade(dropRequest)
+		local stoneGrade = dropRequest.gradeSource == "DUNGEON_NORMAL_MONSTER"
+			and self:ResolveDungeonNormalMonsterSkillGrade(run, salt)
+			or self:RollSkillStoneGrade(dropRequest)
+		if stoneGrade == "" then
+			return false
+		end
 		local skillId = self:SelectDroppedSkillId(run, stoneGrade, salt)
 		if skillId == "" then
 			return false

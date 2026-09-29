@@ -221,7 +221,7 @@ script CharacterLifecycleCatalogLogic extends Logic
 			return { ok = false }
 		end
 		seenSortOrders[entry.sortOrder] = true
-		for _, field in ipairs({ "minimumReward", "scoreDivisor", "tokenMinimum", "tokenScoreDivisor",
+		for _, field in ipairs({ "minimumReward", "scoreDivisor",
 			"lowOreMinimum", "lowOrePromotionOffset", "highOreMinimum", "highOrePromotionOffset",
 			"rarePromotionThreshold", "rareResourceAmount" }) do
 			entry[field] = self:ParseInteger(retirementRewardData, row, field)
@@ -229,8 +229,8 @@ script CharacterLifecycleCatalogLogic extends Logic
 				return { ok = false }
 			end
 		end
-		if entry.minimumReward < 0 or entry.scoreDivisor < 0 or entry.tokenMinimum < 0
-			or entry.tokenScoreDivisor < 0 or entry.lowOreMinimum < 0 or entry.highOreMinimum < 0
+		if entry.minimumReward < 0 or entry.scoreDivisor < 0
+			or entry.lowOreMinimum < 0 or entry.highOreMinimum < 0
 			or entry.rarePromotionThreshold < 0 or entry.rareResourceAmount < 0 then
 			return { ok = false }
 		end
@@ -242,9 +242,6 @@ script CharacterLifecycleCatalogLogic extends Logic
 			return { ok = false }
 		end
 		if entry.payoutMode ~= "SCORE_DIVISION" and entry.resultField ~= "" then
-			return { ok = false }
-		end
-		if entry.payoutMode == "CURRENCY_BUNDLE" and entry.tokenScoreDivisor < 1 then
 			return { ok = false }
 		end
 		return { ok = true, entry = entry }

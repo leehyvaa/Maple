@@ -144,8 +144,9 @@ script SettlementLogic extends Logic
 		end
 		result.dimension_crystal_fragment = math.floor(math.max(0, recovered.dimension_crystal_fragment or 0) * retainedBp / basisPoints)
 		result.dimension_crystal = math.floor(math.max(0, recovered.dimension_crystal or 0) * retainedBp / basisPoints)
-		result.expedition_token = math.floor(math.max(0,
-			recovered.expedition_token or 0) * retainedBp / basisPoints)
+		-- Expedition tokens are earned only from the daily 100-point reward and operator mail. A legacy
+		-- recovered `expedition_token` quantity stays in the persisted cargo but is never paid out.
+		result.expedition_token = 0
 		-- Promotion uses dungeon-farmed materials; legacy seals and cores no longer drop.
 		return result
 	end

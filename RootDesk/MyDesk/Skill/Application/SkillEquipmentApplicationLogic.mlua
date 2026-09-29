@@ -546,7 +546,9 @@ script SkillEquipmentApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table DismantleEquipment(Entity owner, string itemInstanceId, integer expectedInventoryVersion, string clientActionId)
 		-- Executes dismantle equipment and returns a stable operation result.
+		---@type PlayerInventoryComponent
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		---@type PlayerResourceComponent
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
@@ -564,11 +566,14 @@ script SkillEquipmentApplicationLogic extends Logic
 		end
 		local rewardResult = nil
 		if result.rewards ~= nil then
-			rewardResult = resources:AddWalletOnce("equipment-dismantle-reward:" .. clientActionId, result.rewards)
-			if not rewardResult.ok then
+			-- The ledger routes gold to the scalar and ores to the wallet. The inventory dismantle
+			-- receipt above is the real duplicate guard, so the per-store receipt key shape is free.
+			rewardResult = _ResourceLedgerSupportLogic:Grant(resources, inventory,
+				"equipment-dismantle-reward:" .. clientActionId, result.rewards)
+			if rewardResult == nil or not rewardResult.ok then
 				_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
-				return self:Result(owner, { ok = false, code = rewardResult.code, mutated = false,
-					version = expectedInventoryVersion })
+				return self:Result(owner, { ok = false, code = rewardResult ~= nil and rewardResult.code or "DISMANTLE_REWARD_FAILED",
+					mutated = false, version = expectedInventoryVersion })
 			end
 		end
 		local mutated = result.mutated == true or (rewardResult ~= nil and rewardResult.mutated == true)

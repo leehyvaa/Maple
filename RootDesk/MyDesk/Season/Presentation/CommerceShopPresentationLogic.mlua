@@ -54,7 +54,17 @@ script CommerceShopPresentationLogic extends Logic
 			starterWeaponChoices = snapshot.starterWeaponChoices,
 			monthlyPassActive = snapshot.monthlyPassActive == true,
 			monthlyPassExpiresAtUtcMs = tonumber(tostring(snapshot.monthlyPassExpiresAtUtcMs or 0)) or 0,
+			crystal = self:BuildClientCrystal(snapshot.crystal),
 			products = #rows > 0 and rows or nil }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildClientCrystal(table crystal)
+		-- Normalizes the paid/free dimension crystal split for the HUD tooltip.
+		local total = crystal ~= nil and (tonumber(tostring(crystal.total or 0)) or 0) or 0
+		local paid = crystal ~= nil and (tonumber(tostring(crystal.paid or 0)) or 0) or 0
+		paid = math.max(0, math.min(total, paid))
+		return { total = total, paid = paid, free = total - paid }
 	end
 
 end

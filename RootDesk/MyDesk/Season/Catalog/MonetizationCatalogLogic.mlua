@@ -208,6 +208,12 @@ script MonetizationCatalogLogic extends Logic
 				log_error("DE-MONETIZATION-CATALOG SHOP_ROW_INVALID row=" .. tostring(row))
 				return { ok = false }
 			end
+			-- The expedition token shop is the SUPPLY tab: its products are priced in tokens, and no
+			-- other tab may take tokens. This is the only place tokens can be spent by players.
+			if (category == "SUPPLY") ~= (currencyKey == "expedition_token") then
+				log_error("DE-MONETIZATION-CATALOG SHOP_TOKEN_CATEGORY_INVALID id=" .. productId)
+				return { ok = false }
+			end
 			seenShopIds[productId] = true
 			seenShopOrder[orderKey] = true
 			if enabled == "true" or currencyKey == "world_coin" then
@@ -258,9 +264,11 @@ script MonetizationCatalogLogic extends Logic
 			local quantity = tonumber(championsData:GetCell(row, "quantity"))
 			local uniqueKey = rewardTier .. ":" .. walletKey
 			local orderKey = rewardTier .. ":" .. tostring(sortOrder)
+			-- Gold or wallet ids only; expedition tokens come from the daily reward and operator mail.
+			local isGold = walletKey ~= "" and _ResourceLedgerCatalogLogic:GetStore(walletKey) == "GOLD"
 			if rewardTier == "" or walletKey == "" or sortOrder == nil
 				or sortOrder < 0 or sortOrder ~= math.floor(sortOrder) or seenChampionsOrder[orderKey]
-				or walletDefaults[walletKey] == nil
+				or (walletDefaults[walletKey] == nil and not isGold) or walletKey == "expedition_token"
 				or quantity == nil or quantity < 1 or quantity ~= math.floor(quantity)
 				or seenChampionsReward[uniqueKey] or (enabled ~= "true" and enabled ~= "false") then
 				log_error("DE-MONETIZATION-CATALOG CHAMPIONS_REWARD_ROW_INVALID row=" .. tostring(row))
@@ -439,11 +447,27 @@ script MonetizationCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean RegisterShopProduct(table index, table product, boolean enabled)
 		-- Build separate sale and permanent fulfillment indexes before publishing the loaded catalog.
-		if (product.grantKind == "MONTHLY" or product.grantKind == "STARTER") and product.currencyKey ~= "world_coin" then return false end
+		-- World Coin buys only the dimension crystal charge packs (CHARGE). Every other premium product is priced
+		-- in paid dimension crystals. The only other World Coin row allowed is a hidden legacy MONTHLY SKU kept so a
+		-- late platform callback from an older build can still be fulfilled.
+		local crystalCharge = product.category == "CHARGE" and product.grantKind == "ITEM"
+			and product.grantItemId == "dimension_crystal"
+		if product.category == "CHARGE" and (not crystalCharge or product.currencyKey ~= "world_coin") then
+			log_error("DE-MONETIZATION-CATALOG CHARGE_ROW_INVALID id=" .. product.productId)
+			return false
+		end
+		if product.grantKind == "STARTER" and product.currencyKey ~= "paid_dimension_crystal" then
+			log_error("DE-MONETIZATION-CATALOG STARTER_CURRENCY_INVALID id=" .. product.productId)
+			return false
+		end
+		if product.grantKind == "MONTHLY" and product.currencyKey ~= "world_coin"
+			and product.currencyKey ~= "paid_dimension_crystal" then return false end
 		if product.currencyKey == "world_coin" then
-			local crystal = product.category == "CHARGE" and product.grantKind == "ITEM"
-				and product.grantItemId == "dimension_crystal"
-			if (not crystal and product.grantKind ~= "MONTHLY" and product.grantKind ~= "STARTER") or product.maxOrderQuantity ~= 1 then return false end
+			local legacyMonthly = product.grantKind == "MONTHLY" and not enabled
+			if (not crystalCharge and not legacyMonthly) or product.maxOrderQuantity ~= 1 then
+				log_error("DE-MONETIZATION-CATALOG WORLD_COIN_ROW_INVALID id=" .. product.productId)
+				return false
+			end
 			if product.worldProductId ~= "" then
 				if product.price < 1 or index.paidShopProductById[product.worldProductId] ~= nil then return false end
 				index.paidShopProductById[product.worldProductId] = product
@@ -453,7 +477,10 @@ script MonetizationCatalogLogic extends Logic
 			table.insert(index.shopProducts, product)
 			index.shopProductById[product.productId] = product
 		end
-		index.walletDefaults[product.currencyKey] = 0
+		-- The paid-crystal price is a view of the dimension crystal balance, not a wallet currency of its own.
+		if product.currencyKey ~= "paid_dimension_crystal" then
+			index.walletDefaults[product.currencyKey] = 0
+		end
 		if product.grantItemId ~= "" and _ResourceLedgerCatalogLogic:GetStore(product.grantItemId) == "WALLET" then
 			index.walletDefaults[product.grantItemId] = 0
 		end

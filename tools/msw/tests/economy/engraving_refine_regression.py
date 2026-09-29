@@ -112,7 +112,7 @@ class EngravingRefineRegression(unittest.TestCase):
                     return randomValue
                 end
                 cost = _SkillEconomyCatalogLogic:GetProtectedRefineGoldCost()
-                assert(cost == 10000 and resourceHistoryMax == 64, "update fixture for changed policy")
+                assert(cost == 30000 and resourceHistoryMax == 64, "update fixture for changed policy")
             end
             function refine(protect, version, socket, item)
                 return app:ApplyEngravingRefine(owner, item or "blade", socket or 1,
@@ -178,7 +178,7 @@ class EngravingRefineRegression(unittest.TestCase):
             with self.subTest(case=case):
                 self.lua.globals().case, self.lua.globals().code = case, code
                 self.lua.execute('''
-                    fixture(case == "gold" and 9999 or 50000)
+                    fixture(case == "gold" and 29999 or 50000)
                     local data = inventory:CreateWorkingCopy()
                     if case == "locked" then data.items.blade.locked = true end
                     if case == "choice" then data.pendingEngravingChoice = {itemInstanceId = "blade"} end
@@ -200,7 +200,7 @@ class EngravingRefineRegression(unittest.TestCase):
                 with self.subTest(reload=reload, low_balance=low_balance):
                     self.lua.globals().reload, self.lua.globals().lowBalance = reload, low_balance
                     self.lua.execute('''
-                        fixture(lowBalance and 10000 or 50000)
+                        fixture(lowBalance and 30000 or 50000)
                         assert(refine().ok)
                         assertRefined(true)
                         for index = 1, resourceHistoryMax do

@@ -706,7 +706,7 @@ script ShopUILogic extends Logic
 			if product.grantKind == "STARTER" then
 				self.ConfirmOwned.Text = _PresentationCopyCatalogLogic:Text(product.accountPurchased
 					and "ui.shop.starter.owned_purchased" or "ui.shop.starter.owned_available")
-				self.ConfirmPrice.Text = _PresentationCopyCatalogLogic:Text("shop.currency.world_coin") .. " " .. tostring(totalPrice)
+				self.ConfirmPrice.Text = self:CurrencyCopy(product.currencyKey) .. " " .. tostring(totalPrice)
 				self.ConfirmPrompt.Text = product.accountPurchased and _PresentationCopyCatalogLogic:Text("ui.shop.starter.confirm_purchased")
 					or (product.purchaseAvailable == false and _PresentationCopyCatalogLogic:Text("ui.shop.monthly_pending_short")
 						or _PresentationCopyCatalogLogic:Text("ui.shop.starter.confirm_available"))
@@ -900,6 +900,11 @@ script ShopUILogic extends Logic
 		self.BalanceText.Text = tostring(tokenAmount)
 		local crystalHud = _EntityService:GetEntityByPath("/ui/ShopUI/ScreenRoot/Window/HeaderBar/DimensionCrystalHudText")
 		if isvalid(crystalHud) then crystalHud.TextGUIRendererComponent.Text = tostring(crystalAmount) end
+		if self.Snapshot.crystal ~= nil then
+			_DimensionCrystalTooltipPresenterLogic:Remember(self.Snapshot.crystal)
+		else
+			_DimensionCrystalTooltipPresenterLogic:RememberTotal(tonumber(tostring(crystalAmount)) or 0)
+		end
 		if isvalid(self.InventoryText) then
 			self.InventoryText.Entity.Enable = false
 			self.InventoryText.Text = ""

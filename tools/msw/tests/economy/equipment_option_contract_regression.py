@@ -86,7 +86,7 @@ class EquipmentOptionContract(unittest.TestCase):
                     BASIC_ATTACK_DEFAULT_INTERVAL_MS=800, BASIS_POINTS=10000}
                 return values[key] or 1
             end}
-            _CombatSpatialCatalogLogic={
+            _CombatSpatialCatalogLogic={ GetDeploymentRules=function() return authoredCombatDeployment end,
                 GetWeaponRuleForTemplate=function() return nil end,
                 GetInteger=function() return 100 end
             }
@@ -182,7 +182,7 @@ class EquipmentOptionContract(unittest.TestCase):
                     BASIC_ATTACK_DEFAULT_INTERVAL_MS=1000, BASIS_POINTS=10000, PERCENTAGE_POINT_BP=100}
                 return values[key]
             end}
-            _CombatSpatialCatalogLogic = {GetWeaponRuleForTemplate=function() return nil end,
+            _CombatSpatialCatalogLogic = { GetDeploymentRules=function() return authoredCombatDeployment end,GetWeaponRuleForTemplate=function() return nil end,
                 GetInteger=function() return 100 end}
             local function same(left, right)
                 if type(left) ~= type(right) then return false end
@@ -282,7 +282,7 @@ class EquipmentOptionContract(unittest.TestCase):
                     BASIC_ATTACK_DEFAULT_INTERVAL_MS=1000, BASIS_POINTS=10000, PERCENTAGE_POINT_BP=100}
                 return values[key]
             end}
-            _CombatSpatialCatalogLogic = {GetWeaponRuleForTemplate=function() return nil end,
+            _CombatSpatialCatalogLogic = { GetDeploymentRules=function() return authoredCombatDeployment end,GetWeaponRuleForTemplate=function() return nil end,
                 GetInteger=function() return 100 end}
             local function same(left, right)
                 if type(left) ~= type(right) then return false end
@@ -389,7 +389,7 @@ class EquipmentOptionContract(unittest.TestCase):
                     BASIC_ATTACK_DEFAULT_INTERVAL_MS=1000, BASIS_POINTS=10000, PERCENTAGE_POINT_BP=100}
                 return values[key]
             end}
-            _CombatSpatialCatalogLogic = {GetWeaponRuleForTemplate=function() return nil end,
+            _CombatSpatialCatalogLogic = { GetDeploymentRules=function() return authoredCombatDeployment end,GetWeaponRuleForTemplate=function() return nil end,
                 GetInteger=function() return 100 end}
             local inventory = _PlayerInventoryComponent
             local data = {schemaVersion=2, dataVersion=1, capacity=200,
@@ -489,7 +489,7 @@ class EquipmentOptionContract(unittest.TestCase):
                     BASIC_ATTACK_DEFAULT_INTERVAL_MS=1000, BASIS_POINTS=10000, PERCENTAGE_POINT_BP=100}
                 return values[key]
             end}
-            _CombatSpatialCatalogLogic = {GetWeaponRuleForTemplate=function() return nil end,
+            _CombatSpatialCatalogLogic = { GetDeploymentRules=function() return authoredCombatDeployment end,GetWeaponRuleForTemplate=function() return nil end,
                 GetInteger=function() return 100 end}
             _ExplorationRuleCatalogLogic = {
                 GetThemeRules=function() return {actionMaxHpDamageBp=10000, ambushBonusBp=0,
@@ -575,7 +575,7 @@ class EquipmentOptionContract(unittest.TestCase):
                     BASIC_ATTACK_DEFAULT_INTERVAL_MS=1000, BASIS_POINTS=10000, PERCENTAGE_POINT_BP=100}
                 return values[key]
             end}
-            _CombatSpatialCatalogLogic = {GetWeaponRuleForTemplate=function() return nil end,
+            _CombatSpatialCatalogLogic = { GetDeploymentRules=function() return authoredCombatDeployment end,GetWeaponRuleForTemplate=function() return nil end,
                 GetInteger=function() return 100 end}
             local built = catalog:BuildInventoryItem("owned-retired", ownedTemplate.id, false)
             local data = {schemaVersion=2, dataVersion=1, capacity=200,
@@ -641,7 +641,7 @@ class EquipmentOptionContract(unittest.TestCase):
                     BASIC_ATTACK_DEFAULT_INTERVAL_MS=1000, BASIS_POINTS=10000, PERCENTAGE_POINT_BP=100}
                 return values[key]
             end}
-            _CombatSpatialCatalogLogic = {GetWeaponRuleForTemplate=function() return nil end,
+            _CombatSpatialCatalogLogic = { GetDeploymentRules=function() return authoredCombatDeployment end,GetWeaponRuleForTemplate=function() return nil end,
                 GetInteger=function() return 100 end}
             _SkillProjectionDomainLogic = {NormalizeSkillStoneStackables=function() return false end}
             _ResourceLedgerDomainLogic = {ReportMisfiledBalances=function() end}

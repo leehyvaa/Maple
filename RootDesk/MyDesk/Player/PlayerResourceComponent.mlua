@@ -84,11 +84,13 @@ script PlayerResourceComponent extends Component
 		local pinSet = self:CollectLedgerPinSet(data, activeRunData, pendingJobsData)
 		local ledgerResult = _PlayerResourceSupportLogic:SupportNormalizeAppliedLedger(data, pinSet)
 		local financialTrims = _PlayerResourceSupportLogic:SupportNormalizeFinancialLedger(data)
+		-- Last guard for the free-first rule: no save may persist a paid share above the balance.
+		local crystalSettled = _DimensionCrystalSplitLogic:Settle(data)
 		local warnBytes = _PersistenceDomainRegistryLogic:GetDescriptor(_PersistenceDomainRegistryLogic.ResourcesKey)
 		local warnLimit = 0
 		if warnBytes ~= nil then warnLimit = warnBytes.warnBytes or 0 end
 		local byteResult = _PlayerResourceSupportLogic:SupportEnforceByteWatermark(data, warnLimit, pinSet)
-		local changed = ledgerResult.changed or financialTrims > 0 or byteResult.changed or false
+		local changed = ledgerResult.changed or financialTrims > 0 or byteResult.changed or crystalSettled or false
 		if changed then
 			local encoded = byteResult.payloadJson or _PlayerResourceSupportLogic:SupportEncodePayload(data)
 			self:RestorePayload(encoded)

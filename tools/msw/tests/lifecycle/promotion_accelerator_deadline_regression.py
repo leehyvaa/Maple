@@ -1,9 +1,10 @@
 """Promotion acceleration compatibility at the authoritative completion deadline.
 
-The legacy behavioral cases exercise the retained lower-level PendingJobs path through
-a test-local UoW wrapper that reproduces the retired Application transaction boundary.
-A separate test calls the current authored Application directly and verifies its
-FEATURE_DISABLED/no-spend contract. JSON, entity, clock, CSV hydration, snapshot and
+The behavioral cases exercise the lower-level PendingJobs path through a test-local UoW
+wrapper that mirrors the Application transaction boundary. A separate test calls the
+authored Application directly and verifies the enabled instant-complete contract (one
+ticket, one shared save). The reduction per ticket is read from LifecycleJobData
+(PROMOTION_ACCELERATOR.durationMs). JSON, entity, clock, CSV hydration, snapshot and
 atomic storage are local ports. This is not a Maker/native storage or RPC timing test.
 """
 from pathlib import Path
@@ -49,6 +50,9 @@ class PromotionAcceleratorDeadlineRegression(unittest.TestCase):
                 "GetCell": lambda _, index, column: entries[index - 1].get(column, ""),
             })
 
+        self.reduction = next(int(row["durationMs"]) for row in rows("LifecycleJobData.csv")
+                              if row["ruleId"] == "PROMOTION_ACCELERATOR")
+        g.REDUCTION = self.reduction
         repo = g._CharacterProgressionRepositoryLogic
         assert repo.LoadLifecycleFacilityCatalog(repo, dataset("LifecycleFacilityData.csv"), dataset("LifecycleJobData.csv"))
         repo.IsReady = True
@@ -128,19 +132,21 @@ class PromotionAcceleratorDeadlineRegression(unittest.TestCase):
             end
         """)
 
-    def test_current_application_is_disabled_without_ticket_or_save(self):
+    def test_current_application_spends_one_ticket_in_one_shared_save(self):
         self.lua.execute("""
             fixture(86400000)
+            local result = app:AcceleratePromotionJob(owner, "JOB_1", "speed-one")
+            assert(result.ok, "application accelerate failed: " .. tostring(result.code))
+            assertOneCharge(math.max(100000, 100000 + 86400000 - REDUCTION))
+            assert(saveAttempts == 1)
             local before = payloads()
-            local deadline = pending:GetData().lifecycle.jobs.JOB_1.completeAtUtcMs
-            local tickets = resources:GetData().wallet.promotion_speed_ticket
-            local result = app:AcceleratePromotionJob(owner, "JOB_1", "current-disabled")
-            assert(not result.ok and result.code == "FEATURE_DISABLED")
+            assert(app:AcceleratePromotionJob(owner, "JOB_1", "speed-one").ok)
             assertUnchanged(before)
-            assert(pending:GetData().lifecycle.jobs.JOB_1.completeAtUtcMs == deadline)
-            assert(resources:GetData().wallet.promotion_speed_ticket == tickets)
-            assert(saveAttempts == 0)
+            assert(saveAttempts == 1)
         """)
+
+    def test_ticket_covers_longest_promotion(self):
+        self.assertGreaterEqual(self.reduction, 43200000)
 
     def test_elapsed_or_exact_deadline_rejects_without_ticket_or_save(self):
         for offset in (-1, 0):
@@ -157,13 +163,13 @@ class PromotionAcceleratorDeadlineRegression(unittest.TestCase):
                 """)
 
     def test_future_deadlines_and_successful_retry(self):
-        for offset in (1, 21600000, 21600001):
+        for offset in (1, self.reduction, self.reduction + 1):
             with self.subTest(offset=offset):
                 self.lua.globals().offset = offset
                 self.lua.execute("""
                     fixture(offset)
                     assert(accelerate().ok)
-                    local expectedDeadline = math.max(100000, 100000 + offset - 21600000)
+                    local expectedDeadline = math.max(100000, 100000 + offset - REDUCTION)
                     assertOneCharge(expectedDeadline)
                     local job = pending:GetData().lifecycle.jobs.JOB_1
                     assert(job.state == (expectedDeadline <= 100000 and "READY" or "RUNNING"))
@@ -196,7 +202,7 @@ class PromotionAcceleratorDeadlineRegression(unittest.TestCase):
             for key, value in pairs(saved) do assert(value == before[key]) end
             saveFails = false
             assert(accelerate().ok)
-            assertOneCharge(64900000)
+            assertOneCharge(100000 + 86400000 - REDUCTION)
             before = payloads()
             assert(accelerate().ok)
             assertUnchanged(before)

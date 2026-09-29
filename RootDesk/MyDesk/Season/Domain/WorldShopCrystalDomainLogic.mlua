@@ -28,9 +28,6 @@ script WorldShopCrystalDomainLogic extends Logic
 			return { ok = false, code = ensured.code, mutated = false }
 		end
 		local product = _MonetizationCatalogLogic:FindPaidShopProduct(productId)
-		if product ~= nil and product.grantKind == "STARTER" then
-			return _StarterPackageDomainLogic:ApplyPurchase(resourceData, coreData, product, purchaseId, nowUtcMs)
-		end
 		if product ~= nil and product.grantKind == "MONTHLY" then
 			return _CommerceEntitlementDomainLogic:ApplyMonthlyPurchaseState(resourceData, coreData,
 				product, purchaseId, nowUtcMs)
@@ -54,7 +51,11 @@ script WorldShopCrystalDomainLogic extends Logic
 			or not _PaidCrystalLedgerLogic:IsCount((resourceData.wallet.dimension_crystal or 0) + grantedQuantity) then
 			return { ok = false, code = "PAID_LEDGER_AMOUNT_INVALID", mutated = false }
 		end
-		resourceData.wallet.dimension_crystal = (resourceData.wallet.dimension_crystal or 0) + grantedQuantity
+		-- World Coin crystals (first-purchase bonus included) are paid crystals.
+		local paidGrant = _DimensionCrystalSplitLogic:GrantPaid(resourceData, grantedQuantity)
+		if not paidGrant.ok then
+			return { ok = false, code = "PAID_LEDGER_AMOUNT_INVALID", mutated = false }
+		end
 		_PaidCrystalLedgerLogic:AddReceipt(ledger, receipt)
 		coreData.dataVersion = (coreData.dataVersion or 1) + 1
 		resourceData.dataVersion = (resourceData.dataVersion or 1) + 1

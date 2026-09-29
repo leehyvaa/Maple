@@ -1,0 +1,75 @@
+"""Manifest-owned engraving counts and contiguous tier draws, using actual mLua parsers."""
+import csv
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / "tools/msw"))
+from mlua_test_harness import create_harness
+
+
+class EngravingCatalogCountRegression(unittest.TestCase):
+    def setUp(self):
+        self.h = create_harness()
+        self.h.load_class("SkillEconomyCatalogLogic")
+        self.h.lua.execute('_ValidationResultLogic = {FailFalse=function() return false end}')
+
+    def table(self, rows):
+        return self.h.lua.table_from({
+            "GetRowCount": lambda _: len(rows),
+            "GetCell": lambda _, index, column: rows[int(index)-1].get(column, ""),
+        })
+
+    def rows(self, name):
+        with (ROOT / "RootDesk/MyDesk/Data/Catalogs" / (name + ".csv")).open(encoding="utf-8-sig", newline="") as stream:
+            return list(csv.DictReader(stream))
+
+    def test_current_rows_and_manifest_agree(self):
+        catalog = self.h.lua.globals()._SkillEconomyCatalogLogic
+        manifest = {row["dataSetName"]: row for row in self.rows("DataSetManifestData")}
+        tiers = self.rows("EngravingRuleData")
+        pool = self.rows("EngravingOptionPoolData")
+        for name, rows in (("EngravingRuleData", tiers), ("EngravingOptionPoolData", pool)):
+            self.assertEqual(manifest[name]["cardinalityMode"], "EXACT")
+            self.assertEqual(int(manifest[name]["minRows"]), len(rows))
+        self.assertTrue(catalog.EnsureLoaded_ParseEngravingRules(catalog, self.table(tiers)))
+        slots, _ = catalog.EnsureLoaded_ParseOptionPool(catalog, self.table(pool))
+        self.assertEqual([len(slots[key]) for key in ("WEAPON", "ARMOR", "ACCESSORY")], [11, 13, 13])
+
+    def test_two_tier_catalog_draws_every_probability_boundary(self):
+        rows = self.rows("EngravingRuleData")[:2]
+        rows[0]["probabilityBp"], rows[1]["probabilityBp"] = "4000", "6000"
+        self.h.lua.globals().tiers = self.table(rows)
+        self.h.lua.execute('''
+            local c = _SkillEconomyCatalogLogic
+            c.EngravingRules = c:EnsureLoaded_ParseEngravingRules(tiers)
+            assert(type(c.EngravingRules) == "table")
+            c.IsReady = true
+            for _, sample in ipairs({{1,"T1"},{4000,"T1"},{4001,"T2"},{10000,"T2"}}) do
+                math.random = function() return sample[1] end
+                assert(c:RollEngravingTier() == sample[2])
+            end
+        ''')
+
+    def test_gap_fraction_duplicate_and_inactive_tier_are_rejected(self):
+        catalog = self.h.lua.globals()._SkillEconomyCatalogLogic
+        for changes in ({"rank": "10", "tier": "T10"}, {"rank": "1.5", "tier": "T1.5"},
+                        {"rank": "2", "tier": "T2"}, {"enabled": "false"}):
+            rows = self.rows("EngravingRuleData")
+            rows[0].update(changes)
+            self.assertFalse(catalog.EnsureLoaded_ParseEngravingRules(catalog, self.table(rows)))
+
+    def test_slot_counts_are_derived_but_empty_or_inactive_slots_fail(self):
+        catalog = self.h.lua.globals()._SkillEconomyCatalogLogic
+        rows = self.rows("EngravingOptionPoolData")
+        subset = [next(row for row in rows if row["slot"] == slot) for slot in ("WEAPON", "ARMOR", "ACCESSORY")]
+        slots, _ = catalog.EnsureLoaded_ParseOptionPool(catalog, self.table(subset))
+        self.assertEqual([len(slots[key]) for key in ("WEAPON", "ARMOR", "ACCESSORY")], [1, 1, 1])
+        self.assertFalse(catalog.EnsureLoaded_ParseOptionPool(catalog, self.table(subset[:2])))
+        subset[0] = {**subset[0], "enabled": "false"}
+        self.assertFalse(catalog.EnsureLoaded_ParseOptionPool(catalog, self.table(subset)))
+
+
+if __name__ == "__main__":
+    unittest.main()

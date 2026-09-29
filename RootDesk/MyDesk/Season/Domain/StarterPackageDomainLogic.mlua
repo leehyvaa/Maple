@@ -3,31 +3,39 @@ script StarterPackageDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ApplyPurchase(table resources, table core, table product, string purchaseId, integer nowUtcMs)
-		if core.starterPackage ~= nil then return { ok = false, code = "STARTER_ALREADY_PURCHASED", mutated = false } end
+		-- Sells the once-per-account starter package for paid dimension crystals; it grants one Lv.7 weapon choice.
+		-- Free crystals never cover the price, and the package no longer grants crystals of its own.
+		if core.starterPackage ~= nil then
+			if core.starterPackage.purchaseId == purchaseId then
+				return { ok = true, code = "OK", mutated = false, duplicate = true, grantKind = "STARTER",
+					productId = product.productId, displayName = product.displayName, currencyKey = product.currencyKey,
+					orderQuantity = 1, quantity = 1, totalGrantQuantity = 1, grantLabel = product.grantLabel,
+					crystal = _DimensionCrystalSplitLogic:BuildView(resources) }
+			end
+			return { ok = false, code = "STARTER_ALREADY_PURCHASED", mutated = false }
+		end
 		if product.productId ~= "CASH_STARTER_WEAPON" or product.grantKind ~= "STARTER"
-			or product.currencyKey ~= "world_coin" or product.worldProductId == "" then
-			return { ok = false, code = "WORLD_SHOP_PRODUCT_INVALID", mutated = false }
+			or product.currencyKey ~= _DimensionCrystalSplitLogic.PaidCurrencyKey then
+			return { ok = false, code = "SHOP_GRANT_INVALID", mutated = false }
 		end
-		local amount = product.quantity
-		local ledger = core.paidCrystalLedger
-		local receipt = { schemaVersion = 1, purchaseId = purchaseId, productId = product.worldProductId,
-			ownerProfileCode = core.ownerProfileCode, benefitEpoch = ledger.benefitEpoch,
-			resetEpoch = core.resetEpoch, baseQuantity = amount, bonusQuantity = 0, grantedQuantity = amount,
-			firstPurchaseBonus = false, purchasedAtUtcMs = nowUtcMs, grantKind = "STARTER" }
-		if not _PaidCrystalLedgerLogic:ValidateReceipt(receipt)
-			or not _PaidCrystalLedgerLogic:IsCount((resources.wallet.dimension_crystal or 0) + amount)
-			or not _PaidCrystalLedgerLogic:IsCount(ledger.totalGrantedQuantity + amount)
-			or not _PaidCrystalLedgerLogic:IsCount(ledger.receiptCount + 1) then
-			return { ok = false, code = "PAID_LEDGER_AMOUNT_INVALID", mutated = false }
+		local price = math.max(0, math.floor(product.price or 0))
+		local spent = _DimensionCrystalSplitLogic:SpendPaid(resources, price)
+		if not spent.ok then
+			return { ok = false, code = spent.code, mutated = false }
 		end
-		resources.wallet.dimension_crystal = (resources.wallet.dimension_crystal or 0) + amount
-		_PaidCrystalLedgerLogic:AddReceipt(ledger, receipt)
-		core.starterPackage = { schemaVersion = 1, purchaseId = purchaseId, weaponClaimed = false }
+		core.starterPackage = { schemaVersion = 1, purchaseId = purchaseId, weaponClaimed = false,
+			purchasedAtUtcMs = nowUtcMs, paidPrice = price }
 		core.dataVersion += 1
-		resources.dataVersion += 1
-		return { ok = true, code = "OK", mutated = true, grantKind = "STARTER", receipt = receipt,
-			grantedQuantity = amount, baseQuantity = amount, firstPurchaseBonus = false,
-			productId = product.worldProductId, newBalance = resources.wallet.dimension_crystal }
+		_PlayerResourceSupportLogic:SupportAppendReceipt(resources, { kind = "SHOP_PURCHASE", requestId = purchaseId,
+			subjectId = product.productId, currencyKey = product.currencyKey, totalPrice = price, quantity = 1,
+			grantItemId = "", grantKind = "STARTER", atUtcMs = nowUtcMs })
+		resources.dataVersion = (resources.dataVersion or 1) + 1
+		log("DE-STARTER PURCHASE price=" .. tostring(price) .. " paidLeft=" .. tostring(spent.paid))
+		return { ok = true, code = "OK", mutated = true, duplicate = false, grantKind = "STARTER", coreMutated = true,
+			productId = product.productId, displayName = product.displayName, currencyKey = product.currencyKey,
+			unitPrice = price, price = price, orderQuantity = 1, totalPrice = price, quantity = 1, totalGrantQuantity = 1,
+			grantLabel = product.grantLabel, newBalance = _DimensionCrystalSplitLogic:Paid(resources),
+			crystal = _DimensionCrystalSplitLogic:BuildView(resources) }
 	end
 
 	@ExecSpace("ServerOnly")

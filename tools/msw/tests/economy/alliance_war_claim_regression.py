@@ -67,7 +67,7 @@ class AllianceWarClaimRegression(unittest.TestCase):
             resources = setmetatable({Entity=owner}, {__index=_PlayerResourceComponent})
             components["script.PlayerResourceComponent"] = resources
             resources:ReplaceData({
-                schemaVersion=4, dataVersion=1, wallet={expedition_token=100},
+                schemaVersion=4, dataVersion=1, gold=100, wallet={expedition_token=100},
                 appliedOps={schemaVersion=1}, appliedOpOrder={"__ORDER_SENTINEL__"},
                 convenience={schemaVersion=1, cosmetics={schemaVersion=1}}
             })
@@ -204,7 +204,8 @@ class AllianceWarClaimRegression(unittest.TestCase):
                 coordinator:Initialize()
             end
             function assert_paid(balance)
-                assert(resources:GetData().wallet.expedition_token == balance)
+                -- The personal war reward is gold; unrelated wallet operations never touch it.
+                assert(resources:GetData().gold == balance)
                 assert(resources:GetData().appliedOps[reward_key] == true)
                 local dispatch = _HttpService:JSONDecode(shared_durable).warDispatches[war]
                 assert(dispatch.personalClaims["public-user"].reward == 10)
@@ -230,7 +231,7 @@ class AllianceWarClaimRegression(unittest.TestCase):
             local saved_writes = writes
             local duplicate = claim("claim-action-0002")
             assert(duplicate.ok and duplicate.payload.duplicate and duplicate.payload.personalSaveOk)
-            assert_paid(110 + probe_limit)
+            assert_paid(110)
             assert(writes == saved_writes and shared_writes == 1)
         """)
 
@@ -255,7 +256,7 @@ class AllianceWarClaimRegression(unittest.TestCase):
             reload_personal()
             local saved_writes = writes
             assert(claim("claim-action-0002").ok)
-            assert_paid(120)
+            assert_paid(110)
             assert(writes == saved_writes)
         """)
 
@@ -271,7 +272,7 @@ class AllianceWarClaimRegression(unittest.TestCase):
             assert(not missing.ok and missing.code == "WAR_NOT_FOUND")
             seed_war()
             assert(claim("claim-next-week-0002").ok)
-            assert_paid(121 + probe_limit)
+            assert_paid(120)
         """)
 
     def test_inflight_prior_week_replay_checks_receipt_before_cleanup(self):
@@ -288,7 +289,7 @@ class AllianceWarClaimRegression(unittest.TestCase):
             local saved_writes = writes
             local duplicate = claim("claim-boundary-0001")
             assert(duplicate.ok and duplicate.payload.duplicate)
-            assert_paid(110 + probe_limit)
+            assert_paid(110)
             assert(writes == saved_writes and shared_writes == 1)
             local old_key = reward_key
             assert(resources:AddWalletOnce("probe-after-boundary", {expedition_token=1}).ok)

@@ -78,13 +78,19 @@ script ObjectiveProgressLogic extends Logic
 		self:SeedLifetimeCounters(achievementData)
 		local core = owner:GetComponent("script.PlayerCoreDataComponent")
 		local level = core ~= nil and core:GetExpeditionProgression().level or 1
+		-- League milestones are projected like the expedition level: read from the league record, never counted.
+		local league = owner:GetComponent("script.PlayerLeagueComponent")
+		local leagueMilestones = _LeagueSeasonRewardDomainLogic:ResolveMilestones(league ~= nil and league:GetData() or nil)
 		local changed, points = false, 0
 		for id, objective in pairs(_ObjectiveCatalogLogic.Objectives) do
 			if objective.enabled and objective.factType ~= "DAILY_POINTS" and #objective.conditions == 1
 				and (objective.eligibilityKey or "") == "" then
 				local source = objective.kind == "QUEST" and questData.quests or achievementData.achievements
 				local counters = objective.kind == "QUEST" and questData.facts or achievementData.facts
-				local value = objective.factType == "EXPEDITION_LEVEL" and level or (counters[objective.factType] or 0)
+				local value = objective.factType == "EXPEDITION_LEVEL" and level
+					or (objective.factType == "LEAGUE_TIER_REACHED" and leagueMilestones.highestTierOrder)
+					or (objective.factType == "LEAGUE_TOP_TIER_CHAMPION" and leagueMilestones.topTierChampionCount)
+					or (counters[objective.factType] or 0)
 				local row = source[id] or { value = 0, values = { schemaVersion = 1 }, state = "IN_PROGRESS", claimCount = 0 }
 				local beforeValue, beforeState = row.value, row.state
 				row.values = row.values or { schemaVersion = 1 }

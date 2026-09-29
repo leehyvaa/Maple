@@ -52,6 +52,27 @@ script CommerceEntitlementDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ApplyMonthlyExtensionState(table data, table product, integer nowUtcMs)
+		-- Extends the monthly pass bought with paid crystals and pays today's benefit (free crystals) at once.
+		if product.grantKind ~= "MONTHLY" or (product.grantDurationMs or 0) < 1 then
+			return { ok = false, code = "SHOP_GRANT_INVALID" }
+		end
+		local monthly = data.convenience.monthlyPass
+		local expiresAt = math.max(nowUtcMs, monthly.expiresAtUtcMs or 0) + product.grantDurationMs
+		if not _PaidCrystalLedgerLogic:IsCount(expiresAt) then
+			return { ok = false, code = "MONTHLY_EXPIRY_INVALID" }
+		end
+		monthly.expiresAtUtcMs = expiresAt
+		local daily = self:GrantMonthlyDailyState(data, nowUtcMs)
+		if not daily.ok then
+			return { ok = false, code = daily.code }
+		end
+		log("DE-MONTHLY PASS_EXTENDED expiresAt=" .. tostring(expiresAt) .. " dailyGranted=" .. tostring(daily.mutated))
+		return { ok = true, code = "OK", expiresAtUtcMs = expiresAt, inventoryMutated = false,
+			characterMutated = false }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table GetDungeonModifiers(table data, integer nowUtcMs, boolean isLeague)
 		-- Returns dungeon modifiers for the current caller.
 		if isLeague or not _EntitlementStateDomainLogic:IsMonthlyPassActive(data, nowUtcMs) then
@@ -224,6 +245,9 @@ script CommerceEntitlementDomainLogic extends Logic
 			if product.currencyKey ~= "world_coin" and not seenCurrency[product.currencyKey] then
 				seenCurrency[product.currencyKey] = true
 				balances[product.currencyKey] = resourceData.wallet[product.currencyKey] or 0
+				if product.currencyKey == _DimensionCrystalSplitLogic.PaidCurrencyKey then
+					balances[product.currencyKey] = _DimensionCrystalSplitLogic:Paid(resourceData)
+				end
 				table.insert(balanceRows, { walletKey = product.currencyKey, label = product.currencyLabel,
 					amount = balances[product.currencyKey] })
 			end
@@ -243,6 +267,7 @@ script CommerceEntitlementDomainLogic extends Logic
 			makerTestBalance = not Environment:IsPublishedPlay(), products = products,
 			balances = balances, balanceRows = balanceRows, inventoryRows = inventoryRows,
 			wallet = resourceData.wallet, rosterCapacity = rosterCapacity,
+			crystal = _DimensionCrystalSplitLogic:BuildView(resourceData),
 			starterWeaponPending = coreData ~= nil and coreData.starterPackage ~= nil and coreData.starterPackage.weaponClaimed ~= true,
 			starterWeaponChoices = _StarterPackageDomainLogic:WeaponChoices(),
 			monthlyPassActive = (resourceData.convenience.monthlyPass.expiresAtUtcMs or 0) > nowUtcMs,
@@ -263,10 +288,16 @@ script CommerceEntitlementDomainLogic extends Logic
 		if product == nil then
 			return { ok = false, code = "SHOP_PRODUCT_INVALID", mutated = false }
 		end
-		if product.currencyKey == "world_coin" or product.grantKind == "MONTHLY" then
+		if product.currencyKey == "world_coin" then
 			-- Paid products require the trusted WorldShop callback, never a wallet debit.
 			return { ok = false, code = "WORLD_SHOP_REQUIRED", mutated = false }
 		end
+		if (product.grantKind == "MONTHLY" and product.currencyKey ~= _DimensionCrystalSplitLogic.PaidCurrencyKey)
+			or product.grantKind == "STARTER" then
+			-- STARTER is bought through StarterPackageDomainLogic, which also owns its once-per-account core flag.
+			return { ok = false, code = "SHOP_GRANT_INVALID", mutated = false }
+		end
+		local paidOnly = product.currencyKey == _DimensionCrystalSplitLogic.PaidCurrencyKey
 		local opKey = "shop-purchase:" .. operationId
 		local fingerprint = productId .. ":" .. tostring(orderQuantity)
 		local totalGrantQuantity = (product.quantity or 1) * orderQuantity
@@ -290,17 +321,39 @@ script CommerceEntitlementDomainLogic extends Logic
 		end
 		local totalPrice = product.price * orderQuantity
 		local balance = resourceData.wallet[product.currencyKey] or 0
-		
+		local crystalTotal = _DimensionCrystalSplitLogic:Total(resourceData)
+		local crystalPaid = resourceData.paidDimensionCrystal
+
 		-- One debit and one grant mutation make the whole batch a single atomic order.
-		resourceData.wallet[product.currencyKey] = balance - totalPrice
-		local granted = _CommerceShopPurchaseSupportLogic:SupportApplyShopPurchaseGrant(resourceData,
-			characterData, inventoryData, product, totalGrantQuantity, nowUtcMs, rosterMeta)
+		if paidOnly then
+			-- Paid-only price: only paid crystals can cover it (free crystals never buy the monthly pass).
+			local spent = _DimensionCrystalSplitLogic:SpendPaid(resourceData, totalPrice)
+			if not spent.ok then
+				return { ok = false, code = spent.code, mutated = false }
+			end
+		else
+			resourceData.wallet[product.currencyKey] = balance - totalPrice
+		end
+		local granted = nil
+		if product.grantKind == "MONTHLY" then
+			granted = self:ApplyMonthlyExtensionState(resourceData, product, nowUtcMs)
+		else
+			granted = _CommerceShopPurchaseSupportLogic:SupportApplyShopPurchaseGrant(resourceData,
+				characterData, inventoryData, product, totalGrantQuantity, nowUtcMs, rosterMeta)
+		end
 		if not granted.ok then
 			-- Undo the debit rather than charge for nothing. Validation already proved the grant is
 			-- routable, so reaching here means the payload is not in the shape the ledger needs.
-			resourceData.wallet[product.currencyKey] = balance
+			if paidOnly then
+				resourceData.wallet[_DimensionCrystalSplitLogic.WalletKey] = crystalTotal
+				resourceData.paidDimensionCrystal = crystalPaid
+			else
+				resourceData.wallet[product.currencyKey] = balance
+			end
 			return { ok = false, code = granted.code, mutated = false }
 		end
+		-- A crystal price spends free crystals first; the paid share only shrinks once they are gone.
+		_DimensionCrystalSplitLogic:Settle(resourceData)
 		local characterMutated = granted.characterMutated == true
 		-- Bind idempotency to the exact product and quantity. Reusing an action ID
 		-- with a different batch must never inherit the first successful response.
@@ -315,7 +368,10 @@ script CommerceEntitlementDomainLogic extends Logic
 			price = product.price, orderQuantity = orderQuantity, totalPrice = totalPrice,
 			quantity = totalGrantQuantity, totalGrantQuantity = totalGrantQuantity,
 			grantLabel = self:ShopGrantLabel(product, orderQuantity, totalGrantQuantity),
-			newBalance = resourceData.wallet[product.currencyKey], characterMutated = characterMutated,
+			grantKind = product.grantKind, expiresAtUtcMs = granted.expiresAtUtcMs,
+			newBalance = paidOnly and _DimensionCrystalSplitLogic:Paid(resourceData)
+				or resourceData.wallet[product.currencyKey],
+			crystal = _DimensionCrystalSplitLogic:BuildView(resourceData), characterMutated = characterMutated,
 			inventoryMutated = granted.inventoryMutated == true }
 	end
 
