@@ -10,7 +10,6 @@ class ManaStoneDrops(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.h.load_class('ManaStoneGradeUpDropPolicyLogic')
-        # Monster definitions come from DungeonContentRepositoryLoaderLogic: monsterKind, no role field.
         self.h.lua.execute('''
             testRoll = 9999
             _ResourceEconomyCatalogLogic = {GetSettlementNumber=function() return 10000 end}
@@ -34,22 +33,21 @@ class ManaStoneDrops(unittest.TestCase):
         self.h.lua.globals().testRoll = roll
         return dict(self.h.lua.eval(f'drops("{monster_id}", {reward_bp}, "{encounter}")').items())
 
-    def test_elite_uses_guaranteed_table(self):
-        # Every chance fails (roll 9999): elites still keep their guaranteed stones.
-        self.assertEqual(self.drops(1, 'elite', 9999), {'low_mana_stone': 1})
-        self.assertEqual(self.drops(2, 'elite', 9999), {'low_mana_stone': 3})
-        self.assertEqual(self.drops(3, 'elite', 9999), {'mid_mana_stone': 1})
-        self.assertEqual(self.drops(4, 'elite', 9999), {'mid_mana_stone': 3})
+    def test_elite_node_uses_guaranteed_table(self):
+        # Every chance fails (roll 9999): elite-node kills still keep their guaranteed stones.
+        self.assertEqual(self.drops(1, 'normal', 9999, encounter='ELITE'), {'low_mana_stone': 1})
+        self.assertEqual(self.drops(2, 'normal', 9999, encounter='ELITE'), {'low_mana_stone': 3})
+        self.assertEqual(self.drops(3, 'normal', 9999, encounter='ELITE'), {'mid_mana_stone': 1})
+        self.assertEqual(self.drops(4, 'elite', 9999, encounter='ELITE'), {'mid_mana_stone': 3})
         self.assertEqual(self.drops(1, 'normal', 9999), {})
 
-    def test_elite_node_makes_normal_kind_species_elite(self):
-        # Low..upper elite pools hold NORMAL-kind species (the same species is a normal elsewhere).
+    def test_elite_is_the_node_not_the_species(self):
+        # The same species is an elite on a low elite node and a normal monster on a mid normal node.
         self.assertEqual(self.drops(1, 'normal', 9999, encounter='ELITE'), {'low_mana_stone': 1})
-        self.assertEqual(self.drops(3, 'normal', 9999, encounter='ELITE'), {'mid_mana_stone': 1})
-        self.assertEqual(self.drops(1, 'normal', 9999, encounter='MONSTER'), {})
+        self.assertEqual(self.drops(2, 'elite', 9999, encounter='MONSTER'), {})
 
     def test_every_chance_passes_at_roll_zero(self):
-        self.assertEqual(self.drops(1, 'elite', 0), {'low_mana_stone': 2, 'mid_mana_stone': 1})
+        self.assertEqual(self.drops(1, 'normal', 0, encounter='ELITE'), {'low_mana_stone': 2, 'mid_mana_stone': 1})
         self.assertEqual(self.drops(1, 'normal', 0), {'low_mana_stone': 1, 'mid_mana_stone': 1})
         # A repeat battle halves the chances: 2500 x 0.5 = 1250 > roll 1249, 50 x 0.5 = 25 <= roll.
         self.assertEqual(self.drops(1, 'normal', 1249, 5000), {'low_mana_stone': 1})

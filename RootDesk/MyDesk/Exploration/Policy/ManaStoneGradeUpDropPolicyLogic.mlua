@@ -24,11 +24,9 @@ script ManaStoneGradeUpDropPolicyLogic extends Logic
 
 		local dungeon = _DungeonCatalogLogic:GetDungeon(run.dungeonId)
 		local dungeonGradeOrder = (dungeon ~= nil and dungeon.gradeOrder ~= nil) and dungeon.gradeOrder or 1
-		local monsterDef = _DungeonContentRepositoryLogic:GetMonsterDefinition(monsterId)
-		-- Elite = any monster of an elite-node battle (pool role ELITE may hold NORMAL-kind species) or an
-		-- ELITE-kind monster, matching DungeonCombatCatalogLogic's elite stat rule.
+		-- Elite is the node, not the species: a species met on an elite node of one dungeon is a normal
+		-- monster in another, so only the elite-node battle (encounterKind ELITE) uses the elite table.
 		local isElite = string.upper(encounterKind or "") == "ELITE"
-			or (monsterDef ~= nil and string.upper(monsterDef.monsterKind or "") == "ELITE")
 
 		local items = {}
 		local saltPrefix = "mana-drop:" .. tostring(battleKey or "") .. ":" .. tostring(sourceIndex or 1) .. ":" .. tostring(monsterId) .. ":"
