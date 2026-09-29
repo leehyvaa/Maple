@@ -9,7 +9,7 @@ script MonsterSkillCatalogLogic extends Logic
 		local allowed={STAT=true,CONTROL=true,ALL_HITS_CONTROL=true,MANA_STOP=true,MANA_DRAIN=true,MANA_GAIN=true,
 			COOLDOWN=true,HEAL_ALLIES=true,ALLY_STAT=true,ARM_ALLIES=true,ARM=true,MARK=true,STACK=true,MOVE=true,
 			PUSH=true,PULL=true,OBSTACLE=true,SMOKE=true,AREA=true,ISOLATE=true,PULSE=true,DOT=true,BOMB=true,
-			BREAK_SHIELD=true,STEAL_DEFENSE=true,EXECUTE=true,INTERRUPT=true,ERODE_DEFENSE=true,EXTEND_DEBUFF=true}
+			BREAK_SHIELD=true,STEAL_DEFENSE=true,EXECUTE=true,INTERRUPT=true,ERODE_DEFENSE=true,EXTEND_DEBUFF=true,DIRECT_DAMAGE=true}
 		local passives={HIT_SHIELD=true,START_SHIELD=true,CURSE=true,MELEE_DEFENSE=true,LAST_STAND=true,STORE=true,
 			EVADE=true,DOT_HEAL=true,DARK_HEAL=true,ALLY_MANA=true,FROST_STACK=true,HIT_SLOW=true,FIRST_PHYSICAL=true}
 		if type(rule.ops) ~= "table" or type(rule.coefficientBp) ~= "number" or type(rule.hits) ~= "number"
@@ -34,10 +34,10 @@ script MonsterSkillCatalogLogic extends Logic
 		local data = _DataService:GetTable("MonsterSkillData")
 		if data == nil or data:GetRowCount() < 1 then return false end
 		local validateMonsters = self:IsServer()
-		local expected, rules, order, visualOwners = {}, {}, {}, {}
+		local expected, covered, rules, order, visualOwners, bossSlots = {}, {}, {}, {}, {}, {}
 		if validateMonsters then
 			local monsters = _DataService:GetTable("MonsterFullData")
-			if monsters == nil or data:GetRowCount() ~= monsters:GetRowCount() then return false end
+			if monsters == nil or data:GetRowCount() < monsters:GetRowCount() then return false end
 			for row = 1, monsters:GetRowCount() do expected[monsters:GetCell(row,"monsterId")] = true end
 		end
 		local passives = {HEAVY_SHIELD=true,CURSE=true,START_GUARD=true,MELEE_GUARD=true,LOW_HEAL=true,
@@ -47,7 +47,20 @@ script MonsterSkillCatalogLogic extends Logic
 			local id, monster = data:GetCell(row,"skillId"), data:GetCell(row,"monsterId")
 			local kind, grade = data:GetCell(row,"kind"), data:GetCell(row,"grade")
 			local ok, p = pcall(function() return _HttpService:JSONDecode(data:GetCell(row,"parametersJson")) end)
-			if not ok or type(p) ~= "table" or monster == "" or (validateMonsters and not expected[monster]) or id ~= "skill_monster_"..monster or rules[id] ~= nil then return false end
+			if not ok or type(p) ~= "table" or monster == "" or (validateMonsters and not expected[monster]) or rules[id] ~= nil then return false end
+			local primaryId = "skill_monster_"..monster
+			if id == primaryId then
+				if p.bossSkillOrder ~= nil then return false end
+				covered[monster] = true
+			else
+				local slot = p.bossSkillOrder
+				if string.sub(monster,1,5) ~= "boss_" or string.sub(id,1,#primaryId+2) ~= primaryId.."__"
+					or #id <= #primaryId+2 or type(slot) ~= "number" or slot < 1 or slot > 5 or slot ~= math.floor(slot)
+					or (p.bossSkillFamily ~= "HIDDEN" and p.bossSkillFamily ~= "DIMENSIONAL") then return false end
+				bossSlots[monster] = bossSlots[monster] or {}
+				if bossSlots[monster][slot] then return false end
+				bossSlots[monster][slot] = true
+			end
 			local skillType = p.skillType or (kind == "PASSIVE" and "PASSIVE" or grade == "ULTIMATE" and "ULTIMATE" or "ACTIVE")
 			if skillType ~= "ACTIVE" and skillType ~= "PASSIVE" and skillType ~= "ULTIMATE" then return false end
 			if (skillType == "PASSIVE") ~= (kind == "PASSIVE") then return false end
@@ -101,9 +114,13 @@ script MonsterSkillCatalogLogic extends Logic
 				description=data:GetCell(row,"description"),synergy=data:GetCell(row,"synergy"),casterRuid=data:GetCell(row,"casterRuid"),
 				hitRuid=data:GetCell(row,"hitRuid"),iconRuid=data:GetCell(row,"iconRuid"),visualName=data:GetCell(row,"visualName"),visualStatus=data:GetCell(row,"visualStatus"),
 				dropSummary=data:GetCell(row,"dropSummary") or ""}
-			rules[id] = rule table.insert(order,id) expected[monster] = nil
+			rules[id] = rule table.insert(order,id)
 		end
-		if next(expected) ~= nil then return false end
+		for monster,_ in pairs(expected) do if not covered[monster] then return false end end
+		for monster,slots in pairs(bossSlots) do
+			if not covered[monster] then return false end
+			for slot=1,5 do if not slots[slot] then return false end end
+		end
 		self.Rules, self.Order = rules, order
 		log("DE-MONSTER-SKILL CATALOG_READY count="..tostring(#order))
 		return true
@@ -118,6 +135,25 @@ script MonsterSkillCatalogLogic extends Logic
 	method table GetIds()
 		if not self:EnsureLoaded() then return {} end
 		return _MasterDataValueLogic:CopyValue(self.Order)
+	end
+
+	method table GetMonsterIds(string monsterId)
+		-- Return the stable representative followed by the boss's five additional skills.
+		if not self:EnsureLoaded() then return {} end
+		local ids = {}
+		for _,id in ipairs(self.Order) do
+			if self.Rules[id].monsterId == monsterId then table.insert(ids,id) end
+		end
+		table.sort(ids,function(a,b)
+			return (self.Rules[a].parameters.bossSkillOrder or 0) < (self.Rules[b].parameters.bossSkillOrder or 0)
+		end)
+		return ids
+	end
+
+	method boolean BelongsToMonster(string skillId, string monsterId)
+		-- Validate ownership from the catalog, never from a forgeable string prefix alone.
+		local rule = self:Get(skillId)
+		return rule ~= nil and rule.monsterId == monsterId
 	end
 
 	method table GetPresentation(string id)

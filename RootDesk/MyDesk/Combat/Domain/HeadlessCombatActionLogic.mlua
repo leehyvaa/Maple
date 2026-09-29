@@ -114,7 +114,10 @@ script HeadlessCombatActionLogic extends Logic
 			if unit.statuses["MANA_SEAL"] ~= nil then
 				return unit.basicSkill
 			end
-			for _, skill in ipairs(unit.skills or {}) do
+			local skills = unit.skills or {}
+			for offset = 1, #skills do
+				local index = unit.bossSkillRotation and ((unit.bossSkillCursor or 0) + offset - 1) % #skills + 1 or offset
+				local skill = skills[index]
 				local manaSkill = skill.effect ~= nil and skill.effect.kind == "MONSTER_STRIKE"
 				if (not manaSkill or ((unit.maxMp or 0) > 0 and (unit.mp or 0) >= unit.maxMp))
 					and (unit.cooldownUntil[skill.id] or 0) <= ctx.tick and ctx.conditionMet(unit, skill) then
@@ -505,6 +508,12 @@ script HeadlessCombatActionLogic extends Logic
 				return
 			end
 			unit.mp = 0
+			if unit.bossSkillRotation then
+				-- Advance only when a cast is committed; approaching or an invalid target does not skip a skill.
+				for index,skill in ipairs(unit.skills or {}) do
+					if skill.id == actionSkill.id then unit.bossSkillCursor = index break end
+				end
+			end
 			unit.nextNaturalManaTick = ctx.tick + 1
 			ctx.pushCue({type="MP",tick=ctx.tick,unitId=unit.id,mp=0,maxMp=unit.maxMp})
 		end

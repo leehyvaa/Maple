@@ -214,6 +214,15 @@ script DungeonCombatCatalogLogic extends Logic
 			return {}
 		end
 		local skills = {}
+		local catalogIds = _MonsterSkillCatalogLogic:GetMonsterIds(definition.monsterId or "")
+		if #catalogIds > 1 then
+			-- Boss books and boss casts share the same definitions; preserve the representative too.
+			for _,id in ipairs(catalogIds) do
+				local skill = _CombatSkillCatalogLogic:GetHeadlessSkill(id)
+				if skill ~= nil then table.insert(skills,skill) end
+			end
+			return skills
+		end
 		for index = 1, #(definition.patterns or {}) do
 			table.insert(skills, self:BuildCanonicalMonsterSkill(definition, index - 1))
 		end

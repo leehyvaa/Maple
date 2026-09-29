@@ -94,21 +94,21 @@ class V2Effects(unittest.TestCase):
     def runlua(self, code):
         self.h.lua.execute(code)
 
-    def test_all_106_data_and_execution_branches(self):
+    def test_all_151_data_and_execution_branches(self):
         self.runlua('''
             local grades,types={},{}
-            local ids=_MonsterSkillCatalogLogic:GetIds();assert(#ids==106,#ids)
+            local ids=_MonsterSkillCatalogLogic:GetIds();assert(#ids==151,#ids)
             for _,id in ipairs(ids) do
                 fresh();local rule=_MonsterSkillCatalogLogic:Get(id)
                 grades[rule.grade]=(grades[rule.grade] or 0)+1
                 types[rule.skillType]=(types[rule.skillType] or 0)+1
                 if rule.kind=='ACTIVE' then
-                    a.mp=3;b.mp=3;cast(rule.monsterId)
+                    a.mp=3;b.mp=3;cast(string.sub(id,15))
                     for tick=2,71 do advance(tick) end
                 else fresh(rule.monsterId);hit(b,a,10000,1);hit(a,b,10000,2);advance(50) end
             end
-            assert(grades.COMMON==35 and grades.RARE==28 and grades.EPIC==22 and grades.LEGENDARY==13 and grades.ULTIMATE==8)
-            assert(types.PASSIVE==13 and types.ACTIVE==78 and types.ULTIMATE==15)
+            assert(grades.COMMON==50 and grades.RARE==38 and grades.EPIC==28 and grades.LEGENDARY==27 and grades.ULTIMATE==8)
+            assert(types.PASSIVE==13 and types.ACTIVE==123 and types.ULTIMATE==15)
             assert(#security_error_logs==0,table.concat(security_error_logs,' / '))
         ''')
 

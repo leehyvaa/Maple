@@ -130,8 +130,9 @@ function buildRows(base, plan) {
   const cooldownA={COMMON:8,RARE:10,EPIC:12,LEGENDARY:16,ULTIMATE:20};
   const cooldownU={COMMON:16,RARE:20,EPIC:24,LEGENDARY:28,ULTIMATE:36};
   const entries=new Map(plan.entries.map(e=>[e.monsterId,e]));
-  if(base.length!==106 || entries.size!==106 || Object.keys(rules).length!==106) throw Error('Expected exactly 106 skills');
-  return base.map(row=>{
+  const primary = base.filter(row=>row.skillId==='skill_monster_'+row.monsterId);
+  if(primary.length!==106 || entries.size!==106 || Object.keys(rules).length!==106) throw Error('Expected exactly 106 representative skills');
+  const representatives = primary.map(row=>{
     const e=entries.get(row.monsterId), v2=structuredClone(rules[row.monsterId]);
     if(!e || !v2) throw Error('Missing v2 '+row.monsterId);
     const grade=grades[e.proposedGrade], skillType={P:'PASSIVE',A:'ACTIVE',U:'ULTIMATE'}[e.type];
@@ -145,5 +146,8 @@ function buildRows(base, plan) {
         primaryOnly:false,passive:e.type==='P'?'V2':'',durationSec:0,valueBp:0,intervalSec:1,
         healBp:0,shieldBp:0,thresholdBp:0,skillType,v2}};
   });
+  const additions = require('../../../../master/boss_skills.json');
+  if(additions.length!==45) throw Error('Expected 45 additional boss skills');
+  return representatives.concat(structuredClone(additions));
 }
 module.exports={rules,buildRows};

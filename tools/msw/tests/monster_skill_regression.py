@@ -23,7 +23,7 @@ class MonsterSkills(unittest.TestCase):
                     self.rows[name] = list(csv.DictReader(stream))
                 if name == 'MonsterSkillData':
                     frozen = json.loads((Path(__file__).parent / 'fixtures/monster_skill_v1_effects.json').read_text(encoding='utf-8'))
-                    self.rows[name] = [{**r, **frozen[r['skillId']]} for r in self.rows[name]]
+                    self.rows[name] = [{**r, **frozen.get(r['skillId'], {})} for r in self.rows[name]]
             rows = self.rows[name]
             return h.lua.table_from({'GetRowCount': lambda _:len(rows), 'GetCell':lambda _,i,k:rows[i-1].get(k,'')})
         h.lua.globals()._DataService = h.lua.table_from({'GetTable':table})
@@ -101,7 +101,7 @@ class MonsterSkills(unittest.TestCase):
         data_service.GetTable = public_table
         self.runlua('''
             _MonsterSkillCatalogLogic.IsServer=function() return false end
-            assert(#_MonsterSkillCatalogLogic:GetIds()==106)
+            assert(#_MonsterSkillCatalogLogic:GetIds()==151)
             local ui=_SkillShowcaseUILogic
             labels={};ui.Label=function(self,k,v) labels[k]=v end
             ui.Filtered={};ui.Selected=1;ui.ShowDropInfo=false
@@ -127,14 +127,14 @@ class MonsterSkills(unittest.TestCase):
             ui.ResetSession=function() end;ui.Filter=function() end
             ui.InitializeBoardVisuals=function() end; ui.ResetPlacement=function() end -- Board input is covered by skill_showcase_board_regression.py.
             ui.Query='old';ui:Open()
-            assert(#ui.Entries==106 and #sourceRows==0)
+            assert(#ui.Entries==151 and #sourceRows==0)
             assert(ui.FamilyIndex==2 and ui.Tier==0 and ui.Query=='' and mock.TextGUIRendererInputComponent.Text=='')
-            ui:Open();assert(#ui.Entries==106 and #sourceRows==0,'reopen duplicated cached source rows')
+            ui:Open();assert(#ui.Entries==151 and #sourceRows==0,'reopen duplicated cached source rows')
         ''')
 
     def test_all_106_have_executable_effects_and_visuals(self):
         self.runlua('''
-            local ids=_MonsterSkillCatalogLogic:GetIds();assert(#ids==106)
+            local ids=_MonsterSkillCatalogLogic:GetIds();assert(#ids==151)
             local active,passive=0,0
             for _,id in ipairs(ids) do
                 setup()
@@ -142,7 +142,9 @@ class MonsterSkills(unittest.TestCase):
                 local visual=_MonsterSkillCatalogLogic:GetPresentation(id)
                 assert(visual.casterRuid~='' or visual.hitRuid~='',id)
                 assert(_MonsterSkillCatalogLogic:Describe(id)~='',id)
-                if rule.kind=='ACTIVE' then
+                if rule.parameters.bossSkillOrder then
+                    -- The new V2 effects are exercised by boss_skill_expansion_regression.
+                elseif rule.kind=='ACTIVE' then
                     active=active+1;cast(rule.monsterId)
                     assert(#cues>0,id..' produced no effect')
                 else
@@ -265,7 +267,7 @@ class MonsterSkills(unittest.TestCase):
                 table.insert(ui.Entries,{monster=true,sourceSkillId=id,sourceSkillKey=id,displayName=r.name,
                     monsterName=r.monsterName,jobLine='1차',family='몬스터 스킬',skillKind=r.kind,grade=r.grade,animationCount=2})
             end
-            ui:Filter();assert(#ui.Filtered==106)
+            ui:Filter();assert(#ui.Filtered==151)
             ui.Tier=2;ui:Filter();assert(#ui.Filtered==13)
             ui.Tier=0;ui.Query='주황버섯';ui:Filter();assert(#ui.Filtered==1)
         ''')
@@ -277,15 +279,15 @@ class MonsterSkills(unittest.TestCase):
         self.runlua('''
             _SkillSourceCatalogLogic={EnsureFirstJobUniqueSkills=function() return true end,
                 GetFirstJobUnique=function() return nil end, GetFirstJobUniqueIds=function() return {} end}
-            assert(_SkillDefinitionCatalogLogic:EnsureLoaded(),'combined catalog must load atomically')
-            assert(#_SkillDefinitionCatalogLogic:GetSlotSkillIds()==106)
+            assert(_SkillDefinitionCatalogLogic:EnsureLoaded(),'combined catalog must load atomically: '..table.concat(security_error_logs,' / '))
+            assert(#_SkillDefinitionCatalogLogic:GetSlotSkillIds()==151)
             local count=0
             for _,grade in ipairs({'COMMON','RARE','EPIC','LEGENDARY','ULTIMATE'}) do
                 local pool=_SkillDefinitionCatalogLogic:GetSkillIdsByGrade(grade)
                 count=count+#pool
                 for _,id in ipairs(pool) do assert(_MonsterSkillCatalogLogic:Get(id)~=nil) end
             end
-            assert(count==106,'each monster skill must belong to exactly one grade pool')
+            assert(count==151,'each monster skill must belong to exactly one grade pool')
             assert(_CombatSkillCatalogLogic:ValidateAllEffects())
             assert(_CombatSkillCatalogLogic:GetHeadlessSkill('MONSTER_mon_orange_mushroom').id=='skill_monster_mon_orange_mushroom')
         ''')
@@ -326,9 +328,12 @@ class MonsterSkills(unittest.TestCase):
         rates = {'NORMAL':[400,600,900,1200], 'ELITE':[1800,2500,3500,5000], 'BOSS':[3500,5000,6500,8000]}
         monsters = {r['monsterId']:r for r in self.rows['MonsterFullData']}
         books = [r for r in self.rows['MonsterDropData'] if r['itemKind']=='SKILL_STONE']
-        self.assertEqual(len(books), 121)
-        self.assertEqual(len({r['itemTemplateId'] for r in books}), 106)
+        self.assertEqual(len(books), 166)
+        self.assertEqual(len({r['itemTemplateId'] for r in books}), 151)
         for row in books:
+            if row['entryId'].startswith('boss_skill_'):
+                self.assertEqual(int(row['chanceBp']),200)
+                continue
             self.assertEqual(row['itemTemplateId'], 'skill_stone.skill_monster_'+row['monsterId'])
             if row['dropContext']=='BASE':
                 monster = monsters[row['monsterId']]
@@ -380,8 +385,37 @@ class MonsterSkills(unittest.TestCase):
             assert(#party.monsterDropSources==2,'duplicate battle source')
             testRoll=0;local items={}
             _ManualProgressionCargoSupportLogic:AppendAuthoredMonsterDrops(items,run,party,10000,10000)
-            assert(#items==2)
+            assert(#items==7)
             for _,item in ipairs(items) do assert(item.kind=='SKILL_STONE','currency paid twice') end
+        ''')
+
+    def test_added_boss_books_roll_at_boundary_and_respect_grade(self):
+        self.load_drop_catalog()
+        self.runlua('''
+            local count=0
+            for id,groups in pairs(dropState.MonsterDropEntries) do
+                for _,context in ipairs({'HIDDEN','DIMENSIONAL'}) do
+                    for _,entry in ipairs(groups[context]) do
+                        if string.find(entry.entryId,'boss_skill_',1,true)==1 then
+                            count=count+1
+                            local source={monsterId=id,dropContext=context,battleKey='new-book',rewardBp=10000,
+                                encounterKind=context=='DIMENSIONAL' and 'DIMENSIONAL_BOSS' or 'HIDDEN_BOSS',skillBooksOnly=true}
+                            local party={bossContributionBp=10000,monsterDropSources={source}}
+                            local function foundAt(grade,roll)
+                                _DungeonCatalogLogic.GetDungeon=function() return {gradeOrder=grade} end
+                                testRoll=roll;local items={}
+                                _ManualProgressionCargoSupportLogic:AppendAuthoredMonsterDrops(items,{},party,10000,10000)
+                                for _,item in ipairs(items) do if item.templateId==entry.itemTemplateId then return true end end
+                                return false
+                            end
+                            assert(foundAt(entry.minGradeOrder,entry.chanceBp-1),entry.itemTemplateId)
+                            assert(not foundAt(entry.minGradeOrder,entry.chanceBp),'inclusive chance')
+                            if entry.minGradeOrder>1 then assert(not foundAt(entry.minGradeOrder-1,0),'grade gate') end
+                        end
+                    end
+                end
+            end
+            assert(count==45)
         ''')
 
     def test_hidden_grade_gates_contribution_and_repeat_rules(self):
@@ -397,8 +431,8 @@ class MonsterSkills(unittest.TestCase):
                 _DungeonCatalogLogic.GetDungeon=function() return {gradeOrder=grade} end
                 testRoll=0;local items={}
                 _ManualProgressionCargoSupportLogic:AppendAuthoredMonsterDrops(items,{},party,10000,10000)
-                assert(#items==(grade<3 and 1 or grade==3 and 2 or 3))
-                for _,item in ipairs(items) do assert(item.skillId=='skill_monster_boss_mix_golem') end
+                assert(#items==(grade<3 and 1 or grade==3 and 2 or 3)+(grade==1 and 3 or 5))
+                for _,item in ipairs(items) do assert(_MonsterSkillCatalogLogic:BelongsToMonster(item.skillId,'boss_mix_golem')) end
             end
             local items={};party.bossContributionBp=0
             _ManualProgressionCargoSupportLogic:AppendAuthoredMonsterDrops(items,{},party,10000,10000)

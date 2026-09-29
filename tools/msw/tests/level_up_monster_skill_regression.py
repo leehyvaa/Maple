@@ -60,7 +60,7 @@ class LevelUpMonsterSkills(unittest.TestCase):
             drops = {r['itemTemplateId'] for r in csv.DictReader(stream) if r['itemKind']=='SKILL_STONE'}
         rows = self.rows['MonsterSkillData']
         self.assertEqual(Counter(r['grade'] for r in rows),
-                         {'COMMON':35,'RARE':28,'EPIC':22,'LEGENDARY':13,'ULTIMATE':8})
+                         {'COMMON':50,'RARE':38,'EPIC':28,'LEGENDARY':27,'ULTIMATE':8})
         for row in rows:
             self.assertIn('skill_stone.'+row['skillId'], drops)
         self.runlua('''
@@ -76,7 +76,7 @@ class LevelUpMonsterSkills(unittest.TestCase):
             local ch=character(4)
             local pool=_SkillDefinitionCatalogLogic:GetSkillIdsByGrade('LEGENDARY')
             local ids=_SkillSelectionPolicyLogic:BuildLevelUpCandidates(ch,'LEGENDARY',{},42,99)
-            assert(#ids==11)
+            assert(#ids==25)
             local seen={}
             for _,id in ipairs(ids) do
                 assert(not seen[id]);seen[id]=true
@@ -122,7 +122,7 @@ class LevelUpMonsterSkills(unittest.TestCase):
             for _,id in ipairs(_SkillDefinitionCatalogLogic:GetSkillIdsByGrade('LEGENDARY')) do
                 if _SkillLoadoutPolicyLogic:PlacementGrade(_MonsterSkillCatalogLogic:Get(id))=='ULTIMATE' then
                     assert(counts[id]==nil,'ultimate leaked into level-up candidates')
-                else assert(math.abs((counts[id] or 0)-n/11)<70,id) end
+                else assert(math.abs((counts[id] or 0)-n/25)<70,id) end
             end
         ''')
 

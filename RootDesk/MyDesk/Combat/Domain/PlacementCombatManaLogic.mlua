@@ -83,8 +83,10 @@ script PlacementCombatManaLogic extends Logic
 	method void InitializeNaturalRecovery(table unit)
 		-- Equipped mana skills share the existing MP pool even when the unique slot is passive.
 		unit.monsterManaSkills = false
+		unit.bossSkillRotation, unit.bossSkillCursor = false, 0
 		for _, skill in ipairs(unit.skills or {}) do
 			if skill.effect ~= nil and skill.effect.kind == "MONSTER_STRIKE" then unit.monsterManaSkills = true end
+			if unit.boss and ((skill.effect or {}).parameters or {}).bossSkillOrder ~= nil then unit.bossSkillRotation = true end
 		end
 		if unit.monsterManaSkills then unit.maxMp = self.MaxMp end
 		unit.naturalManaLastTick = 0

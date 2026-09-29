@@ -7,7 +7,16 @@ const root = path.resolve(__dirname, '../../..');
 const data = JSON.parse(fs.readFileSync(path.join(root, 'master/monster_skills.json'), 'utf8'));
 const headers = ['skillId','monsterId','displayName','monsterName','kind','grade','cooldownSec','selector','parametersJson','description','synergy','casterRuid','hitRuid','iconRuid','visualName','visualStatus','dropSummary'];
 const rows = data.map(x => ({...x, parametersJson:JSON.stringify(x.parameters)}));
-if (rows.length !== 106 || new Set(rows.map(x=>x.monsterId)).size !==106) throw Error('Expected 106 unique monsters');
+if (rows.length !== 151 || new Set(rows.map(x=>x.skillId)).size !==151
+    || new Set(rows.map(x=>x.monsterId)).size !==106) throw Error('Expected 151 skills for 106 monsters');
+const bossGroups = new Map();
+for (const row of data.filter(x=>x.parameters.bossSkillOrder)) {
+  const slots = bossGroups.get(row.monsterId) || new Set();
+  if (slots.has(row.parameters.bossSkillOrder)) throw Error('Duplicate boss slot: '+row.skillId);
+  slots.add(row.parameters.bossSkillOrder); bossGroups.set(row.monsterId,slots);
+}
+if (bossGroups.size !== 9 || [...bossGroups.values()].some(slots=>[1,2,3,4,5].some(i=>!slots.has(i))))
+  throw Error('Expected nine bosses with five new skills each');
 // One skill owns its whole visual identity, including cross-role reuse.
 const visualOwners = new Map();
 for (const row of rows) {
@@ -51,10 +60,10 @@ const dropsPath = path.join(dir, 'MonsterDropData.csv');
 const drops = readCsv(dropsPath);
 const nextDrops = syncMonsterSkillDrops(readCsv(path.join(dir, 'MonsterFullData.csv')).rows, data, drops.rows);
 for (const row of rows) {
-  const books = nextDrops.filter(d => d.monsterId === row.monsterId && d.itemKind === 'SKILL_STONE')
+  const books = nextDrops.filter(d => d.monsterId === row.monsterId && d.itemTemplateId === 'skill_stone.'+row.skillId && d.itemKind === 'SKILL_STONE')
     .sort((a,b) => (a.dropContext === 'BASE' ? 0 : Number(a.minGradeOrder)) - (b.dropContext === 'BASE' ? 0 : Number(b.minGradeOrder)));
   row.dropSummary = books.map(d => {
-    const context = d.dropContext === 'BASE' ? '기본' : d.entryId === 'awakened_skill_stone' ? '히든 추가' : '히든';
+    const context = d.dropContext === 'BASE' ? '기본' : d.dropContext === 'DIMENSIONAL' ? '차원' : d.entryId === 'awakened_skill_stone' ? '히든 추가' : '히든';
     const gate = Number(d.minGradeOrder) > 1 ? ` · ${['','하급','중급','상급','최상급'][Number(d.minGradeOrder)]} 이상` : '';
     const quantity = d.minQuantity === d.maxQuantity ? d.minQuantity : `${d.minQuantity}~${d.maxQuantity}`;
     return `${context} ${Number(d.chanceBp)/100}% · ${quantity}권${gate}`;
@@ -64,7 +73,8 @@ const output = serializeCsv(headers, rows);
 const manifestPath = path.join(dir, 'DataSetManifestData.csv');
 const manifest = readCsv(manifestPath);
 const nextManifest = manifest.rows.map(row => row.dataSetName === 'MonsterDropData'
-  ? {...row, minRows: String(nextDrops.length)} : row);
+  ? {...row, minRows: String(nextDrops.length)} : row.dataSetName === 'MonsterSkillData'
+  ? {...row,minRows:String(rows.length)} : row);
 const outputs = [
   [target, output],
   [dropsPath, serializeCsv(drops.headers, nextDrops, existingTextFormat(dropsPath))],

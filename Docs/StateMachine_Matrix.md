@@ -110,7 +110,7 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 
 | 현재 상태 | 입력 | 처리 | 다음 상태 |
 |---|---|---|---|
-| PRODUCT_HOME | 스킬 시연 (`OPEN_SKILL_SHOWCASE`) | Maker Play 검사, 4×3 육각형 판의 시전자·표적 배치 준비, 기본 몬스터 스킬 106종 필터 | SKILL_SHOWCASE |
+| PRODUCT_HOME | 스킬 시연 (`OPEN_SKILL_SHOWCASE`) | Maker Play 검사, 4×3 육각형 판의 시전자·표적 배치 준비, 기본 몬스터 스킬 151종 필터 | SKILL_SHOWCASE |
 | SKILL_SHOWCASE | 필터·검색·스킬 선택 | 이전 재생 정리, 로컬 원본 카탈로그 조회 및 사용 대기 | SKILL_SHOWCASE |
 | SKILL_SHOWCASE | 시전자·표적 배치 또는 배치 초기화 | 반복·재생 정리, 진영별 배치 칸 갱신 | SKILL_SHOWCASE |
 | SKILL_SHOWCASE | 스킬 사용·클립 선택 | 현재 배치에서 공용 모션·이펙트 재생 | SKILL_SHOWCASE |
@@ -623,9 +623,9 @@ Discord 채널 분리: `config.webhook`은 문의 알림용, `config.exportWebho
 
 문의하기(`SUPPORT`)는 임무 패널과 같은 M 팝업으로 홈을 유지하고, 닫을 때 홈을 다시 페이드인하지 않는다. 운영탭(`OPERATIONS_ADMIN`)은 창고와 같은 L 화면·전체 배경·상단 제목·좌상단 뒤로가기를 사용하며 바깥 클릭으로 닫지 않는다. 서버 권한 조회와 레이아웃 준비가 끝난 뒤 운영 화면 페이드를 시작한다. 두 화면의 종료 중 루트 표시 상태는 공통 전환기가 소유한다.
 
-2026-09-18 드롭 연결: `MonsterDropData` 720행 중 대표 스킬북 121행(BASE 106/HIDDEN 15), 몬스터별 책 1종·총 106종. BASE는 부록 12의 종류·출처 등급별 확률(일반 4/6/9/12%, 엘리트 18/25/35/50%, 보스 35/50/65/80%)로 1권을 판정한다. 침공 17종도 같은 기준을 적용하고 기존 파편·결정은 별도 경로에서 중복 없이 지급한다. HIDDEN 확률·등급 제한은 유지하며 같은 책으로 통일했다. 드롭·인벤토리 지급·소모·장착은 로컬 검증했고 Maker 검증 및 몬스터 공유 실행·연계 통합은 남아 있다. 내부 `SKILL_STONE`/`skill_stone.*` 저장 키는 호환 유지한다. 상세: `Docs/plan/Monster_Skill_Implementation.md`.
+2026-09-29 현재 소스의 드롭 확장(정정 기획 미반영): `MonsterDropData` 765행 중 스킬북 166행(BASE 106/HIDDEN 40/DIMENSIONAL 20), 총 151종이다. 기존 대표 책 106종·121행은 보존하고 보스별 신규 책 45행을 기본 2%·1권으로 추가했다. 현재 초안은 히든 COMMON을 하급 이상, RARE를 중급 이상으로 제한한다. 수정 목표인 히든 RARE/EPIC에 대한 소유권·등급 제한은 후속 구현에서 별도로 정합성을 맞춘다. 차원의 현행 제한은 출처 던전 등급 이상이다. 최종 확률은 기존 기여도·히든 배율·보존 규칙을 따른다. 차원 승리 정산은 BASE와 DIMENSIONAL을 함께 처리한다. 상세·검증 한계: `Docs/plan/Boss_Skill_Expansion_20260929.md`.
 
-스킬 시연의 몬스터 보기: `OPEN_SKILL_SHOWCASE` 진입 시 전체 106종·빈 검색어·효과 설명으로 시작한다. `획득 정보` ↔ `효과 설명`은 `ShowDropInfo`만 전환하며 선택·재생 상태는 유지한다. 액티브/패시브/궁극 필터와 계열 변경은 효과 설명으로 돌아온다.
+스킬 시연의 몬스터 보기: `OPEN_SKILL_SHOWCASE` 진입 시 전체 151종·빈 검색어·효과 설명으로 시작한다. `획득 정보` ↔ `효과 설명`은 `ShowDropInfo`만 전환하며 선택·재생 상태는 유지한다. 액티브/패시브/궁극 필터와 계열 변경은 효과 설명으로 돌아온다.
 
 ### 레벨업 스킬 선택 호환 경계 (2026-09-21)
 
@@ -634,3 +634,5 @@ Discord 채널 분리: `config.webhook`은 문의 알림용, `config.exportWebho
 ### 고유스킬 선택 및 은퇴 전승 (2026-09-21)
 
 정비 화면의 고유 슬롯 선택은 해금 상태를 변경하지 않는다. 서버는 `CHARACTER_RUN_LOCKED`, `CHARACTER_JOB_LOCKED`, `CHARACTER_RETIRED`, `UNIQUE_SKILL_INVALID`, `UNIQUE_SKILL_LOCKED`, `VERSION_CONFLICT`를 검증한 뒤 장착 단계와 버전을 갱신한다. 승급 완료는 다음 단계만 해금한다. 은퇴 화면은 해금한 고유 목록과 장착 일반 목록에서 1~4등급 하나를 선택하고 등급을 유지한다. 5등급은 `LEGACY_TOP_GRADE_FORBIDDEN`, 미소유 단계는 `LEGACY_SKILL_NOT_OWNED`로 거부한다. 전승 액티브/혼합은 공유 MP 3에서 발동 가능 항목을 순환하며 실패한 조건 검사로 MP나 순서를 소비하지 않는다.
+
+보스 수정 기획(2026-09-29, 구현 미반영): 일반 보스를 보존하고 히든 5종은 전용 monsterId로 분리한다. 히든은 중급·상급(RARE/EPIC) 스킬 5개씩, 차원 4종은 상급·최상급(EPIC/LEGENDARY) 스킬 5개씩으로 신규 45종·전체 151종을 유지한다. 현재 master/CSV의 일반·히든 ID 공유와 대표+신규 5개 구성은 이전 초안이며 수정 대상이다. 최신 배정·효과·스킬북 이전·RUID 후보·미완료 검증은 `Docs/plan/Boss_Skill_Expansion_20260929.md`와 `Docs/plan/Boss_Skill_Theme_RUID_20260929.json`을 따른다.

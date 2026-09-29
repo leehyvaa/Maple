@@ -109,7 +109,7 @@ class Retirement(unittest.TestCase):
             result = self.h.lua.eval('function(g) return c:GetSkillIdsByGrade(g) end')(grade)
             self.assertGreater(len(result), 0)
             self.assertTrue(all(v.startswith('skill_monster_') for v in result.values()))
-        self.assertEqual(len(self.h.lua.eval('c:GetSlotSkillIds()')),106)
+        self.assertEqual(len(self.h.lua.eval('c:GetSlotSkillIds()')),151)
 
     def test_inherited_unique_slot_and_metadata_are_preserved(self):
         self.h.lua.execute('''

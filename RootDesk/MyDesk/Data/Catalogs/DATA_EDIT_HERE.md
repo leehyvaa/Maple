@@ -12,7 +12,7 @@
 
 `minor_remedy`·`major_remedy`는 신규 지급·판매·창고 표시·사용을 폐지했다. `ShopProductData`, `EntitlementProductData`, `GrowthItemCatalogData` 행은 비활성이고 퀘스트 보상에서도 제거했다. `ResourceLedgerData`의 두 ID는 구 저장 지갑·미수령 보상 호환용 `LEGACY` 항목으로만 유지하며 초기 지급·Maker 최소 지급·치료 효과는 없다. 기존 수량을 임의로 삭제하거나 ID를 재사용하지 않는다. 치료는 경상 귀환 회복 및 중상 치료소(무료 시간 치료 / 메소 즉시완료)를 사용한다.
 
-몬스터 스킬 v2의 배정·Lv1 문구는 `master/monster_skill_balance_v2.json`, 실행 수치는 `tools/msw/builders/lib/monster_skill_v2_rules.cjs`가 소유한다. `node tools/msw/builders/apply_monster_skill_v2.cjs`로 런타임 정본 `master/monster_skills.json`을 갱신한 후 `node tools/msw/builders/generate_monster_skills.cjs`로 `MonsterSkillData.csv`와 `MonsterDropData.csv`의 스킬북 드롭 행을 생성하고 `--check`로 일치를 확인한다. `parameters`와 Lv1 설명을 함께 수정한다. 연출 변경은 `Docs/plan/Monster_Skill_Active_RUID_Mapping.json`의 원본 animationclip 메타데이터도 갱신해야 하며, 생성기는 정지 이미지·RUID 중복·동일 프레임 집합과 매핑 불일치를 거부한다. `MonsterSkillCatalogLogic`이 서버 정의에 병합하고 일반 슬롯·등급별 보상 후보는 이 106종만 사용한다. `SkillCatalogData`는 구형 저장 ID 호환 정의로 유지한다.
+몬스터 스킬 v2의 배정·Lv1 문구는 `master/monster_skill_balance_v2.json`, 실행 수치는 `tools/msw/builders/lib/monster_skill_v2_rules.cjs`가 소유한다. `node tools/msw/builders/apply_monster_skill_v2.cjs`로 런타임 정본 `master/monster_skills.json`을 갱신한 후 `node tools/msw/builders/generate_monster_skills.cjs`로 `MonsterSkillData.csv`와 `MonsterDropData.csv`의 스킬북 드롭 행을 생성하고 `--check`로 일치를 확인한다. `parameters`와 Lv1 설명을 함께 수정한다. 연출 변경은 `Docs/plan/Monster_Skill_Active_RUID_Mapping.json`의 원본 animationclip 메타데이터도 갱신해야 하며, 생성기는 정지 이미지·RUID 중복·동일 프레임 집합과 매핑 불일치를 거부한다. `MonsterSkillCatalogLogic`이 서버 정의에 병합하고 일반 슬롯·등급별 보상 후보는 이 151종만 사용한다. `SkillCatalogData`는 구형 저장 ID 호환 정의로 유지한다.
 
 고유스킬은 `UniqueSkillEvolutionData.csv`의 10종 × Lv1~5 = 50행을 유지한다(0~4승급). 몬스터 스킬의 현재 1~5등급 수는 35·28·22·13·8종이다. `parameters.skillType`은 희귀도와 독립적인 PASSIVE/ACTIVE/ULTIMATE이며 궁극 유형 15종은 등급과 관계없이 궁극 슬롯 조건과 레벨업·전승 제외를 유지한다. `sourceGradeOrder`는 스킬 희귀도가 아니라 기존 몬스터 드롭 확률 산정에만 유지한다. 레벨업 등급 확률은 `SkillGradeRollData.csv` 10행이 소유한다. 본인 등급 80% / +1등급 15% / +2등급 5%이고, 4등급 초과 확률은 4등급에 합산한다. 레벨업 후보는 같은 등급의 비궁극 몬스터 스킬을 동일 확률로 뽑으며 5등급 행은 로더에서도 금지한다. 교관 전수는 1~4등급 비궁극 몬스터 스킬과 고유스킬을 허용하는 예외다. 고유 전승은 일반 슬롯에서도 ID·전수 레벨·출처를 보존하며 몬스터 스킬로 바꾸지 않는다. 구 저장의 일반 선택 대기 후보만 1~4등급 몬스터 스킬로 정규화한다.
 
@@ -355,7 +355,7 @@ WorldShop CHARGE 상품은 판매를 종료할 때 ShopProductData.csv의 enable
 - `SkillSourceData.csv`: 전사·도적·궁수·마법사·해적 12개 직업 분기, 스킬트리 357행. 원본 이름·ID·최대 레벨·레벨별 수치를 보존한다. 숫자 ID가 없는 원본 5행은 빈 ID와 안정적인 로컬 키를 사용한다.
 - `SkillSourceVisualData.csv`: 스킬별 리소스 패키지·아이콘 RUID·이름/ID 일치 상태·애니메이션 확보 상태 357행.
 - `SkillSourceAnimationData.csv`: 찾은 패키지의 모든 animationclip 역할/변형 694행, 고유 RUID 501개.
-- `SkillSourceCatalogLogic`과 원본 3개 CSV는 과거 저장·리플레이 해석용 내부 호환 자료다. 현행 시연·선택·필수 시작 로드에서 제외한다. 시연과 보유 스킬의 정본은 `UniqueSkillEvolutionData` 10계통/50단계와 `MonsterSkillData` 106종이다.
+- `SkillSourceCatalogLogic`과 원본 3개 CSV는 과거 저장·리플레이 해석용 내부 호환 자료다. 현행 시연·선택·필수 시작 로드에서 제외한다. 시연과 보유 스킬의 정본은 `UniqueSkillEvolutionData` 10계통/50단계와 `MonsterSkillData` 151종이다.
 - 기존 `unique_first_job_*` 및 이전 고유 스킬은 캐릭터 로드 시 10계열로 전환한다. 구형 일반 슬롯은 몬스터 스킬로 전환하며 레벨·숙련도·빈 슬롯을 유지한다. 기존 정의는 저장 해석용이며 신규 선택 목록에 포함하지 않는다. 전환 구현: `CharacterDomainLogic:BackfillCharacterSkills`, `SkillDefinitionCatalogLogic:ResolveRetiredSlotSkill`.
 - 상세 결과와 재검토 대상: `Archive/Operations/20260911/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.
 
@@ -379,7 +379,7 @@ WorldShop CHARGE 상품은 판매를 종료할 때 ShopProductData.csv의 enable
 
 Maker 테스트에서는 운영자 콘솔의 `invasion`(별칭 `invasionnext`, `invasion.next`)을 실행하면 다음 수동·자동 탐험 1회의 첫 진행 틱에 차원 침략이 확정 발생한다. 반복 입력은 1회 예약을 유지하며 진행 중인 탐험에는 적용하지 않는다. 출발 실패·중복 요청은 예약을 소모하지 않고, 다음 출발 성공 시 소모한 뒤 이후 탐험은 기본 확률로 돌아간다.
 
-- 현재 생성 결과는 `MonsterFullData`·`MonsterVisualData` 각각 106행, `MonsterDropData` 703행입니다. `ExplorationNumericRuleData` 315행, `CombatRuntimeRuleData` 93행, `AutoExplorationScoreRuleData` 159행이며 `DataSetManifestData`와 함께 검사합니다.
+- 현재 생성 결과는 `MonsterFullData`·`MonsterVisualData` 각각 106행, `MonsterDropData` 765행입니다. `ExplorationNumericRuleData` 315행, `CombatRuntimeRuleData` 93행, `AutoExplorationScoreRuleData` 159행이며 `DataSetManifestData`와 함께 검사합니다.
 
 - 몬스터 원본: `master/monsters.json`의 invader_g1~g4_scout/raider/elite 각 등급 3종. 생성된 `MonsterFullData.csv`를 런타임이 읽습니다. 원본 HP·공격력에 INVASION_MONSTER_STAT_BP=15000을 한 번 적용합니다.
 - `MonsterDropData.csv`: 침략 일반·엘리트는 BASE의 dimension_crystal_fragment MATERIAL 500bp, minQuantity=maxQuantity=등급별 3/5/10/15. boss_dimensional_*는 BASE dimension_crystal CURRENCY 10000bp·1개입니다. 이 전용 행들은 기존 스킬석·숙련의 돌 드롭 커버리지 예외이며 다른 드롭을 섞지 않습니다.
@@ -459,10 +459,12 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 `CommandDefinitionData.csv`에 accounts/opscase/opsbulk/opsrestrict/opsrole을 추가했다. handlerId·권한·게시 허용·인자 수는 서버 명령 계약이다. 현재 manifest EXACT 행 수는 22다. helpKey는 `LocaleOperationsData.csv`와 `ContentLocaleKeys.csv`에 함께 등록한다. `tools/msw/liveops/update_catalogs.py`는 이번 5개 명령의 도움말과 행 수를 동기화한다. 보상 작업에 사용 중인 우편 템플릿은 대상 배달 완료 전에 변경하지 않는다.
 
-2026-09-18 드롭 연결: `MonsterDropData` 720행 중 대표 스킬북 121행(BASE 106/HIDDEN 15), 몬스터별 책 1종·총 106종. BASE는 부록 12의 종류·출처 등급별 확률(일반 4/6/9/12%, 엘리트 18/25/35/50%, 보스 35/50/65/80%)로 1권을 판정한다. 침공 17종도 같은 기준을 적용하고 기존 파편·결정은 별도 경로에서 중복 없이 지급한다. HIDDEN 확률·등급 제한은 유지하며 같은 책으로 통일했다. 드롭·인벤토리 지급·소모·장착은 로컬 검증했고 Maker 검증 및 몬스터 공유 실행·연계 통합은 남아 있다. 내부 `SKILL_STONE`/`skill_stone.*` 저장 키는 호환 유지한다. 상세: `Docs/plan/Monster_Skill_Implementation.md`.
+2026-09-29 현재 소스의 드롭 확장(정정 기획 미반영): `MonsterDropData` 765행 중 스킬북 166행(BASE 106/HIDDEN 40/DIMENSIONAL 20), 총 151종이다. 기존 대표 책 106종·121행은 보존하고 보스별 신규 책 45행을 기본 2%·1권으로 추가했다. 현재 초안은 히든 COMMON을 하급 이상, RARE를 중급 이상으로 제한한다. 수정 목표인 히든 RARE/EPIC에 대한 소유권·등급 제한은 후속 구현에서 별도로 정합성을 맞춘다. 차원의 현행 제한은 출처 던전 등급 이상이다. 최종 확률은 기존 기여도·히든 배율·보존 규칙을 따른다. 차원 승리 정산은 BASE와 DIMENSIONAL을 함께 처리한다. 상세·검증 한계: `Docs/plan/Boss_Skill_Expansion_20260929.md`.
 
 몬스터 시연 공개 정보: `MonsterSkillData.dropSummary`는 `generate_monster_skills.cjs`가 `MonsterDropData`의 스킬북 행만 읽어 생성하는 표시 전용 요약이다. 직접 편집하지 않는다. 실제 판정은 서버 전용 `MonsterDropData`가 소유한다. 클라이언트 `MonsterSkillCatalogLogic`은 서버 전용 `MonsterFullData`를 읽지 않으며 서버에서만 ID 완전성을 대조한다.
 
 ### 고유스킬 선택과 전승 (2026-09-21)
 
 `UniqueSkillEvolutionData`의 10계통×5단계에서 승급마다 하나를 해금한다. 계통 ID·최고 해금 단계·장착 단계 ID는 각각 `uniqueSkillId`·`uniqueSkillLevel`·`equippedUniqueSkillId`로 저장한다. `RETIREMENT_MIN_SKILL_LEVEL=1`: 은퇴 시 해금한 고유 또는 장착한 일반 중 1~4등급을 그대로 전승하며 5등급은 제외한다. `RequestEquipUniqueSkill` 속도 제한과 `DataSetManifestData` 행 수를 함께 유지한다. 전승 액티브/혼합은 기본 고유와 공유 MP 3을 사용하고 발동 가능한 항목을 순환한다.
+
+보스 수정 기획(2026-09-29, 구현 미반영): 일반 보스를 보존하고 히든 5종은 전용 monsterId로 분리한다. 히든은 중급·상급(RARE/EPIC) 스킬 5개씩, 차원 4종은 상급·최상급(EPIC/LEGENDARY) 스킬 5개씩으로 신규 45종·전체 151종을 유지한다. 현재 master/CSV의 일반·히든 ID 공유와 대표+신규 5개 구성은 이전 초안이며 수정 대상이다. 최신 배정·효과·스킬북 이전·RUID 후보·미완료 검증은 `Docs/plan/Boss_Skill_Expansion_20260929.md`와 `Docs/plan/Boss_Skill_Theme_RUID_20260929.json`을 따른다.

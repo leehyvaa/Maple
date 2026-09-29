@@ -7,11 +7,11 @@ const CHANCES = {
 };
 
 function syncMonsterSkillDrops(monsters, skills, drops) {
-  const skillByMonster = new Map(skills.map(s => [s.monsterId, s.skillId]));
+  const skillByMonster = new Map(skills.filter(s => !s.parameters?.bossSkillOrder).map(s => [s.monsterId, s.skillId]));
   const monsterById = new Map(monsters.map(m => [m.monsterId, m]));
   if (skillByMonster.size !== monsters.length) throw Error('Monster skill coverage mismatch');
   const baseSeen = new Set();
-  const rows = drops.map(row => {
+  const rows = drops.filter(row => !row.entryId.startsWith('boss_skill_')).map(row => {
     if (row.itemKind !== 'SKILL_STONE') return {...row};
     const monster = monsterById.get(row.monsterId);
     const skillId = skillByMonster.get(row.monsterId);
@@ -34,6 +34,14 @@ function syncMonsterSkillDrops(monsters, skills, drops) {
       itemTemplateId: 'skill_stone.' + skillId, itemKind: 'SKILL_STONE',
       chanceBp: String(baseChance(monster)), minQuantity: '1', maxQuantity: '1', minGradeOrder: '1',
     });
+  }
+  for (const skill of skills.filter(s => s.parameters?.bossSkillOrder)) {
+    if (!monsterById.has(skill.monsterId) || !['HIDDEN','DIMENSIONAL'].includes(skill.dropContext))
+      throw Error('Invalid boss skill source: ' + skill.skillId);
+    rows.push({monsterId:skill.monsterId,dropContext:skill.dropContext,
+      entryId:'boss_skill_'+skill.parameters.bossSkillOrder,itemTemplateId:'skill_stone.'+skill.skillId,
+      itemKind:'SKILL_STONE',chanceBp:String(skill.dropChanceBp),minQuantity:'1',maxQuantity:'1',
+      minGradeOrder:String(skill.dropMinGradeOrder)});
   }
   return rows;
 }

@@ -33,7 +33,7 @@ class MonsterSkillSchedulerRegression(unittest.TestCase):
                 if name == 'MonsterSkillData':
                     # Keep legacy scheduled effects covered; v2 jobs are tested separately.
                     frozen = json.loads((Path(__file__).parents[1] / 'fixtures/monster_skill_v1_effects.json').read_text(encoding='utf-8'))
-                    tables[name] = [{**r, **frozen[r['skillId']]} for r in tables[name]]
+                    tables[name] = [{**r, **frozen.get(r['skillId'], {})} for r in tables[name]]
             rows = tables[name]
             return self.lua.table_from({
                 "GetRowCount": lambda _, count=len(rows): count,
