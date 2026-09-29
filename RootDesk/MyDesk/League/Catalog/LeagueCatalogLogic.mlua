@@ -121,7 +121,7 @@ script LeagueCatalogLogic extends Logic
 				rules[ruleKey] = value
 			end
 		end
-		local required = { "TEAM_COUNT", "MATCH_TEAM_COUNT", "REGULAR_ROUND_COUNT", "ROSTER_SIZE",
+		local required = { "ABILITY_POWER_SCALE", "SCHEDULE_CANDIDATES_PER_ROUND", "MATCH_HISTORY_RETAINED", "SEASON_HISTORY_RETAINED", "TEAM_COUNT", "MATCH_TEAM_COUNT", "REGULAR_ROUND_COUNT", "ROSTER_SIZE",
 			"PLAYOFF_TEAM_COUNT", "PLAYOFF_MATCH_COUNT", "TICKET_DAILY_GRANT", "TICKET_MAX",
 			"TICKET_RECHARGE_COST", "TICKET_RECHARGE_DAILY_LIMIT", "TICKET_RECHARGE_AMOUNT", "TICKET_RECHARGE_COST_STEP", "BASIS_POINTS_DENOMINATOR",
 			"RIVAL_SCORE_VARIANCE_BP", "MEMBER_POWER_VARIANCE_BP", "SCORE_POWER_COEFFICIENT",
@@ -137,6 +137,9 @@ script LeagueCatalogLogic extends Logic
 			if rules["PLACEMENT_POINT_" .. tostring(placement)] == nil then
 				return { ok = false, code = "LEAGUE_PLACEMENT_POINT_MISSING" }
 			end
+		end
+		for _, ruleKey in ipairs({"ABILITY_POWER_SCALE", "SCHEDULE_CANDIDATES_PER_ROUND", "MATCH_HISTORY_RETAINED", "SEASON_HISTORY_RETAINED"}) do
+			if rules[ruleKey] < 1 or rules[ruleKey] > 10000 then return { ok = false, code = "LEAGUE_RULE_INVALID" } end
 		end
 		if rules.TEAM_COUNT ~= rules.MATCH_TEAM_COUNT * 2 then
 			return { ok = false, code = "LEAGUE_TEAM_COUNT_NOT_SPLITTABLE" }

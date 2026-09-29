@@ -1,6 +1,18 @@
 @Logic
 script ManualExplorationRunEnvironmentSchemaSupportLogic extends Logic
 
+	property table Tuning = nil
+
+	@ExecSpace("ServerOnly")
+	method table GetTuning()
+		-- Cache validated exploration policy values for subsequent run decisions.
+		if self.Tuning ~= nil then return self.Tuning end
+		self.Tuning = {
+			hiddenMobility = _ExplorationRuleCatalogLogic:GetInteger("HIDDEN_BOSS_DEFAULT_MOBILITY")
+		}
+		return self.Tuning
+	end
+
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Confirms run-environment schema migration helpers are registered before runs hydrate.
@@ -224,14 +236,14 @@ script ManualExplorationRunEnvironmentSchemaSupportLogic extends Logic
 			local pool = _DungeonContentRepositoryLogic:GetDungeonHiddenBossPool(run.dungeonId or "")
 			if #pool > 0 then
 				hidden.monsterId = pool[1].monsterId
-				hidden.mobility = hidden.mobility or pool[1].mobility or 5
+				hidden.mobility = hidden.mobility or pool[1].mobility or self:GetTuning().hiddenMobility
 			else
 				hidden.monsterId = "boss_mix_golem"
-				hidden.mobility = hidden.mobility or 5
+				hidden.mobility = hidden.mobility or self:GetTuning().hiddenMobility
 			end
 		end
 		if hidden.mobility == nil or hidden.mobility < 1 then
-			hidden.mobility = 5
+			hidden.mobility = self:GetTuning().hiddenMobility
 		end
 		if hidden.actionGauge == nil then
 			hidden.actionGauge = 0

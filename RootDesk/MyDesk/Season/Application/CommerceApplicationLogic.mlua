@@ -1,5 +1,13 @@
 @Logic
 script CommerceApplicationLogic extends Logic
+
+	property table OperationsPolicy = nil
+
+	method table GetOperationsPolicy()
+		-- Cache validated public operational values without storage calls.
+		if self.OperationsPolicy == nil then self.OperationsPolicy = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.OperationsPolicy
+	end
 	property integer MonthlyCheckTimerId = 0
 
 	@ExecSpace("ServerOnly")
@@ -20,7 +28,7 @@ script CommerceApplicationLogic extends Logic
 					end
 				end
 			end
-		end, 60, 60)
+		end, self:GetOperationsPolicy().COMMERCE_DAILY_CHECK_SECONDS, self:GetOperationsPolicy().COMMERCE_DAILY_CHECK_SECONDS)
 	end
 
 	@ExecSpace("ServerOnly")

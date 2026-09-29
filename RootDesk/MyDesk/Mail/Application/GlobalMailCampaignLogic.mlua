@@ -1,6 +1,14 @@
 @Logic
 script GlobalMailCampaignLogic extends Logic
 
+	property table OperationsPolicy = nil
+
+	method table GetOperationsPolicy()
+		-- Cache validated public operational values without storage calls.
+		if self.OperationsPolicy == nil then self.OperationsPolicy = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.OperationsPolicy
+	end
+
 	property string StorageName = "DE_GLOBAL_MAIL_V1"
 	property string StorageKey = "campaigns"
 
@@ -76,7 +84,7 @@ script GlobalMailCampaignLogic extends Logic
 			-- Disabling a template blocks new campaigns, not retries of accepted campaign IDs.
 			local template = _MailCatalogLogic.MailTemplates[templateId]
 			if template == nil or not template.enabled then return { ok = false, code = "MAIL_CAMPAIGN_INVALID" } end
-			if #data.campaigns >= 64 then return { ok = false, code = "MAIL_CAMPAIGN_LIMIT" } end
+			if #data.campaigns >= self:GetOperationsPolicy().MAIL_CAMPAIGNS_MAX then return { ok = false, code = "MAIL_CAMPAIGN_LIMIT" } end
 			table.insert(data.campaigns, { campaignId = campaignId, templateId = templateId, createdAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs(), revoked = false })
 			data.revision += 1
 			local committed = nil

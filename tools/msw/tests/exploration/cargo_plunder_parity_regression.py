@@ -22,7 +22,7 @@ class CargoVocabularyOwnershipRegression(unittest.TestCase):
         from mlua_test_harness import create_harness, ROOT
         h = create_harness()
         h.load_class('ManualProgressionCargoSupportLogic', {
-            'GetOrderedResourceIds', 'BuildOrderedBagRows', 'BuildRecoveredItemKey', 'FilterEmergencyBag'})
+            'GetEmergencyBagLimit', 'GetOrderedResourceIds', 'BuildOrderedBagRows', 'BuildRecoveredItemKey', 'FilterEmergencyBag'})
         h.load_class('ManualRewardSummaryDomainLogic', {'GetOrderedResourceIds'})
         h.lua.execute('''
             _TreasureChestDomainLogic={HasKey=function() return false end}

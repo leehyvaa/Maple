@@ -1,6 +1,18 @@
 @Logic
 script FacilityJobDomainLogic extends Logic
 
+	property integer MinimumActiveRoster = 0
+
+	@ExecSpace("ServerOnly")
+	method integer GetMinimumActiveRoster()
+		-- Preserve enough active members to form the required regular expedition squad.
+		if self.MinimumActiveRoster < 1 then
+			self.MinimumActiveRoster = _SquadRuleCatalogLogic:GetInteger("REGULAR_MEMBER_REQUIRED")
+			if self.MinimumActiveRoster < 1 then error("DE-DATA SQUAD_RULE_UNAVAILABLE") end
+		end
+		return self.MinimumActiveRoster
+	end
+
 	@ExecSpace("ServerOnly")
 	method table GetJobRule(string kind)
 		-- Returns a base lifecycle job rule from UserDataSet.
@@ -142,18 +154,20 @@ script FacilityJobDomainLogic extends Logic
 		local progress = promotion * maxLevel + level - 1
 		local maximum = math.max(1, maxPromotion * maxLevel + maxLevel - 1)
 		return math.min(rule.clinicInstantMaxGold, rule.clinicInstantBaseGold
-			+ math.ceil((rule.clinicInstantMaxGold - rule.clinicInstantBaseGold) * progress / maximum / 100) * 100)
+			+ math.ceil((rule.clinicInstantMaxGold - rule.clinicInstantBaseGold) * progress / maximum / rule.clinicInstantStepGold) * rule.clinicInstantStepGold)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetClinicInstantGoldCostForLevel(table character, integer clinicLevel)
-		-- Applies the clinic level's clinicCostBp discount to the base instant price, rounded up to 100 meso.
+		-- Applies the clinic level's clinicCostBp discount to the base instant price, rounded up by the authored gold step.
 		local basePrice = self:GetClinicInstantGoldCost(character)
 		if basePrice <= 0 then return basePrice end
 		local config = _CharacterProgressionRepositoryLogic:GetLifecycleFacility(math.max(1, math.floor(clinicLevel or 1)))
 		local basisPoints = _CharacterLifecycleCatalogLogic:GetProbabilityScale()
 		if config == nil or basisPoints <= 0 or type(config.clinicCostBp) ~= "number" then return basePrice end
-		return math.max(100, math.ceil(basePrice * config.clinicCostBp / basisPoints / 100) * 100)
+		local rule = _CharacterLifecycleCatalogLogic:GetLifecycleRule()
+		if rule == nil then return 0 end
+		return math.max(rule.clinicInstantMinGold, math.ceil(basePrice * config.clinicCostBp / basisPoints / rule.clinicInstantStepGold) * rule.clinicInstantStepGold)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -208,7 +222,7 @@ script FacilityJobDomainLogic extends Logic
 			for _, job in pairs(state.jobs or {}) do
 				if type(job) == "table" and job.kind == "RETIRE" and (job.state == "RUNNING" or job.state == "READY") then reserved += 1 end
 			end
-			if self:CountActiveMembers(characters) - reserved <= 3 then return { ok = false, code = "CHARACTER_MIN_ROSTER", state = state } end
+			if self:CountActiveMembers(characters) - reserved <= self:GetMinimumActiveRoster() then return { ok = false, code = "CHARACTER_MIN_ROSTER", state = state } end
 		end
 		local character = characters[characterId]
 		local characterResult = self:StartJob_ValidateCharacter(state, kind, characterId, character)
@@ -371,7 +385,7 @@ script FacilityJobDomainLogic extends Logic
 		if reward == nil or reward.ok ~= true or type(reward.facilityPoints) ~= "number" or reward.facilityPoints < 0 then
 			return { ok = false, code = "RETIREMENT_REWARD_RULE_MISSING" }
 		end
-		if self:CountActiveMembers(characters) <= 3 then return { ok = false, code = "CHARACTER_MIN_ROSTER" } end
+		if self:CountActiveMembers(characters) <= self:GetMinimumActiveRoster() then return { ok = false, code = "CHARACTER_MIN_ROSTER" } end
 		local assignedInstructorId = state.assignments[character.characterId] or character.instructorId or ""
 		if assignedInstructorId ~= "" and state.instructors[assignedInstructorId] ~= nil
 			and state.instructors[assignedInstructorId].assignedCharacterId == character.characterId then

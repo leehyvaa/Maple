@@ -4,6 +4,7 @@ Actual authored SharedStorageLogic and EndgameSnapshotStorageLogic methods run
 through mlua_test_harness. Native storage, retry wait, clock and diagnostics are
 explicit ports; no product data, Maker build, or live DataStorage is involved.
 """
+import csv
 import sys
 import unittest
 from pathlib import Path
@@ -90,6 +91,21 @@ class StorageCreditExhaustionRegression(unittest.TestCase):
                 end
             }
         ''')
+
+    def test_missing_policy_never_uses_a_fallback_or_contacts_storage(self):
+        self.lua.execute("_SharedStoragePolicyCatalogLogic.EnsureLoaded=function()return false end")
+        for result in (self.shared.Set(self.shared,'test-store','key','value'),
+                       self.shared.CompareAndSwap(self.shared,'test-store','key','','value')):
+            self.assertFalse(result.ok)
+            self.assertEqual(result.code,'STORAGE_POLICY_UNAVAILABLE')
+        self.assertEqual(self.counts(),{'get':0,'set':0,'update':0,'sortable':0,'waits':0})
+
+    def test_shared_payload_boundary_uses_the_declared_policy(self):
+        self.assertTrue(self.shared.Set(self.shared,'test-store','key','x'*32768).ok)
+        self.assertEqual(self.shared.Set(self.shared,'test-store','key','x'*32769).code,'PAYLOAD_TOO_LARGE')
+        self.assertEqual(self.shared.CompareAndSwap(self.shared,'test-store','key','','x'*32769).code,'PAYLOAD_TOO_LARGE')
+        self.assertEqual(self.counts()['set'],1)
+        self.assertEqual(self.counts()['update'],0)
 
     def sequence(self, name, values):
         self.lua.globals()[name] = self.lua.table_from(values)
@@ -324,10 +340,17 @@ class StorageCreditExhaustionRegression(unittest.TestCase):
         self.sequence("update_codes", [1000005, 0, 0])
         self.h.load_class("PlayerGeneralMailComponent")
         self.h.load_class("GeneralMailLogic", {
-            "PersistenceBudgetBytes", "PayloadBytes", "RemoveTerminalMail", "CompactData",
+            "GetOperationsPolicy", "PersistenceBudgetBytes", "PayloadBytes", "RemoveTerminalMail", "CompactData",
             "CompactAcknowledgedDeliveryReceipts", "LogCompaction", "DeliverTemplate",
         })
+        with (ROOT / "RootDesk/MyDesk/Data/Catalogs/PersistenceDomainData.csv").open(encoding="utf-8-sig", newline="") as stream:
+            mail_policy = next(row for row in csv.DictReader(stream) if row["domainKey"] == "GeneralMail")
+        self.lua.globals().mail_budget = int(mail_policy["warnBytes"])
         self.lua.execute(r'''
+            _PersistenceDomainRegistryLogic.GetDescriptor = function(_, key)
+                assert(key == "GeneralMail")
+                return {warnBytes=mail_budget}
+            end
             commit_calls = 0
             rollback_calls = 0
             notify_calls = 0

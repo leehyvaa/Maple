@@ -1,6 +1,19 @@
 ﻿@Logic
 script DungeonExplorationRulesLogic extends Logic
 
+	property table Tuning = nil
+
+	@ExecSpace("ServerOnly")
+	method table GetTuning()
+		-- Cache validated exploration policy values for subsequent run decisions.
+		if self.Tuning ~= nil then return self.Tuning end
+		self.Tuning = {
+			hiddenMobility = _ExplorationRuleCatalogLogic:GetInteger("HIDDEN_BOSS_DEFAULT_MOBILITY"),
+			altarMobility = _ExplorationRuleCatalogLogic:GetInteger("ALTAR_FALLBACK_BOSS_MOBILITY")
+		}
+		return self.Tuning
+	end
+
 	@ExecSpace("ServerOnly")
 	method integer RateToBasisPoints(number value)
 		-- Performs rate to basis points within the script's declared authority.
@@ -420,7 +433,7 @@ script DungeonExplorationRulesLogic extends Logic
 		local node = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
 		local pool = _DungeonContentRepositoryLogic:GetDungeonHiddenBossPool(run.dungeonId or "")
 		local monsterId = ""
-		local mobility = 5
+		local mobility = self:GetTuning().hiddenMobility
 		if #pool > 0 then
 			local totalWeight = 0
 			for _, entry in ipairs(pool) do
@@ -433,17 +446,17 @@ script DungeonExplorationRulesLogic extends Logic
 				cursor += (entry.weight or 1)
 				if pickRoll < cursor then
 					monsterId = entry.monsterId
-					mobility = entry.mobility or 5
+					mobility = entry.mobility or self:GetTuning().hiddenMobility
 					break
 				end
 			end
 			if monsterId == "" then
 				monsterId = pool[1].monsterId
-				mobility = pool[1].mobility or 5
+				mobility = pool[1].mobility or self:GetTuning().hiddenMobility
 			end
 		else
 			monsterId = "boss_mix_golem"
-			mobility = 4
+			mobility = self:GetTuning().altarMobility
 		end
 		hidden.movementSchemaVersion = 1
 		hidden.monsterId = monsterId

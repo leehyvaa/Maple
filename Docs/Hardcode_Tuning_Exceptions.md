@@ -1,10 +1,10 @@
 # Hardcode Tuning 예외 등록
 
-## 현재 상태 (2026-09-27, H0~H2 완료)
+## 현재 상태 (2026-09-29, H0~H5 완료)
 
-[하드코딩 정리 계획](plan/DungeonExplorers_Hardcode_Tuning_Cleanup_Plan_20260927.md) H0~H2를 끝냈다. 도구·문서만 바꿨고 `.mlua`·CSV·`audit_baseline.json`은 그대로다.
+[하드코딩 정리 계획](plan/DungeonExplorers_Hardcode_Tuning_Cleanup_Plan_20260927.md)에서 밸런스·운영·콘텐츠 수치를 데이터로 이관했다. 정식 선택 `TUNING_CANDIDATE_REGRESSION`은 **actual=0 / limit=0, PASS_NEW**다. 기준선은 올리지 않고 143에서 0으로 내렸다. 신규 파일 및 기존 파일별 후보 증가도 별도 경고한다.
 
-선택 `TUNING_CANDIDATE_REGRESSION` 실측은 **1491 / 기준선 143, FAIL_OPEN**이다(H2 전 3473). 기준선은 올리지 않는다. 남은 1491건은 H3(코드 안 콘텐츠 정의)·H4(밸런스·운영 정책) 이관 대상이며, 두 단계는 의존 순환 해소 계획의 P5·P6 이후에 한다.
+최종 inventory는 697파일, 튜닝 후보 0, 개별 원문 예외 955건이다. 표현 1,308·플랫폼 448·형식 163·공학 한계 107을 별도로 보고한다. 코드에 남긴 수치 2,981건의 원장 대조는 미대조 0·위반 0이다. 이는 모든 숫자를 없앴다는 의미가 아니라 아래 사용자 결정과 J1~J5 계약을 보존한 결과다.
 
 ### 사용자 결정 (2026-09-27)
 
@@ -14,7 +14,7 @@
 - 서버가 점수를 받아 보상에 쓰는 미니게임 표현 클래스(`ManualExplorationMiniGame{Timing,Hazard,Motion,Controller}Logic`)는 역할 전체 규칙을 적용하지 않는다. 색상·UI 좌표 인자만 표현으로 간다.
 - 라이브 중 바꿀 법한 값(J6 밸런스·J7 운영 정책·J8 코드 안 콘텐츠 정의)은 이관한다. 애매하면 이관 쪽으로 판정한다.
 
-### H2 분류 (`tools/msw/lib/retained_number_patterns.cjs`)
+### H2 분류 당시 기록 (2026-09-27, `tools/msw/lib/retained_number_patterns.cjs`)
 
 기존 분류 규칙이 모두 튜닝 후보로 남긴 숫자에만 적용한다. 기존 버킷(structural·validation·fixture·algorithm·protocol·vendor)의 구성원은 H2 전후로 한 줄도 달라지지 않았다. 파일·메서드 전체 면제는 없고 값과 식의 위치로만 판정한다.
 
@@ -28,7 +28,7 @@
 
 운영자가 바꿀 만한 한도(수신자 1800, 첨부 420000바이트, 보관 일수, 요청 간격, 대기열 크기)는 어느 규칙에도 걸리지 않게 두어 튜닝 후보로 남겼다. 반올림 단계(`ceil(x / 100) * 100`), 크기로 쓰인 `2000000`도 마찬가지다.
 
-### H1 판정 원장과 검증
+### H1 초기 판정 원장과 검증 (2026-09-27)
 
 - 원장: `tools/msw/fixtures/tuning_candidate_ledger.json`. H2 전 튜닝 후보 3473건 전부에 J1~J8을 붙였다. 분포는 J1 1269, J2 445, J3 309, J4 237, J5 27, J6 772, J7 298, J8 116.
 - 판정 규칙(`tools/msw/probes/tuning_candidate_ledger.cjs`)은 분류기와 따로 작성했고 게임 의미 단어가 더 넓다. H2가 코드 유지로 옮긴 1982건은 모두 원장에서 J1~J5다(`--check`, 미대조 0).
@@ -36,9 +36,13 @@
 - 회귀: `tools/msw/tests/tooling/retained_number_patterns.test.cjs`. UI 클래스의 `price = 1200`·`rewardGold = 300`은 튜닝 후보로 남고, 도메인 클래스에서는 `Color(...)` 인자만 표현으로 가며, 파일 이름이 아니라 역할로 판정하고, 새 파일의 밸런스 숫자는 튜닝 후보로 잡힌다. 원장 대조도 같은 테스트에서 한다. 분류기를 약하게 만든 변형 4종(게임 의미 단어 검사 제거, 반올림 단계 예외 제거, 결과 코드 규칙 확대, 도메인 모션 키 허용)은 모두 테스트가 실패로 잡았다.
 - 선택 게이트 입력 지문에 `retained_number_patterns.cjs`와 `class_roles.csv`를 추가했다. 실행 중 둘 중 하나가 바뀌면 결과를 인정하지 않는다.
 
-### 전투·리플레이 기준값 (H0-②, 미수집)
+### 전투·리플레이 기준값
 
-H3·H4에서 byte 단위 비교에 쓸 fingerprint 기준값은 아직 수집하지 않았다. 2026-09-27 현재 `combat_regression.cjs`는 `SOURCE_PIN_PROPERTY_STALE`·`RUNTIME_LOG_STALE`로 실패한다. 커밋된 실행 로그(09-26)와 기대 지문의 `sourcePin`이 현재 소스와 달라서 생기는 실패다. 기대 지문 6개 자체는 로그와 같다. 같은 시각 Maker는 다른 세션의 Play 모드였고, 의존 순환 계획 P0(D4)이 같은 기준값을 Maker에서 수집하기로 되어 있어 이번에는 실행하지 않았다. H3 착수 전 P0 기준값을 쓰거나 그때 새로 수집한다.
+기존 v11 기대 지문 6개를 유지한다. 2026-09-29 Maker에서 6종×2회 실행, 전체 cue 동일·계약 28개 true·dropped=0을 확인했다. 실제 진단 로그는 `tools/msw/fixtures/combat_determinism_runtime.log`, 검증한 sourcePin은 `combat_expected_fingerprints.json`에 기록하며 `combat_regression.cjs`로 현재 소스와 대조한다. 최종 17:44~17:50 실행은 소스 지문 변화 없이 통과했으며 상세 근거는 계획서 §9.14가 정본이다.
+
+### 정확한 원문 예외와 파일 경고
+
+`tuning_line_exceptions.json`은 파일·메서드·정규화한 전체 원문·값·숫자 순번·같은 원문 순번을 모두 대조한다. 파일/메서드 전체 면제는 없고 stale·중복·J6~J8 등록은 실패한다. `tuning_file_baseline.json`은 현재 모든 파일과 신규 파일의 기준을 0으로 둔다. 총합 감소가 다른 파일의 증가를 숨기지 못하도록 inventory·선택 감사·전체 감사가 파일별 경고를 보고한다.
 
 ## 이전 서술 정정 (2026-09-27)
 
@@ -178,7 +182,7 @@ CSV와 getter가 같은 변경에 포함됐다.
 
 **기준선 초과 시 게이트 실패** 규칙이 `audit_release.cjs`에 배선되어 있다.
 
-- 임계값 정본: `tools/msw/audit_baseline.json`의 `tuningNumberCandidatesExFixture` = **143** (2026-07-27 배선 당시 142)
+- 임계값 정본: `tools/msw/audit_baseline.json`의 `tuningNumberCandidatesExFixture` = **0** (2026-09-29 실측 통과 후 143→0 하향; 2026-07-27 배선 당시 142)
 - 측정 방식: 게이트가 `tools/msw/inventory/hardcode_inventory.cjs --summary`를 실행해
   `summary.tuningNumberCandidates`를 읽는다. 분류기를 게이트에 복제하지 않았으므로
   **본 문서가 인용한 숫자와 게이트가 강제하는 숫자는 항상 같은 코드에서 나온다.**

@@ -20,6 +20,7 @@ script SkillEconomyCatalogLogic extends Logic
 	method any EnsureLoaded_ParseGradeEconomy(any economyData)
 		local gradeEconomy = {}
 		local seenEconomyPriorities = {}
+		local maximumLegacyLevel = _SkillInheritanceCatalogLogic:GetGradeLevel("ULTIMATE")
 		for row = 1, economyData:GetRowCount() do
 			local enabled = economyData:GetCell(row, "enabled")
 			local grade = string.upper(economyData:GetCell(row, "grade") or "")
@@ -43,7 +44,7 @@ script SkillEconomyCatalogLogic extends Logic
 					or entry.uiPriority == nil or entry.uiPriority < 1 or entry.uiPriority ~= math.floor(entry.uiPriority)
 					or seenEconomyPriorities[entry.uiPriority]
 					or entry.retirementLegacyLevel == nil or entry.retirementLegacyLevel < 0
-					or entry.retirementLegacyLevel > 4 or entry.retirementLegacyLevel ~= math.floor(entry.retirementLegacyLevel)
+					or entry.retirementLegacyLevel > maximumLegacyLevel or entry.retirementLegacyLevel ~= math.floor(entry.retirementLegacyLevel)
 					or entry.awakeningPotentialCap == nil or entry.awakeningPotentialCap < 0
 					or entry.exchangeCost > 0 and entry.exchangeSkillId == ""
 					or entry.awakeningPotentialCap > 0 and entry.awakeningStoneId == "" then
@@ -446,13 +447,14 @@ script SkillEconomyCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer GetProtectedRefineGoldCost()
+		-- Missing cost cannot silently use an outdated price.
 		if _SkillGrowthRuleCatalogLogic:EnsureLoaded() and _SkillGrowthRuleCatalogLogic.SystemRules ~= nil then
 			local cost = _SkillGrowthRuleCatalogLogic.SystemRules["ENGRAVING_PROTECTED_REFINE_GOLD_COST"]
 			if cost ~= nil and cost > 0 then
 				return cost
 			end
 		end
-		return 10000
+		return 0
 	end
 
 end

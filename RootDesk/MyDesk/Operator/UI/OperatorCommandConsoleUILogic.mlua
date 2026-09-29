@@ -1,6 +1,14 @@
 @Logic
 script OperatorCommandConsoleUILogic extends Logic
 
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Cache validated operational limits before processing operator requests.
+		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
+
 	property Entity ScreenRoot = "aea7bec7-cb85-4365-9984-b2e2f157c9b7"
 	property ButtonComponent CloseButton = "67139147-66ce-4113-9cfa-9eba6d9a0d3a"
 	property TextGUIRendererInputComponent CommandInput = "a26d4505-9860-48b5-b0d1-6b2558b2bfa6"
@@ -83,7 +91,7 @@ script OperatorCommandConsoleUILogic extends Logic
 		end
 		if self.CommandRequestId~="" then
 			self.CommandRequestAge=self.CommandRequestAge+delta
-			if self.CommandRequestAge>45 then self.CommandRequestId="" self.CollectPaused=true self.ResultText.Text=self:ResolveLocalized("ui.p2.command.result_timeout","Response timed out. Check the audit and job ID.") end
+			if self.CommandRequestAge>self:GetPolicy().OPS_UI_COMMAND_TIMEOUT_SECONDS then self.CommandRequestId="" self.CollectPaused=true self.ResultText.Text=self:ResolveLocalized("ui.p2.command.result_timeout","Response timed out. Check the audit and job ID.") end
 		end
 		if self.CandidateDebounceRemaining <= 0 or not self.ScreenRoot.Enable then return end
 		self.CandidateDebounceRemaining -= delta
@@ -173,7 +181,7 @@ script OperatorCommandConsoleUILogic extends Logic
 			end
 			self.PendingConfirmedCommand=""
 			table.insert(self.History, commandText)
-			while #self.History > 32 do table.remove(self.History, 1) end
+			while #self.History > self:GetPolicy().OPS_UI_HISTORY_MAX do table.remove(self.History, 1) end
 			self.HistoryIndex = #self.History + 1
 			self.CommandRequestId="command:".._UtilLogic:NewGuid() self.CommandRequestAge=0
 			_GameRequestBridgeFeatureLogic:RequestExecuteOperatorCommand(bridge, commandText, self.CommandRequestId)

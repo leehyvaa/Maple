@@ -215,7 +215,7 @@ script FacilityClinicUILogic extends Logic
 				self:Text(path .. "/Action", ready and self:T("claim") or self:T("instant"))
 				self:Node(path .. "/Action").ButtonComponent.Enable = true
 			end
-			if job == nil then self:Node(path .. "/Action").ButtonComponent.Enable = true end
+			if job == nil then self:Node(path .. "/Action").ButtonComponent.Enable = index <= (rules.clinicSlots or 0) end
 		end
 		if self.DialogMode == "SELECT" and self._T.pickerSnapshot ~= snapshot then self:RenderDialog() end
 	end
@@ -227,6 +227,7 @@ script FacilityClinicUILogic extends Logic
 		local snapshot = self.Context.GetSnapshot()
 		if snapshot == nil then return end
 		local job = _ClinicSlotPolicyLogic:BuildSlots(snapshot.lifecycle)[slot]
+		if job == nil and slot > ((snapshot.facilityRules or {}).clinicSlots or 0) then return end
 		if job ~= nil then
 			if job.state == "READY" or DateTime.UtcNow.Elapsed >= (job.completeAtUtcMs or 0) then
 				local actionId = "clinic-claim-" .. _UtilLogic:NewGuid()

@@ -1,6 +1,18 @@
 @Logic
 script ExplorationResourceDeltaDomainLogic extends Logic
 
+	property table Tuning = nil
+
+	@ExecSpace("ServerOnly")
+	method table GetTuning()
+		-- Cache validated exploration policy values for subsequent run decisions.
+		if self.Tuning ~= nil then return self.Tuning end
+		self.Tuning = {
+			deltaRetained = _ExplorationRuleCatalogLogic:GetInteger("RESOURCE_DELTA_RETAINED")
+		}
+		return self.Tuning
+	end
+
 	@ExecSpace("ServerOnly")
 	method void Record(table party, string resource, integer before, integer after)
 		-- Keeps ordered actual deltas, including opposite changes within a single command.
@@ -9,7 +21,7 @@ script ExplorationResourceDeltaDomainLogic extends Logic
 		party.resourceDeltas = party.resourceDeltas or {}
 		table.insert(party.resourceDeltas, { sequence = party.resourceDeltaSequence,
 			resource = resource, before = before, after = after, amount = after - before })
-		while #party.resourceDeltas > 128 do table.remove(party.resourceDeltas, 1) end
+		while #party.resourceDeltas > self:GetTuning().deltaRetained do table.remove(party.resourceDeltas, 1) end
 	end
 
 	@ExecSpace("ServerOnly")

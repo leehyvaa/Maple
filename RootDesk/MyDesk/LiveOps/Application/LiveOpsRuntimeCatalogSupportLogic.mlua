@@ -1,6 +1,14 @@
 @Logic
 script LiveOpsRuntimeCatalogSupportLogic extends Logic
 
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Reuse validated operational limits; no per-event dataset or storage lookup.
+		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
+
 	property table Events = nil
 	property table Messages = nil
 	property boolean IsReady = false
@@ -15,13 +23,12 @@ script LiveOpsRuntimeCatalogSupportLogic extends Logic
 	property boolean ForceRefreshRequested = false
 	property integer RefreshGeneration = 0
 	-- Notifications refresh immediately; this slow reconcile covers a missed hint (credit budget).
-	property number ReconcileIntervalSeconds = 300
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		self.ReconcileTimerId = _TimerService:SetTimerRepeat(function()
 			self:Refresh(false)
-		end, self.ReconcileIntervalSeconds, self.ReconcileIntervalSeconds)
+		end, self:GetPolicy().CATALOG_RECONCILE_SECONDS, self:GetPolicy().CATALOG_RECONCILE_SECONDS)
 		self:EnsureLoaded()
 	end
 
@@ -42,7 +49,7 @@ script LiveOpsRuntimeCatalogSupportLogic extends Logic
 		self.RefreshTimerId = _TimerService:SetTimerOnce(function()
 			self.RefreshTimerId = 0
 			self:Refresh(false)
-		end, 0.1)
+		end, self:GetPolicy().CATALOG_REFRESH_DELAY_SECONDS)
 	end
 
 	@ExecSpace("ServerOnly")

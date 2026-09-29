@@ -1,6 +1,14 @@
 @Logic
 script SupportCaseDiscordStorageLogic extends Logic
 
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Reuse the validated public support policy without querying storage or datasets per event.
+		if self.PolicyRules == nil then self.PolicyRules = _SupportPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
+
 	-- The class name is retained for existing scene/codeblock references.  Full case
 	-- exports now go to the private Oracle archive; Discord remains notification-only.
 
@@ -58,7 +66,7 @@ script SupportCaseDiscordStorageLogic extends Logic
 		local now=_UtcSchedulePolicyLogic:NowUtcMs()
 		local id=_UtilLogic:NewGuid()
 		local job={id=id,userId=userId,ticketId=ticketId,raw=raw,bytes=#raw,checksum=self:Checksum(raw),
-			state="QUEUED",attempts=0,nextAt=0,expires=math.min(now+3600000,expiresAt),created=now}
+			state="QUEUED",attempts=0,nextAt=0,expires=math.min(now+self:GetPolicy().CASE_QUEUE_TTL_MS,expiresAt),created=now}
 		self._T.jobs[id]=job
 		log("DE-SUPPORT ARCHIVE_QUEUED id="..id.." bytes="..tostring(job.bytes))
 		return self:View(job)
@@ -94,11 +102,11 @@ script SupportCaseDiscordStorageLogic extends Logic
 		job.state="SENDING"
 		local delivered=_LiveOpsTransportStorageLogic:Send(self:Document(job))
 		if delivered then
-			job.state="STORED" job.raw=nil job.expires=now+600000
+			job.state="STORED" job.raw=nil job.expires=now+self:GetPolicy().CASE_COMPLETE_TTL_MS
 			log("DE-SUPPORT ARCHIVE_STORED id="..job.id.." bytes="..tostring(job.bytes))
 		else
 			job.attempts=job.attempts+1
-			job.nextAt=_UtilLogic.ElapsedSeconds+math.min(600,10*2^(job.attempts-1))
+			job.nextAt=_UtilLogic.ElapsedSeconds+math.min(self:GetPolicy().CASE_BACKOFF_MAX_SECONDS,self:GetPolicy().CASE_BACKOFF_BASE_SECONDS*2^(job.attempts-1))
 			self._T.nextTick=math.max(self._T.nextTick or 0,job.nextAt)
 			if job.attempts>=6 then
 				job.state="FAILED" job.code="ARCHIVE_SEND_FAILED" job.raw=nil
@@ -111,7 +119,7 @@ script SupportCaseDiscordStorageLogic extends Logic
 	method void OnUpdate(number delta)
 		-- Four bounded jobs, with one outbound archive attempt per three seconds per instance.
 		if self._T.busy or (self._T.nextTick or 0)>_UtilLogic.ElapsedSeconds then return end
-		self._T.nextTick=_UtilLogic.ElapsedSeconds+3
+		self._T.nextTick=_UtilLogic.ElapsedSeconds+self:GetPolicy().CASE_PROCESS_SECONDS
 		local selected=nil
 		for id,job in pairs(self._T.jobs or {}) do
 			if job.expires<=_UtcSchedulePolicyLogic:NowUtcMs() then self._T.jobs[id]=nil

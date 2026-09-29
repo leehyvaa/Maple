@@ -34,7 +34,8 @@ class FactOutboxWorkingCopyRegression(unittest.TestCase):
                 "ApplyConditionValue", "ApplyFactRecord"})
         for name in ("PlayerGameplayFactOutboxComponent", "MasterDataValueLogic"):
             self.h.load_class(name)
-        self.h.load_class("GameplayFactOutboxLogic", {"Stage", "Drain", "PrepareDrain", "OnAccountLogin"})
+        self.h.load_class("GameplayFactOutboxLogic", {"Stage", "Drain", "PrepareDrain", "OnAccountLogin", "GetOperationsPolicy"})
+        self.h.load_class("LeagueSeasonRewardDomainLogic", {"ResolveMilestones"})
         self.lua.execute('''
             progress = _ObjectiveProgressLogic
             outbox = _PlayerGameplayFactOutboxComponent
@@ -96,15 +97,19 @@ class FactOutboxWorkingCopyRegression(unittest.TestCase):
                         assertBothPending()
                         reload()
                         local q, a, o = quests.PayloadJson, achievements.PayloadJson, outbox.PayloadJson
-                        saveFails = true
-                        _GameplayFactOutboxLogic:Drain(owner)
-                        assert(quests.PayloadJson == q and achievements.PayloadJson == a and outbox.PayloadJson == o)
-                        assert(saved.QuestProgress == q and saved.AchievementProgress == a and saved.GameplayFactOutbox == o)
-                        assert(quests:GetData().facts.DUNGEON_CLEAR == 3)
-                        saveFails = false
-                        reload()
+                        local beforeWrites = saveAttempts
                         _GameplayFactOutboxLogic:Drain(owner)
                         assertAppliedOnce()
+                        -- Current Drain buffers all three domains for periodic/leave flush.
+                        assert(saveAttempts == beforeWrites)
+                        assert(saved.QuestProgress == q and saved.AchievementProgress == a and saved.GameplayFactOutbox == o)
+                        local keys = {'QuestProgress', 'AchievementProgress', 'GameplayFactOutbox'}
+                        saveFails = true
+                        assert(not manager:SaveDomainsAtomicAndWait(keys, 'TEST_FLUSH'))
+                        assertAppliedOnce()
+                        assert(saved.QuestProgress == q and saved.AchievementProgress == a and saved.GameplayFactOutbox == o)
+                        saveFails = false
+                        assert(manager:SaveDomainsAtomicAndWait(keys, 'TEST_FLUSH'))
                         reload()
                         local writes, raw = saveAttempts, outbox.PayloadJson
                         assert(_GameplayFactOutboxLogic:Stage(owner, "new", "DUNGEON_CLEAR", 1, ""))

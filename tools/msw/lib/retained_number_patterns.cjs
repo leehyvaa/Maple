@@ -166,7 +166,11 @@ function platformContractReason(text, raw, occurrence) {
   if (value === "1000000" && /\b(?:best\w*|distance|age|rank|cost)\s*=\s*$/.test(text.slice(0, index))) {
     return "initial-sentinel";
   }
-  if (TIME_UNITS.has(value) && (before === "*" || before === "/" || after === "*" || after === "/")) {
+  // A reward threshold such as 1000 * bpRatio is not a milliseconds conversion.
+  // Game-bearing lines need an explicit time/fixed-point unit in their operands or key.
+  const unitContext = /seconds?|milliseconds?|milli|elapsed|utc|duration|intervalMs|stepMs|nowMs|delta|days?|hours?|Distance\s*\(/i.test(raw);
+  if (TIME_UNITS.has(value) && (!hasGameWord(text) || unitContext)
+    && (before === "*" || before === "/" || after === "*" || after === "/")) {
     return "time-unit-conversion";
   }
   if (value === "32400000" || value === "62135596800000" || value === "259200000") return "calendar-offset";

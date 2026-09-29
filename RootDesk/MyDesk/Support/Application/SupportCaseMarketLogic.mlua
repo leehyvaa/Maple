@@ -1,5 +1,13 @@
 @Logic
 script SupportCaseMarketLogic extends Logic
+
+	property table OperationsPolicy = nil
+
+	method table GetOperationsPolicy()
+		-- Cache validated public operational values without storage calls.
+		if self.OperationsPolicy == nil then self.OperationsPolicy = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.OperationsPolicy
+	end
 	@ExecSpace("ServerOnly")
 	method table Read(string profileCode, table records)
 		-- Follow one account-owned listing reference; LoadState(nil) cannot initialize or settle the market.
@@ -37,7 +45,7 @@ script SupportCaseMarketLogic extends Logic
 			local groups=type(state[kind])=="table" and state[kind] or {}
 			for _,entry in ipairs(type(groups[profileCode])=="table" and groups[profileCode] or {}) do
 				if entry.listingId==listingId then
-					if #out.entitlements<40 then
+					if #out.entitlements<self:GetOperationsPolicy().SUPPORT_CASE_ENTITLEMENTS_MAX then
 						local safe=_SupportInquiryPolicyLogic:ScalarFields(entry,{"entitlementId","listingId","state","amount","createdAtUtcMs","claimedAtUtcMs"})
 						safe.kind=kind table.insert(out.entitlements,safe)
 					else out.omittedEntitlements=out.omittedEntitlements+1 end

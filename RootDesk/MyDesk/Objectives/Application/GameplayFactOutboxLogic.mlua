@@ -1,5 +1,13 @@
 @Logic
 script GameplayFactOutboxLogic extends Logic
+
+	property table OperationsPolicy = nil
+
+	method table GetOperationsPolicy()
+		-- Cache validated public operational values without storage calls.
+		if self.OperationsPolicy == nil then self.OperationsPolicy = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.OperationsPolicy
+	end
 	property integer AttendanceCheckTimerId = 0
 
 	@ExecSpace("ServerOnly")
@@ -110,9 +118,9 @@ script GameplayFactOutboxLogic extends Logic
 		for factId, _ in pairs(data.receipts) do
 			if factId ~= "schemaVersion" then table.insert(ids, factId) end
 		end
-		if #ids > 256 then
+		if #ids > self:GetOperationsPolicy().FACT_RECEIPTS_MAX then
 			table.sort(ids, function(a, b) return data.receipts[a] > data.receipts[b] end)
-			for index = 257, #ids do data.receipts[ids[index]] = nil end
+			for index = self:GetOperationsPolicy().FACT_RECEIPTS_MAX + 1, #ids do data.receipts[ids[index]] = nil end
 		end
 		outbox:Store(data)
 		return { ok = true, applied = applied }
@@ -134,7 +142,7 @@ script GameplayFactOutboxLogic extends Logic
 		_AccountLoginHookRegistryLogic:RegisterOrdered("LOGIN_FACT", 100, function(owner) self:OnAccountLogin(owner) end)
 		self.AttendanceCheckTimerId = _TimerService:SetTimerRepeat(function()
 			self:CheckOnlineAttendance()
-		end, 60, 60)
+		end, self:GetOperationsPolicy().ATTENDANCE_CHECK_SECONDS, self:GetOperationsPolicy().ATTENDANCE_CHECK_SECONDS)
 	end
 
 	@ExecSpace("ServerOnly")

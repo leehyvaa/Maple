@@ -4,10 +4,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
-import {catalogDir, readText, resolveImages} from './lib/common.mjs';
+import {catalogDir, cacheDir, readText, resolveImages, soundRuids} from './lib/common.mjs';
 import {buildEvents} from './lib/events.mjs';
 import {buildSkills, buildEquipment, buildDungeons} from './lib/catalog.mjs';
 import {buildShop, buildObjectives, buildCompetitive} from './lib/liveops.mjs';
+import {buildItems} from './lib/items.mjs';
+import {buildSounds, attachSoundMeta} from './lib/sounds.mjs';
 
 const args = new Set(process.argv.slice(2));
 const warnings = [];
@@ -25,10 +27,14 @@ const dungeons = guard('dungeons', () => buildDungeons(warn, skills), {dungeons:
 const shop = guard('shop', () => buildShop(warn, skills), {tabs: [], products: []});
 const competitive = guard('competitive', () => buildCompetitive(warn, skills, dungeons), {champions: {tracks: [], schedule: [], progression: []}, alliance: {examples: [], scoringGroups: [], objectives: [], identities: [], missions: [], route: []}, league: {tiers: [], points: [], season: [], tickets: [], score: []}});
 const objectives = guard('objectives', () => buildObjectives(warn, skills), {missions: [], milestones: [], otherQuests: [], achievementGroups: [], missingCopy: []});
+const items = guard('items', () => buildItems(warn, skills), {items: [], groups: []});
+const soundsEmpty = {catalogOk: false, cuesOk: false, states: [], keepScreens: [], mapBgm: [], cues: [], excluded: [], widgets: [], assetSounds: [], problems: [], meta: {}};
+let sounds = guard('sounds', () => buildSounds(warn), soundsEmpty);
 
 const generatedAt = new Date().toISOString();
-const {payload: resolved, stats, missing} = await resolveImages({skills, equipment, dungeons, shop, objectives, competitive, events}, {offline: args.has('--offline')});
-for (const ruid of missing) warn(`이미지: 공개 리소스 서버에서 찾을 수 없는 RUID ${ruid} (빈 칸으로 표시)`);
+sounds = await attachSoundMeta(sounds, [...soundRuids], {offline: args.has('--offline'), cacheFile: path.join(cacheDir, 'sound-meta.json')}).catch(() => sounds);
+const {payload: resolved, stats, missing} = await resolveImages({skills, equipment, dungeons, shop, objectives, competitive, items, sounds, events}, {offline: args.has('--offline')});
+for (const ruid of missing) warn(soundRuids.has(ruid) ? `사운드: 공개 리소스 서버에서 받을 수 없는 RUID ${ruid} (재생 불가로 표시)` : `이미지: 공개 리소스 서버에서 찾을 수 없는 RUID ${ruid} (빈 칸으로 표시)`);
 const {events: eventsResolved, ...payload} = resolved;
 
 // Every icon carries its in-game link (lib/catalog.mjs). A linked RUID whose image could not be
@@ -42,13 +48,16 @@ const walk = (node, tab) => {
   for (const [k, v] of Object.entries(node)) if (k !== 'link') walk(v, tab);
 };
 walk(payload.skills, 'skills'); walk(payload.equipment, 'equipment'); walk(payload.dungeons, 'dungeons'); walk(payload.shop, 'shop');
-const linkProblems = {skills: new Set(), equipment: new Set(), dungeons: new Set(), shop: new Set()};
+walk(payload.items, 'items'); walk(payload.sounds, 'sounds');
+const linkProblems = {skills: new Set(), equipment: new Set(), dungeons: new Set(), shop: new Set(), items: new Set(), sounds: new Set()};
 for (const [tab, node] of linkNodes) {
-  if (node.link.status === 'linked' && missingSet.has(node.link.ruid)) node.link = {...node.link, status: 'unloaded', label: '이미지를 불러올 수 없음'};
-  if (node.link.status !== 'linked' && node.enabled !== false) linkProblems[tab].add(node.id || `${node.name}|${node.link.via}`);
+  if (node.link.status === 'linked' && missingSet.has(node.link.ruid)) node.link = {...node.link, status: 'unloaded', label: tab === 'sounds' ? '사운드 파일을 받을 수 없음' : '이미지를 불러올 수 없음'};
+  if (node.link.status !== 'linked' && node.enabled !== false) linkProblems[tab].add(node.id || node.key || `${node.name}|${node.link.via}`);
 }
-// Shop / missions / achievements: a visible (enabled) row with any problem counts once.
+// Shop / missions / achievements / items: a visible (enabled) row with any problem counts once.
 for (const p of payload.shop.products) if (p.enabled && p.problems.length) linkProblems.shop.add(p.id);
+for (const i of payload.items.items) if (i.enabled && i.problems.length) linkProblems.items.add(i.id);
+for (const p of payload.sounds.problems) linkProblems.sounds.add(p);
 const rowProblems = rows => rows.filter(o => o.enabled && o.problems.length).length;
 const O = payload.objectives;
 const liveCounts = {daily: rowProblems([...O.missions, ...O.milestones, ...O.otherQuests]),
@@ -67,7 +76,8 @@ else fs.writeFileSync(path.join(catalogDir, 'events.html'), `<!doctype html><met
 
 console.log(JSON.stringify({
   events: events?.eventCount ?? 0, skills: skills.skills.length, equipment: equipment.items.length,
-  dungeons: dungeons.dungeons.length, shopProducts: shop.products.length, missions: objectives.missions.length, achievements: objectives.achievementGroups.reduce((s, g) => s + g.items.length, 0), monsters: Object.keys(dungeons.monsters).length, reserveMonsters: dungeons.reserve.length,
+  dungeons: dungeons.dungeons.length, shopProducts: shop.products.length, items: items.items.length,
+  sounds: {bgmTracks: sounds.states.reduce((s, x) => s + x.tracks.length, 0), mapBgm: sounds.mapBgm.length, uiCues: sounds.cues.length, widgetSounds: sounds.widgets.length}, missions: objectives.missions.length, achievements: objectives.achievementGroups.reduce((s, g) => s + g.items.length, 0), monsters: Object.keys(dungeons.monsters).length, reserveMonsters: dungeons.reserve.length,
   images: stats, linkProblems: data.linkProblems, warnings: warnings.length, failedTabs: Object.keys(errors),
 }, null, 2));
 if (warnings.length) console.log('데이터 경고:\n  - ' + warnings.slice(0, 30).join('\n  - ') + (warnings.length > 30 ? `\n  … 외 ${warnings.length - 30}건 (HTML 상단에서 전체 확인)` : ''));

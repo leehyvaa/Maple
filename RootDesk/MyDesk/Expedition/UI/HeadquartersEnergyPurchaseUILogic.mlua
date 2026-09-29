@@ -1,5 +1,6 @@
 @Logic
 script HeadquartersEnergyPurchaseUILogic extends Logic
+	property integer PurchaseMaxBundles = 0
 	-- Product-home energy "+" button and its crystal-to-energy purchase popup.
 
 	property table RegisteredContexts = nil
@@ -117,6 +118,7 @@ script HeadquartersEnergyPurchaseUILogic extends Logic
 	method void ApplyRule(table rule)
 		-- Rules come from the server projection because the rule dataset is server-only.
 		if rule == nil then return end
+		self.PurchaseMaxBundles = math.floor(tonumber(rule.maxBundles) or 0)
 		self.HoldMax = math.floor(tonumber(rule.holdMax) or 0)
 		self.BundleAmount = math.floor(tonumber(rule.amount) or 0)
 		self.CrystalCost = math.floor(tonumber(rule.crystalCost) or 0)
@@ -144,8 +146,8 @@ script HeadquartersEnergyPurchaseUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method integer MaxBundles()
-		-- The server rejects more than 1000 bundles in one request.
-		return math.min(1000, self:RoomBundles(), self:AffordableBundles())
+		-- Use the same request bound projected from the server policy.
+		return math.min(self.PurchaseMaxBundles, self:RoomBundles(), self:AffordableBundles())
 	end
 
 	@ExecSpace("ClientOnly")

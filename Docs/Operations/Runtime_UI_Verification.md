@@ -143,7 +143,7 @@ _ExpeditionMaintenanceUILogic:Open()              -- 뷰 내용 구성
 
 ## 2026-09-29 UI 축소·로케일 삭제 커밋 추가 점검
 
-대상은 `eb6e3b34`(엔티티 축소)와 `05ccfcf8`(로케일 정리)이며 각각 부모 커밋 및 현재 작업본을 비교했다. 전자는 7개 `.ui`에서 엔티티 1,100개를 삭제했다. 반복 셀의 템플릿 전환도 포함되므로 삭제 수를 결함 수로 해석하지 않는다. 기존 엔티티의 위치·크기·displayOrder 변경은 없었으며, 삭제·템플릿 전환과 런타임 배치가 주요 점검 대상이다. 앞서 복구한 본부 리그·임무 아이콘·임무 문구 13개는 아래 미해결 목록에서 제외한다.
+대상은 `eb6e3b34`(엔티티 축소)와 `05ccfcf8`(로케일 정리)이며 각각 부모 커밋 및 당시 작업본을 비교했다. 전자는 7개 `.ui`에서 엔티티 1,100개를 삭제했다. 반복 셀의 템플릿 전환도 포함되므로 삭제 수를 결함 수로 해석하지 않는다. 기존 엔티티의 위치·크기·displayOrder 변경은 없었으며, 삭제·템플릿 전환과 런타임 배치가 주요 점검 대상이다. 앞서 복구한 본부 리그·임무 아이콘·임무 문구 13개는 아래 추가 발견에서 제외한다. 표는 복구 전 발견이며 후속 복구 상태는 아래에 구분한다.
 
 | 추가 발견 | 근거 / 현재 상태 |
 |---|---|
@@ -156,7 +156,16 @@ _ExpeditionMaintenanceUILogic:Open()              -- 뷰 내용 구성
 
 구분한 변경: 탐험 출발 몬스터 아이콘은 부모 renderer에 직접 그리는 대체 경로가 있다. 출발 대원 분석의 6개 막대는 삭제되고 행 안의 수치 텍스트로 바뀌어 시각적 정보량이 줄었다. 운영 행의 임시 -72/76 배치는 `PlaceGrid`가 82/70 또는 180/70으로 다시 배치한다. 전투 셀·HP·배우는 런타임 풀과 표시 순서 보정이 있고, 스킬 선택 레이더는 Polygon/Line 렌더러로 대체되어 있어 삭제만으로 소실로 판정하지 않았다. 이들 모든 콘텐츠·해상도 조합을 실행 검증한 것은 아니다.
 
-이 추가 점검은 결함 식별까지 수행했으며 위 항목의 복구는 아직 적용하지 않았다. 복구 시 축소 빌더도 함께 수정하고, 네 미니게임의 입력 경로·상점 등급 표시·동적 번역 및 재생성 후 구조를 검증한다. 일회성 비교 결과와 조사 스크립트는 시스템 임시 폴더에 두었다.
+### 후속 복구 적용 및 검증
+
+사용자의 전체 복구 요청으로 삭제된 시각 요소 373개를 UIBuilder로 복원했다(미니게임 265, 상점 77, 본부 13, 출발 능력치 18). 기존 UUID·후속 기능 수정은 보존하고 누락 경로만 재생성했다. 미니게임·상점 축소 빌더는 시각 요소를 삭제하지 않으며, 본부 아이콘·장식과 출발 능력치 Value/Bar도 보존한다. `RenderSquadPower`는 독립 수치와 6개 막대 비율을 다시 갱신한다. 번역 55개는 삭제 전 KO/EN 원문으로 복원했고, 복구한 미니게임 안내 16개에는 `ui.minigame.visual.*`를 연결했다.
+
+- `ui_visual_recovery.test.cjs`: 네 빌더 재적용·미니게임 재생성·배경/전경 순서·12단 등급 띠·아이콘·능력치 자식·번역 71개 PASS.
+- `dispatch_stat_bar_regression.py`: 실제 RenderSquadPower의 실전 능력치 합계·수치·막대 비율·빈 편성 초기화 PASS. 본부 리그 회귀 2개도 PASS.
+- Maker: 빌드 오류 0(경고 48). 등록된 Navigate → 실제 테스트 메뉴 SelectKind/RequestPreview → START_MINIGAME_TEST 경로에서 화살 회피·쇠창살·채광의 `RECOVERY_GAME ... failures=0`, 자물쇠의 `RECOVERY LOCK tip=true legend=true text=정밀 성공`을 확인했다. 화살/쇠창살 배경보다 플레이어/커서가 앞에 있고, 공통 입력 안내도 활성화되어 한국어로 표시됐다. 게임을 끝까지 조작해 점수·보상을 검증한 것은 아니다.
+- 미완료 실행 검증: 상점 상품·확인창 등급 띠와 출발 편성의 실제 화면은 Play가 반복 종료되어 종합 완료 로그를 확보하지 못했다. 로컬 구조·렌더 메서드 검사와 실제 Maker 화면 확인을 구분한다. 다른 Maker 작업과 겹치지 않을 때 `tools/msw/fixtures/ui_visual_recovery_client.lua`를 client에 실행하고 `maker_logs(kind="normal")`에서 `RECOVERY_ALL_DONE failures=0` 및 화면 소유권·오류를 확인한다. 이 픽스처는 구매·편성 확정·탐험 출발을 하지 않는다.
+
+일회성 비교 결과·수정 전 UI 스냅샷·조사 스크립트는 시스템 임시 폴더에 두었다. 재사용할 회귀 테스트와 Maker 입력만 `tools/msw/tests/` 및 `tools/msw/fixtures/`에 보관한다.
 
 ## 치료소·미니게임 진입과 종료 확인 (2026-09-14)
 
@@ -206,3 +215,7 @@ _ExpeditionMaintenanceUILogic:Open()              -- 뷰 내용 구성
 - Maker에서 `rootAbsent=true`, `actionAbsent=true`, `directOpenAbsent=true`, `retiredPresenterAbsent=true`를 확인했다. 옛 액션은 `ROUTE_UNKNOWN`, `SHOW_BASE`에 옛 화면 키를 넘기는 우회 호출은 `BASE_SCREEN_UNKNOWN`으로 거부됐으며 `MODAL/PRODUCT_HOME`, `homeEnabled=true`, `modalCount=1`이 유지됐다.
 - 현행 탐험 화면은 `TRANSITION_DONE action=OPEN_DUNGEON_EXPEDITION layer=MODAL screen=DUNGEON_EXPEDITION` 및 `ENTRY step=DUNGEON`으로 확인했다. 회귀 테스트 `dispatch_entry_boundary_regression.py` 3건 통과, Maker 빌드 오류 0·경고 48, 해당 최종 실행 로그 오류 0.
 - 전체 `audit_ui_motion_input.cjs`는 별도 `PartyStatusHudUI`의 입력 차단 8건 때문에 실패 상태다. 삭제 대상 UI의 검사 실패는 없다.
+
+### 정비·던전 선택 배치 보정 검증
+
+OPEN_MANAGEMENT 완료 후 탭 TouchArea와 필터의 월드 좌표 간격은 12.2505로 양수였다. OPEN_DUNGEON_EXPEDITION 완료 후 안내문과 첫 행 간격은 45.5719로 양수, 일반 행은 이름과 지형·권장 전투력만 표시했다. MUTATION 선택에서 비개방 1·2·5번은 Button.Enable=false, 비개방 요일만 표시, 이름 빈 문자열·요약 비활성, SelectDungeon 호출 뒤 선택 불변이었다. 회색 표면 RUID는 d3c485285afd4d8b9b2c0cbbfd8bd88c였다. 개방 DUN_MUT_SNOW 선택 후 난이도 편집은 active=true·inside=true, 설명과의 간격 8.8204였다. 설명의 엔진 계산 높이 98.13이 확보한 108 안에 들어가 fits=true를 확인했다. 최종 Maker 빌드 오류 0(경고 48), 해당 새 실행 로그 오류 0. 물리 마우스 입력과 스크린샷 육안 검사는 수행하지 않았다. dispatch_closed_day_regression.py는 비개방/개방/일반 행 재사용·클릭 거부·초기 nil 목록을 검증한다.

@@ -1,10 +1,15 @@
 @Logic
 script OperatorRosterStorageLogic extends Logic
+
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Cache validated operational limits before processing operator requests.
+		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
 	property string StorageName = "DE_OPERATOR_ROSTER_V1"
 	property string RosterKey = "roster:v2"
-	property integer MaxOperators = 64
-	property integer MaxPendingAdminGrants = 16
-	property integer AdminApprovalTtlDays = 7
 
 	@ExecSpace("ServerOnly")
 	method table DecodeDocument(string raw)
@@ -136,7 +141,7 @@ script OperatorRosterStorageLogic extends Logic
 			if existing ~= nil then
 				return self:IsActiveEntry(existing, _UtcSchedulePolicyLogic:NowUtcMs()) and existing or nil
 			end
-			if self:CountEntries(loaded.data.entries) >= self.MaxOperators then return nil end
+			if self:CountEntries(loaded.data.entries) >= self:GetPolicy().OPS_ROSTER_MAX then return nil end
 			local nowUtcMs = _UtcSchedulePolicyLogic:NowUtcMs()
 			loaded.data.entries[profileCode] = {
 				enabled = true, roles = { LEGACY = true }, legacyCapabilities = legacy.capabilities,
@@ -193,12 +198,12 @@ script OperatorRosterStorageLogic extends Logic
 		end
 		local pending = data.pendingAdminGrants[subjectProfileCode]
 		if pending == nil then
-			if self:CountPendingAdminGrants(data.pendingAdminGrants, nowUtcMs) >= self.MaxPendingAdminGrants then
+			if self:CountPendingAdminGrants(data.pendingAdminGrants, nowUtcMs) >= self:GetPolicy().OPS_PENDING_GRANTS_MAX then
 				return { ok = false, code = "ADMIN_APPROVAL_QUEUE_FULL", save = false }
 			end
 			data.pendingAdminGrants[subjectProfileCode] = { requestedByProfileCode = actorProfileCode,
 				reason = reason, requestedAtUtcMs = nowUtcMs,
-				expiresAtUtcMs = nowUtcMs + self.AdminApprovalTtlDays * 86400000 }
+				expiresAtUtcMs = nowUtcMs + self:GetPolicy().OPS_APPROVAL_TTL_DAYS * 86400000 }
 			return { ok = true, code = "ADMIN_APPROVAL_PENDING", save = true, approvalPending = true,
 				securityAdminCount = adminCount }
 		end
@@ -210,7 +215,7 @@ script OperatorRosterStorageLogic extends Logic
 		if not self:IsActiveEntry(requester, nowUtcMs) or requester.roles.SECURITY_ADMIN ~= true then
 			data.pendingAdminGrants[subjectProfileCode] = { requestedByProfileCode = actorProfileCode,
 				reason = reason, requestedAtUtcMs = nowUtcMs,
-				expiresAtUtcMs = nowUtcMs + self.AdminApprovalTtlDays * 86400000 }
+				expiresAtUtcMs = nowUtcMs + self:GetPolicy().OPS_APPROVAL_TTL_DAYS * 86400000 }
 			return { ok = true, code = "ADMIN_APPROVAL_PENDING", save = true, approvalPending = true,
 				securityAdminCount = adminCount }
 		end
@@ -231,12 +236,12 @@ script OperatorRosterStorageLogic extends Logic
 		if adminCount <= 1 then return { ok = false, code = "LAST_SECURITY_ADMIN", save = false } end
 		local pending = data.pendingAdminRevokes[subjectProfileCode]
 		if pending == nil or pending.role ~= role then
-			if self:CountPendingAdminGrants(data.pendingAdminRevokes, nowUtcMs) >= self.MaxPendingAdminGrants then
+			if self:CountPendingAdminGrants(data.pendingAdminRevokes, nowUtcMs) >= self:GetPolicy().OPS_PENDING_GRANTS_MAX then
 				return { ok = false, code = "ADMIN_APPROVAL_QUEUE_FULL", save = false }
 			end
 			data.pendingAdminRevokes[subjectProfileCode] = { requestedByProfileCode = actorProfileCode,
 				role = role, reason = reason, requestedAtUtcMs = nowUtcMs,
-				expiresAtUtcMs = nowUtcMs + self.AdminApprovalTtlDays * 86400000 }
+				expiresAtUtcMs = nowUtcMs + self:GetPolicy().OPS_APPROVAL_TTL_DAYS * 86400000 }
 			return { ok = true, code = "ADMIN_REVOKE_APPROVAL_PENDING", save = true,
 				approvalPending = true, securityAdminCount = adminCount }
 		end
@@ -248,7 +253,7 @@ script OperatorRosterStorageLogic extends Logic
 		if not self:IsActiveEntry(requester, nowUtcMs) or requester.roles.SECURITY_ADMIN ~= true then
 			data.pendingAdminRevokes[subjectProfileCode] = { requestedByProfileCode = actorProfileCode,
 				role = role, reason = reason, requestedAtUtcMs = nowUtcMs,
-				expiresAtUtcMs = nowUtcMs + self.AdminApprovalTtlDays * 86400000 }
+				expiresAtUtcMs = nowUtcMs + self:GetPolicy().OPS_APPROVAL_TTL_DAYS * 86400000 }
 			return { ok = true, code = "ADMIN_REVOKE_APPROVAL_PENDING", save = true,
 				approvalPending = true, securityAdminCount = adminCount }
 		end
@@ -313,7 +318,7 @@ script OperatorRosterStorageLogic extends Logic
 			local current = data.entries[subjectProfileCode]
 			local currentActive = self:IsActiveEntry(current, nowUtcMs)
 			if current == nil and role ~= "REVOKE" and role ~= "SECURITY_REVOKE"
-				and self:CountEntries(data.entries) >= self.MaxOperators then return { ok = false, code = "ROSTER_FULL" } end
+				and self:CountEntries(data.entries) >= self:GetPolicy().OPS_ROSTER_MAX then return { ok = false, code = "ROSTER_FULL" } end
 			self:ExpirePendingAdminGrants(data, nowUtcMs)
 			local adminCount = self:CountSecurityAdmins(data.entries, nowUtcMs)
 			local outcome = nil

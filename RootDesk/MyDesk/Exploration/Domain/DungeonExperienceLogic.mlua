@@ -1,6 +1,18 @@
 @Logic
 script DungeonExperienceLogic extends Logic
 
+	property table Tuning = nil
+
+	@ExecSpace("ServerOnly")
+	method table GetTuning()
+		-- Cache validated exploration policy values for subsequent run decisions.
+		if self.Tuning ~= nil then return self.Tuning end
+		self.Tuning = {
+			miningBonusCap = _ExplorationRuleCatalogLogic:GetInteger("MINING_EXPERIENCE_BONUS_CAP_BP")
+		}
+		return self.Tuning
+	end
+
 	@ExecSpace("ServerOnly")
 	method table GetLedger(table party)
 		-- Activity XP belongs to the expedition, independently of carried or stolen loot.
@@ -51,7 +63,7 @@ script DungeonExperienceLogic extends Logic
 		local base = minimum + _DungeonExplorationRulesLogic:HashDeterministic(run.seed, key) % (maximum - minimum + 1)
 		local scoreMax = math.max(1, _ExplorationRuleCatalogLogic:GetInteger("MINIGAME_SCORE_MAX"))
 		local score = math.max(0, math.min(scoreMax, verifiedScore))
-		local bonusBp = math.floor(math.min(2000, rule.miningExpMaxBonusBp) * score / scoreMax)
+		local bonusBp = math.floor(math.min(self:GetTuning().miningBonusCap, rule.miningExpMaxBonusBp) * score / scoreMax)
 		return self:Accumulate(run, party, "mining", key, math.floor(base * (10000 + bonusBp) / 10000))
 	end
 

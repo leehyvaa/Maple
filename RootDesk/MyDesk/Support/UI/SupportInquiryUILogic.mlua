@@ -1,5 +1,13 @@
 @Logic
 script SupportInquiryUILogic extends Logic
+
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Reuse the validated public support policy without querying storage or datasets per event.
+		if self.PolicyRules == nil then self.PolicyRules = _SupportPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
 	property Entity ScreenRoot = "8d41ba19-0da5-4954-a468-64bbae4a1d88"
 	property table Bindings = {}
 	property boolean InboxMode = false
@@ -220,8 +228,8 @@ script SupportInquiryUILogic extends Logic
 		if self.SubmissionJson=="" then
 			local body=self:Control("Form/Body").TextGUIRendererInputComponent.Text or ""
 			local incidentTime=self:Control("Form/IncidentTime").TextGUIRendererInputComponent.Text or ""
-			if #incidentTime>240 then self:Status("invalid") return end
-			if not self.NoticeAccepted or #body>1800 or string.match(body,"%S")==nil then self:Status("invalid") return end
+			if #incidentTime>self:GetPolicy().INCIDENT_TEXT_BYTES then self:Status("invalid") return end
+			if not self.NoticeAccepted or #body>self:GetPolicy().BODY_BYTES or string.match(body,"%S")==nil then self:Status("invalid") return end
 			self.SubmissionId=_UtilLogic:NewGuid()
 			self.AttachDiagnostics=true
 			local capturedAt=_UtcSchedulePolicyLogic:NowUtcMs()
@@ -247,8 +255,8 @@ script SupportInquiryUILogic extends Logic
 		local compact=payload.diagnosticsCompact or ""
 		payload.diagnosticsCompact=nil
 		local part=self._T.uploadPart or 1
-		local envelope={kind="SUPPORT_UPLOAD",submissionId=self.SubmissionId,part=part,total=math.ceil(#compact/6000),bytes=#compact,
-			text=string.sub(compact,(part-1)*6000+1,part*6000)}
+		local envelope={kind="SUPPORT_UPLOAD",submissionId=self.SubmissionId,part=part,total=math.ceil(#compact/self:GetPolicy().UPLOAD_CHUNK_BYTES),bytes=#compact,
+			text=string.sub(compact,(part-1)*self:GetPolicy().UPLOAD_CHUNK_BYTES+1,part*self:GetPolicy().UPLOAD_CHUNK_BYTES)}
 		if part==1 then envelope.header=payload end
 		local raw=_HttpService:JSONEncode(envelope)
 		if #raw>16384 then self:Status("invalid") return end
@@ -335,7 +343,7 @@ script SupportInquiryUILogic extends Logic
 		if self.RequestAction=="SUBMIT" then
 			if payload.upload~=nil then
 				if payload.upload.part~=self._T.uploadPart then self:Status("unconfirmed") return end
-				self._T.uploadPart=payload.upload.part+1 self._T.uploadNextAt=_UtilLogic.ElapsedSeconds+0.6
+				self._T.uploadPart=payload.upload.part+1 self._T.uploadNextAt=_UtilLogic.ElapsedSeconds+self:GetPolicy().UPLOAD_INTERVAL_SECONDS
 				return
 			end
 			if type(payload.ticketId)~="string" or payload.ticketId=="" then self:Status("unconfirmed") return end
@@ -411,10 +419,10 @@ script SupportInquiryUILogic extends Logic
 		local export=self._T.caseExport
 		if export~=nil and self.ScreenRoot.Enable and self.RequestId=="" and export.ticketId==self.SelectedTicketId
 			and _UtilLogic.ElapsedSeconds>=(self._T.exportPollAt or 0) then
-			self._T.exportPollAt=_UtilLogic.ElapsedSeconds+3
+			self._T.exportPollAt=_UtilLogic.ElapsedSeconds+self:GetPolicy().EXPORT_POLL_SECONDS
 			self:Request("READ",_HttpService:JSONEncode({kind="CASE",ticketId=export.ticketId,exportId=export.id}))
 		end
-		if self.RequestId ~= "" and _UtilLogic.ElapsedSeconds-self.RequestStarted>35 then
+		if self.RequestId ~= "" and _UtilLogic.ElapsedSeconds-self.RequestStarted>self:GetPolicy().REQUEST_TIMEOUT_SECONDS then
 			self.RequestId="" self._T.caseExport=nil self:Status(self.RequestAction=="SUBMIT" and "unconfirmed" or "failed")
 		end
 	end
@@ -474,7 +482,7 @@ script SupportInquiryUILogic extends Logic
 		-- STORED acknowledges a durable Oracle commit; the PC copy remains an explicit download.
 		local pending=progress.state=="QUEUED" or progress.state=="SENDING"
 		self._T.caseExport=pending and progress or nil
-		self._T.exportPollAt=_UtilLogic.ElapsedSeconds+3
+		self._T.exportPollAt=_UtilLogic.ElapsedSeconds+self:GetPolicy().EXPORT_POLL_SECONDS
 		local key=pending and "case_sending" or ((progress.state=="STORED" or progress.state=="SENT") and "case_sent" or "case_failed")
 		self:Control("Inbox/Export").Enable=true
 		self:Control("Inbox/Export/Prev").Enable=false self:Control("Inbox/Export/Next").Enable=false

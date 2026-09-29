@@ -658,9 +658,10 @@ script ExpeditionDispatchUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RenderDungeonButton(ButtonComponent buttonIn, integer index)
+		-- Keeps dungeon names separate from right-aligned terrain/power and hides closed-day details.
 		local button = buttonIn
 		-- Updates client presentation state for render dungeon button.
-		local dungeon = self.VisibleDungeons[index]
+		local dungeon = self.VisibleDungeons ~= nil and self.VisibleDungeons[index] or nil
 		button.Entity.Enable = dungeon ~= nil
 		if dungeon == nil then
 			return
@@ -670,25 +671,32 @@ script ExpeditionDispatchUILogic extends Logic
 			SNOW = _PresentationCopyCatalogLogic:Text("ui.dispatch.029"),
 			RUINS = _PresentationCopyCatalogLogic:Text("ui.dispatch.030"),
 			CANYON = _PresentationCopyCatalogLogic:Text("ui.dispatch.031") }
-		local openPrefix = ""
-		if dungeon.grade == "MUTATION" then
-			local openToday = _MutationSchedulePolicyLogic:IsDungeonOpenToday(dungeon.dungeonId, DateTime.UtcNow.Elapsed)
-			if not openToday then
-				openPrefix = "[" .. _PresentationCopyCatalogLogic:Text("ui.dispatch.098") .. "] "
-			end
-		end
-		self:SetButtonText(button, openPrefix .. dungeon.dungeonName .. "\n" .. tostring(themes[dungeon.themeId] or dungeon.themeId)
-				.. " · "
-				.. tostring(dungeon.nodeCount)
-				.. _PresentationCopyCatalogLogic:Text("ui.dispatch.032")
-				.. tostring(dungeon.recommendedPower))
+		local available = self:IsDungeonAvailable(dungeon)
+		local name = button.Entity:GetChildByName("DungeonName")
+		local summary = button.Entity:GetChildByName("DungeonSummary")
+		name.Enable = available
+		summary.Enable = available
+		name.TextGUIRendererComponent.Text = available and dungeon.dungeonName or ""
+		summary.TextGUIRendererComponent.Text = available and (tostring(themes[dungeon.themeId] or dungeon.themeId)
+			.. _PresentationCopyCatalogLogic:Text("ui.dispatch.roster.recommended_power_prefix")
+			.. tostring(dungeon.recommendedPower)) or ""
+		self:SetButtonText(button, available and "" or _PresentationCopyCatalogLogic:Text("ui.dispatch.closed_day"))
+		button.Entity.TextGUIRendererComponent.HorizontalAlignment = TextHorizontalAlignmentOption.Center
+		button.Enable = available
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsDungeonAvailable(table dungeon)
+		-- Uses the existing schedule for both rendering and click handling.
+		return dungeon ~= nil and (dungeon.grade ~= "MUTATION"
+			or _MutationSchedulePolicyLogic:IsDungeonOpenToday(dungeon.dungeonId, DateTime.UtcNow.Elapsed))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SelectDungeon(integer index)
 		-- Selects one dungeon for review without advancing until the shared confirmation button is pressed.
 		local dungeon = self.VisibleDungeons ~= nil and self.VisibleDungeons[index] or nil
-		if dungeon == nil then
+		if not self:IsDungeonAvailable(dungeon) then
 			return
 		end
 		self.SelectedDungeon = dungeon
@@ -800,8 +808,24 @@ script ExpeditionDispatchUILogic extends Logic
 			local selected = self.SelectedDungeon ~= nil and row ~= nil
 				and row.dungeonId == self.SelectedDungeon.dungeonId
 			self:SetChoiceButtonVisual(button, selected)
+			self:RenderDungeonButton(button, index)
+			local available = self:IsDungeonAvailable(row)
+			if row ~= nil and not available then
+				button.Transition = TransitionType.None
+				button.Entity.SpriteGUIRendererComponent.ImageRUID = DataRef(
+					_PresentationAssetCatalogLogic:GetRuid("UI.DISPATCH_CHOICE.DISABLED"))
+				button.Entity.TextGUIRendererComponent.FontColor = Color(0.3, 0.32, 0.36, 1)
+			else
+				button.Transition = TransitionType.ColorTint
+			end
+			for _, childName in ipairs({"DungeonName", "DungeonSummary"}) do
+				button.Entity:GetChildByName(childName).TextGUIRendererComponent.FontColor =
+					selected and Color(0.12, 0.20, 0.35, 1) or Color.white
+			end
+			local leaf = button.Entity:GetChildByName("ThemeLeaf")
+			if isvalid(leaf) then leaf.Enable = false end
 			if isvalid(marker) then
-				marker.Enable = selected
+				marker.Enable = selected and available
 			end
 		end
 		local isMutation = self.SelectedDungeon ~= nil and self.SelectedDungeon.grade == "MUTATION"
@@ -814,7 +838,7 @@ script ExpeditionDispatchUILogic extends Logic
 			self.ConfirmMembersEntity.ButtonComponent.Enable = self.SelectedDungeon ~= nil and isOpenToday and requestIdle
 		end
 		if isvalid(self.EditDifficultyButton) then
-			self.EditDifficultyButton.Entity.Enable = isMutation and self.CurrentStep == "DUNGEON" and requestIdle
+			self.EditDifficultyButton.Entity.Enable = isMutation and isOpenToday and self.CurrentStep == "DUNGEON" and requestIdle
 		end
 		if self.SelectedDungeon == nil then
 			return

@@ -67,7 +67,8 @@ script MagicEngravingActionControllerLogic extends Logic
 
 		if protectDowngrade == true then
 			local currentGold = snapshot.gold or (snapshot.resources ~= nil and (snapshot.resources.gold or 0) or 0)
-			local cost = snapshot.skillRules ~= nil and (snapshot.skillRules.protectedRefineGoldCost or 10000) or 10000
+			local cost = snapshot.skillRules ~= nil and snapshot.skillRules.protectedRefineGoldCost or nil
+			if type(cost) ~= "number" or cost ~= cost or cost < 1 then return { handled = false } end
 			if currentGold < cost then
 				if statusText ~= nil then statusText.Text = _PresentationCopyCatalogLogic:Text("ui.engraving.gold_low") end
 				return { handled = false }

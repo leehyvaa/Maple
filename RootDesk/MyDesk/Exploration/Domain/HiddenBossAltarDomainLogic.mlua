@@ -1,5 +1,18 @@
 @Logic
 script HiddenBossAltarDomainLogic extends Logic
+
+	property table Tuning = nil
+
+	@ExecSpace("ServerOnly")
+	method table GetTuning()
+		-- Cache validated exploration policy values for subsequent run decisions.
+		if self.Tuning ~= nil then return self.Tuning end
+		self.Tuning = {
+			crystalCount = _ExplorationRuleCatalogLogic:GetInteger("ALTAR_CRYSTAL_OFFERING_COUNT"),
+			summonDelay = _ExplorationRuleCatalogLogic:GetInteger("ALTAR_SUMMON_DELAY_TICKS")
+		}
+		return self.Tuning
+	end
 	property any SummonCollisionPort = nil
 
 	@ExecSpace("ServerOnly")
@@ -100,7 +113,7 @@ script HiddenBossAltarDomainLogic extends Logic
 		local crystalCount = self:CountOffering(party, "resentment_crystal")
 		return { flowerId = flowerId, flowerCount = flowerCount, crystalCount = crystalCount,
 			flowerEnabled = available and flowerId ~= "" and flowerCount >= 1,
-			crystalEnabled = available and crystalCount >= 5,
+			crystalEnabled = available and crystalCount >= self:GetTuning().crystalCount,
 			remainingTicks = math.max(0, (hidden.summonDueTick or 0) - (run.elapsedTicks or 0)) }
 	end
 
@@ -141,7 +154,7 @@ script HiddenBossAltarDomainLogic extends Logic
 		local state = self:OfferingState(run, party)
 		local itemId, required = "", 0
 		if choice == "CHOICE_1" and state.flowerEnabled then itemId, required = state.flowerId, 1 end
-		if choice == "CHOICE_2" and state.crystalEnabled then itemId, required = "resentment_crystal", 5 end
+		if choice == "CHOICE_2" and state.crystalEnabled then itemId, required = "resentment_crystal", self:GetTuning().crystalCount end
 		if itemId == "" then return { ok = false, code = "ALTAR_OFFERING_UNAVAILABLE" } end
 		local hidden = run.environment.hiddenBoss
 		if hidden == nil then return { ok = false, code = "ALTAR_STATE_INVALID" } end
@@ -156,7 +169,7 @@ script HiddenBossAltarDomainLogic extends Logic
 		end
 		party.recoveredItems.rows = #kept > 0 and kept or nil
 		hidden.summonNodeId = party.nodeId
-		hidden.summonDueTick = (run.elapsedTicks or 0) + 15
+		hidden.summonDueTick = (run.elapsedTicks or 0) + self:GetTuning().summonDelay
 		hidden.summonedByPartyId = party.partyId
 		hidden.offeringItemId = itemId
 		hidden.encounterState = "SUMMONING"

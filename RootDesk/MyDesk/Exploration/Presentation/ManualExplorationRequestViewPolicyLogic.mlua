@@ -288,6 +288,23 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 			log("DE-MANUAL CANCELLED_BEFORE_ACTION version=" .. tostring(result.version))
 			return plan
 		end
+		if result.abandoned == true then
+			-- Ephemeral abandon closes the run with no settlement, so there is no map left to present.
+			plan.clearTimers = true
+			state.sessionActive = false
+			state.requestPhase = "IDLE"
+			state.pendingMoveFrom = ""
+			state.pendingMoveTo = ""
+			state.pendingCommandResult = nil
+			state.activeActivity = nil
+			plan.activityEnabled = false
+			plan.eventEnabled = false
+			plan.screenEnabled = false
+			plan.navigateAction = "OPEN_PRODUCT_HOME"
+			plan.navigatePayload = ""
+			log("DE-MANUAL ABANDON_CLOSED version=" .. tostring(result.version))
+			return plan
+		end
 		local previousManual = state.manual
 		state.pendingRivalOrigins = _ManualExplorationMapViewPolicyLogic:CaptureRivalNodes(state.manual)
 		state.run = result.run

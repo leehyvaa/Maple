@@ -1,6 +1,14 @@
 @Logic
 script PromotionPersonalityUILogic extends Logic
 
+	property table OperationsPolicy = nil
+
+	method table GetOperationsPolicy()
+		-- Cache validated public operational values without storage calls.
+		if self.OperationsPolicy == nil then self.OperationsPolicy = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.OperationsPolicy
+	end
+
 	property Entity PopupRoot = "427b7c5f-ca4a-433c-a3b3-368947ed1641"
 	property Entity OwnerRoot = "773a11ac-5fc6-47dd-bb77-13a3261e5245"
 	property TextGUIRendererComponent TitleText = "4db62414-b779-42e7-a39d-faf0b8555446"
@@ -51,7 +59,7 @@ script PromotionPersonalityUILogic extends Logic
 		self.OwnerContext = ownerContext
 		self.OwnerScreen = _UIScreenStateLogic.CurrentScreen
 		self.OwnerVisitStamp = ownerContext.currentVisit()
-		self.ResponseTimeout = 30
+		self.ResponseTimeout = self:GetOperationsPolicy().UI_PROMOTION_TIMEOUT_SECONDS
 		return true
 	end
 
@@ -97,7 +105,7 @@ script PromotionPersonalityUILogic extends Logic
 	method void SetBusy(boolean busy)
 		-- Disable both submissions until authoritative data or a matching resolution arrives.
 		self.Busy = busy
-		self.ResponseTimeout = busy and 30 or 0
+		self.ResponseTimeout = busy and self:GetOperationsPolicy().UI_PROMOTION_TIMEOUT_SECONDS or 0
 		self.KeepButton.Enable = not busy and self.Choice ~= nil and self.ResolveId == ""
 		self.ApplyButton.Enable = self.KeepButton.Enable
 		self.CloseButton.Enable = not busy or self.ResolveId == ""

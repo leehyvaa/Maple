@@ -264,6 +264,10 @@ script SkillEquipmentApplicationLogic extends Logic
 		end
 		if protectDowngrade == true then
 			local goldCost = _SkillEconomyCatalogLogic:GetProtectedRefineGoldCost()
+			if goldCost < 1 then
+				_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+				return self:Result(owner, { ok = false, code = "LOAD_NOT_READY", version = expectedInventoryVersion })
+			end
 			local goldResult = resources:SpendGoldOnce("refine-protect:" .. clientActionId, goldCost)
 			if not goldResult.ok then
 				_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)

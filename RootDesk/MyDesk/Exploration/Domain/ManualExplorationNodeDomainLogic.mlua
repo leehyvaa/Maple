@@ -1,6 +1,18 @@
 @Logic
 script ManualExplorationNodeDomainLogic extends Logic
 
+	property table Tuning = nil
+
+	@ExecSpace("ServerOnly")
+	method table GetTuning()
+		-- Cache validated exploration policy values for subsequent run decisions.
+		if self.Tuning ~= nil then return self.Tuning end
+		self.Tuning = {
+			ruinsChance = _ExplorationRuleCatalogLogic:GetInteger("RUINS_FARMING_ENCOUNTER_CHANCE_PERCENT")
+		}
+		return self.Tuning
+	end
+
 	@ExecSpace("ServerOnly")
 	method string HandleNode(table runIn, table partyIn)
 		-- Immediate node-function entry shared by NPCs, AUTO, the right-side USE_NODE button, and
@@ -209,7 +221,7 @@ script ManualExplorationNodeDomainLogic extends Logic
 		if siteKind == "SEALED_CHEST" then
 			local roll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed,
 				"RUINS_ENCOUNTER:" .. node.nodeId .. ":" .. party.partyId .. ":" .. tostring(run.turn) .. ":" .. tostring(party.commandIndex or 0)) % 100
-			if roll < 30 then
+			if roll < self:GetTuning().ruinsChance then
 				local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 				party.pendingNodeBattle = {
 					nodeId = node.nodeId,

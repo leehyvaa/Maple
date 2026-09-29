@@ -32,7 +32,7 @@ class UniqueSelectionInheritance(unittest.TestCase):
         self.assertEqual(lowered, 2)
         support.BuildCombatSkillSlotContext = self.lua.eval('function(self, character)\n' + body + '\nend')
         self.h.load_class('AsyncSnapshotLogic', {'CopyValue', 'ProjectPublicCombatant'})
-        self.h.load_class('FacilityJobDomainLogic', {'ClaimJob_HandlePromote', 'ClaimJob_HandleRetire', 'CountActiveMembers'})
+        self.h.load_class('FacilityJobDomainLogic', {'GetMinimumActiveRoster', 'ClaimJob_HandlePromote', 'ClaimJob_HandleRetire', 'CountActiveMembers'})
         with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/UniqueSkillEvolutionData.csv').open(encoding='utf-8-sig', newline='') as f:
             rows = list(csv.DictReader(f))
         data = self.lua.table_from({'GetRowCount': lambda _: len(rows),

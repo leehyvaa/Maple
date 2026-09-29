@@ -33,7 +33,7 @@
 | 던전 선택 화면의 던전별 UI 패널 배경 | `PresentationAssetData.csv`의 `DUNGEON.<dungeonId>.SELECT_BACKGROUND`; `resourceType=sprite`, `rendererUsage=IMAGE_RUID` |
 | 수동 탐험 지도 화면의 던전별 배경 | `PresentationAssetData.csv`와 `PresentationAssetVariantData.csv`의 `DUNGEON.<dungeonId>.MAP_BACKDROP`; `resourceType=sprite`, `rendererUsage=IMAGE_RUID` |
 | 자동 탐험 지도 진행 아이콘 | `ui/ManualExplorationUI.ui`의 `ScreenRoot/Window/AutoProgress/Icon`을 UIBuilder로 수정. 주황색 순환 화살표 RUID는 `dbf7486b22c1471ba0d68d59d3c637fc` (`sprite`, 그룹 `D3vBO` 등록). 투명 PNG 원본: `Assets/UI/AutoExploration/auto-cycle-orange.png`. `AUTO` 글자는 별도 Label이며 회전하지 않는다 |
-| 수동 탐험 미니게임 장식 | `tools/msw/builders/patch_exploration_minigames_ui.cjs`가 `ui/ManualExplorationUI.ui`의 `MiniGamePopup` 아래 황동 프레임·다이얼·광맥·균열·안전 경로·화살을 Polygon/Line/Sprite GUI로 구성. 전용 생성 이미지나 별도 RUID 등록은 없으며, 공용 패널 skin `2860136c06ab075439721c027de365af`과 진행 fill `f0911af597259044aa624a11332c0595`만 사용 |
+| 수동 탐험 미니게임 장식 | `tools/msw/builders/patch_exploration_minigames_ui.cjs`가 `ui/ManualExplorationUI.ui`의 `MiniGamePopup` 아래 황동 프레임·다이얼·광맥·균열·안전 경로·화살을 Polygon/Line/Sprite GUI로 구성. 플레이어·커서·예고선·바늘 끝·범례는 게임 정보이므로 엔티티 수를 줄이기 위해 삭제하지 않는다. `patch_manual_exploration_entity_budget.cjs`는 시각 요소를 보존하고 안내 16개의 로케일 연결만 적용한다. 전용 생성 이미지나 별도 RUID 등록은 없으며, 공용 패널 skin `2860136c06ab075439721c027de365af`과 진행 fill `f0911af597259044aa624a11332c0595`만 사용 |
 | 실제 월드 맵 배경·타일·오브젝트·NPC·포털 | `map/map01.map`을 Maker 또는 MapBuilder로 수정; 먼저 아래 인벤토리 명령으로 대상 path와 RUID 확인 |
 | 화면 테마 파츠(Blue Soft Volume) 교체 | `Docs/Assets/HomeBlueSoftVolumeAssets.json`의 등록 RUID와 해당 화면 빌더(`patch_home_blue_soft_volume.cjs`, `patch_remaining_blue_soft_volume.cjs`, `patch_member_detail_blue_soft_volume.cjs`, `patch_warehouse_blue_soft_volume.cjs`, `patch_maintenance_blue_soft_volume.cjs`)를 수정하고 UIBuilder로 `.ui`를 갱신. 선택 상태는 색 틴트가 아니라 전용 파츠 RUID로 표현하고, 원본 SVG/PNG는 `SourceAssets/redesign/ui-parts-v1/`에 보존하며 생성 스크립트는 `create_home_reference_surfaces.cjs`다 |
 
@@ -255,3 +255,5 @@ L 화면은 텍스트 `<` 뒤로가기와 조건부 집 모양 홈 버튼을 사
 - ?? ??? 25?? ?? ??? ??? `GameCatalog/assets/events/images/`, ?? RUID? `prompts.json`? ????(?? `D3vBO`).
 - ??? ??? `PresentationAssetData.csv`? `EVENT.<eventId>.ILLUSTRATION`???. `ManualExplorationEventPresentationSupportLogic.ApplyIllustration`? ?? ??? ??? ?? ???? ???? ?? ????? ?? ???? ????.
 - UI ???? `patch_event_illustrations_ui.cjs`? ?????. ?? ?? ? ???? ????? RUID? ??? CSV? ?? ?????.
+
+UI.DISPATCH_CHOICE.DISABLED는 비개방 변이 던전의 회색 버튼 표면이다. 선택/일반 버튼과 별도로 PresentationAssetData에서 관리한다.

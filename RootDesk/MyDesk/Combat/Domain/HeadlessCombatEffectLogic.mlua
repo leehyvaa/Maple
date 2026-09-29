@@ -1,6 +1,18 @@
 @Logic
 script HeadlessCombatEffectLogic extends Logic
 
+	property table Tuning = nil
+
+	@ExecSpace("ServerOnly")
+	method table GetTuning()
+		-- Resolve static combat rules once; subsequent combat ticks reuse this cache.
+		if self.Tuning ~= nil then return self.Tuning end
+		self.Tuning = {
+			ghostThreshold = _CombatRuntimeCatalogLogic:GetInteger("GHOST_WALK_DEFAULT_THRESHOLD_BP")
+		}
+		return self.Tuning
+	end
+
 	@ExecSpace("ServerOnly")
 	method void AdvanceTick(table units, table projectiles, table cues, integer tick, table rng, table coverage)
 		-- Preserve the original status -> shield -> projectile order while crossing the Logic
@@ -209,7 +221,7 @@ script HeadlessCombatEffectLogic extends Logic
 			if effect.statusId == "SLOW" then
 				for _, state in ipairs(target.monsterPassives or {}) do
 					if state.p.passive == "LOW_SLOW_RESIST" then
-						if target.hp <= target.maxHp * ((state.p.thresholdBp or 3500) / 10000) then
+						if target.hp <= target.maxHp * ((state.p.thresholdBp or self:GetTuning().ghostThreshold) / 10000) then
 							duration=math.max(1,math.floor(duration*(10000-state.p.valueBp)/10000))
 						end
 						break
@@ -606,7 +618,7 @@ script HeadlessCombatEffectLogic extends Logic
 			local root = effect.rootActionId or ""
 			if target.evolutionManaRoots[root] ~= true then
 				target.evolutionManaRoots[root] = true
-				_CombatManaStateLogic:Gain(target, 0.5, cues, tick)
+				_CombatManaStateLogic:Gain(target, _CombatManaStateLogic:GetTuning().damageTakenGain, cues, tick)
 			end
 		end
 		if target.alive and target.hp > 0 and target.team == "MONSTER" and remaining > 0

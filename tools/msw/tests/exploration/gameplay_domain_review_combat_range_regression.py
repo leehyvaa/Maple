@@ -162,6 +162,7 @@ class GameplayDomainReviewCombatLivenessRegression(unittest.TestCase):
                 method: lambda _, key, data=values: data[key],
             })
         self.lua.execute("""
+            _CombatSpatialCatalogLogic.GetDeploymentRules=function() return authoredCombatDeployment end
             function makeUnit(id, team, cell, index, hp)
                 local point = _PlacementCombatGridLogic:Cell(cell)
                 local basic = {id='BASIC', targetRule='NEAREST', cooldownTicks=20,

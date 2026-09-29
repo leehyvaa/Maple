@@ -1259,3 +1259,25 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 - 제단 소환: `HiddenBossAltarDomainLogic`은 EVENT→ALTAR 배치, 탐험 인벤토리 제물 검증·소모, `hiddenBoss.summonDueTick`/`summonNodeId` 예약과 기존 저장 배치 이관을 소유한다. `AdvanceDungeonTick`에서 15틱 후 활성화하며 `HiddenBossAltarPresenterLogic`은 기존 이벤트 창 안의 일러스트·세 선택지·비활성 버튼을 표시한다. A/B 이벤트는 생성하지 않으며 꽃 채집의 지배자 강화는 유지한다. `ApplyRivalPlunderPlan`은 전투 영수증과 함께 원한 서린 결정 1개를 지급한다.
 - 제단의 원본 EVENT 조우 참조는 유지한다. `DungeonCatalogLogic.ValidateNodeHandler`는 `ALTAR`에 `EVENT` 핸들러만 허용하며, 누락 참조나 전투 핸들러는 거절한다.
+
+전투 기본 마나와 몬스터 상태 효과의 미작성 기본값·숙련 상한·추격 배율은 `CombatRuntimeRuleData`가 소유합니다. `CombatManaStateLogic`, 고유/몬스터 스킬 실행 로직, `SkillMasteryScalingLogic`, 격자 이동 로직은 검증된 값을 첫 조회에 캐시해 반복 전투에 사용합니다. 구 리플레이 cue의 `maxMp` 표시 fallback은 서버 초기화 경로와 분리하여 유지합니다.
+
+챔피언스의 절차 생성 명단 기본 능력치·역할 배율·전략 점수·완료 경기/리플레이 보관 개수는 `ChampionsRuleData`에서 검증한 뒤 도메인 캐시에 보관합니다. 명단 크기와 최하 등수·상대 선택 한도는 기존 참가 수 규칙에서 파생합니다. 준비 시간 규칙을 읽지 못한 생성·라운드 반영·만료 수집은 상태를 바꾸기 전에 거부합니다.
+
+탐험 기본 이동력·제단 비용/소환 지연·채광 보너스 상한·기록/감지 경계·자동 탐색 순위/진행 간격은 `ExplorationNumericRuleData`에서 읽어 도메인별로 캐시한다. `closureClockVersion=1`의 180/30/15턴 값은 저장 호환 해석에만 남고 현행 v2는 기존 tick 카탈로그를 사용한다.
+
+`ManaStoneGradeUpDropPolicyLogic`과 `ManualRewardSummaryDomainLogic`의 등급별 마나석 확률/기본 묶음은 `ExplorationNumericRuleData.MANA_DROP_*`를 캐시한다. 기존 `StableRewardRoll` salt·추첨 순서·감쇠 계산은 유지하며, 이전 단일 등급 상승 확률과 구분한다.
+
+문의 운영 정책은 공개 `SupportPolicyData`를 `SupportPolicyCatalogLogic`이 원자 로드하며 양쪽 소비자가 캐시한다. 누락 시 GetRules는 중단하여 제한을 0으로 완화하지 않는다. 진단/첨부/목록/보관/재시도 수치만 옮겼으며 DataStorage 호출·키·분할·원자 저장 구조는 동일하다.
+
+LiveOps·개인 우편·진단의 운영 주기와 보관 한도는 공개 `OperationsPolicyData`를 `OperationsPolicyCatalogLogic`이 원자 검증한다. 소비자 GetPolicy는 로컬 캐시를 재사용하며 데이터 오류는 제한 없는 처리로 대체하지 않는다. 기존 DataStorage/전송 호출 경로는 그대로다.
+
+운영자 서버/화면의 조회·필터·검토·회수·감사·명부 한도는 `OperationsPolicyData.OPS_*`의 동일 키를 공유한다. `OperatorAccountFieldCatalogLogic`은 기존 API를 유지하면서 이 정책을 읽는다. 권한 검사·업무 영수증·원자 저장 및 구 frozen 우편 해석은 바꾸지 않는다.
+
+리그 팀/일정/시즌 및 PlayerLeagueComponent의 환산·기록 한도는 LeagueRuleData에서 검증 후 캐시한다. 새 네이티브 저장 호출은 추가하지 않는다.
+
+수치 정책 정리(2026-09-29): 공개 공간 geometry·계승 등급/슬롯·문의/운영 한도는 원자 카탈로그 뒤 소비자 캐시를 사용한다. 에너지 구매 및 리그 선택 인원은 서버 규칙을 클라이언트 DTO로 투영한다. 치료실의 가동 수는 생애 규칙이 소유하고, 이미 배정된 1~5 침대 인덱스는 보존한다. 구 붕괴/run/리플레이 형식의 해석 상수는 현재 튜닝과 분리해 유지한다.
+
+치료 비용의 반올림 단위·최소 가격과 가동 침대 수는 `CharacterLifecycleRuleData`의 `clinicInstantStepGold`·`clinicInstantMinGold`·`clinicOpenSlots`가 소유한다. 저장된 침대 인덱스와 기존 작업 완료·취소 경로는 유지한다. 리그 편성 인원과 에너지 구매 상한은 서버 DTO로 전달하고 화면도 같은 값을 검사한다.
+
+계승 허용 등급과 승급별 슬롯은 공개 `SkillGradeEconomyData`·`SkillSlotUnlockData`를 `SkillInheritanceCatalogLogic`이 원자 로드하여 서버·클라이언트에 제공한다. 고유 스킬의 단계별 기능 활성화는 `UniqueSkillEvolutionData.parametersJson`의 0/1 값, 보스 추가 스킬 등급은 `CombatRuntimeRuleData.BOSS_EXTRA_SKILL_GRADE_JSON`이 소유한다. 전투 격자 좌표는 공개 `CombatSpatialRuleData`의 5개 millipixel 정수에서 산출하며 기존 식 순서를 유지한다.

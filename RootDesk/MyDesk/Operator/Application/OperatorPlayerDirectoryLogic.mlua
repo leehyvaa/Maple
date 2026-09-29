@@ -1,6 +1,14 @@
 ﻿@Logic
 script OperatorPlayerDirectoryLogic extends Logic
 
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Cache validated operational limits before processing operator requests.
+		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
+
 	property table Queries = {}
 	property table PendingSummaries = {}
 	property table NextScanAt = {}
@@ -16,7 +24,7 @@ script OperatorPlayerDirectoryLogic extends Logic
 	method void SweepQueries(number delta)
 		-- Retain reusable sorted pages only while their query is recently active.
 		self.CleanupAge += math.max(0, delta)
-		if self.CleanupAge < 10 then return end
+		if self.CleanupAge < self:GetPolicy().OPS_DETAIL_CLEANUP_SECONDS then return end
 		self.CleanupAge = 0
 		for userId, query in pairs(self.Queries) do
 			if (query.expires or 0) <= _UtilLogic.ElapsedSeconds then self:ReleaseUser(userId) end
@@ -301,7 +309,7 @@ script OperatorPlayerDirectoryLogic extends Logic
 			if cursor ~= "" then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
 			query = { snapshotId = _UtilLogic:NewGuid(), signature = signature, request = request, matches = {}, offset = 1,
 				discovered = 0, verified = 0, failures = 0, complete = false, sorted = false, truncated = false,
-				startedAt = _UtcSchedulePolicyLogic:NowUtcMs(), actorUserId = userId, expires = now + 600 }
+				startedAt = _UtcSchedulePolicyLogic:NowUtcMs(), actorUserId = userId, expires = now + self:GetPolicy().OPS_CURSOR_TTL_SECONDS }
 			self.Queries[userId] = query
 			if request.searchField == "profileCode" and request.searchValue ~= nil and request.searchValue ~= "" then
 				if not _OperatorInspectionPolicyLogic:IsProfileCode(request.searchValue) then return { ok = false, code = "PROFILE_CODE_INVALID" } end
@@ -322,14 +330,14 @@ script OperatorPlayerDirectoryLogic extends Logic
 					self:ReleaseUser(userId) return { ok = false, code = "ACCOUNT_READ_FAILED", nativeCode = listing.code }
 				end
 				query.pages = listing.pages
-				self:ScanBudget(query, 8)
+				self:ScanBudget(query, self:GetPolicy().OPS_DIRECTORY_SCAN_BUDGET)
 			end
 		elseif not self:Allowed(userId) then
 			self.Queries[userId] = nil
 			return { ok = false, code = "OPERATOR_FORBIDDEN" }
 		elseif continuingScan then
 			if cursor ~= query.scanCursor or query.complete then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
-			self:ScanBudget(query, 8)
+			self:ScanBudget(query, self:GetPolicy().OPS_DIRECTORY_SCAN_BUDGET)
 		elseif continuingPage then
 			if not query.complete or not query.sorted then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
 			local snapshot, indexText = string.match(cursor, "^PAGE:([^:]+):(%d+)$")
@@ -339,8 +347,8 @@ script OperatorPlayerDirectoryLogic extends Logic
 			return { ok = false, code = "SNAPSHOT_EXPIRED" }
 		end
 		if self.Queries[userId] ~= query then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
-		query.expires = _UtilLogic.ElapsedSeconds + 600
-		if #query.matches >= 4000 and not query.complete then
+		query.expires = _UtilLogic.ElapsedSeconds + self:GetPolicy().OPS_CURSOR_TTL_SECONDS
+		if #query.matches >= self:GetPolicy().OPS_DIRECTORY_MATCH_MAX and not query.complete then
 			query.truncated = true
 			query.complete = true
 			query.finishedAt = _UtcSchedulePolicyLogic:NowUtcMs()
@@ -383,7 +391,7 @@ script OperatorPlayerDirectoryLogic extends Logic
 		-- Expire read cursors independently of the existing deferred summary-write cadence.
 		self:SweepQueries(delta)
 		self._T.summaryAge = (self._T.summaryAge or 0) + delta
-		if self._T.summaryAge < 60 or self._T.summaryBusy then return end
+		if self._T.summaryAge < self:GetPolicy().OPS_DIRECTORY_SUMMARY_SECONDS or self._T.summaryBusy then return end
 		self._T.summaryAge = 0
 		local profileCode = nil
 		for key, _ in pairs(self.PendingSummaries) do profileCode = key break end

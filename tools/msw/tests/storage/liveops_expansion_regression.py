@@ -8,7 +8,8 @@ from mlua_test_harness import create_harness
 
 class LiveOpsTests(unittest.TestCase):
     def setUp(self):
-        self.h=create_harness(); self.lua=self.h.lua
+        self.h=create_harness()
+        self.h.load_class('OperatorCompensationMailLogic', {'ApplyCrystalGrade'}); self.lua=self.h.lua
         for name in ['OperatorDataExplorerLogic','OperatorCaseManagementLogic','OperatorRestrictionLogic','OperatorBulkMailLogic','LiveOpsObservationLogic']:
             self.h.load_class(name)
         self.h.load_class('MasterDataValueLogic', {'CopyJsonSafe'})
@@ -66,7 +67,7 @@ class LiveOpsTests(unittest.TestCase):
         ''')
 
     def test_collect_copy_ack_and_pause_preserve_buffer(self):
-        self.h.load_class('OperatorCommandConsoleUILogic', {'ShowReport','ContinueCollection','Execute'})
+        self.h.load_class('OperatorCommandConsoleUILogic', {'GetPolicy','ShowReport','ContinueCollection','Execute'})
         self.lua.execute('''local c=_OperatorCommandConsoleUILogic
             c.ReportOutput={Text=''};c.ResultText={Text=''};c.Collecting=true;c.CollectPaused=false
             local report={kind='DE_ACCOUNT_EXPORT_PART',page=1,total=10,exportId='id',data=string.rep('a',9000)}
@@ -199,7 +200,7 @@ class LiveOpsTests(unittest.TestCase):
                 raw=nextRaw;writes=writes+1;return {ok=true}end
             _MailCatalogLogic={EnsureLoaded=function()return true end,MailTemplates={mail=template}}
             -- The bulk job delegates approved rewards to the frozen compensation boundary.
-            _OperatorCompensationMailLogic={QueueFrozen=function(_,actor,recipient,profile,payload,id)
+            _OperatorCompensationMailLogic={ApplyCrystalGrade=_OperatorCompensationMailLogic.ApplyCrystalGrade,QueueFrozen=function(_,actor,recipient,profile,payload,id)
                 assert(actor=='op' and recipient=='target' and profile=='' and id=='fixed-delivery')
                 assert(payload.sourceTemplateId=='mail' and payload.attachmentJson=='{}' and payload.retentionDays==7)
                 assert(_HttpService:JSONDecode(raw).targets[1].status=='UNKNOWN');calls=calls+1;return {ok=true,code='QUEUE_CONFIRMED'}end}
@@ -223,7 +224,7 @@ class LiveOpsTests(unittest.TestCase):
             _SharedStorageLogic.ReadLiveOpsPages=function()return {code=0,pages={IsLastPage=true,
                 GetCurrentPageDatas=function()return {{KeyInfo={Key='job:job-auto-1234'},Value=raw}}end}}end
             _MailCatalogLogic={EnsureLoaded=function()return true end,MailTemplates={mail=template}}
-            _OperatorCompensationMailLogic={QueueFrozen=function(_,actor,recipient,profile,payload,id)
+            _OperatorCompensationMailLogic={ApplyCrystalGrade=_OperatorCompensationMailLogic.ApplyCrystalGrade,QueueFrozen=function(_,actor,recipient,profile,payload,id)
                 assert(actor=='op' and recipient=='target' and profile=='' and id=='fixed-delivery')
                 assert(payload.sourceTemplateId=='mail' and payload.attachmentJson=='{}' and payload.retentionDays==7)
                 assert(_HttpService:JSONDecode(raw).targets[1].status=='UNKNOWN');calls=calls+1;return {ok=true,code='QUEUE_CONFIRMED'}end}
@@ -248,7 +249,7 @@ class LiveOpsTests(unittest.TestCase):
 
     def test_bootstrap_owner_requires_explicit_roster_and_role_changes_require_security_admin(self):
         self.h.load_class('OperatorAuthorizationLogic')
-        self.h.load_class('OperatorCommandLogic', {'ManageRole'})
+        self.h.load_class('OperatorCommandLogic', {'GetPolicy','ManageRole'})
         self.lua.execute('''local auth=_OperatorAuthorizationLogic
             local owner={PlayerComponent={ProfileCode=auth.BootstrapOwnerProfileCode}}
             local stranger={PlayerComponent={ProfileCode='stranger-profile'}}

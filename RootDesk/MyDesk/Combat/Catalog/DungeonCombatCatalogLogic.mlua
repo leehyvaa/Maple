@@ -1,6 +1,19 @@
 @Logic
 script DungeonCombatCatalogLogic extends Logic
 
+	property table BasicBox = nil
+
+	@ExecSpace("ServerOnly")
+	method table GetBasicBox()
+		-- Cache authored default hitbox dimensions before battle simulation.
+		if self.BasicBox == nil then
+			self.BasicBox = {melee = _CombatRuntimeCatalogLogic:GetInteger("BASIC_MELEE_BOX_WIDTH_MILLI") / 1000,
+				magic = _CombatRuntimeCatalogLogic:GetInteger("BASIC_MAGIC_BOX_WIDTH_MILLI") / 1000,
+				height = _CombatRuntimeCatalogLogic:GetInteger("BASIC_BOX_HEIGHT_MILLI") / 1000}
+		end
+		return self.BasicBox
+	end
+
 	property table DungeonBpMaps = nil
 
 	@ExecSpace("ServerOnly")
@@ -261,8 +274,8 @@ script DungeonCombatCatalogLogic extends Logic
 			effect = effect,
 			targetParams = {
 				hitType = pattern.hit_type or (pattern.selector == "ALL_IN_BOX_ENEMIES" and "AREA" or "SINGLE"),
-				boxWidth = pattern.box_width or 1.5,
-				boxHeight = pattern.box_height or 1.2,
+				boxWidth = pattern.box_width or self:GetBasicBox().melee,
+				boxHeight = pattern.box_height or self:GetBasicBox().height,
 				maxTargets = pattern.max_targets or _CombatSpatialCatalogLogic:GetInteger("DEFAULT_MAX_TARGETS")
 			},
 			canonicalTrigger = trigger

@@ -416,3 +416,20 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 증분 UI 보수의 선택 회귀는 `ui/loading_resolution_regression.py`의 `WidgetInputOwnershipRegression`(실제 ScrollItem/페이지 발신자, 레거시·현재 텍스트 포트)와 `tooling/incremental_review_execution.test.cjs`의 수동 저널·도움말 터치/상점·이적시장 닫기 작성 순서 사례다. Node는 정확한 `--test-name-pattern`으로 선택하며 크기·간격·UUID·다른 엔티티 보존·멱등성과 음성 입력 재검출을 확인한다. 호스트 검증을 실제 물리 클릭 근거로 확대하지 않는다.
 
 `storage/support_case_evidence_regression.py`: 실제 작성 로직의 ID 연결·9키 일괄 읽기·권한/감사/권한 회수·만료 페이지·접수 근거 한도·MSW 빈 table JSON·아카이브 정체성/청크·공용 시장 읽기 전용 검증. 네이티브 저장/결제/일부 아카이브 검증은 명시적 포트다. `tooling/support_case_review_regression.py`: 분할 JSON의 누락/혼합/충돌 차단, UTF-8 fixture, 미지급 단정 금지. `support_inquiry_regression.py`는 실제 JSON-safe 유틸과 CASE 로직을 로드한다.
+
+- `exploration/combat_tuning_catalog_regression.py`: 전투 이관 19개 값, 필수 키·범위 거부, 피해 마나 획득·상한, 숙련 상한과 캐시 재사용. 실제 카탈로그 로더를 실행하며 Maker 빌드와 구분한다.
+
+- `league/champions_tuning_catalog_regression.py`: 챔피언스 22개 이관 값, 필수 규칙·범위 거부, 생성 명단과 전략 점수·보관, 준비 규칙 누락 시 상태 불변.
+
+- `exploration/exploration_tuning_catalog_regression.py`: 탐험 14개 이관 값·필수 키/범위/상태 경계 거부, 감지·체력 상태·변화 기록 보관 경계와 캐시 재사용.
+
+- `exploration/mana_drop_tuning_regression.py`: 변경 전 실제 함수에서 고정한 528개 확률 경계 입력의 보상·추첨 salt/순서가 동일한지 검사한다. 채광 광석 분배는 명시적 포트이며 마나석 경로를 검증한다.
+
+- `storage/support_policy_catalog_regression.py`: 문의 공개 정책 41개 값·원자 로드·누락/범위/관계 오류·캐시·초기 진단 주기. DataStorage/외부 전송은 실행하지 않는다.
+
+- `storage/operations_policy_catalog_regression.py`: 문의 외 운영 정책 98개 값, 누락·범위·관계 오류의 원자 로드 거부와 캐시 재사용.
+
+- `league/league_tuning_catalog_regression.py`: 리그 4개 이관 값·누락/범위 거부·전투력 계산과 개별 보관 규칙 캐시.
+
+- `economy/tuning_policy_boundary_regression.py`: 보스 추가 등급/계승/치료 가격/침대 가동/비용/환율/에너지/고유 기능의 데이터 소유권과 거부 경계.
+- `tooling/tuning_file_ratchet.test.cjs`: 전체 후보 감소가 다른 파일의 증가를 숨기지 않는 경고, 신규 파일 기준 0, 손상된 기준 파일 거부.

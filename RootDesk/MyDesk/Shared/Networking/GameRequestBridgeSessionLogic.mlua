@@ -1,6 +1,14 @@
 @Logic
 script GameRequestBridgeSessionLogic extends Logic
 
+	property table OperationsPolicy = nil
+
+	method table GetOperationsPolicy()
+		-- Cache validated public operational values without storage calls.
+		if self.OperationsPolicy == nil then self.OperationsPolicy = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.OperationsPolicy
+	end
+
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Confirms that session-scoped bridge routing is registered before RPC handling begins.
@@ -136,7 +144,7 @@ script GameRequestBridgeSessionLogic extends Logic
 		bridge._T.dispatchCache = bridge._T.dispatchCache or {}
 		bridge._T.dispatchPending = bridge._T.dispatchPending or {}
 		local entry = bridge._T.dispatchCache[scope]
-		if entry ~= nil and now - entry.started < 5 and entry.stamp ~= ""
+		if entry ~= nil and now - entry.started < self:GetOperationsPolicy().REQUEST_DISPATCH_CACHE_SECONDS and entry.stamp ~= ""
 			and entry.stamp == bridge._T.entryDomainStamp then
 			log("DE-OPT DISPATCH_CACHE_HIT scope=" .. scope)
 			local previousStamp = bridge._T.responseDomainStamp
@@ -147,9 +155,9 @@ script GameRequestBridgeSessionLogic extends Logic
 			return
 		end
 		for key, pending in pairs(bridge._T.dispatchPending) do
-			if now - pending.started >= 5 and #pending.waiters == 0 then
+			if now - pending.started >= self:GetOperationsPolicy().REQUEST_DISPATCH_CACHE_SECONDS and #pending.waiters == 0 then
 				bridge._T.dispatchPending[key] = nil
-			elseif now - pending.started < 5 and pending.scope == scope
+			elseif now - pending.started < self:GetOperationsPolicy().REQUEST_DISPATCH_CACHE_SECONDS and pending.scope == scope
 				and pending.epoch == (bridge._T.entryCacheEpoch or 0) then
 				table.insert(pending.waiters, requestId)
 				log("DE-OPT DISPATCH_READ_JOIN scope=" .. scope)

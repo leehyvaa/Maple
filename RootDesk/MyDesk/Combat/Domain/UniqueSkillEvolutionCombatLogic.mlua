@@ -1,6 +1,18 @@
 @Logic
 script UniqueSkillEvolutionCombatLogic extends Logic
 
+	property table Tuning = nil
+
+	@ExecSpace("ServerOnly")
+	method table GetTuning()
+		-- Resolve static combat rules once; subsequent combat ticks reuse this cache.
+		if self.Tuning ~= nil then return self.Tuning end
+		self.Tuning = {
+			maxMp = _CombatRuntimeCatalogLogic:GetInteger("MANA_MAX_MP")
+		}
+		return self.Tuning
+	end
+
 	@ExecSpace("ServerOnly")
 	method integer FindStateNextRelevantTick(table unit, integer currentTick, integer maxTicks)
 		-- Report this owner's effect deadlines without mutating its queues or consuming RNG.
@@ -55,7 +67,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		if rule ~= nil then self:AddState(unit, rule) seen[rule.stageSkillId] = true end
 		for _, id in ipairs(unit.inheritedUniqueSkillIds or {}) do
 			local inherited = _UniqueSkillEvolutionCatalogLogic:Get(id, 1)
-			if inherited ~= nil and inherited.stage <= 4 and not seen[inherited.stageSkillId] then
+			if inherited ~= nil and _SkillInheritanceCatalogLogic:IsAllowedLevel(inherited.stage) and not seen[inherited.stageSkillId] then
 				self:AddState(unit, inherited) seen[inherited.stageSkillId] = true
 			end
 		end
@@ -66,10 +78,10 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		for _, state in ipairs(unit.evolutions) do
 			if state.rule.activationMode ~= "PASSIVE" then unit.uniquePassive = false end
 		end
-			unit.maxMp = unit.team == "PARTY" and not unit.uniquePassive and 3 or 0
+			unit.maxMp = unit.team == "PARTY" and not unit.uniquePassive and self:GetTuning().maxMp or 0
 			-- Optional native capstone readiness is a per-battle initial value, not a
 			-- resource grant or inherited-slot bonus. Missing/zero preserves old inputs.
-			if rule ~= nil and rule.stage == 5 and rule.activationMode ~= "PASSIVE"
+			if rule ~= nil and rule.activationMode ~= "PASSIVE"
 				and (rule.parameters.openingMp or 0) > 0 then
 				unit.mp = math.min(unit.maxMp, math.floor(rule.parameters.openingMp))
 			end
@@ -290,7 +302,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		local target=unit
 		local localCtx=self:Context(unit,ctx.units,ctx.cues,ctx.tick,ctx.rng)
 		if family=="vitality" then
-			if unit.hp*10000>unit.maxHp*p.thresholdBp and (rule.stage<3 or (state.buffUntil or 0)>ctx.tick) then return false end
+			if unit.hp*10000>unit.maxHp*p.thresholdBp and (p.allowFullHpRefresh~=1 or (state.buffUntil or 0)>ctx.tick) then return false end
 		elseif family=="bulwark" then
 			if (state.stanceUntil or 0)>ctx.tick then return false end
 		elseif family=="shadow" then
@@ -424,7 +436,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 				if target.statuses.STUN~=nil and target.statuses.STUN.sourceId==unit.id then target.statuses.STUN=nil end
 				for _, enemy in ipairs(self:Enemies(ctx,target.cell,p.radius,p.shatterTargets)) do
 					self:Damage(ctx,enemy,p.shatterBp,"MAGICAL","ICE",0)
-						if rule.stage>=4 and enemy.id~=target.id then self:Cold(ctx,enemy) end
+						if p.secondaryColdEnabled==1 and enemy.id~=target.id then self:Cold(ctx,enemy) end
 				end
 			else self:Cold(ctx,target) end
 		elseif family=="lightning" then self:Lightning(ctx,target)
@@ -558,7 +570,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 			local mark=state.owned[target.id]
 			if mark~=nil and mark.marked and mark.expire>tick then
 				local amount=(mark.amount or 0)+math.floor(actualHp*p.markBp/10000)
-					mark.amount=state.rule.stage>=4 and math.min(amount,math.floor(state.baseHp*p.markCapBp/10000)) or amount
+					mark.amount=p.markCapEnabled==1 and math.min(amount,math.floor(state.baseHp*p.markCapBp/10000)) or amount
 				if target.hp<=0 then self:ShadowKill(ctx,mark) end
 			end
 		end
@@ -640,7 +652,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		if area==nil then return end
 		if ctx.tick>=area.nextTick and ctx.tick<=area.expire then
 			area.nextTick=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(1)
-				if _UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(rule)=="gravity" and rule.stage>=4 and ctx.tick==area.start+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.pullSec) then self:Pull(ctx,area.cell) end
+				if _UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(rule)=="gravity" and p.pullEnabled==1 and ctx.tick==area.start+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.pullSec) then self:Pull(ctx,area.cell) end
 			for _, target in ipairs(self:Enemies(ctx,area.cell,p.radius,_UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(rule)=="gravity" and p.finishTargets or p.targets)) do
 				if _UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(rule)=="frost" then self:Cold(ctx,target)
 				else

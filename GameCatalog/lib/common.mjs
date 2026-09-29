@@ -98,6 +98,13 @@ export function image(ruidIn, prefer = ['png']) {
   if (!wanted.has(ruid)) wanted.set(ruid, prefer);
   return `@img:${ruid}`; // resolved into a real path by resolveImages()
 }
+// Sounds share the cache and freshness checks: the same CDN serves <ruid>.ogg for bgm/effect resources.
+export const soundRuids = new Set();
+export function sound(ruidIn) {
+  const src = image(ruidIn, ['ogg']);
+  if (src) soundRuids.add(src.slice(5));
+  return src;
+}
 
 // Returns image paths for every wanted RUID plus, per RUID, whether it could be loaded.
 // cache/meta.json remembers where each cached file came from (URL + ETag/size). Every online
@@ -108,7 +115,7 @@ export async function resolveImages(payload, {offline = false, log = console.log
   const missFile = path.join(cacheDir, 'missing.json'), metaFile = path.join(cacheDir, 'meta.json');
   const known = json(fs.existsSync(missFile) ? readText(missFile) : '', {});
   const meta = json(fs.existsSync(metaFile) ? readText(metaFile) : '', {});
-  const now = Date.now(), retryMs = 7 * 24 * 3600 * 1000;
+  const now = Date.now();
   const cached = ruid => wanted.get(ruid).map(ext => `${ruid}.${ext}`).find(f => fs.existsSync(path.join(cacheDir, f)));
   const ugc = privateSpriteThumbnails();
   const sourcesOf = ruid => {
@@ -148,8 +155,10 @@ export async function resolveImages(payload, {offline = false, log = console.log
     await Promise.all(Array.from({length: 16}, async () => { while (cursor < items.length) await fn(items[cursor++]); }));
   };
   if (network) {
-    const todo = [...wanted.keys()].filter(r => !cached(r) && !(known[r] && now - known[r] < retryMs && !ugc.has(r)));
-    if (todo.length) log(`  새 아이콘 ${todo.length}개 내려받는 중…`);
+    // Every online build retries anything not cached, so a fresh upload shows up at once. missing.json only
+    // records the last failure so offline builds can still flag those RUIDs instead of pointing at the CDN.
+    const todo = [...wanted.keys()].filter(r => !cached(r));
+    if (todo.length) log(`  캐시에 없는 아이콘·사운드 ${todo.length}개 내려받는 중…`);
     await pool(todo, async ruid => { if (await download(ruid)) downloaded++; else { failed++; known[ruid] = now; } });
     // Freshness: same RUID but different source/ETag/size means the resource was replaced.
     const check = [...wanted.keys()].filter(r => cached(r) && !todo.includes(r));

@@ -4,13 +4,13 @@ script SkillInheritancePolicyLogic extends Logic
 	method table BuildCandidates(table character)
 		-- Both the retirement UI and the server use this list; fifth-grade skills stay visible but disabled.
 		local result = {}
+		if not _SkillInheritanceCatalogLogic:EnsureLoaded() then return result end
 			for _, rule in ipairs(_UniqueSkillEvolutionCatalogLogic:GetUnlockedSkills(character)) do
 				table.insert(result, { skillId = rule.stageSkillId, source = "UNIQUE", legacyLevel = rule.stage,
-					allowed = rule.stage < 5, reason = rule.stage < 5 and "" or _PresentationCopyCatalogLogic:Text("skill.inheritance.reason.unique_grade5"),
+					allowed = _SkillInheritanceCatalogLogic:IsAllowedLevel(rule.stage), reason = _SkillInheritanceCatalogLogic:IsAllowedLevel(rule.stage) and "" or _PresentationCopyCatalogLogic:Text("skill.inheritance.reason.unique_grade5"),
 				name = rule.name, sourceSlot = "" })
 		end
-		local grades = { COMMON = 1, RARE = 2, EPIC = 3, LEGENDARY = 4, ULTIMATE = 5 }
-		local unlockedSlots = math.max(1, math.min(5, math.floor(character.promotion or 0) + 1))
+		local unlockedSlots = _SkillInheritanceCatalogLogic:GetUnlockedSlots(math.max(0, math.floor(character.promotion or 0)))
 		for index = 1, unlockedSlots do
 			local slot = "slot" .. tostring(index)
 			local id = character.skillSlots ~= nil and character.skillSlots[slot] or ""
@@ -18,13 +18,13 @@ script SkillInheritancePolicyLogic extends Logic
 				local metadata = character.skillSlotMetadata ~= nil and character.skillSlotMetadata[slot] or {}
 				local monster = _MonsterSkillCatalogLogic:Get(id)
 				local unique = _UniqueSkillEvolutionCatalogLogic:Get(id, math.max(1, metadata.inheritedLevel or 1))
-				local level = monster ~= nil and (grades[monster.grade] or 0)
+				local level = monster ~= nil and _SkillInheritanceCatalogLogic:GetGradeLevel(monster.grade)
 					or unique ~= nil and unique.stage or (metadata.inheritedLevel or 0)
 				local inherited = metadata.source == "INHERITED"
-				local allowed = level >= 1 and level <= 4 and (monster ~= nil or inherited)
+				local allowed = _SkillInheritanceCatalogLogic:IsAllowedLevel(level) and (monster ~= nil or inherited)
 					table.insert(result, { skillId = unique ~= nil and unique.stageSkillId or id,
 						ownedSkillId = id, source = inherited and "INHERITED" or "SLOT", legacyLevel = level,
-						allowed = allowed, reason = allowed and "" or level >= 5
+						allowed = allowed, reason = allowed and "" or level > 0 and not _SkillInheritanceCatalogLogic:IsAllowedLevel(level)
 							and _PresentationCopyCatalogLogic:Text("skill.inheritance.reason.grade5")
 							or _PresentationCopyCatalogLogic:Text("skill.inheritance.reason.unavailable"),
 					name = monster ~= nil and monster.name or unique ~= nil and unique.name or "",

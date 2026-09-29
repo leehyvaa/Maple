@@ -1,6 +1,30 @@
 @Logic
 script PlacementCombatGridLogic extends Logic
 
+	property table Tuning = nil
+
+	@ExecSpace("ServerOnly")
+	method table GetTuning()
+		-- Resolve static combat rules once; subsequent combat ticks reuse this cache.
+		if self.Tuning ~= nil then return self.Tuning end
+		self.Tuning = {
+			chaseSpeed = _CombatRuntimeCatalogLogic:GetInteger("PLACEMENT_CHASE_SPEED_BP") / 10000
+		}
+		return self.Tuning
+	end
+
+	property table CoordinateRules = nil
+
+	method table GetCoordinateRules()
+		-- Cache public geometry shared by authoritative positions and replay placement.
+		if self.CoordinateRules == nil then
+			local deployment = _CombatSpatialCatalogLogic:GetDeploymentRules()
+			if deployment == nil then error("DE-DATA COMBAT_GEOMETRY_UNAVAILABLE") end
+			self.CoordinateRules = deployment.geometry
+		end
+		return self.CoordinateRules
+	end
+
 	property table Distances = nil
 	property table Neighbors = nil
 	property integer CellCount = 56
@@ -28,10 +52,11 @@ script PlacementCombatGridLogic extends Logic
 	method table Cell(integer cell)
 		-- Seven staggered rows of eight hexes: four columns per team.
 		if cell < 1 or cell > self.CellCount then return { q = 0, r = 0, x = 0, y = 0 } end
+		local geometry = self:GetCoordinateRules()
 		local row = math.floor((cell - 1) / self.Columns)
 		local column = (cell - 1) % self.Columns
 		return { q = column - math.floor(row / 2), r = row,
-			x = -516.2 + column * 137.75 + (row % 2) * 68.15, y = 250.125 - row * 83.375 }
+			x = geometry.originX + column * geometry.columnStep + (row % 2) * geometry.oddRowX, y = geometry.originY - row * geometry.rowStep }
 	end
 
 	method integer Distance(integer first, integer second)
@@ -148,7 +173,7 @@ script PlacementCombatGridLogic extends Logic
 		local slow = unit.statuses["SLOW"]
 		local slowBp = math.max(slow ~= nil and slow.magnitudeBp or 0, unit.evolutionSlowBp or 0)
 		local speedBp = math.max(1, ctx.basisPoints - slowBp)
-		if ctx.tick < (unit.monsterChaseUntil or 0) then speedBp = math.floor(speedBp * 1.15) end
+		if ctx.tick < (unit.monsterChaseUntil or 0) then speedBp = math.floor(speedBp * self:GetTuning().chaseSpeed) end
 		unit.nextCellMoveTick = ctx.tick + math.ceil(ctx.decisionIntervalTicks * ctx.basisPoints / speedBp)
 		local nextCell = self:NextCell(ctx.units, unit, target)
 		if nextCell == unit.cell then

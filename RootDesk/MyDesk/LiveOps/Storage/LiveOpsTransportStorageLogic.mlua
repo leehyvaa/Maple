@@ -1,11 +1,19 @@
 @Logic
 script LiveOpsTransportStorageLogic extends Logic
 
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Reuse validated operational limits; no per-event dataset or storage lookup.
+		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
+
 	@ExecSpace("ServerOnly")
 	method table Configuration()
 		-- Secret configuration is read only on the server and never returned through operator RPCs.
 		if (self._T.nextConfig or 0)>_UtilLogic.ElapsedSeconds then return self._T.config or {} end
-		self._T.nextConfig=_UtilLogic.ElapsedSeconds+300 self._T.config={}
+		self._T.nextConfig=_UtilLogic.ElapsedSeconds+self:GetPolicy().TRANSPORT_CONFIG_CACHE_SECONDS self._T.config={}
 		local observation=nil
 		pcall(function() observation=_DiagnosticLogLogic:BeginStorageObservation("LIVEOPS_STORAGE","GetAndWait",nil,1,"",1) end)
 		local code,raw=_DataStorageService:GetGlobalDataStorage("DE_LIVEOPS_TRANSPORT_PRIVATE_V1"):GetAndWait("config")

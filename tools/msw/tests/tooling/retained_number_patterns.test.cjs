@@ -141,6 +141,24 @@ test("contracts and engineering bounds move; operator caps and rounding steps st
   assert.deepEqual(bucketsOn(row, "cooldownMs"), [["30000", "tuningNumbers"]]);
 });
 
+test("reward and price scaling do not masquerade as time conversion", t => {
+  const { byClass } = scan(t, {
+    RewardDomainLogic: [
+      "\tmethod void Compute()",
+      "\t\tlocal rewardGold = 1000 * quantity",
+      "\t\tlocal chance = math.floor(1000 * bpRatio)",
+      "\t\tlocal attackIntervalMs = seconds * 1000",
+      "\t\tlocal mana = gainMilli / 1000",
+      "\tend",
+    ].join("\n"),
+  }, { RewardDomainLogic: "DOMAIN" });
+  const row = byClass.RewardDomainLogic;
+  assert.deepEqual(bucketsOn(row, "rewardGold"), [["1000", "tuningNumbers"]]);
+  assert.deepEqual(bucketsOn(row, "chance"), [["1000", "tuningNumbers"]]);
+  assert.deepEqual(bucketsOn(row, "attackIntervalMs"), [["1000", "platformContractNumbers"]]);
+  assert.deepEqual(bucketsOn(row, "gainMilli"), [["1000", "platformContractNumbers"]]);
+});
+
 test("every number the classifier keeps in code is judged J1..J5 in the H1 ledger", () => {
   const { check } = require("../../probes/tuning_candidate_ledger.cjs");
   const ledger = JSON.parse(fs.readFileSync(path.join(REPO, "tools/msw/fixtures/tuning_candidate_ledger.json"), "utf8"));

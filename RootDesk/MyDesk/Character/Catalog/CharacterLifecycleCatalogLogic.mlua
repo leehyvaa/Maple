@@ -69,7 +69,7 @@ script CharacterLifecycleCatalogLogic extends Logic
 					"vitBaseline", "vitPointResistanceBp", "vitResistanceCapBp", "totalResistanceCapBp",
 					"historyMaxEntries", "promotionMultiplierScaleBp", "promotionRequiredExpRoundUnit",
 					"promotionPotentialCap", "practicalStatCap", "lightInjuryPowerBp", "heavyInjuryPowerBp",
-					"clinicInstantBaseGold", "clinicInstantMaxGold" }) do
+					"clinicInstantBaseGold", "clinicInstantMaxGold", "clinicInstantStepGold", "clinicInstantMinGold", "clinicOpenSlots" }) do
 					entry[field] = self:ParseInteger(lifecycleData, row, field)
 					if entry[field] == nil then
 						return { ok = false }
@@ -86,7 +86,10 @@ script CharacterLifecycleCatalogLogic extends Logic
 					or entry.lightInjuryPowerBp < 0 or entry.lightInjuryPowerBp > entry.probabilityScale
 					or entry.heavyInjuryPowerBp < 0
 					or entry.heavyInjuryPowerBp > entry.lightInjuryPowerBp
-					or entry.clinicInstantBaseGold < 1 or entry.clinicInstantMaxGold < entry.clinicInstantBaseGold then
+					or entry.clinicInstantBaseGold < 1 or entry.clinicInstantMaxGold < entry.clinicInstantBaseGold
+					or entry.clinicOpenSlots < 1 or entry.clinicOpenSlots > 5
+					or entry.clinicInstantStepGold < 1 or entry.clinicInstantStepGold > entry.clinicInstantMaxGold
+					or entry.clinicInstantMinGold < 1 or entry.clinicInstantMinGold > entry.clinicInstantBaseGold then
 					return { ok = false }
 				end
 				lifecycleRule = entry

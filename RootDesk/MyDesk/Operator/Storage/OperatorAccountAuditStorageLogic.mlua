@@ -1,6 +1,14 @@
 @Logic
 script OperatorAccountAuditStorageLogic extends Logic
 
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Cache validated operational limits before processing operator requests.
+		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
+
 	property table Queries = {}
 	property number CleanupAge = 0
 
@@ -14,7 +22,7 @@ script OperatorAccountAuditStorageLogic extends Logic
 	method void OnUpdate(number delta)
 		-- Bound abandoned page cursors by ten minutes of inactivity without querying storage.
 		self.CleanupAge += math.max(0, delta)
-		if self.CleanupAge < 10 then return end
+		if self.CleanupAge < self:GetPolicy().OPS_DETAIL_CLEANUP_SECONDS then return end
 		self.CleanupAge = 0
 		for profileCode, query in pairs(self.Queries) do
 			if (query.expires or 0) <= _UtilLogic.ElapsedSeconds then self:ReleaseProfile(profileCode) end
@@ -116,7 +124,7 @@ script OperatorAccountAuditStorageLogic extends Logic
 			if cursor ~= "" then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
 			query = { offset = 1, cursor = _UtilLogic:NewGuid(), matches = {}, returned = 0, complete = false,
 				request = request, merged = {}, matchOrder = {}, groupedFinalized = false,
-				expires = (_UtilLogic.ElapsedSeconds or 0) + 600 }
+				expires = (_UtilLogic.ElapsedSeconds or 0) + self:GetPolicy().OPS_CURSOR_TTL_SECONDS }
 			self.Queries[profileCode] = query
 			local storage = _DataStorageService:GetUserDataStorage(profileCode)
 			local observation = nil
@@ -133,7 +141,7 @@ script OperatorAccountAuditStorageLogic extends Logic
 		else
 			request = query.request or request
 		end
-		query.expires = (_UtilLogic.ElapsedSeconds or 0) + 600
+		query.expires = (_UtilLogic.ElapsedSeconds or 0) + self:GetPolicy().OPS_CURSOR_TTL_SECONDS
 		if not query.complete then
 			if query.pages == nil then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
 			local items = query.pages:GetCurrentPageDatas()
@@ -153,7 +161,7 @@ script OperatorAccountAuditStorageLogic extends Logic
 				end
 			end
 			local scanned = 0
-			while query.offset <= #items and scanned < 25 do
+			while query.offset <= #items and scanned < self:GetPolicy().OPS_PAGE_SIZE do
 				local item = items[query.offset]
 				query.offset = query.offset + 1
 				scanned = scanned + 1

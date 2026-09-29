@@ -1,6 +1,18 @@
 @Logic
 script LiveAutoExplorationApplicationLogic extends Logic
 
+	property table Tuning = nil
+
+	@ExecSpace("ServerOnly")
+	method table GetTuning()
+		-- Cache validated exploration policy values for subsequent run decisions.
+		if self.Tuning ~= nil then return self.Tuning end
+		self.Tuning = {
+			stepInterval = _ExplorationRuleCatalogLogic:GetInteger("LIVE_AUTO_STEP_INTERVAL_MS")
+		}
+		return self.Tuning
+	end
+
 	@ExecSpace("ServerOnly")
 	method table PendingBattle(table session)
 		-- Preserves the public entry point while the pure implementation lives in the codec.
@@ -158,7 +170,7 @@ script LiveAutoExplorationApplicationLogic extends Logic
 					end
 					return _ExplorationResultCodecLogic:Failure(advanced.code, "", job.version)
 				end
-			job.nextStepUtcMs = DateTime.UtcNow.Elapsed + 1000
+			job.nextStepUtcMs = DateTime.UtcNow.Elapsed + self:GetTuning().stepInterval
 		elseif command == "AUTO_ACK_REPLAY" then
 			if battle == nil and session.lastAcknowledgedBattleId == input.battleId and input.battleId ~= "" then
 				return self:Response(owner, job, session)

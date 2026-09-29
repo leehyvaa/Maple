@@ -22,7 +22,7 @@ class TransportTests(unittest.TestCase):
             sender=_SupportCaseDiscordStorageLogic
             _UtilLogic.ElapsedSeconds=1
             _UtilLogic.NewGuid=function() return '01234567-89ab-cdef-0123-456789abcdef' end
-            _SupportCaseEvidenceLogic={Allowed=function(_,u) return u=='operator' end}
+            _OperatorAuthorizationLogic={CanReadSupportCase=function(_,u) return u=='operator' end}
             transportEnabled=true; transportResult=true
             _LiveOpsTransportStorageLogic={
                 Configuration=function() return transportEnabled and {enabled=true} or {} end,

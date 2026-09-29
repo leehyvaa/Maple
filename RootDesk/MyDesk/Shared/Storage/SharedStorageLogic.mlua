@@ -1,5 +1,14 @@
 @Logic
 script SharedStorageLogic extends Logic
+
+	property table OperationsPolicy = nil
+
+	@ExecSpace("ServerOnly")
+	method table GetOperationsPolicy()
+		-- Cache public operational limits without changing native storage calls.
+		if self.OperationsPolicy == nil then self.OperationsPolicy = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.OperationsPolicy
+	end
 	property table LastKnownGood = {}
 	property table LastKnownGoodOrder = {}
 	property integer LastKnownGoodBytes = 0
@@ -247,7 +256,7 @@ script SharedStorageLogic extends Logic
 		if code ~= 0 or count == nil or count < 1 then return { ok = false } end
 		local keys = {}
 		local upper = math.min(count, maxRecords)
-		for sequence = upper, math.max(1, upper - 49), -1 do table.insert(keys, day .. ":record:" .. tostring(sequence)) end
+		for sequence = upper, math.max(1, upper - self:GetOperationsPolicy().OPS_AUDIT_SNAPSHOT_MAX + 1), -1 do table.insert(keys, day .. ":record:" .. tostring(sequence)) end
 		local storage = _DataStorageService:GetGlobalDataStorage(storageName)
 		local observation = nil
 		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation(
@@ -377,7 +386,8 @@ script SharedStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table Set(string storageName, string key, string value)
 		-- Writes one bounded opaque Priority-2 shared value through the single adapter boundary.
-		local maxBytes = _SharedStoragePolicyCatalogLogic:EnsureLoaded() and _SharedStoragePolicyCatalogLogic:GetInteger("MAX_PAYLOAD_BYTES") or 30720
+		if not _SharedStoragePolicyCatalogLogic:EnsureLoaded() then return { ok = false, code = "STORAGE_POLICY_UNAVAILABLE", value = "" } end
+		local maxBytes = _SharedStoragePolicyCatalogLogic:GetInteger("MAX_PAYLOAD_BYTES")
 		if string.len(value or "") > maxBytes then return { ok = false, code = "PAYLOAD_TOO_LARGE" } end
 		storageName = self:ResolveStorageName(storageName)
 		if self:ShouldInjectFailure("SET") then return { ok = false, code = "STORAGE_WRITE_FAILED", retryable = true, injected = true } end
@@ -402,7 +412,8 @@ script SharedStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table CompareAndSwap(string storageName, string key, string expectedValue, string newValue)
 		-- Commits only when the shared value still matches the version that was read.
-		local maxBytes = _SharedStoragePolicyCatalogLogic:EnsureLoaded() and _SharedStoragePolicyCatalogLogic:GetInteger("MAX_PAYLOAD_BYTES") or 30720
+		if not _SharedStoragePolicyCatalogLogic:EnsureLoaded() then return { ok = false, code = "STORAGE_POLICY_UNAVAILABLE", value = "" } end
+		local maxBytes = _SharedStoragePolicyCatalogLogic:GetInteger("MAX_PAYLOAD_BYTES")
 		if string.len(newValue or "") > maxBytes then return { ok = false, code = "PAYLOAD_TOO_LARGE", value = "" } end
 		storageName = self:ResolveStorageName(storageName)
 		if self:ShouldInjectFailure("CAS") then return { ok = false, code = "STORAGE_UPDATE_FAILED", retryable = true, value = "", injected = true } end

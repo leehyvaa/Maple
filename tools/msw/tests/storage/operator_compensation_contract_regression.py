@@ -50,6 +50,7 @@ class OperatorCompensationContractRegression(unittest.TestCase):
                     table.insert(audits, _MasterDataValueLogic:CopyValue(record))
                     return {ok=true, code="OK"}
                 end}
+            _OperatorActorIdentitySupportLogic.ResolveActor = _OperatorAccountAuditStorageLogic.ResolveActor
             _UtcSchedulePolicyLogic = {NowUtcMs=function() return 1000000 end}
             _UtilLogic = {NewGuid=function() sequence = sequence + 1; return "review-operation-" .. tostring(sequence) end}
             users = {

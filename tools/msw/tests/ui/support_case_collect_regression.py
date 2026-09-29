@@ -10,7 +10,7 @@ from mlua_test_harness import create_harness
 class CaseCollectTests(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
-        self.h.load_class('SupportInquiryUILogic', {'CollectCasePage','ShowCaseExport','RequestCase','Submit'})
+        self.h.load_class('SupportInquiryUILogic', {'GetPolicy','CollectCasePage','ShowCaseExport','RequestCase','Submit'})
         self.lua = self.h.lua
         self.lua.execute('''
             view=_SupportInquiryUILogic; view._T.caseParts={}; controls={}; requested=0; status=''

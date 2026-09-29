@@ -1,6 +1,14 @@
 @Logic
 script LiveOpsJournalStorageLogic extends Logic
 
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Reuse validated operational limits; no per-event dataset or storage lookup.
+		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
+
 	@ExecSpace("ServerOnly")
 	method table Balances(Entity owner)
 		-- Capture authoritative game balances without extra DB reads or a sampling limit.
@@ -147,7 +155,7 @@ script LiveOpsJournalStorageLogic extends Logic
 			if not valid then return {ok=false} end
 			if tag=="opsjournal" and (data.kind~="DE_ACCOUNT_JOURNAL" or item.KeyInfo.Key~="opsjournal:"..tostring(data.eventId)) then return {ok=false} end
 			if tag=="opsactivity" and (data.kind~="DE_ACCOUNT_ACTIVITY" or item.KeyInfo.Key~="opsactivity:"..tostring(data.dayUtc)) then return {ok=false} end
-			if #documents>=25 or bytes+#item.Value>1800000 then allIncluded=false break end
+			if #documents>=self:GetPolicy().JOURNAL_ARCHIVE_BATCH_MAX or bytes+#item.Value>1800000 then allIncluded=false break end
 			bytes=bytes+#item.Value
 			table.insert(documents,data)
 			if tag=="opsjournal" or data.dayUtc<math.floor(_UtcSchedulePolicyLogic:NowUtcMs()/86400000)-1 then table.insert(keys,item.KeyInfo.Key) end
@@ -170,7 +178,7 @@ script LiveOpsJournalStorageLogic extends Logic
 		-- A 5-minute bounded archive worker observes MSW users without claiming connection ownership
 		-- (two list reads per tick; the slower cadence keeps it off the per-minute credit budget).
 		self._T.archiveAge=(self._T.archiveAge or 0)+delta
-		if self._T.archiveAge<300 or self._T.busy then return end
+		if self._T.archiveAge<self:GetPolicy().JOURNAL_ARCHIVE_SECONDS or self._T.busy then return end
 		self._T.archiveAge=0
 		if _LiveOpsTransportStorageLogic:Configuration().enabled~=true then return end
 		self._T.busy=true

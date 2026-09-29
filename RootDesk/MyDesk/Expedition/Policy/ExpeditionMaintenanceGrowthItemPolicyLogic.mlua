@@ -319,11 +319,11 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 				local count = entry.quantitySource == "WALLET" and ((snapshot.wallet or {})[itemId] or 0)
 					or _ExpeditionMaintenanceRosterPolicyLogic:StackableCount(snapshot, itemId)
 				local isDimensionFragment = itemId == "dimension_crystal_fragment"
-				local exchangeCost = snapshot.dimensionFragmentExchangeCost or 100
+				local exchangeCost = snapshot.dimensionFragmentExchangeCost
 				if count > 0 then
 					pushSlot({
 						kind = isDimensionFragment and "DIMENSION_FRAGMENT" or "MATERIAL", itemId = itemId,
-						count = count, usable = isDimensionFragment and count >= exchangeCost, disabledReason = "",
+						count = count, usable = isDimensionFragment and type(exchangeCost) == "number" and exchangeCost > 0 and count >= exchangeCost, disabledReason = "",
 						exchangeCost = exchangeCost,
 						actionPayload = {}
 					})

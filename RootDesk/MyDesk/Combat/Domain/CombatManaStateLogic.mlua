@@ -1,13 +1,24 @@
 @Logic
 script CombatManaStateLogic extends Logic
 
+	property table Tuning = nil
+
+	@ExecSpace("ServerOnly")
+	method table GetTuning()
+		-- Resolve static combat rules once; subsequent combat ticks reuse this cache.
+		if self.Tuning ~= nil then return self.Tuning end
+		self.Tuning = {
+			maxMp = _CombatRuntimeCatalogLogic:GetInteger("MANA_MAX_MP"),
+			damageDealtGain = _CombatRuntimeCatalogLogic:GetInteger("MANA_DAMAGE_DEALT_GAIN_MILLI") / 1000,
+			damageTakenGain = _CombatRuntimeCatalogLogic:GetInteger("MANA_DAMAGE_TAKEN_GAIN_MILLI") / 1000
+		}
+		return self.Tuning
+	end
+
 	-- Owns shared MP gain, tick regeneration, timed bonuses, and passive cues.
 	-- Extracted from PlacementCombatManaLogic so lower-level damage resolution and
 	-- skill modules do not depend back on the high-level mana casting coordinator.
 
-	property number MaxMp = 3
-	property number DamageDealtGain = 1
-	property number DamageTakenGain = 0.5
 
 	@ExecSpace("ServerOnly")
 	method integer SecondsToTicks(number seconds)
@@ -78,10 +89,10 @@ script CombatManaStateLogic extends Logic
 		if unit == nil or unit.cell == nil or unit.team ~= "PARTY" or not unit.alive or unit.hp <= 0
 			or unit.uniquePassive or (unit.maxMp or 0) <= 0 then return end
 		local before = unit.mp or 0
-		unit.mp = math.min(unit.maxMp or self.MaxMp, before + amount)
+		unit.mp = math.min(unit.maxMp, before + amount)
 		if unit.mp ~= before then
 			_HeadlessCombatResultLogic:PushCue(cues, {type = "MP", tick = tick, unitId = unit.id,
-				mp = unit.mp, maxMp = unit.maxMp or self.MaxMp})
+				mp = unit.mp, maxMp = unit.maxMp})
 		end
 	end
 
@@ -89,8 +100,8 @@ script CombatManaStateLogic extends Logic
 	method void OnDamage(table source, table target, number damage, table cues, integer tick)
 		-- One grant per successful damage event, including periodic damage; misses/shields grant none.
 		if damage <= 0 or source == nil or target == nil or source.team == target.team then return end
-		self:Gain(source, self.DamageDealtGain, cues, tick)
-		self:Gain(target, self.DamageTakenGain, cues, tick)
+		self:Gain(source, self:GetTuning().damageDealtGain, cues, tick)
+		self:Gain(target, self:GetTuning().damageTakenGain, cues, tick)
 	end
 
 end

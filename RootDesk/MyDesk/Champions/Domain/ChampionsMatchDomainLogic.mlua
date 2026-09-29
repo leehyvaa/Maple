@@ -1,6 +1,27 @@
 ﻿@Logic
 script ChampionsMatchDomainLogic extends Logic
 
+	property table Tuning = nil
+
+	@ExecSpace("ServerOnly")
+	method table GetTuning()
+		-- Cache match scoring and retention rules before repeated round work.
+		if self.Tuning ~= nil then return self.Tuning end
+		self.Tuning = {
+			completedKeep = _ChampionsLeaguePolicyLogic:GetRuleInteger("COMPLETED_MATCH_KEEP_COUNT"),
+			bundleKeep = _ChampionsLeaguePolicyLogic:GetRuleInteger("REPLAY_BUNDLE_KEEP_COUNT"),
+			multiplierDefault = _ChampionsLeaguePolicyLogic:GetRuleInteger("STRATEGY_SCORE_MULTIPLIER_DEFAULT"),
+			multiplierBoss = _ChampionsLeaguePolicyLogic:GetRuleInteger("STRATEGY_SCORE_MULTIPLIER_BOSS"),
+			multiplierFast = _ChampionsLeaguePolicyLogic:GetRuleInteger("STRATEGY_SCORE_MULTIPLIER_FAST"),
+			multiplierTreasure = _ChampionsLeaguePolicyLogic:GetRuleInteger("STRATEGY_SCORE_MULTIPLIER_TREASURE"),
+			bossWinModulus = _ChampionsLeaguePolicyLogic:GetRuleInteger("BOSS_STRATEGY_WIN_MODULUS"),
+			otherWinModulus = _ChampionsLeaguePolicyLogic:GetRuleInteger("OTHER_STRATEGY_WIN_MODULUS"),
+			rosterSize = _ChampionsLeaguePolicyLogic:GetRuleInteger("ROSTER_SIZE"),
+			playerCount = _ChampionsLeaguePolicyLogic:GetRuleInteger("MATCH_PLAYER_COUNT")
+		}
+		return self.Tuning
+	end
+
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		log("DE-CHAMPIONS MATCH_DOMAIN_READY")
@@ -73,7 +94,7 @@ script ChampionsMatchDomainLogic extends Logic
 		if season == nil or season.matches == nil then
 			return { changed = false }
 		end
-		local maxKeep = keepCount or 20
+		local maxKeep = keepCount or self:GetTuning().completedKeep
 		local completed = {}
 		for id, match in pairs(season.matches) do
 			if id ~= "schemaVersion" and (match.status == "RESOLVED" or match.status == "EXPIRED") then
@@ -102,13 +123,13 @@ script ChampionsMatchDomainLogic extends Logic
 	method table ScoreParty(table party, table match, integer roundIndex, table conditions)
 		local scoreMinimum = _ChampionsLeaguePolicyLogic:GetRuleInteger("SCORE_MIN")
 		local power = _ChampionsSimulationDomainLogic:ComputeFairPower(party)
-		local multiplier = 100
+		local multiplier = self:GetTuning().multiplierDefault
 		if party.strategyId == "BOSS" then
-			multiplier = 120
+			multiplier = self:GetTuning().multiplierBoss
 		elseif party.strategyId == "FAST" then
-			multiplier = 110
+			multiplier = self:GetTuning().multiplierFast
 		elseif party.strategyId == "TREASURE" then
-			multiplier = 130
+			multiplier = self:GetTuning().multiplierTreasure
 		elseif party.strategyId == "TREASURE_HUNTER" then
 			-- Chest-first play skips incidental farming, so it trades breadth for one high-value prize.
 			multiplier = _ChampionsLeaguePolicyLogic:GetRuleInteger("STRATEGY_SCORE_MULTIPLIER_TREASURE_HUNTER")
@@ -118,7 +139,7 @@ script ChampionsMatchDomainLogic extends Logic
 		local score = math.floor(power * multiplier * (denominator + buffBp) / denominator / 100)
 		local seed = _ChampionsLeaguePolicyLogic:StableHash((match.matchId or "") .. ":" .. party.teamId
 			.. ":" .. tostring(roundIndex) .. ":" .. (party.strategyId or ""))
-		local bossWin = party.strategyId == "BOSS" and (seed % 3) ~= 0 or (seed % 7) == 0
+		local bossWin = party.strategyId == "BOSS" and (seed % self:GetTuning().bossWinModulus) ~= 0 or (seed % self:GetTuning().otherWinModulus) == 0
 		if bossWin then
 			score += _ChampionsLeagueCatalogLogic:GetScoreRule("BOSS_SESSION_VICTORY").coefficient
 		end
@@ -138,7 +159,7 @@ script ChampionsMatchDomainLogic extends Logic
 		for id, registration in pairs(season ~= nil and season.registrations or {}) do
 			if id ~= "schemaVersion" and _ChampionsMatchRosterDomainLogic:IsRegistrationEligibleForPhase(registration, league, phase) then
 				local owner = registration.ownerToken or ""
-				if owner ~= "" and excludeTokens[owner] ~= true and seenOwners[owner] ~= true and #(registration.roster or {}) == 9 then
+				if owner ~= "" and excludeTokens[owner] ~= true and seenOwners[owner] ~= true and #(registration.roster or {}) == self:GetTuning().rosterSize then
 					seenOwners[owner] = true
 					table.insert(candidates, registration)
 				end
@@ -169,6 +190,9 @@ script ChampionsMatchDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table CreateMatch(table season, string league, string phase, table players, integer nowUtcMs)
+		-- Refuse unavailable rules before allocating match identity or changing submitted players.
+		local prepMs = _ChampionsLeaguePolicyLogic:GetRuleInteger("ROUND_PREP_MS")
+		if prepMs <= 0 then return nil end
 		local humanTokens = {}
 		for _, p in ipairs(players or {}) do
 			if p.isAi ~= true and p.ownerToken ~= nil and p.ownerToken ~= "" then
@@ -190,8 +214,6 @@ script ChampionsMatchDomainLogic extends Logic
 			end
 		end
 
-		local prepMs = _ChampionsLeaguePolicyLogic:GetRuleInteger("ROUND_PREP_MS")
-		if prepMs < 1000 then prepMs = 60000 end
 		local rngSeedBase = _ChampionsLeaguePolicyLogic:StableHash(tostring(nowUtcMs) .. ":" .. matchId)
 		local match = { schemaVersion = 6, matchId = matchId, league = league, phase = phase,
 			status = "PREP", roundIndex = 1, createdAtUtcMs = nowUtcMs,
@@ -686,9 +708,9 @@ script ChampionsMatchDomainLogic extends Logic
 				table.insert(bundleKeys, { key = bKey, createdAt = tonumber(b.createdAtUtcMs) or 0 })
 			end
 		end
-		if #bundleKeys > 20 then
+		if #bundleKeys > self:GetTuning().bundleKeep then
 			table.sort(bundleKeys, function(a, b) return a.createdAt < b.createdAt end)
-			for i = 1, (#bundleKeys - 20) do
+			for i = 1, (#bundleKeys - self:GetTuning().bundleKeep) do
 				season.championshipReplayBundles[bundleKeys[i].key] = nil
 			end
 		end
@@ -899,6 +921,8 @@ script ChampionsMatchDomainLogic extends Logic
 		if prepared == nil or prepared.ok ~= true or prepared.shared == nil then
 			return { ok = false, code = "CHAMPIONS_ROUND_NOT_PREPARED" }
 		end
+		local prepMs = _ChampionsLeaguePolicyLogic:GetRuleInteger("ROUND_PREP_MS")
+		if prepMs <= 0 then return { ok = false, code = "CHAMPIONS_RULE_DATA_INVALID" } end
 		local shared = prepared.shared
 		local roundIndex = prepared.roundIndex or match.roundIndex or 1
 		local replays = {}
@@ -934,8 +958,6 @@ script ChampionsMatchDomainLogic extends Logic
 		if match.roundIndex > roundCount then
 			self:FinishMatch(season, match)
 		else
-			local prepMs = _ChampionsLeaguePolicyLogic:GetRuleInteger("ROUND_PREP_MS")
-			if prepMs < 1000 then prepMs = 60000 end
 			local nowUtc = DateTime.UtcNow.Elapsed
 			match.status = "PREP"
 			match.roundStartedAtUtcMs = nowUtc
@@ -959,8 +981,8 @@ script ChampionsMatchDomainLogic extends Logic
 		end
 
 		local prepMs = _ChampionsLeaguePolicyLogic:GetRuleInteger("ROUND_PREP_MS")
-		if prepMs < 1000 then
-			prepMs = 60000
+		if prepMs <= 0 then
+			return { ok = false, code = "CHAMPIONS_RULE_DATA_INVALID", changed = false, resolvable = {} }
 		end
 
 		local changed = false
@@ -1157,15 +1179,15 @@ script ChampionsMatchDomainLogic extends Logic
 		local cleanAvoid = (plan.avoidToken ~= nil and validRivals[plan.avoidToken] == true) and plan.avoidToken or ""
 		local cleanHuntTokens = {}
 		for _, t in ipairs(frozenPlan.huntTokens or {}) do
-			if validRivals[t] == true and #cleanHuntTokens < 5 then table.insert(cleanHuntTokens, t) end
+			if validRivals[t] == true and #cleanHuntTokens < self:GetTuning().playerCount - 1 then table.insert(cleanHuntTokens, t) end
 		end
 		local cleanAvoidTokens = {}
 		for _, t in ipairs(frozenPlan.avoidTokens or {}) do
-			if validRivals[t] == true and #cleanAvoidTokens < 5 then table.insert(cleanAvoidTokens, t) end
+			if validRivals[t] == true and #cleanAvoidTokens < self:GetTuning().playerCount - 1 then table.insert(cleanAvoidTokens, t) end
 		end
 		local cleanCooperateTokens = {}
 		for _, t in ipairs(frozenPlan.cooperateTokens or {}) do
-			if validRivals[t] == true and #cleanCooperateTokens < 5 then table.insert(cleanCooperateTokens, t) end
+			if validRivals[t] == true and #cleanCooperateTokens < self:GetTuning().playerCount - 1 then table.insert(cleanCooperateTokens, t) end
 		end
 		frozenPlan.huntTokens = cleanHuntTokens
 		frozenPlan.avoidTokens = cleanAvoidTokens
@@ -1277,7 +1299,7 @@ script ChampionsMatchDomainLogic extends Logic
 			end
 		end
 		local prepMs = _ChampionsLeaguePolicyLogic:GetRuleInteger("ROUND_PREP_MS")
-		if prepMs < 1000 then prepMs = 60000 end
+		if prepMs <= 0 then return { active = false, code = "CHAMPIONS_RULE_DATA_INVALID" } end
 		local nowUtc = (nowUtcMsIn ~= nil and nowUtcMsIn > 0) and nowUtcMsIn or DateTime.UtcNow.Elapsed
 		local roundDeadline = match.roundDeadlineUtcMs or ((match.roundStartedAtUtcMs or match.createdAtUtcMs or 0) + prepMs)
 		local roundRemainingMs = math.max(0, roundDeadline - nowUtc)

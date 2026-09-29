@@ -474,11 +474,12 @@ function runTuningRule(root, spawn) {
       stderr: (child.stderr || "") + String(child.error || ""), executedChecks: ["TUNING_CANDIDATE_REGRESSION"],
       spawnedChildren: [{ command: process.execPath, argv }], coverage: "selected tuning inventory summary only" };
   }
-  const measured = JSON.parse(child.stdout)?.summary?.tuningNumberCandidates;
+  const inventory = JSON.parse(child.stdout);
+  const measured = inventory?.summary?.tuningNumberCandidates;
   const limit = baseline.tuningNumberCandidatesExFixture;
   const violates = !Number.isInteger(measured) || !Number.isInteger(limit) || measured > limit;
   return { status: violates ? "FAIL_OPEN" : "PASS_NEW", exitCode: violates ? 1 : 0,
-    stdout: child.stdout || "", stderr: child.stderr || "", actual: measured, limit,
+    stdout: child.stdout || "", stderr: child.stderr || "", actual: measured, limit, warnings: inventory.fileWarnings || [],
     executedChecks: ["TUNING_CANDIDATE_REGRESSION"], spawnedChildren: [{ command: process.execPath, argv }],
     coverage: "selected tuning inventory summary only" };
 }
@@ -542,6 +543,7 @@ function selectionPlan(root, rule, subject) {
     return { files: ["tools/msw/audit_baseline.json","tools/msw/inventory/hardcode_inventory.cjs",
       "tools/msw/lib/codec_algorithm_numbers.cjs","tools/msw/lib/retained_number_patterns.cjs",
       "tools/msw/lib/tuning_line_exceptions.cjs","tools/msw/fixtures/tuning_line_exceptions.json",
+      "tools/msw/lib/tuning_file_ratchet.cjs","tools/msw/fixtures/tuning_file_baseline.json",
       "tools/msw/class_roles.csv"], contextFiles: allMlua(root) };
   }
   const preview = evaluateStatic(root, rule, subject);

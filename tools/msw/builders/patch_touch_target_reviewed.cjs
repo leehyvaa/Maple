@@ -25,7 +25,7 @@ const TRANSFORM = "MOD.Core.UITransformComponent";
 // [relativePath, width, height, anchoredX, anchoredY]; anchors are fixed and unchanged.
 const TARGETS = {
   ExpeditionDispatchUI: [
-    ["ScreenRoot/Window/Content/DungeonStep/DungeonInfo/EditDifficultyButton", 240, 88],
+    ["ScreenRoot/Window/Content/DungeonStep/DungeonInfo/EditDifficultyButton", 300, 88, 0, 8],
     ["ScreenRoot/Window/Content/Footer/AutoExploreToggle", 270, 88],
     ["ScreenRoot/Window/Content/Footer/ConfirmMembersButton", 260, 88],
     ["ScreenRoot/Window/Content/Footer/HistoryButton", 240, 88],

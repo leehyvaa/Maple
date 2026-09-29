@@ -1,5 +1,13 @@
 @Logic
 script GameRequestBridgeSupportLogic extends Logic
+
+	property table OperationsPolicy = nil
+
+	method table GetOperationsPolicy()
+		-- Cache validated public operational values without storage calls.
+		if self.OperationsPolicy == nil then self.OperationsPolicy = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.OperationsPolicy
+	end
 	method string JsonString(string value)
 		local encoded = value or ""
 		encoded = string.gsub(encoded, "\\", "\\\\")
@@ -309,7 +317,7 @@ script GameRequestBridgeSupportLogic extends Logic
 		local queue = self._T.requestQueues[key]
 		local entry = { bridge = bridge, owner = bridge.Entity, userId = userId, functionName = functionName, invoke = invoke }
 		if queue ~= nil then
-			if #queue.items >= 16 then queue.dropped = queue.dropped + 1 return end
+			if #queue.items >= self:GetOperationsPolicy().REQUEST_QUEUE_MAX then queue.dropped = queue.dropped + 1 return end
 			table.insert(queue.items, entry)
 			return
 		end

@@ -1,9 +1,20 @@
 ﻿@Logic
 script PlayerResourceSupportLogic extends Logic
 
+	property table OperationsPolicy = nil
+
+	method table GetOperationsPolicy()
+		-- Cache validated public operational values without storage calls.
+		if self.OperationsPolicy == nil then self.OperationsPolicy = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.OperationsPolicy
+	end
+
 	@ExecSpace("ServerOnly")
 	method void SupportAppendReceipt(table data, table receipt)
 		-- Ancillary evidence shares the caller's existing atomic save; it never authorizes a grant.
+		local descriptor=_PersistenceDomainRegistryLogic:GetDescriptor("Resources")
+		if descriptor==nil or descriptor.maxBytes==nil or descriptor.maxBytes<1 then error("DE-DATA RESOURCE_PERSISTENCE_POLICY_UNAVAILABLE") end
+		local maxBytes=descriptor.maxBytes
 		local rows=type(data.supportReceipts)=="table" and data.supportReceipts or {}
 		local clean={}
 		for _,key in ipairs({"kind","requestId","subjectId","currencyKey","totalPrice","quantity","grantItemId","grantKind","atUtcMs","items","equipmentCount","build"}) do
@@ -13,11 +24,9 @@ script PlayerResourceSupportLogic extends Logic
 		end
 		clean.status="COMMITTED_WITH_ACCOUNT"
 		table.insert(rows,clean)
-		while #rows>20 do table.remove(rows,1) end
+		while #rows>self:GetOperationsPolicy().RESOURCE_SUPPORT_RECEIPTS_MAX do table.remove(rows,1) end
 		while #rows>0 and #_HttpService:JSONEncode(rows)>3500 do table.remove(rows,1) end
 		data.supportReceipts=rows
-		local descriptor=_PersistenceDomainRegistryLogic:GetDescriptor("Resources")
-		local maxBytes=descriptor~=nil and descriptor.maxBytes or 30720
 		while #rows>0 and #_HttpService:JSONEncode(data)>maxBytes do table.remove(rows,1) end
 		if #rows==0 then data.supportReceipts=nil end
 	end
@@ -524,7 +533,7 @@ script PlayerResourceSupportLogic extends Logic
 		local bundleAmount = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_PURCHASE_AMOUNT")
 		local bundleCost = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_PURCHASE_CRYSTAL_COST")
 		local maxBundles = math.floor(math.max(0, holdMax - data.energy.current) / math.max(1, bundleAmount))
-		if not _CoreSchemaLogic:IsFiniteInteger(bundles, 1, 1000) then
+		if not _CoreSchemaLogic:IsFiniteInteger(bundles, 1, _ResourceEconomyCatalogLogic:GetNumber("ENERGY_PURCHASE_MAX_BUNDLES")) then
 			return { ok = false, code = "ENERGY_PURCHASE_QUANTITY_INVALID", mutated = false, current = data.energy.current }
 		end
 		if bundles > maxBundles then

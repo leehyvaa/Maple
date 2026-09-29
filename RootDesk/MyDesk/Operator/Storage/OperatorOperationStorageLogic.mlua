@@ -1,6 +1,14 @@
 @Logic
 script OperatorOperationStorageLogic extends Logic
 
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Cache validated operational limits before processing operator requests.
+		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
+
 	@ExecSpace("ServerOnly")
 	method string Name()
 		return _OperatorAccountFieldCatalogLogic:OperationStorageName()
@@ -216,14 +224,14 @@ script OperatorOperationStorageLogic extends Logic
 				end
 			end
 			if present then return { ok = true, code = "OK" } end
-			if #ids >= 32 then
+			if #ids >= self:GetPolicy().OPS_INBOX_MAX then
 				local kept = {}
 				for _, id in ipairs(ids) do
 					if not self:ProvenTerminal(profileCode, id) then table.insert(kept, id) end
 				end
 				ids = kept
 			end
-			if #ids >= 32 then return { ok = false, code = "AUDIT_CAPACITY_EXCEEDED" } end
+			if #ids >= self:GetPolicy().OPS_INBOX_MAX then return { ok = false, code = "AUDIT_CAPACITY_EXCEEDED" } end
 			table.insert(ids, operationId)
 			local record = { kind = "DE_OPERATOR_INBOX", schemaVersion = 1, profileCode = profileCode, operationIds = ids }
 			local moved = self:Transition(key, loaded.raw, record)

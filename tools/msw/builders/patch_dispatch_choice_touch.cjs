@@ -23,7 +23,7 @@ function applyDispatchChoiceTouch(b) {
   });
   // Leaves room above the list for the owned-skill row (patch_dispatch_monster_info.cjs).
   patchAuthoredLayout(b, `${popup}/List`, { pos: [0, -105], rect_size: [438, 330] });
-  return b;
+  return require("./patch_dispatch_selection_layout.cjs").apply(b);
 }
 module.exports = { applyDispatchChoiceTouch, C, D, M, GRADES, TOOLS };
 if (require.main === module) applyDispatchChoiceTouch(UIBuilder.read("ui/ExpeditionDispatchUI.ui")).write("ui/ExpeditionDispatchUI.ui");

@@ -1,6 +1,14 @@
 @Logic
 script MaintenanceAppearanceLayoutLogic extends Logic
 
+	property table OperationsPolicy = nil
+
+	method table GetOperationsPolicy()
+		-- Cache validated public operational values without storage calls.
+		if self.OperationsPolicy == nil then self.OperationsPolicy = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.OperationsPolicy
+	end
+
 	property integer Category = 1
 	property boolean CurrentPreview = false
 	property table Connections = nil
@@ -210,7 +218,7 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 		local bridge=view:GetBridge()
 		if bridge==nil then self.PageKey=""; return end
 		self.PageRequestId="appearance-page-".._UtilLogic:NewGuid()
-		self.PageTimeout=8
+		self.PageTimeout=self:GetOperationsPolicy().UI_APPEARANCE_TIMEOUT_SECONDS
 		_GameRequestBridgeCharacterLogic:RequestCharacterAppearancePage(bridge,character.characterId,self:CategoryKey(),self.Page,self.PageRequestId)
 	end
 

@@ -1,6 +1,14 @@
 ﻿@Logic
 script OperatorPlayerDetailLogic extends Logic
 
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Cache validated operational limits before processing operator requests.
+		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
+
 	property table Snapshots = {}
 	property number CleanupAge = 0
 
@@ -14,7 +22,7 @@ script OperatorPlayerDetailLogic extends Logic
 	method void OnUpdate(number delta)
 		-- Reclaim expired snapshots without performing any storage reads.
 		self.CleanupAge += math.max(0, delta)
-		if self.CleanupAge < 10 then return end
+		if self.CleanupAge < self:GetPolicy().OPS_DETAIL_CLEANUP_SECONDS then return end
 		self.CleanupAge = 0
 		for userId, bucket in pairs(self.Snapshots) do
 			if (bucket.expires or 0) <= _UtilLogic.ElapsedSeconds then self:ReleaseUser(userId) end
@@ -52,7 +60,7 @@ script OperatorPlayerDetailLogic extends Logic
 			or (bucket.expires or 0) < _UtilLogic.ElapsedSeconds then
 			if snapshotId ~= "" then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
 			bucket = { snapshotId = _UtilLogic:NewGuid(), profileCode = profileCode,
-				expires = _UtilLogic.ElapsedSeconds + 120, source = "PERSISTED_PER_DOMAIN" }
+				expires = _UtilLogic.ElapsedSeconds + self:GetPolicy().OPS_DETAIL_CACHE_SECONDS, source = "PERSISTED_PER_DOMAIN" }
 			self.Snapshots[userId] = bucket
 			local read = _OperatorAccountReadAdapterLogic:ReadDomains(profileCode)
 			if self.Snapshots[userId] ~= bucket then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
@@ -73,7 +81,7 @@ script OperatorPlayerDetailLogic extends Logic
 				section = section, source = bucket.source, rows = { versions }, totalKnownCount = 1, returnedCount = 1,
 				nextCursor = "", enumerationComplete = true }
 		end
-		local page = _OperatorAccountReadAdapterLogic:SectionRows(bucket.read, section, request.cursor or "", tonumber(request.pageSize) or 25)
+		local page = _OperatorAccountReadAdapterLogic:SectionRows(bucket.read, section, request.cursor or "", tonumber(request.pageSize) or self:GetPolicy().OPS_PAGE_SIZE)
 		if not page.ok then return page end
 		page.snapshotId = bucket.snapshotId
 		page.targetProfileCode = profileCode

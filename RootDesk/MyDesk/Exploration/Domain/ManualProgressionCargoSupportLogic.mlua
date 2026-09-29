@@ -1,6 +1,18 @@
 @Logic
 script ManualProgressionCargoSupportLogic extends Logic
 
+	property integer EmergencyBagLimit = 0
+
+	@ExecSpace("ServerOnly")
+	method integer GetEmergencyBagLimit()
+		-- Cache the authored limit shared by preview and actual emergency settlement.
+		if self.EmergencyBagLimit < 1 then
+			self.EmergencyBagLimit = _ExplorationRuleCatalogLogic:GetInteger("EMERGENCY_BAG_TYPE_LIMIT")
+			if self.EmergencyBagLimit < 1 then error("DE-DATA EMERGENCY_BAG_RULE_UNAVAILABLE") end
+		end
+		return self.EmergencyBagLimit
+	end
+
 	property any SharedDropClaimPort = nil
 
 	@ExecSpace("ServerOnly")
@@ -61,7 +73,7 @@ script ManualProgressionCargoSupportLogic extends Logic
 			if row.runScoped ~= true then
 				rank = rank + 1
 				row.escapeRank = rank
-				row.emergencyRetained = rank <= 10
+				row.emergencyRetained = rank <= self:GetEmergencyBagLimit()
 			end
 		end
 		return ordered
@@ -121,11 +133,11 @@ script ManualProgressionCargoSupportLogic extends Logic
 		for _, row in ipairs(self:BuildOrderedBagRows(party)) do
 			if row.runScoped ~= true then
 				count += 1
-				if count <= 10 then selected[row.bagKey] = true; table.insert(kept, row)
+				if count <= self:GetEmergencyBagLimit() then selected[row.bagKey] = true; table.insert(kept, row)
 				else table.insert(discarded, row) end
 			end
 		end
-		local receipt = { schemaVersion = 1, typeLimit = 10, keptTypeCount = math.min(10, count), discardedTypeCount = math.max(0, count - 10) }
+		local receipt = { schemaVersion = 1, typeLimit = self:GetEmergencyBagLimit(), keptTypeCount = math.min(self:GetEmergencyBagLimit(), count), discardedTypeCount = math.max(0, count - self:GetEmergencyBagLimit()) }
 		if #kept > 0 then receipt.kept = kept end
 		if #discarded > 0 then receipt.discarded = discarded end
 		return { selected = selected, receipt = receipt }

@@ -742,6 +742,7 @@ for(const failure of masterData.failures)failures.push(failure);
 const baselineFile=path.join(root,"tools","msw","audit_baseline.json");
 let tuningNumberCandidates=null;
 let tuningCandidateBaseline=null;
+let tuningFileWarnings=[];
 const fillerCommentPatterns=[
   ["performsDeclaredAuthority",/^\s*--\s+Performs .+ within the script's declared authority\.\s*$/],
   ["returnsCurrentCaller",/^\s*--\s+Returns .+ for the current caller\.\s*$/],
@@ -798,7 +799,9 @@ else{
     const {execFileSync:runInventory}=require("node:child_process");
     try{
       const stdout=runInventory(process.execPath,[inventoryScript,"--summary"],{cwd:root,stdio:"pipe",maxBuffer:64*1024*1024});
-      const measured=JSON.parse(stdout.toString("utf8"))?.summary?.tuningNumberCandidates;
+      const inventory=JSON.parse(stdout.toString("utf8"));
+      tuningFileWarnings=inventory.fileWarnings||[];
+      const measured=inventory?.summary?.tuningNumberCandidates;
       if(!Number.isInteger(measured))failures.push("TUNING_INVENTORY_REPORT:summary.tuningNumberCandidates");
       else{
         tuningNumberCandidates=measured;
@@ -870,7 +873,7 @@ const result={ok:failures.length===0,serverRpcCount,mluaFiles:mlua.length,codeBl
   conventions:{fillerComments:{total:Object.values(fillerCommentCounts).reduce((sum,count)=>sum+count,0),counts:fillerCommentCounts,baselines:fillerCommentBaselines}},
   gateScripts:{wired:regressionScripts.map(([script])=>script),deferred:[...deferredGateScripts.keys()]},
   logTier:{metrics:logTier.metrics,warningCount:logTier.warnings.length},
-  warnings:[...phase0.warnings,...augmentedWarnings,...subrankAudit.warnings,...topicRoleCrossings,...masterData.warnings,...logTier.warnings],
+  warnings:[...tuningFileWarnings,...phase0.warnings,...augmentedWarnings,...subrankAudit.warnings,...topicRoleCrossings,...masterData.warnings,...logTier.warnings],
   failures};
 console.log(JSON.stringify(result,null,2));
 if(!result.ok)process.exitCode=1;

@@ -1,6 +1,14 @@
 @Logic
 script OperatorPlayerManagementUILogic extends Logic
 
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Cache validated operational limits before processing operator requests.
+		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
+
 	property string ListRequestId = ""
 	property string DetailRequestId = ""
 	property string PreviewRequestId = ""
@@ -64,7 +72,7 @@ script OperatorPlayerManagementUILogic extends Logic
 		self.ListRequestId = self:SafeId("player-list")
 		self.RequestStarted = _UtilLogic.ElapsedSeconds
 		self._T.listVisit = visit or 0
-		local payload = { searchField = field, searchValue = value, pageSize = 25, cursor = cursor or "",
+		local payload = { searchField = field, searchValue = value, pageSize = self:GetPolicy().OPS_PAGE_SIZE, cursor = cursor or "",
 			sortField = self.SortField, sortDirection = self.SortDirection }
 		payload["searchOperator"] = compareOp
 		if #self.Filters > 0 then payload.filters = self.Filters end

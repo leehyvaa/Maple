@@ -1,7 +1,14 @@
 @Logic
 script LiveOpsAnalyticsLogic extends Logic
 
-	property number FlushSeconds = 15
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Reuse validated operational limits; no per-event dataset or storage lookup.
+		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
+
 	property number AccDelta = 0
 
 	@ExecSpace("ServerOnly")
@@ -86,7 +93,7 @@ script LiveOpsAnalyticsLogic extends Logic
 	method void OnUpdate(number delta)
 		-- Flushes outside business locks. PostAndWait stays on this timer, not inside a save.
 		self.AccDelta = self.AccDelta + delta
-		if self.AccDelta < self.FlushSeconds then return end
+		if self.AccDelta < self:GetPolicy().ANALYTICS_FLUSH_SECONDS then return end
 		self.AccDelta = 0
 		self:Flush()
 	end
@@ -95,15 +102,15 @@ script LiveOpsAnalyticsLogic extends Logic
 	method void Flush()
 		if self._T.inflight == true or self._T.queue == nil or #self._T.queue == 0 then return end
 		local now = _UtcSchedulePolicyLogic:NowUtcMs()
-		if now - (self._T.windowStart or 0) >= 60000 then
+		if now - (self._T.windowStart or 0) >= self:GetPolicy().ANALYTICS_WINDOW_MS then
 			self._T.windowStart = now
 			self._T.windowAttempts = 0
 		end
-		if (self._T.windowAttempts or 0) >= 8 then return end
+		if (self._T.windowAttempts or 0) >= self:GetPolicy().ANALYTICS_WINDOW_ATTEMPTS then return end
 		local kept = {}
 		local bytes = 0
 		for _, item in ipairs(self._T.queue) do
-			if now - (item.queued_at or now) > 600000 then
+			if now - (item.queued_at or now) > self:GetPolicy().ANALYTICS_ITEM_TTL_MS then
 				self._T.drops = (self._T.drops or 0) + 1
 				if self._T.pendingIds ~= nil and self._T.pendingIds[item.event_id] then
 					-- A changed retry body needs a new identity, even after an ACK was lost.
@@ -121,7 +128,7 @@ script LiveOpsAnalyticsLogic extends Logic
 		if self._T.pending == nil then
 			local batch = {}
 			for _, item in ipairs(kept) do
-				if #batch >= 128 then break end
+				if #batch >= self:GetPolicy().ANALYTICS_BATCH_MAX then break end
 				table.insert(batch, {
 					event_name = item.event_name, event_version = 1, event_id = item.event_id,
 					source_authority = item.source_authority, occurred_at_utc_ms = item.occurred_at_utc_ms,

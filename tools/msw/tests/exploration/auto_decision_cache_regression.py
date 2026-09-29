@@ -33,11 +33,12 @@ graph=dict(graphId='GRAPH_39_LOWER',nodeOrder=nodes,adjacency=adj,edgeOrder=edge
 
 def build_harness():
     h=create_harness(); lua=h.lua
+    h.load_class('AutoExplorationPathIndexDomainLogic')
     P=h.load_class('AutoExplorationPathfindingLogic',{'GetNodeIds','EnsureSearchCounts','AddSearchCount','GetRemainingClosureTicks','GetMoveTicks','GetClosureTimeFactor10','GetEntryRiskCost','GetKnownNodeType','GetIndexedEdgeCost','IsIndexedEdgeOpen','ResolveSearchEdgeIndex','SupportRunDijkstraSearch','SupportRunDijkstraSearchLegacy','IsLegalTraversal','DijkstraWeightedForParty','ReadRouteMetricsFromTable','GetBossProximity','GetDiscoveredBossNodeId','GetBossNodeId','IsBossSlotAvailable','HasHeavyInjury','GetBossRecommendedPower','ChooseVacantRetreatNeighbor','GetAvailableNeighbors'})
     h.load_class('AutoExplorationRouteTableSupportLogic',{'BuildPartyRouteTable'})
     h.load_class('AutoExplorationPriorityQueueShadowLogic',{'BuildRoute'})
     h.load_class('ExplorationRunQueryLogic',{'BuildRunEdgeIndex','GetRunNeighbors','IsEdgeClosed','GetNodeForRun','GetEncounterForRun','GetObstacleDefinition','PartyPower','GetBestSense','CountActivePartiesAtNode','HasBlockingPartyAtNode','FindOtherPartyAtNode','GetBossNodeId'})
-    h.load_class('AutoExplorationDecisionLogic',{'EnsureAutoStrategyState','TickStrategyPlan','BtVisit','FinishBtTick','ClearDecisionCaches','BuildEncounterSituation','GetNodeEvaluationKind'})
+    h.load_class('AutoExplorationDecisionLogic',{'TrackInterruptedHop','EnsureAutoStrategyState','TickStrategyPlan','BtVisit','FinishBtTick','ClearDecisionCaches','BuildEncounterSituation','GetNodeEvaluationKind'})
     h.load_class('AutoExplorationSimulationLogic',{'SimulateFrozenSnapshotStep','ResolveAutoStop'})
     h.load_class('AutoExplorationEncounterLogic',{'ResolveActingDirective','ResolveAutoEncounter','ChooseEncounterActionDetail','BuildCooperationResponseContext'})
     h.load_class('RivalEncounterPolicyLogic',{'GetEncounterDirectiveScores','AddScores','ChooseEncounterActionDetail','SupportScoreEncounterActions','SupportSelectEncounterActionFromScores','BuildCooperationResponseContext'})
@@ -101,6 +102,12 @@ def build_harness():
     _AutoExplorationSimulationLogic.BuildAutoStepProgressResult=function()return {ok=true,shouldContinue=true} end
     _AutoExplorationSimulationLogic.IsAutoSimulationHardFailure=function()return false end
     _AutoExplorationDecisionLogic.BuildLegalIntelView=function()return {} end
+    -- Route-cache fixtures keep a healthy, supplied squad far from closure;
+    -- forced-survival policy is covered by auto_exploration_policy_regression.py.
+    _AutoExplorationDecisionLogic.GetForcedSurvivalTarget=function(_,r,p)
+     assert(p.supply>=99 and p.hpPercent==100 and r.environment.collapseTick-r.elapsedTicks>100)
+     return {forced=false,reason='NONE'}
+    end
     local actualSearch=_AutoExplorationPathfindingLogic.SupportRunDijkstraSearch
     pathSearchCount=0
     _AutoExplorationPathfindingLogic.SupportRunDijkstraSearch=function(self,...)
@@ -204,6 +211,7 @@ class AutoDecisionCacheRegression(unittest.TestCase):
     def test_npc_objective_reuse_reads_closed_and_restored_edges_after_finish(self):
         # Keep the dynamic-edge fixture independent of the encounter-only ports above.
         h = create_harness()
+        h.load_class('AutoExplorationPathIndexDomainLogic')
         for name, methods in {
             'AutoExplorationDecisionLogic': {'FinishBtTick', 'ClearDecisionCaches'},
             'ExplorationRunQueryLogic': {'BuildRunEdgeIndex', 'GetRunNeighbors',

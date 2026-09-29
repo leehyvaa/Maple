@@ -1,6 +1,14 @@
 ﻿@Logic
 script OperatorOperationLogic extends Logic
 
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Cache validated operational limits before processing operator requests.
+		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
+
 	property table Previews = {}
 	property table PendingAudit = {}
 
@@ -55,8 +63,8 @@ script OperatorOperationLogic extends Logic
 		if not gate.ok then return gate end
 		local actor = _OperatorActorIdentitySupportLogic:ResolveActor(userId)
 		if not actor.ok then return actor end
-		local reason = _OperatorAccountFieldCatalogLogic:SanitizeText(request.reason or "", 180)
-		if #reason < 4 then return { ok = false, code = "ARGUMENT_INVALID" } end
+		local reason = _OperatorAccountFieldCatalogLogic:SanitizeText(request.reason or "", self:GetPolicy().OPS_REASON_MAX)
+		if #reason < self:GetPolicy().OPS_REASON_MIN then return { ok = false, code = "ARGUMENT_INVALID" } end
 		local profileCode = request.targetProfileCode or ""
 		local read = _OperatorAccountReadAdapterLogic:ReadDomains(profileCode)
 		if not read.ok then return { ok = false, code = read.code } end
@@ -407,7 +415,7 @@ script OperatorOperationLogic extends Logic
 				effectState = loaded.data.state }
 		end
 		loaded.data.state = "CANCELED"
-		loaded.data.cancelReason = _OperatorAccountFieldCatalogLogic:SanitizeText(reason or "", 180)
+		loaded.data.cancelReason = _OperatorAccountFieldCatalogLogic:SanitizeText(reason or "", self:GetPolicy().OPS_REASON_MAX)
 		local moved = _OperatorOperationStorageLogic:Transition(_OperatorOperationStorageLogic:JobKey(operationId), loaded.raw, loaded.data)
 		if not moved.ok then return { ok = false, code = moved.uncertain and "OPERATION_OUTCOME_UNKNOWN" or "STORAGE_CONFLICT" } end
 		local unlinked = _OperatorOperationStorageLogic:UnlinkInbox(loaded.data.targetProfileCode, operationId)
@@ -424,8 +432,8 @@ script OperatorOperationLogic extends Logic
 			and not _OperatorAuthorizationLogic:HasCapability(userId, "ASSET_RECLAIM_CURRENCY") then
 			return { ok = false, code = "OPERATOR_FORBIDDEN" }
 		end
-		local reason = _OperatorAccountFieldCatalogLogic:SanitizeText(reasonText or "", 180)
-		if #reason < 4 then return { ok = false, code = "ARGUMENT_INVALID" } end
+		local reason = _OperatorAccountFieldCatalogLogic:SanitizeText(reasonText or "", self:GetPolicy().OPS_REASON_MAX)
+		if #reason < self:GetPolicy().OPS_REASON_MIN then return { ok = false, code = "ARGUMENT_INVALID" } end
 		local actor = _OperatorActorIdentitySupportLogic:ResolveActor(userId)
 		if not actor.ok then return actor end
 		local loaded = _OperatorAccountAuditStorageLogic:ReadKey(actor.profileCode, _OperatorAccountAuditStorageLogic:EventKey(sourceOperationId, "INTENT", ""))
@@ -593,8 +601,8 @@ script OperatorOperationLogic extends Logic
 		local sourceReceipt = self:ReadEffectReceipt(targetProfile, sourceOperationId, "RECLAIM", actor.profileCode)
 		if not sourceReceipt.ok then return sourceReceipt end
 		if sourceReceipt.missing then return { ok = false, code = "RESTORE_SOURCE_UNCOMMITTED" } end
-		local reason = _OperatorAccountFieldCatalogLogic:SanitizeText(request.reason or "", 180)
-		if #reason < 4 then return { ok = false, code = "ARGUMENT_INVALID" } end
+		local reason = _OperatorAccountFieldCatalogLogic:SanitizeText(request.reason or "", self:GetPolicy().OPS_REASON_MAX)
+		if #reason < self:GetPolicy().OPS_REASON_MIN then return { ok = false, code = "ARGUMENT_INVALID" } end
 		local previewId = _UtilLogic:NewGuid()
 		self:RememberPreview(previewId, { actorUserId = userId, expires = _UtcSchedulePolicyLogic:NowUtcMs() + _OperatorAccountFieldCatalogLogic:PreviewTtlMs(),
 			kind = "RESTORE", sourceOperationId = sourceOperationId, reason = reason, targetProfileCode = targetProfile })
@@ -664,7 +672,7 @@ script OperatorOperationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void OnUpdate(number delta)
 		self._T.auditAge = (self._T.auditAge or 0) + delta
-		if self._T.auditAge < 30 or #self.PendingAudit < 1 then return end
+		if self._T.auditAge < self:GetPolicy().OPS_AUDIT_FLUSH_SECONDS or #self.PendingAudit < 1 then return end
 		self._T.auditAge = 0
 		local pending = table.remove(self.PendingAudit, 1)
 		local saved = self:EnsureReclaimAudit(pending.actorProfileCode, pending.result)

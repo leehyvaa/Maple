@@ -1,14 +1,19 @@
 @Logic
 script GeneralMailLogic extends Logic
-	property integer MaxMailboxEntries = 100
-	property integer TerminalHistoryRetentionDays = 30
-	property integer MaxTerminalHistoryEntries = 32
+
+	property table OperationsPolicy = nil
+
+	method table GetOperationsPolicy()
+		-- Cache validated public operational values without storage calls.
+		if self.OperationsPolicy == nil then self.OperationsPolicy = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.OperationsPolicy
+	end
 
 	@ExecSpace("ServerOnly")
 	method integer PersistenceBudgetBytes()
 		-- Stay below the configured warning boundary so codec and future-schema overhead keep margin.
 		local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(_PersistenceDomainRegistryLogic.GeneralMailKey)
-		if descriptor == nil or descriptor.warnBytes == nil or descriptor.warnBytes < 1 then return 24576 end
+		if descriptor == nil or descriptor.warnBytes == nil or descriptor.warnBytes < 1 then error("DE-DATA MAIL_PERSISTENCE_POLICY_UNAVAILABLE") end
 		return math.floor(descriptor.warnBytes)
 	end
 
@@ -37,7 +42,7 @@ script GeneralMailLogic extends Logic
 		if data == nil or type(data.mails) ~= "table" or type(data.delivered) ~= "table"
 			or type(data.claimed) ~= "table" then return { changed = false, ok = false, code = "MAIL_DATA_INVALID" } end
 		local now = math.max(0, math.floor(nowUtcMs or 0))
-		local cutoff = math.max(0, now - self.TerminalHistoryRetentionDays * 86400000)
+		local cutoff = math.max(0, now - self:GetOperationsPolicy().MAIL_TERMINAL_RETENTION_DAYS * 86400000)
 		local terminal = {}
 		local changed, removedMails, removedClaims = false, 0, 0
 		for mailId, mail in pairs(data.mails) do
@@ -68,7 +73,7 @@ script GeneralMailLogic extends Logic
 			return a.atUtcMs > b.atUtcMs
 		end)
 		for index, entry in ipairs(terminal) do
-			if entry.atUtcMs <= cutoff or index > self.MaxTerminalHistoryEntries then
+			if entry.atUtcMs <= cutoff or index > self:GetOperationsPolicy().MAIL_TERMINAL_HISTORY_MAX then
 				if data.claimed[entry.mailId] ~= nil then removedClaims += 1 end
 				if self:RemoveTerminalMail(data, entry.mailId) then removedMails += 1 changed = true end
 			end
@@ -157,7 +162,7 @@ script GeneralMailLogic extends Logic
 		for mailId, mail in pairs(data.mails) do
 			if mailId ~= "schemaVersion" and not mail.revoked and (mail.expiresAtUtcMs or 0) > countNow then activeCount += 1 end
 		end
-		if activeCount >= self.MaxMailboxEntries then log_warning("DE-P2 MAILBOX_FULL delivery=" .. deliveryId) return false end
+		if activeCount >= self:GetOperationsPolicy().MAILBOX_ENTRIES_MAX then log_warning("DE-P2 MAILBOX_FULL delivery=" .. deliveryId) return false end
 		local now = _UtcSchedulePolicyLogic:NowUtcMs()
 		local mailId = "mail:" .. deliveryId
 		data.mails[mailId] = { mailId = mailId, templateId = templateId, title = template.title, message = template.message,

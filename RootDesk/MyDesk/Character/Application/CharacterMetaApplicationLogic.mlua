@@ -363,6 +363,7 @@ script CharacterMetaApplicationLogic extends Logic
 		local maxExtraSlots = _CharacterGenerationCatalogLogic:GetRosterMaxExtraSlots()
 		local capacity = baseCapacity + math.max(0, math.min(maxExtraSlots, meta.rosterExtraSlots or 0))
 		local offer = _CommerceEntitlementLogic:FindShopProduct("CASH_APPEARANCE_TOKEN")
+		if offer == nil or type(offer.price) ~= "number" then return { ok = false, code = "LOAD_NOT_READY" } end
 		return { ok = true, code = "OK", schemaVersion = 1, characterDataVersion = data.dataVersion,
 			characters = characters, retiredCareers = collections.retiredCareers,
 			instructors = lifecycle.instructors, scoutJobs = lifecycle.scoutJobs,
@@ -370,7 +371,7 @@ script CharacterMetaApplicationLogic extends Logic
 			serverNowUtcMs = DateTime.UtcNow.Elapsed, rosterCurrent = current, rosterCapacity = capacity,
 			appearanceTokens = refreshed.resourceData.wallet.appearance_token or 0,
 			appearanceTokenProductId = (offer ~= nil and offer.productId) or "CASH_APPEARANCE_TOKEN",
-			appearanceTokenPrice = offer ~= nil and offer.price or 3,
+			appearanceTokenPrice = offer.price,
 			appearanceTokenCurrencyKey = (offer ~= nil and offer.currencyKey) or "dimension_crystal",
 			renameTokens = refreshed.resourceData.wallet.rename_token or 0,
 			dimensionCrystals = refreshed.resourceData.wallet.dimension_crystal or 0,

@@ -1,6 +1,14 @@
 @Component
 script GameRequestBridgeComponent extends Component
 
+	property table OperationsPolicy = nil
+
+	method table GetOperationsPolicy()
+		-- Cache validated public operational values without storage calls.
+		if self.OperationsPolicy == nil then self.OperationsPolicy = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.OperationsPolicy
+	end
+
 	property table PlacementCells = nil
 
 	property boolean SecurityReady = false
@@ -158,7 +166,7 @@ script GameRequestBridgeComponent extends Component
 	@ExecSpace("ClientOnly")
 	method void RequestLoadCached(string requestId, boolean requireFresh)
 		-- Reuses one server-authored snapshot for presentation-only screen changes and falls back after every mutation.
-		if not requireFresh and self.SnapshotCacheValid and self.CachedSnapshotJson ~= "" and self.SnapshotCacheAge < 5 then
+		if not requireFresh and self.SnapshotCacheValid and self.CachedSnapshotJson ~= "" and self.SnapshotCacheAge < self:GetOperationsPolicy().REQUEST_SNAPSHOT_CACHE_SECONDS then
 			log("DE-OPT CLIENT_SNAPSHOT_CACHE_HIT action=" .. tostring(requestId)
 				.. " version=" .. tostring(self.CachedSnapshotVersion))
 			local cacheAge = self.SnapshotCacheAge
@@ -241,7 +249,7 @@ script GameRequestBridgeComponent extends Component
 		self._T.dispatchPending[requestId] = nil
 		if ok and payloadJson ~= "" and domainStamp ~= ""
 			and pending.epoch == (self._T.entryCacheEpoch or 0)
-			and _UtilLogic.ElapsedSeconds - pending.started < 5 then
+			and _UtilLogic.ElapsedSeconds - pending.started < self:GetOperationsPolicy().REQUEST_DISPATCH_CACHE_SECONDS then
 			self._T.dispatchCache = self._T.dispatchCache or {}
 			self._T.dispatchCache[pending.scope] = { json = payloadJson, version = version,
 				stamp = domainStamp, started = pending.started }

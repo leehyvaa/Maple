@@ -38,7 +38,7 @@ script CharacterDataSupportLogic extends Logic
 				local metadata = character.skillSlotMetadata ~= nil and character.skillSlotMetadata[key] or nil
 				if metadata ~= nil and metadata.source == "INHERITED" then
 					local unique = _UniqueSkillEvolutionCatalogLogic:Get(skillSlots[key], metadata.inheritedLevel or 1)
-					if unique ~= nil and unique.stage <= 4 then table.insert(inheritedUniqueSkillIds, unique.stageSkillId) end
+					if unique ~= nil and _SkillInheritanceCatalogLogic:IsAllowedLevel(unique.stage) then table.insert(inheritedUniqueSkillIds, unique.stageSkillId) end
 				end
 				-- A locked slot is masked to empty above, so its mastery stays neutral and cannot
 				-- leak scaling into combat for a skill this promotion rank cannot use yet.

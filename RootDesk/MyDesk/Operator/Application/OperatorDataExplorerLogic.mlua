@@ -1,6 +1,14 @@
 @Logic
 script OperatorDataExplorerLogic extends Logic
 
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Cache validated operational limits before processing operator requests.
+		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
+
 	property table Sessions = {}
 	property table Busy = {}
 	property table NextRead = {}
@@ -24,9 +32,9 @@ script OperatorDataExplorerLogic extends Logic
 		if action=="archive" then return self:StartArchive(userId,tokens) end
 		if action=="list" or action=="next" or action=="export" or action=="history" or action=="scan" or action=="scan-next" then
 			if now<self.NextStorageRead then return {ok=false,code="EXPLORER_STORAGE_COOLDOWN",report={retryAfterSeconds=math.ceil(self.NextStorageRead-now)}} end
-			self.NextStorageRead=now+20
+			self.NextStorageRead=now+self:GetPolicy().OPS_STORAGE_READ_INTERVAL_SECONDS
 		end
-		self.NextRead[userId]=now+5
+		self.NextRead[userId]=now+self:GetPolicy().OPS_USER_READ_INTERVAL_SECONDS
 		self.Busy[userId]=true
 		local success,result=pcall(function() return self:Dispatch(userId,tokens) end)
 		self.Busy[userId]=nil
@@ -60,7 +68,7 @@ script OperatorDataExplorerLogic extends Logic
 			local listing=_SharedStorageLogic:ReadAccountDirectoryPages()
 			local code,pages=listing.code,listing.pages
 			if code~=0 or pages==nil then return {ok=false,code="ACCOUNT_LIST_FAILED",nativeCode=code} end
-			session={pages=pages,offset=1,expires=_UtilLogic.ElapsedSeconds+600,scanId=_UtilLogic:NewGuid(),page=0,scanned=0}
+			session={pages=pages,offset=1,expires=_UtilLogic.ElapsedSeconds+self:GetPolicy().OPS_CURSOR_TTL_SECONDS,scanId=_UtilLogic:NewGuid(),page=0,scanned=0}
 			self.Sessions[userId]=session
 		elseif session==nil or session.pages==nil or session.cursor~=(tokens[3] or "") or session.expires<_UtilLogic.ElapsedSeconds then
 			return {ok=false,code="CURSOR_EXPIRED"}
@@ -103,7 +111,7 @@ script OperatorDataExplorerLogic extends Logic
 		finished=session.offset>#items and session.pages.IsLastPage
 		session.page=session.page+1
 		session.cursor=finished and "" or _UtilLogic:NewGuid()
-		session.expires=_UtilLogic.ElapsedSeconds+600
+		session.expires=_UtilLogic.ElapsedSeconds+self:GetPolicy().OPS_CURSOR_TTL_SECONDS
 		local report={kind="DE_ACCOUNT_DIRECTORY",schemaVersion=1,scanId=session.scanId,page=session.page,
 			worldId=Environment.WorldId,environment=Environment:IsPublishedPlay() and "PUBLISHED" or "MAKER",
 			observedAtUtcMs=_UtcSchedulePolicyLogic:NowUtcMs(),rows=rows,cursor=session.cursor,enumerationComplete=finished,
@@ -130,15 +138,15 @@ script OperatorDataExplorerLogic extends Logic
 			end
 			scan.scanned=scan.scanned+1 scan.offset=scan.offset+1 scan.failed=scan.failed+1
 			scan.lastFailure={profileCode=scan.pendingReadFailure,code="READ_FAILED_OPERATOR_SKIPPED",index=scan.scanned}
-			scan.pendingReadFailure=nil session.expires=_UtilLogic.ElapsedSeconds+1800
+			scan.pendingReadFailure=nil session.expires=_UtilLogic.ElapsedSeconds+self:GetPolicy().OPS_SCAN_TTL_SECONDS
 			return self:ScanStatus(userId)
 		end
 		if action=="scan-more" then
 			local session=self.Sessions[userId]
 			local extra=tonumber(tokens[4]) or 0
 			if session==nil or session.scan==nil or session.scan.id~=(tokens[3] or "") or session.scan.status~="LIMIT_REACHED"
-				or (session.expires or 0)<_UtilLogic.ElapsedSeconds or extra<1 or extra>1000 or extra~=math.floor(extra) then return {ok=false,code="SCAN_LIMIT_INVALID"} end
-			session.scan.limit=session.scan.limit+extra session.scan.status="READY" session.expires=_UtilLogic.ElapsedSeconds+1800
+				or (session.expires or 0)<_UtilLogic.ElapsedSeconds or extra<1 or extra>self:GetPolicy().OPS_SCAN_LIMIT_MAX or extra~=math.floor(extra) then return {ok=false,code="SCAN_LIMIT_INVALID"} end
+			session.scan.limit=session.scan.limit+extra session.scan.status="READY" session.expires=_UtilLogic.ElapsedSeconds+self:GetPolicy().OPS_SCAN_TTL_SECONDS
 			return self:ScanStatus(userId)
 		end
 		return {ok=false,code="INVALID_INPUT"}
@@ -186,7 +194,7 @@ script OperatorDataExplorerLogic extends Logic
 		end
 		local session=self.Sessions[userId] or {}
 		session.exportRaw=raw
-		session.exportId=id session.parts=parts session.exportExpires=_UtilLogic.ElapsedSeconds+1800
+		session.exportId=id session.parts=parts session.exportExpires=_UtilLogic.ElapsedSeconds+self:GetPolicy().OPS_SCAN_TTL_SECONDS
 		self.Sessions[userId]=session
 		return self:ExportPart(userId,id,1)
 	end
@@ -212,10 +220,10 @@ script OperatorDataExplorerLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table StartScan(string userId, integer limit)
 		-- Explicit operator demand bounds enumeration; never start an unbounded background scan.
-		if limit<1 or limit>1000 or limit~=math.floor(limit) then return {ok=false,code="SCAN_LIMIT_INVALID"} end
+		if limit<1 or limit>self:GetPolicy().OPS_SCAN_LIMIT_MAX or limit~=math.floor(limit) then return {ok=false,code="SCAN_LIMIT_INVALID"} end
 		local listing=_SharedStorageLogic:ReadAccountDirectoryPages()
 		if listing.code~=0 or listing.pages==nil then return {ok=false,code="ACCOUNT_LIST_FAILED"} end
-		self.Sessions[userId]={expires=_UtilLogic.ElapsedSeconds+1800,scan={id=_UtilLogic:NewGuid(),pages=listing.pages,
+		self.Sessions[userId]={expires=_UtilLogic.ElapsedSeconds+self:GetPolicy().OPS_SCAN_TTL_SECONDS,scan={id=_UtilLogic:NewGuid(),pages=listing.pages,
 			offset=1,limit=limit,scanned=0,exported=0,failed=0,status="READY",startedAtUtcMs=_UtcSchedulePolicyLogic:NowUtcMs()}}
 		return self:ScanStatus(userId)
 	end
@@ -266,7 +274,7 @@ script OperatorDataExplorerLogic extends Logic
 		-- An exhausted budget stops here, with the same record available for an explicit retry.
 		if result.code=="ACCOUNT_READ_FAILED" then scan.pendingReadFailure=profile result.report=self:ScanStatus(userId).report return result end
 		scan.pendingReadFailure=nil
-		scan.offset=scan.offset+1 scan.scanned=scan.scanned+1 session.expires=_UtilLogic.ElapsedSeconds+1800
+		scan.offset=scan.offset+1 scan.scanned=scan.scanned+1 session.expires=_UtilLogic.ElapsedSeconds+self:GetPolicy().OPS_SCAN_TTL_SECONDS
 		if result.ok then
 			scan.exported=scan.exported+1 scan.exportId=session.exportId scan.lastFailure=nil
 			return self:ExportPart(userId,session.exportId,1)
@@ -279,9 +287,9 @@ script OperatorDataExplorerLogic extends Logic
 	method void OnUpdate(number delta)
 		-- Bound retained export memory without storage polling or account session ownership.
 		self._T.archiveAge=(self._T.archiveAge or 0)+delta
-		if self._T.archiveAge>=30 then self._T.archiveAge=0 self:AdvanceArchive() end
+		if self._T.archiveAge>=self:GetPolicy().OPS_ARCHIVE_INTERVAL_SECONDS then self._T.archiveAge=0 self:AdvanceArchive() end
 		self._T.cleanup=(self._T.cleanup or 0)+delta
-		if self._T.cleanup<60 then return end
+		if self._T.cleanup<self:GetPolicy().OPS_CLEANUP_SECONDS then return end
 		self._T.cleanup=0
 		for userId,session in pairs(self.Sessions) do
 			local owner=_UserService:GetUserEntityByUserId(userId)
@@ -297,7 +305,7 @@ script OperatorDataExplorerLogic extends Logic
 		if not self:Allowed(userId) or self.Busy[userId] then return {ok=false,code="CAPABILITY_FORBIDDEN"} end
 		if _LiveOpsTransportStorageLogic:Configuration().enabled~=true then return {ok=false,code="TRANSPORT_DISABLED"} end
 		if _UtilLogic.ElapsedSeconds<self.NextStorageRead then return {ok=false,code="EXPLORER_STORAGE_COOLDOWN"} end
-		self.NextStorageRead=_UtilLogic.ElapsedSeconds+30
+		self.NextStorageRead=_UtilLogic.ElapsedSeconds+self:GetPolicy().OPS_ARCHIVE_INTERVAL_SECONDS
 		local id=tokens[4] or _UtilLogic:NewGuid()
 		if #id<8 or #id>64 or string.match(id,"^[%w%-]+$")==nil then return {ok=false,code="SCAN_ID_INVALID"} end
 		local result=self:StartScan(userId,tonumber(tokens[3]) or 0)
@@ -315,7 +323,7 @@ script OperatorDataExplorerLogic extends Logic
 			if scan~=nil and scan.archive and scan.status=="READY" and not self.Busy[userId] then
 				if not self:Allowed(userId) then self.Sessions[userId]=nil return end
 				if _UtilLogic.ElapsedSeconds<self.NextStorageRead then return end
-				self.NextStorageRead=_UtilLogic.ElapsedSeconds+30 self.Busy[userId]=true
+				self.NextStorageRead=_UtilLogic.ElapsedSeconds+self:GetPolicy().OPS_ARCHIVE_INTERVAL_SECONDS self.Busy[userId]=true
 				local ok=pcall(function() self:ArchiveAccount(userId,session) end)
 				self.Busy[userId]=nil
 				if not ok then scan.status="PAUSED" scan.lastFailure={code="ARCHIVE_DEFERRED"} end
@@ -358,7 +366,7 @@ script OperatorDataExplorerLogic extends Logic
 						scanId=scan.id,profileCode=profile,code=result.code}
 					if not _LiveOpsTransportStorageLogic:Send(failure) then return end
 					scan.failed=scan.failed+1 scan.offset=scan.offset+1 scan.scanned=scan.scanned+1
-					session.expires=_UtilLogic.ElapsedSeconds+1800 return
+					session.expires=_UtilLogic.ElapsedSeconds+self:GetPolicy().OPS_SCAN_TTL_SECONDS return
 				end
 				session.pendingArchiveProfile=profile
 			end
@@ -373,7 +381,7 @@ script OperatorDataExplorerLogic extends Logic
 		end
 		session.pendingArchiveProfile=nil session.exportRaw=nil session.parts=nil session.exportId=nil
 		scan.offset=scan.offset+1 scan.scanned=scan.scanned+1 scan.lastFailure=nil
-		session.expires=_UtilLogic.ElapsedSeconds+1800
+		session.expires=_UtilLogic.ElapsedSeconds+self:GetPolicy().OPS_SCAN_TTL_SECONDS
 		log("DE-OPS ARCHIVE_PROGRESS scan="..scan.id.." exported="..tostring(scan.exported))
 	end
 

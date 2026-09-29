@@ -8,7 +8,7 @@ function applyGalleryFilterTouch(b) {
       const p = `${group}/${name}`, t = b.getComponent(p, 'MOD.Core.UITransformComponent');
       const sx = Math.abs(t.UIScale?.x ?? 1), sy = Math.abs(t.UIScale?.y ?? 1);
       if (!(sx > 0 && sy > 0)) throw new Error(`Invalid filter scale: ${p}`);
-      patchAuthoredLayout(b,p,{pos:[i < 3 ? -626 + i * 192 : 148,334],rect_size:[176/sx,88/sy]});
+      patchAuthoredLayout(b,p,{pos:[i < 3 ? -626 + i * 192 : 148,326],rect_size:[176/sx,88/sy]});
     }
   }
   patchAuthoredLayout(b,`${G}/SortMenu`,{pos:[148,48],rect_size:[248,448]});

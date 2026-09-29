@@ -150,6 +150,8 @@ class OperatorAssetRestoreTests(unittest.TestCase):
                      'PersistenceUnitOfWorkLogic', 'OperatorAssetMutationLogic']:
             self.h.load_class(name)
         self.h.lua.execute(r'''
+            -- Copy/localization is isolated; this suite verifies restore, audit and durable receipts.
+            _PresentationCopyCatalogLogic={Text=function(_,key)return key end}
             ops = _OperatorOperationLogic
             audit = _OperatorAccountAuditStorageLogic
             receipt = _OperatorOperationReceiptLogic

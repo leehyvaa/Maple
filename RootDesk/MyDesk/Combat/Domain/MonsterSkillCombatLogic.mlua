@@ -1,6 +1,20 @@
 @Logic
 script MonsterSkillCombatLogic extends Logic
 
+	property table Tuning = nil
+
+	@ExecSpace("ServerOnly")
+	method table GetTuning()
+		-- Resolve static combat rules once; subsequent combat ticks reuse this cache.
+		if self.Tuning ~= nil then return self.Tuning end
+		self.Tuning = {
+			controlPadding = _CombatRuntimeCatalogLogic:GetInteger("MONSTER_CONTROL_PADDING_SECONDS"),
+			executeRatio = _CombatRuntimeCatalogLogic:GetInteger("MONSTER_EXECUTE_TARGET_HP_BP") / 10000,
+			healReductionSeconds = _CombatRuntimeCatalogLogic:GetInteger("MONSTER_HEAL_REDUCTION_SECONDS")
+		}
+		return self.Tuning
+	end
+
 	@ExecSpace("ServerOnly")
 	method integer Ticks(number seconds)
 		return math.max(1, math.ceil(seconds * 1000 / _CombatRuntimeCatalogLogic:GetInteger("STEP_MS")))
@@ -47,7 +61,7 @@ script MonsterSkillCombatLogic extends Logic
 		if not target.alive or target.hp <= 0 or p.status == "" then return end
 		if (p.status == "STUN" or p.status == "MANA_SEAL") then
 			if target.boss == true or target.controlImmune == true or tick < (target.monsterControlUntil or 0) then return end
-			target.monsterControlUntil = tick + self:Ticks(p.statusSec + 3)
+			target.monsterControlUntil = tick + self:Ticks(p.statusSec + self:GetTuning().controlPadding)
 		end
 		local duration = self:Ticks(p.statusSec)
 		_HeadlessCombatVitalEffectLogic:ApplyStatusKindEffect(source,target,{statusId=p.status,magnitudeBp=p.statusBp,durationTicks=duration},cues,tick,10000)
@@ -82,7 +96,7 @@ script MonsterSkillCombatLogic extends Logic
 		for index, victim in ipairs(targets) do
 			local landed = p.coefficientBp == 0
 			local coefficient = p.coefficientBp
-			if (p.executeBp or 0)>0 and victim.hp <= victim.maxHp*.3 then coefficient=math.floor(coefficient*(10000+p.executeBp)/10000) end
+			if (p.executeBp or 0)>0 and victim.hp <= victim.maxHp*self:GetTuning().executeRatio then coefficient=math.floor(coefficient*(10000+p.executeBp)/10000) end
 			if not primary then coefficient=math.floor(coefficient*(p.secondaryBp or 10000)/10000) end
 			if p.chain then coefficient=math.floor(coefficient * .8^(index-1)) end
 			if p.coefficientBp > 0 then
@@ -106,7 +120,7 @@ script MonsterSkillCombatLogic extends Logic
 			if landed and victim.hp>0 then
 				if p.knockback then self:Push(source,victim,units,cues,tick) end
 				if not p.primaryOnly or primary then self:Status(source,victim,p,cues,tick) end
-				if (p.healReductionBp or 0)>0 then victim.monsterHealReductionBp=p.healReductionBp victim.monsterHealReductionUntil=tick+self:Ticks(4) end
+				if (p.healReductionBp or 0)>0 then victim.monsterHealReductionBp=p.healReductionBp victim.monsterHealReductionUntil=tick+self:Ticks(self:GetTuning().healReductionSeconds) end
 				if (p.dotBp or 0)>0 then
 					victim.monsterDots=victim.monsterDots or {}
 					victim.monsterDots[source.id..":"..effect.skillId]={sourceId=source.id,skillId=effect.skillId,coefficientBp=p.dotBp,

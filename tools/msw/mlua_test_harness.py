@@ -342,9 +342,15 @@ def create_harness():
                                  for row in csv.DictReader(rows) if row['valueType'] == 'INTEGER'}
     lua.globals()._CombatRuntimeCatalogLogic = lua.table_from({
         'GetInteger': lambda _, key: combat_runtime_values[key]})
+    lua.globals().authoredCombatRuntimeRules = lua.table_from(combat_runtime_values)
+    # Server-only squad policy port uses authored values, never a magic minimum roster.
+    with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/SquadRuleData.csv').open(encoding='utf-8-sig', newline='') as rows:
+        squad_values = {row['ruleId']: int(row['integerValue']) for row in csv.DictReader(rows)}
+    lua.globals()._SquadRuleCatalogLogic = lua.table_from({
+        'GetInteger': lambda _, key: squad_values[key]})
     # Public mutation tables are available on clients as well as servers.
     mutation_tables = {}
-    for table_name in ('MutationRotationData', 'MutationDifficultyOptionData', 'MutationRuleData', 'CombatSpatialRuleData'):
+    for table_name in ('MutationRotationData', 'MutationDifficultyOptionData', 'MutationRuleData', 'CombatSpatialRuleData', 'SupportPolicyData', 'OperationsPolicyData', 'SkillGradeEconomyData', 'SkillSlotUnlockData'):
         with (ROOT / 'RootDesk/MyDesk/Data/Catalogs' / (table_name + '.csv')).open(encoding='utf-8-sig', newline='') as stream:
             records = list(csv.DictReader(stream))
         mutation_tables[table_name] = lua.table_from({
@@ -352,13 +358,19 @@ def create_harness():
             'GetCell': lambda _, index, column, rows=records: rows[int(index) - 1][column],
         })
     lua.globals()._DataService = lua.table_from({'GetTable': lambda _, name: mutation_tables.get(name)})
+    load_class('SkillInheritanceCatalogLogic')
+    lua.execute('assert(_SkillInheritanceCatalogLogic:EnsureLoaded())')
+    load_class('OperationsPolicyCatalogLogic')
+    lua.execute('assert(_OperationsPolicyCatalogLogic:EnsureLoaded())')
+    load_class('SupportPolicyCatalogLogic')
+    lua.execute('assert(_SupportPolicyCatalogLogic:EnsureLoaded())')
     load_class('MutationCatalogLogic')
     load_class('CombatSpatialCatalogLogic', {'LoadSpatialRules', 'BuildDeploymentRules', 'GetDeploymentRules'})
     lua.globals().authoredCombatDeployment = lua.eval('_CombatSpatialCatalogLogic:GetDeploymentRules()')
     for name in ['DungeonExperienceLogic', 'OperationalRequestApplicationLogic', 'DiagnosticLogLogic', 'CoreSchemaLogic', 'RequestPayloadCodecLogic', 'MutationDifficultyPolicyLogic',
                  'MutationSchedulePolicyLogic', 'UtcSchedulePolicyLogic', 'SkillMasteryProgressPolicyLogic', 'GameRequestBridgeSupportLogic',
                  'GameRequestBridgeComponent', 'PlayerBootstrapLogic', 'PersistenceRuntimePolicyCatalogLogic',
-                 'OperatorRosterStorageLogic', 'TransferMarketLogic', 'TransferMarketStorageLogic',
+                 'OperatorProfileCodeLogic', 'OperatorInspectionPolicyLogic', 'OperatorActorIdentitySupportLogic', 'OperatorOperationReceiptStorageLogic', 'DimensionCrystalSplitLogic', 'OperatorFeatureGateSupportLogic', 'OperatorRosterStorageLogic', 'TransferMarketLogic', 'TransferMarketStorageLogic',
                  'TransferMarketApplicationLogic', 'PlayerResourceSupportLogic', 'PlayerResourceComponent',
                  'PersistenceUnitOfWorkLogic', 'PersistencePayloadCacheLogic', 'PersistenceRecordShapeCodecLogic', 'PersistenceAccountLayoutLogic',
                  'WorldShopEntitlementAdapterLogic', 'WorldShopCrystalDomainLogic',

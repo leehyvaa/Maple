@@ -4,11 +4,25 @@ script BossSkillLoadoutPolicyLogic extends Logic
 	-- Per-dungeon-grade candidate list (before excluding the boss's own skill). Built once from the catalogs.
 	property table CandidateCache = nil
 
+	property table ExtraGrades = nil
+	property integer ExtraGradeMaximum = 0
+
 	@ExecSpace("ServerOnly")
 	method string ExtraSkillGrade(integer gradeOrder)
-		-- Grade of the normal boss extra skill: one above the dungeon grade; TOP draws ULTIMATE.
-		if (gradeOrder or 0) >= 4 then return "ULTIMATE" end
-		return ({ "RARE", "EPIC", "LEGENDARY" })[gradeOrder or 0] or ""
+		-- Extra skill grades are authored by dungeon grade; cache only a complete valid map.
+		if self.ExtraGrades == nil then
+			local ok, map = pcall(function() return _HttpService:JSONDecode(
+				_CombatRuntimeCatalogLogic:GetString("BOSS_EXTRA_SKILL_GRADE_JSON")) end)
+			if not ok or type(map) ~= "table" then error("DE-DATA BOSS_EXTRA_GRADE_INVALID") end
+			local gradeKeys = {"1", "2", "3", "4"}
+			for _, key in ipairs(gradeKeys) do
+				if _SkillInheritanceCatalogLogic:GetGradeLevel(map[key] or "") < 1 then error("DE-DATA BOSS_EXTRA_GRADE_INVALID") end
+			end
+			self.ExtraGrades = map
+			self.ExtraGradeMaximum = #gradeKeys
+		end
+		local key = string.format("%.0f", math.min(self.ExtraGradeMaximum, gradeOrder or 0))
+		return self.ExtraGrades[key] or ""
 	end
 
 	@ExecSpace("ServerOnly")
@@ -20,7 +34,7 @@ script BossSkillLoadoutPolicyLogic extends Logic
 		local cached = self.CandidateCache[gradeOrder]
 		if cached ~= nil then return cached end
 		local ids = {}
-		if gradeOrder >= 4 then
+		if self:ExtraSkillGrade(gradeOrder) == "ULTIMATE" then
 			for id in string.gmatch(_CombatRuntimeCatalogLogic:GetString("BOSS_EXTRA_SKILL_TOP_POOL"), "[^,]+") do
 				local rule = _MonsterSkillCatalogLogic:Get(id)
 				if rule ~= nil and rule.kind == "ACTIVE" then

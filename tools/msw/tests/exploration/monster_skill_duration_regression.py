@@ -21,7 +21,7 @@ class MonsterSkillDurationRegression(unittest.TestCase):
         for name in ["MasterDataValueLogic", "ValidationResultLogic",
                      "CombatDefinitionRepositoryLogic", "CombatRuntimeCatalogLogic"]:
             self.h.load_class(name)
-        self.h.load_class("MonsterSkillCombatLogic", {"Ticks", "Status"})
+        self.h.load_class("MonsterSkillCombatLogic", {"Ticks", "Status", "GetTuning"})
 
         handles = {}
         for name in ["CombatRuntimeRuleData", "DataSetManifestData", "CombatRoleAliasData",
@@ -69,7 +69,7 @@ class MonsterSkillDurationRegression(unittest.TestCase):
         self.lua.execute(
             """
             capturedStatusDuration = -1
-            _HeadlessCombatEffectLogic = {
+            _HeadlessCombatVitalEffectLogic = {
                 ApplyStatusKindEffect = function(_, source, target, effect)
                     capturedStatusDuration = effect.durationTicks
                 end,

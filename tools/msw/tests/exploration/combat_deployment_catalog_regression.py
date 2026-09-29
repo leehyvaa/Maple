@@ -53,6 +53,23 @@ class CombatDeploymentCatalogRegression(unittest.TestCase):
             assert(c:BuildDeploymentRules(rules)==nil)
         ''')
 
+    def test_every_cell_coordinate_and_authoritative_quantization_are_identical(self):
+        self.h.lua.execute("""
+            local grid = _PlacementCombatGridLogic
+            for cell = 1, 56 do
+                local row, column = math.floor((cell-1)/8), (cell-1)%8
+                local x = -516.2 + column*137.75 + (row%2)*68.15
+                local y = 250.125 - row*83.375
+                local actual = grid:Cell(cell)
+                assert(actual.x == x and actual.y == y)
+                assert(math.floor(actual.x*10) == math.floor(x*10))
+            end
+            local c = _CombatSpatialCatalogLogic
+            local rules = c:LoadSpatialRules(_DataService:GetTable("CombatSpatialRuleData"))
+            rules.GRID_COLUMN_STEP_MILLIPX = nil
+            assert(c:BuildDeploymentRules(rules)==nil)
+        """)
+
     def test_missing_public_dataset_returns_no_deployment(self):
         self.h.lua.execute('''
             _CombatSpatialCatalogLogic.DeploymentRules=nil

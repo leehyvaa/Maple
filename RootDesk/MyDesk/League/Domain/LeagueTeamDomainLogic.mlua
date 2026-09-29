@@ -1,6 +1,18 @@
 @Logic
 script LeagueTeamDomainLogic extends Logic
 
+	property integer TuningValue = 0
+
+	@ExecSpace("ServerOnly")
+	method integer GetTuningValue()
+		-- Cache the validated league rule; unavailable data cannot turn a bound into zero.
+		if self.TuningValue < 1 then
+			self.TuningValue = _LeagueCatalogLogic:GetRuleInteger("ABILITY_POWER_SCALE")
+			if self.TuningValue < 1 then error("DE-DATA LEAGUE_RULE_UNAVAILABLE") end
+		end
+		return self.TuningValue
+	end
+
 	property string PlayerTeamId = "TEAM_PLAYER"
 
 	@ExecSpace("ServerOnly")
@@ -136,7 +148,7 @@ script LeagueTeamDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method integer AbilityToPower(integer ability)
 		-- Converts a character's basic stat total into the same matching-power scale the NPC pool uses.
-		return math.max(1, math.floor(math.max(0, ability or 0) * 10))
+		return math.max(1, math.floor(math.max(0, ability or 0) * self:GetTuningValue()))
 	end
 
 	@ExecSpace("ServerOnly")

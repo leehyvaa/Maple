@@ -25,6 +25,19 @@ class EngravingCatalogCountRegression(unittest.TestCase):
         with (ROOT / "RootDesk/MyDesk/Data/Catalogs" / (name + ".csv")).open(encoding="utf-8-sig", newline="") as stream:
             return list(csv.DictReader(stream))
 
+    def test_grade_validation_reads_the_constant_bound_once(self):
+        catalog = self.h.lua.globals()._SkillEconomyCatalogLogic
+        self.h.lua.execute('''
+            grade_bound_reads=0
+            local original=_SkillInheritanceCatalogLogic.GetGradeLevel
+            _SkillInheritanceCatalogLogic.GetGradeLevel=function(self, grade)
+                grade_bound_reads=grade_bound_reads+1
+                return original(self, grade)
+            end
+        ''')
+        self.assertTrue(catalog.EnsureLoaded_ParseGradeEconomy(catalog, self.table(self.rows("SkillGradeEconomyData"))))
+        self.assertEqual(self.h.lua.globals().grade_bound_reads,1)
+
     def test_current_rows_and_manifest_agree(self):
         catalog = self.h.lua.globals()._SkillEconomyCatalogLogic
         manifest = {row["dataSetName"]: row for row in self.rows("DataSetManifestData")}

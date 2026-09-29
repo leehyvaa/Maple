@@ -1,6 +1,14 @@
 @Logic
 script LiveOpsObservationLogic extends Logic
 
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Reuse validated operational limits; no per-event dataset or storage lookup.
+		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
+
 	property string StorageName = "DE_LIVEOPS_OBSERVATIONS_V1"
 	property table Groups = {}
 	property table ActiveProfiles = {}
@@ -32,7 +40,7 @@ script LiveOpsObservationLogic extends Logic
 		local key=operation..":"..resultCode
 		local group=self.Groups[key]
 		if group==nil then
-			if self.GroupCount>=64 then self.Dropped=self.Dropped+1 return end
+			if self.GroupCount>=self:GetPolicy().OBSERVATION_GROUP_MAX then self.Dropped=self.Dropped+1 return end
 			group={operation=operation,code=resultCode,successes=0,failures=0,firstAtUtcMs=now,lastAtUtcMs=now}
 			self.Groups[key]=group self.GroupCount=self.GroupCount+1
 		end
@@ -50,7 +58,7 @@ script LiveOpsObservationLogic extends Logic
 				end
 			end
 			if self.ActiveProfiles[profile]==nil then
-				if self.ProfileCount<200 then self.ActiveProfiles[profile]=now self.ProfileCount=self.ProfileCount+1
+				if self.ProfileCount<self:GetPolicy().OBSERVATION_PROFILE_MAX then self.ActiveProfiles[profile]=now self.ProfileCount=self.ProfileCount+1
 				else self.ActiveDropped=self.ActiveDropped+1 end
 			end
 		end
@@ -142,7 +150,7 @@ script LiveOpsObservationLogic extends Logic
 							local total=self.EconomyTotals[path]
 							if total==nil and self.EconomyTotalCount<64 then total={inflow=0,outflow=0,count=0} self.EconomyTotals[path]=total self.EconomyTotalCount=self.EconomyTotalCount+1 end
 							if total~=nil then total.inflow=total.inflow+math.max(0,value-previous) total.outflow=total.outflow+math.max(0,previous-value) total.count=total.count+1 end
-							if #changes<20 then table.insert(changes,{path=path,before=previous,after=value,delta=value-previous}) else self.EconomyOmitted=self.EconomyOmitted+1 end
+							if #changes<self:GetPolicy().OBSERVATION_CHANGE_MAX then table.insert(changes,{path=path,before=previous,after=value,delta=value-previous}) else self.EconomyOmitted=self.EconomyOmitted+1 end
 						end
 					end
 				end
@@ -152,7 +160,7 @@ script LiveOpsObservationLogic extends Logic
 		table.insert(self.Economy,{observationId=unitOfWork.observationId or _UtilLogic:NewGuid(),profileCode=owner.PlayerComponent.ProfileCode,
 			atUtcMs=_UtcSchedulePolicyLogic:NowUtcMs(),reason=reason,
 			status="PERSISTED_UOW",changes=changes})
-		while #self.Economy>20 do table.remove(self.Economy,1) self.EconomyOmitted=self.EconomyOmitted+1 end
+		while #self.Economy>self:GetPolicy().OBSERVATION_ECONOMY_MAX do table.remove(self.Economy,1) self.EconomyOmitted=self.EconomyOmitted+1 end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -163,7 +171,7 @@ script LiveOpsObservationLogic extends Logic
 		local success=pcall(function()
 			if self.Pending.key==nil and self.GroupCount>0 then
 				local sample=self:Snapshot()
-				sample.sampleId=_UtilLogic:NewGuid() sample.expiresAtUtcMs=sample.observedAtUtcMs+2592000000
+				sample.sampleId=_UtilLogic:NewGuid() sample.expiresAtUtcMs=sample.observedAtUtcMs+self:GetPolicy().OBSERVATION_RETENTION_MS
 				self.Pending={key="sample:"..sample.sampleId,raw=_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(sample))}
 				self.Groups={} self.ActiveProfiles={} self.GroupCount=0 self.ProfileCount=0 self.Dropped=0 self.ActiveDropped=0 self.WindowStart=0
 				self.Economy={} self.EconomyTotals={} self.EconomyOmitted=0 self.EconomyTotalCount=0
@@ -195,7 +203,7 @@ script LiveOpsObservationLogic extends Logic
 			local listing=_SharedStorageLogic:ReadLiveOpsPages(self.StorageName,"sample")
 			local code,pages=listing.code,listing.pages
 			if code~=0 or pages==nil then return {ok=false,code="OBSERVATION_READ_FAILED"} end
-			session={pages=pages,offset=1,expires=_UtilLogic.ElapsedSeconds+600} self.Cursors[userId]=session
+			session={pages=pages,offset=1,expires=_UtilLogic.ElapsedSeconds+self:GetPolicy().OBSERVATION_CURSOR_TTL_SECONDS} self.Cursors[userId]=session
 		elseif session==nil or session.cursor~=cursor or session.expires<_UtilLogic.ElapsedSeconds then return {ok=false,code="CURSOR_EXPIRED"} end
 		local items=session.pages:GetCurrentPageDatas()
 		if session.offset>#items and not session.pages.IsLastPage then
@@ -223,11 +231,11 @@ script LiveOpsObservationLogic extends Logic
 	method void OnUpdate(number delta)
 			-- Never add database activity to a frame loop; only a bounded five-minute flush.
 			self.ArchiveAge=self.ArchiveAge+delta
-			if self.ArchiveAge>=30 then self.ArchiveAge=0 self:ArchiveNext() end
+			if self.ArchiveAge>=self:GetPolicy().OBSERVATION_ARCHIVE_SECONDS then self.ArchiveAge=0 self:ArchiveNext() end
 		self.FlushAge=self.FlushAge+delta
-		if self._T.urgentFlush and self.FlushAge>=60 then self._T.urgentFlush=false self.FlushAge=0 self:Flush() end
+		if self._T.urgentFlush and self.FlushAge>=self:GetPolicy().OBSERVATION_URGENT_FLUSH_SECONDS then self._T.urgentFlush=false self.FlushAge=0 self:Flush() end
 		-- One ~13KB sample per 15 minutes keeps telemetry off the per-minute credit budget.
-		if self.FlushAge<900 then return end
+		if self.FlushAge<self:GetPolicy().OBSERVATION_FLUSH_SECONDS then return end
 		self.FlushAge=0
 		for userId,cursor in pairs(self.Cursors) do if cursor.expires<_UtilLogic.ElapsedSeconds then self.Cursors[userId]=nil end end
 		self:Flush()

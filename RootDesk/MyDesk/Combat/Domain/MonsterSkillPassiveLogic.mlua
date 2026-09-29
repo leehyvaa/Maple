@@ -1,6 +1,23 @@
 @Logic
 script MonsterSkillPassiveLogic extends Logic
 
+	property table Tuning = nil
+
+	@ExecSpace("ServerOnly")
+	method table GetTuning()
+		-- Resolve static combat rules once; subsequent combat ticks reuse this cache.
+		if self.Tuning ~= nil then return self.Tuning end
+		self.Tuning = {
+			controlPadding = _CombatRuntimeCatalogLogic:GetInteger("MONSTER_CONTROL_PADDING_SECONDS"),
+			storeRate = _CombatRuntimeCatalogLogic:GetInteger("MONSTER_STORE_RATE_DEFAULT_BP"),
+			storeCap = _CombatRuntimeCatalogLogic:GetInteger("MONSTER_STORE_CAP_DEFAULT_BP"),
+			curseBp = _CombatRuntimeCatalogLogic:GetInteger("MONSTER_CURSE_DEFAULT_BP"),
+			curseSeconds = _CombatRuntimeCatalogLogic:GetInteger("MONSTER_CURSE_DEFAULT_SECONDS"),
+			chaseSeconds = _CombatRuntimeCatalogLogic:GetInteger("MONSTER_CHASE_DEFAULT_SECONDS")
+		}
+		return self.Tuning
+	end
+
 	-- Owns monster combat passives initialization, cues, passive buffs,
 	-- BeforeHit guard calculations, AfterHit reaction processing, and AfterAction shields.
 	-- Decoupled from active combat skills and effect dispatchers to preserve DAG acyclicity.
@@ -53,7 +70,7 @@ script MonsterSkillPassiveLogic extends Logic
 		if not target.alive or target.hp <= 0 or p.status == "" then return end
 		if (p.status == "STUN" or p.status == "MANA_SEAL") then
 			if target.boss == true or target.controlImmune == true or tick < (target.monsterControlUntil or 0) then return end
-			target.monsterControlUntil = tick + self:Ticks(p.statusSec + 3)
+			target.monsterControlUntil = tick + self:Ticks(p.statusSec + self:GetTuning().controlPadding)
 		end
 		local duration = self:Ticks(p.statusSec)
 		if _HeadlessCombatVitalEffectLogic ~= nil then
@@ -93,8 +110,8 @@ script MonsterSkillPassiveLogic extends Logic
 					self:Buff(target, state, "ADD_SHIELD", units, cues, tick)
 				end
 				if mode == "STORE" then
-						state.stored = math.min((target.attack or 0) * ((p.storeCapBp or 6000) / 10000),
-							state.stored + lostHp * ((p.storeRateBp or 2000) / 10000))
+						state.stored = math.min((target.attack or 0) * ((p.storeCapBp or self:GetTuning().storeCap) / 10000),
+							state.stored + lostHp * ((p.storeRateBp or self:GetTuning().storeRate) / 10000))
 				end
 				if tick >= state.ready then
 					if mode == "HEAVY_SHIELD" and lostHp >= target.maxHp * p.thresholdBp / 10000 then
@@ -102,8 +119,8 @@ script MonsterSkillPassiveLogic extends Logic
 						self:Buff(target, state, "ADD_SHIELD", units, cues, tick)
 					elseif mode == "CURSE" then
 						state.ready = tick + self:Ticks(p.intervalSec)
-							self:Status(target, source, { status = "WEAKEN", statusBp = p.curseBp or 1500,
-								statusSec = p.curseSec or 3 }, cues, tick)
+							self:Status(target, source, { status = "WEAKEN", statusBp = p.curseBp or self:GetTuning().curseBp,
+								statusSec = p.curseSec or self:GetTuning().curseSeconds }, cues, tick)
 						self:Cue(target, source, state.id, cues, tick)
 					end
 				end
@@ -122,7 +139,7 @@ script MonsterSkillPassiveLogic extends Logic
 				end
 				self:Cue(source, target, state.id, cues, tick)
 			elseif state.p.passive == "CHASE" and ((target.statuses or {}).SLOW ~= nil or (target.evolutionSlowBp or 0) > 0) then
-					source.monsterChaseUntil = tick + self:Ticks(state.p.chaseSec or 3)
+					source.monsterChaseUntil = tick + self:Ticks(state.p.chaseSec or self:GetTuning().chaseSeconds)
 				self:Cue(source, target, state.id, cues, tick)
 			end
 		end

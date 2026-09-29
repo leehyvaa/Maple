@@ -36,7 +36,7 @@ selections = {
         "AssignInstructor", "UnassignInstructor", "IsRetirementRewardKind", "ClaimJob", "CancelJob"},
     "FacilityStateDomainLogic": {"CreateState", "NormalizeState"},
     "FacilityStatePolicyLogic": None,
-    "FacilityJobDomainLogic": {"GetJobRule", "GetJobRuleForState", "CountActiveScoutJobs",
+    "FacilityJobDomainLogic": {"GetMinimumActiveRoster", "GetJobRule", "GetJobRuleForState", "CountActiveScoutJobs",
         "StartJob", "StartJob_ValidateCharacter", "StartJob_ResolveScoutSlot", "StartJob_ValidateKindRequirements", "RefreshJob", "CancelJob", "ClaimJob", "ClaimJob_HandleRetire", "CountActiveMembers"},
     "FacilityTrainingDomainLogic": {"AssignInstructor", "UnassignInstructor", "IsRetirementRewardKind"},
     "FacilityTrainingPolicyLogic": {"NormalizeCharacter", "AssignInstructor", "UnassignInstructor", "IsRetirementRewardKind", "BuildRetirementReward"},

@@ -1,0 +1,73 @@
+@Logic
+script SkillInheritanceCatalogLogic extends Logic
+
+    property table AllowedLevels = nil
+    property table SlotRules = nil
+    property table GradeLevels = { COMMON = 1, RARE = 2, EPIC = 3, LEGENDARY = 4, ULTIMATE = 5 }
+
+    method void OnBeginPlay()
+        -- Public retirement eligibility and unlocked slots share authored server policy.
+        if self:EnsureLoaded() then log("DE-DATA SKILL_INHERITANCE_READY")
+        else log_error("DE-DATA SKILL_INHERITANCE_INVALID") end
+    end
+
+    method boolean EnsureLoaded()
+        -- Publish both public projections atomically; no economy mutation or storage access.
+        if self.AllowedLevels ~= nil and self.SlotRules ~= nil then return true end
+        local economy = _DataService:GetTable("SkillGradeEconomyData")
+        local slots = _DataService:GetTable("SkillSlotUnlockData")
+        if economy == nil or slots == nil then return false end
+        local allowed, grades, rules, promotions = {}, {}, {}, {}
+        for row = 1, economy:GetRowCount() do
+            local grade = economy:GetCell(row, "grade")
+            local level = tonumber(economy:GetCell(row, "retirementLegacyLevel"))
+            if self.GradeLevels[grade or ""] == nil or grades[grade]
+                or economy:GetCell(row, "enabled") ~= "true"
+                or level == nil or level < 0 or level ~= math.floor(level)
+                or (level > 0 and level ~= self.GradeLevels[grade]) then return false end
+            grades[grade] = true
+            if level > 0 then allowed[level] = true end
+        end
+        for grade, _ in pairs(self.GradeLevels) do if not grades[grade] then return false end end
+        for row = 1, slots:GetRowCount() do
+            local promotion = tonumber(slots:GetCell(row, "minPromotion"))
+            local count = tonumber(slots:GetCell(row, "slotCount"))
+            if slots:GetCell(row, "enabled") ~= "true" or promotion == nil or promotion < 0
+                or promotion ~= math.floor(promotion) or promotions[promotion]
+                or count == nil or count < 1 or count ~= math.floor(count)
+                or count > economy:GetRowCount() then return false end
+            promotions[promotion] = true
+            table.insert(rules, { promotion = promotion, count = count })
+        end
+        if not promotions[0] or next(allowed) == nil then return false end
+        table.sort(rules, function(a, b) return a.promotion < b.promotion end)
+        local previous = 0
+        for _, rule in ipairs(rules) do
+            if rule.count <= previous then return false end
+            previous = rule.count
+        end
+        self.AllowedLevels, self.SlotRules = allowed, rules
+        return true
+    end
+
+    method boolean IsAllowedLevel(integer level)
+        -- Eligibility is authored per grade; a missing catalog never permits inheritance.
+        if not self:EnsureLoaded() then error("DE-DATA SKILL_INHERITANCE_UNAVAILABLE") end
+        return self.AllowedLevels[level] == true
+    end
+
+    method integer GetGradeLevel(string grade)
+        -- Grade ordinals are stable skill identity metadata.
+        return self.GradeLevels[grade or ""] or 0
+    end
+
+    method integer GetUnlockedSlots(integer promotion)
+        -- The public slot projection uses the same promotion rows as skill growth.
+        if not self:EnsureLoaded() then return 0 end
+        local count = 0
+        for _, rule in ipairs(self.SlotRules) do
+            if promotion >= rule.promotion then count = rule.count end
+        end
+        return count
+    end
+end

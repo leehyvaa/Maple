@@ -50,7 +50,7 @@ class MonsterSkills(unittest.TestCase):
                     PERCENTAGE_POINT_BP=100,MILLISECONDS_PER_SECOND=1000,
                     BOSS_TIER_SKILL_MAX_GRADE_1=3,BOSS_TIER_SKILL_MAX_GRADE_2=4,
                     BOSS_TIER_SKILL_MAX_GRADE_3=4,BOSS_TIER_SKILL_MAX_GRADE_4=5}
-                return values[key] or 1
+                return values[key] or authoredCombatRuntimeRules[key] or 1
             end}
             _SkillDefinitionCatalogLogic = {
                 GetSkill=function(self,id) return _MonsterSkillCatalogLogic:Get(id) end,

@@ -43,6 +43,7 @@ class LeagueMatchIntegrityReview(unittest.TestCase):
             },
         )
         cls.harness.load_class("PlayerLeagueComponent")
+        cls.harness.load_class("LeagueRewardChestDomainLogic", {"HasUnopenedChest"})
         cls.harness.load_class("PendingJobComponent", {"ProjectAutoJobForClient"})
         cls.harness.load_class("PlayerRunStateComponent", {"CommitRunClaim", "RestorePayload"})
 
@@ -92,6 +93,11 @@ class LeagueMatchIntegrityReview(unittest.TestCase):
             }
             _LeaguePromotionDomainLogic = { ResolveCompletionIfDue = function() return {ok=true, code='IN_PROGRESS'} end }
 
+            -- This suite isolates legacy settlement/ACK persistence, without chest or season grants.
+            _LeagueRewardChestDomainLogic.Roll = function() return nil end
+            _LeagueSeasonRewardDomainLogic = {Deliver=function() return {} end}
+            resources = {PayloadJson='{}', RestorePayload=function(self, raw) self.PayloadJson=raw end}
+            inventory = {PayloadJson='{}', RestorePayload=function(self, raw) self.PayloadJson=raw end}
             save_ok, writes, persisted = true, {}, {}
             coordinator = { WriteInProgress=false, MarkDomainDirty=function() end }
             manager = {
@@ -107,7 +113,7 @@ class LeagueMatchIntegrityReview(unittest.TestCase):
                     return true
                 end
             }
-            league = setmetatable({CachedJson='', CachedData=nil, _T={}, SeasonHistoryLimit=6},
+            league = setmetatable({CachedJson='', CachedData=nil, _T={}, TuningValue=0},
                 {__index=_PlayerLeagueComponent})
             squads = {PayloadJson='SQUADS:BEFORE'}
             function squads:RestorePayload(raw) self.PayloadJson = raw end
@@ -117,7 +123,9 @@ class LeagueMatchIntegrityReview(unittest.TestCase):
                     ['script.PlayerDBManagerComponent']=manager,
                     ['script.PlayerSaveCoordinatorComponent']=coordinator,
                     ['script.PlayerLeagueComponent']=league,
-                    ['script.SquadDataComponent']=squads
+                    ['script.SquadDataComponent']=squads,
+                    ['script.PlayerResourceComponent']=resources,
+                    ['script.PlayerInventoryComponent']=inventory
                 })[name]
             end}
             league.Entity, squads.Entity = owner, owner
@@ -385,7 +393,7 @@ class LeagueMatchIntegrityReview(unittest.TestCase):
                 squadId='squad-league', startActionId='league-entry-run', memberIds={'C1','C2','C3'}, settlement=settlement}},
                 'claim-league', {ok=true, settlement=settlement})
             local claimedState = _HttpService:JSONDecode(claimOwner.PayloadJson)
-            local domains = {league=league, runState={GetData=function() return claimedState end,
+            local domains = {league=league, resources=resources, inventory=inventory, runState={GetData=function() return claimedState end,
                 IsEphemeralHeader=function(self,data) return data ~= nil and data.run ~= nil
                     and data.run.storageModel == 'EPHEMERAL_RUN_V1' end,
                 BuildClientRun=function(self,run) return {runId=run.runId,state=run.state} end}}
@@ -427,7 +435,7 @@ class LeagueMatchIntegrityReview(unittest.TestCase):
             """
             hydrateLeague({pendingSettlement={active=true, schemaVersion=1, settlementId='S1:REGULAR:R1'}})
             local oldResolve, oldEnsure = _LeagueApplicationLogic.ResolveDomains, _LeagueApplicationLogic.EnsureSeason
-            _LeagueApplicationLogic.ResolveDomains = function() return {league=league} end
+            _LeagueApplicationLogic.ResolveDomains = function() return {league=league, resources=resources, inventory=inventory} end
             _LeagueApplicationLogic.EnsureSeason = function(self, ownerArg, domainsArg, data)
                 return {ok=true, code='OK', season=data.season, mutated=false}
             end

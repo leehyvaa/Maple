@@ -1,6 +1,14 @@
 @Logic
 script OperatorAccountFieldCatalogLogic extends Logic
 
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Cache validated operational limits before processing operator requests.
+		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
+
 	@ExecSpace("ServerOnly")
 	method string SummaryStorageName()
 		-- Management projection store. This is a project namespace, not an MSW built-in service.
@@ -15,27 +23,27 @@ script OperatorAccountFieldCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer PageSizeLimit()
-		return 25
+		return self:GetPolicy().OPS_PAGE_SIZE
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer MaxPageSize()
-		return 50
+		return self:GetPolicy().OPS_PAGE_MAX
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer MaxFilters()
-		return 10
+		return self:GetPolicy().OPS_FILTER_MAX
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer MaxAssetsPerOperation()
-		return 20
+		return self:GetPolicy().OPS_ASSET_SELECTION_MAX
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer PreviewTtlMs()
-		return 120000
+		return self:GetPolicy().OPS_PREVIEW_TTL_MS
 	end
 
 	@ExecSpace("ServerOnly")
@@ -57,7 +65,7 @@ script OperatorAccountFieldCatalogLogic extends Logic
 		local cleaned = (string.gsub(tostring(value or ""), "[%c<>]", " "))
 		cleaned = (string.gsub(cleaned, "^%s+", ""))
 		cleaned = (string.gsub(cleaned, "%s+$", ""))
-		if limit == nil or limit < 1 then limit = 180 end
+		if limit == nil or limit < 1 then limit = self:GetPolicy().OPS_REASON_MAX end
 		return string.sub(cleaned, 1, limit)
 	end
 
@@ -77,13 +85,13 @@ script OperatorAccountFieldCatalogLogic extends Logic
 		-- A catalog row does not grant reclaim. Only this explicit policy does.
 		local legacy = self:LegacyWalletDeny()
 		if assetKind == "GOLD" and resourceId == "gold" then
-			return { reclaimAllowed = true, maxPerOperation = 1000000000000, requiredCapability = "ASSET_RECLAIM_CURRENCY",
+			return { reclaimAllowed = true, maxPerOperation = self:GetPolicy().OPS_RECLAIM_CURRENCY_MAX, requiredCapability = "ASSET_RECLAIM_CURRENCY",
 				riskClass = "NORMAL", store = "GOLD" }
 		end
 		if assetKind == "WALLET" and type(resourceId) == "string" and string.match(resourceId, "^[%w_]+$") ~= nil
 			and not legacy[resourceId] and resourceId ~= "gold" then
 			local high = resourceId == "dimension_crystal" or resourceId == "paid_dimension_crystal"
-			return { reclaimAllowed = true, maxPerOperation = high and 1000000000 or 1000000000000,
+			return { reclaimAllowed = true, maxPerOperation = high and self:GetPolicy().OPS_RECLAIM_CRYSTAL_MAX or self:GetPolicy().OPS_RECLAIM_CURRENCY_MAX,
 				requiredCapability = "ASSET_RECLAIM_CURRENCY", riskClass = high and "HIGH" or "NORMAL", store = "WALLET" }
 		end
 		local stackableIdAllowed = type(resourceId) == "string" and string.match(resourceId, "^[%w_]+$") ~= nil
@@ -93,7 +101,7 @@ script OperatorAccountFieldCatalogLogic extends Logic
 			stackableIdAllowed = skillId ~= "" and _SkillDefinitionCatalogLogic:GetSkill(skillId) ~= nil
 		end
 		if assetKind == "STACKABLE" and stackableIdAllowed then
-			return { reclaimAllowed = true, maxPerOperation = 1000000, requiredCapability = "ASSET_RECLAIM_ITEM",
+			return { reclaimAllowed = true, maxPerOperation = self:GetPolicy().OPS_RECLAIM_ITEM_MAX, requiredCapability = "ASSET_RECLAIM_ITEM",
 				riskClass = "NORMAL", store = "STACKABLE" }
 		end
 		if assetKind == "EQUIPMENT" and type(resourceId) == "string" and resourceId ~= "" then

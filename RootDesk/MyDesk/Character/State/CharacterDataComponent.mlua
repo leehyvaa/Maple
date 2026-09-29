@@ -1,6 +1,18 @@
 @Component
 script CharacterDataComponent extends Component
 
+	property integer MinimumActiveRoster = 0
+
+	@ExecSpace("ServerOnly")
+	method integer GetMinimumActiveRoster()
+		-- Preserve enough active members to form the required regular expedition squad.
+		if self.MinimumActiveRoster < 1 then
+			self.MinimumActiveRoster = _SquadRuleCatalogLogic:GetInteger("REGULAR_MEMBER_REQUIRED")
+			if self.MinimumActiveRoster < 1 then error("DE-DATA SQUAD_RULE_UNAVAILABLE") end
+		end
+		return self.MinimumActiveRoster
+	end
+
 	property string PayloadJson = ""
 	-- C-5 decode memo; see PersistencePayloadCacheLogic for the shared-table contract.
 	property string CachedJson = ""
@@ -281,7 +293,7 @@ script CharacterDataComponent extends Component
 				activeCount += 1
 			end
 		end
-		if activeCount <= 3 then
+		if activeCount <= self:GetMinimumActiveRoster() then
 			return { ok = false, code = "CHARACTER_MIN_ROSTER", mutated = false, version = data.dataVersion }
 		end
 		local targetIndex = 0

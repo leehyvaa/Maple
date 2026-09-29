@@ -1,6 +1,14 @@
 @Logic
 script OperatorCaseManagementLogic extends Logic
 
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Cache validated operational limits before processing operator requests.
+		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
+
 	property string StorageName = "DE_OPERATOR_CASES_V1"
 	property table Cursors = {}
 
@@ -47,8 +55,8 @@ script OperatorCaseManagementLogic extends Logic
 		if action=="list" then return self:List(userId,tokens[3] or "") end
 		if action=="create" then
 			local kind=tokens[3] or ""
-			if not ({INQUIRY=true,INCIDENT=true,RELEASE=true,APPEAL=true})[kind] or #(tokens[4] or "")>180
-				or #(tokens[5] or "")==0 or #(tokens[5] or "")>240 then return {ok=false,code="INVALID_INPUT"} end
+			if not ({INQUIRY=true,INCIDENT=true,RELEASE=true,APPEAL=true})[kind] or #(tokens[4] or "")>self:GetPolicy().OPS_REASON_MAX
+				or #(tokens[5] or "")==0 or #(tokens[5] or "")>self:GetPolicy().OPS_CASE_BODY_MAX then return {ok=false,code="INVALID_INPUT"} end
 			local id=_UtilLogic:NewGuid()
 			local now=_UtcSchedulePolicyLogic:NowUtcMs()
 			local data={schemaVersion=1,id=id,kind=kind,reference=tokens[4],title=tokens[5],status="OPEN",severity="NORMAL",
@@ -72,7 +80,7 @@ script OperatorCaseManagementLogic extends Logic
 		if field=="severity" and not ({NORMAL=true,HIGH=true,CRITICAL=true})[value] then return {ok=false,code="INVALID_INPUT"} end
 		local now=_UtcSchedulePolicyLogic:NowUtcMs()
 		table.insert(data.history,{atUtcMs=now,operatorUserId=userId,field=field,previous=data[field] or "",value=value})
-		while #data.history>12 do table.remove(data.history,1) data.omittedHistory=data.omittedHistory+1 end
+		while #data.history>self:GetPolicy().OPS_CASE_HISTORY_RETAINED do table.remove(data.history,1) data.omittedHistory=data.omittedHistory+1 end
 		data[field]=value data.updatedAtUtcMs=now data.revision=data.revision+1
 		local raw=_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(data))
 		while #raw>26000 and #data.history>0 do
@@ -91,7 +99,7 @@ script OperatorCaseManagementLogic extends Logic
 			local listing=_SharedStorageLogic:ReadLiveOpsPages(self.StorageName,"case")
 			local code,pages=listing.code,listing.pages
 			if code~=0 or pages==nil then return {ok=false,code="CASE_READ_FAILED"} end
-			session={pages=pages,offset=1,expires=_UtilLogic.ElapsedSeconds+600}
+			session={pages=pages,offset=1,expires=_UtilLogic.ElapsedSeconds+self:GetPolicy().OPS_CURSOR_TTL_SECONDS}
 			self.Cursors[userId]=session
 		elseif session==nil or session.cursor~=cursor or session.expires<_UtilLogic.ElapsedSeconds then return {ok=false,code="CURSOR_EXPIRED"} end
 		local items=session.pages:GetCurrentPageDatas()
@@ -120,7 +128,7 @@ script OperatorCaseManagementLogic extends Logic
 	method void OnUpdate(number delta)
 		-- Expired read cursors retain no native page handles indefinitely.
 		self._T.cleanup=(self._T.cleanup or 0)+delta
-		if self._T.cleanup<60 then return end
+		if self._T.cleanup<self:GetPolicy().OPS_CLEANUP_SECONDS then return end
 		self._T.cleanup=0
 		for userId,cursor in pairs(self.Cursors) do if cursor.expires<_UtilLogic.ElapsedSeconds then self.Cursors[userId]=nil end end
 	end

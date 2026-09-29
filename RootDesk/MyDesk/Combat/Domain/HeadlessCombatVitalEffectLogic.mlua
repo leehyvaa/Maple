@@ -1,6 +1,18 @@
 @Logic
 script HeadlessCombatVitalEffectLogic extends Logic
 
+	property table Tuning = nil
+
+	@ExecSpace("ServerOnly")
+	method table GetTuning()
+		-- Resolve static combat rules once; subsequent combat ticks reuse this cache.
+		if self.Tuning ~= nil then return self.Tuning end
+		self.Tuning = {
+			ghostThreshold = _CombatRuntimeCatalogLogic:GetInteger("GHOST_WALK_DEFAULT_THRESHOLD_BP")
+		}
+		return self.Tuning
+	end
+
 	-- Owns common healing, status, dispel, and shield effects execution.
 	-- Decoupled from skill executors so skill engines and dispatchers
 	-- remain strictly acyclic.
@@ -43,7 +55,7 @@ script HeadlessCombatVitalEffectLogic extends Logic
 			if effect.statusId == "SLOW" then
 				for _, state in ipairs(target.monsterPassives or {}) do
 					if state.p.passive == "LOW_SLOW_RESIST" then
-						if target.hp <= target.maxHp * ((state.p.thresholdBp or 3500) / 10000) then
+						if target.hp <= target.maxHp * ((state.p.thresholdBp or self:GetTuning().ghostThreshold) / 10000) then
 							duration=math.max(1,math.floor(duration*(10000-state.p.valueBp)/10000))
 						end
 						break

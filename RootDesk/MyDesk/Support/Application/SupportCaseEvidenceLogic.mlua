@@ -1,6 +1,14 @@
 @Logic
 script SupportCaseEvidenceLogic extends Logic
 
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Reuse the validated public support policy without querying storage or datasets per event.
+		if self.PolicyRules == nil then self.PolicyRules = _SupportPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
+
 	@ExecSpace("ServerOnly")
 	method boolean Allowed(string userId)
 		-- Both capabilities are required even for cached pages.
@@ -84,7 +92,7 @@ script SupportCaseEvidenceLogic extends Logic
 				or (purchaseId~="" and not _SupportInquiryPolicyLogic:IsReference(purchaseId)) then return {ok=false,code="INVALID_INPUT"} end
 			local now=_UtcSchedulePolicyLogic:NowUtcMs()
 			if now<(session.supportCaseNextAt or 0) then return {ok=false,code="RATE_LIMITED"} end
-			session.supportCaseNextAt=now+10000 session.supportCase=nil
+			session.supportCaseNextAt=now+self:GetPolicy().EVIDENCE_INTERVAL_MS session.supportCase=nil
 			local audit=_OperatorAuditStorageLogic:Record(userId,"SUPPORT_CASE",input.ticketId,true,"ATTEMPT")
 			if audit==nil or not audit.ok then return {ok=false,code="AUDIT_FAILED"} end
 			local read=_SupportInquiryStorageLogic:Read(input.ticketId)
@@ -106,11 +114,11 @@ script SupportCaseEvidenceLogic extends Logic
 			end
 			local pages,first={},1
 			while first<=#raw do
-				local last=math.min(first+5999,#raw)
+				local last=math.min(first+self:GetPolicy().EVIDENCE_PAGE_BYTES-1,#raw)
 				while last<#raw and string.byte(raw,last+1)>=128 and string.byte(raw,last+1)<192 do last=last-1 end
 				table.insert(pages,string.sub(raw,first,last)) first=last+1
 			end
-			cached={ticketId=input.ticketId,token=_UtilLogic:NewGuid(),expires=math.min(now+300000,read.ticket.expiresAtUtcMs),pages=pages}
+			cached={ticketId=input.ticketId,token=_UtilLogic:NewGuid(),expires=math.min(now+self:GetPolicy().EVIDENCE_TTL_MS,read.ticket.expiresAtUtcMs),pages=pages}
 			session.supportCase=cached
 			log("DE-SUPPORT CASE_READY pages="..tostring(#pages).." records="..tostring(#(bundle.serverEvidence.records or {})))
 		end

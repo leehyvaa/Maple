@@ -10,7 +10,7 @@ class ClinicInstantRegression(InjuryFacilityCompletionRegression):
         super().setUp()
         for name, methods in {
             "FacilityJobApplicationLogic": {"ClaimLifecycleJob", "InstantCompleteClinicJob", "ClaimLifecycleJobMode"},
-            "FacilityJobDomainLogic": {"PrepareClinicInstantCompletion", "CountActiveMembers", "ClaimJob_HandleRetire"},
+            "FacilityJobDomainLogic": {"GetMinimumActiveRoster", "PrepareClinicInstantCompletion", "CountActiveMembers", "ClaimJob_HandleRetire"},
             "PendingJobComponent": {"ClaimLifecycleJob"},
             "PendingJobSupportLogic": {"SupportClaimLifecycleJob", "SupportCommitCharacterMap"},
             "CharacterMetaDomainLogic": {"PrepareRetirementSnapshot"},

@@ -1,6 +1,14 @@
 ﻿@Logic
 script OperatorWorkspaceUILogic extends Logic
 
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Cache validated operational limits before processing operator requests.
+		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
+
 	property string PageId = "ACCOUNTS"
 	property string ProfileCode = ""
 	property string Section = "summary"
@@ -82,7 +90,7 @@ script OperatorWorkspaceUILogic extends Logic
 		-- Reads may be dropped by the RPC limiter. Release only this read, never retry a mutation.
 		if self.PageId ~= "ACCOUNT_EXPORT" or (self._T.exportRequest or "") == "" then return end
 		self._T.exportRequestAge = (self._T.exportRequestAge or 0) + delta
-		if self._T.exportRequestAge < 15 then return end
+		if self._T.exportRequestAge < self:GetPolicy().OPS_UI_EXPORT_TIMEOUT_SECONDS then return end
 		self._T.exportRequest = ""
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ExportPage/Info", _OperatorWorkspaceViewSupportLogic:W("export_timeout"))
 	end
@@ -496,7 +504,7 @@ script OperatorWorkspaceUILogic extends Logic
 		if self.PageId ~= "ACCOUNTS" then return end
 		local field = _OperatorWorkspaceViewSupportLogic:Input("PageHost/GridPage/FilterEditor/Field")
 		local value = _OperatorWorkspaceViewSupportLogic:Input("PageHost/GridPage/FilterEditor/Value")
-		if field == "" or value == "" or #self.Filters >= 10 then
+		if field == "" or value == "" or #self.Filters >= self:GetPolicy().OPS_FILTER_MAX then
 			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W("filter_invalid"))
 			return
 		end
@@ -1000,7 +1008,7 @@ script OperatorWorkspaceUILogic extends Logic
 		local reason = _OperatorWorkspaceViewSupportLogic:Input("PageHost/ActionPage/Reason")
 		local quantity = _OperatorWorkspaceViewSupportLogic:Input("PageHost/ActionPage/Quantity")
 		local caseId = _OperatorWorkspaceViewSupportLogic:Input("PageHost/ActionPage/CaseId")
-		local minimum = (self.DraftKind == "ROLE" or self.DraftKind == "RESTRICT") and 8 or 4
+		local minimum = (self.DraftKind == "ROLE" or self.DraftKind == "RESTRICT") and self:GetPolicy().OPS_PRIVILEGED_REASON_MIN or self:GetPolicy().OPS_REASON_MIN
 		if #reason < minimum then
 			local label = _OperatorWorkspaceViewSupportLogic:W(self.DraftKind == "BULK" and "field_profile_code"
 				or self.DraftKind == "NOTICE" and "field_notice" or "field_reason")
@@ -1429,7 +1437,7 @@ script OperatorWorkspaceUILogic extends Logic
 		_OperatorWorkspaceViewSupportLogic:SetFieldLabels("", field.label, "")
 		for _, name in ipairs({ "Quantity", "QuantityLabel", "CaseId", "CaseLabel" }) do _OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/" .. name, false) end
 		local valueInput = _OperatorWorkspaceViewSupportLogic:Control("PageHost/ActionPage/Reason")
-		if isvalid(valueInput) and valueInput.TextGUIRendererInputComponent ~= nil then valueInput.TextGUIRendererInputComponent.CharacterLimit = 1800 end
+		if isvalid(valueInput) and valueInput.TextGUIRendererInputComponent ~= nil then valueInput.TextGUIRendererInputComponent.CharacterLimit = self:GetPolicy().OPS_UI_CASE_INPUT_MAX end
 		_OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Reason", tostring(record[field.id] or ""))
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/ActionPage/Body", string.format(_OperatorWorkspaceViewSupportLogic:W("case_edit_body"), tostring(record.title),
 			tostring(record.id), tostring(record.revision), field.label))

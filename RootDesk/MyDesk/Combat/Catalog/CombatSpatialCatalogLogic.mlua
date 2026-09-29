@@ -72,7 +72,12 @@ script CombatSpatialCatalogLogic extends Logic
 			local value = rules[id]
 			if value == nil or value < 1 or value > 56 or value ~= math.floor(value) then return nil end
 		end
+		for _, id in ipairs({"GRID_ORIGIN_X_MILLIPX", "GRID_COLUMN_STEP_MILLIPX", "GRID_ODD_ROW_X_MILLIPX", "GRID_ORIGIN_Y_MILLIPX", "GRID_ROW_STEP_MILLIPX"}) do
+			if rules[id] == nil then return nil end
+		end
 		local deployment = {
+			geometry = {originX=rules.GRID_ORIGIN_X_MILLIPX / 1000, columnStep=rules.GRID_COLUMN_STEP_MILLIPX / 1000,
+				oddRowX=rules.GRID_ODD_ROW_X_MILLIPX / 1000, originY=rules.GRID_ORIGIN_Y_MILLIPX / 1000, rowStep=rules.GRID_ROW_STEP_MILLIPX / 1000},
 			PARTY = {rules.PARTY_DEFAULT_CELL_1, rules.PARTY_DEFAULT_CELL_2, rules.PARTY_DEFAULT_CELL_3, rules.PARTY_DEFAULT_CELL_4, rules.PARTY_DEFAULT_CELL_5},
 			MONSTER = {rules.MONSTER_DEFAULT_CELL_1, rules.MONSTER_DEFAULT_CELL_2, rules.MONSTER_DEFAULT_CELL_3, rules.MONSTER_DEFAULT_CELL_4, rules.MONSTER_DEFAULT_CELL_5},
 			boss = rules.SHARED_BOSS_ANCHOR_CELL,

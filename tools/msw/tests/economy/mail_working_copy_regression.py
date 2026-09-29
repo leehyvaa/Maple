@@ -131,7 +131,7 @@ class MailWorkingCopyRegression(unittest.TestCase):
     def test_expired_legacy_mail_does_not_block_delivery_capacity(self):
         self.lua.execute("""
             local rows = { schemaVersion = 1 }
-            for i = 1, _GeneralMailLogic.MaxMailboxEntries do
+            for i = 1, _GeneralMailLogic:GetOperationsPolicy().MAILBOX_ENTRIES_MAX do
                 rows["old:" .. i] = entry("old:" .. i, now - 1, true)
             end
             fixture(rows)
@@ -263,7 +263,7 @@ class MailWorkingCopyRegression(unittest.TestCase):
                     terminalCount = terminalCount + 1
                 end
             end
-            assert(terminalCount == _GeneralMailLogic.MaxTerminalHistoryEntries)
+            assert(terminalCount == _GeneralMailLogic:GetOperationsPolicy().MAIL_TERMINAL_HISTORY_MAX)
             assert(report.ok and _GeneralMailLogic:FitsPersistenceBudget(data))
         """)
 

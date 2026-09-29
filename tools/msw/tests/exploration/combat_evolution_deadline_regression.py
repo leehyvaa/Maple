@@ -207,7 +207,7 @@ class CombatEvolutionDeadlineRegression(unittest.TestCase):
         source = (ROOT / "RootDesk/MyDesk/Combat/HeadlessCombatLogic.mlua").read_text(encoding="utf-8-sig")
         versions = re.findall(r'self\.SimRuleVersion\s*=\s*"([^"]+)"', source)
         self.assertEqual(versions, ["placement-hex-56-inherited-unique-v11"])
-        self.h.load_class("ExpeditionCombatSessionOrchestratorLogic", {"BeginCombatReplay"})
+        self.h.load_class("ExpeditionCombatSessionOrchestratorLogic", {"BeginCombatReplay", "Install", "GetContext"})
         self.lua.execute("""
             local session = _ExpeditionCombatSessionOrchestratorLogic
             session.ClearPostCombatTransitionTimer = function() end

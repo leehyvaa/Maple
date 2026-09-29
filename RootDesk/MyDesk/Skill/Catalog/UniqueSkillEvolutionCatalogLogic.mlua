@@ -13,15 +13,15 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 		if data == nil or data:GetRowCount() < 5 then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(0) .. " column=catalog reason=MISSING_OR_TOO_SMALL") return false end
 		local families, stages, orders, familyOrders = {}, {}, {}, {}
 		local behaviorRequired = {
-			vitality={"healHpBp","healMagicBp","thresholdBp","regenHpBp","regenSec","durationSec","hpBonusBp","hasteBp","auraBp","lifestealBp","overhealBp","shieldCapBp","radius","targets"},
+			vitality={"allowFullHpRefresh","healHpBp","healMagicBp","thresholdBp","regenHpBp","regenSec","durationSec","hpBonusBp","hasteBp","auraBp","lifestealBp","overhealBp","shieldCapBp","radius","targets"},
 			bulwark={"reductionBp","reflectBp","storeBp","storeCapBp","stanceReductionBp","stanceCapBp","durationSec","radius","targets"},
 			flurry={"hasteBp","comboHasteBp","comboMax","comboSec","echoEvery","echoBp","cloneBp","durationSec","cooldownSec"},
 			ignition={"dotBp","durationSec","stackMax","spreadTargets","spreadStacks","radius","explodeBp","fieldBp","fieldSec","cooldownSec","targets"},
-			frost={"slowBp","slowSec","coldMax","coldSec","freezeSec","immuneSec","shatterBp","shatterTargets","radius","durationSec","targets"},
+			frost={"secondaryColdEnabled","slowBp","slowSec","coldMax","coldSec","freezeSec","immuneSec","shatterBp","shatterTargets","radius","durationSec","targets"},
 			lightning={"hitBp","targets","radius","falloffBp","chargeMax","chargeSec","dischargeBp","linkTargets","durationSec","cooldownSec"},
 			venom={"dotBp","durationSec","stackMax","weakenBp","healReductionBp","harvestMin","harvestBp","radius","targets"},
-			shadow={"durationSec","cooldownSec","ambushBp","pierceBp","markBp","markSec","markCapBp","refundBp"},
-			gravity={"radius","targets","durationSec","slowBp","pressureBp","pressureMax","explodeBp","pressureDamageBp","pullSec","finishTargets"},
+			shadow={"markCapEnabled","durationSec","cooldownSec","ambushBp","pierceBp","markBp","markSec","markCapBp","refundBp"},
+			gravity={"pullEnabled","radius","targets","durationSec","slowBp","pressureBp","pressureMax","explodeBp","pressureDamageBp","pullSec","finishTargets"},
 			resonance={"echoBp","echoCount","echoDelaySec","chargeMax","boostBp","replayBp","replayDelaySec"},
 		}
 		local supportedBehavior = {vitality=true, bulwark=true, flurry=true, ignition=true, frost=true,
@@ -46,6 +46,9 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 				or (mode ~= "ACTIVE" and mode ~= "PASSIVE" and mode ~= "MIXED") then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(row) .. " column=identity reason=ROW_INVALID") return false end
 			local ok, parameters = pcall(function() return _HttpService:JSONDecode(data:GetCell(row, "parametersJson")) end)
 			if not ok or type(parameters) ~= "table" or next(parameters) == nil then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(row) .. " column=parametersJson reason=JSON_INVALID") return false end
+			for _, key in ipairs({"allowFullHpRefresh", "secondaryColdEnabled", "markCapEnabled", "pullEnabled"}) do
+				if parameters[key] ~= nil and parameters[key] ~= 0 and parameters[key] ~= 1 then return false end
+			end
 			for key, value in pairs(parameters) do
 				if type(key) ~= "string" or type(value) ~= "number" or value < 0 or value ~= value or value == math.huge then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(row) .. " column=parametersJson reason=NUMBER_INVALID") return false end
 				-- Bound content edits before they can create unbounded proc queues or invalid reductions.

@@ -1,6 +1,14 @@
 @Logic
 script TransferMarketLogic extends Logic
 
+	property table OperationsPolicy = nil
+
+	method table GetOperationsPolicy()
+		-- Cache validated public operational values without storage calls.
+		if self.OperationsPolicy == nil then self.OperationsPolicy = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.OperationsPolicy
+	end
+
 	@ExecSpace("ServerOnly")
 	method table PickMarketNpcArchetype(integer seed)
 		-- Selects one detached enabled archetype through catalog-authored weights.
@@ -382,7 +390,7 @@ script TransferMarketLogic extends Logic
 					sellerProfileCode = listing.sellerProfileCode or "", releaseFingerprint = listing.releaseFingerprint or "",
 					operations = {} })
 				-- Bound each archive batch; later commands continue draining older terminal rows.
-				if #records >= 32 then break end
+				if #records >= self:GetOperationsPolicy().MARKET_RETIRED_LISTINGS_MAX then break end
 			end
 		end
 		for _, record in ipairs(records) do

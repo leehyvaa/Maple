@@ -48,13 +48,13 @@ script ExpeditionProgressionDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer ApplyLevelEnergy(table resources, table progression, integer nowUtcMs)
-		-- Each newly earned level adds 100 energy above the regeneration cap, up to the account hold limit.
+		-- Each newly earned level adds the authored energy grant above the regeneration cap, up to the account hold limit.
 		local levels = progression.changed and math.max(0, progression.level - progression.fromLevel) or 0
 		if levels == 0 then return 0 end
 		_PlayerResourceSupportLogic:SupportRefreshEnergy(resources, nowUtcMs)
 		local holdMax = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_HOLD_MAX")
 		local before = resources.energy.current
-		resources.energy.current = math.max(before, math.min(holdMax, before + levels * 100))
+		resources.energy.current = math.max(before, math.min(holdMax, before + levels * _ResourceEconomyCatalogLogic:GetNumber("ENERGY_PER_LEVEL")))
 		if resources.energy.current >= resources.energy.max then
 			resources.energy.nextRechargeAtUtcMs = 0
 		end

@@ -1,6 +1,19 @@
 @Logic
 script AutoExplorationDecisionLogic extends Logic
 
+	property table Tuning = nil
+
+	@ExecSpace("ServerOnly")
+	method table GetTuning()
+		-- Cache validated exploration policy values for subsequent run decisions.
+		if self.Tuning ~= nil then return self.Tuning end
+		self.Tuning = {
+			visitedRank = _ExplorationRuleCatalogLogic:GetInteger("FRONTIER_VISITED_RANK"),
+			centerBonus = _ExplorationRuleCatalogLogic:GetInteger("FRONTIER_CENTER_RANK_BONUS")
+		}
+		return self.Tuning
+	end
+
 	@ExecSpace("ServerOnly")
 	method table GetDirectiveCatalog()
 		-- Returns the validated directive master rather than a duplicated code table.
@@ -1055,7 +1068,7 @@ script AutoExplorationDecisionLogic extends Logic
 		local intelDoneAt = _UtilLogic.ElapsedSeconds
 		local maxVisits = _AutoExplorationPolicyCatalogLogic:GetInteger("BT_MAX_NODE_VISITS_PER_TICK")
 		if maxVisits < 1 then
-			maxVisits = 32
+			error("DE-DATA AUTO_VISIT_RULE_UNAVAILABLE")
 		end
 		local choice = self:BtVisit(party, maxVisits) and self:BtForcedSurvival(run, party, plan) or nil
 		if choice == nil then choice = self:ChooseAltarGoal(run, party) end
@@ -1806,9 +1819,9 @@ script AutoExplorationDecisionLogic extends Logic
 		local bestRank = 1000000
 		for _, neighborId in ipairs(visible) do
 			local visited = party.visited ~= nil and party.visited[neighborId] == true
-			local rank = visited and 1000 or 0
+			local rank = visited and self:GetTuning().visitedRank or 0
 			if neighborId == centerId then
-				rank -= 100
+				rank -= self:GetTuning().centerBonus
 			end
 			if best == "" or rank < bestRank or (rank == bestRank and neighborId < best) then
 				best = neighborId

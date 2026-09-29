@@ -1,6 +1,14 @@
 @Logic
 script EngravingInheritanceLogic extends Logic
 
+	property table OperationsPolicy = nil
+
+	method table GetOperationsPolicy()
+		-- Cache validated public operational values without storage calls.
+		if self.OperationsPolicy == nil then self.OperationsPolicy = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.OperationsPolicy
+	end
+
 	@ExecSpace("ServerOnly")
 	method table Result(Entity owner, table domainResult)
 		-- Engraving owns its response projection; do not depend on the peer skill-equipment Application for formatting only.
@@ -53,7 +61,7 @@ script EngravingInheritanceLogic extends Logic
 		data.inheritanceReceipts[operationId] = fingerprint
 		data.inheritanceReceiptOrder = data.inheritanceReceiptOrder or {}
 		table.insert(data.inheritanceReceiptOrder, operationId)
-		while #data.inheritanceReceiptOrder > 64 do
+		while #data.inheritanceReceiptOrder > self:GetOperationsPolicy().ENGRAVING_INHERITANCE_RECEIPTS_MAX do
 			data.inheritanceReceipts[table.remove(data.inheritanceReceiptOrder, 1)] = nil
 		end
 		data.dataVersion = version + 1

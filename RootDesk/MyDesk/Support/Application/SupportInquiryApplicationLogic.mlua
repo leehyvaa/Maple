@@ -1,27 +1,35 @@
 @Logic
 script SupportInquiryApplicationLogic extends Logic
+
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Reuse the validated public support policy without querying storage or datasets per event.
+		if self.PolicyRules == nil then self.PolicyRules = _SupportPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
 	@ExecSpace("ServerOnly")
 	method table Upload(Entity owner, table session, string requestId, table data)
 		-- One bounded in-memory upload per authenticated game session, with idempotent parts.
 		local policy=_SupportInquiryPolicyLogic
 		if #requestId<16 or #requestId>64 or string.match(requestId,"^[%w%-]+$")==nil
-			or not _CoreSchemaLogic:IsFiniteInteger(data.total,1,70) or not _CoreSchemaLogic:IsFiniteInteger(data.part,1,data.total)
-			or not _CoreSchemaLogic:IsFiniteInteger(data.bytes,1,policy.AttachmentBytes)
-			or data.total~=math.ceil(data.bytes/6000) or type(data.text)~="string"
-			or #data.text~=(data.part==data.total and data.bytes-(data.total-1)*6000 or 6000) then return {ok=false,code="INVALID_INPUT"} end
+			or not _CoreSchemaLogic:IsFiniteInteger(data.total,1,math.ceil(policy:GetPolicy().ATTACHMENT_BYTES / self:GetPolicy().UPLOAD_CHUNK_BYTES)) or not _CoreSchemaLogic:IsFiniteInteger(data.part,1,data.total)
+			or not _CoreSchemaLogic:IsFiniteInteger(data.bytes,1,policy:GetPolicy().ATTACHMENT_BYTES)
+			or data.total~=math.ceil(data.bytes/self:GetPolicy().UPLOAD_CHUNK_BYTES) or type(data.text)~="string"
+			or #data.text~=(data.part==data.total and data.bytes-(data.total-1)*self:GetPolicy().UPLOAD_CHUNK_BYTES or self:GetPolicy().UPLOAD_CHUNK_BYTES) then return {ok=false,code="INVALID_INPUT"} end
 		local now=_UtcSchedulePolicyLogic:NowUtcMs()
 		local upload=session.supportUpload
 		if upload==nil or upload.id~=requestId or upload.expires<now then
 			if data.part~=1 or type(data.header)~="table" or data.header.attachDiagnostics~=true
 				or data.header.noticeAccepted~=true or (data.header.noticeVersion~=6 and data.header.noticeVersion~=7)
-				or type(data.header.body)~="string" or #data.header.body>1800
+				or type(data.header.body)~="string" or #data.header.body>self:GetPolicy().BODY_BYTES
 				or not policy:ValidIncidentFields(data.header)
 				or not policy:IsCategory(data.header.category or "")
-				or not _CoreSchemaLogic:IsFiniteInteger(data.header.diagnosticGroups,1,500)
+				or not _CoreSchemaLogic:IsFiniteInteger(data.header.diagnosticGroups,1,policy:GetPolicy().BUFFER_LIMIT)
 				or data.header.diagnosticFormat~=3 or data.header.diagnosticsCompact~=nil then return {ok=false,code="INVALID_INPUT"} end
 			if now<(session.supportUploadNextAt or 0) then return {ok=false,code="RATE_LIMITED"} end
-			session.supportUploadNextAt=now+30000
-			upload={id=requestId,total=data.total,bytes=data.bytes,header=data.header,parts={},expires=now+300000}
+			session.supportUploadNextAt=now+self:GetPolicy().UPLOAD_COOLDOWN_MS
+			upload={id=requestId,total=data.total,bytes=data.bytes,header=data.header,parts={},expires=now+self:GetPolicy().UPLOAD_TTL_MS}
 			session.supportUpload=upload
 		end
 		if upload.total~=data.total or upload.bytes~=data.bytes then return {ok=false,code="INVALID_INPUT"} end
@@ -43,7 +51,7 @@ script SupportInquiryApplicationLogic extends Logic
 		if not isvalid(owner) or owner.PlayerComponent == nil then return {ok=false,code="AUTH_INVALID"} end
 		if #requestId < 16 or #requestId > 64 or string.match(requestId,"^[%w%-]+$")==nil
 			or data == nil or not _SupportInquiryPolicyLogic:IsCategory(data.category or "")
-			or type(data.body) ~= "string" or #data.body > 1800 or string.match(data.body,"%S")==nil
+			or type(data.body) ~= "string" or #data.body > self:GetPolicy().BODY_BYTES or string.match(data.body,"%S")==nil
 			or not _SupportInquiryPolicyLogic:ValidIncidentFields(data)
 			or data.noticeAccepted ~= true or (data.noticeVersion ~= 6 and data.noticeVersion ~= 7) or (data.noticeVersion==7 and data.attachDiagnostics~=true) or type(data.attachDiagnostics) ~= "boolean" then return {ok=false,code="INVALID_INPUT"} end
 		local profile=owner.PlayerComponent.ProfileCode
@@ -60,7 +68,7 @@ script SupportInquiryApplicationLogic extends Logic
 		if data.attachDiagnostics then
 			local policy = _SupportInquiryPolicyLogic
 			if (data.diagnosticFormat == 2 or data.diagnosticFormat == 3) and type(data.diagnosticsCompact) == "string" then
-				if #data.diagnosticsCompact>policy.AttachmentBytes then return {ok=false,code="INVALID_INPUT"} end
+				if #data.diagnosticsCompact>policy:GetPolicy().ATTACHMENT_BYTES then return {ok=false,code="INVALID_INPUT"} end
 				diagnostics=policy:DecodeCompact(data.diagnosticsCompact)
 				if data.diagnosticGroups~=nil and data.diagnosticGroups~=#diagnostics then return {ok=false,code="INCOMPLETE_LOGS"} end
 			elseif type(data.diagnostics)=="table" then diagnostics=policy:SanitizeDiagnostics(data.diagnostics) end
@@ -73,7 +81,7 @@ script SupportInquiryApplicationLogic extends Logic
 		end
 		local ticket={schemaVersion=1,ticketId=key,profileCode=profile,category=data.category,body=data.body,
 			incidentTime=data.incidentTime or "",clientCapturedAtUtcMs=data.attachDiagnostics and data.clientCapturedAtUtcMs or nil,
-			createdAtUtcMs=now,expiresAtUtcMs=now+2592000000,diagnosticsCompact=compact,diagnosticFormat=3,
+			createdAtUtcMs=now,expiresAtUtcMs=now+self:GetPolicy().TICKET_RETENTION_MS,diagnosticsCompact=compact,diagnosticFormat=3,
 			diagnosticSummary=summary,attached=data.attachDiagnostics,noticeVersion=data.noticeVersion,
 			discord={state="PENDING",attempts=0,nextAttemptAtUtcMs=0},
 			diagnosticSource="CLIENT_UNVERIFIED_SESSION",emailStatus="NOT_CONFIGURED"}
@@ -87,7 +95,7 @@ script SupportInquiryApplicationLogic extends Logic
 		ticket=_MasterDataValueLogic:CopyJsonSafe(ticket)
 		local result=_SupportInquiryStorageLogic:Write(ticket)
 		if result.ok then
-			session.supportNextSubmitAt=now+30000
+			session.supportNextSubmitAt=now+self:GetPolicy().SUBMIT_COOLDOWN_MS
 			pcall(function() _SupportDiscordStorageLogic:Queue(key) end)
 		end
 		result.ticketId=key

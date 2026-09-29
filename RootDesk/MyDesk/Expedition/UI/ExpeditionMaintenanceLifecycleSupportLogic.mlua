@@ -189,16 +189,18 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		context.InstructorAssignButton.Entity.Enable = hasCharacter
 		context.CharacterRecordButton.Entity.Enable = hasCharacter
 		context.RetireButton.Entity.Enable = hasCharacter; context.ReleaseButton.Entity.Enable = hasCharacter
+		local minimumActive = snapshot ~= nil and snapshot.squadRules ~= nil and snapshot.squadRules.regularMemberRequired or nil
+		local rosterRuleReady = type(minimumActive) == "number" and minimumActive >= 1
 		local activeCount = 0
 		for _, character in ipairs((snapshot or {}).characters or {}) do
 			if character.retired ~= true then activeCount += 1 end
 		end
-		context.RetireButton.Enable = hasCharacter and activeCount > 3
-		context.ReleaseButton.Enable = hasCharacter and activeCount > 3
+		context.RetireButton.Enable = hasCharacter and rosterRuleReady and activeCount > minimumActive
+		context.ReleaseButton.Enable = hasCharacter and rosterRuleReady and activeCount > minimumActive
 			context.RetireButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(
-				activeCount <= 3 and "ui.maintenance.lifecycle.retire_minimum" or "ui.maintenance.lifecycle.retire")
+				(not rosterRuleReady or activeCount <= minimumActive) and "ui.maintenance.lifecycle.retire_minimum" or "ui.maintenance.lifecycle.retire")
 			context.ReleaseButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(
-				activeCount <= 3 and "ui.maintenance.lifecycle.release_minimum" or "ui.maintenance.lifecycle.release")
+				(not rosterRuleReady or activeCount <= minimumActive) and "ui.maintenance.lifecycle.release_minimum" or "ui.maintenance.lifecycle.release")
 		-- A running promotion keeps the button pressable: with a ticket it completes instantly,
 		-- without one the click explains that the instant-complete ticket is required.
 		context.PromotionButton.Entity.Enable = hasCharacter

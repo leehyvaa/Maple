@@ -1,5 +1,14 @@
 @Component
 script PlayerDBManagerComponent extends Component
+
+	property table OperationsPolicy = nil
+
+	@ExecSpace("ServerOnly")
+	method table GetOperationsPolicy()
+		-- Cache public operational limits without changing native storage calls.
+		if self.OperationsPolicy == nil then self.OperationsPolicy = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.OperationsPolicy
+	end
 	property boolean RequestReady = false
 	property boolean UnsafeSession = false
 
@@ -385,7 +394,7 @@ script PlayerDBManagerComponent extends Component
 	method void OnUpdate(number delta)
 		-- Retry daily telemetry after a transient failure and record UTC rollover while online.
 		self._T.opsActivityAge=(self._T.opsActivityAge or 0)+delta
-		if self._T.opsActivityAge<60 or not self.RequestReady then return end
+		if self._T.opsActivityAge<self:GetOperationsPolicy().ACCOUNT_ACTIVITY_SECONDS or not self.RequestReady then return end
 		self._T.opsActivityAge=0
 		pcall(function()
 			local core=self.Entity:GetComponent("script.PlayerCoreDataComponent"):GetData()

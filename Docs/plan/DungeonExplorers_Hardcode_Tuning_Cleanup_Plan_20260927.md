@@ -1,9 +1,9 @@
 # DungeonExplorers 하드코딩 숫자 정리 계획서
 
 - 작성일: 2026-09-27 (KST)
-- 상태: **H0~H2 완료. H3 구현·영역 검증 완료, 전체 전투 검증 수집 중. H4 공유 보스·미니게임 이관 진행 중(2026-09-29).** 의존 순환 해소(P0~P7)는 `b1183ce5`까지 끝났다. 최신 재개 상태와 남은 작업은 **§9.14**에 있다.
+- 상태: **H0~H5 완료(2026-09-29).** 현재 결과와 검증 범위는 **§9.14**에 있다.
 - 선행 문서: [Hardcode_Tuning_Exceptions](../Hardcode_Tuning_Exceptions.md), [DATA_EDIT_HERE](../../RootDesk/MyDesk/Data/Catalogs/DATA_EDIT_HERE.md), [Architecture Guide](../Architecture_Guide.md), [의존 순환 해소 계획](DungeonExplorers_Dependency_Cycle_Resolution_Plan_20260927.md), [DB 크레딧 구조 개편 계획](DungeonExplorers_DB_Credit_Structural_Redesign_Plan_20260925.md)
-- 대상 검사: `audit_release::TUNING_CANDIDATE_REGRESSION::<global>` (현재 FAIL_OPEN, 실측 3473 / 기준선 143)
+- 대상 검사: `audit_release::TUNING_CANDIDATE_REGRESSION::<global>` (최종 PASS_NEW, 실측 0 / 기준선 0; 시작 당시 3473 / 143)
 
 ---
 
@@ -233,7 +233,7 @@ H3·H4 착수 시 참고:
 
 ## 9. H3·H4 재개 인계서 (2026-09-29 13:30 KST 작성)
 
-> 다음 세션은 이 절을 위에서부터 순서대로 따른다. 작성 시점 HEAD는 `b1183ce5`(의존 순환 해소 마지막 커밋)다. 이 세션은 **제품 코드·CSV·master·감사기를 하나도 바꾸지 않은 상태로 끝났다**(초안 1개는 되돌리고 임시 폴더에 보관, §9.4-1).
+> 이 절은 착수 당시 인계 기록이다. 현재 상태는 §9.14를 따른다. 작성 시점 HEAD는 `b1183ce5`(의존 순환 해소 마지막 커밋)다. 이 세션은 **제품 코드·CSV·master·감사기를 하나도 바꾸지 않은 상태로 끝났다**(초안 1개는 되돌리고 임시 폴더에 보관, §9.4-1).
 
 ### 9.1 시작 시점 실측 (2026-09-29, 작업트리 기준)
 
@@ -375,7 +375,7 @@ log("H3FP end")
    - `PlacementCombatGridLogic`의 `speedBp * 1.15`(추격 가속)도 이 단계.
    - 전투 파일은 모두 §9.3 지문 비교 대상이다.
 3. **챔피언스** — `Champions/Domain/ChampionsMatchRosterDomainLogic`(34: 기본 스탯 1000/100/40/500, 역할 배율 1.5/0.8/1.3, `baseStat` 최소 5·`avgPower/10`, `defense*0.08`), `ChampionsMatchDomainLogic`(17: 전략 배율 100/110/120/130, 보관 20, 준비 시간 1000/60000, 보스 승 판정 `seed % 3`·`% 7`, 토큰 5개), `ChampionsBracketDomainLogic`(5: 기본 순위 6). 받을 곳 `Champions*Data`/`ChampionsRuleData`(manifest 모드 확인).
-4. **탐험 환경·보상** — `ManualExplorationRunEnvironmentSchemaSupportLogic`(붕괴 180·경고 30·불안정 15는 이관, `legacyPacing` 분기의 100/10/5는 구 run 호환 J3로 코드 유지), `ExplorationFrozenLayoutSupportLogic`(180/30/15 중복), `DungeonExperienceLogic`(보너스 상한 2000·반올림 5000), `DungeonExplorationRulesLogic`(8), `ManualExplorationRunDomainLogic`(나머지), `AutoExplorationDecisionLogic`, `ExplorationRuleCatalogLoaderLogic`(7: `50000`·`10000` 상한은 로더 계약이라 J4 재판정 후보). 받을 곳 `ExplorationNumericRuleData`.
+4. **탐험 환경·보상** — `ManualExplorationRunEnvironmentSchemaSupportLogic`(붕괴 180·경고 30/15·legacyPacing 100/10/5는 모두 v1 저장본 호환 J3로 코드 유지; 현행 v2는 이미 데이터 tick 규칙 사용), `ExplorationFrozenLayoutSupportLogic`(180/30/15 중복), `DungeonExperienceLogic`(보너스 상한 2000·반올림 5000), `DungeonExplorationRulesLogic`(8), `ManualExplorationRunDomainLogic`(나머지), `AutoExplorationDecisionLogic`, `ExplorationRuleCatalogLoaderLogic`(7: `50000`·`10000` 상한은 로더 계약이라 J4 재판정 후보). 받을 곳 `ExplorationNumericRuleData`.
 5. **미니게임 표현(서버 점수에 영향)** — `ManualExplorationMiniGame{Timing,Hazard,Motion}Logic`(22·15·10). 서버가 `clientScore`로 받아 clamp하는 점수 식(`0.72 + 0.20 * accuracy`, 목표 범위 95~285, 판정 0.7/0.97)은 client-safe `ManualPresentationRuleData`로 옮긴다.
 6. **문의·LiveOps·진단 운영 정책(J7)** — `Support/**`(Application 27·Discord 21·Inquiry storage 15·Policy 15·UI 15·CaseDiscord 9), `LiveOps/Application/{LiveOpsObservation,LiveOpsAnalytics}Logic`, `Shared/Common/DiagnosticLogLogic`, `Mail/Application/PersonalMailDeliveryLogic`, `Shared/Persistence/PlayerSaveCoordinatorComponent`(checkpoint 30초·대기 0.05·30초 제한).
    - 먼저 기존 `RequestRateLimitData`·`SharedStoragePolicyData`·`PersistenceRuntimePolicyData`에 같은 뜻의 행이 있는지 대조한다.
@@ -408,16 +408,49 @@ log("H3FP end")
 - 병행 작업 종료 여부를 질문한 상태다. §9.2의 Maker 충돌 방지를 위해 stop/refresh/play/clear_logs는 아직 호출하지 않았다. 로컬 수정은 Maker에 미반영이다.
 - 남음: H3-a 고아 locale 정리·Maker 검증, H3-b/d/c, H4, H5. 완료나 게이트 통과로 판정하지 않는다.
 
-### 9.14 계속 진행 (2026-09-29)
+### 9.14 최종 정리 (2026-09-29)
 
-- H3-a Maker: refresh 후 빌드 Error 0·Warning 48. 서버/클라이언트 `MUTATION_READY` 및 `score=27 atk=80` 확인. Navigate `OPEN_SQUAD_FORMATION`은 BASE/SQUAD, `OPEN_DUNGEON_EXPEDITION`은 MODAL/DUNGEON_EXPEDITION 전환 완료. 편집기 내부 선택 검증은 Play 종료로 미실행.
-- 전투 기준 지문: MIXED_ATTRIBUTES·TEMP_REDUCTION·BOSS 3개는 §9.3과 동일하고 repeat=true. 이후 외부 Play 종료를 관찰해 MANY_UNITS·RIVAL·ZERO_HP_ENTRY는 미확인. 최종 실행에서 전체 재수집한다.
-- 검증 선행 수정: `OperatorAssetMutationLogic.ReadBalance`의 반환형을 table→any로 정정했다. 실제 계약인 숫자 또는 nil을 유지하며 `LEA 1120 table/integer` 빌드 오류를 해소했다. 파라미터·자산 처리 동작은 그대로다.
-- 🟡 H3-b: 각인 등급은 로드 행 수와 연속 rank, 옵션 풀은 전 행 활성·슬롯별 최소 1개를 검사한다. 행 수는 manifest가 소유하고 추첨 반복은 로드된 등급 수에서 파생한다. 호스트·Maker 검증 예정.
-- 🟡 H3-d: 기본 배치·공유 보스 칸 20개를 `CombatSpatialRuleData`에 같은 값으로 추가하고 EXACT 29→49로 동기화했다. 현재 SPAWN cue는 `HeadlessCombatLogic`에서 `cell`을 전달하지만 클라이언트의 기존 누락 cue fallback도 보존하기 위해 §9.7의 (b)를 선택했다. 공간 규칙만 client-safe로 공개하고 `GetDeploymentRules`로 양쪽에서 캐시한다. 무기 도달거리 표와 나머지 서버 카탈로그 API는 서버 전용 유지. 호스트·Maker 검증 예정.
-- H3-b/d 호스트: 새 각인 개수 4건·배치 규칙 4건, 기존 각인 정제 5건·공유 보스 수명 11건 통과. Maker 재검증 전이라 🟡 유지.
-- 🟡 H3-c: 정확한 파일·메서드·원문·숫자·숫자 순번·동일 원문 순번으로만 등록하는 `tuning_line_exceptions`를 추가했다. stale·중복·J6~J8 등록은 실패한다. 신규 등록기 및 기존 분류기 테스트 12건 통과. 은퇴 고유 정의와 화면 앵커만 개별 등록했고, 일반 획득 풀은 현행 고유 카탈로그를 사용함을 호출부로 확인했다.
-- H3 추가 검증: Maker 각인 9등급·옵션 11/13/13·서버/클라이언트 배치 19/21, 변이 5개 목록·화요일 SNOW/RUINS 개방·편집기 점수 27 확인. MANY_UNITS·RIVAL 지문도 기존과 일치·repeat=true. 마지막 ZERO_HP_ENTRY는 다시 Play 종료로 미확인. 공유 보스 증분 회귀의 기존 하네스 누락 의존성을 정리한 뒤 27건 통과.
-- 🟡 H4 공유 보스: 기본 스탯·2400틱 제한·기여도 가중치/하한 10행을 기존 `ExplorationNumericRuleData`로 이관했다. 혼잡 보급 손실은 기존 `MANUAL_CONGESTION_SUPPLY_LOSS`, 최대 슬롯·위협 가중치·시계도 기존 규칙을 재사용한다. 값은 그대로이며 반복 전투에서 캐시를 재사용한다. 증분 회귀 30건·통합 회귀 26건·시작 manifest 11건 통과. Maker 빌드 Error 0·Warning 48, 서버 `slots=3 maxTicks=2400 hp=100 atk=30 weights=4000/3000/3000 eligible=0.1 threat=2/1/110` 확인.
-- 전체 전투 재검증: 14:43 시작, 14:47:49에 Play 종료를 관찰했다(이번 실행에서 에이전트 stop 호출 없음, 원인 미확인). MIXED_ATTRIBUTES·TEMP_REDUCTION·BOSS는 기존 지문과 동일·match=true·dropped=0. MANY_UNITS 두 번째 실행 중 끊겨 전체 SUMMARY는 수집하지 못했다. `SourcePin=e54bc6811e98c70b5fdbfcee76c6e2c1c2fe26d3799f966ed0ff200023b0c46e`, 기대 JSON·커밋 로그는 아직 갱신하지 않았다.
-- 🟡 H4 미니게임: 자물쇠 점수·목표 범위·품질 임계값, 쇠창살 중앙 판정·샘플 간격, 화살 경고·초기 간격·무적 시간·경계 14개를 기존 공개 `ManualPresentationRuleData`로 이관했다. 3개 실행 로직은 첫 조회 후 캐시하고 로더는 필수 키·범위·상호 관계를 검사한다. 호스트·Maker 검증 예정.
+이 절이 현재 상태의 정본이다. §8~§9.13은 각 작성 시점의 경과 기록이며, 그 안의 미수집·대기·병행 작업 메모는 현재 작업 지시가 아니다.
+
+| 단계 | 상태 | 최종 결과 |
+|---|---|---|
+| H0 기준 확보 | ✅ | 줄 단위 원장·기존 전투 지문 확보, 과거 지표 불일치 서술 정정 |
+| H1 판정 | ✅ | 현행 retained 2,981건 모두 J1~J5 근거 일치, 미대조·위반 0 |
+| H2 분류 | ✅ | 표현·플랫폼·형식·공학 한계를 구분. 파일/메서드 전체 면제 없음 |
+| H3 콘텐츠 | ✅ | 변이 공개 투영·각인 행 수·전투 배치를 카탈로그/manifest로 이관 |
+| H4 밸런스·운영 | ✅ | 전 영역 이관·호스트/화면 경로 확인, 최종 6종×2회 전투 지문·28개 계약 통과 |
+| H5 게이트 | ✅ | 정식 selector PASS_NEW, actual=0 / limit=0. 기준선 143→0, 파일별 증가 경고 추가 |
+
+#### 이관 결과와 유지한 계약
+
+- 전투·공유 보스·탐험·마나석·챔피언스·리그·시설·계승·문의·운영 정책을 데이터로 옮겼다. 기존 정책에 같은 값이 있으면 중복 행을 추가하지 않고 재사용했다. 잘못된 가격/용량 fallback은 제거하고 정책 미준비 상태를 거부한다.
+- 최종 주요 표: CombatRuntimeRuleData 127행, CombatSpatialRuleData 54행, ExplorationNumericRuleData 379행, ChampionsRuleData 55행, LeagueRuleData 34행, 공개 SupportPolicyData 41행·OperationsPolicyData 98행.
+- 전투 격자 좌표 5개는 판정에 영향을 주므로 millipixel 정수로 이관했다. 56칸 모두 기존 좌표·positionMilli와 동일하다. 기본 배치 20칸도 데이터 소유이며, 판의 저장 인덱스·진영 형식은 유지한다.
+- 치료 반올림 단위/최소 금액 100/100·가동 침대 5칸, 에너지 레벨 보상 100·구매 상한 1,000묶음, 비상탈출 보존 10종은 각각 기존 생애/자원/탐험 표에 연결했다. 가동 침대를 줄여도 기존 침대 인덱스의 치료 완료·취소는 유지된다.
+- 계승은 공개 SkillGradeEconomyData·SkillSlotUnlockData를 원자 검증한다. 고유 스킬 네 단계 경계는 parametersJson의 기능 값으로, 보스 추가 스킬 등급은 BOSS_EXTRA_SKILL_GRADE_JSON으로 옮겼다. 현재 단계별 효과·등급 매핑은 유지했다.
+- v1 붕괴/경고 턴, 구 frozen 우편/작업/리플레이 해석, 코덱·물리 조각 한계는 J3/J4 계약으로 남겼다. 연출·색상·UI 좌표는 사용자 결정대로 코드에 둔다.
+- 최종 inventory: 697파일, 튜닝 후보 0, 개별 원문 예외 955, 표현 1,308·플랫폼 448·형식 163·공학 한계 107. 개별 예외는 파일·메서드·원문·값·순번이 모두 같아야 적용되며 stale/중복/J6~J8 등록은 실패한다.
+
+#### 검증
+
+- 정식 선택 감사는 먼저 actual=0 / limit=143으로 통과한 뒤 기준선을 내렸다. 마지막 소스 변경 후 NEEDS_RECHECK 사유를 기록하여 **actual=0 / limit=0, PASS_NEW**로 새로 실행했다. 과거 PASS_REUSED를 최종 실행 근거로 쓰지 않았다. 파일별 경고 0.
+- **최종 Maker 17:44:10~17:50:38**: 6종×2회 모두 기존 지문·전체 cue 일치, 계약 28개 true, dropped=0, SUMMARY ok=true. 빌드 Error 0·Warning 48, 런타임 Error 0. 실행 전후 `sourcePin=0149e3b57ea62df701e4802d9ce873a58700021ec989b6ee1a55d26f8f14af4a` 동일, `combat_regression.cjs` PASS. 기대 지문 값은 유지하고 실제 로그와 소스 메타데이터만 갱신했다. 직전 실행 중 다른 작업의 표현 리소스 CSV 변경을 발견하여 그 실행을 최종 근거로 쓰지 않았고, 사용자 파일 수정 중지 확인 후 최신 리소스로 재검증했다. Maker는 stop하여 편집 모드로 복귀했다.
+- Maker Navigate: 치료소 OPEN_LIFECYCLE → MODAL/LIFECYCLE, 리그 OPEN_LEAGUE_ENTRY → MODAL/LEAGUE_ENTRY의 TRANSITION_DONE·OWNER_INVARIANT_OK·서버 응답 OK를 확인했다. 이후 별도 조회에서 clinicSlots=5/action5=true, rosterSize=3/required=3/candidates=12, energyMaxBundles=1000을 확인했다. 계승 1·4 허용/5 비허용, 서버 우편 100·영수증 256·타임아웃 12·치료 100/100/5·보스 RARE/EPIC/LEGENDARY/ULTIMATE도 확인했다.
+- 앞선 Navigate 검증: 변이 편집 점수 27·공격 80, 챔피언스 명단 9/기본 HP 1000·공격 100·방어 40, 문의 화면 진입, 미니게임 화살 6초/피격2/점수60 및 자물쇠 무입력5회/점수0·submitted=false. 표현 내용의 시각 판독을 주장하지 않는다.
+- 호스트: 분류/정확한 예외/파일 경고/증분 실행 23건, 정책 경계 9건, 운영 정책 5건, 문의 정책 5건, 각인 카탈로그 5건, 치료소 19건, 시작 manifest 11건 통과. 전투 격자 5건·기본 전투 4건·고유 효과 8건·계승 방어 피해 8건·계승 전투 6건, 리그 2+7+10건, 챔피언스 4건, 탐험 3+12+4건, 마나석 변경 전 실제 함수 528개 입력 대조도 통과했다.
+- 저장 자원 고갈 회귀는 30건 중 우편 fixture의 누락된 정책 의존성을 수정했고, 나머지 29건 및 해당 1건 재실행이 통과했다. 지연 fact drain·영수증·정제·은퇴/치료 재시도 테스트도 현행 의존성으로 검증했다. 제품 동작을 테스트 기대값에 맞추어 바꾸지 않았다.
+- 순환 의존·상호 의존은 0. 새로 도입한 반복 카탈로그 조회 2개는 루프 밖으로 이동하고 경계/호출 횟수 테스트로 확인했다. 전체 hot-path 감사의 나머지 8개는 HEAD에도 동일한 ManualExplorationRunDomainLogic·AutoExplorationSimulationLogic 각 4개이며 이번 이관의 증가분은 0이다.
+
+#### DB 크레딧 불변식의 근거와 범위
+
+이관은 UserDataSet과 메모리 캐시만 사용한다. DataStorage 호출 지점은 전후 92개로 동일하며, 호출 시점·저장 키·수명·업무 영수증 정책을 새로 설계하지 않았다.
+
+- 문의 500묶음 동일 입력의 실제 변경 전/후 함수 대조: Get 3회/12,705바이트, BatchGet 1회/403,882바이트, TransactSetByInfo 1회/416,652바이트로 동일(최종 재실행 값).
+- 변경 전 저장·운영 소비자 소스를 임시 입력으로 재사용하여 최초 접속 13개 도메인과 정상 dirty flush를 비교했다. QuestProgress·AchievementProgress·GameplayFactOutbox의 지연 저장을 포함해 **계산 Get 45 / Set 21 / Delete 0, native 호출 23회**가 전후 같고, 도메인 내용·물리 레코드 10개의 내용/바이트 크기도 같았다. 정상 flush 비용 Set 1·호출 1도 양쪽에 포함했다. 호스트 JSON 키 순서는 고정했고 envelope 키 순서 차이는 내용/UTF-8 크기를 별도로 대조했다.
+- 이는 통제된 호스트 포트의 비용/내용 비교이며 게시 월드의 실제 청구 계측은 아니다. 별도 credit_full_flow_probe --actual-lifecycle는 현재 LOGIN fact의 지연 저장과 맞지 않는 “첫 로그인 직후 dirty 없음” 전제에서 중단됐다. 그 도구나 전체 출시 감사를 PASS로 보고하지 않는다.
+
+#### 문서·재발 방지
+
+계획서, Hardcode_Tuning_Exceptions.md, DATA_EDIT_HERE.md, Architecture_Guide.md, 부록 08·16, 테스트 목록을 실제 소유권·편집 위치·검증 범위와 맞췄다. Archive·.ai-bridge와 다른 작업의 GameCatalog/표현 리소스는 변경하지 않았다. 일회성 소스 복사본·대조 로그는 시스템 임시 폴더에만 두었고, 재사용하는 전투 로그/기대 지문·원장·경계 fixture와 회귀 테스트만 기존 저장소 위치에 남겼다.
+
+전체 출시 감사는 이 작업의 통과 판정과 구분한다. 앞서 확인한 넓은 몬스터 회귀의 7개 실패는 이관 전 상수를 복원해도 같았으며, UI 소유권 테스트 일부에는 별도 리팩터 후 하네스 의존성 누락이 남아 있다. 이 작업의 완료는 위 범위의 데이터 이관·동작 보존·튜닝 게이트에 한정한다.

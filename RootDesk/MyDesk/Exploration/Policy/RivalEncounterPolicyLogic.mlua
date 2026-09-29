@@ -1,6 +1,18 @@
 @Logic
 script RivalEncounterPolicyLogic extends Logic
 
+	property table Tuning = nil
+
+	@ExecSpace("ServerOnly")
+	method table GetTuning()
+		-- Cache validated exploration policy values for subsequent run decisions.
+		if self.Tuning ~= nil then return self.Tuning end
+		self.Tuning = {
+			senseDifference = _ExplorationRuleCatalogLogic:GetInteger("ADJACENT_RIVAL_SENSE_DIFFERENCE_MIN")
+		}
+		return self.Tuning
+	end
+
 	@ExecSpace("ServerOnly")
 	method string GetPartyDirective(string partyId, string playerPartyId, string playerDirective)
 		-- Fallback when a party has no stamped directive: player keeps theirs, rivals use catalog order.
@@ -280,13 +292,13 @@ script RivalEncounterPolicyLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean CanSenseAdjacentRival(table party, table other)
-		-- Proximity sensing succeeds when viewer sense difference is >= -5 against the target.
+		-- Proximity sensing succeeds when viewer sense difference is >= self:GetTuning().senseDifference against the target.
 		if party == nil or other == nil or other.state ~= "ACTIVE" then
 			return false
 		end
 		local viewerSense = _ExplorationRunQueryLogic:GetBestSense(party)
 		local targetSense = _ExplorationRunQueryLogic:GetBestSense(other)
-		return (viewerSense - targetSense) >= -5
+		return (viewerSense - targetSense) >= self:GetTuning().senseDifference
 	end
 
 	@ExecSpace("ServerOnly")

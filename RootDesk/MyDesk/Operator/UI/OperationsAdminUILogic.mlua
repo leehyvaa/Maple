@@ -1,6 +1,14 @@
 @Logic
 script OperationsAdminUILogic extends Logic
 
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Cache validated operational limits before processing operator requests.
+		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
+
 	property Entity ScreenRoot = "7d5a5bb0-7a96-41f9-b173-4317321c8882"
 	property ButtonComponent CloseButton = "0e04c904-0ec4-48db-b712-a8978612ebe6"
 	property ButtonComponent EventTab = "d5b8a593-8688-4c8d-9986-c3a8d798cb0c"
@@ -461,7 +469,7 @@ script OperationsAdminUILogic extends Logic
 				local field = string.match(text, "^filter (%S+)")
 				local compareOp = string.match(text, "^filter %S+ (%S+)")
 				local filterValue = string.match(text, "^filter %S+ %S+ (.+)$")
-				if field == nil or compareOp == nil or filterValue == nil or #_OperatorPlayerManagementUILogic.Filters >= 10 then self.StatusText.Text = self:Copy("invalid_profile") return end
+				if field == nil or compareOp == nil or filterValue == nil or #_OperatorPlayerManagementUILogic.Filters >= self:GetPolicy().OPS_FILTER_MAX then self.StatusText.Text = self:Copy("invalid_profile") return end
 				local row = { field = field, value = filterValue }
 				row["operator"] = compareOp
 				table.insert(_OperatorPlayerManagementUILogic.Filters, row)
@@ -725,7 +733,7 @@ script OperationsAdminUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
-		if self.AccountRequestId ~= "" and _UtilLogic.ElapsedSeconds - self.AccountRequestStarted > 30 then
+		if self.AccountRequestId ~= "" and _UtilLogic.ElapsedSeconds - self.AccountRequestStarted > self:GetPolicy().OPS_UI_ACCOUNT_TIMEOUT_SECONDS then
 			self.AccountRequestId = ""
 			self.StatusText.Text = self:Copy("account_timeout")
 		end

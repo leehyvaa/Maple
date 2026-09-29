@@ -1,6 +1,19 @@
 @Logic
 script ManualExplorationRunDomainLogic extends Logic
 
+	property table Tuning = nil
+
+	@ExecSpace("ServerOnly")
+	method table GetTuning()
+		-- Cache validated exploration policy values for subsequent run decisions.
+		if self.Tuning ~= nil then return self.Tuning end
+		self.Tuning = {
+			hiddenMobility = _ExplorationRuleCatalogLogic:GetInteger("HIDDEN_BOSS_DEFAULT_MOBILITY"),
+			dimMobility = _ExplorationRuleCatalogLogic:GetInteger("DIMENSIONAL_BOSS_DEFAULT_MOBILITY")
+		}
+		return self.Tuning
+	end
+
 	@ExecSpace("ServerOnly")
 	method table CreateRun(integer seed, table playerSnapshots, integer graphSchemaVersion, string runRuleVersion, string runRulesVersion)
 		-- Compatibility entry point used by probes and auto exploration.
@@ -502,13 +515,13 @@ script ManualExplorationRunDomainLogic extends Logic
 		local hidden = run.environment ~= nil and run.environment.hiddenBoss or nil
 		if hidden ~= nil and hidden.active == true and hidden.defeated ~= true
 			and hidden.encounterState ~= "ENGAGED" then
-			local bossMobility = hidden.mobility or 5
+			local bossMobility = hidden.mobility or self:GetTuning().hiddenMobility
 			hidden.actionGauge = math.min(gaugeMax, (hidden.actionGauge or 0) + bossMobility)
 		end
 		local dimensional = run.environment ~= nil and run.environment.dimensionalBoss or nil
 		if dimensional ~= nil and dimensional.active == true and dimensional.defeated ~= true
 			and dimensional.encounterState ~= "ENGAGED" then
-			local dimMobility = dimensional.mobility or 6
+			local dimMobility = dimensional.mobility or self:GetTuning().dimMobility
 			dimensional.actionGauge = math.min(gaugeMax, (dimensional.actionGauge or 0) + dimMobility)
 		end
 		local invasion = _DimensionalInvasionDomainLogic:Advance(run)

@@ -1,6 +1,18 @@
 @Logic
 script DimensionalInvasionDomainLogic extends Logic
 
+	property table Tuning = nil
+
+	@ExecSpace("ServerOnly")
+	method table GetTuning()
+		-- Cache validated exploration policy values for subsequent run decisions.
+		if self.Tuning ~= nil then return self.Tuning end
+		self.Tuning = {
+			dimMobility = _ExplorationRuleCatalogLogic:GetInteger("DIMENSIONAL_BOSS_DEFAULT_MOBILITY")
+		}
+		return self.Tuning
+	end
+
 	property any SpawnCollisionPort = nil
 
 	@ExecSpace("ServerOnly")
@@ -119,7 +131,7 @@ script DimensionalInvasionDomainLogic extends Logic
 			local picked = pool[1]
 			local hp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP")
 			env.dimensionalBoss = { schemaVersion = 1, active = true, defeated = false,
-				encounterState = "NONE", monsterId = picked.monsterId, mobility = picked.mobility or 6,
+				encounterState = "NONE", monsterId = picked.monsterId, mobility = picked.mobility or self:GetTuning().dimMobility,
 				nodeId = nodeId, lastNodeId = "", actionGauge = 0, actionIndex = 0, hp = hp, maxHp = hp }
 			env.invasionActive = true
 			env.invasionStartTick = tick

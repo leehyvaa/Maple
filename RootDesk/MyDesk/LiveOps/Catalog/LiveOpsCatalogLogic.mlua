@@ -1,5 +1,13 @@
 @Logic
 script LiveOpsCatalogLogic extends Logic
+
+	property table PolicyRules = nil
+
+	method table GetPolicy()
+		-- Reuse validated operational limits; no per-event dataset or storage lookup.
+		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
 	property table Events = nil
 	property table Flags = nil
 	property table Messages = nil
@@ -16,14 +24,13 @@ script LiveOpsCatalogLogic extends Logic
 	property integer RefreshGeneration = 0
 	-- Storage consistency recovery contract; successful notifications refresh without this delay.
 	-- Slow on purpose: every reconcile is a shared-storage read billed per server (credit budget).
-	property number ReconcileIntervalSeconds = 300
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Changes arrive through instance events; a slow reconciliation covers missed notifications.
 		self.ReconcileTimerId = _TimerService:SetTimerRepeat(function()
 			self:RefreshSharedOverrides(false)
-		end, self.ReconcileIntervalSeconds, self.ReconcileIntervalSeconds)
+		end, self:GetPolicy().CATALOG_RECONCILE_SECONDS, self:GetPolicy().CATALOG_RECONCILE_SECONDS)
 		self:EnsureLoaded()
 	end
 
@@ -46,7 +53,7 @@ script LiveOpsCatalogLogic extends Logic
 		self.RefreshTimerId = _TimerService:SetTimerOnce(function()
 			self.RefreshTimerId = 0
 			self:RefreshSharedOverrides(false)
-		end, 0.1)
+		end, self:GetPolicy().CATALOG_REFRESH_DELAY_SECONDS)
 	end
 
 	@ExecSpace("ServerOnly")

@@ -369,6 +369,9 @@ const summary = {
   },
 };
 
+const { tuningFileWarnings } = require("../lib/tuning_file_ratchet.cjs");
+const fileWarnings = tuningFileWarnings(ROOT, selectedDetails);
+summary.tuningFileWarningCount = fileWarnings.length;
 const compact = process.argv.includes("--summary");
 const includeAll = process.argv.includes("--all");
 const filters = { name: nameFilter, layer: layerFilter };
@@ -397,6 +400,7 @@ const report = compact
       })),
     }
   : { summary, filters, highestPriority: includeAll ? ranked : ranked.slice(0, 30), files: selectedDetails };
+report.fileWarnings = fileWarnings;
 report.exceptionValidation = lineExceptions.validate();
 if (report.exceptionValidation.length) process.exitCode = 1;
 console.log(JSON.stringify(report, null, 2));

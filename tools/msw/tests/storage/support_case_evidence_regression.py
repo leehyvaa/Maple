@@ -12,7 +12,7 @@ class SupportCaseTests(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.lua = self.h.lua
-        for name in ['SupportInquiryPolicyLogic', 'SupportCaseEvidenceLogic', 'SupportCaseReplayLogic', 'SupportCaseMarketLogic', 'OperatorAccountInspectionLogic', 'MasterDataValueLogic', 'PersistenceTextKeyCodecLogic', 'PersistenceRecordShapeCodecLogic']:
+        for name in ['OperatorProfileCodeLogic', 'SupportInquiryPolicyLogic', 'SupportCaseEvidenceLogic', 'SupportCaseReplayLogic', 'SupportCaseMarketLogic', 'OperatorAccountInspectionLogic', 'MasterDataValueLogic', 'PersistenceTextKeyCodecLogic', 'PersistenceRecordShapeCodecLogic']:
             self.h.load_class(name)
         self.h.load_class('OperatorInspectionPolicyLogic', {'IsProfileCode'})
         self.lua.execute('''
@@ -21,7 +21,7 @@ class SupportCaseTests(unittest.TestCase):
             saved={}; timeline={}; session={}; owner={PlayerComponent={UserId='operator'}}
             ticket={ticketId='ticket:target:1234567890123456',profileCode='target',createdAtUtcMs=now-100,
                 expiresAtUtcMs=now+2592000000,category='BUG',body='PRIVATE_TEXT',diagnosticsCompact='x'}
-            _OperatorAuthorizationLogic={HasCapability=function(_,user,cap) return allowed end}
+            _OperatorAuthorizationLogic={HasCapability=function(_,user,cap) return allowed end,CanReadSupportCase=function(_,user) return allowed end}
             _OperatorAuditStorageLogic={Record=function() audits=audits+1; return {ok=auditOk} end}
             _SupportInquiryStorageLogic={Read=function() return {ok=true,ticket=ticket} end}
             _SupportInquiryPolicyLogic.BuildId='test-build'

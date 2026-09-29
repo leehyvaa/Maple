@@ -345,7 +345,7 @@ script FacilityJobApplicationLogic extends Logic
 		if requestedSlot > 0 then
 			local lifecycle = pending:EnsureLifecycle()
 			if lifecycle == nil then return self:SnapshotResult(owner, { ok = false, code = "LOAD_NOT_READY" }) end
-			if lifecycle.appliedOps[clientActionId] ~= true and (requestedSlot > 5
+			if lifecycle.appliedOps[clientActionId] ~= true and (requestedSlot > _ClinicSlotPolicyLogic:GetOpenSlotCount()
 				or _ClinicSlotPolicyLogic:BuildSlots(lifecycle)[requestedSlot] ~= nil) then
 				return self:SnapshotResult(owner, { ok = false, code = "CLINIC_SLOT_OCCUPIED" })
 			end

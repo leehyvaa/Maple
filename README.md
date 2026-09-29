@@ -29,7 +29,7 @@ MSW_MAKER_MCP_PATH 환경변수를 설정했다면 터미널과 Codex를 다시 
 
 ## 게임 카탈로그
 
-루트의 `GameCatalog.cmd`를 실행하면 현재 게임 데이터로 이벤트·장비·던전·스킬 카탈로그 HTML을 다시 만든 뒤 엽니다. 설명: [GameCatalog/README.md](GameCatalog/README.md)
+루트의 `GameCatalog.cmd`를 실행하면 현재 게임 데이터로 이벤트·장비·아이템·던전·스킬·상점·임무·경쟁 보상·사운드 카탈로그 HTML을 다시 만든 뒤 엽니다. 설명: [GameCatalog/README.md](GameCatalog/README.md)
 
 ## 경로 규칙
 

@@ -1,6 +1,12 @@
 @Logic
 script LeagueEntryUILogic extends Logic
 
+	@ExecSpace("ClientOnly")
+	method integer RequiredMembers()
+		-- Use the same roster size projected by the server entry validator.
+		return self.League ~= nil and math.max(0, math.floor(self.League.rosterSize or 0)) or 0
+	end
+
 	property Entity ScreenRoot = "6779d41f-d0a5-4862-a8ea-077e13ff850b"
 
 	property TextGUIRendererComponent HeaderText = "2ca1b172-b8ef-4ae1-996b-4ec87271435d"
@@ -284,7 +290,7 @@ script LeagueEntryUILogic extends Logic
 				.. " selected=false count=" .. tostring(self:CountSelected()))
 			return
 		end
-		if self:CountSelected() >= 3 then
+		if self:CountSelected() >= self:RequiredMembers() then
 			_ToastPresenterLogic:ShowText(_PresentationCopyCatalogLogic:Text("ui.league.026"), {},
 				"INFO", "league", 2.0)
 			return
@@ -502,7 +508,7 @@ script LeagueEntryUILogic extends Logic
 		if detail ~= nil then self.SelectedDetailCharacterId = detail.characterId end
 		self:RenderCandidateDetail(detail)
 		if isvalid(self.StartButton) then
-			self.StartButton.Enable = self:CountSelected() == 3
+			self.StartButton.Enable = self:RequiredMembers() > 0 and self:CountSelected() == self:RequiredMembers()
 		end
 	end
 
@@ -646,7 +652,7 @@ script LeagueEntryUILogic extends Logic
 		local kept = {}
 		for _, characterId in ipairs(self.Selected or {}) do
 			local candidate = self:FindCandidate(characterId)
-			if candidate ~= nil and candidate.available == true and #kept < 3 then
+			if candidate ~= nil and candidate.available == true and #kept < self:RequiredMembers() then
 				table.insert(kept, characterId)
 			end
 		end
@@ -665,7 +671,7 @@ script LeagueEntryUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void StartMatch()
 		-- Submits the three chosen members and dispatches them into the tier's random dungeon.
-		if self:CountSelected() ~= 3 then
+		if self:RequiredMembers() < 1 or self:CountSelected() ~= self:RequiredMembers() then
 			_ToastPresenterLogic:ShowText(_PresentationCopyCatalogLogic:Text("ui.league.026"), {},
 				"INFO", "league", 2.0)
 			return

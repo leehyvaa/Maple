@@ -17,7 +17,7 @@ class AltarRegression(unittest.TestCase):
         for name, methods in {
             "HiddenBossAltarDomainLogic": None,
             "ManualProgressionCargoSupportLogic": {"CreateRecoveredItems", "EnsureRecoveredItems", "BuildRecoveredItemKey", "AddRecoveredItem"},
-            "DungeonExplorationRulesLogic": {"EnsureHiddenBossSpawnNode", "ShouldActivateHiddenBoss", "RegisterHiddenBossSealTrigger", "HashDeterministic"},
+            "DungeonExplorationRulesLogic": {"GetTuning", "EnsureHiddenBossSpawnNode", "ShouldActivateHiddenBoss", "RegisterHiddenBossSealTrigger", "HashDeterministic"},
             "DeterministicRandomLogic": None,
             "ManualExplorationRunDomainLogic": {"AdvanceDungeonTick"},
             "ManualExplorationActivityDomainLogic": {"BroadcastWorldNotification", "ResolveEventActivity", "ApplyRivalPlunderPlan"},
@@ -176,7 +176,7 @@ class AltarRegression(unittest.TestCase):
 
 PORTS = r"""
 altar=_HiddenBossAltarDomainLogic
-_ExplorationRuleCatalogLogic={GetInteger=function(self,key) return 100 end}
+_ExplorationRuleCatalogLogic={GetInteger=function(self,key) return authoredExplorationRules[key] or 100 end}
 _ExplorationRunQueryLogic={GetNodeForRun=function(self,r,id) return r.frozenNodeLayout[id] end}
 _DungeonContentRepositoryLogic={GetDungeonHiddenBossPool=function() return {{monsterId='ancient-fixture',weight=1,mobility=5}} end}
 _ManualExplorationEnvironmentDomainLogic={UpdateDungeonGlobalClocks=function() return {timeout=false} end}
@@ -233,6 +233,7 @@ class MobilityOwnershipRegression(unittest.TestCase):
             _ExplorationRuleCatalogLogic={GetInteger=function(_,key)
                 if key=='MOBILITY_FINAL_MIN' then return 1 end
                 if key=='MOBILITY_FINAL_MAX' then return 10 end
+                if key=='RESOURCE_DELTA_RETAINED' then return authoredExplorationRules[key] end
                 error(key)
             end}
             _DungeonExplorationRulesLogic={GetPartyMobility=function(_,snapshots,theme)

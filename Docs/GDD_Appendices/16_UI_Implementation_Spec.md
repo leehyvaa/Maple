@@ -75,7 +75,7 @@
 - 본부 상단 오른쪽 아이콘 묶음은 왼쪽부터 이벤트 → 우편함 → 설정다. 각 버튼은 88×88, 간격 40 UI 단위이며 설정 오른쪽 끝은 Safe Area 우측 24 UI 단위 안쪽에 맞춘다. 우편함은 본문 가로 확대 대상에서 제외한다.
 - 로딩 하단은 `UIViewportLayoutLogic.FitLoadingChrome`이 안전 영역 폭·부모 배율에 맞춰 준비한다. Bar/BarTrack 폭은 안전 영역에서 좌우 48 UI 단위를 제외한 값이다. 안전 영역 하단 +24를 기준으로 바 중심 +50, 안내·퍼센트 +145, 팁 +102(각 값에 공통 배율 적용)에 배치한다. 바 이미지의 투명 여백은 안전 영역 밖으로 나갈 수 있으며 실제 발광 띠는 하단에 둔다. 검은 Rail은 높이 210, 중심 +65로 얇게 유지한다. `IllustratedLoadingLogic.SetProgress`는 크기를 1740으로 복원하지 않고 FillAmount를 갱신한다.
 - 이름·마크 편집창은 `ExpeditionProfileUILogic.Open`에서 실제 형제 순서를 Dim=1, Window=2로 맞춘 뒤 표시한다. Dim은 배경만 어둡게 하며 편집창 위를 덮지 않는다.
-- 수동 탐험 종료·포기 시 RESULT 리포트와 `정산 받기`를 한 번 표시한다. 새 리포트 진입 시 이전 `SettlementShown`과 버튼 문구를 초기화한다. ClaimResult 성공 뒤 별도의 `소대 현황으로` 완료 페이지를 다시 표시하지 않고, 실제 보상 팝업·리그 결산·성장 선택이 필요한 경우 해당 처리를 거쳐 탐험 편성으로 복귀한다. 보상과 성장 선택이 없어도 즉시 복귀한다.
+- 수동 탐험 종료 시 RESULT 리포트와 `정산 받기`를 한 번 표시한다. 탐험 포기는 정산이 없으므로 리포트 없이 메인 화면으로 돌아간다. 새 리포트 진입 시 이전 `SettlementShown`과 버튼 문구를 초기화한다. ClaimResult 성공 뒤 별도의 `소대 현황으로` 완료 페이지를 다시 표시하지 않고, 실제 보상 팝업·리그 결산·성장 선택이 필요한 경우 해당 처리를 거쳐 탐험 편성으로 복귀한다. 보상과 성장 선택이 없어도 즉시 복귀한다.
 - 탐험 대원 목록의 `MemberScroll`은 공통 재귀 가로 보정에서 셀 하위 트리를 제외한다. `RecycleScrollView`가 카드 원본 크기·좌표를 소유하고, 보정은 뷰포트 폭과 열 수만 갱신한다. 멤버 생성 전에 배치를 준비하고 카드 Cascade는 재생하지 않는다. 외형 리소스의 표시 시점 비동기 로딩은 기존 정책을 유지한다.
 
 - 배치 시점: 최초 일러스트 로딩 중 해상도와 Safe Area를 기준으로 L 화면 배치를 사전 계산한다. 화면별 초기화 후 창 배율·본문 가로 배치를 동기적으로 준비한 뒤 페이드를 시작한다. 정비 데이터 갱신·창고 레이아웃 변경도 처리 완료 전에 최종 배치를 적용한다. 기종명별 프리셋 교체 방식이 아니다.
@@ -263,7 +263,7 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 - 등급과 던전은 각각 단일 선택 그룹이다. 실제 `SelectedGrade` 및 `SelectedDungeon.dungeonId`와 일치하는 버튼만 선택 강조색을 사용하고, 나머지 버튼은 모두 같은 중립 배경 RUID·배경색·글자색을 사용한다.
 - hover·pressed·포커스 표현은 일시적인 입력 피드백이며 저장된 선택 강조를 대신하지 않는다. 목록의 첫 항목에 별도 배경 리소스나 정적 색상을 적용하지 않는다.
 - 등급을 변경하면 기존 던전 선택과 던전 강조를 함께 해제한다.
-- 하급 던전 배경은 `DUN_LOW_FOREST → d025b2a8ae064e9a83f73164028782fa`, `DUN_LOW_LAVA → cb353b44520f4d10ad45062c3e7adfe5`, `DUN_LOW_RUINS → e0420936cb154b19a683c6092b063e93`, `DUN_LOW_SNOW → d56b34dafcd94816a6ac3c81744f482a`, `DUN_LOW_UNDERWATER → 87276a2477df470f89fd0488d9ce27c0`로 매핑한다.
+- 하급 던전 배경은 `DUN_LOW_FOREST → 6205f2ffca8a4ee5a48963a85aaab75c`, `DUN_LOW_LAVA → cb353b44520f4d10ad45062c3e7adfe5`, `DUN_LOW_RUINS → e0420936cb154b19a683c6092b063e93`, `DUN_LOW_SNOW → d56b34dafcd94816a6ac3c81744f482a`, `DUN_LOW_UNDERWATER → 3ec97a41d8ab4035853a18ba2b0a9889`로 매핑한다. 숲·협곡 두 RUID는 선택 배경과 수동 탐험 맵 배경(`MAP_BACKDROP`)이 공유하며, 탐험대가 땅을 밟고 지나가는 연출을 위해 위에서 내려다본 탑다운 지면 이미지이고, 노드 그래프만 스크롤되는 고정 배경이므로 랜드마크·길이 없는 균일한 바닥 질감이다(원본 협곡 `SourceAssets/MapBackdropTopDownAB_20260929/A_claude/01_canyon.png`, 숲 `.../B_codex/02_forest.png`, 그룹 D3vBO 보관함 `sprite/background`).
 - `DUN_LOW_UNDERWATER`는 저장·FK 호환 ID이며 현재 표시는 `바람의 협곡`, 테마는 `CANYON`이다. 위 배경은 던전 선택 패널용이며 최초 실행·탐험 진입 일러스트(`LoadingScreenData`)와 별도다. 실제 조회는 `PresentationAssetData`의 `SELECT_BACKGROUND` 행을 따른다.
 - 이 자산은 `sprite` 타입이며 `ExpeditionDispatchUI/ScreenRoot/Window/Content` 엔티티의 `SpriteGUIRendererComponent.ImageRUID`로 적용한다.
 - 다른 등급 선택 또는 탐험 선택 화면 종료 시 `Content.ImageRUID`는 항상 `c26a3cc43a2347979a54ad4d35292271`로 복원한다. 런타임 `DataRef` 문자열을 다시 읽어 복원값으로 쓰지 않는다.
@@ -355,7 +355,7 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 - **탐험 포기 버튼 및 확인 팝업**:
   - 창 좌측 상단(`ScreenRoot/Window/AbandonButton`, 44,44 / 208×64)에 상시 노출.
   - 클릭 시 3줄 확인 팝업(`AbandonConfirmRoot`) 노출: "탐험을 포기하시겠습니까? / 탐험에서 얻은 자원과 경험치를 모두 잃고, / 탐험에 소모된 에너지는 돌려받을 수 없습니다." (예/아니오).
-  - 포기 확정 시 획득 자원·경험치 0% 처리 및 에너지 미반환.
+  - 포기 확정 시 획득 자원·경험치 0% 처리 및 에너지 미반환. 서버가 run을 닫은 결과(`abandoned=true`)를 받으면 `ManualExplorationRequestViewPolicyLogic.ProcessOwnedResult`가 지도 화면을 끄고 `OPEN_PRODUCT_HOME`으로 이동한다.
 - **사건 프롬프트 2지선다 동적 레이아웃**: 테마 채집 등 `isBinaryPrompt` 이벤트 진입 시 `ActionBtn`([예/채집])과 `PassButton`([아니오/지나친다]) 2지선다 버튼 레이아웃으로 동적 전환되며, 단일 확인 이벤트에서는 `PassButton`이 숨겨지고 `ActionBtn`이 중앙에 배치된다.
 - **조우 연출 및 안내**: 다른 원정대 조우 시 내 소대는 좌측에서, 상대 소대는 우측에서 일자로 걸어와 마주보고 정지한 뒤 선택지 팝업을 표시한다. 조우 팝업 노출 시 라이벌 소대원의 외형 RUID(`memberAppearances`)를 백그라운드 1차 프리워밍한다.
 - **던전 폐쇄 및 탈출 포트 시계**: 폐쇄 및 포트 개방은 턴이 아닌 던전 틱(`남은 틱`)으로 표시한다. 폐쇄 160틱 전에 1회 탈출 권장 경고 팝업을 출력하고, 80틱 전 불안정화 상태를 HUD에 표시한다.
@@ -367,6 +367,10 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 - **몬스터 드롭 아이콘**: 보드 전투의 사망 위치에서 실제 드롭 판정에 대응하는 기존 아이콘을 띄운다. 공통 `UIFloatingIconFxLogic.PlayDrop`으로 0.85초·최대 105 UI px 포물선과 3~4회 회전을 적용하고 착지 시 회전 0도로 멈춘다. 이동 루트는 회전하지 않고 중앙·오프셋 0인 Visual 자식만 자체 회전한다. 그림은 PreserveSprite=None으로 원본 스프라이트 피벗 보존을 끄고, 원본 종횡비를 유지한 최대 32 UI px 사각형 중앙에 출력한다. 여러 종류는 동일한 사망 위치에서 부채꼴로 출발하며, 바깥쪽 궤적은 낮추고 착지 간격은 32 UI px 아이콘 기준 중심 간 34 UI px(빈 간격 2 UI px)로 좌우 분산하며 전투 화면 종료 시 함께 제거한다. 사망 전에 해당 리플레이에 필요한 아이콘만 비동기 preload하고, 건너뛰기에서는 연출을 생략한다.
 
 ## 7. 미니게임
+
+`patch_exploration_minigames_ui.cjs`가 작성하는 자물쇠 다이얼·바늘 끝·성공 범례, 채광 결정·바늘 머리, 쇠창살 드래그 커서, 화살 회피 플레이어·예고선·화살촉·피격 효과와 공통 조작 안내는 모두 유지한다. 이 요소들은 `patch_manual_exploration_entity_budget.cjs`의 삭제 대상이 아니다. 복구된 안내 16개는 `LocaleAdventureData.csv`의 `ui.minigame.visual.*`를 사용하며, 입력 방식 안내는 Controller가 실제 게임 종류에 맞춰 갱신한다. 배경 프레임·Arena·Board는 제목·플레이어·커서보다 뒤에 표시한다.
+
+2026-09-29 시각 회귀 복구: 상점 상품 6개와 확인창의 `GradeFrame/Shade1..12`를 모두 유지하고, 출발 편성 `Stat1..6`은 능력치 이름·독립 `Value`·`Bar/Fill`을 함께 갱신한다. 본부 운영·미니게임 테스트·스킬 시연·리그 진행 아이콘과 헤더 장식도 보존한다. 반복 목록·전투 셀의 정상적인 런타임 풀은 유지한다. 빌더 재실행 검사는 `ui_visual_recovery.test.cjs`, 능력치 수치·막대 검사는 `dispatch_stat_bar_regression.py`가 담당한다.
 
 ### 개발용 미니게임 테스트
 
@@ -833,7 +837,7 @@ HOME 시설·알림 보정: 연맹·치료소의 글씨 왼쪽 패딩을 66에�
 
 HOME 하단 6개 버튼의 ThemeIcon 위치는 `UILargeScreenLayoutLogic.CenterHomeNavigation`만 관리한다. `UISafeContentLayoutLogic.ResizeTree`는 정비·탐험·창고·상점·스카우트·임무 버튼의 ThemeIcon만 이름으로 한정해 수평 확대에서 제외하여, 작은 창을 닫는 동안 유지된 HOME 아이콘이 왼쪽으로 이동했다가 돌아오는 현상을 막는다. 버튼과 패널의 반응형 폭 조정은 유지한다. 같은 HOME 부모 아래의 연맹·챔피언십·이적시장·치료소·리그 진행 아이콘은 이 예외에 포함하지 않으며 기존 반응형 위치 보정을 적용한다.
 
-교관 탭의 전체·미배정·배정 필터 및 정렬 버튼은 캐릭터 탭의 이미지·Sliced 렌더링·0.4 배율·폰트·선택 밑줄을 공유한다. 기존 라벨과 필터 기능은 유지한다. 던전 하급·중급·상급·최상급·변이 버튼의 중심 y는 각각 우측 Dungeon1Button~Dungeon5Button과 같은 206, 110, 14, -82, -178이며 행 간격은 96이다. `patch_filter_and_grade_alignment.cjs`가 적용하고 기존 정비/9개 화면 테마 빌더에서도 호출한다.
+교관 탭의 전체·미배정·배정 필터 및 정렬 버튼은 캐릭터 탭의 이미지·Sliced 렌더링·0.4 배율·폰트·선택 밑줄을 공유한다. 기존 라벨과 필터 기능은 유지한다. 던전 하급·중급·상급·최상급·변이 버튼의 중심 y는 각각 우측 Dungeon1Button~Dungeon5Button과 같은 222, 118, 14, -90, -194이며 행 간격은 104이다. `patch_filter_and_grade_alignment.cjs`가 적용하고 기존 정비/9개 화면 테마 빌더에서도 호출한다.
 
 ### 배치 전투 도입과 보스 인지
 
@@ -884,3 +888,9 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 - 칸과 행은 Button이며 `ButtonStateChangeEvent`의 Hover/Normal로 카드를 열고 닫는다(모바일은 탭). 팝업 이탈은 0.2초 지연으로 닫혀 자식 칸으로 옮겨 가도 유지된다. 데이터: `PlayerClientSnapshotProjectorLogic.BuildDispatchMonsterPreview`(`skills`, 보스 `extraSkill{grade, phaseTwoHpBp}`, 무작위 스킬석 행). 칠하기: `ExpeditionDispatchRosterViewSupportLogic`, 카드 채우기: `MonsterInfoTooltipPresenterLogic`. `.ui` 빌더: `tools/msw/builders/patch_dispatch_monster_info.cjs`.
 - **던전 내 보스 카드**(`PartyStatusHudUI` `ScreenRoot/BossCard`): 보스 전투(일반·히든·차원) 재생 중 우측 상단(대탐험대 전투의 라이벌 줄 자리)에 초상화·역할·이름·HP를 표시한다. 카드에 올리면 아래 `BossDetail`에 HP·공격/마법·방어/마법 저항·물리/마법 피해 감소·회피·공격 속성·약점과 보유 스킬 아이콘이 나오고, 아이콘에 올리면 `BossSkillTooltip`에 스킬 설명이 나온다(2페이즈 추가 스킬은 사용 조건을 덧붙임). 모바일은 카드 탭으로 열고 닫는다.
 - 수치는 보스 SPAWN cue의 `bossDetail`(`HeadlessCombatLogic:BuildBossSpawnDetail`, 등급·티어·디버프 보정 후 실제 값)이며 HP는 재생 HP cue로 갱신한다. 경로: `PlacementCombatPresenterLogic` → `PartyStatusHudSinkLogic:PresentBossSpawn`/`ApplyBossHpCue` → `PartyStatusHudUILogic`(소유자 `MANUAL_REPLAY`일 때만) → `BossStatusCardPresenterLogic`. 전투 해제·세션 리셋 시 숨긴다. `.ui` 빌더: `tools/msw/builders/patch_party_status_boss_card.cjs`.
+
+### 정비·던전 선택 간격 및 비개방 표시
+
+정비 캐릭터·교관 탭은 Window 기준 y=364, 갤러리 필터·정렬은 Gallery 기준 y=326으로 분리한다. 탭의 88px 입력 영역과 필터 사이 간격을 확보하며 진입·재렌더 모두 같은 위치를 사용한다. 탐험 안내문은 Content 위의 별도 안내 영역에 배치한다. 우측 미리보기는 보스·일반 몬스터·설명·난이도 편집 버튼을 세로로 분리하고 편집 버튼은 상세 패널 하단 안쪽에 둔다.
+
+던전 선택 버튼은 왼쪽 DungeonName에 이름, 오른쪽 DungeonSummary에 지형과 권장 전투력을 표시한다. 노드 수는 우측 상세 패널에만 남긴다. 변이 비개방일에는 회색 UI.DISPATCH_CHOICE.DISABLED 표면과 ui.dispatch.closed_day(비개방 요일)만 표시하고 이름·요약을 숨긴다. ButtonComponent.Enable과 SelectDungeon의 일정 검사로 클릭·늦은 콜백 모두 차단한다. 개방일에는 기존 이름·요약·선택 기능을 복구한다.

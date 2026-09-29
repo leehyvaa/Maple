@@ -1,6 +1,26 @@
 @Logic
 script ManualRewardSummaryDomainLogic extends Logic
 
+	property table ManaDropTuning = nil
+
+	@ExecSpace("ServerOnly")
+	method table GetManaDropTuning()
+		-- Cache authored probabilities and bundle sizes without changing deterministic roll salts.
+		if self.ManaDropTuning ~= nil then return self.ManaDropTuning end
+		self.ManaDropTuning = {
+			ORE_G1_EXTRA = _ExplorationRuleCatalogLogic:GetInteger("MANA_DROP_ORE_G1_EXTRA_CHANCE_BP"),
+			ORE_G1_JACKPOT = _ExplorationRuleCatalogLogic:GetInteger("MANA_DROP_ORE_G1_JACKPOT_CHANCE_BP"),
+			ORE_G2_EXTRA = _ExplorationRuleCatalogLogic:GetInteger("MANA_DROP_ORE_G2_EXTRA_CHANCE_BP"),
+			ORE_G2_JACKPOT = _ExplorationRuleCatalogLogic:GetInteger("MANA_DROP_ORE_G2_JACKPOT_CHANCE_BP"),
+			ORE_G3_EXTRA = _ExplorationRuleCatalogLogic:GetInteger("MANA_DROP_ORE_G3_EXTRA_CHANCE_BP"),
+			ORE_G3_JACKPOT = _ExplorationRuleCatalogLogic:GetInteger("MANA_DROP_ORE_G3_JACKPOT_CHANCE_BP"),
+			ORE_G4_JACKPOT = _ExplorationRuleCatalogLogic:GetInteger("MANA_DROP_ORE_G4_JACKPOT_CHANCE_BP"),
+			ORE_G1_BASE_QUANTITY = _ExplorationRuleCatalogLogic:GetInteger("MANA_DROP_ORE_G1_BASE_QUANTITY"),
+			ORE_G3_BASE_QUANTITY = _ExplorationRuleCatalogLogic:GetInteger("MANA_DROP_ORE_G3_BASE_QUANTITY")
+		}
+		return self.ManaDropTuning
+	end
+
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Confirms that the immutable manual reward-summary contract is ready before commands mutate a run.
@@ -457,40 +477,40 @@ script ManualRewardSummaryDomainLogic extends Logic
 
 			if gradeOrder == 1 then
 				-- 하급 채광: 하급 마나석 3~4개 (3개 + 50% 1개) + 중급 마나석 1개 (5%)
-				local lowQty = 3
-				if run ~= nil and _SettlementRewardPolicyLogic:StableRewardRoll(run, salt .. "low-extra", bpFull) < math.floor(5000 * effRatio) then
+				local lowQty = self:GetManaDropTuning().ORE_G1_BASE_QUANTITY
+				if run ~= nil and _SettlementRewardPolicyLogic:StableRewardRoll(run, salt .. "low-extra", bpFull) < math.floor(self:GetManaDropTuning().ORE_G1_EXTRA * effRatio) then
 					lowQty = lowQty + 1
 				end
 				resources.low_mana_stone = (resources.low_mana_stone or 0) + lowQty
-				if run ~= nil and _SettlementRewardPolicyLogic:StableRewardRoll(run, salt .. "jackpot", bpFull) < math.floor(500 * effRatio) then
+				if run ~= nil and _SettlementRewardPolicyLogic:StableRewardRoll(run, salt .. "jackpot", bpFull) < math.floor(self:GetManaDropTuning().ORE_G1_JACKPOT * effRatio) then
 					resources.mid_mana_stone = (resources.mid_mana_stone or 0) + 1
 				end
 			elseif gradeOrder == 2 then
 				-- 중급 채광: 중급 마나석 2개 확정 + 하급 마나석 1~2개 (1개 + 50% 1개) + 상급 마나석 1개 (2%)
 				resources.mid_mana_stone = (resources.mid_mana_stone or 0) + 2
 				local lowQty = 1
-				if run ~= nil and _SettlementRewardPolicyLogic:StableRewardRoll(run, salt .. "low-extra", bpFull) < math.floor(5000 * effRatio) then
+				if run ~= nil and _SettlementRewardPolicyLogic:StableRewardRoll(run, salt .. "low-extra", bpFull) < math.floor(self:GetManaDropTuning().ORE_G2_EXTRA * effRatio) then
 					lowQty = lowQty + 1
 				end
 				resources.low_mana_stone = (resources.low_mana_stone or 0) + lowQty
-				if run ~= nil and _SettlementRewardPolicyLogic:StableRewardRoll(run, salt .. "jackpot", bpFull) < math.floor(200 * effRatio) then
+				if run ~= nil and _SettlementRewardPolicyLogic:StableRewardRoll(run, salt .. "jackpot", bpFull) < math.floor(self:GetManaDropTuning().ORE_G2_JACKPOT * effRatio) then
 					resources.high_mana_stone = (resources.high_mana_stone or 0) + 1
 				end
 			elseif gradeOrder == 3 then
 				-- 상급 채광: 중급 마나석 4~5개 (4개 + 50% 1개) + 상급 마나석 1개 (5%)
-				local midQty = 4
-				if run ~= nil and _SettlementRewardPolicyLogic:StableRewardRoll(run, salt .. "mid-extra", bpFull) < math.floor(5000 * effRatio) then
+				local midQty = self:GetManaDropTuning().ORE_G3_BASE_QUANTITY
+				if run ~= nil and _SettlementRewardPolicyLogic:StableRewardRoll(run, salt .. "mid-extra", bpFull) < math.floor(self:GetManaDropTuning().ORE_G3_EXTRA * effRatio) then
 					midQty = midQty + 1
 				end
 				resources.mid_mana_stone = (resources.mid_mana_stone or 0) + midQty
-				if run ~= nil and _SettlementRewardPolicyLogic:StableRewardRoll(run, salt .. "jackpot", bpFull) < math.floor(500 * effRatio) then
+				if run ~= nil and _SettlementRewardPolicyLogic:StableRewardRoll(run, salt .. "jackpot", bpFull) < math.floor(self:GetManaDropTuning().ORE_G3_JACKPOT * effRatio) then
 					resources.high_mana_stone = (resources.high_mana_stone or 0) + 1
 				end
 			else
 				-- 최상급 채광: 상급 마나석 1개 확정 + 중급 마나석 1개 확정 + 상급 마나석 1개 추가 (10%)
 				resources.high_mana_stone = (resources.high_mana_stone or 0) + 1
 				resources.mid_mana_stone = (resources.mid_mana_stone or 0) + 1
-				if run ~= nil and _SettlementRewardPolicyLogic:StableRewardRoll(run, salt .. "jackpot", bpFull) < math.floor(1000 * effRatio) then
+				if run ~= nil and _SettlementRewardPolicyLogic:StableRewardRoll(run, salt .. "jackpot", bpFull) < math.floor(self:GetManaDropTuning().ORE_G4_JACKPOT * effRatio) then
 					resources.high_mana_stone = (resources.high_mana_stone or 0) + 1
 				end
 			end
