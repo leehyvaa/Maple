@@ -514,6 +514,31 @@ script ManualExplorationActivityPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string BuildEventCheckTag(table preview)
+		-- Short corner tag for the event window: which stat is checked and whether one member or the party counts.
+		if preview == nil or preview.hasStatCheck ~= true then return "" end
+		local statName = _ClientDisplaySettingsLogic:StatLabel(tostring(preview.stat))
+		local scopeKey = preview.aggregation == "HIGHEST" and "ui.manual.event.scope.individual" or "ui.manual.event.scope.party"
+		return string.format(_PresentationCopyCatalogLogic:Text("ui.manual.event.check.tag"),
+			statName, _PresentationCopyCatalogLogic:Text(scopeKey))
+	end
+
+	@ExecSpace("ClientOnly")
+	method string JoinEventCheckTags(string first, string second)
+		-- Merges the per-choice tags, keeping a single tag when both choices test the same thing.
+		if first == "" or first == second then return second end
+		if second == "" then return first end
+		return first .. "  /  " .. second
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer GetEventChanceBp(table preview)
+		-- Server-projected success chance for one choice, or -1 when that choice has no stat check.
+		if preview == nil or preview.hasStatCheck ~= true or preview.successChanceBp == nil then return -1 end
+		return math.floor(preview.successChanceBp)
+	end
+
+	@ExecSpace("ClientOnly")
 	method table BuildEventView(table activity)
 		-- Builds event view from validated input without changing authority.
 		local title = activity.localeKey ~= nil and activity.localeKey ~= ""
@@ -553,10 +578,25 @@ script ManualExplorationActivityPresenterLogic extends Logic
 			promptStory = notification .. "\n\n" .. promptStory
 		end
 		local body = promptStory .. statHint
+		-- The event window shows odds as chips beside the choices and the stat as a corner tag;
+		-- only the notes that are not odds stay in the story text.
+		local story = promptStory
+		local choice2Check = hasMultipleChoices and checks.choice2 or nil
+		if firstHint == "" and secondHint == "" and activity.stat ~= nil and activity.stat ~= ""
+			and activity.difficulty ~= "NONE" then
+			story = story .. "\n\n" .. _PresentationCopyCatalogLogic:Text("ui.manual.event.check.unavailable")
+		end
+		if activity.triggerActivated == true then
+			story = story .. "\n\n" .. _PresentationCopyCatalogLogic:Text("ui.manual.147")
+		end
 
 		return {
 			title = title,
 			body = body,
+			story = story,
+			checkTag = self:JoinEventCheckTags(self:BuildEventCheckTag(checks.choice1), self:BuildEventCheckTag(choice2Check)),
+			choice1ChanceBp = self:GetEventChanceBp(checks.choice1),
+			choice2ChanceBp = self:GetEventChanceBp(choice2Check),
 			isBinaryPrompt = isBinaryPrompt,
 			hasMultipleChoices = hasMultipleChoices,
 			promptText = promptText,
@@ -572,7 +612,8 @@ script ManualExplorationActivityPresenterLogic extends Logic
 		elseif eventResult ~= nil and eventResult.displayName ~= nil and eventResult.displayName ~= "" then
 			title = tostring(eventResult.displayName)
 		end
-		local body = self:GetEventResultStory(eventResult)
+		local story = self:GetEventResultStory(eventResult)
+		local body = story
 		local resolution = eventResult ~= nil and eventResult.resolution or nil
 		local statHint = self:BuildEventStatHint(resolution ~= nil and resolution.statCheck or nil,
 			_PresentationCopyCatalogLogic:Text("ui.manual.event.check.result"))
@@ -584,6 +625,10 @@ script ManualExplorationActivityPresenterLogic extends Logic
 		return {
 			title = title,
 			body = body,
+			story = story,
+			checkTag = self:BuildEventCheckTag(resolution ~= nil and resolution.statCheck or nil),
+			choice1ChanceBp = -1,
+			choice2ChanceBp = -1,
 			isResultView = true,
 			choiceLabel = confirmLabel,
 			hasMultipleChoices = false }

@@ -11,7 +11,7 @@ from mlua_test_harness import create_harness
 h = create_harness()
 h.load_class('ManualExplorationEventPresentationSupportLogic', {
     'ApplyIllustration', 'GetContext', 'SupportStartEventPresentation',
-    'SupportShowEventResultPresentation'})
+    'SupportShowEventResultPresentation', 'ApplyEventLayout', 'ApplyEventCopy', 'ApplyChanceChip'})
 art = json.loads((ROOT / 'GameCatalog/assets/events/prompts.json').read_text(encoding='utf-8'))
 with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/PresentationAssetData.csv').open(encoding='utf-8-sig', newline='') as f:
     catalog = {r['assetKey']: r for r in csv.DictReader(f)}
@@ -26,6 +26,7 @@ h.lua.execute('''
 function isvalid(value) return value ~= nil end
 function DataRef(value) return {DataId=value} end
 function Vector2(x,y) return {x=x,y=y} end
+function Color(r,g,b,a) return {r=r,g=g,b=b,a=a} end
 local function noop() end
 local function button() return {Entity={Enable=true,UITransformComponent={},TextGUIRendererComponent={}}} end
 _PresentationAssetCatalogLogic={Get=function(_,key) return entries[key] end}
@@ -33,13 +34,16 @@ _PresentationCopyCatalogLogic={Text=function(_,key) return key end}
 _PresentationEffectPlayerLogic={RestartStaticEffect=noop}
 _HiddenBossAltarPresenterLogic={Hide=noop,Show=noop}
 _ManualExplorationActivityPresenterLogic={
- BuildEventView=function() return {hasMultipleChoices=true} end,
- BuildEventResultView=function() return {} end, ApplyEventView=noop}
+ BuildEventView=function() return {hasMultipleChoices=true,story='S',checkTag='T',choice1ChanceBp=6500,choice2ChanceBp=-1} end,
+ BuildEventResultView=function() return {story='R',checkTag='',choice1ChanceBp=-1,choice2ChanceBp=-1} end, ApplyEventView=noop}
 local p=_ManualExplorationEventPresentationSupportLogic
 p.EventIllustration={Entity={Enable=false}}
+p.EventStageBackplate={} p.EventStageFrame={} p.EventInfoHeader={} p.EventKicker={}
+p.EventCheckTag={} p.EventCheckTagText={} p.EventChance1={} p.EventChance1Text={}
+p.EventChance2={} p.EventChance2Text={}
 local c={ClearPresentationTimers=noop,SetIsShowingEventResult=noop,
  SetPendingEventRewardSummary=noop,SetActiveActivity=noop,GetMapWindow=function() return {} end,
- ActivityRoot={},EventRoot={},EventEffectEntity={},EventLog={Entity={}},EventTitle={},
+ ActivityRoot={},EventRoot={},EventEffectEntity={},EventLog={Entity={UITransformComponent={}}},EventTitle={},
  EventContinueButton=button(),EventPassButton=button()}
 p.InstalledContexts={default=c}
 for _,id in ipairs(eventIds) do
@@ -47,13 +51,24 @@ for _,id in ipairs(eventIds) do
  local expected=entries['EVENT.'..id..'.ILLUSTRATION'].ruid
  assert(p.EventIllustration.Entity.Enable and p.EventIllustration.ImageRUID.DataId==expected)
  assert(c.EventEffectEntity.Enable==false and c.EventPassButton.Entity.Enable)
+ -- Two stacked choices; the odds sit in a chip beside choice 1 and the stat in the corner tag.
+ assert(p.EventCheckTag.Enable and p.EventCheckTagText.Text=='T' and c.EventLog.Text=='S')
+ assert(p.EventChance1.Enable and p.EventChance1Text.Text=='65%' and not p.EventChance2.Enable)
+ assert(c.EventContinueButton.Entity.UITransformComponent.anchoredPosition.y==158)
+ assert(c.EventContinueButton.Entity.UITransformComponent.RectSize.x==376)
+ assert(p.EventStageFrame.Enable and p.EventKicker.Text=='ui.manual.event.kicker')
  p:SupportShowEventResultPresentation('default',{eventId=id},nil)
  assert(p.EventIllustration.Entity.Enable and p.EventIllustration.ImageRUID.DataId==expected)
  assert(c.EventEffectEntity.Enable==false and not c.EventPassButton.Entity.Enable)
+ assert(not p.EventCheckTag.Enable and not p.EventChance1.Enable and c.EventLog.Text=='R')
+ assert(c.EventContinueButton.Entity.UITransformComponent.anchoredPosition.y==58)
+ assert(c.EventContinueButton.Entity.UITransformComponent.RectSize.x==508)
+ assert(p.EventKicker.Text=='ui.manual.event.kicker.result')
 end
 p:SupportStartEventPresentation('default',{eventId='evt_altar',isAltar=true})
 assert(not p.EventIllustration.Entity.Enable)
+assert(not p.EventStageFrame.Enable and not p.EventCheckTag.Enable and not p.EventChance1.Enable and not p.EventInfoHeader.Enable)
 p:SupportStartEventPresentation('default',{eventId='missing'})
 assert(not p.EventIllustration.Entity.Enable and c.EventEffectEntity.Enable)
 ''')
-print('PASS: 25 event choice/result illustrations, catalog parity, altar/missing reset')
+print('PASS: 25 event choice/result illustrations, catalog parity, altar/missing reset, dungeon window layout')

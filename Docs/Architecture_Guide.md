@@ -107,7 +107,7 @@ MSW의 `extends Logic`/`extends Component`는 엔진 생명주기 계약입니�
 
 자동 탐험의 `AutoExplorationSimulationLogic.ResolveAutoStop`은 현재 run의 파티를 다시 조회한다. 노드가 `USER_CHOICE`를 반환한 직후 탈진/환경 처리로 파티가 종료되었다면 추가 탈출 명령을 보내지 않으며, 해당 단계의 기존 cargo 반영은 유지한다. `SETTLEMENT`, 전투 리플레이와 실제 실패 코드의 의미는 변경하지 않는다.
 
-가방의 8개 자원 어휘와 기본 순서는 `ManualProgressionCargoSupportLogic.GetOrderedResourceIds`가 소유한다. `ManualRewardSummaryDomainLogic`의 같은 이름 공개 getter는 이 목록을 위임받으며 호출자마다 새 테이블을 반환한다. 가방 정렬·비상 탈출 필터가 상위 보상 요약 로직을 역참조하지 않는다. 기존 자원 ID·순서·사용자 cargoOrder·수량 및 정산 계약은 유지한다.
+가방의 8개 자원 어휘와 기본 순서는 `ManualProgressionCargoSupportLogic.GetOrderedResourceIds`가 소유한다. 이 읽기 전용 getter는 서버 cargo 처리와 클라이언트 결산 검증 양쪽에서 로컬 실행되므로 `ServerOnly`로 제한하지 않는다. `ManualRewardSummaryDomainLogic`의 같은 이름 공개 getter는 이 목록을 위임받으며 호출자마다 새 테이블을 반환한다. 가방 정렬·비상 탈출 필터가 상위 보상 요약 로직을 역참조하지 않는다. 기존 자원 ID·순서·사용자 cargoOrder·수량 및 정산 계약은 유지한다.
 
 공용 위젯의 셀 갱신은 실제 생성한 `ScrollItem`을 `RecycleScrollView.UpdateCell`에 전달하고, 페이지 클릭은 `UICenteredPagination`이 각 `UIPaginationItem`에 `SetClickHandler(index, 콜백)`으로 꽂은 콜백이 페이지 번호를 `UIPagination.OnPaginationItemClick(pageNumber)`에 전달한다. 항목은 부모 타입을 모른다(2026-09-27 순환 해소). 중첩 대화상자도 같은 방식이다. 각인 계승 창(`EngravingInheritanceUILogic`)은 소유 화면 `MagicEngravingUILogic`이 `Install(itemsProvider, openHandler, submitHandler)`로 꽂은 콜백으로만 인벤토리를 읽고 요청을 맡기며, 소유 화면의 이름·속성을 참조하지 않는다. 드롭다운 기본 텍스트 갱신은 레거시/현행 텍스트 렌더러를 모두 받으므로 두 네이티브 타입의 공통 기반 `Component`를 사용한다. 기존 콜백과 페이지/셀 인덱스 의미는 유지한다.
 
@@ -1144,13 +1144,17 @@ WarehousePresentationLogic.EquipmentStatLines는 0 수치를 제외하고 공격
 
 ### 조우 전리품 및 HUD 복구 (2026-09-15)
 
+`PlayerRunStateSupportLogic`의 최초 탐험 로그는 `DUNGEON_ENTRY`로 기록하고 `ui.manual.journal.action.dungeon_entry`의 “던전에 진입했습니다.”를 표시한다. 이후 노드 이동의 `ARRIVAL` 문구와 구분한다.
+
+`ManualExplorationRequestViewPolicyLogic.PlanCommandMarkerAnimation`은 `ENCOUNTER_CHOICE` 응답에 전투 replay 또는 전투 준비가 있으면 선행 퇴각 마커 이동을 생략한다. 패배로 확정된 위치는 전투 연출 후 지도 복귀 시 반영하며, 전투 없는 도주 선택의 이동 연출은 유지한다.
+
 `ManualRewardSummaryDomainLogic.CreateRecoveredResources`는 `GetOrderedResourceIds`의 8종 자원을 모두 0으로 초기화한다. 차원 파편·결정이 빠진 전리품 표 때문에 정상 조우 전투가 `RIVAL_PLUNDER_RESOURCE_INVALID`로 거절되던 불일치를 제거한다. 전리품 수량 검증은 그대로 유지한다. `ManualExplorationMapGraphPresenterLogic.SupportRender`는 상세 signature가 같아도 조우 선택창을 서버 snapshot과 다시 맞추며, 남은 조우는 지도 명령을 잠근다. `RuleCodexUILogic.PositionHelpButton`은 탐험 포기 버튼 오른쪽에 도움말을 배치한다.
 
 ### 즉시 보상 복귀 표시 복원 (2026-09-15)
 
 `UITransitionLogic.Request`의 즉시 전환도 `RestingFadeAlphas`에 보관한 대상 루트 알파를 복원하고 캔버스 입력을 활성화한다. 교차 페이드 종료 시 숨긴 탐험 루트가 알파 0으로 재사용되던 문제를 방지하며, 복원한 캐시 항목은 소비한다. `RewardSummaryUILogic.OpenPrepared`는 authored 760×840 세로 창 크기를 유지한다. `BGMStateLogic`은 SHOW_EXPEDITION_LEVEL_UP·OPEN_LEVEL_UP_SUMMARY 및 REWARD_SUMMARY를 RESULT 음악 상태로 해석한다.
 
-탐험 중 `OPEN_RULE_CODEX`와 도움말의 `RESUME_MANUAL`은 `UITransitionLogic.Request`의 즉시 전환 경로를 사용한다. `UIScreenStateLogic.ManualRewardUnderlay`는 즉시 보상뿐 아니라 탐험 도움말의 배경 보존도 담당하며, 도움말 동안 탐험 입력을 잠그고 복귀 시 원래 입력 상태를 복원한다. 팝업 UI 그룹은 지도와 파티 HUD보다 위에 배치한다. 탐험 가방은 `ManualExplorationProjectionPolicyLogic.SupportApplyInventoryCell`에서 전용 `ExplorationGradeStrip`을 갱신하며 다른 화면의 공용 등급띠 렌더러는 변경하지 않는다.
+탐험 중 `OPEN_RULE_CODEX`와 도움말의 `RESUME_MANUAL`은 `UITransitionLogic.Request`의 즉시 전환 경로를 사용한다. `UIScreenStateLogic.ManualRewardUnderlay`는 즉시 보상뿐 아니라 탐험 도움말의 배경 보존도 담당하며, 도움말 동안 탐험 입력을 잠그고 복귀 시 원래 입력 상태를 복원한다. 팝업 UI 그룹은 지도와 파티 HUD보다 위에 배치한다. 탐험 가방은 `ManualExplorationInventoryPresentationLogic.ApplyInventoryCell`에서 전용 `ExplorationGradeStrip`을 갱신하며 다른 화면의 공용 등급띠 렌더러는 변경하지 않는다.
 
 가방 셀은 아이콘 RUID·수량 지정과 별도로 `Inset → Icon → ExplorationGradeStrip → Quantity`의 뒤→앞 순서를 보장한다. `SupportApplyInventoryCell`은 네이티브 `UILogic.SetSiblingIndex`로 재사용된 실제 셀의 순서를 복원하여 불투명 Inset이 아이콘·수량을 덮지 않게 한다. 신규 탐험·이어하기·자동탐험의 공통 표시 경계에 적용하며 `.ui` 전체 재저장이나 보상 데이터 변경은 하지 않는다. 가방 회귀는 UIBuilder로 읽은 실제 템플릿 순서와 불투명 배경을 포함하고, 재사용·빈 칸 해제 후 다시 채우기에서도 아이콘·등급띠·수량의 순서를 검증한다. 호스트의 순서 검증은 Maker의 실제 리소스 로딩·렌더링과 구분한다.
 

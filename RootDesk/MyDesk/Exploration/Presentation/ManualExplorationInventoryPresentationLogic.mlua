@@ -30,6 +30,10 @@ script ManualExplorationInventoryPresentationLogic extends Logic
 			if row ~= nil then
 				local grade = _ItemGradePresentationLogic:ResolveGrade(row.resourceId or row.templateId or "", row.kind or "", 0)
 				stripe.SpriteGUIRendererComponent.Color = Color.FromHexCode(_ItemGradePresentationLogic:FrameColorHex(grade))
+				for _, edgeName in ipairs({ "Top", "Bottom", "Left", "Right" }) do
+					local edge = stripe:GetChildByName(edgeName, false)
+					if isvalid(edge) then edge.SpriteGUIRendererComponent.Color = stripe.SpriteGUIRendererComponent.Color end
+				end
 			end
 		end
 		local label = entity:GetChildByName("Label", false)
@@ -41,16 +45,8 @@ script ManualExplorationInventoryPresentationLogic extends Logic
 		local quantity = entity:GetChildByName("Quantity", false)
 		local rank = entity:GetChildByName("EscapeRank", false)
 		if isvalid(rank) then
-			rank.Enable = row ~= nil
-			if row ~= nil then
-				rank.TextGUIRendererComponent.Text = row.runScoped == true
-					and _PresentationCopyCatalogLogic:Text("ui.manual.projection.run_scoped")
-					or (_PresentationCopyCatalogLogic:Text(row.emergencyRetained == true
-						and "ui.manual.projection.retained_prefix" or "ui.manual.projection.excluded_prefix")
-						.. tostring(row.escapeRank or ""))
-				rank.TextGUIRendererComponent.FontColor = row.emergencyRetained == true
-					and Color.FromHexCode("#285D40") or Color.FromHexCode("#AB382E")
-			end
+			rank.Enable = false
+			rank.TextGUIRendererComponent.Text = ""
 		end
 		if row == nil then
 			entity.Enable = true

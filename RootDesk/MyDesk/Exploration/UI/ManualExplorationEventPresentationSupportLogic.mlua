@@ -2,6 +2,76 @@
 script ManualExplorationEventPresentationSupportLogic extends Logic
 	property table InstalledContexts = nil
 	property SpriteGUIRendererComponent EventIllustration = "df32057c-39a6-4369-bcba-f7767afc0dbd"
+	property Entity EventStageBackplate = "89a56e92-0da0-423e-bb65-56a0732a61b4"
+	property Entity EventStageFrame = "8d7f67f6-e1cb-46f7-b41b-95e889aff12b"
+	property Entity EventInfoHeader = "e063e252-6aa4-4577-be7d-7d149e41b131"
+	property TextGUIRendererComponent EventKicker = "7f0dd767-67a0-4bd1-9954-c126206e4c19"
+	property Entity EventCheckTag = "f5993f2a-3b62-485d-8ebb-a852547e509e"
+	property TextGUIRendererComponent EventCheckTagText = "3f298abb-7e1e-44ef-81a7-0eaf376073fe"
+	property Entity EventChance1 = "ea55c3c8-5fd4-4137-9966-f871b0370027"
+	property TextGUIRendererComponent EventChance1Text = "8600f656-045b-4483-ab4e-f8b12220bed6"
+	property Entity EventChance2 = "f9c16f64-78c3-4348-9168-78d1b6a40ea0"
+	property TextGUIRendererComponent EventChance2Text = "952897b4-a996-4fbf-b121-ff7556f9c12f"
+
+	@ExecSpace("ClientOnly")
+	method boolean ApplyChanceChip(Entity chip, TextGUIRendererComponent chipText, integer chanceBp)
+		-- Shows one server-projected success chance beside its choice, tinted by how likely it is.
+		local visible = chanceBp >= 0 and isvalid(chip)
+		if isvalid(chip) then chip.Enable = visible end
+		if not visible or not isvalid(chipText) then return visible end
+		chipText.Text = tostring(math.floor((chanceBp + 50) / 100)) .. "%"
+		if chanceBp >= 7000 then
+			chipText.FontColor = Color(0.56, 0.82, 0.55, 1)
+		elseif chanceBp >= 4000 then
+			chipText.FontColor = Color(0.91, 0.77, 0.42, 1)
+		else
+			chipText.FontColor = Color(0.88, 0.48, 0.37, 1)
+		end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyEventLayout(table c, boolean isAltar, boolean hasTwoChoices, table dto)
+		-- Lays out the dungeon event window: framed art on the left, story and choices (with odds chips) on the right.
+		local stageVisible = not isAltar
+		if isvalid(self.EventStageBackplate) then self.EventStageBackplate.Enable = stageVisible end
+		if isvalid(self.EventStageFrame) then self.EventStageFrame.Enable = stageVisible end
+		if isvalid(self.EventInfoHeader) then self.EventInfoHeader.Enable = stageVisible end
+		local checkTag = (not isAltar and dto ~= nil) and (dto.checkTag or "") or ""
+		if isvalid(self.EventCheckTag) then self.EventCheckTag.Enable = checkTag ~= "" end
+		if checkTag ~= "" and isvalid(self.EventCheckTagText) then self.EventCheckTagText.Text = checkTag end
+		local chance1 = (not isAltar and dto ~= nil) and (dto.choice1ChanceBp or -1) or -1
+		local chance2 = (not isAltar and dto ~= nil and hasTwoChoices) and (dto.choice2ChanceBp or -1) or -1
+		local hasChance1 = self:ApplyChanceChip(self.EventChance1, self.EventChance1Text, chance1)
+		local hasChance2 = self:ApplyChanceChip(self.EventChance2, self.EventChance2Text, chance2)
+		if isAltar then return end
+		-- Right column of the 1460x800 window (x 178..686, window-centered y 192..-342), matching the art frame.
+		-- Buttons keep one width per view; with any odds chip they shrink to leave a 120px chip lane on the right.
+		local withChips = hasChance1 or hasChance2
+		local buttonW = withChips and 376 or 508
+		local buttonX = withChips and 366 or 432
+		local continueTransform = c.EventContinueButton.Entity.UITransformComponent
+		continueTransform.RectSize = Vector2(buttonW, 88)
+		continueTransform.anchoredPosition = Vector2(buttonX, hasTwoChoices and 158 or 58)
+		if isvalid(c.EventPassButton) and isvalid(c.EventPassButton.Entity) then
+			c.EventPassButton.Entity.UITransformComponent.RectSize = Vector2(buttonW, 88)
+			c.EventPassButton.Entity.UITransformComponent.anchoredPosition = Vector2(buttonX, 58)
+		end
+		local storyTop = 192
+		local storyBottom = (hasTwoChoices and -154 or -254) + 24
+		local storyTransform = c.EventLog.Entity.UITransformComponent
+		storyTransform.RectSize = Vector2(508, storyTop - storyBottom)
+		storyTransform.anchoredPosition = Vector2(432, (storyTop + storyBottom) / 2)
+		log("DE-EVENT LAYOUT twoChoices=" .. tostring(hasTwoChoices) .. " chance1=" .. tostring(chance1)
+			.. " chance2=" .. tostring(chance2) .. " tag=" .. checkTag)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyEventCopy(table c, table dto, string kickerKey)
+		-- Shows the story without the odds (those sit beside the choices); the kicker names the view (event vs. outcome).
+		if dto.story ~= nil then c.EventLog.Text = dto.story end
+		if isvalid(self.EventKicker) then self.EventKicker.Text = _PresentationCopyCatalogLogic:Text(kickerKey) end
+	end
 
 	@ExecSpace("ClientOnly")
 	method boolean ApplyIllustration(string eventId, boolean isAltar)
@@ -63,6 +133,7 @@ script ManualExplorationEventPresentationSupportLogic extends Logic
 		local hasIllustration = self:ApplyIllustration(activity.eventId or "", activity.isAltar == true)
 		c.EventEffectEntity.Enable = activity.isAltar ~= true and not hasIllustration
 		if activity.isAltar == true then
+			self:ApplyEventLayout(c, true, false, nil)
 			c.EventTitle.Text = _PresentationCopyCatalogLogic:Text("event.altar.title")
 			c.EventContinueButton.Entity.Enable = false
 			c.EventPassButton.Entity.Enable = false
@@ -71,24 +142,20 @@ script ManualExplorationEventPresentationSupportLogic extends Logic
 		end
 		local dto = _ManualExplorationActivityPresenterLogic:BuildEventView(activity)
 		_ManualExplorationActivityPresenterLogic:ApplyEventView(dto, c.EventTitle, c.EventLog)
+		self:ApplyEventCopy(c, dto, "ui.manual.event.kicker")
+		self:ApplyEventLayout(c, false, dto.hasMultipleChoices == true, dto)
 		if dto.hasMultipleChoices == true then
 			c.EventContinueButton.Entity.Enable = true
 			c.EventContinueButton.Enable = true
-			c.EventContinueButton.Entity.UITransformComponent.anchoredPosition = Vector2(-140, 62)
-			c.EventContinueButton.Entity.UITransformComponent.RectSize = Vector2(240, 94)
 			c.EventContinueButton.Entity.TextGUIRendererComponent.Text = dto.choiceLabel or _PresentationCopyCatalogLogic:Text("ui.manual.event.yes")
 			if isvalid(c.EventPassButton) and isvalid(c.EventPassButton.Entity) then
 				c.EventPassButton.Entity.Enable = true
 				c.EventPassButton.Enable = true
-				c.EventPassButton.Entity.UITransformComponent.anchoredPosition = Vector2(140, 62)
-				c.EventPassButton.Entity.UITransformComponent.RectSize = Vector2(240, 94)
 				c.EventPassButton.Entity.TextGUIRendererComponent.Text = dto.choice2Label or _PresentationCopyCatalogLogic:Text("ui.manual.event.no")
 			end
 		else
 			c.EventContinueButton.Entity.Enable = true
 			c.EventContinueButton.Enable = true
-			c.EventContinueButton.Entity.UITransformComponent.anchoredPosition = Vector2(0, 62)
-			c.EventContinueButton.Entity.UITransformComponent.RectSize = Vector2(380, 96)
 			c.EventContinueButton.Entity.TextGUIRendererComponent.Text = dto.choiceLabel or _PresentationCopyCatalogLogic:Text("ui.manual.143")
 			if isvalid(c.EventPassButton) and isvalid(c.EventPassButton.Entity) then
 				c.EventPassButton.Entity.Enable = false
@@ -117,10 +184,10 @@ script ManualExplorationEventPresentationSupportLogic extends Logic
 		c.EventRoot.Enable = true
 		local dto = _ManualExplorationActivityPresenterLogic:BuildEventResultView(eventResult)
 		_ManualExplorationActivityPresenterLogic:ApplyEventView(dto, c.EventTitle, c.EventLog)
+		self:ApplyEventCopy(c, dto, "ui.manual.event.kicker.result")
+		self:ApplyEventLayout(c, false, false, dto)
 		c.EventContinueButton.Entity.Enable = true
 		c.EventContinueButton.Enable = true
-		c.EventContinueButton.Entity.UITransformComponent.anchoredPosition = Vector2(0, 62)
-		c.EventContinueButton.Entity.UITransformComponent.RectSize = Vector2(380, 96)
 		c.EventContinueButton.Entity.TextGUIRendererComponent.Text = dto.choiceLabel or _PresentationCopyCatalogLogic:Text("ui.manual.event.confirm")
 		if isvalid(c.EventPassButton) and isvalid(c.EventPassButton.Entity) then
 			c.EventPassButton.Entity.Enable = false

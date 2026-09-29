@@ -352,6 +352,13 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 		if pendingCommand ~= "ENCOUNTER_CHOICE" then
 			return false
 		end
+		-- A duel's committed relocation is an outcome, not a retreat choice.
+		-- Present its battle first; the resumed map reads the committed positions afterwards.
+		if result.replay ~= nil or (result.run ~= nil
+			and (result.run.pendingBattleReplay ~= nil or result.run.combatPreparation ~= nil)) then
+			log("DE-MANUAL ENCOUNTER_RELOCATION_DEFERRED reason=BATTLE_PRESENTATION")
+			return false
+		end
 		local previousParty = _ManualExplorationMapViewPolicyLogic:GetPlayerParty(previousManual)
 		local fromNodeId = previousParty ~= nil and (previousParty.nodeId or "") or ""
 		local toNodeId = playerParty ~= nil and (playerParty.nodeId or "") or ""
