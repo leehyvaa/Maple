@@ -53,12 +53,12 @@ class GimmickExtension(unittest.TestCase):
             end
             rollMode="success"
             local choice={choiceId="take",difficulty="EASY",stat="VIT",cost={},
-                success={{op="RESOURCE_FLAT",value=4,resource_id="expedition_token"}},
+                success={{op="RESOURCE_FLAT",value=4,resource_id="low_ore"}},
                 failure={},majorFailure={},majorFailEnabled=false}
             local run={seed=1,turn=1,nodeStates={},environment={},
                 eventHistory={schemaVersion=2,consumed={schemaVersion=1},rows={}}}
             local party={supply=3,maxSupply=10,trace=1,hp=100,resourceScore=0,
-                recoveredResources={},eventGrowthCurrency=5,
+                recoveredResources={low_ore=5},
                 pendingActivity={kind="EVENT",eventId="evt_fixture_combo",nodeId="N",choices={choice}}}
             local first=_ManualExplorationActivityDomainLogic:ResolveEventActivity(run,party,"CHOICE_1")
             local frozen=_HttpService:JSONEncode({run=run,party=party})
@@ -66,9 +66,9 @@ class GimmickExtension(unittest.TestCase):
             local before=_HttpService:JSONEncode(restored)
             local retry=_ManualExplorationActivityDomainLogic:ResolveEventActivity(
                 restored.run,restored.party,"CHOICE_1")
-            return {first.ok,party.eventGrowthCurrency,run.nodeStates.N.uses,
+            return {first.ok,party.recoveredResources.low_ore,run.nodeStates.N.uses,
                 retry.code,before==_HttpService:JSONEncode(restored),
-                restored.party.eventGrowthCurrency,restored.run.nodeStates.N.uses}
+                restored.party.recoveredResources.low_ore,restored.run.nodeStates.N.uses}
         end""")()
         self.assertEqual(list(result.values()), [True, 9, 1, "EVENT_NOT_PENDING", True, 9, 1])
 
@@ -77,15 +77,15 @@ class GimmickExtension(unittest.TestCase):
         bind_event_ports(h)
         result = h.lua.eval("""function()
             local function party()
-                return {supply=3, maxSupply=10, trace=1, hp=100, recoveredResources={}, eventGrowthCurrency=5,
+                return {supply=3, maxSupply=10, trace=1, hp=100, recoveredResources={low_ore=5},
                     pendingActivity={kind="EVENT", eventId="evt_fixture_combo", nodeId="N", choices={}}}
             end
             local function choice(kind)
                 return {choiceId="take", difficulty="EASY", stat="VIT",
                     cost={{op="SUPPLY_FLAT", value=-1}},
-                    success={{op="RESOURCE_FLAT", value=4, resource_id="expedition_token"}},
+                    success={{op="RESOURCE_FLAT", value=4, resource_id="low_ore"}},
                     failure={{op="SUPPLY_FLAT", value=-2}},
-                    majorFailure={{op="RESOURCE_FLAT", value=-3, resource_id="expedition_token"}},
+                    majorFailure={{op="RESOURCE_FLAT", value=-3, resource_id="low_ore"}},
                     majorFailEnabled=true}
             end
             local function resolve(mode)
@@ -103,8 +103,8 @@ class GimmickExtension(unittest.TestCase):
             local won, wonParty = resolve("success")
             local lost, lostParty = resolve("failure")
             local major, majorParty = resolve("major")
-            return {won.summaryCode, wonParty.supply, wonParty.eventGrowthCurrency,
-                lost.summaryCode, lostParty.supply, major.summaryCode, majorParty.eventGrowthCurrency}
+            return {won.summaryCode, wonParty.supply, wonParty.recoveredResources.low_ore,
+                lost.summaryCode, lostParty.supply, major.summaryCode, majorParty.recoveredResources.low_ore}
         end""")()
         self.assertEqual(list(result.values()), ["EVENT_SUCCESS", 2, 9, "EVENT_FAILURE", 0, "EVENT_FAILURE", 2])
 

@@ -224,7 +224,7 @@ class MonsterSkills(unittest.TestCase):
                           only={'ResolveMonsterBookLoadout', 'AppendMonsterUnits'})
         self.h.load_class('DungeonCombatCatalogLogic', only={'BuildDungeonMonsterFromDefinition'})
         self.runlua('''
-            _CombatSpatialCatalogLogic={GetInteger=function() return 1 end}
+            _CombatSpatialCatalogLogic={ GetDeploymentRules=function() return authoredCombatDeployment end,GetInteger=function() return 1 end}
             _DimensionalInvasionDomainLogic={IsInvadingMonster=function() return false end}
             _HeadlessCombatLoadoutCatalogLogic={BuildMonsterBasicSkill=function()
                 return {id='BASIC',targetRule='NEAREST'} end}

@@ -1,24 +1,6 @@
 @Logic
 script MutationSchedulePolicyLogic extends Logic
 
-	-- Day-of-week rotation:
-	-- Monday (1): FOREST, LAVA
-	-- Tuesday (2): SNOW, RUINS
-	-- Wednesday (3): CANYON, FOREST
-	-- Thursday (4): LAVA, SNOW
-	-- Friday (5): RUINS, CANYON
-	-- Saturday (6) & Sunday (7): All 5 open
-
-	property table RotationByDay = {
-		[1] = { "DUN_MUT_FOREST", "DUN_MUT_LAVA" },
-		[2] = { "DUN_MUT_SNOW", "DUN_MUT_RUINS" },
-		[3] = { "DUN_MUT_UNDERWATER", "DUN_MUT_FOREST" },
-		[4] = { "DUN_MUT_LAVA", "DUN_MUT_SNOW" },
-		[5] = { "DUN_MUT_RUINS", "DUN_MUT_UNDERWATER" },
-		[6] = { "DUN_MUT_FOREST", "DUN_MUT_LAVA", "DUN_MUT_SNOW", "DUN_MUT_RUINS", "DUN_MUT_UNDERWATER" },
-		[7] = { "DUN_MUT_FOREST", "DUN_MUT_LAVA", "DUN_MUT_SNOW", "DUN_MUT_RUINS", "DUN_MUT_UNDERWATER" }
-	}
-
 	method integer GetDayOfWeek(integer nowUtcMs)
 		-- Returns day of week (1=Mon, 2=Tue, 3=Wed, 4=Thu, 5=Fri, 6=Sat, 7=Sun) based on KST 04:00 reset.
 		local normalized = _UtcSchedulePolicyLogic:NormalizePersistedUtcMs(nowUtcMs)
@@ -32,20 +14,9 @@ script MutationSchedulePolicyLogic extends Logic
 			return true
 		end
 		local day = self:GetDayOfWeek(nowUtcMs)
-		if _MutationCatalogLogic ~= nil then
-			local openIds = _MutationCatalogLogic:GetOpenDungeonIdsForDay(day)
-			if openIds ~= nil and #openIds > 0 then
-				for _, id in ipairs(openIds) do
-					if id == dungeonId then return true end
-				end
-				return false
-			end
-		end
-		local allowed = self.RotationByDay[day] or {}
-		for _, id in ipairs(allowed) do
-			if id == dungeonId then
-				return true
-			end
+		local openIds = _MutationCatalogLogic:GetOpenDungeonIdsForDay(day)
+		for _, id in ipairs(openIds) do
+			if id == dungeonId then return true end
 		end
 		return false
 	end
@@ -54,17 +25,7 @@ script MutationSchedulePolicyLogic extends Logic
 		-- Returns a map of open dungeon IDs for today's rotation.
 		local day = self:GetDayOfWeek(nowUtcMs)
 		local map = {}
-		if _MutationCatalogLogic ~= nil then
-			local openIds = _MutationCatalogLogic:GetOpenDungeonIdsForDay(day)
-			if openIds ~= nil and #openIds > 0 then
-				for _, id in ipairs(openIds) do
-					map[id] = true
-				end
-				return map
-			end
-		end
-		local allowed = self.RotationByDay[day] or {}
-		for _, id in ipairs(allowed) do
+		for _, id in ipairs(_MutationCatalogLogic:GetOpenDungeonIdsForDay(day)) do
 			map[id] = true
 		end
 		return map
@@ -83,47 +44,16 @@ script MutationSchedulePolicyLogic extends Logic
 		return names[day] or ""
 	end
 
+	@ExecSpace("ServerOnly")
 	method table GetMutationDungeons()
-		if _MutationCatalogLogic ~= nil then
-			local list = _MutationCatalogLogic:GetMutationDungeons()
-			if list ~= nil and #list > 0 then return list end
-		end
-		return {
-			{ dungeonId = "DUN_MUT_FOREST", grade = "MUTATION", gradeOrder = 5, themeId = "FOREST",
-				displayName = _PresentationCopyCatalogLogic:Text("ui.manual.mutation.dungeon.forest_name"), recommendedPower = 12000, nodeMapId = "GRAPH_59_UPPER",
-				nodeCount = 59, durationMs = 43200000, lifetimeTicks = 72, rivalCount = 1,
-				environmentSummary = _PresentationCopyCatalogLogic:Text("ui.manual.mutation.dungeon.forest_summary"), enabled = true },
-			{ dungeonId = "DUN_MUT_LAVA", grade = "MUTATION", gradeOrder = 5, themeId = "LAVA",
-				displayName = _PresentationCopyCatalogLogic:Text("ui.manual.mutation.dungeon.lava_name"), recommendedPower = 12000, nodeMapId = "GRAPH_59_UPPER",
-				nodeCount = 59, durationMs = 43200000, lifetimeTicks = 72, rivalCount = 1,
-				environmentSummary = _PresentationCopyCatalogLogic:Text("ui.manual.mutation.dungeon.lava_summary"), enabled = true },
-			{ dungeonId = "DUN_MUT_SNOW", grade = "MUTATION", gradeOrder = 5, themeId = "SNOW",
-				displayName = _PresentationCopyCatalogLogic:Text("ui.manual.mutation.dungeon.snow_name"), recommendedPower = 12000, nodeMapId = "GRAPH_59_UPPER",
-				nodeCount = 59, durationMs = 43200000, lifetimeTicks = 72, rivalCount = 1,
-				environmentSummary = _PresentationCopyCatalogLogic:Text("ui.manual.mutation.dungeon.snow_summary"), enabled = true },
-			{ dungeonId = "DUN_MUT_RUINS", grade = "MUTATION", gradeOrder = 5, themeId = "RUINS",
-				displayName = _PresentationCopyCatalogLogic:Text("ui.manual.mutation.dungeon.ruins_name"), recommendedPower = 12000, nodeMapId = "GRAPH_59_UPPER",
-				nodeCount = 59, durationMs = 43200000, lifetimeTicks = 72, rivalCount = 1,
-				environmentSummary = _PresentationCopyCatalogLogic:Text("ui.manual.mutation.dungeon.ruins_summary"), enabled = true },
-			{ dungeonId = "DUN_MUT_UNDERWATER", grade = "MUTATION", gradeOrder = 5, themeId = "CANYON",
-				displayName = _PresentationCopyCatalogLogic:Text("ui.manual.mutation.dungeon.canyon_name"), recommendedPower = 12000, nodeMapId = "GRAPH_59_UPPER",
-				nodeCount = 59, durationMs = 43200000, lifetimeTicks = 72, rivalCount = 1,
-				environmentSummary = _PresentationCopyCatalogLogic:Text("ui.manual.mutation.dungeon.canyon_summary"), enabled = true }
-		}
+		-- Private dungeon definitions are authored once in the server catalog.
+		return _MutationCatalogLogic:GetMutationDungeons()
 	end
 
+	@ExecSpace("ServerOnly")
 	method table GetMutationDungeon(string dungeonId)
-		if _MutationCatalogLogic ~= nil then
-			local d = _MutationCatalogLogic:GetMutationDungeon(dungeonId)
-			if d ~= nil then return d end
-		end
-		local list = self:GetMutationDungeons()
-		for _, d in ipairs(list) do
-			if d.dungeonId == dungeonId then
-				return d
-			end
-		end
-		return nil
+		-- Missing data never creates a synthetic dungeon.
+		return _MutationCatalogLogic:GetMutationDungeon(dungeonId)
 	end
 
 end

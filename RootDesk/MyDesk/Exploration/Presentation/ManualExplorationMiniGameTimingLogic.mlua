@@ -1,5 +1,22 @@
 @Logic
 script ManualExplorationMiniGameTimingLogic extends Logic
+
+	property table Tuning = nil
+
+	@ExecSpace("ClientOnly")
+	method table GetTuning()
+		-- Cache authored mechanics once; timer and gesture loops reuse the parsed values.
+		if self.Tuning ~= nil then return self.Tuning end
+		self.Tuning = {
+			scoreBase = _ManualExplorationPresentationCatalogLogic:GetNumber("LOCK_NORMAL_SCORE_BASE"),
+			scoreGain = _ManualExplorationPresentationCatalogLogic:GetNumber("LOCK_NORMAL_SCORE_ACCURACY_GAIN"),
+			targetMin = _ManualExplorationPresentationCatalogLogic:GetNumber("LOCK_TARGET_MIN_DEGREES"),
+			targetMax = _ManualExplorationPresentationCatalogLogic:GetNumber("LOCK_TARGET_MAX_DEGREES"),
+			goodRatio = _ManualExplorationPresentationCatalogLogic:GetNumber("TIMING_GOOD_SCORE_RATIO"),
+			perfectRatio = _ManualExplorationPresentationCatalogLogic:GetNumber("TIMING_PERFECT_SCORE_RATIO")
+		}
+		return self.Tuning
+	end
 	property table InstalledContexts = nil
 
 	@ExecSpace("ClientOnly")
@@ -81,7 +98,7 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 		if distance <= perfectWidth then return scoreMax end
 		if distance > normalWidth then return 0 end
 		local accuracy = 1 - (distance - perfectWidth) / math.max(0.01, normalWidth - perfectWidth)
-		return math.floor(scoreMax * (0.72 + 0.20 * accuracy))
+		return math.floor(scoreMax * (self:GetTuning().scoreBase + self:GetTuning().scoreGain * accuracy))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -135,7 +152,7 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 		if ctx == nil then return end
 		round.phase = "READY"
 		round.phaseAt = _UtilLogic.ElapsedSeconds
-		round.target = _UtilLogic:RandomIntegerRange(95, 285)
+		round.target = _UtilLogic:RandomIntegerRange(self:GetTuning().targetMin, self:GetTuning().targetMax)
 		round.normalWidth = _ManualExplorationPresentationCatalogLogic:GetNumber("LOCK_NORMAL_HALF_ANGLE")
 		round.perfectWidth = _ManualExplorationPresentationCatalogLogic:GetNumber("LOCK_PERFECT_HALF_ANGLE")
 		ctx.MiniGameActionButton.Enable = false
@@ -159,7 +176,7 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 			local score = round.scores[index]
 			local tint = Color(0.25, 0.3, 0.36, 1)
 			if score ~= nil then
-				tint = score >= round.scoreMax * 0.7 and Color(1, 0.79, 0.3, 1) or Color(0.75, 0.32, 0.28, 1)
+				tint = score >= round.scoreMax * self:GetTuning().goodRatio and Color(1, 0.79, 0.3, 1) or Color(0.75, 0.32, 0.28, 1)
 			end
 			local part = self:FindPart("Steps/Step" .. tostring(index))
 			if isvalid(part) then
@@ -289,8 +306,8 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 		local ctx = self:GetContext()
 		if ctx == nil then self:Cancel() return end
 		ctx.MiniGameActionButton.Enable = false
-		local good = score >= round.scoreMax * 0.7 and not timeout
-		local key = timeout and "ui.minigame.timeout" or (score >= round.scoreMax * 0.97 and "ui.minigame.perfect"
+		local good = score >= round.scoreMax * self:GetTuning().goodRatio and not timeout
+		local key = timeout and "ui.minigame.timeout" or (score >= round.scoreMax * self:GetTuning().perfectRatio and "ui.minigame.perfect"
 			or (good and "ui.minigame.good" or "ui.minigame.miss"))
 		self:Feedback(_PresentationCopyCatalogLogic:Text(key) .. "  " .. tostring(score), good)
 		ctx.MiniGameScore.Text = _PresentationCopyCatalogLogic:Text("ui.minigame.score")

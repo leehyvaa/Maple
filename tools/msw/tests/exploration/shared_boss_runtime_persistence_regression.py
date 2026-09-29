@@ -71,7 +71,7 @@ def boot():
             _CombatRuntimeCatalogLogic.Strings = {}
             _CombatRuntimeCatalogLogic.EnsureLoaded = function() return true end
         end
-        _CombatSpatialCatalogLogic = {
+        _CombatSpatialCatalogLogic = { GetDeploymentRules=function() return authoredCombatDeployment end,
             GetInteger = function(self, key)
                 local values = {
                     ARENA_MIN_POSITION_MILLI = 0,

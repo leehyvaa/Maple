@@ -26,7 +26,12 @@ def boot():
         "AdvanceBattleTo", "AdvanceBattleToBody", "RunBattleTickLoop",
         "FindNextRelevantBattleTick", "IsBattleActionStepDue", "EmitBattleSpawnCues", "BuildBossSpawnDetail",
     })
+    harness.load_class("HiddenBossAltarDomainLogic", {"AdvanceSummon"})
     harness.lua.execute("""
+        -- This fixture supplies routes explicitly; the separately tested NPC AI has no work by default.
+        _ManualExplorationSimulationDomainLogic = { SupportAdvanceNpcPartyStep = function()
+            return { ok = false, code = 'NO_TEST_ROUTE' }
+        end }
         function party(id, nodeId)
             return { partyId = id, nodeId = nodeId or 'N1', state = 'ACTIVE', bossEngaged = false,
                 supply = 20, actionGauge = 0, mobility = 10, snapshots = {}, commandIndex = 1 }
@@ -53,6 +58,46 @@ class SharedBossJoinAndPolicyRegression(unittest.TestCase):
     def setUp(self):
         self.harness = boot()
         self.lua = self.harness.lua
+
+    def test_authored_tuning_preserves_original_values_and_is_cached(self):
+        self.lua.execute("""
+            local rules = _SharedBossEncounterDomainLogic:GetTuning()
+            assert(rules.maxSlots == 3 and rules.maxTicks == 2400 and rules.maxHp == 100)
+            assert(rules.attack == 30 and rules.magic == 30 and rules.defense == 10 and rules.resist == 10)
+            assert(rules.congestionLoss == 5 and rules.damageWeight == 4000)
+            assert(rules.tankingWeight == 3000 and rules.healingWeight == 3000 and rules.minimumShare == 0.1)
+            local threat = _SharedBossCombatPolicyLogic:GetThreatRules()
+            assert(threat.damage == 2 and threat.heal == 1 and threat.switch == 110 and threat.percent == 100)
+            _ExplorationRuleCatalogLogic.GetInteger = function() error('unexpected repeated catalog lookup') end
+            assert(_SharedBossEncounterDomainLogic:GetTuning() == rules)
+            assert(_SharedBossCombatPolicyLogic:GetThreatRules() == threat)
+        """)
+
+    def test_authored_congestion_rule_changes_charge_without_changing_retry(self):
+        self.lua.execute("""
+            authoredExplorationRules.MANUAL_CONGESTION_SUPPLY_LOSS = 7
+            _ExplorationRuleCatalogLogic.GetInteger = function(self, key) return authoredExplorationRules[key] end
+            local run = makeRun()
+            for i = 1, 3 do
+                _SharedBossEncounterDomainLogic:TryJoin(run, 'P0' .. i, 'boss:MAIN:11', { bossKind='MAIN' })
+            end
+            local context = { bossKind='MAIN', requestId='tuning-retry', chargeCongestion=true, manageNode=false }
+            _SharedBossEncounterDomainLogic:TryJoin(run, 'P04', 'boss:MAIN:11', context)
+            _SharedBossEncounterDomainLogic:TryJoin(run, 'P04', 'boss:MAIN:11', context)
+            assert(run.parties.P04.supply == 13 and run.parties.P04.congestionCharges == 1)
+        """)
+
+    def test_authored_share_threshold_keeps_inclusive_boundary(self):
+        self.lua.execute("""
+            authoredExplorationRules.SHARED_BOSS_ELIGIBLE_SHARE_BP = 2000
+            _ExplorationRuleCatalogLogic.GetInteger = function(self, key) return authoredExplorationRules[key] end
+            local rows = _SharedBossEncounterDomainLogic:ScoreLedger({ contributionLedger = {
+                A={damage=20,joinOrder=1}, B={damage=19,joinOrder=2}, C={damage=61,joinOrder=3}
+            } })
+            assert(rows[1].eligible == true and rows[1].displayBp == 2000)
+            assert(rows[2].eligible == false and rows[2].displayBp == 1900)
+            assert(rows[3].eligible == true and rows[3].displayBp == 6100)
+        """)
 
     def test_three_slots_fourth_rejected_and_retry_is_free(self):
         self.lua.execute("""
@@ -187,7 +232,10 @@ class SharedBossClockAndRewardRegression(unittest.TestCase):
     def test_engaged_hidden_boss_does_not_gain_movement_gauge(self):
         self.harness.load_class("ManualExplorationRunDomainLogic", {"AdvanceDungeonTick"})
         self.lua.execute("""
-            _ExplorationRuleCatalogLogic = { GetInteger = function() return 100 end }
+            _ExplorationRuleCatalogLogic = { GetInteger = function(self, key)
+                if key == "MANUAL_ACTION_GAUGE_READY" then return 100 end
+                return authoredExplorationRules[key]
+            end }
             _ManualExplorationEnvironmentDomainLogic = { UpdateDungeonGlobalClocks = function() return {} end }
             _ManualExplorationPartyDomainLogic = { IsGaugeFrozen = function() return false end }
             _ExplorationResourceDeltaDomainLogic = {ApplyThemeActionResult=function(_,_,r) return r end,  ExpireMobility = function() end }
@@ -300,7 +348,7 @@ class SharedBossKernelRegression(unittest.TestCase):
                 end,
                 GetString = function() return 'MONSTER' end
             }
-            _CombatSpatialCatalogLogic = { GetInteger = function() return 1 end }
+            _CombatSpatialCatalogLogic = { GetDeploymentRules=function() return authoredCombatDeployment end, GetInteger = function() return 1 end }
             local visits = {}
             _HeadlessCombatEffectLogic = { AdvanceTick = function(self, units, projectiles, cues, tick)
                 table.insert(visits, tick)
@@ -535,7 +583,10 @@ class SharedBossRemainingContractRegression(unittest.TestCase):
                 if key == 'CUE_CRITICAL_RESERVE' then return 10 end
                 return 0
             end }
-            _ExplorationRuleCatalogLogic = { GetInteger = function() return 299 end }
+            _ExplorationRuleCatalogLogic = { GetInteger = function(self, key)
+                if key == "MANUAL_ACTION_GAUGE_MAX" then return 299 end
+                return authoredExplorationRules[key]
+            end }
             _ManualExplorationEnvironmentDomainLogic = { UpdateDungeonGlobalClocks = function()
                 clocks = (clocks or 0) + 1
                 return {}
@@ -578,7 +629,10 @@ class SharedBossRemainingContractRegression(unittest.TestCase):
             encounter.settlementReceipt = { rows = { encounter.contributionLedger.P01 } }
             encounter.dropSources = { { monsterId = 'dimensional-fixture', dropContext = 'BASE', skillBooksOnly = true } }
             _DungeonCatalogLogic = { GetDungeon = function() return { gradeOrder = 1 } end }
-            _ExplorationRuleCatalogLogic = { GetInteger = function() return 10000 end }
+            _ExplorationRuleCatalogLogic = { GetInteger = function(self, key)
+                if key == "MANUAL_BP_FULL" then return 10000 end
+                return authoredExplorationRules[key]
+            end }
             _DungeonContentRepositoryLogic = { GetMonsterDropEntries = function()
                 return { { chanceBp = 10000, itemKind = 'SKILL_STONE', entryId = 'book' } }
             end }

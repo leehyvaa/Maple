@@ -81,7 +81,7 @@ def boot():
             _CombatRuntimeCatalogLogic.EnsureLoaded = function() return true end
         end
 
-        _CombatSpatialCatalogLogic = {
+        _CombatSpatialCatalogLogic = { GetDeploymentRules=function() return authoredCombatDeployment end,
             GetInteger = function(self, key)
                 local values = {
                     ARENA_MIN_POSITION_MILLI = 0,
@@ -168,7 +168,7 @@ def boot():
                     MANUAL_COMBAT_INJURY_LUCK_RESIST_CAP_BP = 3000,
                     MANUAL_CONGESTION_SUPPLY_LOSS = 5,
                 }
-                return values[key] or 0
+                return values[key] or authoredExplorationRules[key] or 0
             end,
             EnsureLoaded = function() return true end
         }

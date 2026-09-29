@@ -367,6 +367,11 @@ script ManualProgressionCargoSupportLogic extends Logic
 			_SettlementRewardPolicyLogic:AppendSkillStoneDrop({ items = items, run = run, grade = grade,
 				retainedBp = basisPoints, salt = sourceKey .. ":skill:" .. tostring(index), isBossDrop = false })
 		end
+		for index = 1, math.max(0, party.pendingEventSkillStoneRewards or 0) do
+			_SettlementRewardPolicyLogic:AppendSkillStoneDrop({ items = items, run = run, grade = grade,
+				retainedBp = basisPoints, salt = sourceKey .. ":event-skill:" .. tostring(index), isBossDrop = false,
+				gradeSource = "DUNGEON_NORMAL_MONSTER" })
+		end
 		for index = 1, math.max(0, party.pendingEquipmentRewardRolls or 0) do
 			_SettlementRewardPolicyLogic:AppendEquipmentDropFor({ items = items, run = run, grade = grade,
 				retainedBp = basisPoints, salt = sourceKey .. ":equipment:" .. tostring(index),
@@ -374,7 +379,8 @@ script ManualProgressionCargoSupportLogic extends Logic
 		end
 		local stored = self:StoreCarriedProgressionItems(party, items, sourceKey)
 		if not stored.ok then return stored end
-		party.pendingSkillStoneRewards = 0; party.pendingEquipmentRewardRolls = 0; party.keepHighestEquipmentRoll = false
+		party.pendingSkillStoneRewards = 0; party.pendingEventSkillStoneRewards = 0
+		party.pendingEquipmentRewardRolls = 0; party.keepHighestEquipmentRoll = false
 		return stored
 	end
 

@@ -1,6 +1,21 @@
 @Logic
 script ManualExplorationEventPresentationSupportLogic extends Logic
 	property table InstalledContexts = nil
+	property SpriteGUIRendererComponent EventIllustration = "df32057c-39a6-4369-bcba-f7767afc0dbd"
+
+	@ExecSpace("ClientOnly")
+	method boolean ApplyIllustration(string eventId, boolean isAltar)
+		-- Replaces event artwork for both choice and result views; never retain another event's image.
+		if not isvalid(self.EventIllustration) then return false end
+		self.EventIllustration.Entity.Enable = false
+		if isAltar or eventId == "" then return false end
+		local entry = _PresentationAssetCatalogLogic:Get("EVENT." .. eventId .. ".ILLUSTRATION")
+		if entry == nil or entry.ruid == "" then return false end
+		self.EventIllustration.ImageRUID = DataRef(entry.ruid)
+		self.EventIllustration.Entity.Enable = true
+		log("DE-EVENT ILLUSTRATION eventId=" .. eventId .. " ruid=" .. entry.ruid)
+		return true
+	end
 
 	@ExecSpace("ClientOnly")
 	method void Install(string sessionKey, table context)
@@ -45,7 +60,8 @@ script ManualExplorationEventPresentationSupportLogic extends Logic
 		_PresentationEffectPlayerLogic:RestartStaticEffect(c.EventEffectEntity, "MANUAL.EVENT")
 		_HiddenBossAltarPresenterLogic:Hide()
 		c.EventLog.Entity.Enable = activity.isAltar ~= true
-		c.EventEffectEntity.Enable = activity.isAltar ~= true
+		local hasIllustration = self:ApplyIllustration(activity.eventId or "", activity.isAltar == true)
+		c.EventEffectEntity.Enable = activity.isAltar ~= true and not hasIllustration
 		if activity.isAltar == true then
 			c.EventTitle.Text = _PresentationCopyCatalogLogic:Text("event.altar.title")
 			c.EventContinueButton.Entity.Enable = false
@@ -89,6 +105,7 @@ script ManualExplorationEventPresentationSupportLogic extends Logic
 		c.ClearPresentationTimers()
 		_HiddenBossAltarPresenterLogic:Hide()
 		c.EventLog.Entity.Enable = true
+		c.EventEffectEntity.Enable = not self:ApplyIllustration(eventResult ~= nil and (eventResult.eventId or "") or "", false)
 		c.SetIsShowingEventResult(true)
 		c.SetPendingEventRewardSummary(pendingRewardSummary)
 		c.SetActiveActivity(nil)

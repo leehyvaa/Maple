@@ -368,11 +368,9 @@ script DungeonEventLogic extends Logic
 				or _ExplorationRuleCatalogLogic:GetInteger("START_MAX_SUPPLY_BASE"),
 				(party.supply or 0) + math.floor(operation.value or 0))))
 		elseif op == "RESOURCE_FLAT" then
+			-- Expedition tokens are never a dungeon resource; they come only from the daily reward and operator mail.
 			local amount = math.floor(operation.value or 0)
-			self:AddRecovered(party, operation.resource_id or "expedition_token", amount)
-			if operation.resource_id == "expedition_token" then
-				party.eventGrowthCurrency = math.max(0, (party.eventGrowthCurrency or 0) + amount)
-			end
+			self:AddRecovered(party, operation.resource_id or "low_ore", amount)
 		elseif op == "RESOURCE_RANGE" then
 			local range = operation.value or { 0, 0 }
 			local minimum = math.floor(range[1] or 0)
@@ -380,22 +378,19 @@ script DungeonEventLogic extends Logic
 			local amount = minimum + (_DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn,
 				salt) % math.max(1,
 				maximum - minimum + 1))
-			self:AddRecovered(party, operation.resource_id or "expedition_token", amount)
+			self:AddRecovered(party, operation.resource_id or "low_ore", amount)
 		elseif op == "RESOURCE_FLAT_CHANCE" then
 			local roll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn, salt) % bpFull
 			if roll < math.floor((operation.rate or 0) * bpFull) then
 				self:AddRecovered(party, operation.resource_id or "rare_resource", math.floor(operation.value or 0))
 			end
 		elseif op == "RESOURCE_RATE_LOSS" then
-			local resourceId = operation.resource_id or "expedition_token"
+			local resourceId = operation.resource_id or "low_ore"
 			local current = party.recoveredResources ~= nil and (party.recoveredResources[resourceId] or 0) or 0
 			local loss = math.max(math.floor(operation.min or 0),
 				math.min(math.floor(operation.max or current),
 				math.floor(current * (operation.rate or 0))))
 			self:AddRecovered(party, resourceId, 0 - loss)
-			if resourceId == "expedition_token" then
-				party.eventGrowthCurrency = math.max(0, (party.eventGrowthCurrency or 0) - loss)
-			end
 		else
 			return false
 		end
@@ -415,7 +410,8 @@ script DungeonEventLogic extends Logic
 		elseif op == "DROP_SKILL_STONE" then
 			local roll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn, salt) % bpFull
 			if roll < math.floor((operation.rate or 0) * bpFull) then
-				party.pendingSkillStoneRewards = (party.pendingSkillStoneRewards or 0) + 1
+				-- Event stones are graded by the run dungeon's normal monsters at materialization, not by the row.
+				party.pendingEventSkillStoneRewards = (party.pendingEventSkillStoneRewards or 0) + 1
 			end
 		elseif op == "ROLL_EQUIPMENT_DROP" then
 			party.pendingEquipmentRewardRolls = (party.pendingEquipmentRewardRolls or 0) + math.max(1,

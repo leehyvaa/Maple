@@ -3,7 +3,27 @@ script SharedBossEncounterDomainLogic extends Logic
 
 	property string Mode = "SHARED_INCREMENTAL_V1"
 
-	property integer MaxSlots = 3
+	property table Tuning = nil
+
+	method table GetTuning()
+		-- Cache static authored rules once; battle steps never reload a dataset.
+		if self.Tuning ~= nil then return self.Tuning end
+		self.Tuning = {
+			maxSlots = _ExplorationRuleCatalogLogic:GetInteger("SHARED_BOSS_MAX_SLOTS"),
+			maxTicks = _ExplorationRuleCatalogLogic:GetInteger("SHARED_BOSS_MAX_TICKS"),
+			maxHp = _ExplorationRuleCatalogLogic:GetInteger("SHARED_BOSS_FALLBACK_MAX_HP"),
+			attack = _ExplorationRuleCatalogLogic:GetInteger("SHARED_BOSS_FALLBACK_ATTACK"),
+			magic = _ExplorationRuleCatalogLogic:GetInteger("SHARED_BOSS_FALLBACK_MAGIC"),
+			defense = _ExplorationRuleCatalogLogic:GetInteger("SHARED_BOSS_FALLBACK_DEFENSE"),
+			resist = _ExplorationRuleCatalogLogic:GetInteger("SHARED_BOSS_FALLBACK_RESIST"),
+			congestionLoss = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CONGESTION_SUPPLY_LOSS"),
+			damageWeight = _ExplorationRuleCatalogLogic:GetInteger("SHARED_BOSS_CONTRIBUTION_DAMAGE_WEIGHT"),
+			tankingWeight = _ExplorationRuleCatalogLogic:GetInteger("SHARED_BOSS_CONTRIBUTION_TANKING_WEIGHT"),
+			healingWeight = _ExplorationRuleCatalogLogic:GetInteger("SHARED_BOSS_CONTRIBUTION_HEALING_WEIGHT"),
+			minimumShare = _ExplorationRuleCatalogLogic:GetInteger("SHARED_BOSS_ELIGIBLE_SHARE_BP") / _ExplorationRuleCatalogLogic:GetInteger("BASIS_POINTS_FULL")
+		}
+		return self.Tuning
+	end
 
 	method any GridCellResolver()
 		-- Resolves placement-grid geometry for the shared-boss placement policy, which must not name the grid.
@@ -123,7 +143,7 @@ script SharedBossEncounterDomainLogic extends Logic
 	method integer CountActive(table encounter)
 		-- Counts occupied combat slots, not historical participants.
 		local count = 0
-		for slot = 1, self.MaxSlots do
+		for slot = 1, self:GetTuning().maxSlots do
 			if encounter.slots[slot] ~= nil and encounter.slots[slot] ~= "" then count += 1 end
 		end
 		return count
@@ -131,7 +151,7 @@ script SharedBossEncounterDomainLogic extends Logic
 
 	method integer FindFreeSlot(table encounter)
 		-- Reuses the smallest empty slot and does not slide the remaining expeditions.
-		for slot = 1, self.MaxSlots do
+		for slot = 1, self:GetTuning().maxSlots do
 			if encounter.slots[slot] == nil or encounter.slots[slot] == "" then return slot end
 		end
 		return 0
@@ -198,7 +218,7 @@ script SharedBossEncounterDomainLogic extends Logic
 			nextTickToProcess = 1,
 			terminal = false,
 			winner = "TIMEOUT",
-			maxTicks = 2400,
+			maxTicks = self:GetTuning().maxTicks,
 			cueBudget = { dropped = 0, damageEvents = 0, degraded = 0, budgetLogged = false, degradeLogged = false },
 			bossCombatMode = "SHARED_BOSS",
 			encounter = { kind = "BOSS", bossCombatMode = "SHARED_BOSS" },
@@ -295,12 +315,12 @@ script SharedBossEncounterDomainLogic extends Logic
 						id = encounter.bossInstanceId,
 						monsterId = encounter.monsterId or "MON_LOW_BOSS_01",
 						boss = true,
-						maxHp = encounter.maxHp or 100,
-						hp = encounter.hp or encounter.maxHp or 100,
-						attack = 30,
-						magic = 30,
-						defense = 10,
-						resist = 10,
+						maxHp = encounter.maxHp or self:GetTuning().maxHp,
+						hp = encounter.hp or encounter.maxHp or self:GetTuning().maxHp,
+						attack = self:GetTuning().attack,
+						magic = self:GetTuning().magic,
+						defense = self:GetTuning().defense,
+						resist = self:GetTuning().resist,
 						bookSkillId = "skill_monster_" .. tostring(encounter.monsterId or "MON_LOW_BOSS_01")
 					} }
 				}
@@ -349,7 +369,7 @@ script SharedBossEncounterDomainLogic extends Logic
 			self:AppendPartyUnits(encounter, party, state)
 		end
 		encounter.runtime = state
-		if state.maxTicks == nil or state.maxTicks <= 0 then state.maxTicks = 2400 end
+		if state.maxTicks == nil or state.maxTicks <= 0 then state.maxTicks = self:GetTuning().maxTicks end
 		encounter.limitTick = state.maxTicks
 		encounter.roundStartTick = 0
 		encounter.roundEndTick = state.maxTicks
@@ -402,7 +422,7 @@ script SharedBossEncounterDomainLogic extends Logic
 		end
 		if #built == 0 then
 			for index, snapshot in ipairs(snapshots) do
-				local maxHp = snapshot.maxHp or 100
+				local maxHp = snapshot.maxHp or self:GetTuning().maxHp
 				local curHp = snapshot.currentHpBp ~= nil and math.floor(maxHp * snapshot.currentHpBp / 10000) or (snapshot.currentHp or snapshot.hp or maxHp)
 				table.insert(built, {
 					id = "tmp",
@@ -498,10 +518,7 @@ script SharedBossEncounterDomainLogic extends Logic
 		local slotId = self:FindFreeSlot(encounter)
 		if slotId == 0 then
 			if actionContext.chargeCongestion ~= false then
-				local loss = 5
-				if _ExplorationRuleCatalogLogic ~= nil then
-					loss = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CONGESTION_SUPPLY_LOSS")
-				end
+				local loss = self:GetTuning().congestionLoss
 				party.supply = math.max(0, (party.supply or 0) - loss)
 				party.congestionCharges = (party.congestionCharges or 0) + 1
 			end
@@ -522,7 +539,7 @@ script SharedBossEncounterDomainLogic extends Logic
 			encounter.state = "ENGAGED"
 			if encounter.runtime ~= nil then
 				local current = encounter.runtime.currentTick or 0
-				local roundDuration = 2400
+				local roundDuration = self:GetTuning().maxTicks
 				encounter.roundStartTick = current
 				encounter.roundEndTick = current + roundDuration
 				encounter.limitTick = encounter.roundEndTick
@@ -904,7 +921,7 @@ script SharedBossEncounterDomainLogic extends Logic
 				end
 			end
 		end
-		for slot = 1, self.MaxSlots do
+		for slot = 1, self:GetTuning().maxSlots do
 			if encounter.slots ~= nil then encounter.slots[slot] = "" end
 		end
 		if encounter.participantsByParty ~= nil then
@@ -964,9 +981,9 @@ script SharedBossEncounterDomainLogic extends Logic
 			if left ~= right then return left < right end
 			return (a.partyId or "") < (b.partyId or "")
 		end)
-		local weightD = sumD > 0 and 4000 or 0
-		local weightT = sumT > 0 and 3000 or 0
-		local weightH = sumH > 0 and 3000 or 0
+		local weightD = sumD > 0 and self:GetTuning().damageWeight or 0
+		local weightT = sumT > 0 and self:GetTuning().tankingWeight or 0
+		local weightH = sumH > 0 and self:GetTuning().healingWeight or 0
 		local weightSum = weightD + weightT + weightH
 		for _, row in ipairs(rows) do
 			local score = 0
@@ -974,7 +991,7 @@ script SharedBossEncounterDomainLogic extends Logic
 			if weightSum > 0 and sumT > 0 then score += (weightT / weightSum) * ((row.tanking or 0) / sumT) end
 			if weightSum > 0 and sumH > 0 then score += (weightH / weightSum) * ((row.healing or 0) / sumH) end
 			row.score = score
-			row.eligible = weightSum > 0 and score + 1e-9 >= 0.1
+			row.eligible = weightSum > 0 and score + 1e-9 >= self:GetTuning().minimumShare
 		end
 		if weightSum == 0 then
 			for _, row in ipairs(rows) do row.displayBp = 0 row.eligible = false end
@@ -1151,16 +1168,10 @@ script SharedBossEncounterDomainLogic extends Logic
 					run.environment.hiddenBoss.encounterState = "DEFEATED"
 				end
 			end
-			local rareResource = 1
-			local resourceScore = 1500
-			local skillBonusBp = 2000
-			local equipmentBonusBp = 2000
-			if _ExplorationRuleCatalogLogic ~= nil then
-				rareResource = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_HIDDEN_BOSS_RARE_RESOURCE") or 1
-				resourceScore = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_HIDDEN_BOSS_RESOURCE_SCORE") or 1500
-				skillBonusBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_HIDDEN_BOSS_SKILL_STONE_BONUS_BP") or 2000
-				equipmentBonusBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_HIDDEN_BOSS_EQUIPMENT_BONUS_BP") or 2000
-			end
+			local rareResource = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_HIDDEN_BOSS_RARE_RESOURCE")
+			local resourceScore = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_HIDDEN_BOSS_RESOURCE_SCORE")
+			local skillBonusBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_HIDDEN_BOSS_SKILL_STONE_BONUS_BP")
+			local equipmentBonusBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_HIDDEN_BOSS_EQUIPMENT_BONUS_BP")
 			local itemBundle = _ManualRewardSummaryDomainLogic ~= nil and _ManualRewardSummaryDomainLogic:BuildHiddenBossResourceBundle(rareResource) or nil
 			if itemBundle ~= nil and itemBundle.resources ~= nil and _ManualRewardSummaryDomainLogic ~= nil then
 				for resId, rawQty in pairs(itemBundle.resources) do
@@ -1208,10 +1219,7 @@ script SharedBossEncounterDomainLogic extends Logic
 					or (run.environment.bossTier == "EMPOWERED")
 			end
 			if _ManualRewardSummaryDomainLogic ~= nil then
-				local bpFull = 10000
-				if _ExplorationRuleCatalogLogic ~= nil then
-					bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL") or 10000
-				end
+				local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 				local bossTierMultiplierBp = bpFull
 				if (encounter.tier == "EMPOWERED" or (run.environment ~= nil and run.environment.bossTier == "EMPOWERED"))
 					and _ExplorationRuleCatalogLogic ~= nil then
@@ -1283,7 +1291,7 @@ script SharedBossEncounterDomainLogic extends Logic
 			return { ok = false, code = "SETTLEMENT_COMMIT_FAILED" }
 		end
 
-		for slot = 1, self.MaxSlots do encounter.slots[slot] = "" end
+		for slot = 1, self:GetTuning().maxSlots do encounter.slots[slot] = "" end
 		for _, info in pairs(encounter.participantsByParty) do info.active = false info.state = "DEFEATED_BOSS" end
 		self:ReleaseMovement(run, encounter)
 		self:ProjectHp(run, encounter)
@@ -1310,7 +1318,7 @@ script SharedBossEncounterDomainLogic extends Logic
 		for _, encounter in pairs(encounters) do
 			if encounter.state == "ENGAGED" and encounter.runtime ~= nil and encounter.runtime.terminal ~= true then
 				local target = (encounter.runtime.currentTick or 0) + math.max(1, steps)
-				local limit = encounter.limitTick or encounter.runtime.maxTicks or 2400
+				local limit = encounter.limitTick or encounter.runtime.maxTicks or self:GetTuning().maxTicks
 				if target > limit then target = limit end
 				if _SharedBossCombatPolicyLogic ~= nil then
 					_SharedBossCombatPolicyLogic:PushCombatContext(encounter)
@@ -1363,7 +1371,7 @@ script SharedBossEncounterDomainLogic extends Logic
 		end
 		local copy = {
 			currentTick = runtime.currentTick or 0,
-			maxTicks = runtime.maxTicks or 2400,
+			maxTicks = runtime.maxTicks or self:GetTuning().maxTicks,
 			terminal = runtime.terminal == true,
 			winner = runtime.winner,
 			endTick = runtime.endTick,
@@ -1401,9 +1409,9 @@ script SharedBossEncounterDomainLogic extends Logic
 			maxHp = encounter.maxHp,
 			bossUnitId = bossUnitId,
 			joinSerial = encounter.joinSerial or 0,
-			limitTick = encounter.limitTick or 2400,
+			limitTick = encounter.limitTick or self:GetTuning().maxTicks,
 			roundStartTick = encounter.roundStartTick or 0,
-			roundEndTick = encounter.roundEndTick or encounter.limitTick or 2400,
+			roundEndTick = encounter.roundEndTick or encounter.limitTick or self:GetTuning().maxTicks,
 			slots = copyFn(encounter.slots or {}),
 			participantsByParty = copyFn(encounter.participantsByParty or {}),
 			processedRequests = copyFn(encounter.processedRequests or {}),

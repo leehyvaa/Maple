@@ -1,5 +1,21 @@
 @Logic
 script ManualExplorationMiniGameHazardLogic extends Logic
+
+	property table Tuning = nil
+
+	@ExecSpace("ClientOnly")
+	method table GetTuning()
+		-- Cache authored mechanics once; timer and gesture loops reuse the parsed values.
+		if self.Tuning ~= nil then return self.Tuning end
+		self.Tuning = {
+			spikeHalfWidth = _ManualExplorationPresentationCatalogLogic:GetNumber("SPIKE_TARGET_HALF_WIDTH"),
+			spikeHalfHeight = _ManualExplorationPresentationCatalogLogic:GetNumber("SPIKE_TARGET_HALF_HEIGHT"),
+			telegraph = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_TELEGRAPH_SECONDS"),
+			stagger = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_INITIAL_STAGGER_SECONDS"),
+			invulnerable = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_INVULNERABLE_SECONDS")
+		}
+		return self.Tuning
+	end
 	property table InstalledContexts = nil
 
 	@ExecSpace("ClientOnly")
@@ -112,7 +128,7 @@ script ManualExplorationMiniGameHazardLogic extends Logic
 		if state == nil or not self:IsActive(sessionKey, state, "SPIKE_PATH") or not state.drag or event.TouchId ~= state.touchId then return end
 		local point = _UILogic:ScreenToLocalUIPosition(event.TouchPoint, c.SpikePanel.UITransformComponent)
 		if state.recovering then
-			if math.abs(point.x - state.cursor.x) > 62 or math.abs(point.y - state.cursor.y) > 28 then return end
+			if math.abs(point.x - state.cursor.x) > self:GetTuning().spikeHalfWidth or math.abs(point.y - state.cursor.y) > self:GetTuning().spikeHalfHeight then return end
 			state.recovering = false
 			_ManualExplorationMiniGameTimingLogic:Feedback(_PresentationCopyCatalogLogic:Text("ui.minigame.spike_ready"), true)
 		end
@@ -201,7 +217,7 @@ script ManualExplorationMiniGameHazardLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void StartArrowTimer(string sessionKey, any onCompleted)
-		-- Each arrow waits at least 0.7 seconds behind a lane warning before becoming dangerous.
+		-- Each arrow waits for the authored warning interval before becoming dangerous.
 		local c = self:GetContext(sessionKey)
 		if c == nil then return end
 		if c.GetMiniGameTimerId() > 0 then _TimerService:ClearTimer(c.GetMiniGameTimerId()) end
@@ -217,7 +233,7 @@ script ManualExplorationMiniGameHazardLogic extends Logic
 			local arrow = c.GetArrowEntity(index)
 			local position = _ManualExplorationMiniGameMotionLogic:ArrowInitialPosition(index)
 			state.arrows[index] = { entity = arrow, warning = c.ArrowPanel:GetChildByName("Telegraph" .. tostring(index)),
-				position = position, delay = 0.7 + (index - 1) * 0.18 }
+				position = position, delay = self:GetTuning().telegraph + (index - 1) * self:GetTuning().stagger }
 			arrow.UITransformComponent.anchoredPosition = position
 			arrow.Enable = false
 			self:UpdateArrowWarning(state.arrows[index], 0)
@@ -226,7 +242,7 @@ script ManualExplorationMiniGameHazardLogic extends Logic
 		_ManualExplorationMiniGameTimingLogic:Feedback(_PresentationCopyCatalogLogic:Text("ui.minigame.arrow_ready"), true)
 		self:UpdateArrowHud(sessionKey, state)
 		self:RunArrowTimer(sessionKey, state, round)
-		log("DE-MINIGAME ARROW_READY arrows=" .. tostring(round.arrowCount) .. " telegraph=0.7 invulnerability=0.65 duration=" .. tostring(round.duration))
+		log("DE-MINIGAME ARROW_READY arrows=" .. tostring(round.arrowCount) .. " telegraph=" .. tostring(self:GetTuning().telegraph) .. " invulnerability=" .. tostring(self:GetTuning().invulnerable) .. " duration=" .. tostring(round.duration))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -261,7 +277,7 @@ script ManualExplorationMiniGameHazardLogic extends Logic
 					if frame.hit and state.elapsed >= state.invulnerableUntil then
 						self:ApplyArrowHit(sessionKey, state, index)
 					elseif frame.wrapped then
-						arrow.delay = 0.7
+						arrow.delay = self:GetTuning().telegraph
 						arrow.entity.Enable = false
 					end
 				end
@@ -294,7 +310,7 @@ script ManualExplorationMiniGameHazardLogic extends Logic
 		-- Warning geometry follows the exact future collision lane and never overlaps the flight phase.
 		if not isvalid(arrow.warning) then return end
 		arrow.warning.UITransformComponent.anchoredPosition = Vector2(0, arrow.position.y)
-		arrow.warning.Enable = arrow.delay > 0 and arrow.delay <= 0.7 and math.floor(elapsed * 10) % 3 ~= 2
+		arrow.warning.Enable = arrow.delay > 0 and arrow.delay <= self:GetTuning().telegraph and math.floor(elapsed * 10) % 3 ~= 2
 	end
 
 	@ExecSpace("ClientOnly")
@@ -304,10 +320,10 @@ script ManualExplorationMiniGameHazardLogic extends Logic
 		if c == nil then return end
 		if state.elapsed < state.invulnerableUntil then return end
 		c.SetMiniGameHits(c.GetMiniGameHits() + 1)
-		state.invulnerableUntil = state.elapsed + 0.65
+		state.invulnerableUntil = state.elapsed + self:GetTuning().invulnerable
 		state.feedbackUntil = state.elapsed + 0.8
 		local arrow = state.arrows[index]
-		arrow.delay = 0.7
+		arrow.delay = self:GetTuning().telegraph
 		arrow.position = Vector2(_ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_RESPAWN_X"), arrow.position.y)
 		arrow.entity.Enable = false
 		_ManualExplorationMiniGameTimingLogic:Feedback(_PresentationCopyCatalogLogic:Text("ui.minigame.arrow_hit")

@@ -11,6 +11,25 @@ from mlua_test_harness import create_harness
 
 
 class MutationCatalogBoundaryRegression(unittest.TestCase):
+    def test_authored_rules_match_master_and_original_effect_values(self):
+        catalog_dir = ROOT / "RootDesk/MyDesk/Data/Catalogs"
+        master = json.loads((ROOT / "master/live_dungeon_catalog.json").read_text(encoding="utf-8"))
+        with (catalog_dir / "MutationRuleData.csv").open(encoding="utf-8-sig", newline="") as stream:
+            actual = {row["ruleId"]: (row["unit"], int(row["intValue"])) for row in csv.DictReader(stream)}
+        self.assertEqual(actual, {row["ruleId"]: (row["unit"], row["intValue"]) for row in master["mutation"]["rules"]})
+        self.assertEqual({key: actual[key][1] for key in (
+            "SUPPLY_SHORTAGE_START_SUPPLY", "SUPPLY_SHORTAGE_MAX_SUPPLY", "TRAP_OVERLOAD_DAMAGE_BP",
+            "RECOVERY_REDUCTION_REST_HEAL_BP", "RIVAL_BUFF_POWER_PERCENT", "RIVAL_BUFF_MOBILITY_FLAT")}, {
+            "SUPPLY_SHORTAGE_START_SUPPLY": 50, "SUPPLY_SHORTAGE_MAX_SUPPLY": 70,
+            "TRAP_OVERLOAD_DAMAGE_BP": 20000, "RECOVERY_REDUCTION_REST_HEAL_BP": 5000,
+            "RIVAL_BUFF_POWER_PERCENT": 125, "RIVAL_BUFF_MOBILITY_FLAT": 1,
+        })
+        for name in ("MutationRotationData", "MutationDifficultyOptionData", "MutationRuleData",
+                     "MutationDungeonData", "MutationEncounterPoolData"):
+            meta = json.loads((catalog_dir / (name + ".userdataset")).read_text(encoding="utf-8-sig"))
+            self.assertEqual(meta["ContentProto"]["Json"]["serveronly"],
+                             name in ("MutationDungeonData", "MutationEncounterPoolData"))
+
     def setUp(self):
         self.h = create_harness()
         # Exercise the authored dataset path, not a production fallback created for tests.
@@ -27,10 +46,10 @@ class MutationCatalogBoundaryRegression(unittest.TestCase):
             "GetTable": lambda _, name: tables.get(name),
         })
         self.h.load_class("MutationCatalogLogic", only={
-            "EnsureLoaded", "CopyValue", "ResolveEncounterPool",
+            "EnsureLoaded", "EnsurePublicLoaded", "CopyValue", "ResolveEncounterPool",
             "GetMutationDungeons", "GetMutationDungeon",
             "GetRotation", "GetOpenDungeonIdsForDay", "GetEncounterPool",
-            "GetOptions", "GetDefaultOption", "GetRule", "GetRuleValue"
+            "GetOptions", "GetDefaultOption", "GetRule", "GetRequiredRule", "GetOption"
         })
         self.h.load_class("MutationSchedulePolicyLogic", only={
             "GetDayOfWeek", "IsDungeonOpenToday", "GetOpenDungeonsToday",
@@ -40,7 +59,7 @@ class MutationCatalogBoundaryRegression(unittest.TestCase):
             "GetDefaultConfig", "ComputeTotalScore", "GetExpBuffPercent",
             "GetDropRateBuffPercent", "GetMesoMultiplierPercent",
             "FormatRewardSummary", "ResolveEncounterDungeonId",
-            "ResolveEncounterGradeOrder", "ResolveThemeKey", "NormalizeConfig"
+            "ResolveEncounterGradeOrder", "ResolveThemeKey", "NormalizeConfig", "GetOptionPoints", "GetLevelPercent"
         })
 
     def test_mutation_catalog_canonical_5_dungeons(self):
@@ -123,6 +142,58 @@ class MutationCatalogBoundaryRegression(unittest.TestCase):
         self.assertEqual(self.h.lua.globals().expBuff, 50)
         self.assertEqual(self.h.lua.globals().dropBuff, 30)
         self.assertEqual(self.h.lua.globals().mesoBuff, 40)
+
+    def test_public_catalog_without_private_repository_and_changed_points(self):
+        self.h.lua.execute("""
+            _GameDataRepositoryLogic = nil
+            assert(_MutationCatalogLogic:EnsurePublicLoaded())
+            local config = {monsterTier='HIGHEST', supplyShortage=true, trapOverload=true,
+                recoveryReduction=true, physicalDef=3, magicRes=3, monsterAtk=3, rivalBuff=true}
+            assert(_MutationDifficultyPolicyLogic:ComputeTotalScore(config) == 27)
+            for _, row in ipairs(_MutationCatalogLogic.OptionsByField.monsterTier) do
+                if row.optionKey == 'HIGHEST' then row.points = 10 end
+            end
+            assert(_MutationDifficultyPolicyLogic:ComputeTotalScore(config) == 28)
+            assert(_MutationDifficultyPolicyLogic:GetLevelPercent('monsterAtk', 3) == 80)
+        """)
+
+    def test_missing_public_table_closes_dungeon(self):
+        self.h.lua.execute("""
+            _DataService = {GetTable=function() return nil end}
+            assert(not _MutationCatalogLogic:EnsurePublicLoaded())
+            assert(not _MutationCatalogLogic.IsPublicReady)
+            assert(not _MutationSchedulePolicyLogic:IsDungeonOpenToday('DUN_MUT_FOREST', 4*86400000))
+        """)
+
+    def test_invalid_public_rows_are_not_published(self):
+        # Exercise missing rule, missing field, level gap and duplicate default independently.
+        for table_name, column, row_index, replacement in (
+            ('MutationRuleData', 'ruleId', 1, 'UNKNOWN_RULE'),
+            ('MutationDifficultyOptionData', 'fieldId', 5, 'unknownField'),
+            ('MutationDifficultyOptionData', 'optionKey', 9, 'LEVEL_9'),
+            ('MutationDifficultyOptionData', 'isDefault', 2, 'true'),
+        ):
+            with self.subTest(table=table_name, column=column):
+                self.h.lua.globals().badTable = table_name
+                self.h.lua.globals().badColumn = column
+                self.h.lua.globals().badRow = row_index
+                self.h.lua.globals().badValue = replacement
+                self.h.lua.execute("""
+                    local original = _DataService
+                    _MutationCatalogLogic.IsPublicReady = false
+                    _DataService = {GetTable=function(_, name)
+                        local source = original:GetTable(name)
+                        if name ~= badTable then return source end
+                        return {GetRowCount=function() return source:GetRowCount() end,
+                            GetCell=function(_, row, col)
+                                if row == badRow and col == badColumn then return badValue end
+                                return source:GetCell(row, col)
+                            end}
+                    end}
+                    assert(not _MutationCatalogLogic:EnsurePublicLoaded())
+                    assert(not _MutationCatalogLogic.IsPublicReady)
+                    _DataService = original
+                """)
 
     def test_builder_validation_rejects_duplicate_or_invalid_options(self):
         """M-06: Builder validation rejects duplicate or invalid option rows."""

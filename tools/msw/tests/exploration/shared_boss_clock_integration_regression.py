@@ -31,6 +31,10 @@ def boot():
         "FindNextRelevantBattleTick", "IsBattleActionStepDue", "EmitBattleSpawnCues", "BuildBossSpawnDetail",
     })
     harness.lua.execute("""
+        -- Route behavior is supplied by the scheduling tests below.
+        _ManualExplorationSimulationDomainLogic = { SupportAdvanceNpcPartyStep = function()
+            return { ok = false, code = 'NO_TEST_ROUTE' }
+        end }
         _HeadlessCombatLogic.AdvanceBattleTo = function(self, state, target)
             local deltaTicks = target - (state.currentTick or 0)
             state.currentTick = target

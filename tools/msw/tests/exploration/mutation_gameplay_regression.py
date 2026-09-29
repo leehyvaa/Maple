@@ -58,6 +58,7 @@ class MutationGameplayRegression(unittest.TestCase):
             "ScaleCombatantsByPowerPercent", "GetBandTargetPower", "BuildGeneratedBandSnapshot",
         })
         self.h.load_class("MutationDifficultyPolicyLogic")
+        self.h.load_class("ExplorationResourceDeltaDomainLogic")
         tables = {}
         for name in ("MutationDungeonData", "MutationRotationData", "MutationEncounterPoolData",
                      "MutationDifficultyOptionData", "MutationRuleData"):

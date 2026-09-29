@@ -630,7 +630,10 @@ script PendingJobSupportLogic extends Logic
 		if pointCost > 0 and totalPoints < pointCost then
 			return { ok = false, code = "FACILITY_POINTS_LOW", mutated = false, lifecycle = lifecycle }
 		end
-		local spent = resourcesHandle:SpendWalletOnce(
+		---@type PlayerResourceComponent
+		local ledgerResources = resourcesHandle
+		-- Gold routes to the scalar and ores to the wallet; each store keeps a level-keyed receipt.
+		local spent = _ResourceLedgerSupportLogic:Spend(ledgerResources, nil,
 			"facility-upgrade-cost:" .. facility .. ":" .. tostring(current + 1), costs)
 		if not spent.ok then
 			return { ok = false, code = spent.code, mutated = false, lifecycle = lifecycle }

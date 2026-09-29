@@ -446,9 +446,13 @@ script ManualExplorationNodeDomainLogic extends Logic
 			end
 			if pending.eroded ~= true and (pending.encounterKind == "MONSTER" or pending.encounterKind == "NORMAL"
 				or pending.encounterKind == "ELITE") then
-				local itemBundle = _ManualRewardSummaryDomainLogic:BuildBattleResourceBundle(
-					party.lastBattleRewardBp, false)
-				_ManualRewardSummaryDomainLogic:AddRecoveredResources(party, itemBundle.resources)
+				local manaKey = (pending.battleKey ~= nil and pending.battleKey ~= "") and pending.battleKey
+					or (tostring(pending.nodeId) .. ":" .. tostring(run.turn) .. ":" .. tostring(party.partyId))
+				if _ManualRewardSummaryDomainLogic:RollBattleManaDrop(run, manaKey) then
+					local itemBundle = _ManualRewardSummaryDomainLogic:BuildBattleResourceBundle(
+						party.lastBattleRewardBp, false)
+					_ManualRewardSummaryDomainLogic:AddRecoveredResources(party, itemBundle.resources)
+				end
 			end
 			if pending.encounterKind == "BOSS" then
 				run.environment.bossHp = 0

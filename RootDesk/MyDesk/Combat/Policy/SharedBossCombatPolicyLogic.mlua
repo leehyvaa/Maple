@@ -1,6 +1,21 @@
 @Logic
 script SharedBossCombatPolicyLogic extends Logic
 
+	property table ThreatRules = nil
+
+	method table GetThreatRules()
+		-- Resolve immutable dataset values once, outside subsequent hit and retarget loops.
+		if self.ThreatRules == nil then
+			self.ThreatRules = {
+				damage = _ExplorationRuleCatalogLogic:GetInteger("SHARED_BOSS_THREAT_DAMAGE_WEIGHT"),
+				heal = _ExplorationRuleCatalogLogic:GetInteger("SHARED_BOSS_THREAT_HEAL_WEIGHT"),
+				switch = _ExplorationRuleCatalogLogic:GetInteger("SHARED_BOSS_THREAT_SWITCH_NUMERATOR"),
+				percent = _ExplorationRuleCatalogLogic:GetInteger("PERCENT_FULL")
+			}
+		end
+		return self.ThreatRules
+	end
+
 	method boolean InShared(table unit)
 		-- Shared-boss rules apply only to units explicitly marked for this mode.
 		return unit ~= nil and unit.bossCombatMode == "SHARED_BOSS"
@@ -8,16 +23,15 @@ script SharedBossCombatPolicyLogic extends Logic
 
 	method integer BossAnchorCell()
 		-- Center-upper hex used as the boss's fixed combat anchor.
-		return 21
+		local deployment = _CombatSpatialCatalogLogic:GetDeploymentRules()
+		return deployment ~= nil and deployment.boss or 0
 	end
 
 	method integer SlotAnchorCell(integer slotId, integer memberIndex)
 		-- Slot 1 left, slot 2 right, slot 3 bottom. Front cells are one hex from the boss.
-		local cells = {
-			{ 20, 19, 11 },
-			{ 22, 23, 14 },
-			{ 29, 37, 36 }
-		}
+		local deployment = _CombatSpatialCatalogLogic:GetDeploymentRules()
+		if deployment == nil then return 0 end
+		local cells = deployment.slots
 		local row = cells[slotId] or cells[1]
 		return row[memberIndex] or row[1]
 	end
@@ -194,13 +208,13 @@ script SharedBossCombatPolicyLogic extends Logic
 		if kind == "DAMAGE" and target ~= nil and target.boss == true then
 			row.damage = (row.damage or 0) + amount
 			target.partyThreat = target.partyThreat or {}
-			target.partyThreat[partyId] = (target.partyThreat[partyId] or 0) + amount * 2
+			target.partyThreat[partyId] = (target.partyThreat[partyId] or 0) + amount * self:GetThreatRules().damage
 		elseif kind == "HEAL" then
 			row.healing = (row.healing or 0) + amount
 			local boss = (ctx ~= nil and (ctx.bossUnit or self:ResolveContextBossUnit(ctx))) or source.bossThreatUnit
 			if boss ~= nil then
 				boss.partyThreat = boss.partyThreat or {}
-				boss.partyThreat[partyId] = (boss.partyThreat[partyId] or 0) + amount
+				boss.partyThreat[partyId] = (boss.partyThreat[partyId] or 0) + amount * self:GetThreatRules().heal
 			end
 		elseif kind == "TANK" then
 			row.tanking = (row.tanking or 0) + amount
@@ -246,9 +260,10 @@ script SharedBossCombatPolicyLogic extends Logic
 			local baseline = threat[current] or 0
 			local winner = current
 			local winnerScore = baseline
+			local rules = self:GetThreatRules()
 			for _, partyId in ipairs(partyIds) do
 				local score = threat[partyId] or 0
-				if partyId ~= current and score * 100 > baseline * 110 and score > winnerScore then
+				if partyId ~= current and score * rules.percent > baseline * rules.switch and score > winnerScore then
 					winner = partyId
 					winnerScore = score
 				end

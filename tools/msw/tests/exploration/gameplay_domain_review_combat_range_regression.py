@@ -66,7 +66,7 @@ class GameplayDomainReviewCombatRangeRegression(unittest.TestCase):
                 end,
                 GetString=function() return 'MONSTER' end,
             }
-            _CombatSpatialCatalogLogic = {GetInteger=function() return 1 end}
+            _CombatSpatialCatalogLogic = { GetDeploymentRules=function() return authoredCombatDeployment end,GetInteger=function() return 1 end}
 
             local function unit(id, team)
                 return {id=id, team=team, alive=true, hp=1, state='IDLE',

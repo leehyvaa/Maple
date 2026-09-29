@@ -25,6 +25,7 @@ def boot():
         "FixedPointMathLogic",
         "AsyncSnapshotLogic",
         "ExplorationPartyHpDomainLogic",
+        "BossSkillLoadoutPolicyLogic",
     ):
         harness.load_class(name)
     harness.lua.execute("""

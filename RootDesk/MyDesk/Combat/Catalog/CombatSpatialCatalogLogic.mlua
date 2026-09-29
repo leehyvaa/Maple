@@ -6,6 +6,7 @@ script CombatSpatialCatalogLogic extends Logic
 	property table WeaponRules = nil
 
 	property boolean IsReady = false
+	property table DeploymentRules = nil
 
 
 
@@ -37,7 +38,6 @@ script CombatSpatialCatalogLogic extends Logic
 		return found == 1 and result or -1
 	end
 
-	@ExecSpace("ServerOnly")
 	method table LoadSpatialRules(any spatial)
 		local rules = {}
 		for row = 1, spatial:GetRowCount() do
@@ -56,6 +56,61 @@ script CombatSpatialCatalogLogic extends Logic
 			rules[id] = math.floor(value)
 		end
 		return rules
+	end
+
+	method table BuildDeploymentRules(table rules)
+		-- Shared geometry is public; private weapon reach remains server-only.
+		local required = {
+			"PARTY_DEFAULT_CELL_1", "PARTY_DEFAULT_CELL_2", "PARTY_DEFAULT_CELL_3", "PARTY_DEFAULT_CELL_4", "PARTY_DEFAULT_CELL_5",
+			"MONSTER_DEFAULT_CELL_1", "MONSTER_DEFAULT_CELL_2", "MONSTER_DEFAULT_CELL_3", "MONSTER_DEFAULT_CELL_4", "MONSTER_DEFAULT_CELL_5",
+			"SHARED_BOSS_ANCHOR_CELL",
+			"SHARED_BOSS_SLOT1_CELL1", "SHARED_BOSS_SLOT1_CELL2", "SHARED_BOSS_SLOT1_CELL3",
+			"SHARED_BOSS_SLOT2_CELL1", "SHARED_BOSS_SLOT2_CELL2", "SHARED_BOSS_SLOT2_CELL3",
+			"SHARED_BOSS_SLOT3_CELL1", "SHARED_BOSS_SLOT3_CELL2", "SHARED_BOSS_SLOT3_CELL3"
+		}
+		for _, id in ipairs(required) do
+			local value = rules[id]
+			if value == nil or value < 1 or value > 56 or value ~= math.floor(value) then return nil end
+		end
+		local deployment = {
+			PARTY = {rules.PARTY_DEFAULT_CELL_1, rules.PARTY_DEFAULT_CELL_2, rules.PARTY_DEFAULT_CELL_3, rules.PARTY_DEFAULT_CELL_4, rules.PARTY_DEFAULT_CELL_5},
+			MONSTER = {rules.MONSTER_DEFAULT_CELL_1, rules.MONSTER_DEFAULT_CELL_2, rules.MONSTER_DEFAULT_CELL_3, rules.MONSTER_DEFAULT_CELL_4, rules.MONSTER_DEFAULT_CELL_5},
+			boss = rules.SHARED_BOSS_ANCHOR_CELL,
+			slots = {
+				{rules.SHARED_BOSS_SLOT1_CELL1, rules.SHARED_BOSS_SLOT1_CELL2, rules.SHARED_BOSS_SLOT1_CELL3},
+				{rules.SHARED_BOSS_SLOT2_CELL1, rules.SHARED_BOSS_SLOT2_CELL2, rules.SHARED_BOSS_SLOT2_CELL3},
+				{rules.SHARED_BOSS_SLOT3_CELL1, rules.SHARED_BOSS_SLOT3_CELL2, rules.SHARED_BOSS_SLOT3_CELL3}
+			}
+		}
+		for _, team in ipairs({"PARTY", "MONSTER"}) do
+			local seen = {}
+			for _, cell in ipairs(deployment[team]) do
+				if seen[cell] or ((cell - 1) % 8 >= 4) ~= (team == "MONSTER") then return nil end
+				seen[cell] = true
+			end
+		end
+		local seenBoss = {[deployment.boss] = true}
+		for _, cells in ipairs(deployment.slots) do
+			for _, cell in ipairs(cells) do
+				if seenBoss[cell] then return nil end
+				seenBoss[cell] = true
+			end
+		end
+		return deployment
+	end
+
+	method table GetDeploymentRules()
+		-- Cache once on either side, including fallback rendering of older replay cues.
+		if self.DeploymentRules ~= nil then return self.DeploymentRules end
+		local spatial = _DataService:GetTable("CombatSpatialRuleData")
+		local rules = spatial ~= nil and self:LoadSpatialRules(spatial) or nil
+		local deployment = rules ~= nil and self:BuildDeploymentRules(rules) or nil
+		if deployment == nil then
+			log_error("DE-COMBAT DEPLOYMENT_CATALOG_INVALID")
+			return nil
+		end
+		self.DeploymentRules = deployment
+		return deployment
 	end
 
 	@ExecSpace("ServerOnly")
@@ -146,7 +201,10 @@ script CombatSpatialCatalogLogic extends Logic
 			or not self:ValidateSpatialCatalog(rules, weaponRules) then
 			return _ValidationResultLogic:FailFalse("DE-DATA COMBAT_SPATIAL_CATALOG_INVALID", "", 0, "")
 		end
+		local deployment = self:BuildDeploymentRules(rules)
+		if deployment == nil then return false end
 		self.Rules = rules
+		self.DeploymentRules = deployment
 		self.WeaponRules = weaponRules
 		self.IsReady = true
 		return true

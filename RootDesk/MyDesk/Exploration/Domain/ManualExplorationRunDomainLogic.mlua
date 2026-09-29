@@ -400,12 +400,12 @@ script ManualExplorationRunDomainLogic extends Logic
 			party.supply = math.min(party.maxSupply, weeklyStart + math.floor(equipmentStart))
 				if isMutation then
 				if mutDiff.supplyShortage == true and partyId == run.partyOrder[1] then
-					party.maxSupply = math.min(70, party.maxSupply)
-					party.supply = math.min(party.maxSupply, 50 + math.floor(equipmentStart))
+					party.maxSupply = math.min(_MutationCatalogLogic:GetRequiredRule("SUPPLY_SHORTAGE_MAX_SUPPLY"), party.maxSupply)
+					party.supply = math.min(party.maxSupply, _MutationCatalogLogic:GetRequiredRule("SUPPLY_SHORTAGE_START_SUPPLY") + math.floor(equipmentStart))
 				end
 					if mutDiff.rivalBuff == true and partyId ~= run.partyOrder[1] then
-						party.mobility = (party.mobility or 1) + 1
-						local scaledRivals = _AsyncSnapshotLogic:ScaleCombatantsByPowerPercent(party.snapshots or {}, 125)
+						party.mobility = (party.mobility or 1) + _MutationCatalogLogic:GetRequiredRule("RIVAL_BUFF_MOBILITY_FLAT")
+						local scaledRivals = _AsyncSnapshotLogic:ScaleCombatantsByPowerPercent(party.snapshots or {}, _MutationCatalogLogic:GetRequiredRule("RIVAL_BUFF_POWER_PERCENT"))
 						party.snapshots = scaledRivals.combatants
 					end
 			end

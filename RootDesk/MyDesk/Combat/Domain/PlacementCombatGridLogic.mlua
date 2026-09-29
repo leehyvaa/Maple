@@ -46,7 +46,9 @@ script PlacementCombatGridLogic extends Logic
 
 	method integer DefaultCell(string team, integer index)
 		-- Start both teams in matching rows, facing inward from their own half.
-		local cells = team == "PARTY" and {19, 27, 35, 11, 43} or {22, 30, 38, 14, 46}
+		local deployment = _CombatSpatialCatalogLogic:GetDeploymentRules()
+		if deployment == nil then return 0 end
+		local cells = team == "PARTY" and deployment.PARTY or deployment.MONSTER
 		return cells[index] or 0
 	end
 

@@ -192,12 +192,9 @@ script AutoExplorationCombatLogic extends Logic
 			end
 		end
 		if mutationDifficulty ~= nil then
-			local defOpt = _MutationDifficultyPolicyLogic.DefOptions[mutationDifficulty.physicalDef or 0]
-			local defBonus = defOpt ~= nil and defOpt.percent or 0
-			local resOpt = _MutationDifficultyPolicyLogic.ResOptions[mutationDifficulty.magicRes or 0]
-			local resBonus = resOpt ~= nil and resOpt.percent or 0
-			local atkOpt = _MutationDifficultyPolicyLogic.AtkOptions[mutationDifficulty.monsterAtk or 0]
-			local atkBonus = atkOpt ~= nil and atkOpt.percent or 0
+			local defBonus = _MutationDifficultyPolicyLogic:GetLevelPercent("physicalDef", mutationDifficulty.physicalDef or 0)
+			local resBonus = _MutationDifficultyPolicyLogic:GetLevelPercent("magicRes", mutationDifficulty.magicRes or 0)
+			local atkBonus = _MutationDifficultyPolicyLogic:GetLevelPercent("monsterAtk", mutationDifficulty.monsterAtk or 0)
 			for _, monster in ipairs(encounter.monsters or {}) do
 				if defBonus > 0 then
 					monster.defense = math.floor((monster.defense or 0) * (100 + defBonus) / 100)

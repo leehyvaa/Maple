@@ -24,7 +24,7 @@ script SharedBossClockSupportLogic extends Logic
 
 	method void ChargeLooseGauges(table run)
 		-- Test fallback when the full dungeon tick domain is not loaded.
-		local maxGauge = 299
+		local maxGauge = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_MAX")
 		for _, partyId in ipairs(run.partyOrder or {}) do
 			local party = run.parties[partyId]
 			if party ~= nil and party.state == "ACTIVE" and party.bossEngaged ~= true then
@@ -35,10 +35,7 @@ script SharedBossClockSupportLogic extends Logic
 
 	method void ResolveExternalRoutes(table run)
 		-- Spends ready gauges for queued test routes or standard NPC party AI.
-		local ready = 100
-		if _ExplorationRuleCatalogLogic ~= nil then
-			ready = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_READY")
-		end
+		local ready = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_READY")
 		local candidates = {}
 		for _, partyId in ipairs(run.partyOrder or {}) do
 			local party = run.parties ~= nil and run.parties[partyId] or nil
@@ -127,26 +124,24 @@ script SharedBossClockSupportLogic extends Logic
 		local clock = run.clock
 		clock.drive = true
 		local beforeTicks = run.elapsedTicks or 0
-		local stepMs = 50
-		if _CombatRuntimeCatalogLogic ~= nil then
-			local configured = _CombatRuntimeCatalogLogic:GetInteger("STEP_MS")
-			if configured ~= nil and configured > 0 then stepMs = configured end
-		end
+		local stepMs = _CombatRuntimeCatalogLogic:GetInteger("STEP_MS")
+		local millisecondsPerTick = _ExplorationRuleCatalogLogic:GetInteger("SHARED_BOSS_MS_PER_DUNGEON_TICK")
+		if stepMs <= 0 or millisecondsPerTick <= 0 then return { ok = false, code = "CLOCK_RULE_INVALID", dungeonTicks = 0 } end
 		clock.combatDebtMs = (clock.combatDebtMs or 0) + deltaMs
 		local guard = 0
 		while clock.combatDebtMs >= stepMs and guard < 20000 and run.state ~= "TIMEOUT" do
 			guard += 1
 			clock.combatDebtMs -= stepMs
 			local nextSub = (clock.subTickMs or 0) + stepMs
-			local boundary = nextSub >= 1000
+			local boundary = nextSub >= millisecondsPerTick
 			if boundary and self:ClosureDue(run) then
-				clock.subTickMs = nextSub - 1000
+				clock.subTickMs = nextSub - millisecondsPerTick
 				self:ApplyDungeonBoundary(run)
 			else
 				_SharedBossEncounterDomainLogic:AdvanceActiveCombats(run, 1)
 				clock.subTickMs = nextSub
-				if clock.subTickMs >= 1000 then
-					clock.subTickMs -= 1000
+				if clock.subTickMs >= millisecondsPerTick then
+					clock.subTickMs -= millisecondsPerTick
 					self:ApplyDungeonBoundary(run)
 				end
 				if not _SharedBossEncounterDomainLogic:HasActiveEncounter(run) then

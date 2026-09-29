@@ -49,6 +49,10 @@ class AutoManualRewardParityRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.lua = self.h.lua
+        rates = self.structures["MANA_STONE_EXCHANGE_RATES"]  # authored per-stone meso
+        globals_ = self.lua.globals()
+        globals_.RATE_LOW, globals_.RATE_MID = rates["low_mana_stone"], rates["mid_mana_stone"]
+        globals_.RATE_HIGH = rates["high_mana_stone"]
         self.h.load_class("DungeonExperienceLogic")
         self.h.load_class("SettlementLogic", {
             "BuildRewardCargo", "BuildRecoveredWallet", "BuildProgressionDropItems",
@@ -114,7 +118,7 @@ class AutoManualRewardParityRegression(unittest.TestCase):
         self.lua.execute("""
             local cargo=verifyParity(10000)
             assert(cargo.retainedBp==10000, cargo.retainedBp)
-            assert(cargo.manaSettlement.totalMeso==8*100+3*1000+1*10000,
+            assert(cargo.manaSettlement.totalMeso==8*RATE_LOW+3*RATE_MID+1*RATE_HIGH,
                 cargo.manaSettlement.totalMeso)
             assert(cargo.walletRewards.low_ore==10 and cargo.walletRewards.high_ore==4)
             assert(cargo.walletRewards.rare_resource==2 and cargo.walletRewards.dimension_crystal==1)
@@ -130,7 +134,7 @@ class AutoManualRewardParityRegression(unittest.TestCase):
             local cargo=verifyParity(5000)
             assert(cargo.retainedBp==5000, cargo.retainedBp)
             assert(cargo.walletRewards.low_mana_stone==0 and cargo.walletRewards.mid_mana_stone==0)
-            assert(cargo.manaSettlement.totalMeso==4*100+1*1000, cargo.manaSettlement.totalMeso)
+            assert(cargo.manaSettlement.totalMeso==4*RATE_LOW+1*RATE_MID, cargo.manaSettlement.totalMeso)
             assert(cargo.walletRewards.low_ore==5 and cargo.walletRewards.high_ore==2)
             assert(cargo.gold>0)
             assert(cargo.expPerCharacter==68)
