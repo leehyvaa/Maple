@@ -49,6 +49,49 @@
 | `reference_cohort_x14.json` | 기준 코호트 시나리오(3프로필 × 14복제, 10일). |
 | `rival_override_150.json` | 과거용. 현재 CSV가 이미 150이라 불필요하다. |
 
+### 2026-09-28 재밸런스 후 재측정 (미커밋)
+
+- 몬스터·던전 재보정: 권장 전투력 사다리(LOW 1600~2900 / MID 3250~4000 / UP 4150~5500 / TOP 5950~6700), 정예 2마리 고정 + 던전별 약화, 일반 보스 3차 처치, 히든·차원 보스 = 같은 던전 일반 보스의 1.5·2배 능력치. 상세는 부록 08·14.
+- 라이벌 `DEFAULT_PROFILE_COMBAT_PERCENT` 150 → 172: 권장=파티 LOW 0.798 / SIMILAR 0.498 / HIGH 0.193.
+- 호스트: c29c9abe(EPHEMERAL_RUN_V1) 대응. `tools/msw/balance/ephemeral_expedition.py`가 제품 `Execute(AUTO_STEP/AUTO_ACK_REPLAY)`를 보내고 마지막 명령의 in-line `ClaimAuto` 후 결과 ACK를 한다. 출발 설비는 `tools/msw/probes/ephemeral_auto_dispatch_fixture.py`(삭제된 fixture 복원). 옛 스냅샷은 기존 경로(`RuntimeAdapter._ephemeral_live_model`).
+- 결과: 스냅샷 `runs/snap_port`, 코호트 `runs/reference_20260928c`(42/42, 1,020탐험, 26회 접속 종료 포기), 365일 `runs/ev_profiles_365_20260928`. 시작 파티 1,644.
+- **새 결함**: 기준 코호트(하급 숲 사냥 AI)에서 보스 처치가 0회라 모델의 보스 정수 수입이 0이다. 모든 프로필이 1년 내내 1차 승급·캐릭터 Lv10·전투력 4,200~4,600에 멈춘다(원정대 레벨 곡선은 이전과 같다). BOSS 성향 AI는 하급 숲 4회 중 3회를 전투 없이 시간 초과로 끝낸다.
+- **2026-09-29 A안 채택**: EV 모델에 사람의 보스 3회 재도전 항 `ev_model.boss_attempt`를 넣었다(README 참조, `boss_retry_bench.py` → `build_scenario.py`의 선택 입력 `boss_curve.json`). 정수는 보스 자기 등급만 떨어뜨리므로 재료 던전을 같은 등급으로 한정했다(`_choose_material_farm_dungeon(exact_grade=True)`).
+- 1년 실행은 사용자 지시 전까지 하지 않는다(90일 실행이 약 26분). 60·90일 결과: `runs/ev_profiles_60d_20260929`, `runs/ev_profiles_90d_20260929`.
+  - 승급: 2차 2~7일, 3차 6~18일. 4차는 whale 33일, mid_spender 63일이고 나머지 5개 프로필은 90일 안에 못 한다.
+  - 원인: 4차 승급에 상급 수중 정수 21개가 필요한데, 상급 수중 권장 5,500(등급 천장 5,536)에서 보스 처치율 0.5가 되려면 전투력 약 5,340이 필요하다. 무과금은 90일에 5,130~5,250, pass 5,337이고 하루 약 +2씩(드롭 각인) 오른다.
+  - 원정대 레벨: drain_2 L30 31일, L50 88일. 하루 플레이 light 33분 ~ whale 280분. 캐릭터 탐험 탈출률 약 0.72.
+
+### 2026-09-29 승급 대기·숙련 유저 90일 (미커밋)
+
+- 게임: 승급 대기 1~4차 3/6/9/12시간(`LifecycleJobData`), 승급 즉시완료권(원정대 토큰 200 / 차원결정 1), 정비·탐험대원 선택 화면 "승급중" 표시.
+- 모델: 보호 재조정 메소 소비, 숙련 보정 `combat_power_multiplier`·`boss_join_attempts`·`boss_min_kill_rate`(README).
+- 호스트 수리: 리그 자동 탐험이 `PlaceLayoutAltar` 미로드(`ephemeral_auto_dispatch_fixture.py`)와 `_UtilLogic.RandomDouble` 스텁 부재(`ephemeral_expedition.py`, 고정 시드 LCG)로 LUAERROR를 냈다. 두 가지를 고친 뒤에도 리그 보상 상자 흐름이 코호트를 멈춰(`LEAGUE_REWARD_CHEST_UNOPENED` 뒤 탐험 0회) 이번 코호트는 **리그 경기 0회**로 돌렸다(`runs/reference_20260929/cohort_scenario_input.json`).
+- 결과: 스냅샷 `runs/snap_0929`, 코호트 `runs/reference_20260929`(42/42, 922탐험), 90일 `runs/ev_profiles_90d_skilled_20260929`(drain_3, active_f2p, active_f2p_plus, mid_spender, whale).
+
+| 프로필 | 가정 | 2차 | 상급 진입 | 3차 | 4차 | 최상급 진입 | 90일 전투력 |
+|---|---|---|---|---|---|---|---|
+| drain_3 | 기본 | 3 | 6 | 6 | — | — | 5,249 |
+| active_f2p | 실전투력 ×1.10, 합류 2, 기준 0.35, 탈출 0.95 | 3 | 3 | 5 | 10 | 10 | 6,861 |
+| active_f2p_plus | ×1.20, 합류 3, 기준 0.30 | 2 | 2 | 5 | 9 | 9 | 6,876 |
+| mid_spender | 기본 | 2 | 4 | 4 | 58 | 58 | 6,960 |
+| whale | 기본 | 1 | 3 | 3 | 27 | 27 | 7,081 |
+
+- 해석: 3차까지는 목표(3차 25~35일)보다 5~7배 빠르고, 4차는 상급 수중 보스 정수 벽 하나로 "10일 또는 영원히"로 갈린다. 과금은 벽을 못 넘는다(보스 처치율은 에너지로 안 오른다). active_f2p는 20일에 콘텐츠가 끝난다(`CONTENT_END`).
+- 보호 재조정: 정제석이 병목이라 90일 11~34회, 메소 11만~34만 소비에 그친다(보유 5,000만~3억). 메소 소모처로 기능하지 않는다.
+- 후속(같은 날, 사용자 지시, 데이터 반영·Maker 로그 확인 완료, 미커밋)
+  - 임무·리그 정제석 하루 3개 가정(`daily_refine_stones`).
+  - 보호 재조정 20,000 메소(`SkillSystemRuleData.ENGRAVING_PROTECTED_REFINE_GOLD_COST`, 30,000에서 인하).
+  - 마나석 환율은 100/1,000/10,000 유지(`SettlementRuleData.MANA_STONE_EXCHANGE_RATES`).
+  - 구형 '전투 승리 시 마나석 묶음 20% 드롭'(`MANUAL_ITEM_BATTLE_MANA_DROP_CHANCE_BP = 0`)은 폐지하고, **채광을 주 수급처(약 67%)**, **몬스터 사냥을 보조 잔돈(약 18~25%)**으로 전환함.
+    - 정제석 비용 인하(30,000→20,000)에 맞춰 1회 탐험당 총 메소 획득 기대값도 2/3 수준으로 정밀 재조정.
+    - 채광(Mining): 던전 등급별 대량 마나석 확정/높은 확률 지급 + 2~10% 상위 잭팟.
+    - 몬스터 처치: 개체별 던전 등급 및 일반/정예 판별 드롭 + 2~8% 상위 잭팟.
+    - 보스·히든 보스·보물상자 마나석은 기존 테이블 유지.
+  - 스냅샷 `runs/snap_0929b`·코호트 `runs/reference_20260929b`는 환율 17/170/1,700 시점이라 **무효**다. 새 CSV로 스냅샷·코호트(`%TEMP%\ev_20260928\ev3\cohort_x14_noleague.json`, 리그 0회)를 다시 뜬 뒤 90일 5개 프로필(`ev_0929b_90d.json`)을 돌려 메소 수입 대 재조정·승급 비용 비를 확인해야 한다(아직 실행 전).
+  - `snap_0929`·`reference_20260929`도 CSV 변경 전이라 쓰지 않는다.
+- 난이도만 올려 곡선을 맞추는 안을 모델로 시험했다(`%TEMP%` 솔버, 권장 전투력만 바꾸고 몬스터는 같은 비율 목표로 재보정된다고 가정). 10회 반복이 수렴하지 않았다. 중급 수중을 경로 상한(4,073) 위로 올리자 drain_3·mid_spender·whale이 90일 내내 중급 정수에 막혔고, active_f2p는 3차 29일까지 갔지만 상급 수중 정수에서 멈추거나 4차가 36~54일로 흔들렸다. 등급 권장 전투력은 경로 상한 이하여야 한다(`monster_calibration` ladder 규칙). 몬스터 재보정은 적용하지 않았고 결정 대기다(§3-6).
+
 ### 과거 결과 (구 밸런스 — 이제 무효, 비교용)
 
 스냅샷: `14a9e667` + 탐험 AI 수정. 장비·스킬 밸런스 커밋(25b84269, 51a0ba84)과 새 전투력 기준 **이전**이다.
@@ -74,6 +117,10 @@
    - C(권장): TOP을 UPPER 위(약 8,400~10,000)로 재배치하고 몬스터를 맞추며, 장기 성장(메소 소모형 강화, 은퇴·교관 순환 등)을 함께 둔다.
 2. 4차 승급 이후 장기 성장 수단과 메소 소모처.
 3. AI 성향 BOSS, PARTY_HUNT, TREASURE가 전투를 전혀 하지 않는 것이 의도인지.
+4. (A안 채택으로 해결) 새 질문: 4차 승급이 상급 수중(권장 5,500, 등급 천장 근처) 보스 정수를 요구해 무과금이 90일 안에 4차를 못 한다. 상급 수중·용암 권장 하향, 승급 재료 테마 수 축소, 또는 느린 4차를 의도로 둘지.
+5. (2026-09-29) 상급·최상급 난이도는 유지한다(사용자 지시). 목표 곡선(중급 1~2일, 2차 3~5일, 상급 12~18일, 3차 25~35일, 4차×3·최상급 85~90일)에 맞추려면 승급 재료 수량·정수 드롭률과 메소 소모처를 조정해야 한다. 후보 수치는 보고에 제시했고 확인 대기다. 이후 사용자가 정수 요구량 변경 대신 난이도 상향을 제안했다(6번).
+6. (2026-09-29) 성장곡선을 난이도(권장 전투력·몬스터 재보정)만으로 맞출지, 정수 드롭률·보스 처치 보상 등 에너지에 비례하는 수단과 섞을지.
+7. (2026-09-29) 마나석 드롭 1/5를 보스·히든 보스·보물상자·채굴 마나석에도 적용할지. 현재는 일반 전투 묶음과 등급 상승 드롭만 줄였다.
 
 기획 의도가 바뀌는 항목이므로 수치·문구를 먼저 제시하고 확인받은 뒤 반영한다(AGENTS.md 규칙).
 
@@ -207,5 +254,5 @@ python -B tools/msw/probes/ev_pipeline/grade_equivalence.py --snapshot $SNAP --c
 - 작업대: `tools/msw/balance/workbench.py` → `SimulationReports/`
 - 게임 기준 데이터
   - `RootDesk/MyDesk/Data/Catalogs/DungeonCatalogData.csv`(권장 전투력)
-  - `SkillPowerScoreData.csv`, `EngravingRuleData.csv`, `MonsterDropData.csv`, `LifecycleJobData.csv`(승급 1/3/7일)
+  - `SkillPowerScoreData.csv`, `EngravingRuleData.csv`, `MonsterDropData.csv`, `LifecycleJobData.csv`(승급 대기 3/6/9/12시간)
   - `SettlementRuleData.csv`(원정대 경험치), `PlayerResourceRuleData.csv`(에너지)

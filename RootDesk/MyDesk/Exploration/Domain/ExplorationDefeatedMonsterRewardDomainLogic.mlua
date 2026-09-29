@@ -54,13 +54,21 @@ script ExplorationDefeatedMonsterRewardDomainLogic extends Logic
 					extraSkillRecorded = true
 				end
 				if run ~= nil then
-					local gradeUp = _ManaStoneGradeUpDropPolicyLogic:RollForDefeatedMonster(
+					local drops = _ManaStoneGradeUpDropPolicyLogic:RollForDefeatedMonster(
 						run, party, battleKey, index, monsterId, rewardBp)
-					if gradeUp ~= nil then
+					if drops ~= nil then
 						party.recoveredResources = party.recoveredResources or { schemaVersion = 2 }
-						local cur = party.recoveredResources[gradeUp.resourceId] or 0
-						party.recoveredResources[gradeUp.resourceId] = cur + gradeUp.quantity
-						log("DE-DROP GRADE_UP_MANA_STONE_AWARDED id=" .. gradeUp.resourceId .. " qty=" .. gradeUp.quantity)
+						if drops.resourceId ~= nil then
+							local cur = party.recoveredResources[drops.resourceId] or 0
+							party.recoveredResources[drops.resourceId] = cur + drops.quantity
+							log("DE-DROP MANA_STONE_AWARDED id=" .. drops.resourceId .. " qty=" .. drops.quantity)
+						elseif drops.items ~= nil then
+							for _, drop in ipairs(drops.items) do
+								local cur = party.recoveredResources[drop.resourceId] or 0
+								party.recoveredResources[drop.resourceId] = cur + drop.quantity
+								log("DE-DROP MANA_STONE_AWARDED id=" .. drop.resourceId .. " qty=" .. drop.quantity)
+							end
+						end
 					end
 				end
 			end

@@ -259,7 +259,10 @@ script ManualExplorationActivityDomainLogic extends Logic
 		if rewardCalc.rareAwarded then
 			party.rareResourceCount = (party.rareResourceCount or 0) + 1
 		end
-		local itemBundle = _ManualRewardSummaryDomainLogic:BuildMiningResourceBundle(
+		local dungeon = _DungeonCatalogLogic:GetDungeon(run ~= nil and run.dungeonId or "")
+		local dungeonGradeOrder = (dungeon ~= nil and dungeon.gradeOrder ~= nil) and dungeon.gradeOrder or 1
+		local miningKey = "mining:" .. tostring(activity.nodeId or "") .. ":" .. tostring(activity.stage or 1) .. ":" .. tostring(run ~= nil and run.turn or 0) .. ":" .. tostring(party.partyId or "")
+		local itemBundle = _ManualRewardSummaryDomainLogic:BuildMiningResourceBundleWithDungeon(
 			score,
 			_ExplorationRuleCatalogLogic:GetInteger("MINIGAME_SCORE_MAX"),
 			rewardCalc.stageRewardBp,
@@ -267,7 +270,10 @@ script ManualExplorationActivityDomainLogic extends Logic
 			rewardCalc.extraBundleAwarded,
 			activity.siteKind,
 			obstaclePenaltyBp,
-			rewardCalc.rareAwarded and 1 or 0)
+			rewardCalc.rareAwarded and 1 or 0,
+			dungeonGradeOrder,
+			run,
+			miningKey)
 		_ManualRewardSummaryDomainLogic:AddRecoveredResources(party, itemBundle.resources)
 		_DungeonExperienceLogic:RecordMining(run, party, activity, score)
 		party.resourceClears += 1

@@ -391,6 +391,16 @@ script ManualRewardSummaryDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean RollBattleManaDrop(table run, string battleKey)
+		-- Deterministic per-battle roll for the regular battle mana-stone bundle (retries rebuild the same cargo).
+		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+		local chanceBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ITEM_BATTLE_MANA_DROP_CHANCE_BP")
+		if chanceBp >= bpFull then return true end
+		if chanceBp <= 0 then return false end
+		return _SettlementRewardPolicyLogic:StableRewardRoll(run, "battle-mana:" .. tostring(battleKey or ""), bpFull) < chanceBp
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildSharedBossResourceBundle()
 		-- Splits the one global shared-boss pool before participant allocation.
 		local totalUnits = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ITEM_SHARED_BOSS_POOL_UNITS")
@@ -410,6 +420,14 @@ script ManualRewardSummaryDomainLogic extends Logic
 	method table BuildMiningResourceBundle(integer verifiedScore, integer scoreMax, integer stageRewardBp,
 			integer miningEfficiencyBp, boolean extraBundleAwarded, string siteKind, integer obstaclePenaltyBp,
 			integer rareAmount)
+		return self:BuildMiningResourceBundleWithDungeon(verifiedScore, scoreMax, stageRewardBp,
+			miningEfficiencyBp, extraBundleAwarded, siteKind, obstaclePenaltyBp, rareAmount, 0, nil, "")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildMiningResourceBundleWithDungeon(integer verifiedScore, integer scoreMax, integer stageRewardBp,
+			integer miningEfficiencyBp, boolean extraBundleAwarded, string siteKind, integer obstaclePenaltyBp,
+			integer rareAmount, integer dungeonGradeOrder, table run, string miningKey)
 		-- Computes itemized farming independently from the unchanged staged resource-score mutation.
 		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		local minReward = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MIN_REWARD_UNITS")
@@ -431,6 +449,53 @@ script ManualRewardSummaryDomainLogic extends Logic
 		end
 		local resources = self:SplitMiningResourceUnits(totalUnits)
 		resources.rare_resource = math.max(0, math.floor(rareAmount or 0))
+
+		if siteKind == "ORE" and dungeonGradeOrder ~= nil and dungeonGradeOrder > 0 then
+			local gradeOrder = math.max(1, math.min(4, dungeonGradeOrder))
+			local salt = tostring(miningKey or "mining") .. ":"
+			local effRatio = math.max(0, math.min(bpFull, math.floor((stageRewardBp or bpFull) * (bpFull - penaltyBp) / bpFull))) / bpFull
+
+			if gradeOrder == 1 then
+				-- 하급 채광: 하급 마나석 3~4개 (3개 + 50% 1개) + 중급 마나석 1개 (5%)
+				local lowQty = 3
+				if run ~= nil and _SettlementRewardPolicyLogic:StableRewardRoll(run, salt .. "low-extra", bpFull) < math.floor(5000 * effRatio) then
+					lowQty = lowQty + 1
+				end
+				resources.low_mana_stone = (resources.low_mana_stone or 0) + lowQty
+				if run ~= nil and _SettlementRewardPolicyLogic:StableRewardRoll(run, salt .. "jackpot", bpFull) < math.floor(500 * effRatio) then
+					resources.mid_mana_stone = (resources.mid_mana_stone or 0) + 1
+				end
+			elseif gradeOrder == 2 then
+				-- 중급 채광: 중급 마나석 2개 확정 + 하급 마나석 1~2개 (1개 + 50% 1개) + 상급 마나석 1개 (2%)
+				resources.mid_mana_stone = (resources.mid_mana_stone or 0) + 2
+				local lowQty = 1
+				if run ~= nil and _SettlementRewardPolicyLogic:StableRewardRoll(run, salt .. "low-extra", bpFull) < math.floor(5000 * effRatio) then
+					lowQty = lowQty + 1
+				end
+				resources.low_mana_stone = (resources.low_mana_stone or 0) + lowQty
+				if run ~= nil and _SettlementRewardPolicyLogic:StableRewardRoll(run, salt .. "jackpot", bpFull) < math.floor(200 * effRatio) then
+					resources.high_mana_stone = (resources.high_mana_stone or 0) + 1
+				end
+			elseif gradeOrder == 3 then
+				-- 상급 채광: 중급 마나석 4~5개 (4개 + 50% 1개) + 상급 마나석 1개 (5%)
+				local midQty = 4
+				if run ~= nil and _SettlementRewardPolicyLogic:StableRewardRoll(run, salt .. "mid-extra", bpFull) < math.floor(5000 * effRatio) then
+					midQty = midQty + 1
+				end
+				resources.mid_mana_stone = (resources.mid_mana_stone or 0) + midQty
+				if run ~= nil and _SettlementRewardPolicyLogic:StableRewardRoll(run, salt .. "jackpot", bpFull) < math.floor(500 * effRatio) then
+					resources.high_mana_stone = (resources.high_mana_stone or 0) + 1
+				end
+			else
+				-- 최상급 채광: 상급 마나석 1개 확정 + 중급 마나석 1개 확정 + 상급 마나석 1개 추가 (10%)
+				resources.high_mana_stone = (resources.high_mana_stone or 0) + 1
+				resources.mid_mana_stone = (resources.mid_mana_stone or 0) + 1
+				if run ~= nil and _SettlementRewardPolicyLogic:StableRewardRoll(run, salt .. "jackpot", bpFull) < math.floor(1000 * effRatio) then
+					resources.high_mana_stone = (resources.high_mana_stone or 0) + 1
+				end
+			end
+		end
+
 		return { resources = resources, totalUnits = totalUnits, primaryUnits = primaryUnits,
 			extraUnits = extraUnits, miningEfficiencyBp = effectiveMiningBp }
 	end
