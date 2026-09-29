@@ -1,16 +1,24 @@
+import json
 import re
 import unittest
 from pathlib import Path
 
 from tools.msw.balance.catalog_snapshot import InputError
 from tools.msw.balance.good_player_model import (
-    INDIVIDUAL_MONSTER_MANA, MINING_MANA, _expected_mining_mana, _expected_mining_xp,
-    _expected_target_mana_resources, _individual_monster_mana_per_kill, _mining_plan)
+    MINING_MANA, _expected_mining_mana, _expected_mining_xp, _expected_target_mana_resources,
+    _mining_plan, _monster_mana_per_kill, _monster_mana_tier, _monster_mana_tiers, _role_monster_mana_per_kill)
 from tools.msw.balance.scenario_schema import _validate_ev_profile, _validate_ev_root
 
 ROOT = Path(__file__).resolve().parents[4]
-POLICY_LUA = ROOT / "RootDesk/MyDesk/Exploration/Policy/ManaStoneGradeUpDropPolicyLogic.mlua"
 SUMMARY_LUA = ROOT / "RootDesk/MyDesk/Exploration/Domain/ManualRewardSummaryDomainLogic.mlua"
+
+
+TIERS = {"1": [{"resourceId": "low_mana_stone", "quantity": 0, "chanceBp": 2500},
+               {"resourceId": "mid_mana_stone", "quantity": 0, "chanceBp": 50}],
+         "2": [{"resourceId": "low_mana_stone", "quantity": 0, "chanceBp": 4000},
+               {"resourceId": "mid_mana_stone", "quantity": 0, "chanceBp": 1000}],
+         "5": [{"resourceId": "mid_mana_stone", "quantity": 1, "chanceBp": 0},
+               {"resourceId": "high_mana_stone", "quantity": 0, "chanceBp": 400}]}
 
 
 class FakeSnapshot:
@@ -30,7 +38,13 @@ class FakeSnapshot:
                 {"gradeId": "HIGHEST", "stage1RewardBp": "10000", "stage2RewardBp": "5000", "stage3RewardBp": "2500"}],
             "SettlementProgressionGradeData": [
                 {"grade": "LOW", "miningExpMin": "30", "miningExpMax": "50", "miningExpMaxBonusBp": "2000"}],
-            "DungeonMonsterPoolData": [], "MonsterFullData": [],
+            "DungeonMonsterPoolData": [
+                {"dungeonId": "DUN_LOW_FOREST", "monsterRole": "NORMAL", "monsterId": "slime", "weight": "100"},
+                {"dungeonId": "DUN_LOW_FOREST", "monsterRole": "ELITE", "monsterId": "evil_eye", "weight": "35"},
+                {"dungeonId": "DUN_MID_FOREST", "monsterRole": "NORMAL", "monsterId": "evil_eye", "weight": "100"}],
+            "MonsterFullData": [{"monsterId": "slime", "sourceGradeOrder": "1"},
+                                {"monsterId": "evil_eye", "sourceGradeOrder": "2"}],
+            "SettlementRuleData": [{"ruleId": "MONSTER_MANA_DROP_BY_TIER", "jsonValue": json.dumps(TIERS)}],
         }
 
     def rows(self, table):
@@ -38,6 +52,7 @@ class FakeSnapshot:
 
 
 LOW = {"dungeon_id": "DUN_LOW_FOREST", "grade": "LOWER", "grade_order": 1}
+MID = {"dungeon_id": "DUN_MID_FOREST", "grade": "MIDDLE", "grade_order": 2}
 
 
 def _lua_block(text, start, end):
@@ -45,43 +60,42 @@ def _lua_block(text, start, end):
 
 
 class ManaIncomeModelTests(unittest.TestCase):
-    def test_python_tables_mirror_lua_constants(self):
-        # Chances in authored order: elite grades 1..4 then normal grades 1..4; mining grades 1..4.
-        policy = POLICY_LUA.read_text(encoding="utf-8")
-        lua_chances = [int(v) for v in re.findall(r"math\.floor\((\d+) \* bpRatio\)", policy)]
-        py_chances = [chance for role in ("ELITE", "NORMAL") for order in (1, 2, 3, 4)
-                      for _, _, chance in INDIVIDUAL_MONSTER_MANA[(role, order)] if chance]
-        self.assertEqual(lua_chances, py_chances)
+    def test_mining_table_mirrors_lua_constants(self):
+        # Chances in authored order, mining grades 1..4 (monster drops are read from SettlementRuleData).
         mining = _lua_block(SUMMARY_LUA.read_text(encoding="utf-8"), 'if siteKind == "ORE" and dungeonGradeOrder',
                             "return { resources = resources")
         lua_mining = [int(v) for v in re.findall(r"math\.floor\((\d+) \* effRatio\)", mining)]
         py_mining = [chance for order in (1, 2, 3, 4) for _, _, chance in MINING_MANA[order] if chance]
         self.assertEqual(lua_mining, py_mining)
-        # Guaranteed quantities: "local lowQty/midQty = N" rolls a +1 on top (guaranteed and chance);
-        # a literal grant is fixed only when the entry has no chance (else it is the rolled "+1"/"quantity = 1").
-        self.assertEqual([int(v) for v in re.findall(r"local (?:low|mid)Qty = (\d+)", policy)],
-                         [g for order in (1, 2, 3, 4) for _, g, c in INDIVIDUAL_MONSTER_MANA[("ELITE", order)]
-                          if g and c])
-        self.assertEqual([int(v) for v in re.findall(r"quantity = (\d+) }\)\n", policy)
-                          if v != "1"],
-                         [g for order in (1, 2, 3, 4) for _, g, c in INDIVIDUAL_MONSTER_MANA[("ELITE", order)]
-                          if g and not c])
         self.assertEqual([int(v) for v in re.findall(r"local (?:low|mid)Qty = (\d+)", mining)],
                          [g for order in (1, 2, 3, 4) for _, g, c in MINING_MANA[order] if g and c])
         self.assertEqual([int(v) for v in re.findall(r"or 0\) \+ (\d+)\n", mining)],
                          [g if not c else 1 for order in (1, 2, 3, 4) for _, g, c in MINING_MANA[order]
                           if not (g and c)])
 
-    def test_elite_and_normal_expectations_scale_with_reward_bp(self):
-        full = _individual_monster_mana_per_kill(1, "ELITE", 10000, 10000)
-        self.assertAlmostEqual(full["low_mana_stone"], 1.5)
-        self.assertAlmostEqual(full["mid_mana_stone"], 0.08)
-        repeat = _individual_monster_mana_per_kill(1, "ELITE", 5000, 10000)
-        self.assertAlmostEqual(repeat["low_mana_stone"], 1.25)  # guaranteed 1 + 25%
-        self.assertAlmostEqual(repeat["mid_mana_stone"], 0.04)
-        boss = _individual_monster_mana_per_kill(3, "BOSS", 10000, 10000)  # non-elite table
-        self.assertAlmostEqual(boss["mid_mana_stone"], 0.25)
-        self.assertEqual(_individual_monster_mana_per_kill(1, "ELITE", 0, 10000), {})
+    def test_tier_follows_monster_grade_and_elite_node(self):
+        self.assertEqual(_monster_mana_tier(1, 1, "NORMAL"), 1)
+        self.assertEqual(_monster_mana_tier(2, 1, "ELITE"), 2)
+        self.assertEqual(_monster_mana_tier(2, 2, "NORMAL"), 2)
+        self.assertEqual(_monster_mana_tier(4, 4, "ELITE"), 5)
+        self.assertEqual(_monster_mana_tier(1, 1, "BOSS"), 1)
+
+    def test_same_species_same_mana_on_low_elite_and_mid_normal(self):
+        tiers = _monster_mana_tiers(FakeSnapshot())
+        low_elite = _role_monster_mana_per_kill(FakeSnapshot(), LOW, "ELITE", 10000, 10000, tiers)
+        mid_normal = _role_monster_mana_per_kill(FakeSnapshot(), MID, "NORMAL", 10000, 10000, tiers)
+        self.assertEqual(low_elite, mid_normal)
+        self.assertAlmostEqual(low_elite["low_mana_stone"], 0.4)
+
+    def test_per_kill_expectation_scales_chances_and_keeps_guarantees(self):
+        tiers = _monster_mana_tiers(FakeSnapshot())
+        self.assertAlmostEqual(_monster_mana_per_kill(tiers, 1, 5000, 10000)["low_mana_stone"], 0.125)
+        top_elite = _monster_mana_per_kill(tiers, 5, 5000, 10000)
+        self.assertAlmostEqual(top_elite["mid_mana_stone"], 1.0)
+        self.assertAlmostEqual(top_elite["high_mana_stone"], 0.02)
+        self.assertEqual(_monster_mana_per_kill(tiers, 4, 10000, 10000),
+                         _monster_mana_per_kill(tiers, 2, 10000, 10000))  # missing tier falls back down
+        self.assertEqual(_monster_mana_per_kill(tiers, 1, 0, 10000), {})
 
     def test_mining_expectation_uses_stage_reward_for_chances_only(self):
         stage1 = _expected_mining_mana(FakeSnapshot(), 1, {1: 1.0})
@@ -101,9 +115,9 @@ class ManaIncomeModelTests(unittest.TestCase):
             observed_reward_eligible_kills=4, observed_role_kills={"NORMAL": 2, "ELITE": 2},
             observed_repeat_kills=0, mining=plan, by_source=parts)
         self.assertEqual(parts["battle_bundle"], {})
-        self.assertAlmostEqual(parts["monster"]["low_mana_stone"], 2 * 0.25 + 2 * 1.5)
+        self.assertAlmostEqual(parts["monster"]["low_mana_stone"], 2 * 0.25 + 2 * 0.4)
         self.assertAlmostEqual(parts["mining"]["low_mana_stone"], 7.0)
-        self.assertAlmostEqual(total["low_mana_stone"], 10.5)
+        self.assertAlmostEqual(total["low_mana_stone"], 1.3 + 7.0)
         half = {}
         _expected_target_mana_resources(
             FakeSnapshot(bundle_chance_bp=5000), LOW, observed_full_reward_battles=2, observed_repeat_battles=0,
@@ -135,6 +149,12 @@ class ManaIncomeModelTests(unittest.TestCase):
         _validate_ev_profile({"daily_meso": 5000, "mining_activities_per_run": 0}, "p")
         with self.assertRaises(InputError):
             _validate_ev_profile({"daily_meso": -1}, "p")
+
+    def test_reference_profile_list_schema(self):
+        _validate_ev_profile({"reference_profile_id": ["hunt_free", "hunt_pass"]}, "p")
+        for bad in ([], ["a", "a"], ["bad id"]):
+            with self.assertRaises(InputError):
+                _validate_ev_profile({"reference_profile_id": bad}, "p")
 
     def test_mining_xp_score_bonus(self):
         self.assertAlmostEqual(_expected_mining_xp(FakeSnapshot(), LOW, 1.0), 40 * 1.2)

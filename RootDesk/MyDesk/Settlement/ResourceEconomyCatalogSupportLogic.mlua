@@ -282,7 +282,7 @@ script ResourceEconomyCatalogSupportLogic extends Logic
 		end
 		for _, ruleId in ipairs({ "BOSS_DROP_RATE_BANDS", "BOSS_EXP_RATE_BANDS",
 			"THEME_DROP_RATE_BP", "EQUIPMENT_TOP_LEVEL_SOURCE_MULTIPLIER", "BOSS_ESSENCE_DROP",
-			"BOSS_TIER_SKILL_STONE_CHANCE_BP" }) do
+			"BOSS_TIER_SKILL_STONE_CHANCE_BP", "MONSTER_MANA_DROP_BY_TIER" }) do
 			if jsonRules[ruleId] == nil then
 				return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_RULE_MISSING",
 					dataSet = "SettlementRuleData", row = 0, column = ruleId }
@@ -316,6 +316,22 @@ script ResourceEconomyCatalogSupportLogic extends Logic
 				or rule.quantity < 1 or not self:IsNonNegativeInteger(rule.bonusChanceBp)
 				or rule.bonusChanceBp > basisPoints then
 				return "BOSS_ESSENCE_DROP"
+			end
+		end
+		-- Monster mana: tiers "1".."N" without gaps, each a list of {resourceId, quantity, chanceBp} that can drop.
+		local manaTiers = jsonRules.MONSTER_MANA_DROP_BY_TIER
+		local tierCount = 0
+		for _ in pairs(manaTiers) do tierCount += 1 end
+		if tierCount < 1 then return "MONSTER_MANA_DROP_BY_TIER" end
+		for tier = 1, tierCount do
+			local rows = manaTiers[tostring(tier)]
+			if type(rows) ~= "table" or #rows < 1 then return "MONSTER_MANA_DROP_BY_TIER" end
+			for _, row in ipairs(rows) do
+				if type(row) ~= "table" or type(row.resourceId) ~= "string" or row.resourceId == ""
+					or not self:IsNonNegativeInteger(row.quantity) or not self:IsNonNegativeInteger(row.chanceBp)
+					or row.chanceBp > basisPoints or (row.quantity < 1 and row.chanceBp < 1) then
+					return "MONSTER_MANA_DROP_BY_TIER"
+				end
 			end
 		end
 		-- Theme drop rates and boss top-level multipliers are integer maps keyed by upper-case ids.

@@ -403,20 +403,6 @@ def _battle_resource_bundle(snapshot: CatalogSnapshot, reward_bp: int) -> dict[s
     return _split_battle_resource_units(snapshot, total_units)
 
 
-# ManaStoneGradeUpDropPolicyLogic.RollForDefeatedMonster (2026-09-29 individual drops), mirrored in the
-# authored order: (resource_id, guaranteed quantity, extra chance bp). Every chance is floor(bp x rewardBp
-# ratio); guaranteed quantities need only a positive ratio. Non-elite roles (NORMAL and BOSS) share a table.
-# tests/test_mana_income_model.py checks these constants against the Lua source.
-INDIVIDUAL_MONSTER_MANA = {
-    ("ELITE", 1): (("low_mana_stone", 1, 5000), ("mid_mana_stone", 0, 800)),
-    ("ELITE", 2): (("low_mana_stone", 3, 0), ("mid_mana_stone", 0, 5000), ("high_mana_stone", 0, 200)),
-    ("ELITE", 3): (("mid_mana_stone", 1, 5000), ("high_mana_stone", 0, 500)),
-    ("ELITE", 4): (("mid_mana_stone", 3, 0), ("high_mana_stone", 0, 800)),
-    ("NORMAL", 1): (("low_mana_stone", 0, 2500), ("mid_mana_stone", 0, 50)),
-    ("NORMAL", 2): (("low_mana_stone", 0, 4000), ("mid_mana_stone", 0, 1000), ("high_mana_stone", 0, 30)),
-    ("NORMAL", 3): (("mid_mana_stone", 0, 2500), ("high_mana_stone", 0, 100)),
-    ("NORMAL", 4): (("mid_mana_stone", 0, 5000), ("high_mana_stone", 0, 200)),
-}
 # ManualRewardSummaryDomainLogic.BuildMiningResourceBundleWithDungeon: ORE mining mana by dungeon gradeOrder.
 # Chances scale with floor(stageRewardBp x (1 - obstacle penalty)) / full; guaranteed quantities do not.
 MINING_MANA = {
@@ -429,7 +415,8 @@ MINING_STAGE_FIELDS = {1: "stage1RewardBp", 2: "stage2RewardBp", 3: "stage3Rewar
 
 
 def _uses_individual_mana_drops(snapshot: CatalogSnapshot) -> bool:
-    """The 2026-09-29 economy adds the battle-bundle drop chance with the individual-drop and mining tables."""
+    """The 2026-09-29 economy adds the battle-bundle drop chance with the individual-drop and mining tables.
+    Individual drops read SettlementRuleData.MONSTER_MANA_DROP_BY_TIER; a snapshot without it is rejected."""
     return any(row.get("ruleId") == "MANUAL_ITEM_BATTLE_MANA_DROP_CHANCE_BP"
                for row in snapshot.rows("ExplorationNumericRuleData"))
 
@@ -445,10 +432,43 @@ def _table_expectation(table, ratio_bp: int, full_bp: int) -> dict[str, float]:
     return result
 
 
-def _individual_monster_mana_per_kill(grade_order: int, role: str, reward_bp: int, full_bp: int) -> dict[str, float]:
-    order = max(1, min(4, int(grade_order)))
-    key = ("ELITE" if str(role).upper() == "ELITE" else "NORMAL", order)
-    return dict(_table_expectation(INDIVIDUAL_MONSTER_MANA[key], min(full_bp, max(0, int(reward_bp))), full_bp))
+def _monster_mana_tiers(snapshot: CatalogSnapshot) -> dict[int, tuple]:
+    """SettlementRuleData.MONSTER_MANA_DROP_BY_TIER: tier -> ((resource, guaranteed, chance bp), ...)."""
+    raw = _settlement_json_rule(snapshot, "MONSTER_MANA_DROP_BY_TIER")
+    return {int(tier): tuple((str(row["resourceId"]), int(row["quantity"]), int(row["chanceBp"])) for row in rows)
+            for tier, rows in raw.items()}
+
+
+def _monster_mana_tier(source_grade_order: int, dungeon_grade_order: int, role: str) -> int:
+    """ManaStoneGradeUpDropPolicyLogic.ResolveMonsterManaTier: the monster's own grade, and an elite node is
+    worth one grade above the dungeon (its species is a normal monster one dungeon grade up)."""
+    node_tier = int(dungeon_grade_order) + (1 if str(role).upper() == "ELITE" else 0)
+    return max(1, int(source_grade_order or 1), node_tier)
+
+
+def _monster_mana_per_kill(tiers: dict[int, tuple], tier: int, reward_bp: int, full_bp: int) -> dict[str, float]:
+    while tier > 1 and tier not in tiers:
+        tier -= 1
+    return dict(_table_expectation(tiers.get(tier, ()), min(full_bp, max(0, int(reward_bp))), full_bp))
+
+
+def _role_monster_mana_per_kill(snapshot: CatalogSnapshot, dungeon: dict[str, Any], role: str, reward_bp: int,
+                                full_bp: int, tiers: dict[int, tuple]) -> dict[str, float]:
+    """Pool-weighted per-kill mana of one encounter role in the target dungeon."""
+    grade_order = int(dungeon["grade_order"])
+    monsters = {str(row.get("monsterId", "")): row for row in snapshot.rows("MonsterFullData")}
+    role_pool = [row for row in snapshot.rows("DungeonMonsterPoolData")
+                 if str(row.get("dungeonId", "")) == dungeon["dungeon_id"]
+                 and str(row.get("monsterRole", "")).upper() == role and int(row.get("weight", 0) or 0) > 0]
+    weights = [(int(row["weight"]), int((monsters.get(str(row["monsterId"])) or {}).get("sourceGradeOrder", 0)
+                                        or grade_order)) for row in role_pool] or [(1, grade_order)]
+    total_weight = sum(weight for weight, _ in weights)
+    result: dict[str, float] = defaultdict(float)
+    for weight, source_order in weights:
+        tier = _monster_mana_tier(source_order, grade_order, role)
+        for resource_id, quantity in _monster_mana_per_kill(tiers, tier, reward_bp, full_bp).items():
+            result[resource_id] += weight / total_weight * quantity
+    return dict(result)
 
 
 def _mining_grade_rule(snapshot: CatalogSnapshot, grade_order: int) -> dict[str, Any]:
@@ -526,12 +546,14 @@ def _expected_target_mana_resources(snapshot: CatalogSnapshot, dungeon: dict[str
     role_shares = {role: max(0.0, float(value)) / role_total for role, value in observed_role_kills.items()} \
         if role_total > 0 else {"NORMAL": 1.0}
     if individual:
-        # Every monster of a won battle rolls its dungeon-grade/role table; repeat battles scale the chances.
+        # Every monster of a won battle rolls its tier table (own grade; elite node = dungeon grade + 1);
+        # repeat battles scale the chances.
+        tiers = _monster_mana_tiers(snapshot)
         kills_by_bp = ((full_bp, max(0.0, observed_reward_eligible_kills)), (repeat_bp, max(0.0, observed_repeat_kills)))
         for role, role_share in role_shares.items():
             for reward_bp, kills in kills_by_bp:
-                for resource_id, quantity in _individual_monster_mana_per_kill(
-                        int(dungeon["grade_order"]), role, reward_bp, full_bp).items():
+                for resource_id, quantity in _role_monster_mana_per_kill(
+                        snapshot, dungeon, role, reward_bp, full_bp, tiers).items():
                     parts["monster"][resource_id] += kills * role_share * quantity
         if mining and mining["activities_per_run"] > 0:
             for resource_id, quantity in _expected_mining_mana(
@@ -1581,9 +1603,13 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
     ev = scenario.get("ev_model") or {}
     profile_ev = profile.get("ev_model") or {}
     ev = _apply_skilled_player_overrides(ev, profile_ev)
-    reference_profile_id = str(profile_ev.get("reference_profile_id", profile["id"]))
+    # One reference profile id, "ALL", or a list of ids (e.g. only the hunting profiles of a mixed cohort).
+    reference_ref = profile_ev.get("reference_profile_id", profile["id"])
+    reference_ids = None if reference_ref == "ALL" else (
+        {str(reference_ref)} if isinstance(reference_ref, str) else {str(item) for item in reference_ref})
+    reference_profile_id = reference_ref if isinstance(reference_ref, str) else ",".join(sorted(reference_ids))
     samples = [row for row in reference_rows
-               if reference_profile_id == "ALL" or row["profile_id"] == reference_profile_id]
+               if reference_ids is None or row["profile_id"] in reference_ids]
     if not samples:
         raise InputError(f"No reference expeditions for profile {reference_profile_id}")
     mean_safe_xp = sum(float(row["safe_exit_xp"]) for row in samples) / len(samples)
@@ -1620,7 +1646,7 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
     drop_kill_cap = _number_rule(snapshot, "NORMAL_DROP_KILL_CAP")
     projected_eligible_kills = min(float(drop_kill_cap), max(0.0, mean_eligible_kills))
     initial_state = _reference_initial_state(
-        reference, samples[0]["profile_id"] if reference_profile_id == "ALL" else reference_profile_id,
+        reference, samples[0]["profile_id"],
         reference_manifest)
     power_context = _initial_power_context(initial_state, _power_score_table(snapshot))
     initial_equipment_power = sum(power_context["initial_slots"]["ARMOR"] + power_context["initial_slots"]["ACCESSORY"]) \

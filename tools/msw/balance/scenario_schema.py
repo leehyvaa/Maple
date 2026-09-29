@@ -146,7 +146,14 @@ def _validate_ev_root(value: Any) -> None:
 def _validate_ev_profile(value: Any, identity: str) -> None:
     ev = _object(value, f"{identity}.ev_model", EV_PROFILE_KEYS)
     if "reference_profile_id" in ev:
-        _identifier(ev["reference_profile_id"], f"{identity}.ev_model.reference_profile_id")
+        reference = ev["reference_profile_id"]
+        if isinstance(reference, list):
+            if not 1 <= len(reference) <= 50 or len(set(map(str, reference))) != len(reference):
+                raise InputError(f"{identity}.ev_model.reference_profile_id list must hold 1..50 distinct ids")
+            for item in reference:
+                _identifier(item, f"{identity}.ev_model.reference_profile_id entry")
+        else:
+            _identifier(reference, f"{identity}.ev_model.reference_profile_id")
     if "daily_play_minutes" in ev:
         _finite(ev["daily_play_minutes"], f"{identity}.ev_model.daily_play_minutes", 1, 1440)
     for field in ("energy_purchase_bundles_per_day", "daily_crystal_income"):
