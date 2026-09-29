@@ -149,7 +149,7 @@ python tools/msw/liveops/verify_analytics.py --suite core
 
 고정 월드·환경·허용 profile을 바꾸고 재시작하면 새 설정으로 처리할 수 없는 과거 대기는 실패 처리한다. 대기 작업도 기한이 지나면 슬롯을 해제한다. 실패 상태를 저장하는 도중 DB가 잠시 끊겨도 해당 작업의 상태 기록을 다음 작업 전에 재시도하며, 성공한 READY 저장의 응답만 유실된 경우에는 검증된 파일을 삭제하지 않는다.
 
-운영자 PC의 비공개 설정 JSON에는 `origin`(경로 없는 HTTPS 원점), `export_token`, `worldId`, `environment`, `profile`을 넣고 `DownloadAnalytics.cmd <설정파일> <저장폴더>`를 실행한다. 외부 HTTPS 연결과 인증서는 기존 역방향 프록시에서 제공해야 한다. 이 코드가 HTTPS 호스트를 생성하거나 운영 설정을 자동 변경하지 않는다.
+운영자 PC의 비공개 설정 JSON에는 `origin`(경로 없는 HTTPS 원점), `export_token`, `worldId`, `environment`, `profile`을 넣고 `StartAnalytics.cmd --config <설정파일> --output <저장폴더>`를 실행한다. 외부 HTTPS 연결과 인증서는 기존 역방향 프록시에서 제공해야 한다. 이 코드가 HTTPS 호스트를 생성하거나 운영 설정을 자동 변경하지 않는다.
 
 다운로드 중단 후 같은 명령은 저장한 작업 ID로 재개한다. `analytics.fetch.json`과 `.part.identity.json`에는 범위·파일 ID·hash만 보존하고 토큰은 기록하지 않는다. 파일 ID/hash가 다른 임시 파일은 이어 붙이지 않으며, Range 요청을 무시한 전체 응답은 처음부터 쓴다. 자동 redirect는 자격 증명 전송 전에 거절한다. ZIP의 실제 파일 목록과 manifest를 양방향 대조하고 hash·패키지 검증까지 통과한 뒤에만 `analytics.zip`을 교체한다. 실패한 새 다운로드가 기존 정상 ZIP을 덮어쓰지 않는다.
 
@@ -173,12 +173,47 @@ python tools/msw/liveops/verify_analytics.py --suite core
 
 `test_analytics_dataset_identity_regression.py`는 같은 파일명·건수의 다른 자료, 관측 기준시각·profile 차이, 재생성 안정성, 최종 품질 집계를 포함한 지문과 manifest·재개봉 DB·조회·HTML 보고서의 ID 일치를 검사한다. `test_analytics_export_streaming_regression.py`는 원천 문서가 importer 준비 후 순회되는지, 전체 행과 수집 원본이 보존되는지, 순회 중 실패가 이전 정상 ZIP을 덮어쓰지 않는지 검사한다. 파일 해시와 ZIP 읽기의 분할 처리, 길이·해시·마지막 조각 변조 거절, 추출 중단 시 기존 파일 보존과 정상 재시도도 검사한다. 두 파일은 같은 핵심 검사에 포함하며 합성 문서·임시 SQLite·ZIP만 사용한다.
 
-문의 알림은 `DE_SUPPORT_DISCORD_PRIVATE_V1/config`의 `webhook`으로 Discord **알림 채널**에 계속 전송합니다. 전체 진단 기록은 Discord로 보내지 않습니다. 운영 문의함의 **통합 기록 내보내기**는 기존 `DE_LIVEOPS_TRANSPORT_PRIVATE_V1/config`의 HTTPS 원점과 ingest token으로 `/ingest`에 `DE_SUPPORT_CASE_EXPORT`를 보내며, 수집기는 분석 문서와 분리된 `support.sqlite`에 원자 저장합니다.
+문의 알림은 `DE_SUPPORT_DISCORD_PRIVATE_V1/config`의 `webhook`으로 Discord **알림 채널**에 계속 전송합니다. 전체 진단 기록은 Discord로 보내지 않습니다. 운영 문의함의 **이 문의 로그 다운로드**는 기존 `DE_LIVEOPS_TRANSPORT_PRIVATE_V1/config`의 HTTPS 원점과 ingest token으로 `/ingest`에 `DE_SUPPORT_CASE_EXPORT`를 보내며, 수집기는 분석 문서와 분리된 `support.sqlite`에 원자 저장합니다.
 
-수집 호스트에는 ingest·분석 다운로드 토큰과 다른 `DE_SUPPORT_DOWNLOAD_TOKEN`(무작위 32자 이상)을 설정합니다. 운영자 PC의 `%LOCALAPPDATA%\DungeonExplorers\LiveOps\support-remote.json`에는 `origin`, `support_download_token`, `worldId`, `environment`만 넣습니다. `DownloadSupportExports.cmd` 또는 호환 진입점 `StartSupportExports.cmd`를 실행하면 아직 받지 않은 문의를 `SupportExports/MAKER|PUBLISHED/`의 원본 JSON과 오프라인 HTML로 저장합니다. 커서는 `SupportExports/.oracle-fetch.json`에 남지만 토큰은 기록하지 않습니다. 서버의 정확한 길이·SHA-256과 JSON 스키마를 확인한 뒤에만 커서를 전진합니다.
+수집 호스트에는 ingest·분석 다운로드 토큰과 다른 `DE_SUPPORT_DOWNLOAD_TOKEN`(무작위 32자 이상)을 설정합니다. 운영자 PC의 `%LOCALAPPDATA%\DungeonExplorers\LiveOps\support-remote.json`에는 `origin`, `support_download_token`, `worldId`, `environment`만 넣습니다. `tools/msw/liveops/StartSupportExports.cmd`를 실행하면 아직 받지 않은 문의를 `SupportExports/MAKER|PUBLISHED/`의 원본 JSON과 오프라인 HTML로 저장합니다. 커서는 `SupportExports/.oracle-fetch.json`에 남지만 토큰은 기록하지 않습니다. 서버의 정확한 길이·SHA-256과 JSON 스키마를 확인한 뒤에만 커서를 전진합니다.
 
 커서는 원점·월드·환경뿐 아니라 `support.sqlite`에 영속 저장된 저장소 식별자(`storeId`)에도 연결됩니다. 같은 DB를 다시 열 때는 이어서 받지만, 같은 주소의 새 DB로 교체되었거나 기존 커서에 저장소 식별자가 없으면 처음부터 목록을 다시 확인합니다. 기존 원본 JSON·HTML은 삭제하지 않습니다. 다운로드 도구 갱신 시 수집기도 함께 갱신해야 하며, 서버의 저장소 식별자가 없거나 잘못되었거나 다운로드 도중 저장소가 바뀌면 성공으로 처리하지 않고 중단합니다. 이 보호는 새 DB 교체를 대상으로 하며, 동일한 `storeId`를 유지한 과거 DB 백업으로의 롤백 감지를 보장하지 않습니다.
 
 지원 자료 다운로드 회귀는 프로젝트 루트에서 `python -B -m unittest discover -s tools/msw/liveops/tests -p test_support_remote_regression.py -v`로 실행합니다. 임시 SQLite와 로컬 HTTP 서버를 사용하며, 실제 운영 호스트나 사용자 자료를 변경하지 않습니다.
 
 기존 `support_case_receiver.py`와 Discord 로그 채널 수신기는 과거 `DE_SUPPORT_EXPORT_V1` 메시지 복구용으로만 남습니다. 신규 내보내기에는 Discord 봇, Message Content Intent, `exportWebhook`, `DE_DISCORD_EXPORT_WEBHOOK_URL`이 필요하지 않습니다.
+
+## 폴더와 실행 진입점
+
+| 위치 | 역할 |
+|---|---|
+| 루트 StartAnalytics.cmd | 최신 분석 자료 다운로드·검증 후 분석 화면 실행 |
+| tools/msw/liveops/StartSupportExports.cmd | 개발자용 문의 자료 일괄 다운로드 실행 |
+| tools/msw/liveops/ | 분석·수집·문의 도구 코드, HTML·JS·CSS, 설치 스크립트 |
+| tools/msw/liveops/data/ | 분석 화면에서 연 로컬 DB |
+| tools/msw/liveops/tests/ | 분석·수집·원격 다운로드 검사 |
+| tools/msw/tests/storage/ · tooling/ | 프로젝트 공통 문의 HTML·조립·타임라인 회귀 검사 |
+| SupportExports/ | 내려받은 문의 JSON·HTML과 수신 상태 |
+| %LOCALAPPDATA%/DungeonExplorers/LiveOps/ | PC별 연결 설정 |
+
+문의 전용 파일 support_case_html.py, support_case_review.py, support_case_receiver.py, support_case_download.html/js, support_case_timeline.js도 이 폴더에 모여 있습니다. 수동 변환은 프로젝트 루트에서 python tools/msw/liveops/support_case_html.py <파일>로 실행합니다. 구형 Discord 수신기는 복구 용도이며 현재 문의 다운로드는 support_remote.py를 사용합니다.
+
+## 더블클릭 실행
+
+루트에는 GameCatalog.cmd와 StartAnalytics.cmd만 둡니다. 개발자용 일괄 문의 실행기는 tools/msw/liveops/StartSupportExports.cmd입니다. 분석·일괄 문의 도구는 launch.py를 사용합니다. 최초 실행은 수집 서버 주소·월드 ID·환경·다운로드 전용 토큰을 입력받아 사용자 LocalAppData/DungeonExplorers/LiveOps의 analytics-remote.json 또는 support-remote.json에 저장합니다. 기존 문의 설정은 그대로 사용합니다. 토큰 입력은 숨김이며 게임 저장소에 저장하지 않습니다.
+
+StartAnalytics.cmd는 최신 패키지를 내려받아 검증·DB 추출 후 해당 자료로 화면을 엽니다. 기본 저장 위치는 tools/msw/liveops/data/downloads/의 서버·월드·환경·프로필별 하위 폴더입니다. 실패하면 기존 DB를 유지하고 기존 자료를 열지 선택받습니다. 화면 위에 다운로드 시각과 기존 자료 여부를 표시합니다. tools/msw/liveops/StartSupportExports.cmd는 문의를 증분 다운로드하고 SupportExports 폴더를 엽니다. 실패하면 성공으로 표시하지 않으며 기존 폴더 열기를 선택할 수 있습니다.
+
+공통 옵션: --config <설정파일>, --output <저장폴더>, --offline(기존 자료만 열기), --no-open(자동 창 열기 생략). 분석 추가 옵션은 --port입니다. 예: StartAnalytics.cmd --offline. 기존 단독 자료 열기는 python tools/msw/liveops/analytics.py serve --data <DB>를 사용합니다. ZIP 안에 포함된 StartAnalytics.cmd는 그 패키지 전용 오프라인 실행기로 유지합니다.
+
+통합 실행 회귀: python -X utf8 -B -m unittest discover -s tools/msw/liveops/tests -p test_launcher_regression.py. 다운로드→검증→열기 순서, 실패 시 기존 자료 보존, 환경별 캐시 분리, 최초 설정 재사용, 화면의 이전 자료 안내를 검사합니다.
+
+### 선택 문의의 브라우저 다운로드
+
+문의 선택 → **이 문의 로그 다운로드** → 주소 복사 → 일반 브라우저에 붙여넣기 → HTML 보고서 또는 원본 JSON 다운로드. 다른 PC에도 프로젝트·Python·CMD·장기 토큰이 필요하지 않습니다. 링크는 발급 후 5분간 해당 문의 한 건만 허용합니다. 만료되면 게임에서 다시 요청합니다. 링크를 가진 사람은 자료를 받을 수 있으므로 공유하지 않습니다. 브라우저 자동 열기는 지원하지 않습니다.
+
+서버는 /ingest ACK 이후 ingest 인증을 사용한 /support/exports/link에서 export ID·ticket ID·world·environment를 대조합니다. support_download.py는 export ID·SHA-256·만료 시각에 HMAC을 서명합니다. 게임은 HTTP 대기 후 운영 권한을 재확인한 뒤 링크만 전달합니다. 브라우저는 /support/download#<단기토큰>을 열고 fragment를 주소에서 제거한 뒤 /support/download/file에 토큰을 헤더로 보냅니다. 장기 토큰은 클라이언트에 전달하지 않습니다. 링크는 5분간 재사용 가능하며 개별 폐기는 없고 ingest 키 교체 시 기존 링크가 무효화됩니다.
+
+배포 파일: collector.py, support_download.py, support_case_html.py, support_case_review.py, support_case_timeline.js를 같은 폴더에 둡니다. 기존 수집기 의존 파일도 유지합니다. 역방향 프록시는 /support/download GET과 /support/download/file·/support/exports/link POST를 수집기로 전달해야 합니다. 기존 DB 스키마와 비밀 설정을 유지하며 수집기를 배포한 뒤 게임 변경을 반영합니다.
+
+tools/msw/liveops/StartSupportExports.cmd는 Oracle에 이미 내보낸 자료를 일괄 보관할 때만 쓰는 선택 도구입니다. 문의 접수 목록 전체를 자동 반출하지 않습니다.

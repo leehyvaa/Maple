@@ -313,7 +313,7 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 
 무기를 장착한 상대 캐릭터도 `ManualExplorationEncounterDomainLogic.BuildRivalCombatEncounter`에서 `rangeCells`와 `MAGIC → MAGICAL` 공격 타입을 보존합니다. 일반 몬스터는 별도 칸 수가 없으면 기존 1칸을 사용합니다.
 
-현재 `MonsterDropData`는 686행이다. 일반·정예 BASE 스킬석은 2%, 일반 보스는 8%이며 기존 테마·기여도·행운 보정을 유지한다. 히든·차원 보스는 친구 브랜치의 신규 5개 스킬을 사용하고, 실제 스킬석 지급은 현재 브랜치의 `BOSS_TIER_SKILL_STONE_CHANCE_BP`로 각각 판정한다. CSV의 신규 보스 스킬석 45행은 소유권·설명 자료이며 해당 정산에서 중복 추첨하지 않는다. 영수증 키는 서로 같은 등급인 스킬도 구별하도록 skillId를 포함한다. 내부 `SKILL_STONE` 저장 키와 과거 보유 스킬은 유지한다.
+현재 `MonsterDropData`는 515행이다. 일반·정예 BASE 스킬석은 2%, 일반 보스는 8%이며 기존 테마·기여도·행운 보정을 유지한다. 히든·차원 보스는 친구 브랜치의 신규 5개 스킬을 사용하고, 실제 스킬석 지급은 현재 브랜치의 `BOSS_TIER_SKILL_STONE_CHANCE_BP`로 각각 판정한다. CSV의 신규 보스 스킬석 45행은 소유권·설명 자료이며 해당 정산에서 중복 추첨하지 않는다. 영수증 키는 서로 같은 등급인 스킬도 구별하도록 skillId를 포함한다. 내부 `SKILL_STONE` 분류는 유지하고, 제거한 75종의 보유 스킬·스킬북 ID는 현행 교체 대상으로 전환한다.
 
 
 ## 활동 경험치 장부와 정산 (2026-09-22)
@@ -326,7 +326,7 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 
 ### 몬스터·스킬 병합 (2026-09-29)
 
-던전 출현 풀과 활성 몬스터 스킬은 친구 브랜치(`9120f444`)를 우선한다. 몬스터 정의·외형은 151행, 던전 출현 풀은 105행이다. 스킬은 활성 151종과 기존 보유 호환 전용 75종, 총 226행이며 호환 전용 행은 `acquisitionEnabled=false`로 레벨업 신규 후보에서 제외한다. 히든 5종·차원 4종은 `bossSkillOrder` 순서의 5개 스킬을 사용한다. 현재 브랜치의 고유 스킬 Lv5·승급별 레벨업 등급표·공유 보스·마나석 경제·저장 보호는 유지한다.
+던전 출현 풀과 활성 몬스터 스킬은 친구 브랜치(`9120f444`)를 우선한다. 몬스터 정의·외형은 111행, 던전 출현 풀은 105행이다. 스킬은 현행 151종(대표 106·보스 전용 45)만 유지한다. 개발 단계 정책에 따라 옛 75종의 실행 정의와 전용 연출 매핑을 제거하고, `parameters.replacesSkillIds`로 지정한 현행 스킬로 보유 데이터를 교체한다. 출현 목록에서 빠진 옛 몬스터 40종과 해당 드롭도 제거했다. 히든 5종·차원 4종은 `bossSkillOrder` 순서의 5개 스킬을 사용한다. 현재 브랜치의 고유 스킬 Lv5·승급별 레벨업 등급표·공유 보스·마나석 경제·저장 보호는 유지한다.
 
 마나 자연 회복은 `CombatManaStateLogic`, v2 피격·회복은 `HeadlessCombatHitPipelineLogic`·`HeadlessCombatDamageResolutionLogic`·`HeadlessCombatVitalEffectLogic`, 투사체·장판 표시는 `PlacementCombatEffectsPresenterLogic`에 연결한다. `PlacementCombatPresenterLogic`은 설치형 화면 컨텍스트와 장애물 액터를 유지한다.
 

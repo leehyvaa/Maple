@@ -807,8 +807,8 @@ Git 커밋·푸시·게시·배포·실계정 쓰기·격리 없는 Maker Play�
 #### 17.5.1 canonical 상태표 손상·복구 이력
 
 - 2026-09-26 00:24:08 KST경 `Docs/Operations/ReviewEvidence/2026-09-25/de-incremental-review-20260925/incremental-review-state.json`이 잘못된 상태 갱신 과정에서 2바이트 수준으로 truncate되는 사고가 있었다.
-- raw stdout/stderr 로그, §17 문서 기록, 역사 감사 원문 `%TEMP%/de-live-content-20260924/audit-release.log`, Chat On Steroids 세션 background capture를 사용해 상태표를 복구했다.
-- 일회성 복구 helper는 `tools/msw/_recover_bg.cjs`, `tools/msw/_recover_incremental_state.cjs`다. 제품/정식 tooling이 아니라 **복구 전용 임시 파일**이며, 후속 세션은 이를 일반 감사 도구로 사용하지 않는다.
+- raw stdout/stderr 로그, §17 문서 기록, 역사 감사 원문 `%TEMP%/de-live-content-20260924/audit-release.log`, 당시 세션의 터미널 캡처를 사용해 상태표를 복구했다.
+- 일회성 복구 helper는 `tools/msw/_recover_incremental_state.cjs`다. 제품/정식 tooling이 아니라 **복구 전용 임시 파일**이며, 후속 세션은 이를 일반 감사 도구로 사용하지 않는다.
 - 2026-09-26 02:17 KST 현재 canonical 상태표는 약 1.2MB로 정상 JSON 파싱되며 **1,053 entries**다. 상태 집계는 `PASS_NEW=656`, `PASS_REUSED=4`, `PASS_REUSED_HISTORY=18`, `SKIP_POLICY=223`, `NOT_RUN=2`, `BLOCKED=149`, `PENDING=0`, `FAIL_OPEN=1`이다.
 - 복구 후에도 성공을 새로 만들어내지 않았다. raw selected-audit/host logs, §17 terminal row, 역사 성공 목록, 정책 제외, current SCC snapshot으로만 복원했고, 성공 근거가 없는 항목은 `BLOCKED`/`FAIL_OPEN`을 유지했다.
 - **다른 세션은 상태표를 다시 재구성하지 말고 현재 canonical 파일을 그대로 사용한다.** 상태 파일을 직접 PowerShell `Set-Content`로 덮는 방식은 피하고, `incremental_review.cjs`/selector의 정상 state writer 또는 원자 temp→rename 방식만 사용한다.

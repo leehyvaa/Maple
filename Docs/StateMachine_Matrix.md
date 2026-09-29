@@ -595,7 +595,7 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 ### 문의 CASE 내보내기 (2026-09-21)
 
-운영 문의함의 **통합 기록 내보내기**는 공식 HttpService와 기존 LiveOps HTTPS 설정으로 Oracle 수집기의 `/ingest`에 전송한다. 수집기는 분석 자료와 분리된 `support.sqlite`에 export ID 단위로 원자 저장하며 동일 재시도는 멱등 처리하고 충돌은 거절한다. `StartSupportExports.cmd`가 인증된 목록·파일 API에서 새 자료를 내려받아 루트 `SupportExports/MAKER/` 또는 `SupportExports/PUBLISHED/`에 원본 JSON과 HTML을 저장한다. ID를 비우면 접수 당시 자료만 사용하고, 입력하면 기존 현재 계정/관련 기록 심화 조회를 사용한다. 최대 1,200,000바이트이며 길이·체크섬·SHA-256·스키마 검증 전에는 저장 완료나 PC 커서를 전진시키지 않는다. 게임의 STORED는 Oracle 로컬 커밋이고 PC 저장은 다운로드 도구의 SAVED로 구분한다. Discord에는 문의 알림만 보내며 MSW 엔진 전체 로그는 사용하지 않는다.
+운영 문의함의 **이 문의 로그 다운로드**는 공식 HttpService와 기존 LiveOps HTTPS 설정으로 Oracle 수집기의 `/ingest`에 전송한다. 수집기는 분석 자료와 분리된 `support.sqlite`에 export ID 단위로 원자 저장하며 동일 재시도는 멱등 처리하고 충돌은 거절한다. `tools/msw/liveops/StartSupportExports.cmd`가 인증된 목록·파일 API에서 새 자료를 내려받아 루트 `SupportExports/MAKER/` 또는 `SupportExports/PUBLISHED/`에 원본 JSON과 HTML을 저장한다. ID를 비우면 접수 당시 자료만 사용하고, 입력하면 기존 현재 계정/관련 기록 심화 조회를 사용한다. 최대 1,200,000바이트이며 길이·체크섬·SHA-256·스키마 검증 전에는 저장 완료나 PC 커서를 전진시키지 않는다. 게임의 STORED는 Oracle 커밋 및 선택 문의의 5분 유효 링크 발급 완료다. 표시된 주소를 브라우저에 붙여넣어 해당 문의의 HTML/JSON을 받으며 프로젝트·Python·CMD가 필요하지 않다. 만료 후 다시 요청하며 PC 저장 여부는 브라우저 다운로드 목록에서 확인한다. tools/msw/liveops/StartSupportExports.cmd는 이미 내보낸 자료의 선택적 일괄 보관 도구다. Discord에는 문의 알림만 보내며 MSW 엔진 전체 로그는 사용하지 않는다.
 
 SUPPORT_INBOX의 문의 선택 → 선택 ID/구매 ID 입력 → CASE 생성 → 페이지 조회 → 돌아가기. 생성은 SUPPORT_READ+ACCOUNT_READ와 감사 성공 후 진행한다. 페이지 토큰은 문의/세션에 묶이고 5분 후 CASE_EXPIRED가 된다. 선택 변경·세션 종료·권한 거부 때 UI 자료를 지운다. READ 실패나 자료 없음은 지급 없음 상태가 아니다. 게임 계정의 정산 상태를 전이시키지 않는다.
 
@@ -626,7 +626,7 @@ SUPPORT_INBOX의 문의 선택 → 선택 ID/구매 ID 입력 → CASE 생성 �
 
 문의하기(`SUPPORT`)는 임무 패널과 같은 M 팝업으로 홈을 유지하고, 닫을 때 홈을 다시 페이드인하지 않는다. 운영탭(`OPERATIONS_ADMIN`)은 창고와 같은 L 화면·전체 배경·상단 제목·좌상단 뒤로가기를 사용하며 바깥 클릭으로 닫지 않는다. 서버 권한 조회와 레이아웃 준비가 끝난 뒤 운영 화면 페이드를 시작한다. 두 화면의 종료 중 루트 표시 상태는 공통 전환기가 소유한다.
 
-현재 `MonsterDropData`는 686행이다. 일반·정예 BASE 스킬석은 2%, 일반 보스는 8%이며 기존 테마·기여도·행운 보정을 유지한다. 히든·차원 보스는 친구 브랜치의 신규 5개 스킬을 사용하고, 실제 스킬석 지급은 현재 브랜치의 `BOSS_TIER_SKILL_STONE_CHANCE_BP`로 각각 판정한다. CSV의 신규 보스 스킬석 45행은 소유권·설명 자료이며 해당 정산에서 중복 추첨하지 않는다. 영수증 키는 서로 같은 등급인 스킬도 구별하도록 skillId를 포함한다. 내부 `SKILL_STONE` 저장 키와 과거 보유 스킬은 유지한다.
+현재 `MonsterDropData`는 515행이다. 일반·정예 BASE 스킬석은 2%, 일반 보스는 8%이며 기존 테마·기여도·행운 보정을 유지한다. 히든·차원 보스는 친구 브랜치의 신규 5개 스킬을 사용하고, 실제 스킬석 지급은 현재 브랜치의 `BOSS_TIER_SKILL_STONE_CHANCE_BP`로 각각 판정한다. CSV의 신규 보스 스킬석 45행은 소유권·설명 자료이며 해당 정산에서 중복 추첨하지 않는다. 영수증 키는 서로 같은 등급인 스킬도 구별하도록 skillId를 포함한다. 내부 `SKILL_STONE` 분류는 유지하고, 제거한 75종의 보유 스킬·스킬북 ID는 현행 교체 대상으로 전환한다.
 
 스킬 시연의 몬스터 보기: `OPEN_SKILL_SHOWCASE` 진입 시 전체 151종·빈 검색어·효과 설명으로 시작한다. `획득 정보` ↔ `효과 설명`은 `ShowDropInfo`만 전환하며 선택·재생 상태는 유지한다. 액티브/패시브/궁극 필터와 계열 변경은 효과 설명으로 돌아온다.
 
@@ -655,7 +655,7 @@ SUPPORT_INBOX의 문의 선택 → 선택 ID/구매 ID 입력 → CASE 생성 �
 
 ### 몬스터·스킬 병합 (2026-09-29)
 
-던전 출현 풀과 활성 몬스터 스킬은 친구 브랜치(`9120f444`)를 우선한다. 몬스터 정의·외형은 151행, 던전 출현 풀은 105행이다. 스킬은 활성 151종과 기존 보유 호환 전용 75종, 총 226행이며 호환 전용 행은 `acquisitionEnabled=false`로 레벨업 신규 후보에서 제외한다. 히든 5종·차원 4종은 `bossSkillOrder` 순서의 5개 스킬을 사용한다. 현재 브랜치의 고유 스킬 Lv5·승급별 레벨업 등급표·공유 보스·마나석 경제·저장 보호는 유지한다.
+던전 출현 풀과 활성 몬스터 스킬은 친구 브랜치(`9120f444`)를 우선한다. 몬스터 정의·외형은 111행, 던전 출현 풀은 105행이다. 스킬은 현행 151종(대표 106·보스 전용 45)만 유지한다. 개발 단계 정책에 따라 옛 75종의 실행 정의와 전용 연출 매핑을 제거하고, `parameters.replacesSkillIds`로 지정한 현행 스킬로 보유 데이터를 교체한다. 출현 목록에서 빠진 옛 몬스터 40종과 해당 드롭도 제거했다. 히든 5종·차원 4종은 `bossSkillOrder` 순서의 5개 스킬을 사용한다. 현재 브랜치의 고유 스킬 Lv5·승급별 레벨업 등급표·공유 보스·마나석 경제·저장 보호는 유지한다.
 
 마나 자연 회복은 `CombatManaStateLogic`, v2 피격·회복은 `HeadlessCombatHitPipelineLogic`·`HeadlessCombatDamageResolutionLogic`·`HeadlessCombatVitalEffectLogic`, 투사체·장판 표시는 `PlacementCombatEffectsPresenterLogic`에 연결한다. `PlacementCombatPresenterLogic`은 설치형 화면 컨텍스트와 장애물 액터를 유지한다.
 

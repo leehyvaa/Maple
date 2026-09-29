@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
-sys.path.insert(0, str(ROOT / 'tools/msw'))
+sys.path.insert(0, str(ROOT / 'tools/msw/liveops'))
 from support_case_review import assemble, review, write_packet
 
 

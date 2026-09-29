@@ -144,13 +144,13 @@ function buildRows(base, plan) {
       parameters:{coefficientBp:v2.coefficientBp,hits:v2.hits,targets:v2.targets,cooldownSec,
         damageType:v2.damageType,element:v2.element||'',status:'',statusBp:0,statusSec:0,
         primaryOnly:false,passive:e.type==='P'?'V2':'',durationSec:0,valueBp:0,intervalSec:1,
-        healBp:0,shieldBp:0,thresholdBp:0,skillType,v2}};
+        healBp:0,shieldBp:0,thresholdBp:0,skillType,v2,
+        ...(row.parameters?.replacesSkillIds ? {replacesSkillIds:row.parameters.replacesSkillIds} : {})}};
   });
   const additions = require('../../../../master/boss_skills.json');
   if(additions.length!==45) throw Error('Expected 45 additional boss skills');
   const active = representatives.concat(structuredClone(additions));
-  const activeIds = new Set(active.map(row => row.skillId));
-  // A balance re-apply must not delete previously owned compatibility definitions.
-  return active.concat(base.filter(row => !activeIds.has(row.skillId) && row.acquisitionEnabled === false));
+  // Retired definitions are replaced during load; only current skills are executable.
+  return active;
 }
 module.exports={rules,buildRows};

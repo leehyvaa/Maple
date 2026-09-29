@@ -211,6 +211,9 @@ class IdentityCompatibility(unittest.TestCase):
         h.lua.execute("""
             _SkillDefinitionCatalogLogic={
                 EnsureLoaded=function() return true end,
+                CanonicalSkillId=function(self, id)
+                    return (id=="MONSTER_mon_slime" or id=="skill_monster_mon_slime") and "skill_monster_mon_slime" or ""
+                end,
                 GetSlotSkillIds=function() return {"skill_monster_mon_slime"} end,
                 LegacyAlias=function(self, skillId)
                     return skillId=="skill_monster_mon_slime" and "MONSTER_mon_slime" or ""

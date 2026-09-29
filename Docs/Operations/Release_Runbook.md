@@ -13,7 +13,6 @@
 | [Runtime_UI_Verification.md](Runtime_UI_Verification.md) | Navigate 진입, 화면 소유권·비동기 완료 확인 |
 | [Maker_Runtime_Performance.md](Maker_Runtime_Performance.md) | 성능 계측 절차와 과거 측정 해석 시 주의점 |
 | [Any_Parameter_Migration.md](Any_Parameter_Migration.md) | 파라미터 타입 변경의 필수 사전 확인 |
-| [ChatGPT_Oracle_Routing.md](ChatGPT_Oracle_Routing.md) | 명시적 GPT/Oracle 요청의 실행 경로 |
 
 기획·데이터 계약은 GDD와 부록, 구조 규칙은 Architecture_Guide, 최신 감사 수치·구조 미결은 Architecture_Audit_Report가 소유한다. 운영 지침 대신 새 날짜별 보고서를 이 폴더에 계속 추가하지 않는다.
 
@@ -94,7 +93,7 @@
 
 ### 작업 환경과 증거 수집
 
-- 호스트 Codex는 로컬 파일·PowerShell·Git·Node 도구를 사용한다. DevSpace를 파일 접근 대체 수단으로 사용하지 않는다. 도구 경계는 루트 `AGENTS.md`가 정본이다.
+- 호스트 Codex는 로컬 파일·PowerShell·Git·Node 도구를 사용한다. 도구 경계는 루트 `AGENTS.md`가 정본이다.
 - 과거 특정 터미널의 출력 재사용 문제에 썼던 `.builder-work/run.cjs`·고정 `out.txt`는 현재 환경의 필수 실행 경로가 아니다. 명령·종료 코드·현재 출력 파일을 함께 확인한다. 결과 파일을 쓰는 명령과 그 파일 읽기는 순서대로 실행한다.
 - `.builder-work/`는 Git에서 제외된 검증 작업 폴더다. 로그는 실행별 이름과 대상 커밋을 기록하고 한국어 출력의 UTF-8 인코딩을 확인한다.
 - `maker_logs`는 실제 연결 도구의 스키마로 호출하고 build/normal을 구분한다. 과거의 로그 수나 지원되지 않는 필터를 고정 가정하지 않으며, 기존 로그를 지워 실패 증거를 감추지 않는다.

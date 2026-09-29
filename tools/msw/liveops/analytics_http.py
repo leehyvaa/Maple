@@ -1,5 +1,6 @@
 """Loopback analytics viewer. It serves only its own files and read-only queries."""
 import json
+from html import escape
 import secrets
 import tempfile
 import threading
@@ -20,7 +21,7 @@ MAX_BODY = 8 * 1024 * 1024
 
 
 class Viewer:
-    def __init__(self, root, data_path=None, idle_seconds=120):
+    def __init__(self, root, data_path=None, idle_seconds=120, source_notice=''):
         self.root = Path(root)
         self.data_path = Path(data_path) if data_path else None
         self.capability = secrets.token_urlsafe(32)
@@ -31,6 +32,7 @@ class Viewer:
         self.lock = threading.Lock()
         self.server = None
         self.profile_label = 'UNKNOWN'
+        self.source_notice = source_notice
 
     def touch(self):
         self.last_seen = time.time()
@@ -84,6 +86,9 @@ def make_handler(viewer):
             if path in ('/', '/index.html', '/app.js', '/analysis.js', '/style.css'):
                 name = 'index.html' if path == '/' else path[1:]
                 body = (viewer.root / name).read_bytes()
+                if name == 'index.html' and viewer.source_notice:
+                    banner = '<aside class="source-notice" role="status">' + escape(viewer.source_notice) + '</aside>'
+                    body = body.replace(b'<header>', (banner + '<header>').encode('utf-8'), 1)
                 self._send_bytes(200, body, STATIC_FILES[name])
                 return
             self._send(404, {'ok': False, 'code': 'NOT_FOUND', 'message': '없는 주소입니다.'})
@@ -212,8 +217,8 @@ def make_handler(viewer):
     return Handler
 
 
-def serve(root, data_path=None, port=8766, idle_seconds=120, open_browser=True):
-    viewer = Viewer(root, data_path, idle_seconds)
+def serve(root, data_path=None, port=8766, idle_seconds=120, open_browser=True, source_notice=''):
+    viewer = Viewer(root, data_path, idle_seconds, source_notice)
     handler = make_handler(viewer)
     bind_port = port or 0
     try:

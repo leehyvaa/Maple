@@ -116,5 +116,5 @@
 | `.agents/skills/msw-combat-system/SKILL.md` | `5c23a667f0d8a7d8cd3a52cb98cd7d01cac5066d467b30c308089f3c05ccc717` |
 | `.agents/skills/msw-general/references/dataset.md` | `afbb15ffd02b7254c9d5a9eae381203415e262de48c73bb18dbcb1c44368225e` |
 
-핵심 제약: UI 최적화·기획/밸런스 변경 제외. commit/amend/push/staging/branch 전환/reset/clean 금지. 시작 변경과 타 세션 작업 보존. Archive/.ai-bridge·지침·스킬·자동화 설정 수정 금지. 구조 파일 builder 사용, Environment/.d.mlua·codeblock·directory·common 메타데이터 보호. any 작업은 지정 규정 선행. 이번 대상은 탐험 저장/복원 경계이며 UI 구조 변경 없음.
-웹 환경: 로컬 스킬은 Core read로 읽는다. Maker 연결 요청·대체 proxy/wrapper/HTTP 탐색 금지, Maker/native 저장/RPC/재접속 미실행. Operations 바로 아래는 Contract·Control·Status만 작성하며 Contract는 새 사용자 계약 때만 수정한다. 증거는 ReviewEvidence/날짜, 조사는 tools/msw/probes, 회귀는 tools/msw/tests에 둔다. 실제 후속 지시와 session_finish의 HELD/RELEASED를 따르며 별도 Goal 도구는 사용하지 않는다.
+핵심 제약: UI 최적화·기획/밸런스 변경 제외. commit/amend/push/staging/branch 전환/reset/clean 금지. 시작 변경과 타 세션 작업 보존. Archive·지침·스킬·자동화 설정 수정 금지. 구조 파일 builder 사용, Environment/.d.mlua·codeblock·directory·common 메타데이터 보호. any 작업은 지정 규정 선행. 이번 대상은 탐험 저장/복원 경계이며 UI 구조 변경 없음.
+실행 환경: 호스트 로컬 파일 도구와 공식 MSW 스킬을 사용하고 런타임 검증은 Maker MCP로 수행한다. 후속 작업은 실제 사용자 지시를 따른다.

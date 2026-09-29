@@ -483,12 +483,12 @@ script SupportInquiryUILogic extends Logic
 		local pending=progress.state=="QUEUED" or progress.state=="SENDING"
 		self._T.caseExport=pending and progress or nil
 		self._T.exportPollAt=_UtilLogic.ElapsedSeconds+self:GetPolicy().EXPORT_POLL_SECONDS
-		local key=pending and "case_sending" or ((progress.state=="STORED" or progress.state=="SENT") and "case_sent" or "case_failed")
+		local ready=progress.state=="STORED" and type(progress.downloadUrl)=="string" and progress.downloadUrl~=""
+		local key=pending and "case_sending" or (ready and "case_sent" or "case_failed")
 		self:Control("Inbox/Export").Enable=true
 		self:Control("Inbox/Export/Prev").Enable=false self:Control("Inbox/Export/Next").Enable=false
 		self:Control("Inbox/Export/Hint").TextGUIRendererComponent.Text=self:Copy(key)
-		self:Control("Inbox/Export/Text").TextGUIRendererInputComponent.Text=self:Copy(key).."\n"
-			..tostring(progress.sent).." / "..tostring(progress.total).."\n"..progress.id
+		self:Control("Inbox/Export/Text").TextGUIRendererInputComponent.Text=ready and progress.downloadUrl or self:Copy(key)
 		self:Status(key)
 		log("DE-SUPPORT EXPORT_UI state="..progress.state.." parts="..tostring(progress.sent).."/"..tostring(progress.total))
 	end

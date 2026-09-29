@@ -341,7 +341,7 @@ class PackageTests(unittest.TestCase):
                 "import sys; from pathlib import Path; sys.path.insert(0, str(Path.cwd())); "
                 "from analytics_demo import build_demo; from analytics_store import open_ready; "
                 "build_demo('synthetic.sqlite'); db = open_ready('synthetic.sqlite'); "
-                "assert db.execute('SELECT COUNT(*) FROM users').fetchone()[0] == 1; db.close()",
+                "assert db.execute('SELECT COUNT(*) FROM users').fetchone()[0] >= 100; db.close()",
             ], cwd=extracted / 'app', capture_output=True, text=True, timeout=15)
             self.assertEqual(completed.returncode, 0, completed.stderr)
 

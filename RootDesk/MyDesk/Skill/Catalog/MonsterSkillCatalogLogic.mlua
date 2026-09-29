@@ -113,7 +113,7 @@ script MonsterSkillCatalogLogic extends Logic
 			end
 			if tonumber(data:GetCell(row,"cooldownSec")) ~= p.cooldownSec then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=cooldownSec reason=COOLDOWN_MISMATCH") return false end
 			if data:GetCell(row,"displayName") == "" or data:GetCell(row,"description") == "" then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=displayName/description reason=TEXT_MISSING") return false end
-			local visualOwner = data:GetCell(row,"acquisitionEnabled") == "false" and p.compatibilityVisualOf or id
+			local visualOwner = id
 			for _, key in ipairs({"casterRuid","hitRuid","iconRuid"}) do
 				local ruid = data:GetCell(row,key) or ""
 				if ruid ~= "" and (#ruid ~= 32 or string.match(ruid,"^[0-9a-f]+$") == nil) then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=visual reason=RUID_INVALID") return false end
@@ -138,6 +138,16 @@ script MonsterSkillCatalogLogic extends Logic
 			if p.previousSkillId ~= nil and p.previousSkillId ~= id then
 				if type(p.previousSkillId) ~= "string" or legacyIds[p.previousSkillId] ~= nil then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row or 0) .. " column=identity reason=ROW_INVALID") return false end
 				legacyIds[p.previousSkillId] = id
+			end
+			if p.replacesSkillIds ~= nil and type(p.replacesSkillIds) ~= "table" then
+				log_error("DE-MONSTER-SKILL REPLACEMENT_INVALID skill=" .. id) return false
+			end
+			for _, previous in ipairs(p.replacesSkillIds or {}) do
+				if type(previous) ~= "string" or string.sub(previous, 1, 14) ~= "skill_monster_"
+					or previous == id or legacyIds[previous] ~= nil then
+					log_error("DE-MONSTER-SKILL REPLACEMENT_INVALID skill=" .. id) return false
+				end
+				legacyIds[previous] = id
 			end
 			rules[id] = rule table.insert(order,id)
 			if tierGrade ~= nil then tierSkills[monster] = tierSkills[monster] or {} table.insert(tierSkills[monster],id) end
@@ -164,7 +174,7 @@ script MonsterSkillCatalogLogic extends Logic
 	end
 
 	method table GetAcquisitionIds()
-		-- New offers and new drops. Owned skill rows stay in Get and GetIds.
+		-- New offers and drops use current definitions; retired ids only resolve to replacements.
 		if not self:EnsureLoaded() then return {} end
 		local ids = {}
 		for _, id in ipairs(self.Order) do

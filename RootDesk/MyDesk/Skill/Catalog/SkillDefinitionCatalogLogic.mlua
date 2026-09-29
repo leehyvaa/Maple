@@ -207,6 +207,10 @@ script SkillDefinitionCatalogLogic extends Logic
 				staged.SlotAliasToSkillId[previous] = id
 				staged.SlotAliasToSkillId[string.gsub(previous, "^skill_monster_", "MONSTER_")] = id
 			end
+			for _, retiredId in ipairs(rule.parameters.replacesSkillIds or {}) do
+				staged.SlotAliasToSkillId[retiredId] = id
+				staged.SlotAliasToSkillId[string.gsub(retiredId, "^skill_monster_", "MONSTER_")] = id
+			end
 			-- Acquisition is a separate rollout: existing grade reward pools remain authored.
 		end
 		if not self:ValidateState(staged) then
@@ -419,7 +423,24 @@ script SkillDefinitionCatalogLogic extends Logic
 		-- Compatibility definitions are read only to convert saved skills, never to offer them.
 		if not self:EnsureLoaded() then return "" end
 		local canonical = self:CanonicalSkillId(skillId)
-		if _MonsterSkillCatalogLogic:Get(canonical) ~= nil then return canonical end
+		local current = string.sub(canonical, 1, 14) == "skill_monster_" and self.Skills[canonical] or nil
+		if current ~= nil then
+			if excluded == nil or not excluded[canonical] then return canonical end
+			-- Two retired skills may converge on one replacement. Keep occupied slots distinct,
+			-- retaining rarity, kind and the ultimate placement band of the selected replacement.
+			local alternatives = {}
+			for _, id in ipairs(_MonsterSkillCatalogLogic:GetAcquisitionIds()) do
+				local candidate = self.Skills[id]
+				if not excluded[id] and candidate.kind == current.kind and candidate.grade == current.grade
+					and candidate.skillType == current.skillType then
+					table.insert(alternatives, id)
+				end
+			end
+			table.sort(alternatives)
+			if #alternatives == 0 then return "" end
+			local seed = _CharacterGenerationCatalogLogic:StableHash("monster-skill-replacement:" .. skillId)
+			return alternatives[seed % #alternatives + 1]
+		end
 		if not _SkillCompatibilityCatalogLogic:IsKnownLegacySlot(skillId)
 			and not _SkillCompatibilityCatalogLogic:IsKnownLegacySlot(canonical) then
 			return ""
@@ -429,11 +450,12 @@ script SkillDefinitionCatalogLogic extends Logic
 		local grade = previous ~= nil and previous.grade or "RARE"
 		local preferred, alternatives = {}, {}
 		for _, candidate in ipairs(_SkillCompatibilityCatalogLogic:GetLegacySlotCandidates()) do
-			local id = candidate.candidateId
-			if candidate.kind == kind and (excluded == nil or not excluded[id])
-				and (candidate.grade ~= "ULTIMATE" or grade == "ULTIMATE") then
+			local id = self.SlotAliasToSkillId[candidate.candidateId] or candidate.candidateId
+			local live = self.Skills[id]
+			if live ~= nil and live.kind == kind and (excluded == nil or not excluded[id])
+				and (_SkillLoadoutPolicyLogic:PlacementGrade(live) ~= "ULTIMATE" or grade == "ULTIMATE") then
 				table.insert(alternatives, id)
-				if candidate.grade == grade then table.insert(preferred, id) end
+				if live.grade == grade then table.insert(preferred, id) end
 			end
 		end
 		local pool = #preferred > 0 and preferred or alternatives

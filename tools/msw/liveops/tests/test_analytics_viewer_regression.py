@@ -93,7 +93,8 @@ async function navigate(screen) {
 function column(name) {
   const head = elements.grid.children[0]?.children[0];
   if (!head) return [];
-  const index = head.children.findIndex(cell => cell.textContent === name);
+  // Headers show Korean labels; the calculator field name stays on dataset.key.
+  const index = head.children.findIndex(cell => cell.dataset.key === name);
   assert.notEqual(index, -1, 'missing column ' + name);
   return elements.grid.children[1].children.map(row => row.children[index].textContent);
 }

@@ -15,7 +15,6 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from support_case_html import save_report
 
 

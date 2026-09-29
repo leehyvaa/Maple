@@ -110,11 +110,20 @@ class IdentityResolution(unittest.TestCase):
         # retired-slot pool is that kind and grade, not the PASSIVE/RARE default.
         authored = next(row for row in read_rows("SkillCatalogData") if row["skillId"] == LEGACY_SLOT)
         self.assertEqual((authored["kind"], authored["grade"]), ("ACTIVE", "COMMON"))
-        slot_pool = [row["candidateId"] for row in sorted(
-            (row for row in read_rows("SkillLegacyPoolData")
-             if row["ruleId"] == "LEGACY_SLOT_V1" and row["kind"] == authored["kind"]
-             and row["grade"] == authored["grade"]),
-            key=lambda row: int(row["sortOrder"]))]
+        # Keep frozen order, but evaluate the current definition after the explicit development
+        # replacement. Old rarity/type values must not equip a newly-ultimate skill in a normal slot.
+        import json
+        current = {row['skillId']: row for row in read_rows('MonsterSkillData')}
+        replacements = {old: row['skillId'] for row in current.values()
+                        for old in json.loads(row['parametersJson']).get('replacesSkillIds', [])}
+        slot_pool = []
+        for row in sorted((row for row in read_rows('SkillLegacyPoolData')
+                           if row['ruleId'] == 'LEGACY_SLOT_V1'), key=lambda row: int(row['sortOrder'])):
+            skill_id = replacements.get(row['candidateId'], row['candidateId'])
+            skill = current.get(skill_id)
+            if (skill and skill['kind'] == authored['kind'] and skill['grade'] == authored['grade']
+                    and json.loads(skill['parametersJson']).get('skillType') != 'ULTIMATE'):
+                slot_pool.append(skill_id)
         self.assertGreater(len(slot_pool), 0)
         slot_seed = historical_hash("monster-skill-migration:" + LEGACY_SLOT)
         expected_slot = slot_pool[slot_seed % len(slot_pool)]

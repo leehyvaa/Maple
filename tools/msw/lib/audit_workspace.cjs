@@ -5,7 +5,7 @@ const path = require("node:path");
 
 // These are root-level tooling artifacts, never Maker's authored workspace.
 // Do not use startsWith("RootDesk"): RootDesk-backup is outside RootDesk too.
-const toolingRoots = new Set([".git", ".builder-work", ".ai-bridge"]);
+const toolingRoots = new Set([".git", ".builder-work"]);
 
 function findOrphanCodeblocks(root) {
   const workspace = path.resolve(root);

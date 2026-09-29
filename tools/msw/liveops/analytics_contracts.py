@@ -219,6 +219,8 @@ def validate_batch(doc, catalog=None):
     if len(encoded) > 65_536 and len(events) > 1:
         # The byte budget is the envelope size, not a silent truncation point.
         raise ContractError('BATCH_TOO_LARGE')
+    # Read the catalog once per batch, not once per event.
+    catalog = catalog or event_catalog()
     for event in events:
         validate_event(event, doc, catalog)
     return events

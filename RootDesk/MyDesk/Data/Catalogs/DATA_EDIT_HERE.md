@@ -423,7 +423,7 @@ WorldShop CHARGE 상품은 판매를 종료할 때 ShopProductData.csv의 enable
 
 Maker 테스트에서는 운영자 콘솔의 `invasion`(별칭 `invasionnext`, `invasion.next`)을 실행하면 다음 수동·자동 탐험 1회의 첫 진행 틱에 차원 침략이 확정 발생한다. 반복 입력은 1회 예약을 유지하며 진행 중인 탐험에는 적용하지 않는다. 출발 실패·중복 요청은 예약을 소모하지 않고, 다음 출발 성공 시 소모한 뒤 이후 탐험은 기본 확률로 돌아간다.
 
-- 현재 생성 결과는 `MonsterFullData`·`MonsterVisualData` 각각 151행, `MonsterDropData` 686행입니다. `ExplorationNumericRuleData` 379행, `CombatRuntimeRuleData` 127행(정예 노드 `DUNGEON_ELITE_COUNT_MIN/MAX`=2/2, 부하 `DUNGEON_ELITE_MINION_COUNT_*`=0, 던전별 정예 약화 `DUNGEON_ELITE_DEBUFF_BP_JSON`, 히든·차원 보스 던전별 배율 `HIDDEN_BOSS_DUNGEON_SCALE_BP_JSON`·`DIMENSIONAL_BOSS_DUNGEON_SCALE_BP_JSON`(문자열 JSON `{dungeonId: bp}`, 미기재 10000), 일반 보스 2페이즈 `BOSS_PHASE_TWO_HP_BP`=5000, 최상급 추가 스킬 풀 `BOSS_EXTRA_SKILL_TOP_POOL` 문자열=궁극 9종 skillId 쉼표 목록, 히든·차원 보스 단계 상한 `BOSS_TIER_SKILL_MAX_GRADE_1..4`), `AutoExplorationScoreRuleData` 159행이며 `DataSetManifestData`와 함께 검사합니다. 공유 보스 슬롯·틱 환산·위협 전환·전투 제한·기본 능력치·기여도 가중치/최소 지분은 `SHARED_BOSS_*` 행입니다. 혼잡 비용은 기존 `MANUAL_CONGESTION_SUPPLY_LOSS`를 재사용합니다.
+- 현재 생성 결과는 `MonsterFullData`·`MonsterVisualData` 각각 111행, `MonsterDropData` 515행입니다. `ExplorationNumericRuleData` 379행, `CombatRuntimeRuleData` 127행(정예 노드 `DUNGEON_ELITE_COUNT_MIN/MAX`=2/2, 부하 `DUNGEON_ELITE_MINION_COUNT_*`=0, 던전별 정예 약화 `DUNGEON_ELITE_DEBUFF_BP_JSON`, 히든·차원 보스 던전별 배율 `HIDDEN_BOSS_DUNGEON_SCALE_BP_JSON`·`DIMENSIONAL_BOSS_DUNGEON_SCALE_BP_JSON`(문자열 JSON `{dungeonId: bp}`, 미기재 10000), 일반 보스 2페이즈 `BOSS_PHASE_TWO_HP_BP`=5000, 최상급 추가 스킬 풀 `BOSS_EXTRA_SKILL_TOP_POOL` 문자열=궁극 9종 skillId 쉼표 목록, 히든·차원 보스 단계 상한 `BOSS_TIER_SKILL_MAX_GRADE_1..4`), `AutoExplorationScoreRuleData` 159행이며 `DataSetManifestData`와 함께 검사합니다. 공유 보스 슬롯·틱 환산·위협 전환·전투 제한·기본 능력치·기여도 가중치/최소 지분은 `SHARED_BOSS_*` 행입니다. 혼잡 비용은 기존 `MANUAL_CONGESTION_SUPPLY_LOSS`를 재사용합니다.
 
 - 몬스터 원본: `master/monsters.json`의 invader_g1~g4_scout/raider/elite 각 등급 3종. 생성된 `MonsterFullData.csv`를 런타임이 읽습니다. 원본 HP·공격력에 INVASION_MONSTER_STAT_BP=15000을 한 번 적용합니다.
 - `MonsterDropData.csv`: 침략 일반·엘리트는 BASE의 dimension_crystal_fragment MATERIAL 500bp, minQuantity=maxQuantity=등급별 3/5/10/15. boss_dimensional_*는 BASE dimension_crystal CURRENCY 10000bp·1개입니다. 이 전용 행들은 기존 스킬석·숙련의 돌 드롭 커버리지 예외이며 다른 드롭을 섞지 않습니다.
@@ -511,7 +511,7 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 `CommandDefinitionData.csv`에 accounts/opscase/opsbulk/opsrestrict/opsrole을 추가했다. handlerId·권한·게시 허용·인자 수는 서버 명령 계약이다. `opsrole` 대상은 UserId가 아니라 ProfileCode이며 SECURITY_ADMIN 권한이 필요하다. READ/SUPPORT/OPERATIONS/PLAYER_OPS/AUDITOR는 한 관리자로 지정하고, 첫 공동 SECURITY_ADMIN은 즉시 등록한다. 보안 관리자가 두 명 이상이면 다음 SECURITY_ADMIN과 활성 관리자 해임은 서로 다른 두 관리자가 7일 안에 같은 대상·역할 명령을 해야 확정된다. SECURITY_REVOKE는 관리자 직위만, REVOKE는 모든 역할을 해제하며 마지막 활성 관리자는 보호한다. 현재 manifest EXACT 행 수는 22다. helpKey는 `LocaleOperationsData.csv`와 `ContentLocaleKeys.csv`에 함께 등록한다. `tools/msw/liveops/update_catalogs.py`는 이번 5개 명령의 도움말과 행 수를 동기화한다. 보상 작업에 사용 중인 우편 템플릿은 대상 배달 완료 전에 변경하지 않는다.
 
-현재 `MonsterDropData`는 686행이다. 일반·정예 BASE 스킬석은 2%, 일반 보스는 8%이며 기존 테마·기여도·행운 보정을 유지한다. 히든·차원 보스는 친구 브랜치의 신규 5개 스킬을 사용하고, 실제 스킬석 지급은 현재 브랜치의 `BOSS_TIER_SKILL_STONE_CHANCE_BP`로 각각 판정한다. CSV의 신규 보스 스킬석 45행은 소유권·설명 자료이며 해당 정산에서 중복 추첨하지 않는다. 영수증 키는 서로 같은 등급인 스킬도 구별하도록 skillId를 포함한다. 내부 `SKILL_STONE` 저장 키와 과거 보유 스킬은 유지한다.
+현재 `MonsterDropData`는 515행이다. 일반·정예 BASE 스킬석은 2%, 일반 보스는 8%이며 기존 테마·기여도·행운 보정을 유지한다. 히든·차원 보스는 친구 브랜치의 신규 5개 스킬을 사용하고, 실제 스킬석 지급은 현재 브랜치의 `BOSS_TIER_SKILL_STONE_CHANCE_BP`로 각각 판정한다. CSV의 신규 보스 스킬석 45행은 소유권·설명 자료이며 해당 정산에서 중복 추첨하지 않는다. 영수증 키는 서로 같은 등급인 스킬도 구별하도록 skillId를 포함한다. 내부 `SKILL_STONE` 분류는 유지하고, 제거한 75종의 보유 스킬·스킬북 ID는 현행 교체 대상으로 전환한다.
 
 몬스터 시연 공개 정보: `MonsterSkillData.dropSummary`는 `generate_monster_skills.cjs`가 `MonsterDropData`의 스킬북 행만 읽어 생성하는 표시 전용 요약이다. 직접 편집하지 않는다. 실제 판정은 서버 전용 `MonsterDropData`가 소유한다. 클라이언트 `MonsterSkillCatalogLogic`은 서버 전용 `MonsterFullData`를 읽지 않으며 서버에서만 ID 완전성을 대조한다.
 
@@ -571,8 +571,12 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 히든 5종·차원 4종은 각각 신규 5개 스킬을 사용한다(신규 45종). 구형 히든 스킬·책 25종은 별칭으로 해석한다. 보스 원안과 리소스 출처는 `Docs/plan/Boss_Skill_Expansion_20260929.md`를 참조하며, 병합본의 경제·전승·보유 호환은 이 문서의 현행 계약을 따른다.
 
-아이콘은 기존 정적 sprite 출처 검증을 유지한다. 신규 50종의 아이콘은 친구 브랜치의 검증된 animationclip 매핑을 사용하며 `skill_icons.cjs`가 프레임·RUID를 검사한다. 구형 5개 호환 스킬과 새 정예 스킬의 동일 시전 리소스는 `parameters.compatibilityVisualOf`로 명시한다. 생성기를 재실행해도 호환 전용 행을 삭제하지 않는다.
+아이콘은 기존 정적 sprite 출처 검증을 유지한다. 신규 50종의 아이콘은 친구 브랜치의 검증된 animationclip 매핑을 사용하며 `skill_icons.cjs`가 프레임·RUID를 검사한다. 옛 75종의 실행 정의와 연출 매핑은 제거했다. 생성기는 현행 151종과 `parameters.replacesSkillIds` 교체표를 유지하며 옛 정의를 다시 추가하지 않는다. 현행 스킬 간 시전 RUID·프레임 중복은 허용하지 않는다.
 
 ### 몬스터·스킬 병합 (2026-09-29)
 
-던전 출현 풀과 활성 몬스터 스킬은 친구 브랜치(`9120f444`)를 우선한다. 몬스터 정의·외형은 151행, 던전 출현 풀은 105행이다. 스킬은 활성 151종과 기존 보유 호환 전용 75종, 총 226행이며 호환 전용 행은 `acquisitionEnabled=false`로 레벨업 신규 후보에서 제외한다. 히든 5종·차원 4종은 `bossSkillOrder` 순서의 5개 스킬을 사용한다. 현재 브랜치의 고유 스킬 Lv5·승급별 레벨업 등급표·공유 보스·마나석 경제·저장 보호는 유지한다.
+던전 출현 풀과 활성 몬스터 스킬은 친구 브랜치(`9120f444`)를 우선한다. 몬스터 정의·외형은 111행, 던전 출현 풀은 105행이다. 스킬은 현행 151종(대표 106·보스 전용 45)만 유지한다. 개발 단계 정책에 따라 옛 75종의 실행 정의와 전용 연출 매핑을 제거하고, `parameters.replacesSkillIds`로 지정한 현행 스킬로 보유 데이터를 교체한다. 출현 목록에서 빠진 옛 몬스터 40종과 해당 드롭도 제거했다. 히든 5종·차원 4종은 `bossSkillOrder` 순서의 5개 스킬을 사용한다. 현재 브랜치의 고유 스킬 Lv5·승급별 레벨업 등급표·공유 보스·마나석 경제·저장 보호는 유지한다.
+
+### 개발 단계의 옛 몬스터 스킬 교체
+
+2026-09-29 사용자 결정: 기존 보유 스킬도 현행 기획으로 교체한다. 제거한 75종은 기존 등급·액티브/패시브·궁극 슬롯 구분을 유지하는 현행 스킬에 명시적으로 연결한다. 같은 조건에서 테마·효과가 가까운 대상을 우선했다. 이미 장착한 현행 스킬과 겹치면 같은 등급·종류·궁극 구분의 미보유 스킬을 결정적으로 선택한다. `CharacterDomainLogic.MigrateRetiredSlotSkills`는 슬롯 메타데이터의 skillId만 교체해 숙련도·출처를 보존한다. `SkillProjectionDomainLogic.NormalizeSkillStoneStackables`는 옛 스킬북 수량을 현행 스킬북에 합산한다. `FacilityStatePolicyLogic.MigrateRetiredMonsterSkills`는 교관 전승과 진행 중 은퇴 선택을 전환하며, 미결 레벨업 후보도 기존 이관 경로에서 전환한다. 완료된 선택·은퇴 이력과 고유 스킬은 이 교체 대상이 아니다. 재접속 시 같은 데이터를 다시 교체하거나 스킬북을 중복 합산하지 않는다. 옛 ID 목록은 저장 데이터를 현행 ID로 바꾸는 표일 뿐, 옛 효과를 실행하는 스킬 정의가 아니다.

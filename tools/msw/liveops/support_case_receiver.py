@@ -317,7 +317,7 @@ def main():
         parser.error('--lookback-hours must be between 1 and 720')
     token = environment('DE_DISCORD_BOT_TOKEN')
     if not token:
-        parser.error('DE_DISCORD_BOT_TOKEN is missing. Run StartSupportExports.cmd after creating the Discord bot.')
+        parser.error('DE_DISCORD_BOT_TOKEN is missing. Configure the legacy Discord recovery bot before running this receiver.')
     client = DiscordClient(token)
     while True:
         try:

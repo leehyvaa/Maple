@@ -37,6 +37,7 @@ class Retirement(unittest.TestCase):
         self.h.lua.execute('''
             c = _SkillDefinitionCatalogLogic
             c.Skills = definitions
+            c.SlotAliasToSkillId = {}
             c.EnsureLoaded = function() return true end
             c.CanonicalSkillId = function(self,id) return definitions[id] and id or "" end
             _MonsterSkillCatalogLogic = {

@@ -88,8 +88,12 @@ class CaseCollectTests(unittest.TestCase):
             _UtilLogic.ElapsedSeconds=1
             view:ShowCaseExport({id='export-id',ticketId='ticket:fixture',state='SENDING',sent=1,total=4})
             assert(view._T.caseExport~=nil and status=='case_sending')
-            view:ShowCaseExport({id='export-id',ticketId='ticket:fixture',state='STORED',sent=1,total=1})
+            view:ShowCaseExport({id='export-id',ticketId='ticket:fixture',state='STORED',sent=1,total=1,
+                downloadUrl='https://archive.example/support/download#abc.def'})
             assert(view._T.caseExport==nil and status=='case_sent')
+            assert(controls['Inbox/Export/Text'].TextGUIRendererInputComponent.Text=='https://archive.example/support/download#abc.def')
+            view:ShowCaseExport({id='export-id',ticketId='ticket:fixture',state='STORED',sent=1,total=1})
+            assert(status=='case_failed')
             assert(not controls['Inbox/Export/Next'].Enable)
         ''')
 

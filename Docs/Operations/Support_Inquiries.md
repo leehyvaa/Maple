@@ -149,17 +149,17 @@ UI는 `tools/msw/builders/build_support_inquiry_ui.cjs`, 문구·요청 정책·
 
 ## 2026-09-21 LLM 조사 자료 내보내기
 
-운영 → 문의함에서 문의를 선택하고 **통합 기록 내보내기**를 누르면 Maker와 게시 게임의 서버가 공식 HttpService → LiveOps HTTPS 수집기 경로로 전송한다. Oracle 수집기는 분석 문서와 분리된 `support.sqlite`에 원자 저장한다. `DownloadSupportExports.cmd`를 실행하면 아직 받지 않은 자료를 `SupportExports/MAKER/` 또는 `SupportExports/PUBLISHED/` 아래 원본 JSON과 HTML로 저장한다. 게임 UI의 STORED는 Oracle 로컬 커밋이며 PC 파일 저장은 다운로드 도구의 `SAVED` 출력과 파일로 구분한다.
+운영 → 문의함에서 문의를 선택하고 **통합 기록 내보내기**를 누르면 Maker와 게시 게임의 서버가 공식 HttpService → LiveOps HTTPS 수집기 경로로 전송한다. Oracle 수집기는 분석 문서와 분리된 `support.sqlite`에 원자 저장한다. `tools/msw/liveops/StartSupportExports.cmd`를 실행하면 아직 받지 않은 자료를 `SupportExports/MAKER/` 또는 `SupportExports/PUBLISHED/` 아래 원본 JSON과 HTML로 저장한다. 게임 UI의 STORED는 Oracle 로컬 커밋이며 PC 파일 저장은 다운로드 도구의 `SAVED` 출력과 파일로 구분한다.
 
 ID 입력칸을 비우면 현재 계정 DB 재조회 없이 문의 본문, 보존된 클라이언트 진단 전체, 접수 당시 서버 응답·저장 근거, 누락/출처/LLM 분석 지침을 묶는다. 요청/탐험/작업 ID 또는 구매 ID를 입력하면 기존 심화 조회 후 같은 전송 경로를 사용한다. 원문 1,200,000바이트를 넘으면 잘라 보내지 않고 내보내기를 거부한다.
 
-HTML에는 원본 JSON 전체, 문의/클라이언트/서버 자료와 분석 지침이 포함되며 외부 접속은 없다. SHA-256 CSP로 허용한 고정 내장 스크립트만 시간 필터를 실행하며 문의·로그 문자열은 일반 텍스트로 출력한다. 같은 자료는 같은 파일명으로 저장하고 변경된 자료는 별도 파일로 보존한다. 생성 보고서는 Git에서 제외한다. 이미 받은 JSON/구형 조각은 `python tools/msw/support_case_html.py <파일들>`로 수동 변환할 수도 있다. 별도 분석 패킷은 `python tools/msw/support_case_review.py <파일들> --output case-output`으로 만들며 이 출력 폴더는 비어 있어야 한다. 외부 LLM·이메일 전송은 자동 실행하지 않는다.
+HTML에는 원본 JSON 전체, 문의/클라이언트/서버 자료와 분석 지침이 포함되며 외부 접속은 없다. SHA-256 CSP로 허용한 고정 내장 스크립트만 시간 필터를 실행하며 문의·로그 문자열은 일반 텍스트로 출력한다. 같은 자료는 같은 파일명으로 저장하고 변경된 자료는 별도 파일로 보존한다. 생성 보고서는 Git에서 제외한다. 이미 받은 JSON/구형 조각은 `python tools/msw/liveops/support_case_html.py <파일들>`로 수동 변환할 수도 있다. 별도 분석 패킷은 `python tools/msw/liveops/support_case_review.py <파일들> --output case-output`으로 만들며 이 출력 폴더는 비어 있어야 한다. 외부 LLM·이메일 전송은 자동 실행하지 않는다.
 
 ### Oracle 보관과 PC 다운로드
 
 1. 수집 호스트의 `DE_SUPPORT_DOWNLOAD_TOKEN`에는 ingest·분석 반출 토큰과 다른 무작위 32자 이상 값을 둔다. 지원 DB는 기본 `/var/lib/dungeon-liveops/support.sqlite`이며 서비스 계정만 읽고 쓴다.
 2. 운영자 PC의 `%LOCALAPPDATA%\DungeonExplorers\LiveOps\support-remote.json`에는 `origin`, `support_download_token`, `worldId`, `environment`를 둔다. 비밀 파일은 소스·Git·공유 폴더에 넣지 않는다.
-3. `DownloadSupportExports.cmd` 또는 호환 진입점 `StartSupportExports.cmd`를 실행한다. 인증된 목록에서 새 export만 받고, 파일 길이·SHA-256·JSON 스키마를 검증한 뒤 원본 JSON과 오프라인 HTML을 원자 저장한다.
+3. `tools/msw/liveops/StartSupportExports.cmd` 또는 호환 진입점 `tools/msw/liveops/StartSupportExports.cmd`를 실행한다. 인증된 목록에서 새 export만 받고, 파일 길이·SHA-256·JSON 스키마를 검증한 뒤 원본 JSON과 오프라인 HTML을 원자 저장한다.
 4. 커서는 `SupportExports/.oracle-fetch.json`에 저장하며 토큰은 포함하지 않는다. 파일 저장이 끝나기 전에는 커서를 전진시키지 않으므로 같은 명령으로 안전하게 재시도할 수 있다.
 
 게임 전송 계약은 `DE_SUPPORT_CASE_EXPORT` 한 건이며 최대 1,200,000바이트다. 서버는 운영 권한·감사 후 최대 4건을 메모리에 보관하고, 같은 운영자의 진행 중 작업을 중복 생성하지 않는다. 한 번의 HTTPS 요청이 실패하면 최대 6회 지연 재시도한다. Oracle은 export ID·범위·본문 해시가 같은 재시도를 멱등 처리하고 충돌을 거절한다. 지원 자료는 분석 `documents` 테이블과 분석 ZIP에 들어가지 않는다. 기존 Discord 수신기와 `DE_SUPPORT_EXPORT_V1` 조각 계약은 과거 메시지 복구용으로만 남는다.
@@ -274,6 +274,20 @@ Discord 직접 첨부는 공식 HttpService 서명/문서와 Maker에서 시험�
 
 문의 알림의 `SupportDiscordStorageLogic`·저장 재시도는 유지하고, 통합 기록의 기본 `delivery`를 `ORACLE`로 변경했다. 기존 클라이언트의 `DISCORD` 값도 호환 입력으로만 받아 같은 Oracle 경로로 보낸다. `SupportCaseDiscordStorageLogic` 이름은 기존 codeblock 참조 때문에 유지하지만 Discord 전송 메서드는 사용하지 않는다. 원문은 Base64 전송 봉투로 2.1MB HTTP 상한 안에 유지하고, 수집기는 디코딩한 정확한 바이트 길이·체크섬·JSON 스키마를 검사한다.
 
-운영 Oracle VM에 새 수집기를 배포하고 `DE_SUPPORT_DOWNLOAD_TOKEN`을 ingest·분석 반출 토큰과 분리해 등록했다. 실제 TLS 원점과 loopback 수집기에서 합성 문의의 ingest → `support.sqlite` 커밋 → 인증 목록 → 파일 다운로드 → SHA-256 대조를 확인하고 합성 행만 삭제했다. `PRAGMA quick_check=ok`, 서비스·백업 타이머 active, `liveops.sqlite`와 `support.sqlite`의 일일 온라인 백업 생성을 확인했다. PC의 `support-remote.json`은 사용자 LocalAppData에만 저장했고 `DownloadSupportExports.cmd`의 빈 증분 다운로드도 성공했다. 구 Discord 수신기의 Windows 자동 실행과 현재 프로세스는 해제했으며 과거 복구용 코드·자격 증명·기존 보고서는 삭제하지 않았다.
+운영 Oracle VM에 새 수집기를 배포하고 `DE_SUPPORT_DOWNLOAD_TOKEN`을 ingest·분석 반출 토큰과 분리해 등록했다. 실제 TLS 원점과 loopback 수집기에서 합성 문의의 ingest → `support.sqlite` 커밋 → 인증 목록 → 파일 다운로드 → SHA-256 대조를 확인하고 합성 행만 삭제했다. `PRAGMA quick_check=ok`, 서비스·백업 타이머 active, `liveops.sqlite`와 `support.sqlite`의 일일 온라인 백업 생성을 확인했다. PC의 `support-remote.json`은 사용자 LocalAppData에만 저장했고 `tools/msw/liveops/StartSupportExports.cmd`의 빈 증분 다운로드도 성공했다. 구 Discord 수신기의 Windows 자동 실행과 현재 프로세스는 해제했으며 과거 복구용 코드·자격 증명·기존 보고서는 삭제하지 않았다.
 
 호스트 검증은 지원 수집/다운로드, 알림, 문의 원문·HTML·시간 필터, 증거 수집, LiveOps 분석 핵심을 포함해 모두 통과했다. 최종 Maker refresh·빌드·실제 `OPEN_SUPPORT_INBOX` 내보내기는 이 세션에 Maker MCP 도구가 없어 수행하지 않았으며, 로컬 회귀나 Oracle 합성 전송을 그 실측으로 대체하지 않는다. 게시 환경은 출시 시 별도 LiveOps 비밀 설정과 게시 빌드 실측이 필요하다.
+
+## 선택 문의 브라우저 다운로드 (2026-09-29 구현)
+
+문의 선택 → **이 문의 로그 다운로드** → 주소 복사 → 일반 브라우저에서 HTML/JSON 저장. 프로젝트 폴더·Python·CMD·장기 토큰 설정 없이 다른 PC에서도 같은 절차를 사용한다. 해당 export 한 건만 허용하는 링크이며 발급 후 5분 만료된다. 링크 소지자는 자료를 받을 수 있으므로 공유하지 않는다. 만료 시 게임에서 다시 요청한다. 브라우저 자동 실행은 하지 않는다.
+
+SupportCaseDiscordStorageLogic은 보관 ACK 후 /support/exports/link를 호출하고 HTTP 대기마다 운영 권한·작업 만료를 재확인한다. 링크 재시도는 보관을 반복하지 않는다. SupportInquiryUILogic.ShowCaseExport는 완료 시 복사 입력칸에 주소만 표시한다. STORED는 보관 및 링크 준비 완료이지 PC 저장 완료가 아니다. PC 저장은 브라우저에서 확인한다.
+
+tools/msw/liveops/StartSupportExports.cmd는 이미 내보낸 자료의 일괄 보관용 선택 도구다. 예전 Discord 자동 수신·설치 절은 과거 복구 경로이며 신규 다운로드에는 필요하지 않다. 배포 파일·프록시 경로는 tools/msw/liveops/README.md의 선택 문의 다운로드 절을 따른다.
+
+로컬 HTTP 회귀에서 선택 문의 JSON/HTML, 잘못된 문의·월드·환경, 만료·변조·키 교체 거절을 검사했다. mLua 호스트 회귀는 권한 회수·전송 재시도·문의 바인딩·주소만 표시하는 UI를 검사한다. 새 코드의 Maker 전체 실행은 아직 확인하지 않았다. 별도 병합 충돌이 남아 있어 전체 새로고침 검증은 충돌 해소 후 수행해야 한다.
+
+2026-09-29 운영 서버 배포: `/opt/dungeon-liveops`에 collector.py·support_download.py·support_case_html.py·support_case_review.py·support_case_timeline.js를 함께 배포했다. 최초 시도에서 HTML 도구의 개발 폴더 깊이 가정을 발견하여 자동 복구 후 수정·재배포했다. 얕은 서버 경로 import 회귀를 추가했으며 브라우저 다운로드 회귀 5개가 통과했다. 배포 전 코드와 두 SQLite의 온라인 백업은 `/var/backups/dungeon-liveops/support-download-20260929-102330`에 보관한다. secrets.env 내용은 출력하지 않고 변경되지 않았음을 대조했다. 기존 SQLite 파일은 교체·삭제하지 않았으며 수집기 초기화가 지원 저장소 식별자 메타데이터만 추가한다.
+
+실제 HTTPS 원점에서 합성 문의의 ingest → 링크 발급 → 원본 JSON 바이트 일치·HTML 생성, 무인증 발급·다른 문의 접근·변조 링크 거절을 확인했다. 검증용 export 행만 삭제했으며 support.sqlite quick_check=ok, dungeon-liveops.service active를 확인했다. Discord 알림은 보내지 않았다. 이 결과는 서버 다운로드 경로 검증이며 게임 게시나 새 게임 UI의 Maker 실측을 대신하지 않는다.

@@ -22,16 +22,22 @@ script SkillProjectionDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean NormalizeSkillStoneStackables(table stackables)
-		-- Migrates legacy alias-keyed stones in place while preserving their full quantity.
+		-- Replaces retired and alias-keyed books, merging quantities into current skill books once.
 		if not _SkillDefinitionCatalogLogic:EnsureLoaded() or stackables == nil then
 			return false
 		end
 		local changed = false
-		local slotSkillIds = _SkillDefinitionCatalogLogic:GetSlotSkillIds()
-		for _, skillId in ipairs(slotSkillIds) do
-			local alias = _SkillDefinitionCatalogLogic:LegacyAlias(skillId)
-			if alias ~= "" then
-				local legacyItemId = "skill_stone." .. alias
+		local itemIds = {}
+		for itemId, _ in pairs(stackables) do
+			if type(itemId) == "string" and string.sub(itemId, 1, 12) == "skill_stone." then
+				table.insert(itemIds, itemId)
+			end
+		end
+		table.sort(itemIds)
+		for _, legacyItemId in ipairs(itemIds) do
+			local previous = string.sub(legacyItemId, 13)
+			local skillId = _SkillDefinitionCatalogLogic:CanonicalSkillId(previous)
+			if skillId ~= "" and skillId ~= previous then
 				local legacyAmount = stackables[legacyItemId]
 				if legacyAmount ~= nil then
 					local canonicalItemId = "skill_stone." .. skillId

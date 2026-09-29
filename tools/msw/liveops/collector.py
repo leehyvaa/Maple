@@ -465,11 +465,16 @@ class DiscordWorker:
 
 
 def handler(archive, token, export_service=None, support_archive=None, support_download_token=''):
+    from support_download import SupportDownloads, landing
+    downloads = SupportDownloads(support_archive, token)
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
             pass
 
         def do_POST(self):
+            if self.path == '/support/download/file':
+                self.browser_download()
+                return
             if self.path == '/support/exports/list':
                 self.support_list()
                 return
@@ -485,7 +490,9 @@ def handler(archive, token, export_service=None, support_archive=None, support_d
                     raise ValueError('Invalid size')
                 self.connection.settimeout(20)
                 payload = json.loads(self.rfile.read(size))
-                if self.path == '/ingest':
+                if self.path == '/support/exports/link':
+                    result = downloads.issue(payload)
+                elif self.path == '/ingest':
                     if isinstance(payload, dict) and payload.get('kind') == 'DE_SUPPORT_CASE_EXPORT':
                         if support_archive is None:
                             self.reply(404, {'ok': False, 'code': 'SUPPORT_DISABLED'})
@@ -504,7 +511,8 @@ def handler(archive, token, export_service=None, support_archive=None, support_d
                 known = {'IDENTITY_COLLISION': 'Identity collision', 'EVENT_CONFLICT': 'EVENT_CONFLICT',
                          'BATCH_INVALID': 'BATCH_INVALID', 'PAYLOAD_FIELD': 'PAYLOAD_FIELD'}
                 support_codes = {'SUPPORT_DOCUMENT', 'SUPPORT_IDENTITY', 'SUPPORT_SCOPE', 'SUPPORT_BODY',
-                                 'SUPPORT_INTEGRITY', 'SUPPORT_CONFLICT'}
+                                 'SUPPORT_INTEGRITY', 'SUPPORT_CONFLICT', 'SUPPORT_LINK_REQUEST',
+                                 'SUPPORT_NOT_FOUND', 'SUPPORT_DISABLED'}
                 public = code if code in support_codes else next(
                     (name for name, message in known.items() if code == message), 'INVALID_DOCUMENT')
                 self.reply(400, {'ok': False, 'code': public, 'retryable': False})
@@ -579,6 +587,18 @@ def handler(archive, token, export_service=None, support_archive=None, support_d
                 self.reply(503, {'ok': False, 'code': 'SUPPORT_UNAVAILABLE', 'retryable': True})
 
         def do_GET(self):
+            if self.path == '/support/download':
+                body, csp = landing()
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/html; charset=utf-8')
+                self.send_header('Content-Length', str(len(body)))
+                self.send_header('Content-Security-Policy', csp)
+                self.send_header('Referrer-Policy', 'no-referrer')
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('X-Content-Type-Options', 'nosniff')
+                self.end_headers()
+                self.wfile.write(body)
+                return
             if self.path.startswith('/support/exports/file/'):
                 self.support_file()
                 return
@@ -635,6 +655,35 @@ def handler(archive, token, export_service=None, support_archive=None, support_d
             except OSError:
                 self.close_connection = True
 
+        def browser_download(self):
+            try:
+                size = int(self.headers.get('Content-Length', '0'))
+                if not 2 <= size <= 64:
+                    raise ValueError('SUPPORT_DOWNLOAD_INVALID')
+                self.connection.settimeout(20)
+                payload = json.loads(self.rfile.read(size))
+                if not isinstance(payload, dict) or set(payload) != {'format'}:
+                    raise ValueError('SUPPORT_DOWNLOAD_INVALID')
+                auth = self.headers.get('Authorization', '')
+                if not auth.startswith('Bearer '):
+                    raise ValueError('SUPPORT_DOWNLOAD_INVALID')
+                raw, name = downloads.file(auth[7:], payload['format'])
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/octet-stream')
+                self.send_header('Content-Disposition', 'attachment; filename="' + name + '"')
+                self.send_header('Content-Length', str(len(raw)))
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('Referrer-Policy', 'no-referrer')
+                self.send_header('X-Content-Type-Options', 'nosniff')
+                self.end_headers()
+                self.wfile.write(raw)
+            except (ValueError, KeyError, TypeError):
+                self.reply(403, {'ok': False, 'code': 'SUPPORT_DOWNLOAD_EXPIRED_OR_INVALID'})
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                return
+            except Exception:
+                self.reply(503, {'ok': False, 'code': 'SUPPORT_UNAVAILABLE'})
+
         def support_file(self):
             if not self.support_allowed():
                 return
@@ -662,6 +711,7 @@ def handler(archive, token, export_service=None, support_archive=None, support_d
             self.send_response(status)
             self.send_header('Content-Type', 'application/json')
             self.send_header('Content-Length', str(len(body)))
+            self.send_header('Cache-Control', 'no-store')
             self.end_headers()
             self.wfile.write(body)
     return Handler

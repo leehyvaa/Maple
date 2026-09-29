@@ -20,9 +20,17 @@ function validateMonsterSkillIdentity(monsters, skills) {
   const representative = new Set();
   const bossSlots = new Map();
   const seen = new Set();
+  const replacements = new Set();
   for (const skill of skills) {
     if (seen.has(skill.skillId)) throw Error("Duplicate monster skill id: " + skill.skillId);
     seen.add(skill.skillId);
+    const retired = skill.parameters?.replacesSkillIds || [];
+    if (!Array.isArray(retired)) throw Error('Invalid replacements: ' + skill.skillId);
+    for (const id of retired) {
+      if (typeof id !== 'string' || !id.startsWith('skill_monster_') || replacements.has(id))
+        throw Error('Invalid or duplicate retired skill: ' + id);
+      replacements.add(id);
+    }
     if (!monsterSet.has(skill.monsterId)) throw Error("Skill without monster definition: " + skill.monsterId);
     const base = "skill_monster_" + skill.monsterId;
     if (skill.skillId === base) {
@@ -44,6 +52,7 @@ function validateMonsterSkillIdentity(monsters, skills) {
       throw Error(skill.skillId + ": skillId must be skill_monster_<monsterId> or skill_monster_<monsterId>_g<grade>");
     }
   }
+  for (const id of replacements) if (seen.has(id)) throw Error('Retired skill still executable: ' + id);
   for (const [id, slots] of bossSlots) if (slots.size !== 5) throw Error("Incomplete boss rotation: " + id);
   for (const monsterId of monsterSet) {
     if (!representative.has(monsterId)) throw Error("Missing representative skill: " + monsterId);
@@ -61,7 +70,7 @@ function buildMonsterSkillRows(root) {
   const monsters = readCsv(path.join(dir, "MonsterFullData.csv")).rows;
   validateMonsterSkillIdentity(monsters, rows);
   const visualOwners = new Map();
-  const visualOwner = row => row.acquisitionEnabled === "false" && row.parameters?.compatibilityVisualOf || row.skillId;
+  const visualOwner = row => row.skillId;
   for (const row of rows) {
     for (const key of ["casterRuid", "hitRuid", "iconRuid"]) {
       const ruid = row[key];

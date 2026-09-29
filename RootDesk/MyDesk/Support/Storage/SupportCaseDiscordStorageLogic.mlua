@@ -40,7 +40,8 @@ script SupportCaseDiscordStorageLogic extends Logic
 	method table View(table job)
 		-- Public progress contains neither archive credentials nor exported evidence.
 		return {ok=true,code="OK",caseExport={id=job.id,ticketId=job.ticketId,state=job.state,
-			sent=job.state=="STORED" and 1 or 0,total=1,code=job.code or "OK"}}
+			sent=job.state=="STORED" and 1 or 0,total=1,code=job.code or "OK",
+			downloadUrl=job.downloadUrl,downloadExpiresAtUtcMs=job.downloadExpiresAtUtcMs}}
 	end
 
 	@ExecSpace("ServerOnly")
@@ -77,7 +78,7 @@ script SupportCaseDiscordStorageLogic extends Logic
 		-- Poll memory only, with caller binding and capability checks on every request.
 		if not _OperatorAuthorizationLogic:CanReadSupportCase(userId) then return {ok=false,code="FORBIDDEN"} end
 		local job=(self._T.jobs or {})[id]
-		if job==nil or job.userId~=userId or job.ticketId~=ticketId then return {ok=false,code="CASE_EXPIRED"} end
+		if job==nil or job.userId~=userId or job.ticketId~=ticketId or job.expires<=_UtcSchedulePolicyLogic:NowUtcMs() then return {ok=false,code="CASE_EXPIRED"} end
 		return self:View(job)
 	end
 
@@ -100,9 +101,27 @@ script SupportCaseDiscordStorageLogic extends Logic
 			job.state="FAILED" job.code="ARCHIVE_NOT_CONFIGURED" job.raw=nil return
 		end
 		job.state="SENDING"
-		local delivered=_LiveOpsTransportStorageLogic:Send(self:Document(job))
-		if delivered then
-			job.state="STORED" job.raw=nil job.expires=now+self:GetPolicy().CASE_COMPLETE_TTL_MS
+		if not job.archived then job.archived=_LiveOpsTransportStorageLogic:Send(self:Document(job)) end
+		if not _OperatorAuthorizationLogic:CanReadSupportCase(job.userId) or _UtcSchedulePolicyLogic:NowUtcMs()>=job.expires then
+			job.state="FAILED" job.code="EXPIRED_OR_FORBIDDEN" job.raw=nil return
+		end
+		local result={}
+		if job.archived then
+			result=_LiveOpsTransportStorageLogic:Request("support/exports/link",{exportId=job.id,ticketId=job.ticketId,
+				worldId=Environment.WorldId,environment=Environment:IsPublishedPlay() and "PUBLISHED" or "MAKER"})
+		end
+		now=_UtcSchedulePolicyLogic:NowUtcMs()
+		if not _OperatorAuthorizationLogic:CanReadSupportCase(job.userId) or now>=job.expires then
+			job.state="FAILED" job.code="EXPIRED_OR_FORBIDDEN" job.raw=nil return
+		end
+		local token=result.downloadToken
+		local ready=result.ok==true and result.exportId==job.id and result.ticketId==job.ticketId
+			and type(token)=="string" and #token<=2100 and string.match(token,"^[%w_%-]+%.[%w_%-]+$")~=nil
+			and type(result.expiresAtMs)=="number" and result.expiresAtMs>now and result.expiresAtMs<=now+300000
+		if ready then
+			job.downloadUrl=cfg.url.."/support/download#"..token
+			job.downloadExpiresAtUtcMs=result.expiresAtMs
+			job.state="STORED" job.raw=nil job.expires=math.min(result.expiresAtMs,now+self:GetPolicy().CASE_COMPLETE_TTL_MS)
 			log("DE-SUPPORT ARCHIVE_STORED id="..job.id.." bytes="..tostring(job.bytes))
 		else
 			job.attempts=job.attempts+1

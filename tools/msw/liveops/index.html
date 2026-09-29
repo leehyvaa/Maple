@@ -1,49 +1,80 @@
 <!doctype html><html lang="ko"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'none'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
-<title>Dungeon Explorers · 운영 분석</title><link rel="stylesheet" href="style.css">
-<header><span id="product">Dungeon Explorers / 운영 분석</span><h1>수집 자료 분석</h1>
-<p id="banner">자료를 계산하는 곳은 이 PC의 분석 프로그램입니다. 화면은 결과만 표시합니다.</p></header>
-<main>
-<nav id="nav"></nav>
-<section>
-<div class="filters">
-<label>시작 <input id="from" type="date"></label>
-<label>끝 <input id="to" type="date"></label>
-<label>검색 <input id="query"></label>
-<button id="apply" type="button">조건 적용</button>
-<button id="csv" type="button">CSV</button>
-<button id="report" type="button">HTML 보고서</button>
+<title>Dungeon Explorers · 유저 로그 분석</title><link rel="stylesheet" href="style.css">
+<header>
+<div class="brand"><span id="product">Dungeon Explorers · 라이브 운영</span><h1>유저 로그 분석</h1></div>
+<div class="dataset">
+<p id="banner">자료를 계산하는 곳은 이 PC의 분석 프로그램입니다. 화면은 결과만 표시합니다.</p>
+<p id="asOf" class="as-of">자료 기준 시각을 확인하는 중입니다.</p>
 </div>
+</header>
+<div class="layout">
+<nav id="nav" aria-label="분석 화면"></nav>
+<main>
+<section class="screen-head">
+<p id="screenGroup" class="eyebrow"></p>
+<h2 id="screenTitle">분석 화면을 여는 중입니다</h2>
+<p id="screenQuestion" class="lead"></p>
+<details class="howto"><summary>이 화면 읽는 법</summary><ul id="screenHowto"></ul></details>
+</section>
+<div class="filters" role="group" aria-label="조회 조건">
+<label id="fromField">기간 시작 <input id="from" type="date"></label>
+<label id="toField">기간 끝 <input id="to" type="date"></label>
+<label id="queryField"><span id="queryLabel">검색</span> <input id="query" placeholder="ID 일부"></label>
+<button id="apply" type="button" class="primary">조건 적용</button>
+<span class="spacer"></span>
+<button id="csv" type="button">CSV 저장</button>
+<button id="report" type="button">HTML 보고서 저장</button>
+</div>
+<p id="filterHint" class="hint">기간은 한국 시간 기준입니다. 비워 두면 전체 기간을 봅니다.</p>
 <p id="quality" role="status"></p>
+<div id="notices" class="notices"></div>
+<div id="kpis" class="kpis"></div>
+<section class="card" id="chartCard">
+<h3 id="chartTitle"></h3>
+<p id="chartNote" class="muted"></p>
+<div id="legend" class="legend"></div>
+<div id="chart" class="chart"></div>
+</section>
+<section class="card">
+<h3>상세 표</h3>
+<p id="tableNote" class="muted"></p>
 <div class="table"><table id="grid"></table></div>
 <div class="actions" aria-label="결과 페이지">
 <button id="previousPage" type="button" disabled>이전 페이지</button>
 <span id="pageStatus" role="status"></span>
 <button id="nextPage" type="button" disabled>다음 페이지</button>
 </div>
-<pre id="summary"></pre>
+<details class="raw"><summary>계산 결과 원본 보기 (JSON, 검증용)</summary><pre id="summary"></pre></details>
 </section>
-<section>
-<h2>데이터</h2>
-<label>자료 파일 <input id="file" type="file" accept=".json,.ndjson,.jsonl,.txt"></label>
-<div class="actions"><button id="demo" type="button">데모 보기</button><button id="shutdown" type="button">분석기 종료</button></div>
-<p id="dataNote">데모는 합성 자료이며 실제 사용자 기록이 아닙니다.</p>
+<section class="card">
+<h3>자료 열기</h3>
+<p class="muted">StartAnalytics.cmd로 열면 서버에서 받은 최신 자료가 이미 열려 있습니다. 다른 파일을 보거나, 화면 구성을 예시로 보고 싶을 때만 쓰세요.</p>
+<div class="actions">
+<label class="file">수집 파일 열기 <input id="file" type="file" accept=".json,.ndjson,.jsonl,.txt"></label>
+<button id="demo" type="button">데모 보기</button>
+<button id="shutdown" type="button">분석기 종료</button>
+</div>
+<p id="dataNote" class="muted">데모는 고정 시드로 만든 가상 플레이어 약 150명의 합성 자료이며 실제 사용자 기록이 아닙니다.</p>
 </section>
-<section>
-<h2>영구 자료 리텐션</h2>
-<p>보관 파일의 D1/D7은 이 화면을 연 시각이 아니라, 확인된 관측 종료까지만 계산합니다. 범위가 없으면 미산정이며 0%로 바꾸지 않습니다.</p>
+<section class="card">
+<h3>보관 파일로 장기 리텐션 계산 (고급)</h3>
+<p class="muted">수집 서버의 일별 접속 기록(NDJSON)을 직접 열어 D1·D7 리텐션을 계산합니다. D1/D7은 이 화면을 연 시각이 아니라 “여기까지는 빠짐없이 수집했다”고 확인한 관측 종료 시각까지만 셉니다. 그 확인이 없으면 0%로 바꾸지 않고 미산정으로 둡니다.</p>
 <div class="filters">
-<label>로컬 NDJSON <input id="durableFile" type="file" accept=".json,.ndjson,.jsonl,.txt"></label>
+<label>보관 파일(NDJSON) <input id="durableFile" type="file" accept=".json,.ndjson,.jsonl,.txt"></label>
 <label>월드/환경 <select id="durableScope"></select></label>
-<label>관측 종료 UTC <input id="observationEndUtc" type="text" placeholder="2026-09-03T00:00:00Z"></label>
-<button id="confirmCoverage" type="button">이 범위까지 수집했다고 확인</button>
+<label>관측 종료 (UTC) <input id="observationEndUtc" type="text" placeholder="2026-09-03T00:00:00Z"></label>
+<button id="confirmCoverage" type="button">이 시각까지 수집했다고 확인</button>
 <button id="durableCsv" type="button">리텐션 CSV</button>
 <button id="durableSave" type="button">분석 묶음 저장</button>
 </div>
 <p id="durableStatus" role="status">관측 근거를 아직 확인하지 않았습니다.</p>
-<pre id="durableCohorts"></pre>
+<div class="table"><table id="durableTable"></table></div>
+<details class="raw"><summary>코호트 원본 보기 (JSON)</summary><pre id="durableCohorts"></pre></details>
 </section>
+<details class="card glossary"><summary>용어 사전</summary><dl id="glossary"></dl></details>
 </main>
+</div>
 <script src="analysis.js"></script>
 <script src="app.js"></script>

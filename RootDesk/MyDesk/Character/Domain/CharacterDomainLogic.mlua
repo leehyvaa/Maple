@@ -158,10 +158,11 @@ script CharacterDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean MigrateRetiredSlotSkills(table character)
-		-- Convert occupied slots deterministically, preserving mastery and existing monster skills.
+		-- Replace retired ids once, preserving mastery and reserving current skills before conversion.
 		local used, changed = {}, false
 		for _, id in pairs(character.skillSlots or {}) do
-			if _MonsterSkillCatalogLogic:Get(id) ~= nil then used[id] = true end
+			local rule = _MonsterSkillCatalogLogic:Get(id)
+			if rule ~= nil and rule.id == id then used[id] = true end
 		end
 		for index = 1, 5 do
 			local slot = "slot" .. tostring(index)
@@ -170,7 +171,8 @@ script CharacterDomainLogic extends Logic
 			local inheritedUnique = metadata ~= nil and metadata.source == "INHERITED"
 				and _SkillDefinitionCatalogLogic:CanonicalSkillId(previous) == ""
 				and _SkillDefinitionCatalogLogic:GetUniqueSkill(previous) ~= nil
-			if previous ~= "" and not inheritedUnique and _MonsterSkillCatalogLogic:Get(previous) == nil then
+			local current = _MonsterSkillCatalogLogic:Get(previous)
+			if previous ~= "" and not inheritedUnique and (current == nil or current.id ~= previous) then
 				local replacement = _SkillDefinitionCatalogLogic:ResolveRetiredSlotSkill(previous, used)
 				if replacement ~= "" then
 					character.skillSlots[slot] = replacement

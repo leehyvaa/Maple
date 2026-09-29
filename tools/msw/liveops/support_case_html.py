@@ -11,7 +11,12 @@ import tempfile
 
 from support_case_review import MAX_BYTES, PROMPT, assemble
 
-DEFAULT_DIRECTORY = Path(__file__).resolve().parents[2] / 'SupportExports'
+_MODULE_DIRECTORY = Path(__file__).resolve().parent
+# Repository CLI keeps its historical output; standalone server imports must
+# also work when installed directly under /opt/dungeon-liveops.
+DEFAULT_DIRECTORY = ((_MODULE_DIRECTORY.parents[2]
+                      if _MODULE_DIRECTORY.parts[-3:] == ('tools', 'msw', 'liveops')
+                      else Path.cwd()) / 'SupportExports')
 
 
 def render(bundle):

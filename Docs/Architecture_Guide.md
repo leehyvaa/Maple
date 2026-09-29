@@ -48,7 +48,7 @@
 
 신규 캐릭터는 진화 고유 스킬 10계통 중 하나를 동일 가중치로 지급받습니다. 저장 ID는 `unique_v2_<family>`이며, `UniqueSkillEvolutionData.csv`는 10계통 × 5단계 = 50행입니다. 0승급의 Lv1에서 1~4차 승급마다 +1되어 최대 Lv5가 됩니다. Lv5(`_s5`)는 현재 Lv4(`_s4`)와 같은 전투 수치·설명·연출을 사용하는 독립 행입니다. 기존 캐릭터의 `unique_first_job_*` 및 과거 고유 스킬은 캐릭터 식별자에 따른 결정적 배정으로 10계통 중 하나로 전환하며, 기존 고유 레벨은 Lv1~5 범위에서 유지합니다. 해금 기록(`uniqueSkillLevel`)과 장착 단계(`equippedUniqueSkillId`)를 별도로 저장합니다. 정비하기에서 해금한 같은 계통의 스킬 중 하나를 선택하며 탐험·시설 작업 중에는 교체할 수 없습니다. 은퇴 시 해금한 1~4등급 고유스킬 또는 장착한 1~4등급 일반스킬 하나를 선택해 등급을 유지하여 전승합니다. 5등급 고유·일반스킬은 전승할 수 없습니다. `UniqueSkillEvolutionCatalogLogic`이 50행의 완전성과 단계별 이름·설명·연출을 제공하고 `UniqueSkillEvolutionCombatLogic`이 서버 전투 효과를 처리합니다. 스킬 시연은 **고유 스킬** 50단계와 **몬스터 스킬** 151종을 표시합니다. 상세 수치와 검증 상태는 `Docs/plan/Unique_Skill_Evolution_Development_Spec.md`를 참조합니다.
 
-일반 슬롯 신규 스킬은 몬스터의 활성 151종을 사용하고 보유 호환 전용 75종을 별도로 유지합니다. 레벨업은 현재 승급 차수별 등급표(0승급 64/26/10, 1승급 28/47/18/7, 2승급 희귀~전설 30/50/20, 3승급 영웅·전설 38/62, 4승급 전설 100)로 등급을 정한 뒤 같은 등급에서 동일 확률로 후보를 뽑습니다. 궁극 유형은 희귀도와 무관하게 레벨업·전승에서 제외하며 궁극 슬롯을 사용합니다. 교관 전수는 예외로 1~4등급 몬스터 스킬과 고유스킬을 모두 등록하고 일반 슬롯에 장착할 수 있습니다. 고유 전승의 ID·레벨·출처는 자동 교체하지 않으며, 일반 랜덤 후보만 몬스터 스킬로 제한합니다. 상세 분포는 부록 12 §1.5를 따릅니다.
+일반 슬롯 신규 스킬은 몬스터의 현행 151종을 사용하며, 옛 75종을 보유한 데이터도 현행 스킬로 교체합니다. 레벨업은 현재 승급 차수별 등급표(0승급 64/26/10, 1승급 28/47/18/7, 2승급 희귀~전설 30/50/20, 3승급 영웅·전설 38/62, 4승급 전설 100)로 등급을 정한 뒤 같은 등급에서 동일 확률로 후보를 뽑습니다. 궁극 유형은 희귀도와 무관하게 레벨업·전승에서 제외하며 궁극 슬롯을 사용합니다. 교관 전수는 예외로 1~4등급 몬스터 스킬과 고유스킬을 모두 등록하고 일반 슬롯에 장착할 수 있습니다. 고유 전승의 ID·레벨·출처는 자동 교체하지 않으며, 일반 랜덤 후보만 몬스터 스킬로 제한합니다. 상세 분포는 부록 12 §1.5를 따릅니다.
 
 
 이 문서는 기능을 추가하거나 기존 코드를 고칠 때 지켜야 할 클래스 책임, 의존성 방향, 저장 경계와 데이터 소유권을 설명합니다. 에셋·스킬·던전 콘텐츠 편집 절차는 [Asset_Management_Guide.md](Asset_Management_Guide.md)를 함께 봅니다.
@@ -1195,7 +1195,7 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 ### 문의 조사 자료 조합 (2026-09-21)
 
-운영 문의함의 **통합 기록 내보내기**는 공식 HttpService와 LiveOps HTTPS 설정으로 Oracle 수집기에 전송한다. 수집기는 분석 문서와 분리된 `support.sqlite`에 export ID 단위로 원자 저장하며 동일 재시도는 멱등 처리하고 충돌은 거절한다. `StartSupportExports.cmd`가 인증된 목록·파일 API에서 새 자료를 내려받아 `SupportExports/MAKER/` 또는 `SupportExports/PUBLISHED/`에 원본 JSON과 HTML을 저장한다. ID를 비우면 접수 당시 자료만 사용하고, 입력하면 현재 계정/관련 기록 심화 조회를 사용한다. 최대 1,200,000바이트이며 길이·체크섬·SHA-256·스키마 검증 전에는 저장 완료나 PC 커서를 전진시키지 않는다. 게임의 STORED는 Oracle 로컬 커밋이고 PC 저장은 다운로드 도구의 SAVED로 구분한다. Discord에는 문의 알림만 보내며 MSW 엔진 전체 로그는 사용하지 않는다.
+운영 문의함의 **이 문의 로그 다운로드**는 공식 HttpService와 LiveOps HTTPS 설정으로 Oracle 수집기에 전송한다. 수집기는 분석 문서와 분리된 `support.sqlite`에 export ID 단위로 원자 저장하며 동일 재시도는 멱등 처리하고 충돌은 거절한다. `tools/msw/liveops/StartSupportExports.cmd`가 인증된 목록·파일 API에서 새 자료를 내려받아 `SupportExports/MAKER/` 또는 `SupportExports/PUBLISHED/`에 원본 JSON과 HTML을 저장한다. ID를 비우면 접수 당시 자료만 사용하고, 입력하면 현재 계정/관련 기록 심화 조회를 사용한다. 최대 1,200,000바이트이며 길이·체크섬·SHA-256·스키마 검증 전에는 저장 완료나 PC 커서를 전진시키지 않는다. 게임의 STORED는 Oracle 커밋 및 선택 문의의 5분 유효 링크 발급 완료다. 표시된 주소를 브라우저에 붙여넣어 해당 문의의 HTML/JSON을 받으며 프로젝트·Python·CMD가 필요하지 않다. 만료 후 다시 요청하며 PC 저장 여부는 브라우저 다운로드 목록에서 확인한다. tools/msw/liveops/StartSupportExports.cmd는 이미 내보낸 자료의 선택적 일괄 보관 도구다. Discord에는 문의 알림만 보내며 MSW 엔진 전체 로그는 사용하지 않는다.
 
 문의 근거 수집은 기존 `OperatorAccountInspectionLogic.Case*`에 모아 Application 간 호출과 Bridge 역참조를 피한다. `SupportCaseReplayLogic`/`SupportCaseMarketLogic`은 읽기 파사드이며 수동 아카이브 검증은 `DungeonExplorationRulesSupportLogic.ValidateManualReplayArchive`를 공유한다. 기존 `ExplorationSettlementApplicationLogic.ValidateManualReplayArchive`는 이 규칙에 위임한다.
 
@@ -1236,9 +1236,9 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 문의 안내 버전 7은 통합 동의 후 게임 기록 자동 첨부, 운영자 Discord 알림, 통합 기록의 개발자 관리 서버 보관을 알린다. 기존 버전 5·6 문의의 알림 재시도도 계속 지원한다. 새 문의는 MSW 저장본의 discord 필드에 PENDING/SENDING/SENT/RETRY/BLOCKED 및 시도 횟수를 보존한다. SupportDiscordStorageLogic은 서버 전용 `config.webhook`으로 알림 채널에 문의 내용만 발송하며 진단 로그는 포함하지 않는다. 통합 기록은 운영자가 명시적으로 내보낼 때 Oracle로 전송한다.
 
-경로 분리: `config.webhook`은 Discord 문의 알림 전용이고, 통합 기록은 LiveOps HTTPS 설정으로 Oracle에 보관한다. 통합 기록 내보내기 문서는 `DE_SUPPORT_CASE_EXPORT` 프로토콜을 사용해 Oracle 수집기의 `/ingest`로 전송되어 `support.sqlite`에 원자 저장되며, PC에서는 `StartSupportExports.cmd`와 `support_remote.py`가 인증된 `DE_SUPPORT_DOWNLOAD_TOKEN`으로 원본 JSON 및 HTML을 내려받는다. 신규 내보내기에 `exportWebhook`·Discord 봇·로그 채널은 사용하지 않는다. PC 다운로드 토큰은 ingest·분석 반출 토큰과 분리한다.
+경로 분리: `config.webhook`은 Discord 문의 알림 전용이고, 통합 기록은 LiveOps HTTPS 설정으로 Oracle에 보관한다. 통합 기록 내보내기 문서는 `DE_SUPPORT_CASE_EXPORT` 프로토콜을 사용해 Oracle 수집기의 `/ingest`로 전송되어 `support.sqlite`에 원자 저장되며, PC에서는 `tools/msw/liveops/StartSupportExports.cmd`와 `support_remote.py`가 인증된 `DE_SUPPORT_DOWNLOAD_TOKEN`으로 원본 JSON 및 HTML을 내려받는다. 신규 내보내기에 `exportWebhook`·Discord 봇·로그 채널은 사용하지 않는다. PC 다운로드 토큰은 ingest·분석 반출 토큰과 분리한다.
 
-현재 `MonsterDropData`는 686행이다. 일반·정예 BASE 스킬석은 2%, 일반 보스는 8%이며 기존 테마·기여도·행운 보정을 유지한다. 히든·차원 보스는 친구 브랜치의 신규 5개 스킬을 사용하고, 실제 스킬석 지급은 현재 브랜치의 `BOSS_TIER_SKILL_STONE_CHANCE_BP`로 각각 판정한다. CSV의 신규 보스 스킬석 45행은 소유권·설명 자료이며 해당 정산에서 중복 추첨하지 않는다. 영수증 키는 서로 같은 등급인 스킬도 구별하도록 skillId를 포함한다. 내부 `SKILL_STONE` 저장 키와 과거 보유 스킬은 유지한다.
+현재 `MonsterDropData`는 515행이다. 일반·정예 BASE 스킬석은 2%, 일반 보스는 8%이며 기존 테마·기여도·행운 보정을 유지한다. 히든·차원 보스는 친구 브랜치의 신규 5개 스킬을 사용하고, 실제 스킬석 지급은 현재 브랜치의 `BOSS_TIER_SKILL_STONE_CHANCE_BP`로 각각 판정한다. CSV의 신규 보스 스킬석 45행은 소유권·설명 자료이며 해당 정산에서 중복 추첨하지 않는다. 영수증 키는 서로 같은 등급인 스킬도 구별하도록 skillId를 포함한다. 내부 `SKILL_STONE` 분류는 유지하고, 제거한 75종의 보유 스킬·스킬북 ID는 현행 교체 대상으로 전환한다.
 
 스킬 시연 데이터 경계(2026-09-18): 공개 `MonsterSkillData`에 생성된 `dropSummary`만 전달한다. `MonsterSkillCatalogLogic.EnsureLoaded`의 `MonsterFullData` 대조는 서버에서만 실행하여 클라이언트 목록이 비는 문제를 막는다. `SkillShowcaseUILogic.ShowDropInfo`는 기존 상세 영역에서 효과 설명/스킬북 획득 정보를 전환하며 보상 지급이나 전투 실행을 하지 않는다.
 
@@ -1302,10 +1302,16 @@ LiveOps·개인 우편·진단의 운영 주기와 보관 한도는 공개 `Oper
 
 ### 몬스터·스킬 병합 (2026-09-29)
 
-던전 출현 풀과 활성 몬스터 스킬은 친구 브랜치(`9120f444`)를 우선한다. 몬스터 정의·외형은 151행, 던전 출현 풀은 105행이다. 스킬은 활성 151종과 기존 보유 호환 전용 75종, 총 226행이며 호환 전용 행은 `acquisitionEnabled=false`로 레벨업 신규 후보에서 제외한다. 히든 5종·차원 4종은 `bossSkillOrder` 순서의 5개 스킬을 사용한다. 현재 브랜치의 고유 스킬 Lv5·승급별 레벨업 등급표·공유 보스·마나석 경제·저장 보호는 유지한다.
+던전 출현 풀과 활성 몬스터 스킬은 친구 브랜치(`9120f444`)를 우선한다. 몬스터 정의·외형은 111행, 던전 출현 풀은 105행이다. 스킬은 현행 151종(대표 106·보스 전용 45)만 유지한다. 개발 단계 정책에 따라 옛 75종의 실행 정의와 전용 연출 매핑을 제거하고, `parameters.replacesSkillIds`로 지정한 현행 스킬로 보유 데이터를 교체한다. 출현 목록에서 빠진 옛 몬스터 40종과 해당 드롭도 제거했다. 히든 5종·차원 4종은 `bossSkillOrder` 순서의 5개 스킬을 사용한다. 현재 브랜치의 고유 스킬 Lv5·승급별 레벨업 등급표·공유 보스·마나석 경제·저장 보호는 유지한다.
 
 마나 자연 회복은 `CombatManaStateLogic`, v2 피격·회복은 `HeadlessCombatHitPipelineLogic`·`HeadlessCombatDamageResolutionLogic`·`HeadlessCombatVitalEffectLogic`, 투사체·장판 표시는 `PlacementCombatEffectsPresenterLogic`에 연결한다. `PlacementCombatPresenterLogic`은 설치형 화면 컨텍스트와 장애물 액터를 유지한다.
 
 전투 즉시 결산 버그: 서버의 `placement-hex-56-monster-balance-v12`를 화면이 v11 외 구형 기록으로 오판했다. `ExpeditionCombatSessionOrchestratorLogic.BeginCombatReplay`는 v11·v12 모두 인트로와 cue를 재생하고 더 오래된 기록만 결과 화면을 표시한다. 저장 전투를 재계산하거나 보상을 다시 지급하지 않는다. `combat_intro_presentation_regression.py::ReplayVersionRegression`은 서버 생성 버전과 화면 허용 버전의 연결을 검사한다.
 
-병합본 검증: Maker 빌드 오류 0·경고 48, 시작 카탈로그 `PROJECT_READY`·`STARTUP_CONTENT_OK`를 확인했다. 합성 v12 리플레이를 `Navigate("START_MANUAL_REPLAY", ...)`로 전달하여 `BASE/NODE` 소유권 → 인트로 → 공격 모션 → tick 80 종료 → 결산 순서를 확인했고 해당 실행 로그 오류는 없었다. 실제 계정의 조우·전리품 지급 전체를 재검증한 결과는 아니다. v2 효과·보스 45종/9개 순환·마나·투사체·레벨업·보유 호환·운영 응답·시연판 선택 회귀와 생성기 일치를 검사했다. 전체 회귀 실행기는 병행 작업의 미분류 `event_skill_stone_grade_regression.py` 때문에 실행하지 못했으므로 전체 테스트 통과로 해석하지 않는다.
+초기 병합 검증(옛 스킬 교체 전): Maker 빌드 오류 0·경고 48, 시작 카탈로그 `PROJECT_READY`·`STARTUP_CONTENT_OK`를 확인했다. 합성 v12 리플레이를 `Navigate("START_MANUAL_REPLAY", ...)`로 전달하여 `BASE/NODE` 소유권 → 인트로 → 공격 모션 → tick 80 종료 → 결산 순서를 확인했고 해당 실행 로그 오류는 없었다. 실제 계정의 조우·전리품 지급 전체를 재검증한 결과는 아니다. v2 효과·보스 45종/9개 순환·마나·투사체·레벨업·보유 호환·운영 응답·시연판 선택 회귀와 생성기 일치를 검사했다. 전체 회귀 실행기는 병행 작업의 미분류 `event_skill_stone_grade_regression.py` 때문에 실행하지 못했으므로 전체 테스트 통과로 해석하지 않는다.
+
+### 개발 단계의 옛 몬스터 스킬 교체
+
+2026-09-29 사용자 결정: 기존 보유 스킬도 현행 기획으로 교체한다. 제거한 75종은 기존 등급·액티브/패시브·궁극 슬롯 구분을 유지하는 현행 스킬에 명시적으로 연결한다. 같은 조건에서 테마·효과가 가까운 대상을 우선했다. 이미 장착한 현행 스킬과 겹치면 같은 등급·종류·궁극 구분의 미보유 스킬을 결정적으로 선택한다. `CharacterDomainLogic.MigrateRetiredSlotSkills`는 슬롯 메타데이터의 skillId만 교체해 숙련도·출처를 보존한다. `SkillProjectionDomainLogic.NormalizeSkillStoneStackables`는 옛 스킬북 수량을 현행 스킬북에 합산한다. `FacilityStatePolicyLogic.MigrateRetiredMonsterSkills`는 교관 전승과 진행 중 은퇴 선택을 전환하며, 미결 레벨업 후보도 기존 이관 경로에서 전환한다. 미결 일반 후보는 히든·차원 보스 및 궁극 스킬을 제외하고 같은 등급으로 바꾸며, 후보 간 중복과 표시 목록의 불일치를 방지한다. 완료된 선택·은퇴 이력과 고유 스킬은 이 교체 대상이 아니다. 재접속 시 같은 데이터를 다시 교체하거나 스킬북을 중복 합산하지 않는다. 옛 ID 목록은 저장 데이터를 현행 ID로 바꾸는 표일 뿐, 옛 효과를 실행하는 스킬 정의가 아니다.
+
+교체 검증: 호스트 회귀 30개(75종 전체 교체·소유 ID·레벨업·은퇴)와 연출 검사 6개, 스킬 생성기 두 개의 `--check`가 통과했다. `MonsterFullData`는 정렬된 번역 자료를 사용하는 시스템 임시 스냅샷에서 실제 콘텐츠 생성기 출력과 바이트 일치했다. Maker 빌드 오류 0·경고 48, 시작 검증 `STARTUP_CONTENT_OK`를 확인했다. `server_main`의 합성 보유 데이터로 기존 현행 슬롯 보존·중복 없는 교체·숙련도 4/77·스킬북 3+4=7·교관/은퇴/미결 후보 전환·재실행 무변경을 검사하여 `DE-SKILL-REPLACE FINAL_DONE catalog=151 mastery=4/77 books=7 instructor=true pending=true repeat=noop`을 확인했고 실행 오류는 없었다. 실제 계정 저장·재접속 전체나 모든 스킬의 전투 효과를 재검증한 결과는 아니다. 전체 회귀 실행기는 별도 미분류 `event_skill_stone_grade_regression.py` 때문에 실행하지 못했다.

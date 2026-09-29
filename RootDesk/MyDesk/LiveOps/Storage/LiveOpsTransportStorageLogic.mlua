@@ -31,7 +31,7 @@ script LiveOpsTransportStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table Request(string route, table document)
 		-- The configured receiver accepts archives/checkpoints only, never game commands or DB writes.
-		if route~="ingest" and route~="checkpoint" then return {ok=false,code="ROUTE_INVALID"} end
+		if route~="ingest" and route~="checkpoint" and route~="support/exports/link" then return {ok=false,code="ROUTE_INVALID"} end
 		local config=self:Configuration()
 		if config.enabled~=true then return {ok=false,code="TRANSPORT_DISABLED"} end
 		local raw=_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(document))

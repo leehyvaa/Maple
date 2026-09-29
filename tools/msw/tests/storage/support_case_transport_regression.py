@@ -25,7 +25,9 @@ class TransportTests(unittest.TestCase):
             _OperatorAuthorizationLogic={CanReadSupportCase=function(_,u) return u=='operator' end}
             transportEnabled=true; transportResult=true
             _LiveOpsTransportStorageLogic={
-                Configuration=function() return transportEnabled and {enabled=true} or {} end,
+                Configuration=function() return transportEnabled and {enabled=true,url='https://archive.example'} or {} end,
+                Request=function(_,route,doc) return {ok=true,exportId=doc.exportId,ticketId=doc.ticketId,
+                    downloadToken='abc.def',expiresAtMs=300000} end,
                 Send=function(_,document) deliveredDocument=document return transportResult end}
             _UtcSchedulePolicyLogic={NowUtcMs=function() return 1000 end}
             Environment={WorldId='ce68c2b7c6484eaa9b7651ffbf40fccb',IsPublishedPlay=function() return false end}
@@ -84,6 +86,40 @@ class TransportTests(unittest.TestCase):
             sender:Process(job); assert(job.state=='STORED' and job.raw==nil)
             local view=sender:View(job)
             assert(view.caseExport.state=='STORED' and view.caseExport.sent==1 and view.caseExport.total==1)
+            assert(view.caseExport.downloadUrl=='https://archive.example/support/download#abc.def')
+            assert(not sender:Status('operator','ticket:y',first.caseExport.id).ok)
+        ''')
+
+    def test_permission_revoked_during_upload_never_issues_link(self):
+        self.lua.execute('''
+            local result=sender:Queue('operator','ticket:x','{}',9999999)
+            _LiveOpsTransportStorageLogic.Send=function()
+                _OperatorAuthorizationLogic.CanReadSupportCase=function() return false end
+                return true
+            end
+            _LiveOpsTransportStorageLogic.Request=function() error('must not issue') end
+            local job=sender._T.jobs[result.caseExport.id]
+            sender:Process(job)
+            assert(job.state=='FAILED' and job.downloadUrl==nil)
+        ''')
+
+    def test_link_retry_does_not_upload_again_and_wrong_case_is_rejected(self):
+        self.lua.execute('''
+            local result=sender:Queue('operator','ticket:x','{}',9999999)
+            local request=_LiveOpsTransportStorageLogic.Request
+            _LiveOpsTransportStorageLogic.Request=function() return {ok=false} end
+            local job=sender._T.jobs[result.caseExport.id]
+            sender:Process(job)
+            assert(job.archived and job.state=='SENDING' and job.downloadUrl==nil)
+            _LiveOpsTransportStorageLogic.Send=function() error('duplicate upload') end
+            _LiveOpsTransportStorageLogic.Request=function(_,route,doc)
+                local response=request(nil,route,doc); response.ticketId='ticket:y'; return response
+            end
+            sender:Process(job); assert(job.state=='SENDING' and job.downloadUrl==nil)
+            _LiveOpsTransportStorageLogic.Request=request
+            sender:Process(job); assert(job.state=='STORED' and job.downloadUrl~=nil)
+            _UtcSchedulePolicyLogic.NowUtcMs=function() return 400000 end
+            assert(sender:Status('operator','ticket:x',job.id).code=='CASE_EXPIRED')
         ''')
 
     def test_conflicting_retry_fails_closed(self):
