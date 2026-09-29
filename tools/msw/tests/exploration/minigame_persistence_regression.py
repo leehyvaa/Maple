@@ -26,7 +26,7 @@ class MinigamePersistenceRegression(unittest.TestCase):
         for name, methods in {
             "ManualExplorationApplicationLogic": {"ManualCommand", "Failure", "Result"},
             "PlayerRunStateComponent": {"Hydrate", "GetData", "RestorePayload", "CreateWorkingCopy",
-                "ApplyManualCommand", "EncodeData", "Success", "Failure", "BuildClientRun", "ProjectClientManual"},
+                "ApplyManualCommand", "EncodeData", "BuildPersistenceData", "Success", "Failure", "BuildClientRun", "ProjectClientManual"},
             "PlayerRunStateSupportLogic": {"SupportApplyManualCommand", "SupportRecoverPendingRivalBattle",
                 "SupportBuildManualCommandResult", "SupportFinalizeManualCommandSettlement", "SupportHandleManualCombatReplay"},
             "ManualExplorationLogic": {"ApplyCommand", "EnsureActivityToken"},

@@ -57,7 +57,10 @@ script CombatReplayDirectorLogic extends Logic
 		self.ReplayStepSeconds = stepSeconds
 		self.CueIndex = 1
 		self.CursorTick = 0
-		self.Speed = normalSpeed
+		-- Keep a rate chosen during preparation (or the previous battle) for this client session.
+		if not _ExpeditionPresentationRuleCatalogLogic:IsReplaySpeedSupported(self.Speed) then
+			self.Speed = normalSpeed
+		end
 		self.IsPaused = false
 		_UIPresentationEventBusLogic:Replay("BEGIN", _HttpService:JSONEncode(replay))
 	end

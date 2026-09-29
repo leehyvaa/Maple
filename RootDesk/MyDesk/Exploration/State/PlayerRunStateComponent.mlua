@@ -132,12 +132,57 @@ script PlayerRunStateComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method table BuildPersistenceData(table data)
+		-- Completed party replays are result summaries in ActiveRun. The public cue stream
+		-- is staged separately by ExplorationBattleReplayPersistenceLogic before commit.
+		-- Copy only changed branches: never strip the live replay shared with result.replay,
+		-- a prepared preview, an unresolved rival battle, or an auto checkpoint/archive.
+		local run = type(data) == "table" and data.run or nil
+		local manual = type(run) == "table" and run.manual or nil
+		local parties = type(manual) == "table" and manual.parties or nil
+		if type(parties) ~= "table" then return data end
+		local storedParties = nil
+		local compactedCount = 0
+		for partyId, party in pairs(parties) do
+			local replay = type(party) == "table" and party.lastCombatReplay or nil
+			if type(replay) == "table" and replay.cues ~= nil then
+				if storedParties == nil then
+					storedParties = {}
+					for key, value in pairs(parties) do storedParties[key] = value end
+				end
+				local storedReplay = {}
+				for key, value in pairs(replay) do
+					if key ~= "cues" then storedReplay[key] = value end
+				end
+				local storedParty = {}
+				for key, value in pairs(party) do storedParty[key] = value end
+				storedParty.lastCombatReplay = storedReplay
+				storedParties[partyId] = storedParty
+				compactedCount += 1
+			end
+		end
+		if storedParties == nil then return data end
+		local storedManual = {}
+		for key, value in pairs(manual) do storedManual[key] = value end
+		storedManual.parties = storedParties
+		local storedRun = {}
+		for key, value in pairs(run) do storedRun[key] = value end
+		storedRun.manual = storedManual
+		local storedData = {}
+		for key, value in pairs(data) do storedData[key] = value end
+		storedData.run = storedRun
+		log("DE-PERSIST ACTIVE_RUN_REPLAY_CUES_COMPACTED parties=" .. tostring(compactedCount))
+		return storedData
+	end
+
+	@ExecSpace("ServerOnly")
 	method string EncodeData(table data, string source)
 		-- Normalizes every boundary that can attach runtime-assembled replay or settlement tables.
+		local persistedData = self:BuildPersistenceData(data)
 		local needsNormalization = source == "START_RUN" or source == "MANUAL_COMMAND"
 			or source == "SETTLEMENT_COMPLETE" or source == "META_MANUAL_REPORT"
 		if needsNormalization then
-			local safeData = _MasterDataValueLogic:CopyJsonSafe(data)
+			local safeData = _MasterDataValueLogic:CopyJsonSafe(persistedData)
 			if safeData == nil then
 				log_error("DE-PERSIST ACTIVE_RUN_JSON_NORMALIZE_FAILED source=" .. tostring(source))
 				return ""
@@ -145,7 +190,7 @@ script PlayerRunStateComponent extends Component
 			log("DE-PERSIST ACTIVE_RUN_JSON_NORMALIZED source=" .. tostring(source))
 			return _HttpService:JSONEncode(safeData)
 		end
-		return _HttpService:JSONEncode(data)
+		return _HttpService:JSONEncode(persistedData)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -328,6 +373,12 @@ script PlayerRunStateComponent extends Component
 			elseif _PlayerRunStateSupportLogic:SupportQuarantineInvalidFinishedUnclaimed(data) then
 				changed = true
 			end
+		end
+		-- Existing saves are rewritten through the normal login migration transaction.
+		local persistedData = self:BuildPersistenceData(data)
+		if persistedData ~= data then
+			data = persistedData
+			changed = true
 		end
 		if changed then
 			data.dataVersion = (data.dataVersion or 1) + 1

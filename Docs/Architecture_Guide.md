@@ -28,7 +28,7 @@
 
 `CombatInspectionProjectionLogic`은 서버 유닛을 공개 스탯·상태 목록으로 복사한다. SPAWN에 시작 snapshot을 싣고 승패 평가 시점에 변경된 유닛만 `INSPECTION`으로 발행한다. HP/MP는 기존 cue를 사용하고 AI/RNG/계정 내부 값은 공개하지 않는다. `STACK_PROC`는 실제 효과 발동 분기에서 고유 발동 ID와 전후 스택을 기록한다. 두 cue는 연출 예산에 포함하여 DAMAGE/DEATH/END 예약 공간을 보존한다. 판정·난수·시뮬레이션 버전은 변경하지 않는다.
 
-`CombatInspectionPresenterLogic`은 기존 보드 아래의 선택 상세·보스 상세·머리 위 아이콘과 툴팁을 소유한다. `PlacementCombatPresenterLogic`의 Begin/Spawn/ApplyCue/OnUpdate/Stop에 연결하며 서버 명령이나 별도 Navigate 화면을 만들지 않는다. 몬스터 상시 패시브 아이콘은 이 목록으로 통합하고 아군 HUD·스킬 시연은 기존 경로를 유지한다. 모바일 탭과 PC UITouchUp(-3)로 대상을 선택한다. 효과는 12개씩 페이지를 나누고 머리 위는 4개+초과 개수로 제한한다. 스택 투사체는 최대 8개, 별도 UI 엔티티로 생성하여 배우 모션과 피해 FIFO를 바꾸지 않는다. 스킵은 INSPECTION·MP를 포함한 최종 상태를 적용하고 발동 연출은 생략한다. 새 파일의 Maker 자동 등록·빌드/실기 검증은 대기 상태다. 상세 계약·로컬 증거는 `Docs/plan/Combat_Inspection_Status_Plan_20260929.md`에 기록한다.
+`CombatInspectionPresenterLogic`은 기존 보드 아래의 선택 상세·보스 상세·머리 위 아이콘과 툴팁을 소유한다. `PlacementCombatPresenterLogic`의 Begin/Spawn/ApplyCue/OnUpdate/Stop에 연결하며 서버 명령이나 별도 Navigate 화면을 만들지 않는다. 몬스터 상시 패시브 아이콘은 이 목록으로 통합하고 아군 HUD·스킬 시연은 기존 경로를 유지한다. 모바일은 UITouchUp 탭, PC는 InputService의 KeyDownEvent(Mouse1)와 커서의 배우 UI 사각형 판정으로 대상을 선택한다. 준비 화면과 전투 중 모두 활성화하며 모달·화면 전환·스킬 창·시작 요청 중에는 선택하지 않는다. 별도 보드 버튼으로 0.5/1/2배속을 선택하고 준비 중 선택한 속도는 전투 시작 및 같은 클라이언트 세션의 다음 전투에도 유지한다. 효과는 12개씩 페이지를 나누고 머리 위는 4개+초과 개수로 제한한다. 스택 투사체는 최대 8개, 별도 UI 엔티티로 생성하여 배우 모션과 피해 FIFO를 바꾸지 않는다. 스킵은 INSPECTION·MP를 포함한 최종 상태를 적용하고 발동 연출은 생략한다. 새 파일의 Maker 자동 등록·빌드/실기 검증은 대기 상태다. 상세 계약·로컬 증거는 `Docs/plan/Combat_Inspection_Status_Plan_20260929.md`에 기록한다.
 
 ## 보유 스킬 UI 연결 (2026-09-15)
 
@@ -1030,6 +1030,8 @@ RunHistory의 저장 형식은 `RUN_HISTORY_ROWS_1`이다. 공용 `PersistenceTe
 ### 탐험 전투 확정과 자동→수동 전환
 
 `ExplorationBattleReplayPersistenceLogic`은 전투 결과를 공개하기 전에 공개용 재생 기록을 별도 저장하고, ActiveRun의 `pendingBattle` 참조와 HP·보상 변경을 같은 commit으로 확정한다. 재생 완료 ACK는 참조만 해제하며 전투를 다시 실행하지 않는다. 미확인 상태에서는 행동·정산·취소를 차단한다. 재접속 bootstrap은 미확인 전투를 우선 열어 처음부터 재생한다.
+
+`PlayerRunStateComponent.BuildPersistenceData`는 ActiveRun 직렬화 시 플레이어·NPC 모두의 `run.manual.parties[*].lastCombatReplay.cues`만 제외한다. 승패·대원 HP/MP·보스 잔여 HP·보상·RNG 등 나머지 결과와 원본 실행 table은 보존한다. 준비 화면 preview와 미해결 라이벌 전투, 별도 `battle-replay` 원문은 제외 대상이 아니다. 구 저장본도 `MigrateToCurrent`에서 한 번 정리해 기존 로그인 마이그레이션 트랜잭션으로 저장하며 명령 version은 유지한다. 이 중복 연출 제거는 ActiveRun의 196608바이트 제한을 넘겨 WAIT/MOVE_PARTY/ABANDON_RUN 저장까지 실패하던 경로를 수정한다. 자동 탐험 checkpoint·아카이브의 본문 복원 계약은 그대로 유지한다.
 
 `LiveAutoExplorationApplicationLogic`은 고정 입력으로 생성한 자동 run을 행동별로 저장한다. `ExplorationCheckpointStorageLogic`은 UTF-8 경계를 지킨 최대 8개 조각(각 280000바이트)을 먼저 저장하고 PendingJobs가 참조를 원자 확정한다. 교체된 조각은 commit 이후 정리한다. 화면 이탈·접속 종료 동안 진행은 대기한다. `AUTO_TAKEOVER`는 전투 재생 확인 후 PendingJobs·ActiveRun·Characters를 원자 전환하며 같은 runId·HP·보급·재화·게이지를 유지한다. 리그 자동 작업은 League.pendingMatch의 진행 방식과 수동 진입 식별자도 같은 commit으로 변경한다. 다른 수동 탐험이 열려 있으면 전환을 거절한다. 기존 비-live 자동 작업은 일괄 시뮬레이션 호환 경로를 유지한다.
 

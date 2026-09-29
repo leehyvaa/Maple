@@ -18,6 +18,11 @@ script CombatInspectionPresenterLogic extends Logic
 	property boolean Degraded = false
 
 	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		self:Stop()
+	end
+
+	@ExecSpace("ClientOnly")
 	method Entity Find(string suffix)
 		-- The overlay shares the board's responsive transform and navigation lifetime.
 		return _PlacementCombatPresenterLogic:Find("/Inspection"..suffix)
@@ -34,6 +39,23 @@ script CombatInspectionPresenterLogic extends Logic
 		if not isvalid(overlay) then log_warning("DE-INSPECTION UI_MISSING refreshRequired=true") return end
 		overlay.Enable=true
 		_UILogic:SetSiblingIndex(overlay.UITransformComponent,1000000)
+		if not _ExpeditionPresentationRuleCatalogLogic:IsReplaySpeedSupported(_CombatReplayDirectorLogic.Speed) then
+			_CombatReplayDirectorLogic:SetSpeed(_ExpeditionPresentationRuleCatalogLogic:GetNumber("REPLAY_SPEED_NORMAL"))
+		end
+		for _,speed in ipairs({0.5,1,2}) do
+			local rate=speed
+			local button=self:Find("/ReplayControls/Speed"..tostring(math.floor(rate*10)))
+			if isvalid(button) then
+				local subscription=button:ConnectEvent(ButtonClickEvent,function(event)
+					if not self:CanInspect() then return end
+					_CombatReplayDirectorLogic:SetSpeed(rate)
+					self:RefreshSpeedControls()
+					_ExpeditionPresentationUILogic:PlayClick()
+				end)
+				table.insert(self.Connections,{entity=button,event=ButtonClickEvent,subscription=subscription})
+			end
+		end
+		self:RefreshSpeedControls()
 		for _,name in ipairs({"Boss","Selected"}) do
 			local panelName=name
 			local action=self:Find("/"..name.."/Action")
@@ -97,8 +119,8 @@ script CombatInspectionPresenterLogic extends Logic
 			local target=record.entity:GetChildByName("InspectTarget")
 			if isvalid(target) then
 				local subscription=target:ConnectEvent(UITouchUpEvent,function(event)
-					-- Native UITouchUp: right mouse=-3; mobile touches start at 1.
-					if event.TouchId==-3 or event.TouchId>=1 then self:Select(cue.unitId) end
+					-- Mobile tap stays on the UI receiver; PC right-click uses InputService below.
+					if event.TouchId>=1 then self:Select(cue.unitId) end
 				end)
 				table.insert(self.Connections,{entity=target,event=UITouchUpEvent,subscription=subscription})
 			end
@@ -107,12 +129,69 @@ script CombatInspectionPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RefreshSpeedControls()
+		for _,speed in ipairs({0.5,1,2}) do
+			local button=self:Find("/ReplayControls/Speed"..tostring(math.floor(speed*10)))
+			if isvalid(button) then
+				local label=tostring(speed).."배속"
+				button.TextGUIRendererComponent.Text=_CombatReplayDirectorLogic.Speed==speed and ("["..label.."]") or label
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean CanInspect()
+		local overlay=self:Find("")
+		return self.Active and isvalid(overlay) and overlay.EnabledInHierarchy
+			and _UIScreenStateLogic.CurrentLayer=="BASE" and _UIScreenStateLogic.CurrentScreen=="NODE"
+			and _UITransitionStatusLogic:IsIdle() and not _SkillLoadoutUILogic.IsOpen
+			and not _PlacementCombatPresenterLogic.StartPending and not _PlacementCombatPresenterLogic.OutroStarted
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ContainsPoint(Entity entity, Vector2 screenPoint)
+		if not isvalid(entity) or not entity.EnabledInHierarchy or not entity.Enable then return false end
+		local transform=entity.UITransformComponent
+		if transform==nil then return false end
+		local point=_UILogic:ScreenToLocalUIPosition(screenPoint,transform)
+		local size,pivot=transform.RectSize,transform.Pivot
+		return point.x>=-size.x*pivot.x and point.x<=size.x*(1-pivot.x)
+			and point.y>=-size.y*pivot.y and point.y<=size.y*(1-pivot.y)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void InspectAt(Vector2 screenPoint)
+		-- Test the visible actor rect, independent of transparent UI touch delivery.
+		if not self:CanInspect() then return end
+		for _,name in ipairs({"Boss","Selected","Tooltip","ReplayControls"}) do
+			if self:ContainsPoint(self:Find("/"..name),screenPoint) then return end
+		end
+		local selected,distance="",math.huge
+		for id,entry in pairs(self.Records) do
+			local record=entry.record
+			if record.team~="PARTY" and self:ContainsPoint(record.entity,screenPoint) then
+				local transform=record.entity.UITransformComponent
+				local point=_UILogic:ScreenToLocalUIPosition(screenPoint,transform)
+				local x=point.x-transform.RectSize.x*(0.5-transform.Pivot.x)
+				local y=point.y-transform.RectSize.y*(0.5-transform.Pivot.y)
+				local score=x*x+y*y
+				if score<distance or (score==distance and id<selected) then selected,distance=id,score end
+			end
+		end
+		if selected~="" then self:Select(selected) end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("Service", "InputService")
+	handler OnInspectionKeyDown(KeyDownEvent event)
+		if event.key==KeyboardKey.Mouse1 then self:InspectAt(_InputService:GetCursorPosition()) end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Select(string id)
 		-- Selection never pauses combat or sends a gameplay command.
 		local entry=self.Records[id]
-		local overlay=self:Find("")
-		if not self.Active or entry==nil or entry.record.team=="PARTY" or not isvalid(overlay)
-			or not overlay.EnabledInHierarchy or _UIScreenStateLogic.CurrentLayer~="BASE" then return end
+		if not self:CanInspect() or entry==nil or entry.record.team=="PARTY" then return end
 		self.SelectedId=id self.Pages.Selected=1 self.HoverSlot=""
 		self:Refresh()
 		log("DE-INSPECTION SELECT unit="..id)

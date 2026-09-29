@@ -27,7 +27,7 @@ class ManualCommandResponseRegression(unittest.TestCase):
         cls.h.load_class("ExplorationBattleReplayPersistenceLogic")
         cls.h.load_class("PlayerRunStateComponent", {
             "ApplyManualCommand", "ChooseNode", "CreateWorkingCopy", "RestorePayload", "GetData",
-            "EncodeData", "Success", "Failure", "BuildClientRun", "ProjectClientManual",
+            "EncodeData", "BuildPersistenceData", "Success", "Failure", "BuildClientRun", "ProjectClientManual",
         })
         cls.h.load_class("PlayerRunStateSupportLogic", {"SupportApplyManualCommand", "SupportBuildManualCommandResult"})
         cls.lua.execute('actualApplyManualCommand = _PlayerRunStateSupportLogic.SupportApplyManualCommand')

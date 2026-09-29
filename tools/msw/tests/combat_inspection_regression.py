@@ -108,7 +108,12 @@ class InspectionClient(unittest.TestCase):
             function isvalid(e) return type(e)=='table' and not e.destroyed end
             function Vector2(x,y) return {x=x,y=y} end
             _ClientDisplaySettingsLogic={IsReducedMotion=function() return false end}
-            _CombatReplayDirectorLogic={CursorTick=0}
+            _CombatReplayDirectorLogic={CursorTick=0,Speed=1,SetSpeed=function(self,s) self.Speed=s end}
+            _ExpeditionPresentationRuleCatalogLogic={IsReplaySpeedSupported=function(_,s) return s==0.5 or s==1 or s==2 end}
+            _UIScreenStateLogic={CurrentLayer='BASE',CurrentScreen='NODE'}
+            _UITransitionStatusLogic={IsIdle=function() return true end}
+            _SkillLoadoutUILogic={IsOpen=false}
+            _PlacementCombatPresenterLogic={}
             p=_CombatInspectionPresenterLogic;p.Active=true
             function p:Find() return nil end
             function sprite()
@@ -149,7 +154,7 @@ class InspectionClient(unittest.TestCase):
             p:Stop();assert(disconnected==1)
         ''')
 
-    def test_right_click_panel_tooltip_overflow_and_replay_reuse(self):
+    def test_mobile_tap_panel_tooltip_overflow_and_replay_reuse(self):
         self.h.lua.execute('''
             local serial=0
             function entity()
@@ -169,7 +174,7 @@ class InspectionClient(unittest.TestCase):
             PreserveSpriteType={AspectOnly=0}
             UITouchUpEvent='up';UITouchEnterEvent='enter';UITouchExitEvent='exit';ButtonClickEvent='click'
             _UILogic={SetSiblingIndex=function() end}
-            _UIScreenStateLogic={CurrentLayer='BASE'}
+            _UIScreenStateLogic={CurrentLayer='BASE',CurrentScreen='NODE'}
             _ExpeditionPresentationUILogic={PlayClick=function() end}
             _MonsterSkillCatalogLogic={GetPresentation=function(_,id) return {name='검증 효과',iconRuid='registered'} end,Get=function() return nil end}
             local nodes={}
@@ -186,7 +191,7 @@ class InspectionClient(unittest.TestCase):
             local boss=spawn('boss',true);local mob=spawn('mob',false)
             local input=mob.entity:GetChildByName('InspectTarget')
             input.events.up({TouchId=-1});assert(p.SelectedId=='')
-            input.events.up({TouchId=-3});assert(p.SelectedId=='mob' and p.BossId=='boss')
+            input.events.up({TouchId=1});assert(p.SelectedId=='mob' and p.BossId=='boss')
             assert(p:Find('/Selected'):GetChildByName('Name').TextGUIRendererComponent.Text=='mob')
             local slot=p:Find('/Selected'):GetChildByName('Slot1')
             slot.events.enter({})
