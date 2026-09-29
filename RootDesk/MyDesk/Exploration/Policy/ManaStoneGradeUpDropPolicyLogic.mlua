@@ -16,7 +16,7 @@ script ManaStoneGradeUpDropPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table RollForDefeatedMonster(table run, table party, string battleKey, integer sourceIndex, string monsterId, integer rewardBp)
+	method table RollForDefeatedMonster(table run, table party, string battleKey, integer sourceIndex, string monsterId, integer rewardBp, string encounterKind)
 		if run == nil or monsterId == nil or monsterId == "" then return nil end
 		local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS") or 10000
 		local bpRatio = math.max(0, math.min(basisPoints, rewardBp or basisPoints)) / basisPoints
@@ -25,8 +25,10 @@ script ManaStoneGradeUpDropPolicyLogic extends Logic
 		local dungeon = _DungeonCatalogLogic:GetDungeon(run.dungeonId)
 		local dungeonGradeOrder = (dungeon ~= nil and dungeon.gradeOrder ~= nil) and dungeon.gradeOrder or 1
 		local monsterDef = _DungeonContentRepositoryLogic:GetMonsterDefinition(monsterId)
-		-- Monster definitions carry monsterKind (NORMAL/ELITE/BOSS); there is no role field.
-		local isElite = (monsterDef ~= nil and string.upper(monsterDef.monsterKind or "") == "ELITE")
+		-- Elite = any monster of an elite-node battle (pool role ELITE may hold NORMAL-kind species) or an
+		-- ELITE-kind monster, matching DungeonCombatCatalogLogic's elite stat rule.
+		local isElite = string.upper(encounterKind or "") == "ELITE"
+			or (monsterDef ~= nil and string.upper(monsterDef.monsterKind or "") == "ELITE")
 
 		local items = {}
 		local saltPrefix = "mana-drop:" .. tostring(battleKey or "") .. ":" .. tostring(sourceIndex or 1) .. ":" .. tostring(monsterId) .. ":"
