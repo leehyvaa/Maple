@@ -527,9 +527,9 @@ const expectedGraphSpecs = new Map([
 // One authored TREASURE row (converted from an ORE farming node) is shared by every graph, so
 // each dungeon gets exactly one treasure chest and FARMING drops by one across the board.
 const expectedRoleCounts = {
-  39: { START: 4, MONSTER: 10, FARMING: 7, EVENT: 7, PORT: 5, ELITE: 4, BOSS: 1, TREASURE: 1 },
-  49: { START: 6, MONSTER: 13, FARMING: 8, EVENT: 8, PORT: 7, ELITE: 5, BOSS: 1, TREASURE: 1 },
-  59: { START: 8, MONSTER: 16, FARMING: 9, EVENT: 9, PORT: 8, ELITE: 7, BOSS: 1, TREASURE: 1 }
+  39: { START: 4, MONSTER: 9, FARMING: 8, EVENT: 6, PORT: 6, ELITE: 4, BOSS: 1, TREASURE: 1 },
+  49: { START: 6, MONSTER: 12, FARMING: 9, EVENT: 7, PORT: 8, ELITE: 5, BOSS: 1, TREASURE: 1 },
+  59: { START: 8, MONSTER: 15, FARMING: 10, EVENT: 8, PORT: 9, ELITE: 7, BOSS: 1, TREASURE: 1 }
 };
 
 const graphIds = unique(graphRows, "graphId", "graph");

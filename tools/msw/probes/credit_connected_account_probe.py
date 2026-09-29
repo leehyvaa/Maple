@@ -40,6 +40,8 @@ ACCOUNT_CLASSES = (
     'PersistenceAccountLayoutLogic',
     'ExplorationCheckpointCodecLogic',
     'PersistencePayloadCacheLogic', 'PaidCrystalLedgerLogic',
+    # Resources normalization settles the paid/free crystal split (PlayerResourceComponent).
+    'DimensionCrystalSplitLogic',
     'PlayerResourceMigrationSupportLogic', 'PlayerResourceSupportLogic',
     'MutationDifficultyPolicyLogic', 'CommerceEntitlementLogic',
     'EntitlementStateDomainLogic', 'CommerceEntitlementDomainLogic',

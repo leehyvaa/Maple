@@ -503,6 +503,27 @@ script FacilityJobApplicationLogic extends Logic
 		-- Upgrades a lifecycle facility and records the resource debit atomically.
 		local pending = owner:GetComponent("script.PendingJobComponent")
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		-- Levels past Lv5 require an expedition level. A replay of an applied upgrade passes through so
+		-- retries stay idempotent even when the next level has a higher requirement.
+		local pendingData = pending ~= nil and pending:GetData() or nil
+		local gateLifecycle = pendingData ~= nil and pendingData.lifecycle or nil
+		if gateLifecycle ~= nil and (gateLifecycle.appliedOps or {})[clientActionId] ~= true then
+			local currentLevel = (gateLifecycle.facilities or {})[facility]
+			local requiredLevel = currentLevel ~= nil
+				and _FacilityLogic:GetFacilityUpgradeRequiredExpeditionLevel(facility, currentLevel) or nil
+			if requiredLevel ~= nil and requiredLevel > 0 then
+				---@type PlayerCoreDataComponent
+				local core = owner:GetComponent("script.PlayerCoreDataComponent")
+				local progression = core ~= nil and core:GetExpeditionProgression() or nil
+				local expeditionLevel = progression ~= nil and (progression.level or 1) or 1
+				if expeditionLevel < requiredLevel then
+					log("DE-FACILITY UPGRADE_LEVEL_GATE facility=" .. tostring(facility)
+						.. " current=" .. tostring(currentLevel) .. " required=" .. tostring(requiredLevel)
+						.. " expeditionLevel=" .. tostring(expeditionLevel))
+					return self:SnapshotResult(owner, { ok = false, code = "EXPEDITION_LEVEL_LOW", mutated = false })
+				end
+			end
+		end
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
@@ -538,8 +559,23 @@ script FacilityJobApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table AcceleratePromotionJob(Entity owner, string jobId, string clientActionId)
-		-- Promotion acceleration is retired; stale clients cannot spend retained tickets.
-		return self:Result({ ok = false, code = "FEATURE_DISABLED" }, "", 0)
+		-- Spends one promotion instant-complete ticket; the authored reduction (12h) finishes any promotion.
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+		})
+		if not unitOfWork.ok then
+			return self:SnapshotResult(owner, { ok = false, code = unitOfWork.code, mutated = false })
+		end
+		local result = pending:AcceleratePromotionJob(jobId, clientActionId, resources)
+		self:FinalizeUnitOfWork(unitOfWork, result,
+			{ reason = "PROMOTION_ACCELERATE", failureDomain = "PendingJobs" })
+		if result.ok and result.mutated then
+			log("DE-PROMOTION INSTANT_COMPLETE job=" .. tostring(jobId) .. " state=" .. tostring(result.job ~= nil and result.job.state or ""))
+		end
+		return self:SnapshotResult(owner, result)
 	end
 
 	@ExecSpace("ServerOnly")

@@ -29,7 +29,7 @@
 
 ### 이벤트 선택지 판정 안내 (2026-09-20)
 
-`ManualExplorationActivityPresenterLogic:BuildEventView`는 서버 `eventChecks.choice1/choice2`의 필요 스탯·집계 기준(최댓값/평균값/총합)·유효 스탯·권장치·기본 확률·스탯 보너스·최종 성공률을 선택 전에 표시합니다. 스탯명은 `ClientDisplaySettingsLogic:StatLabel`을 사용해 표시 설정을 따릅니다. 클라이언트에서 확률을 재계산하지 않으며, 판정 없는 선택지는 확률 안내를 붙이지 않습니다. 결과 화면은 실제 판정의 `resolution.statCheck`를 표시합니다. 이벤트 설명 영역은 1080×330, 글자 크기 26으로 확장하고 상단 이펙트와 하단 선택 버튼 사이에 배치합니다.
+`ManualExplorationActivityPresenterLogic:BuildEventView`는 서버 `eventChecks.choice1/choice2`의 필요 스탯·집계 기준(최댓값/평균값/총합)·유효 스탯·권장치·기본 확률·스탯 보너스·최종 성공률을 선택 전에 표시합니다. 스탯명은 `ClientDisplaySettingsLogic:StatLabel`을 사용해 표시 설정을 따릅니다. 클라이언트에서 확률을 재계산하지 않으며, 판정 없는 선택지는 확률 안내를 붙이지 않습니다. 결과 화면은 실제 판정의 `resolution.statCheck`를 표시합니다. 일반 이벤트 25종은 `PresentationAssetData`의 `EVENT.<eventId>.ILLUSTRATION`으로 선택 전·결과 화면의 이미지를 교체합니다. 왼쪽 일러스트는 480×320, 오른쪽 설명은 560×490이며 글자 크기는 22~26으로 자동 조정합니다. 이미지가 있는 일반 이벤트는 공용 이펙트를 숨기며, 소환 제단은 기존 전용 패널을 사용합니다.
 
 ### 아이템 등급 테두리 (2026-09-15)
 
@@ -121,7 +121,7 @@
 
 2026-09-06 HOME 배치는 `Docs/plan/UIUX_Layout_Draft_v2_example.html`의 07 본부를 기준으로 기존 남색 패널·시설 버튼 디자인을 유지한다. 1920×1080 기준 리그 패널(264,176 / 1000×664)과 시설 패널(1288,176 / 392×768)을 상단으로 올린다. HOME에는 뒤로가기·닫기 버튼을 표시하지 않고 우측 상단에 이벤트·우편·설정 아이콘(각 88×88)을 왼쪽부터 순서대로 둔다. 오른쪽 시설 버튼은 176×88의 2열이며, 시설 버튼 아래에는 운영 버튼을 두고, 이벤트는 헤더로, 목표(임무/업적)는 하단으로 옮긴다. 현재 하단은 정비하기·탐험하기·이적시장·상점·스카우트·임무 버튼 6개다. 임무는 이전 우편함의 234×120 타일 모양을 유지하며 기존 임무/업적 화면을 연다. 상단 헤더에는 메소·에너지·차원결정의 아이콘과 독립된 수량 텍스트(`ResourceHudText`/`EnergyHudText`/`DimensionCrystalHudText`)를 둔다. 기존 엔티티 UUID와 콜백은 유지하며 차원결정 아이콘과 독립 수량 텍스트를 추가한다. 레거시 본부 빌더를 다시 실행한 경우 `node tools/msw/builders/patch_headquarters_layout_v2.cjs`로 이 배치를 재적용한다.
 
-2026-09-07 L등급 화면 크기 적용: `Docs/plan/UIUX_Layout_Draft_v2_example.html`의 L 행 중 우편함을 M등급으로 조정한 11개 UI(HeadquartersUI, ExpeditionMaintenanceUI, ExpeditionDispatchUI, ManualExplorationUI, LeagueEntryUI, LeagueMatchSettlementUI, LeagueStandingsTransitionUI, FacilityManagementUI, QuestAchievementUI, LiveOpsEventBoardUI, ExpeditionPresentationUI)에 배경 표시 크기 2048×1152를 적용한다. 기존 Window 로컬 RectSize·자식 좌표·버튼·텍스트·UUID·계층은 보존하고, Window를 중앙으로 정렬한 뒤 UIScale과 직렬화 Scale을 동일하게 (1920/기존 폭, 1080/기존 높이, 1)로 내부 표시 영역을 1920×1080에 맞춘다. 배경 SpriteGUIRendererComponent.LocalScale은 양축 16/15로 설정한다. 가로·세로 확대율은 각각 계산하므로 기존 창 종횡비가 16:9가 아니면 내부 요소도 축별로 확대된다. HeadquartersUI는 기존 1920×1080 배치를 그대로 유지한다. MailboxUI·QuestAchievementUI·LiveOpsEventBoardUI의 ScreenRoot/Dim/SafeArea는 여백 0의 전체 Stretch로 교정했다. ExpeditionPresentationUI는 MainWindow와 SquadScreen/Window에 같은 규칙을 적용하며 Backdrop/Forest/SceneBackdrop 배경도 확장한다. 이 11개 화면에는 계획서의 버튼 재편·탭 이동·색상 변경을 적용하지 않았다. 위 HOME 배치 및 다른 화면의 수치는 로컬 디자인 좌표이며, 기존 빌더로 UI를 재생성할 경우 이 확대 배율과 중앙 정렬도 보존·재적용해야 한다. 상점·이적시장은 아래 2026-09-12 예외가 현재 계약이다. ManualExplorationUI는 2026-09-15 탐험 HUD 배치에 따라 Window 1920×1080·UIScale 1과 새 자식 좌표를 사용한다.
+2026-09-07 L등급 화면 크기 적용: `Docs/plan/UIUX_Layout_Draft_v2_example.html`의 L 행 중 우편함을 M등급으로 조정한 11개 UI(HeadquartersUI, ExpeditionMaintenanceUI, ExpeditionDispatchUI, ManualExplorationUI, LeagueEntryUI, LeagueMatchSettlementUI, LeagueStandingsTransitionUI, FacilityManagementUI, QuestAchievementUI, LiveOpsEventBoardUI, ExpeditionPresentationUI)에 배경 표시 크기 2048×1152를 적용한다. 기존 Window 로컬 RectSize·자식 좌표·버튼·텍스트·UUID·계층은 보존하고, Window를 중앙으로 정렬한 뒤 UIScale과 직렬화 Scale을 동일하게 (1920/기존 폭, 1080/기존 높이, 1)로 내부 표시 영역을 1920×1080에 맞춘다. 배경 SpriteGUIRendererComponent.LocalScale은 양축 16/15로 설정한다. 가로·세로 확대율은 각각 계산하므로 기존 창 종횡비가 16:9가 아니면 내부 요소도 축별로 확대된다. HeadquartersUI는 기존 1920×1080 배치를 그대로 유지한다. MailboxUI·QuestAchievementUI·LiveOpsEventBoardUI의 ScreenRoot/Dim/SafeArea는 여백 0의 전체 Stretch로 교정했다. ExpeditionPresentationUI는 MainWindow에 같은 규칙을 적용하며 Backdrop/Forest/SceneBackdrop 배경도 확장한다. 이 11개 화면에는 계획서의 버튼 재편·탭 이동·색상 변경을 적용하지 않았다. 위 HOME 배치 및 다른 화면의 수치는 로컬 디자인 좌표이며, 기존 빌더로 UI를 재생성할 경우 이 확대 배율과 중앙 정렬도 보존·재적용해야 한다. 상점·이적시장은 아래 2026-09-12 예외가 현재 계약이다. ManualExplorationUI는 2026-09-15 탐험 HUD 배치에 따라 Window 1920×1080·UIScale 1과 새 자식 좌표를 사용한다.
 
 2026-09-12 상점·이적시장 L 배치 예외: `ShopUI`·`TransferMarketUI`는 위의 기존 창 확대 방식을 대체하고 HOME 기준의 청회색 프레임·밝은 내부 표면을 사용한다. ScreenRoot/Window는 여백 0 Stretch, UIScale·Scale·배경 LocalScale은 1이며 중앙 1440px 영역에 내용을 배치한다. 헤더 128px·하단 상태 영역 120px를 분리한다. 뒤로가기 버튼은 헤더의 좌상단에 88×88 클릭 영역과 `<` 문양으로 표시한다. 상점 상품 카드·구매 확인·재화 아이콘은 중앙 피벗과 `PreserveSprite=None`, `LocalPosition=(0,0)`을 사용해 원본 이미지 피벗 때문에 슬롯 밖으로 밀리지 않게 한다. `tools/msw/builders/patch_shop_market_layout_v2.cjs`가 배치를 소유하며 두 기존 화면 빌더의 마지막에도 호출한다.
 
@@ -144,15 +144,15 @@ M 창 중첩: 임무(QuestAchievementUI)는 중앙 1720×900, 배경 LocalScale 
 
 HOME 메인 패널에는 장식용 대원 휴게 광장을 두지 않는다. 그 자리는 원정대 리그 순위표가 차지한다.
 
-- 구성: `LeaguePanel`(등급·라운드·내 순위 요약) + `HeaderText`(열 제목, `ui.league.060`) + `Row1`~`Row12` + `Row1Emblem`~`Row12Emblem` + `LeagueStartButton`(`리그 진행하기`) + `LeagueRechargeButton`(진행권 충전); 프로필 편집은 상단 이름 오른쪽 편집 버튼으로만 진입한다.
+- 구성: `LeaguePanel`(등급·라운드·내 순위 요약) + `ColumnRank/Name/Played/Points/Score`(열 제목, `ui.league.column_*`) + 12개 런타임 행 + `LeagueStartButton`(`리그 진행하기`) + `LeagueRechargeButton`(진행권 충전); 프로필 편집은 상단 이름 오른쪽 편집 버튼으로만 진입한다. 공백으로 정렬하던 `HeaderText`는 숨긴다.
 - 컬럼 순서는 **순위 · 마크 · 원정대 · 경기 · 승점 · 탐험 성과**다. 탐험 성과를 맨 뒤에 남기는 이유는 동점 tiebreaker 근거를 순위표에서 바로 읽히게 하려는 것이다.
-- **12행은 행당 엠블럼 스프라이트 1개 + 텍스트 엔티티 1개**로 렌더하고, 텍스트 안에서 순위·팀명·경기·승점·누적 성과를 공백 패딩으로 열 정렬한다(`MeasureWidth`/`PadRight`, 전각 글리프는 2열로 계산). 행별로 컬럼마다 엔티티를 쪼개면 `budgets.uiEntityMax`를 넘긴다.
-- 마크 컬럼은 글리프가 아니라 실제 스프라이트다. 그래서 행 텍스트는 그 자리에 공백 구간만 남기고(`HeadquartersLeaguePresenterLogic.MarkPadWidth`) 스프라이트가 그 위에 앉는다(`patch_headquarters_layout_v2.cjs`의 x=84, 32×32 배치). **두 값은 한 간격의 양쪽 절반이므로 같이 움직여야 하며, 한쪽만 바꾸면 컬럼이 어긋난다.**
-- 행은 46px 간격·26pt 글자로 배치하고, 마크 공백은 `MarkPadWidth=8`로 확보한다. 내 원정대 행은 기존 강조 버튼 스프라이트와 어두운 글자로 구분한다.
+- **12행은 행당 순위·원정대·경기·승점·탐험 성과 텍스트 5개와 엠블럼 1개**로 렌더한다. `.ui`에는 `RowTemplate`·`RowEmblemTemplate`·`RowNameTemplate`·`RowPlayedTemplate`·`RowPointsTemplate`·`RowScoreTemplate` 6개만 보관하고, `HeadquartersLeaguePresenterLogic.OnBeginPlay`에서 12행 풀을 복제한 뒤 뷰포트 배치를 적용한다. 데이터 갱신은 기존 행의 위치·너비를 덮어쓰지 않는다.
+- 마크는 34×34 스프라이트이며 각 열은 독립된 영역을 사용한다. 열 제목도 해당 데이터 열과 같은 가로 영역에 배치한다. `patch_headquarters_entity_budget.cjs`는 이 템플릿·열 제목과 하단 임무 버튼의 `ThemeIcon`을 보존한다.
+- 행은 54px 간격·28pt 글자, 강조 배경은 높이 52px로 배치한다. 내 원정대 행은 금색 테두리의 강조 스프라이트와 금색 글자로 구분한다.
 - 행이 비면 텍스트를 비우는 것으로 끝내지 않고 그 행의 엠블럼 엔티티도 `Enable=false`로 끈다. 그러지 않으면 지난 시즌 문장이 빈 줄 옆에 남는다.
 - 플레이어 행의 이름·마크는 시즌 데이터에 복사하지 않고 계정 프로필에서 live로 읽는다. 그래서 개명하면 과거 라운드 행까지 즉시 새 이름으로 보인다.
 - `R.paper`(Base_Info_01)는 어두운 남색 플레이트다. 본문은 `C.cream`(#FFF7E8), 컬럼 라벨은 `C.gold`(#F7C94B)를 쓴다. 이 플레이트에 `C.ink`를 얹으면 읽을 수 없다.
-- 이 엠블럼 12개를 넣기 위해 `uiEntityMax`를 173 → 190으로 올렸다(측정 185 + 여유 5, 소유자 결정). **다음에 이 화면에 엔티티가 더 필요하면 재상향이 아니라 12행을 프리팹 템플릿 1개 + 런타임 `Clone`으로 전환한다.** 근거와 참조 구현은 `Docs/Architecture_Audit_Report.md`의 2026-08-31 항목에 있다.
+- 작성 엔티티 수를 줄이기 위해 12행을 정적으로 나열하지 않고 열별 템플릿 6개를 재사용한다. 숫자 열·제목·내비게이션 아이콘은 표시 계약이므로 엔티티 정리 대상에 포함하지 않는다.
 - `리그 진행하기`는 `_UIScreenStateLogic:Navigate("OPEN_LEAGUE_ENTRY", "")`만 요청한다. 뷰의 `Open()`을 직접 부르지 않는다.
 - 새 경기를 열 진행권이 없고, 이어할 pending match도 없고, 미확인 경기 정산도 없으면 `리그 진행하기`를 비활성화하고 충전 버튼을 안내한다. 미확인 정산(`settlement.available`)이나 이미 열린 경기(`pendingMatchOpen`)가 있으면 진행권이 0이어도 버튼을 켜 둔다. HOME은 정산을 자동으로 띄우지 않으므로, 그 버튼이 리그 화면으로 들어가는 유일한 명시 진입점이다. 충전 실패 코드(보유 상한·일일 한도·잔액 부족)는 그대로 문구로 바꿔 표시하고 낙관적 갱신하지 않는다.
 
@@ -295,7 +295,7 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 ### 4.5 변이 던전 난이도 편집 팝업 (`MutationDifficultyEditUI`)
 
 - 던전 선택(§4.2)의 변이 등급에서 **[난이도 편집]**으로 여는 ClientOnly 모달이다. `ExpeditionDispatchUILogic`이 `_MutationDifficultyEditUILogic:Open(dungeonId, currentConfig, callback)`을 호출하고, 적용 시 받은 config를 그대로 파견·출전 흐름에 넘긴다. 이 화면은 새 서버 RPC를 만들지 않으며 확정값은 기존 출전 요청의 `mutationDifficulty`로 전달된다.
-- 항목·난이도 점수·보상 계수는 `MutationDifficultyPolicyLogic`이 단독 소유한다. 팝업은 그 표를 표시만 하고 자체 계산을 복제하지 않는다.
+- 항목·난이도 점수·보상 계수는 공개 `MutationDifficultyOptionData`·`MutationRuleData`가 소유하며 `MutationDifficultyPolicyLogic`이 카탈로그에서 읽어 계산한다. 팝업은 계산 결과를 표시하고 자체 수치 표를 복제하지 않는다.
 - 화면 루트는 기본 비활성이며, 열 때 전달받은 config(없으면 `GetDefaultConfig`)로 초기화한다. `적용`은 콜백을 호출한 뒤, `취소`·`닫기`는 콜백 없이 닫는다. `OnEndPlay`에서도 닫는다.
 - 선택된 버튼만 파란 배경·노란 글자로 강조하고 나머지는 중립 색을 사용한다. `SummaryScoreText`는 `최종 난이도 점수: +N점`, `SummaryBuffText`는 `경험치 +N% · 드롭률 +N% · 메소 +N%`를 표시한다.
 - 팝업 노드·좌표는 UIBuilder로 저작하고 옵션·점수·보상 계산은 위 Logic이 소유한다. 변이 던전의 기획 수치·진입 플로우는 [부록 10. 던전 탐험 상세](10_Dungeon_Exploration_Details.md)의 변이 던전 절을 따른다.
@@ -313,47 +313,12 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 
 보상 계수는 점수당 경험치 +5%·드롭률 +3%·메소 +4%다. 몬스터 등급·제약·스탯 옵션 라벨과 요약 문구는 `LocaleAdventureData.csv`의 `ui.manual.mutation.*` 키를 사용한다. `MutationDifficultyPolicyLogic`·`MutationDifficultyEditUILogic`은 `_PresentationCopyCatalogLogic:Text`로 현재 언어의 문구를 해석하며, 문구 변경 시 LocaleDataSet과 `ContentLocaleKeys.csv`를 함께 유지한다.
 
-## 5. 편성 UI
+## 5. 출전 대원 편성
 
-### 5.1 진입과 화면 구조
-
-- `탐험하기 → 1/4 소대 현황 → 관리`에서 대상 소대 ID를 전달해 편성 화면을 연다.
-- `관리`는 `_UIScreenStateLogic:Navigate("OPEN_SQUAD_FORMATION", payload)`만 요청한다. `UIScreenCoordinatorLogic`이 탐험 모달을 정리하고 `SQUAD` 기본 화면을 먼저 활성화한 뒤 `ExpeditionPresentationUILogic:OpenSquadFormation(payload)`을 한 번만 호출한다.
-- `OpenSquadFormation`은 `LOADING`을 먼저 표시하고 이전 `SnapshotJson`으로 편성을 초기화하지 않는다. 최신 roster snapshot을 받은 성공 처리에서 후보·선택 슬롯·avatar를 한 번만 초기화하고 렌더링한다.
-- 편성 presenter는 navigation event를 별도로 중복 처리하지 않는다. 따라서 event subscriber 순서와 관계없이 항상 `/ui/ExpeditionPresentationUI/SafeArea/SquadScreen`의 5열×2행 편성 UI가 열린다.
-- 제목과 선택 요약에는 대상 소대와 `선택 n/3`을 표시한다.
-- 중앙에는 전신 avatar가 이름판 무대 위에 서는 5열×2행, 10명 단위 보유 대원 페이지를 배치하고, 하단에는 항상 보이는 1·2·3번 선택 소대 슬롯, 우측에는 마지막으로 누른 대원의 상세를 배치한다. 현재 PC/가로 화면 구현을 기준으로 하며 모바일 전용 접이식 상세는 후속 범위다.
-- 화면 세로 구조는 `보유 대원·상세 → 선택 소대 → 상태 문구 → 고정 액션 바` 순서를 유지한다. 후보와 상세 영역의 높이를 줄여 선택 소대 아래에 최소 88px 높이의 버튼 영역을 확보한다.
-- `Window/ActionBar`에는 좌측 `뒤로`, 우측 `편성 완료`를 표시한다. 두 버튼은 액션 바의 실제 자식 엔티티여야 하며 로딩·빈 상태·3명 선택 상태에서도 화면 안에 계속 보여야 한다.
-- `SquadScreen` 루트 형제 버튼에 표시 순서만 높이는 구조는 사용하지 않는다. 액션 영역과 버튼을 같은 `Window` 계층에 두어 배경 renderer에 가려질 가능성을 구조적으로 제거한다.
-- `편성 완료`는 정확히 3명을 선택하고 편성 변경이 가능한 경우에만 활성화하며, `뒤로`는 제출 중이 아닐 때 소대 현황으로 돌아간다.
-- 우측 상세 패널은 전신 avatar 아래에 이름, CP, 상태, 능력치를 순서대로 배치하고 각 텍스트 영역이 avatar와 겹치지 않게 한다.
-- 대원 전신 avatar, 이름, 역할, 핵심 능력치와 현재 상태를 서로 다른 UI 엔티티로 표시한다.
-- 하단 세 슬롯은 1·2·3 번호와 점유 문구, 후보 이름판은 `선택됨` 상태 문구와 강조 표면으로 선택 관계를 구분한다.
-- 기존 편성이 있으면 화면을 열 때 해당 대원을 선택 슬롯과 목록에 사전 선택한다.
-- 완성된 배경 스크린샷이나 합성 UI 이미지를 사용하지 않고 `.ui`의 panel, text, button, avatar 엔티티로 배치한다.
-
-### 5.2 보유 대원 수별 상태
-
-| 보유 대원 | 화면 상태 | 행동 계약 |
-|---|---|---|
-| 0명 | 세 빈 슬롯과 보유 대원 영역에 실루엣, `보유 대원이 없습니다` 표시 | `스카우트로 이동` 활성, 저장 비활성 |
-| 1~2명 | 실제 대원 카드와 남은 빈 슬롯, `소대 편성에는 3명이 필요합니다` 표시 | 선택·해제 가능, 스카우트 경로 제공, 저장 비활성 |
-| 3명 이상 | 이름순 실제 대원 무대, 상세, 선택 상태 문구, 10명 단위 페이지 | 정확히 3명일 때 저장 활성 |
-
-정상 신규 계정은 시작 대원 3명을 자동 지급하지만, 0명 상태도 이전 데이터·방출·복구 상황에서 안전하게 표시한다. 빈 상태의 획득 CTA는 캐릭터 생성이 아니라 `스카우트`로 이동한다.
-
-### 5.3 선택·잠금·저장 계약
-
-- 후보를 누르면 첫 번째 빈 슬롯에 배치하고, 선택된 후보나 하단 선택 소대 슬롯을 다시 누르면 해제한다.
-- 이미 3명을 선택한 뒤 네 번째 후보를 누르면 자동 교체하지 않고 먼저 한 명을 해제하라는 안내를 표시한다.
-- 같은 대원을 한 소대에 중복 배치하지 않는다.
-- 다른 소대 탐험, 시설 작업, 중상 등 편성 불가 대원은 상태 badge와 이유를 함께 표시하고 선택을 막는다. 치료소에서 치료 중인 대원은 `치료중`, 그 밖의 시설 작업은 `작업중`으로 구분해 표시한다.
-- 선택·잠금·빈 상태는 색만으로 표현하지 않고 번호, 아이콘, 문구를 함께 사용한다.
-- `SUBMITTING` 동안 선택과 저장 입력을 잠가 중복 요청을 막는다.
-- 클라이언트에서 편성을 optimistic update하지 않는다. 서버 저장 성공 뒤 소대 현황으로 돌아가 최신 avatar·이름·CP를 다시 렌더링한다.
-- stale version 또는 잠금 충돌은 최신 후보 상태와 가능한 행동을 다시 받아 표시한다.
-- 카드·슬롯·버튼의 터치 영역은 최소 88×88 px이며 이름과 상태 문구는 배경 대비를 확보한다.
+- 탐험 출발은 `OPEN_DUNGEON_EXPEDITION`으로 `ExpeditionDispatchUI`에 진입하며, 던전 선택과 대원 선택 단계에서 진행한다.
+- 독립 레거시 `SquadScreen`과 하위 UI 엔티티, `ExpeditionFormationPresenterLogic`, `OpenSquadFormation`, `OPEN_SQUAD_FORMATION` 액션은 제거했다. 방문 기록·UUID 바인딩·레이아웃 등록·UI 생성 스크립트도 해당 화면을 복원하지 않는다.
+- 등록되지 않은 기본 화면 키는 `ShowBase`·`ForceBase`와 presentation `SetScreen`에서 현재 화면 소유권을 변경하기 전에 거부한다.
+- 현재 탐험 출발 화면의 대원 선택·잠금 판정 및 서버 `SetSquad` 처리 계약은 유지한다. 레이드·챔피언스 등 특수 편성도 별도 현행 경로를 유지한다.
 
 ## 6. 수동 노드맵
 
@@ -477,7 +442,7 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
       - 더블 클릭 (0.35초 이내) 또는 `옵션 변경` 버튼: 해당 소켓 대상 효과변경 모드 진입
       - `수치 재설정` 버튼: 점유된 소켓에 한해 정제석 수치 재설정 모드 진입
     - **혼돈 주문서 선택 팝업**: 이전 옵션 카드와 신규 옵션 카드를 나란히 노출하여 [기존 옵션 유지(`KEEP_PREVIOUS`)]와 [새 옵션 적용(`APPLY_CANDIDATE`)] 중 유저가 직접 선택할 수 있다.
-    - **정제석 수치 하락 방지 체크박스**: 수치 재설정 패널에서 체크박스 선택 시 10,000 메소를 소비하여 이전 수치보다 낮은 수치가 나오지 않도록 보호한다.
+    - **정제석 수치 하락 방지 체크박스**: 수치 재설정 패널에서 체크박스 선택 시 30,000 메소를 소비하여 이전 수치보다 낮은 수치가 나오지 않도록 보호한다.
   - **승급 팝업**: 레벨 10 미달 상태에서도 승급 팝업을 열어 필요 레벨(Lv 10) 및 던전 승급 재료/메소 요구량과 보유량을 확인할 수 있으며, 조건 미달 시 확정 버튼이 비활성화된다.
   - **숙련도 팝업 진입 버튼**: 장비·스킬 카드 하단에 `스킬 숙련` 버튼(`AvatarPanel/MasteryOpenButton`)을 두고, 누르면 별도 루트 UI `SkillMasteryUI`가 열린다. 정비 탭이 이미 들고 있는 클라이언트 스냅샷과 스킬 항목을 그대로 넘기므로 진입 시 서버 조회가 없다.
 - 숙련도 팝업(`SkillMasteryUI`)은 보유 스킬의 슬롯 숙련도를 올리는 화면이다. 숙련도 팝업의 시작·세션 초기화·부모 화면 이탈은 애니메이션을 취소하고 루트를 즉시 숨겨 초기화 순서에 의존하지 않는다. 정비 화면에서 열린 팝업을 닫을 때만 페이드아웃한다. 상단에 안내 문구와 보유 숙련의 돌 수, 하단에 교체 시 숙련도가 사라지고 투입 경험치의 절반이 돌로 환급된다는 고지를 둔다.
@@ -580,7 +545,7 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 본부 배경 복귀: 스카우트·우편함·임무·이벤트·설정 닫기는 OPEN_PRODUCT_HOME에서 RestoreProductHomeUnderlay를 우선 호출한다. 본부 루트의 Enable·투명도·배율을 건드리지 않고 전면 창만 숨긴 뒤 본부 입력을 복구한다. State가 입력 소유권을 복원한 뒤 Coordinator가 HeadquartersUILogic.Open("HOME")으로 새 조회 방문을 시작한다. 전면 창의 숨김은 FADE_OUT 완료 후 전환 모듈이 소유한다.
 
 
-스카우트 조회 성능: RequestGetLifecycle의 scoutOnly 요청은 기존 인증·작업 완료 갱신 경로를 유지하고 BuildScoutJson으로 lifecycle·facilityRules와 스카우트 티켓 2종 및 시설 강화 재료 잔액(`expedition_token`, `low_ore`, `high_ore`, `rare_resource`)을 반환한다. 전체 로스터·인벤토리·정적 콘텐츠를 조회 응답에 포함하지 않는다. UI는 scoutOnly 응답에서 영입 슬롯·확률·성장 선호·업그레이드 비용과 잔액을 갱신하며, 치료소 ALL 전환은 대원 기본 정보를 포함한 시설 조회를 다시 요청하고 뒤늦은 scoutOnly 응답을 무시한다. 보상 수령 등 변경 응답은 기존 전체 스냅샷 계약을 유지한다.
+스카우트 조회 성능: RequestGetLifecycle의 scoutOnly 요청은 기존 인증·작업 완료 갱신 경로를 유지하고 BuildScoutJson으로 lifecycle·facilityRules와 스카우트 티켓 2종 및 시설 강화 재료 잔액(`low_ore`, `high_ore`, `rare_resource`)을 반환한다. 시설 강화 메소 비용은 스냅샷의 `gold`와 비교한다. 전체 로스터·인벤토리·정적 콘텐츠를 조회 응답에 포함하지 않는다. UI는 scoutOnly 응답에서 영입 슬롯·확률·성장 선호·업그레이드 비용과 잔액을 갱신하며, 치료소 ALL 전환은 대원 기본 정보를 포함한 시설 조회를 다시 요청하고 뒤늦은 scoutOnly 응답을 무시한다. 보상 수령 등 변경 응답은 기존 전체 스냅샷 계약을 유지한다.
 
 ### 화면 진입 데이터·외형 로딩 범위
 
@@ -624,7 +589,10 @@ ReferenceUI는 DefaultShow=false이고 각 분류 컨테이너도 기본 비활�
 
 통합 창고의 장비/창고 가상 셀·선택 표시·버튼 연결·예약 모션은 `ExpeditionMaintenanceGridPresenterLogic`이 소유한다. 화면은 DTO와 선택 콜백으로 연결하고 `ResetSession()`에서 그리드 수명을 끝낸다. 모달 경로와 세션 정리 콜백은 `UIScreenRegistryLogic`의 같은 항목에 등록하며 화면 진입은 계속 `Navigate` 경로만 사용한다.
 
-월정액 결산은 하단 기본 메소 확정 뒤 작은 `x1.5` 표시와 0.85초 추가 카운트업을 재생하고 기존 상단 메소 HUD 비행 연출을 이어간다. 월정액 구매는 상점 CASH 탭에서 월드코인으로 처리하며 미등록 상품은 판매 준비 중으로 표시한다.
+월정액 결산은 하단 기본 메소 확정 뒤 작은 `x1.5` 표시와 0.85초 추가 카운트업을 재생하고 기존 상단 메소 HUD 비행 연출을 이어간다. 월정액 구매는 상점 PACKAGE 탭에서 유료 차원결정으로 처리한다. 본부 화면(`HeadquartersUI/.../CrystalHoverArea` → `CrystalTooltip`)과 상점 헤더(`ShopUI/.../CrystalChip/HoverArea` → `HeaderBar/CrystalTooltip`)의 차원결정 아이콘은 마우스 진입 시 아래쪽 툴팁에 유료/무료 보유량을 보이고, 이탈 시 숨긴다. 터치 환경은 누를 때마다 토글한다(`DimensionCrystalTooltipPresenterLogic`).
+
+운영 관리 화면 `OperationsAdminUI/.../ActionPage/CrystalGrade`는 "차원결정 구분 [유료] [무료]" 체크 한 쌍이다(서로 배타, 표시는 `Box/Mark`). 차원결정 회수 초안, 차원결정이 든 개인 보상 템플릿, 대량 우편 편집 화면에서만 보이고 검토 화면에서는 숨긴다. 체크 전 검토를 누르면 "먼저 체크하세요" 문구로 막고, 체크를 바꾸면 기존 서버 검토는 무효가 된다(`OperatorWorkspaceUILogic.ChooseCrystalGrade`).
+
 
 ### QuestAchievementUI 팝업 예외 (2026-09-10)
 기존 L형 전체 화면 확대 규칙에서 `QuestAchievementUI`를 제외한다. 내부 디자인 좌표는 1480×800을 유지하되, 현재 표시 크기는 M등급 1720×900, 중심 (0, 0)이다. `build_objectives_ui.cjs`가 재생성 후 `patchMissionWindow()`로 M 크기를 적용한다. 본부에서 열면 본부를 뒤에 유지하고 임무 창만 입력을 받는다. 상단 일일임무/업적 탭, 왼쪽 304×550 요약, 오른쪽 1080×550 재활용 스크롤 목록, 하단 상태/모두 받기로 구성한다. 업적 행 아래 540px 게이지는 현재값/목표값 비율로 채우고 텍스트 수치도 함께 표시한다. 기존 `Detail/ProgressBar`와 분리 상세 패널은 사용하지 않는다. 보상 버튼을 누르면 공용 안내 팝업으로 미리보기한다.
@@ -703,7 +671,7 @@ HeadquartersUIViewBindingLogic의 설정 항목 8개는 SettingsRoot의 현재 U
 
 ### 원정대 개척 패키지 무기 선택 (2026-09-14)
 
-`ShopUI` 하단 중앙에 미수령자에게만 `구매한 Lv.7 무기 받기`를 표시한다. 좌측 상태 메시지·우측 페이지 버튼과 공간을 분리한다. `StarterWeaponUILogic`의 1000×660 하위 창에서 무기 4종을 이전·다음으로 확인하며 선택 후 변경 불가를 안내한다. 확인 두 번째 입력에서 서버에 수령을 요청한다. 닫기는 권한을 소모하지 않고, 저장 실패·창고 부족 시 다시 받을 수 있다. 화면 이탈 시 하위 창과 이벤트 구독을 정리한다. 계정당 구매 완료와 상품 ID 미등록의 판매 준비 상태를 구분한다.
+`ShopUI` 하단 중앙에 미수령자에게만 `구매한 Lv.7 무기 받기`를 표시한다. 좌측 상태 메시지·우측 페이지 버튼과 공간을 분리한다. `StarterWeaponUILogic`의 1000×660 하위 창에서 무기 4종을 이전·다음으로 확인하며 선택 후 변경 불가를 안내한다. 확인 두 번째 입력에서 서버에 수령을 요청한다. 닫기는 권한을 소모하지 않고, 저장 실패·창고 부족 시 다시 받을 수 있다. 화면 이탈 시 하위 창과 이벤트 구독을 정리한다. 스타터는 유료 차원결정 결제이며 현재 판매 중지로 상품 목록에서 숨긴다. 구매 확인창 가격은 상품의 결제 통화로 표시한다.
 
 선택창의 표시 상태는 상점이 `InstallSnapshot`/`ApplySnapshot`으로 전달한 pending·선택지의 복사본이다. 선택창은 상점 뷰를 역참조하지 않는다. 12초 응답 시간 초과 시 `SHOP / REFRESH_STARTER_WEAPON` 이벤트로 재조회를 요청하고 상점이 화면 활성 상태·구매 진행 여부·조회 ID를 관리한다. 실제 수령은 기존 플레이어 bridge를 통해 서버에서 권한을 다시 확인한다.
 
@@ -711,13 +679,13 @@ HeadquartersUIViewBindingLogic의 설정 항목 8개는 SettingsRoot의 현재 U
 원정대 지원 계약 (`CASH_MONTHLY_PASS`)의 상품 카드·구매 확인 아이콘은 `ShopUILogic.ProductIconRuid`에서 생성 시안 V4 계약서 07의 투명 아이콘의 RUID `34a85d26b2e044a6857986de2f2900c5`를 공용으로 사용한다. 원본은 `SourceAssets/UI/Shop/MonthlySupportContract/monthly-support-contract.png`이며, 120×120 RGBA PNG로 임포트한 흰 두루마리·붉은 리본 아이콘이다. 월드샵 등록 썸네일 파일과는 별도의 인게임 표시 설정이다. 계약서 아이콘은 상품 카드와 구매 확인창에서 가로·세로 각각 2배(`LocalScale = Vector2(2, 2)`)로 표시하며, 다른 상품을 표시할 때는 기본 배율 1로 복원한다.
 
 
-상점 탭 순서는 패키지(PACKAGE) → 차원 결정 상점(CASH) → 원정대 보급소(SUPPLY) → 차원 결정 충전(CHARGE)이다. 1440px TopBar 안에 너비 342px·높이 88px·간격 24px로 배치한다. 기본 진입은 PACKAGE이며 CASH_MONTHLY_PASS와 CASH_STARTER_WEAPON만 순서대로 표시한다. 탭 전환은 페이지·선택 수량·구매 확인창을 초기화하고 구매 진행 중에는 네 탭 모두 비활성화한다. PackageTabButton은 ShopUIViewBindingLogic에서 바인딩하고 patch_shop_package_tab.cjs가 UIBuilder로 추가·배치한다.
+상점 탭 순서는 패키지(PACKAGE) → 차원 결정 상점(CASH) → 원정대 보급소(SUPPLY) → 차원 결정 충전(CHARGE)이다. 1440px TopBar 안에 너비 342px·높이 88px·간격 24px로 배치한다. 기본 진입은 PACKAGE이며 현재 CASH_MONTHLY_PASS만 표시한다. CASH_STARTER_WEAPON은 판매 중지로 숨긴다. 월드코인 직접 판매는 CHARGE의 기존 충전 6개만 표시한다. 탭 전환은 페이지·선택 수량·구매 확인창을 초기화하고 구매 진행 중에는 네 탭 모두 비활성화한다. PackageTabButton은 ShopUIViewBindingLogic에서 바인딩하고 patch_shop_package_tab.cjs가 UIBuilder로 추가·배치한다.
 
 ### 치료소·스카우트 시설 분리 (2026-09-14)
 
-시설 관리 탭은 치료소로 대체한다. 치료소는 5개 고정 슬롯을 제공하며 빈 슬롯의 + → 대원 목록 → 선택 → 무료 등록·치료 시간 확인 → 확인 순서로 중상 치료를 등록한다. 슬롯별 치료 상태·남은 시간·완료 수령·취소를 제공하며 서버도 동시 5명과 중복 대원·슬롯 점유를 검증한다. 스카우트 확률·잠재력 구간·성장 선호는 스카우트 탭에 표시한다. 스카우트·치료소 각각 우측 하단 업그레이드 버튼을 제공하고 팝업에서 레벨과 보유/필요 재료 및 시설 포인트(Lv5→6부터)를 확인한 뒤 강화한다. 광석·희귀 자원은 창고 > 재료에 표시한다. 마나석 3종은 탐험 정산 시 메소로 환산하므로 창고에 표시하지 않으며, 기존 지갑 보유량은 로드 마이그레이션에서 보상 없이 0으로 정리한다. 승급 가속권 사용·판매와 시설 화면의 교관 해제를 제거한다. 승급 인장·초월 핵은 신규 지급·천장 보정·시설 표시를 폐지하고 과거 저장 필드만 호환용으로 보존한다. 승급은 메소와 던전 파밍 재료(MAT_*_ESSENCE 계열)를 사용한다.
+시설 관리 탭은 치료소로 대체한다. 치료소는 5개 고정 슬롯을 제공하며 빈 슬롯의 + → 대원 목록 → 선택 → 무료 등록·치료 시간 확인 → 확인 순서로 중상 치료를 등록한다. 슬롯별 치료 상태·남은 시간·완료 수령·취소를 제공하며 서버도 동시 5명과 중복 대원·슬롯 점유를 검증한다. 스카우트 확률·잠재력 구간·성장 선호는 스카우트 탭에 표시한다. 스카우트·치료소 각각 우측 하단 업그레이드 버튼을 제공하고 팝업에서 현재→다음 레벨 효과(스카우트: 슬롯·시간·고잠재 확률·성장 선호, 치료소: 치료 시간·즉시완료 할인)와 보유/필요 재료 및 시설 포인트(Lv5→6부터)·필요 원정대 레벨(Lv5→6부터 10·20·30·40·50)을 확인한 뒤 강화한다. 광석·희귀 자원은 창고 > 재료에 표시한다. 마나석 3종은 탐험 정산 시 메소로 환산하므로 창고에 표시하지 않으며, 기존 지갑 보유량은 로드 마이그레이션에서 보상 없이 0으로 정리한다. 승급은 1~4차 각각 3·6·9·12시간 대기하며(승급 중 대원은 정비·탐험대원 선택 화면에 '승급중'으로 표시), 승급 즉시완료권(원정대 토큰 상점 200토큰, 차원결정 상점 1개)으로 진행 중인 승급을 즉시 완료한다. 시설 화면의 교관 해제는 제거한다. 승급 인장·초월 핵은 신규 지급·천장 보정·시설 표시를 폐지하고 과거 저장 필드만 호환용으로 보존한다. 승급은 메소와 던전 파밍 재료(MAT_*_ESSENCE 계열)를 사용한다.
 
-치료소의 + 대원 선택창과 두 시설의 업그레이드·치료 취소 확인창은 `FacilityDialog` 내부 M 팝업이다. 대원 목록은 정비 화면과 같은 아바타·이름·레벨·부상 배지의 5열 스크롤 그리드이며, 은퇴하지 않은 경상·중상 대원만 표시한다. 치료 가능한 중상 대원을 먼저 정렬하고 경상은 자연 회복 중으로 선택을 막는다. 부상자가 없으면 빈 목록 안내와 비활성 확인 버튼을 표시한다. 중상 대원 선택 후 무료 등록과 치료 시간을 확인하고 확정한다. 진행 중 즉시완료 버튼은 별도 확인창에 1,000~50,000메소와 보유 메소를 표시한다. 이 팝업의 X·어두운 바깥 영역·ESC는 부모 화면을 유지한 채 팝업만 닫는다. 빈 치료 슬롯은 +, 진행 슬롯은 대원·남은 시간, 완료 슬롯은 완료 수령을 표시한다. 시설 강화는 5개 치료 슬롯 수를 늘리지 않는다. 업그레이드 성공 응답에서 실제 레벨 상승이 확인되면 상단 배경이 좌우로 펼쳐지고 “업그레이드”·시설명·레벨을 표시한다. 레벨은 세로 릴처럼 다음 숫자로 바뀌며 약 2.1초 후 사라진다. 실패·중복 응답은 성공 연출을 재생하지 않는다. 스카우트 영입은 외형 적용과 짧은 정착 이후 아바타와 핵심 능력을 함께 공개한다. 3초 이내 외형 준비가 끝나지 않으면 외형 로딩 실패 안내와 영입 결과를 표시하여 확인을 막지 않는다.
+치료소의 + 대원 선택창과 두 시설의 업그레이드·치료 취소 확인창은 `FacilityDialog` 내부 M 팝업이다. 대원 목록은 정비 화면과 같은 아바타·이름·레벨·부상 배지의 5열 스크롤 그리드이며, 은퇴하지 않은 경상·중상 대원만 표시한다. 치료 가능한 중상 대원을 먼저 정렬하고 경상은 자연 회복 중으로 선택을 막는다. 부상자가 없으면 빈 목록 안내와 비활성 확인 버튼을 표시한다. 중상 대원 선택 후 무료 등록과 치료 시간을 확인하고 확정한다. 진행 중 즉시완료 버튼은 별도 확인창에 치료소 할인이 적용된 즉시완료 메소(600~50,000)와 보유 메소를 표시한다. 이 팝업의 X·어두운 바깥 영역·ESC는 부모 화면을 유지한 채 팝업만 닫는다. 빈 치료 슬롯은 +, 진행 슬롯은 대원·남은 시간, 완료 슬롯은 완료 수령을 표시한다. 시설 강화는 5개 치료 슬롯 수를 늘리지 않는다. 업그레이드 성공 응답에서 실제 레벨 상승이 확인되면 상단 배경이 좌우로 펼쳐지고 “업그레이드”·시설명·레벨을 표시한다. 레벨은 세로 릴처럼 다음 숫자로 바뀌며 약 2.1초 후 사라진다. 실패·중복 응답은 성공 연출을 재생하지 않는다. 스카우트 영입은 외형 적용과 짧은 정착 이후 아바타와 핵심 능력을 함께 공개한다. 3초 이내 외형 준비가 끝나지 않으면 외형 로딩 실패 안내와 영입 결과를 표시하여 확인을 막지 않는다.
 
 ### 운영 관리 화면
 

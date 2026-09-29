@@ -138,6 +138,9 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 - 기존 ProfileCode UserDataStorage의 13개 논리 도메인을 유지하며 물리 묶음 변환 뒤에는 10개 루트로 저장한다. PlayerCore의 결제 원장은 schema 1 → 2 이관으로 도입했다.
 - `PlayerCore.resetEpoch`는 현재 0이다. 계정 식별자·영구 결제 정보와 진행도를 구분할 기준이며 이를 증가시키는 실행 경로는 없다.
 - `paidCrystalLedger`는 schema 1이다. `receiptCount`, `totalBaseQuantity`, `totalBonusQuantity`, `totalGrantedQuantity`에 구매 당시 확정된 수량을 누적한다. 초회 2배의 추가 지급량도 bonus/total에 포함된다. 무료 보상·현재 잔액·재지급 보상은 이 구매 누계에 합산하지 않는다.
+- `Resources.paidDimensionCrystal`(정수, 없으면 0)은 `wallet.dimension_crystal` 총량 중 유료분이다. 무료 = 총량 − 유료이며 별도 저장하지 않는다. 모든 차감 경로와 저장 직전(`PrepareForPersistence`)에 `DimensionCrystalSplitLogic:Settle`이 유료분을 총량 이하로 맞추므로 일반 소비는 무료분부터 줄어든다. 유료분은 월드코인 충전·운영자 FROZEN 우편의 `GrantPaid`로만 늘고, 월정액·스타터 및 유료 전용 상품은 `SpendPaid`로 직접 차감한다. 스타터는 차원결정을 지급하지 않으며 `PlayerCore.starterPackage`에 구매 ID·구매 시각·지불한 유료 가격(`paidPrice`)·무기 수령 여부를 기록한다. 이 값은 구매 누계(`paidCrystalLedger`)와 별개이며, 운영자 유료 보상 우편은 누계에 더하지 않는다. 이 필드 도입 전 잔액은 모두 무료로 취급된다.
+- 운영 회수/복원 자산 행에서 WALLET `dimension_crystal`은 무료분, `paid_dimension_crystal`은 유료분을 뜻한다(`DimensionCrystalSplitLogic:GradedBalance/DebitGraded/CreditGraded`). 유료 회수는 총량·유료분을 함께 줄이고, 무료 회수는 총량만 줄인다(무료분 이하만 허용). 운영 조회 요약 `resources.paidDimensionCrystal`도 함께 내려간다. 대량 우편 작업 데이터에는 `crystalGrade`(PAID/FREE/빈 값)와 `crystalAmount`가 저장된다.
+
 - `benefitEpoch`와 `firstPurchaseClaims["product:" .. productId]`는 상품별 초회 수령 상태다. 현재 epoch는 0이며 영구 영수증과 독립적이다. 향후 이벤트를 다시 열더라도 이전 영수증을 삭제해서는 안 된다.
 - 신규 영수증은 `PaidCrystalV1:*` 건별 키로 영구 보존한다. 일반 autosave 목록과 `Resources.appliedOps` 정리 대상에 넣지 않는다. 건당 4,000 bytes, 키 100 bytes를 넘으면 저장 전에 거부한다.
 - 영수증은 원래 `purchaseId`, `productId`, `ownerProfileCode`, `baseQuantity`, `bonusQuantity`, `grantedQuantity`, `firstPurchaseBonus`, `purchasedAtUtcMs`, `benefitEpoch`, `resetEpoch`를 보관한다. `purchasedAtUtcMs`는 플랫폼 주문 시간이 아니라 서버 지급 처리 시각이다(현재 콜백은 주문 시각을 제공하지 않음).

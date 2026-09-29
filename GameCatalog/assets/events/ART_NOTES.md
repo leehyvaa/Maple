@@ -11,7 +11,7 @@
 
 데이터 권위는 EventData·EventChoiceData·Locale 데이터와 HiddenBossAltarDomainLogic입니다. 출처 해시는 이벤트 탭 데이터에 함께 들어갑니다. 가중치는 확률이 아니며 공통 탐험 비용과 개별 소대 보정은 선택지 효과에 합산하지 않습니다.
 
-기본 제공 image_gen으로 사물·환경 중심 PNG를 생성했습니다. prompts.json에 프롬프트를 보관합니다. 제단은 images/evt_altar.png이며 MSW 리소스 181e53fe31e44a5f930963001b5c2c04로 등록하여 실제 제단 UI에 연결했습니다. 나머지 이벤트 삽화는 검토용입니다. 이전 등급별 시안 PNG는 삭제하지 않았습니다.
+기본 제공 image_gen으로 사물·환경 중심 PNG를 생성했습니다. prompts.json에 프롬프트를 보관합니다. 제단은 images/evt_altar.png이며 MSW 리소스 10b22be15d184e51a5b6a0b96c082a0e로 등록하여 실제 제단 UI에 연결했습니다. 나머지 이벤트 삽화는 검토용입니다. 이전 등급별 시안 PNG는 삭제하지 않았습니다.
 
 재생성: 프로젝트 루트에서 `GameCatalog.cmd` 또는 `node GameCatalog/build.mjs`. 데이터 빌더는 `GameCatalog/lib/events.mjs`, 화면 틀은 `GameCatalog/templates/events.template.html`입니다. 제단 UI 재적용: node tools/msw/builders/patch_hidden_boss_altar_ui.cjs.
 

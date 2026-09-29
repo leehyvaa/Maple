@@ -157,7 +157,7 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 - 스카우트, 치료, 승급, 은퇴 작업
 - 치료소 슬롯 지정은 기존 `RequestStartLifecycleJob(bridge, kind, characterId, clientActionId)`을 사용한다. `kind=HEAL_HEAVY:1`처럼 1~5 자리 번호를 전달하며, 접미사 없는 기존 요청은 첫 빈 슬롯을 선택한다. 서버가 부상·대원 점유·비용을 재검사하고 전체 만석은 `CLINIC_FULL`, 지정 슬롯 점유는 `CLINIC_SLOT_OCCUPIED`로 거절한다. 수령·취소는 선택 슬롯의 `jobId`로 기존 `RequestClaimLifecycleJob`·`RequestCancelLifecycleJob`을 호출한다.
 - 각 시설 업그레이드는 `RequestUpgradeLifecycleFacility(bridge, facility, clientActionId)`의 `facility=scout/clinic`을 사용한다. 팝업 비용은 서버 `facilityRules.facilityUpgrades[facility][현재 레벨 문자열]`, 치료 무료 등록·기간은 `clinicRules[레벨 문자열].heavy`, 즉시완료 견적은 작업의 `instantGoldCost`를 표시한다. 서버가 비용·레벨·저장 성공을 확정한다.
-- 성장 선호는 스카우트 화면에서 `RequestSetScoutPreference`로 변경한다. `RequestAcceleratePromotionJob`의 진입점은 호환용으로 남지만 Application은 `FEATURE_DISABLED`를 반환하고 가속권을 소비하지 않는다. 교관 해제 API는 남아 있으나 치료소에는 해당 버튼이 없다.
+- 성장 선호는 스카우트 화면에서 `RequestSetScoutPreference`로 변경한다. `RequestAcceleratePromotionJob`은 RUNNING 승급에 승급 즉시완료권 1장을 소비해 완료 시각을 당기고 PendingJobs·Resources를 한 번에 원자 저장한다(보유 부족 시 무차감 거절). 교관 해제 API는 남아 있으나 치료소에는 해당 버튼이 없다.
 - 승급 성격 선택: `RequestResolvePromotionChoice(characterId, decision, clientActionId)`로 승급 완료 후 추첨된 성격 후보에 대해 기존 성격 유지(`KEEP`) 또는 새 성격 적용(`APPLY`)을 확정한다. 팝업은 `PromotionPersonalityPopup`이 소유한다.
 - 보유 스킬 조회 및 슬롯 변경: `OPEN_CHARACTER_SKILLS` 화면 라우트로 `SkillLoadoutUI`를 열고, 일반 슬롯 스킬석 장착은 `RequestUseSkillStone(characterId, skillId, targetSlot, clientActionId)`을 호출한다. 정비하기 대원 상세의 고유 슬롯 교체(무료)는 `RequestEquipUniqueSkill(characterId, skillId, clientActionId)`을 호출하며, 전투 준비 화면의 고유 슬롯은 조회만 가능하다.
 - Maker 전용 스킬 시연실: `OPEN_SKILL_SHOWCASE` 라우트로 `SkillShowcaseUI`를 연다.
@@ -211,7 +211,7 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 
 - `RequestGetLeague(requestId)`: 현재 리그 순위표 12팀 스냅샷, 진행권 잔액, 보유 상한, 남은 일일 충전 횟수, 경기 가능 여부, 미확인 정산 유무를 조회합니다.
 - `RequestGetLeagueEntry(requestId)`: 출전 대원 3명 선택을 위한 후보 대원 목록과 상대 11팀의 고정 출전 로스터 정보를 조회합니다. 열린 수동 경기와 일치하는 CLAIMED run·COMPLETE settlement cargo가 저장돼 있으면 시즌 처리 전에 리그 결산 대기를 복구하여 기존 정산 화면으로 연결합니다. 보상·진행권·run을 다시 만들지 않으며 HOME의 `RequestGetLeague`에는 이 복구가 없습니다.
-- `RequestRechargeLeagueTicket(clientActionId)`: 보유 상한(10장) 및 일일 충전 한도(5회)를 검증하고 차원 결정 60개를 지갑에서 원자적으로 차감한 뒤 리그 진행권 1장을 추가 지급합니다.
+- `RequestRechargeLeagueTicket(clientActionId)`: 보유 상한(10장, 충전 후 보유량 기준) 및 일일 충전 한도(3회)를 검증하고 그날 충전 횟수에 따른 차원 결정(1·2·3개)을 지갑에서 원자적으로 차감한 뒤 리그 진행권 5장을 추가 지급합니다.
 - `RequestStartLeagueMatch(rosterJson, autoProgress, clientActionId)`: 출전 대원 3명과 진행 스택(수동/자동)을 검증하고 새 경기일 때만 진행권 1장을 소모하며, `progressMode`를 포함한 `pendingMatch`를 저장합니다. 수동은 후속 `StartRun`으로 ActiveRun을 생성하고, 자동은 ActiveRun 없이 자동 파견 화면 계약을 반환합니다. 이미 열린 경기는 기존 모드로 재개합니다.
 - `RequestAcknowledgeLeagueSettlement(settlementId, clientActionId)`: 경기 완료 후 2단계 연출(매치 결산 → 12팀 순위 변동)이 끝난 정산 결과를 클라이언트가 확인(ACK)하고, `pendingSettlement`를 해제하며 시즌 종료 라운드일 경우 롤오버를 진행합니다.
 

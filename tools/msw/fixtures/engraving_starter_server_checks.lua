@@ -41,14 +41,16 @@ check(_SkillGrowthRuleCatalogLogic:GetSystemNumber("ENGRAVING_INHERIT_GOLD_COST"
 local now=20000*86400000+1000
 local core={ownerProfileCode="STARTER_TEST_ONLY", dataVersion=1, resetEpoch=0,
     paidCrystalLedger=_PaidCrystalLedgerLogic:NewLedger(true,now)}
-local res={wallet={dimension_crystal=10},dataVersion=1}
-local product={productId="CASH_STARTER_WEAPON",worldProductId="STARTER_TEST_WORLD",grantKind="STARTER",currencyKey="world_coin",quantity=170}
+local res={wallet={dimension_crystal=100},paidDimensionCrystal=70,dataVersion=1}
+local product={productId="CASH_STARTER_WEAPON",grantKind="STARTER",currencyKey="paid_dimension_crystal",price=60,quantity=1,grantLabel="Lv.7"}
+check(not _StarterPackageLogic:ApplyPurchase({wallet={dimension_crystal=100},paidDimensionCrystal=59,dataVersion=1},
+    {dataVersion=1},product,"starter-test-poor",now).ok,"free crystals never cover the starter price")
 local bought=_StarterPackageLogic:ApplyPurchase(res,core,product,"starter-test-receipt-01",now)
-check(bought.ok and res.wallet.dimension_crystal==180 and not bought.firstPurchaseBonus,"170 crystals without doubling")
+check(bought.ok and res.wallet.dimension_crystal==40 and res.paidDimensionCrystal==10,"paid-only price, no crystal grant")
 check(core.starterPackage~=nil and not core.starterPackage.weaponClaimed,"permanent pending entitlement")
 check(not _StarterPackageLogic:ApplyPurchase(res,core,product,"starter-test-receipt-02",now).ok,"second purchase blocked")
-local replay=_WorldShopCrystalDomainLogic:ApplyPurchaseState(res,core,bought.receipt,"starter-test-receipt-01","STARTER_TEST_WORLD",now+1)
-check(replay.ok and replay.duplicate and res.wallet.dimension_crystal==180,"receipt replay")
+local replay=_StarterPackageLogic:ApplyPurchase(res,core,product,"starter-test-receipt-01",now+1)
+check(replay.ok and replay.duplicate and res.wallet.dimension_crystal==40,"order replay")
 local choices=_StarterPackageLogic:WeaponChoices()
 check(#choices>0,"level seven catalog")
 local saved=_HttpService:JSONDecode(_HttpService:JSONEncode(core))

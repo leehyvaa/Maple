@@ -5,9 +5,41 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import {root, catalogDir, dataDir, readText, load, tryLoad, locale, labels} from './common.mjs';
+import {createRequire} from 'node:module';
+import {root, catalogDir, dataDir, readText, load, tryLoad, locale, labels, image} from './common.mjs';
 
 const artDir = path.join(catalogDir, 'assets/events');
+const presenterFile = 'RootDesk/MyDesk/Exploration/UI/ManualExplorationEventPresentationSupportLogic.mlua';
+const eventUiFile = 'ui/ManualExplorationUI.ui';
+const EVENT_ILLUSTRATION_PATH = 'ScreenRoot/EventRoot/Window/Illustration';
+const ALTAR_ILLUSTRATION_PATH = 'ScreenRoot/EventRoot/Window/AltarPanel/Illustration';
+
+// Reads what the game actually shows. Regular/flower events: the presenter resolves
+// PresentationAssetData "EVENT.<eventId>.ILLUSTRATION" into the Window/Illustration sprite.
+// Altar: HiddenBossAltarPresenter shows the RUID baked into AltarPanel/Illustration in the .ui.
+function readGameArtLinks(warn) {
+  const assets = new Map(tryLoad('PresentationAssetData.csv', warn)
+    .filter(r => r.category === 'EVENT' && r.slot === 'ILLUSTRATION').map(r => [r.ownerId, String(r.ruid || '').toLowerCase()]));
+  for (const v of tryLoad('PresentationAssetVariantData.csv', warn)) {
+    if (/^EVENT\..+\.ILLUSTRATION$/.test(v.logicalAssetKey || '')) warn(`이벤트: ${v.logicalAssetKey}에 플랫폼별 변형 행이 있어 PC/모바일 그림이 다를 수 있습니다`);
+  }
+  const code = fs.existsSync(path.join(root, presenterFile)) ? readText(path.join(root, presenterFile)) : '';
+  const codeLinked = /"EVENT\."\s*\.\.\s*eventId\s*\.\.\s*"\.ILLUSTRATION"/.test(code) && /EventIllustration/.test(code);
+  if (!codeLinked) warn(`이벤트: ${presenterFile}에서 EVENT.<eventId>.ILLUSTRATION 연결 코드를 찾지 못했습니다. 인게임에 그림이 표시되지 않을 수 있습니다`);
+  let uiHasEventSlot = false, altarUiRuid = '';
+  try {
+    const require = createRequire(import.meta.url);
+    const {UIBuilder} = require(path.join(root, 'tools/msw/builders/lib/project_ui_builder.cjs'));
+    const quiet = console.log; console.log = () => {};
+    let ui;
+    try { ui = UIBuilder.read(path.join(root, eventUiFile)); } finally { console.log = quiet; }
+    uiHasEventSlot = ui.getComponent(EVENT_ILLUSTRATION_PATH, 'MOD.Core.SpriteGUIRendererComponent') != null;
+    const altar = ui.getComponent(ALTAR_ILLUSTRATION_PATH, 'MOD.Core.SpriteGUIRendererComponent');
+    altarUiRuid = String(altar?.ImageRUID?.DataId || altar?.ImageRUID || '').replace(/^thumbnail:\/\//, '').toLowerCase();
+  } catch (error) { warn(`이벤트: ${eventUiFile} 읽기 실패 (${error.message})`); }
+  if (!uiHasEventSlot) warn(`이벤트: ${eventUiFile}에 ${EVENT_ILLUSTRATION_PATH} 스프라이트가 없습니다. 인게임에 그림이 표시되지 않을 수 있습니다`);
+  return {assets, codeLinked: codeLinked && uiHasEventSlot, altarUiRuid};
+}
 
 export function buildEvents(warn) {
   const loc = locale();
@@ -106,9 +138,35 @@ export function buildEvents(warn) {
       failureText: raw.failure.map(o => describe(o)).join('\n'), majorText: raw.majorFailure.map(o => describe(o)).join('\n'), raw};
   }
   const placeholder = {image: '', motif: '(일러스트 미배정)'};
+  const links = readGameArtLinks(warn);
+  const localByRuid = new Map(art.filter(a => /^[0-9a-f]{32}$/i.test(a.ruid || '')).map(a => [a.ruid.toLowerCase(), a]));
+  // The card image is whatever the game resolves; the local PNG is only a high-resolution stand-in
+  // looked up by that RUID, so a wrong or missing in-game link shows up here instead of in play.
+  function gameArt(expectedArtId, gameRuid, via) {
+    const art0 = {ruid: gameRuid || '', via};
+    if (!gameRuid) {
+      warn(`이벤트: ${expectedArtId} 인게임 일러스트 미연결 (${via})`);
+      return {image: '', motif: '(인게임에 연결된 그림 없음)', link: {...art0, status: 'missing', label: '인게임 미연결'}};
+    }
+    const local = localByRuid.get(gameRuid);
+    if (!local) {
+      warn(`이벤트: ${expectedArtId} 인게임 RUID ${gameRuid}에 대응하는 로컬 원본 PNG가 없습니다`);
+      return {image: image(gameRuid), motif: '(로컬 원본 없음 · 인게임 RUID만 확인)', link: {...art0, status: 'remote', label: '로컬 원본 없음'}};
+    }
+    const file = 'assets/events/' + local.image;
+    if (!fs.existsSync(path.join(catalogDir, file))) warn(`이벤트: ${file} 파일이 없습니다`);
+    if (local.id !== expectedArtId) {
+      warn(`이벤트: ${expectedArtId}에 다른 이벤트(${local.id})의 그림이 연결되어 있습니다`);
+      return {image: file, motif: local.motif, link: {...art0, status: 'mismatch', label: `다른 그림 연결됨 (${local.id})`}};
+    }
+    if (!links.codeLinked && via !== 'ui') {
+      return {image: file, motif: local.motif, link: {...art0, status: 'code', label: '데이터만 있음 · 표시 코드 미연결'}};
+    }
+    return {image: file, motif: local.motif, link: {...art0, status: 'linked', label: '인게임 연결됨'}};
+  }
   const events = eventRows.map((row, i) => {
     const isSeal = !!row.hiddenBossTriggerId, isFlower = !!row.promptLocaleKey, kind = isSeal ? 'seal' : isFlower ? 'flower' : 'regular';
-    const a = artMap.get(row.eventId) || (warn(`이벤트: 일러스트 미배정 ${row.eventId}`), placeholder);
+    const a = gameArt(row.eventId, links.assets.get(row.eventId), `PresentationAssetData EVENT.${row.eventId}.ILLUSTRATION`);
     const key = row.promptLocaleKey || promptKeys.get(row.eventId) || (isSeal ? 'ui.manual.196' : null);
     if (!key) warn(`이벤트: 도입 이야기 연결 없음 ${row.eventId}`);
     const choices = choiceRows.filter(c => c.eventId === row.eventId).sort((x, y) => Number(x.sortOrder) - Number(y.sortOrder)).map(parseChoice);
@@ -130,7 +188,7 @@ export function buildEvents(warn) {
       kindLabel: isSeal ? '봉인의 전조 ' + row.hiddenBossTriggerId : isFlower ? '지배자의 분노' : '탐험 이벤트', tierLabel: isSeal ? '하급~최상급 공통' : '',
       weight: Number(row.weight), story: key ? t(key) : '', storyKey: key || '', notification: row.notificationLocaleKey ? t(row.notificationLocaleKey) : '',
       systemText: isSeal ? `이벤트 진입 시 봉인 조건 ${row.hiddenBossTriggerId} 등록. 같은 탐험에서 A+B를 모두 충족하면 봉인된 고대의 몬스터가 깨어납니다. ‘징조를 살핀다’의 별도 보상은 없습니다.` : '',
-      image: a.image ? 'assets/events/' + a.image : '', artId: row.eventId, motif: a.motif, sharedImage: isSeal,
+      image: a.image, artId: row.eventId, motif: a.motif, link: a.link, sharedImage: isSeal,
       legacyIds: isSeal ? ['low', 'mid', 'up', 'top'].map(tier => `evt_hidden_seal_dun_${tier}_${themeKey}_${String(row.hiddenBossTriggerId).toLowerCase()}`) : [],
       notes, choices, source: `EventData.csv / EventChoiceData.csv / ${key ? locFile(key) : '?'} (${key}) / ManualExplorationActivityPresenterLogic.GetEventPromptStory / DungeonEventLogic`,
       raw: {event: row, choices: choices.map(c => c.raw)}};
@@ -141,7 +199,11 @@ export function buildEvents(warn) {
   const covered = events.flatMap(e => e.choices).filter(c => c.id.startsWith('evt_')).length;
   if (covered !== choiceRows.length) warn(`이벤트: 이벤트에 연결되지 않은 선택지 ${choiceRows.length - covered}개`);
 
-  const altarArt = artMap.get('evt_altar') || placeholder;
+  const altarDataRuid = links.assets.get('evt_altar') || '';
+  if (altarDataRuid && links.altarUiRuid && altarDataRuid !== links.altarUiRuid) {
+    warn(`이벤트: 제단 그림이 UI(${links.altarUiRuid})와 PresentationAssetData(${altarDataRuid})에서 서로 다릅니다. 인게임은 UI 값을 표시합니다`);
+  }
+  const altarArt = gameArt('evt_altar', links.altarUiRuid, 'ui');
   for (const theme of ['FOREST', 'LAVA', 'SNOW', 'RUINS', 'CANYON']) {
     const flowerId = 'luminous_bloom_' + (theme === 'CANYON' ? 'underwater' : theme.toLowerCase());
     const flower = resource(flowerId);
@@ -149,8 +211,8 @@ export function buildEvents(warn) {
       failureText: '', majorText: '', stat: '', checkText: '스탯 판정 없음', natureLabel: '제단 선택', oddsText: '', majorFailEnabled: false, raw: {command: 'EVENT_CHOICE', argument: id}});
     const e = {id: 'evt_altar_' + theme.toLowerCase(), number: events.length + 1, title: t('event.altar.title'), theme, themeLabel: themes[theme], kind: 'altar',
       kindLabel: '제단 · 제물 소환', tierLabel: '하급~최상급 공통', weight: null, story: t('event.altar.body'), storyKey: 'event.altar.body',
-      notification: t('event.altar.summoning'), image: altarArt.image ? 'assets/events/' + altarArt.image : '', artId: 'evt_altar',
-      motif: '석제 제단 · 꽃 한 송이 · 원한 서린 결정 · 바닥 균열의 빛', sharedImage: true, legacyIds: [], flower,
+      notification: t('event.altar.summoning'), image: altarArt.image, artId: 'evt_altar', link: {...altarArt.link, via: `${eventUiFile} ${ALTAR_ILLUSTRATION_PATH}`},
+      motif: altarArt.motif, sharedImage: true, legacyIds: [], flower,
       systemText: '기존 이벤트 노드 1개를 제단으로 교체합니다. 제물을 바친 뒤 던전 경과 15틱에 같은 제단에서 섬광과 함께 고대의 몬스터가 나타납니다. 대기 중 이동할 수 있으며, 소환은 던전당 한 번입니다. 소환을 예약한 뒤에는 다른 소대가 다시 올라가도 제단 선택창이나 알림이 뜨지 않고, 사용 버튼도 사라집니다. 처치 후에도 재소환할 수 없습니다.',
       notes: ['다른 탐험대와 싸워 승리하면 원한 서린 결정 1개를 탐험 인벤토리에 획득합니다.', '꽃 채집 시 던전의 지배자가 강화되는 기존 효과는 유지됩니다. 꽃을 가진 AI도 제단으로 이동해 제물을 바칩니다.', '필요 아이템이 없거나 다른 소대가 소환을 시작한 경우 제물 버튼은 어두워지고 클릭할 수 없습니다.'],
       choices: [choice('CHOICE_1', t('event.altar.flower').replace('{0}', flower), flower + ' 1개 소모', '15던전 틱 후 제단에서 고대의 몬스터 출현'),
@@ -165,7 +227,8 @@ export function buildEvents(warn) {
   const hashFiles = ['EventData.csv', 'EventChoiceData.csv', 'EventEffectData.csv', 'ExplorationNumericRuleData.csv'].map(f => 'RootDesk/MyDesk/Data/Catalogs/' + f).concat([presenterPath, domainPath, altarSource]);
   const source = hashFiles.filter(p => fs.existsSync(path.join(root, p))).map(p => ({path: p, sha256: crypto.createHash('sha256').update(fs.readFileSync(path.join(root, p))).digest('hex')}));
   const counts = {all: events.length, regular: events.filter(e => e.kind === 'regular' || e.kind === 'flower').length,
-    altar: events.filter(e => e.kind === 'altar').length, flower: events.filter(e => e.kind === 'flower').length};
+    altar: events.filter(e => e.kind === 'altar').length, flower: events.filter(e => e.kind === 'flower').length,
+    linked: events.filter(e => e.link?.status === 'linked').length, linkProblems: events.filter(e => e.link?.status !== 'linked').length};
   return {sourceDate: new Date().toISOString().slice(0, 10), generatedAt: new Date().toISOString(), eventCount: events.length,
     uniqueImageCount: new Set(events.map(e => e.image).filter(Boolean)).size, authoredChoiceCount: choiceRows.length, counts, events, source};
 }

@@ -336,6 +336,25 @@ def create_harness():
         exploration_values = {row['ruleId']: int(row['value']) for row in csv.DictReader(rows)}
     lua.globals()._ExplorationRuleCatalogLogic = lua.table_from({
         'GetInteger': lambda _, key: exploration_values[key]})
+    lua.globals().authoredExplorationRules = lua.table_from(exploration_values)
+    with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/CombatRuntimeRuleData.csv').open(encoding='utf-8-sig', newline='') as rows:
+        combat_runtime_values = {row['ruleId']: int(row['integerValue'])
+                                 for row in csv.DictReader(rows) if row['valueType'] == 'INTEGER'}
+    lua.globals()._CombatRuntimeCatalogLogic = lua.table_from({
+        'GetInteger': lambda _, key: combat_runtime_values[key]})
+    # Public mutation tables are available on clients as well as servers.
+    mutation_tables = {}
+    for table_name in ('MutationRotationData', 'MutationDifficultyOptionData', 'MutationRuleData', 'CombatSpatialRuleData'):
+        with (ROOT / 'RootDesk/MyDesk/Data/Catalogs' / (table_name + '.csv')).open(encoding='utf-8-sig', newline='') as stream:
+            records = list(csv.DictReader(stream))
+        mutation_tables[table_name] = lua.table_from({
+            'GetRowCount': lambda _, rows=records: len(rows),
+            'GetCell': lambda _, index, column, rows=records: rows[int(index) - 1][column],
+        })
+    lua.globals()._DataService = lua.table_from({'GetTable': lambda _, name: mutation_tables.get(name)})
+    load_class('MutationCatalogLogic')
+    load_class('CombatSpatialCatalogLogic', {'LoadSpatialRules', 'BuildDeploymentRules', 'GetDeploymentRules'})
+    lua.globals().authoredCombatDeployment = lua.eval('_CombatSpatialCatalogLogic:GetDeploymentRules()')
     for name in ['DungeonExperienceLogic', 'OperationalRequestApplicationLogic', 'DiagnosticLogLogic', 'CoreSchemaLogic', 'RequestPayloadCodecLogic', 'MutationDifficultyPolicyLogic',
                  'MutationSchedulePolicyLogic', 'UtcSchedulePolicyLogic', 'SkillMasteryProgressPolicyLogic', 'GameRequestBridgeSupportLogic',
                  'GameRequestBridgeComponent', 'PlayerBootstrapLogic', 'PersistenceRuntimePolicyCatalogLogic',

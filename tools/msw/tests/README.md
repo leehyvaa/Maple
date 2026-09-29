@@ -1,5 +1,7 @@
 # MSW 회귀 테스트
 
+`economy/engraving_catalog_count_regression.py`는 manifest와 현재 각인 행 수의 일치, 연속 rank·추첨 경계, 슬롯별 비어 있지 않은 활성 옵션을 검사한다. `exploration/combat_deployment_catalog_regression.py`는 실제 공개 공간 규칙과 배치 메서드로 기존 20개 칸·누락/중복/진영 오류 거부·캐시 재사용을 검사한다.
+
 `tooling/event_theme_seal_contract.test.cjs`는 병행 콘텐츠 작업의 테마별 봉인 A/B 공유 ID와 던전 참조, 이벤트 KO/EN 문구를 검사한다. 증분 구조 보수에서는 목록 등록만 보완했으며 해당 테스트 본문·데이터를 수정하거나 실행 성공으로 집계하지 않았다.
 
 `storage/operator_export_authorization_regression.py`는 게시 환경 명부 정책과 실제 내보내기 RPC 메서드로 일반 사용자 거절, 운영자·위임 READ 허용, 저장소 조회 중 권한 회수, 캐시 조각 접근 및 명부 실패 차단을 검사한다. 대상 계정과 저장소는 합성 데이터다.

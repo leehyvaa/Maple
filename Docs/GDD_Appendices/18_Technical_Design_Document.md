@@ -701,7 +701,7 @@ CharacterData가 권위 상태다. 전투 진입 시 CombatantSnapshotData로 �
 ### 11.6 차원 결정 상점·원정대 보급·차원 결정 충전
 
 - 상품 ID, 탭, 가격, 통화, 지급 종류와 수량은 ServerOnly 카탈로그가 소유한다. Client는 `productId`와 action ID만 보낸다.
-- 차원 결정 상점은 `dimension_crystal`, 원정대 보급은 `expedition_token`을 사용하며 스카우트권·스카우트 즉시완료권·전승 보조제·외형 변경권을 제공한다. 경상·중상 치료제는 판매·신규 지급·표시·사용을 폐지하고 기존 저장 ID만 호환용으로 보존한다.
+- 차원 결정 상점은 `dimension_crystal`, 원정대 토큰 상점(`SUPPLY`)은 `expedition_token`을 사용하며(토큰 결제는 이 탭만 허용) 스카우트권·스카우트 즉시완료권·전승 보조제·외형 변경권을 제공한다. 경상·중상 치료제는 판매·신규 지급·표시·사용을 폐지하고 기존 저장 ID만 호환용으로 보존한다.
 - `dimension_crystal`은 유료 충전과 게임 내 무료 획득이 같은 지갑 잔액을 사용한다. 차원 침략자 보스 처치의 결정 총량은 1개이고, 자격 파티의 기여도 최대잔여법으로 한 파티가 받는다. 창고에서는 `dimension_crystal_fragment` 100개를 1개로 교환한다. 무료 획득·교환은 유료 구매 영수증을 생성하지 않는다.
 - 월정액과 대원 정원 확장도 같은 카탈로그에서 보유 여부와 상한을 서버가 검사한다.
 - 유료 차원 결정은 `WorldShopService.SetProcessPurchaseCallback` → `WorldShopEntitlementAdapterLogic` → `CommerceApplicationLogic.ApplyWorldShopCrystalPurchase` 서버 경계로만 지급한다. `ApplyTrustedEntitlement`는 별도의 서버 전용 권리 지급 경계다.
@@ -2155,7 +2155,7 @@ SpawnByModelId parent는 nil이 아니다.
 
 치료소는 새 저장 도메인이나 RPC를 만들지 않는다. `OPEN_LIFECYCLE`과 `FacilityManagementUI`의 ALL 모드를 유지하고, `FacilityClinicUILogic`이 5슬롯 및 SELECT/UPGRADE/CANCEL 내부 팝업을 표시한다. `RequestStartLifecycleJob`의 치료 kind에 `:1`~`:5`를 붙여 원하는 자리를 전달하며 작업의 `clinicSlotIndex`와 비용을 같은 저장 단위로 확정한다. 점유·중복 대원·재료 검증은 서버가 소유한다. 자세한 요청·저장 계약은 [부록 03](03_API_List.md#54-대원시설성장), [부록 02](02_DB_Table_Spec.md#54-pendingjobs)를 따른다.
 
-스카우트 조회는 티켓 2종 외에 업그레이드 재료 잔액도 반환한다. 시설 비용·치료 시간은 서버 facilityRules DTO가 소유한다. 승급 가속 Application은 FEATURE_DISABLED이며 상점의 두 가속 상품은 비활성이다. 승급 인장·초월 핵은 신규 지급을 중지하고 저장 호환 필드만 남긴다.
+스카우트 조회는 티켓 2종 외에 업그레이드 재료 잔액도 반환한다. 시설 비용·치료 시간은 서버 facilityRules DTO가 소유한다. 승급 즉시완료 Application(`AcceleratePromotionJob`)은 PendingJobs+Resources 작업 단위로 즉시완료권을 소비하고 `PROMOTION_ACCELERATE` 사유로 저장한다. 상점의 두 상품(`SUPPLY_PROMOTION_SPEED` 200토큰, `CASH_PROMOTION_SPEED` 차원결정 1)은 활성이다. 승급 인장·초월 핵은 신규 지급을 중지하고 저장 호환 필드만 남긴다.
 
 `MiniGameTestUILogic`은 Maker 전용 설정·미리보기·로컬 시험 결과를 소유하며 실제 탐험 제출·보상을 만들지 않는다. 미리보기는 `GameRequestBridgeSessionLogic.RequestCalculateMiniGameTest`의 소유 Bridge·bounded envelope·계정 FIFO·rate limit을 거쳐 `TestingFixtureRunnerLogic`의 ServerOnly 계산으로 전달된다. 결과는 같은 플레이어의 `GameRequestBridgeComponent` 수신함을 통해 request ID가 일치하는 UI 요청에만 소비된다. `invasion` 명령은 `ExplorationTestOverrideLogic`을 통해 Resources에 다음 탐험 1회 예약을 저장하고 출발 UoW에서 수동·자동 탐험 환경으로 소비한다. 게시 플레이에서는 차단된다. 실제 조작·로그 확인 절차는 [릴리스 실행 안내](../Operations/Release_Runbook.md)를 따른다.
 

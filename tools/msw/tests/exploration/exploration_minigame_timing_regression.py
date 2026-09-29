@@ -77,7 +77,7 @@ class MiniGameTimingRegression(unittest.TestCase):
         self.h.load_class("MiniGameTestUILogic", {"Complete"})
 
     def test_completion_callback_is_one_shot_and_rejects_changed_owner(self):
-        self.h.load_class("ManualExplorationMiniGameControllerLogic", {"CreateCompletionCallback"})
+        self.h.load_class("ManualExplorationMiniGameControllerLogic", {"CreateCompletionCallback", "Install", "GetContext"})
         self.lua.execute('''
             local owner = _ManualExplorationMiniGameControllerLogic
             local calls = {}
@@ -131,6 +131,52 @@ class MiniGameTimingRegression(unittest.TestCase):
             assert(g:ScoreLock(202,180,22,6,100)==72)
             assert(g:ScoreLock(202.01,180,22,6,100)==0)
         ''')
+
+    def test_authored_lock_coefficients_drive_score_and_cache_once(self):
+        self.lua.execute('''
+            rules.LOCK_NORMAL_SCORE_BASE=0.5
+            rules.LOCK_NORMAL_SCORE_ACCURACY_GAIN=0.25
+            local g=_ManualExplorationMiniGameTimingLogic
+            assert(g:ScoreLock(202,180,22,6,100)==50)
+            assert(g:ScoreLock(194,180,22,6,100)==62)
+            assert(g:ScoreLock(186,180,22,6,100)==100)
+            _ManualExplorationPresentationCatalogLogic.GetNumber=function() error('uncached lookup') end
+            assert(g:ScoreLock(202,180,22,6,100)==50)
+        ''')
+
+    def test_mechanic_catalog_rejects_missing_rows_and_invalid_relationships(self):
+        self.h.load_class('ManualExplorationPresentationCatalogLogic', {
+            'LoadPresentationNumberRules', 'ParseBoolean', 'Upper'
+        })
+        with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/ManualPresentationRuleData.csv').open(encoding='utf-8-sig', newline='') as stream:
+            authored = list(csv.DictReader(stream))
+
+        def validate(rows):
+            table = self.lua.table_from({
+                'GetRowCount': lambda _: len(rows),
+                'GetCell': lambda _, index, column: rows[int(index) - 1][column],
+            })
+            catalog = self.lua.globals()._ManualExplorationPresentationCatalogLogic
+            return catalog.LoadPresentationNumberRules(catalog, table)['ok']
+
+        self.assertTrue(validate(authored))
+        required = ('LOCK_NORMAL_SCORE_BASE', 'LOCK_NORMAL_SCORE_ACCURACY_GAIN',
+                    'LOCK_TARGET_MIN_DEGREES', 'LOCK_TARGET_MAX_DEGREES',
+                    'TIMING_GOOD_SCORE_RATIO', 'TIMING_PERFECT_SCORE_RATIO',
+                    'SPIKE_TARGET_HALF_WIDTH', 'SPIKE_TARGET_HALF_HEIGHT',
+                    'SPIKE_SWEEP_SAMPLE_PIXELS', 'ARROW_TELEGRAPH_SECONDS',
+                    'ARROW_INITIAL_STAGGER_SECONDS', 'ARROW_INVULNERABLE_SECONDS',
+                    'ARROW_ARENA_HALF_WIDTH', 'ARROW_ARENA_HALF_HEIGHT')
+        for key in required:
+            with self.subTest(missing=key):
+                self.assertFalse(validate([row for row in authored if row['ruleId'] != key]))
+        for key, value in (('LOCK_NORMAL_SCORE_BASE', '0.99'),
+                           ('LOCK_TARGET_MIN_DEGREES', '300'),
+                           ('TIMING_GOOD_SCORE_RATIO', '0.99'),
+                           ('SPIKE_SWEEP_SAMPLE_PIXELS', '0')):
+            with self.subTest(invalid=key):
+                rows = [dict(row, value=value) if row['ruleId'] == key else row for row in authored]
+                self.assertFalse(validate(rows))
 
     def test_five_lock_checks_submit_once_and_ignore_double_press(self):
         self.lua.execute('''
@@ -206,7 +252,7 @@ class MiniGameTimingRegression(unittest.TestCase):
 
     def load_result_controller(self):
         """Keep the authored result lifecycle, replacing only UI output and the network port."""
-        self.h.load_class("ManualExplorationMiniGameControllerLogic", {"CompleteMiniGame"})
+        self.h.load_class("ManualExplorationMiniGameControllerLogic", {"CompleteMiniGame", "Install", "GetContext", "RunMiniGameResultTimer"})
         self.lua.execute('''
             submissions={}
             _ManualExplorationActivityPresenterLogic={

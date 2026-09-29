@@ -341,8 +341,20 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean CanAcceleratePromotion(table snapshot, string runningId)
-		-- Promotion accelerator use has been removed.
-		return false
+		-- A running promotion can be finished instantly when the player owns the instant-complete ticket.
+		if snapshot == nil or runningId == nil or runningId == "" then return false end
+		local rule = snapshot.facilityRules ~= nil and snapshot.facilityRules.promotionAcceleration or nil
+		if rule == nil or (rule.itemId or "") == "" then return false end
+		return self:PromotionTicketCount(snapshot) >= (rule.itemAmount or 1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer PromotionTicketCount(table snapshot)
+		-- Owned promotion instant-complete tickets (wallet), for the maintenance button label.
+		local rule = snapshot ~= nil and snapshot.facilityRules ~= nil and snapshot.facilityRules.promotionAcceleration or nil
+		if rule == nil or (rule.itemId or "") == "" then return 0 end
+		local wallet = snapshot.wallet or {}
+		return math.floor(wallet[rule.itemId] or 0)
 	end
 
 	@ExecSpace("ClientOnly")

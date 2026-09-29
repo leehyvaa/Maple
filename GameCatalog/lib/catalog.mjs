@@ -9,22 +9,53 @@ const tagWord = {...labels.element, physical: '물리', magic: '마법'};
 const signedPct = v => `${v > 0 ? '+' : ''}${round(v * 100)}%`;
 const signedNum = v => `${v > 0 ? '+' : ''}${v}`;
 
+// ---------------------------------------------------------------- in-game asset links
+// Every icon carries the RUID the game itself reads and where it came from, so the HTML can flag
+// missing, malformed, fallback or unloadable art the same way the Events tab does.
+export function linkOf(ruidRaw, via, warn, owner) {
+  const ruid = String(ruidRaw || '').replace(/^thumbnail:\/\//, '').trim().toLowerCase();
+  if (!ruid) { warn?.(`${owner}: 인게임 아이콘 RUID가 비어 있습니다 (${via})`); return {status: 'missing', label: '아이콘 RUID 없음', ruid: '', via}; }
+  if (!/^[0-9a-f]{32}$/.test(ruid)) { warn?.(`${owner}: RUID 형식 오류 ${ruidRaw} (${via})`); return {status: 'invalid', label: 'RUID 형식 오류', ruid: String(ruidRaw), via}; }
+  return {status: 'linked', label: '인게임 연결됨', ruid, via};
+}
+
 // ---------------------------------------------------------------- items (drop icons)
-function itemResolver(warn) {
-  const rows = tryLoad('GrowthItemCatalogData.csv', warn);
+// Mirrors GrowthItemCatalogLogic.Resolve: EXACT row, then PREFIX row, then the FALLBACK row.
+// Skill stones keep the prefix row icon and append the taught skill's name, as the drop tooltip does.
+// ctx prefixes warnings ("드롭" by default); pass null to resolve silently and report elsewhere.
+export function itemResolver(warnAll) {
+  const rows = tryLoad('GrowthItemCatalogData.csv', warnAll);
   const exact = new Map(rows.filter(r => r.matchMode === 'EXACT').map(r => [r.itemId, r]));
   const prefix = rows.filter(r => r.matchMode === 'PREFIX');
   const fallback = rows.find(r => r.matchMode === 'FALLBACK');
-  return (itemId, skills) => {
-    const row = exact.get(itemId) || prefix.find(r => itemId.startsWith(r.itemId)) || fallback;
+  const memo = new Map();
+  return (itemId, skills, ctx = '드롭') => {
+    const key = ctx + '\u0000' + itemId;
+    if (!memo.has(key)) memo.set(key, resolve(itemId, skills, ctx === null ? () => {} : msg => warnAll(msg.replace(/^@/, ctx + ' '))));
+    return memo.get(key);
+  };
+  function resolve(itemId, skills, warn) {
+    const hit = exact.get(itemId) || prefix.find(r => itemId.startsWith(r.itemId));
+    const row = hit || fallback;
+    const via = row ? `GrowthItemCatalogData ${row.itemId}(${row.matchMode}).iconImageRuid` : 'GrowthItemCatalogData';
+    let link;
+    if (!row) { warn(`@${itemId}: 아이템 카탈로그에 행도 FALLBACK 행도 없습니다`); link = {status: 'missing', label: '카탈로그 없음', ruid: '', via}; }
+    else if (!hit) { warn(`@${itemId}: GrowthItemCatalogData에 등록되지 않아 기본(FALLBACK) 아이콘·이름으로 표시됩니다`); link = {...linkOf(row.iconImageRuid, via), status: 'fallback', label: '카탈로그 미등록 · 기본 아이콘'}; }
+    else link = linkOf(row.iconImageRuid, via, warn, `아이템 ${itemId}`);
+    const baseName = row ? t(row.titleKey, itemId) : itemId;
     if (itemId.startsWith('skill_stone.')) {
       const skill = skills?.get(itemId.slice('skill_stone.'.length));
-      return {name: `스킬북 · ${skill ? skill.name : itemId.slice(12)}`, icon: image(row?.iconImageRuid), skillId: skill ? skill.id : '',
-        grade: skill?.grade || ''};
+      if (!skill) warn(`@${itemId}: 가르치는 스킬이 MonsterSkillData에 없습니다`);
+      // MonsterInfoTooltipPresenterLogic.ResolveItem: the catalog icon wins; the taught skill's icon only fills an empty one.
+      if (!String(row?.iconImageRuid || '') && skill?.link?.status === 'linked') {
+        return {name: `${baseName} · ${skill.name}`, icon: skill.icon, skillId: skill.id, grade: skill.grade,
+          link: {...skill.link, label: '스킬 아이콘으로 대체', via: `${via} 비어 있음 → 스킬 ${skill.id}.iconRuid`}};
+      }
+      return {name: skill ? `${baseName} · ${skill.name}` : baseName, icon: image(row?.iconImageRuid), link,
+        skillId: skill ? skill.id : '', grade: skill?.grade || ''};
     }
-    const name = row && row.matchMode === 'EXACT' ? t(row.titleKey, itemId) : (locale()[`ui.growthitem.${itemId}.name`] || locale()[`shop.wallet.${itemId}`] || itemId);
-    return {name, icon: image(row?.iconImageRuid), grade: row?.visualGrade || ''};
-  };
+    return {name: baseName, icon: image(row?.iconImageRuid), grade: row?.visualGrade || '', link};
+  }
 }
 
 // ---------------------------------------------------------------- skills
@@ -46,7 +77,7 @@ export function buildSkills(warn) {
     const params = json(row.parametersJson, {}, warn, row.stageSkillId);
     skills.push({id: row.stageSkillId, group: 'UNIQUE', grade: 'UNIQUE', gradeLabel: '고유', family: row.familyId,
       familyLabel: familyLabel[row.familyId] || row.familyId, stage: Number(row.stage), name: row.displayName,
-      icon: image(row.iconRuid), kind: row.activationMode, kindLabel: labels.skillKind[row.activationMode] || row.activationMode,
+      icon: image(row.iconRuid), link: linkOf(row.iconRuid, `UniqueSkillEvolutionData.iconRuid`, warn, `스킬 ${row.stageSkillId}`), kind: row.activationMode, kindLabel: labels.skillKind[row.activationMode] || row.activationMode,
       description: fillTemplate(row.descriptionTemplate, params), reference: row.effectReference,
       enabled: row.enabled === 'true', generation: row.generationEnabled === 'true', params, flags: row.enabled === 'true' ? [] : ['비활성']});
   }
@@ -58,10 +89,19 @@ export function buildSkills(warn) {
     if (tier) flags.push('보스 단계 스킬');
     if (!labels.grade[row.grade]) warn(`스킬: 알 수 없는 등급 ${row.grade} (${row.skillId})`);
     skills.push({id: row.skillId, group: 'MONSTER', grade: row.grade, gradeLabel: labels.grade[row.grade] || row.grade,
-      name: row.displayName, icon: image(row.iconRuid), kind: row.kind, kindLabel: labels.skillKind[row.kind] || row.kind,
+      name: row.displayName, icon: image(row.iconRuid), link: linkOf(row.iconRuid, `MonsterSkillData.iconRuid`, warn, `스킬 ${row.skillId}`), kind: row.kind, kindLabel: labels.skillKind[row.kind] || row.kind,
       cooldown: num(row.cooldownSec), selector: labels.selector[row.selector] || row.selector, description: row.description,
       synergy: row.synergy, ownerId: row.monsterId, ownerName: owner ? t(owner.localeKey, row.monsterName) : row.monsterName,
       drop: row.dropSummary, acquisition: row.acquisitionEnabled === 'true', tier, flags, params: json(row.parametersJson, {}, warn, row.skillId)});
+  }
+  // MonsterSkillCatalogLogic rejects the whole catalog when two skills share one visual RUID.
+  const owners = new Map();
+  for (const s of skills.filter(x => x.group === 'MONSTER' && x.link.status === 'linked')) {
+    const other = owners.get(s.link.ruid);
+    if (other) {
+      warn(`스킬 ${s.id}: 아이콘 RUID가 ${other.id}와 같습니다 — 게임이 MonsterSkillData 로드를 거부합니다(DUPLICATE_VISUAL)`);
+      for (const x of [s, other]) x.link = {...x.link, status: 'duplicate', label: '다른 스킬과 아이콘 중복'};
+    } else owners.set(s.link.ruid, s);
   }
   const counts = {};
   for (const s of skills) counts[s.grade] = (counts[s.grade] || 0) + 1;
@@ -111,6 +151,20 @@ function describeOption(o, warn, id) {
   }
 }
 
+// Mirrors PresentationAssetCatalogLogic.LoadEquipmentVisualCatalog: iconImageRuid must be exactly
+// thumbnail://<avatarItemRuid>, otherwise the game refuses the whole equipment visual catalog.
+function equipmentLink(vis, id, warn) {
+  const via = 'EquipmentVisualData.iconImageRuid';
+  if (!vis) return {status: 'missing', label: '외형 데이터 없음', ruid: '', via};
+  const link = linkOf(vis.avatarItemRuid, 'EquipmentVisualData.avatarItemRuid', warn, `장비 ${id}`);
+  if (link.status !== 'linked') return link;
+  if (vis.iconImageRuid !== 'thumbnail://' + vis.avatarItemRuid) {
+    warn(`장비 ${id}: iconImageRuid(${vis.iconImageRuid || '빈 값'})가 thumbnail://avatarItemRuid와 달라 게임이 장비 외형 카탈로그 전체를 거부합니다`);
+    return {status: 'invalid', label: '아이콘 계약 위반', ruid: vis.iconImageRuid || '', via};
+  }
+  return {...link, via};
+}
+
 export function buildEquipment(warn) {
   const visuals = new Map(tryLoad('EquipmentVisualData.csv', warn).map(r => [r.templateId, r]));
   const items = tryLoad('EquipmentCatalogData.csv', warn).map(r => {
@@ -131,7 +185,7 @@ export function buildEquipment(warn) {
     if (r.enabled !== 'true') flags.push('비활성');
     if (r.dropEnabled !== 'true') flags.push('드롭 안 됨 · 저장 호환');
     return {id: r.templateId, sort: Number(r.sortOrder), name: r.displayName, slot: r.slot, slotLabel: labels.slot[r.slot] || r.slot,
-      level: Number(r.level), power: num(r.powerScore), icon: image(vis?.iconImageRuid || vis?.avatarItemRuid), avatarSlot: vis?.avatarSlot || '',
+      level: Number(r.level), power: num(r.powerScore), icon: image(vis?.iconImageRuid || vis?.avatarItemRuid), link: equipmentLink(vis, r.templateId, warn), avatarSlot: vis?.avatarSlot || '',
       stats, options, flags, drop: r.dropEnabled === 'true', enabled: r.enabled === 'true', alias: r.legacyAlias, sourceItemId: r.sourceItemId};
   });
   items.sort((a, b) => a.level - b.level || ['WEAPON', 'ARMOR', 'ACCESSORY'].indexOf(a.slot) - ['WEAPON', 'ARMOR', 'ACCESSORY'].indexOf(b.slot) || a.sort - b.sort);
@@ -139,6 +193,18 @@ export function buildEquipment(warn) {
 }
 
 // ---------------------------------------------------------------- dungeons & monsters
+// Mirrors PresentationAssetCatalogLogic.LoadMonsterVisualCatalog: stand/move/hit/die must all be plain RUIDs.
+function monsterLink(v, id, warn) {
+  if (!v) return {status: 'missing', label: '외형 데이터 없음', ruid: '', via: 'MonsterVisualData'};
+  const link = linkOf(v.standRuid, 'MonsterVisualData.standRuid', warn, `몬스터 ${id}`);
+  if (link.status !== 'linked') return link;
+  const bad = ['moveRuid', 'hitRuid', 'dieRuid'].filter(k => !/^[0-9a-f]{32}$/.test(String(v[k] || '')));
+  if (bad.length) {
+    warn(`몬스터 ${id}: ${bad.join('·')} RUID가 비었거나 형식이 틀려 게임이 몬스터 외형 카탈로그를 거부합니다`);
+    return {...link, status: 'invalid', label: `${bad.join('·')} 없음`};
+  }
+  return link;
+}
 export function buildDungeons(warn, skillData) {
   const skillMap = new Map(skillData.skills.map(s => [s.id, s]));
   const item = itemResolver(warn);
@@ -170,7 +236,7 @@ export function buildDungeons(warn, skillData) {
     if (!v) warn(`몬스터: 외형 데이터 없음 ${r.monsterId}`);
     monsters[r.monsterId] = {id: r.monsterId, name: t(r.localeKey, r.displayName), kind: r.monsterKind, kindLabel: labels.monsterKind[r.monsterKind] || r.monsterKind,
       theme: r.themeId, themeLabel: labels.theme[r.themeId] || r.themeId, sourceGrade: labels.gradeByOrder[r.sourceGradeOrder] || r.sourceGrade,
-      image: image(v?.standRuid, ['gif', 'png']), hp: num(r.hp), attack: num(r.attack), damageType: labels.damageType[r.damageType] || r.damageType,
+      image: image(v?.standRuid, ['gif', 'png']), link: monsterLink(v, r.monsterId, warn), hp: num(r.hp), attack: num(r.attack), damageType: labels.damageType[r.damageType] || r.damageType,
       intervalSec: num(r.attackIntervalMs) / 1000, physRed: bpPct(r.physicalReductionBp || 0), magicRed: bpPct(r.magicReductionBp || 0),
       dodge: bpPct(r.dodgeBp || 0), exp: {1: num(r.experienceLOW), 2: num(r.experienceMID), 3: num(r.experienceHIGH), 4: num(r.experienceTOP)},
       skillIds: (skillsByMonster.get(r.monsterId) || []).map(s => s.id)};

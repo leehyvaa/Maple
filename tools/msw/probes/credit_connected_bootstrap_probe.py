@@ -44,6 +44,8 @@ BOOTSTRAP_CLASSES = (
     'ContentValidatorLogic', 'ProjectReadinessLogic',
     'SharedStorageLogic', 'LiveOpsOverrideSupportLogic', 'LiveOpsCatalogLogic',
     'OperationalFlagLogic', 'MailCatalogLogic', 'ObjectiveCatalogLogic',
+    # Login facts resolve league milestones (ObjectiveProgressLogic -> LeagueSeasonRewardDomainLogic).
+    'LeagueCatalogLogic', 'LeagueSeasonRewardDomainLogic',
     'ObjectiveProgressLogic', 'ExpeditionProgressionDomainLogic',
     'ManualExplorationRivalPlunderPolicyLogic',
     'AccountLoginHookRegistryLogic', 'GameplayFactOutboxLogic',

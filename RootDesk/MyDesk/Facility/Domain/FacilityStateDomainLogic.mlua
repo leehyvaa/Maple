@@ -33,6 +33,25 @@ script FacilityStateDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method integer GetFacilityUpgradeRequiredExpeditionLevel(string facility, integer currentLevel)
+		-- Returns the expedition level needed to leave the current scout or clinic level; 0 means ungated.
+		if facility ~= "scout" and facility ~= "clinic" then
+			return nil
+		end
+		if not _CharacterProgressionRepositoryLogic:EnsureLoaded() then
+			return nil
+		end
+		if currentLevel < 1 or currentLevel >= _CharacterProgressionRepositoryLogic:GetLifecycleFacilityCount() then
+			return nil
+		end
+		local row = _CharacterProgressionRepositoryLogic:GetLifecycleFacility(currentLevel)
+		if row == nil or type(row.requiredExpeditionLevel) ~= "number" then
+			return nil
+		end
+		return row.requiredExpeditionLevel
+	end
+
+	@ExecSpace("ServerOnly")
 	method table GetFacilityUpgradeCost(string facility, integer currentLevel)
 		-- Executes the preserved GetFacilityUpgradeCost contract inside this bounded service.
 		if not _CharacterProgressionRepositoryLogic:EnsureLoaded() then
@@ -50,7 +69,9 @@ script FacilityStateDomainLogic extends Logic
 			return nil
 		end
 		local multiplierBp = facility == "clinic" and row.clinicUpgradeCostBp or basisPoints
-		return { expedition_token = math.ceil(row.upgradeToken * multiplierBp / basisPoints),
+		-- Facility upgrades cost gold plus ores; expedition tokens are spent only in the token shop.
+		-- Meso is identical for both facilities; clinicUpgradeCostBp discounts only the clinic's ores.
+		return { gold = row.upgradeGold or 0,
 			low_ore = math.ceil(row.upgradeLowOre * multiplierBp / basisPoints),
 			high_ore = math.ceil(row.upgradeHighOre * multiplierBp / basisPoints),
 			rare_resource = math.ceil(row.upgradeRareResource * multiplierBp / basisPoints) }

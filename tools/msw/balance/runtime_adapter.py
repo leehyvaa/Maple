@@ -1604,6 +1604,8 @@ class RuntimeAdapter:
                 "ResolveSkillChoice", "RejectSkillChoice",
             },
             "PlayerClientSnapshotProjectorLogic": None,
+            # The projector's resource view now includes the paid/free crystal split.
+            "DimensionCrystalSplitLogic": None,
             "GrowthPolicyRulesLogic": None,
             "SkillCatalogIntegrityPolicyLogic": None,
             "SkillGrowthRuleCatalogLogic": None,

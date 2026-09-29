@@ -9,6 +9,7 @@ Usage:
   esc_forest_<STRATEGY>.json       DUN_LOW_FOREST batches for the six strategies
   esc_ruins_MONSTER_HUNT.json      DUN_LOW_RUINS MONSTER_HUNT batch
   phi_<DUNGEON>.json               MONSTER_HUNT batches of the start party in harder dungeons
+  boss_curve.json                  (optional) boss_retry_bench.py output -> ev_model.boss_attempt
 <P> is the start party power in EV-model units (good-player summary `reserve_squad_power`).
 """
 import argparse, csv, json, statistics
@@ -42,6 +43,48 @@ def rows_of(path):
 
 def role_count(rows, role):
     return sum(v for r in rows for k, v in (r.get("battles") or {}).items() if k.startswith(role.upper() + ":")) / len(rows)
+
+
+BOSS_GRADE = {"LOW": "LOW", "MID": "MID", "UP": "HIGH", "TOP": "TOP"}
+BOSS_MIN_KILL = 0.5  # declared: a player retries a boss only when the 3-attempt plan usually succeeds
+COMBAT_STEP_SEC = 0.05
+
+
+def boss_attempt_model(rows):
+    """boss_retry_bench rows -> monotone P(kill by attempt 3) by power ratio and grade, plus attempt time."""
+    def curve(selected):
+        by_pct = {}
+        for r in selected:
+            by_pct.setdefault(r["pct"], []).append(r)
+        points, best = [], 0.0
+        for pct in sorted(by_pct):
+            best = max(best, statistics.mean(r["kill_by_3"] for r in by_pct[pct]))
+            points.append([round(pct / 100, 3), round(best, 3)])
+        return points
+
+    def seconds(selected):
+        at_rec = [r for r in selected if r["pct"] == 100] or selected
+        k1 = statistics.mean(r["kill_by_1"] for r in at_rec)
+        k2 = statistics.mean(r["kill_by_2"] for r in at_rec)
+        k3 = max(1e-9, statistics.mean(r["kill_by_3"] for r in at_rec))
+        attempt = statistics.median(r["attempt_ticks_median"] for r in selected) * COMBAT_STEP_SEC
+        kill_attempts = (1 * k1 + 2 * (k2 - k1) + 3 * (k3 - k2)) / k3
+        return {"kill": round(kill_attempts * attempt, 1), "fail": round(3 * attempt, 1)}
+
+    by_grade = {}
+    times = {}
+    for prefix, grade in BOSS_GRADE.items():
+        selected = [r for r in rows if r["dungeon"].split("_")[1] == prefix]
+        if selected:
+            by_grade[grade] = curve(selected)
+            times[grade] = seconds(selected)
+    return {"kill_curve": {"default": curve(rows), "by_grade": by_grade},
+            "min_kill_rate": BOSS_MIN_KILL, "attempt_seconds_by_grade": times, "failed_escape": 0.0,
+            "evidence": (f"boss_retry_bench: {len({r['dungeon'] for r in rows})} dungeons x "
+                         f"{sorted({r['pct'] for r in rows})}% recommended power x 16 seeds; "
+                         "one squad, 3 attempts NONE/LIGHT/HEAVY injury, boss HP carried in the dungeon instance. "
+                         f"Declared: retry only when P(kill)>={BOSS_MIN_KILL}, routed after 3 losses (failed_escape 0), "
+                         "boss activity XP and post-run injury treatment ignored (conservative).")}
 
 
 def main():
@@ -171,6 +214,10 @@ def main():
     scenario = json.loads(args.base.read_text(encoding="utf-8"))
     ev = dict(scenario["ev_model"])
     ev.pop("clear_curve", None)
+    boss_path = work / "boss_curve.json"
+    if boss_path.is_file():
+        ev["boss_attempt"] = boss_attempt_model(json.loads(boss_path.read_text(encoding="utf-8")))
+        evidence["boss_attempt"] = ev["boss_attempt"]["evidence"]
     ev["escape_model"] = dict(model, evidence=f"dungeon_combat_bench + authored camping escape batches; details in {args.out.stem}.evidence.json")
     ev["run_minutes_by_grade"] = run_minutes
     ev["reserve_squad"] = {"power_ratio": 1.0, "evidence": "StarterRosterData 3 starters + LifecycleFacilityData scout 1 slot/6h; "

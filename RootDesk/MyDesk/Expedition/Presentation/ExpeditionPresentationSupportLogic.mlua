@@ -23,7 +23,7 @@ script ExpeditionPresentationSupportLogic extends Logic
 			log("DE-PRESENTATION CLAIM_IGNORED owner=exploration-entry")
 			return
 		end
-		if operation == "SetSquad" and view.FormationSquadId == "" then
+		if operation == "SetSquad" then
 			-- The dispatch screen owns its own SetSquad response. Reopening the dungeon
 			-- screen here would reset its dungeon/member selections back to step one.
 			log("DE-PRESENTATION SET_SQUAD_IGNORED owner=dispatch")
@@ -31,15 +31,11 @@ script ExpeditionPresentationSupportLogic extends Logic
 		end
 		-- StartRun / ChooseNode belong to the manual exploration map graph, which owns its own
 		-- presentation. The legacy N01-N02-N03 prototype route is retired.
-		local watched = operation == "Load" or operation == "SetSquad" or operation == "ClaimResult"
+		local watched = operation == "Load" or operation == "ClaimResult"
 		if not watched then
 			return
 		end
 		if envelope.ok ~= true then
-			if operation == "SetSquad" and view.FormationSquadId ~= ""
-				and envelope.code == "VERSION_CONFLICT" then
-				view.FormationReloadOnDismiss = true
-			end
 			view:SetUiState("ERROR", envelope.code or "")
 			return
 		end
@@ -51,22 +47,14 @@ script ExpeditionPresentationSupportLogic extends Logic
 				view:SetUiState("ERROR", "INVALID_PAYLOAD")
 				return
 			end
+			_DimensionCrystalTooltipPresenterLogic:Remember(snapshot.crystal)
 			view:ApplyResourceHud(snapshot.gold, snapshot.energy, snapshot.wallet)
 			-- Dungeon sessions are not resumable, so the entry label never offers to continue a run.
 			view.HomeStartButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.004")
-			if view.FormationSquadId ~= "" then
-				view.FormationInitialized = false
-				_ExpeditionFormationPresenterLogic:InitializeFormation("default")
-			elseif not view.InitialMenuOpened then
+			if not view.InitialMenuOpened then
 				view.InitialMenuOpened = true
 				_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
 			end
-		elseif operation == "SetSquad" then
-			view.SnapshotJson = envelope.payloadJson or ""
-			_ExpeditionFormationPresenterLogic:ResetFormationState("default", false)
-
-			view.SquadScreen.Enable = false
-			_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
 		elseif operation == "ClaimResult" then
 			local result = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
 			if result == nil then
@@ -86,6 +74,7 @@ script ExpeditionPresentationSupportLogic extends Logic
 				_ManualRewardSummaryHandoffLogic.FinalEncounterSummary = nil
 				if result.snapshot ~= nil then
 					view.SnapshotJson = _HttpService:JSONEncode(result.snapshot)
+					_DimensionCrystalTooltipPresenterLogic:Remember(result.snapshot.crystal)
 					view:ApplyResourceHud(result.snapshot.gold, result.snapshot.energy, result.snapshot.wallet)
 				else
 					view:ApplyResourceHud(result.gold, nil, nil)
@@ -162,12 +151,8 @@ script ExpeditionPresentationSupportLogic extends Logic
 		end
 		view:ConnectButton(view.HomeStartButton, view.OnHomeStart)
 		view:ConnectButton(view.SystemMenuButton, view.OnSystemMenu)
-		view:ConnectButton(view.SquadConfirmButton, view.OnSquadConfirm)
-		view:ConnectButton(view.SquadBackButton, view.OnSquadBack)
 		view:ConnectButton(view.ResultClaimButton, view.OnResultClaim)
 		view:ConnectButton(view.ErrorDismissButton, view.OnErrorDismiss)
-		view:EnsureFormationCandidateSlots()
-		_ExpeditionFormationPresenterLogic:BindFormationButtons("default")
 		view:SetScreen("HOME")
 		view.HomeScreen.Enable = false
 		view.Backdrop.Enable = false
@@ -180,68 +165,22 @@ script ExpeditionPresentationSupportLogic extends Logic
 			_ExpeditionPresentationPortraitLogic:PlayPortraitEmotions(view)
 		end,
 			_ExpeditionPresentationRuleCatalogLogic:GetNumber("PORTRAIT_DELAY_SECONDS"))
-		log("DE-PRESENTATION UI_READY screens=4 portraits=3 combat=PLACEMENT")
+		log("DE-PRESENTATION UI_READY screens=3 portraits=3 combat=PLACEMENT")
 	end
 
 
 
-	@ExecSpace("ClientOnly")
-	method void SupportOnSquadConfirm(string sessionKey)
-		local view = _ExpeditionPresentationViewRegistryLogic:GetRegisteredView(sessionKey)
-		if view == nil then return end
-
-		-- Handles the squad confirm lifecycle or interaction event.
-		view:PlayClick()
-		if view.FormationSquadId == "" or view.SnapshotJson == "" then
-			return
-		end
-		local snapshot = _HttpService:JSONDecode(view.SnapshotJson)
-		local selected = nil
-		for _, squad in ipairs(snapshot.squads or {}) do
-			if squad.squadId == view.FormationSquadId then
-				selected = squad
-				break
-			end
-		end
-		if selected == nil then
-			view:SetUiState("ERROR", "SQUAD_NOT_FOUND")
-			return
-		end
-		local squadLock = _ExpeditionDispatchSelectionPolicyLogic:SquadFormationLockLabel(
-			snapshot, view.FormationSquadId)
-		if squadLock ~= "" then
-			_ExpeditionFormationPresenterLogic:SetStatus("default", squadLock, true)
-			_ExpeditionFormationPresenterLogic:RenderFormation("default")
-			return
-		end
-		local members = view.FormationSelectedIds or {}
-		local expectedCount = _ExpeditionFormationPresenterLogic:RequiredMemberCount(snapshot)
-		if #members ~= expectedCount then
-			_ExpeditionFormationPresenterLogic:SetStatus("default",
-				tostring(expectedCount - #members) .. _PresentationCopyCatalogLogic:Text("ui.expedition.056"), true)
-			_ExpeditionFormationPresenterLogic:RenderFormation("default")
-			return
-		end
-		if view:GetBridge() == nil then
-			view:SetUiState("ERROR", "BRIDGE_MISSING")
-			return
-		end
-		local actionId = _PowerChangeFeedbackLogic:CaptureMutation(snapshot, "FORMATION_CHANGED", view.FormationSquadId, "formation-save-")
-		_GameRequestBridgeCharacterLogic:RequestSetSquad(view:GetBridge(), view.FormationSquadId, members[1], members[2], members[expectedCount],
-			selected.version, actionId)
-		_ExpeditionFormationPresenterLogic:SetStatus("default",
-			_PresentationCopyCatalogLogic:Text("ui.expedition.054"), false)
-		view:SetUiState("SUBMITTING", "")
-		log("DE-DUNGEON FORMATION_SAVE_REQUEST squad=" .. tostring(view.FormationSquadId)
-			.. " members=" .. table.concat(members, ","))
-	end
 
 	@ExecSpace("ClientOnly")
 	method void SupportSetScreen(string sessionKey, string screen)
 		local view = _ExpeditionPresentationViewRegistryLogic:GetRegisteredView(sessionKey)
 		if view == nil then return end
 
-		-- Applies a base screen through the lower-level presentation state service.
+		-- Applies only registered base screens; rejected names cannot change presentation.
+		if _UIScreenRegistryLogic:ResolvePresentationRootPath("BASE", screen) == "" then
+			log_warning("DE-UI BASE_SCREEN_UNKNOWN screen=" .. tostring(screen))
+			return
+		end
 		if _UIScreenStateLogic.CurrentLayer == "MODAL" then
 			log("DE-UI BASE_APPLY_SUPPRESSED requested=" .. screen .. " owner=" .. _UIScreenStateLogic.CurrentScreen)
 			return
@@ -249,24 +188,13 @@ script ExpeditionPresentationSupportLogic extends Logic
 		_UIScreenStateLogic:ShowBase(screen)
 		view:SetCombatPresentation(false)
 		view.HomeScreen.Enable = screen == "HOME"
-		view.SquadScreen.Enable = screen == "SQUAD"
 		view.NodeScreen.Enable = screen == "NODE"
 		view.ResultScreen.Enable = screen == "RESULT"
 		if screen == "RESULT" then
 			-- Completion precedes the claim; acquisition celebration belongs to the successful receipt.
 			if isvalid(view.RewardEffectEntity) then view.RewardEffectEntity.Enable = false end
 		end
-		if screen == "SQUAD" then
-
-			local waitingForFreshSnapshot = isvalid(view.LoadingOverlay) and view.LoadingOverlay.Enable
-			if waitingForFreshSnapshot then
-				log("DE-DUNGEON FORMATION_INITIALIZE_DEFERRED reason=LOADING")
-			elseif view.FormationInitialized then
-				_ExpeditionFormationPresenterLogic:RenderFormation("default")
-			else
-				_ExpeditionFormationPresenterLogic:InitializeFormation("default")
-			end
-		elseif screen ~= "NODE" then
+		if screen ~= "NODE" then
 			view:ReleaseCombatPresentation("SET_SCREEN_" .. screen)
 
 		end
@@ -440,9 +368,6 @@ script ExpeditionPresentationSupportLogic extends Logic
 				message = _PresentationCopyCatalogLogic:Text("ui.manual.inventory_full")
 			end
 			view.ErrorText.Text = message .. "\n" .. code
-		end
-		if view.FormationSquadId ~= "" and view.FormationInitialized then
-			_ExpeditionFormationPresenterLogic:RenderFormation("default")
 		end
 	end
 

@@ -16,6 +16,7 @@ button,input,select{font:inherit;color:inherit;background:#22292b;border:1px sol
 .meta{margin-left:auto;font-size:12px;color:var(--muted);text-align:right}.meta details{display:inline-block;text-align:left}.meta summary{cursor:pointer;color:var(--gold)}
 .warnlist{position:absolute;right:20px;z-index:9;max-width:720px;max-height:60vh;overflow:auto;background:#1e2426;border:1px solid #85614c;border-radius:8px;padding:10px 16px 10px 28px;font-size:12px;color:#e8d4b0}
 .errors{background:#3a1f1c;color:#ffc7bd;padding:10px 24px;font-size:13px;white-space:pre-wrap}
+table.ct{border-collapse:collapse;width:100%;margin:6px 0 14px;font-size:13px}table.ct th,table.ct td{border-bottom:1px solid var(--line,#2c3342);padding:6px 8px;text-align:left;vertical-align:top}table.ct th{color:var(--muted,#9aa4b5);font-weight:600;white-space:nowrap}table.ct tr.bad td{background:rgba(255,90,70,.08)}.ctnav{display:flex;gap:6px;margin:4px 0 10px}.ctnav button[aria-pressed=true]{outline:2px solid var(--accent,#6ea8ff)}
 .panel{flex:1;min-height:0;overflow:auto}.panel[hidden]{display:none}#panel-events{overflow:hidden}#panel-events iframe{border:0;width:100%;height:100%;display:block;background:var(--bg)}
 .bar{position:sticky;top:0;z-index:4;display:flex;gap:9px;flex-wrap:wrap;align-items:center;padding:12px 24px;background:#151b1df2;backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
 .bar label{font-size:13px;color:var(--muted);display:flex;gap:6px;align-items:center;white-space:nowrap}.count{color:var(--muted);font-size:13px}
@@ -49,6 +50,13 @@ h2.sec{font-size:19px;margin:26px 0 12px;display:flex;gap:10px;align-items:basel
 .reserve{margin-top:40px;border-top:2px dashed #85614c;padding-top:6px}
 .appear{font-size:12px;color:var(--muted);margin-top:6px}
 .fam{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin-bottom:12px}.famhead{font-size:15px;margin:14px 0 6px;color:var(--g-UNIQUE)}
+.lk{display:block;font-size:11px;margin-top:3px;color:#86b999}.lk.bad{color:#ff9d8f;font-weight:bold}.lk.bad span{display:block;font:10.5px ui-monospace,monospace;font-weight:normal;color:#e6b3aa;word-break:break-all}
+.linkbad{border-color:#c0564a!important;box-shadow:0 0 0 1px #c0564a66}.lkcount{color:#ff9d8f;font-size:13px;font-weight:bold}.lkcount:empty{display:none}
+.prob{margin:6px 0 0;padding-left:16px;font-size:12px;color:#ff9d8f}.raw{color:#ff9d8f;font-family:ui-monospace,monospace;font-size:12px}
+.price{font-size:15px;color:var(--gold);font-weight:bold;margin-top:6px}.facts2{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;margin:10px 0}.facts2 b{color:var(--gold);font-weight:normal;margin-right:4px}
+.banner{background:#3a1f1c;border:1px solid #c0564a;color:#ffc7bd;border-radius:8px;padding:10px 14px;font-size:13px;margin:12px 0}.banner code{font-size:11.5px;color:#ffb3a6}
+.ms{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.ms .card{text-align:center}.ms .pts{font-size:22px;color:var(--gold);font-weight:bold}
+.preview{float:right;width:64px;height:64px;object-fit:contain;margin-left:8px}
 .empty{padding:40px;text-align:center;color:var(--muted)}
 dialog{border:1px solid #5a6462;border-radius:12px;background:#101415;color:var(--text);width:min(640px,94vw);padding:0}dialog::backdrop{background:#000b}
 .dlg-top{display:flex;justify-content:space-between;align-items:center;padding:10px 16px;background:#1c2325}.dlg-body{padding:16px}
@@ -64,6 +72,10 @@ pre{font-size:11px;white-space:pre-wrap;word-break:break-word;background:#0e1314
     <button class="tab" role="tab" id="tab-equipment" data-tab="equipment">장비<small id="c-equipment"></small></button>
     <button class="tab" role="tab" id="tab-dungeons" data-tab="dungeons">던전<small id="c-dungeons"></small></button>
     <button class="tab" role="tab" id="tab-skills" data-tab="skills">스킬<small id="c-skills"></small></button>
+    <button class="tab" role="tab" id="tab-shop" data-tab="shop">상점<small id="c-shop"></small></button>
+    <button class="tab" role="tab" id="tab-daily" data-tab="daily">일일임무<small id="c-daily"></small></button>
+    <button class="tab" role="tab" id="tab-achievements" data-tab="achievements">업적<small id="c-achievements"></small></button>
+    <button class="tab" role="tab" id="tab-competitive" data-tab="competitive">경쟁 보상<small id="c-competitive"></small></button>
   </div>
   <div class="meta"><div id="generated"></div><details id="warnBox" hidden><summary id="warnSummary"></summary><ul class="warnlist" id="warnList"></ul></details></div>
 </div>
@@ -74,12 +86,12 @@ pre{font-size:11px;white-space:pre-wrap;word-break:break-word;background:#0e1314
 <section class="panel" id="panel-equipment" role="tabpanel" hidden>
   <div class="bar"><input type="search" id="eq-search" placeholder="장비 이름·효과·ID 검색" aria-label="장비 검색">
     <select id="eq-slot" aria-label="장비 종류"><option value="">모든 종류</option><option value="WEAPON">무기</option><option value="ARMOR">방어구</option><option value="ACCESSORY">장신구</option></select>
-    <label><input type="checkbox" id="eq-legacy"> 드롭 안 되는 호환 장비 포함</label><span class="count" id="eq-count"></span></div>
+    <label><input type="checkbox" id="eq-legacy"> 드롭 안 되는 호환 장비 포함</label><label><input type="checkbox" id="eq-linkbad"> 인게임 연결 문제만</label><span class="lkcount" id="eq-lk"></span><span class="count" id="eq-count"></span></div>
   <div class="wrap" id="eq-list"></div>
 </section>
 
 <section class="panel" id="panel-dungeons" role="tabpanel" hidden>
-  <div class="bar"><input type="search" id="dg-search" placeholder="몬스터·스킬·드롭 아이템 이름으로 전체 던전 검색" aria-label="몬스터 검색"><span class="count" id="dg-count"></span></div>
+  <div class="bar"><input type="search" id="dg-search" placeholder="몬스터·스킬·드롭 아이템 이름으로 전체 던전 검색" aria-label="몬스터 검색"><label><input type="checkbox" id="dg-linkbad"> 인게임 연결 문제만 (몬스터·드롭·스킬)</label><span class="lkcount" id="dg-lk"></span><span class="count" id="dg-count"></span></div>
   <div class="wrap"><div class="matrix" id="dg-matrix"></div><div id="dg-detail"></div><div class="reserve" id="dg-reserve"></div></div>
 </section>
 
@@ -87,8 +99,30 @@ pre{font-size:11px;white-space:pre-wrap;word-break:break-word;background:#0e1314
   <div class="bar"><input type="search" id="sk-search" placeholder="스킬 이름·설명·몬스터 검색" aria-label="스킬 검색">
     <select id="sk-grade" aria-label="등급"><option value="">모든 등급</option><option value="UNIQUE">고유</option><option value="COMMON">일반</option><option value="RARE">희귀</option><option value="EPIC">영웅</option><option value="LEGENDARY">전설</option><option value="ULTIMATE">궁극</option></select>
     <select id="sk-kind" aria-label="종류"><option value="">액티브·패시브</option><option value="ACTIVE">액티브</option><option value="PASSIVE">패시브</option><option value="MIXED">혼합</option></select>
-    <label><input type="checkbox" id="sk-extra" checked> 예비·보스 단계 스킬 포함</label><span class="count" id="sk-count"></span></div>
+    <label><input type="checkbox" id="sk-extra" checked> 예비·보스 단계 스킬 포함</label><label><input type="checkbox" id="sk-linkbad"> 인게임 연결 문제만</label><span class="lkcount" id="sk-lk"></span><span class="count" id="sk-count"></span></div>
   <div class="wrap" id="sk-list"></div>
+</section>
+
+<section class="panel" id="panel-shop" role="tabpanel" hidden>
+  <div class="bar"><input type="search" id="sh-search" placeholder="상품 이름·설명·지급 아이템 검색" aria-label="상품 검색">
+    <select id="sh-cat" aria-label="상점 탭"></select>
+    <label><input type="checkbox" id="sh-off"> 판매 안 하는 상품 포함</label><label><input type="checkbox" id="sh-bad"> 문제 있는 상품만</label>
+    <span class="lkcount" id="sh-lk"></span><span class="count" id="sh-count"></span></div>
+  <div class="wrap" id="sh-list"></div>
+</section>
+
+<section class="panel" id="panel-daily" role="tabpanel" hidden><div class="wrap" id="dy-body"></div></section>
+
+<section class="panel" id="panel-achievements" role="tabpanel" hidden>
+  <div class="bar"><input type="search" id="ac-search" placeholder="업적 이름·설명·보상 검색" aria-label="업적 검색">
+    <label><input type="checkbox" id="ac-off"> 비활성 업적 포함</label><label><input type="checkbox" id="ac-bad"> 문제 있는 업적만</label>
+    <span class="lkcount" id="ac-lk"></span><span class="count" id="ac-count"></span></div>
+  <div class="wrap" id="ac-list"></div>
+</section>
+
+<section class="panel" id="panel-competitive" role="tabpanel" hidden>
+  <div class="bar"><span class="ctnav" id="ct-nav"><button data-ct="champions" aria-pressed="true">챔피언스 리그</button><button data-ct="alliance" aria-pressed="false">연합전</button><button data-ct="league" aria-pressed="false">원정대 리그</button></span><span class="lkcount" id="ct-lk"></span></div>
+  <div class="wrap" id="ct-body"></div>
 </section>
 
 <dialog id="dlg"><div class="dlg-top"><strong id="dlg-title"></strong><button id="dlg-close">닫기 · Esc</button></div><div class="dlg-body" id="dlg-body"></div></dialog>
@@ -99,6 +133,11 @@ const D=JSON.parse(document.getElementById('catalogData').textContent);
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const img=(src,alt,cls='ico')=>`<span class="${cls}" title="${src?'':'이미지 없음'}">${src?`<img src="${esc(src)}" alt="${esc(alt)}" loading="lazy" onerror="this.remove()">`:'<span class="small">?</span>'}</span>`;
+// In-game link of an icon (lib/catalog.mjs linkOf): ✔ when the game's own data resolves to a loadable image.
+const bad=o=>!!(o&&o.link&&o.link.status!=='linked');
+const lkTitle=l=>[l.ruid?'RUID '+l.ruid:'',l.via].filter(Boolean).join(' · ');
+const lk=o=>{const l=o&&o.link;if(!l)return '';return bad(o)?`<span class="lk bad">⚠ ${esc(l.label)}<span>${esc(lkTitle(l)||'RUID 없음')}</span></span>`:`<span class="lk" title="${esc(lkTitle(l))}">✔ 인게임 연결</span>`};
+const LP=D.linkProblems||{};const lpText=n=>n?` ⚠${n}`:'';
 const has=(q,...parts)=>!q||parts.join(' ').toLocaleLowerCase().includes(q);
 const SK=new Map((D.skills.skills||[]).map(s=>[s.id,s]));
 const MON=D.dungeons.monsters||{};
@@ -108,27 +147,32 @@ const GRADES=['UNIQUE','COMMON','RARE','EPIC','LEGENDARY','ULTIMATE'],GL={UNIQUE
 $('generated').textContent='데이터 기준 '+new Date(D.generatedAt).toLocaleString('ko-KR')+' · GameCatalog.cmd로 열 때마다 최신 CSV로 다시 생성';
 if(D.warnings.length){$('warnBox').hidden=false;$('warnSummary').textContent=`데이터 경고 ${D.warnings.length}건`;$('warnList').innerHTML=D.warnings.map(w=>`<li>${esc(w)}</li>`).join('');}
 const errs=Object.entries(D.errors||{});if(errs.length){$('errors').hidden=false;$('errors').textContent='일부 탭 생성 실패\n'+errs.map(([k,v])=>`[${k}] ${v}`).join('\n');}
-$('c-events').textContent=D.eventCount;$('c-equipment').textContent=D.equipment.items.length;$('c-dungeons').textContent=D.dungeons.dungeons.length;$('c-skills').textContent=D.skills.skills.length;
+$('c-events').textContent=D.eventCount+(D.eventLinkProblems?` ⚠${D.eventLinkProblems}`:'');$('c-equipment').textContent=D.equipment.items.length+lpText(LP.equipment);$('c-dungeons').textContent=D.dungeons.dungeons.length+lpText(LP.dungeons);$('c-skills').textContent=D.skills.skills.length+lpText(LP.skills);
+const SH=D.shop||{tabs:[],products:[]},OB=D.objectives||{missions:[],milestones:[],otherQuests:[],achievementGroups:[],missingCopy:[]};
+$('c-shop').textContent=SH.products.filter(p=>p.enabled).length+lpText(LP.shop);$('c-daily').textContent=OB.missions.filter(o=>o.enabled).length+lpText(LP.daily);$('c-achievements').textContent=(OB.achievementCount??0)+lpText(LP.achievements);
+const CT=D.competitive||{champions:{tracks:[],schedule:[],progression:[]},alliance:{examples:[],scoringGroups:[],objectives:[],identities:[],missions:[],route:[]},league:{tiers:[],points:[],season:[],tickets:[],score:[]}};
+$('c-competitive').textContent=3+lpText(LP.competitive);$('ct-lk').textContent=LP.competitive?`⚠ 문제 있는 항목 ${LP.competitive}건 (아래 데이터 경고 목록 참고)`:'';
+for(const [k,id] of [['equipment','eq-lk'],['dungeons','dg-lk'],['skills','sk-lk'],['shop','sh-lk'],['achievements','ac-lk']])$(id).textContent=LP[k]?(['shop','achievements'].includes(k)?`⚠ 문제 있는 항목 ${LP[k]}건`:`⚠ 인게임 연결 문제 ${LP[k]}건`):'';
 
 // ---------- tabs
-const TABS=['events','equipment','dungeons','skills'];
-function show(tab){if(!TABS.includes(tab))tab='events';for(const t of TABS){$('panel-'+t).hidden=t!==tab;$('tab-'+t).setAttribute('aria-selected',String(t===tab));}
+const TABS=['events','equipment','dungeons','skills','shop','daily','achievements','competitive'];
+function show(tab){tab=String(tab||'').split(':')[0];if(!TABS.includes(tab))tab='events';for(const t of TABS){$('panel-'+t).hidden=t!==tab;$('tab-'+t).setAttribute('aria-selected',String(t===tab));}
   if(tab==='events'){const f=document.querySelector('#panel-events iframe');if(!f.src)f.src=f.dataset.src;}
-  if(!rendered[tab]){rendered[tab]=true;({equipment:renderEquipment,dungeons:renderDungeons,skills:renderSkills})[tab]?.();}
+  if(!rendered[tab]){rendered[tab]=true;({equipment:renderEquipment,dungeons:renderDungeons,skills:renderSkills,shop:renderShop,daily:renderDaily,achievements:renderAchievements,competitive:renderCompetitive})[tab]?.();}
   history.replaceState(null,'','#'+tab);try{localStorage.setItem('de-catalog-tab',tab)}catch{}}
 const rendered={};
 document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>show(b.dataset.tab));
 
 // ---------- shared pieces
 function skillChip(id,withDesc=true){const s=SK.get(id);if(!s)return `<div class="skill">${esc(id)}</div>`;
-  return `<button class="skill" data-skill="${esc(id)}">${img(s.icon,s.name,'ico sm bd-'+s.grade)}<span><span class="grade g-${s.grade}">${esc(s.gradeLabel)}</span> <b>${esc(s.name)}</b> <span class="small">${esc(s.kindLabel)}${s.cooldown?` · ${s.cooldown}초`:''}</span>${withDesc?`<span class="desc">${esc(s.description)}</span>`:''}</span></button>`}
-function dropChip(d){return `<span class="drop ${d.skillId?'skillbook':''}" ${d.skillId?`data-skill="${esc(d.skillId)}"`:''} title="${esc([d.name,d.note,d.minGrade>1?d.minGrade+'등급 이상 던전':'' ].filter(Boolean).join(' · '))}">${img(d.icon,d.name,'ico xs'+(d.grade?' bd-'+d.grade:''))}<span>${esc(d.name)} <b>${esc(d.chance)}</b>${d.qty&&d.qty!=='1'?` ×${esc(d.qty)}`:''}${d.context==='HIDDEN'?' <span class="small">히든</span>':''}${!d.context||d.minGrade<=1||d.context==='TIER'?'':` <span class="small">${d.minGrade}등급↑</span>`}</span></span>`}
+  return `<button class="skill${bad(s)?' linkbad':''}" data-skill="${esc(id)}"${bad(s)?` title="⚠ ${esc(s.link.label)}"`:''}>${img(s.icon,s.name,'ico sm bd-'+s.grade)}<span><span class="grade g-${s.grade}">${esc(s.gradeLabel)}</span> <b>${esc(s.name)}</b> <span class="small">${esc(s.kindLabel)}${s.cooldown?` · ${s.cooldown}초`:''}</span>${withDesc?`<span class="desc">${esc(s.description)}</span>`:''}</span></button>`}
+function dropChip(d){return `<span class="drop ${d.skillId?'skillbook':''}${bad(d)?' linkbad':''}" ${d.skillId?`data-skill="${esc(d.skillId)}"`:''} title="${esc([bad(d)?'⚠ '+d.link.label+' ('+lkTitle(d.link)+')':'',d.name,d.note,d.minGrade>1?d.minGrade+'등급 이상 던전':'' ].filter(Boolean).join(' · '))}">${img(d.icon,d.name,'ico xs'+(d.grade?' bd-'+d.grade:''))}<span>${bad(d)?'<b style="color:#ff9d8f">⚠</b> ':''}${esc(d.name)} <b>${esc(d.chance)}</b>${d.qty&&d.qty!=='1'?` ×${esc(d.qty)}`:''}${d.context==='HIDDEN'?' <span class="small">히든</span>':''}${!d.context||d.minGrade<=1||d.context==='TIER'?'':` <span class="small">${d.minGrade}등급↑</span>`}</span></span>`}
 function monCard(e,appearances){const m=MON[e.m];if(!m)return '';
   const stats=[['HP',m.hp],['공격력',`${m.attack} (${m.damageType})`],['공격 간격',m.intervalSec+'초'],['물리 경감',m.physRed],['마법 경감',m.magicRed],['회피',m.dodge]];
   if(e.exp)stats.push(['경험치',e.exp]);
-  return `<article class="mon"><div class="mon-img">${m.image?`<img src="${esc(m.image)}" alt="${esc(m.name)}" loading="lazy" onerror="this.remove()">`:''}</div><div>
+  return `<article class="mon${bad(m)?' linkbad':''}"><div class="mon-img">${m.image?`<img src="${esc(m.image)}" alt="${esc(m.name)}" loading="lazy" onerror="this.remove()">`:''}</div><div>
   <div class="tags"><span class="tag">${esc(e.roleLabel)}</span>${e.share?`<span class="tag">출현 비중 ${esc(e.share)} (가중치 ${e.weight})</span>`:''}<span class="tag">${esc(m.themeLabel)} · 원본 ${esc(m.sourceGrade)}</span></div>
-  <h3 class="name">${esc(m.name)}</h3><div class="id">${esc(m.id)}</div>
+  <h3 class="name">${esc(m.name)}</h3><div class="id">${esc(m.id)}</div>${lk(m)}
   <dl class="stats">${stats.map(([k,v])=>`<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
   ${e.notes.map(n=>`<div class="note">${esc(n)}</div>`).join('')}
   <div class="sub">드롭</div><div class="drops">${e.drops.length?e.drops.map(dropChip).join(''):'<span class="small">드롭 없음</span>'}</div>
@@ -137,17 +181,17 @@ function monCard(e,appearances){const m=MON[e.m];if(!m)return '';
   ${appearances?`<div class="appear">${appearances}</div>`:''}</div></article>`}
 
 // ---------- equipment
-function renderEquipment(){const q=$('eq-search').value.trim().toLocaleLowerCase(),slot=$('eq-slot').value,legacy=$('eq-legacy').checked;
-  const items=D.equipment.items.filter(i=>(legacy||i.drop)&&(!slot||i.slot===slot)&&has(q,i.name,i.id,i.slotLabel,i.alias,...i.options,...i.stats.flat()));
+function renderEquipment(){const q=$('eq-search').value.trim().toLocaleLowerCase(),slot=$('eq-slot').value,legacy=$('eq-legacy').checked,onlyBad=$('eq-linkbad').checked;
+  const items=D.equipment.items.filter(i=>(legacy||i.drop||onlyBad||bad(i))&&(!onlyBad||bad(i))&&(!slot||i.slot===slot)&&has(q,i.name,i.id,i.slotLabel,i.alias,...i.options,...i.stats.flat()));
   $('eq-count').textContent=`${items.length} / ${D.equipment.items.length}개`;
   const levels=[...new Set(items.map(i=>i.level))].sort((a,b)=>a-b);
   $('eq-list').innerHTML=levels.length?levels.map(lv=>{const list=items.filter(i=>i.level===lv);const by=s=>list.filter(i=>i.slot===s).length;
-    return `<h2 class="sec">장비 Lv ${lv}<small>무기 ${by('WEAPON')} · 방어구 ${by('ARMOR')} · 장신구 ${by('ACCESSORY')}</small></h2><div class="grid">${list.map(i=>`<article class="card ${i.drop?'':'dim'}"><div class="row">${img(i.icon,i.name)}<div style="min-width:0">
+    return `<h2 class="sec">장비 Lv ${lv}<small>무기 ${by('WEAPON')} · 방어구 ${by('ARMOR')} · 장신구 ${by('ACCESSORY')}</small></h2><div class="grid">${list.map(i=>`<article class="card ${i.drop?'':'dim'}${bad(i)?' linkbad':''}"><div class="row">${img(i.icon,i.name)}<div style="min-width:0">
     <div class="tags"><span class="tag">${esc(i.slotLabel)}</span><span class="tag">Lv ${i.level}</span>${i.power!=null?`<span class="tag">전투력 ${i.power}</span>`:''}${i.flags.map(f=>`<span class="tag warn">${esc(f)}</span>`).join('')}</div>
-    <h3 class="name">${esc(i.name)}</h3><div class="id">${esc(i.id)}${i.alias?' · '+esc(i.alias):''}</div></div></div>
+    <h3 class="name">${esc(i.name)}</h3><div class="id">${esc(i.id)}${i.alias?' · '+esc(i.alias):''}</div>${lk(i)}</div></div>
     <dl class="stats">${i.stats.map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
     ${i.options.length?`<ul class="opts">${i.options.map(o=>`<li>${esc(o)}</li>`).join('')}</ul>`:''}</article>`).join('')}</div>`}).join(''):'<div class="empty">조건에 맞는 장비가 없습니다.</div>';}
-['eq-search','eq-slot','eq-legacy'].forEach(id=>$(id).addEventListener(id==='eq-search'?'input':'change',renderEquipment));
+['eq-search','eq-slot','eq-legacy','eq-linkbad'].forEach(id=>$(id).addEventListener(id==='eq-search'?'input':'change',renderEquipment));
 
 // ---------- dungeons
 let current=null;
@@ -157,13 +201,15 @@ function renderDungeons(){const themes=[...new Set(DG.map(d=>d.theme))],grades=[
   $('dg-matrix').innerHTML='<div></div>'+themes.map(t=>`<div class="h">${esc(DG.find(d=>d.theme===t).themeLabel)}</div>`).join('')+grades.map(g=>`<div class="h">${esc(DG.find(d=>d.gradeOrder===g).gradeLabel)}</div>`+themes.map(t=>{const d=DG.find(x=>x.theme===t&&x.gradeOrder===g);return d?`<button class="dbtn" data-dungeon="${esc(d.id)}" aria-pressed="${d.id===current}">${esc(d.name)}<small>${d.monsterIds.length}종 · 권장 ${d.recommendedPower}</small></button>`:'<div></div>'}).join('')).join('');
   renderDungeonBody();}
 function appearancesOf(id){const out=[];for(const d of DG)for(const g of d.groups)if(g.entries.some(e=>e.m===id))out.push(`${d.gradeLabel} ${d.name}(${g.label})`);return out;}
-function renderDungeonBody(){const q=$('dg-search').value.trim().toLocaleLowerCase();
+const entryBad=e=>bad(MON[e.m])||e.drops.some(bad)||e.skills.some(id=>bad(SK.get(id)))||(e.extraPool||[]).some(id=>bad(SK.get(id)));
+function renderDungeonBody(){const q=$('dg-search').value.trim().toLocaleLowerCase(),onlyBad=$('dg-linkbad').checked;
+  const essenceBad=DG.filter(d=>bad(d.rewards&&d.rewards.essence));
   const reserve=D.dungeons.reserve||[];
   const text=e=>{const m=MON[e.m];return [m.name,m.id,...e.skills.map(id=>SK.get(id)?.name||id),...e.drops.map(d=>d.name)].join(' ')};
-  if(q){const seen=new Map();for(const d of DG)for(const g of d.groups)for(const e of g.entries)if(!seen.has(e.m)&&has(q,text(e)))seen.set(e.m,{...e,roleLabel:MON[e.m].kindLabel,share:'',notes:[],exp:null});
-    const res=reserve.filter(e=>has(q,text(e)));
+  if(q||onlyBad){const seen=new Map();const ok=e=>has(q,text(e))&&(!onlyBad||entryBad(e));for(const d of DG)for(const g of d.groups)for(const e of g.entries)if(!seen.has(e.m)&&ok(e))seen.set(e.m,{...e,roleLabel:MON[e.m].kindLabel,share:'',notes:[],exp:null});
+    const res=reserve.filter(ok);
     $('dg-count').textContent=`던전 출현 ${seen.size}종 · 예비 ${res.length}종`;
-    $('dg-detail').innerHTML=`<h2 class="sec">검색 결과<small>던전별 드롭·스킬 보정은 던전을 선택해 확인하세요 · 아래는 첫 출현 던전 기준</small></h2>`+(seen.size?`<div class="mons">${[...seen.values()].map(e=>monCard(e,'출현: '+esc(appearancesOf(e.m).join(', ')))).join('')}</div>`:'<div class="empty">던전에 출현하는 몬스터 중 일치 항목이 없습니다.</div>');
+    $('dg-detail').innerHTML=(onlyBad&&essenceBad.length?`<div class="note">보스 승급 정수 연결 문제: ${esc(essenceBad.map(d=>d.name+' — '+d.rewards.essence.link.label).join(', '))}</div>`:'')+`<h2 class="sec">${onlyBad?'인게임 연결 문제':'검색 결과'}<small>던전별 드롭·스킬 보정은 던전을 선택해 확인하세요 · 아래는 첫 출현 던전 기준</small></h2>`+(seen.size?`<div class="mons">${[...seen.values()].map(e=>monCard(e,'출현: '+esc(appearancesOf(e.m).join(', ')))).join('')}</div>`:'<div class="empty">던전에 출현하는 몬스터 중 일치 항목이 없습니다.</div>');
     renderReserve(res);return;}
   const d=DG.find(x=>x.id===current);if(!d){$('dg-detail').innerHTML='<div class="empty">던전 데이터가 없습니다.</div>';renderReserve(reserve);return;}
   $('dg-count').textContent=`${d.name} · 몬스터 ${d.monsterIds.length}종`;
@@ -177,33 +223,110 @@ function renderDungeonBody(){const q=$('dg-search').value.trim().toLocaleLowerCa
 function renderReserve(list){$('dg-reserve').innerHTML=`<h2 class="sec">던전에 배정되지 않은 예비 몬스터<small>${list.length}종 · 던전 출현 풀·히든/차원 보스 풀·차원 침략 어디에도 없는 정의 · 드롭과 스킬은 작성된 전체 행</small></h2>`+(list.length?`<div class="mons">${list.map(e=>monCard(e)).join('')}</div>`:'<div class="empty">예비 몬스터가 없습니다.</div>');}
 $('dg-matrix').addEventListener('click',ev=>{const b=ev.target.closest('[data-dungeon]');if(!b)return;current=b.dataset.dungeon;try{localStorage.setItem('de-catalog-dungeon',current)}catch{}$('dg-search').value='';
   document.querySelectorAll('.dbtn').forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.dungeon===current)));renderDungeonBody();});
-$('dg-search').addEventListener('input',renderDungeonBody);
+$('dg-search').addEventListener('input',renderDungeonBody);$('dg-linkbad').addEventListener('change',renderDungeonBody);
 
 // ---------- skills
-function renderSkills(){const q=$('sk-search').value.trim().toLocaleLowerCase(),grade=$('sk-grade').value,kind=$('sk-kind').value,extra=$('sk-extra').checked;
-  const list=D.skills.skills.filter(s=>(!grade||s.grade===grade)&&(!kind||s.kind===kind)&&(extra||!(s.tier||s.acquisition===false))&&has(q,s.name,s.id,s.description,s.ownerName,s.familyLabel,s.synergy,s.reference));
+function renderSkills(){const q=$('sk-search').value.trim().toLocaleLowerCase(),grade=$('sk-grade').value,kind=$('sk-kind').value,extra=$('sk-extra').checked,onlyBad=$('sk-linkbad').checked;
+  const list=D.skills.skills.filter(s=>(!grade||s.grade===grade)&&(!kind||s.kind===kind)&&(extra||onlyBad||bad(s)||!(s.tier||s.acquisition===false))&&(!onlyBad||bad(s))&&has(q,s.name,s.id,s.description,s.ownerName,s.familyLabel,s.synergy,s.reference));
   $('sk-count').textContent=`${list.length} / ${D.skills.skills.length}개`;
-  const card=s=>`<article class="card bd-${s.grade}"><div class="row">${img(s.icon,s.name,'ico bd-'+s.grade)}<div style="min-width:0"><div class="tags"><span class="tag grade g-${s.grade}">${esc(s.gradeLabel)}${s.stage?' Lv'+s.stage:''}</span><span class="tag">${esc(s.kindLabel)}</span>${s.cooldown?`<span class="tag">재사용 ${s.cooldown}초</span>`:''}${s.flags.map(f=>`<span class="tag warn">${esc(f)}</span>`).join('')}</div>
-    <h3 class="name">${esc(s.name)}</h3><div class="id">${esc(s.id)}</div></div></div><p class="desc">${esc(s.description)}</p>
+  const card=s=>`<article class="card bd-${s.grade}${bad(s)?' linkbad':''}"><div class="row">${img(s.icon,s.name,'ico bd-'+s.grade)}<div style="min-width:0"><div class="tags"><span class="tag grade g-${s.grade}">${esc(s.gradeLabel)}${s.stage?' Lv'+s.stage:''}</span><span class="tag">${esc(s.kindLabel)}</span>${s.cooldown?`<span class="tag">재사용 ${s.cooldown}초</span>`:''}${s.flags.map(f=>`<span class="tag warn">${esc(f)}</span>`).join('')}</div>
+    <h3 class="name">${esc(s.name)}</h3><div class="id">${esc(s.id)}</div>${lk(s)}</div></div><p class="desc">${esc(s.description)}</p>
     ${s.ownerName?`<div class="small" style="margin-top:6px">보유 몬스터: ${esc(s.ownerName)}${s.selector?' · 대상 '+esc(s.selector):''}</div>`:''}${s.synergy?`<div class="small">시너지: ${esc(s.synergy)}</div>`:''}${s.drop?`<div class="small">스킬북: ${esc(s.drop).replace(/\n/g,' / ')}</div>`:''}</article>`;
   let html='';
   for(const g of GRADES){const part=list.filter(s=>s.grade===g);if(!part.length)continue;
     if(g==='UNIQUE'){const fams=[...new Set(part.map(s=>s.family))];html+=`<h2 class="sec"><span class="g-UNIQUE">고유 스킬</span><small>${fams.length}계열 · ${part.length}단계 · 승급마다 한 단계 해금</small></h2>`+fams.map(f=>{const ss=part.filter(s=>s.family===f).sort((a,b)=>a.stage-b.stage);return `<div class="famhead">${esc(ss[0].familyLabel)} 계열</div><div class="fam">${ss.map(card).join('')}</div>`}).join('');}
     else{const act=part.filter(s=>s.kind==='ACTIVE').length;html+=`<h2 class="sec"><span class="g-${g}">${GL[g]} 등급</span><small>${part.length}종 · 액티브 ${act} · 패시브 ${part.length-act}</small></h2><div class="grid">${part.map(card).join('')}</div>`;}}
   $('sk-list').innerHTML=html||'<div class="empty">조건에 맞는 스킬이 없습니다.</div>';}
-['sk-search','sk-grade','sk-kind','sk-extra'].forEach(id=>$(id).addEventListener(id==='sk-search'?'input':'change',renderSkills));
+['sk-search','sk-grade','sk-kind','sk-extra','sk-linkbad'].forEach(id=>$(id).addEventListener(id==='sk-search'?'input':'change',renderSkills));
+
+// ---------- shop / daily / achievements (shared)
+const rowBad=o=>bad(o)||(o.problems&&o.problems.length>0);
+const probList=o=>o.problems&&o.problems.length?`<ul class="prob">${o.problems.map(p=>`<li>${esc(p)}</li>`).join('')}</ul>`:'';
+const rawTxt=v=>/^(ui|shop)\.[a-z0-9_.]+$/.test(String(v))?`<span class="raw">${esc(v)}</span>`:esc(v);
+const flagTags=o=>(o.flags||[]).map(f=>`<span class="tag warn">${esc(f)}</span>`).join('');
+const copyBanner=()=>OB.missingCopy&&OB.missingCopy.length?`<div class="banner">⚠ 임무·업적 화면이 쓰는 문구 ${OB.missingCopy.length}개가 로케일(Locale*Data)에 없습니다. 게임에서는 아래 키 문자열이 그대로 보입니다(보상 이름 "골드", "+N점", 버튼 상태 등).<br><code>${OB.missingCopy.map(esc).join(' · ')}</code></div>`:'';
+
+// ---------- shop
+$('sh-cat').innerHTML='<option value="">모든 탭</option>'+SH.tabs.map(t=>`<option value="${esc(t.id)}">${rawTxt(t.label)}</option>`).join('');
+function renderShop(){const q=$('sh-search').value.trim().toLocaleLowerCase(),cat=$('sh-cat').value,off=$('sh-off').checked,onlyBad=$('sh-bad').checked;
+  const list=SH.products.filter(p=>(off||p.enabled||(onlyBad&&rowBad(p)))&&(!cat||p.category===cat)&&(!onlyBad||rowBad(p))&&has(q,p.name,p.id,p.description,p.grant,p.grantItemId,p.csvName));
+  $('sh-count').textContent=`${list.length} / ${SH.products.length}개`;
+  const card=p=>`<article class="card ${p.enabled?'':'dim'}${rowBad(p)?' linkbad':''}"><div class="row">${img(p.icon,p.name)}<div style="min-width:0;flex:1">
+    ${p.preview?`<img class="preview" src="${esc(p.preview)}" alt="외형 미리보기" loading="lazy" onerror="this.remove()">`:''}
+    <div class="tags"><span class="tag">${esc(p.grantKindLabel)}</span>${p.quantity>1?`<span class="tag">×${p.quantity}</span>`:''}${p.details.map(d=>`<span class="tag">${esc(d)}</span>`).join('')}${flagTags(p)}</div>
+    <h3 class="name">${rawTxt(p.name)}</h3><div class="id">${esc(p.id)}${p.grantItemId?' · '+esc(p.grantItemId):''}</div>${lk(p)}</div></div>
+    <div class="price">${rawTxt(p.priceText)}</div>
+    ${p.description?`<p class="desc">${rawTxt(p.description)}</p>`:''}${p.grant?`<div class="small">지급: ${rawTxt(p.grant)}</div>`:''}
+    ${p.csvName&&p.csvName!==p.name?`<div class="small">CSV displayName: ${esc(p.csvName)} (게임은 로케일 문구를 표시)</div>`:''}${probList(p)}</article>`;
+  $('sh-list').innerHTML=SH.tabs.map(t=>{const part=list.filter(p=>p.category===t.id);if(!part.length)return '';
+    return `<h2 class="sec">${rawTxt(t.label)}<small>${part.length}개 · 게임 탭 순서와 정렬 순서 그대로</small></h2><div class="grid">${part.map(card).join('')}</div>`}).join('')||'<div class="empty">조건에 맞는 상품이 없습니다.</div>';}
+['sh-search','sh-cat','sh-off','sh-bad'].forEach(id=>$(id).addEventListener(id==='sh-search'?'input':'change',renderShop));
+
+// ---------- daily missions
+const rewardLine=o=>o.rewards.map(r=>`${r.bad?`<span class="raw">${esc(r.label)}</span>`:esc(r.label)} ${esc(r.amount)}`).join(', ');
+const objCard=o=>`<article class="card ${o.enabled?'':'dim'}${rowBad(o)?' linkbad':''}"><div class="tags">${o.pointsText?`<span class="tag grade">${rawTxt(o.pointsText)}</span>`:''}${o.conditions.map(c=>`<span class="tag">${esc(c.fact)} ≥ ${c.target}</span>`).join('')}${flagTags(o)}</div>
+  <h3 class="name">${rawTxt(o.title)}</h3><div class="id">${esc(o.id)}</div><p class="desc">${rawTxt(o.description)}</p>
+  ${o.rewards.length?`<div class="small" style="margin-top:6px">보상: ${rewardLine(o)}</div>`:''}
+  ${o.choices.length?`<div class="sub">보상 1개 선택</div><div class="drops">${o.choices.map(c=>{const s=SK.get(c.skillId);return `<span class="drop ${s?'skillbook':''}" ${s?`data-skill="${esc(s.id)}"`:''}>${s?img(s.icon,s.name,'ico xs bd-'+s.grade):''}${esc(c.label)} ×${esc(c.amount)}</span>`}).join('')}</div>`:''}
+  ${o.prereqTitles&&o.prereqTitles.length?`<div class="small">선행: ${esc(o.prereqTitles.join(', '))}</div>`:''}${probList(o)}</article>`;
+function renderDaily(){
+  const reset=OB.resetHourKst==null?'확인 불가':`매일 KST ${String(OB.resetHourKst).padStart(2,'0')}:00`;
+  $('dy-body').innerHTML=copyBanner()+`<div class="facts2"><span><b>초기화</b>${reset}</span><span><b>하루 최대 활동 점수</b>${OB.maxPoints}점</span><span><b>마지막 보상</b>${OB.topMilestone}점</span><span><b>점수 보상 골드 합계</b>${(OB.dailyGold||0).toLocaleString()}</span><span class="small">게임 화면은 점수를 "N / 100"으로 표시합니다</span></div>`+
+    `<h2 class="sec">활동 점수 보상<small>${OB.milestones.length}단계 · 화면 칸 4개(Milestone1~4)</small></h2><div class="ms">${OB.milestones.map(o=>`<article class="card${rowBad(o)?' linkbad':''}"><div class="pts">${o.target}점</div><div class="small">${rewardLine(o)}</div><div class="id">${esc(o.id)}</div>${flagTags(o)}${probList(o)}</article>`).join('')}</div>`+
+    `<h2 class="sec">일일임무<small>${OB.missions.length}개 · 완료하면 활동 점수가 자동으로 쌓임</small></h2><div class="grid">${OB.missions.map(objCard).join('')}</div>`+
+    (OB.otherQuests.length?`<h2 class="sec">같은 탭의 기타 퀘스트<small>${OB.otherQuests.length}개 · 반복 없음</small></h2><div class="grid">${OB.otherQuests.map(objCard).join('')}</div>`:'');}
+
+// ---------- achievements
+function renderAchievements(){const q=$('ac-search').value.trim().toLocaleLowerCase(),off=$('ac-off').checked,onlyBad=$('ac-bad').checked;
+  let shown=0,total=0;
+  const html=OB.achievementGroups.map(g=>{const part=g.items.filter(o=>(off||o.enabled||(onlyBad&&rowBad(o)))&&(!onlyBad||rowBad(o))&&has(q,o.title,o.id,o.description,...o.rewards.map(r=>r.label),...o.choices.map(c=>c.label)));
+    total+=g.items.length;shown+=part.length;if(!part.length)return '';
+    return `<h2 class="sec">${esc(g.label)}<small>${esc(g.id)} · ${part.length}단계</small></h2><div class="grid">${part.map(objCard).join('')}</div>`}).join('');
+  $('ac-count').textContent=`${shown} / ${total}개`;
+  $('ac-list').innerHTML=copyBanner()+`<div class="facts2"><span><b>활성 업적</b>${OB.achievementCount}개</span><span><b>골드 보상 합계</b>${(OB.achievementGold||0).toLocaleString()}</span><span class="small">게임 화면은 받을 수 있는 것 → 진행률 순으로 정렬하고, 여기서는 계열별로 묶었습니다</span></div>`+(html||'<div class="empty">조건에 맞는 업적이 없습니다.</div>');}
+['ac-search','ac-off','ac-bad'].forEach(id=>$(id).addEventListener(id==='ac-search'?'input':'change',renderAchievements));
+
+// ---------- competitive rewards (champions / alliance war / expedition league)
+let ctView=['champions','alliance','league'].includes(location.hash.split(':')[1])?location.hash.split(':')[1]:'champions';
+const rw=list=>list.length?list.map(r=>`<b>${esc(r.label)}</b> ×${Number(r.amount).toLocaleString()}`).join(' + '):'<span class="raw">보상 없음</span>';
+const ctWarn=re=>{const w=D.warnings.filter(x=>re.test(x));return w.length?`<div class="banner">⚠ ${w.map(esc).join('<br>⚠ ')}</div>`:''};
+function renderChampions(){const C=CT.champions;
+  return ctWarn(/^챔피언스/)+`<div class="facts2">${C.schedule.map(([k,v])=>`<span><b>${esc(k)}</b>${v}일</span>`).join('')}<span class="small">대회 1회 = 12일 · 시즌당 보상 1회 수령</span></div>
+  <div class="small" style="margin:6px 0 10px">${C.progression.map(esc).join(' · ')}</div>`+
+  C.tracks.map(t=>`<h2 class="sec">${esc(t.name)}<small>${esc(t.id)} · 던전 ${esc(t.dungeonGrade)} · 난이도 ${t.difficulty}% · ${t.limits.map(esc).join(', ')}</small></h2>
+  <table class="ct"><thead><tr><th>단계</th><th>등수</th><th>보상 등급</th><th>보상</th><th>칭호</th><th>게임 화면 표시</th></tr></thead><tbody>${t.rows.map(r=>`<tr class="${r.problems.length?'bad':''}"><td>${esc(r.stageLabel)}</td><td>${esc(r.placement)}</td><td>${esc(r.tierLabel)}<div class="id">${esc(r.tier)}</div></td><td>${rw(r.rewards)}</td><td>${r.title?`<b>${esc(r.title.label)}</b><div class="id">${esc(r.title.id)}</div>`:'-'}</td><td>${C.rawTierShown?`확정보상: <span class="raw">${esc(r.gameShows)}</span>`:esc(r.gameShows)}${r.problems.map(p=>`<div class="small" style="color:#ff9d8f">⚠ ${esc(p)}</div>`).join('')}</td></tr>`).join('')}</tbody></table>`).join('');}
+function renderAlliance(){const A=CT.alliance;
+  return ctWarn(/^연합전/)+`<h2 class="sec">개인 보상<small>연합전 종료 후 개인 점수로 1회 지급</small></h2>
+  <div class="facts2"><span><b>지급 재화</b>${esc(A.currency.label)}</span><span><b>계산식</b>개인 총점 ÷ ${A.divisor ?? '?'} (소수점 버림, 최소 1)</span></div>
+  <table class="ct"><thead><tr><th>개인 총점</th>${A.examples.map(e=>`<td>${e.score.toLocaleString()}</td>`).join('')}</tr></thead><tbody><tr><th>${esc(A.currency.label)}</th>${A.examples.map(e=>`<td><b>${e.reward}</b></td>`).join('')}</tr></tbody></table>
+  <h2 class="sec">연맹 보상·해금<small>연맹 금고·기록으로 해금 (연맹 상점 ${A.shopCount}개 상품)</small></h2>
+  <table class="ct"><thead><tr><th>종류</th><th>ID</th><th>해금 조건</th></tr></thead><tbody>${A.identities.map(i=>`<tr><td>${esc(i.kind)}</td><td class="id">${esc(i.id)}</td><td>${i.conditions.map(esc).join(', ')}</td></tr>`).join('')}</tbody></table>
+  <div class="facts2">${A.missions.map(m=>`<span><b>연맹 미션 ${esc(m.id)}</b>${esc(m.cadence)} · 점수 ${m.score} → 금고 +${m.treasury}</span>`).join('')}<span><b>출석 공헌도</b>+${A.attendance ?? '?'}</span></div>
+  <h2 class="sec">경로 목표<small>${A.route.map(esc).join(' · ')}</small></h2>
+  <table class="ct"><thead><tr><th>목표</th><th>난이도</th><th>설명</th></tr></thead><tbody>${A.objectives.map(o=>`<tr><td class="id">${esc(o.id)}</td><td>${esc(o.difficulty)}</td><td>${esc(o.note)}</td></tr>`).join('')}</tbody></table>
+  <h2 class="sec">점수 규칙<small>AllianceWarScoringData</small></h2>${A.scoringGroups.map(g=>`<div class="sub">${esc(g.label)}</div><table class="ct"><tbody>${g.rules.map(r=>`<tr><td class="id" style="width:34%">${esc(r.id)}</td><td style="width:10%"><b>${r.value}</b></td><td class="small">${esc(r.note)}</td></tr>`).join('')}</tbody></table>`).join('')}`;}
+function renderLeague(){const L=CT.league;
+  return ctWarn(/^리그/)+`<div class="banner" style="border-color:#4a5a78;background:rgba(110,168,255,.08)">원정대 리그는 <b>별도 보상을 지급하지 않습니다.</b> 경기는 일반 탐험과 같은 정산으로 보상을 받고, 그 성과가 리그 점수·승점으로 환산됩니다. 순위에 따라 등급이 오르내립니다.${L.grantsInCode?' <span class="raw">⚠ 단, 리그 코드에서 직접 지급 부분이 발견됨</span>':''}</div>
+  <div class="facts2">${L.season.map(x=>`<span>${esc(x)}</span>`).join('')}${L.tickets.map(x=>`<span><b>진행권</b>${esc(x)}</span>`).join('')}</div>
+  <h2 class="sec">경기 승점<small>한 경기 6팀 순위별</small></h2><table class="ct"><thead><tr>${L.points.map(p=>`<th>${p.rank}위</th>`).join('')}</tr></thead><tbody><tr>${L.points.map(p=>`<td><b>${p.points ?? '?'}</b>점</td>`).join('')}</tr></tbody></table>
+  <h2 class="sec">등급별 승격·강등<small>LeagueTierData · 시즌 종료 시 적용</small></h2>
+  <table class="ct"><thead><tr><th>등급</th><th>던전</th><th>상대</th><th>승격</th><th>강등</th></tr></thead><tbody>${L.tiers.map(t=>`<tr class="${t.problems.length?'bad':''}"><td><b>${esc(t.name)}</b><div class="id">${esc(t.id)}</div>${t.problems.map(p=>`<div class="small" style="color:#ff9d8f">⚠ ${esc(p)}</div>`).join('')}</td><td>${esc(t.dungeonGrade)}<div class="small">${t.dungeons.map(esc).join(', ')}</div></td><td>${esc(t.opponent)}</td><td>${esc(t.promote)}</td><td>${esc(t.relegate)}</td></tr>`).join('')}</tbody></table>
+  <h2 class="sec">경기 점수 환산<small>탐험 정산 결과에서 계산</small></h2><div class="facts2">${L.score.map(([k,v])=>`<span><b>${esc(k)}</b>${v ?? '?'}</span>`).join('')}</div>`;}
+function renderCompetitive(){document.querySelectorAll('#ct-nav button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.ct===ctView)));
+  $('ct-body').innerHTML=({champions:renderChampions,alliance:renderAlliance,league:renderLeague})[ctView]();}
+$('ct-nav').addEventListener('click',e=>{const b=e.target.closest('[data-ct]');if(!b)return;ctView=b.dataset.ct;renderCompetitive();});
 
 // ---------- skill dialog
 document.addEventListener('click',ev=>{const el=ev.target.closest('[data-skill]');if(!el)return;const s=SK.get(el.dataset.skill);if(!s)return;
   $('dlg-title').textContent=`${s.gradeLabel} · ${s.name}`;
-  $('dlg-body').innerHTML=`<div class="row">${img(s.icon,s.name,'ico bd-'+s.grade)}<div><div class="tags"><span class="tag">${esc(s.kindLabel)}</span>${s.cooldown?`<span class="tag">재사용 ${s.cooldown}초</span>`:''}${s.flags.map(f=>`<span class="tag warn">${esc(f)}</span>`).join('')}</div><div class="id">${esc(s.id)}</div></div></div>
+  $('dlg-body').innerHTML=`<div class="row">${img(s.icon,s.name,'ico bd-'+s.grade)}<div><div class="tags"><span class="tag">${esc(s.kindLabel)}</span>${s.cooldown?`<span class="tag">재사용 ${s.cooldown}초</span>`:''}${s.flags.map(f=>`<span class="tag warn">${esc(f)}</span>`).join('')}</div><div class="id">${esc(s.id)}</div>${lk(s)}</div></div>
   <p class="desc">${esc(s.description)}</p>${s.ownerName?`<p class="small">보유 몬스터: ${esc(s.ownerName)} · 대상: ${esc(s.selector)}</p>`:''}${s.synergy?`<p class="small">시너지: ${esc(s.synergy)}</p>`:''}${s.drop?`<p class="small">스킬북 드롭: ${esc(s.drop).replace(/\n/g,' / ')}</p>`:''}
   <details><summary class="small">수치 원본</summary><pre>${esc(JSON.stringify(s.params,null,2))}</pre></details>`;
   if(!$('dlg').open)$('dlg').showModal();});
 $('dlg-close').onclick=()=>$('dlg').close();
 $('dlg').addEventListener('click',ev=>{if(ev.target===$('dlg'))$('dlg').close();});
 
-let start=location.hash.slice(1);if(!TABS.includes(start)){try{start=localStorage.getItem('de-catalog-tab')||''}catch{}}
+let start=location.hash.slice(1).split(':')[0];if(!TABS.includes(start)){try{start=localStorage.getItem('de-catalog-tab')||''}catch{}}
 show(start);
 </script>
 </body>

@@ -187,3 +187,8 @@ CSV와 getter가 같은 변경에 포함됐다.
 - 2026-07-30 실측은 **142**로 **기준선과 같다(여유 0)**. "1건만 늘어도 실패"가 이미 발동 상태이므로
   추가 하향 여유가 없다. 숫자를 추가해야 하면 같은 커밋에서 대응 Rule CSV로 이관해 총계를 유지한다.
   **기준선 값을 올리는 커밋은 거부 대상이다.**
+# 2026-09-29 정확한 줄 단위 등록
+
+`tools/msw/fixtures/tuning_line_exceptions.json`은 파일·메서드·공백 정규화 전체 원문·숫자·같은 숫자의 순번·동일 원문의 순번으로만 예외를 지정한다. J1~J5만 허용하며 stale·중복·잘못된 등록은 감사 실패다. 파일/메서드 단위 면제는 없다.
+
+은퇴한 `unique_first_job_*`의 전투 계수·ID 해석은 J3로 보존한다. `CharacterDomainLogic.BackfillCharacterSkills`가 기존 주 고유를 현행 계열로 전환하며 신규 고유 풀은 `UniqueSkillEvolutionCatalogLogic`이다. 구 저장 스냅샷·리플레이·기존 전승 정의의 해석을 바꾸지 않는다. 공유 보스 `PresentationAnchor`는 화면 배치 전용 J1이며 권위 좌표는 `cellResolver(cell)`에서 계산한다. 각인 확률 합과 추첨의 10000은 bp 척도 J2다.

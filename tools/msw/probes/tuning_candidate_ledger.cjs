@@ -21,7 +21,7 @@ const { callArgumentSpans, stripStrings } = require("../lib/retained_number_patt
 
 const ROOT = path.resolve(__dirname, "../../..");
 const FIXTURE = path.join(ROOT, "tools", "msw", "fixtures", "tuning_candidate_ledger.json");
-const RETAINED_BUCKETS = ["presentationNumbers", "platformContractNumbers", "encodingNumbers", "engineeringLimitNumbers"];
+const RETAINED_BUCKETS = ["presentationNumbers", "platformContractNumbers", "encodingNumbers", "engineeringLimitNumbers", "registeredExceptionNumbers"];
 const CODE_KEPT = new Set(["J1", "J2", "J3", "J4", "J5"]);
 
 // Wider than the classifier on purpose: when either list sees game meaning the ledger does not say J1.
@@ -74,16 +74,18 @@ const has = (re, text) => re.test(text);
 // Per-file review findings (H1 sample review). Each entry is checked before the generic rules.
 // A finding names the file and, when only part of the file is meant, a source pattern.
 const FINDINGS = [
+  { file: /Skill\/Catalog\/SkillEconomyCatalogLogic\.mlua$/, value: /^10000$/, source: /totalProbabilityBp|math\.random/, j: "J2", why: "basis-point probability scale, not authored content cardinality" },
+  { file: /Skill\/Catalog\/SkillSourceCatalogLogic\.mlua$/, method: /^GetCombatRule$/, j: "J3", why: "retired unique_first_job saved snapshot combat contract; new acquisition uses UniqueSkillEvolutionCatalogLogic" },
   // Content definitions embedded in code (J8).
   { file: /Exploration\/Policy\/MutationSchedulePolicyLogic\.mlua$/, source: /dungeonId\s*=|nodeCount\s*=|recommendedPower\s*=/, j: "J8", why: "mutation dungeon list defined in code" },
   { file: /Skill\/Catalog\/SkillSourceCatalogLogic\.mlua$/, source: /sourceId\s*\/\s*10000/, j: "J3", why: "skill id encodes the first-job code" },
-  { file: /Skill\/Catalog\/SkillSourceCatalogLogic\.mlua$/, source: /firstJobCode|\["\d+"\]\s*=|kind\s*=/, j: "J8", why: "first-job code table and per-level skill effects defined in code" },
+  { file: /Skill\/Catalog\/SkillSourceCatalogLogic\.mlua$/, source: /firstJobCode/, j: "J3", why: "retired first-job identity decoding; new unique acquisition excludes these ids" },
   { file: /Skill\/Catalog\/SkillEconomyCatalogLogic\.mlua$/, source: /enabledCount\s*~=|#poolBySlot/, j: "J8", why: "content count check belongs in DataSetManifestData" },
   { file: /Combat\/Policy\/SharedBossCombatPolicyLogic\.mlua$/, source: /^\{\s*\d+\s*,\s*\d+\s*,\s*\d+\s*\},?$|return 21$/, j: "J8", why: "shared boss deployment cell table" },
   { file: /Combat\/Domain\/PlacementCombatGridLogic\.mlua$/, source: /cells\s*=\s*team/, j: "J8", why: "default deployment cells" },
   // Gameplay coordinates: the grid cell x feeds unit.positionMilli, which combat range checks read.
   { file: /Combat\/Domain\/PlacementCombatGridLogic\.mlua$/, j: "J6", why: "board geometry feeds positionMilli used by combat distance checks" },
-  { file: /Combat\/Policy\/SharedBossCombatPolicyLogic\.mlua$/, source: /x\s*=\s*0\.\d+/, j: "J6", why: "slot point feeds positionMilli" },
+  { file: /Combat\/Policy\/SharedBossCombatPolicyLogic\.mlua$/, method: /^PresentationAnchor$/, j: "J1", why: "normalized UI anchors only; judgment positionMilli comes from cellResolver" },
   // Mini-game mechanics decide the score the server clamps and rewards (clientScore).
   { file: /Exploration\/Presentation\/ManualExplorationMiniGame(?:Timing|Hazard|Motion|Controller)Logic\.mlua$/, j: "J6", why: "mini-game mechanics decide the reported score", unlessVisual: true },
   // Old-run compatibility branch keeps its legacy pacing (plan §2 exception).
@@ -100,6 +102,8 @@ const FINDINGS = [
 function findingFor(row, text) {
   for (const finding of FINDINGS) {
     if (finding.file && !finding.file.test(row.file)) continue;
+    if (finding.method && !finding.method.test(row.method)) continue;
+    if (finding.value && !finding.value.test(row.value)) continue;
     if (finding.source && !finding.source.test(row.source)) continue;
     if (finding.requireArithmetic) {
       const index = occurrenceIndex(text, row.value, row.occurrence);
@@ -206,7 +210,142 @@ function targetFor(row) {
   return "domain rule table (decide in H4)";
 }
 
+// Reviewed presentation methods are ledger findings only. The inventory exemption still
+// requires the separately registered exact source, value and both occurrence indices.
+const REVIEWED_PRESENTATION_METHODS = {
+  "WarehousePresentationLogic": [
+    "RenderEquipmentDetail",
+    "EquipmentStatLines"
+  ],
+  "MaintenanceAppearanceLayoutLogic": [
+    "ChangePage",
+    "RenderCards"
+  ],
+  "DungeonDialogUILogic": [
+    "StartTypewriter"
+  ],
+  "MagicEngravingUILogic": [
+    ""
+  ],
+  "ExpeditionMaintenanceRosterPolicyLogic": [
+    "BuildMainView"
+  ],
+  "ExpeditionMaintenancePresenterLogic": [
+    "ApplyCharacterProfile"
+  ],
+  "MaintenanceDetailLayoutLogic": [
+    "RenderDetail",
+    "RenderGrowthControls"
+  ],
+  "MaintenanceInstructorLayoutLogic": [
+    "Render"
+  ],
+  "WarehouseItemDialogLogic": [
+    "ShowPicker",
+    "Select",
+    "ApplyEquipmentLayout"
+  ],
+  "ExplorationJournalPresenterLogic": [
+    "AppendJournalLine"
+  ],
+  "ExplorationResourceDeltaPresenterLogic": [
+    "OnUpdate"
+  ],
+  "ManualExplorationEncounterScenePresenterLogic": [
+    "SupportComputeSquadApproachLayout"
+  ],
+  "RewardSummaryUILogic": [
+    "OpenPrepared",
+    "OpenFinalSettlement",
+    "StepConsumeNextManaStone",
+    "StartMonthlyMesoBonus",
+    "StartHudGoldTicker"
+  ],
+  "FacilityProgressPresentationLogic": [
+    "Draw"
+  ],
+  "LeagueStandingsTransitionAnimatorLogic": [
+    "SlotY",
+    "StartRowSlideAnimation"
+  ],
+  "LeagueStandingsTransitionUILogic": [
+    "ShowSeasonRewardPopup"
+  ],
+  "CombatReplayDirectorLogic": [
+    "BuildIntro",
+    "OnUpdate"
+  ],
+  "PlacementCombatPresenterLogic": [
+    "RenderHealthTrail",
+    "UpdateHealthTrail",
+    "WriteActorPosition",
+    "OnUpdate",
+    "Spawn"
+  ],
+  "DamageNumberPresenterLogic": [
+    "PlayAt",
+    "PlayFloatingText"
+  ],
+  "PlacementCombatEffectsPresenterLogic": [
+    "UpdateMotion",
+    "PlayPassiveEffect",
+    "PresentHit"
+  ],
+  "CombatReportUILogic": [
+    "SetBarSegment"
+  ],
+  "PartyStatusHudPresenterLogic": [
+    "ApplyPortraitFraming",
+    "ApplyStatuses"
+  ],
+  "UIFloatingIconFxLogic": [
+    "",
+    "Play",
+    "PlayDrop"
+  ],
+  "UIFlyingProjectileEmitterLogic": [
+    "Emit"
+  ],
+  "UIRollingNumberTickerLogic": [
+    "Play"
+  ],
+  "UISequentialItemConsumerLogic": [
+    "Play",
+    "SlideOut",
+    "SlideUp"
+  ],
+  "IllustratedLoadingLogic": [
+    "ResolveArtworkTier",
+    "TickArtworkResolution",
+    "SetProgress",
+    "AdvanceStartupProgress"
+  ],
+  "UILargeScreenLayoutLogic": [
+    "OnUpdate",
+    "PrepareHomeChrome"
+  ],
+  "UIScreenDismissLogic": [
+    "DismissEntry",
+    "GoHome"
+  ],
+  "UIViewportLayoutLogic": [
+    "OnUpdate"
+  ],
+  "PartyStatusHudUILogic": [
+    "ApplyExplorationLayout"
+  ],
+  "CharacterGrowthPresentationLogic": [
+    "RollNumber",
+    "Draw"
+  ],
+  "SkillChoiceUILogic": [
+    "ConfigureGrowthLayout"
+  ]
+};
+
 function judge(row) {
+  const reviewedMethods = REVIEWED_PRESENTATION_METHODS[path.basename(row.file, ".mlua")] || [];
+  if (reviewedMethods.includes(row.method)) return { j: "J1", rule: "reviewed-client-presentation-only" };
   const text = stripStrings(row.source);
   if (row.role === "FIXTURE" || /\/Testing\//.test(row.file) || /MakerTesting/.test(row.file)) return { j: "J5", rule: "fixture-or-maker-test" };
   const finding = findingFor(row, text);

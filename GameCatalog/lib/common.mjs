@@ -99,61 +99,87 @@ export function image(ruidIn, prefer = ['png']) {
   return `@img:${ruid}`; // resolved into a real path by resolveImages()
 }
 
+// Returns image paths for every wanted RUID plus, per RUID, whether it could be loaded.
+// cache/meta.json remembers where each cached file came from (URL + ETag/size). Every online
+// build re-validates cached files with HEAD requests, so a re-upload under the same RUID (new
+// ETag, or a new resource_version in a Maker .sprite) replaces the stale local copy.
 export async function resolveImages(payload, {offline = false, log = console.log} = {}) {
   fs.mkdirSync(cacheDir, {recursive: true});
-  const missFile = path.join(cacheDir, 'missing.json');
+  const missFile = path.join(cacheDir, 'missing.json'), metaFile = path.join(cacheDir, 'meta.json');
   const known = json(fs.existsSync(missFile) ? readText(missFile) : '', {});
+  const meta = json(fs.existsSync(metaFile) ? readText(metaFile) : '', {});
   const now = Date.now(), retryMs = 7 * 24 * 3600 * 1000;
   const cached = ruid => wanted.get(ruid).map(ext => `${ruid}.${ext}`).find(f => fs.existsSync(path.join(cacheDir, f)));
+  const ugc = privateSpriteThumbnails();
+  const sourcesOf = ruid => {
+    const list = wanted.get(ruid).map(ext => [CDN + ruid + '.' + ext, ext]);
+    if (ugc.has(ruid)) list.unshift([ugc.get(ruid), 'png']); // versioned URL: new version = new file
+    return list;
+  };
   // Reuse icons already verified by the skill-icon review before touching the network.
   const seed = path.join(root, 'output/skill-icon-review/images');
   for (const ruid of wanted.keys()) {
     const src = path.join(seed, ruid + '.png');
     if (!cached(ruid) && fs.existsSync(src)) fs.copyFileSync(src, path.join(cacheDir, ruid + '.png'));
   }
-  // Sprites imported into Maker (RootDesk/**/*.sprite) are private uploads that the public
-  // resource-search CDN does not serve; their UGC thumbnail needs the recorded resource_version.
-  const ugc = privateSpriteThumbnails();
-  const todo = [...wanted.keys()].filter(r => !cached(r) && !(known[r] && !ugc.has(r) && now - known[r] < retryMs));
-  let downloaded = 0, failed = 0, network = !offline;
-  if (todo.length && network) {
-    try { await fetchWithTimeout(CDN + todo[0] + '.' + wanted.get(todo[0])[0], 6000, 'HEAD'); }
-    catch { network = false; log(`  이미지 서버에 연결할 수 없어 새 아이콘 ${todo.length}개는 온라인 주소로 연결합니다.`); }
+  let network = !offline, downloaded = 0, failed = 0, refreshed = 0, revalidated = 0;
+  if (network) {
+    try { await fetchWithTimeout(CDN, 6000, 'HEAD'); } catch { network = false; }
+    if (!network) log('  이미지 서버에 연결할 수 없어 캐시된 아이콘으로 표시합니다 (최신 여부 재확인 생략).');
   }
-  if (todo.length && network) {
-    log(`  새 아이콘 ${todo.length}개 내려받는 중…`);
+  const download = async ruid => {
+    for (const [url, ext] of sourcesOf(ruid)) {
+      try {
+        const res = await fetchWithTimeout(url, 15000);
+        if (!res.ok) continue;
+        const body = Buffer.from(await res.arrayBuffer());
+        if (body.length < 32) continue;
+        for (const e of wanted.get(ruid).concat('png')) { const p = path.join(cacheDir, `${ruid}.${e}`); if (e !== ext && fs.existsSync(p)) fs.rmSync(p); }
+        fs.writeFileSync(path.join(cacheDir, `${ruid}.${ext}`), body);
+        meta[ruid] = {url, etag: res.headers.get('etag') || '', size: body.length, checkedAt: now};
+        delete known[ruid];
+        return true;
+      } catch { /* try next source */ }
+    }
+    return false;
+  };
+  const pool = async (items, fn) => {
     let cursor = 0;
-    await Promise.all(Array.from({length: 12}, async () => {
-      while (cursor < todo.length) {
-        const ruid = todo[cursor++];
-        let ok = false;
-        const sources = wanted.get(ruid).map(ext => [CDN + ruid + '.' + ext, ext]);
-        if (ugc.has(ruid)) sources.push([ugc.get(ruid), 'png']);
-        for (const [url, ext] of sources) {
-          try {
-            const res = await fetchWithTimeout(url, 15000);
-            if (!res.ok) continue;
-            const body = Buffer.from(await res.arrayBuffer());
-            if (body.length < 32) continue;
-            fs.writeFileSync(path.join(cacheDir, `${ruid}.${ext}`), body);
-            ok = true; break;
-          } catch { /* try next source */ }
-        }
-        if (ok) { downloaded++; delete known[ruid]; } else { failed++; known[ruid] = now; }
-      }
-    }));
+    await Promise.all(Array.from({length: 16}, async () => { while (cursor < items.length) await fn(items[cursor++]); }));
+  };
+  if (network) {
+    const todo = [...wanted.keys()].filter(r => !cached(r) && !(known[r] && now - known[r] < retryMs && !ugc.has(r)));
+    if (todo.length) log(`  새 아이콘 ${todo.length}개 내려받는 중…`);
+    await pool(todo, async ruid => { if (await download(ruid)) downloaded++; else { failed++; known[ruid] = now; } });
+    // Freshness: same RUID but different source/ETag/size means the resource was replaced.
+    const check = [...wanted.keys()].filter(r => cached(r) && !todo.includes(r));
+    await pool(check, async ruid => {
+      const [url] = sourcesOf(ruid)[0];
+      const m = meta[ruid];
+      if (m && m.url !== url && ugc.has(ruid)) { if (await download(ruid)) refreshed++; return; }
+      try {
+        const res = await fetchWithTimeout(m?.url || url, 8000, 'HEAD');
+        if (!res.ok) return;
+        const etag = res.headers.get('etag') || '', size = Number(res.headers.get('content-length') || 0);
+        const fileSize = fs.statSync(path.join(cacheDir, cached(ruid))).size;
+        const changed = m ? (etag && m.etag && etag !== m.etag) || (size && size !== m.size) : (size && size !== fileSize);
+        if (changed) { if (await download(ruid)) refreshed++; }
+        else meta[ruid] = {url: m?.url || url, etag, size: size || fileSize, checkedAt: now};
+        revalidated++;
+      } catch { /* keep the cached copy */ }
+    });
     fs.writeFileSync(missFile, JSON.stringify(known, null, 1));
+    fs.writeFileSync(metaFile, JSON.stringify(meta, null, 1));
   }
   const map = {}, missing = [];
   for (const ruid of wanted.keys()) {
     const file = cached(ruid);
-    // Known-missing RUIDs (e.g. private uploads not on the public CDN) render as an empty slot.
     if (!file && known[ruid]) missing.push(ruid);
     map[ruid] = file ? `cache/${file}` : known[ruid] ? '' : CDN + ruid + '.' + wanted.get(ruid).at(-1);
   }
   const text = JSON.stringify(payload).replace(/"@img:([0-9a-f]{32})"/g, (_, r) => JSON.stringify(map[r]));
-  return {payload: JSON.parse(text), missing, stats: {total: wanted.size, downloaded, failed,
-    local: Object.values(map).filter(v => v.startsWith('cache/')).length}};
+  return {payload: JSON.parse(text), missing, stats: {total: wanted.size, downloaded, failed, refreshed, revalidated,
+    local: Object.values(map).filter(v => v.startsWith('cache/')).length, offline: !network}};
 }
 
 function privateSpriteThumbnails() {

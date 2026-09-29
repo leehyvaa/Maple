@@ -149,6 +149,17 @@ def install_products(adapter: Any, case: Any, *, league: bool = False) -> None:
             if g["_" + name] is None:
                 case.h.load_class(name)
     TaggedUserStoragePort().install(case.h, g.owner)
+    # League reward chests roll with _UtilLogic:RandomDouble (native); the headless stub lacks it.
+    # A fixed-seed LCG keeps cohort runs reproducible.
+    case.lua.execute("""
+        if _UtilLogic ~= nil and _UtilLogic.RandomDouble == nil then
+            local state = 2463534242
+            _UtilLogic.RandomDouble = function()
+                state = (state * 1103515245 + 12345) % 2147483648
+                return state / 2147483648
+            end
+        end
+    """)
     case.lua.execute(_LUA_DRIVER)
 
 

@@ -521,3 +521,43 @@
 - **남은 은닉 부채(이 계획 이전부터 존재, 미해결).** `ManualExplorationMapGraphPresenterLogic`·`ManualExplorationViewRegistryLogic`의 `any view` 레지스트리를 `HiddenBossAltarPresenter`·`MiniGameTiming`·`NodeFunctionChoicePresenter`·`RewardSummaryHandoff/UI`가 읽는다(병행 세션 소유 파일 포함). P7에서 목록화한다.
 - **운영 문제.** 서브에이전트 1회 실행이 매우 오래 걸렸다(사용자 보고: 한 서브에이전트가 약 9시간). 이후로는 작은 단위로만 실행한다.
 - **재개 지점.** 수동 탐험 작업트리 18파일(RootDesk/MyDesk/Exploration/UI·Presentation·Auto/UI·Testing + 테스트 7개)을 정적 게이트·재바인딩 검사·LSP로 한 번 더 확인하고 병행 세션 편집을 제외해 커밋 → P5 → P6 → P7.
+
+#### 9.4.3 2026-09-28 21:00~2026-09-29 02:45 진행 기록 (서브에이전트 없이 직접 작업)
+
+- **P4 마무리 커밋.** 표현 B `9fb6a92d`(수동 탐험 부품 명시 클로저 컨텍스트, MiniGameTiming 설치형 컨텍스트), 표현 C `845f1cbe`(PartyStatusHud 이동력 문구 포트). S1 소멸(커밋 트리).
+- **P5 도메인(S2) — 완료, 커밋 `a909e46e`·`f1e58082`.**
+  - `a909e46e` 값 반환·순수화: RulesSupport 보급 감소는 `supplyAfter` 반환 → `ExplorationResourceDeltaDomainLogic.ApplyThemeActionResult`가 적용, `SharedBossCombatPolicyLogic`은 `cellResolver` 값만 받음, 클라이언트 탐험 투영 3메서드를 `PlayerRunStateClientProjectionSupportLogic`으로 이동, 제단 목표는 값 반환·`AutoExplorationDecisionLogic.ChooseAltarGoal`이 적용, Ledger·Cargo의 제단 소진·열쇠 판정 직접 읽기, 공유 보스 시계의 게이지 동결 판정을 `ManualExplorationPartyDomainLogic.IsGaugeFrozen`으로. S2 35/158 → 33/146.
+  - `f1e58082` 조립 지점: 던전 틱 → 보스 출현 → 전투 → 던전 시계 재귀는 값 반환 시 실행 순서가 바뀌므로 포트 5개를 신규 `ExplorationDomainCompositionLogic`(역할 `EXPLORATION_COMPOSITION`)이 꽂는다. 포트 목록·역할표·Architecture Guide 갱신, 테스트 하네스가 같은 설치 메서드로 배선. **S2 소멸**, MUTUAL 8.
+  - **발견(보고 대상).** 기존 `SharedBossClockSupportLogic`은 `_ManualExplorationLogic:IsGaugeFrozen(party)`를 불렀으나 이 메서드는 `ManualExplorationLogic`에 없다(런타임 nil 호출 위험). 권위 판정 `ManualExplorationPartyDomainLogic:IsGaugeFrozen(run, party)`로 바꿨다.
+  - **남은 확인(최종 검증 때).** 신규 `ExplorationDomainCompositionLogic.mlua`의 `.codeblock`은 Maker refresh로 생성해야 한다(감사 `MLUA_CODEBLOCK_PAIR` 1건). 전투·리플레이 결정성 fingerprint, pytest(ApplyThemeAction·투영·제단·포트 관련 테스트 갱신분).
+- **현재 작업트리 SCC:** S3 30/99만 남음. 다음: P6 C1 대응표 작성 → C4 → C5 → C1 → C3 → C2.- **P6 C4 — 커밋 `632fd78a` (03:24).** 스냅샷 캐시 비교·저장을 `PlayerDBManagerComponent`가 소유, 프로젝터는 Entity 기준 캐시 키·JSON만 만든다. 원정대 헤더는 프로젝터가 PlayerCore에서 직접 읽음. MUTUAL 8 → 7, S3 30/99 유지.
+- **P6 범위 재평가(03:30, 보고 대상).** 계획서 C1(애그리거트 6곳→조정자)·C2(조정자→Application 2곳)·C3(DBManager→계정 초기화·이관 2곳) 10개 간선을 모두 끊어도 `%TEMP%/de_cycle/sim.cjs` 시뮬레이션상 **19/49 SCC가 남는다.** 남는 원인은 계획서 C1~C5 목록 밖이다:
+  - 컴포넌트↔Support 타입 핸들 상호 참조: `PendingJobSupportLogic` 20개 메서드가 `PendingJobComponent pendingJobs`를, `PlayerRunStateSupportLogic` 10개 메서드가 `PlayerRunStateComponent runState`를 받음
+  - `PlayerDBManagerComponent`↔`PlayerSaveCoordinatorComponent`(DBManager가 조정자를 14곳에서 호출), `PersistenceUnitOfWorkLogic`↔조정자
+  - `PlayerResourceComponent`→`PendingJobComponent`/`PlayerRunStateComponent`(원장 pin 집합), `ResourceLedgerSupportLogic`↔인벤토리·재화 컴포넌트, 상거래 facade 사슬
+  - 이 영역은 크레딧 위험 최대이며 §4.3 게이트(크레딧 프로브·Maker 실측) 없이 진행하면 정지 조건 1을 감지하지 못한다. 사용자 결정·검증 승인을 받고 진행한다.
+#### 9.4.4 2026-09-29 05:10~07:50 P6(S3) 진행 기록 (사용자 지시: A안, 크레딧 거의 불변, 빠른 실측 병행)
+
+- **빠른 크레딧 게이트.** `dependency_cycle_credit_gate.cjs`(full flow)는 P5 이전 커밋 `7357479c`에서도 `first login left unsaved domains`로 실패(병행 세션 영역, 로그인 후 Quest/Achievement/Outbox dirty). 대신 `credit_connected_bootstrap_probe`(첫 로그인·콜드 로그인·퇴장 등, 약 80초)의 FunctionGroup 합계·페이즈별 수치를 단위마다 비교했다(`%TEMP%/de_cycle/credit_fast.py`·`credit_diff.cjs`). 탐험 호스트 프로브는 `c29c9abe` 이후 폐기 상태.
+- **커밋 `023f2f3c`** 영속 포트 허브(`PersistenceHooksLogic`/`PersistenceCompositionLogic`), 원장 pin 값 전달, 리플레이 확인 이동, 원장 misfiled 보고 도메인 이동, INVASION_NEXT 운영자 이동. S3 30/99 → 5/9+2/2+2/2. 크레딧 차이 0. **커밋 메시지 한글이 깨짐(인코딩)** — amend 금지 규칙으로 그대로 둠, 사용자 확인 필요.
+- **커밋 `8fb9268a`** DBManager·UoW·ReplayPersistence의 조정자 접근 포트 12개, `PlayerRunStateSupportLogic` 명시 핸들. S3 → 2/2(PendingJob 쌍), MUTUAL 1. 크레딧 차이 0. 관련 테스트 12파일 새 실패 0(기존 실패 29건은 `7357479c`에서도 동일).
+- **커밋 `f1b9a79f`** P4 `a8cac599`에서 놓친 `SkillShowcaseUILogic` 호출 7곳 수정(Maker 빌드 LEA 1102/1103의 원인). **커밋 `404322dc`** Architecture Guide 역할표.
+- **남은 순환:** `PendingJobComponent`↔`PendingJobSupportLogic`(Support 20개 메서드가 컴포넌트 타입과 `_T` 휘발 상태를 직접 다루고 외부 호출 15곳이 컴포넌트를 넘김). 병행 세션이 이 파일을 편집 중이라 보류.
+
+#### 9.4.5 2026-09-29 09:10~10:50 마지막 순환 해소·P7 (사용자 지시: 남은 작업 전부, 병행 세션 종료)
+
+- **커밋 `42d043cb`** `PendingJobSupportLogic` 20개 메서드가 `table pendingJobs`(= `PendingJobComponent:BuildSupportHandle()`, `_T` 참조 공유)를 받음. 외부 호출 14곳 `pending:BuildSupportHandle()`. **강한 SCC 0, MUTUAL 0**(691클래스/3,998간선). PendingJob 관련 pytest 27파일 새 실패 0(기준 작업트리와 75 failed/12 errors 동일). 빠른 크레딧(HEAD+내 변경만의 작업트리) 29값 차이 0.
+- **커밋 `13a4154d`** P7 역할표: 간선 0인 `LOADER→VALIDATOR`·`VALIDATOR→COMPONENT` 허용 제거. HEAD 전체 감사 failures·warnings 차이 0. 나머지 서로 허용 9쌍은 양방향 실간선이 있어 코드 이동 없이는 불가(POLICY→DOMAIN 31, COMPONENT→APPLICATION 7, UISHELL→PRESENTATION 7, UISHELL→UI 1, CATALOG/LOADER/REPOSITORY/CODEC/REGISTRY 사이 양방향). 역할 재분류는 금지라 보류.
+- **보조 그래프(AUGMENTED, HEAD):** SCC 4개 32/2/17/176(합 227), 상호 30쌍. P0 173/61/30/2(합 266)·91쌍 대비 개수 동일·총 클래스 −39·상호 −61. 최대 성분은 173→176(+3): 포트 간선(D1)이 서로 다른 성분을 한 성분으로 묶은 결과.
+- **`any` 뷰 레지스트리 부채(목록만):** `ManualExplorationViewRegistryLogic`·`ManualExplorationMapGraphPresenterLogic`·`ExpeditionPresentationViewRegistryLogic`의 `RegisterView(string, any view)`/`GetRegisteredView`. 외부 읽기: `ExpeditionPresentationSupportLogic`(9)·`PlacementCombatPresenterLogic`(2)·`HiddenBossAltarPresenterLogic`·`ManualExplorationNodeFunctionChoicePresenterLogic`·`ManualRewardSummaryHandoffLogic`·`RewardSummaryUILogic`·`PlacementCombatDragLogic`(각 1), MapGraphPresenter 내부 다수.
+- **상태 JSON:** 증분 상태표의 DEPENDENCY_SCC·MUTUAL 126항목을 `audit_release.cjs --check` 재평가 → 전부 PASS(PASS_NEW 125, PASS_REUSED 1). 백업 `%TEMP%/de_cycle/incremental-review-state.backup.json`.
+- **Maker 빌드(미해결):** refresh 2회 후에도 `LEA 1103 (PendingJobComponent, table)` 20건(5개 파일). 위치는 모두 `BuildSupportHandle()` 결과를 `table pendingJobs` 파라미터로 넘기는 호출. 소스 선언은 전부 `table`이고 같은 패턴의 `PlayerRunStateSupportLogic`은 에러 0 → §9.3.2와 같은 Maker 옛 시그니처 등록으로 추정(확정 아님). Maker는 다른 사용자가 Play 중이라 재시작·재확인 보류. **재개 조건:** Maker 재시작 → refresh → build Error 0 확인.
+- 작업트리 동기화: `Docs/Architecture_Guide.md` 핸들 문장, `tools/msw/fixtures/dependency_cycle_baseline.json`(옛 scc 2 내용 → HEAD 내용).
+
+#### 9.4.6 2026-09-29 Maker 재시작 후 확인·context 설치 버그 수정
+
+- **Maker 빌드:** 재시작+refresh 후 LEA-1103 20건 소멸(§9.4.5 추정대로 옛 시그니처 등록). build 로그 Info/Warning만, Error 0.
+- **버그(P4 `63fe3692` 유입):** 클라이언트 Logic `@ExecSpace("ClientOnly") OnInitialize`에서 설치한 context가 Play에서 전부 nil(probe CHK_CTX2: drag·effects·appearSel false, OnBeginPlay 설치분만 true). 증상: `MaintenanceDetailLayoutLogic.Render` `'view' nil`, `MaintenanceInstructorLayoutLogic` `'detail' nil`(LEA-2007).
+- **커밋 `b1183ce5`** 설치를 소유자 OnBeginPlay로 이동(유지보수 UI·상세 레이아웃 `InstallDetailContext`·캐릭터 상세·배치 전투 presenter), 강사 레이아웃은 두 context가 모두 들어온 뒤 `EnsureWired`로 1회 배선. 자기 등록 아님(소유자가 하위에 설치).
+- **검증:** CHK_CTX3 9개 전부 true, `Navigate("OPEN_MANAGEMENT")` TRANSITION_DONE screen=MANAGEMENT·갤러리 12, INSTRUCTOR 탭 wired=true, LEA-2007 없음. 그래프 695/4053 SCC 0·MUTUAL 0, static_gate selfInjection 0.
+- **미실행:** 전체 감사 diff(사용자 지시로 생략), 공식 DB 크레딧 게이트, 결정성 지문, Navigate 전체 회귀.

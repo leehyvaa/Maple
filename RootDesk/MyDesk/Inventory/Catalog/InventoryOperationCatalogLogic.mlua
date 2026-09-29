@@ -136,8 +136,13 @@ script InventoryOperationCatalogLogic extends Logic
 			local amount = tonumber(data:GetCell(row, "amount"))
 			local note = data:GetCell(row, "operatorNote") or ""
 			local key = tostring(level) .. ":" .. rewardId
+			-- Dismantle pays gold and wallet materials. Expedition tokens are excluded by design: they
+			-- are earned only from the daily 100-point reward and operator mail.
+			local rewardStore = rewardId ~= "" and _ResourceLedgerCatalogLogic:GetStore(rewardId) or ""
 			if not _MasterDataValueLogic:IsInteger(level) or level < 1 or level > 1000
-				or rewardId == "" or _ResourceEconomyCatalogLogic:GetWalletDefinition(rewardId) == nil or seen[key]
+				or rewardId == "" or rewardId == "expedition_token"
+				or (rewardStore ~= "GOLD" and (rewardStore ~= "WALLET"
+					or _ResourceEconomyCatalogLogic:GetWalletDefinition(rewardId) == nil)) or seen[key]
 				or not _MasterDataValueLogic:IsInteger(amount) or amount < 0 or note == ""
 				or data:GetCell(row, "enabled") ~= "true" then
 				return nil

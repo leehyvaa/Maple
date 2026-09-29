@@ -254,16 +254,18 @@ script FacilityClinicUILogic extends Logic
 	@ExecSpace("ClientOnly")
 		method string Costs(table costs)
 			-- Lists required and owned materials before the user confirms a spend.
-			local wallet = (self.Context.GetSnapshot() or {}).wallet or {}
+			local snapshot = self.Context.GetSnapshot() or {}
+			local wallet = snapshot.wallet or {}
 			local lines = {}
 			local labels = {
-				expedition_token = _PresentationCopyCatalogLogic:Text("shop.currency.expedition_token"),
+				gold = _PresentationCopyCatalogLogic:Text("ui.runhistory.gold"),
 				low_ore = _PresentationCopyCatalogLogic:Text("ui.reward_summary.resource.low_ore"),
 				high_ore = _PresentationCopyCatalogLogic:Text("ui.reward_summary.resource.high_ore"),
 				rare_resource = _PresentationCopyCatalogLogic:Text("ui.reward_summary.resource.rare_resource")
 			}
-			for _, key in ipairs({ "expedition_token", "low_ore", "high_ore", "rare_resource" }) do
-				if (costs[key] or 0) > 0 then table.insert(lines, (labels[key] or key) .. " " .. tostring(wallet[key] or 0) .. " / " .. tostring(costs[key])) end
+			for _, key in ipairs({ "gold", "low_ore", "high_ore", "rare_resource" }) do
+				local owned = key == "gold" and (snapshot.gold or 0) or (wallet[key] or 0)
+				if (costs[key] or 0) > 0 then table.insert(lines, (labels[key] or key) .. " " .. tostring(owned) .. " / " .. tostring(costs[key])) end
 			end
 		local pointCost = costs.facilityPoints or 0
 		if pointCost > 0 then
@@ -271,7 +273,69 @@ script FacilityClinicUILogic extends Logic
 			local points = (((snapshot.lifecycle or {}).retirementContributions or {}).totalPoints) or 0
 				table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.facility.points.label") .. " " .. tostring(points) .. " / " .. tostring(pointCost))
 		end
+		local requiredLevel = costs.requiredExpeditionLevel or 0
+		if requiredLevel > 0 then
+			local expeditionLevel = self:ExpeditionLevel()
+			table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.facility.expedition_level.label")
+				.. " " .. tostring(expeditionLevel) .. " / " .. tostring(requiredLevel))
+		end
 		return table.concat(lines, "\n")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string Benefits(string facility, integer level)
+		-- Explains what the next level improves, from server-projected master rows.
+		local rules = (self.Context.GetSnapshot() or {}).facilityRules or {}
+		local byLevel = (rules.levelBenefits or {})[facility] or {}
+		local now, nextLevel = byLevel[tostring(level)], byLevel[tostring(level + 1)]
+		if now == nil or nextLevel == nil then return "-" end
+		local policy = _FacilityManagementPresentationPolicyLogic
+		local units = rules.displayUnits
+		local lines = {}
+		if facility == "scout" then
+			table.insert(lines, string.format(self:T("benefit_slots"), tostring(now.slots), tostring(nextLevel.slots)))
+			table.insert(lines, string.format(self:T("benefit_time"),
+				policy:FormatReduction(now.durationMs, units), policy:FormatReduction(nextLevel.durationMs, units)))
+			-- Highlights the upper potential bands (third band onward) and the top band.
+			local function tierChance(entry, fromIndex)
+				local total = 0
+				for index, chance in ipairs(entry.chances or {}) do
+					if index >= fromIndex then total += chance.chanceBp or 0 end
+				end
+				return policy:FormatBasisPoints(total, units)
+			end
+			local chances = now.chances or {}
+			local highIndex = math.min(3, #chances)
+			if highIndex >= 1 then
+				table.insert(lines, string.format(self:T("benefit_potential"), tostring(chances[highIndex].potentialMin),
+					tierChance(now, highIndex), tierChance(nextLevel, highIndex)))
+			end
+			if #chances > highIndex then
+				table.insert(lines, string.format(self:T("benefit_potential"), tostring(chances[#chances].potentialMin),
+					tierChance(now, #chances), tierChance(nextLevel, #chances)))
+			end
+			local function boost(value)
+				return (value or 0) > 0 and ("+" .. tostring(value)) or self:T("benefit_none")
+			end
+			table.insert(lines, string.format(self:T("benefit_preference"), boost(now.preferenceBoost), boost(nextLevel.preferenceBoost)))
+		else
+			table.insert(lines, string.format(self:T("benefit_heal"),
+				policy:FormatReduction(now.healDurationMs, units), policy:FormatReduction(nextLevel.healDurationMs, units)))
+			local scale = (units or {}).basisPointsPerPercent or 100
+			local fullBp = scale * 100
+			table.insert(lines, string.format(self:T("benefit_instant"),
+				policy:FormatBasisPoints(fullBp - (now.instantCostBp or fullBp), units),
+				policy:FormatBasisPoints(fullBp - (nextLevel.instantCostBp or fullBp), units)))
+		end
+		return table.concat(lines, "\n")
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer ExpeditionLevel()
+		-- Scout reads carry expeditionLevel; full snapshots carry it under the expedition header.
+		local snapshot = self.Context.GetSnapshot() or {}
+		local level = snapshot.expeditionLevel or (((snapshot.expedition or {}).progression or {}).level) or 1
+		return math.floor(level)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -284,6 +348,10 @@ script FacilityClinicUILogic extends Logic
 			if type(amount) == "number" and key ~= "schemaVersion" then
 				if key == "facilityPoints" then
 					if points < amount then return false end
+				elseif key == "requiredExpeditionLevel" then
+					if self:ExpeditionLevel() < amount then return false end
+				elseif key == "gold" then
+					if (snapshot.gold or 0) < amount then return false end
 				elseif (wallet[key] or 0) < amount then
 					return false
 				end
@@ -359,6 +427,7 @@ script FacilityClinicUILogic extends Logic
 				local facilityName = self.UpgradeFacility == "scout" and self:T("scout") or self:T("title")
 				self:Text(d .. "Title", facilityName .. " · " .. self:T("upgrade"))
 			self:Text(d .. "Details", costs ~= nil and ("Lv." .. tostring(level) .. " → Lv." .. tostring(level + 1)
+				.. "\n\n" .. self:T("benefit_hint") .. "\n" .. self:Benefits(self.UpgradeFacility, level)
 				.. "\n\n" .. self:T("cost_hint") .. "\n" .. self:Costs(costs)) or self:T("max"))
 			allowed = costs ~= nil and self:Affordable(costs)
 		else

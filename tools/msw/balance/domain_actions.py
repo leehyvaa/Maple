@@ -274,7 +274,12 @@ def _initial_profile(adapter, case, owner, state, now, operation_id):
             product = catalog.FindShopProduct(catalog, "CASH_MONTHLY_PASS")
             if product is None:
                 return {"ok": False, "code": "MONTHLY_PRODUCT_UNAVAILABLE"}
-            result = commerce.ApplyMonthlyPurchaseState(commerce, data, core, product, operation_id, now)
+            if product["currencyKey"] != "world_coin" and commerce["ApplyMonthlyExtensionState"] is not None:
+                # Current catalog prices the pass in paid crystals; ownership is extended
+                # (with today's benefit) exactly like a crystal purchase, without charging.
+                result = commerce.ApplyMonthlyExtensionState(commerce, data, product, now)
+            else:
+                result = commerce.ApplyMonthlyPurchaseState(commerce, data, core, product, operation_id, now)
             if result["ok"] is not True:
                 return result
         balance_after = int(data["wallet"]["dimension_crystal"] or 0)
@@ -346,6 +351,8 @@ def _install_action_dependencies(adapter, case, application):
         _load_selected(adapter, case, "PlayerCoreDataComponent", {
             "GetExpeditionProfile", "GetExpeditionProgression"})
         _complete_class(adapter, case, "PlayerClientSnapshotProjectorLogic")
+        # The projector's resource view includes the paid/free crystal split.
+        _complete_class(adapter, case, "DimensionCrystalSplitLogic")
         _complete_class(adapter, case, "PlayerRunStateClientProjectionSupportLogic")
         for name in ("FacilityPromotionCatalogLogic", "FacilityStateDomainLogic", "FacilityJobDomainLogic",
                      "FacilityScoutPolicyLogic", "AvatarEquipmentAppearanceLogic", "HeadlessCombatUnitTargetLogic",

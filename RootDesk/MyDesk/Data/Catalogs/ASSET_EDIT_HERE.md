@@ -189,7 +189,7 @@ Maker Workspace에서 두 이미지 항목은 `MyDesk/UIAssets/Currency`에 둔�
 - 기존 `unique_first_job_*` 및 이전 고유 스킬은 캐릭터 로드 시 10계열로 전환한다. 구형 일반 슬롯은 몬스터 스킬로 전환하며 레벨·숙련도·빈 슬롯을 유지한다. 기존 정의는 저장 해석용이며 신규 선택 목록에 포함하지 않는다. 전환 구현: `CharacterDomainLogic:BackfillCharacterSkills`, `SkillDefinitionCatalogLogic:ResolveRetiredSlotSkill`.
 - 상세 결과와 재검토 대상: `Archive/Operations/20260911/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.
 
-- 탐험 발자국: `Assets/UI/Exploration/footprints.png`, 등록 RUID `d6472fa501f54833b037f1af514594f6`. `patch_exploration_journal_ui.cjs`의 FootprintLayer 템플릿에서 사용합니다.
+- 탐험 발자국: `Assets/UI/Exploration/footprints.png`, 등록 RUID `dfed2717bb6944e880a4c982925f3c8b`. `patch_exploration_journal_ui.cjs`의 FootprintLayer 템플릿에서 사용합니다.
 - 발자국은 노드별 배지와 방향별 간선 띠를 재사용하고, 여러 관측의 설명은 묶음 툴팁에 표시합니다. 툴팁의 스크롤/마스크/본문 경로는 `Window/TraceTooltip/Content/Text`입니다. 기존 화면에 이 하위 트리만 적용할 때는 `node tools/msw/builders/patch_exploration_journal_ui.cjs --footprints-only`를 사용합니다. 기본 `patchJournal`은 전체 화면 생성용이므로 기존 최신 지도·헤더 배치를 덮어쓰는 용도로 실행하지 않습니다. 새 이미지나 RUID는 추가하지 않습니다.
 
 - 원정대 이름 변경권(`expedition_rename_ticket`): `GrowthItemCatalogData.csv`의 `iconImageRuid`가 소모품 목록과 프로필 변경 비용 안내의 공통 아이콘이다. 기존 주문서 아이콘을 재사용한다.
@@ -249,3 +249,9 @@ L 화면은 텍스트 `<` 뒤로가기와 조건부 집 모양 홈 버튼을 사
 ## 정비 스킬 슬롯과 툴팁
 
 `patch_maintenance_skill_icons.cjs`가 `SkillBoxTemplate`의 84×84 바깥 슬롯과 76×76 `Inset`/`Icon` 자식을 구성한다. `patch_member_detail_blue_soft_volume.cjs` 재실행 시에도 이 패치를 마지막에 적용한다. 기존 유형색은 테두리, 원본 아이콘은 흰색 틴트로 표시한다. `SelectedSkill` 고정 설명 영역은 비활성이다. `ScreenRoot/SkillTooltip`은 알파 0.91의 청남색 배경과 `Title`·`Grade`·`Level`·`Description`·`Icon` 자식을 갖는다. 모든 툴팁 렌더는 레이캐스트를 막지 않는다. `ShowSkillTooltip`이 본문 높이를 측정하고 `PositionSkillTooltip`이 부모 좌표계로 포인터 위치와 화면 경계를 변환한다. 등급·레벨·기본 효과 표기는 `LocaleHeadquartersData`의 `ui.maintenance.skill.*` 문구다. 일반 스킬 효과는 숙련도 Lv.1 기준임을 표시하고 에셋 출처·내부 시너지 ID를 노출하지 않는다.
+
+### ??? ????
+
+- ?? ??? 25?? ?? ??? ??? `GameCatalog/assets/events/images/`, ?? RUID? `prompts.json`? ????(?? `D3vBO`).
+- ??? ??? `PresentationAssetData.csv`? `EVENT.<eventId>.ILLUSTRATION`???. `ManualExplorationEventPresentationSupportLogic.ApplyIllustration`? ?? ??? ??? ?? ???? ???? ?? ????? ?? ???? ????.
+- UI ???? `patch_event_illustrations_ui.cjs`? ?????. ?? ?? ? ???? ????? RUID? ??? CSV? ?? ?????.

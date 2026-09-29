@@ -172,6 +172,7 @@ script FacilityScoutPolicyLogic extends Logic
 		end
 		local facilityUpgrades = { scout = {}, clinic = {} }
 		local clinicRules = {}
+		local levelBenefits = { scout = {}, clinic = {} }
 		for lv = 1, _CharacterProgressionRepositoryLogic:GetLifecycleFacilityCount() do
 			for _, facility in ipairs({ "scout", "clinic" }) do
 				local costs = _FacilityStateDomainLogic:GetFacilityUpgradeCost(facility, lv)
@@ -181,15 +182,35 @@ script FacilityScoutPolicyLogic extends Logic
 						return nil
 					end
 					costs.facilityPoints = pointCost
+					local requiredLevel = _FacilityStateDomainLogic:GetFacilityUpgradeRequiredExpeditionLevel(facility, lv)
+					if requiredLevel == nil then
+						return nil
+					end
+					costs.requiredExpeditionLevel = requiredLevel
 				end
 				facilityUpgrades[facility][tostring(lv)] = costs
 			end
 			clinicRules[tostring(lv)] = { light = _FacilityTrainingPolicyLogic:ResolveClinicJobRule("HEAL_LIGHT", lv),
 				heavy = _FacilityTrainingPolicyLogic:ResolveClinicJobRule("HEAL_HEAVY", lv) }
+			-- Upgrade popups compare current and next level benefits from the same master rows the server uses.
+			local scoutProfile = self:GetScoutPublicProfile(lv)
+			local facilityRow = self:GetLifecycleFacilityRow(lv)
+			if scoutProfile == nil or facilityRow == nil then
+				return nil
+			end
+			local chances = {}
+			for _, band in ipairs(scoutProfile.bands or {}) do
+				table.insert(chances, { potentialMin = band.potentialMin, chanceBp = band.chanceBp })
+			end
+			levelBenefits.scout[tostring(lv)] = { slots = scoutProfile.slots, durationMs = scoutProfile.durationMs,
+				preferenceBoost = scoutProfile.preferenceBoost, chances = chances }
+			levelBenefits.clinic[tostring(lv)] = { instantCostBp = facilityRow.clinicCostBp,
+				healDurationMs = ((clinicRules[tostring(lv)].heavy or {}).durationMs) or 0 }
 		end
 		return { schemaVersion = 2, level = level, profile = profile,
 			distribution = distribution, slotUnlockLevels = slotUnlockLevels,
 			facilityUpgrades = facilityUpgrades, clinicRules = clinicRules, clinicSlots = 5,
+			levelBenefits = levelBenefits,
 			preferenceUnlockLevel = self:GetScoutPreferenceUnlockLevel(),
 			promotionAcceleration = promotionAcceleration, promotionRules = promotionRules,
 			displayUnits = displayUnits }

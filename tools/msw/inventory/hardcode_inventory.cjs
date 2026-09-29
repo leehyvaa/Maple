@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { codecAlgorithmNumberReason } = require("../lib/codec_algorithm_numbers.cjs");
 const { numericOccurrences, retainedNumberReason } = require("../lib/retained_number_patterns.cjs");
+const { loadTuningLineExceptions, normalize: normalizeExceptionSource } = require("../lib/tuning_line_exceptions.cjs");
 
 function argumentValue(prefix) {
   const argument = process.argv.find((value) => value.startsWith(`${prefix}=`));
@@ -195,6 +196,7 @@ function validationNumberReason(relative, line, methodName) {
 
 const files = walk(SOURCE_ROOT).sort();
 const classRoles = loadClassRoles();
+const lineExceptions = loadTuningLineExceptions(ROOT);
 const details = [];
 for (const file of files) {
   const relative = path.relative(ROOT, file).replaceAll("\\", "/");
@@ -205,6 +207,8 @@ for (const file of files) {
   const presentationCopy = [];
   const gameplayIds = [];
   const tuningNumbers = [];
+  const registeredExceptionNumbers = [];
+  const sourceOccurrences = new Map();
   const structuralNumbers = [];
   const validationNumbers = [];
   const fixtureNumbers = [];
@@ -222,6 +226,9 @@ for (const file of files) {
     if (method) currentMethod = method[1];
     const line = stripLineComment(rawLine);
     if (line.trim() === "") return;
+    const sourceKey = currentMethod + "\u0001" + normalizeExceptionSource(line);
+    const sourceOccurrence = (sourceOccurrences.get(sourceKey) || 0) + 1;
+    sourceOccurrences.set(sourceKey, sourceOccurrence);
     const literals = stringLiterals(line);
     for (const value of literals) {
       if (/[가-힣]/.test(value)) {
@@ -252,9 +259,13 @@ for (const file of files) {
         // Only numbers every older rule left as tuning candidates reach the H2 patterns, so the
         // existing buckets above keep exactly their previous members.
         const kept = retainedNumberReason({ role, className }, line, occurrence);
-        const row = { line: index + 1, method: currentMethod, value, occurrence: ordinal, source: line.trim() };
+        const row = { line: index + 1, method: currentMethod, value, occurrence: ordinal, sourceOccurrence, source: line.trim() };
         if (kept !== null) retained[kept.bucket].push({ ...row, reason: kept.reason });
-        else tuningNumbers.push(row);
+        else {
+          const exception = lineExceptions.match(relative, row);
+          if (exception) registeredExceptionNumbers.push({ ...row, ...exception });
+          else tuningNumbers.push(row);
+        }
       }
     }
     if (/\blocal\s+\w+\s*=\s*\{/.test(line) || /\breturn\s*\{/.test(line)) {
@@ -264,7 +275,7 @@ for (const file of files) {
 
   const retainedCount = Object.values(retained).reduce((sum, rows) => sum + rows.length, 0);
   if (presentationCopy.length || gameplayIds.length || tuningNumbers.length || inlineTables.length
-    || algorithmNumbers.length || protocolNumbers.length || vendorNumbers.length || retainedCount) {
+    || algorithmNumbers.length || protocolNumbers.length || vendorNumbers.length || retainedCount || registeredExceptionNumbers.length) {
     details.push({
       file: relative,
       role,
@@ -273,6 +284,7 @@ for (const file of files) {
       presentationCopyCount: presentationCopy.length,
       gameplayIdCount: gameplayIds.length,
       tuningNumberCount: tuningNumbers.length,
+      registeredExceptionNumberCount: registeredExceptionNumbers.length,
       structuralNumberCount: structuralNumbers.length,
       validationNumberCount: validationNumbers.length,
       fixtureNumberCount: fixtureNumbers.length,
@@ -287,6 +299,7 @@ for (const file of files) {
       presentationCopy,
       gameplayIds,
       tuningNumbers,
+      registeredExceptionNumbers,
       structuralNumbers,
       validationNumbers,
       fixtureNumbers,
@@ -325,6 +338,7 @@ const summary = {
   presentationCopyCandidates: selectedDetails.reduce((sum, row) => sum + row.presentationCopyCount, 0),
   gameplayIdCandidates: selectedDetails.reduce((sum, row) => sum + row.gameplayIdCount, 0),
   tuningNumberCandidates: selectedDetails.reduce((sum, row) => sum + row.tuningNumberCount, 0),
+  registeredExceptionNumberReferences: selectedDetails.reduce((sum, row) => sum + row.registeredExceptionNumberCount, 0),
   structuralNumberReferences: selectedDetails.reduce((sum, row) => sum + row.structuralNumberCount, 0),
   validationNumberReferences: selectedDetails.reduce((sum, row) => sum + row.validationNumberCount, 0),
   fixtureNumberReferences: selectedDetails.reduce((sum, row) => sum + row.fixtureNumberCount, 0),
@@ -340,6 +354,7 @@ const summary = {
     presentationCopy: "Move player-visible text to LocaleDataSet; logging and operator-only text may remain in code.",
     gameplayIds: "Identifiers are not automatically data defects; repeated authored lists belong in a typed catalog.",
     tuningNumbers: "Review values that designers may tune. Algorithmic identities and bounds may remain in code.",
+    registeredExceptionNumbers: "Reviewed J1-J5 exceptions match an exact file, method, full source, value and occurrence. Stale registrations fail the inventory.",
     structuralNumbers: "Schema versions, collection structure and annotation values are reported separately and are not balance candidates.",
     validationNumbers: "Catalog parsing bounds and schema invariants protect data contracts; change the schema and validator together.",
     fixtureNumbers: "Readiness and validation samples are deterministic test fixtures, not live balance values.",
@@ -382,4 +397,6 @@ const report = compact
       })),
     }
   : { summary, filters, highestPriority: includeAll ? ranked : ranked.slice(0, 30), files: selectedDetails };
+report.exceptionValidation = lineExceptions.validate();
+if (report.exceptionValidation.length) process.exitCode = 1;
 console.log(JSON.stringify(report, null, 2));

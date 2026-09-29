@@ -186,8 +186,6 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		local hasCharacter = context.FindCharacter() ~= nil
 		local readyId = self:SupportFindPromotionJobId(sessionKey, "READY")
 		local runningId = self:SupportFindPromotionJobId(sessionKey, "RUNNING")
-		local canAccelerate = _ExpeditionMaintenanceActionControllerLogic:CanAcceleratePromotion(
-			snapshot, runningId)
 		context.InstructorAssignButton.Entity.Enable = hasCharacter
 		context.CharacterRecordButton.Entity.Enable = hasCharacter
 		context.RetireButton.Entity.Enable = hasCharacter; context.ReleaseButton.Entity.Enable = hasCharacter
@@ -201,13 +199,15 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 				activeCount <= 3 and "ui.maintenance.lifecycle.retire_minimum" or "ui.maintenance.lifecycle.retire")
 			context.ReleaseButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(
 				activeCount <= 3 and "ui.maintenance.lifecycle.release_minimum" or "ui.maintenance.lifecycle.release")
-		context.PromotionButton.Entity.Enable = hasCharacter and (runningId == "" or canAccelerate)
+		-- A running promotion keeps the button pressable: with a ticket it completes instantly,
+		-- without one the click explains that the instant-complete ticket is required.
+		context.PromotionButton.Entity.Enable = hasCharacter
 		if readyId ~= "" then
 			context.PromotionButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.facility.061") .. " · " .. _PresentationCopyCatalogLogic:Text("ui.facility.064")
-		elseif canAccelerate then
-			context.PromotionButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.facility.111") .. _PresentationCopyCatalogLogic:Text("ui.facility.112")
 		elseif runningId ~= "" then
-			context.PromotionButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.facility.061") .. " · " .. _PresentationCopyCatalogLogic:Text("ui.facility.063")
+			context.PromotionButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.facility.111")
+				.. _PresentationCopyCatalogLogic:Text("ui.facility.112")
+				.. tostring(_ExpeditionMaintenanceActionControllerLogic:PromotionTicketCount(snapshot))
 		else
 			context.PromotionButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.facility.111")
 		end

@@ -1,7 +1,7 @@
 # DungeonExplorers 하드코딩 숫자 정리 계획서
 
 - 작성일: 2026-09-27 (KST)
-- 상태: **H0~H2 완료(2026-09-27), H3 이후 대기.** H3·H4는 의존 순환 해소 계획 P5·P6 이후에 착수한다. 진행 결과는 §8.
+- 상태: **H0~H2 완료. H3 구현·영역 검증 완료, 전체 전투 검증 수집 중. H4 공유 보스·미니게임 이관 진행 중(2026-09-29).** 의존 순환 해소(P0~P7)는 `b1183ce5`까지 끝났다. 최신 재개 상태와 남은 작업은 **§9.14**에 있다.
 - 선행 문서: [Hardcode_Tuning_Exceptions](../Hardcode_Tuning_Exceptions.md), [DATA_EDIT_HERE](../../RootDesk/MyDesk/Data/Catalogs/DATA_EDIT_HERE.md), [Architecture Guide](../Architecture_Guide.md), [의존 순환 해소 계획](DungeonExplorers_Dependency_Cycle_Resolution_Plan_20260927.md), [DB 크레딧 구조 개편 계획](DungeonExplorers_DB_Credit_Structural_Redesign_Plan_20260925.md)
 - 대상 검사: `audit_release::TUNING_CANDIDATE_REGRESSION::<global>` (현재 FAIL_OPEN, 실측 3473 / 기준선 143)
 
@@ -228,3 +228,196 @@ H3·H4 착수 시 참고:
 - 원장의 J6 772·J7 298·J8 116이 이관 대상 전체다(1186). 게이트 실측 1491과의 차이 305는 원장에서 J1~J5로 판정했으나 H2가 좁게 잡아 옮기지 않은 줄이다. 대부분 거부 문구가 같은 줄에 없는 payload·식별자 길이 비교(J4 128), 코덱 내부 계수·저장 형식 버전·해시 계수(J3 126), fixture 외 폴더의 Maker 시험값(J5 25)이다. 이관이 끝난 뒤에도 143을 넘으면 이 줄들을 §4.3처럼 줄 단위 예외로 등록하거나 분류 규칙을 좁게 추가한다.
 - `storage-limit-compare-with-policy-table`로 판정한 J7 48건은 §4.2 "저장 한계" 행대로 기존 정책표와 대조만 한다. 값은 바꾸지 않는다.
 - 코드를 옮기면 같은 변경에서 `tuning_candidate_ledger.cjs --write`로 원장을 다시 만든다.
+
+---
+
+## 9. H3·H4 재개 인계서 (2026-09-29 13:30 KST 작성)
+
+> 다음 세션은 이 절을 위에서부터 순서대로 따른다. 작성 시점 HEAD는 `b1183ce5`(의존 순환 해소 마지막 커밋)다. 이 세션은 **제품 코드·CSV·master·감사기를 하나도 바꾸지 않은 상태로 끝났다**(초안 1개는 되돌리고 임시 폴더에 보관, §9.4-1).
+
+### 9.1 시작 시점 실측 (2026-09-29, 작업트리 기준)
+
+- `node tools/msw/inventory/hardcode_inventory.cjs --summary`: 695파일, **튜닝 후보 1495**, 표현 1327, 플랫폼 계약 426, 형식 164, 공학 한계 107.
+- 원장 대조(`tools/msw/probes/tuning_candidate_ledger.cjs --check`): ok=true, matched 1918, **unmatched 106**(순환 해소 리팩터로 줄 원문이 바뀐 행). 1495건을 원장 판정으로 나누면 J6 750 · J7 276 · J8 116 · J4 125 · J3 126 · J5 25 · J2 16 · J1 10 · **원장에 없음 51**.
+- **첫 작업: 원장을 현재 코드로 다시 만든다.** `node tools/msw/probes/tuning_candidate_ledger.cjs --write` → `--check`로 unmatched 0을 확인하고, 분포를 이 절의 표와 비교한다. 새로 생긴 51건은 판정 규칙(§2)으로 자동 분류되지만, `balance-or-game-rule`로 떨어진 신규 행은 직접 훑어 J1~J5 오판이 없는지 본다.
+- 1495건 중 **병행 세션이 수정 중인 파일에 있는 것이 152건**, 나머지 1343건은 자유롭게 작업할 수 있는 파일에 있다(아래 §9.2 목록 기준).
+
+### 9.2 병행 세션 충돌 규칙 (필수)
+
+작성 시점에 다른 세션이 리그 보상·차원 결정·운영자 화면·시설·상점 작업을 진행 중이었다(`git status`에 파일 188개, 13:03까지 수정 흔적). 착수 시 `git status --porcelain`을 다시 보고 아래 원칙을 적용한다.
+
+- **수정 중인 파일(`M`/`??`)은 건드리지 않는다.** 2026-09-29 13:30 기준 `.mlua` 목록: `Character/Catalog/{CharacterLifecycleCatalogLogic,CharacterProgressionRepositoryLogic}`, `Economy/Domain/DimensionCrystalSplitLogic`, `Endgame/*`, `Expedition/Policy/ExpeditionDispatchSelectionPolicyLogic`, `Expedition/Presentation/{ExpeditionMaintenanceActionController,ExpeditionPresentationSupport,HeadquartersLeaguePresenter}Logic`, `Expedition/UI/{ExpeditionMaintenanceLifecycleSupport,HeadquartersEnergyPurchaseUI,HeadquartersUI,MaintenanceDetailLayout}Logic`, `Exploration/Catalog/ExplorationRuleCatalogLoaderSupportLogic`, `Exploration/Domain/{DungeonEvent,ManualExplorationNodeDomain,ManualProgressionCargoSupport,ManualRewardSummaryDomain}Logic`, `Exploration/State/PendingJobSupportLogic`, `Exploration/UI/ManualExplorationEventPresentationSupportLogic`, `Facility/**` 8개, `Inventory/Catalog/InventoryOperationCatalogLogic`, `League/**` 16개, `Mail/{Application/GeneralMailLogic,Catalog/MailCatalogLogic}`, `Objectives/Application/ObjectiveProgressLogic`, `Operator/**` 11개, `Player/{Application/EnergyPurchaseApplicationLogic,PlayerResourceComponent,PlayerResourceSupportLogic}`, `Season/**` 10개, `Settlement/{Policy/SettlementRewardPolicyLogic,SettlementLogic,SettlementRewardSupportLogic}`, `Shared/Networking/GameRequestBridgeLeagueLogic`, `Shared/Presentation/{DimensionCrystalTooltipPresenter,PlayerClientSnapshotProjector}Logic`, `Shared/UIShell/Screen/{UILargeScreenLayout,UISafeContentLayout,UIScreenDismiss}Logic`, `Skill/Application/SkillEquipmentApplicationLogic`.
+- 데이터: `DataSetManifestData.csv`, Locale CSV 6개, `ContentLocaleKeys.csv`, `RequestRateLimitData.csv`, `SettlementRuleData.csv`, `SkillSystemRuleData.csv`, 리그·상점·보상 CSV 다수, `master/dungeons.json`, `tools/msw/class_roles.csv`가 수정 중이었다. **`DataSetManifestData.csv`는 다른 행만 바뀌어 있으므로 필요하면 한 줄만 고치고(§9.6 H3-d), 나중에 자기 hunk만 스테이징한다.**
+- `generate_content_datasets.cjs --check/--publish`는 **지금 실행 불가**다. 병행 세션의 Locale CSV 정렬 미완(`LOCALE_KEY_UNSORTED`)으로 로더가 먼저 실패한다. `--publish`는 병행 세션의 `EventChoiceData.csv`·`DungeonNodeData.csv` 편집을 덮을 수 있으므로 병행 작업이 끝나기 전에는 **절대 실행하지 않는다.** master를 고치면 CSV를 같은 값으로 직접 고치고 manifest 해시만 갱신한다(§9.5-3).
+- **Maker는 공유 자원이다.** 13:21에 병행 세션이 이 세션의 Play에서 `EVSTONE PROBE` 스크립트를 실행했다. refresh·stop·clear_logs 전에 상대가 쓰고 있지 않은지 확인하고, 한 context에서 실행 중인 스크립트는 다른 스크립트가 들어오면 중단될 수 있다는 점을 전제로 짧게 나눠 실행한다.
+- 커밋은 사용자가 요청할 때만 한다. 할 때는 경로를 지정해 스테이징하고, 공유 파일(`Architecture_Guide.md`·`tests/README.md`·`test_catalog.json`·`probes/README.md`·manifest)은 자기 hunk만 올린다.
+
+### 9.3 전투 결정성 기준값 (H3·H4 공통 비교 기준)
+
+- 2026-09-29 13:21 Maker Play(현재 작업트리, build Error 0·Warning 46)에서 `_CombatDeterminismFixtureLogic`의 계약 검사 16개 전부 true. 시나리오별로 `RunBattle`을 2회씩 돌린 결과(스크립트 `H3FP`):
+  - MIXED_ATTRIBUTES `PARTY:52:17:3:0:75:8:569:53:0:0:2:7:7:0:11` repeat=true cues=75
+  - TEMP_REDUCTION `PARTY:52:15:3:0:75:8:544:44:0:0:2:7:7:0:11` repeat=true cues=75
+  - BOSS `PARTY:63:19:3:0:84:8:869:57:0:0:2:9:9:0:11` repeat=true cues=84
+  - MANY_UNITS·RIVAL·ZERO_HP_ENTRY: **수집 중에 세션 종료.** 스크립트는 Maker server_main에서 계속 돌고 있었으므로 normal 로그에서 `H3FP id=` 3줄을 찾는다. 없으면 같은 스크립트를 다시 돌린다(아래).
+- 위 3개는 `tools/msw/fixtures/combat_expected_fingerprints.json`(v11)과 같다. 즉 순환 해소 리팩터 뒤에도 전투 결과가 그대로다.
+- **주의: Maker의 `execute_script`에서 전투 1판이 약 30초 걸린다.** `RunDiagnostics()` 전체(12판+계약)는 6분 이상이다. 기다리지 않고 다음 스크립트를 넣으면 앞 스크립트가 중단된다(첫 시도가 그렇게 끊겼다). 시나리오별 스크립트:
+
+```lua
+local f = _CombatDeterminismFixtureLogic
+for i, s in ipairs(f:BuildScenarios()) do
+  local a = _HeadlessCombatLogic:RunBattle(s.snapshots, s.encounter, s.seed)
+  local b = _HeadlessCombatLogic:RunBattle(s.snapshots, s.encounter, s.seed)
+  log("H3FP id=" .. s.id .. " fp=" .. f:BuildFingerprint(a) .. " repeat="
+    .. tostring(f:BuildFingerprint(a) == f:BuildFingerprint(b) and f:SameValue(a.cues, b.cues))
+    .. " cues=" .. tostring(#(a.cues or {})) .. " ver=" .. tostring(a.simRuleVersion))
+end
+log("H3FP end")
+```
+
+- `node tools/msw/combat_regression.cjs`는 `SOURCE_PIN_PROPERTY_STALE`·`RUNTIME_LOG_STALE`로 실패하는 기존 상태다(소스 핀 b65abd…가 현재 소스 9767a7…와 다름). 지문 값 자체는 같다. H3-d·H4 전투 이관 뒤에는 ① 새 소스 핀을 `CombatDeterminismFixtureLogic.SourcePin`에 반영 ② Maker에서 6시나리오×2회 실행 ③ 로그를 `tools/msw/fixtures/combat_determinism_runtime.log`로 저장 ④ 기대 지문 파일의 `sourcePin`만 갱신(지문 6개는 불변이어야 함) 순서로 게시한다. 지문이 하나라도 달라지면 이관 실수다(값 동일 이관이 원칙).
+
+### 9.4 H3 전체 순서
+
+1. H3-a 변이(§9.5) → 2. H3-b 스킬 각인 개수(§9.6) → 3. H3-d 배치 칸 표(§9.7) → 4. H3-c 줄 단위 예외 등록기(§9.8) → 5. H3 검증(§9.9). H3-c는 H3-a·b·d 뒤에 남은 J8을 등록하므로 마지막에 한다.
+
+- 초안 보관: 이 세션이 쓴 `MutationCatalogLogic.mlua` 재작성 초안은 `%TEMP%/de_h3/MutationCatalogLogic.draft.mlua`에 있고 저장소 파일은 HEAD로 되돌렸다. 초안은 §9.5의 설계를 담고 있으나 **정책 파일·CSV·테스트가 따라오지 않은 상태라 그대로 넣으면 빌드·런타임이 깨진다.** 참고용으로만 쓰거나 새로 쓴다(임시 폴더라 없을 수 있음).
+
+### 9.5 H3-a 변이 던전·난이도 (J8 25 + J6 약 30)
+
+**현재 구조(조사 결과).**
+- 데이터는 이미 있다: `MutationDungeonData`(5행)·`MutationRotationData`(20행)·`MutationEncounterPoolData`(20행)·`MutationDifficultyOptionData`(20행)·`MutationRuleData`(3행). 원본은 `master/live_dungeon_catalog.json`의 `mutation` 객체(generator-input, manifest sha256 `ea4ec42e…`), CSV는 `generate_content_datasets.cjs`가 만든다. **다섯 표 모두 `serveronly=true`**다.
+- `MutationCatalogLogic`은 `_GameDataRepositoryLogic:GetTable`(ServerOnly)로 읽는다. 따라서 **클라이언트에서는 카탈로그가 늘 비어 있고, 코드의 하드코딩 표가 실제로 쓰인다.**
+  - `MutationSchedulePolicyLogic.RotationByDay`(요일별 개방 목록)와 `GetMutationDungeons()`의 5던전 목록 fallback.
+  - `MutationDifficultyPolicyLogic.TierPoints`·`DefOptions`·`ResOptions`·`AtkOptions`와 `ComputeTotalScore`의 +3/+2/+2/+2, 보상 배율 fallback 5/3/4.
+  - 클라이언트 호출처: `ExpeditionDispatchUILogic`(686·821·1256행 `IsDungeonOpenToday`, 716~735행 `NormalizeConfigMap/NormalizeConfig/ResolveThemeKey`), `ExpeditionDispatchRosterViewSupportLogic:369~375`(개방·점수·보상 요약), `MutationDifficultyEditUILogic:145·260~263`(기본값·점수·보상%).
+- 값 대조(모두 일치 확인): CSV 요일표 = 코드 `RotationByDay`(평일 2개씩, 토·일 5개), 옵션 points = 코드 TierPoints(0/2/5/9)·불리언(보급3/함정2/회복2/라이벌2)·단계 points(0/1/2/3), effectValue = DefOptions/ResOptions(0/30/50/100)·AtkOptions(0/20/40/80), 규칙 5/3/4.
+
+**할 일.**
+1. `MutationRotationData`·`MutationDifficultyOptionData`·`MutationRuleData`의 `.userdataset`에서 `serveronly`를 `false`로 바꾼다(요일표·난이도 점수·보상%는 이미 클라이언트 UI에 표시되는 공개 값). `MutationDungeonData`·`MutationEncounterPoolData`는 서버 전용 유지. `generate_content_datasets.cjs`의 `queueMeta`는 기존 파일을 덮지 않으므로 생성기 수정은 불필요하지만, 새로 만들 때를 위해 세 표만 `serveronly:false`가 되도록 이름 목록을 받게 고치는 것을 검토한다.
+2. `MutationCatalogLogic`: 공개 세 표를 `_DataService:GetTable`로 읽는 `EnsurePublicLoaded()`(양쪽 실행)와, 그것 + 던전·조우 표를 읽는 서버용 `EnsureLoaded()`로 나눈다. 공개 로더는 fail-closed로 검증한다(요일 1~7·정수 sortOrder, 옵션 `fieldId`별 `valueType` 고정표, 필드 누락·불리언 `ENABLED` 행 누락·`LEVEL_0..n` 공백·중복 기본값 거부, 필수 ruleId 목록 누락 거부). `GetRuleValue(id, fallback)`는 없애고 `GetRequiredRule(id)`(로드 실패 시 0 + `log_error`)와 `GetOption(fieldId, optionKey)`를 둔다. 던전·조우 getter에는 `@ExecSpace("ServerOnly")`를 붙인다. `OnBeginPlay`는 양쪽에서 돌게 하고 클라이언트는 공개 로드만 검사한다. `CatalogLogic` 이름이라 `DIRECT_DATA_SERVICE` 규칙에 걸리지 않는다.
+3. `MutationRuleData`에 효과 규칙 6행을 **master JSON과 CSV 양쪽에** 같은 값으로 추가한다(생성기는 §9.2 이유로 실행하지 않음). 추가 후 `node -e "const c=require('crypto'),f=require('fs');console.log(c.createHash('sha256').update(f.readFileSync('master/live_dungeon_catalog.json')).digest('hex'))"`로 해시를 구해 `master/manifest.json`의 해당 항목 하나만 고친다(`refresh_master_manifest_hashes.cjs`는 병행 세션의 `master/dungeons.json` 변경까지 승인해 버리므로 쓰지 않는다). JSON은 LF·BOM 없음, CSV는 BOM+LF다. `MutationRuleData`는 manifest `MINIMUM 3`이라 manifest 행 수 수정은 불필요하다.
+
+   | ruleId | unit | intValue | 현재 코드 위치 |
+   |---|---|---:|---|
+   | SUPPLY_SHORTAGE_START_SUPPLY | SUPPLY | 50 | `MutationDifficultyPolicyLogic.BuildEnvironmentMutation`, `ManualExplorationRunDomainLogic:404`, `AutoExplorationSimulationLogic:349` |
+   | SUPPLY_SHORTAGE_MAX_SUPPLY | SUPPLY | 70 | `ManualExplorationRunDomainLogic:403`, `AutoExplorationSimulationLogic:348` |
+   | TRAP_OVERLOAD_DAMAGE_BP | BP | 20000 | `BuildEnvironmentMutation` |
+   | RECOVERY_REDUCTION_REST_HEAL_BP | BP | 5000 | `ManualExplorationPartyDomainLogic.ApplyRecoveryAttenuation`의 `math.floor(adjustedBp / 2)` → `math.floor(adjustedBp * 규칙 / MANUAL_BP_FULL)`(정수 입력에서 같은 값) |
+   | RIVAL_BUFF_POWER_PERCENT | PERCENT | 125 | `ManualExplorationRunDomainLogic:408`, `AutoExplorationSimulationLogic:354` |
+   | RIVAL_BUFF_MOBILITY_FLAT | FLAT | 1 | 같은 두 곳의 `(party.mobility or 1) + 1` |
+
+4. `MutationSchedulePolicyLogic`: `RotationByDay` 속성과 5던전 fallback 목록을 지운다. `IsDungeonOpenToday`는 변이 던전이면 `_MutationCatalogLogic:GetOpenDungeonIdsForDay(day)`만 보고, 카탈로그를 못 읽으면 **닫힘(false)**. `GetOpenDungeonsToday`도 같다. `GetMutationDungeons/GetMutationDungeon`은 카탈로그 위임(서버). 요일 계산(`18000000`·`86400000`·`(dayNum + 3) % 7 + 1`)은 J2라 그대로 둔다. `GetDayName`은 숫자가 없으므로 유지.
+   - **확인할 것:** fallback이 쓰던 locale key `ui.manual.mutation.dungeon.{forest,lava,snow,ruins,canyon}_{name,summary}` 10개는 이 파일 외에 참조가 없다(2026-09-29 grep). 참조를 없애면 `audit_localization`/`audit_release`가 고아 키로 실패할 수 있다. 결과를 보고 ① 키를 `LocaleAdventureData.csv`·`ContentLocaleKeys.csv`에서 지우거나(병행 세션이 이 두 파일을 수정 중이면 대기) ② 던전 표시 이름을 locale로 옮기는 별도 작업으로 넘긴다. CSV `displayName`이 한국어 원문이라는 점도 같이 기록돼 있다.
+5. `MutationDifficultyPolicyLogic`: 네 속성 표를 지우고 카탈로그 옵션으로 계산한다.
+   - `GetOptionPoints(fieldId, optionKey)`, `GetLevelPercent(fieldId, level)`(`LEVEL_<n>`의 `effectValue`) 메서드 추가. `ComputeTotalScore`는 tier·불리언(`ENABLED`)·단계 옵션의 points 합.
+   - `NormalizeConfig`의 유효성 검사(`DefOptions[x] == nil` 등)는 `GetOption` 존재 여부로. 카탈로그가 없으면 기본값으로 정규화되고 `ValidateConfig`가 비기본 설정을 거부한다(fail-closed).
+   - `ResolveEntryConfig` 첫 줄에 `if not _MutationCatalogLogic:EnsureLoaded() then return {ok=false, code="MUTATION_CATALOG_UNAVAILABLE"} end`(변이 던전일 때만). 코드는 `SystemTextData`/locale 문구가 필요한지 확인한다.
+   - `GetExp/DropRate/MesoMultiplier` → `GetRequiredRule`. 효과 규칙 getter `GetSupplyShortageRule()`·`GetRivalBuffRule()`·`GetRestHealBp()` 추가.
+   - 속성 표를 직접 읽는 외부 코드를 메서드 호출로 바꾼다: `AutoExplorationCombatLogic:195~199`, `PlayerRunStateSupportLogic:960~964`(둘 다 `.DefOptions[...]`·`.ResOptions`·`.AtkOptions` 읽음, 병행 세션 목록에 없음).
+   - `ResolveEncounterGradeOrder`의 LOWER=1…HIGHEST=4는 H3에서 옮기지 않는다(원장 J6 2건, H4에서 `DungeonCatalogData.gradeOrder`로 해석하는 방안 검토).
+6. 테스트 갱신:
+   - `tools/msw/mlua_test_harness.py`의 `create_harness()`는 `MutationDifficultyPolicyLogic`·`MutationSchedulePolicyLogic`을 미리 올리지만 `MutationCatalogLogic`은 올리지 않는다. 카탈로그를 필수로 만들면 이 둘을 쓰는 다른 회귀가 깨지므로, 하네스에 CSV 기반 `_DataService` 포트(공개 세 표만)와 `MutationCatalogLogic` 로드를 추가한다(기존 `ExplorationNumericRuleData` 포트와 같은 방식). 하네스는 공유 파일이므로 `git status`로 병행 수정 여부를 먼저 확인한다.
+   - `tests/exploration/mutation_catalog_boundary_regression.py`: `GetRuleValue`→새 API, `RotationByDay` 주입 사례 유지, 누락 시 거부 사례(필수 규칙 1개 삭제·레벨 공백·옵션 필드 누락)와 "카탈로그 없음 → 변이 던전 닫힘" 사례 추가.
+   - `tests/exploration/mutation_entry_contract_regression.py:73`의 `AtkOptions[3].percent` 검사는 다른 여러 줄 속성으로 바꾸고, `GetLevelPercent('monsterAtk',3)==80` 검사를 추가한다.
+   - `tests/exploration/mutation_gameplay_regression.py`도 같은 다섯 표를 읽으므로 실행해 본다.
+7. 결과 예상: `MutationSchedulePolicyLogic` 28 → 3(J2만), `MutationDifficultyPolicyLogic` 22 → 약 4, 효과 위치 파일에서 추가 10여 건 감소.
+
+### 9.6 H3-b 스킬 각인 개수 검증 (J8 6)
+
+- `Skill/Catalog/SkillEconomyCatalogLogic.mlua`: 163행 `enabledCount ~= 37 or #poolBySlot.WEAPON ~= 11 or … ~= 13`, 114행 `enabledCount ~= 9 or totalProbabilityBp ~= 10000`, 93행 `rank > 9`, 376행 `for i = 1, 9 do`(등급 추첨 반복).
+- manifest가 이미 `EngravingOptionPoolData 37 EXACT`, `EngravingRuleData 9 EXACT`를 소유한다. 코드 쪽은 "행 수는 manifest, 코드는 구조 불변식"으로 바꾼다: 풀은 슬롯 3종 각각 활성 1행 이상 + 비활성 없이 전 행 활성(현재 의미 보존: `enabledCount == 로드한 행 수`), 등급은 rank 1..N 연속·N = 로드한 행 수, 확률 합 = `BASIS_POINTS`(10000은 bp 척도, H2에서 J2). 376행 반복 상한은 로드한 등급 수로.
+- 슬롯별 11/13/13이 다른 곳(UI 격자·각인 스크롤 상점 등)에서 전제되는지 `grep -r "EngravingOptionPool\|poolBySlot"`로 먼저 확인한다. 전제하는 곳이 있으면 그 개수도 데이터에서 파생시킨다.
+- 테스트: `tests/economy/engraving_refine_regression.py`는 병행 세션이 수정 중이다. 새 사례는 별도 파일(예: `tests/economy/engraving_catalog_count_regression.py`)로 만들고 `test_catalog.json`·`tests/README.md`에 등록한다.
+
+### 9.7 H3-d 배치 기본 칸·공유 보스 칸 (J8 20)
+
+- 대상: `PlacementCombatGridLogic.DefaultCell`의 `{19,27,35,11,43}`/`{22,30,38,14,46}`, `SharedBossCombatPolicyLogic.BossAnchorCell`의 21과 `SlotAnchorCell`의 3×3 표.
+- **주의: `DefaultCell`은 클라이언트에서도 불린다**(`Replay/PlacementCombatPresenterLogic.mlua:674`, cue에 cell이 없을 때). `CombatSpatialRuleData`와 `CombatSpatialCatalogLogic`은 ServerOnly다. 선택지:
+  - (a) 서버 cue에 항상 `cell`이 있는지 확인하고(`HeadlessCombatResultLogic` SPAWN cue), 있으면 클라이언트 fallback을 제거한 뒤 서버만 데이터를 읽는다.
+  - (b) 칸 표를 client-safe 표로 둔다.
+  - (a)가 가능하면 (a)로 하고, 확인 근거를 이 절에 기록한다.
+- `CombatSpatialRuleData.csv`에 행 추가(값·min·max·note 형식). 예: `PARTY_DEFAULT_CELL_1..5`, `MONSTER_DEFAULT_CELL_1..5`, `SHARED_BOSS_ANCHOR_CELL`, `SHARED_BOSS_SLOT{1..3}_CELL{1..3}`(20행, 범위 1~56). `CombatSpatialCatalogLogic`이 manifest 행 수(`ManifestRows`)와 필수 ID를 검사하므로 필수 목록에 추가하고, **`DataSetManifestData.csv`의 `CombatSpatialRuleData` 행 `minRows` 29 → 49를 그 한 줄만 고친다**(§9.2).
+- 그 밖의 칸 기하(`-516.2 + column * 137.75 …`, `CellCount 56`·`Columns 8`·`TeamColumns 4`)는 H1 판정대로 J6이지만 판 모양 자체다. H3에서는 옮기지 않고 H4 전투 계수 단계에서 판단한다(값 변경은 판 전체 재설계라 사실상 코드 유지 후보).
+- `PresentationAnchor`의 `x=0.50,y=0.25`…는 원장에서 J6("positionMilli 입력")으로 판정했으나 **틀렸다.** 실제 `positionMilli`는 `cellResolver(cell)`에서 오고, 앵커는 `PlacementCombatPresenterLogic:704~706`의 화면 배치에만 쓰인다. H3-c 재판정에서 J1로 고치고 원장 판정 규칙(`FINDINGS`의 `x\s*=\s*0\.\d+` 행)을 삭제한다.
+- 변경 후 §9.3 절차로 지문 6개 불변 확인.
+
+### 9.8 H3-c 줄 단위 예외 등록기
+
+- 계획 §4.3대로 "정확한 파일·메서드·원문·값"을 fixture에 등록하고, 분류기가 그 줄의 그 값만 `registeredExceptionNumbers` 버킷으로 옮긴다. 파일·메서드 전체 면제는 금지.
+  - fixture 예: `tools/msw/fixtures/tuning_line_exceptions.json` — 항목마다 `file`·`method`·`value`·`occurrence`·`source`(공백 정규화 원문)·`judgement`(J1~J5)·`reason`·`registeredAt`.
+  - `hardcode_inventory.cjs`는 기존 규칙 → H2 규칙 뒤, 튜닝 후보로 떨어지기 직전에만 대조한다.
+  - 테스트: 원문이 바뀌면 등록이 풀려 다시 튜닝 후보가 된다 / 존재하지 않는 등록 항목(stale)은 실패 / J6~J8 판정 항목은 등록 거부 / 같은 줄의 다른 값은 영향 없음. 선택 게이트 입력 지문(`audit_release_select.cjs`의 TUNING 입력 목록)에 fixture를 추가한다.
+- 등록 1순위: `Skill/Catalog/SkillSourceCatalogLogic.mlua`의 `GetCombatRule` 표와 `firstJobCode` 100~500(원장 J8 65·J6 4).
+  - `DATA_EDIT_HERE.md`와 `SkillDefinitionCatalogLogic:ResolveRetiredSlotSkill`·`CharacterDomainLogic:BackfillCharacterSkills`에 따르면 `unique_first_job_*`는 로드 때 10계열로 전환되는 **은퇴 호환 정의**다. 남은 호출처(`PlacementCombatManaLogic:15·20`, `SkillDescriptionPresenterLogic:470`, `PresentationAssetCatalogLogic:404·424`, `SkillDefinitionCatalogLogic:332·356`, 배치 전투 presenter 2곳, `TestingFixtureRunnerLogic`)가 과거 저장 스냅샷·리플레이 해석용임을 확인한다.
+  - 확인되면 §2 예외(J3 "저장본 재현용 옛 계수")로 판정을 바꿔 등록한다. 신규 획득 경로에서 이 표를 읽는 곳이 있으면 등록하지 말고 보고한다.
+- 그 밖의 후보: 원장 J1~J5인데 H2가 못 옮긴 305건 중 코덱 내부 계수(`PersistenceTextKeyCodecLogic`·`ExplorationJournalCodecLogic` 등 J3 126)와 fixture 외 Maker 시험값(`SkillShowcaseUILogic` 12·`GameRequestBridgeMakerTestingSupportLogic` 9 등 J5 25). 등록은 H4가 끝난 뒤 남은 수를 보고 판단해도 된다.
+
+### 9.9 H3 검증 (마친 뒤 한 번에)
+
+1. `node --test tools/msw/tests/tooling/retained_number_patterns.test.cjs tools/msw/tests/tooling/codec_algorithm_numbers.test.cjs tools/msw/tests/tooling/incremental_release_audit_execution.test.cjs tools/msw/tests/tooling/dependency_cycle_ratchet.test.cjs`
+2. `python -B tools/msw/tests/exploration/mutation_catalog_boundary_regression.py`, `mutation_entry_contract_regression.py`, `mutation_gameplay_regression.py`, 새 각인 개수 테스트, `python -B tools/msw/tests/storage/content_manifest_startup_regression.py`
+3. `node tools/msw/audit_release.cjs`의 failures에 `MASTER_FILE_HASH`가 없는지 확인한다(`lib/audit_master_data.cjs`는 라이브러리라 단독 실행하지 않는다). `node tools/msw/audit_localization.cjs`로 고아 키를 확인한다.
+4. 순환 래칫: 새 호출(`AutoExplorationCombatLogic`→`MutationDifficultyPolicyLogic` 등)이 SCC를 만들지 않았는지 `node tools/msw/probes/dependency_cycle_snapshot.cjs`로 확인(순환 0이 현재 상태).
+5. Maker: refresh → build Error 0 → Play → normal 로그에 `DE-DATA MUTATION_*` 오류 없음 → `Navigate("OPEN_SQUAD_FORMATION")` 후 변이 던전 개방 표시·난이도 편집 점수 로그 확인(R1·R2 규칙) → server_main에서 `_MutationDifficultyPolicyLogic:ComputeTotalScore({monsterTier='HIGHEST',supplyShortage=true,trapOverload=true,recoveryReduction=true,physicalDef=3,magicRes=3,monsterAtk=3,rivalBuff=true})==27`, client에서 같은 값 로그 → §9.3 지문 6개.
+6. `tuning_candidate_ledger.cjs --write`, `hardcode_inventory.cjs --summary`로 감소량 기록, §9.12 표 갱신.
+
+### 9.10 H4 순서와 파일별 메모 (병행 세션 파일 제외)
+
+값은 그대로 옮기고, 기존 규칙표에 행을 추가하는 것을 우선한다(§4.1). 영역마다 값 대조 테스트 → 원장 재생성 → Maker 확인. 괄호는 2026-09-29 기준 튜닝 후보 수.
+
+1. **공유 보스** — `Exploration/Domain/SharedBossEncounterDomainLogic`(39), `Combat/Policy/SharedBossCombatPolicyLogic`(나머지 12), `Exploration/Domain/SharedBossClockSupportLogic`(8).
+   - 이미 있는 행과 중복된 코드: `SHARED_BOSS_MAX_SLOTS=3`(`ExplorationNumericRuleData`) ↔ 코드 `property integer MaxSlots = 3`, `SHARED_BOSS_THREAT_SWITCH_NUMERATOR=110` ↔ `score * 100 > baseline * 110`, `SHARED_BOSS_MS_PER_DUNGEON_TICK=1000` ↔ 시계 `1000`.
+   - 남은 값: `maxTicks 2400`(6곳), 기본 스탯 `attack 30/magic 30/defense 10/resist 10/maxHp 100`, 보스 손실 `loss = 5`, 보상 가중 `4000/3000/3000`, `score >= 0.1`, 시계 `maxGauge 299`·`ready 100`·`stepMs 50`·`guard < 20000`.
+   - 받을 곳은 `ExplorationNumericRuleData`(MINIMUM이라 manifest 수정 불필요, `SHARED_BOSS_` 접두사).
+   - `resourceScore = 1500` 등 `_ExplorationRuleCatalogLogic:GetInteger(...) or 1500` 형태는 fallback 삭제(fail-closed)만 하면 된다.
+2. **전투 계수** — `Combat/Domain/UniqueSkillEvolutionCombatLogic`(17), `MonsterSkillCombatLogic`(13)·`MonsterSkillPassiveLogic`(11)(`statusSec + 3`, `thresholdBp or 3500`, `storeCapBp or 6000`, `curseBp or 1500`, `hp <= maxHp*.3` 등), `PlacementCombatManaLogic`·`CombatManaStateLogic`(둘 다 `MaxMp = 3`·`DamageTakenGain = 0.5`로 **중복**, 0.75초 재획득 간격), `HeadlessCombatEffectLogic`/`VitalEffectLogic`의 `thresholdBp or 3500`.
+   - `SkillMasteryScalingLogic`(9)의 기본값 2000/6000/1500은 `DATA_EDIT_HERE.md`에 "미작성 기본값 2000/6000, 1500/3초, 3초"로 문서화돼 있다. `MonsterSkillCatalogLogic` 상한 표와 함께 `CombatRuntimeRuleData`(EXACT 104 → manifest 1행 수정 필요) 또는 `SkillSystemRuleData`(병행 수정 중) 중 하나로 옮긴다. 상한은 로더 검증 계약이라 J4 성격인지 H1 판정을 다시 본다.
+   - `PlacementCombatGridLogic`의 `speedBp * 1.15`(추격 가속)도 이 단계.
+   - 전투 파일은 모두 §9.3 지문 비교 대상이다.
+3. **챔피언스** — `Champions/Domain/ChampionsMatchRosterDomainLogic`(34: 기본 스탯 1000/100/40/500, 역할 배율 1.5/0.8/1.3, `baseStat` 최소 5·`avgPower/10`, `defense*0.08`), `ChampionsMatchDomainLogic`(17: 전략 배율 100/110/120/130, 보관 20, 준비 시간 1000/60000, 보스 승 판정 `seed % 3`·`% 7`, 토큰 5개), `ChampionsBracketDomainLogic`(5: 기본 순위 6). 받을 곳 `Champions*Data`/`ChampionsRuleData`(manifest 모드 확인).
+4. **탐험 환경·보상** — `ManualExplorationRunEnvironmentSchemaSupportLogic`(붕괴 180·경고 30·불안정 15는 이관, `legacyPacing` 분기의 100/10/5는 구 run 호환 J3로 코드 유지), `ExplorationFrozenLayoutSupportLogic`(180/30/15 중복), `DungeonExperienceLogic`(보너스 상한 2000·반올림 5000), `DungeonExplorationRulesLogic`(8), `ManualExplorationRunDomainLogic`(나머지), `AutoExplorationDecisionLogic`, `ExplorationRuleCatalogLoaderLogic`(7: `50000`·`10000` 상한은 로더 계약이라 J4 재판정 후보). 받을 곳 `ExplorationNumericRuleData`.
+5. **미니게임 표현(서버 점수에 영향)** — `ManualExplorationMiniGame{Timing,Hazard,Motion}Logic`(22·15·10). 서버가 `clientScore`로 받아 clamp하는 점수 식(`0.72 + 0.20 * accuracy`, 목표 범위 95~285, 판정 0.7/0.97)은 client-safe `ManualPresentationRuleData`로 옮긴다.
+6. **문의·LiveOps·진단 운영 정책(J7)** — `Support/**`(Application 27·Discord 21·Inquiry storage 15·Policy 15·UI 15·CaseDiscord 9), `LiveOps/Application/{LiveOpsObservation,LiveOpsAnalytics}Logic`, `Shared/Common/DiagnosticLogLogic`, `Mail/Application/PersonalMailDeliveryLogic`, `Shared/Persistence/PlayerSaveCoordinatorComponent`(checkpoint 30초·대기 0.05·30초 제한).
+   - 먼저 기존 `RequestRateLimitData`·`SharedStoragePolicyData`·`PersistenceRuntimePolicyData`에 같은 뜻의 행이 있는지 대조한다.
+   - 없으면 운영 정책 표를 새로 만든다(예: `SupportPolicyData`, `LiveOpsPolicyData`: 새 `.userdataset`+CSV+manifest+`class_roles.csv` CATALOG+로더+스키마 테스트).
+   - **manifest·`class_roles.csv`가 병행 수정 중이면 새 표 생성은 대기한다.**
+   - `Operator/**`는 병행 세션 파일이라 제외.
+7. **저장 한계 대조(J7 48, 값 변경 금지)** — `LiveExplorationCheckpointStorageLogic`(세그먼트 12000·인라인 49152는 이미 `GetLimit(name, fallback)` 구조), `ExplorationCheckpointStorageLogic`, `ExplorationJournalStorageLogic`, `SharedStorageLogic`(LKG 256·2MB), `AutoSnapshotRetentionLogic`. `PersistenceDomainData`·`SharedStoragePolicyData`에 같은 값이 있으면 그 값을 읽게 하고, 없으면 코드 유지 + 공학 한계(J4)로 재판정한다. 이 단계는 DB 크레딧 비교(`credit_connected_bootstrap_probe`, 의존 순환 계획 §9.4.4의 빠른 게이트)를 같이 돌린다.
+8. **병행 세션 종료 후**: 시설·리그·상점·운영자·정산·`PlayerResourceSupportLogic`·`PlayerClientSnapshotProjectorLogic` 등 §9.2 목록 파일.
+
+### 9.11 H5로 넘길 때
+
+- H4 뒤 `audit_release.cjs --check TUNING_CANDIDATE_REGRESSION --subject "<global>" --state <상태표>`가 PASS면 `audit_baseline.json`의 `tuningNumberCandidatesExFixture`를 실측값으로 **내린다.**
+- 143을 넘으면 §9.8 등록기로 J1~J5 잔여를 등록하거나 추가 이관한다. 기준선을 올리는 변경은 금지.
+
+### 9.12 진행 기록 (다음 세션이 이어 적는다)
+
+| 날짜 | 단계 | 튜닝 후보 | 비고 |
+|---|---|---:|---|
+| 2026-09-27 | H2 완료 | 1491 | §8 |
+| 2026-09-29 | H3 착수 조사 | 1495 | 순환 해소 뒤 재측정. 코드 변경 없음. 지문 3/6 수집(§9.3) |
+| 2026-09-29 | H3-a 구현·호스트 검증, Maker 대기 | 1440 | 기존 값 6개 이관·공개 카탈로그 통합. 호스트 42건 통과, 기준선 143 유지 |
+
+### 9.13 이번 재개 상태 (2026-09-29)
+
+- 🟡 H3-a: 공개 일정·난이도 옵션·보상/효과 규칙을 `EnsurePublicLoaded`로 원자 로드한다. 공개 세 표는 client-safe이며 던전·조우 표는 서버 전용을 유지한다. 중복 수치 표와 합성 던전·조우 fallback을 제거했고, 기존 값 그대로 master·CSV에 효과 규칙 6행을 추가했다. 서버 입장은 카탈로그 준비 실패를 거부한다. Maker 미검증이므로 단계 완료는 아니다.
+- 원장 재생성 후 튜닝 후보 1495 → 1440, retained 판정 미대조 0·위반 0. 기준선 143은 유지한다.
+- 호스트 검증: 공개 카탈로그 경계 9건, master/CSV 값·공개 범위 대조 1건, 입장·저장 계약 12건, 변이 게임플레이 9건, 시작 manifest 11건 통과(합계 42). 의존 순환 0. 이전 순환 해소로 바뀐 설정 도메인·권한 도메인·자원 델타 의존성을 테스트 하네스에 맞췄다.
+- `audit_localization.cjs`는 FAIL: Economy/Operations locale 정렬, monster_info·crystal 키의 route 미등록, 상점 상품 source 불일치. 해당 CSV는 시작부터 수정 중인 병행 작업 영역이라 정렬/생성/삭제하지 않았다. 제거된 변이 fallback의 locale 키도 공유 CSV 정리 시 함께 검토한다.
+- 문서: `Architecture_Guide.md`, 부록 16, `DATA_EDIT_HERE.md`에 공개 데이터 소유권과 편집 위치를 반영했다.
+- 병행 작업 종료 여부를 질문한 상태다. §9.2의 Maker 충돌 방지를 위해 stop/refresh/play/clear_logs는 아직 호출하지 않았다. 로컬 수정은 Maker에 미반영이다.
+- 남음: H3-a 고아 locale 정리·Maker 검증, H3-b/d/c, H4, H5. 완료나 게이트 통과로 판정하지 않는다.
+
+### 9.14 계속 진행 (2026-09-29)
+
+- H3-a Maker: refresh 후 빌드 Error 0·Warning 48. 서버/클라이언트 `MUTATION_READY` 및 `score=27 atk=80` 확인. Navigate `OPEN_SQUAD_FORMATION`은 BASE/SQUAD, `OPEN_DUNGEON_EXPEDITION`은 MODAL/DUNGEON_EXPEDITION 전환 완료. 편집기 내부 선택 검증은 Play 종료로 미실행.
+- 전투 기준 지문: MIXED_ATTRIBUTES·TEMP_REDUCTION·BOSS 3개는 §9.3과 동일하고 repeat=true. 이후 외부 Play 종료를 관찰해 MANY_UNITS·RIVAL·ZERO_HP_ENTRY는 미확인. 최종 실행에서 전체 재수집한다.
+- 검증 선행 수정: `OperatorAssetMutationLogic.ReadBalance`의 반환형을 table→any로 정정했다. 실제 계약인 숫자 또는 nil을 유지하며 `LEA 1120 table/integer` 빌드 오류를 해소했다. 파라미터·자산 처리 동작은 그대로다.
+- 🟡 H3-b: 각인 등급은 로드 행 수와 연속 rank, 옵션 풀은 전 행 활성·슬롯별 최소 1개를 검사한다. 행 수는 manifest가 소유하고 추첨 반복은 로드된 등급 수에서 파생한다. 호스트·Maker 검증 예정.
+- 🟡 H3-d: 기본 배치·공유 보스 칸 20개를 `CombatSpatialRuleData`에 같은 값으로 추가하고 EXACT 29→49로 동기화했다. 현재 SPAWN cue는 `HeadlessCombatLogic`에서 `cell`을 전달하지만 클라이언트의 기존 누락 cue fallback도 보존하기 위해 §9.7의 (b)를 선택했다. 공간 규칙만 client-safe로 공개하고 `GetDeploymentRules`로 양쪽에서 캐시한다. 무기 도달거리 표와 나머지 서버 카탈로그 API는 서버 전용 유지. 호스트·Maker 검증 예정.
+- H3-b/d 호스트: 새 각인 개수 4건·배치 규칙 4건, 기존 각인 정제 5건·공유 보스 수명 11건 통과. Maker 재검증 전이라 🟡 유지.
+- 🟡 H3-c: 정확한 파일·메서드·원문·숫자·숫자 순번·동일 원문 순번으로만 등록하는 `tuning_line_exceptions`를 추가했다. stale·중복·J6~J8 등록은 실패한다. 신규 등록기 및 기존 분류기 테스트 12건 통과. 은퇴 고유 정의와 화면 앵커만 개별 등록했고, 일반 획득 풀은 현행 고유 카탈로그를 사용함을 호출부로 확인했다.
+- H3 추가 검증: Maker 각인 9등급·옵션 11/13/13·서버/클라이언트 배치 19/21, 변이 5개 목록·화요일 SNOW/RUINS 개방·편집기 점수 27 확인. MANY_UNITS·RIVAL 지문도 기존과 일치·repeat=true. 마지막 ZERO_HP_ENTRY는 다시 Play 종료로 미확인. 공유 보스 증분 회귀의 기존 하네스 누락 의존성을 정리한 뒤 27건 통과.
+- 🟡 H4 공유 보스: 기본 스탯·2400틱 제한·기여도 가중치/하한 10행을 기존 `ExplorationNumericRuleData`로 이관했다. 혼잡 보급 손실은 기존 `MANUAL_CONGESTION_SUPPLY_LOSS`, 최대 슬롯·위협 가중치·시계도 기존 규칙을 재사용한다. 값은 그대로이며 반복 전투에서 캐시를 재사용한다. 증분 회귀 30건·통합 회귀 26건·시작 manifest 11건 통과. Maker 빌드 Error 0·Warning 48, 서버 `slots=3 maxTicks=2400 hp=100 atk=30 weights=4000/3000/3000 eligible=0.1 threat=2/1/110` 확인.
+- 전체 전투 재검증: 14:43 시작, 14:47:49에 Play 종료를 관찰했다(이번 실행에서 에이전트 stop 호출 없음, 원인 미확인). MIXED_ATTRIBUTES·TEMP_REDUCTION·BOSS는 기존 지문과 동일·match=true·dropped=0. MANY_UNITS 두 번째 실행 중 끊겨 전체 SUMMARY는 수집하지 못했다. `SourcePin=e54bc6811e98c70b5fdbfcee76c6e2c1c2fe26d3799f966ed0ff200023b0c46e`, 기대 JSON·커밋 로그는 아직 갱신하지 않았다.
+- 🟡 H4 미니게임: 자물쇠 점수·목표 범위·품질 임계값, 쇠창살 중앙 판정·샘플 간격, 화살 경고·초기 간격·무적 시간·경계 14개를 기존 공개 `ManualPresentationRuleData`로 이관했다. 3개 실행 로직은 첫 조회 후 캐시하고 로더는 필수 키·범위·상호 관계를 검사한다. 호스트·Maker 검증 예정.

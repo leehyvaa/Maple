@@ -36,6 +36,8 @@ script HeadquartersLeaguePresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Confirms that the product-home league panel presenter is available on the client.
+		-- Build the pool before the first viewport layout pass so every row is scaled once.
+		self:EnsureRows()
 		log("DE-LEAGUE HOME_PRESENTER_READY")
 	end
 
@@ -73,7 +75,8 @@ script HeadquartersLeaguePresenterLogic extends Logic
 		end
 		local ticket = league.ticket
 		local balance = ticket ~= nil and (ticket.balance or 0) or 0
-		return league.matchAvailable == true and balance > 0
+		-- Playoff rounds never spend a pass, so an empty balance must not lock a qualified expedition out.
+		return league.matchAvailable == true and (balance > 0 or league.ticketRequired == false)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -262,31 +265,52 @@ script HeadquartersLeaguePresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void EnsureRows()
-		-- The UI keeps one authored row/emblem template; recreate the fixed twelve-row pool
-		-- with the legacy names so the rendering contract stays unchanged.
+		-- Preserve the authored column rectangles and 54-unit row pitch when cloning the pool.
+		-- Existing rows belong to the viewport layout; data refresh must not reset their geometry.
 		local panel = _EntityService:GetEntityByPath("/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME/LeaguePanel")
 		if not isvalid(panel) then return end
-		local rowTemplate = panel:GetChildByName("RowTemplate", false)
-		local emblemTemplate = panel:GetChildByName("RowEmblemTemplate", false)
-		for index = 1, self.RowCount do
-			local y = -88 - (index - 1) * 25
-			local row = panel:GetChildByName("Row" .. tostring(index), false)
-			if not isvalid(row) and isvalid(rowTemplate) then row = rowTemplate:Clone("Row" .. tostring(index)) end
-			if isvalid(row) then
-				row.UITransformComponent.anchoredPosition = Vector2(26, y)
-				row.Enable = true
+		local created = 0
+		for _, suffix in ipairs({"", "Emblem", "Name", "Played", "Points", "Score"}) do
+			local template = panel:GetChildByName("Row" .. suffix .. "Template", false)
+			if not isvalid(template) then
+				log_error("DE-LEAGUE HOME_TEMPLATE_MISSING suffix=" .. suffix)
+				return
 			end
-			local emblem = panel:GetChildByName("Row" .. tostring(index) .. "Emblem", false)
-			if not isvalid(emblem) and isvalid(emblemTemplate) then
-				emblem = emblemTemplate:Clone("Row" .. tostring(index) .. "Emblem")
+			for index = 1, self.RowCount do
+				local name = "Row" .. tostring(index) .. suffix
+				local row = panel:GetChildByName(name, false)
+				if not isvalid(row) then
+					row = template:Clone(name)
+					local origin = template.UITransformComponent.anchoredPosition
+					row.UITransformComponent.anchoredPosition = Vector2(origin.x, origin.y - (index - 1) * 54)
+					row.Enable = true
+					created += 1
+				end
 			end
-			if isvalid(emblem) then
-				emblem.UITransformComponent.anchoredPosition = Vector2(78, y - 2)
-				emblem.Enable = true
-			end
+			template.Enable = false
 		end
-		if isvalid(rowTemplate) then rowTemplate.Enable = false end
-		if isvalid(emblemTemplate) then emblemTemplate.Enable = false end
+		if created > 0 then log("DE-LEAGUE HOME_POOL_READY rows=" .. tostring(self.RowCount) .. " cells=" .. tostring(created)) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method table ResolveDisplayRows(table league)
+		-- During the promotion playoff the home table follows the playoff race (matches played / total score)
+		-- instead of the finished regular standings; every other phase shows the regular table.
+		if league == nil then
+			return {}
+		end
+		local playoff = league.playoff
+		if league.phase ~= "PLAYOFF" or playoff == nil or type(playoff.ranking) ~= "table" or #playoff.ranking == 0 then
+			return league.standings or {}
+		end
+		local rows = {}
+		for _, entry in ipairs(playoff.ranking) do
+			table.insert(rows, { rank = entry.rank, teamId = entry.teamId, teamNameId = entry.teamNameId,
+				displayName = entry.displayName, emblemId = entry.emblemId, isPlayer = entry.isPlayer == true,
+				played = tostring(playoff.playedMatches or 0) .. "/" .. tostring(playoff.totalMatches or 0),
+				points = "-", performance = entry.score or 0 })
+		end
+		return rows
 	end
 
 	@ExecSpace("ClientOnly")
@@ -295,7 +319,7 @@ script HeadquartersLeaguePresenterLogic extends Logic
 		-- Each row has dedicated columns (Rank, Emblem, Name, Played, Points, Score)
 		-- guaranteeing perfect tabular alignment across all team name lengths and numbers.
 			self:EnsureRows()
-			local rows = league ~= nil and (league.standings or {}) or {}
+			local rows = self:ResolveDisplayRows(league)
 		for index = 1, self.RowCount do
 			local entity = _EntityService:GetEntityByPath(self.RowPathPrefix .. tostring(index))
 			local emblem = _EntityService:GetEntityByPath(self.RowPathPrefix .. tostring(index) .. "Emblem")
@@ -354,9 +378,15 @@ script HeadquartersLeaguePresenterLogic extends Logic
 		local balance = ticket ~= nil and (ticket.balance or 0) or 0
 		local maximum = ticket ~= nil and (ticket.maximum or 0) or 0
 		if isvalid(context.LeagueStartButton) then
-			context.LeagueStartButton.Entity.TextGUIRendererComponent.Text =
-				_PresentationCopyCatalogLogic:Text("ui.league.007")
+			local label = _PresentationCopyCatalogLogic:Text("ui.league.007")
 				.. " (" .. tostring(balance) .. "/" .. tostring(maximum) .. ")"
+			if league ~= nil and league.ticketRequired == false and league.playoff ~= nil then
+				-- A playoff round spends no pass, so the button shows playoff progress instead of the balance.
+				label = _PresentationCopyCatalogLogic:Text("ui.league.004") .. " ("
+					.. tostring(math.min(league.playoff.currentMatch or 1, league.playoff.totalMatches or 0))
+					.. "/" .. tostring(league.playoff.totalMatches or 0) .. ")"
+			end
+			context.LeagueStartButton.Entity.TextGUIRendererComponent.Text = label
 			context.LeagueStartButton.Enable = self:CanEnterFromHome(league)
 			log("DE-LEAGUE HOME_START_ENABLE enable="
 				.. tostring(context.LeagueStartButton.Enable)
@@ -366,8 +396,9 @@ script HeadquartersLeaguePresenterLogic extends Logic
 		end
 		if isvalid(context.LeagueRechargeButton) then
 			local remaining = ticket ~= nil and (ticket.rechargeRemaining or 0) or 0
+			local amount = ticket ~= nil and (ticket.rechargeAmount or 1) or 1
 			context.LeagueRechargeButton.Entity.TextGUIRendererComponent.Text = "+"
-			context.LeagueRechargeButton.Enable = remaining > 0 and balance < maximum
+			context.LeagueRechargeButton.Enable = remaining > 0 and balance + amount <= maximum
 		end
 	end
 

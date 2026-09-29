@@ -541,6 +541,7 @@ function selectionPlan(root, rule, subject) {
   if (rule === "TUNING_CANDIDATE_REGRESSION") {
     return { files: ["tools/msw/audit_baseline.json","tools/msw/inventory/hardcode_inventory.cjs",
       "tools/msw/lib/codec_algorithm_numbers.cjs","tools/msw/lib/retained_number_patterns.cjs",
+      "tools/msw/lib/tuning_line_exceptions.cjs","tools/msw/fixtures/tuning_line_exceptions.json",
       "tools/msw/class_roles.csv"], contextFiles: allMlua(root) };
   }
   const preview = evaluateStatic(root, rule, subject);

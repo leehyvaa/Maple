@@ -469,8 +469,10 @@ script ExpeditionDispatchRosterViewSupportLogic extends Logic
 		for _, value in pairs(stats) do maximum = math.max(maximum, math.ceil(value / 20) * 20) end
 		for index, key in ipairs({ "str", "agi", "int", "vit", "sense", "luck" }) do
 			local row = root:GetChildByName("Stat" .. tostring(index))
-					row.TextGUIRendererComponent.Text = _ClientDisplaySettingsLogic:StatLabel(key)
-						.. "  " .. tostring(math.floor(stats[key]))
+			row.TextGUIRendererComponent.Text = _ClientDisplaySettingsLogic:StatLabel(key)
+			row:GetChildByName("Value").TextGUIRendererComponent.Text = tostring(math.floor(stats[key]))
+			self:SetAnalysisGauge(row:GetChildByName("Bar"), stats[key] / maximum)
+			row:GetChildByName("Bar"):GetChildByName("Fill").SpriteGUIRendererComponent.Color = Color(0.21, 0.67, 0.61, 1)
 		end
 		root:GetChildByName("Selected").Enable = false
 		root:GetChildByName("Equipment").ButtonComponent.Enable = context.GetRequestPhase() == "IDLE"

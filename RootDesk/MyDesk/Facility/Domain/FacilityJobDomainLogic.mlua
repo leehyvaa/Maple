@@ -146,6 +146,17 @@ script FacilityJobDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method integer GetClinicInstantGoldCostForLevel(table character, integer clinicLevel)
+		-- Applies the clinic level's clinicCostBp discount to the base instant price, rounded up to 100 meso.
+		local basePrice = self:GetClinicInstantGoldCost(character)
+		if basePrice <= 0 then return basePrice end
+		local config = _CharacterProgressionRepositoryLogic:GetLifecycleFacility(math.max(1, math.floor(clinicLevel or 1)))
+		local basisPoints = _CharacterLifecycleCatalogLogic:GetProbabilityScale()
+		if config == nil or basisPoints <= 0 or type(config.clinicCostBp) ~= "number" then return basePrice end
+		return math.max(100, math.ceil(basePrice * config.clinicCostBp / basisPoints / 100) * 100)
+	end
+
+	@ExecSpace("ServerOnly")
 	method table PrepareClinicInstantCompletion(table state, table characters, string jobId, number nowUtcMs)
 		-- Operates on the application's working copy, inside the gold/character/job transaction.
 		local job = state ~= nil and (state.jobs or {})[jobId] or nil
@@ -162,8 +173,10 @@ script FacilityJobDomainLogic extends Logic
 		end
 		-- Old LIGHT jobs can be closed for free after natural healing; do not charge for no benefit.
 		local severity = (character.injury or {}).severity or "NONE"
-		local price = severity == "HEAVY" and (job.instantGoldCost or self:GetClinicInstantGoldCost(character)) or 0
-		if not _CoreSchemaLogic:IsFiniteInteger(price, 0, 50000) or (severity == "HEAVY" and price < 1000) then
+		local price = severity == "HEAVY" and (job.instantGoldCost
+			or self:GetClinicInstantGoldCostForLevel(character, (state.facilities or {}).clinic or 1)) or 0
+		-- Clinic level discounts can take the 1,000 meso base below 1,000; a heavy job still costs at least 100.
+		if not _CoreSchemaLogic:IsFiniteInteger(price, 0, 50000) or (severity == "HEAVY" and price < 100) then
 			return { ok = false, code = "CLINIC_PRICE_INVALID" }
 		end
 		job.instantGoldCost = price
@@ -236,7 +249,8 @@ script FacilityJobDomainLogic extends Logic
 			seed = _DeterministicRandomLogic:LegacyFacilityJobSeedV1(nowUtcMs, state.nextSequence),
 			scoutSlotIndex = scoutSlotIndex, clinicSlotIndex = clinicSlotIndex }
 		if kind == "HEAL_HEAVY" or kind == "HEAL_LIGHT" then
-			state.jobs[jobId].instantGoldCost = self:GetClinicInstantGoldCost(character)
+			state.jobs[jobId].instantGoldCost = self:GetClinicInstantGoldCostForLevel(character,
+				(state.facilities or {}).clinic or 1)
 		end
 		state.appliedOps[operationId] = true
 		return { ok = true, code = "OK", duplicate = false, state = state, job = state.jobs[jobId] }

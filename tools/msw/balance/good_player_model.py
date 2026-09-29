@@ -412,10 +412,15 @@ def _expected_target_mana_resources(snapshot: CatalogSnapshot, dungeon: dict[str
     full_bp = _exploration_numeric_rule(snapshot, "MANUAL_BP_FULL")
     repeat_bp = _exploration_numeric_rule(snapshot, "MANUAL_MONSTER_REPEAT_REWARD_BP")
     result = defaultdict(float)
+    # MANUAL_ITEM_BATTLE_MANA_DROP_CHANCE_BP: each cleared battle drops its bundle with this chance.
+    drop = 1.0
+    if any(row.get("ruleId") == "MANUAL_ITEM_BATTLE_MANA_DROP_CHANCE_BP"
+           for row in snapshot.rows("ExplorationNumericRuleData")):
+        drop = _exploration_numeric_rule(snapshot, "MANUAL_ITEM_BATTLE_MANA_DROP_CHANCE_BP") / max(1, full_bp)
     for resource_id, quantity in _battle_resource_bundle(snapshot, full_bp).items():
-        result[resource_id] += max(0.0, observed_full_reward_battles) * quantity
+        result[resource_id] += max(0.0, observed_full_reward_battles) * quantity * drop
     for resource_id, quantity in _battle_resource_bundle(snapshot, repeat_bp).items():
-        result[resource_id] += max(0.0, observed_repeat_battles) * quantity
+        result[resource_id] += max(0.0, observed_repeat_battles) * quantity * drop
 
     pool = [row for row in snapshot.rows("DungeonMonsterPoolData")
             if str(row.get("dungeonId", "")) == dungeon["dungeon_id"]]
@@ -516,6 +521,11 @@ def build_reference_rows(snapshot: CatalogSnapshot, reference: Path, safe_escape
     for job, event in _iter_reference_expeditions(reference, reference_manifest):
         details = event.get("details") if isinstance(event.get("details"), dict) else {}
         terminal = details.get("terminal") if isinstance(details.get("terminal"), dict) else {}
+        result = details.get("result") if isinstance(details.get("result"), dict) else {}
+        if not terminal and result.get("code") == "EPHEMERAL_ABANDONED_ON_DISCONNECT":
+            # EPHEMERAL_RUN_V1: a run still in progress at logout is abandoned by the product.
+            # It spent entry energy but has no terminal hunt sample to project.
+            continue
         if _uses_activity_xp(snapshot) and (terminal.get("xpCargoSources", {}).get("experienceSettlement", {})
                                          .get("ruleVersion") != "dungeon-activity-xp-v1"):
             raise InputError("이전 전리품 환산 방식의 결과입니다. 활동 경험치 방식으로 기준 시뮬레이션을 다시 실행하세요.")
@@ -804,6 +814,7 @@ def _expected_dungeon_loot_projection(snapshot: CatalogSnapshot, dungeon: dict[s
             "expected_materials": {},
             "expected_drop_units": 0.0,
             "expected_engraving_scrolls": 0.0,
+            "expected_refine_stones": 0.0,
         }
 
     kills_per_battle = observed_kills / observed_battles
@@ -836,6 +847,7 @@ def _expected_dungeon_loot_projection(snapshot: CatalogSnapshot, dungeon: dict[s
     skill_xp = 0.0
     drop_units = 0.0
     engraving_scrolls = 0.0
+    refine_stones = 0.0
     source_kills = 0.0
     grade_order = int(dungeon["grade_order"])
     monster_skill_xp = float(grade_exp.get("", 0))
@@ -879,6 +891,8 @@ def _expected_dungeon_loot_projection(snapshot: CatalogSnapshot, dungeon: dict[s
                     material_units[template_id] += units
                 elif kind == "CONSUMABLE" and template_id.startswith("engraving_scroll"):
                     engraving_scrolls += units
+                elif kind == "CONSUMABLE" and template_id == "engraving_refine_stone":
+                    refine_stones += units
 
     return {
         "source_kills": source_kills,
@@ -887,6 +901,7 @@ def _expected_dungeon_loot_projection(snapshot: CatalogSnapshot, dungeon: dict[s
         "expected_materials": dict(material_units),
         "expected_drop_units": drop_units,
         "expected_engraving_scrolls": engraving_scrolls,
+        "expected_refine_stones": refine_stones,
     }
 
 
@@ -1084,7 +1099,9 @@ def _material_requirement(resource_id: str) -> tuple[str, int]:
 
 def _choose_material_farm_dungeon(dungeons: list[dict[str, Any]], party_power: float,
                                   materials: dict[str, float], job: dict[str, Any],
-                                  member_count: int, is_eligible=None) -> dict[str, Any] | None:
+                                  member_count: int, is_eligible=None, exact_grade: bool = False) -> dict[str, Any] | None:
+    """``exact_grade``: essences are boss-only and a boss drops only its own grade's essence
+    (SettlementRewardPolicyLogic.AppendBossEssenceDrop), so a higher grade of the theme cannot supply it."""
     is_eligible = is_eligible or (lambda row: row["recommended_power"] <= party_power)
     deficits = []
     for resource_id, per_member in job.get("costs", {}).items():
@@ -1096,7 +1113,8 @@ def _choose_material_farm_dungeon(dungeons: list[dict[str, Any]], party_power: f
         if not theme:
             continue
         candidates = [row for row in dungeons
-                      if row["theme"].upper() == theme and row["grade_order"] >= min_grade_order
+                      if row["theme"].upper() == theme
+                      and (row["grade_order"] == min_grade_order if exact_grade else row["grade_order"] >= min_grade_order)
                       and is_eligible(row)]
         if not candidates:
             continue
@@ -1141,6 +1159,14 @@ def _optional_rule(snapshot: CatalogSnapshot, table: str, rule_id: str, column: 
         if row.get("ruleId") == rule_id and str(row.get(column, "")).strip() != "":
             return int(row[column])
     return None
+
+
+def _refine_gold_cost(snapshot: CatalogSnapshot) -> float:
+    """Protected engraving refine meso cost; 0 (sink disabled) when the snapshot lacks the table."""
+    try:
+        return float(_optional_rule(snapshot, "SkillSystemRuleData", "ENGRAVING_PROTECTED_REFINE_GOLD_COST") or 0)
+    except InputError:
+        return 0.0
 
 
 def _expedition_level_rules(snapshot: CatalogSnapshot) -> dict[str, int | str]:
@@ -1237,9 +1263,41 @@ def _has_clear_gate(ev: dict[str, Any]) -> bool:
     return bool(ev.get("escape_model") or ev.get("clear_curve"))
 
 
+def _effective_ratio(ev: dict[str, Any], dungeon: dict[str, Any], party_power: float) -> float:
+    """Displayed power / recommended, scaled by the profile's declared synergy multiplier: a skilled
+    player's real combat strength exceeds the power score shown (skill combos, placement, focus fire)."""
+    multiplier = float(ev.get("combat_power_multiplier", 1.0) or 1.0)
+    return party_power * multiplier / max(1.0, float(dungeon["recommended_power"]))
+
+
+def _boss_kill_rate(ev: dict[str, Any], dungeon: dict[str, Any], party_power: float) -> float | None:
+    """Declared human boss plan: one squad retries the run's normal boss up to 3 times (boss HP
+    carries inside the dungeon instance, injuries NONE->LIGHT->HEAVY). Returns P(kill by attempt 3).
+
+    `join_attempts` n > 1 models a skilled player who also joins AI parties already fighting the boss
+    (independent extra chances): P = 1 - (1 - k)^n."""
+    boss = ev.get("boss_attempt")
+    if not boss:
+        return None
+    ratio = _effective_ratio(ev, dungeon, party_power)
+    curve = boss["kill_curve"]
+    points = (curve.get("by_grade") or {}).get(_normalized_grade(dungeon["grade"])) or curve["default"]
+    kill = max(0.0, min(1.0, _interpolate_curve(points, ratio)))
+    joins = max(1.0, float(boss.get("join_attempts", 1) or 1))
+    return 1.0 - (1.0 - kill) ** joins
+
+
+def _boss_attempt_seconds(ev: dict[str, Any], grade: str, kill: float) -> float:
+    table = (ev.get("boss_attempt") or {}).get("attempt_seconds_by_grade") or {}
+    entry = table.get(_normalized_grade(grade))
+    if not entry:
+        return 0.0
+    return kill * float(entry["kill"]) + (1.0 - kill) * float(entry["fail"])
+
+
 def _dungeon_clear_rate(ev: dict[str, Any], dungeon: dict[str, Any], party_power: float) -> float | None:
     """Power-ratio clear factor (escape model or bench curve); None keeps the legacy power gate."""
-    ratio = party_power / max(1.0, float(dungeon["recommended_power"]))
+    ratio = _effective_ratio(ev, dungeon, party_power)
     grade = _normalized_grade(dungeon["grade"])
     if ev.get("escape_model"):
         return _escape_battle_factor(ev["escape_model"], grade, ratio)
@@ -1379,11 +1437,32 @@ def _promotion_completes_before_day_end(complete_at_ms: int, day_end_ms: int) ->
     return complete_at_ms < day_end_ms
 
 
+def _apply_skilled_player_overrides(ev: dict[str, Any], profile_ev: dict[str, Any]) -> dict[str, Any]:
+    """Per-profile skill assumptions layered on the shared EV model without mutating it:
+    `combat_power_multiplier` (real/displayed power), `boss_join_attempts` (extra boss chances by
+    joining AI parties), `boss_min_kill_rate` (boss plan threshold used for essence farming)."""
+    keys = ("combat_power_multiplier", "boss_join_attempts", "boss_min_kill_rate")
+    if not any(key in profile_ev for key in keys):
+        return ev
+    result = dict(ev)
+    if "combat_power_multiplier" in profile_ev:
+        result["combat_power_multiplier"] = float(profile_ev["combat_power_multiplier"])
+    if ev.get("boss_attempt") and ("boss_join_attempts" in profile_ev or "boss_min_kill_rate" in profile_ev):
+        boss = dict(ev["boss_attempt"])
+        if "boss_join_attempts" in profile_ev:
+            boss["join_attempts"] = float(profile_ev["boss_join_attempts"])
+        if "boss_min_kill_rate" in profile_ev:
+            boss["min_kill_rate"] = float(profile_ev["boss_min_kill_rate"])
+        result["boss_attempt"] = boss
+    return result
+
+
 def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile: dict[str, Any],
                     reference_rows: list[dict[str, Any]], safe_escape_probability: float,
                     reference: Path, reference_manifest: dict[str, Any] | None = None) -> dict[str, Any]:
     ev = scenario.get("ev_model") or {}
     profile_ev = profile.get("ev_model") or {}
+    ev = _apply_skilled_player_overrides(ev, profile_ev)
     reference_profile_id = str(profile_ev.get("reference_profile_id", profile["id"]))
     samples = [row for row in reference_rows
                if reference_profile_id == "ALL" or row["profile_id"] == reference_profile_id]
@@ -1441,6 +1520,9 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
         raise InputError("energy_purchase_bundles_per_day requires the product ENERGY_HOLD_MAX/PURCHASE rules")
     reserve_crystals = int((profile.get("purchase_policy") or {}).get("reserve_crystals", 0) or 0)
     daily_crystal_income = int(profile_ev.get("daily_crystal_income", 0) or 0)
+    # Refine stones from daily missions / league (declared); monster-drop stones come on top.
+    daily_refine_stones = float(profile_ev.get("daily_refine_stones", 0) or 0)
+    refine_stone_income_total = 0.0
     daily_play_cap_ms = (int(round(float(profile_ev["daily_play_minutes"]) * MINUTE_MS))
                          if "daily_play_minutes" in profile_ev else None)
     min_clear = float(profile_ev.get("min_clear_rate", ev.get("min_clear_rate", 0.8)))
@@ -1448,6 +1530,11 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
     escape_base = float(profile_ev.get("escape_base", safe_escape_probability))
     monthly_renew = profile_ev.get("monthly_pass_renew") is True
     material_min_clear = float(ev.get("material_min_clear_rate", min_clear))
+    boss_plan = ev.get("boss_attempt") or None
+    boss_plan_min_kill = float(boss_plan.get("min_kill_rate", 0.5)) if boss_plan else None
+    boss_failed_escape = float(boss_plan.get("failed_escape", 0.0)) if boss_plan else 0.0
+    boss_attempt_runs = 0
+    boss_expected_kills = 0.0
     engraving = profile_ev.get("engraving")
     level_milestones = sorted(int(v) for v in ev.get("expedition_level_milestones", [10, 20, 30, 50, 100]))
     run_ms = int(round(float(scenario["timing"]["assumed_run_minutes"]) * MINUTE_MS))
@@ -1511,6 +1598,10 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
     engraving_tiers = _engraving_tiers(snapshot) if drop_engraving else []
     engraving_sockets = member_count * 3 * 3
     engraving_rolls = 0.0
+    refine_gold_cost = _refine_gold_cost(snapshot)
+    refine_stock = 0.0
+    refine_rolls = 0.0
+    refine_meso_spent = 0.0
 
     def day_row(day_number: int) -> dict[str, Any]:
         return daily.setdefault(day_number, {"day": day_number, "sessions": 0, "runs": 0, "play_ms": 0,
@@ -1551,6 +1642,8 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
             purchase_bundles_remaining = purchase_bundles_per_day
             crystals += daily_crystal_income
             crystal_income_total += daily_crystal_income
+            refine_stock += daily_refine_stones
+            refine_stone_income_total += daily_refine_stones
         if monthly_terms is not None:
             while monthly_renew and monthly_expires_at_ms <= current_time:
                 # A renewing subscriber buys the next pass the moment the previous one lapses.
@@ -1636,18 +1729,35 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                 if reserve_run:
                     dungeon_reason = "RESERVE_SQUAD_DURING_PROMOTION"
                 dungeon = _choose_dungeon_by_clear(dungeons, party_power, ev, min_clear)
+                boss_kill = None
                 if char_level >= 10 and promotion < max_promotion and active_promotion_job is None:
                     promotion_job = promotion_jobs.get(promotion)
+                    if boss_plan_min_kill is not None:
+                        # Essences are boss-only: farm where the declared 3-attempt boss plan succeeds often enough.
+                        material_eligible = (lambda row, power=party_power:
+                                             (_boss_kill_rate(ev, row, power) or 0.0) + 1e-9 >= boss_plan_min_kill
+                                             and _dungeon_is_eligible(ev, row, power, material_min_clear))
+                    else:
+                        material_eligible = (lambda row, power=party_power:
+                                             _dungeon_is_eligible(ev, row, power, material_min_clear))
                     material_dungeon = (_choose_material_farm_dungeon(
-                        dungeons, party_power, materials, promotion_job, member_count,
-                        lambda row, power=party_power: _dungeon_is_eligible(ev, row, power, material_min_clear))
+                        dungeons, party_power, materials, promotion_job, member_count, material_eligible,
+                        exact_grade=boss_plan_min_kill is not None)
                         if promotion_job is not None else None)
                     if material_dungeon is not None:
                         dungeon = material_dungeon
                         dungeon_reason = "PROMOTION_MATERIAL_DEFICIT"
+                        if boss_plan_min_kill is not None and not reserve_run:
+                            boss_kill = _boss_kill_rate(ev, dungeon, party_power)
                 clear_rate = _dungeon_clear_rate(ev, dungeon, party_power)
                 run_escape_probability = (escape_base if clear_rate is None else escape_base * clear_rate)
+                base_escape_probability = run_escape_probability
+                if boss_kill is not None:
+                    # A kill opens the central gate; after three losses the heavily injured squad is routed.
+                    run_escape_probability *= boss_kill + (1.0 - boss_kill) * boss_failed_escape
                 run_ms = int(round(_run_minutes(ev, scenario, dungeon["grade"], run_escape_probability) * MINUTE_MS))
+                if boss_kill is not None:
+                    run_ms += int(round(_boss_attempt_seconds(ev, dungeon["grade"], boss_kill) * 1000))
                 if current_time + run_ms > horizon_end_ms:
                     today["session_end_reason"] = "HORIZON"
                     break
@@ -1746,7 +1856,18 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                         expected_equipment_rolls * drop["probability"]
                 equipment_power = _expected_equipment_power(power_context, expected_equipment_counts)
 
+                boss_essence_template = ""
+                if boss_kill is not None:
+                    boss_essence_template, essence_per_boss = _boss_essence_model(snapshot, dungeon)
+                    boss_attempt_runs += 1
+                    boss_expected_kills += boss_kill
+                    if boss_essence_template:
+                        # The kill puts the essence in the bag; it is kept on escape or by the failure retention.
+                        kept = base_escape_probability + (1.0 - base_escape_probability) * (mean_retained_bp / 10000.0)
+                        materials[boss_essence_template] += boss_kill * essence_per_boss * kept
                 for resource_id, full_retention_units in loot_projection["expected_materials"].items():
+                    if resource_id == boss_essence_template:
+                        continue  # the declared boss plan replaces the cohort's boss-kill share for this run
                     materials[resource_id] += full_retention_units * run_retention_factor
                 if drop_engraving:
                     engraving_rolls += loot_projection["expected_engraving_scrolls"] * run_retention_factor
@@ -1756,6 +1877,19 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                 meso_multiplier_bp = (monthly_terms["meso_multiplier_bp"]
                                       if monthly_terms is not None and current_time < monthly_expires_at_ms else 10000)
                 gold += (target_mana_gold + base_gold) * run_retention_factor * meso_multiplier_bp / 10000.0
+                if drop_engraving and refine_gold_cost > 0:
+                    # Protected refine: 1 stone + meso -> one keep-best reroll of a socket. The next
+                    # promotion's meso cost is kept in reserve so refining never delays a promotion.
+                    refine_stock += loot_projection.get("expected_refine_stones", 0.0) * run_retention_factor
+                    next_job = promotion_jobs.get(promotion) if promotion < max_promotion else None
+                    reserve_gold = float(next_job["gold_cost"] * member_count) if next_job else 0.0
+                    refines = min(refine_stock, max(0.0, gold - reserve_gold) / refine_gold_cost)
+                    if refines > 0:
+                        refine_stock -= refines
+                        gold -= refines * refine_gold_cost
+                        refine_meso_spent += refines * refine_gold_cost
+                        refine_rolls += refines
+                        engraving_rolls += refines
 
                 promotion_started = None
                 if char_level >= 10 and promotion < max_promotion and active_promotion_job is None:
@@ -1854,7 +1988,9 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                         promotion_job=promotion_jobs.get(promotion), gold=gold, materials=materials,
                         member_count=member_count, dungeons=dungeons, frontier=frontier,
                         is_material_eligible=lambda row, power=main_power: _dungeon_is_eligible(
-                            ev, row, power, material_min_clear)),
+                            ev, row, power, material_min_clear) and (
+                            boss_plan_min_kill is None
+                            or (_boss_kill_rate(ev, row, power) or 0.0) + 1e-9 >= boss_plan_min_kill)),
                 })
                 if active_promotion_job is not None and reserve_rule is None:
                     today["session_end_reason"] = "PROMOTION_STARTED"
@@ -1897,7 +2033,15 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
         "session_end_reasons": {reason: sum(1 for row in played_days if row["session_end_reason"] == reason)
                                 for reason in sorted({row["session_end_reason"] for row in played_days})},
         "drop_engraving_scrolls": round(engraving_rolls, 3) if drop_engraving else None,
+        "engraving_refine_rolls": round(refine_rolls, 3) if drop_engraving else None,
+        "engraving_refine_meso_spent": round(refine_meso_spent, 3) if drop_engraving else None,
+        "engraving_refine_stones_unspent": round(refine_stock, 3) if drop_engraving else None,
+        "engraving_refine_stones_daily_income": round(refine_stone_income_total, 3),
+        "combat_power_multiplier": float(ev.get("combat_power_multiplier", 1.0) or 1.0),
+        "boss_join_attempts": float((boss_plan or {}).get("join_attempts", 1) or 1) if boss_plan else None,
         "reserve_squad_runs": reserve_runs if reserve_rule else None,
+        "boss_attempt_runs": boss_attempt_runs if boss_plan else None,
+        "boss_expected_kills": round(boss_expected_kills, 3) if boss_plan else None,
         "reserve_squad_power": round(reserve_power, 3) if reserve_rule and reserve_power else None,
         "energy_bundles_purchased": energy_bundles_purchased,
         "purchase_crystals_spent": purchase_crystals_spent,

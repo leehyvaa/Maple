@@ -358,17 +358,28 @@ script MaintenanceDetailLayoutLogic extends Logic
 				levelText.FontColor = Color.FromHexCode("#1E293B")
 				levelText.Text = "Lv." .. tostring(character.level or 1)
 				local injury = character.injury ~= nil and character.injury.severity or "NONE"
+				local promoting = false
+				local lifecycle = view.GetSnapshot().lifecycle
+				for key, job in pairs(lifecycle ~= nil and lifecycle.jobs or {}) do
+					if key ~= "schemaVersion" and type(job) == "table" and job.kind == "PROMOTE"
+						and job.characterId == character.characterId and (job.state == "RUNNING" or job.state == "READY") then
+						promoting = true
+						break
+					end
+				end
 					local status = character.retired and _PresentationCopyCatalogLogic:Text("ui.maintenance.detail.status_retired")
 						or (character.runLocked and _PresentationCopyCatalogLogic:Text("ui.maintenance.detail.status_deployed")
+						or (promoting and _PresentationCopyCatalogLogic:Text("ui.maintenance.detail.status_promoting")
 						or (injury == "LIGHT" and _PresentationCopyCatalogLogic:Text("ui.maintenance.024")
-						or (injury == "HEAVY" and _PresentationCopyCatalogLogic:Text("ui.maintenance.025") or "")))
+						or (injury == "HEAVY" and _PresentationCopyCatalogLogic:Text("ui.maintenance.025") or ""))))
 				local badge = card:GetChildByName("Status")
 				badge.Enable = status ~= ""
 				local statusLabel = badge:GetChildByName("Label").TextGUIRendererComponent
 				statusLabel.Font = "Maple"
 				statusLabel.FontColor = Color.white
 				statusLabel.Text = status
-				badge.SpriteGUIRendererComponent.Color = Color.FromHexCode(injury ~= "NONE" and "#D94838" or "#3CB898")
+				badge.SpriteGUIRendererComponent.Color = Color.FromHexCode((promoting and not character.retired and not character.runLocked)
+					and "#D9922E" or (injury ~= "NONE" and "#D94838" or "#3CB898"))
 				local appearance = character.renderAppearance or character.appearance
 				local assigned=false
 				for _,item in pairs(view.GetSnapshot().lifecycle ~= nil and view.GetSnapshot().lifecycle.instructors or {}) do if type(item)=="table" and item.assignedCharacterId==character.characterId then assigned=true; break end end

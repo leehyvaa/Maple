@@ -3,8 +3,6 @@ script ExpeditionPresentationUILogic extends Logic
 
 	property Entity HomeScreen = "a37944b1-cf10-43b5-8efb-70d3ad7b4133"
 
-	property Entity SquadScreen = "aab43450-3505-4339-9e58-684a8cdaf596"
-
 	property Entity NodeScreen = "13b03539-b5e8-444b-9518-63a42b1feb12"
 
 	property Entity ResultScreen = "f148776b-4eee-4879-bc46-8cc24b0ab826"
@@ -40,10 +38,6 @@ script ExpeditionPresentationUILogic extends Logic
 	property ButtonComponent SystemMenuButton = "fd2a3a26-fe14-404c-ac77-d6199d8900be"
 
 	property ButtonComponent HomeStartButton = "917ae48c-b095-4763-9441-7a0b06817ad6"
-
-	property ButtonComponent SquadConfirmButton = "19e87742-9f05-43df-ba2b-2e80f6187e5f"
-
-	property ButtonComponent SquadBackButton = "c7d5f377-b331-4bd8-8785-15e8ce8fb98d"
 
 	property ButtonComponent PlacementGuardianButton = "e08998c3-f190-4464-b06c-6608c0d485ee"
 
@@ -103,49 +97,8 @@ script ExpeditionPresentationUILogic extends Logic
 
 	property boolean InitialMenuOpened = false
 
-	property string FormationSquadId = ""
-
-	property table FormationSelectedIds = nil
-
-	property integer FormationPage = 1
-
-	property integer FormationPageSize = 10
-
-	property string FormationFocusCharacterId = ""
-
-	property string FormationStatusMessage = ""
-
-	property boolean FormationStatusIsError = false
-
-	property boolean FormationInitialized = false
-
-	property boolean FormationCandidateSlotsReady = false
-
 	property boolean LeagueSettlementFlowOwnsResult = false
 
-	property boolean FormationAppearanceReady = false
-
-	property boolean FormationReloadOnDismiss = false
-
-	property integer FormationRenderGeneration = 0
-
-	@ExecSpace("ClientOnly")
-	method void EnsureFormationCandidateSlots()
-		-- Builds the roster card grid by cloning slot 1 so the .ui keeps a single authored card.
-		if self.FormationCandidateSlotsReady then return end
-		local template = _ExpeditionFormationPresenterLogic:GetFormationEntity("Window/RosterArea/Candidate1")
-		if not isvalid(template) then return end
-		local columns = { -420, -210, 0, 210, 420 }
-		for index = 2, self.FormationPageSize do
-			local clone = template:Clone("Candidate" .. tostring(index))
-			local transform = clone.UITransformComponent
-			local row = math.floor((index - 1) / 5)
-			transform.anchoredPosition = Vector2(columns[((index - 1) % 5) + 1], row == 0 and 78 or -120)
-			transform.RectSize = Vector2(190, row == 0 and 198 or 188)
-		end
-		self.FormationCandidateSlotsReady = true
-		log("DE-UI FORMATION_ROSTER_SLOTS built=" .. tostring(self.FormationPageSize))
-	end
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -153,7 +106,6 @@ script ExpeditionPresentationUILogic extends Logic
 		-- The view owns its properties; the resolver only returns UUID-backed references.
 		local bindings = _ExpeditionPresentationUIViewBindingLogic:Resolve()
 		if bindings.HomeScreen ~= nil then self.HomeScreen = bindings.HomeScreen end
-		if bindings.SquadScreen ~= nil then self.SquadScreen = bindings.SquadScreen end
 		if bindings.NodeScreen ~= nil then self.NodeScreen = bindings.NodeScreen end
 		if bindings.ResultScreen ~= nil then self.ResultScreen = bindings.ResultScreen end
 		if bindings.BattlePanel ~= nil then self.BattlePanel = bindings.BattlePanel end
@@ -172,8 +124,6 @@ script ExpeditionPresentationUILogic extends Logic
 		if bindings.SubmittingOverlay ~= nil then self.SubmittingOverlay = bindings.SubmittingOverlay end
 		if bindings.SystemMenuButton ~= nil then self.SystemMenuButton = bindings.SystemMenuButton end
 		if bindings.HomeStartButton ~= nil then self.HomeStartButton = bindings.HomeStartButton end
-		if bindings.SquadConfirmButton ~= nil then self.SquadConfirmButton = bindings.SquadConfirmButton end
-		if bindings.SquadBackButton ~= nil then self.SquadBackButton = bindings.SquadBackButton end
 		if bindings.PlacementGuardianButton ~= nil then self.PlacementGuardianButton = bindings.PlacementGuardianButton end
 		if bindings.PlacementScoutButton ~= nil then self.PlacementScoutButton = bindings.PlacementScoutButton end
 		if bindings.PlacementMageButton ~= nil then self.PlacementMageButton = bindings.PlacementMageButton end
@@ -193,7 +143,6 @@ script ExpeditionPresentationUILogic extends Logic
 		_ExpeditionPresentationViewRegistryLogic:RegisterView("default", self)
 		local presentationContext = self:BuildPresentationContext()
 		_ExpeditionCombatSessionOrchestratorLogic:Install("default", presentationContext)
-		_ExpeditionFormationPresenterLogic:Install("default", presentationContext)
 		_PlacementCombatPresenterLogic:Install("default", presentationContext)
 		_ExpeditionPresentationSupportLogic:SupportOnBeginPlay("default")
 		self:BindPlacementBoard()
@@ -226,7 +175,6 @@ script ExpeditionPresentationUILogic extends Logic
 		c.RefreshPlacementBoard = function() view:RefreshPlacementBoard() end
 		c.SelectPlacementUnit = function(unitIndex) view:SelectPlacementUnit(unitIndex) end
 		self:AddPresentationStateAccessors(c, view)
-		self:AddFormationStateAccessors(c, view)
 		return c
 	end
 
@@ -254,36 +202,6 @@ script ExpeditionPresentationUILogic extends Logic
 		c.GetNodeScreen = function() return view.NodeScreen end
 	end
 
-	@ExecSpace("ClientOnly")
-	method void AddFormationStateAccessors(table c, ExpeditionPresentationUILogic view)
-		-- Adds live formation state accessors; selection is a reassigned table, so always re-fetch it.
-		c.GetSnapshotJson = function() return view.SnapshotJson end
-		c.GetFormationSquadId = function() return view.FormationSquadId end
-		c.SetFormationSquadId = function(value) view.FormationSquadId = value end
-		c.GetFormationPage = function() return view.FormationPage end
-		c.SetFormationPage = function(value) view.FormationPage = value end
-		c.GetFormationPageSize = function() return view.FormationPageSize end
-		c.GetFormationFocusCharacterId = function() return view.FormationFocusCharacterId end
-		c.SetFormationFocusCharacterId = function(value) view.FormationFocusCharacterId = value end
-		c.GetFormationStatusMessage = function() return view.FormationStatusMessage end
-		c.SetFormationStatusMessage = function(value) view.FormationStatusMessage = value end
-		c.GetFormationStatusIsError = function() return view.FormationStatusIsError end
-		c.SetFormationStatusIsError = function(value) view.FormationStatusIsError = value end
-		c.GetFormationInitialized = function() return view.FormationInitialized end
-		c.SetFormationInitialized = function(value) view.FormationInitialized = value end
-		c.GetFormationAppearanceReady = function() return view.FormationAppearanceReady end
-		c.SetFormationAppearanceReady = function(value) view.FormationAppearanceReady = value end
-		c.GetFormationReloadOnDismiss = function() return view.FormationReloadOnDismiss end
-		c.SetFormationReloadOnDismiss = function(value) view.FormationReloadOnDismiss = value end
-		c.GetFormationRenderGeneration = function() return view.FormationRenderGeneration end
-		c.SetFormationRenderGeneration = function(value) view.FormationRenderGeneration = value end
-		c.GetFormationSelectedIds = function() return view.FormationSelectedIds end
-		c.SetFormationSelectedIds = function(value) view.FormationSelectedIds = value end
-		c.GetLoadingOverlay = function() return view.LoadingOverlay end
-		c.GetSubmittingOverlay = function() return view.SubmittingOverlay end
-		c.GetErrorOverlay = function() return view.ErrorOverlay end
-		c.GetSquadScreen = function() return view.SquadScreen end
-	end
 
 	@ExecSpace("ClientOnly")
 	method boolean ApplyAssetCatalog()
@@ -460,32 +378,8 @@ script ExpeditionPresentationUILogic extends Logic
 		_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
 	end
 
-	@ExecSpace("ClientOnly")
-	method void OpenSquadFormation(string payloadJson)
-		-- Opens the requested squad loadout and refreshes cross-squad exploration occupancy.
-		local payload = payloadJson ~= nil and payloadJson ~= "" and _HttpService:JSONDecode(payloadJson) or {}
-		self.FormationSquadId = payload.squadId or ""
-		_ExpeditionFormationPresenterLogic:ResetFormationState("default", true)
-		self:SetUiState("LOADING", "")
-		self:SetScreen("SQUAD")
-		local bridge = self:GetBridge()
-		if bridge ~= nil then
-			bridge:RequestLoadCached("formation-load-" .. _UtilLogic:NewGuid(), false)
-		end
-		log("DE-DUNGEON FORMATION_OPEN squad=" .. self.FormationSquadId)
-	end
 
-	@ExecSpace("ClientOnly")
-	method void OnSquadBack()
-		-- The coordinator performs session cleanup after the common history chooses a destination.
-		_UIScreenDismissLogic:Back()
-	end
 
-	@ExecSpace("ClientOnly")
-	method void OnSquadConfirm()
-		-- Delegates OnSquadConfirm while this class preserves its public compatibility boundary.
-		_ExpeditionPresentationSupportLogic:SupportOnSquadConfirm("default")
-	end
 
 	@ExecSpace("ClientOnly")
 	method void OnNodeExit()
@@ -523,17 +417,6 @@ script ExpeditionPresentationUILogic extends Logic
 	method void OnErrorDismiss()
 		-- Handles the error dismiss lifecycle or interaction event.
 		self:PlayClick()
-		if self.FormationReloadOnDismiss and self.FormationSquadId ~= "" then
-			self.FormationReloadOnDismiss = false
-			self.FormationInitialized = false
-			self:SetUiState("LOADING", "")
-			local bridge = self:GetBridge()
-			if bridge ~= nil then
-				bridge:RequestLoadCached("formation-conflict-reload-" .. _UtilLogic:NewGuid(), false)
-			end
-			log("DE-DUNGEON FORMATION_CONFLICT_RELOAD squad=" .. tostring(self.FormationSquadId))
-			return
-		end
 		self:SetUiState("CONTENT", "")
 	end
 
