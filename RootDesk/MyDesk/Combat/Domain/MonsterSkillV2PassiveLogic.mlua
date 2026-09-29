@@ -1,0 +1,343 @@
+@Logic
+script MonsterSkillV2PassiveLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table Context(table source, table units, table cues, integer tick, table rng, string id)
+		-- Passive work carries an explicit owner and battle-local collections.
+		return {source=source,units=units,cues=cues,tick=tick,rng=rng,id=id,rule={damageType="PHYSICAL"},root=id..":"..tostring(tick)}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Shield(table ctx, table unit, number amount, number seconds, table state)
+		-- Respect the aggregate shield cap; retain identity for shield-break-only retaliation.
+		amount=math.floor(math.min(amount,_HeadlessCombatDamageResolutionLogic:GetShieldCapacityRemaining(unit)))
+		if amount<=0 then return end
+		local shield={amount=amount,expireTick=ctx.tick+_MonsterSkillV2CombatLogic:Ticks(seconds),sourceId=ctx.source.id,skillId=ctx.id}
+		table.insert(unit.shieldStacks,shield)
+		if state ~= nil then state.shield=shield end
+		_MonsterSkillV2CombatLogic:Cue(ctx,"SHIELD_ADD",unit,{amount=amount,expireTick=shield.expireTick})
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Tick(table unit, table units, table cues, integer tick, table rng)
+		-- Startup passives execute once; storage expires by batch rather than refreshing old damage.
+		if unit.hp<=0 and unit.v2DeathTick == nil then unit.v2DeathTick=tick end
+		if unit.isSkillObstacle and unit.obstacleExpireTick ~= nil and tick>=unit.obstacleExpireTick then
+			unit.hp=0 unit.alive=false unit.obstacleExpireTick=nil
+			_HeadlessCombatResultLogic:PushCue(cues,{type="OBSTACLE_REMOVE",tick=tick,unitId=unit.id,reason="EXPIRED"})
+		end
+		for _,state in ipairs(unit.monsterPassives or {}) do
+			local p=state.p.v2
+			if p ~= nil then
+				local ctx=self:Context(unit,units,cues,tick,rng,state.id)
+				if not state.started then
+					state.started=true
+					if p.passive == "START_SHIELD" then self:Shield(ctx,unit,unit.maxHp*p.hpBp/10000,p.sec,state)
+					elseif p.passive == "FIRST_PHYSICAL" then unit.physicalReductionBp=(unit.physicalReductionBp or 0)+(unit.v2Base.physicalReductionBp or 0)*p.defenseBp/10000
+					elseif p.passive == "EVADE" then unit.dodgeBp=(unit.dodgeBp or 0)+p.dodgeBp end
+				end
+				if p.passive == "STORE" then
+					local batches={}
+					for _,batch in ipairs(state.batches or {}) do if tick<batch.expireTick then table.insert(batches,batch) end end
+					state.batches=batches
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsBasic(table source, table effect)
+		-- Additional generated hits never become another root basic attack.
+		return not effect.monsterDerived and not effect.evolutionDerived
+			and (effect.v2BasicHit == true or (source.resolvingSkill or {}).id == (source.basicSkill or {}).id)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ReflectProjectile(table source, table target, table projectile, table units, table cues, integer tick, table rng)
+		-- Consume exactly one hostile projectile. Reflected damage is derived and cannot reflect again.
+		local arm=(target.v2Arms or {}).PROJECTILE_REFLECT
+		if arm == nil or arm.charges<=0 or tick>=arm.expireTick or source.team == target.team then return false end
+		arm.charges=arm.charges-1
+		local effect=_MasterDataValueLogic:CopyValue(projectile.impact or {})
+		if effect.kind == "MONSTER_STRIKE" then
+			local p=effect.parameters or {}
+			effect={kind="DAMAGE",coefficientBp=p.coefficientBp or 0,damageType=p.damageType or "PHYSICAL",
+				forcedCriticalBp=(p.v2 or {}).forcedCriticalBp}
+		end
+		local result=_HeadlessCombatEffectLogic:ResolveDamageKindModifiers(source,target,effect,rng,10000)
+		local amount=math.min(result.amount*arm.rateBp/10000,target.attack*arm.capAttackBp/10000)
+		local ctx=self:Context(target,units,cues,tick,rng,arm.id)
+		_MonsterSkillV2CombatLogic:Cue(ctx,"UNIQUE_EFFECT",source,{eventKind="PROJECTILE_REFLECT",visualSkillId=arm.id})
+		if amount>0 then _MonsterSkillV2CombatLogic:Damage(ctx,source,0,{flatDamage=amount,damageType="TRUE",evolutionReflection=true}) end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ArmKeys(table unit)
+		-- Proc ordering is stable across Lua hash seeds and every replay run.
+		local keys={}
+		for key,_ in pairs(unit.v2Arms or {}) do table.insert(keys,key) end
+		table.sort(keys)
+		return keys
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ModifyEffect(table source, table effect, integer tick)
+		-- Fixed critical multipliers replace the ordinary multiplier; no extra multiplier is added.
+		if not self:IsBasic(source,effect) then return effect end
+		local changed=_MasterDataValueLogic:CopyValue(effect)
+		local crit=(source.v2Arms or {}).CRITICAL_BASIC
+		if crit ~= nil and tick<crit.expireTick and crit.charges>0 then changed.forcedCriticalBp=crit.forcedCriticalBp end
+		local pierce=(source.v2Arms or {}).PIERCE_BASIC
+		if pierce ~= nil and tick<pierce.expireTick and pierce.charges>0 then
+			changed.ignoreDefenseRateBp=pierce.ignoreDefenseBp changed.v2ShieldBypassBp=pierce.shieldBypassBp
+		end
+		return changed
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean OutsideIsolation(table source, table target, integer tick)
+		-- Neither outside damage nor outside healing may cross an active duel boundary.
+		for _,unit in ipairs({source,target}) do
+			local duel=unit.v2Isolation
+			if duel ~= nil and tick<duel.expireTick then
+				local other=unit.id == source.id and target.id or source.id
+				if other ~= duel.sourceId and other ~= duel.targetId then return true end
+			end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method void BeforeHit(table source, table target, table effect, table result, table units, table cues, integer tick)
+		-- Damage modifiers are multiplicative here, separate from armor and independently capped procs.
+		local combat=_MonsterSkillV2CombatLogic
+		local direct=not effect.monsterDerived and not effect.evolutionDerived
+		local skillHit=not self:IsBasic(source,effect) and not effect.v2Dot
+		if self:OutsideIsolation(source,target,tick) then result.amount=0 return end
+		if effect.damageType == "PHYSICAL" then
+			local reduction=target.physicalDamageReductionBp or 0
+			if combat:Distance(source,target)>1 then reduction=math.max(reduction,target.rangedPhysicalReductionBp or 0) end
+			result.amount=math.floor(result.amount*math.max(0,10000-reduction)/10000)
+		end
+		if skillHit then result.amount=math.floor(result.amount*math.max(0,10000+(source.v2SkillDamageBp or 0))/10000) end
+		local pair=(target.v2Marks or {}).ISOLATION_PAIR
+		if pair ~= nil and tick<pair.expireTick and pair.sourceId == source.id then result.amount=math.floor(result.amount*(10000+pair.bp)/10000) end
+		local reverse=(source.v2Marks or {}).ISOLATION_PAIR
+		if reverse ~= nil and tick<reverse.expireTick and reverse.sourceId == target.id then result.amount=math.floor(result.amount*(10000+reverse.bp)/10000) end
+		for _,kind in ipairs(self:ArmKeys(target)) do
+			local arm=target.v2Arms[kind]
+			if tick<arm.expireTick then
+				if arm.charges>0 and ((kind == "SKILL_BLOCK" and skillHit) or kind == "HIT_BLOCK") and direct then
+					arm.charges=0 result.amount=0
+					if kind == "SKILL_BLOCK" then
+						target.v2Arms.SKILL_GUARD={expireTick=tick+combat:Ticks(arm.afterSec),bp=arm.afterBp,charges=0}
+					end
+				elseif kind == "SKILL_GUARD" and skillHit then result.amount=math.floor(result.amount*(10000-arm.bp)/10000)
+				elseif kind == "HIT_COUNTER" and direct then
+					arm.stacks=math.min(arm.maxStacks,(arm.stacks or 0)+1)
+					if effect.damageType == "PHYSICAL" then result.amount=math.floor(result.amount*(10000-arm.stackBp*arm.stacks)/10000) end
+				end
+			end
+		end
+		local mark=(target.v2Marks or {}).ALLY_DAMAGE
+		if mark ~= nil and tick<mark.expireTick and source.id ~= mark.sourceId and source.team ~= target.team then
+			local bonus=math.min(mark.remainingCap,result.amount*mark.bp/10000)
+			result.amount=result.amount+math.floor(bonus) mark.remainingCap=mark.remainingCap-bonus
+		end
+		local action=effect.rootActionId or tostring(tick)..":"..tostring((source.resolvingSkill or {}).id)
+		local ultimate=_SkillLoadoutPolicyLogic:PlacementGrade(source.resolvingSkill) == "ULTIMATE"
+		if skillHit and direct and not ultimate then
+			local power=(source.v2Arms or {}).NEXT_ACTIVE
+			if power ~= nil and tick<power.expireTick and (power.charges>0 or power.usedRoot == action) then
+				power.charges=0 power.usedRoot=action
+				local bonus=math.min(power.remainingCap,result.amount*power.bp/10000)
+				result.amount=result.amount+math.floor(bonus) power.remainingCap=power.remainingCap-bonus
+			end
+			local weaken=(source.v2Marks or {}).NEXT_ACTIVE_DOWN
+			if weaken ~= nil and tick<weaken.expireTick and (weaken.charges>0 or weaken.usedRoot == action) then
+				weaken.charges=0 weaken.usedRoot=action result.amount=math.floor(result.amount*(10000-weaken.bp)/10000)
+			end
+		end
+		for _,state in ipairs(target.monsterPassives or {}) do
+			local p=state.p.v2
+			if p ~= nil then
+				if p.passive == "CURSE" and direct then result.amount=math.floor(result.amount*(10000-p.reductionBp)/10000)
+				elseif p.passive == "FIRST_PHYSICAL" and direct and effect.damageType == "PHYSICAL" and not state.used then
+					state.used=true result.amount=math.floor(result.amount*(10000-p.reductionBp)/10000)
+				elseif p.passive == "STORE" and direct then
+					local stored=0
+					for _,batch in ipairs(state.batches or {}) do if tick<batch.expireTick then stored=stored+batch.amount end end
+					local absorbed=math.max(0,math.min(result.amount*p.rateBp/10000,target.maxHp*p.capHpBp/10000-stored))
+					result.amount=result.amount-math.floor(absorbed) state.batches=state.batches or {}
+					table.insert(state.batches,{amount=absorbed,expireTick=tick+combat:Ticks(p.sec)})
+				elseif p.passive == "DOT_HEAL" and effect.v2Dot then
+					local prevented=math.floor(result.amount*p.reduceBp/10000) result.amount=result.amount-prevented
+					if tick>=(state.healWindow or 0) then state.healWindow=tick+combat:Ticks(1) state.healed=0 end
+					local amount=math.min(prevented*p.healBp/10000,target.maxHp*p.capHpBp/10000-(state.healed or 0))
+					state.healed=(state.healed or 0)+amount state.pendingHeal=(state.pendingHeal or 0)+amount
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method number PreventDeath(table target, number remaining, integer tick, table units, table cues)
+		-- This hook runs after shields so last stand activates only on otherwise lethal HP loss.
+		for _,state in ipairs(target.monsterPassives or {}) do
+			local p=state.p.v2
+			if p ~= nil and p.passive == "LAST_STAND" then
+				if remaining>=target.hp and not state.used then
+					state.used=true state.untilTick=tick+_MonsterSkillV2CombatLogic:Ticks(p.sec)
+					_MonsterSkillV2CombatLogic:Stat(self:Context(target,units,cues,tick,{},state.id),target,"attack",p.attackBp,p.sec,"")
+				end
+				if tick<(state.untilTick or 0) then return math.min(remaining,math.max(0,target.hp-1)) end
+			end
+		end
+		return remaining
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Miss(table target, table units, table cues, integer tick, table rng)
+		-- Evasion procs only on an actual missed hit, never on a shield or immunity result.
+		for _,state in ipairs(target.monsterPassives or {}) do
+			local p=state.p.v2
+			if p ~= nil and p.passive == "EVADE" and tick>=state.ready then
+				state.ready=tick+_MonsterSkillV2CombatLogic:Ticks(p.interval)
+				_MonsterSkillV2CombatLogic:Stat(self:Context(target,units,cues,tick,rng,state.id),target,"moveSpeed",p.moveBp,p.sec,"")
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AfterHit(table source, table target, table effect, table units, table cues, integer tick, table rng, number lostHp)
+		-- Retaliation and basic procs emit derived damage, closing reflection and extra-hit loops.
+		local combat=_MonsterSkillV2CombatLogic
+		local direct=not effect.monsterDerived and not effect.evolutionDerived
+		for _,state in ipairs(target.monsterPassives or {}) do
+			local p=state.p.v2
+			if p ~= nil and target.hp>0 then
+				local ctx=self:Context(target,units,cues,tick,rng,state.id)
+				if (state.pendingHeal or 0)>0 then combat:Heal(ctx,target,state.pendingHeal) state.pendingHeal=0 end
+				if p.passive == "START_SHIELD" and state.shield ~= nil and state.shield.amount<=0 and tick<state.shield.expireTick and not state.broken then
+					state.broken=true
+					for _,enemy in ipairs(combat:Targets(target,target,units,p.targets,p.radius,false,false)) do combat:Damage(ctx,enemy,p.breakBp,{}) end
+				end
+				if direct then
+					if p.passive == "HIT_SHIELD" and tick>=state.ready and lostHp>0 then
+						state.ready=tick+combat:Ticks(p.interval) self:Shield(ctx,target,math.min(lostHp*p.rateBp/10000,target.maxHp*p.capHpBp/10000),p.sec,nil)
+					elseif p.passive == "CURSE" and tick>=state.ready then
+						state.ready=tick+combat:Ticks(p.interval) combat:Stat(ctx,source,"attack",p.attackBp,p.sec,"")
+					elseif p.passive == "MELEE_DEFENSE" and tick>=state.ready and combat:Distance(source,target)<=1 then
+						state.ready=tick+combat:Ticks(p.interval) combat:Stat(ctx,target,"physicalReductionBp",p.bp,p.sec,"")
+						source.v2BasicDelayTicks=math.max(source.v2BasicDelayTicks or 0,combat:Ticks(p.delay))
+					elseif p.passive == "DARK_HEAL" and tick>=(state.stackReady or 0) then
+						state.stackReady=tick+combat:Ticks(p.stackInterval) state.stacks=math.min(p.count,(state.stacks or 0)+1)
+						if state.stacks>=p.count and tick>=state.ready then
+							state.stacks=0 state.ready=tick+combat:Ticks(p.interval)
+							combat:Heal(ctx,target,math.min((target.maxHp-target.hp)*p.missingHpBp/10000,target.maxHp*p.capHpBp/10000))
+						end
+					elseif p.passive == "HIT_SLOW" and tick>=state.ready then
+						state.ready=tick+combat:Ticks(p.interval)
+						local stack=(source.v2Stacks or {})[state.id]
+						local count=stack ~= nil and tick<stack.expireTick and math.min(p.count,stack.count+1) or 1
+						source.v2Stacks[state.id]={count=count,expireTick=tick+combat:Ticks(p.sec)}
+						combat:Stat(ctx,source,"attackSpeed",p.bp*count,p.sec,"")
+					end
+				end
+			end
+		end
+		if direct and target.hp>0 then
+			local reflect=(target.v2Arms or {}).MELEE_REFLECT
+			if reflect ~= nil and tick<reflect.expireTick and tick>=(reflect.ready or 0) and combat:Distance(source,target)<=1 and lostHp>0 then
+				reflect.ready=tick+combat:Ticks(reflect.interval)
+				combat:Damage(self:Context(target,units,cues,tick,rng,reflect.id),source,0,{flatDamage=math.min(lostHp*reflect.rateBp/10000,target.attack*reflect.capAttackBp/10000)})
+			end
+			local counter=(target.v2Arms or {}).HIT_COUNTER
+			if counter ~= nil and tick<counter.expireTick and (counter.stacks or 0)>=counter.maxStacks then
+				target.v2Arms.HIT_COUNTER=nil
+				local ctx=self:Context(target,units,cues,tick,rng,counter.id)
+				for _,enemy in ipairs(combat:Targets(target,target,units,counter.targets,counter.radius,false,false)) do combat:Damage(ctx,enemy,counter.damageBp,{}) end
+			end
+		end
+		if self:IsBasic(source,effect) then self:BasicHit(source,target,effect,units,cues,tick,rng) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void BasicHit(table source, table target, table effect, table units, table cues, integer tick, table rng)
+		-- Count successful root basics; proc damage is explicitly ineligible for another on-hit.
+		local combat=_MonsterSkillV2CombatLogic
+		local efficiency=(effect.v2OnHitBp or 10000)/10000
+		for _,state in ipairs(source.monsterPassives or {}) do
+			local p=state.p.v2
+			if p ~= nil then
+				local ctx=self:Context(source,units,cues,tick,rng,state.id)
+				if p.passive == "STORE" and tick>=state.ready then
+					local stored=0
+					for _,batch in ipairs(state.batches or {}) do if tick<batch.expireTick then stored=stored+batch.amount end end
+					if stored>0 then
+						state.batches={} state.ready=tick+combat:Ticks(p.interval)
+						combat:Damage(ctx,target,0,{flatDamage=stored*p.releaseBp/10000*efficiency})
+					end
+				elseif p.passive == "FROST_STACK" then
+					local stack=target.v2Stacks[state.id]
+					if stack == nil or tick>=stack.expireTick then stack={count=0} target.v2Stacks[state.id]=stack end
+					stack.count=math.min(p.count,stack.count+1) stack.expireTick=tick+combat:Ticks(p.sec)
+					if stack.count>=p.count and _MonsterSkillV2EffectLogic:Lock(target,state.id,tick,p.interval) then
+						stack.count=0
+						for _,enemy in ipairs(combat:Targets(source,target,units,p.targets,p.radius,false,false)) do
+							combat:Damage(ctx,enemy,p.damageBp*efficiency,{}) combat:Control(ctx,enemy,"STUN",p.controlSec)
+						end
+					end
+				end
+			end
+		end
+		for _,kind in ipairs(self:ArmKeys(source)) do
+			local arm=source.v2Arms[kind]
+			if tick<arm.expireTick and arm.charges>0 then
+				local ctx=self:Context(source,units,cues,tick,rng,arm.id)
+				if kind == "CRITICAL_BASIC" or kind == "PIERCE_BASIC" then arm.charges=arm.charges-1
+				elseif kind == "MISSING_HP_BASIC" then
+					arm.charges=arm.charges-1
+					combat:Damage(ctx,target,0,{flatDamage=math.min((target.maxHp-target.hp)*arm.hpBp/10000,source.attack*arm.capAttackBp/10000)*efficiency})
+				elseif kind == "BUFF_ERODE" and tick>=(arm.ready or 0) then
+					arm.ready=tick+combat:Ticks(arm.interval) arm.charges=arm.charges-1
+					_MonsterSkillV2EffectLogic:Erode(target,arm.seconds,false,tick)
+				elseif kind == "THIRD_BASIC" then
+					arm.progress=(arm.progress or 0)+1
+					if arm.progress>=arm.count then
+						arm.charges=0
+						for _,enemy in ipairs(combat:Targets(source,target,units,arm.targets,arm.radius or 0,false,false)) do
+							for hit=1,arm.hits or 1 do combat:Damage(ctx,enemy,arm.damageBp*efficiency,{}) end
+						end
+					end
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AfterAction(table unit, table skill, table units, table cues, integer tick, table rng)
+		-- Cast-triggered passives and recoil never trigger from their own derived damage.
+		if skill.id == (unit.basicSkill or {}).id then return end
+		local combat=_MonsterSkillV2CombatLogic
+		for _,state in ipairs(unit.monsterPassives or {}) do
+			local p=state.p.v2
+			if p ~= nil and p.passive == "ALLY_MANA" and tick>=state.ready and _SkillLoadoutPolicyLogic:PlacementGrade(skill) ~= "ULTIMATE" then
+				local ally=combat:Targets(unit,unit,units,1,-1,true,true)[1]
+				if ally ~= nil then
+					state.ready=tick+combat:Ticks(p.interval)
+					combat:Stat(self:Context(unit,units,cues,tick,{},state.id),ally,"naturalManaRateBp",p.bp,p.sec,"")
+				end
+			end
+		end
+		local mark=(unit.v2Marks or {}).CAST_RECOIL
+		if mark ~= nil and tick<mark.expireTick and mark.charges>0 then
+			local caster=_HeadlessCombatUnitTargetLogic:GetUnitById(units,mark.sourceId)
+			if caster ~= nil then
+				mark.charges=mark.charges-1
+				combat:Damage(self:Context(caster,units,cues,tick,rng,mark.id),unit,mark.bp,{})
+			end
+		end
+	end
+end

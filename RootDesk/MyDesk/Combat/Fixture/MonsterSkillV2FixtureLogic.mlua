@@ -1,0 +1,92 @@
+@Logic
+script MonsterSkillV2FixtureLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void Run()
+		-- Explicit Maker-only QA; never runs during ordinary world startup.
+		if Environment:IsPublishedPlay() then return end
+
+		local function actor(id,team,cell)
+		 local pt=_PlacementCombatGridLogic:Cell(cell)
+		 local u={id=id,team=team,alive=true,hp=1000,maxHp=1000,attack=100,magic=100,intStat=0,
+		 physicalReductionBp=0,magicReductionBp=0,positionMilli=math.floor(pt.x*10),
+		 cell=cell,gridQ=pt.q,gridR=pt.r,rangeCells=3,rangeMilli=3000,bodyWidthMilli=100,
+		 stableIndex=1,statuses={},shieldStacks={},modifiers={},stats={},threat=0,criticalBp=0,
+		 basicSkill={id="BASIC"},resolvingSkill={id="BASIC"},hitIFrameTicks=0,cooldownUntil={},
+		 skills={},mp=0,maxMp=3,naturalManaLastTick=0,state="IDLE",nextActionTick=0}
+		 _MonsterSkillCombatLogic:Initialize(u)
+		 return u
+		end
+		local ids=_MonsterSkillCatalogLogic:GetIds()
+		local count=0 local grades={} local kinds={}
+		for _,id in ipairs(ids) do
+		 local a,b=actor("A","PARTY",19),actor("B","MONSTER",20)
+		 local units,cues,rng={a,b},{},{state=19,drawIndex=0}
+		 local rule=_MonsterSkillCatalogLogic:Get(id)
+		 grades[rule.grade]=(grades[rule.grade] or 0)+1 kinds[rule.skillType]=(kinds[rule.skillType] or 0)+1
+		 if rule.kind=="ACTIVE" then
+		  local skill=_CombatSkillCatalogLogic:GetHeadlessSkill(id) a.resolvingSkill=skill
+		  _HeadlessCombatEffectLogic:ApplyEffect({source=a,target=skill.targetRule=="SELF" and a or b,effect=skill.effect,units=units,cues=cues,tick=1,rng=rng})
+		 else
+		  _CombatSkillCatalogLogic:ApplyPassiveEffect(a,rule.effects[1])
+		  _MonsterSkillCombatLogic:Initialize(a)
+		 end
+		 for tick=2,12 do _MonsterSkillV2CombatLogic:Tick(units,{},cues,tick,rng) end
+		 assert(a.hp>=0 and b.hp>=0,id)
+		 count=count+1
+		end
+		assert(count==106)
+		local a=actor("N","PARTY",19) local cues={}
+		_PlacementCombatManaLogic:TickNaturalRecovery(a,cues,_PlacementCombatManaLogic:SecondsToTicks(10))
+		assert(a.mp==3,tostring(a.mp))
+		log("V2_QA_ALL106_PASS ".._HttpService:JSONEncode({count=count,grades=grades,types=kinds,mpAfter10Seconds=a.mp}))
+
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Battle(string monsterId)
+		-- Exercise actual action selection, mana spending, scheduler, impacts and replay cues.
+		local snapshots=_HeadlessCombatLogic:BuildReadinessSnapshots()
+		local encounter=_CombatDefinitionRepositoryLogic:BuildCombatEncounter("NORMAL")
+		local state=_HeadlessCombatLogic:InitializeBattleState(snapshots,encounter,7231)
+		assert(state ~= nil and not state.invalid)
+		local a=state.units[1] local b=nil
+		for _,unit in ipairs(state.units) do if unit.team ~= "PARTY" then b=unit break end end
+		assert(b ~= nil)
+		state.units={a,b}
+		for index,unit in ipairs(state.units) do
+			unit.cell=18+index
+			local point=_PlacementCombatGridLogic:Cell(unit.cell)
+			unit.gridQ,unit.gridR,unit.positionMilli=point.q,point.r,math.floor(point.x*10)
+			unit.hp=5000 unit.maxHp=5000 unit.rangeCells=3 unit.mp=3 unit.maxMp=3
+			unit.uniquePassive=true unit.evolution=nil unit.uniqueCombatRule=nil unit.skills={}
+		end
+		a.skills={_CombatSkillCatalogLogic:GetHeadlessSkill("skill_monster_"..monsterId)}
+		local oldMax=_HeadlessCombatLogic.NormalMaxTicks
+		_HeadlessCombatLogic.NormalMaxTicks=120
+		local outcome=_HeadlessCombatLogic:RunBattleTickLoop(state)
+		_HeadlessCombatLogic.NormalMaxTicks=oldMax
+		local signature={} local casts=0 local rocks=0 local areas=0
+		for _,cue in ipairs(state.cues) do
+			table.insert(signature,tostring(cue.tick)..":"..tostring(cue.type)..":"..tostring(cue.unitId)..":"..tostring(cue.amount)..":"..tostring(cue.remainingHp))
+			if cue.type == "WINDUP" and cue.skillId == a.skills[1].id then casts=casts+1 end
+			if cue.type == "OBSTACLE_ADD" then rocks=rocks+1 end
+			if cue.type == "SKILL_AREA" then areas=areas+1 end
+		end
+		assert(casts>0,monsterId..":NO_CAST")
+		return {signature=table.concat(signature,"|"),casts=casts,rocks=rocks,areas=areas,endTick=outcome.endTick}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RunBattles()
+		-- Run each representative battle twice with identical frozen inputs.
+		if Environment:IsPublishedPlay() then return end
+		for _,id in ipairs({"mon_horned_mushroom","mon_forest_mix_golem_elite","mon_hector"}) do
+			local first=self:Battle(id) local second=self:Battle(id)
+			assert(first.signature == second.signature,id..":REPLAY_MISMATCH")
+			if id == "mon_forest_mix_golem_elite" then assert(first.rocks>0) end
+			if id == "mon_hector" then assert(first.areas>0) end
+			log("V2_QA_BATTLE_PASS id="..id.." casts="..tostring(first.casts).." rocks="..tostring(first.rocks).." areas="..tostring(first.areas).." replayMatch=true")
+		end
+	end
+end

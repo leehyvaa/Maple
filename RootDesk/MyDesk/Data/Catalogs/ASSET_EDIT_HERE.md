@@ -1,5 +1,7 @@
 # 에셋 편집 시작점
 
+몬스터 스킬 v2 바위 장애물은 `PlacementCombatPresenterLogic:SpawnObstacle`에서 공식 sprite `7cb7abdeb4294018acb6c0565908a0a9`(128×124)를 사용한다. `SKILL_AREA`는 기존 몬스터 스킬의 검증된 hit/caster animationclip을 영역 크기에 맞춰 반복 표시하고 서버 만료 시각에 정리한다. 투사체형 v2 스킬은 해당 스킬의 caster clip을 비행 표시로 재사용한다.
+
 자주 교체하는 실제 플레이 에셋의 logical key와 기본 RUID는 `PresentationAssetData.csv`에서 수정합니다. PC/모바일별 실제 해석 RUID는 `PresentationAssetVariantData.csv`에서 수정하며, 새 logical key를 추가할 때는 두 파일에 같은 key를 함께 추가합니다.
 
 ## 가장 자주 하는 작업
@@ -184,7 +186,7 @@ Maker Workspace에서 두 이미지 항목은 `MyDesk/UIAssets/Currency`에 둔�
 - `SkillSourceData.csv`: 전사·도적·궁수·마법사·해적 12개 직업 분기, 스킬트리 357행. 원본 이름·ID·최대 레벨·레벨별 수치를 보존한다. 숫자 ID가 없는 원본 5행은 빈 ID와 안정적인 로컬 키를 사용한다.
 - `SkillSourceVisualData.csv`: 스킬별 리소스 패키지·아이콘 RUID·이름/ID 일치 상태·애니메이션 확보 상태 357행.
 - `SkillSourceAnimationData.csv`: 찾은 패키지의 모든 animationclip 역할/변형 694행, 고유 RUID 501개.
-- `SkillSourceCatalogLogic`과 원본 3개 CSV는 과거 저장·리플레이 해석용 내부 호환 자료다. 현행 시연·선택·필수 시작 로드에서 제외한다. 시연과 보유 스킬의 정본은 `UniqueSkillEvolutionData` 10계열/50단계와 `MonsterSkillData` 106종이다.
+- `SkillSourceCatalogLogic`과 원본 3개 CSV는 과거 저장·리플레이 해석용 내부 호환 자료다. 현행 시연·선택·필수 시작 로드에서 제외한다. 시연과 보유 스킬의 정본은 `UniqueSkillEvolutionData` 10계열/50단계와 `MonsterSkillData` 151종이다.
 - 에너지 볼트 원본 ID `2001004`는 공식 리소스 검색에 패키지가 없어 기존 이름 대응 후보 `skill/200.img/skill/2001008`을 유지한다. `ball`(`d393500fd23f4537a2dd1f65089fc4a1`) → `hit/0` 순서로 재생하며 현대 리소스를 구버전 원본과 동일하다고 표시하지 않는다. 럭키 세븐 `effect`(`0ae88fa494e743158da6ddb81c0c55f2`)의 프레임 피벗 X가 약 104~111px인 점을 공식 리소스 상세로 확인했고, 재생 코드에서 원점을 보정한다. 원본 카탈로그·리소스 자체는 수정하지 않는다.
 - 기존 `unique_first_job_*` 및 이전 고유 스킬은 캐릭터 로드 시 10계열로 전환한다. 구형 일반 슬롯은 몬스터 스킬로 전환하며 레벨·숙련도·빈 슬롯을 유지한다. 기존 정의는 저장 해석용이며 신규 선택 목록에 포함하지 않는다. 전환 구현: `CharacterDomainLogic:BackfillCharacterSkills`, `SkillDefinitionCatalogLogic:ResolveRetiredSlotSkill`.
 - 상세 결과와 재검토 대상: `Archive/Operations/20260911/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.
@@ -234,10 +236,27 @@ L 화면은 텍스트 `<` 뒤로가기와 조건부 집 모양 홈 버튼을 사
 
 # 몬스터 기본 스킬 연출 추가 (2026-09-18)
 
-`MonsterSkillData`의 caster/hit/icon은 `master/monster_skills.json`에서 수정 후 전용 생성기를 실행한다. 현재 106행은 메이플 원본 animationclip 106개(MAPLE_ANIMATION)를 사용한다. 정지 sprite와 스킬 간 RUID·동일 프레임 집합 중복을 금지한다. 실제 매핑과 출처는 Docs/plan/Monster_Skill_Active_RUID_Mapping.json을 참조한다. `MonsterVisualData.hitRuid`는 몬스터 피격 몸체이므로 타격 VFX로 사용하지 않는다. 스킬 시연의 몬스터 필터에서 확인한다. 교체 시 출처 메타데이터와 프레임 목록을 매핑 JSON에 함께 갱신해야 한다. 생성기는 3개 이상 서로 다른 프레임, JSON 정합성, 중복을 검사한다. 현재 Maker 검증 결과는 Docs/plan/Monster_Skill_RUID_Mapping.md를 참조한다.
+`MonsterSkillData`의 caster/hit/icon은 `master/monster_skills.json`에서 수정 후 전용 생성기를 실행한다. 현재 151행은 메이플 원본 animationclip 151개(MAPLE_ANIMATION)를 사용한다. 정지 sprite와 스킬 간 RUID·동일 프레임 집합 중복을 금지한다. 실제 매핑과 출처는 Docs/plan/Monster_Skill_Active_RUID_Mapping.json을 참조한다. `MonsterVisualData.hitRuid`는 몬스터 피격 몸체이므로 타격 VFX로 사용하지 않는다. 스킬 시연의 몬스터 필터에서 확인한다. 교체 시 출처 메타데이터와 프레임 목록을 매핑 JSON에 함께 갱신해야 한다. 생성기는 3개 이상 서로 다른 프레임, JSON 정합성, 중복을 검사한다. 현재 Maker 검증 결과는 Docs/plan/Monster_Skill_RUID_Mapping.md를 참조한다.
 
 수정된 목표는 몬스터가 쓰던 같은 스킬을 스킬북으로 습득하는 구조다. 최종 연출 검증은 같은 skillId의 몬스터 사용/플레이어 사용을 비교해 핵심 효과·주요 VFX를 연결하고 체형별 앵커/크기만 조정한다. 대체 클립 목록만 존재하는 상태를 동일 스킬의 양방향 시연 완료로 취급하지 않는다. 스킬 간 연계의 선행 상태와 후속 발동도 구분해 표현한다.
 
 ## 몬스터 스킬 전용 원화 등록 (2026-09-21)
 
 미매칭 48종과 출처 보류 6종의 원화는 Assets/MonsterSkillVFX에 보존한다. 162 프레임 슬롯의 고유 PNG 137개를 그룹 D3vBO의 sprite/skill에 등록했고 실제 RUID는 manifest.json 및 README.md에 기록했다. 이 RUID는 단일 sprite이며 완성 animationclip이 아니다. 현재 MonsterSkillData에서는 이 정지 원화를 제거하고 메이플 원본 애니메이션을 사용한다. 원화는 제작 기록으로 보존한다. 상세 전용 패키지와 실제 결과 cue별 검수는 별도 남은 작업이다.
+
+## 기본 공격 이펙트 (2026-09-22)
+
+보드의 원거리 기본 공격은 서버 `PROJECTILE` 수신과 연결된 아바타 Onetime 모션 종료를 모두 기다린 뒤 탄을 생성한다. `ReleaseBasicMotion`→`StartBasicFlight`가 발사를 담당하며, 발사 시점부터 아래 비행 시간을 센다. `heal` 시전보다 탄이 먼저 도착해 모션 종료 시 탄이 사라져 있던 문제를 방지한다.
+
+마법탄의 `LocalScale`은 1배이며 발사 방향에 맞춰 `FlipX`를 설정한다. 표시 비행 시간은 `max(BasicProjectileMinSeconds=0.25초, 서버 비행 시간)`으로, 짧은 탄도 이동을 보여 준 뒤 확인된 피해·타격을 표시한다. 최소 시간은 리플레이 배속·일시정지를 따르는 클라이언트 값이며 서버 투사체 속도·명중 tick은 바꾸지 않는다.
+
+현재 아바타 기본 공격 두 외형은 `PlacementCombatPresenterLogic:BasicAttackVisual()`에서 관리한다. 검격은 Power Strike effect `522793cef4ff4b79bdf73b9eda9386f8` / hit `dad03b3a528348bf98295b01edd621a4`, 마법탄은 Energy Bolt ball `d393500fd23f4537a2dd1f65089fc4a1` / hit `6beb8d728a7d4cca92eb7f4d2d9c45f9`를 사용한다. 모두 animationclip 원본 RUID이며 공식 상세 조회와 Maker 로드를 확인했다. 기존 SkillSourceAnimationData의 원본 행은 수정하지 않는다. 외형 변경은 이 매핑에서 하고 사거리·피해·투사체 속도는 변경하지 않는다. 범용 CSV 분리는 `Docs/plan/Combat_Projectile_Design.md`의 후속 단계다.
+
+보스 구현(2026-09-29): 일반 보스의 20개 던전 배정·패턴을 보존하고 히든 5종을 전용 monsterId로 분리했다. 히든은 중급·상급(RARE/EPIC) 5개씩, 차원 스우·데미안·루시드·윌은 상급·최상급(EPIC/LEGENDARY) 5개씩 사용한다. 신규 45종/전체 151종이며 등급 분포는 35/43/38/27/8이다. 구형 히든 스킬·책 25종은 별칭으로 호환하고 수액 회복은 8%/4초 보호막으로 대체했다. 로컬 Lua 회귀 96개 통과; Maker 빌드/Play·전체 연출은 미검증이다. 상세: `Docs/plan/Boss_Skill_Expansion_20260929.md`, `Docs/plan/Boss_Skill_Theme_RUID_20260929.json`.
+
+
+### 차원 침략자 외형·스킬 연결 (2026-09-29)
+
+차원 침략자 배역은 던전 등급 순으로 **하급 스우 → 중급 데미안 → 상급 루시드 → 최상급 윌**이다. 검은 마법사 세력으로 설정하며 전기·중력 / 마검·낙인 / 꿈·나비 / 거울·거미줄 테마를 사용한다. 기존 boss_dimensional_forest/snow/lava/ruins ID와 스킬 ID는 호환용으로 유지한다. 런타임 외형·표시 이름·스킬 테마를 연결했다. Maker 실제 재생은 미검증이다.
+
+연결한 공식 팩은 스우 mob/8240099.img, 데미안 mob/8880120.img, 루시드 mob/8880150.img, 윌 mob/8880300.img다. MonsterVisualData는 팩의 실제 몸체 클립을 사용하고 상세는 `Docs/plan/Boss_Skill_Theme_RUID_20260929.json`의 dimensionalBosses에 기록한다. 데미안 팩은 die1이 없어 hit1 후 기존 사망 제거 경로를 사용한다. 차원 VFX 20개는 전기·마검·나비·거미줄/거울 테마로 재선정했고 히든 25개와 함께 runtime/출처 manifest를 동기화했다. 몸체를 스킬 VFX로 쓰지 않는다. API·대표 프레임만 확인했으며 전체 애니메이션·앵커·타격 시점은 Maker에서 검증해야 한다.

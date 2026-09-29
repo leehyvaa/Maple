@@ -304,7 +304,7 @@ script CombatSkillCatalogLogic extends Logic
 		local millisecondsPerSecond = self:RuntimeInteger("MILLISECONDS_PER_SECOND")
 		return {
 			id = skill.id, legacyAlias = skill.legacyAlias, name = skill.name, grade = skill.grade,
-			kind = skill.kind,
+			kind = skill.kind, skillType = skill.skillType,
 				targetRule = skill.target_selector,
 				targetCondition = skill.target_condition,
 				targetParams = skill.target_params,
@@ -604,6 +604,15 @@ script CombatSkillCatalogLogic extends Logic
 			})
 		end
 		runtime.effect = #children == 1 and children[1] or { kind = "SEQUENCE", effects = children }
+		local v2=definition.parameters ~= nil and definition.parameters.v2 or nil
+		if v2 ~= nil then
+			runtime.v2Instant=v2.instant == true
+			runtime.v2Channel=v2.channelSec ~= nil
+			if runtime.v2Instant then runtime.windupTicks=0
+			elseif v2.channelSec ~= nil then runtime.windupTicks=self:DurationSecondsToTicks(v2.channelSec) end
+			runtime.projectile=v2.projectile == true
+			runtime.projectileKind="MONSTER_SKILL"
+		end
 		return runtime
 	end
 

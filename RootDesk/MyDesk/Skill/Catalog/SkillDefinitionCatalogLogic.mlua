@@ -195,12 +195,17 @@ script SkillDefinitionCatalogLogic extends Logic
 		for _, id in ipairs(_MonsterSkillCatalogLogic:GetIds()) do
 			local rule = _MonsterSkillCatalogLogic:Get(id)
 			if staged.Skills[id] ~= nil then return false end
-			local alias = "MONSTER_" .. rule.monsterId
+			local alias = string.gsub(id, "^skill_monster_", "MONSTER_")
 			rule.legacyAlias = alias
 			staged.Skills[id] = rule
 			table.insert(staged.SkillOrder,id)
 			staged.SlotAliasToSkillId[alias] = id
 			staged.SkillIdToPrimaryAlias[id] = alias
+			local previous = rule.parameters.previousSkillId
+			if previous ~= nil and previous ~= id then
+				staged.SlotAliasToSkillId[previous] = id
+				staged.SlotAliasToSkillId[string.gsub(previous, "^skill_monster_", "MONSTER_")] = id
+			end
 			-- Acquisition is a separate rollout: existing grade reward pools remain authored.
 		end
 		if not self:ValidateState(staged) then
@@ -417,11 +422,12 @@ script SkillDefinitionCatalogLogic extends Logic
 		local previous = self.Skills[canonical]
 		local kind = previous ~= nil and previous.kind or "PASSIVE"
 		local grade = previous ~= nil and previous.grade or "RARE"
+		local placement = _SkillLoadoutPolicyLogic:PlacementGrade(previous)
 		local preferred, alternatives = {}, {}
 		for _, id in ipairs(_MonsterSkillCatalogLogic:GetIds()) do
 			local candidate = self.Skills[id]
 			if candidate.kind == kind and (excluded == nil or not excluded[id])
-				and (candidate.grade ~= "ULTIMATE" or grade == "ULTIMATE") then
+				and _SkillLoadoutPolicyLogic:PlacementGrade(candidate) == placement then
 				table.insert(alternatives, id)
 				if candidate.grade == grade then table.insert(preferred, id) end
 			end

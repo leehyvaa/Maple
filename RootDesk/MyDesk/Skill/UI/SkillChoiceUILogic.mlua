@@ -317,7 +317,7 @@ script SkillChoiceUILogic extends Logic
 			return ""
 		end
 		local kind = self:GetSkillKind(skillId)
-		local grade = self:GetSkillGrade(skillId)
+		local grade = _SkillLoadoutPolicyLogic:PlacementGrade(self:FindProjectedSkillRule(skillId))
 		local numbers = {}
 		for index = 1, self.UnlockedSlotCount do
 			local placement = _SkillLoadoutPolicyLogic:EvaluateProjectedSlotPlacement(self.SkillRules,
@@ -819,7 +819,7 @@ script SkillChoiceUILogic extends Logic
 		end
 		local newKind = self:GetSkillKind(self.SelectedSkillId)
 		local placement = _SkillLoadoutPolicyLogic:EvaluateProjectedSlotPlacement(self.SkillRules,
-			tonumber(string.sub(slot, 5)) or 0, newKind, self:GetSkillGrade(self.SelectedSkillId))
+			tonumber(string.sub(slot, 5)) or 0, newKind, _SkillLoadoutPolicyLogic:PlacementGrade(self:FindProjectedSkillRule(self.SelectedSkillId)))
 		if not placement.ok then
 			self:OpenNoticeAlert(placement.code)
 			return

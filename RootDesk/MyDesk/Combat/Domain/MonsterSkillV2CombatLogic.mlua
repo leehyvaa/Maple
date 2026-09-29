@@ -1,0 +1,226 @@
+@Logic
+script MonsterSkillV2CombatLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method integer Ticks(number seconds)
+		-- All v2 timers use the same fixed simulation clock.
+		return _PlacementCombatManaLogic:SecondsToTicks(seconds)
+	end
+
+	@ExecSpace("ServerOnly")
+	method number Reach(table source, table skill)
+		-- Approach distance belongs to the skill; basic attacks retain equipment reach.
+		local rule=(((skill or {}).effect or {}).parameters or {}).v2
+		local reach=source.rangeCells or 1
+		if rule == nil then return reach end
+		if rule.range ~= nil then return rule.range end
+		for _,op in ipairs(rule.ops or {}) do
+			if op.op == "MOVE" and op.kind ~= "BACKSTEP" then reach=math.max(reach,op.cells) end
+		end
+		return reach
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Initialize(table unit)
+		-- State belongs to this simulation unit, never to the singleton or a later battle.
+		unit.v2Jobs, unit.v2Arms, unit.v2Marks, unit.v2Stacks, unit.v2Locks = {}, {}, {}, {}, {}
+		unit.v2Base = {attack=unit.attack or 0,magic=unit.magic or 0,
+			physicalReductionBp=unit.physicalReductionBp or 0,magicReductionBp=unit.magicReductionBp or 0,
+			rangeCells=unit.rangeCells or 1}
+		unit.v2LastTick = 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method number Distance(table a, table b)
+		-- Hex centers are authoritative; legacy test fixtures use milli coordinates.
+		if a.cell ~= nil and b.cell ~= nil then
+			local ap,bp=_PlacementCombatGridLogic:Cell(a.cell),_PlacementCombatGridLogic:Cell(b.cell)
+			local q,r=(a.gridQ or ap.q)-(b.gridQ or bp.q),(a.gridR or ap.r)-(b.gridR or bp.r)
+			return math.max(math.abs(q),math.abs(r),math.abs(q+r))
+		end
+		return math.abs((a.positionMilli or 0)-(b.positionMilli or 0))/1000
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Targets(table source, table center, table units, integer maximum, number radius, boolean allies, boolean excludeSelf)
+		-- Stable distance/id order makes target caps reproducible under scheduler skipping.
+		local selected = {}
+		for _, candidate in ipairs(units) do
+			if candidate.alive and candidate.hp > 0 and not candidate.isSkillObstacle
+				and ((candidate.team == source.team) == allies) and (not excludeSelf or candidate.id ~= source.id)
+				and (radius < 0 or self:Distance(center,candidate) <= radius) then table.insert(selected,candidate) end
+		end
+		table.sort(selected,function(a,b)
+			local da,db=self:Distance(center,a),self:Distance(center,b)
+			if da ~= db then return da < db end return a.id < b.id
+		end)
+		while #selected > maximum do table.remove(selected) end
+		return selected
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Cue(table ctx, string kind, table target, table extra)
+		-- Emit the normal replay contract with skill identity and deterministic timing.
+		local cue={type=kind,tick=ctx.tick,sourceId=ctx.source.id,unitId=ctx.source.id,targetId=target.id,skillId=ctx.id}
+		if kind == "STATUS_ADD" or kind == "SHIELD_ADD" then cue.unitId=target.id end
+		for key,value in pairs(extra or {}) do cue[key]=value end
+		_HeadlessCombatResultLogic:PushCue(ctx.cues,cue)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Stat(table ctx, table target, string field, number bp, number seconds, string suffix)
+		-- Relative defense/attack changes use battle-start values; rate and probability fields use bp.
+		local names={attackSpeed="v2AttackSpeedBp",moveSpeed="v2MoveSpeedBp",projectileSpeed="v2ProjectileSpeedBp",
+			healingReductionBp="v2HealingReductionBp",skillDamageBp="v2SkillDamageBp"}
+		local actual=names[field] or field
+		local value=bp
+		local base=(target.v2Base or {})[field]
+		if base ~= nil then value=base*bp/10000 end
+		if field == "rangeCells" then value=math.max(1,base+value)-base end
+		local key=ctx.id..":"..actual..":"..(suffix or "")
+		local previous=(target.uniqueTimedBonuses or {})[key]
+		_PlacementCombatManaLogic:ApplyTimedBonus(target,key,{[actual]=value},ctx.tick+self:Ticks(seconds))
+		if previous == nil then self:Cue(ctx,"STATUS_ADD",target,{statusId=key,expireTick=ctx.tick+self:Ticks(seconds)}) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Heal(table ctx, table target, number amount)
+		-- Use the shared healing pipeline, including healing reductions and effective credit.
+		if target.hp <= 0 or not target.alive or amount <= 0 then return end
+		_HeadlessCombatEffectLogic:ApplyHealKindEffect(ctx.source,target,{kind="HEAL",baseHeal=amount,intScale=0,
+			coefficientBp=10000},ctx.units,ctx.cues,ctx.tick,10000)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Damage(table ctx, table target, number coefficient, table extra)
+		-- Derived pulses stay in the existing hit pipeline and cannot recursively trigger procs.
+		if target == nil or not target.alive or target.hp <= 0 then return false end
+		local effect={kind="DAMAGE",coefficientBp=coefficient,damageType=ctx.rule.damageType or "PHYSICAL",
+			element=ctx.rule.element or "",skillId=ctx.id,monsterV2=true,ignoreHitIFrame=true,
+			monsterDerived=true,evolutionDerived=true,rootActionId=ctx.root}
+		for key,value in pairs(extra or {}) do effect[key]=value end
+		if not effect.monsterDerived then effect.basicAttackId=ctx.impactId end
+		local serial=target.monsterHitSerial or 0
+		_HeadlessCombatEffectLogic:ApplyDamageKindEffect(ctx.source,target,effect,ctx.units,ctx.projectiles or {},ctx.cues,ctx.tick,ctx.rng or {},10000)
+		return (target.monsterHitSerial or 0)>serial
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Control(table ctx, table target, string kind, number seconds)
+		-- Root blocks movement only; stun/charm/airborne share one bounded action lock.
+		if target.boss or target.controlImmune or not target.alive or target.hp <= 0 then return end
+		local status=kind == "ROOT" and "V2_ROOT" or kind == "MANA_SEAL" and "MANA_SEAL" or "STUN"
+		_HeadlessCombatEffectLogic:ApplyStatusKindEffect(ctx.source,target,{statusId=status,magnitudeBp=0,
+			durationTicks=self:Ticks(seconds)},ctx.cues,ctx.tick,10000)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Schedule(table ctx, table target, table operation, number delay)
+		-- Store immutable actions on the source; death handling is explicit for each job kind.
+		ctx.source.v2Jobs=ctx.source.v2Jobs or {}
+		table.insert(ctx.source.v2Jobs,{id=ctx.id,root=ctx.root,rule=_MasterDataValueLogic:CopyValue(ctx.rule),
+			targetId=target.id,cell=target.cell,op=_MasterDataValueLogic:CopyValue(operation),tick=ctx.tick+self:Ticks(delay)})
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Strike(table context)
+		-- One cast owns target fan-out, source buffs, movement and delayed effects.
+		local source,target=context.source,context.target
+		local rule=context.effect.parameters.v2
+		local tick=context.tick or 0
+		local key=context.effect.skillId..":"..tostring(tick)
+		if source.v2LastCast == key or target == nil then return end
+		if (not source.alive or source.hp <= 0) and not context.effect.v2ProjectileImpact then return end
+		source.v2LastCast=key
+		local ctx={source=source,units=context.units,cues=context.cues,tick=tick,rng=context.rng,
+			projectiles=context.projectiles or {},id=context.effect.skillId,rule=rule,root=source.id..":"..key,impactId=context.effect.basicAttackId}
+		ctx.origin={cell=source.cell,gridQ=source.gridQ,gridR=source.gridR,rangeCells=source.rangeCells,positionMilli=source.positionMilli}
+		for _, op in ipairs(rule.ops or {}) do
+			if op.op == "MOVE" then _MonsterSkillV2SpatialLogic:Move(ctx,target,op) end
+		end
+		local targets={target}
+		if (rule.targets or 1)>1 then
+			targets=self:Targets(source,target,ctx.units,rule.targets,rule.radius or source.rangeCells or 1,false,false)
+			if rule.shape == "LINE" then targets=_MonsterSkillV2SpatialLogic:LineTargets(ctx,target) end
+		end
+		local selfApplied={}
+		for index,victim in ipairs(targets) do
+			local coefficient=rule.coefficientBp or 0
+			if index>1 then coefficient=coefficient*(rule.secondaryBp or 10000)/10000 end
+			if rule.rangeBonus then coefficient=coefficient*(1+math.min(.2,math.max(0,(source.rangeCells or 1)-1)*.1)) end
+			if rule.debuffBonusBp ~= nil then
+				local count=0
+				for _,status in pairs(victim.statuses or {}) do if status.sourceId ~= victim.id then count=count+1 end end
+				for _,buff in pairs(victim.uniqueTimedBonuses or {}) do
+					for _,amount in pairs(buff.bonuses or {}) do if amount<0 then count=count+1 break end end
+				end
+				for _,mark in pairs(victim.v2Marks or {}) do if mark.kind == "DOT" then count=count+1 end end
+				coefficient=coefficient*(10000+math.min(count,rule.debuffMax)*rule.debuffBonusBp)/10000
+			end
+			for _,op in ipairs(rule.ops or {}) do
+				if op.op == "EXECUTE" and (victim.team ~= "MONSTER" or victim.boss or (victim.elite and not op.elite)) then
+					coefficient=coefficient+op.fallbackBp
+				end
+			end
+			local landed,hits=coefficient<=0,0
+			local blocked=tick-(victim.lastHitTick or -1000000)<(victim.hitIFrameTicks or 0)
+			for hit=1,rule.hits or 1 do
+				if coefficient>0 and not blocked then
+					local ok=self:Damage(ctx,victim,math.floor(coefficient/(rule.hits or 1)),{
+						monsterDerived=false,evolutionDerived=false,forcedCriticalBp=rule.forcedCriticalBp,
+						ignoreDefenseRateBp=rule.ignoreDefenseBp or 0,v2BasicHit=rule.basicHits == true,
+						v2OnHitBp=rule.onHitBp or 10000,v2SuppressCriticalProc=hit>1})
+					if ok then landed=true hits=hits+1 end
+				end
+			end
+			ctx.hitCount=hits
+			if landed then
+				for opIndex,op in ipairs(rule.ops or {}) do
+					if op.op ~= "MOVE" then
+						local once=op.target == "SELF" or op.target == "ALLIES" or op.op == "ALLY_STAT" or op.op == "ARM_ALLIES" or op.op == "HEAL_ALLIES"
+						if not once or not selfApplied[opIndex] then
+							selfApplied[opIndex]=true
+							_MonsterSkillV2EffectLogic:Apply(ctx,victim,op)
+						end
+					end
+				end
+			end
+		end
+		if ctx.impactId == nil then self:Cue(ctx,"UNIQUE_EFFECT",target,{visualSkillId=ctx.id,eventKind="MONSTER_V2"}) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer FindNextTick(table unit, integer currentTick, integer maxTicks)
+		-- Dead-source bombs and lingering marks still require a scheduled wake-up.
+		local nextTick=maxTicks+1
+		for _,job in ipairs(unit.v2Jobs or {}) do nextTick=math.min(nextTick,math.max(currentTick+1,job.tick)) end
+		for _,arm in pairs(unit.v2Arms or {}) do nextTick=math.min(nextTick,math.max(currentTick+1,arm.expireTick)) end
+		for _,mark in pairs(unit.v2Marks or {}) do nextTick=math.min(nextTick,math.max(currentTick+1,mark.expireTick)) end
+		if unit.obstacleExpireTick ~= nil then nextTick=math.min(nextTick,math.max(currentTick+1,unit.obstacleExpireTick)) end
+		return nextTick
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Tick(table units, table projectiles, table cues, integer tick, table rng)
+		-- Drain a detached due-job list so scheduled child actions cannot execute twice in one tick.
+		for _,unit in ipairs(units) do
+			local due,pending={},{}
+			for _,job in ipairs(unit.v2Jobs or {}) do table.insert(job.tick<=tick and due or pending,job) end
+			unit.v2Jobs=pending
+			for _,job in ipairs(due) do
+				local target=_HeadlessCombatUnitTargetLogic:GetUnitById(units,job.targetId)
+				if target ~= nil then
+					local ctx={source=unit,units=units,projectiles=projectiles,cues=cues,tick=tick,rng=rng,
+						id=job.id,root=job.root,rule=job.rule,jobCell=job.cell}
+					_MonsterSkillV2EffectLogic:Apply(ctx,target,job.op)
+				end
+			end
+		end
+		-- Inclusive final pulses run before marks expire, regardless of source/target array order.
+		for _,unit in ipairs(units) do
+			for key,arm in pairs(unit.v2Arms or {}) do if tick>=arm.expireTick then unit.v2Arms[key]=nil end end
+			for key,mark in pairs(unit.v2Marks or {}) do if tick>=mark.expireTick then unit.v2Marks[key]=nil end end
+			_MonsterSkillV2PassiveLogic:Tick(unit,units,cues,tick,rng)
+		end
+	end
+end

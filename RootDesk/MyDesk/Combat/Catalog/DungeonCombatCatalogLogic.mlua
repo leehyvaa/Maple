@@ -214,6 +214,15 @@ script DungeonCombatCatalogLogic extends Logic
 			return {}
 		end
 		local skills = {}
+		local catalogIds = _MonsterSkillCatalogLogic:GetMonsterIds(definition.monsterId or "")
+		if #catalogIds > 1 then
+			-- The active boss loadout excludes legacy representative books.
+			for _,id in ipairs(catalogIds) do
+				local skill = _CombatSkillCatalogLogic:GetHeadlessSkill(id)
+				if skill ~= nil then table.insert(skills,skill) end
+			end
+			return skills
+		end
 		for index = 1, #(definition.patterns or {}) do
 			table.insert(skills, self:BuildCanonicalMonsterSkill(definition, index - 1))
 		end
@@ -449,6 +458,7 @@ script DungeonCombatCatalogLogic extends Logic
 				or (definition.monsterKind == "BOSS"
 					and _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_BOSS_STATUS_REDUCTION_BP") or 0),
 			boss = definition.monsterKind == "BOSS",
+			elite = definition.monsterKind == "ELITE",
 			element = themeElement,
 			attackElement = selection.monsterRole == "DIMENSIONAL_BOSS" and "" or themeElement,
 			elementShareBp = selection.monsterRole ~= "DIMENSIONAL_BOSS" and themeElement ~= ""

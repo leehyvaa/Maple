@@ -27,6 +27,7 @@ script PlacementCombatPresenterLogic extends Logic
 	property table PendingEnd = nil
 	property boolean ApplyingImpact = false
 	property number CellMoveSeconds = 0.25
+	property number BasicProjectileMinSeconds = 0.25
 	property number CasterEffectHeightRatio = 0
 	property string BoardPath = "/ui/ExpeditionPresentationUI/SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame"
 
@@ -225,6 +226,7 @@ script PlacementCombatPresenterLogic extends Logic
 			self:ReleasePassiveEffects(record)
 			self:ResetSkillEffect(record)
 			self:ReleaseMotion(record)
+			if record.isSkillObstacle and isvalid(record.entity) then _EntityService:Destroy(record.entity) end
 		end
 		self.Preparing, self.StartPending = false, false
 		self:RefreshPlacementHighlights()
@@ -325,6 +327,11 @@ script PlacementCombatPresenterLogic extends Logic
 		-- Resolve once before the intro; no catalog scan or blocking asset load at a monster's death.
 		local catalog = _GrowthItemCatalogLogic:GetSnapshot()
 		local preload, seen = {}, {}
+		for _, projectile in ipairs({false, true}) do
+			local visual = self:BasicAttackVisual(projectile)
+			table.insert(preload, visual.projectileRuid)
+			table.insert(preload, visual.hitRuid)
+		end
 		for _, cue in ipairs(replay.cues or {}) do
 			if string.upper(cue.type or "") == "DEATH" and cue.drops ~= nil then
 				local icons = {}
@@ -400,7 +407,7 @@ script PlacementCombatPresenterLogic extends Logic
 	method void Render(table record)
 		-- HP updates must not snap an actor out of an in-flight cell movement.
 		local point = _PlacementCombatGridLogic:Cell(record.cell)
-		local position = Vector2(point.x, point.y)
+		local position = record.authoritativePosition or Vector2(point.x, point.y)
 		if record.deathPosition ~= nil then
 			position = record.deathPosition
 		elseif isvalid(record.entity) and self.Moves ~= nil and self.Moves[record.entity.Id] ~= nil then
@@ -563,6 +570,7 @@ script PlacementCombatPresenterLogic extends Logic
 					if record.motionKind == "SKILL" then self:StartSkillEffects(record) end
 				elseif record.motionOneShot then
 					record.motionFinished = true
+					self:ReleaseBasicMotion(record.motionImpact)
 					-- The body can return to idle while the independent effect clip is still playing.
 				end
 			end)
@@ -594,6 +602,7 @@ script PlacementCombatPresenterLogic extends Logic
 		local timeout = record.motionOneShot and 3 or 0.9
 		if not record.motionFinished and record.motionElapsed < timeout then return end
 		local finished = record.motionKind
+		self:ReleaseBasicMotion(record.motionImpact)
 		record.motionKind = nil
 		if finished == "SKILL" then
 			-- Effect End owns cleanup; the next basic attack must not truncate this clip.
@@ -616,7 +625,10 @@ script PlacementCombatPresenterLogic extends Logic
 		if impact ~= nil and impact.started then self:RestoreLocomotion(record) return end
 		if record.motionKind ~= nil then
 			if record.pendingMotion == nil or kind == "SKILL" or record.pendingMotion.kind ~= "SKILL" then
+				if record.pendingMotion ~= nil then self:ReleaseBasicMotion(record.pendingMotion.impact) end
 				record.pendingMotion = {kind = kind, targetId = targetId, skillId = skillId or "", impact = impact}
+			else
+				self:ReleaseBasicMotion(impact)
 			end
 			return
 		end
@@ -705,9 +717,29 @@ script PlacementCombatPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void SpawnObstacle(table cue)
+		-- Reuse the authored sprite template; lifetime is driven by replay cues, including pause/skip.
+		local entity=_SpawnService:SpawnByEntity(self.DropTemplate,"SkillRock",Vector3(0,0,0),self:Find("/GridSurface"),false)
+		if not isvalid(entity) then return end
+		local transform=entity.UITransformComponent
+		transform.AnchorsMin,transform.AnchorsMax,transform.Pivot=Vector2(.5,.5),Vector2(.5,.5),Vector2(.5,.5)
+		transform.RectSize=Vector2(88,85.25)
+		local renderer=entity.SpriteGUIRendererComponent
+		renderer.ImageRUID=DataRef("7cb7abdeb4294018acb6c0565908a0a9")
+		renderer.PreserveSprite=PreserveSpriteType.AspectOnly renderer.LocalScale=Vector2(1,1)
+		renderer.Color=Color.white renderer.RaycastTarget=false
+		local record={entity=entity,isSkillObstacle=true,cell=cue.cell,team=cue.team,hp=cue.hp,maxHp=cue.maxHp,
+			mp=0,maxMp=0,avatar=false,dead=false,monsterId="",displayName="바위 장애물"}
+		self.Units[cue.unitId]=record
+		self:Render(record)
+		_UILogic:SetSiblingIndex(transform,1000000)
+		log("DE-MONSTER-V2 ROCK_SHOWN hp="..tostring(cue.hp).." cell="..tostring(cue.cell))
+	end
+
+	@ExecSpace("ClientOnly")
 	method void MonsterState(table record, string state)
 		-- Idle/walk continue without resets; every attack is one complete native one-shot.
-		if record.avatar or not isvalid(record.entity) then return end
+		if record.avatar or record.isSkillObstacle or not isvalid(record.entity) then return end
 		local visual = record.visual or {}
 		local ruid = visual[state] or visual.stand or ""
 		local renderer = record.entity.SpriteGUIRendererComponent
@@ -823,7 +855,7 @@ script PlacementCombatPresenterLogic extends Logic
 		record.pendingSkillVisual = nil
 		local visual = pending.visual
 		if record.motionImpact ~= nil then
-			self:StartImpact(record.motionImpact)
+			if not record.motionImpact.basic then self:StartImpact(record.motionImpact) end
 			local chargeOnly = {}
 			for key, value in pairs(visual) do chargeOnly[key] = value end
 			chargeOnly.projectileRuid, chargeOnly.hitRuid = "", ""
@@ -1072,6 +1104,129 @@ script PlacementCombatPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table BasicAttackVisual(boolean projectile)
+		-- Official animationclip RUIDs: Energy Bolt ball/hit and Power Strike effect/hit.
+		-- Only basic attacks use these profiles; skill catalogs retain their own effects.
+		if projectile then
+			return {projectileRuid = "d393500fd23f4537a2dd1f65089fc4a1", hitRuid = "6beb8d728a7d4cca92eb7f4d2d9c45f9"}
+		end
+		return {projectileRuid = "522793cef4ff4b79bdf73b9eda9386f8", hitRuid = "dad03b3a528348bf98295b01edd621a4"}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginBasicImpact(table cue)
+		-- Reserve the attack at WINDUP so its native motion and server launch share one job.
+		local key = cue.basicAttackId or ""
+		if key == "" then return end
+		local launch = string.upper(cue.type or "") == "PROJECTILE"
+		local projectile = launch or cue.basicProjectile == true
+		local existing = self.ImpactJobs[key]
+		if existing ~= nil then
+			if launch and not existing.started and not existing.ready then
+				existing.launchCue = cue
+				self:StartBasicFlight(existing)
+			end
+			return
+		end
+		local source, target = self.Units[cue.sourceId], self.Units[cue.targetId]
+		if source == nil or target == nil or not isvalid(source.entity) or not isvalid(target.entity) then return end
+		-- Ordinary monster body attacks keep their native animation; avatar weapon attacks get a reach effect.
+		local monster=string.sub(cue.skillId or "",1,14) == "skill_monster_" and _MonsterSkillCatalogLogic:Get(cue.skillId) or nil
+		if not source.avatar and monster == nil then return end
+		local visual = monster ~= nil and _MonsterSkillCatalogLogic:GetPresentation(monster.id) or self:BasicAttackVisual(projectile)
+		if monster ~= nil and projectile then
+			local copy={} for field,value in pairs(visual) do copy[field]=value end
+			copy.projectileRuid=visual.casterRuid visual=copy
+		end
+		local step = _CombatReplayDirectorLogic.ReplayStepSeconds
+		if step <= 0 then step = (cue.stepMs or 50) / 1000 end
+		-- One-tick server flights otherwise disappear before players can see them travel.
+		local duration = projectile and math.max(self.BasicProjectileMinSeconds, math.max(1, cue.flightTicks or 1) * step)
+			or math.max(0, cue.windupTicks or 0) * step + 0.12
+		local job = {sourceId = cue.sourceId, targetId = cue.targetId, basic = true, basicAttackId = key,
+			authoritative = projectile, started = false, elapsed = 0, duration = duration, visual = visual, hits = {},
+			motionReleased = launch or not projectile, launchCue = (launch or not projectile) and cue or nil}
+		self.ImpactJobs[key] = job
+		self:StartBasicFlight(job)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReleaseBasicMotion(table job)
+		-- Native one-shot completion releases only the projectile belonging to this motion.
+		if job == nil or not job.basic or not job.authoritative or job.ready then return end
+		job.motionReleased = true
+		self:StartBasicFlight(job)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StartBasicFlight(table job)
+		-- Either cue can arrive first; emit once both launch and native release are present.
+		if job.started or job.ready or not job.motionReleased or job.launchCue == nil then return end
+		if _CombatReplayDirectorLogic.IsPaused then return end
+		local cue = job.launchCue
+		local source, target = self.Units[job.sourceId], self.Units[job.targetId]
+		if source == nil or target == nil or not isvalid(source.entity) or not isvalid(target.entity) then
+			job.started, job.ready = true, true
+			return
+		end
+		local projectile, visual, key = job.authoritative, job.visual, job.basicAttackId
+		local step = _CombatReplayDirectorLogic.ReplayStepSeconds
+		if step <= 0 then step = (cue.stepMs or 50) / 1000 end
+		if projectile then job.duration = math.max(self.BasicProjectileMinSeconds, math.max(1, cue.flightTicks or 1) * step) end
+		local duration = job.duration
+		job.started, job.elapsed = true, 0
+		local generation = self.Generation
+		job.effect = self:CreateImpactEffect(source, visual.projectileRuid, projectile)
+		if generation ~= self.Generation then
+			if isvalid(job.effect) then _EntityService:Destroy(job.effect) end
+			return
+		end
+		if not isvalid(job.effect) then job.ready = true return end
+		job.start = job.effect.UITransformComponent.anchoredPosition
+		local destination = target.entity.UITransformComponent.anchoredPosition
+		if projectile and cue.landingCell ~= nil then
+			local cell = _PlacementCombatGridLogic:Cell(cue.landingCell)
+			destination = Vector2(cell.x, cell.y)
+		end
+		job.finish = destination + Vector2(0, target.entity.UITransformComponent.RectSize.y * (target.avatar and 0.35 or 0.5))
+		local offset = job.finish - job.start
+		if projectile then
+			job.effect.SpriteGUIRendererComponent.LocalScale = Vector2(1, 1)
+			job.effect.SpriteGUIRendererComponent.FlipX = offset.x >= 0
+		else
+			-- Span exactly the attacked target, including the equipped sword's extra cells.
+			job.effect.UITransformComponent.anchoredPosition = (job.start + job.finish) * 0.5
+			local distance = math.sqrt(offset.x * offset.x + offset.y * offset.y)
+			job.effect.SpriteGUIRendererComponent.LocalScale = Vector2(math.max(0.5, distance / 139), 0.6)
+			local angle = math.abs(offset.x) < 0.001 and (offset.y >= 0 and 90 or -90)
+				or math.atan(offset.y / offset.x) * 180 / math.pi
+			if offset.x < 0 then angle += 180 end
+			job.effect.UITransformComponent.UIRotation = Vector3(0, 0, angle)
+		end
+		-- Flights own their lifetime; the generic one-shot fallback must not expire a long shot.
+		for _, entry in ipairs(self.ImpactEffects) do
+			if entry.entity == job.effect then entry.remaining = math.max(4, duration + 1) end
+		end
+		if not Environment:IsPublishedPlay() then
+			log("DE-BASIC LAUNCH id=" .. key .. " projectile=" .. tostring(projectile) .. " seconds=" .. tostring(duration))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CompleteBasicFlight(table cue)
+		-- Confirm the server result; commit only after the visible flight also reaches its endpoint.
+		local job = self.ImpactJobs[cue.basicAttackId or ""]
+		if job == nil or not job.authoritative or job.ready then return end
+		job.confirmed = true
+		if job.started and job.elapsed >= job.duration then
+			job.ready = true
+			if isvalid(job.effect) then _EntityService:Destroy(job.effect) end
+		end
+		if not Environment:IsPublishedPlay() then log("DE-BASIC CONFIRMED id=" .. cue.basicAttackId .. " tick=" .. tostring(cue.tick)
+			.. " flightComplete=" .. tostring(job.ready == true)) end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void StartImpact(table job)
 		if job.started then return end
 		job.started, job.elapsed = true, 0
@@ -1110,6 +1265,13 @@ script PlacementCombatPresenterLogic extends Logic
 			return false
 		end
 		if kind == "END" then
+			-- The server can end combat with unresolved shots; they cannot hold settlement open.
+			for _, job in pairs(self.ImpactJobs) do
+				if job.authoritative and not job.confirmed then
+					job.ready = true
+					if isvalid(job.effect) then _EntityService:Destroy(job.effect) end
+				end
+			end
 			self.PendingEnd = {facade = facade, cue = cue}
 			self:DrainImpacts(false)
 			return true
@@ -1118,7 +1280,9 @@ script PlacementCombatPresenterLogic extends Logic
 			or kind == "MISS" or kind == "IFRAME_BLOCK" or kind == "DEATH"
 		if not result then return false end
 		local targetId = cue.unitId or cue.targetId or ""
-		local job = self.ImpactJobs[(cue.sourceId or "") .. ":" .. tostring(cue.tick)]
+		local job = self.ImpactJobs[cue.basicAttackId or ""]
+			or self.ImpactJobs[(cue.sourceId or "") .. ":" .. tostring(cue.tick)]
+		if cue.basicAttackId ~= nil then self:CompleteBasicFlight(cue) end
 		local queue = self.ImpactQueues[targetId]
 		if job == nil and (queue == nil or #queue == 0) then return false end
 		if queue == nil then queue = {} self.ImpactQueues[targetId] = queue end
@@ -1129,6 +1293,12 @@ script PlacementCombatPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void DrainImpacts(boolean skipped)
 		local waiting = false
+		-- Even an empty landing must finish its confirmed flight before the battle outro.
+		if not skipped then
+			for _, job in pairs(self.ImpactJobs) do
+				if job.basic and job.authoritative and job.confirmed and not job.ready then waiting = true end
+			end
+		end
 		for targetId, queue in pairs(self.ImpactQueues) do
 			while #queue > 0 do
 				local entry = queue[1]
@@ -1137,7 +1307,13 @@ script PlacementCombatPresenterLogic extends Logic
 				local job, target = entry.job, self.Units[targetId]
 				if not skipped and job ~= nil and not job.hits[targetId] then
 					job.hits[targetId] = true
-					if job.visual ~= nil then self:CreateImpactEffect(target, job.visual.hitRuid or "", false) end
+					if job.visual ~= nil and (not job.basic or (entry.cue.type == "DAMAGE" and (entry.cue.amount or 0) > 0)) then
+						local hit = self:CreateImpactEffect(target, job.visual.hitRuid or "", false)
+						if isvalid(hit) then
+							local hitScale = job.basic and 0.6 or 1
+							hit.SpriteGUIRendererComponent.LocalScale = Vector2(hitScale, hitScale)
+						end
+					end
 				end
 				self.ApplyingImpact = true
 				local appliedCue = entry.cue
@@ -1166,17 +1342,34 @@ script PlacementCombatPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void UpdateImpacts(number delta, number rate)
-		for _, job in pairs(self.ImpactJobs) do
+		for key, job in pairs(self.ImpactJobs) do
+			if job.basic and job.ready then
+				job.retiredAge = (job.retiredAge or 0) + delta
+				if job.retiredAge > 1 then self.ImpactJobs[key] = nil end
+			end
 			if not job.ready then
-				job.elapsed += delta
+				if job.basic and job.authoritative and not job.started then
+					-- Queued motions retain their own release; removed/dead actors cannot strand a confirmed shot.
+					local source = self.Units[job.sourceId]
+					local active = source ~= nil and source.motionKind ~= nil and source.motionImpact == job
+					local pending = source ~= nil and source.pendingMotion ~= nil and source.pendingMotion.impact == job
+					if source == nil or source.dead or source.hp <= 0 or (not active and not pending) then job.motionReleased = true end
+					self:StartBasicFlight(job)
+				else job.elapsed += delta end
 				-- A replaced basic motion or missing native start must never swallow a result.
-				if not job.started and job.elapsed >= 0.9 then self:StartImpact(job) end
+				if not job.basic and not job.started and job.elapsed >= 0.9 then self:StartImpact(job) end
 				if job.started then
 					local progress = job.duration == 0 and 1 or math.min(1, job.elapsed / job.duration)
-					if isvalid(job.effect) then job.effect.UITransformComponent.anchoredPosition = job.start + (job.finish - job.start) * progress end
-					if progress >= 1 then
+					if isvalid(job.effect) and (not job.basic or job.authoritative) then
+						job.effect.UITransformComponent.anchoredPosition = job.start + (job.finish - job.start) * progress
+					end
+					if progress >= 1 and (not job.authoritative or job.confirmed) then
 						job.ready = true
-						if isvalid(job.effect) then _EntityService:Destroy(job.effect) end
+						-- A sword slash completes its native clip after committing the visual hit.
+						if (not job.basic or job.authoritative) and isvalid(job.effect) then _EntityService:Destroy(job.effect) end
+						if job.basic and job.authoritative and not Environment:IsPublishedPlay() then
+							log("DE-BASIC ARRIVE id=" .. key .. " seconds=" .. tostring(job.elapsed))
+						end
 					end
 				end
 			end
@@ -1193,19 +1386,61 @@ script PlacementCombatPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ShowSkillArea(table cue)
+		-- Fixed-center zones share replay timing and cleanup with other independent effects.
+		local target=self.Units[cue.targetId or ""] or self.Units[cue.sourceId or ""]
+		local visual=_MonsterSkillCatalogLogic:GetPresentation(cue.skillId or "")
+		if target == nil or visual == nil then return end
+		local ruid=visual.hitRuid or visual.casterRuid or ""
+		if ruid == "" then ruid=visual.casterRuid or "" end
+		local effect=self:CreateImpactEffect(target,ruid,true)
+		if not isvalid(effect) then return end
+		local point=_PlacementCombatGridLogic:Cell(cue.cell)
+		effect.UITransformComponent.anchoredPosition=Vector2(point.x,point.y)
+		local diameter=math.max(1,2*(cue.radius or 1))
+		effect.UITransformComponent.RectSize=Vector2(137.75*diameter,83.375*diameter)
+		effect.SpriteGUIRendererComponent.PreserveSprite=PreserveSpriteType.AspectOnly
+		effect.SpriteGUIRendererComponent.Color=Color(1,1,1,.4)
+		for _,entry in ipairs(self.ImpactEffects) do
+			if entry.entity == effect then
+				entry.remaining=math.max(.05,(cue.expireTick-cue.tick)*_CombatRuntimeCatalogLogic:GetInteger("STEP_MS")/1000)
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ApplyCue(ExpeditionPresentationUILogic facade, table cue)
 		-- Plays authoritative combat cues with the equipped unique skill identity.
 		if not self.Active then return end
 		local kind = string.upper(cue.type or "")
 		if not self.ApplyingImpact and self:QueueImpact(facade, cue) then return end
 		if kind == "SPAWN" then self:Spawn(facade, cue) return end
+		if kind == "OBSTACLE_ADD" then self:SpawnObstacle(cue) return end
+		if kind == "SKILL_AREA" then self:ShowSkillArea(cue) return end
+		if kind == "OBSTACLE_REMOVE" then
+			local rock=self.Units[cue.unitId]
+			if rock ~= nil then
+				rock.dead=true rock.hp=0 rock.visualGone=true
+				if isvalid(rock.entity) then rock.entity.Enable=false end
+			end
+			return
+		end
+		if kind == "PROJECTILE" then self:BeginBasicImpact(cue) return end
+		if kind == "PROJECTILE_IMPACT" then self:CompleteBasicFlight(cue) return end
+		if kind == "WINDUP" then self:BeginBasicImpact(cue) end
 		local unitId = cue.unitId or cue.targetId or ""
 		local record = self.Units[unitId]
 		if kind == "CELL_MOVE" and record ~= nil and not record.dead and record.hp > 0 then
 			local right = _PlacementCombatGridLogic:Cell(cue.cell).x >= _PlacementCombatGridLogic:Cell(record.cell).x
 			record.cell = cue.cell
+			record.authoritativePosition=cue.x ~= nil and Vector2(cue.x,cue.y) or nil
 			record.moving = true
 			self:MoveActor(record.entity, record.hpText, record.cueText, record.cell, true)
+			if record.authoritativePosition ~= nil then
+				local start=record.entity.UITransformComponent.anchoredPosition
+				self.Moves[record.entity.Id]={entity=record.entity,hpText=record.hpText,cueText=record.cueText,
+					start=start,target=record.authoritativePosition,cell=record.cell,elapsed=0,replay=true}
+			end
 			self:Render(record)
 			if record.motionKind ~= nil then return end
 			if record.avatar then
@@ -1247,7 +1482,9 @@ script PlacementCombatPresenterLogic extends Logic
 				end
 				source.windupTarget = kind == "WINDUP" and cue.targetId or nil
 				local monster = _MonsterSkillCatalogLogic:Get(cue.skillId or "")
-				self:RequestMotion(cue.sourceId, source, monster ~= nil and "SKILL" or "ATTACK", cue.targetId or "", monster ~= nil and monster.id or "", nil)
+				local basic = self.ImpactJobs[cue.basicAttackId or ""]
+				self:RequestMotion(cue.sourceId, source, monster ~= nil and "SKILL" or "ATTACK", cue.targetId or "", monster ~= nil and monster.id or "",
+					basic ~= nil and basic.authoritative and basic or nil)
 			end
 		elseif kind == "DAMAGE" or kind == "STATUS_TICK" or kind == "HEAL" then
 			if record ~= nil and not record.dead then
@@ -1257,7 +1494,7 @@ script PlacementCombatPresenterLogic extends Logic
 				if kind == "HEAL" then
 					_DamageNumberPresenterLogic:PlayHealAt(record.entity, record.cueText, self:Find("/GridSurface"), cue.amount or 0)
 				else self:PresentHit(unitId, record, cue) end
-				if record.team == "PARTY" then _PartyStatusHudSinkLogic:ApplyReplayHpCue(unitId, record.hp, record.maxHp, facade.CombatPresentationKind) end
+				if record.team == "PARTY" and not record.isSkillObstacle then _PartyStatusHudSinkLogic:ApplyReplayHpCue(unitId, record.hp, record.maxHp, facade.CombatPresentationKind) end
 			end
 		elseif kind == "MISS" or kind == "IFRAME_BLOCK" then
 			if record ~= nil and not record.dead then self:PresentHit(unitId, record, cue) end
@@ -1284,7 +1521,7 @@ script PlacementCombatPresenterLogic extends Logic
 		for _, record in pairs(self.Units or {}) do
 			boss = boss or record.boss == true
 			self:UpdateHealthTrail(record, 1)
-			if record.team == "PARTY" and record.dead then table.insert(fallen, record.displayName or "탐험대원") end
+			if record.team == "PARTY" and record.dead and not record.isSkillObstacle then table.insert(fallen, record.displayName or "탐험대원") end
 			self:ReleasePassiveEffects(record)
 			self:ResetSkillEffect(record)
 			self:ReleaseMotion(record)

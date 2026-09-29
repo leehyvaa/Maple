@@ -87,7 +87,8 @@ script GrowthChoiceLogic extends Logic
 		local monsterSkill = _MonsterSkillCatalogLogic:Get(canonical)
 		local inheritedUnique = canonical == "" and selectedSkillId == (offer.result.inheritedSkillId or "")
 			and _SkillDefinitionCatalogLogic:GetUniqueSkill(selectedSkillId) ~= nil
-		if not inheritedUnique and (monsterSkill == nil or monsterSkill.grade == "ULTIMATE") then
+		if not inheritedUnique and (monsterSkill == nil or monsterSkill.grade == "ULTIMATE"
+			or _SkillLoadoutPolicyLogic:PlacementGrade(monsterSkill) == "ULTIMATE") then
 			return { ok = false, code = "SKILL_CANDIDATE_INVALID" }
 		end
 		if canonical ~= "" then

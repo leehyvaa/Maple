@@ -297,7 +297,12 @@ script ManualProgressionCargoSupportLogic extends Logic
 			local sourceMonster = _DungeonContentRepositoryLogic:GetMonsterDefinition(source.monsterId or "")
 			local sourceIsBoss = context == "HIDDEN" or source.encounterKind == "BOSS" or source.encounterKind == "HIDDEN_BOSS"
 				or (sourceMonster ~= nil and sourceMonster.monsterKind == "BOSS")
-			for entryIndex, entry in ipairs(_DungeonContentRepositoryLogic:GetMonsterDropEntries(source.monsterId or "", context)) do
+			local dropEntries = {}
+			for _, entry in ipairs(_DungeonContentRepositoryLogic:GetMonsterDropEntries(source.monsterId or "", context)) do table.insert(dropEntries, entry) end
+			if source.encounterKind == "DIMENSIONAL_BOSS" then
+				for _, entry in ipairs(_DungeonContentRepositoryLogic:GetMonsterDropEntries(source.monsterId or "", "DIMENSIONAL")) do table.insert(dropEntries, entry) end
+			end
+			for entryIndex, entry in ipairs(dropEntries) do
 				if (entry.minGradeOrder or 1) <= dungeonGradeOrder
 					and (source.skillBooksOnly ~= true or entry.itemKind == "SKILL_STONE") then
 				local salt = "monster-drop:" .. tostring(source.battleKey or "") .. ":" .. tostring(sourceIndex) .. ":" .. tostring(entry.entryId or entryIndex)

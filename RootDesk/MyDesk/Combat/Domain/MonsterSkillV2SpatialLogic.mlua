@@ -1,0 +1,210 @@
+@Logic
+script MonsterSkillV2SpatialLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method boolean Occupied(table units, integer cell, string exceptId)
+		-- Dead actors and expired obstacles release occupancy immediately.
+		for _,unit in ipairs(units) do if unit.alive and unit.hp>0 and unit.id ~= exceptId and unit.cell == cell then return true end end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SetPosition(table ctx, table unit, integer cell, number q, number r)
+		-- Fractional displacement preserves cell occupancy while updating authoritative axial position.
+		local from=unit.cell
+		unit.cell,unit.gridQ,unit.gridR=cell,q,r
+		local point=_PlacementCombatGridLogic:Cell(cell)
+		local dq,dr=q-point.q,r-point.r
+		local x,y=point.x+dq*137.75+dr*68.875,point.y-dr*83.375
+		unit.positionMilli=math.floor(x*10)
+		unit.decisionSkill=nil unit.decisionTargetId="" unit.nextDecisionTick=ctx.tick
+		_MonsterSkillV2CombatLogic:Cue(ctx,"CELL_MOVE",unit,{unitId=unit.id,fromCell=from,cell=cell,gridQ=q,gridR=r,x=x,y=y})
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Displace(table ctx, table unit, table center, number cells, boolean away)
+		-- Each full step needs a free neighbor; fractions stay within the current occupied hex.
+		if unit.cell == nil or center.cell == nil or unit.immovable or unit.boss or unit.controlImmune then return false end
+		_PlacementCombatGridLogic:EnsureGeometry()
+		local moved=false
+		local remaining=cells
+		while remaining>0 do
+			local best,bestDistance=nil,_MonsterSkillV2CombatLogic:Distance(unit,center)
+			for _,cell in ipairs(_PlacementCombatGridLogic.Neighbors[unit.cell] or {}) do
+				if not self:Occupied(ctx.units,cell,unit.id) then
+					local point=_PlacementCombatGridLogic:Cell(cell)
+					local q,r=point.q-center.gridQ,point.r-center.gridR
+					local distance=math.max(math.abs(q),math.abs(r),math.abs(q+r))
+					if (away and distance>bestDistance) or (not away and distance<bestDistance) then best=cell bestDistance=distance end
+				end
+			end
+			if best == nil then break end
+			local point=_PlacementCombatGridLogic:Cell(best)
+			local amount=math.min(1,remaining)
+			local q=unit.gridQ+(point.q-unit.gridQ)*amount
+			local r=unit.gridR+(point.r-unit.gridR)*amount
+			self:SetPosition(ctx,unit,amount>=1 and best or unit.cell,q,r)
+			remaining=remaining-amount moved=true
+		end
+		return moved
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Move(table ctx, table target, table op)
+		-- Approach/teleport/backstep keep their authored distance; only push uses the one-cell override.
+		local center=target
+		if target.id == ctx.source.id then center=_PlacementCombatGridLogic:NearestEnemy(ctx.units,ctx.source) end
+		if center == nil then return end
+		local cells=op.cells
+		if ctx.rule.rangeBonus then cells=cells+math.min(.5,math.max(0,(ctx.source.rangeCells or 1)-1)*.1) end
+		self:Displace(ctx,ctx.source,center,cells,op.kind == "BACKSTEP")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table LineTargets(table ctx, table primary)
+		-- A finite straight corridor, ordered nearest first, never wraps around the board.
+		local origin=ctx.origin or ctx.source
+		local candidates=_MonsterSkillV2CombatLogic:Targets(ctx.source,origin,ctx.units,56,ctx.rule.range or math.max(ctx.source.rangeCells or 1,_MonsterSkillV2CombatLogic:Distance(origin,ctx.source)+1),false,false)
+		local result={}
+		local dq,dr=(primary.gridQ or 0)-(origin.gridQ or 0),(primary.gridR or 0)-(origin.gridR or 0)
+		for _,target in ipairs(candidates) do
+			local tq,tr=(target.gridQ or 0)-(origin.gridQ or 0),(target.gridR or 0)-(origin.gridR or 0)
+			if tq*dq+tr*dr>=0 and math.abs(tq*dr-tr*dq)<=.5*math.max(1,math.abs(dq),math.abs(dr)) then
+				table.insert(result,target)
+				if #result>=(ctx.rule.targets or 1) then break end
+			end
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Obstacle(table ctx, table target, table op)
+		-- A successful push reserves the vacated cell and explicitly redirects the pushed monster.
+		if target.boss or target.controlImmune or target.cell == nil then return end
+		local old=target.cell
+		if not self:Displace(ctx,target,ctx.source,1,true) then return end
+		local point=_PlacementCombatGridLogic:Cell(old)
+		local obstacle=_MasterDataValueLogic:CopyValue(target)
+		obstacle.id=ctx.root..":rock:"..target.id
+		obstacle.name="바위 장애물" obstacle.team=ctx.source.team obstacle.isSkillObstacle=true
+		obstacle.hp=math.max(1,math.floor(ctx.source.maxHp*op.hpBp/10000)) obstacle.maxHp=obstacle.hp
+		obstacle.alive=true obstacle.boss=false obstacle.elite=false obstacle.cell=old
+		obstacle.gridQ,obstacle.gridR,obstacle.positionMilli=point.q,point.r,math.floor(point.x*10)
+		obstacle.mp=0 obstacle.maxMp=0 obstacle.naturalManaLastTick=nil obstacle.nextNaturalManaTick=nil
+		obstacle.skills={} obstacle.statuses={} obstacle.shieldStacks={} obstacle.modifiers={}
+		obstacle.monsterPassives={} obstacle.monsterDots={} obstacle.uniqueTimedBonuses={}
+		obstacle.v2Jobs={} obstacle.v2Arms={} obstacle.v2Marks={} obstacle.v2Stacks={} obstacle.v2Locks={}
+		obstacle.evolution=nil obstacle.evolutionStates=nil obstacle.uniqueCombatRule=nil
+		obstacle.monsterId="" obstacle.characterId="" obstacle.aiDecisionCount=0
+		obstacle.damageDealt=0 obstacle.damageTaken=0 obstacle.healingDone=0 obstacle.protectionDone=0 obstacle.prevented=0
+		obstacle.state="OBSTACLE" obstacle.pendingSkill=nil obstacle.decisionSkill=nil
+		obstacle.obstacleExpireTick=ctx.tick+_MonsterSkillV2CombatLogic:Ticks(op.sec)
+		obstacle.obstacleOwnerId=ctx.source.id obstacle.stableIndex=#ctx.units+1
+		obstacle.physicalReductionBp=0 obstacle.magicReductionBp=0 obstacle.dodgeBp=0 obstacle.hitIFrameTicks=0
+		table.insert(ctx.units,obstacle)
+		if target.team == "MONSTER" then
+			target.aggroLockSourceId=obstacle.id target.aggroLockUntilTick=obstacle.obstacleExpireTick
+			target.pendingSkill=nil target.pendingTargetId="" target.state="IDLE" target.stateUntil=ctx.tick
+			target.decisionSkill=nil target.decisionTargetId="" target.nextActionTick=ctx.tick target.nextDecisionTick=ctx.tick
+		end
+		_MonsterSkillV2CombatLogic:Cue(ctx,"OBSTACLE_ADD",obstacle,{unitId=obstacle.id,cell=old,hp=obstacle.hp,maxHp=obstacle.maxHp,
+			team=obstacle.team,expireTick=obstacle.obstacleExpireTick})
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Apply(table ctx, table target, table op)
+		-- Spatial effects retain their original center and cannot multiply through outer target fan-out.
+		local combat=_MonsterSkillV2CombatLogic
+		if op.op == "PUSH" then
+			local moved=self:Displace(ctx,target,ctx.source,op.cells,true)
+			if not moved and op.wallStun ~= nil and not target.boss then combat:Control(ctx,target,"STUN",op.wallStun) end
+		elseif op.op == "PULL" then self:Displace(ctx,target,ctx.source,op.cells,false)
+		elseif op.op == "OBSTACLE" then self:Obstacle(ctx,target,op)
+		elseif op.op == "ISOLATE" then
+			if target.boss then
+				target.v2Marks.ISOLATION_PAIR={sourceId=ctx.source.id,id=ctx.id,bp=op.bossAmplifyBp,expireTick=ctx.tick+combat:Ticks(op.sec)}
+				return
+			end
+			if target.v2Isolation ~= nil and ctx.tick<target.v2Isolation.expireTick then return end
+			target.v2Isolation={sourceId=ctx.source.id,targetId=target.id,expireTick=ctx.tick+combat:Ticks(op.sec)}
+			ctx.source.v2Isolation=target.v2Isolation
+			local pulse={op="PULSE",count=2,interval=1,actions={{op="DIRECT_DAMAGE",bp=op.damageBp,element=op.element}}}
+			_MonsterSkillV2EffectLogic:Apply(ctx,target,pulse)
+			combat:Cue(ctx,"STATUS_ADD",target,{statusId=ctx.id,expireTick=target.v2Isolation.expireTick})
+		elseif op.op == "AREA" or op.op == "SMOKE" then
+			ctx.source.v2AreaCasts=ctx.source.v2AreaCasts or {}
+			local key=ctx.root..":"..op.op
+			if ctx.source.v2AreaCasts[key] then return end
+			ctx.source.v2AreaCasts[key]=true
+			local area=_MasterDataValueLogic:CopyValue(op)
+			area.op="AREA_TICK" area.smoke=op.op == "SMOKE"
+			area.center={cell=target.cell,gridQ=target.gridQ,gridR=target.gridR,positionMilli=target.positionMilli}
+			area.expireTick=ctx.tick+combat:Ticks(op.sec) area.nextDamageTick=ctx.tick+combat:Ticks(op.interval or 1)
+			area.lastTick=ctx.tick area.key=key
+			area.targets=op.targets or ctx.rule.targets or 1
+			self:AreaTick(ctx,target,area)
+			combat:Cue(ctx,"SKILL_AREA",target,{cell=target.cell,radius=op.radius,expireTick=area.expireTick,areaKey=key})
+		elseif op.op == "AREA_TICK" then self:AreaTick(ctx,target,op) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AreaTick(table ctx, table target, table area)
+		-- Enter/leave membership is recomputed every simulation step; remove only this area's deltas.
+		local combat=_MonsterSkillV2CombatLogic
+		local members={}
+		if ctx.tick<area.expireTick then
+			for _,enemy in ipairs(combat:Targets(ctx.source,area.center,ctx.units,area.targets,area.radius,false,false)) do
+				members[enemy.id]=true
+				for field,bp in pairs(area.stats or {}) do combat:Stat(ctx,enemy,field,bp,area.sec,area.key) end
+				if area.smoke then enemy.v2Smoke={key=area.key,expireTick=area.expireTick,center=area.center,radius=area.radius} end
+			end
+		end
+		for _,unit in ipairs(ctx.units) do
+			if not members[unit.id] then
+				if unit.v2Smoke ~= nil and unit.v2Smoke.key == area.key then unit.v2Smoke=nil end
+				local remove={}
+				for key,buff in pairs(unit.uniqueTimedBonuses or {}) do
+					if string.find(key,area.key,1,true) ~= nil then table.insert(remove,key) end
+				end
+				for _,key in ipairs(remove) do
+					for field,value in pairs(unit.uniqueTimedBonuses[key].bonuses) do unit[field]=(unit[field] or 0)-value end
+					unit.uniqueTimedBonuses[key]=nil
+				end
+			end
+		end
+		if area.damageBp ~= nil and ctx.tick>=area.nextDamageTick and ctx.tick<=area.expireTick then
+			for _,enemy in ipairs(combat:Targets(ctx.source,area.center,ctx.units,area.targets,area.radius,false,false)) do
+				combat:Damage(ctx,enemy,area.damageBp,{element=area.element or "",v2Dot=true})
+			end
+			area.nextDamageTick=area.nextDamageTick+combat:Ticks(area.interval or 1)
+		end
+		if area.cooldownRateBp ~= nil and ctx.tick<=area.expireTick then
+			for _,ally in ipairs(combat:Targets(ctx.source,area.center,ctx.units,area.allies,area.radius,true,false)) do
+				ally.v2CooldownCredit=ally.v2CooldownCredit or {}
+				for _,skill in ipairs(ally.skills or {}) do
+					ally.v2CooldownAreaTick=ally.v2CooldownAreaTick or {}
+					if _SkillLoadoutPolicyLogic:PlacementGrade(skill) ~= "ULTIMATE" and (ally.cooldownUntil[skill.id] or 0)>ctx.tick
+						and ally.v2CooldownAreaTick[skill.id] ~= ctx.tick then
+						ally.v2CooldownAreaTick[skill.id]=ctx.tick
+						local credit=(ally.v2CooldownCredit[skill.id] or 0)+(ctx.tick-area.lastTick)*area.cooldownRateBp/10000
+						local whole=math.floor(credit) ally.v2CooldownCredit[skill.id]=credit-whole
+						ally.cooldownUntil[skill.id]=math.max(ctx.tick,ally.cooldownUntil[skill.id]-whole)
+					end
+				end
+			end
+		end
+		area.lastTick=ctx.tick
+		if ctx.tick<area.expireTick then combat:Schedule(ctx,target,area,_CombatRuntimeCatalogLogic:GetInteger("STEP_MS")/1000)
+		else ctx.source.v2AreaCasts[area.key]=nil end
+	end
+
+	@ExecSpace("ServerOnly")
+	method number ProjectileSpeedBp(table unit, integer tick)
+		-- Overlapping zones use the strongest reduction, never the sum of their penalties.
+		local slow=0
+		for _,buff in pairs(unit.uniqueTimedBonuses or {}) do
+			if tick<buff.expireTick then slow=math.min(slow,(buff.bonuses or {}).v2ProjectileSpeedBp or 0) end
+		end
+		return slow
+	end
+end

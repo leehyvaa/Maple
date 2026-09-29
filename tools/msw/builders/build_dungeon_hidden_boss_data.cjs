@@ -151,19 +151,14 @@ for (const dungeon of dungeons) {
 }
 write("EventPoolData", ["poolId", "dungeonId", "themeId", "scope", "scopeWeight", "eventId"], eventPools);
 
-// The hidden boss is chosen per THEME and is deliberately independent of dungeon grade: all four
-// dungeons of a theme summon the same hidden boss, and the grade only decides how hard it is and how
-// much of its drop table is exposed. Each theme's canonical pick is the highest-grade boss authored
-// for that theme, so the HIGHEST dungeon fights it at its raw MonsterFullData stats and lower grades
-// apply debuffs on top. This replaces the previous rule, which took whichever monster happened to
-// carry monsterRole=BOSS in that dungeon's DungeonMonsterPoolData row - that conflated "this
-// dungeon's ordinary boss encounter" with "this theme's hidden boss".
+// Each theme owns a dedicated hidden identity across all four dungeon grades.
+// Grade debuffs and drop gates vary; ordinary boss encounter identities stay separate.
 const CANONICAL_HIDDEN_BOSS = {
-  FOREST: { monsterId: "boss_mix_golem", mobility: "4" },
-  RUINS: { monsterId: "boss_papulatus", mobility: "6" },
-  SNOW: { monsterId: "boss_zakum", mobility: "4" },
-  LAVA: { monsterId: "boss_crimson_balrog", mobility: "6" },
-  CANYON: { monsterId: "boss_horntail", mobility: "4" },
+  FOREST: { monsterId: "boss_hidden_stumpy", mobility: "4" },
+  RUINS: { monsterId: "boss_hidden_faust", mobility: "6" },
+  SNOW: { monsterId: "boss_hidden_snow_witch", mobility: "4" },
+  LAVA: { monsterId: "boss_hidden_manon", mobility: "6" },
+  CANYON: { monsterId: "boss_hidden_griffey", mobility: "4" },
 };
 const monsterPools = table("DungeonMonsterPoolData").rows;
 const hiddenPools = dungeons.map((dungeon) => {
@@ -174,40 +169,13 @@ const hiddenPools = dungeons.map((dungeon) => {
 write("DungeonHiddenBossPoolData", ["dungeonId", "monsterId", "weight", "mobility"], hiddenPools);
 
 const monsters = table("MonsterFullData").rows;
-// Preserve authored skillbooks/consumables and their grade gates. BASE and HIDDEN
-// books share the monster's representative skill; the awakened bonus below is
-// rebuilt once rather than duplicated from the existing CSV.
-const preservedProgressionDrops = table("MonsterDropData").rows
-  .filter((row) => (row.itemKind === "SKILL_STONE" && row.entryId !== "awakened_skill_stone") || row.itemKind === "CONSUMABLE")
-  .map((row) => ({ ...row }));
-const roleChance = { NORMAL: 3500, ELITE: 6500, BOSS: 10000 };
-const roleQuantity = { NORMAL: [1, 1], ELITE: [1, 2], BOSS: [2, 3] };
-const monsterDrops = monsters.map((monster) => ({
-  monsterId: monster.monsterId, dropContext: "BASE", entryId: "theme_material",
-  itemTemplateId: `MAT_${monster.themeId === "CANYON" ? "UNDERWATER" : monster.themeId}_ESSENCE`, itemKind: "MATERIAL",
-  chanceBp: roleChance[monster.monsterKind] || 3500,
-  minQuantity: (roleQuantity[monster.monsterKind] || [1, 1])[0], maxQuantity: (roleQuantity[monster.monsterKind] || [1, 1])[1],
-  minGradeOrder: "1",
-}));
-// The awakened skill stone is the top prize of the hidden table and is exposed only in HIGHEST
-// dungeons (minGradeOrder 4). It grants another copy of the same representative
-// monster skillbook. entryId differs from the curated "skill_stone" row
-// because MonsterDropData is keyed by monsterId+dropContext+entryId.
-for (const monsterId of [...new Set(hiddenPools.map((row) => row.monsterId))]) {
-  const monster = monsters.find((row) => row.monsterId === monsterId);
-  const awakenedSkillId = `skill_monster_${monsterId}`;
-  monsterDrops.push({ monsterId, dropContext: "HIDDEN", entryId: "awakened_essence",
-    itemTemplateId: `MAT_${monster.themeId === "CANYON" ? "UNDERWATER" : monster.themeId}_ESSENCE`, itemKind: "MATERIAL", chanceBp: 10000, minQuantity: 3, maxQuantity: 5,
-    minGradeOrder: "1" });
-  monsterDrops.push({ monsterId, dropContext: "HIDDEN", entryId: "seal_fragment",
-    itemTemplateId: "MAT_HIDDEN_SEAL_FRAGMENT", itemKind: "MATERIAL", chanceBp: 2500, minQuantity: 1, maxQuantity: 1,
-    minGradeOrder: "2" });
-  monsterDrops.push({ monsterId, dropContext: "HIDDEN", entryId: "awakened_skill_stone",
-    itemTemplateId: `skill_stone.${awakenedSkillId}`, itemKind: "SKILL_STONE", chanceBp: 10000, minQuantity: 1, maxQuantity: 1,
-    minGradeOrder: "4" });
-}
-monsterDrops.push(...preservedProgressionDrops);
-write("MonsterDropData", ["monsterId", "dropContext", "entryId", "itemTemplateId", "itemKind", "chanceBp", "minQuantity", "maxQuantity", "minGradeOrder"], monsterDrops);
+// Preserve curated material/currency tables; regenerating generic theme drops here
+// would overwrite invasion rewards and the dedicated hidden-boss ownership.
+const {syncMonsterSkillDrops} = require('./lib/monster_skill_drops.cjs');
+const skillRows = JSON.parse(fs.readFileSync(path.join(ROOT, 'master/monster_skills.json'), 'utf8'));
+const dropTable = table('MonsterDropData');
+const monsterDrops = syncMonsterSkillDrops(monsters, skillRows, dropTable.rows);
+write('MonsterDropData', dropTable.headers, monsterDrops);
 
 const localeTable = table("LocaleAdventureData");
 const keptLocale = localeTable.rows.filter((row) => row.Key !== "event.hidden_seal.trigger"

@@ -21,10 +21,11 @@ script SkillInheritancePolicyLogic extends Logic
 				local level = monster ~= nil and (grades[monster.grade] or 0)
 					or unique ~= nil and unique.stage or (metadata.inheritedLevel or 0)
 				local inherited = metadata.source == "INHERITED"
-				local allowed = level >= 1 and level <= 4 and (monster ~= nil or inherited)
+				local ultimate = monster ~= nil and _SkillLoadoutPolicyLogic:PlacementGrade(monster) == "ULTIMATE"
+				local allowed = level >= 1 and level <= 4 and not ultimate and (monster ~= nil or inherited)
 				table.insert(result, { skillId = unique ~= nil and unique.stageSkillId or id,
 					ownedSkillId = id, source = inherited and "INHERITED" or "SLOT", legacyLevel = level,
-					allowed = allowed, reason = allowed and "" or level >= 5
+					allowed = allowed, reason = allowed and "" or ultimate and "궁극 유형 스킬은 전승할 수 없습니다." or level >= 5
 						and "5등급 스킬은 장착 중이어도 전승할 수 없습니다." or "전승할 수 없는 스킬입니다.",
 					name = monster ~= nil and monster.name or unique ~= nil and unique.name or "",
 					sourceSlot = slot, originInstructorId = metadata.originInstructorId or "" })

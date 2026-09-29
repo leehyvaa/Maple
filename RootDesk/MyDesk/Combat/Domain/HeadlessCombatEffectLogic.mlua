@@ -9,6 +9,7 @@ script HeadlessCombatEffectLogic extends Logic
 		_PlacementCombatManaLogic:TickPassives(units, cues, tick)
 		self:TickShields(units, cues, tick)
 		_MonsterSkillCombatLogic:Tick(units, cues, tick, rng)
+		_MonsterSkillV2CombatLogic:Tick(units, projectiles, cues, tick, rng)
 		_UniqueSkillEvolutionCombatLogic:Tick(units, cues, tick, rng)
 		self:LandProjectiles(units, projectiles, cues, tick, rng, coverage)
 	end
@@ -58,7 +59,7 @@ script HeadlessCombatEffectLogic extends Logic
 		end
 		if source.cell ~= nil and target.team ~= source.team then
 			local q, r = source.gridQ - target.gridQ, source.gridR - target.gridR
-			if math.max(math.abs(q), math.abs(r), math.abs(q + r)) > (source.rangeCells or 1) then return end
+			if not effect.v2ProjectileImpact and math.max(math.abs(q), math.abs(r), math.abs(q + r)) > _MonsterSkillV2CombatLogic:Reach(source,source.resolvingSkill) then return end
 		end
 		if effect.condition == "TARGET_NEAREST" then
 			local nearest = _HeadlessCombatEngagementLogic:ResolveEnemyTarget(units, source, tick)
@@ -68,7 +69,7 @@ script HeadlessCombatEffectLogic extends Logic
 		end
 		
 		if effect.kind == "MONSTER_STRIKE" then
-			_MonsterSkillCombatLogic:Strike({source=source,target=target,effect=effect,units=units,cues=cues,tick=tick,rng=rng})
+			_MonsterSkillCombatLogic:Strike({source=source,target=target,effect=effect,units=units,projectiles=projectiles,cues=cues,tick=tick,rng=rng})
 		elseif effect.kind == "DAMAGE" then
 			self:ApplyDamageKindEffect(source, target, effect, units, projectiles, cues, tick, rng, basisPoints)
 		elseif effect.kind == "PIERCE_DAMAGE" then
@@ -291,7 +292,8 @@ script HeadlessCombatEffectLogic extends Logic
 			if _SkillDefinitionCatalogLogic:HasNormalizedTag(source.resolvingSkill, "lucky") then
 				amount = _CombatFormulaLogic:MulBp(amount, basisPoints + ((source.modifiers or {}).luckySkillEffectBp or 0))
 			end
-			amount = _CombatFormulaLogic:MulBp(amount, math.max(0, basisPoints - math.max(target.evolutionHealReductionBp or 0,target.monsterHealReductionBp or 0)))
+			if _MonsterSkillV2PassiveLogic:OutsideIsolation(source,target,tick) then return end
+			amount = _CombatFormulaLogic:MulBp(amount, math.max(0, basisPoints - math.max(target.evolutionHealReductionBp or 0,target.monsterHealReductionBp or 0,target.v2HealingReductionBp or 0)))
 			local before = target.hp
 			target.hp = math.min(target.maxHp, target.hp + amount)
 			source.healingDone = (source.healingDone or 0) + (target.hp - before)
@@ -377,6 +379,7 @@ script HeadlessCombatEffectLogic extends Logic
 				or math.abs(target.positionMilli - source.positionMilli)
 				local speed = math.max(1, math.floor(effect.speedMilliPerTick
 					or _CombatSpatialCatalogLogic:GetInteger("PROJECTILE_DEFAULT_SPEED_PER_TICK")))
+				speed=math.max(1,math.floor(speed*math.max(1000,10000+_MonsterSkillV2SpatialLogic:ProjectileSpeedBp(source,tick))/10000))
 				local flightTicks = math.max(1, math.floor((distance + speed - 1) / speed))
 				table.insert(projectiles, { sourceId = source.id, targetId = target.id,
 					launchPositionMilli = source.positionMilli, landingCell = target.cell,
@@ -388,10 +391,13 @@ script HeadlessCombatEffectLogic extends Logic
 					skill = source.resolvingSkill })
 				_HeadlessCombatResultLogic:PushCue(cues,
 					{ type = "PROJECTILE",
+					basicAttackId = effect.impact ~= nil and effect.impact.basicAttackId or nil,
+					launchCell = source.cell, landingCell = target.cell,
 					tick = tick,
 					sourceId = source.id,
 					targetId = target.id,
 					projectileKind = effect.projectileKind,
+					skillId = (source.resolvingSkill or {}).id,
 					flightTicks = flightTicks })
 			end
 		elseif effect.kind == "MOVE" then
@@ -490,6 +496,8 @@ script HeadlessCombatEffectLogic extends Logic
 		-- Applies resolved damage and credits effective shield absorption to each shield provider.
 		target.lastHitTick = tick
 		local remaining = result.amount
+		local bypass = math.floor(remaining * (effect.v2ShieldBypassBp or 0) / 10000)
+		remaining = remaining - bypass
 		for _, shield in ipairs(target.shieldStacks) do
 			if remaining > 0 and shield.amount > 0 then
 				local absorbed = math.min(remaining, shield.amount)
@@ -514,6 +522,7 @@ script HeadlessCombatEffectLogic extends Logic
 			_HeadlessCombatResultLogic:PushCue(cues, { type = "MP", tick = tick, unitId = target.id,
 				mp = target.mp, maxMp = target.maxMp })
 		end
+		remaining = _MonsterSkillV2PassiveLogic:PreventDeath(target,remaining+bypass,tick,units,cues)
 		target.hp = math.max(0, target.hp - remaining)
 		target.threat += result.amount
 		source.damageDealt = (source.damageDealt or 0) + remaining
@@ -521,6 +530,7 @@ script HeadlessCombatEffectLogic extends Logic
 		target.prevented = (target.prevented or 0) + (result.absorbed or 0)
 		_HeadlessCombatResultLogic:PushCue(cues,
 			{ type = "DAMAGE",
+			basicAttackId = effect.evolutionDerived ~= true and effect.basicAttackId or nil,
 			tick = tick,
 			sourceId = source.id,
 			targetId = target.id,
@@ -622,21 +632,29 @@ script HeadlessCombatEffectLogic extends Logic
 	method void ApplyDamageKindEffect(table sourceIn, table targetIn, table effect, table units, table projectiles, table cues, integer tick, table rng, integer basisPoints)
 		local source = sourceIn
 		local target = targetIn
+		effect = _MonsterSkillV2PassiveLogic:ModifyEffect(source,effect,tick)
 		if effect.ignoreHitIFrame ~= true and tick - (target.lastHitTick or -1000000) < (target.hitIFrameTicks or 0) then
 				_HeadlessCombatResultLogic:PushCue(cues, { type = "IFRAME_BLOCK", tick = tick,
+					basicAttackId = effect.evolutionDerived ~= true and effect.basicAttackId or nil,
 					sourceId = source.id, targetId = target.id })
 				return
 			end
 		local result = self:ResolveDamageKindModifiers(source, target, effect, rng, basisPoints)
+		if effect.v2Execution then result.hit=true result.amount=target.hp result.critical=false end
 		if not result.hit then
-			_HeadlessCombatResultLogic:PushCue(cues, { type = "MISS", tick = tick, sourceId = source.id, targetId = target.id })
+			_MonsterSkillV2PassiveLogic:Miss(target,units,cues,tick,rng)
+			_HeadlessCombatResultLogic:PushCue(cues, { type = "MISS", tick = tick, sourceId = source.id, targetId = target.id,
+				basicAttackId = effect.evolutionDerived ~= true and effect.basicAttackId or nil })
 			return
 		end
 		local beforeHp = target.hp
 		target.monsterHitSerial = (target.monsterHitSerial or 0) + 1
 		_MonsterSkillCombatLogic:BeforeHit(source,target,effect,result,units,cues,tick)
+		_MonsterSkillV2PassiveLogic:BeforeHit(source,target,effect,result,units,cues,tick)
+		if effect.v2Execution and not _MonsterSkillV2PassiveLogic:OutsideIsolation(source,target,tick) then result.amount=target.hp end
 		self:ApplyDamageKindHitResult(source, target, effect, units, cues, tick, result)
 		_MonsterSkillCombatLogic:AfterHit(source,target,effect,units,cues,tick,rng,math.max(0,beforeHp-target.hp))
+		_MonsterSkillV2PassiveLogic:AfterHit(source,target,effect,units,cues,tick,rng,math.max(0,beforeHp-target.hp))
 		_UniqueSkillEvolutionCombatLogic:AfterHit(source, target, effect, units, cues, tick, rng,
 			math.max(0, beforeHp - target.hp), 0, result.evolutionPreventedByStage)
 	end
@@ -656,12 +674,16 @@ script HeadlessCombatEffectLogic extends Logic
 					local targetIds = {}
 					for _, hitTarget in ipairs(hitResult.targets) do
 						table.insert(targetIds, hitTarget.id)
-						self:ApplyEffect({ source = source, target = hitTarget, effect = projectile.impact,
+						local reflected=_MonsterSkillV2PassiveLogic:ReflectProjectile(source,hitTarget,projectile,units,cues,tick,rng)
+						local impact=_MasterDataValueLogic:CopyValue(projectile.impact)
+						impact.v2ProjectileImpact=true
+						if not reflected then self:ApplyEffect({ source = source, target = hitTarget, effect = impact,
 							units = units, projectiles = projectiles, cues = cues, tick = tick, rng = rng,
-							coverage = coverage, depth = 1 })
+							coverage = coverage, depth = 1 }) end
 					end
 					_HeadlessCombatResultLogic:PushCue(cues, {
 						type = "PROJECTILE_IMPACT",
+						basicAttackId = projectile.impact ~= nil and projectile.impact.basicAttackId or nil,
 						tick = tick,
 						sourceId = source.id,
 						originalTargetId = projectile.targetId,

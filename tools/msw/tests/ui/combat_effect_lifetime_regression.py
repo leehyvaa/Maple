@@ -10,7 +10,7 @@ class CombatEffectLifetime(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.h.load_class('PlacementCombatPresenterLogic', only={
-            'UpdateMotion', 'ObserveMotion', 'ShowCue', 'ResetSkillEffect', 'UpdateSkillEffectLifetime'})
+            'UpdateMotion', 'ObserveMotion', 'ReleaseBasicMotion', 'ShowCue', 'ResetSkillEffect', 'UpdateSkillEffectLifetime'})
         self.h.lua.execute('''
             p=_PlacementCombatPresenterLogic
             isvalid=function(v) return v~=nil and v.valid~=false end
