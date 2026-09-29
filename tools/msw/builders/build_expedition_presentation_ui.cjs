@@ -105,48 +105,8 @@ button("SafeArea/HomeScreen/HomeStartButton", "탐험 준비", { anchor: "bottom
 button("SafeArea/HomeScreen/SystemMenuButton", "운영 메뉴", { anchor: "bottom-center", pos: [245, 86],
   rect_size: [430, 108], font_size: 31, image_ruid: R.button, bg_color: "#FFFFFF" });
 
-b.empty("SafeArea/SquadScreen", { anchor: "stretch", enable: false });
-// PAGE_TURN reveals this screen with CROSS_FADE_IN. Carry ALPHA on the screen
-// container itself while keeping all squad controls eligible for input after settle.
-b.upsertComponent("/ui/ExpeditionPresentationUI/SafeArea/SquadScreen", "MOD.Core.CanvasGroupComponent", {
-  "@type": "MOD.Core.CanvasGroupComponent",
-  GroupAlpha: 1,
-  Interactable: true,
-  BlocksRaycasts: true,
-  Enable: true,
-});
-const hasDynamicSquad = Boolean(b.find("SafeArea/SquadScreen/Window"));
-if (!hasDynamicSquad) {
-  title("SafeArea/SquadScreen", "소대 캐릭터 편성");
-}
-// Older copies of this UI used three fixed cards. The current authored UI has a dynamic Window
-// roster; keep this fallback only for clean checkouts that do not have that newer hierarchy.
-if (!hasDynamicSquad) {
-[
-  ["Guardian", -480, "리온", "가디언", "HP 140  ·  공격 16", "전열을 지키는 검의 방패"],
-  ["Scout", 0, "로빈", "스카우트", "HP 105  ·  공격 13", "먼 거리에서 화살을 연사"],
-  ["Mage", 480, "루미", "메이지", "HP 95  ·  공격 19", "비전 폭발로 강력한 일격"],
-].forEach(([key, x, name, role, stats, desc]) => {
-  const p = "SafeArea/SquadScreen/" + key + "Card";
-  sprite(p, { pos: [x, 15], rect_size: [420, 590], image_ruid: R.inner });
-  sprite(p + "/Selected", { anchor: "top-center", pos: [0, -22], rect_size: [390, 420],
-    image_ruid: R.selected, color: "#C9EEFF", alpha: 0.14 });
-  text(p + "/Name", name, { anchor: "bottom-center", pos: [0, 132], rect_size: [350, 50], size: 34, bold: true,
-    color: "#FFF4C9", outline: true, outline_color: "#173D67", outline_width: 3 });
-  text(p + "/Role", role, { anchor: "bottom-center", pos: [0, 94], rect_size: [350, 38], size: 26, bold: true,
-    color: "#244F78", outline: true, outline_color: "#FFFFFF", outline_width: 2 });
-  text(p + "/Stats", stats, { anchor: "bottom-center", pos: [0, 58], rect_size: [370, 36], size: 24,
-    color: "#FFFFFF", outline: true, outline_color: "#173D67", outline_width: 2,
-    bestfit: true, min_size: 22, max_size: 24, overflow: 1 });
-  text(p + "/Desc", desc, { anchor: "bottom-center", pos: [0, 24], rect_size: [380, 34], size: 24,
-    color: "#E8F7FF", outline: true, outline_color: "#173D67", outline_width: 2,
-    bestfit: true, min_size: 21, max_size: 24, overflow: 1 });
-});
-button("SafeArea/SquadScreen/SquadBackButton", "취소", { anchor: "bottom-center", pos: [-245, 56],
-  rect_size: [300, 96], font_size: 29, image_ruid: R.cancel, bg_color: "#FFFFFF" });
-button("SafeArea/SquadScreen/SquadConfirmButton", "이 편성 저장", { anchor: "bottom-center", pos: [180, 56],
-  rect_size: [430, 96], font_size: 29, image_ruid: R.ok, bg_color: "#FFFFFF" });
-}
+// Retire the standalone formation screen when rebuilding an older authored UI.
+if (b.find("SafeArea/SquadScreen")) b.remove("SafeArea/SquadScreen");
 
 // NodeScreen is the combat-stage container only. The prototype 3-node route
 // (N01 야영지 → N02 슬라임 숲 → N03 정산 지점) and its "숲의 탐험로" banner are gone:
@@ -353,7 +313,7 @@ button("ErrorOverlay/ErrorDismissButton", "확인", { anchor: "bottom-center", p
 b.write(OUTPUT, {
   lint: true, strict: true, lint_verbose: true,
     bind: { mlua: "RootDesk/MyDesk/Expedition/UI/ExpeditionPresentationUILogic.mlua", props: {
-    HomeScreen: "SafeArea/HomeScreen", SquadScreen: "SafeArea/SquadScreen",
+    HomeScreen: "SafeArea/HomeScreen",
     NodeScreen: "SafeArea/NodeScreen", ResultScreen: "SafeArea/ResultScreen",
     BattlePanel: "SafeArea/NodeScreen/BattlePanel",
     Backdrop: "Backdrop", BackdropForest: "Backdrop/Forest",
@@ -390,12 +350,6 @@ b.write(OUTPUT, {
     LoadingOverlay: "LoadingOverlay", ErrorOverlay: "ErrorOverlay", SubmittingOverlay: "SubmittingOverlay",
     HomeStartButton: "SafeArea/HomeScreen/HomeStartButton",
     SystemMenuButton: "SafeArea/HomeScreen/SystemMenuButton",
-    SquadConfirmButton: hasDynamicSquad
-      ? "SafeArea/SquadScreen/Window/ActionBar/ConfirmButton"
-      : "SafeArea/SquadScreen/SquadConfirmButton",
-    SquadBackButton: hasDynamicSquad
-      ? "SafeArea/SquadScreen/Window/ActionBar/BackButton"
-      : "SafeArea/SquadScreen/SquadBackButton",
     ReplayExitButton: "SafeArea/NodeScreen/BattlePanel/ControlDock/ReplayExitButton",
     SpeedButton: "SafeArea/NodeScreen/BattlePanel/ControlDock/SpeedButton",
     PlacementGuardianButton: "SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame/UnitSelector/GuardianButton",

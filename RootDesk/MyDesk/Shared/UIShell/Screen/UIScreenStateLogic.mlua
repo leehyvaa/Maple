@@ -136,15 +136,18 @@ script UIScreenStateLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ShowBase(string screen)
-		-- Records a base-screen transition unless a modal currently owns presentation.
+		-- Records a registered base-screen transition unless a modal owns presentation.
+		if _UIScreenRegistryLogic:ResolvePresentationRootPath("BASE", screen) == "" then
+			log_warning("DE-UI BASE_SCREEN_UNKNOWN screen=" .. tostring(screen))
+			return
+		end
 		if self.CurrentLayer == "MODAL" then
 			log("DE-UI BASE_TRANSITION_SUPPRESSED requested=" .. screen .. " owner=" .. self.CurrentScreen)
 			return
 		end
 		self.CurrentScreen = screen
-		self:SetEnabled("/ui/ExpeditionPresentationUI/Backdrop", screen == "RESULT" or screen == "NODE" or screen == "SQUAD")
+		self:SetEnabled("/ui/ExpeditionPresentationUI/Backdrop", screen == "RESULT" or screen == "NODE")
 		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/HomeScreen", false)
-		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/SquadScreen", screen == "SQUAD")
 		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/NodeScreen", screen == "NODE")
 		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/ResultScreen", screen == "RESULT")
 		self:LogOwnershipInvariant("BASE", screen, 0)
@@ -154,7 +157,11 @@ script UIScreenStateLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ForceBase(string screen)
-		-- Releases modal ownership before applying a base screen.
+		-- Validate before releasing ownership so retired routes leave the current screen intact.
+		if _UIScreenRegistryLogic:ResolvePresentationRootPath("BASE", screen) == "" then
+			log_warning("DE-UI BASE_SCREEN_UNKNOWN screen=" .. tostring(screen))
+			return
+		end
 		self:HideModalRoots()
 		self:HideLegacyControls()
 		self.CurrentLayer = "BASE"
@@ -215,7 +222,6 @@ script UIScreenStateLogic extends Logic
 		end
 		self:HideLegacyControls()
 		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/HomeScreen", false)
-		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/SquadScreen", false)
 		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/NodeScreen", false)
 		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/ResultScreen", false)
 		-- The legacy full-screen blue backdrop belongs only to the base layer. Leaving it
@@ -356,7 +362,6 @@ script UIScreenStateLogic extends Logic
 		self:HideModalRoots()
 		self:SetEnabled("/ui/ExpeditionPresentationUI/Backdrop", false)
 		self:SetEnabled("/ui/ExpeditionPresentationUI/MainWindow", false)
-		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/SquadScreen", false)
 		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/NodeScreen", false)
 		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/ResultScreen", false)
 		self.Ready = true

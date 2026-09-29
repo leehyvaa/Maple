@@ -83,6 +83,7 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 			if data == nil then return "" end
 			_PlayerResourceSupportLogic:SupportRefreshEnergy(data, DateTime.UtcNow.Elapsed)
 			result = { gold = data.gold, energy = data.energy, wallet = data.wallet,
+				crystal = _DimensionCrystalSplitLogic:BuildView(data),
 				energyPurchase = self:BuildEnergyPurchaseRule(),
 				expedition = self:BuildExpeditionHeader(owner) }
 		elseif scope == "ENGRAVING" then
@@ -107,7 +108,8 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 				local patient = byId[job.characterId]
 				if patient ~= nil then
 					job.instantGoldCost = (patient.injury or {}).severity == "HEAVY"
-						and (job.instantGoldCost or _FacilityJobDomainLogic:GetClinicInstantGoldCost(patient)) or 0
+						and (job.instantGoldCost or _FacilityJobDomainLogic:GetClinicInstantGoldCostForLevel(patient,
+							(lifecycle.facilities or {}).clinic or 1)) or 0
 				end
 			end
 		end
@@ -256,7 +258,13 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 		local rules = _FacilityScoutPolicyLogic:BuildClientScoutRuleSnapshot(
 			level, lifecycle.scoutPreference or "BALANCED")
 		local wallet = resourceData.wallet or {}
+		-- The upgrade dialog compares gold and expedition level, so the scout-only read carries both.
+		---@type PlayerCoreDataComponent
+		local core = owner:GetComponent("script.PlayerCoreDataComponent")
+		local progression = core ~= nil and core:GetExpeditionProgression() or nil
 		local result = { scoutOnly = true, lifecycle = lifecycle, facilityRules = rules,
+			gold = resourceData.gold or 0,
+			expeditionLevel = progression ~= nil and (progression.level or 1) or 1,
 			wallet = { scout_ticket = wallet.scout_ticket or 0,
 				expedition_token = wallet.expedition_token or 0,
 				low_ore = wallet.low_ore or 0, high_ore = wallet.high_ore or 0,
@@ -317,6 +325,7 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 			specialFormations = squadData.specialFormations,
 			squadDataVersion = squadData.dataVersion, activeRun = runData,
 			gold = resourceData.gold, wallet = resourceData.wallet,
+			crystal = _DimensionCrystalSplitLogic:BuildView(resourceData),
 			dimensionFragmentExchangeCost = _ExplorationRuleCatalogLogic:GetInteger("INVASION_FRAGMENT_EXCHANGE_COST"),
 			energy = resourceData.energy,
 			energyPurchase = self:BuildEnergyPurchaseRule(),

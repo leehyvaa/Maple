@@ -10,7 +10,6 @@ script UIScreenHistoryExpeditionAdaptersLogic extends Logic
 		_UIScreenHistoryStateLogic:RegisterHistoryPort("MANAGEMENT", self:ManagementAdapter())
 		_UIScreenHistoryStateLogic:RegisterHistoryPort("MEMBER_DETAIL", self:MemberDetailAdapter())
 		_UIScreenHistoryStateLogic:RegisterHistoryPort("APPEARANCE", self:AppearanceAdapter())
-		_UIScreenHistoryStateLogic:RegisterHistoryPort("SQUAD", self:SquadAdapter())
 	end
 
 	@ExecSpace("ClientOnly")
@@ -194,29 +193,5 @@ script UIScreenHistoryExpeditionAdaptersLogic extends Logic
 			end }
 	end
 
-	@ExecSpace("ClientOnly")
-	method table SquadAdapter()
-		-- Squad formation restores the draft members, page and focus.
-		local history = _UIScreenHistoryStateLogic
-		return {
-			capture = function()
-				local view = _ExpeditionPresentationUILogic
-				if not view.FormationInitialized then return nil end
-				return {squadId = view.FormationSquadId, members = history:Copy(view.FormationSelectedIds),
-					page = view.FormationPage, detail = view.FormationFocusCharacterId}, nil
-			end,
-			open = function(state, pending)
-				return { action = "OPEN_SQUAD_FORMATION", payload = _HttpService:JSONEncode({squadId = state.squadId}) }
-			end,
-			apply = function(state, pending)
-				local view = _ExpeditionPresentationUILogic
-				if not view.FormationInitialized then return false end
-				view.FormationSelectedIds = history:Copy(state.members)
-				view.FormationPage = state.page
-				view.FormationFocusCharacterId = state.detail
-				_ExpeditionFormationPresenterLogic:RenderFormation("default")
-				return true
-			end }
-	end
 
 end

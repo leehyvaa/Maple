@@ -166,8 +166,11 @@ script UIScreenDismissLogic extends Logic
 		if action == "NOTICE_CANCEL" then
 			_NoticePopupLogic:HandleCancel()
 		elseif action == "LEAGUE_STAGE_BACK" or action == "LEAGUE_BACK" or action == "RESULT_BACK" then
-			-- Legacy catalog keys share the common stack; only explicit confirmation sends ACK.
-			if _LeagueSettlementFlowLogic.PendingAckActionId == "" then _UIScreenHistoryLogic:Back() end
+			-- Legacy catalog keys share the common stack; only explicit confirmation sends ACK, and an open
+			-- season reward popup must be closed through its own confirm so the flow can finish.
+			if _LeagueSettlementFlowLogic.PendingAckActionId == "" and not _LeagueSettlementFlowLogic.PresentingReward then
+				_UIScreenHistoryLogic:Back()
+			end
 		else
 			-- Screen-owned popups (chaos choice, event result, encounter) close through their port.
 			self:RunBoolPort("special." .. action)

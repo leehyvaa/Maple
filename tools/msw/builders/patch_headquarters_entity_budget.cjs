@@ -6,17 +6,35 @@ const HOME = "ScreenRoot/Window/ContentRoot/HOME";
 const LEAGUE = `${HOME}/LeaguePanel`;
 
 function apply(builder) {
-  // Twelve standings rows are a fixed-capacity runtime pool. Keep one text-row and one
-  // emblem template; HeadquartersLeaguePresenterLogic recreates Row1..Row12 on demand.
-  for (const suffix of ["Name", "Played", "Points", "Score"]) {
-    const path = `${LEAGUE}/Row1${suffix}`;
-    if (builder.find(path)) builder.remove(path);
-  }
+  // Keep six column templates, not a space-padded text line. The runtime pool retains
+  // the pre-budget layout (eb6e3b34^): 52-high highlights at a 54-unit row pitch.
   if (!builder.find(`${LEAGUE}/RowTemplate`) && builder.find(`${LEAGUE}/Row1`)) {
     builder.rename(`${LEAGUE}/Row1`, "RowTemplate");
   }
   if (!builder.find(`${LEAGUE}/RowEmblemTemplate`) && builder.find(`${LEAGUE}/Row1Emblem`)) {
     builder.rename(`${LEAGUE}/Row1Emblem`, "RowEmblemTemplate");
+  }
+  builder.patch(`${LEAGUE}/RowTemplate`, { anchor: "top-left", pivot: [0, 1], pos: [26, -122], rect_size: [924, 52] });
+  builder.patch(`${LEAGUE}/RowEmblemTemplate`, { anchor: "top-left", pivot: [0, 1], pos: [86, -129], rect_size: [34, 34] });
+  const textType = "MOD.Core.TextGUIRendererComponent";
+  const columns = [
+    ["Rank", 26, 60, 1], ["Name", 128, 280, 1],
+    ["Played", 443, 80, 2], ["Points", 565, 80, 2], ["Score", 669, 220, 2],
+  ];
+  for (const [suffix, x, width, alignment] of columns) {
+    const header = `${LEAGUE}/Column${suffix}`;
+    if (!builder.find(header)) builder.text(header, "", { size: 26, color: "#F7C94B" });
+    builder.patch(header, { anchor: "top-left", pivot: [0, 1], pos: [x, -78], rect_size: [width, 34], enable: true });
+    builder.patchComponent(header, textType, { Text: `ui.league.column_${suffix.toLowerCase()}`, IsLocalizationKey: true,
+      Font: "Maple", FontSize: 26, BestFit: false, HorizontalAlignment: alignment, VerticalAlignment: 512,
+      FontColor: { r: 247 / 255, g: 201 / 255, b: 75 / 255, a: 1 } });
+    if (suffix === "Rank") continue;
+    const template = `${LEAGUE}/Row${suffix}Template`;
+    if (!builder.find(template) && builder.find(`${LEAGUE}/Row1${suffix}`)) builder.rename(`${LEAGUE}/Row1${suffix}`, `Row${suffix}Template`);
+    if (!builder.find(template)) builder.text(template, "", { size: 28, color: "#FFF7E8" });
+    builder.patch(template, { anchor: "top-left", pivot: [0, 1], pos: [x, -122], rect_size: [width, 48], enable: false });
+    builder.patchComponent(template, textType, { Font: "Maple", FontSize: 28, BestFit: false,
+      HorizontalAlignment: alignment, VerticalAlignment: 512, Overflow: 2 });
   }
   for (const template of [`${LEAGUE}/RowTemplate`, `${LEAGUE}/RowEmblemTemplate`]) {
     if (builder.find(template)) builder.patch(template, { enable: false });
@@ -28,33 +46,16 @@ function apply(builder) {
     }
   }
 
-  // HeaderText already carries the complete column caption; these later individual
-  // column captions duplicate the same information and are not referenced at runtime.
-  for (const name of ["ColumnName", "ColumnPlayed", "ColumnPoints", "ColumnRank", "ColumnScore"]) {
-    const path = `${LEAGUE}/${name}`;
-    if (builder.find(path)) builder.remove(path);
+  // The legacy space-padded caption is hidden; individual captions align with the cells.
+  if (builder.find(`${LEAGUE}/HeaderText`)) builder.patch(`${LEAGUE}/HeaderText`, { enable: false });
+  const missionIcon = "ScreenRoot/Window/ObjectivesButton/ThemeIcon";
+  if (!builder.find(missionIcon)) {
+    builder.sprite(missionIcon, { anchor: "middle-center", pivot: [0.5, 0.5], pos: [-79, 0],
+      rect_size: [64, 64], image_ruid: "1f9ebeb558524b3ab58aa1858247f565", sprite_type: 0,
+      color: "#FFFFFF", raycast: false });
   }
 
-  // Pure theme-only leaves/dots are safe to drop; button labels, notification badge roots,
-  // and all interactive entities remain intact.
-  for (const path of [
-    `${HOME}/FacilityPanel/ThemeHeader/LeafA`,
-    `${HOME}/FacilityPanel/ThemeHeader/LeafB`,
-    `${HOME}/FacilityPanel/ThemeHeader/LeafC`,
-    `${HOME}/LeagueStartButton/ThemeLeaf`,
-    `${HOME}/MailboxButton/NotificationBadge/ThemeDot`,
-    `${HOME}/ManagementButton/NotificationBadge/ThemeDot`,
-    `${HOME}/ManualButton/NotificationBadge/ThemeDot`,
-    "ScreenRoot/Window/HeaderBg/ThemeLeaf",
-    "SettingsRoot/Window/ThemeHeader/ThemeLeaf",
-    "ScreenRoot/Window/AdminButton/ThemeIcon",
-    "ScreenRoot/Window/MiniGameTestButton/ThemeIcon",
-    "ScreenRoot/Window/SkillShowcaseButton/ThemeIcon",
-    "ScreenRoot/Window/ObjectivesButton/ThemeIcon",
-    `${HOME}/LeagueStartButton/ThemeIcon`,
-  ]) {
-    if (builder.find(path)) builder.remove(path);
-  }
+  // Preserve authored navigation icons, notification art, and header decorations.
   return builder;
 }
 

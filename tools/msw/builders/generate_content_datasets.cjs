@@ -55,7 +55,7 @@ function queueCsv(name, headers, rows) {
   outputs.set(name, serializeCsv(headers, rows, existingTextFormat(target, { bom: true })));
 }
 
-function queueMeta(name) {
+function queueMeta(name, serveronly = true) {
   const target = path.join(OUT, `${name}.userdataset`);
   if (fs.existsSync(target)) return;
   const id = randomUUID();
@@ -73,7 +73,7 @@ function queueMeta(name) {
     DynamicLoading: 0,
     ContentProto: {
       Use: "Json",
-      Json: { name, id, serveronly: true, syncDataSetWebUrl: "", dynamicloading: 0 },
+      Json: { name, id, serveronly, syncDataSetWebUrl: "", dynamicloading: 0 },
     },
   };
   outputs.set(`${name}.userdataset`, `${JSON.stringify(data, null, 2)}\n`);
@@ -533,7 +533,7 @@ if (liveDungeons.mutation) {
     "MutationEncounterPoolData",
     "MutationDifficultyOptionData",
     "MutationRuleData",
-  ]) queueMeta(name);
+  ]) queueMeta(name, !["MutationRotationData", "MutationDifficultyOptionData", "MutationRuleData"].includes(name));
 }
 
 for (const name of [

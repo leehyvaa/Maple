@@ -296,4 +296,5 @@ console.log(JSON.stringify({output:"ui/ManualExplorationUI.ui",entities:b.listEn
 
 const { execSync } = require("child_process");
 require("./patch_hidden_boss_altar_ui.cjs").patchAltarUi();
+require("./patch_event_illustrations_ui.cjs").patchEventIllustrationsUi();
 execSync("node tools/msw/generate_priority1_view_bindings.cjs", { stdio: "inherit" });

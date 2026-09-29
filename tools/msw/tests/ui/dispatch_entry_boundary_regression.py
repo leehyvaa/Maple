@@ -100,5 +100,35 @@ class DispatchEntryBoundaryRegression(unittest.TestCase):
         ''')
 
 
+    def test_removed_base_screen_cannot_release_current_modal(self):
+        h = create_harness()
+        h.load_class('UIScreenRegistryLogic', {'ResolvePresentationRootPath'})
+        h.load_class('UIScreenStateLogic', {'ShowBase', 'ForceBase'})
+        h.load_class('UIScreenCoordinatorLogic', {'RouteImmediate'})
+        h.load_class('ExpeditionPresentationSupportLogic', {'SupportSetScreen'})
+        h.lua.execute('''
+            local state = _UIScreenStateLogic
+            state.CurrentLayer = 'MODAL'; state.CurrentScreen = 'DUNGEON_EXPEDITION'
+            state.HideModalRoots = function() error('must preserve current modal') end
+            state.HideLegacyControls = function() error('must not mutate presentation') end
+            state.SetEnabled = function() error('must not toggle any root') end
+            local view = {SetCombatPresentation=function() error('must not release combat') end}
+            _ExpeditionPresentationViewRegistryLogic = {GetRegisteredView=function() return view end}
+            _UIScreenHistoryLogic = {BeforeRoute=function() error('must not mutate history') end}
+            _UIScreenCoordinatorLogic.ActionHandlers = {SHOW_BASE=function() error('must reject before dispatch') end}
+            for _, key in ipairs({'SQUAD', 'UNREGISTERED', ''}) do
+                assert(_UIScreenRegistryLogic:ResolvePresentationRootPath('BASE', key) == '')
+                state:ShowBase(key)
+                state:ForceBase(key)
+                _ExpeditionPresentationSupportLogic:SupportSetScreen('default', key)
+                _UIScreenCoordinatorLogic:RouteImmediate('SHOW_BASE', key)
+                assert(state.CurrentLayer == 'MODAL' and state.CurrentScreen == 'DUNGEON_EXPEDITION')
+            end
+            for _, key in ipairs({'HOME', 'NODE', 'RESULT'}) do
+                assert(_UIScreenRegistryLogic:ResolvePresentationRootPath('BASE', key) ~= '')
+            end
+        ''')
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

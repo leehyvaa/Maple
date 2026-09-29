@@ -8,7 +8,7 @@ function patchAltarUi() {
   const b = UIBuilder.read(file);
   const panel = "ScreenRoot/EventRoot/Window/AltarPanel";
   b.empty(panel, { pos: [0, -42], rect_size: [1140, 650], enable: false }).patch(panel, { display_order: 9 });
-  b.sprite(`${panel}/Illustration`, { pos: [-298, 125], rect_size: [500, 333], image_ruid: "181e53fe31e44a5f930963001b5c2c04", sprite_type: 0, color: "#FFFFFF", alpha: 1 });
+  b.sprite(`${panel}/Illustration`, { pos: [-298, 125], rect_size: [500, 333], image_ruid: "10b22be15d184e51a5b6a0b96c082a0e", sprite_type: 0, color: "#FFFFFF", alpha: 1 });
   b.text(`${panel}/Body`, "", { pos: [290, 125], rect_size: [470, 300], size: 29, color: "#DED6CA", alignment: 3, bestfit: true, min_size: 24, max_size: 29 });
   for (const [name, y] of [["Flower", -100], ["Crystals", -197], ["Skip", -294]]) {
     b.button(`${panel}/${name}`, "", { pos: [0, y], rect_size: [1100, 90], font_size: 28, bg_color: "#49395C" });

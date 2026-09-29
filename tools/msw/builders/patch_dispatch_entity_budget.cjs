@@ -34,15 +34,8 @@ function apply(builder) {
     if (builder.find(icon)) builder.remove(icon);
   }
 
-  // Keep the six numerical stat rows, but render label + value in the row itself.
-  // Power keeps its dedicated gauge; the per-stat Value/Bar children are redundant.
-  const analysis = `${window}/MembersStep/SquadAnalysis`;
-  for (let index = 1; index <= 6; index += 1) {
-    const value = `${analysis}/Stat${index}/Value`;
-    const bar = `${analysis}/Stat${index}/Bar`;
-    if (builder.find(value)) builder.remove(value);
-    if (builder.find(bar)) builder.remove(bar);
-  }
+  // Stat Value/Bar children are the authored comparison chart, not redundant chrome.
+  // Keep them for RenderSquadPower; only repeated drop rows are pooled above.
 
   return builder;
 }

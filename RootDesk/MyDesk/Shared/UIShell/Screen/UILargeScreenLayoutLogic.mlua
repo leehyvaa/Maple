@@ -223,7 +223,7 @@ script UILargeScreenLayoutLogic extends Logic
 			_UIViewportLayoutLogic:PlaceChrome(owner,header,0,y,safe.x/f,128,f)
 			title=header:GetChildByName("Title")
 		end
-		if screen=="SQUAD" or screen=="RESULT" then
+		if screen=="RESULT" then
 			local header=owner:GetChildByName("Header")
 			if isvalid(header) then
 				_UIViewportLayoutLogic:PlaceChrome(owner,header,0,y,safe.x/f,128,f)
@@ -239,11 +239,6 @@ script UILargeScreenLayoutLogic extends Logic
 		for _,name in ipairs({"StepText","StateText","TierRoundText","TierSeasonText","CapacityText","BalanceText"}) do
 			_UIViewportLayoutLogic:PlaceChrome(owner,owner:GetChildByName(name),safe.x/2-24-250*f,y,500,56,f)
 		end
-		if screen=="SQUAD" then
-			local header=owner:GetChildByName("Header")
-			_UIViewportLayoutLogic:PlaceChrome(owner,header:GetChildByName("CountBadge"),safe.x/2-24-95*f,y,190,62,f)
-			_UIViewportLayoutLogic:PlaceChrome(owner,header:GetChildByName("SubTitle"),safe.x/2-24-250*f,y-42*f,500,32,f)
-		end
 		if screen=="SHOP" then
 			local header=owner:GetChildByName("HeaderBar")
 			for i,prefix in ipairs({"Token","Crystal"}) do
@@ -251,6 +246,10 @@ script UILargeScreenLayoutLogic extends Logic
 				_UIViewportLayoutLogic:PlaceChrome(owner,header:GetChildByName(prefix.."Chip"),right-124*f,y,248,72,f)
 				_UIViewportLayoutLogic:PlaceChrome(owner,header:GetChildByName(i==1 and "TokenIcon" or "DimensionCrystalIcon"),right-208*f,y,40,40,f)
 				_UIViewportLayoutLogic:PlaceChrome(owner,header:GetChildByName(i==1 and "BalanceText" or "DimensionCrystalHudText"),right-98*f,y,156,48,f)
+				if i==2 then
+					-- Paid/free tooltip hangs just under the crystal chip.
+					_UIViewportLayoutLogic:PlaceChrome(owner,header:GetChildByName("CrystalTooltip"),right-124*f,y-106*f,300,124,f)
+				end
 			end
 		end
 		if screen=="TRANSFER_MARKET" then
@@ -297,10 +296,13 @@ script UILargeScreenLayoutLogic extends Logic
 			{name="EnergyHudText",x=104,width=132,height=50},
 			{name="EnergyPurchaseButton",x=196,width=40,height=40},
 			{name="DimensionCrystalIcon",x=257,width=46,height=46},
-			{name="DimensionCrystalHudText",x=340,width=100,height=50}
+			{name="DimensionCrystalHudText",x=340,width=100,height=50},
+			{name="CrystalHoverArea",x=300,width=196,height=56}
 		}) do
 			_UIViewportLayoutLogic:PlaceChrome(owner,owner:GetChildByName(item.name),resourceOrigin+item.x*f,y,item.width,item.height,f)
 		end
+		-- Paid/free tooltip hangs just under the crystal counter.
+		_UIViewportLayoutLogic:PlaceChrome(owner,owner:GetChildByName("CrystalTooltip"),resourceOrigin+300*f,y-106*f,300,124,f)
 		_UIViewportLayoutLogic:PlaceChrome(owner,owner:GetChildByName("StateText"),right-470,y,156,40,1)
 		local home = _EntityService:GetEntityByPath("/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME")
 		if isvalid(home) then
@@ -419,8 +421,7 @@ script UILargeScreenLayoutLogic extends Logic
 		local innerDim = owner:GetChildByName("Dimmer")
 		if isvalid(innerDim) then innerDim.Enable = false end
 		-- Legacy presentation screens carry a second decorative window/scene.
-		if path == "/ui/ExpeditionPresentationUI/SafeArea/SquadScreen"
-			or path == "/ui/ExpeditionPresentationUI/SafeArea/ResultScreen" then
+		if path == "/ui/ExpeditionPresentationUI/SafeArea/ResultScreen" then
 			local scene = owner:GetChildByName("SceneBackdrop")
 			if isvalid(scene) then scene.Enable = false end
 			local innerWindow = owner:GetChildByName("Window")

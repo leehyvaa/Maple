@@ -95,10 +95,6 @@ script UIScreenCoordinatorLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportRegisterExplorationScreenHandlers(table handlers)
-		handlers.OPEN_SQUAD_FORMATION = function(payloadJson)
-			_UIScreenStateLogic:ForceBase("SQUAD")
-			_ExpeditionPresentationUILogic:OpenSquadFormation(payloadJson or "")
-		end
 		handlers.OPEN_MANUAL = function(payloadJson)
 			_UIScreenStateLogic:OpenExclusive("MANUAL_DUNGEON")
 			_ManualExplorationUILogic:Open(payloadJson)
@@ -287,6 +283,11 @@ script UIScreenCoordinatorLogic extends Logic
 		local routeFn = self.ActionHandlers ~= nil and self.ActionHandlers[action] or nil
 		if routeFn == nil then
 			log_warning("DE-UI ROUTE_UNKNOWN action=" .. tostring(action))
+			return
+		end
+		if action == "SHOW_BASE" and _UIScreenRegistryLogic:ResolvePresentationRootPath("BASE", payloadJson) == "" then
+			-- Reject removed base screens before resetting the current screen's session or history.
+			log_warning("DE-UI BASE_SCREEN_UNKNOWN screen=" .. tostring(payloadJson))
 			return
 		end
 		_UIScreenHistoryLogic:BeforeRoute(action)
