@@ -79,7 +79,7 @@ script PlayerSaveCoordinatorComponent extends Component
 		local manual = runState.PrepareEphemeralTerminalFenceForLeave ~= nil
 			and runState:PrepareEphemeralTerminalFenceForLeave() or { ok = true, changed = false }
 		if not manual.ok then _PersistenceUnitOfWorkLogic:Rollback(work); return manual end
-			local auto = _PendingJobSupportLogic:SupportPrepareEphemeralTerminalFencesForLeave(pending)
+			local auto = _PendingJobSupportLogic:SupportPrepareEphemeralTerminalFencesForLeave(pending:BuildSupportHandle())
 		if not auto.ok then _PersistenceUnitOfWorkLogic:Rollback(work); return auto end
 		if manual.changed or auto.changed then
 			local committed = _PersistenceUnitOfWorkLogic:Commit(work,
@@ -140,7 +140,7 @@ script PlayerSaveCoordinatorComponent extends Component
 		local manual = runState.PrepareEphemeralDisconnectAbandon ~= nil
 			and runState:PrepareEphemeralDisconnectAbandon() or { ok = true, changed = false }
 		if not manual.ok then _PersistenceUnitOfWorkLogic:Rollback(work); return manual end
-			local auto = _PendingJobSupportLogic:SupportPrepareEphemeralDisconnectAbandon(pending)
+			local auto = _PendingJobSupportLogic:SupportPrepareEphemeralDisconnectAbandon(pending:BuildSupportHandle())
 		if not auto.ok then _PersistenceUnitOfWorkLogic:Rollback(work); return auto end
 		if manual.changed and manual.runId ~= nil and manual.runId ~= "" then characters:ClearRunLock(manual.runId) end
 		for _, item in ipairs(auto.removed or {}) do
@@ -156,7 +156,7 @@ script PlayerSaveCoordinatorComponent extends Component
 						_PersistenceDomainRegistryLogic.CharactersKey } })
 			if not committed.ok then return committed end
 			if manual.changed then runState:FinalizeEphemeralAbandon(manual.runId) end
-				for _, item in ipairs(auto.removed or {}) do _PendingJobSupportLogic:SupportRemoveEphemeralAutoRuntime(pending, item.jobId) end
+				for _, item in ipairs(auto.removed or {}) do _PendingJobSupportLogic:SupportRemoveEphemeralAutoRuntime(pending:BuildSupportHandle(), item.jobId) end
 			-- A lost league entry is scored by the injected hook; its league domain rides the same leave flush.
 			if leaveHooks ~= nil and leaveHooks.abandoned ~= nil then
 				local league = leaveHooks.abandoned(manual, auto)

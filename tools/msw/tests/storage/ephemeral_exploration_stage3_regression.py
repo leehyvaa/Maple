@@ -665,7 +665,8 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         stage3_pending_takeover = {
             _T={ephemeralAutoRuns={['auto:1']=stage3_runtime},ephemeralAutoDrafts={}},
             AutoJobKey=function() return 'AUTO:squad-1' end,
-            ReplaceData=function() end
+            ReplaceData=function() end,
+            BuildSupportHandle=function(self) return self end
         }
         local stage3_actual_remove=_PendingJobSupportLogic.SupportRemoveEphemeralAutoRuntime
         _PendingJobSupportLogic.SupportRemoveEphemeralAutoRuntime=function(self,pending,jobId)
@@ -814,6 +815,7 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
             end
         }
         stage3_pending_login={PayloadJson='pending-before',CreateWorkingCopy=function() return {jobs={}} end,
+            BuildSupportHandle=function(self) return self end,
             PrepareEphemeralDisconnectAbandon=function() return {ok=true,changed=false,removed={}} end}
         stage3_chars_login={PayloadJson='chars-before',ClearRunLock=function() stage3_login_clear_locks=stage3_login_clear_locks+1 end}
         stage3_owner_login={PlayerComponent={ProfileCode='profile'}}

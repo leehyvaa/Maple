@@ -112,7 +112,7 @@ script LiveAutoExplorationApplicationLogic extends Logic
 			end
 			-- All live-auto runs are ephemeral; a persisted non-ephemeral header is legacy and unavailable.
 			local ephemeral = _PendingJobSupportLogic:SupportIsEphemeralAutoHeader(headerJob)
-			local runtime = ephemeral and _PendingJobSupportLogic:SupportGetEphemeralAutoRuntime(pending, jobId) or nil
+			local runtime = ephemeral and _PendingJobSupportLogic:SupportGetEphemeralAutoRuntime(pending:BuildSupportHandle(), jobId) or nil
 			if not ephemeral then
 				return _ExplorationResultCodecLogic:Failure("EPHEMERAL_RUN_NOT_AVAILABLE", "", headerJob.version or expectedVersion)
 			end
@@ -241,7 +241,7 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		if persistedActive == nil or (persistedActive.state ~= "NONE" and persistedActive.state ~= "CLAIMED") then
 			return _ExplorationResultCodecLogic:Failure("ACTIVE_RUN_EXISTS", "", job.version)
 		end
-			local runtime = _PendingJobSupportLogic:SupportGetEphemeralAutoRuntime(pending, job.jobId)
+			local runtime = _PendingJobSupportLogic:SupportGetEphemeralAutoRuntime(pending:BuildSupportHandle(), job.jobId)
 		if runtime == nil or runtime.job ~= job or runtime.session ~= session then
 			return _ExplorationResultCodecLogic:Failure("EPHEMERAL_RUNTIME_MISMATCH", "", job.version)
 		end
@@ -316,7 +316,7 @@ script LiveAutoExplorationApplicationLogic extends Logic
 			owner:GetComponent("script.PlayerDBManagerComponent"):BlockUnsafeSaves("EPHEMERAL_TAKEOVER_RUNTIME_PUBLISH_FAILED")
 			return _ExplorationResultCodecLogic:Failure("RUNTIME_PUBLISH_FAILED", "", active.version)
 		end
-			_PendingJobSupportLogic:SupportRemoveEphemeralAutoRuntime(pending, job.jobId)
+			_PendingJobSupportLogic:SupportRemoveEphemeralAutoRuntime(pending:BuildSupportHandle(), job.jobId)
 		log("DE-EPHEMERAL TAKEOVER_COMMITTED run=" .. job.jobId .. " version=" .. tostring(active.version))
 		return _ExplorationResultCodecLogic:Result(runState:Success(active.run, active.version, true))
 	end

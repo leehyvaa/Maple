@@ -115,12 +115,12 @@ script FacilityJobApplicationLogic extends Logic
 					deferKeys = { _PersistenceDomainRegistryLogic.PendingJobsKey, _PersistenceDomainRegistryLogic.ResourcesKey } })
 			if result.ephemeralToken ~= nil and result.job ~= nil then
 				if result.ok and result.saveOk then
-						if not _PendingJobSupportLogic:SupportPublishEphemeralAutoRuntime(pending, result.job.jobId, result.ephemeralToken) then
+						if not _PendingJobSupportLogic:SupportPublishEphemeralAutoRuntime(pending:BuildSupportHandle(), result.job.jobId, result.ephemeralToken) then
 						owner:GetComponent("script.PlayerDBManagerComponent"):BlockUnsafeSaves("EPHEMERAL_AUTO_RUNTIME_PUBLISH_FAILED")
 						result.ok, result.code, result.saveOk = false, "RUNTIME_PUBLISH_FAILED", false
 					end
 				else
-						_PendingJobSupportLogic:SupportDiscardEphemeralAutoDraft(pending, result.job.jobId, result.ephemeralToken)
+						_PendingJobSupportLogic:SupportDiscardEphemeralAutoDraft(pending:BuildSupportHandle(), result.job.jobId, result.ephemeralToken)
 				end
 			end
 			if result.saveOk == false then
@@ -195,7 +195,7 @@ script FacilityJobApplicationLogic extends Logic
 			local currentData = pending ~= nil and pending:GetData() or nil
 			local currentHeader = currentData ~= nil and pending:GetAutoJobFromData(currentData, squadId) or nil
 				if currentHeader ~= nil and _PendingJobSupportLogic:SupportIsEphemeralAutoHeader(currentHeader) then
-					local runtime = _PendingJobSupportLogic:SupportGetEphemeralAutoRuntime(pending, currentHeader.jobId)
+					local runtime = _PendingJobSupportLogic:SupportGetEphemeralAutoRuntime(pending:BuildSupportHandle(), currentHeader.jobId)
 				if runtime == nil then return self:Result({ ok = false, code = "EPHEMERAL_RUN_NOT_AVAILABLE", mutated = false }, "", currentHeader.version or 0) end
 				local result = { ok = true, code = "OK", mutated = false, job = runtime.job, saveOk = true }
 				local payload = { job = pending:ProjectAutoJobForClient(runtime.job, { includeReplay = false }), serverNowUtcMs = nowUtcMs }
@@ -268,7 +268,7 @@ script FacilityJobApplicationLogic extends Logic
 			self:FinalizeUnitOfWork(unitOfWork, result,
 				{ reason = "AUTO_CANCEL", failureDomain = "PendingJobs" })
 				if result.ok and result.saveOk == true and ephemeral then
-					_PendingJobSupportLogic:SupportRemoveEphemeralAutoRuntime(pending, jobId)
+					_PendingJobSupportLogic:SupportRemoveEphemeralAutoRuntime(pending:BuildSupportHandle(), jobId)
 			end
 		if result.saveOk == false then
 			result.job = nil

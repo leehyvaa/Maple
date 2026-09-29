@@ -12,8 +12,8 @@ ROOT = Path(__file__).resolve().parents[2]
 
 # Composition roots whose Install<Service>Ports methods wire lower services (dependency-cycle plan P5).
 COMPOSITION_ROOTS = ('ExplorationDomainCompositionLogic', 'PersistenceCompositionLogic')
-# Port registration methods are wiring, not behavior: loaded even when a test selects a method subset.
-_PORT_REGISTRATION = re.compile(r'^Register\w*Port$')
+# Port registrations and explicit support handles are wiring, not behavior: loaded even when a test selects a method subset.
+_PORT_REGISTRATION = re.compile(r'^(Register\w*Port|BuildSupportHandle)$')
 _COMPOSITION_TEXT = {}
 
 

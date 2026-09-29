@@ -38,7 +38,7 @@ script PendingJobSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportPersistAutoJob(Entity ownerEntity, PendingJobComponent pendingJobs, table data,
+	method table SupportPersistAutoJob(Entity ownerEntity, table pendingJobs, table data,
 			table frozenSnapshot, string jobId, string dispatchStorageKey, string clientActionId, string energyOperationId,
 			integer nowUtcMs, string squadId, table active, table dungeon, string directive, string rewardMode,
 			integer jobSeed, table matchedRivals, integer eligibleRivalCount, any resources)
@@ -100,7 +100,7 @@ script PendingJobSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportStartAutoExploration(table data, Entity ownerEntity, PendingJobComponent pendingJobs, string squadId, string dungeonId, string directive, string clientActionId, any squadComponent, any characterData, any inventory, any resources, string requestedRewardMode, table rivalSnapshotCandidates, table strategyPlan)
+	method table SupportStartAutoExploration(table data, Entity ownerEntity, table pendingJobs, string squadId, string dungeonId, string directive, string clientActionId, any squadComponent, any characterData, any inventory, any resources, string requestedRewardMode, table rivalSnapshotCandidates, table strategyPlan)
 		local squadComponentHandle = squadComponent
 		local characterDataHandle = characterData
 		local resourcesHandle = resources
@@ -314,7 +314,7 @@ script PendingJobSupportLogic extends Logic
 		characterDataHandle:ReplaceData(data)
 	end
 	@ExecSpace("ServerOnly")
-	method table SupportStartLifecycleJob(table dataIn, PendingJobComponent pendingJobs,
+	method table SupportStartLifecycleJob(table dataIn, table pendingJobs,
 			string kind, string characterId, string clientActionId, any characterData, any resources, any inventory)
 		-- Validates, charges, and persists one facility lifecycle job.
 		local data = dataIn
@@ -380,7 +380,7 @@ script PendingJobSupportLogic extends Logic
 			job = result.job, payloadJson = payloadJson, data = data }
 	end
 	@ExecSpace("ServerOnly")
-	method table SupportStartRetirementJob(table dataIn, PendingJobComponent pendingJobs,
+	method table SupportStartRetirementJob(table dataIn, table pendingJobs,
 			string characterId, string legacySkillId,
 			string clientActionId, any characterData, any resources, any inventory)
 		-- Requires one inherited skill, then starts the instructor retirement job.
@@ -412,7 +412,7 @@ script PendingJobSupportLogic extends Logic
 		return result
 	end
 	@ExecSpace("ServerOnly")
-	method table SupportClaimLifecycleJob(table dataIn, Entity ownerEntity, PendingJobComponent pendingJobs, string jobId, string clientActionId, any characterData, any squadData, any inventory, any resources)
+	method table SupportClaimLifecycleJob(table dataIn, Entity ownerEntity, table pendingJobs, string jobId, string clientActionId, any characterData, any squadData, any inventory, any resources)
 		-- Claims one lifecycle job and coordinates retirement cleanup across affected aggregates.
 		local data = dataIn
 		local characterDataHandle = characterData
@@ -502,7 +502,7 @@ script PendingJobSupportLogic extends Logic
 		return { ok = true, code = "OK", cleanupMutated = cleanupMutated, rewardMutated = false }
 	end
 	@ExecSpace("ServerOnly")
-	method table SupportCancelLifecycleJob(table dataIn, PendingJobComponent pendingJobs,
+	method table SupportCancelLifecycleJob(table dataIn, table pendingJobs,
 			string jobId, string clientActionId, any resources, any inventory)
 		-- Cancels one lifecycle job and refunds its cost through the ledger in one idempotent grant.
 		local data = dataIn
@@ -545,7 +545,7 @@ script PendingJobSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportAssignLifecycleInstructor(table dataIn, PendingJobComponent pendingJobs,
+	method table SupportAssignLifecycleInstructor(table dataIn, table pendingJobs,
 			string instructorId, string characterId, string clientActionId, any characterData)
 		-- Assigns an instructor and commits both lifecycle and character aggregates together.
 		local data = dataIn
@@ -573,7 +573,7 @@ script PendingJobSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportUnassignLifecycleInstructor(table dataIn, PendingJobComponent pendingJobs,
+	method table SupportUnassignLifecycleInstructor(table dataIn, table pendingJobs,
 			string characterId, string clientActionId, any characterData)
 		-- Releases an instructor assignment and commits both affected aggregates.
 		local data = dataIn
@@ -601,7 +601,7 @@ script PendingJobSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportUpgradeLifecycleFacility(table dataIn, PendingJobComponent pendingJobs,
+	method table SupportUpgradeLifecycleFacility(table dataIn, table pendingJobs,
 			string facility, string clientActionId, any resources)
 		-- Validates facility capacity, spends the frozen cost, and persists the upgrade.
 		local data = dataIn
@@ -655,7 +655,7 @@ script PendingJobSupportLogic extends Logic
 			payloadJson = payloadJson, data = data }
 	end
 	@ExecSpace("ServerOnly")
-	method table SupportPreflightAutoExploration(table data, Entity ownerEntity, PendingJobComponent pendingJobs, string squadId, string dungeonId, string directive, string clientActionId, any squadComponent, any characterData, any inventory, any resources, table strategyPlan)
+	method table SupportPreflightAutoExploration(table data, Entity ownerEntity, table pendingJobs, string squadId, string dungeonId, string directive, string clientActionId, any squadComponent, any characterData, any inventory, any resources, table strategyPlan)
 		local squadComponentHandle = squadComponent
 		local characterDataHandle = characterData
 		local resourcesHandle = resources
@@ -720,7 +720,7 @@ script PendingJobSupportLogic extends Logic
 		return { ok = true, code = "OK", duplicate = false, selectedPower = selectedPower }
 	end
 	@ExecSpace("ServerOnly")
-	method table SupportAcceleratePromotionJob(table dataIn, Entity ownerEntity, PendingJobComponent pendingJobs, string jobId, string clientActionId, any resources)
+	method table SupportAcceleratePromotionJob(table dataIn, Entity ownerEntity, table pendingJobs, string jobId, string clientActionId, any resources)
 		local data = dataIn
 		local resourcesHandle = resources
 		-- Performs accelerate promotion job within the script's declared authority.
@@ -836,7 +836,7 @@ script PendingJobSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportEnsureEphemeralAutoRuntimeState(PendingJobComponent pendingJobs)
+	method table SupportEnsureEphemeralAutoRuntimeState(table pendingJobs)
 		if pendingJobs._T == nil then pendingJobs._T = {} end
 		if pendingJobs._T.ephemeralAutoRuns == nil then pendingJobs._T.ephemeralAutoRuns = {} end
 		if pendingJobs._T.ephemeralAutoDrafts == nil then pendingJobs._T.ephemeralAutoDrafts = {} end
@@ -908,7 +908,7 @@ script PendingJobSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportPrepareEphemeralAutoRuntime(PendingJobComponent pendingJobs, table jobIn, table sessionIn, table frozenIn)
+	method table SupportPrepareEphemeralAutoRuntime(table pendingJobs, table jobIn, table sessionIn, table frozenIn)
 		local job = _MasterDataValueLogic:CopyJsonSafe(jobIn)
 		local session = _MasterDataValueLogic:CopyJsonSafe(sessionIn)
 		local frozen = _MasterDataValueLogic:CopyJsonSafe(frozenIn)
@@ -927,7 +927,7 @@ script PendingJobSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean SupportPublishEphemeralAutoRuntime(PendingJobComponent pendingJobs, string jobId, any token)
+	method boolean SupportPublishEphemeralAutoRuntime(table pendingJobs, string jobId, any token)
 		local state = self:SupportEnsureEphemeralAutoRuntimeState(pendingJobs)
 		local draft = state.ephemeralAutoDrafts[jobId]
 		if draft == nil or draft.token ~= token then return false end
@@ -937,20 +937,20 @@ script PendingJobSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void SupportDiscardEphemeralAutoDraft(PendingJobComponent pendingJobs, string jobId, any token)
+	method void SupportDiscardEphemeralAutoDraft(table pendingJobs, string jobId, any token)
 		local state = self:SupportEnsureEphemeralAutoRuntimeState(pendingJobs)
 		local draft = state.ephemeralAutoDrafts[jobId]
 		if draft ~= nil and (token == nil or draft.token == token) then state.ephemeralAutoDrafts[jobId] = nil end
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportGetEphemeralAutoRuntime(PendingJobComponent pendingJobs, string jobId)
+	method table SupportGetEphemeralAutoRuntime(table pendingJobs, string jobId)
 		local state = self:SupportEnsureEphemeralAutoRuntimeState(pendingJobs)
 		return state.ephemeralAutoRuns[jobId]
 	end
 
 	@ExecSpace("ServerOnly")
-	method void SupportRemoveEphemeralAutoRuntime(PendingJobComponent pendingJobs, string jobId)
+	method void SupportRemoveEphemeralAutoRuntime(table pendingJobs, string jobId)
 		local state = self:SupportEnsureEphemeralAutoRuntimeState(pendingJobs)
 		state.ephemeralAutoRuns[jobId] = nil
 		state.ephemeralAutoDrafts[jobId] = nil
@@ -958,7 +958,7 @@ script PendingJobSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportGetAuthoritativeAutoJob(PendingJobComponent pendingJobs, table data, string squadId)
+	method table SupportGetAuthoritativeAutoJob(table pendingJobs, table data, string squadId)
 		local header = pendingJobs:GetAutoJobFromData(data, squadId)
 		if self:SupportIsEphemeralAutoHeader(header) then
 			local runtime = self:SupportGetEphemeralAutoRuntime(pendingJobs, header.jobId)
@@ -968,7 +968,7 @@ script PendingJobSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportPrepareEphemeralDisconnectAbandon(PendingJobComponent pendingJobs)
+	method table SupportPrepareEphemeralDisconnectAbandon(table pendingJobs)
 		local data = pendingJobs:CreateWorkingCopy()
 		if data == nil or type(data.jobs) ~= "table" then return { ok = false, code = "LOAD_NOT_READY", changed = false } end
 		local removed = {}
@@ -996,7 +996,7 @@ script PendingJobSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportPrepareEphemeralTerminalFencesForLeave(PendingJobComponent pendingJobs)
+	method table SupportPrepareEphemeralTerminalFencesForLeave(table pendingJobs)
 		local data = pendingJobs:CreateWorkingCopy()
 		if data == nil or type(data.jobs) ~= "table" then return { ok = false, code = "LOAD_NOT_READY", changed = false } end
 		local fenced = {}

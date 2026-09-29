@@ -506,7 +506,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 				---@type PendingJobComponent
 				local pending = owner:GetComponent("script.PendingJobComponent")
 					local runtime = pending ~= nil
-						and _PendingJobSupportLogic:SupportGetEphemeralAutoRuntime(pending, job.jobId) or nil
+						and _PendingJobSupportLogic:SupportGetEphemeralAutoRuntime(pending:BuildSupportHandle(), job.jobId) or nil
 				if runtime == nil and (job.settlementDraftStorageKey or "") ~= "" then
 					local loaded = _SharedEndgameStorageLogic:LoadUserJson(owner, job.settlementDraftStorageKey)
 					if loaded.ok and type(loaded.value) == "table" and loaded.value.jobId == job.jobId
@@ -706,7 +706,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 				log_error("DE-PERSIST MUTATION_ACK_FAILED domain=PendingJobs")
 				elseif result.ok then
 						if ephemeralResult then
-							_PendingJobSupportLogic:SupportRemoveEphemeralAutoRuntime(pending, jobId)
+							_PendingJobSupportLogic:SupportRemoveEphemeralAutoRuntime(pending:BuildSupportHandle(), jobId)
 					end
 					if (result.settlementDraftStorageKey or "") ~= "" then
 						local removed = _SharedEndgameStorageLogic:DeleteUserJson(owner, result.settlementDraftStorageKey)
@@ -774,7 +774,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 				return self:AutoEnvelope({ ok = false, code = "JOB_NOT_FOUND", job = headerJob }, "")
 			end
 				local ephemeral = _PendingJobSupportLogic:SupportIsEphemeralAutoHeader(headerJob)
-				local runtime = ephemeral and _PendingJobSupportLogic:SupportGetEphemeralAutoRuntime(pending, jobId) or nil
+				local runtime = ephemeral and _PendingJobSupportLogic:SupportGetEphemeralAutoRuntime(pending:BuildSupportHandle(), jobId) or nil
 			local job = headerJob
 				if ephemeral and headerJob.state ~= "SETTLEMENT" then
 					if runtime == nil and (headerJob.settlementDraftStorageKey or "") == "" then

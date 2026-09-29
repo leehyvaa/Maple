@@ -268,7 +268,7 @@ script PendingJobComponent extends Component
 		return _PendingJobSupportLogic:SupportPreflightAutoExploration(
 			data,
 			self.Entity,
-			self,
+			self:BuildSupportHandle(),
 			autoStartRequest.squadId or "",
 			autoStartRequest.dungeonId or "",
 			autoStartRequest.directive or "",
@@ -291,7 +291,7 @@ script PendingJobComponent extends Component
 		local result = _PendingJobSupportLogic:SupportStartAutoExploration(
 			data,
 			self.Entity,
-			self,
+			self:BuildSupportHandle(),
 			autoStartRequest.squadId or "",
 			autoStartRequest.dungeonId or "",
 			autoStartRequest.directive or "",
@@ -516,7 +516,7 @@ script PendingJobComponent extends Component
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
 		local result = _PendingJobSupportLogic:SupportStartLifecycleJob(
-			data, self, kind, characterId, clientActionId, characterData, resources, inventory)
+			data, self:BuildSupportHandle(), kind, characterId, clientActionId, characterData, resources, inventory)
 		if result.payloadJson ~= nil then
 			self:RestorePayload(result.payloadJson)
 		end
@@ -531,7 +531,7 @@ script PendingJobComponent extends Component
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
 		local result = _PendingJobSupportLogic:SupportStartRetirementJob(
-			data, self, characterId, legacySkillId,
+			data, self:BuildSupportHandle(), characterId, legacySkillId,
 			clientActionId, characterData, resources, inventory)
 		if result.payloadJson ~= nil then
 			self:RestorePayload(result.payloadJson)
@@ -549,7 +549,7 @@ script PendingJobComponent extends Component
 		local result = _PendingJobSupportLogic:SupportClaimLifecycleJob(
 			data,
 			self.Entity,
-			self,
+			self:BuildSupportHandle(),
 			jobId,
 			clientActionId,
 			characterData,
@@ -570,7 +570,7 @@ script PendingJobComponent extends Component
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
 		local result = _PendingJobSupportLogic:SupportCancelLifecycleJob(
-			data, self, jobId, clientActionId, resources, inventory)
+			data, self:BuildSupportHandle(), jobId, clientActionId, resources, inventory)
 		if result.payloadJson ~= nil then
 			self:RestorePayload(result.payloadJson)
 		end
@@ -585,7 +585,7 @@ script PendingJobComponent extends Component
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
 		local result = _PendingJobSupportLogic:SupportAcceleratePromotionJob(
-			data, self.Entity, self, jobId, clientActionId, resources)
+			data, self.Entity, self:BuildSupportHandle(), jobId, clientActionId, resources)
 		if result.mutated == true and result.payloadJson ~= nil then
 			self:RestorePayload(result.payloadJson)
 		end
@@ -600,7 +600,7 @@ script PendingJobComponent extends Component
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
 		local result = _PendingJobSupportLogic:SupportAssignLifecycleInstructor(
-			data, self, instructorId, characterId, clientActionId, characterData)
+			data, self:BuildSupportHandle(), instructorId, characterId, clientActionId, characterData)
 		if result.payloadJson ~= nil then
 			self:RestorePayload(result.payloadJson)
 		end
@@ -615,7 +615,7 @@ script PendingJobComponent extends Component
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
 		local result = _PendingJobSupportLogic:SupportUnassignLifecycleInstructor(
-			data, self, characterId, clientActionId, characterData)
+			data, self:BuildSupportHandle(), characterId, clientActionId, characterData)
 		if result.payloadJson ~= nil then
 			self:RestorePayload(result.payloadJson)
 		end
@@ -630,7 +630,7 @@ script PendingJobComponent extends Component
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
 		local result = _PendingJobSupportLogic:SupportUpgradeLifecycleFacility(
-			data, self, facility, clientActionId, resources)
+			data, self:BuildSupportHandle(), facility, clientActionId, resources)
 		if result.payloadJson ~= nil then
 			self:RestorePayload(result.payloadJson)
 		end
@@ -655,6 +655,26 @@ script PendingJobComponent extends Component
 		self.PayloadJson = payloadJson or ""
 		self.CachedJson = ""
 		self.CachedData = nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildSupportHandle()
+		-- The explicit operations PendingJobSupportLogic needs, so the support never names this component.
+		-- Colon calls stay unchanged: every closure ignores the handle passed as its first argument.
+		-- _T is shared by reference so the ephemeral runtime maps survive across handles.
+		if self._T == nil then self._T = {} end
+		return {
+			_T = self._T,
+			Entity = self.Entity,
+			AutoJobKey = function(_, squadId) return self:AutoJobKey(squadId) end,
+			HasAppliedOperation = function(_, data, operationId) return self:HasAppliedOperation(data, operationId) end,
+			MarkAppliedOperation = function(_, data, operationId) self:MarkAppliedOperation(data, operationId) end,
+			GetAutoJobFromData = function(_, data, squadId) return self:GetAutoJobFromData(data, squadId) end,
+			HasActiveJobForCharacter = function(_, characterId) return self:HasActiveJobForCharacter(characterId) end,
+			EnsureLifecycle = function(_) return self:EnsureLifecycle() end,
+			CreateWorkingCopy = function(_) return self:CreateWorkingCopy() end,
+			ReplaceData = function(_, data) self:ReplaceData(data) end
+		}
 	end
 
 	@ExecSpace("ServerOnly")
