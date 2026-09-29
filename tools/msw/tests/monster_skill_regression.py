@@ -109,13 +109,12 @@ class MonsterSkills(unittest.TestCase):
                 ui.Filtered[1]={monster=true,sourceSkillKey=id}
                 ui:RenderMonsterDetails()
                 assert(string.find(labels['/Details'],'Lv1',1,true))
-                assert(string.find(labels['/Status'],'%',1,true))
+                assert(string.find(labels['/Status'],'%',1,true) or string.find(labels['/Status'],'신규 드롭 없음',1,true))
             end
             ui.Filtered[1]={monster=true,sourceSkillKey='skill_monster_boss_mix_golem'}
             ui.ShowDropInfo=true;ui:RenderMonsterDetails()
             assert(string.find(labels['/Details'],'기본 35% · 1권',1,true))
-            assert(string.find(labels['/Details'],'히든 60% · 1권 · 상급 이상',1,true))
-            assert(string.find(labels['/Details'],'히든 추가 100% · 1권 · 최상급 이상',1,true))
+            assert(not string.find(labels['/Details'],'히든',1,true),'ordinary boss leaked hidden rewards')
             assert(labels['/Tier4']=='효과 설명')
             Environment={IsMakerPlay=function() return true end,IsPublishedPlay=function() return false end}
             Vector2=function(x,y) return {x=x,y=y} end
@@ -328,8 +327,8 @@ class MonsterSkills(unittest.TestCase):
         rates = {'NORMAL':[400,600,900,1200], 'ELITE':[1800,2500,3500,5000], 'BOSS':[3500,5000,6500,8000]}
         monsters = {r['monsterId']:r for r in self.rows['MonsterFullData']}
         books = [r for r in self.rows['MonsterDropData'] if r['itemKind']=='SKILL_STONE']
-        self.assertEqual(len(books), 166)
-        self.assertEqual(len({r['itemTemplateId'] for r in books}), 151)
+        self.assertEqual(len(books), 152)
+        self.assertEqual(len({r['itemTemplateId'] for r in books}), 147)
         for row in books:
             if row['entryId'].startswith('boss_skill_'):
                 self.assertEqual(int(row['chanceBp']),200)
@@ -357,7 +356,8 @@ class MonsterSkills(unittest.TestCase):
                     assert(book==nil);book=entry
                     assert(entry.itemTemplateId=='skill_stone.skill_monster_'..id)
                 end end
-                assert(book);count=count+1
+                if book then
+                count=count+1
                 local source={monsterId=id,dropContext='BASE',battleKey='test',rewardBp=10000,
                     encounterKind=string.find(id,'boss_dimensional_',1,true)==1 and 'DIMENSIONAL_BOSS' or 'MONSTER',
                     skillBooksOnly=true}
@@ -368,8 +368,9 @@ class MonsterSkills(unittest.TestCase):
                 testRoll=book.chanceBp
                 items={};_ManualProgressionCargoSupportLogic:AppendAuthoredMonsterDrops(items,{},party,10000,10000)
                 assert(#items==0,id..' inclusive threshold')
+                else assert(#_MonsterSkillCatalogLogic:GetMonsterIds(id)==5,id) end
             end
-            assert(count==106)
+            assert(count==102)
             local party={};local run={}
             _SettlementRewardSupportLogic:RecordDefeatedMonsterDrops(party,
                 {winner='MONSTER',defeatedMonsterIds={'invader_g1_scout'}},
@@ -385,7 +386,7 @@ class MonsterSkills(unittest.TestCase):
             assert(#party.monsterDropSources==2,'duplicate battle source')
             testRoll=0;local items={}
             _ManualProgressionCargoSupportLogic:AppendAuthoredMonsterDrops(items,run,party,10000,10000)
-            assert(#items==7)
+            assert(#items==6)
             for _,item in ipairs(items) do assert(item.kind=='SKILL_STONE','currency paid twice') end
         ''')
 
@@ -423,7 +424,7 @@ class MonsterSkills(unittest.TestCase):
         self.runlua('''
             local party={bossContributionBp=10000}
             _SettlementRewardSupportLogic:RecordDefeatedMonsterDrops(party,
-                {winner='PARTY',defeatedMonsterIds={'boss_mix_golem'}},
+                {winner='PARTY',defeatedMonsterIds={'boss_hidden_stumpy'}},
                 {battleKey='hidden',encounterKind='HIDDEN_BOSS'}, {})
             assert(#party.monsterDropSources==2)
             for _,s in ipairs(party.monsterDropSources) do s.skillBooksOnly=true end
@@ -431,8 +432,8 @@ class MonsterSkills(unittest.TestCase):
                 _DungeonCatalogLogic.GetDungeon=function() return {gradeOrder=grade} end
                 testRoll=0;local items={}
                 _ManualProgressionCargoSupportLogic:AppendAuthoredMonsterDrops(items,{},party,10000,10000)
-                assert(#items==(grade<3 and 1 or grade==3 and 2 or 3)+(grade==1 and 3 or 5))
-                for _,item in ipairs(items) do assert(_MonsterSkillCatalogLogic:BelongsToMonster(item.skillId,'boss_mix_golem')) end
+                assert(#items==(grade==1 and 3 or 5))
+                for _,item in ipairs(items) do assert(_MonsterSkillCatalogLogic:BelongsToMonster(item.skillId,'boss_hidden_stumpy')) end
             end
             local items={};party.bossContributionBp=0
             _ManualProgressionCargoSupportLogic:AppendAuthoredMonsterDrops(items,{},party,10000,10000)
@@ -468,6 +469,33 @@ class MonsterSkills(unittest.TestCase):
                 assert(found,id)
                 assert(not _PlayerInventorySupportLogic:BuildApplySkillStone(inv,{promotion=4,skillSlots={}},id,'',3,'learn2',{}).ok)
             end
+        ''')
+
+    def test_legacy_hidden_books_and_equipped_aliases_remain_usable(self):
+        self.test_production_catalog_registration_uses_monster_reward_pools()
+        for name in ['SettlementRewardSupportLogic','PlayerInventorySupportLogic','SkillLoadoutPolicyLogic']:
+            self.h.load_class(name)
+        self.runlua('''
+            local count=0
+            for _,id in ipairs(_MonsterSkillCatalogLogic:GetIds()) do
+                local rule=_MonsterSkillCatalogLogic:Get(id)
+                local old=rule.parameters.previousSkillId
+                if old and old~=id then
+                    count=count+1
+                    assert(_SkillDefinitionCatalogLogic:CanonicalSkillId(old)==id)
+                    assert(_SkillDefinitionCatalogLogic:CanonicalSkillId(string.gsub(old,'^skill_monster_','MONSTER_'))==id)
+                    assert(_MonsterSkillCatalogLogic:Get(old).id==id)
+                    local owned={promotion=4,skillSlots={slot1=old}}
+                    assert(_SkillLoadoutPolicyLogic:HasSkill(owned,id,''),'old equipped skill lost')
+                    local inv={items={},stackables={['skill_stone.'..old]=1},appliedOps={},dataVersion=1,capacity=10}
+                    local ch={promotion=4,skillSlots={}}
+                    local result=_PlayerInventorySupportLogic:BuildApplySkillStone(inv,ch,id,'',1,'legacy-learn',{})
+                    assert(result.ok,old..':'..tostring(result.code))
+                    assert(inv.stackables['skill_stone.'..old]==0 and result.skillId==id)
+                    assert(not _PlayerInventorySupportLogic:BuildApplySkillStone(inv,{promotion=4,skillSlots={}},old,'',2,'again',{}).ok)
+                end
+            end
+            assert(count==25)
         ''')
 
     def test_chain_target_cap_heal_reduction_and_push(self):

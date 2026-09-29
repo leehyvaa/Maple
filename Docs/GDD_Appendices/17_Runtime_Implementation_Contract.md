@@ -307,6 +307,6 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 
 무기를 장착한 상대 캐릭터도 `ManualExplorationEncounterDomainLogic.BuildRivalCombatEncounter`에서 `rangeCells`와 `MAGIC → MAGICAL` 공격 타입을 보존합니다. 일반 몬스터는 별도 칸 수가 없으면 기존 1칸을 사용합니다.
 
-2026-09-29 현재 소스의 드롭 확장(정정 기획 미반영): `MonsterDropData` 765행 중 스킬북 166행(BASE 106/HIDDEN 40/DIMENSIONAL 20), 총 151종이다. 기존 대표 책 106종·121행은 보존하고 보스별 신규 책 45행을 기본 2%·1권으로 추가했다. 현재 초안은 히든 COMMON을 하급 이상, RARE를 중급 이상으로 제한한다. 수정 목표인 히든 RARE/EPIC에 대한 소유권·등급 제한은 후속 구현에서 별도로 정합성을 맞춘다. 차원의 현행 제한은 출처 던전 등급 이상이다. 최종 확률은 기존 기여도·히든 배율·보존 규칙을 따른다. 차원 승리 정산은 BASE와 DIMENSIONAL을 함께 처리한다. 상세·검증 한계: `Docs/plan/Boss_Skill_Expansion_20260929.md`.
+2026-09-29 드롭 구현: `MonsterDropData` 781행 중 스킬북 152행(BASE 102/HIDDEN 30/DIMENSIONAL 20), 서로 다른 147종이다. 신규 45종은 기본 2%·1권이고 히든 RARE는 하급 이상, EPIC은 중급 이상으로 기존 던전 제한을 유지한다. 차원 책은 출처 던전 등급 이상이며 BASE+DIMENSIONAL 정산을 유지한다. 차원 기존 대표 4종은 보유/카탈로그 호환용으로 남기고 활성 드롭에서 제외했다. HIDDEN 30행 중 5행은 기존 미사용 소스 보존 행이다. 최종 확률은 기여도·히든 배율·보존 규칙을 따른다. 상세·검증 한계: `Docs/plan/Boss_Skill_Expansion_20260929.md`.
 
-보스 수정 기획(2026-09-29, 구현 미반영): 일반 보스를 보존하고 히든 5종은 전용 monsterId로 분리한다. 히든은 중급·상급(RARE/EPIC) 스킬 5개씩, 차원 4종은 상급·최상급(EPIC/LEGENDARY) 스킬 5개씩으로 신규 45종·전체 151종을 유지한다. 현재 master/CSV의 일반·히든 ID 공유와 대표+신규 5개 구성은 이전 초안이며 수정 대상이다. 최신 배정·효과·스킬북 이전·RUID 후보·미완료 검증은 `Docs/plan/Boss_Skill_Expansion_20260929.md`와 `Docs/plan/Boss_Skill_Theme_RUID_20260929.json`을 따른다.
+보스 구현(2026-09-29): 일반 보스의 20개 던전 배정·패턴을 보존하고 히든 5종을 전용 monsterId로 분리했다. 히든은 중급·상급(RARE/EPIC) 5개씩, 차원 스우·데미안·루시드·윌은 상급·최상급(EPIC/LEGENDARY) 5개씩 사용한다. 신규 45종/전체 151종이며 등급 분포는 35/43/38/27/8이다. 구형 히든 스킬·책 25종은 별칭으로 호환하고 수액 회복은 8%/4초 보호막으로 대체했다. 로컬 Lua 회귀 96개 통과; Maker 빌드/Play·전체 연출은 미검증이다. 상세: `Docs/plan/Boss_Skill_Expansion_20260929.md`, `Docs/plan/Boss_Skill_Theme_RUID_20260929.json`.

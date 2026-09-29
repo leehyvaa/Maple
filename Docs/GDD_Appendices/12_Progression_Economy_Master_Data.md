@@ -364,7 +364,7 @@ PRACTICE = 에너지 미소비
 | `dt_boss_high` | 하급 20~28, 상급 14~20 | 2~3 | 65% | 75% | 없음 |
 | `dt_boss_top` | 하급 28~36, 상급 24~32 | 4~6 | 80% | 장비 1개 확정 | 없음 |
 
-- 2026-09-18 대표 스킬북 연결: 몬스터 106종 모두 `skill_stone.skill_monster_<monsterId>`를 드롭한다. BASE는 위 표의 종류와 `sourceGradeOrder` 기준 확률로 1권을 판정한다. 별도 확률이 없던 침공 12종·차원 보스 5종도 동일 기준을 적용한다. HIDDEN의 기존 확률·수량·등급 제한은 유지하되 같은 대표 책을 지급한다. 최상급 히든은 BASE+HIDDEN 2행으로 최대 3권이다. 행운·기여도·히든 배율·회수 보존을 적용한 최종 확률과 구분한다. 상세는 `Docs/plan/Monster_Skill_Implementation.md`를 따른다.
+- 2026-09-29 스킬북 연결: 일반/엘리트/일반 보스의 대표 책은 기존 BASE 확률·수량을 유지한다. 독립 히든은 신규 5개 책을 HIDDEN에서, 활성 차원 보스는 신규 5개 책을 DIMENSIONAL에서 지급한다. 차원 기존 대표 4종은 신규 드롭을 중단하고 보유 호환을 유지한다. 신규 45개 책은 기본 2%·1권이며 히든 RARE는 하급 이상/EPIC은 중급 이상, 차원은 출처 던전 등급 이상이다. 행운·기여도·히든 배율·회수 보존을 적용한 최종 확률과 구분한다. 상세는 `Docs/plan/Boss_Skill_Expansion_20260929.md`를 따른다.
 - 위 스킬석 확률은 `MonsterDropData.csv`의 개별 몬스터 `SKILL_STONE` 행에 직접 기록하는 기본 저작 기준입니다. 실제 스킬 ID도 `skill_stone.<canonical skillId>`로 같은 행이 소유합니다.
 - `SettlementProgressionGradeData.csv`는 몬스터 스킬석 확률을 소유하지 않습니다. `normalSkillStoneChanceBp`/`bossSkillStoneChanceBp`는 호환 스키마상 0으로 유지하며, 장비의 `normalEquipmentChanceBp`/`bossEquipmentChanceBp`, 슬롯·레벨 가중치는 계속 공통 규칙으로 사용합니다.
 
@@ -618,4 +618,4 @@ PRACTICE = 에너지 미소비
 
 하급·중급·상급 마나석은 탐험 중 회수하고 정산 시 메소로 환산하는 자원이다. 영구 창고 재료 카탈로그에서는 제거한다. 이전 기획에서 남은 지갑 보유량은 로그인 마이그레이션에서 메소 지급 없이 0으로 정리한다. 하급·상급 광석과 희귀 자원은 기존처럼 보관하며 치료·시설 강화에 사용한다.
 
-보스 수정 기획(2026-09-29, 구현 미반영): 일반 보스를 보존하고 히든 5종은 전용 monsterId로 분리한다. 히든은 중급·상급(RARE/EPIC) 스킬 5개씩, 차원 4종은 상급·최상급(EPIC/LEGENDARY) 스킬 5개씩으로 신규 45종·전체 151종을 유지한다. 현재 master/CSV의 일반·히든 ID 공유와 대표+신규 5개 구성은 이전 초안이며 수정 대상이다. 최신 배정·효과·스킬북 이전·RUID 후보·미완료 검증은 `Docs/plan/Boss_Skill_Expansion_20260929.md`와 `Docs/plan/Boss_Skill_Theme_RUID_20260929.json`을 따른다.
+보스 구현(2026-09-29): 일반 보스의 20개 던전 배정·패턴을 보존하고 히든 5종을 전용 monsterId로 분리했다. 히든은 중급·상급(RARE/EPIC) 5개씩, 차원 스우·데미안·루시드·윌은 상급·최상급(EPIC/LEGENDARY) 5개씩 사용한다. 신규 45종/전체 151종이며 등급 분포는 35/43/38/27/8이다. 구형 히든 스킬·책 25종은 별칭으로 호환하고 수액 회복은 8%/4초 보호막으로 대체했다. 로컬 Lua 회귀 96개 통과; Maker 빌드/Play·전체 연출은 미검증이다. 상세: `Docs/plan/Boss_Skill_Expansion_20260929.md`, `Docs/plan/Boss_Skill_Theme_RUID_20260929.json`.

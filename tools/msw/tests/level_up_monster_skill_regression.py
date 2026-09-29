@@ -60,9 +60,12 @@ class LevelUpMonsterSkills(unittest.TestCase):
             drops = {r['itemTemplateId'] for r in csv.DictReader(stream) if r['itemKind']=='SKILL_STONE'}
         rows = self.rows['MonsterSkillData']
         self.assertEqual(Counter(r['grade'] for r in rows),
-                         {'COMMON':50,'RARE':38,'EPIC':28,'LEGENDARY':27,'ULTIMATE':8})
+                         {'COMMON':35,'RARE':43,'EPIC':38,'LEGENDARY':27,'ULTIMATE':8})
         for row in rows:
-            self.assertIn('skill_stone.'+row['skillId'], drops)
+            if row['skillId'] in {'skill_monster_boss_dimensional_'+theme for theme in ['forest','snow','lava','ruins']}:
+                self.assertNotIn('skill_stone.'+row['skillId'], drops)
+            else:
+                self.assertIn('skill_stone.'+row['skillId'], drops)
         self.runlua('''
             local total=0
             for _,id in ipairs(_UniqueSkillEvolutionCatalogLogic:GetIds()) do

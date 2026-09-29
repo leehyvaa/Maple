@@ -137,6 +137,8 @@ script MonsterSkillV2EffectLogic extends Logic
 		local target=op.target == "SELF" and ctx.source or victim
 		if op.op == "STAT" then
 			combat:Stat(ctx,target,op.field,op.bp,op.sec,op.suffix or "")
+		elseif op.op == "SHIELD" then
+			_MonsterSkillV2PassiveLogic:Shield(ctx,target,target.maxHp*op.hpBp/10000,op.sec,nil)
 		elseif op.op == "CONTROL" then combat:Control(ctx,target,op.kind,op.sec)
 		elseif op.op == "ALL_HITS_CONTROL" then
 			if ctx.hitCount == (ctx.rule.hits or 1) then combat:Control(ctx,target,op.kind,op.sec) end

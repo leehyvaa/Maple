@@ -35,7 +35,7 @@ class BossEffects(unittest.TestCase):
                     a.v2Base.physicalReductionBp=1000;a.v2Base.magicReductionBp=1000
                     cast(newSkillId)
                     assert(b.hp<10000 or a.attack~=100 or a.magic~=100
-                        or a.physicalReductionBp~=1000 or (a.v2MoveSpeedBp or 0)~=0,newSkillId)
+                        or a.physicalReductionBp~=1000 or (a.v2MoveSpeedBp or 0)~=0 or #a.shieldStacks>0,newSkillId)
                     local matched=false
                     for _,cue in ipairs(cues) do if cue.skillId=='skill_monster_'..newSkillId then matched=true end end
                     assert(matched,'missing replay identity '..newSkillId)
@@ -47,10 +47,10 @@ class BossEffects(unittest.TestCase):
 
     def test_hidden_healing_mana_and_debuff_values(self):
         self.h.lua.execute('''
-            fresh();a.hp=500;cast('boss_mix_golem__sap_restore');assert(a.hp==530)
-            fresh();cast('boss_papulatus__seal_bolt');assert(b.naturalManaRateBp==-1500)
+            fresh();a.hp=500;cast('boss_hidden_stumpy__sap_barrier');assert(a.hp==500);assert(a.shieldStacks[1].amount==80 and a.shieldStacks[1].expireTick==41)
+            fresh();cast('boss_hidden_faust__seal_bolt');assert(b.naturalManaRateBp==-1500)
             advance(31);assert(b.naturalManaRateBp==0)
-            fresh();cast('boss_papulatus__curse_mark');local hp=b.hp
+            fresh();cast('boss_hidden_faust__curse_mark');local hp=b.hp
             _MonsterSkillV2CombatLogic:Heal({source=b,units=units,cues=cues,tick=2},b,50)
             assert(b.hp-hp==40,'20% healing reduction')
             advance(41);assert(b.v2HealingReductionBp==0)
@@ -61,10 +61,24 @@ class BossEffects(unittest.TestCase):
 
     def test_stun_push_and_boss_immunity(self):
         self.h.lua.execute('''
-            fresh();cast('boss_mix_golem__root_crush');assert(b.statuses.STUN.expireTick==6)
-            fresh();b.boss=true;cast('boss_mix_golem__root_crush');assert(b.statuses.STUN==nil)
-            fresh();local cell=b.cell;cast('boss_horntail__wing_gale');assert(b.cell~=cell)
-            fresh();b.boss=true;local cell=b.cell;cast('boss_horntail__wing_gale');assert(b.cell==cell)
+            fresh();cast('boss_hidden_stumpy__root_crush');assert(b.statuses.STUN.expireTick==6)
+            fresh();b.boss=true;cast('boss_hidden_stumpy__root_crush');assert(b.statuses.STUN==nil)
+            fresh();local cell=b.cell;cast('boss_hidden_griffey__wing_gale');assert(b.cell~=cell)
+            fresh();b.boss=true;local cell=b.cell;cast('boss_hidden_griffey__wing_gale');assert(b.cell==cell)
+        ''')
+
+    def test_sap_barrier_expires_without_restoring_boss_hp(self):
+        self.h.lua.execute('''
+            fresh();a.hp=500;a.boss=true;cast('boss_hidden_stumpy__sap_barrier')
+            _HeadlessCombatEffectLogic:TickShields(units,cues,40)
+            assert(#a.shieldStacks==1 and a.hp==500)
+            _HeadlessCombatEffectLogic:TickShields(units,cues,41)
+            assert(#a.shieldStacks==0 and a.hp==500)
+            local expired=false
+            for _,cue in ipairs(cues) do
+                if cue.type=='SHIELD_EXPIRE' and cue.targetId==a.id then expired=true end
+            end
+            assert(expired)
         ''')
 
     def test_top_boss_pulse_damage_timing_and_source_death(self):
@@ -90,8 +104,8 @@ class BossEffects(unittest.TestCase):
     def test_catalog_ownership_and_group_completeness(self):
         self.h.lua.execute('''
             local ids=_MonsterSkillCatalogLogic:GetMonsterIds('boss_dimensional_ruins')
-            assert(#ids==6 and ids[1]=='skill_monster_boss_dimensional_ruins')
-            for i=2,6 do assert(_MonsterSkillCatalogLogic:Get(ids[i]).parameters.bossSkillOrder==i-1) end
+            assert(#ids==5 and ids[1]=='skill_monster_boss_dimensional_ruins__dimension_extinction')
+            for i=1,5 do assert(_MonsterSkillCatalogLogic:Get(ids[i]).parameters.bossSkillOrder==i) end
             assert(_MonsterSkillCatalogLogic:BelongsToMonster(ids[2],'boss_dimensional_ruins'))
             assert(not _MonsterSkillCatalogLogic:BelongsToMonster(ids[2],'boss_mix_golem'))
             assert(not _MonsterSkillCatalogLogic:BelongsToMonster(ids[2]..'_forged','boss_dimensional_ruins'))
@@ -110,6 +124,52 @@ class BossEffects(unittest.TestCase):
             self.assertEqual(int(d['chanceBp']),row['dropChanceBp'])
         self.assertEqual(len(ADDITIONS),45)
         self.assertEqual(len({s['monsterId'] for s in ADDITIONS}),9)
+
+
+class BossDataContracts(unittest.TestCase):
+    def rows(self,name):
+        with (ROOT/'RootDesk/MyDesk/Data/Catalogs'/f'{name}.csv').open(encoding='utf-8-sig',newline='') as f:
+            return list(csv.DictReader(f))
+
+    def test_normal_hidden_and_dimensional_pools_remain_separate(self):
+        normal={r['dungeonId']:r['monsterId'] for r in self.rows('DungeonMonsterPoolData') if r['monsterRole']=='BOSS'}
+        hidden={r['dungeonId']:r['monsterId'] for r in self.rows('DungeonHiddenBossPoolData')}
+        dimensional={r['dungeonId']:r['monsterId'] for r in self.rows('DungeonDimensionalBossPoolData')}
+        normal_by_theme={
+            'FOREST':['mix_golem']*4,
+            'RUINS':['skelegon','skelegon','skelegon','papulatus'],
+            'SNOW':['snowman','snowman','zakum','zakum'],
+            'LAVA':['jr_balrog','crimson_balrog','crimson_balrog','crimson_balrog'],
+            'UNDERWATER':['jr_balrog','crimson_balrog','leviathan','horntail'],
+        }
+        hidden_by_theme=dict(zip(normal_by_theme,['stumpy','faust','snow_witch','manon','griffey']))
+        self.assertEqual((len(normal),len(hidden),len(dimensional)),(20,20,20))
+        for i,grade in enumerate(['LOW','MID','UP','TOP']):
+            for theme,bosses in normal_by_theme.items():
+                dungeon=f'DUN_{grade}_{theme}'
+                self.assertEqual(normal[dungeon],'boss_'+bosses[i])
+                self.assertEqual(hidden[dungeon],'boss_hidden_'+hidden_by_theme[theme])
+                self.assertEqual(dimensional[dungeon],'boss_dimensional_'+['forest','snow','lava','ruins'][i])
+                self.assertEqual(len({normal[dungeon],hidden[dungeon],dimensional[dungeon]}),3)
+
+    def test_boss_grades_names_and_visuals_match_runtime(self):
+        monsters={r['monsterId']:r for r in self.rows('MonsterFullData')}
+        visuals={r['monsterId']:r for r in self.rows('MonsterVisualData')}
+        for monster in dict.fromkeys(r['monsterId'] for r in ADDITIONS):
+            rows=[r for r in ADDITIONS if r['monsterId']==monster]
+            self.assertEqual(len(rows),5)
+            self.assertIn(monster,monsters)
+            self.assertIn(monster,visuals)
+            grades=[r['grade'] for r in rows]
+            if monster.startswith('boss_hidden_'):
+                self.assertEqual((grades.count('RARE'),grades.count('EPIC')),(3,2))
+            elif monster in ['boss_dimensional_lava','boss_dimensional_ruins']:
+                self.assertEqual(grades,['LEGENDARY']*5)
+            else:
+                self.assertEqual((grades.count('EPIC'),grades.count('LEGENDARY')),(3,2))
+        for suffix,name in zip(['forest','snow','lava','ruins'],['스우','데미안','루시드','윌']):
+            self.assertEqual({r['monsterName'] for r in ADDITIONS if r['monsterId']=='boss_dimensional_'+suffix},{name})
+        self.assertEqual(json.loads(monsters['boss_hidden_griffey']['basicAttackJson'])['element'],'wind')
 
 
 class BossBattleLoop(unittest.TestCase):
@@ -141,7 +201,7 @@ class BossBattleLoop(unittest.TestCase):
             function runBoss(id)
                 setupDuel('MONSTER',1000000)
                 first.boss=true;first.skills=_DungeonCombatCatalogLogic:BuildCanonicalMonsterSkills({monsterId=id})
-                assert(#first.skills==6,id)
+                assert(#first.skills==5,id)
                 first.skill=first.skills[1]
                 for _,u in ipairs(units) do
                     u.state='IDLE';u.pendingSkill=nil;u.intStat=0;u.uniquePassive=true;u.skills=u.skills or {}

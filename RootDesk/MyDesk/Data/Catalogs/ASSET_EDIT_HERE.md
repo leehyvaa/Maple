@@ -252,4 +252,11 @@ L 화면은 텍스트 `<` 뒤로가기와 조건부 집 모양 홈 버튼을 사
 
 현재 아바타 기본 공격 두 외형은 `PlacementCombatPresenterLogic:BasicAttackVisual()`에서 관리한다. 검격은 Power Strike effect `522793cef4ff4b79bdf73b9eda9386f8` / hit `dad03b3a528348bf98295b01edd621a4`, 마법탄은 Energy Bolt ball `d393500fd23f4537a2dd1f65089fc4a1` / hit `6beb8d728a7d4cca92eb7f4d2d9c45f9`를 사용한다. 모두 animationclip 원본 RUID이며 공식 상세 조회와 Maker 로드를 확인했다. 기존 SkillSourceAnimationData의 원본 행은 수정하지 않는다. 외형 변경은 이 매핑에서 하고 사거리·피해·투사체 속도는 변경하지 않는다. 범용 CSV 분리는 `Docs/plan/Combat_Projectile_Design.md`의 후속 단계다.
 
-보스 수정 기획(2026-09-29, 구현 미반영): 일반 보스를 보존하고 히든 5종은 전용 monsterId로 분리한다. 히든은 중급·상급(RARE/EPIC) 스킬 5개씩, 차원 4종은 상급·최상급(EPIC/LEGENDARY) 스킬 5개씩으로 신규 45종·전체 151종을 유지한다. 현재 master/CSV의 일반·히든 ID 공유와 대표+신규 5개 구성은 이전 초안이며 수정 대상이다. 최신 배정·효과·스킬북 이전·RUID 후보·미완료 검증은 `Docs/plan/Boss_Skill_Expansion_20260929.md`와 `Docs/plan/Boss_Skill_Theme_RUID_20260929.json`을 따른다.
+보스 구현(2026-09-29): 일반 보스의 20개 던전 배정·패턴을 보존하고 히든 5종을 전용 monsterId로 분리했다. 히든은 중급·상급(RARE/EPIC) 5개씩, 차원 스우·데미안·루시드·윌은 상급·최상급(EPIC/LEGENDARY) 5개씩 사용한다. 신규 45종/전체 151종이며 등급 분포는 35/43/38/27/8이다. 구형 히든 스킬·책 25종은 별칭으로 호환하고 수액 회복은 8%/4초 보호막으로 대체했다. 로컬 Lua 회귀 96개 통과; Maker 빌드/Play·전체 연출은 미검증이다. 상세: `Docs/plan/Boss_Skill_Expansion_20260929.md`, `Docs/plan/Boss_Skill_Theme_RUID_20260929.json`.
+
+
+### 차원 침략자 외형·스킬 연결 (2026-09-29)
+
+차원 침략자 배역은 던전 등급 순으로 **하급 스우 → 중급 데미안 → 상급 루시드 → 최상급 윌**이다. 검은 마법사 세력으로 설정하며 전기·중력 / 마검·낙인 / 꿈·나비 / 거울·거미줄 테마를 사용한다. 기존 boss_dimensional_forest/snow/lava/ruins ID와 스킬 ID는 호환용으로 유지한다. 런타임 외형·표시 이름·스킬 테마를 연결했다. Maker 실제 재생은 미검증이다.
+
+연결한 공식 팩은 스우 mob/8240099.img, 데미안 mob/8880120.img, 루시드 mob/8880150.img, 윌 mob/8880300.img다. MonsterVisualData는 팩의 실제 몸체 클립을 사용하고 상세는 `Docs/plan/Boss_Skill_Theme_RUID_20260929.json`의 dimensionalBosses에 기록한다. 데미안 팩은 die1이 없어 hit1 후 기존 사망 제거 경로를 사용한다. 차원 VFX 20개는 전기·마검·나비·거미줄/거울 테마로 재선정했고 히든 25개와 함께 runtime/출처 manifest를 동기화했다. 몸체를 스킬 VFX로 쓰지 않는다. API·대표 프레임만 확인했으며 전체 애니메이션·앵커·타격 시점은 Maker에서 검증해야 한다.

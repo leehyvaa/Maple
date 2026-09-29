@@ -379,7 +379,7 @@ WorldShop CHARGE 상품은 판매를 종료할 때 ShopProductData.csv의 enable
 
 Maker 테스트에서는 운영자 콘솔의 `invasion`(별칭 `invasionnext`, `invasion.next`)을 실행하면 다음 수동·자동 탐험 1회의 첫 진행 틱에 차원 침략이 확정 발생한다. 반복 입력은 1회 예약을 유지하며 진행 중인 탐험에는 적용하지 않는다. 출발 실패·중복 요청은 예약을 소모하지 않고, 다음 출발 성공 시 소모한 뒤 이후 탐험은 기본 확률로 돌아간다.
 
-- 현재 생성 결과는 `MonsterFullData`·`MonsterVisualData` 각각 106행, `MonsterDropData` 765행입니다. `ExplorationNumericRuleData` 315행, `CombatRuntimeRuleData` 93행, `AutoExplorationScoreRuleData` 159행이며 `DataSetManifestData`와 함께 검사합니다.
+- 현재 생성 결과는 `MonsterFullData`·`MonsterVisualData` 각각 111행, `MonsterDropData` 781행입니다. `ExplorationNumericRuleData` 315행, `CombatRuntimeRuleData` 93행, `AutoExplorationScoreRuleData` 159행이며 `DataSetManifestData`와 함께 검사합니다.
 
 - 몬스터 원본: `master/monsters.json`의 invader_g1~g4_scout/raider/elite 각 등급 3종. 생성된 `MonsterFullData.csv`를 런타임이 읽습니다. 원본 HP·공격력에 INVASION_MONSTER_STAT_BP=15000을 한 번 적용합니다.
 - `MonsterDropData.csv`: 침략 일반·엘리트는 BASE의 dimension_crystal_fragment MATERIAL 500bp, minQuantity=maxQuantity=등급별 3/5/10/15. boss_dimensional_*는 BASE dimension_crystal CURRENCY 10000bp·1개입니다. 이 전용 행들은 기존 스킬석·숙련의 돌 드롭 커버리지 예외이며 다른 드롭을 섞지 않습니다.
@@ -459,7 +459,7 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 `CommandDefinitionData.csv`에 accounts/opscase/opsbulk/opsrestrict/opsrole을 추가했다. handlerId·권한·게시 허용·인자 수는 서버 명령 계약이다. 현재 manifest EXACT 행 수는 22다. helpKey는 `LocaleOperationsData.csv`와 `ContentLocaleKeys.csv`에 함께 등록한다. `tools/msw/liveops/update_catalogs.py`는 이번 5개 명령의 도움말과 행 수를 동기화한다. 보상 작업에 사용 중인 우편 템플릿은 대상 배달 완료 전에 변경하지 않는다.
 
-2026-09-29 현재 소스의 드롭 확장(정정 기획 미반영): `MonsterDropData` 765행 중 스킬북 166행(BASE 106/HIDDEN 40/DIMENSIONAL 20), 총 151종이다. 기존 대표 책 106종·121행은 보존하고 보스별 신규 책 45행을 기본 2%·1권으로 추가했다. 현재 초안은 히든 COMMON을 하급 이상, RARE를 중급 이상으로 제한한다. 수정 목표인 히든 RARE/EPIC에 대한 소유권·등급 제한은 후속 구현에서 별도로 정합성을 맞춘다. 차원의 현행 제한은 출처 던전 등급 이상이다. 최종 확률은 기존 기여도·히든 배율·보존 규칙을 따른다. 차원 승리 정산은 BASE와 DIMENSIONAL을 함께 처리한다. 상세·검증 한계: `Docs/plan/Boss_Skill_Expansion_20260929.md`.
+2026-09-29 드롭 구현: `MonsterDropData` 781행 중 스킬북 152행(BASE 102/HIDDEN 30/DIMENSIONAL 20), 서로 다른 147종이다. 신규 45종은 기본 2%·1권이고 히든 RARE는 하급 이상, EPIC은 중급 이상으로 기존 던전 제한을 유지한다. 차원 책은 출처 던전 등급 이상이며 BASE+DIMENSIONAL 정산을 유지한다. 차원 기존 대표 4종은 보유/카탈로그 호환용으로 남기고 활성 드롭에서 제외했다. HIDDEN 30행 중 5행은 기존 미사용 소스 보존 행이다. 최종 확률은 기여도·히든 배율·보존 규칙을 따른다. 상세·검증 한계: `Docs/plan/Boss_Skill_Expansion_20260929.md`.
 
 몬스터 시연 공개 정보: `MonsterSkillData.dropSummary`는 `generate_monster_skills.cjs`가 `MonsterDropData`의 스킬북 행만 읽어 생성하는 표시 전용 요약이다. 직접 편집하지 않는다. 실제 판정은 서버 전용 `MonsterDropData`가 소유한다. 클라이언트 `MonsterSkillCatalogLogic`은 서버 전용 `MonsterFullData`를 읽지 않으며 서버에서만 ID 완전성을 대조한다.
 
@@ -467,4 +467,4 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 `UniqueSkillEvolutionData`의 10계통×5단계에서 승급마다 하나를 해금한다. 계통 ID·최고 해금 단계·장착 단계 ID는 각각 `uniqueSkillId`·`uniqueSkillLevel`·`equippedUniqueSkillId`로 저장한다. `RETIREMENT_MIN_SKILL_LEVEL=1`: 은퇴 시 해금한 고유 또는 장착한 일반 중 1~4등급을 그대로 전승하며 5등급은 제외한다. `RequestEquipUniqueSkill` 속도 제한과 `DataSetManifestData` 행 수를 함께 유지한다. 전승 액티브/혼합은 기본 고유와 공유 MP 3을 사용하고 발동 가능한 항목을 순환한다.
 
-보스 수정 기획(2026-09-29, 구현 미반영): 일반 보스를 보존하고 히든 5종은 전용 monsterId로 분리한다. 히든은 중급·상급(RARE/EPIC) 스킬 5개씩, 차원 4종은 상급·최상급(EPIC/LEGENDARY) 스킬 5개씩으로 신규 45종·전체 151종을 유지한다. 현재 master/CSV의 일반·히든 ID 공유와 대표+신규 5개 구성은 이전 초안이며 수정 대상이다. 최신 배정·효과·스킬북 이전·RUID 후보·미완료 검증은 `Docs/plan/Boss_Skill_Expansion_20260929.md`와 `Docs/plan/Boss_Skill_Theme_RUID_20260929.json`을 따른다.
+보스 구현(2026-09-29): 일반 보스의 20개 던전 배정·패턴을 보존하고 히든 5종을 전용 monsterId로 분리했다. 히든은 중급·상급(RARE/EPIC) 5개씩, 차원 스우·데미안·루시드·윌은 상급·최상급(EPIC/LEGENDARY) 5개씩 사용한다. 신규 45종/전체 151종이며 등급 분포는 35/43/38/27/8이다. 구형 히든 스킬·책 25종은 별칭으로 호환하고 수액 회복은 8%/4초 보호막으로 대체했다. 로컬 Lua 회귀 96개 통과; Maker 빌드/Play·전체 연출은 미검증이다. 상세: `Docs/plan/Boss_Skill_Expansion_20260929.md`, `Docs/plan/Boss_Skill_Theme_RUID_20260929.json`.

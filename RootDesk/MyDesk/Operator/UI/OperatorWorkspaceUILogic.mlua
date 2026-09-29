@@ -687,10 +687,25 @@ script OperatorWorkspaceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnWorkspaceResult(UIPresentationEvent event)
+		-- Decode only this workspace's outstanding response; other screens share this topic.
 		if event.Topic ~= "REQUEST_RESULT" then return end
+		local requestFields = {
+			PreviewOperatorRestore = "restorePreviewRequest", CommitOperatorRestore = "restoreActionId",
+			PreviewOperatorCompensation = "mailRequest", CommitOperatorCompensation = "mailActionId",
+			ExecuteOperatorForm = "formRequest", GetOperatorAuditDetail = "auditDetailRequest",
+			BeginOperatorAccountExport = "exportRequest", GetOperatorOperation = "statusRequest"
+		}
+		local requestField = requestFields[event.Action]
+		if requestField == nil then return end
+		local expectedRequest = self._T[requestField]
+		if type(expectedRequest) ~= "string" or expectedRequest == "" then return end
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
-		if envelope == nil then return end
-		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
+		if envelope == nil or envelope.clientActionId ~= expectedRequest then return end
+		local payload = nil
+		-- Rejected requests may carry only a code. Keep diagnostics for malformed success bodies.
+		if envelope.ok == true or (envelope.payloadJson ~= nil and envelope.payloadJson ~= "") then
+			payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
+		end
 		if event.Action == "PreviewOperatorRestore" and envelope.clientActionId == self._T.restorePreviewRequest then
 			self._T.restorePreviewRequest = ""
 			if envelope.ok and payload ~= nil then

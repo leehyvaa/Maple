@@ -8,7 +8,7 @@ const data = JSON.parse(fs.readFileSync(path.join(root, 'master/monster_skills.j
 const headers = ['skillId','monsterId','displayName','monsterName','kind','grade','cooldownSec','selector','parametersJson','description','synergy','casterRuid','hitRuid','iconRuid','visualName','visualStatus','dropSummary'];
 const rows = data.map(x => ({...x, parametersJson:JSON.stringify(x.parameters)}));
 if (rows.length !== 151 || new Set(rows.map(x=>x.skillId)).size !==151
-    || new Set(rows.map(x=>x.monsterId)).size !==106) throw Error('Expected 151 skills for 106 monsters');
+    || new Set(rows.map(x=>x.monsterId)).size !==111) throw Error('Expected 151 skills for 111 monsters');
 const bossGroups = new Map();
 for (const row of data.filter(x=>x.parameters.bossSkillOrder)) {
   const slots = bossGroups.get(row.monsterId) || new Set();
@@ -67,7 +67,7 @@ for (const row of rows) {
     const gate = Number(d.minGradeOrder) > 1 ? ` · ${['','하급','중급','상급','최상급'][Number(d.minGradeOrder)]} 이상` : '';
     const quantity = d.minQuantity === d.maxQuantity ? d.minQuantity : `${d.minQuantity}~${d.maxQuantity}`;
     return `${context} ${Number(d.chanceBp)/100}% · ${quantity}권${gate}`;
-  }).join('\n');
+  }).join('\n') || '신규 드롭 없음 · 기존 보유 스킬 호환';
 }
 const output = serializeCsv(headers, rows);
 const manifestPath = path.join(dir, 'DataSetManifestData.csv');

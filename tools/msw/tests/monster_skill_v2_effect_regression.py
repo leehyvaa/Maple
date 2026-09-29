@@ -107,7 +107,7 @@ class V2Effects(unittest.TestCase):
                     for tick=2,71 do advance(tick) end
                 else fresh(rule.monsterId);hit(b,a,10000,1);hit(a,b,10000,2);advance(50) end
             end
-            assert(grades.COMMON==50 and grades.RARE==38 and grades.EPIC==28 and grades.LEGENDARY==27 and grades.ULTIMATE==8)
+            assert(grades.COMMON==35 and grades.RARE==43 and grades.EPIC==38 and grades.LEGENDARY==27 and grades.ULTIMATE==8)
             assert(types.PASSIVE==13 and types.ACTIVE==123 and types.ULTIMATE==15)
             assert(#security_error_logs==0,table.concat(security_error_logs,' / '))
         ''')

@@ -3,13 +3,14 @@ script MonsterSkillCatalogLogic extends Logic
 
 	property table Rules = nil
 	property table Order = nil
+	property table LegacyIds = nil
 
 	method boolean ValidateV2(table rule)
 		-- Refuse unknown executable operations instead of admitting data that silently does nothing.
 		local allowed={STAT=true,CONTROL=true,ALL_HITS_CONTROL=true,MANA_STOP=true,MANA_DRAIN=true,MANA_GAIN=true,
 			COOLDOWN=true,HEAL_ALLIES=true,ALLY_STAT=true,ARM_ALLIES=true,ARM=true,MARK=true,STACK=true,MOVE=true,
 			PUSH=true,PULL=true,OBSTACLE=true,SMOKE=true,AREA=true,ISOLATE=true,PULSE=true,DOT=true,BOMB=true,
-			BREAK_SHIELD=true,STEAL_DEFENSE=true,EXECUTE=true,INTERRUPT=true,ERODE_DEFENSE=true,EXTEND_DEBUFF=true,DIRECT_DAMAGE=true}
+			BREAK_SHIELD=true,STEAL_DEFENSE=true,EXECUTE=true,INTERRUPT=true,ERODE_DEFENSE=true,EXTEND_DEBUFF=true,DIRECT_DAMAGE=true,SHIELD=true}
 		local passives={HIT_SHIELD=true,START_SHIELD=true,CURSE=true,MELEE_DEFENSE=true,LAST_STAND=true,STORE=true,
 			EVADE=true,DOT_HEAL=true,DARK_HEAL=true,ALLY_MANA=true,FROST_STACK=true,HIT_SLOW=true,FIRST_PHYSICAL=true}
 		if type(rule.ops) ~= "table" or type(rule.coefficientBp) ~= "number" or type(rule.hits) ~= "number"
@@ -40,6 +41,7 @@ script MonsterSkillCatalogLogic extends Logic
 			if monsters == nil or data:GetRowCount() < monsters:GetRowCount() then return false end
 			for row = 1, monsters:GetRowCount() do expected[monsters:GetCell(row,"monsterId")] = true end
 		end
+		local legacyIds = {}
 		local passives = {HEAVY_SHIELD=true,CURSE=true,START_GUARD=true,MELEE_GUARD=true,LOW_HEAL=true,
 			STORE=true,START_PHYSICAL=true,LOW_HEAL_SHIELD=true,LOW_GUARD=true,SUPPORT_SHIELD=true,
 			CHASE=true,LOW_SLOW_RESIST=true,FIRST_GUARD=true}
@@ -114,14 +116,18 @@ script MonsterSkillCatalogLogic extends Logic
 				description=data:GetCell(row,"description"),synergy=data:GetCell(row,"synergy"),casterRuid=data:GetCell(row,"casterRuid"),
 				hitRuid=data:GetCell(row,"hitRuid"),iconRuid=data:GetCell(row,"iconRuid"),visualName=data:GetCell(row,"visualName"),visualStatus=data:GetCell(row,"visualStatus"),
 				dropSummary=data:GetCell(row,"dropSummary") or ""}
+			if p.previousSkillId ~= nil and p.previousSkillId ~= id then
+				if type(p.previousSkillId) ~= "string" or legacyIds[p.previousSkillId] ~= nil then return false end
+				legacyIds[p.previousSkillId] = id
+			end
 			rules[id] = rule table.insert(order,id)
 		end
-		for monster,_ in pairs(expected) do if not covered[monster] then return false end end
+		for monster,_ in pairs(expected) do if not covered[monster] and bossSlots[monster] == nil then return false end end
 		for monster,slots in pairs(bossSlots) do
-			if not covered[monster] then return false end
 			for slot=1,5 do if not slots[slot] then return false end end
 		end
-		self.Rules, self.Order = rules, order
+		for oldId,_ in pairs(legacyIds) do if rules[oldId] ~= nil then return false end end
+		self.Rules, self.Order, self.LegacyIds = rules, order, legacyIds
 		log("DE-MONSTER-SKILL CATALOG_READY count="..tostring(#order))
 		return true
 	end
@@ -129,7 +135,7 @@ script MonsterSkillCatalogLogic extends Logic
 	method table Get(string id)
 		if string.sub(id or "",1,14) ~= "skill_monster_" then return nil end
 		if not self:EnsureLoaded() then return nil end
-		return _MasterDataValueLogic:CopyValue(self.Rules[id])
+		return _MasterDataValueLogic:CopyValue(self.Rules[(self.LegacyIds or {})[id] or id])
 	end
 
 	method table GetIds()
@@ -138,12 +144,16 @@ script MonsterSkillCatalogLogic extends Logic
 	end
 
 	method table GetMonsterIds(string monsterId)
-		-- Return the stable representative followed by the boss's five additional skills.
+		-- Active bosses use exactly five authored skills; representatives remain readable for old saves.
 		if not self:EnsureLoaded() then return {} end
-		local ids = {}
+		local ids, additions = {}, {}
 		for _,id in ipairs(self.Order) do
-			if self.Rules[id].monsterId == monsterId then table.insert(ids,id) end
+			if self.Rules[id].monsterId == monsterId then
+				table.insert(ids,id)
+				if self.Rules[id].parameters.bossSkillOrder ~= nil then table.insert(additions,id) end
+			end
 		end
+		if #additions > 0 then ids = additions end
 		table.sort(ids,function(a,b)
 			return (self.Rules[a].parameters.bossSkillOrder or 0) < (self.Rules[b].parameters.bossSkillOrder or 0)
 		end)
