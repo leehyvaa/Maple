@@ -110,16 +110,20 @@ script GrowthChoiceLogic extends Logic
 			end
 		end
 		local replacedSkillId = character.skillSlots[replaceSlot] or ""
+		local sameSkill = replacedSkillId == selectedSkillId or (canonical ~= ""
+			and _SkillDefinitionCatalogLogic:CanonicalSkillId(replacedSkillId) == canonical)
 		-- Priced before the metadata rewrite below, which is what clears the old skill's mastery.
 		-- The count is returned rather than credited here because this layer has no inventory.
-		local masteryRefundStones = replacedSkillId ~= ""
+		local masteryRefundStones = not sameSkill and replacedSkillId ~= ""
 			and _SkillMasteryProgressPolicyLogic:ComputeSlotSwapRefundStones(character, replaceSlot) or 0
+		if not sameSkill then
 		character.skillSlots[replaceSlot] = selectedSkillId
 		local metadata = self:EnsureSkillSlotMetadata(character)
 		local inherited = selectedSkillId == (offer.result.inheritedSkillId or "")
 		local selectedDefinition = _SkillDefinitionCatalogLogic:GetSkill(selectedSkillId)
 		metadata[replaceSlot] = {
 			skillId = selectedSkillId,
+			masteryLevel = 1, masteryExp = 0,
 			source = inherited and "INHERITED" or "GENERAL",
 			grade = selectedDefinition ~= nil and selectedDefinition.grade or "",
 			inheritedLevel = inherited and math.max(1, math.min(
@@ -128,6 +132,7 @@ script GrowthChoiceLogic extends Logic
 			originInstructorId = inherited and (offer.result.inheritedOriginInstructorId or "") or "",
 			acquiredOfferId = offerId
 		}
+		end
 		-- Replacing the old skill and leaving a candidate unselected grant no rejection reward.
 		-- Grade-based mastery stones are awarded only by RejectSkillChoice
 		-- into shared inventory, not onto the character.
@@ -137,7 +142,7 @@ script GrowthChoiceLogic extends Logic
 		offer.state = "RESOLVED"
 		character.pendingLevelUps.count = math.max(0, character.pendingLevelUps.count - 1)
 		return { ok = true, code = "OK", duplicate = false, offer = offer,
-			masteryRefundStones = masteryRefundStones, skillFragments = character.skillFragments }
+			masteryRefundStones = masteryRefundStones, masteryPreserved = sameSkill, skillFragments = character.skillFragments }
 	end
 
 	@ExecSpace("ServerOnly")

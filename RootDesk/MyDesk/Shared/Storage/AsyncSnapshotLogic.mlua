@@ -42,7 +42,8 @@ script AsyncSnapshotLogic extends Logic
 		for _, key in ipairs({ "modifiers", "personalityTag", "personalityApplied", "personalityModifiers",
 			"appliedPassiveSkillIds", "uniqueSkillEffects", "physicalReductionBp", "magicReductionBp",
 			"dodgeBp", "statusReductionBp", "criticalBp", "criticalDamageBp", "accuracyBp",
-			"elementResistBp", "elementAttackFlat", "injuryResistBp", "defense", "resist" }) do
+			"elementResistBp", "elementAttackFlat", "injuryResistBp", "defense", "resist",
+			"matchingPowerBreakdown" }) do
 			if source[key] ~= nil then result[key] = self:CopyValue(source[key]) end
 		end
 		return result
@@ -149,13 +150,18 @@ script AsyncSnapshotLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer ComputeCombatantMatchingPower(table combatant)
-		-- Mirrors ApplyCombatantPowerAndAppearance so a generated rival's power is expressed in the
-		-- SAME unit as a real player's matching power: stat points x STAT_POINT score, plus equipment
-		-- power score and unique-skill score. Never read the authored `power` column here - that is a
-		-- different unit and mixing the two is what produced the historical ~17x stat inflation.
+		-- Current snapshots carry finalized matching power, including slots and injury exactly once.
+		-- Its breakdown identifies that unit; legacy NPC catalog `power` uses a different unit.
 		if combatant == nil then
 			return 0
 		end
+		local breakdown = combatant.matchingPowerBreakdown
+		local finalizedPower = tonumber(combatant.power)
+		if type(breakdown) == "table" and breakdown.schemaVersion == 1 and finalizedPower ~= nil then
+			-- Mutation scaling changes this detached runtime power, not the frozen loadout breakdown.
+			return math.max(0, _FixedPointMathLogic:RoundHalfUp(finalizedPower))
+		end
+		-- Keep the old stat-derived conversion only for snapshots without current matching facts.
 		local statPointScore = _SkillGrowthRuleCatalogLogic:GetPowerScore("STAT_POINT", "ANY")
 		local stats = combatant.stats or {}
 		local statSum = 0

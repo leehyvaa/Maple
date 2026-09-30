@@ -45,6 +45,26 @@ script RivalLoadoutFixtureLogic extends Logic
 			log("DE-RIVAL FIXTURE_GRADE grade=" .. grade .. " target=" .. tostring(target) .. " actual=" .. tostring(generated.power))
 		end
 		local now = DateTime.UtcNow.Elapsed
+		local boosted = _AsyncSnapshotLogic:ScaleCombatantsByPowerPercent(playerSnapshots, 125)
+		if boosted.originalPower ~= 6330 or boosted.targetPower ~= 7913 then error("RIVAL_FIXTURE_MUTATION_POWER") end
+		checks += 1
+		local boostSource = {}
+		for index, snapshot in ipairs(playerSnapshots) do
+			table.insert(boostSource, _AsyncSnapshotLogic:ProjectPublicCombatant(snapshot, index))
+		end
+		local restoredSource = _HttpService:JSONDecode(_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(boostSource)))
+		local restoredBoost = _AsyncSnapshotLogic:ScaleCombatantsByPowerPercent(restoredSource, 125)
+		if restoredBoost.originalPower ~= 6330 or restoredBoost.targetPower ~= 7913 then error("RIVAL_FIXTURE_PUBLIC_MUTATION_POWER") end
+		checks += 1
+		local unchangedBoost = _AsyncSnapshotLogic:ScaleCombatantsByPowerPercent(restoredBoost.combatants, 100)
+		for index, snapshot in ipairs(unchangedBoost.combatants) do
+			local boostedSnapshot = boosted.combatants[index]
+			if snapshot.power ~= boostedSnapshot.power or snapshot.attack ~= boostedSnapshot.attack
+				or snapshot.maxHp ~= boostedSnapshot.maxHp or snapshot.stats.str ~= boostedSnapshot.stats.str
+				or playerSnapshots[index].power ~= 2110 then error("RIVAL_FIXTURE_MUTATION_RESTORE") end
+		end
+		checks += 1
+		log("DE-RIVAL FIXTURE_MUTATION baseline=" .. tostring(boosted.originalPower) .. " target=" .. tostring(boosted.targetPower) .. " publicRestore=" .. tostring(restoredBoost.targetPower))
 		local passiveSource = _MasterDataValueLogic:CopyValue(playerSnapshots[1])
 		passiveSource = _CombatSkillCatalogLogic:ApplyEquippedPassives(passiveSource,
 			{ "skill_monster_mon_forest_curse_eye" }, "", 1, 0)
@@ -153,6 +173,52 @@ script RivalLoadoutFixtureLogic extends Logic
 			if party.power ~= target or party.publicOwnerId == "fixture:self" then error("RIVAL_FIXTURE_DUNGEON_TARGET") end
 			checks += 1
 		end
+		local publicRun = _ManualExplorationLogic:CreateRunWithRivals(77, playerSnapshots, match.parties, 8)
+		if publicRun.ok == false or #publicRun.partyOrder ~= 8 then error("RIVAL_FIXTURE_PUBLIC_RUN " .. tostring(publicRun.code)) end
+		local localIds = {}
+		local firstPublic = nil
+		for _, id in ipairs(publicRun.partyOrder) do
+			local party = publicRun.parties[id]
+			for _, snapshot in ipairs(party.snapshots) do
+				if localIds[snapshot.characterId] then error("RIVAL_FIXTURE_LOCAL_ID_DUPLICATE") end
+				localIds[snapshot.characterId] = true
+			end
+			if party.sourceKind == "USER_SNAPSHOT" then
+				firstPublic = firstPublic or party
+				local damaged = _ExplorationPartyHpDomainLogic:ApplyPartyHpDeltaBp(party, -2500)
+				local prepared = _ExplorationPartyHpDomainLogic:BuildCombatSnapshots(party, nil)
+				if not damaged.ok or not prepared.ok then error("RIVAL_FIXTURE_PUBLIC_HP_PLAN") end
+				for _, snapshot in ipairs(prepared.snapshots) do
+					if snapshot.currentHpBp ~= 7500 then error("RIVAL_FIXTURE_PUBLIC_HP_VALUE") end
+				end
+				checks += 1
+			end
+		end
+		local started = _ManualExplorationEncounterDomainLogic:StartRivalBattle(publicRun,
+			publicRun.parties[publicRun.playerPartyId], firstPublic, false)
+		if not started.ok or publicRun.pendingRivalBattle == nil then error("RIVAL_FIXTURE_PUBLIC_BATTLE " .. tostring(started.code)) end
+		checks += 1
+		local publicDungeon = _MasterDataValueLogic:CopyValue(_DungeonCatalogLogic:GetDungeon(""))
+		publicDungeon.nodeMapId = _DungeonCatalogLogic:GetGraphForPartyCount(8).graphId
+		publicDungeon.partyCount = 8
+		local publicLayout = _AutoExplorationLogic:BuildDungeonLayoutSnapshotForSession(77, publicDungeon, "fixture:public:auto")
+		local publicAuto = _AutoExplorationSimulationLogic:CreateFrozenSession(77, playerSnapshots,
+			_AutoExplorationPolicyCatalogLogic:GetSurvivalDirective(), match, publicDungeon.dungeonId,
+			{ dungeonLayout = publicLayout, dungeonTheme = publicDungeon.themeId, dungeonGrade = publicDungeon.grade })
+		if not publicAuto.ok or #publicAuto.run.partyOrder ~= 8 then error("RIVAL_FIXTURE_PUBLIC_AUTO " .. tostring(publicAuto.code)) end
+		for _, id in ipairs(publicRun.partyOrder) do
+			for slot, snapshot in ipairs(publicRun.parties[id].snapshots) do
+				if publicAuto.run.parties[id].snapshots[slot].characterId ~= snapshot.characterId then error("RIVAL_FIXTURE_PUBLIC_AUTO_ID") end
+			end
+		end
+		checks += 1
+		for _, row in ipairs(candidates) do
+			for _, snapshot in ipairs(row.combatants) do
+				if snapshot.characterId ~= nil then error("RIVAL_FIXTURE_PUBLIC_ID_LEAK") end
+			end
+		end
+		checks += 1
+		log("DE-RIVAL FIXTURE_PUBLIC_RUN manualParties=8 autoParties=8 users=2 hpBp=7500 battlePrepared=1 anonymousSource=1")
 		-- Isolated in-memory Maker cache, restored even if the native public projection rejects a record.
 		local previous = _DiamondLeagueRosterStorageLogic.MakerRosters
 		_DiamondLeagueRosterStorageLogic.MakerRosters = {}

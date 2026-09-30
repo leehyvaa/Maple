@@ -259,6 +259,12 @@ script ManualExplorationRunDomainLogic extends Logic
 				index))
 			snapshots = _AsyncSnapshotLogic:CopyValue(snapshots or {})
 			if sourceKind == "USER_SNAPSHOT" then
+				-- Public member ids stay anonymous; only this detached run copy gets stable HP keys.
+				for slot, snapshot in ipairs(snapshots) do
+					if (snapshot.characterId or "") == "" then
+						snapshot.characterId = "rival:" .. partyId .. ":S" .. tostring(slot)
+					end
+				end
 				userRivalCount += 1
 			elseif index > 1 then
 				generatedRivalCount += 1

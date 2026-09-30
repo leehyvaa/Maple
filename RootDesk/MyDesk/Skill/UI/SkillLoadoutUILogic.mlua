@@ -283,6 +283,29 @@ script SkillLoadoutUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string MasteryRefundConfirmation()
+		-- Same owned skill preserves mastery; duplicate books convert by grade without replacing a slot.
+		if self.SelectedSlot == 6 then return "" end
+		local entry = self.Entries[self.SelectedSlot] or {}
+		local ownedUnique = _UniqueSkillEvolutionCatalogLogic:Get(self.SelectedSkillId, 1) ~= nil
+		if ownedUnique and entry.skillId == self.SelectedSkillId then
+			return _PresentationCopyCatalogLogic:Text("ui.skillmastery.same_skill")
+		end
+		if not ownedUnique then
+			for _, id in pairs(self.Character ~= nil and self.Character.skillSlots or {}) do
+				if id == self.SelectedSkillId then
+					return _PresentationCopyCatalogLogic:Text("ui.skillmastery.duplicate_book")
+				end
+			end
+		end
+		local rules = self.Snapshot ~= nil and self.Snapshot.skillRules or {}
+		local stones = (entry.skillId or "") ~= "" and _SkillProjectionDomainLogic:PreviewMasteryRefundStones(
+			rules, entry.masteryLevel or 1, entry.masteryExp or 0) or 0
+		return _SkillProjectionDomainLogic:MasteryRefundAmountText(stones, true)
+			.. "\n" .. _SkillProjectionDomainLogic:MasteryRefundPolicyText(rules)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Apply()
 		-- Confirm the selected unique stage or stone, then send its versioned server request.
 		if not self.IsOpen or self.PendingId ~= "" or not self:CanChange() or self.SelectedSkillId == "" then return end
@@ -295,7 +318,8 @@ script SkillLoadoutUILogic extends Logic
 					.. "\n" .. _PresentationCopyCatalogLogic:Text(self.SelectedSlot == 5
 						and (_UniqueSkillEvolutionCatalogLogic:Get(self.SelectedSkillId, 1) ~= nil
 							and "ui.skillchoice.loadout.confirm_fifth_unique_body" or "ui.skillchoice.loadout.confirm_fifth_stone_body")
-						or self.SelectedSlot == 6 and "ui.skillchoice.loadout.confirm_unique_body" or "ui.skillchoice.loadout.confirm_stone_body"))
+						or self.SelectedSlot == 6 and "ui.skillchoice.loadout.confirm_unique_body" or "ui.skillchoice.loadout.confirm_stone_body")
+					.. "\n" .. self:MasteryRefundConfirmation())
 			self:Render()
 			return
 		end
@@ -334,8 +358,15 @@ script SkillLoadoutUILogic extends Logic
 		if envelope.ok then
 			self:AcceptSnapshot(envelope.payloadJson)
 			if event.Action == "UseSkillStone" or event.Action == "EquipUniqueSkill" or event.Action == "EquipFifthSlotUniqueSkill" then
-					self:Status(_PresentationCopyCatalogLogic:Text(envelope.code == "DUPLICATE_TO_FRAGMENT"
-						and "ui.skillchoice.loadout.duplicate_fragment" or "ui.skillchoice.loadout.saved"))
+				local feedback = _PresentationCopyCatalogLogic:Text(envelope.code == "DUPLICATE_TO_FRAGMENT"
+					and "ui.skillchoice.loadout.duplicate_fragment" or "ui.skillchoice.loadout.saved")
+				local response = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, "SKILL_REFUND_RESULT")
+				local refund = response ~= nil and response.masteryRefund or nil
+				if refund ~= nil and refund.duplicate ~= true then
+					feedback ..= "\n" .. (refund.preserved and _PresentationCopyCatalogLogic:Text("ui.skillmastery.same_skill")
+						or _SkillProjectionDomainLogic:MasteryRefundAmountText(refund.stones or 0, false))
+				end
+				self:Status(feedback)
 				log("DE-UI SKILL_LOADOUT_SAVED character=" .. self.CharacterId)
 			end
 		else

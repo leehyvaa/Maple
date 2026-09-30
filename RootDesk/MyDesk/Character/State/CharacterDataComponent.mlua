@@ -540,7 +540,10 @@ script CharacterDataComponent extends Component
 		end
 		local code = _UniqueSkillEvolutionCatalogLogic:ValidateFifthSlotSelection(character, skillId, hasActiveJob)
 		if code ~= "OK" then return { ok = false, code = code, version = data.dataVersion } end
-		if character.skillSlots.slot5 == skillId then return { ok = true, code = "OK", version = data.dataVersion, mutated = false } end
+		if character.skillSlots.slot5 == skillId then
+			return { ok = true, code = "OK", version = data.dataVersion, mutated = false,
+				masteryRefundStones = 0, masteryPreserved = true }
+		end
 		local refund = (character.skillSlots.slot5 or "") ~= ""
 			and _SkillMasteryProgressPolicyLogic:ComputeSlotSwapRefundStones(character, "slot5") or 0
 		character.skillSlots.slot5 = skillId
@@ -551,7 +554,8 @@ script CharacterDataComponent extends Component
 		data.dataVersion += 1
 		data.lastActionId = clientActionId
 		self:RestorePayload(_HttpService:JSONEncode(data))
-		return { ok = true, code = "OK", version = data.dataVersion, mutated = true, refundStones = refund }
+		return { ok = true, code = "OK", version = data.dataVersion, mutated = true,
+			refundStones = refund, masteryRefundStones = refund, masteryPreserved = false }
 	end
 
 	@ExecSpace("ServerOnly")

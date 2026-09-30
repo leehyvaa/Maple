@@ -10,6 +10,7 @@ script SkillMasteryUILogic extends Logic
 	property TextGUIRendererComponent stoneBalanceText = "91f643d5-696f-487f-a4d2-0c96786906cd"
 
 	property TextGUIRendererComponent refundNoticeText = "821c1663-dfc9-41c0-b4a2-4b3f86fa13a7"
+	property table RefundRules = {}
 
 	property TextGUIRendererComponent emptyText = "9a18d98d-7d25-4234-b718-c5a28a98da0a"
 
@@ -351,7 +352,9 @@ script SkillMasteryUILogic extends Logic
 		local ratio = required > 0 and math.max(0, math.min(1, current / required)) or 1
 		local transform = fill.UITransformComponent
 		local size = transform.RectSize
-		transform.RectSize = Vector2(math.max(1, 300 * ratio), size.y)
+		local width = isvalid(fill.Parent) and fill.Parent.UITransformComponent.RectSize.x or 300
+		transform.RectSize = Vector2(math.max(0, width) * ratio, size.y)
+		fill.Enable = ratio > 0
 	end
 
 	@ExecSpace("ClientOnly")
@@ -360,7 +363,7 @@ script SkillMasteryUILogic extends Logic
 		-- locale change can reapply it without rebuilding the row state.
 		self.titleText.Text = _PresentationCopyCatalogLogic:Text("ui.skillmastery.title")
 		self.headlineText.Text = _PresentationCopyCatalogLogic:Text("ui.skillmastery.headline")
-		self.refundNoticeText.Text = _PresentationCopyCatalogLogic:Text("ui.skillmastery.refund_notice")
+		self.refundNoticeText.Text = _SkillProjectionDomainLogic:MasteryRefundPolicyText(self.RefundRules)
 		self.emptyText.Text = _PresentationCopyCatalogLogic:Text("ui.skillmastery.empty")
 		self.confirmButton.Entity.TextGUIRendererComponent.Text =
 			_PresentationCopyCatalogLogic:Text("ui.skillmastery.confirm")
@@ -387,6 +390,7 @@ script SkillMasteryUILogic extends Logic
 		self:ResolveBridge()
 		self.InventoryVersion = math.max(0, math.floor(inventoryVersion or 0))
 		self.CharacterId = characterId or ""
+		self.RefundRules = rules or {}
 		self.Curve = rules ~= nil and rules.masteryLevels or {}
 		self.StoneExp = math.max(1, math.floor(rules ~= nil and (rules.masteryStoneExp or 1) or 1))
 		self.StoneBalance = math.max(0, math.floor(stoneBalance or 0))
@@ -486,6 +490,7 @@ script SkillMasteryUILogic extends Logic
 		self.CharacterId = ""
 		self.StoneBalance = 0
 		self.InventoryVersion = 0
+		self.RefundRules = {}
 	end
 
 	@ExecSpace("ClientOnly")

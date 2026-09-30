@@ -76,6 +76,7 @@ script SkillChoiceUILogic extends Logic
 	property integer PendingSkillIndex = 1
 
 	property table CharacterSkillSlots = nil
+	property table CharacterSkillMastery = nil
 
 	property table SkillRules = nil
 
@@ -241,6 +242,7 @@ script SkillChoiceUILogic extends Logic
 		self.GeneralSkillId = self.GeneralSkillIds[1] or ""
 		self.InheritedSkillId = payload.inheritedSkillId or ""
 		self.CharacterSkillSlots = payload.skillSlots or {}
+		self.CharacterSkillMastery = payload.skillMastery or {}
 		self.SkillRules = payload.skillRules
 		self.UnlockedSlotCount = math.max(0, math.min(#self:GetSlotButtons(), payload.unlockedSlotCount or 0))
 		self:BuildPendingSkillQueue()
@@ -266,6 +268,7 @@ script SkillChoiceUILogic extends Logic
 		self.PendingSkillIndex = 1
 		self.GeneralSkillIds = {}
 		self.CharacterSkillSlots = {}
+		self.CharacterSkillMastery = {}
 		self.SkillRules = nil
 		self.UnlockedSlotCount = 0
 		self.LevelUpSummaryText = (payload.displayName or "?")
@@ -441,6 +444,10 @@ script SkillChoiceUILogic extends Logic
 			local oldName = self:DisplaySkillName(self.PendingReplaceOldSkillId)
 			local newName = self:DisplaySkillName(self.PendingReplaceNewSkillId)
 			local msg = oldName .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.067") .. newName .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.068")
+			local mastery = (self.CharacterSkillMastery or {})[self.PendingReplaceSlot] or {}
+			local stones = _SkillProjectionDomainLogic:PreviewMasteryRefundStones(self.SkillRules, mastery.level or 1, mastery.exp or 0)
+			msg ..= "\n" .. _SkillProjectionDomainLogic:MasteryRefundAmountText(stones, true)
+				.. "\n" .. _SkillProjectionDomainLogic:MasteryRefundPolicyText(self.SkillRules)
 			if isvalid(self.SkillConfirmMessage) then
 				self.SkillConfirmMessage.Text = msg
 			end
@@ -536,6 +543,7 @@ script SkillChoiceUILogic extends Logic
 		self.SkillRules = payload.character ~= nil and payload.skillRules or nil
 		self.CharacterId = character.characterId
 		self.CharacterSkillSlots = character.skillSlots or {}
+		self.CharacterSkillMastery = {}
 		self.UnlockedSlotCount = #self:GetSlotButtons()
 		self.RetirementCandidates = _SkillInheritancePolicyLogic:BuildCandidates(character)
 		self.RetirementIndex = 1
@@ -984,6 +992,15 @@ script SkillChoiceUILogic extends Logic
 			return
 		end
 		self:CloseSkillConfirmPopup()
+		if operation == "ResolveSkillChoice" then
+			local response = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, "SKILL_REFUND_RESULT")
+			local refund = response ~= nil and response.masteryRefund or nil
+			if refund ~= nil and refund.duplicate ~= true then
+				local feedback = refund.preserved and _PresentationCopyCatalogLogic:Text("ui.skillmastery.same_skill")
+					or _SkillProjectionDomainLogic:MasteryRefundAmountText(refund.stones or 0, false)
+				_ToastPresenterLogic:ShowText(feedback, {}, "INFO", "skill-refund", 3)
+			end
+		end
 		self.ScreenRoot.Enable = false
 		local returnMode = self.ParentReturnMode ~= "" and self.ParentReturnMode or self.Mode
 		_UIScreenStateLogic:Navigate("RETURN_SKILL_PARENT", returnMode)

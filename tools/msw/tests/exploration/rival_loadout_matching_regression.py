@@ -73,6 +73,53 @@ class RivalLoadoutMatchingTests(unittest.TestCase):
             for field in ('power', 'level', 'promotion', 'stats', 'maxHp', 'attack', 'magic', 'skillSlots', 'uniqueSkillId'):
                 self.assertEqual(expanded[field], source[field], field)
 
+    def test_mutation_boost_uses_finalized_matching_power_for_ai_and_public_rosters(self):
+        generated = self.generate(self.reference(3, 40, 100), 6330)
+        build = base_build('physical', 100)
+        build['character']['injury'] = {'severity': 'LIGHT'}
+        build['character']['runLockId'] = 'mutation-power-fixture'
+        build['character']['personalityTag'] = 'RESOLUTE'
+        build['character']['skillSlots']['slot1'] = 'skill_monster_mon_forest_curse_eye'
+        injured = self.h.snapshot(build)
+        self.assertLess(injured['power'], injured['uninjuredPower'])
+        for roster in (generated['combatants'], [copy.deepcopy(injured) for _ in range(3)]):
+            baseline = sum(member['power'] for member in roster)
+            public = self.h.plain(self.h.call('AsyncSnapshotLogic', 'Publish',
+                dict(publicOwnerId='OTHER', combatants=roster, power=baseline), 1000, 10000, 1))
+            for source in (roster, public['combatants'], json.loads(json.dumps(public))['combatants']):
+                with self.subTest(baseline=baseline, public='slotId' in source[0] and 'characterId' not in source[0]):
+                    before = copy.deepcopy(source)
+                    boosted = self.h.plain(self.h.call('AsyncSnapshotLogic', 'ScaleCombatantsByPowerPercent', source, 125))
+                    expected = (baseline * 125 + 50) // 100
+                    self.assertEqual(boosted['originalPower'], baseline)
+                    self.assertEqual(boosted['targetPower'], expected)
+                    self.assertEqual(sum(x['power'] for x in boosted['combatants']), expected)
+                    for original, scaled in zip(source, boosted['combatants']):
+                        self.assertEqual(self.h.call('AsyncSnapshotLogic', 'ComputeCombatantMatchingPower', scaled), scaled['power'])
+                        for field in ('level', 'promotion', 'skillSlots', 'equipmentBonuses',
+                                      'matchingPowerBreakdown', 'currentHpBp'):
+                            self.assertEqual(scaled.get(field), original.get(field), field)
+                    self.assertEqual(source, before)
+                    restored = json.loads(json.dumps(boosted['combatants']))
+                    unchanged = self.h.plain(self.h.call('AsyncSnapshotLogic', 'ScaleCombatantsByPowerPercent', restored, 100))
+                    self.assertEqual(unchanged['combatants'], restored)
+                    self.assertEqual(unchanged['targetPower'], expected)
+
+    def test_matching_power_keeps_legacy_catalog_units_separate_and_zero_injury_power(self):
+        legacy = dict(power=17, schemaVersion=2, stats=dict.fromkeys(('str', 'agi', 'int', 'vit', 'sense', 'luck'), 4),
+                      equipmentBonuses=dict(powerScore=0), uniqueSkillId='')
+        self.assertEqual(self.h.call('AsyncSnapshotLogic', 'ComputeCombatantMatchingPower', legacy), 240)
+        build = base_build('physical', 100)
+        build['character']['injury'] = {'severity': 'HEAVY'}
+        injured = self.h.snapshot(build)
+        self.assertEqual(injured['power'], 0)
+        self.assertEqual(self.h.call('AsyncSnapshotLogic', 'ComputeCombatantMatchingPower', injured), 0)
+        public = self.h.plain(self.h.call('AsyncSnapshotLogic', 'ProjectPublicCombatant', injured, 1))
+        self.assertEqual(public['matchingPowerBreakdown'], injured['matchingPowerBreakdown'])
+        self.assertEqual(self.h.call('AsyncSnapshotLogic', 'ComputeCombatantMatchingPower', public), 0)
+        public['matchingPowerBreakdown']['statScore'] = -1
+        self.assertNotEqual(injured['matchingPowerBreakdown']['statScore'], -1)
+
     def test_frozen_equipment_and_component_scores_ignore_later_catalog_rebalance(self):
         full=self.generate(self.reference(3),6330)
         packed=self.h.plain(self.h.call('RivalSquadGenerationLogic','CompactRoster',full['combatants']))
@@ -109,6 +156,63 @@ class RivalLoadoutMatchingTests(unittest.TestCase):
             dict(publicOwnerId='OTHER',combatants=source['combatants'],power=3620),1000,10000,1))
         self.assertEqual(published['combatants'][0]['explorationModifiers'],source['combatants'][0]['explorationModifiers'])
         self.assertNotIn('characterId',published['combatants'][0])
+
+    def test_public_rivals_receive_local_hp_ids_only_in_detached_run_parties(self):
+        reference = self.reference(2)
+        for index, snapshot in enumerate(reference):
+            snapshot['characterId'] = 'player:' + str(index)
+        candidates = []
+        for index, target in enumerate((1600, 1760)):
+            generated = self.generate(reference, target, 77 + index)
+            candidates.append(self.h.plain(self.h.call('AsyncSnapshotLogic', 'Publish',
+                dict(publicOwnerId='OTHER:' + str(index), combatants=generated['combatants'], power=target),
+                1000, 10000, 1)))
+        match = self.h.plain(self.h.call('DungeonRivalMatchingLogic', 'BuildMatch', dict(
+            reference=reference, recommendedPower=1600, rivalCount=7, snapshots=candidates,
+            ownerId='SELF', nowUtcMs=1001, seed=77)))
+        self.assertEqual(match['userCount'], 2)
+        before = copy.deepcopy(match)
+        starts = ['N' + str(index) for index in range(8)]
+        built = self.h.plain(self.h.call('ManualExplorationRunDomainLogic', 'SupportBuildRunParties',
+            77, reference, match['parties'], starts, 8))
+        self.assertTrue(built['ok'], built)
+        again = self.h.plain(self.h.call('ManualExplorationRunDomainLogic', 'SupportBuildRunParties',
+            77, reference, json.loads(json.dumps(match))['parties'], starts, 8))
+        self.assertEqual(again, built)
+        ids = []
+        for party_id in built['built']['partyOrder'][1:]:
+            party = self.h.table(built['built']['parties'][party_id])
+            original_ids = [x['characterId'] for x in self.h.plain(party.snapshots)]
+            ids.extend(original_ids)
+            damaged = self.h.call('ExplorationPartyHpDomainLogic', 'ApplyPartyHpDeltaBp', party, -2500)
+            self.assertTrue(damaged.ok, self.h.plain(damaged))
+            prepared = self.h.call('ExplorationPartyHpDomainLogic', 'BuildCombatSnapshots', party, None)
+            self.assertTrue(prepared.ok, self.h.plain(prepared))
+            prepared_plain = self.h.plain(prepared)
+            self.assertEqual([x['characterId'] for x in prepared_plain['snapshots']], original_ids)
+            self.assertTrue(all(x['currentHpBp'] == 7500 for x in prepared_plain['snapshots']))
+            result = dict(partyStates=[dict(characterId=id_, hpBp=5000) for id_ in original_ids])
+            applied = self.h.call('ExplorationPartyHpDomainLogic', 'ApplyBattleResult', party, result, prepared)
+            self.assertTrue(applied.ok, self.h.plain(applied))
+            self.assertTrue(all(party.memberHpBp[id_] == 5000 for id_ in original_ids))
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertFalse(set(ids) & {x['characterId'] for x in reference})
+        self.assertEqual(match, before)
+        self.assertTrue(all('characterId' not in x for row in candidates for x in row['combatants']))
+        for party_id in built['built']['partyOrder'][1:]:
+            party = built['built']['parties'][party_id]
+            if party['sourceKind'] == 'USER_SNAPSHOT':
+                republished = self.h.plain(self.h.call('AsyncSnapshotLogic', 'Publish',
+                    dict(publicOwnerId=party['publicOwnerId'], combatants=party['snapshots'], power=1600),
+                    1000, 10000, 1))
+                self.assertTrue(all('characterId' not in x for x in republished['combatants']))
+
+    def test_run_party_identity_binding_keeps_player_id_validation(self):
+        reference = self.reference(2)
+        reference[0].pop('characterId')
+        result = self.h.plain(self.h.call('ManualExplorationRunDomainLogic', 'SupportBuildRunParties',
+            77, reference, [], ['N1'], 1))
+        self.assertEqual(result, dict(ok=False, code='MEMBER_HP_CHARACTER_ID_MISSING'))
 
     def test_public_projection_preserves_finalized_passives_and_personality_in_combat(self):
         build=base_build('physical',100)
