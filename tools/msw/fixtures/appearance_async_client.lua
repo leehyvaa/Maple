@@ -21,6 +21,14 @@ probe.timer = _TimerService:SetTimerRepeat(function()
     if probe.phase == "OPEN" then
         if not support.PreviewReady then return end
         probe.tokens = view.Snapshot.appearanceTokens
+        probe.originalHair = view:CurrentCharacter().appearance.hairIndex
+        local resourceVersion=view.Snapshot.resourceDataVersion
+        if type(resourceVersion)~='number' then finish('RESOURCE_VERSION_MISSING');return end
+        local wallet={appearance_token=probe.tokens,dimension_crystal=view.Snapshot.dimensionCrystals}
+        support:ApplyWalletProjection(view:GetAppearanceContext(),wallet,resourceVersion)
+        support:ApplyWalletProjection(view:GetAppearanceContext(),wallet,resourceVersion-1)
+        if view.Snapshot.resourceDataVersion~=resourceVersion then finish('WALLET_VERSION_REGRESSED');return end
+        log('APFIX_WALLET versionGuard=true version='..tostring(resourceVersion))
         if support:CanApply(view:GetAppearanceContext()) then finish("SAVED_COMPARE_CAN_APPLY"); return end
         button("Shop")
         if support.PendingApply ~= nil or view.AppearanceConfirmPopup.Enable then finish("UNREADY_PURCHASE"); return end
@@ -69,9 +77,13 @@ probe.timer = _TimerService:SetTimerRepeat(function()
     if probe.phase == "HAIR_PAGE" then
         local page=layout.PageData
         if layout.PageRequestId ~= "" or page == nil or page.category ~= "HAIR" or #page.options < 3 then return end
-        probe.expectedRuid=page.options[3].ruid
-        button("Cards/Card2");button("Cards/Card3")
+        local first=page.options[2].index~=probe.originalHair and 2 or 1
+        local last=page.options[3].index~=probe.originalHair and 3 or 1
+        probe.expectedRuid=page.options[last].ruid
+        button("Cards/Card"..tostring(first));button("Cards/Card"..tostring(last))
         if support.PreviewReady then finish("RAPID_SELECTION_READY"); return end
+        if not support:HasUnsavedSelection(view:GetAppearanceContext()) then finish('LOADING_DRAFT_NOT_DIRTY');return end
+        log('APFIX_DRAFT_LOADING dirty=true')
         probe.phase="LATEST"
         return
     end
@@ -89,12 +101,15 @@ probe.timer = _TimerService:SetTimerRepeat(function()
         log("APFIX_LOCALE draftPreserved=true")
         button("Current")
         if support:CanApply(view:GetAppearanceContext()) then finish("COMPARE_PAID_ENABLED"); return end
+        if not support:HasUnsavedSelection(view:GetAppearanceContext()) then finish('COMPARISON_HID_DIRTY_DRAFT');return end
+        log('APFIX_DRAFT_COMPARE dirty=true')
         button("Reset");probe.phase="RESET"
         return
     end
     if probe.phase == "RESET" then
         if not support.PreviewReady then return end
         if view.Snapshot.appearanceTokens ~= probe.tokens or support.PendingApply ~= nil then finish("WALLET_CHANGED"); return end
+        if support:HasUnsavedSelection(view:GetAppearanceContext()) then finish('RESET_DRAFT_DIRTY');return end
         log("APFIX_RESET tokensUnchanged=true noPaidRequest=true")
         finish("PASS")
     end

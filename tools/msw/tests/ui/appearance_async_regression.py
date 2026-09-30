@@ -111,7 +111,7 @@ class AppearanceAsyncRegression(unittest.TestCase):
         ''')
 
     def load_preset_methods(self):
-        self.h.load_class("MaintenanceAppearanceLayoutLogic", only={"ReceivePreset", "SendPresetSave", "OnUpdate", "RequestPresetSave"})
+        self.h.load_class("MaintenanceAppearanceLayoutLogic", only={"ReceivePreset", "SendPresetSave", "OnUpdate", "RequestPresetSave", "RequestPresetLoad", "OpenPresetConfirm"})
         self.lua.execute('''
             layout=_MaintenanceAppearanceLayoutLogic
             layout.Render=function()state.layoutRenders=(state.layoutRenders or 0)+1 end
@@ -135,6 +135,166 @@ class AppearanceAsyncRegression(unittest.TestCase):
             ready();view._T.appearanceLoading=true
             layout:RequestPresetSave()
             assert(layout.PresetPending==nil and layout.PresetRequestId=='')
+        ''')
+
+    def test_preset_load_protects_loading_draft_and_current_comparison(self):
+        self.load_preset_methods()
+        self.lua.execute('''
+            character.appearance={hairIndex=1,faceIndex=1,outfitIndex=1,capIndex=0,coatIndex=1,
+                longcoatIndex=0,pantsIndex=1,gloveIndex=1,shoesIndex=1,capeIndex=0,outfitMode='COAT_PANTS',
+                bodyIndex=1,eyeAccessoryIndex=0,faceAccessoryIndex=0,earAccessoryIndex=0,earIndex=0}
+            layout.SelectedPreset=function()return {available=true,appearance={hairIndex=8}}end
+            layout.LoadSelectedPreset=function()state.autoLoads=(state.autoLoads or 0)+1 end
+            state.HairIndex=2;support:RequestAppearancePreview(ctx)
+            assert(not support.PreviewReady)
+            layout:RequestPresetLoad()
+            assert(layout.PresetConfirmMode=='LOAD' and (state.autoLoads or 0)==0,'loading draft was discarded')
+            layout.PresetConfirmMode='';layout.PresetPending=nil
+            support:ApplyAvatarPreview(ctx);preloads[#preloads].callback(true);timers[#timers]()
+            assert(support.ReadySelectionCode=='')
+            layout:RequestPresetLoad()
+            assert(layout.PresetConfirmMode=='LOAD' and (state.autoLoads or 0)==0,'comparison hid the unsaved draft')
+            layout.PresetConfirmMode='';layout.PresetPending=nil;state.HairIndex=1
+            layout:RequestPresetLoad()
+            assert(layout.PresetConfirmMode=='' and state.autoLoads==1,'unchanged draft required a discard confirmation')
+        ''')
+
+    def test_history_draft_queues_its_preview_until_old_paid_receipt_finishes(self):
+        self.load_detail_reply_handler()
+        self.h.load_class("UIScreenHistoryExpeditionAdaptersLogic", only={"AppearanceAdapter"})
+        self.lua.execute('''
+            ready();support:SaveAppearance(ctx);local id=requests[1].action
+            view:ResetSession()
+            _CharacterDetailUILogic=state
+            state.Snapshot={};state.TargetCharacterId=''
+            state.GetAppearanceContext=function()return ctx end
+            _MaintenanceAppearanceLayoutLogic={Render=function()end}
+            local adapter=_UIScreenHistoryExpeditionAdaptersLogic:AppearanceAdapter()
+            assert(adapter.apply({character='C001',category=1,page=1,current=false,selection={HairIndex=4}},
+                {beforeData={}}))
+            assert(#previews==1)
+            support:ReceiveApplyResult(ctx,{ok=true,payloadJson=_HttpService:JSONEncode({requestId=id})})
+            assert(#previews==2 and previews[2].code:sub(1,1)=='4','restored draft never reached the preview server')
+            reply(state.action,true,{hairRuid='RESTORED'});preloads[#preloads].callback(true);timers[#timers]()
+            assert(support:CanApply(ctx))
+        ''')
+
+    def test_detached_purchase_updates_wallet_but_not_a_newer_wallet_snapshot(self):
+        self.load_detail_reply_handler()
+        self.lua.execute('''
+            ctx.GetSnapshot=function()return snapshot end
+            snapshot.appearanceTokens=0;snapshot.resourceDataVersion=2
+            ready();support:PurchaseAppearanceToken(ctx);local id=support.PendingApply.requestId
+            view:ResetSession();ctx.ScreenRoot.Enable=true
+            support:ReceivePurchaseResult(ctx,{ok=true,currentVersion=3,clientActionId=id,
+                payloadJson=_HttpService:JSONEncode({shop={wallet={appearance_token=1,dimension_crystal=9}}})})
+            assert(#requests==0 and snapshot.appearanceTokens==1 and snapshot.dimensionCrystals==9,
+                'new visit still offered an unnecessary second token purchase')
+            assert(snapshot.resourceDataVersion==3)
+            snapshot.appearanceTokens=0;snapshot.resourceDataVersion=7
+            ready();support:PurchaseAppearanceToken(ctx);id=support.PendingApply.requestId
+            view:ResetSession();snapshot.appearanceTokens=5;snapshot.dimensionCrystals=30;snapshot.resourceDataVersion=9
+            support:ReceivePurchaseResult(ctx,{ok=true,currentVersion=8,clientActionId=id,
+                payloadJson=_HttpService:JSONEncode({shop={wallet={appearance_token=1,dimension_crystal=9}}})})
+            assert(#requests==0 and snapshot.appearanceTokens==5 and snapshot.dimensionCrystals==30
+                and snapshot.resourceDataVersion==9)
+        ''')
+
+    def test_stale_preset_failure_explains_reload_or_reset(self):
+        self.h.load_class('CharacterPersonalityDisplaySupportLogic',only={'CodeMessage'})
+        self.lua.execute('''
+            assert(_CharacterPersonalityDisplaySupportLogic:CodeMessage('PRESET_CHANGED')
+                =='ui.character.appearance.preset_changed')
+        ''')
+
+    def test_queued_preview_is_canceled_on_visit_or_member_change(self):
+        self.load_detail_reply_handler()
+        self.lua.execute('''
+            ready();support:SaveAppearance(ctx);local id=requests[1].action
+            state.HairIndex=5;support:RequestAppearancePreview(ctx)
+            assert(support.DeferredPreview~=nil and #previews==1)
+            view:ResetSession()
+            support:ReceiveApplyResult(ctx,{ok=true,payloadJson=_HttpService:JSONEncode({requestId=id})})
+            assert(support.DeferredPreview==nil and #previews==1)
+            ready();support:SaveAppearance(ctx);id=requests[2].action
+            state.HairIndex=6;support:RequestAppearancePreview(ctx)
+            character.characterId='C002'
+            support:ReceiveApplyResult(ctx,{ok=true,payloadJson=_HttpService:JSONEncode({requestId=id})})
+            assert(support.DeferredPreview==nil and #previews==2)
+        ''')
+
+    def test_failed_old_purchase_also_resumes_restored_draft(self):
+        self.load_detail_reply_handler()
+        self.lua.execute('''
+            state.tokens=0;ready();support:PurchaseAppearanceToken(ctx)
+            local id=support.PendingApply.requestId
+            view:ResetSession();state.HairIndex=5;support:RequestAppearancePreview(ctx)
+            assert(support.DeferredPreview~=nil)
+            support:ReceivePurchaseResult(ctx,{ok=false,code='SHOP_PRODUCT_INVALID',clientActionId=id,payloadJson=''})
+            assert(not support:IsPaidBusy() and #previews==2 and previews[2].code:sub(1,1)=='5')
+            assert(#requests==0)
+        ''')
+
+    def test_committed_apply_with_failed_projection_retains_original_receipt_for_retry(self):
+        self.lua.execute('''
+            ready();support:SaveAppearance(ctx);local id=requests[1].action
+            local accepted=support:ReceiveApplyResult(ctx,{ok=false,code='LOAD_NOT_READY',
+                payloadJson=_HttpService:JSONEncode({requestId=id,operationApplied=true})})
+            assert(not accepted and support:IsPaidBusy() and support.PendingApply.retryReady,
+                'committed operation was forgotten after its snapshot failed')
+            assert(not support:ReceiveApplyResult(ctx,{ok=false,code='CHARACTER_BUSY',
+                payloadJson=_HttpService:JSONEncode({requestId=id})}))
+            assert(support:IsPaidBusy() and support.PendingApply.operationApplied==true)
+            support:RequestAppearanceChange(ctx)
+            assert(#requests==2 and requests[2].action==id and requests[2].code==requests[1].code)
+        ''')
+
+    def test_transient_apply_rejection_does_not_forget_an_earlier_attempt(self):
+        self.lua.execute('''
+            ready();support:SaveAppearance(ctx);local id=requests[1].action
+            support:OnUpdate(8);support:RequestAppearanceChange(ctx)
+            assert(#requests==2 and requests[2].action==id)
+            for _,code in ipairs({'PERSISTENCE_NOT_READY','RATE_LIMITED','LOAD_NOT_READY','CONTENT_NOT_READY','SAVE_FAILED'})do
+                assert(not support:ReceiveApplyResult(ctx,{ok=false,code=code,
+                    payloadJson=_HttpService:JSONEncode({requestId=id,operationApplied=false})}))
+                assert(support:IsPaidBusy() and support.PendingApply.retryReady,'forgot receipt after '..code)
+            end
+            assert(support:ReceiveApplyResult(ctx,{ok=true,payloadJson=_HttpService:JSONEncode({requestId=id})}))
+            assert(not support:IsPaidBusy())
+        ''')
+
+    def test_transient_purchase_rejection_retains_original_purchase_id(self):
+        self.lua.execute('''
+            state.tokens=0;ready();support:PurchaseAppearanceToken(ctx)
+            local id=support.PendingApply.requestId
+            support:OnUpdate(8);support:RequestAppearanceChange(ctx)
+            support:ReceivePurchaseResult(ctx,{ok=false,code='PERSISTENCE_NOT_READY',clientActionId=id,payloadJson=''})
+            assert(support:IsPaidBusy() and support.PendingApply.retryReady,'forgot an in-flight purchase')
+            support:RequestAppearanceChange(ctx)
+            assert(#purchases==3 and purchases[3].action==id)
+            support:ReceivePurchaseResult(ctx,{ok=true,clientActionId=id,
+                payloadJson=_HttpService:JSONEncode({shop={wallet={appearance_token=1}}})})
+            assert(#requests==1 and support.PendingApply.phase=='APPLY')
+        ''')
+
+    def test_delayed_roster_snapshot_preserves_newer_wallet_projection(self):
+        self.h.load_class('CharacterDetailUILogic',only={'ApplyCharacterMetaResult'})
+        self.lua.execute('''
+            local view=_CharacterDetailUILogic
+            snapshot.resourceDataVersion=9;snapshot.appearanceTokens=3;snapshot.dimensionCrystals=25
+            view.Snapshot=snapshot;view.TargetCharacterId='';view.SelectedIndex=1
+            view.RenameInput={};view.StatusText={};view.CareerRecords=function()return {character}end
+            view.GetAppearanceContext=function()return ctx end
+            view.Render=function()end
+            support.ResetAppearanceSelection=function()end
+            view:ApplyCharacterMetaResult('Snapshot',{ok=true,payloadJson=_HttpService:JSONEncode({
+                characters={character},resourceDataVersion=8,appearanceTokens=0,dimensionCrystals=24})})
+            assert(view.Snapshot.appearanceTokens==3 and view.Snapshot.dimensionCrystals==25
+                and view.Snapshot.resourceDataVersion==9,'older roster read rolled back wallet')
+            view:ApplyCharacterMetaResult('Snapshot',{ok=true,payloadJson=_HttpService:JSONEncode({
+                characters={character},resourceDataVersion=10,appearanceTokens=2,dimensionCrystals=26})})
+            assert(view.Snapshot.appearanceTokens==2 and view.Snapshot.dimensionCrystals==26
+                and view.Snapshot.resourceDataVersion==10)
         ''')
 
     def test_locale_refresh_preserves_ready_draft_and_preview(self):

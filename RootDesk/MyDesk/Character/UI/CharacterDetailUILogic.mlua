@@ -858,6 +858,12 @@ script CharacterDetailUILogic extends Logic
 			return
 		end
 		self.SnapshotLoadSerial += 1
+		-- Roster replies can predate a separately completed purchase; keep the freshest wallet projection.
+		if self.Snapshot ~= nil and (self.Snapshot.resourceDataVersion or 0) > (nextSnapshot.resourceDataVersion or 0) then
+			nextSnapshot.appearanceTokens = self.Snapshot.appearanceTokens
+			nextSnapshot.dimensionCrystals = self.Snapshot.dimensionCrystals
+			nextSnapshot.resourceDataVersion = self.Snapshot.resourceDataVersion
+		end
 		self.Snapshot = nextSnapshot
 		if self.TargetCharacterId ~= "" then
 			for index,character in ipairs(self.Snapshot.retiredCareers or {}) do

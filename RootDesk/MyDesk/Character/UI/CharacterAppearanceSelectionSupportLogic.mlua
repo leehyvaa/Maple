@@ -14,6 +14,7 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 	property table ConfirmSelection = nil
 	property table PendingApply = nil
 	property integer VisitSerial = 0
+	property table DeferredPreview = nil
 
 	@ExecSpace("ClientOnly")
 	method void DetachPaidPresentation()
@@ -37,6 +38,7 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 		self.ReadyCharacterId = ""
 		self.PreviewRequest = nil
 		self.PreviewTimeout = 0
+		self.DeferredPreview = nil
 	end
 
 	@ExecSpace("ClientOnly")
@@ -57,6 +59,30 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 			and character.characterId == self.ReadyCharacterId
 			and self.ReadySelectionCode == self:AppearanceSelectionCode(contextIn)
 			and self.ReadyWingId == self:CurrentWingCosmeticId(contextIn)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean HasUnsavedSelection(table contextIn)
+		-- Compare the editable draft with saved indices even while loading or displaying the Current comparison.
+		local context = contextIn
+		local character = context.CurrentCharacter()
+		if character == nil or character.appearance == nil then return false end
+		if self.PresetSourceSlot > 0 then return true end
+		local a = character.appearance
+		local indices = {
+			{context.GetHairIndex(), a.hairIndex or 1}, {context.GetFaceIndex(), a.faceIndex or 1},
+			{context.GetCapIndex(), a.capIndex or 0}, {context.GetCoatIndex(), a.coatIndex or 0},
+			{context.GetLongcoatIndex(), a.longcoatIndex or 0}, {context.GetPantsIndex(), a.pantsIndex or 0},
+			{context.GetGloveIndex(), a.gloveIndex or 1}, {context.GetShoesIndex(), a.shoesIndex or 1},
+			{context.GetCapeIndex(), a.capeIndex or 0}, {context.GetBodyIndex(), a.bodyIndex or 1},
+			{context.GetEyeAccessoryIndex(), a.eyeAccessoryIndex or 0},
+			{context.GetFaceAccessoryIndex(), a.faceAccessoryIndex or 0},
+			{context.GetEarAccessoryIndex(), a.earAccessoryIndex or 0}, {context.GetEarIndex(), a.earIndex or 0}
+		}
+		for _, pair in ipairs(indices) do if pair[1] ~= pair[2] then return true end end
+		local mode = a.outfitMode or ((a.longcoatRuid or "") ~= "" and "LONGCOAT" or "COAT_PANTS")
+		local wingId = (a.wingCosmeticId or "") ~= "" and a.wingCosmeticId or "NONE"
+		return context.GetOutfitMode() ~= mode or self:CurrentWingCosmeticId(contextIn) ~= wingId
 	end
 
 	@ExecSpace("ClientOnly")
@@ -307,7 +333,18 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RequestAppearancePreview(table contextIn)
 		-- Requests a server-validated transient appearance without spending a token or mutating character data.
-		if self:IsPaidBusy() then return end
+		if self:IsPaidBusy() then
+			local context = contextIn
+			local character = context.CurrentCharacter()
+			if context.ScreenRoot.Enable and character ~= nil
+				and (context.GetAppearanceLoading == nil or not context.GetAppearanceLoading()) then
+				self:InvalidatePreview(contextIn)
+				self.DeferredPreview = {visitSerial = self.VisitSerial, characterId = character.characterId,
+					selectionCode = self:AppearanceSelectionCode(contextIn), wingId = self:CurrentWingCosmeticId(contextIn)}
+				context.RenderActionLabels()
+			end
+			return
+		end
 		self:InvalidatePreview(contextIn)
 		local context = contextIn
 		if context.GetAppearanceLoading ~= nil and context.GetAppearanceLoading() then
@@ -626,14 +663,42 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean IsRetryablePaidFailure(string code)
+		-- A rejected retry does not establish the outcome of an earlier attempt with the same receipt.
+		return code == "PERSISTENCE_NOT_READY" or code == "RATE_LIMITED" or code == "LOAD_NOT_READY"
+			or code == "CONTENT_NOT_READY" or code == "SAVE_FAILED"
+	end
+
+	@ExecSpace("ClientOnly")
+	method void MarkPaidRetry(table contextIn)
+		-- Keep the frozen transaction and offer an explicit retry without creating another paid operation.
+		self.PendingApply.retryReady = true
+		if contextIn.ScreenRoot.Enable then
+			contextIn.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.appearance.apply_retry")
+			contextIn.RenderActionLabels()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method boolean ReceiveApplyResult(table contextIn, table envelope)
 		-- Releases the apply lock only for the matching response, including replies after the editor closes.
 		local pending = self.PendingApply
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson or "", "Customize")
 		if pending == nil or pending.phase ~= "APPLY" or payload == nil or payload.requestId ~= pending.requestId then return false end
+		if envelope.ok ~= true and (payload.operationApplied == true or pending.operationApplied == true
+			or self:IsRetryablePaidFailure(envelope.code or "")) then
+			pending.operationApplied = pending.operationApplied == true or payload.operationApplied == true
+			self:MarkPaidRetry(contextIn)
+			log("DE-CHAR APPEARANCE_PROJECTION_RETRY request=" .. pending.requestId)
+			return false
+		end
 		self.PendingApply = nil
 		contextIn.SetAppearancePurchaseInFlight(false)
-		if contextIn.ScreenRoot.Enable then contextIn.RenderActionLabels() end
+		if payload.resourceDataVersion ~= nil then
+			self:ApplyWalletProjection(contextIn, {appearance_token = payload.appearanceTokens,
+				dimension_crystal = payload.dimensionCrystals}, payload.resourceDataVersion)
+		end
+		if not self:ResumeDeferredPreview(contextIn) and contextIn.ScreenRoot.Enable then contextIn.RenderActionLabels() end
 		log("DE-CHAR APPEARANCE_PAID_RESULT request=" .. payload.requestId .. " ok=" .. tostring(envelope.ok))
 		return true
 	end
@@ -649,9 +714,14 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 			and character ~= nil and character.characterId == pending.characterId
 		context.SetAppearancePurchaseInFlight(false)
 		if envelope.ok ~= true then
+			if self:IsRetryablePaidFailure(envelope.code or "") then
+				self:MarkPaidRetry(contextIn)
+				log("DE-CHAR APPEARANCE_PURCHASE_RETRY request=" .. pending.requestId .. " code=" .. tostring(envelope.code))
+				return
+			end
 			self.PendingApply = nil
 			if attached then context.StatusText.Text = context.CodeMessage(envelope.code or "") end
-			if context.ScreenRoot.Enable then context.RenderActionLabels() end
+			if not self:ResumeDeferredPreview(contextIn) and context.ScreenRoot.Enable then context.RenderActionLabels() end
 			return
 		end
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson or "", "PurchaseShop")
@@ -661,20 +731,42 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 			if context.ScreenRoot.Enable then context.RenderActionLabels() end
 			return
 		end
+		local wallet = payload.shop ~= nil and payload.shop.wallet or {}
+		self:ApplyWalletProjection(contextIn, wallet, envelope.currentVersion or 0)
 		if not attached then
 			self.PendingApply = nil
-			if context.ScreenRoot.Enable then context.RenderActionLabels() end
+			if not self:ResumeDeferredPreview(contextIn) and context.ScreenRoot.Enable then context.RenderActionLabels() end
 			return
-		end
-		local snapshot = context.GetSnapshot()
-		local wallet = payload.shop ~= nil and payload.shop.wallet or {}
-		if snapshot ~= nil then
-			snapshot.appearanceTokens = wallet.appearance_token or snapshot.appearanceTokens
-			snapshot.dimensionCrystals = wallet.dimension_crystal or snapshot.dimensionCrystals
 		end
 		pending.phase = "APPLY"
 		pending.requestId = pending.applyId
 		self:SendPendingApply(contextIn)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyWalletProjection(table contextIn, table wallet, integer version)
+		-- A detached receipt still refreshes its account wallet, but an older response never rolls back newer counts.
+		local snapshot = contextIn.GetSnapshot()
+		if snapshot == nil or version < (snapshot.resourceDataVersion or 0) then return end
+		if type(wallet.appearance_token) == "number" then snapshot.appearanceTokens = wallet.appearance_token end
+		if type(wallet.dimension_crystal) == "number" then snapshot.dimensionCrystals = wallet.dimension_crystal end
+		snapshot.resourceDataVersion = version
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ResumeDeferredPreview(table contextIn)
+		-- Restore a queued history draft only for its unchanged, live visit after the previous paid operation finishes.
+		local context = contextIn
+		local deferred = self.DeferredPreview
+		self.DeferredPreview = nil
+		local character = context.CurrentCharacter()
+		if deferred == nil or self:IsPaidBusy() or not context.ScreenRoot.Enable or character == nil
+			or deferred.visitSerial ~= self.VisitSerial or deferred.characterId ~= character.characterId
+			or deferred.selectionCode ~= self:AppearanceSelectionCode(contextIn)
+			or deferred.wingId ~= self:CurrentWingCosmeticId(contextIn)
+			or (context.GetAppearanceLoading ~= nil and context.GetAppearanceLoading()) then return false end
+		self:RequestAppearancePreview(contextIn)
+		return true
 	end
 
 	@ExecSpace("ClientOnly")

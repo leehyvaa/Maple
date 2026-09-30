@@ -366,6 +366,7 @@ script CharacterMetaApplicationLogic extends Logic
 		local offer = _CommerceEntitlementLogic:FindShopProduct("CASH_APPEARANCE_TOKEN")
 		if offer == nil or type(offer.price) ~= "number" then return { ok = false, code = "LOAD_NOT_READY" } end
 		return { ok = true, code = "OK", schemaVersion = 1, characterDataVersion = data.dataVersion,
+			resourceDataVersion = refreshed.resourceData.dataVersion,
 			characters = characters, retiredCareers = collections.retiredCareers,
 			instructors = lifecycle.instructors, scoutJobs = lifecycle.scoutJobs,
 			scoutSlotCount = lifecycle.scoutSlotCount,
@@ -542,17 +543,20 @@ script CharacterMetaApplicationLogic extends Logic
 				local data = characters:CreateWorkingCopy()
 				_CharacterMetaDomainLogic:NormalizeMeta(data, owner.PlayerComponent.ProfileCode)
 				local character = _CharacterMetaDomainLogic:FindCharacter(data, characterId)
-				if character == nil then
+				local resourceData = resources:CreateWorkingCopy()
+				-- A completed receipt is acknowledged before later actor/preset eligibility checks.
+				-- Begin already excludes an in-flight save, so this cannot acknowledge an uncommitted spend.
+				if data.characterMeta.appliedOps[operationId] == true
+					or (resourceData.appliedOps or {})["appearance:" .. operationId] == true then
+					code = "OK"
+				elseif character == nil then
 					code = "CHARACTER_NOT_FOUND"
 				elseif character.runLockId ~= nil and character.runLockId ~= "" then
 					code = "CHARACTER_BUSY"
-				elseif data.characterMeta.appliedOps[operationId] == true then
-					code = "OK"
 				else
 					local normalizedWingId = wingCosmeticId == "NONE" and "" or (wingCosmeticId or "")
 					local wingRuid = normalizedWingId ~= ""
 						and _CommerceEntitlementLogic:GetWingCosmeticRuid(normalizedWingId) or ""
-					local resourceData = resources:CreateWorkingCopy()
 					local resolved = _AppearancePresetDomainLogic:Resolve(resourceData, selection,
 						owner.PlayerComponent.ProfileCode, characterId, (character.appearance or {}).appearanceStyle or "")
 					if not resolved.ok then
@@ -590,7 +594,10 @@ script CharacterMetaApplicationLogic extends Logic
 				end
 			end
 		end
-		return self:BuildResponse("Customize", code == "OK", code, owner, nil)
+		local response = self:BuildResponse("Customize", code == "OK", code, owner, nil)
+		-- Projection failure after a committed operation must not be mistaken for a fresh unpaid attempt.
+		response.operationApplied = code == "OK"
+		return response
 	end
 
 	@ExecSpace("ServerOnly")
