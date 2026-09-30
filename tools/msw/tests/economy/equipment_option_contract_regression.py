@@ -73,7 +73,7 @@ class EquipmentOptionContract(unittest.TestCase):
                     count += 1
         self.assertGreater(count, 0)
 
-    def test_build_inventory_item_keeps_stat_flat_and_does_not_rewrite_a_stored_bonus(self):
+    def test_armor_keeps_stat_flat_and_does_not_rewrite_a_stored_bonus(self):
         self.h.load_class("EquipmentCatalogLogic", only={"ApplyOption", "BuildInventoryItem", "ElementKey"})
         self.h.load_class("PersistencePayloadCacheLogic", only={"Resolve"})
         self.h.load_class("PlayerInventoryComponent", only={
@@ -93,7 +93,7 @@ class EquipmentOptionContract(unittest.TestCase):
             _SkillCatalogCodecLogic={CopyValue=function(self, value) return value end}
             _EquipmentCatalogLogic.Get=function(self, templateId)
                 if templateId=="eq_fixture_new" or templateId=="eq_fixture_retired" then
-                    return {id=templateId, slot="WEAPON", damage_type="physical", attack=10, range=1.2,
+                    return {id=templateId, slot="ARMOR", damage_type="physical", attack=10, range=1.2,
                         range_bonus_cells=0, critical_rate=0, element="", element_ratio=0,
                         level=1, power_score=1, drop_enabled=templateId=="eq_fixture_new",
                         options={{op="STAT_FLAT", stat="str", value=4},
@@ -129,7 +129,7 @@ class EquipmentOptionContract(unittest.TestCase):
             return {built.bonuses.str, again.bonuses.str, built.bonuses.attack, stored.bonuses.str,
                 modifiers.ENVIRONMENT_DAMAGE_RATE.total, dropped, kept}
         end""")()
-        self.assertEqual(list(result.values()), [4, 4, 10, 99, -0.1, "eq_fixture_new", 99])
+        self.assertEqual(list(result.values()), [4, 4, 0, 99, -0.1, "eq_fixture_new", 99])
 
     def test_every_enabled_template_survives_inventory_json_round_trip(self):
         root = Path(__file__).resolve().parents[4]
@@ -650,7 +650,7 @@ class EquipmentOptionContract(unittest.TestCase):
             local current = catalog:BuildInventoryItem("saved-sword", "wp_rust_sword", false)
             local stored = catalog:BuildInventoryItem("saved-sword", "wp_rust_sword", false)
             stored.bonuses.str = 99
-            stored.bonuses.masterOptions[1].value = 99
+            stored.bonuses.masterOptions = {{op="STAT_FLAT", stat="str", value=99}}
             local data = {schemaVersion=2, dataVersion=4, capacity=200,
                 items={schemaVersion=1, ["saved-sword"]=stored},
                 equippedByCharacter={schemaVersion=1}, stackables={schemaVersion=1},
@@ -663,7 +663,7 @@ class EquipmentOptionContract(unittest.TestCase):
         end""")()
         values = list(result.values())
         self.assertTrue(values[0])
-        self.assertEqual(values[1], 1)
+        self.assertEqual(values[1], 0)
         self.assertEqual(values[2], 99)
         self.assertEqual(values[3], 99)
         self.assertEqual(values[4], "wp_rust_sword")
@@ -854,8 +854,8 @@ class EquipmentOptionContract(unittest.TestCase):
         self.assertEqual(values[11], -255)
         self.assertEqual(values[11] - values[10], 45)
 
-    def test_enabled_catalog_loads_and_builds_every_template(self):
-        """Real EnsureLoaded and ValidateCatalog, then Get and BuildInventoryItem for every enabled row."""
+    def _load_authored_equipment_catalog(self):
+        """Load the real catalog and its authored dependencies for integration checks."""
         root = Path(__file__).resolve().parents[4]
         catalog_dir = root / "RootDesk/MyDesk/Data/Catalogs"
         with (catalog_dir / "EquipmentCatalogData.csv").open(encoding="utf-8-sig", newline="") as stream:
@@ -885,6 +885,10 @@ class EquipmentOptionContract(unittest.TestCase):
         self.h.lua.globals()._DataService = self.h.lua.table_from({
             "GetTable": lambda _, name: handles.get(name),
         })
+        return enabled_ids
+
+    def test_enabled_catalog_loads_and_builds_every_template(self):
+        enabled_ids = self._load_authored_equipment_catalog()
         checked = self.h.lua.eval("""function()
             local catalog = _EquipmentCatalogLogic
             if catalog:EnsureLoaded() ~= true or catalog.IsReady ~= true then
@@ -937,6 +941,115 @@ class EquipmentOptionContract(unittest.TestCase):
         for template_id, bonus in ranges.items():
             with self.subTest(template=template_id):
                 self.assertEqual(project(template_id), (bonus, bonus, 0, "owned", True))
+
+    def test_weapon_catalog_rejects_fixed_options(self):
+        self._load_authored_equipment_catalog()
+        result = self.h.lua.eval('''function()
+            local catalog = _EquipmentCatalogLogic
+            assert(catalog:EnsureLoaded())
+            local count = 0
+            for _, id in ipairs(catalog.BySlot.WEAPON) do
+                assert(next(catalog.Templates[id].options) == nil, id)
+                count = count + 1
+            end
+            local entry = catalog.Templates[catalog.BySlot.WEAPON[1]]
+            entry.options = {{op="STAT_FLAT", stat="str", value=1}}
+            local rejected = catalog:ValidateCatalog() ~= true
+            local built = catalog:BuildInventoryItem("test", entry.id, false)
+            entry.options = {}
+            return count, rejected, built.bonuses.str, built.bonuses.masterOptions == nil,
+                catalog:ValidateCatalog()
+        end''')()
+        self.assertEqual(result, (40, True, 0, True, True))
+
+    def test_owned_weapon_projection_removes_old_effects_and_keeps_engravings(self):
+        self._load_authored_equipment_catalog()
+        self.h.load_class("PlayerClientSnapshotProjectorLogic", only={"CopyValue", "ProjectInventory"})
+        self.h.load_class("PlayerInventorySupportLogic", only={
+            "BuildEquippedCombatBonuses", "EnsureItemEngravingSockets"})
+        self.h.load_class("PlayerInventoryComponent", only={"GetEquippedStatBonuses", "IsValidEquippedItem"})
+        result = self.h.lua.eval('''function()
+            local catalog = _EquipmentCatalogLogic
+            local saved = catalog:BuildInventoryItem("owned", "wp_rust_sword", true)
+            saved.locked, saved.boundCharacterId = true, "hero"
+            saved.bonuses.str, saved.bonuses.maxHp = 99, 999
+            saved.bonuses.defense, saved.bonuses.criticalDamageBp = 500, 9000
+            saved.bonuses.fireResistBp, saved.bonuses.healingDoneBp = 1000, 2000
+            saved.bonuses.masterOptions = {{op="ENVIRONMENT_DAMAGE_RATE", value=-0.5}}
+            saved.bonuses.roleLabel, saved.bonuses.combatSkillId = "MELEE", "starter"
+            saved.engravingSockets = {
+                {occupied=true, optionType="STAT_STR", tier="T1", value=4},
+                {occupied=true, optionType="ACCURACY", tier="T1", value=100},
+                {occupied=true, optionType="ELEMENT_ATTACK_FIRE", tier="T1", value=3}}
+            local original = _HttpService:JSONEncode(saved)
+            local data = {items={owned=saved}, equippedByCharacter={hero={weapon="owned", armor="", accessory=""}}}
+            _PlayerInventoryComponent.GetData = function() return data end
+            _SkillEconomyCatalogLogic = {ResolveEngravingPower=function() return 1 end}
+            local display = _PlayerClientSnapshotProjectorLogic:ProjectInventory(data).items.owned
+            local stats = _PlayerInventoryComponent:GetEquippedStatBonuses("hero")
+            local combat = _PlayerInventorySupportLogic:BuildEquippedCombatBonuses(data, "hero", _PlayerInventoryComponent)
+            assert(display.bonuses.str == 0 and (display.bonuses.maxHp or 0) == 0)
+            assert(display.bonuses.defense == nil and display.bonuses.criticalDamageBp == nil)
+            assert(display.bonuses.fireResistBp == nil and display.bonuses.healingDoneBp == nil)
+            assert(display.bonuses.masterOptions == nil and #combat.masterOptions == 0)
+            assert(combat.defense == 0 and combat.maxHp == 0 and combat.criticalDamageBp == 0)
+            assert(combat.elementResistBp.FIRE == 0 and combat.healingDoneBp == 0)
+            assert(stats.str == 4 and combat.accuracyBp == 100 and combat.elementAttackFlat.FIRE == 3)
+            assert(display.locked and display.accountBound and not display.decomposable)
+            assert(display.itemInstanceId == "owned" and display.boundCharacterId == "hero")
+            assert(display.bonuses.roleLabel == "MELEE" and display.bonuses.combatSkillId == "starter")
+            assert(display.engravingSockets[1].value == 4 and display.engravingSockets[3].value == 3)
+            assert(_HttpService:JSONEncode(saved) == original, "projection mutated the saved item")
+            display.engravingSockets[1].value = 999
+            assert(saved.engravingSockets[1].value == 4, "projection aliases engraving state")
+            return true
+        end''')()
+        self.assertTrue(result)
+
+    def test_warehouse_and_picker_show_only_core_weapon_stats_and_one_cell_range(self):
+        self._load_authored_equipment_catalog()
+        self.h.load_class("ExpeditionMaintenanceRosterPolicyLogic", only={
+            "WeaponStatLines", "FormatItemSpec", "SlotLabel"})
+        self.h.load_class("WarehousePresentationLogic", only={"EquipmentStatLines", "FormatEquipmentValue"})
+        root = Path(__file__).resolve().parents[4]
+        translations = {}
+        for path in (root / "RootDesk/MyDesk/Data/Catalogs").glob("Locale*Data.csv"):
+            with path.open(encoding="utf-8-sig", newline="") as stream:
+                for row in csv.DictReader(stream):
+                    if "Key" in row and "ko" in row:
+                        translations[row["Key"]] = row["ko"]
+        self.h.lua.globals().weaponLabels = self.h.lua.table_from(translations)
+        result = self.h.lua.eval(r'''function()
+            _PresentationCopyCatalogLogic = {Text=function(_, key) return assert(weaponLabels[key], key) end}
+            local catalog = _EquipmentCatalogLogic
+            assert(catalog:EnsureLoaded())
+            local count = 0
+            for _, id in ipairs(catalog.BySlot.WEAPON) do
+                local item = catalog:BuildInventoryItem("test", id, false)
+                -- Old hidden effects must never leak into the presentation whitelist.
+                item.bonuses.str, item.bonuses.healingDoneBp = 999, 999
+                local lines = _WarehousePresentationLogic:EquipmentStatLines(item)
+                local spec = _ExpeditionMaintenanceRosterPolicyLogic:FormatItemSpec({}, item)
+                local expected = item.bonuses.attackElement == "NONE" and 7 or 8
+                assert(#lines == expected + 2, id)
+                local _, breaks = string.gsub(spec, "\n", "")
+                assert(breaks == expected, "picker must fit header plus core stats: " .. id)
+                for i=1,expected do assert(string.find(spec, lines[i], 1, true), id) end
+                local text = table.concat(lines, "\n")
+                assert(string.find(text, "사거리  " .. tostring(1 + item.bonuses.rangeBonusCells) .. " 칸", 1, true), id)
+                assert(not string.find(text, "추가 사거리", 1, true), id)
+                assert(not string.find(text, "999", 1, true), id)
+                if item.bonuses.attackElement == "NONE" then
+                    assert(string.find(text, "공격 속성  무속성", 1, true), id)
+                    assert(not string.find(text, "속성 비율", 1, true), id)
+                end
+                count = count + 1
+            end
+            local bare = _ExpeditionMaintenanceRosterPolicyLogic:WeaponStatLines({slot="WEAPON", bonuses={}})
+            assert(bare[5] == "사거리  1 칸" and bare[6] == "치명타 확률  0%")
+            return count
+        end''')()
+        self.assertEqual(result, 40)
 
     def _equipment_entry(self, row):
         entry = {

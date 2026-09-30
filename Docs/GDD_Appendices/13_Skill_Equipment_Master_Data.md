@@ -330,32 +330,34 @@ Lv1 일반 / Lv2 희귀 / Lv3 영웅 / Lv4 전설 / **Lv5 궁극**. 4차 승급�
 
 ### 2.2.1 기존 호환 무기 템플릿
 
-아래 20종은 시작 장비·기존 저장 데이터 호환용이며 `dropEnabled=false`로 일반 무기 드롭에서 제외합니다. 아래 `사거리` 열은 기존 x축 월드 단위 값입니다. 육각 보드에서는 `rangeBonusCells`를 사용하며, 호환 무기 중 검 6종은 +1, 창 1종은 +2, 활 3종은 +3입니다. 단검·쌍날검 등 보너스가 비어 있는 호환 무기는 기본 1칸입니다. 보유 장비도 `EquipmentCatalogLogic:ProjectCurrentItem`에서 최신 카탈로그 값으로 투영합니다.
+아래 20종은 시작 장비·기존 저장 데이터 호환용이며 `dropEnabled=false`로 일반 무기 드롭에서 제외합니다. 사거리는 육각 보드의 기본 1칸 + `rangeBonusCells`를 합산한 최종 칸 수입니다. 호환 무기 중 검 6종은 +1, 창 1종은 +2, 활 3종은 +3이고, 보너스가 비어 있는 나머지 호환 무기는 기본 1칸입니다. 구형 월드 단위 값은 내부 호환에만 사용합니다.
 
+무기 기본 옵션은 물리 또는 마법 공격력, 공격 간격, 최종 공격 사거리(칸), 치명타 확률, 공격 속성·비중만 사용합니다. 공격 방식과 물리/마법 구분은 무기 정보로 표시합니다. 출시·시작·호환 무기 40종 모두 `optionsJson=[]`이며, 6종 기본 스탯·방어·저항·회복·스킬 보정·탐험 유틸을 무기 고정 옵션에 넣지 않습니다. 각인 3칸은 별도이며 기존 무기 각인 풀과 효과를 유지합니다.
 
-| ID | 이름 | Lv | 타입 | 속성/비중 | 기본 공격력 | 공격 간격 | 사거리 | 치명타 | 고정 옵션 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| wp_rust_sword | 녹슨 철검 | 1 | physical | none / 0% | 17 | 1.05초 | 0.7 | 3% | 힘 +1 |
-| wp_hunter_shortbow | 사냥꾼 단궁 | 1 | physical | none / 0% | 20 | 0.95초 | 6.0 | 4% | 감각 +1 |
-| wp_ash_wand | 잿빛 완드 | 1 | magic | none / 0% | 17 | 1.20초 | 5.5 | 2% | 지능 +1 |
-| wp_scout_dagger | 길잡이 단검 | 2 | physical | none / 0% | 28 | 0.72초 | 0.5 | 6% | 민첩 +1 |
-| wp_guard_mace | 보초 철퇴 | 2 | physical | none / 0% | 21 | 1.30초 | 0.65 | 2% | 체력 +1, 보호막 효과 +3% |
-| wp_spark_rod | 돌풍 막대 | 3 | magic | wind / 30% | 30 | 1.15초 | 5.2 | 3% | 바람 스킬 피해 +4% |
-| wp_frost_spear | 서리창 | 3 | physical | ice / 30% | 29 | 1.20초 | 1.2 | 3% | 정밀형 명중 +3%p |
-| wp_mercenary_greatsword | 용병 대검 | 4 | physical | none / 0% | 33 | 1.55초 | 0.9 | 4% | 액티브 공격 스킬 피해 +4% |
-| wp_runic_wand | 룬 완드 | 4 | magic | none / 0% | 35 | 1.10초 | 5.5 | 3% | 액티브 쿨타임 -3% |
-| wp_eagle_longbow | 매눈 장궁 | 5 | physical | none / 0% | 40 | 1.00초 | 7.0 | 7% | 정밀형 명중 +6%p |
-| wp_flame_blade | 화염 장검 | 5 | physical | fire / 30% | 45 | 1.08초 | 0.75 | 4% | 화염 스킬 피해 +5% |
-| wp_plague_staff | 대지 지팡이 | 6 | magic | earth / 30% | 52 | 1.30초 | 5.7 | 3% | 약화 지속시간 +15% |
-| wp_thunder_hammer | 질풍 망치 | 6 | physical | wind / 50% | 51 | 1.55초 | 0.7 | 3% | 기절 지속시간 +0.2초 |
-| wp_shadow_twinblade | 그림자 쌍검 | 7 | physical | none / 0% | 69 | 0.62초 | 0.5 | 9% | 기습 피해 +7% |
-| wp_guardian_blade | 수호자의 검 | 7 | physical | none / 0% | 55 | 1.08초 | 0.75 | 4% | 체력 +2, 보호막 효과 +6% |
-| wp_frost_archon_staff | 서리군주 지팡이 | 8 | magic | ice / 50% | 74 | 1.35초 | 5.8 | 4% | 둔화 효과 +5%p |
-| wp_volcanic_greatsword | 화산심장 대검 | 8 | physical | fire / 50% | 72 | 1.50초 | 0.95 | 5% | 화염 피해 +8% |
-| wp_tempest_longbow | 폭풍 장궁 | 9 | physical | wind / 30% | 84 | 0.90초 | 7.2 | 9% | 감각 +2, 정밀 명중 +10%p |
-| wp_worldroot_blade | 세계수 검 | 10 | physical | earth / 50% | 82 | 1.00초 | 0.8 | 6% | 힘 +4, 체력 +2, 부상 저항 +8%p |
-| wp_starfall_focus | 성락 핵 | 10 | magic | wind / 50% | 92 | 1.15초 | 6.0 | 6% | 지능 +4, 감각 +2, 액티브 쿨타임 -5% |
+보유 무기도 `EquipmentCatalogLogic:ProjectCurrentItem`에서 최신 기본 효과로 투영합니다. 과거 추가 옵션은 실제 스탯·전투·탐험 합산과 화면에서 제외하며 저장 원본, 인스턴스 ID, 잠금·장착·귀속·각인은 보존합니다.
 
+| ID | 이름 | Lv | 타입 | 속성/비중 | 기본 공격력 | 공격 간격 | 사거리(칸) | 치명타 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| wp_rust_sword | 녹슨 철검 | 1 | physical | none / 0% | 17 | 1.05초 | 2 | 3% |
+| wp_hunter_shortbow | 사냥꾼 단궁 | 1 | physical | none / 0% | 20 | 0.95초 | 4 | 4% |
+| wp_ash_wand | 잿빛 완드 | 1 | magic | none / 0% | 17 | 1.20초 | 1 | 2% |
+| wp_scout_dagger | 길잡이 단검 | 2 | physical | none / 0% | 28 | 0.72초 | 1 | 6% |
+| wp_guard_mace | 보초 철퇴 | 2 | physical | none / 0% | 21 | 1.30초 | 1 | 2% |
+| wp_spark_rod | 돌풍 막대 | 3 | magic | wind / 30% | 30 | 1.15초 | 1 | 3% |
+| wp_frost_spear | 서리창 | 3 | physical | ice / 30% | 29 | 1.20초 | 3 | 3% |
+| wp_mercenary_greatsword | 용병 대검 | 4 | physical | none / 0% | 33 | 1.55초 | 2 | 4% |
+| wp_runic_wand | 룬 완드 | 4 | magic | none / 0% | 35 | 1.10초 | 1 | 3% |
+| wp_eagle_longbow | 매눈 장궁 | 5 | physical | none / 0% | 40 | 1.00초 | 4 | 7% |
+| wp_flame_blade | 화염 장검 | 5 | physical | fire / 30% | 45 | 1.08초 | 2 | 4% |
+| wp_plague_staff | 대지 지팡이 | 6 | magic | earth / 30% | 52 | 1.30초 | 1 | 3% |
+| wp_thunder_hammer | 질풍 망치 | 6 | physical | wind / 50% | 51 | 1.55초 | 1 | 3% |
+| wp_shadow_twinblade | 그림자 쌍검 | 7 | physical | none / 0% | 69 | 0.62초 | 1 | 9% |
+| wp_guardian_blade | 수호자의 검 | 7 | physical | none / 0% | 55 | 1.08초 | 2 | 4% |
+| wp_frost_archon_staff | 서리군주 지팡이 | 8 | magic | ice / 50% | 74 | 1.35초 | 1 | 4% |
+| wp_volcanic_greatsword | 화산심장 대검 | 8 | physical | fire / 50% | 72 | 1.50초 | 2 | 5% |
+| wp_tempest_longbow | 폭풍 장궁 | 9 | physical | wind / 30% | 84 | 0.90초 | 4 | 9% |
+| wp_worldroot_blade | 세계수 검 | 10 | physical | earth / 50% | 82 | 1.00초 | 2 | 6% |
+| wp_starfall_focus | 성락 핵 | 10 | magic | wind / 50% | 92 | 1.15초 | 1 | 6% |
 
 ### 2.3 방어구 템플릿
 

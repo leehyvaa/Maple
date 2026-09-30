@@ -209,6 +209,31 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table WeaponStatLines(table item)
+		-- Shares the weapon's core stats across warehouse and equipment-picker details.
+		if item == nil or item.slot ~= "WEAPON" then return {} end
+		local bonuses = item.bonuses or {}
+		local copy = _PresentationCopyCatalogLogic
+		local magical = string.upper(bonuses.attackType or "") == "MAGIC"
+		local ranged = string.upper(bonuses.weaponType or "") == "RANGED"
+		local element = string.upper(bonuses.attackElement or "NONE")
+		local elements = { FIRE = "fire", ICE = "ice", WIND = "wind", EARTH = "earth" }
+		local lines = {
+			copy:Text("ui.warehouse.stat.weapon_type") .. "  " .. copy:Text(ranged and "ui.warehouse.stat.ranged" or "ui.warehouse.stat.melee"),
+			copy:Text("ui.warehouse.stat.attack_type") .. "  " .. copy:Text(magical and "ui.warehouse.stat.magic_type" or "ui.warehouse.stat.physical"),
+			copy:Text(magical and "ui.warehouse.stat.magic" or "ui.warehouse.stat.attack") .. "  " .. string.format("%.12g", magical and (bonuses.magic or 0) or (bonuses.attack or 0)),
+			copy:Text("ui.maintenance.attack_interval") .. "  " .. string.format("%.12g", (bonuses.attackIntervalMs or 0) / 1000),
+			copy:Text("ui.warehouse.stat.range") .. "  " .. tostring(1 + math.max(0, math.floor(bonuses.rangeBonusCells or 0))) .. " " .. copy:Text("ui.maintenance.range_cells"),
+			copy:Text("ui.warehouse.stat.critical_chance") .. "  " .. string.format("%.12g", (bonuses.criticalBp or 0) / 100) .. "%",
+			copy:Text("ui.warehouse.stat.attack_element") .. "  " .. copy:Text("ui.warehouse.stat.element_" .. (elements[element] or "none"))
+		}
+		if elements[element] ~= nil then
+			table.insert(lines, copy:Text("ui.warehouse.stat.element_share") .. "  " .. string.format("%.12g", (bonuses.elementShareBp or 0) / 100) .. "%")
+		end
+		return lines
+	end
+
+	@ExecSpace("ClientOnly")
 	method string FormatItemSpec(table snapshot, table item)
 		-- Evaluates format item spec without presentation side effects.
 		if item == nil then
@@ -219,6 +244,11 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 		if description == nil or description == "" then
 			description = self:SlotLabel(item.slot or "")
 				.. _PresentationCopyCatalogLogic:Text("ui.maintenance.150")
+		end
+		if item.slot == "WEAPON" then
+			return _PresentationCopyCatalogLogic:Text("ui.maintenance.083") .. self:SlotLabel(item.slot)
+				.. _PresentationCopyCatalogLogic:Text("ui.maintenance.084") .. tostring(item.equipmentLevel or item.minLevel or 1)
+				.. "\n" .. table.concat(self:WeaponStatLines(item), "\n")
 		end
 		return _PresentationCopyCatalogLogic:Text("ui.maintenance.083") .. self:SlotLabel(item.slot or "")
 			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.084") .. tostring(item.equipmentLevel or item.minLevel or 1)

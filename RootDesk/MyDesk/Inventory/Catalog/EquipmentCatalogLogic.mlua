@@ -232,7 +232,8 @@ script EquipmentCatalogLogic extends Logic
 				end
 			end
 			if entry.slot == "WEAPON" then
-				if (entry.damage_type ~= "physical" and entry.damage_type ~= "magic")
+				if next(entry.options) ~= nil
+					or (entry.damage_type ~= "physical" and entry.damage_type ~= "magic")
 					or (entry.element ~= "none" and entry.element ~= "fire" and entry.element ~= "ice"
 						and entry.element ~= "wind" and entry.element ~= "earth")
 					or (entry.attack or 0) <= 0 or (entry.base_attack_interval_sec or 0) <= 0
@@ -321,6 +322,10 @@ script EquipmentCatalogLogic extends Logic
 			local current = self:BuildInventoryItem(item.itemInstanceId or "", item.templateId or "", item.accountBound == true)
 			if current == nil then return projected end
 			local bonuses = _MasterDataValueLogic:CopyValue(item.bonuses or {})
+			if current.slot == "WEAPON" then
+				-- Only starter routing metadata survives; base stats come from the catalog.
+				bonuses = { roleLabel = bonuses.roleLabel, combatSkillId = bonuses.combatSkillId }
+			end
 			-- Clear template-owned optional fields too: a removed catalog option must not
 			-- survive merely because the fresh item omits its zero-valued property.
 			for _, key in ipairs({"str","agi","int","vit","sense","luck","attack","magic","maxHp",
@@ -390,8 +395,11 @@ script EquipmentCatalogLogic extends Logic
 				end
 			end
 		end
-		for _, option in ipairs(entry.options or {}) do
-			self:ApplyOption(bonuses, option)
+		-- Weapon customization lives in engraving sockets, never fixed catalog options.
+		if entry.slot ~= "WEAPON" then
+			for _, option in ipairs(entry.options or {}) do
+				self:ApplyOption(bonuses, option)
+			end
 		end
 		return {
 			itemInstanceId = instanceId, templateId = entry.id, kind = "EQUIPMENT", slot = entry.slot,

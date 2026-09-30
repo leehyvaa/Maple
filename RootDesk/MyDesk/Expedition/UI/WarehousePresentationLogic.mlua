@@ -210,8 +210,15 @@ script WarehousePresentationLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table EquipmentStatLines(table item)
+		-- Uses a fixed weapon stat contract; armor and accessories keep their own options.
 		if item == nil then return {} end
 		local policy = _ExpeditionMaintenanceRosterPolicyLogic
+		if item.slot == "WEAPON" then
+			local weaponLines = policy:WeaponStatLines(item)
+			table.insert(weaponLines, "")
+			table.insert(weaponLines, item.description or item.descriptionText or (policy:SlotLabel(item.slot) .. _PresentationCopyCatalogLogic:Text("ui.maintenance.150")))
+			return weaponLines
+		end
 		local lines = {}
 			local labels = {
 				attack=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.attack"),
