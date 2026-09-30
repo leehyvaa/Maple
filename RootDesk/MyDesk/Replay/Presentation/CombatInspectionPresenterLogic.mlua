@@ -63,7 +63,7 @@ script CombatInspectionPresenterLogic extends Logic
 			local stats=self:Find("/"..name.."/StatsNext")
 			if isvalid(stats) then
 				local subscription=stats:ConnectEvent(ButtonClickEvent,function(event)
-					self.StatPages[panelName]=self.StatPages[panelName]%3+1
+					self.StatPages[panelName]=self.StatPages[panelName]%2+1
 					_ExpeditionPresentationUILogic:PlayClick()
 					self:Refresh()
 				end)
@@ -251,6 +251,8 @@ script CombatInspectionPresenterLogic extends Logic
 		-- Rebind data, never handlers, when a slot changes ownership or page.
 		if self.Slots[entity.Id]~=nil then return end
 		self.Slots[entity.Id]={entity=entity}
+		local count=entity:GetChildByName("Count")
+		if isvalid(count) then _UILogic:SetSiblingIndex(count.UITransformComponent,1000000) end
 		local enter=entity:ConnectEvent(UITouchEnterEvent,function(event) self.HoverSlot=entity.Id self:Tooltip() end)
 		local leave=entity:ConnectEvent(UITouchExitEvent,function(event)
 			if self.HoverSlot==entity.Id then self.HoverSlot="" self:Tooltip() end
@@ -271,7 +273,7 @@ script CombatInspectionPresenterLogic extends Logic
 		if not isvalid(parent) then return end
 		if overhead then
 			-- Center the visible icons, including +N, instead of reserving five slots on one side.
-			parent.UITransformComponent.RectSize=Vector2(math.max(1,math.min(count,#rows))*29-2,27)
+			parent.UITransformComponent.RectSize=Vector2(math.max(1,math.min(count,#rows))*38-2,36)
 		end
 		for index=1,count do
 			local entity=parent:GetChildByName("Slot"..tostring(index))
@@ -280,6 +282,7 @@ script CombatInspectionPresenterLogic extends Logic
 			local slot=self.Slots[entity.Id]
 			local row=rows[start+index-1]
 			slot.effect,slot.unitId,slot.overflow=row,id,overhead and index==count and #rows>count
+			slot.skill=nil
 			entity.Enable=row~=nil
 			if row~=nil then
 				local visual=self:Visual(row.skillId)
@@ -295,6 +298,8 @@ script CombatInspectionPresenterLogic extends Logic
 				entity.SpriteGUIRendererComponent.Color=row.kind=="DEBUFF" and Color(.7,.2,.3,1) or Color(.15,.5,.7,1)
 				entity:GetChildByName("Count").TextGUIRendererComponent.Text=slot.overflow and ("+"..tostring(#rows-count+1))
 					or ((row.cap>0 or row.count>1) and tostring(row.count) or "")
+				local badge=entity:GetChildByName("CountBackground")
+				if isvalid(badge) then badge.Enable=entity:GetChildByName("Count").TextGUIRendererComponent.Text~="" end
 			end
 		end
 	end
@@ -328,12 +333,23 @@ script CombatInspectionPresenterLogic extends Logic
 		panel:GetChildByName("Vitals").TextGUIRendererComponent.Text="HP "..self:Number(record.hp).." / "..self:Number(record.maxHp)
 			.."\nMP "..self:Number(record.mp).." / "..self:Number(record.maxMp)
 		local fields={
-			{{"attack","공격",false},{"magic","마력",false},{"physicalReductionBp","물리 방어",true},{"magicReductionBp","마법 방어",true},{"criticalBp","치명타",true}},
-			{{"attackSpeedBonusBp","공격 속도 증감",true},{"v2MoveSpeedBp","이동 속도 증감",true},{"rangeCells","사거리",false},{"dodgeBp","회피",true},{"v2SkillDamageBp","스킬 피해 증감",true}},
-			{{"naturalManaRateBp","마나 회복 증감",true},{"healingReductionBp","받는 회복 감소",true},{"healingDoneBp","주는 회복 증감",true},{"manaGuardBp","마나 보호",true},{"evolutionWeakenBp","공격 약화",true}}}
-		local statsText="시작 → 현재"..(self.Degraded and " · 기록 일부 누락" or "")
-		for _,field in ipairs(fields[self.StatPages[name]]) do statsText=statsText.."\n"..self:StatLine(entry,field[1],field[2],field[3]) end
-		panel:GetChildByName("Stats").TextGUIRendererComponent.Text=entry.data==nil and "이 기록에는 상세 정보가 없습니다" or statsText
+			{"attack","공격력",false},{"magic","마력",false},{"physicalReductionBp","물리 방어",true},{"magicReductionBp","마법 방어",true},
+			{"criticalBp","치명타 확률",true},{"dodgeBp","회피 확률",true},{"rangeCells","공격 사거리",false},{"attackSpeedBonusBp","공격 속도 증감",true},
+			{"v2MoveSpeedBp","이동 속도 증감",true},{"v2SkillDamageBp","스킬 피해 증감",true},
+			{"naturalManaRateBp","마나 회복 증감",true},{"healingReductionBp","받는 회복 감소",true},{"healingDoneBp","주는 회복 증감",true},
+			{"manaGuardBp","마나 보호",true},{"evolutionWeakenBp","공격 약화",true}}
+		panel:GetChildByName("Stats").TextGUIRendererComponent.Text=entry.data==nil and "상세 기록 없음" or (self.Degraded and "시작 → 현재 · 일부 누락" or "시작 → 현재")
+		for index=1,10 do
+			local row=panel:GetChildByName("StatRow"..tostring(index))
+			local field=fields[(self.StatPages[name]-1)*10+index]
+			if isvalid(row) then
+				row.Enable=field~=nil
+				if field~=nil then
+					row:GetChildByName("Label").TextGUIRendererComponent.Text=field[2]
+					row:GetChildByName("Value").TextGUIRendererComponent.Text=entry.data==nil and "—" or string.gsub(self:StatLine(entry,field[1],"",field[3]),"^%s+","")
+				end
+			end
+		end
 		local portrait=panel:GetChildByName("Portrait")
 		local avatar=portrait:GetChildByName("Avatar")
 		local monster=portrait:GetChildByName("Monster")
@@ -357,10 +373,31 @@ script CombatInspectionPresenterLogic extends Logic
 			end
 		end
 		local rows=self:Effects(entry)
-		local pages=math.max(1,math.ceil(#rows/12))
+		local skills=(entry.data or {}).skills or {}
+		local pages=math.max(1,math.ceil(#rows/12),math.ceil(#skills/6))
 		if self.Pages[name]>pages then self.Pages[name]=1 end
 		self:RenderSlots(panel,id,rows,(self.Pages[name]-1)*12+1,12,false)
-		panel:GetChildByName("Page").TextGUIRendererComponent.Text="적용 효과 "..tostring(#rows).."개 · "..tostring(self.Pages[name]).." / "..tostring(pages)
+		self:RenderSkills(panel,id,skills,(self.Pages[name]-1)*6+1)
+		panel:GetChildByName("Page").TextGUIRendererComponent.Text="스킬 "..tostring(#skills).." · 효과 "..tostring(#rows).." · "..tostring(self.Pages[name]).." / "..tostring(pages)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderSkills(Entity panel, string id, table skills, integer start)
+		-- The same authoritative deadlines drive monster, boss and character skill icons.
+		for index=1,6 do
+			local entity=panel:GetChildByName("Skill"..tostring(index))
+			if not isvalid(entity) then continue end
+			local skill=skills[start+index-1]
+			entity.Enable=skill~=nil
+			if skill~=nil then
+				self:BindSlot(entity)
+				local slot=self.Slots[entity.Id]
+				slot.skill,slot.effect,slot.unitId,slot.overflow=skill,nil,id,false
+				entity:GetChildByName("Icon").SpriteGUIRendererComponent.ImageRUID=DataRef(self:Visual(skill.skillId).iconRuid)
+				local dead=self.Records[id].record.dead
+				_MonsterInfoTooltipPresenterLogic:PaintCooldown(entity,dead and 0 or math.max(0,(skill.readyTick or 0)-self.Tick)*self.StepSeconds,(skill.durationTicks or 0)*self.StepSeconds)
+			end
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -369,8 +406,18 @@ script CombatInspectionPresenterLogic extends Logic
 		local panel=self:Find("/Tooltip")
 		if not isvalid(panel) then return end
 		local slot=self.Slots[self.HoverSlot]
-		panel.Enable=slot~=nil and isvalid(slot.entity) and slot.entity.EnabledInHierarchy and slot.effect~=nil
+		panel.Enable=slot~=nil and isvalid(slot.entity) and slot.entity.EnabledInHierarchy and (slot.effect~=nil or slot.skill~=nil)
 		if not panel.Enable then return end
+		if slot.skill~=nil then
+			local skill=slot.skill
+			local visual=self:Visual(skill.skillId)
+			local rule=_MonsterSkillCatalogLogic:Get(skill.skillId)
+			local body=rule~=nil and rule.description or _UniqueSkillEvolutionCatalogLogic:Describe(skill.skillId,1)
+			local remaining=math.max(0,(skill.readyTick or 0)-self.Tick)*self.StepSeconds
+			_MonsterInfoTooltipPresenterLogic:Apply(panel,visual.iconRuid,visual.name,"",remaining>0 and (self:Number(remaining).."초 후 사용 가능") or "사용 가능 / 상시 효과",body or "")
+			_MonsterInfoTooltipPresenterLogic:Show(panel)
+			return
+		end
 		local row=slot.effect
 		if row.expireTick>0 and row.expireTick<=self.Tick then panel.Enable=false return end
 		local visual=self:Visual(row.skillId)
@@ -404,8 +451,8 @@ script CombatInspectionPresenterLogic extends Logic
 			body=body.."\n"..(rule~=nil and rule.description or (row.kind=="DEBUFF" and visual.name.." 적용 중" or "스킬 효과 적용 중"))
 		end
 		if slot.overflow then body="누르면 전투 상세에서 모든 효과를 볼 수 있습니다." end
-		panel:GetChildByName("Body").TextGUIRendererComponent.Text=body
-		_UILogic:SetSiblingIndex(panel.UITransformComponent,1000000)
+		_MonsterInfoTooltipPresenterLogic:Apply(panel,slot.overflow and "" or visual.iconRuid,panel:GetChildByName("Title").TextGUIRendererComponent.Text,"","",body)
+		_MonsterInfoTooltipPresenterLogic:Show(panel)
 	end
 
 	@ExecSpace("ClientOnly")

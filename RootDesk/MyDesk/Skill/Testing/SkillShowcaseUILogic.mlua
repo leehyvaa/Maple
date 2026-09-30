@@ -397,6 +397,8 @@ script SkillShowcaseUILogic extends Logic
 			if entry ~= nil then
 				entity.TextGUIRendererComponent.Text = (index == self.Selected and "▶ " or "") .. entry.displayName
 					.. "  · " .. string.format(self:S("tier_stage"), tostring(entry.tier or 1)) .. " / " .. self:FamilyLabel(entry.family)
+				local icon = entity:GetChildByName("Icon")
+				if isvalid(icon) then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(_CombatInspectionPresenterLogic:Visual(entry.sourceSkillKey).iconRuid) end
 				if entry.monster then entity.TextGUIRendererComponent.Text=(index == self.Selected and "▶ " or "")..entry.displayName.." · "..entry.monsterName end
 				entity.SpriteGUIRendererComponent.Color = index == self.Selected and Color(0.2, 0.42, 0.48, 1) or Color(0.12, 0.19, 0.28, 1)
 			end
@@ -424,6 +426,8 @@ script SkillShowcaseUILogic extends Logic
 		end
 		_SkillShowcaseFeedbackLogic:Prepare(entry)
 		self:Label("/SkillName", entry.displayName)
+		local icon = self:Find("/SkillIcon/Icon")
+		if isvalid(icon) then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(_CombatInspectionPresenterLogic:Visual(entry.sourceSkillKey).iconRuid) end
 		local resource = #self.Clips == 0 and self:S("resource_none")
 			or string.format(self:S("resource_count"), tostring(#self.Clips))
 		self:Label("/Status", self:S("combat_connected") .. "  |  " .. resource)

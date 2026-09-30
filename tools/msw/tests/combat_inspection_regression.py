@@ -22,6 +22,7 @@ class InspectionProjection(unittest.TestCase):
 
     def setUp(self):
         effects.V2Effects.setUp(self)
+        self.h.load_class('UniqueSkillEvolutionRuntimeDomainLogic')
         self.h.lua.execute('''
             q=_CombatInspectionProjectionLogic
             function find(rows,key)
@@ -58,6 +59,25 @@ class InspectionProjection(unittest.TestCase):
             a.hp=0;a.alive=false;q:Publish(units,cues,4)
             assert(#q:Build(a,units,4).effects==0)
         ''')
+
+    def test_skill_deadlines_snapshot_refunds_and_idle_dedup(self):
+        self.h.lua.execute("""
+            fresh()
+            a.skills={{id='active',cooldownTicks=80},{id='active',cooldownTicks=80}}
+            a.cooldownUntil={active=81}; a.cooldownDurations={active=60}
+            a.evolutions={{rule={stageSkillId='unique',parameters={cooldownSec=5}},cooldown=101}}
+            local before=q:Build(a,units,21)
+            assert(#before.skills==2 and before.skills[1].readyTick==81)
+            assert(before.skills[1].durationTicks==60 and before.skills[2].readyTick==101)
+            q:Publish(units,cues,21);local n=#cues
+            q:Publish(units,cues,22);assert(#cues==n,'idle countdown must not emit snapshots')
+            a.cooldownUntil.active=61
+            a.evolutions[1].cooldown=91
+            q:Publish(units,cues,23);assert(#cues>n,'refund must emit new deadline')
+            assert(before.skills[1].readyTick==81 and before.skills[2].readyTick==101)
+            local after=q:Build(a,units,23)
+            assert(after.skills[1].readyTick==61 and after.skills[2].readyTick==91)
+        """)
 
     def test_shared_stacks_burst_only_on_threshold_not_expiry(self):
         self.h.lua.execute('''
@@ -105,6 +125,7 @@ class InspectionProjection(unittest.TestCase):
 class InspectionClient(unittest.TestCase):
     def setUp(self):
         self.h=create_harness()
+        self.h.load_class('MonsterInfoTooltipPresenterLogic')
         self.h.lua.execute('''
             function isvalid(e) return type(e)=='table' and not e.destroyed end
             function Vector2(x,y) return {x=x,y=y} end
@@ -162,7 +183,7 @@ class InspectionClient(unittest.TestCase):
             function entity()
                 serial=serial+1
                 local e={Id=tostring(serial),Enable=true,EnabledInHierarchy=true,children={},events={},
-                    UITransformComponent={},SpriteGUIRendererComponent={},TextGUIRendererComponent={},AvatarGUIRendererComponent={}}
+                    UITransformComponent={},SpriteGUIRendererComponent={},TextGUIRendererComponent={Text='',GetPreferredHeight=function() return 160 end},AvatarGUIRendererComponent={}}
                 function e:GetChildByName(name)
                     if not self.children[name] then self.children[name]=entity() end
                     return self.children[name]
@@ -174,7 +195,8 @@ class InspectionClient(unittest.TestCase):
             Color=setmetatable({white={}},{__call=function(_,r,g,b,a) return {r=r,g=g,b=b,a=a} end})
             DataRef=function(value) return value end
             PreserveSpriteType={AspectOnly=0}
-            ImageType={Simple=0}
+            ImageType={Simple=0,Filled=3}; FillMethodType={Radial360=4}
+            _InputService={GetCursorPosition=function() return Vector2(0,0) end}
             UITouchUpEvent='up';UITouchEnterEvent='enter';UITouchExitEvent='exit';ButtonClickEvent='click'
             _UILogic={SetSiblingIndex=function() end}
             _UIScreenStateLogic={CurrentLayer='BASE',CurrentScreen='NODE'}
@@ -199,7 +221,7 @@ class InspectionClient(unittest.TestCase):
             local slot=p:Find('/Selected'):GetChildByName('Slot1')
             slot.events.enter({})
             assert(p:Find('/Tooltip').Enable)
-            assert(p:Find('/Tooltip'):GetChildByName('Body').TextGUIRendererComponent.Text:find('5초 남음',1,true))
+            assert(p:Find('/Tooltip'):GetChildByName('Description').TextGUIRendererComponent.Text:find('5초 남음',1,true))
             local overflow=mob.hpText:GetChildByName('InspectionStrip'):GetChildByName('Slot5')
             assert(overflow:GetChildByName('Count').TextGUIRendererComponent.Text=='+10')
             p:Find('/Selected/Page').events.click({});assert(p.Pages.Selected==2)

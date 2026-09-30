@@ -372,7 +372,7 @@ def create_harness():
     load_class('SupportPolicyCatalogLogic')
     lua.execute('assert(_SupportPolicyCatalogLogic:EnsureLoaded())')
     load_class('MutationCatalogLogic')
-    load_class('CombatSpatialCatalogLogic', {'LoadSpatialRules', 'BuildDeploymentRules', 'GetDeploymentRules'})
+    load_class('CombatSpatialCatalogLogic')
     lua.globals().authoredCombatDeployment = lua.eval('_CombatSpatialCatalogLogic:GetDeploymentRules()')
     for name in ['DungeonExperienceLogic', 'OperationalRequestApplicationLogic', 'DiagnosticLogLogic', 'CoreSchemaLogic', 'RequestPayloadCodecLogic', 'MutationDifficultyPolicyLogic',
                  'MutationSchedulePolicyLogic', 'UtcSchedulePolicyLogic', 'SkillMasteryProgressPolicyLogic', 'GameRequestBridgeSupportLogic',

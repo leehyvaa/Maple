@@ -13,7 +13,7 @@ from mlua_test_harness import create_harness, ROOT
 class ShowcaseFeedback(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
-        for cls in ('SkillShowcaseStatusLogic', 'SkillShowcaseFeedbackLogic'):
+        for cls in ('MonsterInfoTooltipPresenterLogic', 'SkillShowcaseStatusLogic', 'SkillShowcaseFeedbackLogic'):
             self.h.load_class(cls)
         catalogs = ROOT / 'RootDesk/MyDesk/Data/Catalogs'
         def read_rows(name):
@@ -23,7 +23,7 @@ class ShowcaseFeedback(unittest.TestCase):
         cues = read_rows('AudioCueData.csv')
         rules = {}
         for r in monsters:
-            rules[r['skillId']] = dict(parameters=json.loads(r['parametersJson']), monster=True, iconRuid=r['iconRuid'])
+            rules[r['skillId']] = dict(parameters=json.loads(r['parametersJson']), monster=True, kind=r['kind'], iconRuid=r['iconRuid'])
         for r in uniques:
             rules[r['stageSkillId']] = dict(parameters=json.loads(r['parametersJson']), family=r['familyId'],
                                            activationMode=r['activationMode'], iconRuid=r['iconRuid'])
@@ -47,16 +47,18 @@ class ShowcaseFeedback(unittest.TestCase):
                 return {UITransformComponent={RectSize={x=122.4,y=159.8}}, children=children or {},
                     GetChildByName=function(self,name) return self.children[name] end}
             end
+            ImageType={Filled=3}; FillMethodType={Radial360=4}
             nodes={}
             for _,phase in ipairs({'CAST','HIT'}) do nodes['/Audio/'..phase]={SoundComponent=speaker()} end
             for _,side in ipairs({'Caster','Target'}) do
                 local strip=entity()
                 for i=1,5 do
-                    local slot=entity({Icon={SpriteGUIRendererComponent={}},Count={TextGUIRendererComponent={}}})
+                    local slot=entity({Icon={SpriteGUIRendererComponent={}},Count={TextGUIRendererComponent={},UITransformComponent={}},CountBackground=entity()})
                     slot.SpriteGUIRendererComponent={}; strip.children['Slot'..i]=slot
                 end
                 nodes['/Stage/'..side]=entity({PreviewStatus=strip})
             end
+            nodes['/SkillIcon']=entity({Cooldown={SpriteGUIRendererComponent={}},CooldownText={TextGUIRendererComponent={}}})
             actor={entity=nodes['/Stage/Caster']}
             _SkillShowcaseUILogic={Find=function(self,p) return nodes[p] end,Label=function() end}
             _MonsterSkillCatalogLogic={Get=function(self,id) return rules[id] end}
@@ -64,6 +66,7 @@ class ShowcaseFeedback(unittest.TestCase):
             _CombatInspectionPresenterLogic={Visual=function(self,id) return rules[id] end}
             _AutoBattlerAdoptionCatalogLogic={GetAudioCue=function(self,key) return cues[key] end}
             _SoundService={LoadSound=function() end}
+            _UILogic={SetSiblingIndex=function(self,transform,index) transform.siblingIndex=index end}
             _AudioCueLogic={SettingsReady=true,MasterVolume=1,SFXVolume=1,
                 OutputVolume=function(self,v) return v*self.MasterVolume*self.SFXVolume end}
             function selectSkill(id) f:Clear(); f:Prepare({sourceSkillKey=id,monster=rules[id].monster==true}) end
@@ -72,6 +75,28 @@ class ShowcaseFeedback(unittest.TestCase):
 
     def runlua(self, code):
         self.h.lua.execute(code)
+
+    def test_cooldown_progress_completion_restart_and_selection_reset(self):
+        self.runlua("""
+            selectSkill('skill_monster_mon_orange_mushroom'); f:Launch(actor)
+            local duration=f.CooldownDuration
+            local icon=nodes['/SkillIcon']
+            local overlay=icon.children.Cooldown
+            assert(duration>0 and overlay.Enable and overlay.SpriteGUIRendererComponent.FillAmount==1)
+            f:Update(duration/2,actor)
+            assert(math.abs(overlay.SpriteGUIRendererComponent.FillAmount-.5)<.00001)
+            assert(overlay.SpriteGUIRendererComponent.FillOrigin==2)
+            assert(not overlay.SpriteGUIRendererComponent.FillClockWise)
+            f:Update(duration/2,actor)
+            assert(not overlay.Enable and icon.children.CooldownText.TextGUIRendererComponent.Text=='')
+            recast(); assert(overlay.Enable and overlay.SpriteGUIRendererComponent.FillAmount==1)
+            f:Clear(); assert(not overlay.Enable)
+            for id,rule in pairs(rules) do
+                if rule.monster and rule.kind=='PASSIVE' then
+                    selectSkill(id); f:Launch(actor); assert(not overlay.Enable); break
+                end
+            end
+        """)
 
     def test_all_201_profiles_and_audio_are_resolvable(self):
         self.runlua('''
@@ -137,6 +162,8 @@ class ShowcaseFeedback(unittest.TestCase):
             f:Update(1,actor); assert(f.Rows['Target:STAT:attack'].count==3)
             local strip=nodes['/Stage/Target'].children.PreviewStatus
             assert(strip.Enable and strip.children.Slot1.children.Count.TextGUIRendererComponent.Text=='3')
+            assert(strip.children.Slot1.children.CountBackground.Enable)
+            assert(strip.children.Slot1.children.Count.UITransformComponent.siblingIndex==1000000)
             assert(math.abs(strip.UITransformComponent.anchoredPosition.y-(159.8*2/3+4))<.00001)
             f:Update(3.1,actor); assert(next(f.Rows)==nil and not strip.Enable)
         ''')

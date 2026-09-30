@@ -22,6 +22,28 @@ script CombatInspectionProjectionLogic extends Logic
 			count=count or 1, cap=cap or 0, expireTick=expiry or 0, values=values or {}})
 	end
 
+	method table Skills(table unit)
+		-- Copy authoritative deadlines, not remaining values, so idle ticks do not inflate replays.
+		local rows, seen = {}, {}
+		for _,skill in ipairs(unit.skills or {}) do
+			if skill.id ~= nil and not seen[skill.id] then
+				seen[skill.id] = true
+				table.insert(rows,{skillId=skill.id,readyTick=(unit.cooldownUntil or {})[skill.id] or 0,
+					durationTicks=(unit.cooldownDurations or {})[skill.id] or skill.cooldownTicks or 0})
+			end
+		end
+		for _,state in ipairs(unit.evolutions or (unit.evolution ~= nil and {unit.evolution} or {})) do
+			local rule = state.rule or {}
+			local id = rule.stageSkillId or ""
+			if id ~= "" and not seen[id] then
+				seen[id] = true
+				table.insert(rows,{skillId=id,readyTick=state.cooldown or 0,
+					durationTicks=_UniqueSkillEvolutionRuntimeDomainLogic:Ticks((rule.parameters or {}).cooldownSec or 0)})
+			end
+		end
+		return rows
+	end
+
 	method table Build(table unit, table units, integer tick)
 		-- Read after each simulation step; projection cannot mutate a unit or draw random numbers.
 		local rows = {}
@@ -111,7 +133,7 @@ script CombatInspectionProjectionLogic extends Logic
 			end
 		end
 		table.sort(rows,function(a,b) return a.key<b.key end)
-		return {stats=self:Stats(unit),effects=rows}
+		return {stats=self:Stats(unit),effects=rows,skills=self:Skills(unit)}
 	end
 
 	method string Signature(table snapshot)

@@ -7,6 +7,8 @@ script SkillShowcaseFeedbackLogic extends Logic
 	property string SkillId = ""
 	property number Clock = 0
 	property number LoadingAge = 0
+	property number CooldownDuration = 0
+	property number CooldownUntil = 0
 	property boolean AwaitingImpact = false
 
 	@ExecSpace("ClientOnly")
@@ -14,6 +16,9 @@ script SkillShowcaseFeedbackLogic extends Logic
 		-- Preload isolated preview voices before native motion starts; retain unexpired stacks on recast.
 		self:StopSounds()
 		self.SkillId = entry.sourceSkillKey
+		local rule = entry.monster and _MonsterSkillCatalogLogic:Get(self.SkillId) or _UniqueSkillEvolutionCatalogLogic:Get(self.SkillId,1)
+		self.CooldownDuration = rule ~= nil and (rule.parameters or {}).cooldownSec or 0
+		if entry.monster and rule ~= nil and rule.kind ~= "ACTIVE" then self.CooldownDuration = 0 end
 		self.Profile = _SkillShowcaseStatusLogic:Describe(entry)
 		_SkillShowcaseUILogic:Label("/Stage/EnemyLabel", self.Profile.allyTarget and "지원 표적\n오른쪽 두 열" or "표적\n오른쪽 두 열")
 		self.LoadingAge = 0
@@ -74,6 +79,8 @@ script SkillShowcaseFeedbackLogic extends Logic
 	method void Launch(table actor)
 		-- The motion/effect pipeline has actually started, so admit cast and then contact feedback.
 		self:Sound("CAST")
+		self.CooldownUntil = self.Clock + self.CooldownDuration
+		_MonsterInfoTooltipPresenterLogic:PaintCooldown(_SkillShowcaseUILogic:Find("/SkillIcon"),self.CooldownDuration,self.CooldownDuration)
 		self.AwaitingImpact = true
 		self:ObserveImpact(actor)
 	end
@@ -124,8 +131,8 @@ script SkillShowcaseFeedbackLogic extends Logic
 				local size = actor.UITransformComponent.RectSize
 				strip.UITransformComponent.anchoredPosition = Vector2(0,size.y*2/3+4)
 				strip.Enable = #rows>0
-				local width = math.min(5,#rows)*30-2
-				strip.UITransformComponent.RectSize = Vector2(math.max(28,width),28)
+				local width = math.min(5,#rows)*38-2
+				strip.UITransformComponent.RectSize = Vector2(math.max(36,width),36)
 				for i=1,5 do
 					local slot = strip:GetChildByName("Slot" .. tostring(i))
 					local row = rows[i]
@@ -135,7 +142,11 @@ script SkillShowcaseFeedbackLogic extends Logic
 							local visual = _CombatInspectionPresenterLogic:Visual(row.skillId)
 							slot.SpriteGUIRendererComponent.Color = row.buff and Color(.15,.5,.7,1) or Color(.7,.2,.3,1)
 							slot:GetChildByName("Icon").SpriteGUIRendererComponent.ImageRUID = DataRef(visual.iconRuid)
-							slot:GetChildByName("Count").TextGUIRendererComponent.Text = tostring(row.count)
+							local count = slot:GetChildByName("Count")
+							count.TextGUIRendererComponent.Text = tostring(row.count)
+							_UILogic:SetSiblingIndex(count.UITransformComponent,1000000)
+							local badge = slot:GetChildByName("CountBackground")
+							if isvalid(badge) then badge.Enable = true end
 						end
 					end
 				end
@@ -147,6 +158,7 @@ script SkillShowcaseFeedbackLogic extends Logic
 	method void Update(number delta, table actor)
 		-- Expire statuses and run authored pulse intervals even after the one-shot visual finishes.
 		self.Clock += delta
+		_MonsterInfoTooltipPresenterLogic:PaintCooldown(_SkillShowcaseUILogic:Find("/SkillIcon"),math.max(0,self.CooldownUntil-self.Clock),self.CooldownDuration)
 		self.LoadingAge += delta
 		for _,track in pairs(self.Tracks) do
 			track.speaker.Volume = _AudioCueLogic.SettingsReady and _AudioCueLogic:OutputVolume(track.volume) or 0
@@ -185,6 +197,8 @@ script SkillShowcaseFeedbackLogic extends Logic
 		self:StopSounds()
 		self.Rows, self.Jobs, self.Profile = {}, {}, {}
 		self.SkillId, self.Clock, self.LoadingAge = "", 0, 0
+		self.CooldownUntil, self.CooldownDuration = 0, 0
+		_MonsterInfoTooltipPresenterLogic:PaintCooldown(_SkillShowcaseUILogic:Find("/SkillIcon"),0,0)
 		self:Render()
 	end
 end

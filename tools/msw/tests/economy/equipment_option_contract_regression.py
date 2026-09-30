@@ -918,6 +918,26 @@ class EquipmentOptionContract(unittest.TestCase):
         self.assertEqual(values[1], len(enabled_ids))
         self.assertEqual(values[2], "")
 
+        # Old saved gear uses the current range without rewriting its instance.
+        ranges = {
+            "wp_rust_sword": 1, "wp_mercenary_greatsword": 1, "wp_flame_blade": 1,
+            "wp_guardian_blade": 1, "wp_volcanic_greatsword": 1, "wp_worldroot_blade": 1,
+            "wp_frost_spear": 2, "wp_hunter_shortbow": 3,
+            "wp_eagle_longbow": 3, "wp_tempest_longbow": 3,
+        }
+        project = self.h.lua.eval("""function(templateId)
+            local fresh = _EquipmentCatalogLogic:BuildInventoryItem("owned", templateId, true)
+            local saved = _MasterDataValueLogic:CopyValue(fresh)
+            saved.bonuses.rangeBonusCells = 0
+            saved.locked = true
+            local current = _EquipmentCatalogLogic:ProjectCurrentItem(saved)
+            return fresh.bonuses.rangeBonusCells, current.bonuses.rangeBonusCells,
+                saved.bonuses.rangeBonusCells, current.itemInstanceId, current.locked
+        end""")
+        for template_id, bonus in ranges.items():
+            with self.subTest(template=template_id):
+                self.assertEqual(project(template_id), (bonus, bonus, 0, "owned", True))
+
     def _equipment_entry(self, row):
         entry = {
             "id": row["templateId"],

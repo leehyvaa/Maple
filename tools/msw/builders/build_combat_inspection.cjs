@@ -4,6 +4,8 @@ const {UIBuilder} = require('./lib/project_ui_builder.cjs');
 const root = path.resolve(__dirname, '../../..');
 const file = path.join(root, 'ui/ExpeditionPresentationUI.ui');
 const b = UIBuilder.read(file);
+const {cooldown,stackBadge}=require('./lib/skill_icon_ui.cjs');
+const {authorInfoTooltip}=require('./lib/monster_info_tooltip_layout.cjs');
 const board = 'SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame';
 const overlay = board + '/Inspection';
 const assets = require(path.join(root, 'Docs/Assets/HomeBlueSoftVolumeAssets.json'));
@@ -21,30 +23,37 @@ function slot(p, x, y, size) {
   b.sprite(p+'/Icon',{anchor:'middle-center',pivot:[.5,.5],pos:[0,0],rect_size:[size-4,size-4],image_ruid:statusIcon,sprite_type:0,color:'#FFFFFF',raycast:false});
   // Square skill sprites have an authored corner pivot; use the UI rect, not the source pivot.
   b.patchComponent(p+'/Icon','MOD.Core.SpriteGUIRendererComponent',{PreserveSprite:0,LocalPosition:{x:0,y:0}});
-  b.text(p+'/Count','',{anchor:'bottom-right',pivot:[1,0],pos:[-1,0],rect_size:[size-2,18],size:16,bold:true,color:'#FFFFFF',outline:true,alignment:8,raycast:false});
+  stackBadge(b,p,size);
 }
-b.empty(overlay,{anchor:'stretch',enable:false});
+// Match the board's fixed reference rect; a stretch-only empty can retain its 100px authoring rect in Maker.
+const boardSize=b.getComponent(board,'MOD.Core.UITransformComponent').RectSize;
+b.empty(overlay,{anchor:'middle-center',pivot:[.5,.5],pos:[0,0],rect_size:[boardSize.x,boardSize.y],enable:false});
 for (const name of ['Boss','Selected']) {
-  const p = overlay + '/' + name;
-  b.sprite(p,{anchor:name==='Boss'?'top-left':'top-right',pivot:name==='Boss'?[0,1]:[1,1],pos:name==='Boss'?[12,-176]:[-12,-176],rect_size:[324,490],image_ruid:skin,sprite_type:1,color:'#FFFFFF',raycast:true,enable:false});
-  text(p+'/Title',name==='Boss'?'보스':'전투 상세',16,12,220,24,22);
-  b.button(p+'/Action',name==='Boss'?'다음':'닫기',{anchor:'top-right',pos:[-10,-10],rect_size:[66,30],font_size:18});
-  b.mask(p+'/Portrait',{anchor:'top-left',pivot:[0,1],pos:[16,-50],rect_size:[88,96]});
-  b.sprite(p+'/Portrait/Monster',{anchor:'middle-center',pivot:[.5,.5],pos:[0,0],rect_size:[84,92],sprite_type:0,color:'#FFFFFF',raycast:false});
-  b.patchComponent(p+'/Portrait/Monster','MOD.Core.SpriteGUIRendererComponent',{PreserveSprite:1});
-  b.avatar(p+'/Portrait/Avatar',{anchor:'middle-center',pos:[0,-10],rect_size:[86,116],raycast:false,preserve_avatar:0,play_rate:0});
-  b.addComponent(p+'/Portrait/Avatar','MOD.Core.CostumeManagerComponent');
-  text(p+'/Name','',116,50,192,48,22);
-  text(p+'/Vitals','',116,102,192,46,18);
-  text(p+'/Stats','',16,164,292,146,18);
-  text(p+'/EffectsLabel','적용 효과',16,318,180,24,20);
-  b.button(p+'/StatsNext','다른 스탯',{anchor:'top-right',pivot:[1,1],pos:[-16,-317],rect_size:[96,25],font_size:16});
-  for(let i=1;i<=12;i++) slot(p+'/Slot'+i,21+(i-1)%6*48,350+Math.floor((i-1)/6)*48,42);
-  b.button(p+'/Page','효과 더 보기',{anchor:'bottom-center',pivot:[.5,0],pos:[0,12],rect_size:[292,26],font_size:17});
+ const p=overlay+'/'+name;
+ b.sprite(p,{anchor:name==='Boss'?'top-left':'top-right',pivot:name==='Boss'?[0,1]:[1,1],pos:name==='Boss'?[12,-176]:[-12,-176],rect_size:[480,740],image_ruid:skin,sprite_type:1,color:'#FFFFFF',raycast:true,enable:false});
+ text(p+'/Title',name==='Boss'?'보스 상세':'전투 상세',16,12,300,30,26);
+ b.button(p+'/Action',name==='Boss'?'다음':'닫기',{anchor:'top-right',pos:[-12,-10],rect_size:[76,34],font_size:22});
+ b.mask(p+'/Portrait',{anchor:'top-left',pivot:[0,1],pos:[16,-50],rect_size:[88,96]});
+ b.sprite(p+'/Portrait/Monster',{rect_size:[84,92],sprite_type:0,color:'#FFFFFF',raycast:false});
+ b.patchComponent(p+'/Portrait/Monster','MOD.Core.SpriteGUIRendererComponent',{PreserveSprite:1});
+ b.avatar(p+'/Portrait/Avatar',{pos:[0,-10],rect_size:[86,116],raycast:false,preserve_avatar:0,play_rate:0});
+ b.addComponent(p+'/Portrait/Avatar','MOD.Core.CostumeManagerComponent');
+ text(p+'/Name','',116,50,308,48,26);text(p+'/Vitals','',116,100,308,52,23);
+ text(p+'/Stats','',16,155,286,27,20);
+ b.button(p+'/StatsNext','다른 스탯',{anchor:'top-right',pos:[-16,-153],rect_size:[112,32],font_size:20});
+ for(let i=1;i<=10;i++) {
+  const row=p+'/StatRow'+i;const x=16+(i-1)%2*228,y=190+Math.floor((i-1)/2)*52;
+  b.sprite(row,{anchor:'top-left',pos:[x,-y],rect_size:[220,48],image_ruid:assets.assets.find(a=>a.id==='panel-row').ruid,sprite_type:0,color:'#FFFFFF',raycast:false});
+  text(row+'/Label','',8,2,204,22,20);text(row+'/Value','',8,25,204,22,22);
+ }
+ text(p+'/SkillsLabel','보유 스킬',16,459,280,28,23);
+ for(let i=1;i<=6;i++){slot(p+'/Skill'+i,29+(i-1)*74,494,52);cooldown(b,p+'/Skill'+i,48);}
+ text(p+'/EffectsLabel','적용 효과',16,555,280,28,23);
+ for(let i=1;i<=12;i++)slot(p+'/Slot'+i,33+(i-1)%6*74,591+Math.floor((i-1)/6)*50,44);
+ b.button(p+'/Page','효과 더 보기',{anchor:'bottom-center',pivot:[.5,0],pos:[0,12],rect_size:[448,30],font_size:20});
 }
-b.sprite(overlay+'/Tooltip',{anchor:'bottom-center',pos:[0,22],rect_size:[520,270],image_ruid:skin,sprite_type:1,color:'#FFFFFF',raycast:false,enable:false});
-text(overlay+'/Tooltip/Title','',18,14,484,30,23);
-text(overlay+'/Tooltip/Body','',18,50,484,205,18);
+if(b.find(overlay+'/Tooltip/Body'))b.remove(overlay+'/Tooltip/Body');
+authorInfoTooltip(b,overlay+'/Tooltip');
 // Runtime clones inherit their input receiver and overhead strip from these templates.
 // Remove children left by pre-template branch merges, whose numbered parents no longer exist.
 for(let i=1;i<=5;i++) {
@@ -57,8 +66,8 @@ for(let i=1;i<=5;i++) {
 }
 for(const prefix of ['Party','Monster']) {
   const strip=board+'/GridSurface/'+prefix+'HPTemplate/InspectionStrip';
-  b.empty(strip,{anchor:'middle-center',pivot:[.5,0],pos:[0,112],rect_size:[143,27],enable:false});
-  for(let j=1;j<=5;j++)slot(strip+'/Slot'+j,(j-1)*29,0,27);
+  b.empty(strip,{anchor:'middle-center',pivot:[.5,0],pos:[0,112],rect_size:[186,36],enable:false});
+  for(let j=1;j<=5;j++)slot(strip+'/Slot'+j,(j-1)*38,0,36);
 }
 for(const prefix of ['EnemySlime','RivalAvatar']) {
   const actor=board+'/GridSurface/'+prefix+'Template';
