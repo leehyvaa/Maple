@@ -4,7 +4,7 @@
 
 정본은 `icon_policy.json`입니다. 미사용 공격/방어/개별 스탯 원화와 중복된 전용 그림 23종을 활성 파일·카탈로그에서 제거했습니다. 기존 그룹 업로드의 RUID만 manifest의 `retiredResources`에 기록하며, 새 빌드가 해당 그림을 사용하거나 재생성하지 않습니다. HEALING_DONE_DOWN은 이전 음수 회복 효과 표시와 호환되도록 기본 디버프 그림을 사용하며 일반 목록에 표시하지 않습니다.
 
-- 원본: 고유스킬 공식 아이콘 50종을 참고해 내장 `imagegen`으로 개별 제작한 32×32 RGBA PNG. 얇은 둥근 사각 테두리·밝은 내부 배경·큰 중심 그림·픽셀 명암을 맞췄으며 바깥 모서리는 투명합니다. 생성 문구는 `manifest.json`에 보존합니다. 이전 수작업 SVG와 재생성 스크립트는 폐기했습니다. 수정 시 PNG를 참조해 `imagegen`으로 편집하고 다시 그룹에 등록합니다.
+- 원본: 고유스킬 공식 아이콘 50종을 참고해 내장 `imagegen`으로 개별 제작한 32×32 RGBA PNG. 얇은 둥근 사각 테두리·밝은 내부 배경·큰 단일 사물/흰 인물·굵은 외곽선·2~3단계 명암·주변 효과 1~2개 이하로 실제 32px 식별성을 맞췄으며 바깥 모서리는 투명합니다. 생성 문구는 `manifest.json`에 보존합니다. 이전 수작업 SVG와 재생성 스크립트는 폐기했습니다. 수정 시 PNG를 참조해 `imagegen`으로 편집하고 다시 그룹에 등록합니다.
 - 등록: 그룹 **D3vBO**, `sprite/skill`. 실제 RUID와 파일 경로는 `manifest.json`입니다.
 - 연결: `apply_catalog.py` → `PresentationAssetData.csv`·`PresentationAssetVariantData.csv`(PC/모바일)·`CombatStatusPresentationData.csv`·로케일. 표시 카탈로그만 등록하며 새 스킬이나 게임 효과를 만들지 않습니다.
 - 표시: `PartyStatusHudUI`의 4열×2행 상태 슬롯, 원색 `ImageType.Simple`. 탐험은 남은 던전 틱과 대상 대원을 판정하고, 전투는 SPAWN 이후 초기 상태 cue부터 표시합니다.

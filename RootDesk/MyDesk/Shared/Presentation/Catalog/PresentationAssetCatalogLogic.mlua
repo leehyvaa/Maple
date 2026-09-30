@@ -25,6 +25,7 @@ script PresentationAssetCatalogLogic extends Logic
 
 	property boolean IsReady = false
 
+	property table ResolvedRuids = nil
 
 
 
@@ -357,12 +358,26 @@ script PresentationAssetCatalogLogic extends Logic
 
 	method string GetRuid(string assetKey)
 		-- Resolves one RUID and reports missing keys instead of silently rendering nothing.
-		local entry = self:Get(assetKey)
+		-- Both catalogs and the platform are fixed for the session, so a resolved RUID is memoized:
+		-- screens call this for every tab and card on each render, and the entry copy plus the
+		-- variant fallback walk dominated their cost.
+		local resolved = self.ResolvedRuids ~= nil and self.ResolvedRuids[assetKey] or nil
+		if resolved ~= nil then
+			return resolved
+		end
+		local entry = self:EnsureLoaded() and self.Entries[assetKey] or nil
 		if entry == nil then
 			log_error("DE-ASSET KEY_MISSING key=" .. assetKey)
 			return ""
 		end
-		return _PresentationAssetVariantCatalogLogic:Resolve(assetKey, entry.ruid)
+		local ruid = _PresentationAssetVariantCatalogLogic:Resolve(assetKey, entry.ruid)
+		if ruid ~= "" then
+			if self.ResolvedRuids == nil then
+				self.ResolvedRuids = {}
+			end
+			self.ResolvedRuids[assetKey] = ruid
+		end
+		return ruid
 	end
 
 	method string FindRuid(string category, string ownerId, string slot)
