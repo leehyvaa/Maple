@@ -22,6 +22,7 @@ class ShowcaseBoard(unittest.TestCase):
             _PlacementCombatEffectsPresenterLogic={ReleasePassiveEffects=function() end,ResetSkillEffect=function() calls.reset=calls.reset+1 end,
                 ReleaseMotion=function() end,UpdateSkillProjectile=function() end,UpdatePassiveEffects=function() end}
             _AvatarMotionPresenterLogic={PlayBodyActionState=function() end}
+            _SkillShowcaseFeedbackLogic={Clear=function() end,Prepare=function() end,Update=function() end,Ready=function() return true end}
             _PresentationCopyCatalogLogic={Text=function(self,key) return key end}
             MapleAvatarBodyActionState={Stand=0}
             ui:ResetPlacement()
@@ -150,6 +151,27 @@ class ShowcaseBoard(unittest.TestCase):
             ui:BeginPlacement(-1,ui:BoardPoint(1));ui._T.started=true;ui:StopPlayback()
             assert(ui._T.boardDrag==nil and not ui._T.started)
             ui:DragPlacement(-1,ui:BoardPoint(2));assert(ui.CasterCell==1)
+        ''')
+
+    def test_visual_end_keeps_status_until_expiry_but_stop_clears_it(self):
+        self.runlua('''
+            local clears=0
+            _SkillShowcaseFeedbackLogic.Clear=function() clears=clears+1 end
+            ui._T.root={EnabledInHierarchy=true};ui._T.started=true
+            ui:OnUpdate(4.1);assert(clears==0 and not ui._T.started)
+            ui:StopPlayback();assert(clears==1)
+        ''')
+
+    def test_slow_audio_load_does_not_cancel_or_advance_cycle(self):
+        self.runlua('''
+            _SkillShowcaseFeedbackLogic.Ready=function() return false end
+            ui._T.root={EnabledInHierarchy=true};ui._T.pending=true;ui.CycleMode=2
+            ui.StartReadyMotion=function() error('audio is not loaded') end
+            ui.Play=function() error('cycle advanced while loading') end
+            ui:OnUpdate(5.1);assert(ui._T.pending and ui.MotionAge==0)
+            _SkillShowcaseFeedbackLogic.Ready=function() return true end
+            ui.StartReadyMotion=function(self) self._T.pending=false; self._T.started=true; self.Elapsed=0 end
+            ui:OnUpdate(.1);assert(ui._T.started and ui.Elapsed==0)
         ''')
 
 if __name__=='__main__': unittest.main(verbosity=2)

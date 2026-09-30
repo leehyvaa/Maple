@@ -1,0 +1,190 @@
+@Logic
+script SkillShowcaseFeedbackLogic extends Logic
+	property table Tracks = {}
+	property table Rows = {}
+	property table Jobs = {}
+	property table Profile = {}
+	property string SkillId = ""
+	property number Clock = 0
+	property number LoadingAge = 0
+	property boolean AwaitingImpact = false
+
+	@ExecSpace("ClientOnly")
+	method void Prepare(table entry)
+		-- Preload isolated preview voices before native motion starts; retain unexpired stacks on recast.
+		self:StopSounds()
+		self.SkillId = entry.sourceSkillKey
+		self.Profile = _SkillShowcaseStatusLogic:Describe(entry)
+		_SkillShowcaseUILogic:Label("/Stage/EnemyLabel", self.Profile.allyTarget and "지원 표적\n오른쪽 두 열" or "표적\n오른쪽 두 열")
+		self.LoadingAge = 0
+		for _,phase in ipairs({"CAST","HIT"}) do
+			local key = "SKILL_" .. phase .. ":" .. self.SkillId
+			local cue = _AutoBattlerAdoptionCatalogLogic:GetAudioCue(key)
+			if cue == nil then
+				key = self.Profile.selfTarget and "BUFF_APPLY" or (phase=="CAST" and "MAGIC_RELEASE" or "BASIC_HIT")
+				cue = _AutoBattlerAdoptionCatalogLogic:GetAudioCue(key)
+			end
+			local entity = _SkillShowcaseUILogic:Find("/Audio/" .. phase)
+			if cue ~= nil and cue.enabled and string.len(cue.ruid or "")==32 and isvalid(entity) then
+				local speaker = entity.SoundComponent
+				if speaker ~= nil then
+					speaker.AudioClipRUID = cue.ruid
+					speaker.Loop, speaker.Bgm, speaker.Mute = false, false, false
+					speaker.Volume = 0
+					self.Tracks[phase] = {speaker=speaker,key=key,ruid=cue.ruid,volume=cue.volumeScale}
+					_SoundService:LoadSound(cue.ruid)
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Ready()
+		-- Wait for native clip loading instead of silently dropping the first cast or impact.
+		local ready = _AudioCueLogic.SettingsReady
+		for _,track in pairs(self.Tracks) do
+			if not track.speaker:IsAudioClipLoaded() then ready=false end
+		end
+		if ready then return true end
+		if self.LoadingAge < 10 then return false end
+		if not self._T.loadWarning then
+			self._T.loadWarning=true
+			log_warning("DE-SHOWCASE AUDIO_LOAD_TIMEOUT key=" .. self.SkillId)
+		end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Sound(string phase)
+		-- Honor master/SFX mute without sharing ownership with combat or BGM voices.
+		local track = self.Tracks[phase]
+		if track == nil or not _AudioCueLogic.SettingsReady or not track.speaker:IsAudioClipLoaded() then return end
+		local volume = _AudioCueLogic:OutputVolume(track.volume)
+		track.speaker.Volume = volume
+		if volume <= 0 then return end
+		-- Some buffs have only one native cue for both phases; do not double its loudness.
+		local cast = self.Tracks.CAST
+		if phase=="HIT" and cast~=nil and cast.ruid==track.ruid and cast.speaker:IsPlaying() then return end
+		track.speaker:Play()
+		log("DE-SHOWCASE AUDIO phase=" .. phase .. " key=" .. self.SkillId .. " ruid=" .. track.ruid
+			.. " loaded=true duration=" .. tostring(track.speaker:GetTotalTime()) .. " volume=" .. tostring(volume))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Launch(table actor)
+		-- The motion/effect pipeline has actually started, so admit cast and then contact feedback.
+		self:Sound("CAST")
+		self.AwaitingImpact = true
+		self:ObserveImpact(actor)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ObserveImpact(table actor)
+		-- A projectile, including one in a passive layer, gates the hit sound and status application.
+		if not self.AwaitingImpact or actor==nil then return end
+		if actor.skillProjectile~=nil then return end
+		for _,layer in ipairs(actor.passiveLayers or {}) do
+			if layer.skillProjectile~=nil then return end
+		end
+		self.AwaitingImpact = false
+		self:Sound("HIT")
+		for _,effect in ipairs(self.Profile.effects or {}) do
+			if effect.delay>0 then
+				if #self.Jobs<32 then table.insert(self.Jobs,{at=self.Clock+effect.delay,effect=effect}) end
+			else self:Apply(effect) end
+		end
+		self:Render()
+		log("DE-SHOWCASE IMPACT key=" .. self.SkillId .. " effects=" .. tostring(#(self.Profile.effects or {})))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Apply(table effect)
+		-- Refresh single effects; increment only authored stacks, capped by the catalog limit.
+		local side = effect.ally and "Caster" or "Target"
+		local key = side .. ":" .. effect.key
+		local old = self.Rows[key]
+		local count = effect.count
+		if effect.cap>1 then count=math.min(effect.cap,(old~=nil and old.count or 0)+1) end
+		self.Rows[key] = {key=key,side=side,count=count,cap=effect.cap,
+			buff=effect.buff,skillId=self.SkillId,
+			expires=effect.seconds>0 and self.Clock+effect.seconds or 0}
+		log("DE-SHOWCASE STATUS key=" .. self.SkillId .. " target=" .. side .. " effect=" .. effect.key .. " count=" .. tostring(count))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Render()
+		-- Attach compact icons four pixels above the visible avatar head, with readable stack counts.
+		for _,side in ipairs({"Caster","Target"}) do
+			local actor = _SkillShowcaseUILogic:Find("/Stage/" .. side)
+			local strip = isvalid(actor) and actor:GetChildByName("PreviewStatus") or nil
+			if isvalid(strip) then
+				local rows = {}
+				for _,row in pairs(self.Rows) do if row.side==side then table.insert(rows,row) end end
+				table.sort(rows,function(a,b) return a.key<b.key end)
+				local size = actor.UITransformComponent.RectSize
+				strip.UITransformComponent.anchoredPosition = Vector2(0,size.y*2/3+4)
+				strip.Enable = #rows>0
+				local width = math.min(5,#rows)*30-2
+				strip.UITransformComponent.RectSize = Vector2(math.max(28,width),28)
+				for i=1,5 do
+					local slot = strip:GetChildByName("Slot" .. tostring(i))
+					local row = rows[i]
+					if isvalid(slot) then
+						slot.Enable = row~=nil
+						if row~=nil then
+							local visual = _CombatInspectionPresenterLogic:Visual(row.skillId)
+							slot.SpriteGUIRendererComponent.Color = row.buff and Color(.15,.5,.7,1) or Color(.7,.2,.3,1)
+							slot:GetChildByName("Icon").SpriteGUIRendererComponent.ImageRUID = DataRef(visual.iconRuid)
+							slot:GetChildByName("Count").TextGUIRendererComponent.Text = tostring(row.count)
+						end
+					end
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Update(number delta, table actor)
+		-- Expire statuses and run authored pulse intervals even after the one-shot visual finishes.
+		self.Clock += delta
+		self.LoadingAge += delta
+		for _,track in pairs(self.Tracks) do
+			track.speaker.Volume = _AudioCueLogic.SettingsReady and _AudioCueLogic:OutputVolume(track.volume) or 0
+		end
+		local dirty = false
+		for key,row in pairs(self.Rows) do
+			if row.expires>0 and row.expires<=self.Clock then
+				self.Rows[key]=nil dirty=true
+				log("DE-SHOWCASE STATUS_END key=" .. row.skillId .. " effect=" .. key)
+			end
+		end
+		for i=#self.Jobs,1,-1 do
+			local job = self.Jobs[i]
+			if job.at<=self.Clock then
+				table.remove(self.Jobs,i) self:Apply(job.effect) dirty=true
+			end
+		end
+		self:ObserveImpact(actor)
+		if dirty then self:Render() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StopSounds()
+		-- Stop only showcase-owned components and discard a pending landing on cancellation.
+		for _,track in pairs(self.Tracks) do
+			if isvalid(track.speaker) then track.speaker:Stop() end
+		end
+		self.Tracks = {}
+		self.AwaitingImpact = false
+		self._T.loadWarning = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Clear()
+		-- Selection, placement, explicit stop and screen exit reset all local preview feedback.
+		self:StopSounds()
+		self.Rows, self.Jobs, self.Profile = {}, {}, {}
+		self.SkillId, self.Clock, self.LoadingAge = "", 0, 0
+		self:Render()
+	end
+end
