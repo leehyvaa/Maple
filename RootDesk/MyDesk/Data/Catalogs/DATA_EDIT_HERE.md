@@ -84,14 +84,18 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 | 시설 화면 아바타 공개 대기·정찰 카운트다운 갱신 주기 | `FacilityPresentationRuleData.csv` |
 | 맵 노드 파티 HUD 초상화·HP 슬롯 치수 | `PartyStatusHudPresentationRuleData.csv`. 마스크·아바타 값은 전투 리포트 대원 행 얼굴 크롭의 원본이기도 하다. 값을 바꾸면 `node tools/msw/builders/build_combat_report_member_row.cjs`를 다시 실행해 결산 행 프레이밍을 맞춘다 |
 | 탐험 이벤트 효과 아이콘·툴팁 | `CombatStatusPresentationData.csv`의 그림·이름·설명과 `PartyStatusHudPresentationRuleData.csv`의 슬롯·툴팁 치수. 공통 효과는 기동력 아래, 개인 효과는 HP바 아래에 아이콘만 표시한다. 수치·남은 틱은 진행 DTO를 hover 툴팁으로 표시한다. 치수 변경 후 `node tools/msw/builders/patch_exploration_status_strip.cjs`를 실행한다 |
-| 공용 버프·디버프 아이콘 | 공용 그림 16종 + 기본 대체용 2종. `Assets/UI/StatusIcons/icon_policy.json`의 별칭을 `apply_catalog.py`로 상태·자산·PC/mobile variant에 반영한다. 약화/피해량 감소, 취약/받는 피해량 증가는 그림만 공유한다. 원화·그룹 D3vBO RUID는 manifest.json. 상태 슬롯 8칸은 `patch_party_status_shared_icons.cjs`로 반영하며 HTML은 16개 그림별 사용 효과를 표시한다 |
+| 공용 버프·디버프 아이콘 | 공용 그림 16종 + 기본 대체용 2종. `Assets/UI/StatusIcons/icon_policy.json`의 별칭을 `apply_catalog.py`로 상태·자산·PC/mobile variant에 반영한다. 약화/피해량 감소, 취약/받는 피해량 증가는 그림만 공유한다. 고유스킬 화풍의 32×32 RGBA 원화·생성 문구·그룹 D3vBO RUID는 manifest.json. 상태 슬롯 8칸은 `patch_party_status_shared_icons.cjs`로 반영하며 HTML은 16개 그림별 사용 효과를 표시한다 |
 | 공용 화면 settle/poll/replay/toast 시간·표시 행 수·빠른 실행량·대화 초상화/타자 간격 | `UIPresentationRuleData.csv` |
+| 정비 진입 미리보기·대기 상한 | `UIPresentationRuleData.csv`의 `MAINTENANCE_PREVIEW_MAX_AGE_SECONDS`(이 나이 이내의 캐시 스냅샷은 route 중 바로 그림), `MAINTENANCE_FADE_GATE_MAX_SECONDS`(캐시가 없을 때 화면 교체를 보류하는 최대 시간. 넘으면 로딩 셸을 보임) |
+| 전투 타격감(히트스톱·피격 넉백) | `UIPresentationRuleData.csv`의 `COMBAT_HIT_STOP_SECONDS`(치명타·보스 충격), `COMBAT_KILL_HIT_STOP_SECONDS`(처치 일격), `COMBAT_HIT_NUDGE_PIXELS`·`COMBAT_STRONG_HIT_NUDGE_PIXELS`(일반/강한 타격 밀림 거리), `COMBAT_HIT_NUDGE_SECONDS`(밀렸다 돌아오는 시간). 감소 모션이면 히트스톱·넉백 모두 끈다 |
 | 화면 포커스 딤 정책(현재 owner만) | `UIScreenFocusPolicyData.csv`. 미등록 화면은 `OpenExclusive()` 기본값 |
-| 카메라 흔들림 키·강도·쿨다운 | `ScreenShakeData.csv`. 같은 키는 `cooldownMs` 안이면 무시하고, 활성 흔들림보다 낮은 우선순위는 교체하지 않는다. `UI_ERROR_LIGHT`는 로컬 패널 API만 두고 전면 연결하지 않는다 |
+| 카메라 흔들림 키·강도·쿨다운 | `ScreenShakeData.csv`. 같은 키는 `cooldownMs` 안이면 무시하고, 활성 흔들림보다 낮은 우선순위는 교체하지 않는다. 전투 리플레이는 처치 일격 `HIT_KILL`, 보스 충격 `HIT_BOSS`, 치명타 `HIT_CRITICAL` 순으로 고른다. `UI_ERROR_LIGHT`는 서버가 플레이어 조작을 거부했을 때 현재 화면 루트에 짧게 적용한다 |
 | 선택형 대화 좌·우 참여자 | `DialogParticipantData.csv`. 같은 `dialogId`의 LEFT·RIGHT 행에 에셋을 채우고 둘 다 `enabled=true`로 켜야 2인 모듈이 활성화된다. 한쪽만 켜면 카탈로그가 거부한다. 현재 `INTRO` 두 행은 재사용 템플릿으로 남기되 둘 다 `false`다. 대사는 `DialogScriptData.speakerSlot`(기존 열 뒤에 추가. 중간에 끼우면 `nextScriptId`/`choiceJson`이 밀린다) |
 | 계정 접근성 `displaySettings` | 플레이어 `Resources` 안의 versioned object. `audioSettings`에 섞지 않는다 |
-| 일반 최상위 화면 전환 | `UITransitionRouteData.csv` 등록 액션은 크기와 무관하게 로컬 FADE_OUT/FADE_IN 우선. 기존 preset/loadingMode는 호환 필드이며 전체 로딩 표시 조건이 아님 |
-| UI 모션 preset 수치(재생 채널·시간·easing·scale·alpha·offset·stagger·입력 차단·복원·SFX) | `UIMotionPresetData.csv`. 화면 진입·닫기·팝업·배너·스킬 카드·보상·화면 전환이 모두 이 표만 읽는다. `presetId`는 코드가 이름으로 참조하는 안정 식별자이므로 교체하지 말고 새 행을 추가한다. `channels`는 `SCALE`/`SCALE_X`/`SCALE_Y`/`ALPHA`/`OFFSET`을 `|`로 잇고, `easeKind`는 `LINEAR`/`OUT_QUAD`/`IN_QUAD`/`OUT_CUBIC`/`IN_OUT_CUBIC`/`OUT_BACK`만 쓴다. 화이트리스트 밖 토큰·범위 밖 수치·중복 `presetId`는 `DE-DATA UI_MOTION_PRESET_CATALOG_INVALID`로 **카탈로그 전체 로드를 거부**하므로 한 행만 잘못 고쳐도 UI 모션이 통째로 죽는다 |
+| 일반 최상위 화면 전환 | `UITransitionRouteData.csv` 등록 액션은 크기와 무관하게 로컬 순차 교체(`UIMotionPresetData.csv`의 `SCREEN_SWAP_OUT` 후 `SCREEN_SWAP_IN`) 우선. 기존 preset/loadingMode는 호환 필드이며 전체 로딩 표시 조건이 아님 |
+| 탐험 던전 선택↔대원 선택 책장 넘김 | `UIMotionPresetData.csv`의 `PAGE_TURN_OUT`·`PAGE_TURN_IN`(넘김음 `UI_PAGE_FLIP`). 탭 내용 등장 `TAB_CONTENT_IN`, 탭 밑줄 이동 `UNDERLINE_SLIDE`, 재화 증가 강조 `VALUE_PUNCH`도 같은 표 |
+| 버튼 공통 눌림·클릭음 분류 | `UIInteractionFeedbackLogic`이 모든 `.ui` 버튼에 `PRESS` 모션과 이름 기반 cue(`UI_CLICK_BACK`/`UI_TAB`/`UI_CLICK_PRIMARY`)를 붙인다. 구매·장착·레벨업 성공음(`UI_PURCHASE`/`UI_EQUIP`/`UI_LEVEL_UP`)과 거부음(`UI_ERROR`)은 `AudioCueData.csv` 행으로 조절한다 |
+| UI 모션 preset 수치(재생 채널·시간·easing·scale·alpha·offset·stagger·입력 차단·복원·SFX) | `UIMotionPresetData.csv`. 화면 진입·닫기·팝업·배너·스킬 카드·보상·화면 전환이 모두 이 표만 읽는다. `presetId`는 코드가 이름으로 참조하는 안정 식별자이므로 교체하지 말고 새 행을 추가한다. 새 preset의 시간은 빠름 약 0.12초(눌림·퇴장), 기본 약 0.2초(탭·수치 강조), 느림 약 0.3초(화면·페이지 전환 합계) 세 단계에 맞춰 화면마다 박자가 달라지지 않게 한다. `channels`는 `SCALE`/`SCALE_X`/`SCALE_Y`/`ALPHA`/`OFFSET`을 `|`로 잇고, `easeKind`는 `LINEAR`/`OUT_QUAD`/`IN_QUAD`/`OUT_CUBIC`/`IN_OUT_CUBIC`/`OUT_BACK`만 쓴다. 화이트리스트 밖 토큰·범위 밖 수치·중복 `presetId`는 `DE-DATA UI_MOTION_PRESET_CATALOG_INVALID`로 **카탈로그 전체 로드를 거부**하므로 한 행만 잘못 고쳐도 UI 모션이 통째로 죽는다 |
 | 구형 페이지 전환 색 데이터 | `UIMotionColorData.csv`는 데이터셋 호환용으로만 남아 있으며 행은 비활성이다. 현재 모션 실행부에서는 읽지 않는다 |
 | 규칙 도감 주제 | `HelpTopicData.csv`: 전투·기여도·탈출 규칙 3개와 스카우트·자동 탐험 규칙 2개로 총 5개. 문구는 `LocaleAdventureData.csv`의 `ui.autobattler.help.*` |
 | 화면·결과·조언 → 도감 주제 연결 | `ContextHelpBindingData.csv`: 전투 리포트 1개와 스카우트·자동 탐험 도움말 2개로 총 3개 |
@@ -336,6 +340,8 @@ node tools/msw/inventory/hardcode_inventory.cjs --name=AutoExplorationLogic --al
 RequestRateLimitData는 실제 서비스 Server RPC 선언과 functionName/logicName 집합이 일치해야 합니다. 새 RPC나 선언 Logic 이동·삭제 시 이 매핑과 DataSetManifestData의 EXACT 행 수를 함께 갱신합니다. 현재 표는 159행이며 `RequestUseMasteryItem`은 `GameRequestBridgeCharacterLogic`, Maker 전용 미니게임 미리보기 `RequestCalculateMiniGameTest`는 `GameRequestBridgeSessionLogic` 소유입니다. 외모 후보 페이지 조회 `RequestCharacterAppearancePage`는 `GameRequestBridgeCharacterLogic` 소유, maxCalls=6/refillPerSecond=3입니다. 운영 화면의 조회·변경 RPC 19개(140~158)도 같은 표에 있습니다. `RequestExecuteOperatorForm`은 목록→상세→저장을 연속 사용할 수 있도록 maxCalls=4/refillPerSecond=1이며, 권한·감사·중복 요청 방지는 그대로 적용합니다. sortOrder는 행 수와 별개인 고유 값입니다. GetRequestBridgeLogicName은 CSV에서 읽으므로 별도 if 매핑을 추가하지 않습니다. native 등록과 서버 로컬 제한이 같은 표를 사용합니다.
 계정 외형 프리셋 저장 RPC RequestSaveAppearancePreset은 GameRequestBridgeCharacterLogic 소유이며 maxCalls=3/refillPerSecond=1이다. 외형 미리보기·프리셋 설명 문구는 LocaleCharacterData의 ui.character.preset.* 키를 편집한다. 프리셋은 Resources의 선택 필드로 저장하므로 별도 CSV 슬롯 데이터나 DataStorage 키를 추가하지 않는다.
 
+외형 미리보기와 유료 거래 대기 상한은 OperationsPolicyData.csv의 UI_APPEARANCE_TIMEOUT_SECONDS(현재 8초)를 공유한다. LocaleCharacterData.csv의 ui.character.appearance.preview_retry·apply_retry·retry_apply는 미리보기 재불러오기와 동일 유료 요청 재확인 문구다. 유료 재확인 시 거래 ID와 외형은 변경하지 않는다. 같은 상한은 대원 정보 Snapshot 조회에도 적용하며 ui.character.appearance.snapshot_retry·retry_snapshot·after에서 대원 정보 재조회·변경 후 버튼을 번역한다. 프리셋 저장 응답은 현재 미리보기의 소스 revision만 안전하게 갱신하며 진행 중인 로딩은 다시 검증한다.
+
 PersistenceRuntimePolicyData의 RPC_TOTAL_MAX_CALLS(기본 80)와 RPC_TOTAL_REFILL_PER_SECOND(기본 40)는 계정 총량 token bucket의 용량/초당 충전량입니다. 함수별 제한과 함께 적용됩니다. 표는 16행이며 수치 조정 후 정상 화면 전환·조회 burst가 막히지 않는지 Maker/Private Release에서 확인해야 합니다. 로컬 보안 검사는 node tools/msw/audit_security_hardening.cjs로 실행합니다.
 
 WorldShop CHARGE 상품은 판매를 종료할 때 ShopProductData.csv의 enabled만 false로 전환하고 행과 productId·grantItemId·grantQuantity를 유지합니다. 서버는 disabled CHARGE 정의도 구매 이행용 인덱스에 남겨 지연/중복 결제 콜백을 처리합니다. 과거 SKU ID 재사용이나 지급 정의 변경은 금지하며 새 상품은 새 ID로 등록합니다. 기존 영수증의 실지급량은 현재 카탈로그 수량으로 재계산하지 않습니다.
@@ -562,7 +568,7 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 ## 스킬 아이콘 검토
 
-현행 고유 50단계와 일반 106종의 아이콘은 MSW 공식 스킬 팩의 `icon` sprite 156개를 각각 사용한다. `master/skill_icons.json`에는 스킬별 원본 팩·이름·RUID·PNG 해시가 기록되어 있다. `node tools/msw/builders/build_skill_icon_review.cjs`는 두 런타임 CSV와 출처 매핑, PNG 파일의 일치·중복을 검사하고 `output/skill-icon-review/index.html`을 생성한다. HTML에서 효과·아이콘 비교, 교체 표시·메모·검토 JSON 내보내기를 지원한다. 이 배정은 기존 `GetPresentation`/`GetSkillVisual` 반환값과 패시브 아이콘에 반영되며, 개별 게임 UI의 아이콘 슬롯 추가와는 별개다.
+현행 고유 50단계와 몬스터 스킬 151종은 서로 다른 32×32 정적 sprite 201개를 사용한다. 정상 공식 아이콘 151개는 유지하고 애니메이션 미리보기 50개는 `Assets/UI/SkillIcons/manifest.json`의 전용 생성 PNG·그룹 D3vBO RUID로 교체했다. 전체 스킬별 판정은 `Assets/UI/SkillIcons/audit.json`이다. `master/skill_icons.json`에는 스킬별 원본 팩·이름·RUID·PNG 해시가 기록되어 있다. `node tools/msw/builders/build_skill_icon_review.cjs`는 두 런타임 CSV와 출처 매핑, PNG 파일의 일치·중복을 검사하고 `output/skill-icon-review/index.html`을 생성한다. HTML에서 효과·아이콘 비교, 교체 표시·메모·검토 JSON 내보내기를 지원한다. 이 배정은 기존 `GetPresentation`/`GetSkillVisual` 반환값과 패시브 아이콘에 반영되며, 개별 게임 UI의 아이콘 슬롯 추가와는 별개다.
 
 ### 전투 기본값과 숙련 상한
 
@@ -597,7 +603,7 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 히든 5종·차원 4종은 각각 신규 5개 스킬을 사용한다(신규 45종). 구형 히든 스킬·책 25종은 별칭으로 해석한다. 보스 원안과 리소스 출처는 `Docs/plan/Boss_Skill_Expansion_20260929.md`를 참조하며, 병합본의 경제·전승·보유 호환은 이 문서의 현행 계약을 따른다.
 
-아이콘은 기존 정적 sprite 출처 검증을 유지한다. 신규 50종의 아이콘은 친구 브랜치의 검증된 animationclip 매핑을 사용하며 `skill_icons.cjs`가 프레임·RUID를 검사한다. 옛 75종의 실행 정의와 연출 매핑은 제거했다. 생성기는 현행 151종과 `parameters.replacesSkillIds` 교체표를 유지하며 옛 정의를 다시 추가하지 않는다. 현행 스킬 간 시전 RUID·프레임 중복은 허용하지 않는다.
+아이콘은 기존 정적 sprite 출처 검증을 유지한다. 신규 50종의 아이콘은 고유스킬 화풍의 D3vBO 전용 정적 sprite로 교체했으며 `skill_icons.cjs`는 애니메이션 아이콘·잘못된 크기·PNG 해시 및 RUID 중복을 거부한다. 옛 75종의 실행 정의와 연출 매핑은 제거했다. 생성기는 현행 151종과 `parameters.replacesSkillIds` 교체표를 유지하며 옛 정의를 다시 추가하지 않는다. 현행 스킬 간 시전 RUID·프레임 중복은 허용하지 않는다.
 
 ### 몬스터·스킬 병합 (2026-09-29)
 

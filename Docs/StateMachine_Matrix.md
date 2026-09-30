@@ -242,7 +242,7 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
 | IDLE | 등록된 Navigate | — | 이전 루트 보존·입력 잠금. 본부 배경 복귀는 RouteImmediate를 완료 시점으로 지연, 나머지는 즉시 1회 실행 | PREPARING |
-| PREPARING | route 반환 또는 본부 배경 복귀 준비 | 현재 세대 | 일반 교체는 동시 페이드, 본부 배경 복귀는 전면 창만 퇴장 페이드 | CROSS_FADING |
+| PREPARING | route 반환 또는 본부 배경 복귀 준비 | 현재 세대 | 일반 교체는 순차 교체(`SCREEN_SWAP_OUT` 후 `SCREEN_SWAP_IN`), 본부 배경 복귀는 전면 창만 퇴장 페이드. `fadeGate.<screen>` 포트가 읽기 대기를 알리면 교체를 보류(포트 상한이 있으면 그 시간까지) | CROSS_FADING |
 | CROSS_FADING | 공통 진행률 1 | 현재 세대 | 퇴장 알파 0 확정, 지연한 본부 복귀 RouteImmediate 1회, 이전 루트 정리·입력 복원·TRANSITION_DONE | IDLE |
 | ANY | 교체·오류·시간 초과 | — | 모션 취소, 입력 해제 | IDLE |
 
@@ -262,7 +262,7 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 
 ### 전환 실행·정리 계약
 
-`UITransitionRouteData`는 실제 사용하는 `CROSS_FADE`·`NONE`만 허용한다. 페이지·커튼 실행부와 `TransitionGroup`은 제거했다. 일반 전환은 `FADE_IN` 프리셋의 시간으로 두 루트의 알파를 같은 진행률에 맞춘다. 즉시 전리품·도감·수동 탐험 복귀뿐 아니라 전환 데이터에 없거나 비활성인 등록 액션(`OPEN_MEMBER_DETAIL`, `OPEN_APPEARANCE` 등)도 `UITransitionLogic.FinishImmediate`로 현재 화면의 준비 모션을 취소하고 저장된 알파(없으면 1)와 입력을 복원한다. 복원 후 소유권 불변식과 `TRANSITION_DONE ... immediate=true`를 기록한다. 미등록 액션은 `ROUTE_UNKNOWN`으로 남기며 완료로 기록하지 않는다.
+`UITransitionRouteData`는 실제 사용하는 `CROSS_FADE`·`NONE`만 허용한다. 페이지·커튼 실행부와 `TransitionGroup`은 제거했다. 일반 전환은 `SCREEN_SWAP_OUT`으로 이전 루트를 먼저 물리고 `SCREEN_SWAP_IN`의 delay 뒤 새 루트를 들인다(알파·크기, 크기는 루트의 원래 UIScale에 곱하고 완료·취소 시 복원). 시작 로그는 `CROSS_FADE_BEGIN ... simultaneous=false duration=<초> gated=<bool>`이다. 즉시 전리품·도감·수동 탐험 복귀뿐 아니라 전환 데이터에 없거나 비활성인 등록 액션(`OPEN_MEMBER_DETAIL`, `OPEN_APPEARANCE` 등)도 `UITransitionLogic.FinishImmediate`로 현재 화면의 준비 모션을 취소하고 저장된 알파(없으면 1)와 입력을 복원한다. 복원 후 소유권 불변식과 `TRANSITION_DONE ... immediate=true`를 기록한다. 미등록 액션은 `ROUTE_UNKNOWN`으로 남기며 완료로 기록하지 않는다.
 
 같은 action/payload가 진행 중이면 중복 요청을 무시한다. 다른 요청은 세대를 교체하고, 늦게 도착한 타이머는 무시한다. 본부 배경 복귀는 전면 창 페이드 뒤 route를 한 번 실행하며, 타이머 실패·timeout 복구도 재실행하지 않는다. Reduced Motion은 데이터 준비를 생략하지 않고 준비된 화면을 최종 상태로 정착시킨다. 보상 폭죽은 `UITransitionStatusLogic:IsIdle()` 뒤에 재생하며, 그 전에 대상 화면이 숨겨지거나 삭제되면 재생하지 않는다.
 
@@ -286,7 +286,8 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 | 등록 화면 | `OPEN_DIALOG` | 유효 `dialogId` | 좌·우 참여자, UTF-8 타자, 패널 클릭=`Next()`, 선택지 중 hit area 비활성 | `MODAL/DIALOG` |
 | 신규 계정 HOME | 성공한 Load + 전환 완료 | Resources.introPending=true, 세션 내 미시도 | OPEN_DIALOG/INTRO; 시작 시 플래그 false 저장; 튜토리얼 강조 보류 | MODAL/DIALOG |
 | 운영자 콘솔 | intro / intro.play / introreset | Maker, FEATURE_ADMIN | 튜토리얼 상태 보존; HOME 복귀 후 INTRO 재생 | MODAL/DIALOG |
-| 리플레이 피격 | DAMAGE cue | `bossImpact` 또는 critical | `bossImpact`면 `HIT_BOSS`, 아니면 치명타만 `HIT_CRITICAL`. 같은 키 쿨다운·낮은 우선순위는 `MAX_OR_REPLACE`로 거부. 일반 hit와 `UI_ERROR_LIGHT`는 전면 연결 없음 | 리플레이 유지 |
+| 리플레이 피격 | DAMAGE cue | 처치 일격, `bossImpact` 또는 critical | 처치 일격이면 `HIT_KILL`, 아니면 `bossImpact`면 `HIT_BOSS`, 치명타면 `HIT_CRITICAL`. 같은 키 쿨다운·낮은 우선순위는 `MAX_OR_REPLACE`로 거부. 일반 hit는 흔들림 없이 피격 넉백만 적용 | 리플레이 유지 |
+| 플레이어 조작 거부 | 비배경 operation의 REQUEST_RESULT `ok=false` | 전환 IDLE | `UI_ERROR` cue + 현재 화면 루트에 `UI_ERROR_LIGHT` | 화면 유지 |
 | 서버 mutation 성공 | 장비·스킬·편성·성장 응답 | 현재 pending generation의 `clientActionId`와 일치하는 fresh snapshot | 비차단 전투력 토스트. mutation 실패·Load 실패·디코드 실패·Bridge 없음은 Pending 삭제. Notice FIFO에 넣지 않음 | 현재 화면 유지 |
 
 계정 `displaySettings` persist는 오디오와 같이 `load-` bootstrap만 허용한다. 로컬 변경 뒤 늦은 `SERVER_LOADED`는 덮어쓰지 않는다.
@@ -568,6 +569,17 @@ Stage3 live 작업도 R1 탐험 진입 팝업의 CancelAuto 요청으로 종료�
 | MEMBER_DETAIL | OPEN_APPEARANCE | 같은 대원의 서버 검증 외모 선택 초기화 | APPEARANCE L |
 | APPEARANCE | 부위/좌우 페이지 | 최대 12개 후보 조회, 선택 외모는 유지 | 해당 부위 카드 페이지 |
 | APPEARANCE | 후보 카드 | 인덱스 변경 후 서버 검증 미리보기 | 저장되지 않은 변경 후 외모 |
+| APPEARANCE | 새 선택·초기화·화면 이탈 | 이전 미리보기 요청/로딩/settle serial 무효화 | 미리보기 준비 대기 |
+| APPEARANCE | 저장·구매 후 변경 | 완료된 변경 후 미리보기와 선택 일치, 유료 대기 없음 | 외형·대원·요청 ID 고정, 편집 잠금 |
+| APPEARANCE | 미리보기 8초 초과 | 이전 요청 무효화, 재불러오기 안내 | 변경 후 버튼으로 재요청 |
+| APPEARANCE | 유료 요청 8초 초과 | 고정 거래 보존 | 같은 요청 재확인 활성화 |
+| APPEARANCE | 같은 요청 재확인 | 동일 구매/적용 ID와 외형 재전송 | 유료 응답 대기 |
+| APPEARANCE | 현재 방문의 일치하는 유료 응답 | 해당 거래만 종결, 다른/중복 응답 무시 | 성공 시 직전 방문, 실패 시 편집 재개 |
+| APPEARANCE | 이전 방문의 유료 응답 | 거래 대기 종결·현재 입력 갱신, 자동 적용·선택 초기화·화면 이동 없음 | 새 방문 유지 |
+| APPEARANCE | 대원 Snapshot 조회 실패·8초 초과 | 이전 대원과 유료·프리셋 편집 잠금, 오래된 요청 ID 무효화 | 대원 정보 재조회 활성화 |
+| APPEARANCE | 대원 정보 재조회 | 새 읽기 요청 ID로 대상 대원 재조회 | 현재 요청의 성공 응답만 편집 활성화 |
+| APPEARANCE | 프리셋 저장·확인 | 유료 확정 차단, 완료·실패·시간 초과 시 입력 재계산 | 편집 유지 |
+| APPEARANCE | 로딩 중 소스 프리셋 revision 변경 | 이전 미리보기 무효화·새 revision으로 재검증 | 미리보기 준비 대기 |
 | APPEARANCE | 기본·의상·장식 그룹/부위 선택 | 17개 항목 중 후보 페이지 변경, 미저장 외형 유지 | 같은 APPEARANCE 유지 |
 | APPEARANCE | 피부·귀·장식 카드/헤어·눈동자 색 선택 | 서버 범위 검증 후 미리보기, 색상은 같은 스타일 변형 | 변경권 적용 전 원본 유지 |
 | APPEARANCE | 프리셋 슬롯 선택 | 계정 공용 1~3 중 선택, 미리보기는 유지 | 선택한 슬롯 표시 |
@@ -668,7 +680,7 @@ SUPPORT_INBOX의 문의 선택 → 선택 ID/구매 ID 입력 → CASE 생성 �
 
 마나 자연 회복은 `CombatManaStateLogic`, v2 피격·회복은 `HeadlessCombatHitPipelineLogic`·`HeadlessCombatDamageResolutionLogic`·`HeadlessCombatVitalEffectLogic`, 투사체·장판 표시는 `PlacementCombatEffectsPresenterLogic`에 연결한다. `PlacementCombatPresenterLogic`은 설치형 화면 컨텍스트와 장애물 액터를 유지한다.
 
-전투 즉시 결산 버그: 서버의 `placement-hex-56-monster-balance-v12`를 화면이 v11 외 구형 기록으로 오판했다. `ExpeditionCombatSessionOrchestratorLogic.BeginCombatReplay`는 v11·v12 모두 인트로와 cue를 재생하고 더 오래된 기록만 결과 화면을 표시한다. 저장 전투를 재계산하거나 보상을 다시 지급하지 않는다. `combat_intro_presentation_regression.py::ReplayVersionRegression`은 서버 생성 버전과 화면 허용 버전의 연결을 검사한다.
+전투 즉시 결산 버그: 서버의 `placement-hex-56-monster-balance-v12`를 화면이 v11 외 구형 기록으로 오판했다. `ExpeditionCombatSessionOrchestratorLogic.BeginCombatReplay`는 v11·v12·v13의 인트로와 저장 cue를 재생하고 지원 목록 밖의 기록만 결과 화면을 표시한다. 저장 전투를 재계산하거나 보상을 다시 지급하지 않는다. `combat_intro_presentation_regression.py::ReplayVersionRegression`은 서버 생성 버전과 화면 허용 버전의 연결을 검사한다.
 
 ## 장비 최적화
 

@@ -220,7 +220,7 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 
 - `HeadlessCombatLogic`과 leaf들이 배치부터 승패까지 유일한 결과 권위다.
 - 클라이언트 입력·로컬 좌표·로컬 감지는 타겟, 피해, 상태, 사망에 영향을 주지 않는다.
-- 리플레이 스키마는 2, `simRuleVersion=placement-hex-56-monster-balance-v12`다. v12는 몬스터 스킬 v2·희귀도/유형 분리·자연 MP 회복·장판·장애물을 포함한다. 고유 슬롯과 전승 고유는 독립 상태와 공유 MP 3을 유지하고, 행동 가능한 시점에 준비된 몬스터 마나 스킬을 우선한다. 기존 몬스터 스킬·패시브 표현 및 모든 고유 효과의 예약·만료 시각을 빈 틱 건너뛰기에 반영한다.
+- 리플레이 스키마는 2, 신규 전투의 `simRuleVersion=placement-hex-56-rival-loadout-v13`이다. v13은 라이벌 대원 전투 구성·고유스킬 발동·사망 회복 차단과 장착 정보가 있는 소대의 실제 액티브 로드아웃을 반영한다. 장착 액티브가 없으면 기본 공격만 사용하고 무료 직업 액티브를 추가하지 않는다. v12의 몬스터 스킬 v2·희귀도/유형 분리·자연 MP 회복·장판·장애물 규칙은 유지한다. 고유 슬롯과 전승 고유는 독립 상태와 공유 MP 3을 유지하고, 행동 가능한 시점에 준비된 몬스터 마나 스킬을 우선한다. 기존 몬스터 스킬·패시브 표현 및 모든 고유 효과의 예약·만료 시각을 빈 틱 건너뛰기에 반영한다.
 - 스키마 2 미만 또는 현재 보드 규칙 버전과 다른 구버전 리플레이는 결과만 표시하며 신규 규칙으로 재시뮬레이션하지 않는다. 스키마가 2라는 이유만으로 현재 보드 재생 호환을 보장하지 않는다.
 - 수동 진행 런은 replay cue 스트림을 저장하지 않는다.
 - **`PATROL_BEGIN` / `PATROL_STEP` 호환 창은 2026-07-28에 닫혔다.** 서버는 v9부터 발행하지 않고,
@@ -285,7 +285,7 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 
 ### 전투 진입 HP 보정 계약 (8차, D1)
 
-- 전투 진입 시 파티·라이벌 조립 경계에서 `hp = max(COMBAT_ENTRY_MIN_HP, min(maxHp, startingHp))`,
+- 전투 진입 시 파티·라이벌 조립 경계에서 `hp = max(COMBAT_ENTRY_MIN_HP, min(maxHp, startingHp))`, 공통 회복 경계 HeadlessCombatVitalEffectLogic.ApplyHealKindEffect는 HP 0 또는 alive=false인 대상의 회복·초과 회복 보호막·회복 기여도·cue를 생략한다. 같은 틱에서 사망 처리가 아직 끝나지 않은 대상도 되살리지 않으며 살아 있는 대상의 기존 회복량은 유지한다.
   `alive = true`를 적용한다. 현재 HP 0인 캐릭터도 타겟·행동 대상에 포함된다.
 - 이 보정은 **시뮬레이터 경계 전용**이다. 영속 HP(`memberHpBp`, `hpPercent`)를 되돌리지
   않으며, 전투 결과는 `ApplyBattleResultToParty`가 그대로 기록한다.
@@ -311,7 +311,7 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 - `AudioCueLogic`은 ClientOnly이고 cue 실패는 호출자 진행을 막지 않는다. BGM과 generation을 공유하지 않으며 SFX는 `MasterVolume × SFXVolume`, BGM은 `MasterVolume × BGMVolume` 버스를 사용한다. 동적 몬스터 RUID와 `UICompoundButton` 클릭음도 중앙 cue 정책을 거친다. 일회음·loop는 같은 그룹의 cooldown·점유 시간·우선순위·동시 재생 수를 공유하며, SoundService가 개별 handle을 제공하지 않는 shared RUID는 안전하게 중단할 수 없으면 새 재생을 거부한다.
 - `ContextAdviceLogic`의 노출 횟수와 cooldown은 세션 메모리에만 존재한다. `tutorialState`, `grantGeneration`, step order와 도메인 저장을 수정하지 않는다.
 
-무기를 장착한 상대 캐릭터도 `ManualExplorationEncounterDomainLogic.BuildRivalCombatEncounter`에서 `rangeCells`와 `MAGIC → MAGICAL` 공격 타입을 보존합니다. 일반 몬스터는 별도 칸 수가 없으면 기존 1칸을 사용합니다.
+무기를 장착한 상대 캐릭터도 `ManualExplorationEncounterDomainLogic.BuildRivalCombatEncounter`에서 `rangeCells`와 `MAGIC → MAGICAL` 공격 타입을 보존합니다. 일반 몬스터는 별도 칸 수가 없으면 기존 1칸을 사용합니다. 실제 라이벌 조우는 BuildRivalCombatEncounter의 rivalCombatants를 통해 대원용 전투 구성 경로를 재사용한다. 적 진영·배치·M ID는 유지하고 isRivalCharacter로 고유스킬 MP·발동과 원거리 행동을 허용한다. 전체 장착 스킬·숙련도·패시브·성격 보정과 최대 HP/현재 HP를 유지하며 매복 보너스는 원래 보정에 더한다. 일반 몬스터와 해당 필드 없는 구형 조우는 기존 경로를 사용한다.
 
 현재 `MonsterDropData`는 515행이다. 일반·정예 BASE 스킬석은 2%, 일반 보스는 8%이며 기존 테마·기여도·행운 보정을 유지한다. 히든·차원 보스는 친구 브랜치의 신규 5개 스킬을 사용하고, 실제 스킬석 지급은 현재 브랜치의 `BOSS_TIER_SKILL_STONE_CHANCE_BP`로 각각 판정한다. CSV의 신규 보스 스킬석 45행은 소유권·설명 자료이며 해당 정산에서 중복 추첨하지 않는다. 영수증 키는 서로 같은 등급인 스킬도 구별하도록 skillId를 포함한다. 내부 `SKILL_STONE` 분류는 유지하고, 제거한 75종의 보유 스킬·스킬북 ID는 현행 교체 대상으로 전환한다.
 
@@ -330,7 +330,7 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 
 마나 자연 회복은 `CombatManaStateLogic`, v2 피격·회복은 `HeadlessCombatHitPipelineLogic`·`HeadlessCombatDamageResolutionLogic`·`HeadlessCombatVitalEffectLogic`, 투사체·장판 표시는 `PlacementCombatEffectsPresenterLogic`에 연결한다. `PlacementCombatPresenterLogic`은 설치형 화면 컨텍스트와 장애물 액터를 유지한다.
 
-전투 즉시 결산 버그: 서버의 `placement-hex-56-monster-balance-v12`를 화면이 v11 외 구형 기록으로 오판했다. `ExpeditionCombatSessionOrchestratorLogic.BeginCombatReplay`는 v11·v12 모두 인트로와 cue를 재생하고 더 오래된 기록만 결과 화면을 표시한다. 저장 전투를 재계산하거나 보상을 다시 지급하지 않는다. `combat_intro_presentation_regression.py::ReplayVersionRegression`은 서버 생성 버전과 화면 허용 버전의 연결을 검사한다.
+전투 즉시 결산 버그: 서버의 `placement-hex-56-monster-balance-v12`를 화면이 v11 외 구형 기록으로 오판했던 경로를 수정했다. 현재 `ExpeditionCombatSessionOrchestratorLogic.BeginCombatReplay`는 v11·v12·v13의 인트로와 저장 cue를 재생하며 지원 목록 밖의 기록만 결과 화면을 표시한다. 저장 전투를 재계산하거나 보상을 다시 지급하지 않는다. `combat_intro_presentation_regression.py::ReplayVersionRegression`은 서버 생성 버전과 화면 허용 버전·기존 v11/v12 재생 호환을 함께 검사한다.
 
 ## 라이벌 V3 계약
 

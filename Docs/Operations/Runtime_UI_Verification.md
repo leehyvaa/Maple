@@ -30,7 +30,7 @@ L 뒤로가기는 `UIScreenDismissLogic:Back()` 또는 실제 뒤로가기 버�
 ### 0.1 비동기 전환 완료 뒤 소유권을 판정한다
 
 현재 등록된 일반 Navigate 액션은 크기와 관계없이
-`PREPARING → CROSS_FADING → IDLE` 동시 페이드를 비동기로 거친다. 전환 중에는 이전 시각 루트가 추가로 활성화될 수 있으며 입력은 잠긴다. 완료 뒤 기존 활성 루트 개수 불변식으로 복귀한다. 따라서
+`PREPARING → CROSS_FADING → IDLE` 순차 교체(`CROSS_FADE_BEGIN ... simultaneous=false duration=<초> gated=<bool>`)를 비동기로 거친다. 전환 중에는 이전 시각 루트가 추가로 활성화될 수 있으며 입력은 잠긴다. 완료 뒤 기존 활성 루트 개수 불변식으로 복귀한다. `gated=true`이면 새 화면의 읽기를 기다리는 `DE-UI FADE_GATE_HOLD`가 먼저 나오고, 준비 로그(예: `MAINTENANCE_READY_BEFORE_FADE waited=<초>`) 또는 상한 초과 `FADE_GATE_CAPPED` 뒤에 교체가 진행된다. 정비 진입은 캐시 미리보기가 있으면 `DE-MAINT CACHED_PREVIEW`가 route 중에 먼저 나오고 보류하지 않는다. 따라서
 `Navigate()` 직후 같은 실행문에서 `CurrentLayer`/`CurrentScreen`을 찍으면 이전 화면을
 관찰할 수 있다. 이는 진입 실패의 증거가 아니다.
 
@@ -74,10 +74,10 @@ L 뒤로가기는 `UIScreenDismissLogic:Back()` 또는 실제 뒤로가기 버�
 ## 1. 왜 `Open()` 직접 호출이 화면을 안 바꾸나
 
 실제 버튼 핸들러는 `Open()`을 부르지 않는다. `Navigate`를 부른다
-(`HeadquartersLifecycleSupportLogic.mlua:75`, 본부 컨텍스트 경유):
+(`HeadquartersLifecycleSupportLogic.mlua:75`, 본부 컨텍스트 경유). 본부 루트는 미리 끄지 않고
+전환이 퇴장시킨다:
 
 ```lua
-context.ScreenRoot.Enable = false
 _UIScreenStateLogic:Navigate("OPEN_MANAGEMENT", "")
 ```
 
