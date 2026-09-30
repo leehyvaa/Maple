@@ -194,6 +194,11 @@ script WarehousePresentationLogic extends Logic
 		ctx.equipmentTitleText.Text = item ~= nil and _ExpeditionMaintenanceRosterPolicyLogic:EquipmentDisplayName(item) or _PresentationCopyCatalogLogic:Text("ui.maintenance.133")
 		local body = root:GetChildByName("StatsScroll"):GetChildByName("Body")
 		local lines = self:EquipmentStatLines(item)
+		local optimization = _EquipmentOptimizationLogic:Describe(snapshot, item)
+		if optimization ~= "" then
+			for line in string.gmatch(optimization, "[^\n]+") do table.insert(lines, line) end
+		end
+		_EquipmentOptimizationLogic:ApplyBadge(icon, item ~= nil and (item.optimizedCharacterId or "") ~= "")
 		body.TextGUIRendererComponent.Text = table.concat(lines,"\n")
 		body.UITransformComponent.RectSize = Vector2(390, math.max(175, #lines * 22 + 40))
 		root:GetChildByName("StatsScroll").ScrollLayoutGroupComponent:ResetScrollPosition(UITransformAxis.Vertical)
@@ -245,7 +250,7 @@ script WarehousePresentationLogic extends Logic
 				sense=_ClientDisplaySettingsLogic:StatLabel("sense"), luck=_ClientDisplaySettingsLogic:StatLabel("luck")
 			}
 		local bonuses = item.bonuses or {}
-		local hidden = {attackType=true,masterOptions=true,weaponReachType=true,colliderHeightMilli=true,spriteSwingWidthPx=true,preferredRangeMilli=true,powerScore=true,internalCombatScore=true,internalBalanceValue=true}
+		local hidden = {optimizationMaxHpBp=true,attackType=true,masterOptions=true,weaponReachType=true,colliderHeightMilli=true,spriteSwingWidthPx=true,preferredRangeMilli=true,powerScore=true,internalCombatScore=true,internalBalanceValue=true}
 			local elements = {FIRE=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.element_fire"),
 				ICE=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.element_ice"),
 				WIND=_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.element_wind"),

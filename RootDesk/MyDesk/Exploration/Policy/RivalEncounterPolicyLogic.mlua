@@ -312,6 +312,9 @@ script RivalEncounterPolicyLogic extends Logic
 			if intel.proximity ~= nil and (intel.proximity.nodeId or "") ~= "" then
 				return intel.proximity.nodeId
 			end
+			if intel.event ~= nil and (intel.event.expiresTick or 0) > (run.elapsedTicks or 0) then
+				return intel.event.nodeId or ""
+			end
 			if intel.trace ~= nil and (intel.trace.toNodeId or "") ~= ""
 				and self:TraceIntelHasDirection(intel.trace.tier or "") then
 				return intel.trace.toNodeId

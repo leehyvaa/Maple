@@ -183,6 +183,7 @@ script DungeonContentRepositoryParseLogic extends Logic
 			GRANT_FARM_PROFILE_RATE = true, IGNORE_POST_COMBAT_SUPPLY_COST = true,
 			IGNORE_THEME_MOBILITY_PENALTY = true, MOVE_ALONG_SELECTED_PATH = true,
 			NEXT_COMBAT_START_STATUS = true, NEXT_ELITE_DROP_RATE = true,
+			TIMED_COMBAT_STATUS = true, ELITE_DROP_RATE = true,
 			PARTY_HEAL_MAX_HP_RATE = true, PARTY_MAX_HP_DAMAGE_RATE = true,
 			REMOVE_ALL_TRACES = true, RESOURCE_FLAT = true, RESOURCE_FLAT_CHANCE = true,
 			RESOURCE_RANGE = true, RESOURCE_RATE_LOSS = true, REVEAL_MAP_FIELDS = true,
@@ -194,6 +195,12 @@ script DungeonContentRepositoryParseLogic extends Logic
 		for _, operation in ipairs(operations or {}) do
 			if type(operation) ~= "table" or supported[operation.op or ""] ~= true then
 				return nil
+			end
+			if operation.op == "TIMED_COMBAT_STATUS" or operation.op == "ELITE_DROP_RATE"
+				or operation.op == "RUN_MODIFIER" or operation.op == "ENVIRONMENT_DAMAGE_IMMUNITY"
+				or operation.op == "GRANT_FARM_PROFILE_RATE" then
+				if type(operation.duration_ticks) ~= "number" or operation.duration_ticks < 1
+					or operation.duration_ticks ~= math.floor(operation.duration_ticks) then return false end
 			end
 			if operation.op == "MOBILITY_FLAT" and (type(operation.value) ~= "number"
 				or operation.value ~= math.floor(operation.value) or type(operation.count) ~= "number"

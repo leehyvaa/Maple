@@ -1,6 +1,58 @@
 @Logic
 script PlayerInventorySupportLogic extends Logic
 
+	method boolean IsRetiredUnusedMaterial(string itemId)
+		-- Retired gameplay materials keep their identifiers only for save/receipt compatibility.
+		return itemId == "MAT_HIDDEN_SEAL_FRAGMENT" or itemId == "MAT_SLIME_GEL"
+	end
+
+	method boolean ArchiveRetiredUnusedMaterials(table data)
+		-- Removes obsolete stock while preserving quantities for recovery; repeat-safe.
+		if data == nil or type(data.stackables) ~= "table" then return false end
+		local changed = false
+		for _, id in ipairs({ "MAT_HIDDEN_SEAL_FRAGMENT", "MAT_SLIME_GEL" }) do
+			local amount = data.stackables[id]
+			if type(amount) == "number" and amount > 0 then
+				data.retiredUnusedMaterials = data.retiredUnusedMaterials or { schemaVersion = 1 }
+				data.retiredUnusedMaterials[id] = (data.retiredUnusedMaterials[id] or 0) + amount
+				data.stackables[id] = 0
+				changed = true
+			end
+		end
+		return changed
+	end
+
+	method string CanonicalEngravingScrollId(string itemId)
+		-- Maps retired engraving scroll identifiers to the sole active scroll.
+		if string.sub(itemId or "", 1, 17) == "engraving_scroll_" then return "engraving_scroll_chaos" end
+		return itemId
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ConsolidateEngravingScrolls(table data)
+		-- Converts saved balances one-for-one and retains the original quantities for recovery.
+		if type(data.stackables) ~= "table" then return { ok = false, code = "LOAD_NOT_READY" } end
+		local moved = 0
+		local originals = {}
+		for id, quantity in pairs(data.stackables) do
+			if id ~= "engraving_scroll_chaos" and self:CanonicalEngravingScrollId(id) == "engraving_scroll_chaos" then
+				if type(quantity) ~= "number" or quantity < 0 or quantity ~= math.floor(quantity) then
+					return { ok = false, code = "ENGRAVING_SCROLL_BALANCE_INVALID" }
+				end
+				if quantity > 0 then originals[id] = quantity; moved += quantity end
+			end
+		end
+		if moved == 0 then return { ok = true, changed = false, moved = 0 } end
+		data.legacyEngravingScrolls = data.legacyEngravingScrolls or { schemaVersion = 1 }
+		for id, quantity in pairs(originals) do
+			data.legacyEngravingScrolls[id] = (data.legacyEngravingScrolls[id] or 0) + quantity
+			data.stackables[id] = 0
+		end
+		data.stackables.engraving_scroll_chaos = (data.stackables.engraving_scroll_chaos or 0) + moved
+		log("DE-ENGRAVING SCROLLS_CONSOLIDATED quantity=" .. tostring(moved))
+		return { ok = true, changed = true, moved = moved }
+	end
+
 	@ExecSpace("ServerOnly")
 	method table BuildRecruitWeaponGrant(table data, table character)
 		-- Grants and equips one account-bound weapon from base STR/INT, once per recruit.
@@ -105,6 +157,9 @@ script PlayerInventorySupportLogic extends Logic
 		end
 		if item.locked == true then
 			return { ok = false, code = "ITEM_LOCKED" }
+		end
+		if not _EquipmentOptimizationLogic:CanEquip(item, characterId) then
+			return { ok = false, code = "ITEM_OPTIMIZED_TO_OTHER" }
 		end
 		if character.level < item.minLevel then
 			return { ok = false, code = "LEVEL_REQUIRED" }
@@ -237,6 +292,9 @@ script PlayerInventorySupportLogic extends Logic
 		if item.locked == true then
 			return { ok = false, code = "ITEM_LOCKED", version = data.dataVersion, mutated = false }
 		end
+		if not _EquipmentOptimizationLogic:CanEquip(item, targetCharacterId) then
+			return { ok = false, code = "ITEM_OPTIMIZED_TO_OTHER", version = data.dataVersion, mutated = false }
+		end
 		if targetCharacter.level < item.minLevel then
 			return { ok = false, code = "LEVEL_REQUIRED", version = data.dataVersion, mutated = false }
 		end
@@ -264,6 +322,9 @@ script PlayerInventorySupportLogic extends Logic
 			if previousItem == nil or previousItem.kind ~= "EQUIPMENT"
 					or previousItem.slot ~= item.slot then
 				return { ok = false, code = "EQUIPMENT_STATE_CONFLICT", version = data.dataVersion, mutated = false }
+			end
+			if not _EquipmentOptimizationLogic:CanEquip(previousItem, ownerCharacterId) then
+				return { ok = false, code = "ITEM_OPTIMIZED_TO_OTHER", version = data.dataVersion, mutated = false }
 			end
 			if ownerCharacter.level < (previousItem.minLevel or 1) then
 				return { ok = false, code = "LEVEL_REQUIRED", version = data.dataVersion, mutated = false }
@@ -419,78 +480,8 @@ script PlayerInventorySupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildApplyTargetedEngraving(table data, string itemInstanceId, integer socketIndex, string scrollItemId, integer expectedVersion, string operationId)
-		-- Applies one targeted option scroll while preserving the higher of the existing and rolled tiers.
-		if data == nil or data.stackables == nil then
-			return { ok = false, code = "LOAD_NOT_READY", mutated = false, version = 0 }
-		end
-		data.appliedOps = data.appliedOps or { schemaVersion = 1 }
-		if data.appliedOps[operationId] == true then
-			return { ok = true, code = "OK", mutated = false, version = data.dataVersion }
-		end
-		if data.dataVersion ~= expectedVersion then
-			return { ok = false, code = "VERSION_CONFLICT", mutated = false, version = data.dataVersion }
-		end
-		if socketIndex < 1 or socketIndex > 3 then
-			return { ok = false, code = "SOCKET_INDEX_INVALID", mutated = false, version = data.dataVersion }
-		end
-		local item = data.items[itemInstanceId]
-		if item == nil or item.kind ~= "EQUIPMENT" then
-			return { ok = false, code = "ITEM_NOT_FOUND", mutated = false, version = data.dataVersion }
-		end
-		if item.locked == true or self:HasPendingEngravingChoice(data, itemInstanceId) then
-			return { ok = false, code = "ITEM_LOCKED", mutated = false, version = data.dataVersion }
-		end
-		local normalizedScrollItemId = string.lower(scrollItemId or "")
-		local target = _SkillEconomyCatalogLogic:ResolveTargetedScroll(normalizedScrollItemId)
-		if target == nil or target.slot ~= string.upper(item.slot or "") then
-			return { ok = false, code = "TARGETED_SCROLL_SLOT_MISMATCH", mutated = false, version = data.dataVersion }
-		end
-		if (data.stackables[normalizedScrollItemId] or 0) < 1 then
-			return { ok = false, code = "ENGRAVING_SCROLL_LOW", mutated = false, version = data.dataVersion }
-		end
-		self:EnsureItemEngravingSockets(item)
-		local rolledTier = _SkillEconomyCatalogLogic:RollEngravingTier()
-		local existingSocket = item.engravingSockets[socketIndex]
-		local oldRank = 0
-		if existingSocket ~= nil and existingSocket.occupied and existingSocket.tier ~= "" then
-			local oldRule = _SkillEconomyCatalogLogic:GetEngravingRule(existingSocket.tier)
-			if oldRule ~= nil then
-				oldRank = oldRule.rank or 0
-			end
-		end
-		local newRule = _SkillEconomyCatalogLogic:GetEngravingRule(rolledTier)
-		local newRank = newRule ~= nil and newRule.rank or 1
-		local finalRank = math.max(oldRank, newRank)
-		local finalTier = "T" .. tostring(finalRank)
-		local finalOption = target.optionType
-		local finalValue = _SkillEconomyCatalogLogic:ResolveValue(finalOption, finalTier)
-		local previous = existingSocket ~= nil and {
-			socketIndex = existingSocket.socketIndex,
-			optionType = existingSocket.optionType,
-			tier = existingSocket.tier,
-			value = existingSocket.value,
-			occupied = existingSocket.occupied
-		} or nil
-
-		data.stackables[normalizedScrollItemId] = (data.stackables[normalizedScrollItemId] or 0) - 1
-		item.engravingSockets[socketIndex] = {
-			socketIndex = socketIndex,
-			optionType = finalOption,
-			tier = finalTier,
-			value = finalValue,
-			occupied = true
-		}
-		data.appliedOps[operationId] = true
-		data.dataVersion = (data.dataVersion or 1) + 1
-		data.lastActionId = operationId
-		return {
-			ok = true,
-			code = "OK",
-			mutated = true,
-			version = data.dataVersion,
-			socket = item.engravingSockets[socketIndex],
-			replacedSocket = previous
-		}
+		-- Retained RPC compatibility: all new engraving uses the chaos prepare/choice flow.
+		return { ok = false, code = "ENGRAVING_SCROLL_RETIRED", mutated = false }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -724,37 +715,8 @@ script PlayerInventorySupportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table BuildMagicEngravingPreflight(table data, string itemInstanceId, string tier, string stat,
 			integer expectedVersion, string operationId, table resource)
-		-- Validates the retained LOW/MID/HIGH compatibility scroll path before it maps to socket 1.
-		if data == nil or data.stackables == nil then
-			return { ok = false, code = "LOAD_NOT_READY", mutated = false, version = 0 }
-		end
-		data.appliedOps = data.appliedOps or { schemaVersion = 1 }
-		if data.appliedOps[operationId] == true then
-			return { ok = true, code = "OK", mutated = false, version = data.dataVersion }
-		end
-		if data.dataVersion ~= expectedVersion then
-			return { ok = false, code = "VERSION_CONFLICT", mutated = false, version = data.dataVersion }
-		end
-		local item = data.items[itemInstanceId]
-		if item == nil or item.kind ~= "EQUIPMENT" then
-			return { ok = false, code = "ITEM_NOT_FOUND", mutated = false, version = data.dataVersion }
-		end
-		if item.locked == true or self:HasPendingEngravingChoice(data, itemInstanceId) then
-			return { ok = false, code = "ITEM_LOCKED", mutated = false, version = data.dataVersion }
-		end
-		local tierKey = string.upper(tier or "")
-		local statKey = string.lower(stat or "")
-		if (tierKey ~= "LOW" and tierKey ~= "MID" and tierKey ~= "HIGH") or not self:IsEngravingStat(statKey) then
-			return { ok = false, code = "ENGRAVING_SCROLL_INVALID", mutated = false, version = data.dataVersion }
-		end
-		local scrollId = "engraving_scroll_" .. string.lower(tierKey) .. "_" .. statKey
-		if (data.stackables[scrollId] or 0) < 1 then
-			return { ok = false, code = "ENGRAVING_SCROLL_LOW", mutated = false, version = data.dataVersion }
-		end
-		return {
-			ok = true, code = "OK", ready = true, mutated = false, version = data.dataVersion,
-			scrollId = scrollId
-		}
+		-- Retained RPC compatibility: all new engraving uses the chaos prepare/choice flow.
+		return { ok = false, code = "ENGRAVING_SCROLL_RETIRED", mutated = false }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -919,6 +881,7 @@ script PlayerInventorySupportLogic extends Logic
 				result.attack += bonuses.attack or 0
 				result.magic += bonuses.magic or 0
 				result.maxHp += bonuses.maxHp or 0
+				result.optimizationMaxHpBp = (result.optimizationMaxHpBp or 0) + (bonuses.optimizationMaxHpBp or 0)
 				result.defense += bonuses.defense or 0
 				result.resist += bonuses.resist or 0
 				result.dodgeBp += bonuses.dodgeBp or 0
@@ -1058,6 +1021,10 @@ script PlayerInventorySupportLogic extends Logic
 			if _SkillProjectionDomainLogic:NormalizeSkillStoneStackables(data.stackables) then
 				schemaTwoChanged = true
 			end
+			local scrollMigration = self:ConsolidateEngravingScrolls(data)
+			if _SkillProjectionDomainLogic:ConvertLegacyFragments(data) then schemaTwoChanged = true end
+			if not scrollMigration.ok then return scrollMigration end
+			if scrollMigration.changed then schemaTwoChanged = true end
 			if (data.growthDataVersion or 0) < 1 then
 				inventoryHandle:EnsureStarterEquipment(data)
 				data.growthDataVersion = 1
@@ -1105,6 +1072,7 @@ script PlayerInventorySupportLogic extends Logic
 				schemaTwoChanged = true
 				log("DE-GDD09 INVENTORY_ENGRAVING_3SOCKET_MIGRATION_OK migratedItems=" .. tostring(migratedCount))
 			end
+			if self:ArchiveRetiredUnusedMaterials(data) then schemaTwoChanged = true end
 			if schemaTwoChanged then
 				data.dataVersion = (data.dataVersion or 1) + 1
 				changed = true
@@ -1169,7 +1137,12 @@ script PlayerInventorySupportLogic extends Logic
 				if not _InventoryOperationCatalogLogic:ContainsStackable(key) and not _ResourceLedgerCatalogLogic:IsDynamicStackable(key) then
 					return { ok = false, code = "STACKABLE_ID_INVALID", mutated = false }
 				end
-				data.stackables[key] = (data.stackables[key] or 0) + amount
+				local targetKey = self:CanonicalEngravingScrollId(key)
+				local stoneRate = _SkillProjectionDomainLogic:LegacyFragmentStoneRate(targetKey)
+				if stoneRate > 0 then targetKey = "mastery_stone"; amount = amount * stoneRate end
+				if not self:IsRetiredUnusedMaterial(targetKey) then
+					data.stackables[targetKey] = (data.stackables[targetKey] or 0) + amount
+				end
 			end
 		end
 		data.appliedOps[operationId] = true

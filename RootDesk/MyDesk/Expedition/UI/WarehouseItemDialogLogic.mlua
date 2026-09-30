@@ -11,6 +11,7 @@ script WarehouseItemDialogLogic extends Logic
 	property table Connections = nil
 	property table CellConnections = nil
 	property integer Page = 1
+	property integer OptimizationExpectedVersion = 0
 	property table InstalledContexts = nil
 
 	@ExecSpace("ClientOnly")
@@ -61,6 +62,7 @@ script WarehouseItemDialogLogic extends Logic
 		self:Bind(self:Control("Picker/Window/EquipmentDetail/Next"),function() self.Page+=1; self:ShowPicker() end)
 		self:Bind(self:Control("Picker/Window/EquipmentDetail/Engrave"),function() self:OpenEquipmentAction(false) end)
 		self:Bind(self:Control("Picker/Window/EquipmentDetail/Dismantle"),function() self:OpenEquipmentAction(true) end)
+		self:Bind(self:Control("Picker/Window/EquipmentDetail/Optimize"),function() self:ConfirmOptimization() end)
 		for i,category in ipairs({"WEAPON","ARMOR","ACCESSORY"}) do
 			local key=category
 			self:Bind(self:Control("Picker/Window/EquipmentDetail/Type"..tostring(i-1)),function() self:OpenEquipment(key) end)
@@ -94,6 +96,7 @@ script WarehouseItemDialogLogic extends Logic
 		if self.Stage == "" then return false end
 		if not self:Control("").EnabledInHierarchy then self:Close(); return false end
 		if self.Stage == "CONFIRM" then
+			if self.PendingKind == "OPTIMIZE" then self.PendingKind = "" end
 			self.Stage = "PICKER"
 			self:Control("Confirm").Enable = false
 			self:Control("Picker").Enable = true
@@ -204,6 +207,8 @@ script WarehouseItemDialogLogic extends Logic
 			self.PendingItemId = row.itemId
 			local item = context.GetSnapshot().inventory.items[row.itemId]
 			status = _ExpeditionMaintenanceRosterPolicyLogic:EquipmentDisplayName(item)
+			allowed = _EquipmentOptimizationLogic:CanEquip(item, self.TargetCharacterId)
+			if not allowed then status = _EquipmentOptimizationLogic:Copy("other_owner") end
 		end
 		self:Control("Picker/Window/Confirm").ButtonComponent.Enable = allowed
 		self:Control("Picker/Window/Status").TextGUIRendererComponent.Text = status or self:Copy("unavailable")
@@ -214,6 +219,11 @@ script WarehouseItemDialogLogic extends Logic
 		if self.Mode=="EQUIP" then
 			local item=context.GetSnapshot().inventory.items[self.PendingItemId]
 			self:Control("Picker/Window/EquipmentDetail/Info").TextGUIRendererComponent.Text=_ExpeditionMaintenanceRosterPolicyLogic:FormatItemSpec(context.GetSnapshot(),item)
+			local ownerId = _ExpeditionMaintenanceRosterPolicyLogic:EquippedOwnerCharacterId(context.GetSnapshot(), self.PendingItemId)
+			local canOptimize = item ~= nil and (item.optimizedCharacterId or "") == "" and item.locked ~= true
+				and (ownerId == "" or ownerId == self.TargetCharacterId)
+			self:Control("Picker/Window/EquipmentDetail/Optimize").ButtonComponent.Enable = canOptimize
+			self:Control("Picker/Window/EquipmentDetail/Optimize").TextGUIRendererComponent.Text = (item.optimizedCharacterId or "") ~= "" and _EquipmentOptimizationLogic:Copy("complete") or _EquipmentOptimizationLogic:Copy("action")
 			self:Control("Picker/Window/EquipmentDetail/Engrave").ButtonComponent.Enable=true
 			self:Control("Picker/Window/EquipmentDetail/Dismantle").ButtonComponent.Enable=true
 		end
@@ -242,6 +252,8 @@ script WarehouseItemDialogLogic extends Logic
 		self:Control("Picker/Window/EquipmentDetail/Page").TextGUIRendererComponent.Text=tostring(self.Page).." / "..tostring(pages)
 		self:Control("Picker/Window/EquipmentDetail/Previous").ButtonComponent.Enable=self.Page>1
 		self:Control("Picker/Window/EquipmentDetail/Next").ButtonComponent.Enable=self.Page<pages
+		self:Control("Picker/Window/EquipmentDetail/Optimize").ButtonComponent.Enable=false
+		self:Control("Picker/Window/EquipmentDetail/Optimize").TextGUIRendererComponent.Text=_EquipmentOptimizationLogic:Copy("action")
 		self:Control("Picker/Window/EquipmentDetail/Engrave").ButtonComponent.Enable=false
 		self:Control("Picker/Window/EquipmentDetail/Dismantle").ButtonComponent.Enable=false
 	end
@@ -254,6 +266,27 @@ script WarehouseItemDialogLogic extends Logic
 		context.SetSelectedItemId(self.PendingItemId)
 		self:Close()
 		if dismantle then context.DismantleSelected() else context.OpenSelectedEquipmentEngraving() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ConfirmOptimization()
+		-- Freeze the item, character and inventory version before the irreversible confirmation.
+		if self.Mode ~= "EQUIP" or self.Stage ~= "PICKER" or self.SelectedIndex == 0 then return end
+		if not self:Control("Picker/Window/EquipmentDetail/Optimize").ButtonComponent.Enable then return end
+		local context = self:GetContext("default")
+		local snapshot = context.GetSnapshot()
+		local item = snapshot.inventory.items[self.PendingItemId]
+		if item == nil or (item.optimizedCharacterId or "") ~= "" then return end
+		local name = _ExpeditionMaintenanceRosterPolicyLogic:CharacterNameById(snapshot, self.TargetCharacterId)
+		self.OptimizationExpectedVersion = snapshot.inventory.dataVersion
+		self.PendingKind = "OPTIMIZE"
+		self.Stage = "CONFIRM"
+		self:Control("Picker").Enable = false
+		self:Control("Confirm").Enable = true
+		self:Control("Confirm/Window/Message").TextGUIRendererComponent.Text =
+			string.format(_EquipmentOptimizationLogic:Copy("confirm"),
+				_ExpeditionMaintenanceRosterPolicyLogic:EquipmentDisplayName(item), name, _EquipmentOptimizationLogic:BonusText(item))
+		log("DE-OPTIMIZE CONFIRM target=" .. self.TargetCharacterId .. " item=" .. self.PendingItemId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -286,6 +319,15 @@ script WarehouseItemDialogLogic extends Logic
 		if self.Stage == "" then return end
 		if self.Mode == "USE" and self.Stage ~= "CONFIRM" then return end
 		local context = self:GetContext("default")
+		if self.PendingKind == "OPTIMIZE" then
+			if self.Stage ~= "CONFIRM" then return end
+			local target, itemId, version = self.TargetCharacterId, self.PendingItemId, self.OptimizationExpectedVersion
+			self:Close()
+			local actionId = _PowerChangeFeedbackLogic:CaptureMutation(context.GetSnapshot(), "EQUIPMENT_CHANGED", target, "ui-optimize-")
+			context.StatusText.Text = _EquipmentOptimizationLogic:Copy("pending")
+			_GameRequestBridgeCharacterLogic:RequestOptimizeEquipment(context.GetBridge(), target, itemId, version, actionId)
+			return
+		end
 		local slot = self.Mode == "USE" and self:ResolveUseSlot() or nil
 		if self.Mode == "USE" and (slot == nil or slot.usable ~= true) then self:Back(); return end
 		local mode, target, itemId = self.Mode,self.TargetCharacterId,self.PendingItemId
@@ -328,6 +370,7 @@ script WarehouseItemDialogLogic extends Logic
 			local item = context.GetSnapshot().inventory.items[id]
 			_ItemGradePresentationLogic:ApplyItemStripe(root, item ~= nil and id or "", "EQUIPMENT",
 				item ~= nil and (item.equipmentLevel or item.minLevel or 1) or 0)
+			_EquipmentOptimizationLogic:ApplyBadge(root, item ~= nil and (item.optimizedCharacterId or "") ~= "")
 			root:GetChildByName("Plus").Enable = item == nil
 			local icon = root:GetChildByName("Icon")
 			icon.Enable = item ~= nil

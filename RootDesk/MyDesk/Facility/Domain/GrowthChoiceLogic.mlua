@@ -128,8 +128,8 @@ script GrowthChoiceLogic extends Logic
 			originInstructorId = inherited and (offer.result.inheritedOriginInstructorId or "") or "",
 			acquiredOfferId = offerId
 		}
-		-- Appendix 12: replacing the old skill does not grant fragments, and the unselected
-		-- candidate never becomes fragments. Fragments are awarded only by RejectSkillChoice
+		-- Replacing the old skill and leaving a candidate unselected grant no rejection reward.
+		-- Grade-based mastery stones are awarded only by RejectSkillChoice
 		-- into shared inventory, not onto the character.
 		offer.result.selectedSkillId = selectedSkillId
 		offer.result.replacedSkillId = replacedSkillId
@@ -184,6 +184,10 @@ script GrowthChoiceLogic extends Logic
 		offer.result.fragmentedSkillId = rejectedSkillId
 		offer.result.fragmentGrade = string.upper(bucket)
 		offer.result.fragmentAmount = amount
+		-- Legacy result keys remain readable by saved offers; the reward is a mastery stone.
+		offer.result.rewardItemId = fragmentId
+		offer.result.rewardGrade = rewardGrade
+		offer.result.masteryStoneAmount = amount
 		offer.state = "RESOLVED"
 		character.pendingLevelUps.count = math.max(0, character.pendingLevelUps.count - 1)
 		return { ok = true,
@@ -191,6 +195,8 @@ script GrowthChoiceLogic extends Logic
 			duplicate = false,
 			offer = offer,
 			fragmentId = fragmentId,
+			rewardItemId = fragmentId,
+			masteryStoneAmount = amount,
 			fragmentGrade = string.upper(bucket),
 			fragmentAmount = amount,
 			skillFragments = character.skillFragments or 0 }

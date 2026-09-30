@@ -1,0 +1,97 @@
+@Logic
+script EquipmentOptimizationLogic extends Logic
+
+	method boolean CanEquip(table item, string characterId)
+		-- Permanent optimization ownership is independent of the current equip binding.
+		return item ~= nil and ((item.optimizedCharacterId or "") == ""
+			or item.optimizedCharacterId == characterId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Apply(table data, table character, string characterId, string itemId, integer expectedVersion, string actionId)
+		-- Binds one owned item once; retries cannot stack the bonus or replace its owner.
+		local version = data ~= nil and (data.dataVersion or 0) or 0
+		local fail = function(code) return { ok = false, code = code, mutated = false, version = version } end
+		if data == nil or data.items == nil then return fail("LOAD_NOT_READY") end
+		if character == nil or characterId == "" or character.characterId ~= characterId then return fail("CHARACTER_NOT_FOUND") end
+		if character.retired == true then return fail("CHARACTER_RETIRED") end
+		if (character.runLockId or "") ~= "" then return fail("CHARACTER_RUN_LOCKED") end
+		local item = data.items[itemId]
+		if item == nil or item.kind ~= "EQUIPMENT" then return fail("ITEM_NOT_FOUND") end
+		if (item.optimizedCharacterId or "") ~= "" then
+			if item.optimizedCharacterId == characterId and item.optimizationActionId == actionId then
+				return { ok = true, code = "OK", mutated = false, version = version }
+			end
+			return fail("ITEM_ALREADY_OPTIMIZED")
+		end
+		if version ~= expectedVersion then return fail("VERSION_CONFLICT") end
+		if actionId == "" then return fail("ACTION_ID_INVALID") end
+		if item.locked == true or _PlayerInventorySupportLogic:HasPendingEngravingChoice(data, itemId) then return fail("ITEM_LOCKED") end
+		local simulation = _PlayerInventorySupportLogic:BuildSimulateEquip(data, character, characterId, itemId)
+		if not simulation.ok then return fail(simulation.code) end
+		if _EquipmentCatalogLogic:Get(item.templateId or "") == nil then return fail("EQUIPMENT_TEMPLATE_NOT_FOUND") end
+		item.optimizedCharacterId = characterId
+		item.optimizedCharacterName = character.baseName or ""
+		if item.optimizedCharacterName == "" then item.optimizedCharacterName = character.displayName or "" end
+		if item.optimizedCharacterName == "" then item.optimizedCharacterName = characterId end
+		item.optimizationActionId = actionId
+		data.dataVersion = version + 1
+		data.lastActionId = actionId
+		return { ok = true, code = "OK", mutated = true, version = data.dataVersion }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyBonus(table item, table entry)
+		-- Called only on a fresh catalog projection, so repeated reads never compound.
+		if (item.optimizedCharacterId or "") == "" then return end
+		local bonuses = item.bonuses
+		if entry.slot == "WEAPON" then
+			local key = entry.damage_type == "magic" and "magic" or "attack"
+			bonuses[key] = (bonuses[key] or 0) + (entry.attack or 0) * 0.1
+		elseif entry.slot == "ARMOR" then
+			local basis = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
+			bonuses.physicalReductionBp = (bonuses.physicalReductionBp or 0) + math.floor((entry.physical_reduction or 0) * basis * 0.1 + 0.5)
+			bonuses.magicReductionBp = (bonuses.magicReductionBp or 0) + math.floor((entry.magic_reduction or 0) * basis * 0.1 + 0.5)
+		elseif entry.slot == "ACCESSORY" then
+			-- Accessories preserve every original option and add maximum health instead.
+			bonuses.optimizationMaxHpBp = 1000
+		end
+	end
+
+	method integer ApplyMaxHp(number maxHp, table equipment)
+		-- Apply the accessory rate once to the completed maximum-health calculation.
+		return math.max(1, math.floor(maxHp * (10000 + (equipment.optimizationMaxHpBp or 0)) / 10000))
+	end
+
+	@ExecSpace("ClientOnly")
+	method string BonusText(table item)
+		-- Preview and completed details share the same slot-specific promise.
+		return self:Copy(item ~= nil and item.slot == "ACCESSORY" and "health_bonus" or "primary_bonus")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string Copy(string key)
+		-- Resolve optimization copy through the project's language catalog.
+		return _PresentationCopyCatalogLogic:Text("ui.equipment.optimization." .. key)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string Describe(table snapshot, table item)
+		-- Resolve the live name first; preserve a readable owner after retirement/transfer.
+		if item == nil or (item.optimizedCharacterId or "") == "" then return "" end
+		local character = _ExpeditionMaintenanceRosterPolicyLogic:FindCharacter(snapshot, item.optimizedCharacterId)
+		local ownerName = character ~= nil and _ExpeditionMaintenanceRosterPolicyLogic:CharacterDisplayName(character)
+			or (item.optimizedCharacterName or item.optimizedCharacterId)
+		return string.format(self:Copy("detail"), ownerName, self:BonusText(item))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyBadge(Entity entity, boolean optimized)
+		-- Reset reused grid cells as well as equipped slots without changing the E badge.
+		if not isvalid(entity) then return end
+		local content = entity:GetChildByName("MotionContent", false)
+		if not isvalid(content) then content = entity end
+		local badge = content:GetChildByName("OptimizationBadge", false)
+		if isvalid(badge) then badge.Enable = optimized end
+	end
+end

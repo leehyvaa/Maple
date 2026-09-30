@@ -362,7 +362,8 @@ script ManualExplorationCommandDomainLogic extends Logic
 			and command ~= "SKIP_NODE" and command ~= "NODE_FUNCTION_CHOICE"
 			and command ~= "ABANDON_RUN" and command ~= "EMERGENCY_ESCAPE"
 			and (not (isV2Boss and command == "RESOLVE_BOSS_TICK"))
-		if consumesTurn then
+		local freeMove = command == "MOVE_PARTY" and (party.freeMoveCredits or 0) > 0
+		if consumesTurn and not freeMove then
 			local prepared = _ManualExplorationRunDomainLogic:PrepareActionGauge(run, party)
 			if (prepared ~= nil and prepared.ok ~= true and run.state == "TIMEOUT") or run.state == "TIMEOUT" then
 				run.stopReason = "SETTLEMENT"
@@ -375,6 +376,8 @@ script ManualExplorationCommandDomainLogic extends Logic
 				return self:Failure(prepared.code or "ACTION_GAUGE_PREPARE_FAILED", run)
 			end
 			party.actionGauge = math.max(0, (party.actionGauge or gaugeReady) - gaugeReady)
+		end
+		if consumesTurn then
 			party.commandIndex += 1
 			run.turn += 1
 		end
@@ -455,6 +458,11 @@ script ManualExplorationCommandDomainLogic extends Logic
 		local moveCost = _DungeonExplorationRulesLogic:GetMoveSupplyCost(party.snapshots or {},
 			run.dungeonTheme or "",
 			run.environment.unstable == true)
+		if (party.freeMoveCredits or 0) > 0 then
+			party.freeMoveCredits -= 1
+			moveCost = 0
+			log("DE-EVENT FREE_MOVE remaining=" .. tostring(party.freeMoveCredits))
+		end
 		_ExplorationResourceDeltaDomainLogic:SetSupply(party, math.max(0, party.supply - moveCost))
 		party.trace = math.min(percentCap, party.trace
 			+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MOVE_TRACE_GAIN"))

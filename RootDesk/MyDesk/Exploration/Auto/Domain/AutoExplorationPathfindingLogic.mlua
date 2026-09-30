@@ -52,52 +52,101 @@ script AutoExplorationPathfindingLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ChooseVacantRetreatNeighbor(table run, table party, string nodeId, string preferredNodeId, string avoidNodeId)
-		-- Same job as ChooseRetreatNeighbor, plus the occupancy rule: a retreating or pushed-back
-		-- squad may not land on a node another non-allied squad already holds, because that overlap
-		-- would never be turned into an encounter (only MOVE_PARTY runs the collision check).
-		-- Preference order, applied over the open + vacant neighbors only:
-		--   preferredNodeId (the node the squad came from) > already visited > already discovered >
-		--   any other open neighbor, and within every tier avoidNodeId (where the opponent came from)
-		--   is demoted to a last resort.
-		-- `blocked` means no legal destination exists; callers must not report a successful retreat
-		-- then, otherwise the squad stays put while the UI claims it escaped.
-		local vacant = {}
-		for _, candidate in ipairs(self:GetAvailableNeighbors(run, nodeId)) do
-			if not _ExplorationRunQueryLogic:HasBlockingPartyAtNode(run, party, candidate) then
-				table.insert(vacant, candidate)
+		-- Prefer an unoccupied adjacent escape with an onward exit; use two hops when surrounded.
+		-- Emergency relocation does not stop or trigger encounters at the intermediate node.
+		local distances = { [nodeId] = 0 }
+		local firstRing = self:GetAvailableNeighbors(run, nodeId)
+		for _, neighbor in ipairs(firstRing) do distances[neighbor] = 1 end
+		for _, neighbor in ipairs(firstRing) do
+			for _, destination in ipairs(self:GetAvailableNeighbors(run, neighbor)) do
+				if distances[destination] == nil then distances[destination] = 2 end
 			end
 		end
-		table.sort(vacant)
-		local visited = party ~= nil and party.visited or {}
-		local discovered = party ~= nil and party.discoveredNodeTypes or {}
-		local preferredRank = 4
-		local best = ""
-		local bestRank = 0
-		for _, candidate in ipairs(vacant) do
-			local rank = 1
-			if candidate == preferredNodeId then
-				rank = preferredRank
-			elseif visited[candidate] == true then
-				rank = 3
-			elseif discovered[candidate] ~= nil then
-				rank = 2
-			end
-			-- The preferred node is where GDD10 says this squad belongs (the node it came from), so
-			-- avoidance never overrides it - both sides retreating to the same previous node is settled
-			-- by the vacancy filter above, which displaces whichever squad resolves second.
-			if rank < preferredRank and avoidNodeId ~= nil and avoidNodeId ~= ""
-				and candidate == avoidNodeId then
-				rank -= preferredRank
-			end
-			if best == "" or rank > bestRank then
-				best = candidate
-				bestRank = rank
+		local partyId = party ~= nil and (party.partyId or "") or ""
+		local visited = party ~= nil and (party.visited or {}) or {}
+		local discovered = party ~= nil and (party.discoveredNodeTypes or {}) or {}
+		local ranked = {}
+		for candidate, distance in pairs(distances) do
+			if distance > 0 and _ExplorationRunQueryLogic:CountActivePartiesAtNode(run, candidate, partyId) == 0 then
+				local exits = 0
+				local nearbyCount = 0
+				for _, neighbor in ipairs(self:GetAvailableNeighbors(run, candidate)) do
+					local occupants = _ExplorationRunQueryLogic:CountActivePartiesAtNode(run, neighbor, partyId)
+					nearbyCount += occupants
+					if neighbor ~= nodeId and occupants == 0 then exits += 1 end
+				end
+				local rank = 1
+				if candidate == preferredNodeId then rank = 4
+				elseif visited[candidate] == true then rank = 3
+				elseif discovered[candidate] ~= nil then rank = 2 end
+				if rank < 4 and candidate == avoidNodeId then rank -= 4 end
+				table.insert(ranked, { nodeId = candidate, distance = distance, exits = exits,
+					nearbyCount = nearbyCount, rank = rank, preferred = candidate == preferredNodeId })
 			end
 		end
-		if best == "" then
-			return { nodeId = nodeId, blocked = true }
+		table.sort(ranked, function(a, b)
+			-- A viable onward exit beats a dead end, even when it requires emergency two-hop retreat.
+			if (a.exits > 0) ~= (b.exits > 0) then return a.exits > 0 end
+			if a.distance ~= b.distance then return a.distance < b.distance end
+			if a.preferred ~= b.preferred then return a.preferred end
+			if a.nearbyCount ~= b.nearbyCount then return a.nearbyCount < b.nearbyCount end
+			if a.exits ~= b.exits then return a.exits > b.exits end
+			if a.rank ~= b.rank then return a.rank > b.rank end
+			return a.nodeId < b.nodeId
+		end)
+		if #ranked == 0 then return { nodeId = nodeId, blocked = true } end
+		return { nodeId = ranked[1].nodeId, blocked = false }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ChooseBossRetreatNode(table run, table party, string nodeId)
+		-- Prefer two open-edge hops from the defeated boss, then minimize nearby active squads.
+		-- This is forced relocation, not AI perception: authoritative occupancy includes hidden squads.
+		local firstRing = self:GetAvailableNeighbors(run, nodeId)
+		local distance = { [nodeId] = 0 }
+		local candidates = {}
+		for _, neighbor in ipairs(firstRing) do distance[neighbor] = 1 end
+		for _, neighbor in ipairs(firstRing) do
+			if not _ExplorationRunQueryLogic:HasBlockingPartyAtNode(run, party, neighbor) then
+				candidates[neighbor] = true
+				for _, destination in ipairs(self:GetAvailableNeighbors(run, neighbor)) do
+					if distance[destination] == nil then distance[destination] = 2 end
+					if distance[destination] == 2
+						and not _ExplorationRunQueryLogic:HasBlockingPartyAtNode(run, party, destination) then
+						candidates[destination] = true
+					end
+				end
+			end
 		end
-		return { nodeId = best, blocked = false }
+		local ranked = {}
+		for candidate in pairs(candidates) do
+			local nearby = { [candidate] = true }
+			for _, neighbor in ipairs(self:GetAvailableNeighbors(run, candidate)) do nearby[neighbor] = true end
+			local occupants = 0
+			local nearbyCount = 0
+			for _, otherId in ipairs(run.partyOrder or {}) do
+				local other = run.parties[otherId]
+				if other ~= nil and other.partyId ~= party.partyId and other.state == "ACTIVE" then
+					if other.nodeId == candidate then occupants += 1 end
+					if nearby[other.nodeId] == true then nearbyCount += 1 end
+				end
+			end
+			local familiar = 0
+			if candidate == party.lastNodeId then familiar = 3
+			elseif (party.visited or {})[candidate] == true then familiar = 2
+			elseif (party.discoveredNodeTypes or {})[candidate] ~= nil then familiar = 1 end
+			table.insert(ranked, { nodeId = candidate, distance = distance[candidate],
+				occupants = occupants, nearbyCount = nearbyCount, familiar = familiar })
+		end
+		table.sort(ranked, function(a, b)
+			if a.distance ~= b.distance then return a.distance > b.distance end
+			if a.occupants ~= b.occupants then return a.occupants < b.occupants end
+			if a.nearbyCount ~= b.nearbyCount then return a.nearbyCount < b.nearbyCount end
+			if a.familiar ~= b.familiar then return a.familiar > b.familiar end
+			return a.nodeId < b.nodeId
+		end)
+		if #ranked == 0 then return { nodeId = nodeId, blocked = true } end
+		return { nodeId = ranked[1].nodeId, blocked = false }
 	end
 
 	@ExecSpace("ServerOnly")

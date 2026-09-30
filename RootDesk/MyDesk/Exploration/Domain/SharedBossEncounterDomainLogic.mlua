@@ -448,6 +448,12 @@ script SharedBossEncounterDomainLogic extends Logic
 				unit.id = info.participationId .. ":" .. tostring(memberIndex)
 				unit.joinOrder = info.joinOrder
 				unit.spawnTick = runtime.currentTick or 0
+				for _, status in pairs(unit.statuses or {}) do
+					if status.eventSource == true then
+						status.expireTick += unit.spawnTick
+						status.nextTick += unit.spawnTick
+					end
+				end
 				unit.bossCombatMode = "SHARED_BOSS"
 				unit.bossInstanceId = encounter.bossInstanceId
 				unit.bossThreatUnitId = encounter.bossUnitId or encounter.bossInstanceId

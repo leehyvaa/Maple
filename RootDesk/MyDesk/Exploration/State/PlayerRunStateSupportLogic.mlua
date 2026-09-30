@@ -716,6 +716,7 @@ script PlayerRunStateSupportLogic extends Logic
 		if applied.stopReason == "REPLAY" and (data.run.manual.preparedCombat == nil
 			or data.run.manual.preparedCombat.confirmed ~= true) then
 			local encounter = self:SupportBuildManualCombatEncounter(data, applied, playerParty, currentNode, percentFull)
+			if encounter.failureCode ~= nil then return { ok = false, code = encounter.failureCode } end
 			local snapshots = runStateHandle:BuildCurrentBattleSnapshots(playerParty, nil, placementCells)
 			if not snapshots.ok then return snapshots end
 			local state = _HeadlessCombatLogic:InitializeBattleState(snapshots.snapshots, encounter, data.run.seed + data.run.manual.turn)
@@ -757,6 +758,7 @@ script PlayerRunStateSupportLogic extends Logic
 		else
 			local combatEncounter = data.run.manual.preparedCombat ~= nil and data.run.manual.preparedCombat.encounter
 				or self:SupportBuildManualCombatEncounter(data, applied, playerParty, currentNode, percentFull)
+			if combatEncounter.failureCode ~= nil then return { ok = false, code = combatEncounter.failureCode } end
 			local battleSeed = data.run.seed + data.run.manual.turn
 				local snapshotResult = runStateHandle:BuildCurrentBattleSnapshots(playerParty, nil, placementCells)
 			if not snapshotResult.ok then return { ok = false, code = snapshotResult.code, version = data.version } end
@@ -774,7 +776,8 @@ script PlayerRunStateSupportLogic extends Logic
 			end
 		end
 		replay.presentationKind = applied.stopReason == "RIVAL_REPLAY" and "RIVAL" or "MONSTER"
-		replay.ambushAgainstPlayer = rivalBattleMeta ~= nil and rivalBattleMeta.ambushAgainstPlayer == true
+		replay.ambushAgainstPlayer = (rivalBattleMeta ~= nil and rivalBattleMeta.ambushAgainstPlayer == true)
+			or (playerParty.pendingNodeBattle ~= nil and playerParty.pendingNodeBattle.ambushSide == "MONSTER")
 		replay.ambushByPlayer = rivalBattleMeta ~= nil and rivalBattleMeta.ambushByPlayer == true
 		replay.preBattleDamageBp = rivalBattleMeta ~= nil and (rivalBattleMeta.preBattleDamageBp or 0) or 0
 		if applied.stopReason ~= "RIVAL_REPLAY" then
@@ -908,6 +911,9 @@ script PlayerRunStateSupportLogic extends Logic
 			local defenderSnapshots = data.run.manual.pendingRivalBattle.defenderSnapshots
 			return _ManualExplorationLogic:BuildRivalCombatEncounter(defenderSnapshots)
 		end
+		if playerParty.pendingNodeBattle ~= nil and playerParty.pendingNodeBattle.eventEncounter == true then
+			encounterKind = pendingBattleKind == "ELITE" and "ELITE" or "NORMAL"
+		end
 		local repositoryKind = encounterKind
 		local dungeonId = data.run.dungeonId or "DUN_LOW_FOREST"
 		local dungeon = _DungeonCatalogLogic:GetDungeon(dungeonId)
@@ -934,6 +940,8 @@ script PlayerRunStateSupportLogic extends Logic
 				dungeon ~= nil and dungeon.themeId or "",
 				hiddenMonsterId,
 				eroded)
+			combatEncounter = _DungeonCombatCatalogLogic:ApplyEventEncounterOptions(
+				combatEncounter, playerParty.pendingNodeBattle, data.run.seed + data.run.manual.turn, effectiveGradeOrder)
 			combatEncounter = _DungeonExplorationRulesLogic:ApplyRunBossTierForGrade(
 				combatEncounter, data.run.manual.environment, encounterKind,
 				effectiveGradeOrder)
@@ -972,6 +980,9 @@ script PlayerRunStateSupportLogic extends Logic
 					monster.magic = math.floor((monster.magic or 0) * (100 + atkBonus) / 100)
 				end
 			end
+		end
+		if playerParty.pendingNodeBattle ~= nil then
+			playerParty.pendingNodeBattle.resolvedEncounterKind = combatEncounter.kind
 		end
 		return combatEncounter
 	end

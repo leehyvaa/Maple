@@ -130,6 +130,18 @@ script AutoExplorationSimulationLogic extends Logic
 		local summary = summaryIn
 		-- Consumes every non-interactive stop so a claimed job can finish without client input.
 		local currentStop = stop
+		local presentation = nil
+		if run.liveAuto == true and party.partyId == run.playerPartyId
+			and (stop == "EVENT_PRESENTATION" or stop == "MINIGAME") then
+			presentation = { sequence = (run.livePresentationSequence or 0) + 1,
+				activity = _MasterDataValueLogic:CopyValue(party.pendingActivity) }
+			if stop == "EVENT_PRESENTATION" and party.pendingActivity ~= nil then
+				presentation.eventChecks = _DungeonEventLogic:BuildActivityCheckPreviews(run, party, party.pendingActivity)
+				if party.pendingActivity.isAltar == true then
+					presentation.altar = _HiddenBossAltarDomainLogic:OfferingState(run, party)
+				end
+			end
+		end
 		-- The command's post-action exhaustion/environment step can terminalize an NPC
 		-- after its node already returned USER_CHOICE. Use the published party and do
 		-- not issue another exit command; still materialize its cargo below.
@@ -243,6 +255,13 @@ script AutoExplorationSimulationLogic extends Logic
 						run, party, directive, summary)
 				end
 			end
+		end
+		if presentation ~= nil and not self:IsAutoSimulationHardFailure(currentStop) then
+			if stop == "EVENT_PRESENTATION" then
+				presentation.eventResult = _MasterDataValueLogic:CopyValue(party.lastEventResult)
+			end
+			run.livePresentationSequence = presentation.sequence
+			run.liveNodePresentation = presentation
 		end
 		return currentStop
 	end

@@ -146,7 +146,10 @@ script SettlementRewardSupportLogic extends Logic
 						or _DeterministicRandomLogic:LegacySettlementMultiCauseSaltV1(characterIndex, causeRule.causeIndex)
 					local roll = _SettlementRewardPolicyLogic:BuildInjuryRoll(run.seed or 0,
 						character.characterId, rollSalt)
+					local eventTargets = party ~= nil and party.pendingEventInjuryTargets ~= nil
+						and party.pendingEventInjuryTargets[cause] or nil
 					local injured = cause ~= "NONE" and roll < finalBp
+						and (eventTargets == nil or eventTargets[character.characterId] == true)
 					local severity = character.injury ~= nil and (character.injury.severity or "NONE") or "NONE"
 					if injured then
 						if severity == "LIGHT" then
@@ -575,10 +578,8 @@ script SettlementRewardSupportLogic extends Logic
 				gradeSource = "DUNGEON_NORMAL_MONSTER" })
 		end
 		local themeId = _ManualProgressionCargoSupportLogic:ResolveRunThemeId(run)
-		for index = 1, math.max(0, party.pendingEquipmentRewardRolls or 0) do
-			_SettlementRewardPolicyLogic:AppendEquipmentDropFor({ items = items, run = run, grade = grade,
-				retainedBp = retainedBp, salt = "event-equipment:" .. tostring(index), themeId = themeId, sourceRole = "NORMAL" })
-		end
+		_ManualProgressionCargoSupportLogic:AppendPendingEventEquipment(
+			items, run, party, grade, retainedBp, "event-settlement")
 			local equipmentChance = _DungeonExplorationRulesLogic:GetRareRewardChanceBp(snapshots,
 				math.min(basisPoints, gradeRule.normalEquipmentChanceBp + (party.equipmentBonusBp or 0)))
 			equipmentChance = _ManualProgressionCargoSupportLogic:ApplyMutationDropRateBonusBp(

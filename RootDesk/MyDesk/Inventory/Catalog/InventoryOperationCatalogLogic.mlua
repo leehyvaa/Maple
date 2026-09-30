@@ -117,10 +117,7 @@ script InventoryOperationCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table LoadDismantleRewards(table stackablesById)
-		-- Dismantle proceeds are wallet currencies, not inventory stackables. Keep that
-		-- foreign key pointed at the authoritative resource-economy catalog so the two
-		-- persistence domains cannot silently drift apart. The stackable argument is
-		-- retained as the registered internal method contract and only guards load order.
+		-- Equipment sales pay mesos only. Legacy method/data names preserve existing integration.
 		local data = _DataService:GetTable("EquipmentDismantleRewardData")
 		if not _DataSetManifestCatalogLogic:HasDeclaredRows(data, "EquipmentDismantleRewardData")
 			or stackablesById == nil or not _ResourceEconomyCatalogLogic:EnsureLoaded() then
@@ -136,13 +133,10 @@ script InventoryOperationCatalogLogic extends Logic
 			local amount = tonumber(data:GetCell(row, "amount"))
 			local note = data:GetCell(row, "operatorNote") or ""
 			local key = tostring(level) .. ":" .. rewardId
-			-- Dismantle pays gold and wallet materials. Expedition tokens are excluded by design: they
-			-- are earned only from the daily 100-point reward and operator mail.
+			-- Reject material payouts even if an operator accidentally adds one to the sale table.
 			local rewardStore = rewardId ~= "" and _ResourceLedgerCatalogLogic:GetStore(rewardId) or ""
 			if not _MasterDataValueLogic:IsInteger(level) or level < 1 or level > 1000
-				or rewardId == "" or rewardId == "expedition_token"
-				or (rewardStore ~= "GOLD" and (rewardStore ~= "WALLET"
-					or _ResourceEconomyCatalogLogic:GetWalletDefinition(rewardId) == nil)) or seen[key]
+				or rewardId ~= "gold" or rewardStore ~= "GOLD" or seen[key]
 				or not _MasterDataValueLogic:IsInteger(amount) or amount < 0 or note == ""
 				or data:GetCell(row, "enabled") ~= "true" then
 				return nil

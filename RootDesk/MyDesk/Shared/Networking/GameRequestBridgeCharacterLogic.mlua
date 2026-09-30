@@ -65,6 +65,22 @@ script GameRequestBridgeCharacterLogic extends Logic
 	end
 
 	@ExecSpace("Server")
+	method void RequestOptimizeEquipment(GameRequestBridgeComponent s, string characterId, string itemInstanceId, integer expectedVersion, string clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ characterId, itemInstanceId, expectedVersion, clientActionId }) then return end
+		if not _CoreSchemaLogic:IsRequestInteger(expectedVersion) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestOptimizeEquipment", function()
+			local userId = callerUserId
+			_GameRequestBridgeSupportLogic:DispatchMutation(s, "OptimizeEquipment", userId, clientActionId, function()
+				return _SkillEquipmentApplicationLogic:OptimizeEquipment(s.Entity, characterId,
+					itemInstanceId, expectedVersion, clientActionId)
+			end)
+		end)
+	end
+
+	@ExecSpace("Server")
 	method void RequestSwapEquipment(GameRequestBridgeComponent s, string characterId, string itemInstanceId, integer expectedVersion, string clientActionId)
 		-- Verify the engine caller before accessing the client-supplied component reference.
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end

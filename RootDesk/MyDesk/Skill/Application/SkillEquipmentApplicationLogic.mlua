@@ -549,7 +549,7 @@ script SkillEquipmentApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table DismantleEquipment(Entity owner, string itemInstanceId, integer expectedInventoryVersion, string clientActionId)
-		-- Executes dismantle equipment and returns a stable operation result.
+		-- Executes equipment sale through the existing idempotent operation contract.
 		---@type PlayerInventoryComponent
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		---@type PlayerResourceComponent
@@ -570,8 +570,7 @@ script SkillEquipmentApplicationLogic extends Logic
 		end
 		local rewardResult = nil
 		if result.rewards ~= nil then
-			-- The ledger routes gold to the scalar and ores to the wallet. The inventory dismantle
-			-- receipt above is the real duplicate guard, so the per-store receipt key shape is free.
+			-- Sale proceeds contain gold only; the inventory receipt remains the duplicate guard.
 			rewardResult = _ResourceLedgerSupportLogic:Grant(resources, inventory,
 				"equipment-dismantle-reward:" .. clientActionId, result.rewards)
 			if rewardResult == nil or not rewardResult.ok then
@@ -658,6 +657,43 @@ script SkillEquipmentApplicationLogic extends Logic
 			.. " version=" .. tostring(result.version))
 		return self:EquipmentResult(owner, result, characterId)
 	end
+
+	@ExecSpace("ServerOnly")
+	method table OptimizeEquipment(Entity owner, string characterId, string itemInstanceId, integer expectedVersion, string clientActionId)
+		-- Executes an authoritative permanent equipment optimization in one persistence transaction.
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		---@type CharacterDataComponent
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		if inventory == nil or characters == nil then
+			return { ok = false, code = "DOMAIN_MISSING", payloadJson = "", version = expectedVersion }
+		end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
+		})
+		if not unitOfWork.ok then
+			return { ok = false, code = unitOfWork.code, payloadJson = "", version = expectedVersion }
+		end
+		local result = inventory:OptimizeEquipment(characterId, itemInstanceId,
+			expectedVersion, clientActionId, characters)
+		if result.ok and result.mutated then
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+				{ reason = "OPTIMIZE_EQUIPMENT", forceSave = true })
+			if not committed.ok then
+				result.ok = false
+				result.code = "SAVE_FAILED"
+				result.mutated = false
+				result.version = expectedVersion
+				log_error("DE-PH4 OPTIMIZE_EQUIPMENT_SAVE_FAILED item=" .. itemInstanceId)
+			end
+		end
+		log("DE-APP OPTIMIZE_EQUIPMENT item=" .. itemInstanceId
+			.. " from=" .. tostring(result.ownerCharacterId or "")
+			.. " to=" .. characterId .. " code=" .. tostring(result.code)
+			.. " version=" .. tostring(result.version))
+		return self:EquipmentResult(owner, result, characterId)
+	end
+
 
 	@ExecSpace("ServerOnly")
 	method table SwapEquipment(Entity owner, string characterId, string itemInstanceId, integer expectedVersion, string clientActionId)

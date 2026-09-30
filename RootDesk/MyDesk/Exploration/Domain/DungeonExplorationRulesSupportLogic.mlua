@@ -299,6 +299,9 @@ script DungeonExplorationRulesSupportLogic extends Logic
 		elseif actionPolicy.themeEffect == "REST_HEAL" then
 			hpDeltaBp = self:GetThemeRestHealingBp(themeId, normalizedAction)
 		end
+		if hpDeltaBp ~= nil and hpDeltaBp < 0
+			and _ExplorationResourceDeltaDomainLogic:GetEventEffectBp(party, "ENVIRONMENT_IMMUNITY_"
+				.. _ExplorationRuleCatalogLogic:NormalizeTheme(themeId)) > 0 then hpDeltaBp = 0 end
 		local hpPlan = nil
 		if hpDeltaBp ~= nil then
 			hpPlan = _ExplorationPartyHpDomainLogic:BuildPartyHpDeltaPlan(party, hpDeltaBp)

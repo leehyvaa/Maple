@@ -1499,13 +1499,17 @@ script ExpeditionMaintenanceUILogic extends Logic
 				_NoticePopupLogic:Show(message, "MAINTENANCE_CHARACTER_RUN_LOCKED_RESPONSE")
 				return
 			end
+			if envelope.code == "ITEM_OPTIMIZED_TO_OTHER" then
+				self.StatusText.Text = _EquipmentOptimizationLogic:Copy("other_owner")
+				return
+			end
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.001") .. tostring(envelope.code)
 			return
 		end
 		if operation == "Load" and envelope.payloadJson ~= "" then
 			-- Keep decoding, list construction and avatar rendering out of the opening fade.
 			self._T.maintenancePendingPayload = envelope.payloadJson
-		elseif operation == "EquipItem" or operation == "SwapEquipment" or operation == "UnequipItem"
+		elseif operation == "OptimizeEquipment" or operation == "EquipItem" or operation == "SwapEquipment" or operation == "UnequipItem"
 			or operation == "SetGrowthPolicy" or operation == "SetCustomGrowthPolicy"
 			or operation == "ResolveLevelUp" or operation == "ResolveSkillChoice"
 			or operation == "RejectSkillChoice" or operation == "UseSkillStone"

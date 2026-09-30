@@ -567,6 +567,46 @@ script DungeonCombatCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ApplyEventEncounterOptions(table encounter, table pending, integer seed, integer gradeOrder)
+		-- Honor the event's authored encounter pool and ambush without changing ordinary node battles.
+		if pending == nil or pending.eventEncounter ~= true then return encounter end
+		local poolId = pending.poolId or ""
+		if poolId ~= "" then
+			local pool = _DungeonContentRepositoryLogic:GetMonsterEncounterPool(poolId)
+			local total = 0
+			for _, row in ipairs(pool ~= nil and (pool.encounterOrder or {}) or {}) do total += row.weight end
+			if total < 1 then return { kind = encounter.kind, monsters = {}, failureCode = "EVENT_POOL_MISSING" } end
+			local roll = _DeterministicRandomLogic:HashV1(seed, "EVENT_POOL:" .. poolId) % total
+			local selected = nil
+			for _, row in ipairs(pool.encounterOrder) do
+				roll -= row.weight
+				if roll < 0 then selected = row break end
+			end
+			local theme = _DungeonContentRepositoryLogic:GetContentTheme(encounter.themeId or "")
+			local monsters = {}
+			for slot, poolMember in ipairs(selected.members) do
+				local definition = self:MonsterDefinition(poolMember.monsterId)
+				if definition == nil then return { kind = encounter.kind, monsters = {}, failureCode = "EVENT_MONSTER_MISSING" } end
+				local count = poolMember.minCount + _DeterministicRandomLogic:HashV1(seed,
+					"EVENT_POOL_COUNT:" .. tostring(slot)) % (poolMember.maxCount - poolMember.minCount + 1)
+				for index = 1, count do
+					table.insert(monsters, self:BuildDungeonMonsterFromDefinition(definition,
+						{ monsterId = poolMember.monsterId, monsterRole = "NORMAL" }, #monsters + 1, gradeOrder,
+						theme ~= nil and (theme.combatElement or "") or ""))
+				end
+			end
+			encounter.monsters = monsters
+			encounter.eventPoolId = poolId
+		end
+		if pending.ambushSide == "MONSTER" then
+			encounter.monsterAmbushBonusBp = _DungeonExplorationRulesLogic:GetThemeAmbushBonusBp(encounter.themeId or "", false, false)
+		end
+		log("DE-EVENT ENCOUNTER kind=" .. tostring(encounter.kind) .. " pool=" .. poolId
+			.. " ambush=" .. tostring(pending.ambushSide) .. " monsters=" .. tostring(#(encounter.monsters or {})))
+		return encounter
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildDungeonCombatEncounter(string dungeonId, string encounterKind, integer seed, integer gradeOrder, string themeId, string explicitMonsterId, boolean eroded)
 		-- Builds dungeon combat encounter from validated input without changing authority.
 		if not _CombatRuntimeCatalogLogic:EnsureLoaded() or not _CombatDefinitionRepositoryLogic:EnsureLoaded()

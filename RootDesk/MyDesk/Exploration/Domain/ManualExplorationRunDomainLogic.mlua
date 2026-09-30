@@ -510,7 +510,10 @@ script ManualExplorationRunDomainLogic extends Logic
 		end
 		for _, effectPartyId in ipairs(run.partyOrder or {}) do
 			local effectParty = run.parties[effectPartyId]
-			if effectParty ~= nil then _ExplorationResourceDeltaDomainLogic:ExpireMobility(run, effectParty) end
+			if effectParty ~= nil then
+				_ExplorationResourceDeltaDomainLogic:ExpireMobility(run, effectParty)
+				_ExplorationResourceDeltaDomainLogic:ExpireEventEffects(run, effectParty)
+			end
 		end
 		local hidden = run.environment ~= nil and run.environment.hiddenBoss or nil
 		if hidden ~= nil and hidden.active == true and hidden.defeated ~= true

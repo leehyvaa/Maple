@@ -541,7 +541,9 @@ script MagicEngravingUILogic extends Logic
 			end
 			if isvalid(self.EquipmentSlot) then
 				local boundText = (selectedItem.boundCharacterId or "") ~= "" and _PresentationCopyCatalogLogic:Text("ui.engraving.msg_equipped_suffix") or ""
-				self.EquipmentSlot.Text = _PresentationCopyCatalogLogic:Text("ui.engraving.msg_stat_slot_prefix") .. _MagicEngravingPresenterLogic:FormatItemSlotName(selectedItem.slot) .. boundText
+				local optimization = _EquipmentOptimizationLogic:Describe(self.Snapshot, selectedItem)
+				self.EquipmentSlot.Text = optimization ~= "" and (string.match(optimization, "^[^\n]+") or optimization)
+					or (_PresentationCopyCatalogLogic:Text("ui.engraving.msg_stat_slot_prefix") .. _MagicEngravingPresenterLogic:FormatItemSlotName(selectedItem.slot) .. boundText)
 			end
 			if isvalid(self.EquipmentStats) then
 				self.EquipmentStats.Text = _MagicEngravingPresenterLogic:FormatBaseStats(selectedItem)

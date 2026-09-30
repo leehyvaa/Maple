@@ -189,7 +189,8 @@ script ManualExplorationActivityDomainLogic extends Logic
 			party.trapChecks[node.nodeId].trapId = trapDefinition.trapId
 		end
 		local trapCheck = party.trapChecks[node.nodeId]
-		local trapDetected = trapTriggered and trapCheck ~= nil and trapCheck.success == true
+		local trapDetected = trapTriggered and ((trapCheck ~= nil and trapCheck.success == true)
+			or (party.eventRevealedTraps ~= nil and party.eventRevealedTraps[node.nodeId] == true))
 		local nodeIdPrefix = "N"
 		local numberFieldShape = "NN"
 		local nodeNumber = tonumber(string.sub(node.nodeId, string.len(nodeIdPrefix) + 1,
@@ -352,6 +353,8 @@ script ManualExplorationActivityDomainLogic extends Logic
 		if extraBundleAwarded then
 			stagedReward += math.max(minReward, math.floor(baseReward * stageRewardBp / bpFull))
 		end
+		local eventRateBp = _ExplorationResourceDeltaDomainLogic:GetEventEffectBp(party, "FARM_RATE")
+		if eventRateBp > 0 then stagedReward = math.floor(stagedReward * eventRateBp / bpFull) end
 		return { stagedReward = stagedReward, stageRewardBp = stageRewardBp, baseReward = baseReward,
 			miningEfficiencyBp = miningEfficiencyBp, fractionalMiningBp = fractionalMiningBp,
 			fractionalMiningRoll = fractionalMiningRoll, rareBaseChanceBp = rareBaseChanceBp,
@@ -690,7 +693,7 @@ script ManualExplorationActivityDomainLogic extends Logic
 		_ManualExplorationNodeFunctionLedgerSupportLogic:SupportStartEventCooldown(
 			run, party, activity.nodeId, activity.eventId)
 		local stopReason = "NONE"
-		if party.pendingNodeBattle ~= nil and party.pendingNodeBattle.encounterKind == "ELITE" then
+		if party.pendingNodeBattle ~= nil then
 			stopReason = "REPLAY"
 		end
 		party.lastEventResult = { eventId = activity.eventId, nodeId = activity.nodeId, choice = choice,

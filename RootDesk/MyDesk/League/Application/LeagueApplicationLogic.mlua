@@ -620,11 +620,15 @@ script LeagueApplicationLogic extends Logic
 		end
 		local itemId = tostring(entry.itemId or "")
 		local amount = tonumber(entry.amount) or 0
+		if itemId == "expedition_token" and not _CoreSchemaLogic:IsFiniteInteger(
+			amount, 1, _LeagueRewardChestDomainLogic.MaxExpeditionTokenReward) then
+			return self:Failure("LEAGUE_REWARD_CHEST_TOKEN_LIMIT")
+		end
 		local store = _ResourceLedgerCatalogLogic:GetStore(itemId)
 		local grant = nil
 		if store == "GOLD" then
 			grant = domains.resources:AddGoldOnce(operationId, amount)
-		elseif store == "WALLET" and itemId ~= "expedition_token" then
+		elseif store == "WALLET" then
 			local amounts = {}
 			amounts[itemId] = amount
 			grant = domains.resources:AddWalletOnce(operationId, amounts)

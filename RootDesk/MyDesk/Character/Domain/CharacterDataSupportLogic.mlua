@@ -155,7 +155,11 @@ script CharacterDataSupportLogic extends Logic
 			* injuryPowerBp / probabilityScale))
 		snapshot.magic = math.max(1, math.floor((_CombatFormulaLogic:ComputeMagic(effective) + (equipment.magic or 0))
 			* injuryPowerBp / probabilityScale))
-		return _PersonalityPolicyLogic:ApplyToCombatSnapshot(character, snapshot)
+		snapshot = _PersonalityPolicyLogic:ApplyToCombatSnapshot(character, snapshot)
+		if (equipment.optimizationMaxHpBp or 0) ~= 0 then
+			snapshot.maxHp = _EquipmentOptimizationLogic:ApplyMaxHp(snapshot.maxHp, equipment)
+		end
+		return snapshot
 	end
 
 	@ExecSpace("ServerOnly")

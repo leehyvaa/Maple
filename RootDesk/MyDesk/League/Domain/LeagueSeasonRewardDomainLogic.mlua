@@ -78,8 +78,8 @@ script LeagueSeasonRewardDomainLogic extends Logic
 				if store ~= "GOLD" and store ~= "WALLET" and store ~= "STACKABLE" then
 					return self:FailLoad("LEAGUE_SEASON_REWARD_ITEM_STORE_INVALID")
 				end
-				if itemId == "expedition_token" then
-					return self:FailLoad("LEAGUE_SEASON_REWARD_ITEM_FORBIDDEN")
+				if itemId == "expedition_token" and amount > _LeagueRewardChestDomainLogic.MaxExpeditionTokenReward then
+					return self:FailLoad("LEAGUE_SEASON_REWARD_TOKEN_LIMIT")
 				end
 				if kind == "SEASON" then
 					if not _MasterDataValueLogic:IsInteger(minRank) or not _MasterDataValueLogic:IsInteger(maxRank)
@@ -98,6 +98,9 @@ script LeagueSeasonRewardDomainLogic extends Logic
 						table.insert(seasonBands[tierId], band)
 					end
 					band.items[itemId] = (band.items[itemId] or 0) + amount
+					if itemId == "expedition_token" and band.items[itemId] > _LeagueRewardChestDomainLogic.MaxExpeditionTokenReward then
+						return self:FailLoad("LEAGUE_SEASON_REWARD_TOKEN_LIMIT")
+					end
 				else
 					return self:FailLoad("LEAGUE_SEASON_REWARD_KIND_INVALID")
 				end
@@ -353,6 +356,10 @@ script LeagueSeasonRewardDomainLogic extends Logic
 			if operationId == "" or type(entry.items) ~= "table" then
 				log_warning("DE-LEAGUE SEASON_REWARD_ENTRY_INVALID key=" .. tostring(key))
 				state.outbox[key] = nil
+			elseif entry.items.expedition_token ~= nil and not _CoreSchemaLogic:IsFiniteInteger(
+				entry.items.expedition_token, 1, _LeagueRewardChestDomainLogic.MaxExpeditionTokenReward) then
+				-- Keep an invalid frozen entry pending; never overpay or silently discard it.
+				log_warning("DE-LEAGUE SEASON_REWARD_TOKEN_LIMIT key=" .. tostring(key))
 			else
 				-- The ledger keys each store write to the entry's operation id, so a retried delivery is a no-op.
 				local granted = _ResourceLedgerSupportLogic:Grant(domains.resources, domains.inventory,

@@ -262,6 +262,8 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			treasureKeyHeld = _TreasureChestDomainLogic:HasKey(party),
 			treasureChestClears = party.treasureChestClears or 0,
 			visited = party.visited or { schemaVersion = 1 },
+			eventRevealedNodes = party.eventRevealedNodes or {},
+			eventRevealedTraps = party.eventRevealedTraps or {},
 			discoveredNodeTypes = self:ProjectClientDiscoveredNodeTypes(party),
 			traceIntel = self:ProjectClientTraceIntel(party.lastTraceIntel),
 			knownFootprints = #knownFootprints > 0 and knownFootprints or nil,
@@ -299,6 +301,9 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			if nodeId ~= "schemaVersion" and visited == true then
 				visibleNodes[nodeId] = true
 			end
+		end
+		for nodeId, revealed in pairs(playerParty.eventRevealedNodes or {}) do
+			if revealed == true then visibleNodes[nodeId] = true end
 		end
 		if playerParty.nodeId ~= nil and playerParty.nodeId ~= "" then
 			visibleNodes[playerParty.nodeId] = true
@@ -413,12 +418,12 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ProjectClientDiscoveredNodeTypes(table party)
-		-- Only visited nodes may carry a type across the server/client boundary.
+		-- Visited and explicitly event-revealed nodes may carry a type across the boundary.
 		local result = { schemaVersion = 1 }
 		if party == nil then
 			return result
 		end
-		for nodeId, visited in pairs(party.visited or {}) do
+		for nodeId, visited in pairs(self:BuildClientVisitedNodeSet(party)) do
 			if nodeId ~= "schemaVersion" and visited == true then
 				result[nodeId] = party.discoveredNodeTypes ~= nil
 					and (party.discoveredNodeTypes[nodeId] or "UNKNOWN") or "UNKNOWN"
@@ -433,7 +438,7 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildClientVisitedNodeSet(table playerParty)
-		-- Builds the authoritative visited set used by every manual-map disclosure decision.
+		-- Builds the explored disclosure set without mutating actual visit history.
 		local result = {}
 		if playerParty == nil then
 			return result
@@ -442,6 +447,9 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			if nodeId ~= "schemaVersion" and visited == true then
 				result[nodeId] = true
 			end
+		end
+		for nodeId, revealed in pairs(playerParty.eventRevealedNodes or {}) do
+			if revealed == true then result[nodeId] = true end
 		end
 		if playerParty.nodeId ~= nil and playerParty.nodeId ~= "" then
 			result[playerParty.nodeId] = true

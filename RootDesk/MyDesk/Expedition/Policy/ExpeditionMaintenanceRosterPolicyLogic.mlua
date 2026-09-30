@@ -214,13 +214,14 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 		if item == nil then
 			return _PresentationCopyCatalogLogic:Text("ui.maintenance.133")
 		end
+		local optimization = _EquipmentOptimizationLogic:Describe(snapshot, item)
 		local bonuses = item.bonuses or {}
 		local description = item.description or item.descriptionText
 		if description == nil or description == "" then
 			description = self:SlotLabel(item.slot or "")
 				.. _PresentationCopyCatalogLogic:Text("ui.maintenance.150")
 		end
-		return _PresentationCopyCatalogLogic:Text("ui.maintenance.083") .. self:SlotLabel(item.slot or "")
+		return (optimization ~= "" and (optimization .. "\n\n") or "") .. _PresentationCopyCatalogLogic:Text("ui.maintenance.083") .. self:SlotLabel(item.slot or "")
 			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.084") .. tostring(item.equipmentLevel or item.minLevel or 1)
 			.. "\n" .. _PresentationCopyCatalogLogic:Text("ui.maintenance.136") .. " AD " .. tostring(bonuses.attack or 0) .. " / AP " .. tostring(bonuses.magic or 0)
 				.. "\n"
@@ -287,6 +288,7 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 			local entry = { visible = item ~= nil, itemId = itemId or "", ownerName = "",
 				iconRuid = "", equippedBySelectedCharacter = false, selected = itemId == selectedItemId }
 			if item ~= nil then
+				entry.optimized = (item.optimizedCharacterId or "") ~= ""
 				entry.equipmentLevel = item.equipmentLevel or item.minLevel or 1
 				entry.ownerName = self:EquippedOwnerName(snapshot, itemId)
 				entry.isEquipped = self:EquippedOwnerCharacterId(snapshot, itemId) ~= ""

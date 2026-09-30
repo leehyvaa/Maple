@@ -156,6 +156,9 @@ script AutoExplorationCombatLogic extends Logic
 			end
 		end
 		local partyNumber = _AutoExplorationPartyIdentityLogic:ParsePartyNumber(party.partyId, 1)
+		if pendingBattle.eventEncounter == true then
+			encounterKind = pendingBattleKind == "ELITE" and "ELITE" or "NORMAL"
+		end
 		local battleSeed = run.seed
 			+ run.turn * _AutoExplorationPolicyCatalogLogic:GetInteger("MONSTER_BATTLE_TURN_SEED_WEIGHT")
 			+ partyNumber * _AutoExplorationPolicyCatalogLogic:GetInteger("MONSTER_BATTLE_PARTY_SEED_WEIGHT")
@@ -177,6 +180,9 @@ script AutoExplorationCombatLogic extends Logic
 			resolvedDungeonId, repositoryKind, battleSeed,
 			resolvedGradeOrder, resolvedTheme, hiddenMonsterId,
 			eroded)
+		encounter = _DungeonCombatCatalogLogic:ApplyEventEncounterOptions(encounter, pendingBattle, battleSeed, resolvedGradeOrder)
+		if encounter.failureCode ~= nil then return encounter.failureCode end
+		pendingBattle.resolvedEncounterKind = encounter.kind
 		encounter = _DungeonExplorationRulesLogic:ApplyRunBossTierForGrade(
 			encounter, run.environment, encounterKind, resolvedGradeOrder)
 		encounter = _BossSkillLoadoutPolicyLogic:ApplyToEncounter(encounter, encounterKind, run)

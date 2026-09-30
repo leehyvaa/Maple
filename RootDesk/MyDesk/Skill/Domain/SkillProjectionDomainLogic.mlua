@@ -1,6 +1,32 @@
 @Logic
 script SkillProjectionDomainLogic extends Logic
 
+	method integer LegacyFragmentStoneRate(string itemId)
+		-- Fixed conversion rates for retired saved balances and outstanding rewards.
+		local rates = { skill_fragment_low = 2, skill_fragment_mid = 4, skill_fragment_high = 8 }
+		return rates[itemId] or 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ConvertLegacyFragments(table data)
+		-- Archives and converts inventory fragments exactly once without new storage calls.
+		if data == nil or type(data.stackables) ~= "table" then return false end
+		local moved = 0
+		for _, id in ipairs({ "skill_fragment_low", "skill_fragment_mid", "skill_fragment_high" }) do
+			local count = data.stackables[id] or 0
+			if type(count) == "number" and count > 0 and count == math.floor(count) then
+				data.legacySkillFragments = data.legacySkillFragments or { schemaVersion = 1 }
+				data.legacySkillFragments[id] = (data.legacySkillFragments[id] or 0) + count
+				moved = moved + count * self:LegacyFragmentStoneRate(id)
+				data.stackables[id] = 0
+			end
+		end
+		if moved == 0 then return false end
+		data.stackables.mastery_stone = (data.stackables.mastery_stone or 0) + moved
+		log("DE-SKILL LEGACY_FRAGMENTS_TO_MASTERY stones=" .. tostring(moved))
+		return true
+	end
+
 	@ExecSpace("ServerOnly")
 	method table LookupSlotSkill(string skillId)
 		return _SkillDefinitionCatalogLogic:GetSkill(skillId)
@@ -8,7 +34,7 @@ script SkillProjectionDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetFragmentYield(string skillId)
-		-- Returns the authored dismantle currency and quantity for a skill grade.
+		-- Compatibility method name; rewards are now mastery stones, never skill fragments.
 		local skill = _SkillDefinitionCatalogLogic:GetSkill(skillId)
 		if skill == nil then
 			return { id = "", amount = 0 }
@@ -63,15 +89,7 @@ script SkillProjectionDomainLogic extends Logic
 		if not _SkillEconomyCatalogLogic:EnsureLoaded() then
 			return false
 		end
-		local keyToFragmentId = {}
-		for _, grade in ipairs({ "COMMON", "RARE", "EPIC", "LEGENDARY", "ULTIMATE" }) do
-			local rule = _SkillEconomyCatalogLogic:GetGradeEconomyRule(grade)
-			if rule ~= nil and (rule.characterBalanceKey or "") ~= ""
-					and (rule.fragmentId or "") ~= ""
-					and keyToFragmentId[rule.characterBalanceKey] == nil then
-				keyToFragmentId[rule.characterBalanceKey] = rule.fragmentId
-			end
-		end
+		local keyToFragmentId = { low = "skill_fragment_low", mid = "skill_fragment_mid", high = "skill_fragment_high" }
 		local changed = false
 		local moved = 0
 		for _, character in ipairs(characterData.characters or {}) do
@@ -84,6 +102,7 @@ script SkillProjectionDomainLogic extends Logic
 						moved += amount
 					end
 				end
+				character.legacySkillFragmentBalances = _AsyncSnapshotLogic:CopyValue(balances)
 				character.skillFragmentBalances = nil
 				character.skillFragments = 0
 				changed = true
@@ -92,6 +111,7 @@ script SkillProjectionDomainLogic extends Logic
 				changed = true
 			end
 		end
+		if self:ConvertLegacyFragments(inventoryData) then changed = true end
 		if changed then
 			log("DE-GDD12 FRAGMENT_FOLD_TO_INVENTORY moved=" .. tostring(moved))
 		end
@@ -193,24 +213,6 @@ script SkillProjectionDomainLogic extends Logic
 		for _, slotKey in ipairs({ "WEAPON", "ARMOR", "ACCESSORY" }) do
 			local pool = _SkillEconomyCatalogLogic:GetOptionPool(slotKey)
 			engravingOptionPools[slotKey] = pool or {}
-			for _, option in ipairs(pool or {}) do
-				if (option.targetedScrollItemId or "") ~= "" then
-					table.insert(engravingScrollOptions, {
-						kind = "TARGETED",
-						itemId = option.targetedScrollItemId,
-						slot = option.slot,
-						optionType = option.optionType
-					})
-				end
-			end
-		end
-		local growthStatIds = _SkillGrowthRuleCatalogLogic:GetGrowthStatIds()
-		-- Only the retained compatibility items use LOW/MID/HIGH IDs; T1-T9 are roll results, not item IDs.
-		for _, legacyTier in ipairs({ "LOW", "MID", "HIGH" }) do
-			for _, stat in ipairs(growthStatIds) do
-				table.insert(engravingScrollOptions, { kind = "LEGACY", tier = legacyTier, stat = stat,
-					itemId = "engraving_scroll_" .. string.lower(legacyTier) .. "_" .. stat })
-			end
 		end
 		local defaultReplacementSlotIndex =
 			math.floor(_SkillGrowthRuleCatalogLogic:GetSystemNumber("DEFAULT_REPLACEMENT_SLOT_INDEX"))

@@ -5,6 +5,8 @@ script LeagueRewardChestDomainLogic extends Logic
 
 	property integer MaxSlotCount = 3
 
+	property integer MaxExpeditionTokenReward = 300
+
 	property table CachedRewards = nil
 
 	property table CachedRewardsById = nil
@@ -73,8 +75,8 @@ script LeagueRewardChestDomainLogic extends Logic
 				if store ~= "GOLD" and store ~= "WALLET" then
 					return self:FailLoad("LEAGUE_REWARD_CHEST_ITEM_STORE_INVALID")
 				end
-				if reward.itemId == "expedition_token" then
-					return self:FailLoad("LEAGUE_REWARD_CHEST_ITEM_FORBIDDEN")
+				if reward.itemId == "expedition_token" and reward.amount > self.MaxExpeditionTokenReward then
+					return self:FailLoad("LEAGUE_REWARD_CHEST_TOKEN_LIMIT")
 				end
 				reward.store = store
 				total = total + reward.weight
@@ -175,6 +177,10 @@ script LeagueRewardChestDomainLogic extends Logic
 		local slots = {}
 		for _, entry in ipairs(chest.slots) do
 			local reward = self.CachedRewardsById ~= nil and self.CachedRewardsById[entry.rewardId or ""] or nil
+			-- Frozen rewards keep their amount even when their catalog row is retired.
+			if reward == nil then
+				reward = self:FindItemPresentation(entry.itemId or "")
+			end
 			table.insert(slots, { slot = entry.slot or 0, rewardId = entry.rewardId or "",
 				itemId = entry.itemId or "", amount = entry.amount or 0,
 				labelKey = reward ~= nil and reward.labelKey or "",

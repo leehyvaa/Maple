@@ -444,6 +444,9 @@ script SettlementRewardPolicyLogic extends Logic
 	method table GetInjuryCauses(table run, table party)
 		-- Projects the persisted injury ledger into deterministic catalog order while preserving legacy scalars.
 		local selected = { schemaVersion = 1 }
+		for cause, enabled in pairs(party ~= nil and (party.pendingEventInjuryCauses or {}) or {}) do
+			if enabled == true then selected[cause] = true end
+		end
 		local ledger = run ~= nil and run.manual ~= nil and run.manual.pendingInjuryCauses or nil
 		for cause, enabled in pairs(ledger or {}) do
 			if cause ~= "schemaVersion" and enabled == true then selected[cause] = true end
