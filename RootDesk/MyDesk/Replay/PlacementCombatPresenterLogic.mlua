@@ -536,7 +536,7 @@ script PlacementCombatPresenterLogic extends Logic
 		if record.deathPosition ~= nil then
 			position = record.deathPosition
 		elseif isvalid(record.entity) and self.Moves ~= nil and self.Moves[record.entity.Id] ~= nil then
-			position = record.entity.UITransformComponent.anchoredPosition
+			position = _PlacementCombatEffectsPresenterLogic:MonsterBasePosition(record.entity)
 		end
 		if record.hp <= 0 and isvalid(record.entity) then
 			record.deathPosition = position
@@ -556,6 +556,7 @@ script PlacementCombatPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void WriteActorPosition(Entity actor, Entity hpText, Entity cueText, Vector2 position)
 		-- Move the actor and its labels as one visual unit in UI coordinates.
+		if isvalid(actor) then position = _PlacementCombatEffectsPresenterLogic:ApplyMonsterPose(actor, position) end
 		if isvalid(actor) then actor.UITransformComponent.anchoredPosition = position end
 		local head,center = 74,0
 		if isvalid(actor) then
@@ -591,7 +592,7 @@ script PlacementCombatPresenterLogic extends Logic
 		local previous = self.Moves[actor.Id]
 		if previous ~= nil and previous.cell == cell then return end
 		local point = _PlacementCombatGridLogic:Cell(cell)
-		local start = actor.UITransformComponent.anchoredPosition
+		local start = _PlacementCombatEffectsPresenterLogic:MonsterBasePosition(actor)
 		if start.x == point.x and start.y == point.y then
 			self.Moves[actor.Id] = nil
 			return
@@ -674,6 +675,9 @@ script PlacementCombatPresenterLogic extends Logic
 				end
 				log("DE-PLACEMENT MOVE_END actor=" .. move.entity.Name .. " cell=" .. tostring(move.cell))
 			end
+		end
+		if self.Active then
+			_PlacementCombatEffectsPresenterLogic:UpdateMonsterPoses(_CombatReplayDirectorLogic.IsPaused and 0 or delta * math.max(0.01, _CombatReplayDirectorLogic.Speed))
 		end
 	end
 
@@ -799,7 +803,7 @@ script PlacementCombatPresenterLogic extends Logic
 			record.moving = true
 			self:MoveActor(record.entity, record.hpText, record.cueText, record.cell, true)
 			if record.authoritativePosition ~= nil then
-				local start=record.entity.UITransformComponent.anchoredPosition
+				local start=_PlacementCombatEffectsPresenterLogic:MonsterBasePosition(record.entity)
 				self.Moves[record.entity.Id]={entity=record.entity,hpText=record.hpText,cueText=record.cueText,
 					start=start,target=record.authoritativePosition,cell=record.cell,elapsed=0,replay=true}
 			end

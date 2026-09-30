@@ -311,6 +311,7 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 - 상점 페이지 번호는 `PaginationEntity`/`UICenteredPagination`이고 페이지당 상품 슬롯은 6개다. 출정 명단·우편·보상 요약·전투 리포트·규칙 도감 목록은 `RecycleScrollView`다.
 - 수동 탐험 사건 문구는 `LocaleAdventureData`의 `ui.manual.*`가 소유한다. `AutoBattlerPresentationFixtureLogic` 역할은 `FIXTURE`다.
 - `AudioCueLogic`은 ClientOnly이고 cue 실패는 호출자 진행을 막지 않는다. 음량은 LOADED·LOCAL_CHANGED의 loaded=true 스냅샷만 반영하며 전송용 SERVER_LOADED·저장 실패 알림은 이미 준비된 재생을 차단하지 않는다. BGM과 generation을 공유하지 않으며 SFX는 `MasterVolume × SFXVolume`, BGM은 `MasterVolume × BGMVolume` 버스를 사용한다. 동적 몬스터 RUID와 `UICompoundButton` 클릭음도 중앙 cue 정책을 거친다. 일회음·loop는 같은 그룹의 cooldown·점유 시간·우선순위·동시 재생 수를 공유하며, SoundService가 개별 handle을 제공하지 않는 shared RUID는 안전하게 중단할 수 없으면 새 재생을 거부한다.
+- 사운드 시연(2026-09-30): Maker 홈의 `사운드 시연` 버튼은 `Navigate("OPEN_SOUND_SHOWCASE")`로 연다. `SoundShowcaseCatalogLogic`은 활성 AudioCueData·MonsterVisualData·BGMTrackData를 읽어 효과음·스킬·몬스터·배경음악 목록을 만들며 이름/키 검색, 이전·다음, 재생·정지·반복·시연 음량을 제공한다. 별도 SoundComponent가 효과음 하나를 재생하고 BGMStateLogic이 배경음악을 단독 소유한다. 시연 중 일반 cue와 배경음악을 중지하며 최종 출력은 기존 master/bgm/sfx 설정에 시연 음량을 곱한다. 선택·분류 변경 및 화면 이탈은 로딩 중인 소리도 취소한다. 홈 복귀는 음악을 복원하고 세션 종료는 재시작하지 않는다. 공개 플레이에서는 진입하지 않는다.
 - `ContextAdviceLogic`의 노출 횟수와 cooldown은 세션 메모리에만 존재한다. `tutorialState`, `grantGeneration`, step order와 도메인 저장을 수정하지 않는다.
 
 무기를 장착한 상대 캐릭터도 `ManualExplorationEncounterDomainLogic.BuildRivalCombatEncounter`에서 `rangeCells`와 `MAGIC → MAGICAL` 공격 타입을 보존합니다. 일반 몬스터는 별도 칸 수가 없으면 기존 1칸을 사용합니다.
@@ -331,5 +332,7 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 던전 출현 풀과 활성 몬스터 스킬은 친구 브랜치(`9120f444`)를 우선한다. 몬스터 정의·외형은 111행, 던전 출현 풀은 105행이다. 스킬은 현행 151종(대표 106·보스 전용 45)만 유지한다. 개발 단계 정책에 따라 옛 75종의 실행 정의와 전용 연출 매핑을 제거하고, `parameters.replacesSkillIds`로 지정한 현행 스킬로 보유 데이터를 교체한다. 출현 목록에서 빠진 옛 몬스터 40종과 해당 드롭도 제거했다. 히든 5종·차원 4종은 `bossSkillOrder` 순서의 5개 스킬을 사용한다. 현재 브랜치의 고유 스킬 Lv5·승급별 레벨업 등급표·공유 보스·마나석 경제·저장 보호는 유지한다.
 
 마나 자연 회복은 `CombatManaStateLogic`, v2 피격·회복은 `HeadlessCombatHitPipelineLogic`·`HeadlessCombatDamageResolutionLogic`·`HeadlessCombatVitalEffectLogic`, 투사체·장판 표시는 `PlacementCombatEffectsPresenterLogic`에 연결한다. `PlacementCombatPresenterLogic`은 설치형 화면 컨텍스트와 장애물 액터를 유지한다.
+
+몬스터 기본 공격 연출(2026-09-30): `PlacementCombatEffectsPresenterLogic.MonsterPoses`는 전투 칸·서버 좌표를 바꾸지 않고 UI 표시 좌표·크기·회전만 합성한다. 근접은 축소·기울임 준비 → 표적 앞 돌진 → 충돌 확대 → 원위치·원각도 복귀 순서이고 피해 표시는 충돌 시점까지 대기한다. 원거리는 0.2초 몸 흔들기와 발사 반동을 주며 서버 PROJECTILE cue 뒤 투사체를 최소 0.25초 표시한다. 재생 속도·일시정지를 따르고 사망·건너뛰기·화면 종료·감소 모션에서 원래 변환을 복원한다.
 
 전투 즉시 결산 버그: 서버의 `placement-hex-56-monster-balance-v12`를 화면이 v11 외 구형 기록으로 오판했다. `ExpeditionCombatSessionOrchestratorLogic.BeginCombatReplay`는 v11·v12 모두 인트로와 cue를 재생하고 더 오래된 기록만 결과 화면을 표시한다. 저장 전투를 재계산하거나 보상을 다시 지급하지 않는다. `combat_intro_presentation_regression.py::ReplayVersionRegression`은 서버 생성 버전과 화면 허용 버전의 연결을 검사한다.

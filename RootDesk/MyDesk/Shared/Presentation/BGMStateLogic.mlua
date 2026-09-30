@@ -24,6 +24,9 @@ script BGMStateLogic extends Logic
 	property number FadeOutputVolume = 0
 	property table StateByScreen = nil
 	property table StateByAction = nil
+	property boolean AuditionActive = false
+	property string AuditionRuid = ""
+	property number AuditionVolume = 0
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -54,7 +57,7 @@ script BGMStateLogic extends Logic
 			OPEN_LEVEL_UP_SUMMARY = "RESULT", SHOW_BASE = "HOME",
 			OPEN_MAGIC_ENGRAVING = "MANAGEMENT", RETURN_MAGIC_ENGRAVING_PARENT = "MANAGEMENT" }
 		self.StateByScreen = {
-			SKILL_SHOWCASE = "HOME",
+			SKILL_SHOWCASE = "HOME", SOUND_SHOWCASE = "HOME",
 			MINIGAME_TEST = "HOME", MINIGAME_TEST_RUN = "EXPLORATION",
 			NODE = "COMBAT", RESULT = "RESULT", REWARD_SUMMARY = "RESULT", COMBAT_REPORT = "RESULT",
 			LEAGUE_MATCH_SETTLEMENT = "RESULT", LEAGUE_STANDINGS_TRANSITION = "RESULT",
@@ -141,6 +144,7 @@ script BGMStateLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ApplyState(string stateKey)
 		-- Cross-fades to one catalog track while preserving live bus-volume changes.
+		if self.AuditionActive then return end
 		if not self.Ready or stateKey == "" or stateKey == self.CurrentState then return end
 		local selected = self:SelectTrack(stateKey)
 		if selected == nil then return end
@@ -211,6 +215,10 @@ script BGMStateLogic extends Logic
 		self.MasterVolume = math.max(0, math.min(1, masterVolume))
 		self.BGMVolume = math.max(0, math.min(1, bgmVolume))
 		self.SettingsReady = ready == true
+		if self.AuditionActive then
+			if self.AuditionRuid ~= "" then _SoundService:SetBGMVolume(self:OutputVolume(self.AuditionVolume)) end
+			return
+		end
 		if self.CurrentRuid ~= "" then
 			self.FadeOutputVolume = self:OutputVolume(self.CurrentBaseVolume)
 			_SoundService:SetBGMVolume(self.FadeOutputVolume)
@@ -227,6 +235,54 @@ script BGMStateLogic extends Logic
 		-- Computes the clamped master-times-BGM bus output for one track.
 		if not self.SettingsReady then return 0 end
 		return math.max(0, math.min(1, baseVolume * self.MasterVolume * self.BGMVolume))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginAudition()
+		-- The music owner alone suspends navigation music during the Maker listening session.
+		if self.AuditionActive then return end
+		self.AuditionActive = true
+		self.Generation += 1
+		if self.TimerId > 0 then _TimerService:ClearTimer(self.TimerId) self.TimerId = 0 end
+		_SoundService:StopBGM(true)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean PlayAudition(string ruid, number volume)
+		-- Plays the selected preview on the existing music bus.
+		if not self.AuditionActive or not self.SettingsReady or string.len(ruid) ~= 32 then return false end
+		self.AuditionRuid, self.AuditionVolume = ruid, volume
+		_SoundService:PlayBGM(ruid, self:OutputVolume(volume))
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StopAudition()
+		-- Stops the preview while keeping navigation music suspended.
+		if not self.AuditionActive then return end
+		_SoundService:StopBGM(true)
+		self.AuditionRuid = ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetAuditionVolume(number volume)
+		-- Applies the preview slider through the live master and BGM settings.
+		if not self.AuditionActive or self.AuditionRuid == "" then return end
+		self.AuditionVolume = math.max(0, math.min(1, volume))
+		_SoundService:SetBGMVolume(self:OutputVolume(self.AuditionVolume))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void EndAudition(boolean resume)
+		-- Restores music on screen exit, but never during world teardown.
+		if not self.AuditionActive then return end
+		self:StopAudition()
+		self.AuditionActive = false
+		if not resume then return end
+		local state = self.PendingState ~= "" and self.PendingState or self.CurrentState
+		self.CurrentState, self.CurrentRuid = "", ""
+		if self.SettingsReady and self.Ready then self.PendingState = "" self:ApplyState(state)
+		else self.PendingState = state end
 	end
 
 	@ExecSpace("ClientOnly")

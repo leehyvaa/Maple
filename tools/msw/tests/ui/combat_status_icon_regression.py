@@ -161,6 +161,7 @@ class StatusIcons(unittest.TestCase):
 
     def test_overhead_centers_only_visible_slots_and_follows_scaled_actor(self):
         self.h.load_class('PlacementCombatPresenterLogic', only={'WriteActorPosition'})
+        self.h.load_class('PlacementCombatEffectsPresenterLogic', only={'ApplyMonsterPose'})
         self.h.lua.execute('''
             local actor,hp,cue=entity(),entity(),entity()
             local strip=hp:GetChildByName('InspectionStrip')

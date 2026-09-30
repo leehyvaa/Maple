@@ -1,0 +1,79 @@
+"""Audition ownership, async playback and search run against authored mLua."""
+import unittest
+import game_audio_integration_regression as audio_fixture
+
+
+class SoundShowcase(unittest.TestCase):
+    def setUp(self):
+        audio_fixture.GameAudio.setUp(self)
+        self.h.load_class('SoundShowcaseUILogic')
+        self.h.lua.execute('''
+            Color=function(r,g,b,a) return {r=r,g=g,b=b,a=a} end
+            s=_SoundShowcaseUILogic
+            s.IsOpen=true
+            root={Enable=true,EnabledInHierarchy=true}
+            grid={Refresh=function() end}
+            function s:Find(path)
+                if path=='' then return root end
+                return {GridViewComponent=grid,SpriteGUIRendererComponent={}}
+            end
+            labels={};function s:Label(path,text) labels[path]=text end
+            loaded=false;playing=false;plays=0
+            s.Speaker={Stop=function() playing=false end,Play=function() playing=true;plays=plays+1 end,
+                IsAudioClipLoaded=function() return loaded end,IsPlaying=function() return playing end,
+                GetTotalTime=function() return .3 end}
+            s.Entries={{key='ADVICE',name='안내 표시',ruid=ruid('ADVICE_SHOW'),volume=.38,category='COMMON',bgm=false},
+                {key='SKILL_CAST:test',name='화염 스킬',ruid=ruid('FIRE_BURST'),volume=.4,category='SKILL',bgm=false}}
+        ''')
+
+    def test_audition_mutes_other_cues_respects_volume_and_restores_home(self):
+        self.h.lua.execute('''
+            b:ApplyState('HOME');local home=b.CurrentRuid
+            b:BeginAudition();a.AuditionActive=true;assert(volume==0 and not a:Play('UI_CLICK_PRIMARY'))
+            assert(b:PlayAudition(ruid('ADVICE_SHOW'),.5))
+            b:SetAuditionVolume(.4);b:OnVolumeSettingsChanged(.5,.3,true)
+            assert(math.abs(volume-.06)<.0001)
+            b:StopAudition();assert(volume==0 and b.AuditionActive)
+            s:ResetSession();assert(not b.AuditionActive and not a.AuditionActive and b.CurrentRuid==home and volume>0)
+            assert(a:Play('MELEE_SWING'))
+            b:BeginAudition();local n=#music;b:EndAudition(false)
+            assert(#music==n and volume==0,'teardown must not restart home music')
+        ''')
+
+    def test_cancel_pending_load_then_replay_and_live_sfx_volume(self):
+        self.h.lua.execute('''
+            b:BeginAudition();s:Filter();s:Play();assert(s.State=='LOADING' and plays==0)
+            s:Stop();loaded=true;s:OnUpdate(.1);assert(plays==0)
+            s.Repeat=true;s:Play();s:OnUpdate(.01)
+            assert(s.State=='PLAYING' and playing and s.Speaker.Loop and plays==1)
+            a.MasterVolume=.5;a.SFXVolume=.25;s.PreviewVolume=.5;s:OnUpdate(.2)
+            assert(math.abs(s.Speaker.Volume-.02375)<.0001)
+            a.MasterVolume=0;s:OnUpdate(.1);assert(s.Speaker.Volume==0)
+            s:ResetSession();assert(not s.IsOpen and not root.Enable and not playing and not b.AuditionActive)
+        ''')
+
+    def test_category_literal_search_empty_result_and_selection_wrap(self):
+        self.h.lua.execute('''
+            s:Filter();assert(#s.Filtered==1 and s.Filtered[1].key=='ADVICE')
+            s.Category='SKILL';s.Query='cast:test';s:Filter();assert(#s.Filtered==1)
+            s:Select(2);assert(s.Selected==1)
+            s.Query='[';s:Filter();assert(#s.Filtered==0 and s.Selected==0)
+            s:Play();assert(s.State=='STOPPED' and plays==0)
+            s.Query='화염';s:Filter();assert(#s.Filtered==1)
+        ''')
+
+    def test_loading_timeout_and_recycled_row_selects_current_item(self):
+        self.h.lua.execute('''
+            b:BeginAudition();s:Filter();s:Play();s:OnUpdate(11)
+            assert(s.State=='STOPPED' and plays==0)
+            ButtonClickEvent='click'
+            local row={Id='row',TextGUIRendererComponent={},SpriteGUIRendererComponent={},
+                ConnectEvent=function(self,event,callback) self.callback=callback;return callback end}
+            s.Filtered=s.Entries;s:RenderRow(1,row);local callback=row.callback
+            s:RenderRow(2,row);assert(row.callback==callback)
+            callback({});assert(s.Selected==2)
+        ''')
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

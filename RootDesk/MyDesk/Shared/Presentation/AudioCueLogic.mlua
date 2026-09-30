@@ -1,5 +1,6 @@
 @Logic
 script AudioCueLogic extends Logic
+	property boolean AuditionActive = false
 
 	property table LastPlayedAtMsByCue = nil
 	property table ActiveWindowsByGroup = nil
@@ -49,6 +50,8 @@ script AudioCueLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method boolean PlayDynamicScaled(string cueKey, string ruidOverride, number localScale)
 		-- Applies readiness, cooldown, bounded concurrency, priority, and SFX-bus policy before playback.
+		-- The isolated audition component owns sound while its screen is open, including UI samples.
+		if self.AuditionActive then return false end
 		if not self.SettingsReady then return false end
 		if self.LastPlayedAtMsByCue == nil then self.LastPlayedAtMsByCue = {} end
 		if self.ActiveWindowsByGroup == nil then self.ActiveWindowsByGroup = {} end

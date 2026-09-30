@@ -13,7 +13,7 @@ class BasicProjectileRegression(unittest.TestCase):
         self.h = create_harness()
         self.h.load_class('PlacementCombatPresenterLogic', {'BuildPresenterContext'})
         self.h.load_class('PlacementCombatEffectsPresenterLogic', {'GetContext',
-            'QueueImpact', 'DrainImpacts', 'UpdateImpacts', 'CompleteBasicFlight'})
+            'QueueImpact', 'DrainImpacts', 'UpdateImpacts', 'CompleteBasicFlight', 'ResetMonsterPose'})
         self.lua = self.h.lua
         self.lua.execute('''
             p=_PlacementCombatEffectsPresenterLogic
@@ -136,7 +136,7 @@ class BasicMotionReleaseRegression(unittest.TestCase):
         self.h.load_class('PlacementCombatEffectsPresenterLogic', {'GetContext',
             'BeginBasicImpact', 'StartBasicFlight', 'ReleaseBasicMotion', 'BasicAttackVisual',
             'RequestMotion', 'UpdateMotion', 'ObserveMotion', 'CompleteBasicFlight',
-            'QueueImpact', 'DrainImpacts', 'UpdateImpacts'})
+            'QueueImpact', 'DrainImpacts', 'UpdateImpacts', 'ResetMonsterPose'})
         self.lua = self.h.lua
         self.lua.execute('''
             local vector={}
