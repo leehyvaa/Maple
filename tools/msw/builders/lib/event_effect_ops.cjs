@@ -26,7 +26,7 @@ const OPS = {
   ROLL_INJURY: { params: { cause: "string" }, required: ["cause"], note: "유효 부상 원인·대상 누적 후 실제 정산 판정" },
   CONSUME_ACTION: { params: { value: "integer" }, required: ["value"], note: "행동 게이지 소모(단위=MANUAL_EVENT_ACTION_GAUGE_UNIT)" },
   RUN_MODIFIER: { params: { value: "rate" }, required: ["value"], note: "50틱 주는 피해·회복 증가율. JSON은 damage_done_rate/healing_done_rate에 각각 적용" },
-  TIMED_COMBAT_STATUS: { params: { status: "string" }, required: ["status"], note: "던전 duration_ticks 동안 MANA_SEAL 또는 WEAKEN" },
+  TIMED_COMBAT_STATUS: { params: { status: "string" }, required: ["status"], note: "던전 duration_ticks 동안 전투 상태 부여. TEMP_DAMAGE_DONE은 magnitude_bp 양수=피해 증가, 음수=피해 감소" },
   ELITE_DROP_RATE: { params: { value: "rate" }, required: ["value"], note: "던전 duration_ticks 동안 정예 드롭 확률 가산" },
   NEXT_COMBAT_START_STATUS: { params: { status: "string" }, required: ["status"], note: "이전 입력 호환용. 50틱 전투 상태로 변환" },
   NEXT_ELITE_DROP_RATE: { params: { value: "rate" }, required: ["value"], note: "이전 입력 호환용. 50틱 정예 드롭 배율로 변환" },
@@ -45,6 +45,7 @@ const OPS = {
   GRANT_TREASURE_KEY: { params: {}, required: [], note: "보물상자 열쇠 1개 지급. 런 1회용이며 상자 개방 시 소모" },
   EMPOWER_BOSS: { params: { resourceId: "string", value: "number" }, required: ["resourceId", "value"], note: "일반 보스를 강화 보스로 전환하고 지정 재료 지급 및 알림 발행" },
   WEIGHTED_REWARD: { params: {}, required: [], note: "가중 추첨. 하위 효과는 EventEffectData의 parentSeq로 연결" },
+  PARTY_FULL_RECOVERY: { params: {}, required: [], note: "파티 체력과 경상·중상 완전 회복" },
 };
 
 const PHASES = ["COST", "SUCCESS", "FAILURE", "MAJOR_FAILURE"];

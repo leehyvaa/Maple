@@ -41,7 +41,7 @@ def build_harness():
     h.load_class('AutoExplorationDecisionLogic',{'TrackInterruptedHop','EnsureAutoStrategyState','TickStrategyPlan','BtVisit','FinishBtTick','ClearDecisionCaches','BuildEncounterSituation','GetNodeEvaluationKind'})
     h.load_class('AutoExplorationSimulationLogic',{'SimulateFrozenSnapshotStep','ResolveAutoStop'})
     h.load_class('AutoExplorationEncounterLogic',{'ResolveActingDirective','ResolveAutoEncounter','ChooseEncounterActionDetail','BuildCooperationResponseContext'})
-    h.load_class('RivalEncounterPolicyLogic',{'GetEncounterDirectiveScores','AddScores','ChooseEncounterActionDetail','SupportScoreEncounterActions','SupportSelectEncounterActionFromScores','BuildCooperationResponseContext'})
+    h.load_class('RivalEncounterPolicyLogic',{'GetDefeatRecoveryHpPercent','IsDefeatRecoveryRequired','GetEncounterDirectiveScores','AddScores','ChooseEncounterActionDetail','SupportScoreEncounterActions','SupportSelectEncounterActionFromScores','BuildCooperationResponseContext'})
     h.load_class('ManualExplorationCommandDomainLogic',{'ApplyMovePartyCommand'})
     h.load_class('ManualExplorationPartyDomainLogic',{'AfterPartyRelocated','ResolveDepartureTrace'})
     h.load_class('ManualExplorationEncounterDomainLogic',{'PrepareSquadEncounter'})

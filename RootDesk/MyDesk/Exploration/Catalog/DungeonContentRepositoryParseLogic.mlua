@@ -190,7 +190,8 @@ script DungeonContentRepositoryParseLogic extends Logic
 			REVEAL_NEXT_NODE_TYPE = true, REVEAL_NODES = true, ROLL_EQUIPMENT_DROP = true,
 			ROLL_EQUIPMENT_DROP_KEEP_HIGHEST = true, ROLL_INJURY = true, RUN_MODIFIER = true,
 			START_ELITE_ENCOUNTER = true, START_MONSTER_ENCOUNTER = true, SUPPLY_FLAT = true,
-			TARGET_MAX_HP_DAMAGE_RATE = true, TRIGGER_EARTHQUAKE = true, EMPOWER_BOSS = true, WEIGHTED_REWARD = true
+			TARGET_MAX_HP_DAMAGE_RATE = true, TRIGGER_EARTHQUAKE = true, EMPOWER_BOSS = true, WEIGHTED_REWARD = true,
+			PARTY_FULL_RECOVERY = true
 		}
 		for _, operation in ipairs(operations or {}) do
 			if type(operation) ~= "table" or supported[operation.op or ""] ~= true then
@@ -216,6 +217,11 @@ script DungeonContentRepositoryParseLogic extends Logic
 					if type(entry) ~= "table" or type(entry.weight) ~= "number" or entry.weight <= 0
 						or not self:ValidateCanonicalOperations(entry.effects or {}, pools) then
 						return nil
+					end
+					if operation.outcomes ~= nil then
+						if type(operation.outcomes) ~= "table" or entry.weight ~= math.floor(entry.weight) then return false end
+						local outcome = operation.outcomes[string.format("%d", entry.weight)]
+						if outcome ~= "SUCCESS" and outcome ~= "FAILURE" then return false end
 					end
 				end
 			end

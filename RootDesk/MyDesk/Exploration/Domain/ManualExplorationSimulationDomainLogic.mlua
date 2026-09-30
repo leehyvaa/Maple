@@ -124,7 +124,15 @@ script ManualExplorationSimulationDomainLogic extends Logic
 			string runRuleVersion, string runRulesVersion)
 		-- NPCs auto-fire the deferred node function as soon as the cooldown expires; while it is
 		-- still on cooldown they wait (WAIT) rather than sending a rejected USE_NODE.
-		if self:TryResolveDeferredNodeFunctionIfReady(run, npc) then
+		local recovering = npc.lastCombatDefeat ~= nil
+			and _RivalEncounterPolicyLogic:IsDefeatRecoveryRequired(run, npc)
+		if recovering then
+			self:SupportClearNpcStrategyObjective(npc)
+			npc.deferredNodeFunction = false
+			npc.deferredNodeId = ""
+			npc.deferredNodeReason = ""
+		end
+		if not recovering and self:TryResolveDeferredNodeFunctionIfReady(run, npc) then
 			self:SupportClearNpcStrategyObjective(npc)
 			local fired = _ManualExplorationCommandDomainLogic:ApplyCommand(run,
 				npc.partyId, "USE_NODE", "", graphSchemaVersion, runRuleVersion, runRulesVersion)
@@ -165,7 +173,7 @@ script ManualExplorationSimulationDomainLogic extends Logic
 		local isSymmetry = _ExplorationRunVersionLogic:IsRivalSymmetryEnabled(runRuleVersion or run.runRuleVersion or "")
 		local command = "WAIT"
 		local argument = ""
-		if isSymmetry then
+		if isSymmetry or recovering then
 			if npc.bossEngaged == true then
 				self:SupportClearNpcStrategyObjective(npc)
 				command = "RESOLVE_BOSS_TICK"
@@ -279,6 +287,7 @@ script ManualExplorationSimulationDomainLogic extends Logic
 		local blocked = targetNodeId == "" or targetNodeId == npc.nodeId or npc.deferredNodeFunction == true
 			or npc.pendingEncounter ~= nil or npc.pendingActivity ~= nil or npc.pendingNodeBattle ~= nil
 			or npc.lastTraceIntel ~= nil
+			or npc.lastCombatDefeat ~= nil and _RivalEncounterPolicyLogic:IsDefeatRecoveryRequired(run, npc)
 		if blocked then self:SupportClearNpcStrategyObjective(npc); return { ok = false } end
 		local lastReason = state.lastReason or ""
 		local exhausted = (npc.supply or 0) <= 0

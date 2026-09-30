@@ -464,17 +464,21 @@ script HeadlessCombatUnitTargetLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildEventCombatStatuses(table snapshot)
-		-- Event duration arrives in milliseconds so dungeon ticks never become combat frames.
+		-- Admit only effects active at battle entry, then pin them to this battle's lifetime.
 		local result = {}
 		local stepMs = math.max(1, _CombatRuntimeCatalogLogic:GetInteger("STEP_MS"))
 		for _, effect in ipairs(snapshot.eventCombatStatuses or {}) do
 			local duration = math.ceil((effect.remainingMs or 0) / stepMs)
 			if duration > 0 and (effect.targetIds == nil or effect.targetIds[snapshot.characterId or ""] == true) then
 				local key = effect.id
-				if effect.id == "TEMP_DAMAGE_DONE" or effect.id == "TEMP_HEALING_DONE" then key = "EVENT_" .. effect.id end
+				if effect.id == "TEMP_DAMAGE_DONE" or effect.id == "TEMP_HEALING_DONE"
+					or effect.id == "TEMP_DAMAGE_TAKEN" then key = "EVENT_" .. effect.id end
 				result[key] = { id = effect.id, valueBp = effect.valueBp or 0, magnitudeBp = effect.valueBp or 0,
 					expireTick = duration, tickInterval = 0, nextTick = duration, amount = 0, eventSource = true }
 			end
+		end
+		if next(result) ~= nil then
+			log("DE-EVENT COMBAT_EFFECT_PINNED character=" .. tostring(snapshot.characterId or ""))
 		end
 		return result
 	end
@@ -510,6 +514,8 @@ script HeadlessCombatUnitTargetLogic extends Logic
 			uniqueSkillId = snapshot.uniqueSkillId or "",
 			uniqueSkillLevel = snapshot.uniqueSkillLevel or 1,
 			inheritedUniqueSkillIds = snapshot.inheritedUniqueSkillIds or {},
+			ownedSlotUniqueSkillIds = snapshot.ownedSlotUniqueSkillIds or {},
+			skillMastery = snapshot.skillMastery or {},
 			displayName = snapshot.displayName or snapshot.baseName or snapshot.name or snapshot.characterId,
 			team = "PARTY", stableIndex = index,
 			rangeCells = 1 + math.max(0, math.floor(equipment.rangeBonusCells or 0)),

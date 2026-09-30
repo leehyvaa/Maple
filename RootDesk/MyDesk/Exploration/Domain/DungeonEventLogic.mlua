@@ -499,7 +499,11 @@ script DungeonEventLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean SupportApplyCanonicalPartyEffectOp(table run, table party, table activity, table operation, table result, string salt, integer bpFull, string op)
-		if op == "PARTY_HEAL_MAX_HP_RATE" then
+		-- Applies party resources, recovery and timed effects in authored order.
+		if op == "PARTY_FULL_RECOVERY" then
+			local recovered = self:RecoverPartyFully(run, party)
+			if not recovered.ok then result.failureCode = recovered.code else result.fullRecovery = true end
+		elseif op == "PARTY_HEAL_MAX_HP_RATE" then
 			local hpResult = _DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(
 				party, math.floor((operation.value or 0) * bpFull))
 			if not hpResult.ok then result.failureCode = hpResult.code end
@@ -509,12 +513,28 @@ script DungeonEventLogic extends Logic
 			if not plan.ok then result.failureCode = plan.code return true end
 			local hp = _AsyncSnapshotLogic:CopyValue(plan.memberHpBp)
 			for characterId, _ in pairs(targets) do
-				hp[characterId] = math.max(0, (hp[characterId] or 0) - math.floor((operation.value or 0) * bpFull))
+				local damageBp = -math.floor((operation.value or 0) * bpFull)
+				if (party.eventEffects or {}).TEMP_DAMAGE_TAKEN ~= nil then
+					damageBp = _ExplorationPartyHpDomainLogic:ScaleIncomingHpDeltaBp(party, characterId, damageBp)
+				end
+				hp[characterId] = math.max(0, (hp[characterId] or 0) + damageBp)
 			end
 			local committed = _ExplorationPartyHpDomainLogic:CommitPartyHpPlan(party,
 				_ExplorationPartyHpDomainLogic:BuildCommitPlan(plan, hp))
 			if not committed.ok then result.failureCode = committed.code end
 		elseif op == "PARTY_MAX_HP_DAMAGE_RATE" then
+			if operation.ignore_damage_taken == true then
+				local plan = _ExplorationPartyHpDomainLogic:BuildPartyHpPlan(party, false, nil)
+				if not plan.ok then result.failureCode = plan.code return true end
+				local hp = _AsyncSnapshotLogic:CopyValue(plan.memberHpBp)
+				for _, characterId in ipairs(plan.canonical.orderedIds) do
+					hp[characterId] = math.max(0, hp[characterId] - math.floor(operation.value * bpFull))
+				end
+				local committed = _ExplorationPartyHpDomainLogic:CommitPartyHpPlan(party,
+					_ExplorationPartyHpDomainLogic:BuildCommitPlan(plan, hp))
+				if not committed.ok then result.failureCode = committed.code end
+				return true
+			end
 			local hpResult = _DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(
 				party, 0 - math.floor((operation.value or 0) * bpFull))
 			if not hpResult.ok then result.failureCode = hpResult.code end
@@ -690,6 +710,16 @@ script DungeonEventLogic extends Logic
 						entry.effects or {},
 						result,
 						salt .. ":W" .. tostring(entryIndex))
+					if operation.outcomes ~= nil then
+						result.weightedOutcome = operation.outcomes[string.format("%d", entry.weight)]
+						local successWeight = 0
+						for _, candidate in ipairs(operation.entries) do
+							if operation.outcomes[string.format("%d", candidate.weight)] == "SUCCESS" then
+								successWeight += candidate.weight
+							end
+						end
+						result.weightedSuccessChanceBp = math.floor(successWeight * bpFull / totalWeight)
+					end
 					break
 				end
 			end
@@ -793,6 +823,10 @@ script DungeonEventLogic extends Logic
 			end
 		end
 		if not operationResult.ok then return operationResult end
+		if result.weightedOutcome ~= nil then
+			check.success = result.weightedOutcome == "SUCCESS"
+			check.successChanceBp = result.weightedSuccessChanceBp
+		end
 		result.success = check.success
 		result.majorFail = check.majorFail and choice.majorFailEnabled and not check.success
 		result.effectiveStat = effectiveStat
@@ -811,6 +845,35 @@ script DungeonEventLogic extends Logic
 			.. " required=" .. tostring(check.requiredStat) .. " chanceBp=" .. tostring(check.successChanceBp)
 			.. " roll=" .. tostring(check.roll))
 		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RecoverPartyFully(table run, table party)
+		-- Cures current injuries and marks earlier injury facts healed, retaining defeat deduplication history.
+		local recovered = _DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(party,
+			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL"))
+		if not recovered.ok then return recovered end
+		party.curedInjuryCharacterIds = party.curedInjuryCharacterIds or {}
+		local memberIds = {}
+		for _, snapshot in ipairs(party.snapshots or {}) do
+			memberIds[snapshot.characterId] = true
+			party.curedInjuryCharacterIds[snapshot.characterId] = true
+			snapshot.injurySeverity = "NONE"
+		end
+		for _, row in pairs(run.resolvedCombatInjuries or {}) do
+			if type(row) == "table" and memberIds[row.characterId] == true then row.healed = true end
+		end
+		party.pendingEventInjuryCauses = {}
+		party.pendingEventInjuryTargets = {}
+		party.injuryCause = "NONE"
+		party.injurySeverity = "NONE"
+		party.exhaustionInjuryPending = false
+		if _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, party) then
+			run.pendingInjuryCauses = { schemaVersion = 1 }
+		end
+		log("DE-EVENT PARTY_FULL_RECOVERY party=" .. tostring(party.partyId)
+			.. " members=" .. tostring(#(party.snapshots or {})))
+		return { ok = true, code = "OK" }
 	end
 
 	@ExecSpace("ServerOnly")

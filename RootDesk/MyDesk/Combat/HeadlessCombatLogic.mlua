@@ -116,8 +116,10 @@ script HeadlessCombatLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void EmitBattleSpawnCues(table units, table cues)
+		-- Publishes spawn then initial statuses, including effects pinned at dungeon battle entry.
 		local defaultMonsterSpeed = math.max(1,
 			_CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_SPEED"))
+		local initialStatuses = {}
 		for _, unit in ipairs(units) do
 			_HeadlessCombatResultLogic:PushCue(cues, { type = "SPAWN", tick = unit.spawnTick or 0, unitId = unit.id, team = unit.team,
 				slotId = unit.slotId or 0, participationId = unit.participationId or "", partyId = unit.partyId or "",
@@ -136,7 +138,25 @@ script HeadlessCombatLogic extends Logic
 					skillSource = unit.skillSource or "",
 				bossDetail = unit.boss == true and self:BuildBossSpawnDetail(unit) or nil,
 				appearanceCode = unit.appearanceCode, appearance = unit.appearance })
+			local statusKeys = {}
+			for statusKey, _ in pairs(unit.statuses or {}) do table.insert(statusKeys, statusKey) end
+			table.sort(statusKeys)
+			for _, statusKey in ipairs(statusKeys) do
+				local status = unit.statuses[statusKey]
+				local zeroRate = type(status) == "table" and (status.id == "TEMP_DAMAGE_DONE" or status.id == "TEMP_HEALING_DONE" or status.id == "TEMP_DAMAGE_TAKEN")
+					and (status.valueBp or status.magnitudeBp or 0) == 0
+				if type(status) == "table" and not zeroRate then
+					local displayId = status.id or statusKey
+					if (status.valueBp or status.magnitudeBp or 0) < 0 and displayId == "TEMP_DAMAGE_DONE" then displayId = "DAMAGE_DONE_DOWN" end
+					if (status.valueBp or status.magnitudeBp or 0) < 0 and displayId == "TEMP_HEALING_DONE" then displayId = "HEALING_DONE_DOWN" end
+					table.insert(initialStatuses, { type = "STATUS_ADD", tick = unit.spawnTick or 0,
+						sourceId = unit.id, targetId = unit.id, unitId = unit.id, statusId = displayId,
+						expireTick = status.expireTick, eventSource = status.eventSource == true })
+				end
+			end
 		end
+		-- Replay startup consumes the contiguous SPAWN prefix before intro/readiness checks.
+		for _, cue in ipairs(initialStatuses) do _HeadlessCombatResultLogic:PushCue(cues, cue) end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -377,7 +397,10 @@ script HeadlessCombatLogic extends Logic
 					if (status.tickInterval or 0) > 0 then
 						nextTick = math.min(nextTick, math.max(currentTick + 1, status.nextTick or currentTick + 1))
 					end
-					nextTick = math.min(nextTick, math.max(currentTick + 1, status.expireTick or currentTick + 1))
+					-- A pinned event deadline must not force one-frame scheduling after it passes.
+					if status.eventSource ~= true then
+						nextTick = math.min(nextTick, math.max(currentTick + 1, status.expireTick or currentTick + 1))
+					end
 				end
 				for _, shield in ipairs(unit.shieldStacks or {}) do
 					nextTick = math.min(nextTick, math.max(currentTick + 1, shield.expireTick or currentTick + 1))

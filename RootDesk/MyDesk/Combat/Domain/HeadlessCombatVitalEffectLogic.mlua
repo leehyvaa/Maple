@@ -50,6 +50,7 @@ script HeadlessCombatVitalEffectLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void ApplyStatusKindEffect(table source, table targetIn, table effect, table cues, integer tick, integer basisPoints)
+		-- Preserve an event's battle lifetime when a combat skill reapplies the same status.
 		local target = targetIn
 		local duration = _CombatFormulaLogic:ReduceStatusDuration(effect.durationTicks, target)
 			if effect.statusId == "SLOW" then
@@ -71,7 +72,8 @@ script HeadlessCombatVitalEffectLogic extends Logic
 		if existing == nil or magnitudeBp >= (existing.magnitudeBp or 0) then
 			target.statuses[effect.statusId] = { id = effect.statusId, expireTick = tick + duration,
 				tickInterval = effect.tickInterval or 0, nextTick = tick + (effect.tickInterval or duration),
-				amount = effect.amount or 0, magnitudeBp = magnitudeBp, sourceId = source.id }
+				amount = effect.amount or 0, magnitudeBp = magnitudeBp, sourceId = source.id,
+				eventSource = existing ~= nil and existing.eventSource == true }
 		elseif existing ~= nil then
 			existing.expireTick = math.max(existing.expireTick or tick, tick + duration)
 		end

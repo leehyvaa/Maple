@@ -416,8 +416,28 @@ script ManualProgressionCargoSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method string ResolveEventEquipmentGrade(table run, string dungeonGrade)
+		-- Mutation event equipment follows the chosen monster tier, like event skill stones.
+		if run == nil then return dungeonGrade end
+		local exploration = run.manual or (run.autoSimulation ~= nil and run.autoSimulation.run) or nil
+		local rawGrade = run.dungeonGrade or (exploration ~= nil and exploration.dungeonGrade) or ""
+		local dungeonId = run.dungeonId or (exploration ~= nil and exploration.dungeonId) or ""
+		if rawGrade ~= "MUTATION" and string.sub(dungeonId, 1, 8) ~= "DUN_MUT_" then
+			return dungeonGrade
+		end
+		local environment = run.manual ~= nil and run.manual.environment or run.environment
+		if environment == nil and exploration ~= nil then environment = exploration.environment end
+		local difficulty = environment ~= nil and environment.mutationDifficulty or nil
+		if difficulty ~= nil and difficulty.monsterTier ~= nil then
+			return _SettlementRewardPolicyLogic:NormalizeProgressionGrade(difficulty.monsterTier)
+		end
+		return dungeonGrade
+	end
+
+	@ExecSpace("ServerOnly")
 	method void AppendPendingEventEquipment(table items, table run, table party, string grade, integer retainedBp, string sourceKey)
 		-- Each vault is an independent best-of batch; other equipment rewards remain independent.
+		grade = self:ResolveEventEquipmentGrade(run, grade)
 		local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")
 		local ordinaryRolls = party.keepHighestEquipmentRoll == true and 0 or (party.pendingEquipmentRewardRolls or 0)
 		local batches = _AsyncSnapshotLogic:CopyValue(party.pendingBestEquipmentRolls or {})

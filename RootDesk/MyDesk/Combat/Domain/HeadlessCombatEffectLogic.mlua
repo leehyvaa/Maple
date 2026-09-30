@@ -238,7 +238,8 @@ script HeadlessCombatEffectLogic extends Logic
 		if existing == nil or magnitudeBp >= (existing.magnitudeBp or 0) then
 			target.statuses[effect.statusId] = { id = effect.statusId, expireTick = tick + duration,
 				tickInterval = effect.tickInterval or 0, nextTick = tick + (effect.tickInterval or duration),
-				amount = effect.amount or 0, magnitudeBp = magnitudeBp, sourceId = source.id }
+				amount = effect.amount or 0, magnitudeBp = magnitudeBp, sourceId = source.id,
+				eventSource = existing ~= nil and existing.eventSource == true }
 		elseif existing ~= nil then
 			existing.expireTick = math.max(existing.expireTick or tick, tick + duration)
 		end
@@ -753,7 +754,7 @@ script HeadlessCombatEffectLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void TickStatuses(table units, table cues, integer tick, table coverage)
-		-- Performs tick statuses within the script's declared authority.
+		-- Event statuses are frozen at battle entry; only combat-created statuses expire on this clock.
 		local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
 		for _, unit in ipairs(units) do
 			if unit.alive then
@@ -766,7 +767,12 @@ script HeadlessCombatEffectLogic extends Logic
 				for _, statusId in ipairs(statusIds) do
 					local status = unit.statuses[statusId]
 					if status.tickInterval > 0 and tick >= status.nextTick and tick < status.expireTick then
-						unit.hp = math.max(0, unit.hp - status.amount)
+						local tickDamage = status.amount
+						if unit.statuses.EVENT_TEMP_DAMAGE_TAKEN ~= nil then
+							tickDamage = _CombatFormulaLogic:MulBp(tickDamage, basisPoints
+								+ _HeadlessCombatDamageResolutionLogic:GetTemporaryStatusValueBp(unit, "TEMP_DAMAGE_TAKEN", ""))
+						end
+						unit.hp = math.max(0, unit.hp - tickDamage)
 						status.nextTick += status.tickInterval
 						coverage[statusId] = true
 						_HeadlessCombatResultLogic:PushCue(cues,
@@ -775,12 +781,12 @@ script HeadlessCombatEffectLogic extends Logic
 							sourceId = status.sourceId,
 							targetId = unit.id,
 							statusId = statusId,
-							amount = status.amount,
+							amount = tickDamage,
 							remainingHp = unit.hp })
 						local source = _HeadlessCombatUnitTargetLogic:GetUnitById(units, status.sourceId)
-						_CombatManaStateLogic:OnDamage(source, unit, status.amount, cues, tick)
+						_CombatManaStateLogic:OnDamage(source, unit, tickDamage, cues, tick)
 					end
-					if tick >= status.expireTick then
+					if status.eventSource ~= true and tick >= status.expireTick then
 						table.insert(expired, statusId)
 					end
 				end

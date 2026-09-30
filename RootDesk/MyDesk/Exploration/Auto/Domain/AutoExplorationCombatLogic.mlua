@@ -225,6 +225,10 @@ script AutoExplorationCombatLogic extends Logic
 				party.nodeId, "MEMBER_HP_INVALID")
 			return "MEMBER_HP_INVALID"
 		end
+		-- Keep a timed event drop modifier through this battle even if its dungeon deadline passes.
+		if pendingBattle.eventEliteDropBonusBp == nil then
+			pendingBattle.eventEliteDropBonusBp = snapshotResult.eventEliteDropBonusBp or 0
+		end
 		local battle = _HeadlessCombatLogic:RunBattle(snapshotResult.snapshots, encounter, battleSeed)
 		local dropBefore = _ManualRewardSummaryDomainLogic:CaptureParty(party)
 		local hpResult = self:ApplyContinuousBattleResult(party, battle, snapshotResult)

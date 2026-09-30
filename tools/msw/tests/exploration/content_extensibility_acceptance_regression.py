@@ -56,25 +56,20 @@ class Acceptance(unittest.TestCase):
         self.assertEqual(list(result.values()), [20, 20, "unique_v2_fixture_vitality",
                                                   "unique_v2_fixture_resonance", "vitality"])
 
-    def test_id01_current_unique_is_unchanged_and_id03_unknown_is_rejected(self):
+    def test_id01_legacy_unique_migrates_once_and_id03_unknown_is_rejected(self):
         h = create_harness()
         bind_tables(h, {
             "SkillCompatibilityData": read_rows("SkillCompatibilityData"),
             "SkillLegacyPoolData": read_rows("SkillLegacyPoolData"),
+            "UniqueSkillEvolutionData": read_rows("UniqueSkillEvolutionData"),
         })
         h.lua.globals()._CharacterGenerationCatalogLogic = h.lua.table_from({
             "StableHash": lambda _, text: sum(text.encode("utf-8")) % 100000,
         })
         h.load_class("SkillCompatibilityCatalogLogic")
+        h.load_class("UniqueSkillEvolutionCatalogLogic")
         h.load_class("CharacterDomainLogic", only={"PreflightCharacterSkills", "BackfillCharacterSkills", "ResolveDefaultUniqueSkillId"})
         h.lua.execute("""
-            _UniqueSkillEvolutionCatalogLogic = {
-                EnsureLoaded=function() return true end,
-                Get=function(self,id)
-                    if id=="unique_v2_vitality" then return {id=id, stageSkillId="unique_v2_vitality_s1"} end
-                end,
-                NormalizeSelection=function() return false end
-            }
             _MonsterSkillCatalogLogic = {EnsureLoaded=function() return true end, Get=function(self,id)
                 if string.sub(id or "",1,14)=="skill_monster_" then return {id=id} end
             end}
@@ -90,18 +85,20 @@ class Acceptance(unittest.TestCase):
         result = h.lua.eval("""function()
             local slots={slot1="skill_monster_mon_slime",slot2="",slot3="",slot4="",slot5=""}
             local current={characterId="c", uniqueSkillId="unique_v2_vitality", uniqueSkillLevel=3, skillSlots=slots}
-            local before=current.uniqueSkillId
             local changed=_CharacterDomainLogic:BackfillCharacterSkills(current)
             local unknown=_CharacterDomainLogic:PreflightCharacterSkills({
                 characterId="c", uniqueSkillId="unique_v2_not_real",
                 skillSlots={slot1="",slot2="",slot3="",slot4="",slot5=""}})
-            return {changed, current.uniqueSkillId==before, current.uniqueSkillLevel, unknown.code}
+            return {changed, current.uniqueSkillId=='unique_v2_vitality_s1', current.uniqueSkillLevel, unknown.code,
+                current.uniqueSkillsByStage.stage3=='unique_v2_vitality_s3',
+                not _CharacterDomainLogic:BackfillCharacterSkills(current)}
         end""")()
         values = list(result.values())
-        self.assertEqual(values[0], False)
+        self.assertEqual(values[0], True)
         self.assertEqual(values[1], True)
         self.assertEqual(values[2], 3)
         self.assertEqual(values[3], "CONTENT_REFERENCE_UNRESOLVED")
+        self.assertEqual(values[4:], [True, True])
 
     def test_id05_extra_family_does_not_change_legacy_roll(self):
         h = create_harness()
@@ -145,13 +142,13 @@ class Acceptance(unittest.TestCase):
         bind_tables(h, {
             "SkillCompatibilityData": read_rows("SkillCompatibilityData"),
             "SkillLegacyPoolData": read_rows("SkillLegacyPoolData"),
+            "UniqueSkillEvolutionData": read_rows("UniqueSkillEvolutionData"),
         })
         h.load_class("SkillCompatibilityCatalogLogic")
+        h.load_class("UniqueSkillEvolutionCatalogLogic")
         h.load_class("CharacterDomainLogic", only={"PreflightCharacterSkills"})
         h.load_class("CharacterDataComponent", only={"MigrateToCurrent", "CreateWorkingCopy", "RestorePayload"})
         h.lua.execute("""
-            _UniqueSkillEvolutionCatalogLogic = {EnsureLoaded=function() return true end,
-                Get=function(self,id) if id=="unique_v2_vitality" then return {id=id} end end}
             _MonsterSkillCatalogLogic = {EnsureLoaded=function() return true end, Get=function() return nil end}
             _SkillDefinitionCatalogLogic = {EnsureLoaded=function() return true end,
                 CanonicalUniqueSkillId=function() return "" end, CanonicalSkillId=function() return "" end,
@@ -222,11 +219,11 @@ class Acceptance(unittest.TestCase):
             self.assertEqual(row["generationEnabled"], "true")
         self.assertEqual(set(families), set(BEHAVIORS))
         self.assertTrue(all(stages == set(range(1, 6)) for stages in families.values()))
-        h.load_class("UniqueSkillEvolutionCombatLogic", only={"BehaviorKey"})
+        h.load_class("UniqueSkillEvolutionRuntimeDomainLogic", only={"BehaviorKey"})
         identity = h.lua.eval("""function()
             local owned={family="fixturevitality", behaviorKey="vitality", stageSkillId="unique_v2_fixturevitality_s1"}
             local original={family="vitality", behaviorKey="vitality", stageSkillId="unique_v2_vitality_s1"}
-            return {_UniqueSkillEvolutionCombatLogic:BehaviorKey(owned), _UniqueSkillEvolutionCombatLogic:BehaviorKey(original),
+            return {_UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(owned), _UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(original),
                 owned.stageSkillId ~= original.stageSkillId, owned.family ~= original.family}
         end""")()
         self.assertEqual(list(identity.values()), ["vitality", "vitality", True, True])

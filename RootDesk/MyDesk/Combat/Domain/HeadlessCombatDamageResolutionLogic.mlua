@@ -28,8 +28,11 @@ script HeadlessCombatDamageResolutionLogic extends Logic
 		defender.basePhysicalReductionBp = target.physicalReductionBp
 		defender.physicalReductionBp = (target.physicalReductionBp or 0) + temporaryReductionBp
 		defender.magicReductionBp = (target.magicReductionBp or 0) + temporaryReductionBp
-		defender.vulnerableBp = target.vulnerableBp
-		defender.evolutionPressureBp = target.evolutionPressureBp
+		local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
+		defender.vulnerableBp = _CombatFormulaLogic:MulBp((target.vulnerableBp or basisPoints)
+			+ (target.evolutionPressureBp or 0),
+			basisPoints + self:GetTemporaryStatusValueBp(target, "TEMP_DAMAGE_TAKEN", ""))
+		defender.evolutionPressureBp = 0
 		defender.elementResistBp = target.elementResistBp
 		defender.fireResistBp = target.fireResistBp
 		defender.iceResistBp = target.iceResistBp
@@ -101,7 +104,7 @@ script HeadlessCombatDamageResolutionLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table BuildDamageDefender(table target, integer temporaryReductionBp)
 		-- Reuses one scratch defender row instead of cloning the full unit table per hit.
-		if temporaryReductionBp == 0 then
+		if temporaryReductionBp == 0 and self:GetTemporaryStatusValueBp(target, "TEMP_DAMAGE_TAKEN", "") == 0 then
 			return target
 		end
 		local defender = self.DamageDefenderScratch
@@ -367,4 +370,3 @@ script HeadlessCombatDamageResolutionLogic extends Logic
 	end
 
 end
-

@@ -104,9 +104,12 @@ script ManualExplorationApplicationLogic extends Logic
 				_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
 				return self:Failure(preserved.code, "", expectedVersion)
 			end
-			rivalQuery = _SharedEndgameStorageLogic:QuerySnapshots(DateTime.UtcNow.Elapsed, "",
-				_SharedStoragePolicyCatalogLogic:GetInteger("SNAPSHOT_QUERY_LIMIT_MAX"),
-				preflight.selectedPower or 0)
+			if squadId ~= _SquadRuleCatalogLogic:GetLeagueSquadId() then
+				local core = owner:GetComponent("script.PlayerCoreDataComponent")
+				rivalQuery = _SharedEndgameStorageLogic:QueryDungeonSnapshots(DateTime.UtcNow.Elapsed,
+					core ~= nil and core:GetOrCreatePublicOwnerId() or "",
+					(_DungeonCatalogLogic:GetDungeon(dungeonId) or {}).recommendedPower or 0)
+			end
 		end
 			manualStartRequest.rivalSnapshotCandidates = rivalQuery.ok and (rivalQuery.snapshots or {}) or {}
 			local result = runState:StartRun(manualStartRequest)

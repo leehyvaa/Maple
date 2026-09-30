@@ -488,6 +488,13 @@ script ManualExplorationCommandDomainLogic extends Logic
 			end
 			return "NPC_SQUAD_COLLISION"
 		end
+		if party.lastCombatDefeat ~= nil and _RivalEncounterPolicyLogic:IsDefeatRecoveryRequired(run, party) then
+			-- A recovery move must not start farming, an event, or a fresh node battle on arrival.
+			party.deferredNodeFunction = false
+			party.deferredNodeId = ""
+			party.deferredNodeReason = ""
+			return "NONE"
+		end
 		if run.autoMode == true or _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, party) then
 			-- Hold the destination function until every already-queued rival action has resolved.
 			-- A rival entering during that window upgrades this provisional defer to SQUAD_ENCOUNTER.

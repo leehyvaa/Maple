@@ -456,6 +456,12 @@ script AutoExplorationSimulationLogic extends Logic
 			run, party, directive)
 		local pendingEncounter = party.pendingEncounter
 		local useStrategyPlan = _AutoExplorationPolicyCatalogLogic:HasStrategyPlan(party)
+		if party.lastCombatDefeat ~= nil and _RivalEncounterPolicyLogic:IsDefeatRecoveryRequired(run, party) then
+			-- Old saved deferrals cannot outrank a defeated rival's next recovery action.
+			party.deferredNodeFunction = false
+			party.deferredNodeId = ""
+			party.deferredNodeReason = ""
+		end
 		if pendingEncounter ~= nil and pendingEncounter.kind == "SQUAD" then
 			local resolvedEncounter = _AutoExplorationEncounterLogic:ResolveAutoEncounter(
 				run, party, partyDirective, summary)

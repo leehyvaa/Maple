@@ -12,7 +12,7 @@ class EventConnections(unittest.TestCase):
   cls.h=create_harness();cls.lua=cls.h.lua
   for name,methods in {
    'DungeonEventLogic':{'ValidateChoiceCosts','ResolveOperationTargets','SupportApplyCanonicalPartyEffectOp','SupportApplyCanonicalEncounterOp','SupportApplyCanonicalRevealOp','RevealEventOccupancy'},
-   'ManualProgressionCargoSupportLogic':{'AppendPendingEventEquipment'},
+   'ManualProgressionCargoSupportLogic':{'AppendPendingEventEquipment','ResolveEventEquipmentGrade'},
    'ExplorationResourceDeltaDomainLogic':None,
    'RivalEncounterPolicyLogic':{'GetKnownRivalNodeId','TraceIntelHasDirection'},
    'DungeonCombatCatalogLogic':{'ApplyEventEncounterOptions'},
@@ -110,5 +110,79 @@ class EventConnections(unittest.TestCase):
    assert(_ExplorationDefeatedMonsterRewardDomainLogic:ResolveEventDropBonusBp(r,p,{encounterKind="MONSTER",resolvedEncounterKind="NORMAL"})==0)
    r.elapsedTicks=50;_ExplorationResourceDeltaDomainLogic:ExpireEventEffects(r,p)
    assert(_ExplorationDefeatedMonsterRewardDomainLogic:ResolveEventDropBonusBp(r,p,{encounterKind="ELITE"})==0)
+   assert(_ExplorationDefeatedMonsterRewardDomainLogic:ResolveEventDropBonusBp(r,p,{encounterKind="ELITE",eventEliteDropBonusBp=4000})==4000)
+   _ExplorationResourceDeltaDomainLogic:GrantEventEffect(r,p,"ELITE_DROP_RATE",4000,50)
+   assert(_ExplorationDefeatedMonsterRewardDomainLogic:ResolveEventDropBonusBp(r,p,{encounterKind="ELITE",eventEliteDropBonusBp=0})==0)
+   assert(_ExplorationDefeatedMonsterRewardDomainLogic:ResolveEventDropBonusBp(r,p,{encounterKind="MONSTER",resolvedEncounterKind="NORMAL",eventEliteDropBonusBp=4000})==0)
   ''')
+class EventEquipmentGradeRegression(unittest.TestCase):
+ def setUp(self):
+  sys.path.insert(0,str(ROOT))
+  from tools.msw.balance.power_host import PowerHost
+  self.h=PowerHost(ROOT,gates={})
+  self.h.lua.execute('''
+   function eventEquipment(run,expectedGrade)
+    local p={pendingEquipmentRewardRolls=2,pendingBestEquipmentRolls={3}}
+    local items={}
+    local fallback=_SettlementRewardPolicyLogic:NormalizeProgressionGrade(run.dungeonGrade)
+    _ManualProgressionCargoSupportLogic:AppendPendingEventEquipment(items,run,p,fallback,10000,'grade-probe')
+    assert(#items==3, 'two chest items and one vault item required')
+    local rule=_ResourceEconomyCatalogLogic:GetSettlementGrade(expectedGrade)
+    local allowed={}
+    for _,entry in ipairs(rule.equipmentLevelWeights) do allowed[entry.level]=true end
+    for _,item in ipairs(items) do
+     assert(allowed[item.itemLevel], 'event equipment escaped dungeon grade '..expectedGrade)
+     assert(_EquipmentCatalogLogic:Get(item.templateId).level==item.itemLevel)
+    end
+    -- Repeated resolution is deterministic, including the winning vault candidate.
+    local again={}
+    _ManualProgressionCargoSupportLogic:AppendPendingEventEquipment(again,run,p,fallback,10000,'grade-probe')
+    for index,item in ipairs(items) do assert(again[index].templateId==item.templateId) end
+    local candidates={}
+    for index=1,3 do
+     _SettlementRewardPolicyLogic:AppendEquipmentDropFor({items=candidates,run=run,grade=expectedGrade,
+      retainedBp=10000,salt='grade-probe:best-equipment:1:'..index,
+      themeId=_ManualProgressionCargoSupportLogic:ResolveRunThemeId(run),sourceRole='NORMAL'})
+    end
+    local best=0
+    for _,item in ipairs(candidates) do best=math.max(best,item.itemLevel) end
+    assert(items[3].itemLevel==best,'vault must keep the best candidate in the same grade')
+   end
+  ''')
+ def tearDown(self):
+  self.h.verify()
+ def test_both_events_use_current_grade_ranges(self):
+  self.h.lua.execute('''
+   for _,grade in ipairs({'LOWER','INTERMEDIATE','UPPER','HIGHEST'}) do
+    for seed=1,32 do
+     eventEquipment({runId='event-normal-'..seed,seed=seed,dungeonGrade=grade,
+      dungeonId='DUN_LOW_RUINS',dungeonTheme='RUINS'},grade)
+    end
+   end
+  ''')
+ def test_mutation_manual_automatic_and_legacy_follow_selected_monster_tier(self):
+  self.h.lua.execute('''
+   for _,tier in ipairs({'LOWER','INTERMEDIATE','UPPER','HIGHEST'}) do
+    for seed=1,16 do
+     local exploration={dungeonGrade='MUTATION',dungeonId='DUN_MUT_RUINS',dungeonTheme='RUINS',
+      environment={mutationDifficulty={monsterTier=tier}}}
+     for _,mode in ipairs({'manual','automatic','legacy'}) do
+      local run={runId='event-mutation-'..seed,seed=seed,dungeonGrade='MUTATION',
+       dungeonId='DUN_MUT_RUINS',dungeonTheme='RUINS'}
+      if mode=='manual' then run.manual=exploration
+      elseif mode=='automatic' then run.autoSimulation={run=exploration}
+      else run.environment=exploration.environment end
+      eventEquipment(run,tier)
+     end
+    end
+   end
+  ''')
+ def test_selected_mutation_tier_overrides_early_low_normalization(self):
+  self.h.lua.execute('''
+   local run={dungeonId='DUN_MUT_RUINS',manual={environment={mutationDifficulty={monsterTier='HIGHEST'}}}}
+   assert(_ManualProgressionCargoSupportLogic:ResolveEventEquipmentGrade(run,'LOW')=='TOP')
+   assert(_ManualProgressionCargoSupportLogic:ResolveEventEquipmentGrade({},'HIGH')=='HIGH')
+   assert(_ManualProgressionCargoSupportLogic:ResolveEventEquipmentGrade(nil,'MID')=='MID')
+  ''')
+
 if __name__=='__main__':unittest.main(verbosity=2)

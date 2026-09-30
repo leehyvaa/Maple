@@ -10,7 +10,10 @@ script ExplorationDefeatedMonsterRewardDomainLogic extends Logic
 			local encounter = node ~= nil and _ExplorationRunQueryLogic:GetEncounterForRun(run, node.encounterId or "") or nil
 			if encounter ~= nil then kind = encounter.mobTier or kind end
 		end
-		return kind == "ELITE" and _ExplorationResourceDeltaDomainLogic:GetEventEffectBp(party, "ELITE_DROP_RATE") or 0
+		if kind ~= "ELITE" then return 0 end
+		-- New battles freeze both active bonuses and zero; post-entry grants cannot affect this kill.
+		if pending.eventEliteDropBonusBp ~= nil then return pending.eventEliteDropBonusBp end
+		return _ExplorationResourceDeltaDomainLogic:GetEventEffectBp(party, "ELITE_DROP_RATE")
 	end
 
 	@ExecSpace("ServerOnly")

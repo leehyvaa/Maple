@@ -274,6 +274,16 @@ script ExplorationPartyHpDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method integer ScaleIncomingHpDeltaBp(table party, string characterId, integer deltaBp)
+		-- Amplifies only incoming HP loss while the dungeon curse is active for this member.
+		local curse = (party.eventEffects or {}).TEMP_DAMAGE_TAKEN
+		if deltaBp >= 0 or curse == nil or curse.expiresTick <= (party.eventEffectTick or 0)
+			or (curse.targetIds ~= nil and curse.targetIds[characterId] ~= true) then return deltaBp end
+		local full = self:BasisPointsFull()
+		return -math.floor((-deltaBp * (full + curse.valueBp) + full / 2) / full)
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildPartyHpDeltaPlan(table party, integer deltaBp)
 		-- Plans one clamped per-member delta without modifying HP or compatibility mirrors.
 		if type(deltaBp) ~= "number" or deltaBp ~= math.floor(deltaBp) then
@@ -284,8 +294,12 @@ script ExplorationPartyHpDomainLogic extends Logic
 		local before = self:CalculateAverageForMap(basePlan.memberHpBp, basePlan.canonical)
 		local nextMap = { schemaVersion = 2 }
 		for _, characterId in ipairs(basePlan.canonical.orderedIds) do
+			local appliedDelta = deltaBp
+			if (party.eventEffects or {}).TEMP_DAMAGE_TAKEN ~= nil then
+				appliedDelta = self:ScaleIncomingHpDeltaBp(party, characterId, deltaBp)
+			end
 			nextMap[characterId] = math.max(0, math.min(self:BasisPointsFull(),
-				basePlan.memberHpBp[characterId] + deltaBp))
+				basePlan.memberHpBp[characterId] + appliedDelta))
 		end
 		local commitPlan = self:BuildCommitPlan(basePlan, nextMap)
 		local after = self:CalculateAverageForMap(nextMap, basePlan.canonical)
@@ -362,7 +376,8 @@ script ExplorationPartyHpDomainLogic extends Logic
 				(snapshot.modifiers.firstStrikeDamageBp or 0) + ambushBonusBp
 		end
 		return { ok = true, code = "OK", snapshots = snapshots,
-			hpPlan = hpPlan, ambushBonusBp = ambushBonusBp }
+			hpPlan = hpPlan, ambushBonusBp = ambushBonusBp,
+			eventEliteDropBonusBp = _ExplorationResourceDeltaDomainLogic:GetEventEffectBp(party, "ELITE_DROP_RATE") }
 	end
 
 	@ExecSpace("ServerOnly")

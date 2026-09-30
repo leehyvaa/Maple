@@ -598,6 +598,8 @@ script AutoExplorationDecisionLogic extends Logic
 			end
 			return { forced = true, reason = "NO_SURVIVAL_ROUTE", rout = true }
 		end
+		local recovery = party.lastCombatDefeat ~= nil and self:BtDefeatRecovery(run, party) or nil
+		if recovery ~= nil then return { forced = false, reason = recovery.reason, recoveryChoice = recovery } end
 		local camp = self:GetCampRecoveryDecision(run, party)
 		if camp ~= nil then
 			return camp
@@ -884,6 +886,7 @@ script AutoExplorationDecisionLogic extends Logic
 				score = scoreFloor, topCandidates = {} }
 		end
 		local forced = self:GetForcedSurvivalTarget(run, party)
+		if forced.recoveryChoice ~= nil then return forced.recoveryChoice end
 		if forced.forced == true then
 			if forced.rout == true or forced.target == nil then
 				return { nodeId = "", command = "ROUT", reason = forced.reason,
@@ -1169,6 +1172,7 @@ script AutoExplorationDecisionLogic extends Logic
 	method table BtForcedSurvival(table run, table party, table plan)
 		-- Sequence ForcedSurvival: reuse the validated escape gates, then emit one command.
 		local forced = self:GetForcedSurvivalTarget(run, party)
+		if forced.recoveryChoice ~= nil then return forced.recoveryChoice end
 		if forced.forced ~= true then
 			if forced.camp == true then
 				return { status = "RUNNING", command = "WAIT", argument = "", nodeId = party.nodeId or "",
@@ -1840,6 +1844,89 @@ script AutoExplorationDecisionLogic extends Logic
 		end
 		return { status = "RUNNING", command = "MOVE_PARTY", argument = best, nodeId = best,
 			reason = "EXPLORE_FRONTIER" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BtDefeatRecovery(table run, table party)
+		-- Leave known pursuers before resting; route only through known safe corridors and open edges.
+		if not _RivalEncounterPolicyLogic:IsDefeatRecoveryRequired(run, party) then return nil end
+		local state = party.autoStrategyState
+		if state ~= nil then state.currentObjectiveNodeId = "" state.camping = false end
+		local pending = party.pendingEncounter
+		if pending ~= nil and pending.kind == "SQUAD" then
+			local other = run.parties[pending.otherPartyId]
+			local detail = _RivalEncounterPolicyLogic:ChooseEncounterActionDetail(run, party, other,
+				party.directive or _AutoExplorationPolicyCatalogLogic:GetSurvivalDirective(),
+				self:BuildEncounterSituation(run, party))
+			return { status = "RUNNING", command = "ENCOUNTER_CHOICE", argument = detail.action,
+				encounterAction = detail.action, nodeId = "", reason = "DEFEAT_RECOVERY_ENCOUNTER" }
+		end
+		local danger = {}
+		local threats = { party.lastCombatDefeat.defeatNodeId or "" }
+		for _, otherId in ipairs(run.partyOrder or {}) do
+			local other = run.parties[otherId]
+			if other ~= nil and other.partyId ~= party.partyId and other.state == "ACTIVE" then
+				local known = _RivalEncounterPolicyLogic:GetKnownRivalNodeId(run, party, other)
+				if known ~= "" then table.insert(threats, known) end
+			end
+		end
+		for _, nodeId in ipairs(threats) do
+			if nodeId ~= "" then
+				danger[nodeId] = true
+				for _, adjacent in ipairs(_AutoExplorationPathfindingLogic:GetAvailableNeighbors(run, nodeId)) do
+					danger[adjacent] = true
+				end
+			end
+		end
+		local current = party.nodeId
+		local discovered = party.discoveredNodeTypes or {}
+		local function safeNode(nodeId)
+			local kind = discovered[nodeId]
+			return danger[nodeId] ~= true and kind ~= nil and kind ~= "UNKNOWN"
+				and kind ~= "MONSTER" and kind ~= "ELITE" and kind ~= "BOSS"
+				and kind ~= "BOSS_GATE" and not _DimensionalInvasionDomainLogic:IsEroded(run, nodeId)
+		end
+		local first = { [current] = current }
+		local queue = { current }
+		local head = 1
+		local safeFallback = ""
+		local restTarget = ""
+		while head <= #queue do
+			local nodeId = queue[head]
+			head += 1
+			if safeNode(nodeId) then
+				if safeFallback == "" then safeFallback = nodeId end
+				if discovered[nodeId] == "REST" or discovered[nodeId] == "PORT" then
+					restTarget = nodeId break
+				end
+			end
+			local neighbors = _AutoExplorationPathfindingLogic:GetAvailableNeighbors(run, nodeId)
+			table.sort(neighbors)
+			for _, neighbor in ipairs(neighbors) do
+				if first[neighbor] == nil and safeNode(neighbor)
+					and _AutoExplorationPathIndexDomainLogic:IsLegalTraversal(run, party, nodeId, neighbor) then
+					first[neighbor] = nodeId == current and neighbor or first[nodeId]
+					table.insert(queue, neighbor)
+				end
+			end
+		end
+		local target = restTarget ~= "" and restTarget or safeFallback
+		local command = "WAIT"
+		local argument = ""
+		local reason = "DEFEAT_RECOVERY_CAMP"
+		if target ~= "" and target ~= current then
+			command = "MOVE_PARTY" argument = first[target] reason = "DEFEAT_RECOVERY_MOVE"
+		elseif target == current and restTarget ~= "" then
+			local status = _ManualExplorationNodeFunctionLedgerSupportLogic:GetNodeFunctionStatus(run, party, current)
+			if status.applicable == true and status.available == true then
+				command = "USE_NODE" reason = "DEFEAT_RECOVERY_REST"
+			end
+		end
+		log("DE-AI DEFEAT_RECOVERY party=" .. tostring(party.partyId) .. " command=" .. command
+			.. " from=" .. tostring(current) .. " target=" .. tostring(target)
+			.. " hp=" .. tostring(_RivalEncounterPolicyLogic:GetDefeatRecoveryHpPercent(party)))
+		return { status = "RUNNING", command = command, argument = argument,
+			nodeId = command == "MOVE_PARTY" and argument or current, targetNodeId = target, reason = reason }
 	end
 
 	@ExecSpace("ServerOnly")

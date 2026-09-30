@@ -286,6 +286,12 @@ script ManualExplorationRunDomainLogic extends Logic
 				party.publicOwnerId = rival ~= nil and (rival.publicOwnerId or "") or ""
 				party.ownerToken = rival ~= nil and (rival.ownerToken or rival.teamId or "") or ""
 				party.teamId = rival ~= nil and (rival.teamId or "") or ""
+				party.leagueTeamId = rival ~= nil and (rival.leagueTeamId or "") or ""
+				party.teamNameId = rival ~= nil and (rival.teamNameId or "") or ""
+				if party.leagueTeamId ~= "" then
+					party.emblemId = rival.emblemId or ""
+					if (rival.displayName or "") ~= "" then party.displayName = rival.displayName end
+				end
 				party.directive = _RivalEncounterPolicyLogic:ResolveSnapshotDirective(rival, partyId)
 				party.huntToken = rival ~= nil and (rival.huntToken or "") or ""
 				party.avoidToken = rival ~= nil and (rival.avoidToken or "") or ""
@@ -363,7 +369,7 @@ script ManualExplorationRunDomainLogic extends Logic
 		run.dungeonGrade = grade or "LOWER"
 		local dungeon = _DungeonCatalogLogic:GetDungeon(run.dungeonId)
 		local selectedGraph = dungeon ~= nil and _DungeonCatalogLogic:GetGraph(dungeon.nodeMapId or "") or nil
-		if selectedGraph == nil then
+		if selectedGraph == nil or (run.leagueMatch == true and #selectedGraph.startOrder < #(run.partyOrder or {})) then
 			selectedGraph = _DungeonCatalogLogic:GetGraphForPartyCount(#(run.partyOrder or {}))
 		end
 		if selectedGraph == nil then

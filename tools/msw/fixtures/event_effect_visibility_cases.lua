@@ -48,16 +48,22 @@ local u={statuses=statuses, alive=true, id="TEST"}
 assert(_HeadlessCombatDamageResolutionLogic:GetTemporaryStatusValueBp(u,"TEMP_DAMAGE_DONE","PHYSICAL")==1200)
 assert(_HeadlessCombatDamageResolutionLogic:GetTemporaryStatusValueBp(u,"TEMP_DAMAGE_DONE","MAGICAL")==1200)
 local expiry=statuses.MANA_SEAL.expireTick
+u.statuses.STUN={id="STUN",expireTick=expiry,tickInterval=0,nextTick=expiry,amount=0}
 _HeadlessCombatEffectLogic:TickStatuses({u},{},expiry-1,{})
-assert(u.statuses.MANA_SEAL~=nil)
+assert(u.statuses.MANA_SEAL~=nil and u.statuses.STUN~=nil)
 _HeadlessCombatEffectLogic:TickStatuses({u},{},expiry,{})
-assert(u.statuses.MANA_SEAL==nil and u.statuses.WEAKEN==nil and next(u.statuses)==nil)
+assert(u.statuses.MANA_SEAL~=nil and u.statuses.WEAKEN~=nil and u.statuses.STUN==nil)
+_HeadlessCombatEffectLogic:TickStatuses({u},{},expiry*4,{})
+assert(u.statuses.MANA_SEAL~=nil and u.statuses.WEAKEN~=nil)
 run.elapsedTicks=60
 _ExplorationResourceDeltaDomainLogic:ExpireEventEffects(run,p)
 assert(_ExplorationResourceDeltaDomainLogic:GetEventEffectBp(p,"TEMP_DAMAGE_DONE")==0)
 assert(#_ExplorationResourceDeltaDomainLogic:BuildEventCombatStatuses(p)==0)
 assert(_ExplorationResourceDeltaDomainLogic:GetEventEffectBp(p,"FARM_RATE")==0)
+assert(u.statuses.MANA_SEAL~=nil, "dungeon expiry must not change the existing battle")
+local nextBattle=_HeadlessCombatUnitTargetLogic:BuildEventCombatStatuses({eventCombatStatuses=_ExplorationResourceDeltaDomainLogic:BuildEventCombatStatuses(p)})
+assert(next(nextBattle)==nil, "expired event cannot carry into the next battle")
 p.supply=20; p.maxSupply=100
 _DungeonEventLogic:ApplyCanonicalOperation(run,p,activity,{op="SUPPLY_FLAT",value=50},result,"camp")
 assert(p.supply==70 and not p.canyonPostCombatSupplyExemptions)
-log("DE-EVENT-VERIFY EFFECT_PASS active49=true expired50=true physicalMagic=true campSupply=70")
+log("DE-EVENT-VERIFY EFFECT_PASS active49=true expired50=true battlePinned=true nextBattleEmpty=true physicalMagic=true campSupply=70")

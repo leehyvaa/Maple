@@ -1053,18 +1053,42 @@ def _engraving_tiers(snapshot: CatalogSnapshot) -> list[tuple[float, float]]:
     return [(int(row["probabilityBp"]) / total, float(row["powerScore"])) for row in rows]
 
 
-def _expected_drop_engraving_power(tiers: list[tuple[float, float]], rolls: float, sockets: int) -> float:
-    """Every scroll rerolls one socket and the socket keeps its best tier, so a socket that got n
-    rolls holds tier k with probability F(k)^n - F(k-1)^n. Spreading rolls evenly is the power-best use."""
-    if sockets <= 0 or rolls <= 0:
+def _engraving_occupied_sockets(scrolls: float, sockets: int) -> float:
+    """Only a chaos scroll fills an empty socket (a refine stone needs an occupied one), empty sockets first."""
+    return max(0.0, min(float(sockets), scrolls))
+
+
+def _expected_drop_engraving_power(tiers: list[tuple[float, float]], rolls: float, sockets: int,
+                                   refines: float = 0.0) -> float:
+    """Expected engraving power of ``rolls`` chaos scrolls plus ``refines`` refine stones.
+
+    A chaos scroll fills an empty socket first; once all are filled it rerolls one and the player keeps
+    the better result (APPLY_CANDIDATE / KEEP_PREVIOUS). A refine stone only rerolls an occupied socket and
+    never lowers its power (protected, or unprotected on a minimum-power socket). An occupied socket with n
+    keep-best rolls holds tier k with probability F(k)^n - F(k-1)^n; n >= 1 by construction, so a fraction of
+    a scroll fills only that fraction of a socket instead of every socket."""
+    occupied = _engraving_occupied_sockets(rolls, sockets)
+    if occupied <= 0:
         return 0.0
-    per_socket = rolls / sockets
+    per_socket = (occupied + max(0.0, rolls - sockets) + max(0.0, refines)) / occupied
     expected, cumulative = 0.0, 0.0
     for probability, power in tiers:
         below = cumulative
         cumulative = min(1.0, cumulative + probability)
         expected += power * (cumulative ** per_socket - below ** per_socket)
-    return expected * sockets
+    return expected * occupied
+
+
+def _minimum_power_band_share(tiers: list[tuple[float, float]], scrolls: float, sockets: int,
+                              refines: float) -> float:
+    """Probability an occupied socket still sits in the lowest power band, where a refine cannot lose power."""
+    occupied = _engraving_occupied_sockets(scrolls, sockets)
+    if occupied <= 0 or not tiers:
+        return 0.0
+    lowest = min(power for _probability, power in tiers)
+    low_cumulative = min(1.0, sum(probability for probability, power in tiers if power <= lowest))
+    per_socket = (occupied + max(0.0, scrolls - sockets) + max(0.0, refines)) / occupied
+    return low_cumulative ** per_socket
 
 
 def _expected_run_xp(safe_exit_xp: float, observed_failure_xp: float,
@@ -1301,12 +1325,26 @@ def _optional_rule(snapshot: CatalogSnapshot, table: str, rule_id: str, column: 
     return None
 
 
-def _refine_gold_cost(snapshot: CatalogSnapshot) -> float:
-    """Protected engraving refine meso cost; 0 (sink disabled) when the snapshot lacks the table."""
+def _refine_gold_costs(snapshot: CatalogSnapshot) -> tuple[float, float]:
+    """(unprotected, protected) total refine meso prices (SkillEconomyCatalogLogic.GetRefineGoldCost).
+
+    0 disables that mode, as the product refuses a missing price; both 0 when the snapshot lacks the table."""
     try:
-        return float(_optional_rule(snapshot, "SkillSystemRuleData", "ENGRAVING_PROTECTED_REFINE_GOLD_COST") or 0)
+        return (float(_optional_rule(snapshot, "SkillSystemRuleData", "ENGRAVING_REFINE_GOLD_COST") or 0),
+                float(_optional_rule(snapshot, "SkillSystemRuleData", "ENGRAVING_PROTECTED_REFINE_GOLD_COST") or 0))
     except InputError:
+        return 0.0, 0.0
+
+
+def _expected_refine_gold_cost(costs: tuple[float, float], low_band_share: float) -> float:
+    """Meso per refine of a player who never lowers power: unprotected only on a minimum-band socket."""
+    unprotected, protected = costs
+    if protected <= 0:
         return 0.0
+    if unprotected <= 0:
+        return protected
+    share = min(1.0, max(0.0, low_band_share))
+    return share * min(unprotected, protected) + (1.0 - share) * protected
 
 
 def _expedition_level_rules(snapshot: CatalogSnapshot) -> dict[str, int | str]:
@@ -1685,6 +1723,9 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
     boss_plan = ev.get("boss_attempt") or None
     boss_plan_min_kill = float(boss_plan.get("min_kill_rate", 0.5)) if boss_plan else None
     boss_failed_escape = float(boss_plan.get("failed_escape", 0.0)) if boss_plan else 0.0
+    # Off by default: essences are farmed only at Lv10. On, a player who already needs the next
+    # promotion's essences hunts those bosses while still levelling (boss runs carry run XP too).
+    farm_while_leveling = profile_ev.get("farm_materials_while_leveling") is True
     boss_attempt_runs = 0
     boss_expected_kills = 0.0
     engraving = profile_ev.get("engraving")
@@ -1749,8 +1790,8 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
     drop_engraving = bool(ev)
     engraving_tiers = _engraving_tiers(snapshot) if drop_engraving else []
     engraving_sockets = member_count * 3 * 3
-    engraving_rolls = 0.0
-    refine_gold_cost = _refine_gold_cost(snapshot)
+    engraving_rolls = 0.0  # chaos scrolls only; refine stones are counted in refine_rolls
+    refine_gold_costs = _refine_gold_costs(snapshot)
     refine_stock = 0.0
     refine_rolls = 0.0
     refine_meso_spent = 0.0
@@ -1869,7 +1910,8 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                               + stat_points_gained_total * power_context["stat_point_score"])
                 slot_skill_power = _expected_slot_skill_power(skill_distribution) * member_count
                 engraving_power = max(_engraving_power(snapshot, engraving, day + 1),
-                                      _expected_drop_engraving_power(engraving_tiers, engraving_rolls, engraving_sockets))
+                                      _expected_drop_engraving_power(engraving_tiers, engraving_rolls, engraving_sockets,
+                                                                     refine_rolls))
                 party_power = (stat_power + _unique_power(snapshot, promotion, member_count)
                                + slot_skill_power + equipment_power + engraving_power)
                 if reserve_power is None:
@@ -1884,7 +1926,8 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                     dungeon_reason = "RESERVE_SQUAD_DURING_PROMOTION"
                 dungeon = _choose_dungeon_by_clear(dungeons, party_power, ev, min_clear)
                 boss_kill = None
-                if char_level >= 10 and promotion < max_promotion and active_promotion_job is None:
+                if ((char_level >= 10 or farm_while_leveling) and promotion < max_promotion
+                        and active_promotion_job is None):
                     promotion_job = promotion_jobs.get(promotion)
                     if boss_plan_min_kill is not None:
                         # Essences are boss-only: farm where the declared 3-attempt boss plan succeeds often enough.
@@ -2047,19 +2090,22 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                 for source, resources in mana_by_source.items():
                     meso_income["mana_" + source] += meso_scale * sum(
                         resources.get(resource_id, 0.0) * rate for resource_id, rate in mana_rates.items())
+                refine_gold_cost = _expected_refine_gold_cost(refine_gold_costs, _minimum_power_band_share(
+                    engraving_tiers, engraving_rolls, engraving_sockets, refine_rolls))
                 if drop_engraving and refine_gold_cost > 0:
-                    # Protected refine: 1 stone + meso -> one keep-best reroll of a socket. The next
-                    # promotion's meso cost is kept in reserve so refining never delays a promotion.
+                    # Refine: 1 stone + meso -> one keep-best reroll of an occupied socket (unprotected only
+                    # where it cannot lose power). Stones wait until a chaos scroll has filled a socket. The
+                    # next promotion's meso cost is kept in reserve so refining never delays a promotion.
                     refine_stock += loot_projection.get("expected_refine_stones", 0.0) * run_retention_factor
                     next_job = promotion_jobs.get(promotion) if promotion < max_promotion else None
                     reserve_gold = float(next_job["gold_cost"] * member_count) if next_job else 0.0
-                    refines = min(refine_stock, max(0.0, gold - reserve_gold) / refine_gold_cost)
+                    refines = (min(refine_stock, max(0.0, gold - reserve_gold) / refine_gold_cost)
+                               if engraving_rolls >= 1.0 else 0.0)
                     if refines > 0:
                         refine_stock -= refines
                         gold -= refines * refine_gold_cost
                         refine_meso_spent += refines * refine_gold_cost
                         refine_rolls += refines
-                        engraving_rolls += refines
 
                 promotion_started = None
                 if char_level >= 10 and promotion < max_promotion and active_promotion_job is None:
@@ -2204,6 +2250,8 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
         "session_end_reasons": {reason: sum(1 for row in played_days if row["session_end_reason"] == reason)
                                 for reason in sorted({row["session_end_reason"] for row in played_days})},
         "drop_engraving_scrolls": round(engraving_rolls, 3) if drop_engraving else None,
+        "engraving_occupied_sockets": (round(_engraving_occupied_sockets(engraving_rolls, engraving_sockets), 3)
+                                       if drop_engraving else None),
         "engraving_refine_rolls": round(refine_rolls, 3) if drop_engraving else None,
         "engraving_refine_meso_spent": round(refine_meso_spent, 3) if drop_engraving else None,
         "engraving_refine_stones_unspent": round(refine_stock, 3) if drop_engraving else None,

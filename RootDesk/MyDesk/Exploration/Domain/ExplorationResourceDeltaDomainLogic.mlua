@@ -140,10 +140,10 @@ script ExplorationResourceDeltaDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildEventCombatStatuses(table party)
-		-- Convert remaining dungeon time to milliseconds; combat uses its own finer clock.
+		-- Snapshot active dungeon effects; remaining time gates entry, not expiration inside that battle.
 		local result = {}
 		local msPerTick = _ExplorationRuleCatalogLogic:GetInteger("SHARED_BOSS_MS_PER_DUNGEON_TICK")
-		for _, effectId in ipairs({ "TEMP_DAMAGE_DONE", "TEMP_HEALING_DONE", "MANA_SEAL", "WEAKEN", "SLOW" }) do
+		for _, effectId in ipairs({ "TEMP_DAMAGE_DONE", "TEMP_HEALING_DONE", "TEMP_DAMAGE_TAKEN", "MANA_SEAL", "WEAKEN", "SLOW" }) do
 			local effect = (party.eventEffects or {})[effectId]
 			if effect ~= nil and effect.expiresTick > (party.eventEffectTick or 0) then
 				table.insert(result, { id = effectId, valueBp = effect.valueBp, targetIds = effect.targetIds,
