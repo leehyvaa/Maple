@@ -82,6 +82,8 @@ script UIProgressBar extends Component
 
 	@ExecSpace("ClientOnly")
 	method number GetPercentValue()
+		-- An unavailable maximum renders empty rather than dividing by zero.
+		if self.MaxValue <= 0 then return 0 end
 		return math.clamp(self.Value / self.MaxValue, 0, 1)
 	end
 
@@ -125,7 +127,7 @@ script UIProgressBar extends Component
 			resultText = string.format(fmt, roundedValue)
 		else
 			-- "0%"
-			local percent = self:RoundValue(value / maxValue, precision)
+			local percent = self:RoundValue(self:GetPercentValue() * 100, precision)
 			local fmt = string.format("%%.%df%%%%", precision)
 			resultText = string.format(fmt, percent)
 		end

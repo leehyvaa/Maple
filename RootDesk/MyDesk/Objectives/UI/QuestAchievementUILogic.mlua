@@ -244,26 +244,21 @@ script QuestAchievementUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void UpdateProgressBar(Entity gauge, number value, number target)
-		-- Like the loading bar, reveal fixed artwork; never squeeze the caps or transparent canvas.
+		-- Solid one-pixel renderers keep both ends square; no sprite alpha or slice border is used.
 		if not isvalid(gauge) then return end
-		local track = gauge:GetChildByName("Track", false)
 		local fill = gauge:GetChildByName("Fill", false)
-		if not isvalid(track) or not isvalid(fill) then
+		if not isvalid(fill) or gauge.PixelGUIRendererComponent == nil or fill.PixelGUIRendererComponent == nil then
 			log_warning("DE-OBJECTIVES GAUGE_BINDING_MISSING") return
 		end
 		local ratio = math.max(0, math.min(1, value / math.max(1, target)))
-		local size = track.UITransformComponent.RectSize
-		local position = track.UITransformComponent.anchoredPosition
-		fill.UITransformComponent.RectSize = Vector2(size.x, size.y)
-		fill.UITransformComponent.anchoredPosition = Vector2(position.x, position.y)
-		fill.UITransformComponent.Pivot = Vector2(0.5, 0.5)
-		fill.SpriteGUIRendererComponent.Type = ImageType.Filled
-		fill.SpriteGUIRendererComponent.FillMethod = FillMethodType.Horizontal
-		fill.SpriteGUIRendererComponent.FillOrigin = 0
-		-- Measure progress across the visible viewport, excluding the PNG's transparent side margins.
-		local width = gauge.UITransformComponent.RectSize.x
-		local left = (size.x / 2 - position.x - width / 2) / math.max(1, size.x)
-		fill.SpriteGUIRendererComponent.FillAmount = math.max(0, math.min(1, left + width / math.max(1, size.x) * ratio))
+		gauge.PixelGUIRendererComponent:ResetWithColor(1, 1, Color(52 / 255, 65 / 255, 80 / 255, 1))
+		fill.PixelGUIRendererComponent:ResetWithColor(1, 1, Color(87 / 255, 196 / 255, 175 / 255, 1))
+		local size = gauge.UITransformComponent.RectSize
+		fill.UITransformComponent.RectSize = Vector2(math.max(0, size.x - 4) * ratio, math.max(0, size.y - 4))
+		fill.UITransformComponent.anchoredPosition = Vector2(2, 0)
+		fill.UITransformComponent.Pivot = Vector2(0, 0.5)
+		gauge.SpriteGUIRendererComponent.Enable = false
+		fill.SpriteGUIRendererComponent.Enable = false
 		fill.Enable = ratio > 0
 	end
 

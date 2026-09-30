@@ -178,8 +178,10 @@ script PartyStatusHudPresenterLogic extends Logic
 					.. " index=" .. tostring(index))
 			end
 		end
-			if side == "player" and _PartyStatusHudSinkLogic:CurrentOwner() == "MANUAL_MAP" and isvalid(fill) then
-			fill.UITransformComponent.RectSize = Vector2(156 * clamped * 0.0001, 26)
+		if side == "player" and _PartyStatusHudSinkLogic:CurrentOwner() == "MANUAL_MAP" and isvalid(fill) then
+			local size = hpBar.UITransformComponent.RectSize
+			fill.UITransformComponent.RectSize = Vector2(math.max(0, size.x - 8) * clamped * 0.0001, math.max(0, size.y - 8))
+			fill.Enable = clamped > 0
 			fill.SpriteGUIRendererComponent.Type = ImageType.Sliced
 			fill.SpriteGUIRendererComponent.Color = clamped <= dangerBp and Color(0.88, 0.32, 0.25, 1) or Color(0.22, 0.66, 0.48, 1)
 		elseif isvalid(hpBar) and hpBar.UIFilledProgressBar ~= nil then
@@ -189,6 +191,7 @@ script PartyStatusHudPresenterLogic extends Logic
 			-- Float scale; integer fullWidth*clamped/10000 can truncate mid-combat updates oddly.
 			local fillWidth = fullWidth * (clamped * 0.0001)
 			fill.UITransformComponent.RectSize = Vector2(fillWidth, size.y)
+			fill.Enable = clamped > 0
 			if fill.SpriteGUIRendererComponent ~= nil then
 				if clamped <= dangerBp then
 					fill.SpriteGUIRendererComponent.Color = Color(1, 0.55, 0.12, 1)

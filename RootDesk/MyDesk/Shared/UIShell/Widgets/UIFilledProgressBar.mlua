@@ -14,7 +14,9 @@ script UIFilledProgressBar extends UIProgressBar
 			end
 		end
 		
-		imgValue.FillAmount = self:GetPercentValue()
+		local ratio = self:GetPercentValue()
+		imgValue.FillAmount = ratio
+		imgValue.Entity.Enable = ratio > 0
 	end
 
 	@ExecSpace("ClientOnly")
@@ -41,9 +43,11 @@ script UIFilledProgressBar extends UIProgressBar
 
 		if nextValue <= curValue then
 			imgValue.FillAmount = nextValue
+			imgValue.Entity.Enable = nextValue > 0
 			tweener = _TweenLogic:MakeTween(curBackValue, nextValue, duration, EaseType.Linear, self.TweenBackValueFunc)
 		else
 			imgBackValue.FillAmount = nextValue
+			imgBackValue.Entity.Enable = nextValue > 0
 			tweener = _TweenLogic:MakeTween(curValue, nextValue, duration, EaseType.Linear, self.TweenValueFunc)
 		end
 		
@@ -68,6 +72,7 @@ script UIFilledProgressBar extends UIProgressBar
 		end
 		
 		imgValue.FillAmount = value
+		imgValue.Entity.Enable = value > 0
 	end
 
 	@ExecSpace("ClientOnly")
@@ -82,6 +87,7 @@ script UIFilledProgressBar extends UIProgressBar
 		end
 		
 		imgBackValue.FillAmount = value
+		imgBackValue.Entity.Enable = value > 0
 	end
 
 	@ExecSpace("ClientOnly")

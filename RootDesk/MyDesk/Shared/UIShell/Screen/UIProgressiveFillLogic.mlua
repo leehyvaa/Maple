@@ -1,0 +1,215 @@
+@Logic
+script UIProgressiveFillLogic extends Logic
+
+	property table Owners = nil
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Screens draw their frame at once and hand their cards here; the cards are filled a few at a
+		-- time once the menu swap has finished, each one popping in as its content lands.
+		self.Owners = {}
+		log("DE-UI PROGRESSIVE_FILL_READY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Open(string owner, any ready)
+		-- Starts one screen's reveal window. `ready` is an optional gate the screen uses to hold the
+		-- queue until its data is decoded; the swap itself always holds it.
+		if self.Owners == nil then
+			self.Owners = {}
+		end
+		self:Cancel(owner)
+		self.Owners[owner] = { jobs = {}, byKey = {}, filledKeys = {}, ready = ready,
+			stepElapsed = _UIPresentationRuleCatalogLogic:GetNumber("UI_PROGRESSIVE_FILL_STEP_SECONDS"),
+			idleElapsed = 0, filled = 0, openedAt = _UtilLogic.ElapsedSeconds, firstAt = -1, lastAt = -1 }
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsOpen(string owner)
+		-- True while the screen's reveal window still accepts cards.
+		return self.Owners ~= nil and self.Owners[owner] ~= nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsPending(string owner, Entity entity)
+		-- True when this card is still waiting for its content, so a direct re-render can skip it.
+		local state = self.Owners ~= nil and self.Owners[owner] or nil
+		return state ~= nil and isvalid(entity) and state.byKey[tostring(entity.Id)] ~= nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Stage(string owner, Entity entity, any fill)
+		-- Hides one card and queues its fill. Outside a reveal window the card is filled at once, so a
+		-- scroll-recycled cell or a later data refresh never shows stale content.
+		local state = self.Owners ~= nil and self.Owners[owner] or nil
+		if state == nil or not isvalid(entity) or entity.UITransformComponent == nil then
+			fill()
+			return
+		end
+		local key = tostring(entity.Id)
+		if state.filledKeys[key] then
+			-- A card already revealed in this window (a layout pass refreshing it again) must not blink.
+			fill()
+			return
+		end
+		local job = state.byKey[key]
+		state.idleElapsed = 0
+		if job ~= nil then
+			-- A second render before the fill keeps the queue position and takes the newer content.
+			job.fill = fill
+			return
+		end
+		if entity.CanvasGroupComponent == nil then
+			entity:AddComponent(CanvasGroupComponent)
+		end
+		_UIMotionRunnerSupportLogic:Prepare(entity, nil, _UIMotionPresetCatalogLogic:Resolve("CARD_FILL_IN", nil))
+		job = { key = key, entity = entity, fill = fill }
+		state.byKey[key] = job
+		table.insert(state.jobs, job)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Order(string owner, Entity entity, number order)
+		-- Places a waiting card by its visual position, so cards handed over in any order still fill
+		-- front to back; cards staged without an order keep their arrival order after these.
+		local state = self.Owners ~= nil and self.Owners[owner] or nil
+		if state == nil or not isvalid(entity) then
+			return
+		end
+		local job = state.byKey[tostring(entity.Id)]
+		if job == nil or job.order == order then
+			return
+		end
+		for i, queued in ipairs(state.jobs) do
+			if queued == job then
+				table.remove(state.jobs, i)
+				break
+			end
+		end
+		job.order = order
+		local position = #state.jobs + 1
+		for i, queued in ipairs(state.jobs) do
+			if queued.order == nil or queued.order > order then
+				position = i
+				break
+			end
+		end
+		table.insert(state.jobs, position, job)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Cancel(string owner)
+		-- Drops a screen's waiting cards and puts each back to its authored pose.
+		local state = self.Owners ~= nil and self.Owners[owner] or nil
+		if state == nil then
+			return
+		end
+		self.Owners[owner] = nil
+		for _, job in ipairs(state.jobs) do
+			if isvalid(job.entity) then
+				_UIMotionLogic:Cancel(job.entity)
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Flush(string owner)
+		-- Fills every waiting card of one screen right now, without the entrance motion.
+		local state = self.Owners ~= nil and self.Owners[owner] or nil
+		if state == nil then
+			return
+		end
+		self.Owners[owner] = nil
+		for _, job in ipairs(state.jobs) do
+			self:RunJob(job, false)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RunJob(table job, boolean animate)
+		-- Restores the staged pose, fills the card, then plays its entrance from the filled state.
+		local entity = job.entity
+		if not isvalid(entity) then
+			return
+		end
+		_UIMotionLogic:Cancel(entity)
+		if not entity.EnabledInHierarchy then
+			return
+		end
+		job.fill()
+		if animate and isvalid(entity) and entity.EnabledInHierarchy then
+			_UIMotionLogic:Play(entity, "CARD_FILL_IN")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Advance(string owner, table state, number delta)
+		-- Waits for the swap and the screen's own gate, then fills a small batch per step.
+		if not _UITransitionStatusLogic:IsIdle() then
+			return
+		end
+		if state.ready ~= nil and state.ready() ~= true then
+			return
+		end
+		if #state.jobs == 0 then
+			-- One long frame (the data apply itself) must not use up the grace before a grid mounts its
+			-- cells on the following frames, so each frame counts for at most one step.
+			state.idleElapsed += math.min(delta, _UIPresentationRuleCatalogLogic:GetNumber("UI_PROGRESSIVE_FILL_STEP_SECONDS"))
+			if state.idleElapsed >= _UIPresentationRuleCatalogLogic:GetNumber("UI_PROGRESSIVE_FILL_GRACE_SECONDS") then
+				self.Owners[owner] = nil
+				if state.filled > 0 then
+					log("DE-UI PROGRESSIVE_FILL_DONE owner=" .. owner .. " cards=" .. tostring(state.filled)
+						.. " firstAfter=" .. tostring(state.firstAt - state.openedAt)
+						.. " lastAfter=" .. tostring(state.lastAt - state.openedAt))
+				end
+			end
+			return
+		end
+		state.stepElapsed += delta
+		if state.stepElapsed < _UIPresentationRuleCatalogLogic:GetNumber("UI_PROGRESSIVE_FILL_STEP_SECONDS") then
+			return
+		end
+		state.stepElapsed = 0
+		state.idleElapsed = 0
+		local budget = _UIPresentationRuleCatalogLogic:GetNumber("UI_PROGRESSIVE_FILL_CARDS_PER_STEP")
+		while budget > 0 and #state.jobs > 0 and self.Owners[owner] == state do
+			local job = table.remove(state.jobs, 1)
+			state.byKey[job.key] = nil
+			state.filledKeys[job.key] = true
+			self:RunJob(job, true)
+			state.filled += 1
+			budget -= 1
+		end
+		if state.firstAt < 0 then
+			state.firstAt = _UtilLogic.ElapsedSeconds
+		end
+		state.lastAt = _UtilLogic.ElapsedSeconds
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- A fill may open or cancel another screen's window, so step over a snapshot of the owners.
+		if self.Owners == nil then
+			return
+		end
+		local active = {}
+		for owner, state in pairs(self.Owners) do
+			table.insert(active, { owner = owner, state = state })
+		end
+		if #active == 0 then
+			return
+		end
+		for _, entry in ipairs(active) do
+			if self.Owners[entry.owner] == entry.state then
+				self:Advance(entry.owner, entry.state, delta)
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases every waiting card reference when the client session ends.
+		self.Owners = nil
+	end
+
+end

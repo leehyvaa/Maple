@@ -2,6 +2,7 @@
 
 const native = require("../../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
 const { applyPolicy } = require("./ui_nine_slice_policy.cjs");
+const { applyProgressPolicy } = require("./ui_progress_policy.cjs");
 
 class UIBuilder extends native.UIBuilder {
   static load(filepath) {
@@ -12,6 +13,7 @@ class UIBuilder extends native.UIBuilder {
   static read(filepath) { return UIBuilder.load(filepath); }
   write(filepath, options) {
     applyPolicy(this);
+    applyProgressPolicy(this);
     return super.write(filepath, options);
   }
 }
