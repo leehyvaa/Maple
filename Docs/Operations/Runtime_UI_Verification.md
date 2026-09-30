@@ -1,5 +1,13 @@
 # 런타임 UI 검증 — 원리와 실측 근거 (DungeonExplorers 전용)
 
+## 아이템 공통 등급 테두리 검증
+
+현재 아이템 표시는 아이콘 자식 `GradeFrame`의 얇고 둥근 LineGUIRenderer 테두리를 사용한다. `item_grade_frame_policy.cjs`는 창고·정비·탐험 가방·드래그·드롭·보상·상점·구매 확인·드롭 안내·마법 각인·원정대 이름 변경권의 8개 UI, 35개 원본 아이콘에 같은 입력 없는 구조를 구성한다. 동적 목록·드롭 복제는 원본의 자식 구조를 상속한다. 이전 하단 Shade 폴리곤은 제거하고 탐험 전용 ExplorationGradeStrip은 비활성화한다.
+
+`item_grade_frame_client.lua`를 Maker client에 실행하여 등록된 `OPEN_WAREHOUSE`와 `OPEN_SHOP` 완료·소유권 로그를 확인했다. 창고 36개·상점 CASH 탭 6개의 활성 테두리는 32점의 닫힌 선이었으며, 실제 상품 버튼으로 연 구매 확인창에도 테두리가 표시됐다. 구매 취소 버튼으로 닫았으며 구매는 제출하지 않았다. 실제 가방 템플릿을 클라이언트에 잠시 복제해 작성된 ApplyInventoryCell로 5등급 팔레트·상급 마나석·수량·빈 셀 초기화를 검사한 뒤 복제를 제거했다. 실제 탐험 시작·보상 거래·아이템 사용을 검증한 것은 아니다. 공개 장비 외형 72종의 equipmentLevel과 클라이언트 등급 해석도 확인했다. 긍정 근거는 `ITEMFRAME_BAG nativeRenderer=true palette=5 emptyCleared=true`, `ITEMFRAME_CONFIRM borderVisible=true purchaseSubmitted=false`, `ITEMFRAME_DONE reason=PASS checks=5`이며 해당 최종 실행 로그 오류는 0이었다.
+
+관련 Python 회귀 26개와 UIBuilder 구조·공개 장비 레벨 검사 2개, 시각 복구 재생성 검사·avatar motion 계약 검사가 통과했다. 전체 시각 데이터 생성기 `--check`는 기존 로케일 키 정렬 오류로 완료하지 못했다. 장비 레벨 72종의 원본 일치는 별도 회귀와 Maker로 확인했으며 전역 생성기 통과로 보고하지 않는다.
+
 > **이 문서는 `AGENTS.md`의 "PROJECT RULE — 런타임 UI 검증은 Navigate 경로로만" 절에서
 > 분리된 원리·근거 부분이다.**
 > `AGENTS.md`에는 **결론·액션명 목록·검증 규칙(R1~R5)·기본 스니펫이 그대로 남아 있다.**

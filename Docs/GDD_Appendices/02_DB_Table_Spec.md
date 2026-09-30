@@ -368,7 +368,7 @@ Maker의 `invasion` 예약은 다음 수동·자동 탐험 출발 트랜잭션�
 | CATALOG | `ResourceLedgerCatalogLogic` | 표 로드·검증, `itemId → store/category` 조회, store별·category별 정렬 목록, 저장소별 기본값 |
 | DOMAIN | `ResourceLedgerDomainLogic` | 유일한 지급/소모 진입점. `Grant`/`Spend`(영수증 포함, 컴포넌트 핸들)와 `ApplyToPayloads`(외부 영수증 아래, raw payload), 미등록 ID 거부 |
 
-`store=GOLD` 행은 정확히 하나여야 한다. 메소(골드)를 지갑 맵 재화로 이관하지 않은 이유는 `Resources.schemaVersion` 상향과 `snapshot.gold` 독자 전체 수정이 한 변경에 겹치기 때문이며, 원장은 메소를 특수 store로 격리해 분류만 통합한다.
+`store=GOLD` 행은 정확히 하나여야 한다. 메소를 지갑 맵 재화로 이관하지 않은 이유는 `Resources.schemaVersion` 상향과 `snapshot.gold` 독자 전체 수정이 한 변경에 겹치기 때문이며, 원장은 메소를 특수 store로 격리해 분류만 통합한다.
 
 `ShopProductData.grantKind=ITEM`의 `grantItemId`, `EquipmentDismantleRewardData.rewardId`(단 `gold`·`store=GOLD` 한정), 우편 첨부 `{"items":{...}}`의 key는 모두 이 표를 향하는 FK이고 각 소비 카탈로그가 로드 시점에 검증한다. `skill_stone.<skillId>`만 예외로, 스킬 마스터에서 생성되는 동적 계열이므로 행을 만들지 않는다. 이 접두사는 `ResourceLedgerCatalogLogic.DynamicStackablePrefix`가 소유하고, `Contains`/`GetStore`가 행 없는 이 계열까지 답하므로 소비 카탈로그는 접두사를 직접 알지 않는다 — CATALOG는 DOMAIN을 호출할 수 없어서(`role_dependencies.csv`) 접두사가 도메인에 있으면 각 카탈로그가 리터럴을 복제하게 된다.
 

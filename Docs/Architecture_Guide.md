@@ -166,7 +166,7 @@ Rail은 ViewportBackdrop의 공통 단색 스프라이트를 Sliced로 재사용
 
 `UIViewportLayoutLogic`은 본부·로딩의 화면 좌표 보정을 소유한다. `FitHome`은 PC·모바일 공통으로 가로·세로 안전 영역 중앙과 전체 안전 영역 폭을 사용하여 1920×1080 콘텐츠를 최대 배율 1로 맞춘다. 메인 Dim은 제거하고 창 배경 렌더러를 비활성화하며, 공통 배경과 상단 바가 화면 전체를 채운다. 각 팝업은 자기 Dim을 유지한다. 로딩의 `FitDesign`은 실제 화면 중앙·양쪽 안전 경계를 기준으로 한다. 공통 단색 배경·로딩 그림·불투명 가림막은 안전 영역 밖까지 화면 전체를 덮는다. 해상도나 안전 영역이 바뀔 때 재배치하며 본부 진입 애니메이션의 임시 배율은 기준 크기에 포함하지 않는다. 로딩 시작 전 `IllustratedLoadingLogic.Begin`에서도 보정을 요청한다.
 
-`ItemGradePresentationLogic`은 아이템 등급과 테두리 색상을 해석한다. `LevelGrade`는 장비 2레벨 구간, `ResolveGrade`는 장비·스킬석·마나석·성장 아이템을 조회한다. `GrowthItemCatalogData.visualGrade`는 레벨 없는 아이템의 표시 등급이다. 기존 호출 호환을 위한 `ApplyItemStripe`/`ApplyStripe`는 슬롯 자식 `GradeFrame/Shade1~12` 폴리곤의 등급색·아래 1/3 알파 0.96 고정·위 2/3 흰색 방향 RGB 보간과 CanvasGroup의 smoothstep 페이드·숨김과 수량·배지의 렌더 순서를 갱신한다. 하단 15.33168% 채움의 아래 양쪽 모서리는 비스듬히 깎고  부모 슬롯의 변환·투명도·숨김을 상속하므로 별도 `OnUpdate` 동기화는 없다. `FrameColorHex`는 테두리 전용 팔레트이며 `SkillDescriptionPresenterLogic.GradeColorHex`는 기존 스킬 글자색 팔레트를 사용한다.
+`ItemGradePresentationLogic`은 아이템 표시 등급과 HTML 게임 카탈로그의 테두리 색상을 해석한다. 기존 호출명 `ApplyItemStripe`/`ApplyStripe`는 아이콘 자식 `GradeFrame`의 닫힌 32점 LineGUIRenderer 테두리를 갱신한다. 빈 셀은 숨기고, 동일 등급·크기는 재구성하지 않으며, 크기가 바뀐 드롭 아이콘은 다시 맞춘다. 아이콘 본체·선택 표시·수량·배지는 유지한다. `item_grade_frame_policy.cjs`와 프로젝트 UIBuilder는 아이템 아이콘에 입력 없는 테두리를 생성하고 이전 하단 폴리곤과 탐험 전용 선을 제거·숨겨 빌더 재실행에도 공통 표현을 보존한다. `ResolveGrade`의 장비 조회는 공개 `EquipmentVisualData.equipmentLevel`을 사용하며 서버 전용 EquipmentCatalogLogic을 호출하지 않는다. 이 레벨은 EquipmentCatalogData.level을 복사하며 시각 데이터 생성기·회귀 검사에서 일치를 확인한다. 스킬 글자색은 기존 팔레트를 유지한다.
 
 UIScreenDismissLogic은 크기별 종료 입력을 소유한다. L 좌상단 뒤로가기와 ESC는 UIScreenHistoryLogic.Visits의 직전 방문을 복원한다. 방문에는 화면·내부 단계·선택값을 저장하고 일반 이동으로 같은 화면을 다시 열어도 별도 항목을 push한다. RouteImmediate는 세션 정리 전에 현재 선택을 저장하며 내부 L 단계 변경에도 체크포인트를 남긴다. 로딩 임시 단계와 M·S 팝업, 탐험 정산 RESULT는 기록하지 않는다. RESULT는 준비 화면 이력을 비우는 경계이며 뒤로가기·홈·화면 수준 ESC를 제공하지 않는다. 정산 후 던전 선택의 뒤로가기는 HOME을 복원한다. UIScreenHistoryStateLogic은 화면별 표시·선택 복원만 담당하며 이전 목적지를 지정하지 않는다. 화면별 capture/open/apply 본문은 조립 지점 부품(`UIScreenHistoryHubAdaptersLogic`·`UIScreenHistoryExpeditionAdaptersLogic`)이 `RegisterHistoryPort`로 등록하고, 셸은 화면 이름을 모른 채 등록된 어댑터만 부른다. 다시 열 route는 어댑터가 `{action, payload, after}`로 돌려주고 조립 지점의 RESTORE_L_HISTORY 핸들러가 실행한다. RESTORE_L_HISTORY는 정식 Navigate 액션으로 화면 소유권을 전환하고 필요한 조회·선택 복원이 끝난 뒤 한 항목을 pop한다. 복원 중 연속 뒤로가기·홈 입력은 차단한다. HOME 위 방문 깊이가 2 이상이면 홈 버튼을 표시하고 OPEN_PRODUCT_HOME 완료 시 기록을 초기화한다. 탐험 진행(MANUAL_DUNGEON·AUTO_REPLAY)·전투 재생(NODE·COMBAT)은 준비 화면 기록을 비우는 경계이며 화면 수준 ESC 종료를 허용하지 않는다. M은 우상단 X·바깥 클릭, S는 바깥 클릭으로 닫고 ESC는 최상위 팝업부터 처리한다. M·S의 기존 취소/닫기 ButtonClickEvent는 확인·구매·정산 ACK를 대신 실행하지 않는다. 버튼 연결은 OnBeginPlay에서 등록하고 OnEndPlay에서 해제하며 홈 버튼은 ResolveHomeButtons에서 지연 연결한다.
 
@@ -356,7 +356,7 @@ PersistenceRuntimePolicyCatalogLogic`, `SettlementLogic → ResourceEconomyCatal
   잉여가 됩니다.
 
 `Resources`·`Inventory` 세 물리 저장소는 통합하지 않았습니다. 유료 재화는 2단계 결제(`BeginWalletDebit` + fingerprint)를
-쓰고, Inventory payload는 장비 인스턴스를 함께 담아 메소(골드)가 바뀔 때마다 다시 쓰면 안 되기 때문입니다. 통합한 것은 분류와
+쓰고, Inventory payload는 장비 인스턴스를 함께 담아 메소가 바뀔 때마다 다시 쓰면 안 되기 때문입니다. 통합한 것은 분류와
 API이며, 라우팅이 해법이고 이전이 아닙니다.
 
 ### ProjectReadiness의 basis-points convention gate
@@ -951,7 +951,7 @@ ExpeditionDispatchUILogic.SelectEntryStep는 기본 정규 소대를 내부 선�
 
 `SkillEquipmentApplicationLogic.DismantleEquipment`는 인벤토리와 재화를 같은 UoW에 참여시킨다. 판매 Component가 완료된 동일 장비·action을 `duplicate=true`로 반환하면 보상 writer·추가 저장을 호출하지 않고 성공 결과를 반환한다. 인벤토리 영수증은 최근 판매 건수, 재화 영수증은 전체 일반 재화 작업 건수로 각각 정리되므로 두 영수증의 수명을 같다고 가정하지 않는다. 최초 판매의 보상 적용 실패·저장 실패는 양쪽 payload를 복원하며, 불확실한 native 저장은 기존 readiness 차단과 재접속 재로드 계약을 따른다.
 
-`SkillEquipmentApplicationLogic.ApplyEngravingRefine`는 인벤토리의 정제 결과를 재설정 비용 차감보다 먼저 확인한다. 완료된 action이면 정제석·골드·대원 장비 버전을 변경하거나 추가 저장하지 않고 성공을 반환한다. 일반 재화 영수증이 정리되었거나 완료 ID에서 보호 옵션만 바뀌어도 비용을 새로 차감하지 않는다. 새 정제는 `GetRefineGoldCost(protectDowngrade)`로 기본 10,000메소 / 보호 총 50,000메소를 조회하며, 두 방식 모두 Resources를 UoW에 포함한다. 재설정 비용 부족은 UoW로 인벤토리를 복원하고, 저장 실패는 모든 참여 payload를 복원한다. 최초 정제·정제석 소비·선택한 재설정 비용·대원 장비 버전은 같은 원자 저장으로 확정한다.
+`SkillEquipmentApplicationLogic.ApplyEngravingRefine`는 인벤토리의 정제 결과를 재설정 비용 차감보다 먼저 확인한다. 완료된 action이면 정제석·메소·대원 장비 버전을 변경하거나 추가 저장하지 않고 성공을 반환한다. 일반 재화 영수증이 정리되었거나 완료 ID에서 보호 옵션만 바뀌어도 비용을 새로 차감하지 않는다. 새 정제는 `GetRefineGoldCost(protectDowngrade)`로 기본 10,000메소 / 보호 총 50,000메소를 조회하며, 두 방식 모두 Resources를 UoW에 포함한다. 재설정 비용 부족은 UoW로 인벤토리를 복원하고, 저장 실패는 모든 참여 payload를 복원한다. 최초 정제·정제석 소비·선택한 재설정 비용·대원 장비 버전은 같은 원자 저장으로 확정한다.
 
 ### 테스트 실행과 판정 경계
 
@@ -973,7 +973,7 @@ ExpeditionDispatchUILogic.SelectEntryStep는 기본 정규 소대를 내부 선�
 
 `CoreSchemaLogic.IsDenseArray`는 Lua의 `#table`을 연속성 증거로 사용하지 않는다. 유효한 양의 정수 키의 개수와 최댓값이 같아야 한다. 따라서 빈 배열과 false 원소는 허용하면서, 내부 인덱스가 빠진 배열은 테이블 생성 방식과 무관하게 거부한다. 우선순위 큐의 `Peek`도 false 데이터와 빈 큐(nil)를 구분한다.
 
-활성 탐험 저장의 버전은 `CoreSchemaLogic.IsRequestInteger` 범위의 비음수 정수여야 하며, 중첩 manual/party 값의 형식을 검사한 뒤 접근한다. 저장 검증을 통과한 버전이 클라이언트 요청의 expectedVersion 범위 밖이 되는 불일치를 허용하지 않는다. 원장의 수량 및 골드·지갑 변경은 소수·비유한 값·잘못된 저장 종류·합산 범위 초과를 검증한다. 에너지 수치가 같아도 회복 예약 시각이 바뀌면 dataVersion을 갱신하여 화면 캐시가 이전 예약을 재사용하지 않는다.
+활성 탐험 저장의 버전은 `CoreSchemaLogic.IsRequestInteger` 범위의 비음수 정수여야 하며, 중첩 manual/party 값의 형식을 검사한 뒤 접근한다. 저장 검증을 통과한 버전이 클라이언트 요청의 expectedVersion 범위 밖이 되는 불일치를 허용하지 않는다. 원장의 수량 및 메소·지갑 변경은 소수·비유한 값·잘못된 저장 종류·합산 범위 초과를 검증한다. 에너지 수치가 같아도 회복 예약 시각이 바뀌면 dataVersion을 갱신하여 화면 캐시가 이전 예약을 재사용하지 않는다.
 
 카탈로그의 `MasterDataValueLogic.IsInteger`는 양·음의 무한대도 명시적으로 거부한다. CSV 숫자 변환이 오버플로되어도 유효한 초기 재화나 정렬 순서로 게시하지 않는다. `ResourceLedgerCatalogLogic.FindInvalidAttachmentEntry`는 공용 `CoreSchemaLogic.IsRequestInteger`와 비음수 조건으로 실제 지급 분류기와 같은 범위를 사용한다. 로딩 때 허용한 보상량을 수령 때만 거부하는 기준 불일치를 없애며, 프로토콜 최댓값을 카탈로그에 다시 복사하지 않는다. 지급량·밸런스 변경이 아니라 이미 존재하는 정수 프로토콜의 검증 경계를 맞춘 것이다.
 
@@ -1146,7 +1146,7 @@ WarehousePresentationLogic은 OPEN_WAREHOUSE의 6개 분류·창고 레이아웃
 창고 장비 상세는 WarehousePresentationLogic.RenderEquipmentDetail/EquipmentStatLines가 담당하며, 각인 문구는 MagicEngravingPresenterLogic.FormatSocketLine을 공유한다. ExpeditionMaintenanceInteractionSupportLogic의 EQUIPMENT 분기는 장비 목록/상세만 렌더링하고 BuildMainView는 캐릭터 화면에서 사용한다. OPEN_WAREHOUSE/OPEN_MANAGEMENT는 SelectTab 전에 maintenanceLoading을 설정하여 이전 데이터 선행 렌더를 방지한다. 공통 L 뒤로가기 모양·크기 재적용은 patch_warehouse_detail_and_back.cjs가 ShopUI 원본에서 복사한다.
 
 
-창고 첫 진입의 GridView 셀은 여러 프레임에 걸쳐 생성될 수 있다. `ExpeditionMaintenanceGridPresenterLogic`은 목록이 활성일 때 그리드를 구성하면서 `UIProgressiveFillLogic` 채움 창(`WAREHOUSE_EQUIPMENT`/`WAREHOUSE_STORAGE`)을 열고, `OnRefresh`에서는 셀 등록·클릭 연결만 즉시 처리한 뒤 내용물 적용(`ApplyEquipmentGridEntity`/`ApplyGrowthGridEntity`)을 대기열에 올린다. 늦게 생성된 셀도 창이 열려 있는 동안에는 생성 시점에 숨겨져 대기열에 합류한다. 채움은 실행 시점의 최신 DTO와 셀-칸 매핑을 읽으므로 재사용된 셀에 이전 칸을 그리지 않는다. 장비 목록 루트는 분류 변경 시 숨겼다가 셀을 모두 대기열에 올린 직후 공개한다.
+창고 첫 진입의 GridView 셀은 여러 프레임에 걸쳐 생성될 수 있다. `ExpeditionMaintenanceGridPresenterLogic`은 목록이 활성일 때 그리드를 구성하면서 `UIProgressiveFillLogic` 채움 창(`WAREHOUSE_EQUIPMENT`/`WAREHOUSE_STORAGE`)을 열고, `OnRefresh`에서는 셀 등록·클릭 연결만 즉시 처리한 뒤 내용물 적용(`ApplyEquipmentGridEntity`/`ApplyGrowthGridEntity`)을 대기열에 올린다. 늦게 생성된 셀도 창이 열려 있는 동안에는 생성 시점에 숨겨져 대기열에 합류한다. 채움은 실행 시점의 최신 DTO와 셀-칸 매핑을 읽으므로 재사용된 셀에 이전 칸을 그리지 않는다. 장비·소모품 목록 루트는 분류 변경·창고 진입 시 숨겼다가, 첫 셀이 대기열에 올라가는 순간(`SupportStageEquipmentCell`/`SupportStageGrowthCell`) 공개한다. GridView는 `Refresh` 다음 프레임에 셀을 넘기므로 `Refresh` 직후 공개하면 직전 방문의 셀이 그 프레임 동안 보인다. 빈 목록은 넘길 셀이 없으므로 구성 직후 틀만 공개한다.
 
 장비 정렬의 권위는 ExpeditionMaintenanceRosterPolicyLogic.BuildDynamicSelections의 itemIdsBySlot이다. 레벨 → templateId → itemId 순서를 BuildEquipmentGrid와 클릭 인덱스가 공유한다. DTO의 equipmentLevel은 equipmentLevel/minLevel/1 순서로 결정하며 ApplyEquipmentGridTile은 창고·정비 선택창의 MotionContent/LevelBadge를 셀 갱신마다 업데이트한다.
 
@@ -1157,7 +1157,7 @@ WarehousePresentationLogic.EquipmentStatLines는 0 수치를 제외하고 공격
 메인 원정대 레벨 링은 ExpeditionHeaderUILogic.UpdateExperienceRing이 PolygonGUI의 점 목록을 갱신한다. LevelText는 LevelRing/Value/Label 자식에 바인딩하여 중앙 덮개와 렌더 순서를 분리한다. patch_expedition_header.cjs가 구조와 바인딩을 재생성하며, 창고·이적시장 버튼은 patch_warehouse_ui.cjs에서 각각 상점·연맹 TextGUI 스타일을 복사한다. 창고 빌더 적용 순서는 patch_warehouse_ui.cjs → patch_warehouse_interactions.cjs → patch_warehouse_detail_and_back.cjs다.
 
 
-장비 장착 표시는 ExpeditionMaintenanceRosterPolicyLogic.BuildEquipmentGrid의 isEquipped가 전체 장착 여부를 전달한다. ExpeditionMaintenancePresenterLogic은 카드 OwnerLabel을 숨기고 EquippedBadge를 갱신한다. WarehousePresentationLogic.RenderEquipmentDetail은 EquippedOwner에 장착자 이름을 표시하며 StatsScroll의 높이를 조정한다. 창고 상세 ItemIcon과 GrowthItemTooltip/IconBox에는 GradeFrame을 생성하거나 바인딩하지 않는다.
+장비 카드의 전체 장착 여부는 ExpeditionMaintenanceRosterPolicyLogic.BuildEquipmentGrid의 isEquipped가 전달한다. ExpeditionMaintenancePresenterLogic은 OwnerLabel을 숨기고 초록색 EquippedBadge를 갱신한다. WarehousePresentationLogic.RenderEquipmentDetail은 EquippedOwner의 장착자 이름과 StatsScroll 높이를 갱신한다. 창고 상세 ItemIcon과 GrowthItemTooltip/IconBox도 공통 등급 테두리를 표시한다.
 
 
 ### 정비 상세 UI 책임 (2026-09-15)
@@ -1186,13 +1186,13 @@ WarehousePresentationLogic.EquipmentStatLines는 0 수치를 제외하고 공격
 
 `UITransitionLogic.Request`의 즉시 전환도 `RestingFadeAlphas`에 보관한 대상 루트 알파를 복원하고 캔버스 입력을 활성화한다. 교차 페이드 종료 시 숨긴 탐험 루트가 알파 0으로 재사용되던 문제를 방지하며, 복원한 캐시 항목은 소비한다. `RewardSummaryUILogic.OpenPrepared`는 authored 760×840 세로 창 크기를 유지한다. `BGMStateLogic`은 SHOW_EXPEDITION_LEVEL_UP·OPEN_LEVEL_UP_SUMMARY 및 REWARD_SUMMARY를 RESULT 음악 상태로 해석한다.
 
-탐험 중 `OPEN_RULE_CODEX`와 도움말의 `RESUME_MANUAL`은 `UITransitionLogic.Request`의 즉시 전환 경로를 사용한다. `UIScreenStateLogic.ManualRewardUnderlay`는 즉시 보상뿐 아니라 탐험 도움말의 배경 보존도 담당하며, 도움말 동안 탐험 입력을 잠그고 복귀 시 원래 입력 상태를 복원한다. 팝업 UI 그룹은 지도와 파티 HUD보다 위에 배치한다. 탐험 가방은 `ManualExplorationInventoryPresentationLogic.ApplyInventoryCell`에서 전용 `ExplorationGradeStrip`을 갱신하며 다른 화면의 공용 등급띠 렌더러는 변경하지 않는다.
+탐험 중 `OPEN_RULE_CODEX`와 `RESUME_MANUAL`은 즉시 전환 경로를 사용한다. ManualRewardUnderlay는 도움말 배경을 보존하며 탐험 입력을 잠그고 복귀 시 복원한다. 탐험 가방은 ManualExplorationInventoryPresentationLogic.ApplyInventoryCell에서 공통 ItemGradePresentationLogic을 호출한다. 이전 ExplorationGradeStrip은 비활성화하고 아이콘 자식 GradeFrame으로 다른 아이템 화면과 동일한 둥근 테두리를 표시한다.
 
-가방 셀은 아이콘 RUID·수량 지정과 별도로 `Inset → Icon → ExplorationGradeStrip → Quantity`의 뒤→앞 순서를 보장한다. `SupportApplyInventoryCell`은 네이티브 `UILogic.SetSiblingIndex`로 재사용된 실제 셀의 순서를 복원하여 불투명 Inset이 아이콘·수량을 덮지 않게 한다. 신규 탐험·이어하기·자동탐험의 공통 표시 경계에 적용하며 `.ui` 전체 재저장이나 보상 데이터 변경은 하지 않는다. 가방 회귀는 UIBuilder로 읽은 실제 템플릿 순서와 불투명 배경을 포함하고, 재사용·빈 칸 해제 후 다시 채우기에서도 아이콘·등급띠·수량의 순서를 검증한다. 호스트의 순서 검증은 Maker의 실제 리소스 로딩·렌더링과 구분한다.
+가방 셀은 `Inset → Icon(GradeFrame 포함) → Quantity`의 뒤→앞 순서를 보장한다. ApplyInventoryCell은 UILogic.SetSiblingIndex로 재사용된 셀의 아이콘·수량이 불투명 Inset 위에 오도록 복원한다. 신규 탐험·이어하기·자동탐험은 같은 표시 경계를 사용하며 보상 데이터는 바꾸지 않는다. 가방 회귀는 실제 템플릿 순서와 빈 칸·재사용·아이콘/수량 정리를 확인하고, 등급 테두리 회귀는 native list 포트와 실제 Maker 확인을 구분한다.
 
 `PartyStatusHudUILogic.ApplyExplorationLayout`은 탐험 기동력 칩을 `PlayerPartyRoot`의 마지막 자식으로 붙여 반투명 배경보다 앞에 렌더링한다. 전투 레이아웃으로 바뀌면 저장한 원래 부모·앵커·위치로 복원하며 텍스트 바인딩 UUID는 유지한다. `PlayerRunStateClientProjectionSupportLogic.BuildPlayerMemberHud`는 활성 이벤트 효과를 `commonStatusRefs`와 대원별 `statusRefs`로 분리한다. 전체 대상 효과는 기동력 아래 공통 줄에 한 번만, 개인 효과는 HP바 아래에 표시한다. `PartyStatusHudPresenterLogic.BuildStatusTooltip`은 카탈로그를 변경하지 않고 현재 슬롯 DTO의 수치·남은 틱을 읽는다. 진행 응답으로 표시를 갱신하며 추가 DB 요청이나 저장은 없다.
 
-정비·창고의 공통 제목/배율은 UILargeScreenLayoutLogic이 단독 소유한다. MaintenanceDetailLayoutLogic의 갤러리 렌더 및 WarehousePresentationLogic.ApplyHeader는 구 제목 좌표를 복원하지 않는다. MaintenanceDetailLayoutLogic.ArmGalleryReveal은 대원 목록에서는 `MANAGEMENT_GALLERY` 채움 창을 열어 카드·선택 대원 Quick 패널을 `UIProgressiveFillLogic`으로 앞에서부터 미리 로딩한 뒤 한 장씩 등장시키고(카드는 `Order`로 로스터 순번 자리를 잡고, `WaitFor`로 초상화 로딩을 짧게 기다림), 교관 목록에서는 준비된 셀에 ALPHA 순차 연출만 적용한다. 두 경우 모두 네이티브 레이아웃 좌표와 충돌하지 않는다. 서버 데이터 조회와 첫 셀 생성은 별도 비용으로 남는다. 우편함·이벤트·설정의 제목과 내부 배치는 각 .ui에서 지정한다.
+정비·창고의 공통 제목/배율은 UILargeScreenLayoutLogic이 단독 소유한다. MaintenanceDetailLayoutLogic의 갤러리 렌더 및 WarehousePresentationLogic.ApplyHeader는 구 제목 좌표를 복원하지 않는다. MaintenanceDetailLayoutLogic.ArmGalleryReveal은 대원 목록에서는 `MANAGEMENT_GALLERY` 채움 창을 열어 카드·선택 대원 Quick 패널을 `UIProgressiveFillLogic`으로 앞에서부터 미리 로딩한 뒤 한 장씩 등장시키고(카드는 `Order`로 로스터 순번 자리를 잡고, `WaitFor`로 초상화 로딩을 짧게 기다림. Quick 패널은 `RevealWithFirst`로 첫 카드와 함께 등장), 교관 목록에서는 준비된 셀에 ALPHA 순차 연출만 적용한다. 두 경우 모두 네이티브 레이아웃 좌표와 충돌하지 않는다. 서버 데이터 조회와 첫 셀 생성은 별도 비용으로 남는다. 우편함·이벤트·설정의 제목과 내부 배치는 각 .ui에서 지정한다.
 
 - 2026-09-16 안전 영역 정렬: `UILargeScreenLayoutLogic.Apply`의 모든 L 화면은 안전 영역 중앙과 전체 폭으로 배치한다. 비대칭 좌우 여백을 본문 폭에서 중복 차감하지 않는다. 전체 화면 배경·상단 장식만 실제 화면 중심 오프셋을 사용한다. 본부 자원 3종은 하나의 `ResourceChip` 배경으로 감싸며, 차원결정 숫자 오른쪽 여백을 줄인다. 미니게임 테스트·운영 버튼은 시설 패널 하단 안쪽에 배치한다.
 
@@ -1322,6 +1322,24 @@ LiveOps·개인 우편·진단의 운영 주기와 보관 한도는 공개 `Oper
 
 
 ### 몬스터 스킬 밸런스 v2 (2026-09-28)
+
+반복 시전·흡수 검증: 시너지 회귀 42건·기존 50건·전승 6건, 총 98건 통과. 201종 단독 실행과 조합 61회에서 오류 0이었다. Maker 서버 `DE-SKILL-RECAST DONE checks=49 failed=0`과 해당 검증 구간 오류 0·빌드 오류 0·기존 경고 54를 확인했다. 샤크/옥토퍼스 동시 강화의 피해 이벤트 8개·소모 종료 2개, 같은 주 타격 중복 제외, 막지 못한 피해 저장 0, 원래 피해 94 중 실제 흡수·저장 7, 보호막 명시적 파괴 즉시 반격 후 상대 HP 982와 중복/자연 만료 반격 없음이 확인됐다. 가능한 모든 조합의 전수 검증을 뜻하지 않는다.
+
+반복 시전·흡수 검토(2026-10-01): 샤크/옥토퍼스의 `THIRD_BASIC`은 `v2Arms`에서 스킬 ID별 키를 사용하고 같은 스킬 재시전만 해당 항목을 교체한다. 평타 횟수는 `ConsumeBasicProc`로 주 타격 중복을 배제하고 부분 온힛 효율을 누적한다. 철갑 뮤테 `STORE`는 피해에서 실제 차감한 정수만 저장한다. `ShieldBroken`은 피격 후 처리와 `BREAK_SHIELD`가 공유하며 시작 보호막의 즉시 반격·전투당 한 번·자연 만료 제외를 보장한다. 기존 상태 표시의 인스턴스별 교체·소모 종료도 유지한다.
+
+투사체·범위 검증: 시너지 36건·기존 50건·전승 6건, 총 92건 통과. 201종 단독 실행과 조합 61회는 실제 50ms 전투 경로에서 오류 0이었다. Maker 서버는 `DE-SKILL-BOUNDARY DONE checks=39 failed=0`을 확인했고 해당 구간 오류 0·빌드 오류 0·기존 경고 54였다. 이동한 유도탄 대상 HP 929·발사 뒤 이동한 시전자의 관통 대상 HP 942/942, 반사 기본/스킬 증가/물리 경감/평타 강화 피해 19/29/10/23, 격리 외부 온힛·디버프 0, 남은 장판 감속 -1200, 독 종류 중복 제거 후 3을 확인했다. 일반 탄 이동 회피와 유도탄 원래 대상 사망 시 자동 대상 전환 금지도 호스트 회귀로 확인했다. 생성 원본/CSV 일치와 카탈로그 스킬 연결 오류 0을 확인했다. 검증 범위는 이 사례들이며 가능한 모든 조합의 전수 검증은 아니다.
+
+투사체·범위 경계 수정(2026-10-01): 추가 6개 문제군을 수정했다. 유도탄 규칙의 `v2.homing`은 살아 있는 원래 대상만 추적하고, 투사체는 발사 위치 `launchOrigin`을 보존하여 시전자 이동 뒤에도 같은 관통 경로와 거리 보정을 사용한다. `ApplyDamageRates`는 반사 미리보기와 실제 피해가 공유하는 순수 보정이며 스킬 피해 증가·물리 경감·평타 강화가 원래 투사체 피해에 반영되도록 한다. 미리보기는 방어/온힛 효과를 실행하거나 강화 횟수를 소모하지 않는다. 격리는 외부 공격을 피해 적용·온힛·공격 부가 상태 연산 전에 차단하며 기존 치유 차단과 비치유 아군 보정 규칙을 유지한다. 장판 보정은 문자열 부분 일치 대신 `areaKey`의 정확한 소유권으로 제거한다. `DotDebuffKind`는 보스의 `POISON` 태그도 독으로 분류해 고유 독과 중복 종류를 만들지 않는다.
+
+재검토 검증: 시너지 회귀 26건·설명/몬스터/고유 회귀 50건·전승 회귀 6건, 총 82건 통과. 201종 단독 실행과 조합 61회도 50ms 실제 전투 진행 경로에서 오류 0이었다. Maker 서버는 갱신한 독립 전투 fixture에서 `DE-SKILL-REREVIEW DONE checks=28 failed=0`을 확인했다. 재연 보정 변경 전후 피해 70/70, 반사 상한 30, 중독 즉시 쇠약 600→수확 직후 0, 바위 고유 상태 0을 확인했고 검사 구간 오류 0·빌드 오류 0·기존 경고 54였다. 게임카탈로그 스킬 연결 오류 0. 이 결과는 검사한 단독·조합·경계 사례 범위이며 가능한 모든 전승/장비/이벤트 조합의 전수 검증은 아니다.
+
+재검토 수정(2026-10-01): 추가 7개 문제군을 회귀 입력 8개로 확인했다. `BeginAction`의 차수별 사본은 `skillType`·`kind`를 보존하여 희귀도가 낮은 궁극기도 공명 충전을 소비하지 않는다. 5단계 재연은 전승 차수의 공명 강화까지 합성하고, 원래 공격 시점의 `evolutionWeakenBp`·`v2SkillDamageBp`를 0 포함 동결한다. 아군 피해 낙인은 시전자와 같은 원정대의 다른 유닛만 사용하고 다른 원정대는 증폭 상한도 소모하지 않는다. 반사 피해는 고정 반사 판정을 사용하여 시전자의 스킬 피해 버프로 반사 상한을 넘지 않는다. `RefreshDebuffs`가 중독 추가·소모, 냉기 적용, 중력장 생성 직후의 해로운 집계를 갱신하며 여러 시전자의 최대 쇠약·둔화와 압력 합산을 유지한다. 바위 장애물은 대상의 `evolutions`와 고유 식별자를 복사해 보유하지 않는다.
+
+시너지 수정 검증(2026-10-01): 기존 회귀 50건과 새 시너지 회귀 16건, 총 66건 통과. 50ms `AdvanceBattleTo` 경로에서 201종 단독 실행·조합 67회(통제 버프 비교 6회 포함), 오류 0. 통제된 4초 구간에서 중독은 기본 상태 4스택, 공격속도 버프 적용 시 5스택이며 3개 시드가 일치했다. `tools/msw/fixtures/skill_synergy_contract_server.lua`는 Maker 서버의 독립 테이블·실제 카탈로그에서 `DE-SYNERGY-FIX-CHECK DONE checks=17 failed=0`을 확인했다. 해당 실행 구간 오류 0, 빌드 오류 0·기존 경고 54. 카탈로그 스킬 연결 오류 0. 호스트 조합 시험과 Maker 핵심 사례 검증은 별도 범위이며 실제 계정의 모든 스킬 조합을 전수 플레이한 결과는 아니다.
+
+시너지 실행 계약(2026-10-01): `CombatSkillCatalogLogic.GetHeadlessSkill`·`GetSkill`과 효과 지속시간 변환은 실제 `STEP_MS=50`을 사용한다. `BuildRuntimeSkill`의 명시적 `tickMs` 변환은 유지하며 이전 `DEFAULT_HEADLESS_TICK_MS=100`을 라이브 시계로 사용하지 않는다. `UniqueSkillEffectPolicyLogic.ConsumeBasicProc`은 일반 공격과 `v2BasicHit`를 함께 인식하고, 부분 온힛 효율을 타격별로 누적하여 100%마다 정수형 스택·발동 한 번으로 변환한다. 같은 타격과 파생 추가타는 중복 발동하지 않는다. 관통·확정 치명 강화의 횟수는 실제 주 타격마다 소모하고, 즉시 추가 피해·버프 침식의 크기는 온힛 효율로 조절한다. `THIRD_BASIC`은 같은 효율의 정수 누적 기준을 사용한다.
+
+`StatDebuffKind`가 해로운 것으로 판정하는 치유 감소를 버프 침식에서 제외하며 혼합 보정도 보존한다. 불타는엄니의 치유 감소는 `linkedDot`로 해당 화상 인스턴스에 연결한다. 연장·만료·단일 해제·다른 시전자의 갱신이 연결 수명에 반영되고, 이전 시전자의 예약 피해는 새 화상에 적용되지 않는다. 디버프 종류에는 현재 중력장 안의 둔화·취약, 중독에 부수된 주는 피해량 감소·치유 감소를 각각 포함하고 같은 종류는 한 번만 센다. 약화는 공격력 계수·고정 피해·추가 스탯 피해에 함께 적용한다. 공명 4단계 재연은 기본 위력의 40%, 5단계는 동결된 강화 위력의 60%이며 동일 액티브의 온힛과 재연은 독립적으로 판정한다. DOT·반사·메아리 등 파생 피해는 직접 타격의 피격 무적을 새로 만들거나 갱신하지 않는다. 직접 타격의 기존 무적과 원정대별 분리는 유지한다. 재발 검사는 `tools/msw/tests/exploration/skill_synergy_contract_regression.py`를 사용한다.
 
 `MonsterSkillV2CombatLogic`은 151종의 타깃·피해·예약 작업을, `MonsterSkillV2EffectLogic`은 상태·마나·쿨다운 연산을, `MonsterSkillV2SpatialLogic`은 이동·장판·장애물을, `MonsterSkillV2PassiveLogic`은 피격·공격·시전 패시브를 처리한다. 상태는 전투 유닛에 저장하고 기존 피해·보호막·회복·리플레이 파이프라인을 사용한다.
 
@@ -1504,3 +1522,11 @@ R071 일반 상점 구매 계약: 신규 일반 구매 ID는 권위 Resources.da
 R071 상점 무응답·일일 지급 표시: 일반 구매는 원 구매 ID/상품/수량을 보관한다. 제한시간에는 GetShop 권위 조회만 수행해 입력 잠금을 복구하고, 사용자 재확인도 원 구매 ID만 재전송한다. 응답 유실에 새 GUID 구매를 자동 발행하지 않으며, 미확정 주문은 화면 재진입에도 새 거래로 대체하지 않는다. 월정액 일일 지급은 SHOP_CHANGED를 통해 열린 상점의 GetShop을 새로 조회하며, 구매 중 통지는 결과 처리 뒤로 미룬다. 일반 Load snapshot을 상점 DTO로 소비하지 않는다.
 
 숙련도 재리뷰 보완: SkillProjectionDomainLogic의 클라이언트 규칙 DTO는 schemaVersion 7이며 검증된 slot/unique 호환 ID 맵을 분리 복사한다. SameProjectedSkill은 호환 ID만 접고 고유 차수는 합치지 않는다. 스킬 선택과 스킬 관리의 응답 제한시간은 UI_REQUEST_TIMEOUT_SECONDS를 사용한다. 제한시간 뒤 사용자 재확인도 최초 요청 ID·작업·대상·슬롯·버전으로만 재전송하며, 자동 변경 재시도나 새 거래 ID를 발급하지 않는다. 스킬 관리 조회에도 같은 대기/재확인을 적용하고 응답의 작업명도 대조한다. 닫기/새 방문/화면 이탈은 소유권과 재확인 상태를 제거한다.
+
+스킬 관리 snapshot 적용: AcceptSnapshot은 boolean 수용 결과를 반환한다. 대원이 사라졌거나 읽을 수 없는 snapshot은 ClearDisplayedCharacter로 이전 대원·슬롯·후보·선택·확인 상태를 제거한다. 실패한 적용 뒤 저장 완료/환급 안내는 표시하지 않는다. Reload는 요청 ID와 제한시간을 소유한 후 RPC 전에 Render하여 적용 버튼을 잠근다.
+
+스킬 선택의 BeginOwnedRequest는 요청 소유권·PendingRemaining·PendingRetryReady를 첫 Render 전에 함께 설정한다. 화면 갱신 중 OnUpdate가 실행돼도 미설정된 0초를 요청 시간 초과로 판정하지 않으며, DispatchOwnedRequest는 실제 전송 시 동일 제한시간을 다시 설정한다.
+
+숙련의 돌 입력 경계: RequestPayloadCodecLogic의 크기·깊이 제한은 배분 행의 객체 형식을 보장하지 않는다. PlayerInventoryComponent.MasterySpendFingerprint는 비객체 행에서 빈 문자열을 반환하고 UseMasteryItem이 MASTERY_SPEND_INVALID로 종료하여, 배분 계획 검증 이전의 필드 접근 예외와 계정 저장 차단을 막는다. 구형 완료 영수증은 fingerprint 계산 전에 무변경 성공으로 반환하며 정상 fingerprint의 저장 형식은 바꾸지 않는다. 미완료 요청의 대상·버전·배분 정책 검증은 계속 PlanStoneSpend가 담당한다.
+
+숙련의 돌 완료 영수증: SkillEquipmentApplicationLogic.UseMasteryItem은 완료 기록(appliedOps/itemUseBindings)이 있을 때 원래 characterId만 담은 대상 식별자로 인벤토리의 기존 영수증 검사를 호출한다. 대원 존재·은퇴·출전 잠금 검사는 새 사용에만 적용하므로 이후 상태 변경이 완료 응답을 실패로 바꾸지 않는다. 완료 재전송은 UnitOfWork를 시작하거나 저장하지 않으며, 인자가 다르면 REQUEST_CONFLICT다. UseMasteryStones는 같은 경로에 GetStoneItemId를 전달한다. RPC의 호출자 인증·요청 준비 상태·업무 직렬화는 그대로 선행한다.

@@ -1,5 +1,15 @@
 # 게임 데이터 편집 시작점
 
+투사체·장판 계약: `monster_skill_v2_rules.cjs`의 매혹의 유도탄 규칙에 `homing:true`를 두며 원래 대상의 생존/이동을 따른다. 일반 탄의 착탄 칸 규칙은 보존한다. `launchOrigin`은 발사 시점 경로·거리, `areaKey`는 장판 보정의 정확한 소유권이다. 반사 미리보기는 실제 피해 보정을 공유하되 방어/강화 횟수를 소모하지 않는다. 격리는 외부 공격의 부가 디버프·온힛을 차단하고 기존 비치유 아군 보정은 유지한다. `POISON` DOT 태그는 독 종류로 묶는다. 생성 후 이동 대상·이동 시전자·겹친 장판·반사·격리 회귀도 실행한다.
+
+전승·다중 시전자 검증: 공명은 `skillType=ULTIMATE`를 희귀도와 별도로 제외하고 5단계 재연은 전승 강화와 당시 약화·스킬 피해 보정을 보존합니다. 아군 피해 낙인의 수혜는 같은 원정대만 허용하며 반사는 스킬 피해 증가로 상한을 넘지 않습니다. 고유 디버프 집계는 중독·냉기 적용과 독 수확·중력장 생성 직후에도 갱신합니다. 바위에는 대상의 고유 상태를 상속하지 않습니다. `skill_synergy_contract_regression.py`는 이 전승·원정대·반사·적용 시점 조합도 검사합니다.
+
+기본 재화의 표시명은 한국어 `메소`·영어 `Meso`다. 저장 ID `gold`·원장의 `GOLD`와 Resources.gold는 유지하고, 임무/업적 보상의 기존 `ui.p2.objectives.gold` 키도 값만 통일한다. `GrowthItemCatalogData`의 `gold` EXACT 행은 본부 상단 메소 아이콘을 사용하고 `storageCategory=NONE`으로 창고 재료에 추가하지 않는다. `quantitySource=WALLET`은 기존 표시 카탈로그의 허용 값이며 원장의 GOLD 저장 검증에서 제외되고, 실제 메소는 계속 Resources.gold 스칼라를 읽는다. 원정대 토큰 EXACT 행은 상점 상단의 기존 토큰 아이콘을 공유한다.
+
+강화·흡수 실행 계약: `THIRD_BASIC`은 스킬별 항목을 갱신하므로 샤크와 옥토퍼스가 서로 덮어쓰지 않습니다. 같은 주 타격은 한 번만 횟수에 반영하고 부분 온힛 효율은 누적합니다. 철갑 뮤테는 실제로 막은 정수 피해량만 저장하며, 골렘의 시작 보호막은 명시적 파괴에도 즉시 한 번 반격하고 자연 만료에는 반격하지 않습니다.
+
+시너지 실행 계약: 라이브 초→틱 환산은 `STEP_MS=50`이다. 부분 온힛 효율은 몬스터 패시브·고유스킬의 정수형 발동에 공통 누적하며 파생 피해로 재귀 발동하지 않는다. `monster_skill_v2_rules.cjs`의 `STAT.linkedDot=true`는 같은 시전의 DOT에 수명을 연결한다. 불타는엄니의 치유 감소는 화상 연장·만료·해제에 함께 따라간다. 디버프 종류에는 중력장 둔화·취약 및 중독의 피해량 감소·치유 감소도 포함한다. 약화는 계수·고정·스탯 추가 피해에 모두 적용하고 공명 5단계는 강화 위력을 재연한다. 생성 후 `skill_synergy_contract_regression.py`로 수명·온힛·타이밍 조합도 검사한다.
+
 스킬 설명·실행 계약: `UniqueSkillEvolutionData.csv`의 쇠약독 3·4단계는 중첩당 **주는 피해량** 감소로 표시합니다. `master/monster_skill_balance_v2.json`의 설명과 `monster_skill_v2_rules.cjs`의 실행 수치로 `MonsterSkillData.csv`를 생성합니다. 암흑충각·멧돼지박치기는 1칸 밀치기, 암석결계봉쇄는 1칸 밀친 원래 칸에 최대 HP 10% 바위 0.5초 생성입니다. V2 DOT의 `debuffKind`는 화상 `BURN`·출혈 `BLEED`·기타 `DOT`를 구분하며 독을 화상/출혈 연장 대상으로 취급하지 않습니다. 해제는 기존 상태 순서를 유지하면서 V2 DOT 표식도 단일 후보로 포함합니다. 시간 연장은 최초 적용·종료 시각의 120%를 상한으로 사용합니다. 생성 후 `node tools/msw/builders/generate_monster_skills.cjs --check`와 스킬 설명 계약 회귀를 실행합니다.
 
 미사용 재료 `MAT_HIDDEN_SEAL_FRAGMENT`·`MAT_SLIME_GEL`은 폐지했다. 히든 보스의 `seal_fragment` 드롭 행은 삭제하고, 성공 정산의 기본 아이템은 비워 둔다. 기존 보유분은 `retiredUnusedMaterials`, 탐험 가방 원본은 `retiredUnusedMaterialRows`로 보관하며 신규·구형 보상 지급에서도 다시 추가하지 않는다. 원본 ID는 저장 호환을 위해 LEGACY로만 유지한다.
@@ -165,7 +175,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 
 ## 계수 자원 원장 — 새 아이템 추가·상점 등록·복구
 
-세는 자원은 전부 `ResourceLedgerData.csv` 한 표에 있습니다. 예전에는 지갑 재화 표와 창고 아이템 표가 따로 있었고 메소(골드)는 어느 표에도 없었기 때문에, 기능마다 "이 ID가 어느 통에 들어가는지"를 다시 판단해야 했고 틀려도 조용히 넘어갔습니다. 지금은 원장이 그 답을 소유하고, 기능은 ID와 수량만 씁니다.
+세는 자원은 전부 `ResourceLedgerData.csv` 한 표에 있습니다. 예전에는 지갑 재화 표와 창고 아이템 표가 따로 있었고 메소는 어느 표에도 없었기 때문에, 기능마다 "이 ID가 어느 통에 들어가는지"를 다시 판단해야 했고 틀려도 조용히 넘어갔습니다. 지금은 원장이 그 답을 소유하고, 기능은 ID와 수량만 씁니다.
 
 두 열의 역할이 다릅니다.
 
@@ -637,3 +647,5 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 숙련도 환급 안내는 `SkillSystemRuleData.MASTERY_SWAP_REFUND_BP`·`MASTERY_STONE_EXP`와 `SkillMasteryRuleData`를 읽는다. 현재 5000 BP·100 EXP/돌이며 환급은 누적 경험치의 50%를 돌 개수로 내림한다. `ui.skillmastery.refund_notice`의 `{refundPercent}`·`{stoneExp}`, `refund_preview`·`refund_received`의 `{count}`를 유지한다. 환급률을 수정하면 안내와 예상 개수도 함께 바뀐다. 같은 스킬 재선택(몬스터·고유 전승의 SkillAliasData 호환 ID 포함)은 환급 0·숙련도 유지, 중복 스킬북은 별도의 등급별 돌 보상이다.
 
 스킬 요청 무응답 대기는 OperationsPolicyData.UI_REQUEST_TIMEOUT_SECONDS(현재 12초)를 사용한다. LocaleCharacterData의 ui.skillchoice.retry_request·request_timeout은 같은 요청 수동 재확인 문구다. ContentLocaleKeys에도 등록한다. skillRules.schemaVersion 7의 skillAliases는 SkillDefinitionCatalogLogic이 검증한 slot/unique ID 맵의 조회 DTO이며 새 저장 필드나 CSV 열이 아니다.
+
+공개 아이템 표시 등급: `EquipmentVisualData.equipmentLevel`은 `EquipmentCatalogData.level`과 같아야 합니다. 서버 전용 장비 카탈로그를 클라이언트에서 조회하지 않고 이 공개 외형 값으로 장비 테두리 등급을 계산합니다. `generate_phase10_locale_visual_data.cjs`와 `item_grade_frames.test.cjs`가 두 값의 일치를 검사합니다. 새 아이템 표시 UI는 프로젝트 UIBuilder의 `item_grade_frame_policy.cjs` 대상에 등록하고, 표시 시 `ItemGradePresentationLogic.ApplyItemStripe`로 등급을 지정하며 빈 항목에는 빈 ID를 전달합니다.

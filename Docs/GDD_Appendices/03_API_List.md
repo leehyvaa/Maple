@@ -39,8 +39,8 @@ ClientOnly UI
 
 | scope | 응답 operation | 조회 범위 |
 |---|---|---|
-| `RESOURCE_HUD` | `GetResourceHud` | 갱신한 에너지·골드·지갑 |
-| `ENGRAVING` | `GetEngravingData` | 골드·투영 인벤토리·skillRules |
+| `RESOURCE_HUD` | `GetResourceHud` | 갱신한 에너지·메소·지갑 |
+| `ENGRAVING` | `GetEngravingData` | 메소·투영 인벤토리·skillRules |
 | `DISPATCH_OVERVIEW` | `GetDispatchData` | 첫 소대의 대원 요약·편성·작업·던전·규칙 |
 | `DISPATCH_MEMBERS` | `GetDispatchData` | 전체 대원 투영과 인벤토리·`combatDetails`를 포함한 선택 화면 데이터. 대원별 `practicalStats`·`derivedStats`와 전체 공통 `radarScaleMax`를 제공 |
 
