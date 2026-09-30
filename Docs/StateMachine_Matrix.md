@@ -86,9 +86,9 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 |---|---|---|---|---|
 | MANAGEMENT / MEMBER_DETAIL | '스킬 관리' 버튼 클릭 (`OPEN_CHARACTER_SKILLS`) | 캐릭터 ID 유효 | 부모 화면 유지, `SkillLoadoutUI` 팝업 표시, 슬롯 1~5 및 고유 스킬, 보유 스킬석 투영 | SKILL_LOADOUT_POPUP |
 | NODE (전투 배치 준비) | 출전 대원 짧은 탭 (`OPEN_CHARACTER_SKILLS`) | 배치 준비 중, 전투 미시작 | 전투 시작 차단, 대원 스킬 및 슬롯 조회 팝업 표시 (전투 준비 중에는 확인 전용) | SKILL_LOADOUT_POPUP |
-| SKILL_LOADOUT_POPUP | 일반 슬롯 및 스킬석 선택 후 [적용] 클릭 | 본부 정비 중, 슬롯 규칙 만족 | `RequestUseSkillStone` 요청, 스킬석 1개 소모, 슬롯 스킬 교체 및 숙련도 환급 반영 | SKILL_LOADOUT_POPUP |
+| SKILL_LOADOUT_POPUP | 일반 슬롯 및 스킬석 선택 후 [적용] 클릭 | 본부 정비 중, 슬롯 규칙 만족 | `RequestUseSkillStone` 요청, 스킬석 1개 소모, 교체 확인의 예상 돌 개수 표시, 슬롯 스킬 교체·숙련의 돌 환급과 실제 지급량 표시 | SKILL_LOADOUT_POPUP |
 | SKILL_LOADOUT_POPUP | 고유 슬롯에서 해금 스킬 선택 후 [적용] 클릭 | 본부 정비(정비 갤러리·대원 상세), 출전·시설 작업 잠금 아님 | `RequestEquipUniqueSkill` 요청, 비용 없이 장착 단계 갱신, 스킬석 미소모 | SKILL_LOADOUT_POPUP |
-| SKILL_LOADOUT_POPUP | 5번 슬롯에서 보유 고유스킬 선택 후 확정 | 4차 승급, 본부 정비, 출전·시설 작업 잠금 아님, 동일 스킬 중복 아님 | `RequestEquipFifthSlotUniqueSkill` 요청, 무료 장착, 실제 교체만 숙련도 1·경험치 0으로 초기화, 기존 환급과 원자 저장 | SKILL_LOADOUT_POPUP |
+| SKILL_LOADOUT_POPUP | 5번 슬롯에서 보유 고유스킬 선택 후 확정 | 4차 승급, 본부 정비, 출전·시설 작업 잠금 아님, 동일 스킬 중복 아님 | `RequestEquipFifthSlotUniqueSkill` 요청, 무료 장착, 실제 교체만 숙련도 1·경험치 0으로 초기화, 예상/실제 숙련의 돌 개수 표시 및 원자 저장; 같은 스킬은 숙련도 유지·환급 없음 | SKILL_LOADOUT_POPUP |
 | SKILL_LOADOUT_POPUP | 닫기 / ESC / 부모 화면 이탈 | 항상 | 팝업 닫기 및 핸들러 해제, 부모 화면 복귀 | 부모 화면 (MANAGEMENT / NODE) |
 
 ## Promotion Personality Comparison Flow
@@ -550,7 +550,7 @@ Stage3 live 작업도 R1 탐험 진입 팝업의 CancelAuto 요청으로 종료�
 | 현재 상태 | 이벤트·조건 | 처리 | 결과 |
 |---|---|---|---|
 | 카드 준비 중 | 목록이 활성인 상태에서 그리드 구성(데이터 반영) | 채움 창을 열고 보이는 셀마다 내용물 채움을 대기열에 올린 뒤 셀 MotionContent를 `CARD_FILL_IN` 시작 자세로 숨기고 목록 루트 공개 | 카드 채움 대기 |
-| 카드 채움 대기 | 화면 교체 종료 뒤 `UI_PROGRESSIVE_FILL_STEP_SECONDS`마다 | 칸 번호 순서(`Order`)로 `UI_PROGRESSIVE_FILL_CARDS_PER_STEP`장씩 최신 DTO로 채우고 `CARD_FILL_IN` 등장. 재사용되어 다른 칸이 된 셀의 채움은 건너뜀 | 대기열이 비고 `UI_PROGRESSIVE_FILL_GRACE_SECONDS`가 지나면 창 닫힘(프레임당 최대 한 간격만 셈. 이후 셀은 즉시 채움) |
+| 카드 채움 대기 | 화면 교체 종료 뒤 매 프레임 | 칸 번호 순서(`Order`)로 `UI_PROGRESSIVE_FILL_CARDS_PER_FRAME`장씩 최신 DTO로 채우고 숨긴 채 등장 대기열에 넣음. 등장 대기열은 같은 순서로 `UI_PROGRESSIVE_REVEAL_STAGGER_SECONDS`(전체 `UI_PROGRESSIVE_REVEAL_MAX_SPAN_SECONDS` 이내)마다 한 장씩 `CARD_FILL_IN` 등장. `WaitFor` 대상이 꺼져 있으면 `UI_PROGRESSIVE_REVEAL_WAIT_SECONDS`까지 차례 대기. 재사용되어 다른 칸이 된 셀의 채움은 건너뜀 | 두 대기열이 비고 `UI_PROGRESSIVE_FILL_GRACE_SECONDS`가 지나면 창 닫힘(프레임당 최대 한 간격만 셈. 이후 셀은 즉시 채움) |
 | 카드 준비·채움 중 | 분류 변경·화면 이탈·세션 종료 | 대기 채움 폐기, 숨긴 셀 자세 복원(`UIProgressiveFillLogic:Cancel`) | 숨김/새 분류 준비 |
 | P/M 설명 숨김 | 활성 무기 배지 마우스 진입 | 현재 언어 문구 실측, 여백 포함 크기 설정 | 설명 표시 |
 | P/M 설명 표시 | 마우스 이탈 또는 장비 선택 변경 | 툴팁 비활성화 | 설명 숨김 |
@@ -590,6 +590,9 @@ Stage3 live 작업도 R1 탐험 진입 팝업의 CancelAuto 요청으로 종료�
 | APPEARANCE | 이전 방문 구매 완료 | 지갑 version이 더 오래되지 않으면 보유 수량 갱신, 자동 적용 없음 | 새 방문 유지·불필요한 재구매 방지 |
 | APPEARANCE | PRESET_CHANGED | 슬롯 재불러오기 또는 초기화 안내 | 저장하지 않은 편집 유지 |
 | APPEARANCE | 프리셋 확인창 ESC/취소 | 현재 미리보기·저장 슬롯 유지 | 확인창만 닫고 APPEARANCE 유지 |
+| APPEARANCE | 지정 대원 조회 누락 | 대상 ID 유지, 다른 대원 선택·방문 초안 복원 금지 | 대원 없음 안내·편집 비활성 |
+| 완료 거래 재조회 | 같은 방문의 복원 초안 | Snapshot 갱신 중 초안 유지, 완료 응답 후 미리보기 재개 | 복원 초안 편집 유지 |
+| Snapshot 대기 | 같은 요청 ID의 오래된 대원 버전 | 응답 적용·대기 종결 금지 | 시간 초과 후 재조회 가능 |
 | APPEARANCE | 구매/적용의 일시적 거절 | 원래 거래 ID·외형 유지, 새 차감 요청 생성 금지 | 같은 요청 재확인 활성화 |
 | 외형 거래 완료 | 같은 ID 재확인 | 저장 중 상태 제외 후 기존 영수증 확인, 이후 대원·프리셋 상태와 무관하게 재변경·차감 없음 | 완료 응답 |
 | 대원 조회 대기 | 오래된 지갑 버전의 응답 | 대원 정보는 반영하되 더 최신 변경권·차원 결정 수량 유지 | 최신 지갑 표시 유지 |
@@ -660,7 +663,7 @@ SUPPORT_INBOX의 문의 선택 → 선택 ID/구매 ID 입력 → CASE 생성 �
 
 ### 레벨업 스킬 선택 호환 경계 (2026-09-21)
 
-`SKILL_CHOICE` 상태의 일반 후보만 `SkillSelectionPolicyLogic:MigratePendingLevelUpSkills`에서 몬스터 스킬로 정규화한다. 구형 일반 ID는 일반 슬롯 교체 규칙을 사용하고 과거 일반 궁극 후보는 4등급 후보로 결정적으로 교체한다. 고유 전승 후보와 `source=INHERITED`인 고유 장착 슬롯은 ID·레벨·출처를 보존한다. 미결 선택 수·상태와 `RESOLVED` 기록은 유지한다. 신규 일반 후보는 승급 차수별 `SkillGradeRollData` 등급표 추첨(1~4등급, 궁극 제외), 교관 후보는 별도 전수 판정을 거친다. 최종 `GrowthChoiceLogic`은 1~4등급 몬스터 스킬 또는 고유 전승 후보만 허용하고 미해금 슬롯과 중복을 거부한다.
+`SKILL_CHOICE` 상태의 일반 후보만 `SkillSelectionPolicyLogic:MigratePendingLevelUpSkills`에서 몬스터 스킬로 정규화한다. 구형 일반 ID는 일반 슬롯 교체 규칙을 사용하고 과거 일반 궁극 후보는 4등급 후보로 결정적으로 교체한다. 고유 전승 후보와 `source=INHERITED`인 고유 장착 슬롯은 ID·레벨·출처를 보존한다. 미결 선택 수·상태와 `RESOLVED` 기록은 유지한다. 신규 일반 후보는 승급 차수별 `SkillGradeRollData` 등급표 추첨(1~4등급, 궁극 제외), 교관 후보는 별도 전수 판정을 거친다. 최종 `GrowthChoiceLogic`은 1~4등급 몬스터 스킬 또는 고유 전승 후보만 허용하고 미해금 슬롯과 다른 슬롯의 중복을 거부한다. 대상 슬롯과 같은 스킬이면 숙련도와 메타데이터를 보존하고 환급 없이 해당 선택만 `RESOLVED`로 처리한다. 다른 스킬이면 기존 숙련도 경험치에서 계산한 돌을 지급하고 새 숙련도는 Lv1·EXP 0이다.
 
 ### 고유스킬 선택 및 은퇴 전승 (2026-09-21)
 

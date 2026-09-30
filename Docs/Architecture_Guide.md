@@ -42,6 +42,11 @@
 
 `SkillLoadoutUILogic` / `SkillLoadoutUI`는 `OPEN_CHARACTER_SKILLS` Navigate 경로로 여는 보유 스킬 창이다. `UIScreenCoordinatorLogic`은 부모 세션을 유지하고 `UITransitionLogic`은 부모 화면 전환 없이 자식 창을 연다. 배치 화면은 `activeRun.run.memberIds[unitIndex]`로 실제 출전 대원을 해석하며, 본부에서는 선택 대원 ID를 사용한다. 진입은 `MANAGEMENT`, `MEMBER_DETAIL`, 배치 준비 중인 `NODE`에서 허용하며, 현재 본부 버튼은 대원 상세 개요 탭의 스킬 영역 하단에 있다. `BuildCharacterSkillEntries`를 재사용해 일반 슬롯 5개와 고유 스킬을 표시한다. 스킬석 변경은 기존 `RequestUseSkillStone` → `SkillEquipmentApplicationLogic.UseSkillStone` → `PersistenceUnitOfWorkLogic` 경로를 사용한다. 고유 슬롯 교체는 `MANAGEMENT`와 `MEMBER_DETAIL`에서만 `RequestEquipUniqueSkill`로 보내며, `NODE`와 출전·시설 작업 잠금은 막는다. 새 저장 키나 무료 일반 슬롯 변경 RPC는 추가하지 않는다. 스냅샷 조회·변경 응답은 `clientActionId`로 현재 창의 요청과 일치할 때만 반영한다. 부모 화면 이탈·전투 준비 종료·세션 종료 시 창을 닫는다.
 
+
+R011 UI 경로 보완: 대원 상세의 장비 판매 확인은 숨겨진 `EquipmentTab`을 켜지 않고 기존 `NoticePopupLogic`의 공통 확인/취소 창을 사용한다. 대원·장비 선택 변경 또는 화면 세션 종료는 확인 소유권을 무효화한다. `SkillLoadoutUI`는 M 하위창으로 닫기 카탈로그에 등록되며 ESC는 부모의 Back보다 먼저 기존 X 닫기 콜백을 호출한다. 홈 탐험 슬롯 정리는 각 명령 성공 후 최신 `DISPATCH_OVERVIEW`의 상태·버전으로 남은 ACK/포기/정산 단계를 선택하고, 최초 run/job ID만 최대 6단계 내 정리한다. 이미 슬롯이 비면 추가 포기를 보내지 않는다. 연맹 출전은 방문 소유 요청 ID로 응답을 한 번만 수락하며 성공 시 목적을 초기화한 뒤 등록된 `OPEN_PRODUCT_HOME`으로 돌아간다. 실패는 목적과 편성을 유지한다.
+
+R009 실패 경계 보완: 일반 고유스킬 카탈로그는 생성 및 네 번의 승급으로 도달하는 1~5차 각각에 신규 지급 후보가 최소 1개 있는지 확인한 뒤 캐시를 공개한다. 특정 계열의 5차수 완성이나 차수별 고정 개수는 요구하지 않으며 신규 지급 제외 행도 기존 보유 해석용으로 유지한다. 승급 시작은 수령과 같은 다음 차수 계산으로 후보 사용 가능 여부를 확인하고, 비어 있으면 작업 생성·비용 차감 전에 거절한다. 현재 정상 CSV는 변경하지 않는다. 계정 로드의 저장 접근 전 readiness 검사에서 발생한 예외는 기존 CATALOG_NOT_READY 제한·지터 재시도를 사용하여 IsLoading을 해제한다. 저장 결과가 불확실한 BOOTSTRAP_EXCEPTION의 UnsafeSession 정책과 성공 hydrate 이후 RequestReady 활성화 순서는 바꾸지 않는다.
+
 ## 개발용 스킬 시연 경계 (2026-09-16)
 
 2026-09-29 현재 소스: `MonsterSkillCatalogLogic`은 `MonsterSkillData` 151행을 서버 정의와 클라이언트 시연에 제공한다. `GetMonsterIds`는 bossSkillOrder가 있는 히든 5종·차원 4종에 신규 5개만 반환하며 `DungeonCombatCatalogLogic:BuildCanonicalMonsterSkills`가 전투 목록을 구성한다. 일반 보스는 기존 패턴 경로를 유지한다. 대표 106개 정의는 보존하고 이전 히든 25개 ID는 previousSkillId 별칭으로 해석한다. `PlayerInventorySupportLogic`은 구형 스킬북을 소비해 동일 canonical 스킬을 학습시킨다. 수동 탐험 재개 시 구형 히든 ID만 새 풀로 옮기고 HP·상태는 보존한다. 보스는 `PlacementCombatManaLogic`과 `HeadlessCombatActionLogic`의 커서로 준비된 스킬을 순환한다. 로컬 회귀 96개 통과, Maker 검증 미실시. 상세: [보스 확장](plan/Boss_Skill_Expansion_20260929.md).
@@ -260,7 +265,7 @@ UIScreenDismissLogic은 크기별 종료 입력을 소유한다. L 좌상단 뒤
 - **저장 크레딧 관측**: `DiagnosticLogLogic`은 실제 네이티브 호출·페이지의 키별 바이트, 시도/완료/오류, 추정 크레딧과 지연을 제한된 메모리 버킷에 기록합니다. 유료 영수증을 포함한 최종 값으로 계산하고 관측 예외는 업무 I/O에 영향을 주지 않습니다. `ReportStorageMetrics` 누적 로그 또는 `StorageMetricsSnapshot` JSON은 `tools/msw/storage_credit_report.cjs`로 오프라인 분석합니다. 인스턴스/세대별 최신 완전 덤프를 선택하고 Get/Set/Delete/ListSorted 예산을 섞지 않으며, `--users`는 운영자가 입력한 월드 접속자 수의 시나리오입니다. 실제 잔액·운영 합격·정확한 p95/p99를 추정 로그만으로 주장하지 않습니다. 1000005는 공용 어댑터와 상위 재시도 경계에서 즉시 재시도를 중단하되 일반 충돌 복구는 유지합니다.
 - **관측 지연과 활동 분리**: 저장 로그의 7구간 지연 히스토그램은 `latencyByEpoch`에서 인스턴스·세대별 완료된 native 시도(실패 포함)의 p50/p95/p99 구간으로 분석합니다. 정확한 백분위나 클라이언트 응답 시간은 아닙니다. `Activity/Observation`은 계정 대기/작업, payload 수집, 로그인 전체/훅, live 세션 캐시·stale 대체값 관측이며 `activityByEpoch`로 분리합니다. native 호출·바이트·크레딧·예산에 더하지 않고, 중첩된 상위 작업과 하위 I/O 시간도 합산하지 않습니다. 공용 저장 초기화 선출의 IncreaseAndWait, 복구 graph 읽기·복사·검증·manifest·Maker 격리 rehearsal의 I/O도 실제 호출 전후에 관측합니다. 자체 계정 세션 소유권 기능은 제거되어 실행·저장 I/O가 없습니다. 이 관측 때문에 호출을 추가하지 않습니다. IncreaseAndWait는 Set 그룹의 작은 정수 모델이며 실제 과금 확인과 구분합니다. 지원 메서드별 overflow 13개를 포함하여 기존 기본 128개 버킷 안에서 지역/계정별 token 및 `pcall`로 격리합니다.
 - **ActiveRun 무손실 저장 사전**: 일반 진행의 내부 writer는 `ACTIVE_RUN_TEXT_KEYS_4`이며 기존 v3 213개와 v2 197개의 원래 사전·지문을 읽기 호환으로 보존합니다. v4의 254개 별칭에 `EnableActiveRunPacked8191Writes=true`의 무손실 압축을 적용하되, 실제 4000바이트 단위 크레딧 구간이 낮아질 때만 packed 포장을 저장합니다. 검증된 JSON 원문의 중복 재직렬화도 생략합니다. 논리 schema·보상·행동 단위·기록·크기 상한은 유지합니다. 상세 스키마와 호환·롤백 조건은 [부록 02 §2.1](GDD_Appendices/02_DB_Table_Spec.md#21-영속성-도메인-레지스트리-유지보수) 및 [탐험 저장 형식](GDD_Appendices/02_DB_Table_Spec.md#탐험-전투-재생과-분할-체크포인트)을 따릅니다.
-- **계정 저장 묶음**: `PersistenceAccountLayoutLogic`은 13개 논리 도메인을 10개 권위 루트로 매핑합니다. PlayerCore+Resources와 QuestProgress+AchievementProgress+GameplayFactOutbox만 묶고 PendingJobs는 독립 저장합니다. 미선택 멤버는 마지막 성공 저장본을 유지하며 ACK는 선택한 논리 세대에만 반영합니다. bootstrap·운영 조회·원본 보관이 같은 reader를 사용하고, 손상된 묶음에서 구형 잔존 키로 돌아가지 않습니다. 로그인은 기존 13주소 일괄 조회를 유지합니다. 자세한 형식·배포·롤백 계약은 [부록 02](GDD_Appendices/02_DB_Table_Spec.md#계정-저장-묶음-2026-09-24)를 따릅니다.
+- **계정 저장 묶음**: `PersistenceAccountLayoutLogic`은 13개 논리 도메인을 10개 권위 루트로 매핑합니다. PlayerCore+Resources와 QuestProgress+AchievementProgress+GameplayFactOutbox만 묶고 PendingJobs는 독립 저장합니다. 부분 원자 저장이 QuestProgress·AchievementProgress·GameplayFactOutbox 중 하나를 선택하면 나머지 dirty 사실 도메인도 같은 저장에 합류합니다. 그 밖의 미선택 멤버는 마지막 성공 저장본을 유지하며 ACK는 실제 선택한 논리 세대에만 반영합니다. bootstrap·운영 조회·원본 보관이 같은 reader를 사용하고, 손상된 묶음에서 구형 잔존 키로 돌아가지 않습니다. 로그인은 기존 13주소 일괄 조회를 유지합니다. 자세한 형식·배포·롤백 계약은 [부록 02](GDD_Appendices/02_DB_Table_Spec.md#계정-저장-묶음-2026-09-24)를 따릅니다.
 - **계정 저장 크기 감소**: `EnableAccountPacked8191Writes=true`는 Inventory·Characters·AchievementProgress·PendingJobs의 기존 wire를 같은 Packed8191 엔진으로 압축합니다. 도메인별 codec ID와 내부 schema를 검증하며 키·registry·UoW·영수증 경계는 그대로 유지합니다. 새 포장이 더 적은 크레딧을 쓸 때만 선택하고, flag를 꺼도 Reader는 유지합니다.
 - **불변 기록의 구조 사전**: `EnableRecordShapeWrites=true`는 전투·의사결정 기록에 `PersistenceRecordShapeCodecLogic`을 적용합니다. 같은 속성 집합·긴 반복 문자열을 본문 내부에서 공유하며, 원문 JSON 토큰을 사용해 빈 구조·null·숫자 정밀도와 모든 이벤트를 보존합니다. 크기·깊이·노드·사전·참조 검증 뒤 원래 JSON을 공용 Reader로 돌려주므로 재접속·인계·보관·운영 복구는 기존 검증 경로를 유지합니다. AI/RNG 재계산이나 기록 생략은 없습니다.
 - **Persistence Policy**: 자동 저장, 서버 load retry, 클라이언트 load polling, 자동 탐험 snapshot 보존은 `PersistenceRuntimePolicyData.csv`를 `PersistenceRuntimePolicyCatalogLogic`이 검증합니다. 클라이언트는 serverOnly 표를 직접 읽지 않고 `GameRequestBridgeComponent`가 받은 retry DTO만 사용합니다. 로그인 bootstrap write는 1회, 선택적 run-lock reconcile은 1회, dirty autosave는 1회 저장 호출(재화 순증감은 이력 동봉 Transact, 나머지는 Batch)을 현재 상한으로 두며 `PersistenceBootstrapWriteBatchLogic`의 7개 storage-write fixture와 실제 저장 경로 카운터가 회귀를 감시합니다. clean login/timer tick의 0회 write는 정상입니다. `PlayerRunStateComponent:EncodeData`는 런타임에 조립된 리플레이/정산/결과 리포트(`START_RUN`, `MANUAL_COMMAND`, `SETTLEMENT_COMPLETE`, `META_MANUAL_REPORT`)를 저장할 때 `_MasterDataValueLogic:CopyJsonSafe`를 통과시켜 MSW JSON 직렬화 불가 타입(`LuaTableToJsonType.UnknownType`) 누출을 방지합니다.
@@ -871,7 +876,7 @@ ExpeditionDispatchUILogic.SelectEntryStep는 기본 정규 소대를 내부 선�
 
 계정 외형 프리셋: CharacterMetaApplicationLogic.HandleSaveAppearancePreset는 인증·직렬화된 Character Bridge에서 서버 미리보기를 검증하고 AppearancePresetDomainLogic.Store로 Resources의 3슬롯을 갱신한다. UoW의 deferKeys={Resources}로 dirty만 표시하며 기존 주기·퇴장 저장이 보존한다. 조회·불러오기는 기존 캐릭터 스냅샷 캐시를 사용한다. AppearanceCodeLogic.DecodeSelection/IsSelectionValid는 구 11필드와 확장 16필드(기존 필드 뒤에 피부·눈 장식·얼굴 장식·귀걸이·귀 인덱스), 선택적 슬롯·revision 2필드 계약을 함께 수용한다. 프리셋 참조는 계정 저장 슬롯에서만 seed를 가져오며, 구 11필드 슬롯은 보존 RUID를 복원한다. 확장 슬롯의 피부·장식·귀도 계속 편집할 수 있다. GetEditableAppearance는 구 RUID 외형을 조회 DTO에서만 인덱스로 확장하며 원본 저장 외형을 바꾸지 않는다. 헤어·눈동자 색 페이지는 현재 스타일의 공식 variantGroupId와 선택 인덱스를 캐시 키에 포함한다. 오래된 덮어쓰기와 슬롯 참조는 PRESET_CHANGED로 거부한다.
 
-외형 확정의 비동기 경계: CharacterAppearanceSelectionSupportLogic은 InvalidatePreview로 새 요청·초기화·화면 이탈 시 적용 serial과 이전 로딩을 무효화한다. PreviewRequest는 대원·선택 코드·날개·요청 ID를 보존하고 CanApply는 현재 선택과 완료된 변경 후 미리보기의 일치를 확인한다. PendingApply는 구매/적용 단계의 외형과 거래 ID를 고정하며 화면 이탈에도 응답이 올 때까지 유지한다. UI_APPEARANCE_TIMEOUT_SECONDS를 넘긴 유료 요청은 동일 ID·payload로 재확인하고 새 GUID를 생성하지 않는다. CharacterMetaLogic.DispatchAppearanceResult와 인증 실패 응답은 Customize/PreviewAppearance의 성공·실패에 requestId를 포함한다. PurchaseShop의 clientActionId가 일치할 때만 고정 외형 적용으로 넘어가며, 종료된 화면에서는 변경권만 보유한다. 거래 완료의 중복 차감 방지는 기존 서버 UoW·지갑 영수증이 담당한다. VisitSerial은 UI 방문만 구분하며 플랫폼 계정 세션이나 소유권을 재구현하지 않는다. 이전 방문의 구매·적용 응답은 영수증 대기만 종결하고, 같은 대원을 다시 열어도 자동 적용·선택 초기화·뒤로가기를 하지 않는다. 대기 해제는 현재 화면의 입력 상태를 다시 계산한다. Snapshot도 requestId를 왕복하며 현재 SnapshotRequestId만 로딩을 종결한다. 대원 정보 조회 실패·8초 무응답은 이전 대원을 잠근 채 대원 정보 재조회 버튼을 제공한다. 프리셋 저장·확인 중 CanApply를 막고, 소스 슬롯 revision 변경 시 진행 중인 미리보기를 새 revision으로 재검증한다. APPEARANCE의 LOCALE_CHANGED는 RenderActionLabels만 호출하여 선택 코드·적용 외형·미리보기 준비 상태를 유지한다. 캐릭터 조회 DTO는 resourceDataVersion을 투영한다. ApplyWalletProjection은 구매 응답의 currentVersion 및 외형 응답의 resourceDataVersion으로 이전 지갑 표시를 갱신하며 더 최신 DTO의 수량을 되돌리지 않는다. 이탈한 방문의 구매도 변경권 보유 표시를 갱신하지만 자동 적용하지 않는다. DeferredPreview는 거래 대기 중 복원된 방문의 편집을 보관하고, 영수증 대기 종결 후 같은 방문·대원·선택일 때만 미리보기를 요청한다. 새 선택·초기화·이탈은 이 대기도 버린다. HasUnsavedSelection은 준비 상태와 별개로 저장 인덱스·의상 모드·날개·프리셋 참조를 비교하여 프리셋 교체 확인을 결정한다. HandleCustomizeParts는 operationApplied로 변경·영수증 완료와 후속 조회의 성공을 구분한다. 저장이 끝난 뒤 BuildSnapshot만 실패하면 기존 거래를 완료 실패로 잊지 않고 같은 ID로 재확인한다. 이후 일시적 실패도 이미 확인된 완료 상태를 덮어쓰지 않으며 새 차감을 생성하지 않는다. IsRetryablePaidFailure은 PERSISTENCE_NOT_READY·RATE_LIMITED·LOAD_NOT_READY·CONTENT_NOT_READY·SAVE_FAILED 응답에도 구매/적용 거래를 보존하고 MarkPaidRetry로 동일 ID 재확인을 제공한다. 재시도의 거절은 앞선 요청의 미완료를 증명하지 않는다. HandleCustomizeParts는 UoW Begin으로 저장 중 상태를 제외한 뒤 캐릭터 메타 또는 appearance: 지갑 영수증을 먼저 확인하고, 완료된 거래는 이후 대원 제거·탐험 잠금·프리셋 변경과 무관하게 재차 변경·차감 없이 응답한다. CharacterDetailUILogic.ApplyCharacterMetaResult도 resourceDataVersion을 비교하여 늦은 대원 조회가 최신 변경권·차원 결정 표시를 덮어쓰지 않도록 한다.
+외형 확정의 비동기 경계: CharacterAppearanceSelectionSupportLogic은 InvalidatePreview로 새 요청·초기화·화면 이탈 시 적용 serial과 이전 로딩을 무효화한다. PreviewRequest는 대원·선택 코드·날개·요청 ID를 보존하고 CanApply는 현재 선택과 완료된 변경 후 미리보기의 일치를 확인한다. PendingApply는 구매/적용 단계의 외형과 거래 ID를 고정하며 화면 이탈에도 응답이 올 때까지 유지한다. UI_APPEARANCE_TIMEOUT_SECONDS를 넘긴 미확정 유료 요청은 동일 ID·payload로 재확인하고 새 GUID를 생성하지 않는다. operationApplied=true로 완료가 확인되면 새 Snapshot 읽기만 요청한다. CharacterMetaLogic.DispatchAppearanceResult와 인증 실패 응답은 Customize/PreviewAppearance의 성공·실패에 requestId를 포함한다. PurchaseShop의 clientActionId가 일치할 때만 고정 외형 적용으로 넘어가며, 종료된 화면에서는 변경권만 보유한다. 거래 완료의 중복 차감 방지는 기존 서버 UoW·지갑 영수증이 담당한다. VisitSerial은 UI 방문만 구분하며 플랫폼 계정 세션이나 소유권을 재구현하지 않는다. 이전 방문의 구매·적용 응답은 영수증 대기만 종결하고, 같은 대원을 다시 열어도 자동 적용·선택 초기화·뒤로가기를 하지 않는다. 대기 해제는 현재 화면의 입력 상태를 다시 계산한다. Snapshot도 requestId를 왕복하며 현재 SnapshotRequestId만 로딩을 종결한다. 대원 정보 조회 실패·8초 무응답은 이전 대원을 잠근 채 대원 정보 재조회 버튼을 제공한다. 프리셋 저장·확인 중 CanApply를 막고, 소스 슬롯 revision 변경 시 진행 중인 미리보기를 새 revision으로 재검증한다. APPEARANCE의 LOCALE_CHANGED는 RenderActionLabels만 호출하여 선택 코드·적용 외형·미리보기 준비 상태를 유지한다. 캐릭터 조회 DTO는 resourceDataVersion을 투영한다. ApplyWalletProjection은 구매 응답의 currentVersion 및 외형 응답의 resourceDataVersion으로 이전 지갑 표시를 갱신하며 더 최신 DTO의 수량을 되돌리지 않는다. 이탈한 방문의 구매도 변경권 보유 표시를 갱신하지만 자동 적용하지 않는다. DeferredPreview는 거래 대기 중 복원된 방문의 편집을 보관하고, 영수증 대기 종결 후 같은 방문·대원·선택일 때만 미리보기를 요청한다. 새 선택·초기화·이탈은 이 대기도 버린다. HasUnsavedSelection은 준비 상태와 별개로 저장 인덱스·의상 모드·날개·프리셋 참조를 비교하여 프리셋 교체 확인을 결정한다. HandleCustomizeParts는 operationApplied로 변경·영수증 완료와 후속 조회의 성공을 구분한다. 저장이 끝난 뒤 BuildSnapshot만 실패하면 기존 거래를 완료 실패로 잊지 않고 같은 ID로 재확인한다. 이후 일시적 실패도 이미 확인된 완료 상태를 덮어쓰지 않으며 새 차감을 생성하지 않는다. IsRetryablePaidFailure은 PERSISTENCE_NOT_READY·RATE_LIMITED·LOAD_NOT_READY·CONTENT_NOT_READY·SAVE_FAILED 응답에도 구매/적용 거래를 보존하고 MarkPaidRetry로 동일 ID 재확인을 제공한다. 재시도의 거절은 앞선 요청의 미완료를 증명하지 않는다. HandleCustomizeParts는 UoW Begin으로 저장 중 상태를 제외한 뒤 캐릭터 메타 또는 appearance: 지갑 영수증을 먼저 확인하고, 완료된 거래는 이후 대원 제거·탐험 잠금·프리셋 변경과 무관하게 재차 변경·차감 없이 응답한다. CharacterDetailUILogic.ApplyCharacterMetaResult도 resourceDataVersion을 비교하여 늦은 대원 조회가 최신 변경권·차원 결정 표시를 덮어쓰지 않도록 한다. AppearanceCharacterId는 외형 방문의 대상 대원 ID를 고정한다. 조회에서 대상이 사라져도 목록 인덱스로 다른 대원을 대신 선택하지 않으며, 방문 기록도 대상이 다르거나 없으면 편집 복원을 생략한다. 완료가 확인된 거래의 재확인은 유료 명령 대신 Snapshot 읽기로 진행한다. HasDeferredSelection이 같은 방문·대원·선택을 확인한 복원 초안은 이 조회로 초기화하지 않고, ReceiveApplySnapshot이 대기를 해제한 뒤 미리보기를 이어 간다. AcceptMetaRequest는 오래된 characterDataVersion의 Snapshot이 요청 대기를 소비하지 못하게 하므로 시간 초과·재조회 경로를 유지한다.
 
 외형의 표시 시점 로딩: AvatarAppearanceUILogic.ApplyVisible은 부모의 EnabledInHierarchy를 확인하고 셀별 외형 서명과 요청 객체로 중복 및 재활용 응답을 차단한다. 0.01초 표시 요청 큐를 FlushVisibleQueue로 묶어 공통 RUID를 한 번만 사전 로딩하며, 큐 처리 전에 숨겨진 카드는 요청 원장에서 제거해 재진입을 허용한다. 화면 전환 ResetSession은 요청 원장을 초기화하며 성공한 RUID 캐시와 실제 적용 외형은 유지한다. PreloadAppearancesDetailed는 진행 중 RUID별 대기자를 공유하고 이전 화면 콜백만 무효화한다. IsApplied는 캐시의 엔티티 참조와 실제 CostumeManager 필드를 함께 검사하며, 재사용 시 해당 셀의 이전 요청도 취소한다. 월드 종료는 리소스·엔티티 캐시를 모두 해제한다. HeadquartersLifecycleSupportLogic은 HOME에서 0.35초 뒤 탐험 개요와 기본 배경, 정비 선택 대원·첫 4명·현재 소대 3명의 중복 제거 외형(최대 8명)만 준비한다. 전체 roster preload 게이트는 사용하지 않으며 멤버 후보 데이터·숨은 탭·목록 밖 카드는 필요할 때 준비한다. 정비는 동일 스냅샷/선택의 DTO·로스터·캐릭터 화면을 재사용하고 언어 변경 시 이를 무효화한다.
 
@@ -906,7 +911,7 @@ ExpeditionDispatchUILogic.SelectEntryStep는 기본 정규 소대를 내부 선�
 `ChampionsReplayArchiveStorageLogic.ComputeArchiveChecksum`은 기존 `HashV1(7919, bytes)`와 같은 결과를 세 바이트씩 계산한다. 문자열 API 호출과 반복 횟수를 줄이면서 manifest·분할 키·체크섬 값과 기존 아카이브 읽기 호환성을 유지한다. 세 바이트 접기의 중간값은 2^53 미만이므로 double에서도 정수 정밀도를 잃지 않는다. 전투 난수·공용 해시 함수는 바꾸지 않았다. Maker 비교 및 통합 결과는 `Archive/Operations/20260911/UI_Branch_Merge_Verification_20260908.md`를 따른다.
 
 ### 임무·업적 누적과 일일 활동 (2026-09-10)
-`GameplayFactOutboxLogic`는 탐험 결산 및 캐릭터 영입·은퇴·승급 확정과 같은 저장 단위에 사실을 적재한다. 결산 재요청·연습 탐험·중복 생애주기 수령은 누적에서 제외한다. Drain은 발생 시각 순서로 사실을 적용하고 진행도와 outbox 영수증을 함께 저장한다. 자동 정산은 `CombineAutoFactsEnabled=true`에서 QuestProgress·AchievementProgress를 기존 정산 UoW에 추가하고 `PrepareDrain`으로 보상·진행도·outbox 영수증을 한 Transact에 반영한다. 참여자 누락은 변경 전에 거절하고 실패는 전체 UoW를 복원한다. 기능 비활성 사실은 pending에 남으며 다른 업무의 별도 Drain은 유지한다. `ObjectiveProgressLogic`는 평생 누적(`AchievementProgress.facts`)과 오늘 누적(`QuestProgress.facts`)을 분리하고 원정대 레벨은 PlayerCore에서 투영한다. 출석은 한국 04:00(UTC 19:00) 게임일별 한 번이며 로그인 훅과 연속 접속 중 60초 주기 확인이 같은 영수증 경로를 사용한다. 오늘 완료·기존 영수증 보정 분기를 유지하며, 새 출석 사실을 추가하기 전에는 기존 pending을 먼저 Drain한다. 목표 기능 재활성 시 새 Append의 용량 거절 때문에 기존 사실 처리가 막히는 것을 방지하고, 선행 Drain이 계정 로드 상태를 차단하면 새 사실 추가도 중단한다. 오래된 지연 사실은 오늘 임무에 반영하지 않는다. 각 보상은 진행 상태와 재화를 같은 UoW로 저장하며 모두 받기는 보상별 원자 처리 결과를 합산한다(부분 실패 시 성공한 보상 유지). UI 조회 응답은 requestId로 현재 요청과 대조한다.
+`GameplayFactOutboxLogic`는 탐험 결산 및 캐릭터 영입·은퇴·승급 확정과 같은 저장 단위에 사실을 적재한다. 결산 재요청·연습 탐험·중복 생애주기 수령은 누적에서 제외한다. 장착과 현재 정비 UI의 맞교환 성공은 같은 `EQUIPMENT_EQUIP` 사실 1건을 발행하며 실패·중복은 발행하지 않는다. 활성 DAILY_EQUIP는 장착 1회로 활동도 10점을 산출하고 비활성 온보딩은 유지한다. Drain은 발생 시각 순서로 사실을 적용하고 진행도와 outbox 영수증을 함께 defer한다. 자동 정산은 `CombineAutoFactsEnabled=true`에서 QuestProgress·AchievementProgress를 기존 정산 UoW에 추가하고 `PrepareDrain`으로 사실을 반영한다. draft 없는 세션 내 정산은 defer하며, draft 기반 정산은 원자 저장한다. 이후 부분 원자 저장이 세 사실 도메인 중 하나를 선택하면 나머지 dirty 사실 도메인도 포함해 진행과 ACK를 함께 확정한다. 참여자 누락은 변경 전에 거절하고 실패는 전체 UoW를 복원한다. 기능 비활성 사실은 pending에 남으며 다른 업무의 별도 Drain은 유지한다. `ObjectiveProgressLogic`는 평생 누적(`AchievementProgress.facts`)과 오늘 누적(`QuestProgress.facts`)을 분리하고 원정대 레벨은 PlayerCore에서 투영한다. 출석은 한국 04:00(UTC 19:00) 게임일별 한 번이며 로그인 훅과 연속 접속 중 60초 주기 확인이 같은 영수증 경로를 사용한다. 오늘 완료·기존 영수증 보정 분기를 유지하며, 새 출석 사실을 추가하기 전에는 기존 pending을 먼저 Drain한다. 목표 기능 재활성 시 새 Append의 용량 거절 때문에 기존 사실 처리가 막히는 것을 방지하고, 선행 Drain이 계정 로드 상태를 차단하면 새 사실 추가도 중단한다. 오래된 지연 사실은 오늘 임무에 반영하지 않는다. 각 보상은 진행 상태와 재화를 같은 UoW로 저장하며 모두 받기는 보상별 원자 처리 결과를 합산한다(부분 실패 시 성공한 보상 유지). UI 조회 응답은 requestId로 현재 요청과 대조한다.
 
 ### 원정대 레벨업 에너지 (2026-09-10)
 
@@ -1113,6 +1118,8 @@ RunHistory의 저장 형식은 `RUN_HISTORY_ROWS_1`이다. 공용 `PersistenceTe
 
 실시간 관전의 `nodePresentation`은 서버가 해결한 플레이어 활동의 sequence·공개 activity·eventResult만 전송한다. `LiveAutoExplorationUILogic`이 이동과 감상 중 후속 응답 적용을 대기시키며 수동 이벤트/채집 presenter를 재사용한다. `ExplorationJournalDomainLogic`은 자동 플레이어의 기록·발자국도 허용하고 `LiveAutoExplorationApplicationLogic.Advance`가 공용 `RecordOutcome`으로 행동 결과를 기록한다.
 
+실시간 자동 탐험의 마지막 STEP은 `ClaimAuto` 완료 payload에 `SettleAutoMatch`의 공개 `league.league`를 함께 넣어 리그 결과 화면으로 연결한다. terminal 및 완료 헤더 복구의 Run도 `PlayerRunStateComponent.BuildClientRun`으로 투영하며 seed·계정 소유권·내부 manual 상태를 그대로 전송하지 않는다. `FacilityJobApplicationLogic.GetAutoExploration`은 RAM 제거 뒤 ACK 전의 `SETTLEMENT` 헤더를 공개 job 요약으로 무변경 조회하고, 진행 중 헤더의 RAM이 없으면 계속 `EPHEMERAL_RUN_NOT_AVAILABLE`로 거절한다. 일반 자동 정산의 복귀는 ACK 성공 → 성장·스킬 선택·원정대 안내 큐 → 출정 화면 순서다. 이는 항상 `EPHEMERAL_RUN_V1`·진행 RAM·접속 종료 이탈·허용된 `deferKeys`와 10분 batch 정책을 변경하지 않는다.
+
 `LIVE_JOURNAL_V1`·`LIVE_INLINE_V1/V2/V3`·분할 checkpoint writer(`LiveExplorationCheckpointStorageLogic`)는 코드에서 제거되었다. 이제 리그(`squad-league`)를 포함한 모든 탐험이 신규 시작부터 `EPHEMERAL_RUN_V1` 경로만 사용하며 진행은 Player Entity RAM이 권위다. 로그인 시 이 형식으로 남은 pre-ephemeral 저장본은 `LEGACY_RUN_DISCARD`로 폐기한다. `ExplorationJournalStorageLogic`/codec은 정상 완료 아카이브 압축(`AutoSnapshotRetentionLogic`)에만 남는다.
 
 완료 상세는 `ArchivePacketWritesEnabled`에서 구조 사전으로 압축한 독립 본문을 기존 후보와 비교하고, 최종 manifest까지의 Set/Get 크레딧이 감소할 때만 선택한다. 진행 journal 전체를 완료 기록이 참조하지 않으므로 ACK 이후 live 본문을 정리해도 7일 상세 조회는 유지된다. `SupportApplyResolvedCombatInjuries`는 같은 부상 기록을 키 순서로 처리하여 저장 사전의 테이블 순회 순서와 무관하게 같은 정산 보고서를 만든다.
@@ -1185,7 +1192,7 @@ WarehousePresentationLogic.EquipmentStatLines는 0 수치를 제외하고 공격
 
 `PartyStatusHudUILogic.ApplyExplorationLayout`은 탐험 기동력 칩을 `PlayerPartyRoot`의 마지막 자식으로 붙여 반투명 배경보다 앞에 렌더링한다. 전투 레이아웃으로 바뀌면 저장한 원래 부모·앵커·위치로 복원하며 텍스트 바인딩 UUID는 유지한다. `PlayerRunStateClientProjectionSupportLogic.BuildPlayerMemberHud`는 활성 이벤트 효과를 `commonStatusRefs`와 대원별 `statusRefs`로 분리한다. 전체 대상 효과는 기동력 아래 공통 줄에 한 번만, 개인 효과는 HP바 아래에 표시한다. `PartyStatusHudPresenterLogic.BuildStatusTooltip`은 카탈로그를 변경하지 않고 현재 슬롯 DTO의 수치·남은 틱을 읽는다. 진행 응답으로 표시를 갱신하며 추가 DB 요청이나 저장은 없다.
 
-정비·창고의 공통 제목/배율은 UILargeScreenLayoutLogic이 단독 소유한다. MaintenanceDetailLayoutLogic의 갤러리 렌더 및 WarehousePresentationLogic.ApplyHeader는 구 제목 좌표를 복원하지 않는다. MaintenanceDetailLayoutLogic.ArmGalleryReveal은 대원 목록에서는 `MANAGEMENT_GALLERY` 채움 창을 열어 카드·선택 대원 Quick 패널을 `UIProgressiveFillLogic`으로 순차 채우고(카드는 `Order`로 로스터 순번 자리를 잡아 앞에서부터 등장), 교관 목록에서는 준비된 셀에 ALPHA 순차 연출만 적용한다. 두 경우 모두 네이티브 레이아웃 좌표와 충돌하지 않는다. 서버 데이터 조회와 첫 셀 생성은 별도 비용으로 남는다. 우편함·이벤트·설정의 제목과 내부 배치는 각 .ui에서 지정한다.
+정비·창고의 공통 제목/배율은 UILargeScreenLayoutLogic이 단독 소유한다. MaintenanceDetailLayoutLogic의 갤러리 렌더 및 WarehousePresentationLogic.ApplyHeader는 구 제목 좌표를 복원하지 않는다. MaintenanceDetailLayoutLogic.ArmGalleryReveal은 대원 목록에서는 `MANAGEMENT_GALLERY` 채움 창을 열어 카드·선택 대원 Quick 패널을 `UIProgressiveFillLogic`으로 앞에서부터 미리 로딩한 뒤 한 장씩 등장시키고(카드는 `Order`로 로스터 순번 자리를 잡고, `WaitFor`로 초상화 로딩을 짧게 기다림), 교관 목록에서는 준비된 셀에 ALPHA 순차 연출만 적용한다. 두 경우 모두 네이티브 레이아웃 좌표와 충돌하지 않는다. 서버 데이터 조회와 첫 셀 생성은 별도 비용으로 남는다. 우편함·이벤트·설정의 제목과 내부 배치는 각 .ui에서 지정한다.
 
 - 2026-09-16 안전 영역 정렬: `UILargeScreenLayoutLogic.Apply`의 모든 L 화면은 안전 영역 중앙과 전체 폭으로 배치한다. 비대칭 좌우 여백을 본문 폭에서 중복 차감하지 않는다. 전체 화면 배경·상단 장식만 실제 화면 중심 오프셋을 사용한다. 본부 자원 3종은 하나의 `ResourceChip` 배경으로 감싸며, 차원결정 숫자 오른쪽 여백을 줄인다. 미니게임 테스트·운영 버튼은 시설 패널 하단 안쪽에 배치한다.
 
@@ -1394,8 +1401,88 @@ LiveOps·개인 우편·진단의 운영 주기와 보관 한도는 공개 `Oper
 
 8차 리뷰에서는 실제 유저 공개 소대가 매칭된 뒤 `SupportBuildRunParties`가 개인 ID 없는 스냅샷을 멤버 HP 초기화로 넘겨 `MEMBER_HP_CHARACTER_ID_MISSING`으로 입장에 실패하는 문제를 재현했다. 공통 수동·자동 파티 생성 경계에서 공개 라이벌의 복사본에만 파티·슬롯 기반 런 내부 ID를 부여한다. 원본 공개 소대의 익명성과 기존 플레이어·AI·리그 ID를 보존하며, 멤버별 피해·전투 준비·결과 반영·JSON 복원·재공개를 회귀로 확인한다. 개인 ID 없는 플레이어 데이터는 계속 거절한다.
 
+8차 검증은 라이벌·리그·전술 매복·NPC 명령·패배 복구·콘텐츠 복구 회귀의 서로 다른 63건을 통과했다. 최초 실행의 전술 매복 7건은 fixture의 `BuildEventCombatStatuses`·`GetEventEffectBp`·`GetTuning` 누락으로 실패했고, 실제 메서드 로드와 부분 클래스 캐시 재로딩을 보완한 뒤 해당 12건을 재검증했다. 기대값은 변경하지 않았다. Maker는 `FIXTURE_PUBLIC_RUN manualParties=8 autoParties=8 users=2 hpBp=7500 battlePrepared=1 anonymousSource=1`과 `FIXTURE_PASS checks=50 users=2 storageWrites=0`을 확인했다. 수동·자동 전체 파티 생성과 실제 라이벌 전투 준비 경계를 실행했으며 해당 실행 normal 오류 0건·build 오류 0·경고 54건이다. 게시 DB의 실제 두 계정 매칭·다이아 등록 거래·전체 경기 완주와 이전 확장 실패를 통과로 확대하지 않는다.
+
 ### 생명의 샘 회복과 부상 정산
 
 `DungeonEventLogic.RecoverPartyFully`가 canonical 멤버 HP를 100%로 복원하고 snapshot의 `injurySeverity`를 NONE으로 바꾼다. 대상 ID는 `party.curedInjuryCharacterIds`에 기록하고 이전 `resolvedCombatInjuries`에 `healed=true`를 붙인다. 전투 중복 처리 기록은 보존하며 기존 예약 부상 원인을 해제한다. `SettlementRewardSupportLogic.SupportApplyInjuries`는 해당 대원의 기존 계정 부상을 먼저 해제한 뒤 치료되지 않은 후속 부상 사실을 적용한다. 현재 멤버 투영은 치료 표시가 붙은 과거 부상을 제외한다.
 
 `TEMP_DAMAGE_TAKEN`은 파티 이벤트 시계에서 50틱 유지하며 직접 피해·지속 피해·탐험 환경 피해를 1.2배로 만든다. permanent 전투 수치는 변경하지 않는다. 전투 진입 시 활성 효과를 동결하는 기존 규칙을 따라 해당 전투 종료까지 유지하고 만료 뒤 진입하는 전투에는 전달하지 않는다.
+
+숙련도 환급 응답: `SkillProjectionDomainLogic.AttachMasteryRefundResult`는 커밋 성공 스냅샷에 일시적 `masteryRefund={stones,preserved,duplicate}`를 붙인다. Characters·Inventory 저장 형식이나 RPC 시그니처는 바꾸지 않는다. `GrowthChoiceLogic`은 같은 대상 스킬의 숙련도·메타데이터를 보존하고 미결 선택만 해결한다. `ExpeditionMaintenanceGrowthPolicyLogic`의 `skillMastery` 투영으로 레벨업 확인창도 현재 숙련도를 읽는다. 스킬 관리·레벨업 확인창의 예상 돌 개수와 성공 후 실제 지급 피드백은 분리하며, `MasteryRefundPolicyText`는 현행 환급률·돌 경험치를 한국어·영어 문구에 치환한다.
+
+
+2026-09-30 응답 유실 복구: `GameRequestBridgeSessionLogic.RequestLoad`는 클라이언트가 실제 정적 콘텐츠 캐시를 보유하는지 전달받아 bootstrap 포함 여부를 선택한다. 응답 생성만으로 수신 완료를 가정하지 않으며, 캐시가 있는 화면 조회는 기존 일반 스냅샷 병합을 유지한다. `TutorialFlowLogic`은 초기 지급 응답이 15초 동안 없으면 상관 ID를 가진 최신 Load로 서버 상태를 확인한다. 미지급인 같은 세대만 다시 요청하며, 지급 완료·리셋 세대·완료/건너뛰기는 대기를 해제한다. 지급 영수증과 세대 검증은 기존 서버 경로가 담당한다. `PendingJobComponent.MigrateToCurrent`는 jobs·lifecycle과 같은 작업사본에 누락된 marketReleaseOutbox를 추가하여 한 번의 RestorePayload로 반영한다. 기존 outbox와 영수증은 덮어쓰지 않는다.
+
+
+2026-09-30 수동 탐험 복구: 빈 ActiveRun 조회에서 새 유료 StartRun을 생성할 수 있는 목적은 명시적 INITIAL 입장뿐이다. 포기·취소·전투/terminal·시작 결과 불명 복구는 새 action ID로 입장비를 다시 청구하지 않는다. ABANDON_RECOVERY가 NONE/CLAIMED를 확인하면 본부로 복귀하며, DETAIL 재조회에서도 원래 조회 목적을 보존한다.
+
+
+2026-09-30 자동 탐험 UI 요청: 조회·시작·수령·취소·ACK는 발급 전에 방문·request ID·소대·던전·job·로딩 ticket 소유권을 기록하고 소비한다. 만료된 ticket의 Complete 실패는 강제 화면 전환 근거가 아니다. 변경 응답이 15초 없으면 새 유료 시작을 보내지 않고 소대의 권위 GetAuto만 다시 조회한다. ACK/취소 후 NONE은 완료 복귀하고, 아직 남은 job은 명시 조작을 허용한다. 연맹 결과 종료는 현재 handoff만 자동 정산 화면으로 복귀해 소유 ACK를 요청하며, 슬롯 해제 후 성장 큐가 시작되는 기존 순서를 유지한다.
+
+
+2026-09-30 Load 캐시 신선도: 실제 Load 발급 시 요청 ID와 snapshot 무효화 세대를 기록하며, 최신 발급 요청이 같은 세대에서 돌아온 경우만 일반 스냅샷 캐시에 저장한다. 변경 응답이나 명시 무효화 후 늦은 Load는 기존 신선한 캐시를 덮어쓰지 않는다. 정적 콘텐츠 병합·정확한 요청 ID의 UI 전달은 유지하며, ActiveRun.version 하나로 다른 도메인의 신선도를 판단하지 않는다.
+
+
+2026-09-30 정비·시설 응답 소유권: 정비 controller의 실제 변경 호출은 context port로 발급 ID와 대원·아이템·정책 편집·확인창 세대를 기록한다. 다른 편집 맥락의 성공/실패는 현재 편집을 닫지 않으며, 공통 스냅샷 재조회는 편집과 확인창이 비어 있을 때 별도로 수행한다. 시설 facade와 clinic은 실제 발급 ID·방문 모드·대원 및 변경 세대를 추적한다. 이전 시설 조회나 이전 변경 payload는 Snapshot을 덮어쓰지 않고 권위 조회로 갱신한다. 기존 모달 소유권과 정비 판매 확인 경로는 유지한다.
+
+R047 정산 복구: 로그인은 durable 초안의 `INVENTORY_FULL`과 `BLOCKED_USER_CHOICE`를 복구 가능한 대기로 유지한다. 사용자 선택 대기는 현재 서버 선택 상태를 `CREATE_LEVELUP_OFFERS`에서 다시 검사하며 앞선 지급 단계는 반복하지 않는다. 수동 정산 대기 초안은 새 revision 키로 저장하고 계정 커밋 성공 뒤 RAM을 공개한다. 계정 저장 실패·불명 시 이전 초안 참조와 RAM을 보존하며 기존 저장 차단 정책은 유지한다.
+
+R047 성장 큐 응답 복구: 조회·성장 확정 대기는 방문 소유 요청 ID와 15초 기한을 사용한다. 무응답은 캐시를 우회한 최신 snapshot 조회로 복구한다. 확정 응답 유실은 원래 offer의 서버 상태를 먼저 확인하고, 여전히 PENDING일 때만 동일 요청 ID로 재전송한다. 처리된 offer는 요약·선택·다음 단계로 진행하며 새 유료 성장 요청을 만들지 않는다. 늦은 조회는 교체된 요청 ID로 거절한다.
+
+R047 로그인 정산 접근: 공개 snapshot에는 private 초안 키 대신 `settlementRecoveryState`만 포함한다. 최초 HOME 진입은 기존 탐험 슬롯 정리 소유자가 최신 상태를 조회해 끝난 정산을 재청구한다. 인벤토리 부족은 공통 안내에서 창고로 진입하고 HOME에서 같은 정산을 재시도한다. 사용자 선택 부족은 최신 전체 snapshot으로 기존 성장 요약·스킬 선택 큐를 진행하고, 완료 콜백은 최신 버전 조회 후 원래 run/job의 정산만 다시 청구한다. 실행 중 탐험 이어하기나 신규 입장은 하지 않는다.
+
+
+### 숙련도 V2 출력 적용 (R085-01/-04, 2026-09-30)
+
+`SkillMasteryScalingLogic.ScaleMonsterPassive`는 원본을 깊은 복사한 뒤 `parameters.v2`의 실제 패시브 계수도 종류별 출력/민감 배율로 보정한다. 보호막·회복·피해·공격/마나 출력은 출력 곡선, 경감·회피·감속·흡수율은 민감 곡선을 사용한다. 작성된 HP 상한, 타수·대상수·범위·제어시간·발동 간격은 바꾸지 않는다. `ScaleSlotUniqueRule`은 5번 슬롯 고유스킬의 `hpBonusBp`도 출력 곡선에 포함하며 별도 고유 슬롯에는 적용하지 않는다. Maker·실 전투 검증은 별도이며 이 항목은 구현 사실이다.
+
+
+### 숙련의 돌 요청 대상 계약 (R085-02, 2026-09-30)
+
+`SkillMasteryUILogic`은 각 투입 행에 열었을 때의 `expectedSkillId`·`expectedCharacterVersion`을 포함한다. `SkillEquipmentApplicationLogic`은 권위 Characters 버전을 전달하고, `PlanStoneSpend`는 비용/XP 변경 전에 현재 슬롯 ID·Characters 버전을 비교해 불일치는 `VERSION_CONFLICT`로 거절한다. 새 요청 영수증 지문은 이 대상 정보와 인벤토리 예상 버전도 포함한다. 완료 영수증 비교는 새 대상 검사보다 먼저이며, 구형 완료 요청 지문과 기존 중복 지급 방지는 유지한다. 무료 A→B→A 교체도 Characters 버전으로 검출한다. 유료 작업 자동 재시도는 추가하지 않는다.
+
+R047 자동 정산 보완: durable 자동 초안도 기존 커밋 참조를 덮지 않는 revision 키로 저장한다. 계정 커밋 성공 후에만 같은 접속의 RAM job을 공개하고 이전 초안을 정리한다. 초안 참조가 있으면 RAM 유무와 관계없이 그 초안을 읽으며, 읽기 실패를 새 정산으로 대체하지 않는다. 확정 실패·저장 불명은 기존 초안과 RAM을 보존한다.
+
+R047 복구 UI 보완: 성장 요약·선택의 내부 왕복만 완료 콜백 소유권을 유지한다. 사용자가 다른 화면으로 명시적으로 이동하면 복구 방문과 대기 요청을 무효화하여 늦은 응답이 HOME을 열지 않는다. 재청구 후 조회는 최초 수동/자동 ID 집합 밖의 새 탐험을 정리하지 않는다. 빈 ID도 해당 종류의 소유 대상 없음으로 취급한다.
+
+
+### 하위 스킬 창과 정비 부모 갱신 (R085-03/R003-F3, 2026-09-30)
+
+숙련도 투입과 고유·5번 슬롯 고유 장착의 실제 하위 창 요청은 `TrackChildSkillMutation`으로 정비 방문·대원·부모 화면·편집/확인 세대에 등록한다. 일치 응답은 부모의 전체 권위 `requireFresh` 조회를 예약하며, 늦은 이전 방문/대원의 성공 payload를 직접 적용하거나 현재 편집/확인창을 취소하지 않는다. 실패 부작용도 소유권 검사 뒤에만 적용한다. 숙련도 창은 확정 시 닫히므로 일치 실패는 공통 알림으로 표시하고 버전 충돌은 조회만 수행한다. 전투 준비 부모는 정비 소비자로 등록하지 않으며 기존 팝업 소유권을 유지한다. `R003-F3`는 같은 부모 갱신 결함으로 중복 집계하지 않는다.
+
+
+R003 메타 표시 정합: 대원 상세 기록과 개명은 상세 헤더의 선택 대원 ID를 기준으로 조회하며, 동일 경력 범위 재클릭은 선택을 바꾸지 않는다. 실제 범위 전환은 헤더·기록 ID를 함께 변경하고 메타 조회 대기 중 개명을 막는다. 상세/갤러리 메타 조회 및 개명·교관 성향 요청은 실제 발급 ID·방문·대원·발급 순서로 응답을 소유한다. 이전 조회가 최신 변경 뒤에 도착해도 적용하지 않고 대원 데이터 버전을 역행시키지 않는다. 다른 기능의 메타 응답은 이 화면 편집을 초기화하지 않는다.
+
+
+R003 장비 상세 오류·각인 복귀: 소유권이 일치하는 상세 장비 장착/교체/해제/최적화 실패는 숨긴 정비 StatusText 대신 공통 알림에서도 표시한다. 버전 충돌은 같은 대원·슬롯의 권위 조회만 예약하고 장비 변경을 자동 재전송하지 않는다. 각인 진입은 실제 부모 화면·대원·상세 탭을 보관하고, 상세 복귀 시 동일 대원·탭의 실제 상세 열기 계약으로 새 방문을 연다. 이전 각인 방문 종료 뒤 중복 닫기는 새 화면을 이동시키지 않는다.
+
+
+R004 외형 표시 복구: 유료 외형 거래 완료 신호가 확인되면 동일 작업의 표시 실패는 메타 Snapshot 조회만 재시도한다. 일치하는 조회 성공 후에만 대기를 해제하며, 이전 조회/유료 응답이 새 표시 복구를 완료시키지 않는다. 완료 여부가 불명확한 작업은 기존 동일 operation ID 영수증 재확인을 유지한다. 외형 화면의 뒤로가기와 X는 무료 프리셋 내부 확인창을 먼저 닫고 편집 선택을 보존한다.
+
+
+R003 상세 메타 조회 복구: MEMBER_DETAIL의 실제 대원·방문과 일치하는 조회에 제한시간을 적용한다. 첫 유실은 새 상관 ID로 권위 조회를 한 번 자동 복구하며, 재유실은 기록 범위 버튼을 통한 조회 재시도로 회복한다. 조회 미확정 상태에서는 개명 등 대원 변경을 허용하지 않고, 만료된 조회의 늦은 응답은 소유권에서 제거한다. 숨겨진 외형 호환 루트의 Enable 값은 상세 조회 제한시간 기준이 아니다.
+
+
+R093 우편 표시와 응답 소유권: 유료 수정 첨부는 운영자 승인 FROZEN 우편일 때 유료로 표시하며 그 외에는 서버와 동일하게 무료 수정으로 표시한다. 개별 수령으로 운영 감사 일괄 한도를 넘는 우편도 정리할 수 있고 한도 자체는 유지한다. 조회·읽기·수령·일괄 수령의 성공/실패는 실제 발급 ID, 방문, 우편 종류와 발급 순서를 확인한 뒤에만 현재 목록과 문구를 변경한다. 동일 우편 선택은 최신 목록에 남아 있으면 보존한다.
+
+
+R093 전역 우편 온라인 반영: 공유 캠페인 CAS 뒤 대상 계정은 기존 RunAccountOperation 비대기 입구에서 최신 캠페인을 읽고 우편함 변경·저장 전체를 실행한다. 다른 업무/운영 명령이 해당 계정을 보유하면 메모리를 변경하지 않고 대상 coordinator에 반영 대기 표시만 남긴다. 기존 개인 우편 폴링 또는 다음 우편 조회/읽기/수령의 이미 소유한 업무 경계에서 최신 캠페인을 먼저 반영한다. 운영자=대상 및 상호 운영 명령은 계정 잠금을 중첩 대기하지 않는다. 로그인은 기존 배타적 bootstrap 훅을 유지하며 별도 세션 소유권 체계는 추가하지 않는다.
+
+
+R051 시설 요청 안전성: 정찰의 명시적 슬롯이 점유돼 있으면 다른 빈 슬롯으로 바꾸지 않고 출발 전에 거절한다. 자동 빈 슬롯 배정은 슬롯 미지정에만 적용한다. 교관 성향은 tendencyResolved 확정 뒤 다른 성향으로 변경할 수 없으며, 기존 operation 영수증 재전송과 같은 확정 성향의 무변경 응답을 유지한다. 구형 미확정 기본 성향과 최초 동률 후보 선택은 허용한다.
+
+
+R051 정찰 클라이언트 복구: 방문 내 슬롯별 출발 ID를 보관해 무응답 대기 중 동일 슬롯의 새 유료 ID 발급을 막는다. 제한시간에는 권위 GetLifecycle만 조회한다. 원 슬롯이 진행/완료 상태이면 입력을 정상 상태로 복원하고, 비어 있으면 사용자 재입력도 원 출발 ID를 재사용한다. 닫기/새 방문은 기존 요청 소유권과 함께 대기를 무효화한다. GetLifecycle 응답은 별도로 진행 중인 정찰 수령 대상 ID를 소비하지 않는다.
+
+
+R052 진료소 표시·무응답 복구: 열린 즉시완료 창은 타이머와 최신 snapshot에서 원 치료 job의 자연 완료 경계를 재평가한다. 등록 때 정해진 즉시 가격은 유지하며 자연 완료 후만 무료로 표시한다. 요청 유실의 제한시간은 변경 명령이 아닌 방문 소유 권위 조회를 보낸다. 원 job/등록 대상의 완료가 확인되면 Busy를 해제하고, 아직 미처리이면 사용자 확인은 원 operation ID와 원 대원/job/슬롯으로만 재시도한다. 닫기/재시작은 조회 소유권까지 무효화한다.
+
+
+R093 순서 보완: 소유 응답의 수용 순서는 성공과 실패 모두에서 전진한다. 새 실패는 현재 목록을 변경하지 않지만 그보다 이전의 성공 목록이 뒤늦게 현재 오류·선택을 덮는 것은 거절한다. 이후 새 권위 조회는 정상 갱신할 수 있다.
+
+
+R071 일반 상점 구매 계약: 신규 일반 구매 ID는 권위 Resources.dataVersion을 포함한 shop-v<version>:<GUID> 형식이다. 보존된 shop-purchase 영수증은 기존 ID/상품/수량 중복 응답을 먼저 반환한다. 영수증이 없으면 ID의 버전이 현재 권위 버전과 같을 때만 새 거래를 허용하고, 오래된/구형 ID는 SHOP_REQUEST_EXPIRED로 비용 전에 거절한다. 최근 64개 및 byte 정리 정책을 늘리거나 무제한 pin을 복원하지 않는다. 일반 상점과 외형 변경권 구매 호출자 모두 이 계약을 사용하며 WorldShop 영구 영수증 경로는 별도다. 영구 COSMETIC 보유는 상품 DTO accountPurchased와 purchaseAvailable에 반영하지만 월정액 연장 구매는 계속 허용한다.
+
+
+R071 상점 무응답·일일 지급 표시: 일반 구매는 원 구매 ID/상품/수량을 보관한다. 제한시간에는 GetShop 권위 조회만 수행해 입력 잠금을 복구하고, 사용자 재확인도 원 구매 ID만 재전송한다. 응답 유실에 새 GUID 구매를 자동 발행하지 않으며, 미확정 주문은 화면 재진입에도 새 거래로 대체하지 않는다. 월정액 일일 지급은 SHOP_CHANGED를 통해 열린 상점의 GetShop을 새로 조회하며, 구매 중 통지는 결과 처리 뒤로 미룬다. 일반 Load snapshot을 상점 DTO로 소비하지 않는다.
