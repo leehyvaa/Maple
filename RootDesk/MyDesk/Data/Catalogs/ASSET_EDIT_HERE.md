@@ -4,7 +4,7 @@
 
 각성석은 공식 36×36 sprite로 교체했다. `awakening_stone_low`는 영웅(EPIC)·`6f3d797ca1234dd989128332adda6b2a`, `awakening_stone_mid`는 전설(LEGENDARY)·`d30b9d54d2a2457088d943c414e98da3`, `awakening_stone_high`는 궁극(ULTIMATE)·`1eeea5c318854f79aa5ccff84fc7d085`를 사용한다. 이름·표시 등급만 상향하며 기존 잠재력 상한 80·90·100과 저장 ID는 유지한다. manifest의 `official` 항목은 이전 생성 PNG를 표시 캐시에 사용하지 않는다.
 
-아이템·상점 생성 아이콘 105종은 `Assets/UI/ItemIcons/manifest.json`의 PNG·프롬프트·그룹 `D3vBO` RUID를 정본으로 관리한다. `GrowthItemCatalogData`와 탐험 가방의 `PresentationAssetData`·`PresentationAssetVariantData`를 함께 갱신한다. 마나석 3종과 이용권 6종은 개별 EXACT 행을 사용하며 보물 열쇠는 `UI.REWARD_ITEM.TREASURE_KEY`로 희귀 자원과 분리한다. 차원결정·스킬석·원정대 이름 변경권은 기존 아이콘을 유지한다. 차원결정 파편은 `SourceAssets/ItemIconAB_20260929/B_codex/01_dimension_crystal_fragment.png`를 그룹 등록한 `b45fe7d3211b45098181611996872848`로 교체했으며 `GrowthItemCatalogData`·`LeagueRewardChestData`·`PresentationAssetData`·`PresentationAssetVariantData`가 같은 RUID를 쓴다. 숙련의 돌(녹색 에메랄드 컷)·마법 각인 정제석(룬 결정 큐브)·승급 가속권(회중시계)·전승 보조제(플라스크)·외형 변경권(가위와 빗)·이름 변경권(깃펜과 잉크병)은 `SourceAssets/sample/` 샘플 중 선택본으로 교체했고, 교체 전 PNG는 `SourceAssets/sample/_replaced_originals/`에 있다. Maker에서 104종 로드 성공·실패 0건, 상점 `OPEN_SHOP` 경로 및 전용 상품 아이콘 조회를 확인했다.
+아이템·상점 생성 아이콘 105종은 `Assets/UI/ItemIcons/manifest.json`의 PNG·프롬프트·그룹 `D3vBO` RUID를 정본으로 관리한다. `GrowthItemCatalogData`와 탐험 가방의 `PresentationAssetData`·`PresentationAssetVariantData`를 함께 갱신한다. 마나석 3종과 이용권 6종은 개별 EXACT 행을 사용하며 보물 열쇠는 `UI.REWARD_ITEM.TREASURE_KEY`로 희귀 자원과 분리한다. 차원결정·원정대 이름 변경권은 기존 아이콘을 유지한다. 스킬석은 Assets/UI/SkillStones/manifest.json의 그룹 D3vBO 배경 5종을 사용한다. MonsterSkillData.grade에 따라 COMMON 회색·RARE 초록·EPIC 파랑·LEGENDARY 보라·ULTIMATE 금색을 선택하고, 중앙에 해당 스킬의 iconRuid를 흰 바탕으로 합성한다. GrowthItemCatalogData.csv의 skill_stone. PREFIX는 일반 등급 폴백이며 실제 배경은 GrowthItemCatalogLogic.GetSkillStoneVisual과 UI.SKILL_STONE.<GRADE>로 조회한다. 창고·가방·보상·드롭 미리보기/연출·상점·스킬 관리가 공용 SkillStoneIconPresentationLogic을 사용한다. 이름·저장 ID·스킬별 등급은 유지한다. GameCatalog/index.html의 아이템 탭은 5등급 카드와 스킬 선택으로 합성을 보여주며, SourceAssets/skill/skill_stone_grades/index.html은 큰 미리보기 및 84/64/36px 비교를 제공한다. UI 재생성 빌더는 patch_skill_stone_icons.cjs의 공용 레이어를 적용한다. 차원결정 파편은 `SourceAssets/ItemIconAB_20260929/B_codex/01_dimension_crystal_fragment.png`를 그룹 등록한 `b45fe7d3211b45098181611996872848`로 교체했으며 `GrowthItemCatalogData`·`LeagueRewardChestData`·`PresentationAssetData`·`PresentationAssetVariantData`가 같은 RUID를 쓴다. 숙련의 돌(녹색 에메랄드 컷)·마법 각인 정제석(룬 결정 큐브)·승급 즉시완료권(회중시계)·전승 보조제(플라스크)·외형 변경권(가위와 빗)·이름 변경권(깃펜과 잉크병)은 `SourceAssets/sample/` 샘플 중 선택본으로 교체했고, 교체 전 PNG는 `SourceAssets/sample/_replaced_originals/`에 있다. Maker에서 104종 로드 성공·실패 0건, 상점 `OPEN_SHOP` 경로 및 전용 상품 아이콘 조회를 확인했다.
 
 몬스터 스킬 v2 바위 장애물은 `PlacementCombatPresenterLogic:SpawnObstacle`에서 공식 sprite `7cb7abdeb4294018acb6c0565908a0a9`(128×124)를 사용한다. `SKILL_AREA`는 기존 몬스터 스킬의 검증된 hit/caster animationclip을 영역 크기에 맞춰 반복 표시하고 서버 만료 시각에 정리한다. 투사체형 v2 스킬은 해당 스킬의 caster clip을 비행 표시로 재사용한다.
 
@@ -115,7 +115,7 @@
 
 수치·확률·비용·시간·저장 스키마를 바꾸려면 같은 폴더의 `DATA_EDIT_HERE.md`에서 도메인별 원본 CSV를 먼저 찾습니다.
 
-아바타 후보 수와 보유 날개 이름은 서버의 `appearanceOptions` DTO로 자동 투영됩니다. 헤어·얼굴·모자·상의·한벌옷·하의·장갑·신발·망토 후보를 추가하거나 날개 상품을 교체할 때 `CharacterDetailUILogic.mlua`에 후보 수를 하드코딩하지 마세요. 일반 `cape`와 캐시 날개는 같은 Cape 슬롯을 사용하며 날개 선택 시 날개 RUID가 우선합니다.
+아바타 후보 수와 보유 날개 이름은 서버의 `appearanceOptions` DTO로 자동 투영됩니다. 피부색·귀 모양·헤어·얼굴·얼굴 장식·눈 장식·귀걸이·모자·상의·한벌옷·하의·장갑·신발·망토 후보를 추가하거나 날개 상품을 교체할 때 `CharacterDetailUILogic.mlua`에 후보 수를 하드코딩하지 마세요. 일반 `cape`와 캐시 날개는 같은 Cape 슬롯을 사용하며 날개 선택 시 날개 RUID가 우선합니다.
 
 ### 배치 전투 표시 (2026-09-11 통합 기준)
 
@@ -140,6 +140,8 @@ Maker Workspace에서 두 이미지 항목은 `MyDesk/UIAssets/Currency`에 둔�
 `tools/msw/builders/patch_expedition_header.cjs`가 `ui/HeadquartersUI.ui`의 `ExpeditionHeader`를 UIBuilder로 생성한다. 원정대 링은 96분할 PolygonGUI 바탕(반경 39)·경험치 부채꼴·중앙 덮개(반경 33)로 표시한다. 이전 원형 스프라이트 렌더러는 비활성이다. 채움은 #57D6C1, 빈 링은 #718299, 중앙은 #2D3F56이다. 숫자는 LevelRing/Value/Label 자식 TextGUI에 바인딩하여 도형보다 위에 그린다. 원정대 마크는 기존 `LeagueEmblemData.csv`와 프로필 선택을 따른다. 설정 아이콘은 42px 네모와 회전한 흰색 직사각형 세 개로 구성한다. 이름 너비는 최대 212px 안에서 조절하고 버튼을 그 오른쪽에 붙여 재화 HUD와 겹치지 않게 한다.
 
 ## 최초 실행·탐험 로딩
+
+임무·업적 목록 게이지도 `Assets/Loading/manifest.json`의 기존 bar RUID(`9c90236aa2d2448e9ebb0836e75025ed`, D3vBO)를 재사용한다. `tools/msw/builders/lib/objective_progress_bar.cjs`는 원본 2172×724 중 본체 영역 `(100, 323, 1972, 75)`를 게이지 폭×16px에 맞춰 배치하고 Mask로 투명 여백·광원을 자른다. Track은 Simple, Fill은 로딩바와 같은 수평 Filled이며 그림 폭을 진행률에 따라 줄이지 않는다. 원본 교체 시 이 본체 영역도 확인한다.
 
 테마 그림은 `Assets/Loading/`의 PNG와 manifest를 참조하고 `LoadingScreenData.csv`의 RUID를 교체한다. 월드 그룹 D3vBO의 리소스를 사용한다. 현재 고유 그림은 3종으로 원본(1672×941)과 PHONE/TABLET 축소본 6장을 보유한다. 축소본은 `SourceAssets/Selected_Loading_Resized/`에 있고 그룹 RUID는 manifest에 기록한다. 로딩 배경은 `phoneRuid`(960×540)·`tabletRuid`(1280×720)·원본 `ruid`(1672×941)를 화면 크기에 따라 3단계로 선택한다. 유효 가로폭은 min(ScreenWidth, ScreenHeight×16/9)이며 첫 선택은 1440px 이하 PHONE, 1440px 초과·1840px 미만 TABLET, 1840px 이상 ORIGINAL이다. 표시 중 0.2초마다 크기를 확인하고 약 0.3초 이상 안정된 뒤 PHONE→TABLET는 1560px 초과, TABLET→PHONE은 1320px 미만에서 교체한다. ORIGINAL 승급은 1880px 이상, ORIGINAL에서 축소본으로 전환은 1760px 미만이다(1320px 미만이면 PHONE으로 직접 전환). 새 이미지를 preload한 뒤 교체하며 실패하면 기존 이미지를 유지하고 2초 후 재시도한다. 세션·크기 변경으로 오래된 응답을 무효화하고 팁·진행률·최소 표시시간은 초기화하지 않는다. 사용자 선택 원본은 SourceAssets/party_10_forest.png, party_08_snow.png, party_10_ruins.png다. FOREST는 포레스트10, SNOW는 스노우8, RUINS는 루인10을 사용하고 LAVA·CANYON은 루인10 RUID를 임시 공유한다. 기존 5개 RUID는 사용 목록에서 제외했다. 배경에 팁·진행바를 굽지 않고 하단 약 18%에 별도 UI로 표시한다. RUID를 바꾸면 카탈로그 생성기의 기본값과 UI 빌더의 기본 숲 RUID도 함께 갱신한다. 로딩바·레이아웃은 `tools/msw/builders/build_illustrated_loading_ui.cjs`로 수정하며 bar preload RUID도 `IllustratedLoadingLogic`과 동기화한다. 생성 프롬프트는 `Assets/Loading/README.md`에 기록했다.
 
@@ -192,9 +194,9 @@ Maker Workspace에서 두 이미지 항목은 `MyDesk/UIAssets/Currency`에 둔�
 - `SkillSourceData.csv`: 전사·도적·궁수·마법사·해적 12개 직업 분기, 스킬트리 357행. 원본 이름·ID·최대 레벨·레벨별 수치를 보존한다. 숫자 ID가 없는 원본 5행은 빈 ID와 안정적인 로컬 키를 사용한다.
 - `SkillSourceVisualData.csv`: 스킬별 리소스 패키지·아이콘 RUID·이름/ID 일치 상태·애니메이션 확보 상태 357행.
 - `SkillSourceAnimationData.csv`: 찾은 패키지의 모든 animationclip 역할/변형 694행, 고유 RUID 501개.
-- `SkillSourceCatalogLogic`과 원본 3개 CSV는 과거 저장·리플레이 해석용 내부 호환 자료다. 현행 시연·선택·필수 시작 로드에서 제외한다. 시연과 보유 스킬의 정본은 `UniqueSkillEvolutionData` 10계열/50단계와 `MonsterSkillData` 151종이다.
+- `SkillSourceCatalogLogic`과 원본 3개 CSV는 과거 저장·리플레이 해석용 내부 호환 자료다. 현행 시연·선택·필수 시작 로드에서 제외한다. 시연과 보유 스킬의 정본은 `UniqueSkillEvolutionData` 일반 고유스킬 1~5차/50종와 `MonsterSkillData` 151종이다.
 - 에너지 볼트 원본 ID `2001004`는 공식 리소스 검색에 패키지가 없어 기존 이름 대응 후보 `skill/200.img/skill/2001008`을 유지한다. `ball`(`d393500fd23f4537a2dd1f65089fc4a1`) → `hit/0` 순서로 재생하며 현대 리소스를 구버전 원본과 동일하다고 표시하지 않는다. 럭키 세븐 `effect`(`0ae88fa494e743158da6ddb81c0c55f2`)의 프레임 피벗 X가 약 104~111px인 점을 공식 리소스 상세로 확인했고, 재생 코드에서 원점을 보정한다. 원본 카탈로그·리소스 자체는 수정하지 않는다.
-- 기존 `unique_first_job_*` 및 이전 고유 스킬은 캐릭터 로드 시 10계열로 전환한다. 구형 일반 슬롯은 몬스터 스킬로 전환하며 레벨·숙련도·빈 슬롯을 유지한다. 기존 정의는 저장 해석용이며 신규 선택 목록에 포함하지 않는다. 전환 구현: `CharacterDomainLogic:BackfillCharacterSkills`, `SkillDefinitionCatalogLogic:ResolveRetiredSlotSkill`.
+- 기존 `unique_first_job_*` 및 이전 고유 스킬은 캐릭터 로드 시 이미 획득한 스킬 목록으로 이관하고 이후 승급은 차수별 독립 추첨한다. 구형 일반 슬롯은 몬스터 스킬로 전환하며 레벨·숙련도·빈 슬롯을 유지한다. 기존 정의는 저장 해석용이며 신규 선택 목록에 포함하지 않는다. 전환 구현: `CharacterDomainLogic:BackfillCharacterSkills`, `SkillDefinitionCatalogLogic:ResolveRetiredSlotSkill`.
 - 상세 결과와 재검토 대상: `Archive/Operations/20260911/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.
 
 - 탐험 발자국: `Assets/UI/Exploration/footprints.png`, 등록 RUID `dfed2717bb6944e880a4c982925f3c8b`. `patch_exploration_journal_ui.cjs`의 FootprintLayer 템플릿에서 사용합니다.
@@ -221,6 +223,8 @@ L 화면은 텍스트 `<` 뒤로가기와 조건부 집 모양 홈 버튼을 사
 
 치료소 슬롯의 +는 텍스트이며, 카드·업그레이드 확인창은 기존 시설 테마를 재사용한다. 구성은 `patch_facility_clinic_ui.cjs`, 미니게임 테스트 화면은 `patch_minigame_test_ui.cjs`에서 관리한다. 하급·중급·상급 광석 창고 아이콘은 `GrowthItemCatalogData.csv.iconImageRuid`와 기존 `PresentationAssetData.csv` 매핑을 사용한다. 제거한 메인 안내 버튼을 UI 재생성 과정에서 다시 노출하지 않는다.
 
+본부 `LiveOpsButton/NotificationBadge`는 이벤트·공지 알림 점입니다. `NotificationBadgeLogic.EventBadgeRoot`에 UUID를 바인딩하고 목표 메뉴와 같은 `ThemeDot` 이미지·크기·부모 오프셋을 사용합니다. 재생성 시 `patch_notification_badges.cjs`의 `EventBadgeRoot`와 `patch_home_blue_soft_volume.cjs`의 ThemeDot 적용을 함께 유지합니다.
+
 ### 창고 카드·배지 리소스 (2026-09-14)
 
 장비 카드 LevelBadge와 P/M 배경은 기존 d7982a45762a4fb2b74cdbecf65dff17을 재사용한다. 카드 레벨은 MotionContent 자식으로 아이콘보다 위에 표시한다. patch_warehouse_detail_and_back.cjs가 창고·정비 M 장비 카드 레벨과 상세 P/M·툴팁을 재생성한다. 문구는 CSV, 크기·배치·색상은 빌더와 뷰 로직이 소유한다.
@@ -232,9 +236,9 @@ L 화면은 텍스트 `<` 뒤로가기와 조건부 집 모양 홈 버튼을 사
 
 정비 A2/B/C2 및 외모 D2는 기존 아바타 외형·장비·스킬 RUID를 재사용한다. 캐릭터·교관 갤러리는 임무 UI의 패널 `c26a3cc43a2347979a54ad4d35292271`과 이름 띠 `2ea3f873108a4538849929efeb21df38`을 재사용한다. 2026-09-20부터 상세 탭·성장방침·외모 후보의 선택 표시는 `patch_member_detail_blue_soft_volume.cjs`가 적용하는 Blue Soft Volume 파츠가 소유한다 — 상세 탭·외모 카테고리 선택은 `36385d1c78824b3fb424cb06c9d79613`, 비선택은 `ec1990ab72944d96b7d52caa2424fe24`, 성장 능력치 선택은 `b109e42c22724497b5bb1c1eb1f02acd`, 외모 후보 카드 선택/비선택은 `4852d4d4985b4351baaed0b8c4e4e7f9`/`6b142026b5db472c9b6b73395cf6d120`이며 모두 `ImageType.Simple`·흰색 틴트다. 이전 `50426b5b1ee44bc5a1c10355b0e9ad03` 버튼과 청록 밑줄·골드 테두리 조합은 더 이상 상세 탭 선택에 쓰지 않는다. HTML 계획서는 배열 참고이며 별도 HTML 스타일을 이식하지 않는다. 외모 후보 수는 계속 서버 `appearanceOptions`를 사용한다.
 
-## 진화 고유 스킬 (2026-09-17)
+## 일반 고유스킬 1~5차 (2026-09-30)
 
-`UniqueSkillEvolutionData.csv`는 10계열 × 5단계 = 50행이다. 고유 레벨 상한은 Lv5이며 `SkillPowerScoreData`의 `UNIQUE_LEVEL` 1~5행을 사용한다. stage 5(`_s5`)는 향후 Lv5 전용 디자인의 독립 교체 지점이며 현재는 같은 계열 stage 4의 수치·설명·시전·타격 연출을 그대로 복제하되 아이콘은 별도 이미지를 사용한다. 전승 상한 Lv4는 별도 `INHERITED_LEVEL`로 유지한다.
+`UniqueSkillEvolutionData.csv`는 현재 일반 고유스킬 차수별 10종, 총 50행이다. 고유 레벨 상한은 Lv5이며 `SkillPowerScoreData`의 `UNIQUE_LEVEL` 1~5행을 사용한다. 5차(`_s5`)는 해당 행의 전용 이름·효과·설명을 사용하는 일반 고유스킬이며 이전 차수와 연결된 캐릭터 계통을 뜻하지 않는다. 기존 시전·타격 연출 리소스와 별도 아이콘은 재사용한다. 전승 상한 Lv4는 별도 `INHERITED_LEVEL`로 유지한다.
 
 밸런스는 `parametersJson`, 이름은 `displayName`, 설명은 `descriptionTemplate`에서 편집한다. `{key}`는 그대로, `{key%}`는 BP÷100으로 출력한다. 상위 단계 행은 이전 기능을 포함한 누적 수치이며 별도 하위 핸들러를 실행하지 않는다. 계열/단계/정렬 순서와 50행 개수는 로더가 검증한다.
 
@@ -292,3 +296,15 @@ UI.DISPATCH_CHOICE.DISABLED는 비개방 변이 던전의 회색 버튼 표면�
 ### 던전 이벤트 창 스킨 (2026-09-29)
 
 던전 안 이벤트 창은 로비의 하늘색 테마 대신 어두운 남회색 석판과 청동 테두리 스킨을 쓴다. 원본·RUID·9-slice 테두리는 `Assets/UI/DungeonEvent/manifest.json`이 정본이며 그룹 `D3vBO`에 등록했다. 적용은 `tools/msw/builders/patch_dungeon_event_window_ui.cjs`가 하고, 창 안의 이야기·선택지·확률 칩·판정 태그 배치는 `ManualExplorationEventPresentationSupportLogic.ApplyEventLayout`이 뷰마다 다시 맞춘다. 판정 태그의 개인/전체는 `HIGHEST`면 개인, `SUM`·`AVERAGE`면 전체다.
+
+### 생명의 샘 일러스트
+
+`EVENT.evt_life_spring.ILLUSTRATION`은 D3vBO 그룹 리소스 저장소의 sprite `8825b7d8eeac4fb6bc27239a5f1884e7`을 사용한다. 원본은 `GameCatalog/assets/events/images/evt_life_spring.png`(1536×1024, 3:2), 생성 문구는 같은 폴더 상위 prompts.json에 보관한다. 기존 행운의 샘·낡은 제단의 어두운 과슈 화풍을 참고했다. 선택·결과 단계는 같은 일러스트를 유지하며 `TEMP_DAMAGE_TAKEN` HUD는 STATUS.VULNERABLE.ICON 그림을 공유하고 status.shared.temp_damage_taken.* 문구로 실제 효과를 설명한다. 이벤트 자체의 저주 문구는 LocaleAdventureData에 유지한다.
+
+### 공용 버프·디버프 아이콘
+
+`Assets/UI/StatusIcons`의 활성 원화는 공용 효과용 16종 + 기본 대체용 2종이며 D3vBO 그룹 sprite/skill 리소스를 사용한다. `icon_policy.json`이 활성 그림과 별칭을 결정하고 manifest.json은 실제 RUID와 퇴역한 업로드의 RUID 기록을 보관한다. 미사용·중복 전용 PNG/SVG 23쌍은 활성 파일에서 제거했다. `apply_catalog.py`가 상태·자산·PC/mobile variant·로케일 카탈로그를 함께 맞춘다. 약화/피해량 감소, 취약/받는 피해량 증가는 그림만 공유하고 각 효과 판정을 유지한다. 전용 스킬 아이콘이 있으면 우선하며 HUD는 그림 전체를 틴트하지 않는다. `GameCatalog/index.html` 스킬 탭은 기본 대체용 2종을 숨기고 효과용 16종의 사용 효과를 표시한다.
+
+보상·약탈 정산의 보급은 `UI.REWARD_ITEM.SUPPLY`에 연결한 기존 고기 sprite `8f60ea094565421192284c7b364382d5`를 사용한다. PC/Mobile 변형과 탐험 HUD `SupplyChip` 재생성도 이 키를 공유한다. 보급은 세션 보급 수치이며 저장 아이템 행을 추가하지 않는다. `RewardSummaryUILogic.BindResourceIcon`은 전용 자원 표시가 없는 재화와 `ITEM` 기본형을 `GrowthItemCatalogLogic`의 이름·아이콘으로 표시하며, 빈 매핑은 경고를 남긴다.
+
+외모 변경 확장 카탈로그: 피부 22개·귀 모양 4개·귀걸이 98개·얼굴 장식 100개·눈 장식 100개를 사용한다. 2026-09-30 공식 전체 아바타 목록의 `ear-*` 4개를 Ear 슬롯으로 분리했다. 헤어·얼굴의 공식 색상 그룹을 완성하는 변형 419개는 기존 인덱스 뒤에 추가하고 `colorVariantOnly=true`로 신규 생성 추첨에서 제외한다. 머리(Head)는 엔진이 피부색에 맞춰 관리한다.

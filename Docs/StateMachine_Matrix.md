@@ -88,6 +88,7 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 | NODE (전투 배치 준비) | 출전 대원 짧은 탭 (`OPEN_CHARACTER_SKILLS`) | 배치 준비 중, 전투 미시작 | 전투 시작 차단, 대원 스킬 및 슬롯 조회 팝업 표시 (전투 준비 중에는 확인 전용) | SKILL_LOADOUT_POPUP |
 | SKILL_LOADOUT_POPUP | 일반 슬롯 및 스킬석 선택 후 [적용] 클릭 | 본부 정비 중, 슬롯 규칙 만족 | `RequestUseSkillStone` 요청, 스킬석 1개 소모, 슬롯 스킬 교체 및 숙련도 환급 반영 | SKILL_LOADOUT_POPUP |
 | SKILL_LOADOUT_POPUP | 고유 슬롯에서 해금 스킬 선택 후 [적용] 클릭 | 본부 정비(정비 갤러리·대원 상세), 출전·시설 작업 잠금 아님 | `RequestEquipUniqueSkill` 요청, 비용 없이 장착 단계 갱신, 스킬석 미소모 | SKILL_LOADOUT_POPUP |
+| SKILL_LOADOUT_POPUP | 5번 슬롯에서 보유 고유스킬 선택 후 확정 | 4차 승급, 본부 정비, 출전·시설 작업 잠금 아님, 동일 스킬 중복 아님 | `RequestEquipFifthSlotUniqueSkill` 요청, 무료 장착, 실제 교체만 숙련도 1·경험치 0으로 초기화, 기존 환급과 원자 저장 | SKILL_LOADOUT_POPUP |
 | SKILL_LOADOUT_POPUP | 닫기 / ESC / 부모 화면 이탈 | 항상 | 팝업 닫기 및 핸들러 해제, 부모 화면 복귀 | 부모 화면 (MANAGEMENT / NODE) |
 
 ## Promotion Personality Comparison Flow
@@ -148,9 +149,9 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
-| 수령 가능한 `SCOUT` 작업 | `ClaimLifecycleJob` | 대원 합류·장비 지급 조건 충족 | 기본 힘 ≥ 지능이면 근접, 지능 > 힘이면 원거리 Lv1 무기 1개 자동 장착. `Characters`·`Inventory`·`PendingJobs`를 같은 UnitOfWork로 저장 | 합류 완료 |
+| 수령 가능한 `SCOUT` 작업 | `ClaimLifecycleJob` | 대원 합류·장비 지급 조건 충족, 인벤토리 두 칸 확보 | 기본 힘 ≥ 지능이면 Lv1 검, 지능 > 힘이면 Lv1 스태프와 공통 Lv1 방어구를 함께 지급·자동 장착. `Characters`·`Inventory`·`PendingJobs`를 같은 UnitOfWork로 저장 | 합류 완료 |
 | 수령 가능한 `SCOUT` 작업 | 결과 수령 | 인벤토리 공간 부족 또는 무기 생성 실패 | 합류 확정과 작업 상태 변경을 보류 | 수령 가능한 상태 유지, 조건 해결 후 재시도 |
-| 수령 완료 작업 | 같은 결과 재수령 | 이미 처리된 작업 | 영입·무기 지급 반복 안 함. 무기 지급 이력은 `recruit-weapon:<characterId>`로 보존 | 완료 유지 |
+| 수령 완료 작업 | 같은 결과 재수령 | 이미 처리된 작업 | 영입·무기·방어구 지급 반복 안 함. 장비 지급 이력은 기존 `recruit-weapon:<characterId>` 키로 보존 | 완료 유지 |
 
 ## UI Entry Preparation
 
@@ -304,11 +305,11 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 | 시즌 없음 | `GetSnapshot` / `GetEntryOptions` / `BeginMatch` | 카탈로그 로드 성공 | 최하위 등급(BRONZE) 시즌 1 생성. 시드에서 상대 11팀 로스터와 30라운드 대진을 결정적으로 저작 | `REGULAR` 라운드 1 |
 | `REGULAR` | `BeginMatch` | 진행권 ≥ 1, 남은 라운드 존재, pendingMatch 없음, 활성 pendingSettlement 없음, 제출 로스터 3명이 보유·중복 없음·출전 가능 | 진행권 1장 소모 → 등급 던전 난이도 안에서 랜덤 테마 배정 → 선택 3명을 `specialFormations.LEAGUE`에 저장하고 `squad-league`를 확정 → `progressMode`를 포함한 pendingMatch 확정 | `REGULAR` + pendingMatch 열림 |
 | `REGULAR`, pendingMatch 없음 | `BeginMatch(autoProgress=false)` | ActiveRun 상태가 `NONE`/`CLAIMED`가 아님 | 진행권을 소모하거나 pendingMatch를 만들지 않고 `LEAGUE_RUN_IN_PROGRESS` | 현재 상태 유지 |
-| pendingMatch 열림 (`MANUAL`) | 같은 `RequestStartLeagueMatch`의 후속 `StartRun` | 진행권·리그 전용 편성 저장 성공 | `squad-league` ActiveRun 생성. 시작된 run DTO는 `StartRun` 봉투의 `payloadJson` 안에 있으므로 브리지가 그걸 디코드해 클라이언트 payload에 싣는다 | pendingMatch 열림 + ActiveRun `ACTIVE_WAITING_INPUT` |
-| pendingMatch 열림 (`AUTO`) | 클라이언트 진입 | — | 리그가 run을 만들지 않는다. 자동 파견 화면이 `squad-league`로 전략·에너지·잡을 직접 소유한다 | pendingMatch 열림, ActiveRun 없음 |
-| pendingMatch 열림 (`MANUAL`) | `BeginMatch` 재요청 | ActiveRun이 `ACTIVE`·`ACTIVE_WAITING_INPUT`·`FINISHED_UNCLAIMED`이고 상태·소대·던전·대원·`startActionId`가 pendingMatch와 일치 | 진행권·run을 새로 만들지 않고 기존 run DTO와 저장된 `progressMode` 반환 | 기존 수동 진행/정산 재개 |
-| pendingMatch 열림 (`MANUAL`) | `BeginMatch` 재요청 | 현재 ActiveRun이 pendingMatch와 불일치 | 자동 취소·덮어쓰기 없이 `LEAGUE_MATCH_ALREADY_OPEN` | 상태 유지 |
-| pendingMatch 열림 (`AUTO`) | `BeginMatch` 재요청 | `progressMode == "AUTO"` | 진행권·ActiveRun을 만들지 않고 같은 던전·소대·진행 모드 반환 | 자동 파견 화면 재진입 |
+| pendingMatch 열림 (`MANUAL`) | 같은 `RequestStartLeagueMatch`의 후속 `StartRun` | 진행권·편성 저장 성공 및 소대·던전·모드·대원·최초 action의 `-run` ID 일치 | `squad-league` ActiveRun 생성. 시작된 run DTO는 `StartRun` 봉투의 `payloadJson` 안에 있으므로 브리지가 그걸 디코드해 클라이언트 payload에 싣는다 | pendingMatch 열림 + ActiveRun `ACTIVE_WAITING_INPUT` |
+| pendingMatch 열림 (`AUTO`) | 클라이언트 진입 | 자동 잡 시작 시 소대·던전·모드·대원 순서 일치 | 리그가 run을 만들지 않는다. 자동 파견 화면이 `squad-league`로 전략·에너지·잡을 직접 소유한다 | pendingMatch 열림, ActiveRun 없음 |
+| 첫 출전 성장 미확정 | 진행권·run 슬롯·던전·편성 검증 실패 | 출전 엔트리를 열지 않음 | 성장 로스터 사본 폐기·기존 로스터와 rosterGrowthFrozen 유지; 이미 소모한 진행권은 기존 규칙으로 환불 | 성장 미확정 유지 |
+| 열린 경기 | 다른 소대·던전·모드·대원 또는 수동 시작 action으로 run/job 시작 요청 | 경기 계약 불일치 | `LEAGUE_MATCH_*_MISMATCH`; run/job 생성·에너지 차감 없음 | 열린 경기 유지 |
+| pendingMatch 열림 (`MANUAL`/`AUTO`) | `BeginMatch` 재요청 | pendingMatch 활성 | 진행권·run 변경 없이 `LEAGUE_MATCH_ALREADY_OPEN`; entry 조회는 시작 RPC를 보내지 않음 | 상태 유지 |
 | pendingMatch 열림 | 소대 배정 실패, `StartRun` 실패, 또는 시작된 run payload 누락 (`AbortMatch`) | pendingMatch 활성 | 진행권 환불, pendingMatch 해제 (`MATCH_ABORTED`) | 직전 phase, pendingMatch 없음 |
 | pendingMatch 열림 (`MANUAL`) | 탐험 정산 (`RequestClaimResult` → `SettleMatch`) | 저장된 바깥/run 상태 CLAIMED, COMPLETE settlement cargo 존재, runId·소대·던전·대원 순서·최초 진입 action 일치 | 기존 공개 run 투영과 완료 cargo를 성과 점수로 환산 → 라운드의 두 매치 6+6 해소 → 승점·누적 성과 반영 → pendingMatch 해제·pendingSettlement 생성 | 다음 라운드 또는 `PLAYOFF`/`COMPLETE` + 결산 대기 |
 | 저장된 pendingMatch 열림 (`MANUAL`) + ActiveRun `CLAIMED` | 명시적 리그 입장 `GetEntryOptions` | `SettleMatch`의 동일한 완료·경기 식별 검증 | `EnsureSeason` 전에 저장된 완료 cargo로 리그 반영을 복구. 보상·진행권·run은 변경하지 않고 별도 즉시 저장도 추가하지 않음. 불일치는 거절 | pendingMatch 해제 + pendingSettlement; 기존 정산 화면·ACK로 연결 |
@@ -451,6 +452,8 @@ The account RPC queue admits at most 16 waiting requests, captures engine caller
 
 ## 탐험 기동력 효과 수명 (2026-09-10)
 
+AI 라이벌은 `ACTIVE + lastCombatDefeat.routed != true + 최소 대원 HP < CAMP_TARGET_HP_PERCENT`에서 회복 우선 행동으로 전환합니다. 이전 목표와 기능 대기를 취소하고 알려진 적·패배 지점에서 벗어난 뒤 휴식 노드 기능 또는 `WAIT` 회복을 선택합니다. 회복 이동은 도착 기능을 자동 실행하지 않습니다. 모든 대원의 HP가 목표(현재 95%) 이상이면 원래 전략으로 돌아가며 이후 HP가 다시 낮아지면 같은 패배 기록을 근거로 회복을 다시 우선합니다. 조우 중 유효한 후퇴가 있으면 `RETREAT`, 없으면 기존 조우 점수 판정을 사용합니다. 중상·폐쇄 임박·보급 고갈에 따른 긴급 탈출과 종결 상태가 우선하며 플레이어 소대에는 적용하지 않습니다.
+
 `MOBILITY_FLAT` 성공 적용 → 파티별 `mobilityEffects` 활성화 → 현재 기동력 재계산 및 증감 기록. `count > 0`이면 `expiresTick = elapsedTicks + count`로 저장하고 해당 마지막 틱의 행동 게이지 충전 후 제거한다. 동결·전투 중에도 던전 전역 틱이 진행하면 수명은 줄어든다. `count = 0`은 탐험 종료까지 유지하며 다음 Run에는 이월하지 않는다. 효과가 만료되면 남은 효과를 합산하여 재계산하고 실제 기동력 감소만 HUD에 전달한다.
 
 ### 차원 침략 상태
@@ -492,7 +495,7 @@ The account RPC queue admits at most 16 waiting requests, captures engine caller
 
 ### 치료소·스카우트 시설 분리 (2026-09-14)
 
-시설 관리 탭은 치료소로 대체한다. 치료소는 5개 고정 슬롯을 제공하며 빈 슬롯의 + → 대원 목록 → 선택 → 무료 등록·치료 시간 확인 → 확인 순서로 중상 치료를 등록한다. 슬롯별 치료 상태·남은 시간·완료 수령·취소를 제공하며 서버도 동시 5명과 중복 대원·슬롯 점유를 검증한다. 스카우트 확률·잠재력 구간·성장 선호는 스카우트 탭에 표시한다. 스카우트·치료소 각각 우측 하단 업그레이드 버튼을 제공하고 팝업에서 레벨과 보유/필요 재료 및 시설 포인트(Lv5→6부터)를 확인한 뒤 강화한다. 하급·중급·상급 광석은 창고 > 재료에 표시한다. 마나석 3종은 탐험 정산 시 메소로 환산하므로 창고에 표시하지 않으며, 기존 지갑 보유량은 로드 마이그레이션에서 보상 없이 0으로 정리한다. 승급은 1~4차 각각 3·6·9·12시간 대기하며(승급 중 대원은 정비·탐험대원 선택 화면에 '승급중'으로 표시), 승급 즉시완료권(원정대 토큰 상점 200토큰, 차원결정 상점 1개)으로 진행 중인 승급을 즉시 완료한다. 시설 화면의 교관 해제는 제거한다. 승급 인장·초월 핵은 신규 지급·천장 보정·시설 표시를 폐지하고 과거 저장 필드만 호환용으로 보존한다. 승급은 메소와 던전 파밍 재료(MAT_*_ESSENCE 계열)를 사용한다.
+시설 관리 탭은 치료소로 대체한다. 치료소는 5개 고정 슬롯을 제공하며 빈 슬롯의 + → 대원 목록 → 선택 → 무료 등록·치료 시간 확인 → 확인 순서로 중상 치료를 등록한다. 슬롯별 치료 상태·남은 시간·완료 수령·취소를 제공하며 서버도 동시 5명과 중복 대원·슬롯 점유를 검증한다. 스카우트 확률·잠재력 구간·성장 선호는 스카우트 탭에 표시한다. 스카우트·치료소 각각 우측 하단 업그레이드 버튼을 제공하고 팝업에서 레벨과 보유/필요 재료 및 시설 포인트(Lv5→6부터)를 확인한 뒤 강화한다. 하급·중급·상급 광석은 창고 > 재료에 표시한다. 마나석 3종은 탐험 정산 시 메소로 환산하므로 창고에 표시하지 않으며, 기존 지갑 보유량은 로드 마이그레이션에서 보상 없이 0으로 정리한다. 승급은 1~4차 각각 3·6·9·12시간 대기하며(승급 중 대원은 정비·탐험대원 선택 화면에 '승급중'으로 표시), 승급을 시작하면 완료 수령 전까지 취소할 수 없으며 소모 재화는 환불하지 않는다. 승급 즉시완료권(원정대 토큰 상점 200토큰, 차원결정 상점 1개)으로 진행 중인 승급을 즉시 완료한다. 시설 화면의 교관 해제는 제거한다. 승급 인장·초월 핵은 신규 지급·천장 보정·시설 표시를 폐지하고 과거 저장 필드만 호환용으로 보존한다. 승급은 메소와 던전 파밍 재료(MAT_*_ESSENCE 계열)를 사용한다.
 
 ### 치료 슬롯 및 시설 팝업 전이
 
@@ -508,7 +511,7 @@ The account RPC queue admits at most 16 waiting requests, captures engine caller
 | SELECT/UPGRADE/CANCEL | X·바깥 클릭·ESC | 내부 팝업만 닫음; 새로운 변경 요청 없음 |
 | SCOUT | 성장 선호 변경 | 기존 RequestSetScoutPreference로 서버 검증·응답 반영 |
 
-Maker 침략 예약은 `미예약 → invasion → Resources.nextExplorationInvasion=true → 다음 출발 성공 → false`다. 출발한 탐험의 `environment.testForceInvasion=true`가 첫 진행 틱 침략을 보장한다. 반복 명령은 예약 1회를 유지하고, 출발 실패는 트랜잭션 복원으로 예약을 보존한다. 기존 일반 플레이의 1% 판정은 유지한다.
+Maker 침략 예약은 `미예약 → invasion → Resources.nextExplorationInvasion=true → 다음 출발 성공 → false`다. 출발한 탐험의 `environment.testForceInvasion=true`가 첫 진행 틱 침략을 보장한다. 반복 명령은 예약 1회를 유지하고, 출발 실패는 트랜잭션 복원으로 예약을 보존한다. 일반 플레이는 탐험당 5% 판정을 사용한다.
 
 ## 확정 전투 재생 및 live 자동 탐험
 
@@ -565,6 +568,12 @@ Stage3 live 작업도 R1 탐험 진입 팝업의 CancelAuto 요청으로 종료�
 | MEMBER_DETAIL | OPEN_APPEARANCE | 같은 대원의 서버 검증 외모 선택 초기화 | APPEARANCE L |
 | APPEARANCE | 부위/좌우 페이지 | 최대 12개 후보 조회, 선택 외모는 유지 | 해당 부위 카드 페이지 |
 | APPEARANCE | 후보 카드 | 인덱스 변경 후 서버 검증 미리보기 | 저장되지 않은 변경 후 외모 |
+| APPEARANCE | 기본·의상·장식 그룹/부위 선택 | 17개 항목 중 후보 페이지 변경, 미저장 외형 유지 | 같은 APPEARANCE 유지 |
+| APPEARANCE | 피부·귀·장식 카드/헤어·눈동자 색 선택 | 서버 범위 검증 후 미리보기, 색상은 같은 스타일 변형 | 변경권 적용 전 원본 유지 |
+| APPEARANCE | 프리셋 슬롯 선택 | 계정 공용 1~3 중 선택, 미리보기는 유지 | 선택한 슬롯 표시 |
+| APPEARANCE | 프리셋 저장 | 표시 완료된 미리보기만 저장, 기존 슬롯은 덮어쓰기 확인·revision 검사 | Resources dirty, 기존 주기·퇴장 저장 |
+| APPEARANCE | 프리셋 불러오기 | 미저장 편집 교체 확인, 변경권 소모 없이 모든 부위·피부 복원 | 계속 편집 가능한 미리보기 |
+| APPEARANCE | 프리셋 확인창 ESC/취소 | 현재 미리보기·저장 슬롯 유지 | 확인창만 닫고 APPEARANCE 유지 |
 | APPEARANCE | 취소/완료 | 실제 직전 방문 복원 | 갤러리 또는 같은 대원·같은 상세 탭 |
 | MEMBER_DETAIL | 뒤로가기 | 열린 확인 창 우선 닫기, 이후 L 방문 스택 복귀 | 이전 갤러리/진입 화면 |
 
@@ -636,7 +645,7 @@ SUPPORT_INBOX의 문의 선택 → 선택 ID/구매 ID 입력 → CASE 생성 �
 
 ### 고유스킬 선택 및 은퇴 전승 (2026-09-21)
 
-정비 화면의 고유 슬롯 선택은 해금 상태를 변경하지 않는다. 서버는 `CHARACTER_RUN_LOCKED`, `CHARACTER_JOB_LOCKED`, `CHARACTER_RETIRED`, `UNIQUE_SKILL_INVALID`, `UNIQUE_SKILL_LOCKED`, `VERSION_CONFLICT`를 검증한 뒤 장착 단계와 버전을 갱신한다. 승급 완료는 다음 단계만 해금한다. 은퇴 화면은 해금한 고유 목록과 장착 일반 목록에서 1~4등급 하나를 선택하고 등급을 유지한다. 5등급은 `LEGACY_TOP_GRADE_FORBIDDEN`, 미소유 단계는 `LEGACY_SKILL_NOT_OWNED`로 거부한다. 전승 액티브/혼합은 공유 MP 3에서 발동 가능 항목을 순환하며 실패한 조건 검사로 MP나 순서를 소비하지 않는다.
+정비 화면의 고유 슬롯 선택은 획득 목록을 변경하지 않는다. 서버는 `CHARACTER_RUN_LOCKED`, `CHARACTER_JOB_LOCKED`, `CHARACTER_RETIRED`, `UNIQUE_SKILL_INVALID`, `UNIQUE_SKILL_LOCKED`, `VERSION_CONFLICT`를 검증한 뒤 장착 ID와 버전을 갱신한다. 승급 완료는 다음 차수의 일반 고유스킬 하나를 독립 추첨하여 획득 목록에 추가하고 이전 보유분·장착 선택을 유지한다. 은퇴 화면은 보유한 일반 고유스킬 목록과 장착 슬롯 스킬 목록에서 1~4등급 하나를 선택하고 등급을 유지한다. 5등급은 `LEGACY_TOP_GRADE_FORBIDDEN`, 미보유 스킬은 `LEGACY_SKILL_NOT_OWNED`로 거부한다. 전승 액티브/혼합은 공유 MP 3에서 발동 가능 항목을 순환하며 실패한 조건 검사로 MP나 순서를 소비하지 않는다.
 
 
 ## 활동 경험치 장부와 정산 (2026-09-22)
@@ -671,3 +680,29 @@ SUPPORT_INBOX의 문의 선택 → 선택 ID/구매 ID 입력 → CASE 생성 �
 | 최적화 완료 | 같은 요청 재전송 | 장비에 보존된 optimizationActionId 일치 시 추가 변경 없음 | 동일 |
 | 최적화 완료 | 재최적화·다른 대원 착용·귀속 위반 맞교환 | 거부, 소유자·성능 유지 | 동일 |
 | 최적화 완료·착용 중 | 착용 해제 | 현재 binding만 제거, 영구 귀속·보너스 유지 | 최적화 완료·미착용 |
+
+## 다이아 주력 등록
+
+| 상태 | 입력/조건 | 다음 상태 | 저장·소비 |
+|---|---|---|---|
+| 주력 미등록 | 본인 대원 3명 확정 | 개인 마커 저장·공개 발행 대기 | League forceSave; 진행권 미소비 |
+| 발행 대기 | 공개 발행 성공 | 고정 상대 확정 대기 | 익명 주력 공개; setupComplete는 아직 false |
+| 고정 상대 확정 대기 | 11팀 구성과 개인 저장 성공 | 등록 완료 | setupComplete=true forceSave; registrationOnly 응답 |
+| 발행/상대 저장 실패 | 재등록 요청 | 미완료 단계 재시도 | 이미 저장한 3명 유지; 경기 시작 없음 |
+| 등록 완료 | 경기 출전 확정 | 기존 리그 경기 | 기존 진행권·pendingMatch 계약 |
+| 등록 완료·현재 다이아 | 주력 삭제·은퇴 후 리그 조회 | 주력 재선택·비활성 발행 대기 | setupComplete=false; version은 대기 진입 때만 증가; 개인 forceSave 후 공개 활성 0 |
+| 무효 주력 | 조회 없이 경기 신청 | 새 유효 3명 재등록 | registrationOnly; 진행권·경기 미생성; 확정 상대 보존 |
+| 무효 주력·비활성 발행 완료 | 반복 리그 조회 | 주력 재선택 유지 | 추가 저장·발행 없음 |
+| 현재 다이아 | 시즌 전환으로 강등 | 공개 갱신 대기 | 새 시즌·publicationPending을 League forceSave한 뒤 membership index=0; 개인 마커 보존 |
+| 공개 갱신 대기 | 저장/발행 실패 후 다음 조회·등록 요청 | 성공 시 대기 해제 | 개인 시즌 저장 실패 시 공개 갱신 금지; 인덱스 실패 시 안정 키의 공개 본문 보존·재시도 |
+
+## 생명의 샘 상태 전이
+
+| 상태 | 입력/판정 | 효과 | 다음 상태 |
+|---|---|---|---|
+| 이벤트 선택 대기 | 지나간다 | 파티 변경 없음 | 결과 확인 |
+| 이벤트 선택 대기 | 쉬었다 간다·70% | 전원 HP 100%·경상/중상 해제·이전 부상 사실 치료 표시 | 성공 결과 확인 |
+| 이벤트 선택 대기 | 쉬었다 간다·30% | 최대 HP 30% 즉시 피해 → TEMP_DAMAGE_TAKEN 2000bp, 만료=현재 던전 틱+50 | 실패 결과 확인 |
+| 저주 활성 | 현재 틱이 만료 틱에 도달 | 효과 제거·다음 전투 전달 중단 | 저주 없음 |
+
+정산은 치료한 과거 부상을 재적용하지 않고 회복 이후 새로 입은 부상만 기존 규칙에 따라 반영한다.

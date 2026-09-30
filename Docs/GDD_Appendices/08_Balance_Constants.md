@@ -18,7 +18,7 @@
 | `MAX_EQUIPPED_ACTIVE` | 3 | 최대 액티브 스킬 장착 가능 개수 = `activeAllowed` 슬롯 수 (1·3·5번) |
 | `MAX_EQUIPPED_TOP` | 1 | 최대 궁극 스킬 장착 가능 개수 = `topAllowed` 슬롯 수 (5번) |
 | `UNIQUE_SKILL_INITIAL_LEVEL` | 1 | 생성 시 고유 스킬 레벨 |
-| `UNIQUE_SKILL_MAX_LEVEL` | 5 | 고유 스킬 최대 레벨 = `SkillPowerScoreData`의 `UNIQUE_LEVEL` 행 수 (4차 승급 완료 시 Lv5 도달) |
+| `UNIQUE_SKILL_MAX_LEVEL` | 5 | 기존 호환 이름. 일반 고유스킬 최고 차수는 5차이며 표시 점수는 `SkillPowerScoreData`의 `UNIQUE_LEVEL` 행을 사용 (4차 승급 완료 시 5차 획득) |
 | `INHERITED_SKILL_MAX_LEVEL` | 4 | 전승 스킬 최대 레벨. `SkillPowerScoreData`의 `INHERITED_LEVEL` 행 수 = `SkillGradeEconomyData`의 `retirementLegacyLevel` 최댓값(전설 4) |
 | `INHERITED_SKILL_UNIQUE_LEVEL_DELTA` | -1 | 고유 스킬 전승 시 레벨 감소량 |
 | `INHERITED_SKILL_REINHERIT_LEVEL_DELTA` | -1 | 전승 스킬 재전승 시 레벨 감소량 |
@@ -54,10 +54,10 @@
 | `COACH_BONUS_STAT_MASTER_RATE` | 30% |
 | `COACH_BONUS_STAT_LEGEND_RATE` | 40% |
 | `COACH_BONUS_STAT_GAIN` | +1 |
-| `inheritedBaseBp` 일반 교관 | 4.50% |
-| `inheritedBaseBp` 숙련 교관 | 6.30% |
-| `inheritedBaseBp` 명장 교관 | 9.00% |
-| `inheritedBaseBp` 전설 교관 | 12.01% |
+| `inheritedBaseBp` 일반 교관 | 5.63% |
+| `inheritedBaseBp` 숙련 교관 | 7.88% |
+| `inheritedBaseBp` 명장 교관 | 11.25% |
+| `inheritedBaseBp` 전설 교관 | 15.01% |
 | `INHERITED_LEVEL2_FACTOR_BP` (Lv3 영웅 보정) | ×0.6667 |
 | `INHERITED_LEVEL3_PLUS_FACTOR_BP` (Lv4 전설 보정) | ×0.3333 |
 | `INHERITED_LEVEL2_THRESHOLD` / `INHERITED_LEVEL3_PLUS_THRESHOLD` | 3 / 4 |
@@ -122,9 +122,10 @@
 | `ACCESSORY_ELEMENT_RESIST_ROLE` | 소량 저항/특화 |
 | `MASTERY_MAX_LEVEL` | 10 |
 | `MASTERY_STONE_EXP` | 100 |
-| `MASTERY_RUN_EXP_SHARE_BP` | 2500 (25%) |
+| `MASTERY_RUN_SLOT_EXP` | 40 (탐험 정산 1회당 슬롯마다, 분할 없음, 경험치 보존율 적용) |
 | `MASTERY_SWAP_REFUND_BP` | 5000 (50%) |
-| `숙련도 Lv1→Lv10 총비용` | 6,200 exp (= 숙련의 돌 62개) |
+| `숙련도 Lv1→Lv10 총비용` | 6,110 exp (숙련의 돌로는 올림해 62개) |
+| `숙련도 Lv7 도달 탐험 횟수` | 정상 탈출 약 48회 (Lv1→Lv7 1,910 exp ÷ 40) |
 | `숙련도 Lv10 powerBp / sensitiveBp` | 13600 (+36%) / 10900 (+9%) |
 | 숙련의 돌 원정대 토큰 상점가 | 원정대 토큰 300 / 1개 (`SUPPLY_MASTERY_STONE`) |
 | 숙련의 돌 캐시 상점가 | 차원 결정 20 / 5개 (`CASH_MASTERY_STONE`) |
@@ -132,7 +133,8 @@
 | 마법각인 정제석 캐시 상점가 | 차원 결정 1 / 1개 (`CASH_ENGRAVING_REFINE`) |
 | `ENGRAVING_INHERIT_GOLD_COST` | 10,000 메소 / 장비 1회 계승 |
 | `CASH_STARTER_WEAPON` | 유료 차원결정 60개(임시·확정 대기) / Lv.7 무기 1개 선택, 차원결정 지급 없음, 계정당 평생 1회, 현재 판매 중지·목록 숨김 |
-| `ENGRAVING_PROTECTED_REFINE_GOLD_COST` | 20,000 Meso (정제석 수치 하락 방지 보호 비용) |
+| `ENGRAVING_REFINE_GOLD_COST` | 10,000메소 (정제석 기본 재설정 비용) |
+| `ENGRAVING_PROTECTED_REFINE_GOLD_COST` | 총 50,000메소 (정제석 보호 재설정 비용, 기본 비용 포함) |
 
 숙련도 4개 키는 `SkillSystemRuleData`, 레벨별 곡선(`requiredExp`/`powerBp`/`sensitiveBp`)은
 `SkillMasteryRuleData`가 소유합니다 — [부록 13 §1.2.1](13_Skill_Equipment_Master_Data.md#121-슬롯-스킬-숙련도-lv110) 참조.
@@ -381,7 +383,7 @@
 
 ## 탈출/폐쇄/차원 침략
 
-차원 침략 수치는 ExplorationNumericRuleData가 소유합니다: INVASION_CHANCE_BP=100(탐험당 1%), INVASION_TRIGGER_TICK_RANGE=20, INVASION_EROSION_INTERVAL_TICKS=30, INVASION_MONSTER_STAT_BP=15000, INVASION_ELITE_CHANCE_BP=2000, INVASION_FRAGMENT_EXCHANGE_COST=100. MonsterDropData는 침략 몬스터 5%·파편 3/5/10/15개, 보스 차원 결정 1개 확정을 소유합니다. 보스 처치 후에도 침식은 지속됩니다.
+차원 침략 수치는 ExplorationNumericRuleData가 소유합니다: INVASION_CHANCE_BP=500(탐험당 5%), INVASION_TRIGGER_TICK_RANGE=20, INVASION_EROSION_INTERVAL_TICKS=30, INVASION_MONSTER_STAT_BP=15000, INVASION_ELITE_CHANCE_BP=2000, INVASION_FRAGMENT_EXCHANGE_COST=100. MonsterDropData는 침략 몬스터 5%·파편 3/5/10/15개, 보스 차원 결정 1개 확정을 소유합니다. 보스 처치 후에도 침식은 지속됩니다.
 
 | 키 | 값 |
 |----|---:|
@@ -595,3 +597,9 @@ DAILY_ECONOMY_TARGETS
 
 세 키는 모두 `JUDGEMENT:` note를 가지므로 `audit_release.cjs`의 `presentationSpatialKeys`
 허용 목록에 넣지 않고, 실제 mLua 참조로만 사용을 증명한다.
+
+## 던전·리그 라이벌 전투력
+
+`SnapshotMatchRuleData`의 `DUNGEON_LOW_POWER_PERCENT=90`, `DUNGEON_SIMILAR_POWER_PERCENT=100`, `DUNGEON_HIGH_POWER_PERCENT=110`, `DUNGEON_USER_TOLERANCE_BP=200`이 일반 탐험의 권위 값이다. 밴드 구분은 약함·비슷함·강함을 유지한다. DB 소대는 비슷함·강함 각 1팀만 실제 합계 기준 ±2%에서 사용하며 나머지는 AI다.
+
+리그 AI는 활성 등급별 던전 권장 전투력 평균 100%를 사용한다(현재 하급 2260·중급 3620·상급 4870·최상급 6330). `LeagueTierData.opponentPowerPercent`는 호환 열로 100을 기록하며 생성 배율로 사용하지 않는다. `MEMBER_POWER_VARIANCE_BP`도 기존 카탈로그 호환 값이며 V3 AI 목표에 편차를 주지 않는다. 챔피언스의 기존 매칭 밴드 데이터는 별도 경로에서 유지한다.

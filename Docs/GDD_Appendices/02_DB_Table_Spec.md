@@ -199,9 +199,11 @@ GeneralMail의 `REVIEW`는 계정 리셋 정책 분류다. 운영 중 저장 경
 - 신규 스카우트는 생성 시 `skillFailStreak = 0`, `skillFragments = 0`을 포함한다. 일반 수령과 즉시 뽑기는 동일한 생성 정책을 사용하며, 두 값은 Characters 저장 검증의 필수 음이 아닌 정수다.
 
 - `characterId`는 계정 내에서 고유하다.
+- 일반 고유스킬은 `uniqueSkillsByStage.stage1`~`stage5`에 정확한 단계 ID를 저장한다. 생성 시 1차, 승급 완료마다 다음 차수를 독립 추첨하며 기존 목록과 장착 선택을 보존한다. `uniqueSkillId`는 최초 1차 ID의 호환 필드, `uniqueSkillLevel`은 최고 획득 차수, `equippedUniqueSkillId`는 실제 보유 목록 중 장착 ID다. 서버/클라이언트 스냅샷과 거래 이전도 획득 목록을 보존한다. 구형 목록 부재는 고정 이관으로 채우고, 구형의 획득·장착·전승 정의까지 사전 검사하여 누락되면 저장/이관을 차단한다.
 - 대원은 레벨, 경험치, 잠재력, 어빌리티, 6대 스탯, 스킬, 장비, 부상과 원정대장 충성도 상태를 가진다.
-- `appearance`는 생성 seed와 `hairIndex`·`faceIndex`뿐 아니라 `capIndex`·`coatIndex`·`longcoatIndex`·`pantsIndex`·`gloveIndex`·`shoesIndex`·`capeIndex`, `outfitMode(COAT_PANTS|LONGCOAT)`, 각 17슬롯 RUID를 저장한다. `appearanceStyle(MASCULINE|FEMININE)`은 착용 제한이 아니라 자동 생성 후보 선택에만 쓰며, 구 저장은 schema 5 마이그레이션에서 기존 seed와 외형을 기준으로 독립 부위 인덱스를 보강한다.
+- `appearance`는 생성 seed, 헤어·얼굴·복장 인덱스 및 `outfitMode(COAT_PANTS|LONGCOAT)`, 17슬롯 RUID를 저장한다. 피부·장식·귀 선택은 `bodyIndex`, `eyeAccessoryIndex`, `faceAccessoryIndex`, `earAccessoryIndex`, `earIndex`를 추가한다. 헤어·눈동자 색은 같은 스타일의 공식 변형에 대응하는 hairIndex·faceIndex에 저장한다. 구 RUID 저장과 추가 필드가 없는 schema 5 선택 코드도 수용하며, 기존 인덱스의 의미와 생성 시드 결과를 유지한다.
 - 슬롯 스킬 숙련도는 `skillSlotMetadata[slotN] = {skillId, masteryLevel, masteryExp}`로 슬롯에 붙는다. 별도 top-level 필드를 두지 않는 이유는 슬롯 해금 재조정이 메타데이터를 스킬과 함께 옮기므로 "교체 시 숙련도 소멸"이 그 경로에서 자연히 성립하기 때문이다. `skillId`가 슬롯의 현재 스킬과 다르면 기록을 초기화한다 — [부록 13 §1.2.1](13_Skill_Equipment_Master_Data.md#121-슬롯-스킬-숙련도-lv110) 참조.
+- 4차 승급 후 `slot5`에는 보유 고유스킬도 장착한다. `source=OWNED_UNIQUE`와 정확한 `stageSkillId`를 저장하고 획득 목록으로 검증한다. 교체는 숙련도 1·경험치 0으로 초기화하며 기존 숙련도 환급과 장착 상태를 Characters·Inventory UoW에서 함께 저장한다. 비동기 전투 스냅샷은 `ownedSlotUniqueSkillIds`와 `skillMastery.slot5`를 보존한다.
 - 탐험·치료·승급·은퇴·방출 작업에 잠긴 대원은 충돌하는 mutation에 사용할 수 없다.
 - 중상 시설 치료(기존 경상 작업 호환)·승급·은퇴 시작은 `PendingJobComponent.HasActiveJobForCharacter`로 미정산 자동 탐험의 snapshot 대원까지 검사하고, 점유 중이면 비용 소비·작업 생성 전에 `CHARACTER_BUSY`로 거절한다. 이미 성공한 시작 ID가 기존 `lifecycle.appliedOps`에 보존되어 있으면 이 점유 검사로 재전송을 거절하지 않고 기존 중복 처리를 유지한다.
 - 다른 소대 탐험에서 사용 중인지는 저장 원본과 PendingJobs·ActiveRun으로 계산한다.
@@ -242,7 +244,7 @@ Maker의 `invasion` 예약은 다음 수동·자동 탐험 출발 트랜잭션�
 - 시설 업그레이드는 기존 시설·최대 레벨 검사를 유지하며, 완료 요청의 lifecycle 영수증이 남으면 비용 차감 전에 반환한다. 새 업그레이드 비용은 `facility-upgrade-cost:<facility>:<targetLevel>`로 결합해 스카우트/치료소와 각 목표 레벨을 구분하고, 시설 레벨과 함께 저장한다. 재화 영수증과 lifecycle 영수증의 정리 시점 차이로 완료 비용이 재차감되거나 다음 단계 비용이 생략되지 않도록 한다.
 - 시설 취소 환불은 서버 `jobId`별 `lifecycle-job-refund:<jobId>` 영수증으로 각 저장소에 반영한다. 다른 작업이 같은 요청 ID를 사용해도 환불이 합쳐지지 않으며, 이미 `CANCELLED`인 같은 작업은 환불 전에 반환한다. 취소 상태와 환불은 같은 트랜잭션에 저장한다.
 - 은퇴 최초 수령은 `CLAIMED` 상태·대원 제거·교관 생성·시설 포인트 지급·소대/장비 연결 정리·사실 outbox를 같은 UoW에 저장한다. 시설 포인트의 저장 키는 `retirementContributions.totalPoints`다. 완료 job의 중복 수령에서는 연결 정리를 다시 실행할 수 있지만 포인트를 다시 주지 않는다. 저장 실패로 UoW가 복원되면 미완료 job에서 최초 수령을 재시도한다.
-- 신규 스카우트 수령 시 Inventory에 기본 힘·지능 기준 무기 1개와 장착 연결을 생성하고 Characters·PendingJobs와 같은 트랜잭션으로 저장한다. Inventory.appliedOps의 `recruit-weapon:<characterId>`가 재지급을 막으며 장비는 canonical templateId로 저장한다.
+- 신규 스카우트 수령 시 Inventory에 기본 힘·지능 기준 Lv1 검/스태프 1개와 공통 Lv1 방어구 1개 및 두 장착 연결을 생성하고 Characters·PendingJobs와 같은 트랜잭션으로 저장한다. 기존 Inventory.appliedOps의 `recruit-weapon:<characterId>` 키가 두 장비의 재지급을 막으며 장비는 canonical templateId로 저장한다. 두 칸 부족이나 어느 한 템플릿 오류는 부분 지급 없이 수령을 거절한다. 기존 지급 완료 영수증은 유지한다.
 - 소대별 자동 탐험(전략·결과 DTO) 외에 스카우트·치료·승급의 시설 수명주기 Job, 이적시장 outbox, 멱등성 보장을 위한 appliedOperationIds를 함께 포함하며, 페이로드 한도는 `PersistenceDomainData.csv`에 따라 `warnBytes = 49152 (48KB)`, `maxBytes = 65536 (64KB)`로 관리된다.
 
 ### 5.5 Resources·Inventory·RunHistory
@@ -254,6 +256,7 @@ Maker의 `invasion` 예약은 다음 수동·자동 탐험 출발 트랜잭션�
 - 지급·소비 operation ID는 bounded 기록으로 중복 적용을 막는다.
 - 장비 소유권과 장착 상태는 함께 검증한다.
 - 계정 음량은 `audioSettings={masterVolume,bgmVolume,sfxVolume}`, 감소 모션은 별도 `displaySettings={schemaVersion,reducedMotion}`이다. 접근성 값을 `audioSettings`에 섞지 않는다.
+- 계정 공용 외형 프리셋은 `Resources.appearancePresets` 선택 필드다. `schemaVersion=1`과 문자열 슬롯 키 `"1"`·`"2"`·`"3"`을 사용하고, 없는 슬롯은 비어 있는 상태다. 구 저장은 마이그레이션 없이 유효하다. 각 슬롯은 `selectionCode`(기존 11필드 뒤에 피부·눈 장식·얼굴 장식·귀걸이·귀 인덱스를 붙인 16필드; 구 11필드도 수용), `seed`, `appearanceStyle`, `bodyRuid`, `eyeAccessoryRuid`, `faceAccessoryRuid`, `wingCosmeticId`, `revision`을 저장한다. 세 RUID 필드는 구 프리셋 호환용이며 확장 선택을 덮어쓰지 않는다. 동일 외형 저장은 무변경 처리하며 덮어쓰기는 기대 revision이 일치할 때만 적용한다. 저장 버튼은 Resources를 dirty로 표시하고 기존 주기·UserLeaveEvent 저장으로 합쳐 처리하며 별도 키·조회·즉시 저장은 추가하지 않는다.
 - RunHistory는 최근 최대 20건을 유지하고 저장 문장보다 결과 code와 요약 fact를 우선한다. `RunHistoryComponent.BuildBoundedPayload`가 실제 저장 코덱 적용 후 `PersistenceDomainData.warnBytes`(현재 24,576바이트, 유효하지 않으면 maxBytes 30,720바이트)도 검사한다. 경고선 기준으로 정리하므로 평상시 정산에서 PAYLOAD_SIZE_WARNING이 나지 않고 maxBytes는 저장 조정자의 최종 거부선으로 남는다. 초과 시 sequence가 오래된 완전한 기록부터 정리하며 최신 기록·보상 내역·기존 리플레이 삭제 영수증은 보존한다. 따라서 실측 계정(19건 저장 29,825바이트, 건당 약 1.6KB)에서는 약 15건, 큰 기록이 있으면 더 적게 보관된다. 삭제 대상 리플레이는 pendingReplayDeletes에 예약하고 기존 정산 트랜잭션 성공 뒤 기존 정리 경로에서 처리한다. 저장 실패 시 기록 정리도 UoW로 원복한다. 최신 1건과 영수증만으로 상한을 넘는 예외는 증거를 버리지 않고 기존 저장 검사가 거부한다. 계정 단위 REVIEW 정리 정책은 변경하지 않는다.
 
 ### 5.6 PlayerCore — 원정대 공개 identity
@@ -437,7 +440,7 @@ QuestProgress의 `activityDay`는 한국 04:00(UTC 19:00) 게임일의 Unix 시�
 - `SkillSourceVisualData.csv`: 스킬별 리소스 패키지·아이콘 RUID·이름/ID 일치 상태·애니메이션 확보 상태 357행.
 - `SkillSourceAnimationData.csv`: 찾은 패키지의 모든 animationclip 역할/변형 694행, 고유 RUID 501개.
 - `SkillSourceCatalogLogic`이 세 테이블의 PK/FK와 상태를 검사하고 `Get`, `GetAll`, `GetAnimations`로 복사본을 반환한다. `ProjectReadinessLogic`에서 로드를 확인한다. 서버·클라이언트 조회가 가능하다.
-- 기존 전투용 `SkillCatalogData` 57행과 분리된 원본 카탈로그다. 신규 캐릭터의 고유 스킬 지급은 `UniqueSkillEvolutionData.csv`의 10계열을 사용하며, 이 원본 스킬트리에서 파생한 `unique_first_job_*` 29종은 기존 저장 호환과 회귀 검증을 위해 보존한다. 29종의 전투 효과·툴팁 수치는 `SkillSourceCatalogLogic:GetCombatRule`에서 정의하며 기존 18종 고유 스킬도 저장 호환으로 유지한다. 원본 CSV는 출처 자료이며 우리 게임 환산 수치와 분리한다. 이름 또는 ID가 다른 리소스 후보는 자동으로 전투 스킬에 연결하지 않는다. 미확인 140행, 패키지 내 클립 없음 41행을 명시한다.
+- 기존 전투용 `SkillCatalogData` 57행과 분리된 원본 카탈로그다. 신규 일반 캐릭터의 고유스킬 지급은 `UniqueSkillEvolutionData.csv`의 차수별 독립 후보를 사용하며, 이 원본 스킬트리에서 파생한 `unique_first_job_*` 29종은 기존 저장 호환과 회귀 검증을 위해 보존한다. 29종의 전투 효과·툴팁 수치는 `SkillSourceCatalogLogic:GetCombatRule`에서 정의하며 기존 18종 고유 스킬도 저장 호환으로 유지한다. 원본 CSV는 출처 자료이며 우리 게임 환산 수치와 분리한다. 이름 또는 ID가 다른 리소스 후보는 자동으로 전투 스킬에 연결하지 않는다. 미확인 140행, 패키지 내 클립 없음 41행을 명시한다.
 - 상세 결과와 재검토 대상: `Archive/Operations/20260911/Skill_Source_Import_20260909.md`. 데이터 회귀 검증: `node tools/msw/audit_skill_sources.cjs`.
 
 ### 수동 탐험 기록과 발자국 관측
@@ -590,3 +593,9 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 장부가 없는 이전 진행 중 탐험은 새 규칙 이후 발생한 활동부터 0에서 누적합니다. 과거 전리품·드롭·보스 플래그로 소급 생성하지 않습니다. 이미 확정된 settlement cargo는 기존 금액·버전을 유지해 재시도하며 재산정하지 않습니다. 새 cargo 버전은 `settlement-v8-activity-experience`, 내역은 `experienceSettlement={schemaVersion=1,ruleVersion,accumulated,mining,monster,boss,retainedBp,granted,lost}`입니다. 기존 settlement ID의 중복 지급 방지와 레벨업·숙련도 처리를 유지합니다.
 
 누적 경험치는 가방 약탈로 이전되지 않으며 최종 종료 사유의 보존율을 적용합니다. 보스 처치 전에 이탈한 참가자는 적립 대상에서 제외하고 일반/강화·히든·차원 보스의 중복 방지는 각각 독립입니다.
+
+### 리그 고정 로스터와 다이아 공개 주력
+
+개인 `League` 도메인은 시즌 고정 상대·`rivalPolicyVersion=LEAGUE_LOADOUT_V3`·`rivalAnchorPower`·`rosterGrowthFrozen`과 `diamondRoster`를 소유한다. 마커는 `memberIds` 3개, `version`, `setupComplete`, `publicationPending`, `publishedTier`를 저장한다. AI 대원은 레벨·승급·기본 스탯·장비/스킬 ID와 `frozenEquipmentBonuses`·`frozenPowerBreakdown`으로 저장 후 복원하며 실제 유저 고스트는 전투 스냅샷을 보존한다. 유저 11팀을 저장할 수 있도록 League warn/max는 163840/196608 bytes로 설정한다. 공개 전투 소대는 확정된 modifiers(몬스터 패시브 포함)·성격과 적용 여부·피해 감소·회피·상태 저항·치명타·속성·방어 보정을 복사한다. 원래 없던 선택 수치는 추가하지 않고 명시적 0은 유지하며, 전투력·스탯을 재산정하거나 개인 대원 ID를 공개하지 않는다. 기존 저장본에 없던 보정은 소급 추정하지 않고 다음 발행부터 반영한다.
+
+`DE_DiamondLeagueRoster_V1` GlobalDataStorage는 `snapshot:diamond:<publicOwnerId>`에 익명 주력 3명의 실제 전투 정보를 저장한다. `:PowerIndex`는 이 전용 저장소에서만 현재 다이아 활성 여부 1/0을 인덱싱한다. 조회는 활성 1만 최대 20건 읽고 BatchGet으로 본문을 조회해 본인·중복 소유자·다른 등급을 제외한다. 강등은 활성 0으로 갱신한다. 주력 삭제·은퇴는 다음 리그 조회에서 setupComplete를 해제하고 publicationPending을 설정하며, 개인 저장 후 active=false·빈 combatants·빈 leagueTierId와 활성 인덱스 0을 발행한다. 실패 재시도는 같은 version을 사용하고 비활성 발행 완료 후 반복 조회는 추가 저장하지 않는다. 개인 시즌·발행 대기를 먼저 forceSave한 뒤 공개 소속을 갱신하며 저장 실패 시 발행하지 않는다. 안정 키의 인덱스 실패는 본문을 삭제하지 않고 publicationPending으로 재시도한다. 회원 마킹은 게임 소속 데이터이며 플랫폼 세션·lease·잠금과 무관하다.

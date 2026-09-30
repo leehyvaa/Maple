@@ -54,6 +54,8 @@ L 뒤로가기는 `UIScreenDismissLogic:Back()` 또는 실제 뒤로가기 버�
 `DE-UI TRANSITION_DONE`은 전환 종료와 화면 소유권을 한 로그에서 증명하므로 현재의 기본
 증거다. 타이머 시간을 임의로 가정해 즉시 판정하지 않는다.
 
+`OPEN_CHARACTER_SKILLS`는 등록된 자식 팝업 액션이다. `UITransitionLogic.Request`는 전환 상태가 `IDLE`일 때 이를 즉시 전달하고 부모 화면 소유권을 유지하므로 이 액션 자체의 `TRANSITION_DONE`은 출력하지 않는다. 먼저 `OPEN_MANAGEMENT` 또는 대원 상세의 전환 완료·소유권을 확인한 뒤 `Navigate("OPEN_CHARACTER_SKILLS", JSONEncode({characterId=id}))`로 진입한다. 후속 `SKILL_LOADOUT_OPEN ... parent=...`과 별도 실행에서 `SkillLoadoutUILogic.IsOpen`, `Character`, `Candidates`를 확인한다. 부모 소유권이 바뀌거나 스냅샷 로드가 끝나지 않았다면 보유 목록 검증으로 인정하지 않는다. 팝업 `OpenRoute()`를 직접 호출하는 것은 표준 경로가 아니다.
+
 최초 실행·확정 탐험 출발은 `IllustratedLoadingLogic`이 별도 오버레이를 소유한다. 이 경우 `TRANSITION_DONE`뿐 아니라 `DE-LOADING REVEAL`과 `END reason=DONE`도 확인한다. 수동/자동 출발의 `visibleSeconds`는 4 이상이어야 한다. `ASSETS ready=true`와 콘텐츠 완료를 함께 확인하며, `UITransitionStatusLogic:IsIdle()`은 일러스트 대기도 포함한다.
 
 ### 0.2 활성 모달 개수 불변식을 함께 확인한다

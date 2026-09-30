@@ -331,3 +331,9 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 마나 자연 회복은 `CombatManaStateLogic`, v2 피격·회복은 `HeadlessCombatHitPipelineLogic`·`HeadlessCombatDamageResolutionLogic`·`HeadlessCombatVitalEffectLogic`, 투사체·장판 표시는 `PlacementCombatEffectsPresenterLogic`에 연결한다. `PlacementCombatPresenterLogic`은 설치형 화면 컨텍스트와 장애물 액터를 유지한다.
 
 전투 즉시 결산 버그: 서버의 `placement-hex-56-monster-balance-v12`를 화면이 v11 외 구형 기록으로 오판했다. `ExpeditionCombatSessionOrchestratorLogic.BeginCombatReplay`는 v11·v12 모두 인트로와 cue를 재생하고 더 오래된 기록만 결과 화면을 표시한다. 저장 전투를 재계산하거나 보상을 다시 지급하지 않는다. `combat_intro_presentation_regression.py::ReplayVersionRegression`은 서버 생성 버전과 화면 허용 버전의 연결을 검사한다.
+
+## 라이벌 V3 계약
+
+일반 수동·자동 시작은 던전 권장 전투력 90/100/110%와 실제 장비·스킬 합계의 AI를 사용한다. AI는 선택한 3명의 위치별 레벨·승급을 맞추며 스킬 정책을 우회하지 않는다. 비슷함·강함 각 1팀만 ±2%인 외부 계정 DB 소대를 사용할 수 있다. 본인과 불명 소유자 소대는 제외한다. `QueryDungeonSnapshots`는 비슷함·강함 목표 ±2%를 각 최대 10키로 분리 조회하고 한 BatchGet으로 읽는다. 잘못된 3명 전투 데이터는 AI로 대체하고 root power 대신 실제 대원 합계로 적합성을 판정한다. 공개 전투 투영은 explorationModifiers를 보존한다.
+
+리그 시작은 일반 던전 매칭 대신 pendingMatch 대진에 있는 고정 상대 5팀을 주입한다. AI는 해당 등급 던전 평균 목표를 첫 승인된 출전 편성에 맞춘 후 시즌 동안 유지한다. 입장 거절은 성장 로스터 사본을 폐기하여 고정 상태와 기존 상대를 보존한다. `ResolveEntryRunMatch`가 소대·던전·진행 모드·대원 순서와 수동 시작 action(`pendingMatch.clientActionId .. "-run"`)을 검증한 뒤 고정 상대를 투영한다. 불일치는 비용 차감·run/job 생성 전에 거절한다. 다이아 주력 등록 응답 `registrationOnly=true`는 UI 갱신만 수행하고 탐험을 열지 않는다. 개인 마커·공개 발행·고정 로스터 저장이 끝나야 경기 진입을 허용한다. AI compact는 기본 스탯·장비/스킬 ID 외에 frozenEquipmentBonuses·frozenPowerBreakdown을 보존한다. 시즌 소속의 개인 forceSave 성공 전에는 공개 membership을 바꾸지 않는다. 공개 인덱스 실패는 안정 키의 본문을 보존하고 재시도하며, 등록 재시도는 확정한 시즌 상대 팀을 바꾸지 않는다. 다이아 등록 대원이 삭제·은퇴하면 다음 리그 조회에서 등록 완료를 해제하고 개인 저장 후 공개 후보를 비활성화한다. 조회 없이 경기 신청해도 무효 주력을 검사하여 새 유효 3명 재등록으로 처리하며 진행권을 쓰거나 확정 상대를 바꾸지 않는다. 공개 전투 소대는 확정된 modifiers(몬스터 패시브 포함)·성격과 적용 여부·피해 감소·회피·상태 저항·치명타·속성·방어 보정을 복사한다. 원래 없던 선택 수치는 추가하지 않고 명시적 0은 유지하며, 전투력·스탯을 재산정하거나 개인 대원 ID를 공개하지 않는다. 기존 저장본에 없던 보정은 소급 추정하지 않고 다음 발행부터 반영한다.

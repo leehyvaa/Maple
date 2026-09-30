@@ -874,7 +874,7 @@ elapsedTicks + 1
 → DimensionalInvasionDomainLogic.Advance
 ~~~
 
-`ManualExplorationEnvironmentDomainLogic.UpdateEnvironment`는 상대 정보 만료 → 던전 공용 시계 → 지진 → 안개 → 환경 흔적 만료 → 히든 보스 환경 처리 → 차원 침략 순서다. 침략은 탐험당 1%로 초반 1~20틱에 시작하고, 각 침식 노드의 침식 시점에서 30틱이 지나면 인접 노드에 전파한다. 같은 호출에서 신규 침식이 연쇄 확산하지 않도록 기존 침식 집합을 기준으로 후보를 수집한 뒤 적용한다.
+`ManualExplorationEnvironmentDomainLogic.UpdateEnvironment`는 상대 정보 만료 → 던전 공용 시계 → 지진 → 안개 → 환경 흔적 만료 → 히든 보스 환경 처리 → 차원 침략 순서다. 침략은 탐험당 5%로 초반 1~20틱에 시작하고, 각 침식 노드의 침식 시점에서 30틱이 지나면 인접 노드에 전파한다. 같은 호출에서 신규 침식이 연쇄 확산하지 않도록 기존 침식 집합을 기준으로 후보를 수집한 뒤 적용한다.
 
 침식은 불변 `frozenNodeLayout`을 수정하지 않고 `GetNodeForRun`의 `MONSTER` 기능으로 덮어쓴다. 침식된 노드의 자원·휴식·사건·탈출 기능은 사라지며 보스 처치 후에도 확산한다. 폐쇄 제한시간과 침략 시작·침식 시계는 독립적이다. 플레이어 이동 왜곡은 없으며, 게이지 대기·시뮬레이션 중 차원 침략자 보스 전투가 열리면 대기 명령 실행보다 `REPLAY` 정지점을 우선한다.
 
@@ -972,7 +972,7 @@ custom AttackComponent
 
 headless 실행 순서(`HeadlessCombatLogic:RunBattleTickLoop`):
 
-1. `AdvanceTick`: 상태 틱 → MP 자연 회복·기존 고유 버프 만료·재생 → 보호막 만료 → 구형 몬스터 시간 효과 → 몬스터 v2 예약 효과·장판·장애물 만료 → 진화 고유 효과 → 예약 투사체 착탄.
+1. `AdvanceTick`: 상태 틱 → MP 자연 회복·기존 고유 버프 만료·재생 → 보호막 만료 → 구형 몬스터 시간 효과 → 몬스터 v2 예약 효과·장판·장애물 만료 → 장착한 일반 고유스킬 효과 → 예약 투사체 착탄.
 2. `EvaluateWinner`: 사망 반영 후 생존 팀 판정.
 3. 행동 시점이면 안정된 유닛 순서로 `StepUnits`, 이후 `EvaluateWinner`가 사망을 반영하고 같은 틱의 승패를 판정한다. 한 팀이 전멸하면 그 틱에서 종료하며 이후 예약 효과를 실행하지 않는다. 양 팀 전멸 시 기존 MONSTER 우선 판정은 유지한다.
 4. 양 팀이 생존한 경우에만 `FindNextRelevantBattleTick`으로 다음 필요한 틱에 진행. 상한 도달 시 `TIMEOUT_WINNER` 적용 후 END cue와 결과 조립.
@@ -1244,7 +1244,7 @@ CONTENT → SUBMITTING → CONTENT | ERROR
 
 캐릭터는 정적 단일 이미지가 아니라 `CostumeManagerComponent + AvatarGUIRendererComponent` 조합으로 표현한다. 기본 Body에 Hair, Face, Cap, Coat/Pants 또는 Longcoat, Glove, Shoes, Cape(일반 망토 또는 날개), 1H/2H Weapon avatar item RUID를 17슬롯 계약에 맞춰 조립하고 `UseCustomEquipOnly = true`로 사용자 외형 유입을 막는다. 편성에서는 전신을, 운영실에서는 같은 조립체를 Mask로 crop한 얼굴 초상으로 표시한다. 전투 replay는 전신 avatar를 재사용하며 권위 판정을 월드 actor 물리에 의존하지 않는다.
 
-대원 기록 외형 선택의 좌우 버튼은 클라이언트에서 헤어·얼굴·모자·상의·한벌옷·하의·장갑·신발·망토의 독립 인덱스만 변경하고 `PreviewAppearance` 읽기 요청을 보낸다. 서버는 캐릭터 소유권, 모든 부위 인덱스 범위, `outfitMode`, 보유 날개를 검증한 뒤 `CharacterGenerationCatalogLogic`의 현재 풀로 일회성 17슬롯 외형을 반환하며 저장과 외형 토큰 차감은 수행하지 않는다. 커스터마이즈 미리보기에서는 장착 전투 장비 합성을 제외해 선택한 기본 복장을 그대로 보여 준다. 상의·하의 선택은 `COAT_PANTS`, 한벌옷 선택은 `LONGCOAT` 모드로 전환하며, 일반 망토와 캐시 날개는 동일한 Cape 슬롯에서 날개가 우선한다. 클라이언트는 최신 request id와 일치하는 응답만 받아 RUID를 프리로드한 다음 `AvatarGUIRendererComponent`의 `CostumeManagerComponent`에 적용하므로 빠른 연속 입력의 역순 응답이 이전 미리보기를 덮지 않는다.
+대원 기록 외형 선택은 카드를 눌렀을 때 클라이언트의 헤어·얼굴·피부색·귀 모양·얼굴 장식·눈 장식·귀걸이·모자·상의·한벌옷·하의·장갑·신발·망토 독립 인덱스를 변경하고 `PreviewAppearance` 읽기 요청을 보낸다. 좌우 버튼은 후보 페이지만 이동한다. 헤어·눈동자 색은 `variantGroupId`로 같은 스타일의 공식 RUID 변형을 찾으며 선택한 헤어·얼굴 인덱스에 반영한다. 서버는 캐릭터 소유권, 모든 부위 인덱스 범위, `outfitMode`, 보유 날개를 검증한 뒤 `CharacterGenerationCatalogLogic`의 현재 풀로 일회성 17슬롯 외형을 반환하며 저장과 외형 토큰 차감은 수행하지 않는다. 커스터마이즈 미리보기에서는 장착 전투 장비 합성을 제외해 선택한 기본 복장을 그대로 보여 준다. 상의·하의 선택은 `COAT_PANTS`, 한벌옷 선택은 `LONGCOAT` 모드로 전환하며, 일반 망토와 캐시 날개는 동일한 Cape 슬롯에서 날개가 우선한다. 클라이언트는 최신 request id와 일치하는 응답만 받아 RUID를 프리로드한 다음 `AvatarGUIRendererComponent`의 `CostumeManagerComponent`에 적용하므로 빠른 연속 입력의 역순 응답이 이전 미리보기를 덮지 않는다.
 
 캐릭터 생성은 엔진 성별 대신 저장 필드 `appearanceStyle(MASCULINE|FEMININE)`을 사용한다. `AvatarPartPoolData.presentationTag`가 같은 성향이거나 `NEUTRAL`인 파츠만 자동 생성 후보가 되며, 명시적 커스터마이징 인덱스는 전체 풀을 순회해 착용을 제한하지 않는다. 자동 생성은 `outfitSetId`가 있는 상의/한벌옷을 기준으로 같은 세트의 하의·장갑·신발·모자를 우선 해석하지만, 사용자가 직접 바꾼 뒤에는 각 부위 인덱스와 `outfitMode`가 정본이다. `AppearanceCode`에도 모든 독립 부위 인덱스를 포함해 replay 및 저장 재구성에서 선택 결과를 유지한다.
 
@@ -1269,7 +1269,9 @@ CONTENT → SUBMITTING → CONTENT | ERROR
 ### 17.6 공용 화면 전환·배지·온보딩
 
 - `UITransitionRouteData`에서 활성인 일반 Navigate 액션은 `UITransitionLogic.RequestPopup`의 `PREPARING → CROSS_FADING → IDLE` 경로를 사용합니다. 두 루트의 알파를 한 타이머로 동시에 변경하며 L·M·S 크기에 따른 전체 준비 화면 분기는 없습니다. 전환 데이터에 없거나 비활성인 등록 액션(`OPEN_MEMBER_DETAIL`, `OPEN_APPEARANCE` 등)은 즉시 실행한 뒤 `FinishImmediate`에서 진입 준비 모션을 취소하고 현재 루트의 저장된 알파(없으면 1)와 입력을 복원합니다. 명시적 즉시 전리품·도감·탐험 복귀도 같은 완료 처리를 공유합니다. 전환 완료는 소유권 불변식과 `DE-UI TRANSITION_DONE`으로 확인하고 새 Navigate는 `AbortInFlight()`로 이전 소유권을 회수합니다. 전체 일러스트는 별도 `IllustratedLoadingLogic`과 `IllustratedLoadingUI`가 소유합니다.
-- 본부의 관리·탐험·우편·시즌·목표 메뉴는 `NotificationBadgeLogic`이 `GameRequestBridgeNotificationLogic`의 tracked 응답 중 최신 request ID만 수용해 0건 숨김, 주황색 점 표시(HOME은 22×22 테마 이미지, 그 외 기본 배지는 14×14 무광 원), source overwrite 규칙으로 표시한다. 서버 집계는 `NotificationBadgeProjectionLogic`에 분리되며 badge catalog는 DOT-only 부모 graph의 존재성과 비순환성을 검증한다. 이적시장 결과는 별도 GlobalDataStorage market mail이지만 같은 `MailboxUI`의 MARKET 탭에서 읽으므로 시장 버튼이 아니라 우편함 점에 합산한다. 배지는 `HeadquartersUI.ui`의 해당 버튼 아래 `NotificationBadge` 자식으로 오른쪽 위 8px 안쪽에 배치한다. 버튼과 상위 화면의 Enable·CanvasGroup 페이드·렌더 순서를 상속하므로 전환 중에도 버튼과 같은 시점에 사라진다. 별도 좌표 추적·전환 완료 후 숨김은 사용하지 않으며, 기존 `NotificationBadgeGroup.ui`는 자식 없는 비활성 루트다.
+- 본부의 관리·탐험·우편·목표·이벤트 메뉴는 `NotificationBadgeLogic`이 `GameRequestBridgeNotificationLogic`의 tracked 응답 중 최신 request ID만 수용해 0건 숨김, 주황색 점 표시(본부는 28.6×28.6 테마 이미지, 그 외 기본 배지는 14×14 무광 원), source overwrite 규칙으로 표시한다. 서버 집계는 `NotificationBadgeProjectionLogic`에 분리되며 badge catalog는 DOT-only 부모 graph의 존재성과 비순환성을 검증한다. 이적시장 결과는 별도 GlobalDataStorage market mail이지만 같은 `MailboxUI`의 MARKET 탭에서 읽으므로 시장 버튼이 아니라 우편함 점에 합산한다. 배지는 `HeadquartersUI.ui`의 해당 버튼 아래 `NotificationBadge` 자식으로 오른쪽 위 8px 안쪽에 배치한다. 버튼과 상위 화면의 Enable·CanvasGroup 페이드·렌더 순서를 상속하므로 전환 중에도 버튼과 같은 시점에 사라진다. 별도 좌표 추적·전환 완료 후 숨김은 사용하지 않으며, 기존 `NotificationBadgeGroup.ui`는 자식 없는 비활성 루트다.
+- 이벤트·공지 알림은 LiveOpsEventLogic.BuildBoardPayload의 검증된 runtime 캐시를 기존 이벤트 시계에서 변경 시에만 push한다. 운영 데이터는 기존 300초 reconcile/revision 갱신으로 읽으며 배지 전용 DB 조회·저장을 추가하지 않는다. 일반 우편은 기존 배송·수령·철회 저장 성공 뒤 수신자에게 cached count만 보내고, ACK 실패 뒤에도 확정된 우편의 배지를 유지한다. 클라이언트는 우편·게시판 revision을 비교하여 늦은 응답을 거절한다. 게시판에서 성공적으로 표시한 이벤트·공지 fingerprint만 접속 중 메모리에서 확인 처리한다. 재접속 후에는 다시 확인하며, 열린 게시판의 push 갱신은 추가 GetLiveOps 요청을 하지 않는다.
+
 - 프레젠테이션 에셋은 logical key별 `pcRuid`와 `mobileRuid`를 별도 보유한다. 초기에는 동일 에셋을 쓰며 모바일에서 문제가 확인된 키만 교체한다.
 - BGM은 HOME·MANAGEMENT·EXPLORATION·COMBAT·RESULT·SOCIAL·DIALOG·SHOP 의미 상태별 복수 트랙 카탈로그를 사용한다.
 - 첫 온보딩은 스카우트 진입과 `시작 → 즉시완료 → 결과 닫기` 1회, 본부 복귀, 자동 선택된 출정 소대에서 던전·대원 3명 선택 후 수동 탐험 진입까지 10단계로 안내한다. 클릭 자체가 아니라 스카우트·탐험 UI의 성공 신호가 단계 완료를 확정한다. navigation 완료 뒤에는 비동기 target을 `TUTORIAL_TARGET_RETRY_SECONDS` 간격으로 재확인하되 `TUTORIAL_TARGET_TIMEOUT_SECONDS`를 넘으면 진단 로그만 남기고 현재 단계를 유지한다. 저장과 초기 지급은 `GameRequestBridgeTutorialLogic` → `TutorialProgressSupportLogic` 경계를 사용하며, 모든 응답은 request ID로 상관관계를 확인한다. 서버는 `grantGeneration` 불일치, 이전 step order, terminal 상태 회귀를 저장하지 않는다. generic `Load`의 과거 snapshot도 `TutorialFlowLogic:ShouldApplyLoadedSnapshot()`이 거부한다. 진행 상태와 지급 세대는 Resources aggregate의 `tutorialState`에 저장되어 재접속 시 복원된다. Maker 전용 `tutorialreset`은 다른 저장 도메인을 보존한 채 이 상태와 지급 세대만 초기화하고 다음 세대의 스카우트권 1장·즉시완료권 1장을 다시 지급한다.
@@ -1467,7 +1469,7 @@ stop
 ## 23. 현재 제품 구현 기준
 
 - 신규 로그인 → 시작 캐릭터 3명 자동 지급 → 정규 소대 1개와 원정대 운영실 진입
-- 계정당 수동 탐험 1개, 소대별 자동 탐험. Stage3 일반 정규 탐험은 작은 durable header + same-connection RAM 진행·전투 확인·수동 인계·정상 terminal 정산·disconnect ACTIVE abandon을 사용하고 재접속 진행 재개는 하지 않는다. legacy/writer-off/리그는 기존 주기 저장·재개 호환을 유지한다.
+- 계정당 수동 탐험 1개, 소대별 자동 탐험. Stage3 일반 정규 탐험은 작은 durable header + same-connection RAM 진행·전투 확인·수동 인계·정상 terminal 정산·disconnect ACTIVE abandon을 사용하고 재접속 진행 재개는 하지 않는다. 신규 리그 탐험도 같은 RAM 진행·ACTIVE abandon 규칙을 따르며 열린 경기의 재시작은 거절한다. legacy 완료 정산의 reader 호환은 유지한다.
 - 던전 규모에 따라 총 4/6/8개 경쟁 소대가 서로 다른 외곽에서 출발하고 중앙 보스 포탈을 목표로 이동
 - 노드 그래프, 캐릭터 이동 연출, 발견 노드 종류 기억, 몬스터 다중 조우, 자원·유적·이벤트 연출과 상황별 미니게임
 - 수동 몬스터·보스 조우는 56칸 보드에서 대원 3명의 시작 배치 후 전투 시작. 라이벌은 배치 준비 없이 서버에서 계산한다. 서버가 양 팀 이동·무기 사거리·피해를 계산하고 UI 배우·HP·MP·드롭으로 재생한다. 기존 횡스크롤 속도 조작은 숨기며 확정 기록 재생에는 새 배치를 요구하지 않는다
@@ -1526,7 +1528,7 @@ stop
 | RequestCancelAutoExploration | 미정산 live·비-live 작업을 취소해 소대 슬롯 해제. Stage3 Ephemeral live는 시작 에너지 환불 없이 작은 header/runtime 정리, legacy live는 저장 성공 후 checkpoint 정리, 비-live는 기존 취소 자격·환불 규칙 유지 |
 | RequestClaimResult | 미확인 전투가 없는 FINISHED_UNCLAIMED 수동 탐험을 정산하며 저장된 CLAIMED 완료 결과의 중복 요청도 수용. claim 성공 뒤 `SettleMatch`가 같은 MANUAL pendingMatch의 식별을 검증하고, 기존 공개 run 투영과 저장된 COMPLETE cargo로 성과 점수를 반영 |
 | RequestGetLeague / RequestGetLeagueEntry | 시즌·순위·진행권과 출전 후보·고정 상대 로스터의 클라이언트 투영 반환. GetLeagueEntry만 열린 수동 경기와 일치하는 저장된 CLAIMED·COMPLETE cargo로 결산 대기를 먼저 복구; HOME GetLeague는 복구하지 않음 |
-| RequestStartLeagueMatch | 로스터 3명·`autoProgress` 검증 후 새 경기만 진행권을 소모하고 최초 `progressMode` 저장. 수동은 후속 `StartRun`, 자동은 ActiveRun 없이 자동 파견 화면 계약 반환. 열린 경기는 자동→수동 인계까지 반영한 현재 저장 모드로 재개 |
+| RequestStartLeagueMatch | 로스터 3명·`autoProgress` 검증 후 다이아 최초 등록 또는 삭제·은퇴한 주력의 재등록은 `registrationOnly`로 응답해 개인 마커와 익명 공개 소대를 저장하며 진행권·run을 생성하지 않음. AI 성장 단계와 고정 상대를 첫 편성에 맞춘 뒤 새 경기만 진행권을 소모하고 최초 `progressMode` 저장. 수동은 후속 `StartRun`, 자동은 ActiveRun 없이 자동 파견 화면 계약 반환. 실제 시작은 `ResolveEntryRunMatch`로 소대·던전·모드·대원 순서와 수동 시작 action을 검증하며 불일치 시 에너지 차감·run/job 생성을 하지 않음. 입장 거절은 첫 AI 성장 로스터를 고정하지 않음. 열린 경기의 시작 재요청은 `LEAGUE_MATCH_ALREADY_OPEN`으로 거절; 자동→수동 인계는 같은 접속의 기존 run/job에서 처리 공개 전투 소대는 확정된 modifiers(몬스터 패시브 포함)·성격과 적용 여부·피해 감소·회피·상태 저항·치명타·속성·방어 보정을 복사한다. 원래 없던 선택 수치는 추가하지 않고 명시적 0은 유지하며, 전투력·스탯을 재산정하거나 개인 대원 ID를 공개하지 않는다. 기존 저장본에 없던 보정은 소급 추정하지 않고 다음 발행부터 반영한다. |
 | RequestRechargeLeagueTicket | 서버 UTC 지급·보유 상한·일일 충전 한도·차원 결정 잔액을 검증하고 결제 성공 뒤 진행권 증가 |
 | RequestAcknowledgeLeagueSettlement | 클라이언트의 2단계 정산 연출 완료 ACK를 받아 pendingSettlement를 해제하고 필요 시 시즌 롤오버 진행 |
 | RequestExecuteOperatorCommand / RequestGetOperatorCandidates | 인증된 ProfileCode의 `roster:v2` 역할·허용 목록·감사를 검증하고 개발/QA 및 게시 운영 명령(accounts/opscase/opsbulk/opsrestrict/opsrole 등) 실행 및 후보 목록 반환. 최초 제작자는 명부를 한 번 자동 생성하고, 첫 공동 SECURITY_ADMIN은 즉시 등록하며 이후 승격·활성 관리자 해임은 서로 다른 두 관리자의 7일 내 승인과 마지막 관리자 보호를 적용 |
@@ -1901,7 +1903,7 @@ package를 설치하기 전 README, component 충돌, 저장 key, authority를 �
 | 시작 캐릭터 3명 | Characters payload | first login default·중복 지급 없음 |
 | 일반 탐험 소대 1개·3명 + 리그 별도 3명 편성 | Squads payload | 편성·대원 lock·3→1 구형 저장 migration·LEAGUE 보정 |
 | 수동 1개·자동 소대별 | ActiveRun + PendingJobs | 동시 제한·취소·재접속 복구 |
-| 원정대 리그 수동·자동 선택 | League.pendingMatch + ActiveRun/PendingJobs | 진행권 중복 소모 없음·저장 모드로 재개·자동→수동 인계 시 모드와 run을 원자적으로 변경·현재 모드와 다른 claim 무효·수동 run 불일치 차단 |
+| 원정대 리그 수동·자동 선택 | League.pendingMatch + ActiveRun/PendingJobs | 진행권 중복 소모 없음·열린 경기 재시작 거절·같은 접속의 자동→수동 인계 시 모드와 run을 원자적으로 변경·현재 모드와 다른 claim 무효·수동 run 불일치 차단 |
 | 13·18·21노드 | UserDataSet | 규모별 node·edge validator |
 | 총 4·6·8개 경쟁 소대 | 공개 snapshot + 생성 소대 | 외곽 시작점·중앙 보스·개인정보 비노출 |
 | 등급·테마별 다수 몬스터 | headless encounter snapshot | 일반 후보 풀 최소 2종·복수 적 배치 |

@@ -3,7 +3,7 @@
 > 관련 본문: 몬스터 노드, 보스전, 이벤트 노드, 드롭
 > 밸런스 버전: BALANCE_0.2.0
 
-이 문서는 일반 몬스터·엘리트·보스와 이벤트 선택지의 정식 마스터 데이터입니다. 현재 런타임 권위는 `MonsterFullData` 106개 정의(역할별 변형과 침략 전용 12종 포함), 던전 20종의 개별 풀, 일반·테마 이벤트 25종과 제단 상호작용입니다. 106은 현재 제품 수이며 로더 상한이 아니다. 몬스터 1종은 대표 일반 스킬 1개(`skill_monster_<monsterId>`)다. `MonsterDropData.csv`는 직접 작성 정본이고 스킬·히든 생성기는 전체를 다시 쓰지 않는다. 선택지 효과의 작성 권위는 `EventEffectData.csv`다. 보상 수치는 부록 12를 함께 참조합니다.
+이 문서는 일반 몬스터·엘리트·보스와 이벤트 선택지의 정식 마스터 데이터입니다. 현재 런타임 권위는 `MonsterFullData` 106개 정의(역할별 변형과 침략 전용 12종 포함), 던전 20종의 개별 풀, 일반·테마 이벤트 26종과 제단 상호작용입니다. 106은 현재 제품 수이며 로더 상한이 아니다. 몬스터 1종은 대표 일반 스킬 1개(`skill_monster_<monsterId>`)다. `MonsterDropData.csv`는 직접 작성 정본이고 스킬·히든 생성기는 전체를 다시 쓰지 않는다. 선택지 효과의 작성 권위는 `EventEffectData.csv`다. 보상 수치는 부록 12를 함께 참조합니다.
 
 ---
 ## 1. 일반 몬스터·엘리트·보스 마스터 데이터
@@ -273,7 +273,7 @@ graph TD
 6. HP 피해는 별도 표기가 없으면 각 파티원의 최대 HP 기준이며 부상을 직접 발생시키지 않습니다. `큰 실패`가 명시된 경우에만 기존 15% 부상 원인 판정을 수행합니다.
 7. 표에 `큰 실패`가 명시된 선택지는 마스터 데이터에 `major_fail_enabled=true`를 저장합니다.
 
-#### 2.3 일반·테마 이벤트 25종 + 제단 상호작용
+#### 2.3 일반·테마 이벤트 26종 + 제단 상호작용
 
 모든 일반/테마 이벤트는 앞서 정의된 **6대 이벤트 설계 메커니즘**에 따라 명확한 의사결정 딜레마(고위험 도박 vs 안전 우회, 상황별 자원 등가교환, 위험한 계약 등)를 제공합니다.
 
@@ -287,7 +287,8 @@ graph TD
 | `evt_forgotten_camp` | 잊힌 야영지 | 공용 | **1. 스탯 판정 및 자원 수색** | 중립 | 7 | ① 정밀 수색 (판정)<br>② 안전 이동 (안전) | ① [감각/보통] 성공: 보급 +25, 30% 스킬석(던전 일반 몬스터 등급) / 실패: 보급 -10<br>② [확정] 무리하지 않고 안전하게 이동 |
 | `evt_ancient_shrine` | 어둠의 고대 제단 | 공용 | **3. 위험한 계약 / 영구 버프형** | 위험/중립 | 8 | ① 비문 해석 (도박)<br>② 지나치기 (안전) | ① [지능/어려움] 성공: 50틱 동안 파티 피해/회복 +12% + 이번 탐험 기동력 +1 / 실패: 마력 역류로 전원 HP -10% + 50틱 전원 마나 봉인<br>② [확정] 흑마법의 유혹을 뿌리치고 통과 |
 | `evt_lucky_fountain` | 정령의 행운 샘 | 공용 | **4. 단계적/확률 도박형** | 좋음/안전 | 8 | ① 공물 바치기 (도박)<br>② 샘물 마시기 (안전) | ① [하급 광석 5 소모] 60% 하급 광석 15 / 30% 상급 광석 1 / 10% 스킬석(던전 일반 몬스터 등급) (운 보정 적용)<br>② [확정] 공물 없이 샘물로 목을 축이고 전원 HP 10% 회복 |
-| `evt_fairy_ring` | 요정의 고리 | 숲 테마 | **5. 역할 & 환경 시너지형** | 좋음 | 20 | ① 고리 정돈 (판정)<br>② 지나가기 (안전) | ① [감각/보통] 성공: 파티의 모든 흔적(Trace) 제거 + 보급 +20 + 희귀 자원 30% + 기동력 +2 (100틱) / 실패: 효과 없이 종료<br>② [확정] 요정들의 영역을 건드리지 않고 통과 |
+| `evt_life_spring` | 생명의 샘 | 공용 | **4. 확률 도박형** | 위험/중립 | 8 | ① 쉬었다 간다<br>② 지나간다 | ① 고정 70%: 전원 경상·중상 치료 및 HP 완전 회복 / 30%: 전원 최대 HP 30% 피해 후 50틱 받는 피해 +20%<br>② 상태 변경 없이 통과 |
+| `evt_fairy_ring` | 요정과의 만남 | 숲 테마 | **5. 역할 & 환경 시너지형** | 위험 | 20 | ① 대화를 시도한다 (판정)<br>② 지나가기 (안전) | ① [개인 지능/보통] 소대 내 최고 지능 대원을 기준으로 기존 성공 확률 곡선 적용. 성공: 요정의 축복으로 주는 피해 +12% (50틱) / 실패: 요정들의 분노로 주는 피해 -12% (50틱)<br>② [확정] 요정들을 방해하지 않고 통과 |
 | `evt_predator_tracks` | 거대 포식자 흔적 | 숲 테마 | **1. 스탯 역량 판정형** | 위험/안전 | 20 | ① 발자국 추적 (도박)<br>② 우회하기 (안전) | ① [감각/어려움] 성공: 가장 가까운 도달 가능한 정예 노드까지 열린 최단 경로의 모든 노드 공개 및 50틱 정예 전리품 드롭 확률 ×1.4 / 실패: 전원 HP -10% 후 역기습 엘리트 전투 돌입<br>② [확정] 맹수를 자극하지 않고 안전 우회 |
 | `evt_cooling_vent` | 냉각 분출구 | 화산 테마 | **2. 상황별 등가교환 / 환경 저항** | 좋음 | 20 | ① 증기 휴식 (회복)<br>② 지나치기 (안전) | ① [확정] 전원 HP 20% 회복 + 50틱 동안 화산 환경 피해 완전 면역<br>② [확정] 지체 없이 계속 전진 |
 | `evt_magma_vein` | 마그마 광맥 | 화산 테마 | **6. 1인 집중 희생 vs 파티 분담** | 위험 | 20 | ① 강제 채굴 (도박)<br>② 우회하기 (안전) | ① [힘/특수] 성공: 중급 광석 12~18, 상급 광석 2개 획득 / 실패: 용암 분출로 전원 HP -22% (큰 실패 시 부상 판정)<br>② [확정] 치명적인 열기 지대를 피해 안전 우회 |
@@ -316,7 +317,7 @@ graph TD
 - HiddenBossAltarDomainLogic은 summonDueTick=elapsedTicks+15와 summonNodeId를 저장합니다. 15틱 후 섬광과 함께 같은 제단에서 출현합니다. 소대 이동·저장/재개는 예정 시각을 변경하지 않습니다. 소환 중·소환 후 추가 제물은 받지 않습니다.
 - AI는 긴급 생존 행동 다음에 제단 방문을 우선하며 꽃을 먼저 사용하고 결정 5개도 대체 제물로 사용합니다. 출현 후에는 기존 추격·순찰·공유 전투를 유지합니다.
 - 기존 저장 배치는 이벤트 역할 하나만 이관하고 원본 노드·fingerprint를 hiddenBoss.altarMigration에 보관합니다. 이미 출현한 몬스터는 유지하며 A/B 기록은 더 이상 발동 조건이 아닙니다.
-- 검토 HTML은 일반 이벤트 25개와 테마별 꽃 이름을 반영한 제단 5개를 표시합니다.
+- 검토 HTML은 일반 이벤트 26개와 테마별 꽃 이름을 반영한 제단 5개를 표시합니다.
 
 ### 2.5 이벤트 효과 연산 계약 (canonical operations)
 
@@ -329,7 +330,7 @@ graph TD
 - 같은 `choiceId`+`phase` 안에서는 `seq` 오름차순으로 적용되며, 첫 실패에서 중단됩니다.
 - `WEIGHTED_REWARD`의 하위 효과는 `parentSeq`로 부모를 가리키고 `weight`로 추첨 가중치를 적습니다. 같은 `weight` 값끼리 한 묶음(entry)이 됩니다.
 - 열로 표현되지 않는 파라미터만 `extraJson`에 적습니다.
-- 허용 연산은 아래 32종뿐입니다. 런타임 권위는 `DungeonContentRepositoryParseLogic.ValidateCanonicalOperations`이며, 실제 동작은 `DungeonEventLogic.SupportApplyCanonical*Op`입니다. `audit_canonical_dungeon_content.cjs`가 op 이름과 필수 열을 검사합니다.
+- 허용 연산은 아래 35종뿐입니다. 런타임 권위는 `DungeonContentRepositoryParseLogic.ValidateCanonicalOperations`이며, 실제 동작은 `DungeonEventLogic.SupportApplyCanonical*Op`입니다. `audit_canonical_dungeon_content.cjs`가 op 이름과 필수 열을 검사합니다.
 
 비율(`rate` 타입)은 `0.12 = 12%`처럼 소수로 적습니다(basis point 아님). 런타임이 `MANUAL_BP_FULL`로 환산합니다.
 
@@ -342,16 +343,17 @@ graph TD
 | `RESOURCE_FLAT_CHANCE` | `resourceId`, `value`, `rate` | `rate` 확률로 정액 지급 |
 | `RESOURCE_RATE_LOSS` | `resourceId`, `rate` | 보유량의 `rate` 비율 손실. `value`=하한, `valueMax`=상한 |
 | `PARTY_HEAL_MAX_HP_RATE` | `value` | 최대 HP 대비 비율 회복 |
+| `PARTY_FULL_RECOVERY` | — | 전원 HP 완전 회복·경상/중상 치료. 이전 부상 사실은 치료 표시 후 정산에서 재적용하지 않음 |
 | `PARTY_MAX_HP_DAMAGE_RATE` | `value` | 최대 HP 대비 비율 피해(원정대 전체) |
 | `TARGET_MAX_HP_DAMAGE_RATE` | `value` | 위와 동일 처리 |
 | `DROP_SKILL_STONE` | `rate` | `rate` 확률로 이벤트 스킬석 보류 보상 +1. 등급은 행에 적지 않고, 정산 때 해당 던전(변이 던전은 선택한 몬스터 티어의 기반 던전) 일반 몬스터 풀에서 가중 추첨한 몬스터의 스킬 등급으로 정한다 |
-| `ROLL_EQUIPMENT_DROP` | `count` | 장비 굴림 횟수 추가(최소 1) |
-| `ROLL_EQUIPMENT_DROP_KEEP_HIGHEST` | `count` | `count`회 굴려 최상위 1개만 유지 |
+| `ROLL_EQUIPMENT_DROP` | `count` | 던전 등급별 장비 Lv 범위·테마 가중치로 장비 굴림 횟수 추가(최소 1). 변이 던전은 선택한 몬스터 티어 기준 |
+| `ROLL_EQUIPMENT_DROP_KEEP_HIGHEST` | `count` | 위와 같은 던전 등급 범위에서 `count`회 굴려 가장 높은 장비 Lv 1개만 유지. 변이 던전은 선택한 몬스터 티어 기준 |
 | `ROLL_INJURY` | `cause` | `EVENT_MAJOR_FAILURE` 원인과 대상별 부상 판정 예약. 정산에서 실제 확률 적용 |
 | `CONSUME_ACTION` | `value` | 행동 게이지 소모(단위=`MANUAL_EVENT_ACTION_GAUGE_UNIT`) |
-| `RUN_MODIFIER` | `value`, `extraJson.duration_ticks` | 50틱 주는 피해·회복 증가율(물리·마법 공통) |
-| `TIMED_COMBAT_STATUS` | `status`, `extraJson.duration_ticks` | 던전 50틱 동안 마나 봉인·약화. 전투 횟수로 소비하지 않음 |
-| `ELITE_DROP_RATE` | `value`, `extraJson.duration_ticks` | 50틱 정예 전리품 드롭 확률 가산. 처치 시 보상 출처에 동결 |
+| `RUN_MODIFIER` | `value`, `extraJson.duration_ticks` | 던전 50틱 주는 피해·회복 증가율(물리·마법 공통). 유효한 동안 진입한 전투는 종료까지 시간 만료 없이 유지 |
+| `TIMED_COMBAT_STATUS` | `status`, `extraJson.duration_ticks` | 던전 50틱 동안 마나 봉인·약화·받는 피해 증가(`TEMP_DAMAGE_TAKEN`)·주는 피해 증감(`TEMP_DAMAGE_DONE`). 주는 피해의 `extraJson.magnitude_bp`는 양수=증가, 음수=감소. 유효한 동안 진입한 전투는 종료까지 시간 만료 없이 유지하며 전투 횟수로 소비하지 않음 |
+| `ELITE_DROP_RATE` | `value`, `extraJson.duration_ticks` | 던전 50틱 정예 전리품 드롭 확률 가산. 전투 진입 시 배율 동결 후 처치 보상 출처에 기록 |
 | `REVEAL_NODES` | `count` | 현재 노드 기준 반경 `count` 공개 |
 | `REVEAL_MAP_FIELDS` | — | 맵 전체 및 간선 공개 |
 | `REVEAL_NEXT_NODE_TYPE` | `nodeType` | 가장 가까운 도달 가능한 `ELITE`까지 열린 최단 경로 전체 공개 |
@@ -384,7 +386,7 @@ graph TD
 | `evt_forgotten_camp` | 공용 | 과거 원정대가 머물렀던 잊힌 야영지를 발견했습니다. 꺼진 화톳불 자국과 잠긴 비상 보관함이 그대로 남아있습니다. | [감각] 정밀 수색 | 안전 휴식 |
 | `evt_ancient_shrine` | 공용 | 붉은 마력이 맥동하는 미지의 흑마법 제단을 발견했습니다. 비문을 해석하면 파괴적인 마력을 얻지만 마력 역류의 위험이 따릅니다. | [지능] 비문 해석 (도박) | 지나치기 (안전) |
 | `evt_lucky_fountain` | 공용 | 은은하게 빛나는 맑은 정령수가 솟구치는 분수대를 발견했습니다. 광석을 공물로 바치면 정령이 기적을 베푼다고 합니다. | 공물 바치기 (도박) | 샘물 마시기 (안전) |
-| `evt_fairy_ring` | 숲 | 울창한 거목 숲 한가운데, 발광 버섯들이 둥글게 자라난 요정의 고리를 발견했습니다. 요정들이 경계 어린 눈빛으로 원정대를 지켜봅니다. | [감각] 고리 정돈 | 지나가기 (안전) |
+| `evt_fairy_ring` | 숲 | 숲속에서 요정들이 보입니다. 대화를 시도해 볼까요? | [개인 지능] 대화를 시도한다 | 지나가기 (안전) |
 | `evt_predator_tracks` | 숲 | 진흙 바닥에 갓 찍힌 거대한 맹수의 발자국과 찢긴 나무껍질이 보입니다. 인근 둥지에 정예 마물이 도사리고 있는 것 같습니다. | [감각] 발자국 추적 | 우회하기 (안전) |
 | `evt_cooling_vent` | 화산 | 펄펄 끓는 용암 지대 바위틈에서 지하 암반수가 뿜어져 나와 시원한 수증기 지대를 형성하고 있습니다. 잠시 쉬어갈까요? | 증기 휴식 (회복) | 지나가기 (안전) |
 | `evt_magma_vein` | 화산 | 용암이 끓어오르는 크레바스 벽면에 순도 높은 화산 마그마 광맥이 드러나 있습니다. 열기가 살인적이라 접근이 매우 위험합니다. | [힘] 강제 채굴 (도박) | 우회하기 (안전) |
@@ -410,7 +412,7 @@ graph TD
   * `evt_forgotten_camp`: *"야영지 구석에 숨겨진 보급품 꾸러미를 찾아냈습니다!"*
   * `evt_ancient_shrine`: *"고대 비문의 마력 흐름을 완벽히 통제했습니다! 파티의 무구에 강력한 마력의 가호가 깃듭니다. (50틱 탐험 피해/회복 +12%)"*
   * `evt_lucky_fountain`: *"분수대에 공물을 던져 넣자 정령이 기뻐하며 찬란한 행운의 보답을 건네주었습니다!"*
-  * `evt_fairy_ring`: *"요정들을 놀라게 하지 않고 정성껏 고리를 정돈해주자, 요정들이 원정대의 모든 흔적을 말끔히 지워주었습니다!"*
+  * `evt_fairy_ring`: 성공 *"요정들과 대화가 통했습니다! 요정들이 축복을 내려주었습니다. 50틱 동안 주는 피해가 12% 증가합니다."* / 실패 *"대화가 통하질 않습니다. 요정들이 화를 냈습니다! 50틱 동안 주는 피해가 12% 감소합니다."*
   * `evt_predator_tracks`: *"맹수의 발자국을 추적하여 강력한 몬스터가 도사린 서식지를 찾아냈습니다!"*
   * `evt_cooling_vent`: *"시원한 지하수 증기 속에서 열기를 식히고 방열 처리를 마쳤습니다! (체력 회복 및 50틱 화산 환경 피해 면역)"*
   * `evt_magma_vein`: *"치솟는 열기를 뚫고 마그마 벽면에서 고순도 화산 광석과 상급 광석을 대량 채굴했습니다!"*
@@ -466,7 +468,7 @@ graph TD
 | 풀 ID | 구성 |
 |-------|------|
 | `trap_forest_low` | `trap_thorn_snare:35`, `trap_spore_cloud:30`, `trap_falling_log:20`, `trap_hidden_pit:15` |
-| `event_pool_dun_low_forest` 공용 60% | 공용 이벤트 9종(`evt_dungeon_earthquake` 포함) |
+| `event_pool_dun_low_forest` 공용 60% | 공용 이벤트 10종(`evt_dungeon_earthquake` 포함) |
 | `event_pool_dun_low_forest` 숲 전용 40% | `evt_fairy_ring`, `evt_predator_tracks`, `evt_hidden_seal_forest_a`, `evt_hidden_seal_forest_b` |
 
 이벤트 풀 안에서는 2.1의 이벤트 기본 가중치와 운 보정을 사용해 다시 정규화합니다. 일반 이벤트는 재사용 가능하고, 이미 발동한 봉인 트리거 ID만 후보에서 제외합니다.
@@ -485,7 +487,7 @@ graph TD
 | `pool_forest_low_inner` | `enc_orange_alpha` | 40 | `mon_orange_mushroom` 3 + `mon_horned_mushroom` 1 |
 | `pool_forest_low_inner` | `enc_green_coven` | 35 | `mon_green_mushroom` 2 + `mon_slime` 1~2 |
 
-일반 이벤트 원본은 `master/events.json`이며 현재 생성 결과는 이벤트 25종·선택지 29개·던전 이벤트 풀 참조 260개입니다. 제단의 3개 선택지는 `HiddenBossAltarDomainLogic`이 생성하며 무작위 이벤트 풀에 넣지 않습니다. 선택지 효과는 `EventEffectData.csv`가 소유합니다. 몬스터 확장, 던전별 후보, 히든 보스, 차원 침략자, 몬스터별 드롭은 각각 `MonsterFullData.csv`, `DungeonMonsterPoolData.csv`, `DungeonHiddenBossPoolData.csv`, `DungeonDimensionalBossPoolData.csv`, `MonsterDropData.csv`가 현재 권위입니다. 런타임 `DungeonContentRepositoryLogic`은 타입·중복·FK·던전별 풀 범위와 BASE/HIDDEN 드롭 커버리지를 모두 검증한 뒤에만 게시합니다.
+일반 이벤트 원본은 `master/events.json`이며 현재 생성 결과는 이벤트 26종·선택지 31개·던전 이벤트 풀 참조 280개입니다. 제단의 3개 선택지는 `HiddenBossAltarDomainLogic`이 생성하며 무작위 이벤트 풀에 넣지 않습니다. 선택지 효과는 `EventEffectData.csv`가 소유합니다. 몬스터 확장, 던전별 후보, 히든 보스, 차원 침략자, 몬스터별 드롭은 각각 `MonsterFullData.csv`, `DungeonMonsterPoolData.csv`, `DungeonHiddenBossPoolData.csv`, `DungeonDimensionalBossPoolData.csv`, `MonsterDropData.csv`가 현재 권위입니다. 런타임 `DungeonContentRepositoryLogic`은 타입·중복·FK·던전별 풀 범위와 BASE/HIDDEN 드롭 커버리지를 모두 검증한 뒤에만 게시합니다.
 
 
 ---
@@ -526,3 +528,9 @@ graph TD
 | 열쇠·보스 강화·지진 | 기존 열쇠 소비, 보스 상태/보상, 지진 간선 변경 경로에 직접 연결 |
 
 검증: `event_connections_regression.py`, `event_effect_visibility_regression.py`, `event_stat_probability_regression.py`; Maker 입력 `event_connections_maker.lua`. 함정 데이터의 작성 원본은 `master/events.json`이며 `TrapData.csv`와 함께 유지한다.
+
+### 생명의 샘 데이터·서사 계약
+
+공용 이벤트 `evt_life_spring`(생명의 샘)은 `쉬었다 간다`와 `지나간다`를 제시한다. 쉬면 스탯·행운 보정 없이 70% 확률로 파티 전원의 경상·중상과 체력을 완전히 회복한다. 나머지 30%는 파티 전원에게 최대 체력의 30% 즉시 피해를 준 뒤, 50던전 틱 동안 받는 피해 +20%를 적용한다. 지나가기는 파티 상태를 변경하지 않는다.
+
+확률은 `EventEffectData`의 `WEIGHTED_REWARD` 가중치 70/30이며 부모 `extraJson.outcomes`로 성공/실패와 공개 성공률을 함께 기록한다. 성공은 `PARTY_FULL_RECOVERY`, 실패는 `PARTY_MAX_HP_DAMAGE_RATE(value=0.3, ignore_damage_taken=true)` 다음 `TIMED_COMBAT_STATUS(status=TEMP_DAMAGE_TAKEN, magnitude_bp=2000, duration_ticks=50)` 순서다. 상황·결과 문구는 `event.life_spring.*`, 선택지는 `event.choice.evt_life_spring.*`다.
