@@ -363,6 +363,14 @@ script ManualExplorationMapPresenterLogic extends Logic
 			return
 		end
 		bossMarker.Enable = dto.bossVisible == true
+		local combatBadge = bossMarker:GetChildByName("CombatBadge")
+		if isvalid(combatBadge) then
+			combatBadge.Enable = dto.bossVisible == true and dto.bossEngaged == true and dto.bossDefeated ~= true
+			if isvalid(combatBadge.TextGUIRendererComponent) then
+				combatBadge.TextGUIRendererComponent.Text = combatBadge.Enable
+					and _PresentationCopyCatalogLogic:Text("ui.manual.boss.engaged") or ""
+			end
+		end
 		if dto.bossVisible ~= true then
 			return
 		end

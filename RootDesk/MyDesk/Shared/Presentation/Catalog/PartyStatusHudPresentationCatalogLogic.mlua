@@ -180,7 +180,12 @@ script PartyStatusHudPresentationCatalogLogic extends Logic
 	end
 
 	method string GetStatusIconRuid(string statusId)
-		-- Resolves a status icon through PresentationAssetCatalogLogic when available.
+		-- Uses a skill's own art for skill-id statuses; generic effects use shared catalog art.
+		local skillId = string.lower(statusId or "")
+		if string.sub(skillId, 1, 14) == "skill_monster_" then
+			local skill = _MonsterSkillCatalogLogic:GetPresentation(skillId)
+			if skill ~= nil and (skill.iconRuid or "") ~= "" then return skill.iconRuid end
+		end
 		local status = self:GetStatus(statusId)
 		if status == nil or status.iconAssetKey == nil or status.iconAssetKey == "" then
 			return ""

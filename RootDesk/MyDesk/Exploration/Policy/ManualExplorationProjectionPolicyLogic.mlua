@@ -16,6 +16,7 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 		local members = {}
 		for _, snapshot in ipairs(playerParty ~= nil and (playerParty.snapshots or {}) or {}) do
 			local resolved = ((manual or {}).resolvedCombatInjuries or {})[(latest.battleKey or "") .. ":" .. (snapshot.characterId or "")]
+			if resolved ~= nil and resolved.healed == true then resolved = nil end
 			table.insert(members, { characterId = snapshot.characterId or "",
 				-- Missing names remain absent; the client presenter owns the localized fallback.
 				displayName = snapshot.displayName or snapshot.baseName or snapshot.name or snapshot.characterId,

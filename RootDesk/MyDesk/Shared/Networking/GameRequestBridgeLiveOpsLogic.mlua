@@ -10,10 +10,12 @@ script GameRequestBridgeLiveOpsLogic extends Logic
 	method void GetLiveOps(GameRequestBridgeComponent bridge, string userId, string requestId)
 		_GameRequestBridgeSupportLogic:DispatchRead(bridge, "GetLiveOps", userId, requestId, function()
 			if not _OperationalFlagBridgeValidatorLogic:IsFeatureEnabled("EVENT_BOARD_ENABLED") then return { ok = false, code = "FEATURE_DISABLED", payloadJson = "{}", version = 2 } end
-			local rows = _LiveOpsEventLogic:BuildVisibleSnapshot()
+			local board = _LiveOpsEventLogic:BuildBoardPayload()
+			if board == nil then return { ok = false, code = "LIVEOPS_NOT_READY", payloadJson = "{}", version = 2 } end
 			local flagsJson = self:EncodeObject(_OperationalFlagBridgeValidatorLogic:BuildClientSnapshot())
-			local payloadJson = "{\"events\":" .. self:EncodeArray(rows)
-				.. ",\"flags\":" .. flagsJson .. ",\"revision\":" .. tostring(_LiveOpsCatalogLogic.Revision) .. "}"
+			local payloadJson = "{\"events\":" .. self:EncodeArray(board.rows)
+				.. ",\"flags\":" .. flagsJson .. ",\"boardRevision\":" .. tostring(board.revision)
+				.. ",\"revision\":" .. tostring(_LiveOpsCatalogLogic.Revision) .. "}"
 			return { ok = true, code = "OK", payloadJson = payloadJson, version = 2 }
 		end)
 	end

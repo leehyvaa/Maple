@@ -363,6 +363,7 @@ for (let index = 1; index <= 6; index += 1) {
   props[`ProductBonusAmount${index}`] = `ScreenRoot/Window/ProductCard${index}/BonusAmount${index}`;
 }
 
+require('./patch_skill_stone_icons.cjs').applySkillStoneIcons(b);
 b.write("ui/ShopUI.ui", {
   lint: true,
   strict: true,

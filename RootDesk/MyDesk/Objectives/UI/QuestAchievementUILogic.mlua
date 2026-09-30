@@ -243,6 +243,31 @@ script QuestAchievementUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void UpdateProgressBar(Entity gauge, number value, number target)
+		-- Like the loading bar, reveal fixed artwork; never squeeze the caps or transparent canvas.
+		if not isvalid(gauge) then return end
+		local track = gauge:GetChildByName("Track", false)
+		local fill = gauge:GetChildByName("Fill", false)
+		if not isvalid(track) or not isvalid(fill) then
+			log_warning("DE-OBJECTIVES GAUGE_BINDING_MISSING") return
+		end
+		local ratio = math.max(0, math.min(1, value / math.max(1, target)))
+		local size = track.UITransformComponent.RectSize
+		local position = track.UITransformComponent.anchoredPosition
+		fill.UITransformComponent.RectSize = Vector2(size.x, size.y)
+		fill.UITransformComponent.anchoredPosition = Vector2(position.x, position.y)
+		fill.UITransformComponent.Pivot = Vector2(0.5, 0.5)
+		fill.SpriteGUIRendererComponent.Type = ImageType.Filled
+		fill.SpriteGUIRendererComponent.FillMethod = FillMethodType.Horizontal
+		fill.SpriteGUIRendererComponent.FillOrigin = 0
+		-- Measure progress across the visible viewport, excluding the PNG's transparent side margins.
+		local width = gauge.UITransformComponent.RectSize.x
+		local left = (size.x / 2 - position.x - width / 2) / math.max(1, size.x)
+		fill.SpriteGUIRendererComponent.FillAmount = math.max(0, math.min(1, left + width / math.max(1, size.x) * ratio))
+		fill.Enable = ratio > 0
+	end
+
+	@ExecSpace("ClientOnly")
 	method void UpdateCell(integer index, Entity entity)
 		-- Refresh every field and handler target when a pooled row is reused during drag.
 		local row = self.VisibleRows[index]
@@ -251,9 +276,7 @@ script QuestAchievementUILogic extends Logic
 		entity:GetChildByName("Title").TextGUIRendererComponent.Text = self:Localized(row.title)
 		entity:GetChildByName("Description").TextGUIRendererComponent.Text = self:Localized(row.description)
 		entity:GetChildByName("Progress").TextGUIRendererComponent.Text = tostring(row.value) .. " / " .. tostring(row.targetValue)
-		local fill = entity:GetChildByName("Gauge"):GetChildByName("Fill")
-		fill.UITransformComponent.RectSize = Vector2(448 * math.max(0, math.min(1, row.value / math.max(1, row.targetValue))), 10)
-		fill.Enable = row.value > 0
+		self:UpdateProgressBar(entity:GetChildByName("Gauge", false), row.value or 0, row.targetValue or 0)
 		local preview, claim = entity:GetChildByName("Reward"), entity:GetChildByName("Claim")
 		local daily = (row.activityPoints or 0) > 0
 		preview.TextGUIRendererComponent.Text = daily and ("+" .. tostring(row.activityPoints) .. self:Copy("points")) or self:RewardText(row)

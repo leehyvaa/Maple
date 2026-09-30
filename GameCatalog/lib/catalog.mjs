@@ -21,10 +21,11 @@ export function linkOf(ruidRaw, via, warn, owner) {
 
 // ---------------------------------------------------------------- items (drop icons)
 // Mirrors GrowthItemCatalogLogic.Resolve: EXACT row, then PREFIX row, then the FALLBACK row.
-// Skill stones keep the prefix row icon and append the taught skill's name, as the drop tooltip does.
+// Skill stones choose their own grade background and compose the taught skill's inset.
 // ctx prefixes warnings ("드롭" by default); pass null to resolve silently and report elsewhere.
 export function itemResolver(warnAll) {
   const rows = tryLoad('GrowthItemCatalogData.csv', warnAll);
+  const stoneAssets = new Map(tryLoad('PresentationAssetData.csv', warnAll).filter(r => r.assetKey.startsWith('UI.SKILL_STONE.')).map(r => [r.assetKey.slice(15), r]));
   const exact = new Map(rows.filter(r => r.matchMode === 'EXACT').map(r => [r.itemId, r]));
   const prefix = rows.filter(r => r.matchMode === 'PREFIX');
   const fallback = rows.find(r => r.matchMode === 'FALLBACK');
@@ -46,6 +47,12 @@ export function itemResolver(warnAll) {
     if (itemId.startsWith('skill_stone.')) {
       const skill = skills?.get(itemId.slice('skill_stone.'.length));
       if (!skill) warn(`@${itemId}: 가르치는 스킬이 MonsterSkillData에 없습니다`);
+      if (skill) {
+        const asset = stoneAssets.get(skill.grade);
+        return {name: `${baseName} · ${skill.name}`, icon: image(asset?.ruid), skillIcon: skill.icon,
+          skillId: skill.id, grade: skill.grade,
+          link: linkOf(asset?.ruid, `PresentationAssetData UI.SKILL_STONE.${skill.grade}`, warn, `아이템 ${itemId}`)};
+      }
       // MonsterInfoTooltipPresenterLogic.ResolveItem: the catalog icon wins; the taught skill's icon only fills an empty one.
       if (!String(row?.iconImageRuid || '') && skill?.link?.status === 'linked') {
         return {name: `${baseName} · ${skill.name}`, icon: skill.icon, skillId: skill.id, grade: skill.grade,
@@ -105,7 +112,24 @@ export function buildSkills(warn) {
   }
   const counts = {};
   for (const s of skills) counts[s.grade] = (counts[s.grade] || 0) + 1;
-  return {skills, counts};
+  const assets = new Map(tryLoad('PresentationAssetData.csv', warn).map(r => [r.assetKey, r]));
+  const statusRows = tryLoad('CombatStatusPresentationData.csv', warn).filter(r => r.enabled === 'true');
+  const statusById = new Map(statusRows.map(r => [r.statusId, r]));
+  const iconGroups = new Map();
+  for (const row of statusRows) {
+    if (['STATUS.DEFAULT.ICON', 'STATUS.DEFAULT_DEBUFF.ICON'].includes(row.iconAssetKey)) continue;
+    if (!iconGroups.has(row.iconAssetKey)) iconGroups.set(row.iconAssetKey, []);
+    iconGroups.get(row.iconAssetKey).push(row);
+  }
+  const sharedStatuses = [...iconGroups].map(([assetKey, rows]) => {
+    const asset = assets.get(assetKey);
+    const canonical = statusById.get(String(asset?.ownerId || '').toUpperCase()) || rows[0];
+    return {id: canonical.statusId, name: t(canonical.titleLocaleKey, canonical.statusId), polarity: canonical.polarity,
+      description: t(canonical.descriptionLocaleKey, ''), shared: true, icon: image(asset?.ruid),
+      effects: rows.map(row => ({id: row.statusId, name: t(row.titleLocaleKey, row.statusId)})),
+      link: linkOf(asset?.ruid, `CombatStatusPresentationData → ${assetKey}`, warn, `공용 상태 ${canonical.statusId}`)};
+  });
+  return {skills, counts, sharedStatuses};
 }
 
 // ---------------------------------------------------------------- equipment

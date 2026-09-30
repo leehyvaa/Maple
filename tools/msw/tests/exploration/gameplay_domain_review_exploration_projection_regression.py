@@ -14,7 +14,7 @@ from mlua_test_harness import create_harness
 class GameplayDomainReviewExplorationProjectionRegression(unittest.TestCase):
     def test_live_hidden_boss_projects_percent_not_boolean(self):
         h = create_harness()
-        h.load_class("PlayerRunStateClientProjectionSupportLogic", {"ProjectClientEnvironment", "CopyClientSafe"})
+        h.load_class("PlayerRunStateClientProjectionSupportLogic", {"ProjectClientEnvironment", "IsBossEngagedForProjection", "CopyClientSafe"})
         h.lua.execute("""
             _ExplorationRuleCatalogLogic = {GetInteger=function(self, key)
                 if key == 'MANUAL_BOSS_INITIAL_HP' then return 1000 end

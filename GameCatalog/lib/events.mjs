@@ -74,6 +74,7 @@ export function buildEvents(warn) {
       case 'RESOURCE_FLAT_CHANCE': return `${pct(op.rate)} 확률로 ${r} +${v}`;
       case 'RESOURCE_RATE_LOSS': return `탐험 중 회수한 ${r}의 ${pct(op.rate)} 손실 (계산량 최소 ${op.min} / 최대 ${op.max}, 보유량 하한 적용)`;
       case 'PARTY_HEAL_MAX_HP_RATE': return `소대 HP 회복 · 최대 HP의 ${pct(v)}`;
+      case 'PARTY_FULL_RECOVERY': return '파티 전원의 경상·중상과 체력 완전 회복';
       case 'PARTY_MAX_HP_DAMAGE_RATE': case 'TARGET_MAX_HP_DAMAGE_RATE': return `소대 HP 피해 · 최대 HP의 ${pct(v)}`;
       case 'DROP_SKILL_STONE': return `${pct(op.rate)} 확률로 스킬석 보상 1개 예약 (데이터 등급: ${grades[op.grade] || op.grade})`;
       case 'ROLL_EQUIPMENT_DROP': return `장비 드롭 ${op.count}회 판정 예약`;
@@ -83,6 +84,9 @@ export function buildEvents(warn) {
       case 'RUN_MODIFIER': return `이번 탐험 피해·회복량 +${pct(Math.max(op.damage_done_rate || 0, op.healing_done_rate || 0))}`;
       case 'MOBILITY_FLAT': return `이동력 ${signed(v)} · ${op.count > 0 ? op.count + '던전 틱' : '이번 탐험 동안'}`;
       case 'NEXT_COMBAT_START_STATUS': return `다음 전투에 ${labels.status[op.status] || op.status} 적용${op.duration_mode === 'ONE_COMBAT' ? ' (데이터: 전투 1회)' : ''}`;
+      case 'TIMED_COMBAT_STATUS': return op.status === 'TEMP_DAMAGE_TAKEN'
+        ? `${op.duration_ticks}던전 틱 동안 받는 피해 +${pct((op.magnitude_bp || 0) / 10000)}`
+        : `${op.duration_ticks}던전 틱 동안 ${labels.status[op.status] || op.status} 적용`;
       case 'NEXT_ELITE_DROP_RATE': return `다음 정예 드롭 보너스 +${pct(v)}`;
       case 'REVEAL_NODES': return `주변 ${op.radius}칸 노드 정보 공개`;
       case 'REVEAL_MAP_FIELDS': return '전체 맵 노드 종류·연결 통로 공개';
@@ -115,6 +119,9 @@ export function buildEvents(warn) {
   const resultKeys = {evt_abandoned_cart: [207, 231], evt_collapsed_mine: [208, 233, 232], evt_sealed_chest: [209, 234], evt_wounded_scout: [210], evt_echo_merchant: [212], evt_forgotten_camp: [213, 235], evt_ancient_shrine: [214, 236], evt_lucky_fountain: [215], evt_treasure_key_cache: [216, 237], evt_fairy_ring: [217], evt_predator_tracks: [218, 238], evt_cooling_vent: [219], evt_magma_vein: [220, 240, 239], evt_rune_console: [221, 241], evt_clockwork_vault: [222, 242], evt_frozen_survivor: [223, 243], evt_cracking_ice: [224, 244], evt_air_pocket: [225], evt_sunken_altar: [226, 245], evt_dungeon_earthquake: [227]};
   const story = k => (k ? loc['ui.manual.' + k] || '' : '');
   function resultStory(row) {
+    if (row.eventId === 'evt_life_spring') return {
+      successStory: t('event.life_spring.result.' + (row.actionId === 'pass' ? 'pass' : 'success')),
+      failureStory: row.actionId === 'pass' ? '' : t('event.life_spring.result.failure'), majorStory: ''};
     let keys = resultKeys[row.eventId] || [];
     if (row.eventId.startsWith('evt_hidden_seal_')) keys = [229];
     if (row.eventId.startsWith('evt_luminous_bloom_')) keys = [228];

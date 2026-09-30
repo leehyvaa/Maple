@@ -323,6 +323,28 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean IsBossEngagedForProjection(table environment, string bossKind)
+		-- Discloses only whether someone is fighting this boss, never participant identities or combat state.
+		local source = environment or {}
+		local sharedFound = false
+		for _, encounter in pairs(source.bossEncounters or {}) do
+			if type(encounter) == "table" and encounter.bossKind == bossKind then
+				sharedFound = true
+				if encounter.state == "ENGAGED" then
+					for _, participant in pairs(encounter.participantsByParty or {}) do
+						if type(participant) == "table" and participant.active == true
+							and participant.state == "ENGAGED" then return true end
+					end
+				end
+			end
+		end
+		if sharedFound then return false end
+		if bossKind == "MAIN" then return (source.bossSession or {}).status == "ENGAGED" end
+		local actor = bossKind == "HIDDEN" and source.hiddenBoss or source.dimensionalBoss
+		return actor ~= nil and actor.encounterState == "ENGAGED"
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ProjectClientEnvironment(table environment)
 		-- Limits environment disclosure to values that visibly affect the current map and available actions.
 		local source = environment or {}
@@ -367,6 +389,7 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			dimensionalInvader = source.dimensionalBoss ~= nil and {
 				nodeId = source.dimensionalBoss.nodeId or "", active = source.dimensionalBoss.active == true,
 				defeated = source.dimensionalBoss.defeated == true,
+				engaged = source.dimensionalBoss.defeated ~= true and self:IsBossEngagedForProjection(source, "DIMENSIONAL"),
 				hpPercent = math.floor(math.max(0, source.dimensionalBoss.hp or 0) * 100
 					/ math.max(1, source.dimensionalBoss.maxHp or 100)) } or nil,
 			centralGateOpen = source.centralGateOpen == true,
@@ -384,9 +407,11 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 				restoreTicks = earthquake.restoreTicks or { schemaVersion = 1 } },
 			fogState = { schemaVersion = fog.schemaVersion or 1, active = fog.active == true },
 			bossHealth = { schemaVersion = 1, healthVisibility = "PERCENT_ONLY",
-				hpPercent = bossHpPercent, defeated = source.bossDefeated == true },
+				hpPercent = bossHpPercent, defeated = source.bossDefeated == true,
+				engaged = source.bossDefeated ~= true and self:IsBossEngagedForProjection(source, "MAIN") },
 			hiddenBossHealth = { schemaVersion = 1, healthVisibility = "PERCENT_ONLY",
 				hpPercent = hiddenHpPercent, defeated = hidden.defeated == true,
+				engaged = hidden.defeated ~= true and self:IsBossEngagedForProjection(source, "HIDDEN"),
 				awakened = hidden.active == true, spawnFlashTick = hidden.spawnFlashTick or 0,
 				summonNodeId = hidden.summonNodeId or "", summonDueTick = hidden.summonDueTick or 0 }
 		}
@@ -510,27 +535,74 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 				local snapshot = snapshots[memberIndex]
 				local injurySeverity = "NONE"
 				local appearance = nil
+				local statusRefs = self:BuildExplorationStatusRefs(party,
+					type(snapshot) == "table" and (snapshot.characterId or "") or "", false)
 				if type(snapshot) == "table" then
 					injurySeverity = string.upper(snapshot.injurySeverity or "NONE")
 					local equipment = snapshot.equipmentBonuses or {}
 					local appearanceCode = _AppearanceCodeLogic:EnsureCode(snapshot)
 					appearance = _AvatarEquipmentAppearanceLogic:BuildWithWeaponTemplate(
-						_AppearanceCodeLogic:Decode(appearanceCode),
-						snapshot.templateId or "",
+						_AppearanceCodeLogic:Decode(appearanceCode), snapshot.templateId or "",
 						equipment.weaponTemplateId or snapshot.weaponTemplateId or "")
 				end
-				table.insert(rows, {
-					memberIndex = memberIndex,
-					displayName = type(snapshot) == "table" and (snapshot.displayName or snapshot.baseName or snapshot.name or "") or "",
-					hpBp = math.floor(hpRow.hpBp or 0),
-					hpPercent = hpRow.hpPercent or 0,
-					injurySeverity = injurySeverity,
-					appearance = appearance,
-					statusRefs = { schemaVersion = 1 }
-				})
+				table.insert(rows, {memberIndex=memberIndex,
+					displayName=type(snapshot)=="table" and (snapshot.displayName or snapshot.baseName or snapshot.name or "") or "",
+					hpBp=math.floor(hpRow.hpBp or 0), hpPercent=hpRow.hpPercent or 0,
+					injurySeverity=injurySeverity, appearance=appearance, statusRefs=statusRefs})
 			end
 		end
-		return { schemaVersion = 1, rows = rows }
+		return {schemaVersion=1, rows=rows, commonStatusRefs=self:BuildExplorationStatusRefs(party,"",true)}
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsPartyWideEventEffect(table party, table effect)
+		-- Untargeted effects and effects covering every member belong in the common strip.
+		if effect.targetIds == nil then return true end
+		local members=0
+		for _,snapshot in ipairs(party.snapshots or {}) do
+			if snapshot.characterId==nil or effect.targetIds[snapshot.characterId]~=true then return false end
+			members = members + 1
+		end
+		return members>0
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildExplorationStatusRefs(table party, string characterId, boolean common)
+		-- Split effects by actual application scope and retain their existing tick/permanent lifetimes.
+		local refs={}
+		local ids={}
+		for id,_ in pairs(party.eventEffects or {}) do table.insert(ids,id) end
+		table.sort(ids)
+		for _,id in ipairs(ids) do
+			local effect=party.eventEffects[id]
+			if type(effect)=="table" and (effect.expiresTick or 0)>(party.eventEffectTick or 0) then
+				local zeroRate=(id=="TEMP_DAMAGE_DONE" or id=="TEMP_HEALING_DONE" or id=="TEMP_DAMAGE_TAKEN")
+					and (effect.valueBp or 0)==0
+				local partyWide=self:IsPartyWideEventEffect(party,effect)
+				local matches=common and partyWide or (not common and not partyWide and effect.targetIds[characterId]==true)
+				if matches and not zeroRate then
+					local displayId=id
+					if (effect.valueBp or 0)<0 and id=="TEMP_DAMAGE_DONE" then displayId="DAMAGE_DONE_DOWN" end
+					if (effect.valueBp or 0)<0 and id=="TEMP_HEALING_DONE" then displayId="HEALING_DONE_DOWN" end
+					table.insert(refs,{statusId=displayId,magnitudeBp=effect.valueBp,
+						remainingTicks=effect.expiresTick-(party.eventEffectTick or 0)})
+				end
+			end
+		end
+		if common then
+			local amount,expiry,permanent=0,0,false
+			for _,effect in ipairs(party.mobilityEffects or {}) do
+				if (effect.expiresTick or 0)==0 or effect.expiresTick>(party.eventEffectTick or 0) then
+					amount = amount + (effect.amount or 0)
+					expiry = math.max(expiry,effect.expiresTick or 0)
+					permanent=permanent or (effect.expiresTick or 0)==0
+				end
+			end
+			if amount>0 then table.insert(refs,{statusId="MOBILITY_UP",amount=amount,permanent=permanent,
+				remainingTicks=permanent and 0 or (expiry-(party.eventEffectTick or 0))}) end
+		end
+		if #refs == 0 then return {schemaVersion=1} end
+		return refs
 	end
 
 	@ExecSpace("ServerOnly")

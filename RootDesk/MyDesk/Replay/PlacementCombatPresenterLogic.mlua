@@ -452,8 +452,12 @@ script PlacementCombatPresenterLogic extends Logic
 				for _, item in ipairs(cue.drops) do
 					local ruid = _PlacementCombatEffectsPresenterLogic:ResolveDropIcon(item, catalog)
 					if ruid ~= "" and (item.quantity or 0) > 0 then
-						table.insert(icons, ruid)
+						table.insert(icons, { ruid = ruid, itemId = item.templateId or "" })
 						if not seen[ruid] then seen[ruid] = true table.insert(preload, ruid) end
+						local stone = _GrowthItemCatalogLogic:GetSkillStoneVisual(item.templateId or "")
+						if stone ~= nil and stone.iconRuid ~= "" and not seen[stone.iconRuid] then
+							seen[stone.iconRuid] = true table.insert(preload, stone.iconRuid)
+						end
 					end
 				end
 				self.DropIcons[cue.unitId] = icons
@@ -469,12 +473,13 @@ script PlacementCombatPresenterLogic extends Logic
 		local icons = self.DropIcons[unitId] or {}
 		local point = record.deathPosition or _PlacementCombatGridLogic:Cell(record.cell)
 		local origin = Vector2(point.x, point.y + 22)
-		for index, ruid in ipairs(icons) do
+		for index, item in ipairs(icons) do
 			-- 32px icons land almost touching (2px gap), with a narrow shared-origin fan.
 			local offset = (index - (#icons + 1) / 2) * 34
 			local landing = Vector2(point.x + offset, point.y + 16)
-			_UIFloatingIconFxLogic:PlayDrop(self.DropRoot, self.DropRoot, self.DropTemplate, ruid,
+			local sequenceId = _UIFloatingIconFxLogic:PlayDrop(self.DropRoot, self.DropRoot, self.DropTemplate, item.ruid,
 				origin, landing, 3 + index % 2)
+			_UIFloatingIconFxLogic:ApplyDropItemIcon(self.DropRoot, sequenceId, item.itemId)
 		end
 	end
 
@@ -648,7 +653,12 @@ script PlacementCombatPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Spawn(string sessionKey, table cue)
+		-- Creates the actor and binds shared-boss party identity before status cues are consumed.
 		local ctx = self:GetContext(sessionKey); if ctx == nil then return end
+		if cue.team == "PARTY" and (cue.partyId or "") ~= "" then
+			local memberIndex = tonumber(string.match(cue.unitId or "", ":(%d+)$")) or 0
+			_PartyStatusHudSinkLogic:BindReplayUnit(cue.unitId or "", cue.partyId, memberIndex)
+		end
 		local slotId = cue.boss == true and 0 or (cue.slotId or cue.bossSlot or 0)
 		local party = cue.team == "PARTY"
 		if slotId > 0 then party = true end

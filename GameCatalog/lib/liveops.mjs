@@ -58,7 +58,7 @@ export function buildShop(warn, skillData) {
     const currency = text(`shop.currency.${r.currencyKey.toLowerCase()}`, copyProblems);
     if (enabled && copyProblems.length) { warn(`상점 ${r.productId}: ${copyProblems.join(', ')} — 게임에 키 문자열이 그대로 보입니다`); problems.push(...copyProblems); }
     // ShopUILogic.ProductIconRuid
-    let icon, link, iconName = '';
+    let icon, link, iconName = '', skillIcon = '';
     const productIconKey = {CASH_MONTHLY_PASS:'UI.SHOP.MONTHLY_SUPPORT_CONTRACT', CASH_ROSTER_SLOT:'UI.SHOP.ROSTER_SLOT', CASH_WING_AURORA:'UI.SHOP.WING_AURORA_ANGEL'}[r.productId];
     if (productIconKey) {
       const a = assets.get(productIconKey);
@@ -67,7 +67,7 @@ export function buildShop(warn, skillData) {
     } else {
       const iconItem = r.grantItemId || (r.category === 'CHARGE' ? 'dimension_crystal' : '');
       const it = item(iconItem, skills, null);
-      icon = it.icon; link = it.link; iconName = it.name;
+      icon = it.icon; link = it.link; iconName = it.name; skillIcon = it.skillIcon || '';
       if (enabled && link.status === 'fallback') {
         warn(`상점 ${r.productId}: 아이콘 항목 ${iconItem || '(grantItemId 비어 있음)'}이 GrowthItemCatalogData에 없어 기본(FALLBACK) 아이콘으로 표시됩니다`);
         link = {...link, label: iconItem ? `아이콘 미등록(${iconItem}) · 기본 아이콘` : 'grantItemId 없음 · 기본 아이콘'};
@@ -96,7 +96,7 @@ export function buildShop(warn, skillData) {
     return {id: r.productId, category: r.category, sort: Number(r.sortOrder), name, description, grant, currency, price: Number(r.price),
       priceText: purchaseAvailable ? `${currency} ${r.price}` : pendingLabel, currencyKey: r.currencyKey, quantity: qty,
       grantKind: r.grantKind, grantKindLabel: GRANT_KIND[r.grantKind] || r.grantKind, grantItemId: r.grantItemId, iconName,
-      icon, link, preview, enabled, flags, details, problems, csvName: r.displayName, worldProductId: r.worldProductId};
+      icon, skillIcon, link, preview, enabled, flags, details, problems, csvName: r.displayName, worldProductId: r.worldProductId};
   });
   products.sort((a, b) => SHOP_TABS.findIndex(t => t[0] === a.category) - SHOP_TABS.findIndex(t => t[0] === b.category) || a.sort - b.sort);
   for (const p of products) if (!SHOP_TABS.some(t => t[0] === p.category)) { warn(`상점 ${p.id}: 탭이 없는 카테고리 ${p.category} — 게임 화면에 나오지 않습니다`); p.problems.push('표시되는 탭 없음'); }

@@ -653,6 +653,7 @@ script ShopUILogic extends Logic
 		if not isvalid(self.ConfirmIcon) then
 			return
 		end
+		_SkillStoneIconPresentationLogic:Clear(self.ConfirmIcon.Entity)
 		_ItemGradePresentationLogic:ApplyItemStripe(self.ConfirmIcon.Entity.Parent:GetChildByName("IconFrame"),
 			tostring(product.grantItemId or ""), "", 0)
 		local ruid = self:ProductIconRuid(product)
@@ -664,6 +665,7 @@ script ShopUILogic extends Logic
 		local iconScale = 1
 		self.ConfirmIcon.LocalScale = Vector2(iconScale, iconScale)
 		self.ConfirmIcon.Entity.Enable = true
+		_SkillStoneIconPresentationLogic:Apply(self.ConfirmIcon.Entity, tostring(product.grantItemId or ""))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -972,6 +974,7 @@ script ShopUILogic extends Logic
 						icon.SpriteGUIRendererComponent.LocalScale = Vector2(iconScale, iconScale)
 						icon.Enable = ruid ~= nil and ruid ~= ""
 						if icon.Enable then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid) end
+						_SkillStoneIconPresentationLogic:Apply(icon, tostring(product.grantItemId or ""))
 					end
 				end
 				nameText.Text = self:ProductCopy(product, "name")

@@ -559,6 +559,7 @@ b.patch(equipmentContent + "/EquippedBadge", { rect_size: [32, 24], pos: [-6, -6
 b.patch(equipmentContent + "/EquippedBadge/Label", { rect_size: [32, 24], pos: [0, 0] });
 
 require("./lib/equipment_optimization_ui.cjs").applyEquipmentOptimizationUi(b);
+require('./patch_skill_stone_icons.cjs').applySkillStoneIcons(b);
 b.write(OUTPUT, {
   lint: true, strict: true, lint_verbose: true,
     bind: { mlua: "RootDesk/MyDesk/Expedition/UI/ExpeditionMaintenanceUILogic.mlua", props: {

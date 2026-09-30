@@ -1,4 +1,8 @@
 const { UIBuilder } = require("./lib/project_ui_builder.cjs");
+const { readCsv } = require("./dataset_generation_support.cjs");
+const supplyAsset = readCsv("RootDesk/MyDesk/Data/Catalogs/PresentationAssetData.csv").rows
+  .find(row => row.assetKey === "UI.REWARD_ITEM.SUPPLY");
+if (!supplyAsset) throw new Error("Missing UI.REWARD_ITEM.SUPPLY");
 
 const R = {
   panel:"25e9e89579644202805f535d038a9edb", paper:"c24adedc9faa457daf4e4aae7cd663bb",
@@ -6,7 +10,7 @@ const R = {
   close:"221e0368e59b4a5981903eb78ac7513d", forest:"2d0a6f543b184cacbe0e127e1c2daed5",
   ore:"d5d290cfd3f6426bb9dfff5a09e59a94", eventFx:"b0ed201c87ae4babb0b09c424deace8e",
   arrow:"81c583edfd514e0d9aa255b20c429097",
-  supply:"8f60ea094565421192284c7b364382d5",
+  supply:supplyAsset.ruid,
   mobility:"8d9f209bbfe14892ba1fa25e88fa446e",
   closureClock:"d90898f3f65541f6ab9a24806eb166a5"
 };
@@ -259,6 +263,7 @@ if (b.find("ScreenRoot/EncounterRoot/Window/Slash")) b.remove("ScreenRoot/Encoun
 
 require('./patch_exploration_journal_ui.cjs').patchJournal(b);
 require('./lib/manual_bag_controls.cjs').addManualBagControls(b);
+require('./patch_skill_stone_icons.cjs').applySkillStoneIcons(b);
 b.write("ui/ManualExplorationUI.ui",{lint:true,strict:true,lint_verbose:true,bind:{mlua:"RootDesk/MyDesk/Exploration/UI/ManualExplorationUILogic.mlua",props:{
   ScreenRoot:"ScreenRoot",CloseButton:"ScreenRoot/Window/CloseButton",TitleText:"ScreenRoot/Window/Title",
   ThemeBackdrop:"ScreenRoot/Window/MapPanel/ThemeBackdrop",ThemeBadge:"ScreenRoot/Window/ThemeBadge",ThemeBadgeText:"ScreenRoot/Window/ThemeBadge/Text",

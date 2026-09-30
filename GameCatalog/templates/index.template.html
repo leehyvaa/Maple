@@ -5,7 +5,7 @@
 <title>Dungeon Explorers · 게임 카탈로그</title>
 <style>
 :root{color-scheme:dark;--bg:#101415;--panel:#191e20;--panel2:#141a1b;--line:#343c3e;--text:#ece9df;--muted:#a5afad;--gold:#dfbd7c;--green:#9fc9ad;--red:#e6a49b;
---g-COMMON:#b9c0bd;--g-RARE:#78b4ff;--g-EPIC:#c792ff;--g-LEGENDARY:#f2c161;--g-ULTIMATE:#ff7c7c;--g-UNIQUE:#7fe0b4}
+--g-COMMON:#b9c0bd;--g-RARE:#3FAE8A;--g-EPIC:#3E7BC4;--g-LEGENDARY:#b28aeb;--g-ULTIMATE:#E2AA3B;--g-UNIQUE:#7fe0b4}
 *{box-sizing:border-box}html,body{height:100%}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.6 'Malgun Gothic','Apple SD Gothic Neo',sans-serif;display:flex;flex-direction:column}
 button,input,select{font:inherit;color:inherit;background:#22292b;border:1px solid #455052;border-radius:7px}button{cursor:pointer;padding:6px 12px}button:hover{border-color:var(--gold);background:#303638}
 :focus-visible{outline:2px solid var(--gold);outline-offset:2px}input[type=search]{padding:8px 12px;min-width:220px;flex:1}select{padding:8px}a{color:var(--gold)}
@@ -29,7 +29,7 @@ h2.sec{font-size:19px;margin:26px 0 12px;display:flex;gap:10px;align-items:basel
 .name{font-size:16px;font-weight:bold;line-height:1.35;margin:0}.id{font:11px ui-monospace,monospace;color:#7f8b89;word-break:break-all}
 .tags{display:flex;gap:5px;flex-wrap:wrap;margin:2px 0 4px}.tag{font-size:11px;padding:1px 8px;border:1px solid #445052;border-radius:20px;color:#c6cfca;white-space:nowrap}.tag.warn{border-color:#85614c;color:#e8c28f}
 .grade{font-weight:bold}.g-COMMON{color:var(--g-COMMON)}.g-RARE{color:var(--g-RARE)}.g-EPIC{color:var(--g-EPIC)}.g-LEGENDARY{color:var(--g-LEGENDARY)}.g-ULTIMATE{color:var(--g-ULTIMATE)}.g-UNIQUE{color:var(--g-UNIQUE)}
-.bd-COMMON{border-color:#6c7471}.bd-RARE{border-color:#3d6ea8}.bd-EPIC{border-color:#7b52a8}.bd-LEGENDARY{border-color:#a8843d}.bd-ULTIMATE{border-color:#a84848}.bd-UNIQUE{border-color:#3f8a69}
+.bd-COMMON{border-color:#727272}.bd-RARE{border-color:#26986A}.bd-EPIC{border-color:#347ECC}.bd-LEGENDARY{border-color:#904ECB}.bd-ULTIMATE{border-color:#C69B2E}.bd-UNIQUE{border-color:#3f8a69}
 .stats{display:grid;grid-template-columns:auto 1fr;gap:1px 12px;margin:8px 0 0;font-size:13px}.stats dt{color:var(--muted)}.stats dd{margin:0}
 .opts{margin:8px 0 0;padding-left:18px;font-size:13px;color:var(--green)}.desc{font-size:13px;color:#dedfd6;margin:8px 0 0;white-space:pre-line}
 .small{font-size:12px;color:var(--muted)}.note{font-size:12px;color:#d7bd91;border-left:2px solid #99754c;padding-left:8px;margin:6px 0}
@@ -73,6 +73,7 @@ dialog{border:1px solid #5a6462;border-radius:12px;background:#101415;color:var(
 .dlg-top{display:flex;justify-content:space-between;align-items:center;padding:10px 16px;background:#1c2325}.dlg-body{padding:16px}
 pre{font-size:11px;white-space:pre-wrap;word-break:break-word;background:#0e1314;padding:10px;max-height:240px;overflow:auto}
 @media(max-width:760px){.top{padding:10px 12px}.tab{padding:8px 11px}.wrap,.bar{padding-inline:12px}.mons{grid-template-columns:minmax(0,1fr)}.mon{grid-template-columns:90px minmax(0,1fr)}.mon-img{width:90px;height:90px}.mon-img img{max-width:86px;max-height:86px}.matrix{grid-template-columns:44px repeat(5,minmax(0,1fr))}.dbtn{padding:5px;font-size:11px}.fam{grid-template-columns:repeat(2,minmax(0,1fr))}.meta{margin-left:0;text-align:left}}
+.skill-stone-icon{position:relative;padding:0!important;background:transparent!important;overflow:hidden}.skill-stone-icon>img{width:100%;height:100%;object-fit:contain}.skill-stone-inset{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:40%;height:40%;background:#fff}.skill-stone-inset img{width:100%!important;height:100%!important;object-fit:fill!important;image-rendering:pixelated}.stone-skill-choice{width:100%;margin:8px 0}
 </style>
 </head>
 <body>
@@ -164,6 +165,7 @@ const D=JSON.parse(document.getElementById('catalogData').textContent);
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const img=(src,alt,cls='ico')=>`<span class="${cls}" title="${src?'':'이미지 없음'}">${src?`<img src="${esc(src)}" alt="${esc(alt)}" loading="lazy" onerror="this.remove()">`:'<span class="small">?</span>'}</span>`;
+const itemImg=(i,cls='ico')=>i.skillIcon?`<span class="${cls} skill-stone-icon">${i.icon?`<img src="${esc(i.icon)}" alt="${esc(i.name)}" loading="lazy">`:''}<span class="skill-stone-inset"><img src="${esc(i.skillIcon)}" alt="스킬 아이콘" loading="lazy"></span></span>`:img(i.icon,i.name,cls);
 // In-game link of an icon (lib/catalog.mjs linkOf): ✔ when the game's own data resolves to a loadable image.
 const bad=o=>!!(o&&o.link&&o.link.status!=='linked');
 const lkTitle=l=>[l.ruid?'RUID '+l.ruid:'',l.via].filter(Boolean).join(' · ');
@@ -201,7 +203,7 @@ document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>show(b.dataset.tab));
 // ---------- shared pieces
 function skillChip(id,withDesc=true){const s=SK.get(id);if(!s)return `<div class="skill">${esc(id)}</div>`;
   return `<button class="skill${bad(s)?' linkbad':''}" data-skill="${esc(id)}"${bad(s)?` title="⚠ ${esc(s.link.label)}"`:''}>${img(s.icon,s.name,'ico sm bd-'+s.grade)}<span><span class="grade g-${s.grade}">${esc(s.gradeLabel)}</span> <b>${esc(s.name)}</b> <span class="small">${esc(s.kindLabel)}${s.cooldown?` · ${s.cooldown}초`:''}</span>${withDesc?`<span class="desc">${esc(s.description)}</span>`:''}</span></button>`}
-function dropChip(d){return `<span class="drop ${d.skillId?'skillbook':''}${bad(d)?' linkbad':''}" ${d.skillId?`data-skill="${esc(d.skillId)}"`:''} title="${esc([bad(d)?'⚠ '+d.link.label+' ('+lkTitle(d.link)+')':'',d.name,d.note,d.minGrade>1?d.minGrade+'등급 이상 던전':'' ].filter(Boolean).join(' · '))}">${img(d.icon,d.name,'ico xs'+(d.grade?' bd-'+d.grade:''))}<span>${bad(d)?'<b style="color:#ff9d8f">⚠</b> ':''}${esc(d.name)} <b>${esc(d.chance)}</b>${d.qty&&d.qty!=='1'?` ×${esc(d.qty)}`:''}${d.context==='HIDDEN'?' <span class="small">히든</span>':''}${!d.context||d.minGrade<=1||d.context==='TIER'?'':` <span class="small">${d.minGrade}등급↑</span>`}</span></span>`}
+function dropChip(d){return `<span class="drop ${d.skillId?'skillbook':''}${bad(d)?' linkbad':''}" ${d.skillId?`data-skill="${esc(d.skillId)}"`:''} title="${esc([bad(d)?'⚠ '+d.link.label+' ('+lkTitle(d.link)+')':'',d.name,d.note,d.minGrade>1?d.minGrade+'등급 이상 던전':'' ].filter(Boolean).join(' · '))}">${itemImg(d,'ico xs'+(d.grade?' bd-'+d.grade:''))}<span>${bad(d)?'<b style="color:#ff9d8f">⚠</b> ':''}${esc(d.name)} <b>${esc(d.chance)}</b>${d.qty&&d.qty!=='1'?` ×${esc(d.qty)}`:''}${d.context==='HIDDEN'?' <span class="small">히든</span>':''}${!d.context||d.minGrade<=1||d.context==='TIER'?'':` <span class="small">${d.minGrade}등급↑</span>`}</span></span>`}
 function monCard(e,appearances){const m=MON[e.m];if(!m)return '';
   const stats=[['HP',m.hp],['공격력',`${m.attack} (${m.damageType})`],['공격 간격',m.intervalSec+'초'],['물리 경감',m.physRed],['마법 경감',m.magicRed],['회피',m.dodge]];
   if(e.exp)stats.push(['경험치',e.exp]);
@@ -267,7 +269,8 @@ function renderSkills(){const q=$('sk-search').value.trim().toLocaleLowerCase(),
   const card=s=>`<article class="card bd-${s.grade}${bad(s)?' linkbad':''}"><div class="row">${img(s.icon,s.name,'ico bd-'+s.grade)}<div style="min-width:0"><div class="tags"><span class="tag grade g-${s.grade}">${esc(s.gradeLabel)}${s.stage?' Lv'+s.stage:''}</span><span class="tag">${esc(s.kindLabel)}</span>${s.cooldown?`<span class="tag">재사용 ${s.cooldown}초</span>`:''}${s.flags.map(f=>`<span class="tag warn">${esc(f)}</span>`).join('')}</div>
     <h3 class="name">${esc(s.name)}</h3><div class="id">${esc(s.id)}</div>${lk(s)}</div></div><p class="desc">${esc(s.description)}</p>
     ${s.ownerName?`<div class="small" style="margin-top:6px">보유 몬스터: ${esc(s.ownerName)}${s.selector?' · 대상 '+esc(s.selector):''}</div>`:''}${s.synergy?`<div class="small">시너지: ${esc(s.synergy)}</div>`:''}${s.drop?`<div class="small">스킬북: ${esc(s.drop).replace(/\n/g,' / ')}</div>`:''}</article>`;
-  let html='';
+  const shared=(D.skills.sharedStatuses||[]).filter(s=>(!onlyBad||bad(s))&&has(q,s.name,s.id,s.description,...(s.effects||[]).flatMap(e=>[e.id,e.name]),'공용 버프 디버프'));
+  let html=shared.length&&!grade&&!kind?`<h2 class="sec">공용 버프 · 디버프 아이콘<small>${shared.length}종 · 같은 계열의 효과에 그림 공유</small></h2><p class="small">탐험과 전투의 초상화 상태 표시에 사용합니다. 수치·지속시간·중첩·해제 판정은 각 효과의 설정을 따릅니다. 미등록 효과용 기본 아이콘 2종은 별도로 관리합니다.</p><div class="grid shared-status-icons">${shared.map(s=>`<article class="card shared-status-icon${bad(s)?' linkbad':''}"><div class="row">${img(s.icon,s.name)}<div><div class="tags"><span class="tag">공용</span><span class="tag">${s.polarity==='DEBUFF'?'디버프':'버프'}</span></div><h3 class="name">${esc(s.name)}</h3><div class="id">${esc(s.id)}</div>${lk(s)}</div></div><p class="desc">${esc(s.description)}</p><div class="small">사용 효과: ${(s.effects||[]).map(e=>esc(e.name)).join(' · ')}</div></article>`).join('')}</div>`:'';
   for(const g of GRADES){const part=list.filter(s=>s.grade===g);if(!part.length)continue;
     if(g==='UNIQUE'){const fams=[...new Set(part.map(s=>s.family))];html+=`<h2 class="sec"><span class="g-UNIQUE">고유 스킬</span><small>${fams.length}계열 · ${part.length}단계 · 승급마다 한 단계 해금</small></h2>`+fams.map(f=>{const ss=part.filter(s=>s.family===f).sort((a,b)=>a.stage-b.stage);return `<div class="famhead">${esc(ss[0].familyLabel)} 계열</div><div class="fam">${ss.map(card).join('')}</div>`}).join('');}
     else{const act=part.filter(s=>s.kind==='ACTIVE').length;html+=`<h2 class="sec"><span class="g-${g}">${GL[g]} 등급</span><small>${part.length}종 · 액티브 ${act} · 패시브 ${part.length-act}</small></h2><div class="grid">${part.map(card).join('')}</div>`;}}
@@ -286,7 +289,7 @@ $('sh-cat').innerHTML='<option value="">모든 탭</option>'+SH.tabs.map(t=>`<op
 function renderShop(){const q=$('sh-search').value.trim().toLocaleLowerCase(),cat=$('sh-cat').value,off=$('sh-off').checked,onlyBad=$('sh-bad').checked;
   const list=SH.products.filter(p=>(off||p.enabled||(onlyBad&&rowBad(p)))&&(!cat||p.category===cat)&&(!onlyBad||rowBad(p))&&has(q,p.name,p.id,p.description,p.grant,p.grantItemId,p.csvName));
   $('sh-count').textContent=`${list.length} / ${SH.products.length}개`;
-  const card=p=>`<article class="card ${p.enabled?'':'dim'}${rowBad(p)?' linkbad':''}"><div class="row">${img(p.icon,p.name)}<div style="min-width:0;flex:1">
+  const card=p=>`<article class="card ${p.enabled?'':'dim'}${rowBad(p)?' linkbad':''}"><div class="row">${itemImg(p)}<div style="min-width:0;flex:1">
     ${p.preview?`<img class="preview" src="${esc(p.preview)}" alt="외형 미리보기" loading="lazy" onerror="this.remove()">`:''}
     <div class="tags"><span class="tag">${esc(p.grantKindLabel)}</span>${p.quantity>1?`<span class="tag">×${p.quantity}</span>`:''}${p.details.map(d=>`<span class="tag">${esc(d)}</span>`).join('')}${flagTags(p)}</div>
     <h3 class="name">${rawTxt(p.name)}</h3><div class="id">${esc(p.id)}${p.grantItemId?' · '+esc(p.grantItemId):''}</div>${lk(p)}</div></div>
@@ -357,16 +360,18 @@ const itemBad=i=>i.enabled&&(bad(i)||i.problems.length>0);
 function renderItems(){const q=$('it-search').value.trim().toLocaleLowerCase(),grp=$('it-group').value,legacy=$('it-legacy').checked,onlyBad=$('it-bad').checked;
   const list=IT.items.filter(i=>(legacy||!i.legacy||grp==='LEGACY')&&(!grp||i.group===grp)&&(!onlyBad||itemBad(i))&&has(q,i.name,i.id,i.description,i.groupLabel,i.note,...i.flags));
   $('it-count').textContent=`${list.length} / ${IT.items.length}개`;
-  const card=i=>`<article class="card${i.legacy?' dim':''}${itemBad(i)?' linkbad':''}"><div class="row">${img(i.icon,i.name,'ico'+(i.grade?' bd-'+i.grade:''))}<div style="min-width:0">
+  const card=i=>`<article class="card${i.legacy?' dim':''}${itemBad(i)?' linkbad':''}" data-item-id="${esc(i.id)}"><div class="row">${itemImg(i,'ico'+(i.grade?' bd-'+i.grade:''))}<div style="min-width:0">
     <div class="tags">${i.grade?`<span class="tag grade g-${i.grade}">${esc(GL[i.grade]||i.grade)}</span>`:''}${i.store?`<span class="tag">${esc(i.store)}</span>`:''}${i.flags.map(f=>`<span class="tag warn">${esc(f)}</span>`).join('')}</div>
     <h3 class="name">${rawTxt(i.name)}</h3><div class="id">${esc(i.id)}</div>${lk(i)}</div></div>
     ${i.description?`<p class="desc">${rawTxt(i.description)}</p>`:''}
+    ${i.skillChoices?.length?`<select class="stone-skill-choice" aria-label="${esc(i.name)} 스킬 선택">${i.skillChoices.map(s=>`<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('')}</select>`:''}
     ${i.surfaces.length?`<div class="small" style="margin-top:6px">게임 표시: ${esc(i.surfaces.join(' · '))}</div>`:''}
     ${i.refs.length?`<div class="refs" title="이 아이템 ID가 나오는 데이터 테이블 (행 수)">${i.refs.map(r=>`<span class="ref">${esc(r.file)} ${r.rows}</span>`).join('')}</div>`:''}
     ${i.note?`<div class="small" style="margin-top:4px">메모: ${esc(i.note)}</div>`:''}${probList(i)}</article>`;
   $('it-list').innerHTML=IT.groups.map(g=>{const part=list.filter(i=>i.group===g.id);if(!part.length)return '';
     return `<h2 class="sec">${esc(g.label)}<small>${part.length}종</small></h2><div class="grid">${part.map(card).join('')}</div>`}).join('')||'<div class="empty">조건에 맞는 아이템이 없습니다.</div>';}
 ['it-search','it-group','it-legacy','it-bad'].forEach(id=>$(id).addEventListener(id==='it-search'?'input':'change',renderItems));
+document.addEventListener('change',ev=>{if(!ev.target.matches('.stone-skill-choice'))return;const card=ev.target.closest('[data-item-id]');const i=IT.items.find(i=>i.id===card.dataset.itemId);const s=i?.skillChoices.find(s=>s.id===ev.target.value);if(s)card.querySelector('.skill-stone-inset img').src=s.icon;});
 
 // ---------- sounds (BGM + UI SFX), played from the local cache/*.ogg copies
 const SND=new Map(),audio=new Audio();audio.preload='none';let playingKey='';

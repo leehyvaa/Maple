@@ -310,6 +310,7 @@ text("ErrorOverlay/ErrorText", "오류", { pos: [0, 45], rect_size: [680, 150], 
 button("ErrorOverlay/ErrorDismissButton", "확인", { anchor: "bottom-center", pos: [0, 38],
   rect_size: [250, 88], font_size: 26, image_ruid: R.ok, bg_color: "#FFFFFF" });
 
+require('./patch_skill_stone_icons.cjs').applySkillStoneIcons(b);
 b.write(OUTPUT, {
   lint: true, strict: true, lint_verbose: true,
     bind: { mlua: "RootDesk/MyDesk/Expedition/UI/ExpeditionPresentationUILogic.mlua", props: {

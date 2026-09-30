@@ -252,6 +252,7 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		local content = button.Entity:GetChildByName("MotionContent", false)
 		if not isvalid(content) then content = button.Entity end
 		local icon = content:GetChildByName("Icon", false)
+		_SkillStoneIconPresentationLogic:Clear(icon)
 		_ItemGradePresentationLogic:ApplyItemStripe(content, slot ~= nil and slot.itemId or "", "", 0)
 		if slot == nil then
 			button.Entity.Enable = false
@@ -272,6 +273,7 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 			icon.Enable = hasIcon
 			if hasIcon then
 				icon.SpriteGUIRendererComponent.ImageRUID = DataRef(slot.iconRuid)
+				_SkillStoneIconPresentationLogic:Apply(icon, slot.itemId or "")
 				log("DE-MAINT GROWTH_ICON slot=" .. tostring(slot.itemId) .. " ruid=" .. slot.iconRuid)
 			end
 		end
@@ -322,12 +324,14 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 			view.useDetailText.Text = slot.detail or slot.disabledReason or ""
 		end
 		if isvalid(view.tooltipIcon) then
+			_SkillStoneIconPresentationLogic:Clear(view.tooltipIcon.Entity)
 			-- Mirror the slot-icon rule on the detail card so the tooltip never leaks
 			-- the previous item's art when the new selection resolves to an empty RUID.
 			local hasIcon = (slot.iconRuid or "") ~= ""
 			view.tooltipIcon.Entity.Enable = hasIcon
 			if hasIcon then
 				view.tooltipIcon.ImageRUID = DataRef(slot.iconRuid)
+				_SkillStoneIconPresentationLogic:Apply(view.tooltipIcon.Entity, slot.itemId or "")
 			end
 		end
 		if isvalid(view.useActionButton) then

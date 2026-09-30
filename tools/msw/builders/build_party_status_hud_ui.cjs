@@ -21,7 +21,7 @@ const LOOK = {
 
 const RULE_CSV = "RootDesk/MyDesk/Data/Catalogs/PartyStatusHudPresentationRuleData.csv";
 const OUTPUT = "ui/PartyStatusHudUI.ui";
-const MLUA = "RootDesk/MyDesk/Shared/Presentation/PartyStatusHudUILogic.mlua";
+const MLUA = "RootDesk/MyDesk/Shared/UI/PartyStatusHudUILogic.mlua";
 
 function loadRules(csvPath) {
   const text = fs.readFileSync(csvPath, "utf8");
@@ -77,10 +77,10 @@ b.patchComponent("/ui/PartyStatusHudUI", "MOD.Core.UIGroupComponent", {
   DefaultShow: true,
 });
 // Interactable must be true or MSW blocks every child input (status hover).
-// BlocksRaycasts stays false so the stretch ScreenRoot does not swallow map clicks.
+// Only status-slot sprites raycast; decorative containers let map input pass through.
 b.patchComponent("/ui/PartyStatusHudUI", "MOD.Core.CanvasGroupComponent", {
   GroupAlpha: 1,
-  BlocksRaycasts: false,
+  BlocksRaycasts: true,
   Interactable: true,
 });
 
@@ -225,17 +225,17 @@ function buildMember(rootPath, look) {
     anchor: "top-center",
     pos: [0, hpY - RULES.HP_BAR_HEIGHT - 4],
     pivot: [0.5, 1],
-    rect_size: [Math.max(stripW, 128), SLOT_SIZE + 4],
+    rect_size: [Math.max(Math.min(SLOT_COUNT, 4) * (SLOT_SIZE + SLOT_GAP), 128), Math.ceil(SLOT_COUNT / 4) * (SLOT_SIZE + SLOT_GAP)],
     enable: true,
   });
   const step = SLOT_SIZE + SLOT_GAP;
-  const origin = -((SLOT_COUNT - 1) * step) / 2;
+  const origin = -((Math.min(SLOT_COUNT, 4) - 1) * step) / 2;
   for (let i = 1; i <= SLOT_COUNT; i += 1) {
     const slotPath = rootPath + "/StatusStrip/Slot" + i;
-    const x = origin + (i - 1) * step;
+    const x = origin + ((i - 1) % 4) * step;
     b.sprite(slotPath, {
-      anchor: "middle-center",
-      pos: [x, 0],
+      anchor: "top-center",
+      pos: [x, -SLOT_SIZE / 2 - Math.floor((i - 1) / 4) * step],
       pivot: [0.5, 0.5],
       rect_size: [SLOT_SIZE, SLOT_SIZE],
       color: { r: 0.12, g: 0.14, b: 0.18, a: 0.65 },
@@ -247,6 +247,7 @@ function buildMember(rootPath, look) {
       b.addComponent(slotPath, "MOD.Core.UITouchReceiveComponent");
     }
     b.sprite(slotPath + "/Icon", {
+      sprite_type: 0,
       anchor: "stretch",
       pos: [0, 0],
       color: "#FFFFFF",
@@ -327,6 +328,7 @@ for (let i = 1; i <= 3; i += 1) {
   });
 }
 
+require("./patch_exploration_status_strip.cjs").applyExplorationStatusStrip(b);
 b.write(OUTPUT, {
   lint: true,
   strict: true,
@@ -337,6 +339,7 @@ b.write(OUTPUT, {
       ScreenRoot: "ScreenRoot",
       PlayerPartyRoot: "ScreenRoot/PlayerPartyRoot",
       RivalPartyRoot: "ScreenRoot/RivalPartyRoot",
+      CommonStatusRoot: "ScreenRoot/PlayerPartyRoot/CommonStatuses",
       TooltipRoot: "ScreenRoot/TooltipRoot",
       TooltipTitle: "ScreenRoot/TooltipRoot/Title",
       TooltipBody: "ScreenRoot/TooltipRoot/Body",

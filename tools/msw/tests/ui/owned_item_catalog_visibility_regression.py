@@ -54,6 +54,7 @@ class OwnedItemVisibility(unittest.TestCase):
         h.load_class("GrowthItemCatalogLogic", only={"Resolve"})
         h.load_class("SkillMasteryUILogic", only={"Confirm", "Close", "TotalSpend"})
         h.lua.execute("""
+            _PlayerInventorySupportLogic={CanonicalEngravingScrollId=function(_,id) return id end}
             _ExpeditionMaintenanceRosterPolicyLogic={StackableCount=function(self, snapshot, itemId)
                 return snapshot.stackables[itemId] or 0
             end}
@@ -220,6 +221,7 @@ class OwnedItemVisibility(unittest.TestCase):
             "UpdateGrowth", "SupportGrowthSlotLayoutEquals"})
         h.load_class("ExpeditionMaintenanceActionControllerLogic", only={"UseSelectedGrowthSlot"})
         h.lua.execute("""
+            _SkillStoneIconPresentationLogic={Clear=function() end, Apply=function() return false end}
             local policy = _ExpeditionMaintenanceGrowthItemPolicyLogic
             policy.FindFragmentExchange = function() return nil end
             policy.FindAwakeningTier = function() return "" end

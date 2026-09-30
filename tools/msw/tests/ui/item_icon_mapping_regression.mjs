@@ -6,11 +6,20 @@ const dir='RootDesk/MyDesk/Data/Catalogs/';
 const read=name=>parseCsv(fs.readFileSync(dir+name,'utf8'),name);
 const rows=read('GrowthItemCatalogData.csv');
 const baseline=parseCsv(execFileSync('git',['show','HEAD:'+dir+'GrowthItemCatalogData.csv'],{encoding:'utf8'}),'HEAD');
-for(const id of ['dimension_crystal','skill_stone.','expedition_rename_ticket']){
+for(const id of ['dimension_crystal','expedition_rename_ticket']){
  assert.equal(rows.find(r=>r.itemId===id)?.iconImageRuid,baseline.find(r=>r.itemId===id)?.iconImageRuid,'Protected icon changed: '+id);
 }
 const manifest=JSON.parse(fs.readFileSync('Assets/UI/ItemIcons/manifest.json','utf8'));
 const assets=read('PresentationAssetData.csv'),variants=read('PresentationAssetVariantData.csv');
+const stones=JSON.parse(fs.readFileSync('Assets/UI/SkillStones/manifest.json','utf8'));
+assert.equal(stones.owner.groupCode,'D3vBO');assert.equal(stones.grades.length,5);
+assert.equal(rows.find(r=>r.itemId==='skill_stone.').iconImageRuid,stones.grades.find(g=>g.grade==='COMMON').ruid);
+for(const stone of stones.grades){
+ const key='UI.SKILL_STONE.'+stone.grade;
+ assert.equal(assets.find(r=>r.assetKey===key)?.ruid,stone.ruid);
+ const variant=variants.find(r=>r.logicalAssetKey===key);
+ assert.equal(variant?.pcRuid,stone.ruid);assert.equal(variant?.mobileRuid,stone.ruid);
+}
 const ruids=new Set();
 for(const m of manifest.items){
  assert(['uploaded','official'].includes(m.status),m.id);

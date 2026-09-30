@@ -1,0 +1,53 @@
+@Logic
+script SkillStoneIconPresentationLogic extends Logic
+	property number IconScale = 0.40
+	property table LoggedGrades = {}
+
+	@ExecSpace("ClientOnly")
+	method void Clear(Entity icon)
+		-- Recycled generic item icons must not retain the previous stone's inset image.
+		if not isvalid(icon) then return end
+		local inset = icon:GetChildByName("SkillStoneSkillIcon", false)
+		if not isvalid(inset) then return end
+		inset.Enable = false
+		local image = inset:GetChildByName("Image", false)
+		if isvalid(image) and image.SpriteGUIRendererComponent ~= nil then
+			image.SpriteGUIRendererComponent.ImageRUID = DataRef("")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Apply(Entity icon, string itemId)
+		-- Paints the grade stone and its own skill over a white square inside the carved guide.
+		self:Clear(icon)
+		if not isvalid(icon) or icon.SpriteGUIRendererComponent == nil then return false end
+		local visual = _GrowthItemCatalogLogic:GetSkillStoneVisual(itemId)
+		if visual == nil then return false end
+		local renderer = icon.SpriteGUIRendererComponent
+		renderer.ImageRUID = DataRef(visual.stoneRuid)
+		renderer.Color = Color.white
+		renderer.Type = ImageType.Simple
+		renderer.PreserveSprite = PreserveSpriteType.None
+		renderer.LocalScale = Vector2(1, 1)
+		local inset = icon:GetChildByName("SkillStoneSkillIcon", false)
+		local image = isvalid(inset) and inset:GetChildByName("Image", false) or nil
+		if not isvalid(image) or (visual.iconRuid or "") == "" then return true end
+		local size = icon.UITransformComponent.RectSize
+		local side = math.max(1, math.min(size.x, size.y) * self.IconScale)
+		inset.UITransformComponent.anchoredPosition = Vector2(0, 0)
+		inset.UITransformComponent.UIScale = Vector3(side, side, 1)
+		image.SpriteGUIRendererComponent.ImageRUID = DataRef(visual.iconRuid)
+		image.SpriteGUIRendererComponent.Color = Color.white
+		image.SpriteGUIRendererComponent.Type = ImageType.Simple
+		image.SpriteGUIRendererComponent.PreserveSprite = PreserveSpriteType.None
+		image.SpriteGUIRendererComponent.LocalScale = Vector2(1, 1)
+		image.SpriteGUIRendererComponent.RaycastTarget = false
+		inset.Enable = true
+		if not self.LoggedGrades[visual.grade] then
+			self.LoggedGrades[visual.grade] = true
+			log("DE-SKILL-STONE ICON_BOUND grade=" .. visual.grade .. " skill=" .. visual.skillId
+				.. " stone=" .. visual.stoneRuid .. " icon=" .. visual.iconRuid .. " ratio=" .. tostring(self.IconScale))
+		end
+		return true
+	end
+end

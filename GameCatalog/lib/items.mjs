@@ -5,7 +5,7 @@
 // Run-scoped cargo (treasure_key) is not in the ledger but is listed because the dungeon inventory shows it.
 import fs from 'node:fs';
 import path from 'node:path';
-import {tryLoad, locale, image, dataDir, readText, root} from './common.mjs';
+import {tryLoad, locale, image, dataDir, readText, root, labels} from './common.mjs';
 import {linkOf} from './catalog.mjs';
 
 const has = key => Object.prototype.hasOwnProperty.call(locale(), key);
@@ -19,7 +19,7 @@ const GROUPS = [
   ['RUN', '탐험 중 한정', (l, g, id, cargo) => !l && cargo],
   ['DUNGEON', '던전 승급 재료', (l, g) => g?.kind === 'DUNGEON_MATERIAL'],
   ['SKILL', '스킬 성장 재료', (l, g) => l?.category === 'GROWTH_STONE' || ['FRAGMENT', 'AWAKENING', 'MASTERY'].includes(g?.kind)],
-  ['SKILL_STONE', '스킬북', (l, g) => g?.kind === 'SKILL_STONE'],
+  ['SKILL_STONE', '스킬석', (l, g) => g?.kind === 'SKILL_STONE'],
   ['ENGRAVING', '마법 각인', (l, g) => l?.category === 'ENGRAVING' || g?.kind === 'ENGRAVING'],
   ['TICKET', '이용권 · 토큰', (l) => l?.category === 'TICKET' || l?.category === 'COSMETIC'],
   ['OTHER', '기타 재료', () => true],
@@ -132,8 +132,27 @@ export function buildItems(warn, skillData) {
       surfaces, refs: itemRefs, flags, problems, enabled: !legacy};
   });
 
-  // Skill books: one PREFIX row stands for every skill_stone.<skillId>; show it once with the skill count.
+  // Five grade backgrounds compose the same taught-skill inset as the game.
   for (const p of prefix) {
+    if (p.itemId === 'skill_stone.') {
+      for (const grade of labels.gradeOrder) {
+        const choices = skillStones.filter(s => s.grade === grade);
+        const skill = choices[0];
+        const asset = assets.get('UI.SKILL_STONE.' + grade);
+        const gradeLabel = labels.grade[grade];
+        items.push({id: p.itemId + '<skillId>:' + grade, name: gradeLabel + ' 스킬석',
+          description: has(p.descriptionKey) ? locale()[p.descriptionKey] : p.descriptionKey,
+          icon: image(asset?.ruid), skillIcon: skill?.icon || '', skillId: skill?.id || '',
+          skillChoices: choices.map(s => ({id: s.id, name: s.name, icon: s.icon})),
+          link: linkOf(asset?.ruid, 'PresentationAssetData UI.SKILL_STONE.' + grade, warn, gradeLabel + ' 스킬석'),
+          grade, group: 'SKILL_STONE', groupLabel: '스킬석', legacy: false, store: '보관함(스택)', category: p.kind,
+          sort: Number(p.sortOrder) + labels.gradeOrder.indexOf(grade), note: '',
+          gradeReason: '가르치는 스킬의 등급에 맞는 광석과 중앙 스킬 아이콘',
+          surfaces: ['창고·가방·보상·드롭·상점·스킬 관리 (SkillStoneIconPresentationLogic)'],
+          refs: [], flags: [gradeLabel + ' 스킬 ' + choices.length + '종'], problems: [], enabled: true});
+      }
+      continue;
+    }
     const problems = [];
     if (!has(p.titleKey)) problems.push(`문구 없음: ${p.titleKey}`);
     items.push({id: p.itemId + '<skillId>', name: `${has(p.titleKey) ? locale()[p.titleKey] : p.titleKey} · <스킬 이름>`,

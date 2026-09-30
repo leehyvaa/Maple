@@ -153,13 +153,25 @@ script UIFloatingIconFxLogic extends Logic
 		clone.Enable = true
 		local key = tostring(owner.Id)
 		self.ActiveByOwner[key] = self.ActiveByOwner[key] or {}
-		table.insert(self.ActiveByOwner[key], { clone = clone, visual = visual, owner = owner, drop = true,
+		table.insert(self.ActiveByOwner[key], { clone = clone, visual = visual, owner = owner, drop = true, sequenceId = self.Sequence,
 			elapsed = 0, duration = self.DropFlightSeconds,
 			rise = math.max(self.DropRisePixels * 0.9, self.DropRisePixels - math.abs(landing.x - origin.x) * 0.08),
 			origin = origin, landing = landing, turns = math.max(3, math.min(4, turns)), landed = reduced })
 		log("DE-UI DROP_LAUNCH id=" .. tostring(self.Sequence) .. " turns=" .. tostring(turns)
 			.. " origin=" .. tostring(origin) .. " landing=" .. tostring(landing) .. " reduced=" .. tostring(reduced))
 		return self.Sequence
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyDropItemIcon(Entity owner, integer sequenceId, string itemId)
+		-- Bind the composed item visual to the matching flight, without changing its motion carrier.
+		if not isvalid(owner) or sequenceId <= 0 then return end
+		for _, record in ipairs(self.ActiveByOwner[tostring(owner.Id)] or {}) do
+			if record.sequenceId == sequenceId then
+				_SkillStoneIconPresentationLogic:Apply(record.visual, itemId)
+				return
+			end
+		end
 	end
 
 	@ExecSpace("ClientOnly")

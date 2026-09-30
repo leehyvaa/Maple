@@ -23,7 +23,8 @@ class CampaignRevokeRegression(unittest.TestCase):
         for name in ("GeneralMailLogic", "PlayerGeneralMailComponent", "GlobalMailCampaignLogic",
                      "SharedStorageLogic", "UtcSchedulePolicyLogic", "ResourceLedgerCatalogLogic",
                      "ResourceLedgerDomainLogic", "ResourceLedgerSupportLogic",
-                     "AccountLoginHookRegistryLogic", "PlayerSaveCoordinatorComponent"):
+                     "AccountLoginHookRegistryLogic", "PlayerSaveCoordinatorComponent",
+                     "GameRequestBridgeNotificationLogic", "NotificationBadgeProjectionLogic"):
             self.h.load_class(name)
         self.h.load_class("LiveOpsJournalStorageLogic", {"Balances", "Prepare", "Write"})
         self.h.load_class("OperatorOperationReceiptLogic", {"Normalize"})
@@ -136,7 +137,7 @@ class CampaignRevokeRegression(unittest.TestCase):
             registry = _AccountLoginHookRegistryLogic
             registry.Hooks = {}
             registry:RegisterOrdered("LOGIN_FACT", 100, function() end)
-            registry:RegisterOrdered("WELCOME_MAIL", 200, function() end)
+            registry:RegisterOrdered("MAILBOX_MAINTENANCE", 200, function() end)
             campaign:OnBeginPlay()
             registry:RegisterOrdered("PERSONAL_MAIL", 400, function() personalHooks = personalHooks + 1 end)
             function storedMail() return _HttpService:JSONDecode(persisted.GeneralMail) end

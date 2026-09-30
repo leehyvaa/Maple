@@ -128,6 +128,7 @@ for(let i=1;i<=4;i++){const p=Q+'/DailyPanel/Milestone'+i;skin(p,'panel-row',0);
 const O=Q+'/ObjectiveList/ItemTemplate';skin(O,'panel-row',0);deco(O+'/ThemeIcon','icon-mission',-468,0,62);
 for(const [n,y,h] of [['Title',32,34],['Description',1,30],['Progress',-24,24],['Gauge',-44,10]])b.patch(O+'/'+n,{pos:[-180,y],rect_size:[448,h]});
 txt(O+'/Title',28,ink,true);txt(O+'/Description',22,sub);txt(O+'/Progress',21,sub);bar(O+'/Gauge');skin(O+'/Reward','panel-row',0);txt(O+'/Reward',24,ink,true);btn(O+'/Claim','button-primary',25);btn(Q+'/ClaimAllButton','button-primary',28);
+require('./lib/objective_progress_bar.cjs').applyObjectiveProgressBar(b);
 save('QuestAchievementUI');
 
 // 02 + 03 — dungeon choices and three-column squad cards.

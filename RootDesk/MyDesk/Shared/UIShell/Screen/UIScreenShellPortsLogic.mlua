@@ -41,7 +41,10 @@ script UIScreenShellPortsLogic extends Logic
 		-- Back/Escape: a nested dialog of any screen first, then the current screen's own rule.
 		_UIScreenDismissLogic:RegisterDismissPort("back.*", function() return _WarehouseItemDialogLogic:Back() end)
 		_UIScreenDismissLogic:RegisterDismissPort("back.MEMBER_DETAIL", function() _MaintenanceDetailLayoutLogic:Back() return true end)
-		_UIScreenDismissLogic:RegisterDismissPort("back.APPEARANCE", function() _MaintenanceDetailLayoutLogic:Back() return true end)
+		_UIScreenDismissLogic:RegisterDismissPort("back.APPEARANCE", function()
+			if _MaintenanceAppearanceLayoutLogic:DismissPreset() then return true end
+			_MaintenanceDetailLayoutLogic:Back(); return true
+		end)
 		_UIScreenDismissLogic:RegisterDismissPort("back.MANAGEMENT", function()
 			if not _WarehousePresentationLogic.PickerOpen then return false end
 			_WarehousePresentationLogic:ClosePicker()

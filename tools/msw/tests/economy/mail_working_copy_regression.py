@@ -20,7 +20,8 @@ class MailWorkingCopyRegression(unittest.TestCase):
         self.h = create_harness()
         self.h.load_class("MailCatalogLogic")
         for name in ("GeneralMailLogic", "PlayerGeneralMailComponent", "UtcSchedulePolicyLogic",
-                     "ResourceLedgerCatalogLogic", "ResourceLedgerDomainLogic", "ResourceLedgerSupportLogic"):
+                     "ResourceLedgerCatalogLogic", "ResourceLedgerDomainLogic", "ResourceLedgerSupportLogic",
+                     "GameRequestBridgeNotificationLogic", "NotificationBadgeProjectionLogic"):
             self.h.load_class(name)
         self.lua = self.h.lua
         # Hydrate the actual catalog reader from the current authored resource map.

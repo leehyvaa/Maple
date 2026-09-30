@@ -41,8 +41,8 @@ script GlobalMailCampaignLogic extends Logic
 	method boolean SaveOnlineMail(Entity owner, string reason, integer revision)
 		local manager = isvalid(owner) and owner:GetComponent("script.PlayerDBManagerComponent") or nil
 		if manager == nil or not manager:SaveDomainsAtomicAndWait({ _PersistenceDomainRegistryLogic.GeneralMailKey }, reason) then return false end
-		-- Mailbox intentionally refreshes on reopen; its GENERAL_MAIL notification handler is deferred-only.
-		-- Do not make this server-side component support depend on the client Bridge for a no-op notification.
+		-- Push only the cached badge count after this existing save confirms the mailbox.
+		_GameRequestBridgeNotificationLogic:PushMail(owner)
 		return true
 	end
 

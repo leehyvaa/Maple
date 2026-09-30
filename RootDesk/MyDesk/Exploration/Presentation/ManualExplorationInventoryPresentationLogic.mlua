@@ -22,6 +22,7 @@ script ManualExplorationInventoryPresentationLogic extends Logic
 			end
 		end
 		local icon = entity:GetChildByName("Icon", false)
+		_SkillStoneIconPresentationLogic:Clear(icon)
 		local oldFrame = isvalid(icon) and icon:GetChildByName("GradeFrame", false) or nil
 		if isvalid(oldFrame) then oldFrame.Enable = false end
 		local stripe = entity:GetChildByName("ExplorationGradeStrip", false)
@@ -86,7 +87,10 @@ script ManualExplorationInventoryPresentationLogic extends Logic
 		if isvalid(icon) then
 			local ruid = presentation ~= nil and _PresentationAssetCatalogLogic:GetRuid(presentation.assetKey) or itemIconRuid
 			icon.Enable = ruid ~= nil and ruid ~= ""
-			if icon.Enable then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid) end
+			if icon.Enable then
+				icon.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid)
+				_SkillStoneIconPresentationLogic:Apply(icon, row.templateId or "")
+			end
 		end
 		entity.Enable = true
 	end

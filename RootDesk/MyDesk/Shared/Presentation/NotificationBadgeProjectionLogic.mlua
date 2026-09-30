@@ -1,12 +1,32 @@
 @Logic
 script NotificationBadgeProjectionLogic extends Logic
 	@ExecSpace("ServerOnly")
+	method table ReadCachedMailState(Entity owner)
+		-- Project only hydrated mailbox data; the transient sequence rejects older client responses.
+		local component = isvalid(owner) and owner:GetComponent("script.PlayerGeneralMailComponent") or nil
+		if component == nil then return { count = 0, revision = 0 } end
+		local count, now = 0, _UtcSchedulePolicyLogic:NowUtcMs()
+		if _LiveOpsCatalogLogic.IsReady and _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") then
+			local data = component:GetData()
+			for mailId, mail in pairs(data ~= nil and data.mails or {}) do
+				if mailId ~= "schemaVersion" and not mail.claimed and not mail.revoked
+					and (mail.expiresAtUtcMs or 0) > now then count += 1 end
+			end
+		end
+		if component._T.notificationMailCount ~= count then
+			component._T.notificationMailCount = count
+			component._T.notificationMailRevision = (component._T.notificationMailRevision or 0) + 1
+		end
+		return { count = count, revision = component._T.notificationMailRevision or 0 }
+	end
+
+	@ExecSpace("ServerOnly")
 	method string BuildCountsJson(Entity owner)
+		-- Keep existing summary reads; asynchronous mail/board pushes never run the market query.
 		local counts = { MAIL_UNCLAIMED = 0, QUEST_REWARD = 0,
 			MARKET_ACTIVITY = 0, FACILITY_READY = 0, AUTO_EXPLORATION_DONE = 0 }
-		for _, mail in ipairs(_GeneralMailLogic:BuildSnapshot(owner) or {}) do
-			if mail.state ~= "CLAIMED" and mail.state ~= "EXPIRED" and mail.state ~= "REVOKED" then counts.MAIL_UNCLAIMED += 1 end
-		end
+		local mail = self:ReadCachedMailState(owner)
+		counts.MAIL_UNCLAIMED, counts.mailRevision = mail.count, mail.revision
 		local marketResult = _TransferMarketApplicationLogic:QueryMailbox(owner)
 		if marketResult ~= nil and marketResult.ok and marketResult.payloadJson ~= "" then
 			local payload = _HttpService:JSONDecode(marketResult.payloadJson)

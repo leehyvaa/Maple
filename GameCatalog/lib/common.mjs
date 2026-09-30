@@ -120,8 +120,21 @@ export async function resolveImages(payload, {offline = false, log = console.log
   const ugc = privateSpriteThumbnails();
   // Group uploads are not indexed by the public search CDN. Use their exact uploaded originals.
   const generated = new Set();
-  const itemManifest = path.join(root, 'Assets/UI/ItemIcons/manifest.json');
-  if (fs.existsSync(itemManifest)) {
+  const stoneManifest = path.join(root, 'Assets/UI/SkillStones/manifest.json');
+  if (fs.existsSync(stoneManifest)) {
+    for (const entry of JSON.parse(readText(stoneManifest)).grades || []) {
+      if (!wanted.has(entry.ruid)) continue;
+      const source = path.join(path.dirname(stoneManifest), entry.file);
+      const destination = path.join(cacheDir, entry.ruid + '.png');
+      if (!fs.existsSync(source)) continue;
+      const bytes = fs.readFileSync(source);
+      if (!fs.existsSync(destination) || !bytes.equals(fs.readFileSync(destination))) fs.copyFileSync(source, destination);
+      generated.add(entry.ruid);
+      delete known[entry.ruid];
+    }
+  }
+  for (const itemManifest of ['Assets/UI/ItemIcons/manifest.json', 'Assets/UI/StatusIcons/manifest.json', 'Assets/UI/SkillIcons/manifest.json'].map(p => path.join(root, p))) {
+    if (!fs.existsSync(itemManifest)) continue;
     for (const entry of JSON.parse(readText(itemManifest)).items || []) {
       if (entry.status !== 'uploaded' || !wanted.has(entry.ruid) || !entry.path) continue;
       const source = path.resolve(root, entry.path);
