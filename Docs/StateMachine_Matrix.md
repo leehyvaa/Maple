@@ -86,7 +86,7 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 |---|---|---|---|---|
 | MANAGEMENT / MEMBER_DETAIL | '스킬 관리' 버튼 클릭 (`OPEN_CHARACTER_SKILLS`) | 캐릭터 ID 유효 | 부모 화면 유지, `SkillLoadoutUI` 팝업 표시, 슬롯 1~5 및 고유 스킬, 보유 스킬석 투영 | SKILL_LOADOUT_POPUP |
 | NODE (전투 배치 준비) | 출전 대원 짧은 탭 (`OPEN_CHARACTER_SKILLS`) | 배치 준비 중, 전투 미시작 | 전투 시작 차단, 대원 스킬 및 슬롯 조회 팝업 표시 (전투 준비 중에는 확인 전용) | SKILL_LOADOUT_POPUP |
-| SKILL_LOADOUT_POPUP | 일반 슬롯 및 스킬석 선택 후 [적용] 클릭 | 본부 정비 중, 슬롯 규칙 만족 | `RequestUseSkillStone` 요청, 스킬석 1개 소모, 교체 확인의 예상 돌 개수 표시, 슬롯 스킬 교체·숙련의 돌 환급과 실제 지급량 표시 | SKILL_LOADOUT_POPUP |
+| SKILL_LOADOUT_POPUP | 일반 슬롯 및 스킬석 선택 후 [적용] 클릭 | 본부 정비 중, 슬롯 규칙 만족 | 재고·캐릭터 예상 버전을 포함한 `RequestUseSkillStone` 요청, 스킬석 1개 소모, 교체 확인의 예상 돌 개수 표시, 슬롯 스킬 교체·숙련의 돌 환급과 실제 지급량 표시 | SKILL_LOADOUT_POPUP |
 | SKILL_LOADOUT_POPUP | 고유 슬롯에서 해금 스킬 선택 후 [적용] 클릭 | 본부 정비(정비 갤러리·대원 상세), 출전·시설 작업 잠금 아님 | `RequestEquipUniqueSkill` 요청, 비용 없이 장착 단계 갱신, 스킬석 미소모 | SKILL_LOADOUT_POPUP |
 | SKILL_LOADOUT_POPUP | 5번 슬롯에서 보유 고유스킬 선택 후 확정 | 4차 승급, 본부 정비, 출전·시설 작업 잠금 아님, 동일 스킬 중복 아님 | `RequestEquipFifthSlotUniqueSkill` 요청, 무료 장착, 실제 교체만 숙련도 1·경험치 0으로 초기화, 예상/실제 숙련의 돌 개수 표시 및 원자 저장; 같은 스킬은 숙련도 유지·환급 없음 | SKILL_LOADOUT_POPUP |
 | SKILL_LOADOUT_POPUP | 닫기 / ESC / 부모 화면 이탈 | 항상 | 팝업 닫기 및 핸들러 해제, 부모 화면 복귀 | 부모 화면 (MANAGEMENT / NODE) |
@@ -590,7 +590,11 @@ Stage3 live 작업도 R1 탐험 진입 팝업의 CancelAuto 요청으로 종료�
 | APPEARANCE | 이전 방문 구매 완료 | 지갑 version이 더 오래되지 않으면 보유 수량 갱신, 자동 적용 없음 | 새 방문 유지·불필요한 재구매 방지 |
 | APPEARANCE | PRESET_CHANGED | 슬롯 재불러오기 또는 초기화 안내 | 저장하지 않은 편집 유지 |
 | APPEARANCE | 프리셋 확인창 ESC/취소 | 현재 미리보기·저장 슬롯 유지 | 확인창만 닫고 APPEARANCE 유지 |
+| 소스 프리셋 미리보기 준비 | 저장 응답의 최신 소스 무효 | revision 변경·소스 누락·사용 불가 시 이전 로딩 취소·구매/적용 차단, 편집 값 유지 | 슬롯 재불러오기·초기화 안내 |
+| 소스 슬롯 덮어쓰기 대기 | 저장 응답 시간 초과 | 소스 변경 여부 불확실, 이전 미리보기 준비 상태 무효화 | 서버 미리보기 재검증 후 확정 가능 |
 | APPEARANCE | 지정 대원 조회 누락 | 대상 ID 유지, 다른 대원 선택·방문 초안 복원 금지 | 대원 없음 안내·편집 비활성 |
+| 현재 모습 비교 | 완료 거래 재조회 | 다른 방문에서 복원된 편집 초안 유지, 저장 비교 외형만 갱신 | 현재 비교 유지·변경 후로 초안 확인 가능 |
+| 외형 방문 복원 | 날개 후보 목록 변경 | wingCosmeticId로 새 위치 확인, 미보유 ID는 NONE | 같은 날개 또는 날개 없음 |
 | 완료 거래 재조회 | 같은 방문의 복원 초안 | Snapshot 갱신 중 초안 유지, 완료 응답 후 미리보기 재개 | 복원 초안 편집 유지 |
 | Snapshot 대기 | 같은 요청 ID의 오래된 대원 버전 | 응답 적용·대기 종결 금지 | 시간 초과 후 재조회 가능 |
 | APPEARANCE | 구매/적용의 일시적 거절 | 원래 거래 ID·외형 유지, 새 차감 요청 생성 금지 | 같은 요청 재확인 활성화 |
@@ -663,7 +667,7 @@ SUPPORT_INBOX의 문의 선택 → 선택 ID/구매 ID 입력 → CASE 생성 �
 
 ### 레벨업 스킬 선택 호환 경계 (2026-09-21)
 
-`SKILL_CHOICE` 상태의 일반 후보만 `SkillSelectionPolicyLogic:MigratePendingLevelUpSkills`에서 몬스터 스킬로 정규화한다. 구형 일반 ID는 일반 슬롯 교체 규칙을 사용하고 과거 일반 궁극 후보는 4등급 후보로 결정적으로 교체한다. 고유 전승 후보와 `source=INHERITED`인 고유 장착 슬롯은 ID·레벨·출처를 보존한다. 미결 선택 수·상태와 `RESOLVED` 기록은 유지한다. 신규 일반 후보는 승급 차수별 `SkillGradeRollData` 등급표 추첨(1~4등급, 궁극 제외), 교관 후보는 별도 전수 판정을 거친다. 최종 `GrowthChoiceLogic`은 1~4등급 몬스터 스킬 또는 고유 전승 후보만 허용하고 미해금 슬롯과 다른 슬롯의 중복을 거부한다. 대상 슬롯과 같은 스킬이면 숙련도와 메타데이터를 보존하고 환급 없이 해당 선택만 `RESOLVED`로 처리한다. 다른 스킬이면 기존 숙련도 경험치에서 계산한 돌을 지급하고 새 숙련도는 Lv1·EXP 0이다.
+`SKILL_CHOICE` 상태의 일반 후보만 `SkillSelectionPolicyLogic:MigratePendingLevelUpSkills`에서 몬스터 스킬로 정규화한다. 구형 일반 ID는 일반 슬롯 교체 규칙을 사용하고 과거 일반 궁극 후보는 4등급 후보로 결정적으로 교체한다. 고유 전승 후보와 `source=INHERITED`인 고유 장착 슬롯은 ID·레벨·출처를 보존한다. 미결 선택 수·상태와 `RESOLVED` 기록은 유지한다. 신규 일반 후보는 승급 차수별 `SkillGradeRollData` 등급표 추첨(1~4등급, 궁극 제외), 교관 후보는 별도 전수 판정을 거친다. 최종 `GrowthChoiceLogic`은 1~4등급 몬스터 스킬 또는 고유 전승 후보만 허용하고 미해금 슬롯과 다른 슬롯의 중복을 거부한다. 대상 슬롯과 같은 스킬(몬스터·고유 전승 호환 ID 포함)이면 숙련도와 메타데이터를 보존하고 환급 없이 해당 선택만 `RESOLVED`로 처리한다. 다른 스킬이면 기존 숙련도 경험치에서 계산한 돌을 지급하고 새 숙련도는 Lv1·EXP 0이다.
 
 ### 고유스킬 선택 및 은퇴 전승 (2026-09-21)
 
@@ -690,7 +694,11 @@ SUPPORT_INBOX의 문의 선택 → 선택 ID/구매 ID 입력 → CASE 생성 �
 
 마나 자연 회복은 `CombatManaStateLogic`, v2 피격·회복은 `HeadlessCombatHitPipelineLogic`·`HeadlessCombatDamageResolutionLogic`·`HeadlessCombatVitalEffectLogic`, 투사체·장판 표시는 `PlacementCombatEffectsPresenterLogic`에 연결한다. `PlacementCombatPresenterLogic`은 설치형 화면 컨텍스트와 장애물 액터를 유지한다.
 
+라이벌 결과 반영은 아군 `partyStates`와 상대 `rivalStates`의 멤버 HP를 같은 결과 트랜잭션 사본에 적용한 뒤 약탈·패배 부상·회복 하한으로 진행한다. 상대의 잔여 HP를 전투 전 값으로 되돌리지 않는다. `ApplyRivalBattleResult`의 ID·HP 검증이 실패하면 양쪽 HP와 후속 전리품·부상 상태를 게시하지 않는다. 기존 저장 결과에 상대 HP 목록이 없거나 NPC 프록시 결과이면 기존 경로를 유지한다.
+
 전투 즉시 결산 버그: 서버의 `placement-hex-56-monster-balance-v12`를 화면이 v11 외 구형 기록으로 오판했다. `ExpeditionCombatSessionOrchestratorLogic.BeginCombatReplay`는 v11·v12·v13의 인트로와 저장 cue를 재생하고 지원 목록 밖의 기록만 결과 화면을 표시한다. 저장 전투를 재계산하거나 보상을 다시 지급하지 않는다. `combat_intro_presentation_regression.py::ReplayVersionRegression`은 서버 생성 버전과 화면 허용 버전의 연결을 검사한다.
+
+자동 탐험 신규 로스터(`schemaVersion=2`)는 출정 매칭 객체를 동결한 뒤 같은 소대·팀 수로 `RUNNING` 세션을 만든다. 구형 dispatch 배열도 원래 구성을 유지한다. 현재 로스터가 잘못되거나 `1 + 라이벌 수`와 동결 시작점 수가 다르면 `RECOVERY_REQUIRED`로 세션 생성을 중단하고 런을 게시하지 않는다. 리그의 수동·자동 입장은 등급과 콘텐츠를 유지하면서 고정 대진 6팀과 정확히 같은 수의 시작점 그래프를 선택한다.
 
 ## 장비 최적화
 
@@ -728,3 +736,7 @@ SUPPORT_INBOX의 문의 선택 → 선택 ID/구매 ID 입력 → CASE 생성 �
 | 저주 활성 | 현재 틱이 만료 틱에 도달 | 효과 제거·다음 전투 전달 중단 | 저주 없음 |
 
 정산은 치료한 과거 부상을 재적용하지 않고 회복 이후 새로 입은 부상만 기존 규칙에 따라 반영한다.
+
+스킬 습득·거절·은퇴 UI 응답은 제출 ID·작업·방문·대원·offer·화면 소유권이 일치할 때만 처리한다. 대기 중 추가 제출을 막으며 실패는 입력을 복구한다. 닫기·새 방문·세션 종료 뒤의 늦은 응답은 현재 화면을 닫거나 환급을 표시하지 않는다.
+
+스킬 요청 대기에서 UI_REQUEST_TIMEOUT_SECONDS 경과 시 같은 요청 재확인 상태로 전환한다. 스킬 관리의 조회/변경, 선택/거절/은퇴 모두 최초 ID·작업·대상·슬롯·버전을 유지하고 재확인 버튼을 누를 때만 원 요청을 보낸다. 새 ID·자동 변경 재시도는 없으며 닫기·화면 이탈·새 방문은 재확인을 무효화한다. 확인창의 스킬 동일성은 skillRules.skillAliases를 사용하고 다른 고유 차수는 교체로 유지한다.
