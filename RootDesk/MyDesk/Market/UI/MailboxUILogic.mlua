@@ -124,12 +124,27 @@ script MailboxUILogic extends Logic
 			table.insert(rows, { label = _PresentationCopyCatalogLogic:Text("ui.mailbox.019")
 				.. tostring(equipment.templateId or "") })
 		end
+		local crystal = math.floor(tonumber(attachment.paidDimensionCrystal) or 0)
+		if crystal > 0 then
+			local paid = mail.payloadKind == "FROZEN" and type(mail.operatorOperationId) == "string" and mail.operatorOperationId ~= ""
+			table.insert(rows, 1, { label = _PresentationCopyCatalogLogic:Text("ui.mailbox.017")
+				.. (paid and "paid:dimension_crystal" or "dimension_crystal") .. " x" .. tostring(crystal) })
+		end
 		while #rows > 6 do table.remove(rows) end
 		return rows
 	end
 
 	@ExecSpace("ClientOnly")
+	method void TrackMailboxRequest(string operation, string requestId)
+		self._T.mailSerial = (self._T.mailSerial or 0) + 1
+		self._T.mailRequests = self._T.mailRequests or {}
+		self._T.mailRequests[operation] = { requestId = requestId, visit = self._T.mailVisit or 0,
+			source = self.CurrentSource, serial = self._T.mailSerial }
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Open()
+		self:ResetSession()
 		-- Opens the owning client UI surface.
 		self.ScreenRoot.Enable = true
 		self.SelectedIndex = 0
@@ -140,6 +155,7 @@ script MailboxUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SelectSource(string source)
 		-- Switches the shell between general and transfer-market mail sources.
+		self:ResetSession()
 		self.CurrentSource = source == "MARKET" and "MARKET" or "GENERAL"
 		self.SelectedIndex = 0
 		self:Refresh()
@@ -149,6 +165,7 @@ script MailboxUILogic extends Logic
 	method void Close()
 		-- Closes the owning client UI surface.
 		-- The transition owns hiding this root after FADE_OUT completes.
+		self:ResetSession()
 		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
 	end
 
@@ -164,9 +181,11 @@ script MailboxUILogic extends Logic
 		end
 		if self.CurrentSource == "MARKET" then
 			self.PendingRequestId = "market-mail-query-" .. tostring(self.RequestGeneration) .. ":" .. _UtilLogic:NewGuid()
+			self:TrackMailboxRequest("GetMarketMailbox", self.PendingRequestId)
 			_GameRequestBridgeMarketLogic:RequestGetMarketMailbox(bridge,self.PendingRequestId)
 		else
 			self.PendingRequestId = "general-mail-query-" .. tostring(self.RequestGeneration) .. ":" .. _UtilLogic:NewGuid()
+			self:TrackMailboxRequest("GetGeneralMail", self.PendingRequestId)
 			_GameRequestBridgeFeatureLogic:RequestGetGeneralMail(bridge,self.PendingRequestId)
 		end
 	end
@@ -263,9 +282,13 @@ script MailboxUILogic extends Logic
 			return
 		end
 		if self.CurrentSource == "MARKET" then
-			_GameRequestBridgeMarketLogic:RequestReadMarketMail(bridge,mail.mailId, _SupportDiagnosticLogic:BeginRequest("ReadMarketMail", "mail-read-" .. _UtilLogic:NewGuid(), "MAIL", mail.mailId))
+			local id = _SupportDiagnosticLogic:BeginRequest("ReadMarketMail", "mail-read-" .. _UtilLogic:NewGuid(), "MAIL", mail.mailId)
+			self:TrackMailboxRequest("ReadMarketMail", id)
+			_GameRequestBridgeMarketLogic:RequestReadMarketMail(bridge,mail.mailId, id)
 		else
-			_GameRequestBridgeFeatureLogic:RequestReadGeneralMail(bridge,mail.mailId, "general-mail-read-" .. _UtilLogic:NewGuid())
+			local id = "general-mail-read-" .. _UtilLogic:NewGuid()
+			self:TrackMailboxRequest("ReadGeneralMail", id)
+			_GameRequestBridgeFeatureLogic:RequestReadGeneralMail(bridge,mail.mailId, id)
 		end
 	end
 
@@ -275,7 +298,9 @@ script MailboxUILogic extends Logic
 		local mail = self.SelectedIndex > 0 and self.Mails[self.SelectedIndex] or nil
 		local bridge = self:GetBridge()
 		if self.CurrentSource == "GENERAL" and mail ~= nil and bridge ~= nil and not mail.claimed then
-			_GameRequestBridgeFeatureLogic:RequestClaimGeneralMail(bridge, mail.mailId, _SupportDiagnosticLogic:BeginRequest("ClaimGeneralMail", "general-mail-claim-" .. _UtilLogic:NewGuid(), "MAIL", mail.mailId))
+			local id = _SupportDiagnosticLogic:BeginRequest("ClaimGeneralMail", "general-mail-claim-" .. _UtilLogic:NewGuid(), "MAIL", mail.mailId)
+			self:TrackMailboxRequest("ClaimGeneralMail", id)
+			_GameRequestBridgeFeatureLogic:RequestClaimGeneralMail(bridge, mail.mailId, id)
 		end
 	end
 
@@ -284,7 +309,9 @@ script MailboxUILogic extends Logic
 		local bridge = self:GetBridge()
 		if self.CurrentSource == "GENERAL" and bridge ~= nil then
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.mailbox.001")
-			_GameRequestBridgeFeatureLogic:RequestClaimAllGeneralMail(bridge, _SupportDiagnosticLogic:BeginRequest("ClaimAllGeneralMail", "general-mail-claim-all-" .. _UtilLogic:NewGuid(), "", ""))
+			local id = _SupportDiagnosticLogic:BeginRequest("ClaimAllGeneralMail", "general-mail-claim-all-" .. _UtilLogic:NewGuid(), "", "")
+			self:TrackMailboxRequest("ClaimAllGeneralMail", id)
+			_GameRequestBridgeFeatureLogic:RequestClaimAllGeneralMail(bridge, id)
 		end
 	end
 
@@ -342,23 +369,20 @@ script MailboxUILogic extends Logic
 			log("DE-MAILBOX STALE_SOURCE_IGNORED expected=" .. self.CurrentSource .. " actual=" .. responseSource)
 			return
 		end
+		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson or "", operation)
+		local requests = self._T.mailRequests or {}
+		local owner = requests[operation]
+		if owner == nil or payload == nil or payload.requestId ~= owner.requestId then return end
+		requests[operation] = nil
+		if owner.visit ~= (self._T.mailVisit or 0) or owner.source ~= self.CurrentSource
+			or owner.serial < (self._T.mailAcceptedSerial or 0) then return end
+		self._T.mailAcceptedSerial = owner.serial
 		if envelope.ok ~= true then
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.mailbox.007") .. tostring(envelope.code)
 			return
 		end
-		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
-		if payload == nil then
-			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.mailbox.007") .. "INVALID_PAYLOAD"
-			return
-		end
-		if operation == "GetGeneralMail" and payload.requestId ~= self.PendingRequestId then
-			log("DE-MAILBOX STALE_REQUEST_IGNORED")
-			return
-		end
-		if operation == "GetMarketMailbox" and payload.requestId ~= self.PendingRequestId then
-			log("DE-MAILBOX STALE_REQUEST_IGNORED")
-			return
-		end
+		local selected = self.SelectedIndex > 0 and self.Mails[self.SelectedIndex] or nil
+		local selectedId = selected ~= nil and selected.mailId or ""
 		if operation == "GetGeneralMail" or operation == "ReadGeneralMail"
 			or operation == "ClaimGeneralMail" or operation == "ClaimAllGeneralMail" then
 			self.Mails = payload.mails or {}
@@ -366,6 +390,7 @@ script MailboxUILogic extends Logic
 			self.Mails = payload.mailbox ~= nil and (payload.mailbox.mails or {}) or {}
 		end
 		self.SelectedIndex = 0
+		for index, mail in ipairs(self.Mails) do if mail.mailId == selectedId then self.SelectedIndex = index; break end end
 		self.StatusText.Text = #self.Mails > 0
 			and (_PresentationCopyCatalogLogic:Text("ui.mailbox.008")
 			.. tostring(#self.Mails)
@@ -397,7 +422,9 @@ script MailboxUILogic extends Logic
 		-- Clears session-scoped UI state before another screen owns presentation.
 		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
 		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.
-		-- This screen owns no session timer, so routing away releases nothing.
+		self._T.mailVisit = (self._T.mailVisit or 0) + 1
+		self._T.mailRequests = {}
+		self.PendingRequestId = ""
 	end
 
 end

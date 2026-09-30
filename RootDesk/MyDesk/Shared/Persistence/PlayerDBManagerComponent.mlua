@@ -207,7 +207,12 @@ script PlayerDBManagerComponent extends Component
 			self:FailLoad("PLAYER_ID_MISSING")
 			return
 		end
-		if not _ProjectReadinessLogic:EnsureReady() then
+		-- Catalog checks precede all storage access: exceptions use the existing bounded readiness retry.
+		local readinessOk, ready = pcall(function() return _ProjectReadinessLogic:EnsureReady() end)
+		if not readinessOk then
+			log_error("DE-PERSIST CATALOG_READINESS_EXCEPTION detail=" .. tostring(ready))
+		end
+		if not readinessOk or not ready then
 			self:FailLoad("CATALOG_NOT_READY")
 			return
 		end

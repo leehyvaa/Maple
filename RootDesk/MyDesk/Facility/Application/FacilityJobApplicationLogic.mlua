@@ -189,13 +189,21 @@ script FacilityJobApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetAutoExploration(Entity owner, string squadId)
-			-- Materializes lazy auto-exploration completion and persists the transition once.
+			-- Reads completed ephemeral headers without RAM; only legacy lazy completion can mutate.
 			local nowUtcMs = DateTime.UtcNow.Elapsed
 			---@type PendingJobComponent
 			local pending = owner:GetComponent("script.PendingJobComponent")
 			local currentData = pending ~= nil and pending:GetData() or nil
 			local currentHeader = currentData ~= nil and pending:GetAutoJobFromData(currentData, squadId) or nil
 				if currentHeader ~= nil and _PendingJobSupportLogic:SupportIsEphemeralAutoHeader(currentHeader) then
+					if currentHeader.state == "SETTLEMENT" then
+						local clientJob = pending:ProjectAutoJobForClient(currentHeader, { includeReplay = false })
+						clientJob.squadId = squadId
+						if clientJob.snapshot ~= nil then clientJob.snapshot.squadId = squadId end
+						local payload = { job = clientJob, serverNowUtcMs = nowUtcMs }
+						return self:Result({ ok = true, code = "OK", mutated = false },
+							_HttpService:JSONEncode(payload), currentHeader.version or 0)
+					end
 					local runtime = _PendingJobSupportLogic:SupportGetEphemeralAutoRuntime(pending:BuildSupportHandle(), currentHeader.jobId)
 				if runtime == nil then return self:Result({ ok = false, code = "EPHEMERAL_RUN_NOT_AVAILABLE", mutated = false }, "", currentHeader.version or 0) end
 				local result = { ok = true, code = "OK", mutated = false, job = runtime.job, saveOk = true }

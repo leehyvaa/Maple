@@ -7,6 +7,7 @@ script CommerceShopPresentationLogic extends Logic
 		local player = _UserService.LocalPlayer
 		local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
 		if bridge ~= nil then bridge:RequestLoadCached("monthly-daily-" .. _UtilLogic:NewGuid(), true) end
+		_UIPresentationEventBusLogic:Publish("COMMERCE", "SHOP_CHANGED", "")
 	end
 
 	@ExecSpace("ServerOnly")
@@ -46,6 +47,7 @@ script CommerceShopPresentationLogic extends Logic
 			(snapshot.wallet or {}).dimension_crystal or (snapshot.balances or {}).dimension_crystal or 0)) or 0
 		return { ok = snapshot.ok == true, code = tostring(snapshot.code or ""),
 			serverNowUtcMs = tonumber(tostring(snapshot.serverNowUtcMs or 0)) or 0,
+			resourceDataVersion = tonumber(tostring(snapshot.resourceDataVersion or 1)) or 1,
 			makerTestBalance = snapshot.makerTestBalance == true,
 			balances = balances, balanceRows = #balanceRows > 0 and balanceRows or nil,
 			wallet = clientWallet, inventoryRows = #inventoryRows > 0 and inventoryRows or nil,

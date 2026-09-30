@@ -172,6 +172,11 @@ script LeagueEntryUILogic extends Logic
 	method void Open()
 		-- Opens the league entry screen and requests its server-authored options.
 		self.SessionActive = true
+		self._T.entryVisit = (self._T.entryVisit or 0) + 1
+		self._T.entryRequest = nil
+		self._T.entryRetry = nil
+		self.PendingActionId = ""
+		self.League = nil
 		self.RivalIndex = 1
 		self.Selected = {}
 		self.SelectedDetailCharacterId = ""
@@ -192,6 +197,10 @@ script LeagueEntryUILogic extends Logic
 		-- Stops presentation callbacks while retaining the in-memory pick for equipment handoff.
 		-- Open() still clears it for every genuinely new league-entry visit.
 		self.SessionActive = false
+		self._T.entryVisit = (self._T.entryVisit or 0) + 1
+		self._T.entryRequest = nil
+		self._T.entryRetry = nil
+		self._T.entryReadId = ""
 		self.PendingActionId = ""
 		self.RenderGeneration += 1
 		self.AppearanceReady = false
@@ -235,7 +244,9 @@ script LeagueEntryUILogic extends Logic
 			self:SetState("ERROR")
 			return
 		end
-		_GameRequestBridgeLeagueLogic:RequestGetLeagueEntry(bridge, "league-entry-" .. _UtilLogic:NewGuid())
+		self._T.entryReadId = "league-entry-" .. _UtilLogic:NewGuid()
+		self._T.entryReadVisit = self._T.entryVisit or 0
+		_GameRequestBridgeLeagueLogic:RequestGetLeagueEntry(bridge, self._T.entryReadId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -264,6 +275,7 @@ script LeagueEntryUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ToggleCandidate(integer candidateIndex)
 		-- Shows the clicked member's detail, then toggles the yellow selection frame when fieldable.
+		if self.PendingActionId ~= "" or self._T.entryRetry ~= nil then return end
 		local candidate = self.Candidates ~= nil and self.Candidates[candidateIndex] or nil
 		if candidate == nil then
 			return
@@ -304,6 +316,7 @@ script LeagueEntryUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ClearSelection()
 		-- Clears every roster slot.
+		if self.PendingActionId ~= "" or self._T.entryRetry ~= nil then return end
 		self.Selected = {}
 		self:RenderSelection()
 	end
@@ -311,6 +324,7 @@ script LeagueEntryUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ToggleAutoProgress()
 		-- Switches this entry between watching an auto dispatch and driving the run node by node.
+		if self.PendingActionId ~= "" or self._T.entryRetry ~= nil then return end
 		self.AutoProgress = not self.AutoProgress
 		self:RenderAutoProgress()
 		log("DE-LEAGUE ENTRY_AUTO_PROGRESS enabled=" .. tostring(self.AutoProgress))
@@ -508,7 +522,9 @@ script LeagueEntryUILogic extends Logic
 		if detail ~= nil then self.SelectedDetailCharacterId = detail.characterId end
 		self:RenderCandidateDetail(detail)
 		if isvalid(self.StartButton) then
-			self.StartButton.Enable = self:RequiredMembers() > 0 and self:CountSelected() == self:RequiredMembers()
+			self.StartButton.Enable = self.SessionActive and self.PendingActionId == ""
+				and self.League ~= nil and self:RequiredMembers() > 0
+				and self:CountSelected() == self:RequiredMembers()
 		end
 	end
 
@@ -522,6 +538,7 @@ script LeagueEntryUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OpenEquipmentChange()
 		-- Opens the shared equipment editor for the detail member while preserving this entry selection.
+		if self.PendingActionId ~= "" or self._T.entryRetry ~= nil then return end
 		local candidate = self:FindCandidate(self.SelectedDetailCharacterId)
 		if candidate == nil then return end
 		self.SessionActive = false
@@ -669,21 +686,50 @@ script LeagueEntryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void StartMatch()
-		-- Submits the three chosen members and dispatches them into the tier's random dungeon.
-		if self:RequiredMembers() < 1 or self:CountSelected() ~= self:RequiredMembers() then
-			_ToastPresenterLogic:ShowText(_PresentationCopyCatalogLogic:Text("ui.league.026"), {},
-				"INFO", "league", 2.0)
+		-- Owns one mutation per visit; a retry keeps the original intent, roster and identity.
+		if not self.SessionActive or not self.ScreenRoot.Enable or not isvalid(self.StartButton) or not self.StartButton.Enable or self.PendingActionId ~= ""
+			or _UIScreenStateLogic.CurrentScreen ~= "LEAGUE_ENTRY" or self.League == nil then return end
+		if self:RequiredMembers() < 1 or self:CountSelected() ~= self:RequiredMembers() then return end
+		local bridge = self:GetBridge()
+		if bridge == nil then self:SetState("ERROR") return end
+		local request = self._T.entryRetry
+		if request == nil then
+			local intent = (self.League.diamondRosterRequired == true or self.League.diamondPublicationPending == true)
+				and "REGISTER" or "MATCH"
+			request = { actionId = "league-start-" .. _UtilLogic:NewGuid(), visit = self._T.entryVisit or 0,
+				autoProgress = self.AutoProgress, rosterJson = _HttpService:JSONEncode({ memberIds = self.Selected,
+					entryIntent = intent, expectedEntryVersion = self.League.entryVersion }), elapsed = 0, retries = 0 }
+		end
+		request.elapsed = 0
+		self._T.entryRequest = request
+		self._T.entryRetry = nil
+		self.PendingActionId = request.actionId
+		self:SetState("SUBMITTING")
+		self:RenderSelection()
+		_GameRequestBridgeLeagueLogic:RequestStartLeagueMatch(bridge, request.rosterJson, request.autoProgress, request.actionId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Rechecks an uncertain same-connection start without issuing a second action or restoring a session.
+		local request = self._T.entryRequest
+		if request == nil or not self.SessionActive or request.visit ~= (self._T.entryVisit or 0)
+			or not self.ScreenRoot.Enable or _UIScreenStateLogic.CurrentScreen ~= "LEAGUE_ENTRY" then return end
+		request.elapsed += delta
+		if request.elapsed < 10 then return end
+		request.elapsed = 0
+		if request.retries >= 2 then
+			self._T.entryRetry = request
+			self._T.entryRequest = nil
+			self.PendingActionId = ""
+			self:SetState("ERROR")
+			self:RenderSelection()
 			return
 		end
 		local bridge = self:GetBridge()
-		if bridge == nil then
-			self:SetState("ERROR")
-			return
-		end
-		self.PendingActionId = "league-start-" .. _UtilLogic:NewGuid()
-		self:SetState("SUBMITTING")
-		_GameRequestBridgeLeagueLogic:RequestStartLeagueMatch(bridge,
-			_HttpService:JSONEncode({ memberIds = self.Selected }), self.AutoProgress, self.PendingActionId)
+		if bridge == nil then return end
+		request.retries += 1
+		_GameRequestBridgeLeagueLogic:RequestStartLeagueMatch(bridge, request.rosterJson, request.autoProgress, request.actionId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -711,6 +757,7 @@ script LeagueEntryUILogic extends Logic
 		self.RenderGeneration += 1
 		self.ScreenRoot.Enable = false
 		local handoffJson = _HttpService:JSONEncode({
+			leagueEntryActionId = tostring(payload.entryActionId or ""),
 			squadId = tostring(payload.squadId or ""),
 			dungeonId = dungeonId,
 			themeId = tostring(payload.themeId or ""),
@@ -737,33 +784,45 @@ script LeagueEntryUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnLeagueEntryRequestResult(UIPresentationEvent event)
-		-- Applies league entry reads and match-start responses owned by this screen.
+		-- Validate operation, request and visit before any failure, decode, repaint or navigation.
+		local operation = event.Action
+		if operation ~= "GetLeagueEntry" and operation ~= "StartLeagueMatch" then return end
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
 			event.Action, event.PayloadJson, "REQUEST_RESULT")
-		if envelope == nil or not self.SessionActive then
-			return
-		end
-		local operation = event.Action
-		if operation ~= "GetLeagueEntry" and operation ~= "StartLeagueMatch" then
-			return
+		if envelope == nil or not self.SessionActive or not self.ScreenRoot.Enable
+			or _UIScreenStateLogic.CurrentScreen ~= "LEAGUE_ENTRY" then return end
+		local request = self._T.entryRequest or self._T.entryRetry
+		if operation == "StartLeagueMatch" then
+			if request == nil or envelope.clientActionId ~= request.actionId
+				or request.visit ~= (self._T.entryVisit or 0) then return end
+			-- End mutation ownership before querying or moving; old failures never release a new request.
+			self.PendingActionId = ""
+			self._T.entryRequest = nil
+			self._T.entryRetry = nil
+		else
+			if envelope.clientActionId ~= self._T.entryReadId
+				or self._T.entryReadVisit ~= (self._T.entryVisit or 0) then return end
+			self._T.entryReadId = ""
+			if self.PendingActionId ~= "" or self._T.entryRetry ~= nil then return end
 		end
 		if envelope.ok ~= true then
 			self:ShowFailure(tostring(envelope.code or ""))
-			log_warning("DE-LEAGUE ENTRY_REQUEST_FAILED op=" .. tostring(operation)
-				.. " code=" .. tostring(envelope.code or ""))
+			if operation == "StartLeagueMatch" and (envelope.code == "LEAGUE_RUN_PAYLOAD_MISSING"
+				or envelope.code == "LEAGUE_RESPONSE_UNCERTAIN") then self._T.entryRetry = request end
+			self:RenderSelection()
 			return
 		end
-		local result = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
-		if result == nil then
-			self:SetState("ERROR")
-			return
+		local decoded, result = pcall(function()
+			return _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+		end)
+		if not decoded or type(result) ~= "table" then
+			if operation == "StartLeagueMatch" then self._T.entryRetry = request end
+			self:SetState("ERROR") self:RenderSelection() return
 		end
-		if operation == "GetLeagueEntry" then
-			self:ApplyEntryOptions(result.league)
-			return
-		end
-		if envelope.clientActionId ~= self.PendingActionId then
-			return
+		if operation == "GetLeagueEntry" then self:ApplyEntryOptions(result.league) return end
+		if result.registrationOnly ~= true and (tostring(result.dungeonId or "") == ""
+			or (result.progressMode ~= "AUTO" and type(result.run) ~= "table")) then
+			self._T.entryRetry = request self:SetState("ERROR") self:RenderSelection() return
 		end
 		self:EnterStartedMatch(result)
 	end

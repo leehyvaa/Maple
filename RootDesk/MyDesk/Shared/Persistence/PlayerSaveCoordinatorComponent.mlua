@@ -8,10 +8,21 @@ script PlayerSaveCoordinatorComponent extends Component
 		-- A business receipt cannot become durable while its preceding exploration remains only in RAM.
 		-- Ephemeral headers are small; dragging them into a receipt commit is cheap and keeps the order.
 		local result, seen = {}, {}
-		for _, key in ipairs(keys or {}) do table.insert(result, key); seen[key] = true end
+		local factDomains = {
+			[_PersistenceDomainRegistryLogic.QuestProgressKey] = true,
+			[_PersistenceDomainRegistryLogic.AchievementProgressKey] = true,
+			[_PersistenceDomainRegistryLogic.GameplayFactOutboxKey] = true }
+		local includesFacts = false
+		for _, key in ipairs(keys or {}) do
+			if not seen[key] then table.insert(result, key); seen[key] = true end
+			if factDomains[key] then includesFacts = true end
+		end
+		-- A drained fact receipt and its dirty projections must become durable together.
+		-- Expand only this dependency set; unrelated deferred domains keep their flush policy.
 		for _, key in ipairs(self:GetDirtyKeys()) do
 			if not seen[key] and (key == _PersistenceDomainRegistryLogic.ActiveRunKey
-				or key == _PersistenceDomainRegistryLogic.PendingJobsKey) then
+				or key == _PersistenceDomainRegistryLogic.PendingJobsKey
+				or (includesFacts and factDomains[key])) then
 				table.insert(result, key); seen[key] = true
 			end
 		end

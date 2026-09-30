@@ -72,11 +72,20 @@ script TransferMarketApplicationLogic extends Logic
 			if not result.mutated then
 				return result
 			end
+			if action == "RESERVE_RELEASE" and not _TransferMarketStorageLogic:CanStoreBidState(result.state,
+				_TransferMarketLogic:FutureSettlementGrowthBytes(result.state)) then
+				return { ok = false, code = "MARKET_STORAGE_CAPACITY", capacity = true, durable = loaded.durable }
+			end
 			local saved = nil
-			if action == "RECONCILE_RELEASES" then
+			if action == "RECONCILE_RELEASES" or action == "ACK_ENTITLEMENTS" or action == "ACK_BID" then
 				saved = _TransferMarketStorageLogic:CompareAndSwapRecovery(loaded.token, result.state)
 			else
-				saved = _TransferMarketStorageLogic:CompareAndSwap(loaded.token, result.state)
+				if action == "BID" and not _TransferMarketStorageLogic:CanStoreBidState(result.state,
+					_TransferMarketLogic:FutureSettlementGrowthBytes(result.state)) then
+					saved = { ok = false, capacity = true }
+				else
+					saved = _TransferMarketStorageLogic:CompareAndSwap(loaded.token, result.state)
+				end
 			end
 			if action == "BID" and saved.capacity == true then
 				-- Change the exact CAS token before refunding; an older timed-out bid cannot commit afterwards.
@@ -371,11 +380,9 @@ script TransferMarketApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SyncEntitlements(Entity owner, table query)
-		-- Executes sync entitlements and returns a stable operation result.
+		-- Apply account rights and their pins atomically; never ACK a rolled-back grant.
 		local entitlements = query.entitlements or { refunds = {}, acquisitions = {} }
-		local ids = {}
-		local hasIds = false
-		local mutated = false
+		local ids, mutated = {}, false
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
@@ -384,51 +391,49 @@ script TransferMarketApplicationLogic extends Logic
 			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
 			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey }
 		})
-		if not unitOfWork.ok then
-			return { mutated = false, claimedIds = ids }
-		end
+		if not unitOfWork.ok then return { ok = false, code = unitOfWork.code, mutated = false, claimedIds = {} } end
 		for operationId, receipt in pairs(resources:GetData().appliedOps or {}) do
-			if type(receipt) == "table" and receipt.marketAckPending == true then
-				ids[operationId], hasIds = true, true
-			end
+			if type(receipt) == "table" and receipt.marketAckPending == true then ids[operationId] = true end
+		end
+		for id, receipt in pairs(characters:GetData().marketAcquisitionReceipts or {}) do
+			if id ~= "schemaVersion" and type(receipt) == "table" then ids[id] = true end
 		end
 		for _, refund in ipairs(entitlements.refunds or {}) do
 			local result = resources:AddGoldOnce(refund.entitlementId, refund.amount)
-			if result.ok then
-				ids[refund.entitlementId] = true
-				hasIds = true
-				mutated = result.mutated or mutated
+			if not result.ok then
+				_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+				return { ok = false, code = result.code, mutated = false, claimedIds = {} }
 			end
+			ids[refund.entitlementId] = true
+			mutated = result.mutated or mutated
 		end
 		for _, acquisition in ipairs(entitlements.acquisitions or {}) do
+			local prior = characters:FindMarketAcquisitionReceipt(acquisition.entitlementId)
 			local existing = characters:FindMarketCharacterByAssetId(acquisition.listingId)
-			local capacity = existing ~= nil and { ok = true, code = "OK" }
-			or _CharacterMetaDomainLogic:ValidateRosterCapacityData(characters:GetData(), 1)
+			local capacity = (prior ~= nil or existing ~= nil) and { ok = true, code = "OK" }
+				or _CharacterMetaDomainLogic:ValidateRosterCapacityData(characters:GetData(), 1)
 			if capacity.ok then
 				local result = characters:ImportFromMarket(acquisition.character, acquisition.listingId, acquisition.entitlementId)
-				if result.ok then
-					local slots = inventory:EnsureMarketCharacterSlots(result.characterId, acquisition.entitlementId)
-					if slots.ok then
-						ids[acquisition.entitlementId] = true
-						hasIds = true
-						mutated = result.mutated or slots.mutated or mutated
-					end
+				local slots = result.ok and (result.consumed == true and { ok = true, mutated = false }
+					or inventory:EnsureMarketCharacterSlots(result.characterId, acquisition.entitlementId)) or result
+				if not result.ok or not slots.ok then
+					_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+					return { ok = false, code = (not result.ok and result.code or slots.code), mutated = false, claimedIds = {} }
 				end
+				ids[acquisition.entitlementId] = true
+				mutated = result.mutated or slots.mutated or mutated
 			else
-				log_warning("DE-MARKET ACQUISITION_HELD listing=" .. acquisition.listingId .. " code=" .. capacity.code
-					.. " current=" .. tostring(capacity.current or 0) .. " capacity=" .. tostring(capacity.capacity or 0))
+				log_warning("DE-MARKET ACQUISITION_HELD listing=" .. acquisition.listingId .. " code=" .. capacity.code)
 			end
 		end
-		if hasIds then
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = "MARKET_ENTITLEMENTS", forceSave = false })
-			if committed.ok then
-				self:AcknowledgeEntitlements(owner, ids)
-			end
-		elseif mutated then
-			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
-		end
-		return { mutated = mutated, claimedIds = ids }
+		if next(ids) == nil then return { ok = true, code = "OK", mutated = false, claimedIds = {} } end
+		local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+			{ reason = "MARKET_ENTITLEMENTS", forceSave = false })
+		if not committed.ok then return { ok = false, code = committed.code, mutated = false, claimedIds = {} } end
+		local ack = self:AcknowledgeEntitlements(owner, ids)
+		log("DE-MARKET ENTITLEMENTS_COMMITTED ack=" .. tostring(ack.ok))
+		return { ok = true, code = ack.ok and "OK" or "MARKET_ACK_PENDING", mutated = mutated,
+			claimedIds = ids, ackPending = not ack.ok }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -442,13 +447,34 @@ script TransferMarketApplicationLogic extends Logic
 		if not first.ok then
 			return self:Result(false, first.code, nil)
 		end
-		self:SyncEntitlements(owner, first)
+		local synced = self:SyncEntitlements(owner, first)
 		local result = self:ExecuteMarketCommand("REFRESH", { profileCode = profileCode })
 		local resources = owner:GetComponent("script.PlayerResourceComponent"):GetData()
 		return self:Result(result.ok,
 			result.code,
 			{ market = result.market,
+			pendingAcquisitions = self:BuildPendingAcquisitionSummary(owner, result, synced),
 			gold = resources ~= nil and resources.gold or 0 })
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildPendingAcquisitionSummary(Entity owner, table query, table synced)
+		-- An owner-only DTO: no profile codes, shared receipts or character snapshot leaves this boundary.
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local capacity = _CharacterMetaDomainLogic:ValidateRosterCapacityData(characters:GetData(), 1)
+		local rows, count = {}, 0
+		for _, acquisition in ipairs((query.entitlements or {}).acquisitions or {}) do
+			count += 1
+			local reason = characters:FindMarketAcquisitionReceipt(acquisition.entitlementId) ~= nil
+				and "MARKET_ACK_PENDING" or ((synced or {}).ok == false and synced.code
+					or (not capacity.ok and capacity.code or "MARKET_SYNC_PENDING"))
+			if #rows < _TransferMarketLogic:Rule("PUBLIC_LISTING_MAX_ROWS") then
+				table.insert(rows, { listingId = acquisition.listingId,
+					characterName = _TransferMarketLogic:CharacterDisplayName(acquisition.character), reason = reason })
+			end
+		end
+		return { count = count, current = capacity.current or 0, capacity = capacity.capacity or 0,
+			rows = rows, retryAction = "REFRESH" }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -583,15 +609,18 @@ script TransferMarketApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table AcknowledgeEntitlements(Entity owner, table ids)
-		-- Failed acknowledgements leave refund receipt pins recoverable on the next market read.
+		-- Shared ACK precedes release of both kinds of account receipt pins.
 		local ack = self:ExecuteMarketCommand("ACK_ENTITLEMENTS", { profileCode = owner.PlayerComponent.ProfileCode, ids = ids })
 		if not ack.ok then return ack end
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
-			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey },
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
 		})
 		if not unitOfWork.ok then return unitOfWork end
 		resources:AcknowledgeMarketRefunds(ids)
+		characters:AcknowledgeMarketAcquisitions(ids)
 		return _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
 			{ reason = "MARKET_REFUND_ACK", forceSave = false })
 	end
@@ -613,7 +642,8 @@ script TransferMarketApplicationLogic extends Logic
 		local version = state.version
 		local result = _TransferMarketLogic:ApplyAction(state, "BID", self:BidArguments(intent), DateTime.UtcNow.Elapsed)
 		if not result.ok then return result end
-		if not _TransferMarketStorageLogic:CanStoreBidState(result.state) then
+		if not _TransferMarketStorageLogic:CanStoreBidState(result.state,
+			_TransferMarketLogic:FutureSettlementGrowthBytes(result.state)) then
 			log_warning("DE-MARKET BID_CAPACITY_REJECTED_BEFORE_DEBIT")
 			return { ok = false, code = "MARKET_STORAGE_CAPACITY" }
 		end

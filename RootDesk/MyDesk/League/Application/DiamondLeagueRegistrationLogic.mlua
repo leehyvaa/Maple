@@ -91,6 +91,10 @@ script DiamondLeagueRegistrationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table Register(Entity owner, table domains, table data, table rosterIds, string clientActionId)
 		-- Persists the private three-member marker first; a failed public publish is retried without tickets or matches.
+		local existing = data.diamondRoster
+		if existing ~= nil and existing.registeredActionId == clientActionId and existing.setupComplete == true then
+			return { ok = true, code = "DIAMOND_ROSTER_REGISTERED", registrationOnly = true, duplicate = true }
+		end
 		local unit = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = domains.league, domainKey = _PersistenceDomainRegistryLogic.LeagueKey } })
 		if not unit.ok then return unit end
@@ -101,6 +105,7 @@ script DiamondLeagueRegistrationLogic extends Logic
 				version = marker ~= nil and (marker.version or 1) + 1 or 1,
 				registeredActionId = clientActionId, publicationPending = true, publishedTier = "", setupComplete = false }
 		end
+		draft.diamondRoster.registeredActionId = clientActionId
 		domains.league:Store(draft)
 		local committed = _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "DIAMOND_ROSTER_REGISTER", forceSave = true })
 		if not committed.ok then return committed end

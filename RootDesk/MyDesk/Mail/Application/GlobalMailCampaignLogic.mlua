@@ -38,6 +38,34 @@ script GlobalMailCampaignLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table RefreshPendingWithinOperation(Entity owner)
+		-- Caller already owns the target's account operation (or this method's nonwaiting adapter does).
+		local coordinator = isvalid(owner) and owner:GetComponent("script.PlayerSaveCoordinatorComponent") or nil
+		if coordinator == nil or coordinator._T.globalMailReconcilePending ~= true then return {ok=true,code="OK"} end
+		if not coordinator.OperationInProgress then return {ok=false,code="ACCOUNT_BUSY"} end
+		local generation = coordinator._T.globalMailReconcileGeneration or 0
+		local state = self:LoadCampaignState()
+		if not state.ok or state.stale then return {ok=false,code=state.stale and "MAIL_CAMPAIGN_STALE" or state.code} end
+		self:ReconcileCampaigns(owner, state.data)
+		if not self:SaveOnlineMail(owner, "GLOBAL_MAIL_RECONCILE", state.data.revision) then return {ok=false,code="STORAGE_WRITE_FAILED"} end
+		coordinator._T.globalMailReconcilePending = generation ~= (coordinator._T.globalMailReconcileGeneration or 0)
+		return {ok=true,code="OK"}
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean TryReconcileOnline(Entity owner)
+		local coordinator = isvalid(owner) and owner:GetComponent("script.PlayerSaveCoordinatorComponent") or nil
+		if coordinator == nil then return false end
+		coordinator._T.globalMailReconcilePending = true
+		coordinator._T.globalMailReconcileGeneration = (coordinator._T.globalMailReconcileGeneration or 0) + 1
+		-- Never wait while an operator may hold its own account; same-target and reciprocal commands cannot deadlock.
+		local result = coordinator:RunAccountOperation("GLOBAL_MAIL_RECONCILE", false, function()
+			return self:RefreshPendingWithinOperation(owner)
+		end)
+		return result ~= nil and result.ok == true
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean SaveOnlineMail(Entity owner, string reason, integer revision)
 		local manager = isvalid(owner) and owner:GetComponent("script.PlayerDBManagerComponent") or nil
 		if manager == nil or not manager:SaveDomainsAtomicAndWait({ _PersistenceDomainRegistryLogic.GeneralMailKey }, reason) then return false end
@@ -92,8 +120,7 @@ script GlobalMailCampaignLogic extends Logic
 			else committed = _SharedStorageLogic:CompareAndSwap(self.StorageName, self.StorageKey, state.raw, _HttpService:JSONEncode(data)) end
 			if committed.ok then
 				for _, owner in ipairs(_UserService.UserEntities.Values) do
-					self:ReconcileCampaigns(owner, data)
-					if not self:SaveOnlineMail(owner, "GLOBAL_MAIL_REGISTER", data.revision) then
+					if not self:TryReconcileOnline(owner) then
 						log_error("DE-P2 GLOBAL_MAIL_ONLINE_SAVE_FAILED revision=" .. tostring(data.revision))
 					end
 				end
@@ -126,8 +153,7 @@ script GlobalMailCampaignLogic extends Logic
 			local committed = _SharedStorageLogic:CompareAndSwap(self.StorageName, self.StorageKey, state.raw, _HttpService:JSONEncode(data))
 			if committed.ok then
 				for _, owner in ipairs(_UserService.UserEntities.Values) do
-					self:ReconcileCampaigns(owner, data)
-					if not self:SaveOnlineMail(owner, "GLOBAL_MAIL_REVOKE", data.revision) then
+					if not self:TryReconcileOnline(owner) then
 						log_error("DE-P2 GLOBAL_MAIL_REVOKE_SAVE_FAILED revision=" .. tostring(data.revision))
 					end
 				end

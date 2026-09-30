@@ -226,6 +226,9 @@ script TransferMarketStorageLogic extends Logic
 		if nextState == nil then
 			return { ok = false, code = "MARKET_STORAGE_STATE_INVALID", durable = self:IsDurableRelease() }
 		end
+		local encoded = _HttpService:JSONEncode(nextState)
+		if #encoded > byteLimit then return { ok = false, code = "MARKET_STORAGE_CAPACITY", capacity = true,
+			durable = self:IsDurableRelease() } end
 		if not self:IsDurableRelease() then
 			if expectedToken ~= tostring(self.MakerRevision) then
 				return { ok = false, code = "MARKET_STORAGE_CONFLICT", conflict = true, retryable = true, durable = false }
@@ -234,7 +237,6 @@ script TransferMarketStorageLogic extends Logic
 			self.MakerRevision += 1
 			return { ok = true, code = "OK", token = tostring(self.MakerRevision), durable = false }
 		end
-		local encoded = _HttpService:JSONEncode(nextState)
 		-- Update uses a stricter wire limit than Set; never attempt a destructive reset to fit.
 		if #encoded > byteLimit then return { ok = false, code = "MARKET_STORAGE_CAPACITY", capacity = true, durable = true } end
 		local storage = _DataStorageService:GetGlobalDataStorage(self.StorageName)
@@ -256,9 +258,9 @@ script TransferMarketStorageLogic extends Logic
 
 
 	@ExecSpace("ServerOnly")
-	method boolean CanStoreBidState(table state)
+	method boolean CanStoreBidState(table state, integer reservedBytes)
 		-- Leave 32 bytes for a recovery-only revision fence at the native 50,000-byte limit.
-		return #_HttpService:JSONEncode(state) <= 49968
+		return #_HttpService:JSONEncode(state) + (reservedBytes or 0) <= 49968
 	end
 
 	@ExecSpace("ServerOnly")

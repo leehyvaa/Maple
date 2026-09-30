@@ -20,7 +20,7 @@ script GameRequestBridgeSessionLogic extends Logic
 	-- (LOAD_NOT_READY with a retryPolicy payload) plus a static-bundle side effect. That is branching
 	-- logic, not the four-line boilerplate the tracked dispatch helpers replaced.
 	@ExecSpace("Server")
-	method void RequestLoad(GameRequestBridgeComponent bridgeIn, string requestId)
+	method void RequestLoad(GameRequestBridgeComponent bridgeIn, string requestId, boolean hasStaticContent)
 		-- Verify the engine caller before accessing the client-supplied component reference.
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridgeIn, senderUserId) then return end
 		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ requestId }) then return end
@@ -51,11 +51,9 @@ script GameRequestBridgeSessionLogic extends Logic
 				return
 			end
 			local runState = bridge.Entity:GetComponent("script.PlayerRunStateComponent"):GetData()
-			local payloadJson = bridge.StaticBundleDelivered
-					and manager:BuildClientSnapshotJson() or manager:BuildBootstrapClientSnapshotJson()
-				if payloadJson ~= "" then
-					bridge.StaticBundleDelivered = true
-				end
+			-- Only the client can confirm that a bootstrap response actually arrived.
+			local payloadJson = hasStaticContent
+				and manager:BuildClientSnapshotJson() or manager:BuildBootstrapClientSnapshotJson()
 			log("DE-PH1 RPC_OK operation=Load")
 			bridge:SendTrackedResult("Load", true, "OK", "", payloadJson, runState.version, requestId, userId)
 		end)

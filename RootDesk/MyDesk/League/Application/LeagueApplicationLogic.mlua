@@ -280,7 +280,29 @@ script LeagueApplicationLogic extends Logic
 		if data == nil then
 			return self:Failure("LEAGUE_PAYLOAD_INVALID")
 		end
+		local decoded, request = pcall(function() return _HttpService:JSONDecode(rosterJson) end)
+		if not decoded or type(request) ~= "table" or (request.entryIntent ~= "REGISTER" and request.entryIntent ~= "MATCH") then
+			return self:Failure("LEAGUE_ENTRY_INTENT_INVALID")
+		end
+		local marker = data.diamondRoster
+		if marker ~= nil and marker.registeredActionId == clientActionId then
+			if request.entryIntent ~= "REGISTER" then return self:Failure("LEAGUE_ENTRY_INTENT_MISMATCH") end
+			if marker.setupComplete == true then
+				return { ok = true, code = "DIAMOND_ROSTER_REGISTERED", registrationOnly = true, duplicate = true }
+			end
+			return _DiamondLeagueRegistrationLogic:Register(owner, domains, data, marker.memberIds, clientActionId)
+		end
 		if data.pendingMatch ~= nil and data.pendingMatch.active == true then
+			local pending = data.pendingMatch
+			local bridge = owner:GetComponent("script.GameRequestBridgeComponent")
+			local receipt = bridge ~= nil and bridge._T.leagueEntryContext or nil
+			if request.entryIntent == "MATCH" and pending.clientActionId == clientActionId
+				and receipt ~= nil and receipt.actionId == clientActionId and receipt.rosterJson == rosterJson
+				and receipt.autoProgress == autoProgress then
+				return { ok = true, code = "OK", duplicate = true, dungeonId = pending.dungeonId,
+					themeId = pending.themeId, squadId = pending.squadId, phase = pending.phase,
+					roundIndex = pending.roundIndex, progressMode = self:ResolveProgressMode(pending) }
+			end
 			-- Dungeon sessions are not resumable; an open entry is either still being played in this
 			-- session or is resolved at the next login.
 			return self:Failure("LEAGUE_MATCH_ALREADY_OPEN")
@@ -288,6 +310,8 @@ script LeagueApplicationLogic extends Logic
 		if domains.league:HasPendingSettlement(data) then
 			return self:Failure("LEAGUE_SETTLEMENT_PENDING")
 		end
+		if not _CoreSchemaLogic:IsFiniteInteger(request.expectedEntryVersion, 1, 2147483647)
+			or request.expectedEntryVersion ~= data.dataVersion then return self:Failure("LEAGUE_ENTRY_VERSION_MISMATCH") end
 		local nowUtcMs = _UtcSchedulePolicyLogic:NowUtcMs()
 		local ensured = self:EnsureSeason(owner, domains, data, nowUtcMs)
 		if not ensured.ok then
@@ -302,12 +326,15 @@ script LeagueApplicationLogic extends Logic
 		if not roster.ok then
 			return self:FailureAfterSeasonEnsure(domains, data, ensured, roster.code)
 		end
-		if _DiamondLeagueRegistrationLogic:IsRequired(data)
+		local registrationRequired = _DiamondLeagueRegistrationLogic:IsRequired(data)
 			or (season.tierId == "DIAMOND" and data.diamondRoster ~= nil
 				and (data.diamondRoster.publicationPending == true
-					or not _DiamondLeagueRegistrationLogic:HasUsableMarker(domains, data.diamondRoster))) then
+					or not _DiamondLeagueRegistrationLogic:HasUsableMarker(domains, data.diamondRoster)))
+		if request.entryIntent == "REGISTER" then
+			if not registrationRequired then return self:FailureAfterSeasonEnsure(domains, data, ensured, "LEAGUE_ENTRY_STATE_CHANGED") end
 			return _DiamondLeagueRegistrationLogic:Register(owner, domains, data, roster.memberIds, clientActionId)
 		end
+		if registrationRequired then return self:FailureAfterSeasonEnsure(domains, data, ensured, "LEAGUE_REGISTRATION_REQUIRED") end
 		local grownSeason = nil
 		if season.rosterGrowthFrozen ~= true then
 			local reference = _LeagueRivalRosterLogic:ReferenceRoster(domains, roster.memberIds)
@@ -373,26 +400,53 @@ script LeagueApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table AbortMatch(Entity owner, string reason)
-		-- Cancels an open league entry and returns the consumed league pass.
+		-- Internal callers cancel only the exact current entry, and never refund a started Run/Job.
 		local domains = self:ResolveDomains(owner)
-		if domains == nil then
-			return self:Failure("LEAGUE_DOMAIN_MISSING")
-		end
+		local data = domains ~= nil and domains.league:GetData() or nil
+		if data == nil then return self:Failure("LEAGUE_PAYLOAD_INVALID") end
+		local pending = data.pendingMatch
+		if pending == nil or pending.active ~= true then return { ok = true, code = "LEAGUE_NO_PENDING_MATCH" } end
+		return self:CancelUnstartedEntry(owner, tostring(pending.clientActionId or ""), self:ResolveProgressMode(pending), reason)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CancelUnstartedEntry(Entity owner, string entryActionId, string progressMode, string reason)
+		-- The caller holds the existing account-operation boundary across authoritative checks and the refund commit.
+		local domains = self:ResolveDomains(owner)
+		if domains == nil then return self:Failure("LEAGUE_DOMAIN_MISSING") end
 		local data = domains.league:GetData()
-		if data == nil then
-			return self:Failure("LEAGUE_PAYLOAD_INVALID")
+		if data == nil then return self:Failure("LEAGUE_PAYLOAD_INVALID") end
+		local pending = data.pendingMatch
+		if pending == nil or pending.active ~= true then return { ok = true, code = "LEAGUE_NO_PENDING_MATCH" } end
+		if entryActionId == "" or pending.clientActionId ~= entryActionId
+			or self:ResolveProgressMode(pending) ~= progressMode then return self:Failure("LEAGUE_ENTRY_ID_MISMATCH") end
+		local runData = domains.runState:GetData()
+		local jobs = domains.pendingJobs:GetData()
+		if runData == nil or jobs == nil then return self:Failure("LOAD_NOT_READY") end
+		local run = runData.run
+		if pending.started == true or (type(run) == "table" and runData.state ~= "NONE"
+			and (run.startActionId == entryActionId .. "-run"
+				or (runData.state ~= "CLAIMED" and run.squadId == pending.squadId)))
+			or domains.pendingJobs:HasAppliedOperation(jobs, entryActionId .. "-auto") then
+			return self:Failure("LEAGUE_ENTRY_ALREADY_STARTED")
 		end
-		if data.pendingMatch == nil or data.pendingMatch.active ~= true then
-			return { ok = true, code = "LEAGUE_NO_PENDING_MATCH" }
+		for _, job in pairs(jobs.jobs or {}) do
+			if type(job) == "table" and (job.squadId == pending.squadId
+				or (type(job.snapshot) == "table" and job.snapshot.squadId == pending.squadId)) then
+				return self:Failure("LEAGUE_ENTRY_ALREADY_STARTED")
+			end
 		end
-		-- Entries opened before passes were tracked per entry carry no flag and did spend one.
-		if data.pendingMatch.ticketSpent ~= false then
-			_LeagueTicketPolicyLogic:Refund(data.ticket)
-		end
+		local work = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = domains.league, domainKey = _PersistenceDomainRegistryLogic.LeagueKey } })
+		if not work.ok then return work end
+		if pending.ticketSpent ~= false then _LeagueTicketPolicyLogic:Refund(data.ticket) end
+		-- Clearing the exact pending entry makes every repeated cancellation refund zero.
 		domains.league:SetPendingMatch(data, nil)
 		domains.league:Store(data)
-		log_warning("DE-LEAGUE MATCH_ABORTED reason=" .. tostring(reason))
-		return { ok = true, code = "OK" }
+		local committed = _PersistenceUnitOfWorkLogic:Commit(work, { reason = "LEAGUE_ENTRY_CANCEL" })
+		if not committed.ok then return committed end
+		log("DE-LEAGUE ENTRY_CANCELLED entry=" .. entryActionId .. " mode=" .. progressMode .. " reason=" .. tostring(reason))
+		return { ok = true, code = "OK", cancelled = true }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -751,6 +805,8 @@ script LeagueApplicationLogic extends Logic
 		if not publication.ok then log_warning("DE-LEAGUE DIAMOND_PUBLISH_PENDING code=" .. tostring(publication.code)) end
 		local candidates = _LeagueProjectionSupportLogic:BuildCandidateList(domains)
 		local view = _LeagueProjectionSupportLogic:BuildLeagueView(data, nowUtcMs, self:ResolveProfile(domains))
+		local current = domains.league:GetData()
+		view.entryVersion = current ~= nil and current.dataVersion or data.dataVersion
 		view.candidates = candidates
 		view.rivalRosters = _LeagueProjectionSupportLogic:BuildRivalRosters(data.season)
 		log("DE-LEAGUE ENTRY_OPTIONS candidates=" .. tostring(#candidates)

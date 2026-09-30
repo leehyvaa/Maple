@@ -140,10 +140,17 @@ script GameRequestBridgeSupportLogic extends Logic
 		-- Authorizes one mutation, invokes its application closure, and adapts the result envelope.
 		local authCode = self:AuthorizeMutation(bridge, userId, clientActionId)
 		if authCode ~= "OK" then
-			bridge:SendLegacyResult(operation, false, authCode, "", "", 0, userId)
+			bridge:SendLegacyResult(operation, false, authCode, "", (operation == "GetGeneralMail" or operation == "ReadGeneralMail" or operation == "ClaimGeneralMail" or operation == "ClaimAllGeneralMail" or operation == "GetMarketMailbox" or operation == "ReadMarketMail") and _HttpService:JSONEncode({requestId=clientActionId}) or "", 0, userId)
 			return
 		end
-		bridge:SendApplicationResult(operation, invoke(), userId)
+		local result = invoke()
+		if operation == "GetGeneralMail" or operation == "ReadGeneralMail" or operation == "ClaimGeneralMail" or operation == "ClaimAllGeneralMail" or operation == "GetMarketMailbox" or operation == "ReadMarketMail" then
+			local decoded, payload = pcall(function() return _HttpService:JSONDecode(result.payloadJson or "") end)
+			if not decoded or type(payload) ~= "table" then payload = {} end
+			payload.requestId = clientActionId
+			result.payloadJson = _HttpService:JSONEncode(payload)
+		end
+		bridge:SendApplicationResult(operation, result, userId)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -151,10 +158,17 @@ script GameRequestBridgeSupportLogic extends Logic
 		-- Authorizes one read, invokes its application closure, and adapts the result envelope.
 		local authCode = self:AuthorizeRead(bridge, userId, requestId)
 		if authCode ~= "OK" then
-			bridge:SendLegacyResult(operation, false, authCode, "", "", 0, userId)
+			bridge:SendLegacyResult(operation, false, authCode, "", (operation == "GetGeneralMail" or operation == "ReadGeneralMail" or operation == "ClaimGeneralMail" or operation == "ClaimAllGeneralMail" or operation == "GetMarketMailbox" or operation == "ReadMarketMail") and _HttpService:JSONEncode({requestId=requestId}) or "", 0, userId)
 			return
 		end
-		bridge:SendApplicationResult(operation, invoke(), userId)
+		local result = invoke()
+		if operation == "GetGeneralMail" or operation == "ReadGeneralMail" or operation == "ClaimGeneralMail" or operation == "ClaimAllGeneralMail" or operation == "GetMarketMailbox" or operation == "ReadMarketMail" then
+			local decoded, payload = pcall(function() return _HttpService:JSONDecode(result.payloadJson or "") end)
+			if not decoded or type(payload) ~= "table" then payload = {} end
+			payload.requestId = requestId
+			result.payloadJson = _HttpService:JSONEncode(payload)
+		end
+		bridge:SendApplicationResult(operation, result, userId)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -190,6 +204,7 @@ script GameRequestBridgeSupportLogic extends Logic
 		local authCode = self:AuthorizeMutation(bridge, userId, clientActionId)
 		if authCode ~= "OK" then
 			local tracked = operation == "Customize" or operation == "Snapshot" or operation == "SaveAppearancePreset"
+				or operation == "Rename" or operation == "InstructorTendency"
 			local payloadJson = tracked and _HttpService:JSONEncode({requestId = clientActionId}) or ""
 			_CharacterMetaLogic:ReceiveMetaResult(operation, false, authCode, payloadJson, userId)
 			return
@@ -228,7 +243,7 @@ script GameRequestBridgeSupportLogic extends Logic
 		end
 		-- A terminal result (including retry exhaustion) must reach its exact UI owner.
 		if operation == "Load" then bridge:CancelLoadRetry(clientActionId) end
-		if operation == "Load" and ok then
+		if operation == "Load" and ok and bridge:AcceptSnapshotLoadCache(clientActionId) then
 			bridge.SnapshotCacheValid = true
 			bridge.CachedSnapshotJson = payloadJson or ""
 			bridge.CachedSnapshotVersion = currentVersion
@@ -237,9 +252,7 @@ script GameRequestBridgeSupportLogic extends Logic
 		elseif operation ~= "Load" and (bridge._T.responseDomainStamp == nil
 			or bridge._T.responseDomainStamp == "" or bridge.CachedDomainStamp ~= bridge._T.responseDomainStamp) then
 			-- Compare actual projection dependencies, including mutations performed by nominal reads.
-			bridge.SnapshotCacheValid = false
-			bridge.CachedSnapshotJson = ""
-			bridge.CachedSnapshotVersion = 0
+			bridge:InvalidateLoadSnapshot("RESULT:" .. tostring(operation))
 		end
 		bridge.LastOperation = operation
 		bridge.LastPayloadJson = payloadJson

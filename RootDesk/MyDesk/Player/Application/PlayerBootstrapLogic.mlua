@@ -36,7 +36,7 @@ script PlayerBootstrapLogic extends Logic
 			and (manual.run.settlementDraftStorageKey or "") ~= "" and manual.state ~= "CLAIMED" then
 			local result = _ExplorationSettlementApplicationLogic:ClaimManual(owner, player.ProfileCode,
 				manual.run.runId, manual.version or 0, "login-settle:" .. manual.run.runId)
-			if not result.ok and result.code ~= "BLOCKED_USER_CHOICE" then
+			if not result.ok and result.code ~= "BLOCKED_USER_CHOICE" and result.code ~= "INVENTORY_FULL" then
 				log_error("DE-EPHEMERAL LOGIN_MANUAL_SETTLEMENT_FAILED run=" .. tostring(manual.run.runId)
 					.. " code=" .. tostring(result.code))
 				manager:FailLoad("EPHEMERAL_SETTLEMENT_RECOVERY_FAILED")
@@ -50,7 +50,7 @@ script PlayerBootstrapLogic extends Logic
 				and (job.settlementDraftStorageKey or "") ~= "" and job.state ~= "SETTLEMENT" then
 				local result = _ExplorationSettlementApplicationLogic:ClaimAuto(owner, job.snapshot.squadId, job.jobId,
 					"login-settle:" .. job.jobId)
-				if not result.ok and result.code ~= "BLOCKED_USER_CHOICE" then
+				if not result.ok and result.code ~= "BLOCKED_USER_CHOICE" and result.code ~= "INVENTORY_FULL" then
 					log_error("DE-EPHEMERAL LOGIN_AUTO_SETTLEMENT_FAILED run=" .. tostring(job.jobId)
 						.. " code=" .. tostring(result.code))
 					manager:FailLoad("EPHEMERAL_SETTLEMENT_RECOVERY_FAILED")

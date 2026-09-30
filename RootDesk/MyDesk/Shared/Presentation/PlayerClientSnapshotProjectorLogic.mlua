@@ -40,6 +40,10 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 					job.lastLiveAction = nil
 					job.nextStepUtcMs = nil
 				end
+				if (job.settlementDraftStorageKey or "") ~= "" and job.state ~= "SETTLEMENT" then
+					job.settlementRecoveryState = type(job.settlement) == "table" and job.settlement.state or "PENDING"
+				end
+				job.settlementDraftStorageKey = nil
 				local snapshot = job.snapshot or {}
 				job.snapshot = { schemaVersion = 1, squadId = snapshot.squadId or job.squadId or "" }
 				if type(snapshot.memberIds) == "table" and #snapshot.memberIds > 0 then

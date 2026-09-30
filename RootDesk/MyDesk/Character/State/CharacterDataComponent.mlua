@@ -123,6 +123,14 @@ script CharacterDataComponent extends Component
 			or type(data.characters) ~= "table" then
 			return false
 		end
+		if data.marketAcquisitionReceipts ~= nil then
+			if type(data.marketAcquisitionReceipts) ~= "table" or data.marketAcquisitionReceipts.schemaVersion ~= 1 then return false end
+			for id, receipt in pairs(data.marketAcquisitionReceipts) do
+				if id ~= "schemaVersion" and (type(id) ~= "string" or type(receipt) ~= "table"
+					or type(receipt.listingId) ~= "string" or id ~= "acquire:" .. receipt.listingId
+					or type(receipt.characterId) ~= "string" or receipt.characterId == "") then return false end
+			end
+		end
 		local characterIds = {}
 		local marketAssetIds = {}
 		local arrayCount = 0
@@ -265,6 +273,32 @@ script CharacterDataComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method table FindMarketAcquisitionReceipt(string entitlementId)
+		-- This pinned application fact survives removal of the acquired roster row.
+		local data = self:GetData()
+		return data ~= nil and (data.marketAcquisitionReceipts or {})[entitlementId] or nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean AcknowledgeMarketAcquisitions(table ids)
+		-- Release pins only after the shared entitlement ACK has committed.
+		local data = self:CreateWorkingCopy()
+		if data == nil then return false end
+		local changed = false
+		for id, _ in pairs(data.marketAcquisitionReceipts or {}) do
+			if id ~= "schemaVersion" and ids[id] == true then
+				data.marketAcquisitionReceipts[id] = nil
+				changed = true
+			end
+		end
+		if changed then
+			data.dataVersion += 1
+			self:ReplaceData(data)
+		end
+		return changed
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildMarketSnapshot(string characterId)
 		-- Builds market snapshot from validated input without changing authority.
 		local character = self:FindCharacter(characterId)
@@ -316,6 +350,14 @@ script CharacterDataComponent extends Component
 		if targetIndex == 0 then
 			return { ok = false, code = "CHARACTER_NOT_FOUND", mutated = false, version = data.dataVersion }
 		end
+		-- Backfill the deterministic acquisition receipt before removing a legacy market row.
+		local outgoing = data.characters[targetIndex]
+		if (outgoing.marketAssetId or "") ~= "" then
+			data.marketAcquisitionReceipts = data.marketAcquisitionReceipts or { schemaVersion = 1 }
+			local entitlementId = "acquire:" .. outgoing.marketAssetId
+			data.marketAcquisitionReceipts[entitlementId] = data.marketAcquisitionReceipts[entitlementId]
+				or { listingId = outgoing.marketAssetId, characterId = outgoing.characterId }
+		end
 		table.remove(data.characters, targetIndex)
 		data.dataVersion += 1
 		data.lastActionId = clientActionId
@@ -330,9 +372,19 @@ script CharacterDataComponent extends Component
 		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
+		local receipt = self:FindMarketAcquisitionReceipt(clientActionId)
+		if receipt ~= nil then
+			if receipt.listingId ~= listingId then return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT", mutated = false } end
+			return { ok = true, code = "OK", mutated = false, duplicate = true, consumed = true,
+				characterId = receipt.characterId }
+		end
 		local existing = self:FindMarketCharacterByAssetId(listingId)
 		if existing ~= nil then
-			return { ok = true, code = "OK", mutated = false, duplicate = true, characterId = existing.characterId }
+			data.marketAcquisitionReceipts = data.marketAcquisitionReceipts or { schemaVersion = 1 }
+			data.marketAcquisitionReceipts[clientActionId] = { listingId = listingId, characterId = existing.characterId }
+			data.dataVersion += 1
+			self:ReplaceData(data)
+			return { ok = true, code = "OK", mutated = true, duplicate = true, characterId = existing.characterId }
 		end
 		local capacity = self:ValidateRosterCapacity(1)
 		if not capacity.ok then
@@ -348,6 +400,8 @@ script CharacterDataComponent extends Component
 		end
 		character.originCharacterId = marketCharacter.characterId or ""
 		character.characterId = "MARKET_" .. compact
+		data.marketAcquisitionReceipts = data.marketAcquisitionReceipts or { schemaVersion = 1 }
+		data.marketAcquisitionReceipts[clientActionId] = { listingId = listingId, characterId = character.characterId }
 		character.marketAssetId = listingId
 		character.equipmentVersion = 0
 		table.insert(data.characters, character)

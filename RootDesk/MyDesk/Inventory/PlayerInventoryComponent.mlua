@@ -429,31 +429,38 @@ script PlayerInventoryComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table UseMasteryStones(table characterIn, table spends, integer expectedVersion, string operationId)
+	method table UseMasteryStones(table characterIn, table spends, integer expectedVersion, string operationId, integer currentCharacterVersion)
 		-- Existing callers spend the original mastery stone id.
 		return self:UseMasteryItem(characterIn, _SkillMasteryProgressPolicyLogic:GetStoneItemId(),
-			spends, expectedVersion, operationId)
+			spends, expectedVersion, operationId, currentCharacterVersion)
 	end
 
 	@ExecSpace("ServerOnly")
-	method string MasterySpendFingerprint(string itemId, table character, table spends)
+	method string MasterySpendFingerprint(string itemId, table character, table spends, integer expectedVersion)
 		-- Bounded comparison key for one request. It is not a second inventory.
 		local parts = { itemId or "", character ~= nil and (character.characterId or "") or "" }
 		for _, spend in ipairs(spends or {}) do
-			table.insert(parts, tostring(spend.slot or "") .. ":" .. tostring(spend.count or 0))
+			local part = tostring(spend.slot or "") .. ":" .. tostring(spend.count or 0)
+			-- Preserve the old completed-receipt format; bind new requests to their viewed target.
+			if spend.expectedSkillId ~= nil or spend.expectedCharacterVersion ~= nil then
+				local skillId = tostring(spend.expectedSkillId or "")
+				part = part .. ":target:" .. tostring(#skillId) .. ":" .. skillId
+					.. ":characters:" .. tostring(spend.expectedCharacterVersion) .. ":inventory:" .. tostring(expectedVersion)
+			end
+			table.insert(parts, part)
 		end
 		return table.concat(parts, "|")
 	end
 
 	@ExecSpace("ServerOnly")
-	method table UseMasteryItem(table characterIn, string itemId, table spends, integer expectedVersion, string operationId)
+	method table UseMasteryItem(table characterIn, string itemId, table spends, integer expectedVersion, string operationId, integer currentCharacterVersion)
 		local character = characterIn
 		-- Spends the requested mastery item. Experience still comes from MASTERY_STONE_EXP.
 		local data = self:CreateWorkingCopy()
 		if data == nil or data.stackables == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false, version = 0 }
 		end
-		local fingerprint = self:MasterySpendFingerprint(itemId, character, spends)
+		local fingerprint = self:MasterySpendFingerprint(itemId, character, spends, expectedVersion)
 		local binding = data.itemUseBindings ~= nil and data.itemUseBindings[operationId] or nil
 		if data.appliedOps[operationId] == true and type(binding) ~= "table" then
 			return { ok = true, code = "OK", mutated = false, version = data.dataVersion }
@@ -475,7 +482,7 @@ script PlayerInventoryComponent extends Component
 			or use.parameterSource ~= "SKILL_SYSTEM_RULE" or use.parameterKey ~= "MASTERY_STONE_EXP" then
 			return { ok = false, code = "ITEM_USE_REJECTED", mutated = false, version = data.dataVersion }
 		end
-		local planned = _SkillMasteryProgressPolicyLogic:PlanStoneSpend(character, spends)
+		local planned = _SkillMasteryProgressPolicyLogic:PlanStoneSpend(character, spends, currentCharacterVersion)
 		if not planned.ok then
 			return { ok = false, code = planned.code, mutated = false, version = data.dataVersion }
 		end

@@ -473,6 +473,7 @@ script ShopUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Close()
 		_StarterWeaponUILogic:Dispose()
+		if self._T.shopOrder ~= nil then self._T.shopOrder.retryReady = false end
 		-- Closes the owning client UI surface.
 		self.ScreenRoot.Enable = false
 		self.PurchaseInFlight = false
@@ -483,9 +484,37 @@ script ShopUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void QueryPurchaseRecovery()
+		self.PurchaseInFlight = false
+		self.PendingPurchaseId = ""
+		local bridge = self:GetBridge()
+		if bridge == nil then return end
+		local id = "shop-recovery-" .. _UtilLogic:NewGuid()
+		self.PendingGetShopId = id
+		_GameRequestBridgeSeasonLogic:RequestGetShop(bridge, id)
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		local order = self._T.shopOrder
+		if not self.ScreenRoot.Enable then return end
+		if order == nil and self._T.shopNeedsRefresh == true and not self.PurchaseInFlight then
+			self._T.shopNeedsRefresh = false; self:Refresh(); return
+		end
+		if order == nil or order.retryReady == true then return end
+		order.elapsed = (order.elapsed or 0) + delta
+		if order.elapsed >= _OperationsPolicyCatalogLogic:GetRules().UI_REQUEST_TIMEOUT_SECONDS then
+			order.elapsed = 0
+			self:QueryPurchaseRecovery()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Refresh()
 		-- Updates client presentation state for refresh.
 		if self.PurchaseInFlight then
+			self._T.shopNeedsRefresh = true
 			return
 		end
 		local bridge = self:GetBridge()
@@ -599,6 +628,7 @@ script ShopUILogic extends Logic
 			return 0
 		end
 		local grantKind = tostring(product.grantKind or "")
+		if grantKind == "COSMETIC" then return product.accountPurchased == true and 1 or 0 end
 		local grantItemId = tostring(product.grantItemId or "")
 		local balances = self.Snapshot.balances or {}
 		-- `wallet` is the owned-count map the server keyed by ledger item id, so one lookup covers a
@@ -684,8 +714,10 @@ script ShopUILogic extends Logic
 			self:CloseConfirmPopup()
 			return
 		end
+		local retry = self._T.shopOrder ~= nil and self._T.shopOrder.retryReady == true
 		local maximum = self:MaximumQuantity(product)
-		if product.currencyKey == "world_coin" then
+		if retry then self.SelectedQuantity = self._T.shopOrder.quantity
+		elseif product.currencyKey == "world_coin" then
 			self.SelectedQuantity = 1
 		elseif maximum > 0 then
 			self.SelectedQuantity = math.max(1, math.min(maximum, self.SelectedQuantity))
@@ -731,14 +763,14 @@ script ShopUILogic extends Logic
 		end
 		if isvalid(self.ConfirmQuantityMinus) then
 			self.ConfirmQuantityMinus.Enable = not isWorldShop and maximum > 0
-				and self.SelectedQuantity > 1 and not self.PurchaseInFlight
+				and self.SelectedQuantity > 1 and not self.PurchaseInFlight and not retry
 		end
 		if isvalid(self.ConfirmQuantityPlus) then
 			self.ConfirmQuantityPlus.Enable = not isWorldShop and maximum > 0
-				and self.SelectedQuantity < maximum and not self.PurchaseInFlight
+				and self.SelectedQuantity < maximum and not self.PurchaseInFlight and not retry
 		end
 		if isvalid(self.ConfirmYesButton) then
-			self.ConfirmYesButton.Enable = maximum >= self.SelectedQuantity and not self.PurchaseInFlight
+			self.ConfirmYesButton.Enable = (retry or maximum >= self.SelectedQuantity) and not self.PurchaseInFlight
 			self.ConfirmYesButton.Entity.TextGUIRendererComponent.Text =
 				_PresentationCopyCatalogLogic:Text("ui.shop.045")
 		end
@@ -753,11 +785,21 @@ script ShopUILogic extends Logic
 			.. " pay=" .. tostring(self:PayBalance(product))
 			.. " currency=" .. tostring(product.currencyKey or "")
 			.. " stepper=" .. tostring(not isWorldShop))
+		if retry then
+			self.ConfirmPrompt.Text = _PresentationCopyCatalogLogic:Text("ui.shop.005")
+			if isvalid(self.ConfirmPayBalance) then self.ConfirmPayBalance.Text = self:CurrencyCopy(product.currencyKey) .. " " .. tostring(self:PayBalance(product)) end
+		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method table SelectedProduct()
 		-- Updates client presentation state for selected product.
+		if self._T.shopOrder ~= nil and self._T.shopOrder.retryReady == true then
+			for _, product in ipairs((self.Snapshot or {}).products or {}) do
+				if product.productId == self._T.shopOrder.productId then return product end
+			end
+			return self._T.shopOrder.product
+		end
 		for _, product in ipairs(self.VisibleProducts or {}) do
 			if product.productId == self.SelectedProductId then
 				return product
@@ -807,6 +849,18 @@ script ShopUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void PurchaseSelected()
 		-- Updates client presentation state for purchase selected.
+		local order = self._T.shopOrder
+		if order ~= nil then
+			local bridge = self:GetBridge()
+			if order.retryReady ~= true or bridge == nil then return end
+			order.retryReady = false; order.elapsed = 0
+			self.PurchaseInFlight = true
+			self.PendingPurchaseId = order.requestId
+			self.PendingGetShopId = ""
+			_GameRequestBridgeSeasonLogic:RequestPurchaseShopProduct(bridge, order.productId, order.quantity, order.requestId)
+			self:Render()
+			return
+		end
 		local product = self:SelectedProduct()
 		local bridge = self:GetBridge()
 		if self.PurchaseInFlight then
@@ -844,9 +898,10 @@ script ShopUILogic extends Logic
 		self:CloseConfirmPopup()
 		self:Render()
 		log("DE-SHOP ORDER_REQUEST product=" .. product.productId .. " quantity=" .. tostring(quantity))
-		local requestId = _SupportDiagnosticLogic:BeginRequest("PurchaseShop", "shop-buy-" .. _UtilLogic:NewGuid(), "PRODUCT", product.productId)
+		local requestId = _SupportDiagnosticLogic:BeginRequest("PurchaseShop", "shop-v" .. tostring(self.Snapshot.resourceDataVersion or 1) .. ":" .. _UtilLogic:NewGuid(), "PRODUCT", product.productId)
 		self.PendingGetShopId = ""
 		self.PendingPurchaseId = requestId
+		self._T.shopOrder = {requestId=requestId,productId=product.productId,product=product,quantity=quantity,elapsed=0,retryReady=false}
 		_GameRequestBridgeSeasonLogic:RequestPurchaseShopProduct(bridge, product.productId, quantity, requestId)
 	end
 
@@ -1107,7 +1162,13 @@ script ShopUILogic extends Logic
 		end
 		if operation == "ClaimStarterWeapon" then _StarterWeaponUILogic.Waiting = false end
 		if envelope.ok ~= true then
+			if operation == "PurchaseShop" and self._T.shopOrder ~= nil and
+				(envelope.code == "SAVE_FAILED" or envelope.code == "PERSISTENCE_NOT_READY" or envelope.code == "RATE_LIMITED" or envelope.code == "LOAD_NOT_READY") then
+				self:QueryPurchaseRecovery()
+				return
+			end
 			if operation == "PurchaseShop" then
+				self._T.shopOrder = nil
 				self.PurchaseInFlight = false
 			end
 			self:CloseConfirmPopup()
@@ -1116,7 +1177,8 @@ script ShopUILogic extends Logic
 			return
 		end
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
-		if payload == nil then
+		if payload == nil or type(payload.shop) ~= "table" then
+			if operation == "PurchaseShop" and self._T.shopOrder ~= nil then self:QueryPurchaseRecovery(); return end
 			if operation == "PurchaseShop" then
 				self.PurchaseInFlight = false
 			end
@@ -1127,7 +1189,15 @@ script ShopUILogic extends Logic
 		if operation == "PurchaseShop" or operation == "WorldShopCrystal" or operation == "ClaimStarterWeapon" then
 			self.PendingGetShopId = ""
 		end
-		self.Snapshot = payload.shop
+		if self.Snapshot == nil or (payload.shop.resourceDataVersion or 0) >= (self.Snapshot.resourceDataVersion or 0) then self.Snapshot = payload.shop end
+		if operation == "GetShop" and self._T.shopOrder ~= nil then
+			self.PendingPurchaseId = ""
+			self.PurchaseInFlight = false
+			self._T.shopOrder.retryReady = true
+			self.SelectedProductId = self._T.shopOrder.productId
+			self.SelectedQuantity = self._T.shopOrder.quantity
+			if isvalid(self.ConfirmPopup) then self.ConfirmPopup.Enable = true end
+		elseif operation == "PurchaseShop" then self._T.shopOrder = nil end
 		self:RebuildVisibleProducts()
 		if operation == "PurchaseShop" or operation == "WorldShopCrystal" then
 			local result = payload.result or {}
@@ -1160,6 +1230,7 @@ script ShopUILogic extends Logic
 				or _PresentationCopyCatalogLogic:Text("ui.shop.037")
 		end
 		self:Render()
+		if self._T.shopNeedsRefresh == true and not self.PurchaseInFlight then self._T.shopNeedsRefresh = false; self:Refresh() end
 	end
 
 
@@ -1181,8 +1252,16 @@ script ShopUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnShopDataChanged(UIPresentationEvent event)
+		if event.Topic ~= "COMMERCE" or event.Action ~= "SHOP_CHANGED" or not self.ScreenRoot.Enable then return end
+		self:Refresh()
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ResetSession()
 		_StarterWeaponUILogic:ResetSession()
+		if self._T.shopOrder ~= nil then self._T.shopOrder.retryReady = false end
 		-- Clears session-scoped UI state before another screen owns presentation.
 		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
 		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.
