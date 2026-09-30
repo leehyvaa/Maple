@@ -124,7 +124,7 @@ const choiceLabelKo = {
   medical_supply: "의약품 구매",
   interpret: "해석",
   offer: "공물 바치기",
-  guard_ring: "요정 고리 지키기",
+  guard_ring: "대화를 시도한다",
   track: "추적",
   rest: "휴식",
   mine: "채굴",
@@ -320,7 +320,8 @@ const supportedEventOperations = new Set([
   "REVEAL_MAP_FIELDS", "REVEAL_NEXT_NODE_TYPE", "REVEAL_NODES", "ROLL_EQUIPMENT_DROP",
   "ROLL_EQUIPMENT_DROP_KEEP_HIGHEST", "ROLL_INJURY", "RUN_MODIFIER", "START_ELITE_ENCOUNTER",
   "START_MONSTER_ENCOUNTER", "MOBILITY_FLAT", "SUPPLY_FLAT", "TARGET_MAX_HP_DAMAGE_RATE", "WEIGHTED_REWARD",
-  "TRIGGER_EARTHQUAKE", "GRANT_TREASURE_KEY", "EMPOWER_BOSS",
+  "TRIGGER_EARTHQUAKE", "GRANT_TREASURE_KEY", "EMPOWER_BOSS", "PARTY_FULL_RECOVERY",
+  "TIMED_COMBAT_STATUS", "ELITE_DROP_RATE",
 ]);
 function validateEventOperations(operations, label) {
   for (const operation of operations) {
@@ -368,7 +369,7 @@ for (const event of eventsSource) {
       choiceId: `${event.id}__${choice.id}`,
       eventId: event.id,
       actionId: choice.id,
-      displayName: choiceLabelKo[choice.id] || titleFromId(choice.id),
+      displayName: choice.display_name || choiceLabelKo[choice.id] || titleFromId(choice.id),
       sortOrder: index + 1,
       nature: choice.nature,
       stat: check.stat || "",

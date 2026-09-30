@@ -12,8 +12,9 @@ ROOT = Path(__file__).resolve().parents[2]
 
 # Composition roots whose Install<Service>Ports methods wire lower services (dependency-cycle plan P5).
 COMPOSITION_ROOTS = ('ExplorationDomainCompositionLogic', 'PersistenceCompositionLogic')
-# Port registrations and explicit support handles are wiring, not behavior: loaded even when a test selects a method subset.
-_PORT_REGISTRATION = re.compile(r'^(Register\w*Port|BuildSupportHandle)$')
+# Port registrations, explicit support handles and the cached operations-policy accessor are wiring,
+# not behavior: loaded even when a test selects a method subset.
+_PORT_REGISTRATION = re.compile(r'^(Register\w*Port|BuildSupportHandle|GetOperationsPolicy)$')
 _COMPOSITION_TEXT = {}
 
 
@@ -327,7 +328,8 @@ def create_harness():
     ''')
     # Native catalog access is a test port; use the authored mapping instead of weakening UoW ownership.
     with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/PersistenceDomainData.csv').open(encoding='utf-8-sig', newline='') as rows:
-        descriptors = {row['domainKey']: {'componentType': row['componentType']}
+        descriptors = {row['domainKey']: {'componentType': row['componentType'],
+                                        'warnBytes': int(row['warnBytes']), 'maxBytes': int(row['maxBytes'])}
                        for row in csv.DictReader(rows) if row['enabled'] == 'true'}
     lua.globals()._PersistenceDomainRegistryLogic.GetDescriptor = (
         lambda _, key: lua.table_from(descriptors[key]) if key in descriptors else None)
@@ -371,7 +373,7 @@ def create_harness():
                  'MutationSchedulePolicyLogic', 'UtcSchedulePolicyLogic', 'SkillMasteryProgressPolicyLogic', 'GameRequestBridgeSupportLogic',
                  'GameRequestBridgeComponent', 'PlayerBootstrapLogic', 'PersistenceRuntimePolicyCatalogLogic',
                  'OperatorProfileCodeLogic', 'OperatorInspectionPolicyLogic', 'OperatorActorIdentitySupportLogic', 'OperatorOperationReceiptStorageLogic', 'DimensionCrystalSplitLogic', 'OperatorFeatureGateSupportLogic', 'OperatorRosterStorageLogic', 'TransferMarketLogic', 'TransferMarketStorageLogic',
-                 'TransferMarketApplicationLogic', 'PlayerResourceSupportLogic', 'PlayerResourceComponent',
+                 'TransferMarketApplicationLogic', 'AppearancePresetDomainLogic', 'PlayerResourceSupportLogic', 'PlayerResourceComponent',
                  'PersistenceUnitOfWorkLogic', 'PersistencePayloadCacheLogic', 'PersistenceRecordShapeCodecLogic', 'PersistenceAccountLayoutLogic',
                  'WorldShopEntitlementAdapterLogic', 'WorldShopCrystalDomainLogic',
                  'MonetizationCatalogLogic', 'CommerceApplicationLogic', 'LeagueProjectionSupportLogic',

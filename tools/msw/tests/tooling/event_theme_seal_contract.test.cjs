@@ -9,7 +9,7 @@ const loaded=loadLiveDungeonCatalog(path.join(root,"master/live_dungeon_catalog.
 // Altar offerings replace every former A/B seal event in all dungeon pools.
 const eventRows = readCsv(path.join(dataDir, "EventData.csv")).rows;
 const eventPoolRows = readCsv(path.join(dataDir, "EventPoolData.csv")).rows;
-assert.equal(eventRows.length, 25);
+assert.equal(eventRows.length, 26);
 assert.equal(eventRows.filter(row => row.hiddenBossTriggerId).length, 0);
 assert.equal(eventPoolRows.filter(row => row.eventId.startsWith("evt_hidden_seal_")).length, 0);
 for (const dungeon of loaded.dungeons) {

@@ -21,6 +21,7 @@ class IdentityCompatibility(unittest.TestCase):
         tables = {
             "SkillCompatibilityData": rows("SkillCompatibilityData"),
             "SkillLegacyPoolData": rows("SkillLegacyPoolData"),
+            "UniqueSkillEvolutionData": rows("UniqueSkillEvolutionData"),
         }
         def get_table(_, name):
             source = tables.get(name)
@@ -38,16 +39,9 @@ class IdentityCompatibility(unittest.TestCase):
             "StableHash": lambda _, text: sum(text.encode("utf-8")) % 100000,
         })
         self.h.load_class("SkillCompatibilityCatalogLogic")
+        self.h.load_class("UniqueSkillEvolutionCatalogLogic")
         self.h.load_class("CharacterDomainLogic", only={"PreflightCharacterSkills", "ResolveDefaultUniqueSkillId"})
         self.h.lua.execute("""
-            _UniqueSkillEvolutionCatalogLogic = {
-                EnsureLoaded=function() return true end,
-                Get=function(self,id)
-                    if id=="unique_v2_vitality" or string.sub(id or "",1,18)=="unique_v2_vitality_" then
-                        return {id="unique_v2_vitality"}
-                    end
-                end
-            }
             _MonsterSkillCatalogLogic = {
                 EnsureLoaded=function() return true end,
                 Get=function(self,id)

@@ -159,13 +159,13 @@ class LoginHookFailureRegression(unittest.TestCase):
             end }
             registry = _AccountLoginHookRegistryLogic
             registry.Hooks = {}
-            registry.RequiredHookIds = {"LOGIN_FACT", "WELCOME_MAIL", "GLOBAL_MAIL", "PERSONAL_MAIL"}
+            registry.RequiredHookIds = {"LOGIN_FACT", "MAILBOX_MAINTENANCE", "GLOBAL_MAIL", "PERSONAL_MAIL"}
             registry:RegisterOrdered("LOGIN_FACT", 100, function(entity)
                 table.insert(hook_order, "LOGIN_FACT")
                 assert(not manager.RequestReady, "bootstrap hooks must run before request readiness")
                 _GameplayFactOutboxLogic:OnAccountLogin(entity)
             end)
-            for index, id in ipairs({"WELCOME_MAIL", "GLOBAL_MAIL", "PERSONAL_MAIL"}) do
+            for index, id in ipairs({"MAILBOX_MAINTENANCE", "GLOBAL_MAIL", "PERSONAL_MAIL"}) do
                 registry:RegisterOrdered(id, (index + 1) * 100, function()
                     table.insert(hook_order, id)
                 end)
@@ -216,7 +216,7 @@ class LoginHookFailureRegression(unittest.TestCase):
             assert(manager.RequestReady and manager.LoadComplete and manager.LoadSucceeded)
             assert(not manager.IsLoading and timer_calls == 1 and manager.AutosaveTimerId == 101)
             assert(kicked == 0 and writes == 1 and not coordinator:IsDirty())
-            assert(table.concat(hook_order, ",") == "LOGIN_FACT,WELCOME_MAIL,GLOBAL_MAIL,PERSONAL_MAIL")
+            assert(table.concat(hook_order, ",") == "LOGIN_FACT,MAILBOX_MAINTENANCE,GLOBAL_MAIL,PERSONAL_MAIL")
             assert(#security_error_logs == 0)
             assert(table.concat(test_logs, "|"):find("DE-PH3 LOAD_OK", 1, true))
         """)
@@ -234,19 +234,19 @@ class LoginHookFailureRegression(unittest.TestCase):
 
     def test_hook_exception_is_terminal_and_skips_following_side_effects(self):
         self.lua.execute("""
-            registry:RegisterOrdered("WELCOME_MAIL", 200, function()
-                table.insert(hook_order, "WELCOME_MAIL")
+            registry:RegisterOrdered("MAILBOX_MAINTENANCE", 200, function()
+                table.insert(hook_order, "MAILBOX_MAINTENANCE")
                 error("injected login hook failure")
             end)
             finish_login()
             assert_terminal("LOGIN_HOOK_FAILED")
-            assert(table.concat(hook_order, ",") == "LOGIN_FACT,WELCOME_MAIL")
+            assert(table.concat(hook_order, ",") == "LOGIN_FACT,MAILBOX_MAINTENANCE")
         """)
 
     def test_exception_after_storage_block_keeps_original_terminal_reason(self):
         self.lua.execute("""
-            registry:RegisterOrdered("WELCOME_MAIL", 200, function()
-                table.insert(hook_order, "WELCOME_MAIL")
+            registry:RegisterOrdered("MAILBOX_MAINTENANCE", 200, function()
+                table.insert(hook_order, "MAILBOX_MAINTENANCE")
                 manager:BlockUnsafeSaves("ORIGINAL_UNCERTAIN")
                 error("exception after terminal storage failure")
             end)
@@ -272,8 +272,8 @@ class LoginHookFailureRegression(unittest.TestCase):
 
     def test_destroyed_owner_during_hook_stops_bootstrap_continuation(self):
         self.lua.execute("""
-            registry:RegisterOrdered("WELCOME_MAIL", 200, function()
-                table.insert(hook_order, "WELCOME_MAIL")
+            registry:RegisterOrdered("MAILBOX_MAINTENANCE", 200, function()
+                table.insert(hook_order, "MAILBOX_MAINTENANCE")
                 owner.destroyed = true
             end)
             finish_login()
@@ -284,8 +284,8 @@ class LoginHookFailureRegression(unittest.TestCase):
 
     def test_destroyed_manager_during_hook_stops_bootstrap_continuation(self):
         self.lua.execute("""
-            registry:RegisterOrdered("WELCOME_MAIL", 200, function()
-                table.insert(hook_order, "WELCOME_MAIL")
+            registry:RegisterOrdered("MAILBOX_MAINTENANCE", 200, function()
+                table.insert(hook_order, "MAILBOX_MAINTENANCE")
                 manager.destroyed = true
             end)
             finish_login()
@@ -433,7 +433,7 @@ class LoginHookFailureRegression(unittest.TestCase):
             finish_login()
             assert_attendance_recovered()
             assert(manager.RequestReady and timer_calls == 1 and kicked == 0)
-            assert(table.concat(hook_order, ",") == "LOGIN_FACT,WELCOME_MAIL,GLOBAL_MAIL,PERSONAL_MAIL")
+            assert(table.concat(hook_order, ",") == "LOGIN_FACT,MAILBOX_MAINTENANCE,GLOBAL_MAIL,PERSONAL_MAIL")
         """)
 
     def test_attendance_backlog_terminal_drain_failure_does_not_append_today(self):

@@ -169,6 +169,7 @@ class PersistenceArchitectureRegressionTests(unittest.TestCase):
 
     def _prepare_load_bridge(self):
         self.harness.load_class("UIPresentationEventBusLogic")
+        self.harness.load_class("UIPresentationBridgeSupportLogic")
         self.lua.execute(
             """
             -- Exercise Load retry ownership outside the separate Maker startup-smoke path.
@@ -189,6 +190,8 @@ class PersistenceArchitectureRegressionTests(unittest.TestCase):
             _UIPresentationEventBusLogic.Publish = function(self, topic, action, payload)
                 table.insert(results, _HttpService:JSONDecode(payload))
             end
+            -- The bridge publisher uses its own event port after the UI dependency split.
+            _UIPresentationBridgeSupportLogic.Publish = _UIPresentationEventBusLogic.Publish
             fire_timer = function(id)
                 local callback = timers[id]
                 timers[id] = nil

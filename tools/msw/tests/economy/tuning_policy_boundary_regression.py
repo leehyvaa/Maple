@@ -79,10 +79,36 @@ class TuningPolicyBoundaryRegression(unittest.TestCase):
         self.h.load_class("UIScreenRequestSessionLogic")
         self.h.load_class("MagicEngravingActionControllerLogic", {"ExecuteRefine"})
         self.lua.execute("""
-            local session = _UIScreenRequestSessionLogic:Begin()
             local snapshot = {gold=999999,inventory={stackables={engraving_refine_stone=1}}}
-            local result = _MagicEngravingActionControllerLogic:ExecuteRefine({},snapshot,"item",1,true,nil,session)
-            assert(not result.handled and session.actionId=="")
+            for _, protected in ipairs({false,true}) do
+                local session = _UIScreenRequestSessionLogic:Begin()
+                local result = _MagicEngravingActionControllerLogic:ExecuteRefine({},snapshot,"item",1,protected,nil,session)
+                assert(not result.handled and session.actionId=="")
+            end
+        """)
+
+    def test_client_refine_checks_basic_and_protected_total_prices(self):
+        self.h.load_class("UIScreenRequestSessionLogic")
+        self.h.load_class("MagicEngravingActionControllerLogic", {"ExecuteRefine"})
+        self.lua.execute("""
+            local snapshot = {gold=0, inventory={dataVersion=7,stackables={engraving_refine_stone=1}},
+                skillRules={refineGoldCost=10000,protectedRefineGoldCost=50000}}
+            _PowerChangeFeedbackLogic = {CaptureMutation=function() return "price-check" end}
+            local requests = 0
+            _GameRequestBridgeCharacterLogic = {RequestApplyEngravingRefine=function(self,bridge,item,socket,protect)
+                requests = requests + 1
+            end}
+            for _, protected in ipairs({false,true}) do
+                local price = protected and 50000 or 10000
+                snapshot.gold = price - 1
+                local session = _UIScreenRequestSessionLogic:Begin()
+                local result = _MagicEngravingActionControllerLogic:ExecuteRefine({},snapshot,"item",1,protected,nil,session)
+                assert(not result.handled and session.actionId=="")
+                snapshot.gold = price
+                session = _UIScreenRequestSessionLogic:Begin()
+                assert(_MagicEngravingActionControllerLogic:ExecuteRefine({},snapshot,"item",1,protected,nil,session).handled)
+            end
+            assert(requests == 2)
         """)
 
     def test_mana_exchange_uses_catalog_and_rejects_partial_rates(self):

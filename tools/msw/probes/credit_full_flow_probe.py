@@ -254,7 +254,7 @@ def measure_login(codec: CodecMeter) -> dict:
     lua.execute("""
         finish_login()
         assert(writes == 1)
-        assert(table.concat(hook_order, ',') == 'LOGIN_FACT,WELCOME_MAIL,GLOBAL_MAIL,PERSONAL_MAIL')
+        assert(table.concat(hook_order, ',') == 'LOGIN_FACT,MAILBOX_MAINTENANCE,GLOBAL_MAIL,PERSONAL_MAIL')
         probeLoginPayload = outbox.PayloadJson
         probeLoginReceipt = outbox:GetData().pending['login:login-test-user:day:1'] ~= nil
     """)
@@ -279,7 +279,7 @@ def measure_login(codec: CodecMeter) -> dict:
             "cost": transact_cost([row]),
             "finalLogicalSha256": sha_text(logical),
             "attendanceReceiptPresent": bool(lua.globals().probeLoginReceipt),
-            "hookOrder": ["LOGIN_FACT", "WELCOME_MAIL", "GLOBAL_MAIL", "PERSONAL_MAIL"],
+            "hookOrder": ["LOGIN_FACT", "MAILBOX_MAINTENANCE", "GLOBAL_MAIL", "PERSONAL_MAIL"],
         },
         "originalFailure": {
             "injectedStorageCode": 1000001,

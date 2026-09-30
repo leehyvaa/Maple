@@ -79,7 +79,7 @@ script ArchitectureContractFixtureLogic extends Logic
 		local order = {}
 		registry.Hooks = {}
 		local passed, detail = pcall(function()
-			local ids = {"LOGIN_FACT", "WELCOME_MAIL", "GLOBAL_MAIL", "PERSONAL_MAIL"}
+			local ids = {"LOGIN_FACT", "MAILBOX_MAINTENANCE", "GLOBAL_MAIL", "PERSONAL_MAIL"}
 			for index = #ids, 1, -1 do
 				local id = ids[index]
 				registry:RegisterOrdered(id, index * 100, function() table.insert(order, id) end)
@@ -89,7 +89,7 @@ script ArchitectureContractFixtureLogic extends Logic
 			registry:RegisterOrdered("NEW_FEATURE_B", 250, function() table.insert(order, "NEW_FEATURE_B") end)
 			local canContinue = function() return isvalid(owner) end
 			assert(registry:RunLogin(owner, canContinue), "HOOK_EXECUTION_FAILED")
-			assert(table.concat(order, ",") == "LOGIN_FACT,WELCOME_MAIL,NEW_FEATURE_A,NEW_FEATURE_B,GLOBAL_MAIL,PERSONAL_MAIL",
+			assert(table.concat(order, ",") == "LOGIN_FACT,MAILBOX_MAINTENANCE,NEW_FEATURE_A,NEW_FEATURE_B,GLOBAL_MAIL,PERSONAL_MAIL",
 				"ORDER_OR_REPLACEMENT_FAILED")
 		end)
 		registry.Hooks = saved
