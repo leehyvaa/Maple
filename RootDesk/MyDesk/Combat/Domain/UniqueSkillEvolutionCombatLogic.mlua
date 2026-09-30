@@ -85,7 +85,8 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		for _, state in ipairs(unit.evolutions) do
 			if state.rule.activationMode ~= "PASSIVE" then unit.uniquePassive = false end
 		end
-			unit.maxMp = unit.team == "PARTY" and not unit.uniquePassive and self:GetTuning().maxMp or 0
+			unit.maxMp = (unit.team == "PARTY" or unit.isRivalCharacter == true)
+				and not unit.uniquePassive and self:GetTuning().maxMp or 0
 			-- Optional native capstone readiness is a per-battle initial value, not a
 			-- resource grant or inherited-slot bonus. Missing/zero preserves old inputs.
 			if rule ~= nil and rule.activationMode ~= "PASSIVE"
@@ -286,7 +287,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean TryCast(table ctx, table unit)
 		-- Start at the next slot, skip unmet conditions, and advance only after one successful cast.
-		if unit.team ~= "PARTY" or not unit.alive or unit.hp <= 0 or unit.cell == nil
+		if (unit.team ~= "PARTY" and unit.isRivalCharacter ~= true) or not unit.alive or unit.hp <= 0 or unit.cell == nil
 			or (unit.maxMp or 0) <= 0 or (unit.mp or 0) < unit.maxMp then return false end
 		local states, original = self:States(unit), unit.evolution
 		for offset = 0, #states - 1 do

@@ -329,7 +329,11 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 		local equipped = self:GetEquipped(character)
 		if equipped ~= nil and equipped.stageSkillId == skillId then return "SKILL_DUPLICATE" end
 		for index = 1, 4 do
-			if (character.skillSlots or {})["slot" .. tostring(index)] == skillId then return "SKILL_DUPLICATE" end
+			local slot = "slot" .. tostring(index)
+			local raw = (character.skillSlots or {})[slot] or ""
+			local metadata = (character.skillSlotMetadata or {})[slot] or {}
+			local existing = self:Get(raw, metadata.inheritedLevel or 1)
+			if raw == skillId or (existing ~= nil and existing.stageSkillId == skillId) then return "SKILL_DUPLICATE" end
 		end
 		return "OK"
 	end

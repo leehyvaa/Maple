@@ -1,4 +1,4 @@
--- Run in server_main. No storage calls: synchronous roster draft is always restored before returning.
+-- Run in server_main. Existing operation serialization excludes autosave until the roster draft is restored.
 log("DE-TEST FIFTH_SLOT_UNIQUE_START")
 local owner = nil
 for _, candidate in pairs(_UserService.UserEntities.Values) do owner = candidate break end
@@ -6,6 +6,10 @@ assert(isvalid(owner), "player required")
 ---@type CharacterDataComponent
 local characters = owner:GetComponent("script.CharacterDataComponent")
 assert(isvalid(characters), "character aggregate required")
+---@type PlayerSaveCoordinatorComponent
+local coordinator = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+assert(isvalid(coordinator), "save coordinator required")
+local outcome = coordinator:RunAccountOperation("FIFTH_SLOT_UNIQUE_FIXTURE", false, function()
 local original = characters.PayloadJson
 assert(original ~= "", "loaded roster required")
 local ok, failure = pcall(function()
@@ -44,5 +48,7 @@ local ok, failure = pcall(function()
 end)
 characters:RestorePayload(original)
 assert(characters.PayloadJson==original, "roster restoration")
-assert(ok, tostring(failure))
-log("DE-TEST FIFTH_SLOT_UNIQUE_RESTORED accountWrites=0")
+log("DE-TEST FIFTH_SLOT_UNIQUE_RESTORED directStorageCalls=0")
+return {ok=ok,code=tostring(failure)}
+end)
+assert(outcome.ok, tostring(outcome.code))

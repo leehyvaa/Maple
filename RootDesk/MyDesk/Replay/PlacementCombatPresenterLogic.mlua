@@ -21,6 +21,7 @@ script PlacementCombatPresenterLogic extends Logic
 	property Entity DropRoot = "8226f0bd-e9a2-41c8-ac79-2c6865e4ee83"
 	property Entity DropTemplate = "037ea8b4-cb58-4e81-a626-ddb02ac32402"
 	property table Moves = nil
+	property table Nudges = nil
 	property table ImpactJobs = {}
 	property table ImpactQueues = {}
 	property table ImpactEffects = {}
@@ -76,6 +77,8 @@ script PlacementCombatPresenterLogic extends Logic
 		p.RefreshPlacementHighlights = function() presenter:RefreshPlacementHighlights() end
 		p.WriteActorPosition = function(actor, hpText, cueText, position)
 			presenter:WriteActorPosition(actor, hpText, cueText, position) end
+		p.StartHitNudge = function(record, direction, pixels, seconds)
+			presenter:StartHitNudge(record, direction, pixels, seconds) end
 		p.ApplyCue = function(sessionKey, cue) presenter:ApplyCue(sessionKey, cue) end
 		p.FinishDeath = function(unitId, record) presenter:FinishDeath(unitId, record) end
 		p.FinishOutro = function() presenter:FinishOutro() end
@@ -356,6 +359,10 @@ script PlacementCombatPresenterLogic extends Logic
 		self:RefreshPlacementHighlights()
 		local startButton = self:Find("/StartBattleButton")
 		if isvalid(startButton) then startButton.Enable = false end
+		for _, nudge in pairs(self.Nudges or {}) do
+			if isvalid(nudge.entity) then nudge.entity.UITransformComponent.anchoredPosition = nudge.base end
+		end
+		self.Nudges = {}
 		for _, move in pairs(self.Moves or {}) do
 			self:WriteActorPosition(move.entity, move.hpText, move.cueText, move.target)
 		end
@@ -553,9 +560,50 @@ script PlacementCombatPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void WriteActorPosition(Entity actor, Entity hpText, Entity cueText, Vector2 position)
 		-- Move the actor and its labels as one visual unit in UI coordinates.
-		if isvalid(actor) then actor.UITransformComponent.anchoredPosition = position end
+		-- A hit nudge rides on top of the written rest position; the labels stay on the rest position.
+		local nudge = isvalid(actor) and self.Nudges ~= nil and self.Nudges[actor.Id] or nil
+		if nudge ~= nil then
+			nudge.base = position
+			actor.UITransformComponent.anchoredPosition = position + nudge.offset
+		elseif isvalid(actor) then actor.UITransformComponent.anchoredPosition = position end
 		if isvalid(hpText) then hpText.UITransformComponent.anchoredPosition = Vector2(position.x, position.y - 28) end
 		if isvalid(cueText) then cueText.UITransformComponent.anchoredPosition = Vector2(position.x, position.y + 100) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StartHitNudge(table record, Vector2 direction, number pixels, number seconds)
+		-- Pushes a struck actor away from its attacker and springs it back to its rest position.
+		if record == nil or not isvalid(record.entity) or record.visualGone == true
+			or _ClientDisplaySettingsLogic:IsReducedMotion() then return end
+		if self.Nudges == nil then self.Nudges = {} end
+		local key = record.entity.Id
+		local current = self.Nudges[key]
+		local base = current ~= nil and current.base or record.entity.UITransformComponent.anchoredPosition
+		self.Nudges[key] = {entity = record.entity, base = Vector2(base.x, base.y), direction = direction,
+			pixels = pixels, seconds = math.max(0.02, seconds), elapsed = 0, offset = Vector2(0, 0)}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UpdateNudges(number delta)
+		-- Snaps out over the first fifth of the nudge, then eases back; a moving actor gets the offset
+		-- through WriteActorPosition instead of a second position write here.
+		for key, nudge in pairs(self.Nudges or {}) do
+			if not isvalid(nudge.entity) then
+				self.Nudges[key] = nil
+				continue
+			end
+			nudge.elapsed += delta
+			local t = math.min(1, nudge.elapsed / nudge.seconds)
+			local back = 1 - math.max(0, t - 0.2) / 0.8
+			local shape = t < 0.2 and t / 0.2 or back * back
+			nudge.offset = nudge.direction * (nudge.pixels * shape)
+			local moving = self.Moves ~= nil and self.Moves[key] ~= nil
+			if t >= 1 then
+				nudge.offset = Vector2(0, 0)
+				self.Nudges[key] = nil
+			end
+			if not moving then nudge.entity.UITransformComponent.anchoredPosition = nudge.base + nudge.offset end
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -597,8 +645,14 @@ script PlacementCombatPresenterLogic extends Logic
 					continue
 				end
 				local deathRate = record.boss and record.deathPending and math.min(rate, 1.5) or rate
-				if record.avatar then record.entity.AvatarGUIRendererComponent.PlayRate = rate
-				else record.entity.SpriteGUIRendererComponent.PlayRate = deathRate end
+				local actorRate, actorDeathRate = rate, deathRate
+				if (record.hitStop or 0) > 0 then
+					-- Hit-stop: the struck actor (and its attacker) hold their frame for a beat.
+					record.hitStop = math.max(0, record.hitStop - delta * rate)
+					actorRate, actorDeathRate = 0, 0
+				end
+				if record.avatar then record.entity.AvatarGUIRendererComponent.PlayRate = actorRate
+				else record.entity.SpriteGUIRendererComponent.PlayRate = actorDeathRate end
 				if isvalid(record.chargeEffect) then record.chargeEffect.SpriteGUIRendererComponent.PlayRate = rate end
 				if isvalid(record.skillEffect) then record.skillEffect.SpriteGUIRendererComponent.PlayRate = rate end
 				for _, layer in ipairs(record.passiveLayers or {}) do
@@ -615,6 +669,7 @@ script PlacementCombatPresenterLogic extends Logic
 				self:UpdateDeath(unitId, record, delta * deathRate)
 			end
 			if rate > 0 then _PlacementCombatEffectsPresenterLogic:DrainImpacts(false) end
+			self:UpdateNudges(delta * rate)
 		end
 		if self.Preparing and self.StartPending then
 			local view = _ManualExplorationMapGraphPresenterLogic:GetRegisteredView("default")

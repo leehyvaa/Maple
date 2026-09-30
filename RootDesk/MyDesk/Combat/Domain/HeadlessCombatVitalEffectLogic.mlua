@@ -124,7 +124,9 @@ script HeadlessCombatVitalEffectLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void ApplyHealKindEffect(table source, table targetIn, table effect, table units, table cues, integer tick,
 		integer basisPoints)
+		-- Common healing cannot revive finalized deaths or units awaiting this tick's death processing.
 		local target = targetIn
+		if target == nil or not target.alive or (target.hp or 0) <= 0 then return end
 		if _MonsterSkillV2PassiveLogic:OutsideIsolation(source, target, tick) then return end
 		local base = (effect.baseHeal or 0)
 			+ (source.stats ~= nil and source.stats.int

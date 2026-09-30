@@ -64,6 +64,10 @@ class FifthSlotUniqueRegression(existing.UniqueSelectionInheritance):
             assert(equip('unique_v2_vitality_s2',9,'stale').code=='VERSION_CONFLICT')
             assert(equip('unique_v2_vitality_s2',10,'busy',true).code=='CHARACTER_JOB_LOCKED')
             local ch=persisted.characters[1]
+            ch.skillSlots.slot2='unique_v2_vitality'
+            ch.skillSlotMetadata.slot2={source='INHERITED',inheritedLevel=2}
+            assert(equip('unique_v2_vitality_s2',10,'alias-duplicate').code=='SKILL_DUPLICATE')
+            ch.skillSlots.slot2='' ch.skillSlotMetadata.slot2=nil
             ch.promotion=3
             assert(equip('unique_v2_vitality_s2',10,'locked').code=='SKILL_SLOT_LOCKED')
             ch.promotion=4 ch.runLockId='run'

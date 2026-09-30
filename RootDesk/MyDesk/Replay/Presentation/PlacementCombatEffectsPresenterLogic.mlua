@@ -788,7 +788,11 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 			end
 		end
 		if outcome ~= "MISS" and outcome ~= "BLOCK" and (cue.amount or 0) > 0 and cue.suppressAudio ~= true then
-			local shakeKey = _ScreenShakePresenterLogic:ResolveHitShakeKey(cue.critical == true, cue.bossImpact == true)
+			local lethal = record.hp <= 0
+			self:PresentImpactWeight(view, record, cue, outcome == "CRITICAL" or lethal or cue.bossImpact == true, lethal)
+			-- The killing blow owns the board shake; a crit or boss hit shakes otherwise.
+			local shakeKey = lethal and "HIT_KILL"
+				or _ScreenShakePresenterLogic:ResolveHitShakeKey(cue.critical == true, cue.bossImpact == true)
 			if shakeKey ~= "" then _ScreenShakePresenterLogic:PlayLocalGated(parent, shakeKey) end
 		end
 		if _DamageNumberPresenterLogic.TraceEnabled then
@@ -798,6 +802,35 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 		end
 	end
 
+
+	@ExecSpace("ClientOnly")
+	method void PresentImpactWeight(table view, table record, table cue, boolean strong, boolean lethal)
+		-- Gives every landed hit physical weight: a push away from the attacker, a hit-stop freeze on
+		-- strong hits, an ally-hurt cue for party members and a burst plus heavy cue on the kill.
+		local rules = _UIPresentationRuleCatalogLogic
+		local source = (view.GetUnits() or {})[cue.sourceId or ""]
+		local direction = Vector2(record.team == "PARTY" and -1 or 1, 0)
+		if source ~= nil and isvalid(source.entity) and isvalid(record.entity) then
+			local delta = record.entity.UITransformComponent.anchoredPosition - source.entity.UITransformComponent.anchoredPosition
+			local length = math.sqrt(delta.x * delta.x + delta.y * delta.y)
+			if length > 0.001 then direction = Vector2(delta.x / length, delta.y / length) end
+		end
+		local pixels = rules:GetNumber(strong and "COMBAT_STRONG_HIT_NUDGE_PIXELS" or "COMBAT_HIT_NUDGE_PIXELS")
+		if view.StartHitNudge ~= nil then
+			view.StartHitNudge(record, direction, pixels, rules:GetNumber("COMBAT_HIT_NUDGE_SECONDS"))
+		end
+		if strong and not _ClientDisplaySettingsLogic:IsReducedMotion() then
+			local stop = rules:GetNumber(lethal and "COMBAT_KILL_HIT_STOP_SECONDS" or "COMBAT_HIT_STOP_SECONDS")
+			record.hitStop = math.max(record.hitStop or 0, stop)
+			if source ~= nil then source.hitStop = math.max(source.hitStop or 0, stop) end
+		end
+		if record.team == "PARTY" and not lethal then _AudioCueLogic:Play("COMBAT_ALLY_HIT") end
+		if lethal then
+			_AudioCueLogic:Play("COMBAT_KILL_IMPACT")
+			local burst = self:CreateImpactEffect(record, self:BasicAttackVisual(false).hitRuid, false)
+			if isvalid(burst) then burst.SpriteGUIRendererComponent.LocalScale = Vector2(1.35, 1.35) end
+		end
+	end
 
 	@ExecSpace("ClientOnly")
 	method table BasicAttackVisual(boolean projectile)

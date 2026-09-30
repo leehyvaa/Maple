@@ -32,7 +32,7 @@ class CombatHealingLivenessRegression(unittest.TestCase):
             "GetUnitById", "PickByRule", "ResolveMonsterBookLoadout", "AppendBossExtraSkill", "AppendMonsterUnits",
         })
         self.h.load_class("HeadlessCombatLoadoutCatalogLogic", {
-            "BuildBasicSkill", "BuildMonsterBasicSkill",
+            "GetBasicBox", "BuildBasicSkill", "BuildMonsterBasicSkill",
         })
         self.h.load_class("DungeonCombatCatalogLogic", {"MapMonsterSelector"})
         self.h.load_class("MasterDataValueLogic", {"CopyValue"})
