@@ -300,6 +300,8 @@ UI.DISPATCH_CHOICE.DISABLED는 비개방 변이 던전의 회색 버튼 표면�
 
 2026-09-30 공통 효과음 재선정: 기존 승리음은 DEFEAT에 이관하고 VICTORY·UI_REWARD_FANFARE는 새 팡파르를 공유한다. COIN_PICKUP·LOOT_PICKUP, 상태 분류의 BUFF_APPLY·DEBUFF_APPLY·HEAL_BUFF, 버튼 분류의 나머지 9개 고정 cue를 교체했다. UI_CODEX_OPEN·UI_PANEL_SLIDE·UI_REPORT_OPEN은 유지한다. 각 cue의 sourceLabel과 occupancyMs는 새 공식 음원 설명·길이를 반영한다. 스킬별 603개 phase cue와 동적 RUID 슬롯은 그대로다.
 
+전투 노드(NODE)에서는 AudioCueLogic이 UI_CLICK_PRIMARY·UI_CLICK·UI_CLICK_DYNAMIC·UI_HOVER를 요청 시점과 지연 재생 시점 모두 차단한다. 일반 버튼·캐릭터 선택·드래그·위젯 입력음이 전투 연출에 섞이지 않으며, 타격·스킬·보고서 열기 등 의미 효과음은 유지한다. 노드를 벗어나면 일반 입력음이 다시 적용된다. 일반 클릭 2개 cue는 공식 UI 선택음 4b8b139af562495d9c816fabe80c9a48(0.287초, 점유 288ms)을 사용한다.
+
 사운드 시연(2026-09-30): Maker 홈의 `사운드 시연` 버튼은 `Navigate("OPEN_SOUND_SHOWCASE")`로 연다. `SoundShowcaseCatalogLogic`은 활성 AudioCueData·MonsterVisualData·BGMTrackData를 읽어 효과음·스킬·몬스터·배경음악 목록을 만든다. 효과음은 버튼·알림(UI), 타격(COMBAT), 속성 마법(MAGIC), 회복·상태(STATUS), 보상·결과(REWARD), 환경·경고(AMBIENT)로, 스킬은 사용/적중/발동으로, 몬스터는 공격/피격/사망으로 다시 분류한다. 이름·키·원본 음원 이름 검색, 이전·다음, 재생·정지·반복·시연 음량을 제공하고 상세에 원본 음원명을 표시한다. 별도 SoundComponent가 효과음 하나를 재생하고 BGMStateLogic이 배경음악을 단독 소유한다. 시연 중 일반 cue와 배경음악을 중지하며 최종 출력은 기존 master/bgm/sfx 설정에 시연 음량을 곱한다. 선택·분류 변경 및 화면 이탈은 로딩 중인 소리도 취소한다. 홈 복귀는 음악을 복원하고 세션 종료는 재시작하지 않는다. 공개 플레이에서는 진입하지 않는다.
 
 ## 전투 버프·디버프·스택 아이콘 (2026-09-29)

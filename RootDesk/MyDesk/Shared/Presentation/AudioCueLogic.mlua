@@ -52,6 +52,10 @@ script AudioCueLogic extends Logic
 		-- Applies readiness, cooldown, bounded concurrency, priority, and SFX-bus policy before playback.
 		-- The isolated audition component owns sound while its screen is open, including UI samples.
 		if self.AuditionActive then return false end
+		-- Combat-node input stays silent, including widget overrides and a click queued before navigation.
+		if _UIScreenStateLogic.CurrentScreen == "NODE"
+			and (cueKey == "UI_CLICK_PRIMARY" or cueKey == "UI_CLICK"
+				or cueKey == "UI_CLICK_DYNAMIC" or cueKey == "UI_HOVER") then return false end
 		if not self.SettingsReady then return false end
 		if self.LastPlayedAtMsByCue == nil then self.LastPlayedAtMsByCue = {} end
 		if self.ActiveWindowsByGroup == nil then self.ActiveWindowsByGroup = {} end

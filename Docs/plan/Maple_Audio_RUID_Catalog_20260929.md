@@ -8,8 +8,9 @@
 
 ## 추천 구성
 
-본부는 편안하게, 탐험 노드 지도는 낮은 긴장감을 계속 유지하고, 전투에서 리듬을 올린다. 노드마다 BGM을 처음부터 다시 재생하지 않는다. 모든 사용자 조작에는 해당 의미의 피드백을 연결하되, 한 번의 클릭에서 공통 클릭·위젯 클릭·화면 클릭이 겹쳐 재생되지 않도록 한 경로가 소유한다.
+본부는 편안하게, 탐험 노드 지도는 낮은 긴장감을 계속 유지하고, 전투에서 리듬을 올린다. 노드마다 BGM을 처음부터 다시 재생하지 않는다. 전투 노드의 일반 클릭·가리키기를 제외한 사용자 조작에는 해당 의미의 피드백을 연결하되, 한 번의 클릭에서 공통 클릭·위젯 클릭·화면 클릭이 겹쳐 재생되지 않도록 한 경로가 소유한다.
 
+- 전투 노드: 전투 노드(NODE)에서는 AudioCueLogic이 UI_CLICK_PRIMARY·UI_CLICK·UI_CLICK_DYNAMIC·UI_HOVER를 요청 시점과 지연 재생 시점 모두 차단한다. 일반 버튼·캐릭터 선택·드래그·위젯 입력음이 전투 연출에 섞이지 않으며, 타격·스킬·보고서 열기 등 의미 효과음은 유지한다. 노드를 벗어나면 일반 입력음이 다시 적용된다. 일반 클릭 2개 cue는 공식 UI 선택음 4b8b139af562495d9c816fabe80c9a48(0.287초, 점유 288ms)을 사용한다.
 - 본부·편성·정비: HOME_BGM. 버튼은 UI_CLICK, 저장/편성 확정은 UI_CONFIRM.
 - 탐험 노드 지도: **NODE_BGM + 이동 확정 시 NODE_PULSE 한 번**. 기본 지도 음악은 차분한 긴장, 박동은 낮은 음량으로 추천한다.
 - 위험 노드·보스 접근: NODE_DANGER_BGM으로 전환. 보스 공개 시 BOSS_WARNING 한 번. 매 이동마다 울음/경보를 반복하지 않는다.
@@ -23,7 +24,7 @@
 
 | 문서 키 / 추천 위치 | RUID · 공식 조회 | 유형 / 길이 | 검색 식별자 |
 |---|---|---|---|
-| `UI_CLICK` · 일반 버튼·탭·선택 | [`30544f19c0c249abbb5df77ae74d00de`](https://maplestoryworlds-resourcesearch-new.nexon.com/api/v3/resources/30544f19c0c249abbb5df77ae74d00de) | effect / 0.444초 | UI 메뉴를 선택하거나 버튼을 누를 때 발생하는 짧고 부드러운 클릭음 |
+| `UI_CLICK` · 일반 버튼·탭·선택 | [`4b8b139af562495d9c816fabe80c9a48`](https://maplestoryworlds-resourcesearch-new.nexon.com/api/v3/resources/4b8b139af562495d9c816fabe80c9a48) | effect / 0.287초 | 메뉴를 선택하거나 버튼을 클릭할 때 발생하는 짧고 깔끔한 UI 효과음 |
 | `UI_CONFIRM` · 확인·완료 | [`3d7ff5f7fb2649c89492863db3836d9e`](https://maplestoryworlds-resourcesearch-new.nexon.com/api/v3/resources/3d7ff5f7fb2649c89492863db3836d9e) | effect / 0.313초 | 깔끔하고 밝은 톤의 UI 알림 또는 확인 효과음 |
 | `UI_BACK` · 닫기·취소·뒤로 | [`c7956414a0054d2fb44a8b653429a7da`](https://maplestoryworlds-resourcesearch-new.nexon.com/api/v3/resources/c7956414a0054d2fb44a8b653429a7da) | effect / 0.601초 | 창을 닫거나 동작을 취소할 때 들리는 시스템 UI 효과음 |
 | `UI_ERROR` · 불가·오류 | [`81122a7025f84ffbb31b3989476ba080`](https://maplestoryworlds-resourcesearch-new.nexon.com/api/v3/resources/81122a7025f84ffbb31b3989476ba080) | effect / 0.679초 | 짧고 반복적인 전자음 형태의 UI 알림 또는 경고음 |

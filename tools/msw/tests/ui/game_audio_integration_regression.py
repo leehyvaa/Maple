@@ -104,6 +104,33 @@ class GameAudio(unittest.TestCase):
             a.MasterVolume=0;a:Play('UI_CONFIRM');a:OnUpdate(.01);assert(#played==1)
         ''')
 
+    def test_combat_node_blocks_click_hover_and_widget_but_keeps_gameplay_sounds(self):
+        self.h.lua.execute('''
+            _UIScreenStateLogic.CurrentScreen='NODE'
+            for _,key in ipairs({'UI_CLICK_PRIMARY','UI_CLICK','UI_HOVER'}) do
+                assert(not a:Play(key))
+            end
+            assert(not a:PlayDynamic('UI_CLICK_DYNAMIC',ruid('UI_CLICK')))
+            a:OnUpdate(.01);assert(#played==0 and a.PendingUI==nil)
+            g:OnCue({type='DAMAGE',amount=10},{})
+            assert(lastId()==ruid('BASIC_HIT'))
+            a:Play('UI_REPORT_OPEN');a:OnUpdate(.01)
+            assert(lastId()==ruid('UI_REPORT_OPEN'))
+            advance(4);_UIScreenStateLogic.CurrentScreen='HOME'
+            assert(a:Play('UI_CLICK_PRIMARY'));a:OnUpdate(.01)
+            assert(lastId()==ruid('UI_CLICK_PRIMARY'))
+        ''')
+
+    def test_click_queued_before_entering_combat_node_is_discarded(self):
+        self.h.lua.execute('''
+            a:Play('UI_CLICK_PRIMARY');assert(a.PendingUI~=nil)
+            _UIScreenStateLogic.CurrentScreen='NODE'
+            a:OnUpdate(.01);assert(#played==0 and a.PendingUI==nil)
+            _UIScreenStateLogic.CurrentScreen='MANUAL_DUNGEON'
+            a:OnUpdate(.01);assert(#played==0)
+            a:Play('UI_CLICK');a:OnUpdate(.01);assert(#played==1)
+        ''')
+
     def test_transport_and_save_failure_events_cannot_disable_loaded_sfx(self):
         self.load_audio_settings_handler()
         self.h.lua.execute('''
