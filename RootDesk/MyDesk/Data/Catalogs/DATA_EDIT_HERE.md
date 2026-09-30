@@ -50,6 +50,8 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 
 효과음의 단일 원본은 `AudioCueData.csv`다. 신규 MonsterSkillData.skillId 또는 UniqueSkillEvolutionData.stageSkillId를 추가할 때 `SKILL_CAST:<ID>`·`SKILL_HIT:<ID>`·`SKILL_PROC:<ID>`를 함께 등록한다. 현재 201개 ID/603개 phase cue이며 총 642행이다. 소리만 교체할 때 전투 스킬 수치/시각 리소스를 바꾸지 않는다. 새 데이터셋이나 별도 SkillAudioData는 사용하지 않는다. 기존 cueKey와 `UI_CLICK_DYNAMIC`·`COMBAT_MONSTER_*`의 동적 RUID 계약을 유지한다.
 
+2026-09-30 음원 교정: 201개 스킬의 603개 phase cue는 168개 고유 음원을 사용한다. 실제 스킬 효과에 맞는 공식 원본 팩의 Use/Hit를 우선하고, 음원이 없거나 시각 팩의 의미가 다르면 같은 공격·속성의 검증된 음원을 지정한다. 난수·ID 해시 배정과 Loop/End의 타격음 전용은 사용하지 않는다. 회복·정화와 스택 발사도 해당 스킬 HIT/CAST를 우선한다. 사용/적중/발동 기본 음량은 0.32/0.36/0.48, 적중 우선순위는 60이다. `soundCategory`는 시연 세부 분류, `sourceLabel`은 실제 음원 출처 이름이며 재생 정책과 별개다. RUID별 공식 유형·초 단위 길이·원본 pack/path는 `Docs/Assets/AudioCueSources.json`에 기록한다.
+
 BGMTrackData의 19개 상태는 기존 화면 상태에 NODE_DANGER, 5개 THEME_*, BOSS와 4개 COMBAT_차원 보스를 더한 구성이다. 페이드 시간은 `UIPresentationRuleData.BGM_FADE_SECONDS`로 조절한다. 기본음/환경음은 SFX 버스, 배경음은 BGM 버스이며 모두 master를 곱한다. 음원 존재·길이 검증 후 `game_audio_integration_regression.py`와 manifest 검증을 실행하고 Maker 청취는 별도로 진행한다.
 
 ## 무엇을 어디서 바꾸나

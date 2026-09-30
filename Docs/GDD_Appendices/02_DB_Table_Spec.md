@@ -346,7 +346,7 @@ Maker의 `invasion` 예약은 다음 수동·자동 탐험 출발 트랜잭션�
 | 이적시장 시간·가격·입찰·NPC 생성 | `MarketRuleData`, `MarketNpcArchetypeData` | `MarketCatalogLogic` |
 | 공용 에셋·플랫폼 변형 | `PresentationAssetData`, `PresentationAssetVariantData`, `*VisualData`, `AvatarPart*Data` | `PresentationAssetCatalogLogic` → `PresentationAssetVariantCatalogLogic`, 전용 visual catalog |
 | 화면 전환·배지·BGM·온보딩 | `UITransitionRouteData`, `NotificationBadgeData`, `BGMTrackData`, `TutorialStepData` | `UIPresentationFeatureCatalogLogic` → Transition/Badge/BGM/Tutorial Logic. loadingMode의 NONE/DATA/SCENE은 호환 계약이며 일반 등록 화면은 로컬 페이드가 우선한다 |
-| 도움말·SFX cue·상황 조언 | `HelpTopicData`, `ContextHelpBindingData`, `AudioCueData`, `ContextAdviceData` | `AutoBattlerAdoptionCatalogLogic` → RuleCodex/AudioCue/ContextAdvice. 전투 리포트는 서버 결과만 투영한다 |
+| 도움말·SFX cue·상황 조언 | `HelpTopicData`, `ContextHelpBindingData`, `AudioCueData`, `ContextAdviceData` | `AutoBattlerAdoptionCatalogLogic` → RuleCodex/AudioCue/ContextAdvice. AudioCueData의 soundCategory·sourceLabel은 청음 분류·원본 표시용이다. 전투 리포트는 서버 결과만 투영한다 |
 | 최초 실행·탐험 일러스트 및 팁 | `LoadingScreenData`, `LoadingTipData` | `IllustratedLoadingLogic` → 5개 테마에 고유 이미지 3장(숲10·빙하8·유적10, 화산·협곡은 유적10 임시 공유); 원본 `ruid`·`phoneRuid`·`tabletRuid`로 원본/720p/540p를 자동 선택. COMMON/테마별 팁 50:50 선택. 예전 전환 presenter의 팁 카탈로그 경로는 호환용이다 |
 | UI 문구·번역 | `Locale*Data` 8개(도메인별 분할), `ContentLocaleKeys` | `PresentationCopyCatalogLogic` |
 | 서버 생성 문구 | `SystemTextData` | `SystemTextCatalogLogic` |

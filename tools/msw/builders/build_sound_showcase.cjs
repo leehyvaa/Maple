@@ -33,12 +33,16 @@ text('Title','사운드 시연',-380,382,640,64,46);
 text('Subtitle','원하는 소리를 고르고 재생해 보세요.',-230,320,940,46,28);
 button('Close','홈으로',670,356,180);
 for(const [index,[key,label]] of [['COMMON','효과음'],['SKILL','스킬'],['MONSTER','몬스터'],['BGM','배경음악']].entries())
-  button('Tab'+key,label,-611+index*173,228,157);
-b.textInput('ScreenRoot/Search',{pos:[-350,122],rect_size:[700,76],placeholder:'이름 또는 사운드 키 검색',font_size:28});
+  button('Tab'+key,label,-611+index*173,238,157);
+for (let index=1;index<=7;index++) {
+  button('Sub'+index,'전체',-653+(index-1)*100,140,92);
+  b.patchComponent('ScreenRoot/Sub'+index,'MOD.Core.TextGUIRendererComponent',{Font:'Maple',FontSize:22,BestFit:true,MinSize:20,MaxSize:22});
+}
+b.textInput('ScreenRoot/Search',{pos:[-350,42],rect_size:[700,76],placeholder:'이름 또는 사운드 키 검색',font_size:28});
 b.patchComponent('ScreenRoot/Search','MOD.Core.SpriteGUIRendererComponent',{Color:{r:.15,g:.22,b:.32,a:1}});
 b.patchComponent('ScreenRoot/Search','MOD.Core.TextGUIRendererComponent',{FontColor:{r:.93,g:.96,b:1,a:1}});
 b.patchComponent('ScreenRoot/Search','MOD.Core.TextGUIRendererInputComponent',{PlaceHolderColor:{r:.69,g:.78,b:.88,a:1}});
-b.gridView('ScreenRoot/List',{pos:[-350,-144],rect_size:[700,432],cell_size:[664,88],spacing:[0,16],fixed_count:1,padding:[8,20,8,8]});
+b.gridView('ScreenRoot/List',{pos:[-350,-184],rect_size:[700,360],cell_size:[664,88],spacing:[0,16],fixed_count:1,padding:[8,20,8,8]});
 b.addComponent('ScreenRoot/List','MOD.Core.MaskComponent',{Shape:0});
 b.button('ScreenRoot/List/Template','',{rect_size:[664,88],font_size:26,enable:false,color:'#EAF5FF'});
 b.patchComponent('ScreenRoot/List/Template','MOD.Core.TextGUIRendererComponent',{

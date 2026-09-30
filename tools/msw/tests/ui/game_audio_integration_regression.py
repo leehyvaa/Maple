@@ -62,17 +62,39 @@ class GameAudio(unittest.TestCase):
 
     def test_all_201_skills_have_three_verified_audio_phases(self):
         cue={r['cueKey']:r for r in rows('AudioCueData')}
-        doc=(ROOT/'Docs/plan/Maple_Audio_RUID_Catalog_20260929.md').read_text(encoding='utf-8')
-        import re
-        verified=dict((ruid,float(seconds)) for ruid,seconds in re.findall(r'\[`([a-f0-9]{32})`\].*?\| effect / ([0-9.]+)초',doc))
+        import json
+        verified=json.loads((ROOT/'Docs/Assets/AudioCueSources.json').read_text(encoding='utf-8'))['assets']
         ids=[r['skillId'] for r in rows('MonsterSkillData')]+[r['stageSkillId'] for r in rows('UniqueSkillEvolutionData')]
         self.assertEqual(len(ids),201)
         for id in ids:
             for phase in ['CAST','HIT','PROC']:
                 entry=cue[f'SKILL_{phase}:{id}']
                 self.assertIn(entry['ruid'],verified)
-                self.assertGreaterEqual(int(entry['occupancyMs']),round(verified[entry['ruid']]*1000))
+                self.assertGreaterEqual(int(entry['occupancyMs']),round(verified[entry['ruid']]['seconds']*1000))
+        self.assertGreater(len({cue[f'SKILL_CAST:{id}']['ruid'] for id in ids}), 80, 'generic family-only fallback must not replace skill sources')
+        for family in ['vitality','ignition','frost','lightning','venom','shadow','gravity','resonance']:
+            entry=cue[f'SKILL_HIT:unique_v2_{family}_s1']
+            self.assertEqual(verified[entry['ruid']]['type'],'effect')
+            self.assertNotIn(verified[entry['ruid']]['path'],['_audio/Loop','_audio/End'])
         self.h.lua.execute("assert(_AutoBattlerAdoptionCatalogLogic:EnsureAudioLoaded());assert(b:StateCount()==19)")
+
+    def test_skill_healing_proc_launch_and_element_impacts_keep_their_identity(self):
+        self.h.lua.execute('''
+            local seen={}
+            for i,family in ipairs({'vitality','ignition','frost','lightning','venom','gravity','resonance'}) do
+                local id='unique_v2_'..family..'_s1'
+                advance(10)
+                g:OnCue({type='MANA_SKILL',unitId='p',tick=i,skillId=id},{})
+                assert(lastId()==ruid('SKILL_CAST:'..id))
+                advance(10)
+                g:OnCue({type=family=='vitality' and 'HEAL' or 'DAMAGE',amount=20,skillId=id},{})
+                assert(lastId()==ruid('SKILL_HIT:'..id))
+                assert(not seen[lastId()],'different elemental skills must not share one fallback')
+                seen[lastId()]=true
+                advance(10);g:ProcSound('proc-'..family,id,false)
+                assert(lastId()==ruid('SKILL_CAST:'..id),'proc launch must use this skill')
+            end
+        ''')
 
     def test_ui_custom_native_and_back_coalesce(self):
         self.h.lua.execute('''

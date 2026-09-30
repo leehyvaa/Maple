@@ -7,6 +7,7 @@ class SoundShowcase(unittest.TestCase):
     def setUp(self):
         audio_fixture.GameAudio.setUp(self)
         self.h.load_class('SoundShowcaseUILogic')
+        self.h.load_class('SoundShowcaseCatalogLogic')
         self.h.lua.execute('''
             Color=function(r,g,b,a) return {r=r,g=g,b=b,a=a} end
             s=_SoundShowcaseUILogic
@@ -22,8 +23,8 @@ class SoundShowcase(unittest.TestCase):
             s.Speaker={Stop=function() playing=false end,Play=function() playing=true;plays=plays+1 end,
                 IsAudioClipLoaded=function() return loaded end,IsPlaying=function() return playing end,
                 GetTotalTime=function() return .3 end}
-            s.Entries={{key='ADVICE',name='안내 표시',ruid=ruid('ADVICE_SHOW'),volume=.38,category='COMMON',bgm=false},
-                {key='SKILL_CAST:test',name='화염 스킬',ruid=ruid('FIRE_BURST'),volume=.4,category='SKILL',bgm=false}}
+            s.Entries={{key='ADVICE',name='안내 표시',ruid=ruid('ADVICE_SHOW'),volume=.38,category='COMMON',subcategory='UI',source='클릭 원본',bgm=false},
+                {key='SKILL_CAST:test',name='화염 스킬',ruid=ruid('FIRE_BURST'),volume=.4,category='SKILL',subcategory='CAST',source='플레임 오브',bgm=false}}
         ''')
 
     def test_audition_mutes_other_cues_respects_volume_and_restores_home(self):
@@ -60,6 +61,41 @@ class SoundShowcase(unittest.TestCase):
             s.Query='[';s:Filter();assert(#s.Filtered==0 and s.Selected==0)
             s:Play();assert(s.State=='STOPPED' and plays==0)
             s.Query='화염';s:Filter();assert(#s.Filtered==1)
+        ''')
+
+    def test_subfilters_compose_with_search_cancel_loading_and_reset_on_tab_change(self):
+        self.h.lua.execute('''
+            s.Entries[#s.Entries+1]={key='SKILL_HIT:test',name='화염 적중',ruid=ruid('FIRE_BURST'),
+                volume=.4,category='SKILL',subcategory='HIT',source='플레임 오브',bgm=false}
+            s.Category='SKILL';s.Subcategory='CAST';s.Query='플레임';s:Filter()
+            assert(#s.Filtered==1 and s.Filtered[1].key=='SKILL_CAST:test')
+            s:Play();assert(s.State=='LOADING')
+            s.Subcategory='HIT';s:Filter();loaded=true;s:OnUpdate(.1)
+            assert(plays==0 and s.State=='STOPPED' and s.Filtered[1].key=='SKILL_HIT:test')
+            s.Category='COMMON';s.Query='';s:Filter()
+            assert(s.Subcategory=='ALL' and #s.Filtered==1)
+            s.Subcategory='COMBAT';s:Filter();assert(#s.Filtered==0 and s.Selected==0)
+        ''')
+
+    def test_catalog_keeps_all_common_sfx_in_visible_purpose_groups(self):
+        self.h.lua.execute('''
+            _PresentationAssetCatalogLogic={GetSkillDisplayName=function(_,id) return id end,
+                EnsureLoaded=function() return false end}
+            local entries=_SoundShowcaseCatalogLogic:Build()
+            local allowed={UI=true,COMBAT=true,MAGIC=true,STATUS=true,REWARD=true,AMBIENT=true}
+            local counts={};local n=0;local skills=0
+            for _,entry in ipairs(entries) do
+                assert(entry.source~='' and entry.source~=nil)
+                if entry.category=='COMMON' then
+                    assert(allowed[entry.subcategory],entry.key)
+                    counts[entry.subcategory]=(counts[entry.subcategory] or 0)+1;n=n+1
+                elseif entry.category=='SKILL' then
+                    assert(entry.subcategory=='CAST' or entry.subcategory=='HIT' or entry.subcategory=='PROC')
+                    skills=skills+1
+                end
+            end
+            assert(n==35 and skills==603)
+            for key in pairs(allowed) do assert(counts[key]>0) end
         ''')
 
     def test_loading_timeout_and_recycled_row_selects_current_item(self):

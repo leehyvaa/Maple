@@ -150,9 +150,11 @@ script GameAudioPresentationLogic extends Logic
 				if ruid~="" then _AudioCueLogic:PlayDynamic("COMBAT_MONSTER_HIT",ruid)
 				else _AudioCueLogic:Play("BASIC_HIT") end
 			end
-		elseif kind=="HEAL" and (cue.amount or 0)>0 then _AudioCueLogic:Play("HEAL_BUFF")
+		elseif kind=="HEAL" and (cue.amount or 0)>0 then
+			if not self:SkillSound("HIT",skill) then _AudioCueLogic:Play("HEAL_BUFF") end
 		elseif kind=="INSPECTION" then self:InspectionSound(cue)
-		elseif kind=="STATUS_DISPEL" then _AudioCueLogic:Play("HEAL_BUFF")
+		elseif kind=="STATUS_DISPEL" then
+			if not self:SkillSound("HIT",skill) then _AudioCueLogic:Play("HEAL_BUFF") end
 		elseif kind=="UNIQUE_EFFECT" and cue.eventKind=="CAST" then
 			if self:Once("cast:"..(cue.sourceId or cue.unitId or "")..":"..skill..":"..tostring(cue.tick)) then self:SkillSound("CAST",skill) end
 		end
@@ -180,7 +182,7 @@ script GameAudioPresentationLogic extends Logic
 		if _CombatReplayDirectorLogic.IsPaused or not self:Once((impact and "proc-hit:" or "proc:" )..id) then return end
 		if impact then
 			if not self:SkillSound("PROC",skill) then _AudioCueLogic:Play("FIRE_BURST") end
-		else _AudioCueLogic:Play("MAGIC_RELEASE") end
+		elseif not self:SkillSound("CAST",skill) then _AudioCueLogic:Play("MAGIC_RELEASE") end
 	end
 
 	@ExecSpace("ClientOnly")

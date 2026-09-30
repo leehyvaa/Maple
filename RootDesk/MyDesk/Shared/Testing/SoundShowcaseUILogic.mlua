@@ -7,6 +7,8 @@ script SoundShowcaseUILogic extends Logic
 	property table Rows = {}
 	property table RowIndices = {}
 	property string Category = "COMMON"
+	property string Subcategory = "ALL"
+	property table FilterOptions = {}
 	property string Query = ""
 	property integer Selected = 0
 	property string State = "STOPPED"
@@ -50,7 +52,14 @@ script SoundShowcaseUILogic extends Logic
 		for name, callback in pairs(actions) do _UIScreenStateLogic:BindClick(self.Handlers, self:Find("/"..name), callback) end
 		for _, category in ipairs({"COMMON","SKILL","MONSTER","BGM"}) do
 			local key = category
-			_UIScreenStateLogic:BindClick(self.Handlers,self:Find("/Tab"..key),function() self.Category=key self:Filter() end)
+			_UIScreenStateLogic:BindClick(self.Handlers,self:Find("/Tab"..key),function() self.Category=key self.Subcategory="ALL" self:Filter() end)
+		end
+		for index=1,7 do
+			local slot=index
+			_UIScreenStateLogic:BindClick(self.Handlers,self:Find("/Sub"..tostring(slot)),function()
+				local option=self.FilterOptions[slot]
+				if option~=nil then self.Subcategory=option.key self:Filter() end
+			end)
 		end
 		self._T.search = self:Find("/Search"):ConnectEvent(TextInputValueChangeEvent,function(event)
 			self.Query=event.text or "" if self.IsOpen then self:Filter() end
@@ -92,9 +101,23 @@ script SoundShowcaseUILogic extends Logic
 		-- Stops playback and rebuilds the category and text search results.
 		self:Stop()
 		self.Filtered={}
+		self.FilterOptions=_SoundShowcaseCatalogLogic:Filters(self.Category)
+		local valid=false
+		for _,option in ipairs(self.FilterOptions) do if option.key==self.Subcategory then valid=true end end
+		if not valid then self.Subcategory="ALL" end
+		for index=1,7 do
+			local control=self:Find("/Sub"..tostring(index))
+			local option=self.FilterOptions[index]
+			control.Enable=option~=nil
+			if option~=nil then
+				self:Label("/Sub"..tostring(index),option.label)
+				control.SpriteGUIRendererComponent.Color=option.key==self.Subcategory and Color(0.18,0.48,0.65,1) or Color(0.2,0.27,0.38,1)
+			end
+		end
 		local query=string.lower(self.Query)
 		for _,entry in ipairs(self.Entries) do
-			if entry.category==self.Category and (query=="" or string.find(string.lower(entry.name.." "..entry.key),query,1,true)~=nil) then
+			if entry.category==self.Category and (self.Subcategory=="ALL" or entry.subcategory==self.Subcategory)
+				and (query=="" or string.find(string.lower(entry.name.." "..entry.key.." "..(entry.source or "")),query,1,true)~=nil) then
 				table.insert(self.Filtered,entry)
 			end
 		end
@@ -134,8 +157,10 @@ script SoundShowcaseUILogic extends Logic
 		self.Selected=(index-1)%#self.Filtered+1
 		local entry=self.Filtered[self.Selected]
 		self:Label("/Name",entry.name)
-		self:Label("/Details",entry.key.."\n\n"..(entry.bgm and "배경음악 · 정지할 때까지 반복 재생" or "효과음 · 게임에서 사용하는 원본 소리")
-			.."\n기본 음량 "..tostring(math.floor(entry.volume*100+0.5)).."%")
+		local role="전체"
+		for _,option in ipairs(self.FilterOptions) do if option.key==entry.subcategory then role=option.label end end
+		self:Label("/Details","원본: "..(entry.source or entry.name).."\n"..role.." · 기본 음량 "
+			..tostring(math.floor(entry.volume*100+0.5)).."%\n\n"..entry.key)
 		self:Find("/List").GridViewComponent:Refresh(false,true)
 	end
 

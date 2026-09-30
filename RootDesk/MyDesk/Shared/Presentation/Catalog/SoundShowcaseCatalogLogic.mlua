@@ -1,6 +1,19 @@
 @Logic
 script SoundShowcaseCatalogLogic extends Logic
 	@ExecSpace("ClientOnly")
+	method table Filters(string category)
+		-- Lists audible roles within each top-level catalogue.
+		if category=="COMMON" then return {{key="ALL",label="전체"},{key="UI",label="버튼"},
+			{key="COMBAT",label="타격"},{key="MAGIC",label="속성"},{key="STATUS",label="상태"},
+			{key="REWARD",label="보상"},{key="AMBIENT",label="환경"}} end
+		if category=="SKILL" then return {{key="ALL",label="전체"},{key="CAST",label="사용"},
+			{key="HIT",label="적중"},{key="PROC",label="발동"}} end
+		if category=="MONSTER" then return {{key="ALL",label="전체"},{key="attackSfx",label="공격"},
+			{key="damageSfx",label="피격"},{key="dieSfx",label="사망"}} end
+		return {{key="ALL",label="전체"}}
+	end
+
+	@ExecSpace("ClientOnly")
 	method table Build()
 		-- Reuse the exact enabled runtime cues and their authored volumes; never invent sample assets.
 		local entries, names = {}, {}
@@ -25,6 +38,7 @@ script SoundShowcaseCatalogLogic extends Logic
 					label = (names[skill] ~= "" and names[skill] or skill) .. " · " .. (phases[phase] or phase)
 				end
 				table.insert(entries, {key=key,name=label,category=skill ~= nil and "SKILL" or "COMMON",
+					subcategory=phase or cue.soundCategory,source=cue.sourceLabel,
 					ruid=cue.ruid,volume=cue.volumeScale,bgm=false})
 			end
 		end
@@ -37,7 +51,8 @@ script SoundShowcaseCatalogLogic extends Logic
 					local ruid, cue = visual[sound.field] or "", _AutoBattlerAdoptionCatalogLogic:GetAudioCue(sound.key)
 					if string.len(ruid) == 32 and cue ~= nil and cue.enabled then
 						table.insert(entries, {key=id .. ":" .. sound.field,name=name .. " · " .. sound.label,
-							category="MONSTER",ruid=ruid,volume=cue.volumeScale,bgm=false})
+							category="MONSTER",subcategory=sound.field,source=name.." 원본 "..sound.label.."음",
+							ruid=ruid,volume=cue.volumeScale,bgm=false})
 					end
 				end
 			end
@@ -49,7 +64,7 @@ script SoundShowcaseCatalogLogic extends Logic
 		for state, tracks in pairs(_UIPresentationFeatureCatalogLogic:BuildBGMTracks() or {}) do
 			for _, track in ipairs(tracks) do
 				table.insert(entries, {key=track.trackId,name=(states[state] or state) .. " 배경음악",category="BGM",
-					ruid=track.ruid,volume=track.volume,bgm=true})
+					subcategory="ALL",source=(states[state] or state).." 배경음악",ruid=track.ruid,volume=track.volume,bgm=true})
 			end
 		end
 		table.sort(entries,function(a,b) return a.key < b.key end)
