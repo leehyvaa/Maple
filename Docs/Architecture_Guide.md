@@ -1,5 +1,11 @@
 # DungeonExplorers 아키텍처·확장 가이드
 
+미사용 재료 `MAT_HIDDEN_SEAL_FRAGMENT`·`MAT_SLIME_GEL`은 드롭·정산·활성 카탈로그에서 제거했다. `PlayerInventorySupportLogic.ArchiveRetiredUnusedMaterials`가 보유량을 복구용 `retiredUnusedMaterials`에 보관하고 활성 잔액을 0으로 만든다. `ManualProgressionCargoSupportLogic`은 구형 가방의 해당 행을 `retiredUnusedMaterialRows`로 보관하고 표시·적재에서 제외한다. 구형 보상은 기존 지급 영수증을 처리하되 폐지 재료를 재지급하지 않는다.
+
+스킬 파편은 폐지했다. `SkillGradeEconomyData`의 `fragmentId`는 호환 열 이름을 유지하되 `mastery_stone`으로 지정하고 `dismantleYield`는 일반/희귀/영웅/전설/궁극 1/2/4/8/16, `exchangeCost`는 모두 0이다. 스킬 거부·중복 스킬석에 같은 보상을 적용한다. `SkillProjectionDomainLogic.ConvertLegacyFragments`는 구형 파편을 하급/중급/상급당 숙련의 돌 2/4/8개로 변환하고 원본을 `legacySkillFragments`에 보관한다. 기존 교환 RPC는 `SKILL_FRAGMENT_RETIRED`로 거절하며 파편 아이템은 카탈로그에서 숨긴다.
+
+각인 부여 주문서는 `engraving_scroll_chaos` 한 종류다. 기존 지정·등급별 주문서는 등록 ID를 호환용으로 남기고 표시·사용을 비활성화한다. `PlayerInventorySupportLogic.ConsolidateEngravingScrolls`가 로그인 이관에서 수량을 1:1 합산하고 원본 수량은 `legacyEngravingScrolls`에 보관한다. 과거 우편·정산 지급도 기존 영수증 확인 후 혼돈 ID로 적립한다. 탐험 가방은 `ManualProgressionCargoSupportLogic.EnsureRecoveredItems`에서 수량·순서를 합치며 이전 행과 드롭 영수증을 보존한다. 기존 지정 주문서 API는 `ENGRAVING_SCROLL_RETIRED`로 거절하고 혼돈 prepare/choice 경로만 사용한다. 몬스터 드롭의 기존 두 주문서 판정은 확률·수량을 유지한 채 모두 혼돈 주문서를 지급한다. 정제석·각인 옵션 37종 풀은 유지한다.
+
 ## 라이브 콘텐츠 확장 경계 (2026-09-23)
 
 `MutationCatalogLogic.OnBeginPlay`는 양쪽에서 실행하며 클라이언트는 `EnsurePublicLoaded`, 서버는 `EnsureLoaded`를 호출한다. 공개 `MutationRotationData`·`MutationDifficultyOptionData`·`MutationRuleData`는 `_DataService`로 원자 검증·로드하고, 던전·조우 표는 서버 전용 repository를 유지한다. 공개 표 누락·중복·필수 옵션/규칙 누락·레벨 공백은 준비 실패이며 일정 fallback 없이 변이 던전이 닫힌다. 서버 입장은 비공개 표까지 준비됐는지 다시 검사한다. 점수·배율·보급/라이벌/회복 효과의 정본은 `master/live_dungeon_catalog.json`과 생성 CSV이며 호스트 회귀는 실제 CSV를 주입한다. 합성 던전·합성 조우 풀은 생성하지 않는다.
@@ -301,7 +307,7 @@ MSW의 `@Logic`은 `.mlua`만 추가해서는 런타임에 등록되지 않습�
 
 | 제거된 과도기 명칭 | 최종 등록 소유자 | 응집 기준 |
 |---|---|---|
-| `InventoryCatalogLogic` | `InventoryOperationCatalogLogic` | 기본 stackable·인벤토리 연산 규칙·장비 분해 보상 |
+| `InventoryCatalogLogic` | `InventoryOperationCatalogLogic` | 기본 stackable·인벤토리 연산 규칙·장비 판매 보상 |
 | `RequestRateLimitCatalogLogic` | `PersistenceRuntimePolicyCatalogLogic` | 요청 제한·load/save/retry를 포함한 서버 런타임 정책 |
 | `SettlementRewardCatalogLogic` | `ResourceEconomyCatalogLogic` | 지갑·보상 선택·정산 등급과 재화 지급 계산 |
 
@@ -923,7 +929,7 @@ ExpeditionDispatchUILogic.SelectEntryStep는 기본 정규 소대를 내부 선�
 
 `ObjectiveProgressLogic.ClaimAll`은 `ApplyClaim(..., false)`로 개별 성공분을 모으고 한 번의 UoW 저장으로 확정한다. 항목별 검증 실패는 해당 항목만 롤백하며 마지막 저장 실패는 묶음 전체를 롤백한다. 기존 부분 성공 응답을 유지한다.
 
-`SkillEquipmentApplicationLogic.DismantleEquipment`는 인벤토리와 재화를 같은 UoW에 참여시킨다. 분해 Component가 완료된 동일 장비·action을 `duplicate=true`로 반환하면 보상 writer·추가 저장을 호출하지 않고 성공 결과를 반환한다. 인벤토리 영수증은 최근 분해 건수, 재화 영수증은 전체 일반 재화 작업 건수로 각각 정리되므로 두 영수증의 수명을 같다고 가정하지 않는다. 최초 분해의 보상 적용 실패·저장 실패는 양쪽 payload를 복원하며, 불확실한 native 저장은 기존 readiness 차단과 재접속 재로드 계약을 따른다.
+`SkillEquipmentApplicationLogic.DismantleEquipment`는 인벤토리와 재화를 같은 UoW에 참여시킨다. 판매 Component가 완료된 동일 장비·action을 `duplicate=true`로 반환하면 보상 writer·추가 저장을 호출하지 않고 성공 결과를 반환한다. 인벤토리 영수증은 최근 판매 건수, 재화 영수증은 전체 일반 재화 작업 건수로 각각 정리되므로 두 영수증의 수명을 같다고 가정하지 않는다. 최초 판매의 보상 적용 실패·저장 실패는 양쪽 payload를 복원하며, 불확실한 native 저장은 기존 readiness 차단과 재접속 재로드 계약을 따른다.
 
 `SkillEquipmentApplicationLogic.ApplyEngravingRefine`는 인벤토리의 정제 결과를 보호 비용 차감보다 먼저 확인한다. 완료된 action이면 정제석·골드·대원 장비 버전을 변경하거나 추가 저장하지 않고 성공을 반환한다. 일반 재화 영수증이 정리되었거나 완료 ID에서 보호 옵션만 바뀌어도 비용을 새로 차감하지 않는다. 새 정제의 보호 비용 부족은 UoW로 인벤토리를 복원하고, 저장 실패는 모든 참여 payload를 복원한다. 최초 정제·정제석 소비·선택한 보호 비용·대원 장비 버전은 같은 원자 저장으로 확정한다.
 
@@ -1036,7 +1042,7 @@ ExpeditionDispatchUILogic.SelectEntryStep는 기본 정규 소대를 내부 선�
 
 ### 치료소·스카우트 시설 분리 (2026-09-14)
 
-시설 관리 탭은 치료소로 대체한다. 치료소는 5개 고정 슬롯을 제공하며 빈 슬롯의 + → 대원 목록 → 선택 → 무료 등록·치료 시간 확인 → 확인 순서로 중상 치료를 등록한다. 슬롯별 치료 상태·남은 시간·완료 수령·취소를 제공하며 서버도 동시 5명과 중복 대원·슬롯 점유를 검증한다. 스카우트 확률·잠재력 구간·성장 선호는 스카우트 탭에 표시한다. 스카우트·치료소 각각 우측 하단 업그레이드 버튼을 제공하고 팝업에서 현재→다음 레벨 효과(스카우트: 슬롯·시간·고잠재 확률·성장 선호, 치료소: 치료 시간·즉시완료 할인)와 보유/필요 재료 및 시설 포인트(Lv5→6부터)·필요 원정대 레벨(Lv5→6부터 10·20·30·40·50)을 확인한 뒤 강화한다. 광석·희귀 자원은 창고 > 재료에 표시한다. 마나석 3종은 탐험 정산 시 메소로 환산하므로 창고에 표시하지 않으며, 기존 지갑 보유량은 로드 마이그레이션에서 보상 없이 0으로 정리한다. 승급은 1~4차 각각 3·6·9·12시간 대기하며(승급 중 대원은 정비·탐험대원 선택 화면에 '승급중'으로 표시), 승급 즉시완료권(원정대 토큰 상점 200토큰, 차원결정 상점 1개)으로 진행 중인 승급을 즉시 완료한다. 시설 화면의 교관 해제는 제거한다. 승급 인장·초월 핵은 신규 지급·천장 보정·시설 표시를 폐지하고 과거 저장 필드만 호환용으로 보존한다. 승급은 메소와 던전 파밍 재료(MAT_*_ESSENCE 계열)를 사용한다.
+시설 관리 탭은 치료소로 대체한다. 치료소는 5개 고정 슬롯을 제공하며 빈 슬롯의 + → 대원 목록 → 선택 → 무료 등록·치료 시간 확인 → 확인 순서로 중상 치료를 등록한다. 슬롯별 치료 상태·남은 시간·완료 수령·취소를 제공하며 서버도 동시 5명과 중복 대원·슬롯 점유를 검증한다. 스카우트 확률·잠재력 구간·성장 선호는 스카우트 탭에 표시한다. 스카우트·치료소 각각 우측 하단 업그레이드 버튼을 제공하고 팝업에서 현재→다음 레벨 효과(스카우트: 슬롯·시간·고잠재 확률·성장 선호, 치료소: 치료 시간·즉시완료 할인)와 보유/필요 재료 및 시설 포인트(Lv5→6부터)·필요 원정대 레벨(Lv5→6부터 10·20·30·40·50)을 확인한 뒤 강화한다. 하급·중급·상급 광석은 창고 > 재료에 표시한다. 마나석 3종은 탐험 정산 시 메소로 환산하므로 창고에 표시하지 않으며, 기존 지갑 보유량은 로드 마이그레이션에서 보상 없이 0으로 정리한다. 승급은 1~4차 각각 3·6·9·12시간 대기하며(승급 중 대원은 정비·탐험대원 선택 화면에 '승급중'으로 표시), 승급 즉시완료권(원정대 토큰 상점 200토큰, 차원결정 상점 1개)으로 진행 중인 승급을 즉시 완료한다. 시설 화면의 교관 해제는 제거한다. 승급 인장·초월 핵은 신규 지급·천장 보정·시설 표시를 폐지하고 과거 저장 필드만 호환용으로 보존한다. 승급은 메소와 던전 파밍 재료(MAT_*_ESSENCE 계열)를 사용한다.
 
 성장·시설 표현은 서버 거래와 분리된다. `CharacterGrowthPresentationLogic`은 `PostSettlementGrowthQueueLogic`이 성장 확정 전후로 수집한 기본 스탯과 오퍼 레벨을 받아 아바타·숫자 릴·스프라이트 육각 그래프를 표시한다. 성장 큐는 `RequestLoadCached`와 `ResolveLevelUp` 호출 전에 각 요청 ID를 소유하고, 같은 `clientActionId`의 응답만 대기 상태와 스냅샷을 소비한다. `SkillChoiceUILogic`은 같은 화면의 오른쪽 영역만 기존 스킬 선택 경로로 전환하고 다른 모드 진입 시 원래 배치를 복구한다. `FacilityProgressPresentationLogic`은 `FacilityManagementUILogic`이 요청 ID로 일치시킨 성공 응답의 전후 시설 레벨만 사용한다. 영입은 공개 세대 번호·준비 제한 시간으로 늦은 외형 콜백을 차단한다. `ExpeditionMaintenanceLifecycleSupportLogic`은 방출 견적의 이름과 성공 응답의 `releasePayout`을 보관하여 작별 확인 → 이적자금 안내를 표시하며 추가 지급 RPC를 보내지 않는다.
 
@@ -1087,6 +1093,8 @@ RunHistory의 저장 형식은 `RUN_HISTORY_ROWS_1`이다. 공용 `PersistenceTe
 일반 live 자동 탐험의 `Advance`는 현재 CSV의 `AUTO_MAX_STEPS`를 일괄 `SimulateWithFrozenSnapshot`과 같은 terminal boundary로 취급한다. 마지막 허용 step은 기존 보상 처리와 no-progress 검사를 거친 뒤 `finished=true`로 저장하며, 이미 상한에 도달한 구버전 checkpoint는 simulation을 추가 실행하지 않고 종료한다. 미확인 replay가 있으면 `RUNNING`을 유지하고 마지막 `AUTO_ACK_REPLAY`의 checkpoint·owner commit 성공 뒤에만 `CLAIMABLE`이 된다. `ClaimAuto`는 기존 `MaterializeDeferredCargo`와 `BuildFrozenSimulationResult`를 사용한다. cap 값·RNG·추첨·공유 라운드 budget·hard failure/no-progress 오류 계약을 변경하지 않는다.
 
 기존 저장 및 journal 용량 초과 전환 경로에서 `SaveSession`은 고정 입력을 `fixedRunCheckpoint`로 분리하고 정확히 일치하는 필드만 생략한다. 복원 시 현재 카탈로그로 재생성하지 않는다. `RunRecordWritesEnabled`는 새 `decisionTrace` 행과 변경된 완료 파티 리플레이를 `EXPLORATION_RUN_RECORDS_V1` 불변 본문에 저장한다. `runRecordManifest`는 연속 index·jobId·참조·총 8청크를 검증하며 한도 초과 또는 이전 행 변경 시 전체를 새 본문으로 합친다. 기록 내용과 보관 정책은 유지한다. 전투 이력은 `battleReplayCheckpoint`로 분리하며, 정산의 `liveReplayManifest`는 기존 청크를 재사용한다. 정산 commit 뒤 archive가 이력 소유권을 인계받고, 일반 job ACK는 이력을 지우지 않으며 기존 7일 보존 종료에 정리한다. 작은 누적 이력은 유지하고, 12000바이트 이상 이전 본문은 제한된 `battleReplaySegments` prefix로 재사용하여 새 tail만 저장할 수 있다. 리플레이 전체 합계 8청크를 넘기기 전 전체 본문으로 합치며, 영속 참조는 main 성공 및 PendingJobs commit 뒤 확정한다. 일반 진행 응답은 서버 메모리의 검증된 상태를 사용한다. `LoadSession`은 구간 순서/개수/중복 prefix를 먼저 검증하고 리플레이를 한 BatchGet으로 복원한다. player의 동일한 `lastCombatReplay`는 정확한 값 비교 후 저장상 중복만 제거하며, 복원·후속 행동·수동 인계에는 독립된 전체 원문을 제공한다. 정리는 새 참조에 남은 prefix를 제외하며 실패를 성공으로 숨기지 않는다. 기존 누적·인라인·구간·중복 본문 decoder는 writer 플래그와 무관하게 유지한다. 스키마와 reader-first/롤백 조건은 [부록 02](GDD_Appendices/02_DB_Table_Spec.md#탐험-전투-재생과-분할-체크포인트)를 따른다.
+
+실시간 관전의 `nodePresentation`은 서버가 해결한 플레이어 활동의 sequence·공개 activity·eventResult만 전송한다. `LiveAutoExplorationUILogic`이 이동과 감상 중 후속 응답 적용을 대기시키며 수동 이벤트/채집 presenter를 재사용한다. `ExplorationJournalDomainLogic`은 자동 플레이어의 기록·발자국도 허용하고 `LiveAutoExplorationApplicationLogic.Advance`가 공용 `RecordOutcome`으로 행동 결과를 기록한다.
 
 `LIVE_JOURNAL_V1`·`LIVE_INLINE_V1/V2/V3`·분할 checkpoint writer(`LiveExplorationCheckpointStorageLogic`)는 코드에서 제거되었다. 이제 리그(`squad-league`)를 포함한 모든 탐험이 신규 시작부터 `EPHEMERAL_RUN_V1` 경로만 사용하며 진행은 Player Entity RAM이 권위다. 로그인 시 이 형식으로 남은 pre-ephemeral 저장본은 `LEGACY_RUN_DISCARD`로 폐기한다. `ExplorationJournalStorageLogic`/codec은 정상 완료 아카이브 압축(`AutoSnapshotRetentionLogic`)에만 남는다.
 
@@ -1319,3 +1327,7 @@ LiveOps·개인 우편·진단의 운영 주기와 보관 한도는 공개 `Oper
 2026-09-29 사용자 결정: 기존 보유 스킬도 현행 기획으로 교체한다. 제거한 75종은 기존 등급·액티브/패시브·궁극 슬롯 구분을 유지하는 현행 스킬에 명시적으로 연결한다. 같은 조건에서 테마·효과가 가까운 대상을 우선했다. 이미 장착한 현행 스킬과 겹치면 같은 등급·종류·궁극 구분의 미보유 스킬을 결정적으로 선택한다. `CharacterDomainLogic.MigrateRetiredSlotSkills`는 슬롯 메타데이터의 skillId만 교체해 숙련도·출처를 보존한다. `SkillProjectionDomainLogic.NormalizeSkillStoneStackables`는 옛 스킬북 수량을 현행 스킬북에 합산한다. `FacilityStatePolicyLogic.MigrateRetiredMonsterSkills`는 교관 전승과 진행 중 은퇴 선택을 전환하며, 미결 레벨업 후보도 기존 이관 경로에서 전환한다. 미결 일반 후보는 히든·차원 보스 및 궁극 스킬을 제외하고 같은 등급으로 바꾸며, 후보 간 중복과 표시 목록의 불일치를 방지한다. 완료된 선택·은퇴 이력과 고유 스킬은 이 교체 대상이 아니다. 재접속 시 같은 데이터를 다시 교체하거나 스킬북을 중복 합산하지 않는다. 옛 ID 목록은 저장 데이터를 현행 ID로 바꾸는 표일 뿐, 옛 효과를 실행하는 스킬 정의가 아니다.
 
 교체 검증: 호스트 회귀 30개(75종 전체 교체·소유 ID·레벨업·은퇴)와 연출 검사 6개, 스킬 생성기 두 개의 `--check`가 통과했다. `MonsterFullData`는 정렬된 번역 자료를 사용하는 시스템 임시 스냅샷에서 실제 콘텐츠 생성기 출력과 바이트 일치했다. Maker 빌드 오류 0·경고 48, 시작 검증 `STARTUP_CONTENT_OK`를 확인했다. `server_main`의 합성 보유 데이터로 기존 현행 슬롯 보존·중복 없는 교체·숙련도 4/77·스킬북 3+4=7·교관/은퇴/미결 후보 전환·재실행 무변경을 검사하여 `DE-SKILL-REPLACE FINAL_DONE catalog=151 mastery=4/77 books=7 instructor=true pending=true repeat=noop`을 확인했고 실행 오류는 없었다. 실제 계정 저장·재접속 전체나 모든 스킬의 전투 효과를 재검증한 결과는 아니다. 전체 회귀 실행기는 별도 미분류 `event_skill_stone_grade_regression.py` 때문에 실행하지 못했다.
+
+### 장비 최적화
+
+`EquipmentOptimizationLogic`이 영구 대원 귀속과 무기·방어구 기본 성능 +10%, 장신구 최대 체력 +10%를 담당한다. `EquipmentCatalogLogic.ProjectCurrentItem`의 새 기본 효과에만 보너스를 적용하여 저장 원본·각인·잠금은 유지한다. `RequestOptimizeEquipment`는 기존 Bridge 권한·속도 제한·운영 플래그와 UoW를 거치며 Inventory·Characters 저장 실패 시 원상 복원한다. 현재 착용 필드 `boundCharacterId`와 영구 필드 `optimizedCharacterId`는 서로 대체하지 않는다.

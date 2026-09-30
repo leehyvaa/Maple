@@ -71,7 +71,7 @@ The v2 row vocabulary is ordered as item rows `low_mana_stone`, `mid_mana_stone`
 
 Settlement materializes schema-v2 recovered resources only through the existing active-run migration lifecycle. Existing settlement cargo is immutable. New cargo uses `settlement-v8-activity-experience`, applies retained basis points and the winning party's non-stacking personality gold bonus, converts recovered mana stones to meso, then applies the frozen monthly meso multiplier to that combined base amount.
 
-장비 공간 부족은 정산 실패 확정이 아니라 `BLOCKED_INVENTORY` 일시 정지다. 사용자가 관리 화면에서 장비를 분해한 뒤 같은 정산을 다시 요청하면 immutable cargo와 기존 settlement ID를 유지한 채 `GRANT_INVENTORY`부터 재개하며, 이미 적용된 단계는 idempotency 영수증으로 중복 지급하지 않는다.
+장비 공간 부족은 정산 실패 확정이 아니라 `BLOCKED_INVENTORY` 일시 정지다. 사용자가 관리 화면에서 장비를 판매한 뒤 같은 정산을 다시 요청하면 immutable cargo와 기존 settlement ID를 유지한 채 `GRANT_INVENTORY`부터 재개하며, 이미 적용된 단계는 idempotency 영수증으로 중복 지급하지 않는다.
 
 ## Exploration Entry Flow (R1)
 
@@ -492,7 +492,7 @@ The account RPC queue admits at most 16 waiting requests, captures engine caller
 
 ### 치료소·스카우트 시설 분리 (2026-09-14)
 
-시설 관리 탭은 치료소로 대체한다. 치료소는 5개 고정 슬롯을 제공하며 빈 슬롯의 + → 대원 목록 → 선택 → 무료 등록·치료 시간 확인 → 확인 순서로 중상 치료를 등록한다. 슬롯별 치료 상태·남은 시간·완료 수령·취소를 제공하며 서버도 동시 5명과 중복 대원·슬롯 점유를 검증한다. 스카우트 확률·잠재력 구간·성장 선호는 스카우트 탭에 표시한다. 스카우트·치료소 각각 우측 하단 업그레이드 버튼을 제공하고 팝업에서 레벨과 보유/필요 재료 및 시설 포인트(Lv5→6부터)를 확인한 뒤 강화한다. 광석·희귀 자원은 창고 > 재료에 표시한다. 마나석 3종은 탐험 정산 시 메소로 환산하므로 창고에 표시하지 않으며, 기존 지갑 보유량은 로드 마이그레이션에서 보상 없이 0으로 정리한다. 승급은 1~4차 각각 3·6·9·12시간 대기하며(승급 중 대원은 정비·탐험대원 선택 화면에 '승급중'으로 표시), 승급 즉시완료권(원정대 토큰 상점 200토큰, 차원결정 상점 1개)으로 진행 중인 승급을 즉시 완료한다. 시설 화면의 교관 해제는 제거한다. 승급 인장·초월 핵은 신규 지급·천장 보정·시설 표시를 폐지하고 과거 저장 필드만 호환용으로 보존한다. 승급은 메소와 던전 파밍 재료(MAT_*_ESSENCE 계열)를 사용한다.
+시설 관리 탭은 치료소로 대체한다. 치료소는 5개 고정 슬롯을 제공하며 빈 슬롯의 + → 대원 목록 → 선택 → 무료 등록·치료 시간 확인 → 확인 순서로 중상 치료를 등록한다. 슬롯별 치료 상태·남은 시간·완료 수령·취소를 제공하며 서버도 동시 5명과 중복 대원·슬롯 점유를 검증한다. 스카우트 확률·잠재력 구간·성장 선호는 스카우트 탭에 표시한다. 스카우트·치료소 각각 우측 하단 업그레이드 버튼을 제공하고 팝업에서 레벨과 보유/필요 재료 및 시설 포인트(Lv5→6부터)를 확인한 뒤 강화한다. 하급·중급·상급 광석은 창고 > 재료에 표시한다. 마나석 3종은 탐험 정산 시 메소로 환산하므로 창고에 표시하지 않으며, 기존 지갑 보유량은 로드 마이그레이션에서 보상 없이 0으로 정리한다. 승급은 1~4차 각각 3·6·9·12시간 대기하며(승급 중 대원은 정비·탐험대원 선택 화면에 '승급중'으로 표시), 승급 즉시완료권(원정대 토큰 상점 200토큰, 차원결정 상점 1개)으로 진행 중인 승급을 즉시 완료한다. 시설 화면의 교관 해제는 제거한다. 승급 인장·초월 핵은 신규 지급·천장 보정·시설 표시를 폐지하고 과거 저장 필드만 호환용으로 보존한다. 승급은 메소와 던전 파밍 재료(MAT_*_ESSENCE 계열)를 사용한다.
 
 ### 치료 슬롯 및 시설 팝업 전이
 
@@ -519,7 +519,7 @@ Maker 침략 예약은 `미예약 → invasion → Resources.nextExplorationInva
 | Stage3 ACTIVE 탐험 | 접속 종료 / 새 Player Entity 로그인 | terminal이면 exact settlement draft를 먼저 보존·정산하고, 그 외 ACTIVE는 미정산 보상 0·입장비 미환불로 작은 헤더/잠금을 정리. 같은 판 진행은 복원하지 않음 |
 | 수동 미확인 전투 | 다른 행동·정산·취소 | BATTLE_REPLAY_PENDING, 상태 유지 |
 | 미확인 전투 | ACK_BATTLE_REPLAY / AUTO_ACK_REPLAY | 일치 ID만 확인 처리, 피해·보상 재적용 없음 |
-| RUNNING 자동 작업 | AUTO_STEP | 서버 메모리의 다음 행동·가방·버전을 함께 반영 후 공개, 미확인 전투가 있으면 대기 |
+| RUNNING 자동 작업 | AUTO_STEP | 서버 메모리의 다음 행동·가방·버전·공개 노드 연출을 함께 반영. 미확인 전투가 있으면 대기. 클라이언트는 이동 연출 → 이벤트 선택지(2초) → 자동 결과(총 5초 이상) 순으로 감상하고 다음 이동 시작 전에 UI를 닫음 |
 | Stage3 변경된 진행 | 30초 타이머 / 다른 계정 업무 저장 | Ephemeral 진행 본문을 포함하지 않음. ActiveRun/PendingJobs 작은 헤더가 dirty가 아니면 탐험 관련 write 0 |
 | legacy/J2 변경된 진행 | 30초 타이머 / 다른 계정 업무 저장 | 기존 checkpoint 선저장 → owner 참조 확인 → 이전 참조 차집합 정리 |
 | Stage3 탐험 중 | 서버 메모리 소실 후 재접속 | 진행 복구·재시뮬레이션 금지. ACTIVE 표식은 0보상·미환불 종료; durable terminal/settlement만 정산 복구 |
@@ -660,3 +660,14 @@ SUPPORT_INBOX의 문의 선택 → 선택 ID/구매 ID 입력 → CASE 생성 �
 마나 자연 회복은 `CombatManaStateLogic`, v2 피격·회복은 `HeadlessCombatHitPipelineLogic`·`HeadlessCombatDamageResolutionLogic`·`HeadlessCombatVitalEffectLogic`, 투사체·장판 표시는 `PlacementCombatEffectsPresenterLogic`에 연결한다. `PlacementCombatPresenterLogic`은 설치형 화면 컨텍스트와 장애물 액터를 유지한다.
 
 전투 즉시 결산 버그: 서버의 `placement-hex-56-monster-balance-v12`를 화면이 v11 외 구형 기록으로 오판했다. `ExpeditionCombatSessionOrchestratorLogic.BeginCombatReplay`는 v11·v12 모두 인트로와 cue를 재생하고 더 오래된 기록만 결과 화면을 표시한다. 저장 전투를 재계산하거나 보상을 다시 지급하지 않는다. `combat_intro_presentation_regression.py::ReplayVersionRegression`은 서버 생성 버전과 화면 허용 버전의 연결을 검사한다.
+
+## 장비 최적화
+
+| 현재 상태 | 입력 | 검증·처리 | 다음 상태 |
+|---|---|---|---|
+| 대원 장비 선택 PICKER | 최적화 | 아이템·대원·Inventory 버전을 고정하고 영구 귀속 안내 | CONFIRM / OPTIMIZE |
+| 최적화 확인 | 취소·뒤로 | 저장 요청 없이 확인 종류 초기화 | PICKER |
+| 최적화 확인 | 확정 | 서버 권한·버전·대원 작업 제한·장비 잠금·현재 착용자·미최적화 검사 후 원자 저장 | 요청 결과 후 새 스냅샷 |
+| 최적화 완료 | 같은 요청 재전송 | 장비에 보존된 optimizationActionId 일치 시 추가 변경 없음 | 동일 |
+| 최적화 완료 | 재최적화·다른 대원 착용·귀속 위반 맞교환 | 거부, 소유자·성능 유지 | 동일 |
+| 최적화 완료·착용 중 | 착용 해제 | 현재 binding만 제거, 영구 귀속·보너스 유지 | 최적화 완료·미착용 |

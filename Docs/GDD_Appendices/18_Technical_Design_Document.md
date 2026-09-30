@@ -677,9 +677,9 @@ CharacterData가 권위 상태다. 전투 진입 시 CombatantSnapshotData로 �
 
 - 장비 슬롯 3개
 - 장비당 각인 소켓 3개. 레거시 단일 각인은 로드 시 1번 소켓으로 이관한다.
-- 장착 시 소유권, 요구조건, 잠금, binding을 검증한다.
+- 장착 시 소유권, 요구조건, 잠금, 현재 착용 binding과 영구 최적화 주인을 검증한다. `optimizedCharacterId`·`optimizedCharacterName`·`optimizationActionId`는 Inventory에 보존하며 기존 저장의 필드 누락은 미최적화다. 최적화는 `RequestOptimizeEquipment` → `SkillEquipmentApplicationLogic.OptimizeEquipment` → `PlayerInventoryComponent.OptimizeEquipment` 경로로 Inventory·Characters를 원자 저장한다. 해제는 `boundCharacterId`만 비우며, 맞교환은 양쪽 장비의 최적화 주인을 검사한다.
 - 해체는 미장착·미잠금만 가능하다.
-- 스킬석 중복은 기획 규칙에 따라 파편화한다.
+- 스킬석 중복은 등급별 숙련의 돌(일반 1·희귀 2·영웅 4·전설 8·궁극 16개)로 전환한다.
 - 지급 simulation과 apply를 분리한다.
 - 공식 Inventory package를 우선 검토하고 다중 캐릭터 binding을 확장한다.
 
@@ -1533,7 +1533,7 @@ stop
 | RequestClaimAutoExploration | Stage3 일반 정규 live는 종료·모든 전투 확인 후 current RAM 또는 durable terminal draft를 정산. legacy live는 확정 checkpoint, 기존 비-live는 종전 계산·정산 경로 사용. 멱등 정산·archive/RunHistory/FactOutbox 계약 유지 |
 | RequestGetShop | 서버 상품 카탈로그와 공개 가능한 잔액·보유 편의권 반환 |
 | RequestPurchaseShopProduct | 서버 가격·통화·지급량으로만 구매하고 저장 ACK 뒤 결과 반환 |
-| RequestDismantleEquipment | 미장착·미잠금·비귀속 장비의 레벨별 서버 분해식 적용 |
+| RequestDismantleEquipment | 미장착·미잠금·비귀속 장비의 레벨별 서버 판매식 적용 |
 | RequestExchangeDimensionFragments | 서버가 파편 100개 차감·결정 1개 지급을 Resources UoW로 처리하고 operation ID로 중복 차단. Character bridge 소유권·rate 정책을 통과해야 실행하며 저장 실패 시 두 잔액·receipt를 함께 복구. 캐릭터 선택 불필요, 중복 요청은 현재 자원 버전 반환 |
 | RequestAcceleratePromotionJob | 폐지된 요청. FEATURE_DISABLED를 반환하며 재화를 소비하지 않음 |
 
