@@ -322,6 +322,7 @@ script PlacementCombatPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Stop()
+		_GameAudioPresentationLogic:EndCombat()
 		-- Theme ownership follows the combat stage lifetime.
 		_DungeonThemePresentationLogic:Reset()
 		-- Clear emphasis before an actor is reused by another replay.
@@ -387,6 +388,7 @@ script PlacementCombatPresenterLogic extends Logic
 		ctx.SetReplayComplete(false)
 		self:PrepareBoardGraphics()
 		_DungeonThemePresentationLogic:ApplyCombat(replay)
+		_GameAudioPresentationLogic:BeginCombat(replay)
 		self:PrepareDrops(replay)
 		local selector = self:Find("/UnitSelector")
 		if isvalid(selector) then selector.Enable = false end
@@ -409,6 +411,7 @@ script PlacementCombatPresenterLogic extends Logic
 	method void BeginIntro(table intro)
 		-- Reuse the board guide: one message, with no toast or camera interruption.
 		if not self.Active or self.IntroVisible then return end
+		if intro.boss == true then _AudioCueLogic:Play("BOSS_WARNING") end
 		self.IntroVisible = true
 		local text = _PresentationCopyCatalogLogic:Text("ui.combat.intro.normal")
 		if intro.boss == true then
@@ -554,8 +557,26 @@ script PlacementCombatPresenterLogic extends Logic
 	method void WriteActorPosition(Entity actor, Entity hpText, Entity cueText, Vector2 position)
 		-- Move the actor and its labels as one visual unit in UI coordinates.
 		if isvalid(actor) then actor.UITransformComponent.anchoredPosition = position end
-		if isvalid(hpText) then hpText.UITransformComponent.anchoredPosition = Vector2(position.x, position.y - 28) end
-		if isvalid(cueText) then cueText.UITransformComponent.anchoredPosition = Vector2(position.x, position.y + 100) end
+		local head,center = 74,0
+		if isvalid(actor) then
+			local transform = actor.UITransformComponent
+			local size,pivot,scale = transform.RectSize,transform.Pivot,transform.UIScale
+			if size ~= nil and pivot ~= nil and scale ~= nil then
+				head = math.max(-size.y*pivot.y*scale.y,size.y*(1-pivot.y)*scale.y)
+				center = size.x*(.5-pivot.x)*scale.x
+			end
+		end
+		if isvalid(hpText) then
+			hpText.UITransformComponent.anchoredPosition = Vector2(position.x, position.y - 28)
+			local strip = hpText:GetChildByName("InspectionStrip")
+			if isvalid(strip) then
+				-- Bottom-pivot strip: ten pixels above the actor, compensating for the HP offset.
+				strip.UITransformComponent.anchoredPosition = Vector2(center,head+28+10)
+			end
+		end
+		if isvalid(cueText) then
+			cueText.UITransformComponent.anchoredPosition = Vector2(position.x+center,position.y+head+64)
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -749,6 +770,7 @@ script PlacementCombatPresenterLogic extends Logic
 		if not self.Active then return end
 		local kind = string.upper(cue.type or "")
 		if not self.ApplyingImpact and _PlacementCombatEffectsPresenterLogic:QueueImpact(sessionKey, cue) then return end
+		_GameAudioPresentationLogic:OnCue(cue,self.Units)
 		if kind == "INSPECTION" or kind == "STACK_PROC" then _CombatInspectionPresenterLogic:Apply(cue) return end
 		if kind == "SPAWN" then self:Spawn(sessionKey, cue) if cue.boss == true then _PartyStatusHudSinkLogic:PresentBossSpawn(cue) end return end
 		if kind == "OBSTACLE_ADD" then self:SpawnObstacle(cue) return end
@@ -920,7 +942,7 @@ script PlacementCombatPresenterLogic extends Logic
 		self.OutroArmed = true
 		log("DE-OUTRO BEGIN winner=" .. tostring(cue.winner) .. " boss=" .. tostring(boss) .. " detail=" .. detail)
 		if cue.suppressAudio == true then self:FinishOutro() return end
-		_AudioCueLogic:Play(won and "UI_REWARD_FANFARE" or "UI_NOTICE_BANNER")
+		_AudioCueLogic:Play(won and "UI_REWARD_FANFARE" or "DEFEAT")
 	end
 
 	@ExecSpace("ClientOnly")

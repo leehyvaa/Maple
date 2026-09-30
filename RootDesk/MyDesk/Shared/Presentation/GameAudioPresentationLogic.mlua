@@ -1,0 +1,235 @@
+@Logic
+script GameAudioPresentationLogic extends Logic
+	property string CombatMusic = ""
+	property string NodeMusic = "EXPLORATION"
+	property boolean NodeDanger = false
+	property string Theme = "FOREST"
+	property string Ambient = ""
+	property number AmbientAge = 0
+	property boolean AmbientPlaying = false
+	property table Seen = {}
+	property table SeenOrder = {}
+	property table ResultSeen = {}
+	property table ResultOrder = {}
+	property table ManualCommands = {}
+	property table ManualOrder = {}
+
+	@ExecSpace("ClientOnly")
+	method boolean Once(string key)
+		-- Bound duplicate event identities to the active battle.
+		if key=="" then return true end
+		if self.Seen[key] then return false end
+		self.Seen[key]=true table.insert(self.SeenOrder,key)
+		if #self.SeenOrder>512 then self.Seen[table.remove(self.SeenOrder,1)]=nil end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginCombat(table replay)
+		-- Choose music from authoritative boss identity before battle presentation.
+		self.Seen={} self.SeenOrder={}
+		self.CombatMusic="COMBAT"
+		for _,cue in ipairs(replay.cues or {}) do
+			if cue.type=="SPAWN" and cue.boss==true then
+				self.CombatMusic="BOSS"
+				local palette=_ManualExplorationPresentationCatalogLogic:GetThemeForDungeon(cue.monsterId or "")
+				local key=palette~=nil and palette.themeId or ""
+				if key=="LOTUS" or key=="DAMIEN" or key=="LUCID" or key=="WILL" then
+					self.CombatMusic="COMBAT_"..key break
+				end
+			end
+		end
+		self:RefreshMusic()
+		log("DE-AUDIO COMBAT_BEGIN music="..self.CombatMusic)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void EndCombat()
+		-- Release battle audio ownership when the stage closes.
+		self:StopCombatSounds()
+		self.CombatMusic="" self.Seen={} self.SeenOrder={}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StopCombatSounds()
+		-- Drop ongoing battle voices without touching music or result/UI feedback.
+		_AudioCueLogic:StopGroups({COMBAT_ATTACK=true,COMBAT_HIT=true,COMBAT_DEATH=true,SKILL=true,COMBAT_MAJOR=true})
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ResolveMusic(string base, string screen)
+		-- Refine the screen music state using its active encounter or expedition.
+		if screen=="NODE" or base=="COMBAT" then return self.CombatMusic~="" and self.CombatMusic or base end
+		if screen=="MANUAL_DUNGEON" or screen=="AUTO_REPLAY" then return self.NodeMusic end
+		return base
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshMusic()
+		-- Reconcile the current navigation screen with its scene audio state.
+		_BGMStateLogic:ApplyNavigation("",_UIScreenStateLogic.CurrentScreen)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ObserveManual(table manual, string dungeonId, boolean activity)
+		-- Read environment and theme from the accepted manual exploration snapshot.
+		local palette=_ManualExplorationPresentationCatalogLogic:GetThemeForDungeon(dungeonId)
+		self.Theme=palette~=nil and palette.themeId or "FOREST"
+		local aliases={DEFAULT="FOREST",UNDERWATER="CANYON",VOLCANO="LAVA",GLACIER="SNOW"}
+		self.Theme=aliases[self.Theme] or self.Theme
+		local environment=manual.environment or {}
+		local danger=environment.invasionActive==true or environment.closureWarning==true
+			or manual.currentNodeType=="BOSS" or manual.currentNodeType=="HIDDEN_BOSS"
+		self.NodeDanger=danger
+		self:SetActivity(activity)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetActivity(boolean active)
+		-- Switch activity ambience while retaining the node danger state.
+		self.NodeMusic=active and ("THEME_"..self.Theme) or (self.NodeDanger and "NODE_DANGER" or "EXPLORATION")
+		local previous=self.Ambient
+		self.Ambient=active and (self.Theme=="FOREST" and "FOREST_AMBIENT" or self.Theme=="LAVA" and "LAVA_AMBIENT"
+			or (self.Theme=="SNOW" or self.Theme=="CANYON") and "WIND_AMBIENT" or "") or ""
+		if previous~=self.Ambient then
+			_AudioCueLogic:StopGroups({AMBIENT=true})
+			self.AmbientPlaying=false
+			self.AmbientAge=0
+		end
+		self:RefreshMusic()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Advance only presentation audio owned by the current visible scene.
+		local screen=_UIScreenStateLogic.CurrentScreen
+		if (screen~="MANUAL_DUNGEON" and screen~="AUTO_REPLAY") or self.Ambient=="" then
+			if self.AmbientPlaying then _AudioCueLogic:StopGroups({AMBIENT=true}) self.AmbientPlaying=false end
+			self.AmbientAge=0 return
+		end
+		self.AmbientAge+=delta
+		if self.AmbientAge>=8 then self.AmbientAge=0 self.AmbientPlaying=_AudioCueLogic:Play(self.Ambient) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean SkillSound(string phase, string id)
+		-- Resolve the authored audio phase for a catalog skill identity.
+		if id==nil or id=="" then return false end
+		local key="SKILL_"..phase..":"..id
+		if _AutoBattlerAdoptionCatalogLogic:GetAudioCue(key)==nil then return false end
+		_AudioCueLogic:Play(key)
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnCue(table cue, table units)
+		-- Play admitted authoritative cues after skip, pause and impact gates.
+		if cue.suppressAudio==true or _CombatReplayDirectorLogic.IsPaused then return end
+		local kind=string.upper(cue.type or "")
+		local skill=cue.visualSkillId or cue.skillId or ""
+		local source=units[cue.sourceId or cue.unitId or ""]
+		local target=units[cue.unitId or cue.targetId or ""]
+		if kind=="WINDUP" or kind=="PROJECTILE" or kind=="MANA_SKILL" then
+			local projectile=cue.basicProjectile==true or kind=="PROJECTILE"
+			if kind=="WINDUP" and projectile then return end
+			local identity=cue.basicAttackId or ""
+			if identity=="" then identity=(cue.sourceId or cue.unitId or "")..":"..skill..":"..tostring(cue.tick) end
+			if not self:Once("cast:"..identity) then return end
+			if not self:SkillSound("CAST",skill) then
+				local ruid=source~=nil and not source.avatar and (source.visual or {}).attackSfx or ""
+				if ruid~="" then _AudioCueLogic:PlayDynamic("COMBAT_MONSTER_ATTACK",ruid)
+				else
+					local magical=cue.projectileKind=="MAGIC" or string.upper(cue.damageType or "")=="MAGICAL"
+					_AudioCueLogic:Play(projectile and (magical and "MAGIC_RELEASE" or "RANGED_RELEASE") or "MELEE_SWING")
+				end
+			end
+		elseif kind=="DAMAGE" or kind=="STATUS_TICK" then
+			if (cue.amount or 0)<=0 then return end
+			if not self:SkillSound("HIT",skill) then
+				local ruid=target~=nil and not target.avatar and (target.visual or {}).damageSfx or ""
+				if ruid~="" then _AudioCueLogic:PlayDynamic("COMBAT_MONSTER_HIT",ruid)
+				else _AudioCueLogic:Play("BASIC_HIT") end
+			end
+		elseif kind=="HEAL" and (cue.amount or 0)>0 then _AudioCueLogic:Play("HEAL_BUFF")
+		elseif kind=="INSPECTION" then self:InspectionSound(cue)
+		elseif kind=="STATUS_DISPEL" then _AudioCueLogic:Play("HEAL_BUFF")
+		elseif kind=="UNIQUE_EFFECT" and cue.eventKind=="CAST" then
+			if self:Once("cast:"..(cue.sourceId or cue.unitId or "")..":"..skill..":"..tostring(cue.tick)) then self:SkillSound("CAST",skill) end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void InspectionSound(table cue)
+		-- Sound only newly applied effects or increased stacks.
+		local entry=_CombatInspectionPresenterLogic.Records[cue.unitId or ""]
+		if entry==nil or entry.data==nil then return end
+		local old={} for _,row in ipairs(entry.data.effects or {}) do old[row.key]=row.count end
+		for _,row in ipairs((cue.inspection or {}).effects or {}) do
+			if old[row.key]==nil or row.count>(old[row.key] or 0) then
+				if row.kind=="STACK" then _AudioCueLogic:PlayDynamicScaled("BUFF_APPLY","",.25)
+				elseif not self:SkillSound("HIT",row.skillId) then
+					_AudioCueLogic:Play(row.kind=="DEBUFF" and "DEBUFF_APPLY" or "BUFF_APPLY")
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ProcSound(string id, string skill, boolean impact)
+		-- Separate one stack-proc launch from its visual impact.
+		if _CombatReplayDirectorLogic.IsPaused or not self:Once((impact and "proc-hit:" or "proc:" )..id) then return end
+		if impact then
+			if not self:SkillSound("PROC",skill) then _AudioCueLogic:Play("FIRE_BURST") end
+		else _AudioCueLogic:Play("MAGIC_RELEASE") end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TrackManualCommand(string id, string command)
+		-- Retain only local user intent so server acknowledgements choose the right feedback.
+		self.ManualCommands[id]=command table.insert(self.ManualOrder,id)
+		if #self.ManualOrder>128 then self.ManualCommands[table.remove(self.ManualOrder,1)]=nil end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnResult(UIPresentationEvent event)
+		-- Decode local tracked results through the presentation envelope contract.
+		if event.Topic~="REQUEST_RESULT" then return end
+		local operation=event.Action or ""
+		local result=_UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,event.Action,event.PayloadJson,"REQUEST_RESULT")
+		if result~=nil then self:HandleResult(operation,result) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HandleResult(string operation, table result)
+		-- Acknowledge only new mutation results, never list refreshes or polling.
+		if string.sub(operation,1,3)=="Get" or string.sub(operation,1,4)=="Load"
+			or string.sub(operation,1,4)=="Poll" or operation=="SetAudioSettings" then return end
+		local id=result.clientActionId or ""
+		if id=="" or self.ResultSeen[id] then return end
+		self.ResultSeen[id]=true table.insert(self.ResultOrder,id)
+		if #self.ResultOrder>128 then self.ResultSeen[table.remove(self.ResultOrder,1)]=nil end
+		local command=self.ManualCommands[id] self.ManualCommands[id]=nil
+		if result.ok~=true then _AudioCueLogic:Play("UI_ERROR") return end
+		if operation=="ManualCommand" then
+			local sounds={REST="HEAL_BUFF",FULL_REST="HEAL_BUFF",MINIGAME_COMPLETE="UI_CONFIRM",
+				EVENT_CHOICE="UI_CONFIRM",NODE_FUNCTION_CHOICE="UI_CONFIRM",EMERGENCY_ESCAPE="UI_CONFIRM",
+				USE_CENTRAL_GATE="UI_CONFIRM",CLOSE_DUNGEON="UI_CONFIRM",ABANDON_RUN="UI_BACK"}
+			if command~=nil and sounds[command]~=nil then _AudioCueLogic:Play(sounds[command]) end
+			return
+		end
+		local key="UI_CONFIRM"
+		if string.find(operation,"Claim",1,true) then key="LOOT_PICKUP"
+		elseif string.find(operation,"Heal",1,true) or string.find(operation,"Clinic",1,true) then key="HEAL_BUFF"
+		elseif string.find(operation,"Sell",1,true) then key="COIN_PICKUP" end
+		_AudioCueLogic:Play(key)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Release this logic’s session audio and bounded event caches.
+		self:EndCombat() _AudioCueLogic:StopGroups({AMBIENT=true,NODE=true})
+		self.Ambient="" self.AmbientPlaying=false self.ResultSeen={} self.ResultOrder={}
+		self.ManualCommands={} self.ManualOrder={}
+	end
+end

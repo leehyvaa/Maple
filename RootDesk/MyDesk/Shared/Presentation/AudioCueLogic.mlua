@@ -8,6 +8,7 @@ script AudioCueLogic extends Logic
 	property number SFXVolume = 0
 	property boolean SettingsReady = false
 	property integer VoiceSerial = 0
+	property table PendingUI = nil
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -59,6 +60,12 @@ script AudioCueLogic extends Logic
 			ruid = ruidOverride
 		end
 		if string.len(ruid) ~= 32 then return false end
+		if cue.concurrencyGroup == "UI" and self._T.flushingUI ~= true then
+			if self.PendingUI == nil or cue.priority > self.PendingUI.priority then
+				self.PendingUI={key=cueKey,ruid=ruidOverride,scale=localScale,priority=cue.priority}
+			end
+			return true
+		end
 		local nowMs = math.floor(_UtilLogic.ElapsedSeconds * 1000)
 		for _, loop in pairs(self.LoopByOwner or {}) do
 			if loop.playing == true and loop.ruid == ruid then return false end
@@ -113,6 +120,17 @@ script AudioCueLogic extends Logic
 			ruid = ruid, token = self.VoiceSerial })
 		self.ActiveWindowsByGroup[group] = active
 		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Native buttons, custom widgets and screen handlers coalesce into one semantic UI sound.
+		local pending=self.PendingUI
+		self.PendingUI=nil
+		if pending==nil then return end
+		self._T.flushingUI=true
+		self:PlayDynamicScaled(pending.key,pending.ruid,pending.scale)
+		self._T.flushingUI=false
 	end
 
 	@ExecSpace("ClientOnly")
@@ -197,8 +215,38 @@ script AudioCueLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void StopGroups(table groups)
+		-- Stop only voices owned by these groups; shared RUIDs in other groups remain intact.
+		local ruids={}
+		for group,windows in pairs(self.ActiveWindowsByGroup or {}) do
+			if groups[group] then
+				for _,window in ipairs(windows) do ruids[window.ruid]=true end
+				self.ActiveWindowsByGroup[group]={}
+			end
+		end
+		local owners={}
+		for owner,loop in pairs(self.LoopByOwner or {}) do
+			if groups[loop.concurrencyGroup] then table.insert(owners,owner) ruids[loop.ruid]=true end
+		end
+		for _,owner in ipairs(owners) do self.LoopByOwner[owner]=nil end
+		local nowMs=math.floor(_UtilLogic.ElapsedSeconds*1000)
+		for ruid,_ in pairs(ruids) do
+			if self:ActiveRuidCount(ruid,nowMs)==0 then _SoundService:StopSound(ruid) end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OnSFXVolumeChanged()
 		-- Reconciles active loop playback with the current master and SFX bus values.
+		if not self.SettingsReady or self:OutputVolume(1)<=0 then
+			-- Keep loop intent for unmute; only clear one-shot voices here.
+			local ruids={}
+			for _,windows in pairs(self.ActiveWindowsByGroup or {}) do
+				for _,window in ipairs(windows) do ruids[window.ruid]=true end
+			end
+			for ruid,_ in pairs(ruids) do _SoundService:StopSound(ruid) end
+			self.ActiveWindowsByGroup={} self.PendingUI=nil
+		end
 		for _, loop in pairs(self.LoopByOwner or {}) do
 			if loop.playing == true then _SoundService:StopSound(loop.ruid) end
 			loop.playing = false
@@ -246,6 +294,9 @@ script AudioCueLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Releases all owner-scoped loops without mutating the table during iteration.
+		local groups={} for group,_ in pairs(self.ActiveWindowsByGroup or {}) do groups[group]=true end
+		self:StopGroups(groups)
+		self.PendingUI=nil
 		local owners = {}
 		for ownerKey, _ in pairs(self.LoopByOwner or {}) do table.insert(owners, ownerKey) end
 		for _, ownerKey in ipairs(owners) do self:StopLoop(ownerKey) end

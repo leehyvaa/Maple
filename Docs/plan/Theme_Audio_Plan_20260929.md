@@ -1,6 +1,6 @@
 # 테마 배경·사운드·팬더 주변 UI 정리 계획
 
-상태: 5테마 배경·차원 보스 조명의 코드/UI 및 로컬 검증 완료(2026-09-29). Maker 등록·빌드·실기는 미검증. 사운드와 팬더 사각형 원인 확인은 남아 있다.
+상태: 5테마 배경·차원 보스 조명과 사운드의 코드·데이터 연결 및 호스트 검증 완료(2026-09-30). Maker 등록·빌드·청취는 미검증. 팬더 사각형 원인 확인은 남아 있다.
 
 ## 테마 작업
 
@@ -20,7 +20,7 @@
 - `ManualThemeColorData.csv`는 기존 DEFAULT/숲·LAVA·SNOW에 RUINS·CANYON 및 LOTUS·DAMIEN·LUCID·WILL을 더한 9행이다. UNDERWATER는 협곡의 호환 ID로 유지한다. 차원 색상은 던전 이름이 아니라 실제 SPAWN의 monsterId로 선택한다.
 - 수동 탐험 지도·활동·이벤트 장면은 같은 테마 이미지를 사용한다. 선택 해제·미등록 테마에는 기존 패널을 복원하며 이전 이미지가 남지 않는다. 이미지는 Simple/AspectOnly로 표시한다.
 - `HeadlessCombatLogic.AssembleBattleResult`와 수동 전투 준비 payload에 dungeonId/themeId를 보존한다. `DungeonThemePresentationLogic`은 새 리플레이의 메타데이터를 우선하고, themeId만 있는 라이벌/복구 전투도 공통 테마 그림으로 연결한다. 구형 수동 전투만 현재 수동 뷰를 보조 조회한다.
-- 전투 배경은 맵 그림을 유지한다. 일반·히든은 맵 조명, 차원 스우는 청색 전기·데미안은 적색·루시드는 분홍·윌은 보라색 조명을 적용한다. 이 작업의 조명은 정적인 반투명 색 레이어이며 새 보스 애니메이션이나 BGM은 추가하지 않았다.
+- 전투 배경은 맵 그림을 유지한다. 일반·히든은 맵 조명, 차원 스우는 청색 전기·데미안은 적색·루시드는 분홍·윌은 보라색 조명을 적용한다. 조명은 정적인 반투명 색 레이어다. 새 보스 애니메이션은 추가하지 않았으며 BGM은 2026-09-30 사운드 작업에서 연결했다.
 - UIBuilder로 ArenaViewport/Background의 비균등 배율·오프셋을 정리하고 ThemeLighting을 추가했다. 조명은 입력을 받지 않으며 캐릭터/배치 칸 뒤에 있다. 상세·툴팁 패널은 기존 어두운 글자가 보이도록 밝은 색으로 유지한다. Stop/리플레이 교체/세션 종료 시 원래 이미지·색·표시 모드를 복원한다.
 
 ## 테마 검증 기록
@@ -34,6 +34,8 @@
 - [ ] 팬더 사각형의 실제 엔티티를 식별하고 렌더만 제거할지 결정 후 입력 회귀 확인.
 
 ## 필요한 사운드
+
+구체적인 RUID·길이·버튼 전체 적용표·노드 긴장감·평타/스킬 시점·음량/중복 제한은 [메이플 사운드 RUID·전체 화면 적용 계획](Maple_Audio_RUID_Catalog_20260929.md)을 따른다. 40개 사용 용도에 대해 공식 API로 39개 고유 오디오 RUID를 검증했으며 실제 청취 전 후보다. AudioCueData 642행과 BGMTrackData 19행, 공통 입력/탐험/전투/결과/알림의 클라이언트 재생 경로를 연결했다. 세부 소유권·검증 범위는 위 사운드 문서의 구현 절을 따른다.
 
 | 우선순위 | 종류 | 권장 구분과 재생 시점 |
 |---|---|---|
@@ -50,7 +52,10 @@
 
 ## 구현 방법과 검증
 
-Shared/Presentation/AudioCueLogic.mlua에는 쿨다운·동시 수·우선순위·SFX 음량과 루프 소유권이 있다. 버튼과 전투를 기존 cue 경로로 연결한다. AudioSettingsApplicationLogic, ClientAudioSettingsPersistenceLogic의 설정·저장을 재사용한다. BGM 전환 소유자와 음악 버스는 구현을 확인한 뒤 연결/보완한다. UI 전용 음량 버스는 필요 시 추가 계획이며 현재 제공된다고 단정하지 않는다.
+Shared/Presentation/AudioCueLogic.mlua의 쿨다운·동시 수·우선순위·SFX 음량과 루프 소유권을 재사용한다. UIAudioFeedbackLogic이 공통 입력을 연결하고 AudioCueLogic이 같은 프레임 클릭음을 합친다. GameAudioPresentationLogic은 전투·탐험·보스·결과의 소리를 선택한다. 기존 BGMStateLogic만 음악을 재생하고 AudioSettingsApplicationLogic, ClientAudioSettingsPersistenceLogic의 설정·저장을 재사용한다. UI는 SFX 버스를 쓴다.
+
+- [x] 사운드 회귀 15개, 관련 BGM·전투·아이콘·manifest 및 UI 아키텍처·전투 결과 포함 81개 호스트 테스트 통과. SoundService/입력/타이머는 테스트 대역이다.
+- [x] 일시정지·스킵·전투 종료의 전투 SFX 정리, 음소거, 같은 BGM 재시작 방지, 우편·공지 중복 억제 구현.
 
 리소스 표에 cueKey, 테마, RUID, 길이/루프, 음량, 쿨다운, 동시 수, 우선순위, 재생/정리 소유자를 기록한다. RUID는 msw-search 검색과 청취 후 확정한다. 대량 평타·스킬은 묶거나 감쇠하고 보스 중요 패턴에 우선순위를 준다.
 

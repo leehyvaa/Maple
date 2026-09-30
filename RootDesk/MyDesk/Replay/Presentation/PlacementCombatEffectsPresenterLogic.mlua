@@ -401,7 +401,11 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ShowPassiveIcon(table record, string skillId, table visual)
 		-- Permanent stat effects keep a small skill icon after their opening clip ends.
-		if record.team == "MONSTER" and _CombatInspectionPresenterLogic.Active then return end
+		if _CombatInspectionPresenterLogic.Active then
+			for _, entry in pairs(_CombatInspectionPresenterLogic.Records) do
+				if entry.record == record and entry.data ~= nil then return end
+			end
+		end
 		record.passiveIcons = record.passiveIcons or {}
 		if record.passiveIcons[skillId] ~= nil then return end
 		local ruid = visual.iconRuid or ""
@@ -784,9 +788,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 				view.GetTimers()[key] = nil
 				self:ResetHitTint(record)
 			end, math.min(0.15, _ExpeditionPresentationRuleCatalogLogic:GetNumber("HIT_RETURN_SECONDS")))
-			if not record.avatar and cue.suppressAudio ~= true then
-				_ExpeditionReplayCueSupportLogic:PlayMonsterSfx(record.monsterId, "damage")
-			end
+			-- The admitted damage cue owns sound through GameAudioPresentationLogic.
 		end
 		if outcome ~= "MISS" and outcome ~= "BLOCK" and (cue.amount or 0) > 0 and cue.suppressAudio ~= true then
 			local shakeKey = _ScreenShakePresenterLogic:ResolveHitShakeKey(cue.critical == true, cue.bossImpact == true)

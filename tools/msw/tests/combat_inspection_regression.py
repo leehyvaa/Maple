@@ -174,6 +174,7 @@ class InspectionClient(unittest.TestCase):
             Color=setmetatable({white={}},{__call=function(_,r,g,b,a) return {r=r,g=g,b=b,a=a} end})
             DataRef=function(value) return value end
             PreserveSpriteType={AspectOnly=0}
+            ImageType={Simple=0}
             UITouchUpEvent='up';UITouchEnterEvent='enter';UITouchExitEvent='exit';ButtonClickEvent='click'
             _UILogic={SetSiblingIndex=function() end}
             _UIScreenStateLogic={CurrentLayer='BASE',CurrentScreen='NODE'}

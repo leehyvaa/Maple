@@ -46,6 +46,12 @@
 
 Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`, `AudioCueData`, `LoadingTipData`, `ContextAdviceData` 다섯 표입니다. topic·context·cue·tip·advice key는 코드와 UI가 참조하는 안정 식별자이므로 교체하지 말고 새 행을 추가합니다. `ContextHelpBindingData`에는 실제 호출되는 context만 활성 행으로 둡니다. `AudioCueData`는 `cooldownMs`(재요청 제한)와 `occupancyMs`(동시 재생 점유)를 분리하며 빈 RUID는 `allowRuidOverride=true`인 동적 cue에서만 허용합니다. loop와 일회음도 같은 `concurrencyGroup` 한도를 공유하므로 RUID를 공유하는 행은 선점이 거부될 수 있습니다. `ContextAdviceData`의 `thresholdValue`, `sortOrder`, `returnAction`은 각각 조건 임계값·결정적 평가 순서·도감 닫기 복귀 action입니다. 본편 `TutorialStepData`와 별도이므로 조언 행을 바꿔도 튜토리얼 단계·지급 상태가 바뀌면 안 됩니다. `UITransitionRouteData.loadingMode`는 `NONE`, `DATA`, `SCENE`만 사용하며 실제 서버 진행률을 뜻하지 않습니다. locale key를 바꾸거나 추가하면 `ContentLocaleKeys.csv`를 갱신하고 locale 분할·UI binding 생성기를 다시 실행합니다.
 
+### 스킬·탐험 사운드 편집 계약 (2026-09-30)
+
+효과음의 단일 원본은 `AudioCueData.csv`다. 신규 MonsterSkillData.skillId 또는 UniqueSkillEvolutionData.stageSkillId를 추가할 때 `SKILL_CAST:<ID>`·`SKILL_HIT:<ID>`·`SKILL_PROC:<ID>`를 함께 등록한다. 현재 201개 ID/603개 phase cue이며 총 642행이다. 소리만 교체할 때 전투 스킬 수치/시각 리소스를 바꾸지 않는다. 새 데이터셋이나 별도 SkillAudioData는 사용하지 않는다. 기존 cueKey와 `UI_CLICK_DYNAMIC`·`COMBAT_MONSTER_*`의 동적 RUID 계약을 유지한다.
+
+BGMTrackData의 19개 상태는 기존 화면 상태에 NODE_DANGER, 5개 THEME_*, BOSS와 4개 COMBAT_차원 보스를 더한 구성이다. 페이드 시간은 `UIPresentationRuleData.BGM_FADE_SECONDS`로 조절한다. 기본음/환경음은 SFX 버스, 배경음은 BGM 버스이며 모두 master를 곱한다. 음원 존재·길이 검증 후 `game_audio_integration_regression.py`와 manifest 검증을 실행하고 Maker 청취는 별도로 진행한다.
+
 ## 무엇을 어디서 바꾸나
 
 | 바꾸려는 내용 | 주 원본 |
@@ -272,7 +278,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 4. `enabled`는 소문자 `true` 또는 `false`만 사용합니다.
 5. `*Json` 열은 JSON 한 덩어리입니다. CSV 안의 큰따옴표는 `""`처럼 두 번 적습니다.
 6. `min`/`max`, 확률 합, FK는 Catalog가 시작 시 검증합니다. 검증을 피하려고 manifest 최소 행 수를 낮추지 않습니다.
-7. RUID는 규칙 표가 아니라 `*VisualData.csv`, `PresentationAssetData.csv`, BGM 전용 `BGMTrackData.csv`, 플랫폼 슬롯 전용 `PresentationAssetVariantData.csv`에 둡니다.
+7. RUID는 규칙 표가 아니라 `*VisualData.csv`, `PresentationAssetData.csv`, SFX 전용 `AudioCueData.csv`, BGM 전용 `BGMTrackData.csv`, 플랫폼 슬롯 전용 `PresentationAssetVariantData.csv`에 둡니다.
 8. 기존 호환 ID는 삭제하지 않고 `*AliasData.csv`에서 canonical ID로 연결합니다.
 9. `.mlua`에는 한국어 문구를 직접 쓰지 않습니다. 클라이언트 화면 문구는 LocaleDataSet, 서버 DTO·우편 문구는 `SystemTextData.csv`에서 안정 key로 가져옵니다.
 10. `Locale*Data.csv`의 자동 생성된 `en` 값은 한국어 fallback으로 시작할 수 있습니다. 화면에 바로 노출되는 행은 같은 변경에서 실제 영문을 채우고, key와 Source는 바꾸지 않습니다. 수동 탐험 사건 `ui.manual.176` 이후는 영문이 채워진 상태입니다.

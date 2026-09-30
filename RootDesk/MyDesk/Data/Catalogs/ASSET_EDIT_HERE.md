@@ -290,4 +290,32 @@ UI.DISPATCH_CHOICE.DISABLED는 비개방 변이 던전의 회색 버튼 표면�
 
 ### 던전 테마 연결 (2026-09-29)
 
-숲·설원·용암·유적·협곡의 기존 등록 그림 5종을 20개 던전에서 공용 사용한다. CANYON은 UNDERWATER, VOLCANO는 LAVA, GLACIER는 SNOW의 호환 별칭이다. 개별 던전 그림을 등록하면 그 행이 우선한다. `DungeonThemePresentationLogic`은 차원 보스의 실제 monsterId로 LOTUS/DAMIEN/LUCID/WILL 색을 선택하며 맵 그림은 유지한다. BGM·새 그림·보스 애니메이션 추가는 이번 테마 변경에 포함되지 않는다. Maker 표시 확인은 미완료다.
+숲·설원·용암·유적·협곡의 기존 등록 그림 5종을 20개 던전에서 공용 사용한다. CANYON은 UNDERWATER, VOLCANO는 LAVA, GLACIER는 SNOW의 호환 별칭이다. 개별 던전 그림을 등록하면 그 행이 우선한다. `DungeonThemePresentationLogic`은 차원 보스의 실제 monsterId로 LOTUS/DAMIEN/LUCID/WILL 색을 선택하며 맵 그림은 유지한다. 새 그림·보스 애니메이션 추가는 테마 변경에 포함되지 않는다. BGM은 2026-09-30 사운드 작업에서 연결했다. Maker 표시 확인은 미완료다.
+
+## 사운드 교체 (2026-09-30)
+
+`AudioCueData.csv`는 공통 UI·탐험·결과·평타·상태와 `SKILL_CAST:<skillId>`·`SKILL_HIT:<skillId>`·`SKILL_PROC:<skillId>`를 소유한다. MonsterSkillData 151개와 고유 스킬 단계 50개의 3개 phase가 등록되어 총 642행이다. 스킬 시각 RUID를 사운드에 넣지 않는다. 음원을 교체하면 공식 API의 audioType/길이를 확인하고 occupancyMs를 길이(초×1000, 올림) 이상으로 조정한다. 동적 몬스터 음원은 MonsterVisualData의 3개 SFX 슬롯을 유지하며 COMBAT_MONSTER_* 점유 창은 3000ms이므로 더 긴 음원으로 교체할 때 정책도 조정한다.
+
+`BGMTrackData.csv`는 19개 상태/19행이다. EXPLORATION은 긴장감 있는 노드 지도, NODE_DANGER는 침략/폐쇄 경고/보스 노드, THEME_*는 5테마 활동 장면, COMBAT/BOSS/COMBAT_LOTUS·DAMIEN·LUCID·WILL은 전투다. 배경 음악은 BGMStateLogic만 재생한다. 볼륨 설정의 master/bgm/sfx와 페이드 중 음소거를 유지한다. RUID 출처·용도·청취 체크는 `Docs/plan/Maple_Audio_RUID_Catalog_20260929.md`를 따른다.
+
+## 전투 버프·디버프·스택 아이콘 (2026-09-29)
+
+`GameCatalog.cmd`의 스킬 탭과 같은 `MonsterSkillData.iconRuid`·`UniqueSkillEvolutionData.iconRuid`를 전투 상세와 대원/몬스터 머리 위에 사용한다. 일반 상태 부여와 시간제 보너스는 원인 `skillId`가 있으면 상태 스냅샷에 보존한다. 원인 스킬이 없는 과거 기록과 공통 HUD는 아래 `PresentationAssetData`의 `STATUS.*.ICON`을 사용한다. PC/mobile variant도 함께 교체한다. `MANA_REGEN_STOP`은 MANA_SEAL, `V2_ROOT`는 SLOW 아이콘을 공유한다. 미등록 상태는 STATUS.DEFAULT.ICON을 사용한다. 아래 이미지는 기존 `master/skill_icons.json`에서 검증한 정적 sprite를 재사용한다.
+
+| 상태 키 | 아이콘 원본 스킬 | RUID |
+|---|---|---|
+| `STUN` | `skill_monster_mon_evil_eye` | `f808f87cf9cb429190f1701f499b656a` |
+| `SLOW` | `unique_v2_frost_s1` | `31c30270de024b4687f79842a2344fc4` |
+| `WEAKEN` | `skill_monster_mon_green_mushroom` | `fa33af38b1a74f528aa0dcc7fff99518` |
+| `BLEED` | `skill_monster_mon_drake` | `db589e41dcbf4234b61c3ef2683388fe` |
+| `POISON` | `unique_v2_venom_s1` | `07200f3c74854022baa7ebbefdc4ad8c` |
+| `BURN` | `unique_v2_ignition_s1` | `4e32882185754890b107de2393ddcb13` |
+| `VULNERABLE` | `skill_monster_invader_g1_elite` | `ae353c168cd3486495cebeeea052aa2a` |
+| `MANA_SEAL` | `skill_monster_mon_thanatos` | `5243762cb3cf46419026d0846bd40625` |
+| `TEMP_DAMAGE_DONE` | `skill_monster_mon_manon` | `c6062d140c524b1d9d9f75c63ecd6fda` |
+| `TEMP_HEALING_DONE` | `unique_v2_vitality_s1` | `4f30579266774c469f4b867cecb74f10` |
+| `TEMP_DAMAGE_REDUCTION` | `skill_monster_mon_slime` | `4e13bdd422934dfebd884e0eea3a296f` |
+| `SHIELD` | `unique_v2_bulwark_s1` | `5932a14a6edf45bb88ff59eef61e2b47` |
+| `DEFAULT` | `unique_v2_resonance_s1` | `2d2fd410a67e4e15a3cd53e7d6c100b2` |
+
+`CombatInspectionPresenterLogic`·`PartyStatusHudPresenterLogic`은 정사각 이미지 본체를 흰색 불투명·`ImageType.Simple`·`PreserveSprite.None`으로 슬롯 RectSize에 맞춰 표시하고 버프/디버프 색을 테두리에만 적용한다. 빌더에서 Icon을 기본 어두운 반투명 패널로 만들지 않는다. Icon은 가운데 앵커·피벗, LocalPosition=(0,0)을 사용한다. 원본 32×32 스킬 이미지의 모서리 피벗을 보존하는 AspectOnly는 파란 테두리 밖으로 그림을 이동시킬 수 있으므로 슬롯에 사용하지 않는다. `build_combat_inspection.cjs`는 `PartyHPTemplate`·`MonsterHPTemplate`에 5칸짜리 InspectionStrip을 작성하며 5개 초과 시 4개 아이콘과 +N을 표시한다. 스택 숫자와 툴팁은 실제 투영값을 유지한다. 머리 위 줄은 가운데 앵커·하단 피벗을 쓰며 실제 슬롯 개수로 폭을 줄인다. 위치는 `WriteActorPosition`이 배우 높이·피벗·배율과 HP 라벨의 -28px 오프셋을 보정한다. 상세의 `Portrait/Monster`에도 흰색 불투명 Simple·원본 비율을 명시한다.

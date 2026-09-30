@@ -191,7 +191,8 @@ script CombatInspectionPresenterLogic extends Logic
 	method void Select(string id)
 		-- Selection never pauses combat or sends a gameplay command.
 		local entry=self.Records[id]
-		if not self:CanInspect() or entry==nil or entry.record.team=="PARTY" then return end
+		if not self:CanInspect() or entry==nil then return end
+		if self.SelectedId~=id then _AudioCueLogic:Play("UI_CLICK_PRIMARY") end
 		self.SelectedId=id self.Pages.Selected=1 self.HoverSlot=""
 		self:Refresh()
 		log("DE-INSPECTION SELECT unit="..id)
@@ -226,7 +227,7 @@ script CombatInspectionPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table Visual(string id)
-		-- Catalog RUIDs are reused, with a visible generic status icon for unknown legacy identities.
+		-- Skill identity wins; status-only records use the shared data-owned status artwork.
 		if self.Visuals[id]~=nil then return self.Visuals[id] end
 		local visual=_MonsterSkillCatalogLogic:GetPresentation(id)
 			or _UniqueSkillEvolutionCatalogLogic:GetPresentation(id,1)
@@ -234,7 +235,13 @@ script CombatInspectionPresenterLogic extends Logic
 		local labels={STUN="기절",SLOW="둔화",WEAKEN="공격 약화",VULNERABLE="받는 피해 증가",
 			MANA_SEAL="마나 스킬 봉인",MANA_REGEN_STOP="마나 회복 정지",V2_ROOT="이동 불가",SHIELD="보호막"}
 		visual.name=visual.name or labels[id] or id
-		if (visual.iconRuid or "")=="" then visual.iconRuid="be2df1ab4321430da2e24578b402f83a" end
+		if (visual.iconRuid or "")=="" then
+			local aliases={MANA_REGEN_STOP="MANA_SEAL",V2_ROOT="SLOW"}
+			visual.iconRuid=_PartyStatusHudPresentationCatalogLogic:GetStatusIconRuid(aliases[id] or id)
+			if (visual.iconRuid or "")=="" then
+				visual.iconRuid=_PartyStatusHudPresentationCatalogLogic:GetDefaultStatusIconRuid()
+			end
+		end
 		self.Visuals[id]=visual
 		return visual
 	end
@@ -262,6 +269,10 @@ script CombatInspectionPresenterLogic extends Logic
 	method void RenderSlots(Entity parent, string id, table rows, integer start, integer count, boolean overhead)
 		-- Four overhead effects plus +N; all effects remain accessible through paged details.
 		if not isvalid(parent) then return end
+		if overhead then
+			-- Center the visible icons, including +N, instead of reserving five slots on one side.
+			parent.UITransformComponent.RectSize=Vector2(math.max(1,math.min(count,#rows))*29-2,27)
+		end
 		for index=1,count do
 			local entity=parent:GetChildByName("Slot"..tostring(index))
 			if not isvalid(entity) then continue end
@@ -274,7 +285,12 @@ script CombatInspectionPresenterLogic extends Logic
 				local visual=self:Visual(row.skillId)
 				local icon=entity:GetChildByName("Icon")
 				icon.SpriteGUIRendererComponent.ImageRUID=DataRef(visual.iconRuid)
-				icon.SpriteGUIRendererComponent.PreserveSprite=PreserveSpriteType.AspectOnly
+				icon.SpriteGUIRendererComponent.Type=ImageType.Simple
+				icon.SpriteGUIRendererComponent.Color=Color.white
+				icon.SpriteGUIRendererComponent.LocalScale=Vector2(1,1)
+				icon.SpriteGUIRendererComponent.LocalPosition=Vector2(0,0)
+				-- Catalog icons are square; discard their corner pivot so art fills the centered slot rect.
+				icon.SpriteGUIRendererComponent.PreserveSprite=PreserveSpriteType.None
 				icon.Enable=not slot.overflow
 				entity.SpriteGUIRendererComponent.Color=row.kind=="DEBUFF" and Color(.7,.2,.3,1) or Color(.15,.5,.7,1)
 				entity:GetChildByName("Count").TextGUIRendererComponent.Text=slot.overflow and ("+"..tostring(#rows-count+1))
@@ -322,6 +338,12 @@ script CombatInspectionPresenterLogic extends Logic
 		local avatar=portrait:GetChildByName("Avatar")
 		local monster=portrait:GetChildByName("Monster")
 		avatar.Enable=record.avatar monster.Enable=not record.avatar
+		-- Portraits are artwork, not tinted/sliced panel surfaces (also reset reused views).
+		monster.SpriteGUIRendererComponent.Type=ImageType.Simple
+		monster.SpriteGUIRendererComponent.Color=Color.white
+		monster.SpriteGUIRendererComponent.LocalScale=Vector2(1,1)
+		monster.SpriteGUIRendererComponent.LocalPosition=Vector2(0,0)
+		monster.SpriteGUIRendererComponent.PreserveSprite=PreserveSpriteType.AspectOnly
 		local portraitKey="portrait:"..name
 		if self._T[portraitKey]~=id then
 			self._T[portraitKey]=id
@@ -394,7 +416,7 @@ script CombatInspectionPresenterLogic extends Logic
 		if boss==nil or boss.record.dead then self:NextBoss() end
 		self:Panel("Boss",self.BossId) self:Panel("Selected",self.SelectedId)
 		for id,entry in pairs(self.Records) do
-			if entry.record.team~="PARTY" and isvalid(entry.record.hpText) then
+			if isvalid(entry.record.hpText) then
 				local strip=entry.record.hpText:GetChildByName("InspectionStrip")
 				if isvalid(strip) then
 					local rows=self:Effects(entry)
@@ -424,6 +446,7 @@ script CombatInspectionPresenterLogic extends Logic
 		-- Eight independent flights maximum. No damage, timers or actor-motion overrides.
 		local id=cue.procId or ""
 		if id~="" and self.SeenProcs[id] then return end
+		_GameAudioPresentationLogic:ProcSound(id,cue.skillId or "",false)
 		if id~="" then self.SeenProcs[id]=true end
 		if #self.Bursts>=8 then return end
 		local from,to=self.Records[cue.sourceId],self.Records[cue.targetId]
@@ -447,7 +470,7 @@ script CombatInspectionPresenterLogic extends Logic
 		if cue.sourceId==cue.targetId then start=start+Vector2(0,100) end
 		transform.anchoredPosition=start effect.Enable=true
 		_UILogic:SetSiblingIndex(transform,1000000)
-		table.insert(self.Bursts,{entity=effect,start=start,finish=finish,elapsed=0,hit=hit,impact=false})
+		table.insert(self.Bursts,{entity=effect,start=start,finish=finish,elapsed=0,hit=hit,impact=false,procId=id,skillId=cue.skillId or ""})
 		_PlacementCombatEffectsPresenterLogic:ShowCue(cue.targetId,tostring(cue.count).." 스택 발동!",Color(1,.8,.25,1))
 		log("DE-INSPECTION STACK_PROC skill="..cue.skillId.." target="..cue.targetId.." count="..tostring(cue.count))
 	end
@@ -477,6 +500,7 @@ script CombatInspectionPresenterLogic extends Logic
 				burst.start.x+(burst.finish.x-burst.start.x)*progress,
 				burst.start.y+(burst.finish.y-burst.start.y)*progress+math.sin(progress*math.pi)*40)
 			if progress>=1 and not burst.impact then
+				_GameAudioPresentationLogic:ProcSound(burst.procId or "",burst.skillId or "",true)
 				burst.impact=true burst.entity.SpriteGUIRendererComponent.ImageRUID=DataRef(burst.hit)
 				burst.entity.SpriteGUIRendererComponent.AnimClipPlayType=SpriteAnimClipPlayType.Onetime
 				burst.entity.UITransformComponent.RectSize=Vector2(210,210)

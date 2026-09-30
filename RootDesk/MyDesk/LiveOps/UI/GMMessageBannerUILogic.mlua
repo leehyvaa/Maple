@@ -4,6 +4,8 @@ script GMMessageBannerUILogic extends Logic
 	property Entity BannerRoot = "84b8eabc-3e47-4dc0-aaf9-500c21bd51e6"
 	property TextGUIRendererComponent MessageText = "a51040c0-ec6b-4802-9975-a94022e32b1b"
 	property integer HideTimerId = 0
+	property table HeardMessages = {}
+	property table HeardOrder = {}
 
 	@ExecSpace("ClientOnly")
 	method void Show(string messageId, string message, integer showSeconds)
@@ -11,6 +13,11 @@ script GMMessageBannerUILogic extends Logic
 		if self.HideTimerId > 0 then _TimerService:ClearTimer(self.HideTimerId) end
 		self.MessageText.Text = message
 		self.BannerRoot.Enable = true
+		if messageId~="" and not self.HeardMessages[messageId] then
+			self.HeardMessages[messageId]=true table.insert(self.HeardOrder,messageId)
+			if #self.HeardOrder>128 then self.HeardMessages[table.remove(self.HeardOrder,1)]=nil end
+			_AudioCueLogic:Play("UI_NOTICE_BANNER")
+		end
 		self.HideTimerId = _TimerService:SetTimerOnce(function() self.HideTimerId = 0 self.BannerRoot.Enable = false end, math.max(1, showSeconds))
 		if not Environment:IsPublishedPlay() then log("DE-P2 GM_MESSAGE_SHOW id=" .. messageId) end
 	end
@@ -28,6 +35,7 @@ script GMMessageBannerUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Clears the banner timer owned by this logic.
+		self.HeardMessages={} self.HeardOrder={}
 		if self.HideTimerId > 0 then _TimerService:ClearTimer(self.HideTimerId) self.HideTimerId = 0 end
 	end
 

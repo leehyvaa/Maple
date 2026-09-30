@@ -1,0 +1,268 @@
+"""Authored audio adapters/catalogs with native sound, timer and UI event ports."""
+import csv
+import sys
+import unittest
+from pathlib import Path
+ROOT=Path(__file__).resolve().parents[4]
+sys.path.insert(0,str(ROOT/'tools/msw'))
+from mlua_test_harness import create_harness
+
+def rows(name):
+    with (ROOT/'RootDesk/MyDesk/Data/Catalogs'/f'{name}.csv').open(encoding='utf-8-sig',newline='') as f:
+        return list(csv.DictReader(f))
+
+class GameAudio(unittest.TestCase):
+    def setUp(self):
+        self.h=create_harness()
+        lua=self.h.lua
+        tables={}
+        for name in ['AudioCueData','BGMTrackData']:
+            data=rows(name)
+            tables[name]=lua.table_from({'GetRowCount':lambda _,r=data:len(r),
+                'GetCell':lambda _,i,c,r=data:r[int(i)-1][c]})
+        lua.globals()._DataService=lua.table_from({'GetTable':lambda _,n:tables.get(n)})
+        for name in ['AutoBattlerAdoptionCatalogLogic','AudioCueLogic','GameAudioPresentationLogic','BGMStateLogic','UIAudioFeedbackLogic']:
+            self.h.load_class(name)
+        self.h.load_class('UIPresentationFeatureCatalogLogic',{'BuildBGMTracks'})
+        lua.execute('''
+            played={}; stopped={}; music={}; timers={};volume=0
+            _UtilLogic.ElapsedSeconds=10
+            _SoundService={LoadSound=function() end,
+                PlaySound=function(_,id,v) table.insert(played,{id=id,volume=v}) end,
+                StopSound=function(_,id) table.insert(stopped,id) end,
+                PlayBGM=function(_,id,v) table.insert(music,id);volume=v end,
+                SetBGMVolume=function(_,v) volume=v end,
+                StopBGM=function() volume=0 end}
+            _TimerService={SetTimerRepeat=function(_,fn) table.insert(timers,fn);return #timers end,
+                ClearTimer=function(_,id) timers[id]=false end}
+            _UIPresentationRuleCatalogLogic={GetNumber=function() return .5 end}
+            _UIScreenStateLogic={CurrentScreen='HOME'}
+            _CombatReplayDirectorLogic={IsPaused=false}
+            _ManualExplorationPresentationCatalogLogic={GetThemeForDungeon=function(_,id)
+                return {themeId=({boss_dimensional_forest='LOTUS',boss_dimensional_snow='DAMIEN',
+                    boss_dimensional_lava='LUCID',boss_dimensional_ruins='WILL',DUN_LOW_LAVA='LAVA'})[id] or 'DEFAULT'} end}
+            _UIPresentationEventBusLogic={DecodePresentationEnvelope=function(_,topic,action,payload) return payload end}
+            a=_AudioCueLogic;g=_GameAudioPresentationLogic;b=_BGMStateLogic;u=_UIAudioFeedbackLogic
+            a:OnBeginPlay();a.SettingsReady=true;a.MasterVolume=1;a.SFXVolume=1
+            b:OnBeginPlay();b:OnVolumeSettingsChanged(1,1,true)
+            function advance(seconds)
+                _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+seconds
+                for _,fn in pairs(timers) do if fn then fn() end end
+            end
+            function lastId() return played[#played].id end
+            function ruid(key) return _AutoBattlerAdoptionCatalogLogic:GetAudioCue(key).ruid end
+        ''')
+
+    def test_all_201_skills_have_three_verified_audio_phases(self):
+        cue={r['cueKey']:r for r in rows('AudioCueData')}
+        doc=(ROOT/'Docs/plan/Maple_Audio_RUID_Catalog_20260929.md').read_text(encoding='utf-8')
+        import re
+        verified=dict((ruid,float(seconds)) for ruid,seconds in re.findall(r'\[`([a-f0-9]{32})`\].*?\| effect / ([0-9.]+)초',doc))
+        ids=[r['skillId'] for r in rows('MonsterSkillData')]+[r['stageSkillId'] for r in rows('UniqueSkillEvolutionData')]
+        self.assertEqual(len(ids),201)
+        for id in ids:
+            for phase in ['CAST','HIT','PROC']:
+                entry=cue[f'SKILL_{phase}:{id}']
+                self.assertIn(entry['ruid'],verified)
+                self.assertGreaterEqual(int(entry['occupancyMs']),round(verified[entry['ruid']]*1000))
+        self.h.lua.execute("assert(_AutoBattlerAdoptionCatalogLogic:EnsureAudioLoaded());assert(b:StateCount()==19)")
+
+    def test_ui_custom_native_and_back_coalesce(self):
+        self.h.lua.execute('''
+            a:Play('UI_CLICK_PRIMARY');a:PlayDynamic('UI_CLICK_DYNAMIC',ruid('UI_CLICK'))
+            a:Play('UI_BACK');assert(#played==0)
+            a:OnUpdate(.01);assert(#played==1 and lastId()==ruid('UI_BACK'))
+            a.MasterVolume=0;a:Play('UI_CONFIRM');a:OnUpdate(.01);assert(#played==1)
+        ''')
+
+    def test_bgm_same_resource_and_node_repaint_do_not_restart(self):
+        self.h.lua.execute('''
+            b:ApplyNavigation('SHOW_BASE','HOME');assert(#music==1)
+            b:ApplyNavigation('','MANAGEMENT');assert(#music==1)
+            _UIScreenStateLogic.CurrentScreen='MANUAL_DUNGEON'
+            g:ObserveManual({environment={}},'DUN_LOW_LAVA',false)
+            advance(.3);advance(.3);local count=#music
+            for i=1,20 do g:ObserveManual({environment={}},'DUN_LOW_LAVA',false) end
+            assert(#music==count and b.CurrentState=='EXPLORATION')
+            g:ObserveManual({environment={invasionActive=true}},'DUN_LOW_LAVA',false)
+            assert(b.CurrentState=='NODE_DANGER')
+        ''')
+
+    def test_four_dimensional_boss_tracks_and_generic_boss(self):
+        self.h.lua.execute('''
+            _UIScreenStateLogic.CurrentScreen='NODE'
+            for id,theme in pairs({forest='LOTUS',snow='DAMIEN',lava='LUCID',ruins='WILL'}) do
+                g:BeginCombat({cues={{type='SPAWN',boss=true,monsterId='boss_dimensional_'..id}}})
+                assert(g.CombatMusic=='COMBAT_'..theme)
+                assert(b:ResolveState('START_MANUAL_REPLAY','NODE')=='COMBAT_'..theme)
+            end
+            g:BeginCombat({cues={{type='SPAWN',boss=true,monsterId='ordinary_boss'}}});assert(g.CombatMusic=='BOSS')
+            g:EndCombat();assert(g.CombatMusic=='')
+        ''')
+
+    def test_mute_during_fade_and_restore_use_live_music_bus(self):
+        self.h.lua.execute('''
+            b:ApplyState('HOME');b:ApplyState('COMBAT');advance(.1)
+            b:OnVolumeSettingsChanged(0,1,true);assert(volume==0)
+            advance(.1);assert(volume==0);advance(.4);assert(volume==0)
+            b:OnVolumeSettingsChanged(.5,.4,true);advance(.4)
+            assert(math.abs(volume-.32*.5*.4)<.0001)
+            b:OnEndPlay();assert(volume==0)
+        ''')
+
+    def test_skipped_paused_and_cast_identity_gate(self):
+        self.h.lua.execute('''
+            local c={type='MANA_SKILL',unitId='p',tick=1,skillId='unique_v2_frost_s1'}
+            c.suppressAudio=true;g:OnCue(c,{});assert(#played==0)
+            c.suppressAudio=false;_CombatReplayDirectorLogic.IsPaused=true;g:OnCue(c,{});assert(#played==0)
+            _CombatReplayDirectorLogic.IsPaused=false;g:OnCue(c,{})
+            assert(#played==1 and lastId()==ruid('SKILL_CAST:unique_v2_frost_s1'))
+            advance(4);g:OnCue(c,{});assert(#played==1)
+            g:EndCombat();g:OnCue(c,{});assert(#played==2)
+        ''')
+
+    def test_damage_and_heal_only_after_valid_result_and_monster_override(self):
+        self.h.lua.execute('''
+            local target={avatar=false,visual={damageSfx='12345678901234567890123456789012'}}
+            g:OnCue({type='MISS',targetId='m',amount=10},{m=target});assert(#played==0)
+            g:OnCue({type='DAMAGE',targetId='m',amount=0},{m=target});assert(#played==0)
+            g:OnCue({type='DAMAGE',targetId='m',amount=10},{m=target})
+            assert(#played==1 and lastId()==target.visual.damageSfx)
+            advance(4);g:OnCue({type='HEAL',amount=20},{})
+            assert(lastId()==ruid('HEAL_BUFF'))
+        ''')
+
+    def test_status_snapshot_refresh_does_not_replay_sound(self):
+        self.h.lua.execute('''
+            local old={key='poison',kind='DEBUFF',count=1,skillId='unique_v2_venom_s1'}
+            _CombatInspectionPresenterLogic.Records={m={data={effects={old}}}}
+            g:OnCue({type='INSPECTION',unitId='m',inspection={effects={old}}},{})
+            assert(#played==0)
+            local row={key='shield',kind='BUFF',count=1,skillId='unique_v2_bulwark_s1'}
+            g:OnCue({type='INSPECTION',unitId='m',inspection={effects={old,row}}},{})
+            assert(#played==1 and lastId()==ruid('SKILL_HIT:unique_v2_bulwark_s1'))
+        ''')
+
+    def test_request_feedback_ignores_poll_and_deduplicates_response(self):
+        # Use the authored subscriber and real envelope guard, not a permissive decoder port.
+        import re
+        source=(ROOT/'RootDesk/MyDesk/Shared/Presentation/GameAudioPresentationLogic.mlua').read_text(encoding='utf-8')
+        body=re.search(r'handler OnResult\(UIPresentationEvent event\)\n(.*?)\n\tend',source,re.S).group(1)
+        self.h.lua.globals().g.OnResult=self.h.lua.eval('function(self,event)\n'+body+'\nend')
+        self.h.load_class('UIPresentationEventBusLogic',{'DecodePresentationEnvelope'})
+        self.h.lua.execute('''
+            local e={Topic='REQUEST_RESULT',Action='GetDispatchData',PayloadJson=_HttpService:JSONEncode({ok=true,clientActionId='read'})}
+            g:OnResult(e);assert(a.PendingUI==nil)
+            e.Action='CommitOperatorAction';e.PayloadJson=_HttpService:JSONEncode({ok=false,clientActionId='action'})
+            g:OnResult(e);a:OnUpdate(.01);assert(lastId()==ruid('UI_ERROR'))
+            advance(4);g:OnResult(e);a:OnUpdate(.01);assert(#played==1)
+            e.PayloadJson=_HttpService:JSONEncode({ok=true,clientActionId='action2'})
+            g:OnResult(e);a:OnUpdate(.01);assert(lastId()==ruid('UI_CONFIRM'))
+        ''')
+
+    def test_environment_stops_on_navigation_and_proc_phases_once(self):
+        self.h.lua.execute('''
+            _UIScreenStateLogic.CurrentScreen='MANUAL_DUNGEON';g.Theme='LAVA';g:SetActivity(true)
+            g:OnUpdate(8);assert(lastId()==ruid('LAVA_AMBIENT'))
+            local count=#played;_UIScreenStateLogic.CurrentScreen='HOME';g:OnUpdate(80);assert(#played==count)
+            assert(stopped[#stopped]==ruid('LAVA_AMBIENT'))
+            advance(10);g:ProcSound('p1','unique_v2_lightning_s1',false)
+            g:ProcSound('p1','unique_v2_lightning_s1',true)
+            assert(lastId()==ruid('SKILL_PROC:unique_v2_lightning_s1'))
+            count=#played;advance(10);g:ProcSound('p1','unique_v2_lightning_s1',true);assert(#played==count)
+        ''')
+
+    def test_manual_acknowledgements_and_danger_survive_activity(self):
+        self.h.lua.execute('''
+            _UIScreenStateLogic.CurrentScreen='MANUAL_DUNGEON'
+            g:ObserveManual({environment={invasionActive=true}},'DUN_LOW_LAVA',false)
+            g:SetActivity(true);assert(g.NodeMusic=='THEME_LAVA')
+            g:SetActivity(false);assert(g.NodeMusic=='NODE_DANGER')
+            g:TrackManualCommand('rest','REST');assert(#played==0)
+            g:HandleResult('ManualCommand',{clientActionId='rest',ok=true})
+            assert(lastId()==ruid('HEAL_BUFF'))
+            g:TrackManualCommand('wait','WAIT');g:HandleResult('ManualCommand',{clientActionId='wait',ok=true})
+            assert(#played==1)
+            g:TrackManualCommand('bad','REST');g:HandleResult('ManualCommand',{clientActionId='bad',ok=false})
+            a:OnUpdate(.01);assert(lastId()==ruid('UI_ERROR'))
+        ''')
+
+    def test_group_cleanup_mute_and_invalid_ui_override(self):
+        self.h.lua.execute('''
+            a:Play('MELEE_SWING');a:Play('UI_CONFIRM');a:OnUpdate(.01)
+            g:StopCombatSounds();assert(stopped[1]==ruid('MELEE_SWING'))
+            assert(#a.ActiveWindowsByGroup.UI==1)
+            a:Play('UI_CLICK_PRIMARY');assert(not a:PlayDynamic('UI_CLICK_DYNAMIC','invalid'))
+            assert(a.PendingUI.key=='UI_CLICK_PRIMARY')
+            a.MasterVolume=0;a:OnSFXVolumeChanged()
+            assert(a.PendingUI==nil and next(a.ActiveWindowsByGroup)==nil)
+            assert(stopped[#stopped]==ruid('UI_CONFIRM'))
+        ''')
+
+    def test_actual_presenter_waits_for_impact_and_replay_pause_cleans_voices(self):
+        self.h.load_class('PlacementCombatPresenterLogic',{'ApplyCue'})
+        self.h.load_class('CombatReplayDirectorLogic',{'SetPaused','Skip','StopReplay'})
+        self.h.lua.execute('''
+            local view=_PlacementCombatPresenterLogic
+            view.Active=true;view.Units={};view.ImpactJobs={}
+            local blocked=true
+            _PlacementCombatEffectsPresenterLogic={QueueImpact=function() return blocked end,
+                BeginBasicImpact=function() end}
+            _CombatInspectionPresenterLogic.Apply=function() end
+            local hit={type='DAMAGE',targetId='m',sourceId='p',amount=10,tick=3}
+            view:ApplyCue('test',hit);assert(#played==0)
+            blocked=false;view:ApplyCue('test',hit);assert(lastId()==ruid('BASIC_HIT'))
+            _CombatReplayDirectorLogic:SetPaused(true);assert(stopped[#stopped]==ruid('BASIC_HIT'))
+            view:ApplyCue('test',hit);assert(#played==1)
+            _CombatReplayDirectorLogic.IsPaused=false
+            advance(4)
+            view:ApplyCue('test',{type='WINDUP',sourceId='p',tick=4,basicAttackId='x',basicProjectile=true})
+            assert(#played==1)
+            view:ApplyCue('test',{type='PROJECTILE',sourceId='p',tick=5,basicAttackId='x',projectileKind='MAGIC'})
+            assert(lastId()==ruid('MAGIC_RELEASE'))
+            advance(4);view:ApplyCue('test',{type='PROJECTILE',sourceId='p',tick=5,basicAttackId='x',projectileKind='MAGIC'})
+            assert(#played==2)
+            _CombatReplayDirectorLogic:Skip();assert(stopped[#stopped]==ruid('MAGIC_RELEASE'))
+        ''')
+
+    def test_mail_and_announcement_refresh_do_not_repeat_notifications(self):
+        self.h.load_class('NotificationBadgeLogic',{'SetSourceCount'})
+        self.h.load_class('GMMessageBannerUILogic',{'Show'})
+        self.h.lua.execute('''
+            local badge=_NotificationBadgeLogic
+            badge.Ready=true;badge.Definitions={MAIL_UNCLAIMED={}};badge.SourceCounts={MAIL_UNCLAIMED={}}
+            badge.RenderAll=function() end
+            badge:SetSourceCount('SERVER_SUMMARY','MAIL_UNCLAIMED',2);assert(a.PendingUI==nil)
+            badge:SetSourceCount('SERVER_SUMMARY','MAIL_UNCLAIMED',3);a:OnUpdate(.01);assert(#played==1)
+            advance(4);badge:SetSourceCount('SERVER_SUMMARY','MAIL_UNCLAIMED',3);a:OnUpdate(.01);assert(#played==1)
+            local notice=_GMMessageBannerUILogic
+            notice.MessageText={};notice.BannerRoot={};_TimerService.SetTimerOnce=function() return 1 end
+            notice:Show('n1','message',3);a:OnUpdate(.01);assert(#played==2)
+            advance(4);notice:Show('n1','message',3);a:OnUpdate(.01);assert(#played==2)
+        ''')
+
+    def test_dynamic_ui_buttons_bind_once_and_disconnect(self):
+        self.h.lua.execute('''
+            for _,key in ipairs({'EntityAddChildrenEvent','EntityEndPlayEvent','ButtonClickEvent','UITouchEnterEvent',
+              'UITouchExitEvent','UITouchDownEvent','UITouchUpEvent','UITouchBeginDragEvent','SliderValueChangedEvent','TextInputSubmitEvent','TextInputEndEditEvent'}) do _G[key]=key end
+            function entity(id,button)
+                local e={Id=id,Name=id,Children={ToTable=function(self) return self end},EnabledInHierarchy=true,events={},ButtonComponent=button and {} or nil}
+                function e:ConnectEvent(kind,fn) self.events[kind]=fn return fn end
+                function e:DisconnectEvent(kind,fn) self.events[kind]=nil end
+                return e
+            end
+            local root=entity('ui',false);local button=entity('Close',true);root.Children={button,ToTable=function(self) return self end}
+            _EntityService={GetEntityByPath=function() return root end}
+            u:OnUpdate(.01);local handler=button.events.ButtonClickEvent;u:BindTree(root)
+            assert(button.events.ButtonClickEvent==handler)
+            handler({});a:OnUpdate(.01);assert(lastId()==ruid('UI_BACK'))
+            local clone=entity('CloneButton',true);root.events.EntityAddChildrenEvent({AddedChildren=clone})
+            u:OnUpdate(.01);assert(clone.events.ButtonClickEvent~=nil)
+            advance(4);clone.TextInputComponent={Text='before'}
+            u:Unbind(clone.Id);u:BindTree(clone)
+            clone.events.TextInputEndEditEvent({text='after'});a:OnUpdate(.01);assert(lastId()==ruid('UI_CLICK_PRIMARY'))
+            local count=#played;advance(4);clone.events.TextInputEndEditEvent({text='after'});a:OnUpdate(.01);assert(#played==count)
+            u:OnEndPlay();assert(next(root.events)==nil and next(clone.events)==nil and next(u.Bound)==nil)
+        ''')
+
+if __name__=='__main__': unittest.main(verbosity=2)

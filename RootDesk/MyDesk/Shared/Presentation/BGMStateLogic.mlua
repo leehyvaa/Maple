@@ -93,9 +93,9 @@ script BGMStateLogic extends Logic
 		-- Maps every canonical screen route to a stable music state while overlays preserve their owner state.
 		if screen == "RULE_CODEX" or screen == "SETTINGS" or screen == "MEMBER_DETAIL" or screen == "APPEARANCE" then return self.CurrentState end
 		local actionState = self.StateByAction ~= nil and self.StateByAction[action] or nil
-		if actionState ~= nil then return actionState end
+		if actionState ~= nil then return _GameAudioPresentationLogic:ResolveMusic(actionState,screen) end
 		local screenState = self.StateByScreen ~= nil and self.StateByScreen[screen] or nil
-		if screenState ~= nil then return screenState end
+		if screenState ~= nil then return _GameAudioPresentationLogic:ResolveMusic(screenState,screen) end
 		log_warning("DE-AUDIO BGM_ROUTE_UNKNOWN action=" .. tostring(action) .. " screen=" .. tostring(screen))
 		return ""
 	end
@@ -141,6 +141,13 @@ script BGMStateLogic extends Logic
 		self.Generation += 1
 		local generation = self.Generation
 		if self.TimerId > 0 then _TimerService:ClearTimer(self.TimerId) self.TimerId = 0 end
+		if selected.ruid == self.CurrentRuid then
+			self.CurrentState = stateKey
+			self.CurrentBaseVolume = selected.volume
+			self.FadeOutputVolume = self:OutputVolume(selected.volume)
+			_SoundService:SetBGMVolume(self.FadeOutputVolume)
+			return
+		end
 		local fadeSeconds = _UIPresentationRuleCatalogLogic:GetNumber("BGM_FADE_SECONDS")
 		if fadeSeconds <= 0 then fadeSeconds = 0.45 end
 		local previousRuid = self.CurrentRuid
@@ -168,7 +175,7 @@ script BGMStateLogic extends Logic
 			local half = fadeSeconds / 2
 			if not switched then
 				local ratio = math.min(1, elapsed / half)
-				self.FadeOutputVolume = previousOutputVolume * (1 - ratio)
+				self.FadeOutputVolume = math.min(previousOutputVolume,self:OutputVolume(previousBaseVolume)) * (1 - ratio)
 				_SoundService:SetBGMVolume(self.FadeOutputVolume)
 				if elapsed >= half then
 					switched = true
@@ -198,7 +205,7 @@ script BGMStateLogic extends Logic
 		self.MasterVolume = math.max(0, math.min(1, masterVolume))
 		self.BGMVolume = math.max(0, math.min(1, bgmVolume))
 		self.SettingsReady = ready == true
-		if self.CurrentRuid ~= "" and self.TimerId <= 0 then
+		if self.CurrentRuid ~= "" then
 			self.FadeOutputVolume = self:OutputVolume(self.CurrentBaseVolume)
 			_SoundService:SetBGMVolume(self.FadeOutputVolume)
 		end
@@ -212,6 +219,7 @@ script BGMStateLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method number OutputVolume(number baseVolume)
 		-- Computes the clamped master-times-BGM bus output for one track.
+		if not self.SettingsReady then return 0 end
 		return math.max(0, math.min(1, baseVolume * self.MasterVolume * self.BGMVolume))
 	end
 

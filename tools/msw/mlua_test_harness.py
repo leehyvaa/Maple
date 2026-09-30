@@ -320,6 +320,13 @@ def create_harness():
     -- Operational storage is a port for unrelated use-case fixtures. Live-release tests
     -- replace it with the authored flag implementation and failing storage responses.
     _OperationalFlagLogic = { IsFeatureEnabled = function() return true end }
+    -- Audio is an output port for non-audio fixtures; audio integration tests load the authored classes.
+    _AudioCueLogic = {Play=function() return false end, PlayDynamic=function() return false end,
+        PlayDynamicScaled=function() return false end}
+    _GameAudioPresentationLogic = setmetatable({}, {__index=function(_,key)
+        if key == 'ResolveMusic' then return function(_,base) return base end end
+        return function() end
+    end})
     local sequence = 0
     _UtilLogic = { NewGuid = function() sequence = sequence + 1; return 'server-guid-' .. sequence end }
     _PersistenceDomainRegistryLogic = { ResourcesKey = 'Resources', PendingJobsKey = 'PendingJobs', CharactersKey = 'Characters', InventoryKey = 'Inventory' }

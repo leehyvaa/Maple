@@ -256,6 +256,7 @@ script CombatReplayDirectorLogic extends Logic
 		-- Suspends or resumes replay timing without changing authoritative data.
 		self.IsPaused = paused
 		if paused then
+			_GameAudioPresentationLogic:StopCombatSounds()
 			if self.TimerId > 0 then
 				_TimerService:ClearTimer(self.TimerId)
 			end
@@ -268,6 +269,7 @@ script CombatReplayDirectorLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Skip()
 		-- Publishes only terminal cues so HP, death, and settlement state remain correct.
+		_GameAudioPresentationLogic:StopCombatSounds()
 		if self.ReplayData == nil then
 			return
 		end
