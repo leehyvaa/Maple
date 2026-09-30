@@ -247,6 +247,7 @@ script SkillLoadoutUILogic extends Logic
 		if self.SelectedSlot == 6 and (not self:IsHeadquartersSkillEditParent() or self:HasActiveJob()) then
 				detail ..= "\n" .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.hq_only")
 		end
+		if self.Confirming and self.SelectedSlot ~= 6 then detail = self:MasteryRefundConfirmation() end
 		self:Find("Detail").TextGUIRendererComponent.Text = detail
 		for index = 1, 4 do
 			local candidate = self.Candidates[(self.Page - 1) * 4 + index]
@@ -311,6 +312,8 @@ script SkillLoadoutUILogic extends Logic
 		if not self.IsOpen or self.PendingId ~= "" or not self:CanChange() or self.SelectedSkillId == "" then return end
 		if not self.Confirming then
 			self.Confirming = true
+			local confirmation = self:MasteryRefundConfirmation()
+			local amountLine = string.match(confirmation, "^[^\n]*") or ""
 				self:Status((self.SelectedSlot == 6 and _PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.unique_slot_short")
 					or string.format(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.slot_short"), tostring(self.SelectedSlot)))
 					.. ": " .. self.Entries[self.SelectedSlot].name .. " → "
@@ -319,7 +322,7 @@ script SkillLoadoutUILogic extends Logic
 						and (_UniqueSkillEvolutionCatalogLogic:Get(self.SelectedSkillId, 1) ~= nil
 							and "ui.skillchoice.loadout.confirm_fifth_unique_body" or "ui.skillchoice.loadout.confirm_fifth_stone_body")
 						or self.SelectedSlot == 6 and "ui.skillchoice.loadout.confirm_unique_body" or "ui.skillchoice.loadout.confirm_stone_body")
-					.. "\n" .. self:MasteryRefundConfirmation())
+					.. (amountLine ~= "" and (" · " .. amountLine) or ""))
 			self:Render()
 			return
 		end
@@ -330,15 +333,18 @@ script SkillLoadoutUILogic extends Logic
 			self:Status(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.saving"))
 		self:Render()
 		if self.SelectedSlot == 6 then
+			_ExpeditionMaintenanceUILogic:TrackChildSkillMutation("EquipUniqueSkill", self.PendingId, self.CharacterId, self.ParentScreen)
 			_GameRequestBridgeCharacterLogic:RequestEquipUniqueSkill(bridge, self.CharacterId, self.SelectedSkillId,
 				self.Snapshot.characterDataVersion, self.PendingId)
 			return
 		end
 		if self.SelectedSlot == 5 and _UniqueSkillEvolutionCatalogLogic:Get(self.SelectedSkillId, 1) ~= nil then
+			_ExpeditionMaintenanceUILogic:TrackChildSkillMutation("EquipFifthSlotUniqueSkill", self.PendingId, self.CharacterId, self.ParentScreen)
 			_GameRequestBridgeCharacterLogic:RequestEquipFifthSlotUniqueSkill(bridge, self.CharacterId, self.SelectedSkillId,
 				self.Snapshot.characterDataVersion, self.PendingId)
 			return
 		end
+		_ExpeditionMaintenanceUILogic:TrackChildSkillMutation("UseSkillStone", self.PendingId, self.CharacterId, self.ParentScreen)
 		_GameRequestBridgeCharacterLogic:RequestUseSkillStone(bridge, self.CharacterId, self.SelectedSkillId,
 			"slot" .. tostring(self.SelectedSlot), self.Snapshot.inventory.dataVersion, self.PendingId)
 	end
@@ -363,7 +369,7 @@ script SkillLoadoutUILogic extends Logic
 				local response = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, "SKILL_REFUND_RESULT")
 				local refund = response ~= nil and response.masteryRefund or nil
 				if refund ~= nil and refund.duplicate ~= true then
-					feedback ..= "\n" .. (refund.preserved and _PresentationCopyCatalogLogic:Text("ui.skillmastery.same_skill")
+					feedback = feedback .. "\n" .. (refund.preserved and _PresentationCopyCatalogLogic:Text("ui.skillmastery.same_skill")
 						or _SkillProjectionDomainLogic:MasteryRefundAmountText(refund.stones or 0, false))
 				end
 				self:Status(feedback)

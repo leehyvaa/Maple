@@ -132,6 +132,7 @@ script CharacterDetailUILogic extends Logic
 	property integer SelectedIndex = 1
 
 	property string TargetCharacterId = ""
+	property string AppearanceCharacterId = ""
 
 	property integer HairIndex = 1
 	property integer BodyIndex = 1
@@ -199,6 +200,7 @@ script CharacterDetailUILogic extends Logic
 		c.GetSnapshot = function() return view.Snapshot end
 		c.CurrentCharacter = function() return view:CurrentCharacter() end
 		c.GetBridge = function() return view:GetBridge() end
+		c.RequestAppearanceSnapshot = function() view:RequestAppearanceSnapshot(); return view.SnapshotRequestId end
 		c.RenderActionLabels = function() view:RenderActionLabels() end
 		c.CodeMessage = function(code) return view:CodeMessage(code) end
 		self:PopulateAppearanceIndexAccessors(c)
@@ -430,8 +432,65 @@ script CharacterDetailUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void InvalidateMetaVisit()
+		-- Changes visit ownership without cancelling any already committed server operation.
+		self._T.metaVisitSerial = (self._T.metaVisitSerial or 0) + 1
+		self._T.metaRequests = {}
+		self.SnapshotRequestId = ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TrackMetaRequest(string operation, string requestId, string purpose, string characterId)
+		-- The real UI caller binds its read or mutation to this screen, member and issuance order.
+		self._T.metaRequestSerial = (self._T.metaRequestSerial or 0) + 1
+		self._T.metaRequests = self._T.metaRequests or {}
+		self._T.metaRequests[operation] = { requestId = requestId, purpose = purpose,
+			characterId = characterId or "", screen = _UIScreenStateLogic.CurrentScreen,
+			visit = self._T.metaVisitSerial or 0, serial = self._T.metaRequestSerial }
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean AcceptMetaRequest(string operation, table envelope)
+		-- Arrival sequence is not freshness. Accept exact visit/request ownership before all side effects.
+		local rows = self._T.metaRequests or {}
+		local owner = rows[operation]
+		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson or "", operation)
+		if owner == nil or payload == nil or payload.requestId ~= owner.requestId then return false end
+		if operation == "Snapshot" and envelope.ok == true and self.Snapshot ~= nil
+			and (payload.characterDataVersion or 0) < (self.Snapshot.characterDataVersion or 0) then
+			log("DE-CHAR APPEARANCE_SNAPSHOT_STALE request=" .. owner.requestId)
+			return false
+		end
+		rows[operation] = nil
+		if owner.visit ~= (self._T.metaVisitSerial or 0) or owner.screen ~= _UIScreenStateLogic.CurrentScreen
+			or owner.serial < (self._T.metaAcceptedSerial or 0) then return false end
+		if owner.screen == "MEMBER_DETAIL" or (owner.screen == "MANAGEMENT" and owner.characterId ~= "") then
+			local detail = self:GetContext("detailLayout")
+			if detail == nil or detail.GetSelectedCharacterId() ~= owner.characterId then return false end
+		end
+		if envelope.ok == true then self._T.metaAcceptedSerial = owner.serial end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
 	method table CurrentCharacter()
+		-- Inline member detail uses the same selected identity as its header, never an unrelated index.
 		local records = self:CareerRecords()
+		if _UIScreenStateLogic.CurrentScreen == "APPEARANCE" then
+			for index, character in ipairs(records) do
+				if character.characterId == self.AppearanceCharacterId then self.SelectedIndex = index; return character end
+			end
+			return nil
+		end
+		if _UIScreenStateLogic.CurrentScreen == "MEMBER_DETAIL" then
+			if self.SnapshotRequestId ~= "" or self.SnapshotRetryReady then return nil end
+			local detail = self:GetContext("detailLayout")
+			local characterId = detail ~= nil and detail.GetSelectedCharacterId() or ""
+			for index, character in ipairs(records) do
+				if character.characterId == characterId then self.SelectedIndex = index; return character end
+			end
+			return nil
+		end
 		if #records == 0 then return nil end
 		self.SelectedIndex = math.max(1, math.min(#records, self.SelectedIndex))
 		return records[self.SelectedIndex]
@@ -450,12 +509,13 @@ script CharacterDetailUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Open(string characterId)
 		-- Opens unified career records and requests fresh authoritative data.
+		self:InvalidateMetaVisit()
+		self._T.metaReadRecoveryAttempts = 0
 		_CharacterAppearanceSelectionSupportLogic:DetachPaidPresentation()
 		self.CareerScope = "ACTIVE"
 		self.SelectedIndex = 1
-		if characterId ~= nil and characterId ~= "" then
-			self.TargetCharacterId = characterId
-		end
+		self.TargetCharacterId = characterId or ""
+		self.AppearanceCharacterId = _UIScreenStateLogic.CurrentScreen == "APPEARANCE" and self.TargetCharacterId or ""
 		-- Member detail requests the same data without ever exposing the appearance screen.
 		self.ScreenRoot.Enable = _UIScreenStateLogic.CurrentScreen == "APPEARANCE"
 		self.AvatarPreview.Entity.Enable = false
@@ -476,7 +536,7 @@ script CharacterDetailUILogic extends Logic
 		self.SnapshotRequestId = ""
 		local bridge = self:GetBridge()
 		if bridge == nil then
-			self.SnapshotRetryReady = self.ScreenRoot.Enable
+			self.SnapshotRetryReady = self.ScreenRoot.Enable or _UIScreenStateLogic.CurrentScreen == "MEMBER_DETAIL"
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.002")
 			self:RenderActionLabels()
 			return
@@ -484,17 +544,33 @@ script CharacterDetailUILogic extends Logic
 		self.SnapshotTimeout = _OperationsPolicyCatalogLogic:GetRules().UI_APPEARANCE_TIMEOUT_SECONDS
 		self.SnapshotRequestId = "meta-snapshot-" .. _UtilLogic:NewGuid()
 		self:RenderActionLabels()
+		self:TrackMetaRequest("Snapshot", self.SnapshotRequestId,
+			_UIScreenStateLogic.CurrentScreen == "APPEARANCE" and "APPEARANCE" or "DETAIL", self.TargetCharacterId)
 		_GameRequestBridgeCharacterLogic:RequestCharacterMetaSnapshot(bridge, self.SnapshotRequestId)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
 		-- A dropped editor snapshot keeps the old member locked and offers a visible read-only retry.
-		if self.SnapshotRequestId == "" or self._T.appearanceLoading ~= true or not self.ScreenRoot.Enable then return end
+		local memberVisit = _UIScreenStateLogic.CurrentScreen == "MEMBER_DETAIL"
+		local owner = self._T.metaRequests ~= nil and self._T.metaRequests.Snapshot or nil
+		local detail = self:GetContext("detailLayout")
+		local ownsMemberRead = memberVisit and owner ~= nil and owner.requestId == self.SnapshotRequestId
+			and owner.visit == (self._T.metaVisitSerial or 0)
+			and detail ~= nil and owner.characterId == detail.GetSelectedCharacterId()
+		if self.SnapshotRequestId == "" or (not ownsMemberRead
+			and (self._T.appearanceLoading ~= true or not self.ScreenRoot.Enable)) then return end
 		self.SnapshotTimeout -= delta
 		if self.SnapshotTimeout > 0 then return end
 		self.SnapshotRequestId = ""
+		if self._T.metaRequests ~= nil then self._T.metaRequests.Snapshot = nil end
 		self.SnapshotRetryReady = true
+		if ownsMemberRead and (self._T.metaReadRecoveryAttempts or 0) < 1 then
+			self._T.metaReadRecoveryAttempts = 1
+			self:RequestAppearanceSnapshot()
+			return
+		end
+		if ownsMemberRead then _MaintenanceDetailLayoutLogic:RenderRecord() end
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.appearance.snapshot_retry")
 		self:RenderActionLabels()
 		log("DE-CHAR APPEARANCE_SNAPSHOT_TIMEOUT target=" .. self.TargetCharacterId)
@@ -563,16 +639,30 @@ script CharacterDetailUILogic extends Logic
 			return
 		end
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.006")
+		local requestId = "meta-rename-" .. _UtilLogic:NewGuid()
+		self:TrackMetaRequest("Rename", requestId, "DETAIL", character.characterId)
 		_GameRequestBridgeCharacterLogic:RequestCharacterMetaRename(bridge, character.characterId,
-			self.RenameInput.Text,
-			"meta-rename-" .. _UtilLogic:NewGuid())
+			self.RenameInput.Text, requestId)
 	end
 
 
 	@ExecSpace("ClientOnly")
 	method void SetCareerScope(string scope)
-		self.CareerScope = scope == "RETIRED" and "RETIRED" or "ACTIVE"
+		if self.SnapshotRetryReady and _UIScreenStateLogic.CurrentScreen == "MEMBER_DETAIL" then
+			self._T.metaReadRecoveryAttempts = 0
+			self:RequestAppearanceSnapshot()
+			return
+		end
+		if self.SnapshotRequestId ~= "" then return end
+		local nextScope = scope == "RETIRED" and "RETIRED" or "ACTIVE"
+		if self.CareerScope == nextScope then return end
+		self.CareerScope = nextScope
 		self.SelectedIndex = 1
+		local detail = self:GetContext("detailLayout")
+		if _UIScreenStateLogic.CurrentScreen == "MEMBER_DETAIL" and detail ~= nil then
+			local first = self:CareerRecords()[1]
+			detail.SetSelectedCharacterId(first ~= nil and first.characterId or "")
+		end
 		self.AvatarApplySerial += 1
 		self.AvatarPreview.Entity.Enable = false
 		self.AppearancePreviewActionId = ""
@@ -581,6 +671,7 @@ script CharacterDetailUILogic extends Logic
 		_CharacterAppearanceSelectionSupportLogic:ResetAppearanceSelection(self:GetAppearanceContext())
 		self.StatusText.Text = ""
 		self:Render()
+		if _UIScreenStateLogic.CurrentScreen == "MEMBER_DETAIL" and detail ~= nil then detail.Render() end
 		log("DE-CAREER VIEW scope=" .. self.CareerScope .. " count=" .. tostring(#self:CareerRecords()))
 	end
 
@@ -661,8 +752,10 @@ script CharacterDetailUILogic extends Logic
 			return
 		end
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.017")
-		_GameRequestBridgeCharacterLogic:RequestCharacterMetaInstructorTendency(bridge, instructor.instructorId, tendency,
-			"meta-instructor-" .. _UtilLogic:NewGuid())
+		local requestId = "meta-instructor-" .. _UtilLogic:NewGuid()
+		local character = self:CurrentCharacter()
+		self:TrackMetaRequest("InstructorTendency", requestId, "DETAIL", character ~= nil and character.characterId or "")
+		_GameRequestBridgeCharacterLogic:RequestCharacterMetaInstructorTendency(bridge, instructor.instructorId, tendency, requestId)
 	end
 
 
@@ -857,31 +950,52 @@ script CharacterDetailUILogic extends Logic
 			self.StatusText.Text = self:CodeMessage("INVALID_PAYLOAD")
 			return
 		end
+		if self.Snapshot ~= nil and (nextSnapshot.characterDataVersion or 0) < (self.Snapshot.characterDataVersion or 0) then
+			return
+		end
+		local support = _CharacterAppearanceSelectionSupportLogic
+		local pending = support.PendingApply
+		local preserveDraft = operation == "Snapshot" and pending ~= nil and pending.operationApplied == true
+			and pending.refreshRequestId == nextSnapshot.requestId and support:HasDeferredSelection(self:GetAppearanceContext())
 		self.SnapshotLoadSerial += 1
 		-- Roster replies can predate a separately completed purchase; keep the freshest wallet projection.
 		if self.Snapshot ~= nil and (self.Snapshot.resourceDataVersion or 0) > (nextSnapshot.resourceDataVersion or 0) then
+			nextSnapshot.renameTokens = self.Snapshot.renameTokens
 			nextSnapshot.appearanceTokens = self.Snapshot.appearanceTokens
 			nextSnapshot.dimensionCrystals = self.Snapshot.dimensionCrystals
 			nextSnapshot.resourceDataVersion = self.Snapshot.resourceDataVersion
 		end
 		self.Snapshot = nextSnapshot
+		local missingTarget = false
 		if self.TargetCharacterId ~= "" then
+			local found = false
 			for index,character in ipairs(self.Snapshot.retiredCareers or {}) do
-				if character.characterId==self.TargetCharacterId then self.CareerScope="RETIRED"; self.SelectedIndex=index; break end
+				if character.characterId==self.TargetCharacterId then self.CareerScope="RETIRED"; self.SelectedIndex=index; found=true; break end
 			end
 			for index, character in ipairs(self.Snapshot.characters or {}) do
 				if character.characterId == self.TargetCharacterId then
 					self.SelectedIndex = index
+					found = true
 					break
 				end
 			end
 			self.TargetCharacterId = ""
+			missingTarget = not found
 		elseif self.SelectedIndex > #self:CareerRecords() then
 			self.SelectedIndex = math.max(1, #self:CareerRecords())
 		end
 		self.RenameInput.Text = ""
-		_CharacterAppearanceSelectionSupportLogic:ResetAppearanceSelection(self:GetAppearanceContext())
-		self:Render()
+		if preserveDraft and not missingTarget then
+			self:RenderActionLabels()
+		else
+			support:ResetAppearanceSelection(self:GetAppearanceContext())
+			self:Render()
+		end
+		if missingTarget then
+			self.StatusText.Text = self:CodeMessage("CHARACTER_NOT_FOUND")
+			log("DE-CHAR APPEARANCE_TARGET_MISSING character=" .. self.AppearanceCharacterId)
+			return
+		end
 		local names = { Snapshot = _PresentationCopyCatalogLogic:Text("ui.character.069"),
 			Rename = _PresentationCopyCatalogLogic:Text("ui.character.070"),
 			Customize = _PresentationCopyCatalogLogic:Text("ui.character.071"),
@@ -983,17 +1097,22 @@ script CharacterDetailUILogic extends Logic
 			if appearanceLayout ~= nil then appearanceLayout.ReceivePreset(envelope) end
 			return
 		end
-		if event.Action=="Snapshot" and _UIScreenStateLogic.CurrentScreen=="APPEARANCE" then
-			-- Background roster reads must not reset a preview the player is editing.
-			local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson or "", "Snapshot")
-			if self._T.appearanceLoading~=true or self.SnapshotRequestId=="" or payload==nil
-				or payload.requestId~=self.SnapshotRequestId then return end
-			self.SnapshotRequestId=""
-			self.SnapshotTimeout=0
-			self.SnapshotRetryReady=not envelope.ok
-			self._T.appearanceLoading=not envelope.ok
+		if event.Action == "Snapshot" or event.Action == "Rename" or event.Action == "InstructorTendency" then
+			if not self:AcceptMetaRequest(event.Action, envelope) then return end
+			if event.Action == "Snapshot" and self.SnapshotRequestId ~= "" then
+				self.SnapshotRequestId = ""
+				self.SnapshotTimeout = 0
+				self.SnapshotRetryReady = not envelope.ok
+				self._T.appearanceLoading = not envelope.ok and _UIScreenStateLogic.CurrentScreen == "APPEARANCE"
+			end
+		elseif event.Action ~= "Customize" then
+			-- Other feature owners may trigger fresh roster reads; their mutation DTO does not own this visit.
+			return
 		end
 		self:ApplyCharacterMetaResult(event.Action, envelope)
+		if event.Action == "Snapshot" then
+			_CharacterAppearanceSelectionSupportLogic:ReceiveApplySnapshot(self:GetAppearanceContext(), envelope)
+		end
 		if event.Action == "Snapshot" and not envelope.ok then self:RenderActionLabels() end
 		if event.Action == "Customize" and not envelope.ok then self:RenderActionLabels() end
 		local appearanceLayout = self:GetContext("appearanceLayout")
@@ -1042,9 +1161,11 @@ script CharacterDetailUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
 		-- Clears session-scoped UI state before another screen owns presentation.
+		self:InvalidateMetaVisit()
 		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
 		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.
 		-- Only the session timer is released here; the button wiring stays alive.
+		self.AppearanceCharacterId = ""
 		_CharacterAppearanceSelectionSupportLogic:DetachPaidPresentation()
 		self.SnapshotRequestId = ""
 		self.SnapshotTimeout = 0

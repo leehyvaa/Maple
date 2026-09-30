@@ -275,6 +275,10 @@ _PersistenceRuntimePolicyCatalogLogic.GetInteger=function(self,key)
  assert(key=='RESOURCE_OPERATION_HISTORY_MAX');return receipt_limit
 end
 _PersistenceDomainRegistryLogic.GetStorageKeys=function() return {'Resources','Characters'} end
+-- These descriptor identities are metadata for the shared save coordinator; this fixture has no objective domains.
+_PersistenceDomainRegistryLogic.QuestProgressKey='QuestProgress'
+_PersistenceDomainRegistryLogic.AchievementProgressKey='AchievementProgress'
+_PersistenceDomainRegistryLogic.GameplayFactOutboxKey='GameplayFactOutbox'
 _ResourceLedgerCatalogLogic={AcceptsIntoStore=function(self,store,key)
  return store=='WALLET' and wallet_ids[key]==true
 end}

@@ -401,6 +401,7 @@ script SkillMasteryUILogic extends Logic
 				and (entry.skillId or "") ~= ""
 			row.trainable = usable
 			row.slot = usable and (entry.slot or ("slot" .. tostring(index))) or ""
+			row.expectedSkillId = usable and entry.skillId or ""
 			row.displayName = usable and (entry.name or "") or ""
 			row.baseLevel = usable and math.max(1, math.floor(entry.masteryLevel or 1)) or 1
 			row.baseExp = usable and math.max(0, math.floor(entry.masteryExp or 0)) or 0
@@ -437,6 +438,8 @@ script SkillMasteryUILogic extends Logic
 		local stackables = inventory.stackables or {}
 		local rules = snapshot.skillRules or {}
 		self.ItemId = itemId
+		self._T.expectedCharacterVersion = snapshot.characterDataVersion or -1
+		self._T.parentScreen = _UIScreenStateLogic.CurrentScreen
 		local balance = math.floor(stackables[itemId] or 0)
 		self:Open(characterId, skillEntries, rules, balance, math.floor(inventory.dataVersion or 0))
 		log("DE-UI SKILL_MASTERY_ITEM item=" .. itemId .. " balance=" .. tostring(balance))
@@ -512,12 +515,15 @@ script SkillMasteryUILogic extends Logic
 		local spends = {}
 		for _, row in ipairs(self:RowViews()) do
 			if row.trainable == true and (row.spendCount or 0) > 0 then
-				table.insert(spends, { slot = row.slot, count = row.spendCount })
+				table.insert(spends, { slot = row.slot, count = row.spendCount,
+				expectedSkillId = row.expectedSkillId, expectedCharacterVersion = self._T.expectedCharacterVersion or -1 })
 			end
 		end
 		local actionId = "ui-mastery-" .. self.CharacterId .. "-" .. tostring(_UtilLogic:NewGuid())
 		local itemId = self.ItemId
 		if itemId == nil or itemId == "" then itemId = "mastery_stone" end
+		_ExpeditionMaintenanceUILogic:TrackChildSkillMutation("UseMasteryItem", actionId, self.CharacterId,
+			tostring(self._T.parentScreen or ""))
 		_GameRequestBridgeCharacterLogic:RequestUseMasteryItem(self.bridgeHandle, self.CharacterId,
 			itemId, spends, self.InventoryVersion, actionId)
 		log("DE-UI SKILL_MASTERY_CONFIRM character=" .. self.CharacterId

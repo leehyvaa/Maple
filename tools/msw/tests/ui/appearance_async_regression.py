@@ -76,7 +76,8 @@ class AppearanceAsyncRegression(unittest.TestCase):
 
     def load_detail_reply_handler(self):
         """Keep the authored event body; event delivery and renderer are native presentation ports."""
-        self.h.load_class("CharacterDetailUILogic", only={"ResetSession", "OnUpdate", "RequestAppearanceSnapshot"})
+        self.h.load_class("CharacterDetailUILogic", only={"ResetSession", "OnUpdate", "RequestAppearanceSnapshot",
+            "InvalidateMetaVisit", "TrackMetaRequest", "AcceptMetaRequest"})
         source = (TOOLS.parents[1] / "RootDesk/MyDesk/Character/UI/CharacterDetailUILogic.mlua").read_text(encoding="utf-8-sig")
         source = source.replace("handler OnCharacterDetailMetaResult(", "method void OnCharacterDetailMetaResult(")
         name, params, body = next(x for x in method_bodies(source) if x[0] == "OnCharacterDetailMetaResult")
@@ -95,6 +96,7 @@ class AppearanceAsyncRegression(unittest.TestCase):
             view.RenderActionLabels=ctx.RenderActionLabels
             view.GetContext=function()return nil end
             ctx.GetAppearanceLoading=function()return view._T.appearanceLoading==true end
+            ctx.RequestAppearanceSnapshot=function()view:RequestAppearanceSnapshot();return view.SnapshotRequestId end
             view.ApplyCharacterMetaResult=function(_,action,envelope)
                 state.appliedResults=(state.appliedResults or 0)+1 end
             _UIPresentationEventBusLogic.DecodePresentationEnvelope=function(_,topic,action,json,expected)
@@ -168,6 +170,7 @@ class AppearanceAsyncRegression(unittest.TestCase):
             _CharacterDetailUILogic=state
             state.Snapshot={};state.TargetCharacterId=''
             state.GetAppearanceContext=function()return ctx end
+            state.CurrentCharacter=ctx.CurrentCharacter
             _MaintenanceAppearanceLayoutLogic={Render=function()end}
             local adapter=_UIScreenHistoryExpeditionAdaptersLogic:AppearanceAdapter()
             assert(adapter.apply({character='C001',category=1,page=1,current=false,selection={HairIndex=4}},
@@ -236,6 +239,7 @@ class AppearanceAsyncRegression(unittest.TestCase):
         ''')
 
     def test_committed_apply_with_failed_projection_retains_original_receipt_for_retry(self):
+        self.load_detail_reply_handler()
         self.lua.execute('''
             ready();support:SaveAppearance(ctx);local id=requests[1].action
             local accepted=support:ReceiveApplyResult(ctx,{ok=false,code='LOAD_NOT_READY',
@@ -246,7 +250,87 @@ class AppearanceAsyncRegression(unittest.TestCase):
                 payloadJson=_HttpService:JSONEncode({requestId=id})}))
             assert(support:IsPaidBusy() and support.PendingApply.operationApplied==true)
             support:RequestAppearanceChange(ctx)
-            assert(#requests==2 and requests[2].action==id and requests[2].code==requests[1].code)
+            assert(#requests==1 and #snapshots==1 and support.PendingApply.requestId==id,
+                'known completion retried its paid command instead of its projection')
+            metaReply('Snapshot',snapshots[1])
+            assert(not support:IsPaidBusy())
+        ''')
+
+    def bind_detail_methods(self, *names):
+        """Replace fixture presentation stubs with exact authored bodies for integration checks."""
+        source = (TOOLS.parents[1] / 'RootDesk/MyDesk/Character/UI/CharacterDetailUILogic.mlua').read_text(encoding='utf-8-sig')
+        for name, params, body in method_bodies(source):
+            if name in names:
+                arguments = ','.join(p.strip().split()[-1] for p in params.split(',') if p.strip())
+                self.lua.globals()._CharacterDetailUILogic[name] = self.lua.eval(
+                    'function(self' + (',' + arguments if arguments else '') + ')\n'
+                    + lower_compound_assignments(body) + '\nend')
+
+    def test_missing_appearance_target_never_falls_back_to_another_member(self):
+        self.load_detail_reply_handler()
+        self.bind_detail_methods('ApplyCharacterMetaResult','CurrentCharacter','CareerRecords')
+        self.lua.execute('''
+            view.Snapshot=snapshot;view.AppearanceCharacterId='C002';view.TargetCharacterId='C002'
+            ctx.CurrentCharacter=function()return view:CurrentCharacter()end
+            view.RenameInput={};view.Render=function()end;view.CodeMessage=function(_,code)return code end
+            view:ApplyCharacterMetaResult('Snapshot',{ok=true,payloadJson=_HttpService:JSONEncode({
+                characters={character},retiredCareers={},characterDataVersion=1})})
+            assert(view.TargetCharacterId=='' and view:CurrentCharacter()==nil,
+                'missing member silently selected another member')
+            assert(view.StatusText.Text=='CHARACTER_NOT_FOUND')
+            view.AppearanceCharacterId='C001';view.SelectedIndex=99
+            assert(view:CurrentCharacter().characterId=='C001')
+            view.Snapshot.characters={{characterId='C003'},character}
+            assert(view:CurrentCharacter().characterId=='C001' and view.SelectedIndex==2)
+        ''')
+
+    def test_confirmed_transaction_refresh_preserves_restored_draft(self):
+        self.load_detail_reply_handler()
+        self.bind_detail_methods('ApplyCharacterMetaResult')
+        self.lua.execute('''
+            view.Snapshot=snapshot;view.RenameInput={};view.CodeMessage=function(_,code)return code end
+            view.CareerRecords=function()return {character}end
+            view.Render=function()support:ApplyAvatarPreview(ctx)end
+            ready();support:SaveAppearance(ctx);local id=requests[1].action
+            support:ReceiveApplyResult(ctx,{ok=false,code='LOAD_NOT_READY',
+                payloadJson=_HttpService:JSONEncode({requestId=id,operationApplied=true})})
+            view:ResetSession();state.HairIndex=4
+            support:RequestAppearancePreview(ctx)
+            assert(support.DeferredPreview~=nil)
+            support:RequestAppearanceChange(ctx)
+            assert(#requests==1 and #snapshots==1)
+            metaReply('Snapshot',snapshots[1])
+            assert(not support:IsPaidBusy() and state.HairIndex==4,'projection reset restored draft')
+            assert(#previews==2 and previews[2].code:sub(1,1)=='4','restored draft was not resumed')
+        ''')
+
+    def test_stale_correlated_snapshot_keeps_the_read_recoverable(self):
+        self.load_detail_reply_handler()
+        self.lua.execute('''
+            view.Snapshot={characterDataVersion=5}
+            view:RequestAppearanceSnapshot();local id=view.SnapshotRequestId
+            metaReply('Snapshot',id)
+            assert(view.SnapshotRequestId==id and view._T.appearanceLoading,
+                'obsolete response consumed the current read without refreshing data')
+            assert((state.appliedResults or 0)==0)
+            view:OnUpdate(8)
+            assert(view.SnapshotRetryReady and view.SnapshotRequestId=='')
+        ''')
+
+    def test_history_does_not_restore_edits_onto_a_missing_or_different_member(self):
+        self.h.load_class('UIScreenHistoryExpeditionAdaptersLogic',only={'AppearanceAdapter'})
+        self.lua.execute('''
+            local member=nil
+            _CharacterDetailUILogic={Snapshot={},TargetCharacterId='',HairIndex=1,
+                CurrentCharacter=function()return member end}
+            _MaintenanceAppearanceLayoutLogic={Render=function()error('rendered foreign draft')end}
+            local adapter=_UIScreenHistoryExpeditionAdaptersLogic:AppearanceAdapter()
+            local saved={character='C001',selection={HairIndex=4},category=1,page=1,current=false}
+            assert(adapter.apply(saved,{beforeData={}}))
+            assert(_CharacterDetailUILogic.HairIndex==1)
+            member={characterId='C002'}
+            assert(adapter.apply(saved,{beforeData={}}))
+            assert(_CharacterDetailUILogic.HairIndex==1 and #previews==0)
         ''')
 
     def test_transient_apply_rejection_does_not_forget_an_earlier_attempt(self):
@@ -355,6 +439,7 @@ class AppearanceAsyncRegression(unittest.TestCase):
         self.load_detail_reply_handler()
         self.lua.execute('''
             view.SnapshotRequestId='latest-snapshot';view._T.appearanceLoading=true
+            view:TrackMetaRequest('Snapshot','latest-snapshot','APPEARANCE','C001')
             metaReply('Snapshot','old-snapshot')
             assert((state.appliedResults or 0)==0 and view._T.appearanceLoading)
             metaReply('Snapshot','latest-snapshot')

@@ -143,7 +143,7 @@ script SkillMasteryProgressPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table PlanStoneSpend(table character, table spends)
+	method table PlanStoneSpend(table character, table spends, integer currentCharacterVersion)
 		-- Normalizes and validates a confirm-time spend list before anything is debited. Rejecting
 		-- the whole plan on a bad entry is deliberate: a partial apply would charge stones for
 		-- slots the player never saw succeed.
@@ -165,7 +165,8 @@ script SkillMasteryProgressPolicyLogic extends Logic
 				return { ok = false, code = "MASTERY_SPEND_INVALID" }
 			end
 			for key, _ in pairs(spend) do
-				if key ~= "slot" and key ~= "count" then return { ok = false, code = "MASTERY_SPEND_INVALID" } end
+				if key ~= "slot" and key ~= "count" and key ~= "expectedSkillId"
+					and key ~= "expectedCharacterVersion" then return { ok = false, code = "MASTERY_SPEND_INVALID" } end
 			end
 			if seen[slot] == true then
 				return { ok = false, code = "MASTERY_SPEND_DUPLICATE_SLOT" }
@@ -174,6 +175,12 @@ script SkillMasteryProgressPolicyLogic extends Logic
 				and character.skillSlotMetadata[slot] or nil
 			local skillId = character ~= nil and character.skillSlots ~= nil
 				and (character.skillSlots[slot] or "") or ""
+			-- Cost-free slot swaps still change Characters; compare the exact viewed skill and version.
+			if type(spend.expectedSkillId) ~= "string" or spend.expectedSkillId == ""
+				or not _CoreSchemaLogic:IsFiniteInteger(spend.expectedCharacterVersion, 0, 9007199254740991)
+				or spend.expectedCharacterVersion ~= currentCharacterVersion or spend.expectedSkillId ~= skillId then
+				return { ok = false, code = "VERSION_CONFLICT" }
+			end
 			if metadata == nil or skillId == "" or metadata.skillId ~= skillId then
 				return { ok = false, code = "MASTERY_SLOT_EMPTY" }
 			end

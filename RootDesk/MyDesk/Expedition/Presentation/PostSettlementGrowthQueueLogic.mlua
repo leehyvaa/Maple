@@ -48,6 +48,8 @@ script PostSettlementGrowthQueueLogic extends Logic
 		-- Account-level notice follows all character growth choices.
 		self.PendingResolveRequest = ""
 		self.PendingLoadRequest = ""
+		self._T.resolveRecovery = nil
+		self._T.growthWaitElapsed = 0
 		self:FinishSettlement(self.Snapshot, self.ReturnAction, false)
 		self.Active = false
 		self.WaitingResolve = false
@@ -60,6 +62,15 @@ script PostSettlementGrowthQueueLogic extends Logic
 		self.CurrentOfferId = ""
 		self.LastResolvedOffer = nil
 		log("DE-GROWTH-Q IDLE_NO_PENDING")
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean BeginWithCompletion(table snapshot, table completion)
+		-- A finished-settlement recovery owns a continuation after existing level-up/skill UI completes.
+		if self.Active or completion == nil or completion.Run == nil then return false end
+		self._T.growthCompletion = completion
+		self:BeginWithSnapshotWithOptions(snapshot, "OPEN_PRODUCT_HOME", true)
+		return true
 	end
 
 	@ExecSpace("ClientOnly")
@@ -77,6 +88,8 @@ script PostSettlementGrowthQueueLogic extends Logic
 		end
 		self.PendingResolveRequest = ""
 		self.PendingLoadRequest = ""
+		self._T.resolveRecovery = nil
+		self._T.growthWaitElapsed = 0
 		self.ReturnAction = returnAction ~= nil and returnAction ~= "" and returnAction or "OPEN_DUNGEON_EXPEDITION"
 		self.NavigateWhenEmpty = navigateWhenEmpty == true
 		self.Snapshot = snapshot
@@ -107,6 +120,8 @@ script PostSettlementGrowthQueueLogic extends Logic
 		end
 		self.PendingResolveRequest = ""
 		self.PendingLoadRequest = ""
+		self._T.resolveRecovery = nil
+		self._T.growthWaitElapsed = 0
 		local bridge = self:GetBridge()
 		if bridge == nil then
 			log_warning("DE-GROWTH-Q NO_BRIDGE")
@@ -126,7 +141,41 @@ script PostSettlementGrowthQueueLogic extends Logic
 		log("DE-GROWTH-Q LOAD_START return=" .. self.ReturnAction .. " navigateWhenEmpty=" .. tostring(self.NavigateWhenEmpty))
 		local loadRequest = "growth-q-load-" .. _UtilLogic:NewGuid()
 		self.PendingLoadRequest = loadRequest
-		bridge:RequestLoadCached(loadRequest, false)
+		self._T.growthWaitElapsed = 0
+		bridge:RequestLoadCached(loadRequest, true)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequestRecoverySnapshot()
+		-- Fresh authority reads recover a missing reply without inventing a new growth operation.
+		self.PendingResolveRequest = ""
+		self.WaitingResolve = false
+		self.WaitingLoad = true
+		self.Phase = "RECOVERING"
+		self._T.growthWaitElapsed = 0
+		self.PendingLoadRequest = "growth-q-recovery-" .. _UtilLogic:NewGuid()
+		local bridge = self:GetBridge()
+		if bridge ~= nil then bridge:RequestLoadCached(self.PendingLoadRequest, true) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- A queue-owned deadline replaces only reads; a mutation first reconciles its exact offer.
+		if not self.Active or (not self.WaitingLoad and not self.WaitingResolve) then return end
+		self._T.growthWaitElapsed = (self._T.growthWaitElapsed or 0) + math.max(0, delta)
+		if self._T.growthWaitElapsed < 15 then return end
+		log_warning("DE-GROWTH-Q AUTHORITY_RECOVERY phase=" .. tostring(self.Phase))
+		self:RequestRecoverySnapshot()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Invalidates all queue-owned replies and recovery state across engine sessions.
+		self.Active, self.WaitingLoad, self.WaitingResolve = false, false, false
+		self.PendingLoadRequest, self.PendingResolveRequest = "", ""
+		self._T.resolveRecovery = nil
+		self._T.growthCompletion = nil
+		self._T.growthWaitElapsed = 0
 	end
 
 	@ExecSpace("ClientOnly")
@@ -155,11 +204,43 @@ script PostSettlementGrowthQueueLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ObserveRecoveryNavigation(string action, string payloadJson)
+		-- Only recovery-owned queues retain a completion callback across internal choice screens.
+		local completion = self._T.growthCompletion
+		if completion == nil then return end
+		if action == "RETURN_SKILL_PARENT" and (payloadJson == "POST_SETTLEMENT" or payloadJson == "LEVEL_UP_SUMMARY") then return end
+		if action == "OPEN_SKILL_CHOICE" or action == "OPEN_LEVEL_UP_SUMMARY" then
+			local payload = _UIPresentationEventBusLogic:DecodeObject(payloadJson or "", action)
+			if action == "OPEN_LEVEL_UP_SUMMARY" and self.Phase == "SUMMARY" and payload ~= nil and payload.characterId == self.CurrentCharacterId then return end
+			if payload ~= nil and (payload.returnMode == "POST_SETTLEMENT" or payload.returnMode == "LEVEL_UP_SUMMARY") then return end
+		end
+		-- Explicit navigation abandons this visit, not the durable settlement or its pending choices.
+		self._T.growthCompletion = nil
+		self.Active, self.WaitingLoad, self.WaitingResolve = false, false, false
+		self.PendingLoadRequest, self.PendingResolveRequest = "", ""
+		self._T.resolveRecovery = nil
+		self._T.growthWaitElapsed = 0
+		if completion.Cancel ~= nil then completion.Cancel() end
+		log("DE-SETTLEMENT RECOVERY_VISIT_LEFT action=" .. tostring(action))
+	end
+
+	@ExecSpace("ClientOnly")
 	method void FinishQueue()
 		-- Finishes the queue and navigates to the configured return screen.
+		local completion = self._T.growthCompletion
+		self._T.growthCompletion = nil
+		if completion ~= nil and self:CountPendingOffers(self.Snapshot) <= 0 then
+			self.Active, self.WaitingLoad, self.WaitingResolve = false, false, false
+			self.PendingLoadRequest, self.PendingResolveRequest = "", ""
+			self._T.resolveRecovery = nil
+			completion.Run()
+			return
+		end
 		local action = self.ReturnAction ~= "" and self.ReturnAction or "OPEN_DUNGEON_EXPEDITION"
 		self.PendingResolveRequest = ""
 		self.PendingLoadRequest = ""
+		self._T.resolveRecovery = nil
+		self._T.growthWaitElapsed = 0
 		local notice = self:FinishSettlement(self.Snapshot, action, true)
 		self.Active = false
 		self.WaitingResolve = false
@@ -248,6 +329,9 @@ script PostSettlementGrowthQueueLogic extends Logic
 			.. " offer=" .. self.CurrentOfferId)
 		local resolveRequest = "growth-q-levelup-" .. _UtilLogic:NewGuid()
 		self.PendingResolveRequest = resolveRequest
+		self._T.growthWaitElapsed = 0
+		self._T.resolveRecovery = { characterId = self.CurrentCharacterId, offerId = self.CurrentOfferId,
+			requestId = resolveRequest, policyKind = nextPlan.policyKind or "BALANCED" }
 		_GameRequestBridgeCharacterLogic:RequestResolveLevelUp(bridge,self.CurrentCharacterId, self.CurrentOfferId,
 			nextPlan.policyKind or "BALANCED", resolveRequest)
 	end
@@ -361,7 +445,8 @@ script PostSettlementGrowthQueueLogic extends Logic
 		end
 		local loadRequest = "growth-q-reload-" .. _UtilLogic:NewGuid()
 		self.PendingLoadRequest = loadRequest
-		bridge:RequestLoadCached(loadRequest, false)
+		self._T.growthWaitElapsed = 0
+		bridge:RequestLoadCached(loadRequest, true)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -387,10 +472,34 @@ script PostSettlementGrowthQueueLogic extends Logic
 			local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
 			if not envelope.ok or payload == nil then
 				log_warning("DE-GROWTH-Q LOAD_FAILED code=" .. tostring(envelope.code))
-				self:FinishQueue()
+				-- Wait before a replacement read; synchronous failures must not recurse or finish an unknown mutation.
+				self.WaitingLoad = true
+				self._T.growthWaitElapsed = 0
 				return
 			end
 			self.Snapshot = payload
+			local recovery = self._T.resolveRecovery
+			if recovery ~= nil then
+				local character = self:FindCharacter(recovery.characterId)
+				local offers = character ~= nil and character.pendingLevelUps ~= nil and character.pendingLevelUps.offersById or nil
+				local offer = offers ~= nil and offers[recovery.offerId] or nil
+				if offer ~= nil and offer.state == "PENDING" then
+					-- Authority proves the same offer is pending. Retain its original business/request ID.
+					local bridge = self:GetBridge()
+					if bridge == nil then self:RequestRecoverySnapshot(); return end
+					self.PendingResolveRequest = recovery.requestId
+					self.WaitingResolve = true
+					self._T.growthWaitElapsed = 0
+					_GameRequestBridgeCharacterLogic:RequestResolveLevelUp(bridge, recovery.characterId,
+						recovery.offerId, recovery.policyKind, recovery.requestId)
+					return
+					end
+				self._T.resolveRecovery = nil
+				if character ~= nil and (offer ~= nil or self.LastResolvedOffer ~= nil) then
+					self:ShowLevelUpSummary(character, offer or self.LastResolvedOffer)
+					return
+				end
+			end
 			log("DE-GROWTH-Q SNAPSHOT_LOADED pending=" .. tostring(self:CountPendingOffers(self.Snapshot)))
 			self:ContinueQueue()
 			return
@@ -402,6 +511,7 @@ script PostSettlementGrowthQueueLogic extends Logic
 			end
 			self.PendingResolveRequest = ""
 			self.WaitingResolve = false
+			self._T.resolveRecovery = nil
 			local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
 			if not envelope.ok or payload == nil then
 				log_warning("DE-GROWTH-Q RESOLVE_FAILED code=" .. tostring(envelope.code))

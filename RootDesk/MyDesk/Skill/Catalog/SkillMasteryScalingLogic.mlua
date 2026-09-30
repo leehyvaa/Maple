@@ -194,6 +194,28 @@ script SkillMasteryScalingLogic extends Logic
 		return scaled
 	end
 
+	@ExecSpace("ServerOnly")
+	method void ScaleMonsterV2PassiveParameters(table parameters, integer level)
+		-- Grow only the live V2 output/mitigation coefficients on the copied catalog node.
+		local outputFields = {
+			HIT_SHIELD = {"rateBp"}, START_SHIELD = {"hpBp"}, LAST_STAND = {"attackBp"},
+			STORE = {"releaseBp"}, DOT_HEAL = {"healBp"}, DARK_HEAL = {"missingHpBp"},
+			ALLY_MANA = {"bp"}, FROST_STACK = {"damageBp"}
+		}
+		local sensitiveFields = {
+			CURSE = {"reductionBp", "attackBp"}, MELEE_DEFENSE = {"bp"},
+			STORE = {"rateBp"}, EVADE = {"dodgeBp", "moveBp"}, DOT_HEAL = {"reduceBp"},
+			HIT_SLOW = {"bp"}, FIRST_PHYSICAL = {"reductionBp", "defenseBp"}
+		}
+		local kind = tostring(parameters.passive or "")
+		self:ApplyFields(parameters, outputFields[kind], self:GetPowerBp(level))
+		self:ApplyFields(parameters, sensitiveFields[kind], self:GetSensitiveBp(level))
+		-- Authored caps, conversion ratios, counts, ranges and control/trigger timings stay fixed.
+		for _, key in ipairs({"reductionBp", "reduceBp", "dodgeBp"}) do
+			if type(parameters[key]) == "number" then parameters[key] = math.min(10000, parameters[key]) end
+		end
+	end
+
 		@ExecSpace("ServerOnly")
 		method table ScaleMonsterPassive(table effect, integer level)
 			-- Monster passives are nested parameter records, not the legacy value/value_pp
@@ -201,6 +223,7 @@ script SkillMasteryScalingLogic extends Logic
 			if effect == nil or effect.op ~= "MONSTER_PASSIVE" or (level or 1) <= 1 then return effect end
 			local scaled = _MasterDataValueLogic:CopyValue(effect)
 			local p = scaled.parameters
+			if type(p.v2) == "table" then self:ScaleMonsterV2PassiveParameters(p.v2, level) end
 			if p.passive == "STORE" then
 				p.storeRateBp = p.storeRateBp or self:GetTuning().storeRate
 				p.storeCapBp = p.storeCapBp or self:GetTuning().storeCap
@@ -218,7 +241,7 @@ script SkillMasteryScalingLogic extends Logic
 		-- Slot-five uniques use the existing output/sensitive curves; counts and control timings stay authored.
 		if rule == nil or (level or 1) <= 1 then return rule end
 		local scaled = _MasterDataValueLogic:CopyValue(rule)
-		self:ApplyFields(scaled.parameters, {"healHpBp", "healMagicBp", "regenHpBp", "auraBp", "reflectBp",
+		self:ApplyFields(scaled.parameters, {"hpBonusBp", "healHpBp", "healMagicBp", "regenHpBp", "auraBp", "reflectBp",
 			"echoBp", "cloneBp", "dotBp", "explodeBp", "fieldBp", "shatterBp", "hitBp", "dischargeBp",
 			"harvestBp", "ambushBp", "markBp", "pressureDamageBp", "replayBp"}, self:GetPowerBp(level))
 		self:ApplyFields(scaled.parameters, {"reductionBp", "stanceReductionBp", "hasteBp", "comboHasteBp",

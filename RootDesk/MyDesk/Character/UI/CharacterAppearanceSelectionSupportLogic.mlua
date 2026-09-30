@@ -613,7 +613,7 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 		end
 		self.PendingApply = { phase = "BUY", characterId = self.ReadyCharacterId, visitSerial = self.VisitSerial,
 			selectionCode = self.ReadySelectionCode, wingId = self.ReadyWingId, productId = productId,
-			requestId = "meta-appearance-buy-" .. _UtilLogic:NewGuid(),
+			requestId = "shop-v" .. tostring((context.GetSnapshot() or {}).resourceDataVersion or 1) .. ":" .. _UtilLogic:NewGuid(),
 			applyId = "meta-appearance-" .. _UtilLogic:NewGuid() }
 		self:CloseAppearanceConfirm(contextIn)
 		self:SendPendingApply(contextIn)
@@ -653,6 +653,12 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 		if bridge == nil then pending.retryReady = true; context.RenderActionLabels(); return end
 		log("DE-CHAR APPEARANCE_PAID_REQUEST phase=" .. pending.phase .. " request=" .. pending.requestId
 			.. " character=" .. pending.characterId .. " selection=" .. pending.selectionCode)
+		if pending.phase == "APPLY" and pending.operationApplied == true then
+			-- The paid transaction is confirmed. Retry its projection with a read, never another paid command.
+			pending.refreshRequestId = context.RequestAppearanceSnapshot()
+			if pending.refreshRequestId == "" then self:MarkPaidRetry(contextIn) end
+			return
+		end
 		if pending.phase == "BUY" then
 			_GameRequestBridgeSeasonLogic:RequestPurchaseShopProduct(bridge, pending.productId, 1,
 				_SupportDiagnosticLogic:BeginRequest("PurchaseShop", pending.requestId, "PRODUCT", pending.productId))
@@ -680,11 +686,26 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean ReceiveApplySnapshot(table contextIn, table envelope)
+		-- Only the correlated authoritative projection completes a confirmed transaction refresh.
+		local pending = self.PendingApply
+		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson or "", "Snapshot")
+		if pending == nil or pending.phase ~= "APPLY" or pending.operationApplied ~= true
+			or payload == nil or payload.requestId ~= pending.refreshRequestId then return false end
+		if envelope.ok ~= true then self:MarkPaidRetry(contextIn); return false end
+		self.PendingApply = nil
+		contextIn.SetAppearancePurchaseInFlight(false)
+		if not self:ResumeDeferredPreview(contextIn) and contextIn.ScreenRoot.Enable then contextIn.RenderActionLabels() end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
 	method boolean ReceiveApplyResult(table contextIn, table envelope)
 		-- Releases the apply lock only for the matching response, including replies after the editor closes.
 		local pending = self.PendingApply
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson or "", "Customize")
 		if pending == nil or pending.phase ~= "APPLY" or payload == nil or payload.requestId ~= pending.requestId then return false end
+		if pending.operationApplied == true and pending.refreshRequestId ~= nil then return false end
 		if envelope.ok ~= true and (payload.operationApplied == true or pending.operationApplied == true
 			or self:IsRetryablePaidFailure(envelope.code or "")) then
 			pending.operationApplied = pending.operationApplied == true or payload.operationApplied == true
@@ -751,6 +772,17 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 		if type(wallet.appearance_token) == "number" then snapshot.appearanceTokens = wallet.appearance_token end
 		if type(wallet.dimension_crystal) == "number" then snapshot.dimensionCrystals = wallet.dimension_crystal end
 		snapshot.resourceDataVersion = version
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean HasDeferredSelection(table contextIn)
+		-- A projection refresh may preserve only the unchanged draft queued by this exact live visit.
+		local deferred = self.DeferredPreview
+		local character = contextIn.CurrentCharacter()
+		return deferred ~= nil and contextIn.ScreenRoot.Enable and character ~= nil
+			and deferred.visitSerial == self.VisitSerial and deferred.characterId == character.characterId
+			and deferred.selectionCode == self:AppearanceSelectionCode(contextIn)
+			and deferred.wingId == self:CurrentWingCosmeticId(contextIn)
 	end
 
 	@ExecSpace("ClientOnly")

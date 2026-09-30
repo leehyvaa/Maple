@@ -512,7 +512,7 @@ script SkillEquipmentApplicationLogic extends Logic
 			return { ok = false, code = unitOfWork.code, payloadJson = "", version = expectedInventoryVersion }
 		end
 		local result = inventory:UseMasteryItem(character, _SkillMasteryProgressPolicyLogic:GetStoneItemId(),
-			spends, expectedInventoryVersion, clientActionId)
+			spends, expectedInventoryVersion, clientActionId, data.dataVersion)
 		if result.ok and result.mutated then
 			data.dataVersion += 1
 			characters:ReplaceData(data)
@@ -558,7 +558,7 @@ script SkillEquipmentApplicationLogic extends Logic
 		if not unitOfWork.ok then
 			return { ok = false, code = unitOfWork.code, payloadJson = "", version = expectedInventoryVersion }
 		end
-		local result = inventory:UseMasteryItem(character, itemId, spends, expectedInventoryVersion, clientActionId)
+		local result = inventory:UseMasteryItem(character, itemId, spends, expectedInventoryVersion, clientActionId, data.dataVersion)
 		if result.ok and result.mutated then
 			data.dataVersion += 1
 			characters:ReplaceData(data)
@@ -737,12 +737,14 @@ script SkillEquipmentApplicationLogic extends Logic
 		-- Executes an authoritative same-slot equipment swap in one persistence transaction.
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
-		if inventory == nil or characters == nil then
+		local factOutbox = owner:GetComponent("script.PlayerGameplayFactOutboxComponent")
+		if inventory == nil or characters == nil or factOutbox == nil then
 			return { ok = false, code = "DOMAIN_MISSING", payloadJson = "", version = expectedVersion }
 		end
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
-			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
+			{ target = factOutbox, domainKey = _PersistenceDomainRegistryLogic.GameplayFactOutboxKey }
 		})
 		if not unitOfWork.ok then
 			return { ok = false, code = unitOfWork.code, payloadJson = "", version = expectedVersion }
@@ -750,6 +752,13 @@ script SkillEquipmentApplicationLogic extends Logic
 		local result = inventory:ApplySwapEquipment(characterId, itemInstanceId,
 			expectedVersion, clientActionId, characters)
 		if result.ok and result.mutated then
+			if not _GameplayFactOutboxLogic:Stage(owner, "equip:" .. clientActionId, "EQUIPMENT_EQUIP", 1,
+				_HttpService:JSONEncode({ subjectProfileCode = characterId,
+					dimensions = { itemInstanceId = itemInstanceId }, sourceOperationId = clientActionId,
+					sourceFactOrdinal = 0, sourceVersion = result.version or expectedVersion })) then
+				_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+				return { ok = false, code = "FACT_OUTBOX_STAGE_FAILED", payloadJson = "", version = expectedVersion }
+			end
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
 				{ reason = "SWAP_EQUIPMENT", forceSave = false })
 			if not committed.ok then
@@ -758,6 +767,8 @@ script SkillEquipmentApplicationLogic extends Logic
 				result.mutated = false
 				result.version = expectedVersion
 				log_error("DE-PH4 SWAP_EQUIPMENT_SAVE_FAILED item=" .. itemInstanceId)
+			else
+				_GameplayFactOutboxLogic:Drain(owner)
 			end
 		end
 		log("DE-APP SWAP_EQUIPMENT item=" .. itemInstanceId

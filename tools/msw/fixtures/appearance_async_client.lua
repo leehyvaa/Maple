@@ -16,11 +16,25 @@ probe.timer = _TimerService:SetTimerRepeat(function()
     if view._T.appearanceAsyncProbe ~= probe then finish("SUPERSEDED"); return end
     probe.deadline -= 0.25
     if probe.deadline <= 0 then finish("TIMEOUT_"..probe.phase); return end
+    if probe.phase == "MISSING" then
+        if _UIScreenStateLogic.CurrentScreen ~= "APPEARANCE" or not _UITransitionStatusLogic:IsIdle()
+            or view.TargetCharacterId ~= "" or view.SnapshotRequestId ~= "" or view._T.appearanceLoading then return end
+        if view:CurrentCharacter() ~= nil or view.AppearanceCharacterId ~= "APFIX_MISSING_MEMBER"
+            or support:CanApply(view:GetAppearanceContext()) or view.AvatarPreview.Entity.Enable
+            or layout:Control("AppearanceLayout/Save").ButtonComponent.Enable
+            or layout:Control("AppearanceLayout/Shop").ButtonComponent.Enable
+            or layout:Control("AppearanceLayout/Presets/Save").ButtonComponent.Enable then finish("MISSING_TARGET_FALLBACK"); return end
+        log("APFIX_MISSING_TARGET guarded=true noPaidRequest="..tostring(support.PendingApply==nil))
+        probe.phase="RESTORE_MEMBER"
+        _UIScreenStateLogic:Navigate("OPEN_APPEARANCE",probe.originalCharacter)
+        return
+    end
     if _UIScreenStateLogic.CurrentScreen ~= "APPEARANCE" or not _UITransitionStatusLogic:IsIdle()
         or view.TargetCharacterId ~= "" or view:CurrentCharacter() == nil then return end
     if probe.phase == "OPEN" then
         if not support.PreviewReady then return end
         probe.tokens = view.Snapshot.appearanceTokens
+        probe.originalCharacter = view:CurrentCharacter().characterId
         probe.originalHair = view:CurrentCharacter().appearance.hairIndex
         local resourceVersion=view.Snapshot.resourceDataVersion
         if type(resourceVersion)~='number' then finish('RESOURCE_VERSION_MISSING');return end
@@ -54,6 +68,20 @@ probe.timer = _TimerService:SetTimerRepeat(function()
     if probe.phase == "SNAPSHOT_RECOVERY" then
         if view._T.appearanceLoading == true or view.SnapshotRequestId ~= "" or not support.PreviewReady then return end
         log("APFIX_SNAPSHOT recovered=true retryCleared="..tostring(not view.SnapshotRetryReady))
+        view:RequestAppearanceSnapshot()
+        local stale=UIPresentationEvent()
+        stale.Topic="CHARACTER_META_RESULT";stale.Action="Snapshot"
+        stale.PayloadJson=_HttpService:JSONEncode({ok=true,code="OK",payloadJson=_HttpService:JSONEncode({
+            requestId=view.SnapshotRequestId,characterDataVersion=view.Snapshot.characterDataVersion-1})})
+        local expected=view.SnapshotRequestId
+        _UserService.LocalPlayer:SendEvent(stale)
+        if view.SnapshotRequestId~=expected or not view._T.appearanceLoading then finish("STALE_SNAPSHOT_CONSUMED");return end
+        log("APFIX_STALE_SNAPSHOT keptLoading=true")
+        probe.phase="STALE_RECOVERY"
+        return
+    end
+    if probe.phase == "STALE_RECOVERY" then
+        if view._T.appearanceLoading == true or view.SnapshotRequestId ~= "" or not support.PreviewReady then return end
         button("After")
         support:OnUpdate(8)
         if support.PreviewReady or view.AppearancePreviewActionId ~= "" then finish("TIMEOUT_NOT_INVALIDATED"); return end
@@ -111,6 +139,14 @@ probe.timer = _TimerService:SetTimerRepeat(function()
         if view.Snapshot.appearanceTokens ~= probe.tokens or support.PendingApply ~= nil then finish("WALLET_CHANGED"); return end
         if support:HasUnsavedSelection(view:GetAppearanceContext()) then finish('RESET_DRAFT_DIRTY');return end
         log("APFIX_RESET tokensUnchanged=true noPaidRequest=true")
+        probe.phase="MISSING"
+        _UIScreenStateLogic:Navigate("OPEN_APPEARANCE","APFIX_MISSING_MEMBER")
+        return
+    end
+    if probe.phase == "RESTORE_MEMBER" then
+        if view._T.appearanceLoading or not support.PreviewReady then return end
+        if view:CurrentCharacter().characterId~=probe.originalCharacter or view.Snapshot.appearanceTokens~=probe.tokens then finish("MEMBER_RESTORE_FAILED");return end
+        log("APFIX_MEMBER_RESTORED identityMatches=true tokensUnchanged=true")
         finish("PASS")
     end
 end, 0.25)

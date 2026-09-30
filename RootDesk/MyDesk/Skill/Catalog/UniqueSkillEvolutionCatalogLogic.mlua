@@ -110,6 +110,13 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 			if family[1] ~= nil and family[1].generationEnabled then table.insert(generation, familyId) end
 		end
 		if #dense < 1 then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(0) .. " column=familyId reason=CATALOG_EMPTY") return false end
+		-- Creation and four promotions can reach stages 1..5; each needs a candidate, not a complete family.
+		for stage = 1, 5 do
+			if #generationByStage[stage] == 0 then
+				log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=0 column=generationEnabled reason=STAGE_POOL_EMPTY stage=" .. tostring(stage))
+				return false
+			end
+		end
 		self.Families, self.Order, self.GenerationOrder, self.Stages = families, dense, generation, stages
 		self.SkillOrder, self.GenerationByStage = skillOrder, generationByStage
 		log("DE-UNIQUE CATALOG_READY generalSkills=" .. tostring(#skillOrder)

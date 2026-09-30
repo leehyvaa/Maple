@@ -23,8 +23,10 @@ class UniqueSkillEditParentRegression(unittest.TestCase):
         self.h.load_class("SkillLoadoutUILogic", {
             "Find", "Bind", "OnBeginPlay", "OpenRoute", "Reload", "AcceptSnapshot",
             "BuildCandidates", "HasActiveJob", "Status", "SelectSlot", "SelectStone",
-            "TurnPage", "IsHeadquartersSkillEditParent", "CanChange", "Apply", "Close",
+            "TurnPage", "IsHeadquartersSkillEditParent", "CanChange", "MasteryRefundConfirmation", "Apply", "Close",
             "OnUpdate", "OnEndPlay"})
+        self.h.load_class("SkillProjectionDomainLogic", {"PreviewMasteryRefundStones",
+            "MasteryRefundPolicyText", "MasteryRefundAmountText"})
         render = re.search(r"method void Render\(\)\n(.*?)\n\tend", source, re.S).group(1)
         render = re.sub(r"(\w+)\s*\.\.=\s*", r"\1 = \1 .. ", render)
         self.lua.globals()._SkillLoadoutUILogic.Render = self.lua.eval("function(self)\n" + render + "\nend")
@@ -227,7 +229,8 @@ class UniqueSkillEditParentRegression(unittest.TestCase):
             view:TurnPage(1) view:SelectStone(1)
             assert(view.SelectedSkillId=='unique_v2_resonance_s5' and view:CanChange())
             view:Apply()
-            assert(string.find(widgets.Status.TextGUIRendererComponent.Text,'숙련도가 사라',1,true))
+            assert(string.find(widgets.Status.TextGUIRendererComponent.Text,'숙련의 돌',1,true))
+            assert(string.find(widgets.Detail.TextGUIRendererComponent.Text,'Lv1/EXP 0',1,true))
             assert(string.find(widgets.Apply.TextGUIRendererComponent.Text,'스킬석')==nil)
             view:Apply()
             assert(#fifthCalls==1 and fifthCalls[1].skillId=='unique_v2_resonance_s5' and fifthCalls[1].version==4)

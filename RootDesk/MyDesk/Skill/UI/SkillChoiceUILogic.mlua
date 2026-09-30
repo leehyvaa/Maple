@@ -446,7 +446,7 @@ script SkillChoiceUILogic extends Logic
 			local msg = oldName .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.067") .. newName .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.068")
 			local mastery = (self.CharacterSkillMastery or {})[self.PendingReplaceSlot] or {}
 			local stones = _SkillProjectionDomainLogic:PreviewMasteryRefundStones(self.SkillRules, mastery.level or 1, mastery.exp or 0)
-			msg ..= "\n" .. _SkillProjectionDomainLogic:MasteryRefundAmountText(stones, true)
+			msg = msg .. "\n" .. _SkillProjectionDomainLogic:MasteryRefundAmountText(stones, true)
 				.. "\n" .. _SkillProjectionDomainLogic:MasteryRefundPolicyText(self.SkillRules)
 			if isvalid(self.SkillConfirmMessage) then
 				self.SkillConfirmMessage.Text = msg
@@ -998,7 +998,7 @@ script SkillChoiceUILogic extends Logic
 			if refund ~= nil and refund.duplicate ~= true then
 				local feedback = refund.preserved and _PresentationCopyCatalogLogic:Text("ui.skillmastery.same_skill")
 					or _SkillProjectionDomainLogic:MasteryRefundAmountText(refund.stones or 0, false)
-				_ToastPresenterLogic:ShowText(feedback, {}, "INFO", "skill-refund", 3)
+				_ToastPresenterLogic:ShowText(feedback, {}, "INFO", "skill-refund-" .. tostring(envelope.clientActionId or ""), 3)
 			end
 		end
 		self.ScreenRoot.Enable = false

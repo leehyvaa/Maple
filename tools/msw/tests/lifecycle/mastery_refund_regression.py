@@ -1,0 +1,205 @@
+"""Mastery refund: actual policy, live data, response feedback and confirmation paths."""
+import csv
+import re
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / 'tools/msw'))
+from mlua_test_harness import create_harness, lower_compound_assignments
+
+
+class MasteryRefundRegression(unittest.TestCase):
+    def setUp(self):
+        self.h = create_harness()
+        self.lua = self.h.lua
+        self.h.load_class('SkillGrowthRuleCatalogLogic', {'GetMasteryInvestedExp', 'GetMasteryMaxLevel'})
+        self.h.load_class('SkillProjectionDomainLogic', {'PreviewMasteryRefundStones', 'AttachMasteryRefundResult',
+            'MasteryRefundPolicyText', 'MasteryRefundAmountText'})
+        folder = ROOT / 'RootDesk/MyDesk/Data/Catalogs'
+        def rows(name):
+            with (folder / name).open(encoding='utf-8-sig', newline='') as stream:
+                return list(csv.DictReader(stream))
+        values = {r['ruleId']: float(r['numberValue']) for r in rows('SkillSystemRuleData.csv') if r['numberValue']}
+        levels = [{'level': int(r['masteryLevel']), 'requiredExp': int(r['requiredExp'])}
+                  for r in rows('SkillMasteryRuleData.csv')]
+        self.lua.globals().values = self.lua.table_from(values, recursive=True)
+        self.lua.globals().levels = self.lua.table_from(levels, recursive=True)
+        self.copy = {r['Key']: r for r in rows('LocaleCharacterData.csv')}
+        self.lua.globals()._PresentationCopyCatalogLogic = self.lua.table_from({
+            'Text': lambda _, key: self.copy[key]['ko']})
+        self.lua.execute('''
+            local cat=_SkillGrowthRuleCatalogLogic
+            cat.SystemRules=values cat.MasteryLevels=levels
+            cat.EnsureLoaded=function() return true end
+            cat.GetSystemNumber=function(self,id) return values[id] end
+            cat.GetMasteryLevel=function(self,lv) return levels[lv] end
+            cat.GetUnlockedSlotCount=function() return 5 end
+            _FixedPointMathLogic={BasisPointsFull=function() return 10000 end}
+            rules={masteryLevels=levels,masterySwapRefundBp=values.MASTERY_SWAP_REFUND_BP,
+                masteryStoneExp=values.MASTERY_STONE_EXP,probabilityBpScale=10000,maxSkillSlots=5}
+            Vector2=function(x,y) return {x=x,y=y} end
+        ''')
+
+    def handler(self, name, script, handler):
+        source = (ROOT / script).read_text(encoding='utf-8-sig')
+        pattern = r'\thandler ' + handler + r'\([^)]*\)\n(.*?)\n\tend'
+        body = re.search(pattern, source, re.S).group(1)
+        self.lua.globals()[name][handler] = self.lua.eval('function(self,event)\n' +
+            lower_compound_assignments(body) + '\nend')
+
+    def test_real_server_and_projected_refunds_match_levels_rounding_and_changed_rules(self):
+        self.lua.execute('''
+            local expected={0,0,1,2,3,6,9,14,21,30}
+            for lv=1,10 do
+                assert(_SkillMasteryProgressPolicyLogic:ComputeSwapRefundStones(lv,0)==expected[lv])
+                for _,xp in ipairs({0,1,90,99,199,200,399,400}) do
+                    assert(_SkillMasteryProgressPolicyLogic:ComputeSwapRefundStones(lv,xp)
+                        ==_SkillProjectionDomainLogic:PreviewMasteryRefundStones(rules,lv,xp))
+                end
+            end
+            values.MASTERY_SWAP_REFUND_BP=2500 values.MASTERY_STONE_EXP=200
+            rules.masterySwapRefundBp=2500 rules.masteryStoneExp=200
+            assert(_SkillMasteryProgressPolicyLogic:ComputeSwapRefundStones(7,90)==2)
+            assert(_SkillProjectionDomainLogic:PreviewMasteryRefundStones(rules,7,90)==2)
+            local maxed=_SkillMasteryProgressPolicyLogic:AdvanceMastery(1,0,6200)
+            assert(maxed.level==10 and maxed.exp==0 and maxed.wasted==90)
+        ''')
+
+    def test_same_monster_alias_and_inherited_choices_preserve_metadata_and_resolve_once(self):
+        self.h.load_class('GrowthChoiceLogic', {'ResolveSkillChoice', 'IsOfferedCandidate', 'EnsureSkillSlotMetadata'})
+        self.lua.execute('''
+            _FacilityTrainingDomainLogic={NormalizeCharacter=function(_,c) return c end}
+            _SkillDefinitionCatalogLogic={CanonicalSkillId=function(_,id)
+                if id=='unique' then return '' end return id=='alias' and 'monster' or id end,
+                GetSkill=function() return {grade='COMMON'} end,
+                GetUniqueSkill=function(_,id) return id=='unique' and {} or nil end,
+                CanonicalUniqueSkillId=function(_,id) return id end}
+            _MonsterSkillCatalogLogic={Get=function(_,id) return id~='' and {grade='COMMON'} or nil end}
+            _SkillLoadoutPolicyLogic.PlacementGrade=function(_,s) return s.grade end
+            _SkillLoadoutPolicyLogic.CanPlaceSkill=function() return {ok=true} end
+            _SkillLoadoutPolicyLogic.SlotIndex=function() return 1 end
+            for _,pair in ipairs({{'monster','monster'},{'alias','monster'},{'unique','unique'}}) do
+                local old,new=pair[1],pair[2]
+                local metadata={skillId=old,masteryLevel=7,masteryExp=90,source='INHERITED',inheritedLevel=3}
+                local c={skillSlots={slot1=old},skillSlotMetadata={slot1=metadata},pendingLevelUps={count=1,
+                    offersById={offer={state='SKILL_CHOICE',result={generalSkillId=new,inheritedSkillId=new}}}}}
+                local r=_GrowthChoiceLogic:ResolveSkillChoice(c,'offer',new,'slot1',false)
+                assert(r.ok and r.masteryPreserved and r.masteryRefundStones==0)
+                assert(c.skillSlotMetadata.slot1==metadata and metadata.masteryLevel==7 and metadata.masteryExp==90)
+                assert(c.skillSlots.slot1==old and c.pendingLevelUps.count==0)
+                assert(_GrowthChoiceLogic:ResolveSkillChoice(c,'offer',new,'slot1',false).duplicate)
+            end
+            local c={skillSlots={slot1='old'},skillSlotMetadata={slot1={skillId='old',masteryLevel=7,masteryExp=90}},
+                pendingLevelUps={count=1,offersById={offer={state='SKILL_CHOICE',result={generalSkillId='new'}}}}}
+            local r=_GrowthChoiceLogic:ResolveSkillChoice(c,'offer','new','slot1',false)
+            assert(r.ok and not r.masteryPreserved and r.masteryRefundStones==10)
+            assert(c.skillSlotMetadata.slot1.masteryLevel==1 and c.skillSlotMetadata.slot1.masteryExp==0)
+        ''')
+
+    def test_response_feedback_is_exact_and_only_added_to_successful_skill_results(self):
+        self.h.load_class('SkillEquipmentApplicationLogic', {'Result'})
+        self.h.load_class('GrowthApplicationLogic', {'Result'})
+        self.lua.execute('''
+            local owner={GetComponent=function() return {BuildClientSnapshotJson=function()
+                return _HttpService:JSONEncode({inventory={stackables={mastery_stone=12}}}) end} end}
+            for _,app in ipairs({_SkillEquipmentApplicationLogic,_GrowthApplicationLogic}) do
+                local r=app:Result(owner,{ok=true,code='OK',masteryRefundStones=10},3)
+                local snap=_HttpService:JSONDecode(r.payloadJson)
+                assert(snap.masteryRefund.stones==10 and snap.inventory.stackables.mastery_stone==12)
+                local same=app:Result(owner,{ok=true,code='OK',masteryRefundStones=0,masteryPreserved=true},3)
+                assert(_HttpService:JSONDecode(same.payloadJson).masteryRefund.preserved)
+                assert(app:Result(owner,{ok=false,code='SAVE_FAILED',masteryRefundStones=10},3).payloadJson=='')
+                assert(_HttpService:JSONDecode(app:Result(owner,{ok=true,code='OK'},3).payloadJson).masteryRefund==nil)
+            end
+        ''')
+
+    def test_confirm_and_notice_follow_live_rate_in_both_languages_without_unresolved_tokens(self):
+        for locale in ('ko', 'en'):
+            self.lua.globals()._PresentationCopyCatalogLogic = self.lua.table_from({
+                'Text': lambda _, key, locale=locale: self.copy[key][locale]})
+            self.lua.execute('''
+                rules.masterySwapRefundBp=3750 rules.masteryStoneExp=200
+                local text=_SkillProjectionDomainLogic:MasteryRefundPolicyText(rules)
+                assert(string.find(text,'37.5%%') and string.find(text,'200'))
+                assert(not string.find(text,'{',1,true))
+                assert(string.find(_SkillProjectionDomainLogic:MasteryRefundAmountText(10,true),'10'))
+                assert(string.find(_SkillProjectionDomainLogic:MasteryRefundAmountText(10,false),'10'))
+            ''')
+
+    def test_loadout_distinguishes_replacement_same_unique_and_duplicate_book(self):
+        self.h.load_class('SkillLoadoutUILogic', {'MasteryRefundConfirmation', 'Apply'})
+        self.lua.execute('''
+            _UniqueSkillEvolutionCatalogLogic={Get=function(_,id) return id=='unique' and {} or nil end}
+            _PresentationAssetCatalogLogic={GetSkillDisplayName=function(_,id) return id end}
+            local view=_SkillLoadoutUILogic
+            view.Snapshot={skillRules=rules} view.Character={skillSlots={slot5='old',slot1='monster'}}
+            view.Entries[5]={name='old',skillId='old',masteryLevel=7,masteryExp=90}
+            view.SelectedSlot=5 view.SelectedSkillId='unique'
+            assert(string.find(view:MasteryRefundConfirmation(),'10개'),view:MasteryRefundConfirmation())
+            view.IsOpen=true view.PendingId='' view.CanChange=function() return true end
+            view.Status=function(_,text) confirmation=text end view.Render=function() end
+            view:Apply() assert(view.Confirming and string.find(confirmation,'10개'))
+            view.Entries[5].skillId='unique'
+            assert(view:MasteryRefundConfirmation()==_PresentationCopyCatalogLogic:Text('ui.skillmastery.same_skill'))
+            view.SelectedSkillId='monster'
+            assert(view:MasteryRefundConfirmation()==_PresentationCopyCatalogLogic:Text('ui.skillmastery.duplicate_book'))
+            view.SelectedSlot=6 assert(view:MasteryRefundConfirmation()=='')
+        ''')
+
+    def test_growth_plan_projects_mastery_and_popup_shows_amount_and_actual_toast(self):
+        self.h.load_class('ExpeditionMaintenanceGrowthPolicyLogic', {'BuildPendingGrowthPlan'})
+        self.h.load_class('SkillChoiceUILogic', {'RenderSkillConfirmPopup'})
+        self.handler('_SkillChoiceUILogic','RootDesk/MyDesk/Skill/UI/SkillChoiceUILogic.mlua','OnSkillChoiceRequestResult')
+        self.lua.execute('''
+            local offer={state='SKILL_CHOICE',result={unlockedSlotCount=5,generalSkillId='new'}}
+            _ExpeditionMaintenanceGrowthPolicyLogic.FindNextOffer=function() return {offer=offer,offerId='offer'} end
+            _ExpeditionMaintenanceGrowthItemPolicyLogic={GetSkillRuleSnapshot=function() return rules end}
+            local c={skillSlots={slot1='old'},skillSlotMetadata={slot1={skillId='old',masteryLevel=7,masteryExp=90}},pendingLevelUps={count=1}}
+            local plan=_ExpeditionMaintenanceGrowthPolicyLogic:BuildPendingGrowthPlan({},c,'c',false)
+            assert(plan.payload.skillMastery.slot1.level==7 and plan.payload.skillMastery.slot1.exp==90)
+            local view=_SkillChoiceUILogic
+            view.SkillRules=rules view.CharacterSkillMastery=plan.payload.skillMastery
+            view.SkillConfirmPopup={Enable=true} view.SkillPopupMode='REPLACE'
+            view.PendingReplaceSlot='slot1' view.PendingReplaceOldSkillId='old' view.PendingReplaceNewSkillId='new'
+            view.DisplaySkillName=function(_,id) return id end
+            view.SkillConfirmTitle={} view.SkillConfirmMessage={}
+            view.SkillConfirmButton={Entity={UITransformComponent={},TextGUIRendererComponent={}}}
+            view.SkillCancelButton={Entity={TextGUIRendererComponent={}}}
+            view:RenderSkillConfirmPopup() assert(string.find(view.SkillConfirmMessage.Text,'10개'))
+            view.ScreenRoot={Enable=true} view.Mode='SKILL' view.CloseSkillConfirmPopup=function() end
+            local response=_HttpService:JSONEncode({masteryRefund={stones=10,preserved=false}})
+            _UIPresentationEventBusLogic={DecodePresentationEnvelope=function() return {ok=true,payloadJson=response,clientActionId='one'} end,
+                DecodeObject=function(_,raw) return _HttpService:JSONDecode(raw) end}
+            _ToastPresenterLogic={ShowText=function(_,text) toast=text end}
+            _UIScreenStateLogic={Navigate=function() end}
+            view:OnSkillChoiceRequestResult({Action='ResolveSkillChoice'})
+            assert(string.find(toast,'10개') and not view.ScreenRoot.Enable)
+        ''')
+
+    def test_loadout_receives_actual_refund_and_ignores_foreign_and_duplicate_feedback(self):
+        self.h.load_class('SkillLoadoutUILogic', set())
+        self.handler('_SkillLoadoutUILogic','RootDesk/MyDesk/Skill/UI/SkillLoadoutUILogic.mlua','OnResult')
+        self.lua.execute('''
+            local view=_SkillLoadoutUILogic
+            view.IsOpen=true view.PendingId='ours'
+            view.AcceptSnapshot=function() end view.Status=function(_,text) feedback=text end
+            local response=_HttpService:JSONEncode({masteryRefund={stones=10,preserved=false}})
+            local requestId='foreign'
+            _UIPresentationEventBusLogic={DecodePresentationEnvelope=function() return
+                {ok=true,code='OK',clientActionId=requestId,payloadJson=response} end,
+                DecodeObject=function(_,raw) return _HttpService:JSONDecode(raw) end}
+            view:OnResult({Action='EquipFifthSlotUniqueSkill'})
+            assert(view.PendingId=='ours' and feedback==nil)
+            requestId='ours' view:OnResult({Action='EquipFifthSlotUniqueSkill'})
+            assert(view.PendingId=='' and string.find(feedback,'10개'))
+            view.PendingId='ours'
+            response=_HttpService:JSONEncode({masteryRefund={stones=10,preserved=false,duplicate=true}})
+            view:OnResult({Action='UseSkillStone'})
+            assert(not string.find(feedback,'10개'))
+        ''')
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)
