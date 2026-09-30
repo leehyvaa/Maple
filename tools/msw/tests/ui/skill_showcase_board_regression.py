@@ -84,7 +84,7 @@ class ShowcaseBoard(unittest.TestCase):
         ''')
     def test_skill_selection_waits_and_cycle_explicitly_plays(self):
         self.runlua('''
-            ui.Filtered={{displayName='A',sourceSkillKey='a',jobLine='1'}}
+            ui.Filtered={{displayName='A',sourceSkillKey='a',tier=1}}
             ui.RenderList=function() end
             ui.Play=function() calls.play=calls.play+1 end
             ui:Select(1); assert(calls.play==0)
