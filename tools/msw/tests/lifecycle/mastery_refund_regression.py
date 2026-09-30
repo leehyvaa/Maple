@@ -44,7 +44,9 @@ class MasteryRefundRegression(unittest.TestCase):
         ''')
 
     def handler(self, name, script, handler):
-        source = (ROOT / script).read_text(encoding='utf-8-sig')
+        matches = list((ROOT / 'RootDesk/MyDesk').rglob(Path(script).name))
+        self.assertEqual(len(matches), 1, f'Ambiguous or missing script: {script}')
+        source = matches[0].read_text(encoding='utf-8-sig')
         pattern = r'\thandler ' + handler + r'\([^)]*\)\n(.*?)\n\tend'
         body = re.search(pattern, source, re.S).group(1)
         self.lua.globals()[name][handler] = self.lua.eval('function(self,event)\n' +
@@ -190,7 +192,7 @@ class MasteryRefundRegression(unittest.TestCase):
             local view=_SkillLoadoutUILogic
             view.IsOpen=true view.PendingId='ours'
             view.PendingOperation='EquipFifthSlotUniqueSkill'
-            view.AcceptSnapshot=function() end view.Status=function(_,text) feedback=text end
+            view.AcceptSnapshot=function() return true end view.Status=function(_,text) feedback=text end
             local response=_HttpService:JSONEncode({masteryRefund={stones=10,preserved=false}})
             local requestId='foreign'
             _UIPresentationEventBusLogic={DecodePresentationEnvelope=function() return

@@ -15,7 +15,7 @@ script MonsterSkillV2EffectLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method string DotDebuffKind(table operation)
 		-- Explicit semantic tags cover non-elemental bleeding and magical damage-over-time marks.
-		return operation.debuffKind or (operation.element == "FIRE" and "BURN" or "DOT")
+		return operation.debuffKind or (operation.element == "FIRE" and "BURN" or operation.element == "POISON" and "POISON" or "DOT")
 	end
 
 	@ExecSpace("ServerOnly")
@@ -51,8 +51,22 @@ script MonsterSkillV2EffectLogic extends Logic
 				for _,state in ipairs(source.evolutions or (source.evolution ~= nil and {source.evolution} or {})) do
 					local owned=(state.owned or {})[target.id] local family=state.rule.behaviorKey or state.rule.family
 					if owned ~= nil then
-						if (owned.stacks or 0)>0 and (owned.expire or 0)>tick and (family == "ignition" or family == "venom") then kinds[family == "ignition" and "BURN" or "POISON"]=true end
+						if (owned.stacks or 0)>0 and (owned.expire or 0)>tick and (family == "ignition" or family == "venom") then
+							kinds[family == "ignition" and "BURN" or "POISON"]=true
+							if family == "venom" then
+								if (state.rule.parameters.weakenBp or 0)>0 then kinds.DAMAGE_DOWN=true end
+								if (state.rule.parameters.healReductionBp or 0)>0 then kinds.HEAL_REDUCTION=true end
+							end
+						end
 						if family == "frost" and (owned.slowUntil or 0)>tick and (state.rule.parameters.slowBp or 0)>0 then kinds.SLOW=true end
+					end
+					local area=state.area local p=state.rule.parameters
+					local hostile=source.team ~= target.team
+					if _SharedBossCombatPolicyLogic ~= nil then hostile=_SharedBossCombatPolicyLogic:IsHostile(source,target) end
+					if family == "gravity" and area ~= nil and area.expire>tick and hostile and target.cell ~= nil
+						and _PlacementCombatGridLogic:Distance(area.cell,target.cell)<=p.radius then
+						if (p.slowBp or 0)>0 then kinds.SLOW=true end
+						if (p.pressureBp or 0)>0 and (owned or {}).pressure ~= nil and owned.pressure>0 then kinds.VULNERABLE=true end
 					end
 				end
 			end
@@ -101,6 +115,9 @@ script MonsterSkillV2EffectLogic extends Logic
 		if entry ~= nil and entry.start ~= nil and entry.original ~= nil then
 			local cap=entry.start+math.floor((entry.original-entry.start)*op.capBp/10000)
 			entry.row[entry.field]=math.max(entry.row[entry.field],math.min(cap,entry.row[entry.field]+_MonsterSkillV2CombatLogic:Ticks(op.seconds)))
+			for _,buff in pairs(target.uniqueTimedBonuses or {}) do
+				if buff.linkedDot == entry.row then buff.expireTick=entry.row[entry.field] end
+			end
 		end
 	end
 
@@ -220,11 +237,12 @@ script MonsterSkillV2EffectLogic extends Logic
 			local id=string.match(key,"^(skill_monster_[^:]+)") or key
 			local rule=_MonsterSkillCatalogLogic:Get(id)
 			local eligible=(rule == nil or rule.skillType ~= "ULTIMATE") and not buff.protected
-			local beneficial=false
+			local beneficial,harmful=false,false
 			for field,amount in pairs(buff.bonuses or {}) do
-				if amount>0 and (not defenseOnly or field == "physicalReductionBp" or field == "magicReductionBp") then beneficial=true end
+				if self:StatDebuffKind(field,amount) ~= "" then harmful=true
+				elseif amount ~= 0 and (not defenseOnly or field == "physicalReductionBp" or field == "magicReductionBp") then beneficial=true end
 			end
-			if eligible and beneficial and buff.expireTick>tick then table.insert(keys,key) end
+			if eligible and beneficial and not harmful and buff.expireTick>tick then table.insert(keys,key) end
 		end
 		table.sort(keys)
 		if keys[1] ~= nil then
@@ -234,13 +252,32 @@ script MonsterSkillV2EffectLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method void EndStatus(table unit, table entry, table cues, integer tick, string reason)
+		-- End only this presentation instance; keep proc state and balance semantics intact.
+		if entry == nil or entry.statusId == nil or entry.statusCueEnded then return end
+		entry.statusCueEnded=true
+		_HeadlessCombatResultLogic:PushCue(cues,{type="STATUS_EXPIRE",tick=tick,unitId=unit.id,targetId=unit.id,
+			sourceId=entry.sourceId,skillId=entry.id,sourceSkillId=entry.id,statusId=entry.statusId,
+			statusInstanceId=entry.statusInstanceId,expireTick=entry.expireTick,reason=reason})
+	end
+
+	@ExecSpace("ServerOnly")
 	method void Apply(table ctx, table victim, table op)
 		-- Execute a reviewed operation; all timing is relative to actual impact or legal instant cast.
 		local combat=_MonsterSkillV2CombatLogic
 		local target=op.target == "SELF" and ctx.source or victim
 		if _SharedBossCombatPolicyLogic ~= nil and not _SharedBossCombatPolicyLogic:CanReceiveEffect(ctx.source,target,{kind="V2_OPERATION"}) then return end
+		local hostile=ctx.source.team ~= target.team
+		if _SharedBossCombatPolicyLogic ~= nil then hostile=_SharedBossCombatPolicyLogic:IsHostile(ctx.source,target) end
+		if hostile and _MonsterSkillV2PassiveLogic:OutsideIsolation(ctx.source,target,ctx.tick) then return end
 		if op.op == "STAT" then
-			combat:Stat(ctx,target,op.field,op.bp,op.sec,op.suffix or "")
+			local buff=combat:Stat(ctx,target,op.field,op.bp,op.sec,op.suffix or "")
+			if buff ~= nil and op.linkedDot == true then
+				local key=ctx.id..":DOT" local mark=target.v2Marks[key]
+				if mark ~= nil and mark.sourceId == ctx.source.id and mark.op.startedTick == ctx.tick then
+					buff.linkedDot=mark buff.linkedDotKey=key buff.expireTick=mark.expireTick
+				end
+			end
 		elseif op.op == "SHIELD" then
 			_MonsterSkillV2PassiveLogic:Shield(ctx,target,target.maxHp*op.hpBp/10000,op.sec,nil)
 		elseif op.op == "CONTROL" then combat:Control(ctx,target,op.kind,op.sec)
@@ -265,8 +302,18 @@ script MonsterSkillV2EffectLogic extends Logic
 			entry.sourceId,entry.id,entry.expireTick=ctx.source.id,ctx.id,ctx.tick+combat:Ticks(op.sec)
 			entry.charges=op.charges or 1
 			entry.remainingCap=(op.kind == "NEXT_ACTIVE" and target.attack or ctx.source.attack)*(op.capAttackBp or 0)/10000
-			if op.op == "ARM" then target.v2Arms[op.kind]=entry else target.v2Marks[op.kind]=entry end
-			combat:Cue(ctx,"STATUS_ADD",target,{statusId=ctx.id,expireTick=entry.expireTick})
+			local entries=op.op == "ARM" and target.v2Arms or target.v2Marks
+			-- Independent third-basic skills retain separate counters; the same skill only refreshes itself.
+			local entryKey=op.kind == "THIRD_BASIC" and ctx.id..":"..op.kind or op.kind
+			self:EndStatus(target,entries[entryKey],ctx.cues,ctx.tick,"REPLACED")
+			target.v2StatusSerial=(target.v2StatusSerial or 0)+1
+			entry.statusId=ctx.id..":"..op.op..":"..op.kind
+			entry.statusInstanceId=target.id..":"..tostring(target.v2StatusSerial)
+			entries[entryKey]=entry
+			local harmful=op.op == "MARK"
+			combat:Cue(ctx,"STATUS_ADD",target,{statusId=entry.statusId,statusInstanceId=entry.statusInstanceId,
+				sourceSkillId=ctx.id,polarity=harmful and "DEBUFF" or "BUFF",debuffKind=harmful and op.kind or "",
+				expireTick=entry.expireTick})
 		elseif op.op == "STACK" then self:Stack(ctx,target,op)
 		elseif op.op == "PUSH" or op.op == "PULL" or op.op == "OBSTACLE" or op.op == "SMOKE" or op.op == "AREA" or op.op == "AREA_TICK" or op.op == "ISOLATE" then
 			_MonsterSkillV2SpatialLogic:Apply(ctx,target,op)
@@ -291,7 +338,7 @@ script MonsterSkillV2EffectLogic extends Logic
 			combat:Schedule(ctx,target,child,1)
 		elseif op.op == "DOT_TICK" then
 			local mark=target.v2Marks[ctx.id..":DOT"]
-			if mark == nil or mark.op.startedTick ~= op.startedTick or ctx.tick>mark.expireTick then return end
+			if mark == nil or mark.sourceId ~= ctx.source.id or mark.op.startedTick ~= op.startedTick or ctx.tick>mark.expireTick then return end
 			if ctx.source.hp<=0 then
 				if op.postDeathSec == nil then return end
 				local death=ctx.source.v2DeathTick or ctx.tick
@@ -319,6 +366,7 @@ script MonsterSkillV2EffectLogic extends Logic
 			for _,shield in ipairs(target.shieldStacks or {}) do
 				if not shield.protected then local removed=math.min(remaining,shield.amount) shield.amount=shield.amount-removed remaining=remaining-removed end
 			end
+			_MonsterSkillV2PassiveLogic:ShieldBroken(target,ctx.units,ctx.cues,ctx.tick,ctx.rng)
 		elseif op.op == "STEAL_DEFENSE" then
 			for _,field in ipairs({"physicalReductionBp","magicReductionBp"}) do
 				local stolen=math.max(0,(target.v2Base[field] or 0)*op.bp/10000)

@@ -21,7 +21,7 @@ class UniqueSkillEditParentRegression(unittest.TestCase):
         self.h.load_class("UniqueSkillEvolutionCatalogLogic")
         source = (ROOT / "RootDesk/MyDesk/Skill/UI/SkillLoadoutUILogic.mlua").read_text(encoding="utf-8-sig")
         self.h.load_class("SkillLoadoutUILogic", {
-            "Find", "Bind", "OnBeginPlay", "OpenRoute", "Reload", "AcceptSnapshot",
+            "Find", "Bind", "OnBeginPlay", "OpenRoute", "Reload", "AcceptSnapshot", "ClearDisplayedCharacter",
             "BuildCandidates", "HasActiveJob", "Status", "SelectSlot", "SelectStone",
             "TurnPage", "IsHeadquartersSkillEditParent", "CanChange", "MasteryRefundConfirmation", "Apply", "Close",
             "OnUpdate", "OnEndPlay", "DispatchPendingRequest", "RetryPendingRequest"})
@@ -161,6 +161,40 @@ class UniqueSkillEditParentRegression(unittest.TestCase):
             assert(string.find(uniqueCalls[1].actionId, "skill-loadout-change-", 1, true) == 1)
             view:Apply()
             assert(#uniqueCalls == 1)
+        """)
+
+    def test_missing_member_snapshot_clears_old_skills_and_confirmation(self):
+        self.lua.execute(r"""
+            openAndLoad("MEMBER_DETAIL")
+            view:SelectSlot(1); view:SelectStone(1); view:Apply()
+            assert(view.Confirming and view.Character~=nil and view:CanChange())
+            snapshot.character=nil
+            view.PendingId="owned-member-refresh"; view.PendingOperation="Load"
+            view:OnResult({Topic="REQUEST_RESULT",Action="Load",PayloadJson="{}"})
+            assert(view.Character==nil and view.Snapshot==nil and #view.Entries==0 and #view.Candidates==0)
+            assert(view.SelectedSkillId=="" and not view.Confirming and not view:CanChange())
+            assert(not view:Find("Apply").ButtonComponent.Enable)
+            view.PendingId="owned-change-after-release"; view.PendingOperation="UseSkillStone"
+            view:OnResult({Topic="REQUEST_RESULT",Action="UseSkillStone",PayloadJson="{}"})
+            assert(view:Find("Status").TextGUIRendererComponent.Text==
+                _PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.character_missing"))
+            _UIPresentationEventBusLogic.DecodeObject=function() return nil end
+            assert(not view:AcceptSnapshot("broken-payload"))
+            assert(view.Character==nil and #view.Entries==0 and not view:Find("Apply").ButtonComponent.Enable)
+        """)
+
+    def test_version_conflict_disables_apply_while_reloading(self):
+        self.lua.execute(r"""
+            openAndLoad("MEMBER_DETAIL")
+            view:SelectSlot(1); view:SelectStone(1); view:Apply(); view:Apply()
+            assert(#stoneCalls==1)
+            _UIPresentationEventBusLogic.DecodePresentationEnvelope=function()
+                return {ok=false,code="VERSION_CONFLICT",clientActionId=view.PendingId}
+            end
+            view:OnResult({Topic="REQUEST_RESULT",Action="UseSkillStone",PayloadJson="{}"})
+            assert(view.PendingId~="" and view.PendingOperation=="Load")
+            assert(not view:Find("Apply").ButtonComponent.Enable)
+            view:Apply(); assert(#stoneCalls==1)
         """)
 
     def test_management_allows_and_node_blocks_unique_change(self):

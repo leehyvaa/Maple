@@ -31,6 +31,21 @@ assert(loadout:Find("Apply").TextGUIRendererComponent.Text==_PresentationCopyCat
 _UIPresentationEventBusLogic:Publish("REQUEST_RESULT","Load",_HttpService:JSONEncode({ok=true,code="OK",
     clientActionId=loadout.PendingId,payloadJson=snapshotJson}))
 assert(loadout.PendingId=="" and not loadout.PendingRetryReady,"read recovered")
+local absent=_HttpService:JSONDecode(snapshotJson)
+for index=#absent.characters,1,-1 do
+    if absent.characters[index].characterId==id then table.remove(absent.characters,index) end
+end
+loadout.SelectedSkillId=loadout.Character.equippedUniqueSkillId or loadout.Character.uniqueSkillId
+loadout.Confirming=true
+loadout.PendingId="review-member-gone-".._UtilLogic:NewGuid()
+loadout.PendingOperation="Load"
+_UIPresentationEventBusLogic:Publish("REQUEST_RESULT","Load",_HttpService:JSONEncode({ok=true,code="OK",
+    clientActionId=loadout.PendingId,payloadJson=_HttpService:JSONEncode(absent)}))
+assert(loadout.Character==nil and loadout.Snapshot==nil and #loadout.Entries==0 and #loadout.Candidates==0,"stale member cleared")
+assert(loadout.SelectedSkillId=="" and not loadout.Confirming and not loadout:Find("Apply").ButtonComponent.Enable,"stale selection disabled")
+assert(loadout:Find("Status").TextGUIRendererComponent.Text==_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.character_missing"),"member missing copy")
+assert(loadout:AcceptSnapshot(snapshotJson),"original client view restored")
+log("MASTERY_REFUND_MEMBER_GONE_PASS oldSkillsCleared=true confirmCleared=true applyDisabled=true noMutation=true")
 loadout:Close()
 log("MASTERY_REFUND_LOADOUT_TIMEOUT_PASS recheckVisible=true originalReadConsumed=true noMutation=true")
 local function visit(offer)
@@ -52,7 +67,9 @@ end
 visit("refund-review-A")
 local view=_SkillChoiceUILogic
 local old=view:BeginOwnedRequest("ResolveSkillChoice","review-only-")
-assert(old~="" and not view.GeneralButton.Enable and not view.Slot1Button.Enable,"pending controls locked")
+assert(old~="" and view.PendingRemaining>0 and not view.PendingRetryReady
+    and not view.GeneralButton.Enable and not view.Slot1Button.Enable,"pending controls locked with armed deadline")
+log("MASTERY_REFUND_DEADLINE_PASS armedBeforeRender=true pendingControlsLocked=true noMutation=true")
 visit("refund-review-B")
 assert(view.PendingRequestId=="" and view.GeneralButton.Enable,"new visit unlocked")
 reply("ResolveSkillChoice",old,true)
@@ -70,7 +87,17 @@ local retry=view:BeginOwnedRequest("ResolveSkillChoice","review-only-")
 reply("ResolveSkillChoice",current,true)
 assert(view.ScreenRoot.Enable and view.PendingRequestId==retry,"old attempt ignored")
 reply("ResolveSkillChoice",retry,true)
-assert(not view.ScreenRoot.Enable and view.PendingRequestId=="","owned success consumed")
+assert(view.PendingRequestId=="","owned success consumed")
+-- Navigate keeps the outgoing root alive during its fade; judge dismissal after transition completion.
+ready=false
+for i=1,100 do
+    wait(0.1)
+    if _UITransitionStatusLogic:IsIdle() and _UIScreenStateLogic.CurrentScreen=="MANAGEMENT"
+        and not view.ScreenRoot.Enable then ready=true break end
+end
+assert(ready,"owned success returned to management")
 reply("ResolveSkillChoice",retry,true)
+assert(view.PendingRequestId=="" and not view.ScreenRoot.Enable
+    and _UIScreenStateLogic.CurrentScreen=="MANAGEMENT","duplicate reply ignored after return")
 log("MASTERY_REFUND_REPLY_OWNER_PASS foreignIgnored=true wrongOperationIgnored=true retryUnlocked=true duplicateIgnored=true noMutation=true")
 _UIScreenStateLogic:Navigate("OPEN_MANAGEMENT","")

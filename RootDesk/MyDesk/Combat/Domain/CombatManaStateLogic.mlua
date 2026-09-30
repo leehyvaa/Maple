@@ -54,9 +54,30 @@ script CombatManaStateLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method void RefreshLinkedBonuses(table unit, table cues, integer tick)
+		-- A dependent bonus follows this exact DOT instance, including cleanse and replacement.
+		local removed={}
+		for key,buff in pairs(unit.uniqueTimedBonuses or {}) do
+			if buff.linkedDot ~= nil then
+				local mark=(unit.v2Marks or {})[buff.linkedDotKey]
+				if mark == buff.linkedDot and mark.expireTick>tick then buff.expireTick=mark.expireTick
+				else table.insert(removed,key) end
+			end
+		end
+		table.sort(removed)
+		for _,key in ipairs(removed) do
+			local buff=unit.uniqueTimedBonuses[key]
+			for field,value in pairs(buff.bonuses) do unit[field]=(unit[field] or 0)-value end
+			unit.uniqueTimedBonuses[key]=nil
+			_HeadlessCombatResultLogic:PushCue(cues,{type="STATUS_EXPIRE",tick=tick,targetId=unit.id,statusId=key})
+		end
+	end
+
+	@ExecSpace("ServerOnly")
 	method void TickPassives(table units, table cues, integer tick)
 		-- Apply regeneration on simulation ticks, bounded by max HP and never resurrecting units.
 		for _, unit in ipairs(units) do
+			self:RefreshLinkedBonuses(unit,cues,tick)
 			self:TickNaturalRecovery(unit, cues, tick)
 			local expired = {}
 			for key, buff in pairs(unit.uniqueTimedBonuses or {}) do

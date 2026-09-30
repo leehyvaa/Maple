@@ -96,22 +96,31 @@ script SkillLoadoutUILogic extends Logic
 		self.PendingOperation = "Load"
 		self.PendingRemaining = _UIScreenRequestSessionLogic:GetOperationsPolicy().UI_REQUEST_TIMEOUT_SECONDS
 		self.PendingRetryReady = false
+		self:Render()
 			self:Status(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.loading_skills"))
 		bridge:RequestLoadCached(self.PendingId, true)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void AcceptSnapshot(string payloadJson)
+	method boolean AcceptSnapshot(string payloadJson)
 		-- Uses the actual run member order rather than hard-coded starter character IDs.
 		local decoded = _UIPresentationEventBusLogic:DecodeObject(payloadJson, "SKILL_LOADOUT")
-		if decoded == nil then return end
+		if decoded == nil then
+			self:ClearDisplayedCharacter()
+			self:Status(string.format(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.failed"), "SNAPSHOT_INVALID"))
+			return false
+		end
 		local run = decoded.activeRun ~= nil and decoded.activeRun.run or nil
 		local characterId = self.CharacterId
 		if self.ParentScreen == "NODE" then
 			characterId = run ~= nil and run.memberIds ~= nil and run.memberIds[self.UnitIndex] or ""
 		end
 		local character = _ExpeditionMaintenanceRosterPolicyLogic:FindCharacter(decoded, characterId)
-			if character == nil then self:Status(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.character_missing")); return end
+		if character == nil then
+			self:ClearDisplayedCharacter()
+			self:Status(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.character_missing"))
+			return false
+		end
 		self.Snapshot = decoded
 		self.CharacterId = characterId
 		self.Character = character
@@ -124,6 +133,16 @@ script SkillLoadoutUILogic extends Logic
 				and "ui.skillchoice.loadout.locked_during_run" or "ui.skillchoice.loadout.guide"))
 		log("DE-UI SKILL_LOADOUT_OPEN character=" .. self.CharacterId .. " slots=" .. tostring(#self.Entries)
 			.. " stones=" .. tostring(#self.Candidates) .. " parent=" .. self.ParentScreen)
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearDisplayedCharacter()
+		-- A disappeared member or unusable snapshot must not leave a stale editable loadout behind.
+		self.Snapshot, self.Character = nil, nil
+		self.Entries, self.Candidates = {}, {}
+		self.SelectedSkillId, self.Confirming, self.Page = "", false, 1
+		self:Render()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -400,7 +419,7 @@ script SkillLoadoutUILogic extends Logic
 		self.PendingOperation, self.PendingRemaining, self.PendingRetryReady = "", 0, false
 		self._T.pendingSkillRequest = nil
 		if envelope.ok then
-			self:AcceptSnapshot(envelope.payloadJson)
+			if not self:AcceptSnapshot(envelope.payloadJson) then return end
 			if event.Action == "UseSkillStone" or event.Action == "EquipUniqueSkill" or event.Action == "EquipFifthSlotUniqueSkill" then
 				local feedback = _PresentationCopyCatalogLogic:Text(envelope.code == "DUPLICATE_TO_FRAGMENT"
 					and "ui.skillchoice.loadout.duplicate_fragment" or "ui.skillchoice.loadout.saved")

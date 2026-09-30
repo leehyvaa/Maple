@@ -72,6 +72,9 @@ script HeadlessCombatEffectLogic extends Logic
 		if _SharedBossCombatPolicyLogic ~= nil and not _SharedBossCombatPolicyLogic:CanReceiveEffect(source, target, effect) then
 			return
 		end
+		local hostile=source.team ~= target.team
+		if _SharedBossCombatPolicyLogic ~= nil then hostile=_SharedBossCombatPolicyLogic:IsHostile(source,target) end
+		if (hostile or effect.kind == "HEAL") and _MonsterSkillV2PassiveLogic:OutsideIsolation(source,target,tick) then return end
 		if source.cell ~= nil and target.team ~= source.team then
 			local q, r = source.gridQ - target.gridQ, source.gridR - target.gridR
 			if not effect.v2ProjectileImpact and math.max(math.abs(q), math.abs(r), math.abs(q + r)) > _MonsterSkillV2CombatLogic:Reach(source,source.resolvingSkill) then return end
@@ -438,6 +441,8 @@ script HeadlessCombatEffectLogic extends Logic
 					boundPartyId = source.committedAttackPartyId or target.partyId or "",
 					sourcePartyId = source.partyId or "",
 					launchPositionMilli = source.positionMilli, landingCell = target.cell,
+					launchOrigin = {cell=source.cell,gridQ=source.gridQ,gridR=source.gridR,positionMilli=source.positionMilli,rangeCells=source.rangeCells},
+					homing = effect.homing == true or ((((effect.impact or {}).parameters or {}).v2 or {}).homing == true),
 					landingPositionMilli = target.positionMilli,
 					sourceBodyWidthMilli = source.bodyWidthMilli,
 					projectileKind = effect.projectileKind,
@@ -721,6 +726,12 @@ script HeadlessCombatEffectLogic extends Logic
 				if source ~= nil then
 					local previousSkill = source.resolvingSkill
 					source.resolvingSkill = projectile.skill or previousSkill
+					if projectile.homing then
+						local tracked=_HeadlessCombatUnitTargetLogic:GetUnitById(units,projectile.targetId)
+						if tracked ~= nil and tracked.alive and tracked.hp>0 then
+							projectile.landingCell=tracked.cell projectile.landingPositionMilli=tracked.positionMilli
+						end
+					end
 					local hitResult = _CombatColliderLogic:CollectProjectileHitTargets(
 						units, source, projectile, source.resolvingSkill, rng, tick)
 					local targetIds = {}
@@ -729,6 +740,7 @@ script HeadlessCombatEffectLogic extends Logic
 						local reflected=_MonsterSkillV2PassiveLogic:ReflectProjectile(source,hitTarget,projectile,units,cues,tick,rng)
 						local impact=_MasterDataValueLogic:CopyValue(projectile.impact)
 						impact.v2ProjectileImpact=true
+						impact.v2LaunchOrigin=projectile.launchOrigin
 						local volley=((impact.parameters or {}).v2 or {}).hits or 1
 						if reflected then impact.v2ReflectedHits=1 end
 						if not reflected or (impact.kind == "MONSTER_STRIKE" and volley>1) then self:ApplyEffect({ source = source, target = hitTarget, effect = impact,

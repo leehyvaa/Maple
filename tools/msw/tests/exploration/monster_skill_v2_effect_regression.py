@@ -32,7 +32,8 @@ class V2Effects(unittest.TestCase):
                      'CombatSkillCatalogLogic', 'PlacementCombatManaLogic', 'PlacementCombatGridLogic',
                      'HeadlessCombatEffectLogic', 'HeadlessCombatDamageResolutionLogic', 'HeadlessCombatHitPipelineLogic',
                      'HeadlessCombatVitalEffectLogic', 'CombatManaStateLogic', 'MonsterSkillPassiveLogic', 'CombatFormulaLogic',
-                     'FixedPointMathLogic', 'CombatElementKeyLogic', 'HeadlessCombatResultLogic', 'HeadlessCombatEngagementLogic']:
+                     'FixedPointMathLogic', 'CombatElementKeyLogic', 'HeadlessCombatResultLogic', 'HeadlessCombatEngagementLogic',
+                     'UniqueSkillEffectPolicyLogic']:
             h.load_class(name)
         h.load_class('CombatColliderLogic')
         h.load_class('SkillLoadoutPolicyLogic', only={'PlacementGrade'})

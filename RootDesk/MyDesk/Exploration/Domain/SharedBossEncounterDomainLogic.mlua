@@ -755,7 +755,13 @@ script SharedBossEncounterDomainLogic extends Logic
 						hasAnyEntries = true
 						for entryIndex, entry in ipairs(entries) do
 							local rowIsStone = entry.kind == "SKILL_STONE" or entry.itemKind == "SKILL_STONE"
-							if (source.skillBooksOnly ~= true or rowIsStone) and not (tierBossRows and rowIsStone) then
+							local gradeOrder = encounter.dropGradeOrder or 1
+							local rowIsEssence = string.match(entry.templateId or entry.itemTemplateId or "", "^MAT_.+_ESSENCE") ~= nil
+							-- Basic essences use the receipt-based grant only; authored HIDDEN bonuses stay in their own grade.
+							if (entry.minGradeOrder or 1) <= gradeOrder
+								and (source.skillBooksOnly ~= true or rowIsStone) and not (tierBossRows and rowIsStone)
+								and not (rowIsEssence and ((source.dropContext or "BASE") ~= "HIDDEN"
+									or (entry.minGradeOrder or 1) ~= gradeOrder)) then
 								local baseChance = entry.chanceBp or entry.dropChanceBp or chanceBp or 0
 								if rowIsStone and (encounter.dropThemeId or "") ~= "" and _SettlementRewardPolicyLogic ~= nil then
 									baseChance = _SettlementRewardPolicyLogic:ApplyThemeDropRateBp(baseChance, encounter.dropThemeId)

@@ -94,7 +94,8 @@ script MonsterSkillV2SpatialLogic extends Logic
 		obstacle.skills={} obstacle.statuses={} obstacle.shieldStacks={} obstacle.modifiers={}
 		obstacle.monsterPassives={} obstacle.monsterDots={} obstacle.uniqueTimedBonuses={}
 		obstacle.v2Jobs={} obstacle.v2Arms={} obstacle.v2Marks={} obstacle.v2Stacks={} obstacle.v2Locks={}
-		obstacle.evolution=nil obstacle.evolutionStates=nil obstacle.uniqueCombatRule=nil
+		obstacle.evolution=nil obstacle.evolutions={} obstacle.evolutionStates=nil obstacle.uniqueCombatRule=nil
+		obstacle.uniqueSkillId="" obstacle.inheritedUniqueSkillIds={} obstacle.ownedSlotUniqueSkillIds={}
 		obstacle.monsterId="" obstacle.characterId="" obstacle.aiDecisionCount=0
 		obstacle.damageDealt=0 obstacle.damageTaken=0 obstacle.healingDone=0 obstacle.protectionDone=0 obstacle.prevented=0
 		obstacle.state="OBSTACLE" obstacle.pendingSkill=nil obstacle.decisionSkill=nil
@@ -155,7 +156,10 @@ script MonsterSkillV2SpatialLogic extends Logic
 		if ctx.tick<area.expireTick then
 			for _,enemy in ipairs(combat:Targets(ctx.source,area.center,ctx.units,area.targets,area.radius,false,false)) do
 				members[enemy.id]=true
-				for field,bp in pairs(area.stats or {}) do combat:Stat(ctx,enemy,field,bp,area.sec,area.key) end
+				for field,bp in pairs(area.stats or {}) do
+					local buff=combat:Stat(ctx,enemy,field,bp,area.sec,area.key)
+					if buff ~= nil then buff.areaKey=area.key end
+				end
 				if area.smoke then enemy.v2Smoke={key=area.key,expireTick=area.expireTick,center=area.center,radius=area.radius} end
 			end
 		end
@@ -164,7 +168,7 @@ script MonsterSkillV2SpatialLogic extends Logic
 				if unit.v2Smoke ~= nil and unit.v2Smoke.key == area.key then unit.v2Smoke=nil end
 				local remove={}
 				for key,buff in pairs(unit.uniqueTimedBonuses or {}) do
-					if string.find(key,area.key,1,true) ~= nil then table.insert(remove,key) end
+					if buff.areaKey == area.key then table.insert(remove,key) end
 				end
 				for _,key in ipairs(remove) do
 					for field,value in pairs(unit.uniqueTimedBonuses[key].bonuses) do unit[field]=(unit[field] or 0)-value end

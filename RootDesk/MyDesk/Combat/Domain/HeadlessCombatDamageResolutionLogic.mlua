@@ -270,6 +270,7 @@ script HeadlessCombatDamageResolutionLogic extends Logic
 		local source = sourceIn
 		local target = targetIn
 		if _SharedBossCombatPolicyLogic ~= nil and not _SharedBossCombatPolicyLogic:CanReceiveEffect(source,target,effect) then return end
+		if _MonsterSkillV2PassiveLogic:OutsideIsolation(source,target,tick) then return end
 		effect = _MonsterSkillV2PassiveLogic:ModifyEffect(source,effect,tick)
 		local lastHitTick = target.lastHitTick or -1000000
 		if _SharedBossCombatPolicyLogic ~= nil then
@@ -298,10 +299,13 @@ script HeadlessCombatDamageResolutionLogic extends Logic
 		table result)
 		-- Applies resolved damage and credits effective shield absorption to each shield provider.
 		local beforeHp = target.hp or 0
-		if _SharedBossCombatPolicyLogic ~= nil then
-			_SharedBossCombatPolicyLogic:WriteLastHitTick(target, source, tick)
-		else
-			target.lastHitTick = tick
+		-- Periodic and generated hits cannot postpone the next direct attack.
+		if not effect.evolutionDerived and not effect.monsterDerived and not effect.v2Dot then
+			if _SharedBossCombatPolicyLogic ~= nil then
+				_SharedBossCombatPolicyLogic:WriteLastHitTick(target, source, tick)
+			else
+				target.lastHitTick = tick
+			end
 		end
 		local remaining = result.amount
 		local bypass = math.floor(remaining * (effect.v2ShieldBypassBp or 0) / 10000)

@@ -46,7 +46,7 @@ add('mon_manon',0,[stat('attackSpeed',2000,4,'SELF'),stat('attack',1000,4,'SELF'
 add('boss_crimson_balrog',180,[control(1,'AIRBORNE')],{hits:3,damageType:'MAGICAL',element:'FIRE',targets:5,radius:2});
 passive('mon_fire_pyrope','LAST_STAND',{sec:.8,attackBp:1500});
 add('mon_wild_boar',70,[move(1),{op:'PUSH',cells:1},{op:'INTERRUPT',chanceBp:2000,normalOnly:true}]);
-add('mon_fire_boar',60,[dot(500,2,'FIRE'),stat('healingReductionBp',1000,2)]);
+add('mon_fire_boar',60,[dot(500,2,'FIRE'),{...stat('healingReductionBp',1000,2),linkedDot:true}]);
 add('mon_drake',60,[dot(500,2,'',{movementBp:500,movementCapBp:1000})],{hits:2});
 passive('mon_iron_mutt','STORE',{rateBp:800,capHpBp:500,sec:3,releaseBp:5000,interval:6});
 add('mon_fallen_imp',80,[],{debuffBonusBp:800,debuffMax:3});
@@ -82,7 +82,7 @@ add('mon_cold_eye',0,[cd(.5,0,{interval:6,onlyRunning:true})],{targets:2,shape:'
 add('boss_dimensional_ruins',0,[cd(0,-4000,{target:'ALLIES',targets:3,capSeconds:3,interval:12}),stop(1)],{targets:5,radius:3});
 add('mon_ruins_stone_ball',70,[stat('attackSpeed',800,2,'SELF')],{projectile:true});
 passive('mon_ruins_dark_leatty','DARK_HEAL',{count:3,stackInterval:1,missingHpBp:500,capHpBp:200,interval:8});
-add('mon_ruins_samiho_elite',75,[mana(1,'SELF'),{op:'ALL_HITS_CONTROL',sec:.25,kind:'CHARM'}],{hits:3,damageType:'MAGICAL',projectile:true});
+add('mon_ruins_samiho_elite',75,[mana(1,'SELF'),{op:'ALL_HITS_CONTROL',sec:.25,kind:'CHARM'}],{hits:3,damageType:'MAGICAL',projectile:true,homing:true});
 add('mon_ruins_samiho',60,[move(.5,'BACKSTEP'),stat('attackSpeed',1000,2,'SELF'),stat('dodgeBp',500,2,'SELF')],{projectile:true});
 add('mon_ruins_blin_elite',60,[control(.2)],{targets:2,radius:.75});
 passive('mon_ruins_blin','ALLY_MANA',{bp:800,sec:2,interval:8});

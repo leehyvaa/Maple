@@ -73,9 +73,9 @@ script MonsterSkillV2CombatLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void Stat(table ctx, table target, string field, number bp, number seconds, string suffix)
+	method table Stat(table ctx, table target, string field, number bp, number seconds, string suffix)
 		-- Relative defense/attack changes use battle-start values; rate and probability fields use bp.
-		if _SharedBossCombatPolicyLogic ~= nil and not _SharedBossCombatPolicyLogic:CanReceiveEffect(ctx.source,target,{kind="STAT"}) then return end
+		if _SharedBossCombatPolicyLogic ~= nil and not _SharedBossCombatPolicyLogic:CanReceiveEffect(ctx.source,target,{kind="STAT"}) then return nil end
 		local names={attackSpeed="v2AttackSpeedBp",moveSpeed="v2MoveSpeedBp",projectileSpeed="v2ProjectileSpeedBp",
 			healingReductionBp="v2HealingReductionBp",skillDamageBp="v2SkillDamageBp"}
 		local actual=names[field] or field
@@ -83,13 +83,16 @@ script MonsterSkillV2CombatLogic extends Logic
 		local base=(target.v2Base or {})[field]
 		if base ~= nil then value=base*bp/10000 end
 		if field == "rangeCells" then value=math.max(1,base+value)-base end
+		if _MonsterSkillV2EffectLogic:StatDebuffKind(actual,value) ~= "" and _MonsterSkillV2PassiveLogic:OutsideIsolation(ctx.source,target,ctx.tick) then return nil end
 		local key=ctx.id..":"..actual..":"..(suffix or "")
 		local previous=(target.uniqueTimedBonuses or {})[key]
 		_PlacementCombatManaLogic:ApplyTimedBonus(target,key,{[actual]=value},ctx.tick+self:Ticks(seconds))
 		local buff=target.uniqueTimedBonuses[key]
 		buff.startedTick=ctx.tick buff.originalExpireTick=buff.expireTick
 		buff.debuffKind=_MonsterSkillV2EffectLogic:StatDebuffKind(actual,value)
-		if previous == nil then self:Cue(ctx,"STATUS_ADD",target,{statusId=key,expireTick=ctx.tick+self:Ticks(seconds)}) end
+		self:Cue(ctx,"STATUS_ADD",target,{statusId=key,sourceSkillId=ctx.id,
+			polarity=buff.debuffKind ~= "" and "DEBUFF" or "BUFF",debuffKind=buff.debuffKind,expireTick=buff.expireTick})
+		return buff
 	end
 
 	@ExecSpace("ServerOnly")
@@ -119,6 +122,7 @@ script MonsterSkillV2CombatLogic extends Logic
 		-- Root blocks movement only; stun/charm/airborne share one bounded action lock.
 		if target.boss or target.controlImmune or not target.alive or target.hp <= 0 then return end
 		if _SharedBossCombatPolicyLogic ~= nil and not _SharedBossCombatPolicyLogic:IsHostile(ctx.source,target) then return end
+		if _MonsterSkillV2PassiveLogic:OutsideIsolation(ctx.source,target,ctx.tick) then return end
 		local status=kind == "ROOT" and "V2_ROOT" or kind == "MANA_SEAL" and "MANA_SEAL" or "STUN"
 		_HeadlessCombatEffectLogic:ApplyStatusKindEffect(ctx.source,target,{statusId=status,magnitudeBp=0,
 			durationTicks=self:Ticks(seconds)},ctx.cues,ctx.tick,10000)
@@ -137,6 +141,7 @@ script MonsterSkillV2CombatLogic extends Logic
 		-- One cast owns target fan-out, source buffs, movement and delayed effects.
 		local source,target=context.source,context.target
 		if _SharedBossCombatPolicyLogic ~= nil and not _SharedBossCombatPolicyLogic:CanReceiveEffect(source,target,context.effect) then return end
+		if _MonsterSkillV2PassiveLogic:OutsideIsolation(source,target,context.tick or 0) then return end
 		local rule=context.effect.parameters.v2
 		local tick=context.tick or 0
 		local key=context.effect.skillId..":"..tostring(tick)
@@ -145,7 +150,7 @@ script MonsterSkillV2CombatLogic extends Logic
 		source.v2LastCast=key
 		local ctx={source=source,units=context.units,cues=context.cues,tick=tick,rng=context.rng,
 			projectiles=context.projectiles or {},id=context.effect.skillId,rule=rule,root=source.id..":"..key,impactId=context.effect.basicAttackId}
-		ctx.origin={cell=source.cell,gridQ=source.gridQ,gridR=source.gridR,rangeCells=source.rangeCells,positionMilli=source.positionMilli}
+		ctx.origin=context.effect.v2LaunchOrigin or {cell=source.cell,gridQ=source.gridQ,gridR=source.gridR,rangeCells=source.rangeCells,positionMilli=source.positionMilli}
 		for _, op in ipairs(rule.ops or {}) do
 			if op.op == "MOVE" then _MonsterSkillV2SpatialLogic:Move(ctx,target,op) end
 		end
@@ -169,13 +174,15 @@ script MonsterSkillV2CombatLogic extends Logic
 				end
 			end
 			local landed,hits=coefficient<=0,0
-			local blocked=tick-(victim.lastHitTick or -1000000)<(victim.hitIFrameTicks or 0)
+			local lastHitTick=_SharedBossCombatPolicyLogic ~= nil
+				and _SharedBossCombatPolicyLogic:ReadLastHitTick(victim,source) or (victim.lastHitTick or -1000000)
+			local blocked=tick-lastHitTick<(victim.hitIFrameTicks or 0)
 			for hit=1,rule.hits or 1 do
 				if coefficient>0 and not blocked and hit>(context.effect.v2ReflectedHits or 0) then
 					local ok=self:Damage(ctx,victim,math.floor(coefficient/(rule.hits or 1)),{
 						monsterDerived=false,evolutionDerived=false,forcedCriticalBp=rule.forcedCriticalBp,
 						ignoreDefenseRateBp=rule.ignoreDefenseBp or 0,v2BasicHit=rule.basicHits == true,
-						v2OnHitBp=rule.onHitBp or 10000,v2SuppressCriticalProc=hit>1})
+						v2OnHitBp=rule.onHitBp or 10000,v2HitIndex=hit,v2SuppressCriticalProc=hit>1})
 					if ok then landed=true hits=hits+1 end
 				end
 			end
@@ -224,8 +231,18 @@ script MonsterSkillV2CombatLogic extends Logic
 		end
 		-- Inclusive final pulses run before marks expire, regardless of source/target array order.
 		for _,unit in ipairs(units) do
-			for key,arm in pairs(unit.v2Arms or {}) do if tick>=arm.expireTick then unit.v2Arms[key]=nil end end
-			for key,mark in pairs(unit.v2Marks or {}) do if tick>=mark.expireTick then unit.v2Marks[key]=nil end end
+			for key,arm in pairs(unit.v2Arms or {}) do
+				if tick>=arm.expireTick then
+					_MonsterSkillV2EffectLogic:EndStatus(unit,arm,cues,tick,"EXPIRED")
+					unit.v2Arms[key]=nil
+				end
+			end
+			for key,mark in pairs(unit.v2Marks or {}) do
+				if tick>=mark.expireTick then
+					_MonsterSkillV2EffectLogic:EndStatus(unit,mark,cues,tick,"EXPIRED")
+					unit.v2Marks[key]=nil
+				end
+			end
 			_MonsterSkillV2PassiveLogic:Tick(unit,units,cues,tick,rng)
 		end
 	end

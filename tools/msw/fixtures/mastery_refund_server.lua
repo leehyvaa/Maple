@@ -57,3 +57,22 @@ assert(sameUnique.ok and sameUnique.masteryPreserved and sameUnique.masteryRefun
 assert(character.skillSlotMetadata.slot1.masteryLevel==7 and character.skillSlotMetadata.slot1.masteryExp==90,"unique alias mastery")
 assert(_GrowthChoiceLogic:ResolveSkillChoice(character,"alias","unique_guard_stance","slot1",false).duplicate,"unique alias retry")
 log("MASTERY_REFUND_UNIQUE_ALIAS_PASS mastery=7/90 refund=0 offerConsumed=true detached=true")
+
+-- Malformed rows are rejected by the real inventory method before any payload write.
+local inventoryComponent=owner:GetComponent("script.PlayerInventoryComponent")
+local beforePayload=inventoryComponent.PayloadJson
+local manager=owner:GetComponent("script.PlayerDBManagerComponent")
+local beforeReady,beforeUnsafe=manager.RequestReady,manager.UnsafeSession
+local goodRow={slot="slot1",count=1,expectedSkillId=character.skillSlots.slot1,expectedCharacterVersion=roster.dataVersion}
+local checked=0
+for _,spends in ipairs({{true},{false},{2},{"invalid"},{goodRow,false}}) do
+    assert(_RequestPayloadCodecLogic:IsRequestEnvelope({spends}),"wire envelope admits malformed row")
+    local result=inventoryComponent:UseMasteryItem(character,"mastery_stone",spends,inventory.dataVersion,
+        "mastery-invalid-review-".._UtilLogic:NewGuid(),roster.dataVersion)
+    assert(not result.ok and result.code=="MASTERY_SPEND_INVALID" and not result.mutated,"malformed row rejected")
+    assert(inventoryComponent.PayloadJson==beforePayload,"malformed row changed inventory")
+    assert(beforeRoster==_HttpService:JSONEncode(owner:GetComponent("script.CharacterDataComponent"):GetData()),"malformed row changed roster")
+    assert(manager.RequestReady==beforeReady and manager.UnsafeSession==beforeUnsafe,"save readiness changed")
+    checked=checked+1
+end
+log("MASTERY_REFUND_INVALID_ROWS_PASS cases="..tostring(checked).." inventoryUnchanged=true rosterUnchanged=true readinessUnchanged=true noMutation=true")

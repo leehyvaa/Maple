@@ -200,8 +200,10 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		-- Reuse healing modifiers and cap unique overheal separately from unrelated healing.
 		local unit = ctx.source
 		if not unit.alive or unit.hp <= 0 or amount <= 0 then return end
+		amount = math.floor(amount)
+		if amount <= 0 then return end
 		local before = unit.hp
-		local effect = {kind="HEAL",baseHeal=math.floor(amount),intScale=0,coefficientBp=10000,evolutionHeal=true}
+		local effect = {kind="HEAL",baseHeal=amount,intScale=0,coefficientBp=10000,evolutionHeal=true}
 		if _HeadlessCombatVitalEffectLogic ~= nil then
 			_HeadlessCombatVitalEffectLogic:ApplyHealKindEffect(unit, unit, effect, ctx.units, ctx.cues, ctx.tick, 10000)
 		end
@@ -217,6 +219,33 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method void RefreshDebuffs(table target, table units, integer tick)
+		-- Recompute owner-scoped harmful aggregates immediately after a stack or area changes.
+		target.evolutionWeakenBp=0 target.evolutionHealReductionBp=0 target.evolutionSlowBp=0 target.evolutionPressureBp=0
+		for _,source in ipairs(units or {}) do
+			if source.alive and source.hp>0 then
+				for _,state in ipairs(self:States(source)) do
+					local p=state.rule.parameters local family=_UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(state.rule)
+					local owned=(state.owned or {})[target.id]
+					if owned ~= nil and family=="venom" and (owned.expire or 0)>tick then
+						target.evolutionWeakenBp=math.max(target.evolutionWeakenBp,(owned.stacks or 0)*p.weakenBp)
+						target.evolutionHealReductionBp=math.max(target.evolutionHealReductionBp,(owned.stacks or 0)*p.healReductionBp)
+					elseif owned ~= nil and family=="frost" and (owned.slowUntil or 0)>tick then
+						target.evolutionSlowBp=math.max(target.evolutionSlowBp,p.slowBp)
+					end
+					local hostile=source.team ~= target.team
+					if _SharedBossCombatPolicyLogic ~= nil then hostile=_SharedBossCombatPolicyLogic:IsHostile(source,target) end
+					if family=="gravity" and state.area ~= nil and state.area.expire>tick and hostile and target.cell ~= nil
+						and _PlacementCombatGridLogic:Distance(state.area.cell,target.cell)<=p.radius then
+						target.evolutionSlowBp=math.max(target.evolutionSlowBp,p.slowBp)
+						target.evolutionPressureBp=target.evolutionPressureBp+(owned~=nil and owned.pressure or 0)*p.pressureBp
+					end
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
 	method void AddDot(table ctx, table target, integer count)
 		-- Refresh one owner's whole stack, without recursive detonation from a spread.
 		if target == nil or target.hp <= 0 then return end
@@ -229,6 +258,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		state.magic = ctx.source.magic
 		state.rootActionId = ctx.rootActionId or ctx.source.evolution.lastAction
 		if state.nextTick <= ctx.tick then state.nextTick=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(1) end
+		self:RefreshDebuffs(target,ctx.units,ctx.tick)
 		self:Cue(ctx,target,"STACK")
 	end
 
@@ -240,6 +270,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		local state = self:Owned(ctx.source,target)
 		state.slowUntil = ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.slowSec)
 		state.slowStartedTick=ctx.tick state.originalSlowUntil=state.slowUntil
+		self:RefreshDebuffs(target,ctx.units,ctx.tick)
 		if p.slowBp > 0 then self:Cue(ctx,target,"SLOW") end
 		if p.coldMax <= 0 then return end
 		if ctx.tick >= state.expire then state.stacks=0 end
@@ -382,6 +413,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 			local poison=state.owned[target.id]
 			local stacks=poison.stacks
 			poison.stacks=0 poison.expire=0
+			self:RefreshDebuffs(target,ctx.units,ctx.tick)
 			self:Damage(ctx,target,p.harvestBp*stacks,"MAGICAL","EARTH",0)
 			local spreadCount=0
 			for _, nearby in ipairs(self:Enemies(ctx,target.cell,p.radius,p.targets+1)) do
@@ -396,6 +428,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 				self:Pull(ctx,target.cell)
 				if rule.stage==1 then state.area=nil end
 			end
+			for _,victim in ipairs(ctx.units) do self:RefreshDebuffs(victim,ctx.units,ctx.tick) end
 		end
 		self:Cue(ctx,target,"CAST")
 	end
@@ -518,9 +551,12 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 			and skill.id~=unit.basicSkill.id and _SkillLoadoutPolicyLogic:PlacementGrade(skill)~="ULTIMATE" and self:ReplayAllowed(skill.effect) then
 			state.charge=0 skill.evolutionBoostBp=p.boostBp skill.evolutionReplayBp=p.replayBp
 			skill.evolutionOffense={}
-			for _, key in ipairs({"attack","magic","stats","modifiers","elementAttackFlat","attackElement","elementShareBp","criticalBp","criticalDamageBp","accuracyBp"}) do
+			for _, key in ipairs({"attack","magic","stats","modifiers","elementAttackFlat","attackElement","elementShareBp","criticalBp","criticalDamageBp","accuracyBp","evolutionWeakenBp","v2SkillDamageBp"}) do
 				skill.evolutionOffense[key]=_MasterDataValueLogic:CopyValue(unit[key])
 			end
+			-- Zero must be explicit: an absent bonus at launch cannot inherit a later buff.
+			skill.evolutionOffense.evolutionWeakenBp=unit.evolutionWeakenBp or 0
+			skill.evolutionOffense.v2SkillDamageBp=unit.v2SkillDamageBp or 0
 		end
 	end
 
@@ -568,20 +604,26 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 						effect.ignorePhysicalReductionBp = (effect.ignorePhysicalReductionBp or 0) + p.pierceBp
 					end
 					if _UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(state.rule) == "resonance" and (action.evolutionBoostBp or 0) > 0 then
-						effect.coefficientBp = math.floor((effect.coefficientBp or 10000) * (10000 + action.evolutionBoostBp) / 10000)
+						local scale=(10000+action.evolutionBoostBp)/10000
+						effect.coefficientBp=math.floor((effect.coefficientBp or 10000)*scale)
+						effect.flatDamage=(effect.flatDamage or 0)*scale
+						effect.bonusStatsScale=(effect.bonusStatsScale or 1)*scale
 					end
 				end
 			end
 		end
-		effect.coefficientBp = math.floor((effect.coefficientBp or 10000) * (10000 - (source.evolutionWeakenBp or 0)) / 10000)
+		local scale=math.max(0,math.min(10000,10000-(source.evolutionWeakenBp or 0)))/10000
+		effect.coefficientBp=math.floor((effect.coefficientBp or 10000)*scale)
+		effect.flatDamage=(effect.flatDamage or 0)*scale
+		effect.bonusStatsScale=(effect.bonusStatsScale or 1)*scale
 	end
 
 	@ExecSpace("ServerOnly")
 	method void AfterStateHit(table source, table target, table effect, table units, table cues, integer tick, table rng, number actualHp, number prevented)
 		-- Only root direct damage enters proc handlers. A reflected/echo/periodic hit cannot recurse.
-		if effect.evolutionDerived==true then return end
+		if effect.evolutionDerived==true or effect.monsterDerived==true then return end
 		local skill=source.resolvingSkill or {}
-		local root=skill.evolutionRoot or source.id..":"..tostring(tick)..":"..tostring(skill.id or "")
+		local root=effect.rootActionId or skill.evolutionRoot or source.id..":"..tostring(tick)..":"..tostring(skill.id or "")
 		if source.evolution==nil or source.hp<=0 then return end
 		local state=source.evolution
 		local ctx=self:Context(source,units,cues,tick,rng) ctx.rootActionId=root
@@ -595,19 +637,27 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 			end
 		end
 		if target.hp<=0 and _UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(state.rule)=="ignition" then self:SpreadFire(ctx,target) end
-		if skill.id==(source.basicSkill or {}).id and state.lastProcAction~=root then
+		local isBasic=effect.v2BasicHit == true or (skill.id ~= nil and skill.id==(source.basicSkill or {}).id)
+		local proc=false
+		if isBasic and _UniqueSkillEffectPolicyLogic ~= nil then proc=_UniqueSkillEffectPolicyLogic:ConsumeBasicProc(source,state,target,effect,tick)
+		elseif isBasic then proc=state.lastProcAction~=root end
+		if proc then
 			state.lastProcAction=root
 			self:OnBasicHit(ctx,target,effect)
-		elseif _UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(state.rule)=="resonance" and (skill.evolutionReplayBp or 0)>0 and target.hp>0 then
-			self:Schedule(ctx,target,p.replayDelaySec,math.floor((effect.coefficientBp or 10000)*p.replayBp/10000),
+		end
+		if _UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(state.rule)=="resonance" and (skill.evolutionReplayBp or 0)>0 and target.hp>0 then
+			local replayBp=p.replayBp
+			-- Stage 4 explicitly replays base power; stage 5 replays the frozen amplified action.
+			if state.rule.stage == 5 then replayBp=replayBp*(skill.evolutionCombinedBoostBp or (10000+(skill.evolutionBoostBp or 0)))/10000 end
+			self:Schedule(ctx,target,p.replayDelaySec,math.floor((effect.coefficientBp or 10000)*replayBp/10000),
 				effect.damageType or "PHYSICAL",effect.element or "","REPLAY")
 			local event=state.events[#state.events]
 			event.visualSkillId=skill.id
 			event.offense=skill.evolutionOffense
 			event.effect=_MasterDataValueLogic:CopyValue(effect)
 			event.effect.coefficientBp=event.coefficientBp
-			event.effect.flatDamage=math.floor((effect.flatDamage or 0)*p.replayBp/10000)
-			event.effect.bonusStatsScale=(effect.bonusStatsScale or 1)*p.replayBp/10000
+			event.effect.flatDamage=(effect.flatDamage or 0)*replayBp/10000
+			event.effect.bonusStatsScale=(effect.bonusStatsScale or 1)*replayBp/10000
 			event.effect.evolutionDerived=true event.effect.ignoreHitIFrame=true event.effect.rootActionId=root
 		end
 	end
@@ -822,37 +872,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 				if unit.alive and unit.hp > 0 and (state.stealthUntil or 0) > tick then unit.evolutionStealth = true end
 			end
 		end
-		for _, unit in ipairs(units) do
-			unit.evolutionWeakenBp=0 unit.evolutionHealReductionBp=0 unit.evolutionSlowBp=0 unit.evolutionPressureBp=0
-		end
-		for _, source in ipairs(units) do
-			local original = source.evolution
-			for _, state in ipairs(self:States(source)) do
-				source.evolution = state
-				if source.evolution~=nil and source.alive and source.hp>0 then
-					local state=source.evolution local rule,p=state.rule,state.rule.parameters
-					for _, target in ipairs(units) do
-						local owned=state.owned[target.id]
-						if owned~=nil and _UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(rule)=="venom" and owned.expire>tick then
-							target.evolutionWeakenBp=math.max(target.evolutionWeakenBp,owned.stacks*p.weakenBp)
-							target.evolutionHealReductionBp=math.max(target.evolutionHealReductionBp,owned.stacks*p.healReductionBp)
-						elseif owned~=nil and _UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(rule)=="frost" and (owned.slowUntil or 0)>tick then
-							target.evolutionSlowBp=math.max(target.evolutionSlowBp,p.slowBp)
-						end
-						local gravityHostile = target.team ~= source.team
-						if _SharedBossCombatPolicyLogic ~= nil and source.bossCombatMode == "SHARED_BOSS" then
-							gravityHostile = _SharedBossCombatPolicyLogic:IsHostile(source, target)
-						end
-						if state.area~=nil and _UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(rule)=="gravity" and gravityHostile and target.cell~=nil
-							and _PlacementCombatGridLogic:Distance(state.area.cell,target.cell)<=p.radius then
-							target.evolutionSlowBp=math.max(target.evolutionSlowBp,p.slowBp)
-							target.evolutionPressureBp=target.evolutionPressureBp+(owned~=nil and owned.pressure or 0)*p.pressureBp
-						end
-					end
-				end
-			end
-			source.evolution = original
-		end
+		for _,unit in ipairs(units) do self:RefreshDebuffs(unit,units,tick) end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -892,7 +912,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		local actions = {}
 		for index, state in ipairs(self:States(unit)) do
 			unit.evolution = state
-			local action = {id=skill.id, grade=skill.grade, effect=skill.effect}
+			local action = {id=skill.id, grade=skill.grade, kind=skill.kind, skillType=skill.skillType, effect=skill.effect}
 			self:BeginStateAction(unit, action, tick)
 			actions[state.rule.stageSkillId] = action
 			if index == 1 then
@@ -902,6 +922,15 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 			end
 		end
 		skill.evolutionActions = actions
+		local combined=10000
+		for _,state in ipairs(self:States(unit)) do
+			local action=actions[state.rule.stageSkillId]
+			if _UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(state.rule)=="resonance" then
+				combined=combined*(10000+(action.evolutionBoostBp or 0))/10000
+			end
+		end
+		for _,action in pairs(actions) do action.evolutionCombinedBoostBp=combined end
+		skill.evolutionCombinedBoostBp=combined
 		unit.evolution = original
 	end
 

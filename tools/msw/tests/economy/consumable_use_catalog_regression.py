@@ -26,6 +26,7 @@ class ConsumableUseCatalog(unittest.TestCase):
         self.h.lua.globals()._DataService = self.h.lua.table_from({"GetTable": get_table})
         self.h.lua.globals()._MasterDataValueLogic = self.h.lua.table_from({"CopyValue": lambda _, value: value})
         self.h.load_class("ItemUseCatalogLogic")
+        self.h.load_class("SkillProjectionDomainLogic", only={"AttachMasteryRefundResult"})
 
     def test_mastery_stone_reuses_the_existing_rule_reference(self):
         use = self.h.lua.eval("""function()
@@ -97,6 +98,7 @@ class ConsumableUseCatalog(unittest.TestCase):
             inventory.PayloadJson=_HttpService:JSONEncode({dataVersion=4,appliedOps={schemaVersion=1},
                 stackables={mastery_stone=4,mastery_stone_b=4}})
             inventory.CreateWorkingCopy=function(self)return _HttpService:JSONDecode(self.PayloadJson) end
+            inventory.GetData=inventory.CreateWorkingCopy
             inventory.RestorePayload=function(self,text)self.PayloadJson=text end
             local characters={PayloadJson=_HttpService:JSONEncode({dataVersion=1,
                 characters={{characterId="c1",masteryExp=0}}})}
@@ -175,6 +177,7 @@ class ConsumableUseCatalog(unittest.TestCase):
             inventory.PayloadJson=_HttpService:JSONEncode({dataVersion=4, appliedOps={schemaVersion=1},
                 stackables={mastery_stone=4, mastery_stone_b=4}})
             inventory.CreateWorkingCopy=function(self) return _HttpService:JSONDecode(self.PayloadJson) end
+            inventory.GetData=inventory.CreateWorkingCopy
             inventory.RestorePayload=function(self, text) self.PayloadJson=text end
             local characters={PayloadJson=_HttpService:JSONEncode({dataVersion=1,
                 characters={{characterId="c1", masteryExp=0}}})}
@@ -217,12 +220,18 @@ class ConsumableUseCatalog(unittest.TestCase):
                 if key=="Characters" then return {componentType="script.CharacterDataComponent"} end
             end
             local ui=_SkillMasteryUILogic
+            local tracked=0
+            _ExpeditionMaintenanceUILogic={TrackChildSkillMutation=function(_,operation,action,characterId)
+                assert(operation=="UseMasteryItem" and characterId=="c1" and action~="")
+                tracked=tracked+1
+            end}
             ui.ItemId="mastery_stone_b"
             ui.CharacterId="c1"
             ui.InventoryVersion=4
             ui.bridgeHandle=bridge
             ui.RowViews=function() return {{trainable=true, slot="slot1", spendCount=2}} end
             ui:Confirm()
+            assert(tracked==1, "mastery request is tracked by the parent UI")
             local amounts=_HttpService:JSONDecode(inventory.PayloadJson).stackables
             local mastery=_HttpService:JSONDecode(characters.PayloadJson).characters[1].masteryExp
             return {listed.itemId, listed.kind, listed.count, listed.usable,

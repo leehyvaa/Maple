@@ -150,6 +150,15 @@ script CombatColliderLogic extends Logic
 		-- Returns both the projectile hit interval and deterministically selected targets inside it.
 		local desiredTeam = source.team == "PARTY" and "MONSTER" or "PARTY"
 		local interval = self:ProjectileInterval(source, projectile)
+		if projectile.homing then
+			local tracked=_HeadlessCombatUnitTargetLogic:GetUnitById(units,projectile.targetId)
+			local accept=tracked ~= nil and tracked.alive and tracked.hp>0 and tracked.team == desiredTeam
+			if accept and _SharedBossCombatPolicyLogic ~= nil and source.bossCombatMode == "SHARED_BOSS" then
+				local bound=projectile.boundPartyId or ""
+				accept=(bound == "" or (tracked.partyId or "") == bound) and _SharedBossCombatPolicyLogic:IsHostile(source,tracked)
+			end
+			return {interval=interval,targets=accept and {tracked} or {}}
+		end
 		if source.cell ~= nil then
 			local targets = {}
 			for _, candidate in ipairs(units) do

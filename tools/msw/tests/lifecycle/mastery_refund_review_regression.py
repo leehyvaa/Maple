@@ -233,7 +233,7 @@ class MasteryRefundReview(unittest.TestCase):
             v.ParentScreen='MANAGEMENT' v.IsOpen=true v.CharacterId='A' v.SelectedSkillId='book-skill'
             v.SelectedSlot=5 v.Confirming=true v.CanChange=function() return true end
             v.Snapshot={inventory={dataVersion=8},characterDataVersion=11} v.Status=function() end v.Render=function() end
-            v.AcceptSnapshot=function() accepted=(accepted or 0)+1 end
+            v.AcceptSnapshot=function() accepted=(accepted or 0)+1 return true end
             _UniqueSkillEvolutionCatalogLogic={Get=function() return nil end}
             _ExpeditionMaintenanceUILogic={TrackChildSkillMutation=function() tracked=(tracked or 0)+1 end}
             local bridge={RequestLoadCached=function(_,id,force) table.insert(reads,{id,force}) end}
@@ -260,6 +260,115 @@ class MasteryRefundReview(unittest.TestCase):
             assert(v.PendingId=='' and not v.PendingRetryReady)
             v.Confirming=true v:Apply() v:OnUpdate(12) v:Close()
             assert(not v:RetryPendingRequest() and not v.PendingRetryReady)
+        ''')
+
+    def test_choice_deadline_is_armed_before_pending_render(self):
+        self.h.load_class('SkillChoiceUILogic', {'BeginOwnedRequest', 'OwnsRequestResult',
+            'AdvanceRequestTimeout', 'InvalidatePendingRequest'})
+        self.lua.execute('''
+            local v=_SkillChoiceUILogic
+            v.ScreenRoot={Enable=true} v.StatusText={}
+            v.CharacterId='A' v.OfferId='offer' v.SelectedSkillId='chosen'
+            _UIScreenStateLogic={CurrentScreen='SKILL_CHOICE'}
+            local rendering=false
+            v.Render=function(self)
+                if rendering then return end
+                rendering=true
+                self:AdvanceRequestTimeout(0.01)
+                rendering=false
+            end
+            v:BeginOwnedRequest('ResolveSkillChoice','review-')
+            assert(not v.PendingRetryReady and v.PendingRemaining>0,
+                'first pending render expired the request before dispatch')
+            v:AdvanceRequestTimeout(11.98)
+            assert(not v.PendingRetryReady)
+            v:AdvanceRequestTimeout(0.02)
+            assert(v.PendingRetryReady)
+        ''')
+
+    def test_malformed_mastery_rows_reject_through_rpc_without_blocking_saves(self):
+        self.h.load_class('PlayerInventoryComponent', {'UseMasteryItem', 'MasterySpendFingerprint'})
+        self.h.load_class('SkillEquipmentApplicationLogic', {'UseMasteryItem', 'UseMasteryStones', 'FindCharacterInData'})
+        self.h.load_class('PlayerSaveCoordinatorComponent', {'RunAccountOperation'})
+        self.lua.execute('''
+            _SkillGrowthRuleCatalogLogic.GetMaximumSlotCount=function() return 5 end
+            _ItemUseCatalogLogic={Resolve=function() return {enabled=true,useKind='MASTERY',
+                parameterSource='SKILL_SYSTEM_RULE',parameterKey='MASTERY_STONE_EXP'} end}
+            local inventory=_PlayerInventoryComponent
+            inventory.PayloadJson=_HttpService:JSONEncode({dataVersion=4,appliedOps={},stackables={mastery_stone=4}})
+            inventory.CreateWorkingCopy=function(self) return _HttpService:JSONDecode(self.PayloadJson) end
+            inventory.GetData=inventory.CreateWorkingCopy
+            inventory.RestorePayload=function(self,text) self.PayloadJson=text end
+            local characters={PayloadJson=_HttpService:JSONEncode({dataVersion=1,characters={{characterId='c',
+                skillSlots={slot1='skill'},skillSlotMetadata={slot1={skillId='skill',masteryLevel=1,masteryExp=0}}}}})}
+            characters.CreateWorkingCopy=function(self) return _HttpService:JSONDecode(self.PayloadJson) end
+            characters.ReplaceData=function(self,data) self.PayloadJson=_HttpService:JSONEncode(data) end
+            local initialInventory,initialCharacters=inventory.PayloadJson,characters.PayloadJson
+            local blocks,commits=0,0
+            local manager={RequestReady=true,BlockUnsafeSaves=function(self) blocks=blocks+1 self.RequestReady=false end}
+            local coordinator={RunAccountOperation=_PlayerSaveCoordinatorComponent.RunAccountOperation,
+                OperationInProgress=false,WriteInProgress=false,Closing=false}
+            _PersistenceUnitOfWorkLogic={Begin=function() return {ok=true} end,
+                Commit=function() commits=commits+1 return {ok=true} end}
+            _SkillEquipmentApplicationLogic.Result=function(_,owner,result) return result end
+            local owner={Id='mastery-rpc-review',PlayerComponent={UserId='user',ProfileCode='profile'}}
+            coordinator.Entity=owner
+            local responses={}
+            local bridge={Entity=owner,_T={},ValidateCaller=function() return 'OK' end,
+                SendApplicationResult=function(_,operation,result) table.insert(responses,result) end}
+            local components={['script.GameRequestBridgeComponent']=bridge,
+                ['script.PlayerInventoryComponent']=inventory,['script.CharacterDataComponent']=characters,
+                ['script.PlayerDBManagerComponent']=manager,['script.PlayerSaveCoordinatorComponent']=coordinator}
+            owner.GetComponent=function(_,name) return components[name] end
+            _UserService={GetUserEntityByUserId=function() return owner end}
+            _OperatorRestrictionLogic={Check=function() return 'OK' end}
+            _OperationalRequestApplicationLogic.IsRequestAllowed=function() return true end
+            _GameRequestBridgeSupportLogic.AdmitRequest=function() return true end
+            senderUserId='user'
+            local valid={slot='slot1',count=2,expectedSkillId='skill',expectedCharacterVersion=1}
+            local serial=0
+            for _,spends in ipairs({{true},{false},{2},{'invalid'},{valid,false}}) do
+                assert(_RequestPayloadCodecLogic:IsRequestEnvelope({spends}))
+                for _,legacy in ipairs({false,true}) do
+                    serial=serial+1
+                    if legacy then
+                        _GameRequestBridgeCharacterLogic:RequestUseMasteryStones(bridge,'c',spends,4,'bad-'..serial)
+                    else
+                        _GameRequestBridgeCharacterLogic:RequestUseMasteryItem(bridge,'c','mastery_stone',spends,4,'bad-'..serial)
+                    end
+                    assert(blocks==0 and manager.RequestReady,'malformed row blocked account saves')
+                    assert(#responses==serial and responses[serial].code=='MASTERY_SPEND_INVALID')
+                    assert(inventory.PayloadJson==initialInventory and characters.PayloadJson==initialCharacters and commits==0)
+                end
+            end
+            _GameRequestBridgeCharacterLogic:RequestUseMasteryItem(bridge,'c','mastery_stone',{valid},4,'valid-after-errors')
+            assert(responses[#responses].ok and commits==1 and blocks==0)
+            local character=characters:CreateWorkingCopy().characters[1]
+            assert(_SkillMasteryProgressPolicyLogic:ComputeSlotSwapRefundStones(character,'slot1')==1)
+            local savedInventory,savedCharacters=inventory.PayloadJson,characters.PayloadJson
+            _GameRequestBridgeCharacterLogic:RequestUseMasteryItem(bridge,'c','mastery_stone',{valid},4,'valid-after-errors')
+            assert(responses[#responses].ok and commits==1)
+            assert(inventory.PayloadJson==savedInventory and characters.PayloadJson==savedCharacters)
+            for _,state in ipairs({'RUN_LOCKED','RETIRED','REMOVED'}) do
+                local data=characters:CreateWorkingCopy()
+                if state=='REMOVED' then data.characters={}
+                elseif state=='RETIRED' then data.characters[1].retired=true
+                else data.characters[1].runLockId='later-run' end
+                data.dataVersion=data.dataVersion+1
+                characters:ReplaceData(data)
+                local before=characters.PayloadJson
+                for _,legacy in ipairs({false,true}) do
+                    if legacy then
+                        _GameRequestBridgeCharacterLogic:RequestUseMasteryStones(bridge,'c',{valid},4,'valid-after-errors')
+                    else
+                        _GameRequestBridgeCharacterLogic:RequestUseMasteryItem(bridge,'c','mastery_stone',{valid},4,'valid-after-errors')
+                    end
+                    assert(responses[#responses].ok,'completed receipt rejected after '..state..': '..responses[#responses].code)
+                    assert(commits==1 and blocks==0 and inventory.PayloadJson==savedInventory and characters.PayloadJson==before)
+                end
+            end
+            _GameRequestBridgeCharacterLogic:RequestUseMasteryItem(bridge,'c','different-item',{valid},4,'valid-after-errors')
+            assert(responses[#responses].code=='REQUEST_CONFLICT' and commits==1)
         ''')
 
 

@@ -501,56 +501,30 @@ script SkillEquipmentApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table UseMasteryStones(Entity owner, string characterId, table spends,
 		integer expectedInventoryVersion, string clientActionId)
-		-- Executes use mastery stones and returns a stable operation result.
-		local characters = owner:GetComponent("script.CharacterDataComponent")
-		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
-		local data = characters:CreateWorkingCopy()
-		local character = self:FindCharacterInData(data, characterId)
-		if character == nil then
-			return self:Result(owner, { ok = false, code = "CHARACTER_NOT_FOUND", version = expectedInventoryVersion })
-		end
-		if character.retired == true then
-			return self:Result(owner, { ok = false, code = "CHARACTER_RETIRED", version = expectedInventoryVersion })
-		end
-		if (character.runLockId or "") ~= "" then
-			return self:Result(owner, { ok = false, code = "CHARACTER_RUN_LOCKED", version = expectedInventoryVersion })
-		end
-		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
-			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
-			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
-		})
-		if not unitOfWork.ok then
-			return { ok = false, code = unitOfWork.code, payloadJson = "", version = expectedInventoryVersion }
-		end
-		local result = inventory:UseMasteryItem(character, _SkillMasteryProgressPolicyLogic:GetStoneItemId(),
-			spends, expectedInventoryVersion, clientActionId, data.dataVersion)
-		if result.ok and result.mutated then
-			data.dataVersion += 1
-			characters:ReplaceData(data)
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = "MASTERY_STONE_USE", forceSave = false })
-			if not committed.ok then
-				result.ok = false
-				result.code = "SAVE_FAILED"
-				result.mutated = false
-				result.version = expectedInventoryVersion
-				log_error("DE-SKILL MASTERY_STONE_SAVE_FAILED character=" .. characterId)
-			else
-				log("DE-SKILL MASTERY_STONE_USED character=" .. characterId
-					.. " spent=" .. tostring(result.spent)
-					.. " levelsGained=" .. tostring(result.levelsGained)
-					.. " balance=" .. tostring(result.balance))
-			end
-		end
-		return self:Result(owner, result)
+		-- The legacy RPC uses the same receipt-first application path with the original stone ID.
+		return self:UseMasteryItem(owner, characterId, _SkillMasteryProgressPolicyLogic:GetStoneItemId(),
+			spends, expectedInventoryVersion, clientActionId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table UseMasteryItem(Entity owner, string characterId, string itemId, table spends,
 		integer expectedInventoryVersion, string clientActionId)
-		-- Same unit of work as the original stone path, spending the requested item id.
+		-- Replays completed receipts before eligibility checks; new usage spends the requested item atomically.
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		if characters == nil or inventory == nil then
+			return self:Result(owner, { ok = false, code = "DOMAIN_MISSING", version = expectedInventoryVersion })
+		end
+		local inventoryData = inventory:GetData()
+		if inventoryData == nil then
+			return self:Result(owner, { ok = false, code = "LOAD_NOT_READY", version = expectedInventoryVersion })
+		end
+		-- Completed usage belongs to its frozen request, even after this member leaves the roster or enters a run.
+		if (inventoryData.appliedOps or {})[clientActionId] == true
+			or type((inventoryData.itemUseBindings or {})[clientActionId]) == "table" then
+			return self:Result(owner, inventory:UseMasteryItem({ characterId = characterId }, itemId,
+				spends, expectedInventoryVersion, clientActionId, 0))
+		end
 		local data = characters:CreateWorkingCopy()
 		local character = self:FindCharacterInData(data, characterId)
 		if character == nil then
