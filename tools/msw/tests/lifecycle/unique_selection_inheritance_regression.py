@@ -1,4 +1,4 @@
-"""Production lineage selection, retirement candidates and skill-choice persistence.
+"""Production legacy migration, owned-skill selection, retirement and persistence.
 
 CSV-backed catalogs and production Lua run in the host harness. Native storage/UI
 are separate Maker checks; these tests do not claim engine coverage.
@@ -125,11 +125,13 @@ class UniqueSelectionInheritance(unittest.TestCase):
         ''')
 
     def test_promotion_unlocks_next_skill_without_replacing_selection(self):
+        self.h.load_class('CharacterGenerationCatalogLogic', {'StableHash'})
+        self.h.load_class('DeterministicRandomLogic', {'LegacyCharacterHashV1', 'Djb2HashV1', 'Djb2HashFromSeedV1'})
         self.lua.execute('''
             _CharacterLifecycleCatalogLogic={GetLifecycleRule=function() return {promotionPotentialCap=100} end}
             _FacilityTrainingPolicyLogic={GetPotentialGain=function() return 0 end}
             _FacilityScoutPolicyLogic={RollPersonalityTag=function() return 'TEST' end}
-            _DeterministicRandomLogic={LegacyFacilityPersonalitySeedV1=function() return 1 end}
+            _DeterministicRandomLogic.LegacyFacilityPersonalitySeedV1=function() return 1 end
             local ch=character(2) ch.potential=0 ch.overflowExp=0
             ch.equippedUniqueSkillId='unique_v2_vitality_s1'
             assert(_FacilityJobDomainLogic:ClaimJob_HandlePromote({},ch,{jobId='job',seed=1}).ok)

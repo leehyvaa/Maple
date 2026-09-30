@@ -39,10 +39,10 @@ selections = {
         "BackfillCharacterSkills", "MigrateRetiredSlotSkills", "BackfillSlotSkillMastery", "ReconcileSkillSlotUnlocks",
         "BackfillCharacterLifecycleFields", "BackfillCharacterPendingLevelUps", "GetUnlockedSkillSlotCount"},
     "SkillSelectionPolicyLogic": {"MigratePendingLevelUpSkills"},
-    "UniqueSkillEvolutionCatalogLogic": {"EnsureLoaded", "Get", "GetIds", "GetGenerationIds", "GetUnlockedLevel", "GetEquipped", "NormalizeSelection"},
+    "UniqueSkillEvolutionCatalogLogic": {"EnsureLoaded", "Get", "GetIds", "GetGenerationIds", "GetUnlockedLevel", "GetEquipped", "NormalizeSelection", 'GetSkillIds', 'GetGenerationIdsForStage', 'RollGeneralUniqueSkill', 'GetUnlockedSkills', 'ValidateOwnership', 'GrantPromotionSkill'},
     "SkillCompatibilityCatalogLogic": None,
     "MasterDataValueLogic": {"CopyValue", "Count"},
-    "MonsterSkillCatalogLogic": {"EnsureLoaded", "ParseSkillIdentity", "Get", "GetIds"},
+    "MonsterSkillCatalogLogic": {"EnsureLoaded", "ParseSkillIdentity", "Get", "GetIds", "ValidateV2"},
     "SkillDefinitionCatalogLogic": {"EnsureLoaded_StageUniqueSkillRow", "EnsureLoaded_ParseSkillRows",
         "EnsureLoaded_ParseAliasRows", "EnsureLoaded", "ValidateState"},
     "SkillCatalogCodecLogic": {"DecodeOptionalJsonCell"},
@@ -164,7 +164,10 @@ function runCase(mutationCount, actionId, tickets)
         wallet = {schemaVersion = 1, scout_ticket = tickets}, appliedOps = {schemaVersion = 1}}))
     inventory:Hydrate(_HttpService:JSONEncode({schemaVersion = 1, dataVersion = 1, items = {}}))
     characters:Hydrate(_HttpService:JSONEncode({schemaVersion = 2, dataVersion = 1, characters = {
-        {characterId = starter.characterId, templateId = starter.templateId, uniqueSkillId = starter.uniqueSkillId,
+        {characterId = starter.characterId, templateId = starter.templateId,
+            uniqueSkillId = _UniqueSkillEvolutionCatalogLogic:GetGenerationIdsForStage(1)[1], uniqueSkillLevel = 1,
+            uniqueSkillsByStage = {stage1 = _UniqueSkillEvolutionCatalogLogic:GetGenerationIdsForStage(1)[1]},
+            equippedUniqueSkillId = _UniqueSkillEvolutionCatalogLogic:GetGenerationIdsForStage(1)[1],
             potential = 0, promotion = 0, instructorId = "", retired = false}
     }}))
     saved, commits = payloads(), 0

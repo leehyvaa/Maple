@@ -49,6 +49,44 @@ script SkillEquipmentApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table EquipFifthSlotUniqueSkill(Entity owner, string characterId, string skillId, integer expectedVersion, string clientActionId)
+		-- Persist the free owned-skill selection and existing mastery refund together.
+		---@type CharacterDataComponent
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		---@type PlayerInventoryComponent
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		local jobs = owner:GetComponent("script.PendingJobComponent")
+		if characters == nil or inventory == nil or jobs == nil then
+			return self:Result(owner, { ok = false, code = "DOMAIN_MISSING", version = expectedVersion })
+		end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
+			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey }
+		})
+		if not unitOfWork.ok then return self:Result(owner, unitOfWork) end
+		local result = characters:EquipFifthSlotUniqueSkill(characterId, skillId, expectedVersion, clientActionId,
+			jobs:HasActiveJobForCharacter(characterId))
+		if result.ok and result.mutated then
+			if (result.refundStones or 0) > 0 then
+				local inventoryData = inventory:CreateWorkingCopy()
+				if inventoryData == nil then
+					_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+					return self:Result(owner, { ok = false, code = "LOAD_NOT_READY", version = expectedVersion })
+				end
+				local itemId = _SkillMasteryProgressPolicyLogic:GetStoneItemId()
+				inventoryData.stackables[itemId] = (inventoryData.stackables[itemId] or 0) + result.refundStones
+				inventoryData.dataVersion += 1
+				inventory:RestorePayload(_HttpService:JSONEncode(inventoryData))
+			end
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, { reason = "FIFTH_SLOT_UNIQUE_EQUIP", forceSave = false })
+			if not committed.ok then return self:Result(owner, { ok = false, code = "SAVE_FAILED", version = expectedVersion }) end
+			log("DE-SKILL FIFTH_SLOT_UNIQUE_EQUIPPED character=" .. characterId .. " skill=" .. skillId
+				.. " masteryLevel=1 masteryExp=0 refund=" .. tostring(result.refundStones or 0))
+		end
+		return self:Result(owner, result)
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildSkillContext(table character, any inventory)
 		local inventoryHandle = inventory
 		-- Builds skill context from validated input without changing authority.
@@ -236,7 +274,7 @@ script SkillEquipmentApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ApplyEngravingRefine(Entity owner, string itemInstanceId, integer socketIndex, boolean protectDowngrade, integer expectedInventoryVersion, string clientActionId)
-		-- Commits a new refine and its protection cost together; completed actions never spend again.
+		-- Commits refinement and its selected total price together; completed actions never spend again.
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
@@ -244,11 +282,9 @@ script SkillEquipmentApplicationLogic extends Logic
 		local boundCharacterId = itemBefore ~= nil and (itemBefore.boundCharacterId or "") or ""
 		local units = {
 			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
-			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
 		}
-		if protectDowngrade == true then
-			table.insert(units, { target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey })
-		end
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, units)
 		if not unitOfWork.ok then
 			return { ok = false, code = unitOfWork.code, payloadJson = "", version = expectedInventoryVersion }
@@ -262,17 +298,16 @@ script SkillEquipmentApplicationLogic extends Logic
 		if not result.mutated then
 			return self:Result(owner, result)
 		end
-		if protectDowngrade == true then
-			local goldCost = _SkillEconomyCatalogLogic:GetProtectedRefineGoldCost()
-			if goldCost < 1 then
-				_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
-				return self:Result(owner, { ok = false, code = "LOAD_NOT_READY", version = expectedInventoryVersion })
-			end
-			local goldResult = resources:SpendGoldOnce("refine-protect:" .. clientActionId, goldCost)
-			if not goldResult.ok then
-				_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
-				return self:Result(owner, { ok = false, code = "GOLD_LOW", version = expectedInventoryVersion })
-			end
+		local goldCost = _SkillEconomyCatalogLogic:GetRefineGoldCost(protectDowngrade)
+		if goldCost < 1 then
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+			return self:Result(owner, { ok = false, code = "LOAD_NOT_READY", version = expectedInventoryVersion })
+		end
+		local receiptPrefix = protectDowngrade == true and "refine-protect:" or "refine:"
+		local goldResult = resources:SpendGoldOnce(receiptPrefix .. clientActionId, goldCost)
+		if not goldResult.ok then
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+			return self:Result(owner, { ok = false, code = "GOLD_LOW", version = expectedInventoryVersion })
 		end
 		if result.mutated then
 			if boundCharacterId ~= "" then
@@ -287,7 +322,8 @@ script SkillEquipmentApplicationLogic extends Logic
 				result.version = expectedInventoryVersion
 				log_error("DE-GDD09 ENGRAVING_REFINE_SAVE_FAILED item=" .. itemInstanceId)
 			else
-				log("DE-GDD09 ENGRAVING_REFINE_APPLIED item=" .. itemInstanceId .. " socket=" .. tostring(socketIndex))
+				log("DE-GDD09 ENGRAVING_REFINE_APPLIED item=" .. itemInstanceId .. " socket=" .. tostring(socketIndex)
+					.. " protected=" .. tostring(protectDowngrade == true) .. " goldCost=" .. tostring(goldCost))
 			end
 		end
 		return self:Result(owner, result)

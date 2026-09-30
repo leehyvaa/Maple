@@ -35,9 +35,9 @@ selections = {
         "BackfillCharacterLifecycleFields", "BackfillCharacterPendingLevelUps", "GetUnlockedSkillSlotCount"},
     "SkillSelectionPolicyLogic": {"MigratePendingLevelUpSkills"},
     "UniqueSkillEvolutionCatalogLogic": {"EnsureLoaded", "Get", "GetIds", "GetGenerationIds", "GetUnlockedLevel",
-        "GetEquipped", "NormalizeSelection"},
+        "GetEquipped", "NormalizeSelection", 'GetSkillIds', 'GetGenerationIdsForStage', 'RollGeneralUniqueSkill', 'GetUnlockedSkills', 'ValidateOwnership', 'GrantPromotionSkill'},
     "SkillCompatibilityCatalogLogic": None,
-    "MonsterSkillCatalogLogic": {"EnsureLoaded", "ParseSkillIdentity", "Get", "GetIds"},
+    "MonsterSkillCatalogLogic": {"EnsureLoaded", "ValidateV2", "ParseSkillIdentity", "Get", "GetIds"},
     "SkillDefinitionCatalogLogic": {"EnsureLoaded_StageUniqueSkillRow", "EnsureLoaded_ParseSkillRows",
         "EnsureLoaded_ParseAliasRows", "EnsureLoaded", "ValidateState"},
     "SkillCatalogCodecLogic": {"DecodeOptionalJsonCell"},
@@ -165,7 +165,10 @@ function fixture(autoState, autoMember)
         wallet = {schemaVersion = 1}, appliedOps = {schemaVersion = 1}}))
     inventory:Hydrate(_HttpService:JSONEncode({schemaVersion = 1, dataVersion = 1, items = {}}))
     characters:Hydrate(_HttpService:JSONEncode({schemaVersion = 2, dataVersion = 1, characters = {
-        {characterId = starter.characterId, templateId = starter.templateId, uniqueSkillId = starter.uniqueSkillId,
+        {characterId = starter.characterId, templateId = starter.templateId,
+            uniqueSkillId = _UniqueSkillEvolutionCatalogLogic:GetGenerationIdsForStage(1)[1], uniqueSkillLevel = 1,
+            uniqueSkillsByStage = {stage1 = _UniqueSkillEvolutionCatalogLogic:GetGenerationIdsForStage(1)[1]},
+            equippedUniqueSkillId = _UniqueSkillEvolutionCatalogLogic:GetGenerationIdsForStage(1)[1],
             level = _CharacterProgressionRepositoryLogic:GetMaxLevel(), pendingLevelUps = {count = 0},
             potential = 80, promotion = 0, runLockId = "", instructorId = "", retired = false}
     }}))

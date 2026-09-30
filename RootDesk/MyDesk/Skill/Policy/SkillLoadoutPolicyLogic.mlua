@@ -133,7 +133,13 @@ script SkillLoadoutPolicyLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table LookupEquippedSkill(string raw)
-		return _SkillDefinitionCatalogLogic:GetSkill(raw)
+		-- Unique slot skills participate in the same active-count validation as monster skills.
+		local skill = _SkillDefinitionCatalogLogic:GetSkill(raw)
+		if skill ~= nil then return skill end
+		local unique = _UniqueSkillEvolutionCatalogLogic:Get(raw, 1)
+		if unique == nil then return nil end
+		return { id = unique.stageSkillId, kind = unique.activationMode == "PASSIVE" and "PASSIVE" or "ACTIVE",
+			grade = "COMMON", skillType = "ACTIVE" }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -325,6 +331,16 @@ script SkillLoadoutPolicyLogic extends Logic
 		for index = 1, maximumSlotCount do
 			local rawId = character ~= nil and character.skillSlots ~= nil
 				and (character.skillSlots["slot" .. tostring(index)] or "") or ""
+			local unique = _UniqueSkillEvolutionCatalogLogic:Get(rawId, 1)
+			local metadata = (character.skillSlotMetadata or {})["slot" .. tostring(index)]
+			if unique ~= nil and metadata ~= nil and metadata.source == "OWNED_UNIQUE" then
+				local code = index == 5 and _UniqueSkillEvolutionCatalogLogic:ValidateFifthSlotSelection(character, rawId, false)
+					or "SKILL_SLOT_INVALID"
+				if code ~= "OK" then return { ok = false, code = code, slot = "slot" .. tostring(index) } end
+				if seen[rawId] then return { ok = false, code = "SKILL_DUPLICATE", skillId = rawId } end
+				seen[rawId] = true
+				continue
+			end
 			local id = _SkillDefinitionCatalogLogic:CanonicalSkillId(rawId)
 			if rawId ~= "" and id == "" then
 				return { ok = false, code = "SKILL_NOT_FOUND", skillId = rawId }

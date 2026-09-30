@@ -13,7 +13,7 @@ script UniqueSkillEvolutionFixtureLogic extends Logic
 		-- Synthetic units only; never reads or mutates a player account.
 		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
 		local U=_UniqueSkillEvolutionCombatLogic
-		assert(#_UniqueSkillEvolutionCatalogLogic:GetIds()==10)
+		assert(#_UniqueSkillEvolutionCatalogLogic:GetSkillIds()>0)
 		local function unit(id,team,cell,skill,level,index)
 		 local point=_PlacementCombatGridLogic:Cell(cell)
 		 return {id=id,team=team,cell=cell,gridQ=point.q,gridR=point.r,rangeCells=3,alive=true,hp=10000,maxHp=10000,attack=100,magic=200,criticalBp=0,criticalDamageBp=15000,dodgeBp=0,accuracyBp=0,physicalReductionBp=0,magicReductionBp=0,threat=0,statuses={},shieldStacks={},modifiers={},stats={},uniqueSkillId=skill,uniqueSkillLevel=level,hitIFrameTicks=0,positionMilli=0,stableIndex=index,basicSkill={id='BASIC',effect={kind='DAMAGE',coefficientBp=10000,damageType='PHYSICAL'}}}
@@ -49,15 +49,14 @@ script UniqueSkillEvolutionFixtureLogic extends Logic
 		 assert(#ctx.cues<2000,id..' runaway')
 		 return a.hp,b.hp,c.hp,#ctx.cues,ctx.rng.drawIndex
 		end
-		for _,id in ipairs(_UniqueSkillEvolutionCatalogLogic:GetIds()) do
-		 for level=1,5 do
+		for _,id in ipairs(_UniqueSkillEvolutionCatalogLogic:GetSkillIds()) do
+		 local level=_UniqueSkillEvolutionCatalogLogic:Get(id,1).stage
 		  local a,b,c,d,e=run(id,level)
 		  local aa,bb,cc,dd,ee=run(id,level)
 		  assert(a==aa and b==bb and c==cc and d==dd and e==ee,'nondeterministic '..id)
 		  log('DE-TEST EVOLUTION_STAGE '..id..' stage='..tostring(level)..' hp='..tostring(a)..' targetHp='..tostring(b)..' cues='..tostring(d))
-		 end
 		end
-		log('DE-TEST EVOLUTION_SMOKE_PASS stages=50 repeat=2')
+		log('DE-TEST EVOLUTION_SMOKE_PASS stages='..tostring(#_UniqueSkillEvolutionCatalogLogic:GetSkillIds())..' repeat=2')
 	end
 
 	@ExecSpace("ServerOnly")
@@ -86,11 +85,9 @@ script UniqueSkillEvolutionFixtureLogic extends Logic
             _HeadlessCombatEffectLogic:ApplyDamageKindEffect(a,b,skill.effect,c.units,{},c.cues,c.tick,c.rng,10000)
             a.resolvingSkill=nil
         end
-        for _,id in ipairs(_UniqueSkillEvolutionCatalogLogic:GetIds()) do
-            for level=1,5 do
-                local text=_UniqueSkillEvolutionCatalogLogic:Describe(id,level)
+        for _,id in ipairs(_UniqueSkillEvolutionCatalogLogic:GetSkillIds()) do
+                local text=_UniqueSkillEvolutionCatalogLogic:Describe(id,1)
                 check(text~="" and not string.find(text,"{",1,true) and not string.find(text,"?",1,true),id.." description")
-            end
         end
         local a=unit("A","PARTY",19,"unique_v2_vitality",4,1)
         local b=unit("B","MONSTER",20,"",1,2)
@@ -173,8 +170,8 @@ script UniqueSkillEvolutionFixtureLogic extends Logic
         -- Full synthetic battle pipeline with real unit building, AI, MP, effect ticks and result serialization.
         if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
         local count=0
-        for _,id in ipairs(_UniqueSkillEvolutionCatalogLogic:GetIds()) do
-            for level=1,5 do
+        for _,id in ipairs(_UniqueSkillEvolutionCatalogLogic:GetSkillIds()) do
+                local level=_UniqueSkillEvolutionCatalogLogic:Get(id,1).stage
                 local snapshots=_HeadlessCombatLogic:BuildReadinessSnapshots()
                 for _,snapshot in ipairs(snapshots) do snapshot.uniqueSkillId=id snapshot.uniqueSkillLevel=level end
                 local encounter=_CombatDefinitionRepositoryLogic:BuildCombatEncounter("NORMAL")
@@ -185,8 +182,79 @@ script UniqueSkillEvolutionFixtureLogic extends Logic
                 assert(a.simRuleVersion=="placement-hex-56-monster-balance-v12",id.." version")
                 count=count+1
                 log("DE-TEST EVOLUTION_BATTLE "..id.." stage="..tostring(level).." cues="..tostring(#a.cues))
-            end
         end
         log("DE-TEST EVOLUTION_BATTLES_PASS count="..tostring(count).." repeat=2")
     end
+
+	@ExecSpace("ServerOnly")
+	method void RunGeneralAcquisition()
+		-- Exercise real catalogs and promotion on detached characters only, without player storage writes.
+		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
+		local catalog = _UniqueSkillEvolutionCatalogLogic
+		assert(catalog:EnsureLoaded())
+		local checks = 0
+		for stage = 1, 5 do
+			local pool = catalog:GetGenerationIdsForStage(stage)
+			assert(#pool > 0)
+			for seed = 0, #pool - 1 do
+				assert(catalog:RollGeneralUniqueSkill(stage, seed) == pool[seed + 1])
+				checks += 1
+			end
+		end
+		local first = _CombatSkillCatalogLogic:SelectUniqueSkillId("COMMON", 0)
+		local character = {characterId="FIXTURE_GENERAL_UNIQUE", promotion=0, potential=0,
+			level=1, exp=0, overflowExp=0, uniqueSkillId=first, uniqueSkillLevel=1,
+			uniqueSkillsByStage={stage1=first}, equippedUniqueSkillId=first, runLockId="", retired=false}
+		for promotion = 1, 4 do
+			local job = {jobId="FIXTURE_GENERAL_" .. tostring(promotion), seed=promotion}
+			local result = _FacilityJobDomainLogic:ClaimJob_HandlePromote({}, character, job)
+			assert(result.ok and character.promotion == promotion and character.uniqueSkillLevel == promotion + 1)
+			assert(character.equippedUniqueSkillId == first and #catalog:GetUnlockedSkills(character) == promotion + 1)
+			assert(catalog:ValidateOwnership(character) == "OK")
+			local acquiredId = character.uniqueSkillsByStage["stage" .. tostring(promotion + 1)]
+			assert(catalog:GrantPromotionSkill(character, promotion + 1, 999).skillId == acquiredId)
+			log("DE-TEST GENERAL_UNIQUE_PROMOTION stage=" .. tostring(promotion + 1) .. " skill=" .. acquiredId)
+			checks += 1
+		end
+		local restored = _HttpService:JSONDecode(_HttpService:JSONEncode(character))
+		assert(not catalog:NormalizeSelection(restored) and catalog:ValidateOwnership(restored) == "OK")
+		assert(catalog:GetEquipped(restored).stageSkillId == first)
+		local wrong = catalog:GetGenerationIdsForStage(2)
+		for _, id in ipairs(wrong) do
+			if id ~= restored.uniqueSkillsByStage.stage2 then assert(catalog:ValidateSelection(restored, id, false) == "UNIQUE_SKILL_INVALID") end
+		end
+		log("DE-TEST GENERAL_UNIQUE_ACQUISITION_PASS checks=" .. tostring(checks)
+			.. " owned=5 selected=" .. first .. " restored=true")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RunGeneralReview()
+		-- Review regressions use detached characters and market generation, without creating or buying listings.
+		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
+		local catalog = _UniqueSkillEvolutionCatalogLogic
+		assert(catalog:EnsureLoaded())
+		local invalid = {uniqueSkillId="unique_v2_vitality", uniqueSkillLevel=3, promotion=2,
+			equippedUniqueSkillId="unique_v2_review_unknown_s2"}
+		local before = _HttpService:JSONEncode(invalid)
+		assert(catalog:ValidateOwnership(invalid) == "CONTENT_REFERENCE_UNRESOLVED")
+		assert(not catalog:NormalizeSelection(invalid) and _HttpService:JSONEncode(invalid) == before)
+		local legacy = {characterId="FIXTURE_GENERAL_REVIEW", uniqueSkillId="unique_v2_vitality",
+			uniqueSkillLevel=3, promotion=2, equippedUniqueSkillId="unique_v2_vitality_s1",
+			skillSlots={slot1="unique_v2_frost"}, skillSlotMetadata={slot1={source="INHERITED", inheritedLevel=2}}}
+		assert(_CharacterDomainLogic:PreflightCharacterSkills(legacy).ok)
+		assert(catalog:NormalizeSelection(legacy) and catalog:ValidateOwnership(legacy) == "OK")
+		assert(not catalog:NormalizeSelection(legacy))
+		local generated = 0
+		for slot = 1, 3 do
+			local character = _TransferMarketLogic:BuildDailyCharacter(7, slot)
+			assert(character ~= nil and catalog:ValidateOwnership(character) == "OK")
+			assert(#catalog:GetUnlockedSkills(character) == catalog:GetUnlockedLevel(character))
+			assert(catalog:GetEquipped(character).stage == catalog:GetUnlockedLevel(character))
+			local restored = _HttpService:JSONDecode(_HttpService:JSONEncode(character))
+			assert(not catalog:NormalizeSelection(restored))
+			generated += 1
+		end
+		log("DE-TEST GENERAL_UNIQUE_REVIEW_PASS marketMembers=" .. tostring(generated)
+			.. " legacy=true unknownSelectionBlocked=true normalizeIdempotent=true")
+	end
 end

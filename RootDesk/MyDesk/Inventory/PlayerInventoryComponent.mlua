@@ -43,10 +43,16 @@ script PlayerInventoryComponent extends Component
 		local starterRoster = _CharacterProgressionRepositoryLogic:GetStarterRoster()
 		for _, starter in ipairs(starterRoster) do
 			local templates = _SkillEconomyCatalogLogic:GetStarterEquipmentTemplates(starter.roleTag)
-			if templates == nil then
+			local characterTemplate = _CharacterTemplateCatalogLogic:Get(starter.templateId)
+			local creationGear = characterTemplate ~= nil
+				and _PlayerInventorySupportLogic:ResolveCreationEquipment(characterTemplate) or nil
+			if templates == nil or creationGear == nil then
 				log_error("DE-GDD09 STARTER_EQUIPMENT_ROLE_MISSING role=" .. tostring(starter.roleTag))
 				return { items = {}, assignments = {} }
 			end
+			-- Role data retains its starter accessory; weapon and armor use the creation rule.
+			templates.weapon = creationGear.weapon
+			templates.armor = creationGear.armor
 			local stableStem, replacementCount = string.gsub(starter.characterId or "", "^char%-", "")
 			assignments[starter.characterId] = {}
 			for _, slot in ipairs(slots) do
@@ -69,13 +75,14 @@ script PlayerInventoryComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table GrantRecruitWeapon(table character)
-		-- The lifecycle claim transaction persists this inventory change with the new member.
+		-- The lifecycle claim transaction persists both equipment items with the new member.
 		local data = self:CreateWorkingCopy()
 		local result = _PlayerInventorySupportLogic:BuildRecruitWeaponGrant(data, character)
 		if result.mutated then
 			self:RestorePayload(_HttpService:JSONEncode(data))
-			log("DE-SCOUT WEAPON_GRANTED character=" .. character.characterId
-				.. " template=" .. result.item.templateId .. " type=" .. result.item.bonuses.weaponType)
+			log("DE-SCOUT EQUIPMENT_GRANTED character=" .. character.characterId
+				.. " weapon=" .. result.item.templateId .. " armor=" .. result.armor.templateId
+				.. " type=" .. result.item.bonuses.weaponType)
 		end
 		return result
 	end

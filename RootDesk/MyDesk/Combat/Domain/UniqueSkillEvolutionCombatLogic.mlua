@@ -71,6 +71,13 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 				self:AddState(unit, inherited) seen[inherited.stageSkillId] = true
 			end
 		end
+		for _, id in ipairs(unit.ownedSlotUniqueSkillIds or {}) do
+			local owned = _UniqueSkillEvolutionCatalogLogic:Get(id, 1)
+			if owned ~= nil and not seen[owned.stageSkillId] then
+				owned = _SkillMasteryScalingLogic:ScaleSlotUniqueRule(owned, (unit.skillMastery or {}).slot5 or 1)
+				self:AddState(unit, owned) seen[owned.stageSkillId] = true
+			end
+		end
 		unit.evolution = unit.evolutions[1]
 		if unit.evolution == nil then return false end
 		unit.uniqueCombatRule = unit.evolution.rule

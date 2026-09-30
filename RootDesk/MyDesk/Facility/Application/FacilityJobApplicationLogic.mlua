@@ -92,10 +92,11 @@ script FacilityJobApplicationLogic extends Logic
 			return self:Result({ ok = false, code = preflight.code, mutated = false }, "", 0)
 		end
 		local rivalQuery = { ok = true, code = "SKIPPED_DUPLICATE", snapshots = {} }
-		if preflight.duplicate ~= true then
-			rivalQuery = _SharedEndgameStorageLogic:QuerySnapshots(nowUtcMs, "",
-				_SharedStoragePolicyCatalogLogic:GetInteger("SNAPSHOT_QUERY_LIMIT_MAX"),
-				preflight.selectedPower or 0)
+		if preflight.duplicate ~= true and squadId ~= _SquadRuleCatalogLogic:GetLeagueSquadId() then
+			local core = owner:GetComponent("script.PlayerCoreDataComponent")
+			rivalQuery = _SharedEndgameStorageLogic:QueryDungeonSnapshots(nowUtcMs,
+				core ~= nil and core:GetOrCreatePublicOwnerId() or "",
+				(_DungeonCatalogLogic:GetDungeon(dungeonId) or {}).recommendedPower or 0)
 		end
 		local rivalCandidates = rivalQuery.ok and (rivalQuery.snapshots or {}) or {}
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {

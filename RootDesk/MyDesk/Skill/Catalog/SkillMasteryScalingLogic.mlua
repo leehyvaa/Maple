@@ -214,6 +214,22 @@ script SkillMasteryScalingLogic extends Logic
 		end
 
 	@ExecSpace("ServerOnly")
+	method table ScaleSlotUniqueRule(table rule, integer level)
+		-- Slot-five uniques use the existing output/sensitive curves; counts and control timings stay authored.
+		if rule == nil or (level or 1) <= 1 then return rule end
+		local scaled = _MasterDataValueLogic:CopyValue(rule)
+		self:ApplyFields(scaled.parameters, {"healHpBp", "healMagicBp", "regenHpBp", "auraBp", "reflectBp",
+			"echoBp", "cloneBp", "dotBp", "explodeBp", "fieldBp", "shatterBp", "hitBp", "dischargeBp",
+			"harvestBp", "ambushBp", "markBp", "pressureDamageBp", "replayBp"}, self:GetPowerBp(level))
+		self:ApplyFields(scaled.parameters, {"reductionBp", "stanceReductionBp", "hasteBp", "comboHasteBp",
+			"weakenBp", "healReductionBp", "pierceBp", "boostBp"}, self:GetSensitiveBp(level))
+		for _, key in ipairs({"reductionBp", "stanceReductionBp", "weakenBp", "healReductionBp", "pierceBp"}) do
+			if scaled.parameters[key] ~= nil then scaled.parameters[key] = math.min(10000, scaled.parameters[key]) end
+		end
+		return scaled
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ScaleHeadlessEffect(table effect, integer level)
 		-- Scales a standalone headless effect tree. Level 1 is returned unchanged.
 		if effect == nil then

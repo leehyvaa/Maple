@@ -22,7 +22,7 @@ class Retirement(unittest.TestCase):
         self.h.load_class('CharacterDomainLogic', only={'MigrateRetiredSlotSkills',
             'BackfillCharacterSkills', 'ResolveDefaultUniqueSkillId'})
         self.h.load_class('CombatSkillCatalogLogic', only={'SelectUniqueSkillId'})
-        self.h.load_class('UniqueSkillEvolutionCatalogLogic', only={'GetUnlockedLevel','GetEquipped','NormalizeSelection'})
+        self.h.load_class('UniqueSkillEvolutionCatalogLogic', only={'GetUnlockedLevel','GetEquipped','NormalizeSelection','GetUnlockedSkills','ValidateOwnership'})
         self.h.load_class('SkillSelectionPolicyLogic', only={'MigratePendingLevelUpSkills','ResolveLevelUpSkillId','ResolveInheritedSkillId'})
         skills = {r['skillId']: {'id': r['skillId'], 'kind': r['kind'], 'grade': r['grade']}
                   for r in rows('SkillCatalogData') if r['skillClass'] == 'SLOT'}

@@ -37,16 +37,23 @@ class UniqueSkillEditParentRegression(unittest.TestCase):
         dataset = self.lua.table_from({"GetRowCount": lambda _: len(rows),
                                       "GetCell": lambda _, index, key: rows[index - 1][key]})
         self.lua.globals()._DataService = self.lua.table_from({"GetTable": lambda _, name: dataset})
+        with (ROOT / "RootDesk/MyDesk/Data/Catalogs/LocaleCharacterData.csv").open(
+                encoding="utf-8-sig", newline="") as stream:
+            copy = {row["Key"]: row["ko"] for row in csv.DictReader(stream)}
+        self.lua.globals()._PresentationCopyCatalogLogic = self.lua.table_from({
+            "Text": lambda _, key: copy[key]})
         self.lua.execute(r"""
             assert(_UniqueSkillEvolutionCatalogLogic:EnsureLoaded())
             view = _SkillLoadoutUILogic
-            uniqueCalls, stoneCalls, loadCalls = {}, {}, 0
+            _SkillLoadoutViewStateLogic = {SetOpen=function() end}
+            uniqueCalls, fifthCalls, stoneCalls, loadCalls = {}, {}, {}, 0
             function Color(r, g, b, a) return {r=r, g=g, b=b, a=a} end
             widgets = {}
             function view:Find(path)
                 if widgets[path] == nil then
                     widgets[path] = {Enable=true, TextGUIRendererComponent={Text=""},
-                        SpriteGUIRendererComponent={}, ButtonComponent={Enable=false}}
+                        SpriteGUIRendererComponent={}, ButtonComponent={Enable=false},
+                        GetChildByName=function() return nil end}
                 end
                 return widgets[path]
             end
@@ -58,6 +65,7 @@ class UniqueSkillEditParentRegression(unittest.TestCase):
                 skillRules={skillStoneOptions={{skillId="skill_stone_demo", itemId="stone"}}},
                 character={characterId="fixture-character", uniqueSkillId="unique_v2_vitality",
                     uniqueSkillLevel=3, promotion=2, runLockId="", retired=false,
+                    uniqueSkillsByStage={stage1="unique_v2_vitality_s1",stage2="unique_v2_frost_s2",stage3="unique_v2_shadow_s3"},
                     equippedUniqueSkillId="unique_v2_vitality_s1"},
                 activeRun={run={memberIds={"fixture-character"}}}}
             _UIScreenStateLogic = {CurrentScreen="MEMBER_DETAIL"}
@@ -89,12 +97,16 @@ class UniqueSkillEditParentRegression(unittest.TestCase):
                 FindProjectedSkillRule=function() return {skillId="skill_stone_demo"} end}
             _PresentationAssetCatalogLogic = {GetSkillDisplayName=function(_, id) return id end}
             _SkillDescriptionPresenterLogic = {BuildDescription=function() return "desc" end}
+            _SkillStoneIconPresentationLogic = {Clear=function() end, Apply=function() end}
             bridge = {RequestLoadCached=function(_, id, force) loadCalls = loadCalls + 1 end}
             _UserService = {}
             _UserService.LocalPlayer = {GetComponent=function(_, name)
                 if name == "script.GameRequestBridgeComponent" then return bridge end
             end}
             _GameRequestBridgeCharacterLogic = {
+                RequestEquipFifthSlotUniqueSkill=function(_, target, characterId, skillId, version, actionId)
+                    table.insert(fifthCalls, {characterId=characterId, skillId=skillId, version=version, actionId=actionId})
+                end,
                 RequestEquipUniqueSkill=function(_, target, characterId, skillId, version, actionId)
                     table.insert(uniqueCalls, {characterId=characterId, skillId=skillId, version=version, actionId=actionId})
                 end,
@@ -199,6 +211,27 @@ class UniqueSkillEditParentRegression(unittest.TestCase):
             assert(#stoneCalls == 1 and #uniqueCalls == 0)
             assert(stoneCalls[1].slot == "slot1" and stoneCalls[1].version == 9)
             assert(stoneCalls[1].skillId == "skill_stone_demo")
+        """)
+
+    def test_fifth_slot_renders_mixed_candidates_and_free_unique_reset_confirmation(self):
+        self.lua.execute(r"""
+            openAndLoad("MEMBER_DETAIL")
+            snapshot.character.promotion=4 snapshot.character.uniqueSkillLevel=5
+            snapshot.character.uniqueSkillsByStage.stage4='unique_v2_gravity_s4'
+            snapshot.character.uniqueSkillsByStage.stage5='unique_v2_resonance_s5'
+            view:SelectSlot(5)
+            assert(#view.Candidates==6)
+            assert(view.Candidates[5].rule.skillId=='unique_v2_resonance_s5')
+            assert(view.Candidates[6].rule.skillId=='skill_stone_demo')
+            assert(string.find(widgets.StoneHeading.TextGUIRendererComponent.Text,'고유스킬',1,true))
+            view:TurnPage(1) view:SelectStone(1)
+            assert(view.SelectedSkillId=='unique_v2_resonance_s5' and view:CanChange())
+            view:Apply()
+            assert(string.find(widgets.Status.TextGUIRendererComponent.Text,'숙련도가 사라',1,true))
+            assert(string.find(widgets.Apply.TextGUIRendererComponent.Text,'스킬석')==nil)
+            view:Apply()
+            assert(#fifthCalls==1 and fifthCalls[1].skillId=='unique_v2_resonance_s5' and fifthCalls[1].version==4)
+            assert(#stoneCalls==0 and #uniqueCalls==0)
         """)
 
     def test_late_or_foreign_response_does_not_replace_the_current_selection(self):

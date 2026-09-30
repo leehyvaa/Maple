@@ -27,6 +27,7 @@ script CharacterDataSupportLogic extends Logic
 		local skillMastery = { slot1 = 1, slot2 = 1, slot3 = 1, slot4 = 1, slot5 = 1 }
 		local generalSkillIds = {}
 		local inheritedUniqueSkillIds = {}
+		local ownedSlotUniqueSkillIds = {}
 		local slotSkillScore = 0
 		local inheritedMaximum = _SkillGrowthRuleCatalogLogic:GetMaximumPowerScoreLevel("INHERITED_LEVEL")
 		local masteryMaximum = math.max(1, _SkillGrowthRuleCatalogLogic:GetMasteryMaxLevel())
@@ -40,6 +41,10 @@ script CharacterDataSupportLogic extends Logic
 					local unique = _UniqueSkillEvolutionCatalogLogic:Get(skillSlots[key], metadata.inheritedLevel or 1)
 					if unique ~= nil and _SkillInheritanceCatalogLogic:IsAllowedLevel(unique.stage) then table.insert(inheritedUniqueSkillIds, unique.stageSkillId) end
 				end
+				if index == 5 and metadata ~= nil and metadata.source == "OWNED_UNIQUE" then
+					local unique = _UniqueSkillEvolutionCatalogLogic:Get(skillSlots[key], 1)
+					if unique ~= nil then table.insert(ownedSlotUniqueSkillIds, unique.stageSkillId) end
+				end
 				-- A locked slot is masked to empty above, so its mastery stays neutral and cannot
 				-- leak scaling into combat for a skill this promotion rank cannot use yet.
 				skillMastery[key] = metadata ~= nil and math.max(1,
@@ -52,13 +57,17 @@ script CharacterDataSupportLogic extends Logic
 					slotSkillScore += _SkillGrowthRuleCatalogLogic:GetPowerScore("INHERITED_LEVEL", tostring(inheritedLevel))
 				else
 					local definition = _SkillDefinitionCatalogLogic:GetSkill(skillSlots[key])
-					slotSkillScore += definition ~= nil and _SkillGrowthRuleCatalogLogic:GetPowerScore("SLOT_GRADE",
+					local ownedUnique = metadata ~= nil and metadata.source == "OWNED_UNIQUE"
+						and _UniqueSkillEvolutionCatalogLogic:Get(skillSlots[key], 1) or nil
+					slotSkillScore += ownedUnique ~= nil and _SkillGrowthRuleCatalogLogic:GetPowerScore("UNIQUE_LEVEL", tostring(ownedUnique.stage))
+						or definition ~= nil and _SkillGrowthRuleCatalogLogic:GetPowerScore("SLOT_GRADE",
 					definition.grade) or 0
 				end
 			end
 		end
 		return { skillSlots = skillSlots, skillMastery = skillMastery, generalSkillIds = generalSkillIds,
 			inheritedUniqueSkillIds = inheritedUniqueSkillIds,
+			ownedSlotUniqueSkillIds = ownedSlotUniqueSkillIds,
 			slotSkillScore = slotSkillScore, unlockedSlots = unlockedSlots }
 	end
 
@@ -83,6 +92,8 @@ script CharacterDataSupportLogic extends Logic
 			skillMastery = skillContext.skillMastery,
 			generalSkillIds = skillContext.generalSkillIds,
 			inheritedUniqueSkillIds = skillContext.inheritedUniqueSkillIds or {},
+			ownedSlotUniqueSkillIds = skillContext.ownedSlotUniqueSkillIds ~= nil and #skillContext.ownedSlotUniqueSkillIds > 0
+				and skillContext.ownedSlotUniqueSkillIds or nil,
 			activeSkillSlotCount = skillContext.unlockedSlots,
 			uniqueSkillId = equipped ~= nil and equipped.stageSkillId or character.uniqueSkillId or "",
 			uniqueSkillLevel = equipped ~= nil and equipped.stage or character.uniqueSkillLevel or 1,
@@ -266,6 +277,9 @@ script CharacterDataSupportLogic extends Logic
 				personalityTag = personalityTag,
 				roleTag = starter.roleTag, attackType = starter.attackType
 			}
+			generatedCharacter.uniqueSkillsByStage = { stage1 = generatedCharacter.uniqueSkillId }
+			if generatedCharacter.uniqueSkillId == "" then return { ok = false } end
+			generatedCharacter.equippedUniqueSkillId = generatedCharacter.uniqueSkillId
 			table.insert(characters, generatedCharacter)
 			characterMap[generatedCharacter.characterId] = generatedCharacter
 			if starter.isActive then

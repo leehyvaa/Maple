@@ -54,8 +54,19 @@ script PlayerInventorySupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ResolveCreationEquipment(table stats)
+		-- Selects level-one creation gear from base stats, with swords winning ties.
+		local strength = stats ~= nil and tonumber(stats.str) or nil
+		local intelligence = stats ~= nil and tonumber(stats.int) or nil
+		if strength == nil or intelligence == nil then return nil end
+		local ranged = intelligence > strength
+		return { weapon = ranged and "recruit_ranged" or "recruit_melee",
+			armor = "ar_recruit_mail", weaponType = ranged and "RANGED" or "MELEE" }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildRecruitWeaponGrant(table data, table character)
-		-- Grants and equips one account-bound weapon from base STR/INT, once per recruit.
+		-- Grants weapon and common armor together; the legacy receipt key remains replay-safe.
 		if data == nil or data.items == nil or data.equippedByCharacter == nil
 			or data.appliedOps == nil or character == nil or character.stats == nil
 			or (character.characterId or "") == "" then
@@ -66,39 +77,43 @@ script PlayerInventorySupportLogic extends Logic
 		if data.appliedOps[operationId] == true then
 			return { ok = true, code = "OK", mutated = false }
 		end
-		local strength = tonumber(character.stats.str)
-		local intelligence = tonumber(character.stats.int)
-		if strength == nil or intelligence == nil then
+		local templates = self:ResolveCreationEquipment(character.stats)
+		if templates == nil then
 			return { ok = false, code = "SCOUT_GENERATION_DATA_INVALID", mutated = false }
 		end
 		local itemId = "recruit-" .. characterId .. "-weapon"
+		local armorId = "recruit-" .. characterId .. "-armor"
 		local slots = data.equippedByCharacter[characterId]
-		if data.items[itemId] ~= nil or (slots ~= nil and (slots.weapon or "") ~= "") then
+		if data.items[itemId] ~= nil or data.items[armorId] ~= nil
+			or (slots ~= nil and ((slots.weapon or "") ~= "" or (slots.armor or "") ~= "")) then
 			return { ok = false, code = "ITEM_INSTANCE_DUPLICATE", mutated = false }
 		end
 		local count = 0
 		for id, _ in pairs(data.items) do
 			if id ~= "schemaVersion" then count += 1 end
 		end
-		if count >= (data.capacity or 0) then
+		if count + 2 > (data.capacity or 0) then
 			return { ok = false, code = "INVENTORY_FULL", mutated = false }
 		end
-		local ranged = intelligence > strength
-		local item = _EquipmentCatalogLogic:BuildInventoryItem(itemId,
-			ranged and "recruit_ranged" or "recruit_melee", true)
+		local item = _EquipmentCatalogLogic:BuildInventoryItem(itemId, templates.weapon, true)
+		local armor = _EquipmentCatalogLogic:BuildInventoryItem(armorId, templates.armor, true)
 		if item == nil or item.slot ~= "WEAPON" or item.equipmentLevel ~= 1
-			or item.bonuses.weaponType ~= (ranged and "RANGED" or "MELEE") then
+			or item.bonuses.weaponType ~= templates.weaponType
+			or armor == nil or armor.slot ~= "ARMOR" or armor.equipmentLevel ~= 1 then
 			return { ok = false, code = "EQUIPMENT_TEMPLATE_NOT_FOUND", mutated = false }
 		end
 		item.boundCharacterId = characterId
+		armor.boundCharacterId = characterId
 		data.items[itemId] = item
+		data.items[armorId] = armor
 		slots = slots or { weapon = "", armor = "", accessory = "" }
 		slots.weapon = itemId
+		slots.armor = armorId
 		data.equippedByCharacter[characterId] = slots
 		data.appliedOps[operationId] = true
 		data.dataVersion = (data.dataVersion or 0) + 1
 		data.lastActionId = operationId
-		return { ok = true, code = "OK", mutated = true, item = item }
+		return { ok = true, code = "OK", mutated = true, item = item, armor = armor }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -828,6 +843,7 @@ script PlayerInventorySupportLogic extends Logic
 		character.skillSlotMetadata = character.skillSlotMetadata or { schemaVersion = 1 }
 		character.skillSlotMetadata[slot] = {
 			skillId = canonical,
+			masteryLevel = 1, masteryExp = 0,
 				source = "SKILL_STONE",
 				grade = placement.skill ~= nil and placement.skill.grade or "",
 				inheritedLevel = 0,

@@ -40,6 +40,7 @@ class CharacterMetaWalletReceiptRegression(unittest.TestCase):
             "CharacterMetaApplicationLogic", "CharacterMetaDomainLogic", "CharacterMetaDomainPolicyLogic",
             "CharacterGenerationCatalogLogic", "CharacterAvatarPartCatalogSupportLogic",
             "CharacterAppearanceGenerationSupportLogic", "DeterministicRandomLogic", "CharacterMetaLogic",
+            "AppearanceCodeLogic", "AppearancePresetDomainLogic",
         ):
             cls.h.load_class(name)
         cls.h.load_class("CharacterDataComponent", {"GetData", "RestorePayload", "ReplaceData", "CreateWorkingCopy"})
@@ -209,6 +210,8 @@ local loaded=_CharacterGenerationCatalogLogic:LoadAvatarPoolCatalog(category_dat
 assert(loaded.ok)
 _CharacterGenerationCatalogLogic.Pools=loaded.pools
 _CharacterGenerationCatalogLogic.PartEntries=loaded.partEntries
+_CharacterGenerationCatalogLogic.VariantGroups=loaded.variantGroups
+_CharacterGenerationCatalogLogic.IndexByRuid=loaded.indexByRuid
 _CharacterGenerationCatalogLogic.OutfitSets=loaded.outfitSets
 local reserved=_CharacterGenerationCatalogLogic:LoadReservedNameRules(name_rules_data);assert(reserved.ok)
 _CharacterGenerationCatalogLogic.ReservedNameRules=reserved.reservedNameRules

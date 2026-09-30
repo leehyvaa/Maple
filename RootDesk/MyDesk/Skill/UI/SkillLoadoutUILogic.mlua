@@ -122,15 +122,15 @@ script SkillLoadoutUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void BuildCandidates()
-		-- Unique skills come from the unlocked lineage; general skills keep the existing stone inventory.
+		-- General unique skills come from acquisition history; monster skills use the existing stone inventory.
 		self.Candidates = {}
 		if self.Character == nil then return end
-		if self.SelectedSlot == 6 then
+		if self.SelectedSlot == 6 or self.SelectedSlot == 5 then
 			for _, rule in ipairs(_UniqueSkillEvolutionCatalogLogic:GetUnlockedSkills(self.Character)) do
 				rule.skillId = rule.stageSkillId
-				table.insert(self.Candidates, { rule = rule, count = 1 })
+				table.insert(self.Candidates, { rule = rule, count = 1, isOwnedUnique = true })
 			end
-			return
+			if self.SelectedSlot == 6 then return end
 		end
 		local stackables = (self.Snapshot.inventory or {}).stackables or {}
 		for _, rule in ipairs((self.Snapshot.skillRules or {}).skillStoneOptions or {}) do
@@ -160,7 +160,7 @@ script SkillLoadoutUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SelectSlot(integer index)
-		-- Switching the slot switches between lineage skills and owned monster skill stones.
+		-- Switching the slot switches between acquired general unique skills and owned monster skill stones.
 		if self.PendingId ~= "" then return end
 		self.SelectedSlot, self.SelectedSkillId, self.Confirming = index, "", false
 		self.Page = 1
@@ -196,11 +196,18 @@ script SkillLoadoutUILogic extends Logic
 	method boolean CanChange()
 		-- Mirrors the existing run lock; server validation remains authoritative.
 		local entry = self.Entries[self.SelectedSlot]
+		local ownedUnique = _UniqueSkillEvolutionCatalogLogic:Get(self.SelectedSkillId, 1)
+		if self.SelectedSlot == 5 and ownedUnique ~= nil then
+			return entry ~= nil and not entry.locked and self:IsHeadquartersSkillEditParent()
+				and _UniqueSkillEvolutionCatalogLogic:ValidateFifthSlotSelection(self.Character,
+					self.SelectedSkillId, self:HasActiveJob()) == "OK"
+		end
 		return self.Character ~= nil and self.Character.retired ~= true
 			and (self.Character.runLockId or "") == "" and entry ~= nil
 			and entry.locked ~= true and (not entry.isUnique or (self:IsHeadquartersSkillEditParent()
 				and _UniqueSkillEvolutionCatalogLogic:ValidateSelection(self.Character,
-					self.SelectedSkillId, self:HasActiveJob()) == "OK"))
+					self.SelectedSkillId, self:HasActiveJob()) == "OK"
+				and (self.Character.skillSlots or {}).slot5 ~= self.SelectedSkillId))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -234,7 +241,7 @@ script SkillLoadoutUILogic extends Logic
 					.. _PresentationAssetCatalogLogic:GetSkillDisplayName(self.SelectedSkillId)
 				.. "\n" .. _SkillDescriptionPresenterLogic:BuildDescription(rule, 0)
 		end
-		if self.SelectedSlot == 6 and self.SelectedSkillId ~= "" then
+		if self.SelectedSkillId ~= "" and _UniqueSkillEvolutionCatalogLogic:Get(self.SelectedSkillId, 1) ~= nil then
 			detail = _UniqueSkillEvolutionCatalogLogic:Describe(self.SelectedSkillId, 1)
 		end
 		if self.SelectedSlot == 6 and (not self:IsHeadquartersSkillEditParent() or self:HasActiveJob()) then
@@ -244,24 +251,34 @@ script SkillLoadoutUILogic extends Logic
 		for index = 1, 4 do
 			local candidate = self.Candidates[(self.Page - 1) * 4 + index]
 			local button = self:Find("Stone" .. tostring(index))
+			local icon = button:GetChildByName("Icon", false)
+			_SkillStoneIconPresentationLogic:Clear(icon)
+			if isvalid(icon) then
+				icon.Enable = candidate ~= nil and candidate.isOwnedUnique ~= true
+				if icon.Enable then
+					_SkillStoneIconPresentationLogic:Apply(icon, candidate.rule.itemId or ("skill_stone." .. candidate.rule.skillId))
+				end
+			end
 			button.Enable = candidate ~= nil
 			if candidate ~= nil then
 					button.TextGUIRendererComponent.Text = _PresentationAssetCatalogLogic:GetSkillDisplayName(candidate.rule.skillId)
-						.. (self.SelectedSlot == 6 and (" · " .. string.format(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.grade"), tostring(candidate.rule.stage))
+						.. (candidate.isOwnedUnique and (" · " .. string.format(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.grade"), tostring(candidate.rule.stage))
 						.. (candidate.rule.skillId == self.Character.equippedUniqueSkillId and " " .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.equipped") or ""))
 						or "  ×" .. tostring(candidate.count))
 				button.SpriteGUIRendererComponent.Color = candidate.rule.skillId == self.SelectedSkillId
 					and Color(0.20, 0.42, 0.37, 1) or Color(0.12, 0.18, 0.23, 1)
 			end
 		end
-			self:Find("StoneHeading").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(self.SelectedSlot == 6
+			self:Find("StoneHeading").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(self.SelectedSlot == 5
+				and "ui.skillchoice.loadout.heading_fifth" or self.SelectedSlot == 6
 				and "ui.skillchoice.loadout.heading_unique" or #self.Candidates == 0
 				and "ui.skillchoice.loadout.heading_empty" or "ui.skillchoice.loadout.heading_stones")
 		self:Find("Page").TextGUIRendererComponent.Text = tostring(self.Page) .. " / " .. tostring(math.max(1, math.ceil(#self.Candidates / 4)))
 		local apply = self:Find("Apply")
 		apply.ButtonComponent.Enable = self:CanChange() and self.SelectedSkillId ~= "" and self.PendingId == ""
 			apply.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(self.Confirming
-				and (self.SelectedSlot == 6 and "ui.skillchoice.loadout.confirm_unique" or "ui.skillchoice.loadout.confirm_stone")
+				and ((self.SelectedSlot == 6 or _UniqueSkillEvolutionCatalogLogic:Get(self.SelectedSkillId, 1) ~= nil)
+					and "ui.skillchoice.loadout.confirm_unique" or "ui.skillchoice.loadout.confirm_stone")
 				or "ui.skillchoice.loadout.review")
 	end
 
@@ -275,8 +292,10 @@ script SkillLoadoutUILogic extends Logic
 					or string.format(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.slot_short"), tostring(self.SelectedSlot)))
 					.. ": " .. self.Entries[self.SelectedSlot].name .. " → "
 					.. _PresentationAssetCatalogLogic:GetSkillDisplayName(self.SelectedSkillId)
-					.. "\n" .. _PresentationCopyCatalogLogic:Text(self.SelectedSlot == 6
-						and "ui.skillchoice.loadout.confirm_unique_body" or "ui.skillchoice.loadout.confirm_stone_body"))
+					.. "\n" .. _PresentationCopyCatalogLogic:Text(self.SelectedSlot == 5
+						and (_UniqueSkillEvolutionCatalogLogic:Get(self.SelectedSkillId, 1) ~= nil
+							and "ui.skillchoice.loadout.confirm_fifth_unique_body" or "ui.skillchoice.loadout.confirm_fifth_stone_body")
+						or self.SelectedSlot == 6 and "ui.skillchoice.loadout.confirm_unique_body" or "ui.skillchoice.loadout.confirm_stone_body"))
 			self:Render()
 			return
 		end
@@ -288,6 +307,11 @@ script SkillLoadoutUILogic extends Logic
 		self:Render()
 		if self.SelectedSlot == 6 then
 			_GameRequestBridgeCharacterLogic:RequestEquipUniqueSkill(bridge, self.CharacterId, self.SelectedSkillId,
+				self.Snapshot.characterDataVersion, self.PendingId)
+			return
+		end
+		if self.SelectedSlot == 5 and _UniqueSkillEvolutionCatalogLogic:Get(self.SelectedSkillId, 1) ~= nil then
+			_GameRequestBridgeCharacterLogic:RequestEquipFifthSlotUniqueSkill(bridge, self.CharacterId, self.SelectedSkillId,
 				self.Snapshot.characterDataVersion, self.PendingId)
 			return
 		end
@@ -309,7 +333,7 @@ script SkillLoadoutUILogic extends Logic
 		self.PendingId = ""
 		if envelope.ok then
 			self:AcceptSnapshot(envelope.payloadJson)
-			if event.Action == "UseSkillStone" or event.Action == "EquipUniqueSkill" then
+			if event.Action == "UseSkillStone" or event.Action == "EquipUniqueSkill" or event.Action == "EquipFifthSlotUniqueSkill" then
 					self:Status(_PresentationCopyCatalogLogic:Text(envelope.code == "DUPLICATE_TO_FRAGMENT"
 						and "ui.skillchoice.loadout.duplicate_fragment" or "ui.skillchoice.loadout.saved"))
 				log("DE-UI SKILL_LOADOUT_SAVED character=" .. self.CharacterId)
@@ -323,11 +347,11 @@ script SkillLoadoutUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-		method void Close()
-			-- Dismisses only this popup so the selected formation cell is preserved.
-			self.IsOpen, self.Confirming = false, false
-			_SkillLoadoutViewStateLogic:SetOpen(false)
-			self.PendingId = ""
+	method void Close()
+		-- Dismisses only this popup so the selected formation cell is preserved.
+		self.IsOpen, self.Confirming = false, false
+		_SkillLoadoutViewStateLogic:SetOpen(false)
+		self.PendingId = ""
 		if isvalid(self.Root) then self.Root.Enable = false end
 	end
 

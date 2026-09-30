@@ -29,7 +29,7 @@ class EngravingRefineRegression(unittest.TestCase):
             "RestorePayload", "ReplaceData"})
         self.h.load_class("SkillEconomyCatalogLogic", {
             "EnsureLoaded", "GetEngravingRule", "ResolveValue",
-            "RollEngravingTier", "GetProtectedRefineGoldCost"})
+            "RollEngravingTier", "GetRefineGoldCost", "GetProtectedRefineGoldCost"})
         self.h.load_class("SkillCatalogCodecLogic", {"CopyValue"})
         self.h.load_class("SkillGrowthRuleCatalogLogic", {"EnsureLoaded"})
         self.lua = self.h.lua
@@ -112,7 +112,9 @@ class EngravingRefineRegression(unittest.TestCase):
                     return randomValue
                 end
                 cost = _SkillEconomyCatalogLogic:GetProtectedRefineGoldCost()
-                assert(cost == 20000 and resourceHistoryMax == 64, "update fixture for changed policy")
+                basicCost = _SkillEconomyCatalogLogic:GetRefineGoldCost(false)
+                assert(basicCost == 10000 and cost == 50000 and resourceHistoryMax == 64,
+                    "update fixture for changed policy")
             end
             function refine(protect, version, socket, item)
                 return app:ApplyEngravingRefine(owner, item or "blade", socket or 1,
@@ -139,6 +141,37 @@ class EngravingRefineRegression(unittest.TestCase):
             assert(saveAttempts == 0)
         ''')
 
+    def test_missing_basic_price_rolls_back_without_spending_or_saving(self):
+        self.lua.execute('''
+            fixture()
+            local before = payloads()
+            _SkillGrowthRuleCatalogLogic.SystemRules.ENGRAVING_REFINE_GOLD_COST = nil
+            local result = refine(false)
+            assert(not result.ok and result.code == 'LOAD_NOT_READY')
+            assertPayloads(before)
+            assert(saveAttempts == 0)
+        ''')
+
+    def test_both_modes_require_the_full_price_and_accept_exact_balance(self):
+        for protected in (False, True):
+            with self.subTest(protected=protected):
+                self.lua.globals().protected = protected
+                self.lua.execute('''
+                    fixture()
+                    local price = protected and cost or basicCost
+                    fixture(price - 1)
+                    local before = payloads()
+                    local rejected = refine(protected)
+                    assert(not rejected.ok and rejected.code == "GOLD_LOW")
+                    assertPayloads(before)
+                    assert(saveAttempts == 0)
+                    fixture(price)
+                    assert(refine(protected).ok)
+                    assertRefined(protected)
+                    assert(resources:GetData().gold == 0)
+                    assert(saveAttempts == 1 and #attemptedKeys == 3)
+                ''')
+
     def test_success_and_immediate_duplicate_preserve_single_charge(self):
         for protected in (False, True):
             with self.subTest(protected=protected):
@@ -147,12 +180,12 @@ class EngravingRefineRegression(unittest.TestCase):
                     fixture()
                     assert(refine(protected).ok)
                     assertRefined(protected)
-                    assert(resources:GetData().gold == 50000 - (protected and cost or 0))
+                    assert(resources:GetData().gold == 50000 - (protected and cost or basicCost))
                     local before = payloads()
                     assert(refine(protected).ok)
                     assertPayloads(before)
                     assert(saveAttempts == 1 and rolls == 1)
-                    assert(#attemptedKeys == (protected and 3 or 2))
+                    assert(#attemptedKeys == 3)
                 ''')
 
     def test_save_rejection_restores_all_owners_and_retry_charges_once(self):
@@ -171,7 +204,7 @@ class EngravingRefineRegression(unittest.TestCase):
                     saveFails = false
                     assert(refine(protected).ok)
                     assertRefined(protected)
-                    assert(resources:GetData().gold == 50000 - (protected and cost or 0))
+                    assert(resources:GetData().gold == 50000 - (protected and cost or basicCost))
                     reloadSaved()
                     before = payloads()
                     assert(refine(protected).ok)
@@ -189,7 +222,7 @@ class EngravingRefineRegression(unittest.TestCase):
             with self.subTest(case=case):
                 self.lua.globals().case, self.lua.globals().code = case, code
                 self.lua.execute('''
-                    fixture(case == "gold" and 19999 or 50000)
+                    fixture(case == "gold" and 49999 or 50000)
                     local data = inventory:CreateWorkingCopy()
                     if case == "locked" then data.items.blade.locked = true end
                     if case == "choice" then data.pendingEngravingChoice = {itemInstanceId = "blade"} end
@@ -211,7 +244,7 @@ class EngravingRefineRegression(unittest.TestCase):
                 with self.subTest(reload=reload, low_balance=low_balance):
                     self.lua.globals().reload, self.lua.globals().lowBalance = reload, low_balance
                     self.lua.execute('''
-                        fixture(lowBalance and 30000 or 50000)
+                        fixture(lowBalance and 60000 or 100000)
                         assert(refine().ok)
                         assertRefined(true)
                         for index = 1, resourceHistoryMax do

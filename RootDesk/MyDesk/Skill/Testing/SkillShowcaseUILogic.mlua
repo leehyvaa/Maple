@@ -123,13 +123,11 @@ script SkillShowcaseUILogic extends Logic
 				skillKind=rule.kind,skillType=rule.skillType,animationCount=2,matchStatus=rule.visualStatus,grade=rule.grade})
 		end
 		self.FamilyIndex, self.Tier = 2, 0
-		for _, id in ipairs(_UniqueSkillEvolutionCatalogLogic:GetIds()) do
-			for stage=1,5 do
-				local rule=_UniqueSkillEvolutionCatalogLogic:Get(id,stage)
+		for _, id in ipairs(_UniqueSkillEvolutionCatalogLogic:GetSkillIds()) do
+				local rule=_UniqueSkillEvolutionCatalogLogic:Get(id,1)
 				table.insert(self.Entries,{evolution=true,sourceSkillKey=rule.stageSkillId,sourceSkillId=rule.stageSkillId,
-					displayName=rule.name,family="UNIQUE",tier=stage,jobBranch=rule.family,
+					displayName=rule.name,family="UNIQUE",tier=rule.stage,jobBranch="GENERAL_UNIQUE",
 					skillKind=rule.activationMode,animationCount=2,matchStatus=rule.visualStatus})
-			end
 		end
 		local actor = self:Find("/Stage/Caster")
 		self.Actor = {entity = actor, avatar = true, dead = false,
