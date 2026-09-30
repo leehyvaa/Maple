@@ -498,17 +498,19 @@ class EntryLoadingRegression(unittest.TestCase):
             }
         """)
 
-    def test_progressive_fill_cascades_in_visual_order_whatever_the_staging_order(self):
+    def test_progressive_fill_loads_ahead_and_reveals_in_visual_order(self):
         self.h.load_class("UIProgressiveFillLogic")
         self.lua.execute("""
-            local steps={UI_PROGRESSIVE_FILL_STEP_SECONDS=0.05,UI_PROGRESSIVE_FILL_CARDS_PER_STEP=2,
+            local rules={UI_PROGRESSIVE_FILL_CARDS_PER_FRAME=2,UI_PROGRESSIVE_REVEAL_STAGGER_SECONDS=0.05,
+                UI_PROGRESSIVE_REVEAL_MAX_SPAN_SECONDS=5,UI_PROGRESSIVE_REVEAL_WAIT_SECONDS=0.3,
                 UI_PROGRESSIVE_FILL_GRACE_SECONDS=0.3}
-            _UIPresentationRuleCatalogLogic={GetNumber=function(_,key) return steps[key] end}
+            _UIPresentationRuleCatalogLogic={GetNumber=function(_,key) return rules[key] end}
             _UtilLogic={ElapsedSeconds=0}
             _UITransitionStatusLogic={IsIdle=function() return true end}
             _UIMotionRunnerSupportLogic={Prepare=function() end}
             _UIMotionPresetCatalogLogic={Resolve=function() return {} end}
-            _UIMotionLogic={Cancel=function() end, Play=function() end}
+            local shown={}
+            _UIMotionLogic={Cancel=function() end, Play=function(_,e) table.insert(shown,e.Id) end}
             local p=_UIProgressiveFillLogic
             p.Owners={}
             local filled={}
@@ -517,17 +519,33 @@ class EntryLoadingRegression(unittest.TestCase):
             end
             p:Open('GALLERY', nil)
             -- The binding table hands cells over in hash order; the quick panel comes last, unordered.
+            local portrait={Enable=false}
             for _,index in ipairs({7,4,2,8,1}) do
                 local e=card('c'..index)
                 p:Stage('GALLERY', e, function() table.insert(filled,'c'..index) end)
                 p:Order('GALLERY', e, index)
+                if index==2 then p:WaitFor('GALLERY', e, portrait) end
             end
             p:Stage('GALLERY', card('quick'), function() table.insert(filled,'quick') end)
             local again=card('c4')
             p:Stage('GALLERY', again, function() table.insert(filled,'c4') end)
             p:Order('GALLERY', again, 4)
-            for _=1,4 do p:OnUpdate(0.05) end
+            -- Loading runs ahead of the reveal: three frames load every card while one is on stage.
+            for _=1,3 do p:OnUpdate(0.02) end
             assert(table.concat(filled,',')=='c1,c2,c4,c7,c8,quick', table.concat(filled,','))
+            assert(table.concat(shown,',')=='c1', table.concat(shown,','))
+            -- A loaded card that is still waiting is filled again in place, without losing its turn.
+            p:Stage('GALLERY', card('c8'), function() table.insert(filled,'c8b') end)
+            assert(filled[#filled]=='c8b' and #shown==1)
+            -- The next card holds its turn until its portrait has loaded; later cards wait behind it.
+            for _=1,4 do p:OnUpdate(0.02) end
+            assert(table.concat(shown,',')=='c1', 'c2 waits for its portrait: '..table.concat(shown,','))
+            portrait.Enable=true
+            for _=1,20 do p:OnUpdate(0.02) end
+            assert(table.concat(shown,',')=='c1,c2,c4,c7,c8,quick', table.concat(shown,','))
+            -- A long list shortens the beat so the cascade stays within the authored span.
+            rules.UI_PROGRESSIVE_REVEAL_MAX_SPAN_SECONDS=0.1
+            assert(math.abs(p:RevealStagger({staged=6})-0.02)<1e-9)
         """)
 
     def test_storage_reveal_stages_tiles_through_progressive_fill(self):

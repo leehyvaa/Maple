@@ -72,16 +72,92 @@ script FacilityClinicUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void BeginRequestOwnership(string operation, string actionId)
 		-- Own the exact request before it is sent so late responses cannot affect a later dialog.
+		if self.Context ~= nil and self.Context.TrackRequest ~= nil then self.Context.TrackRequest(operation, actionId) end
 		self.PendingOperation = operation or ""
 		self.PendingActionId = actionId or ""
 		self.Busy = self.PendingOperation ~= "" and self.PendingActionId ~= ""
+		self._T.recoverySerial = (self._T.recoverySerial or 0) + 1
+		self._T.recoveryReadId = ""
+		self._T.recoveryElapsed = 0
+		self._T.recoveryRetryReady = false
+		self._T.recoveryRequest = {operation=operation,requestId=actionId,jobId=self.SelectedJob,
+			characterId=self.SelectedCharacter,slot=self.SelectedSlot,mode=self.DialogMode,kind=self._T.pendingStartKind}
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ClearRequestOwnership()
+		self._T.recoverySerial = (self._T.recoverySerial or 0) + 1
+		self._T.recoveryReadId = ""
+		self._T.recoveryRequest = nil
+		self._T.recoveryRetryReady = false
 		self.PendingOperation = ""
 		self.PendingActionId = ""
 		self.Busy = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean OwnsRecoveryRead(table envelope)
+		return self._T.recoveryRequest ~= nil and self._T.recoveryReadId ~= ""
+			and tostring(envelope.clientActionId or "") == self._T.recoveryReadId
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		if self._T.recoveryRequest == nil or self.Context == nil then return end
+		local operation = self._T.recoveryRequest.operation
+		if operation == "UpgradeLifecycleFacility" then return end
+		self._T.recoveryElapsed = (self._T.recoveryElapsed or 0) + delta
+		if self._T.recoveryElapsed < _OperationsPolicyCatalogLogic:GetRules().UI_REQUEST_TIMEOUT_SECONDS then return end
+		self._T.recoveryElapsed = 0
+		self._T.recoveryReadId = self.Context.QueryRecovery()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RecoverSnapshot(table envelope, table snapshot)
+		if not self:OwnsRecoveryRead(envelope) then return end
+		self._T.recoveryReadId = ""
+		local request = self._T.recoveryRequest
+		if type(snapshot.lifecycle) ~= "table" or type(snapshot.lifecycle.jobs) ~= "table" then return end
+		local lifecycle = snapshot.lifecycle
+		local jobs = lifecycle.jobs or {}
+		local job = jobs[request.jobId]
+		local complete = false
+		if request.operation == "StartLifecycleJob" then
+			for id, candidate in pairs(jobs) do
+				if type(candidate) == "table" and candidate.characterId == request.characterId
+					and candidate.clinicSlotIndex == request.slot and (candidate.state == "RUNNING" or candidate.state == "READY") then complete=true; break end
+			end
+			complete = complete or (lifecycle.appliedOps or {})[request.requestId] == true
+		elseif request.operation == "CancelLifecycleJob" then complete = job == nil or job.state == "CANCELLED"
+		else complete = job == nil or job.state == "CLAIMED" or job.state == "CANCELLED" end
+		if complete then self:OnResult(true); return end
+		-- The original job still needs the operation; permit only the frozen ID to be retried explicitly.
+		self.Busy = false
+		self._T.recoveryRetryReady = true
+		if self.DialogMode ~= "" then self:RenderDialog() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RetryRecoveryRequest()
+		local request = self._T.recoveryRequest
+		if request == nil or self._T.recoveryRetryReady ~= true then return end
+		local bridge = self.Context.GetBridge()
+		if bridge == nil then return end
+		self.Busy = true
+		self._T.recoveryRetryReady = false
+		self._T.recoveryElapsed = 0
+		self._T.recoveryReadId = ""
+		self.Context.TrackRequest(request.operation, request.requestId)
+		if request.operation == "StartLifecycleJob" then
+			_GameRequestBridgeFacilityLogic:RequestStartLifecycleJob(bridge, request.kind, request.characterId, request.requestId)
+		elseif request.operation == "ClaimLifecycleJob" then
+			_GameRequestBridgeFacilityLogic:RequestClaimLifecycleJob(bridge, request.jobId, request.requestId)
+		elseif request.operation == "InstantCompleteClinicJob" then
+			_GameRequestBridgeFacilityLogic:RequestInstantCompleteClinicJob(bridge, request.jobId, request.requestId)
+		elseif request.operation == "CancelLifecycleJob" then
+			_GameRequestBridgeFacilityLogic:RequestCancelLifecycleJob(bridge, request.jobId, request.requestId)
+		end
+		if self.DialogMode ~= "" then self:RenderDialog() end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -218,11 +294,14 @@ script FacilityClinicUILogic extends Logic
 			if job == nil then self:Node(path .. "/Action").ButtonComponent.Enable = index <= (rules.clinicSlots or 0) end
 		end
 		if self.DialogMode == "SELECT" and self._T.pickerSnapshot ~= snapshot then self:RenderDialog() end
+		if self.DialogMode == "INSTANT" and not self.Busy then self:RenderDialog() end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SlotAction(integer slot)
 		-- Selects a bed or claims that bed's completed treatment only.
+		local recovery = self._T.recoveryRequest
+		if self._T.recoveryRetryReady == true and recovery ~= nil and recovery.slot == slot then self:RetryRecoveryRequest(); return end
 		if self.Busy then return end
 		local snapshot = self.Context.GetSnapshot()
 		if snapshot == nil then return end
@@ -230,6 +309,8 @@ script FacilityClinicUILogic extends Logic
 		if job == nil and slot > ((snapshot.facilityRules or {}).clinicSlots or 0) then return end
 		if job ~= nil then
 			if job.state == "READY" or DateTime.UtcNow.Elapsed >= (job.completeAtUtcMs or 0) then
+				self.SelectedSlot = slot
+				self.SelectedJob = job.jobId
 				local actionId = "clinic-claim-" .. _UtilLogic:NewGuid()
 				self:BeginRequestOwnership("ClaimLifecycleJob", actionId)
 				_GameRequestBridgeFacilityLogic:RequestClaimLifecycleJob(self.Context.GetBridge(), job.jobId, actionId)
@@ -415,8 +496,8 @@ script FacilityClinicUILogic extends Logic
 				else self:Text(d .. "Summary", self:T("select")) end
 		elseif self.DialogMode == "INSTANT" then
 			local job = ((snapshot.lifecycle or {}).jobs or {})[self.SelectedJob]
-			local price = job ~= nil and job.instantGoldCost or nil
-			local ready = job ~= nil and (job.state == "READY" or DateTime.UtcNow.Elapsed >= (job.completeAtUtcMs or 0))
+			local price = job ~= nil and (job.state == "RUNNING" or job.state == "READY") and job.instantGoldCost or nil
+			local ready = price ~= nil and (job.state == "READY" or DateTime.UtcNow.Elapsed >= (job.completeAtUtcMs or 0))
 			if ready then price = 0 end
 				self:Text(d .. "Title", self:T("instant_title"))
 				self:Text(d .. "Details", price ~= nil and string.format(self:T("instant_details"), tostring(price), tostring(snapshot.gold or 0))
@@ -442,6 +523,7 @@ script FacilityClinicUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Confirm()
 		-- Sends the exact selected treatment or upgrade through the existing authorized bridge.
+		if self._T.recoveryRetryReady == true then self:RetryRecoveryRequest(); return end
 		if self.Busy then return end
 		local bridge = self.Context.GetBridge()
 		if bridge == nil then return end
@@ -452,6 +534,7 @@ script FacilityClinicUILogic extends Logic
 			if character == nil or not self:Eligible(character) then return end
 			local kind = (character.injury.severity == "HEAVY" and "HEAL_HEAVY" or "HEAL_LIGHT") .. ":" .. tostring(self.SelectedSlot)
 			local actionId = "clinic-start-" .. _UtilLogic:NewGuid()
+			self._T.pendingStartKind = kind
 			self:BeginRequestOwnership("StartLifecycleJob", actionId)
 			_GameRequestBridgeFacilityLogic:RequestStartLifecycleJob(bridge, kind, self.SelectedCharacter, actionId)
 			sent = true

@@ -480,6 +480,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 		-- Explicit read closures for mutable scalar/table state; each returns one literally named field.
 		local view = self
 		local c = cIn
+		c.TrackMutation = function(operation, requestId) view:TrackMaintenanceMutation(operation, requestId) end
 		c.GetSnapshot = function() return view.Snapshot end
 		c.GetBridge = function() return view.Bridge end
 		c.GetSelectedCharacterId = function() return view.SelectedCharacterId end
@@ -764,6 +765,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 		self:SetTabVisual(self.GrowthItemsTabButton, tab == "GROWTH_ITEMS")
 		self:SetTabVisual(self.SpecialTabButton, tab == "SPECIAL")
 		local gallery = _MaintenanceDetailLayoutLogic.Mode == "GALLERY" and (tab == "CHARACTER" or tab == "INSTRUCTOR")
+		if tab ~= "CHARACTER" and tab ~= "INSTRUCTOR" then _MaintenanceDetailLayoutLogic:HideGalleryShell() end
 		self.CharacterTab.Enable = tab == "CHARACTER" and not gallery
 		self.InstructorTab.Enable = false
 		self.EquipmentTab.Enable = tab == "EQUIPMENT"
@@ -1062,7 +1064,8 @@ script ExpeditionMaintenanceUILogic extends Logic
 		local payload = {
 			selectedItemId = self.SelectedItemId,
 			selectedCharacterId = self.SelectedCharacterId,
-			parentScreen = "MANAGEMENT"
+			parentScreen = _UIScreenStateLogic.CurrentScreen == "MEMBER_DETAIL" and "MEMBER_DETAIL" or "MANAGEMENT",
+			parentDetailTab = _MaintenanceDetailLayoutLogic.DetailTab
 		}
 		local payloadJson = _HttpService:JSONEncode(payload)
 		_UIScreenStateLogic:Navigate("OPEN_MAGIC_ENGRAVING", payloadJson)
@@ -1406,6 +1409,16 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
 		-- Show the authored shell first; fetch and apply data only once the swap has settled.
+		if isvalid(self.ScreenRoot) and self.ScreenRoot.Enable and self._T.maintenanceNeedsReload
+			and self.PolicyEditorMode ~= "CUSTOM" and self.CustomCharacterId == ""
+			and next(self._T.maintenanceRequestIds or {}) == nil
+			and _ExpeditionMaintenanceInteractionSupportLogic.PendingEquipmentAction == ""
+			and self.Bridge ~= nil then
+			self._T.maintenanceNeedsReload = false
+			local requestId = "maintenance-reconcile-" .. _UtilLogic:NewGuid()
+			self._T.maintenanceLoadId = requestId
+			self.Bridge:RequestLoadCached(requestId, true)
+		end
 		if self.ActiveSkillTooltipIndex > 0 then
 			local screen = _UIScreenStateLogic.CurrentScreen
 			if not self.ScreenRoot.EnabledInHierarchy or not self.CharacterTab.EnabledInHierarchy
@@ -1498,6 +1511,81 @@ script ExpeditionMaintenanceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string MaintenanceMutationContextStamp()
+		-- Includes the current editor and equipment-confirm generation, not just character selection.
+		return tostring(self.SelectedCharacterId) .. "|" .. tostring(self.SelectedItemId)
+			.. "|" .. tostring(self.PolicyEditorMode) .. "|" .. tostring(self.CustomCharacterId)
+			.. "|" .. tostring(self.CustomPrimaryKey) .. "|" .. table.concat(self.CustomSecondaryKeys or {}, ",")
+			.. "|" .. tostring(_ExpeditionMaintenanceInteractionSupportLogic:SupportEquipmentConfirmGeneration())
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TrackChildSkillMutation(string operation, string requestId, string characterId, string parentScreen)
+		-- The actual child caller binds this mutation to the still-open maintenance visit/member.
+		if not self.ScreenRoot.Enable or self.SelectedCharacterId ~= characterId
+			or _UIScreenStateLogic.CurrentScreen ~= parentScreen
+			or (parentScreen ~= "MANAGEMENT" and parentScreen ~= "MEMBER_DETAIL") then return end
+		self:TrackMaintenanceMutation(operation, requestId)
+		self._T.maintenanceChildContexts = self._T.maintenanceChildContexts or {}
+		self._T.maintenanceChildContexts[operation] = { characterId = characterId, parentScreen = parentScreen }
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean HandleChildSkillMutationResult(string operation, table envelope)
+		-- Foreign replies invalidate through a fresh read only; never apply their old payload/UI state.
+		local childOperations = { UseMasteryItem = true, UseMasteryStones = true,
+			EquipUniqueSkill = true, EquipFifthSlotUniqueSkill = true }
+		local contexts = self._T.maintenanceChildContexts or {}
+		local owner = contexts[operation]
+		if owner == nil and not childOperations[operation] then return false end
+		local ids = self._T.maintenanceRequestIds or {}
+		if owner == nil or ids[operation] ~= tostring(envelope.clientActionId or "") then
+			if envelope.ok == true then self._T.maintenanceNeedsReload = true end
+			return true
+		end
+		contexts[operation] = nil
+		local owned = self:AcceptMaintenanceMutation(operation, tostring(envelope.clientActionId or ""))
+			and owner.characterId == self.SelectedCharacterId
+			and owner.parentScreen == _UIScreenStateLogic.CurrentScreen
+		if not owned then
+			if envelope.ok == true then self._T.maintenanceNeedsReload = true end
+			return true
+		end
+		if envelope.ok == true or envelope.code == "VERSION_CONFLICT" then
+			-- OnUpdate performs an owned requireFresh Load once the parent editor/confirmation is idle.
+			self._T.maintenanceNeedsReload = true
+		end
+		if envelope.ok ~= true and (operation == "UseMasteryItem" or operation == "UseMasteryStones") then
+			local message = _PresentationCopyCatalogLogic:Text("ui.maintenance.001") .. tostring(envelope.code)
+			self.StatusText.Text = message
+			_NoticePopupLogic:Show(message, "MAINTENANCE_MASTERY_RESULT")
+		end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TrackMaintenanceMutation(string operation, string requestId)
+		-- Registers the actual caller before dispatch so later edits keep their own UI state.
+		if not self.ScreenRoot.Enable then return end
+		self._T.maintenanceRequestIds = self._T.maintenanceRequestIds or {}
+		self._T.maintenanceMutationContexts = self._T.maintenanceMutationContexts or {}
+		self._T.maintenanceRequestIds[operation] = requestId
+		self._T.maintenanceMutationContexts[operation] = self:MaintenanceMutationContextStamp()
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean AcceptMaintenanceMutation(string operation, string requestId)
+		-- Consumes exact request ownership and refuses a changed member, editor or confirmation.
+		local ids = self._T.maintenanceRequestIds or {}
+		if ids[operation] == nil or ids[operation] ~= requestId then return false end
+		ids[operation] = nil
+		local contexts = self._T.maintenanceMutationContexts or {}
+		local stamp = contexts[operation]
+		contexts[operation] = nil
+		return stamp == self:MaintenanceMutationContextStamp()
+	end
+
+	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnMaintenanceRequestResult(UIPresentationEvent event)
 		-- Handles the on maintenance request result event for the owning runtime object.
@@ -1529,18 +1617,40 @@ script ExpeditionMaintenanceUILogic extends Logic
 			-- Consume before handling success/failure so duplicates cannot replay UI side effects.
 			requestIds[operation] = nil
 		end
+		if self:HandleChildSkillMutationResult(operation, envelope) then return end
 		if _ExpeditionMaintenanceLifecycleSupportLogic:SupportHandleCharacterActionResult(
 				"default", operation, envelope) then return end
+		if operation ~= "Load" and operation ~= "MarketReleaseQuote" and operation ~= "ReleaseCharacter"
+			and not self:AcceptMaintenanceMutation(operation, tostring(envelope.clientActionId or "")) then
+			local watched = { OptimizeEquipment = true, EquipItem = true, SwapEquipment = true, UnequipItem = true,
+				SetGrowthPolicy = true, SetCustomGrowthPolicy = true, ResolveLevelUp = true, ResolveSkillChoice = true,
+				RejectSkillChoice = true, UseSkillStone = true, ExchangeSkillFragments = true, ApplyMagicEngraving = true,
+				ApplyChaosEngraving = true, ApplyTargetedEngraving = true, ApplyEngravingRefine = true,
+				UseAwakeningStone = true, UseInjuryRemedy = true, DismantleEquipment = true, ExchangeDimensionFragments = true }
+			if envelope.ok == true and watched[operation] then self._T.maintenanceNeedsReload = true end
+			return
+		end
 		if envelope.ok ~= true then
 			if operation == "Load" then
 				self._T.maintenanceLoading = false
 				self._T.maintenancePreview = false
 			end
-			_ExpeditionMaintenanceInteractionSupportLogic:SupportCancelEquipmentConfirm("default")
+			if operation == "SwapEquipment" or operation == "DismantleEquipment" then
+				_ExpeditionMaintenanceInteractionSupportLogic:SupportCancelEquipmentConfirm("default")
+			end
 			if operation == "UseInjuryRemedy" and envelope.code == "CHARACTER_RUN_LOCKED" then
 				local message = _PresentationCopyCatalogLogic:Text("ui.maintenance.139")
 				self.StatusText.Text = message
 				_NoticePopupLogic:Show(message, "MAINTENANCE_CHARACTER_RUN_LOCKED_RESPONSE")
+				return
+			end
+			local equipmentFailure = operation == "EquipItem" or operation == "SwapEquipment"
+				or operation == "UnequipItem" or operation == "OptimizeEquipment"
+			if equipmentFailure and _UIScreenStateLogic.CurrentScreen == "MEMBER_DETAIL" then
+				local message = _PresentationCopyCatalogLogic:Text("ui.maintenance.001") .. tostring(envelope.code)
+				self.StatusText.Text = message
+				_NoticePopupLogic:Show(message, "MAINTENANCE_EQUIPMENT_RESULT")
+				if envelope.code == "VERSION_CONFLICT" then self._T.maintenanceNeedsReload = true end
 				return
 			end
 			if envelope.code == "ITEM_OPTIMIZED_TO_OTHER" then
@@ -1567,14 +1677,16 @@ script ExpeditionMaintenanceUILogic extends Logic
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.004")
 			if operation == "SetGrowthPolicy" or operation == "SetCustomGrowthPolicy" then
 				self.PolicyEditorMode = "PRESET"
+				self.CustomCharacterId = ""
 			end
-			self.CustomCharacterId = ""
 			if operation == "SwapEquipment" then
 				log("DE-MAINT SWAP_RESULT code=" .. tostring(envelope.code))
 			elseif operation == "DismantleEquipment" then
 				log("DE-MAINT DISMANTLE_RESULT code=" .. tostring(envelope.code))
 			end
-			_ExpeditionMaintenanceInteractionSupportLogic:SupportCancelEquipmentConfirm("default")
+			if operation == "SwapEquipment" or operation == "DismantleEquipment" then
+				_ExpeditionMaintenanceInteractionSupportLogic:SupportCancelEquipmentConfirm("default")
+			end
 			local requestId = "ui-load-" .. _UtilLogic:NewGuid()
 			self._T.maintenanceLoadId = requestId
 			self.Bridge:RequestLoadCached(requestId, false)
@@ -1591,6 +1703,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 	end
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
+		_CharacterDetailUILogic:InvalidateMetaVisit()
 		_WarehouseItemDialogLogic:Close()
 		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
 		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.

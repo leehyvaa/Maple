@@ -44,6 +44,8 @@ script MaintenanceDetailLayoutLogic extends Logic
 		c.SetGalleryButton = function(entity, selected) layout:SetGalleryButton(entity, selected) end
 		c.SetCardSelection = function(card, selected) layout:SetCardSelection(card, selected) end
 		c.Back = function() layout:Back() end
+		c.GetSelectedCharacterId = function() return layout:GetContext("maintenance").GetSelectedCharacterId() end
+		c.SetSelectedCharacterId = function(characterId) layout:GetContext("maintenance").SetSelectedCharacterId(characterId) end
 		c.RenderRecord = function() layout:RenderRecord() end
 		c.Render = function() layout:Render() end
 		return c
@@ -192,7 +194,9 @@ script MaintenanceDetailLayoutLogic extends Logic
 			local bridge=_CharacterDetailUILogic:GetBridge()
 			if bridge ~= nil then
 				self.CareerSource=view.GetSnapshot()
-				_GameRequestBridgeCharacterLogic:RequestCharacterMetaSnapshot(bridge,"meta-maintenance-gallery-".._UtilLogic:NewGuid())
+				local requestId = "meta-maintenance-gallery-" .. _UtilLogic:NewGuid()
+				_CharacterDetailUILogic:TrackMetaRequest("Snapshot", requestId, "GALLERY", "")
+				_GameRequestBridgeCharacterLogic:RequestCharacterMetaSnapshot(bridge, requestId)
 			end
 		end
 		local window = gallery.Parent
@@ -207,10 +211,10 @@ script MaintenanceDetailLayoutLogic extends Logic
 		view.SpecialTabButton.Entity.Enable = false
 		local header = self:Control("WarehouseHeader")
 		header.Enable = true
+		-- The blue header replaces the shared L header; the shared full-screen surface stays as the
+		-- opaque backdrop so the retained home underneath never shows through the gallery.
 		local lsh = self:Control("LargeScreenHeader")
 		if isvalid(lsh) then lsh.Enable = false end
-		local lss = self:Control("LargeScreenSurface")
-		if isvalid(lss) then lss.Enable = false end
 		local title = self:Control("Title")
 			title.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.detail.title")
 		_UILargeScreenLayoutLogic:PrepareScreenTitle(window,"MANAGEMENT")
@@ -263,6 +267,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 		quick.Enable = character ~= nil
 		if character ~= nil then
 			_UIProgressiveFillLogic:Stage("MANAGEMENT_GALLERY", quick, function() self:RenderQuickPanel() end)
+			_UIProgressiveFillLogic:WaitFor("MANAGEMENT_GALLERY", quick, self:Control("Gallery/Quick/Avatar"))
 		end
 		self:Control("Gallery/Quick/Appearance").ButtonComponent.Enable=character~=nil and not character.retired and #self.Members>0
 		self:Control("Gallery/Quick/Personality").ButtonComponent.Enable=#self.Members>0
@@ -352,6 +357,9 @@ script MaintenanceDetailLayoutLogic extends Logic
 		_UIProgressiveFillLogic:Stage("MANAGEMENT_GALLERY", card, function() self:RenderCard(binding.index, card) end)
 		-- Cells arrive in the grid's or the binding table's order; the cascade follows roster order.
 		_UIProgressiveFillLogic:Order("MANAGEMENT_GALLERY", card, binding.index)
+		-- A card appears with its portrait rather than popping it in afterwards, within the wait cap.
+		local avatar = card:GetChildByName("Avatar")
+		if isvalid(avatar) then _UIProgressiveFillLogic:WaitFor("MANAGEMENT_GALLERY", card, avatar:GetChildByName("Portrait")) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -461,8 +469,6 @@ script MaintenanceDetailLayoutLogic extends Logic
 		self:Control("WarehouseHeader").Enable=true
 		local lsh = self:Control("LargeScreenHeader")
 		if isvalid(lsh) then lsh.Enable = false end
-		local lss = self:Control("LargeScreenSurface")
-		if isvalid(lss) then lss.Enable = false end
 		self:Control("Title").Enable=true
 		view.CloseButton.Entity.Enable=not detail
 		view.GrowthTabButton.Entity.Enable=false
@@ -486,6 +492,16 @@ script MaintenanceDetailLayoutLogic extends Logic
 			self:Control("MemberChrome/Record").Enable=self.DetailTab=="RECORD"
 		end
 		log("DE-MAINT STAGED detail="..tostring(detail).." legacyRail="..tostring(view.CharacterRail.Enable).." gallery="..tostring(gallery.Enable))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideGalleryShell()
+		-- A warehouse visit reuses the management root, so the last roster must not stay on screen while
+		-- the warehouse data loads; Render cannot hide it yet because it waits for that data.
+		_UIProgressiveFillLogic:Cancel("MANAGEMENT_GALLERY")
+		self:Control("Gallery").Enable=false
+		self:Control("MemberChrome").Enable=false
+		self:Control("DetailDim").Enable=false
 	end
 
 	@ExecSpace("ClientOnly")
@@ -543,6 +559,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Back()
 		-- Dismisses local confirmations first, then restores the actual preceding visit.
+		if _UIScreenStateLogic.CurrentScreen == "APPEARANCE" and _MaintenanceAppearanceLayoutLogic:DismissPreset() then return end
 		if _UIScreenStateLogic.CurrentScreen=="APPEARANCE" and _CharacterDetailUILogic.AppearanceConfirmPopup.EnabledInHierarchy then _CharacterAppearanceSelectionSupportLogic:CloseAppearanceConfirm(_CharacterDetailUILogic:GetAppearanceContext()); return end
 		local picker=self:Control("MemberChrome/InstructorPicker")
 		if isvalid(picker) and picker.EnabledInHierarchy then picker.Enable=false; return end
@@ -731,7 +748,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 		self:Control("MemberChrome/Record/Personality/Title").TextGUIRendererComponent.Text = tooltip:GetChildByName("Title").TextGUIRendererComponent.Text
 		self:Control("MemberChrome/Record/Personality/Description").TextGUIRendererComponent.Text = tooltip:GetChildByName("Description").TextGUIRendererComponent.Text
 		self:Control("MemberChrome/Record/Personality/Effects").TextGUIRendererComponent.Text = tooltip:GetChildByName("Effects").TextGUIRendererComponent.Text
-		self:Control("MemberChrome/Record/Personality/Rename").ButtonComponent.Enable = view.CareerScope ~= "RETIRED"
+		self:Control("MemberChrome/Record/Personality/Rename").ButtonComponent.Enable = view.CareerScope ~= "RETIRED" and view:CurrentCharacter() ~= nil
 		tooltip.Enable = false
 	end
 

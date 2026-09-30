@@ -55,9 +55,14 @@ if (b.find(W + '/LargeScreenHeader')) {
   b.patch(W + '/LargeScreenHeader', { enable: false });
   b.patchComponent(W + '/LargeScreenHeader', S, { Enable: false });
 }
+// The shared full-screen surface stays as the opaque backdrop (same art as Shop/Dispatch):
+// UILargeScreenLayoutLogic hides the Window sprite on L screens, and the home stays mounted underneath.
 if (b.find(W + '/LargeScreenSurface')) {
-  b.patch(W + '/LargeScreenSurface', { enable: false });
-  b.patchComponent(W + '/LargeScreenSurface', S, { Enable: false });
+  b.patchComponent(W + '/LargeScreenSurface', S, {
+    ImageRUID: { DataId: '291459e4c394492781779ab4c599bcad' },
+    Color: { r: 1, g: 1, b: 1, a: 1 },
+    Enable: true,
+  });
 }
 
 // 2. Top Header Bar (WarehouseHeader)

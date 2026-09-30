@@ -37,6 +37,8 @@ script TutorialFlowLogic extends Logic
 	property integer GrantGeneration = 1
 	property boolean GrantRequestInFlight = false
 	property string LatestGrantRequestId = ""
+	property string LatestGrantRecoveryRequestId = ""
+	property number GrantRequestElapsed = 0
 	property string LatestPersistRequestId = ""
 	property string UnavailableStepId = ""
 	property boolean Ready = false
@@ -130,6 +132,14 @@ script TutorialFlowLogic extends Logic
 	method void ApplySnapshot(table tutorialState)
 		-- Applies persisted progress and grants the one-cycle onboarding tickets before showing step one.
 		local state = tutorialState or {}
+		local incomingGeneration = math.max(1, math.floor(tonumber(state.grantGeneration) or 1))
+		if incomingGeneration ~= self.GrantGeneration or state.rewardGranted == true
+			or state.completed == true or state.skipped == true then
+			self.GrantRequestInFlight = false
+			self.LatestGrantRequestId = ""
+			self.LatestGrantRecoveryRequestId = ""
+			self.GrantRequestElapsed = 0
+		end
 		self.ActiveFlowId = state.flowId ~= nil and state.flowId ~= "" and state.flowId or "FLOW_MAIN"
 		local steps = self.StepsByFlow[self.ActiveFlowId]
 		self.ActiveStepId = state.stepId ~= nil and state.stepId ~= "" and state.stepId
@@ -215,6 +225,13 @@ script TutorialFlowLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
+		-- A lost grant is reconciled by a fresh server snapshot, never by assuming payment.
+		if self.GrantRequestInFlight then
+			self.GrantRequestElapsed += delta
+			if self.GrantRequestElapsed >= 15 then
+				self:RequestStarterGrantRecovery()
+			end
+		end
 		-- Tracks layout changes and hides guidance during transitions without replaying entrance motion.
 		self.LayoutElapsed += delta
 		if self.LayoutElapsed < 0.1 then return end
@@ -456,11 +473,26 @@ script TutorialFlowLogic extends Logic
 		local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
 		if bridge == nil then return end
 		self.GrantRequestInFlight = true
+		self.GrantRequestElapsed = 0
+		self.LatestGrantRecoveryRequestId = ""
 		self.PersistGeneration += 1
 		local requestId = "tutorial-grant-" .. tostring(self.PersistGeneration) .. ":" .. _UtilLogic:NewGuid()
 		self.LatestGrantRequestId = requestId
 		bridge:InvalidateSnapshotCache("TutorialGrant")
 		_GameRequestBridgeTutorialLogic:RequestGrantStarterBundle(bridge, self.GrantGeneration, requestId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequestStarterGrantRecovery()
+		local player = _UserService.LocalPlayer
+		local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+		if bridge == nil then return end
+		self.GrantRequestElapsed = 0
+		self.LatestGrantRequestId = ""
+		local requestId = "tutorial-grant-recovery-" .. tostring(self.GrantGeneration) .. ":" .. _UtilLogic:NewGuid()
+		self.LatestGrantRecoveryRequestId = requestId
+		log_warning("DE-TUTORIAL GRANT_RECONCILE generation=" .. tostring(self.GrantGeneration))
+		bridge:RequestLoadCached(requestId, true)
 	end
 
 	@ExecSpace("Client")
@@ -469,6 +501,8 @@ script TutorialFlowLogic extends Logic
 		self:ClearTargetRetry()
 		self.GrantRequestInFlight = false
 		self.LatestGrantRequestId = ""
+		self.LatestGrantRecoveryRequestId = ""
+		self.GrantRequestElapsed = 0
 		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
 		self:ApplySnapshot(tutorialState)
 		log("DE-TUTORIAL RESET_APPLIED generation=" .. tostring(self.GrantGeneration))
@@ -549,6 +583,8 @@ script TutorialFlowLogic extends Logic
 			if envelope == nil or envelope.clientActionId ~= self.LatestGrantRequestId then return end
 			self.LatestGrantRequestId = ""
 			self.GrantRequestInFlight = false
+			self.GrantRequestElapsed = 0
+			self.LatestGrantRecoveryRequestId = ""
 			if not envelope.ok then log_warning("DE-TUTORIAL GRANT_FAILED code=" .. tostring(envelope.code)) return end
 			local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
 			if payload ~= nil and payload.tutorialState ~= nil then self:ApplySnapshot(payload.tutorialState) end
@@ -566,6 +602,12 @@ script TutorialFlowLogic extends Logic
 		local snapshot = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, "TUTORIAL_LOAD")
 		if snapshot ~= nil then _DungeonDialogUILogic:QueueFirstLoginIntro(snapshot.introPending == true) end
 		if snapshot ~= nil and self:ShouldApplyLoadedSnapshot(snapshot.tutorialState) then
+			if self.LatestGrantRecoveryRequestId ~= ""
+				and envelope.clientActionId == self.LatestGrantRecoveryRequestId then
+				self.GrantRequestInFlight = false
+				self.LatestGrantRecoveryRequestId = ""
+				self.GrantRequestElapsed = 0
+			end
 			self:ApplySnapshot(snapshot.tutorialState)
 		end
 	end
@@ -573,6 +615,10 @@ script TutorialFlowLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Releases tutorial timers and all semantic target event bindings.
+		self.GrantRequestInFlight = false
+		self.LatestGrantRequestId = ""
+		self.LatestGrantRecoveryRequestId = ""
+		self.GrantRequestElapsed = 0
 		if self.AdvanceTimerId > 0 then _TimerService:ClearTimer(self.AdvanceTimerId) end
 		self:ClearTargetRetry()
 		for targetKey, connection in pairs(self.TargetHandlers or {}) do

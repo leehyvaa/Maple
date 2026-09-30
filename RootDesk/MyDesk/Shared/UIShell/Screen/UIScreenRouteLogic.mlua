@@ -97,8 +97,12 @@ script UIScreenRouteLogic extends Logic
 		handlers.RETURN_MAGIC_ENGRAVING_PARENT = function(payloadJson)
 			local payload = payloadJson ~= nil and payloadJson ~= "" and _HttpService:JSONDecode(payloadJson) or {}
 			local parentScreen = payload.parentScreen or "MANAGEMENT"
-			_UIScreenStateLogic:OpenExclusive(parentScreen)
-			if parentScreen == "MANAGEMENT" then
+			if parentScreen == "MEMBER_DETAIL" then
+				-- Reopen the actual detail route contract, including fresh member metadata and the same tab.
+				_MaintenanceDetailLayoutLogic:OpenDetail(_HttpService:JSONEncode({
+					characterId = payload.characterId or "", tab = payload.tab or "OVERVIEW" }))
+			else
+				_UIScreenStateLogic:OpenExclusive("MANAGEMENT")
 				_ExpeditionMaintenanceUILogic:Open()
 			end
 		end

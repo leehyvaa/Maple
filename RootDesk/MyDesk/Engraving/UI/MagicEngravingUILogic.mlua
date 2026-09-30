@@ -299,6 +299,8 @@ script MagicEngravingUILogic extends Logic
 		self:ResetSession()
 		self.RequestSession = _UIScreenRequestSessionLogic:Begin()
 		self.ParentScreen = payload ~= nil and payload.parentScreen or "MANAGEMENT"
+		self._T.parentReturnContext = { characterId = payload ~= nil and payload.selectedCharacterId or "",
+			tab = payload ~= nil and payload.parentDetailTab or "OVERVIEW" }
 		self.SelectedCharacterId = payload ~= nil and payload.selectedCharacterId or ""
 		self.ActionViewMode = ""
 		self.SelectedScrollItemId = ""
@@ -336,12 +338,16 @@ script MagicEngravingUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Close()
 		-- Invalidates the visit before navigating back to its recorded parent.
+		if _UIScreenStateLogic.CurrentScreen ~= "MAGIC_ENGRAVING" or self.RequestSession == nil then return end
+		local parent = self._T.parentReturnContext or {}
 		self:ResetSession()
 		if isvalid(self.ScreenRoot) then
 			self.ScreenRoot.Enable = false
 		end
 		local payload = {
-			parentScreen = self.ParentScreen or "MANAGEMENT"
+			parentScreen = self.ParentScreen or "MANAGEMENT",
+			characterId = parent.characterId or "",
+			tab = parent.tab or "OVERVIEW"
 		}
 		local payloadJson = _HttpService:JSONEncode(payload)
 		_UIScreenStateLogic:Navigate("RETURN_MAGIC_ENGRAVING_PARENT", payloadJson)

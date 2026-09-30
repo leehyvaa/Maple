@@ -189,6 +189,11 @@ script UIScreenHistoryExpeditionAdaptersLogic extends Logic
 			apply = function(state, pending)
 				local view=_CharacterDetailUILogic
 				if view.Snapshot==pending.beforeData or view.TargetCharacterId~="" then return false end
+				local character = view:CurrentCharacter()
+				if character == nil or character.characterId ~= state.character then
+					log("DE-UI APPEARANCE_HISTORY_TARGET_MISSING character=" .. tostring(state.character))
+					return true
+				end
 				for field,value in pairs(state.selection) do view[field]=value end
 				local layout=_MaintenanceAppearanceLayoutLogic
 				layout.CategoryGroup=state.categoryGroup or ((state.category>=3 and state.category<=9) and 2

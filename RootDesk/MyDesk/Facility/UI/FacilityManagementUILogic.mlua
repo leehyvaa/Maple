@@ -234,7 +234,7 @@ script FacilityManagementUILogic extends Logic
 		end
 		self.PendingScoutClaimJobId = job.jobId or ""
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.005")
-		_GameRequestBridgeFacilityLogic:RequestClaimLifecycleJob(bridge, self.PendingScoutClaimJobId, "scout-claim-" .. _UtilLogic:NewGuid())
+		_GameRequestBridgeFacilityLogic:RequestClaimLifecycleJob(bridge, self.PendingScoutClaimJobId, self:NewFacilityRequest("ClaimLifecycleJob", "scout-claim-"))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -275,7 +275,7 @@ script FacilityManagementUILogic extends Logic
 		self:RenderScoutSlots()
 		local bridge = self:GetBridge()
 		if bridge ~= nil then
-			_GameRequestBridgeFacilityLogic:RequestGetLifecycle(bridge, "scout-reveal-close-" .. _UtilLogic:NewGuid(), true)
+			_GameRequestBridgeFacilityLogic:RequestGetLifecycle(bridge, self:NewFacilityRequest("GetLifecycle", "scout-reveal-close-"), true)
 		end
 	end
 
@@ -375,6 +375,20 @@ script FacilityManagementUILogic extends Logic
 		context.GetOpenMode = function() return view.OpenMode end
 		context.GetHandlers = function() return view.Handlers end
 		context.GetBridge = function() return view:GetBridge() end
+		context.TrackRequest = function(operation, requestId)
+			view:TrackFacilityRequest(operation, requestId)
+			local owner = (view._T.facilityRequests or {})[operation]
+			if owner ~= nil then owner.clinic = true end
+		end
+		context.QueryRecovery = function()
+			local bridge = view:GetBridge()
+			if bridge == nil then return "" end
+			local id = view:NewFacilityRequest("GetLifecycle", "clinic-recovery-")
+			local owner = view._T.facilityRequests.GetLifecycle
+			owner.clinicRecovery = true
+			_GameRequestBridgeFacilityLogic:RequestGetLifecycle(bridge, id, false)
+			return id
+		end
 		context.Upgrade = function(facility) view:Upgrade(facility) end
 		context.CycleScoutPreference = function() view:CycleScoutPreference() end
 		context.FormatReduction = function(durationMs) return view:FormatReduction(durationMs) end
@@ -440,6 +454,7 @@ script FacilityManagementUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Open(string mode)
 		-- Opens either the complete facility screen or the dedicated three-slot scout screen.
+		self:ResetSession()
 		self.OpenMode = mode == "SCOUT" and "SCOUT" or "ALL"
 		self.ScreenRoot.Enable = true
 		self:SetOpenMode(self.OpenMode)
@@ -493,6 +508,23 @@ script FacilityManagementUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void TrackFacilityRequest(string operation, string requestId)
+		-- Invalidates prior reads when a mutation is issued and owns the current visit/target.
+		self._T.facilityRequests = self._T.facilityRequests or {}
+		if operation ~= "GetLifecycle" then self._T.facilityEpoch = (self._T.facilityEpoch or 0) + 1 end
+		self._T.facilityRequests[operation] = { requestId = requestId, epoch = self._T.facilityEpoch or 0,
+			mode = self.OpenMode, characterId = self.SelectedCharacterId }
+	end
+
+	@ExecSpace("ClientOnly")
+	method string NewFacilityRequest(string operation, string prefix)
+		-- Generates and tracks the exact ID evaluated before the existing bridge call.
+		local requestId = prefix .. _UtilLogic:NewGuid()
+		self:TrackFacilityRequest(operation, requestId)
+		return requestId
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Refresh()
 		-- Updates client presentation state for refresh.
 		local bridge = self:GetBridge()
@@ -500,7 +532,7 @@ script FacilityManagementUILogic extends Logic
 			return
 		end
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.017")
-		_GameRequestBridgeFacilityLogic:RequestGetLifecycle(bridge, "lifecycle-get-" .. _UtilLogic:NewGuid(), self.OpenMode == "SCOUT")
+		_GameRequestBridgeFacilityLogic:RequestGetLifecycle(bridge, self:NewFacilityRequest("GetLifecycle", "lifecycle-get-"), self.OpenMode == "SCOUT")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -541,7 +573,7 @@ script FacilityManagementUILogic extends Logic
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.026")
 			return
 		end
-		_GameRequestBridgeFacilityLogic:RequestSetScoutPreference(bridge, nextPreference, "scout-preference-" .. _UtilLogic:NewGuid())
+		_GameRequestBridgeFacilityLogic:RequestSetScoutPreference(bridge, nextPreference, self:NewFacilityRequest("SetScoutPreference", "scout-preference-"))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -556,7 +588,39 @@ script FacilityManagementUILogic extends Logic
 		if _FacilityClinicUILogic.DialogMode == "UPGRADE" then
 			_FacilityClinicUILogic:BeginRequestOwnership("UpgradeLifecycleFacility", self.PendingUpgradeId)
 		end
+		self:TrackFacilityRequest("UpgradeLifecycleFacility", self.PendingUpgradeId)
 		_GameRequestBridgeFacilityLogic:RequestUpgradeLifecycleFacility(bridge, facility, self.PendingUpgradeId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		if not self.ScreenRoot.Enable or self.OpenMode ~= "SCOUT" then return end
+		local query = false
+		for slot, pending in pairs(self._T.scoutStarts or {}) do
+			pending.elapsed = (pending.elapsed or 0) + delta
+			if pending.elapsed >= _OperationsPolicyCatalogLogic:GetRules().UI_REQUEST_TIMEOUT_SECONDS then
+				pending.elapsed = 0
+				query = true
+			end
+		end
+		if query then self:Refresh() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResolveScoutStarts(table snapshot)
+		-- A fresh owned read, not a timeout, determines whether the original slot started.
+		local jobs = (snapshot.lifecycle or {}).jobs or {}
+		for slot, pending in pairs(self._T.scoutStarts or {}) do
+			local owner = (self._T.facilityRequests or {}).StartLifecycleJob
+			if owner ~= nil and owner.requestId == pending.requestId then self._T.facilityRequests.StartLifecycleJob = nil end
+			local occupied = false
+			for id, job in pairs(jobs) do
+				if type(job) == "table" and job.kind == "SCOUT" and job.scoutSlotIndex == slot
+					and (job.state == "RUNNING" or job.state == "READY") then occupied = true; break end
+			end
+			if occupied then self._T.scoutStarts[slot] = nil
+			else pending.retryReady = true end
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -571,7 +635,22 @@ script FacilityManagementUILogic extends Logic
 			return
 		end
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.029")
-		_GameRequestBridgeFacilityLogic:RequestStartLifecycleJob(bridge, kind, characterId, "lifecycle-start-" .. _UtilLogic:NewGuid())
+		local requestId = ""
+		if kind == "SCOUT" then
+			self._T.scoutStarts = self._T.scoutStarts or {}
+			local slot = tonumber(characterId) or 0
+			local pending = self._T.scoutStarts[slot]
+			if pending ~= nil then
+				if pending.retryReady ~= true then return end
+				requestId = pending.requestId
+				pending.retryReady = false; pending.elapsed = 0
+				self:TrackFacilityRequest("StartLifecycleJob", requestId)
+			else
+				requestId = self:NewFacilityRequest("StartLifecycleJob", "lifecycle-start-")
+				self._T.scoutStarts[slot] = {requestId=requestId,elapsed=0,retryReady=false}
+			end
+		else requestId = self:NewFacilityRequest("StartLifecycleJob", "lifecycle-start-") end
+		_GameRequestBridgeFacilityLogic:RequestStartLifecycleJob(bridge, kind, characterId, requestId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -581,7 +660,7 @@ script FacilityManagementUILogic extends Logic
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.033")
 			return
 		end
-		_GameRequestBridgeFacilityLogic:RequestClaimLifecycleJob(self:GetBridge(),self.ReadyJobId, "lifecycle-claim-" .. _UtilLogic:NewGuid())
+		_GameRequestBridgeFacilityLogic:RequestClaimLifecycleJob(self:GetBridge(),self.ReadyJobId, self:NewFacilityRequest("ClaimLifecycleJob", "lifecycle-claim-"))
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.034")
 	end
 
@@ -592,7 +671,7 @@ script FacilityManagementUILogic extends Logic
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.035")
 			return
 		end
-		_GameRequestBridgeFacilityLogic:RequestCancelLifecycleJob(self:GetBridge(),self.ActiveJobId, "lifecycle-cancel-" .. _UtilLogic:NewGuid())
+		_GameRequestBridgeFacilityLogic:RequestCancelLifecycleJob(self:GetBridge(),self.ActiveJobId, self:NewFacilityRequest("CancelLifecycleJob", "lifecycle-cancel-"))
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.036")
 	end
 
@@ -612,7 +691,7 @@ script FacilityManagementUILogic extends Logic
 				or 0)
 				.. _PresentationCopyCatalogLogic:Text("ui.facility.038")
 			_GameRequestBridgeFacilityLogic:RequestAcceleratePromotionJob(bridge, self.ActivePromotionJobId,
-				"promotion-speed-" .. _UtilLogic:NewGuid())
+				self:NewFacilityRequest("AcceleratePromotion", "promotion-speed-"))
 			return
 		end
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.039")
@@ -625,7 +704,7 @@ script FacilityManagementUILogic extends Logic
 			return
 		end
 		_GameRequestBridgeFacilityLogic:RequestUnassignLifecycleInstructor(self:GetBridge(),self.SelectedCharacterId,
-			"instructor-unassign-" .. _UtilLogic:NewGuid())
+			self:NewFacilityRequest("UnassignLifecycleInstructor", "instructor-unassign-"))
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.042")
 	end
 
@@ -781,6 +860,29 @@ script FacilityManagementUILogic extends Logic
 		if not watched then
 			return
 		end
+		local owner = (self._T.facilityRequests or {})[operation]
+		if owner == nil or owner.requestId ~= tostring(envelope.clientActionId or "") or owner.mode ~= self.OpenMode then
+			if envelope.ok == true and operation ~= "GetLifecycle" then
+				self._T.facilityEpoch = (self._T.facilityEpoch or 0) + 1
+				self:Refresh()
+			end
+			return
+		end
+		if owner.clinicRecovery == true and not _FacilityClinicUILogic:OwnsRecoveryRead(envelope) then return end
+		self._T.facilityRequests[operation] = nil
+		local fresh = owner.epoch == (self._T.facilityEpoch or 0)
+		if operation ~= "GetLifecycle" and envelope.ok == true then
+			self._T.facilityEpoch = (self._T.facilityEpoch or 0) + 1
+		end
+		if owner.characterId ~= self.SelectedCharacterId or not fresh
+			or (owner.clinic == true and not _FacilityClinicUILogic:OwnsResult(operation, envelope)) then
+			if operation == "UpgradeLifecycleFacility" then
+				self.PendingUpgradeId = "" self.PendingUpgradeFacility = "" self.PendingUpgradeSnapshot = nil
+			end
+			if _FacilityClinicUILogic:OwnsResult(operation, envelope) then _FacilityClinicUILogic:OnResult(envelope.ok == true) end
+			if envelope.ok == true then self:Refresh() end
+			return
+		end
 		local upgradeFacility, upgradeBefore = "", nil
 		if operation == "UpgradeLifecycleFacility" then
 			if self.PendingUpgradeId == "" or tostring(envelope.clientActionId or "") ~= self.PendingUpgradeId then return end
@@ -813,9 +915,18 @@ script FacilityManagementUILogic extends Logic
 		end
 		if clinicOwnsResult then _FacilityClinicUILogic:OnResult(true) end
 		local claimedScoutJobId = operation == "ClaimLifecycleJob" and self.PendingScoutClaimJobId or ""
-		self.PendingScoutClaimJobId = ""
+		if operation == "ClaimLifecycleJob" then self.PendingScoutClaimJobId = "" end
 		if payload.scoutOnly == true and self.OpenMode ~= "SCOUT" then return end
 		self.Snapshot = payload
+		if operation == "GetLifecycle" then
+			self:ResolveScoutStarts(payload)
+			_FacilityClinicUILogic:RecoverSnapshot(envelope, payload)
+		end
+		if operation == "StartLifecycleJob" then
+			for slot, pending in pairs(self._T.scoutStarts or {}) do
+				if pending.requestId == tostring(envelope.clientActionId or "") then self._T.scoutStarts[slot] = nil end
+			end
+		end
 		if upgradeFacility ~= "" then
 			local beforeLevels = ((upgradeBefore or {}).lifecycle or {}).facilities or {}
 			local afterLevels = (payload.lifecycle or {}).facilities or {}
@@ -854,6 +965,10 @@ script FacilityManagementUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
 		-- Invalidates pending presentation when screen ownership changes.
+		self._T.scoutStarts = {}
+		self.PendingScoutClaimJobId = ""
+		self._T.facilityRequests = {}
+		self._T.facilityEpoch = (self._T.facilityEpoch or 0) + 1
 		_FacilityClinicUILogic:ResetSession()
 		if isvalid(self.ScoutRevealOverlayEntity) then self.ScoutRevealOverlayEntity.Enable = false end
 		if isvalid(self.ScoutRevealAvatarEntity) then

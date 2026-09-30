@@ -219,6 +219,7 @@ script RivalLoadoutFixtureLogic extends Logic
 		end
 		checks += 1
 		log("DE-RIVAL FIXTURE_PUBLIC_RUN manualParties=8 autoParties=8 users=2 hpBp=7500 battlePrepared=1 anonymousSource=1")
+		checks += self:VerifyRivalHpTransitions(publicRun, firstPublic.partyId)
 		-- Isolated in-memory Maker cache, restored even if the native public projection rejects a record.
 		local previous = _DiamondLeagueRosterStorageLogic.MakerRosters
 		_DiamondLeagueRosterStorageLogic.MakerRosters = {}
@@ -300,5 +301,79 @@ script RivalLoadoutFixtureLogic extends Logic
 		checks += 3
 		log("DE-RIVAL FIXTURE_LEAGUE rivals=5 manualParties=6 graph=" .. tostring(graph.graphId) .. " autoStarts=" .. tostring(#layout.startOrder))
 		log("DE-RIVAL FIXTURE_PASS checks=" .. tostring(checks) .. " users=" .. tostring(match.userCount) .. " storageWrites=0")
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer VerifyRivalHpTransitions(table sourceRun, string rivalPartyId)
+		-- Completes an isolated battle and exercises synthetic win/loss replay HP on both real transactions.
+		local actor = sourceRun.parties[sourceRun.playerPartyId]
+		local rival = sourceRun.parties[rivalPartyId]
+		local actorInput = _ExplorationPartyHpDomainLogic:BuildCombatSnapshots(actor, nil)
+		local rivalInput = _ExplorationPartyHpDomainLogic:BuildCombatSnapshots(rival, nil)
+		if not actorInput.ok or not rivalInput.ok then error("RIVAL_HP_FIXTURE_INPUT") end
+		local encounter = _ManualExplorationEncounterDomainLogic:BuildRivalCombatEncounter(rivalInput.snapshots)
+		local state = _HeadlessCombatLogic:InitializeBattleState(actorInput.snapshots, encounter, 77)
+		_HeadlessCombatLogic:EmitBattleSpawnCues(state.units, state.cues)
+		local outcome = _HeadlessCombatLogic:RunBattleTickLoop(state)
+		local battle = _HeadlessCombatLogic:AssembleBattleResult(state.units, state.cues, state.projectiles,
+			state.coverage, state.rng, state.encounter, state.seed, outcome.winner, outcome.endTick,
+			state.basisPoints, outcome.maxTicks)
+		if #(battle.rivalStates or {}) ~= #rival.snapshots then error("RIVAL_HP_FIXTURE_RESULT_COUNT") end
+		for _, row in ipairs(battle.rivalStates) do
+			local found = false
+			for _, unit in ipairs(state.units) do
+				if unit.isRivalCharacter and unit.characterId == row.characterId then
+					found = row.hp == unit.hp and row.maxHp == unit.maxHp
+						and row.hpBp == math.floor(math.max(0, unit.hp) * state.basisPoints / math.max(1, unit.maxHp))
+				end
+			end
+			if not found then error("RIVAL_HP_FIXTURE_RESULT_VALUE") end
+		end
+		local checks = 1
+		for _, mode in ipairs({ "MANUAL", "AUTO" }) do
+			for _, playerWon in ipairs({ true, false }) do
+				local tx = _MasterDataValueLogic:CopyValue(sourceRun)
+				local replay = _MasterDataValueLogic:CopyValue(battle)
+				replay.winner = playerWon and "PARTY" or "MONSTER"
+				for _, row in ipairs(replay.partyStates) do
+					row.hpBp = playerWon and 8000 or 0
+					row.hp = math.floor(row.maxHp * row.hpBp / 10000)
+				end
+				for index, row in ipairs(replay.rivalStates) do
+					row.hpBp = playerWon and 0 or 4300 + index * 100
+					row.hp = math.floor(row.maxHp * row.hpBp / 10000)
+				end
+				local result = nil
+				if mode == "MANUAL" then
+					local data = { run = { manual = tx, runId = "fixture:rival:hp", dungeonTheme = tx.dungeonTheme,
+						state = "ACTIVE_WAITING_INPUT" } }
+					local before = _ManualRewardSummaryDomainLogic:CaptureParty(tx.parties[tx.playerPartyId])
+					result = _PlayerRunStateSupportLogic:SupportApplyRivalReplayOutcome(data, { stopReason = "RIVAL_REPLAY" },
+						tx.parties[tx.playerPartyId], replay, 100, before)
+					tx = data.run.manual
+				else
+					tx.pendingRivalBattle.resolution = { battle = replay }
+					result = _AutoExplorationEncounterLogic:SupportResolveAutoRivalReplay(tx,
+						tx.parties[tx.playerPartyId], tx.parties[rivalPartyId])
+				end
+				if not result.ok then error("RIVAL_HP_FIXTURE_TRANSITION " .. mode .. ":" .. tostring(result.code)) end
+				for index, snapshot in ipairs(tx.parties[rivalPartyId].snapshots) do
+					local expected = playerWon and 3000 or 4300 + index * 100
+					if tx.parties[rivalPartyId].memberHpBp[snapshot.characterId] ~= expected then error("RIVAL_HP_FIXTURE_COMMIT " .. mode) end
+				end
+				checks += 1
+			end
+		end
+		local legacy = _MasterDataValueLogic:CopyValue(rival)
+		local applied = _ExplorationPartyHpDomainLogic:ApplyRivalBattleResult(legacy, {})
+		if not applied.ok or applied.code ~= "LEGACY_NO_RIVAL_HP" then error("RIVAL_HP_FIXTURE_LEGACY") end
+		checks += 1
+		local malformed = _MasterDataValueLogic:CopyValue(battle)
+		malformed.rivalStates[1].characterId = "unknown:hp"
+		applied = _ExplorationPartyHpDomainLogic:ApplyRivalBattleResult(legacy, malformed)
+		if applied.ok or legacy.memberHpBp[rival.snapshots[1].characterId] ~= rival.memberHpBp[rival.snapshots[1].characterId] then error("RIVAL_HP_FIXTURE_ROLLBACK") end
+		checks += 1
+		log("DE-RIVAL FIXTURE_RIVAL_HP completedBattle=1 manualCases=2 autoCases=2 defeatedHpBp=3000 winningHpRecorded=1 rollback=1 legacy=1")
+		return checks
 	end
 end
