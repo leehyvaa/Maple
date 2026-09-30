@@ -187,11 +187,38 @@ script HeadlessCombatUnitTargetLogic extends Logic
 		local partyDodgeCapBp = _CombatRuntimeCatalogLogic:GetInteger("PARTY_DODGE_CAP_BP")
 		local partyAgiDodgePerPointBp = _CombatRuntimeCatalogLogic:GetInteger("PARTY_AGI_DODGE_PER_POINT_BP")
 		local defaultCriticalDamageBp = _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_CRITICAL_DAMAGE_BP")
-		self:AppendPartyUnits(units, adjustedSnapshots, encounter, encounterKind, basisPoints,
-			standoffHalfGap, standoffSpacing, entryMinHp, basicAttackDefaultIntervalMs, projectileSpeedMilliPerTick,
-			defaultUnitStat, monsterDefaultDefense, monsterDefaultResist, partyDodgeCapBp, partyAgiDodgePerPointBp,
-			defaultCriticalDamageBp, starts)
-		if not self:AppendMonsterUnits(units, encounter, encounterKind, standoffHalfGap, standoffSpacing, basisPoints) then
+		local appendCharacters = function(target, roster)
+			self:AppendPartyUnits(target, roster, encounter, encounterKind, basisPoints,
+				standoffHalfGap, standoffSpacing, entryMinHp, basicAttackDefaultIntervalMs, projectileSpeedMilliPerTick,
+				defaultUnitStat, monsterDefaultDefense, monsterDefaultResist, partyDodgeCapBp, partyAgiDodgePerPointBp,
+				defaultCriticalDamageBp, starts)
+		end
+		appendCharacters(units, adjustedSnapshots)
+		if encounterKind == "RIVAL" and type(encounter.rivalCombatants) == "table" then
+			local rivals = _PersonalityPolicyLogic:BuildPartyAdjustedSnapshots(encounter.rivalCombatants)
+			for index, snapshot in ipairs(rivals) do
+				if (snapshot.characterId or "") == "" then snapshot.characterId = "rival:S" .. tostring(index) end
+				snapshot.modifiers = _MasterDataValueLogic:CopyValue(snapshot.modifiers or {})
+				if (snapshot.rivalAmbushBonusBp or 0) ~= 0 then
+					snapshot.modifiers.firstStrikeDamageBp = (snapshot.modifiers.firstStrikeDamageBp or 0)
+						+ snapshot.rivalAmbushBonusBp
+				end
+			end
+			local rivalUnits = {}
+			appendCharacters(rivalUnits, rivals)
+			local offset = _CombatRuntimeCatalogLogic:GetInteger("MONSTER_STABLE_INDEX_OFFSET")
+			for index, unit in ipairs(rivalUnits) do
+				local spec = (encounter.monsters or {})[index] or {}
+				unit.id = spec.id or ("M0" .. tostring(index))
+				unit.monsterId = spec.monsterId or ("RIVAL_CHARACTER_" .. tostring(index))
+				unit.team = "MONSTER"
+				unit.isRivalCharacter = true
+				unit.stableIndex = offset + index
+				unit.positionMilli = spec.positionMilli or (standoffHalfGap
+					+ math.floor((2 * index - #rivalUnits - 1) * standoffSpacing / 2))
+				table.insert(units, unit)
+			end
+		elseif not self:AppendMonsterUnits(units, encounter, encounterKind, standoffHalfGap, standoffSpacing, basisPoints) then
 			return nil
 		end
 		table.sort(units, function(a, b) return a.stableIndex < b.stableIndex end)

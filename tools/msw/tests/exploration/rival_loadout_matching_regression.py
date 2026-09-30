@@ -142,6 +142,129 @@ class RivalLoadoutMatchingTests(unittest.TestCase):
         published['modifiers']['damageReductionBp']=9999
         self.assertNotEqual(source['modifiers']['damageReductionBp'],9999)
 
+    def test_real_rival_battle_preserves_character_loadout_and_can_cast_unique(self):
+        build=base_build('physical',100)
+        build['character']['personalityTag']='KEEN'
+        build['character']['skillSlots']['slot1']='skill_monster_mon_forest_curse_eye'
+        active=next(r['skillId'] for r in self.h.rows('MonsterSkillData')
+                    if r['kind']=='ACTIVE' and r['grade']=='COMMON' and r['acquisitionEnabled']=='true')
+        build['character']['skillSlots']['slot2']=active
+        build['character']['skillSlotMetadata']={'slot2':{'masteryLevel':3}}
+        source=self.h.snapshot(build)
+        source['currentHpBp']=5000
+        enemy=self.h.plain(self.h.call('AsyncSnapshotLogic','ProjectPublicCombatant',source,1))
+        encounter=self.h.plain(self.h.call('ManualExplorationEncounterDomainLogic','BuildRivalCombatEncounter',[enemy]))
+        context=self.h.call('HeadlessCombatLogic','InitializeBattleState',[source],encounter,77)
+        self.assertFalse(context.invalid)
+        units=self.h.plain(context.units)
+        party=next(u for u in units if u['team']=='PARTY')
+        rival=next(u for u in units if u['team']=='MONSTER')
+        self.assertTrue(rival.get('isRivalCharacter'))
+        for field in ('maxHp','hp','attack','magic','defense','resist','criticalBp','criticalDamageBp',
+                      'modifiers','skills','uniqueSkillId','uniqueSkillLevel','skillMastery','maxMp'):
+            self.assertEqual(rival[field],party[field],field)
+        g=self.h.lua.globals()
+        g.fixtureRivalBattle=context
+        self.h.lua.execute('''
+            local rival=fixtureRivalBattle.units[2]
+            assert(rival.evolution~=nil and rival.maxMp>0)
+            rival.mp=rival.maxMp
+            for _,skill in ipairs(rival.skills) do rival.cooldownUntil[skill.id]=99999 end
+            local ctx=_HeadlessCombatActionLogic:StepUnitsCreateContext(fixtureRivalBattle.units,{}, {},1,
+                {state=77,drawIndex=0},{})
+            _HeadlessCombatActionLogic:StepUnitsBindStateHelpers(ctx)
+            _HeadlessCombatActionLogic:StepUnitsBindSelectionHelpers(ctx)
+            assert(_PlacementCombatManaLogic:TryCast(ctx,rival)==true)
+            assert(rival.manaSkillCasts==1 and rival.mp==0)
+            assert(rival.hp>rival.maxHp/2)
+            local ownedCue=false
+            for _,cue in ipairs(ctx.cues) do if cue.sourceId==rival.id then ownedCue=true end end
+            assert(ownedCue)
+        ''')
+        healer=copy.deepcopy(source)
+        healer['attack']=1
+        healer['magic']=1
+        healer['skillSlots']['slot2']=''
+        healer['generalSkillIds']=[skill for skill in healer['generalSkillIds'] if skill!=active]
+        healingEncounter=self.h.call('ManualExplorationEncounterDomainLogic','BuildRivalCombatEncounter',[healer])
+        result=self.h.plain(self.h.call('HeadlessCombatLogic','RunBattle',[healer],healingEncounter,77))
+        self.assertTrue(any(cue.get('type')=='MANA_SKILL' and cue.get('unitId')=='M01'
+                            for cue in result['cues']))
+        legacy=self.h.call('HeadlessCombatLogic','InitializeBattleState',[source],
+                          {'kind':'RIVAL','monsters':[{'id':'M01','maxHp':1000,'attack':1}]},77)
+        self.assertIsNone(legacy.units[2].isRivalCharacter)
+        self.assertEqual(legacy.units[2].maxMp,0)
+
+    def test_rival_ambush_is_additive_and_does_not_mutate_the_frozen_snapshot(self):
+        source=self.h.snapshot(base_build('physical',100))
+        source['modifiers']['firstStrikeDamageBp']=500
+        source['rivalAmbushBonusBp']=1000
+        prior=copy.deepcopy(source)
+        encounter=self.h.call('ManualExplorationEncounterDomainLogic','BuildRivalCombatEncounter',[source])
+        context=self.h.call('HeadlessCombatLogic','InitializeBattleState',[source],encounter,77)
+        self.assertEqual(context.units[2].modifiers.firstStrikeDamageBp,1500)
+        self.assertEqual(source,prior)
+
+    def test_passive_only_modern_roster_does_not_gain_an_unowned_role_skill(self):
+        build=base_build('physical',100)
+        build['character']['uniqueSkillId']='unique_v2_bulwark_s1'
+        build['character']['uniqueSkillLevel']=1
+        build['character']['skillSlots']['slot1']='skill_monster_mon_forest_curse_eye'
+        source=self.h.snapshot(build)
+        encounter=self.h.call('ManualExplorationEncounterDomainLogic','BuildRivalCombatEncounter',[source])
+        battle=self.h.call('HeadlessCombatLogic','InitializeBattleState',[source],encounter,77)
+        for unit in (battle.units[1],battle.units[2]):
+            self.assertEqual(len(unit.skills),0)
+            self.assertIsNone(unit.skill)
+            self.assertTrue(unit.uniquePassive)
+            self.assertEqual(unit.maxMp,0)
+            self.assertTrue(unit.monsterPassives)
+        result=self.h.plain(self.h.call('HeadlessCombatLogic','RunBattle',[source],encounter,77))
+        self.assertEqual(result['simRuleVersion'],'placement-hex-56-rival-loadout-v13')
+        windups=[cue for cue in result['cues'] if cue.get('type')=='WINDUP']
+        self.assertTrue(windups)
+        self.assertTrue(all(cue['skillId']=='BASIC_ATTACK' for cue in windups))
+        legacy=self.h.call('HeadlessCombatLoadoutCatalogLogic','ResolvePartySkillLoadout',
+                           {'stats':source['stats']},1,1)
+        self.assertEqual(legacy.sources[1],'MASTER_ROLE_FALLBACK')
+        self.assertEqual(len(legacy.skills),1)
+
+    def test_passive_unique_keeps_equipped_active_mana_on_both_sides(self):
+        build=base_build('physical',100)
+        build['character']['uniqueSkillId']='unique_v2_bulwark_s1'
+        active=next(r['skillId'] for r in self.h.rows('MonsterSkillData')
+                    if r['kind']=='ACTIVE' and r['grade']=='COMMON' and r['acquisitionEnabled']=='true')
+        build['character']['skillSlots']['slot1']=active
+        source=self.h.snapshot(build)
+        encounter=self.h.call('ManualExplorationEncounterDomainLogic','BuildRivalCombatEncounter',[source])
+        battle=self.h.call('HeadlessCombatLogic','InitializeBattleState',[source],encounter,77)
+        for unit in (battle.units[1],battle.units[2]):
+            self.assertTrue(unit.uniquePassive)
+            self.assertTrue(unit.monsterManaSkills)
+            self.assertGreater(unit.maxMp,0)
+            self.assertEqual(unit.skills[1].id,active)
+            self.h.call('CombatManaStateLogic','Gain',unit,1,{},1)
+            self.assertEqual(unit.mp,1)
+            self.h.call('CombatManaStateLogic','TickNaturalRecovery',unit,{},21)
+            self.assertGreater(unit.mp,1)
+        g=self.h.lua.globals()
+        g.fixtureActiveBattle=battle
+        g.fixtureActiveId=active
+        self.h.lua.execute('''
+            local units=fixtureActiveBattle.units
+            for index,unit in ipairs(units) do
+                unit.cell=index==1 and 19 or 20
+                local point=_PlacementCombatGridLogic:Cell(unit.cell)
+                unit.gridQ,unit.gridR=point.q,point.r
+            end
+            local rival=units[2]
+            rival.mp=rival.maxMp
+            local cues={}
+            _HeadlessCombatActionLogic:StepUnits({rival},units,{},cues,1,{state=77,drawIndex=0},{})
+            assert(rival.pendingSkill~=nil and rival.pendingSkill.id==fixtureActiveId)
+            assert(rival.mp==0)
+        ''')
+
     def test_two_foreign_user_slots_only_and_dungeon_anchoring(self):
         reference = self.reference(2)
         candidates = []

@@ -61,6 +61,81 @@ script RivalLoadoutFixtureLogic extends Logic
 			or passiveRestored.characterId ~= nil then error("RIVAL_FIXTURE_PUBLIC_PASSIVE_RESTORE") end
 		checks += 1
 		local candidates = {}
+		local rivalCombatSource = _MasterDataValueLogic:CopyValue(passiveSource)
+		rivalCombatSource.uniqueSkillId = "unique_v2_vitality_s1"
+		rivalCombatSource.uniqueSkillLevel = 1
+		rivalCombatSource.skillSlots = { slot1 = "skill_monster_mon_forest_curse_eye", slot2 = "", slot3 = "", slot4 = "", slot5 = "" }
+		rivalCombatSource.generalSkillIds = { "skill_monster_mon_forest_curse_eye" }
+		rivalCombatSource.currentHpBp = 5000
+		local enemyCombatSource = _AsyncSnapshotLogic:ProjectPublicCombatant(rivalCombatSource, 1)
+		local rivalEncounter = _ManualExplorationEncounterDomainLogic:BuildRivalCombatEncounter({ enemyCombatSource })
+		local battle = _HeadlessCombatLogic:InitializeBattleState({ rivalCombatSource }, rivalEncounter, 77)
+		if battle == nil or battle.invalid then error("RIVAL_FIXTURE_BATTLE_INIT") end
+		local ally = battle.units[1]
+		local enemy = battle.units[2]
+		if enemy.team ~= "MONSTER" or enemy.isRivalCharacter ~= true or enemy.uniqueSkillId ~= ally.uniqueSkillId
+			or enemy.maxHp ~= ally.maxHp or enemy.hp ~= ally.hp or enemy.maxMp ~= ally.maxMp
+			or enemy.modifiers.criticalBp ~= ally.modifiers.criticalBp
+			or #enemy.skills ~= #ally.skills or enemy.evolution == nil then error("RIVAL_FIXTURE_CHARACTER_UNIT") end
+		checks += 1
+		enemy.mp = enemy.maxMp
+		local castContext = _HeadlessCombatActionLogic:StepUnitsCreateContext(battle.units, {}, {}, 1, { state = 77, drawIndex = 0 }, {})
+		_HeadlessCombatActionLogic:StepUnitsBindStateHelpers(castContext)
+		_HeadlessCombatActionLogic:StepUnitsBindSelectionHelpers(castContext)
+		if not _PlacementCombatManaLogic:TryCast(castContext, enemy) or enemy.manaSkillCasts ~= 1
+			or enemy.mp ~= 0 or enemy.hp <= math.floor(enemy.maxHp / 2) then error("RIVAL_FIXTURE_ENEMY_UNIQUE_CAST") end
+		checks += 1
+		log("DE-RIVAL FIXTURE_ENEMY uniqueCast=1 mp=" .. tostring(enemy.mp) .. " hp=" .. tostring(enemy.hp) .. " maxHp=" .. tostring(enemy.maxHp))
+		for _, alive in ipairs({ true, false }) do
+			enemy.hp = 0
+			enemy.alive = alive
+			local healCues = {}
+			local healingDone = ally.healingDone
+			_HeadlessCombatVitalEffectLogic:ApplyHealKindEffect(ally, enemy, { kind = "HEAL", baseHeal = 100, coefficientBp = 10000 },
+				battle.units, healCues, 2, 10000)
+			if enemy.hp ~= 0 or ally.healingDone ~= healingDone or #healCues ~= 0 then error("RIVAL_FIXTURE_DEAD_HEAL") end
+			checks += 1
+		end
+		local passiveOnlySource = _MasterDataValueLogic:CopyValue(rivalCombatSource)
+		passiveOnlySource.uniqueSkillId = "unique_v2_bulwark_s1"
+		local passiveEncounter = _ManualExplorationEncounterDomainLogic:BuildRivalCombatEncounter({ passiveOnlySource })
+		local passiveBattle = _HeadlessCombatLogic:InitializeBattleState({ passiveOnlySource }, passiveEncounter, 77)
+		if _HeadlessCombatLogic.SimRuleVersion ~= "placement-hex-56-rival-loadout-v13" then error("RIVAL_FIXTURE_SIM_VERSION") end
+		checks += 1
+		for _, unit in ipairs(passiveBattle.units) do
+			if #unit.skills ~= 0 or unit.skill ~= nil or unit.maxMp ~= 0 or not unit.uniquePassive then error("RIVAL_FIXTURE_UNOWNED_ROLE_SKILL") end
+		end
+		checks += 1
+		local legacyLoadout = _HeadlessCombatLoadoutCatalogLogic:ResolvePartySkillLoadout({ stats = passiveOnlySource.stats }, 1, 1)
+		if #legacyLoadout.skills ~= 1 or legacyLoadout.sources[1] ~= "MASTER_ROLE_FALLBACK" then error("RIVAL_FIXTURE_LEGACY_ROLE_SKILL") end
+		checks += 1
+		local activeId = ""
+		for _, id in ipairs(_SkillDefinitionCatalogLogic:GetSlotSkillIds()) do
+			local definition = _SkillDefinitionCatalogLogic:GetSkill(id)
+			if definition.kind == "ACTIVE" and definition.grade == "COMMON" then activeId = id; break end
+		end
+		if activeId == "" then error("RIVAL_FIXTURE_ACTIVE_POOL") end
+		local activeSource = _MasterDataValueLogic:CopyValue(passiveOnlySource)
+		activeSource.skillSlots.slot1 = activeId
+		activeSource.generalSkillIds = { activeId }
+		local activeEncounter = _ManualExplorationEncounterDomainLogic:BuildRivalCombatEncounter({ activeSource })
+		local activeBattle = _HeadlessCombatLogic:InitializeBattleState({ activeSource }, activeEncounter, 77)
+		local activeEnemy = activeBattle.units[2]
+		if not activeEnemy.uniquePassive or not activeEnemy.monsterManaSkills or activeEnemy.maxMp <= 0
+			or activeEnemy.skills[1].id ~= activeId then error("RIVAL_FIXTURE_PASSIVE_UNIQUE_ACTIVE_SLOT") end
+		_CombatManaStateLogic:Gain(activeEnemy, 1, {}, 1)
+		_CombatManaStateLogic:TickNaturalRecovery(activeEnemy, {}, 21)
+		if activeEnemy.mp <= 1 then error("RIVAL_FIXTURE_EQUIPPED_ACTIVE_MANA") end
+		for index, unit in ipairs(activeBattle.units) do
+			unit.cell = index == 1 and 19 or 20
+			local point = _PlacementCombatGridLogic:Cell(unit.cell)
+			unit.gridQ, unit.gridR = point.q, point.r
+		end
+		activeEnemy.mp = activeEnemy.maxMp
+		_HeadlessCombatActionLogic:StepUnits({ activeEnemy }, activeBattle.units, {}, {}, 1, { state = 77, drawIndex = 0 }, {})
+		if activeEnemy.pendingSkill == nil or activeEnemy.pendingSkill.id ~= activeId or activeEnemy.mp ~= 0 then error("RIVAL_FIXTURE_EQUIPPED_ACTIVE_CAST") end
+		checks += 1
+		log("DE-RIVAL FIXTURE_LOADOUT passiveOnlySkills=0 legacySkills=1 activeSkill=" .. activeId .. " activeMp=" .. tostring(activeEnemy.mp))
 		for index, power in ipairs({ 1600, 1760, 1600 }) do
 			local generated = _RivalSquadGenerationLogic:BuildSquad(reference, power, 77 + index, "fixture:public:" .. tostring(index))
 			generated.publicOwnerId = index == 3 and "fixture:self" or "fixture:other:" .. tostring(index)
