@@ -170,17 +170,21 @@ class StatusIcons(unittest.TestCase):
                 p:RenderSlots(strip,'monster',rows,1,5,true)
                 assert(strip.UITransformComponent.RectSize.x==math.min(count,5)*29-2)
             end
-            for _,geometry in ipairs({{74,0,1},{159.8,0,1},{200,.5,1.5}}) do
+            -- Expected visible tops from the battle presentation: sprite 74px,
+            -- fitted avatar 106.53px (159.8px canvas), scaled centered sprite 150px.
+            for _,geometry in ipairs({{74,0,1,false,74},{159.8,0,1,true,106.5333333333},
+                {200,.5,1.5,false,150},{159.8,0,1.5,true,159.8}}) do
                 actor.UITransformComponent.RectSize=Vector2(88,geometry[1])
                 actor.UITransformComponent.Pivot=Vector2(.5,geometry[2])
                 actor.UITransformComponent.UIScale=Vector2(1,geometry[3])
-                local head=geometry[1]*(1-geometry[2])*geometry[3]
+                actor.AvatarGUIRendererComponent=geometry[4] and {} or nil
+                local head=geometry[5]
                 for _,pos in ipairs({Vector2(10,20),Vector2(-80,-50),Vector2(120,160)}) do
                     _PlacementCombatPresenterLogic:WriteActorPosition(actor,hp,cue,pos)
                     local h=hp.UITransformComponent.anchoredPosition
                     local s=strip.UITransformComponent.anchoredPosition
                     assert(h.x+s.x==pos.x,'strip centered on moving actor')
-                    assert(math.abs(h.y+s.y-(pos.y+head+10))<.001,'icons above head, not HP label')
+                    assert(math.abs(h.y+s.y-(pos.y+head+4))<.001,'icons just above the visible sprite')
                     assert(cue.UITransformComponent.anchoredPosition.y>h.y+s.y+27)
                 end
             end

@@ -270,9 +270,10 @@ script AudioCueLogic extends Logic
 	handler OnAudioSettingsChanged(UIPresentationEvent event)
 		-- Applies only normalized audio snapshots published by the settings owner.
 		if event.Topic ~= "AUDIO_SETTINGS" then return end
+		if event.Action ~= "LOADED" and event.Action ~= "LOCAL_CHANGED" then return end
 		local payload = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
 			event.Action, event.PayloadJson, "AUDIO_SETTINGS")
-		if payload == nil then return end
+		if payload == nil or payload.loaded ~= true then return end
 		local nextMaster = math.max(0, math.min(1, tonumber(payload.masterVolume) or 1))
 		local nextSFX = math.max(0, math.min(1, tonumber(payload.sfxVolume) or 1))
 		local nextReady = payload.loaded == true

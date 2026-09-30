@@ -296,7 +296,7 @@ UI.DISPATCH_CHOICE.DISABLED는 비개방 변이 던전의 회색 버튼 표면�
 
 `AudioCueData.csv`는 공통 UI·탐험·결과·평타·상태와 `SKILL_CAST:<skillId>`·`SKILL_HIT:<skillId>`·`SKILL_PROC:<skillId>`를 소유한다. MonsterSkillData 151개와 고유 스킬 단계 50개의 3개 phase가 등록되어 총 642행이다. 스킬 시각 RUID를 사운드에 넣지 않는다. 음원을 교체하면 공식 API의 audioType/길이를 확인하고 occupancyMs를 길이(초×1000, 올림) 이상으로 조정한다. 동적 몬스터 음원은 MonsterVisualData의 3개 SFX 슬롯을 유지하며 COMBAT_MONSTER_* 점유 창은 3000ms이므로 더 긴 음원으로 교체할 때 정책도 조정한다.
 
-`BGMTrackData.csv`는 19개 상태/19행이다. EXPLORATION은 긴장감 있는 노드 지도, NODE_DANGER는 침략/폐쇄 경고/보스 노드, THEME_*는 5테마 활동 장면, COMBAT/BOSS/COMBAT_LOTUS·DAMIEN·LUCID·WILL은 전투다. 배경 음악은 BGMStateLogic만 재생한다. 볼륨 설정의 master/bgm/sfx와 페이드 중 음소거를 유지한다. RUID 출처·용도·청취 체크는 `Docs/plan/Maple_Audio_RUID_Catalog_20260929.md`를 따른다.
+`BGMTrackData.csv`는 19개 상태/19행이다. EXPLORATION은 긴장감 있는 노드 지도, NODE_DANGER는 침략/폐쇄 경고/보스 노드, THEME_*는 5테마 활동 장면, COMBAT/BOSS/COMBAT_LOTUS·DAMIEN·LUCID·WILL은 전투다. 배경 음악은 BGMStateLogic만 재생한다. 볼륨 설정의 master/bgm/sfx와 페이드 중 음소거를 유지한다. 프로젝트 음량과 별개로 Maker Edit > Preferences > 사운드의 배경음악·효과음 켜기가 해제되면 실제 출력은 무음이다. IsPlayBGM=true만으로 가청 출력을 판정하지 않는다. RUID 출처·용도·청취 체크는 `Docs/plan/Maple_Audio_RUID_Catalog_20260929.md`를 따른다.
 
 ## 전투 버프·디버프·스택 아이콘 (2026-09-29)
 
@@ -318,4 +318,4 @@ UI.DISPATCH_CHOICE.DISABLED는 비개방 변이 던전의 회색 버튼 표면�
 | `SHIELD` | `unique_v2_bulwark_s1` | `5932a14a6edf45bb88ff59eef61e2b47` |
 | `DEFAULT` | `unique_v2_resonance_s1` | `2d2fd410a67e4e15a3cd53e7d6c100b2` |
 
-`CombatInspectionPresenterLogic`·`PartyStatusHudPresenterLogic`은 정사각 이미지 본체를 흰색 불투명·`ImageType.Simple`·`PreserveSprite.None`으로 슬롯 RectSize에 맞춰 표시하고 버프/디버프 색을 테두리에만 적용한다. 빌더에서 Icon을 기본 어두운 반투명 패널로 만들지 않는다. Icon은 가운데 앵커·피벗, LocalPosition=(0,0)을 사용한다. 원본 32×32 스킬 이미지의 모서리 피벗을 보존하는 AspectOnly는 파란 테두리 밖으로 그림을 이동시킬 수 있으므로 슬롯에 사용하지 않는다. `build_combat_inspection.cjs`는 `PartyHPTemplate`·`MonsterHPTemplate`에 5칸짜리 InspectionStrip을 작성하며 5개 초과 시 4개 아이콘과 +N을 표시한다. 스택 숫자와 툴팁은 실제 투영값을 유지한다. 머리 위 줄은 가운데 앵커·하단 피벗을 쓰며 실제 슬롯 개수로 폭을 줄인다. 위치는 `WriteActorPosition`이 배우 높이·피벗·배율과 HP 라벨의 -28px 오프셋을 보정한다. 상세의 `Portrait/Monster`에도 흰색 불투명 Simple·원본 비율을 명시한다.
+`CombatInspectionPresenterLogic`·`PartyStatusHudPresenterLogic`은 정사각 이미지 본체를 흰색 불투명·`ImageType.Simple`·`PreserveSprite.None`으로 슬롯 RectSize에 맞춰 표시하고 버프/디버프 색을 테두리에만 적용한다. 빌더에서 Icon을 기본 어두운 반투명 패널로 만들지 않는다. Icon은 가운데 앵커·피벗, LocalPosition=(0,0)을 사용한다. 원본 32×32 스킬 이미지의 모서리 피벗을 보존하는 AspectOnly는 파란 테두리 밖으로 그림을 이동시킬 수 있으므로 슬롯에 사용하지 않는다. `build_combat_inspection.cjs`는 `PartyHPTemplate`·`MonsterHPTemplate`에 5칸짜리 InspectionStrip을 작성하며 5개 초과 시 4개 아이콘과 +N을 표시한다. 스택 숫자와 툴팁은 실제 투영값을 유지한다. 머리 위 줄은 가운데 앵커·하단 피벗을 쓰며 실제 슬롯 개수로 폭을 줄인다. 위치는 `WriteActorPosition`이 배우 높이·피벗·배율과 HP 라벨의 -28px 오프셋을 보정한다. 전투 아바타는 159.8px 캔버스의 빈 상단 1/3을 제외한 약 106.53px, 몬스터는 74px 표시 높이를 기준으로 하며 상태 줄은 표시 상단에서 4px 떨어진다. 상세의 `Portrait/Monster`에도 흰색 불투명 Simple·원본 비율을 명시한다.

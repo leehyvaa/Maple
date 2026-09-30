@@ -310,7 +310,7 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 - `DAMAGE` cue의 `bossImpact`는 보스 비기본 스킬에만 true인 클라이언트 흔들림 선택용이다. 피해 수식과 전투 결정론을 바꾸지 않으며 일반 hit에는 흔들림을 연결하지 않는다. 보스 충격이 치명타보다 우선한다.
 - 상점 페이지 번호는 `PaginationEntity`/`UICenteredPagination`이고 페이지당 상품 슬롯은 6개다. 출정 명단·우편·보상 요약·전투 리포트·규칙 도감 목록은 `RecycleScrollView`다.
 - 수동 탐험 사건 문구는 `LocaleAdventureData`의 `ui.manual.*`가 소유한다. `AutoBattlerPresentationFixtureLogic` 역할은 `FIXTURE`다.
-- `AudioCueLogic`은 ClientOnly이고 cue 실패는 호출자 진행을 막지 않는다. BGM과 generation을 공유하지 않으며 SFX는 `MasterVolume × SFXVolume`, BGM은 `MasterVolume × BGMVolume` 버스를 사용한다. 동적 몬스터 RUID와 `UICompoundButton` 클릭음도 중앙 cue 정책을 거친다. 일회음·loop는 같은 그룹의 cooldown·점유 시간·우선순위·동시 재생 수를 공유하며, SoundService가 개별 handle을 제공하지 않는 shared RUID는 안전하게 중단할 수 없으면 새 재생을 거부한다.
+- `AudioCueLogic`은 ClientOnly이고 cue 실패는 호출자 진행을 막지 않는다. 음량은 LOADED·LOCAL_CHANGED의 loaded=true 스냅샷만 반영하며 전송용 SERVER_LOADED·저장 실패 알림은 이미 준비된 재생을 차단하지 않는다. BGM과 generation을 공유하지 않으며 SFX는 `MasterVolume × SFXVolume`, BGM은 `MasterVolume × BGMVolume` 버스를 사용한다. 동적 몬스터 RUID와 `UICompoundButton` 클릭음도 중앙 cue 정책을 거친다. 일회음·loop는 같은 그룹의 cooldown·점유 시간·우선순위·동시 재생 수를 공유하며, SoundService가 개별 handle을 제공하지 않는 shared RUID는 안전하게 중단할 수 없으면 새 재생을 거부한다.
 - `ContextAdviceLogic`의 노출 횟수와 cooldown은 세션 메모리에만 존재한다. `tutorialState`, `grantGeneration`, step order와 도메인 저장을 수정하지 않는다.
 
 무기를 장착한 상대 캐릭터도 `ManualExplorationEncounterDomainLogic.BuildRivalCombatEncounter`에서 `rangeCells`와 `MAGIC → MAGICAL` 공격 타입을 보존합니다. 일반 몬스터는 별도 칸 수가 없으면 기존 1칸을 사용합니다.

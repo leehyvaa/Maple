@@ -12,6 +12,13 @@ def rows(name):
         return list(csv.DictReader(f))
 
 class GameAudio(unittest.TestCase):
+    def load_audio_settings_handler(self):
+        import re
+        source=(ROOT/'RootDesk/MyDesk/Shared/Presentation/AudioCueLogic.mlua').read_text(encoding='utf-8')
+        body=re.search(r'handler OnAudioSettingsChanged\(UIPresentationEvent event\)\n(.*?)\n\tend',source,re.S).group(1)
+        self.h.lua.globals().a.OnAudioSettingsChanged=self.h.lua.eval('function(self,event)\n'+body+'\nend')
+        self.h.load_class('UIPresentationEventBusLogic',{'DecodePresentationEnvelope'})
+
     def setUp(self):
         self.h=create_harness()
         lua=self.h.lua
@@ -74,6 +81,57 @@ class GameAudio(unittest.TestCase):
             a:OnUpdate(.01);assert(#played==1 and lastId()==ruid('UI_BACK'))
             a.MasterVolume=0;a:Play('UI_CONFIRM');a:OnUpdate(.01);assert(#played==1)
         ''')
+
+    def test_transport_and_save_failure_events_cannot_disable_loaded_sfx(self):
+        self.load_audio_settings_handler()
+        self.h.lua.execute('''
+            local function settings(action,payload)
+                a:OnAudioSettingsChanged({Topic='AUDIO_SETTINGS',Action=action,PayloadJson=_HttpService:JSONEncode(payload)})
+            end
+            settings('LOADED',{loaded=true,masterVolume=.8,sfxVolume=.5})
+            a:Play('UI_CLICK_PRIMARY')
+            settings('SERVER_LOADED',{masterVolume=1,sfxVolume=1})
+            settings('SAVE_FAILED',{})
+            settings('LOADED',{})
+            assert(a.SettingsReady and a.MasterVolume==.8 and a.SFXVolume==.5)
+            a:OnUpdate(.01);assert(#played==1)
+            assert(math.abs(played[1].volume-.3*.8*.5)<.0001)
+            advance(2);a:Play('MELEE_SWING');assert(#played==2)
+            settings('LOCAL_CHANGED',{loaded=true,masterVolume=0,sfxVolume=.5})
+            advance(2);assert(not a:Play('MELEE_SWING') and #played==2)
+        ''')
+
+    def test_server_snapshot_alone_does_not_unlock_sfx_before_owner_acceptance(self):
+        self.load_audio_settings_handler()
+        self.h.lua.execute('''
+            a.SettingsReady=false;a.MasterVolume=0;a.SFXVolume=0
+            a:OnAudioSettingsChanged({Topic='AUDIO_SETTINGS',Action='SERVER_LOADED',
+                PayloadJson=_HttpService:JSONEncode({masterVolume=1,sfxVolume=1})})
+            assert(not a:Play('MELEE_SWING') and #played==0)
+            a:OnAudioSettingsChanged({Topic='AUDIO_SETTINGS',Action='LOADED',
+                PayloadJson=_HttpService:JSONEncode({loaded=true,masterVolume=1,sfxVolume=1})})
+            assert(a:Play('MELEE_SWING') and #played==1)
+        ''')
+
+    def test_first_bgm_survives_every_catalog_settings_and_navigation_order(self):
+        import itertools
+        actions={
+            'catalog': 'b:OnBeginPlay()',
+            'settings': 'b:OnVolumeSettingsChanged(.8,.5,true)',
+            'navigation': "b:ApplyNavigation('SHOW_BASE','PRODUCT_HOME')",
+        }
+        for order in itertools.permutations(actions):
+            with self.subTest(order=order):
+                self.h.lua.execute('''
+                    music={};b.Ready=false;b.SettingsReady=false;b.PendingState=''
+                    b.CurrentState='';b.CurrentRuid='';b.StateByScreen=nil;b.StateByAction=nil
+                ''')
+                for action in order:
+                    self.h.lua.execute(actions[action])
+                self.h.lua.execute('''
+                    assert(#music==1 and b.CurrentState=='HOME' and b.PendingState=='')
+                    assert(math.abs(volume-.25*.8*.5)<.0001)
+                ''')
 
     def test_bgm_same_resource_and_node_repaint_do_not_restart(self):
         self.h.lua.execute('''

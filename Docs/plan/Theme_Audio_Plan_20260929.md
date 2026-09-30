@@ -64,3 +64,12 @@ Shared/Presentation/AudioCueLogic.mlua의 쿨다운·동시 수·우선순위·S
 - [ ] 대량 발동에서도 소리 폭주 없이 중요 패턴 식별 가능.
 - [ ] 일시정지·배속 정책 확인, 스킵 시 누적 효과음 동시 재생 금지.
 - [ ] 팬더 주변 실기 전후 화면과 정상 입력 기록.
+
+
+### 2026-09-30 무음 수정 및 재검증
+
+- Maker 자체 사운드 설정의 배경음·효과음이 모두 꺼져 있었고 앱 음량도 약 2.6%였다. Preferences에서 두 소리를 켜고 약 50%로 조정했다. 이 값은 로컬 앱 환경설정이며 Git 대상이 아니다. 백그라운드 재생 설정은 유지했다.
+- AudioCueLogic은 SAVE_FAILED·SERVER_LOADED로 SettingsReady가 false가 되지 않도록 정규화 완료된 LOADED·LOCAL_CHANGED만 수신한다. 저장 실패 알림 후 효과음 차단을 Maker에서 재현한 뒤 수정본에서 재생 유지를 확인했다.
+- BGMStateLogic은 카탈로그·음량 설정·화면 진입의 6가지 순서 모두 첫 음악을 재생하도록 대기 상태를 유지한다. 초기 라우트 사전도 지연 초기화한다.
+- 호스트 회귀: game_audio_integration 18건, combat_status_icon 8건, bgm_growth_route 1건, ui_architecture 12건 통과. Maker 재생과 실제 Windows 앱 오디오 출력 신호를 구분해 확인했다. 스피커 청취를 대신한 측정이므로 음색·믹스 품질 검증으로 확대 해석하지 않는다.
+- 최종 Maker 빌드·재실행 로그 오류 0건. 기존 빌드 경고 51건과 시작 성능 점검 경고 1건은 남아 있다. Windows의 msw.exe 출력 피크는 음소거 해제 후 BGM 0.1237, BGM을 일시 음량 0으로 둔 효과음 단독 검사에서 0.0426이었다. 검사 뒤 원래 게임 BGM 음량으로 복구하고 Play를 종료했다.

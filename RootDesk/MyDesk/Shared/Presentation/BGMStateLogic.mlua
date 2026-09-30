@@ -34,6 +34,11 @@ script BGMStateLogic extends Logic
 		self.Ready = self:LoadTracks()
 		if self.Ready then
 			log("DE-AUDIO BGM_READY states=" .. tostring(self:StateCount()))
+			if self.SettingsReady and self.PendingState ~= "" then
+				local pending = self.PendingState
+				self.PendingState = ""
+				self:ApplyState(pending)
+			end
 		else
 			log_error("DE-AUDIO BGM_CATALOG_INVALID")
 		end
@@ -91,6 +96,7 @@ script BGMStateLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string ResolveState(string action, string screen)
 		-- Maps every canonical screen route to a stable music state while overlays preserve their owner state.
+		if self.StateByScreen == nil then self:BuildRouteStateMaps() end
 		if screen == "RULE_CODEX" or screen == "SETTINGS" or screen == "MEMBER_DETAIL" or screen == "APPEARANCE" then return self.CurrentState end
 		local actionState = self.StateByAction ~= nil and self.StateByAction[action] or nil
 		if actionState ~= nil then return _GameAudioPresentationLogic:ResolveMusic(actionState,screen) end
@@ -125,7 +131,7 @@ script BGMStateLogic extends Logic
 	method void ApplyNavigation(string action, string screen)
 		-- Queues navigation music until persisted settings have been accepted.
 		local stateKey = self:ResolveState(action, screen)
-		if not self.SettingsReady then
+		if not self.SettingsReady or not self.Ready then
 			self.PendingState = stateKey
 			return
 		end
@@ -209,7 +215,7 @@ script BGMStateLogic extends Logic
 			self.FadeOutputVolume = self:OutputVolume(self.CurrentBaseVolume)
 			_SoundService:SetBGMVolume(self.FadeOutputVolume)
 		end
-		if self.SettingsReady and self.PendingState ~= "" then
+		if self.SettingsReady and self.Ready and self.PendingState ~= "" then
 			local pending = self.PendingState
 			self.PendingState = ""
 			self:ApplyState(pending)

@@ -562,7 +562,11 @@ script PlacementCombatPresenterLogic extends Logic
 			local transform = actor.UITransformComponent
 			local size,pivot,scale = transform.RectSize,transform.Pivot,transform.UIScale
 			if size ~= nil and pivot ~= nil and scale ~= nil then
-				head = math.max(-size.y*pivot.y*scale.y,size.y*(1-pivot.y)*scale.y)
+				-- The fitted battle avatar occupies the lower two thirds of its UI canvas.
+				-- Keep the empty animation/weapon margin out of the overhead anchor.
+				local height = size.y
+				if actor.AvatarGUIRendererComponent ~= nil then height = height * 2 / 3 end
+				head = math.max(-size.y*pivot.y*scale.y,(height-size.y*pivot.y)*scale.y)
 				center = size.x*(.5-pivot.x)*scale.x
 			end
 		end
@@ -570,8 +574,8 @@ script PlacementCombatPresenterLogic extends Logic
 			hpText.UITransformComponent.anchoredPosition = Vector2(position.x, position.y - 28)
 			local strip = hpText:GetChildByName("InspectionStrip")
 			if isvalid(strip) then
-				-- Bottom-pivot strip: ten pixels above the actor, compensating for the HP offset.
-				strip.UITransformComponent.anchoredPosition = Vector2(center,head+28+10)
+				-- Four-pixel clearance above the visible actor, compensating the HP offset.
+				strip.UITransformComponent.anchoredPosition = Vector2(center,head+28+4)
 			end
 		end
 		if isvalid(cueText) then
