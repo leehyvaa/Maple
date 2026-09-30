@@ -9,7 +9,7 @@ script GameRequestBridgeAllianceLogic extends Logic
 
 	@ExecSpace("Server")
 	method void RequestCreateAlliance(GameRequestBridgeComponent s, string allianceId, string clientActionId)
-		-- Verify the engine caller before accessing the client-supplied component reference.
+		-- Verify the caller and forward the creation receipt ID through the typed application contract.
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
 		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ allianceId, clientActionId }) then return end
 		local callerUserId = senderUserId
@@ -232,7 +232,7 @@ script GameRequestBridgeAllianceLogic extends Logic
 
 	@ExecSpace("Server")
 	method void RequestClaimAllianceWar(GameRequestBridgeComponent s, string allianceId, string clientActionId, string requestedWarId)
-		-- Verify the engine caller before accessing the client-supplied component reference.
+		-- Verify the caller and forward both the receipt ID and the selected persisted war ID.
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
 		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ allianceId, clientActionId, requestedWarId or "" }) then return end
 		local callerUserId = senderUserId

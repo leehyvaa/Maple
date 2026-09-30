@@ -63,6 +63,26 @@ script EndgameApplicationLogic extends Logic
 		local result = _EndgameAllianceCommandLogic:ToAllianceClientResult(_EndgameAllianceCommandLogic:ReadAllianceAggregate(allianceId, profileCode), profileCode)
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local data = resources ~= nil and resources:GetData() or nil
+		-- General tombstone queries remain hidden. Recovery exposes only this caller's committed unpaid claim.
+		if result.code == "ALLIANCE_NOT_FOUND" and data ~= nil then
+			local raw = _EndgameAllianceCommandLogic:LoadAllianceAggregateRaw(allianceId)
+			if raw.ok and raw.alliance.status == "DISSOLVED" then
+				local recoveryWars = {}
+				for _, id in ipairs(raw.alliance.warOrder or {}) do
+					local dispatch = raw.alliance.warDispatches[id]
+					local week = tonumber(string.match(id, "^W(%d+)$"))
+					if week ~= nil and week < _CalendarRuleCatalogLogic:GetUtcWeekIndex(DateTime.UtcNow.Elapsed)
+						and (data.appliedOps or {})["alliance-war:" .. allianceId .. ":" .. id] == nil
+						and _EndgameAllianceCommandLogic:HasConfirmedWarClaim(dispatch, profileCode) then
+						table.insert(recoveryWars, { warId = id, isParticipant = true })
+					end
+				end
+				if #recoveryWars > 0 then
+					result = { ok = true, code = "OK", alliance = { allianceId = allianceId, status = "DISSOLVED",
+						viewerRole = "", members = {}, recoveryOnly = true, wars = recoveryWars, claimWarId = recoveryWars[1].warId } }
+				end
+			end
+		end
 		if result.alliance ~= nil and data ~= nil then
 			result.alliance.claimWarId = ""
 			for _, war in ipairs(result.alliance.wars or {}) do

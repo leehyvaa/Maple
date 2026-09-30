@@ -225,7 +225,7 @@ script HeadquartersAlliancePresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ClaimAllianceWar(any facade)
 		local facadeView = facade
-		local allianceId = self:ResolveTarget(facade, "MEMBER")
+		local allianceId = self:ResolveTarget(facade, "CLAIM")
 		if allianceId == "" then return end
 		local bridge = facadeView:GetBridge()
 		if bridge ~= nil then
@@ -368,6 +368,17 @@ script HeadquartersAlliancePresenterLogic extends Logic
 		local facadeView = facade
 		if result ~= nil and result._allianceOwned ~= true then return end
 		if result == nil and alliance ~= facadeView.LatestAlliance then return end
+		if result ~= nil and result._allianceOperation == "GetAlliance" then
+			facadeView._T.allianceRecovery = nil
+			if alliance ~= nil and alliance.recoveryOnly == true then
+				facadeView._T.allianceRecovery = alliance
+				facadeView.AllianceBody.Text = "Unpaid alliance reward: " .. alliance.allianceId .. " / " .. alliance.claimWarId
+				return
+			end
+		end
+		if result ~= nil and result._allianceOperation == "AllianceWarClaim" and result.ok == true then
+			facadeView._T.allianceRecovery = nil
+		end
 		if result ~= nil and (result.dissolved == true or result._allianceOperation == "LeaveAlliance") then
 			facadeView.LatestAlliance = nil
 			facadeView.SelectedSuccessorPublicId = ""
@@ -511,6 +522,7 @@ script HeadquartersAlliancePresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string ResolveTarget(any facade, string purpose)
+		-- Resolves the requested alliance from the input or the current membership.
 		local view = facade
 		self:EnsureAllianceInput(view)
 		local input = view._T.allianceIdInput
@@ -521,12 +533,15 @@ script HeadquartersAlliancePresenterLogic extends Logic
 			id = entered
 		elseif purpose == "LOOKUP" then
 			id = entered ~= "" and entered or (view.LatestAlliance ~= nil and view.LatestAlliance.allianceId or "")
+		elseif purpose == "CLAIM" and view._T.allianceRecovery ~= nil
+			and entered == view._T.allianceRecovery.allianceId then
+			id = view._T.allianceRecovery.allianceId
 		elseif purpose == "JOIN" then
 			local selected = view._T.allianceLookup
 			if selected ~= nil and selected.allianceId == entered then id = selected.allianceId end
 		else
-			local member = view.LatestAlliance
-			if member ~= nil and member.viewerRole ~= nil and member.viewerRole ~= "" then id = member.allianceId end
+			local membership = view.LatestAlliance
+			if membership ~= nil and membership.viewerRole ~= nil and membership.viewerRole ~= "" then id = membership.allianceId end
 		end
 		if id == "" then view:ShowToast("생성할 ID를 입력하거나 가입할 연합을 조회해 주세요.") end
 		return id
@@ -588,7 +603,9 @@ script HeadquartersAlliancePresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string SelectClaimWarId(any facade)
 		local view = facade
-		local alliance = view.LatestAlliance
+		local recovery = view._T.allianceRecovery
+		local entered = isvalid(view._T.allianceIdInput) and (string.match(view._T.allianceIdInput.Text or "", "^%s*(.-)%s*$") or "") or ""
+		local alliance = recovery ~= nil and entered == recovery.allianceId and recovery or view.LatestAlliance
 		if alliance ~= nil and type(alliance.claimWarId) == "string" then return alliance.claimWarId end
 		-- Empty means the server chooses the oldest persisted participation without a personal receipt.
 		return ""
@@ -602,7 +619,15 @@ script HeadquartersAlliancePresenterLogic extends Logic
 		if (pending.timer or 0) > 0 then _TimerService:ClearTimer(pending.timer) end
 		pending.timer = 0
 		pending.busy = false
-		if result ~= nil and (result.ok == true or result.retryable == false) then
+		-- Only explicit, definitive failures release an intent. An unknown outcome retains its ID.
+		local terminal = result ~= nil and result.retryable ~= true and ({
+			MEMBER_NOT_FOUND = true, ALLIANCE_NOT_FOUND = true, ALLIANCE_DISSOLVED = true,
+			INVALID_AMOUNT = true, INVALID_REQUEST = true, GOLD_LOW = true,
+			INSUFFICIENT_GOLD = true, RESOURCE_LOW_gold = true, DONATION_AMOUNT_INVALID = true,
+			AMOUNT_INVALID = true, OPERATION_INVALID = true, OPERATION_FINGERPRINT_CONFLICT = true,
+			WALLET_KEY_INVALID = true, EXPEDITION_TOKEN_SHOP_ONLY = true, DONATION_COMPENSATED = true
+		})[result.code or ""] == true
+		if result ~= nil and (result.ok == true or terminal) then
 			view._T.allianceDonation = nil
 		end
 		if isvalid(view.DonateAllianceButton) then view.DonateAllianceButton.Enable = true end
