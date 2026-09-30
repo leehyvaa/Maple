@@ -145,7 +145,7 @@ Maker Workspace에서 두 이미지 항목은 `MyDesk/UIAssets/Currency`에 둔�
 
 ## 최초 실행·탐험 로딩
 
-임무·업적 목록 게이지도 `Assets/Loading/manifest.json`의 기존 bar RUID(`9c90236aa2d2448e9ebb0836e75025ed`, D3vBO)를 재사용한다. `tools/msw/builders/lib/objective_progress_bar.cjs`는 원본 2172×724 중 본체 영역 `(100, 323, 1972, 75)`를 게이지 폭×16px에 맞춰 배치하고 Mask로 투명 여백·광원을 자른다. Track은 Simple, Fill은 로딩바와 같은 수평 Filled이며 그림 폭을 진행률에 따라 줄이지 않는다. 원본 교체 시 이 본체 영역도 확인한다.
+임무·업적 목록 게이지는 `tools/msw/builders/lib/objective_progress_bar.cjs`가 바탕과 Fill에 1×1 PixelGUIRendererComponent를 붙이고 `QuestAchievementUILogic.UpdateProgressBar`가 불투명 단색으로 그린다. 바탕은 #344150, 채움은 #57C4AF이며 448×16px 바탕 안쪽에 2px 여백을 둔다. 기존 SpriteGUIRenderer는 비활성화하여 원본 그림의 흐릿한 가장자리·슬라이스 테두리를 사용하지 않는다. 출정 전투력·능력치 7개, 정비 충성도·성장 확률 7개, 설정 음량 슬라이더 3개는 기존 단색 Sliced 채움이며 `ui_progress_policy.cjs`가 프로젝트 UIBuilder 저장 시 재적용한다. 로딩바는 기존 그림을 유지하고 `IllustratedLoadingLogic.SetProgress`가 해당 RUID의 본체 x=100, 폭=1972(전체 2172) 기준으로 FillAmount를 보정한다.
 
 테마 그림은 `Assets/Loading/`의 PNG와 manifest를 참조하고 `LoadingScreenData.csv`의 RUID를 교체한다. 월드 그룹 D3vBO의 리소스를 사용한다. 현재 고유 그림은 3종으로 원본(1672×941)과 PHONE/TABLET 축소본 6장을 보유한다. 축소본은 `SourceAssets/Selected_Loading_Resized/`에 있고 그룹 RUID는 manifest에 기록한다. 로딩 배경은 `phoneRuid`(960×540)·`tabletRuid`(1280×720)·원본 `ruid`(1672×941)를 화면 크기에 따라 3단계로 선택한다. 유효 가로폭은 min(ScreenWidth, ScreenHeight×16/9)이며 첫 선택은 1440px 이하 PHONE, 1440px 초과·1840px 미만 TABLET, 1840px 이상 ORIGINAL이다. 표시 중 0.2초마다 크기를 확인하고 약 0.3초 이상 안정된 뒤 PHONE→TABLET는 1560px 초과, TABLET→PHONE은 1320px 미만에서 교체한다. ORIGINAL 승급은 1880px 이상, ORIGINAL에서 축소본으로 전환은 1760px 미만이다(1320px 미만이면 PHONE으로 직접 전환). 새 이미지를 preload한 뒤 교체하며 실패하면 기존 이미지를 유지하고 2초 후 재시도한다. 세션·크기 변경으로 오래된 응답을 무효화하고 팁·진행률·최소 표시시간은 초기화하지 않는다. 사용자 선택 원본은 SourceAssets/party_10_forest.png, party_08_snow.png, party_10_ruins.png다. FOREST는 포레스트10, SNOW는 스노우8, RUINS는 루인10을 사용하고 LAVA·CANYON은 루인10 RUID를 임시 공유한다. 기존 5개 RUID는 사용 목록에서 제외했다. 배경에 팁·진행바를 굽지 않고 하단 약 18%에 별도 UI로 표시한다. RUID를 바꾸면 카탈로그 생성기의 기본값과 UI 빌더의 기본 숲 RUID도 함께 갱신한다. 로딩바·레이아웃은 `tools/msw/builders/build_illustrated_loading_ui.cjs`로 수정하며 bar preload RUID도 `IllustratedLoadingLogic`과 동기화한다. 생성 프롬프트는 `Assets/Loading/README.md`에 기록했다.
 
@@ -260,7 +260,7 @@ L 화면은 텍스트 `<` 뒤로가기와 조건부 집 모양 홈 버튼을 사
 
 ## 스킬 아이콘 검토
 
-현행 고유 50단계와 몬스터 스킬 151종은 서로 다른 32×32 정적 sprite 201개를 사용한다. 정상 공식 아이콘 151개는 유지하고 애니메이션 미리보기 50개는 `Assets/UI/SkillIcons/manifest.json`의 전용 생성 PNG·그룹 D3vBO RUID로 교체했다. 전체 스킬별 판정은 `Assets/UI/SkillIcons/audit.json`이다. `master/skill_icons.json`에는 스킬별 원본 팩·이름·RUID·PNG 해시가 기록되어 있다. `node tools/msw/builders/build_skill_icon_review.cjs`는 두 런타임 CSV와 출처 매핑, PNG 파일의 일치·중복을 검사하고 `output/skill-icon-review/index.html`을 생성한다. HTML에서 효과·아이콘 비교, 교체 표시·메모·검토 JSON 내보내기를 지원한다. 이 배정은 기존 `GetPresentation`/`GetSkillVisual` 반환값과 패시브 아이콘에 반영되며, 개별 게임 UI의 아이콘 슬롯 추가와는 별개다.
+현행 고유 50단계와 몬스터 스킬 151종은 서로 다른 32×32 정적 sprite 201개를 사용한다. 정상 공식 아이콘 151개는 유지하고 애니메이션 미리보기 50개는 `Assets/UI/SkillIcons/manifest.json`의 전용 생성 PNG·그룹 D3vBO RUID로 교체했다. 전용 생성 50종과 공용 18종은 큰 단일 사물/흰 인물·굵은 외곽선·2~3단계 명암·최소 장식으로 다시 제작하며 실제 32px 검수를 거친다. 전체 스킬별 판정은 `Assets/UI/SkillIcons/audit.json`이다. `master/skill_icons.json`에는 스킬별 원본 팩·이름·RUID·PNG 해시가 기록되어 있다. `node tools/msw/builders/build_skill_icon_review.cjs`는 두 런타임 CSV와 출처 매핑, PNG 파일의 일치·중복을 검사하고 `output/skill-icon-review/index.html`을 생성한다. HTML에서 효과·아이콘 비교, 교체 표시·메모·검토 JSON 내보내기를 지원한다. 이 배정은 기존 `GetPresentation`/`GetSkillVisual` 반환값과 패시브 아이콘에 반영되며, 개별 게임 UI의 아이콘 슬롯 추가와는 별개다.
 
 ## 정비 스킬 슬롯과 툴팁
 

@@ -30,7 +30,7 @@ L 뒤로가기는 `UIScreenDismissLogic:Back()` 또는 실제 뒤로가기 버�
 ### 0.1 비동기 전환 완료 뒤 소유권을 판정한다
 
 현재 등록된 일반 Navigate 액션은 크기와 관계없이
-`PREPARING → CROSS_FADING → IDLE` 순차 교체(`CROSS_FADE_BEGIN ... simultaneous=false duration=<초> gated=<bool>`)를 비동기로 거친다. 전환 중에는 이전 시각 루트가 추가로 활성화될 수 있으며 입력은 잠긴다. 완료 뒤 기존 활성 루트 개수 불변식으로 복귀한다. `gated=true`이면 새 화면의 읽기를 기다리는 `DE-UI FADE_GATE_HOLD`가 먼저 나오고, 준비 로그(예: `MAINTENANCE_READY_BEFORE_FADE waited=<초>`) 또는 상한 초과 `FADE_GATE_CAPPED` 뒤에 교체가 진행된다. 정비 진입은 캐시 미리보기가 있으면 `DE-MAINT CACHED_PREVIEW`가 route 중에 먼저 나오고 보류하지 않는다. 따라서
+`PREPARING → CROSS_FADING → IDLE` 순차 교체(`CROSS_FADE_BEGIN ... simultaneous=false duration=<초> gated=<bool>`)를 비동기로 거친다. 전환 중에는 이전 시각 루트가 추가로 활성화될 수 있으며 입력은 잠긴다. 완료 뒤 기존 활성 루트 개수 불변식으로 복귀한다. `gated=true`이면 새 화면의 읽기를 기다리는 `DE-UI FADE_GATE_HOLD`가 먼저 나오고, 준비 로그(예: `DISPATCH_RETURN_READY_BEFORE_FADE waited=<초>`) 또는 상한 초과 `FADE_GATE_CAPPED` 뒤에 교체가 진행된다. 정비·창고·상점은 보류하지 않는다(`gated=false`). 카드는 전환 완료 뒤 순차로 채워지므로, 카드 내용을 확인하려면 `TRANSITION_DONE` 다음의 `DE-UI PROGRESSIVE_FILL_DONE owner=<SHOP|MANAGEMENT_GALLERY|WAREHOUSE_EQUIPMENT|WAREHOUSE_STORAGE>`까지 기다린다. 정비 진입은 캐시 미리보기가 있으면 `DE-MAINT CACHED_PREVIEW ... deferred=true`가 route 중에 먼저 나오고, 정비의 Load 조회(`DE-OPT CLIENT_SNAPSHOT_CACHE_HIT|MISS`)는 `TRANSITION_DONE` 뒤에 나온다. 따라서
 `Navigate()` 직후 같은 실행문에서 `CurrentLayer`/`CurrentScreen`을 찍으면 이전 화면을
 관찰할 수 있다. 이는 진입 실패의 증거가 아니다.
 
@@ -65,6 +65,7 @@ L 뒤로가기는 `UIScreenDismissLogic:Back()` 또는 실제 뒤로가기 버�
 
 - 기본 화면: `DE-UI OWNER_INVARIANT_OK layer=BASE ... modalCount=0`
 - 독립 모달: `DE-UI OWNER_INVARIANT_OK layer=MODAL ... modalCount=1`
+- 본부 위 화면(본부에서 연 스카우트·우편함·임무·이벤트·설정·원정대 프로필·정비하기·대원 상세·외형·창고·상점): 입력이 막힌 본부가 아래에 남으므로 `modalCount=2`
 
 고정 문자열이 아니라 `CountEnabledModalRoots()`의 실측값이다. 기대값과 다르면
 `DE-UI OWNER_INVARIANT_FAIL`이, 등록 경로를 찾지 못하면 `DE-UI ROOT_MISSING`이 출력된다.

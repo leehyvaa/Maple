@@ -546,7 +546,7 @@ Maker Play에서 본부의 **스킬 시연** 버튼으로 같은 씬의 `SkillSh
 
 ### 현행 스킬 아이콘
 
-고유 50단계와 몬스터 스킬 151종은 `iconRuid`에 서로 다른 32×32 정적 sprite를 사용합니다. 고유 50종과 정상 공식 아이콘 101종은 유지하며, 애니메이션 미리보기였던 50종은 고유스킬의 둥근 사각 테두리·밝은 내부 배경·픽셀 화풍·그림 비율을 참고한 전용 생성 아이콘으로 교체했습니다. 바깥 모서리는 PNG 알파를 사용하고 그룹 D3vBO에 등록합니다. 시전·타격 animationclip은 별도로 유지하며 전체 201종에서 아이콘 RUID·PNG 해시 중복과 애니메이션 아이콘을 금지합니다. 정적 원본은 `master/skill_icons.json`과 `Assets/UI/SkillIcons/manifest.json`, 시전·타격 자료는 `master/monster_skill_animations.json`이 소유합니다. `Assets/UI/SkillIcons/audit.json`과 `output/skill-icon-review/index.html`에서 스킬별 검토 결과 및 이름·효과·아이콘을 확인할 수 있습니다.
+고유 50단계와 몬스터 스킬 151종은 `iconRuid`에 서로 다른 32×32 정적 sprite를 사용합니다. 고유 50종과 정상 공식 아이콘 101종은 유지하며, 애니메이션 미리보기였던 50종은 고유스킬의 둥근 사각 테두리·밝은 내부 배경·픽셀 화풍·그림 비율을 참고한 전용 생성 아이콘으로 교체했습니다. 바깥 모서리는 PNG 알파를 사용하고 그룹 D3vBO에 등록합니다. 중심 그림은 장화·방패·날개·배터리·망치 같은 큰 단일 사물 또는 흰 인물로 구성하고, 굵은 외곽선과 2~3단계 명암을 사용합니다. 잔무늬와 입자는 없애고 주변 효과는 1~2개로 제한하며 실제 32px 크기에서도 모티프를 식별하도록 검수합니다. 시전·타격 animationclip은 별도로 유지하며 전체 201종에서 아이콘 RUID·PNG 해시 중복과 애니메이션 아이콘을 금지합니다. 정적 원본은 `master/skill_icons.json`과 `Assets/UI/SkillIcons/manifest.json`, 시전·타격 자료는 `master/monster_skill_animations.json`이 소유합니다. `Assets/UI/SkillIcons/audit.json`과 `output/skill-icon-review/index.html`에서 스킬별 검토 결과 및 이름·효과·아이콘을 확인할 수 있습니다.
 
 ### 몬스터·스킬 병합 (2026-09-29)
 
