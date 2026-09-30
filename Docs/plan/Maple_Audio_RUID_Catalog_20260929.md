@@ -2,7 +2,9 @@
 
 작성: 2026-09-29. 코드 반영: 2026-09-30. AudioCueData·BGMTrackData와 클라이언트 재생 경로를 연결했다. 호스트 회귀 검증과 Maker 실제 청취·빌드 검증은 구분한다.
 
-공식 MSW 리소스 검색 API를 msw-search 래퍼로 조회하고, 공통/BGM 후보와 스킬 원본 팩을 상세 조회하여 존재·오디오 유형·길이를 확인했다. 현재 AudioCueData의 고유 효과음은 185개이며, 아래 표는 공통 효과음과 BGM의 대표 목록이다. 전체 효과음 출처는 `../Assets/AudioCueSources.json`에 기록한다. 누락 0건. 검색 설명과 길이를 기준으로 고른 **청취 전 후보**이며 실제 음질·음량·루프 연결부·기기별 재생은 Maker에서 확인해야 한다. 표의 한글 이름은 이 게임에서의 추천 용도다. 원작 곡명이나 특정 보스의 원작 전용 OST라는 의미가 아니다. API가 반환한 식별자는 별도로 기록했다. SNOW_BGM과 LUCID_BGM은 같은 기괴한 벨·현악 분위기의 후보를 공유한다.
+공식 MSW 리소스 검색 API를 msw-search 래퍼로 조회하고, 공통/BGM 후보와 스킬 원본 팩을 상세 조회하여 존재·오디오 유형·길이를 확인했다. 현재 AudioCueData의 고유 효과음은 188개이며, 아래 표는 공통 효과음과 BGM의 대표 목록이다. 전체 효과음 출처는 `../Assets/AudioCueSources.json`에 기록한다. 누락 0건. 검색 설명과 길이를 기준으로 고른 **청취 전 후보**이며 실제 음질·음량·루프 연결부·기기별 재생은 Maker에서 확인해야 한다. 표의 한글 이름은 이 게임에서의 추천 용도다. 원작 곡명이나 특정 보스의 원작 전용 OST라는 의미가 아니다. API가 반환한 식별자는 별도로 기록했다. SNOW_BGM과 LUCID_BGM은 같은 기괴한 벨·현악 분위기의 후보를 공유한다.
+
+2026-09-30 공통 효과음 재선정: 기존 승리음은 DEFEAT에 이관하고 VICTORY·UI_REWARD_FANFARE는 새 팡파르를 공유한다. COIN_PICKUP·LOOT_PICKUP, 상태 분류의 BUFF_APPLY·DEBUFF_APPLY·HEAL_BUFF, 버튼 분류의 나머지 9개 고정 cue를 교체했다. UI_CODEX_OPEN·UI_PANEL_SLIDE·UI_REPORT_OPEN은 유지한다. 각 cue의 sourceLabel과 occupancyMs는 새 공식 음원 설명·길이를 반영한다. 스킬별 603개 phase cue와 동적 RUID 슬롯은 그대로다.
 
 ## 추천 구성
 
@@ -21,29 +23,29 @@
 
 | 문서 키 / 추천 위치 | RUID · 공식 조회 | 유형 / 길이 | 검색 식별자 |
 |---|---|---|---|
-| `UI_CLICK` · 일반 버튼·탭·선택 | [`77f8f5d732c34acaa42edcb85cc86c30`](https://maplestoryworlds-resourcesearch-new.nexon.com/api/v3/resources/77f8f5d732c34acaa42edcb85cc86c30) | effect / 0.392초 | UI 버튼을 클릭하거나 메뉴를 탐색할 때 발생하는 짧고 명료한 클릭음 |
-| `UI_CONFIRM` · 확인·완료 | [`5d97cd7b9927442987667fde4fbb3c4a`](https://maplestoryworlds-resourcesearch-new.nexon.com/api/v3/resources/5d97cd7b9927442987667fde4fbb3c4a) | effect / 0.261초 | 밝고 긍정적인 느낌의 UI 확인 또는 성공 효과음 |
-| `UI_BACK` · 닫기·취소·뒤로 | [`15064f1b31974a629387d617746b0140`](https://maplestoryworlds-resourcesearch-new.nexon.com/api/v3/resources/15064f1b31974a629387d617746b0140) | effect / 0.810초 | 메뉴 취소 또는 뒤로 가기 시 발생하는 시스템 UI 효과음 |
-| `UI_ERROR` · 불가·오류 | [`174d501eccd04eadbd6c6411d4ade7e7`](https://maplestoryworlds-resourcesearch-new.nexon.com/api/v3/resources/174d501eccd04eadbd6c6411d4ade7e7) | effect / 0.888초 | 짧고 날카로운 전자음으로, UI 오류나 경고 상황에 적합한 효과음 |
+| `UI_CLICK` · 일반 버튼·탭·선택 | [`30544f19c0c249abbb5df77ae74d00de`](https://maplestoryworlds-resourcesearch-new.nexon.com/api/v3/resources/30544f19c0c249abbb5df77ae74d00de) | effect / 0.444초 | UI 메뉴를 선택하거나 버튼을 누를 때 발생하는 짧고 부드러운 클릭음 |
+| `UI_CONFIRM` · 확인·완료 | [`3d7ff5f7fb2649c89492863db3836d9e`](https://maplestoryworlds-resourcesearch-new.nexon.com/api/v3/resources/3d7ff5f7fb2649c89492863db3836d9e) | effect / 0.313초 | 깔끔하고 밝은 톤의 UI 알림 또는 확인 효과음 |
+| `UI_BACK` · 닫기·취소·뒤로 | [`c7956414a0054d2fb44a8b653429a7da`](https://maplestoryworlds-resourcesearch-new.nexon.com/api/v3/resources/c7956414a0054d2fb44a8b653429a7da) | effect / 0.601초 | 창을 닫거나 동작을 취소할 때 들리는 시스템 UI 효과음 |
+| `UI_ERROR` · 불가·오류 | [`81122a7025f84ffbb31b3989476ba080`](https://maplestoryworlds-resourcesearch-new.nexon.com/api/v3/resources/81122a7025f84ffbb31b3989476ba080) | effect / 0.679초 | 짧고 반복적인 전자음 형태의 UI 알림 또는 경고음 |
 | `NODE_PULSE` · 노드 이동 저음 박동 | [`679058617e7348678bd407ba90f09217`](https://maplestoryworlds-resourcesearch-new.nexon.com/api/v3/resources/679058617e7348678bd407ba90f09217) | effect / 1.608초 | 긴장감을 조성하는 규칙적인 심장 박동 소리 |
 | `BOSS_WARNING` · 보스 조우 경고 | [`3cdc73c172554d19916e01328a8ddaff`](https://maplestoryworlds-resourcesearch-new.nexon.com/api/v3/resources/3cdc73c172554d19916e01328a8ddaff) | effect / 2.011초 | 거대한 몬스터가 낮게 으르렁거리는 듯한 위협적인 소리 |
 | `MELEE_SWING` · 근접 평타 휘두르기 | [`d2412f8c15ad404081786334ff9a9b43`](https://maplestoryworlds-resourcesearch-new.nexon.com/api/v3/resources/d2412f8c15ad404081786334ff9a9b43) | effect / 0.758초 | skill/40000.img/skill/400004129 _audio/Use |
 | `RANGED_RELEASE` · 원거리 평타 발사 | [`cd8bf4312b064b8780f1f59f0acec8ed`](https://maplestoryworlds-resourcesearch-new.nexon.com/api/v3/resources/cd8bf4312b064b8780f1f59f0acec8ed) | effect / 1.149초 | skill/6410.img/skill/64101002 _audio/Use |
 | `MAGIC_RELEASE` · 마법 평타 발사 | [`5fd9ddc5564648d1bffc21f3407ecf51`](https://maplestoryworlds-resourcesearch-new.nexon.com/api/v3/resources/5fd9ddc5564648d1bffc21f3407ecf51) | effect / 0.810초 | skill/200.img/skill/2001008 _audio/Use |
 | `BASIC_HIT` · 평타 실제 타격 | [`1f863d10464c4d21be427f14ecf59e12`](https://maplestoryworlds-resourcesearch-new.nexon.com/api/v3/resources/1f863d10464c4d21be427f14ecf59e12) | effect / 0.522초 | skill/131.img/skill/1311012 _audio/Hit |
-| `HEAL_BUFF` · 체력 회복·정화 | [`4b30c20fe39447409fd6a13d5a792669`](https://maplestoryworlds-resourcesearch-new.nexon.com/api/v3/resources/4b30c20fe39447409fd6a13d5a792669) | effect / 0.522초 | skill/230.img/skill/2301002 _audio/Hit |
+| `HEAL_BUFF` · 체력 회복·정화 | [`f007cd8dd7f54bceb0e223b47a6487be`](https://maplestoryworlds-resourcesearch-new.nexon.com/api/v3/resources/f007cd8dd7f54bceb0e223b47a6487be) | effect / 1.071초 | 마법적인 에너지가 공명하며 반짝이는 느낌의 스킬 효과음 |
 | `MANA_MAGIC` · 마나 회복·충전 | [`ab4202ad4cac42a397a120a335bb038f`](https://maplestoryworlds-resourcesearch-new.nexon.com/api/v3/resources/ab4202ad4cac42a397a120a335bb038f) | effect / 0.888초 | skill/200.img/skill/2001008 _audio/Hit |
 | `SHIELD_BLOCK` · 보호막·방어 | [`1b1981304dbf4956af61f3462fa779f4`](https://maplestoryworlds-resourcesearch-new.nexon.com/api/v3/resources/1b1981304dbf4956af61f3462fa779f4) | effect / 0.340초 | skill/40000.img/skill/400001011 _audio/Hit |
 | `FIRE_BURST` · 화염·스택 폭발 | [`7e62c74fe418413cb5b85d191fcc1f53`](https://maplestoryworlds-resourcesearch-new.nexon.com/api/v3/resources/7e62c74fe418413cb5b85d191fcc1f53) | effect / 0.888초 | skill/210.img/skill/2101004 _audio/Hit |
 | `ICE_BREAK` · 얼음·빙결 타격 | [`768c8b964e154866b2c79dafc1215d17`](https://maplestoryworlds-resourcesearch-new.nexon.com/api/v3/resources/768c8b964e154866b2c79dafc1215d17) | effect / 0.653초 | skill/220.img/skill/2201008 _audio/Hit |
 | `ELECTRIC_PROC` · 전기·방전 발동 | [`e8e38d3aaf5e4d5c9f9d735e92679835`](https://maplestoryworlds-resourcesearch-new.nexon.com/api/v3/resources/e8e38d3aaf5e4d5c9f9d735e92679835) | effect / 0.940초 | skill/220.img/skill/2201005 _audio/Hit |
 | `POISON_APPLY` · 독·액체 효과 | [`fbc82c9f2524497c81aea0a647043ab9`](https://maplestoryworlds-resourcesearch-new.nexon.com/api/v3/resources/fbc82c9f2524497c81aea0a647043ab9) | effect / 0.549초 | skill/211.img/skill/2111003 _audio/Hit |
-| `DEBUFF_APPLY` · 약화·봉인·저주 | [`89eeb688735c497685dee847e7d15b62`](https://maplestoryworlds-resourcesearch-new.nexon.com/api/v3/resources/89eeb688735c497685dee847e7d15b62) | effect / 0.784초 | skill/800025.img/skill/80002538 _audio/Use |
-| `BUFF_APPLY` · 강화 버프 | [`5747e3f2e5ca46c1bd419366476bc92c`](https://maplestoryworlds-resourcesearch-new.nexon.com/api/v3/resources/5747e3f2e5ca46c1bd419366476bc92c) | effect / 0.653초 | 캐릭터의 능력치가 상승하거나 버프가 적용될 때 발생하는 반짝이는 마법 효과음 |
-| `LOOT_PICKUP` · 아이템 획득 | [`f399837e702843abb2c8196829101982`](https://maplestoryworlds-resourcesearch-new.nexon.com/api/v3/resources/f399837e702843abb2c8196829101982) | effect / 0.522초 | 필드에 떨어진 아이템을 획득할 때 발생하는 짧고 경쾌한 효과음 |
-| `COIN_PICKUP` · 재화 수령 | [`db714ec55d304c1ba5ad5298cf445c25`](https://maplestoryworlds-resourcesearch-new.nexon.com/api/v3/resources/db714ec55d304c1ba5ad5298cf445c25) | effect / 1.488초 | 동전이나 금속 조각이 부딪히며 나는 짤랑거리는 소리 |
-| `VICTORY` · 승리·성장·희귀 보상 | [`43d1aef974a9473aaf2efdb6edb18477`](https://maplestoryworlds-resourcesearch-new.nexon.com/api/v3/resources/43d1aef974a9473aaf2efdb6edb18477) | effect / 2.448초 | 레벨 업이나 퀘스트 완료 시 사용되는 밝고 웅장한 오케스트라 팡파르 소리 |
-| `DEFEAT` · 패배·실패 | [`9c5f07d0b623496fa8babf05dee4b941`](https://maplestoryworlds-resourcesearch-new.nexon.com/api/v3/resources/9c5f07d0b623496fa8babf05dee4b941) | effect / 3.109초 | 전투 패배 종결음 |
+| `DEBUFF_APPLY` · 약화·봉인·저주 | [`13c63fa45ad543c8889003b5b9bc7a63`](https://maplestoryworlds-resourcesearch-new.nexon.com/api/v3/resources/13c63fa45ad543c8889003b5b9bc7a63) | effect / 1.045초 | 어둡고 신비로운 분위기의 저음 마법 파동 소리 |
+| `BUFF_APPLY` · 강화 버프 | [`a0886159306c47b7973b03898ed5b8f7`](https://maplestoryworlds-resourcesearch-new.nexon.com/api/v3/resources/a0886159306c47b7973b03898ed5b8f7) | effect / 0.888초 | 캐릭터의 능력치가 상승하거나 버프가 적용될 때 발생하는 신비롭고 반짝이는 마법 효과음 |
+| `LOOT_PICKUP` · 아이템 획득 | [`2a53d01240cf4a7892a920b7f51d0316`](https://maplestoryworlds-resourcesearch-new.nexon.com/api/v3/resources/2a53d01240cf4a7892a920b7f51d0316) | effect / 0.366초 | 반짝이는 느낌의 마법적인 UI 알림음 또는 아이템 획득 효과음 |
+| `COIN_PICKUP` · 재화 수령 | [`110f1ed7081c40669be64a4e6bc52319`](https://maplestoryworlds-resourcesearch-new.nexon.com/api/v3/resources/110f1ed7081c40669be64a4e6bc52319) | effect / 0.470초 | 동전이나 작은 금속 물체를 획득할 때 발생하는 짤랑거리는 소리 |
+| `VICTORY` · 승리·성장·희귀 보상 | [`655fec4efe3643d88eac1c686e5af922`](https://maplestoryworlds-resourcesearch-new.nexon.com/api/v3/resources/655fec4efe3643d88eac1c686e5af922) | effect / 3.892초 | 레벨 업이나 퀘스트 완료 시 재생되는 밝고 경쾌한 팡파르 효과음 |
+| `DEFEAT` · 패배·실패 | [`43d1aef974a9473aaf2efdb6edb18477`](https://maplestoryworlds-resourcesearch-new.nexon.com/api/v3/resources/43d1aef974a9473aaf2efdb6edb18477) | effect / 2.448초 | 레벨 업이나 퀘스트 완료 시 사용되는 밝고 웅장한 오케스트라 팡파르 소리 (요청에 따라 기존 승리음을 패배에 재배정) |
 | `HOME_BGM` · 본부·정비 | [`8d329b0f7c38425ea3865dd805facea9`](https://maplestoryworlds-resourcesearch-new.nexon.com/api/v3/resources/8d329b0f7c38425ea3865dd805facea9) | bgm / 74.162초 | sound-304 |
 | `NODE_BGM` · 탐험 노드 기본 긴장 | [`fec06ea8a4a943279acfdba9a1f3a1f8`](https://maplestoryworlds-resourcesearch-new.nexon.com/api/v3/resources/fec06ea8a4a943279acfdba9a1f3a1f8) | bgm / 94.981초 | sound-594 |
 | `NODE_DANGER_BGM` · 고위험 노드·보스 접근 | [`732c8aeac0624d21bdcfc89bc6244105`](https://maplestoryworlds-resourcesearch-new.nexon.com/api/v3/resources/732c8aeac0624d21bdcfc89bc6244105) | bgm / 144.065초 | sound-237 |

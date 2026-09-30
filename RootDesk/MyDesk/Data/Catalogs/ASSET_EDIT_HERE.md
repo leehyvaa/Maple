@@ -298,6 +298,8 @@ UI.DISPATCH_CHOICE.DISABLED는 비개방 변이 던전의 회색 버튼 표면�
 
 `BGMTrackData.csv`는 19개 상태/19행이다. EXPLORATION은 긴장감 있는 노드 지도, NODE_DANGER는 침략/폐쇄 경고/보스 노드, THEME_*는 5테마 활동 장면, COMBAT/BOSS/COMBAT_LOTUS·DAMIEN·LUCID·WILL은 전투다. 배경 음악은 BGMStateLogic만 재생한다. 볼륨 설정의 master/bgm/sfx와 페이드 중 음소거를 유지한다. 프로젝트 음량과 별개로 Maker Edit > Preferences > 사운드의 배경음악·효과음 켜기가 해제되면 실제 출력은 무음이다. IsPlayBGM=true만으로 가청 출력을 판정하지 않는다. RUID 출처·용도·청취 체크는 `Docs/plan/Maple_Audio_RUID_Catalog_20260929.md`를 따른다.
 
+2026-09-30 공통 효과음 재선정: 기존 승리음은 DEFEAT에 이관하고 VICTORY·UI_REWARD_FANFARE는 새 팡파르를 공유한다. COIN_PICKUP·LOOT_PICKUP, 상태 분류의 BUFF_APPLY·DEBUFF_APPLY·HEAL_BUFF, 버튼 분류의 나머지 9개 고정 cue를 교체했다. UI_CODEX_OPEN·UI_PANEL_SLIDE·UI_REPORT_OPEN은 유지한다. 각 cue의 sourceLabel과 occupancyMs는 새 공식 음원 설명·길이를 반영한다. 스킬별 603개 phase cue와 동적 RUID 슬롯은 그대로다.
+
 사운드 시연(2026-09-30): Maker 홈의 `사운드 시연` 버튼은 `Navigate("OPEN_SOUND_SHOWCASE")`로 연다. `SoundShowcaseCatalogLogic`은 활성 AudioCueData·MonsterVisualData·BGMTrackData를 읽어 효과음·스킬·몬스터·배경음악 목록을 만든다. 효과음은 버튼·알림(UI), 타격(COMBAT), 속성 마법(MAGIC), 회복·상태(STATUS), 보상·결과(REWARD), 환경·경고(AMBIENT)로, 스킬은 사용/적중/발동으로, 몬스터는 공격/피격/사망으로 다시 분류한다. 이름·키·원본 음원 이름 검색, 이전·다음, 재생·정지·반복·시연 음량을 제공하고 상세에 원본 음원명을 표시한다. 별도 SoundComponent가 효과음 하나를 재생하고 BGMStateLogic이 배경음악을 단독 소유한다. 시연 중 일반 cue와 배경음악을 중지하며 최종 출력은 기존 master/bgm/sfx 설정에 시연 음량을 곱한다. 선택·분류 변경 및 화면 이탈은 로딩 중인 소리도 취소한다. 홈 복귀는 음악을 복원하고 세션 종료는 재시작하지 않는다. 공개 플레이에서는 진입하지 않는다.
 
 ## 전투 버프·디버프·스택 아이콘 (2026-09-29)
