@@ -199,6 +199,16 @@ script ManualExplorationApplicationLogic extends Logic
 			return self:Failure("DOMAIN_MISSING", "", expectedVersion)
 		end
 			local persisted = runState:GetData()
+			-- Only the exact committed abandon request may read its closure again.
+			local closure = persisted ~= nil and persisted.lastEphemeralClosure or nil
+			if (command == "CANCEL_RUN" or command == "ABANDON_RUN") and persisted ~= nil
+				and persisted.state == "NONE" and persisted.lastActionKind == "EPHEMERAL_ABANDON"
+				and closure ~= nil and closure.kind == "ABANDON" and closure.runId == runId
+				and persisted.ownerProfileCode == player.ProfileCode and persisted.lastActionId == clientActionId then
+				local duplicate = runState:Success(persisted.run, persisted.version, false)
+				duplicate.abandoned, duplicate.refunded, duplicate.ephemeral, duplicate.duplicate = true, false, true, true
+				return self:Result(duplicate)
+			end
 			local ephemeral = runState.IsEphemeralHeader ~= nil and runState:IsEphemeralHeader(persisted) and persisted.run.runId == runId
 			local previous = ephemeral and runState:GetAuthoritativeRunData(runId) or persisted
 			if ephemeral and previous == nil then return self:Failure("EPHEMERAL_RUN_NOT_AVAILABLE", "", persisted.version or expectedVersion) end
@@ -218,13 +228,26 @@ script ManualExplorationApplicationLogic extends Logic
 			end
 			if ephemeral then
 				if command == "CANCEL_RUN" or command == "ABANDON_RUN" then
-					local work = _PersistenceUnitOfWorkLogic:Begin(owner, {
+					local match = _LeagueApplicationSupportLogic:ResolveManualAbandonMatch(owner, previous.run)
+					if not match.ok then return self:Failure(match.code, "", expectedVersion) end
+					local participants = {
 						{ target = runState, domainKey = _PersistenceDomainRegistryLogic.ActiveRunKey },
-						{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey } })
+						{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey } }
+					if match.league ~= nil then
+						table.insert(participants, { target = match.league, domainKey = _PersistenceDomainRegistryLogic.LeagueKey })
+					end
+					local work = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
 					if not work.ok then return self:Failure(work.code, "", expectedVersion) end
 					local abandoned = runState:PrepareEphemeralAbandon(player.ProfileCode, runId, expectedVersion, clientActionId)
 					if not abandoned.ok then _PersistenceUnitOfWorkLogic:Rollback(work); return self:Result(abandoned) end
 					characters:ClearRunLock(runId)
+					if match.league ~= nil then
+						local forfeited = _LeagueApplicationSupportLogic:ForfeitMatch(owner, "MANUAL_ABANDON")
+						if not forfeited.ok then
+							_PersistenceUnitOfWorkLogic:Rollback(work)
+							return self:Failure(forfeited.code, "", expectedVersion)
+						end
+					end
 					local committed = _PersistenceUnitOfWorkLogic:Commit(work, { reason = "EPHEMERAL_ABANDON", forceSave = false })
 					if not committed.ok then
 						abandoned.ok, abandoned.code, abandoned.mutated = false, "SAVE_FAILED", false

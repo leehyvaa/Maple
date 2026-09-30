@@ -21,10 +21,13 @@ script PendingJobSupportLogic extends Logic
 			bossHp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP"),
 			portOpenTick = _ExplorationRuleCatalogLogic:GetPortOpenTick(dungeon.grade),
 			weeklySeed = weeklySeed, weeklyMutation = _AsyncSnapshotLogic:CopyValue(weeklyMutation) }
+		local frozenRivals = _AsyncSnapshotLogic:CopyValue(matchedRivals)
+		frozenRivals.schemaVersion = 2
+		frozenRivals.targetCount = #(frozenRivals.parties or {})
 		return { schemaVersion = 1, snapshotRuleVersion = "auto-snapshot-v4",
 			userId = publicOwnerId, squadId = active.squadId, memberIds = active.memberIds, combatants = snapshots,
 			partyCount = _ManualExplorationLogic:GetPartyCountForDungeon(dungeon),
-			rivalRoster = matchedRivals.parties,
+			rivalRoster = frozenRivals,
 			rivalMatchSummary = { userCount = matchedRivals.userCount,
 				generatedCount = matchedRivals.npcCount, bandCounts = matchedRivals.bandCounts },
 			dungeonTheme = dungeon.themeId, dungeonGrade = dungeon.grade,
@@ -175,18 +178,7 @@ script PendingJobSupportLogic extends Logic
 		local weeklySeed = _CalendarRuleCatalogLogic:GetUtcWeekIndex(nowUtcMs)
 		local weeklyMutation = _MutationDifficultyPolicyLogic:BuildEnvironmentMutation(frozenMutationConfig)
 		local jobId = "auto:" .. _UtilLogic:NewGuid()
-		local dungeonLayout = _AutoExplorationLogic:BuildDungeonLayoutSnapshotForSession(rivalBuild.jobSeed, dungeon, jobId)
-		if rivalBuild.matchedRivals.matchingRule == "LEAGUE_LOADOUT_V3" then
-			local leagueDungeon = _MasterDataValueLogic:CopyValue(dungeon)
-			local count = 1 + #rivalBuild.matchedRivals.parties
-			local graph = _DungeonCatalogLogic:GetGraph(dungeon.nodeMapId)
-			if graph == nil or #graph.startOrder < count then graph = _DungeonCatalogLogic:GetGraphForPartyCount(count) end
-			if graph == nil then return { ok = false, code = "LEAGUE_GRAPH_MISSING", mutated = false } end
-			leagueDungeon.nodeMapId = graph.graphId
-			leagueDungeon.partyCount = count
-			dungeonLayout = _AutoExplorationLogic:BuildDungeonLayoutSnapshotForSession(rivalBuild.jobSeed, leagueDungeon, jobId)
-			dungeonLayout.partyCount = count
-		end
+		local dungeonLayout = self:SupportBuildAutoDungeonLayout(rivalBuild.jobSeed, dungeon, jobId, rivalBuild.matchedRivals)
 		if dungeonLayout.invalid == true then return { ok = false,
 			code = dungeonLayout.code or "NODE_LAYOUT_INVALID", mutated = false } end
 		dungeonLayout.weeklySeed = weeklySeed
@@ -230,6 +222,24 @@ script PendingJobSupportLogic extends Logic
 		return { ok = true, code = "OK", mutated = true, job = persisted.job, publicSnapshot = rivalBuild.publicSnapshot,
 			payloadJson = persisted.payloadJson, data = persisted.data,
 			ephemeralToken = persisted.ephemeralToken, storageModel = persisted.storageModel }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportBuildAutoDungeonLayout(integer seed, table dungeon, string layoutId, table matchedRivals)
+		-- Uses one start per scheduled league team while preserving the selected dungeon's grade and content.
+		local layoutDungeon = dungeon
+		if matchedRivals.matchingRule == "LEAGUE_LOADOUT_V3" then
+			layoutDungeon = _MasterDataValueLogic:CopyValue(dungeon)
+			local count = 1 + #matchedRivals.parties
+			local graph = _DungeonCatalogLogic:GetGraph(dungeon.nodeMapId)
+			if graph == nil or #graph.startOrder ~= count then graph = _DungeonCatalogLogic:GetGraphForPartyCount(count) end
+			if graph == nil or #graph.startOrder ~= count then
+				return { invalid = true, code = "LEAGUE_GRAPH_MISSING" }
+			end
+			layoutDungeon.nodeMapId = graph.graphId
+			layoutDungeon.partyCount = count
+		end
+		return _AutoExplorationLogic:BuildDungeonLayoutSnapshotForSession(seed, layoutDungeon, layoutId)
 	end
 
 	@ExecSpace("ServerOnly")

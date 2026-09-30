@@ -435,7 +435,7 @@ script ManualProgressionCargoSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void AppendPendingEventEquipment(table items, table run, table party, string grade, integer retainedBp, string sourceKey)
+	method table AppendPendingEventEquipment(table items, table run, table party, string grade, integer retainedBp, string sourceKey)
 		-- Each vault is an independent best-of batch; other equipment rewards remain independent.
 		grade = self:ResolveEventEquipmentGrade(run, grade)
 		local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")
@@ -443,17 +443,19 @@ script ManualProgressionCargoSupportLogic extends Logic
 		local batches = _AsyncSnapshotLogic:CopyValue(party.pendingBestEquipmentRolls or {})
 		if party.keepHighestEquipmentRoll == true then table.insert(batches, party.pendingEquipmentRewardRolls or 0) end
 		for index = 1, math.max(0, ordinaryRolls) do
-			_SettlementRewardPolicyLogic:AppendEquipmentDropFor({ items = items, run = run, grade = grade,
+			local appended = _SettlementRewardPolicyLogic:AppendEquipmentDropFor({ items = items, run = run, grade = grade,
 				retainedBp = retainedBp, salt = sourceKey .. ":equipment:" .. tostring(index),
 				themeId = self:ResolveRunThemeId(run), sourceRole = "NORMAL" })
+			if retainedBp >= basisPoints and appended ~= true then return { ok = false, code = "PENDING_EQUIPMENT_REWARD_GENERATION_FAILED" } end
 		end
 		for batchIndex, rolls in ipairs(batches) do
 			local candidates = {}
 			local salt = sourceKey .. ":best-equipment:" .. tostring(batchIndex)
 			for index = 1, rolls do
-				_SettlementRewardPolicyLogic:AppendEquipmentDropFor({ items = candidates, run = run, grade = grade,
+				local appended = _SettlementRewardPolicyLogic:AppendEquipmentDropFor({ items = candidates, run = run, grade = grade,
 					retainedBp = basisPoints, salt = salt .. ":" .. tostring(index),
 					themeId = self:ResolveRunThemeId(run), sourceRole = "NORMAL" })
+				if retainedBp >= basisPoints and appended ~= true then return { ok = false, code = "PENDING_EQUIPMENT_REWARD_GENERATION_FAILED" } end
 			end
 			local best = nil
 			for _, candidate in ipairs(candidates) do
@@ -463,25 +465,45 @@ script ManualProgressionCargoSupportLogic extends Logic
 				table.insert(items, best)
 			end
 		end
+			return { ok = true, code = "OK" }
+	end
+	@ExecSpace("ServerOnly")
+	method table BuildPendingRewardItems(table run, table party, string sourceKey)
+		-- At full in-run retention every promised roll must produce an item before any cargo is stored.
+		local grade = _SettlementRewardPolicyLogic:NormalizeProgressionGrade(run.dungeonGrade or run.manual.dungeonGrade or "LOW")
+		local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS"); local items = {}
+		for index = 1, math.max(0, party.pendingSkillStoneRewards or 0) do
+			local appended = _SettlementRewardPolicyLogic:AppendSkillStoneDrop({ items = items, run = run, grade = grade,
+				retainedBp = basisPoints, salt = sourceKey .. ":skill:" .. tostring(index), isBossDrop = false })
+			if appended ~= true then return { ok = false, code = "PENDING_SKILL_STONE_REWARD_GENERATION_FAILED" } end
+		end
+		for index = 1, math.max(0, party.pendingEventSkillStoneRewards or 0) do
+			local appended = _SettlementRewardPolicyLogic:AppendSkillStoneDrop({ items = items, run = run, grade = grade,
+				retainedBp = basisPoints, salt = sourceKey .. ":event-skill:" .. tostring(index), isBossDrop = false,
+				gradeSource = "DUNGEON_NORMAL_MONSTER" })
+			if appended ~= true then return { ok = false, code = "PENDING_SKILL_STONE_REWARD_GENERATION_FAILED" } end
+		end
+		local equipment = self:AppendPendingEventEquipment(items, run, party, grade, basisPoints, sourceKey)
+		if not equipment.ok then return equipment end
+		return { ok = true, code = "OK", items = items }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table MaterializePendingRewards(table run, table party, string sourceKey)
+		-- Publish cargo and clear promises only after all generation and detached storage succeed.
 		if run == nil or run.manual == nil or run.manual.carriedItemRuleVersion ~= "manual-carried-items-v1" then return { ok = true, code = "OK", added = 0 } end
-		local grade = _SettlementRewardPolicyLogic:NormalizeProgressionGrade(run.dungeonGrade or run.manual.dungeonGrade or "LOW")
-		local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS"); local items = {}
-		for index = 1, math.max(0, party.pendingSkillStoneRewards or 0) do
-			_SettlementRewardPolicyLogic:AppendSkillStoneDrop({ items = items, run = run, grade = grade,
-				retainedBp = basisPoints, salt = sourceKey .. ":skill:" .. tostring(index), isBossDrop = false })
+		local generatedOk, generated = pcall(function() return self:BuildPendingRewardItems(run, party, sourceKey) end)
+		if not generatedOk then
+			log_error("DE-REWARD PENDING_GENERATION_FAILED source=" .. tostring(sourceKey))
+			return { ok = false, code = "PENDING_REWARD_GENERATION_FAILED" }
 		end
-		for index = 1, math.max(0, party.pendingEventSkillStoneRewards or 0) do
-			_SettlementRewardPolicyLogic:AppendSkillStoneDrop({ items = items, run = run, grade = grade,
-				retainedBp = basisPoints, salt = sourceKey .. ":event-skill:" .. tostring(index), isBossDrop = false,
-				gradeSource = "DUNGEON_NORMAL_MONSTER" })
-		end
-		self:AppendPendingEventEquipment(items, run, party, grade, basisPoints, sourceKey)
-		local stored = self:StoreCarriedProgressionItems(party, items, sourceKey)
+		if not generated.ok then return generated end
+		local stagedParty = _AsyncSnapshotLogic:CopyValue(party)
+		local storedOk, stored = pcall(function() return self:StoreCarriedProgressionItems(stagedParty, generated.items, sourceKey) end)
+		if not storedOk then return { ok = false, code = "PENDING_REWARD_STORAGE_FAILED" } end
 		if not stored.ok then return stored end
+		party.recoveredItems = stagedParty.recoveredItems
+		party.cargoOrder = stagedParty.cargoOrder
 		party.pendingSkillStoneRewards = 0; party.pendingEventSkillStoneRewards = 0
 		party.pendingEquipmentRewardRolls = 0; party.keepHighestEquipmentRoll = false
 		party.pendingBestEquipmentRolls = nil

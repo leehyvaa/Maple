@@ -45,8 +45,25 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table BeginMiniGameRecovery(table state, table plan, string resultCode)
+		-- Read the current run once; never replay a completion or create another paid run.
+		state.requestPhase = self:LoadingPhase("MINIGAME_RECOVERY")
+		state.requestDeadline = state.now + state.requestTimeoutSeconds
+		state.pendingRequestId = ""
+		state.pendingMoveFrom = ""; state.pendingMoveTo = ""; state.pendingCommandResult = nil
+		plan.interactionEnabled = false
+		plan.request = { kind = "LOAD", prefix = "manual-minigame-recovery-" }
+		plan.status = _ManualExplorationActivityPresenterLogic:FormatRequestError(resultCode)
+		log("DE-MANUAL MINIGAME_RECOVERY code=" .. tostring(resultCode))
+		return plan
+	end
+
+	@ExecSpace("ClientOnly")
 	method table ProcessLoadOperationFailure(string operation, string resultCode, table state, table plan)
 		-- Recover the durable battle after a failed acknowledgement instead of leaving a locked map.
+		if operation == "ManualCommand" and self:GetPendingCommand(state.requestPhase) == "MINIGAME_COMPLETE" then
+			return self:BeginMiniGameRecovery(state, plan, resultCode)
+		end
 		if operation == "ManualCommand" and (self:GetPendingCommand(state.requestPhase) == "ACK_BATTLE_REPLAY"
 			or resultCode == "BATTLE_REPLAY_PENDING") then
 			state.requestPhase = self:LoadingPhase("BATTLE_RECOVERY")
@@ -133,6 +150,17 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 		if operation == "ManualRunDetail" and string.sub(loadKind, 1, string.len("DETAIL:")) == "DETAIL:" then
 			loadKind = string.sub(loadKind, string.len("DETAIL:") + 1)
 		end
+		if loadKind == "MINIGAME_RECOVERY" then
+			if active.run ~= nil and state.run ~= nil and active.run.runId ~= state.run.runId then
+				plan.status = _PresentationCopyCatalogLogic:Text("ui.manual.009")
+				plan.interactionEnabled = false
+				log_warning("DE-MANUAL MINIGAME_RECOVERY_RUN_MISMATCH")
+				return plan
+			end
+			plan.clearTimers = true
+			state.activeActivity = nil
+			plan.hideActivity = true; plan.hideMiniGame = true; plan.showMap = true
+		end
 		-- Only the explicit INITIAL entry can create a new paid run after an empty read.
 		if loadKind ~= "INITIAL" and (active.state == "CLAIMED" or active.state == "NONE") then
 			plan.clearTimers = true
@@ -211,6 +239,9 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 		local timedOutOperation = state.requestPhase == "STARTING" and "StartRun"
 			or (timedOutCommand ~= "" and "ManualCommand" or "Load")
 		local plan = { state = state, interactionEnabled = false }
+		if timedOutCommand == "MINIGAME_COMPLETE" then
+			return self:BeginMiniGameRecovery(state, plan, "REQUEST_TIMEOUT")
+		end
 		if state.requestPhase == "STARTING" or timedOutCommand ~= "" then
 			state.pendingMoveFrom = ""
 			state.pendingMoveTo = ""
@@ -266,6 +297,9 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 		local result = _UIPresentationEventBusLogic:DecodeObject(payloadJson, operation)
 		if result ~= nil then result.presentationOwnedClientActionId = plan.ownedClientActionId end
 		if result == nil or (result.cancelled ~= true and result.run == nil) then
+			if pendingCommand == "MINIGAME_COMPLETE" then
+				return self:BeginMiniGameRecovery(state, plan, "RESULT_PAYLOAD_INVALID")
+			end
 			state.requestPhase = "IDLE"
 			state.pendingMoveFrom = ""
 			state.pendingMoveTo = ""

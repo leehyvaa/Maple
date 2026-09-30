@@ -202,9 +202,13 @@ script RivalLoadoutFixtureLogic extends Logic
 		publicDungeon.nodeMapId = _DungeonCatalogLogic:GetGraphForPartyCount(8).graphId
 		publicDungeon.partyCount = 8
 		local publicLayout = _AutoExplorationLogic:BuildDungeonLayoutSnapshotForSession(77, publicDungeon, "fixture:public:auto")
-		local publicAuto = _AutoExplorationSimulationLogic:CreateFrozenSession(77, playerSnapshots,
-			_AutoExplorationPolicyCatalogLogic:GetSurvivalDirective(), match, publicDungeon.dungeonId,
-			{ dungeonLayout = publicLayout, dungeonTheme = publicDungeon.themeId, dungeonGrade = publicDungeon.grade })
+		local publicFrozen = _PendingJobSupportLogic:SupportBuildAutoFrozenSnapshot(
+			{ squadId = "fixture:squad", memberIds = { "fixture:C1", "fixture:C2", "fixture:C3" } },
+			playerSnapshots, match, publicDungeon, 77, 1, {}, publicLayout, 30000, {}, "fixture:self")
+		publicFrozen = _HttpService:JSONDecode(_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(publicFrozen)))
+		local publicAuto = _AutoExplorationSimulationLogic:CreateInitialLiveSession(
+			{ jobId = "fixture:public:auto", seed = 77, directive = _AutoExplorationPolicyCatalogLogic:GetSurvivalDirective(),
+				dungeonId = publicDungeon.dungeonId }, publicFrozen)
 		if not publicAuto.ok or #publicAuto.run.partyOrder ~= 8 then error("RIVAL_FIXTURE_PUBLIC_AUTO " .. tostring(publicAuto.code)) end
 		for _, id in ipairs(publicRun.partyOrder) do
 			for slot, snapshot in ipairs(publicRun.parties[id].snapshots) do
@@ -212,6 +216,14 @@ script RivalLoadoutFixtureLogic extends Logic
 			end
 		end
 		checks += 1
+		if publicAuto.normalized.schemaVersion ~= 2 or publicAuto.normalized.userCount ~= 2
+			or publicAuto.normalized.targetCount ~= 7 then error("RIVAL_FIXTURE_DISPATCH_ROSTER") end
+		local oldArray = _AutoExplorationSimulationLogic:NormalizeRivalRoster(999, publicFrozen.rivalRoster.parties)
+		if oldArray.ok ~= true or oldArray.userCount ~= 2 or oldArray.targetCount ~= 7
+			or oldArray.parties[1].snapshotId ~= publicFrozen.rivalRoster.parties[1].snapshotId then
+			error("RIVAL_FIXTURE_DISPATCH_ARRAY")
+		end
+		checks += 2
 		for _, row in ipairs(candidates) do
 			for _, snapshot in ipairs(row.combatants) do
 				if snapshot.characterId ~= nil then error("RIVAL_FIXTURE_PUBLIC_ID_LEAK") end
@@ -267,6 +279,8 @@ script RivalLoadoutFixtureLogic extends Logic
 		end)
 		_SharedEndgameStorageLogic.MakerSnapshots = previousSnapshots
 		if not queryOk then error(tostring(queryReason)) end
+		-- Yield between the full combat diagnostics and season generation to keep each Maker diagnostic slice bounded.
+		wait(0.01)
 		local created = _LeagueSeasonDomainLogic:CreateSeason({ tier = _LeagueCatalogLogic:GetTier("BRONZE"),
 			seasonSeed = 77, seasonIndex = 1, playerPower = 6330, ghosts = {}, nowUtcMs = now,
 			anchorPower = _LeagueRivalRosterLogic:GradeAnchor("LOWER"), growthReference = reference, ownerId = "fixture:self" })
@@ -292,7 +306,7 @@ script RivalLoadoutFixtureLogic extends Logic
 		local configured = _ManualExplorationLogic:ConfigureDungeonSession(manual, dungeon.dungeonId, dungeon.themeId, dungeon.grade)
 		if not configured.ok or #manual.partyOrder ~= 6 then error("RIVAL_FIXTURE_MANUAL_GRAPH " .. tostring(configured.code)) end
 		local graph = manual.graph
-		if graph == nil or #graph.startOrder < 6 then error("RIVAL_FIXTURE_MANUAL_STARTS") end
+		if graph == nil or #graph.startOrder ~= 6 then error("RIVAL_FIXTURE_MANUAL_STARTS") end
 		local autoDungeon = _MasterDataValueLogic:CopyValue(dungeon)
 		autoDungeon.nodeMapId = _DungeonCatalogLogic:GetGraphForPartyCount(6).graphId
 		autoDungeon.partyCount = 6
@@ -300,6 +314,35 @@ script RivalLoadoutFixtureLogic extends Logic
 		if layout.invalid == true or #layout.startOrder < 6 then error("RIVAL_FIXTURE_AUTO_GRAPH") end
 		checks += 3
 		log("DE-RIVAL FIXTURE_LEAGUE rivals=5 manualParties=6 graph=" .. tostring(graph.graphId) .. " autoStarts=" .. tostring(#layout.startOrder))
+		local highestDungeon = _DungeonCatalogLogic:GetDungeon("DUN_TOP_FOREST")
+		if highestDungeon == nil then error("RIVAL_FIXTURE_HIGHEST_DUNGEON") end
+		local highestLayout = _PendingJobSupportLogic:SupportBuildAutoDungeonLayout(77, highestDungeon,
+			"fixture:highest:league", leagueMatch)
+		local highestFrozen = _PendingJobSupportLogic:SupportBuildAutoFrozenSnapshot(
+			{ squadId = "fixture:league", memberIds = entry.memberIds }, playerSnapshots, leagueMatch,
+			highestDungeon, 77, 1, {}, highestLayout, 30000, {}, "fixture:self")
+		highestFrozen.partyCount = 6
+		highestFrozen = _HttpService:JSONDecode(_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(highestFrozen)))
+		local highestAuto = _AutoExplorationSimulationLogic:CreateInitialLiveSession(
+			{ jobId = "fixture:highest:league", seed = 77, directive = _AutoExplorationPolicyCatalogLogic:GetSurvivalDirective(),
+				dungeonId = highestDungeon.dungeonId }, highestFrozen)
+		if not highestAuto.ok or #highestAuto.run.partyOrder ~= 6 or #highestAuto.run.graph.startOrder ~= 6
+			or highestAuto.run.dungeonGrade ~= "HIGHEST" or highestAuto.normalized.targetCount ~= 5 then
+			error("RIVAL_FIXTURE_HIGHEST_AUTO " .. tostring(highestAuto.code))
+		end
+		for index, rival in ipairs(leagueMatch.parties) do
+			local party = highestAuto.run.parties[highestAuto.run.partyOrder[index + 1]]
+			if party == nil or party.snapshots[1].characterId ~= rival.combatants[1].characterId
+				or party.snapshots[1].power ~= rival.combatants[1].power then error("RIVAL_FIXTURE_LEAGUE_TEAM_REPLACED") end
+		end
+		local highestManual = _ManualExplorationLogic:CreateRunWithRivals(77, playerSnapshots, leagueMatch.parties, 6)
+		highestManual.leagueMatch = true
+		highestManual.runId = "fixture:highest:manual"
+		local highestConfigured = _ManualExplorationLogic:ConfigureDungeonSession(highestManual,
+			highestDungeon.dungeonId, highestDungeon.themeId, highestDungeon.grade)
+		if not highestConfigured.ok or #highestManual.graph.startOrder ~= 6 then error("RIVAL_FIXTURE_HIGHEST_MANUAL") end
+		checks += 3
+		log("DE-RIVAL FIXTURE_DISPATCH users=2 frozenRoster=2 oldArrayPreserved=1 leagueRivals=5 highestAutoStarts=6 highestManualStarts=6 fixedTeams=1")
 		log("DE-RIVAL FIXTURE_PASS checks=" .. tostring(checks) .. " users=" .. tostring(match.userCount) .. " storageWrites=0")
 	end
 

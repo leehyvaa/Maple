@@ -33,8 +33,38 @@ script SharedBossClockSupportLogic extends Logic
 		end
 	end
 
-	method void ResolveExternalRoutes(table run)
-		-- Spends ready gauges for queued test routes or standard NPC party AI.
+	method table CaptureBoundaryState(table run)
+		-- Captures table entries and identities so failed RAM work can restore aliases and cyclic graphs.
+		local records = {}
+		local seen = {}
+		local queue = { run }
+		local cursor = 1
+		while cursor <= #queue do
+			local current = queue[cursor]
+			cursor += 1
+			if seen[current] ~= true then
+				seen[current] = true
+				local entries = {}
+				for key, value in pairs(current) do
+					table.insert(entries, { key = key, value = value })
+					if type(value) == "table" and seen[value] ~= true then table.insert(queue, value) end
+				end
+				table.insert(records, { target = current, entries = entries })
+			end
+		end
+		return records
+	end
+
+	method void RestoreBoundaryState(table records)
+		-- Restores the original referenced tables instead of swapping the run underneath its callers.
+		for _, record in ipairs(records) do
+			for key, _ in pairs(record.target) do record.target[key] = nil end
+			for _, entry in ipairs(record.entries) do record.target[entry.key] = entry.value end
+		end
+	end
+
+	method table ResolveExternalRoutes(table run)
+		-- Spends gauges in the existing party/boss tie order; only an actor's own fight freezes it.
 		local ready = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_READY")
 		local candidates = {}
 		for _, partyId in ipairs(run.partyOrder or {}) do
@@ -43,61 +73,91 @@ script SharedBossClockSupportLogic extends Logic
 				and party.frozen ~= true and party.pendingNodeBattle == nil and party.pendingChoice == nil
 				and (_ManualExplorationPartyDomainLogic == nil or not _ManualExplorationPartyDomainLogic:IsGaugeFrozen(run, party))
 				and (party.actionGauge or 0) >= ready then
-				table.insert(candidates, party)
+				table.insert(candidates, { kind = "PARTY", actor = party, tie = 0,
+					id = party.partyId or "", mobility = party.mobility or 0, gauge = party.actionGauge or 0 })
+			end
+		end
+		local env = run.environment or {}
+		for _, kind in ipairs({ "HIDDEN", "DIMENSIONAL" }) do
+			local actor = kind == "HIDDEN" and env.hiddenBoss or env.dimensionalBoss
+			if actor ~= nil and actor.active == true and actor.defeated ~= true
+				and actor.encounterState ~= "ENGAGED" and (actor.actionGauge or 0) >= ready then
+				local mobility = actor.mobility or _ExplorationRuleCatalogLogic:GetInteger(
+					kind == "HIDDEN" and "HIDDEN_BOSS_DEFAULT_MOBILITY" or "DIMENSIONAL_BOSS_DEFAULT_MOBILITY")
+				table.insert(candidates, { kind = kind, actor = actor, gauge = actor.actionGauge or 0,
+					mobility = mobility, tie = kind == "HIDDEN" and 1 or 2, id = kind })
 			end
 		end
 		table.sort(candidates, function(a, b)
-			local gaugeA = a.actionGauge or 0
-			local gaugeB = b.actionGauge or 0
-			if gaugeA ~= gaugeB then return gaugeA > gaugeB end
-			local mobA = a.mobility or 0
-			local mobB = b.mobility or 0
-			if mobA ~= mobB then return mobA > mobB end
-			return (a.partyId or "") < (b.partyId or "")
+			if a.gauge ~= b.gauge then return a.gauge > b.gauge end
+			if a.mobility ~= b.mobility then return a.mobility > b.mobility end
+			if a.tie ~= b.tie then return a.tie < b.tie end
+			return a.id < b.id
 		end)
-
-		for _, party in ipairs(candidates) do
-			local route = party.sharedBossRoute
-			if route ~= nil and #route > 0 then
-				local step = table.remove(route, 1)
-				party.actionGauge = math.max(0, (party.actionGauge or 0) - ready)
-				party.externalActionCount = (party.externalActionCount or 0) + 1
-				if step == "JOIN" or (type(step) == "table" and step.action == "JOIN") then
-					local bossKind = type(step) == "table" and (step.bossKind or "MAIN") or "MAIN"
-					local bossInstanceId = type(step) == "table" and step.bossInstanceId
-						or _SharedBossEncounterDomainLogic:InstanceId(run, bossKind)
-					_SharedBossEncounterDomainLogic:TryJoin(run, party.partyId, bossInstanceId, {
-						bossKind = bossKind,
-						requestId = party.partyId .. ":route:" .. tostring(party.externalActionCount),
-						chargeCongestion = false,
-						manageNode = false,
-						nodeId = party.nodeId,
-						hp = run.environment ~= nil and run.environment.bossHp or nil,
-						maxHp = run.environment ~= nil and run.environment.bossMaxHp or nil
-					})
-				elseif type(step) == "table" and step.nodeId ~= nil then
-					party.nodeId = step.nodeId
+		for _, candidate in ipairs(candidates) do
+			-- Successful NPC commands may replace every nested aggregate table.
+			env = run.environment or {}
+			local party = candidate.kind == "PARTY" and run.parties[candidate.id]
+				or (candidate.kind == "HIDDEN" and env.hiddenBoss or env.dimensionalBoss)
+			if party == nil then return { ok = false, code = "EXTERNAL_ACTOR_MISSING" } end
+			if candidate.kind ~= "PARTY" then
+				-- A previous candidate may have started this actor's shared fight.
+				if party.active == true and party.defeated ~= true and party.encounterState ~= "ENGAGED" then
+					local stepped = nil
+					if candidate.kind == "HIDDEN" then
+						stepped = _ManualExplorationHiddenBossDomainLogic:StepHiddenBoss(run)
+					else
+						stepped = _ManualExplorationDimensionalBossDomainLogic:StepDimensionalBoss(run)
+					end
+					if stepped == nil or stepped.ok ~= true then
+						return { ok = false, code = stepped ~= nil and stepped.code or "EXTERNAL_BOSS_STEP_FAILED" }
+					end
 				end
-				log("DE-BOSS EXTERNAL_ACTION party=" .. party.partyId
-					.. " count=" .. tostring(party.externalActionCount)
-					.. " tick=" .. tostring(run.elapsedTicks or 0))
-			elseif party.partyId ~= run.playerPartyId and self.NpcPartyStepPort ~= nil then
-				local npcPartyStep = self.NpcPartyStepPort
-				local stepResult = npcPartyStep(run, party,
-					run.playerPartyId or "", run.graphSchemaVersion or 0, run.runRuleVersion or "", run.runRulesVersion or "")
-				if stepResult ~= nil and stepResult.ok == true then
+			elseif party.state == "ACTIVE" and party.bossEngaged ~= true then
+				local route = party.sharedBossRoute
+				if route ~= nil and #route > 0 then
+					local step = table.remove(route, 1)
+					party.actionGauge = math.max(0, (party.actionGauge or 0) - ready)
+					party.externalActionCount = (party.externalActionCount or 0) + 1
+					if step == "JOIN" or (type(step) == "table" and step.action == "JOIN") then
+						local bossKind = type(step) == "table" and (step.bossKind or "MAIN") or "MAIN"
+						local bossInstanceId = type(step) == "table" and step.bossInstanceId
+							or _SharedBossEncounterDomainLogic:InstanceId(run, bossKind)
+						local joined = _SharedBossEncounterDomainLogic:TryJoin(run, party.partyId, bossInstanceId, {
+							bossKind = bossKind,
+							requestId = party.partyId .. ":route:" .. tostring(party.externalActionCount),
+							chargeCongestion = false, manageNode = false, nodeId = party.nodeId,
+							hp = env.bossHp, maxHp = env.bossMaxHp
+						})
+						if joined == nil or joined.ok == false then
+							return { ok = false, code = joined ~= nil and joined.code or "EXTERNAL_JOIN_FAILED" }
+						end
+					elseif type(step) == "table" and step.nodeId ~= nil then
+						party.nodeId = step.nodeId
+					end
+					log("DE-BOSS EXTERNAL_ACTION party=" .. party.partyId
+						.. " count=" .. tostring(party.externalActionCount) .. " tick=" .. tostring(run.elapsedTicks or 0))
+				elseif party.partyId ~= run.playerPartyId and self.NpcPartyStepPort ~= nil then
+					local npcPartyStep = self.NpcPartyStepPort
+					local stepped = npcPartyStep(run, party,
+						run.playerPartyId or "", run.graphSchemaVersion or 0, run.runRuleVersion or "", run.runRulesVersion or "")
+					if stepped == nil or stepped.ok ~= true then
+						local code = stepped ~= nil and stepped.code or "EXTERNAL_NPC_STEP_FAILED"
+						log_error("DE-BOSS EXTERNAL_AI_FAILED party=" .. party.partyId .. " code=" .. tostring(code))
+						return { ok = false, code = code }
+					end
+					party = run.parties[candidate.id]
 					party.externalActionCount = (party.externalActionCount or 0) + 1
 					log("DE-BOSS EXTERNAL_AI party=" .. party.partyId .. " tick=" .. tostring(run.elapsedTicks or 0))
-				else
-					log_error("DE-BOSS EXTERNAL_AI_FAILED party=" .. party.partyId
-						.. " code=" .. tostring(stepResult ~= nil and stepResult.code or "UNKNOWN"))
 				end
 			end
 		end
+		return { ok = true, code = "OK" }
 	end
 
-	method void ApplyDungeonBoundary(table run)
-		-- One dungeon tick for the whole run, including every open boss fight.
+	method table ApplyDungeonBoundary(table run)
+		-- One transactional RAM dungeon boundary; failure prevents subsequent external actions.
+		local snapshot = self:CaptureBoundaryState(run)
 		run.clock.inAuthorityAdvance = true
 		local result = nil
 		if _ManualExplorationRunDomainLogic ~= nil then
@@ -105,10 +165,19 @@ script SharedBossClockSupportLogic extends Logic
 		else
 			run.elapsedTicks = (run.elapsedTicks or 0) + 1
 			self:ChargeLooseGauges(run)
+			result = { ok = true }
 		end
 		run.clock.inAuthorityAdvance = false
-		if result ~= nil and result.timeout == true then run.state = "TIMEOUT" end
-		if run.state ~= "TIMEOUT" then self:ResolveExternalRoutes(run) end
+		if result == nil or result.ok ~= true then
+			self:RestoreBoundaryState(snapshot)
+			return { ok = false, code = result ~= nil and result.code or "DUNGEON_TICK_FAILED" }
+		end
+		if result.timeout == true then run.state = "TIMEOUT" end
+		if run.state ~= "TIMEOUT" then
+			local routes = self:ResolveExternalRoutes(run)
+			if routes.ok ~= true then self:RestoreBoundaryState(snapshot); return routes end
+		end
+		return { ok = true, code = "OK" }
 	end
 
 	method table AdvanceAuthority(table run, integer deltaMs)
@@ -122,41 +191,53 @@ script SharedBossClockSupportLogic extends Logic
 		end
 		run.clock = run.clock or { subTickMs = 0, combatDebtMs = 0, advanceSequence = 0, drive = false }
 		local clock = run.clock
-		clock.drive = true
-		local beforeTicks = run.elapsedTicks or 0
 		local stepMs = _CombatRuntimeCatalogLogic:GetInteger("STEP_MS")
 		local millisecondsPerTick = _ExplorationRuleCatalogLogic:GetInteger("SHARED_BOSS_MS_PER_DUNGEON_TICK")
 		if stepMs <= 0 or millisecondsPerTick <= 0 then return { ok = false, code = "CLOCK_RULE_INVALID", dungeonTicks = 0 } end
+		clock.drive = true
+		local beforeTicks = run.elapsedTicks or 0
 		clock.combatDebtMs = (clock.combatDebtMs or 0) + deltaMs
 		local guard = 0
 		while clock.combatDebtMs >= stepMs and guard < 20000 and run.state ~= "TIMEOUT" do
-			guard += 1
-			clock.combatDebtMs -= stepMs
 			local nextSub = (clock.subTickMs or 0) + stepMs
 			local boundary = nextSub >= millisecondsPerTick
+			-- Capture only the boundary substep. All earlier successful substeps stay committed.
+			local snapshot = boundary and self:CaptureBoundaryState(run) or nil
+			guard += 1
+			clock.combatDebtMs -= stepMs
+			local boundaryResult = nil
 			if boundary and self:ClosureDue(run) then
 				clock.subTickMs = nextSub - millisecondsPerTick
-				self:ApplyDungeonBoundary(run)
+				boundaryResult = self:ApplyDungeonBoundary(run)
 			else
 				_SharedBossEncounterDomainLogic:AdvanceActiveCombats(run, 1)
 				clock.subTickMs = nextSub
 				if clock.subTickMs >= millisecondsPerTick then
 					clock.subTickMs -= millisecondsPerTick
-					self:ApplyDungeonBoundary(run)
-				end
-				if not _SharedBossEncounterDomainLogic:HasActiveEncounter(run) then
-					-- Stop clock immediately when the last boss is defeated; do not burn remaining delta into dungeon ticks.
-					clock.combatDebtMs = 0
-					break
+					boundaryResult = self:ApplyDungeonBoundary(run)
 				end
 			end
+			-- ApplyCommand commits by replacing run.clock; resume on the authoritative object.
+			clock = run.clock
+			if boundaryResult ~= nil and boundaryResult.ok ~= true then
+				self:RestoreBoundaryState(snapshot)
+				clock = run.clock
+				log_error("DE-BOSS BOUNDARY_ROLLBACK code=" .. tostring(boundaryResult.code)
+					.. " elapsed=" .. tostring(run.elapsedTicks or 0))
+				return { ok = false, code = boundaryResult.code, dungeonTicks = (run.elapsedTicks or 0) - beforeTicks,
+					elapsedTicks = run.elapsedTicks or 0, subTickMs = clock.subTickMs or 0,
+					steps = guard - 1, advancedCombatTicks = guard - 1 }
+			end
 			clock.advanceSequence = (clock.advanceSequence or 0) + 1
+			if not _SharedBossEncounterDomainLogic:HasActiveEncounter(run) then
+				clock.combatDebtMs = 0
+				break
+			end
 		end
 		clock.drive = _SharedBossEncounterDomainLogic:HasActiveEncounter(run)
 		local gained = (run.elapsedTicks or 0) - beforeTicks
 		log("DE-BOSS CLOCK_ADVANCE ms=" .. tostring(deltaMs) .. " ticks=" .. tostring(gained)
-			.. " subMs=" .. tostring(clock.subTickMs or 0)
-			.. " elapsed=" .. tostring(run.elapsedTicks or 0))
+			.. " subMs=" .. tostring(clock.subTickMs or 0) .. " elapsed=" .. tostring(run.elapsedTicks or 0))
 		return { ok = true, code = "OK", dungeonTicks = gained, subTickMs = clock.subTickMs or 0,
 			elapsedTicks = run.elapsedTicks or 0, steps = guard, advancedCombatTicks = guard }
 	end

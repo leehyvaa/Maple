@@ -370,7 +370,8 @@ script ManualExplorationCommandDomainLogic extends Logic
 				return { ok = true, code = "OK", run = run, stopReason = "SETTLEMENT" }
 			end
 			if prepared ~= nil and prepared.interrupted == true then
-				return { ok = true, code = "OK", run = run, stopReason = "REPLAY" }
+				local stop = run.stopReason == "BOSS_SESSION_WAITING" and "BOSS_SESSION_WAITING" or "REPLAY"
+				return { ok = true, code = "OK", run = run, stopReason = stop }
 			end
 			if prepared ~= nil and prepared.ok == false then
 				return self:Failure(prepared.code or "ACTION_GAUGE_PREPARE_FAILED", run)

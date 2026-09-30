@@ -112,7 +112,10 @@ script AutoExplorationCombatLogic extends Logic
 			if encounter == nil or encounter.state ~= "ENGAGED" then break end
 			local info = encounter.participantsByParty[party.partyId]
 			if info == nil or info.active ~= true then break end
-			_SharedBossClockSupportLogic:AdvanceAuthority(run, 1000)
+			local advanced = _SharedBossClockSupportLogic:AdvanceAuthority(run, 1000)
+			if advanced == nil or advanced.ok ~= true then
+				return advanced ~= nil and advanced.code or "SHARED_BOSS_CLOCK_FAILED"
+			end
 		end
 		if summary ~= nil then summary.combatCount = (summary.combatCount or 0) + 1 end
 		local encounter = _SharedBossEncounterDomainLogic:GetEncounter(run, bossInstanceId)

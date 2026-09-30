@@ -22,6 +22,9 @@ script TreasureChestUnlockSupportLogic extends Logic
 		local rewardBefore = _ManualRewardSummaryDomainLogic:CaptureParty(party)
 		local unlocked = _TreasureChestDomainLogic:ResolveUnlock(run, party, activity, envelope.verifiedScore)
 		if unlocked.ok ~= true then
+			-- Keep the exact activity and claim for a recoverable promised-reward dependency failure.
+			if unlocked.code == "TREASURE_CHEST_REWARD_GRADE_MISSING"
+				or string.sub(unlocked.code or "", 1, 8) == "PENDING_" then return unlocked end
 			-- Abort the claim so a failed payout cannot lock the chest node for the rest of the Run.
 			_ManualExplorationNodeFunctionLedgerSupportLogic:SupportAbortGlobalNodeFunction(run, party, activity.nodeId,
 				tostring(unlocked.code))

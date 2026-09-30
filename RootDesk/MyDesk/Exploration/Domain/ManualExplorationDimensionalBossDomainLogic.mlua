@@ -27,6 +27,7 @@ script ManualExplorationDimensionalBossDomainLogic extends Logic
 		dimensional.nodeId = targetNodeId
 		_DimensionalInvasionDomainLogic:ErodeNode(run, targetNodeId, run.elapsedTicks or 0)
 		if run.graph ~= nil then run.graph.dimensionalBossNodeId = targetNodeId end
+		local stopReason = "NONE"
 		for _, partyId in ipairs(run.partyOrder or {}) do
 			local party = run.parties[partyId]
 			if party ~= nil and party.state == "ACTIVE" and party.bossEngaged ~= true
@@ -34,7 +35,12 @@ script ManualExplorationDimensionalBossDomainLogic extends Logic
 				and party.nodeId == targetNodeId then
 				local node = _ExplorationRunQueryLogic:GetNodeForRun(run, targetNodeId)
 				local reason = _ManualExplorationNodeDomainLogic:SupportHandleDimensionalBossNode(run, party, node)
-				if reason == "REPLAY" then
+				if reason == "BOSS_SESSION_WAITING" then
+					-- Join every co-located squad before yielding to the shared authority clock.
+					stopReason = reason
+					run.stopReason = reason
+					log("DE-DIMENSIONAL-BOSS SHARED_WAIT party=" .. tostring(party.partyId))
+				elseif reason == "REPLAY" then
 					if party.partyId == run.playerPartyId and run.autoMode ~= true then
 						run.stopReason = "REPLAY"
 						return "REPLAY"
@@ -52,7 +58,7 @@ script ManualExplorationDimensionalBossDomainLogic extends Logic
 				end
 			end
 		end
-		return "NONE"
+		return stopReason
 	end
 
 	@ExecSpace("ServerOnly")
@@ -75,7 +81,7 @@ script ManualExplorationDimensionalBossDomainLogic extends Logic
 
 		local targetNodeId = self:ChooseNextNode(run, dimensional, currentNodeId)
 		local stopReason = self:ApplyMoveAndResolveCollision(run, dimensional, currentNodeId, targetNodeId)
-		if stopReason ~= "NONE" and stopReason ~= "REPLAY" then
+		if stopReason ~= "NONE" and stopReason ~= "REPLAY" and stopReason ~= "BOSS_SESSION_WAITING" then
 			return { ok = false, code = stopReason, stopReason = "SIMULATION_ERROR" }
 		end
 

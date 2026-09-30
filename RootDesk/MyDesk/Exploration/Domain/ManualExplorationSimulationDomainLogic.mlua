@@ -25,6 +25,10 @@ script ManualExplorationSimulationDomainLogic extends Logic
 				run.stopReason = "SETTLEMENT"
 				break
 			end
+			if run.stopReason == "BOSS_SESSION_WAITING" then
+				if _SharedBossEncounterDomainLogic:HasActiveEncounter(run) then break end
+				run.stopReason = "NONE"
+			end
 			local actor = self:SelectNextSimulationActor(run, maxAdvanceSteps)
 			if actor == nil then
 				break
@@ -35,6 +39,7 @@ script ManualExplorationSimulationDomainLogic extends Logic
 				if stepResult.ok ~= true then
 					return stepResult
 				end
+				if run.stopReason == "BOSS_SESSION_WAITING" then break end
 				if run.stopReason == "REPLAY" or run.stopReason == "SQUAD_ENCOUNTER" or run.stopReason == "RIVAL_REPLAY" then
 					if not Environment:IsPublishedPlay() then log("DE-MANUAL SIMULATION_PRESENTATION_STOP stop=" .. run.stopReason
 						.. " actor=DIMENSIONAL_BOSS turn=" .. tostring(run.turn)) end
@@ -417,8 +422,8 @@ script ManualExplorationSimulationDomainLogic extends Logic
 		if stepResult == nil or stepResult.ok ~= true then
 			return { ok = false, code = stepResult ~= nil and stepResult.code or "DIMENSIONAL_BOSS_STEP_FAILED" }
 		end
-		if stepResult.stopReason == "REPLAY" then
-			run.stopReason = "REPLAY"
+		if stepResult.stopReason == "REPLAY" or stepResult.stopReason == "BOSS_SESSION_WAITING" then
+			run.stopReason = stepResult.stopReason
 		end
 		return { ok = true }
 	end
@@ -528,6 +533,10 @@ script ManualExplorationSimulationDomainLogic extends Logic
 			if advanceResult ~= nil and advanceResult.ok == false then
 				return { ok = false, code = advanceResult.code or "DUNGEON_TICK_FAILED" }
 			end
+			if advanceResult ~= nil and advanceResult.stopReason == "BOSS_SESSION_WAITING" then
+				run.stopReason = advanceResult.stopReason
+				return nil
+			end
 			if _DimensionalInvasionDomainLogic:HasPendingPlayerBattle(run) then
 				run.stopReason = "REPLAY"
 				return nil
@@ -580,6 +589,10 @@ script ManualExplorationSimulationDomainLogic extends Logic
 			if advanceResult ~= nil and advanceResult.ok == false then
 				return { ok = false, code = advanceResult.code or "DUNGEON_TICK_FAILED" }
 			end
+			if advanceResult ~= nil and advanceResult.stopReason == "BOSS_SESSION_WAITING" then
+				run.stopReason = advanceResult.stopReason
+				return nil
+			end
 			if _DimensionalInvasionDomainLogic:HasPendingPlayerBattle(run) then
 				run.stopReason = "REPLAY"
 				return nil
@@ -628,6 +641,10 @@ script ManualExplorationSimulationDomainLogic extends Logic
 			local advanceResult = _ManualExplorationRunDomainLogic:AdvanceDungeonTick(run)
 			if advanceResult ~= nil and advanceResult.ok == false then
 				return { ok = false, code = advanceResult.code or "DUNGEON_TICK_FAILED" }
+			end
+			if advanceResult ~= nil and advanceResult.stopReason == "BOSS_SESSION_WAITING" then
+				run.stopReason = advanceResult.stopReason
+				return nil
 			end
 			if _DimensionalInvasionDomainLogic:HasPendingPlayerBattle(run) then
 				run.stopReason = "REPLAY"

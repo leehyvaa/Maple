@@ -316,6 +316,17 @@ script AutoExplorationEncounterLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method void RecordPlayerRivalVictory(table run, table winner, string battleKey)
+		-- Count each committed real-player victory once in RAM; replay ACKs never add wins.
+		if winner == nil or winner.partyId ~= run.playerPartyId or battleKey == nil or battleKey == "" then return end
+		winner.rivalDefeatBattleIds = winner.rivalDefeatBattleIds or {}
+		if winner.rivalDefeatBattleIds[battleKey] == true then return end
+		winner.rivalDefeatBattleIds[battleKey] = true
+		winner.rivalDefeatCount = math.max(0, math.floor(tonumber(winner.rivalDefeatCount) or 0)) + 1
+		log("DE-AUTO PLAYER_RIVAL_VICTORY battle=" .. battleKey .. " count=" .. tostring(winner.rivalDefeatCount))
+	end
+
+	@ExecSpace("ServerOnly")
 	method table SupportApplyAutoRivalBattleOutcome(table run, table party, table rivalParty,
 			boolean playerWon, string battleKey, table plunderSummary)
 		if playerWon then
@@ -342,6 +353,7 @@ script AutoExplorationEncounterLogic extends Logic
 					end
 				end
 			end
+			self:RecordPlayerRivalVictory(run, party, battleKey)
 			party.resourceScore = (party.resourceScore or 0)
 				+ _AutoExplorationPolicyCatalogLogic:GetInteger("RIVAL_WIN_RESOURCE_REWARD")
 			_ManualExplorationPartyDomainLogic:FreezeActionGauge(run, party, "RIVAL", "RIVAL_WIN")
@@ -360,6 +372,7 @@ script AutoExplorationEncounterLogic extends Logic
 				log_error("DE-AUTO RIVAL_DEFEAT_FAILED code=" .. tostring(defeat.code))
 				return defeat
 			end
+			self:RecordPlayerRivalVictory(run, rivalParty, battleKey)
 			return { ok = true, code = "OK", stopReason = defeat.stopReason }
 		end
 		local isSymmetry = _ExplorationRunVersionLogic:IsAutoRivalSymmetryEnabled(run.autoSnapshotRuleVersion or "")
@@ -371,6 +384,7 @@ script AutoExplorationEncounterLogic extends Logic
 				log_error("DE-AUTO RIVAL_NONPLAYER_ACTOR_DEFEAT_FAILED code=" .. tostring(defeat.code))
 				return defeat
 			end
+			self:RecordPlayerRivalVictory(run, rivalParty, battleKey)
 			return { ok = true, code = "OK", stopReason = "NONE" }
 		end
 		_ExplorationResourceDeltaDomainLogic:SetSupply(party, math.max(0, (party.supply or 0)
@@ -378,6 +392,7 @@ script AutoExplorationEncounterLogic extends Logic
 		local hpResult = _DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(party,
 			_AutoExplorationPolicyCatalogLogic:GetInteger("RIVAL_LOSS_HP_DELTA_BP"))
 		if not hpResult.ok then return hpResult end
+		self:RecordPlayerRivalVictory(run, rivalParty, battleKey)
 		return { ok = true, code = "OK", stopReason = "NONE" }
 	end
 

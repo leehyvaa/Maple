@@ -22,10 +22,43 @@ script AutoExplorationSimulationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table NormalizeRivalRoster(integer seed, table roster)
-		-- Copies a persisted roster and fills only missing legacy slots without re-querying shared storage.
-		if roster == nil or roster.parties == nil then
+		-- Preserves dispatch rosters exactly; only pre-dispatch legacy helper rosters may fill missing slots.
+		if roster == nil then
 			return self:BuildLegacyNpcRivalRoster(seed)
 		end
+		if type(roster) ~= "table" then return { ok = false, code = "RECOVERY_REQUIRED" } end
+		local frozenRoster = nil
+		if roster.schemaVersion == 2 then
+			frozenRoster = _AsyncSnapshotLogic:CopyValue(roster)
+		elseif roster.schemaVersion == nil and roster.parties == nil and #roster > 0 then
+			-- The former dispatch writer stored the parties array directly.
+			frozenRoster = { schemaVersion = 2, parties = _AsyncSnapshotLogic:CopyValue(roster), targetCount = #roster }
+		elseif roster.schemaVersion ~= nil and roster.schemaVersion ~= 1 then
+			return { ok = false, code = "RECOVERY_REQUIRED" }
+		end
+		if frozenRoster ~= nil then
+			if type(frozenRoster.parties) ~= "table" or type(frozenRoster.targetCount) ~= "number"
+				or frozenRoster.targetCount < 1 or frozenRoster.targetCount ~= #frozenRoster.parties then
+				return { ok = false, code = "RECOVERY_REQUIRED" }
+			end
+			local count = 0
+			local userCount = 0
+			for index, rival in pairs(frozenRoster.parties) do
+				if type(index) ~= "number" or index ~= math.floor(index) or index < 1
+					or index > frozenRoster.targetCount or type(rival) ~= "table" then
+					return { ok = false, code = "RECOVERY_REQUIRED" }
+				end
+				count += 1
+				if rival.sourceKind == "USER_SNAPSHOT" then userCount += 1 end
+			end
+			if count ~= frozenRoster.targetCount then return { ok = false, code = "RECOVERY_REQUIRED" } end
+			frozenRoster.userCount = userCount
+			frozenRoster.npcCount = count - userCount
+			frozenRoster.ok = true
+			return frozenRoster
+		end
+		if roster.parties == nil then return self:BuildLegacyNpcRivalRoster(seed) end
+		if type(roster.parties) ~= "table" then return { ok = false, code = "RECOVERY_REQUIRED" } end
 		local targetCount = _AutoExplorationPolicyCatalogLogic:GetInteger("RIVAL_ROSTER_TARGET_COUNT")
 		local parties = _AsyncSnapshotLogic:CopyValue(roster.parties or {})
 		local generated = _ManualExplorationRunDomainLogic:BuildGeneratedRivalSnapshots(seed, targetCount)
@@ -817,6 +850,7 @@ script AutoExplorationSimulationLogic extends Logic
 		else
 			normalized = self:NormalizeRivalRoster(seed, rivalRoster)
 		end
+		if normalized.ok == false then return { ok = false, code = normalized.code } end
 		if frozenInput ~= nil and frozenInput.strategyPlan ~= nil then
 			normalized.playerStrategyPlan = _AutoExplorationPolicyCatalogLogic:NormalizeStrategyPlan(
 				frozenInput.strategyPlan) or normalized.playerStrategyPlan
@@ -844,6 +878,9 @@ script AutoExplorationSimulationLogic extends Logic
 			local partyCount = frozenLayout.partyCount or #frozenValidation.graph.startOrder
 		if frozenInput ~= nil and frozenInput.championshipSharedRound == true then
 			partyCount = 1 + #(normalized.parties or {})
+		end
+		if normalized.schemaVersion == 2 and partyCount ~= 1 + #normalized.parties then
+			return { ok = false, code = "RECOVERY_REQUIRED" }
 		end
 			local run = _ManualExplorationRunDomainLogic:CreateRunWithGraph(
 				seed, snapshots, normalized.parties, partyCount, frozenValidation.graph,
