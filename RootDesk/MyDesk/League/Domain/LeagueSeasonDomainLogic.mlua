@@ -34,6 +34,7 @@ script LeagueSeasonDomainLogic extends Logic
 		end
 		local teamResult = _LeagueTeamDomainLogic:BuildSeasonTeams({ seasonSeed = request.seasonSeed,
 			tier = request.tier, ghosts = request.ghosts, playerPower = request.playerPower,
+			anchorPower = request.anchorPower, growthReference = request.growthReference, ownerId = request.ownerId,
 			playerEmblemId = request.playerEmblemId or "" })
 		if not teamResult.ok then
 			return { ok = false, code = teamResult.code }
@@ -64,6 +65,9 @@ script LeagueSeasonDomainLogic extends Logic
 			lastMatch = nil,
 			createdAtUtcMs = math.max(0, math.floor(request.nowUtcMs or 0))
 		}
+		season.rivalPolicyVersion = "LEAGUE_LOADOUT_V3"
+		season.rivalAnchorPower = request.anchorPower
+		season.rosterGrowthFrozen = false
 		log("DE-LEAGUE SEASON_CREATED tier=" .. tostring(season.tierId)
 			.. " index=" .. tostring(season.seasonIndex)
 			.. " teams=" .. tostring(#season.teams)

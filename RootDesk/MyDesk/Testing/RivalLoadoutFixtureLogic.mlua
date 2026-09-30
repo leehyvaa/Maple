@@ -1,0 +1,163 @@
+@Logic
+script RivalLoadoutFixtureLogic extends Logic
+	property integer TimerId = 0
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Pure Maker-only fixture: no account writes, tickets, jobs, or shared roster publications.
+		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
+		self.TimerId = _TimerService:SetTimerOnce(function()
+			self.TimerId = 0
+			self:RunDiagnostics()
+		end, 3)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Releases the Maker fixture timer when play ends before diagnostics begin.
+		if self.TimerId ~= 0 then _TimerService:ClearTimer(self.TimerId) end
+		self.TimerId = 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RunDiagnostics()
+		-- Verifies actual catalog generation and matching without changing player or durable storage data.
+		local reference = {}
+		for index = 1, 3 do
+			table.insert(reference, { level = 40 + index, promotion = index - 1,
+				stats = { str = 100, agi = 100, int = 100, vit = 100, sense = 100, luck = 100 } })
+		end
+		local checks = 0
+		local playerSnapshots = {}
+		for _, grade in ipairs({ "LOWER", "INTERMEDIATE", "UPPER", "HIGHEST" }) do
+			local target = _LeagueRivalRosterLogic:GradeAnchor(grade)
+			local generated = _RivalSquadGenerationLogic:BuildSquad(reference, target, 77, "fixture:rival:" .. grade)
+			if not generated.ok or generated.power ~= target then error("RIVAL_FIXTURE_POWER " .. grade) end
+			playerSnapshots = generated.combatants
+			for index, snapshot in ipairs(generated.combatants) do
+				local expanded = _RivalSquadGenerationLogic:ExpandMember(_RivalSquadGenerationLogic:CompactMember(snapshot))
+				if expanded.power ~= snapshot.power or expanded.attack ~= snapshot.attack or expanded.maxHp ~= snapshot.maxHp
+					or expanded.level ~= reference[index].level or expanded.promotion ~= reference[index].promotion then
+					error("RIVAL_FIXTURE_ROUNDTRIP " .. grade .. ":" .. tostring(index))
+				end
+				checks += 1
+			end
+			log("DE-RIVAL FIXTURE_GRADE grade=" .. grade .. " target=" .. tostring(target) .. " actual=" .. tostring(generated.power))
+		end
+		local now = DateTime.UtcNow.Elapsed
+		local passiveSource = _MasterDataValueLogic:CopyValue(playerSnapshots[1])
+		passiveSource = _CombatSkillCatalogLogic:ApplyEquippedPassives(passiveSource,
+			{ "skill_monster_mon_forest_curse_eye" }, "", 1, 0)
+		passiveSource = _PersonalityPolicyLogic:ApplyToCombatSnapshot({ personalityTag = "KEEN" }, passiveSource)
+		local passivePublic = _AsyncSnapshotLogic:ProjectPublicCombatant(passiveSource, 1)
+		if passivePublic.modifiers == nil or passivePublic.modifiers.criticalBp ~= passiveSource.modifiers.criticalBp
+			or passivePublic.personalityTag ~= "KEEN" or passivePublic.personalityApplied ~= true
+			or #(passivePublic.modifiers.monsterPassives or {}) < 1 then error("RIVAL_FIXTURE_PUBLIC_PASSIVE") end
+		checks += 1
+		-- The storage sanitizer omits optional empty branches before invoking native JSONEncode.
+		local passiveRestored = _HttpService:JSONDecode(_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(passivePublic)))
+		if passiveRestored.modifiers.criticalBp ~= passiveSource.modifiers.criticalBp
+			or #passiveRestored.modifiers.monsterPassives ~= #passivePublic.modifiers.monsterPassives
+			or passiveRestored.characterId ~= nil then error("RIVAL_FIXTURE_PUBLIC_PASSIVE_RESTORE") end
+		checks += 1
+		local candidates = {}
+		for index, power in ipairs({ 1600, 1760, 1600 }) do
+			local generated = _RivalSquadGenerationLogic:BuildSquad(reference, power, 77 + index, "fixture:public:" .. tostring(index))
+			generated.publicOwnerId = index == 3 and "fixture:self" or "fixture:other:" .. tostring(index)
+			local snapshot = _AsyncSnapshotLogic:Publish(generated, now, 60000, 1)
+			snapshot.snapshotId = "snapshot:fixture:rival:" .. tostring(index)
+			snapshot.active = true
+			snapshot.leagueTierId = "DIAMOND"
+			table.insert(candidates, snapshot)
+		end
+		local match = _DungeonRivalMatchingLogic:BuildMatch({ reference = reference, recommendedPower = 1600,
+			playerPower = 99999, rivalCount = 7, snapshots = candidates, seed = 77, ownerId = "fixture:self", nowUtcMs = now })
+		if not match.ok or match.userCount ~= 2 or match.npcCount ~= 5 then error("RIVAL_FIXTURE_DUNGEON_MATCH") end
+		for _, party in ipairs(match.parties) do
+			local target = _DungeonRivalMatchingLogic:TargetPower(1600, party.matchBand)
+			if party.power ~= target or party.publicOwnerId == "fixture:self" then error("RIVAL_FIXTURE_DUNGEON_TARGET") end
+			checks += 1
+		end
+		-- Isolated in-memory Maker cache, restored even if the native public projection rejects a record.
+		local previous = _DiamondLeagueRosterStorageLogic.MakerRosters
+		_DiamondLeagueRosterStorageLogic.MakerRosters = {}
+		local ok, reason = pcall(function()
+			for _, snapshot in ipairs(candidates) do
+				local published = _DiamondLeagueRosterStorageLogic:Publish(snapshot)
+				if not published.ok then error("RIVAL_FIXTURE_PUBLIC " .. tostring(published.code)) end
+			end
+			local query = _DiamondLeagueRosterStorageLogic:Query("fixture:self")
+			if not query.ok or #query.snapshots ~= 2 then error("RIVAL_FIXTURE_DIAMOND_QUERY") end
+			checks += 1
+			local marker = { memberIds = { "fixture:C1", "fixture:C2", "fixture:C3" }, setupComplete = true, version = 1 }
+			local retired = false
+			local missing = false
+			local domains = { characters = { FindCharacter = function(component, id)
+				if missing and id == "fixture:C1" then return nil end
+				return { retired = retired and id == "fixture:C1" }
+			end }, core = { GetOrCreatePublicOwnerId = function() return "fixture:invalid" end,
+				GetExpeditionProfile = function() return { name = "Fixture", emblemId = "" } end } }
+			if not _DiamondLeagueRegistrationLogic:HasUsableMarker(domains, marker) then error("RIVAL_FIXTURE_MARKER_VALID") end
+			checks += 1
+			retired = true
+			if _DiamondLeagueRegistrationLogic:HasUsableMarker(domains, marker) then error("RIVAL_FIXTURE_MARKER_RETIRED") end
+			checks += 1
+			missing = true
+			if _DiamondLeagueRegistrationLogic:HasUsableMarker(domains, marker) then error("RIVAL_FIXTURE_MARKER_MISSING") end
+			checks += 1
+			local removed = _DiamondLeagueRegistrationLogic:PublishMarker(domains, { season = { tierId = "DIAMOND" }, diamondRoster = marker })
+			query = _DiamondLeagueRosterStorageLogic:Query("fixture:self")
+			if not removed.ok or marker.setupComplete ~= false or marker.publishedTier ~= ""
+				or not query.ok or #query.snapshots ~= 2 then error("RIVAL_FIXTURE_MARKER_DEACTIVATED") end
+			checks += 1
+		end)
+		_DiamondLeagueRosterStorageLogic.MakerRosters = previous
+		if not ok then error(tostring(reason)) end
+		local previousSnapshots = _SharedEndgameStorageLogic.MakerSnapshots
+		_SharedEndgameStorageLogic.MakerSnapshots = {}
+		local queryOk, queryReason = pcall(function()
+			for _, snapshot in ipairs(candidates) do
+				_SharedEndgameStorageLogic.MakerSnapshots[snapshot.snapshotId] = snapshot
+			end
+			local query = _SharedEndgameStorageLogic:QueryDungeonSnapshots(now, "fixture:self", 1600)
+			if not query.ok or #query.snapshots ~= 2 then error("RIVAL_FIXTURE_DUNGEON_QUERY") end
+			checks += 1
+		end)
+		_SharedEndgameStorageLogic.MakerSnapshots = previousSnapshots
+		if not queryOk then error(tostring(queryReason)) end
+		local created = _LeagueSeasonDomainLogic:CreateSeason({ tier = _LeagueCatalogLogic:GetTier("BRONZE"),
+			seasonSeed = 77, seasonIndex = 1, playerPower = 6330, ghosts = {}, nowUtcMs = now,
+			anchorPower = _LeagueRivalRosterLogic:GradeAnchor("LOWER"), growthReference = reference, ownerId = "fixture:self" })
+		if not created.ok then error("RIVAL_FIXTURE_LEAGUE_SEASON " .. tostring(created.code)) end
+		local dungeon = _DungeonCatalogLogic:GetDungeon("")
+		local entry = { dungeonId = dungeon.dungeonId, progressMode = "MANUAL", clientActionId = "fixture:entry-run",
+			memberIds = { "fixture:C1", "fixture:C2", "fixture:C3" } }
+		local leagueData = { season = created.season, pendingMatch = { active = true, phase = "REGULAR", roundIndex = 1,
+			dungeonId = entry.dungeonId, progressMode = entry.progressMode, clientActionId = "fixture:entry",
+			squadId = _SquadRuleCatalogLogic:GetLeagueSquadId(), memberIds = _MasterDataValueLogic:CopyValue(entry.memberIds) } }
+		local leagueMatch = _LeagueRivalRosterLogic:ResolveEntryRunMatch(leagueData, "fixture:self", _SquadRuleCatalogLogic:GetLeagueSquadId(), entry)
+		if not leagueMatch.ok or #leagueMatch.parties ~= 5 then error("RIVAL_FIXTURE_LEAGUE_MATCH") end
+		for _, field in ipairs({ "dungeonId", "progressMode", "memberIds", "clientActionId" }) do
+			local wrong = _MasterDataValueLogic:CopyValue(entry)
+			if field == "memberIds" then wrong.memberIds[1] = "fixture:wrong" else wrong[field] = "WRONG" end
+			local rejected = _LeagueRivalRosterLogic:ResolveEntryRunMatch(leagueData, "fixture:self", _SquadRuleCatalogLogic:GetLeagueSquadId(), wrong)
+			if rejected.ok ~= false then error("RIVAL_FIXTURE_ENTRY_GUARD " .. field) end
+			checks += 1
+		end
+		local manual = _ManualExplorationLogic:CreateRunWithRivals(77, playerSnapshots, leagueMatch.parties, 6)
+		manual.leagueMatch = true
+		manual.runId = "fixture:league:6"
+		local configured = _ManualExplorationLogic:ConfigureDungeonSession(manual, dungeon.dungeonId, dungeon.themeId, dungeon.grade)
+		if not configured.ok or #manual.partyOrder ~= 6 then error("RIVAL_FIXTURE_MANUAL_GRAPH " .. tostring(configured.code)) end
+		local graph = manual.graph
+		if graph == nil or #graph.startOrder < 6 then error("RIVAL_FIXTURE_MANUAL_STARTS") end
+		local autoDungeon = _MasterDataValueLogic:CopyValue(dungeon)
+		autoDungeon.nodeMapId = _DungeonCatalogLogic:GetGraphForPartyCount(6).graphId
+		autoDungeon.partyCount = 6
+		local layout = _AutoExplorationLogic:BuildDungeonLayoutSnapshotForSession(77, autoDungeon, "fixture:auto:6")
+		if layout.invalid == true or #layout.startOrder < 6 then error("RIVAL_FIXTURE_AUTO_GRAPH") end
+		checks += 3
+		log("DE-RIVAL FIXTURE_LEAGUE rivals=5 manualParties=6 graph=" .. tostring(graph.graphId) .. " autoStarts=" .. tostring(#layout.startOrder))
+		log("DE-RIVAL FIXTURE_PASS checks=" .. tostring(checks) .. " users=" .. tostring(match.userCount) .. " storageWrites=0")
+	end
+end

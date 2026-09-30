@@ -12,7 +12,7 @@ script AsyncSnapshotLogic extends Logic
 		-- Projects one public-auto combatant. Championship freeze and Publish share this contract.
 		local fullHealthBp = _SnapshotMatchCatalogLogic:GetRuleInteger("BASIS_POINTS_DENOMINATOR")
 		local source = combatant or {}
-		return { schemaVersion = 2, slotId = "S" .. tostring(index),
+		local result = { schemaVersion = 2, slotId = "S" .. tostring(index),
 			templateId = source.templateId or "", level = source.level or 1,
 			promotion = source.promotion or source.promotionCount or 0,
 			power = source.power or 0,
@@ -20,6 +20,8 @@ script AsyncSnapshotLogic extends Logic
 			roleTag = source.roleTag or "", rangeTag = source.rangeTag or "",
 			generalSkillIds = self:CopyValue(source.generalSkillIds or {}),
 			inheritedUniqueSkillIds = self:CopyValue(source.inheritedUniqueSkillIds or {}),
+			ownedSlotUniqueSkillIds = source.ownedSlotUniqueSkillIds ~= nil and #source.ownedSlotUniqueSkillIds > 0
+				and self:CopyValue(source.ownedSlotUniqueSkillIds) or nil,
 			skillSlots = self:CopyValue(source.skillSlots or {}),
 			-- Carried so a frozen rival fights with the mastery its owner actually trained.
 			skillMastery = self:CopyValue(source.skillMastery or {}),
@@ -28,12 +30,22 @@ script AsyncSnapshotLogic extends Logic
 			injurySeverity = source.injurySeverity or "NONE",
 			injuryPowerBp = source.injuryPowerBp or fullHealthBp,
 			equipmentBonuses = self:CopyValue(source.equipmentBonuses or {}),
+			explorationModifiers = self:CopyValue(source.explorationModifiers or {}),
 			equipmentVersion = source.equipmentVersion or 0,
 			maxHp = source.maxHp or 0, attack = source.attack or 0, magic = source.magic or 0,
 			currentHpBp = source.currentHpBp or fullHealthBp,
 			appearanceCode = self:CopyValue(_AppearanceCodeLogic:EnsureCode(source)),
 			aiProfile = self:CopyValue(source.aiProfile or { roleTag = source.roleTag or "",
 				rangeTag = source.rangeTag or "" }) }
+		-- Finalized passive/personality effects are consumed as-is by combat; projecting only ids loses them.
+		-- Keep optional overrides absent when absent, so combat's equipment/default fallback still runs.
+		for _, key in ipairs({ "modifiers", "personalityTag", "personalityApplied", "personalityModifiers",
+			"appliedPassiveSkillIds", "uniqueSkillEffects", "physicalReductionBp", "magicReductionBp",
+			"dodgeBp", "statusReductionBp", "criticalBp", "criticalDamageBp", "accuracyBp",
+			"elementResistBp", "elementAttackFlat", "injuryResistBp", "defense", "resist" }) do
+			if source[key] ~= nil then result[key] = self:CopyValue(source[key]) end
+		end
+		return result
 	end
 
 	@ExecSpace("ServerOnly")
@@ -438,14 +450,14 @@ script AsyncSnapshotLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildDungeonAnchoredMatch(table snapshots, table npcSnapshots, integer nowUtcMs,
-		integer rivalCount, integer userLimit, integer playerPower, integer recommendedPower)
+		integer rivalCount, integer userLimit, integer playerPower, integer recommendedPower, table matchingContext)
 		-- Dungeon rivals are built around the dungeon's recommended power so a low-grade map keeps
 		-- beatable rivals no matter how strong or weak the visiting player is. The player's own power
 		-- is still passed through for reporting ratios only.
-		local anchor = math.max(_SnapshotMatchCatalogLogic:GetRuleInteger("COMBATANT_POWER_MIN"),
-			recommendedPower or 0)
-		return self:BuildAnchoredMatch(snapshots, npcSnapshots, nowUtcMs, rivalCount, userLimit,
-			playerPower, anchor)
+		local context = matchingContext or {}
+		return _DungeonRivalMatchingLogic:BuildMatch({ snapshots = snapshots, nowUtcMs = nowUtcMs,
+			rivalCount = rivalCount, playerPower = playerPower, recommendedPower = recommendedPower,
+			reference = context.reference or {}, ownerId = context.ownerId or "", seed = context.seed or 0 })
 	end
 
 	@ExecSpace("ServerOnly")

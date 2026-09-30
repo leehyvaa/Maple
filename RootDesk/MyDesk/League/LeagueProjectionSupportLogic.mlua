@@ -119,7 +119,7 @@ script LeagueProjectionSupportLogic extends Logic
 		-- Projects one fixed roster member for the rival roster list.
 		return { memberIndex = rosterMember.memberIndex or 0, displayName = rosterMember.displayName or "",
 			roleTag = rosterMember.roleTag or "", rangeTag = rosterMember.rangeTag or "",
-			level = rosterMember.level or 1, power = rosterMember.power or 1 }
+			level = rosterMember.level or 1, promotion = rosterMember.promotion or 0, power = rosterMember.power or 1 }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -183,6 +183,7 @@ script LeagueProjectionSupportLogic extends Logic
 		for _, character in ipairs(data ~= nil and (data.characters or {}) or {}) do
 			if character.retired ~= true then
 				local eligibility = domains.characters:GetEligibility(character.characterId, domains.pendingJobs)
+				local combatant = domains.characters:BuildCombatantSnapshot(character.characterId, domains.inventory)
 				table.insert(candidates, { characterId = character.characterId,
 					displayName = character.displayName or character.characterId,
 					roleTag = character.roleTag or "",
@@ -190,7 +191,7 @@ script LeagueProjectionSupportLogic extends Logic
 					potential = character.potential or 0,
 					promotion = character.promotion or 0,
 					level = character.level or 1,
-					power = _LeagueTeamDomainLogic:AbilityToPower(character.ability or 0),
+					power = combatant ~= nil and combatant.power or 0,
 					stats = character.stats or {},
 					injurySeverity = character.injury ~= nil and (character.injury.severity or "NONE") or "NONE",
 					equipment = self:BuildCandidateEquipmentView(inventoryData, character.characterId),
@@ -281,6 +282,8 @@ script LeagueProjectionSupportLogic extends Logic
 			schemaVersion = 1,
 			hasSeason = season ~= nil,
 			rosterSize = _LeagueCatalogLogic:GetRuleInteger("ROSTER_SIZE"),
+			diamondRosterRequired = _LeagueRivalRosterLogic:NeedsDiamondRegistration(data),
+			diamondPublicationPending = data.diamondRoster ~= nil and data.diamondRoster.publicationPending == true,
 			profile = { name = profile ~= nil and (profile.name or "") or "",
 				emblemId = profile ~= nil and (profile.emblemId or "") or "",
 				configured = profile ~= nil and profile.configured == true },

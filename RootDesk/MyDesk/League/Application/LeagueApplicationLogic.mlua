@@ -35,19 +35,8 @@ script LeagueApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method integer ResolveAccountPower(table domains)
 		-- Estimates the account's league strength from its three strongest active members.
-		local data = domains.characters:GetData()
-		local abilities = {}
-		for _, character in ipairs(data ~= nil and (data.characters or {}) or {}) do
-			if character.retired ~= true then
-				table.insert(abilities, character.ability or 0)
-			end
-		end
-		table.sort(abilities, function(left, right) return left > right end)
-		local rosterSize = math.max(1, _LeagueCatalogLogic:GetRuleInteger("ROSTER_SIZE"))
 		local total = 0
-		for index = 1, rosterSize do
-			total = total + _LeagueTeamDomainLogic:AbilityToPower(abilities[index] or 0)
-		end
+		for _, snapshot in ipairs(_LeagueRivalRosterLogic:ReferenceRoster(domains, nil)) do total += snapshot.power end
 		return math.max(1, total)
 	end
 
@@ -60,47 +49,39 @@ script LeagueApplicationLogic extends Logic
 			return { ok = false, code = "LEAGUE_TIER_MISSING" }
 		end
 		local seed = self:BuildSeasonSeed(owner, seasonIndex, tierId)
+		local ownerId = domains.core:GetOrCreatePublicOwnerId()
+		local reference = _LeagueRivalRosterLogic:ReferenceRoster(domains, nil)
 		local created = _LeagueSeasonDomainLogic:CreateSeason({ tier = tier, seasonSeed = seed,
 			seasonIndex = seasonIndex, playerPower = self:ResolveAccountPower(domains),
-			ghosts = self:CollectGhostRosters(tier), nowUtcMs = nowUtcMs,
+			ghosts = self:CollectGhostRosters(tier, ownerId), nowUtcMs = nowUtcMs,
+			anchorPower = _LeagueRivalRosterLogic:GradeAnchor(tier.dungeonGrade), growthReference = reference, ownerId = ownerId,
 			playerEmblemId = self:ResolveProfile(domains).emblemId })
 		if not created.ok then
 			return { ok = false, code = created.code }
 		end
 		domains.league:SetSeason(data, created.season)
 		domains.league:SetPendingMatch(data, nil)
+		if data.diamondRoster ~= nil then
+			data.diamondRoster.publicationPending = true
+			data.diamondRoster.version = (data.diamondRoster.version or 1) + 1
+		end
 		return { ok = true, code = "OK", season = created.season, mutated = true }
 	end
 
 	@ExecSpace("ServerOnly")
-	method table CollectGhostRosters(table tier)
-		-- Collects asynchronous public squad snapshots for the endgame tier's ghost matching.
+	method table CollectGhostRosters(table tier, string ownerId)
+		-- Only other currently marked Diamond accounts qualify, independently of expedition snapshot power.
 		if tier.opponentSource ~= "USER_GHOST" then
 			return {}
 		end
-		local limit = _SharedStoragePolicyCatalogLogic:GetInteger("SNAPSHOT_QUERY_LIMIT_MAX")
-		local query = _SharedEndgameStorageLogic:QuerySnapshots(DateTime.UtcNow.Elapsed, "", limit, 0)
+		local query = _DiamondLeagueRosterStorageLogic:Query(ownerId)
 		if not query.ok then
 			log_warning("DE-LEAGUE GHOST_QUERY_FAILED code=" .. tostring(query.code))
 			return {}
 		end
 		local ghosts = {}
 		for _, snapshot in ipairs(query.snapshots or {}) do
-			local members = {}
-			for _, combatant in ipairs(snapshot.members or snapshot.combatants or {}) do
-				table.insert(members, { displayName = combatant.displayName or "",
-					roleTag = combatant.roleTag or "FRONT", rangeTag = combatant.rangeTag or "MELEE",
-					level = combatant.level or 1, power = combatant.power or combatant.matchingPower or 1,
-					str = combatant.str or 1, agi = combatant.agi or 1, int = combatant.int or 1,
-					vit = combatant.vit or 1, sense = combatant.sense or 1, luck = combatant.luck or 1 })
-			end
-			if #members > 0 then
-				-- Carry the ghost's own public identity so a DIAMOND opponent shows the real
-				-- expedition name and crest instead of a generated placeholder team.
-				table.insert(ghosts, { members = members,
-					expeditionName = tostring(snapshot.expeditionName or ""),
-					emblemId = tostring(snapshot.emblemId or "") })
-			end
+			table.insert(ghosts, _MasterDataValueLogic:CopyValue(snapshot))
 		end
 		return ghosts
 	end
@@ -116,6 +97,12 @@ script LeagueApplicationLogic extends Logic
 			return self:CreateNextSeason(owner, domains, data, entryTierId, 1, nowUtcMs)
 		end
 		local season = data.season
+		local policyChanged = false
+		if _LeagueRivalRosterLogic:NeedsRosterMigration(season) then
+			local rebuilt = _LeagueRivalRosterLogic:RebuildGeneratedTeams(season, _LeagueRivalRosterLogic:ReferenceRoster(domains, nil), domains.core:GetOrCreatePublicOwnerId())
+			if not rebuilt.ok then return { ok = false, code = rebuilt.code, mutated = false } end
+			policyChanged = true
+		end
 		local completion = _LeaguePromotionDomainLogic:ResolveCompletionIfDue(season)
 		if not completion.ok then
 			return { ok = false, code = completion.code, mutated = false }
@@ -145,7 +132,7 @@ script LeagueApplicationLogic extends Logic
 		local regularRewardQueued = season.phase == "PLAYOFF"
 			and _LeagueSeasonRewardDomainLogic:EnqueueRegularSeasonReward(data, season) > 0
 		return { ok = true, code = "OK", season = season,
-			mutated = emblemReconciled or regularRewardQueued or completion.code ~= "IN_PROGRESS" }
+			mutated = policyChanged or emblemReconciled or regularRewardQueued or completion.code ~= "IN_PROGRESS" }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -182,6 +169,8 @@ script LeagueApplicationLogic extends Logic
 			-- Opening the league screen alone must not dirty the League domain and cost a save.
 			domains.league:Store(data)
 		end
+		local publication = _DiamondLeagueRegistrationLogic:FlushPublication(owner, domains, data)
+		if not publication.ok then log_warning("DE-LEAGUE DIAMOND_PUBLISH_PENDING code=" .. tostring(publication.code)) end
 		local view = _LeagueProjectionSupportLogic:BuildLeagueView(data, nowUtcMs, self:ResolveProfile(domains))
 		log("DE-LEAGUE SNAPSHOT tier=" .. tostring(view.tierId)
 			.. " round=" .. tostring(view.currentRound)
@@ -216,7 +205,9 @@ script LeagueApplicationLogic extends Logic
 			if character == nil then
 				return { ok = false, code = "LEAGUE_ROSTER_MEMBER_MISSING" }
 			end
-			power = power + _LeagueTeamDomainLogic:AbilityToPower(character.ability or 0)
+			local snapshot = domains.characters:BuildCombatantSnapshot(characterId, domains.inventory)
+			if snapshot == nil then return { ok = false, code = "LEAGUE_ROSTER_SNAPSHOT_INVALID" } end
+			power = power + snapshot.power
 		end
 		return { ok = true, code = "OK", memberIds = rosterIds, power = math.max(1, power) }
 	end
@@ -275,7 +266,7 @@ script LeagueApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BeginMatch(Entity owner, string rosterJson, string clientActionId, boolean autoProgress)
-		-- Consumes one league pass for a new match, or resumes the matching unfinished league run.
+		-- Consumes one pass for a new match; an already open match cannot start another run.
 		-- autoProgress selects which progress stack settles the entry: the auto-exploration job the
 		-- player watches, or the manual node run the player drives.
 		local domains = self:ResolveDomains(owner)
@@ -310,6 +301,20 @@ script LeagueApplicationLogic extends Logic
 		local roster = self:ValidateRoster(domains, _LeagueProjectionSupportLogic:DecodeRosterIds(rosterJson))
 		if not roster.ok then
 			return self:FailureAfterSeasonEnsure(domains, data, ensured, roster.code)
+		end
+		if _DiamondLeagueRegistrationLogic:IsRequired(data)
+			or (season.tierId == "DIAMOND" and data.diamondRoster ~= nil
+				and (data.diamondRoster.publicationPending == true
+					or not _DiamondLeagueRegistrationLogic:HasUsableMarker(domains, data.diamondRoster))) then
+			return _DiamondLeagueRegistrationLogic:Register(owner, domains, data, roster.memberIds, clientActionId)
+		end
+		local grownSeason = nil
+		if season.rosterGrowthFrozen ~= true then
+			local reference = _LeagueRivalRosterLogic:ReferenceRoster(domains, roster.memberIds)
+			grownSeason = _MasterDataValueLogic:CopyValue(season)
+			local rebuilt = _LeagueRivalRosterLogic:RebuildGeneratedTeams(grownSeason, reference, domains.core:GetOrCreatePublicOwnerId())
+			if not rebuilt.ok then return self:FailureAfterSeasonEnsure(domains, data, ensured, rebuilt.code) end
+			grownSeason.rosterGrowthFrozen = true
 		end
 		-- A manual entry starts an ActiveRun, so an exploration left open elsewhere would make
 		-- StartRun fail with STATE_INVALID *after* the pass was already spent. Reject before the
@@ -346,6 +351,8 @@ script LeagueApplicationLogic extends Logic
 			end
 			return self:FailureAfterSeasonEnsure(domains, data, ensured, assigned.code)
 		end
+		-- A declined ticket, occupied run, invalid dungeon or failed formation must not freeze AI growth.
+		if grownSeason ~= nil then season = grownSeason; data.season = grownSeason end
 		local progressMode = autoProgress == true and "AUTO" or "MANUAL"
 		season.teams[season.playerTeamIndex].power = roster.power
 		domains.league:SetPendingMatch(data, { phase = active.phase, roundIndex = active.roundIndex,
@@ -563,6 +570,8 @@ script LeagueApplicationLogic extends Logic
 		if not committed.ok then
 			return self:Failure(committed.code)
 		end
+		local publication = _DiamondLeagueRegistrationLogic:FlushPublication(owner, domains, data)
+		if not publication.ok then log_warning("DE-LEAGUE DIAMOND_PUBLISH_PENDING code=" .. tostring(publication.code)) end
 		local view = _LeagueProjectionSupportLogic:BuildLeagueView(data, nowUtcMs, self:ResolveProfile(domains))
 		view.seasonRewards = seasonRewards
 		log("DE-LEAGUE SETTLEMENT_ACKNOWLEDGED id=" .. tostring(settlementId)
@@ -738,6 +747,8 @@ script LeagueApplicationLogic extends Logic
 		if ensured.mutated then
 			domains.league:Store(data)
 		end
+		local publication = _DiamondLeagueRegistrationLogic:FlushPublication(owner, domains, data)
+		if not publication.ok then log_warning("DE-LEAGUE DIAMOND_PUBLISH_PENDING code=" .. tostring(publication.code)) end
 		local candidates = _LeagueProjectionSupportLogic:BuildCandidateList(domains)
 		local view = _LeagueProjectionSupportLogic:BuildLeagueView(data, nowUtcMs, self:ResolveProfile(domains))
 		view.candidates = candidates

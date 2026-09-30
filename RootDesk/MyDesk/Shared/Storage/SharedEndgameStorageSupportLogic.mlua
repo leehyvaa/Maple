@@ -278,4 +278,77 @@ script SharedEndgameStorageSupportLogic extends Logic
 		return { ok = true, code = "OK", raw = raw, snapshot = safeSnapshot }
 	end
 
+
+	@ExecSpace("ServerOnly")
+	method table SupportQueryDungeonSnapshots(table port, integer nowUtcMs, string ownerId, integer recommendedPower)
+		-- Reserves candidates for both real-user slots instead of sampling the broad legacy global pool.
+		if ownerId == "" then return { ok = true, code = "OWNER_UNAVAILABLE", snapshots = {} } end
+		if not port.policyReady then return { ok = false, code = "STORAGE_POLICY_NOT_READY", snapshots = {} } end
+		port.ensureMakerCaches()
+		local denominator = _SnapshotMatchCatalogLogic:GetRuleInteger("BASIS_POINTS_DENOMINATOR")
+		local tolerance = _SnapshotMatchCatalogLogic:GetRuleInteger("DUNGEON_USER_TOLERANCE_BP")
+		local perBand = math.max(1, math.floor(port.snapshotQueryLimitMax / 2))
+		local rows = {}
+		if not port.isDurableRelease() then
+			for _, snapshot in pairs(port.makerSnapshots) do
+				if type(snapshot) == "table" then table.insert(rows, snapshot) end
+			end
+		else
+			local index = _EndgameSnapshotStorageLogic:GetPowerIndex(port.snapshotStorageName)
+			if index == nil then return { ok = false, code = "STORAGE_POLICY_NOT_READY", snapshots = {} } end
+			local keys = {}
+			local seen = {}
+			for _, band in ipairs({ "SIMILAR", "HIGH" }) do
+				local target = _FixedPointMathLogic:RoundHalfUp(recommendedPower * _SnapshotMatchCatalogLogic:GetRuleInteger(
+					"DUNGEON_" .. band .. "_POWER_PERCENT") / _SnapshotMatchCatalogLogic:GetRuleInteger("POWER_RATIO_SCALE"))
+				port.appendIndexedSnapshotKeys(index, math.ceil(target * (denominator - tolerance) / denominator),
+					math.floor(target * (denominator + tolerance) / denominator), #keys + perBand, keys, seen)
+			end
+			if #keys > 0 then
+				local storage = _EndgameSnapshotStorageLogic:GetSnapshotStorage(port.snapshotStorageName)
+				if storage == nil then return { ok = false, code = "STORAGE_POLICY_NOT_READY", snapshots = {} } end
+				local code, pages = storage:BatchGetAndWait(keys)
+				if code ~= 0 or pages == nil then return { ok = false, code = "SNAPSHOT_QUERY_" .. tostring(code), snapshots = {} } end
+				local read = _MasterDataValueLogic:ReadStoragePages(pages)
+				if not read.ok then return { ok = false, code = "SNAPSHOT_PAGE_" .. tostring(read.code), snapshots = {} } end
+				for _, item in ipairs(read.items) do
+					local ok, snapshot = pcall(function() return _HttpService:JSONDecode(item.Value) end)
+					if ok and type(snapshot) == "table" then table.insert(rows, snapshot) end
+				end
+			end
+		end
+		local result = {}
+		local included = {}
+		for _, band in ipairs({ "SIMILAR", "HIGH" }) do
+			local target = _FixedPointMathLogic:RoundHalfUp(recommendedPower * _SnapshotMatchCatalogLogic:GetRuleInteger(
+				"DUNGEON_" .. band .. "_POWER_PERCENT") / _SnapshotMatchCatalogLogic:GetRuleInteger("POWER_RATIO_SCALE"))
+			local candidates = {}
+			for _, snapshot in ipairs(rows) do
+				local id = tostring(snapshot.publicOwnerId or "")
+				local power = snapshot.power
+				if type(snapshot.snapshotId) == "string" and snapshot.snapshotId ~= ""
+					and type(power) == "number" and power == power and power > 0
+					and type(snapshot.version) == "number" and snapshot.version >= 1
+					and type(snapshot.expiresAtUtcMs) == "number" and snapshot.expiresAtUtcMs > nowUtcMs
+					and id ~= "" and id ~= ownerId and (snapshot.privateUserId or "") == ""
+					and math.abs(power - target) * denominator <= target * tolerance then
+					table.insert(candidates, snapshot)
+				end
+			end
+			table.sort(candidates, function(a, b)
+				local left = math.abs(a.power - target)
+				local right = math.abs(b.power - target)
+				if left ~= right then return left < right end
+				return tostring(a.snapshotId) < tostring(b.snapshotId)
+			end)
+			for position, snapshot in ipairs(candidates) do
+				if position <= perBand and not included[snapshot.snapshotId] then
+					included[snapshot.snapshotId] = true
+					table.insert(result, snapshot)
+				end
+			end
+		end
+		return { ok = true, code = "OK", snapshots = result }
+	end
+
 end

@@ -44,6 +44,7 @@ class LeagueMatchIntegrityReview(unittest.TestCase):
         )
         cls.harness.load_class("PlayerLeagueComponent")
         cls.harness.load_class("LeagueRewardChestDomainLogic", {"HasUnopenedChest"})
+        cls.harness.load_class("DiamondLeagueRegistrationLogic", {"FlushPublication"})
         cls.harness.load_class("PendingJobComponent", {"ProjectAutoJobForClient"})
         cls.harness.load_class("PlayerRunStateComponent", {"CommitRunClaim", "RestorePayload"})
 

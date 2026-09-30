@@ -221,7 +221,23 @@ script TransferMarketLogic extends Logic
 			appearance = _CharacterGenerationCatalogLogic:BuildAppearance(seed, nil, nil, nil),
 			injury = { severity = "NONE", healCompleteAtUtcMs = 0 },
 			runLockId = "", instructorId = "", equipmentVersion = 0, retired = false }
+		-- A newly generated promoted member already earned one independent general unique skill per stage.
+		if character.uniqueSkillId == "" then return nil end
+		local unlockedStage = _UniqueSkillEvolutionCatalogLogic:GetUnlockedLevel(character)
+		local owned = { stage1 = character.uniqueSkillId }
+		for stage = 2, unlockedStage do
+			local stageSeed = _CharacterGenerationCatalogLogic:StableHash("market-general-unique:"
+				.. character.characterId .. ":" .. tostring(seed) .. ":" .. tostring(stage))
+			local skillId = _UniqueSkillEvolutionCatalogLogic:RollGeneralUniqueSkill(stage, stageSeed)
+			if skillId == "" then return nil end
+			owned["stage" .. tostring(stage)] = skillId
+		end
+		character.uniqueSkillsByStage = owned
+		character.uniqueSkillLevel = unlockedStage
+		character.equippedUniqueSkillId = owned["stage" .. tostring(unlockedStage)]
 		character.skillSlots = self:BuildMarketNpcSkillSlots(character, archetype, seed)
+		log("DE-MARKET GENERAL_UNIQUE_GENERATED character=" .. character.characterId
+			.. " acquiredStages=" .. tostring(unlockedStage) .. " equipped=" .. character.equippedUniqueSkillId)
 		return character
 	end
 

@@ -637,16 +637,6 @@ script LeagueEntryUILogic extends Logic
 			self.SessionActive = true
 			self.ScreenRoot.Enable = true
 		end
-		if league ~= nil and league.pendingMatchOpen == true and not _UIScreenHistoryLogic:IsRestoring() then
-			local bridge = self:GetBridge()
-			if bridge ~= nil then
-				self.PendingActionId = "league-resume-" .. _UtilLogic:NewGuid()
-				self:SetState("SUBMITTING")
-				_GameRequestBridgeLeagueLogic:RequestStartLeagueMatch(bridge, "{}", false, self.PendingActionId)
-				log("DE-LEAGUE ENTRY_AUTO_RESUME_REQUESTED action=" .. self.PendingActionId)
-				return
-			end
-		end
 		self.Candidates = league ~= nil and (league.candidates or {}) or {}
 		self.Rivals = league ~= nil and (league.rivalRosters or {}) or {}
 		local kept = {}
@@ -659,6 +649,15 @@ script LeagueEntryUILogic extends Logic
 		self.Selected = kept
 		self.RivalIndex = math.max(1, math.min(self.RivalIndex, math.max(1, #self.Rivals)))
 		self:RenderInfo()
+		if league ~= nil and (league.diamondRosterRequired == true or league.diamondPublicationPending == true) then
+			self.HeaderText.Text = _PresentationCopyCatalogLogic:Text("ui.league.diamond_roster_prompt")
+			self.AutoProgressButton.Entity.Enable = false
+			self.StartButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.league.diamond_roster_confirm")
+		else
+			self.AutoProgressButton.Entity.Enable = true
+			self.HeaderText.Text = _PresentationCopyCatalogLogic:Text("ui.league.020")
+			self.StartButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.league.007")
+		end
 		self:RenderSelection()
 		self:RenderRival()
 		self:RenderTeamList()
@@ -689,6 +688,12 @@ script LeagueEntryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void EnterStartedMatch(table payload)
+		-- Registering the first Diamond roster completes selection without consuming a match ticket.
+		if payload ~= nil and payload.registrationOnly == true then
+			self:ClearSelection()
+			self:Refresh()
+			return
+		end
 		-- Hands the opened league entry to the progress screen its stored mode selected: the auto
 		-- exploration screen the player watches, or the manual node screen the player drives.
 		local dungeonId = payload ~= nil and tostring(payload.dungeonId or "") or ""

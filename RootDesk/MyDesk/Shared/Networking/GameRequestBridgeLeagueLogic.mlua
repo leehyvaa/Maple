@@ -109,6 +109,11 @@ script GameRequestBridgeLeagueLogic extends Logic
 				s:SendTrackedResult("StartLeagueMatch", false, begun.code, "", "", 0, clientActionId, userId)
 				return
 			end
+			if begun.registrationOnly == true then
+				s:SendTrackedResult("StartLeagueMatch", true, "OK", "", s:EncodeJsonSafe({ registrationOnly = true }),
+					0, clientActionId, userId)
+				return
+			end
 			if begun.progressMode == "AUTO" then
 				-- The auto stack owns its own dispatch: the auto screen spends energy and starts the job
 				-- once the player confirms a strategy, so no ActiveRun is created here.

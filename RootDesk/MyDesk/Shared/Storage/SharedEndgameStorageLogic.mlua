@@ -196,6 +196,23 @@ script SharedEndgameStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table PublishSnapshot(table snapshot)
+		-- Keeps ordinary public snapshots in their existing storage and Maker cache.
+		self:EnsureMakerCaches()
+		if not self:EnsurePolicy() then return { ok = false, code = "STORAGE_POLICY_NOT_READY" } end
+		return self:PublishSnapshotToStorage(snapshot, self.SnapshotStorageName, self.MakerSnapshots)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PublishSnapshotToStorage(table snapshot, string storageName, table makerCache)
+		return self:PublishIndexedSnapshot(snapshot, storageName, makerCache, math.max(0, snapshot ~= nil and snapshot.power or 0), false)
+	end
+
+
+
+	@ExecSpace("ServerOnly")
+	method table PublishIndexedSnapshot(table snapshot, string storageName, table makerCache, integer indexValue, boolean retainBodyOnIndexFailure)
+		-- Stable membership bodies stay available for retry when their secondary index write fails.
+		if not self:EnsurePolicy() then return { ok = false, code = "STORAGE_POLICY_NOT_READY" } end
 		-- Stores only the normalized public projection so Maker and durable paths share one schema.
 		self:EnsureMakerCaches()
 		local valid = self:ValidatePublicPayload(snapshot)
@@ -204,12 +221,12 @@ script SharedEndgameStorageLogic extends Logic
 		end
 		local safeSnapshot = valid.snapshot
 		if not self:IsDurableRelease() then
-			self.MakerSnapshots[safeSnapshot.snapshotId] = safeSnapshot
+			makerCache[safeSnapshot.snapshotId] = safeSnapshot
 			return { ok = true, code = "OK", durable = false, snapshot = safeSnapshot }
 		end
 		-- Handles resolve through the storage boundary so the ":PowerIndex" address is defined once and
 		-- the publish and query paths cannot drift onto two different containers.
-		local storage = _EndgameSnapshotStorageLogic:GetSnapshotStorage(self.SnapshotStorageName)
+		local storage = _EndgameSnapshotStorageLogic:GetSnapshotStorage(storageName)
 		if storage == nil then
 			return { ok = false, code = "STORAGE_POLICY_NOT_READY", durable = true }
 		end
@@ -222,16 +239,16 @@ script SharedEndgameStorageLogic extends Logic
 		if code ~= 0 then
 			return { ok = false, code = "SNAPSHOT_SAVE_" .. tostring(code), durable = true }
 		end
-		-- The sortable index contains only public snapshot id -> combat power. Full combat facts remain
-		-- in GlobalDataStorage and are batch-read only for the bounded power range selected below.
-		local indexed = _EndgameSnapshotStorageLogic:CommitPowerIndex(self.SnapshotStorageName,
-			safeSnapshot.snapshotId, math.max(0, safeSnapshot.power or 0), math.max(1, self:GetMaxCasRetries()))
+		-- The secondary index stores power for exploration, or active tier membership for Diamond.
+		-- Full public combat facts remain in the body storage and are read in bounded batches.
+		local indexed = _EndgameSnapshotStorageLogic:CommitPowerIndex(storageName,
+			safeSnapshot.snapshotId, indexValue, math.max(1, self:GetMaxCasRetries()))
 		if not indexed.ok then
-			-- The body is already durable but unreachable: queries discover snapshots only through the power
-			-- index, and stale cleanup reads the expiry off a body it can no longer find. Roll the body back
-			-- so a failed publish leaves nothing behind instead of an invisible record that never expires.
-			indexed.compensated = _EndgameSnapshotStorageLogic:CompensateBody(self.SnapshotStorageName,
-				safeSnapshot.snapshotId)
+			-- Disposable snapshots are compensated; a stable membership key retains its latest body so
+			-- a retry does not erase an existing user's roster while the secondary index is unavailable.
+			if not retainBodyOnIndexFailure then
+				indexed.compensated = _EndgameSnapshotStorageLogic:CompensateBody(storageName, safeSnapshot.snapshotId)
+			end
 			return indexed
 		end
 		return { ok = true, code = "OK", durable = true, snapshot = safeSnapshot }
@@ -311,6 +328,12 @@ script SharedEndgameStorageLogic extends Logic
 			excludeSnapshotId,
 			limit,
 			targetPower)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table QueryDungeonSnapshots(integer nowUtcMs, string ownerId, integer recommendedPower)
+		-- Queries bounded dungeon bands through the existing storage support port.
+		return _SharedEndgameStorageSupportLogic:SupportQueryDungeonSnapshots(self:BuildSnapshotQueryPort(), nowUtcMs, ownerId, recommendedPower)
 	end
 
 	@ExecSpace("ServerOnly")

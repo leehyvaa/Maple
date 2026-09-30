@@ -1,0 +1,57 @@
+@Logic
+script DiamondLeagueRosterStorageLogic extends Logic
+	property string StorageName = "DE_DiamondLeagueRoster_V1"
+	property table MakerRosters = {}
+
+	@ExecSpace("ServerOnly")
+	method table Publish(table snapshot)
+		-- One public roster record per account; membership is gameplay state, never an account-session lock.
+		-- Membership index 1 excludes demoted accounts (0) before the bounded roster query.
+		local membership = snapshot.active == true and snapshot.leagueTierId == "DIAMOND" and 1 or 0
+		return _SharedEndgameStorageLogic:PublishIndexedSnapshot(snapshot, self.StorageName, self.MakerRosters, membership, true)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Query(string ownerId)
+		-- Queries only the dedicated Diamond membership index, then batch-loads its public rosters.
+		if ownerId == "" then return { ok = true, code = "OWNER_UNAVAILABLE", snapshots = {} } end
+		local rows = {}
+		if not _SharedEndgameStorageLogic:IsDurableRelease() then
+			for _, snapshot in pairs(self.MakerRosters) do
+				if type(snapshot) == "table" then table.insert(rows, snapshot) end
+			end
+		else
+			local index = _EndgameSnapshotStorageLogic:GetPowerIndex(self.StorageName)
+			if index == nil then return { ok = false, code = "STORAGE_POLICY_NOT_READY", snapshots = {} } end
+			local keys = {}
+			_SharedEndgameStorageLogic:AppendIndexedSnapshotKeys(index, 1, 1,
+				_SharedStoragePolicyCatalogLogic:GetInteger("SNAPSHOT_QUERY_LIMIT_MAX"), keys, {})
+			if #keys > 0 then
+				local storage = _EndgameSnapshotStorageLogic:GetSnapshotStorage(self.StorageName)
+				if storage == nil then return { ok = false, code = "STORAGE_POLICY_NOT_READY", snapshots = {} } end
+				local code, pages = storage:BatchGetAndWait(keys)
+				if code ~= 0 or pages == nil then return { ok = false, code = "DIAMOND_QUERY_" .. tostring(code), snapshots = {} } end
+				local read = _MasterDataValueLogic:ReadStoragePages(pages)
+				if not read.ok then return { ok = false, code = "DIAMOND_PAGE_" .. tostring(read.code), snapshots = {} } end
+				for _, item in ipairs(read.items) do
+					local ok, snapshot = pcall(function() return _HttpService:JSONDecode(item.Value) end)
+					if ok and type(snapshot) == "table" then table.insert(rows, snapshot) end
+				end
+			end
+		end
+		local result = {}
+		local seen = {}
+		for _, snapshot in ipairs(rows) do
+			local publicOwnerId = tostring(snapshot.publicOwnerId or "")
+			if snapshot.leagueTierId == "DIAMOND" and snapshot.active == true
+				and ownerId ~= "" and publicOwnerId ~= "" and publicOwnerId ~= ownerId and (snapshot.privateUserId or "") == ""
+				and type(snapshot.combatants) == "table" and #snapshot.combatants == _LeagueCatalogLogic:GetRuleInteger("ROSTER_SIZE")
+				and not seen[snapshot.publicOwnerId] then
+				seen[snapshot.publicOwnerId] = true
+				table.insert(result, snapshot)
+			end
+		end
+		table.sort(result, function(a, b) return a.publicOwnerId < b.publicOwnerId end)
+		return { ok = true, code = "OK", snapshots = result }
+	end
+end
