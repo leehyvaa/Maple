@@ -134,6 +134,11 @@ script CharacterDetailUILogic extends Logic
 	property string TargetCharacterId = ""
 
 	property integer HairIndex = 1
+	property integer BodyIndex = 1
+	property integer EyeAccessoryIndex = 0
+	property integer FaceAccessoryIndex = 0
+	property integer EarAccessoryIndex = 0
+	property integer EarIndex = 0
 
 	property integer FaceIndex = 1
 
@@ -203,6 +208,16 @@ script CharacterDetailUILogic extends Logic
 		-- Explicit read/write closures for the ten unsaved appearance indices, each literally named.
 		local view = self
 		local c = cIn
+		c.GetBodyIndex = function() return view.BodyIndex end
+		c.SetBodyIndex = function(value) view.BodyIndex = value end
+		c.GetEyeAccessoryIndex = function() return view.EyeAccessoryIndex end
+		c.SetEyeAccessoryIndex = function(value) view.EyeAccessoryIndex = value end
+		c.GetFaceAccessoryIndex = function() return view.FaceAccessoryIndex end
+		c.SetFaceAccessoryIndex = function(value) view.FaceAccessoryIndex = value end
+		c.GetEarAccessoryIndex = function() return view.EarAccessoryIndex end
+		c.SetEarAccessoryIndex = function(value) view.EarAccessoryIndex = value end
+		c.GetEarIndex = function() return view.EarIndex end
+		c.SetEarIndex = function(value) view.EarIndex = value end
 		c.GetHairIndex = function() return view.HairIndex end
 		c.SetHairIndex = function(value) view.HairIndex = value end
 		c.GetFaceIndex = function() return view.FaceIndex end
@@ -908,6 +923,11 @@ script CharacterDetailUILogic extends Logic
 		if event.Action == "AppearancePage" then
 			local appearanceLayout = self:GetContext("appearanceLayout")
 			if appearanceLayout ~= nil then appearanceLayout.ReceivePage(envelope) end
+			return
+		end
+		if event.Action == "SaveAppearancePreset" then
+			local appearanceLayout = self:GetContext("appearanceLayout")
+			if appearanceLayout ~= nil then appearanceLayout.ReceivePreset(envelope) end
 			return
 		end
 		if event.Action=="Snapshot" and _UIScreenStateLogic.CurrentScreen=="APPEARANCE" then

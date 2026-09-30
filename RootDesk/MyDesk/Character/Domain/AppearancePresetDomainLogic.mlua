@@ -1,0 +1,128 @@
+@Logic
+script AppearancePresetDomainLogic extends Logic
+
+	method boolean IsSlot(integer slot)
+		-- Account appearance presets have exactly three stable slots.
+		return slot >= 1 and slot <= 3 and slot == math.floor(slot)
+	end
+
+	method boolean Validate(table presets)
+		-- Missing presets are compatible with every pre-feature resource save.
+		if presets == nil then return true end
+		if type(presets) ~= "table" or presets.schemaVersion ~= 1 then return false end
+		for key, entry in pairs(presets) do
+			if key ~= "schemaVersion" then
+				if key ~= "1" and key ~= "2" and key ~= "3" then return false end
+				if type(entry) ~= "table" or type(entry.revision) ~= "number"
+					or entry.revision < 1 or entry.revision > 9007199254740991 or entry.revision ~= math.floor(entry.revision)
+					or type(entry.selectionCode) ~= "string" or #entry.selectionCode > 256
+					or type(entry.seed) ~= "number" or entry.seed < 1 or entry.seed > 9007199254740991
+					or entry.seed ~= math.floor(entry.seed)
+					or type(entry.appearanceStyle) ~= "string"
+					or type(entry.wingCosmeticId) ~= "string" or #entry.wingCosmeticId > 100 then return false end
+				for _, field in ipairs({"bodyRuid", "eyeAccessoryRuid", "faceAccessoryRuid"}) do
+					if type(entry[field]) ~= "string" or #entry[field] > 32 then return false end
+				end
+			end
+		end
+		return true
+	end
+
+	method string SelectionCode(table appearance)
+		-- Store editable indices instead of duplicating the catalog's avatar resource IDs.
+		local code = table.concat({tostring(appearance.hairIndex), tostring(appearance.faceIndex),
+			tostring(appearance.outfitIndex or 1), tostring(appearance.capIndex or 0),
+			tostring(appearance.coatIndex or 0), tostring(appearance.longcoatIndex or 0),
+			tostring(appearance.pantsIndex or 0), tostring(appearance.gloveIndex or 1),
+			tostring(appearance.shoesIndex or 1), tostring(appearance.capeIndex or 0),
+			appearance.outfitMode or "COAT_PANTS"}, "|")
+		if appearance.bodyIndex ~= nil then
+			code = code .. "|" .. table.concat({tostring(appearance.bodyIndex),
+				tostring(appearance.eyeAccessoryIndex or 0), tostring(appearance.faceAccessoryIndex or 0),
+				tostring(appearance.earAccessoryIndex or 0), tostring(appearance.earIndex or 0)}, "|")
+		end
+		return code
+	end
+
+	method table Store(table data, integer slot, integer expectedRevision, table appearance)
+		-- A revision protects against stale overwrite confirmations and duplicate requests.
+		if not self:IsSlot(slot) or expectedRevision < 0 or appearance == nil then
+			return {ok=false, code="APPEARANCE_INVALID", mutated=false}
+		end
+		local presets = data.appearancePresets or {schemaVersion=1}
+		local previous = presets[tostring(slot)]
+		local revision = previous ~= nil and previous.revision or 0
+		if revision ~= expectedRevision then return {ok=false, code="PRESET_CHANGED", mutated=false} end
+		local candidate = {selectionCode=self:SelectionCode(appearance), seed=appearance.seed,
+			appearanceStyle=appearance.appearanceStyle, wingCosmeticId=appearance.wingCosmeticId or "",
+			bodyRuid=appearance.bodyRuid or "", eyeAccessoryRuid=appearance.eyeAccessoryRuid or "",
+			faceAccessoryRuid=appearance.faceAccessoryRuid or "", revision=revision+1}
+		if previous ~= nil then
+			local same = true
+			for key, value in pairs(candidate) do
+				if key ~= "revision" and previous[key] ~= value then same = false end
+			end
+			if same then return {ok=true, code="OK", mutated=false} end
+		end
+		presets[tostring(slot)] = candidate
+		data.appearancePresets = presets
+		data.dataVersion = (data.dataVersion or 1) + 1
+		return {ok=true, code="OK", mutated=true}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildAppearance(table entry, table selection)
+		-- Old slots retain their fixed RUIDs; expanded slots use the user's editable indices.
+		local appearance = _CharacterGenerationCatalogLogic:BuildAppearanceFromSelection(entry.seed, selection,
+			entry.appearanceStyle)
+		if selection.bodyIndex == nil then
+			appearance.bodyRuid = entry.bodyRuid
+			appearance.eyeAccessoryRuid = entry.eyeAccessoryRuid
+			appearance.faceAccessoryRuid = entry.faceAccessoryRuid
+		end
+		return appearance
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Resolve(table resourceData, table selection, string profileCode, string characterId, string style)
+		-- Only an account-owned slot/revision can supply the seed and fixed appearance parts.
+		if selection.presetSlot ~= nil then
+			local entry = resourceData.appearancePresets ~= nil
+				and resourceData.appearancePresets[tostring(selection.presetSlot)] or nil
+			if entry == nil or entry.revision ~= selection.presetRevision then
+				return {ok=false, code="PRESET_CHANGED"}
+			end
+			return {ok=true, code="OK", appearance=self:BuildAppearance(entry, selection)}
+		end
+		return {ok=true, code="OK", appearance=_CharacterMetaDomainLogic:BuildAppearanceFromSelection(
+			profileCode, characterId, selection, style)}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Project(table resourceData)
+		-- Project at most three cached slots, with no storage read when opening or loading a preset.
+		local result = {schemaVersion=1}
+		for slot=1,3 do
+			local entry = resourceData.appearancePresets ~= nil and resourceData.appearancePresets[tostring(slot)] or nil
+			if entry ~= nil then
+				local selection = _AppearanceCodeLogic:DecodeSelection(entry.selectionCode)
+				local valid = _AppearanceCodeLogic:IsSelectionValid(selection)
+				local copy = {revision=entry.revision, selectionCode=entry.selectionCode,
+					wingCosmeticId=entry.wingCosmeticId, available=valid}
+				if valid then
+					copy.appearance = self:BuildAppearance(entry, selection)
+					copy.appearance = _CharacterGenerationCatalogLogic:GetEditableAppearance(copy.appearance)
+					copy.appearance.wingCosmeticId = entry.wingCosmeticId
+					if entry.wingCosmeticId ~= "" then
+						local owned = resourceData.convenience ~= nil and resourceData.convenience.cosmetics or {}
+						local ruid = _CommerceEntitlementLogic:GetWingCosmeticRuid(entry.wingCosmeticId)
+						copy.available = owned[entry.wingCosmeticId] == true and ruid ~= ""
+						copy.appearance.capeRuid = ruid
+					end
+				end
+				result[tostring(slot)] = copy
+			end
+		end
+		return result
+	end
+end

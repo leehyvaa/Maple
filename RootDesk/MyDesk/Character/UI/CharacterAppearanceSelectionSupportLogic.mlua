@@ -2,6 +2,12 @@
 script CharacterAppearanceSelectionSupportLogic extends Logic
 
 	property table InstalledContexts = nil
+	property integer PresetSourceSlot = 0
+	property integer PresetSourceRevision = 0
+	property integer PresetOutfitIndex = 1
+	property boolean PreviewReady = false
+	property string ReadySelectionCode = ""
+	property string ReadyWingId = "NONE"
 
 	@ExecSpace("ClientOnly")
 	method void Install(string sessionKey, table context)
@@ -32,6 +38,9 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ResetAppearanceSelection(table contextIn)
 		-- Copies the selected character's stored indices into the local, unsaved preview state.
+		self.PresetSourceSlot = 0
+		self.PresetSourceRevision = 0
+		self.PreviewReady = false
 		local context = contextIn
 		local character = context.CurrentCharacter()
 		if character == nil or character.appearance == nil then
@@ -39,6 +48,11 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 		end
 		context.SetHairIndex(character.appearance.hairIndex or 1)
 		context.SetFaceIndex(character.appearance.faceIndex or 1)
+		context.SetBodyIndex(character.appearance.bodyIndex or 1)
+		context.SetEyeAccessoryIndex(character.appearance.eyeAccessoryIndex or 0)
+		context.SetFaceAccessoryIndex(character.appearance.faceAccessoryIndex or 0)
+		context.SetEarAccessoryIndex(character.appearance.earAccessoryIndex or 0)
+		context.SetEarIndex(character.appearance.earIndex or 0)
 		context.SetCapIndex(character.appearance.capIndex or 0)
 		context.SetCoatIndex(character.appearance.coatIndex or 0)
 		context.SetLongcoatIndex(character.appearance.longcoatIndex or 0)
@@ -127,10 +141,18 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 		end
 		context.BumpAvatarApplySerial()
 		local requestSerial = context.GetAvatarApplySerial()
+		self.PreviewReady = false
+		local readyCode = source == "SNAPSHOT" and "" or self:AppearanceSelectionCode(contextIn)
+		local readyWing = source == "SNAPSHOT" and (appearance.wingCosmeticId or "NONE")
+			or self:CurrentWingCosmeticId(contextIn)
 		local preview = context.AvatarPreview
 		if _AvatarAppearanceUILogic:IsApplied(preview.Entity, appearance) then
 			if context.GetAvatarSettleTimerId() > 0 then _TimerService:ClearTimer(context.GetAvatarSettleTimerId()); context.SetAvatarSettleTimerId(0) end
 			preview.Entity.Enable = true
+			self.PreviewReady = true
+			self.ReadySelectionCode = readyCode
+			self.ReadyWingId = readyWing
+			context.RenderActionLabels()
 			return
 		end
 		_AvatarAppearanceUILogic:PreloadAppearance(appearance, function(loaded)
@@ -151,6 +173,10 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 				context.SetAvatarSettleTimerId(0)
 				if requestSerial == context.GetAvatarApplySerial() and context.ScreenRoot.Enable then
 					preview.Entity.Enable = true
+					self.PreviewReady = true
+					self.ReadySelectionCode = readyCode
+					self.ReadyWingId = readyWing
+					context.RenderActionLabels()
 					log("DE-CHAR APPEARANCE_PREVIEW_APPLIED source=" .. tostring(source or "")
 						.. " hair=" .. tostring(context.GetHairIndex()) .. " face=" .. tostring(context.GetFaceIndex())
 						.. " cap=" .. tostring(context.GetCapIndex()) .. " coat=" .. tostring(context.GetCoatIndex())
@@ -175,15 +201,23 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 		local character = context.CurrentCharacter()
 		local outfitIndex = character ~= nil and character.appearance ~= nil
 			and (character.appearance.outfitIndex or 1) or 1
-		return table.concat({ tostring(context.GetHairIndex()), tostring(context.GetFaceIndex()), tostring(outfitIndex),
+		if self.PresetSourceSlot > 0 then outfitIndex = self.PresetOutfitIndex end
+		local code = table.concat({ tostring(context.GetHairIndex()), tostring(context.GetFaceIndex()), tostring(outfitIndex),
 			tostring(context.GetCapIndex()), tostring(context.GetCoatIndex()), tostring(context.GetLongcoatIndex()),
 			tostring(context.GetPantsIndex()), tostring(context.GetGloveIndex()), tostring(context.GetShoesIndex()),
-			tostring(context.GetCapeIndex()), context.GetOutfitMode() }, "|")
+			tostring(context.GetCapeIndex()), context.GetOutfitMode(), tostring(context.GetBodyIndex()),
+			tostring(context.GetEyeAccessoryIndex()), tostring(context.GetFaceAccessoryIndex()),
+			tostring(context.GetEarAccessoryIndex()), tostring(context.GetEarIndex()) }, "|")
+		if self.PresetSourceSlot > 0 then
+			code = code .. "|" .. tostring(self.PresetSourceSlot) .. "|" .. tostring(self.PresetSourceRevision)
+		end
+		return code
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RequestAppearancePreview(table contextIn)
 		-- Requests a server-validated transient appearance without spending a token or mutating character data.
+		self.PreviewReady = false
 		local context = contextIn
 		local character = context.CurrentCharacter()
 		local bridge = context.GetBridge()
@@ -192,6 +226,7 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 		end
 		local requestId = "meta-appearance-preview-" .. _UtilLogic:NewGuid()
 		context.SetAppearancePreviewActionId(requestId)
+		context.RenderActionLabels()
 		log("DE-CHAR APPEARANCE_PREVIEW_REQUEST request=" .. requestId
 			.. " hair=" .. tostring(context.GetHairIndex()) .. " face=" .. tostring(context.GetFaceIndex())
 			.. " cap=" .. tostring(context.GetCapIndex()) .. " coat=" .. tostring(context.GetCoatIndex())
@@ -201,6 +236,37 @@ script CharacterAppearanceSelectionSupportLogic extends Logic
 			.. " wing=" .. tostring(context.GetWingIndex()))
 		_GameRequestBridgeCharacterLogic:RequestCharacterAppearancePartsPreview(bridge, character.characterId,
 			self:AppearanceSelectionCode(contextIn), self:CurrentWingCosmeticId(contextIn), requestId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean LoadPreset(table contextIn, integer slot, table preset)
+		-- Restore every editable part as one operation; applying remains a separate paid confirmation.
+		if preset == nil or preset.available ~= true or preset.appearance == nil then return false end
+		local context = contextIn
+		local a = preset.appearance
+		context.SetHairIndex(a.hairIndex); context.SetFaceIndex(a.faceIndex)
+		context.SetBodyIndex(a.bodyIndex or 1)
+		context.SetEyeAccessoryIndex(a.eyeAccessoryIndex or 0)
+		context.SetFaceAccessoryIndex(a.faceAccessoryIndex or 0)
+		context.SetEarAccessoryIndex(a.earAccessoryIndex or 0)
+		context.SetEarIndex(a.earIndex or 0)
+		context.SetCapIndex(a.capIndex or 0); context.SetCoatIndex(a.coatIndex or 0)
+		context.SetLongcoatIndex(a.longcoatIndex or 0); context.SetPantsIndex(a.pantsIndex or 0)
+		context.SetGloveIndex(a.gloveIndex or 1); context.SetShoesIndex(a.shoesIndex or 1)
+		context.SetCapeIndex(a.capeIndex or 0); context.SetOutfitMode(a.outfitMode)
+		context.SetWingIndex(1)
+		for index, option in ipairs(self:WingCosmeticOptions(contextIn)) do
+			if option.id == (preset.wingCosmeticId == "" and "NONE" or preset.wingCosmeticId) then
+				context.SetWingIndex(index); break
+			end
+		end
+		self.PresetSourceSlot = slot
+		self.PresetSourceRevision = preset.revision
+		self.PresetOutfitIndex = a.outfitIndex or 1
+		context.SetAppearancePreviewActionId("")
+		self:ApplyAvatarPreviewAppearance(contextIn, a, "PRESET")
+		context.RenderActionLabels()
+		return true
 	end
 
 	@ExecSpace("ClientOnly")

@@ -234,6 +234,20 @@ script GameRequestBridgeCharacterLogic extends Logic
 	end
 
 	@ExecSpace("Server")
+	method void RequestEquipFifthSlotUniqueSkill(GameRequestBridgeComponent s, string characterId, string skillId, integer expectedVersion, string clientActionId)
+		-- Verify the engine caller before selecting an owned skill for slot five.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ characterId, skillId, expectedVersion, clientActionId }) then return end
+		if not _CoreSchemaLogic:IsRequestInteger(expectedVersion) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestEquipFifthSlotUniqueSkill", function()
+			_GameRequestBridgeSupportLogic:DispatchMutation(s, "EquipFifthSlotUniqueSkill", callerUserId, clientActionId, function()
+				return _SkillEquipmentApplicationLogic:EquipFifthSlotUniqueSkill(s.Entity, characterId, skillId, expectedVersion, clientActionId)
+			end)
+		end)
+	end
+
+	@ExecSpace("Server")
 	method void RequestUseMasteryItem(GameRequestBridgeComponent s, string characterId, string itemId, table spends, integer expectedInventoryVersion, string clientActionId)
 		-- Server resolves the use catalog. The client cannot choose the experience amount.
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
@@ -547,6 +561,23 @@ script GameRequestBridgeCharacterLogic extends Logic
 				return
 			end
 			_CharacterMetaLogic:DispatchResult(_CharacterMetaApplicationLogic:HandleAppearancePage(callerUserId,characterId,category,page,clientActionId),callerUserId)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestSaveAppearancePreset(GameRequestBridgeComponent s, string characterId, integer slot,
+		integer expectedRevision, string selectionCode, string wingCosmeticId, boolean useCurrent, string clientActionId)
+		-- Authenticate and serialize account preset changes with the existing character-meta mutation queue.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _CoreSchemaLogic:IsRequestInteger(slot) or not _CoreSchemaLogic:IsRequestInteger(expectedRevision) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({characterId,slot,expectedRevision,
+			selectionCode,wingCosmeticId,useCurrent,clientActionId}) then return end
+		local callerUserId=senderUserId
+		_GameRequestBridgeSupportLogic:RunRequest(s,callerUserId,"RequestSaveAppearancePreset",function()
+			_GameRequestBridgeSupportLogic:DispatchMetaMutation(s,"SaveAppearancePreset",callerUserId,clientActionId,function()
+				_CharacterMetaLogic:DispatchResult(_CharacterMetaApplicationLogic:HandleSaveAppearancePreset(callerUserId,characterId,
+					slot,expectedRevision,selectionCode,wingCosmeticId,useCurrent,clientActionId),callerUserId)
+			end)
 		end)
 	end
 

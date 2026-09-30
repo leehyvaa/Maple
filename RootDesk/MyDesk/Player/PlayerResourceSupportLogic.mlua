@@ -295,6 +295,7 @@ script PlayerResourceSupportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean SupportValidatePayload(table data)
 		-- Validates payload before dependent work continues.
+		if type(data) == "table" and not _AppearancePresetDomainLogic:Validate(data.appearancePresets) then return false end
 		if type(data) ~= "table" or data.schemaVersion ~= 4
 			or not self:SupportIsNonNegativeInteger(data.dataVersion) or data.dataVersion < 1
 			or not self:SupportIsNonNegativeInteger(data.gold) or not self:SupportValidateWallet(data.wallet)

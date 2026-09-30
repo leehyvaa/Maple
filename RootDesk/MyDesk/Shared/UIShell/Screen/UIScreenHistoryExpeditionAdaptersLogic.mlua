@@ -173,8 +173,13 @@ script UIScreenHistoryExpeditionAdaptersLogic extends Logic
 				local character=view:CurrentCharacter()
 				if character==nil or view.TargetCharacterId~="" then return nil end
 				local layout=_MaintenanceAppearanceLayoutLogic
-				local state={character=character.characterId,category=layout.Category,page=layout.Page,current=layout.CurrentPreview,selection={}}
-				for _,field in ipairs({"HairIndex","FaceIndex","CapIndex","CoatIndex","LongcoatIndex","PantsIndex","GloveIndex","ShoesIndex","CapeIndex","WingIndex","OutfitMode"}) do state.selection[field]=view[field] end
+				local support=_CharacterAppearanceSelectionSupportLogic
+				local state={character=character.characterId,category=layout.Category,categoryGroup=layout.CategoryGroup,
+					page=layout.Page,current=layout.CurrentPreview,selection={},presetSlot=layout.PresetSlot,
+					presetSourceSlot=support.PresetSourceSlot,presetSourceRevision=support.PresetSourceRevision,
+					presetOutfitIndex=support.PresetOutfitIndex}
+				for _,field in ipairs({"HairIndex","FaceIndex","CapIndex","CoatIndex","LongcoatIndex","PantsIndex","GloveIndex","ShoesIndex","CapeIndex","WingIndex","OutfitMode",
+					"BodyIndex","EyeAccessoryIndex","FaceAccessoryIndex","EarAccessoryIndex","EarIndex"}) do state.selection[field]=view[field] end
 				return state, nil
 			end,
 			open = function(state, pending)
@@ -186,6 +191,13 @@ script UIScreenHistoryExpeditionAdaptersLogic extends Logic
 				if view.Snapshot==pending.beforeData or view.TargetCharacterId~="" then return false end
 				for field,value in pairs(state.selection) do view[field]=value end
 				local layout=_MaintenanceAppearanceLayoutLogic
+				layout.CategoryGroup=state.categoryGroup or ((state.category>=3 and state.category<=9) and 2
+					or ((state.category==10 or (state.category>=12 and state.category<=14)) and 3 or 1))
+				layout.PresetSlot=state.presetSlot or 1
+				local support=_CharacterAppearanceSelectionSupportLogic
+				support.PresetSourceSlot=state.presetSourceSlot or 0
+				support.PresetSourceRevision=state.presetSourceRevision or 0
+				support.PresetOutfitIndex=state.presetOutfitIndex or 1
 				layout.Category=state.category; layout.Page=state.page; layout.CurrentPreview=state.current
 				layout:Render()
 				if not state.current then _CharacterAppearanceSelectionSupportLogic:RequestAppearancePreview(view:GetAppearanceContext()) end

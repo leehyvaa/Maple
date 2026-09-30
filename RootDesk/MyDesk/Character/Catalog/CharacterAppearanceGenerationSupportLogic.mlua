@@ -37,11 +37,16 @@ script CharacterAppearanceGenerationSupportLogic extends Logic
 		if source == nil or #source < 1 then
 			return nil
 		end
-		local candidates = source
+		-- Added recolors must not change legacy deterministic recruitment rolls.
+		local candidates = {}
+		for _, entry in ipairs(source) do
+			if entry.colorVariantOnly ~= true then table.insert(candidates, entry) end
+		end
+		if #candidates == 0 then return nil end
 		if restrictStyle then
 			local matched = {}
 			local neutral = {}
-			for _, entry in ipairs(source) do
+			for _, entry in ipairs(candidates) do
 				if entry.presentationTag == appearanceStyle then
 					table.insert(matched, entry)
 				elseif entry.presentationTag == "NEUTRAL" then
@@ -156,6 +161,10 @@ script CharacterAppearanceGenerationSupportLogic extends Logic
 			gloveIndex = outfit.glove ~= nil and (outfit.glove.poolIndex or 1) or 1,
 			shoesIndex = outfit.shoes ~= nil and (outfit.shoes.poolIndex or 1) or 1,
 			capeIndex = 0, outfitMode = outfit.longcoat ~= nil and "LONGCOAT" or "COAT_PANTS",
+			bodyIndex = bodyEntry.poolIndex,
+			eyeAccessoryIndex = eyeAccessoryEntry ~= nil and eyeAccessoryEntry.poolIndex or 0,
+			faceAccessoryIndex = faceAccessoryEntry ~= nil and faceAccessoryEntry.poolIndex or 0,
+			earAccessoryIndex = 0, earIndex = 0,
 			bodyRuid = bodyEntry.ruid, capRuid = capEntry ~= nil and capEntry.ruid or "", capeRuid = "",
 			coatRuid = outfit.coat ~= nil and outfit.coat.ruid or "", earAccessoryRuid = "", earRuid = "",
 			eyeAccessoryRuid = eyeAccessoryEntry ~= nil and eyeAccessoryEntry.ruid or "",
@@ -248,6 +257,18 @@ script CharacterAppearanceGenerationSupportLogic extends Logic
 		base.gloveRuid = gloveEntry.ruid
 		base.shoesRuid = shoesEntry.ruid
 		base.capeRuid = capeEntry ~= nil and capeEntry.ruid or ""
+		-- Absent fields retain the original deterministic contract; zero explicitly unequips.
+		for _, slot in ipairs({{category="body",field="body"},
+			{category="eyeaccessory",field="eyeAccessory"},
+			{category="faceaccessory",field="faceAccessory"},
+			{category="earaccessory",field="earAccessory"}, {category="ear",field="ear"}}) do
+			local index = selection[slot.field .. "Index"]
+			if index ~= nil then
+				local entry = index > 0 and self:GetEntryAt(partEntries, slot.category, index) or nil
+				base[slot.field .. "Index"] = index
+				base[slot.field .. "Ruid"] = entry ~= nil and entry.ruid or ""
+			end
+		end
 		return base
 	end
 
