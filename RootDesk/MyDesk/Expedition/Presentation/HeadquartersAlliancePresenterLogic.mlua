@@ -4,35 +4,49 @@ script HeadquartersAlliancePresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void CreateAlliance(any facade)
 		local facadeView = facade
+		local allianceId = self:ResolveTarget(facade, "CREATE")
+		if allianceId == "" then return end
 		local bridge = facadeView:GetBridge()
 		if bridge ~= nil then
-			_GameRequestBridgeAllianceLogic:RequestCreateAlliance(bridge, "DungeonExplorers", "alliance-create-" .. _UtilLogic:NewGuid())
+			local requestId = self:BeginRequest(facade, "CreateAlliance", allianceId, "")
+			if requestId == "" then return end
+			_GameRequestBridgeAllianceLogic:RequestCreateAlliance(bridge, allianceId, requestId)
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RefreshAlliance(any facade)
 		local facadeView = facade
+		local allianceId = self:ResolveTarget(facade, "LOOKUP")
+		if allianceId == "" then return end
 		local bridge = facadeView:GetBridge()
 		if bridge ~= nil then
 			facadeView:SetState("LOADING", _PresentationCopyCatalogLogic:Text("ui.headquarters.022"))
-			_GameRequestBridgeAllianceLogic:RequestGetAlliance(bridge, "DungeonExplorers", "alliance-get-" .. _UtilLogic:NewGuid())
+			local requestId = self:BeginRequest(facade, "GetAlliance", allianceId, "")
+			if requestId == "" then return end
+			_GameRequestBridgeAllianceLogic:RequestGetAlliance(bridge, allianceId, requestId)
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void JoinAlliance(any facade)
 		local facadeView = facade
+		local allianceId = self:ResolveTarget(facade, "JOIN")
+		if allianceId == "" then return end
 		local bridge = facadeView:GetBridge()
 		if bridge ~= nil then
 			facadeView:SetState("SUBMITTING", _PresentationCopyCatalogLogic:Text("ui.headquarters.023"))
-			_GameRequestBridgeAllianceLogic:RequestJoinAlliance(bridge, "DungeonExplorers", "MEMBER", "alliance-join-" .. _UtilLogic:NewGuid())
+			local requestId = self:BeginRequest(facade, "JoinAlliance", allianceId, "")
+			if requestId == "" then return end
+			_GameRequestBridgeAllianceLogic:RequestJoinAlliance(bridge, allianceId, "MEMBER", requestId)
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void LeaveAlliance(any facade)
 		local facadeView = facade
+		local allianceId = self:ResolveTarget(facade, "MEMBER")
+		if allianceId == "" then return end
 		local alliance = facadeView.LatestAlliance
 		if alliance ~= nil and alliance.members ~= nil then
 			local isOwner = false
@@ -53,13 +67,17 @@ script HeadquartersAlliancePresenterLogic extends Logic
 		local bridge = facadeView:GetBridge()
 		if bridge ~= nil then
 			facadeView:SetState("SUBMITTING", _PresentationCopyCatalogLogic:Text("ui.headquarters.024"))
-			_GameRequestBridgeAllianceLogic:RequestLeaveAlliance(bridge, "DungeonExplorers", "alliance-leave-" .. _UtilLogic:NewGuid())
+			local requestId = self:BeginRequest(facade, "LeaveAlliance", allianceId, "")
+			if requestId == "" then return end
+			_GameRequestBridgeAllianceLogic:RequestLeaveAlliance(bridge, allianceId, requestId)
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void TransferOwnership(any facade, string targetMemberPublicId)
 		local facadeView = facade
+		local allianceId = self:ResolveTarget(facade, "MEMBER")
+		if allianceId == "" then return end
 		local bridge = facadeView:GetBridge()
 		if bridge == nil then return end
 
@@ -98,8 +116,10 @@ script HeadquartersAlliancePresenterLogic extends Logic
 		end
 
 		facadeView:SetState("SUBMITTING", _PresentationCopyCatalogLogic:Text("ui.headquarters.024"))
-		_GameRequestBridgeAllianceLogic:RequestTransferAllianceOwnership(bridge, "DungeonExplorers",
-			targetId, "alliance-transfer-" .. _UtilLogic:NewGuid())
+		local requestId = self:BeginRequest(facade, "TransferAllianceOwnership", allianceId, "")
+		if requestId == "" then return end
+		_GameRequestBridgeAllianceLogic:RequestTransferAllianceOwnership(bridge, allianceId,
+			targetId, requestId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -145,36 +165,48 @@ script HeadquartersAlliancePresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void AttendAlliance(any facade)
 		local facadeView = facade
+		local allianceId = self:ResolveTarget(facade, "MEMBER")
+		if allianceId == "" then return end
 		local bridge = facadeView:GetBridge()
 		if bridge ~= nil then
 			facadeView:SetState("SUBMITTING", _PresentationCopyCatalogLogic:Text("ui.headquarters.025"))
-			_GameRequestBridgeAllianceLogic:RequestAttendAlliance(bridge, "DungeonExplorers", "", "alliance-attend-" .. _UtilLogic:NewGuid())
+			local requestId = self:BeginRequest(facade, "AttendAlliance", allianceId, "")
+			if requestId == "" then return end
+			_GameRequestBridgeAllianceLogic:RequestAttendAlliance(bridge, allianceId, "", requestId)
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void CompleteAllianceMission(any facade)
 		local facadeView = facade
+		local allianceId = self:ResolveTarget(facade, "MEMBER")
+		if allianceId == "" then return end
 		local bridge = facadeView:GetBridge()
 		if bridge ~= nil then
 			facadeView:SetState("SUBMITTING", _PresentationCopyCatalogLogic:Text("ui.headquarters.026"))
-			_GameRequestBridgeAllianceLogic:RequestCompleteAllianceMission(bridge, "DungeonExplorers",
+			local requestId = self:BeginRequest(facade, "AllianceMission", allianceId, "")
+			if requestId == "" then return end
+			_GameRequestBridgeAllianceLogic:RequestCompleteAllianceMission(bridge, allianceId,
 				"DAILY_EXPLORE",
 				0,
-				"alliance-mission-" .. _UtilLogic:NewGuid())
+				requestId)
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void PurchaseAllianceShop(any facade)
 		local facadeView = facade
+		local allianceId = self:ResolveTarget(facade, "MEMBER")
+		if allianceId == "" then return end
 		local bridge = facadeView:GetBridge()
 		if bridge ~= nil then
 			facadeView:SetState("SUBMITTING", _PresentationCopyCatalogLogic:Text("ui.headquarters.027"))
-			_GameRequestBridgeAllianceLogic:RequestPurchaseAllianceShop(bridge, "DungeonExplorers",
+			local requestId = self:BeginRequest(facade, "AllianceShop", allianceId, "")
+			if requestId == "" then return end
+			_GameRequestBridgeAllianceLogic:RequestPurchaseAllianceShop(bridge, allianceId,
 				"ALLIANCE_BANNER",
 				0,
-				"alliance-shop-" .. _UtilLogic:NewGuid())
+				requestId)
 		end
 	end
 
@@ -184,29 +216,55 @@ script HeadquartersAlliancePresenterLogic extends Logic
 		local bridge = facadeView:GetBridge()
 		if bridge ~= nil then
 			facadeView:SetState("SUBMITTING", _PresentationCopyCatalogLogic:Text("ui.headquarters.028"))
-			_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "{\"purpose\":\"ALLIANCE_WAR\"}")
+			local allianceId = self:ResolveTarget(facade, "MEMBER")
+			if allianceId == "" then return end
+			_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", _HttpService:JSONEncode({ purpose = "ALLIANCE_WAR", allianceId = allianceId }))
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ClaimAllianceWar(any facade)
 		local facadeView = facade
+		local allianceId = self:ResolveTarget(facade, "MEMBER")
+		if allianceId == "" then return end
 		local bridge = facadeView:GetBridge()
 		if bridge ~= nil then
 			facadeView:SetState("SUBMITTING", _PresentationCopyCatalogLogic:Text("ui.headquarters.029"))
-			_GameRequestBridgeAllianceLogic:RequestClaimAllianceWar(bridge, "DungeonExplorers", "alliance-war-claim-" .. _UtilLogic:NewGuid())
+			local requestId = self:BeginRequest(facade, "AllianceWarClaim", allianceId, "")
+			if requestId == "" then return end
+			_GameRequestBridgeAllianceLogic:RequestClaimAllianceWar(bridge, allianceId, requestId, self:SelectClaimWarId(facade))
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void DonateAlliance(any facade)
 		local facadeView = facade
+		local pending = facadeView._T.allianceDonation
+		if pending ~= nil and pending.busy == true then return end
+		local allianceId = pending ~= nil and pending.allianceId or self:ResolveTarget(facade, "MEMBER")
+		if allianceId == "" then return end
 		local bridge = facadeView:GetBridge()
-		if bridge ~= nil then
-			_GameRequestBridgeAllianceLogic:RequestDonateAlliance(bridge, "DungeonExplorers",
-			_UIPresentationRuleCatalogLogic:GetInteger("HEADQUARTERS_QUICK_DONATION_AMOUNT"),
-			"alliance-donate-" .. _UtilLogic:NewGuid())
+		if bridge == nil then return end
+		if pending == nil then
+			pending = { allianceId = allianceId, amount = _UIPresentationRuleCatalogLogic:GetInteger("HEADQUARTERS_QUICK_DONATION_AMOUNT"),
+				requestId = "alliance-donate-" .. _UtilLogic:NewGuid() }
+			facadeView._T.allianceDonation = pending
 		end
+		local requestId = self:BeginRequest(facade, "DonateAlliance", pending.allianceId, pending.requestId)
+		if requestId == "" then return end
+		pending.busy = true
+		if isvalid(facadeView.DonateAllianceButton) then facadeView.DonateAllianceButton.Enable = false end
+		if (pending.timer or 0) > 0 then _TimerService:ClearTimer(pending.timer) end
+		pending.timer = _TimerService:SetTimerOnce(function()
+			if facadeView._T.allianceDonation ~= pending then return end
+			pending.busy = false
+			pending.timer = 0
+			if (facadeView._T.hqMutationIds or {}).DonateAlliance == pending.requestId then
+				facadeView._T.hqMutationIds.DonateAlliance = nil
+			end
+			if isvalid(facadeView.DonateAllianceButton) then facadeView.DonateAllianceButton.Enable = true end
+		end, 10)
+		_GameRequestBridgeAllianceLogic:RequestDonateAlliance(bridge, pending.allianceId, pending.amount, requestId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -219,18 +277,24 @@ script HeadquartersAlliancePresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RefreshAllianceSocial(any facade)
 		local facadeView = facade
+		local allianceId = self:ResolveTarget(facade, "MEMBER")
+		if allianceId == "" then return end
 		local bridge = facadeView:GetBridge()
 		if bridge == nil then
 			facadeView:SetState("ERROR", _PresentationCopyCatalogLogic:Text("ui.headquarters.021"))
 			return
 		end
 		facadeView:SetState("LOADING", _PresentationCopyCatalogLogic:Text("ui.headquarters.030"))
-		_GameRequestBridgeAllianceLogic:RequestGetAllianceSocial(bridge, "DungeonExplorers", "alliance-social-get-" .. _UtilLogic:NewGuid())
+		local requestId = self:BeginRequest(facade, "GetAllianceSocial", allianceId, "")
+		if requestId == "" then return end
+		_GameRequestBridgeAllianceLogic:RequestGetAllianceSocial(bridge, allianceId, requestId)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SendAllianceChat(any facade)
 		local facadeView = facade
+		local allianceId = self:ResolveTarget(facade, "MEMBER")
+		if allianceId == "" then return end
 		local message = facadeView.ChatInput.Text or ""
 		if message == "" then
 			facadeView:ShowToast(_PresentationCopyCatalogLogic:Text("ui.headquarters.031"))
@@ -242,12 +306,16 @@ script HeadquartersAlliancePresenterLogic extends Logic
 			return
 		end
 		facadeView:SetState("SUBMITTING", _PresentationCopyCatalogLogic:Text("ui.headquarters.032"))
-		_GameRequestBridgeAllianceLogic:RequestSendAllianceChat(bridge, "DungeonExplorers", message, "alliance-chat-" .. _UtilLogic:NewGuid())
+		local requestId = self:BeginRequest(facade, "AllianceChatSend", allianceId, "")
+		if requestId == "" then return end
+		_GameRequestBridgeAllianceLogic:RequestSendAllianceChat(bridge, allianceId, message, requestId)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SetAllianceNotice(any facade)
 		local facadeView = facade
+		local allianceId = self:ResolveTarget(facade, "MEMBER")
+		if allianceId == "" then return end
 		local message = facadeView.ChatInput.Text or ""
 		if message == "" then
 			facadeView:ShowToast(_PresentationCopyCatalogLogic:Text("ui.headquarters.033"))
@@ -259,19 +327,25 @@ script HeadquartersAlliancePresenterLogic extends Logic
 			return
 		end
 		facadeView:SetState("SUBMITTING", _PresentationCopyCatalogLogic:Text("ui.headquarters.034"))
-		_GameRequestBridgeAllianceLogic:RequestSetAllianceNotice(bridge, "DungeonExplorers", message, "alliance-notice-" .. _UtilLogic:NewGuid())
+		local requestId = self:BeginRequest(facade, "AllianceNoticeSet", allianceId, "")
+		if requestId == "" then return end
+		_GameRequestBridgeAllianceLogic:RequestSetAllianceNotice(bridge, allianceId, message, requestId)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SelectAllianceIdentity(any facade, string itemId)
 		local facadeView = facade
+		local allianceId = self:ResolveTarget(facade, "MEMBER")
+		if allianceId == "" then return end
 		local bridge = facadeView:GetBridge()
 		if bridge == nil then
 			facadeView:SetState("ERROR", _PresentationCopyCatalogLogic:Text("ui.headquarters.021"))
 			return
 		end
 		facadeView:SetState("SUBMITTING", _PresentationCopyCatalogLogic:Text("ui.headquarters.035"))
-		_GameRequestBridgeAllianceLogic:RequestUnlockSelectAllianceIdentity(bridge, "DungeonExplorers", itemId, "alliance-identity-" .. _UtilLogic:NewGuid())
+		local requestId = self:BeginRequest(facade, "AllianceIdentity", allianceId, "")
+		if requestId == "" then return end
+		_GameRequestBridgeAllianceLogic:RequestUnlockSelectAllianceIdentity(bridge, allianceId, itemId, requestId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -292,7 +366,9 @@ script HeadquartersAlliancePresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RenderAllianceDto(any facade, table alliance, table result)
 		local facadeView = facade
-		if result ~= nil and result.dissolved == true then
+		if result ~= nil and result._allianceOwned ~= true then return end
+		if result == nil and alliance ~= facadeView.LatestAlliance then return end
+		if result ~= nil and (result.dissolved == true or result._allianceOperation == "LeaveAlliance") then
 			facadeView.LatestAlliance = nil
 			facadeView.SelectedSuccessorPublicId = ""
 			facadeView.AllianceBody.Text = _PresentationCopyCatalogLogic:Text("ui.headquarters.021")
@@ -301,8 +377,17 @@ script HeadquartersAlliancePresenterLogic extends Logic
 		if alliance == nil then
 			return
 		end
-		facadeView.LatestAlliance = alliance
-		local targetFound = false
+		if result ~= nil and result._allianceOperation == "GetAlliance" then
+			facadeView._T.allianceLookup = alliance
+		end
+		local isMember = alliance.viewerRole ~= nil and alliance.viewerRole ~= ""
+		local membershipResult = result == nil or (facadeView.LatestAlliance == nil and isMember)
+			or result._allianceOperation == "CreateAlliance" or result._allianceOperation == "JoinAlliance"
+			or (facadeView.LatestAlliance ~= nil and facadeView.LatestAlliance.allianceId == alliance.allianceId)
+		if membershipResult then
+			facadeView.LatestAlliance = isMember and alliance or nil
+		end
+		local targetFound = not membershipResult
 		for _, m in ipairs(alliance.members or {}) do
 			if m.memberPublicId == facadeView.SelectedSuccessorPublicId and m.isSelf ~= true then
 				targetFound = true
@@ -312,11 +397,11 @@ script HeadquartersAlliancePresenterLogic extends Logic
 		if not targetFound then
 			facadeView.SelectedSuccessorPublicId = ""
 		end
-		local extra = ""
+		local extra = alliance.claimWarId ~= nil and alliance.claimWarId ~= "" and ("\n수령 대상: " .. alliance.claimWarId) or ""
 		local latest = alliance.latestWar
 		if latest ~= nil then
 			local scores = latest.sharedScores or {}
-			extra = _PresentationCopyCatalogLogic:Text("ui.headquarters.044")
+			extra = extra .. _PresentationCopyCatalogLogic:Text("ui.headquarters.044")
 				.. tostring(latest.warId)
 				.. _PresentationCopyCatalogLogic:Text("ui.headquarters.045")
 				.. tostring(latest.partyCount
@@ -404,6 +489,123 @@ script HeadquartersAlliancePresenterLogic extends Logic
 				.. tostring(personal.total
 				or 0))
 				or "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void EnsureAllianceInput(any facade)
+		local view = facade
+		if isvalid(view._T.allianceIdInput) then return end
+		if not isvalid(view.ChatInput) or not isvalid(view.AllianceBody) then return end
+		local entity = view.ChatInput.Entity:Clone("AllianceIdInput")
+		view.AllianceBody.Entity.Parent:AttachChild(entity)
+		entity.UITransformComponent.anchoredPosition = Vector2(0, 140)
+		entity.UITransformComponent.RectSize = Vector2(640, 88)
+		entity.Enable = true
+		local input = entity.TextGUIRendererInputComponent
+		input.Text = ""
+		input.PlaceHolder = "연합 ID (생성·조회 후 가입)"
+		input.CharacterLimit = 40
+		input.AutoClear = false
+		view._T.allianceIdInput = input
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ResolveTarget(any facade, string purpose)
+		local view = facade
+		self:EnsureAllianceInput(view)
+		local input = view._T.allianceIdInput
+		local entered = isvalid(input) and (input.Text or "") or ""
+		entered = string.match(entered, "^%s*(.-)%s*$") or ""
+		local id = ""
+		if purpose == "CREATE" then
+			id = entered
+		elseif purpose == "LOOKUP" then
+			id = entered ~= "" and entered or (view.LatestAlliance ~= nil and view.LatestAlliance.allianceId or "")
+		elseif purpose == "JOIN" then
+			local selected = view._T.allianceLookup
+			if selected ~= nil and selected.allianceId == entered then id = selected.allianceId end
+		else
+			local member = view.LatestAlliance
+			if member ~= nil and member.viewerRole ~= nil and member.viewerRole ~= "" then id = member.allianceId end
+		end
+		if id == "" then view:ShowToast("생성할 ID를 입력하거나 가입할 연합을 조회해 주세요.") end
+		return id
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsAllianceOperation(string operation)
+		return operation == "CreateAlliance" or operation == "GetAlliance" or operation == "JoinAlliance"
+			or operation == "LeaveAlliance" or operation == "TransferAllianceOwnership" or operation == "AttendAlliance"
+			or operation == "AllianceMission" or operation == "AllianceShop" or operation == "AllianceWarDispatch"
+			or operation == "AllianceWarClaim" or operation == "DonateAlliance" or operation == "GetAllianceSocial"
+			or operation == "AllianceChatSend" or operation == "AllianceNoticeSet" or operation == "AllianceIdentity"
+	end
+
+	@ExecSpace("ClientOnly")
+	method string BeginRequest(any facade, string operation, string allianceId, string reuseId)
+		local view = facade
+		local temp = view._T
+		local read = operation == "GetAlliance" or operation == "GetAllianceSocial"
+		temp.hqReadIds = temp.hqReadIds or {}
+		temp.hqReadScreens = temp.hqReadScreens or {}
+		temp.hqMutationIds = temp.hqMutationIds or {}
+		temp.hqMutationScreens = temp.hqMutationScreens or {}
+		temp.allianceRequests = temp.allianceRequests or {}
+		for op, _ in pairs(temp.hqMutationIds) do
+			if self:IsAllianceOperation(op) then return "" end
+		end
+		if not read then
+			temp.allianceRevision = (temp.allianceRevision or 0) + 1
+			temp.hqReadIds.GetAlliance = nil
+			temp.hqReadIds.GetAllianceSocial = nil
+		end
+		local requestId = reuseId ~= nil and reuseId ~= "" and reuseId or "alliance-" .. operation .. "-" .. _UtilLogic:NewGuid()
+		local ids = read and temp.hqReadIds or temp.hqMutationIds
+		local screens = read and temp.hqReadScreens or temp.hqMutationScreens
+		ids[operation] = requestId
+		screens[operation] = view.CurrentScreen
+		temp.allianceRequests[operation] = { requestId = requestId, allianceId = allianceId,
+			revision = temp.allianceRevision or 0, screen = view.CurrentScreen }
+		return requestId
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean OwnsResponse(any facade, string operation, string requestId)
+		local view = facade
+		local temp = view._T
+		local meta = temp.allianceRequests ~= nil and temp.allianceRequests[operation] or nil
+		local read = operation == "GetAlliance" or operation == "GetAllianceSocial"
+		local ids = read and (temp.hqReadIds or {}) or (temp.hqMutationIds or {})
+		local screens = read and (temp.hqReadScreens or {}) or (temp.hqMutationScreens or {})
+		if meta == nil or ids[operation] ~= requestId or meta.requestId ~= requestId then return false end
+		ids[operation] = nil
+		screens[operation] = nil
+		if meta.screen ~= view.CurrentScreen or meta.revision ~= (temp.allianceRevision or 0) then return false end
+		temp.allianceAccepted = meta
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method string SelectClaimWarId(any facade)
+		local view = facade
+		local alliance = view.LatestAlliance
+		if alliance ~= nil and type(alliance.claimWarId) == "string" then return alliance.claimWarId end
+		-- Empty means the server chooses the oldest persisted participation without a personal receipt.
+		return ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FinishDonation(any facade, string requestId, table result)
+		local view = facade
+		local pending = view._T.allianceDonation
+		if pending == nil or pending.requestId ~= requestId then return end
+		if (pending.timer or 0) > 0 then _TimerService:ClearTimer(pending.timer) end
+		pending.timer = 0
+		pending.busy = false
+		if result ~= nil and (result.ok == true or result.retryable == false) then
+			view._T.allianceDonation = nil
+		end
+		if isvalid(view.DonateAllianceButton) then view.DonateAllianceButton.Enable = true end
 	end
 
 end

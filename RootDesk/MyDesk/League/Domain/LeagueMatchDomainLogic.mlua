@@ -20,6 +20,9 @@ script LeagueMatchDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table BuildPerformanceScoreBreakdown(table summary)
 		-- Calculates each scoring component individually and returns both the parts and total score.
+		if summary ~= nil and summary.forfeited == true then
+			return { base = 0, resource = 0, token = 0, rivalDefeat = 0, bossBonus = 0, total = 0 }
+		end
 		local escaped = summary ~= nil and summary.escaped == true
 		local base = escaped and _LeagueCatalogLogic:GetRuleInteger("SCORE_ESCAPE_BASE")
 			or _LeagueCatalogLogic:GetRuleInteger("SCORE_FAILED_BASE")
@@ -73,6 +76,9 @@ script LeagueMatchDomainLogic extends Logic
 			table.insert(ordered, entry)
 		end
 		table.sort(ordered, function(left, right)
+			if (left.forfeited == true) ~= (right.forfeited == true) then
+				return right.forfeited == true
+			end
 			if left.score ~= right.score then
 				return left.score > right.score
 			end
@@ -99,7 +105,9 @@ script LeagueMatchDomainLogic extends Logic
 			else
 				score = self:SimulateTeamScore(team, request.seasonSeed, request.roundIndex)
 			end
-			table.insert(entries, { teamIndex = teamIndex, teamId = team.teamId, score = score })
+			local forfeited = teamIndex == request.playerTeamIndex and request.playerForfeited == true
+			if forfeited then score = 0 end
+			table.insert(entries, { teamIndex = teamIndex, teamId = team.teamId, score = score, forfeited = forfeited })
 		end
 		local ordered = self:SortEntriesForPlacement(entries)
 		for placement, entry in ipairs(ordered) do
@@ -114,6 +122,7 @@ script LeagueMatchDomainLogic extends Logic
 		-- Resolves both dungeon matches of one round so the whole standings table advances together.
 		local playerMatch = self:ResolveMatch({ teams = request.teams, participants = request.playerGroup,
 			playerTeamIndex = request.playerTeamIndex, playerScore = request.playerScore,
+			playerForfeited = request.playerForfeited == true,
 			seasonSeed = request.seasonSeed, roundIndex = request.roundIndex })
 		if not playerMatch.ok then
 			return playerMatch

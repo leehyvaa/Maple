@@ -234,6 +234,10 @@ script ChampionsLeagueLogic extends Logic
 		for _, match in ipairs(pendingRounds or {}) do
 			local resolved = self:ResolvePendingRound(season, match)
 			if resolved == nil or resolved.ok ~= true then
+				if resolved ~= nil and resolved.retryable == true then
+					log("DE-CHAMPIONS ROUND_ARCHIVE_RETRY match=" .. tostring(match.matchId))
+					return resolved
+				end
 				_ChampionsMatchDomainLogic:ExpireMatchForFailedRound(season, match,
 					resolved ~= nil and resolved.code or "CHAMPIONS_SIMULATION_FAILED")
 			end
@@ -250,6 +254,7 @@ script ChampionsLeagueLogic extends Logic
 			return collected or { ok = false, code = "CHAMPIONS_ROUND_PREP_COLLECT_FAILED" }
 		end
 		local resolved = self:ResolveCollectedRounds(season, collected.resolvable or {})
+		if resolved.ok ~= true then return resolved end
 		return { ok = true, code = "OK",
 			changed = collected.changed == true or resolved.changed == true }
 	end
@@ -262,6 +267,7 @@ script ChampionsLeagueLogic extends Logic
 			return advanced
 		end
 		local resolved = self:ResolveCollectedRounds(season, advanced.pendingRounds or {})
+		if resolved.ok ~= true then return resolved end
 		if resolved.changed == true then
 			advanced.changed = true
 		end
@@ -280,6 +286,10 @@ script ChampionsLeagueLogic extends Logic
 		command.pendingRound = nil
 		local resolved = self:ResolvePendingRound(season, match)
 		if resolved == nil or resolved.ok ~= true then
+			if resolved ~= nil and resolved.retryable == true then
+				log("DE-CHAMPIONS ROUND_ARCHIVE_RETRY match=" .. tostring(match.matchId))
+				return resolved
+			end
 			_ChampionsMatchDomainLogic:ExpireMatchForFailedRound(season, match,
 				resolved ~= nil and resolved.code or "CHAMPIONS_SIMULATION_FAILED")
 			return resolved or { ok = false, code = "CHAMPIONS_SIMULATION_FAILED" }

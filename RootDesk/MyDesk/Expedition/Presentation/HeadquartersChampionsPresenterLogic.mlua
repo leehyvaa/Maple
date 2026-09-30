@@ -131,31 +131,33 @@ script HeadquartersChampionsPresenterLogic extends Logic
 	method void CaptureSeasonPayload(any facade, table result)
 		-- Captures roster candidates and public rival tokens for the shared strategy selector.
 		local facadeView = facade
-		if result ~= nil and result.availableCharacters ~= nil then
-			facadeView.ChampionsCandidates = result.availableCharacters
-			local ids = self:EnsureRosterIds(facade)
-			local filled = 0
-			for index = 1, 9 do
-				if ids[index] ~= nil and ids[index] ~= "" then
-					filled += 1
-				end
-			end
-			local registration = result ~= nil and result.season ~= nil and result.season.playerRegistration or nil
-			local restoredIds = registration ~= nil and registration.rosterMemberIds or nil
-			if registration ~= nil and registration.registered == true and type(restoredIds) == "table" and #restoredIds == 9 then
-				for index = 1, 9 do
-					ids[index] = tostring(restoredIds[index] or "")
-				end
-			elseif filled == 0 then
-				for index, candidate in ipairs(result.availableCharacters) do
-					if index > 9 then
-						break
-					end
-					ids[index] = candidate.characterId
-				end
-			end
-			self:RefreshRosterButtons(facade)
+		if result == nil or type(result.season) ~= "table" then return end
+		local season = result.season
+		local registration = season.playerRegistration
+		local registered = registration ~= nil and registration.registered == true
+		local boundary = tostring(season.seasonId or "") .. ":"
+			.. (registered and (tostring(registration.league or "") .. ":"
+				.. tostring(registration.registeredAtUtcMs or "")) or "UNREGISTERED")
+		local initial = facadeView._T.championsRosterBoundary ~= boundary
+		facadeView._T.championsSeason = season
+		if initial then
+			facadeView._T.championsRosterBoundary = boundary
+			facadeView.ChampionsRosterIds = { "", "", "", "", "", "", "", "", "" }
 		end
+		if result.availableCharacters ~= nil then
+			facadeView.ChampionsCandidates = result.availableCharacters
+		end
+		local ids = self:EnsureRosterIds(facade)
+		if initial and registered and type(registration.rosterMemberIds) == "table"
+			and #registration.rosterMemberIds == 9 then
+			for index = 1, 9 do ids[index] = tostring(registration.rosterMemberIds[index] or "") end
+		elseif not registered and tostring(ids[1] or "") == "" then
+			for index, candidate in ipairs(facadeView.ChampionsCandidates or {}) do
+				if index > 9 then break end
+				ids[index] = candidate.characterId
+			end
+		end
+		self:RefreshRosterButtons(facade)
 		local match = result ~= nil and result.season ~= nil and result.season.playerMatch or nil
 		if match ~= nil and match.rivalTokens ~= nil then
 			_StrategyPlanSelectionLogic:SetRivalTokens(facade, match.rivalTokens)
@@ -250,6 +252,9 @@ script HeadquartersChampionsPresenterLogic extends Logic
 		local requestId = "season-register-" .. _UtilLogic:NewGuid()
 		facadeView._T.hqMutationIds = facadeView._T.hqMutationIds or {}
 		facadeView._T.hqMutationScreens = facadeView._T.hqMutationScreens or {}
+		-- A read issued before this mutation cannot replace its accepted season state.
+		facadeView._T.hqReadIds = facadeView._T.hqReadIds or {}
+		facadeView._T.hqReadIds.GetSeason = nil
 		facadeView._T.hqMutationIds.RegisterSeason = requestId
 		facadeView._T.hqMutationScreens.RegisterSeason = "CHAMPIONS"
 		_GameRequestBridgeSeasonLogic:RequestRegisterChampionsRoster(bridge, facadeView.SelectedLeague,
@@ -267,6 +272,9 @@ script HeadquartersChampionsPresenterLogic extends Logic
 		local requestId = "season-queue-" .. _UtilLogic:NewGuid()
 		facadeView._T.hqMutationIds = facadeView._T.hqMutationIds or {}
 		facadeView._T.hqMutationScreens = facadeView._T.hqMutationScreens or {}
+		-- A read issued before this mutation cannot replace its accepted season state.
+		facadeView._T.hqReadIds = facadeView._T.hqReadIds or {}
+		facadeView._T.hqReadIds.GetSeason = nil
 		facadeView._T.hqMutationIds.JoinChampionsQueue = requestId
 		facadeView._T.hqMutationScreens.JoinChampionsQueue = "CHAMPIONS"
 		_GameRequestBridgeSeasonLogic:RequestJoinChampionsQueue(bridge, requestId)
@@ -284,12 +292,26 @@ script HeadquartersChampionsPresenterLogic extends Logic
 		local seasonView = facadeView:GetSeason()
 		local playerMatch = seasonView ~= nil and seasonView.playerMatch or nil
 		local matchId = playerMatch ~= nil and playerMatch.matchId or ""
-		local roundIndex = playerMatch ~= nil and playerMatch.roundIndex or 1
+		local roundIndex = playerMatch ~= nil and playerMatch.roundIndex or 0
+		if playerMatch == nil or playerMatch.active ~= true or matchId == "" or roundIndex < 1 then return end
+		local seen = {}
+		local frozen = {}
+		local heavy = {}
+		local registration = seasonView.playerRegistration
+		for _, id in ipairs(registration ~= nil and (registration.rosterMemberIds or {}) or {}) do frozen[id] = true end
+		for _, id in ipairs(playerMatch.heavyInjuredIds or {}) do heavy[id] = true end
+		for _, id in ipairs(memberIds) do
+			if id == "" or seen[id] or frozen[id] ~= true or heavy[id] == true then return end
+			seen[id] = true
+		end
 		local plan = _StrategyPlanSelectionLogic:EncodeChampionsSubmitJson(_StrategyPlanSelectionLogic:EnsureSelection(facade), memberIds, matchId, roundIndex)
 		facadeView:SetState("SUBMITTING", _PresentationCopyCatalogLogic:Text("ui.headquarters.081"))
 		local requestId = "season-round-" .. _UtilLogic:NewGuid()
 		facadeView._T.hqMutationIds = facadeView._T.hqMutationIds or {}
 		facadeView._T.hqMutationScreens = facadeView._T.hqMutationScreens or {}
+		-- A read issued before this mutation cannot replace its accepted season state.
+		facadeView._T.hqReadIds = facadeView._T.hqReadIds or {}
+		facadeView._T.hqReadIds.GetSeason = nil
 		facadeView._T.hqMutationIds.SubmitChampionsRound = requestId
 		facadeView._T.hqMutationScreens.SubmitChampionsRound = "CHAMPIONS"
 		_GameRequestBridgeSeasonLogic:RequestSubmitChampionsRound(bridge, plan, requestId)

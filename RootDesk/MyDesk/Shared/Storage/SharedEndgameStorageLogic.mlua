@@ -486,25 +486,11 @@ script SharedEndgameStorageLogic extends Logic
 		if season == nil then
 			return { ok = false, code = "SEASON_PAYLOAD_INVALID" }
 		end
-		local encodeOk, safeSeason, encoded = pcall(function()
-			local safe = _MasterDataValueLogic:CopyJsonSafe(season)
-			if safe == nil then
-				return nil, nil
-			end
-			return safe, _HttpService:JSONEncode(safe)
+		local ok, plan = pcall(function()
+			return _SharedEndgameStorageSupportLogic:SupportBuildSeasonStoragePlan(self.MaxPayloadBytes, season)
 		end)
-		if not encodeOk or safeSeason == nil or encoded == nil then
-			return { ok = false, code = "SEASON_PAYLOAD_INVALID", raw = "" }
-		end
-		local payloadBytes = #encoded
-		if payloadBytes > self.MaxPayloadBytes then
-			log("DE-CHAMPIONS PAYLOAD_REJECTED bytes=" .. tostring(payloadBytes) .. " limit=" .. tostring(self.MaxPayloadBytes))
-			return { ok = false, code = "SEASON_PAYLOAD_TOO_LARGE", raw = "", payloadBytes = payloadBytes }
-		end
-		if payloadBytes >= math.floor(self.MaxPayloadBytes * self.PayloadWarningPercent / self.PercentDenominator) then
-			log("DE-CHAMPIONS PAYLOAD_WARNING bytes=" .. tostring(payloadBytes) .. " limit=" .. tostring(self.MaxPayloadBytes))
-		end
-		return { ok = true, code = "OK", raw = encoded, safeValue = safeSeason, payloadBytes = payloadBytes }
+		if not ok or type(plan) ~= "table" then return { ok = false, code = "SEASON_PAYLOAD_INVALID" } end
+		return plan
 	end
 
 	@ExecSpace("ServerOnly")
@@ -515,13 +501,17 @@ script SharedEndgameStorageLogic extends Logic
 		end
 		self:EnsureMakerCaches()
 		local key = "season:" .. seasonId
+		self._T.seasonShardValues = self._T.seasonShardValues or {}
 		if not self:IsDurableRelease() then
 			local season = self.MakerSeasons[key]
 			if season == nil then
 				return { ok = false, code = "SEASON_NOT_FOUND", missing = true, durable = false }
 			end
-			return { ok = true, code = "OK", season = self:CloneJsonTable(season),
-				token = tostring(self.MakerSeasonRevisions[key] or 0), durable = false }
+			local hydrated = _SharedEndgameStorageSupportLogic:SupportHydrateSeason(seasonId,
+				self:CloneJsonTable(season), self.SeasonStorageName, false, self._T.seasonShardValues)
+			hydrated.token = tostring(self.MakerSeasonRevisions[key] or 0)
+			hydrated.durable = false
+			return hydrated
 		end
 		local storage = _DataStorageService:GetGlobalDataStorage(self.SeasonStorageName)
 		local storageObservation = nil
@@ -544,7 +534,11 @@ script SharedEndgameStorageLogic extends Logic
 		if not decodeOk or type(season) ~= "table" then
 			return { ok = false, code = "SEASON_PAYLOAD_INVALID", durable = true }
 		end
-		return { ok = true, code = "OK", season = season, token = raw, durable = true }
+		local hydrated = _SharedEndgameStorageSupportLogic:SupportHydrateSeason(seasonId, season,
+			self.SeasonStorageName, true, self._T.seasonShardValues)
+		if hydrated.ok and season.storageCodec == nil then hydrated.season.seasonStorageLegacyRaw = raw end
+		hydrated.token, hydrated.durable = raw, true
+		return hydrated
 	end
 
 	@ExecSpace("ServerOnly")
@@ -556,7 +550,13 @@ script SharedEndgameStorageLogic extends Logic
 			payload.durable = self:IsDurableRelease()
 			return payload
 		end
+		if nextSeason.seasonId ~= seasonId then return { ok = false, code = "SEASON_ID_MISMATCH" } end
 		local key = "season:" .. seasonId
+		if #key > 100 then return { ok = false, code = "SEASON_KEY_INVALID" } end
+		self._T.seasonShardValues = self._T.seasonShardValues or {}
+		local parts = _SharedEndgameStorageSupportLogic:SupportWriteSeasonParts(self.SeasonStorageName,
+			self:IsDurableRelease(), self._T.seasonShardValues, payload.values)
+		if not parts.ok then return parts end
 		if not self:IsDurableRelease() then
 			local exists = self.MakerSeasons[key] ~= nil
 			local revision = self.MakerSeasonRevisions[key] or 0

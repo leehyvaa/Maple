@@ -351,4 +351,182 @@ script SharedEndgameStorageSupportLogic extends Logic
 		return { ok = true, code = "OK", snapshots = result }
 	end
 
+	@ExecSpace("ServerOnly")
+	method table SupportPackSeasonText(string raw, string prefix, integer maxBytes, table values)
+		-- Stores UTF-8 fragments under fresh immutable keys; only their manifest is published by CAS.
+		local chunkBytes = math.min(4000, maxBytes)
+		if chunkBytes < 4 or #prefix > 80 then return { ok = false, code = "SEASON_PART_POLICY_INVALID" } end
+		local first, count = 1, 0
+		while first <= #raw do
+			local last = math.min(#raw, first + chunkBytes - 1)
+			while last < #raw and string.byte(raw, last + 1) >= 128 and string.byte(raw, last + 1) < 192 do
+				last -= 1
+			end
+			count += 1
+			values[prefix .. ":" .. tostring(count)] = string.sub(raw, first, last)
+			first = last + 1
+		end
+		return { ok = true, prefix = prefix, count = count, bytes = #raw,
+			checksum = _ChampionsReplayArchiveStorageLogic:ComputeArchiveChecksum(raw) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportBuildSeasonStoragePlan(integer maxBytes, table season)
+		-- Separates immutable frozen rosters from growable progress before building a bounded CAS manifest.
+		local safe = _MasterDataValueLogic:CopyJsonSafe(season)
+		if type(safe) ~= "table" then return { ok = false, code = "SEASON_PAYLOAD_INVALID" } end
+		local values = {}
+		local version = "cs:" .. _UtilLogic:NewGuid()
+		for id, registration in pairs(safe.registrations or {}) do
+			if id ~= "schemaVersion" then
+				if type(registration) ~= "table" or type(registration.roster) ~= "table" then
+					return { ok = false, code = "SEASON_ROSTER_INVALID" }
+				end
+				local raw = _HttpService:JSONEncode({ seasonId = safe.seasonId, registrationId = id,
+					ownerToken = registration.ownerToken, roster = registration.roster })
+				local ref = registration.rosterStorageRef
+				if ref == nil or ref.bytes ~= #raw
+					or ref.checksum ~= _ChampionsReplayArchiveStorageLogic:ComputeArchiveChecksum(raw) then
+					ref = self:SupportPackSeasonText(raw, "cs:" .. _UtilLogic:NewGuid() .. ":r", maxBytes, values)
+					if not ref.ok then return ref end
+				end
+				registration.rosterStorageRef = ref
+				registration.roster = nil
+			end
+		end
+		local backup = safe.seasonStorageBackup
+		local legacy = safe.seasonStorageLegacyRaw
+		safe.seasonStorageLegacyRaw = nil
+		if legacy ~= nil and backup == nil then
+			backup = self:SupportPackSeasonText(legacy, version .. ":legacy", maxBytes, values)
+			if not backup.ok then return backup end
+		end
+		safe.seasonStorageBackup = backup
+		local progress = self:SupportPackSeasonText(_HttpService:JSONEncode(safe), version .. ":p", maxBytes, values)
+		if not progress.ok then return progress end
+		local manifest = { storageCodec = "CHAMPIONS_SEASON_PARTS_1", seasonId = safe.seasonId,
+			progress = progress, legacyBackup = backup }
+		local raw = _HttpService:JSONEncode(manifest)
+		if #raw > maxBytes then return { ok = false, code = "SEASON_PAYLOAD_TOO_LARGE" } end
+		return { ok = true, code = "OK", raw = raw, safeValue = manifest, values = values, payloadBytes = #raw }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportWriteSeasonParts(string storageName, boolean durable, table makerValues, table values)
+		-- Requires every part to be acknowledged before the caller may publish any reference.
+		local requested = 0
+		for key, value in pairs(values) do
+			requested += 1
+			if #key > 100 then return { ok = false, code = "SEASON_PART_KEY_INVALID" } end
+			if not durable then makerValues[key] = value end
+		end
+		if not durable or requested == 0 then return { ok = true, code = "OK" } end
+		local storage = _DataStorageService:GetGlobalDataStorage(storageName)
+		local code, successKeys = storage:BatchSetAndWait(values)
+		local acknowledged = {}
+		for _, key in ipairs(successKeys or {}) do acknowledged[key] = true end
+		for key, _ in pairs(values) do
+			if code ~= 0 or acknowledged[key] ~= true then
+				return { ok = false, code = "SEASON_PART_SAVE_" .. tostring(code), retryable = true }
+			end
+		end
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportAppendSeasonPartKeys(table ref, table keys)
+		-- Checks persisted reference shape before using it as a bounded list of fragment keys.
+		if type(ref) ~= "table" or type(ref.prefix) ~= "string" or #ref.prefix > 80
+			or string.sub(ref.prefix, 1, 3) ~= "cs:" or type(ref.count) ~= "number"
+			or type(ref.bytes) ~= "number" or ref.count < 1 or ref.count ~= math.floor(ref.count)
+			or ref.count > ref.bytes or ref.bytes < 1 then
+			return { ok = false, code = "SEASON_PART_REF_INVALID" }
+		end
+		for index = 1, ref.count do table.insert(keys, ref.prefix .. ":" .. tostring(index)) end
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportReadSeasonParts(string storageName, boolean durable, table makerValues, table keys)
+		-- Batches each dependency set and drains every native page; missing parts fail closed.
+		local values = {}
+		if durable and #keys > 0 then
+			local storage = _DataStorageService:GetGlobalDataStorage(storageName)
+			local code, pages = storage:BatchGetAndWait(keys)
+			if code ~= 0 or pages == nil then return { ok = false, code = "SEASON_PART_LOAD_" .. tostring(code), retryable = true } end
+			local read = _MasterDataValueLogic:ReadStoragePages(pages)
+			if not read.ok then return { ok = false, code = "SEASON_PART_PAGE_" .. tostring(read.code), retryable = true } end
+			for _, item in ipairs(read.items) do values[item.KeyInfo.Key] = item.Value end
+		else
+			for _, key in ipairs(keys) do values[key] = makerValues[key] end
+		end
+		for _, key in ipairs(keys) do
+			if type(values[key]) ~= "string" then return { ok = false, code = "SEASON_PART_MISSING", retryable = true } end
+		end
+		return { ok = true, code = "OK", values = values }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportUnpackSeasonText(table ref, table values)
+		-- Verifies complete bytes and checksum before any JSON is exposed to schema repair.
+		local pieces = {}
+		for index = 1, ref.count do
+			local piece = values[ref.prefix .. ":" .. tostring(index)]
+			if type(piece) ~= "string" then return { ok = false, code = "SEASON_PART_MISSING", retryable = true } end
+			table.insert(pieces, piece)
+		end
+		local raw = table.concat(pieces)
+		if #raw ~= ref.bytes or _ChampionsReplayArchiveStorageLogic:ComputeArchiveChecksum(raw) ~= ref.checksum then
+			return { ok = false, code = "SEASON_PART_CORRUPT" }
+		end
+		local ok, value = pcall(function() return _HttpService:JSONDecode(raw) end)
+		if not ok or type(value) ~= "table" then return { ok = false, code = "SEASON_PART_INVALID" } end
+		return { ok = true, code = "OK", value = value }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportHydrateSeason(string seasonId, table stored, string storageName, boolean durable, table makerValues)
+		-- Reads old flat seasons unchanged, or loads progress plus exactly the referenced frozen rosters.
+		if stored.storageCodec == nil then
+			if stored.seasonId ~= seasonId then return { ok = false, code = "SEASON_ID_MISMATCH" } end
+			stored.seasonStorageLegacyRaw = _HttpService:JSONEncode(stored)
+			return { ok = true, code = "OK", season = stored }
+		end
+		if stored.storageCodec ~= "CHAMPIONS_SEASON_PARTS_1" or stored.seasonId ~= seasonId then
+			return { ok = false, code = "SEASON_PAYLOAD_INVALID" }
+		end
+		local keys = {}
+		local checked = self:SupportAppendSeasonPartKeys(stored.progress, keys)
+		if not checked.ok then return checked end
+		local read = self:SupportReadSeasonParts(storageName, durable, makerValues, keys)
+		if not read.ok then return read end
+		local unpacked = self:SupportUnpackSeasonText(stored.progress, read.values)
+		if not unpacked.ok then return unpacked end
+		local season = unpacked.value
+		if season.seasonId ~= seasonId then return { ok = false, code = "SEASON_ID_MISMATCH" } end
+		keys = {}
+		for id, registration in pairs(season.registrations or {}) do
+			if id ~= "schemaVersion" then
+				checked = self:SupportAppendSeasonPartKeys(registration.rosterStorageRef, keys)
+				if not checked.ok then return checked end
+			end
+		end
+		read = self:SupportReadSeasonParts(storageName, durable, makerValues, keys)
+		if not read.ok then return read end
+		for id, registration in pairs(season.registrations or {}) do
+			if id ~= "schemaVersion" then
+				unpacked = self:SupportUnpackSeasonText(registration.rosterStorageRef, read.values)
+				if not unpacked.ok then return unpacked end
+				local frozen = unpacked.value
+				if frozen.seasonId ~= seasonId or frozen.registrationId ~= id
+					or frozen.ownerToken ~= registration.ownerToken or type(frozen.roster) ~= "table" then
+					return { ok = false, code = "SEASON_ROSTER_REF_MISMATCH" }
+				end
+				registration.roster = frozen.roster
+			end
+		end
+		season.seasonStorageBackup = stored.legacyBackup
+		return { ok = true, code = "OK", season = season }
+	end
+
 end

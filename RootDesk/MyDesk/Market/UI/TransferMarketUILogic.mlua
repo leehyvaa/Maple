@@ -55,6 +55,16 @@ script TransferMarketUILogic extends Logic
 
 	property table Listings = nil
 
+	property table PendingAcquisitions = nil
+
+	property integer VisitGeneration = 0
+
+	property boolean VisitActive = false
+
+	property string LatestQueryRequestId = ""
+
+	property string LatestMutationRequestId = ""
+
 	property integer PageIndex = 1
 
 	property integer SelectedIndex = 0
@@ -162,6 +172,7 @@ script TransferMarketUILogic extends Logic
 		-- Initializes transfer market ui logic and its owned runtime resources.
 		self.Handlers = {}
 		self.Listings = {}
+		self.PendingAcquisitions = {}
 		self.RemainingLabels = {
 			day = _PresentationCopyCatalogLogic:Text("ui.market.002"),
 			dayHour = _PresentationCopyCatalogLogic:Text("ui.market.003"),
@@ -206,6 +217,7 @@ script TransferMarketUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Open()
 		-- Opens the owning client UI surface.
+		self:ResetMarketRequests(true)
 		self.ScreenRoot.Enable = true
 		-- Market title and balance are siblings of the header, unlike the shop.
 		local header = _EntityService:GetEntityByPath("/ui/TransferMarketUI/ScreenRoot/Window/HeaderBar")
@@ -232,6 +244,7 @@ script TransferMarketUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Close()
 		-- Closes the owning client UI surface.
+		self:ResetMarketRequests(false)
 		self.ScreenRoot.Enable = false
 		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
 	end
@@ -239,12 +252,14 @@ script TransferMarketUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Refresh()
 		-- Updates client presentation state for refresh.
+		if not self.VisitActive or not self.ScreenRoot.Enable or self.LatestMutationRequestId ~= "" then return end
 		local bridge = self:GetBridge()
 		if bridge == nil then
 			return
 		end
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.market.001")
-		_GameRequestBridgeMarketLogic:RequestQueryTransferMarket(bridge,"market-query-" .. _UtilLogic:NewGuid())
+		self.LatestQueryRequestId = "market-query-" .. tostring(self.VisitGeneration) .. "-" .. _UtilLogic:NewGuid()
+		_GameRequestBridgeMarketLogic:RequestQueryTransferMarket(bridge, self.LatestQueryRequestId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -259,7 +274,8 @@ script TransferMarketUILogic extends Logic
 		local listing = self.SelectedIndex > 0 and self.Listings[self.SelectedIndex] or nil
 		self:RenderDetailPreview(listing)
 		if listing == nil then
-			self.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.market.010")
+			self.DetailText.Text = self:PendingAcquisitionDetails()
+			if self.DetailText.Text == "" then self.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.market.010") end
 			self:ResizeDetailContent()
 			self.BidText.Text = _PresentationCopyCatalogLogic:Text("ui.market.011")
 			self.BidButton.Entity.Enable = false
@@ -398,6 +414,7 @@ script TransferMarketUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void PlaceBid()
 		-- Updates client presentation state for place bid.
+		if not self.VisitActive or not self.ScreenRoot.Enable then return end
 		local listing = self.SelectedIndex > 0 and self.Listings[self.SelectedIndex] or nil
 		if listing == nil then
 			return
@@ -413,12 +430,17 @@ script TransferMarketUILogic extends Logic
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.market.026")
 			return
 		end
-		_GameRequestBridgeMarketLogic:RequestPlaceTransferBid(bridge,listing.listingId, self.BidAmount, _SupportDiagnosticLogic:BeginRequest("PlaceTransferBid", "market-bid-" .. _UtilLogic:NewGuid(), "LISTING", listing.listingId))
+		-- An earlier query cannot project balances or holds across this submitted mutation.
+		self.LatestQueryRequestId = ""
+		self.LatestMutationRequestId = _SupportDiagnosticLogic:BeginRequest("PlaceTransferBid",
+			"market-bid-" .. tostring(self.VisitGeneration) .. "-" .. _UtilLogic:NewGuid(), "LISTING", listing.listingId)
+		_GameRequestBridgeMarketLogic:RequestPlaceTransferBid(bridge, listing.listingId, self.BidAmount, self.LatestMutationRequestId)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Releases runtime resources owned by transfer market ui logic.
+		self:ResetMarketRequests(false)
 		if self.Handlers == nil then
 			return
 		end
@@ -454,12 +476,21 @@ script TransferMarketUILogic extends Logic
 		if envelope == nil then
 			return
 		end
-		if not self.ScreenRoot.Enable then
+		if not self.VisitActive or not self.ScreenRoot.Enable then
 			return
 		end
 		local operation = event.Action
 		if operation ~= "QueryTransferMarket" and operation ~= "PlaceTransferBid" then
 			return
+		end
+		local requestId = envelope.clientActionId or ""
+		if operation == "QueryTransferMarket" then
+			if requestId == "" or requestId ~= self.LatestQueryRequestId
+				or self.LatestMutationRequestId ~= "" then return end
+			self.LatestQueryRequestId = ""
+		else
+			if requestId == "" or requestId ~= self.LatestMutationRequestId then return end
+			self.LatestMutationRequestId = ""
 		end
 		if envelope.ok ~= true then
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.market.027") .. tostring(envelope.code)
@@ -473,14 +504,17 @@ script TransferMarketUILogic extends Logic
 			return
 		end
 		self.Listings = payload.market ~= nil and (payload.market.listings or {}) or {}
+		self.PendingAcquisitions = payload.pendingAcquisitions or {}
 		self.BalanceText.Text = tostring(payload.gold or 0)
 		self.StatusText.Text = operation == "PlaceTransferBid"
 			and _PresentationCopyCatalogLogic:Text("ui.market.029")
 			or _PresentationCopyCatalogLogic:Text("ui.market.030")
+		self:RenderPendingAcquisitionStatus()
 		self.PageIndex = math.max(1, math.min(self.PageIndex,
 			math.max(1, math.ceil(#self.Listings / #self:GetRowButtons()))))
 		self.SelectedIndex = 0
 		self:Render()
+		if operation == "PlaceTransferBid" then self:Refresh() end
 	end
 
 
@@ -489,8 +523,44 @@ script TransferMarketUILogic extends Logic
 	handler OnLocalizationChanged(UIPresentationEvent event)
 		if event.Topic == "LOCALIZATION" and event.Action == "LOCALE_CHANGED"
 				and self.ScreenRoot.Enable then
+			self:RenderPendingAcquisitionStatus()
 			self:Render()
 		end
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method void RenderPendingAcquisitionStatus()
+		-- Present the owner-only pending summary returned by QueryMarket.
+		local pending = self.PendingAcquisitions or {}
+		if (pending.count or 0) > 0 then
+			self.StatusText.Text = string.format(_PresentationCopyCatalogLogic:Text("ui.market.pending_summary"),
+				pending.count, pending.current or 0, pending.capacity or 0)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string PendingAcquisitionDetails()
+		-- Explain preserved recruitment rights and the existing refresh retry action.
+		local pending = self.PendingAcquisitions or {}
+		if (pending.count or 0) <= 0 then return "" end
+		local lines = { string.format(_PresentationCopyCatalogLogic:Text("ui.market.pending_summary"),
+			pending.count, pending.current or 0, pending.capacity or 0) }
+		for _, row in ipairs(pending.rows or {}) do
+			local hint = row.reason == "ROSTER_CAPACITY_FULL" and "ui.market.pending_capacity_hint"
+				or (row.reason == "MARKET_ACK_PENDING" and "ui.market.pending_ack_hint" or "ui.market.pending_retry_hint")
+			table.insert(lines, tostring(row.characterName or "") .. "\n" .. _PresentationCopyCatalogLogic:Text(hint))
+		end
+		return table.concat(lines, "\n\n")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetMarketRequests(boolean active)
+		-- Invalidate all request ownership when this market visit enters or leaves.
+		self.VisitGeneration += 1
+		self.VisitActive = active
+		self.LatestQueryRequestId = ""
+		self.LatestMutationRequestId = ""
 	end
 
 	@ExecSpace("ClientOnly")
@@ -498,6 +568,8 @@ script TransferMarketUILogic extends Logic
 		-- Clears session-scoped UI state before another screen owns presentation.
 		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
 		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.
+		self:ResetMarketRequests(false)
+		self.PendingAcquisitions = {}
 		self:RenderDetailPreview(nil)
 	end
 

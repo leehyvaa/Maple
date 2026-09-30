@@ -120,7 +120,8 @@ class LeagueRivalV3Tests(unittest.TestCase):
             with self.subTest(block=block):
                 g.fixtureReset()
                 g.fixtureBlock=block
-                result=self.h.plain(self.h.call('LeagueApplicationLogic','BeginMatch',{},'{}','DENIED',False))
+                result=self.h.plain(self.h.call('LeagueApplicationLogic','BeginMatch',{},
+                    '{"entryIntent":"MATCH","expectedEntryVersion":1,"memberIds":["C1","C2","C3"]}', 'DENIED',False))
                 self.assertFalse(result['ok'],result)
                 saved=self.h.plain(g.fixtureSaved or g.fixtureData)
                 self.assertFalse(saved['season']['rosterGrowthFrozen'])
@@ -131,7 +132,8 @@ class LeagueRivalV3Tests(unittest.TestCase):
         reference=copy.deepcopy(self.reference)
         for snapshot in reference: snapshot.update(level=99,promotion=4)
         g.fixtureReference=self.h.table(reference)
-        self.assertTrue(self.h.call('LeagueApplicationLogic','BeginMatch',{},'{}','ACCEPTED',False).ok)
+        self.assertTrue(self.h.call('LeagueApplicationLogic','BeginMatch',{},
+            '{"entryIntent":"MATCH","expectedEntryVersion":1,"memberIds":["C1","C2","C3"]}', 'ACCEPTED',False).ok)
         saved=self.h.plain(g.fixtureSaved)
         self.assertTrue(saved['season']['rosterGrowthFrozen'])
         self.assertTrue(all(c['level']==99 and c['promotion']==4 for t in saved['season']['teams'][1:] for c in t['members']))
@@ -143,7 +145,7 @@ class LeagueRivalV3Tests(unittest.TestCase):
         self.h.lua.globals()._LeagueApplicationLogic
         self.h.lua.execute('''
             fixtureMissing=false
-            fixtureData={hasSeason=true,season=fixtureSeason,ticket={balance=1},pendingMatch={active=false},
+            fixtureData={dataVersion=1,hasSeason=true,season=fixtureSeason,ticket={balance=1},pendingMatch={active=false},
                 diamondRoster={memberIds={'1','2','3'},setupComplete=true,publicationPending=false}}
             fixtureDomains={league={GetData=function() return fixtureData end,
                 HasPendingSettlement=function() return false end},
@@ -163,7 +165,8 @@ class LeagueRivalV3Tests(unittest.TestCase):
         for missing in (False, True):
             with self.subTest(missing=missing):
                 g.fixtureMissing=missing
-                result=self.h.call('LeagueApplicationLogic','BeginMatch',{},'{}','REPLACE',False)
+                result=self.h.call('LeagueApplicationLogic','BeginMatch',{},
+                    '{"entryIntent":"REGISTER","expectedEntryVersion":1,"memberIds":["4","5","6"]}', 'REPLACE',False)
                 self.assertTrue(result.ok)
                 self.assertTrue(result.registrationOnly)
                 self.assertEqual(g.fixtureData.ticket.balance,1)

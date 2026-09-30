@@ -23,7 +23,8 @@ script AllianceProjectionDomainLogic extends Logic
 			})
 		end
 		return {
-			warId = dispatch.warId, status = dispatch.status, partyCount = #(dispatch.parties or {}),
+			warId = dispatch.warId, status = dispatch.status, recruitmentOpen = _AllianceWarDomainLogic:IsWarRecruitmentOpen(dispatch.warId),
+			resultFrozen = dispatch.resultFrozen == true, isParticipant = publicId ~= "", partyCount = #(dispatch.parties or {}),
 			sharedScore = dispatch.sharedScore or 0,
 			sharedScores = _AsyncSnapshotLogic:CopyValue(dispatch.sharedScores or {}),
 			personalScore = _AsyncSnapshotLogic:CopyValue(personal or {}),
@@ -66,10 +67,10 @@ script AllianceProjectionDomainLogic extends Logic
 		end
 		table.sort(unlocked)
 		local wars = {}
-		if viewer ~= nil then
+		if viewer ~= nil or alliance.status == "DISSOLVED" then
 			for _, warId in ipairs(alliance.warOrder or {}) do
 				local dto = self:BuildWarDto(alliance.warDispatches[warId], viewerMemberId)
-				if dto ~= nil then
+				if dto ~= nil and (viewer ~= nil or dto.isParticipant == true) then
 					table.insert(wars, dto)
 				end
 			end

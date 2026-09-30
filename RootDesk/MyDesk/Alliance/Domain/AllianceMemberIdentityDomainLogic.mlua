@@ -37,6 +37,15 @@ script AllianceMemberIdentityDomainLogic extends Logic
 	method table Recreate(string allianceId, string ownerId, integer nowUtcMsIn, table previousAlliance)
 		local nowUtcMs = nowUtcMsIn or DateTime.UtcNow.Elapsed
 		local newAlliance = self:Create(allianceId, ownerId, nowUtcMs)
+		if previousAlliance ~= nil then
+			-- Reusing a storage key must not erase payout recovery or financial/rejoin replay protection.
+			newAlliance.appliedOps = _MasterDataValueLogic:CopyJsonSafe(previousAlliance.appliedOps or { schemaVersion = 1 })
+			newAlliance.operationFingerprints = _MasterDataValueLogic:CopyJsonSafe(previousAlliance.operationFingerprints or { schemaVersion = 1 })
+			newAlliance.warDispatches = _MasterDataValueLogic:CopyJsonSafe(previousAlliance.warDispatches or { schemaVersion = 2 })
+			newAlliance.warOrder = _MasterDataValueLogic:CopyJsonSafe(previousAlliance.warOrder or {})
+			newAlliance.nextMemberSerial = math.max(2, previousAlliance.nextMemberSerial or 2)
+			newAlliance.members[ownerId].publicId = self:AllocateMemberPublicId(newAlliance)
+		end
 		if previousAlliance ~= nil and previousAlliance.ownership ~= nil then
 			local prevOwnership = previousAlliance.ownership
 			newAlliance.ownership.revision = (prevOwnership.revision or 0) + 1

@@ -58,15 +58,19 @@ script LeagueApplicationSupportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ApplyMatchSettlement(table domains, table data, string runId, table summary,
 			string clientActionId)
+		-- Explicit forfeits never use the ordinary failed-expedition scoring path.
 		local pending = data.pendingMatch
+		local forfeited = summary ~= nil and summary.forfeited == true
 		local scoreBreakdown = _LeagueMatchDomainLogic:BuildPerformanceScoreBreakdown(summary)
 		local score = scoreBreakdown.total
 		local season = data.season
 		local applied = nil
 		if pending.phase == "PLAYOFF" then
-			applied = _LeagueSeasonDomainLogic:ApplyPlayoffMatch(season, score)
+			applied = forfeited and _LeagueSeasonDomainLogic:ApplyForfeitPlayoffMatch(season)
+				or _LeagueSeasonDomainLogic:ApplyPlayoffMatch(season, score)
 		else
-			applied = _LeagueSeasonDomainLogic:ApplyRegularRound(season, score)
+			applied = forfeited and _LeagueSeasonDomainLogic:ApplyForfeitRegularRound(season)
+				or _LeagueSeasonDomainLogic:ApplyRegularRound(season, score)
 		end
 		if not applied.ok then
 			domains.league:SetPendingMatch(data, nil)
@@ -90,7 +94,6 @@ script LeagueApplicationSupportLogic extends Logic
 			.. ":R" .. tostring(applied.roundIndex or 1)
 		-- A played match earns one chest pick; the contents are fixed now and stored with the settlement.
 		-- An abandoned entry (forfeit) scores zero and earns no chest, so leaving cannot farm rewards.
-		local forfeited = string.sub(tostring(runId or ""), 1, 8) == "forfeit:"
 		local rewardChest = nil
 		if not forfeited then
 			rewardChest = _LeagueRewardChestDomainLogic:Roll()
@@ -181,7 +184,36 @@ script LeagueApplicationSupportLogic extends Logic
 		end
 		return self:ApplyMatchSettlement(target.domains, target.data, runId,
 			_LeagueProjectionSupportLogic:BuildRunSummary({
-				run = target.domains.runState:BuildClientRun(run), cargo = run.settlement.cargo }), clientActionId)
+				run = target.domains.runState:BuildClientRun(run), cargo = run.settlement.cargo,
+			rivalDefeatCount = _LeagueProjectionSupportLogic:ReadPlayerRivalDefeatCount(run.manual) }), clientActionId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveManualAbandonMatch(Entity owner, table run)
+		-- Match the authoritative run to its open entry before either aggregate is cleared.
+		local leagueSquadId = _SquadRuleCatalogLogic:GetLeagueSquadId()
+		local league = owner:GetComponent("script.PlayerLeagueComponent")
+		local data = league ~= nil and league:GetData() or nil
+		local pending = data ~= nil and data.pendingMatch or nil
+		local entryAction = pending ~= nil and tostring(pending.clientActionId or "") or ""
+		local startAction = run ~= nil and tostring(run.startActionId or "") or ""
+		local isLeagueRun = run ~= nil and (tostring(run.squadId or "") == leagueSquadId
+			or (entryAction ~= "" and startAction == entryAction .. "-run"))
+		if not isLeagueRun then return { ok = true, league = nil } end
+		local matches = pending ~= nil and pending.active == true
+			and self:ResolveProgressMode(pending) == "MANUAL"
+			and tostring(run.squadId or "") == tostring(pending.squadId or "")
+			and tostring(run.dungeonId or "") == tostring(pending.dungeonId or "")
+			and entryAction ~= "" and startAction == entryAction .. "-run"
+			and type(run.memberIds) == "table" and type(pending.memberIds) == "table"
+			and #run.memberIds == #pending.memberIds
+		if matches then
+			for index, memberId in ipairs(pending.memberIds) do
+				if run.memberIds[index] ~= memberId then matches = false; break end
+			end
+		end
+		if not matches then return self:Failure("LEAGUE_MATCH_RUN_MISMATCH") end
+		return { ok = true, league = league }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -198,7 +230,7 @@ script LeagueApplicationSupportLogic extends Logic
 		local forfeitId = "forfeit:" .. tostring(data.pendingMatch.clientActionId or "")
 		log_warning("DE-LEAGUE MATCH_FORFEIT reason=" .. tostring(reason) .. " entry=" .. forfeitId)
 		return self:ApplyMatchSettlement(domains, data, forfeitId,
-			_LeagueProjectionSupportLogic:BuildRunSummary(nil), forfeitId)
+			{ forfeited = true }, forfeitId)
 	end
 
 	@ExecSpace("ServerOnly")

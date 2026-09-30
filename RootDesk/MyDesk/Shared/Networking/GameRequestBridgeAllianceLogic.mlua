@@ -17,7 +17,7 @@ script GameRequestBridgeAllianceLogic extends Logic
 			-- Authenticates and forwards one alliance creation mutation to the application layer.
 			local userId = callerUserId
 			_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "CreateAlliance", userId, clientActionId, function()
-				return _EndgameApplicationLogic:CreateAlliance(s.Entity, allianceId)
+				return _EndgameApplicationLogic:CreateAlliance(s.Entity, allianceId, clientActionId)
 			end)
 		end)
 	end
@@ -231,16 +231,16 @@ script GameRequestBridgeAllianceLogic extends Logic
 	end
 
 	@ExecSpace("Server")
-	method void RequestClaimAllianceWar(GameRequestBridgeComponent s, string allianceId, string clientActionId)
+	method void RequestClaimAllianceWar(GameRequestBridgeComponent s, string allianceId, string clientActionId, string requestedWarId)
 		-- Verify the engine caller before accessing the client-supplied component reference.
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
-		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ allianceId, clientActionId }) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ allianceId, clientActionId, requestedWarId or "" }) then return end
 		local callerUserId = senderUserId
 		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestClaimAllianceWar", function()
 			-- Claims the server-computed personal war score; no client score or contribution is accepted.
 			local userId = callerUserId
 			_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "AllianceWarClaim", userId, clientActionId, function()
-				return _EndgameApplicationLogic:ClaimAllianceWar(s.Entity, allianceId, clientActionId)
+				return _EndgameApplicationLogic:ClaimAllianceWar(s.Entity, allianceId, clientActionId, requestedWarId or "")
 			end)
 		end)
 	end

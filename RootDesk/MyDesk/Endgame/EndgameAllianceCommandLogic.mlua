@@ -116,7 +116,13 @@ script EndgameAllianceCommandLogic extends Logic
 			return _AllianceEconomyDomainLogic:Donate(alliance, memberProfileCode, amount, operationId)
 		end
 		if action == "JOIN" then
-			return _AllianceMemberIdentityDomainLogic:Join(alliance, memberProfileCode, tostring(argument), nowUtcMs)
+			local fingerprint = "JOIN|" .. alliance.allianceId .. "|" .. memberProfileCode .. "|" .. tostring(argument)
+			local state = _AllianceAggregatePolicyLogic:CheckOperationFingerprint(alliance, operationId, fingerprint)
+			if state == "DUPLICATE" then return { ok = true, duplicate = true } end
+			if state ~= "NEW" then return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT" } end
+			local joined = _AllianceMemberIdentityDomainLogic:Join(alliance, memberProfileCode, tostring(argument), nowUtcMs)
+			if joined.ok then _AllianceAggregatePolicyLogic:RememberOperationFingerprint(alliance, operationId, fingerprint) end
+			return joined
 		end
 		if action == "LEAVE" then
 			return _AllianceMemberIdentityDomainLogic:Leave(alliance, memberProfileCode, nowUtcMs, operationId)
@@ -156,7 +162,7 @@ script EndgameAllianceCommandLogic extends Logic
 				argumentValue.warId, argumentValue.nowUtcMs or 0, operationId)
 		end
 		if action == "WAR_CLAIM" then
-			if alliance.status == "DISSOLVED" then return { ok = false, code = "ALLIANCE_DISSOLVED" } end
+			-- A tombstone does not revoke a retained participant payout. The domain verifies participation.
 			local dispatch = alliance.warDispatches[argumentValue.warId]
 			if dispatch == nil then
 				return { ok = false, code = "WAR_NOT_FOUND" }

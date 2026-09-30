@@ -57,8 +57,17 @@ script LeagueProjectionSupportLogic extends Logic
 		summary.resourceAmount = self:ReadNumber(cargo.explorationScore)
 		summary.bossDefeated = summary.escaped and tostring(run.winner or "") == "PARTY"
 		local combat = type(run.combat) == "table" and run.combat or {}
-		summary.rivalDefeatCount = self:ReadNumber(combat.rivalDefeatCount)
+		summary.rivalDefeatCount = math.max(self:ReadNumber(combat.rivalDefeatCount),
+			self:ReadNumber(claimResult.rivalDefeatCount))
 		return summary
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ReadPlayerRivalDefeatCount(table run)
+		-- Read only the real player's RAM party, also preserved by auto-to-manual takeover.
+		local party = type(run) == "table" and type(run.parties) == "table"
+			and run.parties[run.playerPartyId or ""] or nil
+		return self:ReadNumber(party ~= nil and party.rivalDefeatCount or 0)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -77,6 +86,7 @@ script LeagueProjectionSupportLogic extends Logic
 		local wallet = type(cargo.walletRewards) == "table" and cargo.walletRewards or {}
 		local report = type(jobResult.report) == "table" and jobResult.report or {}
 		local reportSummary = type(report.summary) == "table" and report.summary or {}
+		summary.rivalDefeatCount = self:ReadNumber(reportSummary.rivalDefeatCount)
 		summary.escaped = tostring(reportSummary.outcomeCode or "") == "SUCCESS"
 		summary.resourceAmount = self:ReadNumber(cargo.explorationScore)
 		-- The manual path reads run.winner, which is only ever "PARTY" on a successful exit; the auto
