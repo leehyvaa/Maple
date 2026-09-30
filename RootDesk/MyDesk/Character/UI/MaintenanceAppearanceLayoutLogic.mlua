@@ -55,6 +55,7 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 		c.ReceivePage = function(envelope) layout:ReceivePage(envelope) end
 		c.HandleResult = function(action, success) layout:HandleResult(action, success) end
 		c.ReceivePreset = function(envelope) layout:ReceivePreset(envelope) end
+		c.IsPresetBusy = function() return layout.PresetRequestId ~= "" or layout.PresetConfirmMode ~= "" end
 		return c
 	end
 
@@ -74,11 +75,16 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 		if isvalid(candidate) then candidate.Enable=false end
 		local actions={
 			Current=function() self.CurrentPreview=true; view.AppearancePreviewActionId=""; _CharacterAppearanceSelectionSupportLogic:ApplyAvatarPreview(view:GetAppearanceContext()); self:Render() end,
-			After=function() self.CurrentPreview=false; _CharacterAppearanceSelectionSupportLogic:RequestAppearancePreview(view:GetAppearanceContext()); self:Render() end,
+			After=function()
+				self.CurrentPreview=false
+				if view.SnapshotRetryReady then view:RequestAppearanceSnapshot()
+				else _CharacterAppearanceSelectionSupportLogic:RequestAppearancePreview(view:GetAppearanceContext()) end
+				self:Render()
+			end,
 			Reset=function() self.CurrentPreview=false; view.AppearancePreviewActionId=""; _CharacterAppearanceSelectionSupportLogic:ResetAppearanceSelection(view:GetAppearanceContext()); view:RenderActionLabels(); _CharacterAppearanceSelectionSupportLogic:ApplyAvatarPreview(view:GetAppearanceContext()) end,
 			Cancel=function() local detail=self:GetContext("detail"); if detail~=nil then detail.Back() end end,
 			Save=function() _CharacterAppearanceSelectionSupportLogic:RequestAppearanceChange(view:GetAppearanceContext()) end,
-			Shop=function() _CharacterAppearanceSelectionSupportLogic:OpenAppearanceConfirm(view:GetAppearanceContext(),"BUY") end,
+			Shop=function() _CharacterAppearanceSelectionSupportLogic:RequestAppearanceChange(view:GetAppearanceContext()) end,
 			RemoveLongcoat=function() self.CurrentPreview=false; view.LongcoatIndex=0; view.OutfitMode="COAT_PANTS"; view:RenderActionLabels(); _CharacterAppearanceSelectionSupportLogic:RequestAppearancePreview(view:GetAppearanceContext()) end
 		}
 		for i=1,10 do local index=i; actions["Part"..tostring(i-1)]=function()
@@ -96,7 +102,12 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 		for i=1,12 do local index=i; actions["Cards/Card"..tostring(i)]=function() self:SelectOption(index) end end
 		for name,action in pairs(actions) do
 			local e=self:Control("AppearanceLayout/"..name)
-			table.insert(self.Connections,{entity=e,connection=e:ConnectEvent(ButtonClickEvent,action)})
+			local capturedAction=action
+			local allowPending=name=="Save" or name=="Cancel"
+			table.insert(self.Connections,{entity=e,connection=e:ConnectEvent(ButtonClickEvent,function()
+				if not allowPending and _CharacterAppearanceSelectionSupportLogic:IsPaidBusy() then return end
+				capturedAction()
+			end)})
 		end
 	end
 
@@ -164,7 +175,9 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 			view.BodyIndex,view.FaceAccessoryIndex,view.EyeAccessoryIndex,view.EarAccessoryIndex,view.EarIndex,view.HairIndex,view.FaceIndex}
 		local character=view:CurrentCharacter()
 		local saved=character~=nil and character.appearance or {}
+		local support=_CharacterAppearanceSelectionSupportLogic
 		local busy=character==nil or character.retired or character.runLocked or view.AppearancePurchaseInFlight
+			or support:IsPaidBusy() or view._T.appearanceLoading==true or view.TargetCharacterId~=""
 		for slot=1,10 do
 			local i=self:GroupCategories()[slot]
 			local tab=self:Control("AppearanceLayout/Part"..tostring(slot-1))
@@ -187,8 +200,8 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 			button.SpriteGUIRendererComponent.ImageRUID=DataRef(_PresentationAssetCatalogLogic:GetRuid(
 				group==self.CategoryGroup and "UI.BLUE_SOFT_TAB.SELECTED" or "UI.BLUE_SOFT_TAB.AVAILABLE"))
 			button.ButtonComponent.Transition=TransitionType.None
+			button.ButtonComponent.Enable=not busy
 		end
-
 		self:Control("AppearanceLayout/Category").TextGUIRendererComponent.Text=labels[self.Category]
 		self:Control("AppearanceLayout/Help").TextGUIRendererComponent.Text=_PresentationCopyCatalogLogic:Text(
 			(self.Category==16 or self.Category==17) and "ui.character.appearance.color_hint" or "ui.character.appearance.selection_hint")
@@ -199,16 +212,25 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 			button.SpriteGUIRendererComponent.ImageRUID=DataRef(_PresentationAssetCatalogLogic:GetRuid(
 				selected and "UI.BLUE_SOFT_TAB.SELECTED" or "UI.BLUE_SOFT_TAB.AVAILABLE"))
 			button.ButtonComponent.Transition=TransitionType.None
+			button.ButtonComponent.Enable=not busy
 		end
+		for _,name in ipairs({"Reset","RemoveLongcoat"}) do self:Control("AppearanceLayout/"..name).ButtonComponent.Enable=not busy end
+		local after=self:Control("AppearanceLayout/After")
+		after.ButtonComponent.Enable=not busy or (view.SnapshotRetryReady and not support:IsPaidBusy())
+		after.TextGUIRendererComponent.Text=_PresentationCopyCatalogLogic:Text(view.SnapshotRetryReady
+			and "ui.character.appearance.retry_snapshot" or "ui.character.appearance.after")
 		self:Control("AppearanceLayout/RemoveLongcoat").Enable=view.OutfitMode=="LONGCOAT"
 		local tokens=view.Snapshot ~= nil and (view.Snapshot.appearanceTokens or 0) or 0
 			self:Control("AppearanceLayout/Cost").TextGUIRendererComponent.Text =
 				_PresentationCopyCatalogLogic:Text("ui.character.appearance.cost_prefix")
 				.. tostring(tokens) .. _PresentationCopyCatalogLogic:Text("ui.character.appearance.cost_suffix")
 		self:Control("AppearanceLayout/Cost").TextGUIRendererComponent.FontColor=Color.FromHexCode(tokens>0 and "#2B2F3A" or "#C94A3A")
-		self:Control("AppearanceLayout/Save").ButtonComponent.Enable=not busy and tokens>0
-			and self.PresetRequestId=="" and _CharacterAppearanceSelectionSupportLogic.PreviewReady
+		local retry=support.PendingApply~=nil and support.PendingApply.retryReady==true
+		local save=self:Control("AppearanceLayout/Save")
+		save.ButtonComponent.Enable=retry or (not busy and tokens>0 and self.PresetRequestId=="" and support:CanApply(view:GetAppearanceContext()))
+		save.TextGUIRendererComponent.Text=_PresentationCopyCatalogLogic:Text(retry and "ui.character.appearance.retry_apply" or "ui.character.084")
 		self:Control("AppearanceLayout/Shop").Enable=tokens<=0
+		self:Control("AppearanceLayout/Shop").ButtonComponent.Enable=not busy and self.PresetRequestId=="" and support:CanApply(view:GetAppearanceContext())
 		if character~=nil and view.TargetCharacterId=="" then self:RequestPage() end
 		self:RenderCards()
 		self:RenderPresets()
@@ -294,7 +316,7 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 			if self.PresetTimeout<=0 then
 				self.PresetRequestId=""; self.PresetPending=nil
 				_CharacterDetailUILogic.StatusText.Text=_PresentationCopyCatalogLogic:Text("ui.character.preset.retry")
-				self:RenderPresets()
+				self:Render()
 			end
 		end
 		if self.PageRequestId=="" then return end
@@ -319,7 +341,8 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 		-- Empty/saved/selected states remain readable without changing the avatar preview.
 		if _UIScreenStateLogic.CurrentScreen~="APPEARANCE" then return end
 		local snapshot=_CharacterDetailUILogic.Snapshot
-		local busy=self.PresetRequestId~="" or _CharacterDetailUILogic.AppearancePurchaseInFlight
+		local busy=self.PresetRequestId~="" or _CharacterDetailUILogic.AppearancePurchaseInFlight or _CharacterAppearanceSelectionSupportLogic:IsPaidBusy()
+			or _CharacterDetailUILogic._T.appearanceLoading==true or _CharacterDetailUILogic.TargetCharacterId~=""
 		for _,name in ipairs({"Title","Free","Save","Load"}) do
 			self:Control("AppearanceLayout/Presets/"..name).TextGUIRendererComponent.Text=
 				_PresentationCopyCatalogLogic:Text("ui.character.preset."..string.lower(name))
@@ -352,7 +375,8 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 		-- Capture what is actually visible, not an in-flight arrow selection or a later edit.
 		local support=_CharacterAppearanceSelectionSupportLogic
 		local view=_CharacterDetailUILogic
-		if self.PresetRequestId~="" or not support.PreviewReady or view:CurrentCharacter()==nil then return end
+		if self.PresetRequestId~="" or support:IsPaidBusy() or not support.PreviewReady or view:CurrentCharacter()==nil
+			or view._T.appearanceLoading==true or view.TargetCharacterId~="" then return end
 		local entry=self:SelectedPreset()
 		self.PresetPending={slot=self.PresetSlot, expectedRevision=entry~=nil and entry.revision or 0,
 			characterId=view:CurrentCharacter().characterId, selectionCode=support.ReadySelectionCode,
@@ -364,7 +388,9 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 	method void RequestPresetLoad()
 		-- Protect the current draft before replacing it with a saved look.
 		local entry=self:SelectedPreset()
-		if entry==nil or entry.available~=true or self.PresetRequestId~="" then return end
+		local view=_CharacterDetailUILogic
+		if entry==nil or entry.available~=true or self.PresetRequestId~="" or _CharacterAppearanceSelectionSupportLogic:IsPaidBusy()
+			or view._T.appearanceLoading==true or view.TargetCharacterId~="" then return end
 		self.PresetPending={slot=self.PresetSlot, preset=entry}
 		if _CharacterAppearanceSelectionSupportLogic.ReadySelectionCode~="" then
 			self:OpenPresetConfirm("LOAD")
@@ -378,14 +404,17 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 		self:Control("AppearanceLayout/PresetConfirm/Panel/Message").TextGUIRendererComponent.Text=
 			_PresentationCopyCatalogLogic:Text(mode=="SAVE" and "ui.character.preset.confirm_save" or "ui.character.preset.confirm_load")
 		self:Control("AppearanceLayout/PresetConfirm").Enable=true
+		self:Render()
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ClosePresetConfirm()
 		-- Cancel without modifying either stored slots or the in-progress preview.
+		local hadConfirm=self.PresetConfirmMode~=""
 		self.PresetConfirmMode=""
 		local popup=self:Control("AppearanceLayout/PresetConfirm")
 		if isvalid(popup) then popup.Enable=false end
+		if hadConfirm then self:Render() end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -414,7 +443,7 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 		self.PresetRequestId="appearance-preset-".._UtilLogic:NewGuid()
 		self.PresetTimeout=self:GetOperationsPolicy().UI_APPEARANCE_TIMEOUT_SECONDS
 		_CharacterDetailUILogic.StatusText.Text=_PresentationCopyCatalogLogic:Text("ui.character.preset.saving")
-		self:RenderPresets()
+		self:Render()
 		_GameRequestBridgeCharacterLogic:RequestSaveAppearancePreset(bridge,pending.characterId,pending.slot,
 			pending.expectedRevision,pending.selectionCode,pending.wingCosmeticId,pending.useCurrent,self.PresetRequestId)
 	end
@@ -440,7 +469,7 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 		-- Update only the account slots; do not reset selections via the full roster snapshot renderer.
 		if self.PresetRequestId=="" then return end
 		local payload=_UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson or "","SaveAppearancePreset")
-		if payload~=nil and payload.requestId~=self.PresetRequestId then return end
+		if payload==nil or payload.requestId~=self.PresetRequestId then return end
 		self.PresetRequestId=""; self.PresetPending=nil
 		local view=_CharacterDetailUILogic
 		if payload~=nil and payload.presets~=nil and view.Snapshot~=nil then
@@ -448,15 +477,12 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 			local support=_CharacterAppearanceSelectionSupportLogic
 			local source=payload.presets[tostring(support.PresetSourceSlot)]
 			if envelope.ok and source~=nil and payload.slot==support.PresetSourceSlot then
-				support.PresetSourceRevision=source.revision
-				if support.ReadySelectionCode~="" then
-					support.ReadySelectionCode=support:AppearanceSelectionCode(view:GetAppearanceContext())
-				end
+				support:UpdatePresetRevision(view:GetAppearanceContext(),payload.slot,source.revision)
 			end
 		end
 		view.StatusText.Text=_PresentationCopyCatalogLogic:Text(envelope.ok and "ui.character.preset.save_done"
 			or (envelope.code=="PRESET_CHANGED" and "ui.character.preset.changed" or "ui.character.preset.retry"))
-		self:RenderPresets()
+		self:Render()
 		log("DE-CHAR PRESET_RESULT ok="..tostring(envelope.ok).." code="..tostring(envelope.code))
 	end
 
@@ -487,6 +513,7 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 		local selected=view[fields[self.Category]]
 		local character=view:CurrentCharacter()
 		local busy=character==nil or character.retired or character.runLocked or view.AppearancePurchaseInFlight
+			or _CharacterAppearanceSelectionSupportLogic:IsPaidBusy() or view._T.appearanceLoading==true or view.TargetCharacterId~=""
 		for i=1,12 do
 			local option=self.PageData~=nil and self.PageData.options[i] or nil
 			local card=self:Control("AppearanceLayout/Cards/Card"..tostring(i))
@@ -521,7 +548,8 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 		local option=self.PageData~=nil and self.PageData.options[position] or nil
 		local view=_CharacterDetailUILogic
 		local character=view:CurrentCharacter()
-		if option==nil or character==nil or character.retired or character.runLocked or view.AppearancePurchaseInFlight then return end
+		if option==nil or character==nil or character.retired or character.runLocked or view.AppearancePurchaseInFlight
+			or _CharacterAppearanceSelectionSupportLogic:IsPaidBusy() or view._T.appearanceLoading==true or view.TargetCharacterId~="" then return end
 		local fields=self:CategoryFields()
 		view[fields[self.Category]]=option.index
 		if self.Category==4 or self.Category==6 then view.OutfitMode="COAT_PANTS"; view.LongcoatIndex=0 end

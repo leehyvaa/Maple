@@ -177,6 +177,9 @@ script CharacterDetailUILogic extends Logic
 	property integer AvatarSettleTimerId = 0
 
 	property string AppearancePreviewActionId = ""
+	property string SnapshotRequestId = ""
+	property number SnapshotTimeout = 0
+	property boolean SnapshotRetryReady = false
 
 	@ExecSpace("ClientOnly")
 	method table BuildAppearanceContext()
@@ -257,6 +260,11 @@ script CharacterDetailUILogic extends Logic
 		c.SetAppearanceConfirmMode = function(value) view.AppearanceConfirmMode = value end
 		c.GetAppearancePurchaseInFlight = function() return view.AppearancePurchaseInFlight end
 		c.SetAppearancePurchaseInFlight = function(value) view.AppearancePurchaseInFlight = value end
+		c.GetAppearancePresetBusy = function()
+			local layout = view:GetContext("appearanceLayout")
+			return layout ~= nil and layout.IsPresetBusy()
+		end
+		c.GetAppearanceLoading = function() return view._T.appearanceLoading == true or view.TargetCharacterId ~= "" end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -442,6 +450,7 @@ script CharacterDetailUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Open(string characterId)
 		-- Opens unified career records and requests fresh authoritative data.
+		_CharacterAppearanceSelectionSupportLogic:DetachPaidPresentation()
 		self.CareerScope = "ACTIVE"
 		self.SelectedIndex = 1
 		if characterId ~= nil and characterId ~= "" then
@@ -450,16 +459,45 @@ script CharacterDetailUILogic extends Logic
 		-- Member detail requests the same data without ever exposing the appearance screen.
 		self.ScreenRoot.Enable = _UIScreenStateLogic.CurrentScreen == "APPEARANCE"
 		self.AvatarPreview.Entity.Enable = false
+		_CharacterAppearanceSelectionSupportLogic:InvalidatePreview(self:GetAppearanceContext())
 		_CharacterAppearanceSelectionSupportLogic:CloseAppearanceConfirm(self:GetAppearanceContext())
-		self.AppearancePurchaseInFlight = false
+		self.AppearancePurchaseInFlight = _CharacterAppearanceSelectionSupportLogic.PendingApply ~= nil
+			and _CharacterAppearanceSelectionSupportLogic.PendingApply.phase == "BUY"
 		self.SnapshotLoadSerial += 1
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.001")
+		self:RequestAppearanceSnapshot()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequestAppearanceSnapshot()
+		-- A retry is a fresh read for the requested member; never expose a previous member's cached draft while loading.
+		self._T.appearanceLoading = self.ScreenRoot.Enable
+		self.SnapshotRetryReady = false
+		self.SnapshotRequestId = ""
 		local bridge = self:GetBridge()
 		if bridge == nil then
+			self.SnapshotRetryReady = self.ScreenRoot.Enable
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.002")
+			self:RenderActionLabels()
 			return
 		end
-		_GameRequestBridgeCharacterLogic:RequestCharacterMetaSnapshot(bridge, "meta-snapshot-" .. _UtilLogic:NewGuid())
+		self.SnapshotTimeout = _OperationsPolicyCatalogLogic:GetRules().UI_APPEARANCE_TIMEOUT_SECONDS
+		self.SnapshotRequestId = "meta-snapshot-" .. _UtilLogic:NewGuid()
+		self:RenderActionLabels()
+		_GameRequestBridgeCharacterLogic:RequestCharacterMetaSnapshot(bridge, self.SnapshotRequestId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- A dropped editor snapshot keeps the old member locked and offers a visible read-only retry.
+		if self.SnapshotRequestId == "" or self._T.appearanceLoading ~= true or not self.ScreenRoot.Enable then return end
+		self.SnapshotTimeout -= delta
+		if self.SnapshotTimeout > 0 then return end
+		self.SnapshotRequestId = ""
+		self.SnapshotRetryReady = true
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.appearance.snapshot_retry")
+		self:RenderActionLabels()
+		log("DE-CHAR APPEARANCE_SNAPSHOT_TIMEOUT target=" .. self.TargetCharacterId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -913,7 +951,16 @@ script CharacterDetailUILogic extends Logic
 			event.Action,
 			event.PayloadJson,
 			"CHARACTER_META_RESULT")
-		if envelope == nil or (not self.ScreenRoot.Enable and _UIScreenStateLogic.CurrentScreen ~= "MEMBER_DETAIL" and _UIScreenStateLogic.CurrentScreen ~= "MANAGEMENT") then
+		if envelope == nil then return end
+		if event.Action == "Customize" then
+			local support = _CharacterAppearanceSelectionSupportLogic
+			local pending = support.PendingApply
+			if not support:ReceiveApplyResult(self:GetAppearanceContext(), envelope) then return end
+			local character = self:CurrentCharacter()
+			if pending.visitSerial ~= support.VisitSerial or not self.ScreenRoot.Enable
+				or character == nil or character.characterId ~= pending.characterId then return end
+		end
+		if not self.ScreenRoot.Enable and _UIScreenStateLogic.CurrentScreen ~= "MEMBER_DETAIL" and _UIScreenStateLogic.CurrentScreen ~= "MANAGEMENT" then
 			return
 		end
 		if event.Action == "PreviewAppearance" then
@@ -932,10 +979,17 @@ script CharacterDetailUILogic extends Logic
 		end
 		if event.Action=="Snapshot" and _UIScreenStateLogic.CurrentScreen=="APPEARANCE" then
 			-- Background roster reads must not reset a preview the player is editing.
-			if self._T.appearanceLoading~=true then return end
-			if envelope.ok then self._T.appearanceLoading=false end
+			local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson or "", "Snapshot")
+			if self._T.appearanceLoading~=true or self.SnapshotRequestId=="" or payload==nil
+				or payload.requestId~=self.SnapshotRequestId then return end
+			self.SnapshotRequestId=""
+			self.SnapshotTimeout=0
+			self.SnapshotRetryReady=not envelope.ok
+			self._T.appearanceLoading=not envelope.ok
 		end
 		self:ApplyCharacterMetaResult(event.Action, envelope)
+		if event.Action == "Snapshot" and not envelope.ok then self:RenderActionLabels() end
+		if event.Action == "Customize" and not envelope.ok then self:RenderActionLabels() end
 		local appearanceLayout = self:GetContext("appearanceLayout")
 		if appearanceLayout ~= nil then appearanceLayout.HandleResult(event.Action, envelope.ok == true) end
 		local detailLayout = self:GetContext("detailLayout")
@@ -957,9 +1011,11 @@ script CharacterDetailUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnLocalizationChanged(UIPresentationEvent event)
+		-- Refresh appearance labels without replacing the unsaved draft with the stored avatar.
 		if event.Topic == "LOCALIZATION" and event.Action == "LOCALE_CHANGED"
 				and self.ScreenRoot.Enable then
-			self:Render()
+			if _UIScreenStateLogic.CurrentScreen == "APPEARANCE" then self:RenderActionLabels()
+			else self:Render() end
 		end
 	end
 
@@ -974,34 +1030,7 @@ script CharacterDetailUILogic extends Logic
 		if envelope == nil or event.Action ~= "PurchaseShop" then
 			return
 		end
-		if not self.AppearancePurchaseInFlight then
-			return
-		end
-		self.AppearancePurchaseInFlight = false
-		if not self.ScreenRoot.Enable then
-			return
-		end
-		_CharacterAppearanceSelectionSupportLogic:CloseAppearanceConfirm(self:GetAppearanceContext())
-		if envelope.ok ~= true then
-			self.StatusText.Text = self:CodeMessage(envelope.code or "")
-			log("DE-CHAR APPEARANCE_BUY_FAIL code=" .. tostring(envelope.code or ""))
-			return
-		end
-		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
-		if payload == nil then
-			self.StatusText.Text = self:CodeMessage("INVALID_PAYLOAD")
-			log("DE-CHAR APPEARANCE_BUY_FAIL code=INVALID_PAYLOAD")
-			return
-		end
-		local shop = payload.shop or {}
-		local wallet = shop.wallet or {}
-		if self.Snapshot ~= nil then
-			self.Snapshot.appearanceTokens = wallet.appearance_token or self.Snapshot.appearanceTokens or 0
-			self.Snapshot.dimensionCrystals = wallet.dimension_crystal or self.Snapshot.dimensionCrystals or 0
-		end
-		log("DE-CHAR APPEARANCE_BUY_OK tokens="
-			.. tostring(self.Snapshot ~= nil and self.Snapshot.appearanceTokens or 0))
-		_CharacterAppearanceSelectionSupportLogic:SaveAppearance(self:GetAppearanceContext())
+		_CharacterAppearanceSelectionSupportLogic:ReceivePurchaseResult(self:GetAppearanceContext(), envelope)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1010,12 +1039,15 @@ script CharacterDetailUILogic extends Logic
 		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
 		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.
 		-- Only the session timer is released here; the button wiring stays alive.
-		if self.AvatarSettleTimerId > 0 then
-			_TimerService:ClearTimer(self.AvatarSettleTimerId)
-			self.AvatarSettleTimerId = 0
-		end
+		_CharacterAppearanceSelectionSupportLogic:DetachPaidPresentation()
+		self.SnapshotRequestId = ""
+		self.SnapshotTimeout = 0
+		self.SnapshotRetryReady = false
+		self._T.appearanceLoading = false
+		_CharacterAppearanceSelectionSupportLogic:InvalidatePreview(self:GetAppearanceContext())
 		_CharacterAppearanceSelectionSupportLogic:CloseAppearanceConfirm(self:GetAppearanceContext())
-		self.AppearancePurchaseInFlight = false
+		self.AppearancePurchaseInFlight = _CharacterAppearanceSelectionSupportLogic.PendingApply ~= nil
+			and _CharacterAppearanceSelectionSupportLogic.PendingApply.phase == "BUY"
 		self.AppearancePreviewActionId = ""
 	end
 
