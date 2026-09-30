@@ -44,8 +44,11 @@ export function buildShop(warn, skillData) {
       if (r.grantKind === 'ITEM' && !ledger.has(r.grantItemId)) rejected(`지급 아이템 ${r.grantItemId || '(빈 값)'}이 ResourceLedgerData에 없음`);
       if (r.grantKind !== 'ITEM' && r.grantItemId) rejected('ITEM이 아닌 상품에 grantItemId가 있음');
       if (r.grantKind === 'COSMETIC' && !r.cosmeticId) rejected('코스메틱 상품에 cosmeticId가 없음');
-      if ((r.grantKind === 'MONTHLY' || r.grantKind === 'STARTER') && r.currencyKey !== 'world_coin') rejected('월정액·스타터는 월드코인 상품이어야 함');
-      if (r.currencyKey === 'world_coin' && !(r.category === 'CHARGE' && r.grantItemId === 'dimension_crystal') && r.grantKind !== 'MONTHLY' && r.grantKind !== 'STARTER') rejected('월드코인 상품은 차원 결정 충전·월정액·스타터만 가능');
+      const crystalCharge = r.category === 'CHARGE' && r.grantKind === 'ITEM' && r.grantItemId === 'dimension_crystal';
+      if (r.category === 'CHARGE' && (!crystalCharge || r.currencyKey !== 'world_coin')) rejected('충전 탭은 월드코인으로 차원 결정을 충전하는 상품만 가능');
+      if (r.grantKind === 'STARTER' && r.currencyKey !== 'paid_dimension_crystal') rejected('스타터는 유료 차원 결정으로 구매');
+      if (r.grantKind === 'MONTHLY' && !['world_coin', 'paid_dimension_crystal'].includes(r.currencyKey)) rejected('월정액 결제 재화가 잘못됨');
+      if (r.currencyKey === 'world_coin' && ((!crystalCharge && !(r.grantKind === 'MONTHLY' && !enabled)) || Number(r.maxOrderQuantity) !== 1)) rejected('월드코인은 차원 결정 충전과 비활성 구형 월정액 영수증 호환 상품만 가능(주문 수량 1)');
     }
     // ShopUILogic.ProductCopy: the starter package uses its own copy keys, everything else shop.product.<id>.<field>.
     const starter = r.productId === 'CASH_STARTER_WEAPON';
@@ -207,10 +210,10 @@ export function buildObjectives(warn, skillData) {
 // ---------------------------------------------------------------- competitive rewards
 // Champions (ChampionsLeagueCatalogLogic + ChampionsRewardDomainLogic + HeadquartersChampionsPresenterLogic),
 // alliance war (AllianceWarDomainLogic.ClaimPersonal + EndgameApplicationLogic.ClaimAllianceWar) and the
-// expedition league (LeagueTierData / LeagueRuleData; the league itself grants nothing beyond the match's run).
+// expedition league (LeagueTierData / LeagueRuleData + match chests + regular-season rank rewards).
 const STAGE = {PRELIMINARY: '예선', MAIN_TOURNAMENT: '본선', FINALS: '결승'};
 const IDENTITY_KIND = {emblem: '연맹 문장', hallBackground: '연맹 홀 배경', trophy: '트로피', monument: '기념비'};
-const OPPONENT = {GENERATED: '생성 원정대', USER_GHOST: '상위 유저 공개 스냅샷(비동기 고스트)'};
+const OPPONENT = {GENERATED: 'AI 원정대', USER_GHOST: '현재 다이아 유저의 등록 주력 3명 우선 · 부족분 AI'};
 
 export function buildCompetitive(warn, skillData, dungeonData) {
   const item = itemResolver(warn);
@@ -219,7 +222,7 @@ export function buildCompetitive(warn, skillData, dungeonData) {
   const entitlement = new Map(tryLoad('EntitlementProductData.csv', warn).filter(r => r.walletKey).map(r => [r.walletKey, r]));
   const wallet = (key, amount) => {
     // The competitive reward screens print text only (no reward icons), so the catalog mirrors that.
-    const label = key === 'gold' ? '골드' : has(`shop.currency.${key}`) ? locale()[`shop.currency.${key}`] : entitlement.get(key)?.displayName || item(key, skills, null).name;
+    const label = key === 'gold' ? locale()['ui.p2.objectives.gold'] || '메소' : has(`shop.currency.${key}`) ? locale()[`shop.currency.${key}`] : entitlement.get(key)?.displayName || item(key, skills, null).name;
     return {key, amount: Number(amount), label};
   };
   const ruleMap = (file, k, v) => Object.fromEntries(tryLoad(file, warn).filter(r => r.enabled !== 'false').map(r => [r[k], Number(r[v])]));
@@ -239,7 +242,7 @@ export function buildCompetitive(warn, skillData, dungeonData) {
     if (r.enabled !== 'true') continue;
     const isGold = ledger.get(r.walletKey)?.store === 'GOLD';
     if (r.walletKey === 'expedition_token' || (!walletDefaults.has(r.walletKey) && !isGold))
-      warn(`챔피언스 보상 ${r.rewardTier}: ${r.walletKey}는 챔피언스 보상으로 지급할 수 없는 재화입니다(골드 또는 지갑 재화만, 원정대 토큰 금지) — 게임이 상점·수익 카탈로그 전체를 거부합니다`);
+      warn(`챔피언스 보상 ${r.rewardTier}: ${r.walletKey}는 챔피언스 보상으로 지급할 수 없는 재화입니다(메소 또는 지갑 재화만, 원정대 토큰 금지) — 게임이 상점·수익 카탈로그 전체를 거부합니다`);
     (rewardByTier[r.rewardTier] ||= []).push({...wallet(r.walletKey, r.quantity), sort: Number(r.sortOrder)});
   }
   for (const list of Object.values(rewardByTier)) list.sort((a, b) => a.sort - b.sort);
@@ -268,6 +271,7 @@ export function buildCompetitive(warn, skillData, dungeonData) {
   });
   const day = ms => Math.round(Number(ms) / 86400000 * 10) / 10;
   const champions = {tracks, rawTierShown,
+    totalDays: day(cRules.REGISTRATION_DURATION_MS + cRules.PRELIM_DURATION_MS + cRules.MAIN_DURATION_MS + cRules.FINALS_DURATION_MS + cRules.SETTLEMENT_DURATION_MS),
     schedule: [['명단 제출', day(cRules.REGISTRATION_DURATION_MS)], ['예선', day(cRules.PRELIM_DURATION_MS)], ['본선', day(cRules.MAIN_DURATION_MS)], ['결승', day(cRules.FINALS_DURATION_MS)], ['정산·수령', day(cRules.SETTLEMENT_DURATION_MS)]],
     progression: [`예선 최대 ${cRules.PRELIM_MATCH_LIMIT}판 · ${cRules.PRELIM_QUALIFY_RANK_MAX}위 안에 들면 본선`, `본선 최대 ${cRules.MAIN_MATCH_LIMIT}판 · ${cRules.MAIN_QUALIFY_RANK_MAX}위 안에 들면 결승`, `결승 ${cRules.FINALS_MATCH_LIMIT}판`, `한 판 ${cRules.MATCH_PLAYER_COUNT}개 원정대 · 명단 ${cRules.ROSTER_SIZE}명`],
     claimHistory: tryLoad('CommerceRuleData.csv', warn).find(r => r.ruleId === 'CHAMPIONS_CLAIM_HISTORY_LIMIT')?.integerValue || ''};
@@ -305,26 +309,76 @@ export function buildCompetitive(warn, skillData, dungeonData) {
   const tierRows = tryLoad('LeagueTierData.csv', warn).filter(r => r.enabled === 'true').sort((a, b) => a.tierOrder - b.tierOrder);
   const tierIds = new Set(tierRows.map(r => r.tierId));
   const dungeons = dungeonData?.dungeons || [];
-  const leagueSrc = ['League/Application/LeagueApplicationLogic.mlua', 'League/Domain/LeaguePromotionDomainLogic.mlua', 'League/Domain/LeagueSeasonDomainLogic.mlua']
-    .map(f => code('RootDesk/MyDesk/' + f)).join('\n');
-  const leagueGrants = /AddWallet|GrantWallet|wallet\[[^\]]+\]\s*=|SendMail/.test(leagueSrc);
+  const leagueApplicationSrc = code('RootDesk/MyDesk/League/Application/LeagueApplicationLogic.mlua');
+  const leagueSettlementSrc = code('RootDesk/MyDesk/League/Application/LeagueApplicationSupportLogic.mlua');
+  const chestSrc = code('RootDesk/MyDesk/League/Domain/LeagueRewardChestDomainLogic.mlua');
+  const tokenLimit = Number(chestSrc.match(/property integer MaxExpeditionTokenReward\s*=\s*(\d+)/)?.[1]);
+  const chestSlotLimit = Number(chestSrc.match(/property integer MaxSlotCount\s*=\s*(\d+)/)?.[1]);
+  const chestRows = tryLoad('LeagueRewardChestData.csv', warn).filter(r => r.enabled === 'true');
+  const chestWeight = chestRows.reduce((sum, r) => sum + Number(r.weight), 0);
+  const chestIds = new Set();
+  const positiveInteger = value => Number.isSafeInteger(Number(value)) && Number(value) > 0;
+  const chestCount = lRules.REWARD_CHEST_COUNT;
+  if (!positiveInteger(chestCount) || chestCount > chestSlotLimit) warn('리그: 보상 상자 개수가 게임의 허용 범위와 다릅니다');
+  if (!chestRows.length || !positiveInteger(chestWeight)) warn('리그: 활성 보상 상자 표가 비었거나 추첨 가중치가 잘못됐습니다');
+  const chestRewards = chestRows.map(r => {
+    const store = ledger.get(r.itemId)?.store;
+    if (!r.rewardId || chestIds.has(r.rewardId) || !r.labelKey || !positiveInteger(r.amount) || !positiveInteger(r.weight))
+      warn(`리그: 보상 상자 ${r.rewardId || '(ID 없음)'}의 ID·문구·수량·가중치가 잘못됐습니다`);
+    chestIds.add(r.rewardId);
+    if (!['GOLD', 'WALLET'].includes(store)) warn(`리그: 보상 상자 ${r.rewardId}는 메소 또는 지갑 재화만 지급할 수 있습니다`);
+    if (r.itemId === 'expedition_token' && Number(r.amount) > tokenLimit) warn(`리그: 보상 상자 ${r.rewardId}의 토큰이 ${tokenLimit}개 제한을 넘습니다`);
+    if (!has(r.labelKey)) warn(`리그: 보상 상자 ${r.rewardId}의 이름 ${r.labelKey}가 로케일에 없습니다`);
+    return {id: r.rewardId, itemId: r.itemId, label: text(r.labelKey), amount: Number(r.amount),
+      icon: image(r.iconRuid), weight: Number(r.weight), probability: Number(r.weight) / chestWeight * 100};
+  });
+  const seasonBands = new Map();
+  for (const r of tryLoad('LeagueSeasonRewardData.csv', warn).filter(r => r.enabled === 'true')) {
+    const minimum = Number(r.minRank), maximum = Number(r.maxRank), amount = Number(r.amount);
+    if (r.rewardKind !== 'SEASON' || !tierIds.has(r.tierId) || !positiveInteger(minimum)
+      || !positiveInteger(maximum) || maximum < minimum || !positiveInteger(amount))
+      warn(`리그: 시즌 보상 ${r.tierId} ${r.minRank}~${r.maxRank}위의 등급·종류·순위·수량이 잘못됐습니다`);
+    if (!['GOLD', 'WALLET', 'STACKABLE'].includes(ledger.get(r.itemId)?.store))
+      warn(`리그: 시즌 보상 ${r.tierId} ${r.itemId}는 지급 가능한 원장 아이템이 아닙니다`);
+    const key = `${r.tierId}:${minimum}:${maximum}`;
+    if (!seasonBands.has(key)) seasonBands.set(key, {tierId: r.tierId,
+      tierName: text('league_tier.' + r.tierId.toLowerCase()), minRank: minimum, maxRank: maximum, items: new Map()});
+    const band = seasonBands.get(key);
+    band.items.set(r.itemId, (band.items.get(r.itemId) || 0) + amount);
+    if ((band.items.get('expedition_token') || 0) > tokenLimit) warn(`리그: 시즌 보상 ${key}의 토큰 합계가 ${tokenLimit}개 제한을 넘습니다`);
+  }
+  const seasonRewards = [...seasonBands.values()];
+  for (const [index, band] of seasonRewards.entries()) {
+    if (seasonRewards.slice(0, index).some(other => other.tierId === band.tierId
+      && band.minRank <= other.maxRank && band.maxRank >= other.minRank))
+      warn(`리그: 시즌 보상 ${band.tierId}의 순위 구간이 겹칩니다`);
+    band.items = [...band.items].map(([id, amount]) => wallet(id, amount));
+  }
+  if (!leagueSettlementSrc.includes('_LeagueRewardChestDomainLogic:Roll()')
+    || !leagueApplicationSrc.includes('method table PickRewardChest(')
+    || !leagueApplicationSrc.includes('_LeagueSeasonRewardDomainLogic:Deliver(domains, data)'))
+    warn('리그: 경기 상자·시즌 순위 보상 지급 경로가 카탈로그가 읽는 코드와 달라졌습니다');
   const leagueTiers = tierRows.map(r => {
     const problems = [];
     if (r.nextTierId && !tierIds.has(r.nextTierId)) { warn(`리그 ${r.tierId}: 다음 등급 ${r.nextTierId}가 없습니다 — 게임이 리그 카탈로그를 거부합니다`); problems.push('다음 등급 없음'); }
     if (r.prevTierId && !tierIds.has(r.prevTierId)) { warn(`리그 ${r.tierId}: 이전 등급 ${r.prevTierId}가 없습니다 — 게임이 리그 카탈로그를 거부합니다`); problems.push('이전 등급 없음'); }
+    const gradeDungeons = dungeons.filter(d => d.enabled && d.grade === r.dungeonGrade);
+    const anchorPower = gradeDungeons.length ? Math.round(gradeDungeons.reduce((sum, d) => sum + d.recommendedPower, 0) / gradeDungeons.length) : 0;
+    if (!anchorPower) warn(`리그 ${r.tierId}: 상대 AI 기준을 계산할 활성 던전이 없습니다`);
     const key = 'league_tier.' + r.tierId.toLowerCase();
     if (!has(key)) { warn(`리그 ${r.tierId}: 등급 이름 ${key}가 로케일에 없어 화면에 ${r.tierId}가 그대로 보입니다`); problems.push(`문구 없음: ${key}`); }
     const promote = Number(r.promoteDirectRank) ? `1~${r.promoteDirectRank}위 직행 승격` + (Number(r.playoffPromoteSlots) ? ` · ${r.playoffFromRank}~${r.playoffToRank}위 플레이오프(${lRules.PLAYOFF_MATCH_COUNT}경기 합산, ${r.playoffPromoteSlots}팀 승격)` : '') : '승격 없음(최상위)';
     const relegate = r.hasRelegation === 'true' ? `${r.relegateFromRank}위 이하 강등` : '강등 없음';
     return {id: r.tierId, name: has(key) ? locale()[key] : r.tierId, order: Number(r.tierOrder), dungeonGrade: labels.dungeonGrade[r.dungeonGrade] || r.dungeonGrade,
-      dungeons: dungeons.filter(d => d.grade === r.dungeonGrade).map(d => d.name), opponent: `${OPPONENT[r.opponentSource] || r.opponentSource} ${lRules.TEAM_COUNT - 1}팀 · 전투력 ${r.opponentPowerPercent}%`,
+      dungeons: gradeDungeons.map(d => d.name), anchorPower,
+      opponent: `${OPPONENT[r.opponentSource] || r.opponentSource} ${lRules.TEAM_COUNT - 1}팀 · AI 전투력 ${anchorPower.toLocaleString()} (${labels.dungeonGrade[r.dungeonGrade] || r.dungeonGrade} 던전 평균 권장 전투력) · 시즌 동안 고정`,
       promote, relegate, next: r.nextTierId, note: r.operatorNote, problems};
   });
-  const league = {tiers: leagueTiers, grantsInCode: leagueGrants,
-    points: [1, 2, 3, 4, 5, 6].map(n => ({rank: n, points: lRules['PLACEMENT_POINT_' + n]})),
+  const league = {tiers: leagueTiers, chestCount, chestRewards, seasonRewards,
+    points: Array.from({length: lRules.MATCH_TEAM_COUNT}, (_, i) => ({rank: i + 1, points: lRules['PLACEMENT_POINT_' + (i + 1)]})),
     season: [`${lRules.TEAM_COUNT}팀 리그 · 정규 ${lRules.REGULAR_ROUND_COUNT}라운드`, `한 경기 ${lRules.MATCH_TEAM_COUNT}팀 동시 진입 · 출전 대원 ${lRules.ROSTER_SIZE}명`],
-    tickets: [`매일 ${lRules.TICKET_DAILY_GRANT}장 무료`, `최대 ${lRules.TICKET_MAX}장 보유`, `추가 충전 1장 = 차원 결정 ${lRules.TICKET_RECHARGE_COST}개(하루 ${lRules.TICKET_RECHARGE_DAILY_LIMIT}회)`],
+    rivalPolicy: 'AI는 출전 대원의 레벨·승급을 맞추고 기본 스탯, 장비, 허용된 스킬 슬롯을 합쳐 목표 전투력을 구성합니다. 다이아 첫 진입에서 주력 3명을 등록하며 다른 다이아 유저에게 그 3명이 상대 팀으로 등장합니다. 본인 계정 대원은 상대 팀에서 제외합니다.',
+    tickets: [`매일 ${lRules.TICKET_DAILY_GRANT}장 무료(미접속일도 상한까지 누적)`, `최대 ${lRules.TICKET_MAX}장 보유`, `추가 충전 1회 ${lRules.TICKET_RECHARGE_AMOUNT}장 · 차원 결정 ${Array.from({length: lRules.TICKET_RECHARGE_DAILY_LIMIT}, (_, i) => lRules.TICKET_RECHARGE_COST + i * lRules.TICKET_RECHARGE_COST_STEP).join('/')}개 순서로 소모(하루 ${lRules.TICKET_RECHARGE_DAILY_LIMIT}회 · 상한 초과 시 불가)`],
     score: [['정상 탈출 기본', lRules.SCORE_ESCAPE_BASE], ['탐험 실패 기본', lRules.SCORE_FAILED_BASE], ['회수 자원 ×', lRules.SCORE_RESOURCE_COEFFICIENT], ['원정대 토큰 ×', lRules.SCORE_TOKEN_COEFFICIENT], ['보스 처치', lRules.SCORE_BOSS_BONUS], ['라이벌 격파 ×', lRules.SCORE_RIVAL_DEFEAT_COEFFICIENT]].filter(([, v]) => v != null)};
-  if (leagueGrants) warn('리그: 리그 코드에서 직접 보상을 지급하는 부분이 발견됐습니다 — 카탈로그의 리그 보상 설명을 코드와 다시 맞춰야 합니다');
   return {champions, alliance, league};
 }

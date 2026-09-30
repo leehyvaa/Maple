@@ -25,7 +25,7 @@ const skills = guard('skills', () => buildSkills(warn), {skills: [], counts: {}}
 const equipment = guard('equipment', () => buildEquipment(warn), {items: []});
 const dungeons = guard('dungeons', () => buildDungeons(warn, skills), {dungeons: [], monsters: {}, reserve: []});
 const shop = guard('shop', () => buildShop(warn, skills), {tabs: [], products: []});
-const competitive = guard('competitive', () => buildCompetitive(warn, skills, dungeons), {champions: {tracks: [], schedule: [], progression: []}, alliance: {examples: [], scoringGroups: [], objectives: [], identities: [], missions: [], route: []}, league: {tiers: [], points: [], season: [], tickets: [], score: []}});
+const competitive = guard('competitive', () => buildCompetitive(warn, skills, dungeons), {champions: {tracks: [], schedule: [], progression: []}, alliance: {examples: [], scoringGroups: [], objectives: [], identities: [], missions: [], route: []}, league: {tiers: [], points: [], season: [], tickets: [], score: [], chestCount: 0, chestRewards: [], seasonRewards: [], rivalPolicy: ''}});
 const objectives = guard('objectives', () => buildObjectives(warn, skills), {missions: [], milestones: [], otherQuests: [], achievementGroups: [], missingCopy: []});
 const items = guard('items', () => buildItems(warn, skills), {items: [], groups: []});
 const soundsEmpty = {catalogOk: false, cuesOk: false, states: [], keepScreens: [], mapBgm: [], cues: [], excluded: [], widgets: [], assetSounds: [], problems: [], meta: {}};

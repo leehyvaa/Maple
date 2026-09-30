@@ -253,6 +253,7 @@ function renderDungeonBody(){const q=$('dg-search').value.trim().toLocaleLowerCa
   const r=d.rewards;
   $('dg-detail').innerHTML=`<div class="dhead"><div class="tags"><span class="tag">${esc(d.gradeLabel)}</span><span class="tag">${esc(d.themeLabel)}</span>${d.enabled?'':'<span class="tag warn">비활성</span>'}</div><h2>${esc(d.name)}</h2><div class="id">${esc(d.id)}</div>
     <p class="desc">${esc(d.environment)}</p><div class="facts"><span><b>권장 전투력</b>${d.recommendedPower}</span><span><b>노드</b>${d.nodeCount}개</span><span><b>제한 시간</b>${d.durationMin}분</span><span><b>몬스터 약점</b>${esc(d.weak)}</span><span><b>몬스터 공격 속성</b>${esc(d.attackElement)}</span></div>
+    <div class="facts">${d.rivals.map(x=>`<span><b>${esc(x.label)} 라이벌</b>${x.power} (${x.percent}%)</span>`).join('')}</div><p class="small">${esc(d.rivalPolicy)}</p>
     <div class="facts"><span><b>장비 드롭</b>${esc(r.equipment)}</span><span><b>장비 레벨</b>${esc(r.levels)}</span>${r.themeRate?`<span>${esc(r.themeRate)}</span>`:''}</div>
     ${r.essence?`<div class="sub">보스 승급 정수</div><div class="drops">${dropChip({...r.essence,chance:'1개',qty:'1'})}</div>`:''}</div>`+
     d.groups.map(g=>`<h2 class="sec">${esc(g.label)}<small>${g.entries.length}종${g.note?' · '+esc(g.note):''}</small></h2><div class="mons">${g.entries.map(e=>monCard(e)).join('')}</div>`).join('');
@@ -264,11 +265,11 @@ $('dg-search').addEventListener('input',renderDungeonBody);$('dg-linkbad').addEv
 
 // ---------- skills
 function renderSkills(){const q=$('sk-search').value.trim().toLocaleLowerCase(),grade=$('sk-grade').value,kind=$('sk-kind').value,extra=$('sk-extra').checked,onlyBad=$('sk-linkbad').checked;
-  const list=D.skills.skills.filter(s=>(!grade||s.grade===grade)&&(!kind||s.kind===kind)&&(extra||onlyBad||bad(s)||!(s.tier||s.acquisition===false))&&(!onlyBad||bad(s))&&has(q,s.name,s.id,s.description,s.ownerName,s.familyLabel,s.synergy,s.reference));
+  const list=D.skills.skills.filter(s=>(!grade||s.grade===grade)&&(!kind||s.kind===kind)&&(extra||onlyBad||bad(s)||s.bossOrder||!(s.tier||s.acquisition===false))&&(!onlyBad||bad(s))&&has(q,s.name,s.id,s.description,s.ownerName,s.familyLabel,s.synergy,s.reference));
   $('sk-count').textContent=`${list.length} / ${D.skills.skills.length}개`;
   const card=s=>`<article class="card bd-${s.grade}${bad(s)?' linkbad':''}"><div class="row">${img(s.icon,s.name,'ico bd-'+s.grade)}<div style="min-width:0"><div class="tags"><span class="tag grade g-${s.grade}">${esc(s.gradeLabel)}${s.stage?' Lv'+s.stage:''}</span><span class="tag">${esc(s.kindLabel)}</span>${s.cooldown?`<span class="tag">재사용 ${s.cooldown}초</span>`:''}${s.flags.map(f=>`<span class="tag warn">${esc(f)}</span>`).join('')}</div>
     <h3 class="name">${esc(s.name)}</h3><div class="id">${esc(s.id)}</div>${lk(s)}</div></div><p class="desc">${esc(s.description)}</p>
-    ${s.ownerName?`<div class="small" style="margin-top:6px">보유 몬스터: ${esc(s.ownerName)}${s.selector?' · 대상 '+esc(s.selector):''}</div>`:''}${s.synergy?`<div class="small">시너지: ${esc(s.synergy)}</div>`:''}${s.drop?`<div class="small">스킬북: ${esc(s.drop).replace(/\n/g,' / ')}</div>`:''}</article>`;
+    ${s.ownerName?`<div class="small" style="margin-top:6px">보유 몬스터: ${esc(s.ownerName)}${s.selector?' · 대상 '+esc(s.selector):''}</div>`:''}${s.synergy?`<div class="small">시너지: ${esc(s.synergy)}</div>`:''}${s.drop?`<div class="small">스킬석: ${esc(s.drop).replace(/\n/g,' / ')}</div>`:''}</article>`;
   const shared=(D.skills.sharedStatuses||[]).filter(s=>(!onlyBad||bad(s))&&has(q,s.name,s.id,s.description,...(s.effects||[]).flatMap(e=>[e.id,e.name]),'공용 버프 디버프'));
   let html=shared.length&&!grade&&!kind?`<h2 class="sec">공용 버프 · 디버프 아이콘<small>${shared.length}종 · 같은 계열의 효과에 그림 공유</small></h2><p class="small">탐험과 전투의 초상화 상태 표시에 사용합니다. 수치·지속시간·중첩·해제 판정은 각 효과의 설정을 따릅니다. 미등록 효과용 기본 아이콘 2종은 별도로 관리합니다.</p><div class="grid shared-status-icons">${shared.map(s=>`<article class="card shared-status-icon${bad(s)?' linkbad':''}"><div class="row">${img(s.icon,s.name)}<div><div class="tags"><span class="tag">공용</span><span class="tag">${s.polarity==='DEBUFF'?'디버프':'버프'}</span></div><h3 class="name">${esc(s.name)}</h3><div class="id">${esc(s.id)}</div>${lk(s)}</div></div><p class="desc">${esc(s.description)}</p><div class="small">사용 효과: ${(s.effects||[]).map(e=>esc(e.name)).join(' · ')}</div></article>`).join('')}</div>`:'';
   for(const g of GRADES){const part=list.filter(s=>s.grade===g);if(!part.length)continue;
@@ -282,7 +283,7 @@ const rowBad=o=>bad(o)||(o.problems&&o.problems.length>0);
 const probList=o=>o.problems&&o.problems.length?`<ul class="prob">${o.problems.map(p=>`<li>${esc(p)}</li>`).join('')}</ul>`:'';
 const rawTxt=v=>/^(ui|shop)\.[a-z0-9_.]+$/.test(String(v))?`<span class="raw">${esc(v)}</span>`:esc(v);
 const flagTags=o=>(o.flags||[]).map(f=>`<span class="tag warn">${esc(f)}</span>`).join('');
-const copyBanner=()=>OB.missingCopy&&OB.missingCopy.length?`<div class="banner">⚠ 임무·업적 화면이 쓰는 문구 ${OB.missingCopy.length}개가 로케일(Locale*Data)에 없습니다. 게임에서는 아래 키 문자열이 그대로 보입니다(보상 이름 "골드", "+N점", 버튼 상태 등).<br><code>${OB.missingCopy.map(esc).join(' · ')}</code></div>`:'';
+const copyBanner=()=>OB.missingCopy&&OB.missingCopy.length?`<div class="banner">⚠ 임무·업적 화면이 쓰는 문구 ${OB.missingCopy.length}개가 로케일(Locale*Data)에 없습니다. 게임에서는 아래 키 문자열이 그대로 보입니다(보상 이름 "메소", "+N점", 버튼 상태 등).<br><code>${OB.missingCopy.map(esc).join(' · ')}</code></div>`:'';
 
 // ---------- shop
 $('sh-cat').innerHTML='<option value="">모든 탭</option>'+SH.tabs.map(t=>`<option value="${esc(t.id)}">${rawTxt(t.label)}</option>`).join('');
@@ -309,7 +310,7 @@ const objCard=o=>`<article class="card ${o.enabled?'':'dim'}${rowBad(o)?' linkba
   ${o.prereqTitles&&o.prereqTitles.length?`<div class="small">선행: ${esc(o.prereqTitles.join(', '))}</div>`:''}${probList(o)}</article>`;
 function renderDaily(){
   const reset=OB.resetHourKst==null?'확인 불가':`매일 KST ${String(OB.resetHourKst).padStart(2,'0')}:00`;
-  $('dy-body').innerHTML=copyBanner()+`<div class="facts2"><span><b>초기화</b>${reset}</span><span><b>하루 최대 활동 점수</b>${OB.maxPoints}점</span><span><b>마지막 보상</b>${OB.topMilestone}점</span><span><b>점수 보상 골드 합계</b>${(OB.dailyGold||0).toLocaleString()}</span><span class="small">게임 화면은 점수를 "N / 100"으로 표시합니다</span></div>`+
+  $('dy-body').innerHTML=copyBanner()+`<div class="facts2"><span><b>초기화</b>${reset}</span><span><b>하루 최대 활동 점수</b>${OB.maxPoints}점</span><span><b>마지막 보상</b>${OB.topMilestone}점</span><span><b>점수 보상 메소 합계</b>${(OB.dailyGold||0).toLocaleString()}</span><span class="small">게임 화면은 점수를 "N / 100"으로 표시합니다</span></div>`+
     `<h2 class="sec">활동 점수 보상<small>${OB.milestones.length}단계 · 화면 칸 4개(Milestone1~4)</small></h2><div class="ms">${OB.milestones.map(o=>`<article class="card${rowBad(o)?' linkbad':''}"><div class="pts">${o.target}점</div><div class="small">${rewardLine(o)}</div><div class="id">${esc(o.id)}</div>${flagTags(o)}${probList(o)}</article>`).join('')}</div>`+
     `<h2 class="sec">일일임무<small>${OB.missions.length}개 · 완료하면 활동 점수가 자동으로 쌓임</small></h2><div class="grid">${OB.missions.map(objCard).join('')}</div>`+
     (OB.otherQuests.length?`<h2 class="sec">같은 탭의 기타 퀘스트<small>${OB.otherQuests.length}개 · 반복 없음</small></h2><div class="grid">${OB.otherQuests.map(objCard).join('')}</div>`:'');}
@@ -321,7 +322,7 @@ function renderAchievements(){const q=$('ac-search').value.trim().toLocaleLowerC
     total+=g.items.length;shown+=part.length;if(!part.length)return '';
     return `<h2 class="sec">${esc(g.label)}<small>${esc(g.id)} · ${part.length}단계</small></h2><div class="grid">${part.map(objCard).join('')}</div>`}).join('');
   $('ac-count').textContent=`${shown} / ${total}개`;
-  $('ac-list').innerHTML=copyBanner()+`<div class="facts2"><span><b>활성 업적</b>${OB.achievementCount}개</span><span><b>골드 보상 합계</b>${(OB.achievementGold||0).toLocaleString()}</span><span class="small">게임 화면은 받을 수 있는 것 → 진행률 순으로 정렬하고, 여기서는 계열별로 묶었습니다</span></div>`+(html||'<div class="empty">조건에 맞는 업적이 없습니다.</div>');}
+  $('ac-list').innerHTML=copyBanner()+`<div class="facts2"><span><b>활성 업적</b>${OB.achievementCount}개</span><span><b>메소 보상 합계</b>${(OB.achievementGold||0).toLocaleString()}</span><span class="small">게임 화면은 받을 수 있는 것 → 진행률 순으로 정렬하고, 여기서는 계열별로 묶었습니다</span></div>`+(html||'<div class="empty">조건에 맞는 업적이 없습니다.</div>');}
 ['ac-search','ac-off','ac-bad'].forEach(id=>$(id).addEventListener(id==='ac-search'?'input':'change',renderAchievements));
 
 // ---------- competitive rewards (champions / alliance war / expedition league)
@@ -329,7 +330,7 @@ let ctView=['champions','alliance','league'].includes(location.hash.split(':')[1
 const rw=list=>list.length?list.map(r=>`<b>${esc(r.label)}</b> ×${Number(r.amount).toLocaleString()}`).join(' + '):'<span class="raw">보상 없음</span>';
 const ctWarn=re=>{const w=D.warnings.filter(x=>re.test(x));return w.length?`<div class="banner">⚠ ${w.map(esc).join('<br>⚠ ')}</div>`:''};
 function renderChampions(){const C=CT.champions;
-  return ctWarn(/^챔피언스/)+`<div class="facts2">${C.schedule.map(([k,v])=>`<span><b>${esc(k)}</b>${v}일</span>`).join('')}<span class="small">대회 1회 = 12일 · 시즌당 보상 1회 수령</span></div>
+   return ctWarn(/^챔피언스/)+`<div class="facts2">${C.schedule.map(([k,v])=>`<span><b>${esc(k)}</b>${v}일</span>`).join('')}<span class="small">대회 1회 = ${C.totalDays ?? '?'}일 · 시즌당 보상 1회 수령</span></div>
   <div class="small" style="margin:6px 0 10px">${C.progression.map(esc).join(' · ')}</div>`+
   C.tracks.map(t=>`<h2 class="sec">${esc(t.name)}<small>${esc(t.id)} · 던전 ${esc(t.dungeonGrade)} · 난이도 ${t.difficulty}% · ${t.limits.map(esc).join(', ')}</small></h2>
   <table class="ct"><thead><tr><th>단계</th><th>등수</th><th>보상 등급</th><th>보상</th><th>칭호</th><th>게임 화면 표시</th></tr></thead><tbody>${t.rows.map(r=>`<tr class="${r.problems.length?'bad':''}"><td>${esc(r.stageLabel)}</td><td>${esc(r.placement)}</td><td>${esc(r.tierLabel)}<div class="id">${esc(r.tier)}</div></td><td>${rw(r.rewards)}</td><td>${r.title?`<b>${esc(r.title.label)}</b><div class="id">${esc(r.title.id)}</div>`:'-'}</td><td>${C.rawTierShown?`확정보상: <span class="raw">${esc(r.gameShows)}</span>`:esc(r.gameShows)}${r.problems.map(p=>`<div class="small" style="color:#ff9d8f">⚠ ${esc(p)}</div>`).join('')}</td></tr>`).join('')}</tbody></table>`).join('');}
@@ -344,9 +345,15 @@ function renderAlliance(){const A=CT.alliance;
   <table class="ct"><thead><tr><th>목표</th><th>난이도</th><th>설명</th></tr></thead><tbody>${A.objectives.map(o=>`<tr><td class="id">${esc(o.id)}</td><td>${esc(o.difficulty)}</td><td>${esc(o.note)}</td></tr>`).join('')}</tbody></table>
   <h2 class="sec">점수 규칙<small>AllianceWarScoringData</small></h2>${A.scoringGroups.map(g=>`<div class="sub">${esc(g.label)}</div><table class="ct"><tbody>${g.rules.map(r=>`<tr><td class="id" style="width:34%">${esc(r.id)}</td><td style="width:10%"><b>${r.value}</b></td><td class="small">${esc(r.note)}</td></tr>`).join('')}</tbody></table>`).join('')}`;}
 function renderLeague(){const L=CT.league;
-  return ctWarn(/^리그/)+`<div class="banner" style="border-color:#4a5a78;background:rgba(110,168,255,.08)">원정대 리그는 <b>별도 보상을 지급하지 않습니다.</b> 경기는 일반 탐험과 같은 정산으로 보상을 받고, 그 성과가 리그 점수·승점으로 환산됩니다. 순위에 따라 등급이 오르내립니다.${L.grantsInCode?' <span class="raw">⚠ 단, 리그 코드에서 직접 지급 부분이 발견됨</span>':''}</div>
+  return ctWarn(/^리그/)+`<div class="banner" style="border-color:#4a5a78;background:rgba(110,168,255,.08)">원정대 리그는 일반 탐험 정산에 더해 <b>경기 선택 상자와 정규 시즌 순위 보상</b>을 지급합니다. 탐험 성과가 리그 점수·승점으로 환산되고 순위에 따라 등급이 오르내립니다. 첫 승급·다이아 우승 보상은 업적 탭에서 확인할 수 있습니다.</div>
   <div class="facts2">${L.season.map(x=>`<span>${esc(x)}</span>`).join('')}${L.tickets.map(x=>`<span><b>진행권</b>${esc(x)}</span>`).join('')}</div>
-  <h2 class="sec">경기 승점<small>한 경기 6팀 순위별</small></h2><table class="ct"><thead><tr>${L.points.map(p=>`<th>${p.rank}위</th>`).join('')}</tr></thead><tbody><tr>${L.points.map(p=>`<td><b>${p.points ?? '?'}</b>점</td>`).join('')}</tr></tbody></table>
+  <p class="small">${esc(L.rivalPolicy)}</p>
+  <h2 class="sec">경기 선택 상자<small>LeagueRewardChestData · 활성 행 가중치로 계산</small></h2>
+  <div class="banner">완료한 경기마다 상자 ${L.chestCount}개 중 <b>1개</b>를 선택해 보상을 받습니다. 상자 내용은 정산 시 확정되며 다시 열어도 재추첨하지 않습니다. 기권한 경기는 상자를 지급하지 않습니다.</div>
+  <table class="ct"><thead><tr><th>보상</th><th>수량</th><th>확률</th><th>보상 ID</th></tr></thead><tbody>${L.chestRewards.map(r=>`<tr><td>${r.icon?`<img class="mini" src="${esc(r.icon)}" loading="lazy" alt="">`:''}${esc(r.label)}</td><td>${r.amount.toLocaleString()}</td><td>${r.probability.toLocaleString(undefined,{maximumFractionDigits:4})}%</td><td class="id">${esc(r.id)}</td></tr>`).join('')}</tbody></table>
+  <h2 class="sec">정규 시즌 순위 보상<small>LeagueSeasonRewardData · 플레이오프 진입 전 정규 순위로 확정</small></h2>
+  <table class="ct"><thead><tr><th>리그</th><th>정규 순위</th><th>보상</th></tr></thead><tbody>${L.seasonRewards.map(r=>`<tr><td>${esc(r.tierName)}</td><td>${r.minRank===r.maxRank?r.minRank:r.minRank+'~'+r.maxRank}위</td><td>${r.items.map(i=>`${esc(i.label)} ×${i.amount.toLocaleString()}`).join(' · ')}</td></tr>`).join('')}</tbody></table>
+  <h2 class="sec">경기 승점<small>한 경기 ${L.points.length}팀 순위별</small></h2><table class="ct"><thead><tr>${L.points.map(p=>`<th>${p.rank}위</th>`).join('')}</tr></thead><tbody><tr>${L.points.map(p=>`<td><b>${p.points ?? '?'}</b>점</td>`).join('')}</tr></tbody></table>
   <h2 class="sec">등급별 승격·강등<small>LeagueTierData · 시즌 종료 시 적용</small></h2>
   <table class="ct"><thead><tr><th>등급</th><th>던전</th><th>상대</th><th>승격</th><th>강등</th></tr></thead><tbody>${L.tiers.map(t=>`<tr class="${t.problems.length?'bad':''}"><td><b>${esc(t.name)}</b><div class="id">${esc(t.id)}</div>${t.problems.map(p=>`<div class="small" style="color:#ff9d8f">⚠ ${esc(p)}</div>`).join('')}</td><td>${esc(t.dungeonGrade)}<div class="small">${t.dungeons.map(esc).join(', ')}</div></td><td>${esc(t.opponent)}</td><td>${esc(t.promote)}</td><td>${esc(t.relegate)}</td></tr>`).join('')}</tbody></table>
   <h2 class="sec">경기 점수 환산<small>탐험 정산 결과에서 계산</small></h2><div class="facts2">${L.score.map(([k,v])=>`<span><b>${esc(k)}</b>${v ?? '?'}</span>`).join('')}</div>`;}
@@ -435,7 +442,7 @@ $('so-master').addEventListener('input',applyVolume);$('so-gamevol').addEventLis
 document.addEventListener('click',ev=>{const el=ev.target.closest('[data-skill]');if(!el)return;const s=SK.get(el.dataset.skill);if(!s)return;
   $('dlg-title').textContent=`${s.gradeLabel} · ${s.name}`;
   $('dlg-body').innerHTML=`<div class="row">${img(s.icon,s.name,'ico bd-'+s.grade)}<div><div class="tags"><span class="tag">${esc(s.kindLabel)}</span>${s.cooldown?`<span class="tag">재사용 ${s.cooldown}초</span>`:''}${s.flags.map(f=>`<span class="tag warn">${esc(f)}</span>`).join('')}</div><div class="id">${esc(s.id)}</div>${lk(s)}</div></div>
-  <p class="desc">${esc(s.description)}</p>${s.ownerName?`<p class="small">보유 몬스터: ${esc(s.ownerName)} · 대상: ${esc(s.selector)}</p>`:''}${s.synergy?`<p class="small">시너지: ${esc(s.synergy)}</p>`:''}${s.drop?`<p class="small">스킬북 드롭: ${esc(s.drop).replace(/\n/g,' / ')}</p>`:''}
+  <p class="desc">${esc(s.description)}</p>${s.ownerName?`<p class="small">보유 몬스터: ${esc(s.ownerName)} · 대상: ${esc(s.selector)}</p>`:''}${s.synergy?`<p class="small">시너지: ${esc(s.synergy)}</p>`:''}${s.drop?`<p class="small">스킬석 드롭: ${esc(s.drop).replace(/\n/g,' / ')}</p>`:''}
   <details><summary class="small">수치 원본</summary><pre>${esc(JSON.stringify(s.params,null,2))}</pre></details>`;
   if(!$('dlg').open)$('dlg').showModal();});
 $('dlg-close').onclick=()=>$('dlg').close();

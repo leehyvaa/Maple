@@ -13,7 +13,7 @@ const code = rel => { try { return readText(path.join(root, rel)); } catch { ret
 
 // Group order shown in the tab. The first matching rule wins.
 const GROUPS = [
-  ['LEGACY', '레거시 · 획득 불가', (l, g) => l?.category === 'LEGACY' || /^(Legacy|Retired)\b/i.test(l?.maintainerNote || '')],
+  ['LEGACY', '레거시 · 획득 불가', (l, g) => g?.enabled === 'false' || l?.category === 'LEGACY' || /^(Legacy|Retired)\b/i.test(l?.maintainerNote || '')],
   ['CURRENCY', '재화', (l, g) => l?.category === 'CURRENCY' || g?.kind === 'CURRENCY' || g?.kind === 'DIMENSION_FRAGMENT'],
   ['EXPLORATION', '탐험 자원 · 마나석 · 광석', (l, g, id) => g?.kind === 'GATHERING_MATERIAL' || /mana_stone|_ore$|^rare_resource$/.test(id)],
   ['RUN', '탐험 중 한정', (l, g, id, cargo) => !l && cargo],
@@ -24,7 +24,7 @@ const GROUPS = [
   ['TICKET', '이용권 · 토큰', (l) => l?.category === 'TICKET' || l?.category === 'COSMETIC'],
   ['OTHER', '기타 재료', () => true],
 ];
-const STORE = {GOLD: '골드 잔액', WALLET: '지갑', STACKABLE: '보관함(스택)'};
+const STORE = {GOLD: '메소 잔액', WALLET: '지갑', STACKABLE: '보관함(스택)'};
 
 // GetRecoveredResourcePresentation, read from the method body so the catalog follows the code.
 function cargoPresentation(warn) {
@@ -66,8 +66,8 @@ export function buildItems(warn, skillData) {
   const assets = new Map(tryLoad('PresentationAssetData.csv', warn).map(r => [r.assetKey, r]));
   const ledger = new Map(ledgerRows.map(r => [r.itemId, r]));
   const exact = new Map(growthRows.filter(r => r.matchMode === 'EXACT').map(r => [r.itemId, r]));
-  const prefix = growthRows.filter(r => r.matchMode === 'PREFIX');
-  const fallback = growthRows.find(r => r.matchMode === 'FALLBACK');
+  const prefix = growthRows.filter(r => r.enabled === 'true' && r.matchMode === 'PREFIX');
+  const fallback = growthRows.find(r => r.enabled === 'true' && r.matchMode === 'FALLBACK');
   const cargo = cargoPresentation(warn);
   // Surfaces that resolve an item through GrowthItemCatalogData (drop tooltips, rewards, shop, mail).
   const growthSurfaces = new Set(['MonsterDropData', 'ShopProductData', 'ObjectiveDefinitionData', 'SettlementRewardData', 'GeneralMailTemplateData']);
@@ -107,7 +107,7 @@ export function buildItems(warn, skillData) {
       if (!g && cargoLink.status !== 'linked' && !legacy) problems.push(`탐험 가방 아이콘: ${cargoLink.label}`);
     }
     if (!g && !c) {
-      name = l?.store === 'GOLD' ? (has('ui.p2.objectives.gold') ? locale()['ui.p2.objectives.gold'] : '골드') : (fallback ? copy(fallback.titleKey, id) : id);
+      name = l?.store === 'GOLD' ? (has('ui.p2.objectives.gold') ? locale()['ui.p2.objectives.gold'] : '메소') : (fallback ? copy(fallback.titleKey, id) : id);
       description = '';
       if (l?.store !== 'GOLD') {
         icon = image(fallback?.iconImageRuid);
@@ -157,8 +157,8 @@ export function buildItems(warn, skillData) {
     if (!has(p.titleKey)) problems.push(`문구 없음: ${p.titleKey}`);
     items.push({id: p.itemId + '<skillId>', name: `${has(p.titleKey) ? locale()[p.titleKey] : p.titleKey} · <스킬 이름>`,
       description: has(p.descriptionKey) ? locale()[p.descriptionKey] : p.descriptionKey, icon: image(p.iconImageRuid),
-      link: linkOf(p.iconImageRuid, `GrowthItemCatalogData ${p.itemId}(PREFIX).iconImageRuid`, warn, '스킬북'), grade: '',
-      group: 'SKILL_STONE', groupLabel: '스킬북', legacy: false, store: '보관함(스택)', category: p.kind, sort: Number(p.sortOrder),
+      link: linkOf(p.iconImageRuid, `GrowthItemCatalogData ${p.itemId}(PREFIX).iconImageRuid`, warn, '스킬석'), grade: '',
+      group: 'SKILL_STONE', groupLabel: '스킬석', legacy: false, store: '보관함(스택)', category: p.kind, sort: Number(p.sortOrder),
       note: p.maintainerNote, gradeReason: '등급 색은 가르치는 스킬의 등급을 따름', surfaces: ['인벤토리·드롭·보상 (GrowthItemCatalogData PREFIX)'],
       refs: [], flags: [`획득 가능한 몬스터 스킬 ${skillStones.length}종마다 1종 · 스킬 탭 참고`], problems, enabled: true});
   }

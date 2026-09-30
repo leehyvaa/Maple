@@ -20,14 +20,14 @@ export function linkOf(ruidRaw, via, warn, owner) {
 }
 
 // ---------------------------------------------------------------- items (drop icons)
-// Mirrors GrowthItemCatalogLogic.Resolve: EXACT row, then PREFIX row, then the FALLBACK row.
+// Mirrors GrowthItemCatalogLogic.Resolve: active EXACT, longest active PREFIX, then FALLBACK.
 // Skill stones choose their own grade background and compose the taught skill's inset.
 // ctx prefixes warnings ("드롭" by default); pass null to resolve silently and report elsewhere.
 export function itemResolver(warnAll) {
-  const rows = tryLoad('GrowthItemCatalogData.csv', warnAll);
+  const rows = tryLoad('GrowthItemCatalogData.csv', warnAll).filter(r => r.enabled === 'true');
   const stoneAssets = new Map(tryLoad('PresentationAssetData.csv', warnAll).filter(r => r.assetKey.startsWith('UI.SKILL_STONE.')).map(r => [r.assetKey.slice(15), r]));
   const exact = new Map(rows.filter(r => r.matchMode === 'EXACT').map(r => [r.itemId, r]));
-  const prefix = rows.filter(r => r.matchMode === 'PREFIX');
+  const prefix = rows.filter(r => r.matchMode === 'PREFIX').sort((a, b) => b.itemId.length - a.itemId.length);
   const fallback = rows.find(r => r.matchMode === 'FALLBACK');
   const memo = new Map();
   return (itemId, skills, ctx = '드롭') => {
@@ -36,6 +36,8 @@ export function itemResolver(warnAll) {
     return memo.get(key);
   };
   function resolve(itemId, skills, warn) {
+    // PlayerInventorySupportLogic.CanonicalEngravingScrollId precedes every growth lookup.
+    if (itemId.startsWith('engraving_scroll_')) itemId = 'engraving_scroll_chaos';
     const hit = exact.get(itemId) || prefix.find(r => itemId.startsWith(r.itemId));
     const row = hit || fallback;
     const via = row ? `GrowthItemCatalogData ${row.itemId}(${row.matchMode}).iconImageRuid` : 'GrowthItemCatalogData';
@@ -90,16 +92,19 @@ export function buildSkills(warn) {
   }
   for (const row of tryLoad('MonsterSkillData.csv', warn)) {
     const owner = monsters.get(row.monsterId);
+    const params = json(row.parametersJson, {}, warn, row.skillId);
+    const bossOrder = Number(params.bossSkillOrder) || 0;
     const tier = /_g[1-5]$/.test(row.skillId);
     const flags = [];
-    if (row.acquisitionEnabled !== 'true') flags.push('예비 · 획득 불가');
-    if (tier) flags.push('보스 단계 스킬');
+    if (row.acquisitionEnabled !== 'true') flags.push(bossOrder ? '보스 전용 · 대원 획득 불가' : '예비 · 획득 불가');
+    if (bossOrder) flags.push(`보스 순환 ${bossOrder}번`);
+    else if (tier) flags.push('구형 보스 단계 스킬');
     if (!labels.grade[row.grade]) warn(`스킬: 알 수 없는 등급 ${row.grade} (${row.skillId})`);
     skills.push({id: row.skillId, group: 'MONSTER', grade: row.grade, gradeLabel: labels.grade[row.grade] || row.grade,
       name: row.displayName, icon: image(row.iconRuid), link: linkOf(row.iconRuid, `MonsterSkillData.iconRuid`, warn, `스킬 ${row.skillId}`), kind: row.kind, kindLabel: labels.skillKind[row.kind] || row.kind,
       cooldown: num(row.cooldownSec), selector: labels.selector[row.selector] || row.selector, description: row.description,
       synergy: row.synergy, ownerId: row.monsterId, ownerName: owner ? t(owner.localeKey, row.monsterName) : row.monsterName,
-      drop: row.dropSummary, acquisition: row.acquisitionEnabled === 'true', tier, flags, params: json(row.parametersJson, {}, warn, row.skillId)});
+      drop: row.dropSummary, acquisition: row.acquisitionEnabled === 'true', tier, bossOrder, flags, params});
   }
   // MonsterSkillCatalogLogic rejects the whole catalog when two skills share one visual RUID.
   const owners = new Map();
@@ -191,6 +196,10 @@ function equipmentLink(vis, id, warn) {
 
 export function buildEquipment(warn) {
   const visuals = new Map(tryLoad('EquipmentVisualData.csv', warn).map(r => [r.templateId, r]));
+  const powerScores = new Map(tryLoad('SkillPowerScoreData.csv', warn).filter(r => r.enabled === 'true')
+    .map(r => [`${r.sourceKind.toUpperCase()}:${r.sourceKey.toUpperCase()}`, Number(r.powerScore)]));
+  const reaches = new Map(tryLoad('WeaponReachRuleData.csv', warn).map(r => [r.weaponType, r]));
+  const combat = Object.fromEntries(tryLoad('CombatRuntimeRuleData.csv', warn).filter(r => r.enabled !== 'false').map(r => [r.ruleId, Number(r.integerValue)]));
   const items = tryLoad('EquipmentCatalogData.csv', warn).map(r => {
     const vis = visuals.get(r.templateId);
     if (!vis) warn(`장비: 외형 데이터 없음 ${r.templateId}`);
@@ -198,7 +207,16 @@ export function buildEquipment(warn) {
     const isWeapon = r.slot === 'WEAPON';
     if (num(r.attack) !== null) stats.push([`${labels.damageType[r.damageType] || ''} 공격력`.trim(), r.attack]);
     if (num(r.attackIntervalSec) !== null) stats.push(['공격 간격', `${r.attackIntervalSec}초`]);
-    if (isWeapon) stats.push(['사거리', `${1 + (num(r.rangeBonusCells) || 0)}칸`]);
+    let rangeMilli = null;
+    if (isWeapon) {
+      const legacyRangeMilli = Math.floor(Number(r.range || 0) * combat.MILLI_PER_WORLD_UNIT);
+      const type = ['GREATSWORD', 'DAGGER', 'SWORD', 'MACE', 'HAMMER', 'SPEAR', 'BOW', 'WAND', 'STAFF', 'ROD', 'FOCUS']
+        .find(key => r.templateId.toUpperCase().includes(key)) || (legacyRangeMilli >= combat.EQUIPMENT_RANGED_THRESHOLD_MILLI ? 'DEFAULT_RANGED' : 'DEFAULT_MELEE');
+      const reach = reaches.get(type);
+      rangeMilli = Math.floor(num(r.reachMilliOverride) ?? Number(reach?.reachMilli ?? legacyRangeMilli));
+      stats.push(['사거리', `${rangeMilli / combat.MILLI_PER_WORLD_UNIT} 월드 단위`]);
+      if (!reach) warn(`장비 ${r.templateId}: 무기 사거리 규칙 ${type} 없음`);
+    }
     if (num(r.criticalRate) !== null) stats.push(['치명타', pct(r.criticalRate)]);
     if (r.element && r.element !== 'none') stats.push(['속성', `${labels.element[r.element] || r.element} ${pct(r.elementRatio || 0)}`]);
     if (num(r.physicalReduction) !== null) stats.push(['물리 피해 경감', pct(r.physicalReduction)]);
@@ -208,8 +226,10 @@ export function buildEquipment(warn) {
     const flags = [];
     if (r.enabled !== 'true') flags.push('비활성');
     if (r.dropEnabled !== 'true') flags.push('드롭 안 됨 · 저장 호환');
+    const power = powerScores.get(`EQUIPMENT_${r.slot}_LEVEL:${r.level}`) ?? 0;
+    if (r.enabled === 'true' && !power) warn(`장비 ${r.templateId}: 슬롯·레벨 전투력 규칙 없음 (${r.slot} Lv${r.level})`);
     return {id: r.templateId, sort: Number(r.sortOrder), name: r.displayName, slot: r.slot, slotLabel: labels.slot[r.slot] || r.slot,
-      level: Number(r.level), power: num(r.powerScore), icon: image(vis?.iconImageRuid || vis?.avatarItemRuid), link: equipmentLink(vis, r.templateId, warn), avatarSlot: vis?.avatarSlot || '',
+      level: Number(r.level), power, rangeMilli, icon: image(vis?.iconImageRuid || vis?.avatarItemRuid), link: equipmentLink(vis, r.templateId, warn), avatarSlot: vis?.avatarSlot || '',
       stats, options, flags, drop: r.dropEnabled === 'true', enabled: r.enabled === 'true', alias: r.legacyAlias, sourceItemId: r.sourceItemId};
   });
   items.sort((a, b) => a.level - b.level || ['WEAPON', 'ARMOR', 'ACCESSORY'].indexOf(a.slot) - ['WEAPON', 'ARMOR', 'ACCESSORY'].indexOf(b.slot) || a.sort - b.sort);
@@ -245,6 +265,7 @@ export function buildDungeons(warn, skillData) {
   const combatRules = Object.fromEntries(tryLoad('CombatRuntimeRuleData.csv', warn).map(r => [r.ruleId, r.valueType === 'STRING' ? r.stringValue : Number(r.integerValue)]));
   const settleRules = Object.fromEntries(tryLoad('SettlementRuleData.csv', warn).map(r => [r.ruleId, r.jsonValue ? json(r.jsonValue, null, warn, r.ruleId) : Number(r.numberValue)]));
   const exploreRules = Object.fromEntries(tryLoad('ExplorationNumericRuleData.csv', warn).map(r => [r.ruleId, Number(r.value)]));
+  const matchRules = Object.fromEntries(tryLoad('SnapshotMatchRuleData.csv', warn).filter(r => r.enabled === 'true').map(r => [r.ruleKey, Number(r.value)]));
   const gradeRows = tryLoad('SettlementProgressionGradeData.csv', warn).sort((a, b) => Number(a.sortOrder) - Number(b.sortOrder));
   const eliteDebuff = json(combatRules.DUNGEON_ELITE_DEBUFF_BP_JSON, {}, warn, 'DUNGEON_ELITE_DEBUFF_BP_JSON');
   const hiddenScale = json(combatRules.HIDDEN_BOSS_DUNGEON_SCALE_BP_JSON, {}, warn, 'HIDDEN_BOSS_DUNGEON_SCALE_BP_JSON');
@@ -263,7 +284,11 @@ export function buildDungeons(warn, skillData) {
       image: image(v?.standRuid, ['gif', 'png']), link: monsterLink(v, r.monsterId, warn), hp: num(r.hp), attack: num(r.attack), damageType: labels.damageType[r.damageType] || r.damageType,
       intervalSec: num(r.attackIntervalMs) / 1000, physRed: bpPct(r.physicalReductionBp || 0), magicRed: bpPct(r.magicReductionBp || 0),
       dodge: bpPct(r.dodgeBp || 0), exp: {1: num(r.experienceLOW), 2: num(r.experienceMID), 3: num(r.experienceHIGH), 4: num(r.experienceTOP)},
-      skillIds: (skillsByMonster.get(r.monsterId) || []).map(s => s.id)};
+      skillIds: (() => {
+        const owned = skillsByMonster.get(r.monsterId) || [];
+        const rotation = owned.filter(s => s.bossOrder).sort((a, b) => a.bossOrder - b.bossOrder);
+        return (rotation.length ? rotation : owned.filter(s => !s.tier)).map(s => s.id);
+      })()};
   }
   const dropView = (row, chanceNote) => {
     const it = item(row.itemTemplateId, skillMap);
@@ -277,19 +302,25 @@ export function buildDungeons(warn, skillData) {
     if (!m) { warn(`던전 ${dungeon ? dungeon.id : ''}: 몬스터 정의 없음 ${monsterId}`); return null; }
     const order = dungeon ? dungeon.gradeOrder : null;
     const notes = [];
-    let rows = dropsOf(monsterId), skillIds = m.skillIds.slice(), bookLines = {};
+    let rows = dropsOf(monsterId), skillIds = m.skillIds.slice(), tierDrops = [];
     const tierBoss = role === 'HIDDEN_BOSS' || role === 'DIMENSIONAL_BOSS';
     if (dungeon) {
       const context = role === 'HIDDEN_BOSS' ? 'HIDDEN' : 'BASE';
       rows = rows.filter(d => d.dropContext === context && Number(d.minGradeOrder || 1) <= order);
       if (tierBoss) {
-        rows = rows.filter(d => d.itemKind !== 'SKILL_STONE'); // replaced by the graded tier stones below
-        const maxGrade = combatRules['BOSS_TIER_SKILL_MAX_GRADE_' + order] || 5;
-        skillIds = skillIds.filter(id => gradeRank(skillMap.get(id).grade) <= maxGrade);
-        notes.push(`이 등급에서는 ${labels.grade[labels.gradeOrder[maxGrade - 1]]} 이하 스킬만 사용`);
+        rows = rows.filter(d => d.itemKind !== 'SKILL_STONE'); // BossSkillLoadoutPolicy synthesizes these drops.
+        if (skillIds.some(id => skillMap.get(id).bossOrder)) {
+          notes.push(`모든 던전 등급에서 고유 스킬 ${skillIds.length}개를 지정 순서로 순환 사용`);
+        } else {
+          const maxGrade = combatRules['BOSS_TIER_SKILL_MAX_GRADE_' + order] || 5;
+          skillIds = (skillsByMonster.get(monsterId) || []).filter(s => gradeRank(s.grade) <= maxGrade)
+            .sort((a, b) => gradeRank(b.grade) - gradeRank(a.grade)).map(s => s.id);
+          notes.push(`이 등급에서는 ${labels.grade[labels.gradeOrder[maxGrade - 1]]} 이하 스킬만 사용`);
+        }
+        const rates = settleRules.BOSS_TIER_SKILL_STONE_CHANCE_BP?.[role]?.[String(order)] || [];
         for (const id of skillIds) {
-          const line = String(skillMap.get(id).drop || '').split('\n').find(l => l.startsWith(dungeon.gradeLabel + ' '));
-          if (line) bookLines[id] = line.slice(dungeon.gradeLabel.length + 1);
+          const chanceBp = Math.floor(Number(rates[gradeRank(skillMap.get(id).grade) - 1]) || 0);
+          if (chanceBp > 0) tierDrops.push({...item('skill_stone.' + id, skillMap), chance: bpPct(chanceBp), qty: 1, context: 'TIER', minGrade: order, note: '등급별 스킬석 · 스킬마다 독립 판정'});
         }
       }
       if (role === 'ELITE' && eliteDebuff[dungeon.id]) {
@@ -304,18 +335,14 @@ export function buildDungeons(warn, skillData) {
       if (role === 'DIMENSIONAL_BOSS') notes.push(`차원 보스 공통 등급 규칙 적용 후 던전 보정 ×${round((dimScale[dungeon.id] || 10000) / 10000, 4)} · 모든 속성 중립`);
       if (role.startsWith('INVADER')) notes.push(`침략 보정 ×${invasionStatBp / 10000} → HP ${Math.round(m.hp * invasionStatBp / 10000)} · 공격력 ${Math.round(m.attack * invasionStatBp / 10000)}`);
       if (role === 'BOSS') {
-        const extraGrade = {1: 'RARE', 2: 'EPIC', 3: 'LEGENDARY'}[order];
+        const extraGrade = json(combatRules.BOSS_EXTRA_SKILL_GRADE_JSON, {}, warn, 'BOSS_EXTRA_SKILL_GRADE_JSON')[String(order)];
         notes.push(extraGrade
-          ? `런마다 ${labels.grade[extraGrade]} 몬스터 액티브 1개를 추가로 사용 (HP ${bpPct(combatRules.BOSS_PHASE_TWO_HP_BP || 5000)} 이하) · 추가 스킬북 ${bpPct(settleRules.BOSS_EXTRA_SKILL_STONE_CHANCE_BP || 0)}`
-          : `런마다 최상급 추가 스킬 후보 ${extraTopPool.length}종 중 1개 사용 (HP ${bpPct(combatRules.BOSS_PHASE_TWO_HP_BP || 5000)} 이하) · 추가 스킬북 ${bpPct(settleRules.BOSS_EXTRA_SKILL_STONE_CHANCE_BP || 0)}`);
+          ? `런마다 ${labels.grade[extraGrade]} 몬스터 액티브 1개를 추가로 사용${extraGrade === 'ULTIMATE' ? ` (후보 ${extraTopPool.length}종)` : ''} (HP ${bpPct(combatRules.BOSS_PHASE_TWO_HP_BP || 5000)} 이하) · 추가 스킬석 ${bpPct(settleRules.BOSS_EXTRA_SKILL_STONE_CHANCE_BP || 0)}`
+          : '추가 스킬 등급 규칙 없음');
       }
       if (role !== 'DIMENSIONAL_BOSS' && dungeon.dodgeBonusBp) notes.push(`협곡 회피 보너스 +${bpPct(dungeon.dodgeBonusBp)}`);
     }
-    const dropList = rows.map(r => dropView(r));
-    for (const [id, line] of Object.entries(bookLines)) {
-      const it = item('skill_stone.' + id, skillMap);
-      dropList.push({...it, chance: line.split(' · ')[0], qty: (line.split(' · ')[1] || '1권').replace('권', ''), context: 'TIER', minGrade: order, note: '등급별 스킬북'});
-    }
+    const dropList = rows.map(r => dropView(r)).concat(tierDrops);
     return {m: monsterId, role, roleLabel: labels.role[role] || role, weight: weight ?? null,
       share: totalWeight ? `${round(100 * weight / totalWeight, 1)}%` : '', exp: order ? m.exp[order] : null,
       drops: dropList, skills: skillIds, extraPool: role === 'BOSS' && order === 4 ? extraTopPool : [], notes};
@@ -331,6 +358,10 @@ export function buildDungeons(warn, skillData) {
       theme: r.themeId, themeLabel: labels.theme[r.themeId] || r.themeId, recommendedPower: num(r.recommendedPower), nodeCount: num(r.nodeCount),
       durationMin: Math.round(num(r.durationMs) / 60000), environment: r.environmentSummary, enabled: r.enabled === 'true',
       weak: labels.element[th.weakElement] || '없음', attackElement: labels.element[th.combatElement] || '없음', dodgeBonusBp: num(th.monsterDodgeBonusBp) || 0};
+    d.rivals = ['LOW', 'SIMILAR', 'HIGH'].map((band, i) => ({band, label: ['약함', '비슷함', '강함'][i],
+      percent: matchRules['DUNGEON_' + band + '_POWER_PERCENT'],
+      power: Math.round(d.recommendedPower * matchRules['DUNGEON_' + band + '_POWER_PERCENT'] / matchRules.POWER_RATIO_SCALE)}));
+    d.rivalPolicy = `비슷함·강함 각 1팀은 목표 전투력 ±${matchRules.DUNGEON_USER_TOLERANCE_BP / 100}% 이내 다른 유저의 소대를 우선 사용하고, 없으면 AI로 생성합니다. AI는 출전 대원의 레벨·승급을 맞추고 기본 스탯·장비·승급별 제한 이내 스킬을 합쳐 목표를 맞춥니다. 본인 계정 대원은 상대에서 제외합니다.`;
     const groups = [];
     const addGroup = (role, label, rows, note) => {
       const total = rows.reduce((n, x) => n + Number(x.weight || 0), 0);
@@ -355,7 +386,7 @@ export function buildDungeons(warn, skillData) {
     d.rewards = {
       equipment: `일반·정예 처치당 ${bpPct(gradeRow.normalEquipmentChanceBp || 0)} · 보스 ${bpPct(gradeRow.bossEquipmentChanceBp || 0)}`,
       levels: (levels || []).map(l => `Lv${l.level} ${round(100 * l.weight / levelTotal, 1)}%`).join(' · '),
-      themeRate: themeDrop[d.theme] && themeDrop[d.theme] !== 10000 ? `스킬북·장비 확률 테마 보정 ×${themeDrop[d.theme] / 10000}` : '',
+      themeRate: themeDrop[d.theme] && themeDrop[d.theme] !== 10000 ? `스킬석·장비 확률 테마 보정 ×${themeDrop[d.theme] / 10000}` : '',
       essence: essenceId ? {...item(essenceId, skillMap), note: '보스·히든 보스 처치 시 승급 정수'} : null};
     d.groups = groups;
     d.monsterIds = [...new Set(groups.flatMap(g => g.entries.map(e => e.m)))];
