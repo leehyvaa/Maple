@@ -46,8 +46,13 @@ script MonsterSkillV2CombatLogic extends Logic
 		-- Stable distance/id order makes target caps reproducible under scheduler skipping.
 		local selected = {}
 		for _, candidate in ipairs(units) do
+			local related=(candidate.team == source.team) == allies
+			if _SharedBossCombatPolicyLogic ~= nil then
+				if allies then related=candidate.id == source.id or _SharedBossCombatPolicyLogic:IsAlly(source,candidate)
+				else related=_SharedBossCombatPolicyLogic:IsHostile(source,candidate) end
+			end
 			if candidate.alive and candidate.hp > 0 and not candidate.isSkillObstacle
-				and ((candidate.team == source.team) == allies) and (not excludeSelf or candidate.id ~= source.id)
+				and related and (not excludeSelf or candidate.id ~= source.id)
 				and (radius < 0 or self:Distance(center,candidate) <= radius) then table.insert(selected,candidate) end
 		end
 		table.sort(selected,function(a,b)
@@ -70,6 +75,7 @@ script MonsterSkillV2CombatLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void Stat(table ctx, table target, string field, number bp, number seconds, string suffix)
 		-- Relative defense/attack changes use battle-start values; rate and probability fields use bp.
+		if _SharedBossCombatPolicyLogic ~= nil and not _SharedBossCombatPolicyLogic:CanReceiveEffect(ctx.source,target,{kind="STAT"}) then return end
 		local names={attackSpeed="v2AttackSpeedBp",moveSpeed="v2MoveSpeedBp",projectileSpeed="v2ProjectileSpeedBp",
 			healingReductionBp="v2HealingReductionBp",skillDamageBp="v2SkillDamageBp"}
 		local actual=names[field] or field
@@ -80,6 +86,9 @@ script MonsterSkillV2CombatLogic extends Logic
 		local key=ctx.id..":"..actual..":"..(suffix or "")
 		local previous=(target.uniqueTimedBonuses or {})[key]
 		_PlacementCombatManaLogic:ApplyTimedBonus(target,key,{[actual]=value},ctx.tick+self:Ticks(seconds))
+		local buff=target.uniqueTimedBonuses[key]
+		buff.startedTick=ctx.tick buff.originalExpireTick=buff.expireTick
+		buff.debuffKind=_MonsterSkillV2EffectLogic:StatDebuffKind(actual,value)
 		if previous == nil then self:Cue(ctx,"STATUS_ADD",target,{statusId=key,expireTick=ctx.tick+self:Ticks(seconds)}) end
 	end
 
@@ -109,6 +118,7 @@ script MonsterSkillV2CombatLogic extends Logic
 	method void Control(table ctx, table target, string kind, number seconds)
 		-- Root blocks movement only; stun/charm/airborne share one bounded action lock.
 		if target.boss or target.controlImmune or not target.alive or target.hp <= 0 then return end
+		if _SharedBossCombatPolicyLogic ~= nil and not _SharedBossCombatPolicyLogic:IsHostile(ctx.source,target) then return end
 		local status=kind == "ROOT" and "V2_ROOT" or kind == "MANA_SEAL" and "MANA_SEAL" or "STUN"
 		_HeadlessCombatEffectLogic:ApplyStatusKindEffect(ctx.source,target,{statusId=status,magnitudeBp=0,
 			durationTicks=self:Ticks(seconds)},ctx.cues,ctx.tick,10000)
@@ -126,6 +136,7 @@ script MonsterSkillV2CombatLogic extends Logic
 	method void Strike(table context)
 		-- One cast owns target fan-out, source buffs, movement and delayed effects.
 		local source,target=context.source,context.target
+		if _SharedBossCombatPolicyLogic ~= nil and not _SharedBossCombatPolicyLogic:CanReceiveEffect(source,target,context.effect) then return end
 		local rule=context.effect.parameters.v2
 		local tick=context.tick or 0
 		local key=context.effect.skillId..":"..tostring(tick)
@@ -149,12 +160,7 @@ script MonsterSkillV2CombatLogic extends Logic
 			if index>1 then coefficient=coefficient*(rule.secondaryBp or 10000)/10000 end
 			if rule.rangeBonus then coefficient=coefficient*(1+math.min(.2,math.max(0,(source.rangeCells or 1)-1)*.1)) end
 			if rule.debuffBonusBp ~= nil then
-				local count=0
-				for _,status in pairs(victim.statuses or {}) do if status.sourceId ~= victim.id then count=count+1 end end
-				for _,buff in pairs(victim.uniqueTimedBonuses or {}) do
-					for _,amount in pairs(buff.bonuses or {}) do if amount<0 then count=count+1 break end end
-				end
-				for _,mark in pairs(victim.v2Marks or {}) do if mark.kind == "DOT" then count=count+1 end end
+				local count=_MonsterSkillV2EffectLogic:CountDebuffKinds(victim,ctx.units,tick)
 				coefficient=coefficient*(10000+math.min(count,rule.debuffMax)*rule.debuffBonusBp)/10000
 			end
 			for _,op in ipairs(rule.ops or {}) do
@@ -165,7 +171,7 @@ script MonsterSkillV2CombatLogic extends Logic
 			local landed,hits=coefficient<=0,0
 			local blocked=tick-(victim.lastHitTick or -1000000)<(victim.hitIFrameTicks or 0)
 			for hit=1,rule.hits or 1 do
-				if coefficient>0 and not blocked then
+				if coefficient>0 and not blocked and hit>(context.effect.v2ReflectedHits or 0) then
 					local ok=self:Damage(ctx,victim,math.floor(coefficient/(rule.hits or 1)),{
 						monsterDerived=false,evolutionDerived=false,forcedCriticalBp=rule.forcedCriticalBp,
 						ignoreDefenseRateBp=rule.ignoreDefenseBp or 0,v2BasicHit=rule.basicHits == true,

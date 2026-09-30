@@ -729,7 +729,9 @@ script HeadlessCombatEffectLogic extends Logic
 						local reflected=_MonsterSkillV2PassiveLogic:ReflectProjectile(source,hitTarget,projectile,units,cues,tick,rng)
 						local impact=_MasterDataValueLogic:CopyValue(projectile.impact)
 						impact.v2ProjectileImpact=true
-						if not reflected then self:ApplyEffect({ source = source, target = hitTarget, effect = impact,
+						local volley=((impact.parameters or {}).v2 or {}).hits or 1
+						if reflected then impact.v2ReflectedHits=1 end
+						if not reflected or (impact.kind == "MONSTER_STRIKE" and volley>1) then self:ApplyEffect({ source = source, target = hitTarget, effect = impact,
 							units = units, projectiles = projectiles, cues = cues, tick = tick, rng = rng,
 							coverage = coverage, depth = 1 }) end
 					end

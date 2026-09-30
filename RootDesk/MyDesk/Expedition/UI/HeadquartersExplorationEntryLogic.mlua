@@ -9,6 +9,7 @@ script HeadquartersExplorationEntryLogic extends Logic
 	property string Phase = "IDLE"
 	property string RequestId = ""
 	property integer TimeoutId = 0
+	property integer CleanupSteps = 0
 
 	@ExecSpace("ClientOnly")
 	method void Install(string sessionKey, any context)
@@ -55,7 +56,7 @@ script HeadquartersExplorationEntryLogic extends Logic
 		local job = nil
 		for key, candidate in pairs(overview.pendingJobs or {}) do
 			if key ~= "schemaVersion" and type(candidate) == "table" and squad ~= nil
-				and candidate.snapshot ~= nil and candidate.snapshot.squadId == squad.squadId
+				and candidate.snapshot ~= nil and (candidate.settlementRecoveryState ~= nil or candidate.snapshot.squadId == squad.squadId)
 				and candidate.jobType == "AUTO_EXPLORATION"
 				and candidate.state ~= "CLAIMED" and candidate.state ~= "CANCELLED" then
 				job = candidate
@@ -66,9 +67,22 @@ script HeadquartersExplorationEntryLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void OfferSettlementRecovery(table snapshot)
+		-- Initial login routes completed durable settlement drafts through the existing HOME cleanup owner.
+		if not self:IsHome() or self.Phase ~= "IDLE" then return end
+		local active = snapshot ~= nil and snapshot.activeRun or nil
+		local pending = active ~= nil and active.run ~= nil and active.run.settlementRecoveryState ~= nil
+		for _, job in pairs(snapshot ~= nil and snapshot.pendingJobs or {}) do
+			if type(job) == "table" and job.settlementRecoveryState ~= nil then pending = true end
+		end
+		if pending then self:BeginEntry() end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void BeginEntry()
 		-- Reads authoritative state once so a leftover slot is closed before a new exploration.
 		if not self:IsHome() or self.Phase ~= "IDLE" then return end
+		self._T.recoveryTicket = nil
 		local context = self:GetContext("default")
 		if context == nil then self:Fail("LOAD_NOT_READY") return end
 		local bridge = context.GetBridge()
@@ -102,8 +116,17 @@ script HeadquartersExplorationEntryLogic extends Logic
 		-- No continue choice exists; a leftover exploration is closed, then dungeon selection opens.
 		self.Overview = overview
 		local found = self:FindExploration(overview)
+		if (self._T.expectedRecoveryRunId or "") ~= "" or (self._T.expectedRecoveryJobId or "") ~= "" then
+			-- Empty ids are part of the original ownership set, never a wildcard for a new kind.
+			if (found.run ~= nil and found.run.runId ~= (self._T.expectedRecoveryRunId or ""))
+				or (found.job ~= nil and found.job.jobId ~= (self._T.expectedRecoveryJobId or "")) then
+				self:Fail("EXPLORATION_SLOT_OCCUPIED"); return
+			end
+		end
 		self.Run = found.run
 		self.Job = found.job
+		self._T.entryRunId = self.Run ~= nil and self.Run.runId or ""
+		self._T.entryJobId = self.Job ~= nil and self.Job.jobId or ""
 		if self.Run ~= nil or self.Job ~= nil then
 			log("DE-HOME EXPLORATION_SLOT_CLOSE manual=" .. tostring(self.Run ~= nil) .. " auto=" .. tostring(self.Job ~= nil))
 			self:EndExploration()
@@ -129,6 +152,8 @@ script HeadquartersExplorationEntryLogic extends Logic
 		local context = self:GetContext("default")
 		local bridge = context ~= nil and context.GetBridge() or nil
 		if bridge == nil then self:Fail("LOAD_NOT_READY") return end
+		if self.CleanupSteps >= 6 then self:Fail("EXPLORATION_SLOT_OCCUPIED") return end
+		self.CleanupSteps += 1
 		if self.Run ~= nil then
 			local active = self.Overview.activeRun or {}
 			local version = active.version or self.Run.version or 1
@@ -148,6 +173,9 @@ script HeadquartersExplorationEntryLogic extends Logic
 			if self.Job.state == "SETTLEMENT" then
 				self:BeginRequest("ACK_AUTO")
 				_GameRequestBridgeExplorationLogic:RequestAcknowledgeAutoExploration(bridge, squadId, self.Job.jobId, self.RequestId)
+			elseif self.Job.settlementRecoveryState ~= nil then
+				self:BeginRequest("CLAIM_AUTO")
+				_GameRequestBridgeExplorationLogic:RequestClaimAutoExploration(bridge, squadId, self.Job.jobId, self.RequestId)
 			else
 				self:BeginRequest("CANCEL_AUTO")
 				_GameRequestBridgeExplorationLogic:RequestCancelAutoExploration(bridge, squadId, self.Job.jobId, self.RequestId)
@@ -184,6 +212,10 @@ script HeadquartersExplorationEntryLogic extends Logic
 		self.Overview = {}
 		self.Run = nil
 		self.Job = nil
+		self.CleanupSteps = 0
+		self._T.entryRunId, self._T.entryJobId = "", ""
+		self._T.expectedRecoveryRunId, self._T.expectedRecoveryJobId = "", ""
+		if not _PostSettlementGrowthQueueLogic.Active then self._T.recoveryTicket = nil end
 		local context = self:GetContext("default")
 		if context ~= nil and isvalid(context.ManualButton) then context.ManualButton.Enable = true end
 	end
@@ -196,13 +228,55 @@ script HeadquartersExplorationEntryLogic extends Logic
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
 		if envelope == nil or envelope.clientActionId ~= self.RequestId then return end
 		local expected = { READ = "GetDispatchData", ABANDON = "ManualCommand", ACK_REPLAY = "ManualCommand",
-			CLAIM = "ClaimResult", CANCEL_AUTO = "CancelAuto", ACK_AUTO = "AcknowledgeAuto", VERIFY = "GetDispatchData" }
+			CLAIM = "ClaimResult", CLAIM_AUTO = "ClaimAuto", CANCEL_AUTO = "CancelAuto", ACK_AUTO = "AcknowledgeAuto", VERIFY = "GetDispatchData", RECOVERY_LOAD = "Load" }
 		if event.Action ~= expected[self.Phase] then return end
 		if self.TimeoutId > 0 then _TimerService:ClearTimer(self.TimeoutId) end
 		self.TimeoutId = 0
 		self.RequestId = ""
 		if envelope.ok ~= true then
+			if (self.Phase == "CLAIM" or self.Phase == "CLAIM_AUTO" or self.Phase == "CANCEL_AUTO")
+				and envelope.code == "INVENTORY_FULL" then
+				self:ResetSession()
+				_NoticePopupLogic:ShowNotice({ message = _PresentationCopyCatalogLogic:Text("ui.manual.inventory_full"),
+					reason = "SETTLEMENT_INVENTORY_RECOVERY", onConfirm = function()
+						if self:IsHome() then _UIScreenStateLogic:Navigate("OPEN_WAREHOUSE", "") end
+					end })
+				return
+			end
+			if (self.Phase == "CLAIM" or self.Phase == "CLAIM_AUTO" or self.Phase == "CANCEL_AUTO")
+				and envelope.code == "BLOCKED_USER_CHOICE" then
+				local context = self:GetContext("default")
+				local bridge = context ~= nil and context.GetBridge() or nil
+				if bridge == nil then self:Fail("LOAD_NOT_READY"); return end
+				self:BeginRequest("RECOVERY_LOAD")
+				bridge:RequestLoadCached(self.RequestId, true)
+				return
+			end
 			self:Fail(envelope.code)
+			return
+		end
+		if self.Phase == "RECOVERY_LOAD" then
+			local snapshot = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
+			if snapshot == nil then self:Fail("INVALID_RESPONSE"); return end
+			local runId, jobId = self._T.entryRunId or "", self._T.entryJobId or ""
+			local found = self:FindExploration(snapshot)
+			if (found.run ~= nil and found.run.runId ~= runId) or (found.job ~= nil and found.job.jobId ~= jobId) then
+				self:Fail("EXPLORATION_SLOT_OCCUPIED"); return
+			end
+			self.Phase = "GROWTH"
+			local ticket = _UtilLogic:NewGuid()
+			self._T.recoveryTicket = ticket
+			local started = _PostSettlementGrowthQueueLogic:BeginWithCompletion(snapshot, { Run = function()
+				if self._T.recoveryTicket ~= ticket then return end
+				_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+				self:ResetSession()
+				self._T.expectedRecoveryRunId, self._T.expectedRecoveryJobId = runId, jobId
+				-- Reread the current version and reclaim the same completed settlement; never start a run.
+				self:BeginEntry()
+			end, Cancel = function()
+				if self._T.recoveryTicket == ticket then self._T.recoveryTicket = nil end
+			end })
+			if not started then self:Fail("GROWTH_QUEUE_BUSY") end
 			return
 		end
 		if self.Phase == "READ" or self.Phase == "VERIFY" then
@@ -210,7 +284,16 @@ script HeadquartersExplorationEntryLogic extends Logic
 			if overview == nil then self:Fail("INVALID_RESPONSE") return end
 			if self.Phase == "READ" then self:Present(overview) return end
 			local found = self:FindExploration(overview)
-			if found.run ~= nil or found.job ~= nil then self:Fail("EXPLORATION_SLOT_OCCUPIED") return end
+			if found.run ~= nil or found.job ~= nil then
+				-- ACK may leave a nonterminal run; only continue closing the original visit's slots.
+				if (found.run ~= nil and found.run.runId ~= self._T.entryRunId)
+					or (found.job ~= nil and found.job.jobId ~= self._T.entryJobId) then
+					self:Fail("EXPLORATION_SLOT_OCCUPIED"); return
+				end
+				self.Overview, self.Run, self.Job = overview, found.run, found.job
+				self:EndExploration()
+				return
+			end
 			self:CompleteExit()
 			return
 		end
@@ -224,6 +307,7 @@ script HeadquartersExplorationEntryLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Releases pending timers between Maker sessions.
+		self._T.recoveryTicket = nil
 		self:ResetSession()
 	end
 end

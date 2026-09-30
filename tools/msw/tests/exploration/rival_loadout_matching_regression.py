@@ -180,9 +180,11 @@ class RivalLoadoutMatchingTests(unittest.TestCase):
             77, reference, json.loads(json.dumps(match))['parties'], starts, 8))
         self.assertEqual(again, built)
         ids = []
-        for party_id in built['built']['partyOrder'][1:]:
+        for index, party_id in enumerate(built['built']['partyOrder'][1:]):
             party = self.h.table(built['built']['parties'][party_id])
             original_ids = [x['characterId'] for x in self.h.plain(party.snapshots)]
+            if party.sourceKind != 'USER_SNAPSHOT':
+                self.assertEqual(original_ids, [x['characterId'] for x in match['parties'][index]['combatants']])
             ids.extend(original_ids)
             damaged = self.h.call('ExplorationPartyHpDomainLogic', 'ApplyPartyHpDeltaBp', party, -2500)
             self.assertTrue(damaged.ok, self.h.plain(damaged))
@@ -209,6 +211,9 @@ class RivalLoadoutMatchingTests(unittest.TestCase):
 
     def test_run_party_identity_binding_keeps_player_id_validation(self):
         reference = self.reference(2)
+        duplicated = self.h.plain(self.h.call('ManualExplorationRunDomainLogic', 'SupportBuildRunParties',
+            77, reference, [], ['N1'], 1))
+        self.assertEqual(duplicated, dict(ok=False, code='MEMBER_HP_CHARACTER_ID_DUPLICATE'))
         reference[0].pop('characterId')
         result = self.h.plain(self.h.call('ManualExplorationRunDomainLogic', 'SupportBuildRunParties',
             77, reference, [], ['N1'], 1))

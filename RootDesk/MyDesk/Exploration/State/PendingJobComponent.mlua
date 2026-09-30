@@ -155,7 +155,9 @@ script PendingJobComponent extends Component
 		if lifecycleBefore ~= _HttpService:JSONEncode(data.lifecycle) then
 			changed = true
 		end
-		if _PendingJobMarketOutboxLogic:SupportEnsureBranch(self) then
+		-- Complete the same working copy that holds the job and lifecycle migrations.
+		if data[_PendingJobMarketOutboxLogic.BranchKey] == nil then
+			data[_PendingJobMarketOutboxLogic.BranchKey] = _PendingJobMarketOutboxLogic:BuildDefaultOutbox()
 			changed = true
 		end
 		if changed then

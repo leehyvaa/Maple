@@ -9,8 +9,10 @@ script HeadlessCombatHitPipelineLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void ApplyDerivedDamage(table sourceIn, table targetIn, table effect, table units, table projectiles,
 		table cues, integer tick, table rng, integer basisPoints)
+		-- Derived hits retain defensive rules while their flags suppress offensive proc recursion.
 		local source = sourceIn
 		local target = targetIn
+		if _SharedBossCombatPolicyLogic ~= nil and not _SharedBossCombatPolicyLogic:CanReceiveEffect(source,target,effect) then return end
 		effect = _MonsterSkillV2PassiveLogic:ModifyEffect(source,effect,tick)
 		local lastHitTick = target.lastHitTick or -1000000
 		if _SharedBossCombatPolicyLogic ~= nil then
@@ -28,14 +30,20 @@ script HeadlessCombatHitPipelineLogic extends Logic
 			_HeadlessCombatResultLogic:PushCue(cues, { type = "MISS", tick = tick, basicAttackId = effect.evolutionDerived ~= true and effect.basicAttackId or nil, sourceId = source.id, targetId = target.id })
 			return
 		end
+		local beforeHp = target.hp
+		_MonsterSkillV2PassiveLogic:BeforeHit(source,target,effect,result,units,cues,tick)
+		if effect.v2Execution and not _MonsterSkillV2PassiveLogic:OutsideIsolation(source,target,tick) then result.amount=target.hp end
 		_HeadlessCombatDamageResolutionLogic:ApplyDamageKindHitResult(source, target, effect, units, cues, tick, result)
+		_MonsterSkillV2PassiveLogic:AfterHit(source,target,effect,units,cues,tick,rng,math.max(0,beforeHp-target.hp))
 	end
 
 	@ExecSpace("ServerOnly")
 	method void ApplyDirectHit(table sourceIn, table targetIn, table effect, table units, table projectiles,
 		table cues, integer tick, table rng, integer basisPoints)
+		-- Enforce the shared-boss relation policy before modifiers or procs at every entry point.
 		local source = sourceIn
 		local target = targetIn
+		if _SharedBossCombatPolicyLogic ~= nil and not _SharedBossCombatPolicyLogic:CanReceiveEffect(source,target,effect) then return end
 		effect = _MonsterSkillV2PassiveLogic:ModifyEffect(source,effect,tick)
 		local lastHitTick = target.lastHitTick or -1000000
 		if _SharedBossCombatPolicyLogic ~= nil then

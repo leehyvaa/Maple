@@ -7,7 +7,7 @@ const stop = sec => ({op:'MANA_STOP',sec});
 const control = (sec,kind='STUN') => ({op:'CONTROL',sec,kind});
 const mana = (amount,recipient='NONE',minimum=0) => ({op:'MANA_DRAIN',amount,recipient,minimum});
 const drainRate = (bp,capBp=10000) => ({op:'MANA_DRAIN',bp,capBp});
-const dot = (bp,sec,element='',extra={}) => ({op:'DOT',bp,sec,element,...extra});
+const dot = (bp,sec,element='',extra={}) => ({op:'DOT',bp,sec,element,debuffKind:element==='FIRE'?'BURN':'BLEED',...extra});
 const arm = (kind,sec,extra={}) => ({op:'ARM',kind,sec,target:'SELF',...extra});
 const move = (cells,kind='APPROACH') => ({op:'MOVE',cells,kind,target:'SELF'});
 const cd = (seconds,bp=0,extra={}) => ({op:'COOLDOWN',seconds,bp,...extra});
@@ -63,7 +63,7 @@ add('mon_lava_deep_buffoon_elite',100,[{op:'MANA_DRAIN',bp:1500,capBp:1000,damag
 add('mon_lava_deep_buffoon',90,[stop(.5),cd(-.5,0,{target:'SELF',longest:true})],{damageType:'MAGICAL'});
 add('mon_lava_fire_dog_elite',100,[move(3),dot(800,3,'FIRE')],{targets:4,shape:'LINE'});
 add('mon_lava_pianus_elite',120,[dot(800,3),{op:'BREAK_SHIELD',bp:4000,capAttackBp:10000}]);
-add('invader_g2_scout',0,[dot(800,3,'',{postDeathSec:1})]);
+add('invader_g2_scout',0,[dot(800,3,'',{postDeathSec:1,debuffKind:'DOT'})]);
 add('invader_g2_raider',60,[dot(500,2)],{targets:2,shape:'LINE',range:3,secondaryBp:10500,projectile:true});
 add('invader_g2_elite',0,[{op:'ARM_ALLIES',kind:'NEXT_ACTIVE',sec:4,bp:2000,capAttackBp:4000,targets:3,excludeSelf:true}],{instant:true});
 passive('invader_g4_scout','DOT_HEAL',{reduceBp:2000,healBp:5000,capHpBp:100,interval:1});

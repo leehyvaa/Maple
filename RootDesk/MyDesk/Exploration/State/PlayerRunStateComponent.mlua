@@ -499,6 +499,10 @@ script PlayerRunStateComponent extends Component
 			dungeonTheme = run.dungeonTheme or "", squadId = run.squadId or "",
 			memberIds = run.memberIds or {}, settlementOutcome = run.settlementOutcome or "",
 			injuryCause = run.injuryCause or "NONE", resultReport = _PlayerRunStateClientProjectionSupportLogic:CopyClientSafe(run.resultReport or {}) }
+		if (run.settlementDraftStorageKey or "") ~= "" and data.state ~= "CLAIMED" then
+			-- Publish only the need for a completed settlement recovery, never its private storage key.
+			summaryRun.settlementRecoveryState = type(run.settlement) == "table" and run.settlement.state or "PENDING"
+		end
 		local combat = run.combat or {}
 		summaryRun.combat = { status = combat.status or "PENDING", winner = combat.winner or "",
 			resolutionMode = combat.resolutionMode or "", endTick = combat.endTick or 0 }

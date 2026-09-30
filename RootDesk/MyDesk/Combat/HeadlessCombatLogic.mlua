@@ -452,6 +452,7 @@ script HeadlessCombatLogic extends Logic
 		table encounter, integer seed, string winner, integer endTick, integer basisPoints, integer maxTicks)
 		-- Builds the server-authoritative public battle summary consumed by replay and report projectors.
 		local partyStates = {}
+		local rivalStates = encounter.rivalCombatants ~= nil and {} or nil
 		local partyDamageDealt = 0
 		local partyDamageTaken = 0
 		local partyPrevented = 0
@@ -482,6 +483,10 @@ script HeadlessCombatLogic extends Logic
 				partyPrevented += unit.prevented or 0
 				partyHealing += unit.healingDone or 0
 				partyProtectionDone += unit.protectionDone or 0
+			elseif unit.team == "MONSTER" and unit.isRivalCharacter == true and not unit.isSkillObstacle then
+				local hpBp = math.floor(math.max(0, unit.hp) * basisPoints / math.max(1, unit.maxHp))
+				table.insert(rivalStates, { characterId = unit.characterId,
+					hp = unit.hp, maxHp = unit.maxHp, hpBp = hpBp })
 			end
 		end
 		local droppedCues = _HeadlessCombatResultLogic:GetDroppedCueCount()
@@ -543,7 +548,8 @@ script HeadlessCombatLogic extends Logic
 			bossUnitCount = bossUnitCount, bossDamageDealt = bossDamageDealt,
 			bossHpRemaining = bossHpRemaining, bossMaxHpTotal = bossMaxHpTotal,
 			bossContributionBp = bossContributionBp,
-			partyStates = partyStates, partyDamageDealt = partyDamageDealt, partyDamageTaken = partyDamageTaken,
+			partyStates = partyStates, rivalStates = rivalStates,
+			partyDamageDealt = partyDamageDealt, partyDamageTaken = partyDamageTaken,
 			partyPrevented = partyPrevented, partyHealing = partyHealing,
 			partyProtectionDone = partyProtectionDone,
 			cues = cues,

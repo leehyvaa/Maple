@@ -2,6 +2,109 @@
 script MonsterSkillV2EffectLogic extends Logic
 
 	@ExecSpace("ServerOnly")
+	method string StatDebuffKind(string field, number amount)
+		-- Polarity belongs to the effect, never to the caster's identity.
+		if field == "v2HealingReductionBp" then return amount>0 and "HEAL_REDUCTION" or "" end
+		if amount>=0 then return "" end
+		local kinds={v2MoveSpeedBp="SLOW",v2AttackSpeedBp="ATTACK_SPEED_DOWN",v2ProjectileSpeedBp="PROJECTILE_SPEED_DOWN",
+			attack="ATTACK_DOWN",magic="MAGIC_DOWN",physicalReductionBp="PHYSICAL_DEFENSE_DOWN",magicReductionBp="MAGIC_DEFENSE_DOWN",
+			v2SkillDamageBp="SKILL_DAMAGE_DOWN",naturalManaRateBp="MANA_REGEN_DOWN",rangeCells="RANGE_DOWN"}
+		return kinds[field] or field
+	end
+
+	@ExecSpace("ServerOnly")
+	method string DotDebuffKind(table operation)
+		-- Explicit semantic tags cover non-elemental bleeding and magical damage-over-time marks.
+		return operation.debuffKind or (operation.element == "FIRE" and "BURN" or "DOT")
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer CountDebuffKinds(table target, table units, integer tick)
+		-- Different harmful types count once, even when several casters apply the same slow or poison.
+		local kinds={}
+		local statusKinds={STUN="STUN",SLOW="SLOW",WEAKEN="DAMAGE_DOWN",BLEED="BLEED",POISON="POISON",
+			BURN="BURN",VULNERABLE="VULNERABLE",MANA_SEAL="MANA_SEAL",V2_ROOT="ROOT"}
+		for key,status in pairs(target.statuses or {}) do
+			if status.eventSource == true or (status.expireTick or 0)>tick then
+				local id=status.id or key local kind=statusKinds[id]
+				if kind ~= nil then kinds[kind]=true
+				elseif (id == "TEMP_DAMAGE_DONE" or id == "TEMP_HEALING_DONE" or id == "TEMP_DAMAGE_REDUCTION")
+					and (status.valueBp or status.magnitudeBp or 0)<0 then kinds[id]=true
+				elseif id == "TEMP_DAMAGE_TAKEN" and (status.valueBp or status.magnitudeBp or 0)>0 then kinds.VULNERABLE=true end
+			end
+		end
+		for _,buff in pairs(target.uniqueTimedBonuses or {}) do
+			if (buff.expireTick or 0)>tick then
+				for field,amount in pairs(buff.bonuses or {}) do local kind=self:StatDebuffKind(field,amount) if kind ~= "" then kinds[kind]=true end end
+			end
+		end
+		for _,mark in pairs(target.v2Marks or {}) do
+			if (mark.expireTick or 0)>tick then
+				if mark.kind == "DOT" then kinds[self:DotDebuffKind(mark.op)]=true
+				elseif mark.kind == "ALLY_DAMAGE" then kinds.VULNERABLE=true
+				elseif mark.kind == "NEXT_ACTIVE_DOWN" or mark.kind == "CAST_RECOIL" then kinds[mark.kind]=true end
+			end
+		end
+		if (target.naturalManaStopUntil or 0)>tick then kinds.MANA_REGEN_STOP=true end
+		for _,source in ipairs(units or {}) do
+			if source.alive and source.hp>0 then
+				for _,state in ipairs(source.evolutions or (source.evolution ~= nil and {source.evolution} or {})) do
+					local owned=(state.owned or {})[target.id] local family=state.rule.behaviorKey or state.rule.family
+					if owned ~= nil then
+						if (owned.stacks or 0)>0 and (owned.expire or 0)>tick and (family == "ignition" or family == "venom") then kinds[family == "ignition" and "BURN" or "POISON"]=true end
+						if family == "frost" and (owned.slowUntil or 0)>tick and (state.rule.parameters.slowBp or 0)>0 then kinds.SLOW=true end
+					end
+				end
+			end
+		end
+		local count=0 for _,_ in pairs(kinds) do count=count+1 end return count
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ExtendDebuff(table ctx, table target, table op)
+		-- Extend one live burn, bleed or slow, capped against its original full duration.
+		local entries={}
+		for key,mark in pairs(target.v2Marks or {}) do
+			local kind=mark.kind == "DOT" and self:DotDebuffKind(mark.op) or ""
+			if (kind == "BURN" or kind == "BLEED") and mark.expireTick>ctx.tick then
+				table.insert(entries,{key="DOT:"..key,row=mark,field="expireTick",start=mark.op.startedTick,original=mark.op.originalExpireTick})
+			end
+		end
+		for key,status in pairs(target.statuses or {}) do
+			local kind=status.id or key
+			if (kind == "BURN" or kind == "BLEED" or kind == "SLOW") and status.eventSource ~= true and status.expireTick>ctx.tick then
+				table.insert(entries,{key="STATUS:"..key,row=status,field="expireTick",start=status.startedTick,original=status.originalExpireTick})
+			end
+		end
+		for key,buff in pairs(target.uniqueTimedBonuses or {}) do
+			if ((buff.bonuses or {}).v2MoveSpeedBp or 0)<0 and buff.expireTick>ctx.tick then
+				table.insert(entries,{key="STAT:"..key,row=buff,field="expireTick",start=buff.startedTick,original=buff.originalExpireTick})
+			end
+		end
+		for _,source in ipairs(ctx.units or {}) do
+			if source.alive and source.hp>0 then
+				for _,state in ipairs(source.evolutions or (source.evolution ~= nil and {source.evolution} or {})) do
+					local owned=(state.owned or {})[target.id] local family=state.rule.behaviorKey or state.rule.family
+					if owned ~= nil then
+						local key="UNIQUE:"..source.id..":"..state.rule.stageSkillId
+						if family == "ignition" and (owned.stacks or 0)>0 and (owned.expire or 0)>ctx.tick then
+							table.insert(entries,{key=key,row=owned,field="expire",start=owned.startedTick,original=owned.originalExpireTick})
+						elseif family == "frost" and (owned.slowUntil or 0)>ctx.tick and (state.rule.parameters.slowBp or 0)>0 then
+							table.insert(entries,{key=key,row=owned,field="slowUntil",start=owned.slowStartedTick,original=owned.originalSlowUntil})
+						end
+					end
+				end
+			end
+		end
+		table.sort(entries,function(a,b) return a.key<b.key end)
+		local entry=entries[1]
+		if entry ~= nil and entry.start ~= nil and entry.original ~= nil then
+			local cap=entry.start+math.floor((entry.original-entry.start)*op.capBp/10000)
+			entry.row[entry.field]=math.min(cap,entry.row[entry.field]+_MonsterSkillV2CombatLogic:Ticks(op.seconds))
+		end
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean Lock(table target, string key, integer tick, number seconds)
 		-- Same-skill reapplication limits are per recipient, independent of the caster.
 		target.v2Locks=target.v2Locks or {}
@@ -135,6 +238,7 @@ script MonsterSkillV2EffectLogic extends Logic
 		-- Execute a reviewed operation; all timing is relative to actual impact or legal instant cast.
 		local combat=_MonsterSkillV2CombatLogic
 		local target=op.target == "SELF" and ctx.source or victim
+		if _SharedBossCombatPolicyLogic ~= nil and not _SharedBossCombatPolicyLogic:CanReceiveEffect(ctx.source,target,{kind="V2_OPERATION"}) then return end
 		if op.op == "STAT" then
 			combat:Stat(ctx,target,op.field,op.bp,op.sec,op.suffix or "")
 		elseif op.op == "SHIELD" then
@@ -244,17 +348,7 @@ script MonsterSkillV2EffectLogic extends Logic
 			end
 		elseif op.op == "ERODE_DEFENSE" then self:Erode(target,op.seconds,true,ctx.tick)
 		elseif op.op == "EXTEND_DEBUFF" then
-			local keys={}
-			for key,mark in pairs(target.v2Marks or {}) do if mark.kind == "DOT" then table.insert(keys,key) end end
-			table.sort(keys)
-			if keys[1] ~= nil then
-				local mark=target.v2Marks[keys[1]] local data=mark.op
-				mark.expireTick=math.min(mark.expireTick+combat:Ticks(op.seconds),data.startedTick+(data.originalExpireTick-data.startedTick)*op.capBp/10000)
-			elseif target.statuses.SLOW ~= nil then
-				local slow=target.statuses.SLOW
-				slow.v2ExtendCap=slow.v2ExtendCap or slow.expireTick+(slow.expireTick-ctx.tick)*.2
-				slow.expireTick=math.min(slow.v2ExtendCap,slow.expireTick+combat:Ticks(op.seconds))
-			end
+			self:ExtendDebuff(ctx,target,op)
 		else log_error("DE-MONSTER-V2 UNKNOWN_OP "..tostring(op.op)) end
 	end
 end

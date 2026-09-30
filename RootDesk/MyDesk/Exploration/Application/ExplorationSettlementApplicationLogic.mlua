@@ -263,6 +263,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 		local data = prepared.data
 		if data.run.pendingBattle ~= nil then return runState:Failure("BATTLE_REPLAY_PENDING", data.version) end
 		local result = nil
+		local pendingRuntimeData, previousDraftKey = nil, ""
 		if prepared.duplicate then
 			characters:ClearRunLock(runId)
 			result = runState:Success(data.run, data.version, false)
@@ -305,7 +306,14 @@ script ExplorationSettlementApplicationLogic extends Logic
 					})
 				if not settlement.ok then
 					if data.run.storageModel == "EPHEMERAL_RUN_V1" then
-						local draftKey = "manual-settlement-draft:" .. runId
+						previousDraftKey = data.run.settlementDraftStorageKey or ""
+						local draftPrefix = "manual-settlement-draft:" .. runId
+						local revision = 0
+						if string.sub(previousDraftKey, 1, string.len(draftPrefix) + 2) == draftPrefix .. ":r" then
+							revision = tonumber(string.sub(previousDraftKey, string.len(draftPrefix) + 3)) or 0
+						end
+						-- Never overwrite the draft referenced by the currently committed account header.
+						local draftKey = draftPrefix .. ":r" .. tostring(revision + 1)
 						data.run.settlementDraftStorageKey = draftKey
 						local savedDraft = _SharedEndgameStorageLogic:SaveUserJson(owner, draftKey,
 							{ schemaVersion = 1, runData = data })
@@ -313,7 +321,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 							_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
 							return runState:Failure("SETTLEMENT_DRAFT_SAVE_FAILED", data.version)
 						end
-						runState:ReplaceEphemeralRuntimeData(runId, data)
+						pendingRuntimeData = data
 						local header = runState:BuildEphemeralHeader(data, data.run.currentMode or "MANUAL",
 							data.run.originMode or "MANUAL", data.run.transferOperationId or "", data.run.headerRevision or 1)
 						if header == nil then
@@ -409,6 +417,14 @@ script ExplorationSettlementApplicationLogic extends Logic
 			result.reportFacts = nil
 			log_error("DE-PH1 SETTLEMENT_ACK_SAVE_FAILED run=" .. runId)
 				else
+					if pendingRuntimeData ~= nil then
+						-- Account commit owns publication. A failed/unknown save retains the old RAM and draft.
+						runState:ReplaceEphemeralRuntimeData(runId, pendingRuntimeData)
+						if previousDraftKey ~= "" and previousDraftKey ~= pendingRuntimeData.run.settlementDraftStorageKey then
+							local removedPrevious = _SharedEndgameStorageLogic:DeleteUserJson(owner, previousDraftKey)
+							if not removedPrevious.ok then log_warning("DE-EPHEMERAL OLD_MANUAL_DRAFT_DELETE_DEFERRED run=" .. runId) end
+						end
+					end
 					if result.ephemeral == true then runState:FinalizeEphemeralSettlement(runId) end
 					if (result.settlementDraftStorageKey or "") ~= "" then
 						local removed = _SharedEndgameStorageLogic:DeleteUserJson(owner, result.settlementDraftStorageKey)
@@ -472,7 +488,14 @@ script ExplorationSettlementApplicationLogic extends Logic
 				self:RevertAutoJobToClaimable(job, claimableVersion, transitionCount)
 				if settled.code == "BLOCKED_USER_CHOICE" then
 					if job.storageModel == "EPHEMERAL_RUN_V1" then
-						local draftKey = "auto-settlement-draft:" .. jobId
+						local previousDraftKey = job.settlementDraftStorageKey or ""
+						local draftPrefix = "auto-settlement-draft:" .. jobId
+						local revision = 0
+						if string.sub(previousDraftKey, 1, string.len(draftPrefix) + 2) == draftPrefix .. ":r" then
+							revision = tonumber(string.sub(previousDraftKey, string.len(draftPrefix) + 3)) or 0
+						end
+						-- The committed header must keep its original draft until the account save succeeds.
+						local draftKey = draftPrefix .. ":r" .. tostring(revision + 1)
 						local savedDraft = _SharedEndgameStorageLogic:SaveUserJson(owner, draftKey, {
 							schemaVersion = 1, jobId = jobId, run = simulationResult.run,
 							frozenSnapshot = simulationResult.frozenSnapshot, simulation = simulationResult.simulation })
@@ -482,6 +505,8 @@ script ExplorationSettlementApplicationLogic extends Logic
 								refreshed = refreshed }
 						end
 						job.settlementDraftStorageKey = draftKey
+						domains.pendingAutoRuntimeJob = _MasterDataValueLogic:CopyJsonSafe(job)
+						domains.previousAutoDraftKey = previousDraftKey
 					end
 					pending:ReplaceData(data)
 					return { result = { ok = false, code = settled.code, mutated = true, job = job }, refreshed = refreshed }
@@ -507,11 +532,15 @@ script ExplorationSettlementApplicationLogic extends Logic
 				local pending = owner:GetComponent("script.PendingJobComponent")
 					local runtime = pending ~= nil
 						and _PendingJobSupportLogic:SupportGetEphemeralAutoRuntime(pending:BuildSupportHandle(), job.jobId) or nil
-				if runtime == nil and (job.settlementDraftStorageKey or "") ~= "" then
+				if (job.settlementDraftStorageKey or "") ~= "" then
 					local loaded = _SharedEndgameStorageLogic:LoadUserJson(owner, job.settlementDraftStorageKey)
 					if loaded.ok and type(loaded.value) == "table" and loaded.value.jobId == job.jobId
 						and type(loaded.value.run) == "table" and type(loaded.value.frozenSnapshot) == "table"
 						and type(loaded.value.simulation) == "table" then durableDraft = loaded.value end
+					if durableDraft == nil then
+						self:RevertAutoJobToClaimable(job, claimableVersion, transitionCount)
+						return { ok = false, result = { ok = false, code = "SETTLEMENT_DRAFT_LOAD_FAILED", mutated = false, job = job } }
+					end
 				end
 				if runtime == nil and durableDraft == nil then
 					self:RevertAutoJobToClaimable(job, claimableVersion, transitionCount)
@@ -704,7 +733,17 @@ script ExplorationSettlementApplicationLogic extends Logic
 				result.mutated = false
 				result.job = nil
 				log_error("DE-PERSIST MUTATION_ACK_FAILED domain=PendingJobs")
-				elseif result.ok then
+				else
+					if domains.pendingAutoRuntimeJob ~= nil then
+						local runtime = _PendingJobSupportLogic:SupportGetEphemeralAutoRuntime(pending:BuildSupportHandle(), jobId)
+						if runtime ~= nil then runtime.job = domains.pendingAutoRuntimeJob end
+						local previousDraftKey = domains.previousAutoDraftKey or ""
+						if previousDraftKey ~= "" and previousDraftKey ~= domains.pendingAutoRuntimeJob.settlementDraftStorageKey then
+							local removedPrevious = _SharedEndgameStorageLogic:DeleteUserJson(owner, previousDraftKey)
+							if not removedPrevious.ok then log_warning("DE-EPHEMERAL OLD_AUTO_DRAFT_DELETE_DEFERRED job=" .. jobId) end
+						end
+					end
+					if result.ok then
 						if ephemeralResult then
 							_PendingJobSupportLogic:SupportRemoveEphemeralAutoRuntime(pending:BuildSupportHandle(), jobId)
 					end
@@ -714,6 +753,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 					end
 					if combined then log("DE-P2 FACTS_COMMITTED_WITH_AUTO_SETTLEMENT")
 				else _GameplayFactOutboxLogic:Drain(owner) end
+				end
 			end
 		elseif payloadChanged then
 			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)

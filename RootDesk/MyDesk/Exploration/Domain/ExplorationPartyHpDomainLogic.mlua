@@ -444,6 +444,14 @@ script ExplorationPartyHpDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ApplyRivalBattleResult(table party, table battle)
+		-- Uses the same exact-ID validation for enemy HP; saved results without it retain legacy behavior.
+		if type(battle) ~= "table" then return { ok = false, code = "MEMBER_HP_BATTLE_RESULT_INVALID" } end
+		if battle.rivalStates == nil then return { ok = true, code = "LEGACY_NO_RIVAL_HP" } end
+		return self:ApplyBattleResult(party, { partyStates = battle.rivalStates }, nil)
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildOrderedMemberHpSummary(table party)
 		-- Returns an ordered non-identifying projection or an explicit validation failure.
 		local plan = self:BuildPartyHpPlan(party, false, nil)

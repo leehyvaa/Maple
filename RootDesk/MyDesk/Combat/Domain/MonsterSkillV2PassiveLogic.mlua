@@ -57,11 +57,13 @@ script MonsterSkillV2PassiveLogic extends Logic
 		-- Consume exactly one hostile projectile. Reflected damage is derived and cannot reflect again.
 		local arm=(target.v2Arms or {}).PROJECTILE_REFLECT
 		if arm == nil or arm.charges<=0 or tick>=arm.expireTick or source.team == target.team then return false end
+		if _SharedBossCombatPolicyLogic ~= nil and not _SharedBossCombatPolicyLogic:IsHostile(source,target) then return false end
 		arm.charges=arm.charges-1
 		local effect=_MasterDataValueLogic:CopyValue(projectile.impact or {})
 		if effect.kind == "MONSTER_STRIKE" then
 			local p=effect.parameters or {}
-			effect={kind="DAMAGE",coefficientBp=p.coefficientBp or 0,damageType=p.damageType or "PHYSICAL",
+			local rule=p.v2 or {}
+			effect={kind="DAMAGE",coefficientBp=math.floor((rule.coefficientBp or p.coefficientBp or 0)/(rule.hits or 1)),damageType=p.damageType or "PHYSICAL",
 				forcedCriticalBp=(p.v2 or {}).forcedCriticalBp}
 		end
 		local result=_HeadlessCombatEffectLogic:ResolveDamageKindModifiers(source,target,effect,rng,10000)

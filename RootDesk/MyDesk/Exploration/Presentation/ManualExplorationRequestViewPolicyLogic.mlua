@@ -133,7 +133,8 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 		if operation == "ManualRunDetail" and string.sub(loadKind, 1, string.len("DETAIL:")) == "DETAIL:" then
 			loadKind = string.sub(loadKind, string.len("DETAIL:") + 1)
 		end
-		if loadKind == "CANCEL_RECOVERY" and (active.state == "CLAIMED" or active.state == "NONE") then
+		-- Only the explicit INITIAL entry can create a new paid run after an empty read.
+		if loadKind ~= "INITIAL" and (active.state == "CLAIMED" or active.state == "NONE") then
 			plan.clearTimers = true
 			state.sessionActive = false
 			state.run = nil
@@ -143,7 +144,7 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 			state.pendingMoveTo = ""
 			state.pendingCommandResult = nil
 			plan.screenEnabled = false
-			plan.navigateAction = "OPEN_DUNGEON_EXPEDITION"
+			plan.navigateAction = loadKind == "ABANDON_RECOVERY" and "OPEN_PRODUCT_HOME" or "OPEN_DUNGEON_EXPEDITION"
 			plan.navigatePayload = ""
 			log("DE-MANUAL CANCEL_RECOVERED state=" .. tostring(active.state) .. " version=" .. tostring(active.version))
 			return plan
@@ -215,7 +216,8 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 			state.pendingMoveTo = ""
 			state.pendingCommandResult = nil
 			state.requestPhase = self:LoadingPhase(
-				timedOutCommand == "CANCEL_RUN" and "CANCEL_RECOVERY" or "TIMEOUT_RECOVERY")
+				timedOutCommand == "ABANDON_RUN" and "ABANDON_RECOVERY"
+					or (timedOutCommand == "CANCEL_RUN" and "CANCEL_RECOVERY" or "TIMEOUT_RECOVERY"))
 			state.requestDeadline = state.now + state.requestTimeoutSeconds
 			plan.status = _PresentationCopyCatalogLogic:Text("ui.manual.002")
 			state.pendingRequestId = ""
@@ -224,7 +226,7 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 		else
 			local loadKind = self:GetLoadingKind(state.requestPhase)
 			if string.sub(loadKind or "", 1, string.len("DETAIL:")) == "DETAIL:" then
-				state.requestPhase = self:LoadingPhase("TIMEOUT_RECOVERY")
+				state.requestPhase = self:LoadingPhase(string.sub(loadKind, string.len("DETAIL:") + 1))
 				state.pendingRequestId = ""
 				state.requestDeadline = state.now + state.requestTimeoutSeconds
 				plan.status = _PresentationCopyCatalogLogic:Text("ui.manual.002")

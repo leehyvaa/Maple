@@ -251,6 +251,12 @@ script SettlementLogic extends Logic
 			settlement.state = "GRANT_INVENTORY"
 			log("DE-SETTLEMENT INVENTORY_RETRY settlement=" .. tostring(settlement.settlementId or ""))
 		end
+		if settlement.state == "BLOCKED_USER_CHOICE" then
+			if characters == nil then return { ok = false, code = "BLOCKED_USER_CHOICE", settlement = settlement } end
+			-- Recheck current choices at the original gate, without replaying inventory, currency or XP.
+			settlement.state = "CREATE_LEVELUP_OFFERS"
+			log("DE-SETTLEMENT CHOICE_RECHECK settlement=" .. tostring(settlement.settlementId or ""))
+		end
 		local guard = 0
 		local settlementGuardLimit = _ResourceEconomyCatalogLogic:GetSettlementNumber("SETTLEMENT_GUARD_LIMIT")
 		while settlement.state ~= "COMPLETE"

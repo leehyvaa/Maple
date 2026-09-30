@@ -225,6 +225,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		if ctx.tick >= state.expire then state.stacks = 0 end
 		state.stacks = math.min(p.stackMax,state.stacks+count)
 		state.expire = ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.durationSec)
+		state.startedTick=ctx.tick state.originalExpireTick=state.expire
 		state.magic = ctx.source.magic
 		state.rootActionId = ctx.rootActionId or ctx.source.evolution.lastAction
 		if state.nextTick <= ctx.tick then state.nextTick=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(1) end
@@ -238,6 +239,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		local p = ctx.source.evolution.rule.parameters
 		local state = self:Owned(ctx.source,target)
 		state.slowUntil = ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.slowSec)
+		state.slowStartedTick=ctx.tick state.originalSlowUntil=state.slowUntil
 		if p.slowBp > 0 then self:Cue(ctx,target,"SLOW") end
 		if p.coldMax <= 0 then return end
 		if ctx.tick >= state.expire then state.stacks=0 end
@@ -524,8 +526,18 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean ReplayAllowed(table effect)
+		-- Reject live V2 movement, channels and support operations before arming a replay.
 		if effect ~= nil and effect.kind == "MONSTER_STRIKE" then
 			local p = effect.parameters or {}
+			local rule=p.v2
+			if rule ~= nil then
+				if (rule.channelSec or 0)>0 then return false end
+				for _,op in ipairs(rule.ops or {}) do
+					if op.op == "MOVE" or op.op == "PUSH" or op.op == "PULL" or op.op == "OBSTACLE"
+						or op.op == "HEAL_ALLIES" or op.op == "PULSE" or op.op == "BOMB" or op.op == "AREA"
+						or op.op == "ISOLATE" then return false end
+				end
+			end
 			return (p.coefficientBp or 0)>0 and p.support == nil and p.knockback ~= true and p.movement ~= true
 		end
 		-- Strict allowlist: no healing, movement, channels, summons, or effect-generated recursion.
@@ -635,7 +647,9 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 						status.nextTick=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(1)
 						local magic=unit.magic unit.magic=status.magic or magic
 						ctx.rootActionId=(status.rootActionId or unit.id)..":dot:"..target.id..":"..tostring(ctx.tick)
+						ctx.effectOverride={v2Dot=true}
 						self:Damage(ctx,target,p.dotBp*status.stacks,"MAGICAL",_UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(rule)=="ignition" and "FIRE" or "EARTH",0)
+						ctx.effectOverride=nil
 						unit.magic=magic ctx.rootActionId=nil
 						if target.hp<=0 and _UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(rule)=="ignition" then self:SpreadFire(ctx,target) end
 					end

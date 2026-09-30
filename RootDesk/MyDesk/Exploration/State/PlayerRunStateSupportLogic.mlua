@@ -1014,6 +1014,8 @@ script PlayerRunStateSupportLogic extends Logic
 		if rivalParty == nil then return { ok = false, code = "RIVAL_PLUNDER_PARTY_MISSING" } end
 		local hpResult = _ExplorationPartyHpDomainLogic:ApplyBattleResult(playerParty, replay, nil)
 		if not hpResult.ok then return hpResult end
+		local rivalHpResult = _ExplorationPartyHpDomainLogic:ApplyRivalBattleResult(rivalParty, replay)
+		if not rivalHpResult.ok then return rivalHpResult end
 		transactionRun.combat = { status = "COMPLETE", winner = replay.winner, resolutionMode = replay.resolutionMode or "HEADLESS_FULL", resolutionRuleVersion = replay.simRuleVersion or "", endTick = replay.endTick, rngDrawIndex = replay.rngDrawIndex }
 		transactionRun.winner = replay.winner
 		local themeResult = _ExplorationResourceDeltaDomainLogic:ApplyThemeActionResult(playerParty, _DungeonExplorationRulesLogic:ApplyThemeAction(playerParty, transactionRun.dungeonTheme or "", "COMBAT_END"))

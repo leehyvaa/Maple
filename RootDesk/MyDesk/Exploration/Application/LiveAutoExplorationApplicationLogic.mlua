@@ -120,6 +120,7 @@ script LiveAutoExplorationApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table Execute(Entity owner, string jobId, string command, string argument, integer expectedVersion, string clientActionId)
+		-- Keeps progress in RAM and sends only projected run/league data at terminal settlement.
 		if _RequestPayloadCodecLogic ~= nil then
 			local validation = _RequestPayloadCodecLogic:ValidateExplorationCommand(command, argument)
 			if not validation.ok then
@@ -166,6 +167,7 @@ script LiveAutoExplorationApplicationLogic extends Logic
 						rewardMode = headerJob.rewardMode or "STANDARD", pendingBattleId = "",
 						winner = "PENDING", combat = { status = "COMPLETE" }, resultReport = headerJob.result.report or {}
 					}
+					completedRun = owner:GetComponent("script.PlayerRunStateComponent"):BuildClientRun(completedRun)
 					local complete = _ExplorationResultCodecLogic:Result({ ok = true, code = "OK", run = completedRun,
 						version = headerJob.version or expectedVersion, liveAuto = true, takeoverRequested = false,
 						autoFinished = true })
@@ -248,13 +250,19 @@ script LiveAutoExplorationApplicationLogic extends Logic
 						-- An auto league entry scores inside the same terminal step; there is no later resume.
 						local league = _LeagueApplicationLogic:SettleAutoMatch(owner, jobId, settledJob,
 							"ephemeral-auto-settle:" .. clientActionId)
-						if not league.ok then
+						if league.ok and league.league ~= nil then
+							settledPayload.league = league.league
+							settled.payloadJson = _HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(settledPayload))
+							log("DE-LEAGUE AUTO_TERMINAL_ATTACHED job=" .. tostring(jobId))
+						elseif not league.ok then
 							log_warning("DE-LEAGUE AUTO_SETTLE_SKIPPED job=" .. tostring(jobId) .. " code=" .. tostring(league.code))
 						end
 					end
 					terminalRun.state = "CLAIMED"
 					terminalRun.version = settled.version or job.version
 					terminalRun.pendingBattle = nil
+					terminalRun.combat = { status = "COMPLETE" }
+					terminalRun = owner:GetComponent("script.PlayerRunStateComponent"):BuildClientRun(terminalRun)
 					local response = _ExplorationResultCodecLogic:Result({ ok = true, code = settled.code or "OK",
 						run = terminalRun, version = settled.version or job.version, liveAuto = true,
 						autoFinished = true, autoSettled = true,

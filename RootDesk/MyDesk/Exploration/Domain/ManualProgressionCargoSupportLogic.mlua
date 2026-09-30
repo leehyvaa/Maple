@@ -686,6 +686,39 @@ script ManualProgressionCargoSupportLogic extends Logic
 	method table MaterializeBossRewards(table run)
 		if run == nil or run.manual == nil or run.manual.carriedItemRuleVersion ~= "manual-carried-items-v1" then return { ok = true, code = "OK", added = 0 } end
 		local environment = run.manual.environment or {}
+		-- Shared mode authorizes rewards by the exact boss receipt, never by global summary flags.
+		if (run.manual.rules or {}).bossCombatMode == "SHARED_INCREMENTAL_V1" then
+			local grade = _SettlementRewardPolicyLogic:NormalizeProgressionGrade(run.dungeonGrade or run.manual.dungeonGrade or "LOW")
+			local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")
+			local themeId = self:ResolveRunThemeId(run)
+			local ids, added = {}, 0
+			for id, _ in pairs(environment.bossEncounters or {}) do table.insert(ids, id) end
+			table.sort(ids)
+			for _, id in ipairs(ids) do
+				local receipt = environment.bossEncounters[id].settlementReceipt
+				if receipt ~= nil and receipt.bossInstanceId == id
+					and (receipt.bossKind == "MAIN" or receipt.bossKind == "HIDDEN") then
+					local role = receipt.bossKind == "HIDDEN" and "HIDDEN_BOSS" or "BOSS"
+					for _, row in ipairs(receipt.rows or {}) do
+						local party = (run.manual.parties or {})[row.partyId]
+						if party ~= nil and row.eligible == true then
+							local items = {}
+							local salt = "boss-equipment:" .. id .. ":" .. tostring(row.partyId)
+							_SettlementRewardPolicyLogic:AppendEquipmentDropFor({ items = items, run = run, grade = grade,
+								retainedBp = basisPoints, salt = salt, themeId = themeId, sourceRole = role })
+							if #items > 0 then items[1].dropKey = salt end
+							_SettlementRewardPolicyLogic:AppendBossEssenceDrop({ items = items, run = run, grade = grade,
+								retainedBp = basisPoints, salt = "boss-essence:" .. id .. ":" .. tostring(row.partyId),
+								themeId = themeId, sourceRole = role })
+							local stored = self:StoreCarriedProgressionItems(party, items, "boss:" .. id .. ":" .. tostring(row.partyId))
+							if not stored.ok then return stored end
+							added += stored.added or 0
+						end
+					end
+				end
+			end
+			return { ok = true, code = "OK", added = added }
+		end
 		if environment.bossDefeated ~= true and environment.hiddenBossDefeated ~= true then return { ok = true, code = "OK", added = 0 } end
 		local grade = _SettlementRewardPolicyLogic:NormalizeProgressionGrade(run.dungeonGrade or run.manual.dungeonGrade or "LOW")
 		local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")

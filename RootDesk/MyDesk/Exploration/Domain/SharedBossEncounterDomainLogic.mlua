@@ -407,6 +407,10 @@ script SharedBossEncounterDomainLogic extends Logic
 		if runtime == nil then return end
 		local info = encounter.participantsByParty[party.partyId]
 		if info == nil then return end
+		-- A retry of this participation must not initialize or spawn its members twice.
+		for _, unit in ipairs(runtime.units or {}) do
+			if unit.participationId == info.participationId then return end
+		end
 		local snapshots = party.snapshots or {}
 		if _ExplorationPartyHpDomainLogic ~= nil then
 			local plan = _ExplorationPartyHpDomainLogic:BuildCombatSnapshots(party, snapshots)
@@ -438,6 +442,15 @@ script SharedBossEncounterDomainLogic extends Logic
 				})
 			end
 		end
+		-- Match initial battle setup on the new cohort only; never reset the shared runtime.
+		if _PlacementCombatGridLogic ~= nil then
+			_PlacementCombatGridLogic:InitializeUnits(built, snapshots)
+		end
+		for _, unit in ipairs(built) do
+			if _MonsterSkillCombatLogic ~= nil then _MonsterSkillCombatLogic:Initialize(unit) end
+			if _PlacementCombatManaLogic ~= nil then _PlacementCombatManaLogic:Initialize(unit) end
+			if _MonsterSkillV2CombatLogic ~= nil then _MonsterSkillV2CombatLogic:Initialize(unit) end
+		end
 		local memberIndex = 0
 		for _, unit in ipairs(built) do
 			if unit.team == "PARTY" then
@@ -448,6 +461,12 @@ script SharedBossEncounterDomainLogic extends Logic
 				unit.id = info.participationId .. ":" .. tostring(memberIndex)
 				unit.joinOrder = info.joinOrder
 				unit.spawnTick = runtime.currentTick or 0
+				-- Initial deadlines are relative to entrance, not to the first party's battle start.
+				unit.naturalManaLastTick = unit.naturalManaLastTick ~= nil and unit.spawnTick or nil
+				if unit.nextNaturalManaTick ~= nil then unit.nextNaturalManaTick += unit.spawnTick end
+				if unit.nextPassiveHealTick ~= nil then unit.nextPassiveHealTick += unit.spawnTick end
+				if unit.nextCellMoveTick ~= nil then unit.nextCellMoveTick += unit.spawnTick end
+				if unit.v2LastTick ~= nil then unit.v2LastTick = unit.spawnTick end
 				for _, status in pairs(unit.statuses or {}) do
 					if status.eventSource == true then
 						status.expireTick += unit.spawnTick
@@ -1124,6 +1143,8 @@ script SharedBossEncounterDomainLogic extends Logic
 		if not isDefeated and run.sharedBossFailSettlement ~= true then
 			return { ok = false, code = "BOSS_ALIVE" }
 		end
+		-- Combat is finished, but cargo settlement may need another authority step.
+		if isDefeated then encounter.settlementPending = true end
 		local priorSnapshot = nil
 		if _MasterDataValueLogic ~= nil then
 			priorSnapshot = _MasterDataValueLogic:CopyValue({ parties = run.parties, environment = run.environment, encounter = encounter })
@@ -1270,6 +1291,17 @@ script SharedBossEncounterDomainLogic extends Logic
 			end
 		end
 
+		encounter.settlementReceipt = {
+			defeatEventId = defeatEventId or ("defeat:" .. bossInstanceId),
+			bossInstanceId = bossInstanceId,
+			bossKind = encounter.bossKind,
+			rows = rows,
+			crystalAllocations = crystalAllocations,
+			manaStoneAllocations = manaStoneAllocations,
+			hiddenAllocations = hiddenAllocations,
+			dropSources = encounter.dropSources
+		}
+
 		local materializeFailed = false
 		if encounter.bossKind ~= "DIMENSIONAL" and _ManualProgressionCargoSupportLogic ~= nil and run.manual == nil then
 			local wrapper = { manual = run, dungeonGrade = run.dungeonGrade, dungeonId = run.dungeonId, seed = run.seed, runId = run.runId }
@@ -1301,16 +1333,7 @@ script SharedBossEncounterDomainLogic extends Logic
 		for _, info in pairs(encounter.participantsByParty) do info.active = false info.state = "DEFEATED_BOSS" end
 		self:ReleaseMovement(run, encounter)
 		self:ProjectHp(run, encounter)
-		encounter.settlementReceipt = {
-			defeatEventId = defeatEventId or ("defeat:" .. bossInstanceId),
-			bossInstanceId = bossInstanceId,
-			bossKind = encounter.bossKind,
-			rows = rows,
-			crystalAllocations = crystalAllocations,
-			manaStoneAllocations = manaStoneAllocations,
-			hiddenAllocations = hiddenAllocations,
-			dropSources = encounter.dropSources
-		}
+		encounter.settlementPending = nil
 		encounter.receipt = encounter.settlementReceipt
 		log("DE-BOSS SETTLED id=" .. bossInstanceId .. " kind=" .. tostring(encounter.bossKind)
 			.. " parties=" .. tostring(#rows))
@@ -1322,7 +1345,10 @@ script SharedBossEncounterDomainLogic extends Logic
 		local encounters = run.environment ~= nil and run.environment.bossEncounters or nil
 		if encounters == nil or _HeadlessCombatLogic == nil then return end
 		for _, encounter in pairs(encounters) do
-			if encounter.state == "ENGAGED" and encounter.runtime ~= nil and encounter.runtime.terminal ~= true then
+			if encounter.state == "ENGAGED" and encounter.settlementPending == true then
+				-- Retry the same kill without advancing RNG, damage, projectiles or replay cues.
+				self:FinalizeDefeat(run, encounter.bossInstanceId, "defeat:" .. encounter.bossInstanceId)
+			elseif encounter.state == "ENGAGED" and encounter.runtime ~= nil and encounter.runtime.terminal ~= true then
 				local target = (encounter.runtime.currentTick or 0) + math.max(1, steps)
 				local limit = encounter.limitTick or encounter.runtime.maxTicks or self:GetTuning().maxTicks
 				if target > limit then target = limit end
