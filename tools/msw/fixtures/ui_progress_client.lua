@@ -41,7 +41,7 @@ for _, ratio in ipairs({0, 0.01, 0.5, 1, 1.5, -0.1, 0}) do
     local fill = power:GetChildByName("Fill", false)
     record("dispatch", ratio, math.abs(fill.UITransformComponent.RectSize.x - power.UITransformComponent.RectSize.x * clamped) < 0.01
         and fill.Enable == (ratio > 0) and fill.SpriteGUIRendererComponent.Type == ImageType.Sliced
-        and fill.SpriteGUIRendererComponent.ImageRUID.DataId == "c26a3cc43a2347979a54ad4d35292271", fill.UITransformComponent.RectSize.x)
+        and fill.SpriteGUIRendererComponent.ImageRUID.DataId == "de1380bc4dda462a81801d6c31f252ba", fill.UITransformComponent.RectSize.x)
     fill = mastery:GetChildByName("ExpBarFill", false)
     record("mastery", ratio, math.abs(fill.UITransformComponent.RectSize.x - mastery.UITransformComponent.RectSize.x * clamped) < 0.01
         and fill.Enable == (clamped > 0), fill.UITransformComponent.RectSize.x)
@@ -53,15 +53,15 @@ end
 for i = 0, 5 do
     local fill = _EntityService:GetEntityByPath("/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/GrowthTab/Probability" .. tostring(i) .. "/Fill")
     record("growth-art", i, fill.SpriteGUIRendererComponent.Type == ImageType.Sliced
-        and fill.SpriteGUIRendererComponent.ImageRUID.DataId == "c26a3cc43a2347979a54ad4d35292271", fill.UITransformComponent.RectSize.x)
+        and fill.SpriteGUIRendererComponent.ImageRUID.DataId == "de1380bc4dda462a81801d6c31f252ba", fill.UITransformComponent.RectSize.x)
 end
 local loyalty = _EntityService:GetEntityByPath("/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/CharacterTab/AvatarPanel/LoyaltyBar/Fill")
 record("loyalty-art", 0, loyalty.SpriteGUIRendererComponent.Type == ImageType.Sliced
-    and loyalty.SpriteGUIRendererComponent.ImageRUID.DataId == "c26a3cc43a2347979a54ad4d35292271", loyalty.UITransformComponent.RectSize.x)
+    and loyalty.SpriteGUIRendererComponent.ImageRUID.DataId == "de1380bc4dda462a81801d6c31f252ba", loyalty.UITransformComponent.RectSize.x)
 for _, name in ipairs({"VolumeSlider", "BGMVolumeSlider", "SFXVolumeSlider"}) do
     local slider = _EntityService:GetEntityByPath("/ui/HeadquartersUI/SettingsRoot/Window/Content/" .. name .. "/Slider")
     record("slider-art", 0, slider.SpriteGUIRendererComponent.Type == ImageType.Sliced
-        and slider.SliderComponent.FillRectImageRUID.DataId == "c26a3cc43a2347979a54ad4d35292271", slider.UITransformComponent.RectSize.x)
+        and slider.SliderComponent.FillRectImageRUID.DataId == "de1380bc4dda462a81801d6c31f252ba", slider.UITransformComponent.RectSize.x)
 end
 log("UI_PROGRESS_ALL_DONE checks=" .. tostring(checks) .. " failures=" .. tostring(failures))
 for _, clone in ipairs(samples) do if isvalid(clone) then _EntityService:Destroy(clone) end end

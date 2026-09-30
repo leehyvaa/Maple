@@ -109,7 +109,7 @@ function patchShop() {
   panel(W+'/HeaderBar/TokenChip',1032,28,248,72,C.deep,true,0);
   panel(W+'/HeaderBar/CrystalChip',1304,28,248,72,C.deep,true,0);
   icon(W+'/HeaderBar/TokenIcon',1052,44,40,40,'cdb33c8958134b088627c56ba0731bbd',true);
-  icon(W+'/HeaderBar/DimensionCrystalIcon',1324,44,40,40,'7bdd5d3d559c4817b9b4815083adb034',true);
+  icon(W+'/HeaderBar/DimensionCrystalIcon',1324,44,40,40,'993f0fd20a95418aae6b9bf894307dc2',true);
   label(W+'/HeaderBar/BalanceText','0',1104,40,156,48,30,C.card,4,true);
   label(W+'/HeaderBar/DimensionCrystalHudText','0',1376,40,156,48,30,C.card,4,true);
   for(const n of ['Title','TokenIcon','DimensionCrystalIcon','BalanceText','DimensionCrystalHudText']) b.patch(W+'/HeaderBar/'+n,{display_order:10});

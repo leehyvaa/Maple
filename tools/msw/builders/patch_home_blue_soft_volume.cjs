@@ -29,6 +29,9 @@ b.patchComponent(W+'/ResourceHudText',T,{BestFit:true,MinSize:20,MaxSize:31,Font
 for(const [name,id] of [['MesoIcon','icon-gold'],['EnergyIcon','icon-energy'],['DimensionCrystalIcon','icon-gem'],['LiveOpsButton','icon-event'],['SettingsButton','icon-settings'],[H+'/MailboxButton','icon-mail']]){
  const p=name.startsWith(H)?name:W+'/'+name;skin(p,id==='icon-event'?'home-ref-icon-event':id,0);b.patchComponent(p,S,{PreserveSprite:1});
 }
+// Currency artwork follows the selected crystal asset when the HOME theme is reapplied.
+const crystal=JSON.parse(fs.readFileSync(path.join(root,'SourceAssets/UI/Shop/DimensionCrystal/manifest.json'),'utf8'));
+b.patchComponent(W+'/DimensionCrystalIcon',S,{ImageRUID:{DataId:crystal.ruid}});
 for(const [name,id] of [['ManagementButton','home-ref-icon-explorer'],['ManualButton','icon-expedition'],['WarehouseButton','icon-chest'],['ShopButton','icon-coins'],['ScoutButton','icon-scout']])button(H+'/'+name,id,36);
 button(W+'/ObjectivesButton','icon-mission',36);
 // Keep each navigation icon and label as one centered group after width scaling.

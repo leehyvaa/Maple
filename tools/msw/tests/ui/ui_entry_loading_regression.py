@@ -546,6 +546,15 @@ class EntryLoadingRegression(unittest.TestCase):
             -- A long list shortens the beat so the cascade stays within the authored span.
             rules.UI_PROGRESSIVE_REVEAL_MAX_SPAN_SECONDS=0.1
             assert(math.abs(p:RevealStagger({staged=6})-0.02)<1e-9)
+            -- A beat shorter than a frame shows several loaded cards in that frame.
+            rules.UI_PROGRESSIVE_FILL_CARDS_PER_FRAME=24
+            shown={}
+            p:Open('LIST', nil)
+            for i=1,6 do p:Stage('LIST', card('l'..i), function() end) end
+            p:OnUpdate(0.05)
+            assert(#shown==1, 'first card shows at once')
+            p:OnUpdate(0.05)
+            assert(#shown==3, 'a 0.05s frame at a 0.02s beat shows two more: '..#shown)
         """)
 
     def test_storage_reveal_stages_tiles_through_progressive_fill(self):

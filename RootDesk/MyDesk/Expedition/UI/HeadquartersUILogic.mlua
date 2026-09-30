@@ -493,6 +493,7 @@ script HeadquartersUILogic extends Logic
 		if bindings.AccountCodeHelp ~= nil then self.AccountCodeHelp = bindings.AccountCodeHelp end
 		if bindings.AccountCodeSelectButton ~= nil then self.AccountCodeSelectButton = bindings.AccountCodeSelectButton end
 		-- UI-BINDING-APPLY:END
+		_HeadquartersAlliancePresenterLogic:EnsureAllianceInput(self)
 		-- EnsureInitialized owns the single binding and handler setup pass.
 		self:EnsureInitialized()
 	end
@@ -713,7 +714,9 @@ script HeadquartersUILogic extends Logic
 				end
 			end
 		end
-		if isOwnerMulti then
+		local input = self._T.allianceIdInput
+		local entered = isvalid(input) and (string.match(input.Text or "", "^%s*(.-)%s*$") or "") or ""
+		if isOwnerMulti and (entered == "" or entered == alliance.allianceId) then
 			_HeadquartersAlliancePresenterLogic:CycleSuccessorCandidate(self)
 		else
 			self:CreateAlliance()
@@ -732,7 +735,9 @@ script HeadquartersUILogic extends Logic
 				end
 			end
 		end
-		if isOwnerMulti then
+		local input = self._T.allianceIdInput
+		local entered = isvalid(input) and (string.match(input.Text or "", "^%s*(.-)%s*$") or "") or ""
+		if isOwnerMulti and (entered == "" or entered == alliance.allianceId) then
 			_HeadquartersAlliancePresenterLogic:TransferOwnership(self, "")
 		else
 			self:JoinAlliance()
@@ -977,6 +982,11 @@ script HeadquartersUILogic extends Logic
 	method void OnEndPlay()
 		-- Delegates OnEndPlay while this class preserves its public compatibility boundary.
 		_HeadquartersLifecycleSupportLogic:SupportOnEndPlay("default")
+		local input = self._T.allianceIdInput
+		if isvalid(input) then input.Entity:Destroy() end
+		self._T.allianceIdInput = nil
+		local pending = self._T.allianceDonation
+		if pending ~= nil and (pending.timer or 0) > 0 then _TimerService:ClearTimer(pending.timer) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -986,7 +996,16 @@ script HeadquartersUILogic extends Logic
 			self:SetState("CONTENT", "")
 			return
 		end
+		if operation ~= "GetAlliance" and operation ~= "GetAllianceSocial" then
+			self._T.allianceRevision = (self._T.allianceRevision or 0) + 1
+			self._T.hqReadIds.GetAlliance = nil
+			self._T.hqReadIds.GetAllianceSocial = nil
+		end
+		result._allianceOwned = true
+		result._allianceOperation = operation
 		local alliance = result.alliance
+		local accepted = self._T.allianceAccepted
+		if alliance ~= nil and (accepted == nil or alliance.allianceId ~= accepted.allianceId) then return end
 		self:RenderAllianceDto(alliance, result)
 		if operation == "GetAllianceSocial" or operation == "AllianceChatSend" or operation == "AllianceNoticeSet"
 			or operation == "AllianceIdentity" then
@@ -1078,10 +1097,16 @@ script HeadquartersUILogic extends Logic
 		if envelope == nil then
 			return
 		end
-		if not self.ScreenRoot.Enable then
-			return
-		end
 		local operation = event.Action
+		if operation == "DonateAlliance" then
+			local donationResult = envelope.payloadJson ~= nil and envelope.payloadJson ~= "" and
+				_UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation) or nil
+			_HeadquartersAlliancePresenterLogic:FinishDonation(self, tostring(envelope.clientActionId or ""), donationResult)
+		end
+		if not self.ScreenRoot.Enable then return end
+		if _HeadquartersAlliancePresenterLogic:IsAllianceOperation(operation) then
+			if not _HeadquartersAlliancePresenterLogic:OwnsResponse(self, operation, tostring(envelope.clientActionId or "")) then return end
+		end
 		if operation == "GetDispatchData" and self.CurrentScreen == "HOME"
 			and (self._T.entryWarmId or "") ~= "" and envelope.clientActionId == self._T.entryWarmId then
 			self._T.entryWarmId = ""
@@ -1209,8 +1234,18 @@ script HeadquartersUILogic extends Logic
 		-- Clears session-scoped UI state before another screen owns presentation.
 		-- Must not call OnEndPlay: that disconnects every ButtonClickEvent handler and this
 		-- Logic never re-runs OnBeginPlay, which left the whole screen unclickable.
+		self._T.championsSeason = nil
+		self._T.championsRosterBoundary = nil
+		self.ChampionsRosterIds = nil
+		self.ChampionsCandidates = nil
 		_HeadquartersLifecycleSupportLogic:SupportResetSession("default")
 		_HeadquartersEnergyPurchaseUILogic:ResetSession()
+	end
+
+	@ExecSpace("ClientOnly")
+	method table GetSeason()
+		-- Returns the last accepted season payload, including the authoritative current match.
+		return self._T.championsSeason
 	end
 
 end

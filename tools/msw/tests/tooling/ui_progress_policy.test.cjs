@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const {UIBuilder} = require('../../builders/lib/project_ui_builder.cjs');
 const {applyProgressPolicy,role} = require('../../builders/lib/ui_progress_policy.cjs');
-const {R} = require('../../builders/lib/dungeon_explorers_theme.cjs');
+const {SOLID_RUID} = require('../../builders/lib/ui_solid_strip_policy.cjs');
 const S='MOD.Core.SpriteGUIRendererComponent', U='MOD.Core.UITransformComponent';
 let files=0, checked=0;
 for(const file of fs.readdirSync('ui').filter(n=>n.endsWith('.ui'))) {
@@ -21,8 +21,8 @@ for(const file of fs.readdirSync('ui').filter(n=>n.endsWith('.ui'))) {
   assert.equal(JSON.stringify(b.build()),before);
   for(const e of b.listEntities()) if(role(e.path)) {
     const s=b.getComponent(e.path,S);
-    assert.equal(s.ImageRUID.DataId,R.inner);assert.equal(s.Type,1);
-    if(role(e.path)==='slider') assert.equal(b.getComponent(e.path,'MOD.Core.SliderComponent').FillRectImageRUID.DataId,R.inner);
+    assert.equal(s.ImageRUID.DataId,SOLID_RUID);assert.equal(s.Type,1);
+    if(role(e.path)==='slider') assert.equal(b.getComponent(e.path,'MOD.Core.SliderComponent').FillRectImageRUID.DataId,SOLID_RUID);
   }
 }
 assert(files>=41);assert.equal(checked,25);

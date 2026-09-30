@@ -82,7 +82,9 @@ script UIScreenCoordinatorLogic extends Logic
 		end
 		handlers.OPEN_MEMBER_DETAIL = function(payloadJson) _MaintenanceDetailLayoutLogic:OpenDetail(payloadJson) end
 		handlers.OPEN_APPEARANCE = function(payloadJson) _MaintenanceAppearanceLayoutLogic:Open(payloadJson) end
-		handlers.OPEN_WAREHOUSE = function(payloadJson) _UIScreenStateLogic:OpenExclusive("MANAGEMENT"); _ExpeditionMaintenanceUILogic._T.maintenanceLoading = true; _WarehousePresentationLogic:SelectCategory("WEAPON"); _ExpeditionMaintenanceUILogic:Open(); _ExpeditionMaintenanceUILogic:TryApplyCachedPreview() end
+		-- Every entry hides the last visit's cards first; a repeat visit keeps its tab and category, so
+		-- nothing else would re-arm the reveal and the old cards would show until the reload.
+		handlers.OPEN_WAREHOUSE = function(payloadJson) _ExpeditionMaintenanceGridPresenterLogic:PrepareEquipmentReveal(); _UIScreenStateLogic:OpenExclusive("MANAGEMENT"); _ExpeditionMaintenanceUILogic._T.maintenanceLoading = true; _WarehousePresentationLogic:SelectCategory("WEAPON"); _ExpeditionMaintenanceUILogic:Open(); _ExpeditionMaintenanceUILogic:TryApplyCachedPreview() end
 		handlers.OPEN_CHARACTER_META = function(payloadJson) _MaintenanceDetailLayoutLogic:OpenDetail(_HttpService:JSONEncode({characterId=payloadJson,tab="RECORD"})) end
 		handlers.SHOW_EXPEDITION_LEVEL_UP = function(payloadJson) _PostSettlementGrowthQueueLogic:ShowLevelUp(payloadJson) end
 		handlers.OPEN_SHOP = function(payloadJson) _UIScreenStateLogic:OpenExclusive("SHOP"); _ShopUILogic:Open() end

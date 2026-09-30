@@ -250,13 +250,24 @@ script UIProgressiveFillLogic extends Logic
 			-- The first loaded card shows without waiting a beat.
 			state.revealElapsed = stagger
 		else
-			state.revealElapsed += math.min(delta, stagger)
+			-- A beat shorter than a frame lets several cards show in one frame, so long lists keep the
+			-- authored span; one hitch still cannot release more than a span's worth at once.
+			state.revealElapsed += math.min(delta, _UIPresentationRuleCatalogLogic:GetNumber("UI_PROGRESSIVE_REVEAL_MAX_SPAN_SECONDS"))
 		end
-		if state.revealElapsed < stagger or not self:IsRevealReady(state.reveals[1]) then
-			return
+		while state.revealElapsed >= stagger and #state.reveals > 0 and self.Owners[owner] == state do
+			if not self:IsRevealReady(state.reveals[1]) then
+				-- A waiting card keeps at most one beat banked, so the cards behind it do not burst out.
+				state.revealElapsed = stagger
+				return
+			end
+			state.revealElapsed -= stagger
+			self:RevealJob(state, table.remove(state.reveals, 1))
 		end
-		state.revealElapsed = 0
-		local job = table.remove(state.reveals, 1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RevealJob(table state, table job)
+		-- Plays one loaded card's entrance from the pose it was filled and hidden in.
 		state.byKey[job.key] = nil
 		state.filledKeys[job.key] = true
 		state.filled += 1

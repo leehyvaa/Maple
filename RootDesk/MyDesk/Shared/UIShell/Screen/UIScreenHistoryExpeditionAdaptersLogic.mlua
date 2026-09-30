@@ -177,7 +177,8 @@ script UIScreenHistoryExpeditionAdaptersLogic extends Logic
 				local state={character=character.characterId,category=layout.Category,categoryGroup=layout.CategoryGroup,
 					page=layout.Page,current=layout.CurrentPreview,selection={},presetSlot=layout.PresetSlot,
 					presetSourceSlot=support.PresetSourceSlot,presetSourceRevision=support.PresetSourceRevision,
-					presetOutfitIndex=support.PresetOutfitIndex}
+					presetOutfitIndex=support.PresetOutfitIndex,
+					wingCosmeticId=support:CurrentWingCosmeticId(view:GetAppearanceContext())}
 				for _,field in ipairs({"HairIndex","FaceIndex","CapIndex","CoatIndex","LongcoatIndex","PantsIndex","GloveIndex","ShoesIndex","CapeIndex","WingIndex","OutfitMode",
 					"BodyIndex","EyeAccessoryIndex","FaceAccessoryIndex","EarAccessoryIndex","EarIndex"}) do state.selection[field]=view[field] end
 				return state, nil
@@ -200,6 +201,13 @@ script UIScreenHistoryExpeditionAdaptersLogic extends Logic
 					or ((state.category==10 or (state.category>=12 and state.category<=14)) and 3 or 1))
 				layout.PresetSlot=state.presetSlot or 1
 				local support=_CharacterAppearanceSelectionSupportLogic
+				if state.wingCosmeticId ~= nil then
+					-- Catalog positions can change between visits; an absent owned ID falls back to no wing.
+					view.WingIndex=1
+					for index, option in ipairs(support:WingCosmeticOptions(view:GetAppearanceContext())) do
+						if option.id == state.wingCosmeticId then view.WingIndex=index; break end
+					end
+				end
 				support.PresetSourceSlot=state.presetSourceSlot or 0
 				support.PresetSourceRevision=state.presetSourceRevision or 0
 				support.PresetOutfitIndex=state.presetOutfitIndex or 1
