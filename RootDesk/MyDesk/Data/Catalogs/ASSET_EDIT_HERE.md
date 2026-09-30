@@ -1,5 +1,11 @@
 # 에셋 편집 시작점
 
+광석 표시명·공식 아이콘: `low_ore` = 하급 광석·`c130376b92de47fbb51719e7f2c3d733`, `high_ore` = 중급 광석·`df792d1e1b554727860cb6e050600b86`, `rare_resource` = 상급 광석·`ca85b65333024151a74355b0997ee0a9`. 내부 ID·표시 희귀도·수량·지급/소비 규칙은 유지한다. 인벤토리와 탐험 가방의 PC/mobile 카탈로그를 함께 변경하며, 이전 생성 PNG는 manifest의 `previousGeneratedAsset` 기록으로만 보관한다.
+
+각성석은 공식 36×36 sprite로 교체했다. `awakening_stone_low`는 영웅(EPIC)·`6f3d797ca1234dd989128332adda6b2a`, `awakening_stone_mid`는 전설(LEGENDARY)·`d30b9d54d2a2457088d943c414e98da3`, `awakening_stone_high`는 궁극(ULTIMATE)·`1eeea5c318854f79aa5ccff84fc7d085`를 사용한다. 이름·표시 등급만 상향하며 기존 잠재력 상한 80·90·100과 저장 ID는 유지한다. manifest의 `official` 항목은 이전 생성 PNG를 표시 캐시에 사용하지 않는다.
+
+아이템·상점 생성 아이콘 105종은 `Assets/UI/ItemIcons/manifest.json`의 PNG·프롬프트·그룹 `D3vBO` RUID를 정본으로 관리한다. `GrowthItemCatalogData`와 탐험 가방의 `PresentationAssetData`·`PresentationAssetVariantData`를 함께 갱신한다. 마나석 3종과 이용권 6종은 개별 EXACT 행을 사용하며 보물 열쇠는 `UI.REWARD_ITEM.TREASURE_KEY`로 희귀 자원과 분리한다. 차원결정·스킬석·원정대 이름 변경권은 기존 아이콘을 유지한다. 차원결정 파편은 `SourceAssets/ItemIconAB_20260929/B_codex/01_dimension_crystal_fragment.png`를 그룹 등록한 `b45fe7d3211b45098181611996872848`로 교체했으며 `GrowthItemCatalogData`·`LeagueRewardChestData`·`PresentationAssetData`·`PresentationAssetVariantData`가 같은 RUID를 쓴다. 숙련의 돌(녹색 에메랄드 컷)·마법 각인 정제석(룬 결정 큐브)·승급 가속권(회중시계)·전승 보조제(플라스크)·외형 변경권(가위와 빗)·이름 변경권(깃펜과 잉크병)은 `SourceAssets/sample/` 샘플 중 선택본으로 교체했고, 교체 전 PNG는 `SourceAssets/sample/_replaced_originals/`에 있다. Maker에서 104종 로드 성공·실패 0건, 상점 `OPEN_SHOP` 경로 및 전용 상품 아이콘 조회를 확인했다.
+
 몬스터 스킬 v2 바위 장애물은 `PlacementCombatPresenterLogic:SpawnObstacle`에서 공식 sprite `7cb7abdeb4294018acb6c0565908a0a9`(128×124)를 사용한다. `SKILL_AREA`는 기존 몬스터 스킬의 검증된 hit/caster animationclip을 영역 크기에 맞춰 반복 표시하고 서버 만료 시각에 정리한다. 투사체형 v2 스킬은 해당 스킬의 caster clip을 비행 표시로 재사용한다.
 
 자주 교체하는 실제 플레이 에셋의 logical key와 기본 RUID는 `PresentationAssetData.csv`에서 수정합니다. PC/모바일별 실제 해석 RUID는 `PresentationAssetVariantData.csv`에서 수정하며, 새 logical key를 추가할 때는 두 파일에 같은 key를 함께 추가합니다.
@@ -28,7 +34,7 @@
 | 장비 외형과 인벤토리 아이콘 | `EquipmentVisualData.csv` |
 | 에너지 아이콘 | 공용 `PresentationAssetData.csv`·`PresentationAssetVariantData.csv`의 `UI.RESOURCE.ENERGY`와 `ui/HeadquartersUI.ui`의 `EnergyIcon`에 RUID `46964fa55d514bc0a76cec36bacfa6f7`를 UIBuilder로 적용. 원본은 `SourceAssets/UI/Common/Currency/energy-icon.png`; Maker의 Import Image로 등록한 금빛 결정 번개 이미지 |
 | 차원결정 아이콘 | `GrowthItemCatalogData.csv`의 `dimension_crystal.iconImageRuid`; 본부 상단·상점 상품 카드·구매 확인 아이콘 공용. 투명 PNG 원본은 `SourceAssets/UI/Shop/DimensionCrystal/dimension-crystal-icon.png`; 본부 편집 미리보기의 `DimensionCrystalIcon`도 UIBuilder로 같은 RUID에 맞춘다 |
-| 성장 아이템 아이콘 | `GrowthItemCatalogData.csv`. **`mastery_stone`은 현재 `awakening_stone_low`와 같은 RUID를 임시로 공유합니다** — 전용 아이콘이 준비되면 그 행의 RUID만 교체하면 됩니다. 등급 테두리는 아이콘 이미지에 굽지 않고 슬롯 자식 `GradeFrame/Shade1~12` 폴리곤으로 하단 15.33168%를 채우며 아래 양쪽 모서리를 비스듬히 깎습니다. 아래 1/3는 진하고 위 2/3에서만 투명해지는 알파를 적용해 원본 박스 질감과 섞습니다. 아이콘 본체를 틴트하지 않으며 일반 등급은 중성 회색입니다. 색상은 `ItemGradePresentationLogic`, 재료·소비 아이템 배정은 `visualGrade` 열이 소유합니다 |
+| 성장 아이템 아이콘 | `GrowthItemCatalogData.csv`. 숙련의 돌과 각성석은 Assets/UI/ItemIcons/manifest.json의 서로 다른 전용 생성 아이콘을 사용합니다. 등급 테두리는 아이콘 이미지에 굽지 않고 슬롯 자식 `GradeFrame/Shade1~12` 폴리곤으로 하단 15.33168%를 채우며 아래 양쪽 모서리를 비스듬히 깎습니다. 아래 1/3는 진하고 위 2/3에서만 투명해지는 알파를 적용해 원본 박스 질감과 섞습니다. 아이콘 본체를 틴트하지 않으며 일반 등급은 중성 회색입니다. 색상은 `ItemGradePresentationLogic`, 재료·소비 아이템 배정은 `visualGrade` 열이 소유합니다 |
 | 전투 스킬 수치·쿨다운 | `CombatSkillData.csv` |
 | 전투 스킬 효과 트리 | `CombatEffectData.csv` |
 | 던전 노드 위치·연결·그래프 변형 | `DungeonNodeData.csv`, `DungeonEdgeData.csv`, `DungeonGraphData.csv`, `DungeonGraphNodeData.csv` |
@@ -207,13 +213,13 @@ Maker Workspace에서 두 이미지 항목은 `MyDesk/UIAssets/Currency`에 둔�
 침략 몬스터 12종(invader_g1~g4_scout/raider/elite)은 `MonsterVisualData.csv`의 별도 리소스 팩을 사용합니다. 제타그레이·플라티안·메카티안 / 바나드그레이·뉴그레이 화이트·울트라그레이 / 뉴그레이 블랙·개조된 허세로이드·원로그레이 / 거대 거미·다크 와이번·검은 켄타우로스 계열입니다. 검증된 검색 결과는 `Docs/plan/invasion-assets.json`을 참조합니다. 스프라이트와 피격·사망 사운드는 해당 행에서 교체합니다. 보라색 노드 침식은 `ManualExplorationMapPresenterLogic`이 `Visual`·`Visited`·`Ready`·`Current` 네 상태 스프라이트에 `Color(0.66,0.28,0.90,1)`을 적용합니다. 파편 아이콘은 `GrowthItemCatalogData.csv`, `PresentationAssetData.csv`, `PresentationAssetVariantData.csv`의 `dimension_crystal_fragment` 매핑에서 관리합니다. 보스 표시명은 차원 침략자이며 `boss_dimensional_*` ID와 기존 보스 자산 연결은 호환을 위해 유지합니다.
 
 
-원정대 지원 계약 (`CASH_MONTHLY_PASS`)의 상품 카드·구매 확인 아이콘은 `ShopUILogic.ProductIconRuid`에서 생성 시안 V4 계약서 07의 투명 아이콘의 RUID `34a85d26b2e044a6857986de2f2900c5`를 공용으로 사용한다. 원본은 `SourceAssets/UI/Shop/MonthlySupportContract/monthly-support-contract.png`이며, 120×120 RGBA PNG로 임포트한 흰 두루마리·붉은 리본 아이콘이다. 월드샵 등록 썸네일 파일과는 별도의 인게임 표시 설정이다. 계약서 아이콘은 상품 카드와 구매 확인창에서 가로·세로 각각 2배(`LocalScale = Vector2(2, 2)`)로 표시하며, 다른 상품을 표시할 때는 기본 배율 1로 복원한다.
+원정대 지원 계약 (`CASH_MONTHLY_PASS`)의 상품 카드·구매 확인 아이콘은 `ShopUILogic.ProductIconRuid`에서 `UI.SHOP.MONTHLY_SUPPORT_CONTRACT`의 픽셀 아트 RUID `127ad098a02a433fa7a701383ca38454`를 공용으로 사용한다. 원본은 `Assets/UI/ItemIcons/shop_monthly.png`이며 그룹 `D3vBO` 등록본이다. 대원 정원 확장과 오로라 날개 상품도 전용 `UI.SHOP.ROSTER_SLOT`·`UI.SHOP.WING_AURORA_ANGEL` 아이콘을 사용한다. 세 상품 모두 카드·구매 확인창에서 기본 배율 1로 표시한다. 실제 날개 착용 외형과 월드샵 등록 썸네일은 변경하지 않는다.
 
 ### 크기별 종료·치료소 UI 자산 (2026-09-14)
 
 L 화면은 텍스트 `<` 뒤로가기와 조건부 집 모양 홈 버튼을 사용한다. M 창의 X는 기존 공통 리소스 `07096261a9944312b01dee501fed7599`를 재사용한다. S 창에는 종료 아이콘을 추가하지 않는다. 종료 UI 재적용은 `tools/msw/builders/patch_ui_dismiss_policy.cjs`가 소유한다.
 
-치료소 슬롯의 +는 텍스트이며, 카드·업그레이드 확인창은 기존 시설 테마를 재사용한다. 구성은 `patch_facility_clinic_ui.cjs`, 미니게임 테스트 화면은 `patch_minigame_test_ui.cjs`에서 관리한다. 광석·희귀 자원 창고 아이콘은 `GrowthItemCatalogData.csv.iconImageRuid`와 기존 `PresentationAssetData.csv` 매핑을 사용한다. 제거한 메인 안내 버튼을 UI 재생성 과정에서 다시 노출하지 않는다.
+치료소 슬롯의 +는 텍스트이며, 카드·업그레이드 확인창은 기존 시설 테마를 재사용한다. 구성은 `patch_facility_clinic_ui.cjs`, 미니게임 테스트 화면은 `patch_minigame_test_ui.cjs`에서 관리한다. 하급·중급·상급 광석 창고 아이콘은 `GrowthItemCatalogData.csv.iconImageRuid`와 기존 `PresentationAssetData.csv` 매핑을 사용한다. 제거한 메인 안내 버튼을 UI 재생성 과정에서 다시 노출하지 않는다.
 
 ### 창고 카드·배지 리소스 (2026-09-14)
 

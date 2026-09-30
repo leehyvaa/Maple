@@ -59,9 +59,10 @@ export function buildShop(warn, skillData) {
     if (enabled && copyProblems.length) { warn(`상점 ${r.productId}: ${copyProblems.join(', ')} — 게임에 키 문자열이 그대로 보입니다`); problems.push(...copyProblems); }
     // ShopUILogic.ProductIconRuid
     let icon, link, iconName = '';
-    if (r.productId === 'CASH_MONTHLY_PASS') {
-      const a = assets.get('UI.SHOP.MONTHLY_SUPPORT_CONTRACT');
-      link = linkOf(a?.ruid, 'PresentationAssetData UI.SHOP.MONTHLY_SUPPORT_CONTRACT', enabled ? warn : null, `상점 ${r.productId}`);
+    const productIconKey = {CASH_MONTHLY_PASS:'UI.SHOP.MONTHLY_SUPPORT_CONTRACT', CASH_ROSTER_SLOT:'UI.SHOP.ROSTER_SLOT', CASH_WING_AURORA:'UI.SHOP.WING_AURORA_ANGEL'}[r.productId];
+    if (productIconKey) {
+      const a = assets.get(productIconKey);
+      link = linkOf(a?.ruid, 'PresentationAssetData '+productIconKey, enabled ? warn : null, `상점 ${r.productId}`);
       icon = image(a?.ruid);
     } else {
       const iconItem = r.grantItemId || (r.category === 'CHARGE' ? 'dimension_crystal' : '');

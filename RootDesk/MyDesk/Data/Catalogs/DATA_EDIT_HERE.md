@@ -1,5 +1,11 @@
 # 게임 데이터 편집 시작점
 
+미사용 재료 `MAT_HIDDEN_SEAL_FRAGMENT`·`MAT_SLIME_GEL`은 폐지했다. 히든 보스의 `seal_fragment` 드롭 행은 삭제하고, 성공 정산의 기본 아이템은 비워 둔다. 기존 보유분은 `retiredUnusedMaterials`, 탐험 가방 원본은 `retiredUnusedMaterialRows`로 보관하며 신규·구형 보상 지급에서도 다시 추가하지 않는다. 원본 ID는 저장 호환을 위해 LEGACY로만 유지한다.
+
+스킬 파편은 폐지했다. `SkillGradeEconomyData`의 `fragmentId`는 호환 열 이름을 유지하되 `mastery_stone`으로 지정하고 `dismantleYield`는 일반/희귀/영웅/전설/궁극 1/2/4/8/16, `exchangeCost`는 모두 0이다. 스킬 거부·중복 스킬석에 같은 보상을 적용한다. `SkillProjectionDomainLogic.ConvertLegacyFragments`는 구형 파편을 하급/중급/상급당 숙련의 돌 2/4/8개로 변환하고 원본을 `legacySkillFragments`에 보관한다. 기존 교환 RPC는 `SKILL_FRAGMENT_RETIRED`로 거절하며 파편 아이템은 카탈로그에서 숨긴다.
+
+마법각인 부여 주문서는 `engraving_scroll_chaos`(혼돈의 마법각인 주문서) 하나로 통일한다. `MonsterDropData.csv`의 기존 지정형·혼돈 드롭 판정은 확률과 수량을 유지하고 둘 다 혼돈 주문서를 지급한다. `sync_magic_engraving_distribution.cjs`도 같은 규칙을 생성한다. 구형 주문서는 `GrowthItemCatalogData`·`ItemUseData`에서 비활성화하고 `ResourceLedgerData`의 LEGACY 항목으로 남긴다. 기존 보유분과 탐험 가방은 수량 1:1로 합치며, 과거 우편·결산 지급도 혼돈으로 수령한다. 마법각인 정련석과 각인 옵션 풀은 유지한다.
+
 ### 아이템 총가치·스킬 실측 수치 보정 (2026-09-27, 진행 중)
 
 장비 정본은 `EquipmentCatalogData.csv`다. **장비는 수학 총예산 우선·전투 시뮬레이션 참고, 스킬은 실전 단독 70%·시너지 30%**로 분리한다. 5차 장비 64종 효과와 6차 테마 6종 효과를 거쳐, 7차에는 유틸 포함 슬롯·레벨 평균 30행과 72개 캐시를 반영했다. 8차는 전설 7종의 실제 스킬 수치 보정이며 장비 효과는 보존한다. 총예산에서 운·6종 스탯의 탐험 효과·보급·정보·보상·부상 등의 가치를 먼저 차감하되 테마 전용은 같은 비용에 2배 가치를 허용한다. 정본과 영수증은 `SimulationReports/item-skill-balance-20260927/APPLIED_CHANGES_KO.md`, 재개 상태는 `Docs/plan/Item_Skill_Balance_Execution_20260927.md`를 따른다. ID·별칭·레벨·드롭·사거리·공격 주기는 보존했다. `master/equipment.json`은 과거 참조이므로 현재 CSV를 덮어쓰지 않는다. 내부 수학값·실측 pp·프론트 점수는 서로 다른 값이다.
@@ -60,8 +66,8 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 | 원정대 리그 등급 사다리·던전 등급·상대 출처·승격/플레이오프/강등 순위 | `LeagueTierData.csv`. `tierOrder`는 1부터 빈칸 없이 이어져야 하고 `nextTierId`/`prevTierId`는 실제 등급 ID만 가리켜야 한다. 어긋나면 `LEAGUE_TIER_ORDER_INVALID` / `LEAGUE_TIER_NEXT_MISSING`으로 리그 카탈로그 로드가 거부된다. 최상위 등급은 `nextTierId`를 비우고, 최하위 등급은 `prevTierId`를 비우며 `hasRelegation=false`로 둔다 |
 | 원정대 리그 팀 수·라운드 수·승점·진행권·성과 점수 계수 | `LeagueRuleData.csv`. 모든 값은 정수여야 하고 필수 `ruleKey`가 하나라도 빠지면 `LEAGUE_RULE_MISSING`으로 거부된다. `TEAM_COUNT`는 반드시 `MATCH_TEAM_COUNT × 2`여야 하며(한 라운드를 두 매치로 쪼개기 때문) 어긋나면 `LEAGUE_TEAM_COUNT_NOT_SPLITTABLE`이다. `PLACEMENT_POINT_1`~`PLACEMENT_POINT_{MATCH_TEAM_COUNT}`가 모두 있어야 한다 |
 | 원정대 리그 상대 팀 이름 풀 | `LeagueTeamNameData.csv`. `sortOrder` 순서가 시드 기반 팀명 배정의 안정 기준이므로 기존 행 순서를 바꾸지 말고 뒤에 추가한다. 활성 행 수는 최소 `TEAM_COUNT - 1`(현재 11) 이상이어야 하며 부족하면 `LEAGUE_TEAM_NAME_POOL_TOO_SMALL`이다 |
-| 원정대 리그 경기 보상 상자의 보상·확률 | `LeagueRewardChestData.csv`(서버 전용). 확률은 활성 행 `weight`의 비율이다(현재 합 10000 = 100%). `amount`·`weight`는 1 이상 정수, `rewardId`는 중복 불가, `labelKey`는 비울 수 없다. `itemId`는 자원 장부상 `GOLD`(메소) 또는 `WALLET`(차원 결정·파편 등) 품목만 되고 `expedition_token`은 금지다. 어기면 `LEAGUE_REWARD_CHEST_*` 코드로 상자 표 전체가 거부되고 상자가 나오지 않는다. 상자 개수는 `LeagueRuleData.csv`의 `REWARD_CHEST_COUNT`(1~3). 이미 정산된 경기의 상자 내용은 저장돼 있으므로 표를 바꿔도 소급되지 않는다 |
-| 원정대 리그 정규 시즌 종료 순위 보상 (플레이오프 전 지급) | `LeagueSeasonRewardData.csv`(서버 전용). 모든 행은 `rewardKind=SEASON`이며 `tierId`·`minRank`~`maxRank` 구간별 보상이다. 같은 구간에 행을 여러 개 두면 아이템이 합쳐진다. 같은 등급 안에서 구간이 겹치면 `LEAGUE_SEASON_REWARD_RANK_OVERLAP`. **수치를 바꿀 때는 아래 등급의 1위·2~3위 보상이 위 등급 4~6위보다 적게 유지되게 한다**(아래 리그 파킹 방지, 기획서 §11.4). `itemId`는 메소·지갑·쌓이는 아이템(`engraving_scroll_chaos`, `engraving_refine_stone` 등)만 되고 `expedition_token`은 금지, `amount`는 1 이상 정수. 어기면 표 전체가 거부되어 시즌 보상이 나오지 않는다. 이미 끝난 시즌에는 소급되지 않는다. 등급 첫 도달·다이아 우승 보상은 이 표가 아니라 `ObjectiveDefinitionData.csv`의 `ACH_LEAGUE_*` 업적(`LEAGUE_TIER_REACHED` 목표값 = 등급 순서, `LEAGUE_TOP_TIER_CHAMPION`)이다. 충전 가격은 `LeagueRuleData.csv`의 `TICKET_RECHARGE_COST`(1회차)·`TICKET_RECHARGE_COST_STEP`(회차당 증가)·`TICKET_RECHARGE_DAILY_LIMIT`·`TICKET_RECHARGE_AMOUNT` |
+| 원정대 리그 경기 보상 상자의 보상·확률 | `LeagueRewardChestData.csv`(서버 전용). 확률은 활성 행 `weight`의 비율이다(현재 합 10000 = 100%). 현재 토큰은 20개 16%·50개 10%·100개 4%이며 `TOKEN_300`은 비활성으로 신규 추첨에서 제외한다. `amount`·`weight`는 1 이상 정수, `rewardId`는 중복 불가, `labelKey`는 비울 수 없다. `itemId`는 자원 장부상 `GOLD`(메소) 또는 `WALLET`(차원 결정·파편 등) 품목만 된다. `expedition_token`도 허용하며 한 행의 `amount`는 최대 300이다(`LEAGUE_REWARD_CHEST_TOKEN_LIMIT`). 어기면 `LEAGUE_REWARD_CHEST_*` 코드로 상자 표 전체가 거부되고 상자가 나오지 않는다. 상자 개수는 `LeagueRuleData.csv`의 `REWARD_CHEST_COUNT`(1~3). 이미 정산된 경기의 상자 내용은 저장돼 있으므로 표를 바꿔도 소급되지 않는다 |
+| 원정대 리그 정규 시즌 종료 순위 보상 (플레이오프 전 지급) | `LeagueSeasonRewardData.csv`(서버 전용). 모든 행은 `rewardKind=SEASON`이며 `tierId`·`minRank`~`maxRank` 구간별 보상이다. 같은 구간에 행을 여러 개 두면 아이템이 합쳐진다. 같은 등급 안에서 구간이 겹치면 `LEAGUE_SEASON_REWARD_RANK_OVERLAP`. **수치를 바꿀 때는 아래 등급의 1위·2~3위 보상이 위 등급 4~6위보다 적게 유지되게 한다**(아래 리그 파킹 방지, 기획서 §11.4). `itemId`는 메소·지갑·쌓이는 아이템(`engraving_scroll_chaos`, `engraving_refine_stone` 등)만 되고 `expedition_token`도 허용한다. 토큰은 같은 순위 구간의 합계가 최대 300이어야 하며 초과 시 `LEAGUE_SEASON_REWARD_TOKEN_LIMIT`으로 거부한다. `amount`는 1 이상 정수. 어기면 표 전체가 거부되어 시즌 보상이 나오지 않는다. 이미 끝난 시즌에는 소급되지 않는다. 등급 첫 도달·다이아 우승 보상은 이 표가 아니라 `ObjectiveDefinitionData.csv`의 `ACH_LEAGUE_*` 업적(`LEAGUE_TIER_REACHED` 목표값 = 등급 순서, `LEAGUE_TOP_TIER_CHAMPION`)이다. 충전 가격은 `LeagueRuleData.csv`의 `TICKET_RECHARGE_COST`(1회차)·`TICKET_RECHARGE_COST_STEP`(회차당 증가)·`TICKET_RECHARGE_DAILY_LIMIT`·`TICKET_RECHARGE_AMOUNT` |
 | 원정대 마크 목록·기본 개방 여부·활성 여부 | `LeagueEmblemData.csv`. **`sortOrder`는 `enabled=true` 행에서 1부터 빈칸 없이 이어져야 한다** — `LeagueEmblemCatalogLogic`이 비활성 행을 먼저 걸러낸 뒤 `sortOrder == index`를 검사하므로, 중간 행을 비활성화하고 번호를 그대로 두면 `LEAGUE_EMBLEM_ORDER_INVALID`로 카탈로그 전체가 로드에 실패한다. 비활성 행은 활성 행 뒤로 번호를 몰아 둔다. `emblemId`는 저장된 플레이어 보유 마크가 가리키는 영구 FK이므로 **번호가 아니라 원본 계열명에서 파생**한다(`EMB_UNIONMISSION` 등) — 번호를 쓰면 새 문장을 중간에 넣을 때 id가 밀려 플레이어의 마크가 다른 그림으로 바뀐다. 그림이 마크로 쓸 수 없다고 판정되면 행을 지우지 말고 `enabled=false`로 둔다(저장 FK 보존, 재검토 여지). 저장된 `emblemId`가 비활성 행을 가리키면 표시가 폴백 문장으로 대체되므로 깨지지 않는다. `spriteRuid`는 32자, `defaultUnlocked=false`는 이벤트 지급 전용이다. 기본 개방 행이 하나도 없으면 `LEAGUE_EMBLEM_NO_DEFAULT`, 활성 행이 없으면 `LEAGUE_EMBLEM_EMPTY`로 거부된다. 활성 수가 리그 팀 수(12) 아래로 내려가면 상대 팀 마크에 중복이 생긴다(시즌 생성은 실패하지 않는다). 표시 이름은 이 표가 아니라 `LocaleHeadquartersData.csv`의 `league_emblem.<소문자 emblemId>` key다. 행이 22개를 넘으면 `build_expedition_profile_ui.cjs`의 `SLOT_COUNT`도 같이 올려야 새 문장이 화면에 나온다 |
 | 성장 방침·레벨·잠재력·스킬 선택 확률 | `GrowthPolicyData.csv`, `GrowthStatTagData.csv`, `LevelGrowthData.csv`, `PotentialGrowthData.csv`, `SkillGradeRollData.csv`, `SkillPowerScoreData.csv`, `SkillSystemRuleData.csv` |
 | 스킬 슬롯 승급 해금 차수·슬롯 성격 | `SkillSlotUnlockData.csv`. `minPromotion`이 해금 승급 차수, `slotCount`가 해금 후 슬롯 수(= 그 행이 여는 슬롯 번호), `activeAllowed`가 액티브 허용, `topAllowed`가 최상급 등급 허용입니다. `activeAllowed` 개수는 `SkillSystemRuleData.MAX_EQUIPPED_ACTIVE`와, `topAllowed` 개수는 `MAX_EQUIPPED_TOP`과 일치해야 하며 어긋나면 카탈로그가 `DE-DATA SKILL_GROWTH_RULE_INVALID`로 로드에 실패합니다 |
@@ -71,7 +77,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 | 마법각인 정제 하락 방지 비용 | `SkillSystemRuleData.csv`의 `ENGRAVING_PROTECTED_REFINE_GOLD_COST` (현재 30,000 메소) |
 | 장비 정의·외형·구버전 ID | `EquipmentCatalogData.csv`, `EquipmentVisualData.csv`, `EquipmentAliasData.csv` |
 | 계수 자원(재화·소모품·재료·창고 아이템·메소) 정의·최초 수량·분류 | `ResourceLedgerData.csv` |
-| 장비 분해 레벨별 보상·영수증 보존 수 | `EquipmentDismantleRewardData.csv`, `ResourceLedgerData.csv`, `InventoryOperationRuleData.csv` |
+| 장비 판매 레벨별 보상·영수증 보존 수 | `EquipmentDismantleRewardData.csv`, `ResourceLedgerData.csv`, `InventoryOperationRuleData.csv` |
 | 시설·치료·정찰·승급 작업 | `LifecycleFacilityData.csv`, `LifecycleJobData.csv` |
 | 시설 화면 아바타 공개 대기·정찰 카운트다운 갱신 주기 | `FacilityPresentationRuleData.csv` |
 | 맵 노드 파티 HUD 초상화·HP 슬롯 치수 | `PartyStatusHudPresentationRuleData.csv`. 마스크·아바타 값은 전투 리포트 대원 행 얼굴 크롭의 원본이기도 하다. 값을 바꾸면 `node tools/msw/builders/build_combat_report_member_row.cjs`를 다시 실행해 결산 행 프레이밍을 맞춘다 |
@@ -170,7 +176,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 - `grantKind=ITEM`, `grantItemId=<원장 itemId>`. 상점은 그 ID가 재화인지 창고 아이템인지 몰라도 됩니다.
 - `currencyKey`는 **가격을 받을** 재화(`dimension_crystal` / `expedition_token` / `world_coin`), `grantItemId`는 **지급할** 아이템입니다. 둘을 혼동하지 않습니다.
 - `category`는 상점 탭(`PACKAGE` / `CASH` / `SUPPLY` / `CHARGE`)이고 `sortOrder`는 탭 안에서 유일해야 합니다.
-- `SUPPLY` 탭은 원정대 토큰 상점입니다. `SUPPLY` 행은 반드시 `currencyKey=expedition_token`이고, 다른 탭 행은 `expedition_token`을 쓸 수 없습니다. 어기면 `SHOP_TOKEN_CATEGORY_INVALID`로 상점 로드가 거부됩니다. 원정대 토큰은 일일 60점 보상(`ObjectiveDefinitionData` `DAILY_REWARD_60`)과 운영자 우편으로만 들어오며, `EquipmentDismantleRewardData`·`ChampionsRewardData`에 `expedition_token`을 넣으면 해당 로더가 거부합니다. 이벤트 효과(`EventEffectData`)와 정산은 로더 검사가 없으니 토큰을 넣지 않습니다(정산은 토큰을 항상 0으로 지급). 시설 강화 비용은 `LifecycleFacilityData.upgradeGold`(메소)입니다.
+- `SUPPLY` 탭은 원정대 토큰 상점입니다. `SUPPLY` 행은 반드시 `currencyKey=expedition_token`이고, 다른 탭 행은 `expedition_token`을 쓸 수 없습니다. 어기면 `SHOP_TOKEN_CATEGORY_INVALID`로 상점 로드가 거부됩니다. 원정대 토큰은 일일 60점 보상(`ObjectiveDefinitionData` `DAILY_REWARD_60`)·리그 경기 선택 상자·정규 시즌 순위 보상과 운영자 우편으로 들어오며, `EquipmentDismantleRewardData`·`ChampionsRewardData`에 `expedition_token`을 넣으면 해당 로더가 거부합니다. 던전 이벤트 효과(`EventEffectData`)와 던전 정산은 로더 검사가 없으니 토큰을 넣지 않습니다(정산은 토큰을 항상 0으로 지급). 시설 강화 비용은 `LifecycleFacilityData.upgradeGold`(메소)입니다.
 - locale key 4개가 필요합니다: `shop.product.<소문자 productId>.name` / `.description` / `.grant`, 그리고 지급 아이템 이름인 `shop.wallet.<소문자 grantItemId>`. 마지막 키는 `tools/msw/audit_localization.cjs`가 상점 행마다 강제하며 없으면 `LOCALE_SHOP_GRANT_KEY_MISSING:<grantItemId>`로 실패합니다. 접두사가 `wallet`인 건 과거 이름이 남은 것이고, 지금은 창고 아이템에도 같은 접두사를 씁니다 — 키 전체를 개칭하면 로케일 표와 키 레지스트리만 대량으로 흔들리고 검증 대상은 그대로여서 그대로 뒀습니다.
 - `grantItemId`가 원장에 없으면 `MonetizationCatalogLogic`이 시작 시 로드를 거부합니다. 오타는 플레이어가 사서 아무것도 못 받는 대신 부팅에서 걸립니다.
 - `MONTHLY`·`ROSTER_SLOT`·`COSMETIC`·`EXPEDITION_EMBLEM`은 세는 자원이 아니라 권리이므로 `grantItemId`를 비워 둡니다. `EXPEDITION_EMBLEM` entitlement는 공개 Bridge가 아니라 `CommerceApplicationLogic:ApplyTrustedEntitlement` 서버 전용 경계에서만 전달하며, 마지막 `cosmeticId` 자리에 `LeagueEmblemData.defaultUnlocked=false`인 활성 `emblemId`를 넣습니다. 지급은 `Resources`의 entitlement 중복 키와 `PlayerCore.ownedEmblemIds`를 한 UoW로 저장합니다.
@@ -193,9 +199,9 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 | `EquipmentCatalogData.csv` | PK `templateId` | canonical 장비 정의, slot, 레벨, 전투 수치, `optionsJson`, 행별 기존 `legacyAlias` |
 | `EquipmentAliasData.csv` | PK `alias`; FK `templateId` → `EquipmentCatalogData.templateId` | 구버전·호환 ID 및 신규 영입 무기 선택용 별칭을 canonical 장비로 연결 |
 | `ResourceLedgerData.csv` | PK `itemId` | 모든 계수 자원의 종류, 물리 저장 위치(`store`), 의미 태그(`category`), 최초 수량, Maker 테스트 하한, 표시 순서 |
-| `EquipmentDismantleRewardData.csv` | 복합 PK `(equipmentLevel, rewardId)`; FK `rewardId` → `ResourceLedgerData.itemId` | 장비 레벨별 분해 보상과 지급량 |
+| `EquipmentDismantleRewardData.csv` | 복합 PK `(equipmentLevel, rewardId)`; FK `rewardId` → `ResourceLedgerData.itemId` | 장비 레벨별 판매 보상과 지급량 |
 
-분해 보상의 `rewardId`는 원장의 `itemId`이며, **`store=WALLET` 행만 쓸 수 있습니다**. `InventoryOperationCatalogLogic:LoadDismantleRewards`의 FK가 지갑 정의를 조회하므로 `STACKABLE` 행을 적으면 `EQUIPMENT_DISMANTLE_REWARD_DATA_INVALID`라는, 원인이 드러나지 않는 코드로 로드가 거부됩니다. 새 분해 보상을 추가할 때는 먼저 `ResourceLedgerData.csv`에 `store=WALLET` 활성 행을 추가하고, 모든 장비 레벨에 같은 reward ID 집합을 빠짐없이 작성합니다. 각 레벨에는 양수 보상이 적어도 하나 있어야 하며 현재 레벨 범위는 1~10으로 연속이어야 합니다. `InventoryOperationCatalogLogic`은 알 수 없는 원장 FK, 중복 `(equipmentLevel,rewardId)`, 빠진 레벨, reward 집합 불일치, 전부 0인 레벨을 시작 시 거부합니다. alias를 추가할 때는 canonical 장비를 먼저 만들고 `EquipmentAliasData.templateId`로 연결하며, 저장된 canonical `templateId`를 alias로 일괄 교체하지 않습니다.
+장비 판매 보상의 `rewardId`는 `gold`만 허용하며 원장 `store=GOLD`여야 합니다. `EquipmentDismantleRewardData.csv`는 레벨 1~10마다 메소 가격을 한 행씩 관리합니다. 현재 1~7레벨은 1,000·1,500·2,000·3,000·4,500·7,000·10,000, 8~10레벨은 30,000·50,000·100,000메소입니다. 광석·자원 등 다른 보상 ID, 중복 키, 빠진 레벨, 양수 가격이 없는 행은 카탈로그 로드 시 거부됩니다. 데이터셋과 영수증의 기존 Dismantle 식별자는 호환을 위해 유지합니다.
 
 `SquadRuleData.csv`는 일반 탐험 소대 슬롯 수·정원, 리그 3인 편성, RAID/Champions 4인 편성 인원을 한 곳에서 소유합니다. 현재 정확히 6개 필수 행이며 `REGULAR_SQUAD_COUNT=1`입니다. `SquadRuleCatalogLogic`은 정수 범위·정렬 순서뿐 아니라 `REGULAR_MEMBER_REQUIRED = REGULAR_MEMBER_MAX`, `CHAMPIONS_SOURCE_MEMBER_REQUIRED = REGULAR_MEMBER_REQUIRED`, `SPECIAL_MEMBER_REQUIRED = CHAMPIONS_SOURCE_MEMBER_REQUIRED + 1`, `LEAGUE_MEMBER_REQUIRED = REGULAR_MEMBER_REQUIRED` 관계를 모두 통과한 뒤에만 게시합니다. 최초 로그인 대기 소대 ID도 같은 Catalog의 안정 ID 생성기를 사용하되 payload DTO는 상위 bootstrap이 소유합니다. 저장된 `squadId`는 외래키이므로 출시 후 접두사나 형식을 바꾸려면 migration을 먼저 구현합니다.
 
@@ -239,7 +245,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
    - `phase`: `COST`(지불) · `SUCCESS` · `FAILURE` · `MAJOR_FAILURE`
    - `seq`: 같은 `choiceId`+`phase` 안의 적용 순서. 파일 전역에서 중복되지 않아야 합니다.
    - 예: 보급품 +25 → `op=SUPPLY_FLAT`, `value=25` / 초록석 4~6개 → `op=RESOURCE_RANGE`, `resourceId=low_ore`, `value=4`, `valueMax=6`
-   - 기동력 +2를 12틱 유지: `op=MOBILITY_FLAT`, `value=2`, `count=12`. 이번 탐험 내내 +1: `value=1`, `count=0`. 두 열 모두 정수이며 `count`는 음수 불가입니다. 효과는 합산되며 만료 시 실제 감소량을 HUD에 표시합니다.
+   - 기동력 +2를 100틱 유지: `op=MOBILITY_FLAT`, `value=2`, `count=100`. 이번 탐험 내내 +1: `value=1`, `count=0`. 두 열 모두 정수이며 `count`는 음수 불가입니다. 효과는 합산되며 만료 시 실제 감소량을 HUD에 표시합니다.
 2. `node tools/msw/builders/build_event_effect_data.cjs --publish`로 JSON 열을 재생성합니다(인수 없이 실행하면 dry run).
 3. `node tools/msw/audit_canonical_dungeon_content.cjs`로 op 이름·필수 파라미터·FK를 검사합니다.
 4. Maker에서 `refresh` 후 밑드 로그를 확인합니다.
@@ -349,7 +355,7 @@ WorldShop CHARGE 상품은 판매를 종료할 때 ShopProductData.csv의 enable
 `ObjectiveProgressLogic.IsCounterMilestone`은 단일 `AT_LEAST`, 비반복, 빈 dimensionKey/dimensionValue, 정의와 조건의 factType 일치에 한해 전체 누적값으로 진행도를 재계산한다. 필터·고유값·반복 조건은 이벤트별 진행도를 보존하며 전체 횟수로 덮어쓰거나 전체 카운터의 초기값으로 사용하지 않는다. 필터 업적의 과거 이벤트를 소급 복원하는 기능은 아니다.
 
 선택형 업적은 `rewardChoicesJson`에 `[{"choiceId":"skill_guard","itemId":"skill_stone.skill_guard","amount":1}, ...]`처럼 서버 허용 후보를 작성한다. 이 경우 `rewardJson`은 빈 보상을 사용하고, 일반 일괄 수령이 후보를 임의 선택하지 않는다. `eligibilityKey`가 있으면 단순 누적 카운터 대신 서버가 저장한 자격을 사용한다. 첫 정상 탈출 행 `ACH_FIRST_NORMAL_ESCAPE`는 `eligibilityKey=FIRST_NORMAL_ESCAPE`, 세 후보 `skill_minor_heal`/`skill_guard`/`skill_precise_shot`를 사용한다. 정상 STANDARD 종료 상태(`FINISHED_PORT`, `FINISHED_CENTRAL_GATE`, `FINISHED_BOSS`)만 새 자격을 만들며, 연습·비상탈출·패배·포기는 제외한다. 과거 미수령 offer·기수령 flag는 같은 계정 1회 권리로 이어받으므로 ID를 변경하거나 중복 행을 만들지 않는다. 임무 창의 보상 버튼으로 후보를 순환하고 개별 수령하며 별도 첫 탈출 팝업을 만들지 않는다.
-기본 일일임무: 출석 1회 10점, 탐험 1/3/5/10회 각 20점, 장비 장착 1회 10점, 캐릭터 영입 1회 20점(총 120점; 최종 보상 요구 100점). 점수 보상은 40/60/80/100점에 골드 500/750/1000/1500. 초기화는 한국시간 매일 04:00(UTC 19:00)이다.
+기본 일일임무: 출석 1회 10점, 탐험 1/3/5/10회 각 20점, 장비 장착 1회 10점, 캐릭터 영입 1회 20점(총 120점; 최종 보상 요구 100점). 점수 보상은 40/60/80/100점에 각각 메소 5,000 / 원정대 토큰 100개 / 마법 각인 정제석 1개 / 차원 결정 1개. 초기화는 한국시간 매일 04:00(UTC 19:00)이다.
 
 ### 원정대 레벨업 에너지 (2026-09-10)
 
@@ -443,7 +449,7 @@ Maker 테스트에서는 운영자 콘솔의 `invasion`(별칭 `invasionnext`, `
 
 ### 치료소·스카우트 시설 분리 (2026-09-14)
 
-시설 관리 탭은 치료소로 대체한다. 치료소는 5개 고정 슬롯을 제공하며 빈 슬롯의 + → 대원 목록 → 선택 → 무료 등록·치료 시간 확인 → 확인 순서로 중상 치료를 등록한다. 슬롯별 치료 상태·남은 시간·완료 수령·취소를 제공하며 서버도 동시 5명과 중복 대원·슬롯 점유를 검증한다. 스카우트 확률·잠재력 구간·성장 선호는 스카우트 탭에 표시한다. 스카우트·치료소 각각 우측 하단 업그레이드 버튼을 제공하고 팝업에서 레벨과 보유/필요 재료 및 시설 포인트(Lv5→6부터)를 확인한 뒤 강화한다. 광석·희귀 자원은 창고 > 재료에 표시한다. 마나석 3종은 탐험 정산 시 메소로 환산하므로 창고에 표시하지 않으며, 기존 지갑 보유량은 로드 마이그레이션에서 보상 없이 0으로 정리한다. 승급은 1~4차 각각 3·6·9·12시간 대기하며(승급 중 대원은 정비·탐험대원 선택 화면에 '승급중'으로 표시), 승급 즉시완료권(원정대 토큰 상점 200토큰, 차원결정 상점 1개)으로 진행 중인 승급을 즉시 완료한다. 시설 화면의 교관 해제는 제거한다. 승급 인장·초월 핵은 신규 지급·천장 보정·시설 표시를 폐지하고 과거 저장 필드만 호환용으로 보존한다. 승급은 메소와 던전 파밍 재료(MAT_*_ESSENCE 계열)를 사용한다.
+시설 관리 탭은 치료소로 대체한다. 치료소는 5개 고정 슬롯을 제공하며 빈 슬롯의 + → 대원 목록 → 선택 → 무료 등록·치료 시간 확인 → 확인 순서로 중상 치료를 등록한다. 슬롯별 치료 상태·남은 시간·완료 수령·취소를 제공하며 서버도 동시 5명과 중복 대원·슬롯 점유를 검증한다. 스카우트 확률·잠재력 구간·성장 선호는 스카우트 탭에 표시한다. 스카우트·치료소 각각 우측 하단 업그레이드 버튼을 제공하고 팝업에서 레벨과 보유/필요 재료 및 시설 포인트(Lv5→6부터)를 확인한 뒤 강화한다. 하급·중급·상급 광석은 창고 > 재료에 표시한다. 마나석 3종은 탐험 정산 시 메소로 환산하므로 창고에 표시하지 않으며, 기존 지갑 보유량은 로드 마이그레이션에서 보상 없이 0으로 정리한다. 승급은 1~4차 각각 3·6·9·12시간 대기하며(승급 중 대원은 정비·탐험대원 선택 화면에 '승급중'으로 표시), 승급 즉시완료권(원정대 토큰 상점 200토큰, 차원결정 상점 1개)으로 진행 중인 승급을 즉시 완료한다. 시설 화면의 교관 해제는 제거한다. 승급 인장·초월 핵은 신규 지급·천장 보정·시설 표시를 폐지하고 과거 저장 필드만 호환용으로 보존한다. 승급은 메소와 던전 파밍 재료(MAT_*_ESSENCE 계열)를 사용한다.
 
 ### 치료소·스카우트 데이터 저작 계약
 
@@ -580,3 +586,9 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 ### 개발 단계의 옛 몬스터 스킬 교체
 
 2026-09-29 사용자 결정: 기존 보유 스킬도 현행 기획으로 교체한다. 제거한 75종은 기존 등급·액티브/패시브·궁극 슬롯 구분을 유지하는 현행 스킬에 명시적으로 연결한다. 같은 조건에서 테마·효과가 가까운 대상을 우선했다. 이미 장착한 현행 스킬과 겹치면 같은 등급·종류·궁극 구분의 미보유 스킬을 결정적으로 선택한다. `CharacterDomainLogic.MigrateRetiredSlotSkills`는 슬롯 메타데이터의 skillId만 교체해 숙련도·출처를 보존한다. `SkillProjectionDomainLogic.NormalizeSkillStoneStackables`는 옛 스킬북 수량을 현행 스킬북에 합산한다. `FacilityStatePolicyLogic.MigrateRetiredMonsterSkills`는 교관 전승과 진행 중 은퇴 선택을 전환하며, 미결 레벨업 후보도 기존 이관 경로에서 전환한다. 완료된 선택·은퇴 이력과 고유 스킬은 이 교체 대상이 아니다. 재접속 시 같은 데이터를 다시 교체하거나 스킬북을 중복 합산하지 않는다. 옛 ID 목록은 저장 데이터를 현행 ID로 바꾸는 표일 뿐, 옛 효과를 실행하는 스킬 정의가 아니다.
+
+장비 최적화: `optimizedCharacterId`는 영구 대원 귀속이며 현재 장착자인 `boundCharacterId`와 독립적이다. 최적화된 장비는 무기·방어구는 현재 카탈로그의 주력 성능에만 +10%를 읽기 전용 투영한다. 장신구는 기존 옵션을 유지하고 optimizationMaxHpBp=1000을 투영하여 최종 최대 체력에 적용한다. 원본 CSV 수치를 미리 올리면 이중 강화가 되므로 수정하지 않는다. 최적화 RPC는 `RequestRateLimitData`와 `DataSetManifestData`에 함께 등록한다.
+
+이벤트 시간제 효과(`RUN_MODIFIER`, `TIMED_COMBAT_STATUS`, `ELITE_DROP_RATE`, `ENVIRONMENT_DAMAGE_IMMUNITY`, `GRANT_FARM_PROFILE_RATE`)는 `EventEffectData.csv`의 `extraJson`에 `"duration_ticks":50`을 사용합니다. 전투 횟수·행동 횟수는 사용하지 않습니다. 약화에는 `"magnitude_bp":1500`을 함께 적습니다. 기동력의 기존 `count`(100틱/0=탐험 동안)는 유지합니다. 주변·전체 공개와 `REVEAL_NEXT_NODE_TYPE`의 정예 최단 경로 공개는 실제 방문 처리 없이 어둠만 걷습니다. 바람막이 야영지 성공 보상은 `SUPPLY_FLAT` 50 하나입니다.
+
+이벤트 연결: `ROLL_EQUIPMENT_DROP_KEEP_HIGHEST`는 매 호출을 별도 묶음으로 기록해 최고 레벨 1개만 지급합니다. `MOVE_ALONG_SELECTED_PATH`는 선택한 인접 경로의 실제 이동마다 행동·이동 보급 비용을 면제하며 성공한 이동에서만 차감합니다. 이벤트의 `COST`는 비용 합계가 부족하면 거부합니다. 공용 함정의 상태도 `TIMED_COMBAT_STATUS`·50틱이며 `master/events.json`과 `TrapData.csv`를 같이 갱신합니다. `TRAP_MAJOR_FAIL`은 런타임에서 유효한 부상 원인 `EVENT_MAJOR_FAILURE`로 변환됩니다.

@@ -118,6 +118,21 @@ export async function resolveImages(payload, {offline = false, log = console.log
   const now = Date.now();
   const cached = ruid => wanted.get(ruid).map(ext => `${ruid}.${ext}`).find(f => fs.existsSync(path.join(cacheDir, f)));
   const ugc = privateSpriteThumbnails();
+  // Group uploads are not indexed by the public search CDN. Use their exact uploaded originals.
+  const generated = new Set();
+  const itemManifest = path.join(root, 'Assets/UI/ItemIcons/manifest.json');
+  if (fs.existsSync(itemManifest)) {
+    for (const entry of JSON.parse(readText(itemManifest)).items || []) {
+      if (entry.status !== 'uploaded' || !wanted.has(entry.ruid) || !entry.path) continue;
+      const source = path.resolve(root, entry.path);
+      if (!source.startsWith(root + path.sep) || !fs.existsSync(source)) continue;
+      const destination = path.join(cacheDir, entry.ruid + '.png');
+      const bytes = fs.readFileSync(source);
+      if (!fs.existsSync(destination) || !bytes.equals(fs.readFileSync(destination))) fs.copyFileSync(source, destination);
+      generated.add(entry.ruid);
+      delete known[entry.ruid];
+    }
+  }
   const sourcesOf = ruid => {
     const list = wanted.get(ruid).map(ext => [CDN + ruid + '.' + ext, ext]);
     if (ugc.has(ruid)) list.unshift([ugc.get(ruid), 'png']); // versioned URL: new version = new file
@@ -161,7 +176,7 @@ export async function resolveImages(payload, {offline = false, log = console.log
     if (todo.length) log(`  캐시에 없는 아이콘·사운드 ${todo.length}개 내려받는 중…`);
     await pool(todo, async ruid => { if (await download(ruid)) downloaded++; else { failed++; known[ruid] = now; } });
     // Freshness: same RUID but different source/ETag/size means the resource was replaced.
-    const check = [...wanted.keys()].filter(r => cached(r) && !todo.includes(r));
+    const check = [...wanted.keys()].filter(r => cached(r) && !todo.includes(r) && !generated.has(r));
     await pool(check, async ruid => {
       const [url] = sourcesOf(ruid)[0];
       const m = meta[ruid];
