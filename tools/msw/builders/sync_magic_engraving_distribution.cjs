@@ -67,7 +67,7 @@ for (const [index, monster] of ordinaryMonsters.entries()) {
   generatedDrops.push({
     ...common,
     entryId: "engraving_targeted",
-    itemTemplateId: targetedScrollIds[index % targetedScrollIds.length],
+    itemTemplateId: "engraving_scroll_chaos",
     chanceBp: String(chance.targeted),
   });
   generatedDrops.push({
@@ -94,8 +94,7 @@ for (const row of nextDrops) {
   invariant(!dropKeys.has(key), `duplicate monster drop key ${key}`);
   dropKeys.add(key);
 }
-invariant(new Set(generatedDrops.filter((row) => row.entryId === "engraving_targeted")
-  .map((row) => row.itemTemplateId)).size === 37, "not every targeted engraving scroll is distributed");
+invariant(generatedDrops.filter(row => row.entryId !== "engraving_refine").every(row => row.itemTemplateId === "engraving_scroll_chaos"), "all scroll drops must be chaos");
 
 const productIds = new Set(["CASH_ENGRAVING_CHAOS", "CASH_ENGRAVING_REFINE"]);
 const nextShop = shop.rows.filter((row) => !productIds.has(row.productId));

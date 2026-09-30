@@ -92,7 +92,7 @@ const targeted = engravingDrops.filter((row) => row.entryId === "engraving_targe
 const chaos = engravingDrops.filter((row) => row.entryId === "engraving_chaos");
 const refine = engravingDrops.filter((row) => row.entryId === "engraving_refine");
 failures.push(...engravingDropCoverageFailures(monsters, engravingDrops));
-assert(new Set(targeted.map((row) => row.itemTemplateId)).size === 37, "TARGETED_DROP_TYPE_COVERAGE_NOT_37");
+assert([...targeted, ...chaos].every(row => row.itemTemplateId === "engraving_scroll_chaos"), "NON_CHAOS_SCROLL_DROP");
 assert(engravingDrops.every((row) => row.itemKind === "CONSUMABLE"), "ENGRAVING_DROP_KIND_NOT_CONSUMABLE");
 
 assert(cargoSource.includes('item.kind == "CONSUMABLE"'), "CARRIED_CONSUMABLE_SUPPORT_MISSING");

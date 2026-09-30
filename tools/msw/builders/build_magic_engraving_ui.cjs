@@ -579,6 +579,7 @@ b.upsertComponent("ScreenRoot", "MOD.Core.CanvasGroupComponent", {
   GroupAlpha: 1, Interactable: true, BlocksRaycasts: true,
 });
 
+require("./lib/equipment_optimization_ui.cjs").applyEquipmentOptimizationUi(b);
 b.write(UI_PATH, {
   lint: true,
   strict: true,

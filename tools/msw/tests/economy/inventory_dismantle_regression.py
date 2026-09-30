@@ -33,7 +33,7 @@ class InventoryDismantleRegression(unittest.TestCase):
         self.h.load_class("InventoryOperationCatalogLogic", {
             "GetDismantleReward", "GetRuleInteger", "EnsureLoaded", "CopyValue"})
         self.h.load_class("ResourceLedgerCatalogLogic")
-        # Dismantle pays through the ledger: gold goes to the scalar, ores to the wallet.
+        # Dismantle pays through the ledger: equipment sales pay only the gold scalar.
         self.h.load_class("ResourceLedgerDomainLogic", {"Classify", "ResolveStore"})
         self.h.load_class("ResourceLedgerSupportLogic", {"Grant", "BuildOperationId", "FailWithMutated"})
         self.lua = self.h.lua
@@ -93,7 +93,7 @@ class InventoryDismantleRegression(unittest.TestCase):
                     wallet = {schemaVersion = 1, low_ore = 10, high_ore = 2, rare_resource = 0, expedition_token = 5},
                     appliedOps = {schemaVersion = 1}}))
                 saveAttempts, saveFails, attemptedKeys = 0, false, {}
-                expectedGold = 100 + 4 * 100
+                expectedGold = 100 + 3000
                 saved = {Inventory = inventory.PayloadJson, Resources = resources.PayloadJson}
             end
             function dismantle(action, version, item)
@@ -105,13 +105,32 @@ class InventoryDismantleRegression(unittest.TestCase):
             end
             function assertSinglePayout()
                 local wallet = resources:GetData().wallet
-                -- Level 4 pays 400 gold; expedition tokens are never a dismantle reward.
-                assert(wallet.low_ore == 18 and wallet.high_ore == 3
+                -- Level 4 sells for 3000 mesos; materials and tokens remain unchanged.
+                assert(wallet.low_ore == 10 and wallet.high_ore == 2
                     and wallet.rare_resource == 0 and wallet.expedition_token == 5
                     and resources:GetData().gold == expectedGold,
                     "dismantle payout was not exactly once")
             end
         ''')
+
+    def test_sale_price_table_and_gold_only_payout(self):
+        expected = [1000, 1500, 2000, 3000, 4500, 7000, 10000, 30000, 50000, 100000]
+        rows = catalog_rows("EquipmentDismantleRewardData.csv")
+        self.assertEqual(len(rows), 10)
+        self.assertEqual({row["rewardId"] for row in rows}, {"gold"})
+        for level, amount in enumerate(expected, 1):
+            self.lua.globals().saleLevel = level
+            self.lua.globals().salePrice = amount
+            self.lua.execute('''
+                fixture()
+                local data = inventory:CreateWorkingCopy()
+                data.items.blade.equipmentLevel = saleLevel
+                inventory:ReplaceData(data)
+                local result = dismantle()
+                assert(result.ok and inventory:GetData().items.blade == nil)
+                expectedGold = 100 + salePrice
+                assertSinglePayout()
+            ''')
 
     def test_guards_reject_without_deletion_payout_or_save(self):
         for case, expected in (
@@ -159,19 +178,19 @@ class InventoryDismantleRegression(unittest.TestCase):
             assertSinglePayout()
         ''')
 
-    def test_wallet_range_failure_restores_removed_item_and_retry_succeeds(self):
+    def test_gold_range_failure_restores_removed_item_and_retry_succeeds(self):
         self.lua.execute('''
             fixture()
             local data = resources:CreateWorkingCopy()
-            data.wallet.low_ore = 9007199254740991
+            data.gold = 9007199254740991
             resources:ReplaceData(data)
             local beforeInventory, beforeResources = inventory.PayloadJson, resources.PayloadJson
             local result = dismantle()
-            assert(not result.ok and result.code == "RESOURCE_RANGE_INVALID")
+            assert(not result.ok and result.code == "GOLD_RANGE_INVALID")
             assert(inventory.PayloadJson == beforeInventory and resources.PayloadJson == beforeResources)
             assert(inventory:GetData().items.blade ~= nil and saveAttempts == 0)
             data = resources:CreateWorkingCopy()
-            data.wallet.low_ore = 10
+            data.gold = 100
             resources:ReplaceData(data)
             assert(dismantle().ok and saveAttempts == 1)
             assertSinglePayout()

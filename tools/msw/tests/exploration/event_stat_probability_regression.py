@@ -25,11 +25,12 @@ class EventStatProbabilityRegression(unittest.TestCase):
         cls.h = create_harness()
         cls.lua = cls.h.lua
         cls.h.load_class('DungeonEventLogic', {'GetEffectiveStat', 'BuildChoiceCheckPreview',
-            'BuildActivityCheckPreviews', 'ResolveActivity'})
+            'BuildActivityCheckPreviews', 'ValidateChoiceCosts', 'ResolveActivity'})
         cls.h.load_class('DungeonExplorationRulesLogic', {'GetExplorationRequiredStat', 'GetGradeRequiredStat',
             'GetPartyAverageStat', 'GetPartyHighestStat', 'GetMiniGameSenseValue'})
+        cls.h.load_class('DungeonExplorationRulesSupportLogic', {'BasisPoints'})
         cls.h.load_class('PlayerRunStateClientProjectionSupportLogic', {'ProjectClientPendingActivity'})
-        cls.h.load_class('ManualExplorationActivityPresenterLogic', {'BuildEventView', 'BuildEventStatHint',
+        cls.h.load_class('ManualExplorationActivityPresenterLogic', {'BuildEventView', 'BuildEventStatHint', 'BuildEventCheckTag', 'JoinEventCheckTags', 'GetEventChanceBp',
             'GetEventPromptStory', 'GetEventResultStory', 'BuildEventResultView', 'ApplyEventView'})
         cls.h.load_class('ClientDisplaySettingsLogic', {'StatLabel'})
         cls.lua.globals().grades = cls.lua.table_from({r['gradeId']: int(r['requiredStat'])
