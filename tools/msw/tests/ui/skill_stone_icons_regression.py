@@ -54,7 +54,7 @@ class SkillStoneIcons(unittest.TestCase):
             self.h.lua.execute('''
                 assert(_ItemGradePresentationLogic:ResolveGrade(itemId,'SKILL_STONE',0)==rules[itemId:sub(13)].grade)
                 assert(_SkillStoneIconPresentationLogic:Apply(icon,itemId))
-                assert(inset.Enable and math.abs(inset.UITransformComponent.UIScale.x-34.4)<0.01)
+                assert(inset.Enable and math.abs(inset.UITransformComponent.UIScale.x-46.44)<0.01)
                 assert(inset.children.Image.SpriteGUIRendererComponent.ImageRUID.DataId==rules[itemId:sub(13)].iconRuid)
             ''')
 

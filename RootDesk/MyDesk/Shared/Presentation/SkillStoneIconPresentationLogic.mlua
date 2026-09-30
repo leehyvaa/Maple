@@ -1,6 +1,8 @@
 @Logic
 script SkillStoneIconPresentationLogic extends Logic
-	property number IconScale = 0.40
+	property number IconScale = 0.54
+	property number IconOffsetX = -0.01
+	property number IconOffsetY = 0.01
 	property table LoggedGrades = {}
 
 	@ExecSpace("ClientOnly")
@@ -34,7 +36,7 @@ script SkillStoneIconPresentationLogic extends Logic
 		if not isvalid(image) or (visual.iconRuid or "") == "" then return true end
 		local size = icon.UITransformComponent.RectSize
 		local side = math.max(1, math.min(size.x, size.y) * self.IconScale)
-		inset.UITransformComponent.anchoredPosition = Vector2(0, 0)
+		inset.UITransformComponent.anchoredPosition = Vector2(size.x * self.IconOffsetX, size.y * self.IconOffsetY)
 		inset.UITransformComponent.UIScale = Vector3(side, side, 1)
 		image.SpriteGUIRendererComponent.ImageRUID = DataRef(visual.iconRuid)
 		image.SpriteGUIRendererComponent.Color = Color.white

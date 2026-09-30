@@ -2,7 +2,7 @@
 const path = require('node:path');
 const { UIBuilder } = require('../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs');
 const ROOT = path.resolve(__dirname, '../../..');
-const COMMON_RUID = '402425296e0442d6af2c14901d807a22';
+const COMMON_RUID = 'e4d8d71d4c9449c18a55ae1f0f275deb';
 const TARGETS = {
   ExpeditionMaintenanceUI: [
     'ScreenRoot/Window/GrowthItemsTab/GrowthItemScroll/GrowthItemSlot1/MotionContent/Icon',

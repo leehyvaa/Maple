@@ -33,7 +33,7 @@ for index, sample in ipairs(examples) do
     local ok = applied and visual.grade == sample[1]
         and inset.Enable and image.SpriteGUIRendererComponent.ImageRUID.DataId == visual.iconRuid
         and icon.SpriteGUIRendererComponent.ImageRUID.DataId == visual.stoneRuid
-        and math.abs(inset.UITransformComponent.UIScale.x - 34.4) < 0.01
+        and math.abs(inset.UITransformComponent.UIScale.x - 46.44) < 0.01
         and backing.PolygonGUIRendererComponent.Color.a == 1
     if not ok then failures = failures + 1 end
     log("SKILL_STONE_UI grade=" .. sample[1] .. " ok=" .. tostring(ok)
