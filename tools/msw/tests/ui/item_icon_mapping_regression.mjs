@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {execFileSync} from 'node:child_process';
-import {parseCsv} from '../../../../GameCatalog/lib/common.mjs';
+import {parseCsv, readText} from '../../../../GameCatalog/lib/common.mjs';
 const dir='RootDesk/MyDesk/Data/Catalogs/';
-const read=name=>parseCsv(fs.readFileSync(dir+name,'utf8'),name);
+const read=name=>parseCsv(readText(dir+name),name);
 const rows=read('GrowthItemCatalogData.csv');
-const baseline=parseCsv(execFileSync('git',['show','HEAD:'+dir+'GrowthItemCatalogData.csv'],{encoding:'utf8'}),'HEAD');
+const baseline=parseCsv(execFileSync('git',['show','HEAD:'+dir+'GrowthItemCatalogData.csv'],{encoding:'utf8'}).replace(/^\uFEFF/,''),'HEAD');
 for(const id of ['expedition_rename_ticket']){
  assert.equal(rows.find(r=>r.itemId===id)?.iconImageRuid,baseline.find(r=>r.itemId===id)?.iconImageRuid,'Protected icon changed: '+id);
 }

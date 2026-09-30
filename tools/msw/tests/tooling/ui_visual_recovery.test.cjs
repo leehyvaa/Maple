@@ -40,15 +40,10 @@ try {
 
   const shop = UIBuilder.read(path.join(ROOT, "ui/ShopUI.ui"));
   require("../../builders/patch_shop_entity_budget.cjs").apply(shop);
-  for (const frame of [...Array.from({ length: 6 }, (_, i) => `ScreenRoot/Window/ProductCard${i + 1}/IconFrame/GradeFrame`), "ScreenRoot/ConfirmPopup/Panel/IconFrame/GradeFrame"]) {
-    const ys = [];
-    for (let i = 1; i <= 12; i++) {
-      const polygon = shop.getComponent(`${frame}/Shade${i}`, "MOD.Core.PolygonGUIRendererComponent");
-      assert(polygon, `${frame}/Shade${i}`);
-      ys.push(...polygon.Points.map(p => p.y));
-    }
-    assert(Math.max(...ys) - Math.min(...ys) > shop.getComponent(frame, "MOD.Core.UITransformComponent").RectSize.y * 0.1,
-      "grade display must cover the full lower band, not a single thin slice");
+  for (const frame of [...Array.from({ length: 6 }, (_, i) => `ScreenRoot/Window/ProductCard${i + 1}/IconFrame/Icon/GradeFrame`), "ScreenRoot/ConfirmPopup/Panel/Icon/GradeFrame"]) {
+    const line=shop.getComponent(frame,"MOD.Core.LineGUIRendererComponent");
+    assert(line?.Loop && line.Points.length===32,`${frame}: preserve the rounded grade outline`);
+    assert(!shop.find(`${frame}/Shade1`),"retired bottom fill must not return");
   }
   const home = UIBuilder.read(path.join(ROOT, "ui/HeadquartersUI.ui"));
   require("../../builders/patch_headquarters_entity_budget.cjs").apply(home);
@@ -77,5 +72,5 @@ try {
     translated++;
   }
   console.log = quiet;
-  console.log(`PASS UI visual recovery: four builders, full grade bands, minigame regeneration/order, ${translated} bilingual keys`);
+  console.log(`PASS UI visual recovery: four builders, rounded grade frames, minigame regeneration/order, ${translated} bilingual keys`);
 } finally { console.log = quiet; }

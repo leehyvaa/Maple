@@ -23,20 +23,10 @@ script ManualExplorationInventoryPresentationLogic extends Logic
 		end
 		local icon = entity:GetChildByName("Icon", false)
 		_SkillStoneIconPresentationLogic:Clear(icon)
-		local oldFrame = isvalid(icon) and icon:GetChildByName("GradeFrame", false) or nil
-		if isvalid(oldFrame) then oldFrame.Enable = false end
 		local stripe = entity:GetChildByName("ExplorationGradeStrip", false)
-		if isvalid(stripe) then
-			stripe.Enable = row ~= nil
-			if row ~= nil then
-				local grade = _ItemGradePresentationLogic:ResolveGrade(row.resourceId or row.templateId or "", row.kind or "", 0)
-				stripe.SpriteGUIRendererComponent.Color = Color.FromHexCode(_ItemGradePresentationLogic:FrameColorHex(grade))
-				for _, edgeName in ipairs({ "Top", "Bottom", "Left", "Right" }) do
-					local edge = stripe:GetChildByName(edgeName, false)
-					if isvalid(edge) then edge.SpriteGUIRendererComponent.Color = stripe.SpriteGUIRendererComponent.Color end
-				end
-			end
-		end
+		if isvalid(stripe) then stripe.Enable = false end
+		_ItemGradePresentationLogic:ApplyItemStripe(icon, row ~= nil and (row.resourceId or row.templateId or "") or "",
+			row ~= nil and (row.kind or "") or "", row ~= nil and (row.equipmentLevel or 0) or 0)
 		local label = entity:GetChildByName("Label", false)
 		if isvalid(label) then
 			label.TextGUIRendererComponent.Text = ""

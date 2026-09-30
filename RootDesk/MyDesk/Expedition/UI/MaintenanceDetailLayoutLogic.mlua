@@ -245,7 +245,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 		for i,key in ipairs({"ALL","AVAILABLE","INJURED"}) do
 			self:SetGalleryButton(self:Control("Gallery/Filter"..tostring(i-1)),key==self.Filter)
 		end
-		self:Control("Gallery/Empty").Enable = #self.Members == 0
+		self:Control("Gallery/Empty").Enable = #self.Members == 0 and view.GetSnapshot() ~= nil
 		local grid = self:Control("Gallery/RosterGrid").GridViewComponent
 		local key = self.Filter..tostring(self.SortIndex)..tostring(self.Ascending)
 		for _, characterEntry in ipairs(self.Members) do key=key..":"..characterEntry.characterId end
@@ -268,6 +268,8 @@ script MaintenanceDetailLayoutLogic extends Logic
 		if character ~= nil then
 			_UIProgressiveFillLogic:Stage("MANAGEMENT_GALLERY", quick, function() self:RenderQuickPanel() end)
 			_UIProgressiveFillLogic:WaitFor("MANAGEMENT_GALLERY", quick, self:Control("Gallery/Quick/Avatar"))
+			-- The panel is staged before the grid mounts its cells; it appears with the first card instead.
+			_UIProgressiveFillLogic:RevealWithFirst("MANAGEMENT_GALLERY", quick)
 		end
 		self:Control("Gallery/Quick/Appearance").ButtonComponent.Enable=character~=nil and not character.retired and #self.Members>0
 		self:Control("Gallery/Quick/Personality").ButtonComponent.Enable=#self.Members>0
@@ -462,6 +464,9 @@ script MaintenanceDetailLayoutLogic extends Logic
 		local gallery=self:Control("Gallery")
 		gallery.Enable=true
 		gallery.CanvasGroupComponent.Interactable=not detail
+		-- The empty-roster notice belongs to loaded data; an earlier render without data must not leave
+		-- it in the middle of the frame while this visit's roster loads.
+		if not detail then self:Control("Gallery/Empty").Enable=false end
 		self:Control("MemberChrome").Enable=detail
 		self:Control("MemberChrome/Footer").Enable=detail and self.DetailTab=="OVERVIEW"
 		self:Control("DetailDim").Enable=detail

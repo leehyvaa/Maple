@@ -555,6 +555,33 @@ class EntryLoadingRegression(unittest.TestCase):
             assert(#shown==1, 'first card shows at once')
             p:OnUpdate(0.05)
             assert(#shown==3, 'a 0.05s frame at a 0.02s beat shows two more: '..#shown)
+            -- A side panel staged before the grid's cells appears with the first card, not on its own.
+            rules.UI_PROGRESSIVE_FILL_CARDS_PER_FRAME=2
+            rules.UI_PROGRESSIVE_REVEAL_MAX_SPAN_SECONDS=5
+            p:Cancel('LIST'); p:Cancel('GALLERY')
+            shown={}
+            p:Open('SIDE', nil)
+            local side=card('side')
+            p:Stage('SIDE', side, function() end)
+            p:RevealWithFirst('SIDE', side)
+            p:OnUpdate(0.02); p:OnUpdate(0.02)
+            assert(#shown==0, 'the panel waits for the first card: '..table.concat(shown,','))
+            for i=2,1,-1 do
+                local e=card('s'..i)
+                p:Stage('SIDE', e, function() end)
+                p:Order('SIDE', e, i)
+            end
+            p:OnUpdate(0.02)
+            assert(table.concat(shown,',')=='s1,side', table.concat(shown,','))
+            -- With no card to lead it, the panel still shows once the window's grace runs out.
+            p:Cancel('SIDE')
+            shown={}
+            p:Open('ALONE', nil)
+            local lone=card('lone')
+            p:Stage('ALONE', lone, function() end)
+            p:RevealWithFirst('ALONE', lone)
+            for _=1,12 do p:OnUpdate(0.05) end
+            assert(table.concat(shown,',')=='lone', table.concat(shown,','))
         """)
 
     def test_storage_reveal_stages_tiles_through_progressive_fill(self):
@@ -576,16 +603,18 @@ class EntryLoadingRegression(unittest.TestCase):
             local active=false
             g:PrepareStorageReveal()
             assert(fills.canceled[1]=='WAREHOUSE_STORAGE' and g.StorageRevealPending)
-            assert(root.CanvasGroupComponent.GroupAlpha==1, 'storage keeps its list frame visible')
-            g:UpdateGrowth({}, {slots={{itemId='a'},{itemId='b'}}, selectedSlotIndex=2},
+            assert(root.CanvasGroupComponent.GroupAlpha==0, 'the last visit tiles stay hidden until restaged')
+            g:UpdateGrowth({GetChildByName=function() return nil end}, {slots={{itemId='a'},{itemId='b'}}, selectedSlotIndex=2},
                 function() end, function() return active end, 'CONSUMABLE')
             assert(#fills.opened==0 and g.StorageRevealPending, 'an inactive list keeps its reveal armed')
             active=true
-            g:UpdateGrowth({}, {slots={{itemId='a'},{itemId='c'}}, selectedSlotIndex=2},
+            g:UpdateGrowth({GetChildByName=function() return nil end}, {slots={{itemId='a'},{itemId='c'}}, selectedSlotIndex=2},
                 function() end, function() return active end, 'CONSUMABLE')
             assert(#fills.opened==1 and fills.opened[1]=='WAREHOUSE_STORAGE' and not g.StorageRevealPending)
+            assert(root.CanvasGroupComponent.GroupAlpha==0, 'the grid mounts its cells on a later frame')
             g.GrowthItemGridView.OnRefresh(1,entity)
             assert(#applied==0 and #fills.staged==1 and fills.staged[1].entity==content)
+            assert(root.CanvasGroupComponent.GroupAlpha==1, 'the first staged tile shows the list')
             g.GrowthDto={slots={{itemId='a'},{itemId='fresh'}}}
             fills.staged[1].fill()
             assert(#applied==1 and applied[1].slot.itemId=='fresh' and applied[1].selected)
@@ -604,9 +633,11 @@ class EntryLoadingRegression(unittest.TestCase):
             local entity={Id='card',Enable=true,GetChildByName=function() return content end}
             local refreshed=0
             g.EquipmentGridView={Entity=root,TotalCount=0,FixedCount=5,
-                Refresh=function() refreshed=refreshed+1; assert(root.CanvasGroupComponent.GroupAlpha==0) end}
-            g.EquipmentGridSlot1={Entity={}}
-            _UIMotionLogic={Cancel=function() end}
+                Refresh=function() refreshed=refreshed+1; assert(refreshed>2 or root.CanvasGroupComponent.GroupAlpha==0) end}
+            local templateContent={CanvasGroupComponent={GroupAlpha=1}}
+            g.EquipmentGridSlot1={Entity={GetChildByName=function() return templateContent end}}
+            _UIMotionLogic={Cancel=function() end, IsPlaying=function() return false end}
+            _UIProgressiveFillLogic.IsStaged=function() return false end
             _MasterDataValueLogic={CopyValue=function(self,v) return v end}
             local applied={}
             _ExpeditionMaintenancePresenterLogic={ApplyEquipmentGridEntity=function(self,e,slot)
@@ -622,11 +653,20 @@ class EntryLoadingRegression(unittest.TestCase):
             active=true
             g:SupportConfigureEquipmentGrid({{itemId='b'}}, 'ARMOR', function() end, function() return active end)
             assert(refreshed==2 and fills.opened[1]=='WAREHOUSE_EQUIPMENT')
-            assert(root.CanvasGroupComponent.GroupAlpha==1 and not g.EquipmentRevealPending)
+            assert(root.CanvasGroupComponent.GroupAlpha==0 and not g.EquipmentRevealPending,
+                'the grid mounts its cells on a later frame, so the old ones must not show meanwhile')
+            assert(templateContent.CanvasGroupComponent.GroupAlpha==0, 'cells are cloned from a hidden template')
+            -- A clone is born hidden; staging gives it its visible rest pose before hiding it for the reveal.
+            content.CanvasGroupComponent={GroupAlpha=0}
             g.EquipmentGridView.OnRefresh(0,entity)
+            assert(content.CanvasGroupComponent.GroupAlpha==1, 'a born-hidden clone gets its visible rest pose')
             assert(#applied==0 and fills.staged[1].entity==content)
+            assert(root.CanvasGroupComponent.GroupAlpha==1, 'the first staged cell shows the list')
             fills.staged[1].fill()
             assert(#applied==1 and applied[1].itemId=='b')
+            g:PrepareEquipmentReveal()
+            g:SupportConfigureEquipmentGrid({}, 'EMPTY', function() end, function() return active end)
+            assert(root.CanvasGroupComponent.GroupAlpha==1, 'an empty list shows its frame at once')
         """)
 
     def test_storage_layout_refresh_preserves_motion_but_recycling_cancels(self):
@@ -643,7 +683,7 @@ class EntryLoadingRegression(unittest.TestCase):
             g.SupportBindGridEntity=function() end
             g.GrowthItemGridView={Entity={},CellSize={x=140,y=140},Spacing={x=8,y=8},
                 FixedType='ColumnCountFixed', FixedCount=5,Refresh=function() end}
-            g:SupportConfigureGrowthGrid({}, {slots={{itemId='a'},{itemId='b'}}},
+            g:SupportConfigureGrowthGrid({GetChildByName=function() return nil end}, {slots={{itemId='a'},{itemId='b'}}},
                 function() end,function() return true end,'CONSUMABLE')
             g.GrowthItemGridView.OnRefresh(0,entity)
             assert(canceled==1)

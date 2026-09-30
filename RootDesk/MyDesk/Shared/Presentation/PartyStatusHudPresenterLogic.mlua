@@ -305,7 +305,7 @@ script PartyStatusHudPresenterLogic extends Logic
 					if isvalid(icon) then
 						icon.Enable = true
 						if icon.SpriteGUIRendererComponent ~= nil then
-							local ruid = _PartyStatusHudPresentationCatalogLogic:GetStatusIconRuid(dto.statusId)
+							local ruid = dto.iconRuid or _PartyStatusHudPresentationCatalogLogic:GetStatusIconRuid(dto.statusId)
 							if ruid == nil or ruid == "" then
 								ruid = fallbackRuid
 								if string.upper(dto.polarity or "") == "DEBUFF" then
@@ -424,11 +424,11 @@ script PartyStatusHudPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method table BuildStatusTooltip(string statusId, table dto)
 		-- Read current projected values on hover; catalog copy never holds another slot's tick/value.
-		local catalog=_PartyStatusHudPresentationCatalogLogic:GetStatus(statusId)
+		local catalog=dto or _PartyStatusHudPresentationCatalogLogic:ResolveStatusPresentation(statusId,nil)
 		local titleKey=catalog~=nil and (catalog.titleLocaleKey or "") or ""
 		local bodyKey=catalog~=nil and (catalog.descriptionLocaleKey or "") or ""
-		local title=titleKey~="" and _PresentationCopyCatalogLogic:Text(titleKey) or statusId
-		local body=bodyKey~="" and _PresentationCopyCatalogLogic:Text(bodyKey) or ""
+		local title=titleKey~="" and _PresentationCopyCatalogLogic:Text(titleKey) or (catalog.title or statusId)
+		local body=bodyKey~="" and _PresentationCopyCatalogLogic:Text(bodyKey) or (catalog.description or "")
 		if dto~=nil then
 			if type(dto.magnitudeBp)=="number" and dto.magnitudeBp~=0 then
 				local value=string.format("%.2f",dto.magnitudeBp/100)

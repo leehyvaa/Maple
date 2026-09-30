@@ -181,10 +181,12 @@ script PresentationAssetCatalogLogic extends Logic
 			local avatarSlot = string.upper(equipmentVisualDataRows:GetCell(row, "avatarSlot") or "")
 			local iconImageRuid = equipmentVisualDataRows:GetCell(row, "iconImageRuid")
 			local rendererContract = equipmentVisualDataRows:GetCell(row, "rendererContract") or ""
+			local equipmentLevel = tonumber(equipmentVisualDataRows:GetCell(row, "equipmentLevel"))
 			local isWeapon = avatarSlot == "ONE_HANDED_WEAPON" or avatarSlot == "TWO_HANDED_WEAPON"
 			if templateId == nil or templateId == "" or equipmentVisuals[templateId] ~= nil
 				or not self:IsPlainRuid(avatarItemRuid) or allowedAvatarSlots[avatarSlot] ~= true
 				or iconImageRuid ~= "thumbnail://" .. avatarItemRuid
+				or equipmentLevel == nil or equipmentLevel < 1 or equipmentLevel ~= math.floor(equipmentLevel)
 				or (rendererContract ~= "EQUIP_AND_ICON" and rendererContract ~= "ICON_ONLY")
 				or (legacyAlias ~= "" and equipmentVisualAliases[legacyAlias] ~= nil)
 				or (isWeapon and rendererContract ~= "EQUIP_AND_ICON") then
@@ -192,7 +194,7 @@ script PresentationAssetCatalogLogic extends Logic
 			end
 			equipmentVisuals[templateId] = { templateId = templateId, avatarItemRuid = avatarItemRuid,
 				avatarSlot = avatarSlot,
-				iconImageRuid = iconImageRuid, rendererContract = rendererContract }
+				iconImageRuid = iconImageRuid, rendererContract = rendererContract, equipmentLevel = equipmentLevel }
 			if legacyAlias ~= "" then
 				equipmentVisualAliases[legacyAlias] = templateId
 			end

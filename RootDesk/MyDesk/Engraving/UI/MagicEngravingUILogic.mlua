@@ -539,6 +539,10 @@ script MagicEngravingUILogic extends Logic
 
 		local selectedItem = self.Snapshot.inventory ~= nil and self.Snapshot.inventory.items ~= nil and self.Snapshot.inventory.items[self.SelectedItemId] or nil
 		local selectedSocketOccupied = false
+		if isvalid(self.EquipmentIcon) then
+			_ItemGradePresentationLogic:ApplyItemStripe(self.EquipmentIcon.Entity, selectedItem ~= nil and (selectedItem.templateId or "") or "",
+				"EQUIPMENT", selectedItem ~= nil and (selectedItem.equipmentLevel or selectedItem.minLevel or 1) or 0)
+		end
 
 		if selectedItem ~= nil then
 			if isvalid(self.EquipmentIcon) then
@@ -654,6 +658,7 @@ script MagicEngravingUILogic extends Logic
 					self.SelectedScrollIcon.ImageRUID = scrollInfo.icon or ""
 					self.SelectedScrollIcon.Color = Color(1, 1, 1, 1)
 					self.SelectedScrollIcon.Entity.Enable = true
+					_ItemGradePresentationLogic:ApplyItemStripe(self.SelectedScrollIcon.Entity, self.SelectedScrollItemId, "", 0)
 				end
 			else
 				if isvalid(self.SelectedScrollName) then self.SelectedScrollName.Text = _PresentationCopyCatalogLogic:Text("ui.engraving.scroll_select_prompt") end
@@ -671,6 +676,7 @@ script MagicEngravingUILogic extends Logic
 			end
 			if isvalid(self.StoneIcon) then
 				self.StoneIcon.Color = Color(1, 1, 1, 1)
+				_ItemGradePresentationLogic:ApplyItemStripe(self.StoneIcon.Entity, "engraving_refine_stone", "", 0)
 			end
 			if isvalid(self.ProtectCheckmark) then
 				self.ProtectCheckmark.Entity.Enable = (self.ProtectDowngrade == true)
@@ -771,6 +777,7 @@ script MagicEngravingUILogic extends Logic
 				if isvalid(icon) and entry.info ~= nil then
 						icon.ImageRUID = entry.info.icon or ""
 					icon.Color = Color(1, 1, 1, 1)
+					_ItemGradePresentationLogic:ApplyItemStripe(icon.Entity, entry.itemId or "", "", 0)
 				end
 				if isvalid(name) and entry.info ~= nil then name.Text = entry.info.name end
 				if isvalid(count) then count.Text = "x" .. tostring(entry.count) end

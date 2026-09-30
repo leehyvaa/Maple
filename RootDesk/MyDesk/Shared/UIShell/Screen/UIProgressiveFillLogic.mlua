@@ -20,7 +20,7 @@ script UIProgressiveFillLogic extends Logic
 			self.Owners = {}
 		end
 		self:Cancel(owner)
-		self.Owners[owner] = { jobs = {}, reveals = {}, byKey = {}, filledKeys = {}, ready = ready,
+		self.Owners[owner] = { jobs = {}, reveals = {}, followers = {}, byKey = {}, filledKeys = {}, ready = ready,
 			revealElapsed = -1, idleElapsed = 0, staged = 0, filled = 0,
 			openedAt = _UtilLogic.ElapsedSeconds, firstAt = -1, lastAt = -1 }
 	end
@@ -40,6 +40,13 @@ script UIProgressiveFillLogic extends Logic
 		end
 		local job = state.byKey[tostring(entity.Id)]
 		return job ~= nil and not job.filled
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsStaged(string owner, Entity entity)
+		-- True while this card waits to load or to appear, i.e. its hidden pose belongs to this window.
+		local state = self.Owners ~= nil and self.Owners[owner] or nil
+		return state ~= nil and isvalid(entity) and state.byKey[tostring(entity.Id)] ~= nil
 	end
 
 	@ExecSpace("ClientOnly")
@@ -65,6 +72,9 @@ script UIProgressiveFillLogic extends Logic
 			job.fill = fill
 			if job.filled then
 				self:FillJob(job)
+			else
+				-- A recycled cell may have had its hidden pose cancelled; hide it again from its current pose.
+				_UIMotionRunnerSupportLogic:Prepare(entity, nil, _UIMotionPresetCatalogLogic:Resolve("CARD_FILL_IN", nil))
 			end
 			return
 		end
@@ -105,6 +115,11 @@ script UIProgressiveFillLogic extends Logic
 		if job == nil or job.order == order then
 			return
 		end
+		if job.follower and job.filled then
+			-- A filled follower waits outside the line; its order only matters for loading.
+			job.order = order
+			return
+		end
 		local list = job.filled and state.reveals or state.jobs
 		for i, queued in ipairs(list) do
 			if queued == job then
@@ -131,6 +146,35 @@ script UIProgressiveFillLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RevealWithFirst(string owner, Entity entity)
+		-- Takes a staged side panel out of the line and shows it together with the window's first card,
+		-- so a panel that loads before the grid mounts its cells does not appear on its own.
+		local state = self.Owners ~= nil and self.Owners[owner] or nil
+		if state == nil or not isvalid(entity) then
+			return
+		end
+		local job = state.byKey[tostring(entity.Id)]
+		if job == nil or job.follower or state.firstAt >= 0 then
+			-- Once the first card is out, the panel simply takes its turn in the line.
+			return
+		end
+		local list = job.filled and state.reveals or state.jobs
+		for i, queued in ipairs(list) do
+			if queued == job then
+				table.remove(list, i)
+				break
+			end
+		end
+		job.follower = true
+		if job.filled then
+			table.insert(state.followers, job)
+		else
+			-- It still loads with the other cards, after the ordered ones.
+			self:InsertOrdered(state.jobs, job)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Cancel(string owner)
 		-- Drops a screen's waiting cards and puts each back to its authored or already filled pose.
 		local state = self.Owners ~= nil and self.Owners[owner] or nil
@@ -138,7 +182,7 @@ script UIProgressiveFillLogic extends Logic
 			return
 		end
 		self.Owners[owner] = nil
-		for _, list in ipairs({ state.jobs, state.reveals }) do
+		for _, list in ipairs({ state.jobs, state.reveals, state.followers }) do
 			for _, job in ipairs(list) do
 				if isvalid(job.entity) then
 					_UIMotionLogic:Cancel(job.entity)
@@ -155,9 +199,11 @@ script UIProgressiveFillLogic extends Logic
 			return
 		end
 		self.Owners[owner] = nil
-		for _, job in ipairs(state.reveals) do
-			if isvalid(job.entity) then
-				_UIMotionLogic:Cancel(job.entity)
+		for _, list in ipairs({ state.reveals, state.followers }) do
+			for _, job in ipairs(list) do
+				if isvalid(job.entity) then
+					_UIMotionLogic:Cancel(job.entity)
+				end
 			end
 		end
 		for _, job in ipairs(state.jobs) do
@@ -227,6 +273,11 @@ script UIProgressiveFillLogic extends Logic
 			state.idleElapsed += math.min(delta, stagger)
 			if state.idleElapsed >= _UIPresentationRuleCatalogLogic:GetNumber("UI_PROGRESSIVE_FILL_GRACE_SECONDS") then
 				self.Owners[owner] = nil
+				-- No first card came to lead them, so waiting side panels show on their own.
+				for _, follower in ipairs(state.followers) do
+					self:RevealJob(state, follower)
+				end
+				state.followers = {}
 				if state.filled > 0 then
 					log("DE-UI PROGRESSIVE_FILL_DONE owner=" .. owner .. " cards=" .. tostring(state.filled)
 						.. " firstAfter=" .. tostring(state.firstAt - state.openedAt)
@@ -240,7 +291,11 @@ script UIProgressiveFillLogic extends Logic
 		while budget > 0 and #state.jobs > 0 and self.Owners[owner] == state do
 			local job = table.remove(state.jobs, 1)
 			self:FillJob(job)
-			self:InsertOrdered(state.reveals, job)
+			if job.follower then
+				table.insert(state.followers, job)
+			else
+				self:InsertOrdered(state.reveals, job)
+			end
 			budget -= 1
 		end
 		if self.Owners[owner] ~= state or #state.reveals == 0 then
@@ -255,13 +310,22 @@ script UIProgressiveFillLogic extends Logic
 			state.revealElapsed += math.min(delta, _UIPresentationRuleCatalogLogic:GetNumber("UI_PROGRESSIVE_REVEAL_MAX_SPAN_SECONDS"))
 		end
 		while state.revealElapsed >= stagger and #state.reveals > 0 and self.Owners[owner] == state do
-			if not self:IsRevealReady(state.reveals[1]) then
+			local ready = self:IsRevealReady(state.reveals[1])
+			for _, follower in ipairs(state.followers) do
+				-- The first card also waits for the panels that appear with it (each within its own cap).
+				ready = ready and self:IsRevealReady(follower)
+			end
+			if not ready then
 				-- A waiting card keeps at most one beat banked, so the cards behind it do not burst out.
 				state.revealElapsed = stagger
 				return
 			end
 			state.revealElapsed -= stagger
 			self:RevealJob(state, table.remove(state.reveals, 1))
+			for _, follower in ipairs(state.followers) do
+				self:RevealJob(state, follower)
+			end
+			state.followers = {}
 		end
 	end
 

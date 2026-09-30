@@ -1,0 +1,94 @@
+@Logic
+script HubThemeLogic extends Logic
+    property boolean DungeonContext = false
+    property table Groups = nil
+
+    @ExecSpace("ClientOnly")
+    method void OnBeginPlay()
+        -- Apply the hub skin before the first home reveal; never change gameplay bindings.
+        self.DungeonContext = false
+        self.Groups = _HubThemeCatalogLogic:GetGroups()
+        self:ApplyShared()
+    end
+
+    @ExecSpace("ClientOnly")
+    method void BeforeRoute(string action)
+        -- Keep dungeon skin through its overlays and settlement until a hub destination opens.
+        if action == "OPEN_MANUAL" or action == "OPEN_AUTO" or action == "OPEN_AUTO_CLAIM"
+            or action == "OPEN_AUTO_REPLAY" or action == "START_MANUAL_REPLAY"
+            or action == "START_AUTO_BATTLE_REPLAY" or action == "RESUME_MANUAL"
+            or action == "RESUME_AUTO_REPLAY" or action == "SHOW_MANUAL_SETTLEMENT"
+            or action == "SHOW_AUTO_SETTLEMENT" or action == "START_MINIGAME_TEST" then
+            self.DungeonContext = true
+        elseif action == "OPEN_PRODUCT_HOME" or action == "OPEN_MANAGEMENT"
+            or action == "OPEN_DUNGEON_EXPEDITION" or action == "OPEN_CHAMPIONS"
+            or action == "OPEN_LEAGUE_ENTRY" or action == "OPEN_WAREHOUSE"
+            or action == "OPEN_SCOUT" or action == "OPEN_LIFECYCLE" then
+            self.DungeonContext = false
+        end
+        self:ApplyShared()
+        log("DE-UI HUB_THEME action=" .. action .. " dungeon=" .. tostring(self.DungeonContext))
+    end
+
+    @ExecSpace("ClientOnly")
+    method Color ReadColor(table value)
+        -- Convert serialized UI colors to native Color values.
+        return Color(value.r, value.g, value.b, value.a)
+    end
+
+    @ExecSpace("ClientOnly")
+    method void ApplyShared()
+        -- Navigation-only updates; no polling, entity creation, or event rewiring.
+        if self.Groups == nil then self.Groups = _HubThemeCatalogLogic:GetGroups() end
+        for _, group in ipairs(self.Groups) do
+            for _, row in ipairs(group.rows) do
+                local entity = _EntityService:GetEntityByPath(row.p)
+                if not isvalid(entity) then continue end
+                local style = self.DungeonContext and row.old or row.hub
+                if style.enabled ~= nil then
+                    entity.Enable = style.enabled
+                    if style.enabled then _UILogic:SetSiblingIndex(entity.UITransformComponent, 1) end
+                end
+                local sprite = entity.SpriteGUIRendererComponent
+                if style.s ~= nil and sprite ~= nil then
+                    sprite.ImageRUID = DataRef(style.s.ruid)
+                    sprite.Color = self:ReadColor(style.s.color)
+                    local types = {ImageType.Simple, ImageType.Sliced, ImageType.Tiled, ImageType.Filled}
+                    sprite.Type = types[style.s.type + 1]
+                    if style.s.outline ~= nil then sprite.Outline = style.s.outline end
+                    if style.s.shadow ~= nil then sprite.DropShadow = style.s.shadow end
+                end
+                local text = entity.TextGUIRendererComponent
+                if style.t ~= nil and text ~= nil then
+                    text.Font = style.t.font
+                    text.FontColor = self:ReadColor(style.t.color)
+                    text.FontSize = style.t.size
+                    text.OutlineWidth = style.t.outline or 0
+                    text.Underlay = style.t.underlay == true
+                end
+                local button = entity.ButtonComponent
+                local legacy = entity.TextComponent
+                if style.l ~= nil and legacy ~= nil then
+                    local fonts = {FontType.Default, FontType.Maple, FontType.Bazzi, FontType.Football}
+                    legacy.Font = fonts[style.l.font + 1]
+                    legacy.FontColor = self:ReadColor(style.l.color)
+                    legacy.FontSize = style.l.size
+                    legacy.UseOutLine = style.l.outline == true
+                    legacy.DropShadow = style.l.shadow == true
+                end
+                if style.b ~= nil and button ~= nil then
+                    local transitions = {TransitionType.None, TransitionType.ColorTint, TransitionType.SpriteSwap}
+                    button.Transition = transitions[style.b.transition + 1]
+                    local colors = style.b.colors
+                    if colors ~= nil then
+                        button.Colors.NormalColor = self:ReadColor(colors.NormalColor)
+                        button.Colors.SelectedColor = self:ReadColor(colors.SelectedColor)
+                        button.Colors.HighlightedColor = self:ReadColor(colors.HighlightedColor)
+                        button.Colors.PressedColor = self:ReadColor(colors.PressedColor)
+                        button.Colors.DisabledColor = self:ReadColor(colors.DisabledColor)
+                    end
+                end
+            end
+        end
+    end
+end

@@ -140,8 +140,17 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 			return
 		end
 		local assetKey = selected and "UI.SELECTION.ACTIVE" or "UI.SELECTION.INACTIVE"
+		if not _HubThemeLogic.DungeonContext then
+			assetKey = selected and "UI.BLUE_SOFT_TAB.SELECTED" or "UI.BLUE_SOFT_TAB.AVAILABLE"
+		end
 		button.Entity.SpriteGUIRendererComponent.ImageRUID = DataRef(
 			_PresentationAssetCatalogLogic:GetRuid(assetKey))
+		if not _HubThemeLogic.DungeonContext then
+			button.Entity.SpriteGUIRendererComponent.Type = ImageType.Simple
+			button.Entity.SpriteGUIRendererComponent.Color = Color.white
+			button.Entity.TextGUIRendererComponent.FontColor = Color.white
+			return
+		end
 		button.Entity.TextGUIRendererComponent.FontColor = self:ResolveColor(selected
 			and "MAINTENANCE_SELECTED_TEXT" or "MAINTENANCE_AVAILABLE_TEXT")
 	end
@@ -329,6 +338,7 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 			-- the previous item's art when the new selection resolves to an empty RUID.
 			local hasIcon = (slot.iconRuid or "") ~= ""
 			view.tooltipIcon.Entity.Enable = hasIcon
+			_ItemGradePresentationLogic:ApplyItemStripe(view.tooltipIcon.Entity, hasIcon and (slot.itemId or "") or "", slot.kind or "", 0)
 			if hasIcon then
 				view.tooltipIcon.ImageRUID = DataRef(slot.iconRuid)
 				_SkillStoneIconPresentationLogic:Apply(view.tooltipIcon.Entity, slot.itemId or "")

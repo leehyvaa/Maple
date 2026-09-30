@@ -4,7 +4,8 @@ const native = require("../../../../.agents/skills/msw-ui-system/scripts/msw_ui_
 const { applyPolicy } = require("./ui_nine_slice_policy.cjs");
 const { applyProgressPolicy } = require("./ui_progress_policy.cjs");
 const { applySolidStripPolicy } = require("./ui_solid_strip_policy.cjs");
-const { applyHomeEnergyButton } = require("./home_energy_button.cjs");
+const { applyItemGradeFrames } = require("./item_grade_frame_policy.cjs");
+const { applyHomeEnergyButton, applyLeagueRechargeButton } = require("./home_energy_button.cjs");
 
 class UIBuilder extends native.UIBuilder {
   static load(filepath) {
@@ -17,7 +18,9 @@ class UIBuilder extends native.UIBuilder {
     applyPolicy(this);
     applyProgressPolicy(this);
     applySolidStripPolicy(this);
+    applyItemGradeFrames(this);
     applyHomeEnergyButton(this);
+    applyLeagueRechargeButton(this);
     return super.write(filepath, options);
   }
 }

@@ -68,8 +68,8 @@ script PartyStatusHudUILogic extends Logic
 			applyReplayHpCue = function(unitId, currentHp, maxHp, presentationKind)
 				self:ApplyReplayHpCue(unitId, currentHp, maxHp, presentationKind)
 			end,
-			applyReplayStatusCue = function(unitId, statusId, action, presentationKind)
-				self:ApplyReplayStatusCue(unitId, statusId, action, presentationKind)
+			applyReplayStatusCue = function(unitId, statusId, action, presentationKind, metadata)
+				self:ApplyReplayStatusCue(unitId, statusId, action, presentationKind, metadata)
 			end,
 			bindReplayUnit = function(unitId, partyId, memberIndex)
 				self:BindReplayUnit(unitId, partyId, memberIndex)
@@ -348,36 +348,23 @@ script PartyStatusHudUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table BuildStatusDtos(table statusIds)
-		-- Enriches ordered status ids with catalog polarity, locale keys, and sort metadata.
-		local refs = {}
-		for _, statusId in ipairs(statusIds or {}) do
-			if type(statusId) == "string" and statusId ~= "" then
-				table.insert(refs, { statusId = string.upper(statusId) })
-			end
+		-- Keep replay identity and effect metadata together through sorting and display lookup.
+		local refs={}
+		for _,value in ipairs(statusIds or {}) do
+			local ref=type(value) == "table" and value or {statusId=value}
+			if type(ref.statusId) == "string" and ref.statusId ~= "" then table.insert(refs,ref) end
 		end
 		_PartyStatusHudPresentationCatalogLogic:EnsureLoaded()
-		local sorted = _PartyStatusHudViewPolicyLogic:SortStatusRefs(refs,
-			_PartyStatusHudPresentationCatalogLogic.StatusById)
-		local dtos = {}
-		for _, ref in ipairs(sorted) do
-			local catalog = _PartyStatusHudPresentationCatalogLogic:GetStatus(ref.statusId)
-			if catalog ~= nil then
-				table.insert(dtos, catalog)
-			else
-				table.insert(dtos, {
-					statusId = ref.statusId,
-					polarity = "BUFF",
-					titleLocaleKey = "",
-					descriptionLocaleKey = "",
-					sortOrder = 0
-				})
-			end
+		local sorted=_PartyStatusHudViewPolicyLogic:SortStatusRefs(refs,_PartyStatusHudPresentationCatalogLogic.StatusById)
+		local dtos={}
+		for _,ref in ipairs(sorted) do
+			table.insert(dtos,_PartyStatusHudPresentationCatalogLogic:ResolveStatusPresentation(ref.statusId,ref))
 		end
 		return dtos
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyReplayStatusCue(string unitId, string statusId, string action, string presentationKind)
+	method void ApplyReplayStatusCue(string unitId, string statusId, string action, string presentationKind, table metadata)
 		-- Maintains ActiveStatuses and rebuilds the status strip for one replay unit.
 		if self.Owner ~= "MANUAL_REPLAY" then
 			return
@@ -403,30 +390,30 @@ script PartyStatusHudUILogic extends Logic
 		end
 		local normalizedAction = string.upper(action or "")
 		if normalizedAction == "ADD" then
-			local found = false
-			for _, existingId in ipairs(active) do
-				if existingId == normalizedId then
-					found = true
-					break
-				end
+			local ref={statusId=normalizedId}
+			for field,value in pairs(metadata or {}) do ref[field]=value end
+			ref.statusId=normalizedId
+			local found=false
+			for position,existing in ipairs(active) do
+				local existingId=type(existing) == "table" and existing.statusId or existing
+				if existingId == normalizedId then active[position]=ref found=true break end
 			end
-			if not found then
-				table.insert(active, normalizedId)
-			end
+			if not found then table.insert(active,ref) end
 		elseif normalizedAction == "EXPIRE" or normalizedAction == "DISPEL" then
-			local nextList = {}
-			for _, existingId in ipairs(active) do
-				if existingId ~= normalizedId
-					and not (normalizedId == "TEMP_DAMAGE_DONE" and existingId == "DAMAGE_DONE_DOWN")
-					and not (normalizedId == "TEMP_HEALING_DONE" and existingId == "HEALING_DONE_DOWN") then
-					table.insert(nextList, existingId)
+			local nextList={}
+			for _,existing in ipairs(active) do
+				local existingId=type(existing) == "table" and existing.statusId or existing
+				local matching=existingId == normalizedId
+					or (normalizedId == "TEMP_DAMAGE_DONE" and existingId == "DAMAGE_DONE_DOWN")
+					or (normalizedId == "TEMP_HEALING_DONE" and existingId == "HEALING_DONE_DOWN")
+				local instance=metadata ~= nil and metadata.statusInstanceId or nil
+				if matching and instance ~= nil then
+					matching=type(existing) == "table" and existing.statusInstanceId == instance
 				end
+				if not matching then table.insert(nextList,existing) end
 			end
-			active = nextList
-			self.ActiveStatuses[key] = active
-		else
-			return
-		end
+			active=nextList self.ActiveStatuses[key]=active
+		else return end
 		local dtos = self:BuildStatusDtos(active)
 		_PartyStatusHudPresenterLogic:ApplyStatuses(mapped.side, mapped.index, dtos, self)
 		log("DE-HUD REPLAY_STATUS unit=" .. tostring(unitId)

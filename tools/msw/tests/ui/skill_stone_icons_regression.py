@@ -28,7 +28,8 @@ class SkillStoneIcons(unittest.TestCase):
             _MonsterSkillCatalogLogic.Rules=rules
             _MonsterSkillCatalogLogic.LegacyIds={skill_monster_old='skill_monster_mon_slime'}
             _MasterDataValueLogic={CopyValue=function(_,v) return v end}
-            _PresentationAssetCatalogLogic={GetRuid=function(_,key) return gradeRuids[key:sub(16)] end}
+            _PresentationAssetCatalogLogic={GetRuid=function(_,key) return gradeRuids[key:sub(16)] end,
+                GetEquipmentVisual=function()return nil end}
             _GrowthItemCatalogLogic.Resolve=function() return {iconRuid='fallback'} end
             function isvalid(e) return type(e)=='table' and not e.destroyed end
             function DataRef(id) return {DataId=id} end
@@ -82,6 +83,7 @@ class SkillStoneIcons(unittest.TestCase):
         self.h.load_class('PlacementCombatPresenterLogic', only={'PrepareDrops', 'ShowDeathDrops'})
         self.h.load_class('UIFloatingIconFxLogic', only={'ApplyDropItemIcon'})
         self.h.lua.execute('''
+            _ItemGradePresentationLogic.ApplyItemStripe=function(_,e,id) e.gradeItemId=id end
             _GrowthItemCatalogLogic.GetSnapshot=function() return {} end
             _PlacementCombatEffectsPresenterLogic={BasicAttackVisual=function() return {projectileRuid='projectile',hitRuid='hit'} end,
                 ResolveDropIcon=function(_,item) return item.templateId:sub(1,12)=='skill_stone.' and gradeRuids.COMMON or 'ore' end}

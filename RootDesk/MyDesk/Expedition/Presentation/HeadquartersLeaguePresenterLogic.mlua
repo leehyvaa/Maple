@@ -398,7 +398,14 @@ script HeadquartersLeaguePresenterLogic extends Logic
 		if isvalid(context.LeagueRechargeButton) then
 			local remaining = ticket ~= nil and (ticket.rechargeRemaining or 0) or 0
 			local amount = ticket ~= nil and (ticket.rechargeAmount or 1) or 1
-			context.LeagueRechargeButton.Entity.TextGUIRendererComponent.Text = "+"
+			local recharge = context.LeagueRechargeButton.Entity
+			recharge.TextGUIRendererComponent.Text = ""
+			recharge.TextGUIRendererComponent.Enable = false
+			if isvalid(context.LeagueStartButton) then
+				local startTransform = context.LeagueStartButton.Entity.UITransformComponent
+				local rechargeTransform = recharge.UITransformComponent
+				rechargeTransform.anchoredPosition = Vector2(rechargeTransform.anchoredPosition.x, startTransform.anchoredPosition.y)
+			end
 			context.LeagueRechargeButton.Enable = remaining > 0 and balance + amount <= maximum
 		end
 	end
