@@ -189,7 +189,9 @@ script GameRequestBridgeSupportLogic extends Logic
 		-- Meta handlers publish their own success result, so this only owns the authorization gate.
 		local authCode = self:AuthorizeMutation(bridge, userId, clientActionId)
 		if authCode ~= "OK" then
-			_CharacterMetaLogic:ReceiveMetaResult(operation, false, authCode, "", userId)
+			local tracked = operation == "Customize" or operation == "Snapshot" or operation == "SaveAppearancePreset"
+			local payloadJson = tracked and _HttpService:JSONEncode({requestId = clientActionId}) or ""
+			_CharacterMetaLogic:ReceiveMetaResult(operation, false, authCode, payloadJson, userId)
 			return
 		end
 		invoke()

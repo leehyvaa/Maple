@@ -502,13 +502,13 @@ script HeadquartersUILogic extends Logic
 		-- Always-on product-home strip: gold, energy, and premium cash.
 		local fields = _ResourceHudPresentationLogic:ParseWalletFields(energy, wallet)
 		if isvalid(self.ResourceHudText) then
-			self.ResourceHudText.Text = tostring(gold or 0)
+			_UIMotionLogic:RollNumber(self.ResourceHudText, math.floor(tonumber(gold) or 0), nil)
 		end
 		if isvalid(self.EnergyHudText) then
 			self.EnergyHudText.Text = tostring(fields.energyCurrent) .. "/" .. tostring(fields.energyMax)
 		end
 		if isvalid(self.DimensionCrystalHudText) then
-			self.DimensionCrystalHudText.Text = tostring(fields.dimensionCrystal)
+			_UIMotionLogic:RollNumber(self.DimensionCrystalHudText, math.floor(tonumber(fields.dimensionCrystal) or 0), nil)
 		end
 		_DimensionCrystalTooltipPresenterLogic:RememberTotal(fields.dimensionCrystal)
 			if isvalid(self.DimensionCrystalIcon) then
@@ -612,9 +612,6 @@ script HeadquartersUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ToggleReducedMotion()
 		-- Toggles the account reduced-motion preference from the settings screen.
-		if isvalid(self.ReducedMotionButton) then
-			_UIPresentationMotionLogic:Play(self.ReducedMotionButton.Entity, "PRESS")
-		end
 		_ClientDisplaySettingsLogic:SetReducedMotion(not _ClientDisplaySettingsLogic:IsReducedMotion())
 		_HeadquartersSettingsSupportLogic:RefreshScreen("default")
 	end

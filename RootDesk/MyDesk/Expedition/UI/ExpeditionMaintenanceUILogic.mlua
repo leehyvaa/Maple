@@ -1429,8 +1429,47 @@ script ExpeditionMaintenanceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean ApplyPendingSnapshotNow()
+		-- Fade-gate hook: applies an arrived roster before the swap reveals the screen.
+		-- Returns false only while the owned Load is still queued or in flight.
+		if self._T.maintenanceLoading ~= true then return true end
+		local payloadJson = self._T.maintenancePendingPayload
+		if payloadJson == nil then return false end
+		self._T.maintenancePendingPayload = nil
+		self._T.maintenanceLoading = false
+		self:ApplyLoadedSnapshot(payloadJson)
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean TryApplyCachedPreview()
+		-- Renders the bridge's last domain-consistent snapshot during the route so the swap reveals
+		-- real cards instead of an empty shell. The queued Load still runs and repaints only on change.
+		local bridge = self.Bridge
+		if bridge == nil or not bridge.SnapshotCacheValid or bridge.CachedSnapshotJson == "" then return false end
+		local age = bridge.SnapshotCacheAge
+		if age > _UIPresentationRuleCatalogLogic:GetNumber("MAINTENANCE_PREVIEW_MAX_AGE_SECONDS") then return false end
+		self._T.maintenanceLoading = false
+		self:ApplyLoadedSnapshot(bridge.CachedSnapshotJson)
+		self._T.maintenancePreview = true
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.005")
+		log("DE-MAINT CACHED_PREVIEW age=" .. tostring(age) .. " tab=" .. self.CurrentTab)
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ApplyLoadedSnapshot(string payloadJson)
 		-- Applies the owned response only after the generic panels have appeared.
+		if self._T.maintenancePreview == true then
+			-- The fresh read confirms the preview; an identical payload needs no second render.
+			self._T.maintenancePreview = false
+			if self.Snapshot ~= nil and self._T.maintenanceSnapshotJson == payloadJson then
+				self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.002")
+				log("DE-MAINT DATA_READY tab=" .. self.CurrentTab .. " previewConfirmed=true shellElapsed="
+					.. tostring(_UtilLogic.ElapsedSeconds - (self._T.maintenanceOpenedAt or _UtilLogic.ElapsedSeconds)))
+				return
+			end
+		end
 		local unchanged = self.Snapshot ~= nil and self._T.maintenanceSnapshotRef == self.Snapshot
 			and self._T.maintenanceSnapshotJson == payloadJson
 		local nextSnapshot = unchanged and self.Snapshot
@@ -1491,7 +1530,10 @@ script ExpeditionMaintenanceUILogic extends Logic
 		if _ExpeditionMaintenanceLifecycleSupportLogic:SupportHandleCharacterActionResult(
 				"default", operation, envelope) then return end
 		if envelope.ok ~= true then
-			if operation == "Load" then self._T.maintenanceLoading = false end
+			if operation == "Load" then
+				self._T.maintenanceLoading = false
+				self._T.maintenancePreview = false
+			end
 			_ExpeditionMaintenanceInteractionSupportLogic:SupportCancelEquipmentConfirm("default")
 			if operation == "UseInjuryRemedy" and envelope.code == "CHARACTER_RUN_LOCKED" then
 				local message = _PresentationCopyCatalogLogic:Text("ui.maintenance.139")

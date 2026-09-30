@@ -84,6 +84,7 @@ class DispatchEntryBoundaryRegression(unittest.TestCase):
             v.SelectedDungeon={dungeonId='D1',grade='LOWER'}
             v.SelectedMemberIds={'C1','C2'}
             v.CancelMemberCascade=function() end
+            v.CancelPageTurn=function() end
             v.RefreshAutoExploreToggle=function() end
             v.RefreshDungeonSelection=function() refreshed=refreshed+1 end
             v.RenderMemberSelection=function() members=members+1 end

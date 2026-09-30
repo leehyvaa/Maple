@@ -298,6 +298,16 @@ script MaintenanceDetailLayoutLogic extends Logic
 		if isvalid(marker) then
 			marker.Enable = selected
 			marker.SpriteGUIRendererComponent.Color = Color.FromHexCode("#47E0B8")
+			if selected and isvalid(entity.Parent) then
+				-- Only a real change of tab glides the underline; repeated renders leave it in place.
+				if self._T.selectedMarkers == nil then self._T.selectedMarkers = {} end
+				local group = tostring(entity.Parent.Id)
+				local previous = self._T.selectedMarkers[group]
+				if previous ~= marker then
+					_UIMotionLogic:SlideMarker(marker, previous)
+					self._T.selectedMarkers[group] = marker
+				end
+			end
 		end
 	end
 
@@ -479,6 +489,8 @@ script MaintenanceDetailLayoutLogic extends Logic
 		view.HideSkillTooltip()
 		view.SetCurrentTab(tab == "GROWTH" and "GROWTH" or "CHARACTER")
 		if view.GetTemp().maintenanceLoading == true then self:RenderDetail() else view.Render() end
+		local body = tab == "GROWTH" and view.GrowthTab or (tab == "RECORD" and self:Control("MemberChrome/Record") or view.CharacterTab)
+		_UIMotionLogic:RevealTabContent(body)
 	end
 
 	@ExecSpace("ClientOnly")

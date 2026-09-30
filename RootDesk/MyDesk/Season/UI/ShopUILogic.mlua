@@ -503,6 +503,7 @@ script ShopUILogic extends Logic
 		if self.PurchaseInFlight then
 			return
 		end
+		local previous = self.Category
 		if category == "PACKAGE" or category == "SUPPLY" or category == "CHARGE" then
 			self.Category = category
 		else
@@ -514,6 +515,19 @@ script ShopUILogic extends Logic
 		self:CloseConfirmPopup()
 		self:RebuildVisibleProducts()
 		self:Render()
+		if previous ~= self.Category then self:RevealProductGrid() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RevealProductGrid()
+		-- A new shop tab pops its product cards in one after another instead of swapping in place.
+		local targets = {}
+		for slot = 1, #(self.ProductButtons or {}) do
+			local button = self:GetProductButton(slot)
+			if button ~= nil and isvalid(button.Entity) and button.Entity.Enable then table.insert(targets, button.Entity) end
+		end
+		if #targets == 0 then return end
+		_UIMotionLogic:Cascade(targets[1].Parent, { targets = targets, channels = "SCALE", staggerSeconds = 0.03 })
 	end
 
 	@ExecSpace("ClientOnly")

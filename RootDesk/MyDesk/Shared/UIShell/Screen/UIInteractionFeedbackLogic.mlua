@@ -1,0 +1,181 @@
+@Logic
+script UIInteractionFeedbackLogic extends Logic
+
+	property table Wired = nil
+
+	property table Handlers = nil
+
+	property string ObservedScreen = ""
+
+	property number RescanCountdown = 0
+
+	property integer WiredCount = 0
+
+	property boolean SecondPass = false
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Gives every authored UI button a press pop and a categorized click cue from one place,
+		-- so individual screens stop hand-wiring (or forgetting) the same feedback.
+		self.Wired = {}
+		self.Handlers = {}
+		self:ScanPath("/ui")
+		log("DE-UI INTERACTION_FEEDBACK_READY buttons=" .. tostring(self.WiredCount))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Grid cells and runtime clones appear after a screen opens; rescan that screen's group once
+		-- the route has settled and again after its read usually lands.
+		local screen = _UIScreenStateLogic.CurrentScreen
+		if screen ~= self.ObservedScreen then
+			self.ObservedScreen = screen
+			self.RescanCountdown = 0.2
+			self.SecondPass = true
+		end
+		if self.RescanCountdown <= 0 then return end
+		self.RescanCountdown -= delta
+		if self.RescanCountdown > 0 or not _UITransitionStatusLogic:IsIdle() then
+			if self.RescanCountdown <= 0 then self.RescanCountdown = 0.05 end
+			return
+		end
+		self:ScanCurrentGroup()
+		if self.SecondPass then
+			self.SecondPass = false
+			self.RescanCountdown = 0.8
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ScanCurrentGroup()
+		-- Rescans only the UI group that owns the current screen root.
+		local path = _UIScreenRegistryLogic:ResolvePresentationRootPath(_UIScreenStateLogic.CurrentLayer,
+			_UIScreenStateLogic.CurrentScreen)
+		local group = string.match(path or "", "^(/ui/[^/]+)")
+		if group ~= nil then self:ScanPath(group) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer ScanPath(string path)
+		-- Wires each not-yet-seen button under the path; returns how many were newly wired.
+		local root = _EntityService:GetEntityByPath(path)
+		if not isvalid(root) then return 0 end
+		local added = 0
+		for _, button in ipairs(root:GetChildComponentsByTypeName("ButtonComponent", true) or {}) do
+			if self:Wire(button.Entity) then added += 1 end
+		end
+		return added
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Wire(Entity entity)
+		-- Skips decorative full-screen catchers and widgets that already own their feedback.
+		if not isvalid(entity) then return false end
+		local key = tostring(entity.Id)
+		if self.Wired[key] ~= nil then return false end
+		self.Wired[key] = true
+		local kind = self:Classify(entity)
+		if kind == "NONE" then return false end
+		local pressed = entity:ConnectEvent(ButtonPressedEvent, function()
+			if isvalid(entity) and not _UIMotionLogic:IsPlaying(entity) then _UIMotionLogic:Play(entity, "PRESS") end
+		end)
+		local clicked = entity:ConnectEvent(ButtonClickEvent, function()
+			_AudioCueLogic:Play(kind)
+		end)
+		table.insert(self.Handlers, { entity = entity, pressed = pressed, clicked = clicked })
+		self.WiredCount += 1
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean HasWord(string name, string word)
+		-- Matches a PascalCase word so "Back" hits BackButton but not Background or Feedback.
+		local from = 1
+		while true do
+			local first, last = string.find(name, word, from, true)
+			if first == nil then return false end
+			local before = first > 1 and string.sub(name, first - 1, first - 1) or ""
+			local after = string.sub(name, last + 1, last + 1)
+			if not string.match(before, "%l") and (after == "" or not string.match(after, "%l")) then return true end
+			from = last + 1
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string Classify(Entity entity)
+		-- Maps a button to its cue by authored name: back/close/cancel, tabs, or a primary action.
+		if entity:GetComponent("script.UICompoundButton") ~= nil then return "NONE" end
+		if string.find(entity.Path or "", "MiniGame", 1, true) ~= nil then return "NONE" end
+		local transform = entity.UITransformComponent
+		if transform ~= nil and transform.RectSize.x * transform.RectSize.y > 900 * 600 then return "NONE" end
+		local name = entity.Name or ""
+		for _, word in ipairs({ "Backdrop", "Dim", "Dimmer", "Blocker", "Catcher", "Scrim" }) do
+			if self:HasWord(name, word) then return "NONE" end
+		end
+		for _, word in ipairs({ "Close", "Back", "Cancel", "Exit", "Return" }) do
+			if self:HasWord(name, word) then return "UI_CLICK_BACK" end
+		end
+		if self:HasWord(name, "Tab") then return "UI_TAB" end
+		return "UI_CLICK_PRIMARY"
+	end
+
+	@ExecSpace("ClientOnly")
+	method table SuccessCues()
+		-- Server-confirmed outcomes that deserve their own sound; the click cue already played on tap.
+		return { PurchaseShopProduct = "UI_PURCHASE", PurchaseAllianceShop = "UI_PURCHASE", PurchaseEnergy = "UI_PURCHASE",
+			EquipItem = "UI_EQUIP", SwapEquipment = "UI_EQUIP", OptimizeEquipment = "UI_EQUIP",
+			EquipUniqueSkill = "UI_EQUIP", EquipFifthSlotUniqueSkill = "UI_EQUIP",
+			ResolveLevelUp = "UI_LEVEL_UP", ResolveLevelUpWithBooster = "UI_LEVEL_UP" }
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsBackgroundOperation(string operation)
+		-- Reads, persistence and warm-ups fail quietly; only a player's own action gets error feedback.
+		for _, prefix in ipairs({ "Get", "Load", "Query", "List", "Read", "Preview", "Calculate", "Notification",
+			"CharacterMetaSnapshot", "CharacterAppearance", "ScreenData", "Summary", "Persist", "StartupSmoke",
+			"Publish", "Acknowledge", "SetAudioSettings", "SetDisplaySettings", "Placement" }) do
+			if string.sub(operation, 1, #prefix) == prefix then return true end
+		end
+		return false
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnRequestOutcomeFeedback(UIPresentationEvent event)
+		-- Plays the outcome of a player action: a success cue for purchases/equips/level-ups, and an
+		-- error cue plus a light shake of the owning screen when the server rejects the action.
+		if event.Topic ~= "REQUEST_RESULT" then return end
+		local operation = event.Action or ""
+		local successCue = self:SuccessCues()[operation]
+		if successCue == nil and self:IsBackgroundOperation(operation) then return end
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, operation,
+			event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil then return end
+		if envelope.ok == true then
+			if successCue ~= nil then _AudioCueLogic:Play(successCue) end
+			return
+		end
+		if self:IsBackgroundOperation(operation) then return end
+		_AudioCueLogic:Play("UI_ERROR")
+		local root = _EntityService:GetEntityByPath(_UIScreenRegistryLogic:ResolvePresentationRootPath(
+			_UIScreenStateLogic.CurrentLayer, _UIScreenStateLogic.CurrentScreen))
+		if isvalid(root) and _UITransitionStatusLogic:IsIdle() then
+			_ScreenShakePresenterLogic:PlayLocalGated(root, "UI_ERROR_LIGHT")
+		end
+		log("DE-UI ACTION_REJECTED_FEEDBACK operation=" .. operation .. " code=" .. tostring(envelope.code))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases every button subscription at world-session shutdown.
+		for _, entry in ipairs(self.Handlers or {}) do
+			if isvalid(entry.entity) then
+				entry.entity:DisconnectEvent(ButtonPressedEvent, entry.pressed)
+				entry.entity:DisconnectEvent(ButtonClickEvent, entry.clicked)
+			end
+		end
+		self.Handlers = nil
+		self.Wired = nil
+	end
+
+end

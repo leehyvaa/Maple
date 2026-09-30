@@ -1,6 +1,8 @@
 @Logic
 script UIMotionLogic extends Logic
 
+	property table RolledValues = nil
+
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Announces the single entry point every screen uses to animate a UI entity.
@@ -159,6 +161,62 @@ script UIMotionLogic extends Logic
 		-- Stops an active rolling number readout on the target label.
 		if label ~= nil and isvalid(label.Entity) then
 			_UIMotionSequenceSupportLogic:CancelCountUp(label.Entity)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RevealTabContent(Entity content)
+		-- A tab body that just became visible rises a few pixels while fading in, so a tab switch reads
+		-- as a change of page instead of a hard swap. Adds the CanvasGroup the alpha channel needs.
+		if not isvalid(content) or not content.Enable then
+			return
+		end
+		if content.CanvasGroupComponent == nil then
+			content:AddComponent(CanvasGroupComponent)
+		end
+		self:Play(content, "TAB_CONTENT_IN")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SlideMarker(Entity marker, Entity previousMarker)
+		-- Glides a tab's selection marker in from where the previous tab's marker was. Both markers
+		-- must sit on sibling tab buttons so the button offset is also the marker offset.
+		if not isvalid(marker) or not isvalid(previousMarker) or marker == previousMarker then
+			return
+		end
+		local button, previousButton = marker.Parent, previousMarker.Parent
+		if not isvalid(button) or not isvalid(previousButton) or button.Parent ~= previousButton.Parent then
+			return
+		end
+		local from = previousButton.UITransformComponent.anchoredPosition
+		local to = button.UITransformComponent.anchoredPosition
+		self:PlayTuned(marker, "UNDERLINE_SLIDE", { fromOffsetX = from.x - to.x, fromOffsetY = from.y - to.y })
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RollNumber(TextGUIRendererComponent label, integer value, table options)
+		-- Live readouts (gold, crystals) roll from the value they last showed and pop once on a gain;
+		-- the first value, an unchanged value or a hidden label is written directly.
+		if label == nil or not isvalid(label.Entity) then
+			return
+		end
+		if self.RolledValues == nil then
+			self.RolledValues = {}
+		end
+		local key = tostring(label.Entity.Id)
+		local previous = self.RolledValues[key]
+		self.RolledValues[key] = value
+		if previous == nil or previous == value or not label.Entity.EnabledInHierarchy then
+			self:CancelCountUp(label)
+			local prefix = options ~= nil and options.prefix or ""
+			local suffix = options ~= nil and options.suffix or ""
+			label.Text = prefix .. _UIMotionSequenceSupportLogic:FormatInteger(value,
+				options ~= nil and options.groupDigits == true) .. suffix
+			return
+		end
+		self:CountUp(label, previous, value, _UIPresentationRuleCatalogLogic:GetNumber("UI_MOTION_COUNT_UP_SECONDS"), options)
+		if value > previous then
+			self:Play(label.Entity, "VALUE_PUNCH")
 		end
 	end
 

@@ -119,6 +119,7 @@ script UITransitionLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method table CaptureFadeRoot(Entity root)
 		-- Captures opacity and input once; both screens are driven by the same transition clock.
+		-- The resting scale is recorded on the first swap write (after any gate-time layout pass).
 		if not isvalid(root) or root.CanvasGroupComponent == nil then return nil end
 		_UIPresentationMotionLogic:Cancel(root)
 		local canvas = root.CanvasGroupComponent
@@ -143,6 +144,13 @@ script UITransitionLogic extends Logic
 		self.CrossFade = nil
 		_UIScreenStateLogic.TransitionRetainedRoot = nil
 		if fade == nil then return end
+		for _, key in ipairs({ "outgoing", "incoming" }) do
+			-- The swap only ever multiplies the resting scale, so returning it is exact even when interrupted.
+			local entry = fade[key]
+			if entry ~= nil and entry.baseScale ~= nil and isvalid(entry.root) then
+				entry.root.UITransformComponent.UIScale = entry.baseScale
+			end
+		end
 		local owner = _EntityService:GetEntityByPath(_UIScreenRegistryLogic:ResolvePresentationRootPath(
 			_UIScreenStateLogic.CurrentLayer, _UIScreenStateLogic.CurrentScreen))
 		local home = _EntityService:GetEntityByPath(_UIScreenRegistryLogic:ResolveModalRootPath("PRODUCT_HOME"))
@@ -175,7 +183,7 @@ script UITransitionLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RequestPopup(string action, string payloadJson)
-		-- Prepares the next screen while retaining the old one, then starts both fades together.
+		-- Prepares the next screen while retaining the old one, then plays the sequential swap.
 		if self.State ~= "IDLE" and self.PendingAction == action
 			and self.PendingPayloadJson == (payloadJson or "") then
 			log("DE-UI TRANSITION_DUPLICATE_IGNORED action=" .. action
@@ -238,12 +246,22 @@ script UITransitionLogic extends Logic
 		-- A screen still loading its read (dispatch refresh, admin authorization) holds the fade via its gate port.
 		local gate = (self.Ports or {})["fadeGate." .. _UIScreenStateLogic.CurrentScreen]
 		fade.waitGate = gate ~= nil and gate.begin() == true and gate or nil
-		local preset = _UIMotionPresetCatalogLogic:Resolve("FADE_IN", nil)
-		fade.duration = preset ~= nil and preset.durationSeconds or 0.16
+		fade.gateElapsed = 0
+		if fade.waitGate ~= nil then log("DE-UI FADE_GATE_HOLD screen=" .. _UIScreenStateLogic.CurrentScreen) end
+		-- Sequential swap: the old screen recedes first, the new one settles in once it has started leaving.
+		fade.swapOut = _UIMotionPresetCatalogLogic:Resolve("SCREEN_SWAP_OUT", nil)
+		fade.swapIn = _UIMotionPresetCatalogLogic:Resolve("SCREEN_SWAP_IN", nil)
+		-- Both presets are boot-validated; a missing one degrades that side to an instant swap.
+		local outDuration = fade.swapOut ~= nil and fade.swapOut.durationSeconds or 0
+		local inEnd = fade.swapIn ~= nil and (fade.swapIn.delaySeconds + fade.swapIn.durationSeconds) or 0
+		-- Returning to an already-visible home underlay has nothing arriving, so only the exit is timed.
+		fade.duration = fade.incoming ~= nil and math.max(outDuration, inEnd) or outDuration
 		self.State = "CROSS_FADING"
 		self.StateElapsed = 0
 		self.LastTickSeconds = _UtilLogic.ElapsedSeconds
-		log("DE-UI CROSS_FADE_BEGIN action=" .. action .. " simultaneous=true"
+		log("DE-UI CROSS_FADE_BEGIN action=" .. action .. " simultaneous=false"
+			.. " duration=" .. tostring(fade.duration)
+			.. " gated=" .. tostring(fade.waitGate ~= nil)
 			.. " generation=" .. tostring(generation)
 			.. " deferredHomeReturn=" .. tostring(fade.deferHomeReturn)
 			.. " outgoingAlpha=" .. tostring(fade.outgoing ~= nil and fade.outgoing.startAlpha or 0))
@@ -259,12 +277,17 @@ script UITransitionLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void TickPopup()
-		-- Writes both opacities from one progress value; neither root is disabled until completion.
+		-- Drives the leaving and arriving roots on one clock; neither root is disabled until completion.
 		local fade = self.CrossFade
 		if fade == nil then self:Finish(); return end
 		if fade.waitGate ~= nil then
-			-- Retain the outgoing screen until the incoming read and final geometry are ready.
-			if fade.waitGate.pending() == true then
+			-- Retain the outgoing screen until the incoming read is ready, but never longer than the
+			-- gate's own cap: past it the arriving shell shows its loading state instead of a frozen tap.
+			fade.gateElapsed += self.StateElapsed
+			local cap = fade.waitGate.maxWaitSeconds ~= nil and fade.waitGate.maxWaitSeconds() or 0
+			local stillPending = fade.waitGate.pending() == true
+			local capped = stillPending and cap > 0 and fade.gateElapsed >= cap
+			if stillPending and not capped then
 				self.StateElapsed = 0
 				return
 			end
@@ -272,10 +295,14 @@ script UITransitionLogic extends Logic
 			local readyLog = fade.waitGate.readyLog
 			fade.waitGate = nil
 			self.StateElapsed = 0
-			log(readyLog)
+			if capped then
+				log("DE-UI FADE_GATE_CAPPED action=" .. self.PendingAction .. " waited=" .. tostring(fade.gateElapsed))
+			else
+				log(readyLog .. " waited=" .. tostring(fade.gateElapsed))
+			end
 		end
 		if _ClientDisplaySettingsLogic:IsReducedMotion() then self:Finish(); return end
-		local progress = math.min(1, self.StateElapsed / math.max(0.001, fade.duration))
+		local elapsed = self.StateElapsed
 		if fade.outgoing ~= nil and isvalid(fade.outgoing.root) and not fade.keepHome then
 			local canvas = fade.outgoing.root.CanvasGroupComponent
 			local previous = fade.lastOutgoingAlpha or fade.outgoing.startAlpha
@@ -285,14 +312,42 @@ script UITransitionLogic extends Logic
 					.. " generation=" .. tostring(self.Generation)
 					.. " previous=" .. tostring(previous) .. " current=" .. tostring(canvas.GroupAlpha))
 			end
-			local alpha = fade.outgoing.startAlpha * (1 - progress)
+			local weight = self:SwapWeight(fade.swapOut, elapsed)
+			local alpha = fade.outgoing.startAlpha * (1 - weight)
 			canvas.GroupAlpha = alpha
 			fade.lastOutgoingAlpha = alpha
+			self:ApplySwapScale(fade.outgoing, fade.swapOut, weight, false)
 		end
 		if fade.incoming ~= nil and isvalid(fade.incoming.root) then
-			fade.incoming.root.CanvasGroupComponent.GroupAlpha = fade.incoming.alpha * progress
+			local weight = self:SwapWeight(fade.swapIn, elapsed)
+			fade.incoming.root.CanvasGroupComponent.GroupAlpha = fade.incoming.alpha * weight
+			self:ApplySwapScale(fade.incoming, fade.swapIn, weight, true)
 		end
-		if progress >= 1 then self:Finish() end
+		if elapsed >= fade.duration then self:Finish() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method number SwapWeight(table preset, number elapsed)
+		-- Eased 0..1 progress of one side of the swap after its authored delay; no preset means done.
+		local delay = preset ~= nil and preset.delaySeconds or 0
+		local duration = preset ~= nil and preset.durationSeconds or 0
+		local linear = math.max(0, math.min(1, (elapsed - delay) / math.max(0.001, duration)))
+		return _UIMotionRunnerSupportLogic:Ease(preset ~= nil and preset.easeKind or "OUT_QUAD", linear)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplySwapScale(table entry, table preset, number weight, boolean arriving)
+		-- Multiplies the root's resting scale; the first write records that resting value for release.
+		if preset == nil or preset.channels == nil or preset.channels.SCALE ~= true then return end
+		local transform = entry.root.UITransformComponent
+		if transform == nil then return end
+		if entry.baseScale == nil then
+			local rest = transform.UIScale
+			entry.baseScale = Vector3(rest.x, rest.y, rest.z)
+		end
+		local factor = preset.fromScale + (preset.toScale - preset.fromScale) * weight
+		if arriving and weight <= 0 then factor = preset.fromScale end
+		transform.UIScale = Vector3(entry.baseScale.x * factor, entry.baseScale.y * factor, entry.baseScale.z)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -316,7 +371,7 @@ script UITransitionLogic extends Logic
 			self:FinishImmediate(action)
 			return
 		end
-		-- Registered routes share one simultaneous crossfade; disabled/unregistered routes dispatch directly.
+		-- Registered routes share one sequential swap; disabled/unregistered routes dispatch directly.
 		local route = self.Routes ~= nil and self.Routes[action] or nil
 		if (route ~= nil and route.enabled == true) or action == "RESTORE_L_HISTORY" then
 			self:RequestPopup(action, payloadJson)

@@ -22,6 +22,12 @@ script UIScreenShellPortsLogic extends Logic
 			begin = function() return _OperationsAdminUILogic.AuthorizationRequestId ~= "" end,
 			pending = function() return _OperationsAdminUILogic.AuthorizationRequestId ~= "" end,
 			readyLog = "DE-UI ADMIN_READY_BEFORE_FADE" })
+		-- Without a cached preview the roster read holds the swap briefly; past the data-authored cap the loading shell shows.
+		_UITransitionLogic:RegisterRoutePort("fadeGate.MANAGEMENT", {
+			begin = function() return _ExpeditionMaintenanceUILogic._T.maintenanceLoading == true end,
+			pending = function() return not _ExpeditionMaintenanceUILogic:ApplyPendingSnapshotNow() end,
+			maxWaitSeconds = function() return _UIPresentationRuleCatalogLogic:GetNumber("MAINTENANCE_FADE_GATE_MAX_SECONDS") end,
+			readyLog = "DE-UI MAINTENANCE_READY_BEFORE_FADE" })
 		_UITransitionLogic:RegisterRoutePort("routeObserved", function(action, stage, detail, elapsed)
 			_SupportDiagnosticLogic:ObserveRoute(action, stage, detail, elapsed)
 		end)
