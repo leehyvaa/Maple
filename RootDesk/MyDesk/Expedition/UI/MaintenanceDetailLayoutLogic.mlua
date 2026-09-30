@@ -92,7 +92,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 		self.CellBindings = {}
 		local grid = self:Control("Gallery/RosterGrid").GridViewComponent
 		grid.ItemEntity = self:Control("Gallery/RosterGrid/Template")
-		grid.OnRefresh = function(index, entity) self:RenderCard(index + 1, entity) end
+		grid.OnRefresh = function(index, entity) self:StageCard(index + 1, entity) end
 		grid.OnClear = function(index, entity) _AvatarAppearanceUILogic:ApplyVisible(entity:GetChildByName("Avatar"):GetChildByName("Portrait"),nil) end
 		for i, key in ipairs({"ALL", "AVAILABLE", "INJURED"}) do
 			local selected = key
@@ -251,24 +251,18 @@ script MaintenanceDetailLayoutLogic extends Logic
 			grid:Refresh(true,true)
 		else
 			for _, binding in pairs(self.CellBindings or {}) do
-				if isvalid(binding.entity) and binding.entity.EnabledInHierarchy then self:RenderCard(binding.index,binding.entity) end
+				if isvalid(binding.entity) and binding.entity.EnabledInHierarchy then self:StageCard(binding.index,binding.entity) end
 			end
 		end
 		self.GridKey = key
+		-- Every visible card is staged by now, each hidden on its own, so the roster frame can show.
+		local gridCanvas = self:Control("Gallery/RosterGrid").CanvasGroupComponent
+		if gridCanvas ~= nil then gridCanvas.GroupAlpha = 1 end
 		local character = self:SelectedCharacter()
-		self:Control("Gallery/Quick").Enable = character ~= nil
+		local quick = self:Control("Gallery/Quick")
+		quick.Enable = character ~= nil
 		if character ~= nil then
-				local dto = _ExpeditionMaintenanceRosterPolicyLogic:BuildMainView(view.GetSnapshot(),view.GetSelectedCharacterId(),view.GetSelectedItemId(),view.GetCharacterIds(),view.GetCharacterIndex()) or {radarStats=character.stats,appearance=character.appearance,personalityName=_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.retired_member")}
-				self:Control("Gallery/Quick/Name").TextGUIRendererComponent.Text = view.CharacterDisplayName(character)
-				self:Control("Gallery/Quick/Info").TextGUIRendererComponent.Text = string.format(
-					_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.quick_info"), tostring(character.level or 1), tostring(character.promotion or 0))
-				self:Control("Gallery/Quick/Personality").TextGUIRendererComponent.Text = string.format(
-					_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.personality_line"), dto.personalityName or _PresentationCopyCatalogLogic:Text("ui.maintenance.profile.personality_none"))
-				local stats = dto.radarStats or {}
-				self:Control("Gallery/Quick/Stats").TextGUIRendererComponent.Text = string.format(
-					_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.stats_grid"), tostring(stats.str or 0), tostring(stats.agi or 0),
-					tostring(stats.int or 0), tostring(stats.vit or 0), tostring(stats.sense or 0), tostring(stats.luck or 0))
-			if dto.appearance ~= nil then _AvatarAppearanceUILogic:ApplyVisible(self:Control("Gallery/Quick/Avatar"),dto.appearance) end
+			_UIProgressiveFillLogic:Stage("MANAGEMENT_GALLERY", quick, function() self:RenderQuickPanel() end)
 		end
 		self:Control("Gallery/Quick/Appearance").ButtonComponent.Enable=character~=nil and not character.retired and #self.Members>0
 		self:Control("Gallery/Quick/Personality").ButtonComponent.Enable=#self.Members>0
@@ -338,12 +332,8 @@ script MaintenanceDetailLayoutLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RenderCard(integer index, Entity card)
-		self._T.cardRefreshes=(self._T.cardRefreshes or 0)+1
+	method table BindCard(integer index, Entity card)
 		-- A recycled cell keeps one click binding and reads its current roster index.
-		local character=(self.Members or {})[index]
-		if character==nil then self._T.cardRefreshes-=1; return end
-		local view=self:GetContext("maintenance")
 		local key=tostring(card.Id)
 		local binding=self.CellBindings[key]
 		if binding==nil then
@@ -352,6 +342,44 @@ script MaintenanceDetailLayoutLogic extends Logic
 			table.insert(self.Connections,{entity=card,connection=card:ConnectEvent(ButtonClickEvent,function() self:SelectCard(binding.index) end)})
 		end
 		binding.index=index
+		return binding
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StageCard(integer index, Entity card)
+		-- Binds the cell now and queues its content; the fill reads the cell's index when it runs.
+		local binding=self:BindCard(index, card)
+		_UIProgressiveFillLogic:Stage("MANAGEMENT_GALLERY", card, function() self:RenderCard(binding.index, card) end)
+		-- Cells arrive in the grid's or the binding table's order; the cascade follows roster order.
+		_UIProgressiveFillLogic:Order("MANAGEMENT_GALLERY", card, binding.index)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderQuickPanel()
+		-- Fills the selected member's quick panel, including its avatar, from the latest selection.
+		local view = self:GetContext("maintenance")
+		local character = self:SelectedCharacter()
+		if character == nil then return end
+		local dto = _ExpeditionMaintenanceRosterPolicyLogic:BuildMainView(view.GetSnapshot(),view.GetSelectedCharacterId(),view.GetSelectedItemId(),view.GetCharacterIds(),view.GetCharacterIndex()) or {radarStats=character.stats,appearance=character.appearance,personalityName=_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.retired_member")}
+		self:Control("Gallery/Quick/Name").TextGUIRendererComponent.Text = view.CharacterDisplayName(character)
+		self:Control("Gallery/Quick/Info").TextGUIRendererComponent.Text = string.format(
+			_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.quick_info"), tostring(character.level or 1), tostring(character.promotion or 0))
+		self:Control("Gallery/Quick/Personality").TextGUIRendererComponent.Text = string.format(
+			_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.personality_line"), dto.personalityName or _PresentationCopyCatalogLogic:Text("ui.maintenance.profile.personality_none"))
+		local stats = dto.radarStats or {}
+		self:Control("Gallery/Quick/Stats").TextGUIRendererComponent.Text = string.format(
+			_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.stats_grid"), tostring(stats.str or 0), tostring(stats.agi or 0),
+			tostring(stats.int or 0), tostring(stats.vit or 0), tostring(stats.sense or 0), tostring(stats.luck or 0))
+		if dto.appearance ~= nil then _AvatarAppearanceUILogic:ApplyVisible(self:Control("Gallery/Quick/Avatar"),dto.appearance) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderCard(integer index, Entity card)
+		self._T.cardRefreshes=(self._T.cardRefreshes or 0)+1
+		local character=(self.Members or {})[index]
+		if character==nil then self._T.cardRefreshes-=1; return end
+		local view=self:GetContext("maintenance")
+		self:BindCard(index, card)
 				if not _UIMotionLogic:IsPlaying(card) then card.CanvasGroupComponent.GroupAlpha = character.retired and 0.55 or 1 end
 				self:SetCardSelection(card, character.characterId == view.GetSelectedCharacterId())
 				local band = card:GetChildByName("Band")
@@ -571,7 +599,12 @@ script MaintenanceDetailLayoutLogic extends Logic
 			if character ~= nil then
 				self:Control("CharacterTab/AvatarPanel/Loyalty").TextGUIRendererComponent.Text = string.format(
 					_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.loyalty_line"), tostring(character.loyalty or 0))
-				self:Control("CharacterTab/AvatarPanel/LoyaltyBar/Fill").UITransformComponent.RectSize=Vector2(360*math.max(0,math.min(100,character.loyalty or 0))/100,18)
+				local loyaltyBar = self:Control("CharacterTab/AvatarPanel/LoyaltyBar")
+				local loyaltyFill = loyaltyBar:GetChildByName("Fill")
+				local loyaltyRatio = math.max(0, math.min(100, character.loyalty or 0)) / 100
+				local loyaltySize = loyaltyBar.UITransformComponent.RectSize
+				loyaltyFill.UITransformComponent.RectSize = Vector2(loyaltySize.x * loyaltyRatio, loyaltySize.y)
+				loyaltyFill.Enable = loyaltyRatio > 0
 				local label = _PresentationCopyCatalogLogic:Text("ui.maintenance.detail.instructor_none")
 				for _,item in pairs(view.GetSnapshot().lifecycle ~= nil and view.GetSnapshot().lifecycle.instructors or {}) do
 					if type(item)=="table" and item.assignedCharacterId==character.characterId then
@@ -659,7 +692,11 @@ script MaintenanceDetailLayoutLogic extends Logic
 			local bp=probabilities[key] or 0
 			local row=self:Control("GrowthTab/Probability"..tostring(i-1))
 			row:GetChildByName("Label").TextGUIRendererComponent.Text=_ClientDisplaySettingsLogic:StatLabel(key).."  "..string.format("%.1f",bp/math.max(1,rules.basisPointsPerPercent or 100)).."%"
-			row:GetChildByName("Fill").UITransformComponent.RectSize=Vector2(390*bp/math.max(1,rules.probabilityScale or 10000),12)
+			local fill = row:GetChildByName("Fill")
+			local ratio = math.max(0, math.min(1, bp / math.max(1, rules.probabilityScale or 10000)))
+			-- The authored probability row reserves 64px left and 26px right for the gauge.
+			fill.UITransformComponent.RectSize = Vector2(math.max(0, row.UITransformComponent.RectSize.x - 90) * ratio, 12)
+			fill.Enable = ratio > 0
 		end
 		view.ProbabilityText.Text=string.match(view.ProbabilityText.Text,"[^\n]+") or ""
 	end
@@ -707,7 +744,16 @@ script MaintenanceDetailLayoutLogic extends Logic
 		gridEntity.CanvasGroupComponent.GroupAlpha=0
 		local bindings=instructor and _MaintenanceInstructorLayoutLogic.CellBindings or self.CellBindings
 		for _,binding in pairs(bindings or {}) do if isvalid(binding.entity) then _UIMotionLogic:Cancel(binding.entity) end end
-		self._T.galleryReveal={grid=gridEntity,instructor=instructor,elapsed=0}
+		if instructor then
+			self._T.galleryReveal={grid=gridEntity,instructor=instructor,elapsed=0}
+			return
+		end
+		-- Member cards fill one small batch at a time after the swap; the grid stays hidden only
+		-- until Render has staged every visible card, so last visit's cards never flash.
+		self._T.galleryReveal=nil
+		local view=self:GetContext("maintenance")
+		-- The roster read may land well after the swap; the window waits for it instead of closing empty.
+		_UIProgressiveFillLogic:Open("MANAGEMENT_GALLERY", function() return view.GetTemp().maintenanceLoading ~= true end)
 	end
 
 	@ExecSpace("ClientOnly")

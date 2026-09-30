@@ -206,6 +206,34 @@ class EntryLoadingRegression(unittest.TestCase):
             _HeadquartersLifecycleSupportLogic:ScheduleEntryWarmup("default")
             home.ScreenRoot.Enable=false
             timers[homeTemp.entryWarmTimer]()
+            -- A return to HOME reuses the finished warm-up: the same roster read is neither decoded
+            -- nor preloaded again, and the dispatch head start is taken once per session.
+            home.ScreenRoot.Enable=true
+            local bridge={CachedSnapshotJson='{"roster":1}', _T={}}
+            home.GetBridge=function() return bridge end
+            local decodes, dispatchReads = 0, 0
+            _HttpService={JSONDecode=function() decodes=decodes+1 return snapshot end}
+            _GameRequestBridgeSessionLogic={RequestCachedDispatch=function(self, b, scope)
+                dispatchReads=dispatchReads+1
+                b._T.dispatchCache={[scope]={started=0}}
+            end}
+            _ResourceService={PreloadAsync=function() end}
+            _ExpeditionDispatchBackgroundSupportLogic={GetDefaultDungeonSelectionBackgroundRuid=function() return 'bg' end}
+            _ExpeditionMaintenanceUILogic._T={}
+            for visit=1,2 do
+                warmed=nil
+                _HeadquartersLifecycleSupportLogic:ScheduleEntryWarmup("default")
+                timers[homeTemp.entryWarmTimer]()
+                assert((warmed ~= nil) == (visit == 1), 'visit ' .. visit)
+            end
+            assert(decodes == 1 and dispatchReads == 1, decodes .. '/' .. dispatchReads)
+            -- A roster the maintenance screen already decoded is reused instead of decoded again.
+            bridge.CachedSnapshotJson='{"roster":2}'
+            _ExpeditionMaintenanceUILogic._T.maintenanceSnapshotJson=bridge.CachedSnapshotJson
+            _ExpeditionMaintenanceUILogic.Snapshot=snapshot
+            _HeadquartersLifecycleSupportLogic:ScheduleEntryWarmup("default")
+            timers[homeTemp.entryWarmTimer]()
+            assert(decodes == 1 and warmed ~= nil)
         """)
 
     def test_maintenance_shell_precedes_synchronous_cache_and_cancels_on_exit(self):
@@ -214,7 +242,7 @@ class EntryLoadingRegression(unittest.TestCase):
         self.lua.execute("""
             local support=_ExpeditionMaintenanceInteractionSupportLogic
             local view={_T={}, ScreenRoot={Enable=false}, StatusText={}, CurrentTab='CHARACTER',
-                SnapshotLoadSerial=0, AvatarApplySerial=0, AvatarSettleTimerId=0}
+                SnapshotLoadSerial=0, AvatarApplySerial=0, AvatarSettleTimerId=0, ActiveSkillTooltipIndex=0}
             support:Install('default', {
                 ScreenRoot=view.ScreenRoot,
                 StatusText=view.StatusText,
@@ -255,10 +283,11 @@ class EntryLoadingRegression(unittest.TestCase):
             support:SupportOpen('default')
             assert(view.ScreenRoot.Enable and requestsStarted==0 and applied==0)
             update(view,0.016)
-            assert(requestsStarted==1 and applied==0)
             update(view,0.016)
-            assert(applied==0, 'cache must not freeze opening fade')
+            assert(requestsStarted==0 and applied==0, 'the read and its decode must not freeze the opening fade')
             busy=false
+            update(view,0.016)
+            assert(requestsStarted==1 and applied==0)
             update(view,0.016)
             assert(applied==1 and view._T.maintenancePendingPayload==nil)
             support:SupportOpen('default')
@@ -278,6 +307,61 @@ class EntryLoadingRegression(unittest.TestCase):
             view.CurrentTab='EQUIPMENT'
             support:SupportOpen('default')
             assert(reveals==1, 'retained equipment tab must replay its entrance')
+        """)
+
+    def test_maintenance_cached_preview_only_stands_in_for_a_slow_fresh_read(self):
+        self.h.load_class('ExpeditionMaintenanceUILogic', {'OnUpdate'})
+        self.lua.execute("""
+            local view=_ExpeditionMaintenanceUILogic
+            view._T={}
+            view.ScreenRoot={Enable=true}
+            view.StatusText={}
+            view.ActiveSkillTooltipIndex=0
+            sent, applied, fillOpen = 0, {}, false
+            view.Bridge={RequestLoadCached=function() sent=sent+1 end}
+            view.ApplyLoadedSnapshot=function(self, payload) table.insert(applied, payload) end
+            _UITransitionStatusLogic={IsIdle=function() return true end}
+            _UIPresentationRuleCatalogLogic={GetNumber=function(_, key)
+                assert(key=='MAINTENANCE_PREVIEW_FALLBACK_SECONDS'); return 0.6 end}
+            _UIProgressiveFillLogic={IsOpen=function(_, owner) return owner=='MANAGEMENT_GALLERY' and fillOpen end}
+            _PresentationCopyCatalogLogic={Text=function(_, key) return key end}
+            local function arm(now)
+                _UtilLogic.ElapsedSeconds=now
+                view._T.maintenanceLoadQueued=true
+                view._T.maintenancePendingPayload='preview'
+                view._T.maintenancePendingIsPreview=true
+                view._T.maintenancePreview=false
+            end
+            local function fresh()
+                view._T.maintenancePendingPayload='fresh'
+                view._T.maintenancePendingIsPreview=false
+                view._T.maintenancePreview=false
+            end
+            -- A fresh read that lands inside the fallback window replaces the preview: one paint only.
+            arm(100)
+            view:OnUpdate(0.016)
+            assert(sent==1 and #applied==0, 'the read goes out first once the swap has settled')
+            _UtilLogic.ElapsedSeconds=100.3
+            view:OnUpdate(0.016)
+            assert(#applied==0, 'preview must wait for the fresh read')
+            fresh()
+            view:OnUpdate(0.016)
+            assert(#applied==1 and applied[1]=='fresh')
+            -- A slow read lets the preview stand in; the late read then waits for the preview's cards.
+            applied={}
+            arm(200)
+            view:OnUpdate(0.016)
+            _UtilLogic.ElapsedSeconds=200.7
+            view:OnUpdate(0.016)
+            assert(#applied==1 and applied[1]=='preview' and view._T.maintenancePreview==true)
+            fillOpen=true
+            view._T.maintenancePendingPayload='fresh'
+            view._T.maintenancePendingIsPreview=false
+            view:OnUpdate(0.016)
+            assert(#applied==1, 'fresh read must not repaint while preview cards are still filling')
+            fillOpen=false
+            view:OnUpdate(0.016)
+            assert(#applied==2 and applied[2]=='fresh')
         """)
 
 
@@ -397,95 +481,125 @@ class EntryLoadingRegression(unittest.TestCase):
         """)
 
 
-    def test_storage_reveal_preserves_original_timing_and_rejects_old_timer(self):
-        self.h.load_class("ExpeditionMaintenanceGridPresenterLogic")
+    def install_progressive_fill_double(self):
+        # Records the frame-first contract: a reveal opens one window per list and every visible
+        # cell is staged with a fill that reads the latest DTO when it finally runs.
         self.lua.execute("""
-            local g=_ExpeditionMaintenanceGridPresenterLogic
-            local root={CanvasGroupComponent={GroupAlpha=1},UITransformComponent={RectSize={y=620}}}
-            local content={Enable=true,UITransformComponent={}}
-            local entity={Id='card',Enable=true,GetChildByName=function() return content end}
-            g.GrowthItemGridView={Entity=root,TotalCount=1,FixedCount=5,
-                CellSize={y=140},Spacing={y=8},Padding={top=0,bottom=0}}
-            g.GrowthVisibleByIndex={[1]=entity}
-            g.GrowthDto={slots={{itemId='a'}}}
-            g.IsStorageActive=function() return true end
-            local cascades=0
-            _UIMotionLogic={
-                Cancel=function(self,e)
-                    if e==content then assert(root.CanvasGroupComponent.GroupAlpha==1) end
+            fills = {opened={}, canceled={}, staged={}}
+            _UIProgressiveFillLogic = {
+                Open=function(self, owner) table.insert(fills.opened, owner) end,
+                Cancel=function(self, owner) table.insert(fills.canceled, owner) end,
+                Stage=function(self, owner, entity, fill)
+                    table.insert(fills.staged, {owner=owner, entity=entity, fill=fill})
                 end,
-                Cascade=function(self,e,options)
-                    -- Current reveal contract keeps the list hidden until card start poses are ready.
-                    assert(root.CanvasGroupComponent.GroupAlpha==0)
-                    cascades=cascades+1; return #options.targets
+                Order=function(self, owner, entity, order)
+                    fills.staged[#fills.staged].order = order
                 end
             }
-            g:PrepareStorageReveal()
-            g:SupportScheduleStorageReveal()
-            local stale=timers[g.StorageRevealTimer]
-            g:PrepareStorageReveal()
-            stale()
-            assert(cascades==0 and root.CanvasGroupComponent.GroupAlpha==1)
-            g:SupportScheduleStorageReveal()
-            g.StorageRefreshInFlight=1
-            timers[g.StorageRevealTimer]()
-            assert(cascades==0 and g.StorageRevealTimer>0)
-            g.StorageRefreshInFlight=0
-            timers[g.StorageRevealTimer]()
-            assert(cascades==1 and root.CanvasGroupComponent.GroupAlpha==1)
-            assert(not g.StorageRevealPending)
-            g:PrepareStorageReveal()
-            g.GrowthVisibleByIndex={}
-            g.GrowthDto={slots={}}
-            g.GrowthItemGridView.TotalCount=0
-            g:SupportScheduleStorageReveal()
-            timers[g.StorageRevealTimer]()
-            assert(not g.StorageRevealPending and root.CanvasGroupComponent.GroupAlpha==1)
         """)
 
-    def test_equipment_reveal_hides_until_ready_and_rejects_old_timer(self):
+    def test_progressive_fill_cascades_in_visual_order_whatever_the_staging_order(self):
+        self.h.load_class("UIProgressiveFillLogic")
+        self.lua.execute("""
+            local steps={UI_PROGRESSIVE_FILL_STEP_SECONDS=0.05,UI_PROGRESSIVE_FILL_CARDS_PER_STEP=2,
+                UI_PROGRESSIVE_FILL_GRACE_SECONDS=0.3}
+            _UIPresentationRuleCatalogLogic={GetNumber=function(_,key) return steps[key] end}
+            _UtilLogic={ElapsedSeconds=0}
+            _UITransitionStatusLogic={IsIdle=function() return true end}
+            _UIMotionRunnerSupportLogic={Prepare=function() end}
+            _UIMotionPresetCatalogLogic={Resolve=function() return {} end}
+            _UIMotionLogic={Cancel=function() end, Play=function() end}
+            local p=_UIProgressiveFillLogic
+            p.Owners={}
+            local filled={}
+            local function card(name)
+                return {Id=name,EnabledInHierarchy=true,UITransformComponent={},CanvasGroupComponent={}}
+            end
+            p:Open('GALLERY', nil)
+            -- The binding table hands cells over in hash order; the quick panel comes last, unordered.
+            for _,index in ipairs({7,4,2,8,1}) do
+                local e=card('c'..index)
+                p:Stage('GALLERY', e, function() table.insert(filled,'c'..index) end)
+                p:Order('GALLERY', e, index)
+            end
+            p:Stage('GALLERY', card('quick'), function() table.insert(filled,'quick') end)
+            local again=card('c4')
+            p:Stage('GALLERY', again, function() table.insert(filled,'c4') end)
+            p:Order('GALLERY', again, 4)
+            for _=1,4 do p:OnUpdate(0.05) end
+            assert(table.concat(filled,',')=='c1,c2,c4,c7,c8,quick', table.concat(filled,','))
+        """)
+
+    def test_storage_reveal_stages_tiles_through_progressive_fill(self):
         self.h.load_class("ExpeditionMaintenanceGridPresenterLogic")
+        self.install_progressive_fill_double()
         self.lua.execute("""
             local g=_ExpeditionMaintenanceGridPresenterLogic
-            local root={CanvasGroupComponent={GroupAlpha=1},UITransformComponent={RectSize={y=620}}}
+            local root={CanvasGroupComponent={GroupAlpha=1}}
             local content={Enable=true,UITransformComponent={}}
             local entity={Id='card',Enable=true,GetChildByName=function() return content end}
-            g.EquipmentGridView={Entity=root,TotalCount=1,FixedCount=5,
-                CellSize={y=140},Spacing={y=8},Padding={top=0,bottom=0}}
-            g.EquipmentVisibleByIndex={[1]=entity}
-            g.EquipmentGridSlots={{itemId='a'}}
-            g.IsEquipmentActive=function() return true end
-            local cascades=0
-            _UIMotionLogic={
-                Cancel=function(self,e)
-                    if e==content then assert(root.CanvasGroupComponent.GroupAlpha==0) end
-                end,
-                Cascade=function(self,e,options)
-                    assert(root.CanvasGroupComponent.GroupAlpha==0)
-                    cascades=cascades+1; return #options.targets
-                end
-            }
+            g.GrowthItemGridView={Entity=root,TotalCount=0,FixedCount=5,
+                CellSize={x=140,y=140},Spacing={x=8,y=8},Refresh=function() end}
+            _UIMotionLogic={Cancel=function() end}
+            local applied={}
+            _ExpeditionMaintenancePresenterLogic={ApplyGrowthGridEntity=function(self,e,slot,selected)
+                table.insert(applied,{slot=slot,selected=selected})
+            end}
+            g.SupportBindGridEntity=function() end
+            local active=false
+            g:PrepareStorageReveal()
+            assert(fills.canceled[1]=='WAREHOUSE_STORAGE' and g.StorageRevealPending)
+            assert(root.CanvasGroupComponent.GroupAlpha==1, 'storage keeps its list frame visible')
+            g:UpdateGrowth({}, {slots={{itemId='a'},{itemId='b'}}, selectedSlotIndex=2},
+                function() end, function() return active end, 'CONSUMABLE')
+            assert(#fills.opened==0 and g.StorageRevealPending, 'an inactive list keeps its reveal armed')
+            active=true
+            g:UpdateGrowth({}, {slots={{itemId='a'},{itemId='c'}}, selectedSlotIndex=2},
+                function() end, function() return active end, 'CONSUMABLE')
+            assert(#fills.opened==1 and fills.opened[1]=='WAREHOUSE_STORAGE' and not g.StorageRevealPending)
+            g.GrowthItemGridView.OnRefresh(1,entity)
+            assert(#applied==0 and #fills.staged==1 and fills.staged[1].entity==content)
+            g.GrowthDto={slots={{itemId='a'},{itemId='fresh'}}}
+            fills.staged[1].fill()
+            assert(#applied==1 and applied[1].slot.itemId=='fresh' and applied[1].selected)
+            g.GrowthItemGridView.OnRefresh(0,entity)
+            fills.staged[1].fill()
+            assert(#applied==1, 'a fill for a recycled cell must not paint the old slot')
+        """)
+
+    def test_equipment_reveal_hides_old_list_until_cells_are_staged(self):
+        self.h.load_class("ExpeditionMaintenanceGridPresenterLogic")
+        self.install_progressive_fill_double()
+        self.lua.execute("""
+            local g=_ExpeditionMaintenanceGridPresenterLogic
+            local root={CanvasGroupComponent={GroupAlpha=1}}
+            local content={Enable=true,UITransformComponent={}}
+            local entity={Id='card',Enable=true,GetChildByName=function() return content end}
+            local refreshed=0
+            g.EquipmentGridView={Entity=root,TotalCount=0,FixedCount=5,
+                Refresh=function() refreshed=refreshed+1; assert(root.CanvasGroupComponent.GroupAlpha==0) end}
+            g.EquipmentGridSlot1={Entity={}}
+            _UIMotionLogic={Cancel=function() end}
+            _MasterDataValueLogic={CopyValue=function(self,v) return v end}
+            local applied={}
+            _ExpeditionMaintenancePresenterLogic={ApplyEquipmentGridEntity=function(self,e,slot)
+                table.insert(applied,slot)
+            end}
+            g.SupportBindGridEntity=function() end
+            local active=false
             g:PrepareEquipmentReveal()
-            g:SupportScheduleEquipmentReveal()
-            local stale=timers[g.EquipmentRevealTimer]
-            g:PrepareEquipmentReveal()
-            stale()
-            assert(cascades==0 and root.CanvasGroupComponent.GroupAlpha==0)
-            g:SupportScheduleEquipmentReveal()
-            g.EquipmentRefreshInFlight=1
-            timers[g.EquipmentRevealTimer]()
-            assert(cascades==0 and g.EquipmentRevealTimer>0)
-            g.EquipmentRefreshInFlight=0
-            timers[g.EquipmentRevealTimer]()
-            assert(cascades==1 and root.CanvasGroupComponent.GroupAlpha==1)
-            assert(not g.EquipmentRevealPending)
-            g:PrepareEquipmentReveal()
-            g.EquipmentVisibleByIndex={}
-            g.EquipmentGridSlots={}
-            g.EquipmentGridView.TotalCount=0
-            g:SupportScheduleEquipmentReveal()
-            timers[g.EquipmentRevealTimer]()
-            assert(not g.EquipmentRevealPending and root.CanvasGroupComponent.GroupAlpha==1)
+            assert(root.CanvasGroupComponent.GroupAlpha==0 and g.EquipmentRevealPending)
+            assert(fills.canceled[1]=='WAREHOUSE_EQUIPMENT')
+            g:SupportConfigureEquipmentGrid({{itemId='a'}}, 'WEAPON', function() end, function() return active end)
+            assert(#fills.opened==0 and root.CanvasGroupComponent.GroupAlpha==0, 'inactive list stays hidden')
+            active=true
+            g:SupportConfigureEquipmentGrid({{itemId='b'}}, 'ARMOR', function() end, function() return active end)
+            assert(refreshed==2 and fills.opened[1]=='WAREHOUSE_EQUIPMENT')
+            assert(root.CanvasGroupComponent.GroupAlpha==1 and not g.EquipmentRevealPending)
+            g.EquipmentGridView.OnRefresh(0,entity)
+            assert(#applied==0 and fills.staged[1].entity==content)
+            fills.staged[1].fill()
+            assert(#applied==1 and applied[1].itemId=='b')
         """)
 
     def test_storage_layout_refresh_preserves_motion_but_recycling_cancels(self):
@@ -496,6 +610,8 @@ class EntryLoadingRegression(unittest.TestCase):
             local entity={Id='card',Enable=true,GetChildByName=function() return content end}
             local canceled=0
             _UIMotionLogic={Cancel=function() canceled=canceled+1 end}
+            _UIProgressiveFillLogic={Open=function() end, Cancel=function() end,
+                Stage=function(self,owner,e,fill) fill() end, Order=function() end}
             _ExpeditionMaintenancePresenterLogic={ApplyGrowthGridEntity=function() end}
             g.SupportBindGridEntity=function() end
             g.GrowthItemGridView={Entity={},CellSize={x=140,y=140},Spacing={x=8,y=8},
@@ -511,7 +627,7 @@ class EntryLoadingRegression(unittest.TestCase):
             g.GrowthItemGridView.OnClear(0,entity)
             assert(canceled==2, 'stale clear must not interrupt a reused cell')
             g.GrowthItemGridView.OnClear(1,entity)
-            assert(canceled==3 and g.StorageRefreshInFlight==0)
+            assert(canceled==3)
         """)
 
 

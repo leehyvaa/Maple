@@ -429,6 +429,8 @@ script ShopUILogic extends Logic
 		self:CloseConfirmPopup()
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.shop.001")
 		self:BringChromeForward()
+		-- The frame, header and tabs render in this call; product cards fill after the menu swap.
+		_UIProgressiveFillLogic:Open("SHOP", nil)
 		if self.Snapshot ~= nil then
 			self:RebuildVisibleProducts()
 			self:Render()
@@ -514,20 +516,9 @@ script ShopUILogic extends Logic
 		self.SelectedQuantity = 1
 		self:CloseConfirmPopup()
 		self:RebuildVisibleProducts()
-		self:Render()
-		if previous ~= self.Category then self:RevealProductGrid() end
-	end
-
-	@ExecSpace("ClientOnly")
-	method void RevealProductGrid()
 		-- A new shop tab pops its product cards in one after another instead of swapping in place.
-		local targets = {}
-		for slot = 1, #(self.ProductButtons or {}) do
-			local button = self:GetProductButton(slot)
-			if button ~= nil and isvalid(button.Entity) and button.Entity.Enable then table.insert(targets, button.Entity) end
-		end
-		if #targets == 0 then return end
-		_UIMotionLogic:Cascade(targets[1].Parent, { targets = targets, channels = "SCALE", staggerSeconds = 0.03 })
+		if previous ~= self.Category then _UIProgressiveFillLogic:Open("SHOP", nil) end
+		self:Render()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -950,87 +941,102 @@ script ShopUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RenderProductGrid()
+		-- Card visibility is settled now; each card's content is handed to the progressive fill so the
+		-- shop frame shows at once and the cards pop in one after another.
 		for slot = 1, #self.ProductButtons do
 			local product = self:ProductAtSlot(slot)
 			local button = self:GetProductButton(slot)
-			local nameText = self:GetProductName(slot)
-			local descText = self:GetProductDesc(slot)
-			local priceText = self:GetProductPrice(slot)
-			local doubleBadge = self.ProductDoubleBadges[slot]
-			local limitBadge = self.ProductLimitBadges[slot]
-			local bonusText = self.ProductBonusAmounts[slot]
 			local visible = product ~= nil
-			local showFirstPurchaseBonus = visible and product.category == "CHARGE"
-				and product.firstPurchaseBonusAvailable == true
 			button.Entity.Enable = visible
 			button.Enable = visible and not self.PurchaseInFlight
-			nameText.Entity.Enable = visible
-			descText.Entity.Enable = visible and product.category ~= "CHARGE"
-			priceText.Entity.Enable = visible
-			if isvalid(doubleBadge) then
-				doubleBadge.Enable = showFirstPurchaseBonus
-			end
-			if isvalid(limitBadge) then
-				limitBadge.Enable = showFirstPurchaseBonus
-			end
-			if isvalid(bonusText) then
-				bonusText.Entity.Enable = showFirstPurchaseBonus
-			end
 			if visible then
-				local iconFrame = button.Entity:GetChildByName("IconFrame")
-				if isvalid(iconFrame) then
-					_ItemGradePresentationLogic:ApplyItemStripe(iconFrame,
-						tostring(product.grantItemId or ""), "", 0)
-					local icon = iconFrame:GetChildByName("Icon")
-					local ruid = self:ProductIconRuid(product)
-					if isvalid(icon) then
-						local iconScale = 1
-						icon.SpriteGUIRendererComponent.LocalScale = Vector2(iconScale, iconScale)
-						icon.Enable = ruid ~= nil and ruid ~= ""
-						if icon.Enable then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid) end
-						_SkillStoneIconPresentationLogic:Apply(icon, tostring(product.grantItemId or ""))
-					end
-				end
-				nameText.Text = self:ProductCopy(product, "name")
-				if product.category == "CHARGE" then
-					descText.Text = ""
-					if slot == 1 then
-						log("DE-SHOP CHARGE_DESC hidden=true")
-					end
-				else
-					descText.Text = self:ProductCopy(product, "description")
-						.. _PresentationCopyCatalogLogic:Text("ui.shop.023")
-						.. self:ProductCopy(product, "grant")
-				end
-				priceText.Text = product.purchaseAvailable == false
-					and _PresentationCopyCatalogLogic:Text("ui.shop.monthly_pending_short")
-					or (self:CurrencyCopy(product.currencyKey) .. " " .. tostring(product.price))
-				if isvalid(button.Entity.TextGUIRendererComponent) then
-					button.Entity.TextGUIRendererComponent.Text = ""
-				end
-				if showFirstPurchaseBonus then
-					local bonusQuantity = (tonumber(tostring(product.firstPurchaseQuantity or 0)) or 0)
-						- (tonumber(tostring(product.quantity or 0)) or 0)
-					if bonusQuantity < 1 then
-						bonusQuantity = tonumber(tostring(product.quantity or 0)) or 0
-					end
-					if isvalid(doubleBadge) then
-						doubleBadge.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.shop.040")
-					end
-					if isvalid(limitBadge) then
-						limitBadge.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.shop.041")
-					end
-					bonusText.Text = "+" .. tostring(bonusQuantity)
-					if not Environment:IsPublishedPlay() then log("DE-SHOP CHARGE_BONUS slot=" .. tostring(slot)
-						.. " product=" .. tostring(product.productId)
-						.. " bonus=+" .. tostring(bonusQuantity)) end
-				end
+				local cardSlot = slot
+				_UIProgressiveFillLogic:Stage("SHOP", button.Entity, function() self:RenderProductCard(cardSlot) end)
 			end
 		end
 		if isvalid(self.PaginationEntity) and self.PaginationEntity.UICenteredPagination ~= nil then
 			self.PaginationEntity.UICenteredPagination:SetPageAndTotalPages(self.Page, self:MaxPage())
 		end
 		self:BringChromeForward()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderProductCard(integer slot)
+		-- Fills one product card from the product that owns its slot when the fill actually runs.
+		local product = self:ProductAtSlot(slot)
+		local button = self:GetProductButton(slot)
+		local nameText = self:GetProductName(slot)
+		local descText = self:GetProductDesc(slot)
+		local priceText = self:GetProductPrice(slot)
+		local doubleBadge = self.ProductDoubleBadges[slot]
+		local limitBadge = self.ProductLimitBadges[slot]
+		local bonusText = self.ProductBonusAmounts[slot]
+		local visible = product ~= nil
+		local showFirstPurchaseBonus = visible and product.category == "CHARGE"
+			and product.firstPurchaseBonusAvailable == true
+		nameText.Entity.Enable = visible
+		descText.Entity.Enable = visible and product.category ~= "CHARGE"
+		priceText.Entity.Enable = visible
+		if isvalid(doubleBadge) then
+			doubleBadge.Enable = showFirstPurchaseBonus
+		end
+		if isvalid(limitBadge) then
+			limitBadge.Enable = showFirstPurchaseBonus
+		end
+		if isvalid(bonusText) then
+			bonusText.Entity.Enable = showFirstPurchaseBonus
+		end
+		if not visible then
+			return
+		end
+		local iconFrame = button.Entity:GetChildByName("IconFrame")
+		if isvalid(iconFrame) then
+			_ItemGradePresentationLogic:ApplyItemStripe(iconFrame,
+				tostring(product.grantItemId or ""), "", 0)
+			local icon = iconFrame:GetChildByName("Icon")
+			local ruid = self:ProductIconRuid(product)
+			if isvalid(icon) then
+				local iconScale = 1
+				icon.SpriteGUIRendererComponent.LocalScale = Vector2(iconScale, iconScale)
+				icon.Enable = ruid ~= nil and ruid ~= ""
+				if icon.Enable then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid) end
+				_SkillStoneIconPresentationLogic:Apply(icon, tostring(product.grantItemId or ""))
+			end
+		end
+		nameText.Text = self:ProductCopy(product, "name")
+		if product.category == "CHARGE" then
+			descText.Text = ""
+			if slot == 1 then
+				log("DE-SHOP CHARGE_DESC hidden=true")
+			end
+		else
+			descText.Text = self:ProductCopy(product, "description")
+				.. _PresentationCopyCatalogLogic:Text("ui.shop.023")
+				.. self:ProductCopy(product, "grant")
+		end
+		priceText.Text = product.purchaseAvailable == false
+			and _PresentationCopyCatalogLogic:Text("ui.shop.monthly_pending_short")
+			or (self:CurrencyCopy(product.currencyKey) .. " " .. tostring(product.price))
+		if isvalid(button.Entity.TextGUIRendererComponent) then
+			button.Entity.TextGUIRendererComponent.Text = ""
+		end
+		if showFirstPurchaseBonus then
+			local bonusQuantity = (tonumber(tostring(product.firstPurchaseQuantity or 0)) or 0)
+				- (tonumber(tostring(product.quantity or 0)) or 0)
+			if bonusQuantity < 1 then
+				bonusQuantity = tonumber(tostring(product.quantity or 0)) or 0
+			end
+			if isvalid(doubleBadge) then
+				doubleBadge.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.shop.040")
+			end
+			if isvalid(limitBadge) then
+				limitBadge.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.shop.041")
+			end
+			bonusText.Text = "+" .. tostring(bonusQuantity)
+			if not Environment:IsPublishedPlay() then log("DE-SHOP CHARGE_BONUS slot=" .. tostring(slot)
+				.. " product=" .. tostring(product.productId)
+				.. " bonus=+" .. tostring(bonusQuantity)) end
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1180,7 +1186,8 @@ script ShopUILogic extends Logic
 		-- Clears session-scoped UI state before another screen owns presentation.
 		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
 		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.
-		-- This screen owns no session timer, so routing away releases nothing.
+		-- Cards still waiting for their fill go back to their authored pose.
+		_UIProgressiveFillLogic:Cancel("SHOP")
 		self.PendingGetShopId = ""
 		self.PendingPurchaseId = ""
 		self.PurchaseInFlight = false

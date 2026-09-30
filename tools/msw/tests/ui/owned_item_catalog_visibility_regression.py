@@ -274,7 +274,7 @@ class OwnedItemVisibility(unittest.TestCase):
                 gridConfigured = #(dto.slots or {})
                 self.GrowthDto = dto
             end
-            function grid:SupportScheduleStorageReveal() end
+            function grid:SupportBeginStorageReveal() return false end
             local maintContext = {
                 ScreenRoot = view.ScreenRoot,
                 GrowthItemSlot1 = view.GrowthItemSlot1,

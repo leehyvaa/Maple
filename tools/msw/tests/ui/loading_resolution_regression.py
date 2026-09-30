@@ -297,7 +297,8 @@ class LoadingResolutionRegression(unittest.TestCase):
             a.Themes={FOREST={ruid='original',phoneRuid='phone',tabletRuid='tablet',nameKey='forest'}}
             a.TipPools={FOREST={'forest-tip'},COMMON={'common-tip'}}
             a.Artwork={Enable=true,ImageRUID=DataRef('old')}
-            a.Canvas={};a.Root={};a.Caption={};a.Tip={};a.Percent={};a.BarTransform={};a.Bar={}
+            a.Canvas={};a.Root={};a.Caption={};a.Tip={};a.Percent={};a.BarTransform={}
+            a.Bar={ImageRUID=DataRef('test-loading-bar'),Entity={Enable=true}}
             -- Native startup-overlay components are separate from the artwork under test.
             a.StartupBlackout={Enable=false};a.StartupBlackoutCanvas={GroupAlpha=0}
             a.StartupBlackout.UITransformComponent={}

@@ -866,7 +866,9 @@ script ManualExplorationUILogic extends Logic
 			local maximum = math.max(1, header.maxSupply or 1)
 			local ratio = math.max(0, math.min(1, (header.supply or 0) * 1.0 / maximum))
 			if isvalid(fill) then
-				fill.UITransformComponent.RectSize = Vector2(564 * ratio, 48)
+				local size = track.UITransformComponent.RectSize
+				fill.UITransformComponent.RectSize = Vector2(math.max(0, size.x - 8) * ratio, math.max(0, size.y - 8))
+				fill.Enable = ratio > 0
 				fill.SpriteGUIRendererComponent.Color = ratio <= 0.35 and Color(0.89, 0.41, 0.25, 1) or Color(0.91, 0.67, 0.25, 1)
 			end
 		end

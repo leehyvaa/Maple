@@ -521,12 +521,26 @@ script HeadquartersLifecycleSupportLogic extends Logic
 				or _UIScreenStateLogic.CurrentScreen ~= "PRODUCT_HOME" then return end
 			local bridge = context.GetBridge()
 			if bridge == nil then return end
-			if bridge.CachedSnapshotJson ~= "" then
-				self:WarmEntryAppearances(_HttpService:JSONDecode(bridge.CachedSnapshotJson))
+			-- Coming back to HOME must not redo a finished warm-up: decoding the whole roster read and
+			-- re-preloading the same avatars froze the home for most of a second on every return.
+			local json = bridge.CachedSnapshotJson
+			if json ~= "" and json ~= temp.entryWarmedJson then
+				local maintenance = _ExpeditionMaintenanceUILogic
+				local snapshot = maintenance._T.maintenanceSnapshotJson == json and maintenance.Snapshot or nil
+				-- A warm-up is only a head start; an interrupted one is completed by the screen that needs it.
+				temp.entryWarmedJson = json
+				self:WarmEntryAppearances(snapshot or _HttpService:JSONDecode(json))
 			end
-			local requestId = "entry-warm-" .. _UtilLogic:NewGuid()
-			temp.entryWarmId = requestId
-			_GameRequestBridgeSessionLogic:RequestCachedDispatch(bridge, "DISPATCH_OVERVIEW", requestId)
+			-- The dispatch read is only a head start for the first expedition entry of the session; the
+			-- entry itself reads again once this short-lived cache is stale.
+			local dispatchCache = bridge._T.dispatchCache
+			if dispatchCache ~= nil and dispatchCache.DISPATCH_OVERVIEW ~= nil then
+				log("DE-OPT HOME_ENTRY_WARM_SKIPPED reason=DISPATCH_ALREADY_READ")
+			else
+				local requestId = "entry-warm-" .. _UtilLogic:NewGuid()
+				temp.entryWarmId = requestId
+				_GameRequestBridgeSessionLogic:RequestCachedDispatch(bridge, "DISPATCH_OVERVIEW", requestId)
+			end
 			-- This background is displayed before a dungeon is selected; dungeon-specific art stays lazy.
 			if temp.entryBackgroundReady ~= true and temp.entryBackgroundPending ~= true then
 				temp.entryBackgroundPending = true

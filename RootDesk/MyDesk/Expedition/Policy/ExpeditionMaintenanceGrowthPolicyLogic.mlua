@@ -316,10 +316,15 @@ script ExpeditionMaintenanceGrowthPolicyLogic extends Logic
 				end
 				local slots = character.skillSlots or {}
 				local projectedSlots = {}
+				local projectedMastery = { schemaVersion = 1 }
 				local skillRules = _ExpeditionMaintenanceGrowthItemPolicyLogic:GetSkillRuleSnapshot(snapshot)
 				for index = 1, skillRules ~= nil and (skillRules.maxSkillSlots or 0) or 0 do
 					local slot = "slot" .. tostring(index)
 					projectedSlots[slot] = slots[slot] or ""
+					local metadata = (character.skillSlotMetadata or {})[slot]
+					if metadata ~= nil and metadata.skillId == projectedSlots[slot] then
+						projectedMastery[slot] = { level = metadata.masteryLevel or 1, exp = metadata.masteryExp or 0 }
+					end
 				end
 				local payload = {
 					characterId = selectedCharacterId,
@@ -329,7 +334,7 @@ script ExpeditionMaintenanceGrowthPolicyLogic extends Logic
 					inheritedSkillId = result.inheritedSkillId or "",
 					inheritedSkillLevel = result.inheritedSkillLevel or 0,
 					inheritedOriginInstructorId = result.inheritedOriginInstructorId or "",
-					skillSlots = projectedSlots, skillRules = skillRules,
+					skillSlots = projectedSlots, skillMastery = projectedMastery, skillRules = skillRules,
 					unlockedSlotCount = unlockedSlotCount
 				}
 				local candidates = result.generalSkillCandidates

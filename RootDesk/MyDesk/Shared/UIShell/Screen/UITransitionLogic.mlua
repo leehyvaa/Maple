@@ -212,7 +212,11 @@ script UITransitionLogic extends Logic
 			_UIScreenStateLogic.TransitionRetainedRoot = outgoing
 		end
 		local home = _EntityService:GetEntityByPath(_UIScreenRegistryLogic:ResolveModalRootPath("PRODUCT_HOME"))
-		fade.deferHomeReturn = action == "OPEN_PRODUCT_HOME" and fade.homeWasUnderlay
+		-- Going back to HOME through history uncovers the same retained home as its direct route.
+		local pendingVisit = _UIScreenHistoryLogic.Pending ~= nil and _UIScreenHistoryLogic.Pending.visit or nil
+		local homeBound = action == "OPEN_PRODUCT_HOME" or (action == "RESTORE_L_HISTORY"
+			and pendingVisit ~= nil and pendingVisit.location == "PRODUCT_HOME:HOME")
+		fade.deferHomeReturn = homeBound and fade.homeWasUnderlay
 			and isvalid(home) and home.Enable and outgoing ~= home
 		if fade.deferHomeReturn then
 			-- The home is already visible. Keep exit callbacks from hiding and rebuilding the

@@ -152,6 +152,7 @@ class UIArchitectureRegressionTests(unittest.TestCase):
             _PresentationCopyCatalogLogic = { Text = function(self, key) return key end }
             _IllustratedLoadingLogic = { Complete = function() end }
             _HeadquartersExplorationEntryLogic = { ResetSession = function() end }
+            _UITransitionStatusLogic = { IsIdle = function() return true end }
             _ExpeditionMaintenanceInteractionSupportLogic = {
                 SupportCancelEquipmentConfirm = function() end
             }

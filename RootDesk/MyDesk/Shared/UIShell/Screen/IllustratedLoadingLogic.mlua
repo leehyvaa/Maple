@@ -259,12 +259,17 @@ script IllustratedLoadingLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SetProgress(number value)
-		-- The generated crystal strip is resized, retaining an anchored left edge.
-		self.Progress = value
+		-- Keep loading artwork fixed; exclude this strip's transparent side margins from the ratio.
+		local ratio = math.max(0, math.min(1, value))
+		self.Progress = ratio
 		-- Reveal the fixed artwork instead of stretching its transparent margins with progress.
 		_UIViewportLayoutLogic:FitLoadingChrome()
-		self.Bar.FillAmount = math.max(0, math.min(1, value))
-		self.Percent.Text = tostring(math.floor(value * 100)) .. "%"
+		self.Bar.FillAmount = ratio
+		if self.Bar.ImageRUID.DataId == "9c90236aa2d2448e9ebb0836e75025ed" then
+			self.Bar.FillAmount = (100 + 1972 * ratio) / 2172
+		end
+		self.Bar.Entity.Enable = ratio > 0
+		self.Percent.Text = tostring(math.floor(ratio * 100)) .. "%"
 	end
 
 	@ExecSpace("ClientOnly")

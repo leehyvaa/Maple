@@ -92,6 +92,7 @@ class ShopRequestOwnershipRegressionTests(unittest.TestCase):
                 DecodeObject = function() return _test_payload end
             }
             _UIScreenStateLogic = { Navigate = function() end }
+            _UIProgressiveFillLogic = { Open = function() end, Cancel = function() end }
 
             local view = _ShopUILogic
             view.ScreenRoot = {Enable=false}
