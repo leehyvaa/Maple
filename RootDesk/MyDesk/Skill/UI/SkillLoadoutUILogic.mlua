@@ -10,6 +10,9 @@ script SkillLoadoutUILogic extends Logic
 	property string CharacterId = ""
 	property string ParentScreen = ""
 	property string PendingId = ""
+	property string PendingOperation = ""
+	property number PendingRemaining = 0
+	property boolean PendingRetryReady = false
 	property string SelectedSkillId = ""
 	property integer UnitIndex = 0
 	property integer SelectedSlot = 6
@@ -90,6 +93,9 @@ script SkillLoadoutUILogic extends Logic
 		local bridge = player:GetComponent("script.GameRequestBridgeComponent")
 		if not isvalid(bridge) then return end
 		self.PendingId = "skill-loadout-load-" .. _UtilLogic:NewGuid()
+		self.PendingOperation = "Load"
+		self.PendingRemaining = _UIScreenRequestSessionLogic:GetOperationsPolicy().UI_REQUEST_TIMEOUT_SECONDS
+		self.PendingRetryReady = false
 			self:Status(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.loading_skills"))
 		bridge:RequestLoadCached(self.PendingId, true)
 	end
@@ -276,8 +282,9 @@ script SkillLoadoutUILogic extends Logic
 				and "ui.skillchoice.loadout.heading_empty" or "ui.skillchoice.loadout.heading_stones")
 		self:Find("Page").TextGUIRendererComponent.Text = tostring(self.Page) .. " / " .. tostring(math.max(1, math.ceil(#self.Candidates / 4)))
 		local apply = self:Find("Apply")
-		apply.ButtonComponent.Enable = self:CanChange() and self.SelectedSkillId ~= "" and self.PendingId == ""
-			apply.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(self.Confirming
+		apply.ButtonComponent.Enable = self.PendingRetryReady or (self:CanChange() and self.SelectedSkillId ~= "" and self.PendingId == "")
+			apply.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(self.PendingRetryReady
+				and "ui.skillchoice.retry_request" or self.Confirming
 				and ((self.SelectedSlot == 6 or _UniqueSkillEvolutionCatalogLogic:Get(self.SelectedSkillId, 1) ~= nil)
 					and "ui.skillchoice.loadout.confirm_unique" or "ui.skillchoice.loadout.confirm_stone")
 				or "ui.skillchoice.loadout.review")
@@ -289,12 +296,12 @@ script SkillLoadoutUILogic extends Logic
 		if self.SelectedSlot == 6 then return "" end
 		local entry = self.Entries[self.SelectedSlot] or {}
 		local ownedUnique = _UniqueSkillEvolutionCatalogLogic:Get(self.SelectedSkillId, 1) ~= nil
-		if ownedUnique and entry.skillId == self.SelectedSkillId then
+		if ownedUnique and _SkillProjectionDomainLogic:SameProjectedSkill(self.Snapshot.skillRules, entry.skillId, self.SelectedSkillId) then
 			return _PresentationCopyCatalogLogic:Text("ui.skillmastery.same_skill")
 		end
 		if not ownedUnique then
 			for _, id in pairs(self.Character ~= nil and self.Character.skillSlots or {}) do
-				if id == self.SelectedSkillId then
+				if _SkillProjectionDomainLogic:SameProjectedSkill(self.Snapshot.skillRules, id, self.SelectedSkillId) then
 					return _PresentationCopyCatalogLogic:Text("ui.skillmastery.duplicate_book")
 				end
 			end
@@ -309,6 +316,7 @@ script SkillLoadoutUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Apply()
 		-- Confirm the selected unique stage or stone, then send its versioned server request.
+		if self.IsOpen and self.PendingId ~= "" then self:RetryPendingRequest() return end
 		if not self.IsOpen or self.PendingId ~= "" or not self:CanChange() or self.SelectedSkillId == "" then return end
 		if not self.Confirming then
 			self.Confirming = true
@@ -330,23 +338,50 @@ script SkillLoadoutUILogic extends Logic
 		local bridge = _UserService.LocalPlayer:GetComponent("script.GameRequestBridgeComponent")
 		if not isvalid(bridge) then return end
 		self.PendingId = "skill-loadout-change-" .. _UtilLogic:NewGuid()
+		self.PendingOperation = self.SelectedSlot == 6 and "EquipUniqueSkill"
+			or self.SelectedSlot == 5 and _UniqueSkillEvolutionCatalogLogic:Get(self.SelectedSkillId, 1) ~= nil
+			and "EquipFifthSlotUniqueSkill" or "UseSkillStone"
+		self._T.pendingSkillRequest = { characterId = self.CharacterId, skillId = self.SelectedSkillId,
+			slot = "slot" .. tostring(self.SelectedSlot), inventoryVersion = self.Snapshot.inventory.dataVersion,
+			characterVersion = self.Snapshot.characterDataVersion }
+		_ExpeditionMaintenanceUILogic:TrackChildSkillMutation(self.PendingOperation, self.PendingId, self.CharacterId, self.ParentScreen)
 			self:Status(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.saving"))
+		self:DispatchPendingRequest()
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean DispatchPendingRequest()
+		-- Reuses captured targets and versions; a recheck cannot become a second purchase or replacement.
+		if not self.IsOpen or self.PendingId == "" or _UIScreenStateLogic.CurrentScreen ~= self.ParentScreen then return false end
+		local player = _UserService.LocalPlayer
+		---@type GameRequestBridgeComponent
+		local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+		if not isvalid(bridge) then return false end
+		self.PendingRemaining = _UIScreenRequestSessionLogic:GetOperationsPolicy().UI_REQUEST_TIMEOUT_SECONDS
+		self.PendingRetryReady = false
 		self:Render()
-		if self.SelectedSlot == 6 then
-			_ExpeditionMaintenanceUILogic:TrackChildSkillMutation("EquipUniqueSkill", self.PendingId, self.CharacterId, self.ParentScreen)
-			_GameRequestBridgeCharacterLogic:RequestEquipUniqueSkill(bridge, self.CharacterId, self.SelectedSkillId,
-				self.Snapshot.characterDataVersion, self.PendingId)
-			return
+		if self.PendingOperation == "Load" then
+			bridge:RequestLoadCached(self.PendingId, true)
+			return true
 		end
-		if self.SelectedSlot == 5 and _UniqueSkillEvolutionCatalogLogic:Get(self.SelectedSkillId, 1) ~= nil then
-			_ExpeditionMaintenanceUILogic:TrackChildSkillMutation("EquipFifthSlotUniqueSkill", self.PendingId, self.CharacterId, self.ParentScreen)
-			_GameRequestBridgeCharacterLogic:RequestEquipFifthSlotUniqueSkill(bridge, self.CharacterId, self.SelectedSkillId,
-				self.Snapshot.characterDataVersion, self.PendingId)
-			return
-		end
-		_ExpeditionMaintenanceUILogic:TrackChildSkillMutation("UseSkillStone", self.PendingId, self.CharacterId, self.ParentScreen)
-		_GameRequestBridgeCharacterLogic:RequestUseSkillStone(bridge, self.CharacterId, self.SelectedSkillId,
-			"slot" .. tostring(self.SelectedSlot), self.Snapshot.inventory.dataVersion, self.PendingId)
+		local request = self._T.pendingSkillRequest
+		if request == nil then return false end
+		if self.PendingOperation == "EquipUniqueSkill" then
+			_GameRequestBridgeCharacterLogic:RequestEquipUniqueSkill(bridge, request.characterId, request.skillId, request.characterVersion, self.PendingId)
+		elseif self.PendingOperation == "EquipFifthSlotUniqueSkill" then
+			_GameRequestBridgeCharacterLogic:RequestEquipFifthSlotUniqueSkill(bridge, request.characterId, request.skillId, request.characterVersion, self.PendingId)
+		elseif self.PendingOperation == "UseSkillStone" then
+			_GameRequestBridgeCharacterLogic:RequestUseSkillStone(bridge, request.characterId, request.skillId, request.slot,
+				request.inventoryVersion, request.characterVersion, self.PendingId)
+		else return false end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean RetryPendingRequest()
+		-- Only an explicit press after the response deadline rechecks the original request ID.
+		if not self.PendingRetryReady then return false end
+		return self:DispatchPendingRequest()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -359,8 +394,11 @@ script SkillLoadoutUILogic extends Logic
 			return
 		end
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
-		if envelope == nil or self.PendingId == "" or envelope.clientActionId ~= self.PendingId then return end
+		if envelope == nil or self.PendingId == "" or envelope.clientActionId ~= self.PendingId
+			or event.Action ~= self.PendingOperation then return end
 		self.PendingId = ""
+		self.PendingOperation, self.PendingRemaining, self.PendingRetryReady = "", 0, false
+		self._T.pendingSkillRequest = nil
 		if envelope.ok then
 			self:AcceptSnapshot(envelope.payloadJson)
 			if event.Action == "UseSkillStone" or event.Action == "EquipUniqueSkill" or event.Action == "EquipFifthSlotUniqueSkill" then
@@ -389,6 +427,8 @@ script SkillLoadoutUILogic extends Logic
 		self.IsOpen, self.Confirming = false, false
 		_SkillLoadoutViewStateLogic:SetOpen(false)
 		self.PendingId = ""
+		self.PendingOperation, self.PendingRemaining, self.PendingRetryReady = "", 0, false
+		self._T.pendingSkillRequest = nil
 		if isvalid(self.Root) then self.Root.Enable = false end
 	end
 
@@ -415,7 +455,15 @@ script SkillLoadoutUILogic extends Logic
 		if _UIScreenStateLogic.CurrentScreen ~= self.ParentScreen
 			or (self.ParentScreen == "NODE" and not _PlacementCombatPresenterLogic.Preparing) then
 			self:Close()
+			return
 		end
+		if self.PendingId == "" or self.PendingRetryReady then return end
+		self.PendingRemaining -= math.max(0, delta)
+		if self.PendingRemaining > 0 then return end
+		self.PendingRetryReady = true
+		self:Render()
+		self:Status(_PresentationCopyCatalogLogic:Text("ui.skillchoice.request_timeout"))
+		log("DE-SKILL LOADOUT_RECHECK_READY operation=" .. self.PendingOperation .. " request=" .. self.PendingId)
 	end
 
 	@ExecSpace("ClientOnly")

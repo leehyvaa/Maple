@@ -110,7 +110,9 @@ class AppearanceExpansionRegression(unittest.TestCase):
             _MaintenanceAppearanceLayoutLogic={Category=16,CategoryGroup=1,Page=2,CurrentPreview=false,PresetSlot=3,Render=function()end}
             local calls=0
             _CharacterAppearanceSelectionSupportLogic={PresetSourceSlot=2,PresetSourceRevision=7,PresetOutfitIndex=99,
-                RequestAppearancePreview=function()calls=calls+1 end}
+                RequestAppearancePreview=function()calls=calls+1 end,
+                CurrentWingCosmeticId=function()return 'NONE'end,
+                WingCosmeticOptions=function()return {{id='NONE'}}end}
             local adapter=_UIScreenHistoryExpeditionAdaptersLogic:AppearanceAdapter()
             local state=adapter.capture();local pending={}
             assert(adapter.open(state,pending).action=="OPEN_APPEARANCE")

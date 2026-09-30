@@ -107,11 +107,22 @@ script SkillEquipmentApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table UseSkillStone(Entity owner, string characterId, string skillId, string replaceSlot, integer expectedInventoryVersion, string clientActionId)
+	method table UseSkillStone(Entity owner, string characterId, string skillId, string replaceSlot, integer expectedInventoryVersion, integer expectedCharacterVersion, string clientActionId)
 		-- Executes use skill stone and returns a stable operation result.
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		local characterData = characters:CreateWorkingCopy()
+		local inventoryData = inventory:GetData()
+		if characterData == nil or inventoryData == nil then
+			return self:Result(owner, { ok = false, code = "LOAD_NOT_READY", version = expectedInventoryVersion })
+		end
+		-- Completed book requests remain repeat-safe even after either aggregate version advances.
+		if (inventoryData.appliedOps or {})[clientActionId] == true then
+			return self:Result(owner, { ok = true, code = "OK", mutated = false, version = inventoryData.dataVersion })
+		end
+		if characterData.dataVersion ~= expectedCharacterVersion then
+			return self:Result(owner, { ok = false, code = "VERSION_CONFLICT", version = inventoryData.dataVersion })
+		end
 		local character = self:FindCharacterInData(characterData, characterId)
 		if character == nil then
 			return self:Result(owner, { ok = false, code = "CHARACTER_NOT_FOUND", version = expectedInventoryVersion })

@@ -127,8 +127,39 @@ probe.timer = _TimerService:SetTimerRepeat(function()
         if not support.PreviewReady or support.ReadySelectionCode~=readyCode
             or view.AvatarPreview.Entity.CostumeManagerComponent.CustomHairEquip~=probe.expectedRuid then finish("LOCALE_RESET_DRAFT");return end
         log("APFIX_LOCALE draftPreserved=true")
+        local originalPresets=view.Snapshot.appearancePresets
+        local originalOutfit=support.PresetOutfitIndex
+        support.PresetSourceSlot=1;support.PresetSourceRevision=1
+        support.PresetOutfitIndex=view:CurrentCharacter().appearance.outfitIndex or 1
+        support.ReadySelectionCode=support:AppearanceSelectionCode(view:GetAppearanceContext())
+        layout.PresetRequestId="apfix-known-preset-conflict"
+        local conflict=UIPresentationEvent()
+        conflict.Topic="CHARACTER_META_RESULT";conflict.Action="SaveAppearancePreset"
+        conflict.PayloadJson=_HttpService:JSONEncode({ok=false,code="PRESET_CHANGED",payloadJson=_HttpService:JSONEncode({
+            requestId=layout.PresetRequestId,slot=1,presets={['1']={revision=2,available=true}}})})
+        _UserService.LocalPlayer:SendEvent(conflict)
+        local guarded=layout.PresetRequestId=="" and not support.PreviewReady
+            and not support:CanApply(view:GetAppearanceContext())
+            and not layout:Control("AppearanceLayout/Save").ButtonComponent.Enable
+            and not layout:Control("AppearanceLayout/Shop").ButtonComponent.Enable
+        if guarded then button("Save");button("Shop") end
+        local noPaid=support.PendingApply==nil and not view.AppearanceConfirmPopup.Enable
+        view.Snapshot.appearancePresets=originalPresets
+        support.PresetSourceSlot=0;support.PresetSourceRevision=0;support.PresetOutfitIndex=originalOutfit
+        if not guarded or not noPaid then finish("KNOWN_PRESET_CONFLICT_PAYMENT");return end
+        log("APFIX_PRESET_CONFLICT guarded=true noPaidRequest=true")
+        button("After");probe.phase="CONFLICT_RECOVERY"
+        return
+    end
+    if probe.phase == "CONFLICT_RECOVERY" then
+        if not support:CanApply(view:GetAppearanceContext()) then return end
         button("Current")
         if support:CanApply(view:GetAppearanceContext()) then finish("COMPARE_PAID_ENABLED"); return end
+        local callback=view:GetContext("appearanceLayout")
+        local captured=_UIScreenHistoryExpeditionAdaptersLogic:AppearanceAdapter().capture()
+        if callback==nil or not callback.IsCurrentPreview() or captured==nil
+            or captured.wingCosmeticId~=support:CurrentWingCosmeticId(view:GetAppearanceContext()) then finish("HISTORY_WING_ID_MISSING");return end
+        log("APFIX_HISTORY_WING stableId=true currentComparison=true")
         if not support:HasUnsavedSelection(view:GetAppearanceContext()) then finish('COMPARISON_HID_DIRTY_DRAFT');return end
         log('APFIX_DRAFT_COMPARE dirty=true')
         button("Reset");probe.phase="RESET"

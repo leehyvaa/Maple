@@ -774,7 +774,15 @@ script HeadlessCombatEffectLogic extends Logic
 							tickDamage = _CombatFormulaLogic:MulBp(tickDamage, basisPoints
 								+ _HeadlessCombatDamageResolutionLogic:GetTemporaryStatusValueBp(unit, "TEMP_DAMAGE_TAKEN", ""))
 						end
+						local source = _HeadlessCombatUnitTargetLogic:GetUnitById(units, status.sourceId)
+						local dotSource=source or {id=status.sourceId,team="",attack=0,resolvingSkill={}}
+						local dotEffect={kind="DAMAGE",damageType="TRUE",v2Dot=true,evolutionDerived=true,monsterDerived=true}
+						local result={amount=tickDamage,hit=true,critical=false}
+						_MonsterSkillV2PassiveLogic:BeforeHit(dotSource,unit,dotEffect,result,units,cues,tick)
+						if source ~= nil and _SharedBossCombatPolicyLogic ~= nil and not _SharedBossCombatPolicyLogic:CanReceiveEffect(source,unit,dotEffect) then result.amount=0 end
+						tickDamage=result.amount
 						unit.hp = math.max(0, unit.hp - tickDamage)
+						_MonsterSkillV2PassiveLogic:AfterHit(dotSource,unit,dotEffect,units,cues,tick,{},tickDamage)
 						status.nextTick += status.tickInterval
 						coverage[statusId] = true
 						_HeadlessCombatResultLogic:PushCue(cues,
@@ -785,7 +793,6 @@ script HeadlessCombatEffectLogic extends Logic
 							statusId = statusId,
 							amount = tickDamage,
 							remainingHp = unit.hp })
-						local source = _HeadlessCombatUnitTargetLogic:GetUnitById(units, status.sourceId)
 						_CombatManaStateLogic:OnDamage(source, unit, tickDamage, cues, tick)
 					end
 					if status.eventSource ~= true and tick >= status.expireTick then

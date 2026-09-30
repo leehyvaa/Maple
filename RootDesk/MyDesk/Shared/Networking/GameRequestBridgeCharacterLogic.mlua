@@ -204,17 +204,18 @@ script GameRequestBridgeCharacterLogic extends Logic
 	end
 
 	@ExecSpace("Server")
-	method void RequestUseSkillStone(GameRequestBridgeComponent s, string characterId, string skillId, string replaceSlot, integer expectedInventoryVersion, string clientActionId)
+	method void RequestUseSkillStone(GameRequestBridgeComponent s, string characterId, string skillId, string replaceSlot, integer expectedInventoryVersion, integer expectedCharacterVersion, string clientActionId)
 		-- Verify the engine caller before accessing the client-supplied component reference.
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
-		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ characterId, skillId, replaceSlot, expectedInventoryVersion, clientActionId }) then return end
-		if not _CoreSchemaLogic:IsRequestInteger(expectedInventoryVersion) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ characterId, skillId, replaceSlot, expectedInventoryVersion, expectedCharacterVersion, clientActionId }) then return end
+		if not _CoreSchemaLogic:IsRequestInteger(expectedInventoryVersion)
+			or not _CoreSchemaLogic:IsRequestInteger(expectedCharacterVersion) then return end
 		local callerUserId = senderUserId
 		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestUseSkillStone", function()
 			local userId = callerUserId
 			_GameRequestBridgeSupportLogic:DispatchMutation(s, "UseSkillStone", userId, clientActionId, function()
 				return _SkillEquipmentApplicationLogic:UseSkillStone(s.Entity, characterId,
-					skillId, replaceSlot, expectedInventoryVersion, clientActionId)
+					skillId, replaceSlot, expectedInventoryVersion, expectedCharacterVersion, clientActionId)
 			end)
 		end)
 	end

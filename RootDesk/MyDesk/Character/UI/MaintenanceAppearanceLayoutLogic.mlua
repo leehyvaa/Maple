@@ -56,6 +56,7 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 		c.HandleResult = function(action, success) layout:HandleResult(action, success) end
 		c.ReceivePreset = function(envelope) layout:ReceivePreset(envelope) end
 		c.IsPresetBusy = function() return layout.PresetRequestId ~= "" or layout.PresetConfirmMode ~= "" end
+		c.IsCurrentPreview = function() return layout.CurrentPreview end
 		return c
 	end
 
@@ -314,7 +315,14 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 		if self.PresetRequestId~="" then
 			self.PresetTimeout-=delta
 			if self.PresetTimeout<=0 then
+				local pending=self.PresetPending
 				self.PresetRequestId=""; self.PresetPending=nil
+				local support=_CharacterAppearanceSelectionSupportLogic
+				if pending~=nil and support.PresetSourceSlot>0 and pending.slot==support.PresetSourceSlot then
+					-- The write may have changed this reference even if its acknowledgement was lost.
+					support:InvalidatePreview(_CharacterDetailUILogic:GetAppearanceContext())
+					log("DE-CHAR PRESET_SOURCE_TIMEOUT slot="..tostring(pending.slot))
+				end
 				_CharacterDetailUILogic.StatusText.Text=_PresentationCopyCatalogLogic:Text("ui.character.preset.retry")
 				self:Render()
 			end
@@ -472,16 +480,25 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 		if payload==nil or payload.requestId~=self.PresetRequestId then return end
 		self.PresetRequestId=""; self.PresetPending=nil
 		local view=_CharacterDetailUILogic
+		local staleSource=false
 		if payload~=nil and payload.presets~=nil and view.Snapshot~=nil then
 			view.Snapshot.appearancePresets=payload.presets
 			local support=_CharacterAppearanceSelectionSupportLogic
 			local source=payload.presets[tostring(support.PresetSourceSlot)]
-			if envelope.ok and source~=nil and payload.slot==support.PresetSourceSlot then
+			if envelope.ok and source~=nil and source.available~=false and payload.slot==support.PresetSourceSlot then
 				support:UpdatePresetRevision(view:GetAppearanceContext(),payload.slot,source.revision)
 			end
+			if support.PresetSourceSlot>0 and (source==nil or source.available==false
+				or source.revision~=support.PresetSourceRevision) then
+				-- A known invalid source cannot authorize buying a token before its paid apply is rejected.
+				staleSource=true
+				support:InvalidatePreview(view:GetAppearanceContext())
+				log("DE-CHAR PRESET_SOURCE_INVALIDATED slot="..tostring(support.PresetSourceSlot))
+			end
 		end
-		view.StatusText.Text=_PresentationCopyCatalogLogic:Text(envelope.ok and "ui.character.preset.save_done"
-			or (envelope.code=="PRESET_CHANGED" and "ui.character.preset.changed" or "ui.character.preset.retry"))
+		view.StatusText.Text=_PresentationCopyCatalogLogic:Text(staleSource and "ui.character.appearance.preset_changed"
+			or (envelope.ok and "ui.character.preset.save_done"
+			or (envelope.code=="PRESET_CHANGED" and "ui.character.preset.changed" or "ui.character.preset.retry")))
 		self:Render()
 		log("DE-CHAR PRESET_RESULT ok="..tostring(envelope.ok).." code="..tostring(envelope.code))
 	end

@@ -1,0 +1,267 @@
+"""Regression inputs from the additional mastery-refund review."""
+import csv
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import mastery_refund_regression as existing
+
+
+class MasteryRefundReview(unittest.TestCase):
+    setUp = existing.MasteryRefundRegression.setUp
+    handler = existing.MasteryRefundRegression.handler
+
+    def test_book_checks_roster_even_when_inventory_did_not_change_and_keeps_receipts(self):
+        self.h.load_class('SkillEquipmentApplicationLogic', {'UseSkillStone', 'FindCharacterInData'})
+        self.lua.execute('''
+            local app=_SkillEquipmentApplicationLogic
+            app.Result=function(_,owner,r) return r end
+            roster={dataVersion=11,characters={{characterId='c',skillSlots={slot5='new-unique'}}}}
+            inv={dataVersion=8,appliedOps={},stackables={book=1}}
+            local characters={CreateWorkingCopy=function() return roster end,
+                ReplaceData=function(_,data) roster=data end}
+            local inventory={GetData=function() return inv end,ApplySkillStone=function(_,c,id,slot,version,action)
+                if version~=inv.dataVersion then return {ok=false,code='VERSION_CONFLICT'} end
+                c.skillSlots[slot]=id inv.stackables.book=inv.stackables.book-1
+                inv.dataVersion=inv.dataVersion+1 inv.appliedOps[action]=true
+                return {ok=true,code='OK',mutated=true,version=inv.dataVersion}
+            end}
+            local owner={GetComponent=function(_,name)
+                return name=='script.CharacterDataComponent' and characters or inventory end}
+            app.BuildSkillContext=function() return {} end
+            local begins,commits=0,0
+            _PersistenceUnitOfWorkLogic={Begin=function() begins=begins+1 return {ok=true} end,
+                Commit=function() commits=commits+1 return {ok=true} end}
+            _SkillLoadoutPolicyLogic.ValidateLoadout=function() return {ok=true} end
+            local stale=app:UseSkillStone(owner,'c','monster','slot5',8,10,'old-window')
+            assert(stale.code=='VERSION_CONFLICT' and begins==0 and commits==0)
+            assert(roster.characters[1].skillSlots.slot5=='new-unique' and inv.stackables.book==1 and inv.dataVersion==8)
+            local fresh=app:UseSkillStone(owner,'c','monster','slot5',8,11,'fresh')
+            assert(fresh.ok and begins==1 and commits==1 and inv.stackables.book==0 and roster.dataVersion==12)
+            local retry=app:UseSkillStone(owner,'c','monster','slot5',8,11,'fresh')
+            assert(retry.ok and not retry.mutated and commits==1 and inv.stackables.book==0)
+            assert(app:UseSkillStone(owner,'c','monster','slot5',8,12,'stale-inventory').code=='VERSION_CONFLICT')
+        ''')
+
+    def test_real_unique_aliases_preserve_mastery_but_distinct_skills_reset(self):
+        self.h.load_class('SkillDefinitionCatalogLogic', {'CanonicalUniqueSkillId', 'CanonicalSkillId', 'GetUniqueSkill', 'GetSkill'})
+        self.h.load_class('GrowthChoiceLogic', {'ResolveSkillChoice', 'IsOfferedCandidate', 'EnsureSkillSlotMetadata'})
+        folder=ROOT / 'RootDesk/MyDesk/Data/Catalogs'
+        with (folder/'SkillAliasData.csv').open(encoding='utf-8-sig',newline='') as f:
+            aliases={r['alias']:r['skillId'] for r in csv.DictReader(f) if r['skillClass']=='UNIQUE'}
+        self.lua.globals().aliases=self.lua.table_from(aliases)
+        self.lua.execute('''
+            local catalog=_SkillDefinitionCatalogLogic
+            catalog.UniqueAliasToSkillId=aliases catalog.UniqueSkills={}
+            for _,id in pairs(aliases) do catalog.UniqueSkills[id]={id=id} end
+            catalog.Skills={} catalog.SlotAliasToSkillId={}
+            catalog.EnsureLoaded=function() return true end
+            _UniqueSkillEvolutionCatalogLogic={Get=function() return nil end}
+            _SkillSourceCatalogLogic={GetFirstJobUnique=function() return nil end}
+            _SkillCatalogCodecLogic={CopyValue=function(_,v) return v end}
+            _FacilityTrainingDomainLogic={NormalizeCharacter=function(_,c) return c end}
+            _MonsterSkillCatalogLogic={Get=function() return nil end}
+            _SkillLoadoutPolicyLogic.SlotIndex=function() return 1 end
+            for alias,id in pairs(aliases) do
+                for _,pair in ipairs({{alias,id},{id,alias}}) do
+                    local meta={skillId=pair[1],masteryLevel=7,masteryExp=90,source='INHERITED',inheritedLevel=3}
+                    local c={promotion=4,skillSlots={slot1=pair[1]},skillSlotMetadata={slot1=meta},
+                        pendingLevelUps={count=1,offersById={o={state='SKILL_CHOICE',result={inheritedSkillId=pair[2]}}}}}
+                    local r=_GrowthChoiceLogic:ResolveSkillChoice(c,'o',pair[2],'slot1',false)
+                    assert(r.ok and r.masteryPreserved and r.masteryRefundStones==0,alias)
+                    assert(c.skillSlotMetadata.slot1==meta and meta.masteryLevel==7 and meta.masteryExp==90)
+                    assert(c.skillSlots.slot1==pair[1] and c.pendingLevelUps.count==0)
+                    assert(_GrowthChoiceLogic:ResolveSkillChoice(c,'o',pair[2],'slot1',false).duplicate)
+                end
+            end
+            _SkillEconomyCatalogLogic={GetMaximumRetirementLegacyLevel=function() return 5 end}
+            catalog.UniqueSkills.stage1={} catalog.UniqueSkills.stage2={}
+            local c={promotion=4,skillSlots={slot1='stage1'},skillSlotMetadata={slot1={skillId='stage1',masteryLevel=7,masteryExp=90}},
+                pendingLevelUps={count=1,offersById={o={state='SKILL_CHOICE',result={inheritedSkillId='stage2'}}}}}
+            local r=_GrowthChoiceLogic:ResolveSkillChoice(c,'o','stage2','slot1',false)
+            assert(r.ok and not r.masteryPreserved and r.masteryRefundStones==10)
+            assert(c.skillSlotMetadata.slot1.masteryLevel==1 and c.skillSlotMetadata.slot1.masteryExp==0)
+        ''')
+
+    def test_choice_reply_owns_id_operation_visit_character_offer_and_screen(self):
+        self.h.load_class('SkillChoiceUILogic', {'InvalidatePendingRequest','BeginOwnedRequest','OwnsRequestResult',
+            'SubmitSkillMode','SubmitRetirementMode','HandleSkillReject','SelectRetirementCandidate','ResetSession','Close',
+            'DispatchOwnedRequest','RetryOwnedRequest'})
+        self.handler('_SkillChoiceUILogic','RootDesk/MyDesk/Skill/UI/SkillChoiceUILogic.mlua','OnSkillChoiceRequestResult')
+        self.lua.execute('''
+            local v=_SkillChoiceUILogic
+            v.ScreenRoot={Enable=true} v.StatusText={} v.Mode='SKILL' v.SkillStep='SLOT'
+            v.CharacterId='A' v.OfferId='offer-A' v.SelectedSkillId='skill'
+            v.Render=function() renders=(renders or 0)+1 end
+            v.GetBridge=function() return {} end v.CloseSkillConfirmPopup=function() end
+            v.ConfigureGrowthLayout=function() end v.AreUnlockedSlotsFull=function() return true end
+            _CharacterGrowthPresentationLogic={Clear=function() end}
+            _UIScreenStateLogic={CurrentScreen='SKILL_CHOICE',Navigate=function() navigations=(navigations or 0)+1 end}
+            _UtilLogic.NewGuid=function() serial=(serial or 0)+1 return tostring(serial) end
+            _UIPresentationEventBusLogic={DecodePresentationEnvelope=function(_,topic,action,p) return p end,
+                DecodeObject=function(_,p) return _HttpService:JSONDecode(p) end}
+            _ToastPresenterLogic={ShowText=function() toasts=(toasts or 0)+1 end}
+            local calls=0
+            _GameRequestBridgeCharacterLogic={RequestResolveSkillChoice=function(_,bridge,c,o,id,slot,confirm,action)
+                calls=calls+1 assert(v:OwnsRequestResult('ResolveSkillChoice',action)) end,
+                RequestRejectSkillChoice=function(_,bridge,c,o,id,action)
+                    calls=calls+1 assert(v:OwnsRequestResult('RejectSkillChoice',action)) end}
+            function reply(action,id,ok)
+                v:OnSkillChoiceRequestResult({Action=action,PayloadJson={clientActionId=id,ok=ok,code='FAIL',
+                    payloadJson=_HttpService:JSONEncode({masteryRefund={stones=10}})}})
+            end
+            v:SubmitSkillMode('slot1') local first=v.PendingRequestId
+            v:SubmitSkillMode('slot1') v:HandleSkillReject() assert(calls==1)
+            reply('ResolveSkillChoice','foreign',true) reply('RejectSkillChoice',first,true)
+            assert(v.ScreenRoot.Enable and toasts==nil and v.PendingRequestId==first)
+            for field,value in pairs({CharacterId='B',OfferId='offer-B',RequestVisit=v.RequestVisit+1}) do
+                local old=v[field] v[field]=value reply('ResolveSkillChoice',first,true) v[field]=old
+                assert(v.ScreenRoot.Enable and toasts==nil and v.PendingRequestId==first)
+            end
+            _UIScreenStateLogic.CurrentScreen='MANAGEMENT' reply('ResolveSkillChoice',first,true)
+            assert(v.ScreenRoot.Enable and toasts==nil)
+            _UIScreenStateLogic.CurrentScreen='SKILL_CHOICE'
+            reply('ResolveSkillChoice',first,false) assert(v.PendingRequestId=='' and v.ScreenRoot.Enable)
+            v:SubmitSkillMode('slot1') local second=v.PendingRequestId
+            reply('ResolveSkillChoice',first,true) assert(v.PendingRequestId==second and toasts==nil)
+            reply('ResolveSkillChoice',second,true) reply('ResolveSkillChoice',second,true)
+            assert(toasts==1 and navigations==1 and not v.ScreenRoot.Enable)
+            v.ScreenRoot.Enable=true v:SubmitSkillMode('slot1') local closed=v.PendingRequestId
+            v:Close() v.ScreenRoot.Enable=true v.CharacterId='B' v.OfferId='offer-B'
+            reply('ResolveSkillChoice',closed,true) assert(v.ScreenRoot.Enable and toasts==1)
+            v:SubmitSkillMode('slot1') local reset=v.PendingRequestId v:ResetSession()
+            reply('ResolveSkillChoice',reset,true) assert(v.ScreenRoot.Enable and toasts==1)
+            v:HandleSkillReject() local reject=v.PendingRequestId
+            reply('RejectSkillChoice',reject,true) assert(v.PendingRequestId=='' and not v.ScreenRoot.Enable)
+            v.ScreenRoot.Enable=true v.Mode='RETIREMENT' v.OfferId=''
+            v.RetirementEntity=function() return nil end
+            _GameRequestBridgeFacilityLogic={RequestStartRetirement=function(_,bridge,c,id,action)
+                calls=calls+1 assert(v:OwnsRequestResult('StartRetirement',action)) end}
+            v:SubmitRetirementMode('slot1') local retiring=v.PendingRequestId
+            v.RetirementCandidates={{allowed=true,skillId='different'}}
+            v:SelectRetirementCandidate(1) assert(v.SelectedSkillId=='skill')
+            reply('StartRetirement',retiring,true) assert(not v.ScreenRoot.Enable and v.PendingRequestId=='')
+        ''')
+
+    def test_alias_confirmations_preserve_mastery_and_duplicate_book_copy(self):
+        self.h.load_class('SkillChoiceUILogic', {'RenderSkillConfirmPopup', 'TrySubmitSkillMode'})
+        self.h.load_class('SkillLoadoutUILogic', {'MasteryRefundConfirmation'})
+        self.lua.execute('''
+            rules.skillAliases={slot={MONSTER_OLD='monster'},unique={SK_UNIQUE_01='unique_guard_stance'}}
+            local p=_SkillProjectionDomainLogic
+            assert(p:SameProjectedSkill(rules,'SK_UNIQUE_01','unique_guard_stance'))
+            assert(p:SameProjectedSkill(rules,'MONSTER_OLD','monster'))
+            assert(not p:SameProjectedSkill(rules,'unique_v2_vitality_s1','unique_v2_vitality_s2'))
+            assert(not p:SameProjectedSkill(rules,'',''))
+            local v=_SkillChoiceUILogic
+            v.SkillRules=rules v.CharacterSkillMastery={slot1={level=7,exp=90}}
+            v.SkillConfirmPopup={Enable=true} v.SkillPopupMode='REPLACE'
+            v.PendingReplaceSlot='slot1' v.PendingReplaceOldSkillId='SK_UNIQUE_01' v.PendingReplaceNewSkillId='unique_guard_stance'
+            v.DisplaySkillName=function(_,id) return id end v.SkillConfirmTitle={} v.SkillConfirmMessage={}
+            v.SkillConfirmButton={Entity={UITransformComponent={},TextGUIRendererComponent={}}}
+            v.SkillCancelButton={Entity={TextGUIRendererComponent={}}}
+            v:RenderSkillConfirmPopup()
+            assert(string.find(v.SkillConfirmMessage.Text,_PresentationCopyCatalogLogic:Text('ui.skillmastery.same_skill'),1,true))
+            assert(not string.find(v.SkillConfirmMessage.Text,'10개',1,true))
+            v.SkillStep='SLOT' v.SelectedSkillId='unique_guard_stance' v.CharacterSkillSlots={slot1='SK_UNIQUE_01'}
+            v.GetSkillKind=function() return 'PASSIVE' end v.FindProjectedSkillRule=function() return {} end
+            _SkillLoadoutPolicyLogic.EvaluateProjectedSlotPlacement=function() return {ok=true} end
+            v.SubmitSkillMode=function() submitted=(submitted or 0)+1 end
+            v.OpenReplaceConfirm=function() confirmed=(confirmed or 0)+1 end
+            v:TrySubmitSkillMode('slot1') assert(submitted==1 and confirmed==nil)
+            v.SelectedSkillId='unique_v2_vitality_s2' v:TrySubmitSkillMode('slot1') assert(confirmed==1)
+            local load=_SkillLoadoutUILogic
+            _UniqueSkillEvolutionCatalogLogic={Get=function() return nil end}
+            load.SelectedSlot=1 load.SelectedSkillId='monster' load.Snapshot={skillRules=rules}
+            load.Character={skillSlots={slot1='MONSTER_OLD'}} load.Entries={{skillId='MONSTER_OLD',masteryLevel=7,masteryExp=90}}
+            assert(load:MasteryRefundConfirmation()==_PresentationCopyCatalogLogic:Text('ui.skillmastery.duplicate_book'))
+        ''')
+
+    def test_lost_choice_responses_retry_only_same_id_and_captured_arguments(self):
+        self.h.load_class('SkillChoiceUILogic', {'InvalidatePendingRequest','BeginOwnedRequest','OwnsRequestResult',
+            'SubmitSkillMode','SubmitRetirementMode','HandleSkillReject','DispatchOwnedRequest','RetryOwnedRequest',
+            'DispatchModeAction','OnUpdate','AdvanceRequestTimeout','Close'})
+        self.handler('_SkillChoiceUILogic','RootDesk/MyDesk/Skill/UI/SkillChoiceUILogic.mlua','OnSkillChoiceRequestResult')
+        self.lua.execute('''
+            local v=_SkillChoiceUILogic
+            v.ScreenRoot={Enable=true} v.StatusText={} v.Mode='SKILL' v.SkillStep='SLOT'
+            v.CharacterId='A' v.OfferId='offer' v.SelectedSkillId='chosen'
+            v.Render=function() end v.GetBridge=function() return {} end
+            v.CloseSkillConfirmPopup=function() end v.AreUnlockedSlotsFull=function() return true end
+            v.RetirementEntity=function() return nil end
+            _CharacterGrowthPresentationLogic={Clear=function() end}
+            _UIScreenStateLogic={CurrentScreen='SKILL_CHOICE',Navigate=function() end}
+            _UtilLogic.NewGuid=function() serial=(serial or 0)+1 return tostring(serial) end
+            _UIPresentationEventBusLogic={DecodePresentationEnvelope=function(_,topic,action,p) return p end}
+            calls={}
+            _GameRequestBridgeCharacterLogic={
+                RequestResolveSkillChoice=function(_,bridge,c,o,s,slot,confirm,id) table.insert(calls,{c,o,s,slot,confirm,id}) end,
+                RequestRejectSkillChoice=function(_,bridge,c,o,s,id) table.insert(calls,{c,o,s,id}) end}
+            _GameRequestBridgeFacilityLogic={RequestStartRetirement=function(_,bridge,c,s,id) table.insert(calls,{c,s,id}) end}
+            for _,operation in ipairs({'ResolveSkillChoice','RejectSkillChoice','StartRetirement'}) do
+                v.ScreenRoot.Enable=true v.SelectedSkillId='chosen' v:InvalidatePendingRequest()
+                if operation=='ResolveSkillChoice' then v:SubmitSkillMode('slot1')
+                elseif operation=='RejectSkillChoice' then v:HandleSkillReject()
+                else v:SubmitRetirementMode('slot1') end
+                local id=v.PendingRequestId local first=calls[#calls] local count=#calls local serialBefore=serial
+                assert(not v:DispatchModeAction('general',nil) and #calls==count)
+                v:OnUpdate(11) assert(not v.PendingRetryReady and #calls==count)
+                v:OnUpdate(1) assert(v.PendingRetryReady and #calls==count,
+                    operation..' remaining='..tostring(v.PendingRemaining)..' id='..v.PendingRequestId..' calls='..#calls..' before='..count)
+                v.SelectedSkillId='changed-by-test'
+                assert(v:DispatchModeAction('general',nil) and not v.PendingRetryReady)
+                assert(v.PendingRequestId==id and #calls==count+1 and serial==serialBefore)
+                local retry=calls[#calls]
+                assert(_HttpService:JSONEncode(first)==_HttpService:JSONEncode(retry))
+                v:OnSkillChoiceRequestResult({Action=operation,PayloadJson={ok=false,code='FAIL',clientActionId=id}})
+                assert(v.PendingRequestId=='' and not v.PendingRetryReady and v.ScreenRoot.Enable)
+            end
+            v.SelectedSkillId='chosen' v:SubmitSkillMode('slot1') v:OnUpdate(12)
+            v:Close() assert(not v:RetryOwnedRequest())
+        ''')
+
+    def test_loadout_lost_read_and_mutation_retry_preserve_id_target_and_versions(self):
+        self.h.load_class('SkillLoadoutUILogic', {'Apply','Reload','DispatchPendingRequest','RetryPendingRequest','OnUpdate','Close','SelectSlot'})
+        self.handler('_SkillLoadoutUILogic','RootDesk/MyDesk/Skill/UI/SkillLoadoutUILogic.mlua','OnResult')
+        self.lua.execute('''
+            local v=_SkillLoadoutUILogic
+            v.Root={Enable=true}
+            _UIScreenStateLogic={CurrentScreen='MANAGEMENT'}
+            _SkillLoadoutViewStateLogic={SetOpen=function() end}
+            v.ParentScreen='MANAGEMENT' v.IsOpen=true v.CharacterId='A' v.SelectedSkillId='book-skill'
+            v.SelectedSlot=5 v.Confirming=true v.CanChange=function() return true end
+            v.Snapshot={inventory={dataVersion=8},characterDataVersion=11} v.Status=function() end v.Render=function() end
+            v.AcceptSnapshot=function() accepted=(accepted or 0)+1 end
+            _UniqueSkillEvolutionCatalogLogic={Get=function() return nil end}
+            _ExpeditionMaintenanceUILogic={TrackChildSkillMutation=function() tracked=(tracked or 0)+1 end}
+            local bridge={RequestLoadCached=function(_,id,force) table.insert(reads,{id,force}) end}
+            _UserService={LocalPlayer={GetComponent=function() return bridge end}}
+            _UtilLogic.NewGuid=function() serial=(serial or 0)+1 return tostring(serial) end
+            reads={} mutations={}
+            _GameRequestBridgeCharacterLogic={RequestUseSkillStone=function(_,b,c,s,slot,iv,cv,id)
+                table.insert(mutations,{c,s,slot,iv,cv,id}) end}
+            _UIPresentationEventBusLogic={DecodePresentationEnvelope=function(_,topic,action,p) return p end}
+            v:Reload() local read=v.PendingId
+            v:OnUpdate(12) assert(v.PendingRetryReady and #reads==1)
+            v:Apply() assert(#reads==2 and reads[2][1]==read and not v.PendingRetryReady and serial==1)
+            v:OnResult({Action='EquipUniqueSkill',PayloadJson={ok=true,clientActionId=read}})
+            assert(v.PendingId==read and accepted==nil)
+            v:OnResult({Action='Load',PayloadJson={ok=true,clientActionId=read}})
+            assert(v.PendingId=='' and accepted==1)
+            v:Apply() local id=v.PendingId
+            v:OnUpdate(12) assert(v.PendingRetryReady and #mutations==1)
+            v:SelectSlot(1) assert(v.SelectedSlot==5)
+            v.Snapshot.inventory.dataVersion=99 v.Snapshot.characterDataVersion=99
+            v:Apply() assert(#mutations==2 and mutations[2][6]==id and serial==2 and tracked==1)
+            assert(_HttpService:JSONEncode(mutations[1])==_HttpService:JSONEncode(mutations[2]))
+            v:OnResult({Action='UseSkillStone',PayloadJson={ok=false,code='FAIL',clientActionId=id}})
+            assert(v.PendingId=='' and not v.PendingRetryReady)
+            v.Confirming=true v:Apply() v:OnUpdate(12) v:Close()
+            assert(not v:RetryPendingRequest() and not v.PendingRetryReady)
+        ''')
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

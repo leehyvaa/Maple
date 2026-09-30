@@ -70,6 +70,17 @@ script SkillChoiceUILogic extends Logic
 	property string InheritedSkillId = ""
 
 	property string SelectedSkillId = ""
+	property string PendingRequestId = ""
+	property string PendingOperation = ""
+	property string PendingCharacterId = ""
+	property string PendingOfferId = ""
+	property string PendingScreen = ""
+	property integer RequestVisit = 0
+	property integer PendingVisit = 0
+	property string PendingSkillId = ""
+	property string PendingSlot = ""
+	property number PendingRemaining = 0
+	property boolean PendingRetryReady = false
 
 	property table PendingSkillQueue = nil
 
@@ -149,6 +160,9 @@ script SkillChoiceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method boolean DispatchModeAction(string action, any first)
 		-- Resolves one mode action through the registered mode contract.
+		if action ~= "render" and self.PendingRequestId ~= "" then
+			return (action == "general" or action == "submit") and self:RetryOwnedRequest()
+		end
 		local modeActions = self.ModeHandlers ~= nil and self.ModeHandlers[self.Mode] or nil
 		local actionFn = modeActions ~= nil and modeActions[action] or nil
 		if actionFn == nil then
@@ -216,6 +230,7 @@ script SkillChoiceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Open(table payload)
 		-- Opens the owning client UI surface.
+		self:InvalidatePendingRequest()
 		self:CloseSkillConfirmPopup()
 		local continued = payload.continueGrowth == true and self.CharacterId == payload.characterId
 		self:ConfigureGrowthLayout(continued)
@@ -257,6 +272,7 @@ script SkillChoiceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OpenLevelUpSummary(table payload)
 		-- Shows post-settlement level-up stats before any skill choice step.
+		self:InvalidatePendingRequest()
 		self:CloseSkillConfirmPopup()
 		self.Mode = "LEVEL_UP_SUMMARY"
 		self.ParentReturnMode = "LEVEL_UP_SUMMARY"
@@ -445,9 +461,13 @@ script SkillChoiceUILogic extends Logic
 			local newName = self:DisplaySkillName(self.PendingReplaceNewSkillId)
 			local msg = oldName .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.067") .. newName .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.068")
 			local mastery = (self.CharacterSkillMastery or {})[self.PendingReplaceSlot] or {}
-			local stones = _SkillProjectionDomainLogic:PreviewMasteryRefundStones(self.SkillRules, mastery.level or 1, mastery.exp or 0)
-			msg = msg .. "\n" .. _SkillProjectionDomainLogic:MasteryRefundAmountText(stones, true)
-				.. "\n" .. _SkillProjectionDomainLogic:MasteryRefundPolicyText(self.SkillRules)
+			if _SkillProjectionDomainLogic:SameProjectedSkill(self.SkillRules, self.PendingReplaceOldSkillId, self.PendingReplaceNewSkillId) then
+				msg = msg .. "\n" .. _PresentationCopyCatalogLogic:Text("ui.skillmastery.same_skill")
+			else
+				local stones = _SkillProjectionDomainLogic:PreviewMasteryRefundStones(self.SkillRules, mastery.level or 1, mastery.exp or 0)
+				msg = msg .. "\n" .. _SkillProjectionDomainLogic:MasteryRefundAmountText(stones, true)
+					.. "\n" .. _SkillProjectionDomainLogic:MasteryRefundPolicyText(self.SkillRules)
+			end
 			if isvalid(self.SkillConfirmMessage) then
 				self.SkillConfirmMessage.Text = msg
 			end
@@ -507,6 +527,7 @@ script SkillChoiceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SelectRetirementCandidate(integer index)
 		-- Candidate selection never starts retirement by itself.
+		if self.PendingRequestId ~= "" then return end
 		if self.Mode ~= "RETIREMENT" then return end
 		local candidate = self.RetirementCandidates[index]
 		if candidate == nil or not candidate.allowed then return end
@@ -532,6 +553,8 @@ script SkillChoiceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OpenRetirement(table payload)
 		-- Restores the original retirement layout before populating its controls.
+		self:InvalidatePendingRequest()
+		self.OfferId = ""
 		self:ConfigureGrowthLayout(false)
 		_CharacterGrowthPresentationLogic:Clear()
 		-- Opens retirement in the owning client UI surface.
@@ -626,6 +649,7 @@ script SkillChoiceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void HandleSkillReject()
 		-- Rejects the learned skill only after every unlocked slot is occupied.
+		if self.PendingRequestId ~= "" then return end
 		local rejectId = self.SelectedSkillId
 		if rejectId == "" and self.PendingSkillQueue ~= nil then
 			rejectId = self.PendingSkillQueue[1] or ""
@@ -642,8 +666,9 @@ script SkillChoiceUILogic extends Logic
 			return
 		end
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.008")
-		_GameRequestBridgeCharacterLogic:RequestRejectSkillChoice(bridge,self.CharacterId, self.OfferId, rejectId,
-			"skill-reject-" .. _UtilLogic:NewGuid())
+		local requestId = self:BeginOwnedRequest("RejectSkillChoice", "skill-reject-")
+		self.PendingSkillId = rejectId
+		self:DispatchOwnedRequest()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -798,7 +823,7 @@ script SkillChoiceUILogic extends Logic
 					.. " · " .. name
 					.. (not candidate.allowed and "\n" .. candidate.reason or index == self.RetirementIndex
 						and "\n" .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.retirement.selected_mark") or "")
-				row.ButtonComponent.Enable = candidate.allowed
+				row.ButtonComponent.Enable = candidate.allowed and self.PendingRequestId == ""
 				row.SpriteGUIRendererComponent.Color = not candidate.allowed and Color(0.24, 0.24, 0.24, 1)
 					or index == self.RetirementIndex and Color(0.20, 0.42, 0.37, 1) or Color(0.12, 0.18, 0.23, 1)
 			end
@@ -810,7 +835,7 @@ script SkillChoiceUILogic extends Logic
 			or _PresentationCopyCatalogLogic:Text("ui.skillchoice.retirement.unselected")
 		local confirm = self:RetirementEntity("Confirm")
 		confirm.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.retirement.confirm")
-		confirm.ButtonComponent.Enable = self.SelectedSkillId ~= ""
+		confirm.ButtonComponent.Enable = self.SelectedSkillId ~= "" and self.PendingRequestId == ""
 	end
 
 	@ExecSpace("ClientOnly")
@@ -821,6 +846,106 @@ script SkillChoiceUILogic extends Logic
 		if isvalid(body) then body.Enable = self.Mode ~= "RETIREMENT" end
 		if isvalid(retirement) then retirement.Enable = self.Mode == "RETIREMENT" end
 		self:DispatchModeAction("render", nil)
+		local available = self.PendingRequestId == ""
+		self.GeneralButton.Enable = available
+		self.InheritedButton.Enable = available
+		self.RejectButton.Enable = available
+		self.SkillConfirmButton.Enable = available
+		for _, button in ipairs(self:GetSlotButtons()) do button.Enable = available end
+		if self.PendingRetryReady then
+			if self.Mode == "RETIREMENT" then
+				local confirm = self:RetirementEntity("Confirm")
+				confirm.ButtonComponent.Enable = true
+				confirm.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.retry_request")
+			else
+				self.GeneralButton.Entity.Enable = true
+				self.GeneralButton.Enable = true
+				self.GeneralButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.retry_request")
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void InvalidatePendingRequest()
+		-- A new visit, dismissal or completed response invalidates every old UI request binding.
+		self.RequestVisit += 1
+		self.PendingRequestId, self.PendingOperation = "", ""
+		self.PendingCharacterId, self.PendingOfferId, self.PendingScreen = "", "", ""
+		self.PendingVisit = 0
+		self.PendingSkillId, self.PendingSlot = "", ""
+		self.PendingRemaining, self.PendingRetryReady = 0, false
+	end
+
+	@ExecSpace("ClientOnly")
+	method string BeginOwnedRequest(string operation, string prefix)
+		-- Captures the visit, member, offer and screen before dispatching a single mutation.
+		if self.PendingRequestId ~= "" then return "" end
+		self.PendingRequestId = prefix .. _UtilLogic:NewGuid()
+		self.PendingOperation = operation
+		self.PendingCharacterId, self.PendingOfferId = self.CharacterId, self.OfferId
+		self.PendingScreen = _UIScreenStateLogic.CurrentScreen or ""
+		self.PendingVisit = self.RequestVisit
+		self.PendingSkillId = self.SelectedSkillId
+		self:Render()
+		return self.PendingRequestId
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean DispatchOwnedRequest()
+		-- Initial dispatch and user recheck share an immutable ID and target; never issue an automatic mutation retry.
+		if not self:OwnsRequestResult(self.PendingOperation, self.PendingRequestId) or not self.ScreenRoot.Enable then return false end
+		local bridge = self:GetBridge()
+		if not isvalid(bridge) then return false end
+		self.PendingRemaining = _UIScreenRequestSessionLogic:GetOperationsPolicy().UI_REQUEST_TIMEOUT_SECONDS
+		self.PendingRetryReady = false
+		self:Render()
+		if self.PendingOperation == "ResolveSkillChoice" then
+			_GameRequestBridgeCharacterLogic:RequestResolveSkillChoice(bridge, self.PendingCharacterId,
+				self.PendingOfferId, self.PendingSkillId, self.PendingSlot, true, self.PendingRequestId)
+		elseif self.PendingOperation == "RejectSkillChoice" then
+			_GameRequestBridgeCharacterLogic:RequestRejectSkillChoice(bridge, self.PendingCharacterId,
+				self.PendingOfferId, self.PendingSkillId, self.PendingRequestId)
+		elseif self.PendingOperation == "StartRetirement" then
+			_GameRequestBridgeFacilityLogic:RequestStartRetirement(bridge, self.PendingCharacterId, self.PendingSkillId, self.PendingRequestId)
+		else return false end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean RetryOwnedRequest()
+		-- A timed-out response can be checked only with the original server receipt key and captured target.
+		if not self.PendingRetryReady then return false end
+		return self:DispatchOwnedRequest()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AdvanceRequestTimeout(number delta)
+		-- A lost response reveals a same-request recheck button while preserving the frozen selection.
+		if self.PendingRequestId == "" then return end
+		if not self.ScreenRoot.Enable or not self:OwnsRequestResult(self.PendingOperation, self.PendingRequestId) then
+			self:InvalidatePendingRequest()
+			return
+		end
+		if self.PendingRetryReady then return end
+		self.PendingRemaining -= math.max(0, delta)
+		if self.PendingRemaining > 0 then return end
+		self.PendingRetryReady = true
+		self:Render()
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.request_timeout")
+		if self.Mode == "RETIREMENT" then
+			local selected = self:RetirementEntity("Selected")
+			if isvalid(selected) then selected.TextGUIRendererComponent.Text = self.StatusText.Text end
+		end
+		log("DE-SKILL REQUEST_RECHECK_READY operation=" .. self.PendingOperation .. " request=" .. self.PendingRequestId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean OwnsRequestResult(string operation, string requestId)
+		-- Foreign and late replies cannot close a different offer or display its refund.
+		return self.PendingRequestId ~= "" and self.PendingRequestId == requestId
+			and self.PendingOperation == operation and self.PendingCharacterId == self.CharacterId
+			and self.PendingOfferId == self.OfferId and self.PendingVisit == self.RequestVisit
+			and self.PendingScreen == (_UIScreenStateLogic.CurrentScreen or "")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -850,7 +975,7 @@ script SkillChoiceUILogic extends Logic
 			end
 		end
 		local existingSkillId = self.CharacterSkillSlots ~= nil and (self.CharacterSkillSlots[slot] or "") or ""
-		if existingSkillId ~= "" and existingSkillId ~= self.SelectedSkillId then
+		if existingSkillId ~= "" and not _SkillProjectionDomainLogic:SameProjectedSkill(self.SkillRules, existingSkillId, self.SelectedSkillId) then
 			self:OpenReplaceConfirm(slot, existingSkillId, self.SelectedSkillId)
 			return
 		end
@@ -860,6 +985,7 @@ script SkillChoiceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SubmitSkillMode(string slot)
 		-- Resolves one learned skill into the selected unlocked slot.
+		if self.PendingRequestId ~= "" then return end
 		if self.SkillStep ~= "SLOT" then
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.065")
 			return
@@ -874,17 +1000,15 @@ script SkillChoiceUILogic extends Logic
 		end
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.049")
 		log("DE-UI SKILL_CHOICE_SUBMIT skill=" .. tostring(self.SelectedSkillId) .. " slot=" .. tostring(slot))
-		_GameRequestBridgeCharacterLogic:RequestResolveSkillChoice(bridge,self.CharacterId,
-			self.OfferId,
-			self.SelectedSkillId,
-			slot,
-			true,
-			"skill-choice-" .. _UtilLogic:NewGuid())
+		local requestId = self:BeginOwnedRequest("ResolveSkillChoice", "skill-choice-")
+		self.PendingSlot = slot
+		self:DispatchOwnedRequest()
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SubmitRetirementMode(string slot)
 		-- Starts instructor retirement after one legacy skill is selected.
+		if self.PendingRequestId ~= "" then self:RetryOwnedRequest() return end
 		if self.SelectedSkillId == "" then
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.046")
 			return
@@ -899,8 +1023,8 @@ script SkillChoiceUILogic extends Logic
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.048")
 		local selected = self:RetirementEntity("Selected")
 		if isvalid(selected) then selected.TextGUIRendererComponent.Text = self.StatusText.Text end
-		_GameRequestBridgeFacilityLogic:RequestStartRetirement(bridge, self.CharacterId, self.SelectedSkillId,
-			"retire-" .. _UtilLogic:NewGuid())
+		local requestId = self:BeginOwnedRequest("StartRetirement", "retire-")
+		self:DispatchOwnedRequest()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -919,6 +1043,7 @@ script SkillChoiceUILogic extends Logic
 			_PostSettlementGrowthQueueLogic:OnSummaryConfirmed()
 			return
 		end
+		self:InvalidatePendingRequest()
 		_CharacterGrowthPresentationLogic:Clear()
 		self:CloseSkillConfirmPopup()
 		self.ScreenRoot.Enable = false
@@ -929,6 +1054,7 @@ script SkillChoiceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 		method void OnEndPlay()
 			-- Releases retirement button subscriptions and the shared popup resources.
+			self:InvalidatePendingRequest()
 			_SkillChoicePresentationSinkLogic:RegisterHandlers(nil)
 			for _, record in ipairs(self.RetirementHandlers) do
 			if isvalid(record.entity) then record.entity:DisconnectEvent(ButtonClickEvent, record.eventHandler) end
@@ -975,7 +1101,10 @@ script SkillChoiceUILogic extends Logic
 			and operation ~= "StartRetirement" then
 			return
 		end
+		if not self:OwnsRequestResult(operation, tostring(envelope.clientActionId or "")) then return end
+		self:InvalidatePendingRequest()
 		if envelope.ok ~= true then
+			self:Render()
 			if envelope.code == "ACTIVE_SKILL_LIMIT" or envelope.code == "ACTIVE_SLOT_RESTRICTED"
 				or envelope.code == "TOP_SLOT_RESTRICTED" then
 				self:OpenNoticeAlert(envelope.code)
@@ -1022,6 +1151,7 @@ script SkillChoiceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
 		-- Clears session-scoped UI state before another screen owns presentation.
+		self:InvalidatePendingRequest()
 		_CharacterGrowthPresentationLogic:Clear()
 		self:ConfigureGrowthLayout(false)
 		self:CloseSkillConfirmPopup()
@@ -1073,6 +1203,7 @@ script SkillChoiceUILogic extends Logic
 	method void OnUpdate(number delta)
 		-- Prevents one fast click from acknowledging two adjacent growth steps.
 		self.GrowthInputGuard = math.max(0, self.GrowthInputGuard - delta)
+		self:AdvanceRequestTimeout(delta)
 	end
 
 end

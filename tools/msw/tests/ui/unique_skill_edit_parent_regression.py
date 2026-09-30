@@ -24,9 +24,9 @@ class UniqueSkillEditParentRegression(unittest.TestCase):
             "Find", "Bind", "OnBeginPlay", "OpenRoute", "Reload", "AcceptSnapshot",
             "BuildCandidates", "HasActiveJob", "Status", "SelectSlot", "SelectStone",
             "TurnPage", "IsHeadquartersSkillEditParent", "CanChange", "MasteryRefundConfirmation", "Apply", "Close",
-            "OnUpdate", "OnEndPlay"})
+            "OnUpdate", "OnEndPlay", "DispatchPendingRequest", "RetryPendingRequest"})
         self.h.load_class("SkillProjectionDomainLogic", {"PreviewMasteryRefundStones",
-            "MasteryRefundPolicyText", "MasteryRefundAmountText"})
+            "MasteryRefundPolicyText", "MasteryRefundAmountText", "ProjectedSkillId", "SameProjectedSkill"})
         render = re.search(r"method void Render\(\)\n(.*?)\n\tend", source, re.S).group(1)
         render = re.sub(r"(\w+)\s*\.\.=\s*", r"\1 = \1 .. ", render)
         self.lua.globals()._SkillLoadoutUILogic.Render = self.lua.eval("function(self)\n" + render + "\nend")
@@ -48,6 +48,7 @@ class UniqueSkillEditParentRegression(unittest.TestCase):
             assert(_UniqueSkillEvolutionCatalogLogic:EnsureLoaded())
             view = _SkillLoadoutUILogic
             _SkillLoadoutViewStateLogic = {SetOpen=function() end}
+            _UIScreenRequestSessionLogic={GetOperationsPolicy=function() return {UI_REQUEST_TIMEOUT_SECONDS=12} end}
             uniqueCalls, fifthCalls, stoneCalls, loadCalls = {}, {}, {}, 0
             function Color(r, g, b, a) return {r=r, g=g, b=b, a=a} end
             widgets = {}
@@ -112,9 +113,11 @@ class UniqueSkillEditParentRegression(unittest.TestCase):
                 RequestEquipUniqueSkill=function(_, target, characterId, skillId, version, actionId)
                     table.insert(uniqueCalls, {characterId=characterId, skillId=skillId, version=version, actionId=actionId})
                 end,
-                RequestUseSkillStone=function(_, target, characterId, skillId, slot, version, actionId)
-                    table.insert(stoneCalls, {characterId=characterId, skillId=skillId, slot=slot, version=version, actionId=actionId})
+                RequestUseSkillStone=function(_, target, characterId, skillId, slot, version, characterVersion, actionId)
+                    assert(characterVersion==snapshot.characterDataVersion and type(actionId)=='string')
+                    table.insert(stoneCalls, {characterId=characterId, skillId=skillId, slot=slot, version=version, characterVersion=characterVersion, actionId=actionId})
                 end}
+            _ExpeditionMaintenanceUILogic={TrackChildSkillMutation=function() end}
             function openAndLoad(screen)
                 view:Close()
                 view.PendingId = ""
@@ -126,7 +129,7 @@ class UniqueSkillEditParentRegression(unittest.TestCase):
                 assert(view.ParentScreen == screen and view.PendingId ~= "" and #uniqueCalls == 0)
                 view:Apply()
                 assert(#uniqueCalls == 0 and #stoneCalls == 0)
-                view:OnResult({Topic="REQUEST_RESULT", Action="LoadCached", PayloadJson="{}"})
+                view:OnResult({Topic="REQUEST_RESULT", Action="Load", PayloadJson="{}"})
                 assert(view.PendingId == "" and view.CharacterId == "fixture-character")
             end
             function selectUnique(skillId)
@@ -246,7 +249,7 @@ class UniqueSkillEditParentRegression(unittest.TestCase):
             _UIPresentationEventBusLogic.DecodePresentationEnvelope = function()
                 return {ok=true, clientActionId="someone-else", payloadJson="{}", code="OK"}
             end
-            view:OnResult({Topic="REQUEST_RESULT", Action="LoadCached", PayloadJson="{}"})
+            view:OnResult({Topic="REQUEST_RESULT", Action="Load", PayloadJson="{}"})
             assert(view.SelectedSkillId == selected and view.CharacterId == characterId and view.PendingId == "skill-loadout-load-old")
 
             view.CharacterId = "other-character"
@@ -254,13 +257,13 @@ class UniqueSkillEditParentRegression(unittest.TestCase):
             _UIPresentationEventBusLogic.DecodePresentationEnvelope = function()
                 return {ok=true, clientActionId=view.PendingId, payloadJson="{}", code="OK"}
             end
-            view:OnResult({Topic="REQUEST_RESULT", Action="LoadCached", PayloadJson="{}"})
+            view:OnResult({Topic="REQUEST_RESULT", Action="Load", PayloadJson="{}"})
             assert(view.CharacterId == "other-character" and view.SelectedSkillId == "keep-current")
             assert(view.Character.characterId == "fixture-character")
 
             view.IsOpen = false
             view.PendingId = "skill-loadout-load-closed"
-            view:OnResult({Topic="REQUEST_RESULT", Action="LoadCached", PayloadJson="{}"})
+            view:OnResult({Topic="REQUEST_RESULT", Action="Load", PayloadJson="{}"})
             assert(view.SelectedSkillId == "keep-current" and view.PendingId == "skill-loadout-load-closed")
         """)
 

@@ -534,8 +534,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 				if (rule.channelSec or 0)>0 then return false end
 				for _,op in ipairs(rule.ops or {}) do
 					if op.op == "MOVE" or op.op == "PUSH" or op.op == "PULL" or op.op == "OBSTACLE"
-						or op.op == "HEAL_ALLIES" or op.op == "PULSE" or op.op == "BOMB" or op.op == "AREA"
-						or op.op == "ISOLATE" then return false end
+						or op.op == "HEAL_ALLIES" then return false end
 				end
 			end
 			return (p.coefficientBp or 0)>0 and p.support == nil and p.knockback ~= true and p.movement ~= true
@@ -764,7 +763,9 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 				field.nextTick=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(1)
 				local magic=ctx.source.magic ctx.source.magic=field.magic
 				ctx.rootActionId=(field.rootActionId or ctx.source.id)..":field:"..tostring(ctx.tick)
+				ctx.effectOverride={v2Dot=true}
 				for _, target in ipairs(self:Enemies(ctx,field.cell,p.radius,p.targets)) do self:Damage(ctx,target,p.fieldBp,"MAGICAL","FIRE",0) end
+				ctx.effectOverride=nil
 				ctx.source.magic=magic ctx.rootActionId=nil
 			end
 			if ctx.tick<field.expire then table.insert(state.fields,field) end

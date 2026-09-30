@@ -110,8 +110,10 @@ script GrowthChoiceLogic extends Logic
 			end
 		end
 		local replacedSkillId = character.skillSlots[replaceSlot] or ""
+		local uniqueCanonical = inheritedUnique and _SkillDefinitionCatalogLogic:CanonicalUniqueSkillId(selectedSkillId) or ""
 		local sameSkill = replacedSkillId == selectedSkillId or (canonical ~= ""
 			and _SkillDefinitionCatalogLogic:CanonicalSkillId(replacedSkillId) == canonical)
+			or (uniqueCanonical ~= "" and _SkillDefinitionCatalogLogic:CanonicalUniqueSkillId(replacedSkillId) == uniqueCanonical)
 		-- Priced before the metadata rewrite below, which is what clears the old skill's mastery.
 		-- The count is returned rather than credited here because this layer has no inventory.
 		local masteryRefundStones = not sameSkill and replacedSkillId ~= ""

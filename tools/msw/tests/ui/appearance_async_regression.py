@@ -317,6 +317,58 @@ class AppearanceAsyncRegression(unittest.TestCase):
             assert(view.SnapshotRetryReady and view.SnapshotRequestId=='')
         ''')
 
+    def test_confirmed_refresh_preserves_hidden_current_comparison_draft(self):
+        self.load_detail_reply_handler()
+        self.bind_detail_methods('ApplyCharacterMetaResult')
+        self.lua.execute('''
+            view.Snapshot=snapshot;view.RenameInput={};view.CareerRecords=function()return {character}end
+            view.Render=function()support:ApplyAvatarPreview(ctx)end
+            view.GetContext=function(_,key)
+                if key=='appearanceLayout' then return {IsCurrentPreview=function()return true end,
+                    HandleResult=function()end} end
+            end
+            ready();support:SaveAppearance(ctx);local id=requests[1].action
+            support:ReceiveApplyResult(ctx,{ok=false,code='LOAD_NOT_READY',
+                payloadJson=_HttpService:JSONEncode({requestId=id,operationApplied=true})})
+            view:ResetSession();state.HairIndex=4
+            support:ApplyAvatarPreview(ctx);preloads[#preloads].callback(true);timers[#timers]()
+            assert(support.ReadySelectionCode=='' and support.DeferredPreview==nil)
+            local before=#preloads
+            support:RequestAppearanceChange(ctx);metaReply('Snapshot',snapshots[1])
+            assert(not support:IsPaidBusy() and state.HairIndex==4,'comparison hid a draft that refresh discarded')
+            assert(#preloads==before+1,'current comparison did not refresh its saved appearance')
+            preloads[#preloads].callback(true);timers[#timers]()
+            assert(support.ReadySelectionCode=='' and not support:CanApply(ctx))
+            support:RequestAppearancePreview(ctx)
+            assert(previews[#previews].code:sub(1,1)=='4' and #requests==1)
+            reply(state.action,true,{hairRuid='LOOK4'});preloads[#preloads].callback(true);timers[#timers]()
+            support:SaveAppearance(ctx);local attached=requests[2].action
+            support:ReceiveApplyResult(ctx,{ok=false,code='LOAD_NOT_READY',
+                payloadJson=_HttpService:JSONEncode({requestId=attached,operationApplied=true})})
+            support:RequestAppearanceChange(ctx);metaReply('Snapshot',snapshots[2])
+            assert(state.HairIndex==1,'ordinary completion did not reset its own submitted draft')
+        ''')
+
+    def test_history_restores_wing_identity_after_catalog_reordering(self):
+        self.h.load_class('UIScreenHistoryExpeditionAdaptersLogic',only={'AppearanceAdapter'})
+        self.lua.execute('''
+            local wings={{id='NONE'},{id='WING_A'}}
+            snapshot.appearanceOptions={wingCosmetics=wings}
+            state.WingIndex=2;state.TargetCharacterId='';state.Snapshot=snapshot
+            state.CurrentCharacter=ctx.CurrentCharacter;state.GetAppearanceContext=function()return ctx end
+            _CharacterDetailUILogic=state
+            _MaintenanceAppearanceLayoutLogic={Category=10,CategoryGroup=3,Page=1,CurrentPreview=false,
+                PresetSlot=1,Render=function()end}
+            local adapter=_UIScreenHistoryExpeditionAdaptersLogic:AppearanceAdapter()
+            local saved=adapter.capture()
+            snapshot.appearanceOptions.wingCosmetics={{id='NONE'},{id='WING_B'},{id='WING_A'}}
+            assert(adapter.apply(saved,{beforeData={}}))
+            assert(state.WingIndex==3 and support:CurrentWingCosmeticId(ctx)=='WING_A','restored another wing by its old index')
+            snapshot.appearanceOptions.wingCosmetics={{id='NONE'},{id='WING_B'}}
+            assert(adapter.apply(saved,{beforeData={}}))
+            assert(state.WingIndex==1 and support:CurrentWingCosmeticId(ctx)=='NONE','unowned wing fell back to another owned wing')
+        ''')
+
     def test_history_does_not_restore_edits_onto_a_missing_or_different_member(self):
         self.h.load_class('UIScreenHistoryExpeditionAdaptersLogic',only={'AppearanceAdapter'})
         self.lua.execute('''
@@ -490,6 +542,73 @@ class AppearanceAsyncRegression(unittest.TestCase):
             assert(not support.PreviewReady)
             reply(state.action,true,{hairRuid='B2'});preloads[#preloads].callback(true);timers[#timers]()
             assert(support:CanApply(ctx))
+        ''')
+
+    def test_known_preset_conflict_blocks_payment_and_old_preload(self):
+        for stage in ('READY', 'LOADING'):
+            with self.subTest(stage=stage):
+                if stage == 'LOADING':
+                    self.setUp()
+                self.load_preset_methods()
+                self.lua.globals().conflictStage = stage
+                self.lua.execute('''
+                    state.tokens=0;support.PresetSourceSlot=1;support.PresetSourceRevision=1;ready()
+                    layout.PresetPending={slot=1,expectedRevision=1,characterId=character.characterId,
+                        selectionCode=support.ReadySelectionCode,wingCosmeticId='NONE',useCurrent=false}
+                    layout:SendPresetSave();local id=layout.PresetRequestId
+                    local oldPreload=nil
+                    if conflictStage=='LOADING' then
+                        state.HairIndex=2;support:RequestAppearancePreview(ctx)
+                        reply(state.action,true,{hairRuid='LOADING'});oldPreload=preloads[#preloads]
+                    end
+                    local hair=state.HairIndex;local before=#applies
+                    layout:ReceivePreset({ok=false,code='PRESET_CHANGED',payloadJson=_HttpService:JSONEncode({
+                        requestId=id,slot=1,presets={['1']={revision=2,available=true}}})})
+                    assert(not support.PreviewReady and not support:CanApply(ctx),'known stale preset still authorized payment')
+                    if oldPreload~=nil then oldPreload.callback(true);assert(#applies==before)end
+                    support:RequestAppearanceChange(ctx);support:ConfirmAppearanceChange(ctx)
+                    assert(#purchases==0 and #requests==0 and state.HairIndex==hair)
+                    assert(ctx.StatusText.Text=='ui.character.appearance.preset_changed')
+                ''')
+
+    def test_other_slot_acknowledgement_checks_the_current_source(self):
+        for source in ('CHANGED', 'UNAVAILABLE', 'MISSING', 'UNCHANGED', 'NO_SOURCE'):
+            with self.subTest(source=source):
+                if source != 'CHANGED':
+                    self.setUp()
+                self.load_preset_methods()
+                self.lua.globals().sourceState=source
+                self.lua.execute('''
+                    support.PresetSourceSlot=sourceState=='NO_SOURCE' and 0 or 1
+                    support.PresetSourceRevision=1;ready()
+                    layout.PresetPending={slot=2,expectedRevision=0,characterId=character.characterId,
+                        selectionCode=support.ReadySelectionCode,wingCosmeticId='NONE',useCurrent=false}
+                    layout:SendPresetSave()
+                    local projected={['2']={revision=1,available=true}}
+                    if sourceState~='MISSING' then projected['1']={revision=sourceState=='CHANGED' and 2 or 1,
+                        available=sourceState~='UNAVAILABLE'}end
+                    layout:ReceivePreset({ok=true,code='OK',payloadJson=_HttpService:JSONEncode({
+                        requestId=layout.PresetRequestId,slot=2,presets=projected})})
+                    local valid=sourceState=='UNCHANGED' or sourceState=='NO_SOURCE'
+                    assert(support:CanApply(ctx)==valid,'source validity did not match the latest account slots')
+                    if not valid then assert(ctx.StatusText.Text=='ui.character.appearance.preset_changed')end
+                ''')
+
+    def test_source_preset_save_timeout_requires_a_fresh_preview(self):
+        self.load_preset_methods()
+        self.lua.execute('''
+            support.PresetSourceSlot=1;support.PresetSourceRevision=1;ready()
+            layout.PresetPending={slot=1,expectedRevision=1,characterId=character.characterId,
+                selectionCode=support.ReadySelectionCode,wingCosmeticId='NONE',useCurrent=false}
+            layout:SendPresetSave();layout:OnUpdate(8)
+            assert(layout.PresetRequestId=='' and not support.PreviewReady and not support:CanApply(ctx),
+                'uncertain source overwrite still authorized a token purchase')
+            support:RequestAppearanceChange(ctx);support:ConfirmAppearanceChange(ctx)
+            assert(#purchases==0 and #requests==0)
+            support:RequestAppearancePreview(ctx)
+            reply(state.action,true,{hairRuid='REVALIDATED'})
+            preloads[#preloads].callback(true);timers[#timers]()
+            assert(support:CanApply(ctx),'unchanged source did not recover after a fresh validation')
         ''')
 
     def test_new_selection_cancels_old_preload_and_settle_callbacks(self):

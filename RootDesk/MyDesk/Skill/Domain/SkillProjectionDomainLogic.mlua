@@ -1,6 +1,19 @@
 @Logic
 script SkillProjectionDomainLogic extends Logic
 
+	method string ProjectedSkillId(table rules, string skillId)
+		-- Client-safe identity uses the same validated alias maps as the server catalog.
+		if skillId == nil or skillId == "" then return "" end
+		local aliases = rules ~= nil and rules.skillAliases or {}
+		return (aliases.slot or {})[skillId] or (aliases.unique or {})[skillId] or skillId
+	end
+
+	method boolean SameProjectedSkill(table rules, string firstId, string secondId)
+		-- Distinct unique stages stay distinct; only authored compatibility IDs are folded.
+		return firstId ~= nil and firstId ~= "" and secondId ~= nil and secondId ~= ""
+			and self:ProjectedSkillId(rules, firstId) == self:ProjectedSkillId(rules, secondId)
+	end
+
 	@ExecSpace("ServerOnly")
 	method string AttachMasteryRefundResult(string payloadJson, table result)
 		-- Adds response-only feedback after a committed replacement; no receipt or storage schema changes.
@@ -266,8 +279,11 @@ script SkillProjectionDomainLogic extends Logic
 			table.insert(masteryLevels, { level = rule.level, requiredExp = rule.requiredExp,
 				powerBp = rule.powerBp, sensitiveBp = rule.sensitiveBp })
 		end
-		-- schemaVersion 6: adds the full engraving tier rules, option pools, and protected refine cost for MagicEngravingUI.
-		return { schemaVersion = 6,
+		-- schemaVersion 7 adds client-safe slot/unique alias maps for confirm-time identity checks.
+		return { schemaVersion = 7,
+			skillAliases = _SkillCatalogCodecLogic:CopyValue({
+				slot = _SkillDefinitionCatalogLogic.SlotAliasToSkillId or {},
+				unique = _SkillDefinitionCatalogLogic.UniqueAliasToSkillId or {} }),
 			masteryLevels = masteryLevels,
 			masteryStoneItemId = _SkillMasteryProgressPolicyLogic:GetStoneItemId(),
 			masteryStoneExp = _SkillMasteryProgressPolicyLogic:GetStoneExp(),

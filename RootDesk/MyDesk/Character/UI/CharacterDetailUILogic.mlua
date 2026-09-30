@@ -956,7 +956,9 @@ script CharacterDetailUILogic extends Logic
 		local support = _CharacterAppearanceSelectionSupportLogic
 		local pending = support.PendingApply
 		local preserveDraft = operation == "Snapshot" and pending ~= nil and pending.operationApplied == true
-			and pending.refreshRequestId == nextSnapshot.requestId and support:HasDeferredSelection(self:GetAppearanceContext())
+			and pending.refreshRequestId == nextSnapshot.requestId
+			and (support:HasDeferredSelection(self:GetAppearanceContext())
+				or (pending.visitSerial ~= support.VisitSerial and support:HasUnsavedSelection(self:GetAppearanceContext())))
 		self.SnapshotLoadSerial += 1
 		-- Roster replies can predate a separately completed purchase; keep the freshest wallet projection.
 		if self.Snapshot ~= nil and (self.Snapshot.resourceDataVersion or 0) > (nextSnapshot.resourceDataVersion or 0) then
@@ -987,6 +989,11 @@ script CharacterDetailUILogic extends Logic
 		self.RenameInput.Text = ""
 		if preserveDraft and not missingTarget then
 			self:RenderActionLabels()
+			local appearanceLayout = self:GetContext("appearanceLayout")
+			if appearanceLayout ~= nil and appearanceLayout.IsCurrentPreview ~= nil and appearanceLayout.IsCurrentPreview() then
+				-- Refresh the saved comparison without copying it over the hidden editable draft.
+				support:ApplyAvatarPreview(self:GetAppearanceContext())
+			end
 		else
 			support:ResetAppearanceSelection(self:GetAppearanceContext())
 			self:Render()

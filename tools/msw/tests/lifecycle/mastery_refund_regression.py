@@ -16,7 +16,7 @@ class MasteryRefundRegression(unittest.TestCase):
         self.lua = self.h.lua
         self.h.load_class('SkillGrowthRuleCatalogLogic', {'GetMasteryInvestedExp', 'GetMasteryMaxLevel'})
         self.h.load_class('SkillProjectionDomainLogic', {'PreviewMasteryRefundStones', 'AttachMasteryRefundResult',
-            'MasteryRefundPolicyText', 'MasteryRefundAmountText'})
+            'MasteryRefundPolicyText', 'MasteryRefundAmountText', 'ProjectedSkillId', 'SameProjectedSkill'})
         folder = ROOT / 'RootDesk/MyDesk/Data/Catalogs'
         def rows(name):
             with (folder / name).open(encoding='utf-8-sig', newline='') as stream:
@@ -40,6 +40,7 @@ class MasteryRefundRegression(unittest.TestCase):
             rules={masteryLevels=levels,masterySwapRefundBp=values.MASTERY_SWAP_REFUND_BP,
                 masteryStoneExp=values.MASTERY_STONE_EXP,probabilityBpScale=10000,maxSkillSlots=5}
             Vector2=function(x,y) return {x=x,y=y} end
+            _UIScreenRequestSessionLogic={GetOperationsPolicy=function() return {UI_REQUEST_TIMEOUT_SECONDS=12} end}
         ''')
 
     def handler(self, name, script, handler):
@@ -150,7 +151,8 @@ class MasteryRefundRegression(unittest.TestCase):
 
     def test_growth_plan_projects_mastery_and_popup_shows_amount_and_actual_toast(self):
         self.h.load_class('ExpeditionMaintenanceGrowthPolicyLogic', {'BuildPendingGrowthPlan'})
-        self.h.load_class('SkillChoiceUILogic', {'RenderSkillConfirmPopup'})
+        self.h.load_class('SkillChoiceUILogic', {'RenderSkillConfirmPopup', 'InvalidatePendingRequest',
+            'BeginOwnedRequest', 'OwnsRequestResult'})
         self.handler('_SkillChoiceUILogic','RootDesk/MyDesk/Skill/UI/SkillChoiceUILogic.mlua','OnSkillChoiceRequestResult')
         self.lua.execute('''
             local offer={state='SKILL_CHOICE',result={unlockedSlotCount=5,generalSkillId='new'}}
@@ -173,7 +175,10 @@ class MasteryRefundRegression(unittest.TestCase):
             _UIPresentationEventBusLogic={DecodePresentationEnvelope=function() return {ok=true,payloadJson=response,clientActionId='one'} end,
                 DecodeObject=function(_,raw) return _HttpService:JSONDecode(raw) end}
             _ToastPresenterLogic={ShowText=function(_,text) toast=text end}
-            _UIScreenStateLogic={Navigate=function() end}
+            _UIScreenStateLogic={CurrentScreen='SKILL_CHOICE',Navigate=function() end}
+            view.Render=function() end
+            view:BeginOwnedRequest('ResolveSkillChoice','')
+            view.PendingRequestId='one'
             view:OnSkillChoiceRequestResult({Action='ResolveSkillChoice'})
             assert(string.find(toast,'10개') and not view.ScreenRoot.Enable)
         ''')
@@ -184,6 +189,7 @@ class MasteryRefundRegression(unittest.TestCase):
         self.lua.execute('''
             local view=_SkillLoadoutUILogic
             view.IsOpen=true view.PendingId='ours'
+            view.PendingOperation='EquipFifthSlotUniqueSkill'
             view.AcceptSnapshot=function() end view.Status=function(_,text) feedback=text end
             local response=_HttpService:JSONEncode({masteryRefund={stones=10,preserved=false}})
             local requestId='foreign'
@@ -195,6 +201,7 @@ class MasteryRefundRegression(unittest.TestCase):
             requestId='ours' view:OnResult({Action='EquipFifthSlotUniqueSkill'})
             assert(view.PendingId=='' and string.find(feedback,'10개'))
             view.PendingId='ours'
+            view.PendingOperation='UseSkillStone'
             response=_HttpService:JSONEncode({masteryRefund={stones=10,preserved=false,duplicate=true}})
             view:OnResult({Action='UseSkillStone'})
             assert(not string.find(feedback,'10개'))

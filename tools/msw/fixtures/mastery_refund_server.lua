@@ -36,3 +36,24 @@ assert(_SkillProjectionDomainLogic:PreviewMasteryRefundStones(rules,7,90)==10,"p
 local response = _SkillProjectionDomainLogic:AttachMasteryRefundResult('{"inventory":{"stackables":{"mastery_stone":10}}}',changed)
 assert(_HttpService:JSONDecode(response).masteryRefund.stones==10,"feedback")
 log("MASTERY_REFUND_SERVER_PASS same=7/90 refundSame=0 refundChange=10 new=1/0 response=10 detached=true")
+
+-- Reject a stale roster version through the actual application boundary without writing account data.
+local inventory=owner:GetComponent("script.PlayerInventoryComponent"):GetData()
+local beforeRoster=_HttpService:JSONEncode(owner:GetComponent("script.CharacterDataComponent"):GetData())
+local beforeInventory=_HttpService:JSONEncode(inventory)
+local stale=_SkillEquipmentApplicationLogic:UseSkillStone(owner,roster.characters[1].characterId,
+    new,"slot5",inventory.dataVersion,roster.dataVersion-1,"refund-review-stale-".._UtilLogic:NewGuid())
+assert(not stale.ok and stale.code=="VERSION_CONFLICT","stale roster must reject before book use")
+assert(beforeRoster==_HttpService:JSONEncode(owner:GetComponent("script.CharacterDataComponent"):GetData()),"roster unchanged")
+assert(beforeInventory==_HttpService:JSONEncode(owner:GetComponent("script.PlayerInventoryComponent"):GetData()),"inventory unchanged")
+log("MASTERY_REFUND_STALE_BOOK_PASS rosterVersionChecked=true inventoryUnchanged=true noMutation=true")
+
+-- Legacy inherited IDs are the same skill, so the metadata identity and its mastery survive.
+character.skillSlots={slot1="SK_UNIQUE_01",slot2="",slot3="",slot4="",slot5=""}
+character.skillSlotMetadata={schemaVersion=1,slot1={skillId="SK_UNIQUE_01",masteryLevel=7,masteryExp=90,source="INHERITED",inheritedLevel=3}}
+character.pendingLevelUps={count=1,offersById={alias={state="SKILL_CHOICE",result={inheritedSkillId="unique_guard_stance"}}}}
+local sameUnique=_GrowthChoiceLogic:ResolveSkillChoice(character,"alias","unique_guard_stance","slot1",false)
+assert(sameUnique.ok and sameUnique.masteryPreserved and sameUnique.masteryRefundStones==0,"unique alias same-skill")
+assert(character.skillSlotMetadata.slot1.masteryLevel==7 and character.skillSlotMetadata.slot1.masteryExp==90,"unique alias mastery")
+assert(_GrowthChoiceLogic:ResolveSkillChoice(character,"alias","unique_guard_stance","slot1",false).duplicate,"unique alias retry")
+log("MASTERY_REFUND_UNIQUE_ALIAS_PASS mastery=7/90 refund=0 offerConsumed=true detached=true")

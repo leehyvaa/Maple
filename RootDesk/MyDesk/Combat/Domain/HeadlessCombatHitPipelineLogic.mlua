@@ -9,32 +9,8 @@ script HeadlessCombatHitPipelineLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void ApplyDerivedDamage(table sourceIn, table targetIn, table effect, table units, table projectiles,
 		table cues, integer tick, table rng, integer basisPoints)
-		-- Derived hits retain defensive rules while their flags suppress offensive proc recursion.
-		local source = sourceIn
-		local target = targetIn
-		if _SharedBossCombatPolicyLogic ~= nil and not _SharedBossCombatPolicyLogic:CanReceiveEffect(source,target,effect) then return end
-		effect = _MonsterSkillV2PassiveLogic:ModifyEffect(source,effect,tick)
-		local lastHitTick = target.lastHitTick or -1000000
-		if _SharedBossCombatPolicyLogic ~= nil then
-			lastHitTick = _SharedBossCombatPolicyLogic:ReadLastHitTick(target, source)
-		end
-		if effect.ignoreHitIFrame ~= true and tick - lastHitTick < (target.hitIFrameTicks or 0) then
-			_HeadlessCombatResultLogic:PushCue(cues, { type = "IFRAME_BLOCK", tick = tick, basicAttackId = effect.evolutionDerived ~= true and effect.basicAttackId or nil,
-				sourceId = source.id, targetId = target.id })
-			return
-		end
-		local result = _HeadlessCombatDamageResolutionLogic:ResolveDamageKindModifiers(source, target, effect, rng, basisPoints)
-		if effect.v2Execution then result.hit=true result.amount=target.hp result.critical=false end
-		if not result.hit then
-			_MonsterSkillV2PassiveLogic:Miss(target,units,cues,tick,rng)
-			_HeadlessCombatResultLogic:PushCue(cues, { type = "MISS", tick = tick, basicAttackId = effect.evolutionDerived ~= true and effect.basicAttackId or nil, sourceId = source.id, targetId = target.id })
-			return
-		end
-		local beforeHp = target.hp
-		_MonsterSkillV2PassiveLogic:BeforeHit(source,target,effect,result,units,cues,tick)
-		if effect.v2Execution and not _MonsterSkillV2PassiveLogic:OutsideIsolation(source,target,tick) then result.amount=target.hp end
-		_HeadlessCombatDamageResolutionLogic:ApplyDamageKindHitResult(source, target, effect, units, cues, tick, result)
-		_MonsterSkillV2PassiveLogic:AfterHit(source,target,effect,units,cues,tick,rng,math.max(0,beforeHp-target.hp))
+		-- The same core also serves unique/legacy callers that already enter damage resolution directly.
+		_HeadlessCombatDamageResolutionLogic:ApplyDerivedDamage(sourceIn,targetIn,effect,units,projectiles,cues,tick,rng,basisPoints)
 	end
 
 	@ExecSpace("ServerOnly")

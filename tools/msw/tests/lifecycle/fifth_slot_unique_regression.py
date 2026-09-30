@@ -99,7 +99,8 @@ class FifthSlotUniqueRegression(existing.UniqueSelectionInheritance):
         ''')
 
     def test_ui_fifth_candidates_mix_owned_uniques_with_stones_and_dispatch_free_selection(self):
-        self.h.load_class('SkillLoadoutUILogic', {'BuildCandidates','CanChange','IsHeadquartersSkillEditParent','HasActiveJob','Apply'})
+        self.h.load_class('SkillLoadoutUILogic', {'BuildCandidates','CanChange','IsHeadquartersSkillEditParent','HasActiveJob','Apply',
+            'DispatchPendingRequest','RetryPendingRequest'})
         self.lua.execute('''
             local view=_SkillLoadoutUILogic
             view.Character=persisted.characters[1] view.CharacterId='test-character'
@@ -111,6 +112,9 @@ class FifthSlotUniqueRegression(existing.UniqueSelectionInheritance):
             assert(#view.Candidates==6 and view.Candidates[5].isOwnedUnique and view.Candidates[6].count==2)
             view.IsOpen=true view.PendingId='' view.SelectedSkillId='unique_v2_vitality_s5' view.Confirming=true
             view.Status=function() end view.Render=function() end
+            _ExpeditionMaintenanceUILogic={TrackChildSkillMutation=function() end}
+            _UIScreenStateLogic={CurrentScreen='MEMBER_DETAIL'}
+            _UIScreenRequestSessionLogic={GetOperationsPolicy=function() return {UI_REQUEST_TIMEOUT_SECONDS=12} end}
             _UserService={LocalPlayer={GetComponent=function() return {} end}}
             calls={}
             _GameRequestBridgeCharacterLogic={RequestEquipFifthSlotUniqueSkill=function(self,bridge,id,skill,version,action)

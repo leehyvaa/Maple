@@ -40,6 +40,17 @@ def behavior_view(observation):
     return {"units": units, "cues": cues, "rngDrawIndex": observation["rngDrawIndex"]}
 
 
+def canonical_behavior_numbers(value):
+    """Lua/JSON ports may spell whole MP as 1 or 1.0; preserve every numeric value."""
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if isinstance(value, dict):
+        return {key: canonical_behavior_numbers(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [canonical_behavior_numbers(item) for item in value]
+    return value
+
+
 # STEP_MS is 50, so one second is 20 ticks. 241 matches the expiry window that
 # already reaches owned DoT, marks, slow, and combo deadlines past tick 2.
 LONG_WINDOW = 241
@@ -267,7 +278,7 @@ class UniqueBehaviorExtension(unittest.TestCase):
             family, stage = row["familyId"], int(row["stage"])
             with self.subTest(family=family, stage=stage):
                 observed = self.run_checkpoint(family, stage, checkpoint_mode(family, stage), 2, True)
-                canonical = json.dumps(behavior_view(observed), sort_keys=True, separators=(",", ":"))
+                canonical = json.dumps(canonical_behavior_numbers(behavior_view(observed)), sort_keys=True, separators=(",", ":"))
                 self.assertEqual(hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
                                  BASELINE["digests"][family][stage - 1])
 

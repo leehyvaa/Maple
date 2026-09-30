@@ -266,8 +266,11 @@ script HeadlessCombatDamageResolutionLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void ApplyDerivedDamage(table sourceIn, table targetIn, table effect, table units, table projectiles,
 		table cues, integer tick, table rng, integer basisPoints)
+		-- Every derived entry point shares defensive hooks; derived flags still suppress offensive procs.
 		local source = sourceIn
 		local target = targetIn
+		if _SharedBossCombatPolicyLogic ~= nil and not _SharedBossCombatPolicyLogic:CanReceiveEffect(source,target,effect) then return end
+		effect = _MonsterSkillV2PassiveLogic:ModifyEffect(source,effect,tick)
 		local lastHitTick = target.lastHitTick or -1000000
 		if _SharedBossCombatPolicyLogic ~= nil then
 			lastHitTick = _SharedBossCombatPolicyLogic:ReadLastHitTick(target, source)
@@ -278,11 +281,16 @@ script HeadlessCombatDamageResolutionLogic extends Logic
 			return
 		end
 		local result = self:ResolveDamageKindModifiers(source, target, effect, rng, basisPoints)
+		if effect.v2Execution then result.hit=true result.amount=target.hp result.critical=false end
 		if not result.hit then
 			_HeadlessCombatResultLogic:PushCue(cues, { type = "MISS", tick = tick, sourceId = source.id, targetId = target.id })
 			return
 		end
+		local beforeHp=target.hp
+		_MonsterSkillV2PassiveLogic:BeforeHit(source,target,effect,result,units,cues,tick)
+		if effect.v2Execution and not _MonsterSkillV2PassiveLogic:OutsideIsolation(source,target,tick) then result.amount=target.hp end
 		self:ApplyDamageKindHitResult(source, target, effect, units, cues, tick, result)
+		_MonsterSkillV2PassiveLogic:AfterHit(source,target,effect,units,cues,tick,rng,math.max(0,beforeHp-target.hp))
 	end
 
 	@ExecSpace("ServerOnly")

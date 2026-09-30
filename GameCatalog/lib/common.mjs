@@ -133,9 +133,11 @@ export async function resolveImages(payload, {offline = false, log = console.log
       delete known[entry.ruid];
     }
   }
-  for (const itemManifest of ['Assets/UI/ItemIcons/manifest.json', 'Assets/UI/StatusIcons/manifest.json', 'Assets/UI/SkillIcons/manifest.json'].map(p => path.join(root, p))) {
+  for (const itemManifest of ['Assets/UI/ItemIcons/manifest.json', 'Assets/UI/StatusIcons/manifest.json', 'Assets/UI/SkillIcons/manifest.json', 'SourceAssets/UI/Shop/DimensionCrystal/manifest.json'].map(p => path.join(root, p))) {
     if (!fs.existsSync(itemManifest)) continue;
-    for (const entry of JSON.parse(readText(itemManifest)).items || []) {
+    const manifest = JSON.parse(readText(itemManifest));
+    const entries = manifest.items || (manifest.ruid && manifest.source ? [{...manifest, path: manifest.source}] : []);
+    for (const entry of entries) {
       if (entry.status !== 'uploaded' || !wanted.has(entry.ruid) || !entry.path) continue;
       const source = path.resolve(root, entry.path);
       if (!source.startsWith(root + path.sep) || !fs.existsSync(source)) continue;
