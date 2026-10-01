@@ -340,8 +340,8 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 
 2026-10-01 탐험 음악 전환: 캐릭터 선택과 MANUAL/AUTO 로딩 중에는 EXPLORATION을 유지한다. 로딩창 종료 시 현재 화면 음악을 다시 결정하며, 탐험 지도와 활동 장면은 던전의 THEME_FOREST/SNOW/LAVA/RUINS/CANYON을 사용한다. 같은 테마의 지도·활동 전환은 음악을 재시작하지 않는다. 기존 위험 노드(NODE_DANGER)·전투·결과 음악 전환은 유지한다.
 
-### 포기·접속 종료의 확정 부상 계약 (2026-10-01)
+### 포기·접속 종료의 런 결과 초기화 계약 (2026-10-01)
 
-수동 탐험의 `ABANDON_RUN`·`CANCEL_RUN`은 `SupportApplyAbandonedCombatInjuries`로 이미 확정된 `resolvedCombatInjuries`를 Characters에 반영한 뒤 런 잠금·헤더를 같은 UoW에서 정리한다. 접속 종료도 `BuildLeaveLeagueHooks.preserveAbandonedInjuries`를 커밋 전에 호출한다. 중상은 포기해도 유지하며 새 부상 추첨·보상·경험치 지급은 하지 않는다. PRACTICE는 제외한다. 작업 원장과 분리된 런 복사본을 사용해 중복 적용을 막고, 저장 실패 때 캐릭터·헤더를 원복하며 원본 RAM의 applied 플래그는 바꾸지 않는다.
+진행 중 수동 탐험의 `ABANDON_RUN`·`CANCEL_RUN`과 접속 종료는 해당 런의 `resolvedCombatInjuries`·보상·경험치·진행 결과를 폐기하고 출발 전 캐릭터 부상 상태를 유지한다. Characters에는 새 부상을 적용하지 않고 런 잠금만 해제하며, 작은 ActiveRun 헤더 정리와 같은 UoW로 처리한다. 커밋 성공 뒤 RAM을 해제하고 저장 실패 때 헤더·캐릭터·RAM을 보존해 재시도할 수 있게 한다. 재생 확인 전 pendingBattle은 포기할 수 있으며, 최종 전투도 ACK 전이면 동일하다. ACK가 끝난 FINISHED_UNCLAIMED와 CLAIMED는 초기화하지 않고 정상 정산 경로를 따른다. 기존 입장 에너지 미환불 정책은 유지한다.
 
 전투 조작·원거리 기본 공격 수정(2026-10-01): 준비 화면에서 첫 클릭/탭은 대원 선택만 하고, 이어서 원하는 왼쪽 칸을 눌러 이동한다. 선택한 대원을 다시 클릭/탭하면 스킬 창을 연다. 드래그는 원래 선택 상태를 기억해 짧은 첫 탭이 스킬 창 열기로 오인되지 않으며, 놓기·자리 교환은 기존 배치 커밋 경로를 사용한다. 활의 ARROW 기본 공격은 shoot1 Onetime과 화살 클립을, 스태프의 MAGIC 기본 공격은 마법탄을 사용한다. 각 basicAttackId의 PROJECTILE cue에서 한 번 발사하며 아바타 동작 종료 신호를 기다리지 않는다. 피해·사망은 서버 확정 및 최소 0.25초 비행 완료 뒤 반영한다.

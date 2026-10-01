@@ -143,10 +143,7 @@ script PlayerSaveCoordinatorComponent extends Component
 			local auto = _PendingJobSupportLogic:SupportPrepareEphemeralDisconnectAbandon(pending:BuildSupportHandle())
 		if not auto.ok then _PersistenceUnitOfWorkLogic:Rollback(work); return auto end
 		if manual.changed and manual.runId ~= nil and manual.runId ~= "" then
-			-- Apply through the application hook while all character/run changes remain rollbackable.
-			if leaveHooks ~= nil and leaveHooks.preserveAbandonedInjuries ~= nil then
-				manual.injuryCount = leaveHooks.preserveAbandonedInjuries(manual)
-			end
+			-- Leaving discards unclaimed run-local injuries and rewards, just like explicit abandon.
 			characters:ClearRunLock(manual.runId)
 		end
 		for _, item in ipairs(auto.removed or {}) do

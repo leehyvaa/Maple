@@ -1353,8 +1353,8 @@ LiveOps·개인 우편·진단의 운영 주기와 보관 한도는 공개 `Oper
 
 2026-10-01 탐험 음악 전환: 캐릭터 선택과 MANUAL/AUTO 로딩 중에는 EXPLORATION을 유지한다. 로딩창 종료 시 현재 화면 음악을 다시 결정하며, 탐험 지도와 활동 장면은 던전의 THEME_FOREST/SNOW/LAVA/RUINS/CANYON을 사용한다. 같은 테마의 지도·활동 전환은 음악을 재시작하지 않는다. 기존 위험 노드(NODE_DANGER)·전투·결과 음악 전환은 유지한다.
 
-### 탐험 포기 시 확정 부상 보존 (2026-10-01)
+### 탐험 중도 종료 시 런 결과 초기화 (2026-10-01)
 
-수동 탐험의 `ABANDON_RUN`·`CANCEL_RUN`은 `SupportApplyAbandonedCombatInjuries`로 이미 확정된 `resolvedCombatInjuries`를 Characters에 반영한 뒤 런 잠금·헤더를 같은 UoW에서 정리한다. 접속 종료도 `BuildLeaveLeagueHooks.preserveAbandonedInjuries`를 커밋 전에 호출한다. 중상은 포기해도 유지하며 새 부상 추첨·보상·경험치 지급은 하지 않는다. PRACTICE는 제외한다. 작업 원장과 분리된 런 복사본을 사용해 중복 적용을 막고, 저장 실패 때 캐릭터·헤더를 원복하며 원본 RAM의 applied 플래그는 바꾸지 않는다.
+진행 중 수동 탐험의 `ABANDON_RUN`·`CANCEL_RUN`과 접속 종료는 해당 런의 `resolvedCombatInjuries`·보상·경험치·진행 결과를 폐기하고 출발 전 캐릭터 부상 상태를 유지한다. Characters에는 새 부상을 적용하지 않고 런 잠금만 해제하며, 작은 ActiveRun 헤더 정리와 같은 UoW로 처리한다. 커밋 성공 뒤 RAM을 해제하고 저장 실패 때 헤더·캐릭터·RAM을 보존해 재시도할 수 있게 한다. 재생 확인 전 pendingBattle은 포기할 수 있으며, 최종 전투도 ACK 전이면 동일하다. ACK가 끝난 FINISHED_UNCLAIMED와 CLAIMED는 초기화하지 않고 정상 정산 경로를 따른다. 기존 입장 에너지 미환불 정책은 유지한다.
 
 회귀 검증: `abandon_injury_regression.py`(포기/취소/접속 종료, 소유권·버전, 저장 실패 원복·재시도, PRACTICE, 치료 진행·보상 보존), `ephemeral_exploration_stage3_regression.py` 22건, `equipment_option_contract_regression.py` 17건, `combat_inspection_regression.py` 11건, `weapon_launch_regression.cjs` 및 `audit_phase10_data.cjs`를 확인했다. 신규 활의 수학 예산은 기존 5차 기준점을 사용하며 공개 점수 대비 최대 편차 약 3.50%다. 별도의 신규 활 전투 승률 실측은 수행하지 않았다. Maker에서 PROJECT_READY, 신규 활10종의 실제 장비 투영, 캐릭터/몬스터 툴팁 콜백의 어두운 글자와 표시 상태를 확인했다. 실제 마우스 hover 입력 검증과 콜백 검증은 구분한다.

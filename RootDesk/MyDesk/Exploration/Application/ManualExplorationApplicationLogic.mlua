@@ -200,7 +200,8 @@ script ManualExplorationApplicationLogic extends Logic
 			local previous = ephemeral and runState:GetAuthoritativeRunData(runId) or persisted
 			if ephemeral and previous == nil then return self:Failure("EPHEMERAL_RUN_NOT_AVAILABLE", "", persisted.version or expectedVersion) end
 			local previousBattle = previous ~= nil and previous.run ~= nil and previous.run.pendingBattle or nil
-		if previousBattle ~= nil and command ~= "ACK_BATTLE_REPLAY" then
+		local abandoning = ephemeral and (command == "CANCEL_RUN" or command == "ABANDON_RUN")
+		if previousBattle ~= nil and command ~= "ACK_BATTLE_REPLAY" and not abandoning then
 			if previous.run.runId ~= runId or previous.run.ownerProfileCode ~= player.ProfileCode then
 				return self:Failure("NOT_OWNER", "", previous.version)
 			end
@@ -221,7 +222,7 @@ script ManualExplorationApplicationLogic extends Logic
 					if not work.ok then return self:Failure(work.code, "", expectedVersion) end
 					local abandoned = runState:PrepareEphemeralAbandon(player.ProfileCode, runId, expectedVersion, clientActionId)
 					if not abandoned.ok then _PersistenceUnitOfWorkLogic:Rollback(work); return self:Result(abandoned) end
-					local injuryCount = _SettlementRewardSupportLogic:SupportApplyAbandonedCombatInjuries(previous.run, characters)
+					-- Abandon discards run-local outcomes; persisted pre-entry injuries stay unchanged.
 					characters:ClearRunLock(runId)
 					local committed = _PersistenceUnitOfWorkLogic:Commit(work, { reason = "EPHEMERAL_ABANDON", forceSave = false })
 					if not committed.ok then
@@ -230,7 +231,7 @@ script ManualExplorationApplicationLogic extends Logic
 						return self:Result(abandoned)
 					end
 					runState:FinalizeEphemeralAbandon(runId)
-					log("DE-EPHEMERAL MANUAL_ABANDON_COMMITTED run=" .. runId .. " refund=false injuries=" .. tostring(injuryCount))
+					log("DE-EPHEMERAL MANUAL_ABANDON_COMMITTED run=" .. runId .. " refund=false outcomesDiscarded=true")
 					return self:Result(abandoned)
 				end
 				local identityRepair = runState:ReconcileMemberIdentities(characters)

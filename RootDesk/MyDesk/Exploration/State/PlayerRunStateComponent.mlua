@@ -236,7 +236,8 @@ script PlayerRunStateComponent extends Component
 		end
 		if runtime.run.ownerProfileCode ~= ownerProfileCode then return self:Failure("NOT_OWNER", runtime.version or 0) end
 		if runtime.version ~= expectedVersion then return self:Failure("VERSION_CONFLICT", runtime.version or 0) end
-		if runtime.state == "FINISHED_UNCLAIMED" or runtime.state == "CLAIMED" then
+		-- An unacknowledged final replay is still abandonable; accepted settlements are not.
+		if runtime.state == "CLAIMED" or (runtime.state == "FINISHED_UNCLAIMED" and runtime.run.pendingBattle == nil) then
 			return self:Failure("SETTLEMENT_ALREADY_TERMINAL", runtime.version or 0)
 		end
 		local nextVersion = (runtime.version or 0) + 1
