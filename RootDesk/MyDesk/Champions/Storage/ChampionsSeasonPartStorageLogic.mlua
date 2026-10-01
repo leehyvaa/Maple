@@ -11,10 +11,10 @@ script ChampionsSeasonPartStorageLogic extends Logic
 			if not durable then makerValues[key] = value end
 		end
 		if not durable or requested == 0 then return { ok = true, code = "OK" } end
-		local storage = _DataStorageService:GetGlobalDataStorage(storageName)
 		local observation = nil
 		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation("SEASON_PART_WRITE", "BatchSetAndWait", values, requested, "", 1) end)
-		local code, successKeys = storage:BatchSetAndWait(values)
+		local result = _SharedStorageBatchLogic:Write(storageName, "", values)
+		local code, successKeys = result.code, result.successKeys
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
 		local acknowledged = {}
 		for _, key in ipairs(successKeys or {}) do acknowledged[key] = true end
@@ -31,10 +31,10 @@ script ChampionsSeasonPartStorageLogic extends Logic
 		-- Batches each dependency set and drains every native page; missing parts fail closed.
 		local values = {}
 		if durable and #keys > 0 then
-			local storage = _DataStorageService:GetGlobalDataStorage(storageName)
 			local observation = nil
 			pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation("SEASON_PART_READ", "BatchGetAndWait", nil, #keys, "", 1) end)
-			local code, pages = storage:BatchGetAndWait(keys)
+			local result = _SharedStorageBatchLogic:ReadGlobal(storageName, keys)
+			local code, pages = result.code, result.pages
 			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
 			if code ~= 0 or pages == nil then return { ok = false, code = "SEASON_PART_LOAD_" .. tostring(code), retryable = true } end
 			pcall(function() _DiagnosticLogLogic:TrackStorageReadPages(observation, pages) end)

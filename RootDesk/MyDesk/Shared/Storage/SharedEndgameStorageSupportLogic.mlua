@@ -206,7 +206,8 @@ script SharedEndgameStorageSupportLogic extends Logic
 		local storageObservation = nil
 		pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
 			"SNAPSHOT_QUERY", "BatchGetAndWait", nil, #keys, "", 1) end)
-		local code, pages = storage:BatchGetAndWait(keys)
+		local result = _SharedStorageBatchLogic:ReadGlobal(port.snapshotStorageName, keys)
+		local code, pages = result.code, result.pages
 		pcall(function()
 			_DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, "")
 			_DiagnosticLogLogic:TrackStorageReadPages(storageObservation, pages)
@@ -313,7 +314,8 @@ script SharedEndgameStorageSupportLogic extends Logic
 			if #keys > 0 then
 				local storage = _EndgameSnapshotStorageLogic:GetSnapshotStorage(port.snapshotStorageName)
 				if storage == nil then return { ok = false, code = "STORAGE_POLICY_NOT_READY", snapshots = {} } end
-				local code, pages = storage:BatchGetAndWait(keys)
+				local result = _SharedStorageBatchLogic:ReadGlobal(port.snapshotStorageName, keys)
+				local code, pages = result.code, result.pages
 				if code ~= 0 or pages == nil then return { ok = false, code = "SNAPSHOT_QUERY_" .. tostring(code), snapshots = {} } end
 				local read = _MasterDataValueLogic:ReadStoragePages(pages)
 				if not read.ok then return { ok = false, code = "SNAPSHOT_PAGE_" .. tostring(read.code), snapshots = {} } end

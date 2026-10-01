@@ -1,0 +1,20 @@
+@Logic
+script SharedStorageBatchLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table ReadGlobal(string storageName, table keys)
+		-- One native request; callers own page draining, observation, retries and missing-key policy.
+		local storage = _DataStorageService:GetGlobalDataStorage(storageName)
+		local code, pages = storage:BatchGetAndWait(keys)
+		return { code = code, pages = pages }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Write(string storageName, string profileCode, table values)
+		-- Preserve the original global/user container choice and raw partial acknowledgements.
+		local storage = profileCode == "" and _DataStorageService:GetGlobalDataStorage(storageName)
+			or _DataStorageService:GetUserDataStorage(profileCode)
+		local code, successKeys = storage:BatchSetAndWait(values)
+		return { code = code, successKeys = successKeys }
+	end
+end

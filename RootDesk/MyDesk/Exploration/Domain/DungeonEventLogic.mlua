@@ -378,11 +378,12 @@ script DungeonEventLogic extends Logic
 	method void RevealEventOccupancy(table run, table party, table revealed)
 		-- Preserve a bounded last-seen position, never a live tracking feed outside sensing range.
 		party.rivalIntelByPartyId = party.rivalIntelByPartyId or {}
+		local duration = _ExplorationRuleCatalogLogic:GetInteger("EVENT_INTEL_DURATION_TICKS")
 		for _, otherId in ipairs(run.partyOrder or {}) do
 			local other = run.parties[otherId]
 			if other ~= nil and otherId ~= party.partyId and other.state == "ACTIVE" and revealed[other.nodeId] == true then
 				local intel = party.rivalIntelByPartyId[otherId] or {}
-				intel.event = { nodeId = other.nodeId, expiresTick = (run.elapsedTicks or 0) + 50 }
+				intel.event = { nodeId = other.nodeId, expiresTick = (run.elapsedTicks or 0) + duration }
 				party.rivalIntelByPartyId[otherId] = intel
 			end
 		end
@@ -573,20 +574,20 @@ script DungeonEventLogic extends Logic
 			_ExplorationResourceDeltaDomainLogic:GrantMobility(run, party, math.floor(operation.value or 0), math.floor(operation.count or 0))
 		elseif op == "RUN_MODIFIER" then
 			_ExplorationResourceDeltaDomainLogic:GrantEventEffect(run, party, "TEMP_DAMAGE_DONE",
-				math.floor((operation.damage_done_rate or 0) * bpFull), operation.duration_ticks or 50)
+				math.floor((operation.damage_done_rate or 0) * bpFull), operation.duration_ticks or _ExplorationRuleCatalogLogic:GetInteger("EVENT_EFFECT_DEFAULT_DURATION_TICKS"))
 			_ExplorationResourceDeltaDomainLogic:GrantEventEffect(run, party, "TEMP_HEALING_DONE",
-				math.floor((operation.healing_done_rate or 0) * bpFull), operation.duration_ticks or 50)
+				math.floor((operation.healing_done_rate or 0) * bpFull), operation.duration_ticks or _ExplorationRuleCatalogLogic:GetInteger("EVENT_EFFECT_DEFAULT_DURATION_TICKS"))
 		elseif op == "TIMED_COMBAT_STATUS" or op == "NEXT_COMBAT_START_STATUS" then
-			local magnitude = operation.magnitude_bp or (operation.status == "WEAKEN" and 1500 or 0)
-			if operation.status == "SLOW" and magnitude == 0 then magnitude = 3000 end
+			local magnitude = operation.magnitude_bp or (operation.status == "WEAKEN" and _ExplorationRuleCatalogLogic:GetInteger("EVENT_WEAKEN_DEFAULT_BP") or 0)
+			if operation.status == "SLOW" and magnitude == 0 then magnitude = _ExplorationRuleCatalogLogic:GetInteger("EVENT_SLOW_DEFAULT_BP") end
 			_ExplorationResourceDeltaDomainLogic:GrantEventEffect(run, party, operation.status,
-				magnitude, operation.duration_ticks or 50)
+				magnitude, operation.duration_ticks or _ExplorationRuleCatalogLogic:GetInteger("EVENT_EFFECT_DEFAULT_DURATION_TICKS"))
 			if operation.selector ~= nil or operation.target_ref ~= nil then
 				party.eventEffects[operation.status].targetIds = self:ResolveOperationTargets(run, party, activity, operation, salt)
 			end
 		elseif op == "ELITE_DROP_RATE" or op == "NEXT_ELITE_DROP_RATE" then
 			_ExplorationResourceDeltaDomainLogic:GrantEventEffect(run, party, "ELITE_DROP_RATE",
-				math.floor((operation.value or 0) * bpFull), operation.duration_ticks or 50)
+				math.floor((operation.value or 0) * bpFull), operation.duration_ticks or _ExplorationRuleCatalogLogic:GetInteger("EVENT_EFFECT_DEFAULT_DURATION_TICKS"))
 		elseif op == "GRANT_TREASURE_KEY" then
 			-- One key per Run: the chest opens once, so a second grant is a no-op rather than a
 			-- stockpile. The key is spent by TreasureChestDomainLogic when the chest is unlocked.
@@ -654,7 +655,7 @@ script DungeonEventLogic extends Logic
 				run, party, party.pendingNodeBattle)
 		elseif op == "ENVIRONMENT_DAMAGE_IMMUNITY" then
 			_ExplorationResourceDeltaDomainLogic:GrantEventEffect(run, party, "ENVIRONMENT_IMMUNITY_"
-				.. _ExplorationRuleCatalogLogic:NormalizeTheme(operation.theme or "volcano"), bpFull, operation.duration_ticks or 50)
+				.. _ExplorationRuleCatalogLogic:NormalizeTheme(operation.theme or "volcano"), bpFull, operation.duration_ticks or _ExplorationRuleCatalogLogic:GetInteger("EVENT_EFFECT_DEFAULT_DURATION_TICKS"))
 		elseif op == "IGNORE_THEME_MOBILITY_PENALTY" then
 			party.glacierPenaltyImmunityMoves = math.max(party.glacierPenaltyImmunityMoves or 0,
 				math.floor(operation.move_count or 0))
@@ -667,7 +668,7 @@ script DungeonEventLogic extends Logic
 			party.underwaterPostCombatSupplyExemptions = nil
 		elseif op == "GRANT_FARM_PROFILE_RATE" then
 			_ExplorationResourceDeltaDomainLogic:GrantEventEffect(run, party, "FARM_RATE",
-				math.floor((operation.value or 1) * bpFull), operation.duration_ticks or 50)
+				math.floor((operation.value or 1) * bpFull), operation.duration_ticks or _ExplorationRuleCatalogLogic:GetInteger("EVENT_EFFECT_DEFAULT_DURATION_TICKS"))
 		elseif op == "TRIGGER_EARTHQUAKE" then
 			_ManualExplorationEnvironmentDomainLogic:TriggerEarthquake(run)
 		elseif op == "EMPOWER_BOSS" then

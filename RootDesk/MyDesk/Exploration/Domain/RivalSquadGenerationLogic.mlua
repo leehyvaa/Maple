@@ -62,6 +62,14 @@ script RivalSquadGenerationLogic extends Logic
 		for _, item in ipairs(options.WEAPON) do table.insert(weapons, item) end
 		for _, item in ipairs(options.ARMOR) do table.insert(armor, item) end
 		for _, item in ipairs(options.ACCESSORY) do table.insert(accessories, item) end
+		local weights = {
+			EQUIPMENT_SCORE_ERROR_WEIGHT = _SnapshotMatchCatalogLogic:GetRuleInteger("EQUIPMENT_SCORE_ERROR_WEIGHT"),
+			EQUIPMENT_MISSING_WEAPON_COST = _SnapshotMatchCatalogLogic:GetRuleInteger("EQUIPMENT_MISSING_WEAPON_COST"),
+			EQUIPMENT_MISSING_ARMOR_COST = _SnapshotMatchCatalogLogic:GetRuleInteger("EQUIPMENT_MISSING_ARMOR_COST"),
+			EQUIPMENT_MISSING_ACCESSORY_COST = _SnapshotMatchCatalogLogic:GetRuleInteger("EQUIPMENT_MISSING_ACCESSORY_COST"),
+			EQUIPMENT_MAGIC_MISMATCH_COST = _SnapshotMatchCatalogLogic:GetRuleInteger("EQUIPMENT_MAGIC_MISMATCH_COST"),
+			EQUIPMENT_RANGE_MISMATCH_COST = _SnapshotMatchCatalogLogic:GetRuleInteger("EQUIPMENT_RANGE_MISMATCH_COST")
+		}
 		local best = nil
 		local bestCost = math.huge
 		local magical = (source.stats ~= nil and (source.stats.int or 0) > (source.stats.str or 0))
@@ -71,13 +79,13 @@ script RivalSquadGenerationLogic extends Logic
 				for _, accessory in ipairs(accessories) do
 					local score = weapon.powerScore + body.powerScore + accessory.powerScore
 					if score <= maximum and (budget - skillScore - score) % statScore == 0 then
-						local cost = math.abs(score - math.max(0, desired)) * 10
-						if weapon.templateId == "" then cost += 4 end
-						if body.templateId == "" then cost += 2 end
-						if accessory.templateId == "" then cost += 1 end
+						local cost = math.abs(score - math.max(0, desired)) * weights.EQUIPMENT_SCORE_ERROR_WEIGHT
+						if weapon.templateId == "" then cost += weights.EQUIPMENT_MISSING_WEAPON_COST end
+						if body.templateId == "" then cost += weights.EQUIPMENT_MISSING_ARMOR_COST end
+						if accessory.templateId == "" then cost += weights.EQUIPMENT_MISSING_ACCESSORY_COST end
 						if weapon.templateId ~= "" then
-							if magical ~= (weapon.bonuses.attackType == "MAGIC") then cost += 3 end
-							if ranged ~= (weapon.bonuses.weaponType == "RANGED") then cost += 1 end
+							if magical ~= (weapon.bonuses.attackType == "MAGIC") then cost += weights.EQUIPMENT_MAGIC_MISMATCH_COST end
+							if ranged ~= (weapon.bonuses.weaponType == "RANGED") then cost += weights.EQUIPMENT_RANGE_MISMATCH_COST end
 						end
 						if cost < bestCost then
 							bestCost = cost
@@ -167,7 +175,7 @@ script RivalSquadGenerationLogic extends Logic
 		-- Matches level/promotion by slot while rebuilding a fresh catalog-backed AI identity and exact power.
 		local level = math.max(1, math.floor(source.level or 1))
 		local promotion = math.max(0, math.floor(source.promotion or 0))
-		local stage = math.max(1, math.min(5, promotion + 1))
+		local stage = math.max(1, math.min(_UniqueSkillEvolutionCatalogLogic:GetMaximumStage(), promotion + 1))
 		local uniqueId = _UniqueSkillEvolutionCatalogLogic:RollGeneralUniqueSkill(stage, math.abs(seed))
 		if uniqueId == "" then return nil end
 		local uniqueScore = _SkillGrowthRuleCatalogLogic:GetPowerScore("UNIQUE_LEVEL", tostring(stage))

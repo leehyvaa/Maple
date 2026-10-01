@@ -89,6 +89,8 @@ script LeagueEntryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
+		-- Cache the validated request policy once for the client session.
+		self._T.requestTimeoutSeconds = _UIPresentationRuleCatalogLogic:GetNumber("LEAGUE_REQUEST_TIMEOUT_SECONDS")
 		-- Wires the league entry screen controls once for the whole client session.
 		self.Selected = {}
 		self.Candidates = {}
@@ -718,7 +720,7 @@ script LeagueEntryUILogic extends Logic
 		if request == nil or not self.SessionActive or request.visit ~= (self._T.entryVisit or 0)
 			or not self.ScreenRoot.Enable or _UIScreenStateLogic.CurrentScreen ~= "LEAGUE_ENTRY" then return end
 		request.elapsed += delta
-		if request.elapsed < 10 then return end
+		if request.elapsed < self._T.requestTimeoutSeconds then return end
 		request.elapsed = 0
 		if request.retries >= 2 then
 			self._T.entryRetry = request

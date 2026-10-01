@@ -153,6 +153,8 @@ script AutoExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
+		-- Cache the validated request policy once for the client session.
+		self._T.requestTimeoutSeconds = _UIPresentationRuleCatalogLogic:GetNumber("AUTO_REQUEST_TIMEOUT_SECONDS")
 		-- UI-BINDING-APPLY:BEGIN
 		-- The view owns its properties; the resolver only returns UUID-backed references.
 		local bindings = _AutoExplorationUIViewBindingLogic:Resolve()
@@ -455,8 +457,8 @@ script AutoExplorationUILogic extends Logic
 		end
 		for operation, owner in pairs(self._T.autoRequests or {}) do
 			owner.elapsed += math.max(0, delta)
-			if operation == "GetAuto" and owner.elapsed >= 15 and self._T.autoRecovery == nil then self:Refresh() return end
-			if operation ~= "GetAuto" and owner.elapsed >= 15 then
+			if operation == "GetAuto" and owner.elapsed >= self._T.requestTimeoutSeconds and self._T.autoRecovery == nil then self:Refresh() return end
+			if operation ~= "GetAuto" and owner.elapsed >= self._T.requestTimeoutSeconds then
 				self._T.autoRequests[operation] = nil
 				self._T.autoRecovery = owner
 				owner.operation = operation
@@ -470,7 +472,7 @@ script AutoExplorationUILogic extends Logic
 		end
 		if self._T.autoRecovery ~= nil then
 			self._T.autoRecoveryElapsed = (self._T.autoRecoveryElapsed or 0) + math.max(0, delta)
-			if self._T.autoRecoveryElapsed >= 15 then self:Refresh() end
+			if self._T.autoRecoveryElapsed >= self._T.requestTimeoutSeconds then self:Refresh() end
 		end
 	end
 

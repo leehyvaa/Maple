@@ -117,7 +117,7 @@ script SupportCaseDiscordStorageLogic extends Logic
 		local token=result.downloadToken
 		local ready=result.ok==true and result.exportId==job.id and result.ticketId==job.ticketId
 			and type(token)=="string" and #token<=2100 and string.match(token,"^[%w_%-]+%.[%w_%-]+$")~=nil
-			and type(result.expiresAtMs)=="number" and result.expiresAtMs>now and result.expiresAtMs<=now+300000
+			and type(result.expiresAtMs)=="number" and result.expiresAtMs>now and result.expiresAtMs<=now+self:GetPolicy().UPLOAD_TTL_MS
 		if ready then
 			job.downloadUrl=cfg.url.."/support/download#"..token
 			job.downloadExpiresAtUtcMs=result.expiresAtMs

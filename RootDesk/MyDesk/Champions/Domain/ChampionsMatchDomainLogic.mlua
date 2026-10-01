@@ -1,4 +1,4 @@
-﻿@Logic
+@Logic
 script ChampionsMatchDomainLogic extends Logic
 
 	property table Tuning = nil
@@ -511,7 +511,7 @@ script ChampionsMatchDomainLogic extends Logic
 		end
 		local receiptCount = 0
 		for _, _receipt in pairs(receipts) do receiptCount += 1 end
-		if receiptCount >= 128 then return { ok = false, code = "CHAMPIONS_QUEUE_RECEIPT_LIMIT" } end
+		if receiptCount >= _ChampionsLeaguePolicyLogic:GetRuleInteger("MATCH_QUEUE_RECEIPT_MAX") then return { ok = false, code = "CHAMPIONS_QUEUE_RECEIPT_LIMIT" } end
 		local state = season.leagueStates[registration.league]
 		if state == nil or (state.state ~= "PRELIMINARY" and state.state ~= "MAIN_TOURNAMENT" and state.state ~= "FINALS") then
 			return { ok = false, code = "CHAMPIONS_MATCH_PHASE_CLOSED" }

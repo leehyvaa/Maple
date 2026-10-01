@@ -59,6 +59,8 @@ script LeagueSeasonRewardDomainLogic extends Logic
 		if not _DataSetManifestCatalogLogic:HasDeclaredRows(handle, self.DataSetName) then
 			return self:FailLoad("LEAGUE_SEASON_REWARD_DATASET_ROWS")
 		end
+		local maxTokenReward = _LeagueRewardChestDomainLogic:GetMaxExpeditionTokenReward()
+		if maxTokenReward < 1 then return self:FailLoad("LEAGUE_SEASON_REWARD_TOKEN_POLICY_INVALID") end
 		local seasonBands = {}
 		for row = 1, handle:GetRowCount() do
 			if handle:GetCell(row, "enabled") == "true" then
@@ -78,7 +80,7 @@ script LeagueSeasonRewardDomainLogic extends Logic
 				if store ~= "GOLD" and store ~= "WALLET" and store ~= "STACKABLE" then
 					return self:FailLoad("LEAGUE_SEASON_REWARD_ITEM_STORE_INVALID")
 				end
-				if itemId == "expedition_token" and amount > _LeagueRewardChestDomainLogic.MaxExpeditionTokenReward then
+				if itemId == "expedition_token" and amount > maxTokenReward then
 					return self:FailLoad("LEAGUE_SEASON_REWARD_TOKEN_LIMIT")
 				end
 				if kind == "SEASON" then
@@ -98,7 +100,7 @@ script LeagueSeasonRewardDomainLogic extends Logic
 						table.insert(seasonBands[tierId], band)
 					end
 					band.items[itemId] = (band.items[itemId] or 0) + amount
-					if itemId == "expedition_token" and band.items[itemId] > _LeagueRewardChestDomainLogic.MaxExpeditionTokenReward then
+					if itemId == "expedition_token" and band.items[itemId] > maxTokenReward then
 						return self:FailLoad("LEAGUE_SEASON_REWARD_TOKEN_LIMIT")
 					end
 				else

@@ -21,7 +21,7 @@ class LeagueTokenRewards(unittest.TestCase):
     def setUp(self):
         existing.LeagueTransactionReview.setUp(self)
         catalogs = {}
-        for name in ("LeagueRewardChestData", "LeagueSeasonRewardData"):
+        for name in ("LeagueRewardChestData", "LeagueSeasonRewardData", "LeagueRuleData"):
             with (ROOT / "RootDesk/MyDesk/Data/Catalogs" / (name + ".csv")).open(encoding="utf-8-sig") as source:
                 catalogs[name] = list(csv.DictReader(source))
         self.lua.globals().catalog_json = json.dumps(catalogs)
@@ -32,6 +32,17 @@ class LeagueTokenRewards(unittest.TestCase):
                 return {GetRowCount=function() return #rows end,
                     GetCell=function(self,index,key) return rows[index][key] end}
             end}
+            _GameDataRepositoryLogic = {GetTable=function(_,name) return _DataService:GetTable(name) end}
+            local originalRule = _LeagueCatalogLogic.GetRuleInteger
+            _LeagueCatalogLogic.GetRuleInteger=function(self,key)
+                if key=='REWARD_CHEST_MAX_TOKEN_REWARD' then
+                    for _,row in ipairs(catalogs.LeagueRuleData) do
+                        if row.ruleKey==key then return tonumber(row.value) end
+                    end
+                    error('missing authored reward token limit')
+                end
+                return originalRule(self,key)
+            end
             _DataSetManifestCatalogLogic={HasDeclaredRows=function() return true end}
             _LeagueCatalogLogic.GetTier=function(self,id) return {tierId=id} end
             _ResourceLedgerCatalogLogic.GetStore=function(self,id)

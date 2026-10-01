@@ -68,14 +68,13 @@ script TransferMarketStorageLogic extends Logic
 				self.MakerRetiredRecords = self.MakerRetiredRecords or {}
 				for key, value in pairs(values) do self.MakerRetiredRecords[profile .. "|" .. key] = value end
 			else
-				local storage = profile == "" and _DataStorageService:GetGlobalDataStorage(self.StorageName)
-					or _DataStorageService:GetUserDataStorage(profile)
 				local keys = {}
 				for key, _ in pairs(values) do table.insert(keys, key) end
 				local storageObservation = nil
 				pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
 					"MARKET_RECEIPT_WRITE", "BatchSetAndWait", values, 0, "", 1) end)
-				local code, saved = storage:BatchSetAndWait(values)
+				local result = _SharedStorageBatchLogic:Write(self.StorageName, profile, values)
+				local code, saved = result.code, result.successKeys
 				pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, "") end)
 				if code ~= 0 or not _MasterDataValueLogic:ContainsEveryKey(saved, keys) then
 					return { ok = false, code = "MARKET_ARCHIVE_SAVE_FAILED", retryable = true }
