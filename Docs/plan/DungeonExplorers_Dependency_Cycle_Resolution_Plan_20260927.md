@@ -561,3 +561,45 @@
 - **커밋 `b1183ce5`** 설치를 소유자 OnBeginPlay로 이동(유지보수 UI·상세 레이아웃 `InstallDetailContext`·캐릭터 상세·배치 전투 presenter), 강사 레이아웃은 두 context가 모두 들어온 뒤 `EnsureWired`로 1회 배선. 자기 등록 아님(소유자가 하위에 설치).
 - **검증:** CHK_CTX3 9개 전부 true, `Navigate("OPEN_MANAGEMENT")` TRANSITION_DONE screen=MANAGEMENT·갤러리 12, INSTRUCTOR 탭 wired=true, LEA-2007 없음. 그래프 695/4053 SCC 0·MUTUAL 0, static_gate selfInjection 0.
 - **미실행:** 전체 감사 diff(사용자 지시로 생략), 공식 DB 크레딧 게이트, 결정성 지문, Navigate 전체 회귀.
+
+## 2026-10-01 추가 순환과 전체 소유자 결합 정리
+
+사용자의 전체 순환 정리 지시로 현재 작업트리를 다시 조사했다. 작업 시작에는 720클래스의 직접 그래프에 SCC 9개(61/6/4/4/4/4/2/2/2), 상호 참조 22쌍이 있었다. 이전 §9.4.5의 0개는 당시 버전에 대한 기록이며 이후 기능 추가의 순환까지 보장하지 않는다.
+
+### 구조 변경
+
+- 화면 전체를 등록하던 세 레지스트리를 `Install/GetContext/ClearContext`의 명시 컨텍스트로 바꿨다. 본부 동맹·챔피언십, 파티 HUD, 전략 선택, 시장 아웃박스도 전체 소유자 대신 실제 값·고정 기능만 받는다. 새 테스트는 Run·Snapshot·selection·HUD 세대가 재할당되어도 최신 값을 읽는지, 다른 세션을 지우지 않는지 확인한다.
+- 프리셋 검증·장비 최적화 판정/표시·캐릭터 조회·스킬 편성 등급·스냅샷 매칭·탐험 이동력/보정·인벤토리 기본값/귀속/생성 장비 선택을 독립 소유자로 분리했다.
+- 전투의 좌표·조회·피해 계산·영향 조건·사거리·기본 실행 기능·효과 상태를 분리했다. 실제 피해·재귀 효과·피해 후크·확정 이동 후크는 `CombatExecutionCompositionLogic`이 설치한다. 기존 전투 실행 순서와 파생 타격 구분은 유지한다.
+- 이벤트 게시판은 값 입력만으로 투영하고 준비·운영 플래그 읽기는 알림 투영 경계에 남겼다. 자동 계정 보관은 `AccountArchiveCompositionLogic` → `AccountExportReadPort` → `AccountExportReadLogic`을 사용하며, 공유 보스 외부 틱은 탐험 조립 지점의 `ExternalBossStep` 포트로 연결한다.
+- 전체 소유자 전달 검사에서 Support/Loader 접미사 제한을 제거했다. 모든 알려진 클래스의 호출, 단순 소유자·피호출자 지역 별칭, 괄호로 감싼 소유자 인자도 검사한다. 콜백·명시 기능 테이블·Entity 핸들을 전체 소유자로 오인하지 않는 회귀를 추가했다. 임의 테이블 내부·모든 동적 흐름까지 추적하는 분석은 아니다.
+- `dependency_cycle_ratchet.test.cjs`에 직접/결합 그래프 비순환·전체 소유자 전달 금지 검사를 추가했다. `dependency_cycle_snapshot.cjs --write-cycles-only`는 순환 기준선만 좁히고 저장 호출 기준선을 승인하지 않는다.
+
+### 최종 측정
+
+| 검사 | 결과 |
+| --- | --- |
+| 직접 클래스 참조 SCC / 상호 참조 | 0 / 0 |
+| 전체 소유자 전달까지 포함한 결합 SCC / 상호 참조 | 0 / 0 |
+| 전체 소유자 전달 역방향 간선 | 0 |
+| 확장 그래프 SCC / 상호 참조 | 4개(183/32/21/11) / 33쌍 |
+| 포트 등록 목록 오류 | 0 |
+
+마지막 정적 측정은 745클래스 작업트리다. 확장 그래프에는 이벤트 응답과 명시 설치된 재귀·후크의 실행 도달성도 포함된다. 확장 그래프를 0개로 만들었다고 보고하지 않는다. 하위 클래스는 위 구현 이름을 모르고 조립 지점이 연결하며, topic 100간선·포트 62간선을 계속 감사에 노출한다.
+
+### 검증
+
+- 호스트 회귀: 몬스터 V2 효과 19개(작성된 151개 효과 실행 포함), 공유 스킬 구조 6개, 알림 캐시 12개, 리그 라이벌 14개, 장비 최적화 8개, 운영자 내보내기 권한 8개, 프리셋 5개, 자동 가방 7개, 전략 선택 3개, 시장 아웃박스 9개, 출정 경계 3개, 정산 표현 8개, 전투 피드백 4개, 이벤트 상태 표현 13개, 정산 아카이브 재시도 12개, 새 컨텍스트 계약 5개, JournalResumeRegression 5개가 통과했다. 이벤트 상태 표현은 마지막 한 케이스의 현행 DTO/표시 계약 보정 후 해당 케이스를 재실행했다.
+- 검사기 회귀 7개·스킬 효과 작성 계약 4개가 통과했다. 순환·포트·UI 조립 관련 래칫 6개를 선택 실행해 통과했다. 전체 래칫을 통과했다고 보고하지 않는다.
+- Maker Refresh 후 빌드 Error 0(마지막 확인 1,307로그·Warning 71). 초기 전체 소유자 파라미터 변경 전후에도 Error 0이었다. 이후 병행 스킬 작업의 옛 `HasGeneralSkill` 시그니처 캐시 오류 1건은 최신 파일 재반영 후 소멸했다.
+- Maker 긍정 로그: `DE-COMBAT EXECUTION_PORTS_READY`, `DE-LIVEOPS ACCOUNT_EXPORT_PORT_READY`, `DE-CYCLE SERVER_PORTS_READY combat=true sharedBoss=true accountExport=true`, `DE-CYCLE CONTEXTS_READY manual=true map=true expedition=true headquarters=true hud=true`. 합성 전투 값의 실제 `OperationDispatch` 호출은 MP 1과 cue 1을 확인해 `DE-CYCLE NATIVE_OPERATION_PASS`를 남겼다.
+- 배치 전투 컨텍스트 반환 타입까지 `table`로 통일한 뒤 `DE-CYCLE FINAL_TYPED_CONTEXT_PASS`를 확인했다. 최종 화면 진입 점검은 `DE-CYCLE FINAL_CONTEXT_PASS` 뒤 `TRANSITION_DONE action=OPEN_MANAGEMENT layer=MODAL screen=MANAGEMENT`와 `OWNER_INVARIANT_OK ... modalCount=2`를 확인했다. 네이티브 상태 점검과 등록된 Navigate 경로이며 스크린샷의 작은 글자를 판독한 결과가 아니다.
+- 이번 작업 전후 네이티브 DataStorage 호출 지점은 96개이고 클래스·메서드·API 목록도 동일했다. 실제 네이티브 크레딧 창 전체를 비교한 결과는 아니다.
+
+### 남는 전역 검사와 한계
+
+전체 release audit는 마지막 실행에서 595건으로 실패했다(역할·클래스/메서드 예산·로케일 등). 현재 직접 SCC·상호 참조·전체 소유자 전달·포트 목록은 모두 0이며, 이 결과를 전역 출시 감사 통과로 확대하지 않는다. 기존 DataStorage 래칫은 기준선 92지점에 대해 현재 96지점이라 실패한다. 추가 지점은 이번 순환 작업 시작 전에도 있었으며, 기준선을 올리지 않았다.
+
+동맹 기부 회귀의 저장 실패는 작업 전 소스와 하네스로도 `DONATION_DEBIT_SAVE_FAILED`가 재현됐다. 전체 exploration_journal_regression의 별도 Footprint 케이스와 공유 보스 시계 일부 케이스도 전부 통과하지 못했으므로 위 통과 목록의 범위와 구분한다. 전체 몬스터 네이티브 QA의 완료 로그는 확보하지 못했으며 작성 효과 실행은 호스트 회귀 결과다. 이번 UI 검증에서는 잘못된 getter 이름을 쓴 첫 점검과 다른 검증이 화면 소유권을 바꾼 관찰에 assertion이 발생했고, 이를 제품 런타임 오류로 오인하거나 마지막 통과 실행에 섞지 않았다. 최종 합성 효과·컨텍스트·Navigate 실행 이후 새 Error는 없었다.
+
+임시 조사 소스·전체 로그·원본 백업은 시스템 임시 폴더에 보관했다. Archive는 수정하지 않았다. 구조 문서는 Architecture_Guide와 GDD 부록 08·14·17·18의 구현 소유권 설명을 함께 최신화했다. 게임 규칙·저장 스키마·네이티브 플랫폼 책임은 변경하지 않았다.

@@ -2105,7 +2105,8 @@ SpawnByModelId parent는 nil이 아니다.
 
 | leaf | 책임 |
 |---|---|
-| `PlacementCombatGridLogic` | 56칸 좌표·실제 rangeCells·점유·양 팀 접근 경로 |
+| `CombatGridGeometryLogic` | 56칸 좌표·육각 거리·인접 칸 공통 계산 |
+| `PlacementCombatGridLogic` | 실제 rangeCells·점유·양 팀 접근 경로·확정 이동 후크 |
 | `PlacementCombatPresenterLogic` | 배치 준비·시작 요청, 보드 배우·HP/MP·드롭·공격 cue 표시와 종료 정리 |
 | `PlacementCombatManaLogic` | 아군 MP 충전·전량 소비·시험용 MANA_SKILL cue. 실제 추가 피해는 미구현 |
 | `CombatDropPresentationLogic` | 기존 몬스터 드롭·보상 증가량을 DEATH cue에 연결하는 서버 표시 메타데이터, 지급·RNG 변경 없음 |

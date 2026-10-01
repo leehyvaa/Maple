@@ -270,7 +270,7 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 
 ### 배치 좌표 계약
 
-`PlacementCombatGridLogic`의 56칸 육각 좌표가 서버·보드 공통 기준입니다. `CELL_MOVE`는 정확히 한 칸의 확정 이동이며 클라이언트는 해당 칸 중앙으로 이동시킵니다. 칸 이동은 점유 근거이므로 연출 강등 대상에 넣지 않습니다. 기본 아군·몬스터 이동 간격은 `AI_DECISION_INTERVAL_MS`이며 감속 상태만 간격을 늘립니다. 아군의 공격 사거리는 미장착 1칸 + 장비 `rangeBonusCells`입니다. `EquipmentCatalogLogic → PlayerInventorySupportLogic → equipmentBonuses → HeadlessCombatUnitTargetLogic → rangeCells → SPAWN cue`로 전달되며, 일반 공격의 이동 중단·대상 후보·타격 판정은 같은 칸 수를 사용합니다. 보드 위 적 대상 `ApplyEffect`도 현재 시전자의 `rangeCells`를 상한으로 육각 거리를 검사합니다. 효과 자체의 대상 규칙·조건 검사는 별도로 유지합니다.
+`CombatGridGeometryLogic`의 56칸 육각 좌표·거리·인접 칸이 서버·보드 공통 기준이며, `PlacementCombatGridLogic`은 점유·이동·접근 경로를 소유합니다. `CELL_MOVE`는 정확히 한 칸의 확정 이동이며 클라이언트는 해당 칸 중앙으로 이동시킵니다. 칸 이동은 점유 근거이므로 연출 강등 대상에 넣지 않습니다. 기본 아군·몬스터 이동 간격은 `AI_DECISION_INTERVAL_MS`이며 감속 상태만 간격을 늘립니다. 아군의 공격 사거리는 미장착 1칸 + 장비 `rangeBonusCells`입니다. `EquipmentCatalogLogic → PlayerInventorySupportLogic → equipmentBonuses → HeadlessCombatUnitTargetLogic → rangeCells → SPAWN cue`로 전달되며, 일반 공격의 이동 중단·대상 후보·타격 판정은 같은 칸 수를 사용합니다. 보드 위 적 대상 `ApplyEffect`도 현재 시전자의 `rangeCells`를 상한으로 육각 거리를 검사합니다. 효과 자체의 대상 규칙·조건 검사는 별도로 유지합니다.
 
 셀 ID는 위에서부터 행마다 왼쪽→오른쪽으로 1~56, 행·열 인덱스는 0부터 시작한다. 홀수 행을 오른쪽으로 이동시킨 육각 보드에서 `gridQ = column - floor(row / 2)`, `gridR = row`로 거리를 계산한다. `positionMilli`는 기존 소비자 호환 필드이며 1차원 거리를 현재 전투 판정에 사용하지 않는다. 기본 아군은 19·27·35(추가 슬롯 11·43), 적 기본 목록은 22·30·38·14·46이다.
 

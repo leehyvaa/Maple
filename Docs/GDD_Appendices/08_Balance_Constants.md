@@ -525,7 +525,7 @@ DAILY_ECONOMY_TARGETS
 
 ## 기존 평지 전투 데이터 소스 (배치 공간에는 미사용)
 
-현재 배치 공간은 `PlacementCombatGridLogic`의 56칸·무기별 사거리(미장착 1칸 + `rangeBonusCells`)를 사용합니다. 아래 x축 스폰·reach·이동 보간·후퇴 키는 호환 데이터로 남아 있으나 새 전투의 위치나 사거리를 결정하지 않습니다. 피해·스킬·HP·효과·cue 예산 관련 수치는 계속 사용합니다. 몬스터의 기본 한 칸 이동 간격은 `AI_DECISION_INTERVAL_MS=500`입니다.
+현재 배치 공간은 `CombatGridGeometryLogic`의 56칸 좌표와 `PlacementCombatGridLogic`의 이동·무기별 사거리(미장착 1칸 + `rangeBonusCells`)를 사용합니다. 아래 x축 스폰·reach·이동 보간·후퇴 키는 호환 데이터로 남아 있으나 새 전투의 위치나 사거리를 결정하지 않습니다. 피해·스킬·HP·효과·cue 예산 관련 수치는 계속 사용합니다. 몬스터의 기본 한 칸 이동 간격은 `AI_DECISION_INTERVAL_MS=500`입니다.
 
 | 데이터 | 주요 키 |
 |---|---|

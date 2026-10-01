@@ -1,12 +1,20 @@
 # 런타임 UI 검증 — 원리와 실측 근거 (DungeonExplorers 전용)
 
-## 아이템 공통 등급 테두리 검증
+## 아이템 그리드 전용 등급 하단 띠 검증
 
-현재 아이템 표시는 아이콘 자식 `GradeFrame`의 얇고 둥근 LineGUIRenderer 테두리를 사용한다. `item_grade_frame_policy.cjs`는 창고·정비·탐험 가방·드래그·드롭·보상·상점·구매 확인·드롭 안내·마법 각인·원정대 이름 변경권의 8개 UI, 35개 원본 아이콘에 같은 입력 없는 구조를 구성한다. 동적 목록·드롭 복제는 원본의 자식 구조를 상속한다. 이전 하단 Shade 폴리곤은 제거하고 탐험 전용 ExplorationGradeStrip은 비활성화한다.
+최신 보정은 하단 여백을 2→6 UI 픽셀로 올리고 아래 두 모서리에 반지름 6 UI 픽셀과 1픽셀 가장자리 투명도 보정을 적용한다. 소모품·재료·스킬석 상세는 왼쪽 StorageGridPanel의 세로 중심·높이를 따르며 현재 -75·760이다. 사용 버튼은 ImageType.Simple로 그려 기존 Sliced 경계의 가로선 원인을 제거하고 패널 하단 16 UI 픽셀 여백을 유지한다.
 
-`item_grade_frame_client.lua`를 Maker client에 실행하여 등록된 `OPEN_WAREHOUSE`와 `OPEN_SHOP` 완료·소유권 로그를 확인했다. 창고 36개·상점 CASH 탭 6개의 활성 테두리는 32점의 닫힌 선이었으며, 실제 상품 버튼으로 연 구매 확인창에도 테두리가 표시됐다. 구매 취소 버튼으로 닫았으며 구매는 제출하지 않았다. 실제 가방 템플릿을 클라이언트에 잠시 복제해 작성된 ApplyInventoryCell로 5등급 팔레트·상급 마나석·수량·빈 셀 초기화를 검사한 뒤 복제를 제거했다. 실제 탐험 시작·보상 거래·아이템 사용을 검증한 것은 아니다. 공개 장비 외형 72종의 equipmentLevel과 클라이언트 등급 해석도 확인했다. 긍정 근거는 `ITEMFRAME_BAG nativeRenderer=true palette=5 emptyCleared=true`, `ITEMFRAME_CONFIRM borderVisible=true purchaseSubmitted=false`, `ITEMFRAME_DONE reason=PASS checks=5`이며 해당 최종 실행 로그 오류는 0이었다.
+최신 Maker 검증은 `item_grade_frame_client.lua`의 `nativeOnly=true` 모드에서 진행했다. 등록된 OPEN_WAREHOUSE·OPEN_SHOP 완료 뒤 native 복제 가방 셀에 5등급·빈 셀·크기 변경을 적용하고 `ITEMFRAME_SURFACE screen=NATIVE_BAG ... roundedBottom=true lifted=true fadeUp=true lightenUp=true`, `ITEMFRAME_DETAIL_LAYOUT aligned=true y=-75.0 height=760.0 buttonWholeImage=true bottomPadding=16`, `ITEMFRAME_DONE reason=PASS checks=4 nativeOnly=true`를 확인했다. 실제 사용·구매·게임 상태 변경은 실행하지 않았다. 상세에는 표시용 DTO를 사용했으므로 실제 계정 아이템 로드와 구매 확인창을 검증한 결과가 아니다. 이 UI 검사 시작 뒤 새 실행 오류는 없고 빌드 오류는 0(기존 경고 71)이다. 별도 시작 과정에서는 고유스킬 카탈로그 검증 오류와 row 타입 오류·RPC_APPLICATION_EXCEPTION 때문에 계정 로드가 실패했다. 전체 정상 플레이는 이 오류를 해결한 뒤 기본 모드로 다시 확인해야 한다. 화면의 육안 픽셀 검사도 수행하지 않았다.
 
-관련 Python 회귀 26개와 UIBuilder 구조·공개 장비 레벨 검사 2개, 시각 복구 재생성 검사·avatar motion 계약 검사가 통과했다. 전체 시각 데이터 생성기 `--check`는 기존 로케일 키 정렬 오류로 완료하지 못했다. 장비 레벨 72종의 원본 일치는 별도 회귀와 Maker로 확인했으며 전역 생성기 통과로 보고하지 않는다.
+최신 관련 검사 10개(등급 렌더러 5·대원 없는 창고 상세 실제 presenter 1·UIBuilder 구조/공개 장비 레벨/상세 패널 3·시각 재생성 1)가 통과했다. 확장 owned_item_catalog_visibility_regression 전체 실행에서는 변경 범위 밖의 늦은 숙련 사용 응답 테스트가 새 HandleChildSkillMutationResult 포트 누락으로 실패했으며, 이를 관련 UI 통과 결과에 포함하지 않는다.
+
+현재 등급 하단 띠는 창고·장비 선택·탐험 가방·마법 각인 장비/주문서 선택·우편 아이템 첨부의 4개 UI, 14개 그리드 원본 셀에만 구성한다. 상점 전체·상세·툴팁·장착 슬롯·보상 행·드래그·전투 드롭·구매 확인·이름 변경권 단일 표시는 제외한다. 셀 좌우에 2 UI 픽셀·아래쪽에 6 UI 픽셀 여백을 두고 높이의 약 15.33%를 정수 픽셀로 반올림한 수평 하단 띠를 슬롯 자체 PixelGUIRenderer로 그린다. 아래 ⅓은 등급색·알파 0.96, 위 ⅔는 smoothstep 투명도 감소와 최대 70% 밝게 보정하며 맨 위 행은 투명하다. 아래 두 모서리는 반지름 6 UI 픽셀과 1픽셀 투명도 보정으로 다듬으며, 위·좌우 테두리와 과거 다각형 윤곽은 사용하지 않는다. 2026-09-15 커밋 62b675e6의 그라데이션을 현재 사각형 셀에 적용했다. 캔버스는 UI 픽셀당 한 픽셀이고 축별 최대 크기는 256픽셀이며 같은 등급·크기는 다시 그리지 않는다. 원본 아이콘은 틴트하지 않고 테두리는 입력을 받지 않는다. 이전 LineGUIRenderer와 단일 아이콘 GradeSlot은 삭제했다.
+
+수정 전 선 렌더러의 좌표·두께 로그는 실제 픽셀 가시성의 증거가 아니었다. 중첩 폴리곤 시도에서는 비활성 원본의 도형 자식이 런타임과 Maker 저장 결과에서 누락되는 것을 확인해, 자식이 필요 없는 직접 픽셀 렌더러로 교체했다. 잘못된 중간 클라이언트 픽스처 실행 오류는 캡처한 뒤 수정했고 최종 결과로 보고하지 않는다.
+
+이전 직각 하단 그라데이션 버전 검증에서는 `tools/msw/fixtures/item_grade_frame_client.lua`를 client에서 실행했다. 등록된 OPEN_WAREHOUSE·OPEN_SHOP 전환 완료 및 해당 PROGRESSIVE_FILL_DONE을 확인한 뒤 `ITEMFRAME_SURFACE screen=WAREHOUSE visible=35 gridOnly=true bottomOnly=true rectangular=true fadeUp=true lightenUp=true`, `ITEMFRAME_BAG nativeRenderer=true palette=5 emptyCleared=true iconIndependent=true slotResize=true`, `ITEMFRAME_DETAILS gridOnly=true equipmentExcluded=true growthExcluded=true`, `ITEMFRAME_SHOP borderAbsent=true cards=6 entireShopExcluded=true`, `ITEMFRAME_CONFIRM borderAbsent=true purchaseSubmitted=false`, `ITEMFRAME_DONE reason=PASS checks=5`를 확인했다. 실제 PixelGUIRenderer.GetPixel로 하단 색상·위로 감소하는 투명도·밝기 증가·수평 행의 일정한 투명도를 검사하고, RectSize와 anchoredPosition으로 셀 하단에만 띠가 놓이는지 확인했다. 가방은 native 복제 셀을 검사 후 제거했으며 공개 장비 레벨 72종도 클라이언트에서 확인했다. 탐험 시작·아이템 사용·구매를 실행하지 않았다. 해당 실행 로그 오류와 Maker 빌드 오류는 0이었으며 기존 빌드 경고는 71개였다. 화면의 육안 픽셀 검사를 수행한 결과와 구분한다.
+
+관련 Python 회귀 37개와 UIBuilder 구조·공개 장비 레벨 검사 2개가 통과했다. 직각 사각형 버전 변경 뒤 영향받는 등급·가방·우편 21개와 UIBuilder 2개를 재실행해 통과했고 시각 복구 재생성 검사도 통과했다. 최종 하단 그라데이션 변경 후 실제 등급 렌더러 5개 회귀·UIBuilder 2개·시각 복구 재생성 검사를 다시 통과했다. Maker 종료 후 UIBuilder로 원본 템플릿의 하단 띠 위치·높이를 다시 저장하고 구조 검사를 수행한다. 전체 시각 데이터 생성기의 기존 로케일 키 정렬 오류는 이 작업의 검증 통과로 포함하지 않는다.
 
 > **이 문서는 `AGENTS.md`의 "PROJECT RULE — 런타임 UI 검증은 Navigate 경로로만" 절에서
 > 분리된 원리·근거 부분이다.**

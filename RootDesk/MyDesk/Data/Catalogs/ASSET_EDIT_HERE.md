@@ -39,7 +39,7 @@
 | 장비 외형과 인벤토리 아이콘 | `EquipmentVisualData.csv` |
 | 에너지 아이콘 | 공용 `PresentationAssetData.csv`·`PresentationAssetVariantData.csv`의 `UI.RESOURCE.ENERGY`와 `ui/HeadquartersUI.ui`의 `EnergyIcon`에 RUID `46964fa55d514bc0a76cec36bacfa6f7`를 UIBuilder로 적용. 원본은 `SourceAssets/UI/Common/Currency/energy-icon.png`; Maker의 Import Image로 등록한 금빛 결정 번개 이미지 |
 | 차원결정 아이콘 | 26번 샘플 `SourceAssets/t/26_tilt_mild.png`; 적용 원본·그룹 `D3vBO` RUID는 `SourceAssets/UI/Shop/DimensionCrystal/manifest.json`에 기록한다. `GrowthItemCatalogData.csv`의 `dimension_crystal.iconImageRuid`와 `LeagueRewardChestData`·`PresentationAssetData`·`PresentationAssetVariantData`가 공용 RUID를 사용한다. 적용 PNG는 `SourceAssets/UI/Shop/DimensionCrystal/dimension-crystal-icon-26.png`; 본부·상점 편집 미리보기의 `DimensionCrystalIcon`도 UIBuilder로 같은 RUID에 맞춘다 |
-| 성장 아이템 아이콘 | `GrowthItemCatalogData.csv`. 숙련의 돌과 각성석의 전용 생성 아이콘은 유지합니다. 등급 테두리는 이미지에 굽지 않고 아이콘 자식 `GradeFrame`의 LineGUIRenderer로 그립니다. 32점의 닫힌 둥근 네 면·1~2px 선·투명한 가운데를 사용하며 아이콘을 틴트하지 않습니다. 색상은 `ItemGradePresentationLogic`, 생성은 `item_grade_frame_policy.cjs`, 재료·소비 아이템 등급은 `visualGrade`가 소유합니다 |
+| 성장 아이템 아이콘 | `GrowthItemCatalogData.csv`. 숙련의 돌과 각성석의 전용 생성 아이콘은 유지합니다. 등급 하단 띠는 이미지에 굽지 않고 실제 아이템 그리드의 `GradeFrame`에 슬롯 자체의 PixelGUIRenderer로 현재 셀에 맞게 아래 두 모서리를 둥글게 다듬은 수평 하단 띠를 그립니다. 아래 ⅓은 등급색·알파 0.96을 유지하고 위 ⅔는 밝아지면서 투명해집니다. 중첩된 도형 자식 엔티티를 사용하지 않습니다. 좌우 2px·아래 6px 여백과 아래 두 모서리의 반지름 6px 곡선을 사용하며 셀 높이의 약 15.33%를 반올림한 띠를 사용하며 상점 전체·상세·툴팁·확인·보상 행·드래그·드롭 단일 표시는 제외합니다. 아이콘 원본 크기 맞춤과 분리하며 아이콘을 틴트하지 않습니다. 색상은 `ItemGradePresentationLogic`, 생성은 `item_grade_frame_policy.cjs`, 재료·소비 아이템 등급은 `visualGrade`가 소유합니다 |
 | 현재 몬스터·장착 스킬 수치·쿨다운 | `MonsterSkillData.csv` |
 | 일반 고유스킬 단계별 수치 | `UniqueSkillEvolutionData.csv` |
 | 구형 직업 기본 스킬·명시 입력의 호환 타이밍 | `CombatSkillData.csv` (현재 장착 소대에 미장착 액티브를 추가하지 않음) |
@@ -324,6 +324,6 @@ UI.DISPATCH_CHOICE.DISABLED는 비개방 변이 던전의 회색 버튼 표면�
 
 두 충전 버튼의 ColorTint 설정은 ColorMultiplier=1과 알파가 0보다 큰 선택색을 유지한다. 리그 버튼의 누락 필드가 0으로 직렬화돼 아이콘이 사라지던 설정을 공용 UIBuilder 및 원본 레이아웃 빌더에서 보정했다.
 
-공개 아이템 표시 등급: `EquipmentVisualData.equipmentLevel`은 `EquipmentCatalogData.level`과 같아야 합니다. 서버 전용 장비 카탈로그를 클라이언트에서 조회하지 않고 이 공개 외형 값으로 장비 테두리 등급을 계산합니다. `generate_phase10_locale_visual_data.cjs`와 `item_grade_frames.test.cjs`가 두 값의 일치를 검사합니다. 새 아이템 표시 UI는 프로젝트 UIBuilder의 `item_grade_frame_policy.cjs` 대상에 등록하고, 표시 시 `ItemGradePresentationLogic.ApplyItemStripe`로 등급을 지정하며 빈 항목에는 빈 ID를 전달합니다.
+공개 아이템 표시 등급: `EquipmentVisualData.equipmentLevel`은 `EquipmentCatalogData.level`과 같아야 합니다. 서버 전용 장비 카탈로그를 클라이언트에서 조회하지 않고 이 공개 외형 값으로 장비 테두리 등급을 계산합니다. `generate_phase10_locale_visual_data.cjs`와 `item_grade_frames.test.cjs`가 두 값의 일치를 검사합니다. 새 아이템 표시 UI는 상점을 제외한 여러 아이템의 그리드일 때만 프로젝트 UIBuilder의 `item_grade_frame_policy.cjs` 대상에 등록하고, 표시 시 `ItemGradePresentationLogic.ApplyItemStripe`로 등급을 지정하며 빈 항목에는 빈 ID를 전달합니다.
 
-충전 + 아이콘은 에너지·리그 모두 40×40 기준 크기와 동일한 ColorTint 상태를 사용한다. 비활성 상태도 불투명 흰색이며, 공용 눌림 피드백만 회색이다. 화면 배율·부모 체인 차이는 `MatchHomeRechargeButtons`가 보정한다.
+충전 + 아이콘은 에너지·리그 모두 40×40 기준 크기와 동일한 ColorTint 상태를 사용한다. 비활성 상태도 불투명 흰색이며, 공용 눌림 피드백만 회색이다. 리그 충전 버튼은 ResizeTree의 가로 확장 대상에서 제외하고 균등 배율 (1,1,1)을 사용해 원형을 유지한다.

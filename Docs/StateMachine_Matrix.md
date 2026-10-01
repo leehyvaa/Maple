@@ -87,7 +87,7 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 | MANAGEMENT / MEMBER_DETAIL | '스킬 관리' 버튼 클릭 (`OPEN_CHARACTER_SKILLS`) | 캐릭터 ID 유효 | 부모 화면 유지, `SkillLoadoutUI` 팝업 표시, 슬롯 1~5 및 고유 스킬, 보유 스킬석 투영 | SKILL_LOADOUT_POPUP |
 | NODE (전투 배치 준비) | 출전 대원 짧은 탭 (`OPEN_CHARACTER_SKILLS`) | 배치 준비 중, 전투 미시작 | 전투 시작 차단, 대원 스킬 및 슬롯 조회 팝업 표시 (전투 준비 중에는 확인 전용) | SKILL_LOADOUT_POPUP |
 | SKILL_LOADOUT_POPUP | 일반 슬롯 및 스킬석 선택 후 [적용] 클릭 | 본부 정비 중, 슬롯 규칙 만족 | 재고·캐릭터 예상 버전을 포함한 `RequestUseSkillStone` 요청, 스킬석 1개 소모, 교체 확인의 예상 돌 개수 표시, 슬롯 스킬 교체·숙련의 돌 환급과 실제 지급량 표시 | SKILL_LOADOUT_POPUP |
-| SKILL_LOADOUT_POPUP | 고유 슬롯에서 해금 스킬 선택 후 [적용] 클릭 | 본부 정비(정비 갤러리·대원 상세), 출전·시설 작업 잠금 아님 | `RequestEquipUniqueSkill` 요청, 비용 없이 장착 단계 갱신, 스킬석 미소모 | SKILL_LOADOUT_POPUP |
+| SKILL_LOADOUT_POPUP | 고유 슬롯에서 해금 스킬 선택 후 [적용] 클릭 | 본부 정비(정비 갤러리·대원 상세), 출전·시설 작업 잠금 아님, 5번 슬롯의 실제 차수와 중복 아님(구형 전승 ID·전수 차수 포함) | `RequestEquipUniqueSkill` 요청, `ValidateDedicatedSelection`으로 같은 정책 재검사, 비용 없이 장착 단계 갱신, 스킬석 미소모 | SKILL_LOADOUT_POPUP |
 | SKILL_LOADOUT_POPUP | 5번 슬롯에서 보유 고유스킬 선택 후 확정 | 4차 승급, 본부 정비, 출전·시설 작업 잠금 아님, 동일 스킬 중복 아님 | `RequestEquipFifthSlotUniqueSkill` 요청, 무료 장착, 실제 교체만 숙련도 1·경험치 0으로 초기화, 예상/실제 숙련의 돌 개수 표시 및 원자 저장; 같은 스킬은 숙련도 유지·환급 없음 | SKILL_LOADOUT_POPUP |
 | SKILL_LOADOUT_POPUP | 닫기 / ESC / 부모 화면 이탈 | 항상 | 팝업 닫기 및 핸들러 해제, 부모 화면 복귀 | 부모 화면 (MANAGEMENT / NODE) |
 
@@ -96,6 +96,10 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 숙련의 돌 사용 요청의 잘못된 배분 행은 `요청 크기 검사 통과 → fingerprint 입력 거절(MASTERY_SPEND_INVALID) → 무차감 실패 응답`으로 종료한다. 이 입력 때문에 계정이 저장 차단 상태로 전환하지 않는다. 정상 사용·완료 요청 재전송은 기존 원자 저장·영수증 경로를 따른다.
 
 숙련의 돌 완료 요청은 `인증된 업무 실행 → 완료 영수증·동결 인자 확인 → 무차감 성공 또는 REQUEST_CONFLICT`로 끝난다. 완료 뒤 대원의 탐험 잠금·은퇴·제거는 기존 성공을 실패로 바꾸지 않는다. 영수증이 없으면 기존 대원 상태·버전·배분 검증과 원자 저장을 거친다.
+
+스킬북의 비표준 슬롯 키는 `요청 크기 검사 → SlotIndex 형식/안전 정수 검사 → SKILL_SLOT_INVALID`로 종료하며 스킬북·슬롯·숙련도를 변경하지 않는다. 표준 키는 이후 기존 슬롯 해금·종류·등급·중복·개수 제한을 검사한다. 숙련도 소비도 PlanStoneSpend에서 정식 슬롯 키·안전 정수·최대 슬롯 범위를 확인하고 잘못된 키는 MASTERY_SPEND_INVALID로 무소비 종료한다. 과거 완료 영수증의 동일 요청은 이 검사 전에 무변경 성공으로 처리한다.
+
+전승 고유스킬 선택은 `후보 확인 → 해금 확인 → 실제 차수 종류/액티브 개수 검사 → 중복 확인 → 교체·숙련도 환급` 순서다. 혼합 고유스킬을 패시브 전용 슬롯에 요청하면 `ACTIVE_SLOT_RESTRICTED`, 전체 액티브 상한을 넘기면 `ACTIVE_SKILL_LIMIT`로 끝나며 미결 선택·슬롯·숙련도·환급을 변경하지 않는다. 구형 계통 ID의 장착 수 계산은 저장된 `inheritedLevel`을 사용한다. 교관 후보 제외·보조제 자격·슬롯 중복·숙련도 유지 여부도 실제 차수로 비교한다. 같은 ID의 다른 차수는 교체·환급하고 같은 차수의 구형/정확한 ID는 숙련도를 보존한다. 5번 슬롯의 보유 고유스킬 재선택도 이 기준을 적용하며 같은 실제 차수에서는 변경·환급 저장을 실행하지 않는다. 후보명·기존 슬롯명·교체 확인명도 각각의 실제 차수를 사용한다. 스킬석 사용 후 ValidateLoadout 진단은 정상 INHERITED 고유스킬을 인식하고 차수 중복·슬롯 해금·종류 제한을 검사한다.
 
 ## Promotion Personality Comparison Flow
 
@@ -388,6 +392,12 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 | 이전 세대 조회 중 | 종료 후 지연 응답 | 세대 불일치 | 카탈로그·타이머를 갱신하지 않고 반환 | 종료/새 세션 상태 유지 |
 
 ## 배치 전투 상태 전이 (2026-09-07)
+
+상태 제한의 공통 판정은 `CombatStatusLogic:CanMove`·`CanAttack`·`CanUseSkill`이다. 기절은 모든 행동을 막고, 속박은 자발적 이동만 막으며, 마나봉인은 스킬만 막는다. 일반 상태·스탯 보정·몬스터 표식은 같은 관리자에서 교체·만료·해제하고, 고유스킬의 독·둔화 등은 `UniqueSkillStatusAdapterLogic`이 수명·종류·보정을 연결한다. 기존 이벤트 상태의 전투 진입 수명과 예약 DOT의 마지막 틱 처리 순서는 유지한다.
+
+상태 행 조회/순회는 `CombatStatusLogic.Get`·`Bucket`을 사용한다. `RegisterTarget`은 스택 추가·수확·둔화·종류 조회 시 수신자만 갱신하며 다른 대상의 상태 인덱스를 교체하지 않는다. 시간 경과·이동·시전자 사망 때는 전체 갱신으로 만료 및 장판 출입을 반영한다. 고유 시전 선택/조건 → 마나 지불 → 시전 효과 → 행동 후 훅 → RECOVERY 순서는 등록 함수로 나누어도 유지한다. 효과 필드 검증은 전투 진입 전 Catalog 단계에서 실행한다.
+
+냉기 빙결의 종료 전이는 `sourceId`·`sourceSkillId`·`statusInstanceId`가 모두 일치할 때만 상태 행을 제거한다. 동일 시전자의 다른 냉기 스킬이 적용한 기절 또는 일반 기절로 교체되었으면 이전 스킬의 빙결 파괴/사망 정리는 그 행을 유지한다. 고유 초기화·방어·사망·다음 처리 시각은 `UniqueSkillLifecycleLogic`, 공격 시작/온힛·DOT/낙인·장판 종료는 각 등록 훅으로 전이하며 기존 순서를 보존한다.
 
 `HeadlessCombatActionLogic`의 기절·선딜·피해 해결·회복·쿨타임은 유지합니다. 적이 자신의 `rangeCells` 밖에 있으면 PARTY와 MONSTER 모두 `PlacementCombatGridLogic.Approach`로 빈 칸을 한 칸씩 이동합니다. 사거리 안에 도달하면 멈추며 자동 후퇴는 하지 않습니다. 수동 몬스터 전투는 입장 → `PREPARING`(대원을 드래그해 왼쪽 28칸에 배치, 점유 칸은 자리 교환) → `START_COMBAT`(최종 배치 검증 및 서버 계산) → 리플레이 순서입니다. 준비 상태에서는 전투 계산·재생 타이머를 시작하지 않습니다. 드래그는 단일 TouchId를 잡고 놓을 때만 배치를 확정하며, 영역 밖은 복귀합니다. 드래그 중에는 시작 요청을 막고 짧은 탭만 스킬 조회로 연결합니다. 화면 이탈·재생 시작은 잡기와 착지 표시를 정리합니다. 클라이언트 `StartPending` 또는 `PlacementCombatPresenterLogic.Active` 동안 재배치를 잠그며 END에서 기존 결과 전환을 예약하고 Release/OnEndPlay에서 표시 타이머를 전부 해제합니다. 전투 동작은 `motionKind`(ATTACK/SKILL)로 보호하고 `pendingMotion` 하나를 스킬 우선으로 예약합니다. 엔진 종료 신호 또는 신호 누락 복구 제한에 도달하면 예약 동작으로 전환하며, 예약이 없으면 현재 이동·대기로 복귀합니다. 사망·Stop/OnEndPlay에서는 예약 동작과 아바타·몬스터 재생 이벤트 연결도 해제합니다.
 
@@ -750,4 +760,4 @@ SUPPORT_INBOX의 문의 선택 → 선택 ID/구매 ID 입력 → CASE 생성 �
 
 SKILL_LOADOUT_POPUP의 최신 조회에서 대원이 사라지거나 snapshot 해석이 실패하면 이전 대원·슬롯·후보·선택·확인을 제거한 읽기 불가 상태로 전환한다. snapshot 미수용 응답에는 저장 완료/환급 표시를 하지 않는다. VERSION_CONFLICT 재조회 대기는 RPC 전에 적용 비활성 상태를 표시한다.
 
-아이템 등급 표시는 서버 게임 상태를 바꾸지 않습니다. 셀 표시·재사용 시 `아이템 ID/장비 레벨 → 공통 등급 → 아이콘 자식 GradeFrame 표시·색상 갱신`, 빈 셀 시 `GradeFrame 숨김`을 수행합니다. 드래그·드롭 복제도 같은 표시 경계를 사용하며 테두리는 입력을 받지 않습니다.
+아이템 등급 표시는 서버 게임 상태를 바꾸지 않습니다. 셀 표시·재사용 시 `아이템 ID/장비 레벨 → 공통 등급 → 슬롯·그리드 자식 GradeFrame 표시·그라데이션 갱신`, 빈 셀 시 `GradeFrame 숨김`을 수행합니다. 여러 아이템의 그리드 셀만 대상이며 상점 전체·상세·툴팁·확인·드래그·드롭에는 테두리를 생성하지 않습니다. 우편 첨부는 알려진 아이템만 표시하고 화폐·미확인 ID는 숨깁니다. 테두리는 입력을 받지 않습니다.

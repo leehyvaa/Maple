@@ -199,7 +199,7 @@
 | 라이벌 소대 | `APPROACH_CHOICE` 접근·대치와 공격 선택 이후 `RIVAL_REPLAY`로 서버 계산. 몬스터 배치 준비는 거치지 않음 |
 | 자동 탐험·저장 기록 | 계산된 결과와 cue를 준비 입력 없이 재생 |
 
-교전 판정은 `PlacementCombatGridLogic`의 56칸 육각 보드를 기준으로 합니다. 기존 1차원 `PARTY_SPAWN_X_*`·`MONSTER_CENTER_X`나 대치 연출 좌표가 현재 전투 사거리·승패를 결정하지 않습니다. 초기 위치와 이동은 서버 `SPAWN.cell`·`CELL_MOVE`가 정본입니다. 플레이 규칙은 [부록 10 §6.10](10_Dungeon_Exploration_Details.md#610-전투-시스템-서버-육각-칸-판정--클라이언트-보드-재생), 요청·재생 계약은 [부록 17](17_Runtime_Implementation_Contract.md)을 따릅니다.
+교전 판정은 `CombatGridGeometryLogic`의 56칸 육각 보드를 기준으로 하며 `PlacementCombatGridLogic`이 점유·이동 경로를 처리합니다. 기존 1차원 `PARTY_SPAWN_X_*`·`MONSTER_CENTER_X`나 대치 연출 좌표가 현재 전투 사거리·승패를 결정하지 않습니다. 초기 위치와 이동은 서버 `SPAWN.cell`·`CELL_MOVE`가 정본입니다. 플레이 규칙은 [부록 10 §6.10](10_Dungeon_Exploration_Details.md#610-전투-시스템-서버-육각-칸-판정--클라이언트-보드-재생), 요청·재생 계약은 [부록 17](17_Runtime_Implementation_Contract.md)을 따릅니다.
 
 ---
 
