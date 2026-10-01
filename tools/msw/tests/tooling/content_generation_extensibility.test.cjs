@@ -100,8 +100,12 @@ assert.throws(() => validateMonsterSkillIdentity(
 ), /Duplicate/);
 assert.throws(() => validateMonsterSkillIdentity(
   [{ monsterId: "mon_a" }, { monsterId: "mon_c" }],
-  [{ monsterId: "mon_a", skillId: "skill_monster_mon_a" }, { monsterId: "mon_b", skillId: "skill_monster_mon_b" }],
+  [{ monsterId: "mon_a", skillId: "skill_monster_mon_a" }],
 ), /Missing representative skill/);
+assert.throws(() => validateMonsterSkillIdentity(
+  [{ monsterId: "mon_a" }],
+  [{ monsterId: "mon_b", skillId: "skill_monster_mon_b" }],
+), /Skill without monster definition/);
 const extraMonsters = [
   { monsterId: "mon_a" }, { monsterId: "mon_b" }, { monsterId: "mon_c" }, { monsterId: "mon_d" },
 ];

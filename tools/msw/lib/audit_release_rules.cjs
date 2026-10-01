@@ -26,6 +26,7 @@ const classBudgets = Object.freeze({
   CODEC:{lines:450,methods:20},UTIL:{lines:250,methods:20},UISHELL:{lines:250,methods:20},
   // Composition roots (dependency-cycle plan 2026-09-27) keep the shell budget; the role must not become a budget escape.
   UI_COMPOSITION:{lines:250,methods:20},BRIDGE_COMPOSITION:{lines:250,methods:20},
+  SERVER_COMPOSITION:{lines:250,methods:20},
 });
 
 const classBudgetOverrides = Object.freeze({
@@ -159,6 +160,15 @@ function presentationReferencesFromMlua(text, localizedKeys) {
   }
   for (const match of text.matchAll(/["'](ui\.[a-z0-9_.-]+)["']/gi)) {
     if (localizedKeys.has(match[1])) references.add(match[1]);
+  }
+  // Generated preview data stores explicit locale:<key> values and the recursive resolver
+  // consumes that prefix. Credit encoded references only when the matching resolver exists.
+  if (/method\s+table\s+ResolveLocaleReferences\(table\s+values\)/.test(text)
+      && /string\.sub\(value,\s*1,\s*7\)\s*==\s*"locale:"/.test(text)
+      && /_PresentationCopyCatalogLogic:Text\(string\.sub\(value,\s*8\)\)/.test(text)) {
+    for (const match of text.matchAll(/"locale:(ui\.[a-z0-9_.-]+)"/gi)) {
+      if (localizedKeys.has(match[1])) references.add(match[1]);
+    }
   }
   // Screen-local copy helpers such as `method string T(string key) return _PresentationCopyCatalogLogic:Text("ui.facility.clinic." .. key)`
   // are the project's standard way to address a key family. A literal call `self:T("available")` is a

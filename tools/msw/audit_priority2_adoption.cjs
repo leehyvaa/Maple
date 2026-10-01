@@ -113,7 +113,7 @@ if (!outbox.includes("method boolean Stage") || !outbox.includes("GameplayFactOu
   || !outbox.includes("if _ObjectiveProgressLogic:ApplyFactRecord")) failures.push("OUTBOX_ATOMIC_PROJECTION_MISSING");
 for (const relative of [
   "RootDesk/MyDesk/Skill/Application/SkillEquipmentApplicationLogic.mlua",
-  "RootDesk/MyDesk/Exploration/Application/ExplorationSettlementApplicationLogic.mlua"
+  "RootDesk/MyDesk/Exploration/Application/ExplorationSettlementServiceLogic.mlua"
 ]) {
   const text = read(relative);
   if (!text.includes("GameplayFactOutboxComponent") || !text.includes("GameplayFactOutboxLogic:Stage")) failures.push(`OUTBOX_UOW_PARTICIPANT_MISSING:${relative}`);
@@ -168,7 +168,11 @@ const mailboxUi = read("RootDesk/MyDesk/Market/UI/MailboxUILogic.mlua");
 if (!mailboxUi.includes("RequestGeneration") || !mailboxUi.includes("STALE_SOURCE_IGNORED")
   || !mailboxUi.includes("STALE_REQUEST_IGNORED")) failures.push("MAILBOX_ASYNC_GUARD_MISSING");
 const marketBridge = read("RootDesk/MyDesk/Shared/Networking/GameRequestBridgeMarketLogic.mlua");
-if (!marketBridge.includes('payload.source = "MARKET"') || !marketBridge.includes("payload.requestId = requestId")) failures.push("MARKET_MAIL_CORRELATION_MISSING");
+const requestSupport = read("RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSupportLogic.mlua");
+if (!marketBridge.includes(':DispatchRead(s, "GetMarketMailbox", userId, requestId,')
+  || !requestSupport.includes('self:StampMailboxResponse(result, requestId,')
+  || !requestSupport.includes('"GetMarketMailbox" or operation == "ReadMarketMail") and "MARKET" or "GENERAL"')
+  || !requestSupport.includes('self:JsonString(requestId)') || !requestSupport.includes('self:JsonString(source)')) failures.push("MARKET_MAIL_CORRELATION_MISSING");
 
 const dbManager = read("RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua");
 if (!outbox.includes(":day:") || !outbox.includes("OnAccountLogin")) failures.push("LOGIN_FACT_NOT_DAILY_IDEMPOTENT");
@@ -186,7 +190,7 @@ const operatorCommand = read("RootDesk/MyDesk/Operator/Application/OperatorComma
 if (!operatorCommand.includes("BuildAuditTarget") || !operatorCommand.includes("requiredCapability")) failures.push("OPERATOR_CAPABILITY_OR_REDACTION_MISSING");
 if (!operatorCommand.includes("ServerHandlers") || operatorCommand.includes('keyword == "notice"')) failures.push("OPERATOR_HANDLER_REGISTRY_MISSING");
 const operatorAudit = read("RootDesk/MyDesk/Operator/Storage/OperatorAuditStorageLogic.mlua");
-if (!operatorAudit.includes("MaxRecordsPerDay") || !operatorAudit.includes("ReserveOperatorAuditSequence") || !adapter.includes("IncreaseAndWait") || !operatorAudit.includes("SetOnce")
+if (!operatorAudit.includes("OPS_AUDIT_RECORDS_PER_DAY_MAX") || !operatorAudit.includes("ReserveOperatorAuditSequence") || !adapter.includes("IncreaseAndWait") || !operatorAudit.includes("SetOnce")
   || !operatorAudit.includes("method string DayKey") || operatorAudit.includes("table.remove(data.records, 1)")) failures.push("OPERATOR_AUDIT_NOT_DURABLE_PARTITIONED");
 const operatorConsole = read("RootDesk/MyDesk/Operator/UI/OperatorCommandConsoleUILogic.mlua");
 if (!operatorConsole.includes("CandidateDebounceRemaining") || !operatorConsole.includes("CandidateRequestId")

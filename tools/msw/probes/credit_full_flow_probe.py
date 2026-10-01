@@ -900,7 +900,7 @@ def measure_connected_settlement(codec: CodecMeter, *, login_outbox: str,
                     parties=_HttpService:JSONDecode(_HttpService:JSONEncode(session.run.parties))},
                 settlement={cargo={retainedBp=9000}}}
             pending:ReplaceData(data)
-            local app=_ExplorationSettlementApplicationLogic
+            local app=_ExplorationSettlementServiceLogic
             app:ApplyAutoCharacterMeta(owner,characters,pending,data,job)
             return app:ClaimAutoFinalizeResponse(owner,unit,{pending=pending},data,
                 {ok=true,code='OK',mutated=true,job=job},{mutated=false},id)
@@ -1116,7 +1116,7 @@ def source_contracts() -> dict:
         "persistenceRecovery": ROOT / "RootDesk/MyDesk/Shared/Persistence/PersistenceRecoveryLogic.mlua",
         "facilityJobApplication": ROOT / "RootDesk/MyDesk/Facility/Application/FacilityJobApplicationLogic.mlua",
         "pendingJobSupport": ROOT / "RootDesk/MyDesk/Exploration/State/PendingJobSupportLogic.mlua",
-        "settlementApplication": ROOT / "RootDesk/MyDesk/Exploration/Application/ExplorationSettlementApplicationLogic.mlua",
+        "settlementApplication": ROOT / "RootDesk/MyDesk/Exploration/Application/ExplorationSettlementServiceLogic.mlua",
         "characterMeta": ROOT / "RootDesk/MyDesk/Character/Domain/CharacterMetaDomainLogic.mlua",
         "checkpointStorage": ROOT / "RootDesk/MyDesk/Shared/Storage/ExplorationCheckpointStorageLogic.mlua",
         "sharedStorage": ROOT / "RootDesk/MyDesk/Shared/Storage/SharedEndgameStorageLogic.mlua",

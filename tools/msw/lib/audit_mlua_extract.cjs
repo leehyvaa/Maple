@@ -682,8 +682,11 @@ function countSilentValidationBails(text, role) {
   }
   const stripped = stripMluaForScan(text);
   const bail = [...stripped.matchAll(/\breturn\s+false\b/g)].length;
-  const diagnostics = [...text.matchAll(/\blog(?:_error)?\(/g)].length;
-  return { bail, diagnostics };
+  // ValidationResultLogic.Fail/FailFalse emit the same log_error as a local diagnostic.
+  // Scan stripped code so comments and quoted examples cannot earn diagnostic coverage.
+  const directDiagnostics = [...stripped.matchAll(/\blog(?:_error)?\(/g)].length;
+  const delegatedDiagnostics = [...stripped.matchAll(/\b_ValidationResultLogic\s*:\s*Fail(?:False)?\s*\(/g)].length;
+  return { bail, diagnostics: directDiagnostics + delegatedDiagnostics, directDiagnostics, delegatedDiagnostics };
 }
 
 // Topic names only exist inside string literals, so these two scan RAW text.

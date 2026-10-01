@@ -364,3 +364,20 @@ test("support contracts constrain callers and callees and fail closed when absen
   assert.equal(effectiveRoleOf("ViewSupport", registry, { map: new Map() }), "SUPPORT");
   assert.equal(permissions.get("SUPPORT").size, 0);
 });
+
+test("silent validation diagnostics include the real shared emitter but never comments or unrelated calls", () => {
+  const { countSilentValidationBails } = require("../../lib/audit_mlua_extract.cjs");
+  const plain = countSilentValidationBails("if bad then return false end", "CATALOG");
+  assert.equal(plain.bail - plain.diagnostics, 1);
+  const delegated = countSilentValidationBails(
+    '_ValidationResultLogic:Fail("INVALID", "Data", 1, "column")\nreturn false', "CATALOG");
+  assert.equal(delegated.bail - delegated.diagnostics, 0);
+  assert.equal(delegated.delegatedDiagnostics, 1);
+  const fake = countSilentValidationBails(
+    '-- log_error("example")\nlocal sample="_ValidationResultLogic:Fail("\n_OtherLogic:Fail()\nreturn false', "CATALOG");
+  assert.equal(fake.diagnostics, 0);
+  const emitter = require("node:fs").readFileSync(require("node:path").resolve(__dirname,
+    "../../../../RootDesk/MyDesk/Shared/Common/ValidationResultLogic.mlua"), "utf8");
+  assert.match(emitter, /method table Fail\([\s\S]*?log_error\(/);
+  assert.match(emitter, /method boolean FailFalse\([\s\S]*?self:Fail\(/);
+});

@@ -11,7 +11,7 @@ from lupa.lua54 import LuaRuntime, lua_type
 ROOT = Path(__file__).resolve().parents[2]
 
 # Composition roots whose Install<Service>Ports methods wire lower services (dependency-cycle plan P5).
-COMPOSITION_ROOTS = ('ExplorationDomainCompositionLogic', 'PersistenceCompositionLogic', 'UIScreenShellPortsLogic', 'CombatExecutionCompositionLogic', 'AccountArchiveCompositionLogic')
+COMPOSITION_ROOTS = ('ExplorationDomainCompositionLogic', 'PersistenceCompositionLogic', 'UIScreenShellPortsLogic', 'CombatExecutionCompositionLogic', 'AccountArchiveCompositionLogic', 'ServerApplicationCompositionLogic')
 # Port registrations, explicit support handles and the cached operations-policy accessor are wiring,
 # not behavior: loaded even when a test selects a method subset.
 _PORT_REGISTRATION = re.compile(r'^(Register\w*Port|BuildSupportHandle|GetOperationsPolicy|GetBehaviorPorts)$')
@@ -249,6 +249,8 @@ def method_bodies(text: str):
 
 def create_harness():
     lua = LuaRuntime(unpack_returned_tuples=True, max_memory=128 * 1024 * 1024)
+    # Native user inventory is empty until a scenario installs its own player/service port.
+    lua.execute('_UserService = { UserEntities = { Values = {} } }')
     classes = {}
     compiled = 0
 
@@ -365,6 +367,7 @@ def create_harness():
             'GetCell': lambda _, index, column, rows=records: rows[int(index) - 1][column],
         })
     lua.globals()._DataService = lua.table_from({'GetTable': lambda _, name: mutation_tables.get(name)})
+    load_class('CombatActionMetadataPolicyLogic')
     for name in ['AppearancePresetPolicyLogic', 'SkillPlacementPolicyLogic', 'EquipmentOptimizationPolicyLogic', 'CharacterRosterValuePolicyLogic', 'EquipmentOptimizationPresenterLogic', 'SnapshotMatchingPolicyLogic', 'ExplorationModifierPolicyLogic', 'ExplorationMobilityPolicyLogic', 'MonsterSkillExecutionPolicyLogic', 'LiveOpsBoardProjectionLogic', 'AccountExportReadLogic', 'CombatGridGeometryLogic', 'CombatUnitLookupLogic', 'MonsterSkillImpactPolicyLogic', 'CombatDamageCalculationLogic', 'CombatSkillPrimitiveLogic', 'CombatSkillEffectStateLogic', 'CombatSkillRangePolicyLogic', 'InventoryEquipmentBindingPolicyLogic', 'InventoryCreationEquipmentPolicyLogic', 'InventoryDefaultDataDomainLogic']:
         load_class(name)
     load_class('SkillEffectSchemaLogic')
@@ -397,6 +400,8 @@ def create_harness():
                  'MonsterSkillV2SpatialLogic', 'MonsterSkillV2PassiveLogic']:
         load_class(name)
     load_class('SkillLoadoutPolicyLogic')
+    # Bridge fixtures retain the public entry API while scenarios load/patch the shared implementation.
+    load_class('ExplorationSettlementApplicationLogic')
     load_class('PlayerClientSnapshotProjectorLogic', {'CopyValue', 'ProjectInventory', 'ProjectPendingJobs', 'BuildScreenDataJson', 'BuildJson', 'BuildExpeditionHeader', 'ProjectClinicQuotes'})
     # Aggregates, the save coordinator and the DB manager reach the layers above only through this hub.
     load_class('PersistenceHooksLogic')

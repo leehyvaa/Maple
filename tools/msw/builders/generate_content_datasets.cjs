@@ -396,6 +396,11 @@ for (const choice of choices) assert(eventIds.has(choice.eventId), `${choice.cho
 
 const commonEventIds = events.filter((event) => event.poolKind === "COMMON").map((event) => event.eventId);
 assert(commonEventIds.length > 0, "canonical event catalog must contain at least one common event");
+// Preserve the authored insertion order of added common events; changing this order changes seeded rolls.
+const tailEventIds = eventMaster.pool_tail_event_ids || [];
+assert(Array.isArray(tailEventIds) && new Set(tailEventIds).size === tailEventIds.length,
+  "event pool tail order must be an array of unique common event ids");
+for (const id of tailEventIds) assert(commonEventIds.includes(id), `event pool tail references non-common event ${id}`);
 const eventPoolRows = [];
 for (const dungeon of legacyOrderedDungeons) {
   const themeEvents = events.filter((event) => themeEventIncluded(event, dungeon));
@@ -408,9 +413,12 @@ for (const dungeon of legacyOrderedDungeons) {
   ].map((event) => event.eventId);
   assert(themeEventIds.length > 0, `${dungeon.dungeonId} must contain themed events`);
   const poolId = `event_pool_${dungeon.dungeonId.toLowerCase()}`;
-  commonEventIds.forEach((eventId) => eventPoolRows.push({ poolId, dungeonId: dungeon.dungeonId, themeId: dungeon.themeId, scope: "COMMON", scopeWeight: 60, eventId }));
+  commonEventIds.filter(id => !tailEventIds.includes(id)).forEach((eventId) => eventPoolRows.push({ poolId, dungeonId: dungeon.dungeonId, themeId: dungeon.themeId, scope: "COMMON", scopeWeight: 60, eventId }));
   themeEventIds.forEach((eventId) => eventPoolRows.push({ poolId, dungeonId: dungeon.dungeonId, themeId: dungeon.themeId, scope: "THEME", scopeWeight: 40, eventId }));
 }
+for (const dungeon of legacyOrderedDungeons) for (const eventId of tailEventIds) eventPoolRows.push({
+  poolId: `event_pool_${dungeon.dungeonId.toLowerCase()}`, dungeonId: dungeon.dungeonId,
+  themeId: dungeon.themeId, scope: "COMMON", scopeWeight: 60, eventId });
 requireMinimum(manifest, "EventPoolData", eventPoolRows);
 for (const row of eventPoolRows) assert(eventIds.has(row.eventId), `${row.poolId} references missing event ${row.eventId}`);
 

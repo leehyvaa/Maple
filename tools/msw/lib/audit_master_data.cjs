@@ -54,6 +54,19 @@ const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entr
 
 const sha256 = (file) => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 
+function generatorSourceClosure(entryPath, seen = new Set()) {
+  if (seen.has(entryPath)) return "";
+  seen.add(entryPath);
+  const source = fs.readFileSync(entryPath, "utf8");
+  let combined = source;
+  for (const match of source.matchAll(/\brequire\(\s*["'](\.\.?\/[^"']+)["']\s*\)/g)) {
+    const candidate = path.resolve(path.dirname(entryPath), match[1]);
+    const file = [candidate, candidate + ".cjs", candidate + ".js"].find(p => fs.existsSync(p) && fs.statSync(p).isFile());
+    if (file && /\.(?:cjs|js)$/.test(file)) combined += "\n" + generatorSourceClosure(file, seen);
+  }
+  return combined;
+}
+
 function runMasterDataAudit({ root }) {
   const failures = [];
   const warnings = [];
@@ -88,11 +101,11 @@ function runMasterDataAudit({ root }) {
   }
 
   const generatorText = fs.existsSync(path.join(root, GENERATOR))
-    ? fs.readFileSync(path.join(root, GENERATOR), "utf8")
+    ? generatorSourceClosure(path.join(root, GENERATOR))
     : "";
   const monsterGeneratorPath = "tools/msw/builders/generate_monster_skills.cjs";
   const monsterGeneratorText = fs.existsSync(path.join(root, monsterGeneratorPath))
-    ? fs.readFileSync(path.join(root, monsterGeneratorPath), "utf8")
+    ? generatorSourceClosure(path.join(root, monsterGeneratorPath))
     : "";
   if (generatorText === "") failures.push(`MASTER_GENERATOR_MISSING:${GENERATOR}`);
 

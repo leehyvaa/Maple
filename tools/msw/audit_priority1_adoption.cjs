@@ -80,7 +80,8 @@ forbidSource(dispatchView, /PromotionStar/, "dispatch-promotion-star-name");
 forbidSource(dispatchRosterView, /PromotionStar/, "dispatch-roster-promotion-star-name");
 forbidSource(dispatchView, /MemberButtons|MemberNameEntities|MemberStateEntities|MemberStarEntities|MemberCellHandlers/, "dispatch-recycle-legacy-state");
 const dispatchPresenter = "RootDesk/MyDesk/Expedition/Presentation/ExpeditionDispatchRosterPresenterLogic.mlua";
-requireSource(dispatchPresenter, /math\.min\(5,/, "dispatch-five-star-cap");
+requireSource(dispatchPresenter, /_CharacterAbilityStarPresenterLogic:Render\(/, "dispatch-ability-stars");
+requireSource("RootDesk/MyDesk/Character/Presentation/CharacterAbilityStarPresenterLogic.mlua", /for index = 1, 5 do/, "dispatch-five-star-cap");
 forbidSource(dispatchPresenter, /(?:for starIndex = 1, 3|math\.min\(3,)/, "dispatch-three-star-cap");
 
 const maintenance = load("ExpeditionMaintenanceUI.ui");
