@@ -20,8 +20,8 @@ script HeadlessCombatHitPipelineLogic extends Logic
 		local source = sourceIn
 		local target = targetIn
 		if _SharedBossCombatPolicyLogic ~= nil and not _SharedBossCombatPolicyLogic:CanReceiveEffect(source,target,effect) then return end
-		if _MonsterSkillV2PassiveLogic:OutsideIsolation(source,target,tick) then return end
-		effect = _MonsterSkillV2PassiveLogic:ModifyEffect(source,effect,tick)
+		if _MonsterSkillImpactPolicyLogic:OutsideIsolation(source,target,tick) then return end
+		effect = _MonsterSkillImpactPolicyLogic:ModifyEffect(source,effect,tick)
 		local lastHitTick = target.lastHitTick or -1000000
 		if _SharedBossCombatPolicyLogic ~= nil then
 			lastHitTick = _SharedBossCombatPolicyLogic:ReadLastHitTick(target, source)
@@ -31,7 +31,7 @@ script HeadlessCombatHitPipelineLogic extends Logic
 				sourceId = source.id, targetId = target.id })
 			return
 		end
-		local result = _HeadlessCombatDamageResolutionLogic:ResolveDamageKindModifiers(source, target, effect, rng, basisPoints)
+		local result = _CombatDamageCalculationLogic:ResolveDamageKindModifiers(source, target, effect, rng, basisPoints)
 		if effect.v2Execution then result.hit=true result.amount=target.hp result.critical=false end
 		if not result.hit then
 			_MonsterSkillV2PassiveLogic:Miss(target,units,cues,tick,rng)
@@ -42,7 +42,7 @@ script HeadlessCombatHitPipelineLogic extends Logic
 		target.monsterHitSerial = (target.monsterHitSerial or 0) + 1
 		_MonsterSkillPassiveLogic:BeforeHit(source, target, effect, result, units, cues, tick)
 		_MonsterSkillV2PassiveLogic:BeforeHit(source,target,effect,result,units,cues,tick)
-		if effect.v2Execution and not _MonsterSkillV2PassiveLogic:OutsideIsolation(source,target,tick) then result.amount=target.hp end
+		if effect.v2Execution and not _MonsterSkillImpactPolicyLogic:OutsideIsolation(source,target,tick) then result.amount=target.hp end
 		_HeadlessCombatDamageResolutionLogic:ApplyDamageKindHitResult(source, target, effect, units, cues, tick, result)
 		local actualHpLost = math.max(0, beforeHp - target.hp)
 		_MonsterSkillPassiveLogic:AfterHit(source, target, effect, units, cues, tick, rng, actualHpLost)

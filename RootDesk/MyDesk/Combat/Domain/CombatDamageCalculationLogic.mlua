@@ -1,0 +1,249 @@
+@Logic
+script CombatDamageCalculationLogic extends Logic
+
+	property table DamageEffectScratch = nil
+	property table DamageDefenderScratch = nil
+
+	@ExecSpace("ServerOnly")
+	method void ClearScratchTable(table scratch)
+		-- Scratch reuse contract: every borrow must reset all prior keys before repopulating.
+		for key in pairs(scratch) do
+			scratch[key] = nil
+		end
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method void PopulateDamageDefenderScratch(table defenderIn, table target, integer temporaryReductionBp)
+		local defender = defenderIn
+		-- Must stay aligned with CombatFormulaLogic.ResolveDamage / ApplyElementResistance reads.
+		self:ClearScratchTable(defender)
+		defender.dodgeBp = target.dodgeBp
+		defender.physicalDodgeBp = target.physicalDodgeBp
+		defender.basePhysicalReductionBp = target.physicalReductionBp
+		defender.physicalReductionBp = (target.physicalReductionBp or 0) + temporaryReductionBp
+		defender.magicReductionBp = (target.magicReductionBp or 0) + temporaryReductionBp
+		local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
+		defender.vulnerableBp = _CombatFormulaLogic:MulBp((target.vulnerableBp or basisPoints)
+			+ (target.evolutionPressureBp or 0),
+			basisPoints + self:GetTemporaryStatusValueBp(target, "TEMP_DAMAGE_TAKEN", ""))
+		defender.evolutionPressureBp = 0
+		defender.elementResistBp = target.elementResistBp
+		defender.fireResistBp = target.fireResistBp
+		defender.iceResistBp = target.iceResistBp
+		defender.windResistBp = target.windResistBp or target.electricResistBp
+		defender.earthResistBp = target.earthResistBp or target.poisonResistBp
+		defender.elementDefense = target.elementDefense
+		defender.element = target.element
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method table ResolveDamageEffect(table sourceIn, table effect)
+		local source = sourceIn
+		-- Performs resolve damage effect within the script's declared authority.
+		if effect == nil or effect.kind ~= "DAMAGE" then
+			return effect
+		end
+		local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
+		local result = self.DamageEffectScratch
+		if result == nil then
+			result = {}
+			self.DamageEffectScratch = result
+		end
+		self:ClearScratchTable(result)
+		for key, value in pairs(effect) do
+			result[key] = value
+		end
+		if (result.element == nil or result.element == "") and source.attackElement ~= nil and source.attackElement ~= "" then
+			result.element = source.attackElement
+			result.elementShareBp = source.elementShareBp or 0
+		end
+		local modifiers = source.modifiers or {}
+		local damageBonusBp = result.damageType == "MAGICAL"
+			and (modifiers.magicDamageBp
+			or 0)
+			or (modifiers.physicalDamageBp
+			or 0)
+		damageBonusBp += modifiers.damageDoneBp or 0
+		damageBonusBp += self:GetTemporaryStatusValueBp(source, "TEMP_DAMAGE_DONE", result.damageType or "PHYSICAL")
+		if _SkillDefinitionCatalogLogic:HasNormalizedTag(source.resolvingSkill, "ambush") then
+			damageBonusBp += modifiers.ambushDamageBp or 0
+		end
+		if _SkillDefinitionCatalogLogic:HasNormalizedTag(source.resolvingSkill, "lucky") then
+			damageBonusBp += modifiers.luckySkillEffectBp or 0
+		end
+		if source.firstStrikeConsumed ~= true and (modifiers.firstStrikeDamageBp or 0) ~= 0 then
+			damageBonusBp += modifiers.firstStrikeDamageBp
+			source.firstStrikeConsumed = true
+		end
+		result.coefficientBp = math.max(0,
+			math.floor((result.coefficientBp or basisPoints) * (basisPoints + damageBonusBp) / basisPoints))
+		if result.precisionStatRateBpPerPoint ~= nil then
+			local stats = source.stats or {}
+			local statBonusBp = ((stats.sense or 0) + (stats.agi or 0)) * result.precisionStatRateBpPerPoint
+			statBonusBp = math.min(result.precisionStatCapBp
+				or _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_PRECISION_STAT_CAP_BP"),
+				statBonusBp)
+			result.hitBonusBp = (result.hitBonusBp or 0) + statBonusBp + (modifiers.precisionHitBp or 0)
+		end
+		if source.dungeonTheme ~= nil and source.dungeonTheme ~= "" and result.element ~= nil and result.element ~= "" then
+			local themeEffectBp = _ExplorationRuleCatalogLogic:GetThemeElementEffectBp(source.dungeonTheme, result.element)
+			result.coefficientBp = math.max(0, math.floor(result.coefficientBp * themeEffectBp / basisPoints))
+		end
+		if _UniqueSkillEffectPolicyLogic ~= nil then
+			_UniqueSkillEffectPolicyLogic:ModifyDamage(source, result)
+		end
+		return result
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method table BuildDamageDefender(table target, integer temporaryReductionBp)
+		-- Reuses one scratch defender row instead of cloning the full unit table per hit.
+		if temporaryReductionBp == 0 and self:GetTemporaryStatusValueBp(target, "TEMP_DAMAGE_TAKEN", "") == 0 then
+			return target
+		end
+		local defender = self.DamageDefenderScratch
+		if defender == nil then
+			defender = {}
+			self.DamageDefenderScratch = defender
+		end
+		self:PopulateDamageDefenderScratch(defender, target, temporaryReductionBp)
+		return defender
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method integer GetTemporaryStatusValueBp(table unit, string statusKind, string damageType)
+		-- Temporary active-skill modifiers stay in the authoritative status map. Reading them
+		-- at formula time avoids mutating permanent equipment/personality modifiers and makes
+		-- expiry/reconnect behavior deterministic.
+		local total = 0
+		for _, status in pairs(_CombatStatusLogic:Bucket(unit,"STATUS") or {}) do
+			if status.id == statusKind then
+				if statusKind == "TEMP_DAMAGE_REDUCTION" then
+					if damageType == "MAGICAL" then
+						total += status.magicBp or status.valueBp or 0
+					elseif damageType == "TRUE" then
+						total += 0
+					else
+						total += status.physicalBp or status.valueBp or 0
+					end
+				else
+					total += status.valueBp or status.magnitudeBp or 0
+				end
+			end
+		end
+		return math.max(_CombatRuntimeCatalogLogic:GetInteger("TEMP_STATUS_MIN_BP"),
+			math.min(_CombatRuntimeCatalogLogic:GetInteger("TEMP_STATUS_MAX_BP"),
+			total))
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method void AddTemporaryStatus(table source, table target, table effect, table cues, integer tick)
+		-- Compatibility entry point; the shared manager owns the behavior.
+		_CombatStatusLogic:ApplyTemporary(source,target,effect,cues,tick)
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method integer GetShieldCapacityRemaining(table target)
+		-- Enforces the documented aggregate shield cap across every active shield source.
+		local current = 0
+		for _, shield in ipairs(target.shieldStacks or {}) do
+			current += math.max(0, shield.amount or 0)
+		end
+		return math.max(0,
+			math.floor((target.maxHp
+				or 0)
+					* _CombatRuntimeCatalogLogic:GetInteger("SHIELD_MAX_HP_BP")
+					/ _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS"))
+					- current)
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method boolean IsCloserAllyToEnemy(table candidate, table source, table units)
+		local candidateDistance = 2147483647
+		local sourceDistance = 2147483647
+		for _, enemy in ipairs(units or {}) do
+			local hostile = enemy.team ~= source.team
+			if _SharedBossCombatPolicyLogic ~= nil and source.bossCombatMode == "SHARED_BOSS" then
+				hostile = _SharedBossCombatPolicyLogic:IsHostile(source, enemy)
+			end
+			if enemy.alive and hostile then
+				candidateDistance = math.min(candidateDistance,
+					candidate.cell ~= nil and _CombatGridGeometryLogic:Distance(candidate.cell, enemy.cell)
+					or math.abs(candidate.positionMilli - enemy.positionMilli))
+				sourceDistance = math.min(sourceDistance,
+					source.cell ~= nil and _CombatGridGeometryLogic:Distance(source.cell, enemy.cell)
+					or math.abs(source.positionMilli - enemy.positionMilli))
+			end
+		end
+		return candidateDistance < sourceDistance
+			or (candidateDistance == sourceDistance and candidate.stableIndex < source.stableIndex)
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method table ResolveDamageKindModifiers(table source, table target, table effect, table rng, integer basisPoints)
+		local damageEffect = self:ResolveDamageEffect(source, effect)
+		local bonusDamage = 0
+		local sourceStats = source.stats or {}
+		for statName, scale in pairs(damageEffect.bonusStats or {}) do
+			bonusDamage += (sourceStats[statName] or 0) * scale
+		end
+		if damageEffect.bonusStatsScale ~= nil then
+			bonusDamage *= damageEffect.bonusStatsScale
+		end
+		damageEffect.flatDamage = (damageEffect.flatDamage or 0)
+			+ _FixedPointMathLogic:RoundHalfUp(bonusDamage)
+		if damageEffect.conditionalFinalRateBp ~= nil then
+			local conditionMet = damageEffect.conditionalCondition == "TARGET_HP_BELOW_35_PERCENT"
+				and target.hp * basisPoints < target.maxHp * _CombatRuntimeCatalogLogic:GetInteger("EXECUTE_TARGET_HP_BP")
+			if conditionMet then
+				damageEffect.coefficientBp = math.floor((damageEffect.coefficientBp or basisPoints)
+				* (basisPoints + damageEffect.conditionalFinalRateBp) / basisPoints)
+			end
+		end
+		if damageEffect.pierceScaleBp ~= nil then
+			local scaleBp = math.max(0, math.min(basisPoints, damageEffect.pierceScaleBp))
+			damageEffect.coefficientBp = _CombatFormulaLogic:MulBp(damageEffect.coefficientBp or basisPoints, scaleBp)
+			damageEffect.flatDamage = _CombatFormulaLogic:MulBp(damageEffect.flatDamage or 0, scaleBp)
+		end
+		local weaken = _CombatStatusLogic:Bucket(source,"STATUS")["WEAKEN"]
+		if weaken ~= nil then
+			damageEffect.coefficientBp = math.floor((damageEffect.coefficientBp or basisPoints) * math.max(0,
+				basisPoints - (weaken.magnitudeBp or 0)) / basisPoints)
+		end
+		local temporaryReductionBp = self:GetTemporaryStatusValueBp(target,
+			"TEMP_DAMAGE_REDUCTION",
+			damageEffect.damageType or "PHYSICAL")
+		local defender = self:BuildDamageDefender(target, temporaryReductionBp)
+		local hitRoll = effect.evolutionReflection == true and basisPoints or _HeadlessCombatResultLogic:NextRandom(rng) % basisPoints
+		local critRoll = effect.evolutionReflection == true and basisPoints or _HeadlessCombatResultLogic:NextRandom(rng) % basisPoints
+		local result = _CombatFormulaLogic:ResolveDamage(source, defender, damageEffect, hitRoll, critRoll)
+		result.evolutionPreventedByStage = {}
+		if result.hit then
+			local states = _UniqueSkillEffectPolicyLogic ~= nil and _UniqueSkillEffectPolicyLogic:States(target) or {}
+			for _, state in ipairs(states) do
+				local rule = state.rule
+				local family = _UniqueSkillEffectPolicyLogic ~= nil and _UniqueSkillEffectPolicyLogic:BehaviorKey(rule)
+					or (rule ~= nil and (rule.behaviorKey or rule.family) or "")
+				if family == "bulwark" then
+					local unguarded = _MasterDataValueLogic:CopyValue(defender)
+					local reduction = state.reductionBp or 0
+					unguarded.physicalReductionBp = (unguarded.physicalReductionBp or 0) - reduction
+					unguarded.magicReductionBp = (unguarded.magicReductionBp or 0) - reduction
+					local without = _CombatFormulaLogic:ResolveDamage(source, unguarded, damageEffect, hitRoll, critRoll)
+					result.evolutionPreventedByStage[state.rule.stageSkillId] = math.max(0, without.amount - result.amount)
+				end
+			end
+		end
+		return result
+	end
+
+
+end

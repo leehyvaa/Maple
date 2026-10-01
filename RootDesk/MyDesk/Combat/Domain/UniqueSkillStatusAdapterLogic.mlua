@@ -1,0 +1,108 @@
+@Logic
+script UniqueSkillStatusAdapterLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table Owned(table runtime, table ctx, table target)
+		-- One owner-target record keeps stacks from different casters independent.
+		local owned = ctx.state.owned
+		owned[target.id] = owned[target.id] or {stacks=0,expire=0,nextTick=0,pressure=0}
+		return owned[target.id]
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RegisterStatuses(table runtime, table units, integer tick)
+		-- Full battle refresh is reserved for movement, time advancement and owner death.
+		for _,target in ipairs(units or {}) do self:RegisterTarget(runtime,target,units,tick) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RegisterTarget(table runtime, table target, table units, integer tick)
+		-- Adapt unique counters to shared status semantics; ordinary consumers never branch on behavior keys.
+		_CombatStatusLogic:ClearOwnedReferences(target)
+		for _,source in ipairs(units or {}) do
+			if source.alive and source.hp>0 then
+				for _,state in ipairs(runtime:States(source)) do
+					local hooks=_UniqueSkillLifecycleLogic:Hooks(state.rule)
+					local p=state.rule.parameters
+
+					local row=(state.owned or {})[target.id]
+					local key="UNIQUE:"..source.id..":"..state.rule.stageSkillId
+					if row ~= nil and hooks.dotKind~=nil then
+						local kinds={[hooks.dotKind]=true}
+						local modifiers={}
+						if hooks.stackWeakens then
+							kinds.DAMAGE_DOWN=(p.weakenBp or 0)>0 kinds.HEAL_REDUCTION=(p.healReductionBp or 0)>0
+							modifiers.evolutionWeakenBp=(row.stacks or 0)*(p.weakenBp or 0)
+							modifiers.evolutionHealReductionBp=(row.stacks or 0)*(p.healReductionBp or 0)
+						end
+						_CombatStatusLogic:RegisterOwned(target,key,{sourceId=source.id,ownerAlive=true,row=row,field="expire",stackRequired=true,kinds=kinds,modifiers=modifiers})
+					elseif row ~= nil and hooks.slowOwned and (p.slowBp or 0)>0 then
+						_CombatStatusLogic:RegisterOwned(target,key,{sourceId=source.id,ownerAlive=true,row=row,field="slowUntil",startField="slowStartedTick",
+							originalField="originalSlowUntil",kinds={SLOW=true},modifiers={evolutionSlowBp=p.slowBp}})
+					end
+					local area=state.area
+					local hostile=source.team ~= target.team
+					if _SharedBossCombatPolicyLogic ~= nil then hostile=_SharedBossCombatPolicyLogic:IsHostile(source,target) end
+					if hooks.areaPressure and area ~= nil and hostile and target.cell ~= nil
+						and _CombatGridGeometryLogic:Distance(area.cell,target.cell)<=p.radius then
+						local pressure=(row or {}).pressure or 0
+						_CombatStatusLogic:RegisterOwned(target,key,{sourceId=source.id,ownerAlive=true,row=area,field="expire",kinds={SLOW=(p.slowBp or 0)>0,VULNERABLE=(p.pressureBp or 0)>0 and pressure>0},
+							modifiers={evolutionSlowBp=p.slowBp or 0,evolutionPressureBp=pressure*(p.pressureBp or 0)}})
+					end
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RefreshDebuffs(table runtime, table target, table units, integer tick)
+		-- Project live owner-scoped modifiers through the shared status manager.
+		self:RegisterTarget(runtime,target,units,tick)
+		runtime:ProjectStatusModifiers(target,tick)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AddDot(table runtime, table ctx, table target, integer count)
+		-- Refresh one owner's whole stack, without recursive detonation from a spread.
+		if target == nil or target.hp <= 0 then return end
+		local p = ctx.state.rule.parameters
+		local state = runtime:Owned(ctx,target)
+		if ctx.tick >= state.expire then state.stacks = 0 end
+		state.stacks = math.min(p.stackMax,state.stacks+count)
+		state.expire = ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.durationSec)
+		state.startedTick=ctx.tick state.originalExpireTick=state.expire
+		state.magic = ctx.source.magic
+		state.rootActionId = ctx.rootActionId or ctx.state.lastAction
+		if state.nextTick <= ctx.tick then state.nextTick=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(1) end
+		runtime:RefreshDebuffs(target,ctx.units,ctx.tick)
+		runtime:Cue(ctx,target,"STACK")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Cold(table runtime, table ctx, table target)
+		-- Cold and refreeze immunity are owner-scoped; native status reduction still applies.
+		if target.hp <= 0 then return end
+		local p = ctx.state.rule.parameters
+		local state = runtime:Owned(ctx,target)
+		state.slowUntil = ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.slowSec)
+		state.slowStartedTick=ctx.tick state.originalSlowUntil=state.slowUntil
+		runtime:RefreshDebuffs(target,ctx.units,ctx.tick)
+		if p.slowBp > 0 then runtime:Cue(ctx,target,"SLOW") end
+		if p.coldMax <= 0 then return end
+		if ctx.tick >= state.expire then state.stacks=0 end
+		state.stacks=state.stacks+1
+		state.expire=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.coldSec)
+		if state.stacks >= p.coldMax and ctx.tick >= (state.immuneUntil or 0) then
+			state.stacks=0
+			if target.boss == true or target.controlImmune == true then return end
+			local duration=_CombatFormulaLogic:ReduceStatusDuration(_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.freezeSec),target)
+			if duration <= 0 then return end
+			state.frozenUntil=ctx.tick+duration
+			state.immuneUntil=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.immuneSec)
+			state.freezeInstanceId=_CombatStatusLogic:NewInstanceId(target,ctx.source.id,ctx.state.rule.stageSkillId)
+			_CombatStatusLogic:Put(target,"STATUS","STUN",{id="STUN",expireTick=state.frozenUntil,tickInterval=0,
+				nextTick=state.frozenUntil,amount=0,sourceId=ctx.source.id,sourceSkillId=ctx.state.rule.stageSkillId,statusInstanceId=state.freezeInstanceId})
+			runtime:Cue(ctx,target,"FREEZE")
+		end
+	end
+end

@@ -126,15 +126,19 @@ add('boss_dimensional_underwater',100,[stat('rangedPhysicalReductionBp',1500,3,'
 add('invader_g4_raider',100,[move(2),arm('PIERCE_BASIC',4,{charges:2,ignoreDefenseBp:3000,shieldBypassBp:3000})]);
 
 function buildRows(base, plan) {
+  const {readExecutionContract, validateExecutionRule} = require('./skill_effect_contract.cjs');
+  const contract = readExecutionContract();
   const grades={일반:'COMMON',고급:'RARE',희귀:'EPIC',영웅:'LEGENDARY',전설:'ULTIMATE'};
   const cooldownA={COMMON:8,RARE:10,EPIC:12,LEGENDARY:16,ULTIMATE:20};
   const cooldownU={COMMON:16,RARE:20,EPIC:24,LEGENDARY:28,ULTIMATE:36};
   const entries=new Map(plan.entries.map(e=>[e.monsterId,e]));
   const primary = base.filter(row=>row.skillId==='skill_monster_'+row.monsterId && entries.has(row.monsterId));
-  if(primary.length!==106 || entries.size!==106 || Object.keys(rules).length!==106) throw Error('Expected exactly 106 representative skills');
+  if(entries.size < 1 || primary.length !== entries.size || Object.keys(rules).length !== entries.size)
+    throw Error('Representative skill identities must match base, plan and execution registry');
   const representatives = primary.map(row=>{
     const e=entries.get(row.monsterId), v2=structuredClone(rules[row.monsterId]);
     if(!e || !v2) throw Error('Missing v2 '+row.monsterId);
+    validateExecutionRule(v2,row.monsterId,contract);
     const grade=grades[e.proposedGrade], skillType={P:'PASSIVE',A:'ACTIVE',U:'ULTIMATE'}[e.type];
     if(!grade || !skillType || (e.type==='P')!==Boolean(v2.passive)) throw Error('Invalid type/grade '+row.monsterId);
     const cooldownSec=e.type==='P'?0:v2.cooldownSec??(e.type==='U'?cooldownU:cooldownA)[grade];
@@ -148,7 +152,8 @@ function buildRows(base, plan) {
         ...(row.parameters?.replacesSkillIds ? {replacesSkillIds:row.parameters.replacesSkillIds} : {})}};
   });
   const additions = require('../../../../master/boss_skills.json');
-  if(additions.length!==45) throw Error('Expected 45 additional boss skills');
+  if(!Array.isArray(additions)) throw Error('Boss skill catalog must be an array');
+  for(const row of additions) validateExecutionRule(row.parameters.v2,row.skillId,contract);
   const active = representatives.concat(structuredClone(additions));
   // Retired definitions are replaced during load; only current skills are executable.
   return active;

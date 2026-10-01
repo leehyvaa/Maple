@@ -1,0 +1,32 @@
+@Logic
+script CombatSkillRangePolicyLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method number Reach(table source, table skill)
+		-- Approach distance belongs to the skill; basic attacks retain equipment reach.
+		local rule=(((skill or {}).effect or {}).parameters or {}).v2
+		local reach=source.rangeCells or 1
+		if rule == nil then return reach end
+		if rule.range ~= nil then return rule.range end
+		for _,op in ipairs(rule.ops or {}) do
+			if op.op == "MOVE" and op.kind ~= "BACKSTEP" then reach=math.max(reach,op.cells) end
+		end
+		return reach
+	end
+
+
+
+	@ExecSpace("ServerOnly")
+	method number Distance(table a, table b)
+		-- Hex centers are authoritative; legacy test fixtures use milli coordinates.
+		if a.cell ~= nil and b.cell ~= nil then
+			local ap,bp=_CombatGridGeometryLogic:Cell(a.cell),_CombatGridGeometryLogic:Cell(b.cell)
+			local q,r=(a.gridQ or ap.q)-(b.gridQ or bp.q),(a.gridR or ap.r)-(b.gridR or bp.r)
+			return math.max(math.abs(q),math.abs(r),math.abs(q+r))
+		end
+		return math.abs((a.positionMilli or 0)-(b.positionMilli or 0))/1000
+	end
+
+
+
+end

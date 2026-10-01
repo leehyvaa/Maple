@@ -67,7 +67,7 @@ script HeadlessCombatLogic extends Logic
 			if _PlacementCombatManaLogic ~= nil then
 				_PlacementCombatManaLogic:Initialize(unit)
 			end
-			_MonsterSkillV2CombatLogic:Initialize(unit)
+			_CombatSkillPrimitiveLogic:Initialize(unit)
 		end
 		if #units > self.MaxUnits then
 			return { invalid = true }
@@ -91,7 +91,7 @@ script HeadlessCombatLogic extends Logic
 		}
 		_HeadlessCombatActionLogic:SetCombatConstsScratch(combatConsts)
 		if (encounter.bossCombatMode or "") == "SHARED_BOSS" and _SharedBossCombatPolicyLogic ~= nil then
-			_SharedBossCombatPolicyLogic:PlaceInitialUnits(units, encounter, _PlacementCombatGridLogic ~= nil and function(cell) return _PlacementCombatGridLogic:Cell(cell) end or nil)
+			_SharedBossCombatPolicyLogic:PlaceInitialUnits(units, encounter, _PlacementCombatGridLogic ~= nil and function(cell) return _CombatGridGeometryLogic:Cell(cell) end or nil)
 		end
 		return {
 			basisPoints = basisPoints,
@@ -106,7 +106,8 @@ script HeadlessCombatLogic extends Logic
 			nextTickToProcess = 1,
 			terminal = false,
 			winner = "TIMEOUT",
-			maxTicks = encounter.kind == "BOSS" and self.BossMaxTicks or self.NormalMaxTicks,
+			maxTicks = (encounter.kind == "BOSS" or encounter.kind == "HIDDEN_BOSS"
+				or encounter.kind == "DIMENSIONAL_BOSS") and self.BossMaxTicks or self.NormalMaxTicks,
 			cueBudget = { dropped = 0, damageEvents = 0, degraded = 0, budgetLogged = false, degradeLogged = false },
 			combatConsts = combatConsts,
 			bossCombatMode = encounter.bossCombatMode or "",
@@ -139,10 +140,10 @@ script HeadlessCombatLogic extends Logic
 				bossDetail = unit.boss == true and self:BuildBossSpawnDetail(unit) or nil,
 				appearanceCode = unit.appearanceCode, appearance = unit.appearance })
 			local statusKeys = {}
-			for statusKey, _ in pairs(unit.statuses or {}) do table.insert(statusKeys, statusKey) end
+			for statusKey, _ in pairs(_CombatStatusLogic:Bucket(unit,"STATUS") or {}) do table.insert(statusKeys, statusKey) end
 			table.sort(statusKeys)
 			for _, statusKey in ipairs(statusKeys) do
-				local status = unit.statuses[statusKey]
+				local status = _CombatStatusLogic:Bucket(unit,"STATUS")[statusKey]
 				local zeroRate = type(status) == "table" and (status.id == "TEMP_DAMAGE_DONE" or status.id == "TEMP_HEALING_DONE" or status.id == "TEMP_DAMAGE_TAKEN")
 					and (status.valueBp or status.magnitudeBp or 0) == 0
 				if type(status) == "table" and not zeroRate then
@@ -358,7 +359,7 @@ script HeadlessCombatLogic extends Logic
 		integer moveStepMaxTicks, table barrierTicks)
 		local nextTick = maxTicks + 1
 		for _, unit in ipairs(units) do
-			nextTick=math.min(nextTick,_MonsterSkillV2CombatLogic:FindNextTick(unit,currentTick,maxTicks))
+			nextTick=math.min(nextTick,_CombatSkillPrimitiveLogic:FindNextTick(unit,currentTick,maxTicks))
 			if unit.alive then
 				if unit.nextNaturalManaTick ~= nil then
 					nextTick = math.min(nextTick, math.max(currentTick + 1, unit.nextNaturalManaTick))
@@ -371,7 +372,7 @@ script HeadlessCombatLogic extends Logic
 					nextTick = math.min(nextTick,
 						_MonsterSkillCombatLogic:FindNextRelevantTick(unit, currentTick, maxTicks))
 				end
-				for _, buff in pairs(unit.uniqueTimedBonuses or {}) do
+				for _, buff in pairs(_CombatStatusLogic:Bucket(unit,"BONUS") or {}) do
 					nextTick = math.min(nextTick, math.max(currentTick + 1, buff.expireTick))
 				end
 				if unit.nextPassiveHealTick ~= nil then
@@ -393,7 +394,7 @@ script HeadlessCombatLogic extends Logic
 					nextTick = math.min(nextTick, math.max(currentTick + 1, unit.nextDecisionTick or currentTick + 1))
 					nextTick = math.min(nextTick, math.max(currentTick + 1, unit.nextActionTick or currentTick + 1))
 				end
-				for _, status in pairs(unit.statuses or {}) do
+				for _, status in pairs(_CombatStatusLogic:Bucket(unit,"STATUS") or {}) do
 					if (status.tickInterval or 0) > 0 then
 						nextTick = math.min(nextTick, math.max(currentTick + 1, status.nextTick or currentTick + 1))
 					end
@@ -422,7 +423,7 @@ script HeadlessCombatLogic extends Logic
 	method boolean IsBattleActionStepDue(table units, integer currentTick, integer moveStepMaxTicks)
 		for _, unit in ipairs(units) do
 			if unit.alive then
-				local stunned = unit.statuses["STUN"] ~= nil
+				local stunned = not _CombatStatusLogic:CanAttack(unit)
 				if (stunned and unit.state ~= "STUNNED") or (not stunned and unit.state == "STUNNED") then
 					return true
 				end

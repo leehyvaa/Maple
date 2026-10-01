@@ -332,10 +332,10 @@ script CombatDeterminismFixtureLogic extends Logic
 		local far = self:BuildActionFixturePair(0, 0, 1)
 		_PlacementCombatGridLogic:InitializeUnits(far.units, {{placementCell = 1}})
 		_HeadlessCombatActionLogic:StepUnits({far.archer}, far.units, {}, {}, 1, rng, {})
-		local partyApproaches = _PlacementCombatGridLogic:Distance(1, far.archer.cell) == 1 and far.archer.state ~= "WINDUP"
+		local partyApproaches = _CombatGridGeometryLogic:Distance(1, far.archer.cell) == 1 and far.archer.state ~= "WINDUP"
 		local fromCell = far.monster.cell
 		_HeadlessCombatActionLogic:StepUnits({far.monster}, far.units, {}, {}, 1, rng, {})
-		local monsterApproaches = _PlacementCombatGridLogic:Distance(fromCell, far.monster.cell) == 1
+		local monsterApproaches = _CombatGridGeometryLogic:Distance(fromCell, far.monster.cell) == 1
 		local zeroHpDeath = self:RunZeroHpDeathContract()
 		local cueReserve = self:RunCueReserveContract()
 		log("DE-COMBAT-FIXTURE CONTRACT collider=" .. tostring(collider.collider)
@@ -372,14 +372,14 @@ script CombatDeterminismFixtureLogic extends Logic
 				moveCount += 1
 				if teams[id] ~= "MONSTER" and teams[id] ~= "PARTY" then checks.validTeams = false end
 				if dead[id] then checks.noActionsAfterDeath = false end
-				if cells[id] ~= cue.fromCell or _PlacementCombatGridLogic:Distance(cue.fromCell, cue.cell) ~= 1 then checks.adjacentMoves = false end
+				if cells[id] ~= cue.fromCell or _CombatGridGeometryLogic:Distance(cue.fromCell, cue.cell) ~= 1 then checks.adjacentMoves = false end
 				if occupied[cue.cell] ~= nil then checks.uniqueOccupancy = false end
 				occupied[cue.fromCell], occupied[cue.cell], cells[id] = nil, id, cue.cell
 			elseif cue.type == "WINDUP" then
 				if dead[id] then checks.noActionsAfterDeath = false end
 				local target = cue.targetId
 				if cells[id] == nil or cells[target] == nil or dead[target] then checks.attackRange = false
-				elseif teams[id] ~= teams[target] and _PlacementCombatGridLogic:Distance(cells[id], cells[target]) > ranges[id] then checks.attackRange = false end
+				elseif teams[id] ~= teams[target] and _CombatGridGeometryLogic:Distance(cells[id], cells[target]) > ranges[id] then checks.attackRange = false end
 			elseif cue.type == "DEATH" then
 				if dead[id] then checks.noActionsAfterDeath = false end
 				dead[id] = true

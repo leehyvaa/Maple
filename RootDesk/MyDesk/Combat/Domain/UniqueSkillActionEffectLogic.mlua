@@ -1,0 +1,528 @@
+@Logic
+script UniqueSkillActionEffectLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method boolean TryCastState(table runtime, table ctx, table unit)
+		-- Conditions run before payment. Failed casts preserve all MP and the pending action.
+		local state=ctx.state
+		if state==nil or state.rule.activationMode=="PASSIVE" or not _CombatStatusLogic:CanUseSkill(unit) then return false end
+		local rule,p=state.rule,state.rule.parameters
+		local family=_UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(rule)
+		local target=unit
+		local localCtx=runtime:ForState(runtime:Context(unit,ctx.units,ctx.cues,ctx.tick,ctx.rng),state,ctx.skill)
+		local selectTarget=self:GetCastSelectors()[family] or self:GetCastSelectors().default
+		target=selectTarget(runtime,localCtx)
+		if target==nil then return false end
+
+		unit.mp=0 unit.manaSkillCasts=(unit.manaSkillCasts or 0)+1
+		state.sequence=state.sequence+1
+		localCtx.rootActionId=unit.id..":"..state.rule.stageSkillId..":"..tostring(state.sequence)
+		ctx.pushCue({type="MP",tick=ctx.tick,unitId=unit.id,mp=0,maxMp=unit.maxMp})
+		ctx.pushCue({type="MANA_SKILL",tick=ctx.tick,unitId=unit.id,targetId=target.id,
+			skillId=rule.stageSkillId,stage=rule.stage,castCount=unit.manaSkillCasts})
+		runtime:Cast(localCtx,target)
+		_MonsterSkillV2PassiveLogic:AfterAction(unit,{id=rule.stageSkillId,skillType="ACTIVE"},ctx.units,ctx.cues,ctx.tick,ctx.rng)
+		if _UniqueSkillLifecycleLogic:Hooks(rule).selfCast then
+			_MonsterSkillPassiveLogic:AfterAction(unit,{targetRule="SELF"},ctx.units,ctx.cues,ctx.tick)
+		end
+		unit.decisionSkill,unit.decisionTargetId=nil,""
+		unit.nextActionTick=ctx.tick+ctx.decisionIntervalTicks
+		unit.nextDecisionTick=unit.nextActionTick
+		ctx.setState(unit,"RECOVERY",unit.nextActionTick)
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Cast(table runtime, table ctx, table target)
+		-- Replace this owner's schedules and buffs, retaining all lower-stage capabilities.
+		local unit=ctx.source
+		local state=ctx.state
+		local rule,p=state.rule,state.rule.parameters
+		local execute=self:GetCastHandlers()[_UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(rule)]
+		if execute~=nil then execute(runtime,ctx,target,{}) end
+		runtime:Cue(ctx,target,"CAST")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Pull(table runtime, table ctx, integer center)
+		-- Move only into a closer free neighboring hex; preserve the board's occupancy contract.
+		local grid=_PlacementCombatGridLogic
+		grid:EnsureGeometry()
+		local p=ctx.state.rule.parameters
+		local occupied={}
+		for _, unit in ipairs(ctx.units) do if unit.alive and unit.hp>0 then occupied[unit.cell]=true end end
+		for _, target in ipairs(runtime:Enemies(ctx,center,p.radius,p.targets)) do
+			if target.boss ~= true and target.controlImmune ~= true and target.immovable ~= true then
+				local before=target.cell
+				local best=grid:Distance(before,center)
+				local chosen=before
+				for _, cell in ipairs(grid.Neighbors[before]) do
+					local distance=grid:Distance(cell,center)
+					if not occupied[cell] and distance<best then chosen=cell best=distance end
+				end
+				if chosen~=before then
+					occupied[before]=nil occupied[chosen]=true target.cell=chosen
+					local point=grid:Cell(chosen)
+					target.gridQ,target.gridR=point.q,point.r
+					target.positionMilli=math.floor(point.x*10)
+					_HeadlessCombatResultLogic:PushCue(ctx.cues,{type="CELL_MOVE",tick=ctx.tick,
+						unitId=target.id,fromCell=before,cell=chosen})
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnBasicHit(table runtime, table ctx, table target, table effect)
+		-- Count one successful primary hit per action, never a multi-hit/area/derived child twice.
+		local unit=ctx.source
+		local state=ctx.state
+		local rule,p=state.rule,state.rule.parameters
+		local family=_UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(rule)
+		local execute=self:GetBasicHandlers()[_UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(rule)]
+		if execute~=nil then execute(runtime,ctx,target,effect) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Lightning(table runtime, table ctx, table primary)
+		-- Walk nearest unvisited neighbors; each successful strike owns its charge.
+		local state=ctx.state
+		local p=state.rule.parameters
+		local target,visited,coefficient=primary,{},p.hitBp
+		for index=1,p.targets do
+			if target==nil then break end
+			visited[target.id]=true
+			local amount=runtime:Damage(ctx,target,coefficient,"MAGICAL","WIND",0)
+			if p.chargeMax>0 and amount>0 and target.hp>0 then
+				local charge=runtime:Owned(ctx,target)
+				if ctx.tick>=charge.expire then charge.stacks=0 end
+				charge.stacks=charge.stacks+1 charge.expire=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.chargeSec)
+				if charge.stacks>=p.chargeMax then charge.stacks=0 runtime:Damage(ctx,target,p.dischargeBp,"MAGICAL","WIND",0) end
+			end
+			local nextTarget=nil
+			for _, candidate in ipairs(runtime:Enemies(ctx,target.cell,p.radius,56)) do
+				if not visited[candidate.id] then nextTarget=candidate break end
+			end
+			target=nextTarget coefficient=math.floor(coefficient*p.falloffBp/10000)
+		end
+		if p.linkTargets>0 and ctx.tick>=state.cooldown then
+			local ids={}
+			for _, enemy in ipairs(ctx.units) do
+				local charge=state.owned[enemy.id]
+				if enemy.alive and enemy.hp>0 and charge~=nil and charge.stacks>0 and charge.expire>ctx.tick and #ids<p.linkTargets then table.insert(ids,enemy.id) end
+			end
+			if #ids>=2 then
+				state.link={ids=ids,expire=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.durationSec),nextTick=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(1),magic=ctx.source.magic,rootActionId=ctx.rootActionId}
+				state.cooldown=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.cooldownSec)
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void BeginStateAction(table runtime, table unit, table skill, integer tick, table state)
+		-- Freeze an action token on the skill copy, including projectiles landing after another cast.
+		if state==nil then return end
+		state.sequence=state.sequence+1
+		skill.evolutionRoot=unit.id..":"..state.rule.stageSkillId..":"..tostring(state.sequence)
+		state.lastAction=skill.evolutionRoot
+		local p=state.rule.parameters
+		local phases=self:GetActionHooks()[_UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(state.rule)] or {}
+		if phases.Begin~=nil then phases.Begin(runtime,{unit=unit,state=state,skill=skill,tick=tick}) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AfterStateHit(table runtime, table ctx, table target, table effect, number actualHp, number prevented)
+		-- Only root direct damage enters proc handlers. A reflected/echo/periodic hit cannot recurse.
+		if effect.evolutionDerived==true or effect.monsterDerived==true then return end
+		local source,skill,tick=ctx.source,ctx.skill or {},ctx.tick
+		local root=effect.rootActionId or skill.evolutionRoot or source.id..":"..tostring(tick)..":"..tostring(skill.id or "")
+		if ctx.state==nil or source.hp<=0 then return end
+		local state=ctx.state
+		ctx.rootActionId=root
+		local p=state.rule.parameters
+		local phases=self:GetActionHooks()[_UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(state.rule)] or {}
+		local event={ctx=ctx,target=target,effect=effect,skill=skill,actualHp=actualHp,root=root}
+		if phases.BeforeProc~=nil then phases.BeforeProc(runtime,event) end
+		local isBasic=effect.v2BasicHit == true or (skill.id ~= nil and skill.id==(source.basicSkill or {}).id)
+		local proc=false
+		if isBasic then proc=_UniqueSkillEffectPolicyLogic:ConsumeBasicProc(source,state,target,effect,tick) end
+		if proc then
+			state.lastProcAction=root
+			runtime:OnBasicHit(ctx,target,effect)
+		end
+		if phases.AfterProc~=nil then phases.AfterProc(runtime,event) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ShadowKill(table runtime, table ctx, table mark)
+		-- A marked death consumes the mark once, including a natural mark detonation.
+		local state=ctx.state
+		mark.marked=false
+		state.cooldown=ctx.tick+math.ceil(math.max(0,state.cooldown-ctx.tick)*(10000-state.rule.parameters.refundBp)/10000)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SpreadFire(table runtime, table ctx, table target)
+		-- Clear first so another hit on the same corpse cannot spread it a second time.
+		local state=ctx.state
+		local p=state.rule.parameters
+		local dot=state.owned[target.id]
+		if p.spreadTargets<=0 or dot==nil or dot.stacks<=0 or dot.expire<ctx.tick then return end
+		dot.stacks=0
+		for _, enemy in ipairs(runtime:Enemies(ctx,target.cell,p.radius,p.spreadTargets)) do runtime:AddDot(ctx,enemy,p.spreadStacks) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetCastHandlers()
+		-- Register behaviors by shared effect family, independently of individual skill ids.
+		if self._T.CastHandlers~=nil then return self._T.CastHandlers end
+		self._T.CastHandlers={
+			vitality=function(runtime,ctx,target,effect) self:CastVitality(runtime,ctx,target,effect) end,
+			bulwark=function(runtime,ctx,target,effect) self:CastBulwark(runtime,ctx,target,effect) end,
+			shadow=function(runtime,ctx,target,effect) self:CastShadow(runtime,ctx,target,effect) end,
+			venom=function(runtime,ctx,target,effect) self:CastVenom(runtime,ctx,target,effect) end,
+			gravity=function(runtime,ctx,target,effect) self:CastGravity(runtime,ctx,target,effect) end,
+			frost=function(runtime,ctx,target,effect) self:CastGravity(runtime,ctx,target,effect) end,
+		}
+		return self._T.CastHandlers
+	end
+
+	@ExecSpace("ServerOnly")
+	method void CastVitality(table runtime, table ctx, table target, table effect)
+		-- Registered cast behavior; parameters carry the stage differences.
+		local unit=ctx.source
+		local state=ctx.state
+		local rule,p=state.rule,state.rule.parameters
+		local family=_UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(rule)
+		if p.hpBonusBp>0 then
+			local bonus=math.floor(state.baseHp*p.hpBonusBp/10000)
+			_CombatManaStateLogic:ApplyTimedBonus(unit,"UNIQUE_VITALITY:"..rule.stageSkillId,{maxHp=bonus,uniqueHasteBp=p.hasteBp},ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.durationSec))
+			state.buffUntil=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.durationSec)
+			_HeadlessCombatResultLogic:PushCue(ctx.cues,{type="MAX_HP",tick=ctx.tick,unitId=unit.id,maxHp=unit.maxHp,hp=unit.hp})
+		end
+		runtime:Heal(ctx,state.baseHp*p.healHpBp/10000+unit.magic*p.healMagicBp/10000)
+		state.regenUntil=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.regenSec)
+		state.auraUntil=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.durationSec)
+		state.auraMagic=unit.magic
+		state.pulseRoot=ctx.rootActionId
+		state.nextPulse=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(1)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void CastBulwark(table runtime, table ctx, table target, table effect)
+		-- Registered cast behavior; parameters carry the stage differences.
+		local unit=ctx.source
+		local state=ctx.state
+		local rule,p=state.rule,state.rule.parameters
+		local family=_UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(rule)
+		local delta=p.stanceReductionBp-p.reductionBp
+		_CombatManaStateLogic:ApplyTimedBonus(unit,"UNIQUE_BULWARK:"..rule.stageSkillId,{physicalReductionBp=delta,magicReductionBp=delta},ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.durationSec))
+		state.reductionBp=p.stanceReductionBp
+		state.stanceUntil=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.durationSec)
+		state.stanceRoot=ctx.rootActionId
+	end
+
+	@ExecSpace("ServerOnly")
+	method void CastShadow(table runtime, table ctx, table target, table effect)
+		-- Registered cast behavior; parameters carry the stage differences.
+		local unit=ctx.source
+		local state=ctx.state
+		local rule,p=state.rule,state.rule.parameters
+		local family=_UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(rule)
+		state.stealthUntil=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.durationSec) unit.evolutionStealth=true
+		state.cooldown=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.cooldownSec)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void CastVenom(table runtime, table ctx, table target, table effect)
+		-- Registered cast behavior; parameters carry the stage differences.
+		local unit=ctx.source
+		local state=ctx.state
+		local rule,p=state.rule,state.rule.parameters
+		local family=_UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(rule)
+		local poison=state.owned[target.id]
+		local stacks=poison.stacks
+		poison.stacks=0 poison.expire=0
+		runtime:RefreshDebuffs(target,ctx.units,ctx.tick)
+		runtime:Damage(ctx,target,p.harvestBp*stacks,"MAGICAL","EARTH",0)
+		local spreadCount=0
+		for _, nearby in ipairs(runtime:Enemies(ctx,target.cell,p.radius,p.targets+1)) do
+			if nearby.id~=target.id and spreadCount<p.targets then
+				runtime:AddDot(ctx,nearby,math.max(1,math.floor(stacks/2))) spreadCount=spreadCount+1
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void CastGravity(table runtime, table ctx, table target, table effect)
+		-- Registered cast behavior; parameters carry the stage differences.
+		local unit=ctx.source
+		local state=ctx.state
+		local rule,p=state.rule,state.rule.parameters
+		local family=_UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(rule)
+		state.area={cell=target.cell,start=ctx.tick,expire=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.durationSec),nextTick=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(1),magic=unit.magic,rootActionId=ctx.rootActionId}
+		if _UniqueSkillLifecycleLogic:Hooks(rule).areaPressure then
+			for _, status in pairs(state.owned) do status.pressure=0 end
+			runtime:Pull(ctx,target.cell)
+			if rule.stage==1 then state.area=nil end
+		end
+		runtime:RefreshAllDebuffs(ctx.units,ctx.tick)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetBasicHandlers()
+		-- Register behaviors by shared effect family, independently of individual skill ids.
+		if self._T.BasicHandlers~=nil then return self._T.BasicHandlers end
+		self._T.BasicHandlers={
+			flurry=function(runtime,ctx,target,effect) self:BasicFlurry(runtime,ctx,target,effect) end,
+			ignition=function(runtime,ctx,target,effect) self:BasicIgnition(runtime,ctx,target,effect) end,
+			venom=function(runtime,ctx,target,effect) self:BasicIgnition(runtime,ctx,target,effect) end,
+			frost=function(runtime,ctx,target,effect) self:BasicFrost(runtime,ctx,target,effect) end,
+			lightning=function(runtime,ctx,target,effect) self:BasicLightning(runtime,ctx,target,effect) end,
+			bulwark=function(runtime,ctx,target,effect) self:BasicBulwark(runtime,ctx,target,effect) end,
+			shadow=function(runtime,ctx,target,effect) self:BasicShadow(runtime,ctx,target,effect) end,
+			resonance=function(runtime,ctx,target,effect) self:BasicResonance(runtime,ctx,target,effect) end,
+		}
+		return self._T.BasicHandlers
+	end
+
+	@ExecSpace("ServerOnly")
+	method void BasicFlurry(table runtime, table ctx, table target, table effect)
+		-- Registered basic behavior; parameters carry the stage differences.
+		local unit=ctx.source
+		local state=ctx.state
+		local rule,p=state.rule,state.rule.parameters
+		local family=_UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(rule)
+		if ctx.tick>=(state.comboUntil or 0) then
+			unit.uniqueHasteBp=(unit.uniqueHasteBp or 0)-state.combo*p.comboHasteBp state.combo=0
+		end
+		local before=state.combo
+		state.combo=math.min(p.comboMax,state.combo+1)
+		unit.uniqueHasteBp=(unit.uniqueHasteBp or 0)+(state.combo-before)*p.comboHasteBp
+		if state.combo > before and p.comboHasteBp > 0 then runtime:Cue(ctx,unit,"HASTE") end
+		state.comboUntil=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.comboSec)
+		state.hits=(state.hits or 0)+1
+		if p.echoBp>0 and state.hits%p.echoEvery==0 then runtime:Damage(ctx,target,p.echoBp,"PHYSICAL","",0) end
+		if p.cloneBp>0 and state.combo==p.comboMax and ctx.tick>=state.cooldown then
+			state.cloneUntil=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.durationSec) state.cooldown=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.cooldownSec)
+		end
+		if (state.cloneUntil or 0)>ctx.tick then runtime:Damage(ctx,target,p.cloneBp,"PHYSICAL","",0) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void BasicIgnition(table runtime, table ctx, table target, table effect)
+		-- Registered basic behavior; parameters carry the stage differences.
+		local unit=ctx.source
+		local state=ctx.state
+		local rule,p=state.rule,state.rule.parameters
+		local family=_UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(rule)
+		runtime:AddDot(ctx,target,1)
+		local dot=runtime:Owned(ctx,target)
+		if (p.explodeBp or 0)>0 and dot.stacks>=p.stackMax and ctx.tick>=(dot.cooldown or 0) then
+			dot.stacks=0 dot.cooldown=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.cooldownSec)
+			for _, enemy in ipairs(runtime:Enemies(ctx,target.cell,p.radius,p.targets)) do runtime:Damage(ctx,enemy,p.explodeBp,"MAGICAL","FIRE",0) end
+			state.fields=state.fields or {}
+			table.insert(state.fields,{cell=target.cell,expire=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.fieldSec),nextTick=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(1),magic=unit.magic,rootActionId=ctx.rootActionId})
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void BasicFrost(table runtime, table ctx, table target, table effect)
+		-- Registered basic behavior; parameters carry the stage differences.
+		local unit=ctx.source
+		local state=ctx.state
+		local rule,p=state.rule,state.rule.parameters
+		local family=_UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(rule)
+		local cold=runtime:Owned(ctx,target)
+		if p.shatterBp>0 and (cold.frozenUntil or 0)>ctx.tick then
+			cold.frozenUntil=0
+			_CombatStatusLogic:RemoveOwnedInstance(target,"STATUS","STUN",unit.id,rule.stageSkillId,cold.freezeInstanceId or "",ctx.cues,ctx.tick,"SHATTERED")
+			for _, enemy in ipairs(runtime:Enemies(ctx,target.cell,p.radius,p.shatterTargets)) do
+				runtime:Damage(ctx,enemy,p.shatterBp,"MAGICAL","ICE",0)
+					if p.secondaryColdEnabled==1 and enemy.id~=target.id then runtime:Cold(ctx,enemy) end
+			end
+		else runtime:Cold(ctx,target) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void BasicLightning(table runtime, table ctx, table target, table effect)
+		-- Registered basic behavior; parameters carry the stage differences.
+		local unit=ctx.source
+		local state=ctx.state
+		local rule,p=state.rule,state.rule.parameters
+		local family=_UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(rule)
+		runtime:Lightning(ctx,target)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void BasicBulwark(table runtime, table ctx, table target, table effect)
+		-- Registered basic behavior; parameters carry the stage differences.
+		if ctx.state.stored<=0 or (ctx.state.stanceUntil or 0)>ctx.tick then return end
+		local unit=ctx.source
+		local state=ctx.state
+		local rule,p=state.rule,state.rule.parameters
+		local family=_UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(rule)
+		local amount=state.stored state.stored=0
+		runtime:Damage(ctx,target,0,"PHYSICAL","",amount)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void BasicShadow(table runtime, table ctx, table target, table effect)
+		-- Registered basic behavior; parameters carry the stage differences.
+		local unit=ctx.source
+		local state=ctx.state
+		local rule,p=state.rule,state.rule.parameters
+		local family=_UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(rule)
+		if not (state.ambushAction==ctx.rootActionId) then return end
+		if p.markBp>0 then
+			local mark=runtime:Owned(ctx,target)
+			mark.expire=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.markSec) mark.amount=0 mark.marked=true mark.rootActionId=ctx.rootActionId
+		end
+		state.stealthUntil=0
+	end
+
+	@ExecSpace("ServerOnly")
+	method void BasicResonance(table runtime, table ctx, table target, table effect)
+		-- Registered basic behavior; parameters carry the stage differences.
+		local unit=ctx.source
+		local state=ctx.state
+		local rule,p=state.rule,state.rule.parameters
+		local family=_UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(rule)
+		for index=1,p.echoCount do
+			runtime:Schedule(ctx,target,p.echoDelaySec*index,math.floor((effect.coefficientBp or 10000)*p.echoBp/10000),
+				effect.damageType or "PHYSICAL",effect.element or "","ECHO")
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetCastSelectors()
+		-- Selection/conditions precede payment, and each reusable family registers its own guard.
+		if self._T.CastSelectors~=nil then return self._T.CastSelectors end
+		self._T.CastSelectors={
+			default=function(runtime,ctx) return self:SelectEnemy(runtime,ctx) end,
+			vitality=function(runtime,ctx) return self:SelectVitality(runtime,ctx) end,
+			bulwark=function(runtime,ctx) return self:SelectBulwark(runtime,ctx) end,
+			shadow=function(runtime,ctx) return self:SelectShadow(runtime,ctx) end,
+			venom=function(runtime,ctx) return self:SelectVenom(runtime,ctx) end
+		}
+		return self._T.CastSelectors
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SelectEnemy(table runtime, table ctx)
+		-- Ordinary casts require one living hostile target in range.
+		return runtime:Enemies(ctx,ctx.source.cell,ctx.source.rangeCells or 1,56)[1]
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SelectVitality(table runtime, table ctx)
+		-- Full-health refresh is available only when the stage explicitly enables it.
+		local unit=ctx.source local state=ctx.state local p=state.rule.parameters
+		if unit.hp*10000>unit.maxHp*p.thresholdBp and (p.allowFullHpRefresh~=1 or (state.buffUntil or 0)>ctx.tick) then return nil end
+		return unit
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SelectBulwark(table runtime, table ctx)
+		-- An active stance cannot pay again until it finishes.
+		if (ctx.state.stanceUntil or 0)>ctx.tick then return nil end
+		return ctx.source
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SelectShadow(table runtime, table ctx)
+		-- Stealth and its cooldown both block a new paid activation.
+		local state=ctx.state
+		if state.cooldown>ctx.tick or (state.stealthUntil or 0)>ctx.tick then return nil end
+		return ctx.source
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SelectVenom(table runtime, table ctx)
+		-- Harvest the largest qualifying stack while retaining stable targeting ties.
+		local unit=ctx.source local state=ctx.state local target=nil local maximum=0
+		for _,candidate in ipairs(runtime:Enemies(ctx,unit.cell,unit.rangeCells or 1,56)) do
+			local poison=state.owned[candidate.id]
+			if poison~=nil and poison.expire>ctx.tick and poison.stacks>=state.rule.parameters.harvestMin and poison.stacks>maximum then target=candidate maximum=poison.stacks end
+		end
+		return target
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetActionHooks()
+		-- Native and inherited instances dispatch through the same registered action phases.
+		if self._T.ActionHooks~=nil then return self._T.ActionHooks end
+		self._T.ActionHooks={
+			shadow={Begin=function(runtime,event) self:BeginShadow(runtime,event) end,BeforeProc=function(runtime,event) self:HitShadow(runtime,event) end},
+			ignition={BeforeProc=function(runtime,event) self:HitIgnition(runtime,event) end},
+			resonance={Begin=function(runtime,event) self:BeginResonance(runtime,event) end,AfterProc=function(runtime,event) self:HitResonance(runtime,event) end}
+		}
+		return self._T.ActionHooks
+	end
+
+	@ExecSpace("ServerOnly")
+	method void BeginShadow(table runtime, table event)
+		-- Consume stealth at action launch, retaining the exact root for its later impact.
+		local unit,skill,tick=event.unit,event.skill,event.tick
+		local state=event.state local p=state.rule.parameters
+		if not (skill.id==unit.basicSkill.id and (state.stealthUntil or 0)>tick) then return end
+			skill.evolutionAmbush=true state.ambushAction=skill.evolutionRoot state.stealthUntil=0 unit.evolutionStealth=false
+	end
+
+	@ExecSpace("ServerOnly")
+	method void BeginResonance(table runtime, table event)
+		-- Freeze eligible amplified offense once; ultimate and unsafe effects keep their charge.
+		local unit,skill,tick=event.unit,event.skill,event.tick
+		local state=event.state local p=state.rule.parameters
+		if not (p.chargeMax>0 and state.charge>=p.chargeMax and skill.id~=unit.basicSkill.id and _SkillPlacementPolicyLogic:PlacementGrade(skill)~="ULTIMATE" and runtime:ReplayAllowed(skill.effect)) then return end
+			state.charge=0 skill.evolutionBoostBp=p.boostBp skill.evolutionReplayBp=p.replayBp
+			skill.evolutionOffense={}
+			for _, key in ipairs({"attack","magic","stats","modifiers","elementAttackFlat","attackElement","elementShareBp","criticalBp","criticalDamageBp","accuracyBp","evolutionWeakenBp","v2SkillDamageBp"}) do
+				skill.evolutionOffense[key]=_MasterDataValueLogic:CopyValue(unit[key])
+			end
+			-- Zero must be explicit: an absent bonus at launch cannot inherit a later buff.
+			skill.evolutionOffense.evolutionWeakenBp=unit.evolutionWeakenBp or 0
+			skill.evolutionOffense.v2SkillDamageBp=unit.v2SkillDamageBp or 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method void HitShadow(table runtime, table event)
+		-- Record only this mark's real HP loss before the basic-proc phase.
+		local state=event.ctx.state local p=state.rule.parameters
+		local target,tick,actualHp,ctx=event.target,event.ctx.tick,event.actualHp,event.ctx
+
+			local mark=state.owned[target.id]
+			if mark~=nil and mark.marked and mark.expire>tick then
+				local amount=(mark.amount or 0)+math.floor(actualHp*p.markBp/10000)
+					mark.amount=p.markCapEnabled==1 and math.min(amount,math.floor(state.baseHp*p.markCapBp/10000)) or amount
+				if target.hp<=0 then runtime:ShadowKill(ctx,mark) end
+			end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void HitIgnition(table runtime, table event)
+		-- Direct kills spread this owner's burn before another basic stack is added.
+		if event.target.hp<=0 then runtime:SpreadFire(event.ctx,event.target) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void HitResonance(table runtime, table event)
+		-- Schedule the correct stage replay after common procs, with frozen flat/stat power.
+		local ctx,target,effect,skill,root=event.ctx,event.target,event.effect,event.skill,event.root
+		local state=ctx.state local p=state.rule.parameters
+		if (skill.evolutionReplayBp or 0)<=0 or target.hp<=0 then return end
+			local replayBp=p.replayBp
+			-- Stage 4 explicitly replays base power; stage 5 replays the frozen amplified action.
+			if state.rule.stage == 5 then replayBp=replayBp*(skill.evolutionCombinedBoostBp or (10000+(skill.evolutionBoostBp or 0)))/10000 end
+			runtime:Schedule(ctx,target,p.replayDelaySec,math.floor((effect.coefficientBp or 10000)*replayBp/10000),
+				effect.damageType or "PHYSICAL",effect.element or "","REPLAY")
+			local event=state.events[#state.events]
+			event.visualSkillId=skill.id
+			event.offense=skill.evolutionOffense
+			event.effect=_MasterDataValueLogic:CopyValue(effect)
+			event.effect.coefficientBp=event.coefficientBp
+			event.effect.flatDamage=(effect.flatDamage or 0)*replayBp/10000
+			event.effect.bonusStatsScale=(effect.bonusStatsScale or 1)*replayBp/10000
+			event.effect.evolutionDerived=true event.effect.ignoreHitIFrame=true event.effect.rootActionId=root
+	end
+end

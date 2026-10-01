@@ -1,0 +1,142 @@
+@Logic
+script MonsterSkillExecutionPolicyLogic extends Logic
+
+	method boolean ValidateRule(table rule)
+		-- Compatibility callers receive a boolean; catalogs retain the exact field diagnostic.
+		return self:RuleError(rule)==""
+	end
+
+	method string RuleError(table rule)
+		-- One generic validator consumes the generated authored effect contract.
+		return self:NodeError(rule,_SkillEffectSchemaLogic.root,"v2")
+	end
+
+	method string UniqueError(string behavior, table parameters)
+		-- Reused behaviors and native skills share their required fields and numeric policies.
+		local spec=_SkillEffectSchemaLogic.unique[behavior]
+		if spec==nil then return "behaviorKey: UNKNOWN_BEHAVIOR value="..behavior end
+		return self:NodeError(parameters,spec,"parameters")
+	end
+
+	method string NodeError(table root, table initialSpec, string initialPath)
+		-- Shape-only callers retain their public contract; definitions supply activation context.
+		return self:NodeErrorForMode(root,initialSpec,initialPath,"")
+	end
+
+	method string UniqueDefinitionError(string behavior, table parameters, string activationMode)
+		-- Dormant passive-stage cast parameters are checked only when the cast is enabled.
+		local spec=_SkillEffectSchemaLogic.unique[behavior]
+		if spec==nil then return "behaviorKey: UNKNOWN_BEHAVIOR value="..behavior end
+		return self:NodeErrorForMode(parameters,spec,"parameters",activationMode)
+	end
+
+	method string NodeErrorForMode(table root, table initialSpec, string initialPath, string activationMode)
+		-- Return a stable field path and reason without logging, mutation or shared error state.
+		local catalog=_SkillEffectSchemaLogic
+		local queue={{node=root,spec=initialSpec,path=initialPath,strict=true}}
+		local index=1
+		while index<=#queue do
+			if #queue>256 then return initialPath..": GRAPH_LIMIT max=256" end
+			local entry=queue[index] index=index+1
+			local node,spec,path=entry.node,entry.spec,entry.path
+			if type(node)~="table" or spec==nil then return path..": TABLE_REQUIRED" end
+			local keys={}
+			for key,_ in pairs(spec.fields) do table.insert(keys,key) end
+			table.sort(keys)
+			for _,key in ipairs(keys) do
+				local field,value,fieldPath=spec.fields[key],node[key],path.."."..key
+				if value==nil then
+					if field.required then return fieldPath..": REQUIRED" end
+				elseif field.type=="number" then
+					if type(value)~="number" then return fieldPath..": NUMBER_REQUIRED actual="..type(value) end
+					if value~=value or value==math.huge or value==-math.huge then return fieldPath..": FINITE_REQUIRED" end
+					if value<field.min or value>field.max then return fieldPath..": RANGE min="..tostring(field.min).." max="..tostring(field.max).." actual="..tostring(value) end
+					if field.integer and value~=math.floor(value) then return fieldPath..": INTEGER_REQUIRED actual="..tostring(value) end
+				elseif field.type=="operations" then
+					if type(value)~="table" then return fieldPath..": ARRAY_REQUIRED" end
+					local count=0
+					for position,_ in pairs(value) do
+						if type(position)~="number" or position<1 or position>#value or position~=math.floor(position) then return fieldPath..": DENSE_ARRAY_REQUIRED" end
+						count=count+1
+					end
+					if count~=#value then return fieldPath..": DENSE_ARRAY_REQUIRED" end
+					for position,op in ipairs(value) do
+						local opPath=fieldPath.."["..tostring(position).."]"
+						if type(op)~="table" then return opPath..": TABLE_REQUIRED" end
+						if type(op.op)~="string" or catalog.operations[op.op]==nil then return opPath..".op: UNKNOWN_OPERATION value="..tostring(op.op) end
+						table.insert(queue,{node=op,spec=catalog.operations[op.op],path=opPath,strict=true})
+					end
+				elseif field.type=="stats" then
+					if type(value)~="table" then return fieldPath..": STAT_MAP_REQUIRED" end
+					for stat,bp in pairs(value) do
+						local found=false
+						for _,allowed in ipairs(catalog.statFields) do if allowed==stat then found=true break end end
+						if not found then return fieldPath.."."..tostring(stat)..": UNKNOWN_STAT" end
+						if type(bp)~="number" or bp~=bp or math.abs(bp)>100000 then return fieldPath.."."..tostring(stat)..": STAT_VALUE_RANGE" end
+					end
+				else
+					if type(value)~=field.type then return fieldPath..": TYPE expected="..field.type.." actual="..type(value) end
+					if field.enum~=nil then
+						local found=false
+						for _,allowed in ipairs(field.enum) do if allowed==value then found=true break end end
+						if not found then return fieldPath..": ENUM value="..tostring(value) end
+					end
+				end
+			end
+			if entry.strict then
+				for key,_ in pairs(node) do if spec.fields[key]==nil then return path.."."..tostring(key)..": UNKNOWN_FIELD" end end
+			end
+			if spec.oneOf~=nil then
+				local found=false
+				for _,key in ipairs(spec.oneOf) do if node[key]~=nil then found=true break end end
+				if not found then return path..": ONE_OF_REQUIRED fields="..table.concat(spec.oneOf,",") end
+			end
+			if spec.variants~=nil then
+				local variant=spec.variants[node.kind or ""]
+				if variant==nil then return path..".kind: UNKNOWN_KIND" end
+				for _,key in ipairs(variant.required) do if node[key]==nil then return path.."."..key..": REQUIRED_FOR_KIND kind="..node.kind end end
+				local authored={}
+				for key,_ in pairs(node) do table.insert(authored,key) end
+				table.sort(authored)
+				for _,key in ipairs(authored) do
+					local found=false
+					for _,allowed in ipairs(variant.allowed) do if allowed==key then found=true break end end
+					if not found then return path.."."..key..": FIELD_FOR_KIND kind="..node.kind end
+				end
+			end
+			for _,constraint in ipairs(spec.constraints or {}) do
+				local enabled=true
+				if constraint.activationModes~=nil then
+					enabled=false
+					for _,mode in ipairs(constraint.activationModes) do if mode==activationMode then enabled=true break end end
+				end
+				for _,condition in ipairs(constraint.when or {}) do if not self:MatchesConstraint(node,condition) then enabled=false break end end
+				if enabled and not self:MatchesConstraint(node,constraint) then
+					local reason=constraint.lteField~=nil and "RELATION lte="..constraint.lteField or "RELATION gt="..tostring(constraint.gt)
+					return path.."."..constraint.field..": "..reason
+				end
+			end
+			if initialPath=="v2" and index==2 and node.passive~=nil then table.insert(queue,{node=node,spec=catalog.passives[node.passive],path=path,strict=false}) end
+		end
+		return ""
+	end
+
+	method boolean HasPassive(string passive)
+		-- Validate an authored passive without executing combat or loading battle state.
+		return _SkillEffectSchemaLogic.passives[passive]~=nil
+	end
+
+	method boolean MatchesConstraint(table node, table constraint)
+		-- Optional feature guards and cross-field comparisons consume the same authored schema.
+		local value=node[constraint.field]
+		if type(value)~="number" then return false end
+		if constraint.gt~=nil and not (value>constraint.gt) then return false end
+		if constraint.lteField~=nil and not (type(node[constraint.lteField])=="number" and value<=node[constraint.lteField]) then return false end
+		return true
+	end
+
+	method boolean HasOperation(string operation)
+		-- Internal scheduled continuations are excluded from authored operations.
+		return _SkillEffectSchemaLogic.operations[operation]~=nil
+	end
+end

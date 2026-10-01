@@ -30,7 +30,7 @@ script MonsterSkillCombatLogic extends Logic
 		for _, entry in ipairs((unit.modifiers or {}).monsterPassives or {}) do
 			table.insert(unit.monsterPassives,{id=entry.skillId,p=_MasterDataValueLogic:CopyValue(entry.parameters),ready=0,used=false,stored=0})
 		end
-		_MonsterSkillV2CombatLogic:Initialize(unit)
+		_CombatSkillPrimitiveLogic:Initialize(unit)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -139,10 +139,10 @@ script MonsterSkillCombatLogic extends Logic
 		_PlacementCombatGridLogic:EnsureGeometry()
 		local occupied = {}
 		for _, unit in ipairs(units) do if unit.alive then occupied[unit.cell]=true end end
-		local old, distance = target.cell, _PlacementCombatGridLogic:Distance(source.cell,target.cell)
+		local old, distance = target.cell, _CombatGridGeometryLogic:Distance(source.cell,target.cell)
 		for _,cell in ipairs(_PlacementCombatGridLogic.Neighbors[old] or {}) do
-			if not occupied[cell] and _PlacementCombatGridLogic:Distance(source.cell,cell)>distance then
-				local point = _PlacementCombatGridLogic:Cell(cell)
+			if not occupied[cell] and _CombatGridGeometryLogic:Distance(source.cell,cell)>distance then
+				local point = _CombatGridGeometryLogic:Cell(cell)
 				target.cell=cell target.gridQ=point.q target.gridR=point.r target.positionMilli=math.floor(point.x*10)
 				_HeadlessCombatResultLogic:PushCue(cues,{type="CELL_MOVE",tick=tick,unitId=target.id,fromCell=old,cell=cell})
 				break
@@ -212,7 +212,7 @@ script MonsterSkillCombatLogic extends Logic
 					local dot=unit.monsterDots[key]
 					if tick>=dot.nextTick and tick<=dot.expireTick then
 						dot.nextTick=tick+self:Ticks(1)
-						local source=_HeadlessCombatUnitTargetLogic:GetUnitById(units,dot.sourceId)
+						local source=_CombatUnitLookupLogic:GetUnitById(units,dot.sourceId)
 						if source~=nil and source.alive and source.hp>0 then
 							local dotEffect = {kind="DAMAGE",coefficientBp=dot.coefficientBp,
 								damageType="MAGICAL",element="FIRE",elementShareBp=10000,ignoreHitIFrame=true,evolutionDerived=true,

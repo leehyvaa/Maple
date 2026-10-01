@@ -60,7 +60,7 @@ script HeadlessCombatEngagementLogic extends Logic
 	method table ResolveEnemyTarget(table units, table source, integer tick)
 		local locked = self:ResolveAggroLock(units, source, tick)
 		if locked ~= nil and (source.cell == nil or (source.team ~= "PARTY" and source.isRivalCharacter ~= true)
-			or _PlacementCombatGridLogic:Distance(source.cell, locked.cell) <= (source.rangeCells or 1)) then
+			or _CombatGridGeometryLogic:Distance(source.cell, locked.cell) <= (source.rangeCells or 1)) then
 			return locked
 		end
 		local smoke=source.v2Smoke
@@ -69,8 +69,8 @@ script HeadlessCombatEngagementLogic extends Logic
 			if existing ~= nil and existing.hp>0 then return existing end
 			local candidates={}
 			for _,candidate in ipairs(units) do
-				if candidate.team ~= source.team and (_MonsterSkillV2CombatLogic:Distance(smoke.center,candidate)<=smoke.radius
-					or _MonsterSkillV2CombatLogic:Distance(source,candidate)<=1) then table.insert(candidates,candidate) end
+				if candidate.team ~= source.team and (_CombatSkillRangePolicyLogic:Distance(smoke.center,candidate)<=smoke.radius
+					or _CombatSkillRangePolicyLogic:Distance(source,candidate)<=1) then table.insert(candidates,candidate) end
 			end
 			local found=self:FindNearestDetectedEnemy(candidates,source)
 			source.v2AcquiredTargetId=found ~= nil and found.id or ""

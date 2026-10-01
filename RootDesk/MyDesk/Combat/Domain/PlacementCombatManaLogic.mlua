@@ -141,9 +141,9 @@ script PlacementCombatManaLogic extends Logic
 		if rule.kind == "DAMAGE" or rule.kind == "DISORDER" then
 			target = ctx.selectTarget(unit, "NEAREST")
 			if target == nil or not target.alive or target.hp <= 0 or target.team == unit.team
-				or _PlacementCombatGridLogic:Distance(unit.cell, target.cell) > (unit.rangeCells or 1) then return false end
+				or _CombatGridGeometryLogic:Distance(unit.cell, target.cell) > (unit.rangeCells or 1) then return false end
 		end
-		if unit.statuses["MANA_SEAL"] ~= nil then return false end
+		if not _CombatStatusLogic:CanUseSkill(unit) then return false end
 		unit.mp = 0
 		unit.manaSkillCasts = (unit.manaSkillCasts or 0) + 1
 		ctx.pushCue({type = "MP", tick = ctx.tick, unitId = unit.id, mp = 0, maxMp = unit.maxMp})
@@ -183,7 +183,7 @@ script PlacementCombatManaLogic extends Logic
 					hostile = _SharedBossCombatPolicyLogic:IsHostile(unit, candidate)
 				end
 				if candidate.id ~= target.id and hostile and candidate.alive and candidate.hp > 0
-					and _PlacementCombatGridLogic:Distance(unit.cell, candidate.cell) <= (unit.rangeCells or 1) then
+					and _CombatGridGeometryLogic:Distance(unit.cell, candidate.cell) <= (unit.rangeCells or 1) then
 					table.insert(targets, candidate)
 				end
 			end

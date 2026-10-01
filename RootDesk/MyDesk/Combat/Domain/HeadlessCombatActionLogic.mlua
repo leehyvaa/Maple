@@ -142,7 +142,7 @@ script HeadlessCombatActionLogic extends Logic
 			return true
 		end
 		function ctx.selectAction(unit)
-			if unit.statuses["MANA_SEAL"] ~= nil then
+			if not _CombatStatusLogic:CanUseSkill(unit) then
 				return unit.basicSkill
 			end
 			local skills = unit.skills or {}
@@ -164,7 +164,7 @@ script HeadlessCombatActionLogic extends Logic
 			return _HeadlessCombatUnitTargetLogic:SelectTarget(ctx.units, unit, rule, ctx.rng)
 		end
 		function ctx.moveSpeed(unit)
-			local slow = unit.statuses["SLOW"]
+			local slow = _CombatStatusLogic:Bucket(unit,"STATUS")["SLOW"]
 			if slow == nil then
 				return unit.speedPerTick
 			end
@@ -320,7 +320,7 @@ script HeadlessCombatActionLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean StepUnitsAdvanceUnitHandleStun(table ctx, table unit)
 		-- Freezes stunned units and clears stale movement goals before other phases run.
-		if unit.statuses["STUN"] ~= nil then
+		if not _CombatStatusLogic:CanAttack(unit) then
 			if unit.pendingSkill ~= nil and unit.pendingSkill.v2Channel then
 				unit.pendingSkill=nil unit.pendingTargetId="" unit.decisionSkill=nil unit.decisionTargetId=""
 			end
@@ -425,7 +425,7 @@ script HeadlessCombatActionLogic extends Logic
 			ctx.setState(unit, "RECOVERY", ctx.tick + pendingSkill.recoveryTicks)
 			local cooldownTicks = pendingSkill.id == unit.basicSkill.id and pendingSkill.cooldownTicks
 				or math.max(1, pendingSkill.recoveryTicks + ctx.activePadding)
-			local slow = unit.statuses["SLOW"]
+			local slow = _CombatStatusLogic:Bucket(unit,"STATUS")["SLOW"]
 			if slow ~= nil and pendingSkill.id == unit.basicSkill.id then
 				cooldownTicks = math.ceil(cooldownTicks * (ctx.basisPoints + slow.magnitudeBp) / ctx.basisPoints)
 			end
@@ -542,7 +542,7 @@ script HeadlessCombatActionLogic extends Logic
 		end
 		if actionSkill.effect ~= nil and actionSkill.effect.kind == "MONSTER_STRIKE" then
 			-- Revalidate a cached decision after any intervening MP drain or silence.
-			if (unit.maxMp or 0) <= 0 or (unit.mp or 0) < unit.maxMp or unit.statuses["MANA_SEAL"] ~= nil then
+			if (unit.maxMp or 0) <= 0 or (unit.mp or 0) < unit.maxMp or not _CombatStatusLogic:CanUseSkill(unit) then
 				unit.decisionSkill, unit.decisionTargetId = nil, ""
 				return
 			end

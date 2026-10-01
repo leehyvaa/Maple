@@ -527,7 +527,7 @@ script HeadlessCombatUnitTargetLogic extends Logic
 		local basicSkill = skillBundle.basicSkill
 		local maxHp = snapshot.maxHp or (_CombatFormulaLogic:ComputeMaxHp(snapshot) + (equipment.maxHp or 0))
 		if snapshot.maxHp == nil and (equipment.optimizationMaxHpBp or 0) ~= 0 then
-			maxHp = _EquipmentOptimizationLogic:ApplyMaxHp(maxHp, equipment)
+			maxHp = _EquipmentOptimizationPolicyLogic:ApplyMaxHp(maxHp, equipment)
 		end
 		local startingHp = snapshot.currentHp or math.floor(maxHp * math.max(0,
 			math.min(basisPoints,
@@ -641,7 +641,7 @@ script HeadlessCombatUnitTargetLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method integer GetMoveSpeed(table unit)
 		-- Returns move speed for the current caller.
-		local slow = unit.statuses["SLOW"]
+		local slow = _CombatStatusLogic:Bucket(unit,"STATUS")["SLOW"]
 		if slow == nil then
 			return unit.speedPerTick
 		end
@@ -651,8 +651,8 @@ script HeadlessCombatUnitTargetLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean HasStatus(table unit, string statusId)
-		-- Returns whether the current state satisfies the status condition.
-		return unit.statuses[statusId] ~= nil
+		-- Compatibility entry point; the shared manager owns the behavior.
+		return _CombatStatusLogic:Has(unit,statusId)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -673,15 +673,9 @@ script HeadlessCombatUnitTargetLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetUnitById(table units, string unitId)
-		-- Returns unit by id for the current caller.
-		for _, unit in ipairs(units) do
-			if unit.id == unitId then
-				return unit
-			end
-		end
-		return nil
+		-- Delegate the shared contract to its independent owner.
+		return _CombatUnitLookupLogic:GetUnitById(units, unitId)
 	end
-
 	@ExecSpace("ServerOnly")
 	method integer CountAlive(table units, string team)
 		-- Returns alive for the current caller.
