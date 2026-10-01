@@ -32,7 +32,7 @@ class LeagueMatchIntegrityReview(unittest.TestCase):
         )
         cls.harness.load_class(
             "LeagueApplicationSupportLogic",
-            {
+            {"SettleAutoMatch", "ResolveEntryAfterAbandon", "AbortMatch", "CancelUnstartedEntry", 
                 "Failure",
                 "ResolveProgressMode",
                 "ResolveDomains",
@@ -96,7 +96,7 @@ class LeagueMatchIntegrityReview(unittest.TestCase):
 
             -- This suite isolates legacy settlement/ACK persistence, without chest or season grants.
             _LeagueRewardChestDomainLogic.Roll = function() return nil end
-            _LeagueSeasonRewardDomainLogic = {Deliver=function() return {} end}
+            _LeagueApplicationSupportLogic.Deliver=function() return {} end
             resources = {PayloadJson='{}', RestorePayload=function(self, raw) self.PayloadJson=raw end}
             inventory = {PayloadJson='{}', RestorePayload=function(self, raw) self.PayloadJson=raw end}
             save_ok, writes, persisted = true, {}, {}
@@ -155,15 +155,15 @@ class LeagueMatchIntegrityReview(unittest.TestCase):
     def test_auto_settlement_rejects_unrelated_claimed_job(self):
         self.lua.execute(
             """
-            local originalTarget, originalApply = _LeagueApplicationLogic.ResolveSettlementTarget,
-                _LeagueApplicationLogic.ApplyMatchSettlement
+            local originalTarget, originalApply = _LeagueApplicationSupportLogic.ResolveSettlementTarget,
+                _LeagueApplicationSupportLogic.ApplyMatchSettlement
             local pending = {active=true, progressMode='AUTO', dungeonId='D-LEAGUE', squadId='squad-league',
                 memberIds={'C1','C2','C3'}, clientActionId='league-entry', startedAtUtcMs=1000}
-            _LeagueApplicationLogic.ResolveSettlementTarget = function()
+            _LeagueApplicationSupportLogic.ResolveSettlementTarget = function()
                 return {ok=true, data={pendingMatch=pending}, domains={}}
             end
             local applyCalls = 0
-            _LeagueApplicationLogic.ApplyMatchSettlement = function()
+            _LeagueApplicationSupportLogic.ApplyMatchSettlement = function()
                 applyCalls = applyCalls + 1
                 return {ok=true, code='OK'}
             end
@@ -171,7 +171,7 @@ class LeagueMatchIntegrityReview(unittest.TestCase):
                 dungeonId='D-OTHER', snapshot={squadId='squad-01', memberIds={'X1','X2','X3'}},
                 result={status='COMPLETE'}}
             local result = _LeagueApplicationLogic:SettleAutoMatch(owner, 'auto:other', unrelated, 'claim-other')
-            _LeagueApplicationLogic.ResolveSettlementTarget, _LeagueApplicationLogic.ApplyMatchSettlement = originalTarget, originalApply
+            _LeagueApplicationSupportLogic.ResolveSettlementTarget, _LeagueApplicationSupportLogic.ApplyMatchSettlement = originalTarget, originalApply
             assert(not result.ok and result.code == 'LEAGUE_MATCH_JOB_MISMATCH',
                 'an unrelated ordinary auto job was allowed to score the open league entry')
             assert(applyCalls == 0, 'mismatched auto claim reached league scoring')
@@ -181,15 +181,15 @@ class LeagueMatchIntegrityReview(unittest.TestCase):
     def test_auto_settlement_accepts_exact_claimed_job_contract(self):
         self.lua.execute(
             """
-            local originalTarget, originalApply = _LeagueApplicationLogic.ResolveSettlementTarget,
-                _LeagueApplicationLogic.ApplyMatchSettlement
+            local originalTarget, originalApply = _LeagueApplicationSupportLogic.ResolveSettlementTarget,
+                _LeagueApplicationSupportLogic.ApplyMatchSettlement
             local pending = {active=true, progressMode='AUTO', dungeonId='D-LEAGUE', squadId='squad-league',
                 memberIds={'C1','C2','C3'}, clientActionId='league-entry', startedAtUtcMs=1000}
-            _LeagueApplicationLogic.ResolveSettlementTarget = function()
+            _LeagueApplicationSupportLogic.ResolveSettlementTarget = function()
                 return {ok=true, data={pendingMatch=pending}, domains={}}
             end
             local applyCalls = 0
-            _LeagueApplicationLogic.ApplyMatchSettlement = function()
+            _LeagueApplicationSupportLogic.ApplyMatchSettlement = function()
                 applyCalls = applyCalls + 1
                 return {ok=true, code='OK'}
             end
@@ -197,7 +197,7 @@ class LeagueMatchIntegrityReview(unittest.TestCase):
                 dungeonId='D-LEAGUE', snapshot={squadId='squad-league', memberIds={'C1','C2','C3'}},
                 result={status='COMPLETE'}}
             local result = _LeagueApplicationLogic:SettleAutoMatch(owner, 'auto:league', job, 'claim-league')
-            _LeagueApplicationLogic.ResolveSettlementTarget, _LeagueApplicationLogic.ApplyMatchSettlement = originalTarget, originalApply
+            _LeagueApplicationSupportLogic.ResolveSettlementTarget, _LeagueApplicationSupportLogic.ApplyMatchSettlement = originalTarget, originalApply
             assert(result.ok and applyCalls == 1, 'matching auto claim did not reach league scoring')
             """
         )
@@ -205,15 +205,15 @@ class LeagueMatchIntegrityReview(unittest.TestCase):
     def test_auto_retry_uses_archived_dispatch_identity_after_reconnect_projection(self):
         self.lua.execute(
             """
-            local originalTarget, originalApply, originalRetention = _LeagueApplicationLogic.ResolveSettlementTarget,
-                _LeagueApplicationLogic.ApplyMatchSettlement, _AutoSnapshotRetentionLogic
+            local originalTarget, originalApply, originalRetention = _LeagueApplicationSupportLogic.ResolveSettlementTarget,
+                _LeagueApplicationSupportLogic.ApplyMatchSettlement, _AutoSnapshotRetentionLogic
             local pending = {active=true, progressMode='AUTO', dungeonId='D-LEAGUE', squadId='squad-league',
                 memberIds={'C1','C2','C3'}, clientActionId='league-entry', startedAtUtcMs=1000}
-            _LeagueApplicationLogic.ResolveSettlementTarget = function()
+            _LeagueApplicationSupportLogic.ResolveSettlementTarget = function()
                 return {ok=true, data={pendingMatch=pending, lastSettledRunId=''}, domains={}}
             end
             local applyCalls = 0
-            _LeagueApplicationLogic.ApplyMatchSettlement = function()
+            _LeagueApplicationSupportLogic.ApplyMatchSettlement = function()
                 applyCalls = applyCalls + 1
                 return {ok=true, code='OK'}
             end
@@ -229,7 +229,7 @@ class LeagueMatchIntegrityReview(unittest.TestCase):
             assert(retryJob.snapshot.squadId == '' and retryJob.snapshot.memberIds == nil,
                 'test must exercise the reconnect projection that omits frozen roster identity')
             local result = _LeagueApplicationLogic:SettleAutoMatch(owner, 'auto:league', retryJob, 'claim-retry')
-            _LeagueApplicationLogic.ResolveSettlementTarget, _LeagueApplicationLogic.ApplyMatchSettlement,
+            _LeagueApplicationSupportLogic.ResolveSettlementTarget, _LeagueApplicationSupportLogic.ApplyMatchSettlement,
                 _AutoSnapshotRetentionLogic = originalTarget, originalApply, originalRetention
             assert(result.ok and applyCalls == 1,
                 'legitimate auto settlement retry could not recover identity from the durable dispatch snapshot')
@@ -239,15 +239,15 @@ class LeagueMatchIntegrityReview(unittest.TestCase):
     def test_auto_settlement_rejects_completed_job_from_before_current_entry(self):
         self.lua.execute(
             """
-            local originalTarget, originalApply = _LeagueApplicationLogic.ResolveSettlementTarget,
-                _LeagueApplicationLogic.ApplyMatchSettlement
+            local originalTarget, originalApply = _LeagueApplicationSupportLogic.ResolveSettlementTarget,
+                _LeagueApplicationSupportLogic.ApplyMatchSettlement
             local pending = {active=true, progressMode='AUTO', dungeonId='D-LEAGUE', squadId='squad-league',
                 memberIds={'C1','C2','C3'}, clientActionId='league-entry-new', startedAtUtcMs=2000}
-            _LeagueApplicationLogic.ResolveSettlementTarget = function()
+            _LeagueApplicationSupportLogic.ResolveSettlementTarget = function()
                 return {ok=true, data={pendingMatch=pending}, domains={}}
             end
             local applyCalls = 0
-            _LeagueApplicationLogic.ApplyMatchSettlement = function()
+            _LeagueApplicationSupportLogic.ApplyMatchSettlement = function()
                 applyCalls = applyCalls + 1
                 return {ok=true, code='OK'}
             end
@@ -255,7 +255,7 @@ class LeagueMatchIntegrityReview(unittest.TestCase):
                 dungeonId='D-LEAGUE', startedAtUtcMs=1000,
                 snapshot={squadId='squad-league', memberIds={'C1','C2','C3'}}, result={status='COMPLETE'}}
             local result = _LeagueApplicationLogic:SettleAutoMatch(owner, 'auto:old-league', stale, 'claim-old')
-            _LeagueApplicationLogic.ResolveSettlementTarget, _LeagueApplicationLogic.ApplyMatchSettlement = originalTarget, originalApply
+            _LeagueApplicationSupportLogic.ResolveSettlementTarget, _LeagueApplicationSupportLogic.ApplyMatchSettlement = originalTarget, originalApply
             assert(not result.ok and result.code == 'LEAGUE_MATCH_JOB_MISMATCH',
                 'a completed auto job from before the current entry was replayed into the new league round')
             assert(applyCalls == 0, 'stale auto replay reached league scoring')
@@ -265,15 +265,15 @@ class LeagueMatchIntegrityReview(unittest.TestCase):
     def test_auto_settlement_rejects_job_already_credited_to_prior_entry(self):
         self.lua.execute(
             """
-            local originalTarget, originalApply = _LeagueApplicationLogic.ResolveSettlementTarget,
-                _LeagueApplicationLogic.ApplyMatchSettlement
+            local originalTarget, originalApply = _LeagueApplicationSupportLogic.ResolveSettlementTarget,
+                _LeagueApplicationSupportLogic.ApplyMatchSettlement
             local pending = {active=true, progressMode='AUTO', dungeonId='D-LEAGUE', squadId='squad-league',
                 memberIds={'C1','C2','C3'}, clientActionId='league-entry-new', startedAtUtcMs=1000}
-            _LeagueApplicationLogic.ResolveSettlementTarget = function()
+            _LeagueApplicationSupportLogic.ResolveSettlementTarget = function()
                 return {ok=true, data={pendingMatch=pending, lastSettledRunId='auto:already-scored'}, domains={}}
             end
             local applyCalls = 0
-            _LeagueApplicationLogic.ApplyMatchSettlement = function()
+            _LeagueApplicationSupportLogic.ApplyMatchSettlement = function()
                 applyCalls = applyCalls + 1
                 return {ok=true, code='OK'}
             end
@@ -281,7 +281,7 @@ class LeagueMatchIntegrityReview(unittest.TestCase):
                 dungeonId='D-LEAGUE', startedAtUtcMs=1001,
                 snapshot={squadId='squad-league', memberIds={'C1','C2','C3'}}, result={status='COMPLETE'}}
             local result = _LeagueApplicationLogic:SettleAutoMatch(owner, 'auto:already-scored', replay, 'claim-replay')
-            _LeagueApplicationLogic.ResolveSettlementTarget, _LeagueApplicationLogic.ApplyMatchSettlement = originalTarget, originalApply
+            _LeagueApplicationSupportLogic.ResolveSettlementTarget, _LeagueApplicationSupportLogic.ApplyMatchSettlement = originalTarget, originalApply
             assert(not result.ok and result.code == 'LEAGUE_MATCH_JOB_MISMATCH',
                 'an auto job already credited to a prior entry was credited again')
             assert(applyCalls == 0, 'already-credited auto replay reached league scoring')
@@ -378,7 +378,7 @@ class LeagueMatchIntegrityReview(unittest.TestCase):
     def test_manual_claim_keeps_ack_retry_after_transient_storage_failure(self):
         self.lua.execute(
             """
-            local originalResolve, originalEnsure = _LeagueApplicationLogic.ResolveDomains,
+            local originalResolve, originalEnsure = _LeagueApplicationSupportLogic.ResolveDomains,
                 _LeagueApplicationLogic.EnsureSeason
             hydrateLeague({pendingMatch={active=true, progressMode='MANUAL', phase='REGULAR', roundIndex=1,
                 dungeonId='D-LEAGUE', squadId='squad-league', memberIds={'C1','C2','C3'},
@@ -398,7 +398,7 @@ class LeagueMatchIntegrityReview(unittest.TestCase):
                 IsEphemeralHeader=function(self,data) return data ~= nil and data.run ~= nil
                     and data.run.storageModel == 'EPHEMERAL_RUN_V1' end,
                 BuildClientRun=function(self,run) return {runId=run.runId,state=run.state} end}}
-            _LeagueApplicationLogic.ResolveDomains = function() return domains end
+            _LeagueApplicationSupportLogic.ResolveDomains = function() return domains end
             _LeagueApplicationSupportLogic.ResolveDomains = function() return domains end
             _LeagueApplicationLogic.EnsureSeason = function() return {ok=true, code='OK'} end
 
@@ -417,7 +417,7 @@ class LeagueMatchIntegrityReview(unittest.TestCase):
             save_ok = true
             local acceptedAck = _LeagueApplicationLogic:AcknowledgeSettlement(owner, settlementId, 'ack-league')
             local saved = persisted.League ~= nil and _HttpService:JSONDecode(persisted.League) or {}
-            _LeagueApplicationLogic.ResolveDomains, _LeagueApplicationLogic.EnsureSeason = originalResolve, originalEnsure
+            _LeagueApplicationSupportLogic.ResolveDomains, _LeagueApplicationLogic.EnsureSeason = originalResolve, originalEnsure
 
             assert(settled.ok and resumeCode == 'SETTLEMENT_ACK_AVAILABLE',
                 'completed manual claim became stuck: ' .. tostring(resumeCode))
@@ -435,8 +435,8 @@ class LeagueMatchIntegrityReview(unittest.TestCase):
         self.lua.execute(
             """
             hydrateLeague({pendingSettlement={active=true, schemaVersion=1, settlementId='S1:REGULAR:R1'}})
-            local oldResolve, oldEnsure = _LeagueApplicationLogic.ResolveDomains, _LeagueApplicationLogic.EnsureSeason
-            _LeagueApplicationLogic.ResolveDomains = function() return {league=league, resources=resources, inventory=inventory} end
+            local oldResolve, oldEnsure = _LeagueApplicationSupportLogic.ResolveDomains, _LeagueApplicationLogic.EnsureSeason
+            _LeagueApplicationSupportLogic.ResolveDomains = function() return {league=league, resources=resources, inventory=inventory} end
             _LeagueApplicationLogic.EnsureSeason = function(self, ownerArg, domainsArg, data)
                 return {ok=true, code='OK', season=data.season, mutated=false}
             end
@@ -451,27 +451,27 @@ class LeagueMatchIntegrityReview(unittest.TestCase):
             assert(accepted.ok and league:GetData().pendingSettlement.active ~= true)
             local replay = _LeagueApplicationLogic:AcknowledgeSettlement(owner, 'S1:REGULAR:R1', 'ack-1')
             assert(replay.ok, 'exact ACK replay must remain idempotent')
-            _LeagueApplicationLogic.ResolveDomains, _LeagueApplicationLogic.EnsureSeason = oldResolve, oldEnsure
+            _LeagueApplicationSupportLogic.ResolveDomains, _LeagueApplicationLogic.EnsureSeason = oldResolve, oldEnsure
             """
         )
 
     def test_missing_dispatch_archive_rejects_retry_without_guessing_members(self):
         self.lua.execute("""
-            local originalTarget, originalApply, originalRetention = _LeagueApplicationLogic.ResolveSettlementTarget,
-                _LeagueApplicationLogic.ApplyMatchSettlement, _AutoSnapshotRetentionLogic
-            _LeagueApplicationLogic.ResolveSettlementTarget = function()
+            local originalTarget, originalApply, originalRetention = _LeagueApplicationSupportLogic.ResolveSettlementTarget,
+                _LeagueApplicationSupportLogic.ApplyMatchSettlement, _AutoSnapshotRetentionLogic
+            _LeagueApplicationSupportLogic.ResolveSettlementTarget = function()
                 return {ok=true, data={pendingMatch={active=true, progressMode='AUTO',
                     dungeonId='D-LEAGUE', squadId='squad-league', memberIds={'C1','C2','C3'},
                     startedAtUtcMs=1000}}, domains={}}
             end
             local calls = 0
-            _LeagueApplicationLogic.ApplyMatchSettlement = function() calls = calls + 1 end
+            _LeagueApplicationSupportLogic.ApplyMatchSettlement = function() calls = calls + 1 end
             _AutoSnapshotRetentionLogic = {LoadArchive=function() return nil end}
             local result = _LeagueApplicationLogic:SettleAutoMatch(owner, 'auto:league', {
                 jobId='auto:league', jobType='AUTO_EXPLORATION', state='SETTLEMENT', startedAtUtcMs=1001,
                 dungeonId='D-LEAGUE', dispatchStorageKey='auto-dispatch:missing',
                 snapshot={archived=true}, result={status='COMPLETE'}}, 'claim-retry')
-            _LeagueApplicationLogic.ResolveSettlementTarget, _LeagueApplicationLogic.ApplyMatchSettlement,
+            _LeagueApplicationSupportLogic.ResolveSettlementTarget, _LeagueApplicationSupportLogic.ApplyMatchSettlement,
                 _AutoSnapshotRetentionLogic = originalTarget, originalApply, originalRetention
             assert(not result.ok and result.code == 'LEAGUE_MATCH_JOB_MISMATCH' and calls == 0)
         """)

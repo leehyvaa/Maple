@@ -14,7 +14,7 @@ class ManualReplayRetentionFailureRegression(base._ManualReplayRetentionBacklogB
                 local data=copy(claimTemplate)
                 local id=string.format('%032x',index)
                 data.run.runId=id;data.run.settlement.settlementId='claim:'..id
-                local archive=_ExplorationSettlementApplicationLogic:SaveManualReplayArchive(owner,data.run)
+                local archive=_ExplorationSettlementServiceLogic:SaveManualReplayArchive(owner,data.run)
                 assert(archive.ok)
                 data.run.manual.replayAvailable=true;data.run.manual.replayStorageKey=archive.storageKey
                 local previous=history.PayloadJson
@@ -45,7 +45,7 @@ class ManualReplayRetentionFailureRegression(base._ManualReplayRetentionBacklogB
             assert(#_RunHistoryPresenterLogic.Entries==retainedBefore+1)
             for _,row in ipairs(_RunHistoryPresenterLogic.Entries) do
                 assert(row.replayAvailable and row.replayStorageKey=='manual-replay:'..row.runId)
-                local loaded=_ExplorationSettlementApplicationLogic:LoadManualReplay(owner,row.runId)
+                local loaded=_ExplorationSettlementServiceLogic:LoadManualReplay(owner,row.runId)
                 assert(loaded.ok and loaded.replay.runId==row.runId)
             end
         ''')
@@ -74,7 +74,7 @@ class ManualReplayRetentionFailureRegression(base._ManualReplayRetentionBacklogB
             assert(#deleteAttempts==0)
             freshFinished(22)
             local before=history.PayloadJson
-            local rejected=_ExplorationSettlementApplicationLogic:ClaimManual(owner,'foreign',view.CurrentRunId,7,'bad-owner')
+            local rejected=_ExplorationSettlementServiceLogic:ClaimManual(owner,'foreign',view.CurrentRunId,7,'bad-owner')
             assert(not rejected.ok and rejected.code=='NOT_OWNER')
             assert(#deleteAttempts==0 and history.PayloadJson==before)
         ''')

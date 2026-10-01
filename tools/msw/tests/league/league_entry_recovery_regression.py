@@ -29,7 +29,7 @@ class LeagueEntryRecoveryRegression(unittest.TestCase):
         cls.harness = create_harness()
         cls.lua = cls.harness.lua
         for name, methods in [
-            ("LeagueApplicationSupportLogic", {"Failure", "ResolveDomains", "ResolveProfile",
+            ("LeagueApplicationSupportLogic", {"SettleAutoMatch", "ResolveEntryAfterAbandon", "AbortMatch", "CancelUnstartedEntry", "Failure", "ResolveDomains", "ResolveProfile",
                 "ResolveProgressMode", "ResolveSettlementTarget", "SettleMatch", "ApplyMatchSettlement",
                 "PreserveClaimedRunBeforeDispatch", "ForfeitMatch"}),
             ("LeagueApplicationLogic", {"Failure", "ResolveDomains", "ResolveProfile", "ResolveProgressMode",

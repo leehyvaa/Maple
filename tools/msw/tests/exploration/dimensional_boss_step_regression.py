@@ -163,7 +163,7 @@ class DimensionalBossStepRegression(unittest.TestCase):
                     battleWinner='PARTY';failureMode=refuseTheme and 'THEME' or ''
                     dropPresentations=0
                     -- Rendering is a port; replay capture and authoritative outcome remain authored.
-                    _CombatDropPresentationLogic={Attach=function() dropPresentations=dropPresentations+1 end}
+                    _CombatDropCueDomainLogic={Attach=function() dropPresentations=dropPresentations+1 end}
                     local result=invokeBoundary('advance')
                     assert(#battleCalls==1 and player.memberHpBp['P01-member']==2500)
                     if refuseTheme then

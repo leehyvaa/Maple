@@ -144,7 +144,7 @@ class LeagueTokenRewards(unittest.TestCase):
             local state={seasonRewards={schemaVersion=1,lastEnqueuedSeasonIndex=1,outbox={
                 test={operationId='league-season:test',items={expedition_token=301}}}}}
             local before=resources.PayloadJson
-            assert(#_LeagueSeasonRewardDomainLogic:Deliver({resources=resources},state)==0)
+            assert(#_LeagueApplicationSupportLogic:Deliver({resources=resources},state)==0)
             assert(state.seasonRewards.outbox.test and resources.PayloadJson==before)
         ''')
 

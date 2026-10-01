@@ -86,8 +86,16 @@ function readRegistry(source,methodName,bindings) {
     } else if(path.name.startsWith(binding+'.')&&tokens[cursor]?.value==='=') {
       add(path.name.slice(binding.length+1));found=true;
     } else if(path.name===binding&&tokens[cursor]?.value==='[') {
-      if(tokens[cursor+1]?.kind!=='string'||tokens[cursor+2]?.value!==']')throw Error('Dynamic registry key cannot be verified');
-      if(tokens[cursor+3]?.value==='='){add(tokens[cursor+1].value);found=true;}
+      let close=cursor+1,depth=1;
+      for(;close<tokens.length&&depth>0;close++) {
+        if(tokens[close].kind==='string')continue;
+        if(tokens[close].value==='[')depth++;
+        if(tokens[close].value===']')depth--;
+      }
+      if(tokens[close]?.value==='=') {
+        if(tokens[cursor+1]?.kind!=='string'||tokens[cursor+2]?.value!==']')throw Error('Dynamic registry key cannot be verified');
+        add(tokens[cursor+1].value);found=true;
+      }
     }
   }
   if(!found)throw Error(`Missing static registry in ${methodName}`);

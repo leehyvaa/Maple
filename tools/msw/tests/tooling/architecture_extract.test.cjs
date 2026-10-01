@@ -277,6 +277,82 @@ test("named function declarations shadow owner aliases", () => {
     new Set(["Screen", "PanelLogic"]))], []);
 });
 
+test("mixed field and local targets retain RHS positions and simultaneous evaluation", () => {
+  const classes = new Set(["Screen", "PanelLogic", "OtherLogic"]);
+  for (const assignment of [
+    "owner, options.value = self, nil",
+    "options.value, owner = nil, self",
+    'owner, options["value"] = self, nil',
+    'options.children[1].value, owner = nil, self',
+  ]) {
+    const source = `local owner = {}
+      ${assignment}
+      _PanelLogic:Apply(owner)`;
+    assert.deepEqual([...extractSelfInjectionSupportEdges(source, "Screen", classes)], ["PanelLogic->Screen"], assignment);
+  }
+  const source = `local owner = self
+    local copy = {}
+    owner, options.value, copy = {}, owner, owner
+    _OtherLogic:Apply(owner)
+    _PanelLogic:Apply(copy)`;
+  assert.deepEqual([...extractSelfInjectionSupportEdges(source, "Screen", classes)], ["PanelLogic->Screen"]);
+});
+
+test("local names and parameters can shadow known singleton names", () => {
+  const classes = new Set(["Screen", "PanelLogic"]);
+  for (const source of [
+    "local _PanelLogic = {}\n_PanelLogic:Apply(self)",
+    "local _PanelLogic\n_PanelLogic:Apply(self)",
+    "local callback = function(_PanelLogic) _PanelLogic:Apply(self) end",
+    "local _PanelLogic = nil\nlocal owner = _PanelLogic or {}\nowner:Apply(self)",
+  ]) assert.deepEqual([...extractSelfInjectionSupportEdges(source, "Screen", classes)], [], source);
+  const source = `do local _PanelLogic = {} end
+    _PanelLogic:Apply(self)`;
+  assert.deepEqual([...extractSelfInjectionSupportEdges(source, "Screen", classes)], ["PanelLogic->Screen"]);
+});
+
+test("compound reassignment cannot leave a stale owner or callee alias", () => {
+  const classes = new Set(["Screen", "PanelLogic"]);
+  for (const operator of ["+=", "-=", "*=", "/=", "//=", "%=", "^=", "..=", "&=", "|=", "<<=", ">>="]) {
+    const source = `local owner = self
+      local presenter = _PanelLogic
+      owner ${operator} value
+      presenter ${operator} value
+      _PanelLogic:Apply(owner)
+      presenter:Apply(self)`;
+    assert.deepEqual([...extractSelfInjectionSupportEdges(source, "Screen", classes)], [], operator);
+  }
+});
+
+test("uninitialized multi-local declarations shadow every name", () => {
+  const source = `local owner = self
+    do
+      local owner, _PanelLogic, unused
+      _OtherLogic:Apply(owner)
+      _PanelLogic:Apply(self)
+    end
+    _PanelLogic:Apply(owner)`;
+  assert.deepEqual([...extractSelfInjectionSupportEdges(source, "Screen",
+    new Set(["Screen", "PanelLogic", "OtherLogic"]))], ["PanelLogic->Screen"]);
+});
+
+test("RHS calls see old bindings until all expressions have been evaluated", () => {
+  const classes = new Set(["Screen", "PanelLogic", "OtherLogic"]);
+  for (const assignment of [
+    "owner = _PanelLogic:Replace(owner)",
+    "local owner = _PanelLogic:Replace(owner)",
+    "owner = {}, _PanelLogic:Apply(owner)",
+    "presenter = presenter:Replace(owner)",
+  ]) {
+    const source = `local owner = self
+      local presenter = _PanelLogic
+      ${assignment}
+      _OtherLogic:Apply(owner)`;
+    const expected = assignment.startsWith("presenter") ? ["OtherLogic->Screen", "PanelLogic->Screen"] : ["PanelLogic->Screen"];
+    assert.deepEqual([...extractSelfInjectionSupportEdges(source, "Screen", classes)].sort(), expected, assignment);
+  }
+});
+
 test("support contracts constrain callers and callees and fail closed when absent", () => {
   const registry = { loaded: true, map: new Map([["ViewSupport", "SUPPORT"], ["PolicySupport", "SUPPORT"]]) };
   const contracts = { map: new Map([["ViewSupport", "UI"], ["PolicySupport", "POLICY"]]) };

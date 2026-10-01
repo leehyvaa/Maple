@@ -407,7 +407,7 @@ def _install_exact_account(case: Any, live: dict[str, Any], dispatch: dict[str, 
                            shared_stores: dict[str, dict[str, str]]) -> None:
     lua, g = case.lua, case.lua.globals()
     _install_settlement_products(case)
-    g._ExplorationSettlementApplicationLogic.CombineAutoFactsEnabled = bool(dispatch.get('_combineAutoFacts', True))
+    g._ExplorationSettlementServiceLogic.CombineAutoFactsEnabled = bool(dispatch.get('_combineAutoFacts', True))
     g.owner.GetComponent(g.owner, 'script.PendingJobComponent').CompactSettledCheckpointsEnabled = bool(dispatch.get('_compactSettledCheckpoints', True))
     lua.execute(r'''
         -- Observe product-internal duplicate/mutated flags before their stable RPC

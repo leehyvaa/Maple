@@ -12,7 +12,7 @@ import promotion_personality_retry_regression as base
 
 ROOT, h, lua, g = base.ROOT, base.h, base.lua, base.g
 selections = {
-    "ExplorationSettlementApplicationLogic": {"ApplyAutoCharacterMeta", "ClaimAutoFinalizeResponse", "AutoEnvelope"},
+    "ExplorationSettlementServiceLogic": {"ApplyAutoCharacterMeta", "ClaimAutoFinalizeResponse", "AutoEnvelope"},
     "CharacterMetaDomainLogic": {"BuildAutoFacts", "ProcessExpedition"},
     "CharacterMetaDomainSupportLogic": {"ProcessExpeditionMembers", "BuildProcessExpedition",
         "NormalizeCharacterCareerAndLoyalty", "NormalizeCharacterLoyalty", "ClearRetiredLoyalty"},
@@ -126,7 +126,7 @@ function completeAuto(id, squad)
             settlement = {cargo = {retainedBp = 9000}}}}
     data.jobs[pending:AutoJobKey(squad)] = job
     pending:ReplaceData(data)
-    local app = _ExplorationSettlementApplicationLogic
+    local app = _ExplorationSettlementServiceLogic
     app:ApplyAutoCharacterMeta(owner, characters, pending, data, job)
     return app:ClaimAutoFinalizeResponse(owner, unit, {pending = pending}, data,
         {ok = true, code = "OK", mutated = true, job = job}, {mutated = false}, id)
@@ -225,7 +225,7 @@ class AutoMetaReceiptLifetimeRegression(unittest.TestCase):
             assert(marks["new-B"] == "new-B" and marks["old-B"] == nil)
             assert(careerCount() == 3)
             local current = pending:CreateWorkingCopy()
-            assert(not _ExplorationSettlementApplicationLogic:ApplyAutoCharacterMeta(
+            assert(not _ExplorationSettlementServiceLogic:ApplyAutoCharacterMeta(
                 owner, characters, pending, current, current.jobs["AUTO:A"]))
             assert(careerCount() == 3)
         """)

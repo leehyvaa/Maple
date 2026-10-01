@@ -371,6 +371,7 @@ def create_harness():
     load_class('UniqueSkillLifecycleLogic')
     load_class('SkillInheritanceCatalogLogic')
     lua.execute('assert(_SkillInheritanceCatalogLogic:EnsureLoaded())')
+    load_class('DiagnosticLogLogic')
     load_class('OperationsPolicyCatalogLogic')
     lua.execute('assert(_OperationsPolicyCatalogLogic:EnsureLoaded())')
     load_class('SupportPolicyCatalogLogic')

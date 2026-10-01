@@ -19,6 +19,7 @@ test('registry parser accepts literal field additions and excludes comments and 
   const keys=registry(`-- WRONG=function(ctx,target,op) end
     local handlers={ONE=self.One}; handlers["TWO"]=self.Two
     handlers.THREE=self.Three
+    local selected=handlers[requested]
     return handlers`);
   assert.deepEqual([...keys],['ONE','TWO','THREE']);
 });

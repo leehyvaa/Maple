@@ -19,7 +19,7 @@ from manual_replay_identity_regression import ManualReplayIdentityRegression as 
 SELECTIONS = {
     "MasterDataValueLogic": {"CopyValue", "CopyJsonSafe"},
     "GameRequestBridgeClientCompositionLogic": {"OnUpdate"},
-    "ExplorationSettlementApplicationLogic": {"ClaimManual", "RecordClaimEvidence", "SaveManualReplayArchive", "ValidateManualReplayArchive", "LoadManualReplay"},
+    "ExplorationSettlementServiceLogic": {"ClaimManual", "RecordClaimEvidence", "SaveManualReplayArchive", "ValidateManualReplayArchive", "LoadManualReplay"},
     "ExplorationRunVersionLogic": set(), "DeterministicRandomLogic": {"HashV1"},
     "DungeonExplorationRulesSupportLogic": {"BuildNodeLayoutFingerprint", "ValidateManualReplayArchive"},
     "SharedEndgameStorageLogic": {"SaveUserJson", "LoadUserJson"},
@@ -88,8 +88,8 @@ runState:RestorePayload(_HttpService:JSONEncode(data))
 inventory:ReplaceData({schemaVersion=1,dataVersion=1,capacity=1,items={schemaVersion=1},appliedOps={schemaVersion=1}})
 archiveAttempts=0;saveError=0;writeBeforeError=false;throwSave=false
 aggregateAttempts=0;commitError=false;blocked=0;responses={};requestFrames={};growthCalls=0;observedException=''
-local saveArchive=_ExplorationSettlementApplicationLogic.SaveManualReplayArchive
-_ExplorationSettlementApplicationLogic.SaveManualReplayArchive=function(self,entity,run)
+local saveArchive=_ExplorationSettlementServiceLogic.SaveManualReplayArchive
+_ExplorationSettlementServiceLogic.SaveManualReplayArchive=function(self,entity,run)
  lastArchiveResult=saveArchive(self,entity,run)
  return lastArchiveResult
 end
@@ -208,7 +208,7 @@ function assertFlags(available,hasHistory)
   assert(#_RunHistoryPresenterLogic.Entries==1 and _RunHistoryPresenterLogic.Entries[1].runId=='run-league')
  end
  if available then
-  local loaded=_ExplorationSettlementApplicationLogic:LoadManualReplay(owner,'run-league')
+  local loaded=_ExplorationSettlementServiceLogic:LoadManualReplay(owner,'run-league')
   assert(loaded.ok and loaded.replay.runId=='run-league')
  end
 end
@@ -259,7 +259,7 @@ assertReply(sendClaim(requestFrames[1].requestId),true,'OK')
 local stored=_HttpService:JSONDecode(durable.ActiveRun)
 local projected=_HttpService:JSONDecode(_PlayerClientSnapshotProjectorLogic:BuildRunHistoryJson(owner))
 local row=projected.runHistory['private-settlement']
-local loaded=_ExplorationSettlementApplicationLogic:LoadManualReplay(owner,id)
+local loaded=_ExplorationSettlementServiceLogic:LoadManualReplay(owner,id)
 assert(stored.run.manual.replayAvailable and stored.run.manual.replayStorageKey==key,
  'confirmed takeover archive was marked unavailable after retry')
 assert(row.runId==id and row.replayAvailable and row.replayStorageKey==key)
@@ -274,7 +274,7 @@ assert(runState.PayloadJson==initialRun and history.PayloadJson==initialHistory 
 local raw=records['manual-owner']['manual-replay:run-league']
 restoreDomains();commitError=false;saveError=1000004
 assertReply(sendClaim(requestFrames[1].requestId),true,'OK')
-local loaded=_ExplorationSettlementApplicationLogic:LoadManualReplay(owner,'run-league')
+local loaded=_ExplorationSettlementServiceLogic:LoadManualReplay(owner,'run-league')
 local projected=_HttpService:JSONDecode(_PlayerClientSnapshotProjectorLogic:BuildRunHistoryJson(owner))
 local row=projected.runHistory['private-settlement']
 assert(loaded.ok and loaded.replay.runId=='run-league' and records['manual-owner']['manual-replay:run-league']==raw)

@@ -1,0 +1,16 @@
+@Logic
+script ServerApplicationCompositionLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Wire server lifecycle/request adapters; no lower class references this root.
+		_OperatorCommandLogic:RegisterOperatorDirectoryPort(function(tokens, forUserId) return _OperatorDataExplorerLogic:Run(forUserId, tokens) end)
+		_OperatorCommandLogic:RegisterOperatorBulkMailPort(function(tokens, forUserId) return _OperatorBulkMailLogic:Execute(forUserId, tokens) end)
+		_PlayerBootstrapLogic:RegisterBridgeFoundationPort({
+			Ensure = function(owner) return _PlayerRequestBridgeBootstrapSupportLogic:Ensure(owner) end,
+			Release = function(owner) _PlayerRequestBridgeBootstrapSupportLogic:Release(owner) end
+		})
+		log("DE-ARCH SERVER_APPLICATION_PORTS_READY")
+	end
+
+end

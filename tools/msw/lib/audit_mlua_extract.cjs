@@ -88,12 +88,16 @@ function extractSelfInjectionSupportEdges(text, callerName, classSet) {
   let bindings = new Map([["self", new Set([ownerOrigin])]]);
   const scopes = [];
   const delimiters = [];
+  const pendingAssignments = new Map();
+  const globalOrigins = name => name.startsWith("_") && classSet.has(name.slice(1))
+    ? new Set([name.slice(1)]) : new Set();
   const copyBindings = () => new Map(bindings);
   const mergeBindings = states => {
     const merged = new Map();
-    for (const state of states) for (const [name, origins] of state) {
-      if (!merged.has(name)) merged.set(name, new Set());
-      for (const origin of origins) merged.get(name).add(origin);
+    for (const name of new Set(states.flatMap(state => [...state.keys()]))) {
+      const origins = new Set();
+      for (const state of states) for (const origin of state.get(name) || globalOrigins(name)) origins.add(origin);
+      merged.set(name, origins);
     }
     return merged;
   };
@@ -106,7 +110,8 @@ function extractSelfInjectionSupportEdges(text, callerName, classSet) {
   const declareLocal = (name, clear = false) => {
     const scope = scopes.at(-1);
     if (scope && !scope.locals.has(name)) scope.locals.set(name, bindings.get(name));
-    if (clear) bindings.delete(name);
+    // An empty binding is still a local declaration: it shadows a same-named global singleton.
+    if (clear) bindings.set(name, new Set());
   };
   const restoreLocals = scope => {
     for (const [name, origins] of scope.locals) {
@@ -127,8 +132,7 @@ function extractSelfInjectionSupportEdges(text, callerName, classSet) {
   };
   const originsOf = token => {
     if (token?.kind !== "identifier") return new Set();
-    const globalClass = token.value.startsWith("_") ? token.value.slice(1) : null;
-    return classSet.has(globalClass) ? new Set([globalClass]) : bindings.get(token.value) || new Set();
+    return bindings.get(token.value) || globalOrigins(token.value);
   };
   const skipDelimited = start => {
     const closing = { "(": ")", "[": "]", "{": "}" };
@@ -195,7 +199,8 @@ function extractSelfInjectionSupportEdges(text, callerName, classSet) {
     } else if (token.kind === "identifier" && !["local", "end", "else", "elseif", "until", "then", "do"].includes(token.value)) {
       origins = originsOf(token); cursor += 1;
       if (["nil", "false"].includes(token.value)) truth = false;
-      else if (token.value === "true" || token.value === "self" || classSet.has(token.value.slice(1)) && token.value.startsWith("_")) truth = true;
+      else if (token.value === "true" || token.value === "self"
+          || !bindings.has(token.value) && globalOrigins(token.value).size > 0) truth = true;
     } else return { origins, truth, end: cursor };
     // A lookup or call produces a value, not the owner/class receiver itself.
     while ([".", ":", "[", "("].includes(tokens[cursor]?.value) || tokens[cursor]?.kind === "string") {
@@ -223,8 +228,41 @@ function extractSelfInjectionSupportEdges(text, callerName, classSet) {
     }
     return { origins, truth, end: cursor };
   };
+  const targetBefore = end => {
+    // Preserve every LHS slot, including fields/indexes, but only rebind plain local names.
+    // Walking a field receiver consumes its internal commas and indexes as one target.
+    const token = tokens[end];
+    if (!token) return null;
+    if (["]", ")"].includes(token.value)) {
+      const close = token.value, open = close === "]" ? "[" : "(";
+      let depth = 1, cursor = end - 1;
+      while (cursor >= 0 && depth > 0) {
+        if (tokens[cursor].kind !== "string") {
+          if (tokens[cursor].value === close) depth += 1;
+          else if (tokens[cursor].value === open) depth -= 1;
+        }
+        cursor -= 1;
+      }
+      if (depth !== 0) return null;
+      const receiver = targetBefore(cursor);
+      return { name: null, before: receiver ? receiver.before : cursor };
+    }
+    if (token.kind !== "identifier") return null;
+    if (tokens[end - 1]?.value === ".") {
+      const receiver = targetBefore(end - 2);
+      return receiver ? { name: null, before: receiver.before } : null;
+    }
+    return { name: token.value, before: end - 1 };
+  };
   for (let index = 0; index < tokens.length; index += 1) {
     const token = tokens[index];
+    for (const assignment of pendingAssignments.get(index) || []) {
+      for (let position = 0; position < assignment.targets.length; position += 1) {
+        const name = assignment.targets[position];
+        if (name !== null) bindings.set(name, assignment.compound ? new Set() : assignment.values[position] || new Set());
+      }
+    }
+    pendingAssignments.delete(index);
     if (scopes.at(-1)?.untilEnd === index) leaveScope();
     if (token.kind === "string") continue;
     if (["method", "handler"].includes(token.value)) {
@@ -234,7 +272,7 @@ function extractSelfInjectionSupportEdges(text, callerName, classSet) {
       enterScope("method");
     } else if (["if", "for", "while", "repeat", "function"].includes(token.value)) {
       if (token.value === "function" && tokens[index + 1]?.kind === "identifier"
-          && tokens[index + 2]?.value === "(") bindings.delete(tokens[index + 1].value);
+          && tokens[index + 2]?.value === "(") bindings.set(tokens[index + 1].value, new Set());
       enterScope(token.value);
       if (token.value === "for") {
         for (let cursor = index + 1; tokens[cursor]?.kind === "identifier"; cursor += 2) {
@@ -266,12 +304,14 @@ function extractSelfInjectionSupportEdges(text, callerName, classSet) {
       if (tokens[index + 1]?.value === "function" && tokens[index + 2]?.kind === "identifier") {
         declareLocal(tokens[index + 2].value, true);
       }
-      for (let cursor = index + 1; tokens[cursor]?.kind === "identifier"; cursor += 2) {
-        if (tokens[cursor].value === "function") break;
-        const next = tokens[cursor + 1]?.value;
-        declareLocal(tokens[cursor].value, !["=", ","].includes(next));
-        if (next !== ",") break;
+      const names = [];
+      let cursor = index + 1;
+      while (tokens[cursor]?.kind === "identifier" && tokens[cursor].value !== "function") {
+        names.push(tokens[cursor].value); cursor += 1;
+        if (tokens[cursor]?.value !== ",") break;
+        cursor += 1;
       }
+      for (const name of names) declareLocal(name, tokens[cursor]?.value !== "=");
     }
     if (["{", "[", "("].includes(token.value)) {
       delimiters.push({ kind: token.value, scope: scopes.at(-1) });
@@ -281,27 +321,33 @@ function extractSelfInjectionSupportEdges(text, callerName, classSet) {
     const tableField = delimiters.at(-1)?.kind === "{" && delimiters.at(-1)?.scope === scopes.at(-1);
     // Dot fields and constructor keys never rebind a same-named local. Callback bodies are scopes
     // of their own, so actual assignments inside a constructor's callback are still inspected.
-    if (token.kind === "identifier" && tokens[index - 1]?.value !== "."
-        && !tableField && tokens[index + 1]?.value === "="
-        && tokens[index + 2]?.value !== "=") {
-      const names = [token.value];
-      let before = index - 1;
-      while (tokens[before]?.value === "," && tokens[before - 1]?.kind === "identifier"
-          && tokens[before - 2]?.value !== ".") {
-        names.unshift(tokens[before - 1].value); before -= 2;
+    if (token.value === "=" && !tableField && tokens[index + 1]?.value !== "=") {
+      let targetEnd = index - 1;
+      const last = tokens[targetEnd], previous = tokens[targetEnd - 1];
+      const pair = previous?.end === last?.start ? previous.value + last.value : "";
+      const compound = last?.end === token.start && (["..", "//", "<<", ">>"].includes(pair) ? pair
+        : ["+", "-", "*", "/", "%", "^", "&", "|"].includes(last?.value) ? last.value : null);
+      if (compound) targetEnd -= compound.length;
+      else if (["=", "~", "<", ">"].includes(last?.value)) continue;
+      const targets = [];
+      let target = targetBefore(targetEnd);
+      while (target) {
+        targets.unshift(target.name);
+        if (tokens[target.before]?.value !== ",") break;
+        target = targetBefore(target.before - 1);
       }
-      let cursor = index + 2;
+      let cursor = index + 1;
       const values = [];
-      for (let position = 0; position < names.length; position += 1) {
+      // Extra RHS expressions are evaluated too, even if their values have no corresponding LHS.
+      while (true) {
         const value = readExpression(cursor);
         values.push(value.origins);
-        if (tokens[value.end]?.value !== ",") break;
+        if (value.end <= cursor || tokens[value.end]?.value !== ",") { cursor = value.end; break; }
         cursor = value.end + 1;
       }
-      // Lua evaluates every RHS before rebinding any LHS, including swaps of aliases.
-      for (let position = 0; position < names.length; position += 1) {
-        bindings.set(names[position], values[position] || new Set());
-      }
+      // Inspect calls inside every RHS with the previous bindings; rebind only after that range.
+      if (!pendingAssignments.has(cursor)) pendingAssignments.set(cursor, []);
+      pendingAssignments.get(cursor).push({ targets, values, compound });
     }
     if (token.kind !== "identifier"
         || tokens[index + 1]?.value !== ":" || tokens[index + 3]?.value !== "(") continue;
