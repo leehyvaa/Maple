@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 
 from lupa.lua54 import LuaRuntime, lua_type
-from tools.msw.mlua_test_harness import lower_compound_assignments, lower_continue, property_initializers
+from tools.msw.mlua_test_harness import COMPOSITION_ROOTS, lower_compound_assignments, lower_continue, property_initializers
 
 
 # Only faction-based *character capability* gates are widened. Enemy selection,
@@ -40,6 +40,7 @@ class PowerHost:
                 raise ValueError(f"Duplicate script: {path.stem}")
             self.paths[path.stem] = path
         self.classes, self.inputs, self.adaptations, self.datasets = {}, {}, [], {}
+        self.composition_sources = {}
         self.errors = []
         g = self.lua.globals()
         g.log = lambda *args: None
@@ -132,6 +133,17 @@ class PowerHost:
             return fn
 
         self.lua.eval("function(obj, callback) setmetatable(obj, {__index=function(t,k) return callback(t,k) end}) end")(obj, get_method)
+        # The host does not run world lifecycles; use the actual composition installer
+        # when a lower service loads, just as mlua_test_harness does.
+        for root_name in COMPOSITION_ROOTS:
+            if root_name == name or root_name not in self.paths:
+                continue
+            if root_name not in self.composition_sources:
+                self.composition_sources[root_name] = self._read(self.paths[root_name])
+            installer = 'Install' + name + 'Ports'
+            if re.search(r'^\s*method\s+void\s+' + installer + r'\(\)', self.composition_sources[root_name], re.M):
+                composition = self.load(root_name)
+                composition[installer](composition)
         return obj
 
     def call(self, name, method, *args):

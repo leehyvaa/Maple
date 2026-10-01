@@ -11,10 +11,10 @@ from lupa.lua54 import LuaRuntime, lua_type
 ROOT = Path(__file__).resolve().parents[2]
 
 # Composition roots whose Install<Service>Ports methods wire lower services (dependency-cycle plan P5).
-COMPOSITION_ROOTS = ('ExplorationDomainCompositionLogic', 'PersistenceCompositionLogic')
+COMPOSITION_ROOTS = ('ExplorationDomainCompositionLogic', 'PersistenceCompositionLogic', 'UIScreenShellPortsLogic', 'CombatExecutionCompositionLogic', 'AccountArchiveCompositionLogic')
 # Port registrations, explicit support handles and the cached operations-policy accessor are wiring,
 # not behavior: loaded even when a test selects a method subset.
-_PORT_REGISTRATION = re.compile(r'^(Register\w*Port|BuildSupportHandle|GetOperationsPolicy)$')
+_PORT_REGISTRATION = re.compile(r'^(Register\w*Port|BuildSupportHandle|GetOperationsPolicy|GetBehaviorPorts)$')
 _COMPOSITION_TEXT = {}
 
 
@@ -114,7 +114,7 @@ def lower_continue(body: str) -> str:
 
 
 _COMPOUND_ASSIGN = re.compile(
-    r'([A-Za-z_]\w*(?:\.[A-Za-z_]\w*|\[(?:[^\[\]\n]|\[[^\[\]\n]*\])*\])*)\s*([+*/-])=\s*')
+    r'([A-Za-z_]\w*(?:\.[A-Za-z_]\w*|\[(?:[^\[\]\n]|\[[^\[\]\n]*\])*\])*)\s*(\.\.|[+*/-])=\s*')
 
 
 def _lua_code_tail(text: str) -> str:
@@ -254,18 +254,22 @@ def create_harness():
 
     def load_class(name, only=None):
         nonlocal compiled
-        if name in classes:
+        existing = name in classes
+        if existing and (only is None or all(classes[name][method] is not None for method in only)):
             return classes[name]
         matches = list((ROOT / 'RootDesk/MyDesk').rglob(name + '.mlua'))
         assert len(matches) == 1, (name, matches)
         text = matches[0].read_text(encoding='utf-8-sig')
-        obj = lua.table_from({'_T': lua.table()})
-        lua.globals()['_' + name] = obj
-        classes[name] = obj
-        for field, expression in property_initializers(text):
-            obj[field] = lua.eval(expression.strip())
+        obj = classes[name] if existing else lua.table_from({'_T': lua.table()})
+        if not existing:
+            lua.globals()['_' + name] = obj
+            classes[name] = obj
+            for field, expression in property_initializers(text):
+                obj[field] = lua.eval(expression.strip())
         for method, params, body in method_bodies(text):
             if only is not None and method not in only and not _PORT_REGISTRATION.match(method):
+                continue
+            if existing and obj[method] is not None:
                 continue
             names = [p.strip().split()[-1] for p in params.split(',') if p.strip()]
             body = lower_compound_assignments(body)
@@ -275,7 +279,8 @@ def create_harness():
             except Exception as exc:
                 raise AssertionError(name + ':' + method + ': ' + str(exc)) from exc
             compiled += 1
-        install_composition_ports(name)
+        if not existing:
+            install_composition_ports(name)
         return obj
 
     def install_composition_ports(name):
@@ -360,6 +365,10 @@ def create_harness():
             'GetCell': lambda _, index, column, rows=records: rows[int(index) - 1][column],
         })
     lua.globals()._DataService = lua.table_from({'GetTable': lambda _, name: mutation_tables.get(name)})
+    for name in ['AppearancePresetPolicyLogic', 'SkillPlacementPolicyLogic', 'EquipmentOptimizationPolicyLogic', 'CharacterRosterValuePolicyLogic', 'EquipmentOptimizationPresenterLogic', 'SnapshotMatchingPolicyLogic', 'ExplorationModifierPolicyLogic', 'ExplorationMobilityPolicyLogic', 'MonsterSkillExecutionPolicyLogic', 'LiveOpsBoardProjectionLogic', 'AccountExportReadLogic', 'CombatGridGeometryLogic', 'CombatUnitLookupLogic', 'MonsterSkillImpactPolicyLogic', 'CombatDamageCalculationLogic', 'CombatSkillPrimitiveLogic', 'CombatSkillEffectStateLogic', 'CombatSkillRangePolicyLogic', 'InventoryEquipmentBindingPolicyLogic', 'InventoryCreationEquipmentPolicyLogic', 'InventoryDefaultDataDomainLogic']:
+        load_class(name)
+    load_class('SkillEffectSchemaLogic')
+    load_class('UniqueSkillLifecycleLogic')
     load_class('SkillInheritanceCatalogLogic')
     lua.execute('assert(_SkillInheritanceCatalogLogic:EnsureLoaded())')
     load_class('OperationsPolicyCatalogLogic')
@@ -383,7 +392,7 @@ def create_harness():
         load_class(path.stem)
     load_class('PaidCrystalLedgerLogic', {'IsCount', 'NewLedger', 'ValidateReceipt', 'AddReceipt', 'CheckReceipt'})
     # Shared combat hooks are production methods, including when an older focused fixture has no v2 state.
-    for name in ['MonsterSkillV2CombatLogic', 'MonsterSkillV2EffectLogic',
+    for name in ['UniqueSkillStatusAdapterLogic', 'UniqueSkillActionEffectLogic', 'UniqueSkillTimelineEffectLogic', 'CombatStatusSemanticsLogic', 'CombatStatusLogic', 'MonsterSkillV2CombatLogic', 'MonsterSkillV2EffectLogic',
                  'MonsterSkillV2SpatialLogic', 'MonsterSkillV2PassiveLogic']:
         load_class(name)
     load_class('SkillLoadoutPolicyLogic')

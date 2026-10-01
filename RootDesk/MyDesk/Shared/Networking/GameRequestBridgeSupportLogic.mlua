@@ -37,6 +37,34 @@ script GameRequestBridgeSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method void StampMailboxResponse(table result, string requestId, string source)
+		-- Preserve authored []/{} bytes: native JSONDecode loses empty-container type before JSONEncode.
+		local raw = string.match(result.payloadJson or "", "^%s*(.-)%s*$") or ""
+		local fallback = "{\"requestId\":" .. self:JsonString(requestId) .. ",\"source\":" .. self:JsonString(source) .. "}"
+		if raw == "" and result.ok ~= true then result.payloadJson = fallback return end
+		local decoded, payload = pcall(function() return _HttpService:JSONDecode(raw) end)
+		if not decoded or type(payload) ~= "table" or string.sub(raw, 1, 1) ~= "{"
+			or string.sub(raw, -1) ~= "}" then
+			result.ok, result.code, result.payloadJson = false, "MAILBOX_PAYLOAD_INVALID", fallback
+			log_warning("DE-MAILBOX RESPONSE_REJECTED code=MAILBOX_PAYLOAD_INVALID source=" .. source)
+			return
+		end
+		if (payload.requestId ~= nil and payload.requestId ~= requestId)
+			or (payload.source ~= nil and payload.source ~= source) then
+			result.ok, result.code, result.payloadJson = false, "MAILBOX_RESPONSE_IDENTITY_INVALID", fallback
+			log_warning("DE-MAILBOX RESPONSE_REJECTED code=MAILBOX_RESPONSE_IDENTITY_INVALID source=" .. source)
+			return
+		end
+		local fields = {}
+		if payload.requestId == nil then table.insert(fields, "\"requestId\":" .. self:JsonString(requestId)) end
+		if payload.source == nil then table.insert(fields, "\"source\":" .. self:JsonString(source)) end
+		if #fields == 0 then result.payloadJson = raw return end
+		local body = string.sub(raw, 2, -2)
+		local separator = string.match(body, "^%s*$") ~= nil and "" or ","
+		result.payloadJson = "{" .. body .. separator .. table.concat(fields, ",") .. "}"
+	end
+
+	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Confirms that request-bridge support is registered before RPC routing begins.
 		if _DiagnosticLogLogic:ShouldLogServer("ARCH") then log("DE-ARCH GAME_REQUEST_BRIDGE_SUPPORT_READY") end
@@ -145,10 +173,8 @@ script GameRequestBridgeSupportLogic extends Logic
 		end
 		local result = invoke()
 		if operation == "GetGeneralMail" or operation == "ReadGeneralMail" or operation == "ClaimGeneralMail" or operation == "ClaimAllGeneralMail" or operation == "GetMarketMailbox" or operation == "ReadMarketMail" then
-			local decoded, payload = pcall(function() return _HttpService:JSONDecode(result.payloadJson or "") end)
-			if not decoded or type(payload) ~= "table" then payload = {} end
-			payload.requestId = clientActionId
-			result.payloadJson = _HttpService:JSONEncode(payload)
+			self:StampMailboxResponse(result, clientActionId,
+				(operation == "GetMarketMailbox" or operation == "ReadMarketMail") and "MARKET" or "GENERAL")
 		end
 		bridge:SendApplicationResult(operation, result, userId)
 	end
@@ -163,10 +189,8 @@ script GameRequestBridgeSupportLogic extends Logic
 		end
 		local result = invoke()
 		if operation == "GetGeneralMail" or operation == "ReadGeneralMail" or operation == "ClaimGeneralMail" or operation == "ClaimAllGeneralMail" or operation == "GetMarketMailbox" or operation == "ReadMarketMail" then
-			local decoded, payload = pcall(function() return _HttpService:JSONDecode(result.payloadJson or "") end)
-			if not decoded or type(payload) ~= "table" then payload = {} end
-			payload.requestId = requestId
-			result.payloadJson = _HttpService:JSONEncode(payload)
+			self:StampMailboxResponse(result, requestId,
+				(operation == "GetMarketMailbox" or operation == "ReadMarketMail") and "MARKET" or "GENERAL")
 		end
 		bridge:SendApplicationResult(operation, result, userId)
 	end

@@ -36,7 +36,245 @@ test("registered whole-view injection is visible regardless of method prefix or 
   const source = `_PanelSupportLogic:RegisterView("default", self)
 _PanelSupportLogic:Bind(self)
 _PanelSupportLogic:Bind(function() self:Refresh() end)`;
-  assert.deepEqual([...extractSelfInjectionSupportEdges(stripMluaForScan(source), "Screen", new Set(["Screen", "PanelSupportLogic"]))], ["PanelSupportLogic->Screen"]);
+  assert.deepEqual([...extractSelfInjectionSupportEdges(source, "Screen", new Set(["Screen", "PanelSupportLogic"]))], ["PanelSupportLogic->Screen"]);
+});
+
+test("whole-owner knowledge survives registry names nested arguments and a local alias", () => {
+  const source = `method void OnBeginPlay()
+  local owner = self
+  _ViewRegistryLogic:Install(BuildKey("default"), owner)
+  _MapPresenterLogic:Install(GetOptions(), self)
+  _ViewRegistryLogic:Install({ Refresh = function() self:Refresh() end })
+end`;
+  const classes = new Set(["Screen", "ViewRegistryLogic", "MapPresenterLogic"]);
+  assert.deepEqual([...extractSelfInjectionSupportEdges(source, "Screen", classes)].sort(),
+    ["MapPresenterLogic->Screen", "ViewRegistryLogic->Screen"]);
+});
+
+test("explicit capabilities and an entity handle are not whole-owner injection", () => {
+  const source = `method void OnBeginPlay()
+  local owner = self.Entity
+  _ViewRegistryLogic:Install(owner)
+  _ViewRegistryLogic:Install({ GetRun = function() return self.Run end })
+  _ViewRegistryLogic:Install(self:BuildContext())
+end`;
+  assert.deepEqual([...extractSelfInjectionSupportEdges(source, "Screen",
+    new Set(["Screen", "ViewRegistryLogic"]))], []);
+});
+
+test("local callee aliases and parenthesized owners cannot conceal reverse knowledge", () => {
+  const source = `method void Begin()
+    local presenter = _PanelLogic
+    local second = presenter
+    local owner = self
+    second:Apply((owner))
+    presenter = _OtherLogic
+    presenter:Apply(self.Entity)
+  end
+  method void Later()
+    second:Apply(self)
+  end`;
+  assert.deepEqual([...extractSelfInjectionSupportEdges(source, "Screen",
+    new Set(["Screen", "PanelLogic", "OtherLogic"]))], ["PanelLogic->Screen"]);
+});
+
+test("field writes cannot erase an owner alias or a callee alias", () => {
+  const classes = new Set(["Screen", "PanelLogic"]);
+  for (const source of [
+    `local owner = self
+     options.owner = {}
+     _PanelLogic:Apply(owner)`,
+    `local presenter = _PanelLogic
+     options.presenter = nil
+     presenter:Apply(self)`,
+    `local owner = self
+     local presenter = _PanelLogic
+     options.nested.owner = nil
+     options.nested.presenter = {}
+     presenter:Apply(owner)`,
+  ]) {
+    assert.deepEqual([...extractSelfInjectionSupportEdges(source, "Screen", classes)],
+      ["PanelLogic->Screen"], source);
+  }
+});
+
+test("field writes cannot invent local owner or callee aliases", () => {
+  const source = `local owner = {}
+    local presenter = {}
+    options.owner = self
+    options.presenter = _PanelLogic
+    _PanelLogic:Apply(owner)
+    presenter:Apply(self)`;
+  assert.deepEqual([...extractSelfInjectionSupportEdges(source, "Screen",
+    new Set(["Screen", "PanelLogic"]))], []);
+});
+
+test("actual local reassignment still clears owner and callee aliases", () => {
+  const source = `local owner = self
+    local presenter = _PanelLogic
+    owner = {}
+    presenter = {}
+    _PanelLogic:Apply(owner)
+    presenter:Apply(self)`;
+  assert.deepEqual([...extractSelfInjectionSupportEdges(source, "Screen",
+    new Set(["Screen", "PanelLogic"]))], []);
+});
+
+test("constructor keys cannot erase or invent local aliases", () => {
+  const classes = new Set(["Screen", "PanelLogic"]);
+  for (const source of [
+    `local owner = self
+     local presenter = _PanelLogic
+     local options = {owner = nil, nested = {presenter = {}}}
+     presenter:Apply(owner)`,
+    `local owner = self
+     local presenter = _PanelLogic
+     local options = {owner = nil; presenter = nil}
+     presenter:Apply(owner)`,
+  ]) {
+    assert.deepEqual([...extractSelfInjectionSupportEdges(source, "Screen", classes)],
+      ["PanelLogic->Screen"], source);
+  }
+  assert.deepEqual([...extractSelfInjectionSupportEdges(stripMluaForScan(
+    `local options = {owner = self, presenter = _PanelLogic}
+     _PanelLogic:Apply(owner)
+     presenter:Apply(self)`), "Screen", classes)], []);
+});
+
+test("block locals and function parameters do not erase outer aliases", () => {
+  const classes = new Set(["Screen", "PanelLogic"]);
+  for (const shadow of [
+    `do local owner = {} local presenter = {} end`,
+    `if enabled then local owner = {} local presenter = {} end`,
+    `for owner, presenter in pairs(rows) do end`,
+    `local callback = function(owner, presenter) end`,
+    `local options = {Run = function() local owner = {} local presenter = {} end}`,
+  ]) {
+    const source = `local owner = self
+      local presenter = _PanelLogic
+      ${shadow}
+      presenter:Apply(owner)`;
+    assert.deepEqual([...extractSelfInjectionSupportEdges(source, "Screen", classes)],
+      ["PanelLogic->Screen"], shadow);
+  }
+});
+
+test("inner locals and function parameters cannot invent outer aliases", () => {
+  const classes = new Set(["Screen", "PanelLogic"]);
+  for (const source of [
+    `do local owner = self end
+     _PanelLogic:Apply(owner)`,
+    `local owner = self
+     local callback = function(owner) _PanelLogic:Apply(owner) end`,
+    `local presenter = _PanelLogic
+     local callback = function(presenter) presenter:Apply(self) end`,
+  ]) {
+    assert.deepEqual([...extractSelfInjectionSupportEdges(source, "Screen", classes)], [], source);
+  }
+});
+
+test("constructor callbacks still detect real owner forwarding", () => {
+  const source = `local options = {Run = function()
+    local owner = self
+    local presenter = _PanelLogic
+    presenter:Apply(owner)
+  end}`;
+  assert.deepEqual([...extractSelfInjectionSupportEdges(source, "Screen",
+    new Set(["Screen", "PanelLogic"]))], ["PanelLogic->Screen"]);
+});
+
+test("conditional reassignment preserves possible owner and callee branches", () => {
+  const source = `local owner = self
+    local presenter = _PanelLogic
+    if disabled then owner = {} end
+    if alternate then presenter = _OtherLogic end
+    presenter:Apply(owner)`;
+  assert.deepEqual([...extractSelfInjectionSupportEdges(source, "Screen",
+    new Set(["Screen", "PanelLogic", "OtherLogic"]))].sort(), ["OtherLogic->Screen", "PanelLogic->Screen"]);
+});
+
+test("comparison and arithmetic results are not whole-owner aliases", () => {
+  const classes = new Set(["Screen", "PanelLogic"]);
+  for (const expression of ["self == other", "self ~= other", "self + other", "self .. suffix", "self < other"]) {
+    const source = `local owner = ${expression}
+      _PanelLogic:Apply(owner)`;
+    assert.deepEqual([...extractSelfInjectionSupportEdges(source, "Screen", classes)], [], expression);
+  }
+});
+
+test("guaranteed reassignment clears aliases while deferred callbacks preserve them", () => {
+  const classes = new Set(["Screen", "PanelLogic"]);
+  for (const update of ["do owner = {} end", "if enabled then owner = {} else owner = {} end"]) {
+    const source = `local owner = self
+      ${update}
+      _PanelLogic:Apply(owner)`;
+    assert.deepEqual([...extractSelfInjectionSupportEdges(source, "Screen", classes)], [], update);
+  }
+  const source = `local owner = self
+    local callback = function() owner = {} end
+    _PanelLogic:Apply(owner)`;
+  assert.deepEqual([...extractSelfInjectionSupportEdges(source, "Screen", classes)], ["PanelLogic->Screen"]);
+});
+
+test("logical expression values and simultaneous assignments keep the correct aliases", () => {
+  const source = `local owner, value = self, {}
+    _PanelLogic:Apply(owner)
+    _OtherLogic:Apply(value)
+    owner, value = {}, owner
+    _OtherLogic:Apply(owner)
+    _ThirdLogic:Apply(value)
+    local flag = self and false
+    _OtherLogic:Apply(flag)`;
+  assert.deepEqual([...extractSelfInjectionSupportEdges(source, "Screen",
+    new Set(["Screen", "PanelLogic", "OtherLogic", "ThirdLogic"]))].sort(), ["PanelLogic->Screen", "ThirdLogic->Screen"]);
+});
+
+test("repeat locals remain in scope throughout the until condition", () => {
+  const source = `repeat
+    local owner = self
+  until _PanelLogic:Apply(owner)
+  _OtherLogic:Apply(owner)`;
+  assert.deepEqual([...extractSelfInjectionSupportEdges(source, "Screen",
+    new Set(["Screen", "PanelLogic", "OtherLogic"]))], ["PanelLogic->Screen"]);
+});
+
+test("literal initializers cannot borrow identifiers from the next statement", () => {
+  const source = `local presenter = ""
+    _PanelLogic:Apply({})
+    presenter:Apply(self)
+    -- _OtherLogic:Apply(self)
+    local text = [=[ _OtherLogic:Apply(self) ]=]`;
+  assert.deepEqual([...extractSelfInjectionSupportEdges(source, "Screen",
+    new Set(["Screen", "PanelLogic", "OtherLogic"]))], []);
+});
+
+test("literal keywords and delimiters cannot change alias scopes", () => {
+  const source = `local owner = self
+    local presenter = _PanelLogic
+    local options = {key = "}", text = "function"}
+    local methodName = "method"
+    local block = "end"
+    local logical = "not"
+    presenter:Apply(owner)`;
+  assert.deepEqual([...extractSelfInjectionSupportEdges(source, "Screen",
+    new Set(["Screen", "PanelLogic"]))], ["PanelLogic->Screen"]);
+});
+
+test("literal argument delimiters cannot conceal an owner or invent one", () => {
+  const classes = new Set(["Screen", "PanelLogic"]);
+  for (const literal of ["(", ")", "{", "}", ","]) {
+    assert.deepEqual([...extractSelfInjectionSupportEdges(
+      `_PanelLogic:Apply(${JSON.stringify(literal)}, self)`, "Screen", classes)], ["PanelLogic->Screen"], literal);
+  }
+  assert.deepEqual([...extractSelfInjectionSupportEdges('_PanelLogic:Apply("self")', "Screen", classes)], []);
+});
+
+test("named function declarations shadow owner aliases", () => {
+  const source = `local owner = self
+    local function owner() return self end
+    _PanelLogic:Apply(owner)`;
+  assert.deepEqual([...extractSelfInjectionSupportEdges(source, "Screen",
+    new Set(["Screen", "PanelLogic"]))], []);
 });
 
 test("support contracts constrain callers and callees and fail closed when absent", () => {

@@ -149,7 +149,7 @@ function runPhase0Audit({ root, mlua, ui, classes }) {
       if (!topicSubscribers.has(topic)) topicSubscribers.set(topic, new Set());
       topicSubscribers.get(topic).add(name);
     }
-    for (const edge of require("./audit_mlua_extract.cjs").extractSelfInjectionSupportEdges(stripped, name, classSet)) {
+    for (const edge of require("./audit_mlua_extract.cjs").extractSelfInjectionSupportEdges(entry.text, name, classSet)) {
       selfInjectionEdges.add(edge);
     }
     const bailStats = countSilentValidationBails(entry.text, role);

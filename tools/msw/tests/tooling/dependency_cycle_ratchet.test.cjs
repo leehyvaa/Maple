@@ -18,6 +18,28 @@ const storageFixture = JSON.parse(fs.readFileSync(path.join(root, "tools/msw/fix
 const classes = graph.loadClasses(root);
 const adjacency = graph.adjacencyOf(classes);
 
+test("direct and whole-owner dependency graphs remain acyclic", () => {
+  const { stripMluaForScan, extractSelfInjectionSupportEdges } = require('../../lib/audit_mlua_extract.cjs');
+  const names = new Set(classes.keys());
+  const coupling = graph.adjacencyOf(classes);
+  const ownerEdges = [];
+  for (const [name, entry] of classes) {
+    for (const edge of extractSelfInjectionSupportEdges(entry.text, name, names)) {
+      ownerEdges.push(edge);
+      const [from, to] = edge.split('->');
+      coupling.get(from).add(to);
+    }
+  }
+  assert.deepEqual(graph.stronglyConnected(adjacency), [], 'direct class dependency cycle');
+  assert.deepEqual(graph.stronglyConnected(coupling), [], 'hidden whole-owner dependency cycle');
+  assert.deepEqual(ownerEdges, [], 'pass values or explicit capabilities instead of whole owners');
+  for (const name of ['ManualExplorationViewRegistryLogic', 'ExpeditionPresentationViewRegistryLogic',
+                      'ManualExplorationMapGraphPresenterLogic']) {
+    const source = stripMluaForScan(classes.get(name).text);
+    assert.doesNotMatch(source, /\b(?:RegisterView|GetRegisteredView|RegisteredViews)\b/);
+  }
+});
+
 test("strong dependency cycles never grow, merge, move, or appear outside a P0 region", () => {
   const components = graph.stronglyConnected(adjacency);
   const failures = [];

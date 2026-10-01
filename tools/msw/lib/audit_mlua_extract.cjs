@@ -77,13 +77,258 @@ function extractDependencies(text, className, classSet) {
   return deps;
 }
 
-function extractSelfInjectionSupportEdges(strippedText, callerName, classSet) {
+function extractSelfInjectionSupportEdges(text, callerName, classSet) {
+  // Whole-owner injection is a reverse knowledge edge regardless of the callee's suffix.
+  // Inspect top-level argument tokens so a preceding nested call cannot hide `self`, while
+  // an explicit callback/capability table does not get confused with a whole-owner argument.
   const edges = new Set();
-  for (const match of strippedText.matchAll(
-    /_([A-Za-z0-9_]+(?:Support|Loader)Logic):([A-Za-z0-9_]+)\([^()]*?\bself\s*[,)]/g
-  )) {
-    const support = match[1];
-    if (classSet.has(support) && support !== callerName) edges.add(`${support}->${callerName}`);
+  // Accept source with literals intact: an erased initializer could borrow the next statement's name.
+  const tokens = scanMluaTokens(text).filter(token => token.kind !== "comment");
+  const ownerOrigin = "@owner";
+  let bindings = new Map([["self", new Set([ownerOrigin])]]);
+  const scopes = [];
+  const delimiters = [];
+  const copyBindings = () => new Map(bindings);
+  const mergeBindings = states => {
+    const merged = new Map();
+    for (const state of states) for (const [name, origins] of state) {
+      if (!merged.has(name)) merged.set(name, new Set());
+      for (const origin of origins) merged.get(name).add(origin);
+    }
+    return merged;
+  };
+  const enterScope = kind => {
+    const scope = { kind, before: copyBindings(), locals: new Map(), branches: [], hasElse: false,
+      awaitingDo: kind === "for" || kind === "while" };
+    scopes.push(scope);
+    return scope;
+  };
+  const declareLocal = (name, clear = false) => {
+    const scope = scopes.at(-1);
+    if (scope && !scope.locals.has(name)) scope.locals.set(name, bindings.get(name));
+    if (clear) bindings.delete(name);
+  };
+  const restoreLocals = scope => {
+    for (const [name, origins] of scope.locals) {
+      if (origins === undefined) bindings.delete(name);
+      else bindings.set(name, origins);
+    }
+  };
+  const leaveScope = () => {
+    const scope = scopes.pop();
+    if (!scope) return;
+    restoreLocals(scope);
+    if (scope.kind === "function") bindings = scope.before;
+    else if (scope.kind === "if") {
+      bindings = mergeBindings([...scope.branches, copyBindings(), ...(scope.hasElse ? [] : [scope.before])]);
+    } else if (["for", "while", "repeat"].includes(scope.kind)) {
+      bindings = mergeBindings([scope.before, copyBindings()]);
+    }
+  };
+  const originsOf = token => {
+    if (token?.kind !== "identifier") return new Set();
+    const globalClass = token.value.startsWith("_") ? token.value.slice(1) : null;
+    return classSet.has(globalClass) ? new Set([globalClass]) : bindings.get(token.value) || new Set();
+  };
+  const skipDelimited = start => {
+    const closing = { "(": ")", "[": "]", "{": "}" };
+    const stack = [closing[tokens[start]?.value]];
+    let cursor = start + 1;
+    while (cursor < tokens.length && stack.length > 0) {
+      const token = tokens[cursor++];
+      if (token.kind === "string") continue;
+      const value = token.value;
+      if (closing[value]) stack.push(closing[value]);
+      else if (value === stack.at(-1)) stack.pop();
+    }
+    return cursor;
+  };
+  const skipFunction = start => {
+    const blocks = [];
+    for (let cursor = start; cursor < tokens.length; cursor += 1) {
+      if (tokens[cursor].kind === "string") continue;
+      const value = tokens[cursor].value;
+      if (["function", "if", "repeat", "for", "while"].includes(value)) {
+        blocks.push({ awaitingDo: value === "for" || value === "while" });
+      } else if (value === "do") {
+        if (blocks.at(-1)?.awaitingDo) blocks.at(-1).awaitingDo = false;
+        else blocks.push({ awaitingDo: false });
+      } else if (["end", "until"].includes(value)) {
+        blocks.pop();
+        if (blocks.length === 0) return cursor + 1;
+      }
+    }
+    return tokens.length;
+  };
+  const binaryPrecedence = { or: 1, and: 2, "<": 3, ">": 3, "<=": 3, ">=": 3, "~=": 3, "==": 3,
+    "|": 4, "~": 5, "&": 6, "<<": 7, ">>": 7, "..": 8, "+": 9, "-": 9,
+    "*": 10, "/": 10, "//": 10, "%": 10, "^": 12 };
+  const operatorAt = start => {
+    const first = tokens[start], second = tokens[start + 1];
+    if (!first) return null;
+    const pair = first.end === second?.start ? first.value + second.value : "";
+    if (Object.hasOwn(binaryPrecedence, pair)) return { value: pair, size: 2 };
+    return Object.hasOwn(binaryPrecedence, first.value) ? { value: first.value, size: 1 } : null;
+  };
+  const readExpression = (start, minimum = 0) => {
+    let cursor = start, token = tokens[cursor], origins = new Set(), truth = null;
+    if (!token) return { origins, truth, end: cursor };
+    if (token.kind === "string") {
+      cursor += 1; truth = true;
+    } else if (["not", "-", "~", "#"].includes(token.value)) {
+      const operand = readExpression(cursor + 1, 11);
+      cursor = operand.end;
+      truth = token.value === "not" ? (operand.truth === null ? null : !operand.truth) : true;
+    } else if (token.value === "(") {
+      const value = readExpression(cursor + 1);
+      origins = value.origins; truth = value.truth;
+      cursor = tokens[value.end]?.value === ")" ? value.end + 1 : skipDelimited(cursor);
+    } else if (token.value === "{") {
+      cursor = skipDelimited(cursor); truth = true;
+    } else if (token.value === "function") {
+      cursor = skipFunction(cursor); truth = true;
+    } else if (/^[0-9]$/.test(token.value)) {
+      const number = text.slice(token.start).match(/^(?:0[xX][\da-fA-F]+|\d+(?:\.(?!\.)\d*)?(?:[eE][+-]?\d+)?)/);
+      const end = token.start + (number?.[0].length || 1);
+      while (tokens[cursor]?.start < end) cursor += 1;
+      truth = true;
+    } else if (token.kind === "identifier" && !["local", "end", "else", "elseif", "until", "then", "do"].includes(token.value)) {
+      origins = originsOf(token); cursor += 1;
+      if (["nil", "false"].includes(token.value)) truth = false;
+      else if (token.value === "true" || token.value === "self" || classSet.has(token.value.slice(1)) && token.value.startsWith("_")) truth = true;
+    } else return { origins, truth, end: cursor };
+    // A lookup or call produces a value, not the owner/class receiver itself.
+    while ([".", ":", "[", "("].includes(tokens[cursor]?.value) || tokens[cursor]?.kind === "string") {
+      const postfix = tokens[cursor].value;
+      if (postfix === "." || postfix === ":") cursor += 2;
+      else if (postfix === "[" || postfix === "(") cursor = skipDelimited(cursor);
+      else cursor += 1;
+      origins = new Set(); truth = null;
+    }
+    while (true) {
+      const operator = operatorAt(cursor);
+      const precedence = operator ? binaryPrecedence[operator.value] : -1;
+      if (precedence < minimum) break;
+      const right = readExpression(cursor + operator.size,
+        precedence + (["^", ".."].includes(operator.value) ? 0 : 1));
+      if (right.end <= cursor + operator.size) break;
+      cursor = right.end;
+      if (operator.value === "and") {
+        origins = truth === false ? new Set() : right.origins;
+        truth = truth === false ? false : truth === true ? right.truth : right.truth === false ? false : null;
+      } else if (operator.value === "or") {
+        origins = truth === true ? origins : new Set([...origins, ...right.origins]);
+        truth = truth === true ? true : truth === false ? right.truth : right.truth === true ? true : null;
+      } else { origins = new Set(); truth = precedence === 3 ? null : true; }
+    }
+    return { origins, truth, end: cursor };
+  };
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index];
+    if (scopes.at(-1)?.untilEnd === index) leaveScope();
+    if (token.kind === "string") continue;
+    if (["method", "handler"].includes(token.value)) {
+      bindings = new Map([["self", new Set([ownerOrigin])]]);
+      scopes.length = 0;
+      delimiters.length = 0;
+      enterScope("method");
+    } else if (["if", "for", "while", "repeat", "function"].includes(token.value)) {
+      if (token.value === "function" && tokens[index + 1]?.kind === "identifier"
+          && tokens[index + 2]?.value === "(") bindings.delete(tokens[index + 1].value);
+      enterScope(token.value);
+      if (token.value === "for") {
+        for (let cursor = index + 1; tokens[cursor]?.kind === "identifier"; cursor += 2) {
+          declareLocal(tokens[cursor].value, true);
+          if (tokens[cursor + 1]?.value !== ",") break;
+        }
+      } else if (token.value === "function") {
+        let cursor = index + 1;
+        while (cursor < tokens.length && tokens[cursor].value !== "(") cursor += 1;
+        for (cursor += 1; cursor < tokens.length && tokens[cursor].value !== ")"; cursor += 1) {
+          if (tokens[cursor].kind === "identifier") declareLocal(tokens[cursor].value, true);
+        }
+      }
+    } else if (token.value === "do") {
+      if (scopes.at(-1)?.awaitingDo) scopes.at(-1).awaitingDo = false;
+      else enterScope("do");
+    } else if (["else", "elseif"].includes(token.value) && scopes.at(-1)?.kind === "if") {
+      const scope = scopes.at(-1);
+      restoreLocals(scope);
+      scope.branches.push(copyBindings());
+      bindings = new Map(scope.before);
+      scope.locals.clear();
+      if (token.value === "else") scope.hasElse = true;
+    } else if (token.value === "until" && scopes.at(-1)?.kind === "repeat") {
+      scopes.at(-1).untilEnd = readExpression(index + 1).end;
+    } else if (token.value === "end") {
+      leaveScope();
+    } else if (token.value === "local") {
+      if (tokens[index + 1]?.value === "function" && tokens[index + 2]?.kind === "identifier") {
+        declareLocal(tokens[index + 2].value, true);
+      }
+      for (let cursor = index + 1; tokens[cursor]?.kind === "identifier"; cursor += 2) {
+        if (tokens[cursor].value === "function") break;
+        const next = tokens[cursor + 1]?.value;
+        declareLocal(tokens[cursor].value, !["=", ","].includes(next));
+        if (next !== ",") break;
+      }
+    }
+    if (["{", "[", "("].includes(token.value)) {
+      delimiters.push({ kind: token.value, scope: scopes.at(-1) });
+    } else if (["}", "]", ")"].includes(token.value)) {
+      delimiters.pop();
+    }
+    const tableField = delimiters.at(-1)?.kind === "{" && delimiters.at(-1)?.scope === scopes.at(-1);
+    // Dot fields and constructor keys never rebind a same-named local. Callback bodies are scopes
+    // of their own, so actual assignments inside a constructor's callback are still inspected.
+    if (token.kind === "identifier" && tokens[index - 1]?.value !== "."
+        && !tableField && tokens[index + 1]?.value === "="
+        && tokens[index + 2]?.value !== "=") {
+      const names = [token.value];
+      let before = index - 1;
+      while (tokens[before]?.value === "," && tokens[before - 1]?.kind === "identifier"
+          && tokens[before - 2]?.value !== ".") {
+        names.unshift(tokens[before - 1].value); before -= 2;
+      }
+      let cursor = index + 2;
+      const values = [];
+      for (let position = 0; position < names.length; position += 1) {
+        const value = readExpression(cursor);
+        values.push(value.origins);
+        if (tokens[value.end]?.value !== ",") break;
+        cursor = value.end + 1;
+      }
+      // Lua evaluates every RHS before rebinding any LHS, including swaps of aliases.
+      for (let position = 0; position < names.length; position += 1) {
+        bindings.set(names[position], values[position] || new Set());
+      }
+    }
+    if (token.kind !== "identifier"
+        || tokens[index + 1]?.value !== ":" || tokens[index + 3]?.value !== "(") continue;
+    const callees = [...originsOf(token)].filter(callee => classSet.has(callee) && callee !== callerName);
+    if (callees.length === 0) continue;
+    let depth = 0, argument = [];
+    for (let cursor = index + 4; cursor < tokens.length; cursor += 1) {
+      if (tokens[cursor].kind === "string") {
+        argument.push(tokens[cursor]);
+        continue;
+      }
+      const value = tokens[cursor].value;
+      if (depth === 0 && (value === "," || value === ")")) {
+        while (argument.length >= 3 && argument[0].value === "(" && argument.at(-1).value === ")") {
+          argument = argument.slice(1, -1);
+        }
+        if (argument.length === 1 && originsOf(argument[0]).has(ownerOrigin)) {
+          for (const callee of callees) edges.add(`${callee}->${callerName}`);
+        }
+        argument = [];
+        if (value === ")") break;
+        continue;
+      }
+      argument.push(tokens[cursor]);
+      if (["(", "[", "{"].includes(value)) depth += 1;
+      else if ([")", "]", "}"].includes(value)) depth -= 1;
+    }
   }
   return edges;
 }
@@ -431,6 +676,7 @@ function countUiEntities(uiFilePath) {
 }
 
 module.exports = {
+  scanMluaTokens,
   stripMluaForScan,
   extractDependencies,
   extractSelfInjectionSupportEdges,
