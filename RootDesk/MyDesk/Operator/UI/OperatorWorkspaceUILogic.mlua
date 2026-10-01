@@ -244,6 +244,8 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void NavigatePage(string pageId)
+		-- Maker testing pages cannot be entered by live button or category routes.
+		if pageId == "TEST_TOOLS" and not Environment:IsMakerPlay() then pageId = "TOOLS" end
 		if _UIScreenStateLogic.CurrentScreen == "OPERATIONS_ADMIN" then _UIScreenHistoryLogic:CaptureCurrent() end
 		if pageId ~= "RECLAIM_EDIT" and pageId ~= "RECLAIM_REVIEW" and pageId ~= "COMPENSATION_EDIT"
 			and pageId ~= "COMPENSATION_REVIEW" and pageId ~= "COMPENSATION_PICK" and pageId ~= "RESTORE_REVIEW"
@@ -257,6 +259,8 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Show(string pageId)
+		-- Apply the same Maker guard when restoring a page from navigation history.
+		if pageId == "TEST_TOOLS" and not Environment:IsMakerPlay() then pageId = "TOOLS" end
 		self.PageId = pageId
 		self._T.operationResumeVisible = false
 		local editorTabs = { EVENTS = "EVENT", ANNOUNCEMENTS = "MESSAGE", FLAGS = "FLAG", GLOBAL_MAIL = "MAIL" }
@@ -325,6 +329,14 @@ script OperatorWorkspaceUILogic extends Logic
 		_OperatorWorkspaceViewSupportLogic:ApplyHeaders(pageId)
 		_OperatorWorkspaceViewSupportLogic:ApplySections(self.Section)
 		_OperatorWorkspaceViewSupportLogic:ApplyToolLabels(pageId)
+		if pageId == "TOOLS" and not Environment:IsMakerPlay() then
+			_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ToolsPage/NoticeNow", false)
+		end
+		if pageId == "TOOLS" and not _FeatureClientLogic:IsEnabled("OPERATOR_CONSOLE_ENABLED") then
+			_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ToolsPage/Flags", false)
+			_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ToolsPage/Tests", false)
+			_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ToolsPage/Console", false)
+		end
 		_OperatorWorkspaceViewSupportLogic:PlaceGrid(self.PageId, self.VisibleRows, account)
 		self:ApplyCategories(pageId)
 		if editor then self.AdminContext.SelectTab(editorTabs[pageId]) end
@@ -1291,7 +1303,10 @@ script OperatorWorkspaceUILogic extends Logic
 		local selected = { CASE_LIST = 2, CASE_FIELDS = 2, CASE_EDIT = 2, CASE_CREATE = 3, ACCOUNTS = 1, EVENTS = 1, ANNOUNCEMENTS = 2, NOTICE_EDIT = 3, GLOBAL_MAIL = 1,
 			BULK_EDIT = 2, BULK_JOBS = 3, FLAGS = 1, ROLE_EDIT = 2, TEST_TOOLS = 3, TOOLS = 5, AUDIT = 1 }
 		for index = 1, 5 do
-			_OperatorWorkspaceViewSupportLogic:SetEnabled("CategoryBar/Item" .. tostring(index), labels[index] ~= "")
+			local visible = labels[index] ~= ""
+			if group == "TOOLS" and index == 3 then visible = Environment:IsMakerPlay() end
+			if group == "TOOLS" and index == 4 then visible = _FeatureClientLogic:IsEnabled("OPERATOR_CONSOLE_ENABLED") end
+			_OperatorWorkspaceViewSupportLogic:SetEnabled("CategoryBar/Item" .. tostring(index), visible)
 			_OperatorWorkspaceViewSupportLogic:SetText("CategoryBar/Item" .. tostring(index), labels[index])
 			_OperatorWorkspaceViewSupportLogic:MarkButton("CategoryBar/Item" .. tostring(index), selected[pageId] == index)
 		end

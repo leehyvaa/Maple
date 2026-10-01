@@ -270,7 +270,8 @@ script OperatorCommandLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetAuthorizedCandidates(string userId, string prefix)
-		if not _OperationalFlagLogic:IsFeatureEnabled("OPERATOR_CONSOLE_ENABLED") then return { ok = false, code = "FEATURE_DISABLED", candidates = _HttpService:JSONDecode("[]") } end
+		-- The button-based workspace is independent of the text command console.
+		if not _OperationalFlagLogic:IsFeatureEnabled("OPERATOR_ADMIN_ENABLED") then return { ok = false, code = "FEATURE_DISABLED", candidates = _HttpService:JSONDecode("[]") } end
 		if not _OperatorAuthorizationLogic:HasCapability(userId, "OPERATOR_READ") then
 			_OperatorAuditStorageLogic:Record(userId, "COMMAND_CATALOG", "REDACTED", false, "FORBIDDEN")
 			return { ok = false, code = "FORBIDDEN", candidates = _HttpService:JSONDecode("[]") }
@@ -280,6 +281,8 @@ script OperatorCommandLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetAuthorizedCandidateRows(string userId, string prefix)
+		-- Text-console discovery is available only inside Maker Play.
+		if not Environment:IsMakerPlay() then return { ok = false, code = "CONSOLE_MAKER_ONLY", candidates = _HttpService:JSONDecode("[]") } end
 		if not _OperationalFlagLogic:IsFeatureEnabled("OPERATOR_CONSOLE_ENABLED") then
 			return { ok = false, code = "FEATURE_DISABLED", candidates = _HttpService:JSONDecode("[]") }
 		end
@@ -292,7 +295,15 @@ script OperatorCommandLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean CanOpenAdmin(string userId)
-		return _OperationalFlagLogic:IsFeatureEnabled("OPERATOR_CONSOLE_ENABLED")
+		-- Exposes the workspace only to an authenticated operator with read capability.
+		return _OperationalFlagLogic:IsFeatureEnabled("OPERATOR_ADMIN_ENABLED")
+			and _OperatorAuthorizationLogic:HasCapability(userId, "OPERATOR_READ")
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean CanOpenConsole(string userId)
+		-- Maker-only direct command entry; a live override cannot expose this tool.
+		return Environment:IsMakerPlay() and _OperationalFlagLogic:IsFeatureEnabled("OPERATOR_CONSOLE_ENABLED")
 			and _OperatorAuthorizationLogic:HasCapability(userId, "OPERATOR_READ")
 	end
 
@@ -321,7 +332,7 @@ script OperatorCommandLogic extends Logic
 		else return { ok = false, code = "COMMAND_NOT_ALLOWED" } end
 		-- Omitted trailing arguments stay optional; a missing interior field must not shift its neighbor.
 		while #tokens > 1 and tokens[#tokens] == "" do table.remove(tokens) end
-		return self:ExecuteTokens(userId, tokens)
+		return self:ExecuteAuthorizedTokens(userId, tokens, false)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -332,8 +343,16 @@ script OperatorCommandLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ExecuteTokens(string userId, table tokens)
+		-- Text commands require the console switch even when the workspace is available.
+		return self:ExecuteAuthorizedTokens(userId, tokens, true)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ExecuteAuthorizedTokens(string userId, table tokens, boolean consoleRequest)
 		-- Validates and executes one allowlisted operator command for its authenticated player owner.
-		if not _OperationalFlagLogic:IsFeatureEnabled("OPERATOR_CONSOLE_ENABLED") then return self:Finish(userId, nil, tokens, { ok = false, code = "FEATURE_DISABLED" }) end
+		if consoleRequest and not Environment:IsMakerPlay() then return self:Finish(userId, nil, tokens, { ok = false, code = "CONSOLE_MAKER_ONLY" }) end
+		local flagId = consoleRequest and "OPERATOR_CONSOLE_ENABLED" or "OPERATOR_ADMIN_ENABLED"
+		if not _OperationalFlagLogic:IsFeatureEnabled(flagId) then return self:Finish(userId, nil, tokens, { ok = false, code = "FEATURE_DISABLED" }) end
 		if not _OperatorAuthorizationLogic:IsAuthorized(userId) then return self:Finish(userId, nil, tokens, { ok = false, code = "FORBIDDEN" }) end
 		if not _OperatorCatalogLogic:EnsureLoaded() then return self:Finish(userId, nil, tokens, { ok = false, code = "COMMAND_CATALOG_INVALID" }) end
 		local command = _OperatorCatalogLogic:Resolve(tokens[1] or "")

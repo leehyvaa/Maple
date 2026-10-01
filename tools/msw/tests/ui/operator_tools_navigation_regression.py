@@ -18,6 +18,9 @@ class OperatorToolsNavigationTests(unittest.TestCase):
         fixture = workspace_regression.OperatorWorkspaceTests()
         fixture.setUp()
         self.h = fixture.h
+        self.h.load_class('FeatureClientLogic')
+        self.h.lua.execute('Environment.IsMakerPlay=function()return true end')
+        self.h.lua.execute('_FeatureClientLogic:ApplySnapshot({},true,true)')
 
     def test_tools_buttons_match_their_visible_actions_and_primary_navigation_stays_intact(self):
         self.h.lua.execute(r'''
@@ -66,6 +69,24 @@ class OperatorToolsNavigationTests(unittest.TestCase):
             workspace:NavigatePage("ACCOUNTS")
             workspace:OnAction("NavMail")
             assert(workspace.PageId == "GLOBAL_MAIL", "mail navigation changed while fixing Tools routing")
+        ''')
+
+    def test_live_hides_maker_tools_but_retains_operating_settings(self):
+        self.h.lua.execute(r'''
+            install(1, "normal")
+            Environment.IsMakerPlay=function()return false end
+            _FeatureClientLogic={IsEnabled=function()return false end}
+            workspace:NavigatePage("TOOLS")
+            assert(controls["PageHost/ToolsPage/Events"].Enable, "live feature settings were hidden")
+            assert(not controls["PageHost/ToolsPage/NoticeNow"].Enable, "Maker tools button leaked into live")
+            assert(not controls["CategoryBar/Item3"].Enable, "Maker tools category leaked into live")
+            assert(not controls["CategoryBar/Item4"].Enable)
+            workspace:OnAction("PageHost/ToolsPage/NoticeNow")
+            assert(workspace.PageId=="TOOLS", "live entered Maker tools via its button handler")
+            workspace:OnAction("CATEGORY3")
+            assert(workspace.PageId=="TOOLS", "live entered Maker tools via category")
+            workspace:Show("TEST_TOOLS")
+            assert(workspace.PageId=="TOOLS", "restored history exposed Maker tools")
         ''')
 
 

@@ -26,16 +26,21 @@ class OperatorFormPayloadTests(unittest.TestCase):
         self.h.load_class("OperatorWorkspaceUILogic", {
             "OnAction", "BeginNotice", "BeginRestriction", "Input", "SetInput",
             "ReviewDraft", "ClearApproval", "ResetDraft", "SubmitForm", "SetFieldLabels", "SetEnabled",
+            "GetPolicy",
         })
         self.h.load_class("OperationsAdminUILogic", {"BuildCommandDraft", "PrepareApply", "ConfirmApply",
-            "ReviewCommand", "PrepareDelete", "FindMailTemplate"})
-        self.h.load_class("LiveOpsCatalogLogic", {"UpsertAnnouncement"})
+            "ReviewCommand", "PrepareDelete", "FindMailTemplate", "GetPolicy"})
+        self.h.load_class("LiveOpsRuntimeCatalogSupportLogic", {"UpsertAnnouncement"})
         self.h.load_class("OperatorWorkspaceViewSupportLogic")
         with (ROOT / "RootDesk/MyDesk/Data/Catalogs/CommandDefinitionData.csv").open(
                 encoding="utf-8-sig", newline="") as stream:
             self.lua.globals().commandRows = self.lua.table_from(
                 list(csv.DictReader(stream)), recursive=True)
+        with (ROOT / "RootDesk/MyDesk/Data/Catalogs/LocaleOperationsData.csv").open(
+                encoding="utf-8-sig", newline="") as stream:
+            self.lua.globals().localeCopies = self.lua.table_from({r["Key"]: r["ko"] for r in csv.DictReader(stream)})
         self.lua.execute(r'''
+            _PresentationCopyCatalogLogic = {Text=function(_,key)return localeCopies[key] or key end}
             _DataService = { GetTable = function(_, name)
                 assert(name == "CommandDefinitionData")
                 return { GetRowCount = function() return #commandRows end,
@@ -47,6 +52,7 @@ class OperatorFormPayloadTests(unittest.TestCase):
             _UtilLogic.ElapsedSeconds = 0
             _UtcSchedulePolicyLogic.NowUtcMs = function() return 1000000 end
             Environment.IsPublishedPlay = function() return published end
+            Environment.IsMakerPlay = function() return not published end
             _OperationalFlagLogic.IsFeatureEnabled = function() return featureEnabled end
             _OperatorAuthorizationLogic = {
                 IsAuthorized = function() return allowed end,
@@ -59,7 +65,7 @@ class OperatorFormPayloadTests(unittest.TestCase):
                 table.insert(auditEvents, { action = action, target = target })
                 return { ok = auditOK, recordId = "audit-" .. #auditEvents }
             end }
-            _GMMessageScheduleLogic = { PublishToAll = function(_, source, message, seconds)
+            _GMMessagePublishLogic = { PublishToAll = function(_, source, message, seconds)
                 assert(source == "OPERATOR" and seconds == 8)
                 table.insert(announcements, message)
             end }
@@ -67,7 +73,7 @@ class OperatorFormPayloadTests(unittest.TestCase):
                 table.insert(campaigns, { template = template, campaign = campaign })
                 return { ok = true, code = "OK" }
             end }
-            _LiveOpsCatalogLogic.MutateOverride = function(_, storageName, kind, id, row, remove)
+            _LiveOpsRuntimeCatalogSupportLogic.MutateOverride = function(_, storageName, kind, id, row, remove)
                 assert(kind == "announcements" and not remove)
                 scheduleResult = { id = id, first = row.startUtcMs, last = row.endUtcMs,
                     priority = row.priority, interval = row.intervalSeconds, seconds = row.showSeconds, message = row.message }
@@ -107,6 +113,7 @@ class OperatorFormPayloadTests(unittest.TestCase):
                 Bridge = function() return bridge end,
             }
             workspace, controls = _OperatorWorkspaceUILogic, {}
+            _OperatorWorkspaceViewSupportLogic.Bridge = function() return bridge end
             workspace.Bridge = function() return bridge end
             workspace.ProfileCode = "PROFILE01"
             local function control(path)
@@ -118,6 +125,7 @@ class OperatorFormPayloadTests(unittest.TestCase):
             end
             workspace.Control = function(_, path) return control(path) end
             local WINDOW = "/ui/OperationsAdminUI/ScreenRoot/SafeArea/Window/"
+            _EntityService = _EntityService or {}
             _EntityService.GetEntityByPath = function(_, full)
                 if string.sub(full, 1, #WINDOW) == WINDOW then return control(string.sub(full, #WINDOW + 1)) end
                 return control(full)
@@ -127,13 +135,13 @@ class OperatorFormPayloadTests(unittest.TestCase):
             workspace.NavigatePage = function(self, page) self.PageId = page end
             function submit_notice(message)
                 workspace:OnAction("PageHost/ToolsPage/NoticeNow")
-                workspace:SetInput("PageHost/ActionPage/Reason", message)
+                _OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Reason", message)
                 workspace:OnAction("PageHost/ActionPage/ReviewButton")
             end
             function submit_restriction(reason)
                 workspace:OnAction("PageHost/ToolsPage/Restrict")
-                workspace:SetInput("PageHost/ActionPage/CaseId", "MARKET")
-                workspace:SetInput("PageHost/ActionPage/Reason", reason)
+                _OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/CaseId", "MARKET")
+                _OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Reason", reason)
                 workspace:OnAction("PageHost/ActionPage/ReviewButton")
             end
             admin, fields = _OperationsAdminUILogic, {}
@@ -328,6 +336,7 @@ class OperatorFormPayloadTests(unittest.TestCase):
 
     def test_advanced_console_keeps_its_existing_quoting_and_alias_contract(self):
         self.lua.execute(r'''
+            published = false
             local result = command:ExecuteForUser("operator", 'announce "ordinary console message"')
             assert(result.ok and announcements[1] == "ordinary console message")
             assert(command:ExecuteForUser("operator", 'notice "unfinished').code == "COMMAND_NOT_ALLOWED")

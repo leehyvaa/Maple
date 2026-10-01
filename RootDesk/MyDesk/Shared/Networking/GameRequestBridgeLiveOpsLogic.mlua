@@ -10,7 +10,7 @@ script GameRequestBridgeLiveOpsLogic extends Logic
 	method void GetLiveOps(GameRequestBridgeComponent bridge, string userId, string requestId)
 		_GameRequestBridgeSupportLogic:DispatchRead(bridge, "GetLiveOps", userId, requestId, function()
 			if not _OperationalFlagBridgeValidatorLogic:IsFeatureEnabled("EVENT_BOARD_ENABLED") then return { ok = false, code = "FEATURE_DISABLED", payloadJson = "{}", version = 2 } end
-			local board = _LiveOpsEventLogic:BuildBoardPayload()
+			local board = _NotificationBadgeProjectionLogic:ReadBoardSnapshot()
 			if board == nil then return { ok = false, code = "LIVEOPS_NOT_READY", payloadJson = "{}", version = 2 } end
 			local flagsJson = self:EncodeObject(_OperationalFlagBridgeValidatorLogic:BuildClientSnapshot())
 			local payloadJson = "{\"events\":" .. self:EncodeArray(board.rows)
@@ -25,7 +25,10 @@ script GameRequestBridgeLiveOpsLogic extends Logic
 		_GameRequestBridgeSupportLogic:DispatchRead(bridge, "GetPriority2Features", userId, requestId, function()
 			local flags = _OperationalFlagBridgeValidatorLogic:BuildClientSnapshot()
 			local adminAuthorized = _OperatorCommandLogic:CanOpenAdmin(userId)
-			return { ok = true, code = "OK", payloadJson = "{\"flags\":" .. self:EncodeObject(flags) .. ",\"adminAuthorized\":" .. tostring(adminAuthorized == true) .. "}", version = 2 }
+			local consoleAuthorized = _OperatorCommandLogic:CanOpenConsole(userId)
+			return { ok = true, code = "OK", payloadJson = "{\"flags\":" .. self:EncodeObject(flags)
+				.. ",\"adminAuthorized\":" .. tostring(adminAuthorized == true)
+				.. ",\"consoleAuthorized\":" .. tostring(consoleAuthorized == true) .. "}", version = 2 }
 		end)
 	end
 

@@ -68,7 +68,7 @@ script OperationsAdminUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string FeatureName(string id)
 		local names = { LIVEOPS_ENABLED = true, EVENT_BOARD_ENABLED = true, GM_MESSAGE_ENABLED = true,
-			OBJECTIVES_ENABLED = true, GENERAL_MAIL_ENABLED = true, DIALOG_ENABLED = true, OPERATOR_CONSOLE_ENABLED = true }
+			OBJECTIVES_ENABLED = true, GENERAL_MAIL_ENABLED = true, DIALOG_ENABLED = true, OPERATOR_ADMIN_ENABLED = true, OPERATOR_CONSOLE_ENABLED = true }
 		return names[id] and self:Copy("flag_" .. id) or id
 	end
 
@@ -604,6 +604,7 @@ script OperationsAdminUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OpenCommandConsole(string draft)
 		-- Carries only the draft; the console performs its own tracked server authorization.
+		if not _FeatureClientLogic:IsEnabled("OPERATOR_CONSOLE_ENABLED") then return end
 		local payloadJson = _HttpService:JSONEncode({ draft = draft or "" })
 		_UIScreenStateLogic:Navigate("OPEN_OPERATOR_COMMAND", payloadJson)
 	end

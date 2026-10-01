@@ -1,0 +1,50 @@
+@Logic
+script LiveOpsBoardProjectionLogic extends Logic
+
+	property string BoardJson = ""
+	property integer BoardRevision = 0
+
+	@ExecSpace("ServerOnly")
+	method table BuildBoardPayload(table events, table messages, integer nowUtcMs, boolean eventBoardEnabled, boolean gmMessageEnabled)
+		-- Build event and announcement rows from already validated caches, never EnsureLoaded/storage.
+		local rows, now = _HttpService:JSONDecode("[]"), nowUtcMs
+		if eventBoardEnabled then
+			for id, item in pairs(events or {}) do
+				local status = _UtcSchedulePolicyLogic:ResolveStatus(item.previewUtcMs, item.startUtcMs, item.endUtcMs, item.closeUtcMs)
+				if item.enabled and status >= 2 and status <= 4 then
+					table.insert(rows, { eventId = id, rowKind = "EVENT", titleKey = item.titleKey,
+						descriptionKey = item.descriptionKey, status = status, startUtcMs = item.startUtcMs,
+						endUtcMs = item.endUtcMs, closeUtcMs = item.closeUtcMs, ctaAction = item.ctaAction,
+						notificationKey = "event:" .. id, notificationStamp = _HttpService:JSONEncode({
+							item.titleKey, item.descriptionKey, item.previewUtcMs, item.startUtcMs,
+							item.endUtcMs, item.closeUtcMs, item.ctaAction or "" }) })
+				end
+			end
+			if gmMessageEnabled then
+				for id, item in pairs(messages or {}) do
+					if item.enabled and now >= item.startUtcMs and now < item.endUtcMs then
+						table.insert(rows, { eventId = "notice:" .. id, rowKind = "NOTICE", message = item.message,
+							status = 3, startUtcMs = item.startUtcMs, endUtcMs = item.endUtcMs,
+							ctaAction = "", notificationKey = "notice:" .. id,
+							notificationStamp = _HttpService:JSONEncode({ item.message, item.startUtcMs, item.endUtcMs }) })
+					end
+				end
+			end
+		end
+		table.sort(rows, function(a, b)
+			if a.startUtcMs ~= b.startUtcMs then return a.startUtcMs < b.startUtcMs end
+			return a.notificationKey < b.notificationKey
+		end)
+		local encoded = #rows == 0 and "[]" or _HttpService:JSONEncode(rows)
+		if self.BoardJson ~= encoded then self.BoardJson = encoded self.BoardRevision += 1 end
+		return { revision = self.BoardRevision, rows = rows }
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Revision sequences belong to this world session's cached projection.
+		self.BoardJson, self.BoardRevision = "", 0
+	end
+
+end

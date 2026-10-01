@@ -3,11 +3,30 @@ script FeatureClientLogic extends Logic
 
 	property table Values = {}
 	property boolean AdminAuthorized = false
+	property boolean ConsoleAuthorized = false
 
 	@ExecSpace("ClientOnly")
-	method void ApplySnapshot(table flags, boolean adminAuthorized)
+	method void OnBeginPlay()
+		-- Hide private operator entry points until this account receives its own server decision.
+		self.Values = {}
+		self.AdminAuthorized = false
+		self.ConsoleAuthorized = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Do not carry another account's operator visibility into the next play session.
+		self.Values = {}
+		self.AdminAuthorized = false
+		self.ConsoleAuthorized = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplySnapshot(table flags, boolean adminAuthorized, boolean consoleAuthorized)
+		-- Private operator access decisions arrive separately from public feature switches.
 		self.Values = flags or {}
 		self.AdminAuthorized = adminAuthorized == true
+		self.ConsoleAuthorized = consoleAuthorized == true
 	end
 
 	@ExecSpace("ClientOnly")
@@ -15,7 +34,8 @@ script FeatureClientLogic extends Logic
 		if flagId == "EVENT_BOARD_ENABLED" then
 			return self.Values.LIVEOPS_ENABLED == true and self.Values.EVENT_BOARD_ENABLED == true
 		end
-		if flagId == "OPERATOR_CONSOLE_ENABLED" then return self.AdminAuthorized end
+		if flagId == "OPERATOR_ADMIN_ENABLED" then return self.AdminAuthorized end
+		if flagId == "OPERATOR_CONSOLE_ENABLED" then return Environment:IsMakerPlay() and self.ConsoleAuthorized end
 		return self.Values[flagId] == true
 	end
 

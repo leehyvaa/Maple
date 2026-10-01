@@ -19,6 +19,8 @@ from mlua_test_harness import create_harness
 class CampaignRevokeRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        # Keep authored domain identifiers used by the current save dependency expansion.
+        self.h.load_class("PersistenceDomainRegistryLogic", set())
         self.h.load_class("MailCatalogLogic", {"FindInvalidEquipmentAttachment"})
         for name in ("GeneralMailLogic", "PlayerGeneralMailComponent", "GlobalMailCampaignLogic",
                      "SharedStorageLogic", "UtcSchedulePolicyLogic", "ResourceLedgerCatalogLogic",
@@ -258,16 +260,23 @@ class CampaignRevokeRegression(unittest.TestCase):
             assert(not mail:GetData().mails["mail:campaign:first"].revoked)
         """)
 
-    def test_busy_save_keeps_dirty_revocation_for_later_save(self):
+    def test_busy_save_defers_revocation_until_account_operation_can_run(self):
         self.lua.execute("""
             coordinator.WriteInProgress = true
             assert(campaign:Revoke("first").ok)
-            assert(accountWrites == 0 and coordinator:IsDirty() and manager.RequestReady)
+            assert(accountWrites == 0 and not coordinator:IsDirty() and manager.RequestReady)
+            assert(coordinator._T.globalMailReconcilePending == true)
+            assert(not mail:GetData().mails["mail:campaign:first"].revoked)
             assert(campaign:Revoke("first").code == "ALREADY_REVOKED")
-            assert(not _GeneralMailLogic:Claim(owner, "mail:campaign:first", "blocked").ok)
+            local blocked = coordinator:RunAccountOperation("ClaimGeneralMail", false, function()
+                error("claim ran while account storage was busy")
+            end)
+            assert(not blocked.ok and blocked.code == "ACCOUNT_BUSY")
             coordinator.WriteInProgress = false
-            assert(campaign:SaveOnlineMail(owner, "RETRY_TEST", 2))
+            assert(campaign:TryReconcileOnline(owner))
             assert(storedMail().mails["mail:campaign:first"].revoked and not coordinator:IsDirty())
+            assert(coordinator._T.globalMailReconcilePending == false)
+            assert(_GeneralMailLogic:Claim(owner, "mail:campaign:first", "blocked").code == "MAIL_NOT_FOUND")
         """)
 
     def test_disabled_template_cannot_create_campaign_but_existing_retry_is_kept(self):

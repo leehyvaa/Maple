@@ -1,0 +1,152 @@
+"""Mailbox view ownership, action concurrency and failure recovery.
+
+Executes the authored client controller with UI widgets, network sends and event
+decoding as ports. No DataStorage or reward-grant methods are invoked.
+"""
+from pathlib import Path
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / "tools/msw"))
+from mlua_test_harness import create_harness, method_bodies, lower_compound_assignments
+
+
+class MailboxRequestStateRegression(unittest.TestCase):
+    def setUp(self):
+        self.h = create_harness()
+        self.h.load_class("MailboxUILogic")
+        self.lua = self.h.lua
+        source = (ROOT / "RootDesk/MyDesk/Market/UI/MailboxUILogic.mlua").read_text(encoding="utf-8-sig")
+        source = source.replace("handler OnMailboxRequestResult(", "method void OnMailboxRequestResult(")
+        name, _, body = next(row for row in method_bodies(source) if row[0] == "OnMailboxRequestResult")
+        self.lua.globals()._MailboxUILogic[name] = self.lua.eval(
+            "function(self,event)\n" + lower_compound_assignments(body) + "\nend")
+        self.lua.execute("""
+            ui = _MailboxUILogic
+            ui._T = {mailVisit=1,mailListReady=true}
+            ui.CurrentSource="GENERAL"
+            ui.Mails={}
+            ui.AttachmentRows={}
+            ui.MailCellIndexes={}
+            ui.MailCellBindings={}
+            ui.ScreenRoot={Enable=true}
+            function button() return {Enable=true,Entity={Enable=true}} end
+            ui.ReadButton,ui.ClaimButton,ui.ClaimAllButton=button(),button(),button()
+            ui.StatusText,ui.MetaText,ui.DetailText={Text=""},{Text=""},{Text=""}
+            ui.MailRecyclerEntity=nil
+            ui.AttachmentGrid=nil
+            bridge={}
+            ui.GetBridge=function() return bridge end
+            sends={read=0,claim=0,claimAll=0,query=0}
+            _GameRequestBridgeFeatureLogic={
+                RequestGetGeneralMail=function() sends.query=sends.query+1 end,
+                RequestReadGeneralMail=function() sends.read=sends.read+1 end,
+                RequestClaimGeneralMail=function() sends.claim=sends.claim+1 end,
+                RequestClaimAllGeneralMail=function() sends.claimAll=sends.claimAll+1 end
+            }
+            _GameRequestBridgeMarketLogic={
+                RequestGetMarketMailbox=function() sends.query=sends.query+1 end,
+                RequestReadMarketMail=function() sends.read=sends.read+1 end
+            }
+            _PresentationCopyCatalogLogic={Text=function(_,key) return key end}
+            _SupportDiagnosticLogic={ObserveTab=function() end,
+                BeginRequest=function(_,operation,id) return id end}
+            _UtcSchedulePolicyLogic={NowUtcMs=function() return 1000 end}
+            _UIPresentationEventBusLogic={DecodePresentationEnvelope=function(_,topic,action,raw)
+                return _HttpService:JSONDecode(raw)
+            end,DecodeObject=function(_,raw)
+                return _HttpService:JSONDecode(raw)
+            end}
+            function seed()
+                ui.Mails={{mailId="general-1",title="General",sender="System",message="body",
+                    expiresAtUtcMs=999999,state="UNREAD",claimed=false,read=false,
+                    attachmentJson='{"items":{"gold":25}}'}}
+                ui.SelectedIndex=1
+                ui._T.mailListReady=true
+                ui:Render()
+            end
+            function response(operation,id,ok,code)
+                local payload={requestId=id}
+                if ok then payload.mails=ui.Mails end
+                local envelope={ok=ok,code=code or "OK",payloadJson=_HttpService:JSONEncode(payload)}
+                ui:OnMailboxRequestResult({Topic="REQUEST_RESULT",Action=operation,
+                    PayloadJson=_HttpService:JSONEncode(envelope)})
+            end
+            function pendingId(operation) return ui._T.mailRequests[operation].requestId end
+            seed()
+        """)
+
+    def test_switch_clears_old_source_before_query_response(self):
+        self.lua.execute('ui:SelectSource("MARKET")')
+        self.assertEqual(len(self.lua.globals().ui.Mails), 0)
+        self.assertEqual(self.lua.globals().ui.SelectedIndex, 0)
+        self.assertFalse(self.lua.globals().ui.ClaimAllButton.Entity.Enable)
+
+    def test_reopen_and_failed_query_do_not_restore_old_mail(self):
+        self.lua.execute('ui:Open(); response("GetGeneralMail",pendingId("GetGeneralMail"),false,"FEATURE_DISABLED")')
+        self.assertEqual(len(self.lua.globals().ui.Mails), 0)
+        self.assertFalse(self.lua.globals().ui.ClaimAllButton.Entity.Enable)
+
+    def test_read_failure_restores_retry_button(self):
+        self.lua.execute('ui:MarkRead(); response("ReadGeneralMail",pendingId("ReadGeneralMail"),false,"STORAGE_WRITE_FAILED")')
+        self.assertTrue(self.lua.globals().ui.ReadButton.Entity.Enable)
+        self.assertTrue(self.lua.globals().ui.ReadButton.Enable)
+        self.assertIn("STORAGE_WRITE_FAILED", self.lua.globals().ui.StatusText.Text)
+
+    def test_multiple_claim_clicks_and_claim_all_send_one_request(self):
+        self.lua.execute('ui:ClaimAttachment(); ui:ClaimAttachment(); ui:ClaimAllAttachments(); ui:MarkRead()')
+        self.assertEqual(self.lua.globals().sends.claim, 1)
+        self.assertEqual(self.lua.globals().sends.claimAll, 0)
+        self.assertEqual(self.lua.globals().sends.read, 0)
+        self.assertFalse(self.lua.globals().ui.ClaimButton.Enable)
+
+    def test_busy_selection_and_localization_render_keep_actions_disabled(self):
+        self.lua.execute('ui:ClaimAllAttachments(); ui:SelectMail(1); ui:Render()')
+        self.assertFalse(self.lua.globals().ui.ReadButton.Enable)
+        self.assertFalse(self.lua.globals().ui.ClaimButton.Enable)
+        self.assertFalse(self.lua.globals().ui.ClaimAllButton.Enable)
+
+    def test_successful_query_enables_actions_and_failure_releases_busy(self):
+        self.lua.execute('''
+            ui:Refresh()
+            local id=pendingId("GetGeneralMail")
+            ui:ClaimAllAttachments()
+            assert(sends.claimAll==0)
+            response("GetGeneralMail",id,true,"OK")
+            ui:SelectMail(1)
+            ui:ClaimAttachment()
+            response("ClaimGeneralMail",pendingId("ClaimGeneralMail"),false,"INVENTORY_FULL")
+            ui:ClaimAttachment()
+        ''')
+        self.assertEqual(self.lua.globals().sends.claim, 2)
+
+    def test_late_reply_from_previous_visit_is_ignored(self):
+        self.lua.execute('''
+            ui:MarkRead()
+            local oldId=pendingId("ReadGeneralMail")
+            ui:SelectSource("MARKET")
+            response("ReadGeneralMail",oldId,true,"OK")
+        ''')
+        self.assertEqual(len(self.lua.globals().ui.Mails), 0)
+        self.assertEqual(self.lua.globals().ui.CurrentSource, "MARKET")
+
+    def test_duplicate_reply_is_consumed_once(self):
+        self.lua.execute('''
+            ui:MarkRead()
+            local id=pendingId("ReadGeneralMail")
+            response("ReadGeneralMail",id,true,"OK")
+            local accepted=ui._T.mailAcceptedSerial
+            response("ReadGeneralMail",id,false,"OLD_FAILURE")
+            assert(ui._T.mailAcceptedSerial==accepted)
+        ''')
+        self.assertNotIn("OLD_FAILURE", self.lua.globals().ui.StatusText.Text)
+
+    def test_absent_bridge_does_not_hide_read_button_or_create_busy_state(self):
+        self.lua.execute('bridge=nil; ui:MarkRead()')
+        self.assertTrue(self.lua.globals().ui.ReadButton.Entity.Enable)
+        self.assertEqual(self.lua.globals().sends.read, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

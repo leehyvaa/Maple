@@ -5,8 +5,6 @@ script LiveOpsEventLogic extends Logic
 	property number AccDelta = 0
 	property integer NextBoundaryAtUtcMs = 0
 	property integer CatalogRevision = 0
-	property string BoardJson = ""
-	property integer BoardRevision = 0
 	property integer PublishedBoardRevision = -1
 
 	@ExecSpace("ServerOnly")
@@ -70,55 +68,24 @@ script LiveOpsEventLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildBoardPayload()
-		-- Build event and announcement rows from already validated caches, never EnsureLoaded/storage.
-		local catalog = _LiveOpsRuntimeCatalogSupportLogic
-		if not catalog.IsReady or not _LiveOpsCatalogLogic.IsReady then return nil end
-		local rows, now = _HttpService:JSONDecode("[]"), _UtcSchedulePolicyLogic:NowUtcMs()
-		if _OperationalFlagLogic:IsFeatureEnabled("EVENT_BOARD_ENABLED") then
-			for id, item in pairs(catalog.Events or {}) do
-				local status = _UtcSchedulePolicyLogic:ResolveStatus(item.previewUtcMs, item.startUtcMs, item.endUtcMs, item.closeUtcMs)
-				if item.enabled and status >= 2 and status <= 4 then
-					table.insert(rows, { eventId = id, rowKind = "EVENT", titleKey = item.titleKey,
-						descriptionKey = item.descriptionKey, status = status, startUtcMs = item.startUtcMs,
-						endUtcMs = item.endUtcMs, closeUtcMs = item.closeUtcMs, ctaAction = item.ctaAction,
-						notificationKey = "event:" .. id, notificationStamp = _HttpService:JSONEncode({
-							item.titleKey, item.descriptionKey, item.previewUtcMs, item.startUtcMs,
-							item.endUtcMs, item.closeUtcMs, item.ctaAction or "" }) })
-				end
-			end
-			if _OperationalFlagLogic:IsFeatureEnabled("GM_MESSAGE_ENABLED") then
-				for id, item in pairs(catalog.Messages or {}) do
-					if item.enabled and now >= item.startUtcMs and now < item.endUtcMs then
-						table.insert(rows, { eventId = "notice:" .. id, rowKind = "NOTICE", message = item.message,
-							status = 3, startUtcMs = item.startUtcMs, endUtcMs = item.endUtcMs,
-							ctaAction = "", notificationKey = "notice:" .. id,
-							notificationStamp = _HttpService:JSONEncode({ item.message, item.startUtcMs, item.endUtcMs }) })
-					end
-				end
-			end
-		end
-		table.sort(rows, function(a, b)
-			if a.startUtcMs ~= b.startUtcMs then return a.startUtcMs < b.startUtcMs end
-			return a.notificationKey < b.notificationKey
-		end)
-		local encoded = #rows == 0 and "[]" or _HttpService:JSONEncode(rows)
-		if self.BoardJson ~= encoded then self.BoardJson = encoded self.BoardRevision += 1 end
-		return { revision = self.BoardRevision, rows = rows }
+		-- Delegate the shared contract to its independent owner.
+		local snapshot = _NotificationBadgeProjectionLogic:ReadBoardSnapshot()
+		if snapshot == nil then return nil end
+		return {revision=snapshot.revision, rows=snapshot.rows}
 	end
-
 	@ExecSpace("ServerOnly")
 	method void PublishBoardIfChanged()
 		-- Reuse the existing event clock; only a changed cached board causes a client RPC.
 		local board = self:BuildBoardPayload()
 		if board == nil or self.PublishedBoardRevision == board.revision then return end
-		_GameRequestBridgeNotificationLogic:PushBoard(self.BoardJson, board.revision)
+		_GameRequestBridgeNotificationLogic:PushBoard(_LiveOpsBoardProjectionLogic.BoardJson, board.revision)
 		self.PublishedBoardRevision = board.revision
 	end
 
 	@ExecSpace("ServerOnly")
 	method void OnEndPlay()
 		-- The next client/world session starts with fresh transient notification sequences.
-		self.BoardJson, self.BoardRevision, self.PublishedBoardRevision = "", 0, -1
+		self.PublishedBoardRevision = -1
 	end
 
 end

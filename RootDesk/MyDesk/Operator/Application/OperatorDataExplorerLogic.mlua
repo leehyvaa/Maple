@@ -13,7 +13,6 @@ script OperatorDataExplorerLogic extends Logic
 	property table Busy = {}
 	property table NextRead = {}
 	property number NextStorageRead = 0
-	property table DomainKeys = {"PlayerCore","Characters","Squads","ActiveRun","Resources","Inventory","PendingJobs","RunHistory","QuestProgress","AchievementProgress","GeneralMail","GameplayFactOutbox","League"}
 
 	@ExecSpace("ServerOnly")
 	method boolean Allowed(string userId)
@@ -154,35 +153,9 @@ script OperatorDataExplorerLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildAccountExport(string profileCode)
-		-- Only the canonical account domain allowlist is read, never arbitrary keys or recovery records.
-		-- Server-internal: callers own authorization (operator capability or the automatic archive worker).
-		if not _OperatorInspectionPolicyLogic:IsProfileCode(profileCode) then return {ok=false,code="PROFILE_CODE_INVALID"} end
-		local started=_UtcSchedulePolicyLogic:NowUtcMs()
-		local read=_SharedStorageLogic:ReadAccountInspectionKeys(profileCode,self.DomainKeys)
-		if not read.ok then return {ok=false,code="ACCOUNT_READ_FAILED"} end
-		local domains={}
-		local complete=true
-		for _,key in ipairs(self.DomainKeys) do
-			local raw=read.values[key]
-			local ok,result=pcall(function() return _OperatorInspectionPolicyLogic:InspectDomain(key,raw) end)
-			if not ok then result={status="DECODE_FAILED"} end
-			domains[key]=result
-			if result.status~="READABLE" then complete=false end
-		end
-		local core=domains.PlayerCore
-		-- Reject system stores and legacy unidentified records rather than treating their IDs as ProfileCodes.
-		if core.status~="READABLE" or core.data.ownerProfileCode~=profileCode then
-			return {ok=false,code="ACCOUNT_IDENTITY_UNVERIFIED",report={profileCode=profileCode,status=core.status}}
-		end
-		local id=_UtilLogic:NewGuid()
-		local report={kind="DE_ACCOUNT_EXPORT",schemaVersion=1,exportId=id,profileCode=profileCode,
-			worldId=Environment.WorldId,environment=Environment:IsPublishedPlay() and "PUBLISHED" or "MAKER",
-			startedAtUtcMs=started,observedAtUtcMs=_UtcSchedulePolicyLogic:NowUtcMs(),source="PERSISTED_ONLY",buildId=_SupportInquiryPolicyLogic.BuildId,
-			atomicSnapshot=false,complete=complete,domains=domains,
-			coverage="ALLOWLISTED_ACCOUNT_DOMAINS; RETAINED_HISTORY_ONLY; NO_PLATFORM_PAYMENT_STATUS"}
-		return {ok=true,report=report}
+		-- Delegate the shared contract to its independent owner.
+		return _AccountExportReadLogic:BuildAccountExport(profileCode)
 	end
-
 	@ExecSpace("ServerOnly")
 	method table ExportAccount(string userId, string profileCode)
 		-- Enforce the same roster capability for commands, direct UI RPCs and archive jobs.

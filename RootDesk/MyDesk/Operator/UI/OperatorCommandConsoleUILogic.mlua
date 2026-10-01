@@ -66,13 +66,18 @@ script OperatorCommandConsoleUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OpenAuthorizedConsole(boolean authorizedFromAdmin, table authorizedCandidates)
 		-- Always revalidates this independently opened privileged surface on the server.
+		if not _FeatureClientLogic:IsEnabled("OPERATOR_CONSOLE_ENABLED") then return end
 		self.ScreenRoot.Enable = true
+		self.Candidates = {}
+		self.CandidateRequestId = ""
+		self.CandidateDebounceRemaining = 0
+		self.CandidateRecyclerEntity.RecycleScrollView:SetTotalCount(0, false)
 		self.ResultText.Text = ""
 		self.ReportOutput.Text="" self.NextReportCommand="" self.CommandRequestId="" self.PendingConfirmedCommand=""
 		self.Collecting=false self.CollectPaused=true self.CollectBuffer="" self.CollectNext="" self.CollectNeedsCopy=false
 		self.AuthorizationRequestId = "commands:" .. _UtilLogic:NewGuid()
 		local bridge = self:GetBridge()
-		if bridge ~= nil then _GameRequestBridgeFeatureLogic:RequestGetOperatorCommands(bridge, "", self.AuthorizationRequestId)
+		if bridge ~= nil then _GameRequestBridgeFeatureLogic:RequestGetOperatorCandidates(bridge, "", self.AuthorizationRequestId)
 		else _UIScreenStateLogic:Navigate("CLOSE_OVERLAY", "") end
 	end
 
@@ -101,6 +106,8 @@ script OperatorCommandConsoleUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RequestCandidates(string prefix)
+		-- Do not overlap autocomplete with the initial console authorization request.
+		if self.AuthorizationRequestId ~= "" then return end
 		local bridge = self:GetBridge()
 		self.CandidateRequestId = "candidates:" .. _UtilLogic:NewGuid()
 		if bridge ~= nil then _GameRequestBridgeFeatureLogic:RequestGetOperatorCandidates(bridge, prefix or "", self.CandidateRequestId) end
@@ -154,6 +161,7 @@ script OperatorCommandConsoleUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Execute()
 		-- Sends entered text to the server allowlist rather than evaluating source.
+		if self.AuthorizationRequestId ~= "" or not _FeatureClientLogic:IsEnabled("OPERATOR_CONSOLE_ENABLED") then return end
 		local commandText = self.CommandInput.Text or ""
 		local bridge = self:GetBridge()
 		local keyword = string.lower(string.match(commandText, "^%S+") or "")
@@ -225,16 +233,17 @@ script OperatorCommandConsoleUILogic extends Logic
 	@EventSender("LocalPlayer")
 	handler OnRequestResult(UIPresentationEvent event)
 		-- Displays the authoritative operator command result.
-		if event.Topic ~= "REQUEST_RESULT" or (event.Action ~= "ExecuteOperatorCommand" and event.Action ~= "GetOperatorCommands"
-			and event.Action ~= "GetOperatorCandidates")
+		if event.Topic ~= "REQUEST_RESULT" or (event.Action ~= "ExecuteOperatorCommand" and event.Action ~= "GetOperatorCandidates")
 			or (not self.ScreenRoot.Enable and self.AuthorizationRequestId == "") then return end
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
-		if event.Action == "GetOperatorCommands" and self.AuthorizationRequestId ~= "" then
+		if event.Action == "GetOperatorCandidates" and self.AuthorizationRequestId ~= "" then
 			if envelope == nil or envelope.clientActionId ~= self.AuthorizationRequestId then return end
 			self.AuthorizationRequestId = ""
 			if envelope == nil or not envelope.ok then _UIScreenStateLogic:Navigate("CLOSE_OVERLAY", "") return end
 			self.ScreenRoot.Enable = true
-			self:ScheduleCandidates("")
+			local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
+			self.Candidates = payload ~= nil and (payload.candidates or {}) or {}
+			self.CandidateRecyclerEntity.RecycleScrollView:SetTotalCount(#self.Candidates, false)
 			return
 		end
 		if event.Action == "GetOperatorCandidates" then

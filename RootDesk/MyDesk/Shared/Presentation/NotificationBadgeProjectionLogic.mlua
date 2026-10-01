@@ -47,4 +47,18 @@ script NotificationBadgeProjectionLogic extends Logic
 		end
 		return _HttpService:JSONEncode(counts)
 	end
+	@ExecSpace("ServerOnly")
+	method table ReadBoardSnapshot()
+		-- One cached projection serves both tracked board reads and notification summaries.
+
+		local catalog = _LiveOpsRuntimeCatalogSupportLogic
+		if not catalog.IsReady or not _LiveOpsCatalogLogic.IsReady then return nil end
+		local now = _UtcSchedulePolicyLogic:NowUtcMs()
+		local eventEnabled = _OperationalFlagLogic:IsFeatureEnabled("EVENT_BOARD_ENABLED")
+		local gmEnabled = _OperationalFlagLogic:IsFeatureEnabled("GM_MESSAGE_ENABLED")
+		local board = _LiveOpsBoardProjectionLogic:BuildBoardPayload(catalog.Events, catalog.Messages, now, eventEnabled, gmEnabled)
+		if board==nil then return nil end
+		return {revision=board.revision,rows=board.rows,payloadJson=_LiveOpsBoardProjectionLogic.BoardJson}
+	end
+
 end

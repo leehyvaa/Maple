@@ -48,8 +48,8 @@ script GameRequestBridgeNotificationLogic extends Logic
 			-- by DispatchTrackedRead; the closure only projects the payload.
 			_GameRequestBridgeSupportLogic:DispatchTrackedRead(bridge, "NotificationBadgeSummary", callerUserId,
 				requestId, function()
-					local board = _LiveOpsEventLogic:BuildBoardPayload()
-					if board ~= nil then self:PublishUpdate("BOARD", _LiveOpsEventLogic.BoardJson, board.revision, callerUserId) end
+					local board = _NotificationBadgeProjectionLogic:ReadBoardSnapshot()
+					if board ~= nil then self:PublishUpdate("BOARD", board.payloadJson, board.revision, callerUserId) end
 					return { ok = true, code = "OK",
 						payloadJson = _NotificationBadgeProjectionLogic:BuildCountsJson(bridge.Entity),
 						version = 1 }
