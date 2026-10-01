@@ -1,0 +1,317 @@
+@Logic
+script UITourUILogic extends Logic
+
+	property table Pages = nil
+	property table Bindings = {}
+	property table Roots = {}
+	property table Entities = {}
+	property table GroupData = nil
+	property string GroupKey = ""
+	property integer Index = 1
+	property boolean IsOpen = false
+	property boolean Busy = false
+	property table ScriptTypes = nil
+
+	@ExecSpace("ClientOnly")
+	method Entity Control(string path)
+		-- Resolve tour-owned controls independently from all preview source groups.
+		return _EntityService:GetEntityByPath("/ui/UITourUI/ScreenRoot/" .. path)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Wire actual previous/next/close controls and the requested operations title-bar entry.
+		self.Bindings = {}
+		local entry = _EntityService:GetEntityByPath("/ui/OperationsAdminUI/ScreenRoot/SafeArea/Window/OpsHeader/UITourButton")
+		if isvalid(entry) then
+			entry.Enable = Environment:IsMakerPlay() and not Environment:IsPublishedPlay()
+			self:Wire(entry, function() _UIScreenStateLogic:Navigate("OPEN_UI_TOUR", "") end)
+		end
+		self:Wire(self:Control("Toolbar/Previous"), function() self:Move(-1) end)
+		self:Wire(self:Control("Toolbar/Next"), function() self:Move(1) end)
+		self:Wire(self:Control("Toolbar/Close"), function() self:Close() end)
+		log("DE-UI TOUR_READY maker=" .. tostring(Environment:IsMakerPlay()))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Wire(Entity entity, any callback)
+		-- Store event connections so Maker replay does not accumulate handlers.
+		if not isvalid(entity) then return end
+		local connection = entity:ConnectEvent(ButtonClickEvent, function()
+			_SoundService:PlaySound("972843e759204d3e9ad84e7d3fa94f83", 0.35)
+			callback()
+		end)
+		table.insert(self.Bindings, { entity = entity, connection = connection })
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Open()
+		-- Enter through the registered shell route; no gameplay facade or server request is invoked.
+		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
+		self.Pages = _UITourCatalogLogic:Pages()
+		self.ScriptTypes = _UITourCatalogLogic:ScriptTypes()
+		local preview = self:Control("PreviewHost").UITransformComponent
+		preview.UIScale = Vector3(0.78, 0.78, 1)
+		preview.anchoredPosition = Vector2(0, 64)
+		self.IsOpen = true
+		self.Index = math.max(1, math.min(self.Index, #self.Pages))
+		self:Show(self.Index)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StripScripts(Entity root)
+		-- Remove every registered project script type from the clone, regardless of dynamic node paths.
+		for _, kind in ipairs(self.ScriptTypes or {}) do
+			local components = root:GetChildComponentsByTypeName(kind, true) or {}
+			for _, component in ipairs(components) do
+				local entity = component.Entity
+				if not isvalid(entity) or not entity:RemoveComponent(kind) then error("TOUR_SCRIPT_REMOVE_FAILED " .. kind) end
+			end
+			if root:GetComponent(kind) ~= nil and not root:RemoveComponent(kind) then error("TOUR_SCRIPT_REMOVE_FAILED " .. kind) end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Move(integer delta)
+		-- Cycle through every visit, including last-to-first and first-to-last.
+		if not self.IsOpen or self.Busy or self.Pages == nil or #self.Pages == 0 then return end
+		self:Show(((self.Index - 1 + delta) % #self.Pages) + 1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void IndexTree(Entity entity, string path)
+		-- Register cloned nodes and remove authored input/script components before enabling the preview.
+		if not isvalid(entity) then return end
+		self.Entities[path] = entity
+		entity.Visible = true
+		local node = self._T.NodeMap[path]
+		if node ~= nil then
+			for _, component in ipairs(node.remove or {}) do
+				if entity:GetComponent(component) ~= nil then entity:RemoveComponent(component) end
+			end
+		end
+		if entity.ButtonComponent ~= nil then entity:RemoveComponent(ButtonComponent) end
+		if entity.UITouchReceiveComponent ~= nil then entity:RemoveComponent(UITouchReceiveComponent) end
+		if entity.TextGUIRendererInputComponent ~= nil then entity:RemoveComponent(TextGUIRendererInputComponent) end
+		if entity.GridViewComponent ~= nil then entity:RemoveComponent(GridViewComponent) end
+		if entity.SliderComponent ~= nil then entity:RemoveComponent(SliderComponent) end
+		if entity.CanvasGroupComponent ~= nil then
+			entity.CanvasGroupComponent.Interactable = false
+			entity.CanvasGroupComponent.GroupAlpha = 1
+		end
+		for _, child in ipairs(entity.Children:ToTable()) do
+			local childPath = path .. "/" .. child.Name
+			if self._T.ListHosts[path] and self._T.NodeMap[childPath] == nil then
+				-- Live recycler/grid cells must not overlap the independent example cells.
+				if not child:Destroy() then error("TOUR_ROW_CLEANUP_FAILED " .. childPath) end
+			else
+				self:IndexTree(child, childPath)
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void LoadGroup(string key)
+		-- Clone source UI children into a non-interactable canvas; original entities remain untouched.
+		self:ClearPreview()
+		self.GroupData = _UITourCatalogLogic:Group(key)
+		self._T.NodeMap = {}
+		self._T.ListHosts = {}
+		for _, node in ipairs(self.GroupData.nodes) do self._T.NodeMap[node.path] = node end
+		for _, path in ipairs(self.GroupData.listHosts or {}) do self._T.ListHosts[path] = true end
+		local host = self:Control("PreviewHost")
+		for _, path in ipairs(self.GroupData.roots) do
+			local source = _EntityService:GetEntityByPath("/ui/" .. key .. "/" .. path)
+			if not isvalid(source) then error("TOUR_SOURCE_MISSING " .. key .. "/" .. path) end
+			local clone = source:Clone("Tour_" .. path)
+			if not isvalid(clone) then error("TOUR_CLONE_FAILED " .. path) end
+			clone.Enable = false
+			if not clone:AttachTo(host) then clone:Destroy() error("TOUR_ATTACH_FAILED " .. path) end
+			table.insert(self.Roots, clone)
+			self:StripScripts(clone)
+			self:IndexTree(clone, path)
+		end
+		self:PopulateExamples()
+		self.GroupKey = key
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Reveal(string path)
+		-- Enable the selected branch and its ancestors on the isolated clone only.
+		local current = path
+		while current ~= "" do
+			local entity = self.Entities[current]
+			if isvalid(entity) then entity.Enable = true end
+			current = string.match(current, "^(.*)/[^/]+$") or ""
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Show(integer index)
+		-- Restore authored states, reveal a conditional UI and keep the tour toolbar above all previews.
+		if not self.IsOpen or self.Busy or self.Pages == nil then return end
+		local page = self.Pages[index]
+		if page == nil then return end
+		self.Index = index
+		self.Busy = true
+		local ok, problem = pcall(function()
+			if self.GroupKey ~= page.group then self:LoadGroup(page.group) end
+			if not isvalid(self.Entities[page.focus]) then error("TOUR_FOCUS_MISSING " .. page.focus) end
+			for _, node in ipairs(self.GroupData.nodes) do
+				local entity = self.Entities[node.path]
+				if isvalid(entity) then entity.Enable = node.enable end
+			end
+			-- Screen roots are entry points, not authored hidden defaults.
+			for _, root in ipairs(self.GroupData.roots) do
+				local entity = self.Entities[root]
+				if isvalid(entity) then entity.Enable = root == "ScreenRoot" or root == "Window" or root == "Backdrop" or root == "Background" end
+			end
+			for _, default in ipairs(self.GroupData.defaults or {}) do self:Reveal(default) end
+			-- Only one sibling page/tab is shown at a time; popup descendants may retain their background.
+			local parent = string.match(page.focus, "^(.*)/[^/]+$") or ""
+			for _, branch in ipairs(self.GroupData.branches) do
+				local branchParent = string.match(branch, "^(.*)/[^/]+$") or ""
+				if branch ~= page.focus and parent == branchParent and isvalid(self.Entities[branch]) then self.Entities[branch].Enable = false end
+			end
+			self:Reveal(page.focus)
+			for _, entry in ipairs(self.GroupData.entryDefaults or {}) do
+				if entry.focus == page.focus then self:Reveal(entry.reveal) end
+			end
+			self:PrepareVisit(page)
+			if page.group == "SupportInquiryUI" then
+				local inbox = self.Entities["ScreenRoot/Window/Inbox"]
+				if isvalid(inbox) then inbox.Enable = false end
+			end
+			self:Control("Toolbar/Title").TextGUIRendererComponent.Text = tostring(index) .. " / " .. tostring(#self.Pages) .. "   " .. page.title
+			self:Control("Toolbar/Source").TextGUIRendererComponent.Text = "/ui/" .. page.group .. "/" .. page.focus .. "   · 예시 내용"
+			_UILogic:SetSiblingIndex(self:Control("Toolbar").UITransformComponent, 1000000)
+			log("DE-UI TOUR_PAGE index=" .. tostring(index) .. " total=" .. tostring(#self.Pages) .. " source=" .. page.group .. "/" .. page.focus .. " clone=" .. tostring(isvalid(self.Entities[page.focus])) .. " readonly=true")
+		end)
+		self.Busy = false
+		if not ok then
+			self:ClearPreview()
+			self:Control("Toolbar/Title").TextGUIRendererComponent.Text = tostring(index) .. " / " .. tostring(#self.Pages) .. "   " .. page.title
+			self:Control("Toolbar/Source").TextGUIRendererComponent.Text = "이 화면의 미리보기 구성 실패 · 다음으로 이동할 수 있습니다"
+			log_error("DE-UI TOUR_FAILED index=" .. tostring(index) .. " reason=" .. tostring(problem))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PrepareVisit(table page)
+		-- Reproduce container combinations owned by the live presenters without calling their commands.
+		if page.group == "ExpeditionMaintenanceUI" then
+			local base = "ScreenRoot/Window/"
+			local detail = string.find(page.focus, base .. "CharacterTab", 1, true) == 1
+				or string.find(page.focus, base .. "GrowthTab", 1, true) == 1
+				or string.find(page.focus, base .. "MemberChrome", 1, true) == 1
+			if detail then
+				self:Reveal(base .. "Gallery")
+				self:Reveal(base .. "MemberChrome")
+				self:Reveal(base .. "DetailDim")
+			elseif string.find(page.focus, "Tab", 1, true) ~= nil then
+				local gallery = self.Entities[base .. "Gallery"]
+				if isvalid(gallery) then gallery.Enable = false end
+			end
+		end
+		if page.group == "PopupGroup" then
+			local popup = self.Entities["PopupBack/PopupPanel"]
+			if isvalid(popup) then popup.Enable = page.focus ~= "PopupBack/ReceiptCard" end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PopulateExamples()
+		-- Fill clone-only text and list templates with representative visual content.
+		for _, node in ipairs(self.GroupData.nodes) do
+			local entity = self.Entities[node.path]
+			if not isvalid(entity) then continue end
+			local text = entity.TextGUIRendererComponent
+			if text ~= nil then
+				local value = node.text or text.Text
+				if string.match(value, "^ui%.") then value = _PresentationCopyCatalogLogic:Text(value) end
+				if value == "" or value == "Text" or string.match(value, "^ui%.") then value = self:ExampleText(node.path) end
+				local rendered, replacements = string.gsub(value, "{[^}]+}", "12")
+				value = rendered
+				text.Text = value
+			end
+		end
+		-- Clone only after every descendant's sample text has been populated.
+		for _, node in ipairs(self.GroupData.nodes) do
+			local entity = self.Entities[node.path]
+			if not isvalid(entity) then continue end
+			if string.match(node.path, "[Tt]emplate$") and entity.UITransformComponent ~= nil then
+				local parent = entity.Parent
+				local size = entity.UITransformComponent.RectSize
+				local area = parent.UITransformComponent ~= nil and parent.UITransformComponent.RectSize or Vector2(700, 400)
+				if size.x > 1 and size.y > 1 and not string.find(node.path, "LossEffects", 1, true) then
+					local columns = math.max(1, math.min(6, math.floor(area.x / (size.x + 12))))
+					local count = math.min(6, columns * math.max(1, math.floor(area.y / (size.y + 12))))
+					for n = 1, count do
+						local cell = entity:Clone("TourSample_" .. entity.Name .. "_" .. tostring(n))
+						if not isvalid(cell) then error("TOUR_SAMPLE_CLONE_FAILED " .. node.path) end
+						cell.Enable = true
+						cell.UITransformComponent.AlignmentOption = AlignmentType.Center
+						cell.UITransformComponent.Pivot = Vector2(0.5, 0.5)
+						cell.UITransformComponent.anchoredPosition = Vector2(-area.x / 2 + size.x / 2 + ((n-1) % columns) * (size.x+12), area.y/2 - size.y/2 - math.floor((n-1)/columns) * (size.y+12))
+					end
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ExampleText(string path)
+		-- Use stable sample labels so a first-time visit still displays useful content.
+		local name = string.match(path, "[^/]+$") or path
+		if string.find(name, "Name") or name == "Title" then return "탐험가 루나" end
+		if string.find(name, "Description") or string.find(name, "Body") or string.find(name, "Message") then return "탐험에서 획득한 보상과 성장 효과를 확인합니다.\n예시 내용으로 구성된 미리보기입니다." end
+		if string.find(name, "Stats") or string.find(name, "Detail") then return "Lv. 40 · 4차 승급\nHP 1,240 / MP 320\n공격력 185 · 방어력 92" end
+		if string.find(name, "Level") then return "Lv. 40" end
+		if string.find(name, "Count") or string.find(name, "Balance") or string.find(name, "Amount") or string.find(name, "Cost") then return "1,250" end
+		if string.find(name, "Progress") or string.find(name, "Percent") then return "65%" end
+		if string.find(name, "Status") or string.find(name, "Summary") then return "진행 중 · 보상 수령 가능" end
+		if string.find(name, "HP") then return "1,240 / 1,800" end
+		if string.find(name, "MP") then return "320 / 500" end
+		if string.find(name, "Skill") then return "일반 고유스킬 4차 · Lv. 3" end
+		if name == "Page" then return "1 / 3" end
+		return "예시 " .. name
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearPreview()
+		-- Destroy the previous group's clones, including generated example cells.
+		for _, root in ipairs(self.Roots) do if isvalid(root) then root:Destroy() end end
+		self.Roots = {}
+		self.Entities = {}
+		self.GroupData = nil
+		self.GroupKey = ""
+		self._T.NodeMap = nil
+		self._T.ListHosts = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Shell-owned exits remove all preview entities while retaining the last visited index.
+		self.IsOpen = false
+		self.Busy = false
+		self:ClearPreview()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close()
+		-- Return through the same registered route used by the main operations button.
+		_UIScreenStateLogic:Navigate("OPEN_OPERATIONS_ADMIN", "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Release entry/toolbar handlers and preview entities before the next Maker session.
+		self:ResetSession()
+		for _, binding in ipairs(self.Bindings) do
+			if isvalid(binding.entity) then binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection) end
+		end
+		self.Bindings = {}
+		self.Pages = nil
+		self.ScriptTypes = nil
+	end
+end

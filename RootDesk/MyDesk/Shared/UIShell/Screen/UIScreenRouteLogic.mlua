@@ -3,6 +3,12 @@ script UIScreenRouteLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Register(table handlers)
+		-- Register user-facing screens and Maker-only inspection tools.
+		handlers.OPEN_UI_TOUR = function(payloadJson)
+			if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
+			_UIScreenStateLogic:OpenExclusive("UI_TOUR")
+			_UITourUILogic:Open()
+		end
 		handlers.OPEN_SUPPORT = function(payloadJson)
 			_UIScreenStateLogic:OpenExclusive("SUPPORT")
 			_SupportInquiryUILogic:Open(false)

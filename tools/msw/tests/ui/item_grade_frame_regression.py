@@ -79,7 +79,7 @@ class ItemGradeFrameRegression(unittest.TestCase):
                 assert(e.frame.UITransformComponent.RectSize.x==108)
                 local color=Color.FromHexCode(hex)
                 assert(p.Height==17 and e.frame.UITransformComponent.RectSize.y==17)
-                assert(e.frame.UITransformComponent.anchoredPosition.y==-41.5,'lifted strip must sit inside cell bottom')
+                assert(e.frame.UITransformComponent.anchoredPosition.y==-42.5,'strip lowered by one UI pixel')
                 local cx=math.ceil(p.Width/2)
                 local lastAlpha=1
                 for y=1,p.Height do
@@ -97,7 +97,7 @@ class ItemGradeFrameRegression(unittest.TestCase):
                 end end
                 assert(p:GetPixel(cx,1).r==color.r and p:GetPixel(cx,1).a==0.96,'saturated bottom')
                 assert(p:GetPixel(cx,5).a==0.96,'solid lower third')
-                assert(p:GetPixel(cx,10).a>0 and p:GetPixel(cx,10).a<0.96,'upper fade')
+                assert(p:GetPixel(cx,10).a>0 and p:GetPixel(cx,10).a<0.55,'fainter middle; previous alpha was about 0.698')
                 assert(p:GetPixel(cx,p.Height).a==0,'transparent top')
                 local writes=p.writes;grade:ApplyStripe(e,key);assert(p.writes==writes,'unchanged frame rebuilt')
             end
@@ -123,7 +123,7 @@ class ItemGradeFrameRegression(unittest.TestCase):
             local p=e.frame.PixelGUIRendererComponent
             local cx=math.ceil(p.Width/2)
             assert(p.Width==156 and p.Height==15,'one raster pixel per UI pixel')
-            assert(e.frame.UITransformComponent.anchoredPosition.y==-34.5,'resized lifted bottom alignment')
+            assert(e.frame.UITransformComponent.anchoredPosition.y==-35.5,'resized lowered bottom alignment')
             assert(p:GetPixel(cx,1).a==0.96 and p:GetPixel(cx,p.Height).a==0)
         ''')
 

@@ -88,6 +88,7 @@ script UILargeScreenLayoutLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void PrepareCurrentLayout()
 		-- One synchronous order, called before incoming opacity is allowed to rise.
+		_SlicedButtonPresentationLogic:RestoreAll()
 		if self.Entries == nil or _UISafeContentLayoutLogic.Profiles == nil then return end
 		if _UIScreenStateLogic.CurrentScreen == "PRODUCT_HOME" then _UIViewportLayoutLogic:FitHome() end
 		self:PrepareCurrent()
@@ -95,6 +96,7 @@ script UILargeScreenLayoutLogic extends Logic
 		self:PrepareChrome()
 		local preparePort = (self.Ports or {})["prepare." .. _UIScreenStateLogic.CurrentScreen]
 		if preparePort ~= nil then preparePort() end
+		_SlicedButtonPresentationLogic:NormalizeVisible()
 		self.PollLayoutKey=self:CurrentLayoutKey()
 		self.ContentLayoutPasses+=1
 	end

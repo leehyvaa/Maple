@@ -16,7 +16,7 @@ local inspect=function(root,label)
             local rect,slot=frame.UITransformComponent.RectSize,owner.UITransformComponent.RectSize
             if rect.x~=slot.x-4 or rect.y~=math.floor(slot.y*0.1533168+0.5) then return false end
             local y=frame.UITransformComponent.anchoredPosition.y
-            if math.abs(y-rect.y/2-(-slot.y/2+6))>0.001 or y+rect.y/2>=0 then return false end
+            if math.abs(y-rect.y/2-(-slot.y/2+5))>0.001 or y+rect.y/2>=0 then return false end
             if raster.Width~=math.ceil(rect.x) or raster.Height~=math.ceil(rect.y) then return false end
             local previousAlpha,previousRed=1,0
             for y=1,raster.Height do
@@ -30,12 +30,13 @@ local inspect=function(root,label)
             if raster:GetPixel(1,1).a~=0 or raster:GetPixel(raster.Width,1).a~=0 then return false end
             local arc=raster:GetPixel(4,1).a
             if arc<=0 or arc>=0.96 then return false end
+            if raster.Height==17 and raster:GetPixel(cx,10).a>=0.55 then return false end
             count+=1
         end
     end
     if count<1 then return false end
     probe.checks+=1
-    log("ITEMFRAME_SURFACE screen="..label.." visible="..tostring(count).." gridOnly=true bottomOnly=true roundedBottom=true lifted=true fadeUp=true lightenUp=true")
+    log("ITEMFRAME_SURFACE screen="..label.." visible="..tostring(count).." gridOnly=true bottomOnly=true roundedBottom=true bottomInset=5 fainterMiddle=true sameFadeEnd=true")
     return true
 end
 _UIScreenStateLogic:Navigate("OPEN_WAREHOUSE","")
@@ -68,11 +69,11 @@ probe.timer=_TimerService:SetTimerRepeat(function()
         _ItemGradePresentationLogic:ApplyStripe(icon,"EPIC")
         ok=ok and frame.Parent==cell and not isvalid(icon:GetChildByName("GradeFrame",false))
             and frame.UITransformComponent.RectSize.x==108 and frame.UITransformComponent.RectSize.y==17
-            and frame.UITransformComponent.anchoredPosition.y==-41.5
+            and frame.UITransformComponent.anchoredPosition.y==-42.5
         cell.UITransformComponent.RectSize=Vector2(160,96)
         _ItemGradePresentationLogic:ApplyStripe(cell,"EPIC")
         ok=ok and frame.UITransformComponent.RectSize.x==156 and frame.UITransformComponent.RectSize.y==15
-            and frame.UITransformComponent.anchoredPosition.y==-34.5
+            and frame.UITransformComponent.anchoredPosition.y==-35.5
         cell.UITransformComponent.RectSize=Vector2(112,112)
         icon.UITransformComponent.RectSize=Vector2(84,84)
         _ManualExplorationInventoryPresentationLogic:ApplyInventoryCell(nil,cell,{resourceId="high_mana_stone",quantity=2})
@@ -117,11 +118,12 @@ probe.timer=_TimerService:SetTimerRepeat(function()
         local d,l=detail.UITransformComponent,list.UITransformComponent
         local action=detail:GetChildByName("UseActionButton",false)
         if d.RectSize.y~=l.RectSize.y or d.anchoredPosition.y~=l.anchoredPosition.y
-            or action.SpriteGUIRendererComponent.Type~=ImageType.Simple
-            or action.UITransformComponent.anchoredPosition.y-action.UITransformComponent.RectSize.y/2~=-d.RectSize.y/2+16 then
+            or action.SpriteGUIRendererComponent.Type~=ImageType.Sliced
+            or action.UITransformComponent.RectSize.y<156
+            or math.abs(action.UITransformComponent.anchoredPosition.y-action.UITransformComponent.RectSize.y*action.UITransformComponent.UIScale.y/2-(-d.RectSize.y/2+16))>0.01 then
             stop("DETAIL_ALIGNMENT_OR_BUTTON_SLICE");return
         end
-        log("ITEMFRAME_DETAIL_LAYOUT aligned=true y="..tostring(d.anchoredPosition.y).." height="..tostring(d.RectSize.y).." buttonWholeImage=true bottomPadding=16")
+        log("ITEMFRAME_DETAIL_LAYOUT aligned=true y="..tostring(d.anchoredPosition.y).." height="..tostring(d.RectSize.y).." buttonSliced=true safeNativeHeight=true bottomPadding=16")
         probe.phase="SHOP"
         _UIScreenStateLogic:Navigate("OPEN_SHOP","")
         return

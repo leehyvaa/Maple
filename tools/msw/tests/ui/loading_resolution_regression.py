@@ -592,6 +592,7 @@ class LayoutOwnershipRegression(unittest.TestCase):
             local layout=_UILargeScreenLayoutLogic
             local order={}
             local function mark(name) table.insert(order,name) end
+            _SlicedButtonPresentationLogic={RestoreAll=function()mark('restore')end,NormalizeVisible=function()mark('slice')end}
             layout.Entries={}
             _UIScreenStateLogic={CurrentScreen='MEMBER_DETAIL'}
             _UISafeContentLayoutLogic={Profiles={},PrepareCurrent=function(self,screen)
@@ -603,7 +604,7 @@ class LayoutOwnershipRegression(unittest.TestCase):
             layout.PrepareChrome=function() mark('chrome') end
             layout.CurrentLayoutKey=function() return 'layout-key' end
             layout:PrepareCurrentLayout()
-            assert(table.concat(order,',')=='window,content,chrome,detail')
+            assert(table.concat(order,',')=='restore,window,content,chrome,detail,slice')
             assert(layout.PollLayoutKey=='layout-key' and layout.ContentLayoutPasses==1)
         ''')
 

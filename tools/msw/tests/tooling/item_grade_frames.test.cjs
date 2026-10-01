@@ -25,7 +25,7 @@ test("all item borders belong to slots, stay inside bounds, and survive icon res
         assert(!b.hasComponent(p,L),"faint line renderer must be removed");
         assert.equal(b.getComponent(p,'MOD.Core.CanvasGroupComponent').BlocksRaycasts,false);
         assert.equal(u.anchoredPosition.x,0);
-        assert.equal(u.anchoredPosition.y-u.RectSize.y/2,-bounds.y/2+6,"strip sits six pixels above cell bottom");
+        assert.equal(u.anchoredPosition.y-u.RectSize.y/2,-bounds.y/2+5,"strip sits five pixels above cell bottom");
         assert(u.anchoredPosition.y+u.RectSize.y/2<0,"no top or side frame");
         assert(!b.hasComponent(p,"MOD.Core.ButtonComponent"));
         assert(!b.hasComponent(p,"MOD.Core.SpriteGUIRendererComponent"),"no opaque center or raycast overlay");
@@ -54,7 +54,7 @@ test("public equipment visuals carry the same levels as authoritative equipment 
   for(const row of visuals.rows)assert.equal(row.equipmentLevel,definitions.get(row.templateId),row.templateId);
   assert.equal(visuals.rows.length,72);
 });
-test("warehouse consumable detail shares list bounds and uses whole button artwork",()=>{
+test("warehouse consumable detail shares list bounds and preserves sliced button artwork",()=>{
   const b=UIBuilder.read(path.join(ROOT,"ui/ExpeditionMaintenanceUI.ui"));
   const g="ScreenRoot/Window/GrowthItemsTab",detail=g+"/GrowthItemTooltip";
   const list=b.getComponent(g+"/StorageGridPanel",U),panel=b.getComponent(detail,U);
@@ -62,7 +62,7 @@ test("warehouse consumable detail shares list bounds and uses whole button artwo
   assert.equal(panel.RectSize.y,list.RectSize.y);
   const action=b.getComponent(detail+"/UseActionButton",U);
   assert.equal(action.anchoredPosition.y-action.RectSize.y/2,-panel.RectSize.y/2+16,"bottom padding");
-  assert.equal(b.getComponent(detail+"/UseActionButton","MOD.Core.SpriteGUIRendererComponent").Type,0,"no sliced highlight seam");
+  assert.equal(b.getComponent(detail+"/UseActionButton","MOD.Core.SpriteGUIRendererComponent").Type,1,"preserve slicing with runtime height compensation");
   const {applyWarehouseDetailLayout}=require("../../builders/lib/warehouse_detail_layout.cjs");
   assert.equal(applyWarehouseDetailLayout(b),0,"rebuild is idempotent");
 });

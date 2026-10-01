@@ -14,20 +14,18 @@ const surfaces = new Set(surfaceRoles.map(key => R[key]));
 for (const asset of blue.assets) {
   if (/^(panel-|header-)/.test(asset.id) || /^button-(secondary|primary|accent|danger)$/.test(asset.id)) surfaces.add(asset.ruid);
 }
-const blueButtons = new Set(blue.assets.filter(a => /^button-(secondary|primary|accent|danger)$/.test(a.id)).map(a => a.ruid));
+const blueButtons = new Set(blue.assets.filter(a => /^button-/.test(a.id)).map(a => a.ruid));
+const slicedButtons = new Set(blue.assets.filter(a => /^button-(secondary|primary|accent|danger)$/.test(a.id)).map(a => a.ruid));
 // These are complete, fixed artwork (including the short socket row), not
 // resizable frames. Small target rectangles exposed visible slice seams in Maker.
 const simpleAssets = new Set(blue.assets.filter(a =>
   ["slot-empty", "slot-selected", "slot-dark", "chip-navy", "panel-row-ivory"].includes(a.id)).map(a => a.ruid));
 const blueWindow = blue.assets.find(a => a.id === "panel-window").ruid;
 function usesWholeImage(entity, sprite) {
-  if (entity.path === '/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/GrowthItemsTab/GrowthItemTooltip/UseActionButton'
-      && blueButtons.has(sprite.ImageRUID.DataId)) return true;
+  if (blueButtons.has(sprite.ImageRUID.DataId) && !slicedButtons.has(sprite.ImageRUID.DataId)) return true;
   if (entity.path.startsWith('/ui/OperationsAdminUI/')
       && (blueButtons.has(sprite.ImageRUID.DataId)
         || sprite.ImageRUID.DataId === blue.assets.find(a => a.id === 'panel-row').ruid)) return true;
-  if (/^\/ui\/ExpeditionDispatchUI\/.*\/Dungeon[1-5]Button$/.test(entity.path)
-    || entity.path === '/ui/HeadquartersUI/SettingsRoot/Window/Content/ReducedMotionButton') return false;
   if (/^\/ui\/(ShopUI|TransferMarketUI|FacilityManagementUI|QuestAchievementUI|ExpeditionDispatchUI)\//.test(entity.path)
       && sprite.ImageRUID.DataId === blue.assets.find(a=>a.id==='panel-row').ruid) return true;
   if (entity.path.startsWith('/ui/HeadquartersUI/SettingsRoot/') && blueButtons.has(sprite.ImageRUID.DataId)) return true;
@@ -65,6 +63,9 @@ function classify(entity, sprite) {
   // Gauge value semantics and tiled artwork require separate migrations.
   if (sprite.Type === 3 || sprite.Type === 2) return "fill-or-tile";
   if (/\/(Icon|ItemIcon|EquipmentIcon|Preview|IconBox)$/.test(entity.path)) return "image";
+  // Preserve nine-slicing; the runtime presenter protects small controls from
+  // compressing the center between the asset's top/bottom borders.
+  if (slicedButtons.has(sprite.ImageRUID.DataId)) return "surface";
   if (usesWholeImage(entity, sprite)) return "fixed-art";
   return surfaces.has(sprite.ImageRUID.DataId) ? "surface" : "image";
 }
@@ -116,7 +117,7 @@ function inspect(builder) {
     if (!sprite) return [];
     const role = classify(entity, sprite);
     const t = builder.getComponent(entity.path, TRANSFORM);
-    const compact = role === "surface" && compactPaths.has(entity.path) && blueButtons.has(sprite.ImageRUID.DataId);
+    const compact = compactPaths.has(entity.path) && blueButtons.has(sprite.ImageRUID.DataId);
     const wrongScale = compact && (t.UIScale?.x !== 0.4 || t.UIScale?.y !== 0.4 || t.Scale?.x !== 0.4 || t.Scale?.y !== 0.4);
     const expectedType = role === "fixed-art" ? 0 : role === "surface" ? 1 : sprite.Type;
     return [{ path: entity.path, role, ruid: sprite.ImageRUID?.DataId || "", type: sprite.Type,
@@ -134,4 +135,4 @@ function applyPolicy(builder) {
   return changes;
 }
 
-module.exports = { SPRITE, TRANSFORM, TEXT, surfaces, compactPaths, classify, inspect, applyPolicy };
+module.exports = { SPRITE, TRANSFORM, TEXT, surfaces, blueButtons, slicedButtons, compactPaths, classify, inspect, applyPolicy };

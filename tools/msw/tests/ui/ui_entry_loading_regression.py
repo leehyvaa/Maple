@@ -501,6 +501,7 @@ class EntryLoadingRegression(unittest.TestCase):
     def test_progressive_fill_loads_ahead_and_reveals_in_visual_order(self):
         self.h.load_class("UIProgressiveFillLogic")
         self.lua.execute("""
+            _SlicedButtonPresentationLogic={RestoreRoot=function()end,NormalizeRoot=function()end}
             local rules={UI_PROGRESSIVE_FILL_CARDS_PER_FRAME=2,UI_PROGRESSIVE_REVEAL_STAGGER_SECONDS=0.05,
                 UI_PROGRESSIVE_REVEAL_MAX_SPAN_SECONDS=5,UI_PROGRESSIVE_REVEAL_WAIT_SECONDS=0.3,
                 UI_PROGRESSIVE_FILL_GRACE_SECONDS=0.3}

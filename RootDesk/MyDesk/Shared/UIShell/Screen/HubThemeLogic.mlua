@@ -37,9 +37,23 @@ script HubThemeLogic extends Logic
     end
 
     @ExecSpace("ClientOnly")
+    method integer ResolveSpriteType(string ruid, integer requestedType)
+        -- Rectangular glossy controls retain sliced corners; fixed square/green artwork stays simple.
+        if requestedType == 2 or requestedType == 3 then return requestedType end
+        if ruid == "ec1990ab72944d96b7d52caa2424fe24" or ruid == "0e1d60e6d2d74704bf5ab6a0051cc955"
+            or ruid == "36385d1c78824b3fb424cb06c9d79613" or ruid == "664826bed106476f904bcdbf4e4c101f" then
+            return 1
+        end
+        if ruid == "eb226e248a0d467a9a2e35b10c78ad23" or ruid == "b109e42c22724497b5bb1c1eb1f02acd" then return 0 end
+        return requestedType
+    end
+
+    @ExecSpace("ClientOnly")
     method void ApplyShared()
         -- Navigation-only updates; no polling, entity creation, or event rewiring.
+        _SlicedButtonPresentationLogic:RestoreAll()
         if self.Groups == nil then self.Groups = _HubThemeCatalogLogic:GetGroups() end
+        _SlicedButtonPresentationLogic:InstallSharedGroups(self.Groups)
         for _, group in ipairs(self.Groups) do
             for _, row in ipairs(group.rows) do
                 local entity = _EntityService:GetEntityByPath(row.p)
@@ -73,7 +87,7 @@ script HubThemeLogic extends Logic
                     sprite.ImageRUID = DataRef(style.s.ruid)
                     sprite.Color = self:ReadColor(style.s.color)
                     local types = {ImageType.Simple, ImageType.Sliced, ImageType.Tiled, ImageType.Filled}
-                    sprite.Type = types[style.s.type + 1]
+                    sprite.Type = types[self:ResolveSpriteType(style.s.ruid, style.s.type) + 1]
                     if style.s.scale ~= nil then sprite.LocalScale = Vector2(style.s.scale.x,style.s.scale.y) end
                     if style.s.position ~= nil then sprite.LocalPosition = Vector2(style.s.position.x,style.s.position.y) end
                     if style.s.outline ~= nil then sprite.Outline = style.s.outline end

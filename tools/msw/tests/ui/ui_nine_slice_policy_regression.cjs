@@ -38,7 +38,7 @@ const home = new UIBuilder("HeadquartersUI");
 home.empty("Window");
 home.button("Window/SkillShowcaseButton", "시연", { image_ruid: ruid, sprite_type: 1, rect_size: [243, 98] });
 applyPolicy(home);
-assert.equal(home.getComponent("Window/SkillShowcaseButton", SPRITE).Type, 0);
+assert.equal(home.getComponent("Window/SkillShowcaseButton", SPRITE).Type, 1);
 assert.equal(home.getComponent("Window/SkillShowcaseButton", TRANSFORM).RectSize.y, 98);
 for (const id of ["slot-empty", "slot-selected", "chip-navy", "panel-row-ivory"]) {
   home.sprite("Window/" + id, { image_ruid: blue.assets.find(a => a.id === id).ruid, sprite_type: 1 });

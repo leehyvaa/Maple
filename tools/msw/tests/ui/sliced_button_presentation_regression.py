@@ -1,0 +1,118 @@
+"""Sliced buttons retain screen geometry through compensation, layout writes and repeated routes."""
+import sys
+import unittest
+from pathlib import Path
+ROOT=Path(__file__).resolve().parents[4]
+sys.path.insert(0,str(ROOT/'tools/msw'))
+from mlua_test_harness import create_harness
+
+class SlicedButtonPresentationRegression(unittest.TestCase):
+    def setUp(self):
+        self.h=create_harness()
+        self.h.load_class('SlicedButtonPresentationLogic')
+        self.h.load_class('HubThemeLogic',only={'ResolveSpriteType'})
+        self.h.lua.execute('''
+          Vector2=function(x,y)return{x=x,y=y}end
+          Vector3=function(x,y,z)return{x=x,y=y,z=z}end
+          RectOffset=function(left,right,top,bottom)return{left=left,right=right,top=top,bottom=bottom}end
+          ImageType={Simple=0,Sliced=1,Tiled=2,Filled=3}
+          function makeButton()
+            local child={UITransformComponent={anchoredPosition=Vector2(32,0),UIScale=Vector3(1,1,1),RectSize=Vector2(24,24),AnchorsMin=Vector2(.5,.5),AnchorsMax=Vector2(.5,.5)}}
+            local children={child}
+            local button={Id='test',ButtonComponent={},SpriteGUIRendererComponent={Type=0,ImageRUID={DataId='ec1990ab72944d96b7d52caa2424fe24'}},
+              UITransformComponent={RectSize=Vector2(350,88),UIScale=Vector3(1,1,1)},
+              TextGUIRendererComponent={FontSize=26,MinSize=10,MaxSize=40,Padding=RectOffset(24,0,0,0),OutlineWidth=.1,UnderlayOffsetX=1,UnderlayOffsetY=-1,UnderlayDilate=0,UnderlaySoftness=0},
+              Children={ToTable=function()return children end},child=child}
+            function button:GetChildByName()return nil end
+            return button
+          end
+          policy=_SlicedButtonPresentationLogic
+        ''')
+
+    def test_native_height_keeps_visual_size_font_child_and_hit_rectangle(self):
+        self.h.lua.execute('''
+          local b=makeButton();policy:NormalizeEntity(b)
+          local t=b.UITransformComponent
+          assert(b.SpriteGUIRendererComponent.Type==1 and t.RectSize.y==156)
+          assert(math.abs(t.RectSize.x*t.UIScale.x-350)<.0001 and math.abs(t.RectSize.y*t.UIScale.y-88)<.0001)
+          assert(math.abs(b.TextGUIRendererComponent.FontSize*t.UIScale.y-26)<.0001)
+          assert(math.abs(b.TextGUIRendererComponent.Padding.left*t.UIScale.x-24)<.5)
+          assert(b.TextGUIRendererComponent.OutlineWidth==.1 and b.TextGUIRendererComponent.UnderlayOffsetX==1,'SDF effect strengths stay unchanged')
+          assert(math.abs(b.child.UITransformComponent.anchoredPosition.x*t.UIScale.x-32)<.0001)
+          assert(math.abs(b.child.UITransformComponent.RectSize.x*b.child.UITransformComponent.UIScale.x*t.UIScale.x-24)<.0001)
+          policy:NormalizeEntity(b);assert(t.RectSize.y==156,'double compensation')
+          policy:RestoreAll();assert(t.RectSize.y==88 and t.UIScale.y==1 and b.TextGUIRendererComponent.FontSize==26)
+          assert(b.child.UITransformComponent.anchoredPosition.x==32 and b.child.UITransformComponent.UIScale.x==1)
+          assert(b.TextGUIRendererComponent.Padding.left==24)
+        ''')
+
+    def test_repeated_theme_and_layout_keep_authored_coordinates(self):
+        self.h.lua.execute('''
+          local b=makeButton()
+          for i=1,20 do
+            policy:NormalizeEntity(b);policy:RestoreAll()
+            assert(math.abs(b.UITransformComponent.UIScale.x-1)<.0001)
+            assert(b.UITransformComponent.RectSize.x==350 and b.TextGUIRendererComponent.FontSize==26)
+          end
+          policy:NormalizeEntity(b)
+          b.UITransformComponent.RectSize.x=420
+          policy:RestoreEntity(b)
+          assert(b.UITransformComponent.RectSize.x==420 and b.UITransformComponent.RectSize.y==88,'preserve newer width only')
+          policy:NormalizeEntity(b)
+          b.UITransformComponent.UIScale.x=b.UITransformComponent.UIScale.x*1.05
+          policy:RestoreEntity(b)
+          assert(math.abs(b.UITransformComponent.UIScale.x-1.05)<.0001,'preserve animation multiplier')
+        ''')
+
+    def test_fixed_art_filled_and_item_cells_keep_their_size(self):
+        self.h.lua.execute('''
+          local b=makeButton();b.SpriteGUIRendererComponent.Type=3
+          policy:NormalizeEntity(b);assert(b.UITransformComponent.RectSize.y==88 and b.SpriteGUIRendererComponent.Type==3)
+          b.SpriteGUIRendererComponent.Type=0;b.SpriteGUIRendererComponent.ImageRUID.DataId='eb226e248a0d467a9a2e35b10c78ad23'
+          policy:NormalizeEntity(b);assert(b.UITransformComponent.RectSize.y==88)
+          b=makeButton();function b:GetChildByName(name)return name=='GradeFrame' and {} or nil end
+          policy:NormalizeEntity(b);assert(b.UITransformComponent.RectSize.y==88,'virtualized item grid keeps cell geometry')
+          assert(_HubThemeLogic:ResolveSpriteType('ec1990ab72944d96b7d52caa2424fe24',0)==1)
+          assert(_HubThemeLogic:ResolveSpriteType('ec1990ab72944d96b7d52caa2424fe24',3)==3)
+        ''')
+
+    def test_live_font_padding_and_child_layout_writes_are_recompensated(self):
+        self.h.lua.execute('''
+          local b=makeButton();b.child.UITransformComponent.anchoredPosition.y=8
+          policy:NormalizeEntity(b)
+          b.TextGUIRendererComponent.FontSize=20
+          b.TextGUIRendererComponent.Padding=RectOffset(10,2,0,0)
+          b.child.UITransformComponent.anchoredPosition.x=7
+          policy:NormalizeEntity(b)
+          local t=b.UITransformComponent
+          assert(math.abs(b.TextGUIRendererComponent.FontSize*t.UIScale.y-20)<.0001)
+          assert(math.abs(b.TextGUIRendererComponent.Padding.left*t.UIScale.x-10)<.5)
+          assert(math.abs(b.child.UITransformComponent.anchoredPosition.x*t.UIScale.x-7)<.0001)
+          assert(math.abs(b.child.UITransformComponent.anchoredPosition.y*t.UIScale.y-8)<.0001)
+          policy:RestoreAll()
+          assert(b.TextGUIRendererComponent.FontSize==20 and b.TextGUIRendererComponent.Padding.left==10)
+        ''')
+
+    def test_theme_owner_installs_detached_group_names_for_visible_scan(self):
+        self.h.load_class('HubThemeLogic',only={'ApplyShared'})
+        self.h.lua.execute('''
+          local hub=_HubThemeLogic
+          hub.Groups={{name='PopupGroup',rows={}},{name='ToastGroup',rows={}}}
+          hub:ApplyShared()
+          assert(#policy.SharedGroupNames==2 and policy.SharedGroupNames[1]=='PopupGroup')
+          hub.Groups[1].name='ChangedAfterInstall'
+          assert(policy.SharedGroupNames[1]=='PopupGroup','helper retained mutable owner data')
+          local lookedUp={}
+          _UIScreenStateLogic={CurrentLayer='BASE',CurrentScreen='HOME',GetModalRootMap=function()return{}end}
+          _UIScreenRegistryLogic={ResolvePresentationRootPath=function()return '' end,GetModalRootMap=function()return{}end}
+          _EntityService={GetEntityByPath=function(_,path)table.insert(lookedUp,path);return nil end}
+          _HubThemeLogic=nil
+          policy:NormalizeVisible()
+          assert(#lookedUp==2 and lookedUp[1]=='/ui/PopupGroup' and lookedUp[2]=='/ui/ToastGroup')
+          policy:InstallSharedGroups({{name='DialogUI',rows={}}})
+          assert(#policy.SharedGroupNames==1 and policy.SharedGroupNames[1]=='DialogUI')
+          policy:OnEndPlay()
+          assert(policy.SharedGroupNames==nil)
+        ''')
+
+if __name__=='__main__':unittest.main()

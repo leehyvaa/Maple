@@ -487,6 +487,15 @@ script UITransitionLogic extends Logic
 		-- Restores a usable route and clears blocked transition state after a bounded failure.
 		local observeRecover = (self.Ports or {}).routeObserved
 		if observeRecover ~= nil then observeRecover(self.PendingAction, "RECOVER", reason, self.TotalElapsed) end
+		local fade = self.CrossFade
+		local gate = fade ~= nil and fade.waitGate or nil
+		local timeoutAction = gate ~= nil and gate.timeoutAction or nil
+		if gate ~= nil and gate.pending() == true and type(timeoutAction) == "string" and self:HasRoute(timeoutAction) then
+			-- A privileged screen must never be revealed by ordinary loading-state recovery.
+			log_warning("DE-UI AUTH_GATE_RECOVER reason=" .. reason .. " action=" .. timeoutAction)
+			self:Request(timeoutAction, "")
+			return
+		end
 		if not self.RouteDispatched and self.PendingAction ~= "" then
 			self.RouteDispatched = true
 			local ok = pcall(function()
