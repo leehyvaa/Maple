@@ -33,6 +33,9 @@ script HeadlessCombatEffectLogic extends Logic
 		local source = effectContext.source
 		local primaryTarget = effectContext.target
 		local effect = effectContext.effect
+		if effect~=nil and effectContext.actionSkill~=nil then
+			effect=self:BindActionEffect(effect,effectContext.actionSkill,effectContext.projectileImpact==true)
+		end
 		local units = effectContext.units or {}
 		local projectiles = effectContext.projectiles or {}
 		local cues = effectContext.cues or {}
@@ -55,7 +58,7 @@ script HeadlessCombatEffectLogic extends Logic
 			-- ALL_ALLIES skills fan out their parent sequence. A nested SELF child must still
 			-- execute once, otherwise one cast creates a shield/status stack per ally.
 			source.selfEffectApplications = source.selfEffectApplications or {}
-			local selfKey = tostring(tick) .. ":" .. tostring(source.resolvingSkill ~= nil and source.resolvingSkill.id or "")
+			local selfKey = tostring(tick) .. ":" .. tostring((_CombatDamageCalculationLogic:GetActionSkill(source,effect)).id or "")
 				.. ":" .. tostring(effect.kind) .. ":" .. tostring(effect.durationTicks or 0)
 				.. ":" .. tostring(effect.amount or effect.valueBp or effect.maxHpRateBp or 0)
 			if source.selfEffectApplications[selfKey] == true then
@@ -77,7 +80,7 @@ script HeadlessCombatEffectLogic extends Logic
 		if (hostile or effect.kind == "HEAL") and _MonsterSkillImpactPolicyLogic:OutsideIsolation(source,target,tick) then return end
 		if source.cell ~= nil and target.team ~= source.team then
 			local q, r = source.gridQ - target.gridQ, source.gridR - target.gridR
-			if not effect.v2ProjectileImpact and math.max(math.abs(q), math.abs(r), math.abs(q + r)) > _CombatSkillRangePolicyLogic:Reach(source,source.resolvingSkill) then return end
+			if not effect.v2ProjectileImpact and math.max(math.abs(q), math.abs(r), math.abs(q + r)) > _CombatSkillRangePolicyLogic:Reach(source,_CombatDamageCalculationLogic:GetActionSkill(source,effect)) then return end
 		end
 		if effect.condition == "TARGET_NEAREST" then
 			local nearest = _HeadlessCombatEngagementLogic:ResolveEnemyTarget(units, source, tick)
@@ -209,7 +212,7 @@ script HeadlessCombatEffectLogic extends Logic
 		local visited = {}
 		local chainTarget = target
 		local chainCount = 0
-		local chainLimit = _CombatColliderLogic:ResolveMaxTargets(source.resolvingSkill)
+		local chainLimit = _CombatColliderLogic:ResolveMaxTargets(_CombatDamageCalculationLogic:GetActionSkill(source,effect))
 		for _, child in ipairs(effect.effects or {}) do
 			if chainTarget == nil then
 				break
@@ -220,7 +223,8 @@ script HeadlessCombatEffectLogic extends Logic
 			chainCount += 1
 			visited[chainTarget.id] = true
 			self:ApplyEffect({ source = source, target = chainTarget, effect = child, units = units,
-				projectiles = projectiles, cues = cues, tick = tick, rng = rng, coverage = coverage, depth = depth + 1 })
+				projectiles = projectiles, cues = cues, tick = tick, rng = rng, coverage = coverage, depth = depth + 1,
+					actionSkill=effect.actionSkill,projectileImpact=effect.v2ProjectileImpact })
 			local nextTarget = nil
 			for _, candidate in ipairs(units) do
 				local sameSide = candidate.team == chainTarget.team
@@ -269,8 +273,8 @@ script HeadlessCombatEffectLogic extends Logic
 					sourceBodyWidthMilli = source.bodyWidthMilli,
 					projectileKind = effect.projectileKind,
 					landingTick = tick + flightTicks,
-					impact = effect.impact,
-					skill = source.resolvingSkill })
+					impact = _MasterDataValueLogic:CopyValue(effect.impact),
+					skill = _MasterDataValueLogic:CopyValue(_CombatDamageCalculationLogic:GetActionSkill(source,effect)) })
 				_HeadlessCombatResultLogic:PushCue(cues,
 					{ type = "PROJECTILE",
 					basicAttackId = effect.impact ~= nil and effect.impact.basicAttackId or nil,
@@ -279,7 +283,7 @@ script HeadlessCombatEffectLogic extends Logic
 					sourceId = source.id,
 					targetId = target.id,
 					projectileKind = effect.projectileKind,
-					skillId = (source.resolvingSkill or {}).id,
+					skillId = (_CombatDamageCalculationLogic:GetActionSkill(source,effect)).id,
 					flightTicks = flightTicks })
 			end
 		elseif effect.kind == "MOVE" then
@@ -297,14 +301,16 @@ script HeadlessCombatEffectLogic extends Logic
 			local maximumRepeatCount = _CombatRuntimeCatalogLogic:GetInteger("MAX_REPEAT_COUNT")
 			for count = 1, math.min(effect.count, maximumRepeatCount) do
 				self:ApplyEffect({ source = source, target = target, effect = effect.effect, units = units,
-					projectiles = projectiles, cues = cues, tick = tick, rng = rng, coverage = coverage, depth = depth + 1 })
+					projectiles = projectiles, cues = cues, tick = tick, rng = rng, coverage = coverage, depth = depth + 1,
+					actionSkill=effect.actionSkill,projectileImpact=effect.v2ProjectileImpact })
 			end
 		elseif effect.kind == "CHAIN" then
 			self:ApplyProjectileChainEffect(source, target, effect, units, projectiles, cues, tick, rng, coverage, depth)
 		elseif effect.kind == "SEQUENCE" then
 			for _, child in ipairs(effect.effects) do
 				self:ApplyEffect({ source = source, target = target, effect = child, units = units,
-					projectiles = projectiles, cues = cues, tick = tick, rng = rng, coverage = coverage, depth = depth + 1 })
+					projectiles = projectiles, cues = cues, tick = tick, rng = rng, coverage = coverage, depth = depth + 1,
+					actionSkill=effect.actionSkill,projectileImpact=effect.v2ProjectileImpact })
 			end
 		elseif effect.kind == "CONDITIONAL" then
 			local branch = effect.whenFalse
@@ -315,7 +321,8 @@ script HeadlessCombatEffectLogic extends Logic
 				branch = effect.whenTrue
 			end
 			self:ApplyEffect({ source = source, target = target, effect = branch, units = units,
-				projectiles = projectiles, cues = cues, tick = tick, rng = rng, coverage = coverage, depth = depth + 1 })
+				projectiles = projectiles, cues = cues, tick = tick, rng = rng, coverage = coverage, depth = depth + 1,
+					actionSkill=effect.actionSkill,projectileImpact=effect.v2ProjectileImpact })
 		end
 	end
 
@@ -438,7 +445,7 @@ script HeadlessCombatEffectLogic extends Logic
 			amount = remaining,
 			absorbed = result.absorbed,
 			critical = result.critical,
-			bossImpact = _HeadlessCombatResultLogic:IsBossPatternImpact(source),
+			bossImpact = _HeadlessCombatResultLogic:IsBossPatternImpactFor(source,effect),
 			remainingHp = target.hp,
 			pierceIndex = effect.pierceIndex,
 			pierceCount = effect.pierceCount,
@@ -446,7 +453,7 @@ script HeadlessCombatEffectLogic extends Logic
 		if effect.evolutionDerived ~= true then
 			_CombatManaStateLogic:OnDamage(source, target, remaining, cues, tick)
 			if remaining > 0 then
-				local action = source.resolvingSkill or {}
+				local action = _CombatDamageCalculationLogic:GetActionSkill(source,effect)
 				local root = action.evolutionRoot or source.id..":"..tostring(tick)..":"..tostring(action.id or "")
 				target.evolutionManaRoots = target.evolutionManaRoots or {}
 				target.evolutionManaRoots[root] = true
@@ -494,7 +501,7 @@ script HeadlessCombatEffectLogic extends Logic
 	method void ApplyPierceKindEffect(table sourceIn, table targetIn, table effect, table units, table projectiles, table cues, integer tick, table rng, integer basisPoints)
 		local source = sourceIn
 		local primaryTarget = targetIn
-		local skill = source.resolvingSkill
+		local skill = _CombatDamageCalculationLogic:GetActionSkill(source,effect)
 		local targets = _CombatColliderLogic:CollectPierceHitTargets(units, source, primaryTarget, skill)
 		if #targets == 0 then
 			return
@@ -522,6 +529,8 @@ script HeadlessCombatEffectLogic extends Logic
 				damageEffect[key] = value
 			end
 			damageEffect.kind = "DAMAGE"
+			damageEffect.actionSkill=effect.actionSkill
+			damageEffect.originSkill=effect.originSkill
 			damageEffect.pierceIndex = index
 			damageEffect.pierceCount = #targets
 			damageEffect.pierceScaleBp = self:ResolvePierceScaleBp(index, falloffBp, floorBp)
@@ -539,53 +548,62 @@ script HeadlessCombatEffectLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table BindActionEffect(table effect, table action, boolean projectileImpact)
+		-- Own the runtime envelope without modifying the authored effect graph or live actor.
+		local scoped={}
+		for key,value in pairs(effect) do scoped[key]=value end
+		scoped.actionSkill=action
+		scoped.originSkill=_CombatDamageCalculationLogic:CaptureSkillMetadata(action)
+		if projectileImpact then scoped.v2ProjectileImpact=true end
+		return scoped
+	end
+
+	@ExecSpace("ServerOnly")
 	method void LandProjectiles(table units, table projectiles, table cues, integer tick, table rng, table coverage)
-		-- Performs land projectiles within the script's declared authority.
-		for index = #projectiles, 1, -1 do
-			local projectile = projectiles[index]
-			if projectile.landingTick <= tick then
-				local source = _CombatUnitLookupLogic:GetUnitById(units, projectile.sourceId)
-				if source ~= nil then
-					local previousSkill = source.resolvingSkill
-					source.resolvingSkill = projectile.skill or previousSkill
-					if projectile.homing then
-						local tracked=_CombatUnitLookupLogic:GetUnitById(units,projectile.targetId)
-						if tracked ~= nil and tracked.alive and tracked.hp>0 then
-							projectile.landingCell=tracked.cell projectile.landingPositionMilli=tracked.positionMilli
-						end
-					end
-					local hitResult = _CombatColliderLogic:CollectProjectileHitTargets(
-						units, source, projectile, source.resolvingSkill, rng, tick)
-					local targetIds = {}
-					for _, hitTarget in ipairs(hitResult.targets) do
-						table.insert(targetIds, hitTarget.id)
-						local reflected=_MonsterSkillV2PassiveLogic:ReflectProjectile(source,hitTarget,projectile,units,cues,tick,rng)
-						local impact=_MasterDataValueLogic:CopyValue(projectile.impact)
-						impact.v2ProjectileImpact=true
-						impact.v2LaunchOrigin=projectile.launchOrigin
-						local volley=((impact.parameters or {}).v2 or {}).hits or 1
-						if reflected then impact.v2ReflectedHits=1 end
-						if not reflected or (impact.kind == "MONSTER_STRIKE" and volley>1) then self:ApplyEffect({ source = source, target = hitTarget, effect = impact,
-							units = units, projectiles = projectiles, cues = cues, tick = tick, rng = rng,
-							coverage = coverage, depth = 1 }) end
-					end
-					_HeadlessCombatResultLogic:PushCue(cues, {
-						type = "PROJECTILE_IMPACT",
-						basicAttackId = projectile.impact ~= nil and projectile.impact.basicAttackId or nil,
-						tick = tick,
-						sourceId = source.id,
-						originalTargetId = projectile.targetId,
-						projectileKind = projectile.projectileKind,
-						targetIds = targetIds,
-						hitCount = #targetIds,
-						minX = hitResult.interval.minX,
-						maxX = hitResult.interval.maxX
-					})
-					source.resolvingSkill = previousSkill
+		-- Consume before invoking hooks: a partially applied failed impact is never retried.
+		for index=#projectiles,1,-1 do
+			local projectile=projectiles[index]
+			if projectile.landingTick<=tick then
+				table.remove(projectiles,index)
+				local ok,reason=pcall(function() self:LandProjectile(projectile,units,projectiles,cues,tick,rng,coverage) end)
+				if not ok then
+					log_error("DE-COMBAT PROJECTILE_IMPACT_FAILED source="..tostring(projectile.sourceId).." tick="..tostring(tick).." reason="..tostring(reason))
+					error(reason)
 				end
-				table.remove(projectiles, index)
 			end
 		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void LandProjectile(table projectile, table units, table projectiles, table cues, integer tick, table rng, table coverage)
+		-- The saved action drives targeting, damage, procs and presentation; actor identity remains live.
+		local source=_CombatUnitLookupLogic:GetUnitById(units,projectile.sourceId)
+		if source==nil then return end
+		local action=projectile.skill or {}
+		if projectile.homing then
+			local tracked=_CombatUnitLookupLogic:GetUnitById(units,projectile.targetId)
+			if tracked~=nil and tracked.alive and tracked.hp>0 then
+				projectile.landingCell=tracked.cell projectile.landingPositionMilli=tracked.positionMilli
+			end
+		end
+		local hitResult=_CombatColliderLogic:CollectProjectileHitTargets(units,source,projectile,action,rng,tick)
+		local targetIds={}
+		for _,hitTarget in ipairs(hitResult.targets) do
+			table.insert(targetIds,hitTarget.id)
+			local reflected=_MonsterSkillV2PassiveLogic:ReflectProjectile(source,hitTarget,projectile,units,cues,tick,rng)
+			local impact=self:BindActionEffect(_MasterDataValueLogic:CopyValue(projectile.impact),action,true)
+			impact.v2LaunchOrigin=projectile.launchOrigin
+			local volley=((impact.parameters or {}).v2 or {}).hits or 1
+			if reflected then impact.v2ReflectedHits=1 end
+			if not reflected or (impact.kind=="MONSTER_STRIKE" and volley>1) then
+				self:ApplyEffect({source=source,target=hitTarget,effect=impact,units=units,projectiles=projectiles,cues=cues,
+					tick=tick,rng=rng,coverage=coverage,depth=1})
+			end
+		end
+		_HeadlessCombatResultLogic:PushCue(cues,{type="PROJECTILE_IMPACT",
+			basicAttackId=projectile.impact~=nil and projectile.impact.basicAttackId or nil,tick=tick,sourceId=source.id,
+			originalTargetId=projectile.targetId,projectileKind=projectile.projectileKind,targetIds=targetIds,hitCount=#targetIds,
+			minX=hitResult.interval.minX,maxX=hitResult.interval.maxX})
 	end
 
 	@ExecSpace("ServerOnly")

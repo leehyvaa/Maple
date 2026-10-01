@@ -87,7 +87,7 @@ script MonsterSkillCombatLogic extends Logic
 		end
 		local targets = {target}
 		if p.chain then
-			local candidates = _CombatColliderLogic:CollectCandidatesInInterval(units,source,_CombatColliderLogic:AttackInterval(source,target,source.resolvingSkill),target.team)
+			local candidates = _CombatColliderLogic:CollectCandidatesInInterval(units,source,_CombatColliderLogic:AttackInterval(source,target,_CombatDamageCalculationLogic:GetActionSkill(source,effect)),target.team)
 			table.sort(candidates,function(a,b)
 				local da,db=math.abs(a.positionMilli-target.positionMilli),math.abs(b.positionMilli-target.positionMilli)
 				if da ~= db then return da < db end return a.id < b.id
@@ -114,7 +114,7 @@ script MonsterSkillCombatLogic extends Logic
 						local strikeEffect = {kind="DAMAGE",coefficientBp=math.floor(coefficient/p.hits),
 							damageType=p.damageType,element=p.element,elementShareBp=p.element ~= "" and 10000 or 0,
 							hitBonusBp=p.hitBonusBp or 0,ignorePhysicalReductionBp=p.ignorePhysicalReductionBp or 0,
-							ignoreHitIFrame=hit>1,skillId=effect.skillId}
+							ignoreHitIFrame=hit>1,skillId=effect.skillId,actionSkill=effect.actionSkill,originSkill=effect.originSkill}
 						_HeadlessCombatHitPipelineLogic:ApplyDirectHit(source,victim,strikeEffect,units,{},cues,tick,rng,10000)
 						landed = landed or (victim.monsterHitSerial or 0)>serial
 					end

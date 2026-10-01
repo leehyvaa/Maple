@@ -441,7 +441,7 @@ class SkillSynergyContract(unittest.TestCase):
         self.runlua('''
             fresh();a.v2Arms.CRITICAL_BASIC={id='CRIT',charges=1,expireTick=100,forcedCriticalBp=12000}
             b.v2Arms.PROJECTILE_REFLECT={id='REFLECT',charges=1,expireTick=100,rateBp=2000,capAttackBp=5000}
-            _MonsterSkillV2PassiveLogic:ReflectProjectile(a,b,{impact={kind='DAMAGE',damageType='PHYSICAL',coefficientBp=10000}},units,cues,1,rng)
+            _MonsterSkillV2PassiveLogic:ReflectProjectile(a,b,{skill=a.basicSkill,impact={kind='DAMAGE',damageType='PHYSICAL',coefficientBp=10000}},units,cues,1,rng)
             assert(a.hp==976,a.hp);assert(a.v2Arms.CRITICAL_BASIC.charges==1)
         ''')
 

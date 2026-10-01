@@ -7,7 +7,7 @@ script SkillInheritancePolicyLogic extends Logic
 		if not _SkillInheritanceCatalogLogic:EnsureLoaded() then return result end
 			for _, rule in ipairs(_UniqueSkillEvolutionCatalogLogic:GetUnlockedSkills(character)) do
 				table.insert(result, { skillId = rule.stageSkillId, source = "UNIQUE", legacyLevel = rule.stage,
-					allowed = _SkillInheritanceCatalogLogic:IsAllowedLevel(rule.stage), reason = _SkillInheritanceCatalogLogic:IsAllowedLevel(rule.stage) and "" or _PresentationCopyCatalogLogic:Text("skill.inheritance.reason.unique_grade5"),
+					allowed = _SkillInheritanceCatalogLogic:IsAllowedLevel(rule.stage), reason = _SkillInheritanceCatalogLogic:IsAllowedLevel(rule.stage) and "" or "skill.inheritance.reason.unique_grade5",
 				name = rule.name, sourceSlot = "" })
 		end
 		local unlockedSlots = _SkillInheritanceCatalogLogic:GetUnlockedSlots(math.max(0, math.floor(character.promotion or 0)))
@@ -25,9 +25,9 @@ script SkillInheritancePolicyLogic extends Logic
 				local allowed = _SkillInheritanceCatalogLogic:IsAllowedLevel(level) and not ultimate and (monster ~= nil or inherited)
 					table.insert(result, { skillId = unique ~= nil and unique.stageSkillId or id,
 						ownedSkillId = id, source = inherited and "INHERITED" or "SLOT", legacyLevel = level,
-						allowed = allowed, reason = allowed and "" or ultimate and "궁극 유형 스킬은 전승할 수 없습니다." or level > 0 and not _SkillInheritanceCatalogLogic:IsAllowedLevel(level)
-							and _PresentationCopyCatalogLogic:Text("skill.inheritance.reason.grade5")
-							or _PresentationCopyCatalogLogic:Text("skill.inheritance.reason.unavailable"),
+						allowed = allowed, reason = allowed and "" or ultimate and "skill.inheritance.reason.ultimate" or level > 0 and not _SkillInheritanceCatalogLogic:IsAllowedLevel(level)
+							and "skill.inheritance.reason.grade5"
+							or "skill.inheritance.reason.unavailable",
 					name = monster ~= nil and monster.name or unique ~= nil and unique.name or "",
 					sourceSlot = slot, originInstructorId = metadata.originInstructorId or "" })
 			end

@@ -133,7 +133,7 @@ script CombatSkillPrimitiveLogic extends Logic
 		local effect={kind="DAMAGE",coefficientBp=coefficient,damageType=ctx.rule.damageType or "PHYSICAL",
 			element=ctx.rule.element or "",skillId=ctx.id,monsterV2=true,ignoreHitIFrame=true,
 			monsterDerived=true,evolutionDerived=true,rootActionId=ctx.root,
-			originSkill=_CombatDamageCalculationLogic:CaptureSkillMetadata(ctx.skill or ctx.source.resolvingSkill)}
+			originSkill=_CombatDamageCalculationLogic:CaptureSkillMetadata(ctx.skill or ctx.source.resolvingSkill),actionSkill=ctx.actionSkill}
 		for key,value in pairs(extra or {}) do effect[key]=value end
 		if not effect.monsterDerived then effect.basicAttackId=ctx.impactId end
 		local serial=target.monsterHitSerial or 0
@@ -163,6 +163,21 @@ script CombatSkillPrimitiveLogic extends Logic
 		table.insert(ctx.source.v2Jobs,_CombatDamageCalculationLogic:CaptureDeferredMetadata(ctx,nil,job))
 	end
 
+
+	@ExecSpace("ServerOnly")
+	method void RunQueuedItem(table owner, string key, table batch, integer index, table ports)
+		-- Consume only this attempt; preserve untouched tail and work appended by its callback on failure.
+		local item=batch[index]
+		local ok,reason=pcall(function() ports.Execute(item) end)
+		if not ok then
+			local queue=owner[key] or {}
+			owner[key]=queue
+			if ports.preserveFailed==true then table.insert(queue,item) end
+			for remaining=index+1,#batch do table.insert(queue,batch[remaining]) end
+			log_error("DE-COMBAT QUEUED_EFFECT_FAILED queue="..key.." source="..tostring(ports.sourceId or "").." reason="..tostring(reason))
+			error(reason)
+		end
+	end
 
 	@ExecSpace("ServerOnly")
 	method integer FindNextTick(table unit, integer currentTick, integer maxTicks)

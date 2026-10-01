@@ -75,7 +75,7 @@ script CombatDamageCalculationLogic extends Logic
 			or 0)
 		damageBonusBp += modifiers.damageDoneBp or 0
 		damageBonusBp += self:GetTemporaryStatusValueBp(source, "TEMP_DAMAGE_DONE", result.damageType or "PHYSICAL")
-		local originSkill=effect.originSkill or source.resolvingSkill
+		local originSkill=effect.originSkill or self:GetActionSkill(source,effect)
 		if _SkillDefinitionCatalogLogic:HasNormalizedTag(originSkill, "ambush") then
 			damageBonusBp += modifiers.ambushDamageBp or 0
 		end
@@ -123,6 +123,12 @@ script CombatDamageCalculationLogic extends Logic
 		if skill==nil then return {id="",tags={}} end
 		return {id=skill.stageSkillId or skill.id or "",grade=skill.grade,kind=skill.kind,skillType=skill.skillType,
 			tags=_MasterDataValueLogic:CopyValue(skill.tags or {})}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetActionSkill(table source, table effect)
+		-- Explicit launched actions win; normal direct actions retain the live compatibility boundary.
+		return _CombatActionMetadataPolicyLogic:GetActionSkill(source, effect)
 	end
 
 	@ExecSpace("ServerOnly")

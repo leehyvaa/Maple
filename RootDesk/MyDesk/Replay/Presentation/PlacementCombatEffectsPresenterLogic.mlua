@@ -837,9 +837,9 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 		-- Official animationclip RUIDs: Energy Bolt ball/hit and Power Strike effect/hit.
 		-- Only basic attacks use these profiles; skill catalogs retain their own effects.
 		if projectile then
-			return {projectileRuid = "d393500fd23f4537a2dd1f65089fc4a1", hitRuid = "6beb8d728a7d4cca92eb7f4d2d9c45f9"}
+			return {projectileRuid = _PresentationAssetCatalogLogic:GetRuid("COMBAT.BASIC_PROJECTILE.FLIGHT"), hitRuid = _PresentationAssetCatalogLogic:GetRuid("COMBAT.BASIC_PROJECTILE.HIT")}
 		end
-		return {projectileRuid = "522793cef4ff4b79bdf73b9eda9386f8", hitRuid = "dad03b3a528348bf98295b01edd621a4"}
+		return {projectileRuid = _PresentationAssetCatalogLogic:GetRuid("COMBAT.BASIC_MELEE.CAST"), hitRuid = _PresentationAssetCatalogLogic:GetRuid("COMBAT.BASIC_MELEE.HIT")}
 	end
 
 	@ExecSpace("ClientOnly")
@@ -908,6 +908,12 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ShowSkillArea(table cue)
+		-- Cache session catalog reads only for this invocation; do not evaluate unused branches.
+		local invocationRules1 = {}
+		local function readInvocationRule1(key)
+			if invocationRules1[key] == nil then invocationRules1[key] = _CombatRuntimeCatalogLogic:GetInteger(key) end
+			return invocationRules1[key]
+		end
 		local view = self:GetContext("default")
 		if view == nil then return end
 		-- Fixed-center zones share replay timing and cleanup with other independent effects.
@@ -926,7 +932,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 		effect.SpriteGUIRendererComponent.Color=Color(1,1,1,.4)
 		for _,entry in ipairs(view.GetImpactEffects()) do
 			if entry.entity == effect then
-				entry.remaining=math.max(.05,(cue.expireTick-cue.tick)*_CombatRuntimeCatalogLogic:GetInteger("STEP_MS")/1000)
+				entry.remaining=math.max(.05,(cue.expireTick-cue.tick)*readInvocationRule1("STEP_MS")/1000)
 			end
 		end
 	end

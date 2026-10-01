@@ -61,17 +61,11 @@ script UniqueSkillTimelineEffectLogic extends Logic
 		local rule,p=state.rule,state.rule.parameters
 		if _UniqueSkillLifecycleLogic:Hooks(rule).stealth and ctx.tick>=(state.stealthUntil or 0) then unit.evolutionStealth=false end
 		local pending=state.events state.events={}
-		for _, event in ipairs(pending) do
+		local ports={sourceId=unit.id,Execute=function(event) self:ExecuteSchedule(runtime,ctx,event) end}
+		for index, event in ipairs(pending) do
 			if event.tick>ctx.tick then table.insert(state.events,event)
 			else
-				local target=_CombatUnitLookupLogic:GetUnitById(ctx.units,event.targetId)
-				if target~=nil and target.hp>0 and (event.eventKind~="REPLAY" or _CombatGridGeometryLogic:Distance(unit.cell,target.cell)<=(unit.rangeCells or 1)) then
-					local shot=runtime:ForDeferred(ctx,event,"",{attack=event.attack,magic=event.magic})
-					local damage=runtime:Damage(shot,target,event.coefficientBp,event.damageType,event.element,0)
-					if event.eventKind=="ECHO" and damage>0 and p.chargeMax>0 and not state.chargeRoots[event.rootActionId] then
-						state.chargeRoots[event.rootActionId]=true state.charge=math.min(p.chargeMax,state.charge+1)
-					end
-				end
+				_CombatSkillPrimitiveLogic:RunQueuedItem(state,"events",pending,index,ports)
 			end
 		end
 		ctx.rootActionId=nil
@@ -81,19 +75,29 @@ script UniqueSkillTimelineEffectLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method void ExecuteSchedule(table runtime, table ctx, table event)
+		-- One detached event uses its owned metadata; failure handling belongs to the common queue boundary.
+		local unit,state=ctx.source,ctx.state
+		local p=state.rule.parameters
+		local target=_CombatUnitLookupLogic:GetUnitById(ctx.units,event.targetId)
+		if target~=nil and target.hp>0 and (event.eventKind~="REPLAY" or _CombatGridGeometryLogic:Distance(unit.cell,target.cell)<=(unit.rangeCells or 1)) then
+			local shot=runtime:ForDeferred(ctx,event,"",{attack=event.attack,magic=event.magic})
+			local damage=runtime:Damage(shot,target,event.coefficientBp,event.damageType,event.element,0)
+			if event.eventKind=="ECHO" and damage>0 and p.chargeMax>0 and not state.chargeRoots[event.rootActionId] then
+				state.chargeRoots[event.rootActionId]=true state.charge=math.min(p.chargeMax,state.charge+1)
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
 	method void TickFieldsAndLinks(table runtime, table ctx)
 		-- Fixed circles and fixed link membership expire without spawning another proc.
 		local state=ctx.state
 		local p=state.rule.parameters
 		local fields=state.fields or {} state.fields={}
-		for _, field in ipairs(fields) do
-			if ctx.tick>=field.nextTick and ctx.tick<=field.expire then
-				field.nextTick=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(1)
-				local shot=runtime:ForDeferred(ctx,field,":field:"..tostring(ctx.tick),{magic=field.magic})
-				shot.effectOverride={v2Dot=true}
-				for _, target in ipairs(runtime:Enemies(shot,field.cell,p.radius,p.targets)) do runtime:Damage(shot,target,p.fieldBp,"MAGICAL","FIRE",0) end
-			end
-			if ctx.tick<field.expire then table.insert(state.fields,field) end
+		for index, field in ipairs(fields) do
+			_CombatSkillPrimitiveLogic:RunQueuedItem(state,"fields",fields,index,{sourceId=ctx.source.id,preserveFailed=ctx.tick<field.expire,
+				Execute=function(current) self:TickField(runtime,ctx,current) end})
 		end
 		local link=state.link
 		if link~=nil then
@@ -110,6 +114,19 @@ script UniqueSkillTimelineEffectLogic extends Logic
 			end
 			if ctx.tick>=link.expire then state.link=nil end
 		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void TickField(table runtime, table ctx, table field)
+		-- Advance before damage so a failed pulse is skipped; remaining lifespan and untouched fields survive.
+		local p=ctx.state.rule.parameters
+		if ctx.tick>=field.nextTick and ctx.tick<=field.expire then
+			field.nextTick=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(1)
+			local shot=runtime:ForDeferred(ctx,field,":field:"..tostring(ctx.tick),{magic=field.magic})
+			shot.effectOverride={v2Dot=true}
+			for _,target in ipairs(runtime:Enemies(shot,field.cell,p.radius,p.targets)) do runtime:Damage(shot,target,p.fieldBp,"MAGICAL","FIRE",0) end
+		end
+		if ctx.tick<field.expire then table.insert(ctx.state.fields,field) end
 	end
 
 	@ExecSpace("ServerOnly")

@@ -35,6 +35,12 @@ script MonsterSkillV2EffectLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void Cooldown(table ctx, table target, table op)
 		-- Mutate remaining cooldowns only; exclude this cast and every ultimate regardless of rarity.
+		-- Cache session catalog reads only for this invocation; do not evaluate unused branches.
+		local invocationRules1 = {}
+		local function readInvocationRule1(key)
+			if invocationRules1[key] == nil then invocationRules1[key] = _CombatRuntimeCatalogLogic:GetInteger(key) end
+			return invocationRules1[key]
+		end
 		local recipients={target}
 		if op.target == "SELF" then recipients={ctx.source}
 		elseif op.target == "ALLIES" then
@@ -54,7 +60,7 @@ script MonsterSkillV2EffectLogic extends Logic
 				for index,skill in ipairs(skills) do
 					if not op.longest or index == 1 then
 						local remaining=recipient.cooldownUntil[skill.id]-ctx.tick
-						local delta=op.seconds*1000/_CombatRuntimeCatalogLogic:GetInteger("STEP_MS")+remaining*(op.bp or 0)/10000
+						local delta=op.seconds*1000/readInvocationRule1("STEP_MS")+remaining*(op.bp or 0)/10000
 						if op.capSeconds ~= nil then delta=math.max(-_CombatSkillPrimitiveLogic:Ticks(op.capSeconds),delta) end
 						recipient.cooldownUntil[skill.id]=math.max(ctx.tick,recipient.cooldownUntil[skill.id]+math.ceil(delta))
 					end

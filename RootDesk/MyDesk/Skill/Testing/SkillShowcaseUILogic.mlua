@@ -278,7 +278,7 @@ script SkillShowcaseUILogic extends Logic
 		if self:IsEnemyCell(cell) ~= enemy then return false end
 		if enemy then self.TargetCell = cell else self.CasterCell = cell end
 		self:RenderPlacement()
-		self:Label("/Playback", "배치 완료 · 스킬 사용을 눌러 현재 위치에서 시연하세요.")
+		self:Label("/Playback", self:S("placement_ready"))
 		log("DE-SHOWCASE PLACE role=" .. (enemy and "target" or "caster") .. " cell=" .. tostring(cell))
 		return true
 	end
@@ -433,7 +433,7 @@ script SkillShowcaseUILogic extends Logic
 			self:RenderMonsterDetails()
 		end
 		self:RenderList() self:RenderControls()
-		self:Label("/Playback", "배치 준비 · 왼쪽 두 열에 시전자, 오른쪽 두 열에 표적 배치 → 스킬 사용")
+		self:Label("/Playback", self:S("placement_hint"))
 		log("DE-SHOWCASE SELECT key=" .. tostring(entry.sourceSkillKey or "") .. " tier=" .. tostring(entry.jobLine or "") .. " clips=" .. tostring(#self.Clips))
 	end
 
@@ -456,7 +456,7 @@ script SkillShowcaseUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RenderControls()
-		self:Label("/Play", "스킬 사용")
+		self:Label("/Play", self:S("cast_skill"))
 		self:Label("/Repeat", self:S(self.CycleMode == 1 and "repeat_on" or "repeat"))
 		self:Label("/Cycle", self:S(self.CycleMode == 2 and "cycle_on" or "cycle"))
 		local clip = (self.Clips or {})[self.ClipIndex]

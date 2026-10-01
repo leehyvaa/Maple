@@ -283,12 +283,18 @@ script CombatStatusLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void ApplyStatus(table source, table targetIn, table effect, table cues, integer tick, integer basisPoints)
 		-- Preserve an event's battle lifetime when a combat skill reapplies the same status.
+		-- Cache session catalog reads only for this invocation; do not evaluate unused branches.
+		local invocationRules1 = {}
+		local function readInvocationRule1(key)
+			if invocationRules1[key] == nil then invocationRules1[key] = _CombatRuntimeCatalogLogic:GetInteger(key) end
+			return invocationRules1[key]
+		end
 		local target = targetIn
 		local duration = _CombatFormulaLogic:ReduceStatusDuration(effect.durationTicks, target)
 			if effect.statusId == "SLOW" then
 				for _, state in ipairs(target.monsterPassives or {}) do
 					if state.p.passive == "LOW_SLOW_RESIST" then
-						if target.hp <= target.maxHp * ((state.p.thresholdBp or _CombatRuntimeCatalogLogic:GetInteger("GHOST_WALK_DEFAULT_THRESHOLD_BP")) / 10000) then
+						if target.hp <= target.maxHp * ((state.p.thresholdBp or readInvocationRule1("GHOST_WALK_DEFAULT_THRESHOLD_BP")) / 10000) then
 							duration=math.max(1,math.floor(duration*(10000-state.p.valueBp)/10000))
 						end
 						break

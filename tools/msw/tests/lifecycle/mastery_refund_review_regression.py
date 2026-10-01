@@ -151,7 +151,7 @@ class MasteryRefundReview(unittest.TestCase):
         self.h.load_class('SkillLoadoutUILogic', {'MasteryRefundConfirmation'})
         self.lua.execute('''
             rules.skillAliases={slot={MONSTER_OLD='monster'},unique={SK_UNIQUE_01='unique_guard_stance'}}
-            local p=_SkillProjectionDomainLogic
+            local p=_SkillRulePresentationLogic
             assert(p:SameProjectedSkill(rules,'SK_UNIQUE_01','unique_guard_stance'))
             assert(p:SameProjectedSkill(rules,'MONSTER_OLD','monster'))
             assert(not p:SameProjectedSkill(rules,'unique_v2_vitality_s1','unique_v2_vitality_s2'))

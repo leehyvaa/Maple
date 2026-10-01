@@ -436,6 +436,183 @@ class SharedSkillArchitecture(unittest.TestCase):
         self.assertNotIn('shot.skill=',text)
         self.assertIn('runtime:ForDeferred(ctx,event,',text)
 
+    def test_projectile_launch_owns_skill_tags_and_impact_values(self):
+        self.h.lua.execute('''
+            fresh();a.modifiers={ambushDamageBp=1000,luckySkillEffectBp=3000}
+            local impact={kind='DAMAGE',damageType='PHYSICAL',coefficientBp=10000,ignoreHitIFrame=true}
+            local skill={id='LAUNCHED',tags={'AMBUSH'},effect=impact};a.resolvingSkill=skill
+            local flights={}
+            _HeadlessCombatEffectLogic:ApplyEffect({source=a,target=b,effect={kind='SPAWN_PROJECTILE',speedMilliPerTick=100,impact=impact},units=units,projectiles=flights,cues=cues,tick=1,rng=rng})
+            skill.tags[1]='LUCKY';impact.coefficientBp=30000;a.resolvingSkill={id='NEXT',tags={'LUCKY'}}
+            _HeadlessCombatEffectLogic:LandProjectiles(units,flights,cues,100,rng,{})
+            assert(b.hp==890 and a.damageDealt==110,b.hp)
+            assert(a.resolvingSkill.id=='NEXT' and #flights==0)
+        ''')
+
+    def test_projectile_error_consumes_queue_without_swapping_actor(self):
+        self.h.lua.execute('''
+            fresh();a.resolvingSkill={id='CURRENT'}
+            local flights={{sourceId=a.id,targetId=b.id,landingCell=b.cell,landingTick=1,skill={id='LAUNCHED'},impact={kind='DAMAGE'}}}
+            local original=_HeadlessCombatEffectLogic.ApplyEffect
+            _HeadlessCombatEffectLogic.ApplyEffect=function() assert(a.resolvingSkill.id=='CURRENT');error('INJECTED_IMPACT_FAILURE') end
+            local ok,reason=pcall(function() _HeadlessCombatEffectLogic:LandProjectiles(units,flights,cues,1,rng,{}) end)
+            _HeadlessCombatEffectLogic.ApplyEffect=original
+            assert(not ok and string.find(tostring(reason),'INJECTED_IMPACT_FAILURE',1,true))
+            assert(a.resolvingSkill.id=='CURRENT' and #flights==0)
+            assert(#security_error_logs==1 and string.find(security_error_logs[1],'PROJECTILE_IMPACT_FAILED',1,true))
+        ''')
+
+    def test_partial_projectile_failure_cannot_reapply_damage(self):
+        self.h.lua.execute('''
+            fresh();a.modifiers={ambushDamageBp=1000};a.resolvingSkill={id='NEXT'}
+            local damage={kind='DAMAGE',damageType='PHYSICAL',coefficientBp=10000,ignoreHitIFrame=true}
+            local flights={{sourceId=a.id,targetId=b.id,landingCell=b.cell,landingTick=1,skill={id='LAUNCHED',tags={'AMBUSH'}},impact={kind='SEQUENCE',effects={damage,damage}}}}
+            local previous=_HeadlessCombatHitPipelineLogic.ApplyDirectHit;local count=0
+            _HeadlessCombatHitPipelineLogic.ApplyDirectHit=function(self,source,target,effect,all,projectiles,output,tick,random,bp)
+                assert(source==a and a.resolvingSkill.id=='NEXT');count=count+1
+                if count==2 then error('SECOND_HIT_FAILURE') end
+                previous(self,source,target,effect,all,projectiles,output,tick,random,bp)
+            end
+            local ok=pcall(function() _HeadlessCombatEffectLogic:LandProjectiles(units,flights,cues,1,rng,{}) end)
+            _HeadlessCombatHitPipelineLogic.ApplyDirectHit=previous
+            assert(not ok and count==2 and b.hp==890 and #flights==0,b.hp)
+            _HeadlessCombatEffectLogic:LandProjectiles(units,flights,cues,2,rng,{})
+            assert(b.hp==890 and a.damageDealt==110 and a.resolvingSkill.id=='NEXT')
+        ''')
+
+    def test_projectile_basic_procs_use_launched_action_in_both_directions(self):
+        self.h.lua.execute('''
+            for _,basic in ipairs({true,false}) do
+                fresh();unique(a,'flurry',3)
+                local skill={id=basic and 'BASIC' or 'ACTIVE',effect={kind='DAMAGE',damageType='PHYSICAL',coefficientBp=10000,ignoreHitIFrame=true}}
+                _UniqueSkillEvolutionCombatLogic:BeginAction(a,skill,1);a.resolvingSkill=skill
+                local flights={}
+                _HeadlessCombatEffectLogic:ApplyEffect({source=a,target=b,effect={kind='SPAWN_PROJECTILE',speedMilliPerTick=100,impact=skill.effect},units=units,projectiles=flights,cues=cues,tick=1,rng=rng})
+                a.resolvingSkill={id=basic and 'ACTIVE' or 'BASIC'}
+                _HeadlessCombatEffectLogic:LandProjectiles(units,flights,cues,100,rng,{})
+                assert((a.evolution.hits or 0)==(basic and 1 or 0),a.evolution.hits)
+                assert(a.resolvingSkill.id==(basic and 'ACTIVE' or 'BASIC'))
+            end
+        ''')
+
+    def test_projectile_nested_effects_and_boss_cues_keep_launched_action(self):
+        self.h.lua.execute('''
+            fresh();values.MAX_REPEAT_COUNT=2;a.boss=true;a.modifiers={ambushDamageBp=1000};a.resolvingSkill={id='BASIC'}
+            local damage={kind='DAMAGE',damageType='PHYSICAL',coefficientBp=10000,ignoreHitIFrame=true}
+            local flights={{sourceId=a.id,targetId=b.id,landingCell=b.cell,landingTick=1,skill={id='BOSS_SKILL',tags={'AMBUSH'}},impact={kind='REPEAT',count=2,effect=damage}}}
+            _HeadlessCombatEffectLogic:LandProjectiles(units,flights,cues,1,rng,{})
+            assert(b.hp==780 and a.resolvingSkill.id=='BASIC',b.hp)
+            local seen=0
+            for _,cue in ipairs(cues) do if cue.type=='DAMAGE' then assert(cue.bossImpact==true);seen=seen+1 end end
+            assert(seen==2)
+        ''')
+
+    def test_projectile_path_cannot_assign_actor_current_skill(self):
+        import re
+        text=(fixture.fixture.ROOT/'RootDesk/MyDesk/Combat/Domain/HeadlessCombatEffectLogic.mlua').read_text(encoding='utf-8-sig')
+        self.assertIsNone(re.search(r'source\.resolvingSkill\s*=',text))
+
+    def test_metadata_less_projectile_reflection_does_not_borrow_current_basic_arm(self):
+        self.h.lua.execute('''
+            fresh();a.resolvingSkill=a.basicSkill
+            a.v2Arms.CRITICAL_BASIC={id='CRIT',charges=1,expireTick=100,forcedCriticalBp=12000}
+            b.v2Arms.PROJECTILE_REFLECT={id='REFLECT',charges=1,expireTick=100,rateBp=2000,capAttackBp=5000}
+            _MonsterSkillV2PassiveLogic:ReflectProjectile(a,b,{impact={kind='DAMAGE',damageType='PHYSICAL',coefficientBp=10000}},units,cues,1,rng)
+            assert(a.hp==980 and a.v2Arms.CRITICAL_BASIC.charges==1,a.hp)
+        ''')
+
+    def test_unique_queue_failure_preserves_future_and_unattempted_due_events(self):
+        self.h.lua.execute('''
+            fresh();unique(a,'resonance',3)
+            local function event(root,tick) return {tick=tick,targetId=b.id,eventKind='ECHO',attack=10,magic=20,coefficientBp=1000,damageType='PHYSICAL',element='',rootActionId=root} end
+            local beforeFuture,fail,afterFuture,due=event('BEFORE',100),event('FAIL',1),event('AFTER',101),event('DUE',1)
+            a.evolution.events={beforeFuture,fail,afterFuture,due}
+            local ctx=_UniqueSkillEvolutionCombatLogic:Context(a,units,cues,1,rng)
+            local runtime={};for k,v in pairs(_UniqueSkillEvolutionCombatLogic:GetBehaviorPorts()) do runtime[k]=v end
+            local child=event('CHILD',1);local attempts={}
+            runtime.Damage=function(self,shot,target)
+                table.insert(attempts,shot.rootActionId)
+                if shot.rootActionId=='FAIL' then table.insert(a.evolution.events,child);error('INJECTED_QUEUE_FAILURE') end
+                return 1
+            end
+            local ok=pcall(function() _UniqueSkillTimelineEffectLogic:TickSchedules(runtime,ctx) end)
+            assert(not ok and #attempts==1 and #a.evolution.events==4)
+            assert(a.evolution.events[1]==beforeFuture and a.evolution.events[2]==child and a.evolution.events[3]==afterFuture and a.evolution.events[4]==due)
+            _UniqueSkillTimelineEffectLogic:TickSchedules(runtime,ctx)
+            assert(#attempts==3 and attempts[2]=='CHILD' and attempts[3]=='DUE')
+            assert(#a.evolution.events==2 and a.evolution.events[1]==beforeFuture and a.evolution.events[2]==afterFuture)
+        ''')
+
+    def test_monster_queue_failure_preserves_due_tail_future_and_new_child(self):
+        self.h.lua.execute('''
+            fresh()
+            local function job(id,tick) return {id=id,root=id,targetId=b.id,cell=b.cell,tick=tick,rule={damageType='PHYSICAL'},op={op='DIRECT_DAMAGE',bp=10000}} end
+            local fail,due,future,child=job('FAIL',1),job('DUE',1),job('FUTURE',100),job('CHILD',1)
+            a.v2Jobs={fail,due,future}
+            local previous=_MonsterSkillV2EffectLogic.Apply;local attempts={}
+            _MonsterSkillV2EffectLogic.Apply=function(self,ctx,target,op)
+                table.insert(attempts,ctx.id)
+                if ctx.id=='FAIL' then table.insert(a.v2Jobs,child);error('INJECTED_MONSTER_QUEUE_FAILURE') end
+            end
+            local ok=pcall(function() _MonsterSkillV2CombatLogic:Tick(units,{},cues,1,rng) end)
+            assert(not ok and #a.v2Jobs==3 and a.v2Jobs[1]==future and a.v2Jobs[2]==child and a.v2Jobs[3]==due)
+            _MonsterSkillV2CombatLogic:Tick(units,{},cues,1,rng)
+            _MonsterSkillV2EffectLogic.Apply=previous
+            assert(#attempts==3 and attempts[2]=='CHILD' and attempts[3]=='DUE' and #a.v2Jobs==1 and a.v2Jobs[1]==future)
+        ''')
+
+    def test_failed_field_pulse_keeps_lifespan_and_unprocessed_fields(self):
+        self.h.lua.execute('''
+            fresh();unique(a,'ignition',3)
+            local first={cell=b.cell,expire=100,nextTick=1,magic=25,rootActionId='FIRST'}
+            local second={cell=b.cell,expire=100,nextTick=2,magic=25,rootActionId='SECOND'}
+            a.evolution.fields={first,second}
+            local ctx=_UniqueSkillEvolutionCombatLogic:Context(a,units,cues,1,rng)
+            local runtime={};for k,v in pairs(_UniqueSkillEvolutionCombatLogic:GetBehaviorPorts()) do runtime[k]=v end
+            local calls=0;runtime.Damage=function() calls=calls+1;error('INJECTED_FIELD_FAILURE') end
+            local ok=pcall(function() _UniqueSkillTimelineEffectLogic:TickFieldsAndLinks(runtime,ctx) end)
+            assert(not ok and calls==1 and #a.evolution.fields==2 and a.evolution.fields[1]==first and a.evolution.fields[2]==second)
+            assert(first.nextTick>ctx.tick and second.nextTick==2)
+            runtime.Damage=function() calls=calls+1;return 1 end
+            _UniqueSkillTimelineEffectLogic:TickFieldsAndLinks(runtime,ctx)
+            assert(calls==1 and #a.evolution.fields==2)
+        ''')
+
+    def test_failed_final_field_pulse_is_consumed_without_removing_other_fields(self):
+        self.h.lua.execute('''
+            fresh();unique(a,'ignition',3)
+            local first={cell=b.cell,expire=1,nextTick=1,magic=25,rootActionId='FIRST'}
+            local future={cell=b.cell,expire=100,nextTick=100,magic=25,rootActionId='FUTURE'}
+            a.evolution.fields={first,future}
+            local ctx=_UniqueSkillEvolutionCombatLogic:Context(a,units,cues,1,rng)
+            local runtime={};for k,v in pairs(_UniqueSkillEvolutionCombatLogic:GetBehaviorPorts()) do runtime[k]=v end
+            runtime.Damage=function() error('INJECTED_FINAL_FIELD_FAILURE') end
+            local ok=pcall(function() _UniqueSkillTimelineEffectLogic:TickFieldsAndLinks(runtime,ctx) end)
+            assert(not ok and #a.evolution.fields==1 and a.evolution.fields[1]==future)
+        ''')
+
+    def test_legacy_unique_damage_preserves_actor_on_failure_and_uses_explicit_action(self):
+        self.h.lua.execute('''
+            fresh();a.resolvingSkill={id='CURRENT',tags={'LUCKY'}};a.modifiers={luckySkillEffectBp=3000}
+            a.uniqueSkillId='LEGACY';a.uniqueCombatRule={kind='DAMAGE',targets=1,hits=1,percent=100,damageType='PHYSICAL'}
+            local ctx={units=units,projectiles={},cues=cues,tick=1,rng=rng,coverage={}}
+            local previous=_HeadlessCombatEffectLogic.ApplyEffect
+            _HeadlessCombatEffectLogic.ApplyEffect=function(self,cast)
+                assert(a.resolvingSkill.id=='CURRENT' and cast.effect.actionSkill.id=='LEGACY' and #cast.effect.actionSkill.tags==0)
+                error('INJECTED_LEGACY_FAILURE')
+            end
+            local ok=pcall(function() _PlacementCombatManaLogic:ExecuteDamage(ctx,a,b,a.uniqueCombatRule) end)
+            _HeadlessCombatEffectLogic.ApplyEffect=previous
+            assert(not ok and a.resolvingSkill.id=='CURRENT' and b.hp==1000)
+            _PlacementCombatManaLogic:ExecuteDamage(ctx,a,b,a.uniqueCombatRule)
+            assert(b.hp==900 and a.damageDealt==100 and a.resolvingSkill.id=='CURRENT',b.hp)
+        ''')
+
+    def test_legacy_unique_path_cannot_temporarily_assign_actor_current_skill(self):
+        import re
+        text=(fixture.fixture.ROOT/'RootDesk/MyDesk/Combat/Domain/PlacementCombatManaLogic.mlua').read_text(encoding='utf-8-sig')
+        self.assertIsNone(re.search(r'unit\.resolvingSkill\s*=',text))
+
     def test_remaining_behavior_phases_are_registered(self):
         self.h.lua.execute('''
             for kind,_ in pairs(_SkillEffectSchemaLogic.passives) do

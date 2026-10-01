@@ -50,7 +50,7 @@ view:Apply()
 assert(view.Confirming and view.PendingId=="" and view:Find("Detail").TextGUIRendererComponent.Text==preserved,
  "same fifth-stage review submitted a mutation or lost preservation text")
 view:SelectStone(3)
-local refund=_SkillProjectionDomainLogic:MasteryRefundAmountText(10,true)
+local refund=_SkillRulePresentationLogic:MasteryRefundAmountText(10,true)
 assert(view:MasteryRefundConfirmation()~=preserved
  and string.find(view:MasteryRefundConfirmation(),refund,1,true),"different fifth-stage refund missing")
 view:Apply()

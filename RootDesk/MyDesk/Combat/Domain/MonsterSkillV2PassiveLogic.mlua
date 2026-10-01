@@ -67,6 +67,8 @@ script MonsterSkillV2PassiveLogic extends Logic
 				forcedCriticalBp=(p.v2 or {}).forcedCriticalBp,v2BasicHit=rule.basicHits == true}
 		end
 		effect.v2LaunchOrigin=projectile.launchOrigin
+		effect.actionSkill=projectile.skill or {}
+		effect.originSkill=_CombatDamageCalculationLogic:CaptureSkillMetadata(effect.actionSkill)
 		effect=self:ModifyEffect(source,effect,tick)
 		local result=_CombatDamageCalculationLogic:ResolveDamageKindModifiers(source,target,effect,rng,10000)
 		self:ApplyDamageRates(source,target,effect,result,tick)
@@ -120,8 +122,8 @@ script MonsterSkillV2PassiveLogic extends Logic
 			result.amount=result.amount+math.floor(bonus) mark.remainingCap=mark.remainingCap-bonus
 			if mark.remainingCap<=0 then _CombatSkillEffectStateLogic:EndStatus(target,mark,cues,tick,"CONSUMED") end
 		end
-		local action=effect.rootActionId or tostring(tick)..":"..tostring((source.resolvingSkill or {}).id)
-		local ultimate=_SkillPlacementPolicyLogic:PlacementGrade(source.resolvingSkill) == "ULTIMATE"
+		local action=effect.rootActionId or tostring(tick)..":"..tostring((_CombatDamageCalculationLogic:GetActionSkill(source,effect)).id)
+		local ultimate=_SkillPlacementPolicyLogic:PlacementGrade(_CombatDamageCalculationLogic:GetActionSkill(source,effect)) == "ULTIMATE"
 		if skillHit and direct and not ultimate then
 			local power=(_CombatStatusLogic:Bucket(source,"ARM") or {}).NEXT_ACTIVE
 			if power ~= nil and tick<power.expireTick and (power.charges>0 or power.usedRoot == action) then

@@ -9,8 +9,8 @@ end
 assert(ready,"management owner/load missing")
 local rules=_ExpeditionMaintenanceUILogic.Snapshot.skillRules
 local base="unique_v2_frost"
-assert(_SkillProjectionDomainLogic:SameProjectedSkillAtLevels(rules,base,4,base.."_s4",4),"same stage alias mismatch")
-assert(not _SkillProjectionDomainLogic:SameProjectedSkillAtLevels(rules,base,2,base,4),"different inherited levels collapsed")
+assert(_SkillRulePresentationLogic:SameProjectedSkillAtLevels(rules,base,4,base.."_s4",4),"same stage alias mismatch")
+assert(not _SkillRulePresentationLogic:SameProjectedSkillAtLevels(rules,base,2,base,4),"different inherited levels collapsed")
 local payload=_HttpService:JSONEncode({characterId="stage-preview-".._UtilLogic:NewGuid(),
  offerId="stage-preview-".._UtilLogic:NewGuid(),inheritedSkillId=base,inheritedSkillLevel=4,
  skillSlots={slot1=base,slot2="",slot3="",slot4="",slot5=""},
@@ -37,7 +37,7 @@ v:Submit("slot1")
 assert(v.PendingRequestId=="" and v.SkillConfirmPopup.Enable and v.SkillPopupMode=="REPLACE","replacement confirmation was skipped")
 assert(string.find(v.SkillConfirmMessage.Text,oldName,1,true)
  and string.find(v.SkillConfirmMessage.Text,newName,1,true),"confirmation did not distinguish stage names")
-local expected=_SkillProjectionDomainLogic:MasteryRefundAmountText(10,true)
+local expected=_SkillRulePresentationLogic:MasteryRefundAmountText(10,true)
 assert(string.find(v.SkillConfirmMessage.Text,expected,1,true),"actual replacement refund preview missing")
 assert(not string.find(v.SkillConfirmMessage.Text,_PresentationCopyCatalogLogic:Text("ui.skillmastery.same_skill"),1,true),"different stage claims mastery preserved")
 v:CloseSkillConfirmPopup()

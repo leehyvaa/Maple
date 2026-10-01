@@ -154,7 +154,7 @@ script HeadlessCombatDamageResolutionLogic extends Logic
 			amount = remaining,
 			absorbed = result.absorbed,
 			critical = result.critical,
-			bossImpact = _HeadlessCombatResultLogic:IsBossPatternImpact(source),
+			bossImpact = _HeadlessCombatResultLogic:IsBossPatternImpactFor(source,effect),
 			remainingHp = target.hp,
 			pierceIndex = effect.pierceIndex,
 			pierceCount = effect.pierceCount,
@@ -164,7 +164,7 @@ script HeadlessCombatDamageResolutionLogic extends Logic
 				_CombatManaStateLogic:OnDamage(source, target, remaining, cues, tick)
 			end
 			if remaining > 0 then
-				local action = source.resolvingSkill or {}
+				local action = _CombatDamageCalculationLogic:GetActionSkill(source,effect)
 				local root = action.evolutionRoot or source.id..":"..tostring(tick)..":"..tostring(action.id or "")
 				target.evolutionManaRoots = target.evolutionManaRoots or {}
 				target.evolutionManaRoots[root] = true

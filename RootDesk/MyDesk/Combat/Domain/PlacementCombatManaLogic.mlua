@@ -188,8 +188,7 @@ script PlacementCombatManaLogic extends Logic
 				end
 			end
 		end
-		local previous = unit.resolvingSkill
-		unit.resolvingSkill = { id = unit.uniqueSkillId, tags = {} }
+		local action={id=unit.uniqueSkillId,tags={}}
 		for index = 1, math.min(rule.targets or 1, #targets) do
 			local lastHit = targets[index].lastHitTick or -1000000
 			if _SharedBossCombatPolicyLogic ~= nil then
@@ -200,12 +199,11 @@ script PlacementCombatManaLogic extends Logic
 				if targets[index].hp > 0 and (hit == 1 or not blocked) then
 					_HeadlessCombatEffectLogic:ApplyEffect({ source = unit, target = targets[index],
 						effect = { kind = "DAMAGE", damageType = rule.damageType, element = "", coefficientBp = rule.percent * 100,
-							ignoreHitIFrame = hit > 1 }, units = ctx.units, projectiles = ctx.projectiles,
+							ignoreHitIFrame = hit > 1,actionSkill=action }, units = ctx.units, projectiles = ctx.projectiles,
 						cues = ctx.cues, tick = ctx.tick, rng = ctx.rng, coverage = ctx.coverage, depth = 1 })
 				end
 			end
 		end
-		unit.resolvingSkill = previous
 	end
 
 	@ExecSpace("ServerOnly")

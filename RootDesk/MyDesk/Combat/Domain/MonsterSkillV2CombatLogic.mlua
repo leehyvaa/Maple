@@ -70,7 +70,7 @@ script MonsterSkillV2CombatLogic extends Logic
 		source.v2LastCast=key
 		local ctx={source=source,units=context.units,cues=context.cues,tick=tick,rng=context.rng,
 			projectiles=context.projectiles or {},id=context.effect.skillId,rule=rule,root=source.id..":"..key,impactId=context.effect.basicAttackId,
-			skill=_CombatDamageCalculationLogic:CaptureSkillMetadata(context.effect.originSkill or source.resolvingSkill)}
+			skill=_CombatDamageCalculationLogic:CaptureSkillMetadata(context.effect.originSkill or _CombatDamageCalculationLogic:GetActionSkill(source,context.effect)),actionSkill=context.effect.actionSkill}
 		ctx.origin=context.effect.v2LaunchOrigin or {cell=source.cell,gridQ=source.gridQ,gridR=source.gridR,rangeCells=source.rangeCells,positionMilli=source.positionMilli}
 		for _, op in ipairs(rule.ops or {}) do
 			if op.op == "MOVE" then _MonsterSkillV2SpatialLogic:Move(ctx,target,op) end
@@ -135,14 +135,9 @@ script MonsterSkillV2CombatLogic extends Logic
 			local due,pending={},{}
 			for _,job in ipairs(unit.v2Jobs or {}) do table.insert(job.tick<=tick and due or pending,job) end
 			unit.v2Jobs=pending
-			for _,job in ipairs(due) do
-				local target=_CombatUnitLookupLogic:GetUnitById(units,job.targetId)
-				if target ~= nil then
-					local ctx={source=unit,units=units,projectiles=projectiles,cues=cues,tick=tick,rng=rng,
-						id=job.id,root=job.root,rule=job.rule,jobCell=job.cell}
-					ctx=_CombatDamageCalculationLogic:BuildDeferredContext(ctx,job,"",nil)
-					_MonsterSkillV2EffectLogic:Apply(ctx,target,job.op)
-				end
+			local ports={sourceId=unit.id,Execute=function(job) self:ExecuteJob(unit,job,units,projectiles,cues,tick,rng) end}
+			for index,job in ipairs(due) do
+				_CombatSkillPrimitiveLogic:RunQueuedItem(unit,"v2Jobs",due,index,ports)
 			end
 		end
 		-- Inclusive final pulses run before marks expire, regardless of source/target array order.
@@ -151,5 +146,16 @@ script MonsterSkillV2CombatLogic extends Logic
 			_CombatStatusLogic:Expire(unit,"MARK",cues,tick)
 			_MonsterSkillV2PassiveLogic:Tick(unit,units,cues,tick,rng)
 		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ExecuteJob(table unit, table job, table units, table projectiles, table cues, integer tick, table rng)
+		-- One job executes through the same interpreter after detaching this tick's due batch.
+		local target=_CombatUnitLookupLogic:GetUnitById(units,job.targetId)
+		if target==nil then return end
+		local ctx={source=unit,units=units,projectiles=projectiles,cues=cues,tick=tick,rng=rng,
+			id=job.id,root=job.root,rule=job.rule,jobCell=job.cell}
+		ctx=_CombatDamageCalculationLogic:BuildDeferredContext(ctx,job,"",nil)
+		_MonsterSkillV2EffectLogic:Apply(ctx,target,job.op)
 	end
 end

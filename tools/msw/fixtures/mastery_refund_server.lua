@@ -32,7 +32,7 @@ local changed = _GrowthChoiceLogic:ResolveSkillChoice(character,"change",new,"sl
 assert(changed.ok and not changed.masteryPreserved and changed.masteryRefundStones==10,"change refund")
 assert(character.skillSlotMetadata.slot1.masteryLevel==1 and character.skillSlotMetadata.slot1.masteryExp==0,"change reset")
 local rules = _SkillProjectionDomainLogic:BuildClientRuleSnapshot()
-assert(_SkillProjectionDomainLogic:PreviewMasteryRefundStones(rules,7,90)==10,"preview")
+assert(_SkillRulePresentationLogic:PreviewMasteryRefundStones(rules,7,90)==10,"preview")
 local response = _SkillProjectionDomainLogic:AttachMasteryRefundResult('{"inventory":{"stackables":{"mastery_stone":10}}}',changed)
 assert(_HttpService:JSONDecode(response).masteryRefund.stones==10,"feedback")
 log("MASTERY_REFUND_SERVER_PASS same=7/90 refundSame=0 refundChange=10 new=1/0 response=10 detached=true")

@@ -24,7 +24,7 @@ script UniqueSkillEffectPolicyLogic extends Logic
 	method boolean ConsumeBasicProc(table source, table state, table target, table effect, integer tick)
 		-- Integer on-hit effects accrue deterministic efficiency credit per primary hit.
 		if effect.evolutionDerived or effect.monsterDerived then return false end
-		local skill=source.resolvingSkill or {}
+		local skill=_CombatActionMetadataPolicyLogic:GetActionSkill(source,effect)
 		if effect.v2BasicHit ~= true and (skill.id == nil or skill.id ~= (source.basicSkill or {}).id) then return false end
 		local key=effect.rootActionId or skill.evolutionRoot or source.id..":"..tostring(tick)..":"..tostring(skill.id)
 		if effect.v2BasicHit then key=key..":"..target.id..":"..tostring(effect.v2HitIndex or 1) end
@@ -47,7 +47,7 @@ script UniqueSkillEffectPolicyLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void ModifyDamage(table source, table effect)
 		-- Apply each frozen action bonus once, then the shared weaken modifier once.
-		local skill = source.resolvingSkill
+		local skill = _CombatActionMetadataPolicyLogic:GetActionSkill(source,effect)
 		if effect.evolutionDerived ~= true and skill ~= nil then
 			for _, state in ipairs(self:States(source)) do
 				local action = skill.evolutionActions ~= nil and skill.evolutionActions[state.rule.stageSkillId] or skill

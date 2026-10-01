@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const {validateContractSchema}=require('./lib/skill_effect_schema_contract.cjs');
+const {parseGenerationArgs,finalizeOutputs}=require('./dataset_generation_support.cjs');
 const root = path.resolve(__dirname, '../../..');
 const schemaPath = path.join(root, 'schemas/skill_effect_contract.json');
 const outputPath = path.join(root, 'RootDesk/MyDesk/Skill/Policy/SkillEffectSchemaLogic.mlua');
@@ -21,8 +22,8 @@ function check() {
 }
 module.exports = {render, check, schemaPath};
 if (require.main === module) {
-  if (process.argv.includes('--publish')) fs.writeFileSync(outputPath,render());
-  else check();
+  const mode=process.argv.length===2 ? {mode:'check',stagingDir:null}
+    : parseGenerationArgs(process.argv.slice(2),{rootDir:root,liveDir:path.dirname(outputPath)});
   const {readExecutionContract,validateUniqueParameters}=require('./lib/skill_effect_contract.cjs');
   const {readCsv}=require('./dataset_generation_support.cjs');
   const contract=readExecutionContract();
@@ -32,5 +33,7 @@ if (require.main === module) {
     validateUniqueParameters(parameters,row.behaviorKey||row.familyId,row.stageSkillId,contract,row.activationMode);
     if((parameters.openingMp||0)>0 && (Number(row.stage)!==5 || row.activationMode==='PASSIVE'))throw Error(`${row.stageSkillId}: parameters.openingMp CAPSTONE_ACTIVE_REQUIRED`);
   }
+  finalizeOutputs({mode,liveDir:path.dirname(outputPath),
+    outputs:new Map([[path.basename(outputPath),render()]]),label:'skill-effect-schema'});
   console.log(`Skill effect schema projection OK; unique skills ${rows.length} validated`);
 }
