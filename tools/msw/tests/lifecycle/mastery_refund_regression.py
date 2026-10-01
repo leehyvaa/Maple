@@ -18,6 +18,7 @@ class MasteryRefundRegression(unittest.TestCase):
         self.h.load_class('SkillCatalogCodecLogic', {'CopyValue'})
         self.h.load_class('SkillDefinitionCatalogLogic', {'CanonicalUniqueSkillIdAtLevel', 'CanonicalUniqueSkillId',
             'CanonicalSkillId', 'GetUniqueSkill', 'GetSkill'})
+        self.h.load_class("SkillRulePresentationLogic")
         self.h.load_class('SkillProjectionDomainLogic', {'PreviewMasteryRefundStones', 'AttachMasteryRefundResult',
             'MasteryRefundPolicyText', 'MasteryRefundAmountText', 'ProjectedSkillId', 'SameProjectedSkill', 'SameProjectedSkillAtLevels'})
         folder = ROOT / 'RootDesk/MyDesk/Data/Catalogs'
@@ -66,13 +67,13 @@ class MasteryRefundRegression(unittest.TestCase):
                 assert(_SkillMasteryProgressPolicyLogic:ComputeSwapRefundStones(lv,0)==expected[lv])
                 for _,xp in ipairs({0,1,90,99,199,200,399,400}) do
                     assert(_SkillMasteryProgressPolicyLogic:ComputeSwapRefundStones(lv,xp)
-                        ==_SkillProjectionDomainLogic:PreviewMasteryRefundStones(rules,lv,xp))
+                        ==_SkillRulePresentationLogic:PreviewMasteryRefundStones(rules,lv,xp))
                 end
             end
             values.MASTERY_SWAP_REFUND_BP=2500 values.MASTERY_STONE_EXP=200
             rules.masterySwapRefundBp=2500 rules.masteryStoneExp=200
             assert(_SkillMasteryProgressPolicyLogic:ComputeSwapRefundStones(7,90)==2)
-            assert(_SkillProjectionDomainLogic:PreviewMasteryRefundStones(rules,7,90)==2)
+            assert(_SkillRulePresentationLogic:PreviewMasteryRefundStones(rules,7,90)==2)
             local maxed=_SkillMasteryProgressPolicyLogic:AdvanceMastery(1,0,6200)
             assert(maxed.level==10 and maxed.exp==0 and maxed.wasted==90)
         ''')
@@ -133,11 +134,11 @@ class MasteryRefundRegression(unittest.TestCase):
                 'Text': lambda _, key, locale=locale: self.copy[key][locale]})
             self.lua.execute('''
                 rules.masterySwapRefundBp=3750 rules.masteryStoneExp=200
-                local text=_SkillProjectionDomainLogic:MasteryRefundPolicyText(rules)
+                local text=_SkillRulePresentationLogic:MasteryRefundPolicyText(rules)
                 assert(string.find(text,'37.5%%') and string.find(text,'200'))
                 assert(not string.find(text,'{',1,true))
-                assert(string.find(_SkillProjectionDomainLogic:MasteryRefundAmountText(10,true),'10'))
-                assert(string.find(_SkillProjectionDomainLogic:MasteryRefundAmountText(10,false),'10'))
+                assert(string.find(_SkillRulePresentationLogic:MasteryRefundAmountText(10,true),'10'))
+                assert(string.find(_SkillRulePresentationLogic:MasteryRefundAmountText(10,false),'10'))
             ''')
 
     def test_loadout_distinguishes_replacement_same_unique_and_duplicate_book(self):

@@ -126,6 +126,26 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ForOffense(table ctx, table snapshot)
+		-- A generated hit owns its metadata and frozen offense without modifying the actor.
+		local scoped=self:ForState(ctx,ctx.state,ctx.skill)
+		scoped.offense=snapshot
+		return scoped
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CaptureDeferred(table ctx, table offense, table record)
+		-- Shared metadata authoring preserves effect-specific snapshot and timer policies.
+		return _CombatDamageCalculationLogic:CaptureDeferredMetadata(ctx,offense,record)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ForDeferred(table ctx, table record, string suffix, table fallbackOffense)
+		-- Shared reconstruction keeps actor/state/RNG live and isolates child execution metadata.
+		return _CombatDamageCalculationLogic:BuildDeferredContext(ctx,record,suffix,fallbackOffense)
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ExecutionContext(table ctx)
 		-- Legacy ad-hoc contexts are normalized once; an explicit instance never follows actor swaps.
 		if ctx.state~=nil then return ctx end
@@ -180,7 +200,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		if not source.alive or source.hp <= 0 or target == nil or not target.alive or target.hp <= 0 then return 0 end
 		local before = target.hp
 		local effect = {kind="DAMAGE",coefficientBp=coefficientBp,damageType=damageType,element=element,
-			flatDamage=flatDamage or 0,ignoreHitIFrame=true,evolutionDerived=true,
+			flatDamage=flatDamage or 0,ignoreHitIFrame=true,evolutionDerived=true,offenseSnapshot=ctx.offense,originSkill=_CombatDamageCalculationLogic:CaptureSkillMetadata(ctx.skill),
 			evolutionReflection=ctx.reflection == true, rootActionId=ctx.rootActionId or ctx.state.lastAction, skillId=ctx.state.rule.stageSkillId}
 		for key,value in pairs(ctx.effectOverride or {}) do effect[key]=value end
 		if _HeadlessCombatDamageResolutionLogic ~= nil then
@@ -436,7 +456,8 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		-- Freeze per-skill action metadata so inherited families cannot overwrite one another.
 		local actions = {}
 		for index, state in ipairs(self:States(unit)) do
-			local action = {id=skill.id, grade=skill.grade, kind=skill.kind, skillType=skill.skillType, effect=skill.effect}
+			local action = _CombatDamageCalculationLogic:CaptureSkillMetadata(skill)
+			action.effect=skill.effect
 			_UniqueSkillActionEffectLogic:BeginStateAction(self:GetBehaviorPorts(),unit,action,tick,state)
 			actions[state.rule.stageSkillId] = action
 			if index == 1 then
@@ -506,6 +527,9 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 			OnBasicHit=function(_,ctx,target,effect) self:OnBasicHit(ctx,target,effect) end,
 			Owned=function(_,ctx,target) return self:OwnedFor(ctx,target) end,
 			ForState=function(_,ctx,state,skill) return self:ForState(ctx,state,skill) end,
+			ForOffense=function(_,ctx,snapshot) return self:ForOffense(ctx,snapshot) end,
+			CaptureDeferred=function(_,ctx,offense,record) return self:CaptureDeferred(ctx,offense,record) end,
+			ForDeferred=function(_,ctx,record,suffix,fallback) return self:ForDeferred(ctx,record,suffix,fallback) end,
 			Pull=function(_,ctx,center) self:Pull(ctx,center) end,
 			RefreshDebuffs=function(_,target,units,tick) self:RefreshDebuffs(target,units,tick) end,
 			RefreshAllDebuffs=function(_,units,tick) self:RefreshAllDebuffs(units,tick) end,

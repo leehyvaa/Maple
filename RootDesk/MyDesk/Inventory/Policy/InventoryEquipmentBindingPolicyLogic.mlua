@@ -60,4 +60,49 @@ script InventoryEquipmentBindingPolicyLogic extends Logic
 	end
 
 
+	@ExecSpace("ServerOnly")
+	method void EnsureItemEngravingSockets(table item)
+		-- Repairs the three-socket shape and migrates the legacy single engraving without losing its value tier.
+		if item == nil or item.kind ~= "EQUIPMENT" then
+			return
+		end
+		if type(item.engravingSockets) ~= "table" then
+			item.engravingSockets = {}
+		end
+		for socketIndex = 1, 3 do
+			local socket = item.engravingSockets[socketIndex]
+			if type(socket) ~= "table" then
+				item.engravingSockets[socketIndex] = {
+					socketIndex = socketIndex, optionType = "", tier = "", value = 0, occupied = false
+				}
+			else
+				socket.socketIndex = socketIndex
+				socket.optionType = socket.optionType or ""
+				socket.tier = socket.tier or ""
+				socket.value = tonumber(socket.value) or 0
+				socket.occupied = (socket.occupied == true or (socket.optionType ~= "" and socket.tier ~= ""))
+					and socket.optionType ~= "" and socket.tier ~= ""
+			end
+		end
+		if item.engraving ~= nil then
+			local stat = string.upper(item.engraving.stat or "")
+			local opt = "STAT_" .. stat
+			local legacyTier = string.upper(item.engraving.tier or "")
+			local newTier = "T2"
+			if legacyTier == "HIGH" then
+				newTier = "T7"
+			elseif legacyTier == "MID" then
+				newTier = "T5"
+			end
+			if item.engravingSockets[1].occupied ~= true and _SkillGrowthRuleCatalogLogic:IsGrowthStat(string.lower(stat)) then
+				local val = _SkillEconomyCatalogLogic:ResolveValue(opt, newTier)
+				item.engravingSockets[1] = {
+					socketIndex = 1, optionType = opt, tier = newTier, value = val, occupied = true
+				}
+			end
+			item.engraving = nil
+		end
+	end
+
+
 end

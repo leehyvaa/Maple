@@ -392,7 +392,7 @@ script SkillChoiceUILogic extends Logic
 		if rule ~= nil then return rule.kind or "" end
 		local metadata = (self.CharacterSkillMastery or {})[slot] or {}
 		local unique = _UniqueSkillEvolutionCatalogLogic:Get(
-			_SkillProjectionDomainLogic:ProjectedSkillId(self.SkillRules, skillId), metadata.inheritedLevel or 1)
+			_SkillRulePresentationLogic:ProjectedSkillId(self.SkillRules, skillId), metadata.inheritedLevel or 1)
 		return unique ~= nil and (unique.activationMode == "PASSIVE" and "PASSIVE" or "ACTIVE") or ""
 	end
 
@@ -504,13 +504,13 @@ script SkillChoiceUILogic extends Logic
 			local newName = self:DisplaySkillName(self.PendingReplaceNewSkillId)
 			local msg = oldName .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.067") .. newName .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.068")
 			local incomingLevel = self.PendingReplaceNewSkillId == self.InheritedSkillId and (self._T.inheritedSkillLevel or 1) or 1
-			if _SkillProjectionDomainLogic:SameProjectedSkillAtLevels(self.SkillRules, self.PendingReplaceOldSkillId,
+			if _SkillRulePresentationLogic:SameProjectedSkillAtLevels(self.SkillRules, self.PendingReplaceOldSkillId,
 				mastery.inheritedLevel or 1, self.PendingReplaceNewSkillId, incomingLevel) then
 				msg = msg .. "\n" .. _PresentationCopyCatalogLogic:Text("ui.skillmastery.same_skill")
 			else
-				local stones = _SkillProjectionDomainLogic:PreviewMasteryRefundStones(self.SkillRules, mastery.level or 1, mastery.exp or 0)
-				msg = msg .. "\n" .. _SkillProjectionDomainLogic:MasteryRefundAmountText(stones, true)
-					.. "\n" .. _SkillProjectionDomainLogic:MasteryRefundPolicyText(self.SkillRules)
+				local stones = _SkillRulePresentationLogic:PreviewMasteryRefundStones(self.SkillRules, mastery.level or 1, mastery.exp or 0)
+				msg = msg .. "\n" .. _SkillRulePresentationLogic:MasteryRefundAmountText(stones, true)
+					.. "\n" .. _SkillRulePresentationLogic:MasteryRefundPolicyText(self.SkillRules)
 			end
 			if isvalid(self.SkillConfirmMessage) then
 				self.SkillConfirmMessage.Text = msg
@@ -1027,7 +1027,7 @@ script SkillChoiceUILogic extends Logic
 		local existingSkillId = self.CharacterSkillSlots ~= nil and (self.CharacterSkillSlots[slot] or "") or ""
 		local metadata = (self.CharacterSkillMastery or {})[slot] or {}
 		local incomingLevel = self.SelectedSkillId == self.InheritedSkillId and (self._T.inheritedSkillLevel or 1) or 1
-		if existingSkillId ~= "" and not _SkillProjectionDomainLogic:SameProjectedSkillAtLevels(self.SkillRules,
+		if existingSkillId ~= "" and not _SkillRulePresentationLogic:SameProjectedSkillAtLevels(self.SkillRules,
 			existingSkillId, metadata.inheritedLevel or 1, self.SelectedSkillId, incomingLevel) then
 			self:OpenReplaceConfirm(slot, existingSkillId, self.SelectedSkillId)
 			return
@@ -1237,7 +1237,7 @@ script SkillChoiceUILogic extends Logic
 			local refund = response ~= nil and response.masteryRefund or nil
 			if refund ~= nil and refund.duplicate ~= true then
 				local feedback = refund.preserved and _PresentationCopyCatalogLogic:Text("ui.skillmastery.same_skill")
-					or _SkillProjectionDomainLogic:MasteryRefundAmountText(refund.stones or 0, false)
+					or _SkillRulePresentationLogic:MasteryRefundAmountText(refund.stones or 0, false)
 				_ToastPresenterLogic:ShowText(feedback, {}, "INFO", "skill-refund-" .. tostring(envelope.clientActionId or ""), 3)
 			end
 		end

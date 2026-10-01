@@ -69,7 +69,8 @@ script MonsterSkillV2CombatLogic extends Logic
 		if (not source.alive or source.hp <= 0) and not context.effect.v2ProjectileImpact then return end
 		source.v2LastCast=key
 		local ctx={source=source,units=context.units,cues=context.cues,tick=tick,rng=context.rng,
-			projectiles=context.projectiles or {},id=context.effect.skillId,rule=rule,root=source.id..":"..key,impactId=context.effect.basicAttackId}
+			projectiles=context.projectiles or {},id=context.effect.skillId,rule=rule,root=source.id..":"..key,impactId=context.effect.basicAttackId,
+			skill=_CombatDamageCalculationLogic:CaptureSkillMetadata(context.effect.originSkill or source.resolvingSkill)}
 		ctx.origin=context.effect.v2LaunchOrigin or {cell=source.cell,gridQ=source.gridQ,gridR=source.gridR,rangeCells=source.rangeCells,positionMilli=source.positionMilli}
 		for _, op in ipairs(rule.ops or {}) do
 			if op.op == "MOVE" then _MonsterSkillV2SpatialLogic:Move(ctx,target,op) end
@@ -139,6 +140,7 @@ script MonsterSkillV2CombatLogic extends Logic
 				if target ~= nil then
 					local ctx={source=unit,units=units,projectiles=projectiles,cues=cues,tick=tick,rng=rng,
 						id=job.id,root=job.root,rule=job.rule,jobCell=job.cell}
+					ctx=_CombatDamageCalculationLogic:BuildDeferredContext(ctx,job,"",nil)
 					_MonsterSkillV2EffectLogic:Apply(ctx,target,job.op)
 				end
 			end

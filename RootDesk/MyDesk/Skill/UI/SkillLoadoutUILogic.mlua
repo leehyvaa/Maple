@@ -314,22 +314,22 @@ script SkillLoadoutUILogic extends Logic
 		if self.SelectedSlot == 6 then return "" end
 		local entry = self.Entries[self.SelectedSlot] or {}
 		local ownedUnique = _UniqueSkillEvolutionCatalogLogic:Get(self.SelectedSkillId, 1) ~= nil
-		if ownedUnique and _SkillProjectionDomainLogic:SameProjectedSkillAtLevels(self.Snapshot.skillRules,
+		if ownedUnique and _SkillRulePresentationLogic:SameProjectedSkillAtLevels(self.Snapshot.skillRules,
 			entry.skillId, entry.level or 1, self.SelectedSkillId, 1) then
 			return _PresentationCopyCatalogLogic:Text("ui.skillmastery.same_skill")
 		end
 		if not ownedUnique then
 			for _, id in pairs(self.Character ~= nil and self.Character.skillSlots or {}) do
-				if _SkillProjectionDomainLogic:SameProjectedSkill(self.Snapshot.skillRules, id, self.SelectedSkillId) then
+				if _SkillRulePresentationLogic:SameProjectedSkill(self.Snapshot.skillRules, id, self.SelectedSkillId) then
 					return _PresentationCopyCatalogLogic:Text("ui.skillmastery.duplicate_book")
 				end
 			end
 		end
 		local rules = self.Snapshot ~= nil and self.Snapshot.skillRules or {}
-		local stones = (entry.skillId or "") ~= "" and _SkillProjectionDomainLogic:PreviewMasteryRefundStones(
+		local stones = (entry.skillId or "") ~= "" and _SkillRulePresentationLogic:PreviewMasteryRefundStones(
 			rules, entry.masteryLevel or 1, entry.masteryExp or 0) or 0
-		return _SkillProjectionDomainLogic:MasteryRefundAmountText(stones, true)
-			.. "\n" .. _SkillProjectionDomainLogic:MasteryRefundPolicyText(rules)
+		return _SkillRulePresentationLogic:MasteryRefundAmountText(stones, true)
+			.. "\n" .. _SkillRulePresentationLogic:MasteryRefundPolicyText(rules)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -427,7 +427,7 @@ script SkillLoadoutUILogic extends Logic
 				local refund = response ~= nil and response.masteryRefund or nil
 				if refund ~= nil and refund.duplicate ~= true then
 					feedback = feedback .. "\n" .. (refund.preserved and _PresentationCopyCatalogLogic:Text("ui.skillmastery.same_skill")
-						or _SkillProjectionDomainLogic:MasteryRefundAmountText(refund.stones or 0, false))
+						or _SkillRulePresentationLogic:MasteryRefundAmountText(refund.stones or 0, false))
 				end
 				self:Status(feedback)
 				log("DE-UI SKILL_LOADOUT_SAVED character=" .. self.CharacterId)

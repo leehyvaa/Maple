@@ -1,6 +1,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
+const {validateContractSchema}=require('./lib/skill_effect_schema_contract.cjs');
 const root = path.resolve(__dirname, '../../..');
 const schemaPath = path.join(root, 'schemas/skill_effect_contract.json');
 const outputPath = path.join(root, 'RootDesk/MyDesk/Skill/Policy/SkillEffectSchemaLogic.mlua');
@@ -10,6 +11,7 @@ function lua(value) {
   return JSON.stringify(value);
 }
 function render(schema = JSON.parse(fs.readFileSync(schemaPath, 'utf8'))) {
+  validateContractSchema(schema);
   const lines = ['@Logic', 'script SkillEffectSchemaLogic extends Logic', '', '\t-- Generated from schemas/skill_effect_contract.json; edit the schema and run the generator.'];
   for (const key of ['root','operations','passives','statFields','unique']) lines.push(`\tproperty table ${key} = ${lua(schema[key])}`);
   return lines.join('\n') + '\nend\n';

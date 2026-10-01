@@ -1,0 +1,61 @@
+@Logic
+script SkillRulePresentationLogic extends Logic
+
+	method string ProjectedSkillId(table rules, string skillId)
+		-- Client-safe identity uses the same validated alias maps as the server catalog.
+		if skillId == nil or skillId == "" then return "" end
+		local aliases = rules ~= nil and rules.skillAliases or {}
+		return (aliases.slot or {})[skillId] or (aliases.unique or {})[skillId] or skillId
+	end
+
+	method boolean SameProjectedSkill(table rules, string firstId, string secondId)
+		-- Distinct unique stages stay distinct; only authored compatibility IDs are folded.
+		return firstId ~= nil and firstId ~= "" and secondId ~= nil and secondId ~= ""
+			and self:ProjectedSkillId(rules, firstId) == self:ProjectedSkillId(rules, secondId)
+	end
+
+	method boolean SameProjectedSkillAtLevels(table rules, string firstId, integer firstLevel, string secondId, integer secondLevel)
+		-- Compare projected aliases at their inherited stage without collapsing distinct stages of one legacy family.
+		if firstId == nil or firstId == "" or secondId == nil or secondId == "" then return false end
+		local first = self:ProjectedSkillId(rules, firstId)
+		local second = self:ProjectedSkillId(rules, secondId)
+		local firstRule = _UniqueSkillEvolutionCatalogLogic:Get(first, firstLevel)
+		local secondRule = _UniqueSkillEvolutionCatalogLogic:Get(second, secondLevel)
+		return (firstRule ~= nil and firstRule.stageSkillId or first)
+			== (secondRule ~= nil and secondRule.stageSkillId or second)
+	end
+
+	method integer PreviewMasteryRefundStones(table rules, integer level, integer exp)
+		-- Uses the projected authored curve; the server still computes and credits the final amount.
+		local invested = math.max(0, math.floor(exp or 0))
+		for _, step in ipairs(rules ~= nil and rules.masteryLevels or {}) do
+			if (step.level or 1) < level then invested += math.max(0, step.requiredExp or 0) end
+		end
+		local rate = math.max(0, math.floor(rules ~= nil and rules.masterySwapRefundBp or 0))
+		local stoneExp = math.max(1, math.floor(rules ~= nil and rules.masteryStoneExp or 1))
+		local scale = math.max(1, rules ~= nil and rules.probabilityBpScale or 10000)
+		return math.max(0, math.floor(math.floor(invested * rate / scale) / stoneExp))
+	end
+
+	@ExecSpace("ClientOnly")
+	method string MasteryRefundPolicyText(table rules)
+		-- Localized tokens follow the live refund ratio and stone experience instead of hard-coding half.
+		local rate = math.max(0, rules ~= nil and rules.masterySwapRefundBp or 0)
+		local scale = math.max(1, rules ~= nil and rules.probabilityBpScale or 10000)
+		local stoneExp = math.max(1, math.floor(rules ~= nil and rules.masteryStoneExp or 1))
+		local text = _PresentationCopyCatalogLogic:Text("ui.skillmastery.refund_notice")
+		text = string.gsub(text, "{refundPercent}", string.format("%g", rate * 100 / scale))
+		text = string.gsub(text, "{stoneExp}", tostring(stoneExp))
+		return text
+	end
+
+	@ExecSpace("ClientOnly")
+	method string MasteryRefundAmountText(integer stones, boolean preview)
+		-- Distinguishes a confirm-time estimate from stones actually credited by the server.
+		local text = _PresentationCopyCatalogLogic:Text(preview
+			and "ui.skillmastery.refund_preview" or "ui.skillmastery.refund_received")
+		text = string.gsub(text, "{count}", tostring(math.max(0, math.floor(stones or 0))))
+		return text
+	end
+
+end

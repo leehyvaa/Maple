@@ -1,0 +1,62 @@
+@Logic
+script CombatDropCueDomainLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void Attach(table run, table party, table battle, string battleKey, table beforeParty)
+		-- Adds cosmetic metadata to existing death cues without granting, rerolling, or changing combat RNG.
+		if battle == nil or battle.winner ~= "PARTY" or battleKey == "" then return end
+		local deathById, deaths = {}, {}
+		for _, cue in ipairs(battle.cues or {}) do
+			if string.upper(cue.type or "") == "DEATH" then deathById[cue.unitId] = cue end
+		end
+		-- Spawn order equals the headless unit order used by defeatedMonsterIds, even for identical monsters.
+		for _, cue in ipairs(battle.cues or {}) do
+			if string.upper(cue.type or "") == "SPAWN" and cue.team == "MONSTER"
+				and (cue.monsterId or "") ~= "" and deathById[cue.unitId] ~= nil then
+				local death = deathById[cue.unitId]
+				death.drops = nil
+				table.insert(deaths, death)
+			end
+		end
+		if #deaths == 0 then return end
+		local append = function(index, row)
+			local death = deaths[1 + ((index - 1) % #deaths)]
+			death.drops = death.drops or {}
+			table.insert(death.drops, row)
+		end
+		local before = beforeParty or {}
+		local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")
+		local authored = {}
+		_ManualProgressionCargoSupportLogic:AppendAuthoredMonsterDropsForBattle(authored, run, party, basisPoints, basisPoints, battleKey)
+		local authoredTotals = {}
+		for _, item in ipairs(authored) do
+			append(item.presentationSourceIndex or 1, {kind = item.kind, templateId = item.templateId, quantity = item.quantity})
+			authoredTotals[item.templateId] = (authoredTotals[item.templateId] or 0) + item.quantity
+		end
+		-- Common battle resources are awarded per node. Distribute their actual quantities across corpse positions.
+		for _, resourceId in ipairs(_ManualRewardSummaryDomainLogic:GetOrderedResourceIds()) do
+			local quantity = math.max(0, ((party.recoveredResources or {})[resourceId] or 0)
+				- ((before.recoveredResources or {})[resourceId] or 0))
+			for index = 1, #deaths do
+				local share = math.floor(quantity / #deaths) + (index <= quantity % #deaths and 1 or 0)
+				if share > 0 then append(index, {kind = "RESOURCE_ITEM", resourceId = resourceId, quantity = share}) end
+			end
+		end
+		-- Include grade-shared equipment already materialized in manual cargo, without duplicating authored items.
+		local extraIndex = 1
+		for _, row in ipairs(_ManualProgressionCargoSupportLogic:BuildRecoveredItemDeltaRows(before.recoveredItems, party.recoveredItems, false)) do
+			local authoredQuantity = authoredTotals[row.templateId] or 0
+			local represented = math.min(authoredQuantity, row.quantity)
+			authoredTotals[row.templateId] = authoredQuantity - represented
+			local quantity = row.quantity - represented
+			if quantity > 0 then
+				append(extraIndex, {kind = row.kind, templateId = row.templateId, quantity = quantity})
+				extraIndex += 1
+			end
+		end
+		local count = 0
+		for _, death in ipairs(deaths) do count += #(death.drops or {}) end
+		log("DE-DROP REPLAY_ATTACHED monsters=" .. tostring(#deaths) .. " icons=" .. tostring(count))
+	end
+
+end

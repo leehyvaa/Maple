@@ -5,9 +5,9 @@ script UniqueSkillTimelineEffectLogic extends Logic
 	method void Schedule(table runtime, table ctx, table target, number delay, number coefficient, string damageType, string element, string eventKind)
 		-- A bounded per-owner queue freezes offense and action identity at scheduling time.
 		local state=ctx.state
-		table.insert(state.events,{targetId=target.id,tick=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(delay),coefficientBp=coefficient,
-			damageType=damageType,element=element,eventKind=eventKind,attack=ctx.source.attack,magic=ctx.source.magic,
-			rootActionId=ctx.rootActionId or state.lastAction})
+		local event={targetId=target.id,tick=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(delay),coefficientBp=coefficient,
+			damageType=damageType,element=element,eventKind=eventKind}
+		table.insert(state.events,runtime:CaptureDeferred(ctx,{attack=ctx.source.attack,magic=ctx.source.magic},event))
 	end
 
 	@ExecSpace("ServerOnly")
@@ -36,6 +36,7 @@ script UniqueSkillTimelineEffectLogic extends Logic
 		local area=state.area
 		if area==nil then return end
 		local phases=self:GetAreaHandlers()[_UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(rule)] or {}
+		ctx=runtime:ForDeferred(ctx,area,"",{magic=area.magic})
 		if ctx.tick>=area.nextTick and ctx.tick<=area.expire then
 			area.nextTick=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(1)
 			if phases.Pull~=nil then phases.Pull(runtime,ctx) end
@@ -65,16 +66,8 @@ script UniqueSkillTimelineEffectLogic extends Logic
 			else
 				local target=_CombatUnitLookupLogic:GetUnitById(ctx.units,event.targetId)
 				if target~=nil and target.hp>0 and (event.eventKind~="REPLAY" or _CombatGridGeometryLogic:Distance(unit.cell,target.cell)<=(unit.rangeCells or 1)) then
-					local attack,magic=unit.attack,unit.magic
-					local previous={}
-					for key,value in pairs(event.offense or {}) do previous[key]=unit[key] unit[key]=value end
-					unit.attack,unit.magic=event.attack,event.magic ctx.rootActionId=event.rootActionId
-					if event.offense~=nil then unit.attack,unit.magic=event.offense.attack,event.offense.magic end
-					ctx.effectOverride=event.effect ctx.visualSkillId=event.visualSkillId
-					local damage=runtime:Damage(ctx,target,event.coefficientBp,event.damageType,event.element,0)
-					ctx.effectOverride=nil ctx.visualSkillId=nil
-					for key,_ in pairs(event.offense or {}) do unit[key]=previous[key] end
-					unit.attack,unit.magic=attack,magic
+					local shot=runtime:ForDeferred(ctx,event,"",{attack=event.attack,magic=event.magic})
+					local damage=runtime:Damage(shot,target,event.coefficientBp,event.damageType,event.element,0)
 					if event.eventKind=="ECHO" and damage>0 and p.chargeMax>0 and not state.chargeRoots[event.rootActionId] then
 						state.chargeRoots[event.rootActionId]=true state.charge=math.min(p.chargeMax,state.charge+1)
 					end
@@ -96,12 +89,9 @@ script UniqueSkillTimelineEffectLogic extends Logic
 		for _, field in ipairs(fields) do
 			if ctx.tick>=field.nextTick and ctx.tick<=field.expire then
 				field.nextTick=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(1)
-				local magic=ctx.source.magic ctx.source.magic=field.magic
-				ctx.rootActionId=(field.rootActionId or ctx.source.id)..":field:"..tostring(ctx.tick)
-				ctx.effectOverride={v2Dot=true}
-				for _, target in ipairs(runtime:Enemies(ctx,field.cell,p.radius,p.targets)) do runtime:Damage(ctx,target,p.fieldBp,"MAGICAL","FIRE",0) end
-				ctx.effectOverride=nil
-				ctx.source.magic=magic ctx.rootActionId=nil
+				local shot=runtime:ForDeferred(ctx,field,":field:"..tostring(ctx.tick),{magic=field.magic})
+				shot.effectOverride={v2Dot=true}
+				for _, target in ipairs(runtime:Enemies(shot,field.cell,p.radius,p.targets)) do runtime:Damage(shot,target,p.fieldBp,"MAGICAL","FIRE",0) end
 			end
 			if ctx.tick<field.expire then table.insert(state.fields,field) end
 		end
@@ -115,10 +105,8 @@ script UniqueSkillTimelineEffectLogic extends Logic
 			if #targets<2 then state.link=nil return end
 			if ctx.tick>=link.nextTick and ctx.tick<=link.expire then
 				link.nextTick=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(1)
-				local magic=ctx.source.magic ctx.source.magic=link.magic
-				ctx.rootActionId=(link.rootActionId or ctx.source.id)..":link:"..tostring(ctx.tick)
-				for _, target in ipairs(targets) do runtime:Damage(ctx,target,p.hitBp,"MAGICAL","WIND",0) end
-				ctx.source.magic=magic ctx.rootActionId=nil
+				local shot=runtime:ForDeferred(ctx,link,":link:"..tostring(ctx.tick),{magic=link.magic})
+				for _, target in ipairs(targets) do runtime:Damage(shot,target,p.hitBp,"MAGICAL","WIND",0) end
 			end
 			if ctx.tick>=link.expire then state.link=nil end
 		end
@@ -147,13 +135,11 @@ script UniqueSkillTimelineEffectLogic extends Logic
 		state.nextPulse=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(1)
 		if ctx.tick<=(state.regenUntil or 0) and p.regenHpBp>0 then runtime:Heal(ctx,state.baseHp*p.regenHpBp/10000) end
 		if ctx.tick<=(state.auraUntil or 0) and p.auraBp>0 then
-			local magic=unit.magic unit.magic=state.auraMagic
-			ctx.rootActionId=state.pulseRoot..":pulse:"..tostring(ctx.tick)
-			for _, target in ipairs(runtime:Enemies(ctx,unit.cell,p.radius,p.targets)) do
-				local actual=runtime:Damage(ctx,target,p.auraBp,"MAGICAL","",0)
-				runtime:Heal(ctx,actual*p.lifestealBp/10000)
+			local shot=runtime:ForDeferred(ctx,state.auraDamage or {skill=state.auraSkill,rootActionId=state.pulseRoot},":pulse:"..tostring(ctx.tick),{magic=state.auraMagic})
+			for _, target in ipairs(runtime:Enemies(shot,unit.cell,p.radius,p.targets)) do
+				local actual=runtime:Damage(shot,target,p.auraBp,"MAGICAL","",0)
+				runtime:Heal(shot,actual*p.lifestealBp/10000)
 			end
-			unit.magic=magic ctx.rootActionId=nil
 		end
 	end
 
@@ -226,11 +212,10 @@ script UniqueSkillTimelineEffectLogic extends Logic
 		-- Only natural expiry bursts, using the area's original magic and current owned pressure.
 		local state=ctx.state local p=state.rule.parameters local area=state.area
 		if p.explodeBp<=0 then return end
-		local magic=ctx.source.magic ctx.source.magic=area.magic
-		for _,target in ipairs(runtime:Enemies(ctx,area.cell,p.radius,p.finishTargets)) do
-			runtime:Damage(ctx,target,p.explodeBp+runtime:Owned(ctx,target).pressure*p.pressureDamageBp,"MAGICAL","",0)
+		local shot=runtime:ForDeferred(ctx,area,":area_end",{magic=area.magic})
+		for _,target in ipairs(runtime:Enemies(shot,area.cell,p.radius,p.finishTargets)) do
+			runtime:Damage(shot,target,p.explodeBp+runtime:Owned(shot,target).pressure*p.pressureDamageBp,"MAGICAL","",0)
 		end
-		ctx.source.magic=magic
 	end
 
 	@ExecSpace("ServerOnly")
@@ -242,13 +227,10 @@ script UniqueSkillTimelineEffectLogic extends Logic
 		local hooks=_UniqueSkillLifecycleLogic:Hooks(rule)
 					if status.stacks>0 and _CombatStatusLogic:TickDue(status,ctx.tick,"expire","nextTick",true) then
 						status.nextTick=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(1)
-						local magic=unit.magic unit.magic=status.magic or magic
-						ctx.rootActionId=(status.rootActionId or unit.id)..":dot:"..target.id..":"..tostring(ctx.tick)
-						ctx.effectOverride={v2Dot=true}
-						runtime:Damage(ctx,target,p.dotBp*status.stacks,"MAGICAL",hooks.dotElement,0)
-						ctx.effectOverride=nil
-						unit.magic=magic ctx.rootActionId=nil
-						if target.hp<=0 and hooks.spreadOnDeath then runtime:SpreadFire(ctx,target) end
+						local shot=runtime:ForDeferred(ctx,status,":dot:"..target.id..":"..tostring(ctx.tick),{magic=status.magic or unit.magic})
+						shot.effectOverride={v2Dot=true}
+						runtime:Damage(shot,target,p.dotBp*status.stacks,"MAGICAL",hooks.dotElement,0)
+						if target.hp<=0 and hooks.spreadOnDeath then runtime:SpreadFire(shot,target) end
 					end
 					if ctx.tick>=status.expire then status.stacks=0 end
 	end
@@ -259,10 +241,10 @@ script UniqueSkillTimelineEffectLogic extends Logic
 		local ctx,target,status=event.ctx,event.target,event.status
 		local unit,state=ctx.source,ctx.state
 		local rule,p=state.rule,state.rule.parameters
+		ctx=runtime:ForDeferred(ctx,status,":mark",nil)
 		if not status.marked or ctx.tick<status.expire then return end
 					local amount=status.amount or 0
 					status.amount=0
-					ctx.rootActionId=(status.rootActionId or unit.id)..":mark"
 					if amount>0 then runtime:Damage(ctx,target,0,"PHYSICAL","",amount) end
 					ctx.rootActionId=nil
 					if target.hp<=0 then runtime:ShadowKill(ctx,status) else status.marked=false end

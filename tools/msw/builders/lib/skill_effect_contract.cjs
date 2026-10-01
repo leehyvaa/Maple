@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const {readRegistry}=require('../../lib/mlua_registry.cjs');
+const {validateContractSchema}=require('./skill_effect_schema_contract.cjs');
 
 function readExecutionContract(root = path.resolve(__dirname, '../../../..')) {
   const domain = path.join(root, 'RootDesk/MyDesk/Combat/Domain');
@@ -12,6 +13,7 @@ function readExecutionContract(root = path.resolve(__dirname, '../../../..')) {
   operations.add('MOVE');
   const passives = readRegistry(passive,'GetPassiveHandlers',['self._T.PassiveHandlers']);
   const schema = JSON.parse(fs.readFileSync(path.join(root,'schemas/skill_effect_contract.json'),'utf8'));
+  validateContractSchema(schema);
   const lifecycle=fs.readFileSync(path.join(domain,'UniqueSkillLifecycleLogic.mlua'),'utf8');
   const behaviors=readRegistry(lifecycle,'GetHandlers',['self._T.Handlers']);
   if(behaviors.size!==Object.keys(schema.unique).length || [...behaviors].some(key=>!schema.unique[key]))throw Error('Unique behavior schemas and lifecycle registry differ');

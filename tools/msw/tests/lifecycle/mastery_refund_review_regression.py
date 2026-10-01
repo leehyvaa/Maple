@@ -372,6 +372,68 @@ class MasteryRefundReview(unittest.TestCase):
             assert(responses[#responses].code=='REQUEST_CONFLICT' and commits==1)
         ''')
 
+    def test_real_two_slot_mastery_batch_rolls_back_and_retries_atomically(self):
+        self.h.load_class('PlayerInventoryComponent', {'UseMasteryItem','MasterySpendFingerprint'})
+        self.h.load_class('SkillEquipmentApplicationLogic', {'UseMasteryItem','FindCharacterInData'})
+        self.lua.execute('''
+            _SkillGrowthRuleCatalogLogic.GetMaximumSlotCount=function() return 5 end
+            _ItemUseCatalogLogic={Resolve=function() return {enabled=true,useKind='MASTERY',
+                parameterSource='SKILL_SYSTEM_RULE',parameterKey='MASTERY_STONE_EXP'} end}
+            local inv=_PlayerInventoryComponent
+            inv.PayloadJson=_HttpService:JSONEncode({dataVersion=4,appliedOps={schemaVersion=1},stackables={mastery_stone=8}})
+            inv.CreateWorkingCopy=function(self) return _HttpService:JSONDecode(self.PayloadJson) end
+            inv.GetData=inv.CreateWorkingCopy
+            inv.RestorePayload=function(self,raw) self.PayloadJson=raw end
+            local chars={PayloadJson=_HttpService:JSONEncode({dataVersion=1,characters={{characterId='c',
+                skillSlots={slot1='first',slot3='third'},skillSlotMetadata={
+                    slot1={skillId='first',masteryLevel=1,masteryExp=0},
+                    slot3={skillId='third',masteryLevel=3,masteryExp=10}}}}})}
+            chars.CreateWorkingCopy=function(self) return _HttpService:JSONDecode(self.PayloadJson) end
+            chars.ReplaceData=function(self,data) self.PayloadJson=_HttpService:JSONEncode(data) end
+            chars.RestorePayload=function(self,raw) self.PayloadJson=raw end
+            local saveCalls,saveOk=0,false
+            local manager={LoadComplete=true,LoadSucceeded=true,MarkDomainsDirty=function() end,
+                SaveDomainsAtomicAndWait=function(_,keys)
+                    local found={} for _,key in ipairs(keys) do found[key]=true end
+                    assert(#keys==2 and found.Inventory and found.Characters,'batch did not save both domains')
+                    saveCalls=saveCalls+1 return saveOk
+                end}
+            local components={['script.PlayerInventoryComponent']=inv,['script.CharacterDataComponent']=chars,
+                ['script.PlayerDBManagerComponent']=manager,['script.PlayerSaveCoordinatorComponent']={WriteInProgress=false}}
+            local owner={GetComponent=function(_,key) return components[key] end}
+            _PersistenceDomainRegistryLogic.InventoryKey='Inventory' _PersistenceDomainRegistryLogic.CharactersKey='Characters'
+            _PersistenceDomainRegistryLogic.GetDescriptor=function(_,key)
+                if key=='Inventory' then return {componentType='script.PlayerInventoryComponent'} end
+                if key=='Characters' then return {componentType='script.CharacterDataComponent'} end
+            end
+            local app=_SkillEquipmentApplicationLogic app.Result=function(_,owner,r) return r end
+            local originalI,originalC=inv.PayloadJson,chars.PayloadJson
+            local function spends(count,version)
+                return {{slot='slot1',count=1,expectedSkillId='first',expectedCharacterVersion=1},
+                    {slot='slot3',count=count,expectedSkillId='third',expectedCharacterVersion=version}}
+            end
+            local stale=app:UseMasteryItem(owner,'c','mastery_stone',spends(2,0),4,'stale-second-row')
+            assert(not stale.ok and stale.code=='VERSION_CONFLICT' and saveCalls==0)
+            assert(inv.PayloadJson==originalI and chars.PayloadJson==originalC,'first row applied before second validation')
+            local low=app:UseMasteryItem(owner,'c','mastery_stone',spends(8,1),4,'low-balance')
+            assert(not low.ok and low.code=='MASTERY_STONE_LOW' and saveCalls==0)
+            assert(inv.PayloadJson==originalI and chars.PayloadJson==originalC,'low balance partially trained a slot')
+            local failed=app:UseMasteryItem(owner,'c','mastery_stone',spends(2,1),4,'batch')
+            assert(not failed.ok and failed.code=='SAVE_FAILED' and not failed.mutated and saveCalls==1)
+            assert(inv.PayloadJson==originalI and chars.PayloadJson==originalC,'save failure did not restore both exact payloads')
+            saveOk=true
+            local success=app:UseMasteryItem(owner,'c','mastery_stone',spends(2,1),4,'batch')
+            assert(success.ok and success.spent==3 and saveCalls==2)
+            local c=chars:CreateWorkingCopy() local i=inv:GetData()
+            assert(c.dataVersion==2 and i.dataVersion==5 and i.stackables.mastery_stone==5)
+            assert(c.characters[1].skillSlotMetadata.slot1.masteryLevel==2 and c.characters[1].skillSlotMetadata.slot1.masteryExp==0)
+            assert(c.characters[1].skillSlotMetadata.slot3.masteryLevel==3 and c.characters[1].skillSlotMetadata.slot3.masteryExp==210)
+            local savedI,savedC=inv.PayloadJson,chars.PayloadJson
+            assert(app:UseMasteryItem(owner,'c','mastery_stone',spends(2,1),4,'batch').ok and saveCalls==2)
+            assert(inv.PayloadJson==savedI and chars.PayloadJson==savedC,'decoded receipt retry changed data')
+            assert(app:UseMasteryItem(owner,'c','mastery_stone',spends(1,1),4,'batch').code=='REQUEST_CONFLICT' and saveCalls==2)
+        ''')
+
     def test_mastery_spends_reject_saved_hidden_slots_before_consuming_items(self):
         self.h.load_class('PlayerInventoryComponent', {'UseMasteryItem','UseMasteryStones','MasterySpendFingerprint'})
         self.lua.execute('''

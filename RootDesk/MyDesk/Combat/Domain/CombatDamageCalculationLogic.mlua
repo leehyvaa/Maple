@@ -3,6 +3,8 @@ script CombatDamageCalculationLogic extends Logic
 
 	property table DamageEffectScratch = nil
 	property table DamageDefenderScratch = nil
+	property table OffenseFields = {"attack","magic","stats","modifiers","elementAttackFlat","attackElement","elementShareBp",
+		"criticalBp","criticalDamageBp","accuracyBp","evolutionWeakenBp","v2SkillDamageBp"}
 
 	@ExecSpace("ServerOnly")
 	method void ClearScratchTable(table scratch)
@@ -40,7 +42,13 @@ script CombatDamageCalculationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ResolveDamageEffect(table sourceIn, table effect)
-		local source = sourceIn
+		-- Compatibility entry uses the live actor as its one-shot consumption owner.
+		return self:ResolveDamageEffectFor(sourceIn,effect,sourceIn)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveDamageEffectFor(table source, table effect, table owner)
+		-- Offense may be a calculation projection; first-strike consumption stays on the live owner.
 		-- Performs resolve damage effect within the script's declared authority.
 		if effect == nil or effect.kind ~= "DAMAGE" then
 			return effect
@@ -67,15 +75,16 @@ script CombatDamageCalculationLogic extends Logic
 			or 0)
 		damageBonusBp += modifiers.damageDoneBp or 0
 		damageBonusBp += self:GetTemporaryStatusValueBp(source, "TEMP_DAMAGE_DONE", result.damageType or "PHYSICAL")
-		if _SkillDefinitionCatalogLogic:HasNormalizedTag(source.resolvingSkill, "ambush") then
+		local originSkill=effect.originSkill or source.resolvingSkill
+		if _SkillDefinitionCatalogLogic:HasNormalizedTag(originSkill, "ambush") then
 			damageBonusBp += modifiers.ambushDamageBp or 0
 		end
-		if _SkillDefinitionCatalogLogic:HasNormalizedTag(source.resolvingSkill, "lucky") then
+		if _SkillDefinitionCatalogLogic:HasNormalizedTag(originSkill, "lucky") then
 			damageBonusBp += modifiers.luckySkillEffectBp or 0
 		end
-		if source.firstStrikeConsumed ~= true and (modifiers.firstStrikeDamageBp or 0) ~= 0 then
+		if owner.firstStrikeConsumed ~= true and (modifiers.firstStrikeDamageBp or 0) ~= 0 then
 			damageBonusBp += modifiers.firstStrikeDamageBp
-			source.firstStrikeConsumed = true
+			owner.firstStrikeConsumed = true
 		end
 		result.coefficientBp = math.max(0,
 			math.floor((result.coefficientBp or basisPoints) * (basisPoints + damageBonusBp) / basisPoints))
@@ -97,6 +106,61 @@ script CombatDamageCalculationLogic extends Logic
 		return result
 	end
 
+
+	@ExecSpace("ServerOnly")
+	method table CaptureOffense(table source)
+		-- Capture/apply share one allowlist; owned nested values never follow later actor changes.
+		local snapshot={}
+		for _,key in ipairs(self.OffenseFields) do snapshot[key]=_MasterDataValueLogic:CopyValue(source[key]) end
+		snapshot.evolutionWeakenBp=source.evolutionWeakenBp or 0
+		snapshot.v2SkillDamageBp=source.v2SkillDamageBp or 0
+		return snapshot
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CaptureSkillMetadata(table skill)
+		-- Freeze only arithmetic-relevant skill identity/tags, never an actor or effect graph.
+		if skill==nil then return {id="",tags={}} end
+		return {id=skill.stageSkillId or skill.id or "",grade=skill.grade,kind=skill.kind,skillType=skill.skillType,
+			tags=_MasterDataValueLogic:CopyValue(skill.tags or {})}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CaptureDeferredMetadata(table ctx, table offense, table record)
+		-- One deferred record owns original tags/root and only the explicitly selected frozen values.
+		local captured=record or {}
+		captured.skill=self:CaptureSkillMetadata(ctx.skill or ctx.source.resolvingSkill)
+		captured.rootActionId=ctx.rootActionId or ctx.root or (ctx.state or {}).lastAction
+		captured.offense=_MasterDataValueLogic:CopyValue(offense)
+		captured.visualSkillId=ctx.visualSkillId
+		return captured
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildDeferredContext(table ctx, table record, string suffix, table fallbackOffense)
+		-- Shallow-copy battle ports, replacing every deferred metadata field without borrowing a later action.
+		local scoped={}
+		for key,value in pairs(ctx) do scoped[key]=value end
+		scoped.skill=record.skill or {}
+		scoped.offense=record.offense or fallbackOffense
+		scoped.rootActionId=(record.rootActionId or record.root or ctx.source.id)..(suffix or "")
+		scoped.root=scoped.rootActionId
+		scoped.effectOverride=record.effect
+		scoped.visualSkillId=record.visualSkillId
+		return scoped
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildOffenseInput(table source, table snapshot)
+		-- Only offensive values may override this fresh arithmetic input; actor identity stays live.
+		if snapshot==nil or next(snapshot)==nil then return source end
+		local input={}
+		for key,value in pairs(source) do input[key]=value end
+		for _,key in ipairs(self.OffenseFields) do
+			if snapshot[key]~=nil then input[key]=snapshot[key] end
+		end
+		return input
+	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildDamageDefender(table target, integer temporaryReductionBp)
@@ -189,9 +253,10 @@ script CombatDamageCalculationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ResolveDamageKindModifiers(table source, table target, table effect, table rng, integer basisPoints)
-		local damageEffect = self:ResolveDamageEffect(source, effect)
+		local offense = self:BuildOffenseInput(source,effect.offenseSnapshot)
+		local damageEffect = self:ResolveDamageEffectFor(offense,effect,source)
 		local bonusDamage = 0
-		local sourceStats = source.stats or {}
+		local sourceStats = offense.stats or {}
 		for statName, scale in pairs(damageEffect.bonusStats or {}) do
 			bonusDamage += (sourceStats[statName] or 0) * scale
 		end
@@ -224,7 +289,7 @@ script CombatDamageCalculationLogic extends Logic
 		local defender = self:BuildDamageDefender(target, temporaryReductionBp)
 		local hitRoll = effect.evolutionReflection == true and basisPoints or _HeadlessCombatResultLogic:NextRandom(rng) % basisPoints
 		local critRoll = effect.evolutionReflection == true and basisPoints or _HeadlessCombatResultLogic:NextRandom(rng) % basisPoints
-		local result = _CombatFormulaLogic:ResolveDamage(source, defender, damageEffect, hitRoll, critRoll)
+		local result = _CombatFormulaLogic:ResolveDamage(offense, defender, damageEffect, hitRoll, critRoll)
 		result.evolutionPreventedByStage = {}
 		if result.hit then
 			local states = _UniqueSkillEffectPolicyLogic ~= nil and _UniqueSkillEffectPolicyLogic:States(target) or {}
@@ -237,7 +302,7 @@ script CombatDamageCalculationLogic extends Logic
 					local reduction = state.reductionBp or 0
 					unguarded.physicalReductionBp = (unguarded.physicalReductionBp or 0) - reduction
 					unguarded.magicReductionBp = (unguarded.magicReductionBp or 0) - reduction
-					local without = _CombatFormulaLogic:ResolveDamage(source, unguarded, damageEffect, hitRoll, critRoll)
+					local without = _CombatFormulaLogic:ResolveDamage(offense, unguarded, damageEffect, hitRoll, critRoll)
 					result.evolutionPreventedByStage[state.rule.stageSkillId] = math.max(0, without.amount - result.amount)
 				end
 			end

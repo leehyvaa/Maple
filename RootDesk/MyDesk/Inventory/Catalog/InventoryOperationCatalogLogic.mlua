@@ -257,4 +257,17 @@ script InventoryOperationCatalogLogic extends Logic
 		return self.LastErrorCode or ""
 	end
 
+	method string CanonicalEngravingScrollId(string itemId)
+		-- Maps retired engraving scroll identifiers to the sole active scroll.
+		if string.sub(itemId or "", 1, 17) == "engraving_scroll_" then return "engraving_scroll_chaos" end
+		return itemId
+	end
+
+
+	method boolean IsRetiredUnusedMaterial(string itemId)
+		-- Retired gameplay materials keep their identifiers only for save/receipt compatibility.
+		return itemId == "MAT_HIDDEN_SEAL_FRAGMENT" or itemId == "MAT_SLIME_GEL"
+	end
+
+
 end

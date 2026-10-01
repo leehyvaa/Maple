@@ -9,7 +9,7 @@ script UniqueSkillActionEffectLogic extends Logic
 		local rule,p=state.rule,state.rule.parameters
 		local family=_UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(rule)
 		local target=unit
-		local localCtx=runtime:ForState(runtime:Context(unit,ctx.units,ctx.cues,ctx.tick,ctx.rng),state,ctx.skill)
+		local localCtx=runtime:ForState(runtime:Context(unit,ctx.units,ctx.cues,ctx.tick,ctx.rng),state,_CombatDamageCalculationLogic:CaptureSkillMetadata(rule))
 		local selectTarget=self:GetCastSelectors()[family] or self:GetCastSelectors().default
 		target=selectTarget(runtime,localCtx)
 		if target==nil then return false end
@@ -112,7 +112,7 @@ script UniqueSkillActionEffectLogic extends Logic
 				if enemy.alive and enemy.hp>0 and charge~=nil and charge.stacks>0 and charge.expire>ctx.tick and #ids<p.linkTargets then table.insert(ids,enemy.id) end
 			end
 			if #ids>=2 then
-				state.link={ids=ids,expire=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.durationSec),nextTick=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(1),magic=ctx.source.magic,rootActionId=ctx.rootActionId}
+				state.link=runtime:CaptureDeferred(ctx,{magic=ctx.source.magic},{ids=ids,expire=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.durationSec),nextTick=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(1)})
 				state.cooldown=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.cooldownSec)
 			end
 		end
@@ -168,6 +168,7 @@ script UniqueSkillActionEffectLogic extends Logic
 		local p=state.rule.parameters
 		local dot=state.owned[target.id]
 		if p.spreadTargets<=0 or dot==nil or dot.stacks<=0 or dot.expire<ctx.tick then return end
+		ctx=runtime:ForState(ctx,state,dot.skill or {})
 		dot.stacks=0
 		for _, enemy in ipairs(runtime:Enemies(ctx,target.cell,p.radius,p.spreadTargets)) do runtime:AddDot(ctx,enemy,p.spreadStacks) end
 	end
@@ -204,6 +205,7 @@ script UniqueSkillActionEffectLogic extends Logic
 		state.regenUntil=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.regenSec)
 		state.auraUntil=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.durationSec)
 		state.auraMagic=unit.magic
+		state.auraDamage=runtime:CaptureDeferred(ctx,{magic=unit.magic},nil)
 		state.pulseRoot=ctx.rootActionId
 		state.nextPulse=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(1)
 	end
@@ -260,7 +262,7 @@ script UniqueSkillActionEffectLogic extends Logic
 		local state=ctx.state
 		local rule,p=state.rule,state.rule.parameters
 		local family=_UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(rule)
-		state.area={cell=target.cell,start=ctx.tick,expire=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.durationSec),nextTick=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(1),magic=unit.magic,rootActionId=ctx.rootActionId}
+		state.area=runtime:CaptureDeferred(ctx,{magic=unit.magic},{cell=target.cell,start=ctx.tick,expire=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.durationSec),nextTick=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(1)})
 		if _UniqueSkillLifecycleLogic:Hooks(rule).areaPressure then
 			for _, status in pairs(state.owned) do status.pressure=0 end
 			runtime:Pull(ctx,target.cell)
@@ -322,7 +324,7 @@ script UniqueSkillActionEffectLogic extends Logic
 			dot.stacks=0 dot.cooldown=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.cooldownSec)
 			for _, enemy in ipairs(runtime:Enemies(ctx,target.cell,p.radius,p.targets)) do runtime:Damage(ctx,enemy,p.explodeBp,"MAGICAL","FIRE",0) end
 			state.fields=state.fields or {}
-			table.insert(state.fields,{cell=target.cell,expire=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.fieldSec),nextTick=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(1),magic=unit.magic,rootActionId=ctx.rootActionId})
+			table.insert(state.fields,runtime:CaptureDeferred(ctx,{magic=unit.magic},{cell=target.cell,expire=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.fieldSec),nextTick=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(1)}))
 		end
 	end
 
@@ -376,7 +378,8 @@ script UniqueSkillActionEffectLogic extends Logic
 		if not (state.ambushAction==ctx.rootActionId) then return end
 		if p.markBp>0 then
 			local mark=runtime:Owned(ctx,target)
-			mark.expire=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.markSec) mark.amount=0 mark.marked=true mark.rootActionId=ctx.rootActionId
+			mark.expire=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.markSec) mark.amount=0 mark.marked=true
+			runtime:CaptureDeferred(ctx,nil,mark)
 		end
 		state.stealthUntil=0
 	end
@@ -476,13 +479,7 @@ script UniqueSkillActionEffectLogic extends Logic
 		local state=event.state local p=state.rule.parameters
 		if not (p.chargeMax>0 and state.charge>=p.chargeMax and skill.id~=unit.basicSkill.id and _SkillPlacementPolicyLogic:PlacementGrade(skill)~="ULTIMATE" and runtime:ReplayAllowed(skill.effect)) then return end
 			state.charge=0 skill.evolutionBoostBp=p.boostBp skill.evolutionReplayBp=p.replayBp
-			skill.evolutionOffense={}
-			for _, key in ipairs({"attack","magic","stats","modifiers","elementAttackFlat","attackElement","elementShareBp","criticalBp","criticalDamageBp","accuracyBp","evolutionWeakenBp","v2SkillDamageBp"}) do
-				skill.evolutionOffense[key]=_MasterDataValueLogic:CopyValue(unit[key])
-			end
-			-- Zero must be explicit: an absent bonus at launch cannot inherit a later buff.
-			skill.evolutionOffense.evolutionWeakenBp=unit.evolutionWeakenBp or 0
-			skill.evolutionOffense.v2SkillDamageBp=unit.v2SkillDamageBp or 0
+			skill.evolutionOffense=_CombatDamageCalculationLogic:CaptureOffense(unit)
 	end
 
 	@ExecSpace("ServerOnly")

@@ -72,7 +72,7 @@ script UniqueSkillStatusAdapterLogic extends Logic
 		state.expire = ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.durationSec)
 		state.startedTick=ctx.tick state.originalExpireTick=state.expire
 		state.magic = ctx.source.magic
-		state.rootActionId = ctx.rootActionId or ctx.state.lastAction
+		runtime:CaptureDeferred(ctx,{magic=state.magic},state)
 		if state.nextTick <= ctx.tick then state.nextTick=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(1) end
 		runtime:RefreshDebuffs(target,ctx.units,ctx.tick)
 		runtime:Cue(ctx,target,"STACK")

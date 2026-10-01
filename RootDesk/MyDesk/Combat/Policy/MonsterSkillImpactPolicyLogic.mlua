@@ -59,7 +59,10 @@ script MonsterSkillImpactPolicyLogic extends Logic
 			result.amount=math.floor(result.amount*math.max(0,10000-reduction)/10000)
 		end
 		if not self:IsBasic(source,effect) and not effect.v2Dot and not effect.evolutionReflection then
-			result.amount=math.floor(result.amount*math.max(0,10000+(source.v2SkillDamageBp or 0))/10000)
+			local snapshot=effect.offenseSnapshot or {}
+			local skillDamageBp=snapshot.v2SkillDamageBp
+			if skillDamageBp==nil then skillDamageBp=source.v2SkillDamageBp or 0 end
+			result.amount=math.floor(result.amount*math.max(0,10000+skillDamageBp)/10000)
 		end
 		local pair=(_CombatStatusLogic:Bucket(target,"MARK") or {}).ISOLATION_PAIR
 		if pair ~= nil and tick<pair.expireTick and pair.sourceId == source.id then result.amount=math.floor(result.amount*(10000+pair.bp)/10000) end

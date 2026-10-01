@@ -165,6 +165,277 @@ class SharedSkillArchitecture(unittest.TestCase):
             text=(root/(name+'.mlua')).read_text(encoding='utf-8-sig')
             self.assertIsNone(re.search(r'\.evolution\b|\.resolvingSkill\b',text),name)
 
+    def test_scheduled_damage_failure_preserves_actor_and_outer_metadata(self):
+        self.h.lua.execute('''
+            fresh();unique(a,'resonance',3)
+            local state=a.evolution
+            state.events={{tick=1,targetId=b.id,eventKind='ECHO',attack=10,magic=20,coefficientBp=1000,damageType='PHYSICAL',element='',rootActionId='FROZEN'}}
+            local ctx=_UniqueSkillEvolutionCombatLogic:Context(a,units,cues,1,rng)
+            ctx.rootActionId='OUTER';ctx.visualSkillId='OUTER_VISUAL'
+            local runtime={}
+            for k,v in pairs(_UniqueSkillEvolutionCombatLogic:GetBehaviorPorts()) do runtime[k]=v end
+            local reached=false
+            runtime.Damage=function(self,shot,target)
+                reached=shot.offense.attack==10 and shot.offense.magic==20
+                assert(a.attack==100 and a.magic==100 and shot.source==a and shot.state==state)
+                error('INJECTED_DAMAGE_FAILURE')
+            end
+            local ok,reason=pcall(function() _UniqueSkillTimelineEffectLogic:TickSchedules(runtime,ctx) end)
+            assert(not ok and reached and string.find(tostring(reason),'INJECTED_DAMAGE_FAILURE',1,true))
+            assert(a.attack==100 and a.magic==100 and ctx.rootActionId=='OUTER' and ctx.visualSkillId=='OUTER_VISUAL')
+        ''')
+
+    def test_offense_projection_preserves_identity_and_excludes_state_overrides(self):
+        self.h.lua.execute('''
+            fresh()
+            local source=_CombatDamageCalculationLogic:BuildOffenseInput(a,{attack=40,magic=20,id='BAD',hp=0,cell=1})
+            assert(source~=a and source.attack==40 and source.magic==20)
+            assert(source.id==a.id and source.hp==a.hp and source.cell==a.cell)
+            assert(_CombatDamageCalculationLogic:BuildOffenseInput(a,{})==a)
+            assert(a.attack==100 and a.magic==100)
+        ''')
+
+    def test_snapshot_damage_credits_live_actor_and_consumes_first_strike_once(self):
+        self.h.lua.execute('''
+            fresh();unique(a,'resonance',3)
+            values.DAMAGE_VARIANCE_MIN_BP=10000;values.DAMAGE_VARIANCE_MAX_BP=10000
+            a.attack=10000;a.v2SkillDamageBp=5000;b.hp=10000;b.maxHp=10000
+            b.shieldStacks={{amount=20,sourceId=b.id,expireTick=100}}
+            local snapshot={attack=40,stats={str=5},modifiers={firstStrikeDamageBp=10000},v2SkillDamageBp=1000}
+            local ctx=_UniqueSkillEvolutionCombatLogic:ForOffense(_UniqueSkillEvolutionCombatLogic:Context(a,units,cues,1,rng),snapshot)
+            ctx.effectOverride={bonusStats={str=2},forcedCriticalBp=10000}
+            local hooks=_HeadlessCombatDamageResolutionLogic.DamageHooks
+            local previous=hooks.BeforeHit;local observed=0
+            hooks.BeforeHit=function(source,target,effect,result,all,output,tick)
+                assert(source==a and target==b and source.attack==10000)
+                observed=observed+1;previous(source,target,effect,result,all,output,tick)
+            end
+            _UniqueSkillEvolutionCombatLogic:Damage(ctx,b,10000,'PHYSICAL','',0)
+            _UniqueSkillEvolutionCombatLogic:Damage(ctx,b,10000,'PHYSICAL','',0)
+            hooks.BeforeHit=previous
+            assert(observed==2 and a.firstStrikeConsumed==true)
+            assert(a.damageDealt==134,a.damageDealt)
+            assert(b.damageTaken==134 and b.protectionDone==20)
+            assert(a.attack==10000 and a.v2SkillDamageBp==5000 and snapshot.attack==40)
+        ''')
+
+    def test_periodic_hit_keeps_outer_offense_and_metadata_during_nested_damage(self):
+        self.h.lua.execute('''
+            fresh();unique(a,'ignition',3)
+            local state=a.evolution
+            state.owned.B={stacks=1,expire=100,nextTick=1,magic=25,rootActionId='DOT'}
+            local ctx=_UniqueSkillEvolutionCombatLogic:Context(a,units,cues,1,rng)
+            ctx.rootActionId='OUTER'
+            local runtime={};for k,v in pairs(_UniqueSkillEvolutionCombatLogic:GetBehaviorPorts()) do runtime[k]=v end
+            local observed=false
+            runtime.Damage=function(self,shot,target)
+                assert(shot.offense.magic==25 and a.magic==100)
+                local nested=self:ForOffense(shot,{magic=75})
+                assert(nested.offense.magic==75 and shot.offense.magic==25 and nested.source==a)
+                observed=true;return 1
+            end
+            _UniqueSkillTimelineEffectLogic:TickOwned(runtime,ctx)
+            assert(observed and a.magic==100 and ctx.rootActionId=='OUTER' and ctx.effectOverride==nil and ctx.offense==nil)
+        ''')
+
+    def test_periodic_execution_cannot_temporarily_assign_actor_offense(self):
+        import re
+        text=(fixture.fixture.ROOT/'RootDesk/MyDesk/Combat/Domain/UniqueSkillTimelineEffectLogic.mlua').read_text(encoding='utf-8-sig')
+        self.assertIsNone(re.search(r'(?:unit|ctx\.source)\.(?:attack|magic)(?:\s*,\s*(?:unit|ctx\.source)\.(?:attack|magic))*\s*=|unit\[key\]\s*=',text))
+
+    def test_real_normalized_tag_method_handles_case_and_missing_tags(self):
+        self.h.lua.execute('''
+            assert(_SkillDefinitionCatalogLogic:HasNormalizedTag({tags={'AMBUSH','Lucky'}},'ambush'))
+            assert(_SkillDefinitionCatalogLogic:HasNormalizedTag({tags={'AMBUSH','Lucky'}},'LUCKY'))
+            assert(not _SkillDefinitionCatalogLogic:HasNormalizedTag({tags={}},'ambush'))
+            assert(not _SkillDefinitionCatalogLogic:HasNormalizedTag(nil,'ambush'))
+        ''')
+
+    def test_scheduled_hit_keeps_original_tag_after_next_action_and_tag_mutation(self):
+        self.h.lua.execute('''
+            fresh();unique(a,'resonance',3);b.hp=10000;b.maxHp=10000
+            a.modifiers={ambushDamageBp=1000,luckySkillEffectBp=3000}
+            local original={id='ORIGIN',tags={'AMBUSH'}};a.resolvingSkill=original
+            local ctx=_UniqueSkillEvolutionCombatLogic:Context(a,units,cues,1,rng)
+            _UniqueSkillEvolutionCombatLogic:Schedule(ctx,b,.1,10000,'PHYSICAL','','ECHO')
+            local event=a.evolution.events[1]
+            original.tags[1]='lucky';a.resolvingSkill={id='NEXT',tags={'lucky'}}
+            ctx=_UniqueSkillEvolutionCombatLogic:Context(a,units,cues,event.tick,rng)
+            local before=b.hp
+            _UniqueSkillEvolutionCombatLogic:TickSchedules(ctx)
+            assert(before-b.hp==110,before-b.hp)
+            assert(event.skill.id=='ORIGIN' and event.skill.tags[1]=='AMBUSH')
+            assert(a.resolvingSkill.id=='NEXT' and a.damageDealt==110)
+        ''')
+
+    def test_untagged_scheduled_hit_does_not_inherit_next_actions_tag(self):
+        self.h.lua.execute('''
+            fresh();unique(a,'resonance',3);b.hp=10000;b.maxHp=10000
+            a.modifiers={ambushDamageBp=1000}
+            a.resolvingSkill={id='PLAIN',tags={}}
+            local ctx=_UniqueSkillEvolutionCombatLogic:Context(a,units,cues,1,rng)
+            _UniqueSkillEvolutionCombatLogic:Schedule(ctx,b,.1,10000,'PHYSICAL','','ECHO')
+            local event=a.evolution.events[1]
+            a.resolvingSkill={id='NEXT_AMBUSH',tags={'ambush'}}
+            ctx=_UniqueSkillEvolutionCombatLogic:Context(a,units,cues,event.tick,rng)
+            local before=b.hp;_UniqueSkillEvolutionCombatLogic:TickSchedules(ctx)
+            assert(before-b.hp==100,before-b.hp)
+            assert(#event.skill.tags==0)
+        ''')
+
+    def test_resonance_replay_keeps_launch_tags_and_frozen_personality_bonuses(self):
+        self.h.lua.execute('''
+            fresh();unique(a,'resonance',5);b.hp=10000;b.maxHp=10000
+            a.modifiers={ambushDamageBp=1000,luckySkillEffectBp=3000};a.evolution.charge=3
+            local skill={id='ORIGIN',tags={'Ambush'},skillType='ACTIVE',effect={kind='DAMAGE',damageType='PHYSICAL',coefficientBp=10000}}
+            _UniqueSkillEvolutionCombatLogic:BeginAction(a,skill,1);a.resolvingSkill=skill
+            hit(a,b,10000,1)
+            local event=a.evolution.events[1]
+            assert(event.skill.tags[1]=='Ambush' and event.offense.modifiers.ambushDamageBp==1000)
+            a.modifiers={ambushDamageBp=5000,luckySkillEffectBp=5000}
+            a.resolvingSkill={id='NEXT',tags={'lucky'}}
+            local before=b.hp
+            _UniqueSkillEvolutionCombatLogic:Tick(units,cues,event.tick,rng)
+            assert(before-b.hp==86,before-b.hp)
+            assert(a.resolvingSkill.id=='NEXT' and a.modifiers.ambushDamageBp==5000)
+        ''')
+
+    def test_dot_retains_applied_skill_tag_after_another_action(self):
+        self.h.lua.execute('''
+            fresh();unique(a,'ignition',3);b.hp=10000;b.maxHp=10000
+            a.evolution.rule.parameters.dotBp=10000
+            a.modifiers={ambushDamageBp=1000,luckySkillEffectBp=3000}
+            a.resolvingSkill={id='LUCKY_DOT',tags={'LUCKY'}}
+            local ctx=_UniqueSkillEvolutionCombatLogic:Context(a,units,cues,1,rng)
+            _UniqueSkillEvolutionCombatLogic:AddDot(ctx,b,1)
+            local dot=a.evolution.owned.B
+            a.resolvingSkill={id='NEXT_AMBUSH',tags={'ambush'}}
+            ctx=_UniqueSkillEvolutionCombatLogic:Context(a,units,cues,dot.nextTick,rng)
+            local before=b.hp;_UniqueSkillEvolutionCombatLogic:TickOwned(ctx)
+            assert(before-b.hp==130,before-b.hp)
+            assert(dot.skill.id=='LUCKY_DOT' and dot.skill.tags[1]=='LUCKY')
+        ''')
+
+    def test_direct_kill_spread_keeps_original_burn_tags(self):
+        self.h.lua.execute('''
+            fresh();unique(a,'ignition',3)
+            local other=actor('C','MONSTER',21);table.insert(units,other)
+            a.resolvingSkill={id='LUCKY_BURN',tags={'LUCKY'}}
+            local ctx=_UniqueSkillEvolutionCombatLogic:Context(a,units,cues,1,rng)
+            _UniqueSkillEvolutionCombatLogic:AddDot(ctx,b,1)
+            a.resolvingSkill={id='KILLING_ATTACK',tags={'ambush'}};b.hp=0;b.alive=false
+            ctx=_UniqueSkillEvolutionCombatLogic:Context(a,units,cues,2,rng)
+            _UniqueSkillEvolutionCombatLogic:SpreadFire(ctx,b)
+            local spread=a.evolution.owned.C
+            assert(spread and spread.skill.id=='LUCKY_BURN' and spread.skill.tags[1]=='LUCKY')
+            assert(a.resolvingSkill.id=='KILLING_ATTACK')
+        ''')
+
+    def test_one_field_contract_controls_capture_apply_and_deep_value_ownership(self):
+        self.h.lua.execute('''
+            fresh();a.stats={str=11};a.modifiers={damageDoneBp=1000}
+            local logic=_CombatDamageCalculationLogic
+            table.insert(logic.OffenseFields,'futureOffenseBp');a.futureOffenseBp=25
+            local snapshot=logic:CaptureOffense(a)
+            a.futureOffenseBp=50;a.stats.str=99;a.modifiers.damageDoneBp=2000
+            local input=logic:BuildOffenseInput(a,snapshot)
+            table.remove(logic.OffenseFields)
+            assert(input.futureOffenseBp==25 and snapshot.futureOffenseBp==25)
+            assert(snapshot.stats.str==11 and snapshot.modifiers.damageDoneBp==1000)
+            assert(snapshot.stats~=a.stats and snapshot.modifiers~=a.modifiers)
+            assert(input.stats==snapshot.stats and input.id==a.id)
+            assert(snapshot.evolutionWeakenBp==0 and snapshot.v2SkillDamageBp==0)
+        ''')
+
+    def test_live_direct_hit_still_uses_current_skill_tags_without_origin_metadata(self):
+        self.h.lua.execute('''
+            fresh();a.modifiers={ambushDamageBp=1000}
+            a.resolvingSkill={id='CURRENT',tags={'ambush'}}
+            hit(a,b,10000,1)
+            assert(a.damageDealt==110 and b.hp==890)
+            a.resolvingSkill={id='PLAIN',tags={}}
+            hit(a,b,10000,2)
+            assert(a.damageDealt==210 and b.hp==790)
+        ''')
+
+    def test_keen_personality_master_data_bonus_uses_real_ambush_tag_check(self):
+        import csv
+        import json
+        with (fixture.fixture.ROOT/'RootDesk/MyDesk/Data/Catalogs/PersonalityData.csv').open(encoding='utf-8-sig',newline='') as source:
+            keen=next(row for row in csv.DictReader(source) if row['personalityTag']=='KEEN')
+        modifiers=json.loads(keen['modifiersJson'])
+        self.h.lua.globals().keenModifiers=self.h.lua.table_from(modifiers,recursive=True)
+        self.h.lua.globals().expectedKeenDamage=(100*(10000+modifiers['ambushDamageBp'])+5000)//10000
+        self.h.lua.execute('''
+            fresh();a.modifiers=keenModifiers
+            a.resolvingSkill={id='KEEN_AMBUSH',tags={'Ambush'}}
+            hit(a,b,10000,1,{forcedCriticalBp=10000})
+            assert(a.damageDealt==expectedKeenDamage,a.damageDealt)
+        ''')
+
+    def test_monster_dot_requeues_original_tags_after_another_action(self):
+        self.h.lua.execute('''
+            fresh();a.modifiers={ambushDamageBp=1000,luckySkillEffectBp=3000}
+            local original={id='DOT_ORIGIN',tags={'AMBUSH'}};a.resolvingSkill=original
+            local ctx={source=a,units=units,cues=cues,tick=1,id=original.id,root='ROOT',rule={damageType='PHYSICAL'},rng=rng}
+            _MonsterSkillV2EffectLogic:Apply(ctx,b,{op='DOT',bp=10000,sec=2})
+            local first=a.v2Jobs[1]
+            original.tags[1]='LUCKY';a.resolvingSkill={id='NEXT',tags={'LUCKY'}}
+            local step=_CombatSkillPrimitiveLogic:Ticks(1)
+            advance(1+step);advance(1+step*2)
+            assert(b.hp==780 and a.damageDealt==220,b.hp)
+            assert(first.skill.id=='DOT_ORIGIN' and first.skill.tags[1]=='AMBUSH')
+            assert(a.resolvingSkill.id=='NEXT' and #a.v2Jobs==0)
+        ''')
+
+    def test_monster_bomb_pulse_area_keep_original_tags(self):
+        self.h.lua.execute('''
+            for _,op in ipairs({{op='BOMB',bp=10000,sec=1,targets=1,spreadBp=10000},
+                {op='PULSE',count=1,interval=1,actions={{op='DIRECT_DAMAGE',bp=10000}}},
+                {op='AREA',sec=1,radius=2,targets=1,interval=1,damageBp=10000}}) do
+                fresh();a.modifiers={ambushDamageBp=1000,luckySkillEffectBp=3000}
+                a.resolvingSkill={id='ORIGIN',tags={'AMBUSH'}}
+                local ctx={source=a,units=units,cues=cues,tick=1,id='ORIGIN',root='ROOT',rule={damageType='PHYSICAL'},rng=rng}
+                _MonsterSkillV2EffectLogic:Apply(ctx,b,op)
+                a.resolvingSkill={id='NEXT',tags={'LUCKY'}}
+                for tick=2,1+_CombatSkillPrimitiveLogic:Ticks(1) do advance(tick) end
+                assert(b.hp==890,op.op..':'..b.hp)
+            end
+        ''')
+
+    def test_legacy_monster_job_does_not_borrow_current_tags(self):
+        self.h.lua.execute('''
+            fresh();a.modifiers={ambushDamageBp=1000};a.resolvingSkill={id='NEXT',tags={'AMBUSH'}}
+            a.v2Jobs={{id='PLAIN',root='ROOT',targetId=b.id,cell=b.cell,tick=1,rule={damageType='PHYSICAL'},op={op='DIRECT_DAMAGE',bp=10000}}}
+            advance(1);assert(b.hp==900,b.hp)
+        ''')
+
+    def test_shared_deferred_builder_owns_values_and_isolates_child_context(self):
+        self.h.lua.execute('''
+            fresh();unique(a,'resonance',3)
+            local ctx=_UniqueSkillEvolutionCombatLogic:Context(a,units,cues,1,rng)
+            ctx.skill={id='ORIGIN',tags={'AMBUSH'}};ctx.rootActionId='ROOT';ctx.visualSkillId='VISUAL'
+            ctx.effectOverride={flatDamage=999}
+            local snapshot={magic=25,modifiers={damageDoneBp=1000}}
+            local row=_CombatDamageCalculationLogic:CaptureDeferredMetadata(ctx,snapshot,{expire=100})
+            snapshot.magic=99;snapshot.modifiers.damageDoneBp=5000;ctx.skill.tags[1]='LUCKY'
+            local shot=_CombatDamageCalculationLogic:BuildDeferredContext(ctx,row,':dot',nil)
+            assert(row.expire==100 and shot.skill.tags[1]=='AMBUSH' and shot.offense.magic==25)
+            assert(shot.offense.modifiers.damageDoneBp==1000 and shot.source==a and shot.state==ctx.state and shot.rng==rng)
+            assert(shot.rootActionId=='ROOT:dot' and shot.visualSkillId=='VISUAL' and shot.effectOverride==nil)
+            assert(ctx.rootActionId=='ROOT' and ctx.effectOverride.flatDamage==999)
+            local legacy=_CombatDamageCalculationLogic:BuildDeferredContext(ctx,{},'',{magic=10})
+            assert(#(legacy.skill.tags or {})==0 and legacy.offense.magic==10 and legacy.visualSkillId==nil)
+            local oldRoot=_CombatDamageCalculationLogic:BuildDeferredContext(ctx,{root='OLD_ROOT'},'',nil)
+            assert(oldRoot.rootActionId=='OLD_ROOT' and oldRoot.root=='OLD_ROOT')
+        ''')
+
+    def test_periodic_paths_use_shared_metadata_reconstruction(self):
+        text=(fixture.fixture.ROOT/'RootDesk/MyDesk/Combat/Domain/UniqueSkillTimelineEffectLogic.mlua').read_text(encoding='utf-8-sig')
+        self.assertNotIn('runtime:ForOffense(',text)
+        self.assertNotIn('shot.skill=',text)
+        self.assertIn('runtime:ForDeferred(ctx,event,',text)
+
     def test_remaining_behavior_phases_are_registered(self):
         self.h.lua.execute('''
             for kind,_ in pairs(_SkillEffectSchemaLogic.passives) do
