@@ -24,6 +24,7 @@ class AutoArchiveDetailBindingRegression(unittest.TestCase):
     def setUp(self):
         archive_fixture.CheckpointArchiveRegression.setUp(self)
         connect_actual_codec(self.h)
+        self.h.load_class("ExplorationResultCodecLogic")
         for name, methods in (
             ("DungeonResultReportLogic", {"PruneRetiredFields"}),
             ("SharedEndgameStorageLogic", {"SaveUserJson", "LoadUserJson", "DeleteUserJson"}),

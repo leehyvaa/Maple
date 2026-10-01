@@ -10,15 +10,21 @@ script DungeonRivalMatchingLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table PickUser(table request, integer target, table usedOwners)
 		-- Selects the closest foreign owner within tolerance without scaling their real loadout.
-		local tolerance = _SnapshotMatchCatalogLogic:GetRuleInteger("DUNGEON_USER_TOLERANCE_BP")
-		local denominator = _SnapshotMatchCatalogLogic:GetRuleInteger("BASIS_POINTS_DENOMINATOR")
+		-- Cache session catalog reads only for this invocation; do not evaluate unused branches.
+		local invocationRules1 = {}
+		local function readInvocationRule1(key)
+			if invocationRules1[key] == nil then invocationRules1[key] = _SnapshotMatchCatalogLogic:GetRuleInteger(key) end
+			return invocationRules1[key]
+		end
+		local tolerance = readInvocationRule1("DUNGEON_USER_TOLERANCE_BP")
+		local denominator = readInvocationRule1("BASIS_POINTS_DENOMINATOR")
 		local best = nil
 		local bestDistance = math.huge
 		for _, candidate in ipairs(request.snapshots or {}) do
 			if _RivalSquadGenerationLogic:IsForeignSnapshot(candidate, request.ownerId or "")
 				and not usedOwners[candidate.publicOwnerId]
 				and _SnapshotMatchingPolicyLogic:IsUsable(candidate, request.nowUtcMs,
-					_SnapshotMatchCatalogLogic:GetRuleInteger("PUBLIC_SNAPSHOT_MIN_VERSION"))
+					readInvocationRule1("PUBLIC_SNAPSHOT_MIN_VERSION"))
 				and type(candidate.combatants) == "table"
 				and _RivalSquadGenerationLogic:IsValidCombatRoster(candidate.combatants) then
 				local power = 0

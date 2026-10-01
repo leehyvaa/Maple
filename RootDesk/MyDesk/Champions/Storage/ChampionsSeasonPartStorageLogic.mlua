@@ -1,0 +1,53 @@
+@Logic
+script ChampionsSeasonPartStorageLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table SupportWriteSeasonParts(string storageName, boolean durable, table makerValues, table values)
+		-- Requires every part to be acknowledged before the caller may publish any reference.
+		local requested = 0
+		for key, value in pairs(values) do
+			requested += 1
+			if #key > 100 then return { ok = false, code = "SEASON_PART_KEY_INVALID" } end
+			if not durable then makerValues[key] = value end
+		end
+		if not durable or requested == 0 then return { ok = true, code = "OK" } end
+		local storage = _DataStorageService:GetGlobalDataStorage(storageName)
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation("SEASON_PART_WRITE", "BatchSetAndWait", values, requested, "", 1) end)
+		local code, successKeys = storage:BatchSetAndWait(values)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
+		local acknowledged = {}
+		for _, key in ipairs(successKeys or {}) do acknowledged[key] = true end
+		for key, _ in pairs(values) do
+			if code ~= 0 or acknowledged[key] ~= true then
+				return { ok = false, code = "SEASON_PART_SAVE_" .. tostring(code), retryable = true }
+			end
+		end
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportReadSeasonParts(string storageName, boolean durable, table makerValues, table keys)
+		-- Batches each dependency set and drains every native page; missing parts fail closed.
+		local values = {}
+		if durable and #keys > 0 then
+			local storage = _DataStorageService:GetGlobalDataStorage(storageName)
+			local observation = nil
+			pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation("SEASON_PART_READ", "BatchGetAndWait", nil, #keys, "", 1) end)
+			local code, pages = storage:BatchGetAndWait(keys)
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
+			if code ~= 0 or pages == nil then return { ok = false, code = "SEASON_PART_LOAD_" .. tostring(code), retryable = true } end
+			pcall(function() _DiagnosticLogLogic:TrackStorageReadPages(observation, pages) end)
+			local read = _MasterDataValueLogic:ReadStoragePages(pages)
+			if not read.ok then return { ok = false, code = "SEASON_PART_PAGE_" .. tostring(read.code), retryable = true } end
+			for _, item in ipairs(read.items) do values[item.KeyInfo.Key] = item.Value end
+		else
+			for _, key in ipairs(keys) do values[key] = makerValues[key] end
+		end
+		for _, key in ipairs(keys) do
+			if type(values[key]) ~= "string" then return { ok = false, code = "SEASON_PART_MISSING", retryable = true } end
+		end
+		return { ok = true, code = "OK", values = values }
+	end
+
+end

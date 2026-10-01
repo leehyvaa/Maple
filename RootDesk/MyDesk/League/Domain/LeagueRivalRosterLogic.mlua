@@ -129,6 +129,12 @@ script LeagueRivalRosterLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ResolveRunMatch(table data, string ownerId, string squadId)
 		-- Injects the scheduled fixed league opponents into the actual manual/auto dungeon encounter roster.
+		-- Cache session catalog reads only for this invocation; do not evaluate unused branches.
+		local invocationRules1 = {}
+		local function readInvocationRule1(key)
+			if invocationRules1[key] == nil then invocationRules1[key] = _LeagueCatalogLogic:GetRuleInteger(key) end
+			return invocationRules1[key]
+		end
 		if squadId ~= _SquadRuleCatalogLogic:GetLeagueSquadId() then return nil end
 		local pending = data ~= nil and data.pendingMatch or nil
 		if pending == nil or pending.active ~= true then return { ok = false, code = "LEAGUE_MATCH_NOT_OPEN", parties = {} } end
@@ -147,7 +153,7 @@ script LeagueRivalRosterLogic extends Logic
 		for _, teamIndex in ipairs(participants) do
 			if teamIndex ~= season.playerTeamIndex then
 				local team = season.teams[teamIndex]
-				if team == nil or #(team.members or {}) ~= _LeagueCatalogLogic:GetRuleInteger("ROSTER_SIZE")
+				if team == nil or #(team.members or {}) ~= readInvocationRule1("ROSTER_SIZE")
 					or (team.source == "USER_GHOST" and not _RivalSquadGenerationLogic:IsForeignSnapshot(team, ownerId)) then
 					return { ok = false, code = "LEAGUE_RIVAL_ROSTER_INVALID", parties = {} }
 				end

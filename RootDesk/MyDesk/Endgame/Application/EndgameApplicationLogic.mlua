@@ -59,6 +59,12 @@ script EndgameApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetAlliance(Entity owner, string allianceId)
 		-- Queries an alliance through the endgame boundary and returns only the viewer-safe DTO.
+		-- Cache session catalog reads only for this invocation; do not evaluate unused branches.
+		local invocationRules1 = nil
+		local function readInvocationRule1()
+			if invocationRules1 == nil then invocationRules1 = _CalendarRuleCatalogLogic:GetUtcWeekIndex(DateTime.UtcNow.Elapsed) end
+			return invocationRules1
+		end
 		local profileCode = owner.PlayerComponent.ProfileCode
 		local result = _EndgameAllianceCommandLogic:ToAllianceClientResult(_EndgameAllianceCommandLogic:ReadAllianceAggregate(allianceId, profileCode), profileCode)
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
@@ -71,7 +77,7 @@ script EndgameApplicationLogic extends Logic
 				for _, id in ipairs(raw.alliance.warOrder or {}) do
 					local dispatch = raw.alliance.warDispatches[id]
 					local week = tonumber(string.match(id, "^W(%d+)$"))
-					if week ~= nil and week < _CalendarRuleCatalogLogic:GetUtcWeekIndex(DateTime.UtcNow.Elapsed)
+					if week ~= nil and week < readInvocationRule1()
 						and (data.appliedOps or {})["alliance-war:" .. allianceId .. ":" .. id] == nil
 						and _EndgameAllianceCommandLogic:HasConfirmedWarClaim(dispatch, profileCode) then
 						table.insert(recoveryWars, { warId = id, isParticipant = true })
@@ -87,7 +93,7 @@ script EndgameApplicationLogic extends Logic
 			result.alliance.claimWarId = ""
 			for _, war in ipairs(result.alliance.wars or {}) do
 				local week = tonumber(string.match(war.warId or "", "^W(%d+)$"))
-				if war.isParticipant == true and week ~= nil and week < _CalendarRuleCatalogLogic:GetUtcWeekIndex(DateTime.UtcNow.Elapsed)
+				if war.isParticipant == true and week ~= nil and week < readInvocationRule1()
 					and (data.appliedOps or {})["alliance-war:" .. allianceId .. ":" .. war.warId] == nil then
 					result.alliance.claimWarId = war.warId
 					break
@@ -363,6 +369,12 @@ script EndgameApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ClaimAllianceWar(Entity owner, string allianceId, string clientActionId, string requestedWarId)
 		-- Claims the persisted server-computed personal contribution and never accepts a score from the client.
+		-- Cache session catalog reads only for this invocation; do not evaluate unused branches.
+		local invocationRules1 = nil
+		local function readInvocationRule1()
+			if invocationRules1 == nil then invocationRules1 = _CalendarRuleCatalogLogic:GetUtcWeekIndex(DateTime.UtcNow.Elapsed) end
+			return invocationRules1
+		end
 		local profileCode = owner.PlayerComponent.ProfileCode
 		-- Select only persisted participation. Never create a war as a side effect of recovery.
 		local loaded = _EndgameAllianceCommandLogic:LoadAllianceAggregateRaw(allianceId)
@@ -379,7 +391,7 @@ script EndgameApplicationLogic extends Logic
 				local candidate = loaded.alliance.warDispatches[candidateId]
 				local week = tonumber(string.match(candidateId, "^W(%d+)$"))
 				if candidate ~= nil and candidate.partiesByMember ~= nil and candidate.partiesByMember[profileCode] ~= nil
-					and week ~= nil and week < _CalendarRuleCatalogLogic:GetUtcWeekIndex(DateTime.UtcNow.Elapsed)
+					and week ~= nil and week < readInvocationRule1()
 				then
 					lastParticipantWarId = candidateId
 					if receipts["alliance-war:" .. allianceId .. ":" .. candidateId] == nil then

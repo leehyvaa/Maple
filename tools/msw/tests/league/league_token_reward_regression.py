@@ -15,6 +15,7 @@ class LeagueTokenRewards(unittest.TestCase):
                      "LeagueRewardChestDomainLogic", "LeagueSeasonRewardDomainLogic",
                      "ResourceLedgerDomainLogic", "ResourceLedgerSupportLogic"):
             cls.harness.load_class(name)
+        cls.harness.load_class("LeagueApplicationSupportLogic", {"Deliver"})
         cls.harness.load_class("LeagueApplicationLogic", {"Failure", "RechargeTicket", "PickRewardChest"})
 
     def setUp(self):
@@ -157,11 +158,11 @@ class LeagueTokenRewards(unittest.TestCase):
             assert(logic:EnqueueRegularSeasonReward(data,season)==1)
             assert(logic:EnqueueRegularSeasonReward(data,season)==0)
             local frozen=copy(data)
-            local received=logic:Deliver({resources=resources},data)
+            local received=_LeagueApplicationSupportLogic:Deliver({resources=resources},data)
             assert(#received==1 and received[1].items[1].itemId=='expedition_token')
             assert(resources:GetData().wallet.expedition_token==30)
             assert(not logic:HasOutbox(data))
-            assert(#logic:Deliver({resources=resources},frozen)==1)
+            assert(#_LeagueApplicationSupportLogic:Deliver({resources=resources},frozen)==1)
             assert(resources:GetData().wallet.expedition_token==30)
         ''')
 

@@ -52,6 +52,8 @@ class ManualClaimRecoveryRegression(unittest.TestCase):
     def setUp(self):
         self.lua.globals().league_rule = lambda key: self.league_rules[key]
         self.lua.execute("""
+            -- This fixture isolates scoring/claim recovery; chest delivery has its own regression suite.
+            _LeagueRewardChestDomainLogic={Roll=function()return nil end}
             _MasterDataValueLogic.CopyJsonSafe = _MasterDataValueLogic.CopyValue
             _PersistenceDomainRegistryLogic.ActiveRunKey = 'ActiveRun'
             _PersistenceDomainRegistryLogic.RunHistoryKey = 'RunHistory'

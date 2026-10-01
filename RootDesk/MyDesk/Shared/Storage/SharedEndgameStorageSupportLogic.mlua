@@ -282,11 +282,17 @@ script SharedEndgameStorageSupportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table SupportQueryDungeonSnapshots(table port, integer nowUtcMs, string ownerId, integer recommendedPower)
 		-- Reserves candidates for both real-user slots instead of sampling the broad legacy global pool.
+		-- Cache session catalog reads only for this invocation; do not evaluate unused branches.
+		local invocationRules1 = {}
+		local function readInvocationRule1(key)
+			if invocationRules1[key] == nil then invocationRules1[key] = _SnapshotMatchCatalogLogic:GetRuleInteger(key) end
+			return invocationRules1[key]
+		end
 		if ownerId == "" then return { ok = true, code = "OWNER_UNAVAILABLE", snapshots = {} } end
 		if not port.policyReady then return { ok = false, code = "STORAGE_POLICY_NOT_READY", snapshots = {} } end
 		port.ensureMakerCaches()
-		local denominator = _SnapshotMatchCatalogLogic:GetRuleInteger("BASIS_POINTS_DENOMINATOR")
-		local tolerance = _SnapshotMatchCatalogLogic:GetRuleInteger("DUNGEON_USER_TOLERANCE_BP")
+		local denominator = readInvocationRule1("BASIS_POINTS_DENOMINATOR")
+		local tolerance = readInvocationRule1("DUNGEON_USER_TOLERANCE_BP")
 		local perBand = math.max(1, math.floor(port.snapshotQueryLimitMax / 2))
 		local rows = {}
 		if not port.isDurableRelease() then
@@ -299,8 +305,8 @@ script SharedEndgameStorageSupportLogic extends Logic
 			local keys = {}
 			local seen = {}
 			for _, band in ipairs({ "SIMILAR", "HIGH" }) do
-				local target = _FixedPointMathLogic:RoundHalfUp(recommendedPower * _SnapshotMatchCatalogLogic:GetRuleInteger(
-					"DUNGEON_" .. band .. "_POWER_PERCENT") / _SnapshotMatchCatalogLogic:GetRuleInteger("POWER_RATIO_SCALE"))
+				local target = _FixedPointMathLogic:RoundHalfUp(recommendedPower * readInvocationRule1(
+					"DUNGEON_" .. band .. "_POWER_PERCENT") / readInvocationRule1("POWER_RATIO_SCALE"))
 				port.appendIndexedSnapshotKeys(index, math.ceil(target * (denominator - tolerance) / denominator),
 					math.floor(target * (denominator + tolerance) / denominator), #keys + perBand, keys, seen)
 			end
@@ -320,8 +326,8 @@ script SharedEndgameStorageSupportLogic extends Logic
 		local result = {}
 		local included = {}
 		for _, band in ipairs({ "SIMILAR", "HIGH" }) do
-			local target = _FixedPointMathLogic:RoundHalfUp(recommendedPower * _SnapshotMatchCatalogLogic:GetRuleInteger(
-				"DUNGEON_" .. band .. "_POWER_PERCENT") / _SnapshotMatchCatalogLogic:GetRuleInteger("POWER_RATIO_SCALE"))
+			local target = _FixedPointMathLogic:RoundHalfUp(recommendedPower * readInvocationRule1(
+				"DUNGEON_" .. band .. "_POWER_PERCENT") / readInvocationRule1("POWER_RATIO_SCALE"))
 			local candidates = {}
 			for _, snapshot in ipairs(rows) do
 				local id = tostring(snapshot.publicOwnerId or "")
@@ -413,24 +419,8 @@ script SharedEndgameStorageSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SupportWriteSeasonParts(string storageName, boolean durable, table makerValues, table values)
-		-- Requires every part to be acknowledged before the caller may publish any reference.
-		local requested = 0
-		for key, value in pairs(values) do
-			requested += 1
-			if #key > 100 then return { ok = false, code = "SEASON_PART_KEY_INVALID" } end
-			if not durable then makerValues[key] = value end
-		end
-		if not durable or requested == 0 then return { ok = true, code = "OK" } end
-		local storage = _DataStorageService:GetGlobalDataStorage(storageName)
-		local code, successKeys = storage:BatchSetAndWait(values)
-		local acknowledged = {}
-		for _, key in ipairs(successKeys or {}) do acknowledged[key] = true end
-		for key, _ in pairs(values) do
-			if code ~= 0 or acknowledged[key] ~= true then
-				return { ok = false, code = "SEASON_PART_SAVE_" .. tostring(code), retryable = true }
-			end
-		end
-		return { ok = true, code = "OK" }
+		-- Preserve the public season-part contract while the native I/O belongs to its storage adapter.
+		return _ChampionsSeasonPartStorageLogic:SupportWriteSeasonParts(storageName, durable, makerValues, values)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -448,22 +438,8 @@ script SharedEndgameStorageSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SupportReadSeasonParts(string storageName, boolean durable, table makerValues, table keys)
-		-- Batches each dependency set and drains every native page; missing parts fail closed.
-		local values = {}
-		if durable and #keys > 0 then
-			local storage = _DataStorageService:GetGlobalDataStorage(storageName)
-			local code, pages = storage:BatchGetAndWait(keys)
-			if code ~= 0 or pages == nil then return { ok = false, code = "SEASON_PART_LOAD_" .. tostring(code), retryable = true } end
-			local read = _MasterDataValueLogic:ReadStoragePages(pages)
-			if not read.ok then return { ok = false, code = "SEASON_PART_PAGE_" .. tostring(read.code), retryable = true } end
-			for _, item in ipairs(read.items) do values[item.KeyInfo.Key] = item.Value end
-		else
-			for _, key in ipairs(keys) do values[key] = makerValues[key] end
-		end
-		for _, key in ipairs(keys) do
-			if type(values[key]) ~= "string" then return { ok = false, code = "SEASON_PART_MISSING", retryable = true } end
-		end
-		return { ok = true, code = "OK", values = values }
+		-- Preserve the public season-part contract while the native I/O belongs to its storage adapter.
+		return _ChampionsSeasonPartStorageLogic:SupportReadSeasonParts(storageName, durable, makerValues, keys)
 	end
 
 	@ExecSpace("ServerOnly")

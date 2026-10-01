@@ -22,6 +22,12 @@ script RivalLoadoutFixtureLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void RunDiagnostics()
 		-- Verifies actual catalog generation and matching without changing player or durable storage data.
+		-- Cache session catalog reads only for this invocation; do not evaluate unused branches.
+		local invocationRules1 = nil
+		local function readInvocationRule1()
+			if invocationRules1 == nil then invocationRules1 = _SquadRuleCatalogLogic:GetLeagueSquadId() end
+			return invocationRules1
+		end
 		local reference = {}
 		for index = 1, 3 do
 			table.insert(reference, { level = 40 + index, promotion = index - 1,
@@ -290,13 +296,13 @@ script RivalLoadoutFixtureLogic extends Logic
 			memberIds = { "fixture:C1", "fixture:C2", "fixture:C3" } }
 		local leagueData = { season = created.season, pendingMatch = { active = true, phase = "REGULAR", roundIndex = 1,
 			dungeonId = entry.dungeonId, progressMode = entry.progressMode, clientActionId = "fixture:entry",
-			squadId = _SquadRuleCatalogLogic:GetLeagueSquadId(), memberIds = _MasterDataValueLogic:CopyValue(entry.memberIds) } }
-		local leagueMatch = _LeagueRivalRosterLogic:ResolveEntryRunMatch(leagueData, "fixture:self", _SquadRuleCatalogLogic:GetLeagueSquadId(), entry)
+			squadId = readInvocationRule1(), memberIds = _MasterDataValueLogic:CopyValue(entry.memberIds) } }
+		local leagueMatch = _LeagueRivalRosterLogic:ResolveEntryRunMatch(leagueData, "fixture:self", readInvocationRule1(), entry)
 		if not leagueMatch.ok or #leagueMatch.parties ~= 5 then error("RIVAL_FIXTURE_LEAGUE_MATCH") end
 		for _, field in ipairs({ "dungeonId", "progressMode", "memberIds", "clientActionId" }) do
 			local wrong = _MasterDataValueLogic:CopyValue(entry)
 			if field == "memberIds" then wrong.memberIds[1] = "fixture:wrong" else wrong[field] = "WRONG" end
-			local rejected = _LeagueRivalRosterLogic:ResolveEntryRunMatch(leagueData, "fixture:self", _SquadRuleCatalogLogic:GetLeagueSquadId(), wrong)
+			local rejected = _LeagueRivalRosterLogic:ResolveEntryRunMatch(leagueData, "fixture:self", readInvocationRule1(), wrong)
 			if rejected.ok ~= false then error("RIVAL_FIXTURE_ENTRY_GUARD " .. field) end
 			checks += 1
 		end

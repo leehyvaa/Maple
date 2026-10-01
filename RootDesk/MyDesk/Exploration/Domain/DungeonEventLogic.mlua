@@ -391,14 +391,20 @@ script DungeonEventLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void RevealEventTraps(table run, table party)
 		-- Trap existence uses the same immutable seed/node/party roll as the gathering entry.
+		-- Cache session catalog reads only for this invocation; do not evaluate unused branches.
+		local invocationRules1 = {}
+		local function readInvocationRule1(key)
+			if invocationRules1[key] == nil then invocationRules1[key] = _ExplorationRuleCatalogLogic:GetInteger(key) end
+			return invocationRules1[key]
+		end
 		party.eventRevealedTraps = party.eventRevealedTraps or {}
 		if #_DungeonContentRepositoryLogic:GetTrapPool(run.dungeonTheme or "FOREST") == 0 then return end
 		for _, nodeId in ipairs(run.graph.nodeOrder or {}) do
 			local node = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
 			if node ~= nil and _ExplorationRunQueryLogic:GetResourceSiteKind(run, node) ~= "NONE" then
 				local roll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed,
-					"TRAP_EXISTS:" .. nodeId .. ":" .. party.partyId) % _ExplorationRuleCatalogLogic:GetInteger("MANUAL_TRAP_ROLL_RANGE")
-				if roll < _ExplorationRuleCatalogLogic:GetInteger("MANUAL_TRAP_TRIGGER_THRESHOLD") then
+					"TRAP_EXISTS:" .. nodeId .. ":" .. party.partyId) % readInvocationRule1("MANUAL_TRAP_ROLL_RANGE")
+				if roll < readInvocationRule1("MANUAL_TRAP_TRIGGER_THRESHOLD") then
 					party.eventRevealedTraps[nodeId] = true
 				end
 			end
