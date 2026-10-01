@@ -712,7 +712,7 @@ class EquipmentOptionContract(unittest.TestCase):
         self.h.load_class("SettlementRewardSupportLogic", only={
             "SupportGrantInventory", "SupportGrantInventoryData"})
         self.h.load_class("ExpeditionMaintenanceRosterPolicyLogic", only={
-            "BuildDynamicSelections", "SlotLabel"})
+            "BuildDynamicSelections", "SlotLabel", "NonWeaponStatLines", "ExplorationOptionLine"})
         self.h.load_class("WarehousePresentationLogic", only={
             "EquipmentStatLines", "FormatEquipmentValue"})
         self.h.load_class("ClientDisplaySettingsLogic", only={"StatLabel", "UsesEnglishStatLabels"})
@@ -1077,6 +1077,158 @@ class EquipmentOptionContract(unittest.TestCase):
             return count
         end''')()
         self.assertEqual(result, 50)
+
+
+    def _load_equipment_presentation(self):
+        self.h.load_class("ExpeditionMaintenanceRosterPolicyLogic", only={
+            "NonWeaponStatLines", "ExplorationOptionLine", "FormatItemSpec", "SlotLabel"})
+        self.h.load_class("WarehousePresentationLogic", only={"EquipmentStatLines"})
+        self.h.load_class("ClientDisplaySettingsLogic", only={"StatLabel", "UsesEnglishStatLabels"})
+        translations = {}
+        for path in (Path(__file__).resolve().parents[4] / "RootDesk/MyDesk/Data/Catalogs").glob("Locale*Data.csv"):
+            with path.open(encoding="utf-8-sig", newline="") as stream:
+                for row in csv.DictReader(stream):
+                    if "Key" in row and "ko" in row:
+                        translations[row["Key"]] = row["ko"]
+        self.h.lua.globals().equipmentLabels = self.h.lua.table_from(translations)
+        self.h.lua.execute("_PresentationCopyCatalogLogic = {Text=function(_, key) local text = equipmentLabels[key]; assert(text, key); return text end, CurrentLocaleId=function() return \"ko\" end}")
+
+    def test_armor_and_accessory_details_show_real_effects_without_weapon_fields(self):
+        self._load_authored_equipment_catalog()
+        self._load_equipment_presentation()
+        result = self.h.lua.eval(r'''function()
+            local catalog = _EquipmentCatalogLogic
+            assert(catalog:EnsureLoaded())
+            local count = 0
+            local details = {}
+            for _, slot in ipairs({"ARMOR", "ACCESSORY"}) do
+                for _, id in ipairs(catalog.BySlot[slot]) do
+                    local item = catalog:BuildInventoryItem("owned", id, false)
+                    -- Legacy weapon fields must not be presented as armor/accessory effects.
+                    item.bonuses.attack, item.bonuses.magic = 999, 999
+                    item.bonuses.attackIntervalMs, item.bonuses.rangeMilli = 999, 999
+                    local lines = _WarehousePresentationLogic:EquipmentStatLines(item)
+                    local text = table.concat(lines, "\n")
+                    local spec = _ExpeditionMaintenanceRosterPolicyLogic:FormatItemSpec({}, item)
+                    assert(#lines > 0, id)
+                    assert(not string.find(text, "999", 1, true), id)
+                    for _, forbidden in ipairs({"AD", "AP", "공격 간격", "사거리", "공격 방식", "masterOptions", "Bp"}) do
+                        assert(not string.find(spec, forbidden, 1, true), id .. ":" .. forbidden)
+                    end
+                    for _, line in ipairs(_ExpeditionMaintenanceRosterPolicyLogic:NonWeaponStatLines(item)) do
+                        assert(string.find(spec, line, 1, true) and string.find(text, line, 1, true), id)
+                    end
+                    if slot == "ARMOR" then
+                        assert(string.find(text, "물리 피해 감소", 1, true), id)
+                        assert(string.find(text, "마법 피해 감소", 1, true), id)
+                    end
+                    details[id] = text
+                    count = count + 1
+                end
+            end
+            local expected = {
+                ar_world_aegis={"38%", "30%", "50%", "20%", "환경 피해 -15%"},
+                ar_ember_vest={"화산 · 환경 피해 -5%"},
+                ar_tideweave_coat={"협곡 · 전투 후 보급품 비용 -1"},
+                ar_glacier_mantle={"빙하 · 기동력 페널티 완화 +10%p"},
+                ac_ration_pouch={"시작/최대 보급품 +3 (파티 합산 최대 +10)"},
+                ac_miner_charm={"채광 보너스 +1.54%"},
+                ac_runic_decoder={"유적/마법 기믹 판정 +6%p"},
+                ac_swift_anklet={"파티 기동력 +1 (동일 효과 최고값만)"},
+                ac_path_compass={"발견한 노드의 인접 링크 위험도 공개"},
+                ac_watchers_monocle={"정밀 명중  8%p", "흔적 해석 결과 +1단계"},
+                ac_crown_fortunate_paths={"추가 일반 묶음 확률 +12%p", "좋은 이벤트 가중치 +12%"}
+            }
+            for id, phrases in pairs(expected) do
+                for _, phrase in ipairs(phrases) do
+                    assert(string.find(details[id], phrase, 1, true), id .. ": " .. phrase .. "\n" .. details[id])
+                end
+            end
+            return count
+        end''')()
+        self.assertEqual(result, 32)
+
+    def test_owned_nonweapon_projection_replaces_stale_effects_without_mutating_save(self):
+        self._load_authored_equipment_catalog()
+        result = self.h.lua.eval('''function()
+            local catalog = _EquipmentCatalogLogic
+            assert(catalog:EnsureLoaded())
+            local count = 0
+            for _, slot in ipairs({"ARMOR", "ACCESSORY"}) do
+                for _, id in ipairs(catalog.BySlot[slot]) do
+                    local fresh = catalog:BuildInventoryItem("owned", id, false)
+                    local saved = _MasterDataValueLogic:CopyValue(fresh)
+                    saved.bonuses.attack, saved.bonuses.magic = 999, 999
+                    saved.bonuses.attackIntervalMs, saved.bonuses.rangeMilli = 999, 999
+                    saved.bonuses.defense, saved.bonuses.healingDoneBp = 999, 999
+                    saved.bonuses.masterOptions = {{op="STAT_FLAT", stat="str", value=999}}
+                    saved.locked, saved.accountBound, saved.decomposable = true, true, false
+                    saved.boundCharacterId = "hero"
+                    saved.engravingSockets = {{occupied=true, optionType="MAX_HP_FLAT", value=42}}
+                    local original = _HttpService:JSONEncode(saved)
+                    local current = catalog:ProjectCurrentItem(saved)
+                    local function same(a, b)
+                        if type(a) ~= "table" or type(b) ~= "table" then return a == b end
+                        for k, v in pairs(a) do if not same(v, b[k]) then return false end end
+                        for k, _ in pairs(b) do if a[k] == nil then return false end end
+                        return true
+                    end
+                    assert(same(current.bonuses, fresh.bonuses), id)
+                    assert(current.itemInstanceId == "owned" and current.boundCharacterId == "hero", id)
+                    assert(current.locked and current.accountBound and not current.decomposable, id)
+                    assert(current.engravingSockets[1].value == 42, id)
+                    current.engravingSockets[1].value = 0
+                    assert(_HttpService:JSONEncode(saved) == original, "mutated saved item " .. id)
+                    count = count + 1
+                end
+            end
+            return count
+        end''')()
+        self.assertEqual(result, 32)
+
+    def test_accessory_names_and_icons_match_verified_maple_sources(self):
+        root = Path(__file__).resolve().parents[4]
+        def rows(name):
+            with (root / "RootDesk/MyDesk/Data/Catalogs" / (name + ".csv")).open(encoding="utf-8-sig", newline="") as stream:
+                return list(csv.DictReader(stream))
+        catalog = {r["templateId"]: r for r in rows("EquipmentCatalogData") if r["slot"] == "ACCESSORY"}
+        visuals = {r["templateId"]: r for r in rows("EquipmentVisualData")}
+        locales = {r["Source"]: r for r in rows("LocaleCharacterData")}
+        sources = json.loads((root / "Docs/Assets/AccessorySources.json").read_text(encoding="utf-8"))["rows"]
+        self.assertEqual(set(catalog), {r["templateId"] for r in sources})
+        self.assertEqual(len({r["avatarItemRuid"] for r in sources}), 17)
+        for source in sources:
+            with self.subTest(template=source["templateId"]):
+                item, visual = catalog[source["templateId"]], visuals[source["templateId"]]
+                self.assertEqual(item["displayName"], source["verifiedResourceName"])
+                self.assertEqual(item["sourceItemId"], source["sourceItemId"])
+                self.assertEqual(locales[item["legacyAlias"]]["ko"], item["displayName"])
+                self.assertEqual(visual["avatarSlot"], "EAR_ACCESSORY")
+                self.assertEqual(visual["rendererContract"], "ICON_ONLY")
+                self.assertEqual(visual["avatarItemRuid"], source["avatarItemRuid"])
+                self.assertEqual(visual["iconImageRuid"], "thumbnail://" + source["avatarItemRuid"])
+
+
+    def test_equipment_visual_startup_validation_accepts_accessories(self):
+        root = Path(__file__).resolve().parents[4] / "RootDesk/MyDesk/Data/Catalogs"
+        with (root / "EquipmentVisualData.csv").open(encoding="utf-8-sig", newline="") as stream:
+            visuals = list(csv.DictReader(stream))
+        with (root / "EquipmentCatalogData.csv").open(encoding="utf-8-sig", newline="") as stream:
+            ids = {r["templateId"]: True for r in csv.DictReader(stream)}
+        self.h.load_class("ContentValidatorLogic", only={"ValidateEquipmentVisualMappings", "IsPlainRuid"})
+        handle = self.h.lua.table_from({
+            "GetRowCount": lambda _: len(visuals),
+            "GetCell": lambda _, index, key: visuals[index - 1].get(key, ""),
+        })
+        self.h.lua.globals()._DataService = self.h.lua.table_from({"GetTable": lambda _, name: handle})
+        validate = self.h.lua.eval("function(ids) return _ContentValidatorLogic:ValidateEquipmentVisualMappings(ids) end")
+        result = validate(self.h.lua.table_from(ids))
+        self.assertTrue(result["ok"], result["code"])
+        self.assertEqual(result["equipmentCount"], 82)
+        visuals[-1]["avatarSlot"] = "UNKNOWN_SLOT"
+        result = validate(self.h.lua.table_from(ids))
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["code"], "EQUIPMENT_VISUAL_INVALID")
 
     def _equipment_entry(self, row):
         entry = {

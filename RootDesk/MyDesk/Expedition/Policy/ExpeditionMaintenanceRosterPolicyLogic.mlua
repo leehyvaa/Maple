@@ -234,17 +234,96 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string ExplorationOptionLine(table option)
+		-- Describes authored exploration effects, including theme and party stacking limits.
+		local copy = _PresentationCopyCatalogLogic
+		local op = option.op or ""
+		local formats = {
+			ENVIRONMENT_DAMAGE_RATE = "environment", EXTRA_RESOURCE_RATE_PP = "extra_resource",
+			GOOD_EVENT_WEIGHT_RATE = "good_event", MINING_YIELD_RATE = "mining",
+			MOVE_SUPPLY_FLAT = "move_supply", POST_COMBAT_SUPPLY_FLAT = "post_combat_supply",
+			RARE_REWARD_WEIGHT_RATE = "rare_reward", RETREAT_MOBILITY_FLAT = "retreat_mobility",
+			RETREAT_SUPPLY_COST_FLAT = "retreat_supply", THEME_MOBILITY_PENALTY_PP = "theme_penalty",
+			TRACE_INTERPRETATION_LEVEL_FLAT = "trace"
+		}
+		local rateOps = { ENVIRONMENT_DAMAGE_RATE = true, GOOD_EVENT_WEIGHT_RATE = true,
+			MINING_YIELD_RATE = true, RARE_REWARD_WEIGHT_RATE = true }
+		local themeKeys = { volcano = "lava", lava = "lava", glacier = "snow", snow = "snow",
+			canyon = "canyon", underwater = "canyon", forest = "forest", ruins = "ruins" }
+		local theme = themeKeys[string.lower(option.theme or "")]
+		local prefix = theme ~= nil and (copy:Text("ui.equipment.theme." .. theme) .. " · ") or ""
+		local value = option.value or 0
+		if formats[op] ~= nil then
+			local displayed = rateOps[op] and value * 100 or value
+			if op == "THEME_MOBILITY_PENALTY_PP" then displayed = -value end
+			return prefix .. string.format(copy:Text("ui.equipment.effect." .. formats[op]), string.format("%+.12g", displayed))
+		end
+		if op == "START_MAX_SUPPLY_FLAT" then
+			return string.format(copy:Text("ui.equipment.effect.start_supply"), string.format("%+.12g", value), tostring(option.party_cap))
+		end
+		if op == "PARTY_MOBILITY_FLAT" then
+			local line = string.format(copy:Text("ui.equipment.effect.party_mobility"), string.format("%+.12g", value))
+			if option.stacking == "HIGHEST_ONLY" then line = line .. copy:Text("ui.equipment.effect.highest_only") end
+			return line
+		end
+		if op == "REVEAL_ADJACENT_LINK_RISK" and option.value == true then
+			return copy:Text("ui.equipment.effect.reveal_risk")
+		end
+		if op == "EXPLORATION_CHECK_RATE" then
+			local targets = {}
+			for _, target in ipairs(option.targets or {}) do
+				table.insert(targets, copy:Text("ui.equipment.target." .. string.lower(target)))
+			end
+			return string.format(copy:Text("ui.equipment.effect.check"), table.concat(targets, "/"), string.format("%+.12g", option.value_pp or 0))
+		end
+		return ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method table NonWeaponStatLines(table item)
+		-- Armor and accessories share only their actual defensive, stat, and exploration effects.
+		if item == nil or (item.slot ~= "ARMOR" and item.slot ~= "ACCESSORY") then return {} end
+		local bonuses = item.bonuses or {}
+		local copy = _PresentationCopyCatalogLogic
+		local lines = {}
+		local labels = {
+			physicalReductionBp = "physical_reduction", magicReductionBp = "magic_reduction",
+			statusReductionBp = "status_reduction", maxHp = "max_hp", magicDamageBp = "magic_damage",
+			healingDoneBp = "healing_done", precisionHitBp = "precision_hit", injuryResistBp = "injury_resist"
+		}
+		for _, key in ipairs({"physicalReductionBp", "magicReductionBp", "str", "agi", "int", "vit", "sense", "luck", "maxHp",
+			"magicDamageBp", "healingDoneBp", "statusReductionBp", "precisionHitBp", "injuryResistBp"}) do
+			local value = bonuses[key] or 0
+			if type(value) == "number" and value ~= 0 then
+				local label = labels[key] ~= nil and copy:Text("ui.warehouse.stat." .. labels[key]) or _ClientDisplaySettingsLogic:StatLabel(key)
+				local isRate = string.find(key, "Bp", 1, true) ~= nil
+				local formatted = string.format("%.12g", isRate and value / 100 or value)
+				local suffix = isRate and "%" or ""
+				if key == "precisionHitBp" or key == "injuryResistBp" then suffix = "%p" end
+				table.insert(lines, label .. "  " .. formatted .. suffix)
+			end
+		end
+		for _, element in ipairs({"FIRE", "ICE", "WIND", "EARTH"}) do
+			local value = (bonuses.elementResistBp or {})[element] or 0
+			if value ~= 0 then
+				table.insert(lines, copy:Text("ui.warehouse.stat.element_" .. string.lower(element)) .. " "
+					.. copy:Text("ui.warehouse.stat.element_resist") .. "  " .. string.format("%.12g", value / 100) .. "%")
+			end
+		end
+		for _, option in ipairs(bonuses.masterOptions or {}) do
+			local line = self:ExplorationOptionLine(option)
+			if line ~= "" then table.insert(lines, line) end
+		end
+		return lines
+	end
+
+	@ExecSpace("ClientOnly")
 	method string FormatItemSpec(table snapshot, table item)
 		-- Evaluates format item spec without presentation side effects.
 		if item == nil then
 			return _PresentationCopyCatalogLogic:Text("ui.maintenance.133")
 		end
-		local bonuses = item.bonuses or {}
-		local description = item.description or item.descriptionText
-		if description == nil or description == "" then
-			description = self:SlotLabel(item.slot or "")
-				.. _PresentationCopyCatalogLogic:Text("ui.maintenance.150")
-		end
+
 		if item.slot == "WEAPON" then
 			return _PresentationCopyCatalogLogic:Text("ui.maintenance.083") .. self:SlotLabel(item.slot)
 				.. _PresentationCopyCatalogLogic:Text("ui.maintenance.084") .. tostring(item.equipmentLevel or item.minLevel or 1)
@@ -252,17 +331,7 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 		end
 		return _PresentationCopyCatalogLogic:Text("ui.maintenance.083") .. self:SlotLabel(item.slot or "")
 			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.084") .. tostring(item.equipmentLevel or item.minLevel or 1)
-			.. "\n" .. _PresentationCopyCatalogLogic:Text("ui.maintenance.136") .. " AD " .. tostring(bonuses.attack or 0) .. " / AP " .. tostring(bonuses.magic or 0)
-				.. "\n"
-				.. _PresentationCopyCatalogLogic:Text("ui.maintenance.138")
-				.. " "
-				.. tostring(bonuses.attackType
-				or bonuses.weaponType
-				or "-")
-			.. "\n" .. _PresentationCopyCatalogLogic:Text("ui.maintenance.137") .. " " .. tostring(item.slot == "WEAPON" and (1 + (bonuses.rangeBonusCells or 0)) or 0)
-			.. " " .. _PresentationCopyCatalogLogic:Text("ui.maintenance.range_cells")
-			.. "\n" .. _PresentationCopyCatalogLogic:Text("ui.maintenance.attack_interval") .. " " .. tostring((bonuses.attackIntervalMs or 0) / 1000)
-			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.149") .. tostring(description)
+			.. "\n" .. table.concat(self:NonWeaponStatLines(item), "\n")
 	end
 
 	@ExecSpace("ClientOnly")

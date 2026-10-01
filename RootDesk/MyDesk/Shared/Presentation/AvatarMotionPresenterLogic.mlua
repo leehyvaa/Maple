@@ -97,10 +97,11 @@ script AvatarMotionPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method boolean PlayBasicAttack(Entity avatarEntity, string ignoredWeaponProfile, integer ignoredAttackOrdinal, number playRate)
-		-- Delegates basic attacks to MSW's weapon-aware preset pipeline. The equipped
-		-- avatar item decides the matching swing/shoot/cast action; project data must
-		-- not duplicate that mapping with sprite action ids.
+	method boolean PlayBasicAttack(Entity avatarEntity, string projectileKind, integer ignoredAttackOrdinal, number playRate)
+		-- A bow must shoot on every ranged basic attack; the native Attack preset can also swing.
+		if projectileKind == "ARROW" then
+			return self:PlayCustomAction(avatarEntity, "shoot1", "shoot1", SpriteAnimClipPlayType.Onetime, playRate)
+		end
 		local ok = self:PlayBodyActionState(avatarEntity,
 			MapleAvatarBodyActionState.Attack, true, playRate)
 		if ok and _ClientDisplaySettingsLogic:ShouldLogHotPath() then

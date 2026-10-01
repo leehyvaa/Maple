@@ -133,6 +133,7 @@ script PlacementCombatDragLogic extends Logic
 		transform.anchoredPosition = origin
 		local point = self:LocalPoint(screenPoint)
 		self.Drag = {index = index, touchId = touchId, actor = actor, origin = cell,
+			previousSelection = facade.SelectedPlacementUnit,
 			press = point, ground = origin, offset = Vector2(origin.x - point.x, origin.y - point.y),
 			scale = transform.UIScale, order = _UILogic:GetSiblingIndex(transform), moved = false, elapsed = 0}
 		facade.SelectedPlacementUnit = index
@@ -162,7 +163,7 @@ script PlacementCombatDragLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-		method void ShowTarget(integer cell)
+	method void ShowTarget(integer cell)
 		-- The outline and text identify the actual landing destination, independent of color.
 		local presenter = self:GetContext("default")
 			local target = presenter.Find("/GridSurface/DragTarget")
@@ -209,7 +210,10 @@ script PlacementCombatDragLogic extends Logic
 			if not drag.moved then
 				self:FinishSettle(drag.index)
 				local facade = self:GetFacade()
-				if facade ~= nil then facade:SelectPlacementUnit(drag.index) end
+				if facade ~= nil then
+					facade.SelectedPlacementUnit = drag.previousSelection
+					facade:SelectPlacementUnit(drag.index)
+				end
 			end
 	end
 

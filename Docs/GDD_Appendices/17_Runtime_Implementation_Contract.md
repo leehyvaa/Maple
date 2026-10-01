@@ -343,3 +343,5 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 ### 포기·접속 종료의 확정 부상 계약 (2026-10-01)
 
 수동 탐험의 `ABANDON_RUN`·`CANCEL_RUN`은 `SupportApplyAbandonedCombatInjuries`로 이미 확정된 `resolvedCombatInjuries`를 Characters에 반영한 뒤 런 잠금·헤더를 같은 UoW에서 정리한다. 접속 종료도 `BuildLeaveLeagueHooks.preserveAbandonedInjuries`를 커밋 전에 호출한다. 중상은 포기해도 유지하며 새 부상 추첨·보상·경험치 지급은 하지 않는다. PRACTICE는 제외한다. 작업 원장과 분리된 런 복사본을 사용해 중복 적용을 막고, 저장 실패 때 캐릭터·헤더를 원복하며 원본 RAM의 applied 플래그는 바꾸지 않는다.
+
+전투 조작·원거리 기본 공격 수정(2026-10-01): 준비 화면에서 첫 클릭/탭은 대원 선택만 하고, 이어서 원하는 왼쪽 칸을 눌러 이동한다. 선택한 대원을 다시 클릭/탭하면 스킬 창을 연다. 드래그는 원래 선택 상태를 기억해 짧은 첫 탭이 스킬 창 열기로 오인되지 않으며, 놓기·자리 교환은 기존 배치 커밋 경로를 사용한다. 활의 ARROW 기본 공격은 shoot1 Onetime과 화살 클립을, 스태프의 MAGIC 기본 공격은 마법탄을 사용한다. 각 basicAttackId의 PROJECTILE cue에서 한 번 발사하며 아바타 동작 종료 신호를 기다리지 않는다. 피해·사망은 서버 확정 및 최소 0.25초 비행 완료 뒤 반영한다.

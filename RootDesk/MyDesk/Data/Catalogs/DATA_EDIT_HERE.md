@@ -4,7 +4,7 @@
 
 무기 기본 옵션은 물리 또는 마법 공격력, 공격 간격, 최종 공격 사거리(칸), 치명타 확률, 공격 속성·비중만 사용합니다. 공격 방식과 물리/마법 구분은 무기 정보로 표시합니다. 출시·시작·호환 무기 50종 모두 `optionsJson=[]`이며, 6종 기본 스탯·방어·저항·회복·스킬 보정·탐험 유틸을 무기 고정 옵션에 넣지 않습니다. 각인 3칸은 별도이며 기존 무기 각인 풀과 효과를 유지합니다.
 
-카탈로그 로더는 무기에 고정 옵션이 있으면 로드를 거부한다. 생성 경로에서도 무기 고정 옵션을 적용하지 않는다. 기존 보유 무기의 기본 보너스는 `ProjectCurrentItem`이 현재 정본으로 교체하고 각인·잠금·귀속·장착 및 시작 장비의 역할/스킬 메타데이터를 보존한다. `ExpeditionMaintenanceRosterPolicyLogic.WeaponStatLines`는 창고와 장비 선택 상세에 최종 사거리 한 줄과 무속성을 포함한 기본 정보만 제공한다. `rangeMilli` 등 월드 단위 호환 필드는 사용자 능력치로 노출하지 않는다.
+카탈로그 로더는 무기에 고정 옵션이 있으면 로드를 거부한다. 생성 경로에서도 무기 고정 옵션을 적용하지 않는다. 기존 보유 무기·방어구·장신구의 기본 보너스는 `ProjectCurrentItem`이 현재 정본으로 교체하고 각인·잠금·귀속·장착 및 시작 장비의 역할/스킬 메타데이터를 보존한다. `ExpeditionMaintenanceRosterPolicyLogic.WeaponStatLines`는 창고와 장비 선택 상세에 최종 사거리 한 줄과 무속성을 포함한 기본 정보만 제공한다. `rangeMilli` 등 월드 단위 호환 필드는 사용자 능력치로 노출하지 않는다.
 
 이번 변경은 호환 무기 20종의 고정 옵션 27개를 제거한 것이다. 공격력·공격 간격·치명타·속성·사거리 값과 공개 레벨 점수는 유지한다. 아래 9월 27일 편차 수치는 당시 자료이며 이 변경 이후의 재밸런싱 검증 결과가 아니다.
 
@@ -604,3 +604,9 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 `ManualThemeColorData.csv`는 9행(DEFAULT/숲·LAVA·SNOW·RUINS·CANYON 및 LOTUS·DAMIEN·LUCID·WILL)이다. `matchPriority`는 작은 정수가 우선하며 중복을 허용하지 않는다. 차원 보스 행은 맵 접미사보다 먼저 일치하도록 음수 우선순위를 사용한다. `map`은 지도/전투 상세 패널, `badge`는 지도 이름 배지, `scene`은 활동/이벤트 장면과 전투 조명의 색이다. 전투 상세 패널은 어두운 글자를 위해 map 색을 흰색에 16% 혼합한다. 차원 보스 ID는 호환용이며 등급별 실제 배역은 스우/데미안/루시드/윌이다. 서버 능력치나 전투 RNG에는 영향을 주지 않는다.
 
 2026-10-01 탐험 음악 전환: 캐릭터 선택과 MANUAL/AUTO 로딩 중에는 EXPLORATION을 유지한다. 로딩창 종료 시 현재 화면 음악을 다시 결정하며, 탐험 지도와 활동 장면은 던전의 THEME_FOREST/SNOW/LAVA/RUINS/CANYON을 사용한다. 같은 테마의 지도·활동 전환은 음악을 재시작하지 않는다. 기존 위험 노드(NODE_DANGER)·전투·결과 음악 전환은 유지한다.
+
+## 장신구 아이콘 및 방어구 상세 (2026-10-01)
+
+장신구 17종의 표시명과 이미지는 메이플노트 클래식 귀고리와 동일 이름의 MSW 공식 `earaccessory`로 교체했습니다. `EquipmentCatalogData.sourceItemId`·`displayName`, `LocaleCharacterData`, `EquipmentVisualData`를 함께 맞춥니다. 이름 변경 전후와 원본 URL·RUID는 `Docs/Assets/AccessorySources.json`이 추적합니다. 안정 ID·레벨·수치·고정 효과는 부록13 §2.3/§2.4와 같고, 이전 문단의 구명칭은 당시 이력입니다.
+
+`ExpeditionMaintenanceRosterPolicyLogic.NonWeaponStatLines`가 창고와 장비 선택창의 방어구·장신구 상세를 공통 생성합니다. 무기용 AD/AP·사거리·공격 간격 대신 실제 방어·저항·능력치·탐험 효과를 표시하며, 적용 테마·파티 상한·중첩 규칙도 표시합니다. 기존 보유 장비도 `ProjectCurrentItem`이 현재 기본 효과만 투영하여 오래된 무기 필드가 합산되지 않게 하며 각인·잠금·귀속·장착 정보는 보존합니다.

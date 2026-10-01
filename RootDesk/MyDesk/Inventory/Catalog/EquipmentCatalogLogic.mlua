@@ -321,19 +321,9 @@ script EquipmentCatalogLogic extends Logic
 			if item.kind ~= "EQUIPMENT" then return projected end
 			local current = self:BuildInventoryItem(item.itemInstanceId or "", item.templateId or "", item.accountBound == true)
 			if current == nil then return projected end
-			local bonuses = _MasterDataValueLogic:CopyValue(item.bonuses or {})
-			if current.slot == "WEAPON" then
-				-- Only starter routing metadata survives; base stats come from the catalog.
-				bonuses = { roleLabel = bonuses.roleLabel, combatSkillId = bonuses.combatSkillId }
-			end
-			-- Clear template-owned optional fields too: a removed catalog option must not
-			-- survive merely because the fresh item omits its zero-valued property.
-			for _, key in ipairs({"str","agi","int","vit","sense","luck","attack","magic","maxHp",
-				"criticalBp","physicalReductionBp","magicReductionBp","statusReductionBp","elementResistBp",
-				"activeAttackSkillDamageBp","ambushDamageBp","magicDamageBp","healingDoneBp","activeCooldownBp",
-				"shieldEffectBp","injuryResistBp","precisionHitBp","masterOptions","rangeBonusCells","rangeMilli",
-				"weaponType","weaponReachType","colliderHeightMilli","spriteSwingWidthPx","preferredRangeMilli",
-				"attackIntervalMs","attackType","attackElement","elementShareBp","powerScore"}) do bonuses[key] = nil end
+			-- Every slot uses current authored base effects; retain only starter routing metadata.
+			local savedBonuses = item.bonuses or {}
+			local bonuses = { roleLabel = savedBonuses.roleLabel, combatSkillId = savedBonuses.combatSkillId }
 			for key, value in pairs(current.bonuses) do bonuses[key] = value end
 			projected.bonuses = bonuses
 			projected.powerScore = current.powerScore

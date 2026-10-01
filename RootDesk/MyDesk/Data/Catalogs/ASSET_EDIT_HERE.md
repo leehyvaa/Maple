@@ -333,3 +333,11 @@ UI.DISPATCH_CHOICE.DISABLED는 비개방 변이 던전의 회색 버튼 표면�
 2026-10-01 환경 효과음 제거: 숲 새소리·바람·용암·이동 심장박동·보스 경고 5종을 AudioCueData와 재생 호출에서 삭제했다. 사운드 시연의 환경 분류 및 활동 중 8초 주기 재생을 제거했다. 탐험·위험 지역·보스·테마 배경음악은 유지한다.
 
 2026-10-01 탐험 음악 전환: 캐릭터 선택과 MANUAL/AUTO 로딩 중에는 EXPLORATION을 유지한다. 로딩창 종료 시 현재 화면 음악을 다시 결정하며, 탐험 지도와 활동 장면은 던전의 THEME_FOREST/SNOW/LAVA/RUINS/CANYON을 사용한다. 같은 테마의 지도·활동 전환은 음악을 재시작하지 않는다. 기존 위험 노드(NODE_DANGER)·전투·결과 음악 전환은 유지한다.
+
+## 장신구 귀고리 리소스 (2026-10-01)
+
+장신구 17종은 메이플노트 클래식 공용 귀고리의 이름·원본 아이콘과 대응하는 MSW 공식 `earaccessory`를 사용합니다. `Docs/Assets/AccessorySources.json`에 구명칭·현재명·원본 아이템 ID/URL·공식 이름/RUID를 기록합니다. `EquipmentVisualData.avatarSlot=EAR_ACCESSORY`, `rendererContract=ICON_ONLY`, `iconImageRuid=thumbnail://<avatarItemRuid>`이며 머리/신발 임시 이미지는 사용하지 않습니다. 해당 슬롯은 아이콘 검증용이고 캐릭터 복장을 변경하지 않습니다. 리소스를 바꿀 때 정본 표시명·다국어 이름·출처 기록도 같이 맞춥니다. 능력치 원본은 부록13 §2.4 및 `EquipmentCatalogData.optionsJson`입니다.
+
+새 장비 분류를 추가할 때는 `PresentationAssetCatalogLogic`, 서버 `ContentValidatorLogic.ValidateEquipmentVisualMappings`, `generate_phase10_locale_visual_data.cjs`의 허용 슬롯을 같이 확인합니다. 하나라도 누락되면 시작 검증이 `EQUIPMENT_VISUAL_INVALID`로 실패해 전체 UI 로딩이 막힐 수 있습니다. `equipment_option_contract_regression.py`의 실제 CSV 기반 시작 검증이 귀고리 분류를 포함합니다.
+
+원거리 일반 공격: `PresentationAssetData`의 `PROJECTILE.ARROW.DEFAULT` 화살 클립 `81c583edfd514e0d9aa255b20c429097`을 배치 전투 ARROW 기본 공격에도 사용한다. MAGIC 기본 공격은 에너지 볼트 `d393500fd23f4537a2dd1f65089fc4a1`을 사용한다. `PlacementCombatEffectsPresenterLogic.BasicAttackVisual`과 사전 로드 목록에서 두 종류를 구분하며, 스킬별 연출 데이터는 유지한다.

@@ -136,7 +136,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 		local view = self:GetContext("default")
 		if view == nil then return end
 		if record.dead or record.hp <= 0 or not isvalid(record.entity) then return end
-		if impact ~= nil and impact.started then self:RestoreLocomotion(record) return end
+		if impact ~= nil and impact.ready then self:RestoreLocomotion(record) return end
 		if record.motionKind ~= nil then
 			if record.pendingMotion == nil or kind == "SKILL" or record.pendingMotion.kind ~= "SKILL" then
 				if record.pendingMotion ~= nil then self:ReleaseBasicMotion(record.pendingMotion.impact) end
@@ -165,8 +165,8 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 		end
 		if kind == "SKILL" then self:PlayManaSkill(unitId, record, targetId)
 		elseif record.avatar then
-			-- MSW owns weapon-to-basic-attack animation selection. Never reintroduce manual weapon motion profiles.
-			_AvatarMotionPresenterLogic:PlayBasicAttack(record.entity, "", 0, 1)
+			-- Physical ranged basics use the bow shot; other weapons keep the native Attack preset.
+			_AvatarMotionPresenterLogic:PlayBasicAttack(record.entity, impact ~= nil and impact.projectileKind or "", 0, 1)
 		else
 			self:MonsterState(record, "attack")
 			record.motionOneShot = true
@@ -810,9 +810,12 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
-	method table BasicAttackVisual(boolean projectile)
-		-- Official animationclip RUIDs: Energy Bolt ball/hit and Power Strike effect/hit.
+	method table BasicAttackVisual(boolean projectile, string projectileKind)
+		-- Official clips: catalog default arrow, Energy Bolt ball/hit, and Power Strike effect/hit.
 		-- Only basic attacks use these profiles; skill catalogs retain their own effects.
+		if projectile and projectileKind == "ARROW" then
+			return {projectileRuid = "81c583edfd514e0d9aa255b20c429097", hitRuid = "dad03b3a528348bf98295b01edd621a4", arrow = true}
+		end
 		if projectile then
 			return {projectileRuid = "d393500fd23f4537a2dd1f65089fc4a1", hitRuid = "6beb8d728a7d4cca92eb7f4d2d9c45f9"}
 		end
@@ -831,7 +834,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 	method void StartBasicFlight(table job)
 		local view = self:GetContext("default")
 		if view == nil then return end
-		-- Either cue can arrive first; emit once both launch and native release are present.
+		-- Server release owns each shot; native animation completion cannot delay or swallow it.
 		if job.started or job.ready or not job.motionReleased or job.launchCue == nil then return end
 		if _CombatReplayDirectorLogic.IsPaused then return end
 		if job.monsterBody and job.authoritative and (job.chargeElapsed or 0) < 0.2 then return end
@@ -873,6 +876,13 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 			local scale = job.monsterBody and 1.35 or 1
 			job.effect.SpriteGUIRendererComponent.LocalScale = Vector2(scale, scale)
 			job.effect.SpriteGUIRendererComponent.FlipX = offset.x >= 0
+			if visual.arrow then
+				local angle = math.abs(offset.x) < 0.001 and (offset.y >= 0 and 90 or -90)
+					or math.atan(offset.y / offset.x) * 180 / math.pi
+				if offset.x < 0 then angle += 180 end
+				job.effect.SpriteGUIRendererComponent.FlipX = true
+				job.effect.UITransformComponent.UIRotation = Vector3(0, 0, angle)
+			end
 		else
 			-- Span exactly the attacked target, including the equipped sword's extra cells.
 			job.effect.UITransformComponent.anchoredPosition = (job.start + job.finish) * 0.5
@@ -926,10 +936,13 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 		if key == "" then return end
 		local launch = string.upper(cue.type or "") == "PROJECTILE"
 		local projectile = launch or cue.basicProjectile == true
+		-- Older saved WINDUP cues omit the kind; BASIC_ATTACK ranged shots are arrows.
+		local projectileKind = cue.projectileKind or (cue.skillId == "BASIC_ATTACK" and "ARROW" or "")
 		local existing = view.GetImpactJobs()[key]
 		if existing ~= nil then
 			if launch and not existing.started and not existing.ready then
 				existing.launchCue = cue
+				existing.motionReleased = true
 				self:StartBasicFlight(existing)
 			end
 			return
@@ -938,12 +951,12 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 		if source == nil or target == nil or not isvalid(source.entity) or not isvalid(target.entity) then return end
 		-- All monster basic attacks participate in the same confirmed impact pipeline.
 		local monster=string.sub(cue.skillId or "",1,14) == "skill_monster_" and _MonsterSkillCatalogLogic:Get(cue.skillId) or nil
-		local visual = monster ~= nil and _MonsterSkillCatalogLogic:GetPresentation(monster.id) or self:BasicAttackVisual(projectile)
+		local visual = monster ~= nil and _MonsterSkillCatalogLogic:GetPresentation(monster.id) or self:BasicAttackVisual(projectile, projectileKind)
 		if monster ~= nil and projectile then
 			local copy={} for field,value in pairs(visual) do copy[field]=value end
 			copy.projectileRuid = visual.projectileRuid or ""
 			if copy.projectileRuid == "" then copy.projectileRuid = visual.casterRuid or "" end
-			if copy.projectileRuid == "" then copy.projectileRuid = self:BasicAttackVisual(true).projectileRuid end
+			if copy.projectileRuid == "" then copy.projectileRuid = self:BasicAttackVisual(true, "").projectileRuid end
 			visual=copy
 		end
 		local step = _CombatReplayDirectorLogic.ReplayStepSeconds
@@ -954,7 +967,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 		if not source.avatar and not projectile then duration = math.max(0.34, duration) end
 		local job = {sourceId = cue.sourceId, targetId = cue.targetId, basic = true, basicAttackId = key,
 			authoritative = projectile, started = false, elapsed = 0, duration = duration, visual = visual, hits = {},
-			monsterBody = not source.avatar, chargeElapsed = 0,
+			monsterBody = not source.avatar, chargeElapsed = 0, projectileKind = projectileKind,
 			motionReleased = launch or not projectile, launchCue = (launch or not projectile) and cue or nil}
 		view.GetImpactJobs()[key] = job
 		if not source.avatar then self:BeginMonsterPose(source, target, job) end
