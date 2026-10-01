@@ -119,9 +119,12 @@ script HeadlessCombatLogic extends Logic
 		local defaultMonsterSpeed = math.max(1,
 			_CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_SPEED"))
 		for _, unit in ipairs(units) do
+			local inspection = _CombatInspectionProjectionLogic:Build(unit, units, unit.spawnTick or 0)
+			unit.inspectionSignature = _CombatInspectionProjectionLogic:Signature(inspection)
 			_HeadlessCombatResultLogic:PushCue(cues, { type = "SPAWN", tick = unit.spawnTick or 0, unitId = unit.id, team = unit.team,
 				slotId = unit.slotId or 0, participationId = unit.participationId or "", partyId = unit.partyId or "",
 				bossSlot = unit.boss == true and 0 or (unit.slotId or 0),
+				inspection = inspection,
 				cell = unit.cell, rangeCells = unit.rangeCells, displayName = unit.displayName or "",
 				monsterId = unit.monsterId or "", positionMilli = unit.positionMilli, maxHp = unit.maxHp,
 				currentHp = unit.hp, boss = unit.boss == true,
@@ -499,6 +502,8 @@ script HeadlessCombatLogic extends Logic
 			and math.min(basisPoints, math.floor(bossDamageDealt * basisPoints / bossMaxHpTotal)) or nil
 		return {
 			schemaVersion = 2,
+			dungeonId = encounter.dungeonId or "",
+			themeId = encounter.themeId or "",
 			simRuleVersion = self.SimRuleVersion,
 			seed = seed,
 			stepMs = self.StepMs,

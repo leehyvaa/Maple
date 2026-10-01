@@ -42,9 +42,58 @@ script MonsterInfoTooltipPresenterLogic extends Logic
 		levelEntity.TextGUIRendererComponent.Text = level or ""
 		local text = bodyEntity.TextGUIRendererComponent
 		text.Text = body or ""
-		local height = math.max(48, text:GetPreferredHeight(text.Text, 436) + 8)
-		text.Entity.UITransformComponent.RectSize = Vector2(436, height)
-		tooltip.UITransformComponent.RectSize = Vector2(480, 180 + height)
+		self:Layout(tooltip)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Layout(Entity tooltip)
+		-- Collapse empty metadata rows and fit larger body text with a small bottom margin.
+		if not isvalid(tooltip) then return end
+		-- Tooltip cards use dark ink on a light surface. Inline rarity colors were chosen for dark
+		-- screens and would override FontColor, so remove only color tags at this presentation boundary.
+		for _,name in ipairs({"Title","Grade","Level","Description"}) do
+			local text = tooltip:GetChildByName(name).TextGUIRendererComponent
+			local withoutStart = string.gsub(text.Text or "", "<color=[^>]*>", "")
+			local plainText = string.gsub(withoutStart, "</color>", "")
+			text.Text = plainText
+		end
+		local top = 50
+		for _,name in ipairs({"Grade","Level"}) do
+			local line = tooltip:GetChildByName(name)
+			line.Enable = line.TextGUIRendererComponent.Text ~= ""
+			if line.Enable then
+				line.UITransformComponent.anchoredPosition = Vector2(100,-top)
+				top += 27
+			end
+		end
+		top = math.max(94,top+8)
+		tooltip:GetChildByName("Divider").UITransformComponent.anchoredPosition = Vector2(16,-top)
+		local body = tooltip:GetChildByName("Description")
+		body.TextGUIRendererComponent.FontSize = 26
+		local height = math.max(32,body.TextGUIRendererComponent:GetPreferredHeight(body.TextGUIRendererComponent.Text,388)+4)
+		body.UITransformComponent.anchoredPosition = Vector2(16,-top-12)
+		body.UITransformComponent.RectSize = Vector2(388,height)
+		tooltip.UITransformComponent.RectSize = Vector2(420,top+height+26)
+		local frame = tooltip:GetChildByName("IconFrame")
+		if isvalid(frame) then frame.Enable = tooltip:GetChildByName("Icon").Enable end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PaintCooldown(Entity slot, number remaining, number duration)
+		-- The dark sector clears clockwise from twelve o'clock; the caller owns the clock.
+		if not isvalid(slot) then return end
+		local overlay = slot:GetChildByName("Cooldown")
+		if not isvalid(overlay) then return end
+		overlay.Enable = remaining > 0 and duration > 0
+		local sprite = overlay.SpriteGUIRendererComponent
+		sprite.Type = ImageType.Filled
+		sprite.FillMethod = FillMethodType.Radial360
+		sprite.FillOrigin = 2
+		-- A decreasing counterclockwise sector reveals the icon in the clockwise direction.
+		sprite.FillClockWise = false
+		sprite.FillAmount = duration > 0 and math.max(0,math.min(1,remaining/duration)) or 0
+		local label = slot:GetChildByName("CooldownText")
+		if isvalid(label) then label.TextGUIRendererComponent.Text = overlay.Enable and tostring(math.ceil(remaining)) or "" end
 	end
 
 	@ExecSpace("ClientOnly")

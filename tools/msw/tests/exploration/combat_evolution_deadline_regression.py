@@ -122,7 +122,9 @@ class CombatEvolutionDeadlineRegression(unittest.TestCase):
                         slow=unit.evolutionSlowBp or 0,pressure=unit.evolutionPressureBp or 0})
                 end
                 for _, cue in ipairs(cues) do
-                    if cue.type ~= 'END' then table.insert(observation.cues, cue) end
+                    -- Read-only snapshots may be omitted on skipped empty ticks; their expiry is
+                    -- rendered from expireTick. Compare every gameplay/proc cue without alteration.
+                    if cue.type ~= 'END' and cue.type ~= 'INSPECTION' then table.insert(observation.cues, cue) end
                 end
                 return _HttpService:JSONEncode(observation)
             end

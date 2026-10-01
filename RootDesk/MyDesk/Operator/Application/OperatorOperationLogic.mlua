@@ -424,6 +424,33 @@ script OperatorOperationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ReadRestoreReceipt(string userId, string profileCode, string sourceOperationId)
+		-- Only the target-side committed reclaim receipt can describe the correction.
+		local actor = _OperatorActorIdentitySupportLogic:ResolveActor(userId)
+		if not actor.ok then return actor end
+		local loaded = self:ReadEffectReceipt(profileCode, sourceOperationId, "RECLAIM", actor.profileCode)
+		if not loaded.ok then return loaded end
+		if loaded.missing then return { ok = false, code = "RESTORE_SOURCE_UNCOMMITTED" } end
+		local decoded, receipt = pcall(function() return _HttpService:JSONDecode(loaded.value) end)
+		if not decoded or type(receipt) ~= "table" or receipt.kind ~= "DE_OPERATOR_RECEIPT" or receipt.schemaVersion ~= 1
+			or receipt.ownerProfileCode ~= profileCode or receipt.operationId ~= sourceOperationId or receipt.effectKind ~= "RECLAIM"
+			or type(receipt.changes) ~= "table" or #receipt.changes < 1
+			or #receipt.changes > _OperatorAccountFieldCatalogLogic:MaxAssetsPerOperation() then
+			return { ok = false, code = "RECEIPT_INVALID" }
+		end
+		for _, change in ipairs(receipt.changes) do
+			if type(change) ~= "table" or type(change.kind) ~= "string" or type(change.id) ~= "string"
+				or type(change.quantity) ~= "number" or change.quantity ~= math.floor(change.quantity) or change.quantity <= 0 then
+				return { ok = false, code = "RECEIPT_INVALID" }
+			end
+			local policy = _OperatorAccountFieldCatalogLogic:AssetPolicy(change.kind, change.id)
+			if not policy.reclaimAllowed or change.quantity > policy.maxPerOperation
+				or (change.kind == "EQUIPMENT" and type(change.snapshot) ~= "table") then return { ok = false, code = "RECEIPT_INVALID" } end
+		end
+		return { ok = true, code = "OK", changes = receipt.changes, data = receipt }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table Restore(string userId, string sourceOperationId, string reasonText)
 		-- Puts a previously reclaimed snapshot back. This is a new operation, not an edit of the old audit.
 		if not _OperatorAccountFieldCatalogLogic:IsOperationId(sourceOperationId) then return { ok = false, code = "ARGUMENT_INVALID" } end
@@ -443,9 +470,9 @@ script OperatorOperationLogic extends Logic
 			return { ok = false, code = "ASSET_NOT_FOUND" }
 		end
 		local targetProfile = type(intent.target) == "table" and intent.target.profileCode or ""
-		local sourceReceipt = self:ReadEffectReceipt(targetProfile, sourceOperationId, "RECLAIM", actor.profileCode)
+		local sourceReceipt = self:ReadRestoreReceipt(userId, targetProfile, sourceOperationId)
 		if not sourceReceipt.ok then return sourceReceipt end
-		if sourceReceipt.missing then return { ok = false, code = "RESTORE_SOURCE_UNCOMMITTED", targetProfileCode = targetProfile } end
+		-- Completed effects can reconcile their audit even when the target is offline.
 		local bindKey = _OperatorAccountAuditStorageLogic:EventKey("", "BIND", "restore-" .. sourceOperationId)
 		local bound = _OperatorAccountAuditStorageLogic:ReadKey(actor.profileCode, bindKey)
 		if not bound.ok then return bound end
@@ -461,24 +488,42 @@ script OperatorOperationLogic extends Logic
 			if not completed.ok then return completed end
 			if not completed.missing then return self:FinishRestore(actor.profileCode, operationId, true) end
 		end
-		local gate = self:RequireReclaim(userId, sourceReceipt.data.changes)
-		if not gate.ok then return gate end
 		local owner = self:FindOwner(targetProfile)
 		if owner == nil then return { ok = false, code = "PROFILE_NOT_LOADED", targetProfileCode = targetProfile } end
-		if operationId == "" then
-			operationId = _UtilLogic:NewGuid()
-			local saved = _OperatorAccountAuditStorageLogic:Append(actor.profileCode, _OperatorAccountAuditStorageLogic:EventKey(operationId, "INTENT", ""),
-				{ phase = "INTENT", operationId = operationId, action = "RESTORE_ASSETS", correctionOf = sourceOperationId,
-					actor = { profileCode = actor.profileCode, userId = userId }, target = { profileCode = targetProfile },
-					reason = { text = reason }, atUtcMs = _UtcSchedulePolicyLogic:NowUtcMs() })
-			if not saved.ok then return { ok = false, code = "AUDIT_UNAVAILABLE" } end
-			local boundWrite = _OperatorAccountAuditStorageLogic:Append(actor.profileCode, bindKey,
-				{ phase = "BIND", operationId = operationId, correctionOf = sourceOperationId, clientActionId = "restore-" .. sourceOperationId })
-			if not boundWrite.ok then return { ok = false, code = "AUDIT_UNAVAILABLE", operationId = operationId } end
-		end
 		local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
 		if save == nil then return { ok = false, code = "PROFILE_NOT_LOADED" } end
 		return save:RunAccountOperation("OPERATOR_RESTORE", true, function()
+			local bindKey = _OperatorAccountAuditStorageLogic:EventKey("", "BIND", "restore-" .. sourceOperationId)
+			local bound = _OperatorAccountAuditStorageLogic:ReadKey(actor.profileCode, bindKey)
+			if not bound.ok then return bound end
+			local operationId = ""
+			if not bound.missing then
+				local parsed, previous = pcall(function() return _HttpService:JSONDecode(bound.value) end)
+				if not parsed or type(previous) ~= "table" or previous.correctionOf ~= sourceOperationId
+					or not _OperatorAccountFieldCatalogLogic:IsOperationId(previous.operationId) then
+					return { ok = false, code = "PREVIEW_STALE" }
+				end
+				operationId = previous.operationId
+				local completed = self:ReadEffectReceipt(targetProfile, operationId, "RESTORE", actor.profileCode)
+				if not completed.ok then return completed end
+				if not completed.missing then return self:FinishRestore(actor.profileCode, operationId, true) end
+			end
+			local gate = self:RequireReclaim(userId, sourceReceipt.data.changes)
+			if not gate.ok then return gate end
+			if operationId == "" then
+				operationId = _UtilLogic:NewGuid()
+				local saved = _OperatorAccountAuditStorageLogic:Append(actor.profileCode, _OperatorAccountAuditStorageLogic:EventKey(operationId, "INTENT", ""),
+					{ phase = "INTENT", operationId = operationId, action = "RESTORE_ASSETS", correctionOf = sourceOperationId,
+						actor = { profileCode = actor.profileCode, userId = userId }, target = { profileCode = targetProfile },
+						reason = { text = reason }, atUtcMs = _UtcSchedulePolicyLogic:NowUtcMs() })
+				if not saved.ok then return { ok = false, code = "AUDIT_UNAVAILABLE" } end
+				local boundWrite = _OperatorAccountAuditStorageLogic:Append(actor.profileCode, bindKey,
+					{ phase = "BIND", operationId = operationId, correctionOf = sourceOperationId, clientActionId = "restore-" .. sourceOperationId })
+				if not boundWrite.ok then return { ok = false, code = "AUDIT_UNAVAILABLE", operationId = operationId } end
+			end
+			-- Storage waits cannot retain a revoked authorization.
+			gate = self:RequireReclaim(userId, sourceReceipt.data.changes)
+			if not gate.ok then return gate end
 			return self:ApplyRestore(owner, operationId, actor.profileCode, sourceReceipt.data.changes)
 		end)
 	end
@@ -591,6 +636,8 @@ script OperatorOperationLogic extends Logic
 		local sourceOperationId = request.sourceOperationId or ""
 		if not _OperatorAccountFieldCatalogLogic:IsOperationId(sourceOperationId) then return { ok = false, code = "ARGUMENT_INVALID" } end
 		if not _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_ASSET_RECLAIM_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
+		if not _OperatorAuthorizationLogic:HasCapability(userId, "ASSET_RECLAIM_ITEM")
+			and not _OperatorAuthorizationLogic:HasCapability(userId, "ASSET_RECLAIM_CURRENCY") then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
 		local actor = _OperatorActorIdentitySupportLogic:ResolveActor(userId)
 		if not actor.ok then return actor end
 		local loaded = _OperatorAccountAuditStorageLogic:ReadKey(actor.profileCode, _OperatorAccountAuditStorageLogic:EventKey(sourceOperationId, "INTENT", ""))
@@ -598,8 +645,10 @@ script OperatorOperationLogic extends Logic
 		local decoded, intent = pcall(function() return _HttpService:JSONDecode(loaded.value) end)
 		if not decoded or type(intent) ~= "table" or intent.action ~= "RECLAIM_ASSETS" then return { ok = false, code = "ASSET_NOT_FOUND" } end
 		local targetProfile = type(intent.target) == "table" and intent.target.profileCode or ""
-		local sourceReceipt = self:ReadEffectReceipt(targetProfile, sourceOperationId, "RECLAIM", actor.profileCode)
+		local sourceReceipt = self:ReadRestoreReceipt(userId, targetProfile, sourceOperationId)
 		if not sourceReceipt.ok then return sourceReceipt end
+		local gate = self:RequireReclaim(userId, sourceReceipt.data.changes)
+		if not gate.ok then return gate end
 		if sourceReceipt.missing then return { ok = false, code = "RESTORE_SOURCE_UNCOMMITTED" } end
 		local reason = _OperatorAccountFieldCatalogLogic:SanitizeText(request.reason or "", self:GetPolicy().OPS_REASON_MAX)
 		if #reason < self:GetPolicy().OPS_REASON_MIN then return { ok = false, code = "ARGUMENT_INVALID" } end
@@ -614,6 +663,7 @@ script OperatorOperationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table CommitRestore(string userId, table request)
 		-- Uses the reviewed source operation. A new id cannot select a different reclaim.
+		if type(request) ~= "table" then return { ok = false, code = "ARGUMENT_INVALID" } end
 		local preview = self.Previews[request.previewId or ""]
 		if preview == nil or preview.kind ~= "RESTORE" or preview.actorUserId ~= userId or preview.expires < _UtcSchedulePolicyLogic:NowUtcMs() then
 			return { ok = false, code = "PREVIEW_STALE" }
@@ -680,4 +730,3 @@ script OperatorOperationLogic extends Logic
 		if saved.resourceExhausted then table.insert(self.PendingAudit, pending) end
 	end
 end
-

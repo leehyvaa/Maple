@@ -382,7 +382,7 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         self.assertIsNone(header["strategyPlan"])
         self.assertTrue(pending.PublishEphemeralAutoRuntime(pending, "auto:1", prepared["token"]))
 
-        app = self.h.load_class("LiveAutoExplorationApplicationLogic", {"Execute"})
+        app = self.h.load_class("LiveAutoExplorationApplicationLogic", {"Execute", "GetTuning"})
         self.lua.globals().stage3_pending = pending
         self.lua.execute(r'''
         stage3_auto_uow_calls = 0
@@ -541,7 +541,7 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         prepared = pending.PrepareEphemeralAutoRuntime(pending, job, session, frozen)
         self.assertTrue(pending.PublishEphemeralAutoRuntime(pending, job["jobId"], prepared["token"]))
 
-        app = self.h.load_class("LiveAutoExplorationApplicationLogic", {"Execute"})
+        app = self.h.load_class("LiveAutoExplorationApplicationLogic", {"Execute", "GetTuning"})
         self.lua.globals().stage3_pending_terminal = pending
         self.lua.execute(r'''
         _RequestPayloadCodecLogic = {ValidateExplorationCommand=function() return {ok=true} end}
@@ -606,7 +606,7 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         prepared = pending.PrepareEphemeralAutoRuntime(pending, job, session,
                                                        self.lua.table_from({"schemaVersion": 1}, recursive=True))
         self.assertTrue(pending.PublishEphemeralAutoRuntime(pending, "auto:fail", prepared["token"]))
-        app = self.h.load_class("LiveAutoExplorationApplicationLogic", {"Execute"})
+        app = self.h.load_class("LiveAutoExplorationApplicationLogic", {"Execute", "GetTuning"})
         self.lua.globals().stage3_pending_fail = pending
         self.lua.execute(r'''
         _RequestPayloadCodecLogic={ValidateExplorationCommand=function() return {ok=true} end}

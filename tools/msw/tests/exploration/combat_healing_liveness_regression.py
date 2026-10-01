@@ -22,6 +22,7 @@ class CombatHealingLivenessRegression(unittest.TestCase):
         fixture = base.GameplayDomainReviewCombatLivenessRegression()
         fixture.setUp()
         self.h, self.lua = fixture.h, fixture.lua
+        self.h.load_class("MonsterSkillCombatLogic")
         self.h.load_class("CombatSkillCatalogLogic", {
             "BuildHeadlessBuffEffects", "RuntimeInteger", "RateToBasisPoints",
             "CombatBonusStats", "ApplyEffectTargetRule", "HeadlessTargetRule",

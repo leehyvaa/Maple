@@ -142,7 +142,10 @@ script PlayerSaveCoordinatorComponent extends Component
 		if not manual.ok then _PersistenceUnitOfWorkLogic:Rollback(work); return manual end
 			local auto = _PendingJobSupportLogic:SupportPrepareEphemeralDisconnectAbandon(pending:BuildSupportHandle())
 		if not auto.ok then _PersistenceUnitOfWorkLogic:Rollback(work); return auto end
-		if manual.changed and manual.runId ~= nil and manual.runId ~= "" then characters:ClearRunLock(manual.runId) end
+		if manual.changed and manual.runId ~= nil and manual.runId ~= "" then
+			-- Leaving discards unclaimed run-local injuries and rewards, just like explicit abandon.
+			characters:ClearRunLock(manual.runId)
+		end
 		for _, item in ipairs(auto.removed or {}) do
 			if item.legacy == true and (item.jobId or "") ~= "" then characters:ClearRunLock(item.jobId) end
 		end

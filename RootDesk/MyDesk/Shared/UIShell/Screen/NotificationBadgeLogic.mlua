@@ -51,6 +51,8 @@ script NotificationBadgeLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SetSourceCount(string sourceId, string badgeKey, integer count)
 		if not self.Ready or self.Definitions[badgeKey] == nil or sourceId == "" then return end
+		local previous=self.SourceCounts[badgeKey][sourceId]
+		if previous~=nil and count>previous and badgeKey=="MAIL_UNCLAIMED" then _AudioCueLogic:Play("UI_NOTICE_BANNER") end
 		self.SourceCounts[badgeKey][sourceId] = math.max(0, count)
 		self:RenderAll()
 	end

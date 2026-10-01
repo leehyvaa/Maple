@@ -240,10 +240,11 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 			if target.boss == true or target.controlImmune == true then return end
 			local duration=_CombatFormulaLogic:ReduceStatusDuration(_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.freezeSec),target)
 			if duration <= 0 then return end
+			_CombatInspectionProjectionLogic:Proc(ctx.cues,ctx.tick,ctx.source,target,ctx.source.evolution.rule.stageSkillId,p.coldMax)
 			state.frozenUntil=ctx.tick+duration
 			state.immuneUntil=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.immuneSec)
 			target.statuses.STUN={id="STUN",expireTick=state.frozenUntil,tickInterval=0,
-				nextTick=state.frozenUntil,amount=0,sourceId=ctx.source.id}
+				nextTick=state.frozenUntil,amount=0,sourceId=ctx.source.id,skillId=ctx.source.evolution.rule.stageSkillId}
 			self:Cue(ctx,target,"FREEZE")
 		end
 	end
@@ -371,6 +372,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 		elseif _UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(rule)=="venom" then
 			local poison=state.owned[target.id]
 			local stacks=poison.stacks
+			_CombatInspectionProjectionLogic:Proc(ctx.cues,ctx.tick,unit,target,rule.stageSkillId,stacks)
 			poison.stacks=0 poison.expire=0
 			self:Damage(ctx,target,p.harvestBp*stacks,"MAGICAL","EARTH",0)
 			local spreadCount=0
@@ -418,6 +420,8 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 			state.hits=(state.hits or 0)+1
 			if p.echoBp>0 and state.hits%p.echoEvery==0 then self:Damage(ctx,target,p.echoBp,"PHYSICAL","",0) end
 			if p.cloneBp>0 and state.combo==p.comboMax and ctx.tick>=state.cooldown then
+				local proc=_CombatInspectionProjectionLogic:Proc(ctx.cues,ctx.tick,unit,target,rule.stageSkillId,state.combo)
+				proc.afterStacks=state.combo
 				state.cloneUntil=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.durationSec) state.cooldown=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.cooldownSec)
 			end
 			if (state.cloneUntil or 0)>ctx.tick then self:Damage(ctx,target,p.cloneBp,"PHYSICAL","",0) end
@@ -425,6 +429,7 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 			self:AddDot(ctx,target,1)
 			local dot=self:Owned(unit,target)
 			if family=="ignition" and p.explodeBp>0 and dot.stacks>=p.stackMax and ctx.tick>=(dot.cooldown or 0) then
+				_CombatInspectionProjectionLogic:Proc(ctx.cues,ctx.tick,unit,target,rule.stageSkillId,dot.stacks)
 				dot.stacks=0 dot.cooldown=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.cooldownSec)
 				for _, enemy in ipairs(self:Enemies(ctx,target.cell,p.radius,p.targets)) do self:Damage(ctx,enemy,p.explodeBp,"MAGICAL","FIRE",0) end
 				state.fields=state.fields or {}
@@ -472,7 +477,10 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 				local charge=self:Owned(ctx.source,target)
 				if ctx.tick>=charge.expire then charge.stacks=0 end
 				charge.stacks=charge.stacks+1 charge.expire=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.chargeSec)
-				if charge.stacks>=p.chargeMax then charge.stacks=0 self:Damage(ctx,target,p.dischargeBp,"MAGICAL","WIND",0) end
+				if charge.stacks>=p.chargeMax then
+					_CombatInspectionProjectionLogic:Proc(ctx.cues,ctx.tick,ctx.source,target,state.rule.stageSkillId,charge.stacks)
+					charge.stacks=0 self:Damage(ctx,target,p.dischargeBp,"MAGICAL","WIND",0)
+				end
 			end
 			local nextTarget=nil
 			for _, candidate in ipairs(self:Enemies(ctx,target.cell,p.radius,56)) do
@@ -580,6 +588,10 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 			state.lastProcAction=root
 			self:OnBasicHit(ctx,target,effect)
 		elseif _UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(state.rule)=="resonance" and (skill.evolutionReplayBp or 0)>0 and target.hp>0 then
+			if state.inspectionReplayRoot~=root then
+				state.inspectionReplayRoot=root
+				_CombatInspectionProjectionLogic:Proc(cues,tick,source,target,state.rule.stageSkillId,p.chargeMax)
+			end
 			self:Schedule(ctx,target,p.replayDelaySec,math.floor((effect.coefficientBp or 10000)*p.replayBp/10000),
 				effect.damageType or "PHYSICAL",effect.element or "","REPLAY")
 			local event=state.events[#state.events]
@@ -667,6 +679,8 @@ script UniqueSkillEvolutionCombatLogic extends Logic
 			if _UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(rule)=="gravity" and p.explodeBp>0 then
 				local magic=ctx.source.magic ctx.source.magic=area.magic
 				for _, target in ipairs(self:Enemies(ctx,area.cell,p.radius,p.finishTargets)) do
+					local pressure=self:Owned(ctx.source,target).pressure
+					if pressure>0 then _CombatInspectionProjectionLogic:Proc(ctx.cues,ctx.tick,ctx.source,target,rule.stageSkillId,pressure) end
 					self:Damage(ctx,target,p.explodeBp+self:Owned(ctx.source,target).pressure*p.pressureDamageBp,"MAGICAL","",0)
 				end
 				ctx.source.magic=magic

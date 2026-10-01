@@ -274,12 +274,13 @@ class OperatorAssetRestoreTests(unittest.TestCase):
             busy = true
             local first = restore()
             assert(not first.ok and first.code == 'ACCOUNT_BUSY', first.code)
-            local operationId = restoreBinding()
+            local bindKey = audit:EventKey('', 'BIND', 'restore-reclaim-source-1')
+            assert(stores['actor-profile'][bindKey] == nil)
             assert(gold() == 10 and saveCalls == 0)
             busy = false
             local second = restore()
             assert(second.ok and second.effectState == 'COMMITTED', second.code)
-            assert(second.operationId == operationId and gold() == 15 and saveCalls == 1)
+            assert(second.operationId == restoreBinding() and gold() == 15 and saveCalls == 1)
         ''')
 
     def test_restore_uses_the_committed_equipment_not_the_old_preview(self):
@@ -373,10 +374,10 @@ class OperatorAssetRestoreTests(unittest.TestCase):
         self.h.lua.execute(r'''
             local changes = { { kind = 'GOLD', id = 'gold', quantity = 5 } }
             seedReclaim(changes)
-            busy = true
-            assert(restore().code == 'ACCOUNT_BUSY')
+            failSave = true
+            assert(restore().code == 'SAVE_FAILED')
             local operationId = restoreBinding()
-            busy = false
+            failSave = false; saveCalls = 0
             save.RunAccountOperation = function(_, reason, waitForTurn, invoke)
                 -- The prior request commits after the outer read but before this queued callback runs.
                 local prior = ops:ApplyRestore(target, operationId, 'actor-profile', changes)

@@ -59,7 +59,10 @@ script CombatReplayDirectorLogic extends Logic
 		self.ReplayStepSeconds = stepSeconds
 		self.CueIndex = 1
 		self.CursorTick = 0
-		self.Speed = normalSpeed
+		-- Keep a rate chosen during preparation (or the previous battle) for this client session.
+		if not _ExpeditionPresentationRuleCatalogLogic:IsReplaySpeedSupported(self.Speed) then
+			self.Speed = normalSpeed
+		end
 		self.IsPaused = false
 		_UIPresentationEventBusLogic:Replay("BEGIN", _HttpService:JSONEncode(replay))
 	end
@@ -253,6 +256,7 @@ script CombatReplayDirectorLogic extends Logic
 		-- Suspends or resumes replay timing without changing authoritative data.
 		self.IsPaused = paused
 		if paused then
+			_GameAudioPresentationLogic:StopCombatSounds()
 			if self.TimerId > 0 then
 				_TimerService:ClearTimer(self.TimerId)
 			end
@@ -265,11 +269,13 @@ script CombatReplayDirectorLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Skip()
 		-- Publishes only terminal cues so HP, death, and settlement state remain correct.
+		_GameAudioPresentationLogic:StopCombatSounds()
 		if self.ReplayData == nil then
 			return
 		end
 		local cues = self.ReplayData.cues
 		local damageCueCount = 0
+		_CombatInspectionPresenterLogic:ClearBursts()
 		if self.IntroActive then
 			self.IntroActive = false
 			_UIPresentationEventBusLogic:Replay("INTRO_END", "{}")
@@ -281,6 +287,8 @@ script CombatReplayDirectorLogic extends Logic
 				or string.upper(cues[index].type or "") == "HEAL"
 				or string.upper(cues[index].type or "") == "STATUS_TICK"
 				or string.upper(cues[index].type or "") == "MAX_HP"
+				or string.upper(cues[index].type or "") == "INSPECTION"
+				or string.upper(cues[index].type or "") == "MP"
 				or cues[index].type == "death" or cues[index].type == "DEATH"
 				or cues[index].type == "end" or cues[index].type == "END" then
 				local cueType = string.upper(cues[index].type or "")

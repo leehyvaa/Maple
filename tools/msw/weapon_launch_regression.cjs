@@ -48,38 +48,44 @@ const master = JSON.parse(fs.readFileSync(path.join(root, "master/equipment.json
 const locale = new Map(read("LocaleCharacterData").map(x => [x.Key, x]));
 const swords = [1302000,1302007,1302002,1302008,1302009,1302010,1302011,1302012,1302018,1302023];
 const staffs = [1382000,1382004,1382002,1382017,1382019,1382001,1382006,1382007,1382010,1382008];
+const bows = [1452002,1452003,1452001,1452000,1452005,1452007,1452008,1452004,1452011,1452017];
 // The master manifest labels equipment.json as a historical reference, not a
 // generator input. Keep its launch benchmark intact without overwriting or
-// rejecting independently balanced runtime attack values in the canonical CSV.
+// rejecting independently balanced runtime attack or range values in the canonical CSV.
 const launchById = new Map();
 const runtimeAttackChanges = [];
-assert.equal(active.length, 20);
-assert.equal(catalog.length, 72);
+assert.equal(active.length, 30);
+assert.equal(catalog.length, 82);
+const manifest = read("DataSetManifestData").find(r => r.dataSetName === "EquipmentData");
+assert.equal(manifest.cardinalityMode, "EXACT");
+assert.equal(aliases.size, Number(manifest.minRows), "startup equipment row-count contract");
 assert.equal(catalog.filter(x => x.slot === "WEAPON" && x.dropEnabled === "false").length, 20);
-assert.deepEqual(active.map(x => Number(x.sourceItemId)), [...swords, ...staffs]);
+assert.deepEqual(active.map(x => Number(x.sourceItemId)), [...swords, ...staffs, ...bows]);
 for (const w of active) {
   const source = sources.get(w.sourceItemId), visual = visuals.get(w.templateId);
   const staff = w.templateId.startsWith("wp_staff_");
-  const ids = staff ? staffs : swords;
+  const bow = w.templateId.startsWith("wp_bow_");
+  const ids = bow ? bows : staff ? staffs : swords;
   const level = ids.indexOf(Number(w.sourceItemId)) + 1;
   assert.equal(Number(w.level), level);
   assert.equal(w.damageType, staff ? "magic" : "physical");
-  assert.equal(source.weaponCategory, staff ? "STAFF" : "ONE_HANDED_SWORD");
+  assert.equal(source.weaponCategory, bow ? "BOW" : staff ? "STAFF" : "ONE_HANDED_SWORD");
   assert.ok(Number(source.requiredLevel || JSON.parse(source.requirementsJson)["REQ LEV"] || 0) <= 90);
   assert.equal(w.displayName, source.displayName);
-  assert.equal(Number(w.rangeBonusCells), staff ? (level >= 8 ? 3 : 2) : 1);
+  assert.equal(Number(w.rangeBonusCells), bow ? 2 : staff ? 3 : 0);
   assert.equal(Number(w.range), 1 + Number(w.rangeBonusCells));
   assert.equal(Number(w.reachMilliOverride), Number(w.range) * 1000);
   assert.equal(visual.avatarItemRuid, sourceVisuals.get(w.sourceItemId).avatarItemRuid);
   assert.match(visual.avatarItemRuid, /^[a-f0-9]{32}$/);
   assert.equal(visual.iconImageRuid, "thumbnail://" + visual.avatarItemRuid);
   const mapping = aliases.get(w.legacyAlias), model = master.weapons.find(x => x.id === w.templateId);
-  assert.ok(model, w.templateId + " historical identity");
+  if (!bow) assert.ok(model, w.templateId + " historical identity");
   assert.equal(locale.get(mapping.localeKey).ko, w.displayName);
   // Runtime display power depends only on equipment level. Individual math
   // values stay in research reports; launch scores remain historical evidence.
+  if (!bow) {
   for (const [csv, json] of [["level","level"],
-    ["attackIntervalSec","base_attack_interval_sec"],["rangeBonusCells","range_bonus_cells"]]) {
+    ["attackIntervalSec","base_attack_interval_sec"]]) {
     assert.equal(Number(w[csv]), model[json], w.templateId + " master " + json);
   }
   assert.ok(Number.isSafeInteger(Number(w.attack)) && Number(w.attack) > 0,
@@ -90,6 +96,12 @@ for (const w of active) {
     runtimeAttackChanges.push({ id: w.templateId, launchAttack: model.attack, currentAttack: Number(w.attack) });
   }
   assert.equal(model.drop_enabled, true);
+  assert.equal(model.power_score, baseline30s(launch).powerScore, w.templateId + " historical launch power");
+  } else {
+    assert.equal(visual.avatarSlot, "TWO_HANDED_WEAPON");
+    assert.equal(Number(w.attackIntervalSec), 1.2);
+    assert.ok(Number.isSafeInteger(Number(w.attack)) && Number(w.attack) > 0);
+  }
   assert.equal(Number(mapping.power), Number(w.powerScore));
   assert.ok(Number.isSafeInteger(Number(w.powerScore)) && Number(w.powerScore) >= 0,
     w.templateId + " current level display score must be a nonnegative integer");
@@ -97,11 +109,10 @@ for (const w of active) {
     && r.sourceKind === "EQUIPMENT_WEAPON_LEVEL" && Number(r.sourceKey) === Number(w.level));
   assert.ok(publicLevelRule, w.templateId + " missing public equipment level rule");
   assert.equal(Number(w.powerScore), Number(publicLevelRule.powerScore));
-  assert.equal(model.power_score, baseline30s(launch).powerScore, w.templateId + " historical launch power");
 }
 const balance = [];
 for (let level = 1; level <= 10; level++) {
-  const pair = active.filter(w => Number(w.level) === level);
+  const pair = active.filter(w => Number(w.level) === level && !w.templateId.startsWith("wp_bow_"));
   assert.equal(pair.length, 2);
   const sword = pair.find(w => w.damageType === "physical"), staff = pair.find(w => w.damageType === "magic");
   assert.ok(Number(sword.attackIntervalSec) < Number(staff.attackIntervalSec));
@@ -132,11 +143,11 @@ for (const grade of read("SettlementProgressionGradeData")) {
     [["WEAPON",3500],["ARMOR",3500],["ACCESSORY",3000]]);
   for (const [level] of expectedLevels[grade.grade]) {
     const pool = active.filter(w => Number(w.level) === level);
-    assert.equal(pool.length, 2, grade.grade + " weapon level " + level);
+    assert.equal(pool.length, 3, grade.grade + " weapon level " + level);
     pool.forEach(w => reachable.add(w.templateId));
   }
 }
-assert.equal(reachable.size, 20, "all twenty obtainable across the four grade ranges");
+assert.equal(reachable.size, 30, "all thirty obtainable across the four grade ranges");
 console.log(JSON.stringify({ ok: true, activeWeapons: active.length, reachable: reachable.size,
   balanceScope: "HISTORICAL_STATIONARY_LAUNCH_REFERENCE", balance, runtimeAttackChanges,
   currentBattleGrowthVerified: false,

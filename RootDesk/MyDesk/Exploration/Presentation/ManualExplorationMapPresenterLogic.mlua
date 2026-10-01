@@ -220,8 +220,14 @@ script ManualExplorationMapPresenterLogic extends Logic
 			local backdropRuid = theme.backdropRuid or ""
 			if backdropRuid ~= "" then
 				backdrop.SpriteGUIRendererComponent.ImageRUID = DataRef(backdropRuid)
+				backdrop.SpriteGUIRendererComponent.Type = ImageType.Simple
+				backdrop.SpriteGUIRendererComponent.PreserveSprite = PreserveSpriteType.AspectOnly
 				backdrop.SpriteGUIRendererComponent.Color = Color.white
 			else
+				-- An unknown theme must not reuse the previously selected dungeon image.
+				backdrop.SpriteGUIRendererComponent.ImageRUID = DataRef("2860136c06ab075439721c027de365af")
+				backdrop.SpriteGUIRendererComponent.Type = ImageType.Sliced
+				backdrop.SpriteGUIRendererComponent.PreserveSprite = PreserveSpriteType.None
 				backdrop.SpriteGUIRendererComponent.Color = theme.mapColor
 			end
 		end
@@ -231,11 +237,19 @@ script ManualExplorationMapPresenterLogic extends Logic
 		if isvalid(badgeText) then
 			badgeText.Text = theme.label
 		end
-		if isvalid(activityScene) then
-			activityScene.SpriteGUIRendererComponent.Color = theme.sceneColor
-		end
-		if isvalid(eventScene) then
-			eventScene.SpriteGUIRendererComponent.Color = theme.sceneColor
+		for _, scene in pairs({activityScene, eventScene}) do
+			if isvalid(scene) and isvalid(scene.SpriteGUIRendererComponent) then
+				if (theme.backdropRuid or "") ~= "" then
+					scene.SpriteGUIRendererComponent.ImageRUID = DataRef(theme.backdropRuid)
+					scene.SpriteGUIRendererComponent.Type = ImageType.Simple
+					scene.SpriteGUIRendererComponent.PreserveSprite = PreserveSpriteType.AspectOnly
+				else
+					scene.SpriteGUIRendererComponent.ImageRUID = DataRef("2860136c06ab075439721c027de365af")
+					scene.SpriteGUIRendererComponent.Type = ImageType.Sliced
+					scene.SpriteGUIRendererComponent.PreserveSprite = PreserveSpriteType.None
+				end
+				scene.SpriteGUIRendererComponent.Color = theme.sceneColor
+			end
 		end
 	end
 

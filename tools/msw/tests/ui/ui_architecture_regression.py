@@ -81,6 +81,7 @@ class UIArchitectureRegressionTests(unittest.TestCase):
             view.GetBridge = function() return bridge end
             view.SetState = function() end
             view.Navigate = function(self,screen) self.CurrentScreen=screen end
+            _HeadquartersEnergyPurchaseUILogic = {Close=function(self,reason) assert(reason == 'HQ_OPEN') end}
             _PresentationCopyCatalogLogic = {Text=function(self,key) return key end}
             _GameRequestBridgeSeasonLogic.RequestGetSeason = function(self,owner,requestId)
                 assert(owner == bridge and requestId == view._T.hqReadIds.GetSeason)

@@ -112,12 +112,13 @@ class OperatorRestoreCapabilityRegression(unittest.TestCase):
 
     def test_preview_commit_rechecks_committed_asset_capability(self):
         h = self.fixture()
-        self.set_caps(h, item=True)
+        self.set_caps(h, item=True, currency=True)
         h.lua.execute(r'''
             seedReclaim({ { kind = 'GOLD', id = 'gold', quantity = 5 } })
             local preview = ops:PreviewRestore('actor-user', {
                 sourceOperationId = 'reclaim-source-1', reason = 'controlled restoration' })
             assert(preview.ok, preview.code)
+            allowCurrency = false
             local result = ops:CommitRestore('actor-user', {
                 previewId = preview.previewId, clientActionId = 'restore-client-1' })
             local bindKey = audit:EventKey('', 'BIND', 'restore-reclaim-source-1')

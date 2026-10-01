@@ -64,16 +64,7 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		if theme == nil then
 			return nil
 		end
-		-- PresentationAssetData owns DUNGEON.<dungeonId>.MAP_BACKDROP. There is no code-side fallback:
-		-- the three literals that used to live here duplicated rows the CSV already had, covered only
-		-- the same 3 of 20 dungeons, and split the backdrop across two owners so editing the CSV alone
-		-- silently did nothing.
-		--
-		-- Measured 2026-08-27: only DUN_LOW_FOREST / DUN_LOW_LAVA / DUN_LOW_RUINS have background rows,
-		-- so 17 dungeons legitimately resolve to "" and fall back to the authored .ui background. That
-		-- is a content gap, not a code fault, which is why this is a dev-only warning rather than
-		-- log_error - an error here would fire on 17 of 20 dungeon selections and train readers to
-		-- ignore it. Authoring the missing rows is what clears it.
+		-- Exact dungeon assets override the common lower-grade artwork for the same theme.
 		local backdropRuid = _PresentationAssetCatalogLogic:FindRuid("DUNGEON", dungeonId or "", "MAP_BACKDROP")
 		if backdropRuid == "" and not Environment:IsPublishedPlay() then
 			log_warning("DE-DATA PRESENTATION_ASSET_MISSING key=DUNGEON." .. tostring(dungeonId or "")

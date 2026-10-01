@@ -1,0 +1,176 @@
+@Logic
+script CombatInspectionProjectionLogic extends Logic
+
+	method table Stats(table unit)
+		-- Copy only public numeric combat fields; never expose AI, RNG or mutable simulation tables.
+		local result = {}
+		for _, key in ipairs({"attack", "magic", "physicalReductionBp", "magicReductionBp", "criticalBp", "dodgeBp",
+			"rangeCells", "speedPerTick", "uniqueHasteBp", "v2AttackSpeedBp", "v2MoveSpeedBp", "naturalManaRateBp",
+			"v2HealingReductionBp", "evolutionHealReductionBp", "evolutionWeakenBp", "uniquePhysicalWeakenBp",
+			"v2SkillDamageBp", "manaGuardBp", "maxHp", "maxMp"}) do
+			result[key] = unit[key] or 0
+		end
+		result.healingReductionBp=math.max(unit.v2HealingReductionBp or 0,unit.evolutionHealReductionBp or 0,unit.monsterHealReductionBp or 0)
+		result.healingDoneBp=(unit.modifiers or {}).healingDoneBp or 0
+		result.attackSpeedBonusBp=(unit.uniqueHasteBp or 0)+(unit.v2AttackSpeedBp or 0)
+		return result
+	end
+
+	method void Add(table rows, string key, string skill, string source, string kind, number count, number cap, number expiry, table values)
+		-- Keys retain the engine's actual ownership policy (shared v2 skill / owner-scoped evolution).
+		table.insert(rows, {key=key, skillId=skill or "", sourceId=source or "", kind=kind,
+			count=count or 1, cap=cap or 0, expireTick=expiry or 0, values=values or {}})
+	end
+
+	method table Skills(table unit)
+		-- Copy authoritative deadlines, not remaining values, so idle ticks do not inflate replays.
+		local rows, seen = {}, {}
+		for _,skill in ipairs(unit.skills or {}) do
+			if skill.id ~= nil and not seen[skill.id] then
+				seen[skill.id] = true
+				table.insert(rows,{skillId=skill.id,readyTick=(unit.cooldownUntil or {})[skill.id] or 0,
+					durationTicks=(unit.cooldownDurations or {})[skill.id] or skill.cooldownTicks or 0})
+			end
+		end
+		for _,state in ipairs(unit.evolutions or (unit.evolution ~= nil and {unit.evolution} or {})) do
+			local rule = state.rule or {}
+			local id = rule.stageSkillId or ""
+			if id ~= "" and not seen[id] then
+				seen[id] = true
+				table.insert(rows,{skillId=id,readyTick=state.cooldown or 0,
+					durationTicks=_UniqueSkillEvolutionRuntimeDomainLogic:Ticks((rule.parameters or {}).cooldownSec or 0)})
+			end
+		end
+		return rows
+	end
+
+	method table Build(table unit, table units, integer tick)
+		-- Read after each simulation step; projection cannot mutate a unit or draw random numbers.
+		local rows = {}
+		if unit.alive and unit.hp > 0 then
+			for key, status in pairs(unit.statuses or {}) do
+				if (status.expireTick or 0) > tick then
+					self:Add(rows,"status:"..key,status.skillId or key,status.sourceId,string.sub(key,1,5)=="TEMP_" and "BUFF" or "DEBUFF",1,0,status.expireTick,
+						{magnitudeBp=status.valueBp or status.magnitudeBp or 0,physicalBp=status.physicalBp or 0,
+						magicBp=status.magicBp or 0,amount=status.amount or 0,tickInterval=status.tickInterval or 0})
+				end
+			end
+			for key, buff in pairs(unit.uniqueTimedBonuses or {}) do
+				if buff.expireTick > tick then
+					local values, harmful = {}, false
+					for field, value in pairs(buff.bonuses) do
+						values[field]=value
+						if value<0 or ((field=="v2HealingReductionBp" or field=="uniquePhysicalWeakenBp") and value>0) then harmful=true end
+					end
+					local skill=buff.skillId or string.match(key,"(skill_[^:]+)") or string.match(key,"^UNIQUE_[^:]+:(.+)$") or key
+					local source=buff.sourceId or (string.sub(key,1,7)=="UNIQUE_" and unit.id or "")
+					self:Add(rows,"bonus:"..key,skill,source,harmful and "DEBUFF" or "BUFF",1,0,buff.expireTick,values)
+				end
+			end
+			for index, shield in ipairs(unit.shieldStacks or {}) do
+				if shield.amount>0 and shield.expireTick>tick then
+					self:Add(rows,"shield:"..tostring(index),shield.skillId or shield.evolutionSkillId or "SHIELD",
+						shield.sourceId,"BUFF",1,0,shield.expireTick,{shield=shield.amount})
+				end
+			end
+			for key, stack in pairs(unit.v2Stacks or {}) do
+				if stack.count>0 and stack.expireTick>tick then
+					self:Add(rows,"stack:"..key,key,stack.sourceId,"STACK",stack.count,stack.cap,stack.expireTick,stack.values)
+				end
+			end
+			for _, group in ipairs({{name="arm",data=unit.v2Arms,kind="BUFF"},{name="mark",data=unit.v2Marks,kind="DEBUFF"}}) do
+				for key, entry in pairs(group.data or {}) do
+					if entry.expireTick>tick and (entry.charges==nil or entry.charges>0 or key=="SKILL_GUARD" or key=="HIT_COUNTER") then
+						local values={}
+						for field,value in pairs(entry.op or entry) do
+							if type(value)=="number" and field~="expireTick" and field~="ready" then values[field]=value end
+						end
+						self:Add(rows,group.name..":"..key,entry.id or key,entry.sourceId,group.kind,
+							entry.stacks or entry.progress or entry.charges or 1,entry.maxStacks or entry.count,entry.expireTick,values)
+					end
+				end
+			end
+			if (unit.naturalManaStopUntil or 0)>tick then self:Add(rows,"mana-stop","MANA_REGEN_STOP","","DEBUFF",1,0,unit.naturalManaStopUntil,{naturalManaRateBp=-10000}) end
+			for _, state in ipairs(unit.monsterPassives or {}) do
+				local p=(state.p or {}).v2 or {}
+				local stored=0
+				for _, batch in ipairs(state.batches or {}) do if batch.expireTick>tick then stored=stored+batch.amount end end
+				self:Add(rows,"passive:"..state.id,state.id,unit.id,"PASSIVE",state.stacks or 0,p.count,0,{stored=stored})
+			end
+			for _, owner in ipairs(units) do
+				for _, job in ipairs(owner.v2Jobs or {}) do
+					if job.targetId==unit.id and job.op.op=="BOMB_EXPLODE" and job.tick>tick then
+						self:Add(rows,"bomb:"..owner.id..":"..job.root,job.id,owner.id,"DEBUFF",1,0,job.tick,{damageBp=job.op.bp})
+					end
+				end
+				for _, state in ipairs(owner.evolutions or (owner.evolution ~= nil and {owner.evolution} or {})) do
+					local rule=state.rule or {}
+					local p=rule.parameters or {}
+					local owned=(state.owned or {})[unit.id]
+					local skill=rule.stageSkillId or ""
+					if owned ~= nil then
+						if (owned.pressure or 0)>0 and state.area~=nil and state.area.expire>tick then
+							self:Add(rows,"pressure:"..owner.id..":"..skill,skill,owner.id,"STACK",owned.pressure,p.pressureMax,state.area.expire,
+								{weakenBp=owned.pressure*(p.pressureBp or 0)})
+						end
+						if (owned.stacks or 0)>0 and (owned.expire or 0)>tick then
+							self:Add(rows,"owned:"..owner.id..":"..skill,skill,owner.id,"STACK",owned.stacks,
+								p.stackMax or p.coldMax or p.chargeMax,owned.expire,{dotBp=p.dotBp or 0,
+								weakenBp=(p.weakenBp or 0)*owned.stacks,healReductionBp=(p.healReductionBp or 0)*owned.stacks})
+						end
+						if (owned.slowUntil or 0)>tick then self:Add(rows,"slow:"..owner.id..":"..skill,skill,owner.id,"DEBUFF",1,0,owned.slowUntil,{slowBp=p.slowBp or 0}) end
+						if owned.marked and (owned.expire or 0)>tick then self:Add(rows,"marked:"..owner.id..":"..skill,skill,owner.id,"DEBUFF",1,0,owned.expire,{stored=owned.amount or 0}) end
+					end
+					if owner.id==unit.id then
+						if (state.charge or 0)>0 then self:Add(rows,"charge:"..skill,skill,owner.id,"STACK",state.charge,p.chargeMax,0,{}) end
+						self:Add(rows,"evolution:"..skill,skill,owner.id,"PASSIVE",0,0,0,{})
+						if (state.combo or 0)>0 and (state.comboUntil or 0)>tick then self:Add(rows,"combo:"..skill,skill,owner.id,"STACK",state.combo,p.comboMax,state.comboUntil,{uniqueHasteBp=state.combo*(p.comboHasteBp or 0)}) end
+						for _, key in ipairs({"stealthUntil","regenUntil","auraUntil","stanceUntil","cloneUntil"}) do
+							if (state[key] or 0)>tick then self:Add(rows,key..":"..skill,skill,owner.id,"BUFF",1,0,state[key],{}) end
+						end
+					end
+				end
+			end
+		end
+		table.sort(rows,function(a,b) return a.key<b.key end)
+		return {stats=self:Stats(unit),effects=rows,skills=self:Skills(unit)}
+	end
+
+	method string Signature(table snapshot)
+		-- Stable scalar traversal avoids JSON/hash iteration order causing redundant snapshots.
+		local keys, parts = {}, {}
+		for key,_ in pairs(snapshot) do table.insert(keys,key) end
+		table.sort(keys,function(a,b) return tostring(a)<tostring(b) end)
+		for _,key in ipairs(keys) do
+			local value=snapshot[key]
+			table.insert(parts,tostring(key).."="..(type(value)=="table" and self:Signature(value) or tostring(value)))
+		end
+		return "{"..table.concat(parts,"|").."}"
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Publish(table units, table cues, integer tick)
+		-- Unchanged HP/MP never add snapshots; existing vital cues already carry those values.
+		for _, unit in ipairs(units) do
+			if not unit.isSkillObstacle then
+				local snapshot=self:Build(unit,units,tick)
+				local signature=self:Signature(snapshot)
+				if signature~=unit.inspectionSignature then
+					unit.inspectionSignature=signature
+					_HeadlessCombatResultLogic:PushCue(cues,{type="INSPECTION",tick=tick,unitId=unit.id,inspection=snapshot})
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Proc(table cues, integer tick, table source, table target, string skill, number count)
+		-- Only an actual server threshold branch calls this; expiry/reset never produces a burst.
+		source.inspectionProcSequence=(source.inspectionProcSequence or 0)+1
+		local cue={type="STACK_PROC",tick=tick,sourceId=source.id,targetId=target.id,
+			skillId=skill,count=count,beforeStacks=count,afterStacks=0,
+			procId=source.id..":"..tostring(source.inspectionProcSequence)}
+		_HeadlessCombatResultLogic:PushCue(cues,cue)
+		return cue
+	end
+end

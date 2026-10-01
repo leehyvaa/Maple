@@ -80,6 +80,8 @@ script MonsterSkillV2CombatLogic extends Logic
 		local key=ctx.id..":"..actual..":"..(suffix or "")
 		local previous=(target.uniqueTimedBonuses or {})[key]
 		_PlacementCombatManaLogic:ApplyTimedBonus(target,key,{[actual]=value},ctx.tick+self:Ticks(seconds))
+		target.uniqueTimedBonuses[key].sourceId=ctx.source.id
+		target.uniqueTimedBonuses[key].skillId=ctx.id
 		if previous == nil then self:Cue(ctx,"STATUS_ADD",target,{statusId=key,expireTick=ctx.tick+self:Ticks(seconds)}) end
 	end
 
@@ -111,7 +113,7 @@ script MonsterSkillV2CombatLogic extends Logic
 		if target.boss or target.controlImmune or not target.alive or target.hp <= 0 then return end
 		local status=kind == "ROOT" and "V2_ROOT" or kind == "MANA_SEAL" and "MANA_SEAL" or "STUN"
 		_HeadlessCombatEffectLogic:ApplyStatusKindEffect(ctx.source,target,{statusId=status,magnitudeBp=0,
-			durationTicks=self:Ticks(seconds)},ctx.cues,ctx.tick,10000)
+			durationTicks=self:Ticks(seconds),skillId=ctx.id},ctx.cues,ctx.tick,10000)
 	end
 
 	@ExecSpace("ServerOnly")
