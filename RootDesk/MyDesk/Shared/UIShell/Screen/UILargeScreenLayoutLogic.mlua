@@ -44,9 +44,6 @@ script UILargeScreenLayoutLogic extends Logic
 		else
 			self:PrepareCurrent()
 		end
-		if self:GetLayoutScreen() == "PRODUCT_HOME" then
-			self:MatchHomeRechargeButtons(_UIViewportLayoutLogic.HomeWindow)
-		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -220,9 +217,33 @@ script UILargeScreenLayoutLogic extends Logic
 		local y=safe.y/2-64*f
 		local blueHeader=owner:GetChildByName("BlueSkyHeader")
 		if isvalid(blueHeader) and blueHeader.Enable then
-			-- Keep the themed title plate aligned with the same safe-area title placement.
-			_UIViewportLayoutLogic:PlaceChrome(owner,blueHeader,0,y,safe.x/f,128,f)
+			-- An inset modal header belongs to its window, not the fullscreen chrome.
+			local rect=owner.UITransformComponent.RectSize
+			local h=blueHeader.UITransformComponent
+			local height=h.RectSize.y
+			local centerY=-6-height/2
+			h.AnchorsMin=Vector2(0.5,1) h.AnchorsMax=Vector2(0.5,1)
+			h.Pivot=Vector2(0.5,1) h.UIScale=Vector3.one
+			h.RectSize=Vector2(rect.x-12,height) h.anchoredPosition=Vector2(0,-6)
 			_UILogic:SetSiblingIndex(blueHeader.UITransformComponent,1)
+			local label=owner:GetChildByName("Title") or owner:GetChildByName("HeaderText")
+			if isvalid(label) then
+				local t=label.UITransformComponent
+				t.AnchorsMin=Vector2(0.5,1) t.AnchorsMax=Vector2(0.5,1)
+				t.Pivot=Vector2(0.5,0.5) t.UIScale=Vector3.one
+				t.RectSize=Vector2(math.max(160,rect.x-240),height-24) t.anchoredPosition=Vector2(0,centerY)
+			end
+			for _,name in ipairs({"CloseButton","Close"}) do
+				local close=owner:GetChildByName(name)
+				if isvalid(close) then
+					local t=close.UITransformComponent
+					t.AnchorsMin=Vector2(1,1) t.AnchorsMax=Vector2(1,1)
+					t.Pivot=Vector2(0.5,0.5) t.UIScale=Vector3.one
+					local size=math.min(88,height-16)
+					t.RectSize=Vector2(size,size) t.anchoredPosition=Vector2(-18-size/2,centerY)
+				end
+			end
+			return
 		end
 		local title=owner:GetChildByName("Title")
 		if not isvalid(title) then title=owner:GetChildByName("HeaderText") end
@@ -320,30 +341,6 @@ script UILargeScreenLayoutLogic extends Logic
 			end
 		end
 		self:CenterHomeNavigation(owner:GetChildByName("ObjectivesButton"))
-	end
-
-	@ExecSpace("ClientOnly")
-	method void MatchHomeRechargeButtons(Entity owner)
-		-- Match resolved display bounds after the viewport layout has reached the engine.
-		if not isvalid(owner) then return end
-		local energy = owner:GetChildByName("EnergyPurchaseButton")
-		local home = _EntityService:GetEntityByPath("/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME")
-		local plus = isvalid(home) and home:GetChildByName("LeagueRechargeButton") or nil
-		if not isvalid(energy) or not isvalid(plus) then return end
-		local a = energy.UITransformComponent:GetWorldCorners()
-		local b = plus.UITransformComponent:GetWorldCorners()
-		local width = math.abs(b[3].x - b[1].x)
-		local height = math.abs(b[3].y - b[1].y)
-		if width < 0.0001 or height < 0.0001 then return end
-		local target = energy.UITransformComponent.RectSize
-		local current = plus.UITransformComponent.RectSize
-		local rx = math.abs(a[3].x - a[1].x) / width * current.x / target.x
-		local ry = math.abs(a[3].y - a[1].y) / height * current.y / target.y
-		plus.UITransformComponent.RectSize = target
-		if math.abs(rx - 1) > 0.0001 or math.abs(ry - 1) > 0.0001 then
-			local scale = plus.UITransformComponent.UIScale
-			plus.UITransformComponent.UIScale = Vector3(scale.x * rx, scale.y * ry, scale.z)
-		end
 	end
 
 	@ExecSpace("ClientOnly")

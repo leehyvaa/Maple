@@ -101,7 +101,7 @@ script HeadquartersLifecycleSupportLogic extends Logic
 			MiniGameTestButton = { action = "OPEN_MINIGAME_TEST", developerOnly = true },
 			LiveOpsButton = { action = "OPEN_LIVEOPS", flagId = "EVENT_BOARD_ENABLED" },
 			ObjectivesButton = { action = "OPEN_OBJECTIVES", flagId = "OBJECTIVES_ENABLED" },
-			AdminButton = { action = "OPEN_OPERATIONS_ADMIN", flagId = "OPERATOR_CONSOLE_ENABLED" }
+			AdminButton = { action = "OPEN_OPERATIONS_ADMIN", flagId = "OPERATOR_ADMIN_ENABLED" }
 		}
 		handlers.featureRoutes = {}
 		for buttonName, route in pairs(featureRouteActions) do
@@ -320,8 +320,8 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		local visibleCount = 0
 		for _, binding in ipairs(handlers.featureRoutes or {}) do
 			if binding ~= nil and isvalid(binding.entity) then
-				local operatorAuthorized = binding.flagId ~= "OPERATOR_CONSOLE_ENABLED"
-					or _FeatureClientLogic:IsEnabled("OPERATOR_CONSOLE_ENABLED")
+				local operatorAuthorized = binding.flagId ~= "OPERATOR_ADMIN_ENABLED"
+					or _FeatureClientLogic:IsEnabled("OPERATOR_ADMIN_ENABLED")
 				binding.entity.Enable = visible and operatorAuthorized
 					and (binding.developerOnly ~= true or not Environment:IsPublishedPlay())
 				if binding.entity.Enable then visibleCount += 1 end

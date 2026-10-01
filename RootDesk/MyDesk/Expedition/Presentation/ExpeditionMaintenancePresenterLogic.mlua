@@ -322,6 +322,21 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		if not isvalid(view.tooltipRoot) then
 			return
 		end
+		-- Match the warehouse list's vertical bounds even when Maker retained an older detail layout.
+		local parent = view.tooltipRoot.Parent
+		local list = isvalid(parent) and parent:GetChildByName("StorageGridPanel", false) or nil
+		if isvalid(list) then
+			local target, source = view.tooltipRoot.UITransformComponent, list.UITransformComponent
+			target.RectSize = Vector2(target.RectSize.x, source.RectSize.y)
+			target.anchoredPosition = Vector2(target.anchoredPosition.x, source.anchoredPosition.y)
+			for _, entry in ipairs({{"IconBox", source.RectSize.y / 2 - 165}, {"DescText", source.RectSize.y / 2 - 355}, {"UseActionButton", -source.RectSize.y / 2 + 60}}) do
+				local child = view.tooltipRoot:GetChildByName(entry[1], false)
+				if isvalid(child) then child.UITransformComponent.anchoredPosition = Vector2(0, entry[2]) end
+			end
+		end
+		if isvalid(view.useActionButton) and isvalid(view.useActionButton.Entity.SpriteGUIRendererComponent) then
+			view.useActionButton.Entity.SpriteGUIRendererComponent.Type = ImageType.Simple
+		end
 		view.tooltipRoot.Enable = slot ~= nil
 		if slot == nil then
 			return
@@ -338,7 +353,6 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 			-- the previous item's art when the new selection resolves to an empty RUID.
 			local hasIcon = (slot.iconRuid or "") ~= ""
 			view.tooltipIcon.Entity.Enable = hasIcon
-			_ItemGradePresentationLogic:ApplyItemStripe(view.tooltipIcon.Entity, hasIcon and (slot.itemId or "") or "", slot.kind or "", 0)
 			if hasIcon then
 				view.tooltipIcon.ImageRUID = DataRef(slot.iconRuid)
 				_SkillStoneIconPresentationLogic:Apply(view.tooltipIcon.Entity, slot.itemId or "")
@@ -414,7 +428,7 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		local content = button.Entity:GetChildByName("MotionContent", false)
 		if not isvalid(content) then content = button.Entity end
 		local icon = content:GetChildByName("Icon", false)
-		_EquipmentOptimizationLogic:ApplyBadge(button.Entity, slot ~= nil and slot.visible == true and slot.optimized == true)
+		_EquipmentOptimizationPresenterLogic:ApplyBadge(button.Entity, slot ~= nil and slot.visible == true and slot.optimized == true)
 		local levelBadge = content:GetChildByName("LevelBadge", false)
 		local ownerLabel = content:GetChildByName("OwnerLabel", false)
 		local equippedBadge = content:GetChildByName("EquippedBadge", false)

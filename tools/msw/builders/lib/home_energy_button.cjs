@@ -36,6 +36,9 @@ function applyLeagueRechargeButton(b) {
   const energy = b.getComponent(P, 'MOD.Core.UITransformComponent');
   if (energy && JSON.stringify(plus.RectSize) !== JSON.stringify(energy.RectSize))
     b.patch(L, {rect_size: [energy.RectSize.x, energy.RectSize.y]});
+  const uniform = {x: 1, y: 1, z: 1};
+  if (JSON.stringify(plus.UIScale) !== JSON.stringify(uniform) || JSON.stringify(plus.Scale) !== JSON.stringify(uniform))
+    b.patchComponent(L, 'MOD.Core.UITransformComponent', {UIScale: uniform, Scale: uniform});
   if (start && plus && plus.anchoredPosition.y !== start.anchoredPosition.y)
     b.patch(L, {pos: [plus.anchoredPosition.x, start.anchoredPosition.y]});
   return true;

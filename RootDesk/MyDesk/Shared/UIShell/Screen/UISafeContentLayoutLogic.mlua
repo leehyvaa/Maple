@@ -104,6 +104,11 @@ script UISafeContentLayoutLogic extends Logic
 		local sprite = entity.SpriteGUIRendererComponent
 		local icon = sprite ~= nil and entity.TextGUIRendererComponent == nil and entity.ButtonComponent == nil
 			and rec.width <= 240 and t.RectSize.y <= 240 and math.abs(rec.width-t.RectSize.y)<24
+		-- This glyph is an icon button; widen its placement, not its circular artwork.
+		local rechargeIcon = name == "LeagueRechargeButton" and entity.Parent.Name == "HOME"
+			and sprite ~= nil and sprite.Type == ImageType.Simple
+			and sprite.PreserveSprite == PreserveSpriteType.AspectOnly
+		icon = icon or rechargeIcon
 		if not gridItem then
 			local pos = t.anchoredPosition
 			local x = rec.x*factor

@@ -90,7 +90,7 @@ class SkillStoneIcons(unittest.TestCase):
             _ResourceService={PreloadAsync=function(_,assets) preloaded=assets end}
             flights={};_UIFloatingIconFxLogic.PlayDrop=function(_,owner,root,template,ruid,origin,landing,turns)
                 local seq=#flights+1;local visual=entity({SkillStoneSkillIcon=entity({Image=entity()})})
-                table.insert(flights,{sequenceId=seq,visual=visual,ruid=ruid})
+                table.insert(flights,{sequenceId=seq,visual=visual,clone=entity(),ruid=ruid})
                 _UIFloatingIconFxLogic.ActiveByOwner[owner.Id]=flights
                 return seq
             end
@@ -107,6 +107,7 @@ class SkillStoneIcons(unittest.TestCase):
             assert(#flights==2)
             assert(flights[1].visual.children.SkillStoneSkillIcon.Enable)
             assert(not flights[2].visual.children.SkillStoneSkillIcon.Enable)
+            assert(flights[1].clone.gradeItemId==nil and flights[2].clone.gradeItemId==nil,'standalone drops must not receive grid borders')
             local prior=#flights;p:ShowDeathDrops('mob',{team='MONSTER',deathPosition={x=10,y=20}},true)
             assert(#flights==prior)
         ''')

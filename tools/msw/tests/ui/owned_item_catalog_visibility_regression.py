@@ -245,9 +245,19 @@ class OwnedItemVisibility(unittest.TestCase):
                 if itemId == "potion_new" or itemId == "mat_new" then return { useKind = "NONE", enabled = true } end
                 return nil
             end }
-            local button = { Enable = true, Entity = { Enable = true, TextGUIRendererComponent = { Text = "use" } } }
+            ImageType={Simple=0}
+            Vector2=function(x,y)return{x=x,y=y}end
+            local button = { Enable = true, Entity = { Enable = true, TextGUIRendererComponent = { Text = "use" },
+                SpriteGUIRendererComponent={Type=1},UITransformComponent={} } }
+            local detail={Enable=false,UITransformComponent={RectSize={x=400,y=650},anchoredPosition={x=530,y=0}}}
+            local list={UITransformComponent={RectSize={x=1008,y=760},anchoredPosition={x=-265,y=-75}}}
+            local iconBox,desc={UITransformComponent={}},{UITransformComponent={}}
+            detail.Parent={GetChildByName=function()return list end}
+            function detail:GetChildByName(name)
+                return name=='UseActionButton' and button.Entity or name=='IconBox' and iconBox or desc
+            end
             local presenterView = {
-                tooltipRoot = { Enable = false },
+                tooltipRoot = detail,
                 tooltipNameText = { Text = "" },
                 tooltipIcon = { Entity = { Enable = false }, ImageRUID = "" },
                 useDetailText = { Text = "" },
@@ -300,6 +310,10 @@ class OwnedItemVisibility(unittest.TestCase):
             _ExpeditionMaintenanceInteractionSupportLogic:Install("default", maintContext)
             _ExpeditionMaintenanceLifecycleSupportLogic:Install("default", maintContext)
             _ExpeditionMaintenanceInteractionSupportLogic:SupportRender("default")
+            assert(detail.UITransformComponent.RectSize.y==760 and detail.UITransformComponent.anchoredPosition.y==-75,'aligned warehouse detail')
+            assert(button.Entity.SpriteGUIRendererComponent.Type==0,'whole button image')
+            assert(button.Entity.UITransformComponent.anchoredPosition.y==-320,'bottom action position')
+            assert(iconBox.UITransformComponent.anchoredPosition.y==215 and desc.UITransformComponent.anchoredPosition.y==25,'header-relative content')
             local slots = view.GrowthSlotDtos.slots
             local byId = {}
             for _, slot in ipairs(slots) do byId[slot.itemId] = slot end

@@ -69,7 +69,7 @@ class RewardIcons(unittest.TestCase):
         self.bind({'kind': 'SKILL_STONE', 'templateId': 'skill_stone.skill_monster_mon_slime', 'quantity': 1})
         for qty in (25, -25):
             self.assertEqual(self.bind({'kind': 'SUPPLY', 'quantity': qty}), '8f60ea094565421192284c7b364382d5')
-            self.h.lua.execute('assert(not icon.children.SkillStoneSkillIcon.Enable and icon.gradeId=="")')
+            self.h.lua.execute('assert(not icon.children.SkillStoneSkillIcon.Enable and icon.gradeId==nil)')
             self.assertEqual(self.h.lua.eval('cell.children.Quantity.TextGUIRendererComponent.Text'), '+' + str(qty) if qty > 0 else str(qty))
 
     def test_every_current_resource_equipment_and_skill_has_an_icon(self):

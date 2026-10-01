@@ -1,33 +1,50 @@
 "use strict";
 const test=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
 const {UIBuilder}=require("../../builders/lib/project_ui_builder.cjs");
-const {isItemIcon,applyItemGradeFrames}=require("../../builders/lib/item_grade_frame_policy.cjs");
+const {isItemGridSlot,gradeFramePath,applyItemGradeFrames}=require("../../builders/lib/item_grade_frame_policy.cjs");
 const {readCsv}=require("../../builders/dataset_generation_support.cjs");
-const ROOT=path.resolve(__dirname,"../../../.."),U="MOD.Core.UITransformComponent",L="MOD.Core.LineGUIRendererComponent";
-test("all authored item icon surfaces have input-free rounded frames and preserve UUIDs on rebuild",()=>{
+const ROOT=path.resolve(__dirname,"../../../.."),U="MOD.Core.UITransformComponent",L="MOD.Core.LineGUIRendererComponent",P="MOD.Core.PixelGUIRendererComponent";
+test("all item borders belong to slots, stay inside bounds, and survive icon resizing/rebuild",()=>{
   const print=console.log;console.log=()=>{};
   try{
     let count=0;
     for(const file of fs.readdirSync(path.join(ROOT,"ui")).filter(f=>f.endsWith(".ui"))){
       const b=UIBuilder.read(path.join(ROOT,"ui",file));
-      const icons=b.listEntities().filter(e=>isItemIcon(e.path));
-      const ids=new Map(icons.map(e=>[e.path,b.getId(e.path)]));
+      const slots=b.listEntities().filter(e=>isItemGridSlot(e.path));
+      const ids=new Map(slots.map(e=>[e.path,b.getId(e.path)]));
       assert.equal(applyItemGradeFrames(b),0,"authoring policy must be idempotent: "+file);
-      for(const e of icons){
-        const p=e.path+"/GradeFrame",line=b.getComponent(p,L),u=b.getComponent(p,U);
+      const allowed=new Set(slots.map(e=>gradeFramePath(b,e.path)));
+      for(const e of b.listEntities()){
+        if(e.path.endsWith('/GradeFrame'))assert(allowed.has(e.path),"non-grid border: "+e.path);
+        assert(!e.path.endsWith('GradeSlot'),"single-icon decorative slot must be retired");
+      }
+      for(const e of slots){
+        const slot=e.path,p=gradeFramePath(b,slot),u=b.getComponent(p,U);
+        const bounds=b.getComponent(slot,U).RectSize;
         assert.equal(b.getId(e.path),ids.get(e.path));
-        assert(line?.Loop && line.Points.length===32,p);
-        assert.equal(u.anchoredPosition.x,0);assert.equal(u.anchoredPosition.y,0);
+        assert(!b.hasComponent(p,L),"faint line renderer must be removed");
+        assert.equal(b.getComponent(p,'MOD.Core.CanvasGroupComponent').BlocksRaycasts,false);
+        assert.equal(u.anchoredPosition.x,0);
+        assert.equal(u.anchoredPosition.y-u.RectSize.y/2,-bounds.y/2+6,"strip sits six pixels above cell bottom");
+        assert(u.anchoredPosition.y+u.RectSize.y/2<0,"no top or side frame");
         assert(!b.hasComponent(p,"MOD.Core.ButtonComponent"));
         assert(!b.hasComponent(p,"MOD.Core.SpriteGUIRendererComponent"),"no opaque center or raycast overlay");
-        const xs=line.Points.map(x=>x.Position.x),ys=line.Points.map(x=>x.Position.y);
-        assert(Math.min(...xs)<0 && Math.max(...xs)>0 && Math.min(...ys)<0 && Math.max(...ys)>0,"four-side outline");
-        assert(line.Points.every(x=>x.Width>=1&&x.Width<=2));
+        const raster=b.getComponent(p,P);
+        assert(raster?.Enable&&raster.RaycastTarget===false,"self-contained, input-free raster renderer");
+        assert.equal(b.listEntities().filter(x=>x.path.startsWith(p+'/')).length,0,"no dormant nested renderer parts");
+        assert.equal(u.RectSize.x,bounds.x-4);assert.equal(u.RectSize.y,Math.max(2,Math.round(bounds.y*0.1533168)));
+        const frameId=b.getId(p),before=JSON.stringify(raster);
+        const icon=b.find(slot+'/MotionContent/Icon')||b.find(slot+'/IconFrame/Icon')||b.find(slot+'/Icon');
+        if(icon)b.patch(icon.path,{rect_size:[22,32]});
+        assert.equal(applyItemGradeFrames(b),0,"native icon fitting must not resize its containing frame");
+        assert.equal(b.getId(p),frameId);assert.equal(JSON.stringify(b.getComponent(p,P)),before);
         assert(!b.find(p+"/Shade1"));count++;
       }
       for(const e of b.listEntities().filter(e=>e.path.endsWith("/ExplorationGradeStrip")))assert.equal(e.enable,false);
     }
-    assert.equal(count,35,"item templates and static detail icons across eight screens");
+    assert.equal(count,14,"only inventory/picker/mail grids; the entire shop is excluded");
+    const shop=UIBuilder.read(path.join(ROOT,"ui/ShopUI.ui"));
+    assert(!shop.listEntities().some(e=>e.path.endsWith('/GradeFrame')),"no shop grade borders");
   }finally{console.log=print;}
 });
 test("public equipment visuals carry the same levels as authoritative equipment definitions",()=>{
@@ -36,4 +53,16 @@ test("public equipment visuals carry the same levels as authoritative equipment 
   const visuals=readCsv(path.join(base,"EquipmentVisualData.csv"));
   for(const row of visuals.rows)assert.equal(row.equipmentLevel,definitions.get(row.templateId),row.templateId);
   assert.equal(visuals.rows.length,72);
+});
+test("warehouse consumable detail shares list bounds and uses whole button artwork",()=>{
+  const b=UIBuilder.read(path.join(ROOT,"ui/ExpeditionMaintenanceUI.ui"));
+  const g="ScreenRoot/Window/GrowthItemsTab",detail=g+"/GrowthItemTooltip";
+  const list=b.getComponent(g+"/StorageGridPanel",U),panel=b.getComponent(detail,U);
+  assert.equal(panel.anchoredPosition.y,list.anchoredPosition.y);
+  assert.equal(panel.RectSize.y,list.RectSize.y);
+  const action=b.getComponent(detail+"/UseActionButton",U);
+  assert.equal(action.anchoredPosition.y-action.RectSize.y/2,-panel.RectSize.y/2+16,"bottom padding");
+  assert.equal(b.getComponent(detail+"/UseActionButton","MOD.Core.SpriteGUIRendererComponent").Type,0,"no sliced highlight seam");
+  const {applyWarehouseDetailLayout}=require("../../builders/lib/warehouse_detail_layout.cjs");
+  assert.equal(applyWarehouseDetailLayout(b),0,"rebuild is idempotent");
 });

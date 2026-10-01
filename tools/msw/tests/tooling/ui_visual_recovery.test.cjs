@@ -40,11 +40,10 @@ try {
 
   const shop = UIBuilder.read(path.join(ROOT, "ui/ShopUI.ui"));
   require("../../builders/patch_shop_entity_budget.cjs").apply(shop);
-  for (const frame of [...Array.from({ length: 6 }, (_, i) => `ScreenRoot/Window/ProductCard${i + 1}/IconFrame/Icon/GradeFrame`), "ScreenRoot/ConfirmPopup/Panel/Icon/GradeFrame"]) {
-    const line=shop.getComponent(frame,"MOD.Core.LineGUIRendererComponent");
-    assert(line?.Loop && line.Points.length===32,`${frame}: preserve the rounded grade outline`);
-    assert(!shop.find(`${frame}/Shade1`),"retired bottom fill must not return");
+  for (const frame of Array.from({ length: 6 }, (_, i) => `ScreenRoot/Window/ProductCard${i + 1}/GradeFrame`)) {
+    assert(!shop.find(frame),`${frame}: shop products must have no grade border`);
   }
+  assert(!shop.find("ScreenRoot/ConfirmPopup/Panel/IconGradeSlot"),"confirmation is not an item grid");
   const home = UIBuilder.read(path.join(ROOT, "ui/HeadquartersUI.ui"));
   require("../../builders/patch_headquarters_entity_budget.cjs").apply(home);
   for (const p of ["AdminButton", "MiniGameTestButton", "SkillShowcaseButton", "ObjectivesButton", "ContentRoot/HOME/LeagueStartButton"]) {
@@ -72,5 +71,5 @@ try {
     translated++;
   }
   console.log = quiet;
-  console.log(`PASS UI visual recovery: four builders, rounded grade frames, minigame regeneration/order, ${translated} bilingual keys`);
+  console.log(`PASS UI visual recovery: four builders, shop borders excluded, minigame regeneration/order, ${translated} bilingual keys`);
 } finally { console.log = quiet; }

@@ -207,8 +207,8 @@ script WarehouseItemDialogLogic extends Logic
 			self.PendingItemId = row.itemId
 			local item = context.GetSnapshot().inventory.items[row.itemId]
 			status = _ExpeditionMaintenanceRosterPolicyLogic:EquipmentDisplayName(item)
-			allowed = _EquipmentOptimizationLogic:CanEquip(item, self.TargetCharacterId)
-			if not allowed then status = _EquipmentOptimizationLogic:Copy("other_owner") end
+			allowed = _EquipmentOptimizationPolicyLogic:CanEquip(item, self.TargetCharacterId)
+			if not allowed then status = _EquipmentOptimizationPresenterLogic:Copy("other_owner") end
 		end
 		self:Control("Picker/Window/Confirm").ButtonComponent.Enable = allowed
 		self:Control("Picker/Window/Status").TextGUIRendererComponent.Text = status or self:Copy("unavailable")
@@ -223,7 +223,7 @@ script WarehouseItemDialogLogic extends Logic
 			local canOptimize = item ~= nil and (item.optimizedCharacterId or "") == "" and item.locked ~= true
 				and (ownerId == "" or ownerId == self.TargetCharacterId)
 			self:Control("Picker/Window/EquipmentDetail/Optimize").ButtonComponent.Enable = canOptimize
-			self:Control("Picker/Window/EquipmentDetail/Optimize").TextGUIRendererComponent.Text = (item.optimizedCharacterId or "") ~= "" and _EquipmentOptimizationLogic:Copy("complete") or _EquipmentOptimizationLogic:Copy("action")
+			self:Control("Picker/Window/EquipmentDetail/Optimize").TextGUIRendererComponent.Text = (item.optimizedCharacterId or "") ~= "" and _EquipmentOptimizationPresenterLogic:Copy("complete") or _EquipmentOptimizationPresenterLogic:Copy("action")
 			self:Control("Picker/Window/EquipmentDetail/Engrave").ButtonComponent.Enable=true
 			self:Control("Picker/Window/EquipmentDetail/Dismantle").ButtonComponent.Enable=true
 		end
@@ -253,7 +253,7 @@ script WarehouseItemDialogLogic extends Logic
 		self:Control("Picker/Window/EquipmentDetail/Previous").ButtonComponent.Enable=self.Page>1
 		self:Control("Picker/Window/EquipmentDetail/Next").ButtonComponent.Enable=self.Page<pages
 		self:Control("Picker/Window/EquipmentDetail/Optimize").ButtonComponent.Enable=false
-		self:Control("Picker/Window/EquipmentDetail/Optimize").TextGUIRendererComponent.Text=_EquipmentOptimizationLogic:Copy("action")
+		self:Control("Picker/Window/EquipmentDetail/Optimize").TextGUIRendererComponent.Text=_EquipmentOptimizationPresenterLogic:Copy("action")
 		self:Control("Picker/Window/EquipmentDetail/Engrave").ButtonComponent.Enable=false
 		self:Control("Picker/Window/EquipmentDetail/Dismantle").ButtonComponent.Enable=false
 	end
@@ -284,8 +284,8 @@ script WarehouseItemDialogLogic extends Logic
 		self:Control("Picker").Enable = false
 		self:Control("Confirm").Enable = true
 		self:Control("Confirm/Window/Message").TextGUIRendererComponent.Text =
-			string.format(_EquipmentOptimizationLogic:Copy("confirm"),
-				_ExpeditionMaintenanceRosterPolicyLogic:EquipmentDisplayName(item), name, _EquipmentOptimizationLogic:BonusText(item))
+			string.format(_EquipmentOptimizationPresenterLogic:Copy("confirm"),
+				_ExpeditionMaintenanceRosterPolicyLogic:EquipmentDisplayName(item), name, _EquipmentOptimizationPresenterLogic:BonusText(item))
 		log("DE-OPTIMIZE CONFIRM target=" .. self.TargetCharacterId .. " item=" .. self.PendingItemId)
 	end
 
@@ -324,7 +324,7 @@ script WarehouseItemDialogLogic extends Logic
 			local target, itemId, version = self.TargetCharacterId, self.PendingItemId, self.OptimizationExpectedVersion
 			self:Close()
 			local actionId = _PowerChangeFeedbackLogic:CaptureMutation(context.GetSnapshot(), "EQUIPMENT_CHANGED", target, "ui-optimize-")
-			context.StatusText.Text = _EquipmentOptimizationLogic:Copy("pending")
+			context.StatusText.Text = _EquipmentOptimizationPresenterLogic:Copy("pending")
 			context.TrackMutation("OptimizeEquipment", actionId)
 			_GameRequestBridgeCharacterLogic:RequestOptimizeEquipment(context.GetBridge(), target, itemId, version, actionId)
 			return
@@ -371,7 +371,7 @@ script WarehouseItemDialogLogic extends Logic
 			local item = context.GetSnapshot().inventory.items[id]
 			_ItemGradePresentationLogic:ApplyItemStripe(root, item ~= nil and id or "", "EQUIPMENT",
 				item ~= nil and (item.equipmentLevel or item.minLevel or 1) or 0)
-			_EquipmentOptimizationLogic:ApplyBadge(root, item ~= nil and (item.optimizedCharacterId or "") ~= "")
+			_EquipmentOptimizationPresenterLogic:ApplyBadge(root, item ~= nil and (item.optimizedCharacterId or "") ~= "")
 			root:GetChildByName("Plus").Enable = item == nil
 			local icon = root:GetChildByName("Icon")
 			icon.Enable = item ~= nil

@@ -174,8 +174,6 @@ script WarehousePresentationLogic extends Logic
 		local root = self:Control("EquipmentTab/CurrentPanel")
 		local icon = root:GetChildByName("ItemIcon")
 		icon.Enable = item ~= nil
-		_ItemGradePresentationLogic:ApplyItemStripe(icon, item ~= nil and (item.templateId or selectedItemId) or "",
-			"EQUIPMENT", item ~= nil and (item.equipmentLevel or item.minLevel or 1) or 0)
 		if item ~= nil then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(_ExpeditionMaintenanceRosterPolicyLogic:EquipmentIconRuid(item)) end
 		local ownerName = item ~= nil and _ExpeditionMaintenanceRosterPolicyLogic:EquippedOwnerName(snapshot, selectedItemId) or ""
 		local owner = root:GetChildByName("EquippedOwner")
@@ -196,11 +194,11 @@ script WarehousePresentationLogic extends Logic
 		ctx.equipmentTitleText.Text = item ~= nil and _ExpeditionMaintenanceRosterPolicyLogic:EquipmentDisplayName(item) or _PresentationCopyCatalogLogic:Text("ui.maintenance.133")
 		local body = root:GetChildByName("StatsScroll"):GetChildByName("Body")
 		local lines = self:EquipmentStatLines(item)
-		local optimization = _EquipmentOptimizationLogic:Describe(snapshot, item)
+		local optimization = _EquipmentOptimizationPresenterLogic:Describe(snapshot, item)
 		if optimization ~= "" then
 			for line in string.gmatch(optimization, "[^\n]+") do table.insert(lines, line) end
 		end
-		_EquipmentOptimizationLogic:ApplyBadge(icon, item ~= nil and (item.optimizedCharacterId or "") ~= "")
+		_EquipmentOptimizationPresenterLogic:ApplyBadge(icon, item ~= nil and (item.optimizedCharacterId or "") ~= "")
 		body.TextGUIRendererComponent.Text = table.concat(lines,"\n")
 		body.UITransformComponent.RectSize = Vector2(390, math.max(175, #lines * 22 + 40))
 		root:GetChildByName("StatsScroll").ScrollLayoutGroupComponent:ResetScrollPosition(UITransformAxis.Vertical)

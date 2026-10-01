@@ -5,6 +5,7 @@ script UIScreenShellPortsLogic extends Logic
 	method void Register()
 		-- Part of the UI composition root: plugs screen-specific decisions into the shell services.
 		-- Every key is listed in tools/msw/ui_composition_ports.csv; the shells call only these ports.
+		self:InstallSkillMasteryUILogicPorts()
 		self:RegisterDismissBackPorts()
 		self:RegisterDismissGuardPorts()
 		self:RegisterLayoutPorts()
@@ -129,6 +130,14 @@ script UIScreenShellPortsLogic extends Logic
 		end
 		log("DE-UI COMPOSITION_COMPLETE routes=" .. tostring(routeCount) .. " portScreens=" .. tostring(count))
 		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void InstallSkillMasteryUILogicPorts()
+		-- The composition root knows both screens; mastery never resolves its parent globally.
+		_SkillMasteryUILogic:RegisterMutationRequestPort(function(operation, requestId, characterId, parentScreen)
+			_ExpeditionMaintenanceUILogic:TrackChildSkillMutation(operation, requestId, characterId, parentScreen)
+		end)
 	end
 
 end

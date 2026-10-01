@@ -114,7 +114,7 @@ script PartyStatusHudPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyAvatar(string side, integer index, table appearance, integer generation, any viewIn)
+	method void ApplyAvatar(string side, integer index, table appearance, integer generation, table viewIn)
 		-- Preloads then applies avatar appearance with generation and latest-request signature guards.
 		local view = viewIn
 		if view == nil or type(appearance) ~= "table" then
@@ -127,26 +127,26 @@ script PartyStatusHudPresenterLogic extends Logic
 		self:ApplyPortraitFraming(side, index)
 		local sig = self:AppearanceSignature(appearance)
 		local key = self:SlotKey(side, index)
-		if view.LastAppearanceSig == nil then
-			view.LastAppearanceSig = {}
+		if view.GetLastAppearanceSig() == nil then
+			view.SetLastAppearanceSig( {})
 		end
-		if view.RequestedAppearanceSig == nil then
-			view.RequestedAppearanceSig = {}
+		if view.GetRequestedAppearanceSig() == nil then
+			view.SetRequestedAppearanceSig( {})
 		end
-		if view.LastAppearanceSig[key] == sig then
-			view.RequestedAppearanceSig[key] = sig
+		if view.GetLastAppearanceSig()[key] == sig then
+			view.GetRequestedAppearanceSig()[key] = sig
 			return
 		end
-		view.RequestedAppearanceSig[key] = sig
+		view.GetRequestedAppearanceSig()[key] = sig
 		local capturedGeneration = generation
 		local capturedSide = side
 		local capturedIndex = index
 		local capturedSig = sig
 		_AvatarAppearanceUILogic:PreloadAppearances({ appearance }, function(ok)
-			if capturedGeneration ~= view.SessionGeneration then
+			if capturedGeneration ~= view.GetSessionGeneration() then
 				return
 			end
-			if view.RequestedAppearanceSig == nil or view.RequestedAppearanceSig[key] ~= capturedSig then
+			if view.GetRequestedAppearanceSig() == nil or view.GetRequestedAppearanceSig()[key] ~= capturedSig then
 				return
 			end
 			if ok ~= true then
@@ -159,7 +159,7 @@ script PartyStatusHudPresenterLogic extends Logic
 			end
 			_AvatarAppearanceUILogic:Apply(liveAvatar, appearance)
 			self:ApplyPortraitFraming(capturedSide, capturedIndex)
-			view.LastAppearanceSig[key] = capturedSig
+			view.GetLastAppearanceSig()[key] = capturedSig
 		end)
 	end
 
@@ -238,7 +238,7 @@ script PartyStatusHudPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyStatuses(string side, integer index, table statusDtos, any viewIn)
+	method void ApplyStatuses(string side, integer index, table statusDtos, table viewIn)
 		-- Renders catalog-enriched status icons and wires per-slot tooltip handlers once.
 		local view = viewIn
 		local slotCount = _PartyStatusHudPresentationCatalogLogic:GetInteger("STATUS_SLOT_COUNT")
@@ -261,38 +261,38 @@ script PartyStatusHudPresenterLogic extends Logic
 			if not Environment:IsPublishedPlay() then log("DE-HUD STATUS_OVERFLOW count=" .. tostring(#statuses)) end
 		end
 		if view ~= nil then
-			if view.StatusHandlers == nil then
-				view.StatusHandlers = {}
+			if view.GetStatusHandlers() == nil then
+				view.SetStatusHandlers( {})
 			end
-			if view.SlotStatusIds == nil then
-				view.SlotStatusIds = {}
+			if view.GetSlotStatusIds() == nil then
+				view.SetSlotStatusIds( {})
 			end
-			if view.SlotStatusDtos == nil then view.SlotStatusDtos={} end
+			if view.GetSlotStatusDtos() == nil then view.SetSlotStatusDtos({}) end
 		end
 		for slot = 1, slotCount do
 			local slotEntity = self:GetEntity(self:MemberRootPath(side, index) .. "/StatusStrip/Slot" .. tostring(slot))
 			if isvalid(slotEntity) then
 				local handlerKey = self:SlotKey(side, index) .. ":slot" .. tostring(slot)
-				if view ~= nil and view.StatusHandlers[handlerKey] == nil then
+				if view ~= nil and view.GetStatusHandlers()[handlerKey] == nil then
 					local capturedKey = handlerKey
 					local enterHandler = slotEntity:ConnectEvent(UITouchEnterEvent, function(event)
-						local statusId = view.SlotStatusIds ~= nil and view.SlotStatusIds[capturedKey] or ""
+						local statusId = view.GetSlotStatusIds() ~= nil and view.GetSlotStatusIds()[capturedKey] or ""
 						if statusId == nil or statusId == "" then
 							return
 						end
-						local copy=self:BuildStatusTooltip(statusId,view.SlotStatusDtos[capturedKey])
+						local copy=self:BuildStatusTooltip(statusId,view.GetSlotStatusDtos()[capturedKey])
 						local touchPoint = event ~= nil and event.TouchPoint or nil
-						view.HoveredHandlerKey = capturedKey
+						view.SetHoveredHandlerKey( capturedKey)
 						self:ShowTooltip(view, copy.title, copy.body, touchPoint)
 						if not Environment:IsPublishedPlay() then log("DE-HUD TOOLTIP status=" .. tostring(statusId)) end
 					end)
 					local exitHandler = slotEntity:ConnectEvent(UITouchExitEvent, function(event)
-						if view.HoveredHandlerKey == capturedKey then
-							view.HoveredHandlerKey = ""
+						if view.GetHoveredHandlerKey() == capturedKey then
+							view.SetHoveredHandlerKey( "")
 						end
 						self:HideTooltip(view)
 					end)
-					view.StatusHandlers[handlerKey] = {
+					view.GetStatusHandlers()[handlerKey] = {
 						enter = enterHandler,
 						exit = exitHandler,
 						entity = slotEntity
@@ -326,9 +326,9 @@ script PartyStatusHudPresenterLogic extends Logic
 						end
 					end
 					if view ~= nil then
-						view.SlotStatusIds[handlerKey] = string.upper(dto.statusId)
-						view.SlotStatusDtos[handlerKey] = dto
-						if view.HoveredHandlerKey==handlerKey then
+						view.GetSlotStatusIds()[handlerKey] = string.upper(dto.statusId)
+						view.GetSlotStatusDtos()[handlerKey] = dto
+						if view.GetHoveredHandlerKey()==handlerKey then
 							local copy=self:BuildStatusTooltip(dto.statusId,dto)
 							self:ShowTooltip(view,copy.title,copy.body,nil)
 						end
@@ -340,10 +340,10 @@ script PartyStatusHudPresenterLogic extends Logic
 						icon.Enable = false
 					end
 					if view ~= nil then
-						view.SlotStatusIds[handlerKey] = ""
-						view.SlotStatusDtos[handlerKey] = nil
-						if view.HoveredHandlerKey == handlerKey then
-							view.HoveredHandlerKey = ""
+						view.GetSlotStatusIds()[handlerKey] = ""
+						view.GetSlotStatusDtos()[handlerKey] = nil
+						if view.GetHoveredHandlerKey() == handlerKey then
+							view.SetHoveredHandlerKey( "")
 							self:HideTooltip(view)
 						end
 					end
@@ -353,13 +353,13 @@ script PartyStatusHudPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void DisconnectStatusHandlers(any viewIn)
+	method void DisconnectStatusHandlers(table viewIn)
 		-- Tears down every status-slot touch handler stored on the façade.
 		local view = viewIn
-		if view == nil or view.StatusHandlers == nil then
+		if view == nil or view.GetStatusHandlers() == nil then
 			return
 		end
-		for _, entry in pairs(view.StatusHandlers) do
+		for _, entry in pairs(view.GetStatusHandlers()) do
 			if type(entry) == "table" and isvalid(entry.entity) then
 				if entry.enter ~= nil then
 					entry.entity:DisconnectEvent(UITouchEnterEvent, entry.enter)
@@ -369,13 +369,13 @@ script PartyStatusHudPresenterLogic extends Logic
 				end
 			end
 		end
-		view.StatusHandlers = {}
-		view.SlotStatusDtos = {}
-		view.HoveredHandlerKey = ""
+		view.SetStatusHandlers( {})
+		view.SetSlotStatusDtos( {})
+		view.SetHoveredHandlerKey( "")
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyMemberRow(string side, integer index, table rowDto, integer generation, any viewIn)
+	method void ApplyMemberRow(string side, integer index, table rowDto, integer generation, table viewIn)
 		-- Applies one projected member row onto the matching portrait card.
 		local view = viewIn
 		if type(rowDto) ~= "table" or index < 1 or index > 3 then
@@ -395,20 +395,20 @@ script PartyStatusHudPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ShowTooltip(any viewIn, string title, string body, Vector2 screenPos)
+	method void ShowTooltip(table viewIn, string title, string body, Vector2 screenPos)
 		-- Enables the shared tooltip panel with title and body copy.
 		local view = viewIn
-		if view == nil or not isvalid(view.TooltipRoot) then
+		if view == nil or not isvalid(view.GetTooltipRoot()) then
 			return
 		end
-		view.TooltipRoot.Enable = true
-		if view.TooltipTitle ~= nil and isvalid(view.TooltipTitle.Entity) then
-			view.TooltipTitle.Text = title or ""
+		view.GetTooltipRoot().Enable = true
+		if view.GetTooltipTitle() ~= nil and isvalid(view.GetTooltipTitle().Entity) then
+			view.GetTooltipTitle().Text = title or ""
 		end
-		if view.TooltipBody ~= nil and isvalid(view.TooltipBody.Entity) then
-			view.TooltipBody.Text = body or ""
+		if view.GetTooltipBody() ~= nil and isvalid(view.GetTooltipBody().Entity) then
+			view.GetTooltipBody().Text = body or ""
 		end
-		if screenPos ~= nil and view.TooltipRoot.UITransformComponent ~= nil then
+		if screenPos ~= nil and view.GetTooltipRoot().UITransformComponent ~= nil then
 			local uiPos = _UILogic:ScreenToUIPosition(screenPos)
 			local halfW = _PartyStatusHudPresentationCatalogLogic:GetInteger("TOOLTIP_WIDTH") / 2
 			local halfH = _PartyStatusHudPresentationCatalogLogic:GetInteger("TOOLTIP_HEIGHT") / 2
@@ -417,7 +417,7 @@ script PartyStatusHudPresenterLogic extends Logic
 			local clampY = _PartyStatusHudPresentationCatalogLogic:GetInteger("TOOLTIP_CLAMP_HALF_HEIGHT")
 			local x = math.max(-clampX + halfW + margin, math.min(clampX - halfW - margin, uiPos.x))
 			local y = math.max(-clampY + halfH + margin, math.min(clampY - halfH - margin, uiPos.y))
-			view.TooltipRoot.UITransformComponent.anchoredPosition = Vector2(x, y)
+			view.GetTooltipRoot().UITransformComponent.anchoredPosition = Vector2(x, y)
 		end
 	end
 
@@ -450,13 +450,13 @@ script PartyStatusHudPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void HideTooltip(any viewIn)
+	method void HideTooltip(table viewIn)
 		-- Hides the shared tooltip panel.
 		local view = viewIn
-		if view == nil or not isvalid(view.TooltipRoot) then
+		if view == nil or not isvalid(view.GetTooltipRoot()) then
 			return
 		end
-		view.TooltipRoot.Enable = false
+		view.GetTooltipRoot().Enable = false
 	end
 
 end

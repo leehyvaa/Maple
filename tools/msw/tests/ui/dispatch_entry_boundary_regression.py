@@ -114,7 +114,7 @@ class DispatchEntryBoundaryRegression(unittest.TestCase):
             state.HideLegacyControls = function() error('must not mutate presentation') end
             state.SetEnabled = function() error('must not toggle any root') end
             local view = {SetCombatPresentation=function() error('must not release combat') end}
-            _ExpeditionPresentationViewRegistryLogic = {GetRegisteredView=function() return view end}
+            _ExpeditionPresentationViewRegistryLogic = {GetContext=function() return view end}
             _UIScreenHistoryLogic = {BeforeRoute=function() error('must not mutate history') end}
             _UIScreenCoordinatorLogic.ActionHandlers = {SHOW_BASE=function() error('must reject before dispatch') end}
             for _, key in ipairs({'SQUAD', 'UNREGISTERED', ''}) do

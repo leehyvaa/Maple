@@ -149,7 +149,7 @@ class RewardSettlementRegression(unittest.TestCase):
         self.h.lua.execute('''
             local h=_ManualRewardSummaryHandoffLogic
             local run={runId='R',version=7,state='FINISHED_UNCLAIMED',pendingBattleId='B'}
-            _ManualExplorationMapGraphPresenterLogic={GetRegisteredView=function() return {Run=run} end}
+            _ManualExplorationMapGraphPresenterLogic={GetContext=function() return {GetRun=function() return run end} end}
             _HttpService={JSONEncode=function() return '{}' end}
             h.PendingSummary={sourceKind='BOSS',runId='R',version=7,rows={{quantity=5}}}
             assert(h:PresentStaged() and lastAction=='RESUME_MANUAL' and h.FinalEncounterSummary~=nil)

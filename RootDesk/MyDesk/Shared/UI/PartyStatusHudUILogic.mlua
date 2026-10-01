@@ -47,7 +47,7 @@ script PartyStatusHudUILogic extends Logic
 		if isvalid(self.RivalPartyRoot) then
 			self.RivalPartyRoot.Enable = false
 		end
-		_PartyStatusHudPresenterLogic:HideTooltip(self)
+		_PartyStatusHudPresenterLogic:HideTooltip(self:BuildPresentationContext())
 		self:BindPresentationSink()
 		if _DiagnosticLogLogic:ShouldLogClient("ARCH") then log("DE-ARCH PARTY_STATUS_HUD_UI_READY") end
 	end
@@ -93,8 +93,8 @@ script PartyStatusHudUILogic extends Logic
 		-- Release lifetime sink closures before the world session tears down so the
 		-- presentation port cannot retain this ending UI facade.
 		_PartyStatusHudSinkLogic:RegisterHandlers(nil)
-		_PartyStatusHudPresenterLogic:DisconnectStatusHandlers(self)
-		_PartyStatusHudPresenterLogic:HideTooltip(self)
+		_PartyStatusHudPresenterLogic:DisconnectStatusHandlers(self:BuildPresentationContext())
+		_PartyStatusHudPresenterLogic:HideTooltip(self:BuildPresentationContext())
 		_BossStatusCardPresenterLogic:ReleaseBindings()
 	end
 
@@ -141,10 +141,10 @@ script PartyStatusHudUILogic extends Logic
 		end
 		local dto = _PartyStatusHudViewPolicyLogic:BuildManualPresentDto(party)
 		if isvalid(self.CommonStatusRoot) then self.CommonStatusRoot.Enable=#(dto.commonStatusRefs or {})>0 end
-		_PartyStatusHudPresenterLogic:ApplyStatuses("party",0,dto.commonStatusRefs or {schemaVersion=1},self)
+		_PartyStatusHudPresenterLogic:ApplyStatuses("party",0,dto.commonStatusRefs or {schemaVersion=1},self:BuildPresentationContext())
 		local playerRows = dto.playerRows or {}
 		for _, row in ipairs(playerRows) do
-			_PartyStatusHudPresenterLogic:ApplyMemberRow("player", row.memberIndex or 0, row, generation, self)
+			_PartyStatusHudPresenterLogic:ApplyMemberRow("player", row.memberIndex or 0, row, generation, self:BuildPresentationContext())
 			local card = self.PlayerPartyRoot:GetChildByName("Member" .. tostring(row.memberIndex or 0))
 			local name = isvalid(card) and card:GetChildByName("Name") or nil
 			if isvalid(name) then name.TextGUIRendererComponent.Text = row.displayName or "" end
@@ -156,7 +156,7 @@ script PartyStatusHudUILogic extends Logic
 		end
 		if rivalVisible then
 			for _, row in ipairs(rivalRows) do
-				_PartyStatusHudPresenterLogic:ApplyMemberRow("rival", row.memberIndex or 0, row, generation, self)
+				_PartyStatusHudPresenterLogic:ApplyMemberRow("rival", row.memberIndex or 0, row, generation, self:BuildPresentationContext())
 			end
 			if not Environment:IsPublishedPlay() then log("DE-HUD RIVAL visible=true rows=" .. tostring(#rivalRows) .. " scope=SQUAD") end
 		end
@@ -182,10 +182,10 @@ script PartyStatusHudUILogic extends Logic
 		self.SlotStatusIds = {}
 		self.SlotStatusDtos = {}
 		self.HoveredHandlerKey = ""
-		_PartyStatusHudPresenterLogic:HideTooltip(self)
+		_PartyStatusHudPresenterLogic:HideTooltip(self:BuildPresentationContext())
 		_BossStatusCardPresenterLogic:Hide()
 		for index = 1, 3 do
-			_PartyStatusHudPresenterLogic:ApplyStatuses("player", index, { schemaVersion = 1 }, self)
+			_PartyStatusHudPresenterLogic:ApplyStatuses("player", index, { schemaVersion = 1 }, self:BuildPresentationContext())
 		end
 		local rivalReplay = string.upper(presentationKind or "") == "RIVAL"
 		if isvalid(self.RivalPartyRoot) then
@@ -291,7 +291,7 @@ script PartyStatusHudUILogic extends Logic
 			injurySeverity = "NONE",
 			appearance = appearance,
 			statusRefs = { schemaVersion = 1 }
-		}, self.SessionGeneration, self)
+		}, self.SessionGeneration, self:BuildPresentationContext())
 		log("DE-HUD RIVAL_SPAWN index=" .. tostring(memberIndex)
 			.. " hpBp=" .. tostring(hpRow.hpBp or 0))
 	end
@@ -415,7 +415,7 @@ script PartyStatusHudUILogic extends Logic
 			active=nextList self.ActiveStatuses[key]=active
 		else return end
 		local dtos = self:BuildStatusDtos(active)
-		_PartyStatusHudPresenterLogic:ApplyStatuses(mapped.side, mapped.index, dtos, self)
+		_PartyStatusHudPresenterLogic:ApplyStatuses(mapped.side, mapped.index, dtos, self:BuildPresentationContext())
 		log("DE-HUD REPLAY_STATUS unit=" .. tostring(unitId)
 			.. " status=" .. normalizedId
 			.. " action=" .. normalizedAction
@@ -430,7 +430,7 @@ script PartyStatusHudUILogic extends Logic
 		-- Clears combat status icons and unlocks map PresentManual after combat release.
 		if isvalid(self.CommonStatusRoot) then self.CommonStatusRoot.Enable=false end
 		self.HoveredHandlerKey=""
-		_PartyStatusHudPresenterLogic:HideTooltip(self)
+		_PartyStatusHudPresenterLogic:HideTooltip(self:BuildPresentationContext())
 		if self.Owner == "MANUAL_REPLAY" then
 			self:InvalidateAsyncEpoch("CLEAR_COMBAT_" .. tostring(reason or ""))
 			self.Owner = ""
@@ -441,8 +441,8 @@ script PartyStatusHudUILogic extends Logic
 			self.SlotStatusIds = {}
 		end
 		for index = 1, 3 do
-			_PartyStatusHudPresenterLogic:ApplyStatuses("player", index, { schemaVersion = 1 }, self)
-			_PartyStatusHudPresenterLogic:ApplyStatuses("rival", index, { schemaVersion = 1 }, self)
+			_PartyStatusHudPresenterLogic:ApplyStatuses("player", index, { schemaVersion = 1 }, self:BuildPresentationContext())
+			_PartyStatusHudPresenterLogic:ApplyStatuses("rival", index, { schemaVersion = 1 }, self:BuildPresentationContext())
 		end
 		_BossStatusCardPresenterLogic:Hide()
 		log("DE-HUD CLEAR_COMBAT_STATUSES reason=" .. tostring(reason or ""))
@@ -456,8 +456,8 @@ script PartyStatusHudUILogic extends Logic
 		-- handlers, which are connected lazily by ApplyStatuses during a session rather than once in
 		-- OnBeginPlay. This class registers no OnBeginPlay handler, so nothing that must survive
 		-- routing is torn down here. Lifetime teardown stays in OnEndPlay.
-		_PartyStatusHudPresenterLogic:HideTooltip(self)
-		_PartyStatusHudPresenterLogic:DisconnectStatusHandlers(self)
+		_PartyStatusHudPresenterLogic:HideTooltip(self:BuildPresentationContext())
+		_PartyStatusHudPresenterLogic:DisconnectStatusHandlers(self:BuildPresentationContext())
 		_BossStatusCardPresenterLogic:Hide()
 		-- Cached card handles are transient state, not a subscription: dropping them here is what makes
 		-- the open-cache / close-clear policy true instead of "cache and hope isvalid catches it".
@@ -480,6 +480,30 @@ script PartyStatusHudUILogic extends Logic
 		self.HoveredHandlerKey = ""
 		self.SessionGeneration += 1
 		log("DE-HUD SESSION_RESET reason=" .. tostring(reason or ""))
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildPresentationContext()
+		-- Preload callbacks observe live generation and signatures without retaining the HUD object API.
+		local owner = self
+		return {
+			GetLastAppearanceSig = function() return owner.LastAppearanceSig end,
+			SetLastAppearanceSig = function(value) owner.LastAppearanceSig = value end,
+			GetRequestedAppearanceSig = function() return owner.RequestedAppearanceSig end,
+			SetRequestedAppearanceSig = function(value) owner.RequestedAppearanceSig = value end,
+			GetHoveredHandlerKey = function() return owner.HoveredHandlerKey end,
+			GetSlotStatusDtos = function() return owner.SlotStatusDtos end,
+			GetSlotStatusIds = function() return owner.SlotStatusIds end,
+			GetStatusHandlers = function() return owner.StatusHandlers end,
+			GetTooltipBody = function() return owner.TooltipBody end,
+			GetTooltipRoot = function() return owner.TooltipRoot end,
+			GetTooltipTitle = function() return owner.TooltipTitle end,
+			SetHoveredHandlerKey = function(value) owner.HoveredHandlerKey = value end,
+			SetSlotStatusDtos = function(value) owner.SlotStatusDtos = value end,
+			SetSlotStatusIds = function(value) owner.SlotStatusIds = value end,
+			SetStatusHandlers = function(value) owner.StatusHandlers = value end,
+			GetSessionGeneration = function() return owner.SessionGeneration end
+		}
 	end
 
 end

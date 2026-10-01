@@ -214,7 +214,7 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 		if item == nil then
 			return _PresentationCopyCatalogLogic:Text("ui.maintenance.133")
 		end
-		local optimization = _EquipmentOptimizationLogic:Describe(snapshot, item)
+		local optimization = _EquipmentOptimizationPresenterLogic:Describe(snapshot, item)
 		local bonuses = item.bonuses or {}
 		local description = item.description or item.descriptionText
 		if description == nil or description == "" then
@@ -330,33 +330,14 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table FindCharacter(table snapshot, string characterId)
-		-- Returns character for the current caller.
-		if snapshot == nil or snapshot.characters == nil then
-			return nil
-		end
-		for _, character in ipairs(snapshot.characters) do
-			if character.characterId == characterId then
-				return character
-			end
-		end
-		return nil
+		-- Delegate the shared contract to its independent owner.
+		return _CharacterRosterValuePolicyLogic:FindCharacter(snapshot, characterId)
 	end
-
 	@ExecSpace("ClientOnly")
 	method string CharacterDisplayName(table character)
-		-- Evaluates character base display name without presentation side effects.
-		if character ~= nil then
-			local baseName = character.baseName or character.displayName or ""
-			if baseName ~= "" then
-				return baseName
-			end
-			if character.characterId ~= nil and character.characterId ~= "" then
-				return character.characterId
-			end
-		end
-		return _PresentationCopyCatalogLogic:Text("ui.maintenance.022")
+		-- Delegate the shared contract to its independent owner.
+		return _CharacterRosterValuePolicyLogic:CharacterDisplayName(character)
 	end
-
 	@ExecSpace("ClientOnly")
 	method string CharacterFullDisplayName(table character)
 		-- Evaluates character display name with localized personality prefix for the detail panel.

@@ -10,7 +10,7 @@ script ExpeditionPresentationSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportApplyExpeditionRequestEnvelope(string sessionKey, string operation, table envelope)
-		local view = _ExpeditionPresentationViewRegistryLogic:GetRegisteredView(sessionKey)
+		local view = _ExpeditionPresentationViewRegistryLogic:GetContext(sessionKey)
 		if view == nil then return end
 
 		-- Updates client presentation state for apply expedition request envelope.
@@ -36,36 +36,36 @@ script ExpeditionPresentationSupportLogic extends Logic
 			return
 		end
 		if envelope.ok ~= true then
-			view:SetUiState("ERROR", envelope.code or "")
+			view.SetUiState("ERROR", envelope.code or "")
 			return
 		end
-		view:SetUiState("CONTENT", "")
+		view.SetUiState("CONTENT", "")
 		if operation == "Load" then
-			view.SnapshotJson = envelope.payloadJson or ""
-			local snapshot = _UIPresentationEventBusLogic:DecodeObject(view.SnapshotJson, operation)
+			view.SetSnapshotJson( envelope.payloadJson or "")
+			local snapshot = _UIPresentationEventBusLogic:DecodeObject(view.GetSnapshotJson(), operation)
 			if snapshot == nil then
-				view:SetUiState("ERROR", "INVALID_PAYLOAD")
+				view.SetUiState("ERROR", "INVALID_PAYLOAD")
 				return
 			end
 			_DimensionCrystalTooltipPresenterLogic:Remember(snapshot.crystal)
-			view:ApplyResourceHud(snapshot.gold, snapshot.energy, snapshot.wallet)
+			view.ApplyResourceHud(snapshot.gold, snapshot.energy, snapshot.wallet)
 			-- Dungeon sessions are not resumable, so the entry label never offers to continue a run.
-			view.HomeStartButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.004")
-			if not view.InitialMenuOpened then
-				view.InitialMenuOpened = true
+			view.GetHomeStartButton().Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.004")
+			if not view.GetInitialMenuOpened() then
+				view.SetInitialMenuOpened( true)
 				_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
 				_HeadquartersExplorationEntryLogic:OfferSettlementRecovery(snapshot)
 			end
 		elseif operation == "ClaimResult" then
 			local result = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
 			if result == nil then
-				view:SetUiState("ERROR", "INVALID_PAYLOAD")
+				view.SetUiState("ERROR", "INVALID_PAYLOAD")
 				return
 			end
 
 			local previousSnapshot = nil
-			if view.SnapshotJson ~= nil and view.SnapshotJson ~= "" then
-				pcall(function() previousSnapshot = _HttpService:JSONDecode(view.SnapshotJson) end)
+			if view.GetSnapshotJson() ~= nil and view.GetSnapshotJson() ~= "" then
+				pcall(function() previousSnapshot = _HttpService:JSONDecode(view.GetSnapshotJson()) end)
 			end
 			local prevGold = previousSnapshot ~= nil and previousSnapshot.gold or 0
 			local newGold = result.snapshot ~= nil and result.snapshot.gold or (prevGold + (result.cargo and result.cargo.gold or 0))
@@ -74,14 +74,14 @@ script ExpeditionPresentationSupportLogic extends Logic
 				-- Continue to formation even when there are no growth offers or reward items.
 				_ManualRewardSummaryHandoffLogic.FinalEncounterSummary = nil
 				if result.snapshot ~= nil then
-					view.SnapshotJson = _HttpService:JSONEncode(result.snapshot)
+					view.SetSnapshotJson( _HttpService:JSONEncode(result.snapshot))
 					_DimensionCrystalTooltipPresenterLogic:Remember(result.snapshot.crystal)
-					view:ApplyResourceHud(result.snapshot.gold, result.snapshot.energy, result.snapshot.wallet)
+					view.ApplyResourceHud(result.snapshot.gold, result.snapshot.energy, result.snapshot.wallet)
 				else
-					view:ApplyResourceHud(result.gold, nil, nil)
+					view.ApplyResourceHud(result.gold, nil, nil)
 				end
-				view.SettlementShown = true
-				view.LeagueSettlementFlowOwnsResult = false
+				view.SetSettlementShown( true)
+				view.SetLeagueSettlementFlowOwnsResult( false)
 				-- The report already preceded ClaimResult. Do not present a second completion page.
 				log("DE-PH6 SETTLEMENT_ACKNOWLEDGED next=GROWTH_QUEUE duplicateResult=false")
 
@@ -91,11 +91,11 @@ script ExpeditionPresentationSupportLogic extends Logic
 
 				if hasLeagueSettlement then
 					local nextRoute = "OPEN_PRODUCT_HOME"
-					view.LeagueSettlementFlowOwnsResult = true
+					view.SetLeagueSettlementFlowOwnsResult( true)
 					local started = _LeagueSettlementFlowLogic:TryStartSettlementFlow(result.league, function()
-						view.SettlementShown = false
-						view.LeagueSettlementFlowOwnsResult = false
-						view.ResultClaimButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.006")
+						view.SetSettlementShown( false)
+						view.SetLeagueSettlementFlowOwnsResult( false)
+						view.GetResultClaimButton().Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.006")
 						if result.snapshot ~= nil then
 							_PostSettlementGrowthQueueLogic:BeginWithSnapshotWithOptions(result.snapshot, nextRoute, true)
 						else
@@ -104,7 +104,7 @@ script ExpeditionPresentationSupportLogic extends Logic
 					end)
 					if not started then
 						log_error("DE-LEAGUE SETTLEMENT_FLOW_START_FAILED")
-						view:SetUiState("ERROR", "LEAGUE_SETTLEMENT_FLOW_FAILED")
+						view.SetUiState("ERROR", "LEAGUE_SETTLEMENT_FLOW_FAILED")
 					end
 				else
 					local nextRoute = "OPEN_DUNGEON_EXPEDITION"
@@ -137,35 +137,35 @@ script ExpeditionPresentationSupportLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SupportOnBeginPlay(string sessionKey)
 		-- Initializes the expedition presenter after its declarative replay event binding is registered.
-		local view = _ExpeditionPresentationViewRegistryLogic:GetRegisteredView(sessionKey)
+		local view = _ExpeditionPresentationViewRegistryLogic:GetContext(sessionKey)
 		if view == nil then return end
 
-		view.Handlers = {}
+		view.SetHandlers( {})
 		if not _ExpeditionPresentationRuleCatalogLogic:EnsureLoaded() then
-			view:SetUiState("ERROR", "PRESENTATION_RULE_CATALOG_INVALID")
+			view.SetUiState("ERROR", "PRESENTATION_RULE_CATALOG_INVALID")
 			return
 		end
-		view.ReplaySpeed = _ExpeditionPresentationRuleCatalogLogic:GetNumber("REPLAY_SPEED_NORMAL")
-		if not view:ApplyAssetCatalog() then
-			view:SetUiState("ERROR", "ASSET_CATALOG_INVALID")
+		view.SetReplaySpeed( _ExpeditionPresentationRuleCatalogLogic:GetNumber("REPLAY_SPEED_NORMAL"))
+		if not view.ApplyAssetCatalog() then
+			view.SetUiState("ERROR", "ASSET_CATALOG_INVALID")
 			return
 		end
-		view:ConnectButton(view.HomeStartButton, view.OnHomeStart)
-		view:ConnectButton(view.SystemMenuButton, view.OnSystemMenu)
-		view:ConnectButton(view.ResultClaimButton, view.OnResultClaim)
-		view:ConnectButton(view.ErrorDismissButton, view.OnErrorDismiss)
-		view:SetScreen("HOME")
-		view.HomeScreen.Enable = false
-		view.Backdrop.Enable = false
-		view:SetUiState("LOADING", "")
-		_ExpeditionPresentationPortraitLogic:ConfigurePortraitHead(view.GuardianPortrait)
-		_ExpeditionPresentationPortraitLogic:ConfigurePortraitHead(view.ScoutPortrait)
-		_ExpeditionPresentationPortraitLogic:ConfigurePortraitHead(view.MagePortrait)
-		view.PortraitEmotionTimerId = _TimerService:SetTimerOnce(function()
-			view.PortraitEmotionTimerId = 0
-			_ExpeditionPresentationPortraitLogic:PlayPortraitEmotions(view)
+		view.ConnectButton(view.GetHomeStartButton(), view.OnHomeStart)
+		view.ConnectButton(view.GetSystemMenuButton(), view.OnSystemMenu)
+		view.ConnectButton(view.GetResultClaimButton(), view.OnResultClaim)
+		view.ConnectButton(view.GetErrorDismissButton(), view.OnErrorDismiss)
+		view.SetScreen("HOME")
+		view.GetHomeScreen().Enable = false
+		view.GetBackdrop().Enable = false
+		view.SetUiState("LOADING", "")
+		_ExpeditionPresentationPortraitLogic:ConfigurePortraitHead(view.GetGuardianPortrait())
+		_ExpeditionPresentationPortraitLogic:ConfigurePortraitHead(view.GetScoutPortrait())
+		_ExpeditionPresentationPortraitLogic:ConfigurePortraitHead(view.GetMagePortrait())
+		view.SetPortraitEmotionTimerId( _TimerService:SetTimerOnce(function()
+			view.SetPortraitEmotionTimerId( 0)
+			_ExpeditionPresentationPortraitLogic:PlayPortraitEmotions({GuardianPortrait=view.GetGuardianPortrait(),ScoutPortrait=view.GetScoutPortrait(),MagePortrait=view.GetMagePortrait()})
 		end,
-			_ExpeditionPresentationRuleCatalogLogic:GetNumber("PORTRAIT_DELAY_SECONDS"))
+			_ExpeditionPresentationRuleCatalogLogic:GetNumber("PORTRAIT_DELAY_SECONDS")))
 		log("DE-PRESENTATION UI_READY screens=3 portraits=3 combat=PLACEMENT")
 	end
 
@@ -174,7 +174,7 @@ script ExpeditionPresentationSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportSetScreen(string sessionKey, string screen)
-		local view = _ExpeditionPresentationViewRegistryLogic:GetRegisteredView(sessionKey)
+		local view = _ExpeditionPresentationViewRegistryLogic:GetContext(sessionKey)
 		if view == nil then return end
 
 		-- Applies only registered base screens; rejected names cannot change presentation.
@@ -187,33 +187,33 @@ script ExpeditionPresentationSupportLogic extends Logic
 			return
 		end
 		_UIScreenStateLogic:ShowBase(screen)
-		view:SetCombatPresentation(false)
-		view.HomeScreen.Enable = screen == "HOME"
-		view.NodeScreen.Enable = screen == "NODE"
-		view.ResultScreen.Enable = screen == "RESULT"
+		view.SetCombatPresentation(false)
+		view.GetHomeScreen().Enable = screen == "HOME"
+		view.GetNodeScreen().Enable = screen == "NODE"
+		view.GetResultScreen().Enable = screen == "RESULT"
 		if screen == "RESULT" then
 			-- Completion precedes the claim; acquisition celebration belongs to the successful receipt.
-			if isvalid(view.RewardEffectEntity) then view.RewardEffectEntity.Enable = false end
+			if isvalid(view.GetRewardEffectEntity()) then view.GetRewardEffectEntity().Enable = false end
 		end
 		if screen ~= "NODE" then
-			view:ReleaseCombatPresentation("SET_SCREEN_" .. screen)
+			view.ReleaseCombatPresentation("SET_SCREEN_" .. screen)
 
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SupportOnNodeExit(string sessionKey)
-		local view = _ExpeditionPresentationViewRegistryLogic:GetRegisteredView(sessionKey)
+		local view = _ExpeditionPresentationViewRegistryLogic:GetContext(sessionKey)
 		if view == nil then return end
 
 		-- Returns a combat replay to the exploration surface that started it.
-		view:PlayClick()
-		local owner = view.ReplayOwner
+		view.PlayClick()
+		local owner = view.GetReplayOwner()
 		if owner == "MANUAL" then
-			view:ClaimManualPostCombatTransition("EXIT_BUTTON")
+			view.ClaimManualPostCombatTransition("EXIT_BUTTON")
 			return
 		end
-		view:ReleaseCombatPresentation("NODE_EXIT")
+		view.ReleaseCombatPresentation("NODE_EXIT")
 		if owner == "AUTO" then
 			_UIScreenStateLogic:Navigate("RESUME_AUTO_REPLAY", "")
 			return
@@ -314,15 +314,15 @@ script ExpeditionPresentationSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportApplyManualSettlement(string sessionKey, string runId, integer version, table report)
-		local view = _ExpeditionPresentationViewRegistryLogic:GetRegisteredView(sessionKey)
+		local view = _ExpeditionPresentationViewRegistryLogic:GetContext(sessionKey)
 		if view == nil then return end
 
 		-- Applies manual settlement payload on the expedition presentation surface.
-		view.CurrentRunId = runId
-		view.CurrentRunVersion = version
-		view.SettlementShown = false
-		view.LeagueSettlementFlowOwnsResult = false
-		view.ResultClaimButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.006")
+		view.SetCurrentRunId( runId)
+		view.SetCurrentRunVersion( version)
+		view.SetSettlementShown( false)
+		view.SetLeagueSettlementFlowOwnsResult( false)
+		view.GetResultClaimButton().Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.006")
 			local text = _PresentationCopyCatalogLogic:Text("ui.expedition.manual_settlement.title")
 				.. "\n" .. self:SupportBuildManualReportText(report)
 			local finalLoot = _ManualRewardSummaryHandoffLogic.FinalEncounterSummary
@@ -331,30 +331,30 @@ script ExpeditionPresentationSupportLogic extends Logic
 					.. tostring(#(finalLoot.rows or {}))
 					.. _PresentationCopyCatalogLogic:Text("ui.expedition.manual_settlement.final_loot_suffix")
 			end
-		view.ResultText.Text = text
-		view:SetScreen("RESULT")
+		view.GetResultText().Text = text
+		view.SetScreen("RESULT")
 		log("DE-PH7 MANUAL_SETTLEMENT_VISIBLE runId=" .. tostring(runId))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SupportApplyResourceHud(string sessionKey, any gold, any energy, any wallet)
-		local view = _ExpeditionPresentationViewRegistryLogic:GetRegisteredView(sessionKey)
+		local view = _ExpeditionPresentationViewRegistryLogic:GetContext(sessionKey)
 		if view == nil then return end
 
 		-- Keeps the home resource strip in sync: gold, energy, and premium cash.
-		_ResourceHudPresentationLogic:ApplyToText(view.GoldText, gold, energy, wallet, false)
+		_ResourceHudPresentationLogic:ApplyToText(view.GetGoldText(), gold, energy, wallet, false)
 		_ResourceHudPresentationLogic:LogApplied(gold, energy, wallet, "PRESENTATION")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SupportSetUiState(string sessionKey, string state, string code)
-		local view = _ExpeditionPresentationViewRegistryLogic:GetRegisteredView(sessionKey)
+		local view = _ExpeditionPresentationViewRegistryLogic:GetContext(sessionKey)
 		if view == nil then return end
 
 		-- Updates client presentation state for set ui state.
-		view.LoadingOverlay.Enable = state == "LOADING"
-		view.ErrorOverlay.Enable = state == "ERROR"
-		view.SubmittingOverlay.Enable = state == "SUBMITTING"
+		view.GetLoadingOverlay().Enable = state == "LOADING"
+		view.GetErrorOverlay().Enable = state == "ERROR"
+		view.GetSubmittingOverlay().Enable = state == "SUBMITTING"
 		if state == "ERROR" then
 			local message = _PresentationCopyCatalogLogic:Text("ui.expedition.025")
 			if code == "VERSION_CONFLICT" then
@@ -368,19 +368,19 @@ script ExpeditionPresentationSupportLogic extends Logic
 			elseif code == "INVENTORY_FULL" then
 				message = _PresentationCopyCatalogLogic:Text("ui.manual.inventory_full")
 			end
-			view.ErrorText.Text = message .. "\n" .. code
+			view.GetErrorText().Text = message .. "\n" .. code
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method boolean SupportApplyAssetCatalog(string sessionKey)
-		local view = _ExpeditionPresentationViewRegistryLogic:GetRegisteredView(sessionKey)
+		local view = _ExpeditionPresentationViewRegistryLogic:GetContext(sessionKey)
 		if view == nil then return end
 
 		-- Resolves non-effect assets while effect assets remain isolated behind the effect catalog.
-		view.ClickSoundRUID = _PresentationAssetCatalogLogic:GetRuid("UI.CLICK_PRIMARY")
-		local valid = view.ClickSoundRUID ~= ""
-			and _PresentationEffectPlayerLogic:ApplyStaticEffect(view.RewardEffectEntity, "RESULT.REWARD")
+		view.SetClickSoundRUID( _PresentationAssetCatalogLogic:GetRuid("UI.CLICK_PRIMARY"))
+		local valid = view.GetClickSoundRUID() ~= ""
+			and _PresentationEffectPlayerLogic:ApplyStaticEffect(view.GetRewardEffectEntity(), "RESULT.REWARD")
 		if valid then
 			log("DE-ASSET PRESENTATION_BOUND keys=2 effectSource=PresentationEffectCatalogLogic")
 		end

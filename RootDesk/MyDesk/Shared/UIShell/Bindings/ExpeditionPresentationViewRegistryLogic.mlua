@@ -1,21 +1,25 @@
 @Logic
 script ExpeditionPresentationViewRegistryLogic extends Logic
-	property table RegisteredViews = nil
+	property table InstalledContexts = nil
 
 	@ExecSpace("ClientOnly")
-	method void RegisterView(string sessionKey, any view)
-		if self.RegisteredViews == nil then
-			self.RegisteredViews = {}
-		end
-		self.RegisteredViews[sessionKey or ""] = view
+	method void Install(string sessionKey, table context)
+		-- Retain an explicit presentation capability table; the screen owns its state and methods.
+		if self.InstalledContexts == nil then self.InstalledContexts = {} end
+		self.InstalledContexts[sessionKey or ""] = context
 	end
 
 	@ExecSpace("ClientOnly")
-	method any GetRegisteredView(string sessionKey)
-		if self.RegisteredViews == nil then
-			return nil
-		end
-		return self.RegisteredViews[sessionKey or ""]
+	method table GetContext(string sessionKey)
+		-- Resolve an installed contract without exposing the owning UI singleton.
+		if self.InstalledContexts == nil then return nil end
+		return self.InstalledContexts[sessionKey or ""]
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearContext(string sessionKey)
+		-- Release all owner closures when its world session ends.
+		if self.InstalledContexts ~= nil then self.InstalledContexts[sessionKey or ""] = nil end
 	end
 
 end

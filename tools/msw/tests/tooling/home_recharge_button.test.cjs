@@ -12,6 +12,7 @@ for(const p of [energy,plus]) {
   // Reproduce the partial legacy Colors object, which serializes missing fields as zero.
   b.patchComponent(p,B,{Colors:{...c,ColorMultiplier:0,SelectedColor:{r:0,g:0,b:0,a:0},FadeDuration:0}});
 }
+b.patchComponent(plus,U,{UIScale:{x:0.8,y:1,z:1},Scale:{x:0.8,y:1,z:1}});
 applyHomeEnergyButton(b); applyLeagueRechargeButton(b);
 assert.equal(JSON.stringify([energy,plus].map(p=>[b.getId(p),b.getComponent(p,U)])),geometry);
 for(const p of [energy,plus]) {

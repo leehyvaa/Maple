@@ -43,7 +43,7 @@ script PlacementCombatPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method any GetContext(string sessionKey)
+	method table GetContext(string sessionKey)
 		-- Returns the installed facade context for the given key, or nil when not installed.
 		if self.InstalledContexts == nil then
 			return nil
@@ -52,7 +52,7 @@ script PlacementCombatPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method any GetFacadeContext()
+	method table GetFacadeContext()
 		-- Returns the default facade context so callers read the view only through explicit closures.
 		return self:GetContext("default")
 	end
@@ -119,7 +119,7 @@ script PlacementCombatPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method Vector2 GetCellPosition(integer cellIndex)
-		local point = _PlacementCombatGridLogic:Cell(cellIndex)
+		local point = _CombatGridGeometryLogic:Cell(cellIndex)
 		return Vector2(point.x, point.y)
 	end
 
@@ -144,7 +144,7 @@ script PlacementCombatPresenterLogic extends Logic
 			for index = 1, _PlacementCombatGridLogic.CellCount do
 				local cell = surface:GetChildByName("Cell" .. tostring(index), false)
 				if not isvalid(cell) then cell = cellTemplate:Clone("Cell" .. tostring(index)) end
-				local point = _PlacementCombatGridLogic:Cell(index)
+				local point = _CombatGridGeometryLogic:Cell(index)
 				cell.UITransformComponent.anchoredPosition = Vector2(point.x, point.y)
 				cell.Enable = true
 			end
@@ -478,7 +478,7 @@ script PlacementCombatPresenterLogic extends Logic
 		-- The dedicated sibling layer outlives the corpse; duplicate death cues cannot relaunch it.
 		if record.team ~= "MONSTER" or record.avatar or skipped then return end
 		local icons = self.DropIcons[unitId] or {}
-		local point = record.deathPosition or _PlacementCombatGridLogic:Cell(record.cell)
+		local point = record.deathPosition or _CombatGridGeometryLogic:Cell(record.cell)
 		local origin = Vector2(point.x, point.y + 22)
 		for index, item in ipairs(icons) do
 			-- 32px icons land almost touching (2px gap), with a narrow shared-origin fan.
@@ -519,15 +519,15 @@ script PlacementCombatPresenterLogic extends Logic
 		-- Submit final cells atomically with the versioned manual command; lock repeated clicks.
 		if not self.Preparing or self.StartPending or _PlacementCombatDragLogic.Drag ~= nil then return end
 		if _SkillLoadoutViewStateLogic:IsOpen() then return end
-		local view = _ManualExplorationMapGraphPresenterLogic:GetRegisteredView("default")
-		if view == nil or view.Run == nil or view.RequestPhase ~= "IDLE" then return end
+		local view = _ManualExplorationMapGraphPresenterLogic:GetContext("default")
+		if view == nil or view.GetRun() == nil or view.GetRequestPhase() ~= "IDLE" then return end
 		local ctx = self:GetFacadeContext()
 		if ctx == nil then return end
 		_PlacementCombatDragLogic:Reset()
 		self.StartPending = true
 		self:RefreshPlacementHighlights()
 		self:RefreshStartButton()
-		view:SendCommand("START_COMBAT", _HttpService:JSONEncode({ctx.GetGuardianPlacementCell(),
+		view.SendCommand("START_COMBAT", _HttpService:JSONEncode({ctx.GetGuardianPlacementCell(),
 			ctx.GetScoutPlacementCell(), ctx.GetMagePlacementCell()}))
 		log("DE-PLACEMENT START_REQUESTED")
 	end
@@ -535,7 +535,7 @@ script PlacementCombatPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Render(table record)
 		-- HP updates must not snap an actor out of an in-flight cell movement.
-		local point = _PlacementCombatGridLogic:Cell(record.cell)
+		local point = _CombatGridGeometryLogic:Cell(record.cell)
 		local position = record.authoritativePosition or Vector2(point.x, point.y)
 		if record.deathPosition ~= nil then
 			position = record.deathPosition
@@ -613,7 +613,7 @@ script PlacementCombatPresenterLogic extends Logic
 		if self.Moves == nil then self.Moves = {} end
 		local previous = self.Moves[actor.Id]
 		if previous ~= nil and previous.cell == cell then return end
-		local point = _PlacementCombatGridLogic:Cell(cell)
+		local point = _CombatGridGeometryLogic:Cell(cell)
 		local start = actor.UITransformComponent.anchoredPosition
 		if start.x == point.x and start.y == point.y then
 			self.Moves[actor.Id] = nil
@@ -672,8 +672,8 @@ script PlacementCombatPresenterLogic extends Logic
 			self:UpdateNudges(delta * rate)
 		end
 		if self.Preparing and self.StartPending then
-			local view = _ManualExplorationMapGraphPresenterLogic:GetRegisteredView("default")
-			if view ~= nil and view.RequestPhase == "IDLE" then
+			local view = _ManualExplorationMapGraphPresenterLogic:GetContext("default")
+			if view ~= nil and view.GetRequestPhase() == "IDLE" then
 				self.StartPending = false
 				self:RefreshPlacementHighlights()
 				self:RefreshStartButton()
@@ -824,7 +824,7 @@ script PlacementCombatPresenterLogic extends Logic
 		local unitId = cue.unitId or cue.targetId or ""
 		local record = self.Units[unitId]
 		if kind == "CELL_MOVE" and record ~= nil and not record.dead and record.hp > 0 then
-			local right = _PlacementCombatGridLogic:Cell(cue.cell).x >= _PlacementCombatGridLogic:Cell(record.cell).x
+			local right = _CombatGridGeometryLogic:Cell(cue.cell).x >= _CombatGridGeometryLogic:Cell(record.cell).x
 			record.cell = cue.cell
 			record.authoritativePosition=cue.x ~= nil and Vector2(cue.x,cue.y) or nil
 			record.moving = true

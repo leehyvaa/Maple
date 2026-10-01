@@ -45,6 +45,25 @@ script HubThemeLogic extends Logic
                 local entity = _EntityService:GetEntityByPath(row.p)
                 if not isvalid(entity) then continue end
                 local style = self.DungeonContext and row.old or row.hub
+                local rect = entity.UITransformComponent
+                if style.u ~= nil and rect ~= nil then
+                    local u = style.u
+                    rect.AnchorsMin = Vector2(u.min.x,u.min.y)
+                    rect.AnchorsMax = Vector2(u.max.x,u.max.y)
+                    rect.Pivot = Vector2(u.pivot.x,u.pivot.y)
+                    rect.RectSize = Vector2(u.size.x,u.size.y)
+                    rect.UIScale = Vector3(u.scale.x,u.scale.y,u.scale.z)
+                    rect.anchoredPosition = Vector2(u.pos.x,u.pos.y)
+                end
+                if style.recycler ~= nil then
+                    local recycler = entity.RecycleScrollView
+                    if recycler ~= nil then
+                        local v = style.recycler
+                        recycler.ChildAlignmentType = v.alignment
+                        recycler.Padding = Vector4(v.padding.x,v.padding.y,v.padding.z,v.padding.w)
+                        recycler.Spacing = Vector2(v.spacing.x,v.spacing.y)
+                    end
+                end
                 if style.enabled ~= nil then
                     entity.Enable = style.enabled
                     if style.enabled then _UILogic:SetSiblingIndex(entity.UITransformComponent, 1) end
@@ -55,6 +74,8 @@ script HubThemeLogic extends Logic
                     sprite.Color = self:ReadColor(style.s.color)
                     local types = {ImageType.Simple, ImageType.Sliced, ImageType.Tiled, ImageType.Filled}
                     sprite.Type = types[style.s.type + 1]
+                    if style.s.scale ~= nil then sprite.LocalScale = Vector2(style.s.scale.x,style.s.scale.y) end
+                    if style.s.position ~= nil then sprite.LocalPosition = Vector2(style.s.position.x,style.s.position.y) end
                     if style.s.outline ~= nil then sprite.Outline = style.s.outline end
                     if style.s.shadow ~= nil then sprite.DropShadow = style.s.shadow end
                 end
@@ -65,6 +86,15 @@ script HubThemeLogic extends Logic
                     text.FontSize = style.t.size
                     text.OutlineWidth = style.t.outline or 0
                     text.Underlay = style.t.underlay == true
+                    if style.t.horizontal ~= nil then
+                        local horizontal = { [1]=TextHorizontalAlignmentOption.Left, [2]=TextHorizontalAlignmentOption.Center, [4]=TextHorizontalAlignmentOption.Right }
+                        local vertical = { [256]=TextVerticalAlignmentOption.Top, [512]=TextVerticalAlignmentOption.Middle, [1024]=TextVerticalAlignmentOption.Bottom }
+                        if horizontal[style.t.horizontal] ~= nil then text.HorizontalAlignment = horizontal[style.t.horizontal] end
+                        if vertical[style.t.vertical] ~= nil then text.VerticalAlignment = vertical[style.t.vertical] end
+                    end
+                    if style.t.bestfit ~= nil then text.BestFit = style.t.bestfit end
+                    if style.t.min ~= nil then text.MinSize = style.t.min end
+                    if style.t.max ~= nil then text.MaxSize = style.t.max end
                 end
                 local button = entity.ButtonComponent
                 local legacy = entity.TextComponent

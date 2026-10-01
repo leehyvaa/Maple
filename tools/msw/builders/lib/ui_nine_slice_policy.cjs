@@ -21,6 +21,8 @@ const simpleAssets = new Set(blue.assets.filter(a =>
   ["slot-empty", "slot-selected", "slot-dark", "chip-navy", "panel-row-ivory"].includes(a.id)).map(a => a.ruid));
 const blueWindow = blue.assets.find(a => a.id === "panel-window").ruid;
 function usesWholeImage(entity, sprite) {
+  if (entity.path === '/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/GrowthItemsTab/GrowthItemTooltip/UseActionButton'
+      && blueButtons.has(sprite.ImageRUID.DataId)) return true;
   if (entity.path.startsWith('/ui/OperationsAdminUI/')
       && (blueButtons.has(sprite.ImageRUID.DataId)
         || sprite.ImageRUID.DataId === blue.assets.find(a => a.id === 'panel-row').ruid)) return true;
