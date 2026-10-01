@@ -47,6 +47,8 @@ script TutorialFlowLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
+		-- Cache the validated request policy once for the client session.
+		self._T.requestTimeoutSeconds = _UIPresentationRuleCatalogLogic:GetNumber("TUTORIAL_GRANT_TIMEOUT_SECONDS")
 		-- Initializes the data-driven tutorial and its semantic target registry.
 		self.StepsByFlow = {}
 		self.StepIndexById = {}
@@ -228,7 +230,7 @@ script TutorialFlowLogic extends Logic
 		-- A lost grant is reconciled by a fresh server snapshot, never by assuming payment.
 		if self.GrantRequestInFlight then
 			self.GrantRequestElapsed += delta
-			if self.GrantRequestElapsed >= 15 then
+			if self.GrantRequestElapsed >= self._T.requestTimeoutSeconds then
 				self:RequestStarterGrantRecovery()
 			end
 		end

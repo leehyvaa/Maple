@@ -17,6 +17,9 @@ function repairHelp(b){
   b.sprite(p+'/CloseButton/TouchArea',{anchor:'middle-center',pivot:[0.5,0.5],rect_size:[parent.x,parent.y],alpha:0,raycast:true});
 }
 function repairMaintenance(b){
+  // Keep the picker footer's current compact pair separate from the historical wider recipe.
+  for(const [name,x]of [['Engrave',112],['Dismantle',472]])
+    layout(b,'ScreenRoot/ItemDialogs/Picker/Window/EquipmentDetail/'+name,{pos:[x,-292],rect_size:[160,88]});
   const g='ScreenRoot/Window/GrowthTab', q='ScreenRoot/Window/Gallery/Quick', d='ScreenRoot/Window/Gallery/Instructors/Detail';
   for(const [i,n]of ['Str','Agi','Int','Vit','Sense','Luck'].entries()){
     const x=i%2===0?392:672, y=240-Math.floor(i/2)*104;
@@ -32,7 +35,12 @@ function repairMaintenance(b){
   }
   layout(b,q,{rect_size:[430,840]}); move(b,q+'/Appearance',0,-242); move(b,q+'/Detail',0,-346);
   for(const n of ['Appearance','Detail','Personality']) hit(b,q+'/'+n);
-  layout(b,d,{rect_size:[420,900]}); layout(b,d+'/Summary',{pos:[0,-64],rect_size:[364,120]});
+  layout(b,d,{pos:[520,16],rect_size:[560,900]});
+  layout(b,d+'/Header',{rect_size:[512,64]}); layout(b,d+'/Header/Title',{rect_size:[480,64]});
+  layout(b,d+'/Summary',{pos:[0,-64],rect_size:[364,120]});
+  // Paging arrows sit beside the member rows, clear of their full touch areas.
+  move(b,'ScreenRoot/Window/Gallery/Instructors/MemberPrevious',296,-280);
+  move(b,'ScreenRoot/Window/Gallery/Instructors/MemberNext',744,-280);
   for(let i=1;i<=6;i++){
     move(b,`${d}/Member${i}`,((i-1)%3-1)*120,i<=3?-184:-288); hit(b,`${d}/Member${i}`);
   }
@@ -67,6 +75,8 @@ function repairDropSkills(b){
 }
 function repairOperator(b){
   const w='ScreenRoot/SafeArea/Window', g=w+'/PageHost/GridPage', e=w+'/Content/Editor';
+  // Match EnsureChromeOrder's runtime ownership: confirmation intercepts every workspace control.
+  b.patch(w+'/ConfirmPopup',{display_order:1000000});
   for(const n of ['AccountsButton','ExportAllButton','SupportInboxButton','PrimaryAction'])hit(b,w+'/'+n);
   layout(b,e,{rect_size:[1050,748]}); move(b,e+'/Field6',126,-238); move(b,e+'/Label6',-372,-238);
   move(b,e+'/ApplyButton',167,-330); move(b,e+'/DeleteButton',-299,-330); hit(b,e+'/Toggle');
