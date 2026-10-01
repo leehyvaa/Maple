@@ -3,6 +3,7 @@ script OperatorWorkspaceUILogic extends Logic
 
 	property table PolicyRules = nil
 
+	@ExecSpace("ClientOnly")
 	method table GetPolicy()
 		-- Cache validated operational limits before processing operator requests.
 		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
@@ -294,7 +295,7 @@ script OperatorWorkspaceUILogic extends Logic
 		local list = pageId == "ACCOUNTS"
 		for index = 0, 9 do _OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/GridPage/Section" .. tostring(index), account) end
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/GridPage/Identity", account or pageId == "RECLAIM_EDIT" or pageId == "COMPENSATION_EDIT")
-		for _, name in ipairs({"SearchInput","SearchLabel","SearchButton"}) do
+		for _, name in ipairs({"SearchInput","SearchButton"}) do
 			_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/GridPage/" .. name, list or pageId == "AUDIT")
 		end
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/GridPage/RefreshButton", list or pageId == "AUDIT")

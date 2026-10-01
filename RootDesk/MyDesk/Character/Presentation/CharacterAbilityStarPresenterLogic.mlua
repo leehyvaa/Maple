@@ -1,0 +1,93 @@
+@Logic
+script CharacterAbilityStarPresenterLogic extends Logic
+	-- Measured alpha bounds of both registered PNGs; keep these with the asset manifest on replacement.
+	property integer StarCanvasWidth = 1254
+	property integer StarArtLeft = 87
+	property integer StarArtWidth = 1080
+
+	method number FillForStar(number value, integer starIndex)
+		-- Five stars share an absolute 0-100 scale; each star covers 20 with no ten-point rounding.
+		return math.max(0, math.min(1, (value - (starIndex - 1) * 20) / 20))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyFill(Entity entity, string ruid, number fraction)
+		-- Clip the original star artwork horizontally, rather than resizing and deforming its silhouette.
+		if not isvalid(entity) or entity.SpriteGUIRendererComponent == nil then return end
+		local sprite = entity.SpriteGUIRendererComponent
+		sprite.ImageRUID = DataRef(ruid)
+		sprite.Type = ImageType.Filled
+		sprite.FillMethod = FillMethodType.Horizontal
+		sprite.FillOrigin = 0
+		sprite.PreserveSprite = PreserveSpriteType.None
+		-- FillAmount clips the canvas, so ignore its transparent side margins for partial stars.
+		if fraction <= 0 then sprite.FillAmount = 0
+		elseif fraction >= 1 then sprite.FillAmount = 1
+		else sprite.FillAmount = (self.StarArtLeft + self.StarArtWidth * fraction) / self.StarCanvasWidth end
+		sprite.Color = Color.white
+		sprite.RaycastTarget = false
+		entity.Enable = fraction > 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyUnavailable(Entity entity, string ruid, number potentialFraction)
+		-- Fill only the portion beyond potential from the right, keeping its edge aligned with the left outline.
+		if not isvalid(entity) or entity.SpriteGUIRendererComponent == nil then return end
+		self:ApplyFill(entity, ruid, 1 - potentialFraction)
+		local sprite = entity.SpriteGUIRendererComponent
+		sprite.FillOrigin = 1
+		if potentialFraction > 0 and potentialFraction < 1 then
+			sprite.FillAmount = (self.StarCanvasWidth - self.StarArtLeft - self.StarArtWidth * potentialFraction) / self.StarCanvasWidth
+		end
+		sprite.Color = Color(0.24, 0.24, 0.24, 1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderStars(table stars, number ability, number potential)
+		-- Darken the filled silhouette outside potential; retain hollow growth room and gold current ability.
+		local gold = _PresentationAssetCatalogLogic:GetRuid("UI.CHARACTER_ABILITY.GOLD")
+		local outline = _PresentationAssetCatalogLogic:GetRuid("UI.CHARACTER_ABILITY.OUTLINE")
+		for index = 1, 5 do
+			local star = stars ~= nil and stars[index] or nil
+			if isvalid(star) then
+				star.Enable = true
+				if star.SpriteGUIRendererComponent ~= nil then
+					star.SpriteGUIRendererComponent.ImageRUID = DataRef(outline)
+					star.SpriteGUIRendererComponent.Type = ImageType.Simple
+					star.SpriteGUIRendererComponent.Color = Color(0.22, 0.27, 0.35, 1)
+					star.SpriteGUIRendererComponent.RaycastTarget = false
+				end
+				local potentialFraction = self:FillForStar(potential, index)
+				self:ApplyUnavailable(star:GetChildByName("Unavailable"), gold, potentialFraction)
+				local potentialEntity = star:GetChildByName("Potential")
+				self:ApplyFill(potentialEntity, outline, potentialFraction)
+				if isvalid(potentialEntity) and potentialEntity.SpriteGUIRendererComponent ~= nil then
+					-- This outline must remain visible on both cream/light panels and the dark gallery cards.
+					potentialEntity.SpriteGUIRendererComponent.Color = Color(0.45, 0.52, 0.62, 1)
+				end
+				self:ApplyFill(star:GetChildByName("Current"), gold, self:FillForStar(ability, index))
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Render(Entity root, table character)
+		-- Refresh an authored rating host on selection or recycler rebind; missing data hides the whole host.
+		if not isvalid(root) then return end
+		local ready = character ~= nil and type(character.ability) == "number" and type(character.potential) == "number"
+		root.Enable = ready
+		if not ready then return end
+		local stars = {}
+		for index = 1, 5 do stars[index] = root:GetChildByName("Star" .. tostring(index)) end
+		self:RenderStars(stars, character.ability, character.potential)
+		local label = root:GetChildByName("Label")
+		if isvalid(label) and label.TextGUIRendererComponent ~= nil then
+			label.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.character.rating.label")
+		end
+		local values = root:GetChildByName("Values")
+		if isvalid(values) and values.TextGUIRendererComponent ~= nil then
+			values.TextGUIRendererComponent.Text = string.format(_PresentationCopyCatalogLogic:Text("ui.character.rating.values"),
+				tostring(character.ability), tostring(character.potential))
+		end
+	end
+end

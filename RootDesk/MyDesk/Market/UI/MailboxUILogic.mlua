@@ -405,10 +405,16 @@ script MailboxUILogic extends Logic
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson or "", operation)
 		local requests = self._T.mailRequests or {}
 		local owner = requests[operation]
-		if owner == nil or payload == nil or payload.requestId ~= owner.requestId then return end
+		if owner == nil or payload == nil or payload.requestId ~= owner.requestId then
+			log("DE-MAILBOX STALE_REQUEST_IGNORED operation=" .. operation)
+			return
+		end
 		requests[operation] = nil
 		if owner.visit ~= (self._T.mailVisit or 0) or owner.source ~= self.CurrentSource
-			or owner.serial < (self._T.mailAcceptedSerial or 0) then return end
+			or owner.serial < (self._T.mailAcceptedSerial or 0) then
+			log("DE-MAILBOX STALE_VISIT_IGNORED operation=" .. operation)
+			return
+		end
 		self._T.mailAcceptedSerial = owner.serial
 		if envelope.ok ~= true then
 			self:Render()

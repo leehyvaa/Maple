@@ -370,6 +370,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 		-- Fills the selected member's quick panel, including its avatar, from the latest selection.
 		local view = self:GetContext("maintenance")
 		local character = self:SelectedCharacter()
+		_CharacterAbilityStarPresenterLogic:Render(self:Control("Gallery/Quick/AbilityRating"), character)
 		if character == nil then return end
 		local dto = _ExpeditionMaintenanceRosterPolicyLogic:BuildMainView(view.GetSnapshot(),view.GetSelectedCharacterId(),view.GetSelectedItemId(),view.GetCharacterIds(),view.GetCharacterIndex()) or {radarStats=character.stats,appearance=character.appearance,personalityName=_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.retired_member")}
 		self:Control("Gallery/Quick/Name").TextGUIRendererComponent.Text = view.CharacterDisplayName(character)
@@ -386,8 +387,10 @@ script MaintenanceDetailLayoutLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RenderCard(integer index, Entity card)
+		-- Refresh ability/potential along with the recycled member card's identity and career state.
 		self._T.cardRefreshes=(self._T.cardRefreshes or 0)+1
 		local character=(self.Members or {})[index]
+		_CharacterAbilityStarPresenterLogic:Render(card:GetChildByName("AbilityRating"), character)
 		if character==nil then self._T.cardRefreshes-=1; return end
 		local view=self:GetContext("maintenance")
 		self:BindCard(index, card)
@@ -617,6 +620,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 		if self.DetailTab == "GROWTH" then self:RenderGrowthControls() end
 		for _, name in ipairs({"PromotionButton","InstructorAssignButton","RetireButton","ReleaseButton","CharacterStatsText","CharacterStatusText"}) do self:Control("CharacterTab/DetailPanel/"..name).Enable = false end
 		self:Control("CharacterTab/AvatarPanel/CharacterNameText").Enable = false
+		_CharacterAbilityStarPresenterLogic:Render(self:Control("CharacterTab/AvatarPanel/AbilityRating"), character)
 			self:Control("CharacterTab/AvatarPanel/CharacterRecordButton").TextGUIRendererComponent.Text =
 				_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.appearance_change")
 			if character ~= nil then
@@ -683,7 +687,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 		local save=self:Control("GrowthTab/CustomSaveButton")
 		_SlicedButtonPresentationLogic:RestoreEntity(save)
 		save.UITransformComponent.RectSize=Vector2(editing and 352 or 544,64)
-		save.UITransformComponent.anchoredPosition=Vector2(editing and 436 or 532,-266)
+		save.UITransformComponent.anchoredPosition=Vector2(editing and 436 or 532,-388)
 		local saveIcon=save:GetChildByName("ThemeIcon")
 		if isvalid(saveIcon) then saveIcon.UITransformComponent.anchoredPosition=Vector2(editing and -126 or -214,0) end
 		view.PresetPanel.CanvasGroupComponent.GroupAlpha=editing and 0.45 or 1

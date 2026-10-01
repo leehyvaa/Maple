@@ -49,14 +49,16 @@ script UISafeContentLayoutLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Layout(table profile, boolean restore)
 		-- Keep the existing vertical fit and use all but 24 units at either safe edge.
+		if _UIViewportLayoutLogic.LayoutFrozen and profile.screen == "PRODUCT_HOME" then return end
 		local rootPath = "/ui/" .. profile.group .. "/" .. profile.root
 		local root = _EntityService:GetEntityByPath(rootPath)
 		local group = _EntityService:GetEntityByPath("/ui/" .. profile.group)
 		if not isvalid(root) or not isvalid(group) then return end
 		local t = root.UITransformComponent
-		local safeWidth = _UIViewportLayoutLogic.Background.Parent.UITransformComponent.RectSize.x
+		local safeWidth = _UIViewportLayoutLogic:GetSafeSize().x
 		local available = safeWidth - 48 - 2*math.abs(t.anchoredPosition.x)
-		local factor = restore and 1 or math.max(0.1,available/math.max(0.01,t.UIScale.x)/profile.width)
+		local factor = restore and 1 or (_UIViewportLayoutLogic.LayoutFrozen and profile.fixedFactor)
+			or math.max(0.1,available/math.max(0.01,t.UIScale.x)/profile.width)
 		local grids = {}
 		for name in string.gmatch(profile.names,"[^|]+") do
 			local entity = root:GetChildByName(name)

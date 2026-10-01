@@ -2,6 +2,7 @@
 script SlicedButtonPresentationLogic extends Logic
     property table States = nil
     property table SharedGroupNames = nil
+    property table FrozenEntities = nil
 
     @ExecSpace("ClientOnly")
     method void InstallSharedGroups(table groups)
@@ -14,8 +15,9 @@ script SlicedButtonPresentationLogic extends Logic
     @ExecSpace("ClientOnly")
     method boolean IsSlicedButton(string ruid)
         -- These rectangular skins have verified 40px borders and original heights of 154~156px.
-        return ruid == "ec1990ab72944d96b7d52caa2424fe24" or ruid == "0e1d60e6d2d74704bf5ab6a0051cc955"
-            or ruid == "36385d1c78824b3fb424cb06c9d79613" or ruid == "664826bed106476f904bcdbf4e4c101f"
+        if ruid == nil or ruid == "" then return false end
+        return ruid == _PresentationAssetCatalogLogic:GetRuid("UI.DISPATCH_ROSTER_CARD.AVAILABLE") or ruid == _PresentationAssetCatalogLogic:GetRuid("UI.NAV_BUTTON.SELECTED")
+            or ruid == _PresentationAssetCatalogLogic:GetRuid("UI.DISPATCH_ROSTER_CARD.SELECTED") or ruid == _PresentationAssetCatalogLogic:GetRuid("UI.NAV_BUTTON.PRESSED")
     end
 
     @ExecSpace("ClientOnly")
@@ -23,6 +25,7 @@ script SlicedButtonPresentationLogic extends Logic
         -- Restore only fields still owned by the presentation adjustment, preserving later view writes.
         if self.States == nil or not isvalid(entity) then return end
         local key = tostring(entity.Id)
+        if (self.FrozenEntities or {})[key] then return end
         local state = self.States[key]
         if state == nil then return end
         local rect = entity.UITransformComponent
@@ -77,6 +80,7 @@ script SlicedButtonPresentationLogic extends Logic
         local sprite = entity.SpriteGUIRendererComponent
         if not self:IsSlicedButton(sprite.ImageRUID.DataId) or sprite.Type == ImageType.Filled or sprite.Type == ImageType.Tiled then return end
         sprite.Type = ImageType.Sliced
+        if (self.FrozenEntities or {})[tostring(entity.Id)] then return end
         -- Virtualized item/avatar cells own their size and reuse pipeline independently of action buttons.
         local content = entity:GetChildByName("MotionContent", false)
         if isvalid(entity:GetChildByName("GradeFrame", false)) or (isvalid(content) and isvalid(content:GetChildByName("GradeFrame", false))) then return end
@@ -124,6 +128,28 @@ script SlicedButtonPresentationLogic extends Logic
     end
 
     @ExecSpace("ClientOnly")
+    method void FreezeRoot(Entity root)
+        -- Finalize hidden HOME controls once, while startup loading still covers the screen.
+        if not isvalid(root) then return end
+        self.FrozenEntities = self.FrozenEntities or {}
+        self.States = self.States or {}
+        self:NormalizeEntity(root)
+        self.FrozenEntities[tostring(root.Id)] = true
+        for _, renderer in ipairs(root:GetChildComponentsByTypeName("MOD.Core.SpriteGUIRendererComponent", true)) do
+            self:NormalizeEntity(renderer.Entity)
+            local label = renderer.Entity.TextGUIRendererComponent
+            if renderer.Entity.ButtonComponent ~= nil and label ~= nil and self:IsSlicedButton(renderer.ImageRUID.DataId) then
+                label.BestFit = false
+                label.SizeFit = false
+            end
+            local key = tostring(renderer.Entity.Id)
+            self.FrozenEntities[key] = true
+            self.States[key] = nil
+        end
+        log("DE-UI HOME_BUTTON_LAYOUT_FROZEN root=" .. root.Name)
+    end
+
+    @ExecSpace("ClientOnly")
     method void RestoreRoot(Entity root)
         -- Content refreshes may rewrite labels or dimensions anywhere inside a card subtree.
         if not isvalid(root) then return end
@@ -166,5 +192,6 @@ script SlicedButtonPresentationLogic extends Logic
         -- Drop temporary presentation ownership when the client session ends.
         self.States = nil
         self.SharedGroupNames = nil
+        self.FrozenEntities = nil
     end
 end

@@ -113,8 +113,10 @@ script TransferMarketUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RenderListingRow(ButtonComponent button, table listing, boolean selected)
+		-- Update the listing's ability rating independently of its price and combat power.
 		local row = button.Entity
 		local c = listing.character or {}
+		_CharacterAbilityStarPresenterLogic:Render(row:GetChildByName("AbilityRating"), c)
 		local stats = c.stats or {}
 		row.TextGUIRendererComponent.Text = ""
 		row.SpriteGUIRendererComponent.Color = Color.white
@@ -331,8 +333,10 @@ script TransferMarketUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RenderDetailPreview(table listing)
+		-- Clear or refresh the continuous rating together with the selected listing preview.
 		local panel = _EntityService:GetEntityByPath("/ui/TransferMarketUI/ScreenRoot/Window/DetailPanel")
 		if not isvalid(panel) then return end
+		_CharacterAbilityStarPresenterLogic:Render(panel:GetChildByName("AbilityRating"), listing ~= nil and listing.character or nil)
 		local avatar = _EntityService:GetEntityByPath("/ui/TransferMarketUI/ScreenRoot/Window/DetailPanel/PortraitFrame/Avatar")
 		self:SetChildText(panel, "PolicyText", _PresentationCopyCatalogLogic:Text("ui.market.policy_compact"))
 		if listing == nil then

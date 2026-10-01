@@ -104,7 +104,8 @@ script UIInteractionFeedbackLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string Classify(Entity entity)
 		-- Maps a button to its cue by authored name: back/close/cancel, tabs, or a primary action.
-		if entity:GetComponent("script.UICompoundButton") ~= nil then return "NONE" end
+		-- Widget identity is a catalog descriptor; the shell never calls a component implementation.
+		if entity:GetComponent(_UICompoundButtonStyleLogic:GetPressMotionOwnerTypeName()) ~= nil then return "NONE" end
 		if string.find(entity.Path or "", "MiniGame", 1, true) ~= nil then return "NONE" end
 		local transform = entity.UITransformComponent
 		if transform ~= nil and transform.RectSize.x * transform.RectSize.y > 900 * 600 then return "NONE" end

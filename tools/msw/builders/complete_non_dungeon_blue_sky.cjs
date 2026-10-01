@@ -3,6 +3,8 @@ const fs=require('node:fs'),path=require('node:path');
 const {UIBuilder}=require('../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs');
 const {apply,targets,isThemeTarget}=require('./patch_non_dungeon_blue_sky.cjs');
 const {polish,groups:polishGroups}=require('./lib/blue_sky_polish.cjs');
+const {readCsv}=require('./dataset_generation_support.cjs');
+const {assetReferences,resolverMlua}=require('./lib/presentation_asset_refs.cjs');
 const root=path.resolve(__dirname,'../../..');
 const S='MOD.Core.SpriteGUIRendererComponent',T='MOD.Core.TextGUIRendererComponent',B='MOD.Core.ButtonComponent';
 const extra=['HeadquartersUI','ExpeditionMaintenanceUI','CharacterDetailUI','ExpeditionDispatchUI','FacilityManagementUI','QuestAchievementUI','ShopUI','TransferMarketUI','OperationsAdminUI'];
@@ -65,8 +67,11 @@ function build({polishOnly=false}={}){
  }
  let code='@Logic\nscript HubThemeCatalogLogic extends Logic\n';
  code+='\t@ExecSpace("ClientOnly")\n\tmethod table GetGroups()\n\t\t-- Generated from UIBuilder snapshots; shared dungeon skins stay authored.\n\t\treturn {'+groups.map((_,i)=>'self:Group'+i+'()').join(',')+'}\n\tend\n';
- groups.forEach((g,i)=>{code+='\t@ExecSpace("ClientOnly")\n\tmethod table Group'+i+'()\n\t\t-- '+g.name+' original and hub presentation values.\n\t\treturn _HttpService:JSONDecode([==['+JSON.stringify(g)+']==])\n\tend\n';});
- code+='end\n';
+ const assetKeys=new Map();
+ for(const row of readCsv(path.join(root,'RootDesk/MyDesk/Data/Catalogs/PresentationAssetData.csv')).rows)
+  if(!assetKeys.has(row.ruid))assetKeys.set(row.ruid,row.assetKey);
+ groups.forEach((g,i)=>{code+='\t@ExecSpace("ClientOnly")\n\tmethod table Group'+i+'()\n\t\t-- '+g.name+' original and hub presentation values.\n\t\treturn self:ResolveAssetReferences(_HttpService:JSONDecode([==['+JSON.stringify(assetReferences(g,assetKeys))+']==]))\n\tend\n';});
+ code+=resolverMlua+'end\n';
  fs.writeFileSync(path.join(root,'RootDesk/MyDesk/Shared/UIShell/Screen/HubThemeCatalogLogic.mlua'),code);
  console.log('Shared theme catalog: '+groups.reduce((n,g)=>n+g.rows.length,0)+' entries in '+groups.length+' groups.');
 }

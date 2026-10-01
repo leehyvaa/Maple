@@ -240,6 +240,12 @@ script PartyStatusHudPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ApplyStatuses(string side, integer index, table statusDtos, table viewIn)
 		-- Renders catalog-enriched status icons and wires per-slot tooltip handlers once.
+		-- Cache session catalog reads only for this invocation; do not evaluate unused branches.
+		local invocationRules1 = {}
+		local function readInvocationRule1(key)
+			if invocationRules1[key] == nil then invocationRules1[key] = _PresentationAssetCatalogLogic:GetRuid(key) end
+			return invocationRules1[key]
+		end
 		local view = viewIn
 		local slotCount = _PartyStatusHudPresentationCatalogLogic:GetInteger("STATUS_SLOT_COUNT")
 		if slotCount < 1 then
@@ -309,7 +315,7 @@ script PartyStatusHudPresenterLogic extends Logic
 							if ruid == nil or ruid == "" then
 								ruid = fallbackRuid
 								if string.upper(dto.polarity or "") == "DEBUFF" then
-									ruid = _PresentationAssetCatalogLogic:GetRuid("STATUS.DEFAULT_DEBUFF.ICON")
+									ruid = readInvocationRule1("STATUS.DEFAULT_DEBUFF.ICON")
 								end
 								if ruid == "" then
 									log_error("DE-DATA PRESENTATION_ASSET_MISSING key=STATUS.DEFAULT.ICON status="

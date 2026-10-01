@@ -3,6 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const {UIBuilder}=require('../../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs');
 const {inventory,excluded}=require('../../builders/generate_ui_tour.cjs');
+const {localizeTourInventory}=require('../../builders/lib/tour_locale_refs.cjs');
 const original=console.log;console.log=()=>{};const data=inventory();console.log=original;
 test('every UI file has user preview coverage or an explicit exclusion',()=>{
   for(const file of data.files){const key=file.replace(/\.ui$/,'');assert.ok(excluded[key]||data.pages.some(p=>p.group===key),key);}
@@ -21,9 +22,10 @@ test('conditional user popup owners and four real minigames are covered',()=>{
 });
 test('catalog source metadata is current and strips every authored custom/input component',()=>{
   const src=fs.readFileSync('RootDesk/MyDesk/Shared/UIShell/Testing/UITourCatalogLogic.mlua','utf8');
+  const serialized=localizeTourInventory(structuredClone(data),process.cwd());
   assert.ok(src.includes(JSON.stringify({types:data.scriptTypes})));
   assert.ok(data.scriptTypes.includes('script.UIPaginationItem'));
-  for(const g of data.groups){assert.ok(src.includes(JSON.stringify(g)),g.key);const b=UIBuilder.read('ui/'+g.key+'.ui');
+  for(const g of data.groups){assert.ok(src.includes(JSON.stringify(serialized.groups.find(x=>x.key===g.key))),g.key);const b=UIBuilder.read('ui/'+g.key+'.ui');
     for(const node of g.nodes){for(const c of b.find(node.path).jsonString['@components']||[]){
       if(c['@type'].startsWith('script.')||/(ButtonComponent|UITouchReceiveComponent|TextGUIRendererInputComponent|SliderComponent|JoystickComponent|GridViewComponent)$/.test(c['@type']))assert.ok(node.remove.includes(c['@type']),g.key+'/'+node.path);
     }}
@@ -50,4 +52,21 @@ test('operations entry and tour navigation controls are wired; preview blocks in
   assert.match(runtime,/DisconnectEvent/);
   const route=fs.readFileSync('RootDesk/MyDesk/Shared/UIShell/Screen/UIScreenRouteLogic.mlua','utf8');
   assert.match(route,/handlers.OPEN_UI_TOUR[\s\S]*?not Environment:IsMakerPlay\(\) or Environment:IsPublishedPlay\(\)/);
+});
+
+test('league compound row samples retain column origins and the presenter row stride',()=>{
+  const g=data.groups.find(g=>g.key==='HeadquartersUI');
+  const b=UIBuilder.read('ui/HeadquartersUI.ui');
+  const rows=g.nodes.filter(n=>n.sampleRows);
+  assert.equal(rows.length,6);
+  for(const n of rows){
+    const t=b.getComponent(n.path,'MOD.Core.UITransformComponent');
+    assert.deepEqual(n.sampleRows.position,t.anchoredPosition,n.path);
+    assert.deepEqual(n.sampleRows.pivot,t.Pivot,n.path);
+    assert.equal(t.AlignmentOption,4);
+    assert.equal(n.sampleRows.spacing,54);
+    assert.equal(n.sampleRows.count,6);
+  }
+  const presenter=fs.readFileSync('RootDesk/MyDesk/Expedition/Presentation/HeadquartersLeaguePresenterLogic.mlua','utf8');
+  assert.match(presenter,/origin\.y - \(index - 1\) \* 54/);
 });

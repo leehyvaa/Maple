@@ -806,6 +806,12 @@ script ExpeditionDispatchUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RefreshDungeonSelection()
 		-- Synchronizes dungeon markers, recommendation details, and the step confirmation gate.
+		-- Cache session catalog reads only for this invocation; do not evaluate unused branches.
+		local invocationRules1 = {}
+		local function readInvocationRule1(key)
+			if invocationRules1[key] == nil then invocationRules1[key] = _PresentationAssetCatalogLogic:GetRuid(key) end
+			return invocationRules1[key]
+		end
 		_ExpeditionDispatchRosterViewSupportLogic:RenderDungeonPreview("default")
 		self:RefreshGradeSelection()
 		local buttons = { self.Dungeon1Button, self.Dungeon2Button, self.Dungeon3Button, self.Dungeon4Button, self.Dungeon5Button }
@@ -820,7 +826,7 @@ script ExpeditionDispatchUILogic extends Logic
 			if row ~= nil and not available then
 				button.Transition = TransitionType.None
 				button.Entity.SpriteGUIRendererComponent.ImageRUID = DataRef(
-					_PresentationAssetCatalogLogic:GetRuid("UI.DISPATCH_CHOICE.DISABLED"))
+					readInvocationRule1("UI.DISPATCH_CHOICE.DISABLED"))
 				button.Entity.TextGUIRendererComponent.FontColor = Color(0.3, 0.32, 0.36, 1)
 			else
 				button.Transition = TransitionType.ColorTint

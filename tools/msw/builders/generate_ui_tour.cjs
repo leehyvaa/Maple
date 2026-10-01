@@ -2,6 +2,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { UIBuilder } = require('./lib/project_ui_builder.cjs');
+const { atomicReplace } = require('./dataset_generation_support.cjs');
+const {localizeTourInventory,resolverMlua}=require('./lib/tour_locale_refs.cjs');
 const excluded = {
   OperationsAdminUI: '운영자 관리', OperatorCommandConsoleUI: '운영자 명령',
   ReferenceUI: '사용되지 않는 스타일 예제', MiniGameTestUI: '개발용 설정 도구',
@@ -43,6 +45,10 @@ const entryDefaults = {
   ],
 };
 const input = /(?:ButtonComponent|UITouchReceiveComponent|TextGUIRendererInputComponent|SliderComponent|JoystickComponent|GridViewComponent)$/;
+const leagueSampleText = {
+  RowTemplate:'{index}', RowNameTemplate:'탐험가 루나', RowPlayedTemplate:'8',
+  RowPointsTemplate:'18', RowScoreTemplate:'6승 · 2패',
+};
 function scriptTypes(root) {
   const types=new Set();
   function visit(folder){for(const entry of fs.readdirSync(folder,{withFileTypes:true})){
@@ -73,6 +79,12 @@ function inventory(root = process.cwd()) {
       if(remove.length)n.remove=remove;
       const text=cs.find(c=>c['@type']==='MOD.Core.TextGUIRendererComponent');
       if(text)n.text=text.Text||'';
+      if(key==='HeadquartersUI'&&n.path.startsWith('ScreenRoot/Window/ContentRoot/HOME/LeaguePanel/')&&/^Row(?:Emblem|Name|Played|Points|Score)?Template$/.test(e.name)){
+        const t=b.getComponent(e.path,'MOD.Core.UITransformComponent');
+        if(t.AlignmentOption!==4)throw new Error('League row preview requires top-left authored anchors: '+n.path);
+        n.sampleRows={position:t.anchoredPosition,pivot:t.Pivot,count:6,spacing:54};
+        if(leagueSampleText[e.name]!==undefined)n.sampleRows.text=leagueSampleText[e.name];
+      }
       return n;
     });
     const candidates=es.filter(e=>!ignored.test(e.path.slice(prefix.length))&&!noise.test(e.name)&&!/Button$/.test(e.name)&&es.filter(x=>x.path.startsWith(e.path+'/')).length>=(e.depth===1?1:2)&&(e.enable===false||e.depth===1)&&e.size?.[0]>=200&&e.size?.[1]>=90).map(e=>e.path.slice(prefix.length));
@@ -88,11 +100,12 @@ function inventory(root = process.cwd()) {
   }
   return {groups,pages,excluded,files,scriptTypes:scriptTypes(root)};
 }
-function generate() {
-  const data=inventory(); const folder='RootDesk/MyDesk/Shared/UIShell/Testing';fs.mkdirSync(folder,{recursive:true});
-  const methods=data.groups.map((g,i)=>`\t@ExecSpace("ClientOnly")\n\tmethod table Group${i+1}()\n\t\t-- Generated authored visibility and input removal metadata for ${g.key}.\n\t\treturn _HttpService:JSONDecode([=[${JSON.stringify(g)}]=])\n\tend\n`).join('\n');
-  const catalog=`@Logic\nscript UITourCatalogLogic extends Logic\n\n\t@ExecSpace("ClientOnly")\n\tmethod table ScriptTypes()\n\t\t-- All project component types, including scripts attached to runtime-generated UI cells.\n\t\treturn _HttpService:JSONDecode([=[${JSON.stringify({types:data.scriptTypes})}]=]).types\n\tend\n\n\t@ExecSpace("ClientOnly")\n\tmethod table Pages()\n\t\t-- Generated user-facing screen and conditional panel visits; admin branches are excluded.\n\t\treturn _HttpService:JSONDecode([=[${JSON.stringify({pages:data.pages})}]=]).pages\n\tend\n\n\t@ExecSpace("ClientOnly")\n\tmethod table Group(string key)\n\t\t-- Load one group's metadata lazily when its preview is needed.\n${data.groups.map((g,i)=>`\t\tif key == "${g.key}" then return self:Group${i+1}() end`).join('\n')}\n\t\treturn nil\n\tend\n\n${methods}\nend\n`;
-  fs.writeFileSync(folder+'/UITourCatalogLogic.mlua',catalog);
+function generate(options = {}) {
+  const data=localizeTourInventory(inventory(),process.cwd()); const folder='RootDesk/MyDesk/Shared/UIShell/Testing';fs.mkdirSync(folder,{recursive:true});
+  const methods=data.groups.map((g,i)=>`\t@ExecSpace("ClientOnly")\n\tmethod table Group${i+1}()\n\t\t-- Generated authored visibility and input removal metadata for ${g.key}.\n\t\treturn self:ResolveLocaleReferences(_HttpService:JSONDecode([=[${JSON.stringify(g)}]=]))\n\tend\n`).join('\n');
+  const catalog=`@Logic\nscript UITourCatalogLogic extends Logic\n\n\t@ExecSpace("ClientOnly")\n\tmethod table ScriptTypes()\n\t\t-- All project component types, including scripts attached to runtime-generated UI cells.\n\t\treturn _HttpService:JSONDecode([=[${JSON.stringify({types:data.scriptTypes})}]=]).types\n\tend\n\n\t@ExecSpace("ClientOnly")\n\tmethod table Pages()\n\t\t-- Generated user-facing screen and conditional panel visits; admin branches are excluded.\n\t\treturn self:ResolveLocaleReferences(_HttpService:JSONDecode([=[${JSON.stringify({pages:data.pages})}]=])).pages\n\tend\n\n\t@ExecSpace("ClientOnly")\n\tmethod table Group(string key)\n\t\t-- Load one group's metadata lazily when its preview is needed.\n${data.groups.map((g,i)=>`\t\tif key == "${g.key}" then return self:Group${i+1}() end`).join('\n')}\n\t\treturn nil\n\tend\n\n${methods}\n${resolverMlua}\nend\n`;
+  atomicReplace(folder+'/UITourCatalogLogic.mlua',Buffer.from(catalog,'utf8'));
+  if(options.catalogOnly) return data;
   const ops=UIBuilder.read('ui/OperationsAdminUI.ui');
   ops.button('ScreenRoot/SafeArea/Window/OpsHeader/UITourButton','UI 둘러보기',{pos:[450,0],rect_size:[300,88],font_size:30,image_ruid:'ec1990ab72944d96b7d52caa2424fe24',color:'#FFFFFF',bg_color:'#FFFFFF'});
   ops.write('ui/OperationsAdminUI.ui');

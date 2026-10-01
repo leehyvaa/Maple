@@ -264,6 +264,7 @@ if (b.find("ScreenRoot/EncounterRoot/Window/Slash")) b.remove("ScreenRoot/Encoun
 require('./patch_exploration_journal_ui.cjs').patchJournal(b);
 require('./lib/manual_bag_controls.cjs').addManualBagControls(b);
 require('./patch_skill_stone_icons.cjs').applySkillStoneIcons(b);
+require('./patch_manual_terrain_backdrop.cjs').patchTerrainBackdrop(b);
 b.write("ui/ManualExplorationUI.ui",{lint:true,strict:true,lint_verbose:true,bind:{mlua:"RootDesk/MyDesk/Exploration/UI/ManualExplorationUILogic.mlua",props:{
   ScreenRoot:"ScreenRoot",CloseButton:"ScreenRoot/Window/CloseButton",TitleText:"ScreenRoot/Window/Title",
   ThemeBackdrop:"ScreenRoot/Window/MapPanel/ThemeBackdrop",ThemeBadge:"ScreenRoot/Window/ThemeBadge",ThemeBadgeText:"ScreenRoot/Window/ThemeBadge/Text",

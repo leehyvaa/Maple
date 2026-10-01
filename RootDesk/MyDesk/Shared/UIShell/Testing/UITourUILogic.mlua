@@ -38,7 +38,7 @@ script UITourUILogic extends Logic
 		-- Store event connections so Maker replay does not accumulate handlers.
 		if not isvalid(entity) then return end
 		local connection = entity:ConnectEvent(ButtonClickEvent, function()
-			_SoundService:PlaySound("972843e759204d3e9ad84e7d3fa94f83", 0.35)
+			_SoundService:PlaySound(_PresentationAssetCatalogLogic:GetRuid("UI.CLICK_PRIMARY"), 0.35)
 			callback()
 		end)
 		table.insert(self.Bindings, { entity = entity, connection = connection })
@@ -86,6 +86,8 @@ script UITourUILogic extends Logic
 		entity.Visible = true
 		local node = self._T.NodeMap[path]
 		if node ~= nil then
+			-- Restore descendants before sampling; keep each clone root disabled until Show owns it.
+			if string.find(path, "/", 1, true) ~= nil then entity.Enable = node.enable end
 			for _, component in ipairs(node.remove or {}) do
 				if entity:GetComponent(component) ~= nil then entity:RemoveComponent(component) end
 			end
@@ -183,7 +185,7 @@ script UITourUILogic extends Logic
 				if isvalid(inbox) then inbox.Enable = false end
 			end
 			self:Control("Toolbar/Title").TextGUIRendererComponent.Text = tostring(index) .. " / " .. tostring(#self.Pages) .. "   " .. page.title
-			self:Control("Toolbar/Source").TextGUIRendererComponent.Text = "/ui/" .. page.group .. "/" .. page.focus .. "   · 예시 내용"
+			self:Control("Toolbar/Source").TextGUIRendererComponent.Text = "/ui/" .. page.group .. "/" .. page.focus .. _PresentationCopyCatalogLogic:Text("ui.ops.tour.example_suffix")
 			_UILogic:SetSiblingIndex(self:Control("Toolbar").UITransformComponent, 1000000)
 			log("DE-UI TOUR_PAGE index=" .. tostring(index) .. " total=" .. tostring(#self.Pages) .. " source=" .. page.group .. "/" .. page.focus .. " clone=" .. tostring(isvalid(self.Entities[page.focus])) .. " readonly=true")
 		end)
@@ -191,7 +193,7 @@ script UITourUILogic extends Logic
 		if not ok then
 			self:ClearPreview()
 			self:Control("Toolbar/Title").TextGUIRendererComponent.Text = tostring(index) .. " / " .. tostring(#self.Pages) .. "   " .. page.title
-			self:Control("Toolbar/Source").TextGUIRendererComponent.Text = "이 화면의 미리보기 구성 실패 · 다음으로 이동할 수 있습니다"
+			self:Control("Toolbar/Source").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.ops.tour.preview_failed")
 			log_error("DE-UI TOUR_FAILED index=" .. tostring(index) .. " reason=" .. tostring(problem))
 		end
 	end
@@ -201,6 +203,23 @@ script UITourUILogic extends Logic
 		-- Reproduce container combinations owned by the live presenters without calling their commands.
 		if page.group == "ExpeditionMaintenanceUI" then
 			local base = "ScreenRoot/Window/"
+			local galleryPath = base .. "Gallery/"
+			local instructor = page.focus == galleryPath .. "Instructors"
+				or string.find(page.focus, galleryPath .. "Instructors/", 1, true) == 1
+			local empty = page.focus == galleryPath .. "Empty"
+				or string.find(page.focus, galleryPath .. "Empty/", 1, true) == 1
+			if instructor or empty then
+				for _, name in ipairs({"RosterGrid", "Quick"}) do
+					local entity = self.Entities[galleryPath .. name]
+					if isvalid(entity) then entity.Enable = false end
+				end
+			end
+			if instructor then
+				for _, name in ipairs({"Filter0", "Filter1", "Filter2", "Sort"}) do
+					local entity = self.Entities[galleryPath .. name]
+					if isvalid(entity) then entity.Enable = false end
+				end
+			end
 			local detail = string.find(page.focus, base .. "CharacterTab", 1, true) == 1
 				or string.find(page.focus, base .. "GrowthTab", 1, true) == 1
 				or string.find(page.focus, base .. "MemberChrome", 1, true) == 1
@@ -212,6 +231,14 @@ script UITourUILogic extends Logic
 				local gallery = self.Entities[base .. "Gallery"]
 				if isvalid(gallery) then gallery.Enable = false end
 			end
+		end
+		if page.group == "FacilityManagementUI" then
+			local base = "ScreenRoot/Window/"
+			local scout = string.find(page.focus, base .. "ScoutFocusPanel", 1, true) == 1
+				or string.find(page.focus, base .. "ScoutRevealOverlay", 1, true) == 1
+			local clinic = self.Entities[base .. "Clinic"]
+			if isvalid(clinic) then clinic.Enable = not scout end
+			if scout then self:Reveal(base .. "ScoutFocusPanel") end
 		end
 		if page.group == "PopupGroup" then
 			local popup = self.Entities["PopupBack/PopupPanel"]
@@ -244,15 +271,27 @@ script UITourUILogic extends Logic
 				local size = entity.UITransformComponent.RectSize
 				local area = parent.UITransformComponent ~= nil and parent.UITransformComponent.RectSize or Vector2(700, 400)
 				if size.x > 1 and size.y > 1 and not string.find(node.path, "LossEffects", 1, true) then
+					local rows = node.sampleRows
 					local columns = math.max(1, math.min(6, math.floor(area.x / (size.x + 12))))
-					local count = math.min(6, columns * math.max(1, math.floor(area.y / (size.y + 12))))
+					local count = rows ~= nil and rows.count or math.min(6, columns * math.max(1, math.floor(area.y / (size.y + 12))))
 					for n = 1, count do
 						local cell = entity:Clone("TourSample_" .. entity.Name .. "_" .. tostring(n))
 						if not isvalid(cell) then error("TOUR_SAMPLE_CLONE_FAILED " .. node.path) end
 						cell.Enable = true
-						cell.UITransformComponent.AlignmentOption = AlignmentType.Center
-						cell.UITransformComponent.Pivot = Vector2(0.5, 0.5)
-						cell.UITransformComponent.anchoredPosition = Vector2(-area.x / 2 + size.x / 2 + ((n-1) % columns) * (size.x+12), area.y/2 - size.y/2 - math.floor((n-1)/columns) * (size.y+12))
+						if rows ~= nil then
+							-- Compound league columns share the live presenter's 54px row spacing.
+							cell.UITransformComponent.AlignmentOption = AlignmentType.TopLeft
+							cell.UITransformComponent.Pivot = Vector2(rows.pivot.x, rows.pivot.y)
+							cell.UITransformComponent.anchoredPosition = Vector2(rows.position.x, rows.position.y - (n-1) * rows.spacing)
+							if rows.text ~= nil and cell.TextGUIRendererComponent ~= nil then
+								local rendered = string.gsub(rows.text, "{index}", tostring(n))
+								cell.TextGUIRendererComponent.Text = rendered
+							end
+						else
+							cell.UITransformComponent.AlignmentOption = AlignmentType.Center
+							cell.UITransformComponent.Pivot = Vector2(0.5, 0.5)
+							cell.UITransformComponent.anchoredPosition = Vector2(-area.x / 2 + size.x / 2 + ((n-1) % columns) * (size.x+12), area.y/2 - size.y/2 - math.floor((n-1)/columns) * (size.y+12))
+						end
 					end
 				end
 			end
@@ -263,18 +302,18 @@ script UITourUILogic extends Logic
 	method string ExampleText(string path)
 		-- Use stable sample labels so a first-time visit still displays useful content.
 		local name = string.match(path, "[^/]+$") or path
-		if string.find(name, "Name") or name == "Title" then return "탐험가 루나" end
-		if string.find(name, "Description") or string.find(name, "Body") or string.find(name, "Message") then return "탐험에서 획득한 보상과 성장 효과를 확인합니다.\n예시 내용으로 구성된 미리보기입니다." end
-		if string.find(name, "Stats") or string.find(name, "Detail") then return "Lv. 40 · 4차 승급\nHP 1,240 / MP 320\n공격력 185 · 방어력 92" end
+		if string.find(name, "Name") or name == "Title" then return _PresentationCopyCatalogLogic:Text("ui.ops.tour.example_name") end
+		if string.find(name, "Description") or string.find(name, "Body") or string.find(name, "Message") then return _PresentationCopyCatalogLogic:Text("ui.ops.tour.example_body") end
+		if string.find(name, "Stats") or string.find(name, "Detail") then return _PresentationCopyCatalogLogic:Text("ui.ops.tour.example_stats") end
 		if string.find(name, "Level") then return "Lv. 40" end
 		if string.find(name, "Count") or string.find(name, "Balance") or string.find(name, "Amount") or string.find(name, "Cost") then return "1,250" end
 		if string.find(name, "Progress") or string.find(name, "Percent") then return "65%" end
-		if string.find(name, "Status") or string.find(name, "Summary") then return "진행 중 · 보상 수령 가능" end
+		if string.find(name, "Status") or string.find(name, "Summary") then return _PresentationCopyCatalogLogic:Text("ui.ops.tour.example_status") end
 		if string.find(name, "HP") then return "1,240 / 1,800" end
 		if string.find(name, "MP") then return "320 / 500" end
-		if string.find(name, "Skill") then return "일반 고유스킬 4차 · Lv. 3" end
+		if string.find(name, "Skill") then return _PresentationCopyCatalogLogic:Text("ui.ops.tour.example_skill") end
 		if name == "Page" then return "1 / 3" end
-		return "예시 " .. name
+		return string.format(_PresentationCopyCatalogLogic:Text("ui.ops.tour.example_generic"),name)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -301,6 +340,16 @@ script UITourUILogic extends Logic
 	method void Close()
 		-- Return through the same registered route used by the main operations button.
 		_UIScreenStateLogic:Navigate("OPEN_OPERATIONS_ADMIN", "")
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnLocalizationChanged(UIPresentationEvent event)
+		-- Rebuild only the current preview so all cached titles and examples use the new locale.
+		if event.Topic ~= "LOCALIZATION" or event.Action ~= "LOCALE_CHANGED" or not self.IsOpen then return end
+		self:ClearPreview()
+		self.Pages = _UITourCatalogLogic:Pages()
+		self:Show(self.Index)
 	end
 
 	@ExecSpace("ClientOnly")

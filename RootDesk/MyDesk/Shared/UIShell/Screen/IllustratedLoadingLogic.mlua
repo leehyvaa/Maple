@@ -265,7 +265,7 @@ script IllustratedLoadingLogic extends Logic
 		-- Reveal the fixed artwork instead of stretching its transparent margins with progress.
 		_UIViewportLayoutLogic:FitLoadingChrome()
 		self.Bar.FillAmount = ratio
-		if self.Bar.ImageRUID.DataId == "9c90236aa2d2448e9ebb0836e75025ed" then
+		if self.Bar.ImageRUID.DataId == _PresentationAssetCatalogLogic:GetRuid("UI.LOADING.CHROME") then
 			self.Bar.FillAmount = (100 + 1972 * ratio) / 2172
 		end
 		self.Bar.Entity.Enable = ratio > 0
@@ -419,6 +419,7 @@ script IllustratedLoadingLogic extends Logic
 				return
 			end
 			if _UITransitionStatusLogic:IsBusy("STANDARD") or _UITransitionStatusLogic:IsBusy("STYLE") then return end
+			if self.Mode == "STARTUP" and not _UILargeScreenLayoutLogic:FreezeSessionLayout() then return end
 			self.Revealing = true
 			_UIViewportLayoutLogic:StopLoadingLayout()
 			if self.Mode == "STARTUP" then self.StartupBlackout.Enable = true end

@@ -115,4 +115,25 @@ class SlicedButtonPresentationRegression(unittest.TestCase):
           assert(policy.SharedGroupNames==nil)
         ''')
 
+    def test_hidden_home_buttons_commit_once_and_survive_repeated_modal_returns(self):
+        self.h.lua.execute('''
+          local b=makeButton();b.EnabledInHierarchy=false;b.TextGUIRendererComponent.BestFit=true
+          b.SpriteGUIRendererComponent.Entity=b
+          local root={Id='home',Name='Window',EnabledInHierarchy=false,
+            GetChildComponentsByTypeName=function()return{b.SpriteGUIRendererComponent}end}
+          policy:FreezeRoot(root)
+          assert(b.UITransformComponent.RectSize.y==156 and not b.TextGUIRendererComponent.BestFit)
+          local width,height=b.UITransformComponent.RectSize.x,b.UITransformComponent.RectSize.y
+          local font=b.TextGUIRendererComponent.FontSize
+          local iconX,iconScale=b.child.UITransformComponent.anchoredPosition.x,b.child.UITransformComponent.UIScale.x
+          for i=1,100 do
+            policy:RestoreAll();policy:RestoreEntity(b)
+            policy:NormalizeEntity(b)
+            assert(b.UITransformComponent.RectSize.x==width and b.UITransformComponent.RectSize.y==height)
+            assert(b.TextGUIRendererComponent.FontSize==font)
+            assert(b.child.UITransformComponent.anchoredPosition.x==iconX and b.child.UITransformComponent.UIScale.x==iconScale)
+          end
+          policy:OnEndPlay();assert(policy.FrozenEntities==nil)
+        ''')
+
 if __name__=='__main__':unittest.main()

@@ -1,5 +1,6 @@
 """Execute the authored tour against detached entity, input and catalog ports."""
 import sys
+import csv
 import unittest
 from pathlib import Path
 
@@ -14,6 +15,12 @@ class UITourRegression(unittest.TestCase):
         self.h.load_class('UITourUILogic')
         self.h.load_class('UITourCatalogLogic')
         self.lua = self.h.lua
+        copies = {}
+        for file in sorted((ROOT / 'RootDesk/MyDesk/Data/Catalogs').glob('Locale*Data.csv')):
+            with file.open(encoding='utf-8-sig', newline='') as stream:
+                for row in csv.DictReader(stream):
+                    copies[row['Key']] = row.get('ko', '').replace('\\n', '\n')
+        self.lua.globals().localeCopies = self.lua.table_from(copies)
         self.lua.execute(r'''
             maker,published,nextId=true,false,0
             Vector2=function(x,y)return{x=x,y=y}end
@@ -23,9 +30,10 @@ class UITourRegression(unittest.TestCase):
             UITouchReceiveComponent='MOD.Core.UITouchReceiveComponent'
             TextGUIRendererInputComponent='MOD.Core.TextGUIRendererInputComponent'
             GridViewComponent='MOD.Core.GridViewComponent';SliderComponent='MOD.Core.SliderComponent'
-            AlignmentType={Center=0}
-            _PresentationCopyCatalogLogic={Text=function(_,key)return '문구 '..key end}
+            AlignmentType={Center=0,TopLeft=4}
+            _PresentationCopyCatalogLogic={Text=function(_,key)return localeCopies[key]or '문구 '..key end}
             _SoundService={PlaySound=function()end}
+            _PresentationAssetCatalogLogic={GetRuid=function()return 'click-sound' end}
             _UILogic={SetSiblingIndex=function()end}
             routes={};_UIScreenStateLogic={Navigate=function(_,action)table.insert(routes,action)end}
             _DataStorageService=setmetatable({},{__index=function()error('UI tour accessed persistence')end})
@@ -36,6 +44,9 @@ class UITourRegression(unittest.TestCase):
             function entityMethods:Destroy()self.destroyed=true;return true end
             function entityMethods:AttachTo(parent)self.Parent=parent;table.insert(parent.children,self);return true end
             function entityMethods:GetComponent(kind)return self.components[kind]end
+            function entityMethods:GetChildByName(name)
+                for _,child in ipairs(self.children)do if isvalid(child)and child.Name==name then return child end end
+            end
             function entityMethods:GetChildComponentsByTypeName(kind,recursive)
                 local result={}
                 local function scan(root)
@@ -255,6 +266,118 @@ class UITourRegression(unittest.TestCase):
                 for i,p in ipairs(pages)do if p.group==check[1]and p.focus==check[2]then tour:Show(i);found=true;break end end
                 assert(found and tour.Entities[check[3]].EnabledInHierarchy,check[2])
             end
+        ''')
+
+    def test_instructor_and_empty_gallery_hide_member_content_and_restore_on_return(self):
+        self.lua.execute('''
+            local base='ScreenRoot/Window/Gallery'
+            local function visit(focus)
+                for i,p in ipairs(pages)do if p.group=='ExpeditionMaintenanceUI'and p.focus==focus then tour:Show(i);return end end
+                error('missing gallery visit '..focus)
+            end
+            visit(base..'/Instructors')
+            assert(tour.Entities[base..'/Instructors'].EnabledInHierarchy)
+            for _,name in ipairs({'RosterGrid','Quick','Filter0','Filter1','Filter2','Sort'})do
+                assert(not tour.Entities[base..'/'..name].EnabledInHierarchy,name..' remained over instructors')
+            end
+            visit(base..'/Empty')
+            assert(tour.Entities[base..'/Empty'].EnabledInHierarchy)
+            assert(not tour.Entities[base..'/RosterGrid'].EnabledInHierarchy)
+            assert(not tour.Entities[base..'/Quick'].EnabledInHierarchy)
+            visit(base)
+            assert(tour.Entities[base..'/RosterGrid'].EnabledInHierarchy)
+            assert(tour.Entities[base..'/Quick'].EnabledInHierarchy)
+            assert(not tour.Entities[base..'/Instructors'].EnabledInHierarchy)
+            assert(before==originalFingerprint())
+        ''')
+
+    def test_scout_and_reveal_use_scout_background_then_restore_clinic(self):
+        self.lua.execute('''
+            local base='ScreenRoot/Window/'
+            local function visit(focus)
+                for i,p in ipairs(pages)do if p.group=='FacilityManagementUI'and p.focus==focus then tour:Show(i);return end end
+                error('missing facility visit '..focus)
+            end
+            for _,name in ipairs({'ScoutFocusPanel','ScoutRevealOverlay'})do
+                visit(base..name)
+                assert(tour.Entities[base..name].EnabledInHierarchy)
+                assert(tour.Entities[base..'ScoutFocusPanel'].EnabledInHierarchy)
+                assert(not tour.Entities[base..'Clinic'].EnabledInHierarchy,'clinic remained over scout')
+            end
+            visit('ScreenRoot')
+            assert(tour.Entities[base..'Clinic'].EnabledInHierarchy)
+            assert(not tour.Entities[base..'ScoutFocusPanel'].EnabledInHierarchy)
+            assert(not tour.Entities[base..'ScoutRevealOverlay'].EnabledInHierarchy)
+            assert(before==originalFingerprint())
+        ''')
+
+    def test_tour_route_has_home_music_mapping(self):
+        self.h.load_class('BGMStateLogic')
+        self.lua.execute('''
+            local bgm=_BGMStateLogic
+            bgm:BuildRouteStateMaps()
+            assert(bgm:ResolveState('OPEN_UI_TOUR','UI_TOUR')=='HOME')
+        ''')
+
+    def test_league_sample_columns_preserve_authored_origins_and_share_row_spacing(self):
+        self.lua.execute('''
+            for i,p in ipairs(pages)do if p.group=='HeadquartersUI'and p.focus=='ScreenRoot/Window/ContentRoot/HOME'then tour:Show(i);break end end
+            local base='ScreenRoot/Window/ContentRoot/HOME/LeaguePanel/'
+            local parent=tour.Entities[base..'RowTemplate'].Parent
+            local function child(name)for _,e in ipairs(parent.children)do if e.Name==name then return e end end end
+            local rank=child('TourSample_RowTemplate_1')
+            local name=child('TourSample_RowNameTemplate_1')
+            local points=child('TourSample_RowPointsTemplate_1')
+            local name2=child('TourSample_RowNameTemplate_2')
+            assert(rank and name and points and name2)
+            assert(rank.UITransformComponent.anchoredPosition.x==26)
+            assert(name.UITransformComponent.anchoredPosition.x==128,'name column was reflowed')
+            assert(points.UITransformComponent.anchoredPosition.x==565,'points column was reflowed')
+            assert(name.UITransformComponent.AlignmentOption==4)
+            assert(name.UITransformComponent.anchoredPosition.y==-122)
+            assert(name2.UITransformComponent.anchoredPosition.y==-176)
+            assert(rank.TextGUIRendererComponent.Text=='1')
+            assert(before==originalFingerprint())
+        ''')
+
+    def test_sample_descendant_visibility_uses_authored_state_after_a_warm_source(self):
+        self.lua.execute('''
+            local base='ScreenRoot/Window/Gallery/RosterGrid/Template/'
+            local source=originals.ExpeditionMaintenanceUI[base..'Band/Name']
+            source.Enable=false
+            local warmFingerprint=originalFingerprint()
+            for i,p in ipairs(pages)do if p.group=='ExpeditionMaintenanceUI'and p.focus=='ScreenRoot/Window/Gallery'then tour:Show(i);break end end
+            local template=tour.Entities[base..'Band/Name']
+            assert(template.Enable,'authored node was not restored')
+            local grid=tour.Entities['ScreenRoot/Window/Gallery/RosterGrid']
+            local function child(e,name)for _,c in ipairs(e.children)do if c.Name==name then return c end end end
+            local sample=child(grid,'TourSample_Template_1')
+            assert(sample)
+            assert(child(child(sample,'Band'),'Name').EnabledInHierarchy,'sample retained a hidden source descendant')
+            assert(warmFingerprint==originalFingerprint(),'warm source was changed')
+        ''')
+
+    def test_native_fixture_batches_resume_and_complete_the_entire_catalog(self):
+        self.lua.execute('''
+            _UIScreenStateLogic.CurrentScreen='UI_TOUR'
+            _UITransitionStatusLogic={IsIdle=function()return true end}
+            ButtonClickEvent=setmetatable(ButtonClickEvent,{__call=function()return{}end})
+            wait=function()end
+            fixtureLogs={};fixtureErrors={}
+            log=function(line)table.insert(fixtureLogs,line)end
+            log_error=function(line)table.insert(fixtureErrors,line)end
+        ''')
+        fixture = (ROOT / 'tools/msw/fixtures/ui_tour_client.lua').read_text(encoding='utf-8')
+        self.lua.execute(fixture)
+        self.lua.execute('assert(tour._T.TourVerification.visited==4 and tour.Index==5)')
+        count = int(self.lua.eval('#pages'))
+        for _ in range((count + 3) // 4 - 1):
+            self.lua.execute(fixture)
+        self.lua.execute('''
+            assert(tour._T.TourVerification==nil and tour.Index==1)
+            assert(#fixtureErrors==0,table.concat(fixtureErrors,'; '))
+            assert(fixtureLogs[#fixtureLogs]=='TOUR_VERIFY_DONE visited='..#pages..' failures=0 nextPrevious=true readonly=true')
+            assert(before==originalFingerprint())
         ''')
 
 

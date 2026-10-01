@@ -16,9 +16,14 @@ script UIViewportLayoutLogic extends Logic
 	property boolean InitialLayoutPending = false
 	property string InitialLayoutKey = ""
 	property number InitialLayoutStable = 0
+	property boolean LayoutFrozen = false
+	property table FixedMetrics = nil
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
+		-- Capture device geometry only during initial loading; a new session starts unfrozen.
+		self.LayoutFrozen = false
+		self.FixedMetrics = nil
 		self.ViewportKey = ""
 		self.PollElapsed = 0
 		self.LoadingChromeKey = ""
@@ -28,6 +33,8 @@ script UIViewportLayoutLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
+		-- Device fitting stops after the startup loading barrier commits its final geometry.
+		if self.LayoutFrozen then return end
 		self.PollElapsed += delta
 		if self.PollElapsed < 0.1 then return end
 		self.PollElapsed = 0
@@ -36,6 +43,8 @@ script UIViewportLayoutLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RefreshLayout()
+		-- Never recalculate gameplay layout from live resolution or animated transforms.
+		if self.LayoutFrozen then return end
 		if not isvalid(self.Background) or not isvalid(self.HomeWindow)
 			or not isvalid(self.LoadingRoot) or not isvalid(self.LoadingBackdrop)
 			or not isvalid(self.LoadingArtwork) or not isvalid(self.StartupBlackout) then return end
@@ -121,9 +130,35 @@ script UIViewportLayoutLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method Vector2 GetSafeSize()
+		-- Return the same safe-area dimensions throughout the running session.
+		if self.LayoutFrozen then return Vector2(self.FixedMetrics.safeWidth, self.FixedMetrics.safeHeight) end
+		return self.Background.Parent.UITransformComponent.RectSize
+	end
+
+	@ExecSpace("ClientOnly")
+	method Vector2 GetScreenSize()
+		-- Initial physical dimensions define chrome coordinates for this session.
+		if self.LayoutFrozen then return Vector2(self.FixedMetrics.screenWidth, self.FixedMetrics.screenHeight) end
+		return Vector2(_UILogic.ScreenWidth, _UILogic.ScreenHeight)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FreezeLayout()
+		-- Commit once while loading covers all final fitting operations.
+		if self.LayoutFrozen then return end
+		local safe = self:GetSafeSize()
+		local screen = self:GetScreenSize()
+		self.FixedMetrics = {safeWidth = safe.x, safeHeight = safe.y, screenWidth = screen.x, screenHeight = screen.y}
+		self.LayoutFrozen = true
+		log("DE-UI SESSION_LAYOUT_FROZEN viewport=" .. self.ViewportKey .. " safe=" .. tostring(safe))
+	end
+
+	@ExecSpace("ClientOnly")
 	method void FitHome()
 		-- Body and header controls share the safe-area center, including asymmetric insets.
 		-- Only the decorative header follows the physical screen bounds.
+		if self.LayoutFrozen then return end
 		local parent = self.Background.Parent.UITransformComponent
 		local lower = _UILogic:ScreenToLocalUIPosition(Vector2(0, 0), parent)
 		local upper = _UILogic:ScreenToLocalUIPosition(Vector2(_UILogic.ScreenWidth, _UILogic.ScreenHeight), parent)
@@ -173,7 +208,7 @@ script UIViewportLayoutLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void FitLoadingChrome()
 		if not isvalid(self.Background) or not isvalid(self.LoadingRoot) then return end
-		local safe=self.Background.Parent.UITransformComponent.RectSize
+		local safe=self:GetSafeSize()
 		local root=self.LoadingRoot.UITransformComponent
 		local key=self.ViewportKey..tostring(root.UIScale)..tostring(root.anchoredPosition)
 		if key==self.LoadingChromeKey then return end

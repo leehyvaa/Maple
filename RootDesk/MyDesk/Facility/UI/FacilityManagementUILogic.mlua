@@ -292,6 +292,7 @@ script FacilityManagementUILogic extends Logic
 		if isvalid(self.ScoutRevealStatsEntity) then
 			self.ScoutRevealStatsEntity.Enable = true
 			self.ScoutRevealStatsEntity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.facility.scout_revealing")
+			_CharacterAbilityStarPresenterLogic:Render(self.ScoutRevealStatsEntity:GetChildByName("AbilityRating"), nil)
 		end
 		if self.ScoutRevealTimerId > 0 then _TimerService:ClearTimer(self.ScoutRevealTimerId) end
 		self.ScoutRevealTimerId = _TimerService:SetTimerOnce(function()
@@ -594,11 +595,17 @@ script FacilityManagementUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
+		-- Cache session catalog reads only for this invocation; do not evaluate unused branches.
+		local invocationRules1 = nil
+		local function readInvocationRule1()
+			if invocationRules1 == nil then invocationRules1 = _OperationsPolicyCatalogLogic:GetRules() end
+			return invocationRules1
+		end
 		if not self.ScreenRoot.Enable or self.OpenMode ~= "SCOUT" then return end
 		local query = false
 		for slot, pending in pairs(self._T.scoutStarts or {}) do
 			pending.elapsed = (pending.elapsed or 0) + delta
-			if pending.elapsed >= _OperationsPolicyCatalogLogic:GetRules().UI_REQUEST_TIMEOUT_SECONDS then
+			if pending.elapsed >= readInvocationRule1().UI_REQUEST_TIMEOUT_SECONDS then
 				pending.elapsed = 0
 				query = true
 			end

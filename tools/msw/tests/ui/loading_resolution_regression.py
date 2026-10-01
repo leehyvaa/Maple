@@ -608,6 +608,53 @@ class LayoutOwnershipRegression(unittest.TestCase):
             assert(layout.PollLayoutKey=='layout-key' and layout.ContentLayoutPasses==1)
         ''')
 
+    def test_frozen_session_ignores_resolution_animation_and_home_return_layout(self):
+        self.lua.execute('''
+            local viewport=_UIViewportLayoutLogic
+            viewport.Background={Parent={UITransformComponent={RectSize=Vector2(1600,900)}}}
+            _UILogic={ScreenWidth=1600,ScreenHeight=900}
+            viewport.ViewportKey='initial';viewport:FreezeLayout()
+            viewport.Background.Parent.UITransformComponent.RectSize=Vector2(800,450)
+            _UILogic.ScreenWidth=800;_UILogic.ScreenHeight=450
+            local function unexpected()error('layout ran after freeze')end
+            viewport.FitHome=unexpected;viewport.CoverScreen=unexpected
+            viewport:RefreshLayout();viewport:OnUpdate(1)
+            assert(viewport:GetSafeSize().x==1600 and viewport:GetScreenSize().y==900)
+            assert(viewport.ViewportKey=='initial')
+            local large=_UILargeScreenLayoutLogic
+            large.PrepareViewport=unexpected;large.PrepareCurrent=unexpected
+            _SlicedButtonPresentationLogic={RestoreAll=unexpected}
+            _UIScreenStateLogic={CurrentScreen='PRODUCT_HOME'}
+            for i=1,100 do
+                large:OnUpdate(1);large:PrepareCurrentLayout();large:PrepareHomeChrome()
+                large:CenterHomeNavigation(nil)
+                _UISafeContentLayoutLogic:Layout({screen='PRODUCT_HOME'},false)
+            end
+            assert(large.ContentLayoutPasses==0)
+        ''')
+
+    def test_startup_commit_prepares_hidden_home_before_freezing_and_is_idempotent(self):
+        self.lua.execute('''
+            local viewport=_UIViewportLayoutLogic
+            viewport.Background={Parent={UITransformComponent={RectSize=Vector2(1600,900)}}}
+            viewport.HomeWindow={};viewport.ViewportKey='initial';viewport.SettlePasses=0
+            _UILogic={ScreenWidth=1600,ScreenHeight=900}
+            local large=_UILargeScreenLayoutLogic;large.Entries={}
+            local calls={};local function mark(s)table.insert(calls,s)end
+            large.PrepareViewport=function()mark('prewarm')end
+            viewport.FitHome=function()mark('home')end
+            large.PrepareHomeChrome=function()mark('chrome')end
+            _UISafeContentLayoutLogic={Profiles={{screen='PRODUCT_HOME',lastFactor=1.2},{screen='SHOP',lastFactor=1.4}},
+                PrepareCurrent=function(_,screen)assert(screen=='PRODUCT_HOME');mark('content')end}
+            _SlicedButtonPresentationLogic={RestoreAll=function()mark('restore')end,
+                FreezeRoot=function(_,root)assert(root==viewport.HomeWindow and not viewport.LayoutFrozen);mark('buttons')end,
+                NormalizeVisible=function()assert(viewport.LayoutFrozen);mark('visible')end}
+            assert(large:FreezeSessionLayout())
+            assert(table.concat(calls,',')=='restore,prewarm,home,content,chrome,buttons,visible')
+            assert(_UISafeContentLayoutLogic.Profiles[2].fixedFactor==1.4)
+            assert(large:FreezeSessionLayout() and #calls==7)
+        ''')
+
 
 class WidgetStyleContractRegression(unittest.TestCase):
     def test_eight_style_setters_match_getter_types_and_preserve_nil_guard(self):
