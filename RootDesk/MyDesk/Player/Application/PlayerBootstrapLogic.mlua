@@ -155,6 +155,16 @@ script PlayerBootstrapLogic extends Logic
 			autoSettled = function(jobId, job)
 				_LeagueApplicationLogic:SettleAutoMatch(playerEntity, jobId, job, "leave-settle:" .. jobId)
 			end,
+			preserveAbandonedInjuries = function(manual)
+				local runState = playerEntity:GetComponent("script.PlayerRunStateComponent")
+				---@type CharacterDataComponent
+				local characters = playerEntity:GetComponent("script.CharacterDataComponent")
+				local runtime = runState:GetEphemeralRuntimeData(manual.runId)
+				if runtime ~= nil then
+					return _SettlementRewardSupportLogic:SupportApplyAbandonedCombatInjuries(runtime.run, characters)
+				end
+				return 0
+			end,
 			abandoned = function(manual, auto)
 				return _LeagueApplicationLogic:ResolveEntryAfterAbandon(playerEntity, manual, auto, false)
 			end,

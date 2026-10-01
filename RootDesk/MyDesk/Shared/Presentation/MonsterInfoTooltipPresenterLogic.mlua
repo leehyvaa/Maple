@@ -49,6 +49,14 @@ script MonsterInfoTooltipPresenterLogic extends Logic
 	method void Layout(Entity tooltip)
 		-- Collapse empty metadata rows and fit larger body text with a small bottom margin.
 		if not isvalid(tooltip) then return end
+		-- Tooltip cards use dark ink on a light surface. Inline rarity colors were chosen for dark
+		-- screens and would override FontColor, so remove only color tags at this presentation boundary.
+		for _,name in ipairs({"Title","Grade","Level","Description"}) do
+			local text = tooltip:GetChildByName(name).TextGUIRendererComponent
+			local withoutStart = string.gsub(text.Text or "", "<color=[^>]*>", "")
+			local plainText = string.gsub(withoutStart, "</color>", "")
+			text.Text = plainText
+		end
 		local top = 50
 		for _,name in ipairs({"Grade","Level"}) do
 			local line = tooltip:GetChildByName(name)

@@ -861,8 +861,8 @@ class EquipmentOptionContract(unittest.TestCase):
         with (catalog_dir / "EquipmentCatalogData.csv").open(encoding="utf-8-sig", newline="") as stream:
             equipment_rows = list(csv.DictReader(stream))
         enabled_ids = [row["templateId"] for row in equipment_rows if row["enabled"] == "true"]
-        self.assertEqual(len(equipment_rows), 72)
-        self.assertEqual(len(enabled_ids), 72)
+        self.assertEqual(len(equipment_rows), 82)
+        self.assertEqual(len(enabled_ids), 82)
         for name in (
                 "MasterDataValueLogic", "ValidationResultLogic", "SkillCatalogCodecLogic",
                 "CombatDefinitionRepositoryLogic", "CombatRuntimeCatalogLogic",
@@ -924,15 +924,20 @@ class EquipmentOptionContract(unittest.TestCase):
 
         # Old saved gear uses the current range without rewriting its instance.
         ranges = {
-            "wp_rust_sword": 1, "wp_mercenary_greatsword": 1, "wp_flame_blade": 1,
-            "wp_guardian_blade": 1, "wp_volcanic_greatsword": 1, "wp_worldroot_blade": 1,
-            "wp_frost_spear": 2, "wp_hunter_shortbow": 3,
-            "wp_eagle_longbow": 3, "wp_tempest_longbow": 3,
+            "wp_rust_sword": 0, "wp_mercenary_greatsword": 0, "wp_flame_blade": 0,
+            "wp_guardian_blade": 0, "wp_volcanic_greatsword": 0, "wp_worldroot_blade": 0,
+            "wp_frost_spear": 1, "wp_hunter_shortbow": 2,
+            "wp_eagle_longbow": 2, "wp_tempest_longbow": 2,
+            "wp_plague_staff": 3, "wp_frost_archon_staff": 3,
         }
+        for template_id in enabled_ids:
+            for prefix, bonus in (("wp_sword_", 0), ("wp_bow_", 2), ("wp_staff_", 3)):
+                if template_id.startswith(prefix):
+                    ranges[template_id] = bonus
         project = self.h.lua.eval("""function(templateId)
             local fresh = _EquipmentCatalogLogic:BuildInventoryItem("owned", templateId, true)
             local saved = _MasterDataValueLogic:CopyValue(fresh)
-            saved.bonuses.rangeBonusCells = 0
+            saved.bonuses.rangeBonusCells = 9
             saved.locked = true
             local current = _EquipmentCatalogLogic:ProjectCurrentItem(saved)
             return fresh.bonuses.rangeBonusCells, current.bonuses.rangeBonusCells,
@@ -940,7 +945,29 @@ class EquipmentOptionContract(unittest.TestCase):
         end""")
         for template_id, bonus in ranges.items():
             with self.subTest(template=template_id):
-                self.assertEqual(project(template_id), (bonus, bonus, 0, "owned", True))
+                self.assertEqual(project(template_id), (bonus, bonus, 9, "owned", True))
+
+    def test_new_bows_are_physical_ranged_three_cell_weapons(self):
+        self._load_authored_equipment_catalog()
+        count = self.h.lua.eval('''function()
+            local catalog = _EquipmentCatalogLogic
+            assert(catalog:EnsureLoaded())
+            local count = 0
+            for _, id in ipairs(catalog.BySlot.WEAPON) do
+                if string.sub(id, 1, 7) == "wp_bow_" then
+                    local entry = catalog:Get(id)
+                    local item = catalog:BuildInventoryItem("bow-probe", id, false)
+                    assert(entry.drop_enabled == true)
+                    assert(item.bonuses.weaponReachType == "BOW")
+                    assert(item.bonuses.weaponType == "RANGED" and item.bonuses.attackType == "PHYSICAL")
+                    assert(item.bonuses.rangeBonusCells == 2 and item.bonuses.rangeMilli == 3000)
+                    assert(item.bonuses.attackIntervalMs == 1200)
+                    count = count + 1
+                end
+            end
+            return count
+        end''')()
+        self.assertEqual(count, 10)
 
     def test_weapon_catalog_rejects_fixed_options(self):
         self._load_authored_equipment_catalog()
@@ -960,7 +987,7 @@ class EquipmentOptionContract(unittest.TestCase):
             return count, rejected, built.bonuses.str, built.bonuses.masterOptions == nil,
                 catalog:ValidateCatalog()
         end''')()
-        self.assertEqual(result, (40, True, 0, True, True))
+        self.assertEqual(result, (50, True, 0, True, True))
 
     def test_owned_weapon_projection_removes_old_effects_and_keeps_engravings(self):
         self._load_authored_equipment_catalog()
@@ -1049,7 +1076,7 @@ class EquipmentOptionContract(unittest.TestCase):
             assert(bare[5] == "사거리  1 칸" and bare[6] == "치명타 확률  0%")
             return count
         end''')()
-        self.assertEqual(result, 40)
+        self.assertEqual(result, 50)
 
     def _equipment_entry(self, row):
         entry = {

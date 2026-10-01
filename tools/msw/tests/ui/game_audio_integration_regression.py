@@ -44,12 +44,32 @@ class GameAudio(unittest.TestCase):
                 ClearTimer=function(_,id) timers[id]=false end}
             _UIPresentationRuleCatalogLogic={GetNumber=function() return .5 end}
             _UIScreenStateLogic={CurrentScreen='HOME'}
+            _IllustratedLoadingLogic={Mode=''}
             _CombatReplayDirectorLogic={IsPaused=false}
             _ManualExplorationPresentationCatalogLogic={GetThemeForDungeon=function(_,id)
                 return {themeId=({boss_dimensional_forest='LOTUS',boss_dimensional_snow='DAMIEN',
                     boss_dimensional_lava='LUCID',boss_dimensional_ruins='WILL',DUN_LOW_LAVA='LAVA'})[id] or 'DEFAULT'} end}
             _UIPresentationEventBusLogic={DecodePresentationEnvelope=function(_,topic,action,payload) return payload end}
             a=_AudioCueLogic;g=_GameAudioPresentationLogic;b=_BGMStateLogic;u=_UIAudioFeedbackLogic
+            speakerState={loaded=true,playing=false,position=0,duration=200,seeks={},stops=0,plays=0}
+            b.Speaker=setmetatable({
+                Stop=function() speakerState.playing=false;speakerState.stops=speakerState.stops+1;volume=0 end,
+                Play=function(self)
+                    assert(not self.Bgm,'seekable clips must use the component source, not the global BGM bus')
+                    assert(volume==0,'load request must be silent')
+                    speakerState.plays=speakerState.plays+1
+                    if speakerState.loadOnPlay then speakerState.loaded=true end
+                    speakerState.playing=true;speakerState.position=0;table.insert(music,self.AudioClipRUID)
+                end,
+                SetTimePosition=function(_,seconds)
+                    assert(speakerState.loaded,'seek before load');assert(volume==0,'intro must remain silent')
+                    speakerState.position=seconds;table.insert(speakerState.seeks,seconds)
+                end,
+                GetTotalTime=function() assert(speakerState.loaded);return speakerState.duration end,
+                IsAudioClipLoaded=function() return speakerState.loaded end,
+                IsPlaying=function() return speakerState.playing end
+            },{__index=function(_,key) if key=='Volume' then return volume end end,
+               __newindex=function(self,key,value) if key=='Volume' then volume=value else rawset(self,key,value) end end})
             a:OnBeginPlay();a.SettingsReady=true;a.MasterVolume=1;a.SFXVolume=1
             b:OnBeginPlay();b:OnVolumeSettingsChanged(1,1,true)
             function advance(seconds)
@@ -190,9 +210,136 @@ class GameAudio(unittest.TestCase):
             g:ObserveManual({environment={}},'DUN_LOW_LAVA',false)
             advance(.3);advance(.3);local count=#music
             for i=1,20 do g:ObserveManual({environment={}},'DUN_LOW_LAVA',false) end
-            assert(#music==count and b.CurrentState=='EXPLORATION')
+            assert(#music==count and b.CurrentState=='THEME_LAVA')
             g:ObserveManual({environment={invasionActive=true}},'DUN_LOW_LAVA',false)
             assert(b.CurrentState=='NODE_DANGER')
+        ''')
+
+    def test_home_family_preserves_position_and_inflight_fade(self):
+        self.h.lua.execute('''
+            b:ApplyState('COMBAT');b:ApplyState('HOME');advance(.1)
+            local generation,timer=b.Generation,b.TimerId
+            for _,screen in ipairs({'DIALOG','MANAGEMENT','SHOP','SOCIAL'}) do
+                b:ApplyState(screen)
+                assert(b.Generation==generation and b.TimerId==timer)
+            end
+            advance(.2);advance(.3)
+            speakerState.position=37
+            local count,stops=#music,speakerState.stops
+            for _,screen in ipairs({'DIALOG','MANAGEMENT','SHOP','SOCIAL','HOME'}) do b:ApplyState(screen) end
+            assert(#music==count and speakerState.stops==stops and speakerState.position==37)
+            assert(b.CurrentState=='HOME')
+        ''')
+
+    def test_offset_tracks_start_and_repeat_from_requested_position(self):
+        self.h.lua.execute('''
+            for state,offset in pairs({EXPLORATION=16,NODE_DANGER=5,THEME_RUINS=10}) do
+                b:ApplyState(state);advance(.3);advance(.3)
+                assert(speakerState.position==offset and not b.Speaker.Loop)
+                local count=#music
+                speakerState.playing=false
+                b:OnUpdate(.2)
+                assert(#music==count+1 and speakerState.position==offset)
+                b:OnVolumeSettingsChanged(0,1,true)
+                speakerState.playing=false;b:OnUpdate(.2)
+                assert(volume==0 and speakerState.position==offset)
+                b:OnVolumeSettingsChanged(1,1,true)
+            end
+        ''')
+
+    def test_loading_seek_cancellation_and_audition_use_same_offsets(self):
+        self.h.lua.execute('''
+            speakerState.loaded=false
+            b:ApplyState('EXPLORATION');b:OnUpdate(1)
+            assert(#music==1 and #speakerState.seeks==0 and volume==0)
+            b:OnVolumeSettingsChanged(.8,.5,true);assert(volume==0)
+            b:ApplyState('NODE_DANGER');advance(.3);advance(.3)
+            speakerState.loaded=true;b:OnUpdate(.1)
+            assert(#music==2 and speakerState.position==5)
+            assert(math.abs(volume-.22*.8*.5)<.0001)
+            b:BeginAudition();local count=#music
+            b:OnUpdate(1);assert(#music==count)
+            assert(b:PlayAudition(b.TracksByState.EXPLORATION[1].ruid,.2))
+            assert(speakerState.position==16)
+            b:StopAudition();b:OnUpdate(1);assert(not speakerState.playing)
+            b:EndAudition(false);b:OnEndPlay();b:OnUpdate(1)
+            assert(b.PlaybackRuid=='' and not speakerState.playing)
+        ''')
+
+    def test_invalid_offset_and_load_timeout_do_not_play_intro(self):
+        self.h.lua.execute('''
+            speakerState.duration=16
+            b:ApplyState('EXPLORATION');assert(#music==1 and b.PlaybackRuid=='' and volume==0)
+            speakerState.duration=200;speakerState.loaded=false
+            b:StartPlayback(b.TracksByState.EXPLORATION[1].ruid,.22,16)
+            b:OnUpdate(16);speakerState.loaded=true;b:OnUpdate(1)
+            assert(#music==2 and b.PlaybackRuid=='' and volume==0 and not speakerState.playing)
+        ''')
+
+    def test_bgm_recovers_when_clip_load_requires_a_play_request(self):
+        self.h.lua.execute('''
+            speakerState.loaded=false;speakerState.loadOnPlay=true
+            b:ApplyState('EXPLORATION')
+            assert(speakerState.plays==1 and speakerState.position==16)
+            assert(not b.PlaybackLoading and volume>0)
+            assert(#speakerState.seeks==1,'must not restart Play after seeking')
+            for i=1,10 do b:OnUpdate(.1) end
+            assert(speakerState.plays==1 and #speakerState.seeks==1)
+        ''')
+
+    def test_home_music_does_not_depend_on_ui_speaker_loading(self):
+        self.h.lua.execute('''
+            b.Speaker=nil;speakerState.loaded=false
+            b:ApplyState('HOME');assert(#music==1 and volume==.25)
+            b:OnVolumeSettingsChanged(.8,.5,true);assert(math.abs(volume-.1)<.0001)
+            b:ApplyState('DIALOG');b:ApplyState('MANAGEMENT');b:ApplyState('SHOP');b:ApplyState('SOCIAL')
+            assert(#music==1 and b.CurrentState=='HOME')
+            b:OnEndPlay();assert(volume==0)
+        ''')
+
+    def test_offset_waits_for_late_speaker_and_retries_after_timeout(self):
+        self.h.lua.execute('''
+            local source=b.Speaker;b.Speaker=nil
+            local entity=nil
+            _EntityService={GetEntityByPath=function(_,path)
+                assert(path=='/ui/CommonBackgroundUI/BGMSpeaker');return entity end}
+            b:ApplyState('EXPLORATION');b:OnUpdate(.1)
+            assert(#music==0 and b.PlaybackLoading)
+            entity={SoundComponent=source};b:OnUpdate(.1)
+            assert(#music==1 and speakerState.position==16 and volume>0)
+            b:StopPlayback();speakerState.loaded=false
+            b:ApplyState('EXPLORATION');advance(.3);advance(.3);b:OnUpdate(16)
+            assert(b.PlaybackRuid=='' and not speakerState.playing)
+            speakerState.loaded=true
+            b:ApplyState('EXPLORATION');advance(.3);advance(.3)
+            assert(b.PlaybackRuid~='' and speakerState.position==16 and volume>0)
+        ''')
+
+    def test_same_clip_with_different_offset_restarts_at_the_new_segment(self):
+        self.h.lua.execute('''
+            b.TracksByState.NODE_DANGER[1].ruid=b.TracksByState.EXPLORATION[1].ruid
+            b:ApplyState('EXPLORATION');assert(speakerState.position==16)
+            local count=#music
+            b:ApplyState('NODE_DANGER');advance(.3);advance(.3)
+            assert(#music==count+1 and speakerState.position==5)
+        ''')
+
+    def test_bgm_catalog_rejects_invalid_offsets(self):
+        self.h.lua.execute('''
+            local data=_DataService:GetTable('BGMTrackData')
+            local original=data.GetCell
+            for _,bad in ipairs({'-1','no-number',''}) do
+                data.GetCell=function(self,row,column)
+                    if column=='startSeconds' then return bad end
+                    return original(self,row,column)
+                end
+                assert(_UIPresentationFeatureCatalogLogic:BuildBGMTracks()==nil)
+            end
+            data.GetCell=original
+            local tracks=_UIPresentationFeatureCatalogLogic:BuildBGMTracks()
+            assert(tracks.EXPLORATION[1].startSeconds==16)
+            assert(tracks.NODE_DANGER[1].startSeconds==5)
+            assert(tracks.THEME_RUINS[1].startSeconds==10)
         ''')
 
     def test_four_dimensional_boss_tracks_and_generic_boss(self):
@@ -205,6 +352,35 @@ class GameAudio(unittest.TestCase):
             end
             g:BeginCombat({cues={{type='SPAWN',boss=true,monsterId='ordinary_boss'}}});assert(g.CombatMusic=='BOSS')
             g:EndCombat();assert(g.CombatMusic=='')
+        ''')
+
+    def test_expedition_selection_loading_then_all_five_themes(self):
+        self.h.load_class('IllustratedLoadingLogic', {'Cancel'})
+        self.h.lua.execute('''
+            local loading=_IllustratedLoadingLogic
+            loading.Root={};loading.StartupBlackout={};loading.StartupBlackoutCanvas={};loading.Canvas={}
+            _UIViewportLayoutLogic={StopLoadingLayout=function() end}
+            _UITransitionStatusLogic={SetBusy=function() end}
+            _ManualExplorationPresentationCatalogLogic.GetThemeForDungeon=function(_,id) return {themeId=id} end
+            for _,theme in ipairs({'FOREST','SNOW','LAVA','RUINS','CANYON'}) do
+                _UIScreenStateLogic.CurrentScreen='DUNGEON_EXPEDITION'
+                g:RefreshMusic();advance(.3);advance(.3)
+                assert(b.CurrentState=='EXPLORATION')
+                loading.Mode='MANUAL';loading.QueuedAction=''
+                _UIScreenStateLogic.CurrentScreen='MANUAL_DUNGEON'
+                g:ObserveManual({environment={}},theme,false)
+                assert(b.CurrentState=='EXPLORATION','theme must wait until overlay closes')
+                loading:Cancel('DONE');advance(.3);advance(.3)
+                assert(b.CurrentState=='THEME_'..theme)
+                local count=#music
+                g:SetActivity(true);g:SetActivity(false);g:ObserveManual({environment={}},theme,false)
+                assert(#music==count and b.CurrentState=='THEME_'..theme)
+            end
+            loading.Mode='AUTO';g:RefreshMusic();assert(b.CurrentState=='EXPLORATION')
+            _UIScreenStateLogic.CurrentScreen='AUTO_REPLAY'
+            g:ObserveManual({environment={}},'RUINS',false)
+            loading:Cancel('DONE');advance(.3);advance(.3)
+            assert(b.CurrentState=='THEME_RUINS' and speakerState.position==10)
         ''')
 
     def test_mute_during_fade_and_restore_use_live_music_bus(self):
@@ -267,12 +443,15 @@ class GameAudio(unittest.TestCase):
             g:OnResult(e);a:OnUpdate(.01);assert(lastId()==ruid('UI_CONFIRM'))
         ''')
 
-    def test_environment_stops_on_navigation_and_proc_phases_once(self):
+    def test_activity_has_music_without_environment_sfx_and_proc_phases_once(self):
         self.h.lua.execute('''
             _UIScreenStateLogic.CurrentScreen='MANUAL_DUNGEON';g.Theme='LAVA';g:SetActivity(true)
-            g:OnUpdate(8);assert(lastId()==ruid('LAVA_AMBIENT'))
-            local count=#played;_UIScreenStateLogic.CurrentScreen='HOME';g:OnUpdate(80);assert(#played==count)
-            assert(stopped[#stopped]==ruid('LAVA_AMBIENT'))
+            assert(g.NodeMusic=='THEME_LAVA' and #played==0)
+            advance(80);g:SetActivity(false);assert(#played==0 and g.NodeMusic=='THEME_LAVA')
+            for _,key in ipairs({'FOREST_AMBIENT','WIND_AMBIENT','LAVA_AMBIENT','NODE_PULSE','BOSS_WARNING'}) do
+                assert(_AutoBattlerAdoptionCatalogLogic:GetAudioCue(key)==nil)
+            end
+            local count=#played
             advance(10);g:ProcSound('p1','unique_v2_lightning_s1',false)
             g:ProcSound('p1','unique_v2_lightning_s1',true)
             assert(lastId()==ruid('SKILL_PROC:unique_v2_lightning_s1'))

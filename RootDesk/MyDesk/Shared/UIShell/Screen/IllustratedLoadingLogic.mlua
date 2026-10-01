@@ -183,6 +183,7 @@ script IllustratedLoadingLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Begin(string mode, string theme, string ticket)
+		-- Keep expedition selection music until the loading overlay finishes.
 		if self.Mode ~= "" then self:Cancel("SUPERSEDED") end
 		self:CoverInitialLayout()
 		_UIViewportLayoutLogic:RefreshLayout()
@@ -190,6 +191,7 @@ script IllustratedLoadingLogic extends Logic
 		local generation = self.Generation
 		self.BlackoutReached = false
 		self.Mode = mode
+		if mode == "MANUAL" or mode == "AUTO" then _GameAudioPresentationLogic:RefreshMusic() end
 		self.Ticket = ticket
 		self.Theme = self:NormalizeTheme(theme)
 		if mode == "STARTUP" then
@@ -448,7 +450,9 @@ script IllustratedLoadingLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Cancel(string reason)
+		-- Release the loading overlay and restore the destination screen's music.
 		if self.Mode == "" then return end
+		local expeditionLoading = self.Mode == "MANUAL" or self.Mode == "AUTO"
 		local recoveryAction = (reason == "TIMEOUT" or reason == "ASSET_FAILED") and self.QueuedAction or ""
 		local recoveryPayload = self.QueuedPayload
 		log("DE-LOADING END mode=" .. self.Mode .. " reason=" .. reason)
@@ -463,6 +467,9 @@ script IllustratedLoadingLogic extends Logic
 		self.Canvas.BlocksRaycasts = false
 		_UITransitionStatusLogic:SetBusy("ILLUSTRATED", false)
 		if recoveryAction ~= "" then _UIScreenStateLogic:Navigate(recoveryAction, recoveryPayload) end
+		if expeditionLoading and reason ~= "SESSION_END" and reason ~= "SUPERSEDED" then
+			_GameAudioPresentationLogic:RefreshMusic()
+		end
 	end
 
 	@ExecSpace("ClientOnly")

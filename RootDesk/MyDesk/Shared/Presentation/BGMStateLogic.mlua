@@ -27,6 +27,13 @@ script BGMStateLogic extends Logic
 	property boolean AuditionActive = false
 	property string AuditionRuid = ""
 	property number AuditionVolume = 0
+	property SoundComponent Speaker = "b0af0130-cfcf-4b09-9ed5-7087902249fe"
+	property string PlaybackRuid = ""
+	property number PlaybackStartSeconds = 0
+	property number PlaybackVolume = 0
+	property number PlaybackAge = 0
+	property boolean PlaybackLoading = false
+	property boolean PlaybackRequested = false
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -144,18 +151,20 @@ script BGMStateLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ApplyState(string stateKey)
 		-- Cross-fades to one catalog track while preserving live bus-volume changes.
+		if stateKey == "MANAGEMENT" or stateKey == "DIALOG" or stateKey == "SHOP" or stateKey == "SOCIAL" then stateKey = "HOME" end
 		if self.AuditionActive then return end
-		if not self.Ready or stateKey == "" or stateKey == self.CurrentState then return end
+		if not self.Ready or stateKey == "" then return end
+		if stateKey == self.CurrentState and (self.PlaybackRuid ~= "" or self.TimerId > 0) then return end
 		local selected = self:SelectTrack(stateKey)
 		if selected == nil then return end
 		self.Generation += 1
 		local generation = self.Generation
 		if self.TimerId > 0 then _TimerService:ClearTimer(self.TimerId) self.TimerId = 0 end
-		if selected.ruid == self.CurrentRuid then
+		if self.PlaybackRuid ~= "" and selected.ruid == self.CurrentRuid and (selected.startSeconds or 0) == self.PlaybackStartSeconds then
 			self.CurrentState = stateKey
 			self.CurrentBaseVolume = selected.volume
 			self.FadeOutputVolume = self:OutputVolume(selected.volume)
-			_SoundService:SetBGMVolume(self.FadeOutputVolume)
+			self:SetPlaybackVolume(self.FadeOutputVolume)
 			return
 		end
 		local fadeSeconds = _UIPresentationRuleCatalogLogic:GetNumber("BGM_FADE_SECONDS")
@@ -169,7 +178,7 @@ script BGMStateLogic extends Logic
 			self.CurrentRuid = selected.ruid
 			self.CurrentBaseVolume = selected.volume
 			self.FadeOutputVolume = self:OutputVolume(selected.volume)
-			_SoundService:PlayBGM(selected.ruid, self.FadeOutputVolume)
+			self:StartPlayback(selected.ruid, self.FadeOutputVolume, selected.startSeconds or 0)
 			log("DE-AUDIO BGM_STATE state=" .. stateKey .. " track=" .. selected.trackId)
 			return
 		end
@@ -186,20 +195,20 @@ script BGMStateLogic extends Logic
 			if not switched then
 				local ratio = math.min(1, elapsed / half)
 				self.FadeOutputVolume = math.min(previousOutputVolume,self:OutputVolume(previousBaseVolume)) * (1 - ratio)
-				_SoundService:SetBGMVolume(self.FadeOutputVolume)
+				self:SetPlaybackVolume(self.FadeOutputVolume)
 				if elapsed >= half then
 					switched = true
 					self.CurrentRuid = selected.ruid
 					self.CurrentBaseVolume = selected.volume
-					_SoundService:PlayBGM(selected.ruid, 0)
+					self:StartPlayback(selected.ruid, 0, selected.startSeconds or 0)
 				end
 			else
 				local ratio = math.min(1, (elapsed - half) / half)
 				self.FadeOutputVolume = self:OutputVolume(self.CurrentBaseVolume) * ratio
-				_SoundService:SetBGMVolume(self.FadeOutputVolume)
+				self:SetPlaybackVolume(self.FadeOutputVolume)
 				if elapsed >= fadeSeconds then
 					self.FadeOutputVolume = self:OutputVolume(self.CurrentBaseVolume)
-					_SoundService:SetBGMVolume(self.FadeOutputVolume)
+					self:SetPlaybackVolume(self.FadeOutputVolume)
 					self.TimerId = 0
 					_TimerService:ClearTimer(timerId)
 					log("DE-AUDIO BGM_STATE state=" .. stateKey .. " track=" .. selected.trackId)
@@ -216,12 +225,12 @@ script BGMStateLogic extends Logic
 		self.BGMVolume = math.max(0, math.min(1, bgmVolume))
 		self.SettingsReady = ready == true
 		if self.AuditionActive then
-			if self.AuditionRuid ~= "" then _SoundService:SetBGMVolume(self:OutputVolume(self.AuditionVolume)) end
+			if self.AuditionRuid ~= "" then self:SetPlaybackVolume(self:OutputVolume(self.AuditionVolume)) end
 			return
 		end
 		if self.CurrentRuid ~= "" then
 			self.FadeOutputVolume = self:OutputVolume(self.CurrentBaseVolume)
-			_SoundService:SetBGMVolume(self.FadeOutputVolume)
+			self:SetPlaybackVolume(self.FadeOutputVolume)
 		end
 		if self.SettingsReady and self.Ready and self.PendingState ~= "" then
 			local pending = self.PendingState
@@ -244,7 +253,7 @@ script BGMStateLogic extends Logic
 		self.AuditionActive = true
 		self.Generation += 1
 		if self.TimerId > 0 then _TimerService:ClearTimer(self.TimerId) self.TimerId = 0 end
-		_SoundService:StopBGM(true)
+		self:StopPlayback()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -252,7 +261,13 @@ script BGMStateLogic extends Logic
 		-- Plays the selected preview on the existing music bus.
 		if not self.AuditionActive or not self.SettingsReady or string.len(ruid) ~= 32 then return false end
 		self.AuditionRuid, self.AuditionVolume = ruid, volume
-		_SoundService:PlayBGM(ruid, self:OutputVolume(volume))
+		local startSeconds = 0
+		for _, tracks in pairs(self.TracksByState or {}) do
+			for _, track in ipairs(tracks) do
+				if track.ruid == ruid then startSeconds = track.startSeconds or 0 end
+			end
+		end
+		self:StartPlayback(ruid, self:OutputVolume(volume), startSeconds)
 		return true
 	end
 
@@ -260,7 +275,7 @@ script BGMStateLogic extends Logic
 	method void StopAudition()
 		-- Stops the preview while keeping navigation music suspended.
 		if not self.AuditionActive then return end
-		_SoundService:StopBGM(true)
+		self:StopPlayback()
 		self.AuditionRuid = ""
 	end
 
@@ -269,7 +284,7 @@ script BGMStateLogic extends Logic
 		-- Applies the preview slider through the live master and BGM settings.
 		if not self.AuditionActive or self.AuditionRuid == "" then return end
 		self.AuditionVolume = math.max(0, math.min(1, volume))
-		_SoundService:SetBGMVolume(self:OutputVolume(self.AuditionVolume))
+		self:SetPlaybackVolume(self:OutputVolume(self.AuditionVolume))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -290,7 +305,105 @@ script BGMStateLogic extends Logic
 		-- Stops the current BGM and releases its fade timer at session shutdown.
 		if self.TimerId > 0 then _TimerService:ClearTimer(self.TimerId) end
 		self.TimerId = 0
-		_SoundService:StopBGM(true)
+		self:StopPlayback()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StartPlayback(string ruid, number volume, number startSeconds)
+		-- Ordinary music uses the native BGM service; offset tracks use a seekable local source.
+		self:StopPlayback()
+		self.PlaybackRuid = ruid
+		self.PlaybackStartSeconds = startSeconds
+		self.PlaybackVolume = volume
+		self.PlaybackAge = 0
+		if startSeconds == 0 then
+			_SoundService:PlayBGM(ruid, volume)
+			log("DE-AUDIO BGM_PLAY_REQUEST backend=service ruid=" .. ruid)
+			return
+		end
+		self.PlaybackLoading = true
+		self:OnUpdate(0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetPlaybackVolume(number volume)
+		-- Keeps an unseeked clip silent, including during fade and settings changes.
+		self.PlaybackVolume = volume
+		if self.PlaybackRuid == "" then return end
+		if self.PlaybackStartSeconds == 0 then
+			_SoundService:SetBGMVolume(volume)
+		elseif isvalid(self.Speaker) then
+			self.Speaker.Volume = self.PlaybackLoading and 0 or volume
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StopPlayback()
+		-- Cancels loading and segment repeats before stopping the native BGM source.
+		if self.PlaybackRuid ~= "" and self.PlaybackStartSeconds == 0 then _SoundService:StopBGM(true) end
+		self.PlaybackRuid = ""
+		self.PlaybackLoading = false
+		self.PlaybackRequested = false
+		self.PlaybackAge = 0
+		if isvalid(self.Speaker) then self.Speaker:Stop() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Starts a muted local source before waiting for its clip; handles late UI binding and segment repeats.
+		if self.PlaybackRuid == "" or self.PlaybackStartSeconds == 0 then return end
+		self.PlaybackAge += delta
+		if self.PlaybackLoading then
+			if self.PlaybackAge > 15 then
+				log_error("DE-AUDIO BGM_LOAD_TIMEOUT ruid=" .. self.PlaybackRuid)
+				self:StopPlayback()
+				return
+			end
+			if not isvalid(self.Speaker) then
+				local entity = _EntityService:GetEntityByPath("/ui/CommonBackgroundUI/BGMSpeaker")
+				if not isvalid(entity) then return end
+				self.Speaker = entity.SoundComponent
+			end
+			if not isvalid(self.Speaker) then return end
+			if not self.PlaybackRequested then
+				self.Speaker.Bgm = false
+				self.Speaker.PlayOnEnable = false
+				self.Speaker.KeepBGM = false
+				self.Speaker.Loop = false
+				self.Speaker.Mute = false
+				self.Speaker.SetCameraAsListener = false
+				self.Speaker.Volume = 0
+				self.Speaker.Enable = true
+				self.Speaker.AudioClipRUID = self.PlaybackRuid
+				self.PlaybackRequested = true
+				self.Speaker:Play()
+			end
+			if not self.Speaker:IsAudioClipLoaded() or not self.Speaker:IsPlaying() then return end
+			local duration = self.Speaker:GetTotalTime()
+			if duration <= 0 then return end
+			if duration <= self.PlaybackStartSeconds then
+				log_error("DE-AUDIO BGM_OFFSET_INVALID ruid=" .. self.PlaybackRuid)
+				self:StopPlayback()
+				return
+			end
+			self:PlayLoadedSegment()
+			log("DE-AUDIO BGM_PLAYING ruid=" .. self.PlaybackRuid .. " start=" .. tostring(self.PlaybackStartSeconds))
+		elseif isvalid(self.Speaker) and self.PlaybackAge > 0.1 and not self.Speaker:IsPlaying() then
+			self.PlaybackLoading = true
+			self.PlaybackRequested = false
+			self.PlaybackAge = 0
+			self:OnUpdate(0)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlayLoadedSegment()
+		-- The source is already playing muted; seek once after load without issuing another asynchronous Play.
+		self.Speaker.Volume = 0
+		self.Speaker:SetTimePosition(self.PlaybackStartSeconds)
+		self.PlaybackLoading = false
+		self.PlaybackAge = 0
+		self.Speaker.Volume = self.PlaybackVolume
 	end
 
 end

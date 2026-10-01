@@ -582,7 +582,7 @@ Stage3 live 작업도 R1 탐험 진입 팝업의 CancelAuto 요청으로 종료�
 
 마이그레이션은 `원본 도메인·참조 읽기 → 별도 키 복사 → 원문 재조회 검증 → manifest 완료 → 검증된 계정 transaction` 순서다. 단계 실패는 계정 쓰기를 막는다. 복구 후보 생성은 즉시 재저장을 뜻하지 않으며 결제·공유 거래·우편과 대조한 복구 계획이 필요하다.
 
-부상 전이(v3): 정상 → 패배 추첨 NONE/LIGHT/HEAVY, LIGHT → 패배 시 HEAVY, 패배 직전 HEAVY → 강제 리타이어. 던전 종료 정산에서 LIGHT → NONE. 중상 치료는 무료 RUNNING → 현실 시간 경과 READY → 수령 CLAIMED/NONE 또는 메소 즉시완료 CLAIMED/NONE. 은퇴 시작은 예약 은퇴 인원을 제외하고 3명 초과일 때만 허용하며, 은퇴 수령·방출의 실제 제거 시점에도 최소 3명을 검증한다.
+부상 전이(v3): 정상 → 패배 추첨 NONE/LIGHT/HEAVY, LIGHT → 패배 시 HEAVY, 패배 직전 HEAVY → 강제 리타이어. 던전 종료 정산에서 LIGHT → NONE. 수동 탐험 포기·취소·접속 종료는 이미 확정된 부상을 Characters에 먼저 반영한 뒤 ACTIVE → NONE으로 정리하며 HEAVY는 유지한다(PRACTICE 제외). 중상 치료는 무료 RUNNING → 현실 시간 경과 READY → 수령 CLAIMED/NONE 또는 메소 즉시완료 CLAIMED/NONE. 은퇴 시작은 예약 은퇴 인원을 제외하고 3명 초과일 때만 허용하며, 은퇴 수령·방출의 실제 제거 시점에도 최소 3명을 검증한다.
 
 ### 진단 상세·경제 증거 연결 (2026-09-20)
 

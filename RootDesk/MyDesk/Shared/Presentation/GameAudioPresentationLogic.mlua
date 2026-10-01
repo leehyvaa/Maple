@@ -1,12 +1,9 @@
 @Logic
 script GameAudioPresentationLogic extends Logic
 	property string CombatMusic = ""
-	property string NodeMusic = "EXPLORATION"
+	property string NodeMusic = "THEME_FOREST"
 	property boolean NodeDanger = false
 	property string Theme = "FOREST"
-	property string Ambient = ""
-	property number AmbientAge = 0
-	property boolean AmbientPlaying = false
 	property table Seen = {}
 	property table SeenOrder = {}
 	property table ResultSeen = {}
@@ -59,6 +56,8 @@ script GameAudioPresentationLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string ResolveMusic(string base, string screen)
 		-- Refine the screen music state using its active encounter or expedition.
+		local loading = _IllustratedLoadingLogic.Mode
+		if loading == "MANUAL" or loading == "AUTO" then return "EXPLORATION" end
 		if screen=="NODE" or base=="COMBAT" then return self.CombatMusic~="" and self.CombatMusic or base end
 		if screen=="MANUAL_DUNGEON" or screen=="AUTO_REPLAY" then return self.NodeMusic end
 		return base
@@ -86,29 +85,9 @@ script GameAudioPresentationLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SetActivity(boolean active)
-		-- Switch activity ambience while retaining the node danger state.
-		self.NodeMusic=active and ("THEME_"..self.Theme) or (self.NodeDanger and "NODE_DANGER" or "EXPLORATION")
-		local previous=self.Ambient
-		self.Ambient=active and (self.Theme=="FOREST" and "FOREST_AMBIENT" or self.Theme=="LAVA" and "LAVA_AMBIENT"
-			or (self.Theme=="SNOW" or self.Theme=="CANYON") and "WIND_AMBIENT" or "") or ""
-		if previous~=self.Ambient then
-			_AudioCueLogic:StopGroups({AMBIENT=true})
-			self.AmbientPlaying=false
-			self.AmbientAge=0
-		end
+		-- Switch activity music while retaining the node danger state.
+		self.NodeMusic=(not active and self.NodeDanger) and "NODE_DANGER" or ("THEME_"..self.Theme)
 		self:RefreshMusic()
-	end
-
-	@ExecSpace("ClientOnly")
-	method void OnUpdate(number delta)
-		-- Advance only presentation audio owned by the current visible scene.
-		local screen=_UIScreenStateLogic.CurrentScreen
-		if (screen~="MANUAL_DUNGEON" and screen~="AUTO_REPLAY") or self.Ambient=="" then
-			if self.AmbientPlaying then _AudioCueLogic:StopGroups({AMBIENT=true}) self.AmbientPlaying=false end
-			self.AmbientAge=0 return
-		end
-		self.AmbientAge+=delta
-		if self.AmbientAge>=8 then self.AmbientAge=0 self.AmbientPlaying=_AudioCueLogic:Play(self.Ambient) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -230,8 +209,8 @@ script GameAudioPresentationLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Release this logic’s session audio and bounded event caches.
-		self:EndCombat() _AudioCueLogic:StopGroups({AMBIENT=true,NODE=true})
-		self.Ambient="" self.AmbientPlaying=false self.ResultSeen={} self.ResultOrder={}
+		self:EndCombat()
+		self.ResultSeen={} self.ResultOrder={}
 		self.ManualCommands={} self.ManualOrder={}
 	end
 end

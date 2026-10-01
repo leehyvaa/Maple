@@ -82,7 +82,7 @@ class SoundShowcase(unittest.TestCase):
             _PresentationAssetCatalogLogic={GetSkillDisplayName=function(_,id) return id end,
                 EnsureLoaded=function() return false end}
             local entries=_SoundShowcaseCatalogLogic:Build()
-            local allowed={UI=true,COMBAT=true,MAGIC=true,STATUS=true,REWARD=true,AMBIENT=true}
+            local allowed={UI=true,COMBAT=true,MAGIC=true,STATUS=true,REWARD=true}
             local counts={};local n=0;local skills=0
             for _,entry in ipairs(entries) do
                 assert(entry.source~='' and entry.source~=nil)
@@ -94,7 +94,10 @@ class SoundShowcase(unittest.TestCase):
                     skills=skills+1
                 end
             end
-            assert(n==35 and skills==603)
+            assert(n==30 and skills==603)
+            for _,filter in ipairs(_SoundShowcaseCatalogLogic:Filters('COMMON')) do
+                assert(filter.key~='AMBIENT')
+            end
             for key in pairs(allowed) do assert(counts[key]>0) end
         ''')
 

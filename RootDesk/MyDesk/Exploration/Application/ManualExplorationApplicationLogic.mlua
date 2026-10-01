@@ -221,6 +221,7 @@ script ManualExplorationApplicationLogic extends Logic
 					if not work.ok then return self:Failure(work.code, "", expectedVersion) end
 					local abandoned = runState:PrepareEphemeralAbandon(player.ProfileCode, runId, expectedVersion, clientActionId)
 					if not abandoned.ok then _PersistenceUnitOfWorkLogic:Rollback(work); return self:Result(abandoned) end
+					local injuryCount = _SettlementRewardSupportLogic:SupportApplyAbandonedCombatInjuries(previous.run, characters)
 					characters:ClearRunLock(runId)
 					local committed = _PersistenceUnitOfWorkLogic:Commit(work, { reason = "EPHEMERAL_ABANDON", forceSave = false })
 					if not committed.ok then
@@ -229,7 +230,7 @@ script ManualExplorationApplicationLogic extends Logic
 						return self:Result(abandoned)
 					end
 					runState:FinalizeEphemeralAbandon(runId)
-					log("DE-EPHEMERAL MANUAL_ABANDON_COMMITTED run=" .. runId .. " refund=false")
+					log("DE-EPHEMERAL MANUAL_ABANDON_COMMITTED run=" .. runId .. " refund=false injuries=" .. tostring(injuryCount))
 					return self:Result(abandoned)
 				end
 				local identityRepair = runState:ReconcileMemberIdentities(characters)

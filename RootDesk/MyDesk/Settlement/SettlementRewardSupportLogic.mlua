@@ -93,6 +93,25 @@ script SettlementRewardSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method integer SupportApplyAbandonedCombatInjuries(table run, CharacterDataComponent characters)
+		-- Only carry already-resolved combat injuries across abandonment; never roll injuries or rewards.
+		if run == nil or run.rewardMode == "PRACTICE" or (run.runId or "") == "" then return 0 end
+		local data = characters:CreateWorkingCopy()
+		_CharacterPersistencePolicyLogic:NormalizeOperationLedger(data)
+		local operationId = "abandon:" .. run.runId .. ":injuries"
+		if _CharacterPersistencePolicyLogic:HasOperation(data, operationId) then return 0 end
+		-- The caller's unit of work can roll back persisted domains. Keep the RAM injury flags untouched
+		-- until it commits and releases the runtime, so failed saves can safely retry.
+		local detachedRun = _MasterDataValueLogic:CopyJsonSafe(run)
+		local count = self:SupportApplyResolvedCombatInjuries(detachedRun, data, { reportFacts = {} })
+		if count == 0 then return 0 end
+		_CharacterPersistencePolicyLogic:MarkOperation(data, operationId)
+		data.dataVersion += 1
+		characters:ReplaceData(data)
+		return count
+	end
+
+	@ExecSpace("ServerOnly")
 	method void SupportApplyInjuries(table run, table settlement, CharacterDataComponent characters)
 		-- Resolves each deployed character independently from cause, VIT resistance, and deterministic rolls.
 		-- Typed rather than `any` so the audit gate sees the `.PayloadJson` writes below; the whole
