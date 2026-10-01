@@ -408,7 +408,7 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 
 상태 행 조회/순회는 `CombatStatusLogic.Get`·`Bucket`을 사용한다. `RegisterTarget`은 스택 추가·수확·둔화·종류 조회 시 수신자만 갱신하며 다른 대상의 상태 인덱스를 교체하지 않는다. 시간 경과·이동·시전자 사망 때는 전체 갱신으로 만료 및 장판 출입을 반영한다. 고유 시전 선택/조건 → 마나 지불 → 시전 효과 → 행동 후 훅 → RECOVERY 순서는 등록 함수로 나누어도 유지한다. 효과 필드 검증은 전투 진입 전 Catalog 단계에서 실행한다. 종류별 허용 필드 및 활성화 조건을 반영한 중첩/발동/용량 관계도 같은 스키마로 거절한다. PASSIVE 단계의 미발동 수확 값은 활성 단계의 조건으로 검사하지 않는다.
 
-냉기 빙결의 종료 전이는 `sourceId`·`sourceSkillId`·`statusInstanceId`가 모두 일치할 때만 상태 행을 제거한다. 동일 시전자의 다른 냉기 스킬이 적용한 기절 또는 일반 기절로 교체되었으면 이전 스킬의 빙결 파괴/사망 정리는 그 행을 유지한다. 고유 초기화·방어·사망·다음 처리 시각은 `UniqueSkillLifecycleLogic`, 공격 시작/온힛·DOT/낙인·장판 종료는 각 등록 훅으로 전이하며 기존 순서를 보존한다. 장착 인스턴스 순회는 `ForState`의 `state`·`skill`을 명시 전달한다. 중첩 호출·훅 오류가 발생해도 캐릭터의 native `evolution`·`resolvingSkill` 참조를 복원할 필요가 없도록 임시 교체를 제거했다. 예약/주기 피해는 `CaptureDeferred`/`ForDeferred`로 공통 실행 정보를 생성·복원하며 실제 시전자 수치를 교체하지 않는다. 몬스터 예약 큐도 같은 `CaptureDeferredMetadata`/`BuildDeferredContext`를 사용해 재예약 시 원본 태그·행동 ID를 이어받는다. 메타데이터 없는 기존 큐는 빈 태그를 사용하며 기존 root는 보존한다. `CaptureOffense`와 계산 투영은 같은 `OffenseFields` 목록을 사용한다. 행동·예약·DOT·장판·연결·오라·낙인은 `CaptureSkillMetadata`로 원본 ID·태그를 소유하고 파생 피해의 `originSkill`에 전달한다. 다음 행동으로 태그가 바뀌어도 기존 효과의 성격 판정은 바뀌지 않으며 화상 전파도 기존 화상의 태그를 유지한다. 첫 타격 보너스 소비·방어 훅·피해/보호막 기여도는 실제 객체에 기록한다. 생성 단계는 검증 스키마의 필드/조건/비교 참조와 종류별 목록 모순을 먼저 검사한다. 처리 도중 오류가 난 스킬의 이미 소비한 MP·부분 효과를 롤백한다는 의미는 아니다.
+냉기 빙결의 종료 전이는 `sourceId`·`sourceSkillId`·`statusInstanceId`가 모두 일치할 때만 상태 행을 제거한다. 동일 시전자의 다른 냉기 스킬이 적용한 기절 또는 일반 기절로 교체되었으면 이전 스킬의 빙결 파괴/사망 정리는 그 행을 유지한다. 고유 초기화·방어·사망·다음 처리 시각은 `UniqueSkillLifecycleLogic`, 공격 시작/온힛·DOT/낙인·장판 종료는 각 등록 훅으로 전이하며 기존 순서를 보존한다. 장착 인스턴스 순회는 `ForState`의 `state`·`skill`을 명시 전달한다. 중첩 호출·훅 오류가 발생해도 캐릭터의 native `evolution`·`resolvingSkill` 참조를 복원할 필요가 없도록 임시 교체를 제거했다. 예약/주기 피해는 `CaptureDeferred`/`ForDeferred`로 공통 실행 정보를 생성·복원하며 실제 시전자 수치를 교체하지 않는다. 몬스터 예약 큐도 같은 `CaptureDeferredMetadata`/`BuildDeferredContext`를 사용해 재예약 시 원본 태그·행동 ID를 이어받는다. 메타데이터 없는 기존 큐는 빈 태그를 사용하며 기존 root는 보존한다. 투사체는 발사 시 행동·착탄 효과를 복사하고 착탄 전 큐를 소비한다. `LandProjectile`에서 명시적인 `actionSkill`이 피해·평타·마나·온힛·반사·연출 판정을 연결하며 현재 `resolvingSkill`은 교체하지 않는다. 착탄 오류는 로그 후 전파하고 실패 투사체는 재시도하지 않으며 미래 투사체는 유지한다. 부분 적용된 피해의 롤백을 뜻하지 않는다. `RunQueuedItem`의 실패 전이는 고유 이벤트/몬스터 예약 작업의 현재 시도를 소비하고 미시도 꼬리·미래 항목·새 자식 작업을 유지한 뒤 오류를 전파한다. 고유 지속 장판은 피해 전에 `nextTick`을 진행하며 오류 후 남은 수명은 유지하고 최종 피해 틱은 소비한다. 구형 `ExecuteDamage`도 명시 `actionSkill`을 사용한다. `CaptureOffense`와 계산 투영은 같은 `OffenseFields` 목록을 사용한다. 행동·예약·DOT·장판·연결·오라·낙인은 `CaptureSkillMetadata`로 원본 ID·태그를 소유하고 파생 피해의 `originSkill`에 전달한다. 다음 행동으로 태그가 바뀌어도 기존 효과의 성격 판정은 바뀌지 않으며 화상 전파도 기존 화상의 태그를 유지한다. 첫 타격 보너스 소비·방어 훅·피해/보호막 기여도는 실제 객체에 기록한다. 생성 단계는 검증 스키마의 필드/조건/비교 참조와 종류별 목록 모순을 먼저 검사한다. 처리 도중 오류가 난 스킬의 이미 소비한 MP·부분 효과를 롤백한다는 의미는 아니다.
 
 `HeadlessCombatActionLogic`의 기절·선딜·피해 해결·회복·쿨타임은 유지합니다. 적이 자신의 `rangeCells` 밖에 있으면 PARTY와 MONSTER 모두 `PlacementCombatGridLogic.Approach`로 빈 칸을 한 칸씩 이동합니다. 사거리 안에 도달하면 멈추며 자동 후퇴는 하지 않습니다. 수동 몬스터 전투는 입장 → `PREPARING`(대원을 드래그해 왼쪽 28칸에 배치, 점유 칸은 자리 교환) → `START_COMBAT`(최종 배치 검증 및 서버 계산) → 리플레이 순서입니다. 준비 상태에서는 전투 계산·재생 타이머를 시작하지 않습니다. 드래그는 단일 TouchId를 잡고 놓을 때만 배치를 확정하며, 영역 밖은 복귀합니다. 드래그 중에는 시작 요청을 막고 짧은 탭만 스킬 조회로 연결합니다. 화면 이탈·재생 시작은 잡기와 착지 표시를 정리합니다. 클라이언트 `StartPending` 또는 `PlacementCombatPresenterLogic.Active` 동안 재배치를 잠그며 END에서 기존 결과 전환을 예약하고 Release/OnEndPlay에서 표시 타이머를 전부 해제합니다. 전투 동작은 `motionKind`(ATTACK/SKILL)로 보호하고 `pendingMotion` 하나를 스킬 우선으로 예약합니다. 엔진 종료 신호 또는 신호 누락 복구 제한에 도달하면 예약 동작으로 전환하며, 예약이 없으면 현재 이동·대기로 복귀합니다. 사망·Stop/OnEndPlay에서는 예약 동작과 아바타·몬스터 재생 이벤트 연결도 해제합니다.
 
@@ -586,6 +586,10 @@ Stage3 live 작업도 R1 탐험 진입 팝업의 CancelAuto 요청으로 종료�
 카드 레벨은 가상화 셀 갱신 시 현재 장비 DTO로 갱신한다. 레벨 배지·정렬·툴팁 변경은 표시 상태이며 아이템 소유권이나 저장 구조를 변경하지 않는다.
 
 
+### 대원 능력 별의 표시 상태
+
+대원 관리·출전 선택·이적시장·영입 결과의 `AbilityRating`은 현재능력과 잠재력이 있는 대상 선택 시 표시하고, 빈 대상·불완전 데이터·영입 로딩 중에는 숨긴다. 대상 변경과 recycler 재바인딩은 다섯 별의 `Current`·`Potential` 채움 및 활성 여부를 모두 다시 설정한다. 별 1개=20의 공통 0~100 척도에서 1단위로 연속 채우며 금색=현재능력, 밝은 윤곽=잠재력, 짙은 실루엣 채움=잠재력 밖의 구간이다. `Unavailable`은 오른쪽 채움으로 잠재력 경계와 정확히 맞물리고, `Potential`의 회청색 윤곽은 밝은 배경에서도 구분된다. 잠재력 90이면 마지막 별의 오른쪽 반쪽만 어두운 실루엣이다. 별은 새로운 게임 상태나 입력 동작을 만들지 않으며 기존 상세 숫자와 승급차수 문구를 유지한다.
+
 ### 정비 갤러리·대원 상세 (2026-09-15)
 
 | 현재 상태 | 입력 | 처리 | 결과 |
@@ -648,7 +652,7 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 ### 2026-09-20 결산 문의 근거 연결
 
-`ExplorationSettlementApplicationLogic.RecordClaimEvidence`는 기존 RunHistory 행에 최초 수령 요청 ID와
+`ExplorationSettlementServiceLogic.RecordClaimEvidence`는 기존 RunHistory 행에 최초 수령 요청 ID와
 `claimEvidenceVersion=1`/`claimState=COMPLETE`를 보상과 동일 UoW로 저장한다. 실패 시 함께 복원되며 중복 요청은 갱신하지 않는다.
 신규 이력은 실행에 존재하는 시드·던전·규칙/콘텐츠/밸런스 버전과 자동 탐험 아카이브 참조/만료 시각도 보관한다.
 모두 선택 필드이며 schemaVersion·코덱 ID·보관 한도를 변경하지 않는다. 과거 이력의 누락값을 추정하지 않는다.
@@ -772,3 +776,12 @@ SUPPORT_INBOX의 문의 선택 → 선택 ID/구매 ID 입력 → CASE 생성 �
 SKILL_LOADOUT_POPUP의 최신 조회에서 대원이 사라지거나 snapshot 해석이 실패하면 이전 대원·슬롯·후보·선택·확인을 제거한 읽기 불가 상태로 전환한다. snapshot 미수용 응답에는 저장 완료/환급 표시를 하지 않는다. VERSION_CONFLICT 재조회 대기는 RPC 전에 적용 비활성 상태를 표시한다.
 
 아이템 등급 표시는 서버 게임 상태를 바꾸지 않습니다. 셀 표시·재사용 시 `아이템 ID/장비 레벨 → 공통 등급 → 슬롯·그리드 자식 GradeFrame 표시·그라데이션 갱신`, 빈 셀 시 `GradeFrame 숨김`을 수행합니다. 여러 아이템의 그리드 셀만 대상이며 상점 전체·상세·툴팁·확인·드래그·드롭에는 테두리를 생성하지 않습니다. 우편 첨부는 알려진 아이템만 표시하고 화폐·미확인 ID는 숨깁니다. 테두리는 입력을 받지 않습니다.
+
+
+### 최초 로딩 배치 확정 경계
+
+| 상태 | 입력/조건 | 처리 | 다음 상태 |
+|---|---|---|---|
+| 최초 로딩 | 자산·계정 콘텐츠·UI warmup·전환 완료 및 viewport settle 완료 | FreezeSessionLayout으로 최초 기기 수치·화면별 배율·본부 버튼 배치 확정 후 reveal | 배치 고정 |
+| 배치 고정 | 정비/상점에서 OPEN_PRODUCT_HOME 또는 홈 방문 복원 | 기존 소유권 전환만 실행; 본부 글꼴·아이콘·크기 재계산 생략 | 배치 고정 |
+| 배치 고정 | 새 게임 세션 시작 | OnBeginPlay에서 확정 상태 초기화; 최초 로딩에서 다시 계산 | 최초 로딩 |

@@ -4,13 +4,27 @@
 
 ### UI 둘러보기 코드 리뷰 수정 상태
 
-발견한 4건을 수정했다. PreviewHost는 UIScale·Scale 모두 0.78로 저장하고 Open에서 실행 축척을 재적용한다. Maker 저장 후 UIBuilder로 다시 읽은 두 값도 0.78이다. 기준 1920×1080 미리보기 영역은 y=-357.2..485.2이며 도구막대 상단 y=-362와 겹치지 않는다.
+현재 목록은 35개 그룹·143개 상태다. 최근 UI 변경으로 낡은 카탈로그를 재생성했고, 교관·빈 대원 목록에 일반 대원 콘텐츠가 함께 표시되는 문제와 스카우트 뒤에 치료소가 남는 문제를 수정했다. 스카우트 영입 연출도 ScoutFocusPanel을 배경으로 사용한다. 상태를 돌아오면 authored 활성 상태부터 다시 복원한다. 누락됐던 UI_TOUR BGM 경로는 HOME으로 등록했다. 기존 축척 보존·예시 내용·동적 스크립트 제거·목록 중첩 방지·단일 자식 화면 포함·중간 컨테이너 표시·실패 재시도 처리도 유지한다.
 
-예시 내용을 모두 채운 뒤 셀을 복제해 실제 작성 메서드 회귀에서 갤러리 예시 카드의 Name/Level이 탐험가 루나/Lv. 40으로 유지됨을 확인했다. 프로젝트 전체 Component 목록으로 경로와 무관하게 복제 트리의 스크립트를 제거하며, 런타임 페이지네이션 셀의 UIPaginationItem 제거와 원본 컴포넌트 보존을 검사했다. LoadGroup은 모든 구성이 끝난 뒤 GroupKey를 확정하고 실패 시 부분 복제·캐시를 비운다. 예시 구성 실패 뒤 같은 그룹의 다음 방문에서 재구성과 정상 표시가 이루어지는 회귀도 통과했다.
+추가 리뷰에서 본부 리그의 열 템플릿을 독립 격자로 배치해 겹치는 문제와, 원본의 현재 자식 활성 상태가 예시 셀에 남는 문제를 재현·수정했다. 리그 표는 원본 열 좌표·피벗과 54픽셀 행 간격을 사용하는 6개 예시 행으로 구성한다. 정적 자식은 예시 복제 전에 authored Enable로 복원하고 복제 루트는 구성 완료까지 비활성으로 유지한다.
 
-UIBuilder 목록·팝업·전체 컴포넌트 목록·축척/영역·입력 차단 검사 5개와 작성 메서드 실행 회귀 8개가 통과했다. Maker Refresh·저장 후 빌드 오류 0(기존 경고 71)을 확인했다. 실제 엔진의 전체 순회는 Play 요청 뒤 컨텍스트 조회·스크립트 실행이 Not in play mode를 반복 반환하여 아직 미확인이다. 코드 수정 및 로컬/저장 검증과 네이티브 전체 순회 완료를 구분한다.
+UIBuilder 검사 6개와 작성 메서드 실행 회귀 17개가 통과했다. 회귀는 143개 순회·원본 보존·예시 내용·입력과 스크립트 제거·실패 재시도·대표 하위 창·패널 배타성·리그 열 배치·원본 사용 이력에 따른 자식 숨김·분할 검사의 재개/완료를 검사한다. Maker에서 OPEN_UI_TOUR의 TRANSITION_DONE과 MODAL/UI_TOUR modalCount=1을 확인했고 실행 UIScale은 x/y=0.77999997138977이다. TOUR_VERIFY_SAMPLE populated=true·TOUR_VERIFY_LEAGUE columns=true와 교관/빈 목록·스카우트의 isolated=true를 확인했다.
 
-OPEN_UI_TOUR의 기대 소유권은 MODAL/UI_TOUR다. 진입은 메인 운영 버튼 → 운영 제목바의 UI 둘러보기로 한다. 전환 완료 로그 뒤 	ools/msw/fixtures/ui_tour_client.lua를 client에 실행한다. 픽스처는 139개 상태의 활성화·정적 입력 제거·동적 노드를 포함한 스크립트 제거·예시 카드 내용·0.78 축척·이전/다음 순환을 검사한다. TOUR_VERIFY_DONE visited=139 failures=0이 실제 Maker 전체 순회 완료 기준이며 TOUR_PAGE만으로 시각적 정확성을 판정하지 않는다.
+실제 엔진의 143개 상태는 두 세션으로 나누어 검사했다. 첫 세션은 2026-10-01 17:42~17:47에 1~132번을 검사하여 TOUR_VERIFY_BATCH visited=132 total=143 failures=0을 남긴 뒤 Play가 종료됐다. 새 세션에서는 등록된 진입 완료와 133번 이동을 확인한 후 133~143번의 11개 상태를 같은 검사 본문으로 확인하여 17:53:42에 TOUR_VERIFY_WINDOW_DONE visited=11 failures=0 nextPrevious=true readonly=true를 확보했다. 마지막 상태→처음, 처음→이전→다음도 확인했다. 두 구간의 실행 오류는 0이다. 한 세션에서 143개를 연속 완주한 결과나 모든 화면의 육안·텍스트 배치 정확성을 검증한 결과로 확대하지 않는다.
+
+검증 중 함께 반영된 로케일 참조 생성 방식도 유지했다. 최신성 검사는 생성된 locale 참조 형식과 비교하고 작성 메서드 회귀는 실제 한국어 문구를 포트에 제공한다. 카탈로그만 재생성한 뒤 6+17개 검사를 다시 통과했다. 최신 로케일 통합 후 Maker의 등록된 진입 경로에서 리그 열 위치·54픽셀 행 간격·한국어 예시 이름과 대원 예시 이름의 활성 상태를 재검사하여 18:06:53에 TOUR_LOCALE_INTEGRATION_DONE checks=2 failures=0 sampleVisible=true localizedText=탐험가 루나를 확인했다. 이 후속 검사는 두 화면이며 최신 로케일 버전의 143개 재순회 결과로 확대하지 않는다. 같은 세션의 별도 전투 fault 주입 로그는 UI 검사 결과에 포함하지 않는다.
+
+최신 Maker 빌드 오류는 0·경고는 72이다. 이전 리뷰에서 전체 빌드를 막던 정산 위임 함수 RecordClaimEvidence/RevertAutoJobToClaimable의 void 반환을 제거한 변경은 유지하며, 이번 리뷰에서 추가로 수정하지 않았다.
+
+진입은 메인 운영 버튼 → 운영 제목바의 UI 둘러보기다. 등록된 OPEN_UI_TOUR 전환 완료와 MODAL/UI_TOUR 소유권을 확인한 뒤 tools/msw/fixtures/ui_tour_client.lua를 client에 반복 실행한다. 한 호출은 최대 4개 상태를 검사한다. TOUR_VERIFY_BATCH의 visited가 늘어난 것을 확인한 뒤 다음 호출을 보내며, 미완료 실행을 새 호출로 덮어쓰지 않는다. 세션 종료·새 진입은 진행 상태를 새로 시작하고 외부 화면 이동은 TOUR_VERIFY_INTERRUPTED로 거부한다. TOUR_VERIFY_DONE visited=143 failures=0은 한 세션 전체 순회 완료 기준이다. TOUR_PAGE만으로 시각적 정확성을 판정하지 않는다.
+
+## 본부 복귀 시 버튼 크기 진동 제거 (2026-10-01)
+
+이전 9분할 보정의 복원/재적용과 화면 geometry polling이 본부 재배치와 반복 결합하는 경로를 차단했다. 최초 STARTUP 로딩 공개 직전에 FreezeSessionLayout이 화면·Safe Area 수치와 profile.fixedFactor를 저장하고, 숨겨진 본부 버튼의 배율·글꼴·패딩·아이콘을 FreezeRoot로 확정한다. LayoutFrozen 이후 viewport/geometry polling, 본부 FitHome·본문 배치·PrepareHomeChrome·CenterHomeNavigation과 본부의 9분할 복원/재보정을 생략한다. 본부 사각 버튼의 BestFit/SizeFit도 끈다. 9분할과 기존 서버 조회·화면 소유권 전환은 유지한다.
+
+Maker에서 SESSION_LAYOUT_FROZEN과 HOME_BUTTON_LAYOUT_FROZEN이 STARTUP REVEAL 전에 실행되는 로그를 확인했다. home_layout_freeze_client.lua를 client로 실행하여 실제 OPEN_MANAGEMENT·OPEN_SHOP·OPEN_PRODUCT_HOME 전환 완료를 확인하고 HOMEFREEZE_DONE reason=PASS routes=8 samples=35를 얻었다. 본부 버튼 6개의 RectSize·UIScale·anchoredPosition·FontSize·BestFit와 ThemeIcon의 크기·배율·위치 및 버튼/아이콘 GetWorldCorners를 전환 도중에도 비교했다. 해당 최종 실행 오류는 0, 빌드 오류는 0(기존 경고 71)이다. 첫 수치 전용 검사도 PASS routes=8 samples=38이었다. 픽셀 육안 확인이나 실제 마우스 클릭 시험을 뜻하지 않는다.
+
+관련 authored Lua 회귀 23개가 통과했다. 숨겨진 본부에서의 확정, 복원/보정 및 메인 복귀 100회 동안의 수치 불변, 확정 후 해상도·Safe Area 변경 무시, 공개 전 준비 순서·중복 확정 방지와 기존 로딩 이미지·취소/시간 초과 경계를 확인했다. 새로운 세션은 OnBeginPlay에서 확정 상태를 초기화한다. 아래 이전 9분할 기록의 실행 컨텍스트 제한은 이번 본부 복귀 검증에는 적용되지 않는다.
 
 ## 짧은 버튼의 9분할 유지 보정 (2026-10-01)
 

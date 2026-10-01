@@ -131,7 +131,7 @@ M등급 예외: 이벤트(`LiveOpsEventBoardUI`)·설정(`HeadquartersUI/Setting
 
 2026-09-16 L 화면 전체 채움: `UILargeScreenLayoutLogic`이 `UIScreenDismissCatalogLogic`의 L 화면(본부는 `FitHome` 담당)에 전체 화면 패널을 적용한다. 정비와 창고는 같은 MANAGEMENT 루트를 공유한다. 파견·상점·이적시장·리그 참가/정산/순위·치료소·편성·결과 및 탐험/전투 재생·외형 변경에 `LargeScreenSurface`를 둔다. 기존 창 렌더러와 최상위 Dim을 끄고 표면을 실제 화면 밖으로 각 32 UI 단위 확장한다. 공통 창은 밝은 단색과 `LargeScreenHeader`를 사용하고, 상점·탐험처럼 별도 색상의 화면은 기존 배경 색상/이미지를 유지한다. 정비·창고는 파란 `WarehouseHeader`가 `LargeScreenHeader`를 대신하지만 `LargeScreenSurface`는 상점·탐험과 같은 흰 배경 이미지(`291459e4…`)로 켜 두어, 아래에 남아 있는 본부가 비쳐 보이지 않게 한다. 콘텐츠는 기존 로컬 좌표와 1920×1080 환산 비율을 유지하면서 안전 영역에 맞춘다. 배경만 16/15 확대하던 과거 규칙보다 이 전체 화면 처리가 우선한다.
 
-최초 로딩 중 배치를 미리 준비하고, 뷰 초기화 직후 페이드 시작 전에 최종 배치를 적용한다. 화면/해상도 변경 시 다시 계산한다. 같은 화면의 탭이나 지연 렌더가 크기·배율·위치·창/Dim 상태를 변경해도 감지하여 재배치한다. 다음 프레임에 엔진이 계산한 화면 모서리 좌표로 표면의 전체 덮기를 확인하고 부족한 크기를 확장한다. 시설 SCOUT 및 캐릭터 CHARACTER_META는 공유 루트를 M 팝업으로 복원해 기존 창 렌더러·Dim을 켜고 전체 화면 표면을 끈다. M·S 팝업의 Dim과 바깥 클릭 닫기는 유지한다. 편성·결과의 중복 SceneBackdrop/내부 창 렌더러는 L 표면 뒤에 별도 창으로 남지 않도록 비활성화한다.
+최초 로딩 중 배치를 미리 준비하고, 뷰 초기화 직후 페이드 시작 전에 최종 배치를 적용한다. 최초 로딩이 끝나기 전에 화면·안전 영역과 화면별 배율을 확정하며 세션 중 해상도·애니메이션 geometry를 감시하여 다시 계산하지 않는다. 이후 탭/콘텐츠 배치는 확정한 화면별 배율을 사용하고 본부 배치는 다시 적용하지 않는다. 다음 프레임에 엔진이 계산한 화면 모서리 좌표로 표면의 전체 덮기를 확인하고 부족한 크기를 확장한다. 시설 SCOUT 및 캐릭터 CHARACTER_META는 공유 루트를 M 팝업으로 복원해 기존 창 렌더러·Dim을 켜고 전체 화면 표면을 끈다. M·S 팝업의 Dim과 바깥 클릭 닫기는 유지한다. 편성·결과의 중복 SceneBackdrop/내부 창 렌더러는 L 표면 뒤에 별도 창으로 남지 않도록 비활성화한다.
 
 화면 전환 효과: L·M·S 크기와 무관하게 일반 화면 교체는 `UITransitionLogic`의 `PREPARING → CROSS_FADING`으로 처리한다. 기존 화면을 유지한 채 새 화면을 준비하고, 이전 화면이 `SCREEN_SWAP_OUT`(알파 1→0·크기 1→0.98)으로 먼저 물러난 뒤 새 화면이 `SCREEN_SWAP_IN`의 delay 뒤 알파 0→1·크기 1.035→1로 자리 잡는 순차 교체를 적용한다(현재 합계 0.3초, 수치는 `UIMotionPresetData`). 크기는 루트의 원래 UIScale에 곱하며 완료·취소 시 원래 값으로 되돌린다. 새 화면의 읽기가 아직이면 `fadeGate.<screen>` 포트가 교체를 보류한다. 정비·창고·상점은 보류하지 않는다. 배경·틀·헤더·탭을 route 중 즉시 그려 교체하고, 카드는 교체가 끝난 뒤 순차로 채운다(아래 "셸 우선 카드 순차 채움"). 정비의 Load 조회는 교체가 끝난 첫 프레임에 발행해, 큰 스냅샷 응답의 병합·디코드가 페이드 도중에 끼지 않게 한다. `MAINTENANCE_PREVIEW_MAX_AGE_SECONDS` 이내의 캐시 스냅샷은 route 중 해석·렌더하지 않고 대기열에만 올린다(`DE-MAINT CACHED_PREVIEW ... deferred=true`). 새 응답이 조회 발행 후 `MAINTENANCE_PREVIEW_FALLBACK_SECONDS` 안에 오면 미리보기를 버려 로스터를 한 번만 그린다. 늦으면 미리보기로 카드를 채우고, 뒤늦은 새 응답은 그 카드 채움이 끝난 뒤 적용한다. 새 응답이 미리보기와 같으면 다시 그리지 않는다. 본부 메뉴 버튼은 `Navigate` 전에 본부 루트를 끄지 않는다. 끄면 퇴장 연출 없이 사라진다. 전환 중 두 루트의 입력을 잠그며, 완료·취소 시 현재 화면과 유지할 본부 배경은 원래 알파·입력 상태로 복원하고, 퇴장한 루트는 알파 0을 유지한 채 끈다. 퇴장 루트의 원래 알파는 보관하여 다음 전환 진입의 목표값으로 사용한다. 전환 도중 다른 요청이 들어오면 현재 화면의 실제 알파를 이어받아 퇴장시키며 1로 되돌리지 않는다. 진행 중인 동일 action·payload 요청은 무시한다. 전환 시작 로그에 세대·시작 알파를 남기고, 퇴장 중 외부 알파 증가를 감지하면 FADE_ALPHA_REBOUND 경고를 남긴다. 등록된 화면의 ScreenRoot에는 CanvasGroup이 있어야 한다. 유지되는 본부 underlay와 동일 루트 재진입은 중복 페이드하지 않는다. 본부가 이미 뒤에 보이는 M 창의 `OPEN_PRODUCT_HOME` 닫기는 예외적으로 퇴장 페이드를 먼저 실행한다. 페이드 동안 기존 창을 활성 상태로 유지하고 입력을 잠그며, 알파 0에 도달한 뒤에만 `RouteImmediate`의 세션 정리·본부 요청 세션 재생성·소유권 복귀를 실행한다. `ResetSession`이 루트를 직접 꺼도 닫는 도중 다시 켜지지 않으며, 빠른 닫기·중복 닫기와 감소 모션에도 같은 순서를 적용한다. 전체 일러스트 로딩은 최초 실행과 선택을 모두 마친 탐험 출발에서만 표시한다. 최초 실행은 일러스트 표시 후 최소 4초를 유지한다. 준비가 4초 안에 끝나면 현재 진행률에서 4초 시점의 100%까지 보간한다. 미완료 상태에서는 3.2초에 80%에 도달한 뒤 99% 미만으로 점차 느리게 진행하며, 4초 이후 준비가 끝나면 약 0.45초 동안 100%까지 채운다. 본부 데이터·이미지 및 기존 화면 전환 완료를 확인한 뒤에만 마무리하며, 최초 실행 완료 후 0.25초 동안 검은 전환막을 덮고, 완전히 검어진 상태에서 일러스트를 숨긴 다음 0.25초 동안 검은 전환막을 걷어 메인화면을 드러낸다. 탐험 출발은 기존 0.25초 페이드아웃을 유지한다. `UITransitionRouteData`의 기존 preset/loadingMode 값은 일반 화면에 준비 화면을 다시 켜는 설정이 아니다. 공용 소형 알림은 기존 큐 간격 동안 페이드아웃하고 다음 알림을 페이드인한다.
 
@@ -266,7 +266,10 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 - 등급과 던전은 각각 단일 선택 그룹이다. 실제 `SelectedGrade` 및 `SelectedDungeon.dungeonId`와 일치하는 버튼만 선택 강조색을 사용하고, 나머지 버튼은 모두 같은 중립 배경 RUID·배경색·글자색을 사용한다.
 - hover·pressed·포커스 표현은 일시적인 입력 피드백이며 저장된 선택 강조를 대신하지 않는다. 목록의 첫 항목에 별도 배경 리소스나 정적 색상을 적용하지 않는다.
 - 등급을 변경하면 기존 던전 선택과 던전 강조를 함께 해제한다.
-- 하급 던전 배경은 `DUN_LOW_FOREST → 6205f2ffca8a4ee5a48963a85aaab75c`, `DUN_LOW_LAVA → cb353b44520f4d10ad45062c3e7adfe5`, `DUN_LOW_RUINS → e0420936cb154b19a683c6092b063e93`, `DUN_LOW_SNOW → d56b34dafcd94816a6ac3c81744f482a`, `DUN_LOW_UNDERWATER → 3ec97a41d8ab4035853a18ba2b0a9889`로 매핑한다. 숲·협곡 두 RUID는 선택 배경과 수동 탐험 맵 배경(`MAP_BACKDROP`)이 공유하며, 탐험대가 땅을 밟고 지나가는 연출을 위해 위에서 내려다본 탑다운 지면 이미지이고, 노드 그래프만 스크롤되는 고정 배경이므로 랜드마크·길이 없는 균일한 바닥 질감이다(원본 협곡 `SourceAssets/MapBackdropTopDownAB_20260929/A_claude/01_canyon.png`, 숲 `.../B_codex/02_forest.png`, 그룹 D3vBO 보관함 `sprite/background`).
+- 하급 던전 배경은 `DUN_LOW_FOREST → 6205f2ffca8a4ee5a48963a85aaab75c`, `DUN_LOW_LAVA → cb353b44520f4d10ad45062c3e7adfe5`, `DUN_LOW_RUINS → e0420936cb154b19a683c6092b063e93`, `DUN_LOW_SNOW → d56b34dafcd94816a6ac3c81744f482a`, `DUN_LOW_UNDERWATER → 3ec97a41d8ab4035853a18ba2b0a9889`로 매핑한다. 이 매핑은 던전 선택 화면의 `SELECT_BACKGROUND`이며, 수동 탐험 지도 배경과 별도로 관리한다.
+- 수동 탐험 지도는 `PresentationAssetData`·`PresentationAssetVariantData`의 `MAP_BACKDROP`를 조회한다. 숲·설원·유적의 하급·중급·상급·최상급 던전에는 각각 `10_soft_patchwork.png` (`2d6415b1f6af4af5a16e389e84eb9bcd`), `03_rock_pockets.png` (`f36faa11907148bda59feb09e12da865`), `05_marble_cells.png` (`634c47c6a00442dcbfa806f51fe38720`)를 적용한다. 원본은 `SourceAssets/MapBackdropTopDownAB_20260929/ThemeTerrainMixedV3_20261001/`에 있으며 D3vBO 그룹 `sprite/background`에 등록했다.
+- 협곡은 V4 `canyon/10_soft_terraces.png` (`b0e57e07ca724df5ba5408b27a19a1bd`), 화산은 `volcano/06_solid_vents.png` (`55095f599dfd486595f6b32b0a7570df`)를 각각 모든 등급의 `MAP_BACKDROP`·`MAP_REPEAT_BACKDROP`와 PC·Mobile variant에 적용한다. 협곡의 저장 호환 ID는 `DUN_<grade>_UNDERWATER`, 화산은 `DUN_<grade>_LAVA`다. 원본은 `SourceAssets/MapBackdropTopDownAB_20260929/ThemeTerrainReliefV4_20261001/`에 보존한다.
+- 같은 던전의 선택적 `MAP_REPEAT_BACKDROP`가 있으면 `GraphClip/TerrainLayer`의 정사각형 9개를 재사용한다. `ApplyMapCamera()`가 그래프와 배경에 같은 이동량을 적용하며, 배경 좌표만 타일 한 변으로 감싼다. 타일 한 변은 현재 클립 너비·높이의 최댓값이며 정사각 원본을 유지한다. 화면 재생성·크기 변경 시 다시 연결·배치한다. 현재 5개 테마의 모든 등급 20개 던전에 반복 행이 있다. 반복 행이 없는 별도 던전은 기존 고정 배경을 사용한다. 원본 이미지의 경계 연결 품질은 반복 이동 미리보기에서 별도로 판단하며, 이동 구현만으로 완전한 무봉제 연결을 보장하지 않는다.
 - `DUN_LOW_UNDERWATER`는 저장·FK 호환 ID이며 현재 표시는 `바람의 협곡`, 테마는 `CANYON`이다. 위 배경은 던전 선택 패널용이며 최초 실행·탐험 진입 일러스트(`LoadingScreenData`)와 별도다. 실제 조회는 `PresentationAssetData`의 `SELECT_BACKGROUND` 행을 따른다.
 - 이 자산은 `sprite` 타입이며 `ExpeditionDispatchUI/ScreenRoot/Window/Content` 엔티티의 `SpriteGUIRendererComponent.ImageRUID`로 적용한다.
 - 다른 등급 선택 또는 탐험 선택 화면 종료 시 `Content.ImageRUID`는 항상 `c26a3cc43a2347979a54ad4d35292271`로 복원한다. 런타임 `DataRef` 문자열을 다시 읽어 복원값으로 쓰지 않는다.
@@ -322,6 +325,14 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 - 독립 레거시 `SquadScreen`과 하위 UI 엔티티, `ExpeditionFormationPresenterLogic`, `OpenSquadFormation`, `OPEN_SQUAD_FORMATION` 액션은 제거했다. 방문 기록·UUID 바인딩·레이아웃 등록·UI 생성 스크립트도 해당 화면을 복원하지 않는다.
 - 등록되지 않은 기본 화면 키는 `ShowBase`·`ForceBase`와 presentation `SetScreen`에서 현재 화면 소유권을 변경하기 전에 거부한다.
 - 현재 탐험 출발 화면의 대원 선택·잠금 판정 및 서버 `SetSquad` 처리 계약은 유지한다. 레이드·챔피언스 등 특수 편성도 별도 현행 경로를 유지한다.
+
+### 5.1 대원 현재능력·잠재력 표시
+
+대원 별은 승급 표시 대신 0~100 현재능력·잠재력 표시를 사용한다. 별 5개를 항상 배치하며 금색 현재능력과 밝은 잠재력 윤곽은 각각 `clamp((value - (index - 1) * 20) / 20, 0, 1)`로 왼쪽부터 연속 채운다. 1단위 변화를 10단위로 내림하지 않는다. 잠재력을 넘는 영역만 `Unavailable`의 짙은 색 실루엣을 오른쪽부터 채워 표시한다(`FillOrigin=1`). 잠재력 90은 마지막 별의 오른쪽 반쪽만 어둡게 채운다. `Potential`은 밝은 배경에서도 구분되는 회청색 윤곽으로 표시하며 남은 성장 여지의 내부는 비워 둔다. 승급은 출전 카드의 별도 `%s차` 문구와 기존 상세 숫자로 보존한다.
+
+`CharacterAbilityStarPresenterLogic`이 대원 관리 갤러리·빠른 정보·상세, `ExpeditionDispatchUI`·`LeagueEntryUI` 선택 카드·상세, `TransferMarketUI` 목록·상세, `FacilityManagementUI` 스카우트 결과를 공통 렌더링한다. 카드 재사용·선택 변경 때 다섯 칸 모두 갱신하며 대상 또는 능력 데이터가 없으면 `AbilityRating`을 숨긴다. 스카우트 로딩 중에는 이전 영입의 별을 숨기고 결과 본문이 준비된 뒤 함께 노출한다. 별 자식의 입력 감지는 끈다. 상세 숫자는 원본 값을 유지한다.
+
+금색과 윤곽은 그룹 D3vBO에 등록한 생성 sprite이며 `PresentationAssetData`의 `UI.CHARACTER_ABILITY.GOLD`·`OUTLINE`으로 교체한다. `Type=Filled`·`FillMethod=Horizontal`·`FillOrigin=0`은 별 그림의 일부를 가리는 용도이며 별 자체의 폭을 줄여 변형하지 않는다. 부분 채움은 PNG의 투명 좌우 여백을 제외한 실제 그림 범위로 FillAmount를 보정한다. 현재 캔버스 폭 1254px·별 좌측 87px·유효 폭 1080px이며, 0은 숨김, 100%는 전체 표시한다. 바 형태의 9-slice 게이지와 별의 그림 채움은 별개다. UI 재생성·테마 패치 후 `node tools/msw/builders/author_character_ability_stars.cjs`를 실행해 공통 계층을 적용한다.
 
 ## 6. 수동 노드맵
 
@@ -381,8 +392,11 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 - 진입은 `OperationsAdminUI/ScreenRoot/SafeArea/Window/OpsHeader/UITourButton` → `Navigate("OPEN_UI_TOUR", "")` → `MODAL/UI_TOUR`다. 제목바 오른쪽의 기존 닫기 버튼 앞에 `UI 둘러보기`를 배치한다. Maker Play에서만 제공한다.
 - `UITourUI`는 화면 미리보기와 항상 앞에 남는 하단 도구막대를 가진다. 현재 순번/전체 개수, 화면 이름과 원본 경로, `이전`·`다음`·`운영으로`를 표시한다. 양 끝에서는 순환한다. 화면 내부의 원본 버튼·입력·스크립트 컴포넌트는 복제본에서 제거하고 PreviewHost의 입력도 차단한다.
 - PreviewHost의 UIScale·Scale은 모두 0.78로 저장하고 진입 시 실행 축척도 재적용한다. 예시 내용은 모든 자식 텍스트를 채운 뒤 셀을 복제한다. 프로젝트의 전체 Component 타입 목록으로 동적 노드의 스크립트도 제거한다. 복제·연결·스크립트 제거·예시 구성 실패 시 복제 루트를 정리하고 그룹 캐시를 비워 다음 방문에서 재시도한다.
-- `UITourCatalogLogic`의 목록은 `generate_ui_tour.cjs`가 UIBuilder로 모든 UI 파일과 닫기 정책의 유저 팝업 소유자를 조사해 생성한다. 현재 35개 유저 UI 그룹·139개 화면 상태를 포함한다. 운영자 UI·운영 문의함, 미사용 ReferenceUI, 다른 개발 설정 도구와 빈 배지 호스트는 제외한다. 배지는 원래 유저 화면에 붙은 표시를 포함한다.
-- 재현에 계정 데이터가 필요한 텍스트·목록에는 예시 내용을 사용한다. 원본 레이아웃의 복제 미리보기이며 게임 조건·서버 거래·보상·미니게임 판정의 재현 시험을 대신하지 않는다. 새 UI 또는 조건부 화면을 추가하면 생성기와 `ui_tour.test.cjs`를 실행해 목록과 문서 개수를 함께 갱신한다.
+- `UITourCatalogLogic`의 목록은 `generate_ui_tour.cjs`가 UIBuilder로 모든 UI 파일과 닫기 정책의 유저 팝업 소유자를 조사해 생성한다. 현재 35개 유저 UI 그룹·143개 화면 상태를 포함한다. 자식이 하나인 로딩·처리 중 오버레이와 보상 연출도 포함한다. 운영자 UI·운영 문의함, 미사용 ReferenceUI, 다른 개발 설정 도구와 빈 배지 호스트는 제외한다. 배지는 원래 유저 화면에 붙은 표시를 포함한다.
+- 원본 화면에 런타임 목록 셀이 이미 있어도 복제본의 목록 호스트에서 제거한 뒤 예시 셀을 구성하여 겹침을 막는다. 정적 템플릿과 목록 밖 아바타 내부 자식은 보존한다. 아이템 대화·미니게임 중간 컨테이너는 대표 하위 창을 함께 표시한다. 예시 셀 복제 실패도 그룹 구성 실패로 처리한다.
+- 예시 셀의 자식 활성 상태는 복제 전에 원본 UI 정의로 복원한다. 이전 화면 사용 중 숨겨진 자식이 예시 셀에서 계속 빠지는 것을 방지하며, 구성 중 복제 루트는 비활성으로 유지한다. 본부 리그 표의 순위·마크·이름·경기 수·점수·전적은 별도 격자로 흩어 놓지 않고 원래 열 좌표와 54픽셀 행 간격을 유지한 6개 예시 행으로 표시한다.
+- 교관 갤러리는 일반 대원 목록·요약·필터·정렬을 숨긴다. 빈 대원 목록 상태는 대원 카드와 선택 대원 요약을 숨긴다. 스카우트와 영입 연출은 치료소를 숨기고 스카우트 패널을 배경으로 사용한다. 다른 상태로 이동하면 원본 기본 활성 상태부터 다시 구성한다. 둘러보기의 BGM은 운영 화면과 같은 HOME 상태다.
+- 재현에 계정 데이터가 필요한 텍스트·목록에는 예시 내용을 사용한다. 원본 레이아웃의 복제 미리보기이며 게임 조건·서버 거래·보상·미니게임 판정의 재현 시험을 대신하지 않는다. 새 UI 또는 조건부 화면 추가뿐 아니라 기존 UI 구조·컴포넌트·기본 문구 변경 시에도 생성기와 `ui_tour.test.cjs`를 실행해 목록과 문서 개수를 함께 갱신한다.
 - `운영으로`는 `OPEN_OPERATIONS_ADMIN`을 사용한다. 화면 이탈과 Maker 종료 시 복제 루트와 이벤트 연결을 정리한다.
 
 ### 개발용 미니게임 테스트
@@ -543,7 +557,7 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 
 - `CommonBackgroundUI/Background`는 밝은 단색(`#EFEDE7`, 기본 면 이미지 `2860136c06ab075439721c027de365af`)의 상시 배경이다. 본부 창 테두리 이미지를 재사용하지 않아 모바일 여백에 두 번째 창이 드러나지 않는다. 독립 UIGroup의 GroupOrder는 0, DefaultShow는 true이며, 화면 root의 숨김·페이드 대상에 포함하지 않는다. CanvasGroup의 Interactable·BlocksRaycasts와 Sprite의 RaycastTarget은 모두 false다.
 - `UIViewportLayoutLogic.FitHome`은 PC·모바일 공통으로 본부 1920×1080 콘텐츠를 안전 영역의 전체 높이와 전체 폭에 맞춰 균등 조정한다(최대 배율 1). 가로·세로 모두 안전 영역 중앙을 사용한다. 비대칭 좌우 여백이 있는 기기에서도 본문 폭을 추가로 줄이지 않아 본문과 상단 설정 아이콘의 오른쪽 경계가 일치한다. 본부 `ScreenRoot/Dim`은 제거하며 `ScreenRoot/Window`의 창 배경 렌더러는 비활성화한다. 공통 배경이 화면 전체를 채우고 `HeaderBg`는 화면 양끝·상단까지 확장하며, 글자·아이콘·메뉴는 안전 영역 안에 남는다. 설정·우편함 등 팝업은 각각의 Dim과 기존 입력 차단·닫기 동작을 유지한다.
-- 로딩 `FitDesign`은 기존의 실제 화면 중앙·양쪽 안전 경계 기준을 유지한다. 기종별 고정 보정값 대신 현재 해상도·안전 영역·중앙 오프셋을 0.1초마다 확인하며 변경 시에만 재배치한다.
+- 로딩 `FitDesign`은 기존의 실제 화면 중앙·양쪽 안전 경계 기준을 유지한다. 최초 로딩 중에만 해상도·안전 영역·중앙 오프셋을 확인한다. 화면 공개 전에 수치를 확정하고 세션 중 재배치를 중단한다.
 - 공통 배경·로딩 `ViewportBackdrop`·`StartupBlackout`·일반 전환 `Backdrop`은 안전 영역 바깥까지 실제 화면을 덮으며, 가장자리 누출 방지를 위해 폭·높이에 총 64 UI 단위의 여유를 둔다. 로딩 `Artwork`는 화면 전체 크기로 배치하고 안내·진행률은 1920×1080 디자인 안에서 함께 축소한다. 불투명 `ViewportBackdrop`이 그림 로드 전에도 뒤 화면을 가린다. 배경 크기는 변경된 부모 변환이 반영된 뒤 한 번 더 계산한다. 기존 메뉴 페이드와 로딩 시간·전환 순서는 유지한다.
 
 - 화면 간 순차 교체는 `UITransitionLogic`이 `SCREEN_SWAP_OUT`·`SCREEN_SWAP_IN` 두 preset으로 두 루트의 알파·크기를 한 시계에서 구동한다. 그 외 위 세 preset 밖의 UI 모션은 `UIMotionLogic` 하나만 부른다. 새 화면에 모션을 붙이는 최소 작업은 **`.ui` 엔티티에 `UIMotionComponent` 하나를 붙이는 것**이고, 코드에서 부를 때도 `Play(entity, presetId)` 한 줄이다. 감각을 이 화면만 다르게 하려면 `PlayTuned(entity, presetId, overrides)`로 그 호출의 수치만 덮어쓴다.
@@ -860,6 +874,10 @@ UI 재생성 시 기존 본부/알림 빌더 이후 `node tools/msw/builders/pat
 
 `Gallery/RosterGrid/Template/Band`는 버튼 이미지를 사용하지 않는다. 공통 `panel-dark`의 아래 절반을 Vertical Filled(0.5)로 표시하며, Sprite LocalScale=(1,2), LocalPosition=(0,26)으로 164×52 영역을 채운다. 위쪽은 직선으로 잘리고 아래 두 모서리는 둥근 진한 파랑색 이름·승급 띠가 된다. 이름·승급 Text 자식과 카드 선택 이벤트는 유지하며, 장식 Sprite의 RaycastTarget은 false다. 변경 사항은 `patch_maintenance_blue_soft_volume.cjs`에 포함한다.
 
+### 최초 로딩 후 본부 배치 고정 (2026-10-01)
+
+최초 로딩의 화면 공개 직전에 UILargeScreenLayoutLogic.FreezeSessionLayout이 배치를 확정한다. UIViewportLayoutLogic.LayoutFrozen과 FixedMetrics는 최초 화면·안전 영역 수치를 세션 내내 유지하며 이후 해상도/geometry polling을 중단한다. 화면별 본문 배율은 profile.fixedFactor로 고정한다. 본부 버튼은 숨겨진 상태에서도 SlicedButtonPresentationLogic.FreezeRoot로 글꼴·패딩·아이콘 위치/크기·9분할 배율을 한 번 확정하고 BestFit/SizeFit을 끈다. 본부 복귀는 배치·아이콘 재측정·크기 복원/재보정을 수행하지 않는다. 항목 데이터와 가시성, 일반 화면 전환은 기존 경로를 유지한다.
+
 ### 짧은 유광 버튼의 9분할 보정 (2026-10-01)
 
 사각 button-secondary/primary/accent/danger는 D3vBO에 등록된 사방 40px 경계를 유지한다. SlicedButtonPresentationLogic은 버튼 내부 RectSize를 최소 높이 156·폭 81로 확보하고 UIScale을 역배율로 조정한다. 화면 표시 크기·글꼴·패딩·자식 위치/크기·클릭 사각형을 보존하며 SDF 윤곽/그림자 효과 값은 변경하지 않는다. 테마·반응형 배치를 적용하기 전에 이전 보정을 복원하고 배치 완료 뒤 현재 화면·활성 모달·설치된 공용 그룹에 보정을 적용한다. 점진 목록 채움과 즉시 채움도 같은 복원/보정 순서를 사용한다. 등급 띠가 있는 가상 아이템 셀, 아이콘, Filled/Tiled, ReferenceUI는 이 크기 보정에서 제외한다. 고정 정사각/녹색 그림은 Simple로 유지한다.
@@ -1046,3 +1064,5 @@ UIBuilder로 UI 41개를 열어 채움·슬라이더·진행률 컴포넌트와 
 리그 + 원형 보정: 가로 확장 배치 대상에서 원형 충전 버튼을 제외했다. 폭만 늘어난 사각형에 비율 유지 이미지를 넣고 x 배율을 압축하면 버튼 영역은 정사각형이어도 실제 원은 찌그러질 수 있었으므로 이전 영역 보정은 제거했다. `home_energy_button.cjs`가 UIScale·직렬화 Scale을 모두 (1,1,1)로 복원한다. 회귀는 실제 ResizeTree의 화면 폭 계수 0.65·1·1.25·1.5·2 왕복에서 40×40 및 균등 배율 유지, 일반 리그 진행 버튼의 기존 폭 확장을 확인한다.
 
 원형 검증: 실제 ResizeTree 회귀 2건과 공용 버튼 회귀 통과. Maker에서 `RECHARGE_ROUND stage=LOAD ok=true energyAspect=1.0 leagueAspect=1.0 rect=(40.000, 40.000) scale=(1.000, 1.000, 1.000)` 및 `stage=LAYOUT_REFRESH`의 같은 결과를 확인했다. 이 검사는 원본 정사각형 이미지·로컬 40×40·부모를 포함한 가로/세로 배율과 이미지 배율을 함께 확인한다. 단순 버튼 영역 크기 비교와 구분한다. 입력은 `tools/msw/fixtures/home_recharge_round_client.lua`, 빌드 오류 0.
+
+역할 경계 정리(2026-10-01): 스킬 UI의 호환 ID·전수 차수 비교·환급 예상 문구는 `SkillRulePresentationLogic`을 사용하고 저장 이관을 실행하지 않는다. Expedition 정산 복구는 소유 UI가 context로 설치한 capability로 요청한다. 저장 확정 후 우편·게시판 알림은 `NotificationBadgeProjectionLogic`이 기존 수신자와 payload 형식으로 전달하며 Bridge의 요청 인증·tracked 응답은 유지한다. UI·게임 데이터 스키마와 보상 수치는 변경하지 않는다.

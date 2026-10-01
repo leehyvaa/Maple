@@ -2109,7 +2109,7 @@ SpawnByModelId parent는 nil이 아니다.
 | `PlacementCombatGridLogic` | 실제 rangeCells·점유·양 팀 접근 경로·확정 이동 후크 |
 | `PlacementCombatPresenterLogic` | 배치 준비·시작 요청, 보드 배우·HP/MP·드롭·공격 cue 표시와 종료 정리 |
 | `PlacementCombatManaLogic` | 아군 MP 충전·전량 소비·시험용 MANA_SKILL cue. 실제 추가 피해는 미구현 |
-| `CombatDropPresentationLogic` | 기존 몬스터 드롭·보상 증가량을 DEATH cue에 연결하는 서버 표시 메타데이터, 지급·RNG 변경 없음 |
+| `CombatDropCueDomainLogic` | 기존 몬스터 드롭·보상 증가량을 DEATH cue에 연결하는 순수 값 처리, 지급·RNG 변경 없음 (`CombatDropPresentationLogic.Attach`는 호환 위임) |
 | `UIFloatingIconFxLogic.PlayDrop` | 공통 포물선·3~4회 회전·정방향 착지, 소유자별 전투 종료 정리 |
 | `CombatSpatialCatalogLogic` | 기존 스킬·투사체 호환 수치 검증/조회 |
 | `HeadlessCombatEngagementLogic` | 칸 거리 최근접 타겟·도발 락 해석 |

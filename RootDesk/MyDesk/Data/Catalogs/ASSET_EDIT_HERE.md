@@ -47,11 +47,21 @@
 | 구형 기본 스킬의 효과 트리 | `CombatEffectData.csv` |
 | 던전 노드 위치·연결·그래프 변형 | `DungeonNodeData.csv`, `DungeonEdgeData.csv`, `DungeonGraphData.csv`, `DungeonGraphNodeData.csv` |
 | 던전 선택 화면의 던전별 UI 패널 배경 | `PresentationAssetData.csv`의 `DUNGEON.<dungeonId>.SELECT_BACKGROUND`; `resourceType=sprite`, `rendererUsage=IMAGE_RUID` |
-| 수동 탐험 지도 화면의 던전별 배경 | `PresentationAssetData.csv`와 `PresentationAssetVariantData.csv`의 `DUNGEON.<dungeonId>.MAP_BACKDROP`; `resourceType=sprite`, `rendererUsage=IMAGE_RUID` |
+| 수동 탐험 지도 화면의 던전별 배경 | `PresentationAssetData.csv`와 `PresentationAssetVariantData.csv`의 `DUNGEON.<dungeonId>.MAP_BACKDROP`; 선택적 `MAP_REPEAT_BACKDROP`는 노드 카메라와 함께 움직이는 반복 배경. 두 행을 같은 원본 RUID로 맞추고 PC·Mobile variant도 갱신. `resourceType=sprite`, `rendererUsage=IMAGE_RUID` |
 | 자동 탐험 지도 진행 아이콘 | `ui/ManualExplorationUI.ui`의 `ScreenRoot/Window/AutoProgress/Icon`을 UIBuilder로 수정. 주황색 순환 화살표 RUID는 `dbf7486b22c1471ba0d68d59d3c637fc` (`sprite`, 그룹 `D3vBO` 등록). 투명 PNG 원본: `Assets/UI/AutoExploration/auto-cycle-orange.png`. `AUTO` 글자는 별도 Label이며 회전하지 않는다 |
 | 수동 탐험 미니게임 장식 | `tools/msw/builders/patch_exploration_minigames_ui.cjs`가 `ui/ManualExplorationUI.ui`의 `MiniGamePopup` 아래 황동 프레임·다이얼·광맥·균열·안전 경로·화살을 Polygon/Line/Sprite GUI로 구성. 플레이어·커서·예고선·바늘 끝·범례는 게임 정보이므로 엔티티 수를 줄이기 위해 삭제하지 않는다. `patch_manual_exploration_entity_budget.cjs`는 시각 요소를 보존하고 안내 16개의 로케일 연결만 적용한다. 전용 생성 이미지나 별도 RUID 등록은 없으며, 공용 패널 skin `2860136c06ab075439721c027de365af`과 진행 fill `f0911af597259044aa624a11332c0595`만 사용 |
 | 실제 월드 맵 배경·타일·오브젝트·NPC·포털 | `map/map01.map`을 Maker 또는 MapBuilder로 수정; 먼저 아래 인벤토리 명령으로 대상 path와 RUID 확인 |
 | 화면 테마 파츠(Blue Soft Volume) 교체 | `Docs/Assets/HomeBlueSoftVolumeAssets.json`의 등록 RUID와 해당 화면 빌더(`patch_home_blue_soft_volume.cjs`, `patch_remaining_blue_soft_volume.cjs`, `patch_member_detail_blue_soft_volume.cjs`, `patch_warehouse_blue_soft_volume.cjs`, `patch_maintenance_blue_soft_volume.cjs`)를 수정하고 UIBuilder로 `.ui`를 갱신. 선택 상태는 색 틴트가 아니라 전용 파츠 RUID로 표현하고, 원본 SVG/PNG는 `SourceAssets/redesign/ui-parts-v1/`에 보존하며 생성 스크립트는 `create_home_reference_surfaces.cjs`다 |
+
+## 수동 탐험 반복 배경 (2026-10-01)
+
+숲 `10_soft_patchwork`, 설원 `03_rock_pockets`, 유적 `05_marble_cells`, 협곡 `10_soft_terraces`, 화산 `06_solid_vents`를 각 테마의 LOW/MID/UP/TOP 던전에 적용한다. 협곡은 저장 호환 ID `UNDERWATER`, 화산은 `LAVA`를 사용하며 전체 20개 던전의 두 배경 슬롯과 PC·Mobile variant가 같은 선택본을 조회한다. 파일·RUID·D3vBO 그룹 등록 내역은 `SourceAssets/MapBackdropTopDownAB_20260929/GameSelectedTerrain_20261001/manifest.json`에 보존한다. `SELECT_BACKGROUND`는 별도 선택 화면 자산이다. `MAP_REPEAT_BACKDROP`가 없는 던전은 고정 배경을 유지한다. 9개 지형 sprite는 `patch_manual_terrain_backdrop.cjs`가 기존 `GraphClip` 아래 생성하며 전체 탐험 UI 빌더에서도 호출한다. 그림을 교체할 때 CSV 두 슬롯과 variant를 함께 바꾼다.
+
+## 현재능력·잠재력 별 자산
+
+그룹 D3vBO에 등록한 투명 생성 PNG를 `Assets/UI/AbilityStars/`에 보존한다. `ability-gold.png`는 금색 현재능력 sprite(`7102777f94964bd4802c8156f51fe615`), `potential-outline.png`는 잠재력 윤곽 sprite(`03dd6424b4bf4562a370392b38900db8`)다. `manifest.json`은 파일·RUID·그룹 소유권을 기록한다. 교체 시 `PresentationAssetData`의 `UI.CHARACTER_ABILITY.GOLD`·`OUTLINE`과 빌더의 초기 RUID를 함께 갱신한다.
+
+한 별마다 바탕 윤곽·잠재력 밖의 짙은 실루엣 `Unavailable`·회청색 잠재력 윤곽·금색 현재능력 채움을 겹친다. `Unavailable`은 금색 별 sprite에 0.24 틴트를 곱하고 오른쪽 채움(FillOrigin=1)을 사용한다. `Potential`의 RGB 틴트는 (0.45,0.52,0.62)로 밝은 패널에서도 대비를 확보한다. 잠재력 밖 실루엣은 오른쪽 경계 보정을 사용하며 100 잠재력에서는 숨긴다. 기존 배치를 보존한 대비 갱신은 `node tools/msw/builders/author_character_ability_stars.cjs --contrast-only`로 적용한다. 두 sprite의 캔버스·별 위치·외곽 모양을 맞춰야 한다. 현재 PNG 폭은 1254px이며 별 그림의 좌측은 87px, 유효 폭은 1080px이다. 부분 별은 이 범위로 FillAmount를 보정해 투명 여백 때문에 1이 보이지 않거나 19에서 꽉 차는 현상을 막는다. 교체 시 manifest와 `CharacterAbilityStarPresenterLogic`의 `StarCanvasWidth`·`StarArtLeft`·`StarArtWidth`, 자산 미리보기 `Assets/UI/AbilityStars/index.html`을 함께 갱신한다. `SpriteGUIRendererComponent`는 Simple 바탕과 Horizontal Filled 자식을 사용하며 raycast를 끈다. 폭을 축소해 별 모양을 변형하지 않는다. 원본 UI·테마를 재생성한 다음 `node tools/msw/builders/author_character_ability_stars.cjs`를 실행하고 Maker Refresh로 반영한다.
 
 ## 원정대 관리 세부 스탯 아이콘 (2026-09-12)
 
@@ -233,7 +243,9 @@ L 화면은 텍스트 `<` 뒤로가기와 조건부 집 모양 홈 버튼을 사
 
 Maker 운영 제목바의 `UI 둘러보기`와 `UITourUI`는 `node tools/msw/builders/generate_ui_tour.cjs`로 관리한다. 기존 스킨·원본 UI를 재사용하며 신규 이미지 업로드는 없다. UI 파일·팝업 경로 변경 후 생성기를 실행하고 `node --test tools/msw/tests/ui/ui_tour.test.cjs`로 목록 누락·운영자 화면 제외·최신 메타데이터를 검사한다. 실제 표시와 입력 제거의 Maker 검증은 등록된 OPEN_UI_TOUR 전환 완료 후 `tools/msw/fixtures/ui_tour_client.lua`를 실행한다.
 
-UI 둘러보기의 생성기는 전체 RootDesk Component 타입 목록도 갱신하므로 Component 추가 시 함께 실행한다. PreviewHost는 UIScale·Scale을 모두 0.78로 유지한다. 실행/저장 후 축척·도구막대와의 경계는 구조 검사와 Maker 픽스처에서 확인한다.
+UI 둘러보기의 생성기는 전체 RootDesk Component 타입 목록도 갱신하므로 Component 추가 시 함께 실행한다. 기존 UI의 구조·컴포넌트·기본 문구를 바꿀 때도 카탈로그를 재생성하고 최신성 검사를 실행한다. PreviewHost는 UIScale·Scale을 모두 0.78로 유지한다. 실행/저장 후 축척·도구막대와의 경계는 구조 검사와 Maker 픽스처에서 확인한다.
+
+본부 리그의 예시 열은 `sampleRows`로 원본 좌표·피벗과 54픽셀 행 간격을 유지한다. 열 템플릿 배치를 바꾸면 생성기를 다시 실행한다. Maker 픽스처는 최대 4개 상태씩 검사하므로 `TOUR_VERIFY_BATCH` 완료 후 같은 파일을 재실행하여 `TOUR_VERIFY_DONE`까지 확인한다.
 
 본부 `LiveOpsButton/NotificationBadge`는 이벤트·공지 알림 점입니다. `NotificationBadgeLogic.EventBadgeRoot`에 UUID를 바인딩하고 목표 메뉴와 같은 `ThemeDot` 이미지·크기·부모 오프셋을 사용합니다. 재생성 시 `patch_notification_badges.cjs`의 `EventBadgeRoot`와 `patch_home_blue_soft_volume.cjs`의 ThemeDot 적용을 함께 유지합니다.
 
