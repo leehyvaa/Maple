@@ -21,6 +21,8 @@ script OperatorCommandConsoleUILogic extends Logic
 	property table History = {}
 	property integer HistoryIndex = 0
 	property string AuthorizationRequestId = ""
+	property number AuthorizationRequestAge = 0
+	property boolean AuthorizationReady = false
 	property string CandidateRequestId = ""
 	property string PendingCandidatePrefix = ""
 	property number CandidateDebounceRemaining = 0
@@ -67,6 +69,8 @@ script OperatorCommandConsoleUILogic extends Logic
 	method void OpenAuthorizedConsole(boolean authorizedFromAdmin, table authorizedCandidates)
 		-- Always revalidates this independently opened privileged surface on the server.
 		if not _FeatureClientLogic:IsEnabled("OPERATOR_CONSOLE_ENABLED") then return end
+		self.AuthorizationReady = false
+		self.AuthorizationRequestAge = 0
 		self.ScreenRoot.Enable = true
 		self.Candidates = {}
 		self.CandidateRequestId = ""
@@ -90,6 +94,13 @@ script OperatorCommandConsoleUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
 		-- Advance only the operator-started read job; pause between copy batches and on every failure.
+		if self.AuthorizationRequestId ~= "" then
+			self.AuthorizationRequestAge += delta
+			if self.AuthorizationRequestAge > self:GetPolicy().OPS_UI_COMMAND_TIMEOUT_SECONDS then
+				self:CloseUnauthorizedConsole("AUTHORIZATION_TIMEOUT")
+				return
+			end
+		end
 		if self.Collecting and not self.CollectPaused and self.ScreenRoot.Enable and self.CommandRequestId=="" and self.CollectNext~="" then
 			self.CollectDelay=self.CollectDelay-delta
 			if self.CollectDelay<=0 then self:SetDraft(self.CollectNext) self:Execute() end
@@ -107,7 +118,7 @@ script OperatorCommandConsoleUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RequestCandidates(string prefix)
 		-- Do not overlap autocomplete with the initial console authorization request.
-		if self.AuthorizationRequestId ~= "" then return end
+		if not self.AuthorizationReady or self.AuthorizationRequestId ~= "" then return end
 		local bridge = self:GetBridge()
 		self.CandidateRequestId = "candidates:" .. _UtilLogic:NewGuid()
 		if bridge ~= nil then _GameRequestBridgeFeatureLogic:RequestGetOperatorCandidates(bridge, prefix or "", self.CandidateRequestId) end
@@ -161,7 +172,7 @@ script OperatorCommandConsoleUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Execute()
 		-- Sends entered text to the server allowlist rather than evaluating source.
-		if self.AuthorizationRequestId ~= "" or not _FeatureClientLogic:IsEnabled("OPERATOR_CONSOLE_ENABLED") then return end
+		if not self.AuthorizationReady or self.AuthorizationRequestId ~= "" or not _FeatureClientLogic:IsEnabled("OPERATOR_CONSOLE_ENABLED") then return end
 		local commandText = self.CommandInput.Text or ""
 		local bridge = self:GetBridge()
 		local keyword = string.lower(string.match(commandText, "^%S+") or "")
@@ -199,6 +210,27 @@ script OperatorCommandConsoleUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Close()
 		-- Returns to the operator tool shell.
+		self.AuthorizationReady = false
+		self.AuthorizationRequestId = ""
+		self.AuthorizationRequestAge = 0
+		self.CandidateRequestId = ""
+		self.CandidateDebounceRemaining = 0
+		self.CollectPaused = true
+		_UIScreenStateLogic:Navigate("CLOSE_OVERLAY", "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CloseUnauthorizedConsole(string code)
+		-- Revoke local input immediately; the screen owner completes the close transition.
+		self.AuthorizationReady = false
+		self.AuthorizationRequestId = ""
+		self.AuthorizationRequestAge = 0
+		self.CandidateRequestId = ""
+		self.CandidateDebounceRemaining = 0
+		self.Candidates = {}
+		self.CandidateRecyclerEntity.RecycleScrollView:SetTotalCount(0, false)
+		self.CollectPaused = true
+		log_warning("DE-OPS CONSOLE_AUTH_CLOSED code=" .. code)
 		_UIScreenStateLogic:Navigate("CLOSE_OVERLAY", "")
 	end
 
@@ -207,6 +239,8 @@ script OperatorCommandConsoleUILogic extends Logic
 		-- Hides this modal without disconnecting lifetime handlers.
 		self.ScreenRoot.Enable = false
 		self.AuthorizationRequestId = ""
+		self.AuthorizationRequestAge = 0
+		self.AuthorizationReady = false
 		self.CandidateRequestId = ""
 		self.CandidateDebounceRemaining = 0
 		self.CommandRequestId="" self.ReportOutput.Text="" self.NextReportCommand="" self.PendingConfirmedCommand=""
@@ -239,7 +273,9 @@ script OperatorCommandConsoleUILogic extends Logic
 		if event.Action == "GetOperatorCandidates" and self.AuthorizationRequestId ~= "" then
 			if envelope == nil or envelope.clientActionId ~= self.AuthorizationRequestId then return end
 			self.AuthorizationRequestId = ""
-			if envelope == nil or not envelope.ok then _UIScreenStateLogic:Navigate("CLOSE_OVERLAY", "") return end
+			self.AuthorizationRequestAge = 0
+			if not envelope.ok then self:CloseUnauthorizedConsole(envelope.code or "AUTHORIZATION_FAILED") return end
+			self.AuthorizationReady = true
 			self.ScreenRoot.Enable = true
 			local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
 			self.Candidates = payload ~= nil and (payload.candidates or {}) or {}
@@ -249,7 +285,12 @@ script OperatorCommandConsoleUILogic extends Logic
 		if event.Action == "GetOperatorCandidates" then
 			if envelope == nil or envelope.clientActionId ~= self.CandidateRequestId then return end
 			self.CandidateRequestId = ""
-			if not envelope.ok then return end
+			if not envelope.ok then
+				if envelope.code == "FORBIDDEN" or envelope.code == "FEATURE_DISABLED" or envelope.code == "CONSOLE_MAKER_ONLY" then
+					self:CloseUnauthorizedConsole(envelope.code)
+				end
+				return
+			end
 			local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
 			self.Candidates = payload ~= nil and (payload.candidates or {}) or {}
 			self.CandidateRecyclerEntity.RecycleScrollView:SetTotalCount(#self.Candidates, false)

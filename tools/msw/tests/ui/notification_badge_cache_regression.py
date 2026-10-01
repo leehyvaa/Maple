@@ -54,7 +54,7 @@ class BadgeCacheRegression(unittest.TestCase):
             runtime.EnsureLoaded = function() error('badge runtime load') end
             _UIPresentationFeatureCatalogLogic = {BuildBadgeDefinitions=function()return definitions end}
             badge, view, events, port = _NotificationBadgeLogic, _LiveOpsEventBoardUILogic,
-                _LiveOpsEventLogic, _GameRequestBridgeNotificationLogic
+                _LiveOpsEventLogic, _NotificationBadgeProjectionLogic
             badge.ManagementBadgeRoot, badge.ExplorationBadgeRoot = {Enable=false}, {Enable=false}
             badge.MailBadgeRoot, badge.QuestBadgeRoot, badge.EventBadgeRoot = {Enable=false}, {Enable=false}, {Enable=false}
             badge:OnBeginPlay()
@@ -72,14 +72,14 @@ class BadgeCacheRegression(unittest.TestCase):
             view.EventRecyclerEntity = {RecycleScrollView={SetTotalCount=function(_,n)view.total=n end}}
             _PresentationCopyCatalogLogic = {Text=function(_,key)return key end}
             _GameRequestBridgeFeatureLogic = {RequestGetLiveOps=function()requests=requests+1 end}
+            UIPresentationEvent=function() return {} end
             local realPublish = port.PublishUpdate
             port.PublishUpdate = function(self,source,json,revision,target)
                 assert(target=='recipient', 'RPC was not recipient-scoped')
                 pushes=pushes+1
                 realPublish(self,source,json,revision)
             end
-            _UIPresentationEventBusLogic.Publish = function(_,topic,action,json)
-                local event={Topic=topic,Action=action,PayloadJson=json}
+            owner.SendEvent = function(_,event)
                 badge:OnBadgeUpdate(event)
                 view:OnBoardUpdate(event)
             end
@@ -213,6 +213,45 @@ class BadgeCacheRegression(unittest.TestCase):
             assert(events:BuildBoardPayload()==nil)
         ''')
 
+    def test_board_projection_uses_supplied_time_without_rereading_clock(self):
+        self.lua.execute('''
+            runtime.Events.first=eventRow('first')
+            runtime.Messages.notice=notice('notice','Notice')
+            _UtcSchedulePolicyLogic.NowUtcMs=function() error('projection reread wall clock') end
+            local cases={{399,1},{400,2},{500,3},{1999,3},{2000,4},{2499,4},{2500,5}}
+            for _,case in ipairs(cases) do
+                local board=_LiveOpsBoardProjectionLogic:BuildBoardPayload(runtime.Events,runtime.Messages,case[1],true,true)
+                local eventStatus,noticeCount=nil,0
+                for _,row in ipairs(board.rows) do
+                    if row.rowKind=='EVENT' then eventStatus=row.status else noticeCount=noticeCount+1 end
+                end
+                local expected=case[2]>=2 and case[2]<=4 and case[2] or nil
+                assert(eventStatus==expected, 'event status did not use captured time')
+                assert(noticeCount==((case[1]>=500 and case[1]<2000) and 1 or 0))
+            end
+            assert(reads==0 and writes==0)
+        ''')
+
+    def test_board_snapshot_uses_one_clock_sample_across_boundary(self):
+        self.lua.execute('''
+            runtime.Events.first=eventRow('first')
+            runtime.Events.second=eventRow('second')
+            runtime.Messages.notice=notice('notice','Notice')
+            local samples=0
+            _UtcSchedulePolicyLogic.NowUtcMs=function()
+                samples=samples+1
+                return 1998+samples
+            end
+            local board=_NotificationBadgeProjectionLogic:ReadBoardSnapshot()
+            assert(samples==1, 'snapshot sampled the clock more than once')
+            assert(#board.rows==3)
+            for _,row in ipairs(board.rows) do assert(row.status==3, 'boundary mixed lifecycle states') end
+            local before=board.revision
+            local repeated=_LiveOpsBoardProjectionLogic:BuildBoardPayload(runtime.Events,runtime.Messages,1999,true,true)
+            assert(repeated.revision==before, 'identical time changed board revision')
+            assert(reads==0 and writes==0)
+        ''')
+
     def test_existing_300_second_refresh_alone_owns_shared_reads(self):
         self.lua.globals()._LiveOpsRuntimeCatalogSupportLogic.EnsureLoaded = self.runtime_ensure
         self.lua.execute('''
@@ -244,7 +283,7 @@ class MailDeliveryBadgeRegression(PersonalMailAckRegression):
         self.lua.execute('''
             _LiveOpsCatalogLogic={IsReady=true}
             badgePushes=0
-            _GameRequestBridgeNotificationLogic.PublishUpdate=function(_,source,json,revision,target)
+            _NotificationBadgeProjectionLogic.PublishUpdate=function(_,source,json,revision,target)
                 assert(source=='MAIL' and target=='recipient')
                 assert(persistedMail==mail.PayloadJson, 'badge preceded mailbox commit')
                 badgePushes=badgePushes+1;badgeCount=tonumber(json)
@@ -259,7 +298,7 @@ class MailDeliveryBadgeRegression(PersonalMailAckRegression):
             assert(mailCount()==1 and saveAttempts==1 and badgePushes==1 and badgeCount==1)
             assert(getAttempts==3 and casAttempts==0, 'existing three ACK retries changed')
             local oldReads,oldSaves=getAttempts,saveAttempts
-            for i=1,100 do _GameRequestBridgeNotificationLogic:PushMail(owner) end
+            for i=1,100 do _NotificationBadgeProjectionLogic:PushMail(owner) end
             assert(getAttempts==oldReads and saveAttempts==oldSaves and badgePushes==1)
         ''')
 

@@ -289,6 +289,56 @@ class OperatorFormPayloadTests(unittest.TestCase):
             assert(#announcements == 0 and writes == 0)
         ''')
 
+    def test_composite_field_values_are_not_published_as_lua_object_strings(self):
+        self.lua.execute(r'''
+            for _, value in ipairs({{}, {message='nested'}, {'array'}}) do
+                local result=command:ExecuteStructured('operator',{actionId='notice',fields={message=value}})
+                assert(not result.ok and result.code=='ARGUMENT_INVALID', 'composite notice field became published object text')
+            end
+            assert(#announcements==0 and #auditEvents==0)
+        ''')
+
+    def test_console_empty_quoted_argument_preserves_position_and_is_rejected(self):
+        self.lua.execute(r'''
+            local tokens=command:Tokenize('notice "" "unintended replacement"')
+            assert(#tokens==3 and tokens[2]=='' and tokens[3]=='unintended replacement', 'empty quoted argument was silently discarded')
+            published=false
+            assert(command:ExecuteForUser('operator','notice "" "unintended replacement"').code=='ARGUMENT_INVALID')
+            assert(#announcements==0)
+        ''')
+
+    def test_maker_tools_cannot_be_forged_in_non_maker_non_published_play(self):
+        self.lua.execute(r'''
+            published=false; Environment.IsMakerPlay=function()return false end
+            local effects=0
+            for _, id in ipairs({'TUTORIAL_RESET','INTRO_REPLAY','INVASION_NEXT','LEAGUE_TICKET_RECHARGE','RELOAD_FEATURE_CATALOG'}) do
+                command.ServerHandlers[id]=function()effects=effects+1; return {ok=true,code='OK'}end
+            end
+            for _, action in ipairs({'tutorialreset','intro','invasion','leagueticket','reloadcatalog'}) do
+                local result=command:ExecuteStructured('operator',{actionId=action})
+                assert(not result.ok and result.code=='MAKER_COMMAND_FORBIDDEN', 'Maker-only tool ran outside Maker')
+            end
+            assert(effects==0)
+            for _, row in ipairs(command:GetCandidateRows('operator','')) do
+                assert(row.keyword~='intro' and row.keyword~='tutorialreset' and row.keyword~='invasion'
+                    and row.keyword~='leagueticket' and row.keyword~='reloadcatalog', 'Maker-only metadata leaked outside Maker')
+            end
+            Environment.IsMakerPlay=function()return true end
+            assert(command:ExecuteStructured('operator',{actionId='intro'}).ok)
+            assert(effects==1)
+        ''')
+
+    def test_maker_tool_leaf_methods_also_enforce_the_environment(self):
+        self.lua.execute(r'''
+            published=false; Environment.IsMakerPlay=function()return false end
+            for _, method in ipairs({'ExecuteTutorialReset','ExecuteIntroReplay','ExecuteLeagueTicketRecharge','ExecuteInvasionNext'}) do
+                local result=command[method](command,nil,{})
+                assert(result.code=='MAKER_COMMAND_FORBIDDEN', 'leaf execution bypassed the Maker guard')
+            end
+            Environment.IsMakerPlay=function()return true end
+            assert(command:ExecuteIntroReplay(nil).code=='OWNER_NOT_FOUND')
+        ''')
+
     def test_empty_required_fields_are_not_executed(self):
         self.lua.execute(r'''
             for _, request in ipairs({

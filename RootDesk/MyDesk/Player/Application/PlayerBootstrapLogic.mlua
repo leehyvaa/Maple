@@ -34,7 +34,7 @@ script PlayerBootstrapLogic extends Logic
 		local manual = runState:GetData()
 		if runState.IsEphemeralHeader ~= nil and runState:IsEphemeralHeader(manual)
 			and (manual.run.settlementDraftStorageKey or "") ~= "" and manual.state ~= "CLAIMED" then
-			local result = _ExplorationSettlementApplicationLogic:ClaimManual(owner, player.ProfileCode,
+			local result = _ExplorationSettlementServiceLogic:ClaimManual(owner, player.ProfileCode,
 				manual.run.runId, manual.version or 0, "login-settle:" .. manual.run.runId)
 			if not result.ok and result.code ~= "BLOCKED_USER_CHOICE" and result.code ~= "INVENTORY_FULL" then
 				log_error("DE-EPHEMERAL LOGIN_MANUAL_SETTLEMENT_FAILED run=" .. tostring(manual.run.runId)
@@ -42,13 +42,13 @@ script PlayerBootstrapLogic extends Logic
 				manager:FailLoad("EPHEMERAL_SETTLEMENT_RECOVERY_FAILED")
 				return
 			end
-			if result.ok then _LeagueApplicationLogic:SettleMatch(owner, manual.run.runId, {}, "login-settle:" .. manual.run.runId) end
+			if result.ok then _LeagueApplicationSupportLogic:SettleMatch(owner, manual.run.runId, {}, "login-settle:" .. manual.run.runId) end
 		end
 		local pendingData = pending:CreateWorkingCopy()
 		for _, job in pairs(pendingData ~= nil and pendingData.jobs or {}) do
 				if _PendingJobSupportLogic:SupportIsEphemeralAutoHeader(job)
 				and (job.settlementDraftStorageKey or "") ~= "" and job.state ~= "SETTLEMENT" then
-				local result = _ExplorationSettlementApplicationLogic:ClaimAuto(owner, job.snapshot.squadId, job.jobId,
+				local result = _ExplorationSettlementServiceLogic:ClaimAuto(owner, job.snapshot.squadId, job.jobId,
 					"login-settle:" .. job.jobId)
 				if not result.ok and result.code ~= "BLOCKED_USER_CHOICE" and result.code ~= "INVENTORY_FULL" then
 					log_error("DE-EPHEMERAL LOGIN_AUTO_SETTLEMENT_FAILED run=" .. tostring(job.jobId)
@@ -59,7 +59,7 @@ script PlayerBootstrapLogic extends Logic
 				local claimed = result.ok and type(result.payloadJson) == "string" and result.payloadJson ~= ""
 					and _HttpService:JSONDecode(result.payloadJson) or nil
 				if type(claimed) == "table" and type(claimed.job) == "table" then
-					_LeagueApplicationLogic:SettleAutoMatch(owner, job.jobId, claimed.job, "login-settle:" .. job.jobId)
+					_LeagueApplicationSupportLogic:SettleAutoMatch(owner, job.jobId, claimed.job, "login-settle:" .. job.jobId)
 				end
 			end
 		end
@@ -98,7 +98,7 @@ script PlayerBootstrapLogic extends Logic
 		else
 			_PersistenceUnitOfWorkLogic:Rollback(work)
 		end
-		local league = _LeagueApplicationLogic:ResolveEntryAfterAbandon(owner, manualCleanup, autoCleanup, true)
+		local league = _LeagueApplicationSupportLogic:ResolveEntryAfterAbandon(owner, manualCleanup, autoCleanup, true)
 		if not league.ok then
 			log_warning("DE-LEAGUE LOGIN_ENTRY_RESOLVE_FAILED code=" .. tostring(league.code))
 		end
@@ -107,6 +107,7 @@ script PlayerBootstrapLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void OnEndPlay()
 		-- Releases runtime resources owned by player bootstrap logic.
+		self.BridgeFoundationPort = nil
 		if self.UserEnterHandler ~= nil then
 			_UserService:DisconnectEvent(UserEnterEvent, self.UserEnterHandler)
 			self.UserEnterHandler = nil
@@ -127,9 +128,6 @@ script PlayerBootstrapLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void OnUserLeave(UserLeaveEvent event)
 		-- UserLeaveEvent keeps the Player Entity alive until this handler returns.
-		_DialogFlowLogic:Cancel(event.UserId)
-		_OperatorPlayerDetailLogic:ReleaseUser(event.UserId)
-		_OperatorPlayerDirectoryLogic:ReleaseUser(event.UserId)
 		local playerEntity = _UserService:GetUserEntityByUserId(event.UserId)
 		if not isvalid(playerEntity) then
 			return
@@ -137,7 +135,7 @@ script PlayerBootstrapLogic extends Logic
 		if playerEntity.PlayerComponent ~= nil then
 			_OperatorAccountAuditStorageLogic:ReleaseProfile(playerEntity.PlayerComponent.ProfileCode)
 		end
-		_PlayerRequestBridgeBootstrapSupportLogic:Release(playerEntity)
+		if self.BridgeFoundationPort ~= nil then self.BridgeFoundationPort.Release(playerEntity) end
 		local coordinator = playerEntity:GetComponent("script.PlayerSaveCoordinatorComponent")
 		if coordinator ~= nil then
 			coordinator:FlushOnLeave(self:BuildLeaveLeagueHooks(playerEntity))
@@ -150,13 +148,13 @@ script PlayerBootstrapLogic extends Logic
 		-- never depends on League. Each hook runs before the single USER_LEAVE write.
 		return {
 			manualSettled = function(runId)
-				_LeagueApplicationLogic:SettleMatch(playerEntity, runId, {}, "leave-settle:" .. runId)
+				_LeagueApplicationSupportLogic:SettleMatch(playerEntity, runId, {}, "leave-settle:" .. runId)
 			end,
 			autoSettled = function(jobId, job)
-				_LeagueApplicationLogic:SettleAutoMatch(playerEntity, jobId, job, "leave-settle:" .. jobId)
+				_LeagueApplicationSupportLogic:SettleAutoMatch(playerEntity, jobId, job, "leave-settle:" .. jobId)
 			end,
 			abandoned = function(manual, auto)
-				return _LeagueApplicationLogic:ResolveEntryAfterAbandon(playerEntity, manual, auto, false)
+				return _LeagueApplicationSupportLogic:ResolveEntryAfterAbandon(playerEntity, manual, auto, false)
 			end,
 		}
 	end
@@ -216,8 +214,18 @@ script PlayerBootstrapLogic extends Logic
 		if playerEntity:GetComponent("script.PlayerDBManagerComponent") == nil then
 			playerEntity:AddComponent("script.PlayerDBManagerComponent")
 		end
-		if not _PlayerRequestBridgeBootstrapSupportLogic:Ensure(playerEntity) then return end
+		if self.BridgeFoundationPort == nil or not self.BridgeFoundationPort.Ensure(playerEntity) then return end
 		log("DE-PH3 PLAYER_COMPONENTS_READY entity=" .. playerEntity.Id .. " domains=13")
 	end
+
+	property table BridgeFoundationPort = nil
+
+	@ExecSpace("ServerOnly")
+	method void RegisterBridgeFoundationPort(table adapter)
+		-- Installing after bootstrap startup repairs every player already present.
+		self.BridgeFoundationPort = adapter
+		for _, owner in ipairs(_UserService.UserEntities.Values) do self:EnsurePlayerFoundation(owner) end
+	end
+
 
 end

@@ -61,4 +61,49 @@ script NotificationBadgeProjectionLogic extends Logic
 		return {revision=board.revision,rows=board.rows,payloadJson=_LiveOpsBoardProjectionLogic.BoardJson}
 	end
 
+	@ExecSpace("ServerOnly")
+	method void PushMail(Entity owner)
+		-- A confirmed existing mailbox commit supplies the count; notification failure cannot undo it.
+		local executed = pcall(function()
+			if not isvalid(owner) or owner.PlayerComponent == nil then return end
+			local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+			local component = owner:GetComponent("script.PlayerGeneralMailComponent")
+			if manager == nil or not manager.RequestReady or component == nil then return end
+			local state = self:ReadCachedMailState(owner)
+			if state.revision == component._T.notificationMailPushedRevision then return end
+			self:PublishUpdate("MAIL", tostring(state.count), state.revision, owner.PlayerComponent.UserId)
+			component._T.notificationMailPushedRevision = state.revision
+		end)
+		if not executed then log_warning("DE-UI BADGE_MAIL_PUSH_FAILED") end
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method void PushBoard(string payloadJson, integer revision)
+		-- Fan out one validated in-memory board snapshot; existing catalog refresh owns every DB read.
+		for _, owner in ipairs(_UserService.UserEntities.Values) do
+			local manager = isvalid(owner) and owner:GetComponent("script.PlayerDBManagerComponent") or nil
+			if manager ~= nil and manager.RequestReady and owner.PlayerComponent ~= nil then
+				local executed = pcall(function()
+					self:PublishUpdate("BOARD", payloadJson, revision, owner.PlayerComponent.UserId)
+				end)
+				if not executed then log_warning("DE-UI BADGE_BOARD_PUSH_FAILED") end
+			end
+		end
+	end
+
+
+	@ExecSpace("Client")
+	method void PublishUpdate(string source, string payloadJson, integer revision)
+		-- Deliver one presentation event to the local player without resolving screen-shell logic.
+		local player = _UserService.LocalPlayer
+		if not isvalid(player) then log_error("DE-UI EVENT_DROPPED noLocalPlayer topic=NOTIFICATION_BADGE") return end
+		local event = UIPresentationEvent()
+		event.Topic = "NOTIFICATION_BADGE"
+		event.Action = source
+		event.PayloadJson = "{\"revision\":" .. tostring(revision) .. ",\"data\":" .. payloadJson .. "}"
+		player:SendEvent(event)
+	end
+
+
 end

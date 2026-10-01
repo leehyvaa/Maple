@@ -72,7 +72,12 @@ script UtcSchedulePolicyLogic extends Logic
 
 	method integer ResolveStatus(integer previewUtcMs, integer startUtcMs, integer endUtcMs, integer closeUtcMs)
 		-- Resolves the official five-state event lifecycle against one UTC clock.
-		local now = self:NowUtcMs()
+		return self:ResolveStatusAt(self:NowUtcMs(), previewUtcMs, startUtcMs, endUtcMs, closeUtcMs)
+	end
+
+	method integer ResolveStatusAt(integer nowUtcMs, integer previewUtcMs, integer startUtcMs, integer endUtcMs, integer closeUtcMs)
+		-- Resolve a captured UTC instant without reading the clock again during a projection.
+		local now = nowUtcMs
 		if now >= closeUtcMs then return 5 end
 		if now >= endUtcMs then return 4 end
 		if now >= startUtcMs then return 3 end

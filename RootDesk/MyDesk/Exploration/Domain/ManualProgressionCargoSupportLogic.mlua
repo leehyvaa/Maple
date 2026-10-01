@@ -194,8 +194,8 @@ script ManualProgressionCargoSupportLogic extends Logic
 		local bag = party.recoveredItems
 		local merged = {}; local chaos = nil; local changed = false
 		for _, row in ipairs(bag.rows or {}) do
-			local targetId = _PlayerInventorySupportLogic:CanonicalEngravingScrollId(row.templateId or "")
-			if _PlayerInventorySupportLogic:IsRetiredUnusedMaterial(targetId) then
+			local targetId = _InventoryOperationCatalogLogic:CanonicalEngravingScrollId(row.templateId or "")
+			if _InventoryOperationCatalogLogic:IsRetiredUnusedMaterial(targetId) then
 				bag.retiredUnusedMaterialRows = bag.retiredUnusedMaterialRows or {}
 				table.insert(bag.retiredUnusedMaterialRows, _AsyncSnapshotLogic:CopyValue(row))
 				changed = true
@@ -222,7 +222,7 @@ script ManualProgressionCargoSupportLogic extends Logic
 				local nextKey = key
 				if key == "I:MATERIAL:MAT_HIDDEN_SEAL_FRAGMENT" or key == "I:MATERIAL:MAT_SLIME_GEL" then continue end
 				if string.sub(key, 1, 13) == "I:CONSUMABLE:" then
-					nextKey = "I:CONSUMABLE:" .. _PlayerInventorySupportLogic:CanonicalEngravingScrollId(string.sub(key, 14))
+					nextKey = "I:CONSUMABLE:" .. _InventoryOperationCatalogLogic:CanonicalEngravingScrollId(string.sub(key, 14))
 				end
 				if not seen[nextKey] then table.insert(order, nextKey); seen[nextKey] = true end
 			end
@@ -236,7 +236,7 @@ script ManualProgressionCargoSupportLogic extends Logic
 		-- Adds one validated progression item idempotently and allocates rows only when a real item exists.
 		if type(item) == "table" and item.kind == "CONSUMABLE" then
 			item = _AsyncSnapshotLogic:CopyValue(item)
-			item.templateId = _PlayerInventorySupportLogic:CanonicalEngravingScrollId(item.templateId or "")
+			item.templateId = _InventoryOperationCatalogLogic:CanonicalEngravingScrollId(item.templateId or "")
 		end
 		local ensured = self:EnsureRecoveredItems(party)
 		if not ensured.ok then return ensured end
@@ -246,7 +246,7 @@ script ManualProgressionCargoSupportLogic extends Logic
 			return { ok = false, code = "RECOVERED_ITEM_INVALID" }
 		end
 		local bag = ensured.recoveredItems
-		if _PlayerInventorySupportLogic:IsRetiredUnusedMaterial(item.templateId or "") then
+		if _InventoryOperationCatalogLogic:IsRetiredUnusedMaterial(item.templateId or "") then
 			if dropKey ~= "" then bag.appliedDropKeys[dropKey] = true end
 			return { ok = true, code = "OK", duplicate = true, itemKey = itemKey, quantity = 0 }
 		end

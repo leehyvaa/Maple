@@ -10,7 +10,7 @@ script LiveOpsBoardProjectionLogic extends Logic
 		local rows, now = _HttpService:JSONDecode("[]"), nowUtcMs
 		if eventBoardEnabled then
 			for id, item in pairs(events or {}) do
-				local status = _UtcSchedulePolicyLogic:ResolveStatus(item.previewUtcMs, item.startUtcMs, item.endUtcMs, item.closeUtcMs)
+				local status = _UtcSchedulePolicyLogic:ResolveStatusAt(now, item.previewUtcMs, item.startUtcMs, item.endUtcMs, item.closeUtcMs)
 				if item.enabled and status >= 2 and status <= 4 then
 					table.insert(rows, { eventId = id, rowKind = "EVENT", titleKey = item.titleKey,
 						descriptionKey = item.descriptionKey, status = status, startUtcMs = item.startUtcMs,

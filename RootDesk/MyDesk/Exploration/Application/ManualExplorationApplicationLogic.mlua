@@ -282,11 +282,11 @@ script ManualExplorationApplicationLogic extends Logic
 				end
 				if result.ok and result.run ~= nil and result.run.state == "FINISHED_UNCLAIMED"
 					and result.pendingBattleId == nil and result.run.pendingBattleId == "" then
-					local settled = _ExplorationSettlementApplicationLogic:ClaimManual(owner, player.ProfileCode, runId,
+					local settled = _ExplorationSettlementServiceLogic:ClaimManual(owner, player.ProfileCode, runId,
 						result.version, "ephemeral-settlement:" .. clientActionId)
 					if not settled.ok then return self:Result(settled) end
 					-- A league entry scores inside the same terminal command; no later resume can settle it.
-					local league = _LeagueApplicationLogic:SettleMatch(owner, runId, {}, clientActionId)
+					local league = _LeagueApplicationSupportLogic:SettleMatch(owner, runId, {}, clientActionId)
 					if not league.ok then
 						log_warning("DE-LEAGUE SETTLE_SKIPPED run=" .. tostring(runId) .. " code=" .. tostring(league.code))
 					end

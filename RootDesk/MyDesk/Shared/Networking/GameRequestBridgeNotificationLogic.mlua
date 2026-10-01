@@ -2,39 +2,20 @@
 script GameRequestBridgeNotificationLogic extends Logic
 	@ExecSpace("Client")
 	method void PublishUpdate(string source, string payloadJson, integer revision)
-		-- Presentation-only RPC: no summary request, queue ingest, or persistence work on receipt.
-		_UIPresentationEventBusLogic:Publish("NOTIFICATION_BADGE", source,
-			"{\"revision\":" .. tostring(revision) .. ",\"data\":" .. payloadJson .. "}")
+		-- Existing callers keep the presentation-only RPC; delivery owns the event payload.
+		_NotificationBadgeProjectionLogic:PublishUpdate(source, payloadJson, revision)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void PushMail(Entity owner)
-		-- A confirmed existing mailbox commit supplies the count; notification failure cannot undo it.
-		local executed = pcall(function()
-			if not isvalid(owner) or owner.PlayerComponent == nil then return end
-			local manager = owner:GetComponent("script.PlayerDBManagerComponent")
-			local component = owner:GetComponent("script.PlayerGeneralMailComponent")
-			if manager == nil or not manager.RequestReady or component == nil then return end
-			local state = _NotificationBadgeProjectionLogic:ReadCachedMailState(owner)
-			if state.revision == component._T.notificationMailPushedRevision then return end
-			self:PublishUpdate("MAIL", tostring(state.count), state.revision, owner.PlayerComponent.UserId)
-			component._T.notificationMailPushedRevision = state.revision
-		end)
-		if not executed then log_warning("DE-UI BADGE_MAIL_PUSH_FAILED") end
+		-- Keep the bridge API as a compatibility delegate to component-owned delivery.
+		_NotificationBadgeProjectionLogic:PushMail(owner)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void PushBoard(string payloadJson, integer revision)
-		-- Fan out one validated in-memory board snapshot; existing catalog refresh owns every DB read.
-		for _, owner in ipairs(_UserService.UserEntities.Values) do
-			local manager = isvalid(owner) and owner:GetComponent("script.PlayerDBManagerComponent") or nil
-			if manager ~= nil and manager.RequestReady and owner.PlayerComponent ~= nil then
-				local executed = pcall(function()
-					self:PublishUpdate("BOARD", payloadJson, revision, owner.PlayerComponent.UserId)
-				end)
-				if not executed then log_warning("DE-UI BADGE_BOARD_PUSH_FAILED") end
-			end
-		end
+		-- Keep the bridge API as a compatibility delegate to component-owned delivery.
+		_NotificationBadgeProjectionLogic:PushBoard(payloadJson, revision)
 	end
 
 	@ExecSpace("Server")

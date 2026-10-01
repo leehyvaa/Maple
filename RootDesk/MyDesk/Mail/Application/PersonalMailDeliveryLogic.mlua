@@ -177,7 +177,7 @@ script PersonalMailDeliveryLogic extends Logic
 		component:Store(data)
 		local committed = _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "OPERATOR_MAIL_DELIVER", operatorReceipt = staged.receipt })
 		if not committed.ok then return { ok = false, code = committed.code or "SAVE_FAILED" } end
-		_GameRequestBridgeNotificationLogic:PushMail(owner)
+		_NotificationBadgeProjectionLogic:PushMail(owner)
 		if staged.actorProfileCode ~= "" then
 			_OperatorAccountAuditStorageLogic:Append(staged.actorProfileCode,
 				_OperatorAccountAuditStorageLogic:EventKey(staged.operationId, "RESULT", "MAIL_DELIVERED"),
@@ -269,7 +269,7 @@ script PersonalMailDeliveryLogic extends Logic
 				log_error("DE-P2 PERSONAL_MAIL_SAVE_FAILED")
 				return failure
 			end
-			_GameRequestBridgeNotificationLogic:PushMail(owner)
+			_NotificationBadgeProjectionLogic:PushMail(owner)
 			local pending = {}
 			for _, delivery in ipairs(state.data.deliveries) do
 				if deliveredIds[delivery.deliveryId] then state.data.receipts[delivery.deliveryId] = now

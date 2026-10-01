@@ -294,8 +294,7 @@ script LeagueApplicationLogic extends Logic
 		end
 		if data.pendingMatch ~= nil and data.pendingMatch.active == true then
 			local pending = data.pendingMatch
-			local bridge = owner:GetComponent("script.GameRequestBridgeComponent")
-			local receipt = bridge ~= nil and bridge._T.leagueEntryContext or nil
+			local receipt = domains.league._T ~= nil and domains.league._T.leagueEntryContext or nil
 			if request.entryIntent == "MATCH" and pending.clientActionId == clientActionId
 				and receipt ~= nil and receipt.actionId == clientActionId and receipt.rosterJson == rosterJson
 				and receipt.autoProgress == autoProgress then
@@ -400,87 +399,20 @@ script LeagueApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table AbortMatch(Entity owner, string reason)
-		-- Internal callers cancel only the exact current entry, and never refund a started Run/Job.
-		local domains = self:ResolveDomains(owner)
-		local data = domains ~= nil and domains.league:GetData() or nil
-		if data == nil then return self:Failure("LEAGUE_PAYLOAD_INVALID") end
-		local pending = data.pendingMatch
-		if pending == nil or pending.active ~= true then return { ok = true, code = "LEAGUE_NO_PENDING_MATCH" } end
-		return self:CancelUnstartedEntry(owner, tostring(pending.clientActionId or ""), self:ResolveProgressMode(pending), reason)
+		-- Preserve the application surface while the shared component service owns the flow.
+		return _LeagueApplicationSupportLogic:AbortMatch(owner, reason)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table CancelUnstartedEntry(Entity owner, string entryActionId, string progressMode, string reason)
-		-- The caller holds the existing account-operation boundary across authoritative checks and the refund commit.
-		local domains = self:ResolveDomains(owner)
-		if domains == nil then return self:Failure("LEAGUE_DOMAIN_MISSING") end
-		local data = domains.league:GetData()
-		if data == nil then return self:Failure("LEAGUE_PAYLOAD_INVALID") end
-		local pending = data.pendingMatch
-		if pending == nil or pending.active ~= true then return { ok = true, code = "LEAGUE_NO_PENDING_MATCH" } end
-		if entryActionId == "" or pending.clientActionId ~= entryActionId
-			or self:ResolveProgressMode(pending) ~= progressMode then return self:Failure("LEAGUE_ENTRY_ID_MISMATCH") end
-		local runData = domains.runState:GetData()
-		local jobs = domains.pendingJobs:GetData()
-		if runData == nil or jobs == nil then return self:Failure("LOAD_NOT_READY") end
-		local run = runData.run
-		if pending.started == true or (type(run) == "table" and runData.state ~= "NONE"
-			and (run.startActionId == entryActionId .. "-run"
-				or (runData.state ~= "CLAIMED" and run.squadId == pending.squadId)))
-			or domains.pendingJobs:HasAppliedOperation(jobs, entryActionId .. "-auto") then
-			return self:Failure("LEAGUE_ENTRY_ALREADY_STARTED")
-		end
-		for _, job in pairs(jobs.jobs or {}) do
-			if type(job) == "table" and (job.squadId == pending.squadId
-				or (type(job.snapshot) == "table" and job.snapshot.squadId == pending.squadId)) then
-				return self:Failure("LEAGUE_ENTRY_ALREADY_STARTED")
-			end
-		end
-		local work = _PersistenceUnitOfWorkLogic:Begin(owner, {
-			{ target = domains.league, domainKey = _PersistenceDomainRegistryLogic.LeagueKey } })
-		if not work.ok then return work end
-		if pending.ticketSpent ~= false then _LeagueTicketPolicyLogic:Refund(data.ticket) end
-		-- Clearing the exact pending entry makes every repeated cancellation refund zero.
-		domains.league:SetPendingMatch(data, nil)
-		domains.league:Store(data)
-		local committed = _PersistenceUnitOfWorkLogic:Commit(work, { reason = "LEAGUE_ENTRY_CANCEL" })
-		if not committed.ok then return committed end
-		log("DE-LEAGUE ENTRY_CANCELLED entry=" .. entryActionId .. " mode=" .. progressMode .. " reason=" .. tostring(reason))
-		return { ok = true, code = "OK", cancelled = true }
+		-- Preserve the application surface while the shared component service owns the flow.
+		return _LeagueApplicationSupportLogic:CancelUnstartedEntry(owner, entryActionId, progressMode, reason)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ResolveEntryAfterAbandon(Entity owner, table manualCleanup, table autoCleanup, boolean atLogin)
-		-- Dungeon sessions are not resumable. A league run/job lost to leave/login abandonment forfeits
-		-- its entry; at login an entry that never started a run or job is aborted with a refund.
-		-- Lives on the facade (not the support) so the support never calls back up (no mutual pair).
-		local leagueSquadId = _SquadRuleCatalogLogic:GetLeagueSquadId()
-		local lost = manualCleanup ~= nil and manualCleanup.changed == true
-			and tostring(manualCleanup.squadId or "") == leagueSquadId
-		for _, item in ipairs(autoCleanup ~= nil and (autoCleanup.removed or {}) or {}) do
-			if tostring(item.squadId or "") == leagueSquadId then lost = true end
-		end
-		if lost then
-			return _LeagueApplicationSupportLogic:ForfeitMatch(owner, atLogin and "LOGIN_ABANDON" or "LEAVE_ABANDON")
-		end
-		if not atLogin then return { ok = true, code = "OK" } end
-		local league = owner:GetComponent("script.PlayerLeagueComponent")
-		local data = league ~= nil and league:GetData() or nil
-		if data == nil or data.pendingMatch == nil or data.pendingMatch.active ~= true then return { ok = true, code = "OK" } end
-		local runState = owner:GetComponent("script.PlayerRunStateComponent")
-		local run = runState ~= nil and runState:GetData() or nil
-		if run ~= nil and run.state ~= "NONE" and run.state ~= "CLAIMED" and type(run.run) == "table"
-			and tostring(run.run.squadId or "") == leagueSquadId then
-			return { ok = true, code = "OK" }
-		end
-		local pending = owner:GetComponent("script.PendingJobComponent")
-		local pendingData = pending ~= nil and pending:GetData() or nil
-		for _, job in pairs(pendingData ~= nil and pendingData.jobs or {}) do
-			if type(job) == "table" and type(job.snapshot) == "table" and job.snapshot.squadId == leagueSquadId then
-				return { ok = true, code = "OK" }
-			end
-		end
-		return self:AbortMatch(owner, "LOGIN_ENTRY_NOT_STARTED")
+		-- Preserve the application surface while the shared component service owns the flow.
+		return _LeagueApplicationSupportLogic:ResolveEntryAfterAbandon(owner, manualCleanup, autoCleanup, atLogin)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -495,63 +427,8 @@ script LeagueApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SettleAutoMatch(Entity owner, string jobId, table autoJob, string clientActionId)
-		-- Scores one finished auto league dispatch through the shared season advance.
-		local settledDomains = self:ResolveDomains(owner)
-		local settledData = settledDomains ~= nil and settledDomains.league:GetData() or nil
-		if settledData ~= nil and (settledData.pendingMatch == nil or settledData.pendingMatch.active ~= true)
-			and jobId ~= nil and jobId ~= "" and tostring(settledData.lastSettledRunId or "") == jobId
-			and settledDomains.league:HasPendingSettlement(settledData) then
-			-- The terminal auto step already settled this entry; an explicit claim only reads the view.
-			return { ok = true, code = "OK", duplicate = true,
-				league = _LeagueProjectionSupportLogic:BuildLeagueView(settledData, _UtcSchedulePolicyLogic:NowUtcMs(),
-					_LeagueApplicationSupportLogic:ResolveProfile(settledDomains)) }
-		end
-		local target = self:ResolveSettlementTarget(owner, "AUTO")
-		if not target.ok then
-			return target.answer
-		end
-		local pending = target.data.pendingMatch
-		local snapshot = type(autoJob) == "table" and type(autoJob.snapshot) == "table" and autoJob.snapshot or nil
-		local identitySnapshot = snapshot
-		if type(autoJob) == "table" and (identitySnapshot == nil
-				or tostring(identitySnapshot.squadId or "") == ""
-				or type(identitySnapshot.memberIds) ~= "table") then
-			local dispatchStorageKey = tostring(autoJob.dispatchStorageKey or "")
-			if dispatchStorageKey ~= "" then
-				local archived = _AutoSnapshotRetentionLogic:LoadArchive(owner, dispatchStorageKey)
-				if type(archived) == "table" then
-					identitySnapshot = archived
-				end
-			end
-		end
-		local membersMatch = pending ~= nil and type(pending.memberIds) == "table"
-			and identitySnapshot ~= nil and type(identitySnapshot.memberIds) == "table"
-			and #pending.memberIds == #identitySnapshot.memberIds
-		if membersMatch then
-			for index, memberId in ipairs(pending.memberIds) do
-				if identitySnapshot.memberIds[index] ~= memberId then
-					membersMatch = false
-					break
-				end
-			end
-		end
-		local pendingStartedAtUtcMs = pending ~= nil and tonumber(pending.startedAtUtcMs) or nil
-		local jobStartedAtUtcMs = type(autoJob) == "table" and tonumber(autoJob.startedAtUtcMs) or nil
-		local matches = jobId ~= nil and jobId ~= "" and type(autoJob) == "table"
-			and tostring(autoJob.jobId or "") == jobId and autoJob.jobType == "AUTO_EXPLORATION"
-			and autoJob.state == "SETTLEMENT" and type(autoJob.result) == "table" and autoJob.result.status == "COMPLETE"
-			and tostring(autoJob.dungeonId or "") == tostring(pending.dungeonId or "")
-			and identitySnapshot ~= nil and tostring(identitySnapshot.squadId or "") == tostring(pending.squadId or "")
-			and pendingStartedAtUtcMs ~= nil and jobStartedAtUtcMs ~= nil and jobStartedAtUtcMs >= pendingStartedAtUtcMs
-			and tostring(target.data.lastSettledRunId or "") ~= jobId
-			and membersMatch
-		if not matches then
-			log_warning("DE-LEAGUE SETTLE_JOB_MISMATCH job=" .. tostring(jobId)
-				.. " actual=" .. tostring(type(autoJob) == "table" and autoJob.jobId or "nil"))
-			return self:Failure("LEAGUE_MATCH_JOB_MISMATCH")
-		end
-		return self:ApplyMatchSettlement(target.domains, target.data, jobId,
-			_LeagueProjectionSupportLogic:BuildAutoRunSummary(autoJob), clientActionId)
+		-- Preserve the application surface while the shared component service owns the flow.
+		return _LeagueApplicationSupportLogic:SettleAutoMatch(owner, jobId, autoJob, clientActionId)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -616,7 +493,7 @@ script LeagueApplicationLogic extends Logic
 			return self:Failure(ensured.code)
 		end
 		-- A season that rolled over here pays its queued rewards in the same commit as the rollover.
-		local seasonRewards = _LeagueSeasonRewardDomainLogic:Deliver(domains, data)
+		local seasonRewards = _LeagueApplicationSupportLogic:Deliver(domains, data)
 
 		domains.league:Store(data)
 		local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,

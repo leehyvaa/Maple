@@ -335,49 +335,5 @@ script LeagueSeasonRewardDomainLogic extends Logic
 		return false
 	end
 
-	@ExecSpace("ServerOnly")
-	method table Deliver(table domains, table data)
-		-- Pays every waiting entry inside the caller's unit of work; a failed grant stays queued for the next attempt.
-		local delivered = {}
-		if not self:HasOutbox(data) then
-			return delivered
-		end
-		local state = self:EnsureState(data)
-		local keys = {}
-		for key, _ in pairs(state.outbox) do
-			if key ~= "schemaVersion" then
-				table.insert(keys, key)
-			end
-		end
-		table.sort(keys)
-		for _, key in ipairs(keys) do
-			local entry = state.outbox[key]
-			local operationId = type(entry) == "table" and tostring(entry.operationId or "") or ""
-			if operationId == "" or type(entry.items) ~= "table" then
-				log_warning("DE-LEAGUE SEASON_REWARD_ENTRY_INVALID key=" .. tostring(key))
-				state.outbox[key] = nil
-			elseif entry.items.expedition_token ~= nil and not _CoreSchemaLogic:IsFiniteInteger(
-				entry.items.expedition_token, 1, _LeagueRewardChestDomainLogic.MaxExpeditionTokenReward) then
-				-- Keep an invalid frozen entry pending; never overpay or silently discard it.
-				log_warning("DE-LEAGUE SEASON_REWARD_TOKEN_LIMIT key=" .. tostring(key))
-			else
-				-- The ledger keys each store write to the entry's operation id, so a retried delivery is a no-op.
-				local granted = _ResourceLedgerSupportLogic:Grant(domains.resources, domains.inventory,
-					operationId, entry.items)
-				if granted ~= nil and granted.ok then
-					state.outbox[key] = nil
-					local items = self:BuildItemViews(entry.items)
-					table.insert(delivered, { kind = entry.kind or "SEASON", tierId = entry.tierId or "",
-						rank = entry.rank or 0, seasonIndex = entry.seasonIndex or 0, items = items })
-					log("DE-LEAGUE SEASON_REWARD_DELIVERED key=" .. tostring(key) .. " op=" .. operationId
-						.. " items=" .. tostring(#items))
-				else
-					log_warning("DE-LEAGUE SEASON_REWARD_DELIVERY_FAILED key=" .. tostring(key)
-						.. " code=" .. tostring(granted ~= nil and granted.code or "NIL"))
-				end
-			end
-		end
-		return delivered
-	end
 
 end

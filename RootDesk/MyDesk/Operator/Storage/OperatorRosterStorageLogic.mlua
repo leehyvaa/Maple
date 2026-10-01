@@ -159,6 +159,7 @@ script OperatorRosterStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table Load(string userId, string profileCode)
+		-- Once v2 exists, authority must come from a confirmed canonical row, never a failed legacy import.
 		if profileCode == nil or profileCode == "" then return nil end
 		local loaded = self:LoadDocument()
 		if not loaded.ok then return nil end
@@ -169,7 +170,7 @@ script OperatorRosterStorageLogic extends Logic
 		end
 		local legacy = self:LoadLegacy(userId)
 		if legacy == nil then return nil end
-		return self:ImportLegacy(profileCode, legacy) or legacy
+		return self:ImportLegacy(profileCode, legacy)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -280,12 +281,16 @@ script OperatorRosterStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ApplyOtherRoleChange(table data, string actorProfileCode, string subjectProfileCode, string role,
 		table current, boolean currentActive, string reason, integer nowUtcMs, integer adminCount)
+		-- Store revocation even before legacy migration, and cancel pending approvals for the revoked identity.
 		if role == "REVOKE" then
-			if current == nil or not currentActive then
+			if current ~= nil and not currentActive and data.pendingAdminGrants[subjectProfileCode] == nil
+				and data.pendingAdminRevokes[subjectProfileCode] == nil then
 				return { ok = true, code = "ALREADY_REVOKED", save = false, securityAdminCount = adminCount }
 			end
+			if current == nil then current = self:BuildEntry(nil, {}, actorProfileCode, reason, nowUtcMs) end
 			current.enabled, current.roles, current.updatedAtUtcMs = false, {}, nowUtcMs
 			current.updatedByProfileCode, current.revokedAtUtcMs, current.reason = actorProfileCode, nowUtcMs, reason
+			data.entries[subjectProfileCode] = current
 			data.pendingAdminGrants[subjectProfileCode] = nil
 			data.pendingAdminRevokes[subjectProfileCode] = nil
 			return { ok = true, code = "OK", save = true, securityAdminCount = adminCount }
@@ -303,6 +308,7 @@ script OperatorRosterStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ApplyRoleChange(string actorProfileCode, string subjectProfileCode, string role, string reason)
+		-- CAS role changes and revocation records within the canonical roster's bounded capacity.
 		if actorProfileCode == "" or subjectProfileCode == "" or not self:IsSupportedRole(role) then
 			return { ok = false, code = "ROLE_CHANGE_INVALID" }
 		end
@@ -317,7 +323,7 @@ script OperatorRosterStorageLogic extends Logic
 			end
 			local current = data.entries[subjectProfileCode]
 			local currentActive = self:IsActiveEntry(current, nowUtcMs)
-			if current == nil and role ~= "REVOKE" and role ~= "SECURITY_REVOKE"
+			if current == nil and role ~= "SECURITY_REVOKE"
 				and self:CountEntries(data.entries) >= self:GetPolicy().OPS_ROSTER_MAX then return { ok = false, code = "ROSTER_FULL" } end
 			self:ExpirePendingAdminGrants(data, nowUtcMs)
 			local adminCount = self:CountSecurityAdmins(data.entries, nowUtcMs)

@@ -4,8 +4,8 @@ script DiagnosticLogLogic extends Logic
 	property table PolicyRules = nil
 
 	method table GetPolicy()
-		-- Reuse validated operational limits; no per-event dataset or storage lookup.
-		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
+		-- Limits are installed by their catalog owner; unavailable policy is never relaxed.
+		if self.PolicyRules == nil then error("DE-DIAGNOSTICS POLICY_UNAVAILABLE") end
 		return self.PolicyRules
 	end
 
@@ -391,4 +391,11 @@ script DiagnosticLogLogic extends Logic
 		self._T.storageMetricGeneration = (self._T.storageMetricGeneration or 0) + 1
 		self._T.storageMetricState = nil
 	end
+	method void InstallPolicy(table rules)
+		-- Retain only validated diagnostic limits, independently of the catalog cache.
+		if rules == nil or (rules.DIAGNOSTIC_CHANNEL_BUDGET or 0) <= 0 or (rules.DIAGNOSTIC_STORAGE_BUCKET_LIMIT or 0) <= 0 then error("DE-DIAGNOSTICS POLICY_INVALID") end
+		self.PolicyRules = { DIAGNOSTIC_CHANNEL_BUDGET = rules.DIAGNOSTIC_CHANNEL_BUDGET, DIAGNOSTIC_STORAGE_BUCKET_LIMIT = rules.DIAGNOSTIC_STORAGE_BUCKET_LIMIT }
+	end
+
+
 end

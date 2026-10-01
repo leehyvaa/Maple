@@ -238,7 +238,7 @@ script LiveAutoExplorationApplicationLogic extends Logic
 					job.state = "CLAIMABLE"
 					runtime.job, runtime.session = job, session
 					local terminalRun = self:BuildRun(owner, job, session, job.version)
-					local settled = _ExplorationSettlementApplicationLogic:ClaimAuto(owner, input.squadId, jobId,
+					local settled = _ExplorationSettlementServiceLogic:ClaimAuto(owner, input.squadId, jobId,
 						"ephemeral-auto-settle:" .. clientActionId)
 					log("DE-EPHEMERAL AUTO_TERMINAL_SETTLEMENT run=" .. jobId .. " code=" .. tostring(settled.code))
 					if not settled.ok then return settled end
@@ -248,7 +248,7 @@ script LiveAutoExplorationApplicationLogic extends Logic
 						and settledPayload.job or nil
 					if settledJob ~= nil then
 						-- An auto league entry scores inside the same terminal step; there is no later resume.
-						local league = _LeagueApplicationLogic:SettleAutoMatch(owner, jobId, settledJob,
+						local league = _LeagueApplicationSupportLogic:SettleAutoMatch(owner, jobId, settledJob,
 							"ephemeral-auto-settle:" .. clientActionId)
 						if league.ok and league.league ~= nil then
 							settledPayload.league = league.league

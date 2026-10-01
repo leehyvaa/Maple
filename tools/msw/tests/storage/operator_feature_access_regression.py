@@ -195,13 +195,15 @@ class OperatorFeatureAccessTests(unittest.TestCase):
             maker=true; published=false
             _FeatureClientLogic:ApplySnapshot({},true,true)
             console=_OperatorCommandConsoleUILogic
-            console.ScreenRoot={Enable=false}; console.ResultText={Text=''}; console.ReportOutput={Text=''}
+            console.ScreenRoot={Enable=false}; console.ResultText={Text=''}; console.ReportOutput={Text=''}; console.CommandInput={Text='notice test'}
             console.CandidateRecyclerEntity={RecycleScrollView={SetTotalCount=function(_,count) candidateCount=count end}}
             console.GetBridge=function()return {}end
-            workspaceQueries=0; consoleQueries=0; closed=0
+            _PresentationCopyCatalogLogic={Text=function(_,key)return key end}
+            workspaceQueries=0; consoleQueries=0; commandRequests=0; closed=0
             _GameRequestBridgeFeatureLogic={
                 RequestGetOperatorCommands=function()workspaceQueries=workspaceQueries+1 end,
-                RequestGetOperatorCandidates=function(_,bridge,prefix,id)consoleQueries=consoleQueries+1; requestedId=id end}
+                RequestGetOperatorCandidates=function(_,bridge,prefix,id)consoleQueries=consoleQueries+1; requestedId=id end,
+                RequestExecuteOperatorCommand=function()commandRequests=commandRequests+1 end}
             _UIScreenStateLogic={Navigate=function(_,action)assert(action=='CLOSE_OVERLAY'); closed=closed+1 end}
             _UIPresentationEventBusLogic={DecodePresentationEnvelope=function(_,topic,action,raw)return _HttpService:JSONDecode(raw)end,
                 DecodeObject=function(_,raw)return _HttpService:JSONDecode(raw)end}
@@ -239,6 +241,92 @@ class OperatorFeatureAccessTests(unittest.TestCase):
             maker=true; published=false; _FeatureClientLogic:ApplySnapshot({},true,false)
             console:OpenAuthorizedConsole(true,{})
             assert(not console.ScreenRoot.Enable and consoleQueries==0 and workspaceQueries==0)
+        ''')
+
+    def test_console_authorization_timeout_closes_and_ignores_late_approval(self):
+        self.prepare_console()
+        self.lua.execute('''
+            console:OpenAuthorizedConsole(true,{})
+            local old=console.AuthorizationRequestId
+            console:OnUpdate(console:GetPolicy().OPS_UI_COMMAND_TIMEOUT_SECONDS+1)
+            assert(console.AuthorizationRequestId=='' and closed==1, 'console authorization stayed pending forever')
+            assert(not console.AuthorizationReady)
+            console_reply(old,true)
+            console:Execute(); console:Execute(); console:RequestCandidates('notice')
+            assert(not console.AuthorizationReady and commandRequests==0 and consoleQueries==1)
+            console:OpenAuthorizedConsole(true,{})
+            local fresh=console.AuthorizationRequestId
+            assert(fresh~='' and fresh~=old)
+            console_reply(old,true)
+            assert(console.AuthorizationRequestId==fresh and not console.AuthorizationReady)
+            console_reply(fresh,true)
+            assert(console.AuthorizationReady)
+        ''')
+
+    def test_rejected_console_cannot_send_during_close_transition(self):
+        self.prepare_console()
+        self.lua.execute('''
+            console:OpenAuthorizedConsole(true,{})
+            console_reply(console.AuthorizationRequestId,false)
+            console:Execute(); console:Execute(); console:RequestCandidates('notice')
+            assert(commandRequests==0 and consoleQueries==1, 'rejected console reused cached client authorization while closing')
+        ''')
+
+    def test_console_close_invalidates_pending_approval_before_transition(self):
+        self.prepare_console()
+        self.lua.execute('''
+            console:OpenAuthorizedConsole(true,{})
+            local old=console.AuthorizationRequestId
+            console:Close(); console_reply(old,true)
+            assert(console.AuthorizationRequestId=='' and not console.AuthorizationReady, 'late approval reopened closing console')
+            console:Execute(); console:Execute()
+            assert(commandRequests==0)
+        ''')
+
+    def test_console_revocation_closes_but_transient_candidate_failure_keeps_readiness(self):
+        self.prepare_console()
+        self.lua.execute('''
+            console:OpenAuthorizedConsole(true,{})
+            console_reply(console.AuthorizationRequestId,true)
+            console:RequestCandidates('notice')
+            console:OnRequestResult({Topic='REQUEST_RESULT',Action='GetOperatorCandidates',PayloadJson=_HttpService:JSONEncode({
+                clientActionId=console.CandidateRequestId,ok=false,code='RATE_LIMITED',payloadJson='{}'})})
+            assert(console.AuthorizationReady and closed==0)
+            console:RequestCandidates('notice')
+            console_reply(console.CandidateRequestId,false)
+            assert(not console.AuthorizationReady and closed==1)
+            local requests=consoleQueries
+            console:Execute(); console:Execute(); console:RequestCandidates('notice')
+            assert(commandRequests==0 and consoleQueries==requests)
+        ''')
+
+    def test_operator_workspace_authorization_timeout_allows_fresh_entry(self):
+        sys.path.insert(0, str(ROOT / 'tools/msw/tests/storage'))
+        from operator_player_read_contract_regression import bind_handlers
+        self.h.load_class('OperationsAdminUILogic', {'Open', 'Close', 'RefreshSnapshot', 'OnUpdate', 'GetPolicy'})
+        bind_handlers(self.h, 'OperationsAdminUILogic')
+        self.lua.execute('''
+            admin=_OperationsAdminUILogic; admin.ScreenRoot={Enable=false}; admin.ConfirmPopup={Enable=false}
+            admin.StatusText={Text=''}; admin.GetBridge=function()return {}end; admin.Copy=function(_,key)return key end
+            home=0; adminQueries=0
+            _GameRequestBridgeFeatureLogic={RequestGetOperatorCommands=function()adminQueries=adminQueries+1 end}
+            _UIScreenStateLogic={Navigate=function(_,action)assert(action=='OPEN_PRODUCT_HOME'); home=home+1 end}
+            _UIPresentationEventBusLogic={DecodePresentationEnvelope=function(_,topic,action,raw)return _HttpService:JSONDecode(raw)end}
+            admin:Open(); local old=admin.AuthorizationRequestId
+            admin:OnUpdate(admin:GetPolicy().OPS_UI_ACCOUNT_TIMEOUT_SECONDS+1)
+            assert(admin.AuthorizationRequestId=='' and home==1, 'workspace authorization stayed pending forever')
+            admin:OnAuthorizationResult({Topic='REQUEST_RESULT',Action='GetOperatorCommands',PayloadJson=_HttpService:JSONEncode({
+                clientActionId=old,ok=true,payloadJson='{}'})})
+            assert(not admin.ScreenRoot.Enable)
+            admin:Open(); local fresh=admin.AuthorizationRequestId
+            assert(fresh~='' and fresh~=old and adminQueries==2)
+            admin.AuthorizationRequestId=''; admin:RefreshSnapshot()
+            admin:OnUpdate(admin:GetPolicy().OPS_UI_ACCOUNT_TIMEOUT_SECONDS+1)
+            assert(admin.AuthorizationRequestId=='' and home==2 and not admin.SnapshotRefresh)
+            admin:Open(); old=admin.AuthorizationRequestId; admin:Close()
+            admin:OnAuthorizationResult({Topic='REQUEST_RESULT',Action='GetOperatorCommands',PayloadJson=_HttpService:JSONEncode({
+                clientActionId=old,ok=true,payloadJson='{}'})})
+            assert(admin.AuthorizationRequestId=='' and home==3 and not admin.ScreenRoot.Enable)
         ''')
 
     def test_banner_hides_after_notice_duration(self):
