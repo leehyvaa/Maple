@@ -1421,7 +1421,7 @@ LiveOps·개인 우편·진단의 운영 주기와 보관 한도는 공개 `Oper
 
 고유 효과의 필수 필드 및 범위도 `schemas/skill_effect_contract.json.unique`가 단독 소유하며 기존 Catalog의 필드 이름 접미사 검사/필수 목록은 제거했다. Catalog의 `UniqueDefinitionError(behavior, parameters, activationMode)`와 제작 도구 `validateUniqueParameters`가 같은 생성 계약을 읽고, 생성기 `--check`는 고유스킬 50행 및 실행 등록을 함께 검사한다. 신원·보유 이력·획득 가능 여부·5단계 액티브의 시작 마나 조건은 기존 Catalog가 계속 검사한다. `UniqueError`는 호환용 필드 검증이며 전체 정의 검증은 `UniqueDefinitionError`를 사용한다. `RuleError`·`UniqueDefinitionError`·`NodeErrorForMode`는 공유 오류 변수를 쓰지 않고 필드 경로와 원인을 반환한다. 조건부 `constraints`는 활성화된 독 수확의 요구량≤중첩 상한, 켜진 DOT/콤보/압력/연결/재현의 유효 용량·기간을 검사한다. PASSIVE 단계에 보관된 미발동 수확 수치나 `chargeMax=0`으로 꺼진 방전·증폭 수치는 정상 정의로 유지한다. Catalog 로그에는 데이터셋·행·스킬 ID와 `detail=v2.ops[1].actions[1].sec: RANGE ...` 또는 `detail=parameters.radius: RANGE ...`가 남는다.
 
-검증 중 장비 보정 호출도 `EquipmentOptimizationPolicyLogic.ApplyProjectionBonus(item, entry, basisPoints)`로 명확히 구분했다. 이 함수는 서버/클라이언트가 이미 가진 새 투영 사본의 수치만 계산하는 공통 함수이며 저장/권한 처리를 하지 않는다. 기존 `EquipmentOptimizationLogic.ApplyBonus(item, entry)` 공개 래퍼는 유지한다.
+장비 보정 호출은 `EquipmentOptimizationPolicyLogic.ApplyConfiguredProjectionBonus(item, entry, basisPoints, optimizationBonusBp, maxHpBonusBp)`로 구분한다. 이 함수는 호출자가 이미 가진 새 투영 사본과 전달한 비율로만 계산하는 공통 함수이며 카탈로그 조회·저장·권한 처리를 하지 않는다. 기존 `EquipmentOptimizationLogic.ApplyBonus(item, entry)` 공개 래퍼는 규칙표의 비율을 조회해 전달한다.
 
 유지보수 보강 검증(2026-10-01): 효과별 계약·조회 통합·고유 동작 등록·대상 한정 갱신의 추가 작업을 완료했다. 공통 구조 8·제작 도구 3·시너지 42·기존 설명/실행 50·전승 6, 총 109건 통과. 50ms 실제 호스트 전투의 201종 단독 및 조합 61회에서 오류 0이었다. Maker 서버 `DE-MAINT2-ARCH-R3 DONE checks=39 failed=0` 및 `DE-MAINT2-SYNERGY DONE checks=49 failed=0`을 확인했고 두 검증 구간의 새 오류는 0이었다. 구조 검증은 정상/오류 입력 20가지와 현재 151행 Catalog 로드, 다른 수신자 인덱스 보존, 여러 시전자 의미 유지, 고유 동작 등록을 포함한다. 마지막 빌드는 Error 0·Warning 71이다. 별도 알림 보드의 인자 호출을 명확히 정리한 뒤 빌드 오류가 사라졌고 서버 `DE-MAINT2-BOARD READY=true revision=1`도 확인했다. 가능한 모든 스킬/장비/이벤트 조합의 전수 플레이나 화면 표시 검증을 뜻하지 않는다.
 
@@ -1503,7 +1503,7 @@ LiveOps·개인 우편·진단의 운영 주기와 보관 한도는 공개 `Oper
 
 후속 리뷰에서는 개인 시즌 저장 전 공개 소속 갱신, 카탈로그 변경에 따른 AI 복원 전투력 변화, 넓은 후보 조회의 두 구간 누락, 공개 탐험 장비 효과 누락, 출전 화면의 레거시 자동 재개 RPC, 잘못된 다이아 후보의 유효 유저 슬롯 소비를 수정했다. `rival_loadout_matching_regression.py`·`rival_roster_v3_regression.py`와 기존 리그·공개 전투력 회귀의 서로 다른 63건을 통과했다. Maker `RivalLoadoutFixtureLogic`은 실제 카탈로그의 등급 평균과 AI 12명 복원, 일반 탐험 7팀 중 외부 2팀 매칭·두 구간 조회, 익명 공개 투영·본인 제외, 리그 대진 5팀과 수동·자동 6팀 시작점을 총 24개 검사로 확인했다(`storageWrites=0`). Maker 빌드는 오류 0·경고 49건이며 `Navigate("OPEN_LEAGUE_ENTRY", "")`의 MODAL/LEAGUE_ENTRY 전환 완료를 로그로 확인했다. 화면 세부 상태를 읽는 후속 실행은 Play 종료로 unavailable이어서 실제 다이아 선택창·등록 거래 검증으로 확대하지 않는다. 발행 월드의 실제 두 계정 간 영구 DB 매칭은 미실측이다.
 
-당시 전체 구조 검사는 MonsterSkillV2 계열·EquipmentOptimization·LeagueRewardChest/LeagueSeasonReward·SkillStoneIconPresentationLogic의 역할 미등록 9건과 관련 등록 검사에서 실패했다. 라이벌 신규 6개 클래스의 등록과 역할 의존은 별도로 확인했으며 등록 도우미의 상위 Application 의존은 Domain 프로필 조회로 제거했다. 별도 던전 확장 회귀도 기존 UI/캐릭터/RAM 런타임 API를 담지 않은 fixture에서 실패했다. 라이벌 변경의 통과 근거에 이 검사들을 포함하지 않는다. 후속 구조 리뷰에서 클래스 역할 목록의 누락·삭제 잔여 행·소유 경로를 현재 소스에 맞췄으며, 745개 클래스의 등록 정합성 검사는 통과했다. 기존 `SkillChoiceUILogic`의 MyDesk 루트 배치와 구조 예산 위반 등은 남아 있다. 이 정합성 검사의 통과를 전체 릴리스 감사의 통과로 해석하지 않는다.
+당시 전체 구조 검사는 MonsterSkillV2 계열·EquipmentOptimization·LeagueRewardChest/LeagueSeasonReward·SkillStoneIconPresentationLogic의 역할 미등록 9건과 관련 등록 검사에서 실패했다. 라이벌 신규 6개 클래스의 등록과 역할 의존은 별도로 확인했으며 등록 도우미의 상위 Application 의존은 Domain 프로필 조회로 제거했다. 별도 던전 확장 회귀도 기존 UI/캐릭터/RAM 런타임 API를 담지 않은 fixture에서 실패했다. 라이벌 변경의 통과 근거에 이 검사들을 포함하지 않는다. 후속 구조 리뷰에서 클래스 역할 목록의 누락·삭제 잔여 행·소유 경로를 현재 소스에 맞췄으며, 745개 클래스의 등록 정합성 검사는 통과했다. 후속 기타 감사 수정에서 `SkillChoiceUILogic`은 `Skill/UI`로 이동했다. 구조 예산 위반은 별도 항목으로 남아 있다. 이 정합성 검사의 통과를 전체 릴리스 감사의 통과로 해석하지 않는다.
 
 2차 리뷰에서는 첫 입장이 진행권·run 슬롯·던전·편성 검증으로 거절돼도 성장 로스터가 먼저 고정되는 문제를 네 가지 실패 경로에서 재현했다. 성장 로스터는 시즌 사본에서 준비하고 엔트리 승인 후에만 반영하도록 수정했다. 실제 수동·자동 시작이 열린 경기와 다른 던전·모드·대원을 받아들이던 경로도 재현했다. `ResolveEntryRunMatch`가 소대·던전·모드·대원 순서와 수동 시작 action을 대조하여 탐험 생성·에너지 차감 전에 거절한다. 자동에서 수동으로 인계하는 기존 RAM 경로는 이 신규 시작 경로를 사용하지 않는다.
 
@@ -1654,3 +1654,16 @@ SkillChoiceUILogic.GetEquippedSkillKind(slot)은 장착 슬롯의 inheritedLevel
 전승 표시·전체 장착 검사: SkillChoiceUILogic.DisplaySkillName은 후보의 inheritedSkillLevel을 사용하고 SlotSkillLabel·RenderSkillConfirmPopup은 기존 슬롯의 inheritedLevel로 정확한 차수 ID를 먼저 해석한다. GetSkillDisplayName의 기존 한 인자 API는 유지한다. SkillLoadoutPolicyLogic.ValidateLoadout은 OWNED_UNIQUE와 INHERITED 고유스킬을 모두 실제 stageSkillId로 중복 검사하고, 전승은 해금·슬롯 종류·전체 액티브 상한을 적용한다. SkillEquipmentApplicationLogic.UseSkillStone의 구성 검사는 진단용으로 유지한다.
 
 5번 슬롯 재선택의 차수 판정: CharacterDataComponent.EquipFifthSlotUniqueSkill은 기존 슬롯을 inheritedLevel로 해석해 선택한 정확한 stageSkillId와 비교한다. 같은 실제 차수면 mutated=false·masteryPreserved=true·환급 0으로 반환하고 저장 ID·출처·숙련도·버전을 바꾸지 않는다. SkillEquipmentApplicationLogic은 이 경우 변경/환급 Commit을 하지 않는다. SkillLoadoutUILogic.MasteryRefundConfirmation은 BuildCharacterSkillEntries가 이미 해석한 entry.level로 SameProjectedSkillAtLevels를 호출한다. 다른 차수 교체와 기존 Characters·Inventory 원자 저장은 유지한다.
+
+### 역할 의존 정리 후 추가 리뷰 경계 (2026-10-01)
+
+- 기존 35건 정리에서 옮긴 정산·리그 지원·알림 소유자와 시작 시 포트 설치를 검토했다. `ExplorationSettlementApplicationLogic`의 공개 호출은 `ExplorationSettlementServiceLogic`으로 같은 인자·반환 객체를 전달한다. 클라이언트 정책 조회의 실행 공간과 리그 상자 선택 RPC의 정수 입력 검사도 보완했다.
+- `ServerApplicationCompositionLogic`의 역할 `SERVER_COMPOSITION`에는 250줄·20메서드 예산을 적용한다. 역할을 별도로 등록했다는 이유로 구조 예산을 무제한으로 면제하지 않는다.
+- 시즌 분할의 파트 확인·누락 실패·Maker 대체 경로는 `ChampionsSeasonPartStorageLogic`(STORAGE)이 소유하고, `SharedEndgameStorageSupportLogic`의 기존 공개 메서드는 위임한다. 시즌·Diamond 명단·공유 스냅샷·시장 보관의 중복 배치 호출은 `SharedStorageBatchLogic`의 서버 전용 경계로 모았다. 네이티브 페이지와 성공 키 객체는 그대로 반환하며, 호출자가 페이지 처리·확인·관찰·재시도를 소유한다. 실제 IO 호출 지점은 92곳이며 기존 P0 API별 상한을 올리지 않았다.
+- 행동 스킬의 명시 메타데이터와 현재 스킬 대체값을 고르는 규칙은 `CombatActionMetadataPolicyLogic`이 소유한다. 피해 계산과 고유 스킬 정책이 서로 역참조하지 않는다. `EquipmentOptimizationPolicyLogic.ApplyConfiguredProjectionBonus`는 수치 조회 없이 전달받은 BP로 계산하는 순수 유틸리티이며, 장비 투영 소유자가 규칙표를 조회한다.
+- 은퇴 후보의 `reason`은 서버에서 지역화하지 않는 로케일 키다. `SkillChoiceUILogic`이 클라이언트에서 표시 문구로 해석한다. UserDataSet 파라미터는 선언 불가능한 네이티브 핸들이므로 `any`를 유지하고 정확한 허용 목록에 등록한다.
+- 생성·등록·지역화·UI·보안·전투 하위 감사를 함께 확인한다. 미사용 표시 키와 클래스/메서드 크기 항목은 이번 기타 항목과 구분하며, 일부 게이트 통과를 전체 릴리스 감사 통과로 표현하지 않는다.
+
+최종 재검사: 756개 클래스에서 역할 의존 위반 0건, 직접/소유자 전달 그래프의 순환 0건, 수치 후보 0건(기준선 0), 핫 경로 카탈로그 조회 위반 0건이다. 전체 릴리스 감사의 실패는 메서드 줄 수 183건·클래스 줄 수 86건·메서드 수 19건·미사용으로 분류된 표시 키 111건, 합계 399건으로 남았다. 이번 기타 57건에 해당하는 다른 실패는 없다. 포트·이벤트 결합을 추정하는 보조 그래프의 SCC 4개는 별도 경고이며 직접 의존 순환과 같은 판정이 아니다.
+
+Maker 최종 빌드는 Error 0·Warning 72다. 실제 `server_main`에서 전투 6개 시나리오를 각각 두 번 실행해 전체 cue 일치·28개 계약 통과·누락 0건을 확인했고, 직전 검증의 여섯 지문과 동일했다. 공용 배치 경계와 시즌 분할 호출 경로는 각각 26개 시험 키의 쓰기·읽기·삭제 완료를 확인했다. 시험 저장소는 Maker의 분리된 글로벌 컨테이너이며 게시 환경의 장애·경합 검증으로 확대하지 않는다. 장비 최적화 8개·역할 경계 10개·Diamond 명단 14개·시장 outbox 9개 및 의존/수치 위치 회귀 14개도 통과했다. 재사용하는 실제 전투 증거는 `tools/msw/fixtures/combat_expected_fingerprints.json`과 `combat_determinism_runtime.log`에 보존한다.

@@ -2189,3 +2189,13 @@ SpawnByModelId parent는 nil이 아니다.
 장부가 없는 이전 진행 중 탐험은 새 규칙 이후 발생한 활동부터 0에서 누적합니다. 과거 전리품·드롭·보스 플래그로 소급 생성하지 않습니다. 이미 확정된 settlement cargo는 기존 금액·버전을 유지해 재시도하며 재산정하지 않습니다. 새 cargo 버전은 `settlement-v8-activity-experience`, 내역은 `experienceSettlement={schemaVersion=1,ruleVersion,accumulated,mining,monster,boss,retainedBp,granted,lost}`입니다. 기존 settlement ID의 중복 지급 방지와 레벨업·숙련도 처리를 유지합니다.
 
 누적 경험치는 가방 약탈로 이전되지 않으며 최종 종료 사유의 보존율을 적용합니다. 보스 처치 전에 이탈한 참가자는 적립 대상에서 제외하고 일반/강화·히든·차원 보스의 중복 방지는 각각 독립입니다.
+
+### 기타 감사 수정의 데이터·소유 경계 (2026-10-01)
+
+스킬·장비·리그·탐험의 기존 수치 25개는 기존 규칙 CSV의 필수 키로 관리한다. 값·저장 형식·지급 횟수를 바꾸지 않는다. 장비 최적화 유틸리티에는 장비 소유자가 비율을 인자로 전달하고, 리그 토큰 검사는 `GetMaxExpeditionTokenReward`를 사용하여 다른 Logic의 OnBeginPlay 순서에 의존하지 않는다.
+
+고유 스킬의 서버 최대 단계는 서버 전용 `PromotionProgressionData`의 연속 승급 행으로 결정한다. 클라이언트의 최대 표시 단계는 공개 `UniqueSkillEvolutionData`로만 계산한다. 클라이언트는 승급 표나 서버 전용 `DataSetManifestData`를 조회하지 않는다. 서버의 표 행수·단계별 후보·기존 보유 이력 검증을 유지한다.
+
+콘텐츠 생성기의 이벤트 풀 끝부분은 `master/events.json.pool_tail_event_ids`로 저작하고 기존 CSV 순서를 보존한다. 마스터 목록은 직접 입력·간접 생성 입력·참조 자료를 구분하며, 간접 require를 통한 실제 생성기 소비도 검사한다. 스킬 효과 스키마 생성기는 원본 검증 후 원자적으로 게시하므로 낡은 생성 파일도 안전하게 갱신할 수 있다.
+
+시즌 분할의 파트 처리·확인 정책은 `ChampionsSeasonPartStorageLogic`으로 이동했다. 공용 배치 IO는 서버 전용 `SharedStorageBatchLogic`이 기존 global/user 저장소 선택·인자·호출 횟수·네이티브 페이지 및 성공 키 객체를 보존해 반환한다. 관찰 로깅 실패는 본문 IO 결과를 바꾸지 않는다. MSW의 세션·서버 수명을 대신 구현하지 않는다.

@@ -343,3 +343,9 @@ UI.DISPATCH_CHOICE.DISABLED는 비개방 변이 던전의 회색 버튼 표면�
 공개 아이템 표시 등급: `EquipmentVisualData.equipmentLevel`은 `EquipmentCatalogData.level`과 같아야 합니다. 서버 전용 장비 카탈로그를 클라이언트에서 조회하지 않고 이 공개 외형 값으로 장비 테두리 등급을 계산합니다. `generate_phase10_locale_visual_data.cjs`와 `item_grade_frames.test.cjs`가 두 값의 일치를 검사합니다. 새 아이템 표시 UI는 상점을 제외한 여러 아이템의 그리드일 때만 프로젝트 UIBuilder의 `item_grade_frame_policy.cjs` 대상에 등록하고, 표시 시 `ItemGradePresentationLogic.ApplyItemStripe`로 등급을 지정하며 빈 항목에는 빈 ID를 전달합니다.
 
 충전 + 아이콘은 에너지·리그 모두 40×40 기준 크기와 동일한 ColorTint 상태를 사용한다. 비활성 상태도 불투명 흰색이며, 공용 눌림 피드백만 회색이다. 리그 충전 버튼은 ResizeTree의 가로 확장 대상에서 제외하고 균등 배율 (1,1,1)을 사용해 원형을 유지한다.
+
+## 중앙 리소스 참조 보완 (2026-10-01)
+
+기본 공격의 투사체/적중 및 근접 시전/적중은 PresentationAssetData의 COMBAT.BASIC_PROJECTILE.FLIGHT/HIT와 COMBAT.BASIC_MELEE.CAST/HIT를 사용한다. 바위 장애물은 COMBAT.OBSTACLE.ROCK, 추가 내비게이션 피부는 UI.NAV_BUTTON.PRESSED·UI.HUB_SKIN.SQUARE, 허브 스냅샷 원본은 UI.HUB_SNAPSHOT.RESOURCE_* 키로 관리한다. UI 투어의 클릭음은 UI.CLICK_PRIMARY다.
+
+같은 owner+slot을 서로 다른 키로 중복 등록하면 카탈로그는 로드를 거부한다. 스냅샷 저작 도우미 presentation_asset_refs.cjs는 실제 등록된 RUID만 asset:<key>로 바꾸고 알 수 없는 값을 거부한다. 런타임은 새로 디코딩한 스냅샷만 해석하므로 원본 캐시를 변경하지 않는다. 새 이미지 업로드가 필요한 경우 기존 규칙대로 그룹 D3vBO의 리소스 저장소를 사용한다.

@@ -659,3 +659,25 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 스킬 요청 무응답 대기는 OperationsPolicyData.UI_REQUEST_TIMEOUT_SECONDS(현재 12초)를 사용한다. LocaleCharacterData의 ui.skillchoice.retry_request·request_timeout은 같은 요청 수동 재확인 문구다. ContentLocaleKeys에도 등록한다. skillRules.schemaVersion 7의 skillAliases는 SkillDefinitionCatalogLogic이 검증한 slot/unique ID 맵의 조회 DTO이며 새 저장 필드나 CSV 열이 아니다.
 
 공개 아이템 표시 등급: `EquipmentVisualData.equipmentLevel`은 `EquipmentCatalogData.level`과 같아야 합니다. 서버 전용 장비 카탈로그를 클라이언트에서 조회하지 않고 이 공개 외형 값으로 장비 테두리 등급을 계산합니다. `generate_phase10_locale_visual_data.cjs`와 `item_grade_frames.test.cjs`가 두 값의 일치를 검사합니다. 새 아이템 표시 UI는 상점을 제외한 여러 아이템의 그리드일 때만 프로젝트 UIBuilder의 `item_grade_frame_policy.cjs` 대상에 등록하고, 슬롯·그리드 영역의 하단 약 15.33%에 `GradeFrame`을 생성하고, 표시 시 `ItemGradePresentationLogic.ApplyItemStripe`로 등급을 지정하며 빈 항목에는 빈 ID를 전달합니다.
+
+## 기타 감사에서 확인한 규칙표 소유권 (2026-10-01)
+
+| 변경할 값 | 원본 규칙표 / 필수 키 |
+|---|---|
+| 자연 MP 회복·물리 추가 회피 상한 | CombatRuntimeRuleData: MANA_NATURAL_RECOVERY_GAIN_MILLI=300, PHYSICAL_DODGE_CAP_BP=3500 |
+| 공격·투사체 속도 보정 하한 | CombatRuntimeRuleData: ATTACK_SPEED_MIN_RATE_BP=1000, PROJECTILE_SPEED_MIN_RATE_BP=1000 |
+| 대상 수 미기재 쿨다운 효과·사거리 이동 보너스 | CombatRuntimeRuleData: DEFAULT_COOLDOWN_ALLY_TARGETS=3, MOVEMENT_RANGE_BONUS_MAX_MILLI=500, MOVEMENT_RANGE_BONUS_PER_CELL_BP=1000 |
+| 장비 최적화 비율 | CombatRuntimeRuleData: EQUIPMENT_OPTIMIZATION_BONUS_BP=1000, EQUIPMENT_OPTIMIZATION_MAX_HP_BP=1000 |
+| 상자·시즌 지급의 원정 토큰 상한 | LeagueRuleData: REWARD_CHEST_MAX_TOKEN_REWARD=300 |
+| 이벤트 점유 정보·미기재 효과 기본 지속시간 | ExplorationNumericRuleData: EVENT_INTEL_DURATION_TICKS=50, EVENT_EFFECT_DEFAULT_DURATION_TICKS=50 |
+| 미기재 이벤트 약화·감속 | ExplorationNumericRuleData: EVENT_WEAKEN_DEFAULT_BP=1500, EVENT_SLOW_DEFAULT_BP=3000 |
+| 생성 상대 장비 비용 가중치 | SnapshotMatchRuleData: EQUIPMENT_SCORE_ERROR_WEIGHT=10, EQUIPMENT_MISSING_WEAPON_COST=4, EQUIPMENT_MISSING_ARMOR_COST=2, EQUIPMENT_MISSING_ACCESSORY_COST=1, EQUIPMENT_MAGIC_MISMATCH_COST=3, EQUIPMENT_RANGE_MISMATCH_COST=1 |
+| 챔피언스 대기열 영수증 보관 | ChampionsRuleData: MATCH_QUEUE_RECEIPT_MAX=128 |
+| 자동 탐험·리그·튜토리얼 요청 대기 | UIPresentationRuleData: AUTO_REQUEST_TIMEOUT_SECONDS=15, LEAGUE_REQUEST_TIMEOUT_SECONDS=10, TUTORIAL_GRANT_TIMEOUT_SECONDS=15 |
+| 외형 선택 한 페이지 | UIPresentationRuleData: APPEARANCE_PAGE_SIZE=12; 기존 12개 UI 셀 범위를 넘기지 않는다 |
+
+위 값은 기존 구현과 동일하다. CSV 행을 추가/삭제하면 DataSetManifestData의 선언 행수도 함께 바꾼다. 로더는 필수 키·형식·범위를 검증하고 부분 로드를 게시하지 않는다. 설정을 위해 DataStorage를 새로 조회하지 않는다. 문의 업로드 토큰의 유효 시간 검사는 기존 SupportPolicyData.UPLOAD_TTL_MS를 함께 사용한다.
+
+고유 단계의 서버 권위는 서버 전용 PromotionProgressionData다. 공개 스킬 표의 클라이언트 조회를 위해 서버 전용 표를 공개로 바꾸지 않는다. 투어용 ui.ops.tour.* 문구는 LocaleOperationsData가 소유한다. ContentLocaleKeys는 모든 로케일 표의 실제 키 합집합이며 LocalizedUIBindingData는 실제 UI UUID에 연결한다.
+
+master/events.json의 pool_tail_event_ids는 기존 이벤트 풀 마지막 순서를 보존하는 저작 입력이다. 마스터 manifest에는 boss_skills·monster_skill_balance_v2 참조와 monster_skill_animations·skill_icons 생성 입력도 등록한다. Archive 자료와 런타임 CSV를 임의로 서로 덮어쓰지 않는다.
