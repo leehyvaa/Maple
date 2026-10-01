@@ -4,6 +4,26 @@ const assert = require("node:assert/strict");
 const { extractDependencies, stripMluaForScan, extractSelfInjectionSupportEdges } = require("../../lib/audit_mlua_extract.cjs");
 const { effectiveRoleOf, loadRoleDependencies } = require("../../lib/audit_roles.cjs");
 
+test("server composition has finite line and method budgets", () => {
+  const {classBudget} = require("../../lib/audit_release_rules.cjs");
+  assert.deepEqual(classBudget("ServerApplicationCompositionLogic", "SERVER_COMPOSITION"), {lines:250, methods:20});
+});
+
+test("encoded tour locale references require the matching real resolver", () => {
+  const { presentationReferencesFromMlua } = require("../../lib/audit_release_rules.cjs");
+  const keys = new Set(["ui.ops.tour.example"]);
+  const data = 'local preview = [[{"text":"locale:ui.ops.tour.example"}]]';
+  assert.equal(presentationReferencesFromMlua(data, keys).references.size, 0);
+  const resolver = `method table ResolveLocaleReferences(table values)
+    if string.sub(value,1,7)=="locale:" then
+      values[key]=_PresentationCopyCatalogLogic:Text(string.sub(value,8))
+    end
+  end`;
+  assert.ok(presentationReferencesFromMlua(data + "\n" + resolver, keys).references.has("ui.ops.tour.example"));
+  assert.equal(presentationReferencesFromMlua(data + "\n" + resolver.replace('string.sub(value,8)', 'value'), keys).references.size, 0);
+  assert.equal(presentationReferencesFromMlua(data + "\n--[=[\n" + resolver + "\n]=]", keys).references.size, 0);
+});
+
 test("dependencies include literal component lookup and concrete contract types", () => {
   const source = `@Logic
 script Screen extends Logic

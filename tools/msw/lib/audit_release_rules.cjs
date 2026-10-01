@@ -1,7 +1,7 @@
 "use strict";
 
 const path = require("node:path");
-const { collectMethodBlocks } = require("./audit_mlua_extract.cjs");
+const { collectMethodBlocks, stripMluaForScan } = require("./audit_mlua_extract.cjs");
 
 const directWriterWhitelist = new Set([
   "tools/msw/builders/dataset_generation_support.cjs",
@@ -115,7 +115,7 @@ function directDataServiceViolation(name, text) {
 }
 
 function directDataStorageViolation(name, text) {
-  return text.includes("_DataStorageService") && !/(?:StorageLogic|DBManagerComponent|SaveCoordinatorComponent)$/.test(name);
+  return text.includes("_DataStorageService") && !/(?:Storage(?:Batch)?Logic|DBManagerComponent|SaveCoordinatorComponent)$/.test(name);
 }
 
 function codeTextLiteralViolation(line) {
@@ -163,9 +163,15 @@ function presentationReferencesFromMlua(text, localizedKeys) {
   }
   // Generated preview data stores explicit locale:<key> values and the recursive resolver
   // consumes that prefix. Credit encoded references only when the matching resolver exists.
-  if (/method\s+table\s+ResolveLocaleReferences\(table\s+values\)/.test(text)
-      && /string\.sub\(value,\s*1,\s*7\)\s*==\s*"locale:"/.test(text)
-      && /_PresentationCopyCatalogLogic:Text\(string\.sub\(value,\s*8\)\)/.test(text)) {
+  const code = stripMluaForScan(text);
+  const resolver = collectMethodBlocks(code).find(block => block.name === "ResolveLocaleReferences"
+    && /^table\s+values$/.test(block.params.trim()));
+  const rawBody = resolver ? text.split(/\r?\n/).slice(resolver.bodyStart, resolver.end).join("\n") : "";
+  const codeBody = resolver ? code.split(/\r?\n/).slice(resolver.bodyStart, resolver.end).join("\n") : "";
+  const realPrefixTest = [...rawBody.matchAll(/string\.sub\(value,\s*1,\s*7\)\s*==\s*"locale:"/g)]
+    .some(match => codeBody.slice(match.index, match.index + "string.sub".length) === "string.sub");
+  if (resolver && realPrefixTest
+      && /_PresentationCopyCatalogLogic:Text\(string\.sub\(value,\s*8\)\)/.test(codeBody)) {
     for (const match of text.matchAll(/"locale:(ui\.[a-z0-9_.-]+)"/gi)) {
       if (localizedKeys.has(match[1])) references.add(match[1]);
     }

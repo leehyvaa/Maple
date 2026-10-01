@@ -116,13 +116,16 @@ const extraSkills = extraMonsters.map((monster) => ({
 validateMonsterSkillIdentity(extraMonsters, extraSkills);
 validateMonsterSkillIdentity(extraMonsters.slice(0, 2), extraSkills.slice(0, 2));
 const shippedMonsters = readCsv(path.join(dataDir, "MonsterFullData.csv")).rows;
-const shippedSkills = readCsv(path.join(dataDir, "MonsterSkillData.csv")).rows;
+const shippedSkills = readCsv(path.join(dataDir, "MonsterSkillData.csv")).rows.map(row => ({
+  ...row, parameters: JSON.parse(row.parametersJson),
+}));
 const doubledMonsters = shippedMonsters.concat(shippedMonsters.map((row) => ({
   ...row, monsterId: `${row.monsterId}_fixture`,
 })));
 const doubledSkills = shippedSkills.concat(shippedSkills.map((row) => ({
   ...row, monsterId: `${row.monsterId}_fixture`,
-  skillId: `skill_monster_${row.monsterId}_fixture`,
+  skillId: row.skillId.replace(`skill_monster_${row.monsterId}`, `skill_monster_${row.monsterId}_fixture`),
+  parameters: { ...row.parameters, replacesSkillIds: (row.parameters.replacesSkillIds || []).map(id => `${id}_fixture`) },
 })));
 assert.equal(doubledMonsters.length, shippedMonsters.length * 2);
 validateMonsterSkillIdentity(doubledMonsters, doubledSkills);
@@ -139,7 +142,7 @@ validateMonsterSkillDrops(dropMonster, dropSkill, [{
 assert.throws(() => validateMonsterSkillDrops(dropMonster, dropSkill, [{
   monsterId: "mon_a", itemKind: "SKILL_STONE", itemTemplateId: "skill_stone.other",
   dropContext: "BASE", entryId: "base",
-}]), /Skillbook link mismatch/);
+}]), /Unknown monster skill drop/);
 assert.throws(() => validateMonsterSkillDrops(dropMonster, dropSkill, []), /Missing BASE skillbook/);
 
 const diffs = compareCatalogs(

@@ -14,6 +14,43 @@ class RoleDependencyBoundaryRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
 
+    def test_action_metadata_preserves_explicit_and_live_fallback_identity(self):
+        self.h.lua.execute('''
+            local live={id='live'}; local captured={id='queued'}
+            local source={resolvingSkill=live}
+            local policy=_CombatActionMetadataPolicyLogic
+            assert(policy:GetActionSkill(source,{actionSkill=captured})==captured)
+            assert(policy:GetActionSkill(source,{})==live)
+            assert(policy:GetActionSkill(source,nil)==live)
+            assert(source.resolvingSkill==live)
+            assert(next(policy:GetActionSkill({},{}))==nil)
+        ''')
+
+    def test_shared_batch_io_keeps_container_payload_and_raw_result_identity(self):
+        self.h.lua.execute('''
+            local pages={nativePages=true}; local saved={'part1'}
+            local keys={'part1','part2'}; local values={part1='one',part2='two'}
+            local reads,writes,selected=0,0,''
+            local storage={BatchGetAndWait=function(_,actual)
+                assert(actual==keys) reads=reads+1 return 0,pages
+            end, BatchSetAndWait=function(_,actual)
+                assert(actual==values) writes=writes+1 return 1000006,saved
+            end}
+            _DataStorageService={GetGlobalDataStorage=function(_,name)
+                assert(name=='season') selected='GLOBAL' return storage
+            end,GetUserDataStorage=function(_,profile)
+                assert(profile=='profile') selected='USER' return storage
+            end}
+            local io=_SharedStorageBatchLogic
+            local read=io:ReadGlobal('season',keys)
+            assert(read.code==0 and read.pages==pages and reads==1 and selected=='GLOBAL')
+            local global=io:Write('season','',values)
+            assert(global.code==1000006 and global.successKeys==saved and writes==1 and selected=='GLOBAL')
+            local user=io:Write('season','profile',values)
+            assert(user.code==1000006 and user.successKeys==saved and writes==2 and selected=='USER')
+            assert(values.part1=='one' and values.part2=='two')
+        ''')
+
     def test_application_compatibility_preserves_arguments_and_result_identity(self):
         self.h.load_class('ExplorationSettlementServiceLogic', {'AutoEnvelope'})
         self.h.load_class('ExplorationSettlementApplicationLogic', {'AutoEnvelope', 'ClaimManual'})

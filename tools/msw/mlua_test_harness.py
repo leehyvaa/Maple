@@ -257,18 +257,34 @@ def create_harness():
     def load_class(name, only=None):
         nonlocal compiled
         existing = name in classes
-        if existing and (only is None or all(classes[name][method] is not None for method in only)):
+        if existing and only is None:
             return classes[name]
         matches = list((ROOT / 'RootDesk/MyDesk').rglob(name + '.mlua'))
         assert len(matches) == 1, (name, matches)
         text = matches[0].read_text(encoding='utf-8-sig')
-        obj = classes[name] if existing else lua.table_from({'_T': lua.table()})
+        definitions = list(method_bodies(text))
+        if only is not None:
+            # A focused entry point still executes its production self-call helpers.
+            # Follow those local edges instead of requiring each fixture to repeat the list.
+            only = set(only)
+            by_name = {method: body for method, _, body in definitions}
+            pending = list(only)
+            while pending:
+                method = pending.pop()
+                for helper in re.findall(r'\bself\s*:\s*(\w+)\s*\(', by_name.get(method, '')):
+                    if helper in by_name and helper not in only:
+                        only.add(helper)
+                        pending.append(helper)
+            if existing and all(classes[name][method] is not None for method in only):
+                return classes[name]
+        obj = classes[name] if existing else lua.table_from({
+            '_T': lua.table(), 'IsClient': lambda _: False, 'IsServer': lambda _: True})
         if not existing:
             lua.globals()['_' + name] = obj
             classes[name] = obj
             for field, expression in property_initializers(text):
                 obj[field] = lua.eval(expression.strip())
-        for method, params, body in method_bodies(text):
+        for method, params, body in definitions:
             if only is not None and method not in only and not _PORT_REGISTRATION.match(method):
                 continue
             if existing and obj[method] is not None:
@@ -359,7 +375,7 @@ def create_harness():
         'GetInteger': lambda _, key: squad_values[key]})
     # Public mutation tables are available on clients as well as servers.
     mutation_tables = {}
-    for table_name in ('MutationRotationData', 'MutationDifficultyOptionData', 'MutationRuleData', 'CombatSpatialRuleData', 'SupportPolicyData', 'OperationsPolicyData', 'SkillGradeEconomyData', 'SkillSlotUnlockData'):
+    for table_name in ('MutationRotationData', 'MutationDifficultyOptionData', 'MutationRuleData', 'CombatSpatialRuleData', 'SupportPolicyData', 'OperationsPolicyData', 'SkillGradeEconomyData', 'SkillSlotUnlockData', 'PromotionProgressionData', 'DataSetManifestData', 'UIPresentationRuleData'):
         with (ROOT / 'RootDesk/MyDesk/Data/Catalogs' / (table_name + '.csv')).open(encoding='utf-8-sig', newline='') as stream:
             records = list(csv.DictReader(stream))
         mutation_tables[table_name] = lua.table_from({
@@ -367,6 +383,10 @@ def create_harness():
             'GetCell': lambda _, index, column, rows=records: rows[int(index) - 1][column],
         })
     lua.globals()._DataService = lua.table_from({'GetTable': lambda _, name: mutation_tables.get(name)})
+    load_class('MasterDataValueLogic')
+    load_class('DataSetManifestCatalogLogic')
+    load_class('SharedStorageBatchLogic')
+    load_class('UIPresentationRuleCatalogLogic')
     load_class('CombatActionMetadataPolicyLogic')
     for name in ['AppearancePresetPolicyLogic', 'SkillPlacementPolicyLogic', 'EquipmentOptimizationPolicyLogic', 'CharacterRosterValuePolicyLogic', 'EquipmentOptimizationPresenterLogic', 'SnapshotMatchingPolicyLogic', 'ExplorationModifierPolicyLogic', 'ExplorationMobilityPolicyLogic', 'MonsterSkillExecutionPolicyLogic', 'LiveOpsBoardProjectionLogic', 'AccountExportReadLogic', 'CombatGridGeometryLogic', 'CombatUnitLookupLogic', 'MonsterSkillImpactPolicyLogic', 'CombatDamageCalculationLogic', 'CombatSkillPrimitiveLogic', 'CombatSkillEffectStateLogic', 'CombatSkillRangePolicyLogic', 'InventoryEquipmentBindingPolicyLogic', 'InventoryCreationEquipmentPolicyLogic', 'InventoryDefaultDataDomainLogic']:
         load_class(name)

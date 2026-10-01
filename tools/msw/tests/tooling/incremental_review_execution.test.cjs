@@ -214,6 +214,8 @@ test("priority2 storage owners and split mail commit guards remain strict", () =
   const { directDataStorageViolation } = require("../../lib/audit_release_rules.cjs");
   const { personalMailDurabilityViolation } = require("../../lib/personal_mail_durability_contract.cjs");
   assert.equal(directDataStorageViolation("OperatorOperationStorageLogic", "_DataStorageService:GetGlobalDataStorage()"), false);
+  assert.equal(directDataStorageViolation("SharedStorageBatchLogic", "_DataStorageService:GetGlobalDataStorage()"), false);
+  assert.equal(directDataStorageViolation("SharedStorageBatchUILogic", "_DataStorageService:GetGlobalDataStorage()"), true);
   assert.equal(directDataStorageViolation("OperatorCommandLogic", "_DataStorageService:GetGlobalDataStorage()"), true);
   const root = path.resolve(__dirname, "../../../..");
   const delivery = fs.readFileSync(path.join(root, "RootDesk/MyDesk/Mail/Application/PersonalMailDeliveryLogic.mlua"), "utf8");
