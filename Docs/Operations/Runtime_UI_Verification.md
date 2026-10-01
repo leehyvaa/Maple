@@ -1,14 +1,34 @@
 # 런타임 UI 검증 — 원리와 실측 근거 (DungeonExplorers 전용)
 
+## UI 둘러보기 검증 상태
+
+### UI 둘러보기 코드 리뷰 수정 상태
+
+발견한 4건을 수정했다. PreviewHost는 UIScale·Scale 모두 0.78로 저장하고 Open에서 실행 축척을 재적용한다. Maker 저장 후 UIBuilder로 다시 읽은 두 값도 0.78이다. 기준 1920×1080 미리보기 영역은 y=-357.2..485.2이며 도구막대 상단 y=-362와 겹치지 않는다.
+
+예시 내용을 모두 채운 뒤 셀을 복제해 실제 작성 메서드 회귀에서 갤러리 예시 카드의 Name/Level이 탐험가 루나/Lv. 40으로 유지됨을 확인했다. 프로젝트 전체 Component 목록으로 경로와 무관하게 복제 트리의 스크립트를 제거하며, 런타임 페이지네이션 셀의 UIPaginationItem 제거와 원본 컴포넌트 보존을 검사했다. LoadGroup은 모든 구성이 끝난 뒤 GroupKey를 확정하고 실패 시 부분 복제·캐시를 비운다. 예시 구성 실패 뒤 같은 그룹의 다음 방문에서 재구성과 정상 표시가 이루어지는 회귀도 통과했다.
+
+UIBuilder 목록·팝업·전체 컴포넌트 목록·축척/영역·입력 차단 검사 5개와 작성 메서드 실행 회귀 8개가 통과했다. Maker Refresh·저장 후 빌드 오류 0(기존 경고 71)을 확인했다. 실제 엔진의 전체 순회는 Play 요청 뒤 컨텍스트 조회·스크립트 실행이 Not in play mode를 반복 반환하여 아직 미확인이다. 코드 수정 및 로컬/저장 검증과 네이티브 전체 순회 완료를 구분한다.
+
+OPEN_UI_TOUR의 기대 소유권은 MODAL/UI_TOUR다. 진입은 메인 운영 버튼 → 운영 제목바의 UI 둘러보기로 한다. 전환 완료 로그 뒤 	ools/msw/fixtures/ui_tour_client.lua를 client에 실행한다. 픽스처는 139개 상태의 활성화·정적 입력 제거·동적 노드를 포함한 스크립트 제거·예시 카드 내용·0.78 축척·이전/다음 순환을 검사한다. TOUR_VERIFY_DONE visited=139 failures=0이 실제 Maker 전체 순회 완료 기준이며 TOUR_PAGE만으로 시각적 정확성을 판정하지 않는다.
+
+## 짧은 버튼의 9분할 유지 보정 (2026-10-01)
+
+사각 Blue Soft 버튼 4종은 Sliced를 유지한다. D3vBO 리소스 메타데이터에서 원본 높이 154~156px·사방 border 40px·Bilinear를 확인했다. SlicedButtonPresentationLogic은 짧은 버튼의 내부 높이를 최소 156으로 확보하고 역배율·글꼴 크기·패딩·직접 자식 위치/크기를 보정한다. 테마/배치 변경 전 복원하고 배치 완료 후 가시 트리에 적용하며, 점진/즉시 카드 채움은 내부 버튼까지 복원·보정한다. 기존 아이템 등급 띠와 상세 패널의 표시 높이·하단 여백은 유지한다. SDF 윤곽·그림자 강도는 배율로 변경하지 않는다.
+
+관련 authored Lua 회귀 7건, 버튼 스킨/역할·UI 재생성·등급/상세 구조 Node 검사 6건, 9분할 정책의 반복 저장·좌표/글꼴/자식/Scale 검사에 통과했다. Maker Refresh 후 build 로그 오류 0·경고 72를 확인했다. 여러 Play 요청 뒤에도 maker_get_context_keys는 Not in play mode였고 normal 로그는 0건이었다. 따라서 변경 후 실제 Navigate 경로, 엔진 클릭 범위 및 회색선의 육안 소실은 아직 검증하지 못했다. 실행 컨텍스트가 복구되면 OPEN_OPERATOR_COMMAND·OPEN_WAREHOUSE·OPEN_SHOP 완료와 SLICED_BUTTON_LAYOUT을 확인하고 엔진 WorldCorners 및 글꼴/자식 표시 크기를 비교해야 한다. 이전 아래의 buttonWholeImage=true 기록은 당시 Simple 적용 검증이며 현재 버튼 정책의 증거로 사용하지 않는다.
+
 ## 아이템 그리드 전용 등급 하단 띠 검증
 
-최신 보정은 하단 여백을 2→6 UI 픽셀로 올리고 아래 두 모서리에 반지름 6 UI 픽셀과 1픽셀 가장자리 투명도 보정을 적용한다. 소모품·재료·스킬석 상세는 왼쪽 StorageGridPanel의 세로 중심·높이를 따르며 현재 -75·760이다. 사용 버튼은 ImageType.Simple로 그려 기존 Sliced 경계의 가로선 원인을 제거하고 패널 하단 16 UI 픽셀 여백을 유지한다.
+최신 1픽셀 내림·중간 투명도 보정은 기본 모드에서도 검증했다. OPEN_WAREHOUSE·OPEN_SHOP 완료와 목록 채움 완료 뒤 `ITEMFRAME_SURFACE screen=WAREHOUSE visible=35 ... bottomInset=5 fainterMiddle=true sameFadeEnd=true`, 소모품 visible=8, 상세 `aligned=true y=-75.0 height=760.0 buttonWholeImage=true bottomPadding=16`, `ITEMFRAME_DONE reason=PASS checks=6 nativeOnly=false`를 확인했다. 아래 진한 구간·맨 위 완전 투명 행은 유지하고 17픽셀 띠의 중간 10번째 행 알파가 0.55 미만인지 실제 PixelGUIRenderer로 검사했다. 기본 모드 검증의 실행 오류는 0, 빌드 오류는 0(기존 경고 71)이다. 실제 사용·구매는 실행하지 않았다. 관련 Python 5개·UIBuilder 3개도 통과했다. 아래의 데이터 로드 오류와 nativeOnly 기록은 이전 보정 당시의 한계이며, 최신 창고·상점 표시 경로는 기본 모드로 다시 확인했다.
 
-최신 Maker 검증은 `item_grade_frame_client.lua`의 `nativeOnly=true` 모드에서 진행했다. 등록된 OPEN_WAREHOUSE·OPEN_SHOP 완료 뒤 native 복제 가방 셀에 5등급·빈 셀·크기 변경을 적용하고 `ITEMFRAME_SURFACE screen=NATIVE_BAG ... roundedBottom=true lifted=true fadeUp=true lightenUp=true`, `ITEMFRAME_DETAIL_LAYOUT aligned=true y=-75.0 height=760.0 buttonWholeImage=true bottomPadding=16`, `ITEMFRAME_DONE reason=PASS checks=4 nativeOnly=true`를 확인했다. 실제 사용·구매·게임 상태 변경은 실행하지 않았다. 상세에는 표시용 DTO를 사용했으므로 실제 계정 아이템 로드와 구매 확인창을 검증한 결과가 아니다. 이 UI 검사 시작 뒤 새 실행 오류는 없고 빌드 오류는 0(기존 경고 71)이다. 별도 시작 과정에서는 고유스킬 카탈로그 검증 오류와 row 타입 오류·RPC_APPLICATION_EXCEPTION 때문에 계정 로드가 실패했다. 전체 정상 플레이는 이 오류를 해결한 뒤 기본 모드로 다시 확인해야 한다. 화면의 육안 픽셀 검사도 수행하지 않았다.
+최신 미세 조정은 하단 여백을 6→5 UI 픽셀로 내려 위치를 1 UI 픽셀 내리고, 완전 투명의 끝 지점을 유지한 채 smoothstep 잔여 투명도를 제곱하여 중간 부분을 더 흐릿하게 한다. 이전 보정에서 아래 두 모서리에 반지름 6 UI 픽셀과 1픽셀 가장자리 투명도 보정을 적용한다. 소모품·재료·스킬석 상세는 왼쪽 StorageGridPanel의 세로 중심·높이를 따르며 현재 -75·760이다. 사용 버튼의 현재 정책은 위의 Sliced 유지·내부 높이 보정이며 패널 하단 16 UI 픽셀 여백을 유지한다.
+
+둥근 모서리·상세 패널 보정 당시 Maker 검증은 `item_grade_frame_client.lua`의 `nativeOnly=true` 모드에서 진행했다. 등록된 OPEN_WAREHOUSE·OPEN_SHOP 완료 뒤 native 복제 가방 셀에 5등급·빈 셀·크기 변경을 적용하고 `ITEMFRAME_SURFACE screen=NATIVE_BAG ... roundedBottom=true lifted=true fadeUp=true lightenUp=true`, `ITEMFRAME_DETAIL_LAYOUT aligned=true y=-75.0 height=760.0 buttonWholeImage=true bottomPadding=16`, `ITEMFRAME_DONE reason=PASS checks=4 nativeOnly=true`를 확인했다. 실제 사용·구매·게임 상태 변경은 실행하지 않았다. 상세에는 표시용 DTO를 사용했으므로 실제 계정 아이템 로드와 구매 확인창을 검증한 결과가 아니다. 이 UI 검사 시작 뒤 새 실행 오류는 없고 빌드 오류는 0(기존 경고 71)이다. 별도 시작 과정에서는 고유스킬 카탈로그 검증 오류와 row 타입 오류·RPC_APPLICATION_EXCEPTION 때문에 계정 로드가 실패했다. 전체 정상 플레이는 이 오류를 해결한 뒤 기본 모드로 다시 확인해야 한다. 화면의 육안 픽셀 검사도 수행하지 않았다.
 
 최신 관련 검사 10개(등급 렌더러 5·대원 없는 창고 상세 실제 presenter 1·UIBuilder 구조/공개 장비 레벨/상세 패널 3·시각 재생성 1)가 통과했다. 확장 owned_item_catalog_visibility_regression 전체 실행에서는 변경 범위 밖의 늦은 숙련 사용 응답 테스트가 새 HandleChildSkillMutationResult 포트 누락으로 실패했으며, 이를 관련 UI 통과 결과에 포함하지 않는다.
 
-현재 등급 하단 띠는 창고·장비 선택·탐험 가방·마법 각인 장비/주문서 선택·우편 아이템 첨부의 4개 UI, 14개 그리드 원본 셀에만 구성한다. 상점 전체·상세·툴팁·장착 슬롯·보상 행·드래그·전투 드롭·구매 확인·이름 변경권 단일 표시는 제외한다. 셀 좌우에 2 UI 픽셀·아래쪽에 6 UI 픽셀 여백을 두고 높이의 약 15.33%를 정수 픽셀로 반올림한 수평 하단 띠를 슬롯 자체 PixelGUIRenderer로 그린다. 아래 ⅓은 등급색·알파 0.96, 위 ⅔는 smoothstep 투명도 감소와 최대 70% 밝게 보정하며 맨 위 행은 투명하다. 아래 두 모서리는 반지름 6 UI 픽셀과 1픽셀 투명도 보정으로 다듬으며, 위·좌우 테두리와 과거 다각형 윤곽은 사용하지 않는다. 2026-09-15 커밋 62b675e6의 그라데이션을 현재 사각형 셀에 적용했다. 캔버스는 UI 픽셀당 한 픽셀이고 축별 최대 크기는 256픽셀이며 같은 등급·크기는 다시 그리지 않는다. 원본 아이콘은 틴트하지 않고 테두리는 입력을 받지 않는다. 이전 LineGUIRenderer와 단일 아이콘 GradeSlot은 삭제했다.
+현재 등급 하단 띠는 창고·장비 선택·탐험 가방·마법 각인 장비/주문서 선택·우편 아이템 첨부의 4개 UI, 14개 그리드 원본 셀에만 구성한다. 상점 전체·상세·툴팁·장착 슬롯·보상 행·드래그·전투 드롭·구매 확인·이름 변경권 단일 표시는 제외한다. 셀 좌우에 2 UI 픽셀·아래쪽에 5 UI 픽셀 여백을 두고 높이의 약 15.33%를 정수 픽셀로 반올림한 수평 하단 띠를 슬롯 자체 PixelGUIRenderer로 그린다. 아래 ⅓은 등급색·알파 0.96, 위 ⅔는 smoothstep 잔여 투명도를 제곱한 감소와 최대 70% 밝게 보정하며 맨 위 행은 투명하다. 아래 두 모서리는 반지름 6 UI 픽셀과 1픽셀 투명도 보정으로 다듬으며, 위·좌우 테두리와 과거 다각형 윤곽은 사용하지 않는다. 2026-09-15 커밋 62b675e6의 그라데이션을 현재 사각형 셀에 적용했다. 캔버스는 UI 픽셀당 한 픽셀이고 축별 최대 크기는 256픽셀이며 같은 등급·크기는 다시 그리지 않는다. 원본 아이콘은 틴트하지 않고 테두리는 입력을 받지 않는다. 이전 LineGUIRenderer와 단일 아이콘 GradeSlot은 삭제했다.
 
 수정 전 선 렌더러의 좌표·두께 로그는 실제 픽셀 가시성의 증거가 아니었다. 중첩 폴리곤 시도에서는 비활성 원본의 도형 자식이 런타임과 Maker 저장 결과에서 누락되는 것을 확인해, 자식이 필요 없는 직접 픽셀 렌더러로 교체했다. 잘못된 중간 클라이언트 픽스처 실행 오류는 캡처한 뒤 수정했고 최종 결과로 보고하지 않는다.
 

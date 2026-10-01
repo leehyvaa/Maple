@@ -39,7 +39,7 @@
 | 장비 외형과 인벤토리 아이콘 | `EquipmentVisualData.csv` |
 | 에너지 아이콘 | 공용 `PresentationAssetData.csv`·`PresentationAssetVariantData.csv`의 `UI.RESOURCE.ENERGY`와 `ui/HeadquartersUI.ui`의 `EnergyIcon`에 RUID `46964fa55d514bc0a76cec36bacfa6f7`를 UIBuilder로 적용. 원본은 `SourceAssets/UI/Common/Currency/energy-icon.png`; Maker의 Import Image로 등록한 금빛 결정 번개 이미지 |
 | 차원결정 아이콘 | 26번 샘플 `SourceAssets/t/26_tilt_mild.png`; 적용 원본·그룹 `D3vBO` RUID는 `SourceAssets/UI/Shop/DimensionCrystal/manifest.json`에 기록한다. `GrowthItemCatalogData.csv`의 `dimension_crystal.iconImageRuid`와 `LeagueRewardChestData`·`PresentationAssetData`·`PresentationAssetVariantData`가 공용 RUID를 사용한다. 적용 PNG는 `SourceAssets/UI/Shop/DimensionCrystal/dimension-crystal-icon-26.png`; 본부·상점 편집 미리보기의 `DimensionCrystalIcon`도 UIBuilder로 같은 RUID에 맞춘다 |
-| 성장 아이템 아이콘 | `GrowthItemCatalogData.csv`. 숙련의 돌과 각성석의 전용 생성 아이콘은 유지합니다. 등급 하단 띠는 이미지에 굽지 않고 실제 아이템 그리드의 `GradeFrame`에 슬롯 자체의 PixelGUIRenderer로 현재 셀에 맞게 아래 두 모서리를 둥글게 다듬은 수평 하단 띠를 그립니다. 아래 ⅓은 등급색·알파 0.96을 유지하고 위 ⅔는 밝아지면서 투명해집니다. 중첩된 도형 자식 엔티티를 사용하지 않습니다. 좌우 2px·아래 6px 여백과 아래 두 모서리의 반지름 6px 곡선을 사용하며 셀 높이의 약 15.33%를 반올림한 띠를 사용하며 상점 전체·상세·툴팁·확인·보상 행·드래그·드롭 단일 표시는 제외합니다. 아이콘 원본 크기 맞춤과 분리하며 아이콘을 틴트하지 않습니다. 색상은 `ItemGradePresentationLogic`, 생성은 `item_grade_frame_policy.cjs`, 재료·소비 아이템 등급은 `visualGrade`가 소유합니다 |
+| 성장 아이템 아이콘 | `GrowthItemCatalogData.csv`. 숙련의 돌과 각성석의 전용 생성 아이콘은 유지합니다. 등급 하단 띠는 이미지에 굽지 않고 실제 아이템 그리드의 `GradeFrame`에 슬롯 자체의 PixelGUIRenderer로 현재 셀에 맞게 아래 두 모서리를 둥글게 다듬은 수평 하단 띠를 그립니다. 아래 ⅓은 등급색·알파 0.96을 유지하고 위 ⅔는 밝아지면서 기존 smoothstep 잔여 투명도를 제곱해 중간 부분을 더 흐릿하게 합니다. 완전히 투명해지는 끝 지점과 아래 ⅓의 진한 구간은 유지합니다. 중첩된 도형 자식 엔티티를 사용하지 않습니다. 좌우 2px·아래 5px 여백과 아래 두 모서리의 반지름 6px 곡선을 사용하며 셀 높이의 약 15.33%를 반올림한 띠를 사용하며 상점 전체·상세·툴팁·확인·보상 행·드래그·드롭 단일 표시는 제외합니다. 아이콘 원본 크기 맞춤과 분리하며 아이콘을 틴트하지 않습니다. 색상은 `ItemGradePresentationLogic`, 생성은 `item_grade_frame_policy.cjs`, 재료·소비 아이템 등급은 `visualGrade`가 소유합니다 |
 | 현재 몬스터·장착 스킬 수치·쿨다운 | `MonsterSkillData.csv` |
 | 일반 고유스킬 단계별 수치 | `UniqueSkillEvolutionData.csv` |
 | 구형 직업 기본 스킬·명시 입력의 호환 타이밍 | `CombatSkillData.csv` (현재 장착 소대에 미장착 액티브를 추가하지 않음) |
@@ -231,6 +231,10 @@ L 화면은 텍스트 `<` 뒤로가기와 조건부 집 모양 홈 버튼을 사
 
 치료소 슬롯의 +는 텍스트이며, 카드·업그레이드 확인창은 기존 시설 테마를 재사용한다. 구성은 `patch_facility_clinic_ui.cjs`, 미니게임 테스트 화면은 `patch_minigame_test_ui.cjs`에서 관리한다. 하급·중급·상급 광석 창고 아이콘은 `GrowthItemCatalogData.csv.iconImageRuid`와 기존 `PresentationAssetData.csv` 매핑을 사용한다. 제거한 메인 안내 버튼을 UI 재생성 과정에서 다시 노출하지 않는다.
 
+Maker 운영 제목바의 `UI 둘러보기`와 `UITourUI`는 `node tools/msw/builders/generate_ui_tour.cjs`로 관리한다. 기존 스킨·원본 UI를 재사용하며 신규 이미지 업로드는 없다. UI 파일·팝업 경로 변경 후 생성기를 실행하고 `node --test tools/msw/tests/ui/ui_tour.test.cjs`로 목록 누락·운영자 화면 제외·최신 메타데이터를 검사한다. 실제 표시와 입력 제거의 Maker 검증은 등록된 OPEN_UI_TOUR 전환 완료 후 `tools/msw/fixtures/ui_tour_client.lua`를 실행한다.
+
+UI 둘러보기의 생성기는 전체 RootDesk Component 타입 목록도 갱신하므로 Component 추가 시 함께 실행한다. PreviewHost는 UIScale·Scale을 모두 0.78로 유지한다. 실행/저장 후 축척·도구막대와의 경계는 구조 검사와 Maker 픽스처에서 확인한다.
+
 본부 `LiveOpsButton/NotificationBadge`는 이벤트·공지 알림 점입니다. `NotificationBadgeLogic.EventBadgeRoot`에 UUID를 바인딩하고 목표 메뉴와 같은 `ThemeDot` 이미지·크기·부모 오프셋을 사용합니다. 재생성 시 `patch_notification_badges.cjs`의 `EventBadgeRoot`와 `patch_home_blue_soft_volume.cjs`의 ThemeDot 적용을 함께 유지합니다.
 
 ### 창고 카드·배지 리소스 (2026-09-14)
@@ -242,7 +246,7 @@ L 화면은 텍스트 `<` 뒤로가기와 조건부 집 모양 홈 버튼을 사
 `GuardianAvatar`·`ScoutAvatar`·`MageAvatar`는 두 그룹 모두 크기 변경 전 원래 `RectSize`에서 70% 확대합니다. `AvatarStage`의 세 아바타는 350×500 → 595×850, `GridSurface`의 세 아바타는 72×94 → 122.4×159.8입니다. 부모 `UIScale`과 `PreserveAvatar`는 크기 변경 전 값으로 복원합니다. `PartyAvatar4/5`·`RivalAvatar1..5`는 원래 72×94로 복원하며, 기 모으기 `PowerStrikeChargeEffect`도 원래 160×148 크기로 복원합니다. 효과의 캐릭터 중앙 anchor·중앙 Pivot·상대 위치 `(0, 0)` 및 `PreserveSprite=None` 정렬은 유지합니다. 최대 MP는 `PlacementCombatManaLogic.MaxMp=3`입니다.
 
 
-정비 A2/B/C2 및 외모 D2는 기존 아바타 외형·장비·스킬 RUID를 재사용한다. 캐릭터·교관 갤러리는 임무 UI의 패널 `c26a3cc43a2347979a54ad4d35292271`과 이름 띠 `2ea3f873108a4538849929efeb21df38`을 재사용한다. 2026-09-20부터 상세 탭·성장방침·외모 후보의 선택 표시는 `patch_member_detail_blue_soft_volume.cjs`가 적용하는 Blue Soft Volume 파츠가 소유한다 — 상세 탭·외모 카테고리 선택은 `36385d1c78824b3fb424cb06c9d79613`, 비선택은 `ec1990ab72944d96b7d52caa2424fe24`, 성장 능력치 선택은 `b109e42c22724497b5bb1c1eb1f02acd`, 외모 후보 카드 선택/비선택은 `4852d4d4985b4351baaed0b8c4e4e7f9`/`6b142026b5db472c9b6b73395cf6d120`이며 모두 `ImageType.Simple`·흰색 틴트다. 이전 `50426b5b1ee44bc5a1c10355b0e9ad03` 버튼과 청록 밑줄·골드 테두리 조합은 더 이상 상세 탭 선택에 쓰지 않는다. HTML 계획서는 배열 참고이며 별도 HTML 스타일을 이식하지 않는다. 외모 후보 수는 계속 서버 `appearanceOptions`를 사용한다.
+정비 A2/B/C2 및 외모 D2는 기존 아바타 외형·장비·스킬 RUID를 재사용한다. 캐릭터·교관 갤러리는 임무 UI의 패널 `c26a3cc43a2347979a54ad4d35292271`과 이름 띠 `2ea3f873108a4538849929efeb21df38`을 재사용한다. 2026-09-20부터 상세 탭·성장방침·외모 후보의 선택 표시는 `patch_member_detail_blue_soft_volume.cjs`가 적용하는 Blue Soft Volume 파츠가 소유한다 — 상세 탭·외모 카테고리 선택은 `36385d1c78824b3fb424cb06c9d79613`, 비선택은 `ec1990ab72944d96b7d52caa2424fe24`, 성장 능력치 선택은 `b109e42c22724497b5bb1c1eb1f02acd`, 외모 후보 카드 선택/비선택은 `4852d4d4985b4351baaed0b8c4e4e7f9`/`6b142026b5db472c9b6b73395cf6d120`이며 흰색 틴트다. 사각 블루/금색 버튼은 `ImageType.Sliced`와 공통 내부 높이·역배율 보정을 사용하고 녹색 버튼·외모 후보 카드 그림은 `ImageType.Simple`로 유지한다. 이전 `50426b5b1ee44bc5a1c10355b0e9ad03` 버튼과 청록 밑줄·골드 테두리 조합은 더 이상 상세 탭 선택에 쓰지 않는다. HTML 계획서는 배열 참고이며 별도 HTML 스타일을 이식하지 않는다. 외모 후보 수는 계속 서버 `appearanceOptions`를 사용한다.
 
 ## 일반 고유스킬 1~5차 (2026-09-30)
 

@@ -124,6 +124,17 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 | SKILL_SHOWCASE | 정지 | 반복·순회 해제, 모션·이펙트 구독 정리 | SKILL_SHOWCASE |
 | SKILL_SHOWCASE | 본부로 돌아가기 또는 화면 이탈 | ResetSession으로 임시 연출 정리, 서버 명령 없음 | PRODUCT_HOME 또는 요청 화면 |
 
+## Maker UI Tour
+
+| 현재 상태 | 입력 | 처리 | 다음 상태 |
+|---|---|---|---|
+| OPERATIONS_ADMIN | 제목바 UI 둘러보기 | Maker 검사, 원본 UI의 표시용 복제와 예시 구성 | UI_TOUR |
+| UI_TOUR | 이전·다음 | 화면 상태 순환; 양 끝 순환, 실제 게임 명령 없음 | UI_TOUR |
+| UI_TOUR | 미리보기 구성 실패 | 부분 복제·그룹 캐시 정리, 실패 안내 표시; 다음 방문에서 재시도 | UI_TOUR |
+| UI_TOUR | 운영으로 | 복제 루트 제거 후 등록된 운영 진입 경로로 복귀 | OPERATIONS_ADMIN |
+| UI_TOUR | 화면 이탈·Maker 종료 | ResetSession/OnEndPlay로 복제·이벤트 정리 | 요청 화면 또는 종료 |
+| 배포 플레이 | OPEN_UI_TOUR | 진입 거부, 제목바 버튼 숨김 | 현재 화면 유지 |
+
 ## Maker Mini-game Test
 
 | 현재 상태 | 입력 | 처리 | 다음 상태 |
@@ -395,9 +406,9 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 
 상태 제한의 공통 판정은 `CombatStatusLogic:CanMove`·`CanAttack`·`CanUseSkill`이다. 기절은 모든 행동을 막고, 속박은 자발적 이동만 막으며, 마나봉인은 스킬만 막는다. 일반 상태·스탯 보정·몬스터 표식은 같은 관리자에서 교체·만료·해제하고, 고유스킬의 독·둔화 등은 `UniqueSkillStatusAdapterLogic`이 수명·종류·보정을 연결한다. 기존 이벤트 상태의 전투 진입 수명과 예약 DOT의 마지막 틱 처리 순서는 유지한다.
 
-상태 행 조회/순회는 `CombatStatusLogic.Get`·`Bucket`을 사용한다. `RegisterTarget`은 스택 추가·수확·둔화·종류 조회 시 수신자만 갱신하며 다른 대상의 상태 인덱스를 교체하지 않는다. 시간 경과·이동·시전자 사망 때는 전체 갱신으로 만료 및 장판 출입을 반영한다. 고유 시전 선택/조건 → 마나 지불 → 시전 효과 → 행동 후 훅 → RECOVERY 순서는 등록 함수로 나누어도 유지한다. 효과 필드 검증은 전투 진입 전 Catalog 단계에서 실행한다.
+상태 행 조회/순회는 `CombatStatusLogic.Get`·`Bucket`을 사용한다. `RegisterTarget`은 스택 추가·수확·둔화·종류 조회 시 수신자만 갱신하며 다른 대상의 상태 인덱스를 교체하지 않는다. 시간 경과·이동·시전자 사망 때는 전체 갱신으로 만료 및 장판 출입을 반영한다. 고유 시전 선택/조건 → 마나 지불 → 시전 효과 → 행동 후 훅 → RECOVERY 순서는 등록 함수로 나누어도 유지한다. 효과 필드 검증은 전투 진입 전 Catalog 단계에서 실행한다. 종류별 허용 필드 및 활성화 조건을 반영한 중첩/발동/용량 관계도 같은 스키마로 거절한다. PASSIVE 단계의 미발동 수확 값은 활성 단계의 조건으로 검사하지 않는다.
 
-냉기 빙결의 종료 전이는 `sourceId`·`sourceSkillId`·`statusInstanceId`가 모두 일치할 때만 상태 행을 제거한다. 동일 시전자의 다른 냉기 스킬이 적용한 기절 또는 일반 기절로 교체되었으면 이전 스킬의 빙결 파괴/사망 정리는 그 행을 유지한다. 고유 초기화·방어·사망·다음 처리 시각은 `UniqueSkillLifecycleLogic`, 공격 시작/온힛·DOT/낙인·장판 종료는 각 등록 훅으로 전이하며 기존 순서를 보존한다.
+냉기 빙결의 종료 전이는 `sourceId`·`sourceSkillId`·`statusInstanceId`가 모두 일치할 때만 상태 행을 제거한다. 동일 시전자의 다른 냉기 스킬이 적용한 기절 또는 일반 기절로 교체되었으면 이전 스킬의 빙결 파괴/사망 정리는 그 행을 유지한다. 고유 초기화·방어·사망·다음 처리 시각은 `UniqueSkillLifecycleLogic`, 공격 시작/온힛·DOT/낙인·장판 종료는 각 등록 훅으로 전이하며 기존 순서를 보존한다. 장착 인스턴스 순회는 `ForState`의 `state`·`skill`을 명시 전달한다. 중첩 호출·훅 오류가 발생해도 캐릭터의 native `evolution`·`resolvingSkill` 참조를 복원할 필요가 없도록 임시 교체를 제거했다. 예약/주기 피해는 `CaptureDeferred`/`ForDeferred`로 공통 실행 정보를 생성·복원하며 실제 시전자 수치를 교체하지 않는다. 몬스터 예약 큐도 같은 `CaptureDeferredMetadata`/`BuildDeferredContext`를 사용해 재예약 시 원본 태그·행동 ID를 이어받는다. 메타데이터 없는 기존 큐는 빈 태그를 사용하며 기존 root는 보존한다. `CaptureOffense`와 계산 투영은 같은 `OffenseFields` 목록을 사용한다. 행동·예약·DOT·장판·연결·오라·낙인은 `CaptureSkillMetadata`로 원본 ID·태그를 소유하고 파생 피해의 `originSkill`에 전달한다. 다음 행동으로 태그가 바뀌어도 기존 효과의 성격 판정은 바뀌지 않으며 화상 전파도 기존 화상의 태그를 유지한다. 첫 타격 보너스 소비·방어 훅·피해/보호막 기여도는 실제 객체에 기록한다. 생성 단계는 검증 스키마의 필드/조건/비교 참조와 종류별 목록 모순을 먼저 검사한다. 처리 도중 오류가 난 스킬의 이미 소비한 MP·부분 효과를 롤백한다는 의미는 아니다.
 
 `HeadlessCombatActionLogic`의 기절·선딜·피해 해결·회복·쿨타임은 유지합니다. 적이 자신의 `rangeCells` 밖에 있으면 PARTY와 MONSTER 모두 `PlacementCombatGridLogic.Approach`로 빈 칸을 한 칸씩 이동합니다. 사거리 안에 도달하면 멈추며 자동 후퇴는 하지 않습니다. 수동 몬스터 전투는 입장 → `PREPARING`(대원을 드래그해 왼쪽 28칸에 배치, 점유 칸은 자리 교환) → `START_COMBAT`(최종 배치 검증 및 서버 계산) → 리플레이 순서입니다. 준비 상태에서는 전투 계산·재생 타이머를 시작하지 않습니다. 드래그는 단일 TouchId를 잡고 놓을 때만 배치를 확정하며, 영역 밖은 복귀합니다. 드래그 중에는 시작 요청을 막고 짧은 탭만 스킬 조회로 연결합니다. 화면 이탈·재생 시작은 잡기와 착지 표시를 정리합니다. 클라이언트 `StartPending` 또는 `PlacementCombatPresenterLogic.Active` 동안 재배치를 잠그며 END에서 기존 결과 전환을 예약하고 Release/OnEndPlay에서 표시 타이머를 전부 해제합니다. 전투 동작은 `motionKind`(ATTACK/SKILL)로 보호하고 `pendingMotion` 하나를 스킬 우선으로 예약합니다. 엔진 종료 신호 또는 신호 누락 복구 제한에 도달하면 예약 동작으로 전환하며, 예약이 없으면 현재 이동·대기로 복귀합니다. 사망·Stop/OnEndPlay에서는 예약 동작과 아바타·몬스터 재생 이벤트 연결도 해제합니다.
 
