@@ -349,7 +349,7 @@ Maker의 `invasion` 예약은 다음 수동·자동 탐험 출발 트랜잭션�
 | 이적시장 시간·가격·입찰·NPC 생성 | `MarketRuleData`, `MarketNpcArchetypeData` | `MarketCatalogLogic` |
 | 공용 에셋·플랫폼 변형 | `PresentationAssetData`, `PresentationAssetVariantData`, `*VisualData`, `AvatarPart*Data` | `PresentationAssetCatalogLogic` → `PresentationAssetVariantCatalogLogic`, 전용 visual catalog |
 | 화면 전환·배지·BGM·온보딩 | `UITransitionRouteData`, `NotificationBadgeData`, `BGMTrackData`, `TutorialStepData` | `UIPresentationFeatureCatalogLogic` → Transition/Badge/BGM/Tutorial Logic. loadingMode의 NONE/DATA/SCENE은 호환 계약이며 일반 등록 화면은 로컬 페이드가 우선한다 |
-| 도움말·SFX cue·상황 조언 | `HelpTopicData`, `ContextHelpBindingData`, `AudioCueData`, `ContextAdviceData` | `AutoBattlerAdoptionCatalogLogic` → RuleCodex/AudioCue/ContextAdvice. 전투 리포트는 서버 결과만 투영한다 |
+| 도움말·SFX cue·상황 조언 | `HelpTopicData`, `ContextHelpBindingData`, `AudioCueData`, `ContextAdviceData` | `AutoBattlerAdoptionCatalogLogic` → RuleCodex/AudioCue/ContextAdvice. AudioCueData의 soundCategory·sourceLabel은 청음 분류·원본 표시용이다. 전투 리포트는 서버 결과만 투영한다 |
 | 최초 실행·탐험 일러스트 및 팁 | `LoadingScreenData`, `LoadingTipData` | `IllustratedLoadingLogic` → 5개 테마에 고유 이미지 3장(숲10·빙하8·유적10, 화산·협곡은 유적10 임시 공유); 원본 `ruid`·`phoneRuid`·`tabletRuid`로 원본/720p/540p를 자동 선택. COMMON/테마별 팁 50:50 선택. 예전 전환 presenter의 팁 카탈로그 경로는 호환용이다 |
 | UI 문구·번역 | `Locale*Data` 8개(도메인별 분할), `ContentLocaleKeys` | `PresentationCopyCatalogLogic` |
 | 서버 생성 문구 | `SystemTextData` | `SystemTextCatalogLogic` |
@@ -427,7 +427,7 @@ QuestProgress의 `activityDay`는 한국 04:00(UTC 19:00) 게임일의 Unix 시�
 - `WeaponSourceData.csv`: 요청된 16분류의 무기 478개. 원본 아이템 ID·이름·분류·요구 레벨·요구 조건 JSON·능력치 표기 JSON·상세 조회 상태·출처 URL을 보존합니다.
 - `WeaponSourceVisualData.csv`: 같은 `sourceItemId`로 연결되는 avataritem RUID·슬롯·아이콘·검색어·매칭 상태 478행입니다. 419행은 리소스를 확인했으며 59행은 `NOT_FOUND`입니다. 미확인 행의 RUID·아이콘·슬롯은 비워 둡니다.
 - `WeaponSourceCatalogLogic`이 두 표의 PK·FK·레벨·JSON·RUID 형식을 검증하고 복사본을 조회합니다. `ProjectReadinessLogic`에 로딩 검증을 연결했습니다.
-- 원본 478종 중 90제 이하 한손검 10종·스태프 10종을 선별해 출시 무기로 등록했습니다. `EquipmentCatalogData`는 총 72종(출시 무기 20·기존 호환 무기 20·방어구 15·장신구 17)이며, 기존 무기는 `dropEnabled=false`로 일반 드롭에서 제외합니다. 나머지 원본은 자동 합류하지 않으며 원본 요구 레벨·공격속도 표기는 게임 내 장비 Lv·초 단위 공격 간격과 별개입니다.
+- 원본 478종 중 90제 이하 한손검 10종·스태프 10종·활 10종을 선별해 출시 무기로 등록했습니다. `EquipmentCatalogData`는 총 82종(출시 무기 30·기존 호환 무기 20·방어구 15·장신구 17)이며, 기존 무기는 `dropEnabled=false`로 일반 드롭에서 제외합니다. 나머지 원본은 자동 합류하지 않으며 원본 요구 레벨·공격속도 표기는 게임 내 장비 Lv·초 단위 공격 간격과 별개입니다.
 - 원본 목록의 레벨 `-`는 빈 셀, 상세 페이지가 제공되지 않는 14개는 `DETAIL_UNAVAILABLE`와 빈 JSON으로 보존합니다. 0 또는 추정 능력치로 대체하지 않습니다.
 - 리소스 조회는 MSW 공식 `searchAvatarItems`와 전체 avataritem 목록 대조, `getResourcesBatch` 상세 확인으로 수행했습니다. 한글 공백 차이는 정규화하고, 영문으로만 등록된 레이븐·크림슨·스톰시어와 원본 ID로 영문을 확인한 항목 등 26개는 `TRANSLATED_NAME`으로 구분합니다. 동일 이름에 한손/두손 후보가 있으면 원본 무기 분류에 맞는 슬롯을 우선합니다.
 - 추가·수정 후 `node tools/msw/audit_weapon_sources.cjs` 및 전체 데이터 감사를 실행합니다. 미확인 항목은 정확한 자산 확인 후 RUID·슬롯·아이콘·매칭 상태를 함께 갱신합니다.
@@ -486,6 +486,8 @@ Reader는 도메인과 내부 코덱·schema를 대조하고 기존 Packed8191�
 Stage3 일반 정규 탐험의 최신 저장 계약은 `EPHEMERAL_RUN_V1`이다. 이 writer는 일반 진행에서 아래 checkpoint/record writer를 호출하지 않는다. ActiveRun/PendingJobs의 durable 값은 작은 identity/entry/settlement fence이고 current run 본문은 Player Entity RAM에만 있다. 접속 종료 시 ACTIVE run은 0보상·입장비 미환불로 정리하며 재접속에서 이어하지 않는다. 이미 terminal인 상태만 `manual-settlement-draft:<runId>` 또는 `auto-settlement-draft:<jobId>`에 exact 정산 입력을 임시 보존할 수 있다. 이 draft는 ACTIVE resume snapshot이 아니며 정산 완료 뒤 best-effort 삭제한다. 정상 자동 완료 상세은 기존 `auto-snapshot:*` retention/archive를 사용한다. 리그(`squad-league`)를 포함한 모든 탐험이 이 계약을 따르며 별도 writer 플래그나 리그 예외는 없다.
 
 `PersistenceUnitOfWorkLogic.Commit`은 `commitOptions.deferKeys`를 받아 해당 변경 키를 dirty로만 표시하고, 실제 영속화는 10분 주기 dirty flush(`PERIODIC_5M_SERIALIZED`, `AUTOSAVE_INTERVAL_SECONDS=600`, 비트랜잭션 `BatchSetByInfoAndWait`, 경제 이력 `opsjournal` 동봉) 또는 `UserLeave` flush가 수행한다. 수동 파견(`MANUAL_DISPATCH`: ActiveRun 헤더·Characters 잠금·Resources 입장비)과 자동 파견(`AUTO_DISPATCH`: PendingJobs 헤더·Resources)은 전부 defer한다. draft 없는 세션 내 수동 정산(`SETTLEMENT_ACK`, 9개 도메인)과 자동 정산(`AUTO_SETTLEMENT`)도 전부 defer하며, draft 기반 claim은 draft 삭제 전 원자 commit을 유지한다. `FACT_OUTBOX_APPEND`/`FACT_OUTBOX_DRAIN`, 부스터 없는 `GROWTH_LEVEL_UP`도 defer한다. 퇴장 이탈 정리(`EPHEMERAL_LEAVE_ABANDON`)는 defer 후 `USER_LEAVE` 원자 저장 한 번에 실린다. 주기 batch가 부분 실패(1000006 등)하면 성공한 키만 ACK하고 나머지는 dirty로 남겨 다음 flush에서 재시도하며 세션 저장을 막지 않는다. MSW 서버 비정상 종료로 퇴장 저장이 실행되지 못하면 flush 전 변경(보상과 입장비 모두)이 사라질 수 있고 중복 지급은 생기지 않는다. 유료·운영 영수증, 부스터, 상점·우편·거래소·장비 조작 commit은 defer 대상이 아니다. 수동 리플레이 보관본(`manual-replay:*`)은 파티별 `lastCombatReplay`를 제외해 저장한다(보관본 reader가 쓰지 않음).
+
+`PlayerRunStateComponent.BuildPersistenceData`는 호환 직렬화 경로에서 `run.manual.parties[*].lastCombatReplay.cues`만 복사본에서 제외한다. 승패·HP/MP·보상·RNG 결과와 준비 preview·미해결 라이벌 전투·별도 replay 원문은 보존한다. `EncodeData`는 EPHEMERAL_RUN_V1의 RAM 게시에는 이 축소를 적용하지 않아 다음 명령 이후에도 전체 cue를 보존한다. 현행 Stage3 Ephemeral 진행 본문은 Entity RAM에 남으므로 일반 명령마다 이 본문을 ActiveRun에 저장하지 않는다. 기존 196608바이트 상한은 늘리지 않는다.
 
 `EnableRecordShapeWrites=true`는 확정된 `EXPLORATION_RUN_RECORDS_V1`, 자동 전투 묶음, 수동 단일 전투 본문의 반복 속성 구조·문자열을 본문 내부 사전에 저장한다. `PersistenceRecordShapeCodecLogic`의 `EXPLORATION_RECORD_SHAPES_1`과 그 Packed8191 포장 `EXPLORATION_RECORD_PACKED_8191_1`을 기존 표현과 비교하여 크레딧 구간이 낮아질 때만 사용한다. 공용 ActiveRun Reader에서 원래 JSON으로 복원한 뒤 기존 job/run binding과 상태 검증을 수행한다. 일반 진행·고정 입력·계정 상태에는 구조 사전을 적용하지 않는다.
 

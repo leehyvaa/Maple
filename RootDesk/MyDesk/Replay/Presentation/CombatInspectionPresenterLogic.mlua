@@ -1,0 +1,561 @@
+@Logic
+script CombatInspectionPresenterLogic extends Logic
+
+	property table Records = {}
+	property table Connections = {}
+	property table Slots = {}
+	property table Bursts = {}
+	property table Visuals = {}
+	property table SeenProcs = {}
+	property string SelectedId = ""
+	property string BossId = ""
+	property string HoverSlot = ""
+	property table Pages = {Boss=1,Selected=1}
+	property table StatPages = {Boss=1,Selected=1}
+	property integer Tick = 0
+	property number StepSeconds = 0.05
+	property boolean Active = false
+	property boolean Degraded = false
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		self:Stop()
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity Find(string suffix)
+		-- The overlay shares the board's responsive transform and navigation lifetime.
+		return _PlacementCombatPresenterLogic:Find("/Inspection"..suffix)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Begin(table replay)
+		-- New replay generations cannot retain portraits, selection or proc effects.
+		self:Stop()
+		self.Active=true
+		self.StepSeconds=replay.stepSeconds or ((replay.stepMs or 50)/1000)
+		self.Degraded=(replay.degradedCues or 0)>0 or (replay.droppedCues or 0)>0
+		local overlay=self:Find("")
+		if not isvalid(overlay) then log_warning("DE-INSPECTION UI_MISSING refreshRequired=true") return end
+		overlay.Enable=true
+		_UILogic:SetSiblingIndex(overlay.UITransformComponent,1000000)
+		if not _ExpeditionPresentationRuleCatalogLogic:IsReplaySpeedSupported(_CombatReplayDirectorLogic.Speed) then
+			_CombatReplayDirectorLogic:SetSpeed(_ExpeditionPresentationRuleCatalogLogic:GetNumber("REPLAY_SPEED_NORMAL"))
+		end
+		for _,speed in ipairs({0.5,1,2}) do
+			local rate=speed
+			local button=self:Find("/ReplayControls/Speed"..tostring(math.floor(rate*10)))
+			if isvalid(button) then
+				local subscription=button:ConnectEvent(ButtonClickEvent,function(event)
+					if not self:CanInspect() then return end
+					_CombatReplayDirectorLogic:SetSpeed(rate)
+					self:RefreshSpeedControls()
+					_ExpeditionPresentationUILogic:PlayClick()
+				end)
+				table.insert(self.Connections,{entity=button,event=ButtonClickEvent,subscription=subscription})
+			end
+		end
+		self:RefreshSpeedControls()
+		for _,name in ipairs({"Boss","Selected"}) do
+			local panelName=name
+			local action=self:Find("/"..name.."/Action")
+			local page=self:Find("/"..name.."/Page")
+			local stats=self:Find("/"..name.."/StatsNext")
+			if isvalid(stats) then
+				local subscription=stats:ConnectEvent(ButtonClickEvent,function(event)
+					self.StatPages[panelName]=self.StatPages[panelName]%2+1
+					_ExpeditionPresentationUILogic:PlayClick()
+					self:Refresh()
+				end)
+				table.insert(self.Connections,{entity=stats,event=ButtonClickEvent,subscription=subscription})
+			end
+			if isvalid(action) then
+				local subscription=action:ConnectEvent(ButtonClickEvent,function(event)
+					if panelName=="Boss" then self:NextBoss() else self.SelectedId="" end
+					self.HoverSlot=""
+					_ExpeditionPresentationUILogic:PlayClick()
+					self:Refresh()
+				end)
+				table.insert(self.Connections,{entity=action,event=ButtonClickEvent,subscription=subscription})
+			end
+			if isvalid(page) then
+				local subscription=page:ConnectEvent(ButtonClickEvent,function(event)
+					self.Pages[panelName]=self.Pages[panelName]+1 self.HoverSlot=""
+					_ExpeditionPresentationUILogic:PlayClick()
+					self:Refresh()
+				end)
+				table.insert(self.Connections,{entity=page,event=ButtonClickEvent,subscription=subscription})
+			end
+		end
+		log("DE-INSPECTION BEGIN degraded="..tostring(self.Degraded))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Stop()
+		-- Release every subscription before pooled actors are reused by placement or another battle.
+		for _,connection in ipairs(self.Connections) do
+			if isvalid(connection.entity) then connection.entity:DisconnectEvent(connection.event,connection.subscription) end
+		end
+		for _,entry in pairs(self.Slots) do if isvalid(entry.entity) then entry.entity.Enable=false end end
+		self:ClearBursts()
+		local overlay=self:Find("")
+		if isvalid(overlay) then overlay.Enable=false end
+		self.Records,self.Connections,self.Slots,self.Visuals={},{},{},{}
+		self.SeenProcs={}
+		self.Pages={Boss=1,Selected=1}
+		self.StatPages={Boss=1,Selected=1}
+		self._T["portrait:Boss"],self._T["portrait:Selected"]=nil,nil
+		self.SelectedId,self.BossId,self.HoverSlot="","",""
+		self.Active=false self.Tick=0
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Spawn(table cue, table record)
+		-- The opening snapshot is embedded in SPAWN, preserving the contiguous intro spawn prefix.
+		self.Records[cue.unitId]={record=record,data=cue.inspection,base=(cue.inspection or {}).stats,
+			appearance=cue.appearance,unitId=cue.unitId}
+		if record.boss and self.BossId=="" then self.BossId=cue.unitId end
+		if record.team~="PARTY" then
+			local target=record.entity:GetChildByName("InspectTarget")
+			if isvalid(target) then
+				local subscription=target:ConnectEvent(UITouchUpEvent,function(event)
+					-- Mobile tap stays on the UI receiver; PC right-click uses InputService below.
+					if event.TouchId>=1 then self:Select(cue.unitId) end
+				end)
+				table.insert(self.Connections,{entity=target,event=UITouchUpEvent,subscription=subscription})
+			end
+		end
+		self:Refresh()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshSpeedControls()
+		for _,speed in ipairs({0.5,1,2}) do
+			local button=self:Find("/ReplayControls/Speed"..tostring(math.floor(speed*10)))
+			if isvalid(button) then
+				local label=tostring(speed).."배속"
+				button.TextGUIRendererComponent.Text=_CombatReplayDirectorLogic.Speed==speed and ("["..label.."]") or label
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean CanInspect()
+		local overlay=self:Find("")
+		return self.Active and isvalid(overlay) and overlay.EnabledInHierarchy
+			and _UIScreenStateLogic.CurrentLayer=="BASE" and _UIScreenStateLogic.CurrentScreen=="NODE"
+			and _UITransitionStatusLogic:IsIdle() and not _SkillLoadoutViewStateLogic:IsOpen()
+			and not _PlacementCombatPresenterLogic.StartPending and not _PlacementCombatPresenterLogic.OutroStarted
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ContainsPoint(Entity entity, Vector2 screenPoint)
+		if not isvalid(entity) or not entity.EnabledInHierarchy or not entity.Enable then return false end
+		local transform=entity.UITransformComponent
+		if transform==nil then return false end
+		local point=_UILogic:ScreenToLocalUIPosition(screenPoint,transform)
+		local size,pivot=transform.RectSize,transform.Pivot
+		return point.x>=-size.x*pivot.x and point.x<=size.x*(1-pivot.x)
+			and point.y>=-size.y*pivot.y and point.y<=size.y*(1-pivot.y)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void InspectAt(Vector2 screenPoint)
+		-- Test the visible actor rect, independent of transparent UI touch delivery.
+		if not self:CanInspect() then return end
+		for _,name in ipairs({"Boss","Selected","Tooltip","ReplayControls"}) do
+			if self:ContainsPoint(self:Find("/"..name),screenPoint) then return end
+		end
+		local selected,distance="",math.huge
+		for id,entry in pairs(self.Records) do
+			local record=entry.record
+			if record.team~="PARTY" and self:ContainsPoint(record.entity,screenPoint) then
+				local transform=record.entity.UITransformComponent
+				local point=_UILogic:ScreenToLocalUIPosition(screenPoint,transform)
+				local x=point.x-transform.RectSize.x*(0.5-transform.Pivot.x)
+				local y=point.y-transform.RectSize.y*(0.5-transform.Pivot.y)
+				local score=x*x+y*y
+				if score<distance or (score==distance and id<selected) then selected,distance=id,score end
+			end
+		end
+		if selected~="" then self:Select(selected) end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("Service", "InputService")
+	handler OnInspectionKeyDown(KeyDownEvent event)
+		if event.key==KeyboardKey.Mouse1 then self:InspectAt(_InputService:GetCursorPosition()) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Select(string id)
+		-- Selection never pauses combat or sends a gameplay command.
+		local entry=self.Records[id]
+		if not self:CanInspect() or entry==nil then return end
+		if self.SelectedId~=id then _AudioCueLogic:Play("UI_CLICK_PRIMARY") end
+		self.SelectedId=id self.Pages.Selected=1 self.HoverSlot=""
+		self:Refresh()
+		log("DE-INSPECTION SELECT unit="..id)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void NextBoss()
+		-- Stable identity order; dead bosses leave the permanent panel, independent of selection.
+		local ids={}
+		for id,entry in pairs(self.Records) do if entry.record.boss and not entry.record.dead then table.insert(ids,id) end end
+		table.sort(ids)
+		local nextIndex=1
+		for index,id in ipairs(ids) do if id==self.BossId then nextIndex=index%#ids+1 break end end
+		self.BossId=ids[nextIndex] or "" self.Pages.Boss=1
+	end
+
+	@ExecSpace("ClientOnly")
+	method table Effects(table entry)
+		-- Expiry uses replay ticks, including pause and speed changes; zero means permanent.
+		local rows={}
+		if entry==nil or entry.record.dead then return rows end
+		for _,effect in ipairs((entry.data or {}).effects or {}) do
+			if effect.expireTick==0 or effect.expireTick>self.Tick then table.insert(rows,effect) end
+		end
+		table.sort(rows,function(a,b)
+			local priority={DEBUFF=1,STACK=2,BUFF=3,PASSIVE=4}
+			if priority[a.kind]~=priority[b.kind] then return priority[a.kind]<priority[b.kind] end
+			return a.key<b.key
+		end)
+		return rows
+	end
+
+	@ExecSpace("ClientOnly")
+	method table Visual(string id)
+		-- Skill identity wins; status-only records use the shared data-owned status artwork.
+		if self.Visuals[id]~=nil then return self.Visuals[id] end
+		local visual=_MonsterSkillCatalogLogic:GetPresentation(id)
+			or _UniqueSkillEvolutionCatalogLogic:GetPresentation(id,1)
+			or _PresentationAssetCatalogLogic:GetSkillVisual(id) or {}
+		local labels={STUN="기절",SLOW="둔화",WEAKEN="공격 약화",VULNERABLE="받는 피해 증가",
+			MANA_SEAL="마나 스킬 봉인",MANA_REGEN_STOP="마나 회복 정지",V2_ROOT="이동 불가",SHIELD="보호막"}
+		visual.name=visual.name or labels[id] or id
+		if (visual.iconRuid or "")=="" then
+			local aliases={MANA_REGEN_STOP="MANA_SEAL",V2_ROOT="SLOW"}
+			visual.iconRuid=_PartyStatusHudPresentationCatalogLogic:GetStatusIconRuid(aliases[id] or id)
+			if (visual.iconRuid or "")=="" then
+				visual.iconRuid=_PartyStatusHudPresentationCatalogLogic:GetDefaultStatusIconRuid()
+			end
+		end
+		self.Visuals[id]=visual
+		return visual
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BindSlot(Entity entity)
+		-- Rebind data, never handlers, when a slot changes ownership or page.
+		if self.Slots[entity.Id]~=nil then return end
+		self.Slots[entity.Id]={entity=entity}
+		local count=entity:GetChildByName("Count")
+		if isvalid(count) then _UILogic:SetSiblingIndex(count.UITransformComponent,1000000) end
+		local enter=entity:ConnectEvent(UITouchEnterEvent,function(event) self.HoverSlot=entity.Id self:Tooltip() end)
+		local leave=entity:ConnectEvent(UITouchExitEvent,function(event)
+			if self.HoverSlot==entity.Id then self.HoverSlot="" self:Tooltip() end
+		end)
+		local up=entity:ConnectEvent(UITouchUpEvent,function(event)
+			local slot=self.Slots[entity.Id]
+			if slot~=nil and slot.overflow then self:Select(slot.unitId)
+			elseif event.TouchId>=1 then self.HoverSlot=self.HoverSlot==entity.Id and "" or entity.Id self:Tooltip() end
+		end)
+		for _,connection in ipairs({{event=UITouchEnterEvent,subscription=enter},{event=UITouchExitEvent,subscription=leave},{event=UITouchUpEvent,subscription=up}}) do
+			connection.entity=entity table.insert(self.Connections,connection)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderSlots(Entity parent, string id, table rows, integer start, integer count, boolean overhead)
+		-- Four overhead effects plus +N; all effects remain accessible through paged details.
+		if not isvalid(parent) then return end
+		if overhead then
+			-- Center the visible icons, including +N, instead of reserving five slots on one side.
+			parent.UITransformComponent.RectSize=Vector2(math.max(1,math.min(count,#rows))*38-2,36)
+		end
+		for index=1,count do
+			local entity=parent:GetChildByName("Slot"..tostring(index))
+			if not isvalid(entity) then continue end
+			self:BindSlot(entity)
+			local slot=self.Slots[entity.Id]
+			local row=rows[start+index-1]
+			slot.effect,slot.unitId,slot.overflow=row,id,overhead and index==count and #rows>count
+			slot.skill=nil
+			entity.Enable=row~=nil
+			if row~=nil then
+				local visual=self:Visual(row.skillId)
+				local icon=entity:GetChildByName("Icon")
+				icon.SpriteGUIRendererComponent.ImageRUID=DataRef(visual.iconRuid)
+				icon.SpriteGUIRendererComponent.Type=ImageType.Simple
+				icon.SpriteGUIRendererComponent.Color=Color.white
+				icon.SpriteGUIRendererComponent.LocalScale=Vector2(1,1)
+				icon.SpriteGUIRendererComponent.LocalPosition=Vector2(0,0)
+				-- Catalog icons are square; discard their corner pivot so art fills the centered slot rect.
+				icon.SpriteGUIRendererComponent.PreserveSprite=PreserveSpriteType.None
+				icon.Enable=not slot.overflow
+				entity.SpriteGUIRendererComponent.Color=row.kind=="DEBUFF" and Color(.7,.2,.3,1) or Color(.15,.5,.7,1)
+				entity:GetChildByName("Count").TextGUIRendererComponent.Text=slot.overflow and ("+"..tostring(#rows-count+1))
+					or ((row.cap>0 or row.count>1) and tostring(row.count) or "")
+				local badge=entity:GetChildByName("CountBackground")
+				if isvalid(badge) then badge.Enable=entity:GetChildByName("Count").TextGUIRendererComponent.Text~="" end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string Number(number value)
+		-- Keep decimal mana and percentage stats readable without hiding stack deltas.
+		if value==math.floor(value) then return tostring(math.floor(value)) end
+		return tostring(math.floor(value*100+.5)/100)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string StatLine(table entry, string field, string label, boolean percent)
+		-- Base is the battle-opening value, not unequipped character sheet data.
+		local current=((entry.data or {}).stats or {})[field] or 0
+		local base=(entry.base or {})[field] or 0
+		local divisor=percent and 100 or 1
+		return label.." "..self:Number(base/divisor).." → "..self:Number(current/divisor)..(percent and "%" or "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Panel(string name, string id)
+		-- Portrait changes only when identity changes, while numbers and effects refresh in place.
+		local panel=self:Find("/"..name)
+		if not isvalid(panel) then return end
+		local entry=self.Records[id]
+		panel.Enable=entry~=nil
+		if entry==nil then return end
+		local record=entry.record
+		panel:GetChildByName("Name").TextGUIRendererComponent.Text=record.displayName..(record.dead and " · 사망" or "")
+		panel:GetChildByName("Vitals").TextGUIRendererComponent.Text="HP "..self:Number(record.hp).." / "..self:Number(record.maxHp)
+			.."\nMP "..self:Number(record.mp).." / "..self:Number(record.maxMp)
+		local fields={
+			{"attack","공격력",false},{"magic","마력",false},{"physicalReductionBp","물리 방어",true},{"magicReductionBp","마법 방어",true},
+			{"criticalBp","치명타 확률",true},{"dodgeBp","회피 확률",true},{"rangeCells","공격 사거리",false},{"attackSpeedBonusBp","공격 속도 증감",true},
+			{"v2MoveSpeedBp","이동 속도 증감",true},{"v2SkillDamageBp","스킬 피해 증감",true},
+			{"naturalManaRateBp","마나 회복 증감",true},{"healingReductionBp","받는 회복 감소",true},{"healingDoneBp","주는 회복 증감",true},
+			{"manaGuardBp","마나 보호",true},{"evolutionWeakenBp","공격 약화",true}}
+		panel:GetChildByName("Stats").TextGUIRendererComponent.Text=entry.data==nil and "상세 기록 없음" or (self.Degraded and "시작 → 현재 · 일부 누락" or "시작 → 현재")
+		for index=1,10 do
+			local row=panel:GetChildByName("StatRow"..tostring(index))
+			local field=fields[(self.StatPages[name]-1)*10+index]
+			if isvalid(row) then
+				row.Enable=field~=nil
+				if field~=nil then
+					row:GetChildByName("Label").TextGUIRendererComponent.Text=field[2]
+					row:GetChildByName("Value").TextGUIRendererComponent.Text=entry.data==nil and "—" or string.gsub(self:StatLine(entry,field[1],"",field[3]),"^%s+","")
+				end
+			end
+		end
+		local portrait=panel:GetChildByName("Portrait")
+		local avatar=portrait:GetChildByName("Avatar")
+		local monster=portrait:GetChildByName("Monster")
+		avatar.Enable=record.avatar monster.Enable=not record.avatar
+		-- Portraits are artwork, not tinted/sliced panel surfaces (also reset reused views).
+		monster.SpriteGUIRendererComponent.Type=ImageType.Simple
+		monster.SpriteGUIRendererComponent.Color=Color.white
+		monster.SpriteGUIRendererComponent.LocalScale=Vector2(1,1)
+		monster.SpriteGUIRendererComponent.LocalPosition=Vector2(0,0)
+		monster.SpriteGUIRendererComponent.PreserveSprite=PreserveSpriteType.AspectOnly
+		local portraitKey="portrait:"..name
+		if self._T[portraitKey]~=id then
+			self._T[portraitKey]=id
+			if record.avatar and entry.appearance~=nil then
+				_AvatarAppearanceUILogic:Apply(avatar,entry.appearance)
+				_AvatarMotionPresenterLogic:PlayBodyActionState(avatar,MapleAvatarBodyActionState.Stand,true,0)
+			else
+				local ruid=(record.visual or {}).stand or ""
+				monster.SpriteGUIRendererComponent.ImageRUID=DataRef(ruid~="" and "thumbnail://"..ruid or "")
+				monster.SpriteGUIRendererComponent.PreserveSprite=PreserveSpriteType.AspectOnly
+			end
+		end
+		local rows=self:Effects(entry)
+		local skills=(entry.data or {}).skills or {}
+		local pages=math.max(1,math.ceil(#rows/12),math.ceil(#skills/6))
+		if self.Pages[name]>pages then self.Pages[name]=1 end
+		self:RenderSlots(panel,id,rows,(self.Pages[name]-1)*12+1,12,false)
+		self:RenderSkills(panel,id,skills,(self.Pages[name]-1)*6+1)
+		panel:GetChildByName("Page").TextGUIRendererComponent.Text="스킬 "..tostring(#skills).." · 효과 "..tostring(#rows).." · "..tostring(self.Pages[name]).." / "..tostring(pages)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderSkills(Entity panel, string id, table skills, integer start)
+		-- The same authoritative deadlines drive monster, boss and character skill icons.
+		for index=1,6 do
+			local entity=panel:GetChildByName("Skill"..tostring(index))
+			if not isvalid(entity) then continue end
+			local skill=skills[start+index-1]
+			entity.Enable=skill~=nil
+			if skill~=nil then
+				self:BindSlot(entity)
+				local slot=self.Slots[entity.Id]
+				slot.skill,slot.effect,slot.unitId,slot.overflow=skill,nil,id,false
+				entity:GetChildByName("Icon").SpriteGUIRendererComponent.ImageRUID=DataRef(self:Visual(skill.skillId).iconRuid)
+				local dead=self.Records[id].record.dead
+				_MonsterInfoTooltipPresenterLogic:PaintCooldown(entity,dead and 0 or math.max(0,(skill.readyTick or 0)-self.Tick)*self.StepSeconds,(skill.durationTicks or 0)*self.StepSeconds)
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Tooltip()
+		-- Text uses the applied scalar values, source identity and replay remaining duration.
+		local panel=self:Find("/Tooltip")
+		if not isvalid(panel) then return end
+		local slot=self.Slots[self.HoverSlot]
+		panel.Enable=slot~=nil and isvalid(slot.entity) and slot.entity.EnabledInHierarchy and (slot.effect~=nil or slot.skill~=nil)
+		if not panel.Enable then return end
+		if slot.skill~=nil then
+			local skill=slot.skill
+			local visual=self:Visual(skill.skillId)
+			local rule=_MonsterSkillCatalogLogic:Get(skill.skillId)
+			local body=rule~=nil and rule.description or _UniqueSkillEvolutionCatalogLogic:Describe(skill.skillId,1)
+			local remaining=math.max(0,(skill.readyTick or 0)-self.Tick)*self.StepSeconds
+			_MonsterInfoTooltipPresenterLogic:Apply(panel,visual.iconRuid,visual.name,"",remaining>0 and (self:Number(remaining).."초 후 사용 가능") or "사용 가능 / 상시 효과",body or "")
+			_MonsterInfoTooltipPresenterLogic:Show(panel)
+			return
+		end
+		local row=slot.effect
+		if row.expireTick>0 and row.expireTick<=self.Tick then panel.Enable=false return end
+		local visual=self:Visual(row.skillId)
+		local kinds={BUFF="버프",DEBUFF="디버프",STACK="스택",PASSIVE="패시브"}
+		panel:GetChildByName("Title").TextGUIRendererComponent.Text=slot.overflow and "다른 효과 보기" or ("["..(kinds[row.kind] or "효과").."] "..visual.name)
+		local source=self.Records[row.sourceId]
+		local body="시전자: "..(source~=nil and source.record.displayName or "기록 없음")
+			.." · "..(row.expireTick==0 and "상시" or self:Number(math.max(0,row.expireTick-self.Tick)*self.StepSeconds).."초 남음")
+			.."\n"..(row.cap>0 and tostring(row.count).." / "..tostring(row.cap).." 스택" or row.count>1 and tostring(row.count).." 중첩" or "단일 효과")
+		if row.kind=="STACK" then body=body..(string.sub(row.key,1,6)=="owned:" and " · 시전자별" or string.sub(row.key,1,6)=="stack:" and " · 같은 스킬 공유" or " · 개별 적용") end
+		local labels={attack="공격력",magic="마력",physicalReductionBp="물리 방어",magicReductionBp="마법 방어",
+			physicalBp="추가 물리 감소",magicBp="추가 마법 감소",
+			naturalManaRateBp="마나 회복 증감",v2HealingReductionBp="회복 감소",healReductionBp="회복 감소",
+			uniqueHasteBp="공격 속도 증가",v2AttackSpeedBp="공격 속도 증감",v2MoveSpeedBp="이동 속도 증감",
+			shield="남은 보호막",stored="저장량",amount="주기 피해",magnitudeBp="적용 강도",dotBp="스택당 주기 피해 계수",
+			weakenBp="공격 약화",slowBp="이동 속도 감소",v2SkillDamageBp="스킬 피해 증가",maxHp="최대 HP 증가",
+			manaGuardBp="마나 보호",dodgeBp="회피 증가",damageBp="추가 피해 계수",bp="적용 계수",rateBp="적용 비율",
+			charges="남은 횟수",stackBp="스택당 감소",uniquePhysicalWeakenBp="물리 공격 약화"}
+		local values={}
+		for key,value in pairs(row.values or {}) do
+			if labels[key]~=nil and value~=0 then table.insert(values,{key=key,value=value}) end
+		end
+		table.sort(values,function(a,b) return a.key<b.key end)
+		for index,value in ipairs(values) do
+			if index>4 then break end
+			local bp=string.find(value.key,"Bp",1,true)~=nil or value.key=="bp"
+			body=body.."\n"..labels[value.key]..": "..self:Number(value.value/(bp and 100 or 1))..(bp and "%" or "")
+		end
+		if #values==0 then
+			local rule=_MonsterSkillCatalogLogic:Get(row.skillId)
+			body=body.."\n"..(rule~=nil and rule.description or (row.kind=="DEBUFF" and visual.name.." 적용 중" or "스킬 효과 적용 중"))
+		end
+		if slot.overflow then body="누르면 전투 상세에서 모든 효과를 볼 수 있습니다." end
+		_MonsterInfoTooltipPresenterLogic:Apply(panel,slot.overflow and "" or visual.iconRuid,panel:GetChildByName("Title").TextGUIRendererComponent.Text,"","",body)
+		_MonsterInfoTooltipPresenterLogic:Show(panel)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Refresh()
+		-- Normal monsters never open the boss panel; selection and permanent boss ownership differ.
+		if not self.Active then return end
+		local boss=self.Records[self.BossId]
+		if boss==nil or boss.record.dead then self:NextBoss() end
+		self:Panel("Boss",self.BossId) self:Panel("Selected",self.SelectedId)
+		for id,entry in pairs(self.Records) do
+			if isvalid(entry.record.hpText) then
+				local strip=entry.record.hpText:GetChildByName("InspectionStrip")
+				if isvalid(strip) then
+					local rows=self:Effects(entry)
+					strip.Enable=#rows>0 and not entry.record.dead
+					self:RenderSlots(strip,id,rows,1,5,true)
+				end
+			end
+		end
+		self:Tooltip()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Apply(table cue)
+		-- INSPECTION replaces a complete unit projection: dispels and consumed charges cannot linger.
+		if not self.Active then return end
+		self.Tick=math.max(self.Tick,cue.tick or 0)
+		if cue.type=="INSPECTION" then
+			local entry=self.Records[cue.unitId]
+			if entry~=nil then entry.data=cue.inspection end
+		elseif cue.type=="STACK_PROC" and cue.suppressAudio~=true then self:Burst(cue)
+		elseif cue.suppressAudio==true or cue.type=="END" then self:ClearBursts() end
+		self:Refresh()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Burst(table cue)
+		-- Eight independent flights maximum. No damage, timers or actor-motion overrides.
+		local id=cue.procId or ""
+		if id~="" and self.SeenProcs[id] then return end
+		_GameAudioPresentationLogic:ProcSound(id,cue.skillId or "",false)
+		if id~="" then self.SeenProcs[id]=true end
+		if #self.Bursts>=8 then return end
+		local from,to=self.Records[cue.sourceId],self.Records[cue.targetId]
+		if from==nil or to==nil or not isvalid(from.record.entity) or not isvalid(to.record.entity) then return end
+		local visual=self:Visual(cue.skillId)
+		local fallback=_PlacementCombatEffectsPresenterLogic:BasicAttackVisual(true, "")
+		local ruid=(visual.projectileRuid or "")~="" and visual.projectileRuid or ((visual.casterRuid or "")~="" and visual.casterRuid or fallback.projectileRuid)
+		local hit=(visual.hitRuid or "")~="" and visual.hitRuid or fallback.hitRuid
+		local effect=_SpawnService:SpawnByEntity(_PlacementCombatPresenterLogic.DropTemplate,"StackBurst",Vector3(0,0,0),_PlacementCombatPresenterLogic:Find("/GridSurface"),false)
+		if not isvalid(effect) then return end
+		local transform=effect.UITransformComponent
+		transform.AnchorsMin,transform.AnchorsMax,transform.Pivot=Vector2(.5,.5),Vector2(.5,.5),Vector2(.5,.5)
+		transform.RectSize=Vector2(144,144) transform.UIScale=Vector3(1,1,1)
+		local renderer=effect.SpriteGUIRendererComponent
+		renderer.Enable=true renderer.Type=ImageType.Simple
+		renderer.ImageRUID=DataRef(ruid) renderer.PreserveSprite=PreserveSpriteType.AspectOnly
+		renderer.Color=Color.white renderer.RaycastTarget=false renderer.LocalScale=Vector2(1,1)
+		renderer.AnimClipPlayType=SpriteAnimClipPlayType.Loop
+		local start=from.record.entity.UITransformComponent.anchoredPosition+Vector2(0,from.record.entity.UITransformComponent.RectSize.y*.5)
+		local finish=to.record.entity.UITransformComponent.anchoredPosition+Vector2(0,to.record.entity.UITransformComponent.RectSize.y*.5)
+		if cue.sourceId==cue.targetId then start=start+Vector2(0,100) end
+		transform.anchoredPosition=start effect.Enable=true
+		_UILogic:SetSiblingIndex(transform,1000000)
+		table.insert(self.Bursts,{entity=effect,start=start,finish=finish,elapsed=0,hit=hit,impact=false,procId=id,skillId=cue.skillId or ""})
+		_PlacementCombatEffectsPresenterLogic:ShowCue(cue.targetId,tostring(cue.count).." 스택 발동!",Color(1,.8,.25,1))
+		log("DE-INSPECTION STACK_PROC skill="..cue.skillId.." target="..cue.targetId.." count="..tostring(cue.count))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearBursts()
+		-- Skip, stop, screen exit and battle completion release every temporary sprite.
+		for _,burst in ipairs(self.Bursts) do if isvalid(burst.entity) then burst.entity:Destroy() end end
+		if #self.Bursts>0 then log("DE-INSPECTION BURSTS_CLEARED count="..tostring(#self.Bursts)) end
+		self.Bursts={}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Update(number delta, number rate)
+		-- Same scaled delta as the board. Pause freezes sprite playback as well as travel.
+		if not self.Active then return end
+		local cursor=_CombatReplayDirectorLogic.CursorTick
+		if cursor>self.Tick then self.Tick=cursor self:Refresh() end
+		for index=#self.Bursts,1,-1 do
+			local burst=self.Bursts[index]
+			if not isvalid(burst.entity) then table.remove(self.Bursts,index) continue end
+			burst.entity.SpriteGUIRendererComponent.PlayRate=rate
+			burst.elapsed+=delta
+			local progress=math.min(1,burst.elapsed/.32)
+			if _ClientDisplaySettingsLogic:IsReducedMotion() then progress=1 end
+			burst.entity.UITransformComponent.anchoredPosition=Vector2(
+				burst.start.x+(burst.finish.x-burst.start.x)*progress,
+				burst.start.y+(burst.finish.y-burst.start.y)*progress+math.sin(progress*math.pi)*40)
+			if progress>=1 and not burst.impact then
+				_GameAudioPresentationLogic:ProcSound(burst.procId or "",burst.skillId or "",true)
+				burst.impact=true burst.entity.SpriteGUIRendererComponent.ImageRUID=DataRef(burst.hit)
+				burst.entity.SpriteGUIRendererComponent.AnimClipPlayType=SpriteAnimClipPlayType.Onetime
+				burst.entity.UITransformComponent.RectSize=Vector2(210,210)
+			end
+			if burst.elapsed>=.95 then
+				burst.entity:Destroy() table.remove(self.Bursts,index)
+				log("DE-INSPECTION BURST_END")
+			end
+		end
+	end
+end

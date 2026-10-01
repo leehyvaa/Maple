@@ -1,0 +1,99 @@
+@Logic
+script DungeonThemePresentationLogic extends Logic
+
+	property table OriginalSprites = {}
+	@ExecSpace("ClientOnly")
+	method void Paint(Entity entity, string ruid, Color tint)
+		-- Capture each authored renderer once so another replay cannot inherit this encounter's art.
+		if not isvalid(entity) or not isvalid(entity.SpriteGUIRendererComponent) then return end
+		local sprite = entity.SpriteGUIRendererComponent
+		if self.OriginalSprites[entity.Id] == nil then
+			self.OriginalSprites[entity.Id] = { entity = entity, image = sprite.ImageRUID,
+				color = sprite.Color, imageType = sprite.Type, preserve = sprite.PreserveSprite }
+		end
+		if ruid ~= "" then
+			sprite.ImageRUID = DataRef(ruid)
+			sprite.Type = ImageType.Simple
+			sprite.PreserveSprite = PreserveSpriteType.AspectOnly
+		end
+		sprite.Color = tint
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Reset()
+		-- Release theme state on stop, navigation, replay replacement and session end.
+		for _, state in pairs(self.OriginalSprites) do
+			if isvalid(state.entity) and isvalid(state.entity.SpriteGUIRendererComponent) then
+				local sprite = state.entity.SpriteGUIRendererComponent
+				sprite.ImageRUID, sprite.Color = state.image, state.color
+				sprite.Type, sprite.PreserveSprite = state.imageType, state.preserve
+			end
+		end
+		self.OriginalSprites = {}
+		local lighting = _PlacementCombatPresenterLogic:Find("/GridSurface/ArenaViewport/ThemeLighting")
+		if isvalid(lighting) then lighting.Enable = false end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ResolveDungeonId(table replay)
+		-- Replay metadata owns the theme; old manual/preparation payloads may use their active run.
+		if (replay.dungeonId or "") ~= "" then return replay.dungeonId end
+		-- Rival and fallback encounters retain a canonical theme even without a dungeon ID.
+		local themeId = string.upper(replay.themeId or "")
+		if themeId == "FOREST" or themeId == "LAVA" or themeId == "SNOW" or themeId == "RUINS"
+			or themeId == "CANYON" or themeId == "UNDERWATER" or themeId == "VOLCANO" or themeId == "GLACIER" then
+			return "DUN_LOW_" .. themeId
+		end
+		if replay.preparation == true or _ExpeditionPresentationUILogic.ReplayOwner == "MANUAL" then
+			local view = _ManualExplorationMapGraphPresenterLogic:GetContext("default")
+			if view ~= nil and view.GetRun() ~= nil then return view.GetRun().dungeonId or "" end
+		end
+		return ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyCombat(table replay)
+		-- Map artwork stays theme-specific; only an authoritative boss spawn can select boss lighting.
+		self:Reset()
+		local dungeonId = self:ResolveDungeonId(replay)
+		if dungeonId == "" then return end
+		local theme = _ManualExplorationMapViewPolicyLogic:BuildTheme(dungeonId)
+		if theme == nil then return end
+		local palette = _ManualExplorationPresentationCatalogLogic:GetThemeForDungeon(dungeonId)
+		if palette == nil then return end
+		local bossId = ""
+		for _, cue in ipairs(replay.cues or {}) do
+			if cue.type == "SPAWN" and cue.boss == true and cue.team == "MONSTER"
+				and string.sub(cue.monsterId or "", 1, 17) == "boss_dimensional_" then
+				local bossPalette = _ManualExplorationPresentationCatalogLogic:GetThemeForDungeon(cue.monsterId)
+				if bossPalette ~= nil and string.find(string.upper(cue.monsterId), bossPalette.matchToken, 1, true) == 1
+					and bossPalette.matchToken ~= "" then
+					palette, bossId = bossPalette, cue.monsterId
+				end
+				break
+			end
+		end
+		local find = function(suffix) return _PlacementCombatPresenterLogic:Find(suffix) end
+		self:Paint(find("/GridSurface/ArenaViewport/Background"), theme.backdropRuid or "", Color.white)
+		local p = palette.map
+		-- Existing inspection labels are dark: preserve a light, nearly opaque reading surface.
+		local panelColor = Color(0.84 + p.r * 0.16, 0.84 + p.g * 0.16, 0.84 + p.b * 0.16, 0.98)
+		for _, suffix in ipairs({"/Inspection/Boss", "/Inspection/Selected", "/Inspection/Tooltip"}) do
+			self:Paint(find(suffix), "", panelColor)
+		end
+		local lighting = find("/GridSurface/ArenaViewport/ThemeLighting")
+		if isvalid(lighting) then
+			lighting.Enable = true
+			local scene = palette.scene
+			self:Paint(lighting, "", Color(scene.r, scene.g, scene.b, bossId ~= "" and 0.22 or 0.10))
+		end
+		log("DE-THEME COMBAT_APPLIED dungeon=" .. dungeonId .. " palette=" .. tostring(palette.themeId)
+			.. " boss=" .. bossId .. " art=" .. tostring(theme.backdropRuid))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- No visual reference survives a new play session.
+		self:Reset()
+	end
+end

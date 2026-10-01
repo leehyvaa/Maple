@@ -231,6 +231,8 @@ script UniqueSkillTimelineEffectLogic extends Logic
 		if p.explodeBp<=0 then return end
 		local shot=runtime:ForDeferred(ctx,area,":area_end",{magic=area.magic})
 		for _,target in ipairs(runtime:Enemies(shot,area.cell,p.radius,p.finishTargets)) do
+			local pressure=runtime:Owned(shot,target).pressure
+			if pressure>0 then _CombatInspectionProjectionLogic:Proc(shot.cues,shot.tick,shot.source,target,state.rule.stageSkillId,pressure) end
 			runtime:Damage(shot,target,p.explodeBp+runtime:Owned(shot,target).pressure*p.pressureDamageBp,"MAGICAL","",0)
 		end
 	end

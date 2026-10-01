@@ -24,7 +24,7 @@ class NodeClaimRehydrationRegression(unittest.TestCase):
         cls.lua = cls.h.lua
         selections = {
             "MasterDataValueLogic": {"CopyValue", "CopyJsonSafe"},
-            "PlayerRunStateComponent": {"EncodeData", "Hydrate", "RestorePayload", "CreateWorkingCopy", "GetData"},
+            "PlayerRunStateComponent": {"EncodeData", "BuildPersistenceData", "Hydrate", "RestorePayload", "CreateWorkingCopy", "GetData"},
             "ManualExplorationLogic": {"EnsureActivityToken"},
             "ManualExplorationRunDomainLogic": {"EnsureGraphSchema", "EnsureNodeFunctionCooldownSchema", "EnsureRunGraphPresentation"},
             "ManualExplorationNodeFunctionLedgerSupportLogic": None,

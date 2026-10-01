@@ -647,6 +647,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 			c.EncounterRetreatButton.Entity.Enable = false
 		end
 		c.SetActiveActivity(nil)
+		_GameAudioPresentationLogic:SetActivity(false)
 		c.SetMiniGameKind("")
 		c.SetMiniGameElapsed(0)
 		c.SetMiniGameHits(0)
@@ -927,6 +928,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		c.SetRequestDeadline(_UtilLogic.ElapsedSeconds + c.GetRequestTimeoutSeconds())
 		local requestId = "manual-ui-" .. _UtilLogic:NewGuid()
 		c.SetPendingRequestId(requestId)
+		_GameAudioPresentationLogic:TrackManualCommand(requestId,command)
 		_GameRequestBridgeExplorationLogic:RequestManualCommand(bridge,run.runId, command, argument, run.version, _SupportDiagnosticLogic:BeginRequest("ManualCommand", requestId, "RUN", run.runId))
 		c.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.150")
 	end

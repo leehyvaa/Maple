@@ -24,13 +24,21 @@
 
 마법각인 부여 주문서는 `engraving_scroll_chaos`(혼돈의 마법각인 주문서) 하나로 통일한다. `MonsterDropData.csv`의 기존 지정형·혼돈 드롭 판정은 확률과 수량을 유지하고 둘 다 혼돈 주문서를 지급한다. `sync_magic_engraving_distribution.cjs`도 같은 규칙을 생성한다. 구형 주문서는 `GrowthItemCatalogData`·`ItemUseData`에서 비활성화하고 `ResourceLedgerData`의 LEGACY 항목으로 남긴다. 기존 보유분과 탐험 가방은 수량 1:1로 합치며, 과거 우편·결산 지급도 혼돈으로 수령한다. 마법각인 정련석과 각인 옵션 풀은 유지한다.
 
+### 무기 기본 옵션 계약 (2026-09-30)
+
+무기 기본 옵션은 물리 또는 마법 공격력, 공격 간격, 최종 공격 사거리(칸), 치명타 확률, 공격 속성·비중만 사용합니다. 공격 방식과 물리/마법 구분은 무기 정보로 표시합니다. 출시·시작·호환 무기 50종 모두 `optionsJson=[]`이며, 6종 기본 스탯·방어·저항·회복·스킬 보정·탐험 유틸을 무기 고정 옵션에 넣지 않습니다. 각인 3칸은 별도이며 기존 무기 각인 풀과 효과를 유지합니다.
+
+카탈로그 로더는 무기에 고정 옵션이 있으면 로드를 거부한다. 생성 경로에서도 무기 고정 옵션을 적용하지 않는다. 기존 보유 무기·방어구·장신구의 기본 보너스는 `ProjectCurrentItem`이 현재 정본으로 교체하고 각인·잠금·귀속·장착 및 시작 장비의 역할/스킬 메타데이터를 보존한다. `ExpeditionMaintenanceRosterPolicyLogic.WeaponStatLines`는 창고와 장비 선택 상세에 최종 사거리 한 줄과 무속성을 포함한 기본 정보만 제공한다. `rangeMilli` 등 월드 단위 호환 필드는 사용자 능력치로 노출하지 않는다.
+
+이번 변경은 호환 무기 20종의 고정 옵션 27개를 제거한 것이다. 공격력·공격 간격·치명타·속성·사거리 값과 공개 레벨 점수는 유지한다. 아래 9월 27일 편차 수치는 당시 자료이며 이 변경 이후의 재밸런싱 검증 결과가 아니다.
+
 ### 아이템 총가치·스킬 실측 수치 보정 (2026-09-27, 진행 중)
 
 장비 정본은 `EquipmentCatalogData.csv`다. **장비는 수학 총예산 우선·전투 시뮬레이션 참고, 스킬은 실전 단독 70%·시너지 30%**로 분리한다. 5차 장비 64종 효과와 6차 테마 6종 효과를 거쳐, 7차에는 유틸 포함 슬롯·레벨 평균 30행과 72개 캐시를 반영했다. 8차는 전설 7종의 실제 스킬 수치 보정이며 장비 효과는 보존한다. 총예산에서 운·6종 스탯의 탐험 효과·보급·정보·보상·부상 등의 가치를 먼저 차감하되 테마 전용은 같은 비용에 2배 가치를 허용한다. 정본과 영수증은 `SimulationReports/item-skill-balance-20260927/APPLIED_CHANGES_KO.md`, 재개 상태는 `Docs/plan/Item_Skill_Balance_Execution_20260927.md`를 따른다. ID·별칭·레벨·드롭·사거리·공격 주기는 보존했다. `master/equipment.json`은 과거 참조이므로 현재 CSV를 덮어쓰지 않는다. 내부 수학값·실측 pp·프론트 점수는 서로 다른 값이다.
 
 보유 장비의 기본 효과는 `EquipmentCatalogLogic.ProjectCurrentItem`이 현재 정본으로 읽기 전용 투영한다. 저장된 예전 기본 `bonuses`/`powerScore`를 정본으로 삼지 않으며 각인·잠금·장착 식별자는 보존한다. 탐험 장신구는 탐험 효과의 추정 가치를 먼저 차감한 잔여 예산에만 `MAX_HP_FLAT`을 추가할 수 있다. 모든 탐험 장신구에 HP를 일괄 추가하거나 VIT로 탐험 효과까지 중복 강화하지 않는다.
 
-**2026-09-27 최신 결정:** 장비1.2배·스킬1.5배 실제 성장을 우선하고, 유틸 포함 내부 총가치의 집단 평균을 정수 반올림한 값을 프론트에 합산한다. `SkillPowerScoreData.EQUIPMENT_<SLOT>_LEVEL` 각1~10행이 장비 표시 정본이다. 기존Lv×25는 폐기했고 슬롯별 절대 예산을 보존한다. `power_display_calibration`은72종 전체 평균·반올림·개별±20%를 검증한 뒤 점수표와두캐시CSV를 함께 발행한다. 현재 최대편차약8.10%,보급주머니는전투HP없이보급+3을유지하며장신구Lv1평균8점을더한다. 개별장비/스킬평가값은표시하지않고프론트부상보정만제거했다. 실제HP/공격력과내부매칭의부상처리는유지한다. 스킬표시는전체실측평균/성장검증없이장비수학값으로대체하지않는다.
+**2026-09-27 최신 결정:** 장비1.2배·스킬1.5배 실제 성장을 우선하고, 유틸 포함 내부 총가치의 집단 평균을 정수 반올림한 값을 프론트에 합산한다. `SkillPowerScoreData.EQUIPMENT_<SLOT>_LEVEL` 각1~10행이 장비 표시 정본이다. 기존Lv×25는 폐기했고 슬롯별 절대 예산을 보존한다. `power_display_calibration`은72종 전체 평균·반올림·개별±20%를 검증한 뒤 점수표와두캐시CSV를 함께 발행한다. 당시 최대편차약8.10%,보급주머니는전투HP없이보급+3을유지하며장신구Lv1평균8점을더한다. 개별장비/스킬평가값은표시하지않고프론트부상보정만제거했다. 실제HP/공격력과내부매칭의부상처리는유지한다. 스킬표시는전체실측평균/성장검증없이장비수학값으로대체하지않는다.
 
 내부 예산은 `전투 + 범용 유틸 + 적용테마 전용 유틸/2`로 계산하여 같은예약에 전용유틸2배를 허용한다. 빈도20% 할인은 더 이상 중복 적용하지 않는다. 이번에는테마6종 효과만 조정했고 나머지는 보존했다. 등반 부적은VIT를제거하고협곡이동보급−1·HP11로,불씨/서리부적은HP11로반영했다. 광부의부적채광1.54%·행운길의관HP7은유지했다. 최신 근거는 `SimulationReports/item-skill-balance-20260927/theme-display-round-06/`이며,이전5차표시/빈도정책은이력이다.
 
@@ -69,6 +77,14 @@
 `MINIMUM` 표도 기획상 의도적인 삭제로 실제 행 수가 기존 하한보다 작아지면, 남은 유효 행을 확인한 뒤 해당 `minRows`와 `maintainerNote`를 함께 갱신합니다. 누락 데이터를 숨기기 위한 자동 하향 조정이나 더미 행 추가는 금지합니다. `ExplorationActionRuleData.csv`는 경계휴식의 전술행동 통합으로 `GUARDED_REST`·`WATCH_REST`를 제거한 현재 29행이며 하한도 29입니다. 선언 불일치는 플레이어 저장을 읽기 전 시작 검증을 차단합니다. `python -B tools/msw/tests/storage/content_manifest_startup_regression.py`는 실제 시작 검증 메서드에 전체 CSV를 전달하며 `core`·`storage`·전체 호스트 검사에 포함됩니다. Maker 데이터 반영·Play 검증은 별도입니다.
 
 Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`, `AudioCueData`, `LoadingTipData`, `ContextAdviceData` 다섯 표입니다. topic·context·cue·tip·advice key는 코드와 UI가 참조하는 안정 식별자이므로 교체하지 말고 새 행을 추가합니다. `ContextHelpBindingData`에는 실제 호출되는 context만 활성 행으로 둡니다. `AudioCueData`는 `cooldownMs`(재요청 제한)와 `occupancyMs`(동시 재생 점유)를 분리하며 빈 RUID는 `allowRuidOverride=true`인 동적 cue에서만 허용합니다. loop와 일회음도 같은 `concurrencyGroup` 한도를 공유하므로 RUID를 공유하는 행은 선점이 거부될 수 있습니다. `ContextAdviceData`의 `thresholdValue`, `sortOrder`, `returnAction`은 각각 조건 임계값·결정적 평가 순서·도감 닫기 복귀 action입니다. 본편 `TutorialStepData`와 별도이므로 조언 행을 바꿔도 튜토리얼 단계·지급 상태가 바뀌면 안 됩니다. `UITransitionRouteData.loadingMode`는 `NONE`, `DATA`, `SCENE`만 사용하며 실제 서버 진행률을 뜻하지 않습니다. locale key를 바꾸거나 추가하면 `ContentLocaleKeys.csv`를 갱신하고 locale 분할·UI binding 생성기를 다시 실행합니다.
+
+### 스킬·탐험 사운드 편집 계약 (2026-09-30)
+
+효과음의 단일 원본은 `AudioCueData.csv`다. 신규 MonsterSkillData.skillId 또는 UniqueSkillEvolutionData.stageSkillId를 추가할 때 `SKILL_CAST:<ID>`·`SKILL_HIT:<ID>`·`SKILL_PROC:<ID>`를 함께 등록한다. 현재 201개 ID/603개 phase cue이며 총 637행이다. 소리만 교체할 때 전투 스킬 수치/시각 리소스를 바꾸지 않는다. 새 데이터셋이나 별도 SkillAudioData는 사용하지 않는다. 기존 cueKey와 `UI_CLICK_DYNAMIC`·`COMBAT_MONSTER_*`의 동적 RUID 계약을 유지한다.
+
+2026-09-30 음원 교정: 201개 스킬의 603개 phase cue는 168개 고유 음원을 사용한다. 실제 스킬 효과에 맞는 공식 원본 팩의 Use/Hit를 우선하고, 음원이 없거나 시각 팩의 의미가 다르면 같은 공격·속성의 검증된 음원을 지정한다. 난수·ID 해시 배정과 Loop/End의 타격음 전용은 사용하지 않는다. 회복·정화와 스택 발사도 해당 스킬 HIT/CAST를 우선한다. 사용/적중/발동 기본 음량은 0.32/0.36/0.48, 적중 우선순위는 60이다. `soundCategory`는 시연 세부 분류, `sourceLabel`은 실제 음원 출처 이름이며 재생 정책과 별개다. RUID별 공식 유형·초 단위 길이·원본 pack/path는 `Docs/Assets/AudioCueSources.json`에 기록한다.
+
+BGMTrackData의 19개 상태는 기존 화면 상태에 NODE_DANGER, 5개 THEME_*, BOSS와 4개 COMBAT_차원 보스를 더한 구성이다. 페이드 시간은 `UIPresentationRuleData.BGM_FADE_SECONDS`로 조절한다. 효과음은 SFX 버스, 배경음은 BGM 버스이며 모두 master를 곱한다. 음원 존재·길이 검증 후 `game_audio_integration_regression.py`와 manifest 검증을 실행하고 Maker 청취는 별도로 진행한다. `BGMTrackData.startSeconds`는 최초 시작 및 반복 복귀 위치(초)다. EXPLORATION=16, NODE_DANGER=5, THEME_RUINS=10이며 나머지는 0이다. `BGMStateLogic`은 0초 곡을 SoundService.PlayBGM으로 재생하고 SetBGMVolume으로 음량을 조절한다. 오프셋 곡은 상시 활성 `CommonBackgroundUI/BGMSpeaker`의 독립 SoundComponent(Bgm=false)를 사용한다. 음량 0에서 Play를 먼저 요청하고 클립 로드·재생 시작을 확인한 뒤 SetTimePosition으로 이동하여 현재 Master×BGM×트랙 음량을 복원한다. 서비스의 사전 로드만으로 컴포넌트 준비가 끝났다고 가정하지 않으며, 로드 확인 후 Play를 다시 호출하지 않는다. 오프셋 곡은 종료 감지 후 같은 절차로 지정 지점부터 반복한다. UI 참조가 늦으면 경로로 다시 연결하고, 15초 대기 실패 후에는 다음 동일 상태 요청으로 재시도할 수 있다. 대화·관리·상점·소셜은 ApplyState에서 HOME으로 통합하여 화면 이동 중 위치와 진행 중인 페이드를 유지한다. 사운드 시연도 같은 시작 위치를 사용하며, 정지·선택 변경·세션 종료는 로딩과 반복을 취소한다.
 
 ## 무엇을 어디서 바꾸나
 
@@ -318,7 +334,7 @@ Maple Auto Battler 채택 데이터는 `HelpTopicData`, `ContextHelpBindingData`
 4. `enabled`는 소문자 `true` 또는 `false`만 사용합니다.
 5. `*Json` 열은 JSON 한 덩어리입니다. CSV 안의 큰따옴표는 `""`처럼 두 번 적습니다.
 6. `min`/`max`, 확률 합, FK는 Catalog가 시작 시 검증합니다. 검증을 피하려고 manifest 최소 행 수를 낮추지 않습니다.
-7. RUID는 규칙 표가 아니라 `*VisualData.csv`, `PresentationAssetData.csv`, BGM 전용 `BGMTrackData.csv`, 플랫폼 슬롯 전용 `PresentationAssetVariantData.csv`에 둡니다.
+7. RUID는 규칙 표가 아니라 `*VisualData.csv`, `PresentationAssetData.csv`, SFX 전용 `AudioCueData.csv`, BGM 전용 `BGMTrackData.csv`, 플랫폼 슬롯 전용 `PresentationAssetVariantData.csv`에 둡니다.
 8. 기존 호환 ID는 삭제하지 않고 `*AliasData.csv`에서 canonical ID로 연결합니다.
 9. `.mlua`에는 한국어 문구를 직접 쓰지 않습니다. 클라이언트 화면 문구는 LocaleDataSet, 서버 DTO·우편 문구는 `SystemTextData.csv`에서 안정 key로 가져옵니다.
 10. `Locale*Data.csv`의 자동 생성된 `en` 값은 한국어 fallback으로 시작할 수 있습니다. 화면에 바로 노출되는 행은 같은 변경에서 실제 영문을 채우고, key와 Source는 바꾸지 않습니다. 수동 탐험 사건 `ui.manual.176` 이후는 영문이 채워진 상태입니다.
@@ -440,7 +456,7 @@ WorldShop CHARGE 상품은 판매를 종료할 때 ShopProductData.csv의 enable
 - `WeaponSourceData.csv`: 요청된 16분류의 무기 478개. 원본 아이템 ID·이름·분류·요구 레벨·요구 조건 JSON·능력치 표기 JSON·상세 조회 상태·출처 URL을 보존합니다.
 - `WeaponSourceVisualData.csv`: 같은 `sourceItemId`로 연결되는 avataritem RUID·슬롯·아이콘·검색어·매칭 상태 478행입니다. 419행은 리소스를 확인했으며 59행은 `NOT_FOUND`입니다. 미확인 행의 RUID·아이콘·슬롯은 비워 둡니다.
 - `WeaponSourceCatalogLogic`이 두 표의 PK·FK·레벨·JSON·RUID 형식을 검증하고 복사본을 조회합니다. `ProjectReadinessLogic`에 로딩 검증을 연결했습니다.
-- 원본 478종 중 90제 이하 한손검 10종·스태프 10종을 선별해 출시 무기로 등록했습니다. `EquipmentCatalogData`는 총 72종(출시 무기 20·기존 호환 무기 20·방어구 15·장신구 17)이며, 기존 무기는 `dropEnabled=false`로 일반 드롭에서 제외합니다. 나머지 원본은 자동 합류하지 않으며 원본 요구 레벨·공격속도 표기는 게임 내 장비 Lv·초 단위 공격 간격과 별개입니다.
+- 원본 478종 중 90제 이하 한손검 10종·스태프 10종·활 10종을 선별해 출시 무기로 등록했습니다. `EquipmentCatalogData`는 총 82종(출시 무기 30·기존 호환 무기 20·방어구 15·장신구 17)이며, 기존 무기는 `dropEnabled=false`로 일반 드롭에서 제외합니다. 나머지 원본은 자동 합류하지 않으며 원본 요구 레벨·공격속도 표기는 게임 내 장비 Lv·초 단위 공격 간격과 별개입니다.
 - 원본 목록의 레벨 `-`는 빈 셀, 상세 페이지가 제공되지 않는 14개는 `DETAIL_UNAVAILABLE`와 빈 JSON으로 보존합니다. 0 또는 추정 능력치로 대체하지 않습니다.
 - 리소스 조회는 MSW 공식 `searchAvatarItems`와 전체 avataritem 목록 대조, `getResourcesBatch` 상세 확인으로 수행했습니다. 한글 공백 차이는 정규화하고, 영문으로만 등록된 레이븐·크림슨·스톰시어와 원본 ID로 영문을 확인한 항목 등 26개는 `TRANSLATED_NAME`으로 구분합니다. 동일 이름에 한손/두손 후보가 있으면 원본 무기 분류에 맞는 슬롯을 우선합니다.
 - 추가·수정 후 `node tools/msw/audit_weapon_sources.cjs` 및 전체 데이터 감사를 실행합니다. 미확인 항목은 정확한 자산 확인 후 RUID·슬롯·아이콘·매칭 상태를 함께 갱신합니다.
@@ -458,7 +474,9 @@ WorldShop CHARGE 상품은 판매를 종료할 때 ShopProductData.csv의 enable
 
 ### 출시 무기 편집
 
-`EquipmentCatalogData.csv`의 `dropEnabled`는 일반 드롭 포함 여부(필수 true/false), `rangeBonusCells`는 미장착 기본 1칸에 더하는 정수 칸 수(빈칸은 0), `sourceItemId`는 `WeaponSourceData`의 원본 ID입니다. 출시 검·스태프 20종은 장비 Lv별 1종씩이며 기존 무기 20종은 `enabled=true`, `dropEnabled=false`로 저장 호환성을 유지합니다.
+`EquipmentCatalogData.csv`의 `dropEnabled`는 일반 드롭 포함 여부(필수 true/false), `rangeBonusCells`는 미장착 기본 1칸에 더하는 정수 칸 수(빈칸은 0), `sourceItemId`는 `WeaponSourceData`의 원본 ID입니다. 출시 검·스태프·활 30종은 각 무기군에서 장비 Lv별 1종씩이며 기존 무기 20종은 `enabled=true`, `dropEnabled=false`로 저장 호환성을 유지합니다.
+
+2026-10-01 사거리 기준은 검 1칸·창 2칸·활 3칸·스태프 4칸입니다. `rangeBonusCells`는 각각 0·1·2·3입니다. 기존 호환 무기도 해당 종류에 같은 보너스를 사용하며, `EquipmentCatalogLogic:ProjectCurrentItem`이 보유 장비를 최신 카탈로그로 투영하므로 저장 데이터를 다시 발급할 필요가 없습니다. 스태프는 장비 등급과 관계없이 동일하며, 추후 출시할 창도 2칸을 사용합니다.
 
 공격력은 검의 `damageType=physical`이면 AD, 스태프의 `damageType=magic`이면 AP입니다. `attackIntervalSec`는 초 단위이고 `rangeBonusCells`는 육각 칸 수입니다. 선정은 원본 요구 Lv90 이하로 제한합니다. 장비 Lv·점수·이름·외형을 수정하면 `EquipmentData`, `EquipmentVisualData`, 로케일과 `master/equipment.json`도 일치시켜야 합니다. `weapon_launch_regression.cjs`로 풀·확률·수치·점수 동기화를 검증합니다.
 
@@ -681,3 +699,19 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 고유 단계의 서버 권위는 서버 전용 PromotionProgressionData다. 공개 스킬 표의 클라이언트 조회를 위해 서버 전용 표를 공개로 바꾸지 않는다. 투어용 ui.ops.tour.* 문구는 LocaleOperationsData가 소유한다. ContentLocaleKeys는 모든 로케일 표의 실제 키 합집합이며 LocalizedUIBindingData는 실제 UI UUID에 연결한다.
 
 master/events.json의 pool_tail_event_ids는 기존 이벤트 풀 마지막 순서를 보존하는 저작 입력이다. 마스터 manifest에는 boss_skills·monster_skill_balance_v2 참조와 monster_skill_animations·skill_icons 생성 입력도 등록한다. Archive 자료와 런타임 CSV를 임의로 서로 덮어쓰지 않는다.
+
+### 탐험·전투 테마 색상 (2026-09-29)
+
+`ManualThemeColorData.csv`는 9행(DEFAULT/숲·LAVA·SNOW·RUINS·CANYON 및 LOTUS·DAMIEN·LUCID·WILL)이다. `matchPriority`는 작은 정수가 우선하며 중복을 허용하지 않는다. 차원 보스 행은 맵 접미사보다 먼저 일치하도록 음수 우선순위를 사용한다. `map`은 지도/전투 상세 패널, `badge`는 지도 이름 배지, `scene`은 활동/이벤트 장면과 전투 조명의 색이다. 전투 상세 패널은 어두운 글자를 위해 map 색을 흰색에 16% 혼합한다. 차원 보스 ID는 호환용이며 등급별 실제 배역은 스우/데미안/루시드/윌이다. 서버 능력치나 전투 RNG에는 영향을 주지 않는다.
+
+2026-10-01 탐험 음악 전환: 캐릭터 선택과 MANUAL/AUTO 로딩 중에는 EXPLORATION을 유지한다. 로딩창 종료 시 현재 화면 음악을 다시 결정하며, 탐험 지도와 활동 장면은 던전의 THEME_FOREST/SNOW/LAVA/RUINS/CANYON을 사용한다. 같은 테마의 지도·활동 전환은 음악을 재시작하지 않는다. 기존 위험 노드(NODE_DANGER)·전투·결과 음악 전환은 유지한다.
+
+## 장신구 아이콘 및 방어구 상세 (2026-10-01)
+
+장신구 17종의 표시명과 이미지는 메이플노트 클래식 귀고리와 동일 이름의 MSW 공식 `earaccessory`로 교체했습니다. `EquipmentCatalogData.sourceItemId`·`displayName`, `LocaleCharacterData`, `EquipmentVisualData`를 함께 맞춥니다. 이름 변경 전후와 원본 URL·RUID는 `Docs/Assets/AccessorySources.json`이 추적합니다. 안정 ID·레벨·수치·고정 효과는 부록13 §2.3/§2.4와 같고, 이전 문단의 구명칭은 당시 이력입니다.
+
+`ExpeditionMaintenanceRosterPolicyLogic.NonWeaponStatLines`가 창고와 장비 선택창의 방어구·장신구 상세를 공통 생성합니다. 무기용 AD/AP·사거리·공격 간격 대신 실제 방어·저항·능력치·탐험 효과를 표시하며, 적용 테마·파티 상한·중첩 규칙도 표시합니다. 기존 보유 장비도 `ProjectCurrentItem`이 현재 기본 효과만 투영하여 오래된 무기 필드가 합산되지 않게 하며 각인·잠금·귀속·장착 정보는 보존합니다.
+
+### ??? ?? ??
+
+EquipmentVisualData? 82? ??? EquipmentCatalogData.level? ??? equipmentLevel? ???. ?? ? 10?? ? ??? ?? ?? ???. ProjectCurrentItem? ?? ???? ?? ????? ???? ? ??? ???? ????. ?? ???? ???????? ??? ????.

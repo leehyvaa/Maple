@@ -88,6 +88,24 @@ script UIInteractionFeedbackLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void Unwire(Entity entity)
+		-- Release the shared button subscriptions when the dynamic input observer unbinds it.
+		if entity == nil then return end
+		local key = tostring(entity.Id)
+		for index = #(self.Handlers or {}), 1, -1 do
+			local entry = self.Handlers[index]
+			if entry.entity == entity then
+				if isvalid(entity) then
+					entity:DisconnectEvent(ButtonPressedEvent, entry.pressed)
+					entity:DisconnectEvent(ButtonClickEvent, entry.clicked)
+				end
+				table.remove(self.Handlers, index)
+			end
+		end
+		if self.Wired ~= nil then self.Wired[key] = nil end
+	end
+
+	@ExecSpace("ClientOnly")
 	method boolean HasWord(string name, string word)
 		-- Matches a PascalCase word so "Back" hits BackButton but not Background or Feedback.
 		local from = 1

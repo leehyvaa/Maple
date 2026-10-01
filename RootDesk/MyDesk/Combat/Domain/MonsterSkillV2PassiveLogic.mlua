@@ -209,6 +209,7 @@ script MonsterSkillV2PassiveLogic extends Logic
 			end
 			local counter=(_CombatStatusLogic:Bucket(target,"ARM") or {}).HIT_COUNTER
 			if counter ~= nil and tick<counter.expireTick and (counter.stacks or 0)>=counter.maxStacks then
+				_CombatInspectionProjectionLogic:Proc(cues,tick,target,source,counter.id,counter.stacks)
 				_CombatSkillEffectStateLogic:EndStatus(target,counter,cues,tick,"CONSUMED")
 				_CombatStatusLogic:Remove(target,"ARM","HIT_COUNTER",cues,tick,"CONSUMED",false)
 				local ctx=self:Context(target,units,cues,tick,rng,counter.id)
@@ -490,6 +491,7 @@ script MonsterSkillV2PassiveLogic extends Logic
 		if not (tick>=(state.stackReady or 0)) then return end
 		state.stackReady=tick+combat:Ticks(p.stackInterval) state.stacks=math.min(p.count,(state.stacks or 0)+1)
 		if state.stacks>=p.count and tick>=state.ready then
+			_CombatInspectionProjectionLogic:Proc(ctx.cues,tick,target,target,state.id,state.stacks)
 			state.stacks=0 state.ready=tick+combat:Ticks(p.interval)
 			combat:Heal(ctx,target,math.min((target.maxHp-target.hp)*p.missingHpBp/10000,target.maxHp*p.capHpBp/10000))
 		end
@@ -508,7 +510,7 @@ script MonsterSkillV2PassiveLogic extends Logic
 		state.ready=tick+combat:Ticks(p.interval)
 		local stack=(source.v2Stacks or {})[state.id]
 		local count=stack ~= nil and tick<stack.expireTick and math.min(p.count,stack.count+1) or 1
-		source.v2Stacks[state.id]={count=count,expireTick=tick+combat:Ticks(p.sec)}
+		source.v2Stacks[state.id]={count=count,expireTick=tick+combat:Ticks(p.sec),sourceId=event.target.id,cap=p.count}
 		combat:Stat(ctx,source,"attackSpeed",p.bp*count,p.sec,"")
 	end
 
@@ -544,7 +546,9 @@ script MonsterSkillV2PassiveLogic extends Logic
 		local stack=target.v2Stacks[state.id]
 		if stack == nil or tick>=stack.expireTick then stack={count=0} target.v2Stacks[state.id]=stack end
 		stack.count=math.min(p.count,stack.count+1) stack.expireTick=tick+combat:Ticks(p.sec)
+		stack.sourceId,stack.cap=source.id,p.count
 		if stack.count>=p.count and _CombatSkillEffectStateLogic:Lock(target,state.id,tick,p.interval) then
+			_CombatInspectionProjectionLogic:Proc(ctx.cues,tick,source,target,state.id,stack.count)
 			stack.count=0
 			for _,enemy in ipairs(combat:Targets(source,target,units,p.targets,p.radius,false,false)) do
 				combat:Damage(ctx,enemy,p.damageBp,{}) combat:Control(ctx,enemy,"STUN",p.controlSec)
@@ -659,6 +663,7 @@ script MonsterSkillV2PassiveLogic extends Logic
 		arm.progressBp=(arm.progressBp or (arm.progress or 0)*10000)+(earned and 10000 or 0)
 		arm.progress=math.floor(arm.progressBp/10000)
 		if arm.progress>=arm.count then
+			_CombatInspectionProjectionLogic:Proc(event.cues,event.tick,event.source,event.target,arm.id,arm.progress)
 			arm.charges=0
 			for _,enemy in ipairs(event.combat:Targets(event.source,event.target,event.units,arm.targets,arm.radius or 0,false,false)) do
 				for hit=1,arm.hits or 1 do event.combat:Damage(event.ctx,enemy,arm.damageBp,{}) end

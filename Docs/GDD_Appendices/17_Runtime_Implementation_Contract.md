@@ -133,9 +133,11 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 ## 8. Client replay
 
 - 수동 몬스터·보스 조우는 아래 준비 계약을 거친다. Stage3 Ephemeral 수동은 확정 전투 결과·cue·pendingBattle/replay를 같은 Entity RAM에 원자적으로 게시하고 replay staging 실패 시 명령 전 runtime으로 복원한다. legacy 수동은 `pendingBattle` 저장 참조, legacy 자동은 진행 checkpoint/전투 이력으로 복구한다. terminal 보상 저장 실패 시 새 지급 결과를 공개하지 않는 계약은 두 형식 모두 같다.
+
+`PlayerRunStateComponent.BuildPersistenceData`는 호환 직렬화 경로에서 `run.manual.parties[*].lastCombatReplay.cues`만 복사본에서 제외한다. 승패·HP/MP·보상·RNG 결과와 준비 preview·미해결 라이벌 전투·별도 replay 원문은 보존한다. `EncodeData`는 EPHEMERAL_RUN_V1의 RAM 게시에는 이 축소를 적용하지 않아 다음 명령 이후에도 전체 cue를 보존한다. 현행 Stage3 Ephemeral 진행 본문은 Entity RAM에 남으므로 일반 명령마다 이 본문을 ActiveRun에 저장하지 않는다. 기존 196608바이트 상한은 늘리지 않는다.
 - `PlacementCombatPresenterLogic`이 56칸 보드의 아바타·몬스터, HP 바·수치, 아군 MP 바, 이동·공격·피격·사망·드롭을 표시한다. MP 숫자 텍스트는 표시하지 않는다.
 - HP 0에서는 HP 표시와 이동을 종료하고 배우는 마지막 충돌 위치에 유지한다. `DEATH`에서 기존 드롭을 한 번 시작하며 일반 몬스터는 `dieRuid`를 Onetime으로 재생한다(0.18초 유지 + 0.17초 페이드). 보스는 `SPAWN.boss`로 구분해 0.35초 유지 + 0.25초 페이드를 적용하며 사망 재생 배속은 최대 1.5배로 제한한다(최소 0.4초). 아군·라이벌 아바타는 메이플 기본 `Dead` 사망 동작을 재생한다(1초 유지 + 0.35초 페이드). 사망 시계는 네이티브 초기화 뒤 시작하며 배속·일시정지를 따른다. 동시 사망은 병렬 진행하고 `END`는 충돌 대기열과 모든 사망 연출 종료 뒤 승패 마감을 시작한다. 일반 승리 0.4초·보스 승리 0.6초·패배 1.1초 마감 후 완료 콜백을 한 번 전달하며 기존 후속 2초 대기는 더하지 않는다. 건너뛰기는 즉시 퇴장하고 화면 이탈은 진행 중인 사망을 취소한다.
-- 현재 보드 진입 시 기존 횡스크롤 배우·속도/복귀 조작을 숨긴다. 내부 재생 시간·배속 처리가 남아 있다고 숨긴 버튼을 현재 사용자 흐름으로 문서화하지 않는다.
+- 현재 보드 진입 시 기존 횡스크롤 배우·속도/복귀 조작을 숨긴다. 보드의 Inspection/ReplayControls 전용 버튼은 0.5/1/2배속을 제공하며 준비 단계부터 선택할 수 있다. CombatReplayDirectorLogic.StartReplay는 유효한 기존 속도를 유지하고, 새 클라이언트 세션에서는 기본 1배속을 사용한다. 속도는 시각 재생에만 적용하며 서버 전투 판정·보상은 바꾸지 않는다.
 - `WINDUP`에서 시작한 공격을 같은 대상의 `ATTACK`에서 중복 시작하지 않는다. MP cue는 `SkillVisualData.skill_power_strike`의 동작과 대상 부착 이펙트를 재생한다.
 - 렌더 계층은 육각 칸 → 아군·몬스터 배우 → 드롭 → HP·전투 문구다. 드롭 표시 슬롯은 재사용하며 비활성/수량 0 표시는 비운다.
 - 완료 리플레이는 `BeginWithCompletion`으로 재생한다. 종료·화면 이탈 시 드래그·타이머·이동·스킬 이펙트·드롭·완료 콜백을 정리한다. 화면 이탈은 서버 명령 취소와 같지 않다.
@@ -272,6 +274,8 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 
 `CombatGridGeometryLogic`의 56칸 육각 좌표·거리·인접 칸이 서버·보드 공통 기준이며, `PlacementCombatGridLogic`은 점유·이동·접근 경로를 소유합니다. `CELL_MOVE`는 정확히 한 칸의 확정 이동이며 클라이언트는 해당 칸 중앙으로 이동시킵니다. 칸 이동은 점유 근거이므로 연출 강등 대상에 넣지 않습니다. 기본 아군·몬스터 이동 간격은 `AI_DECISION_INTERVAL_MS`이며 감속 상태만 간격을 늘립니다. 아군의 공격 사거리는 미장착 1칸 + 장비 `rangeBonusCells`입니다. `EquipmentCatalogLogic → PlayerInventorySupportLogic → equipmentBonuses → HeadlessCombatUnitTargetLogic → rangeCells → SPAWN cue`로 전달되며, 일반 공격의 이동 중단·대상 후보·타격 판정은 같은 칸 수를 사용합니다. 보드 위 적 대상 `ApplyEffect`도 현재 시전자의 `rangeCells`를 상한으로 육각 거리를 검사합니다. 효과 자체의 대상 규칙·조건 검사는 별도로 유지합니다.
 
+`PlacementCombatGridLogic`의 56칸 육각 좌표가 서버·보드 공통 기준입니다. `CELL_MOVE`는 정확히 한 칸의 확정 이동이며 클라이언트는 해당 칸 중앙으로 이동시킵니다. 칸 이동은 점유 근거이므로 연출 강등 대상에 넣지 않습니다. 기본 아군·몬스터 이동 간격은 `AI_DECISION_INTERVAL_MS`이며 감속 상태만 간격을 늘립니다. 아군의 공격 사거리는 미장착 1칸 + 장비 `rangeBonusCells`입니다. 검 +0·창 +1·활 +2·스태프 +3(등급 공통)이며, 저장된 장비도 `EquipmentCatalogLogic:ProjectCurrentItem`을 거쳐 최신 보너스를 사용합니다. `EquipmentCatalogLogic → PlayerInventorySupportLogic → equipmentBonuses → HeadlessCombatUnitTargetLogic → rangeCells → SPAWN cue`로 전달되며, 일반 공격의 이동 중단·대상 후보·타격 판정은 같은 칸 수를 사용합니다. 보드 위 적 대상 `ApplyEffect`도 현재 시전자의 `rangeCells`를 상한으로 육각 거리를 검사합니다. 효과 자체의 대상 규칙·조건 검사는 별도로 유지합니다.
+
 셀 ID는 위에서부터 행마다 왼쪽→오른쪽으로 1~56, 행·열 인덱스는 0부터 시작한다. 홀수 행을 오른쪽으로 이동시킨 육각 보드에서 `gridQ = column - floor(row / 2)`, `gridR = row`로 거리를 계산한다. `positionMilli`는 기존 소비자 호환 필드이며 1차원 거리를 현재 전투 판정에 사용하지 않는다. 기본 아군은 19·27·35(추가 슬롯 11·43), 적 기본 목록은 22·30·38·14·46이다.
 
 양 팀 모두 사거리 밖에서는 빈칸을 BFS로 탐색해 한 칸 이동한다. 이웃 셀은 ID 순으로 방문하고, 현재 대상의 경로가 막히면 다른 살아 있는 적으로 향하는 경로를 확인한다. 가능한 빈칸이 없으면 현재 셀을 유지한다. 좌우 영역 제한은 초기 배치에만 적용한다.
@@ -309,7 +313,9 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 - `DAMAGE` cue의 `bossImpact`는 보스 비기본 스킬에만 true인 클라이언트 흔들림 선택용이다. 피해 수식과 전투 결정론을 바꾸지 않으며 일반 hit에는 흔들림을 연결하지 않는다. 보스 충격이 치명타보다 우선한다.
 - 상점 페이지 번호는 `PaginationEntity`/`UICenteredPagination`이고 페이지당 상품 슬롯은 6개다. 출정 명단·우편·보상 요약·전투 리포트·규칙 도감 목록은 `RecycleScrollView`다.
 - 수동 탐험 사건 문구는 `LocaleAdventureData`의 `ui.manual.*`가 소유한다. `AutoBattlerPresentationFixtureLogic` 역할은 `FIXTURE`다.
-- `AudioCueLogic`은 ClientOnly이고 cue 실패는 호출자 진행을 막지 않는다. BGM과 generation을 공유하지 않으며 SFX는 `MasterVolume × SFXVolume`, BGM은 `MasterVolume × BGMVolume` 버스를 사용한다. 동적 몬스터 RUID와 `UICompoundButton` 클릭음도 중앙 cue 정책을 거친다. 일회음·loop는 같은 그룹의 cooldown·점유 시간·우선순위·동시 재생 수를 공유하며, SoundService가 개별 handle을 제공하지 않는 shared RUID는 안전하게 중단할 수 없으면 새 재생을 거부한다.
+- `AudioCueLogic`은 ClientOnly이고 cue 실패는 호출자 진행을 막지 않는다. 음량은 LOADED·LOCAL_CHANGED의 loaded=true 스냅샷만 반영하며 전송용 SERVER_LOADED·저장 실패 알림은 이미 준비된 재생을 차단하지 않는다. BGM과 generation을 공유하지 않으며 SFX는 `MasterVolume × SFXVolume`, BGM은 `MasterVolume × BGMVolume` 버스를 사용한다. 동적 몬스터 RUID와 `UICompoundButton` 클릭음도 중앙 cue 정책을 거친다. 일회음·loop는 같은 그룹의 cooldown·점유 시간·우선순위·동시 재생 수를 공유하며, SoundService가 개별 handle을 제공하지 않는 shared RUID는 안전하게 중단할 수 없으면 새 재생을 거부한다.
+- 배경음악 시작·반복(2026-10-01): `BGMTrackData.startSeconds`는 최초 시작 및 반복 복귀 위치(초)다. EXPLORATION=16, NODE_DANGER=5, THEME_RUINS=10이며 나머지는 0이다. `BGMStateLogic`은 0초 곡을 SoundService.PlayBGM으로 재생하고 SetBGMVolume으로 음량을 조절한다. 오프셋 곡은 상시 활성 `CommonBackgroundUI/BGMSpeaker`의 독립 SoundComponent(Bgm=false)를 사용한다. 음량 0에서 Play를 먼저 요청하고 클립 로드·재생 시작을 확인한 뒤 SetTimePosition으로 이동하여 현재 Master×BGM×트랙 음량을 복원한다. 서비스의 사전 로드만으로 컴포넌트 준비가 끝났다고 가정하지 않으며, 로드 확인 후 Play를 다시 호출하지 않는다. 오프셋 곡은 종료 감지 후 같은 절차로 지정 지점부터 반복한다. UI 참조가 늦으면 경로로 다시 연결하고, 15초 대기 실패 후에는 다음 동일 상태 요청으로 재시도할 수 있다. 대화·관리·상점·소셜은 ApplyState에서 HOME으로 통합하여 화면 이동 중 위치와 진행 중인 페이드를 유지한다. 사운드 시연도 같은 시작 위치를 사용하며, 정지·선택 변경·세션 종료는 로딩과 반복을 취소한다.
+- 사운드 시연(2026-09-30): Maker 홈의 `사운드 시연` 버튼은 `Navigate("OPEN_SOUND_SHOWCASE")`로 연다. `SoundShowcaseCatalogLogic`은 활성 AudioCueData·MonsterVisualData·BGMTrackData를 읽어 효과음·스킬·몬스터·배경음악 목록을 만든다. 효과음은 버튼·알림(UI), 타격(COMBAT), 속성 마법(MAGIC), 회복·상태(STATUS), 보상·결과(REWARD)로, 스킬은 사용/적중/발동으로, 몬스터는 공격/피격/사망으로 다시 분류한다. 이름·키·원본 음원 이름 검색, 이전·다음, 재생·정지·반복·시연 음량을 제공하고 상세에 원본 음원명을 표시한다. 별도 SoundComponent가 효과음 하나를 재생하고 BGMStateLogic이 배경음악을 단독 소유한다. 시연 중 일반 cue와 배경음악을 중지하며 최종 출력은 기존 master/bgm/sfx 설정에 시연 음량을 곱한다. 선택·분류 변경 및 화면 이탈은 로딩 중인 소리도 취소한다. 홈 복귀는 음악을 복원하고 세션 종료는 재시작하지 않는다. 공개 플레이에서는 진입하지 않는다.
 - `ContextAdviceLogic`의 노출 횟수와 cooldown은 세션 메모리에만 존재한다. `tutorialState`, `grantGeneration`, step order와 도메인 저장을 수정하지 않는다.
 
 무기를 장착한 상대 캐릭터도 `ManualExplorationEncounterDomainLogic.BuildRivalCombatEncounter`에서 `rangeCells`와 `MAGIC → MAGICAL` 공격 타입을 보존합니다. 일반 몬스터는 별도 칸 수가 없으면 기존 1칸을 사용합니다. 실제 라이벌 조우는 BuildRivalCombatEncounter의 rivalCombatants를 통해 대원용 전투 구성 경로를 재사용한다. 적 진영·배치·M ID는 유지하고 isRivalCharacter로 고유스킬 MP·발동과 원거리 행동을 허용한다. 전체 장착 스킬·숙련도·패시브·성격 보정과 최대 HP/현재 HP를 유지하며 매복 보너스는 원래 보정에 더한다. 일반 몬스터와 해당 필드 없는 구형 조우는 기존 경로를 사용한다.
@@ -344,3 +350,19 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 변이 던전의 라이벌 강화는 `AsyncSnapshotLogic.ScaleCombatantsByPowerPercent`에서 확정된 대원 `power` 합계에 125%를 적용한다. `matchingPowerBreakdown.schemaVersion=1`은 현재 매칭 단위를 식별하며 공개 투영에서도 분리 복사한다. 구성 점수는 강화 전 로드아웃 사실로 보존하고 런 복사본의 `power`·실전 스탯·파생 전투 수치를 강화한다. 장비·패시브 적용 후 스탯을 다시 매칭 점수로 환산하거나 장착 스킬·부상을 재적용하지 않는다. 현재 매칭 사실이 없는 구형 NPC의 별도 전투력 단위 변환은 유지한다. 저장된 기존 런·결과는 재산정하지 않는다.
 
 리그 시작은 일반 던전 매칭 대신 pendingMatch 대진에 있는 고정 상대 5팀을 주입한다. AI는 해당 등급 던전 평균 목표를 첫 승인된 출전 편성에 맞춘 후 시즌 동안 유지한다. 입장 거절은 성장 로스터 사본을 폐기하여 고정 상태와 기존 상대를 보존한다. `ResolveEntryRunMatch`가 소대·던전·진행 모드·대원 순서와 수동 시작 action(`pendingMatch.clientActionId .. "-run"`)을 검증한 뒤 고정 상대를 투영한다. 불일치는 비용 차감·run/job 생성 전에 거절한다. 다이아 주력 등록 응답 `registrationOnly=true`는 UI 갱신만 수행하고 탐험을 열지 않는다. 개인 마커·공개 발행·고정 로스터 저장이 끝나야 경기 진입을 허용한다. AI compact는 기본 스탯·장비/스킬 ID 외에 frozenEquipmentBonuses·frozenPowerBreakdown을 보존한다. 시즌 소속의 개인 forceSave 성공 전에는 공개 membership을 바꾸지 않는다. 공개 인덱스 실패는 안정 키의 본문을 보존하고 재시도하며, 등록 재시도는 확정한 시즌 상대 팀을 바꾸지 않는다. 다이아 등록 대원이 삭제·은퇴하면 다음 리그 조회에서 등록 완료를 해제하고 개인 저장 후 공개 후보를 비활성화한다. 등록 intent와 조회한 expectedEntryVersion을 명시한다. MATCH 신청에서 무효 주력이 발견되면 LEAGUE_REGISTRATION_REQUIRED로 거절하고 명시적 REGISTER 신청으로 유효 3명을 재등록한다. 재등록은 진행권을 쓰거나 확정 상대를 바꾸지 않는다. 공개 전투 소대는 확정된 modifiers(몬스터 패시브 포함)·성격과 적용 여부·피해 감소·회피·상태 저항·치명타·속성·방어 보정을 복사한다. 원래 없던 선택 수치는 추가하지 않고 명시적 0은 유지하며, 전투력·스탯을 재산정하거나 개인 대원 ID를 공개하지 않는다. 기존 저장본에 없던 보정은 소급 추정하지 않고 다음 발행부터 반영한다.
+
+몬스터 기본 공격 연출(2026-09-30): `PlacementCombatEffectsPresenterLogic.MonsterPoses`는 전투 칸·서버 좌표를 바꾸지 않고 UI 표시 좌표·크기·회전만 합성한다. 근접은 축소·기울임 준비 → 표적 앞 돌진 → 충돌 확대 → 원위치·원각도 복귀 순서이고 피해 표시는 충돌 시점까지 대기한다. 원거리는 0.2초 몸 흔들기와 발사 반동을 주며 서버 PROJECTILE cue 뒤 투사체를 최소 0.25초 표시한다. 재생 속도·일시정지를 따르고 사망·건너뛰기·화면 종료·감소 모션에서 원래 변환을 복원한다.
+
+전투 즉시 결산 버그: 서버의 `placement-hex-56-monster-balance-v12`를 화면이 v11 외 구형 기록으로 오판했다. `ExpeditionCombatSessionOrchestratorLogic.BeginCombatReplay`는 v11·v12 모두 인트로와 cue를 재생하고 더 오래된 기록만 결과 화면을 표시한다. 저장 전투를 재계산하거나 보상을 다시 지급하지 않는다. `combat_intro_presentation_regression.py::ReplayVersionRegression`은 서버 생성 버전과 화면 허용 버전의 연결을 검사한다.
+
+2026-10-01 탐험 음악 전환: 캐릭터 선택과 MANUAL/AUTO 로딩 중에는 EXPLORATION을 유지한다. 로딩창 종료 시 현재 화면 음악을 다시 결정하며, 탐험 지도와 활동 장면은 던전의 THEME_FOREST/SNOW/LAVA/RUINS/CANYON을 사용한다. 같은 테마의 지도·활동 전환은 음악을 재시작하지 않는다. 기존 위험 노드(NODE_DANGER)·전투·결과 음악 전환은 유지한다.
+
+### 포기·접속 종료의 런 결과 초기화 계약 (2026-10-01)
+
+진행 중 수동 탐험의 `ABANDON_RUN`·`CANCEL_RUN`과 접속 종료는 해당 런의 `resolvedCombatInjuries`·보상·경험치·진행 결과를 폐기하고 출발 전 캐릭터 부상 상태를 유지한다. Characters에는 새 부상을 적용하지 않고 런 잠금만 해제하며, 작은 ActiveRun 헤더 정리와 같은 UoW로 처리한다. 커밋 성공 뒤 RAM을 해제하고 저장 실패 때 헤더·캐릭터·RAM을 보존해 재시도할 수 있게 한다. 재생 확인 전 pendingBattle은 포기할 수 있으며, 최종 전투도 ACK 전이면 동일하다. ACK가 끝난 FINISHED_UNCLAIMED와 CLAIMED는 초기화하지 않고 정상 정산 경로를 따른다. 기존 입장 에너지 미환불 정책은 유지한다.
+
+전투 조작·원거리 기본 공격 수정(2026-10-01): 준비 화면에서 첫 클릭/탭은 대원 선택만 하고, 이어서 원하는 왼쪽 칸을 눌러 이동한다. 선택한 대원을 다시 클릭/탭하면 스킬 창을 연다. 드래그는 원래 선택 상태를 기억해 짧은 첫 탭이 스킬 창 열기로 오인되지 않으며, 놓기·자리 교환은 기존 배치 커밋 경로를 사용한다. 활의 ARROW 기본 공격은 shoot1 Onetime과 화살 클립을, 스태프의 MAGIC 기본 공격은 마법탄을 사용한다. 각 basicAttackId의 PROJECTILE cue에서 한 번 발사하며 아바타 동작 종료 신호를 기다리지 않는다. 피해·사망은 서버 확정 및 최소 0.25초 비행 완료 뒤 반영한다.
+
+### ?? ? ?? ??
+
+?? ??? ?? ??? ???? CombatInspectionProjectionLogic? ?? ??? ?? ??? ????. BasicAttackVisual? projectile?projectileKind ? ??? ???. ?? ?? ??? ??/?? ?????? ?? ??? ???? ????, ???? ??? ?? ? EquipmentOptimizationPolicyLogic? ????. ?? ???????? ??? ?? ??? ???? ????.

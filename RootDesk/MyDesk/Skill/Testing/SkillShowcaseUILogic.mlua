@@ -395,6 +395,8 @@ script SkillShowcaseUILogic extends Logic
 			if entry ~= nil then
 				entity.TextGUIRendererComponent.Text = (index == self.Selected and "▶ " or "") .. entry.displayName
 					.. "  · " .. string.format(self:S("tier_stage"), tostring(entry.tier or 1)) .. " / " .. self:FamilyLabel(entry.family)
+				local icon = entity:GetChildByName("Icon")
+				if isvalid(icon) then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(_CombatInspectionPresenterLogic:Visual(entry.sourceSkillKey).iconRuid) end
 				if entry.monster then entity.TextGUIRendererComponent.Text=(index == self.Selected and "▶ " or "")..entry.displayName.." · "..entry.monsterName end
 				entity.SpriteGUIRendererComponent.Color = index == self.Selected and Color(0.2, 0.42, 0.48, 1) or Color(0.12, 0.19, 0.28, 1)
 			end
@@ -420,7 +422,10 @@ script SkillShowcaseUILogic extends Logic
 			if visual.casterRuid~="" then table.insert(self.Clips,{relativePath="effect",animationRuid=visual.casterRuid}) end
 			if visual.hitRuid~="" then table.insert(self.Clips,{relativePath="hit/0",animationRuid=visual.hitRuid}) end
 		end
+		_SkillShowcaseFeedbackLogic:Prepare(entry)
 		self:Label("/SkillName", entry.displayName)
+		local icon = self:Find("/SkillIcon/Icon")
+		if isvalid(icon) then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(_CombatInspectionPresenterLogic:Visual(entry.sourceSkillKey).iconRuid) end
 		local resource = #self.Clips == 0 and self:S("resource_none")
 			or string.format(self:S("resource_count"), tostring(#self.Clips))
 		self:Label("/Status", self:S("combat_connected") .. "  |  " .. resource)
@@ -468,10 +473,11 @@ script SkillShowcaseUILogic extends Logic
 		-- Use the battle's shared motion/effect pipeline at the chosen board positions.
 		if not self.IsOpen or self.Selected == 0 or self.Actor == nil or self.Target == nil then return end
 		self._T.boardDrag = nil
-		self:StopPlayback()
+		self:ReleasePlayback()
 		self:RenderPlacement()
 		self.Elapsed = 0
 		local entry = self.Filtered[self.Selected]
+		_SkillShowcaseFeedbackLogic:Prepare(entry)
 		local visual = entry.monster and _MonsterSkillCatalogLogic:GetPresentation(entry.sourceSkillKey)
 			or _UniqueSkillEvolutionCatalogLogic:GetPresentation(entry.sourceSkillKey,1)
 		local clip = self.Clips[self.ClipIndex]
@@ -487,15 +493,7 @@ script SkillShowcaseUILogic extends Logic
 		self.Actor.motionVisual = visual
 		log("DE-SHOWCASE CAST casterCell=" .. tostring(self.CasterCell) .. " targetCell=" .. tostring(self.TargetCell)
 			.. " key=" .. entry.sourceSkillKey)
-		if visual.sourceKind == "PASSIVE" then
-			local preview = self:PassivePreview(entry)
-			local target = preview.selfTarget and self.Actor or self.Target
-			self._T.passive = true
-			local played = _PlacementCombatEffectsPresenterLogic:PlayPassiveEffect(self.Actor,target,visual,entry.sourceSkillKey,preview.eventKind)
-			self:Label("/Playback", played and string.format(self:S("passive_played"), preview.label) or self:S("passive_failed"))
-			log("DE-SHOWCASE PASSIVE key="..entry.sourceSkillKey.." trigger="..preview.eventKind.." played="..tostring(played))
-			return
-		end
+		self._T.passive = visual.sourceKind == "PASSIVE"
 		self.Actor.skillEffectConnections = {}
 		for _, effect in ipairs({self.Actor.chargeEffect, self.Actor.skillEffect}) do
 			local entity = effect
@@ -516,14 +514,16 @@ script SkillShowcaseUILogic extends Logic
 		if entry.evolution then
 			local rule = _UniqueSkillEvolutionCatalogLogic:Get(entry.sourceSkillKey,1)
 			if rule.family == "bulwark" or rule.family == "flurry" then
-				return {eventKind="PASSIVE_START",selfTarget=true,label=self:S("trigger_battle_start")}
+				return {eventKind="MONSTER_PROC",selfTarget=true,label=self:S("trigger_battle_start")}
 			end
 			return {eventKind="HIT",selfTarget=false,label=self:S("trigger_basic_hit_extra")}
 		end
 		local rule = _MonsterSkillCatalogLogic:Get(entry.sourceSkillKey)
 		local mode = rule.parameters.passive
-		if mode == "START_GUARD" or mode == "START_PHYSICAL" then return {eventKind="MONSTER_PROC",selfTarget=true,label=self:S("trigger_battle_start")} end
-		if mode == "LOW_HEAL" or mode == "LOW_HEAL_SHIELD" or mode == "LOW_GUARD" or mode == "LOW_SLOW_RESIST" then
+		if mode == "V2" then mode = (rule.parameters.v2 or {}).passive end
+		if mode == "FROST_STACK" or mode == "HIT_SLOW" then return {eventKind="MONSTER_PROC",selfTarget=false,label=self:S("trigger_basic_hit")} end
+		if mode == "START_GUARD" or mode == "START_PHYSICAL" or mode == "START_SHIELD" or mode == "FIRST_PHYSICAL" then return {eventKind="MONSTER_PROC",selfTarget=true,label=self:S("trigger_battle_start")} end
+		if mode == "LOW_HEAL" or mode == "LOW_HEAL_SHIELD" or mode == "LOW_GUARD" or mode == "LOW_SLOW_RESIST" or mode == "LAST_STAND" then
 			return {eventKind="MONSTER_PROC",selfTarget=true,label=self:S("trigger_hp_threshold")}
 		end
 		if mode == "STORE" or mode == "CHASE" then return {eventKind="MONSTER_PROC",selfTarget=false,label=self:S("trigger_basic_hit")} end
@@ -534,16 +534,31 @@ script SkillShowcaseUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void StartReadyMotion()
+		-- Start both active and passive previews after their two sound clips are loaded.
+		local target = _SkillShowcaseFeedbackLogic.Profile.selfTarget and self.Actor or self.Target
+		if self._T.passive then
+			self._T.pending = false
+			self.Elapsed = 0
+			local entry = self.Filtered[self.Selected]
+			local preview = self:PassivePreview(entry)
+			local played = _PlacementCombatEffectsPresenterLogic:PlayPassiveEffect(self.Actor,target,self.Actor.motionVisual,entry.sourceSkillKey,preview.eventKind)
+			if played then _SkillShowcaseFeedbackLogic:Launch(self.Actor) end
+			self:Label("/Playback", played and string.format(self:S("passive_played"),preview.label) or self:S("passive_failed"))
+			log("DE-SHOWCASE PASSIVE key=" .. entry.sourceSkillKey .. " played=" .. tostring(played))
+			return
+		end
 		local body = self.Actor.entity.AvatarGUIRendererComponent:GetBodyEntity()
 		if not isvalid(body) then return end
 		self._T.pending = false
+		self.Elapsed = 0
 		self.Actor.motionBody = body
 		self.Actor.motionConnection = body:ConnectEvent(ActionStateChangedEvent, function(event)
 			if not self.IsOpen then return end
 			if event.PlayType == SpriteAnimClipPlayType.Onetime and not self._T.started then
 				self._T.started = true
-				_PlacementCombatEffectsPresenterLogic:PlaySkillEffectClips(self.Actor, self.Target, self.Actor.motionVisual)
-					self:Label("/Playback", self:S("playing_safe"))
+				_PlacementCombatEffectsPresenterLogic:PlaySkillEffectClips(self.Actor, target, self.Actor.motionVisual)
+				_SkillShowcaseFeedbackLogic:Launch(self.Actor)
+				self:Label("/Playback", self:S("playing_safe"))
 				log("DE-SHOWCASE PLAY native=true key=" .. self.Filtered[self.Selected].sourceSkillKey .. " clip=" .. tostring(self.ClipIndex))
 			end
 		end)
@@ -555,7 +570,15 @@ script SkillShowcaseUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void StopPlayback()
-		-- Cancel callbacks and effects before a placement edit, recast or screen exit.
+		-- An explicit stop or context switch cancels audio, pulses and overhead status previews.
+		self:ReleasePlayback()
+		_SkillShowcaseFeedbackLogic:Clear()
+		self:Label("/Playback", self:S("stopped"))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReleasePlayback()
+		-- Release visual callbacks without erasing unexpired status counts on a recast.
 		self._T.pending, self._T.started = false, false
 		self._T.boardDrag = nil
 		self._T.passive = false
@@ -589,12 +612,16 @@ script SkillShowcaseUILogic extends Logic
 		self.Elapsed += delta
 		_PlacementCombatEffectsPresenterLogic:UpdateSkillProjectile(self.Actor, delta)
 		_PlacementCombatEffectsPresenterLogic:UpdatePassiveEffects(self.Actor, delta)
+		_SkillShowcaseFeedbackLogic:Update(delta,self.Actor)
 		if self._T.pending or self._T.started then
 			self.MotionAge += delta
-			if self._T.pending then self:StartReadyMotion() end
-			if self.MotionAge >= 4 then self:StopPlayback() end
+			if self._T.pending then
+				if _SkillShowcaseFeedbackLogic:Ready() then self:StartReadyMotion() end
+				self.MotionAge = 0
+			end
+			if self.MotionAge >= 4 then self:ReleasePlayback() end
 		end
-		if self.CycleMode > 0 and self.Elapsed >= 5 then
+		if self.CycleMode > 0 and self.Elapsed >= 5 and not self._T.pending then
 			self.Elapsed = 0
 			if self.CycleMode == 2 then self:Select(self.Selected + 1) end
 			self:Play()

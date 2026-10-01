@@ -582,6 +582,8 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 				if isvalid(icon) then
 					icon.Enable = ruid ~= ""
 					if ruid ~= "" then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid) end
+					icon.SpriteGUIRendererComponent.PreserveSprite = PreserveSpriteType.None
+					icon.SpriteGUIRendererComponent.LocalPosition = Vector2.zero
 				end
 				local boxClass = self:ResolveSkillBoxClass(entry)
 				local sprite = button.Entity.SpriteGUIRendererComponent
@@ -653,10 +655,7 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 			body.Text = _SkillDescriptionPresenterLogic:Fill(
 				_PresentationCopyCatalogLogic:Text("ui.maintenance.skill.base_effect"), monster.description or "", "", "")
 		end
-		body.FontSize = 22
-		local height = math.max(48, body:GetPreferredHeight(body.Text, 436) + 8)
-		body.Entity.UITransformComponent.RectSize = Vector2(436, height)
-		tooltip.UITransformComponent.RectSize = Vector2(480, 180 + height)
+		_MonsterInfoTooltipPresenterLogic:Layout(tooltip)
 		_UILogic:SetSiblingIndex(tooltip.UITransformComponent, 1000000)
 		tooltip.Enable = true
 		self:PositionSkillTooltip(tooltip, _InputService:GetCursorPosition())

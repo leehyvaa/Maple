@@ -1,0 +1,119 @@
+@Logic
+script UIAudioFeedbackLogic extends Logic
+	property table Bound = {}
+	property table Pending = {}
+	property boolean Started = false
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Advance only presentation audio owned by the current visible scene.
+		if not self.Started then
+			local root = _EntityService:GetEntityByPath("/ui")
+			if not isvalid(root) then return end
+			self.Started = true
+			table.insert(self.Pending,root)
+			log("DE-AUDIO UI_BIND_READY")
+		end
+		local pending = self.Pending
+		self.Pending = {}
+		for _,entity in ipairs(pending) do self:BindTree(entity) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Listen(Entity entity, table entry, any eventType, any callback)
+		-- Own one native event subscription until its entity is released.
+		table.insert(entry.handlers,{event=eventType,subscription=entity:ConnectEvent(eventType,callback)})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BindTree(Entity entity)
+		-- Bind existing and dynamically added UI controls once per entity.
+		if not isvalid(entity) or self.Bound[entity.Id] ~= nil then return end
+		local entry = {entity=entity,handlers={},hover=false,editing=false,changed=false}
+		self.Bound[entity.Id] = entry
+		self:Listen(entity,entry,EntityAddChildrenEvent,function(event)
+			if isvalid(event.AddedChildren) then table.insert(self.Pending,event.AddedChildren) end
+		end)
+		self:Listen(entity,entry,EntityEndPlayEvent,function(event) self:Unbind(entity.Id) end)
+		if entity.ButtonComponent ~= nil then
+			-- The shell owns button press/click feedback; this adapter owns other input sounds.
+			_UIInteractionFeedbackLogic:Wire(entity)
+		end
+		if entity.UITouchReceiveComponent ~= nil or entity.ButtonComponent ~= nil or entity.SliderComponent ~= nil then
+			self:Listen(entity,entry,UITouchEnterEvent,function(event)
+				entry.hover=true
+				if entity.EnabledInHierarchy then _AudioCueLogic:Play("UI_HOVER") end
+			end)
+			self:Listen(entity,entry,UITouchExitEvent,function(event) entry.hover=false end)
+			self:Listen(entity,entry,UITouchDownEvent,function(event) entry.editing=true entry.changed=false end)
+			self:Listen(entity,entry,UITouchBeginDragEvent,function(event) _AudioCueLogic:Play("UI_CLICK_PRIMARY") end)
+			self:Listen(entity,entry,UITouchUpEvent,function(event)
+				if entity.SliderComponent ~= nil then
+					if entry.changed then _AudioCueLogic:Play("UI_CLICK_PRIMARY") end
+				elseif entity.ButtonComponent == nil then _AudioCueLogic:Play("UI_CLICK_PRIMARY") end
+				entry.editing=false entry.changed=false
+			end)
+		end
+		if entity.SliderComponent ~= nil then
+			self:Listen(entity,entry,SliderValueChangedEvent,function(event)
+				if entry.editing then entry.changed=true end
+			end)
+		end
+		if entity.TextInputComponent ~= nil then
+			entry.text=entity.TextInputComponent.Text
+			self:Listen(entity,entry,TextInputSubmitEvent,function(event) _AudioCueLogic:Play("UI_CLICK_PRIMARY") end)
+			self:Listen(entity,entry,TextInputEndEditEvent,function(event)
+				if event.text~=entry.text then _AudioCueLogic:Play("UI_CLICK_PRIMARY") end
+				entry.text=event.text
+			end)
+		end
+		for _,child in ipairs(entity.Children:ToTable()) do self:BindTree(child) end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("Service", "InputService")
+	handler OnMouseScroll(MouseScrollEvent event)
+		-- A wheel gesture over a scrollable hierarchy gets one quiet, rate-limited cue.
+		if event.ScrollDelta==0 then return end
+		for _,entry in pairs(self.Bound) do
+			if entry.hover and isvalid(entry.entity) and entry.entity.EnabledInHierarchy then
+				local owner=entry.entity
+				while isvalid(owner) do
+					if owner.ScrollLayoutGroupComponent~=nil or owner.RecycleScrollView~=nil then
+						_AudioCueLogic:Play("UI_HOVER") return
+					end
+					owner=owner.Parent
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ButtonCue(string name)
+		-- Choose close feedback for controls with a back or cancel purpose.
+		local key=string.upper(name or "")
+		if string.find(key,"CLOSE",1,true) or string.find(key,"CANCEL",1,true)
+			or string.find(key,"BACK",1,true) or string.find(key,"RETURN",1,true) then return "UI_BACK" end
+		return "UI_CLICK_PRIMARY"
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Unbind(string id)
+		-- Disconnect only this audio observer’s subscriptions.
+		local entry=self.Bound[id]
+		if entry==nil then return end
+		_UIInteractionFeedbackLogic:Unwire(entry.entity)
+		if isvalid(entry.entity) then
+			for _,binding in ipairs(entry.handlers) do entry.entity:DisconnectEvent(binding.event,binding.subscription) end
+		end
+		self.Bound[id]=nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Release this logic’s session audio and bounded event caches.
+		local ids={} for id,_ in pairs(self.Bound) do table.insert(ids,id) end
+		for _,id in ipairs(ids) do self:Unbind(id) end
+		self.Pending={} self.Started=false
+	end
+end

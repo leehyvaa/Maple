@@ -109,7 +109,8 @@ script CombatSkillPrimitiveLogic extends Logic
 		local previous=(_CombatStatusLogic:Bucket(target,"BONUS") or {})[key]
 		_CombatStatusLogic:ApplyBonus(target,key,{[actual]=value},ctx.tick+self:Ticks(seconds))
 		local buff=_CombatStatusLogic:Bucket(target,"BONUS")[key]
-		buff.startedTick=ctx.tick buff.originalExpireTick=buff.expireTick
+		buff.sourceId=ctx.source.id buff.skillId=ctx.id
+		 buff.startedTick=ctx.tick buff.originalExpireTick=buff.expireTick
 		buff.debuffKind=_CombatStatusSemanticsLogic:StatKind(actual,value)
 		self:Cue(ctx,"STATUS_ADD",target,{statusId=key,sourceSkillId=ctx.id,
 			polarity=buff.debuffKind ~= "" and "DEBUFF" or "BUFF",debuffKind=buff.debuffKind,expireTick=buff.expireTick})
@@ -150,7 +151,7 @@ script CombatSkillPrimitiveLogic extends Logic
 		if _MonsterSkillImpactPolicyLogic:OutsideIsolation(ctx.source,target,ctx.tick) then return end
 		local status=kind == "ROOT" and "V2_ROOT" or kind == "MANA_SEAL" and "MANA_SEAL" or "STUN"
 		_CombatStatusLogic:ApplyStatus(ctx.source,target,{statusId=status,magnitudeBp=0,
-			durationTicks=self:Ticks(seconds)},ctx.cues,ctx.tick,10000)
+			durationTicks=self:Ticks(seconds),skillId=ctx.id},ctx.cues,ctx.tick,10000)
 	end
 
 

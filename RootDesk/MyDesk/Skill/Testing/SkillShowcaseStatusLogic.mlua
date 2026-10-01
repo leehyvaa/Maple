@@ -1,0 +1,105 @@
+@Logic
+script SkillShowcaseStatusLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method void Add(table profile, string key, boolean ally, number seconds, number cap, number count, number delay)
+		-- Describe presentation-only state; no combat actor or saved data is changed.
+		table.insert(profile.effects, {key=key,ally=ally,buff=ally,seconds=math.max(0,seconds or 0),
+			cap=math.max(1,cap or 1),count=math.max(1,count or 1),delay=delay or 0})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Operations(table profile, table ops, number delay, number stackCap)
+		-- Read the same V2 operation parameters used by combat, including timed pulses.
+		for _,op in ipairs(ops or {}) do
+			local kind, sec = op.op, op.sec or 0
+			local ally = op.target == "SELF"
+			local key = kind .. ":" .. (op.field or op.kind or "")
+			if kind == "PULSE" then
+				for i=1,math.max(1,op.count or 1) do
+					self:Operations(profile,op.actions,delay+(i-1)*(op.interval or 1),op.maxStacks or 1)
+				end
+			elseif kind == "STAT" or kind == "ALLY_STAT" then
+				self:Add(profile,key,ally or kind=="ALLY_STAT",sec,stackCap,1,delay)
+				local positive = (op.bp or 0)>0
+				if op.field=="healingReductionBp" then positive=not positive end
+				profile.effects[#profile.effects].buff = positive
+			elseif kind == "STACK" then
+				self:Add(profile,key,ally,sec,op.count or 1,1,delay)
+			elseif kind == "SHIELD" or kind == "ARM" then
+				self:Add(profile,key,true,sec,1,op.charges or 1,delay)
+			elseif kind == "ARM_ALLIES" then
+				-- The second mannequin represents the recipient when the caster is excluded.
+				self:Add(profile,key,not op.excludeSelf,sec,1,op.charges or 1,delay)
+				profile.effects[#profile.effects].buff = true
+				profile.allyTarget = op.excludeSelf == true
+			elseif kind == "HEAL_ALLIES" then
+				profile.selfTarget = true
+			elseif kind == "STEAL_DEFENSE" then
+				self:Add(profile,key,true,sec,1,1,delay)
+				self:Add(profile,key,false,sec,1,1,delay)
+			elseif kind == "CONTROL" or kind == "ALL_HITS_CONTROL" or kind == "MANA_STOP"
+				or kind == "MARK" or kind == "DOT" or kind == "BOMB" or kind == "AREA"
+				or kind == "SMOKE" or kind == "ISOLATE" then
+				self:Add(profile,key,ally,sec,1,op.charges or 1,delay)
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method table Describe(table entry)
+		-- Build a bounded preview from authored skill data, independent of battle snapshots.
+		local profile = {effects={},selfTarget=false,allyTarget=false}
+		if entry.monster then
+			local rule = _MonsterSkillCatalogLogic:Get(entry.sourceSkillKey)
+			if rule == nil then return profile end
+			local p = (rule.parameters or {}).v2 or {}
+			self:Operations(profile,p.ops,0,1)
+			local mode = p.passive or ""
+			if mode ~= "" then
+				local enemy = mode=="CURSE" or mode=="FROST_STACK" or mode=="HIT_SLOW"
+				profile.selfTarget = not enemy
+				local cap = (mode=="FROST_STACK" or mode=="HIT_SLOW" or mode=="DARK_HEAL") and (p.count or 1) or 1
+				self:Add(profile,mode,not enemy,p.sec or 0,cap,1,0)
+			elseif (p.coefficientBp or 0)==0 and #profile.effects>0 then
+				profile.selfTarget = true
+				for _,effect in ipairs(profile.effects) do
+					if not effect.ally then profile.selfTarget=false end
+				end
+			end
+			return profile
+		end
+		local rule = _UniqueSkillEvolutionCatalogLogic:Get(entry.sourceSkillKey,1)
+		if rule == nil then return profile end
+		local p, family = rule.parameters or {}, rule.family
+		if family == "vitality" then
+			profile.selfTarget = true
+			if (p.regenHpBp or 0)>0 then self:Add(profile,"REGEN",true,p.regenSec,1,1,0) end
+			if (p.hpBonusBp or 0)>0 then self:Add(profile,"VITALITY",true,p.durationSec,1,1,0) end
+		elseif family == "bulwark" then
+			profile.selfTarget = true
+			self:Add(profile,"BULWARK",true,rule.activationMode=="PASSIVE" and 0 or p.durationSec,1,1,0)
+		elseif family == "flurry" then
+			profile.selfTarget = true
+			self:Add(profile,"HASTE",true,0,1,1,0)
+			if (p.comboHasteBp or 0)>0 then self:Add(profile,"COMBO",true,p.comboSec,p.comboMax,1,0) end
+		elseif family == "ignition" or family == "venom" then
+			self:Add(profile,family,false,p.durationSec,p.stackMax,1,0)
+		elseif family == "frost" then
+			self:Add(profile,"SLOW",false,p.slowSec,1,1,0)
+			if (p.coldMax or 0)>0 then self:Add(profile,"COLD",false,p.coldSec,p.coldMax,1,0) end
+		elseif family == "lightning" then
+			if (p.chargeMax or 0)>0 then self:Add(profile,"CHARGE",false,p.chargeSec,p.chargeMax,1,0) end
+		elseif family == "shadow" then
+			profile.selfTarget = true
+			self:Add(profile,"STEALTH",true,p.durationSec,1,1,0)
+		elseif family == "gravity" then
+			if (p.slowBp or 0)>0 then self:Add(profile,"GRAVITY",false,p.durationSec,1,1,0) end
+			if (p.pressureBp or 0)>0 then self:Add(profile,"PRESSURE",false,p.durationSec,p.pressureMax,1,0) end
+		elseif family == "resonance" then
+			-- Echo hits the enemy while the caster owns its action-charge counter.
+			if (p.chargeMax or 0)>0 then self:Add(profile,"RESONANCE",true,0,p.chargeMax,1,0) end
+		end
+		return profile
+	end
+end

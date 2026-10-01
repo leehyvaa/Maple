@@ -312,6 +312,7 @@ script CombatStatusLogic extends Logic
 				startedTick=tick,originalExpireTick=tick+duration,
 				tickInterval = effect.tickInterval or 0, nextTick = tick + (effect.tickInterval or duration),
 				amount = effect.amount or 0, magnitudeBp = magnitudeBp, sourceId = source.id,
+				skillId = effect.skillId or (source.resolvingSkill or {}).id,
 				eventSource = existing ~= nil and existing.eventSource == true })
 		elseif existing ~= nil then
 			existing.expireTick = math.max(existing.expireTick or tick, tick + duration)
@@ -347,7 +348,7 @@ script CombatStatusLogic extends Logic
 			id = effect.kind, expireTick = tick + duration, tickInterval = 0, nextTick = tick + duration,
 			amount = 0, magnitudeBp = effect.valueBp or 0, valueBp = effect.valueBp or 0,
 			physicalBp = effect.physicalBp or effect.valueBp or 0,
-			magicBp = effect.magicBp or effect.valueBp or 0, sourceId = source.id })
+			magicBp = effect.magicBp or effect.valueBp or 0, sourceId = source.id, skillId = effect.skillId })
 		_HeadlessCombatResultLogic:PushCue(cues,
 			{ type = "STATUS_ADD",
 			tick = tick,

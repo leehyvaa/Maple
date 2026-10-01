@@ -305,11 +305,15 @@ script ExpeditionPresentationUILogic extends Logic
 	method void SelectPlacementUnit(integer unitIndex)
 		if not _PlacementCombatDragLogic:CanInteract() or _PlacementCombatDragLogic.Drag ~= nil then return end
 		if unitIndex < 1 or unitIndex > 3 then return end
+		local alreadySelected = self.SelectedPlacementUnit == unitIndex
 		self.SelectedPlacementUnit = unitIndex
 		self:PlayClick()
 		self:RefreshPlacementBoard()
 		log("DE-PLACEMENT UNIT_SELECTED unit=" .. tostring(unitIndex))
-		_UIScreenStateLogic:Navigate("OPEN_CHARACTER_SKILLS", _HttpService:JSONEncode({ unitIndex = unitIndex }))
+		-- First tap selects a movable unit; a second tap on that unit opens its skills.
+		if alreadySelected then
+			_UIScreenStateLogic:Navigate("OPEN_CHARACTER_SKILLS", _HttpService:JSONEncode({ unitIndex = unitIndex }))
+		end
 	end
 
 	@ExecSpace("ClientOnly")

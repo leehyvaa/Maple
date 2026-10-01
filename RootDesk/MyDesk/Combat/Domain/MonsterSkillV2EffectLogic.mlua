@@ -98,9 +98,11 @@ script MonsterSkillV2EffectLogic extends Logic
 		if stack == nil or ctx.tick>=stack.expireTick then stack={count=0} target.v2Stacks[ctx.id]=stack end
 		stack.count=math.min(op.count,stack.count+1)
 		stack.expireTick=ctx.tick+_CombatSkillPrimitiveLogic:Ticks(op.sec)
+		stack.sourceId,stack.cap=ctx.source.id,op.count
 		if op.kind == "DEFENSE" then
 			_CombatSkillPrimitiveLogic:Stat(ctx,target,"physicalReductionBp",op.bp*stack.count,op.sec,"")
 		elseif stack.count>=op.count and (op.interval == nil or self:Lock(target,ctx.id..":STACK",ctx.tick,op.interval)) then
+			_CombatInspectionProjectionLogic:Proc(ctx.cues,ctx.tick,ctx.source,target,ctx.id,stack.count)
 			stack.count=0
 			if op.kind == "DECAY" then
 				_CombatSkillPrimitiveLogic:Heal(ctx,ctx.source,ctx.source.maxHp*op.healHpBp/10000)
@@ -417,6 +419,8 @@ script MonsterSkillV2EffectLogic extends Logic
 			local stolen=math.max(0,(target.v2Base[field] or 0)*op.bp/10000)
 			local key=ctx.id..":STEAL:"..field..":"..target.id
 			_CombatManaStateLogic:ApplyTimedBonus(target,key,{[field]=-stolen},ctx.tick+combat:Ticks(op.sec))
+			target.uniqueTimedBonuses[key].sourceId=ctx.source.id
+			target.uniqueTimedBonuses[key].skillId=ctx.id
 			local prefix=ctx.id..":STEAL:"..field..":"
 			local selfKey=prefix..target.id
 			local accumulated=0
@@ -427,6 +431,8 @@ script MonsterSkillV2EffectLogic extends Logic
 			end
 			local amount=math.max(0,math.min((ctx.source.v2Base[field] or 0)*op.capBp/10000-accumulated,stolen))
 			_CombatManaStateLogic:ApplyTimedBonus(ctx.source,selfKey,{[field]=amount},ctx.tick+combat:Ticks(op.sec))
+			ctx.source.uniqueTimedBonuses[selfKey].sourceId=ctx.source.id
+			ctx.source.uniqueTimedBonuses[selfKey].skillId=ctx.id
 		end
 	end
 

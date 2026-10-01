@@ -325,7 +325,11 @@ script PlacementCombatPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Stop()
+		_GameAudioPresentationLogic:EndCombat()
+		-- Theme ownership follows the combat stage lifetime.
+		_DungeonThemePresentationLogic:Reset()
 		-- Clear emphasis before an actor is reused by another replay.
+		_CombatInspectionPresenterLogic:Stop()
 		_PlacementCombatDragLogic:Reset()
 		self:EndIntro()
 		_UIPresentationWidgetMotionLogic:Cancel(self:Find("/GridSurface"))
@@ -384,11 +388,14 @@ script PlacementCombatPresenterLogic extends Logic
 		if ctx == nil then return end
 		self:Stop()
 		self.Active = true
+		_CombatInspectionPresenterLogic:Begin(replay)
 		self.CompletionCallback = onCompleted
 		self.DefeatPresentation = replay.defeatPresentation
 		self.PartyCount, self.MonsterCount = 0, 0
 		ctx.SetReplayComplete(false)
 		self:PrepareBoardGraphics()
+		_DungeonThemePresentationLogic:ApplyCombat(replay)
+		_GameAudioPresentationLogic:BeginCombat(replay)
 		self:PrepareDrops(replay)
 		local selector = self:Find("/UnitSelector")
 		if isvalid(selector) then selector.Enable = false end
@@ -445,11 +452,11 @@ script PlacementCombatPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void PrepareDrops(table replay)
-		-- Resolve once before the intro; no catalog scan or blocking asset load at a monster's death.
+		-- Resolve melee, magic and arrow assets through the shared two-argument visual contract before the intro.
 		local catalog = _GrowthItemCatalogLogic:GetSnapshot()
 		local preload, seen = {}, {}
-		for _, projectile in ipairs({false, true}) do
-			local visual = _PlacementCombatEffectsPresenterLogic:BasicAttackVisual(projectile)
+		for _, kind in ipairs({"MELEE", "MAGIC", "ARROW"}) do
+			local visual = _PlacementCombatEffectsPresenterLogic:BasicAttackVisual(kind ~= "MELEE", kind)
 			table.insert(preload, visual.projectileRuid)
 			table.insert(preload, visual.hitRuid)
 		end
@@ -540,7 +547,7 @@ script PlacementCombatPresenterLogic extends Logic
 		if record.deathPosition ~= nil then
 			position = record.deathPosition
 		elseif isvalid(record.entity) and self.Moves ~= nil and self.Moves[record.entity.Id] ~= nil then
-			position = record.entity.UITransformComponent.anchoredPosition
+			position = _PlacementCombatEffectsPresenterLogic:MonsterBasePosition(record.entity)
 		end
 		if record.hp <= 0 and isvalid(record.entity) then
 			record.deathPosition = position
@@ -560,14 +567,37 @@ script PlacementCombatPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void WriteActorPosition(Entity actor, Entity hpText, Entity cueText, Vector2 position)
 		-- Move the actor and its labels as one visual unit in UI coordinates.
-		-- A hit nudge rides on top of the written rest position; the labels stay on the rest position.
+		local base = position
+		if isvalid(actor) then position = _PlacementCombatEffectsPresenterLogic:ApplyMonsterPose(actor, base) end
 		local nudge = isvalid(actor) and self.Nudges ~= nil and self.Nudges[actor.Id] or nil
 		if nudge ~= nil then
-			nudge.base = position
+			nudge.base = base
 			actor.UITransformComponent.anchoredPosition = position + nudge.offset
 		elseif isvalid(actor) then actor.UITransformComponent.anchoredPosition = position end
-		if isvalid(hpText) then hpText.UITransformComponent.anchoredPosition = Vector2(position.x, position.y - 28) end
-		if isvalid(cueText) then cueText.UITransformComponent.anchoredPosition = Vector2(position.x, position.y + 100) end
+		local head,center = 74,0
+		if isvalid(actor) then
+			local transform = actor.UITransformComponent
+			local size,pivot,scale = transform.RectSize,transform.Pivot,transform.UIScale
+			if size ~= nil and pivot ~= nil and scale ~= nil then
+				-- The fitted battle avatar occupies the lower two thirds of its UI canvas.
+				-- Keep the empty animation/weapon margin out of the overhead anchor.
+				local height = size.y
+				if actor.AvatarGUIRendererComponent ~= nil then height = height * 2 / 3 end
+				head = math.max(-size.y*pivot.y*scale.y,(height-size.y*pivot.y)*scale.y)
+				center = size.x*(.5-pivot.x)*scale.x
+			end
+		end
+		if isvalid(hpText) then
+			hpText.UITransformComponent.anchoredPosition = Vector2(position.x, position.y - 28)
+			local strip = hpText:GetChildByName("InspectionStrip")
+			if isvalid(strip) then
+				-- Four-pixel clearance above the visible actor, compensating the HP offset.
+				strip.UITransformComponent.anchoredPosition = Vector2(center,head+28+4)
+			end
+		end
+		if isvalid(cueText) then
+			cueText.UITransformComponent.anchoredPosition = Vector2(position.x+center,position.y+head+64)
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -602,7 +632,7 @@ script PlacementCombatPresenterLogic extends Logic
 				nudge.offset = Vector2(0, 0)
 				self.Nudges[key] = nil
 			end
-			if not moving then nudge.entity.UITransformComponent.anchoredPosition = nudge.base + nudge.offset end
+			if not moving then nudge.entity.UITransformComponent.anchoredPosition = _PlacementCombatEffectsPresenterLogic:ApplyMonsterPose(nudge.entity, nudge.base) + nudge.offset end
 		end
 	end
 
@@ -614,7 +644,8 @@ script PlacementCombatPresenterLogic extends Logic
 		local previous = self.Moves[actor.Id]
 		if previous ~= nil and previous.cell == cell then return end
 		local point = _CombatGridGeometryLogic:Cell(cell)
-		local start = actor.UITransformComponent.anchoredPosition
+		local nudge = self.Nudges ~= nil and self.Nudges[actor.Id] or nil
+		local start = nudge ~= nil and nudge.base or _PlacementCombatEffectsPresenterLogic:MonsterBasePosition(actor)
 		if start.x == point.x and start.y == point.y then
 			self.Moves[actor.Id] = nil
 			return
@@ -630,6 +661,7 @@ script PlacementCombatPresenterLogic extends Logic
 		-- Frame-delta interpolation stays smooth and respects replay pause/speed changes.
 		if self.Active then
 			local rate = _CombatReplayDirectorLogic.IsPaused and 0 or math.max(0.01, _CombatReplayDirectorLogic.Speed)
+			_CombatInspectionPresenterLogic:Update(delta * rate, rate)
 			if self.OutroStarted then
 				if self.OutroArmed and not self.OutroFinished and rate > 0 then
 					self.OutroRemaining = math.max(0, self.OutroRemaining - delta * math.min(rate, 1.5))
@@ -703,6 +735,9 @@ script PlacementCombatPresenterLogic extends Logic
 				end
 				log("DE-PLACEMENT MOVE_END actor=" .. move.entity.Name .. " cell=" .. tostring(move.cell))
 			end
+		end
+		if self.Active then
+			_PlacementCombatEffectsPresenterLogic:UpdateMonsterPoses(_CombatReplayDirectorLogic.IsPaused and 0 or delta * math.max(0.01, _CombatReplayDirectorLogic.Speed))
 		end
 	end
 
@@ -799,6 +834,7 @@ script PlacementCombatPresenterLogic extends Logic
 		end
 		self:Render(record)
 		log("DE-PLACEMENT SPAWN id=" .. cue.unitId .. " cell=" .. tostring(record.cell) .. " hp=" .. tostring(record.hp))
+		_CombatInspectionPresenterLogic:Spawn(cue, record)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -807,6 +843,8 @@ script PlacementCombatPresenterLogic extends Logic
 		if not self.Active then return end
 		local kind = string.upper(cue.type or "")
 		if not self.ApplyingImpact and _PlacementCombatEffectsPresenterLogic:QueueImpact(sessionKey, cue) then return end
+		_GameAudioPresentationLogic:OnCue(cue,self.Units)
+		if kind == "INSPECTION" or kind == "STACK_PROC" then _CombatInspectionPresenterLogic:Apply(cue) return end
 		if kind == "SPAWN" then self:Spawn(sessionKey, cue) if cue.boss == true then _PartyStatusHudSinkLogic:PresentBossSpawn(cue) end return end
 		if kind == "OBSTACLE_ADD" then self:SpawnObstacle(cue) return end
 		if kind == "SKILL_AREA" then _PlacementCombatEffectsPresenterLogic:ShowSkillArea(cue) return end
@@ -830,7 +868,7 @@ script PlacementCombatPresenterLogic extends Logic
 			record.moving = true
 			self:MoveActor(record.entity, record.hpText, record.cueText, record.cell, true)
 			if record.authoritativePosition ~= nil then
-				local start=record.entity.UITransformComponent.anchoredPosition
+				local start=_PlacementCombatEffectsPresenterLogic:MonsterBasePosition(record.entity)
 				self.Moves[record.entity.Id]={entity=record.entity,hpText=record.hpText,cueText=record.cueText,
 					start=start,target=record.authoritativePosition,cell=record.cell,elapsed=0,replay=true}
 			end
@@ -902,6 +940,7 @@ script PlacementCombatPresenterLogic extends Logic
 		elseif kind == "END" then
 			self:BeginOutro(cue)
 		end
+		_CombatInspectionPresenterLogic:Apply(cue)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -976,7 +1015,7 @@ script PlacementCombatPresenterLogic extends Logic
 		self.OutroArmed = true
 		log("DE-OUTRO BEGIN winner=" .. tostring(cue.winner) .. " boss=" .. tostring(boss) .. " detail=" .. detail)
 		if cue.suppressAudio == true then self:FinishOutro() return end
-		_AudioCueLogic:Play(won and "UI_REWARD_FANFARE" or "UI_NOTICE_BANNER")
+		_AudioCueLogic:Play(won and "UI_REWARD_FANFARE" or "DEFEAT")
 	end
 
 	@ExecSpace("ClientOnly")

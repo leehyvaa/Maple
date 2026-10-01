@@ -28,6 +28,7 @@ script UIPresentationFeatureCatalogLogic extends Logic
 	end
 
 	method table BuildBGMTracks()
+		-- Validates per-track entry/loop offsets alongside the existing playback policy.
 		local dataSet = _DataService:GetTable("BGMTrackData")
 		if dataSet == nil then return nil end
 		local tracksByState = {}
@@ -38,14 +39,16 @@ script UIPresentationFeatureCatalogLogic extends Logic
 			local ruid = dataSet:GetCell(row, "ruid") or ""
 			local weight = math.floor(tonumber(dataSet:GetCell(row, "weight")) or 0)
 			local volume = tonumber(dataSet:GetCell(row, "volume")) or 0
+			local startSeconds = tonumber(dataSet:GetCell(row, "startSeconds"))
 			local enabled = dataSet:GetCell(row, "enabled") == "true"
 			if trackId == "" or stateKey == "" or seen[trackId] or string.len(ruid) ~= 32
-				or weight < 1 or volume <= 0 or volume > 1 then return nil end
+				or weight < 1 or volume <= 0 or volume > 1
+				or startSeconds == nil or startSeconds ~= startSeconds or startSeconds < 0 or startSeconds == math.huge then return nil end
 			seen[trackId] = true
 			if enabled then
 				tracksByState[stateKey] = tracksByState[stateKey] or {}
 				table.insert(tracksByState[stateKey], {
-					trackId = trackId, ruid = ruid, weight = weight, volume = volume
+					trackId = trackId, ruid = ruid, weight = weight, volume = volume, startSeconds = startSeconds
 				})
 			end
 		end

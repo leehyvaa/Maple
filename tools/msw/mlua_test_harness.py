@@ -344,6 +344,13 @@ def create_harness():
     -- Operational storage is a port for unrelated use-case fixtures. Live-release tests
     -- replace it with the authored flag implementation and failing storage responses.
     _OperationalFlagLogic = { IsFeatureEnabled = function() return true end }
+    -- Audio is an output port for non-audio fixtures; audio integration tests load the authored classes.
+    _AudioCueLogic = {Play=function() return false end, PlayDynamic=function() return false end,
+        PlayDynamicScaled=function() return false end}
+    _GameAudioPresentationLogic = setmetatable({}, {__index=function(_,key)
+        if key == 'ResolveMusic' then return function(_,base) return base end end
+        return function() end
+    end})
     local sequence = 0
     _UtilLogic = { NewGuid = function() sequence = sequence + 1; return 'server-guid-' .. sequence end }
     _PersistenceDomainRegistryLogic = { ResourcesKey = 'Resources', PendingJobsKey = 'PendingJobs', CharactersKey = 'Characters', InventoryKey = 'Inventory' }
@@ -400,7 +407,7 @@ def create_harness():
     load_class('SupportPolicyCatalogLogic')
     lua.execute('assert(_SupportPolicyCatalogLogic:EnsureLoaded())')
     load_class('MutationCatalogLogic')
-    load_class('CombatSpatialCatalogLogic', {'LoadSpatialRules', 'BuildDeploymentRules', 'GetDeploymentRules'})
+    load_class('CombatSpatialCatalogLogic')
     lua.globals().authoredCombatDeployment = lua.eval('_CombatSpatialCatalogLogic:GetDeploymentRules()')
     for name in ['DungeonExperienceLogic', 'OperationalRequestApplicationLogic', 'DiagnosticLogLogic', 'CoreSchemaLogic', 'RequestPayloadCodecLogic', 'MutationDifficultyPolicyLogic',
                  'MutationSchedulePolicyLogic', 'UtcSchedulePolicyLogic', 'SkillMasteryProgressPolicyLogic', 'GameRequestBridgeSupportLogic',
@@ -416,6 +423,15 @@ def create_harness():
         load_class(path.stem)
     load_class('PaidCrystalLedgerLogic', {'IsCount', 'NewLedger', 'ValidateReceipt', 'AddReceipt', 'CheckReceipt'})
     # Shared combat hooks are production methods, including when an older focused fixture has no v2 state.
+    with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/PresentationAssetData.csv').open(encoding='utf-8-sig', newline='') as stream:
+        presentation_ruids = {row['assetKey']: row['ruid'] for row in csv.DictReader(stream)}
+    lua.globals()._PresentationAssetCatalogLogic = lua.table_from({
+        'GetRuid': lambda _, key: presentation_ruids.get(key, '')})
+    load_class('FixedPointMathLogic')
+    load_class('HeadlessCombatResultLogic')
+    load_class('CombatInspectionProjectionLogic')
+    load_class('CombatInspectionPresenterLogic')
+    load_class('DungeonThemePresentationLogic')
     for name in ['UniqueSkillStatusAdapterLogic', 'UniqueSkillActionEffectLogic', 'UniqueSkillTimelineEffectLogic', 'CombatStatusSemanticsLogic', 'CombatStatusLogic', 'MonsterSkillV2CombatLogic', 'MonsterSkillV2EffectLogic',
                  'MonsterSkillV2SpatialLogic', 'MonsterSkillV2PassiveLogic']:
         load_class(name)

@@ -382,7 +382,7 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         self.assertIsNone(header["strategyPlan"])
         self.assertTrue(pending.PublishEphemeralAutoRuntime(pending, "auto:1", prepared["token"]))
 
-        app = self.h.load_class("LiveAutoExplorationApplicationLogic", {"Execute"})
+        app = self.h.load_class("LiveAutoExplorationApplicationLogic", {"Execute", "GetTuning"})
         self.lua.globals().stage3_pending = pending
         self.lua.execute(r'''
         stage3_auto_uow_calls = 0
@@ -541,7 +541,7 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         prepared = pending.PrepareEphemeralAutoRuntime(pending, job, session, frozen)
         self.assertTrue(pending.PublishEphemeralAutoRuntime(pending, job["jobId"], prepared["token"]))
 
-        app = self.h.load_class("LiveAutoExplorationApplicationLogic", {"Execute"})
+        app = self.h.load_class("LiveAutoExplorationApplicationLogic", {"Execute", "GetTuning"})
         self.lua.globals().stage3_pending_terminal = pending
         self.lua.execute(r'''
         _RequestPayloadCodecLogic = {ValidateExplorationCommand=function() return {ok=true} end}
@@ -561,7 +561,7 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
             stage3_pending_terminal:GetEphemeralAutoRuntime('auto:terminal-response').job)}}
         stage3_pending_terminal.CreateWorkingCopy=function() return stage3_pending_terminal_data end
         stage3_pending_terminal.GetAutoJobFromData=function(self, data, squadId) return data.jobs.AUTO end
-        stage3_run_projection = {GetData=function() return {state='NONE',run={runId=''}} end}
+        stage3_run_projection = {GetData=function() return {state='NONE',run={runId=''}} end, BuildClientRun=function(self, run) return run end}
         stage3_owner_terminal={PlayerComponent={ProfileCode='profile'}}
         function stage3_owner_terminal:GetComponent(name)
             if name=='script.PendingJobComponent' then return stage3_pending_terminal end
@@ -606,7 +606,7 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         prepared = pending.PrepareEphemeralAutoRuntime(pending, job, session,
                                                        self.lua.table_from({"schemaVersion": 1}, recursive=True))
         self.assertTrue(pending.PublishEphemeralAutoRuntime(pending, "auto:fail", prepared["token"]))
-        app = self.h.load_class("LiveAutoExplorationApplicationLogic", {"Execute"})
+        app = self.h.load_class("LiveAutoExplorationApplicationLogic", {"Execute", "GetTuning"})
         self.lua.globals().stage3_pending_fail = pending
         self.lua.execute(r'''
         _RequestPayloadCodecLogic={ValidateExplorationCommand=function() return {ok=true} end}
@@ -929,6 +929,8 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         _LeagueApplicationSupportLogic = {PreserveClaimedRunBeforeDispatch = function() return {ok = true} end}
         _PersistenceDomainRegistryLogic = {
             PendingJobsKey = 'PendingJobs', ActiveRunKey = 'ActiveRun', CharactersKey = 'Characters',
+            InventoryKey = 'Inventory', ResourcesKey = 'Resources', LeagueKey = 'League', PlayerCoreKey = 'PlayerCore',
+            QuestProgressKey = 'QuestProgress', AchievementProgressKey = 'AchievementProgress', GameplayFactOutboxKey = 'GameplayFactOutbox',
             GetDescriptor = function(_, k)
                 if k == 'PendingJobs' then return {componentType = 'script.PendingJobComponent'} end
                 if k == 'ActiveRun' then return {componentType = 'script.PlayerRunStateComponent'} end
@@ -1093,6 +1095,8 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
 
         _PersistenceDomainRegistryLogic = {
             PendingJobsKey = 'PendingJobs', ActiveRunKey = 'ActiveRun', CharactersKey = 'Characters',
+            InventoryKey = 'Inventory', ResourcesKey = 'Resources', LeagueKey = 'League', PlayerCoreKey = 'PlayerCore',
+            QuestProgressKey = 'QuestProgress', AchievementProgressKey = 'AchievementProgress', GameplayFactOutboxKey = 'GameplayFactOutbox',
             GetStorageKeys = function() return {'PendingJobs', 'ActiveRun', 'Characters'} end,
             GetDescriptor = function(_, k)
                 return {maxBytes = 50000, warnBytes = 30000,
@@ -1377,6 +1381,8 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         end
         _PersistenceDomainRegistryLogic = {
             PendingJobsKey = 'PendingJobs', ActiveRunKey = 'ActiveRun', CharactersKey = 'Characters',
+            InventoryKey = 'Inventory', ResourcesKey = 'Resources', LeagueKey = 'League', PlayerCoreKey = 'PlayerCore',
+            QuestProgressKey = 'QuestProgress', AchievementProgressKey = 'AchievementProgress', GameplayFactOutboxKey = 'GameplayFactOutbox',
             GetDescriptor = function(_, k)
                 if k == 'PendingJobs' then return {componentType = 'script.PendingJobComponent'} end
                 if k == 'ActiveRun' then return {componentType = 'script.PlayerRunStateComponent'} end

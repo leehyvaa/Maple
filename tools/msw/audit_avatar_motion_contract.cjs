@@ -47,7 +47,9 @@ function fail(message) {
 function playBasicContractOk(body) {
   return body != null
     && /PlayBodyActionState\s*\(\s*avatarEntity\s*,[\s\S]*MapleAvatarBodyActionState\.Attack/.test(body)
-    && !/PlayCustomAction|ActionStateChangedEvent|attackMotionProfile|attackOrdinal|swingO|swingT|stabO|stabT|shoot1/.test(body);
+    && /projectileKind\s*===?\s*"ARROW"/.test(body)
+    && /PlayCustomAction\s*\(\s*avatarEntity\s*,\s*"shoot1"\s*,\s*"shoot1"\s*,\s*SpriteAnimClipPlayType\.Onetime/.test(body)
+    && !/ActionStateChangedEvent|attackMotionProfile|attackOrdinal|swingO|swingT|stabO|stabT/.test(body);
 }
 
 function auditMotionPresenter() {
@@ -78,11 +80,11 @@ function auditMotionPresenter() {
   if (/BodyActionStateChangeEvent/.test(playCustom) || /ResolveAvatarRoot/.test(playCustom)) {
     fail("PlayCustomAction must not send body-state events to root");
   }
-  const playBasic = methodBody(stripped, "PlayBasicAttack");
+  const playBasic = methodBody(text, "PlayBasicAttack");
   if (!playBasic) {
     fail("PlayBasicAttack missing");
   } else if (!playBasicContractOk(playBasic)) {
-    fail("PlayBasicAttack must delegate to MapleAvatarBodyActionState.Attack without a manual weapon profile");
+    fail("PlayBasicAttack must use shoot1 for ARROW and native Attack for other weapons");
   } else if (playBasicContractOk(playBasic.replace("MapleAvatarBodyActionState.Attack", "MapleAvatarBodyActionState.Alert"))) {
     fail("audit mutation sentinel failed: native Attack state bypass");
   }
@@ -196,8 +198,8 @@ function auditEquipmentData() {
       weaponRuids.add(row.avatarItemRuid);
     }
   }
-  if (weaponCount !== 40) {
-    fail(`expected 20 launch and 20 compatibility weapons, found ${weaponCount}`);
+  if (weaponCount !== 50) {
+    fail(`expected 30 launch and 20 compatibility weapons, found ${weaponCount}`);
   }
   return { weaponCount };
 }

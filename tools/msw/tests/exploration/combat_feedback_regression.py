@@ -34,6 +34,7 @@ class FeedbackRegression(unittest.TestCase):
             end
             f=fill(); bar={GetChildByName=function() return f end}
             r={hp=100,maxHp=100,hpText={GetChildByName=function() return bar end}}
+            _PresentationCopyCatalogLogic={Text=function(_,key) return key=="ui.combat.placement.start_button_pending" and "시작 중..." or key end}
             p=_PlacementCombatPresenterLogic
             b={ButtonComponent={},TextGUIRendererComponent={}}
             function p:Find() return b end

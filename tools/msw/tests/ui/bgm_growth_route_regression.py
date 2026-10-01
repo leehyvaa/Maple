@@ -30,6 +30,7 @@ class BGMGrowthRouteRegression(unittest.TestCase):
             music:ApplyNavigation('OPEN_LEVEL_UP_SUMMARY', 'SKILL_CHOICE')
             assert(music.PendingState == 'RESULT' and #applied == 0)
             music.SettingsReady = true
+            music.Ready = true
             music:ApplyNavigation('OPEN_LEVEL_UP_SUMMARY', 'SKILL_CHOICE')
             assert(#applied == 1 and applied[1] == 'RESULT')
             assert(music:ResolveState('NOT_A_ROUTE', 'NOT_A_SCREEN') == '')

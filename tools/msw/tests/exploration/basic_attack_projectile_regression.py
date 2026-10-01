@@ -13,8 +13,13 @@ class BasicProjectileRegression(unittest.TestCase):
         self.h = create_harness()
         self.h.load_class('PlacementCombatPresenterLogic', {'BuildPresenterContext'})
         self.h.load_class('PlacementCombatEffectsPresenterLogic', {'GetContext',
-            'QueueImpact', 'DrainImpacts', 'UpdateImpacts', 'CompleteBasicFlight'})
+            'QueueImpact', 'DrainImpacts', 'UpdateImpacts', 'CompleteBasicFlight', 'ResetMonsterPose'})
         self.lua = self.h.lua
+        import csv
+        assets_path = Path(__file__).resolve().parents[4] / 'RootDesk/MyDesk/Data/Catalogs/PresentationAssetData.csv'
+        with assets_path.open(encoding='utf-8-sig', newline='') as stream:
+            assets = {row['assetKey']: row['ruid'] for row in csv.DictReader(stream)}
+        self.lua.globals()._PresentationAssetCatalogLogic = self.lua.table_from({'GetRuid': lambda _, key: assets.get(key, '')})
         self.lua.execute('''
             p=_PlacementCombatEffectsPresenterLogic
             p.ImpactJobs={}; p.ImpactQueues={}; p.ImpactEffects={}
@@ -136,10 +141,16 @@ class BasicMotionReleaseRegression(unittest.TestCase):
         self.h.load_class('PlacementCombatEffectsPresenterLogic', {'GetContext',
             'BeginBasicImpact', 'StartBasicFlight', 'ReleaseBasicMotion', 'BasicAttackVisual',
             'RequestMotion', 'UpdateMotion', 'ObserveMotion', 'CompleteBasicFlight',
-            'QueueImpact', 'DrainImpacts', 'UpdateImpacts'})
+            'QueueImpact', 'DrainImpacts', 'UpdateImpacts', 'ResetMonsterPose'})
         self.lua = self.h.lua
+        import csv
+        assets_path = Path(__file__).resolve().parents[4] / 'RootDesk/MyDesk/Data/Catalogs/PresentationAssetData.csv'
+        with assets_path.open(encoding='utf-8-sig', newline='') as stream:
+            assets = {row['assetKey']: row['ruid'] for row in csv.DictReader(stream)}
+        self.lua.globals()._PresentationAssetCatalogLogic = self.lua.table_from({'GetRuid': lambda _, key: assets.get(key, '')})
         self.lua.execute('''
             local vector={}
+            function Vector3(x,y,z) return {x=x,y=y,z=z} end
             function Vector2(x,y) return setmetatable({x=x,y=y},vector) end
             vector.__add=function(a,b) return Vector2(a.x+b.x,a.y+b.y) end
             vector.__sub=function(a,b) return Vector2(a.x-b.x,a.y-b.y) end
@@ -149,7 +160,8 @@ class BasicMotionReleaseRegression(unittest.TestCase):
             _EntityService={Destroy=function(self,e) e.destroyed=true end}
             _PlacementCombatGridLogic={Cell=function() return {x=200,y=0} end}
             body={ConnectEvent=function(self,event,fn) self.callback=fn; return fn end}
-            _AvatarMotionPresenterLogic={PlayBasicAttack=function()
+            _AvatarMotionPresenterLogic={PlayBasicAttack=function(self,actor,kind)
+                lastProjectileKind=kind
                 body.callback({PlayType='once'})
             end}
             p=_PlacementCombatEffectsPresenterLogic; p.ImpactJobs={}; p.ImpactQueues={}; p.ImpactEffects={}
@@ -179,67 +191,66 @@ class BasicMotionReleaseRegression(unittest.TestCase):
             end
         ''')
 
-    def test_early_server_result_waits_for_native_end_then_full_flight(self):
+    def test_launch_does_not_wait_for_missing_native_end(self):
         self.lua.execute('''
             j=windup('x'); launch('x')
+            assert(j.started and launches==1 and source.motionKind=='ATTACK')
             p:CompleteBasicFlight({basicAttackId='x'})
-            p:UpdateImpacts(.6,1)
-            assert(j.confirmed and not j.started and not j.ready and j.elapsed==0 and launches==0)
-            body.callback({PlayType='loop'})
-            assert(source.motionFinished and j.started and j.elapsed==0 and launches==1)
-            p:UpdateMotion('s',source,.01)
-            assert(launches==1)
             p:UpdateImpacts(.24,1); assert(not j.ready)
             p:UpdateImpacts(.01,1); assert(j.ready)
+            body.callback({PlayType='loop'}); assert(launches==1)
         ''')
 
-    def test_late_launch_and_duplicate_native_end_emit_only_once(self):
+    def test_native_end_before_launch_and_duplicate_cues_emit_once(self):
         self.lua.execute('''
             j=windup('x'); body.callback({PlayType='loop'})
-            assert(j.motionReleased and not j.started and launches==0)
+            assert(not j.started and launches==0)
             launch('x'); launch('x'); body.callback({PlayType='loop'})
             assert(j.started and launches==1)
         ''')
 
-    def test_queued_attack_keeps_its_own_native_release(self):
-        self.lua.execute('''
-            first=windup('one'); launch('one')
-            second=windup('two'); launch('two')
-            p:UpdateImpacts(1,1)
-            assert(not first.started and not second.started)
-            body.callback({PlayType='loop'}); p:UpdateMotion('s',source,.01)
-            assert(first.started and not second.started and source.motionImpact==second)
-            body.callback({PlayType='loop'})
-            assert(second.started and launches==2)
-        ''')
-
-    def test_pause_and_missing_end_watchdog_release_without_stranding(self):
-        self.lua.execute('''
-            j=windup('x'); launch('x')
-            _CombatReplayDirectorLogic.IsPaused=true
-            body.callback({PlayType='loop'}); p:UpdateImpacts(0,0)
-            assert(j.motionReleased and not j.started)
-            _CombatReplayDirectorLogic.IsPaused=false
-            p:UpdateImpacts(.02,1); p:UpdateMotion('s',source,.02)
-            assert(j.started and launches==1)
-            k=windup('noend'); launch('noend')
-            p:UpdateMotion('s',source,3)
-            assert(k.started and launches==2)
-        ''')
-
-    def test_replaced_motion_dead_source_and_skip_do_not_duplicate(self):
+    def test_three_overlapping_attacks_each_launch_despite_one_motion_slot(self):
         self.lua.execute('''
             first=windup('one'); launch('one')
             second=windup('two'); launch('two')
             third=windup('three'); launch('three')
-            assert(second.started and not first.started and not third.started)
-            source.dead=true; p:UpdateImpacts(.01,1)
-            assert(first.started and third.started and launches==3)
-            source.dead=false; source.motionKind=nil; source.pendingMotion=nil
-            skipped=windup('skip'); launch('skip')
+            assert(first.started and second.started and third.started and launches==3)
+            body.callback({PlayType='loop'}); p:UpdateMotion('s',source,.01)
+            assert(launches==3)
+        ''')
+
+    def test_pause_holds_launch_and_resume_starts_once(self):
+        self.lua.execute('''
+            j=windup('x'); _CombatReplayDirectorLogic.IsPaused=true; launch('x')
+            body.callback({PlayType='loop'}); p:UpdateImpacts(0,0)
+            assert(not j.started and launches==0)
+            _CombatReplayDirectorLogic.IsPaused=false
+            p:UpdateImpacts(.02,1); p:UpdateMotion('s',source,.02)
+            assert(j.started and launches==1)
+        ''')
+
+    def test_skip_cancels_reserved_shot_and_late_launch_cannot_respawn(self):
+        self.lua.execute('''
+            skipped=windup('skip')
             p:QueueImpact({}, {type='END',suppressAudio=true})
-            body.callback({PlayType='loop'})
-            assert(skipped.ready and launches==3)
+            launch('skip'); body.callback({PlayType='loop'})
+            assert(skipped.ready and launches==0)
+        ''')
+
+    def test_bow_and_staff_use_distinct_projectiles(self):
+        self.lua.execute('''
+            local bow=p:BasicAttackVisual(true,'ARROW')
+            local staff=p:BasicAttackVisual(true,'MAGIC')
+            assert(bow.arrow and not staff.arrow and bow.projectileRuid~=staff.projectileRuid)
+            p:BeginBasicImpact({type='WINDUP',basicAttackId='legacy',basicProjectile=true,
+                skillId='BASIC_ATTACK',sourceId='s',targetId='a'})
+            assert(p.ImpactJobs.legacy.visual.arrow)
+            p:BeginBasicImpact({type='WINDUP',basicAttackId='bow',basicProjectile=true,
+                projectileKind='ARROW',sourceId='s',targetId='a'})
+            local job=p.ImpactJobs.bow
+            p:RequestMotion('s',source,'ATTACK','a','',job)
+            assert(lastProjectileKind=='ARROW')
+            launch('bow'); assert(job.started and job.effect.UITransformComponent.UIRotation~=nil)
         ''')
 
 
@@ -248,11 +259,12 @@ class BasicServerMetadataRegression(unittest.TestCase):
         h = create_harness()
         h.load_class('HeadlessCombatEffectLogic', {'ApplyDamageKindEffect'})
         h.load_class('HeadlessCombatHitPipelineLogic')
+        h.load_class('HeadlessCombatDamageResolutionLogic', {'ApplyDerivedDamage', 'ResolveDamageKindModifiers'})
         h.lua.execute('''
             local p=_HeadlessCombatEffectLogic
-            _HeadlessCombatDamageResolutionLogic={ResolveDamageKindModifiers=function() return {hit=false} end}
+            _CombatDamageCalculationLogic={ResolveDamageKindModifiers=function() return {hit=false} end}
             _MonsterSkillV2PassiveLogic={ModifyEffect=function(self,source,effect) return effect end,Miss=function() end}
-            _HeadlessCombatResultLogic={PushCue=function(s,c,q) table.insert(c,q) end}
+            _HeadlessCombatResultLogic={PushCue=function(s,c,q) table.insert(c,q) end, NextRandom=_HeadlessCombatResultLogic.NextRandom}
             local cues={}
             p:ApplyDamageKindEffect({id='s'},{id='t'},
                 {basicAttackId='x'}, {},{},cues,10,{},10000)
@@ -267,7 +279,7 @@ class BasicServerMetadataRegression(unittest.TestCase):
         h.load_class('HeadlessCombatEffectLogic', {'ApplyProjectileKindEffects', 'LandProjectiles'})
         h.lua.execute('''
             _CombatRuntimeCatalogLogic={GetInteger=function(s,k) return 64 end}
-            _CombatSpatialCatalogLogic={GetInteger=function(s,k) return 1000 end}
+            _CombatSpatialCatalogLogic={GetInteger=function(s,k) return 1000 end, GetDeploymentRules=function() return authoredCombatDeployment end}
             _PlacementCombatGridLogic={Distance=function(s,a,b) return 3 end}
             _MonsterSkillCombatLogic={AfterAction=function() end}
             _CombatColliderLogic={
@@ -278,7 +290,7 @@ class BasicServerMetadataRegression(unittest.TestCase):
                     assert(skill.effect.basicAttackId==p.impact.basicAttackId)
                     return {targets={u[2]},interval={minX=0,maxX=3}}
                 end}
-            _HeadlessCombatResultLogic={PushCue=function(s,c,q) table.insert(c,q) end}
+            _HeadlessCombatResultLogic={PushCue=function(s,c,q) table.insert(c,q) end, NextRandom=_HeadlessCombatResultLogic.NextRandom}
             _HeadlessCombatUnitTargetLogic={GetUnitById=function(s,u,id) return u[1] end}
             local effectLogic=_HeadlessCombatEffectLogic
             applied={}

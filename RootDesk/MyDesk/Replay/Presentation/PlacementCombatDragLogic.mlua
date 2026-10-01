@@ -133,6 +133,7 @@ script PlacementCombatDragLogic extends Logic
 		transform.anchoredPosition = origin
 		local point = self:LocalPoint(screenPoint)
 		self.Drag = {index = index, touchId = touchId, actor = actor, origin = cell,
+			previousSelection = facade.GetSelectedPlacementUnit(),
 			press = point, ground = origin, offset = Vector2(origin.x - point.x, origin.y - point.y),
 			scale = transform.UIScale, order = _UILogic:GetSiblingIndex(transform), moved = false, elapsed = 0}
 		facade.SetSelectedPlacementUnit( index)
@@ -209,7 +210,10 @@ script PlacementCombatDragLogic extends Logic
 			if not drag.moved then
 				self:FinishSettle(drag.index)
 				local facade = self:GetFacade()
-				if facade ~= nil then facade.SelectPlacementUnit(drag.index) end
+				if facade ~= nil then
+					facade.SetSelectedPlacementUnit(drag.previousSelection)
+					facade.SelectPlacementUnit(drag.index)
+				end
 			end
 	end
 

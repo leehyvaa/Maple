@@ -208,6 +208,8 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		end
 		_ExplorationResourceDeltaPresenterLogic:Observe(tostring(view.GetRun() ~= nil and view.GetRun().runId or "manual"), party)
 		view.GetManual().currentNodeType = header.currentNodeType
+		_GameAudioPresentationLogic:ObserveManual(view.GetManual(),view.GetRun() ~= nil and (view.GetRun().dungeonId or "") or "",
+			(isvalid(view.GetActivityRoot()) and view.GetActivityRoot().Enable) or (isvalid(view.GetEventRoot()) and view.GetEventRoot().Enable))
 		view.SetMoveTargets( header.moves)
 		_ManualExplorationMapPresenterLogic:ApplyHeader(header, view.GetTitleText(), view.GetStatusText(), view.GetHeaderStatusRoot(), view.GetHeaderSupplyText(), view.GetHeaderMobilityText(), view.GetHeaderClosureText(), view.GetHeaderPortText())
 		if isvalid(view.GetThemeBadge()) then view.GetThemeBadge().Enable = false end
@@ -653,6 +655,7 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			ore3 = view.GetOre3(), sealedChest = view.GetSealedChest(), guardian = view.GetGatherGuardian(),
 			scout = view.GetGatherScout(), mage = view.GetGatherMage() }
 		_ManualExplorationActivityPresenterLogic:ApplyGatheringSceneStart(activity, gatheringView)
+		_GameAudioPresentationLogic:SetActivity(true)
 		local startedAt = _UtilLogic.ElapsedSeconds
 		local trapShown = false
 		view.SetActivityTimerId( _TimerService:SetTimerRepeat(function()

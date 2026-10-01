@@ -97,11 +97,12 @@ script UniqueSkillStatusAdapterLogic extends Logic
 			if target.boss == true or target.controlImmune == true then return end
 			local duration=_CombatFormulaLogic:ReduceStatusDuration(_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.freezeSec),target)
 			if duration <= 0 then return end
+			_CombatInspectionProjectionLogic:Proc(ctx.cues,ctx.tick,ctx.source,target,ctx.state.rule.stageSkillId,p.coldMax)
 			state.frozenUntil=ctx.tick+duration
 			state.immuneUntil=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.immuneSec)
 			state.freezeInstanceId=_CombatStatusLogic:NewInstanceId(target,ctx.source.id,ctx.state.rule.stageSkillId)
 			_CombatStatusLogic:Put(target,"STATUS","STUN",{id="STUN",expireTick=state.frozenUntil,tickInterval=0,
-				nextTick=state.frozenUntil,amount=0,sourceId=ctx.source.id,sourceSkillId=ctx.state.rule.stageSkillId,statusInstanceId=state.freezeInstanceId})
+				nextTick=state.frozenUntil,amount=0,sourceId=ctx.source.id,sourceSkillId=ctx.state.rule.stageSkillId,skillId=ctx.state.rule.stageSkillId,statusInstanceId=state.freezeInstanceId})
 			runtime:Cue(ctx,target,"FREEZE")
 		end
 	end

@@ -55,6 +55,11 @@ script ExpeditionDispatchBackgroundSupportLogic extends Logic
 		if self.DispatchBackgroundCaptured then
 			return
 		end
+		local content = self:ResolveContentEntity()
+		if isvalid(content) and isvalid(content.SpriteGUIRendererComponent) then
+			self._T.themeOriginalType = content.SpriteGUIRendererComponent.Type
+			self._T.themeOriginalPreserve = content.SpriteGUIRendererComponent.PreserveSprite
+		end
 		self.OriginalContentImageRuid = self:GetDefaultDungeonSelectionBackgroundRuid()
 		self.DispatchBackgroundCaptured = true
 		log("DE-DISPATCH UI_CONTENT_BACKGROUND_CAPTURED source=fixed contentRuid="
@@ -67,8 +72,7 @@ script ExpeditionDispatchBackgroundSupportLogic extends Logic
 		local ruid = dungeonId ~= ""
 			and _PresentationAssetCatalogLogic:FindRuid("DUNGEON", dungeonId, "SELECT_BACKGROUND")
 			or ""
-		-- The asset catalog owns DUNGEON.<dungeonId>.SELECT_BACKGROUND; missing rows
-		-- restore the shared default and remain visible as a development warning.
+		-- The shared catalog resolves exact rows first, then theme artwork across grades.
 		if ruid == "" and dungeonId ~= "" and not Environment:IsPublishedPlay() then
 			log_warning("DE-DATA PRESENTATION_ASSET_MISSING key=DUNGEON." .. tostring(dungeonId)
 				.. ".SELECT_BACKGROUND")
@@ -81,6 +85,8 @@ script ExpeditionDispatchBackgroundSupportLogic extends Logic
 		local contentEntity = self:ResolveContentEntity()
 		if isvalid(contentEntity) and contentEntity.SpriteGUIRendererComponent ~= nil then
 			contentEntity.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid)
+			contentEntity.SpriteGUIRendererComponent.Type = ImageType.Simple
+			contentEntity.SpriteGUIRendererComponent.PreserveSprite = PreserveSpriteType.AspectOnly
 			log("DE-DISPATCH UI_CONTENT_BACKGROUND_APPLIED dungeon=" .. tostring(dungeonId) .. " ruid=" .. tostring(ruid))
 		else
 			log_warning("DE-DISPATCH UI_CONTENT_BACKGROUND_APPLY_FAILED dungeon=" .. tostring(dungeonId))
@@ -95,6 +101,10 @@ script ExpeditionDispatchBackgroundSupportLogic extends Logic
 		local defaultRuid = self:GetDefaultDungeonSelectionBackgroundRuid()
 		if isvalid(contentEntity) and contentEntity.SpriteGUIRendererComponent ~= nil then
 			contentEntity.SpriteGUIRendererComponent.ImageRUID = DataRef(defaultRuid)
+			if self._T.themeOriginalType ~= nil then
+				contentEntity.SpriteGUIRendererComponent.Type = self._T.themeOriginalType
+				contentEntity.SpriteGUIRendererComponent.PreserveSprite = self._T.themeOriginalPreserve
+			end
 			log("DE-DISPATCH UI_CONTENT_BACKGROUND_RESTORED ruid=" .. tostring(defaultRuid)
 				.. " previewActive=" .. tostring(wasPreviewActive))
 		else
