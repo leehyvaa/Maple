@@ -78,8 +78,19 @@ script ManualExplorationCommandDomainLogic extends Logic
 				return { ok = false, failure = self:Failure("CENTRAL_GATE_CLOSED", run) }
 			end
 		end
-		if command == "RESOLVE_BOSS_TICK" and (party.nodeId ~= bossNodeId or party.bossEngaged ~= true) then
-			return { ok = false, failure = self:Failure("BOSS_SESSION_REQUIRED", run) }
+		if command == "RESOLVE_BOSS_TICK" then
+			local validSession = party.nodeId == bossNodeId and party.bossEngaged == true
+			if run.rules ~= nil and run.rules.bossCombatMode == "SHARED_INCREMENTAL_V1" then
+				local encounter = _SharedBossEncounterDomainLogic:GetEncounterForParty(run, partyId)
+				local participant = encounter ~= nil and encounter.participantsByParty[partyId] or nil
+				validSession = party.bossEngaged == true and encounter ~= nil and encounter.state == "ENGAGED"
+					and encounter.nodeId == party.nodeId and participant ~= nil and participant.active == true
+					and participant.participationId == party.bossBattleParticipationId
+					and (argument == nil or argument == "" or argument == encounter.bossInstanceId)
+			end
+			if not validSession then
+				return { ok = false, failure = self:Failure("BOSS_SESSION_REQUIRED", run) }
+			end
 		end
 		if command == "MOVE_PARTY" then
 			if not _ExplorationRunQueryLogic:AreAdjacentForRun(run, party.nodeId, argument) then
@@ -268,7 +279,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 			log("DE-GDD10 CLOSE_DUNGEON_NOOP reason=EDGE_CLOSE_RETIRED turn=" .. tostring(run.turn))
 		elseif command == "RESOLVE_BOSS_TICK" then
 			if run.rules ~= nil and run.rules.bossCombatMode == "SHARED_INCREMENTAL_V1"
-				and run.clock ~= nil and run.clock.drive == true then
+				then
 				stop = "BOSS_SESSION_WAITING"
 			else
 			local advanced = _ManualExplorationRunDomainLogic:AdvanceDungeonTick(run)
@@ -361,7 +372,8 @@ script ManualExplorationCommandDomainLogic extends Logic
 			and command ~= "ENCOUNTER_CHOICE" and command ~= "OPEN_REST_PORTS" and command ~= "USE_CENTRAL_GATE"
 			and command ~= "SKIP_NODE" and command ~= "NODE_FUNCTION_CHOICE"
 			and command ~= "ABANDON_RUN" and command ~= "EMERGENCY_ESCAPE"
-			and (not (isV2Boss and command == "RESOLVE_BOSS_TICK"))
+			and (not ((isV2Boss or (run.rules ~= nil and run.rules.bossCombatMode == "SHARED_INCREMENTAL_V1"))
+				and command == "RESOLVE_BOSS_TICK"))
 		local freeMove = command == "MOVE_PARTY" and (party.freeMoveCredits or 0) > 0
 		if consumesTurn and not freeMove then
 			local prepared = _ManualExplorationRunDomainLogic:PrepareActionGauge(run, party)
@@ -437,8 +449,9 @@ script ManualExplorationCommandDomainLogic extends Logic
 		local destinationNodeId = _ManualExplorationEnvironmentDomainLogic:ResolveMoveDestination(run,
 			party,
 			requestedNodeId)
-		local nodeCapacity = destinationNodeId == bossNodeId
-			and (run.environment.bossDefeated == true
+		local sharedBossNode = _ExplorationRunQueryLogic:IsSharedBossNode(run, destinationNodeId)
+		local nodeCapacity = sharedBossNode
+			and (destinationNodeId == bossNodeId and run.environment.bossDefeated == true
 				and _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_NODE_CAPACITY_DEFEATED")
 				or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_NODE_CAPACITY_ACTIVE"))
 			or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NODE_CAPACITY_NORMAL")
@@ -451,7 +464,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 			party.lastCongestedNodeId = destinationNodeId
 			party.lastMoveRequestedNodeId = requestedNodeId
 			party.lastMoveActualNodeId = party.nodeId
-			local stop = destinationNodeId == bossNodeId and "BOSS_NODE_CONGESTED" or "NODE_CONGESTED"
+			local stop = sharedBossNode and "BOSS_NODE_CONGESTED" or "NODE_CONGESTED"
 			log("DE-MANUAL NODE_CONGESTED party=" .. party.partyId .. " target=" .. destinationNodeId
 				.. " capacity=" .. tostring(nodeCapacity))
 			return stop

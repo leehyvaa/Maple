@@ -16,7 +16,7 @@ script PendingJobMarketOutboxLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean SupportEnsureBranch(any owner)
+	method boolean SupportEnsureBranch(table owner)
 		local ownerComponent = owner
 		-- Backfills the durable market-release outbox branch on legacy pending-job payloads.
 		local data = ownerComponent:GetData()
@@ -31,7 +31,7 @@ script PendingJobMarketOutboxLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportEnqueueMarketRelease(any owner, string listingId, string clientActionId)
+	method table SupportEnqueueMarketRelease(table owner, string listingId, string clientActionId)
 		-- Enqueues a durable market listing activation after the player job aggregate commits.
 		return _DurableOutboxPortLogic:SupportReserveRow(owner, self.BranchKey, listingId, {
 			listingId = listingId,
@@ -40,13 +40,13 @@ script PendingJobMarketOutboxLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportGetMarketReleaseOutbox(any owner)
+	method table SupportGetMarketReleaseOutbox(table owner)
 		-- Returns ordered durable outbox rows without exposing the aggregate payload table.
 		return _DurableOutboxPortLogic:SupportListRows(owner, self.BranchKey, "createdAtUtcMs")
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportAckMarketRelease(any owner, string listingId, string clientActionId)
+	method table SupportAckMarketRelease(table owner, string listingId, string clientActionId)
 		-- Acknowledges a reconciled market release and removes the durable outbox row.
 		return _DurableOutboxPortLogic:SupportAckRow(owner, self.BranchKey, listingId, clientActionId)
 	end

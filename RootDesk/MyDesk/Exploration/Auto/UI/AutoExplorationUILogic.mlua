@@ -152,7 +152,7 @@ script AutoExplorationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-		method void OnBeginPlay()
+	method void OnBeginPlay()
 		-- UI-BINDING-APPLY:BEGIN
 		-- The view owns its properties; the resolver only returns UUID-backed references.
 		local bindings = _AutoExplorationUIViewBindingLogic:Resolve()
@@ -191,8 +191,8 @@ script AutoExplorationUILogic extends Logic
 			-- Initializes auto exploration ui logic and its owned runtime resources.
 		self:InitializePresentationCache()
 		self.Handlers = {}
-		_StrategyPlanSelectionLogic:EnsureSelection(self)
-		_StrategyPlanSelectionLogic:SelectStrategy(self, "BOSS")
+		self:EnsureStrategySelection()
+		_StrategyPlanSelectionLogic:SelectStrategy(self:EnsureStrategySelection(), "BOSS")
 		self:ApplyStrategyButtonCaptions()
 		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
 		self.Handlers.monsterHunt = self.MonsterHuntButton.Entity:ConnectEvent(ButtonClickEvent,
@@ -220,28 +220,28 @@ script AutoExplorationUILogic extends Logic
 		if isvalid(self.FarmToggleButton) then
 			self.Handlers.farmToggle = self.FarmToggleButton.Entity:ConnectEvent(ButtonClickEvent,
 				function()
-					_StrategyPlanSelectionLogic:ToggleAggressiveFarming(self)
+					_StrategyPlanSelectionLogic:ToggleAggressiveFarming(self:EnsureStrategySelection())
 					self:RefreshStrategySummary()
 				end)
 		end
 		if isvalid(self.HuntTokenButton) then
 			self.Handlers.huntToken = self.HuntTokenButton.Entity:ConnectEvent(ButtonClickEvent,
 				function()
-					_StrategyPlanSelectionLogic:CycleHuntToken(self)
+					_StrategyPlanSelectionLogic:CycleHuntToken(self:EnsureStrategySelection())
 					self:RefreshStrategySummary()
 				end)
 		end
 		if isvalid(self.AvoidTokenButton) then
 			self.Handlers.avoidToken = self.AvoidTokenButton.Entity:ConnectEvent(ButtonClickEvent,
 				function()
-					_StrategyPlanSelectionLogic:CycleAvoidToken(self)
+					_StrategyPlanSelectionLogic:CycleAvoidToken(self:EnsureStrategySelection())
 					self:RefreshStrategySummary()
 				end)
 		end
 		if isvalid(self.CooperateTokenButton) then
 			self.Handlers.cooperateToken = self.CooperateTokenButton.Entity:ConnectEvent(ButtonClickEvent,
 				function()
-					_StrategyPlanSelectionLogic:CycleCooperateToken(self)
+					_StrategyPlanSelectionLogic:CycleCooperateToken(self:EnsureStrategySelection())
 					self:RefreshStrategySummary()
 				end)
 		end
@@ -525,7 +525,7 @@ script AutoExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ApplyStrategyButtonCaptions()
 		-- Applies locale keys so button labels match the selected strategy meaning.
-		local selection = _StrategyPlanSelectionLogic:EnsureSelection(self)
+		local selection = self:EnsureStrategySelection()
 		self:ApplyStrategySelectionStyle(self.MonsterHuntButton, selection.strategyId == "MONSTER_HUNT")
 		self:ApplyStrategySelectionStyle(self.BalanceButton, selection.strategyId == "BALANCE")
 		self:ApplyStrategySelectionStyle(self.TreasureButton,
@@ -600,7 +600,7 @@ script AutoExplorationUILogic extends Logic
 			.. " · "
 			.. self.SelectedDungeonName
 			.. _PresentationCopyCatalogLogic:Text("ui.auto.047")
-			.. _StrategyPlanSelectionLogic:FormatSummary(self)
+			.. _StrategyPlanSelectionLogic:FormatSummary(self:EnsureStrategySelection())
 	end
 
 	@ExecSpace("ClientOnly")
@@ -650,8 +650,8 @@ script AutoExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SelectDirective(string directive)
 		-- Updates the shared strategy draft and refreshes the dispatch summary.
-		_StrategyPlanSelectionLogic:SelectStrategy(self, directive)
-		local selection = _StrategyPlanSelectionLogic:EnsureSelection(self)
+		_StrategyPlanSelectionLogic:SelectStrategy(self:EnsureStrategySelection(), directive)
+		local selection = self:EnsureStrategySelection()
 		self.SelectedDirective = selection.strategyId
 		self:RefreshStrategySummary()
 		log("DE-AUTO STRATEGY_SELECTED strategy=" .. tostring(selection.strategyId))
@@ -662,7 +662,7 @@ script AutoExplorationUILogic extends Logic
 		-- The dispatch panel has one treasure slot, so this button toggles between the two treasure
 		-- trees: TREASURE farms the ore/resource circuit, TREASURE_HUNTER goes chest-first. The button
 		-- caption follows the current selection so the active tree is always readable.
-		local selection = _StrategyPlanSelectionLogic:EnsureSelection(self)
+		local selection = self:EnsureStrategySelection()
 		local next = selection.strategyId == "TREASURE" and "TREASURE_HUNTER" or "TREASURE"
 		self:SelectDirective(next)
 		self:ApplyStrategyButtonCaptions()
@@ -698,7 +698,7 @@ script AutoExplorationUILogic extends Logic
 		log("DE-AUTO START_REQUEST_SENT action=" .. actionId
 			.. " squad=" .. tostring(self.SelectedSquadId)
 			.. " dungeon=" .. tostring(self.SelectedDungeonId))
-		local planJson = _StrategyPlanSelectionLogic:EncodePlanJson(_StrategyPlanSelectionLogic:EnsureSelection(self), self.MutationDifficulty)
+		local planJson = _StrategyPlanSelectionLogic:EncodePlanJson(self:EnsureStrategySelection(), self.MutationDifficulty)
 		_GameRequestBridgeExplorationLogic:RequestStartAutoExploration(bridge, self.SelectedSquadId,
 			self.SelectedDungeonId,
 			planJson, _SupportDiagnosticLogic:BeginRequest("StartAuto", actionId, "DUNGEON", self.SelectedDungeonId))
@@ -1144,7 +1144,7 @@ script AutoExplorationUILogic extends Logic
 			return
 		end
 		if payload.rivalTokens ~= nil then
-			_StrategyPlanSelectionLogic:SetRivalTokens(self, payload.rivalTokens)
+			_StrategyPlanSelectionLogic:SetRivalTokens(self:EnsureStrategySelection(), payload.rivalTokens)
 			self:RefreshStrategySummary()
 		end
 		if operation == "StartAuto" and self.Job ~= nil then
@@ -1240,4 +1240,11 @@ script AutoExplorationUILogic extends Logic
 		self.ReturnHomeAfterAutoAck = false
 		self.LoadingTicket = ""
 	end
+	@ExecSpace("ClientOnly")
+	method table EnsureStrategySelection()
+		-- The screen owns its draft; the shared strategy helper receives only the value table.
+		self.StrategySelection = _StrategyPlanSelectionLogic:EnsureSelection(self.StrategySelection)
+		return self.StrategySelection
+	end
+
 end

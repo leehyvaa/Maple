@@ -2,11 +2,18 @@
 script SharedBossClockSupportLogic extends Logic
 
 	property any NpcPartyStepPort = nil
+	property any ExternalBossStepPort = nil
 
 	@ExecSpace("ServerOnly")
 	method void RegisterNpcPartyStepPort(any callback)
 		-- Plugged by ExplorationDomainCompositionLogic: one NPC party AI step of the manual simulation above this clock.
 		self.NpcPartyStepPort = callback
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RegisterExternalBossStepPort(any callback)
+		-- The exploration root owns the concrete hidden and dimensional boss drivers.
+		self.ExternalBossStepPort = callback
 	end
 
 	method table RejectClientTickAuthority(table run, integer clientTicks)
@@ -103,12 +110,9 @@ script SharedBossClockSupportLogic extends Logic
 			if candidate.kind ~= "PARTY" then
 				-- A previous candidate may have started this actor's shared fight.
 				if party.active == true and party.defeated ~= true and party.encounterState ~= "ENGAGED" then
-					local stepped = nil
-					if candidate.kind == "HIDDEN" then
-						stepped = _ManualExplorationHiddenBossDomainLogic:StepHiddenBoss(run)
-					else
-						stepped = _ManualExplorationDimensionalBossDomainLogic:StepDimensionalBoss(run)
-					end
+					local stepBoss = self.ExternalBossStepPort
+					if stepBoss == nil then return { ok = false, code = "EXTERNAL_BOSS_DRIVER_UNWIRED" } end
+					local stepped = stepBoss(run, candidate.kind)
 					if stepped == nil or stepped.ok ~= true then
 						return { ok = false, code = stepped ~= nil and stepped.code or "EXTERNAL_BOSS_STEP_FAILED" }
 					end

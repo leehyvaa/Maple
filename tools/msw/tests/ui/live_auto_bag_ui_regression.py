@@ -29,8 +29,10 @@ class LiveAutoBagUIRegression(unittest.TestCase):
     def setUpClass(cls):
         cls.h = create_harness()
         cls.lua = cls.h.lua
-        # Composition wiring can otherwise cache this facade with a narrower method selection first.
-        cls.h.load_class("ManualExplorationUILogic", {"Render", "GetPlayerParty", "RefreshInventory"})
+        # Load the production context constructor before any narrower composition selection.
+        context_source = (ROOT / "RootDesk/MyDesk/Exploration/UI/ManualExplorationUILogic.mlua").read_text(encoding="utf-8-sig")
+        context_methods = set(re.findall(r"method void (Populate\w+)\(", context_source))
+        cls.h.load_class("ManualExplorationUILogic", {"Render", "GetPlayerParty", "RefreshInventory", "BuildFacadeContext"} | context_methods)
         cls.h.load_class("MasterDataValueLogic", {"CopyJsonSafe"})
         cls.h.load_class("ManualProgressionCargoSupportLogic", {"BuildOrderedBagRows", "BuildRecoveredItemKey",
             "EnsureRecoveredItems", "CreateRecoveredItems", "GetOrderedResourceIds", "GetEmergencyBagLimit"})
@@ -72,9 +74,11 @@ class LiveAutoBagUIRegression(unittest.TestCase):
             },
         )
         cls.presenter = cls.h.load_class(
-            "ManualExplorationMapGraphPresenterLogic", {"GetRegisteredView", "SupportRender"}
+            "ManualExplorationMapGraphPresenterLogic", {"GetContext", "SupportRender"}
         )
-        cls.view = cls.h.load_class("ManualExplorationUILogic", {"Render", "GetPlayerParty", "RefreshInventory"})
+        context_source = (ROOT / "RootDesk/MyDesk/Exploration/UI/ManualExplorationUILogic.mlua").read_text(encoding="utf-8-sig")
+        context_methods = set(re.findall(r"method void (Populate\w+)\(", context_source))
+        cls.view = cls.h.load_class("ManualExplorationUILogic", {"Render", "GetPlayerParty", "RefreshInventory", "BuildFacadeContext"} | context_methods)
         cls.live_ui = cls.h.load_class("LiveAutoExplorationUILogic")
         cls.h.load_class("GrowthItemCatalogLogic", {
             "ReadRow", "IsRowValid", "EnsureLoaded", "GetSnapshot", "Resolve",
@@ -339,7 +343,7 @@ class LiveAutoBagUIRegression(unittest.TestCase):
             _ManualExplorationMapGraphPresenterLogic.SupportPresentSupplyExhaustedPopup = function() end
             _ManualExplorationMapGraphPresenterLogic.SupportPresentEarthquakePopup = function() end
             _ManualExplorationMapGraphPresenterLogic.SupportPresentWorldNotificationPopup = function() end
-            _ManualExplorationMapGraphPresenterLogic.RegisteredViews = { default = view }
+            _ManualExplorationMapGraphPresenterLogic.InstalledContexts = { default = view:BuildFacadeContext() }
 
             _ManualExplorationMapViewPolicyLogic = {
                 GetPlayerParty = function(self, manual)

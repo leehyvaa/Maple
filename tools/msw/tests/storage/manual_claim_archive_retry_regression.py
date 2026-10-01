@@ -18,6 +18,7 @@ from manual_replay_identity_regression import ManualReplayIdentityRegression as 
 
 SELECTIONS = {
     "MasterDataValueLogic": {"CopyValue", "CopyJsonSafe"},
+    "GameRequestBridgeClientCompositionLogic": {"OnUpdate"},
     "ExplorationSettlementApplicationLogic": {"ClaimManual", "RecordClaimEvidence", "SaveManualReplayArchive", "ValidateManualReplayArchive", "LoadManualReplay"},
     "ExplorationRunVersionLogic": set(), "DeterministicRandomLogic": {"HashV1"},
     "DungeonExplorationRulesSupportLogic": {"BuildNodeLayoutFingerprint", "ValidateManualReplayArchive"},
@@ -32,10 +33,10 @@ SELECTIONS = {
     "PlayerRunStateClientProjectionSupportLogic": {"ProjectClientManual"},
     "ManualExplorationProjectionPolicyLogic": {"ProjectClientCombatDefeat"},
     "ExpeditionPresentationSupportLogic": {"SupportApplyExpeditionRequestEnvelope"},
-    "ExpeditionPresentationViewRegistryLogic": {"RegisterView", "GetRegisteredView"},
+    "ExpeditionPresentationViewRegistryLogic": {"Install", "GetContext"},
     "UIPresentationBridgeSupportLogic": {"Publish", "RememberSnapshot", "DecodeObject"},
     "ManualRewardSummaryHandoffLogic": {"StageFinalSettlement"},
-    "ExpeditionPresentationUILogic": {"OnResultClaim"}, "RunHistoryPresenterLogic": {"SetEntries"},
+    "ExpeditionPresentationUILogic": {"OnResultClaim", "BuildPresentationContext", "AddPresentationStateAccessors", "PopulateRegistryContext1", "PopulateRegistryContext2"}, "RunHistoryPresenterLogic": {"SetEntries"},
     "PlayerClientSnapshotProjectorLogic": {"CopyValue", "BuildRunHistoryJson"},
     "LiveAutoExplorationApplicationLogic": {"BuildRun"},
 }
@@ -143,17 +144,24 @@ _PersistenceDomainRegistryLogic.SquadsKey='Squads'
 bridge=setmetatable({Entity=owner,_T={},SecurityReady=true,ResultSequence=0,LastRequestContext='',CachedDomainStamp=''},
  {__index=_GameRequestBridgeComponent})
 components['script.GameRequestBridgeComponent']=bridge
+_UserService.LocalPlayer=owner
+Environment.IsMakerPlay=function() return false end
+_GameRequestBridgeClientCompositionLogic._T.wiredBridge=nil
+_GameRequestBridgeClientCompositionLogic:OnUpdate(0)
 view=setmetatable({SettlementShown=false,LeagueSettlementFlowOwnsResult=false,CurrentRunId='run-league',
  CurrentRunVersion=7,FormationSquadId='',SnapshotJson='{"gold":20}',uiState='',
  GetBridge=function() return bridge end,PlayClick=function() end,
  SetUiState=function(self,state,code) self.uiState=state;self.errorCode=code end,
  ApplyResourceHud=function() end}, {__index=_ExpeditionPresentationUILogic})
-_ExpeditionPresentationViewRegistryLogic.RegisteredViews={}
-_ExpeditionPresentationViewRegistryLogic:RegisterView('claim-check',view)
+_ExpeditionPresentationViewRegistryLogic.InstalledContexts={}
+_ExpeditionPresentationViewRegistryLogic:Install('claim-check',view:BuildPresentationContext())
 _PostSettlementGrowthQueueLogic={Active=false,BeginWithSnapshotWithOptions=function() growthCalls=growthCalls+1 end,
  BeginWithLoadWithOptions=function() growthCalls=growthCalls+1 end}
 _SupportDiagnosticLogic={BeginRequest=function(_,action,id) return id end}
 _ManualRewardSummaryHandoffLogic.PendingFinalSettlement=nil
+-- Operations observations are outside the archive/claim transaction under test.
+_OperatorAccountInspectionLogic={ObserveOperations=function() end,CaseObserveResponse=function(_,prior) return prior end}
+_DimensionCrystalTooltipPresenterLogic={Hide=function() end,Remember=function() end}
 _UIScreenStateLogic={Navigate=function() end}
 _UIPresentationEventBusLogic={DecodeObject=function(_,raw) return _HttpService:JSONDecode(raw) end,
  Publish=function(_,topic,op,raw)
@@ -369,6 +377,7 @@ def main():
     ClaimFixture.setUpClass()
     case = ClaimFixture()
     h, lua = case.harness, case.lua
+    h.load_class("PersistencePayloadCodecLogic")
     globals_ = lua.globals()
     actual = {}
     for name, methods in SELECTIONS.items():

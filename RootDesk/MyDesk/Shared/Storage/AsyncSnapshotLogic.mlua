@@ -82,11 +82,9 @@ script AsyncSnapshotLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean IsUsable(table snapshot, integer nowUtcMs, integer minVersion)
-		-- Returns whether the current state satisfies the usable condition.
-		return snapshot ~= nil and (snapshot.version or 0) >= minVersion
-			and (snapshot.expiresAtUtcMs or 0) > nowUtcMs and (snapshot.privateUserId or "") == ""
+		-- Delegate the shared contract to its independent owner.
+		return _SnapshotMatchingPolicyLogic:IsUsable(snapshot, nowUtcMs, minVersion)
 	end
-
 	@ExecSpace("ServerOnly")
 	method table BuildMatch(table snapshots, table npcSnapshots, integer nowUtcMs)
 		-- Preserves the Phase 12 contract while the scaled helper serves smaller maps.
@@ -294,35 +292,9 @@ script AsyncSnapshotLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildPowerBandSlots(integer rivalCount)
-		-- Scales the canonical seven-slot 4 lower / 2 similar / 1 stronger mix to smaller maps.
-		local target = math.max(_SnapshotMatchCatalogLogic:GetRuleInteger("RIVAL_COUNT_MIN"),
-			math.min(_SnapshotMatchCatalogLogic:GetRuleInteger("RIVAL_COUNT_MAX"), rivalCount))
-		local pattern = _SnapshotMatchCatalogLogic:GetBandPattern()
-		local highCount = target >= _SnapshotMatchCatalogLogic:GetRuleInteger("HIGH_SLOT_MIN_RIVALS")
-			and _SnapshotMatchCatalogLogic:GetRuleInteger("HIGH_SLOT_COUNT") or 0
-		local similarCount = 0
-		if target >= _SnapshotMatchCatalogLogic:GetRuleInteger("SIMILAR_SLOT_MIN_RIVALS") then
-			similarCount = math.max(_SnapshotMatchCatalogLogic:GetRuleInteger("SIMILAR_SLOT_MIN_COUNT"),
-				math.floor((target * _SnapshotMatchCatalogLogic:GetRuleInteger("SIMILAR_SLOT_WEIGHT")
-					+ math.floor(#pattern / 2)) / #pattern))
-		end
-		local lowCount = target - similarCount - highCount
-		local remaining = { LOW = lowCount, SIMILAR = similarCount, HIGH = highCount }
-		local slots = {}
-		while #slots < target do
-			for _, band in ipairs(pattern) do
-				if remaining[band] > 0 then
-					table.insert(slots, band)
-					remaining[band] -= 1
-					if #slots >= target then
-						break
-					end
-				end
-			end
-		end
-		return { slots = slots, counts = { LOW = lowCount, SIMILAR = similarCount, HIGH = highCount } }
+		-- Delegate the shared contract to its independent owner.
+		return _SnapshotMatchingPolicyLogic:BuildPowerBandSlots(rivalCount)
 	end
-
 	@ExecSpace("ServerOnly")
 	method integer GetBandTargetPower(integer playerPower, string band, integer bandOrdinal)
 		-- Stable targets keep generated replacements safely inside their assigned ranges.

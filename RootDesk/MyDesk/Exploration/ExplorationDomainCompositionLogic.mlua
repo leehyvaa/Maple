@@ -18,6 +18,10 @@ script ExplorationDomainCompositionLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void InstallSharedBossClockSupportLogicPorts()
 		-- The shared-boss clock drives NPC parties with the manual simulation's AI step.
+		_SharedBossClockSupportLogic:RegisterExternalBossStepPort(function(run, kind)
+			if kind == "HIDDEN" then return _ManualExplorationHiddenBossDomainLogic:StepHiddenBoss(run) end
+			return _ManualExplorationDimensionalBossDomainLogic:StepDimensionalBoss(run)
+		end)
 		_SharedBossClockSupportLogic:RegisterNpcPartyStepPort(function(run, party, playerPartyId, graphSchemaVersion,
 				runRuleVersion, runRulesVersion)
 			return _ManualExplorationSimulationDomainLogic:SupportAdvanceNpcPartyStep(run, party, playerPartyId,

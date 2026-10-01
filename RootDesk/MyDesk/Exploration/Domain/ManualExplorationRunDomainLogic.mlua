@@ -270,7 +270,7 @@ script ManualExplorationRunDomainLogic extends Logic
 				generatedRivalCount += 1
 			end
 			local startNodeId = startNodes[index]
-			local partyMobility = _DungeonExplorationRulesLogic:GetPartyMobility(snapshots, "")
+			local partyMobility = _ExplorationMobilityPolicyLogic:GetPartyMobility(snapshots, "")
 			local displayName = index == 1 and mySquadLabel
 				or (sourceKind == "GENERATED"
 					and _SystemTextCatalogLogic:Format("dungeon.generated_squad_name", { index = index - 1 })
@@ -415,7 +415,7 @@ script ManualExplorationRunDomainLogic extends Logic
 		local weeklyDefaultStartingSupply = _ExplorationRuleCatalogLogic:GetInteger("WEEKLY_DEFAULT_STARTING_SUPPLY")
 		for _, partyId in ipairs(run.partyOrder or {}) do
 			local party = run.parties[partyId]
-			party.mobility = _DungeonExplorationRulesLogic:GetPartyMobility(party.snapshots or {}, run.dungeonTheme)
+			party.mobility = _ExplorationMobilityPolicyLogic:GetPartyMobility(party.snapshots or {}, run.dungeonTheme)
 			party.maxSupply = _DungeonExplorationRulesLogic:CalculateStartingSupply(
 				party.snapshots or {}, run.dungeonTheme)
 			local equipmentStart = _DungeonExplorationRulesLogic:GetPartyExplorationModifier(

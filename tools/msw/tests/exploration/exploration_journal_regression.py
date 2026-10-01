@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from mlua_test_harness import create_harness
+from mlua_test_harness import create_harness, method_bodies
 
 ROOT = Path(__file__).resolve().parents[4]
 
@@ -228,13 +228,14 @@ def resume_harness():
         ("ManualExplorationMapGraphRequestPresenterLogic", None),
         ("ManualExplorationRequestViewPolicyLogic", None),
         ("ManualExplorationRequestPollSupportLogic", {"Install", "GetContext", "SupportPoll"}),
-        ("ManualExplorationUILogic", {"Render", "GetPlayerParty", "SetRunInteractionEnabled", "SetNodeButtonsEnabled"}),
+        ("ManualExplorationUILogic", {"Render", "GetPlayerParty", "SetRunInteractionEnabled", "SetNodeButtonsEnabled", "BuildFacadeContext"} | {name for name, _params, _body in method_bodies(next((ROOT/"RootDesk/MyDesk").rglob("ManualExplorationUILogic.mlua")).read_text(encoding="utf-8-sig")) if name.startswith("PopulateContext") or name.startswith("PopulateRegistryContext")}),
     ):
         h.load_class(name, methods)
     h.lua.execute('''
         journal,uiPaths=setupPresenter(true)
         observed={header=0,nodes=0,edges=0,inventory=0,hud=0,pending=0,loading=0,warnings={},routes={}}
         function log_warning(message) table.insert(observed.warnings,message) end
+        _LiveAutoExplorationHandoffLogic={HandleResult=function() return false end}
         _LiveAutoExplorationUILogic={JobId='',HandleResult=function() return false end,Poll=function() return false end}
         _ManualRewardSummaryHandoffLogic={Reset=function() end}
         _UIPresentationEventBusLogic={DecodeObject=function(self,json) return _HttpService:JSONDecode(json) end}
@@ -274,6 +275,10 @@ def resume_harness():
             return manual.graph.edgeOrder end
         resumeView=_ManualExplorationUILogic
         local view=resumeView
+        view.RefreshInventory=function(self)
+            observed.inventory=observed.inventory+1
+            observed.cargo=self:GetPlayerParty().recoveredResources.iron_ore
+        end
         view.Run=nil; view.Manual=nil
         view.SessionActive=true; view.RequestPhase='LOADING:INITIAL'
         view.PendingRequestId='resume-request'; view.RequestDeadline=50
@@ -302,7 +307,7 @@ def resume_harness():
         view.RenderSquadEncounter=function() end; view.RenderNodeFunctionChoice=function() end
         view.UpdateExplorationHudLayout=function() observed.layout=true end
         view.PresentPendingActivityIfNeeded=function() observed.pending=observed.pending+1 end
-        _ManualExplorationMapGraphPresenterLogic:RegisterView('default',view)
+        _ManualExplorationMapGraphPresenterLogic:Install('default',view:BuildFacadeContext())
         -- Install the explicit-closure context so the request presenter reads this resume view.
         do
             local v=view; local ctx={}

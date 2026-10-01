@@ -29,7 +29,7 @@ script SharedBossEncounterDomainLogic extends Logic
 		-- Resolves placement-grid geometry for the shared-boss placement policy, which must not name the grid.
 		-- A missing grid keeps the previous behavior of leaving judgment cells without grid coordinates.
 		if _PlacementCombatGridLogic == nil then return nil end
-		return function(cell) return _PlacementCombatGridLogic:Cell(cell) end
+		return function(cell) return _CombatGridGeometryLogic:Cell(cell) end
 	end
 
 	method boolean IsEnabled(table run)
@@ -482,7 +482,7 @@ script SharedBossEncounterDomainLogic extends Logic
 		for _, unit in ipairs(built) do
 			if _MonsterSkillCombatLogic ~= nil then _MonsterSkillCombatLogic:Initialize(unit) end
 			if _PlacementCombatManaLogic ~= nil then _PlacementCombatManaLogic:Initialize(unit) end
-			if _MonsterSkillV2CombatLogic ~= nil then _MonsterSkillV2CombatLogic:Initialize(unit) end
+			if _MonsterSkillV2CombatLogic ~= nil then _CombatSkillPrimitiveLogic:Initialize(unit) end
 		end
 		self:ApplySharedEntryHp(built, snapshots)
 		local memberIndex = 0
@@ -1018,6 +1018,33 @@ script SharedBossEncounterDomainLogic extends Logic
 			log_error("DE-BOSS ROUND_HP_COMMIT_FAILED code=" .. tostring(hpResult.code))
 			return
 		end
+		if reason == "TIME_LIMIT" and run ~= nil then
+			-- Resolve losses in stable party order so each retreat sees earlier occupied destinations.
+			local defeatKind = encounter.bossKind == "HIDDEN" and "HIDDEN_BOSS"
+				or (encounter.bossKind == "DIMENSIONAL" and "DIMENSIONAL_BOSS" or "BOSS")
+			local defeatCause = defeatKind == "BOSS" and "BOSS_FAILURE"
+				or (defeatKind == "HIDDEN_BOSS" and "HIDDEN_BOSS_FAILURE" or "DIMENSIONAL_BOSS_FAILURE")
+			for _, partyId in ipairs(run.partyOrder or {}) do
+				local info = encounter.participantsByParty[partyId]
+				local party = run.parties[partyId]
+				if info ~= nil and info.active == true and party ~= nil then
+					local key = "shared-boss-timeout:" .. tostring(encounter.bossInstanceId)
+						.. ":" .. tostring(encounter.combatSerial or 1) .. ":" .. partyId
+					local built = _ExplorationCombatDefeatDomainLogic:BuildRegularCombatDefeatPlan(
+						run, party, key, defeatKind, defeatCause, { schemaVersion = 1, applied = false })
+					if not built.ok then log_error("DE-BOSS ROUND_DEFEAT_PLAN_FAILED code=" .. tostring(built.code)) return end
+					-- Exit-forfeit may detach participants; prevent a second HP commit or nested round close.
+					info.active = false
+					local committed = _ExplorationCombatDefeatDomainLogic:CommitRegularCombatDefeatPlan(run, party, built)
+					if not committed.ok then
+						info.active = true
+						log_error("DE-BOSS ROUND_DEFEAT_COMMIT_FAILED code=" .. tostring(committed.code)) return
+					end
+					info.state = reason
+					party.bossEngaged = false
+				end
+			end
+		end
 		if encounter.runtime ~= nil then
 			local kept = {}
 			for _, unit in ipairs(encounter.runtime.units or {}) do
@@ -1380,7 +1407,14 @@ script SharedBossEncounterDomainLogic extends Logic
 				party.bossContributionBp = row.displayBp or 0
 				party.bossRewardEligible = row.eligible == true
 				party.lastBossTier = encounter.tier or encounter.bossKind
-				party.bossEngaged = false
+				-- Historical contributors keep another boss's active participation lock.
+				local activeElsewhere = false
+				for otherId, otherEncounter in pairs(run.environment.bossEncounters or {}) do
+					local otherInfo = otherEncounter.participantsByParty ~= nil and otherEncounter.participantsByParty[row.partyId] or nil
+					if otherId ~= bossInstanceId and otherEncounter.state == "ENGAGED"
+						and otherInfo ~= nil and otherInfo.active == true then activeElsewhere = true break end
+				end
+				party.bossEngaged = activeElsewhere
 				if row.eligible == true and _DungeonExperienceLogic ~= nil and _ResourceEconomyCatalogLogic ~= nil then
 					local tier = encounter.tier or encounter.bossKind
 					if tier == "MAIN" then tier = "STANDARD" end
@@ -1406,6 +1440,16 @@ script SharedBossEncounterDomainLogic extends Logic
 			local mat = _ManualProgressionCargoSupportLogic:MaterializeBossRewards(wrapper)
 			if mat ~= nil and mat.ok == false then
 				materializeFailed = true
+			end
+			-- Claim receipts and authored cargo share the existing settlement rollback boundary.
+			if not materializeFailed then
+				for _, row in ipairs(rows) do
+					local party = run.parties ~= nil and run.parties[row.partyId] or nil
+					if party ~= nil and row.eligible == true then
+						local carried = _ManualProgressionCargoSupportLogic:MaterializeCombatRewards(wrapper, party)
+						if carried ~= nil and carried.ok == false then materializeFailed = true break end
+					end
+				end
 			end
 		end
 

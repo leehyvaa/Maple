@@ -15,7 +15,7 @@ script ManualExplorationInventoryPresentationLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ApplyInventoryCell(any viewIn, Entity entity, table row)
 		if not isvalid(entity) then return end
-		for _, layerName in ipairs({ "Inset", "Icon", "ExplorationGradeStrip", "Quantity", "EscapeRank" }) do
+		for _, layerName in ipairs({ "Inset", "Icon", "ExplorationGradeStrip", "GradeFrame", "Quantity", "EscapeRank" }) do
 			local layer = entity:GetChildByName(layerName, false)
 			if isvalid(layer) and isvalid(layer.UITransformComponent) then
 				_UILogic:SetSiblingIndex(layer.UITransformComponent, 1000000)
@@ -25,8 +25,15 @@ script ManualExplorationInventoryPresentationLogic extends Logic
 		_SkillStoneIconPresentationLogic:Clear(icon)
 		local stripe = entity:GetChildByName("ExplorationGradeStrip", false)
 		if isvalid(stripe) then stripe.Enable = false end
-		_ItemGradePresentationLogic:ApplyItemStripe(icon, row ~= nil and (row.resourceId or row.templateId or "") or "",
+		_ItemGradePresentationLogic:ApplyItemStripe(entity, row ~= nil and (row.resourceId or row.templateId or "") or "",
 			row ~= nil and (row.kind or "") or "", row ~= nil and (row.equipmentLevel or 0) or 0)
+		-- The common frame rises above slot decoration; keep count/rank labels above the stroke.
+		for _, layerName in ipairs({ "Quantity", "EscapeRank" }) do
+			local layer = entity:GetChildByName(layerName, false)
+			if isvalid(layer) and isvalid(layer.UITransformComponent) then
+				_UILogic:SetSiblingIndex(layer.UITransformComponent, 1000000)
+			end
+		end
 		local label = entity:GetChildByName("Label", false)
 		if isvalid(label) then
 			label.TextGUIRendererComponent.Text = ""

@@ -23,32 +23,34 @@ class StrategyPlanPayloadRegression(unittest.TestCase):
 
     def test_auto_encoder_preserves_selection_relations_and_mutation(self):
         self.h.lua.execute('''
-            local view = {StrategySelection=nil, MutationDifficulty={monsterAtk=2}}
             local logic = _StrategyPlanSelectionLogic
-            logic:SelectStrategy(view, 'TREASURE_HUNTER')
-            logic:SetRivalTokens(view, {'B','A','B'})
-            logic:CycleHuntToken(view)
-            logic:CycleAvoidToken(view)
-            logic:ToggleAggressiveFarming(view)
-            assert(logic:EncodePlanJson(logic:EnsureSelection(view), view.MutationDifficulty) == 'encoded')
+            local selection = logic:EnsureSelection(nil)
+            local mutation = {monsterAtk=2}
+            logic:SelectStrategy(selection, 'TREASURE_HUNTER')
+            logic:SetRivalTokens(selection, {'B','A','B'})
+            logic:CycleHuntToken(selection)
+            logic:CycleAvoidToken(selection)
+            logic:ToggleAggressiveFarming(selection)
+            assert(logic:EncodePlanJson(logic:EnsureSelection(selection), mutation) == 'encoded')
             assert(encoded.schemaVersion == 1 and encoded.strategyId == 'TREASURE_HUNTER')
             assert(encoded.aggressiveFarming == true)
             assert(encoded.huntToken == 'B' and encoded.avoidToken == 'A')
             assert(#encoded.huntTokens == 1 and #encoded.avoidTokens == 1)
             assert(encoded.huntTokens.schemaVersion == 1 and encoded.cooperateTokens.schemaVersion == 1)
-            assert(encoded.mutationDifficulty == view.MutationDifficulty)
-            assert(view.StrategySelection.strategyId == 'TREASURE_HUNTER')
+            assert(encoded.mutationDifficulty == mutation)
+            assert(selection.strategyId == 'TREASURE_HUNTER')
         ''')
 
     def test_champions_encoder_does_not_read_undeclared_mutation_field(self):
         self.h.lua.execute('''
-            local view = setmetatable({StrategySelection={strategyId='BALANCE'}}, {
+            local selection = setmetatable({strategyId='BALANCE'}, {
                 __index=function(_, key)
-                    error('unexpected owner field: ' .. key)
+                    if key=='MutationDifficulty' or key=='StrategySelection' then error('unexpected owner field: ' .. key) end
+                    return nil
                 end
             })
             local roster = {'member-a','member-b'}
-            assert(_StrategyPlanSelectionLogic:EncodeChampionsSubmitJson(_StrategyPlanSelectionLogic:EnsureSelection(view), roster, 'match', 3) == 'encoded')
+            assert(_StrategyPlanSelectionLogic:EncodeChampionsSubmitJson(_StrategyPlanSelectionLogic:EnsureSelection(selection), roster, 'match', 3) == 'encoded')
             assert(encoded.matchId == 'match' and encoded.roundIndex == 3)
             assert(encoded.memberIds == roster and encoded.strategyId == 'BALANCE')
             assert(encoded.huntToken == '' and encoded.avoidToken == '')

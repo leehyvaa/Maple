@@ -232,6 +232,9 @@ script ManualExplorationUILogic extends Logic
 		self:PopulateContextControlHandles(c)
 		self:PopulateContextActivityHandles(c)
 		self:PopulateContextMiniGameHandles(c)
+		self:PopulateRegistryContext1(c)
+		self:PopulateRegistryContext2(c)
+		self:PopulateRegistryContext3(c)
 		return c
 	end
 	@ExecSpace("ClientOnly")
@@ -311,6 +314,16 @@ script ManualExplorationUILogic extends Logic
 		c.GetContextAction2Handler = function() return view.ContextAction2 end
 		c.GetCompleteEventPresentationHandler = function() return view.CompleteEventPresentation end
 		c.GetPassEventPresentationHandler = function() return view.PassEventPresentation end
+		c.HideAltarPresentation = function() _HiddenBossAltarPresenterLogic:Hide() end
+		c.SetAltarInteractionEnabled = function(enabled)
+			for _, button in ipairs({ _HiddenBossAltarPresenterLogic.FlowerButton,
+				_HiddenBossAltarPresenterLogic.CrystalButton, _HiddenBossAltarPresenterLogic.SkipButton }) do
+				if isvalid(button) then button.Enable = enabled end
+			end
+		end
+		c.ApplyPartyActivityAppearances = function(sessionKey, phase)
+			_ManualExplorationMapGraphPresenterLogic:SupportApplyPartyActivityAppearances(sessionKey, phase)
+		end
 	end
 	@ExecSpace("ClientOnly")
 	method void PopulateContextState(table c)
@@ -642,10 +655,11 @@ script ManualExplorationUILogic extends Logic
 	method void WireFacadeContext()
 		-- Registers views, then builds and installs the explicit-closure facade context into every
 		-- lower class that must not name this facade, before delegating first-use OnBeginPlay setup.
-		_ManualExplorationViewRegistryLogic:RegisterView("default", self)
-		_ManualExplorationMapGraphPresenterLogic:RegisterView("default", self)
 		-- Installed before SupportOnBeginPlay so all first uses resolve it through GetContext.
 		local context = self:BuildFacadeContext()
+		self._T.facadeContext = context
+		_ManualExplorationViewRegistryLogic:Install("default", context)
+		_ManualExplorationMapGraphPresenterLogic:Install("default", context)
 		_ManualExplorationRequestPollSupportLogic:Install("default", context)
 		_ManualExplorationEventPresentationSupportLogic:Install("default", context)
 		_LiveAutoExplorationUILogic:Install("default", context)
@@ -888,7 +902,7 @@ script ManualExplorationUILogic extends Logic
 		_ManualExplorationMapGraphPresenterLogic:SupportRender("default")
 	end
 		@ExecSpace("ClientOnly")
-		method table GetPresentationNodes()
+	method table GetPresentationNodes()
 		-- Returns presentation nodes for the current caller.
 		return _ManualExplorationMapViewPolicyLogic:GetPresentationNodes(self.Manual)
 	end
@@ -964,7 +978,7 @@ script ManualExplorationUILogic extends Logic
 		_ManualExplorationMapGraphPresenterLogic:SupportRenderTraceIntel("default", party)
 	end
 		@ExecSpace("ClientOnly")
-		method void RenderRivalParties()
+	method void RenderRivalParties()
 		-- Updates client presentation state for render rival parties.
 		if self.Manual == nil or self.Manual.parties == nil then
 			return
@@ -976,11 +990,11 @@ script ManualExplorationUILogic extends Logic
 				.. tostring(counts.userCount)
 				.. " generated="
 				.. tostring(counts.generatedCount))
-		end
+	end
 		@ExecSpace("ClientOnly")
-		method void AnimateRivalMarkers(table origins)
+	method void AnimateRivalMarkers(table origins)
 			_ManualExplorationRequestPollSupportLogic:SupportAnimateRivalMarkers("default", origins)
-		end
+	end
 	@ExecSpace("ClientOnly")
 	method void SetEncounterChoiceButtonsVisible(boolean visible, boolean retreatAvailable)
 		if self.EncounterAttackButton ~= nil and isvalid(self.EncounterAttackButton.Entity) then
@@ -1042,7 +1056,7 @@ script ManualExplorationUILogic extends Logic
 		return _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window")
 	end
 	@ExecSpace("ClientOnly")
-		method void RenderNodeFunctionChoice(table playerParty)
+	method void RenderNodeFunctionChoice(table playerParty)
 			-- Delegates the node-function yes/no choice popup to its presenter logic.
 			_ManualExplorationNodeFunctionChoicePresenterLogic:RenderNodeFunctionChoice(playerParty)
 	end
@@ -1309,25 +1323,25 @@ script ManualExplorationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-		method void PassEventPresentation()
+	method void PassEventPresentation()
 			-- Handles event pass (Choice 2 or Result dismissal).
 			_ManualExplorationEventPresentationSupportLogic:SupportResolveEventChoice("default", "CHOICE_2")
-		end
+	end
 		@ExecSpace("ClientOnly")
-		method void ClearPresentationTimers()
+	method void ClearPresentationTimers()
 			_ManualExplorationRequestPollSupportLogic:SupportClearPresentationTimers("default")
-		end
+	end
 		@ExecSpace("ClientOnly")
-		method void AdvanceAutoReplay()
+	method void AdvanceAutoReplay()
 			-- Delegates AdvanceAutoReplay while this class preserves its public compatibility boundary.
 			_ManualExplorationRequestPollSupportLogic:SupportAdvanceAutoReplay("default")
-		end
+	end
 		@ExecSpace("ClientOnly")
-		method void ResetTransientPresentation(string reason)
+	method void ResetTransientPresentation(string reason)
 			_ManualExplorationRequestPollSupportLogic:SupportResetTransientPresentation("default", reason)
-		end
+	end
 		@ExecSpace("ClientOnly")
-		method void SetRunInteractionEnabled(boolean enabled)
+	method void SetRunInteractionEnabled(boolean enabled)
 		-- Locks every map command until one owned request is ready, the local inventory overlay is
 		-- closed, and no node-function choice popup is open. Context actions additionally AND their
 		-- per-action availability mask so a node-function cooldown keeps the button disabled even
@@ -1396,12 +1410,14 @@ script ManualExplorationUILogic extends Logic
 		self.TestRunningGuard = guard
 	end
 	@ExecSpace("ClientOnly")
-		method void OnEndPlay()
+	method void OnEndPlay()
 			-- Delegates OnEndPlay while this class preserves its public compatibility boundary.
 			_ManualRewardSummaryHandoffLogic:Reset("MANUAL_END_PLAY")
 			_ManualExplorationRequestPollSupportLogic:SupportOnEndPlay("default")
-			_ManualExplorationViewRegistryLogic:UnregisterView("default", self)
-		end
+			_ManualExplorationViewRegistryLogic:ClearContext("default")
+			_ManualExplorationMapGraphPresenterLogic:Install("default", nil)
+			self._T.facadeContext = nil
+	end
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnManualRequestResult(UIPresentationEvent event)
@@ -1455,4 +1471,100 @@ script ManualExplorationUILogic extends Logic
 	method void ClearInventoryGrid()
 		_ManualExplorationBagUILogic:ClearInventoryGrid("default")
 	end
+	@ExecSpace("ClientOnly")
+	method void PopulateRegistryContext1(table c)
+		-- Exposes only literal capabilities consumed by the installed presenters.
+		local view = self
+		c.GetActivityLog = function() return view.ActivityLog end
+		c.GetActivityRoot = function() return view.ActivityRoot end
+		c.GetActivityTitle = function() return view.ActivityTitle end
+		c.GetClosureWarningPopupRunId = function() return view.ClosureWarningPopupRunId end
+		c.GetClosureWarningPopupShown = function() return view.ClosureWarningPopupShown end
+		c.GetEarthquakePopupCycleShown = function() return view.EarthquakePopupCycleShown end
+		c.GetEarthquakePopupRunId = function() return view.EarthquakePopupRunId end
+		c.GetEdgePrefab = function() return view.EdgePrefab end
+		c.GetEventRoot = function() return view.EventRoot end
+		c.GetGatherGuardian = function() return view.GatherGuardian end
+		c.GetGatherMage = function() return view.GatherMage end
+		c.GetGatherScout = function() return view.GatherScout end
+		c.GetHeaderClosureText = function() return view.HeaderClosureText end
+		c.GetHeaderMobilityText = function() return view.HeaderMobilityText end
+		c.GetHeaderPortText = function() return view.HeaderPortText end
+		c.GetHeaderStatusRoot = function() return view.HeaderStatusRoot end
+		c.GetHeaderSupplyText = function() return view.HeaderSupplyText end
+		c.GetInvasionActivePopupRunId = function() return view.InvasionActivePopupRunId end
+		c.GetInvasionActivePopupShown = function() return view.InvasionActivePopupShown end
+		c.GetInventoryRoot = function() return view.InventoryRoot end
+		c.GetMapDetailRenderSignature = function() return view.MapDetailRenderSignature end
+		c.GetMapGraphRenderSignature = function() return view.MapGraphRenderSignature end
+		c.GetMapThemeRenderSignature = function() return view.MapThemeRenderSignature end
+		c.GetMiniGamePopup = function() return view.MiniGamePopup end
+		c.GetNodeFunctionChoiceBody = function() return view.NodeFunctionChoiceBody end
+		c.GetNodeFunctionChoiceNoButton = function() return view.NodeFunctionChoiceNoButton end
+		c.GetNodeFunctionChoiceRoot = function() return view.NodeFunctionChoiceRoot end
+		c.GetNodeFunctionChoiceTitle = function() return view.NodeFunctionChoiceTitle end
+		c.GetNodeFunctionChoiceYesButton = function() return view.NodeFunctionChoiceYesButton end
+		c.GetNodePrefab = function() return view.NodePrefab end
+		c.GetOre1 = function() return view.Ore1 end
+		c.GetOre2 = function() return view.Ore2 end
+		c.GetOre3 = function() return view.Ore3 end
+		c.GetPartyActorAppearanceSig = function() return view.PartyActorAppearanceSig end
+		c.GetPartyMarker = function() return view.PartyMarker end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PopulateRegistryContext2(table c)
+		-- Exposes only literal capabilities consumed by the installed presenters.
+		local view = self
+		c.GetPartyMarkerAppearanceSig = function() return view.PartyMarkerAppearanceSig end
+		c.GetRivalPrefab = function() return view.RivalPrefab end
+		c.GetScreenRoot = function() return view.ScreenRoot end
+		c.GetSealedChest = function() return view.SealedChest end
+		c.GetStatusText = function() return view.StatusText end
+		c.GetSupplyExhaustedPopupRunId = function() return view.SupplyExhaustedPopupRunId end
+		c.GetSupplyExhaustedPopupShown = function() return view.SupplyExhaustedPopupShown end
+		c.GetThemeBadge = function() return view.ThemeBadge end
+		c.GetThemeBadgeText = function() return view.ThemeBadgeText end
+		c.GetTitleText = function() return view.TitleText end
+		c.GetTrapNotice = function() return view.TrapNotice end
+		c.GetWorldNotificationConsumedKeys = function() return view.WorldNotificationConsumedKeys end
+		c.GetWorldNotificationConsumedRunId = function() return view.WorldNotificationConsumedRunId end
+		c.SetClosureWarningPopupRunId = function(value) view.ClosureWarningPopupRunId = value end
+		c.SetClosureWarningPopupShown = function(value) view.ClosureWarningPopupShown = value end
+		c.SetEarthquakePopupCycleShown = function(value) view.EarthquakePopupCycleShown = value end
+		c.SetEarthquakePopupRunId = function(value) view.EarthquakePopupRunId = value end
+		c.SetInvasionActivePopupRunId = function(value) view.InvasionActivePopupRunId = value end
+		c.SetInvasionActivePopupShown = function(value) view.InvasionActivePopupShown = value end
+		c.SetMapDetailRenderSignature = function(value) view.MapDetailRenderSignature = value end
+		c.SetMapGraphRenderSignature = function(value) view.MapGraphRenderSignature = value end
+		c.SetMapThemeRenderSignature = function(value) view.MapThemeRenderSignature = value end
+		c.SetMutationDifficulty = function(value) view.MutationDifficulty = value end
+		c.SetPartyActorAppearanceSig = function(value) view.PartyActorAppearanceSig = value end
+		c.SetPartyMarkerAppearanceSig = function(value) view.PartyMarkerAppearanceSig = value end
+		c.SetSupplyExhaustedPopupRunId = function(value) view.SupplyExhaustedPopupRunId = value end
+		c.SetSupplyExhaustedPopupShown = function(value) view.SupplyExhaustedPopupShown = value end
+		c.SetWorldNotificationConsumedKeys = function(value) view.WorldNotificationConsumedKeys = value end
+		c.SetWorldNotificationConsumedRunId = function(value) view.WorldNotificationConsumedRunId = value end
+		c.ApplyDungeonTheme = function() return view:ApplyDungeonTheme() end
+		c.ApplyMapCamera = function(focusPosition) return view:ApplyMapCamera(focusPosition) end
+		c.ConfigureGatheringSite = function(activity) return view:ConfigureGatheringSite(activity) end
+		c.EnsureNodeHandlers = function() return view:EnsureNodeHandlers() end
+		c.EnsurePollTimer = function() return view:EnsurePollTimer() end
+		c.GetNodePosition = function(nodeId) return view:GetNodePosition(nodeId) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PopulateRegistryContext3(table c)
+		-- Exposes only literal capabilities consumed by the installed presenters.
+		local view = self
+		c.GetPartyMarkerAvatar = function() return view:GetPartyMarkerAvatar() end
+		c.RefreshInventory = function() return view:RefreshInventory() end
+		c.RenderContextActions = function(nodeType) return view:RenderContextActions(nodeType) end
+		c.RenderNodeFunctionChoice = function(playerParty) return view:RenderNodeFunctionChoice(playerParty) end
+		c.RenderRivalParties = function() return view:RenderRivalParties() end
+		c.RenderSquadEncounter = function(playerParty) return view:RenderSquadEncounter(playerParty) end
+		c.RenderTraceIntel = function(party) return view:RenderTraceIntel(party) end
+		c.UpdateExplorationHudLayout = function(header) return view:UpdateExplorationHudLayout(header) end
+	end
+
 end

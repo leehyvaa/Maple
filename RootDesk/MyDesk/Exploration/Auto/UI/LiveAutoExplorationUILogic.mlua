@@ -316,7 +316,7 @@ script LiveAutoExplorationUILogic extends Logic
 		if isvalid(c.ActivityRoot) then c.ActivityRoot.Enable = false end
 		local mapWindow = c.GetMapWindow()
 		if isvalid(mapWindow) then mapWindow.Enable = true end
-		_HiddenBossAltarPresenterLogic:Hide()
+		c.HideAltarPresentation()
 		c.SetIsShowingEventResult(false)
 		c.SetPendingEventRewardSummary(nil)
 		c.SetActiveActivity(nil)
@@ -331,10 +331,7 @@ script LiveAutoExplorationUILogic extends Logic
 		c.SetRunInteractionEnabled(false)
 		if isvalid(c.EventContinueButton) then c.EventContinueButton.Enable = false end
 		if isvalid(c.EventPassButton) then c.EventPassButton.Enable = false end
-		for _, button in ipairs({ _HiddenBossAltarPresenterLogic.FlowerButton,
-			_HiddenBossAltarPresenterLogic.CrystalButton, _HiddenBossAltarPresenterLogic.SkipButton }) do
-			if isvalid(button) then button.Enable = false end
-		end
+		c.SetAltarInteractionEnabled(false)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -373,7 +370,7 @@ script LiveAutoExplorationUILogic extends Logic
 			c.ClearPresentationTimers()
 			c.SetActiveActivity(activity)
 			c.SetActivityActorsEnabled(true, "AUTO_GATHER")
-			_ManualExplorationMapGraphPresenterLogic:SupportApplyPartyActivityAppearances(sessionKey, "AUTO_GATHER")
+			c.ApplyPartyActivityAppearances(sessionKey, "AUTO_GATHER")
 			_ManualExplorationActivityPresenterLogic:ApplyGatheringSceneStart(activity, self:GatheringView(c))
 		end
 		self:LockNodeControls(sessionKey)

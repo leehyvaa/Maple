@@ -17,7 +17,7 @@ script DungeonRivalMatchingLogic extends Logic
 		for _, candidate in ipairs(request.snapshots or {}) do
 			if _RivalSquadGenerationLogic:IsForeignSnapshot(candidate, request.ownerId or "")
 				and not usedOwners[candidate.publicOwnerId]
-				and _AsyncSnapshotLogic:IsUsable(candidate, request.nowUtcMs,
+				and _SnapshotMatchingPolicyLogic:IsUsable(candidate, request.nowUtcMs,
 					_SnapshotMatchCatalogLogic:GetRuleInteger("PUBLIC_SNAPSHOT_MIN_VERSION"))
 				and type(candidate.combatants) == "table"
 				and _RivalSquadGenerationLogic:IsValidCombatRoster(candidate.combatants) then
@@ -39,7 +39,7 @@ script DungeonRivalMatchingLogic extends Logic
 	method table BuildMatch(table request)
 		-- Only the first SIMILAR and HIGH slot can use DB squads; the remaining slots are fresh AI.
 		local anchor = math.max(1, math.floor(request.recommendedPower or 0))
-		local plan = _AsyncSnapshotLogic:BuildPowerBandSlots(request.rivalCount)
+		local plan = _SnapshotMatchingPolicyLogic:BuildPowerBandSlots(request.rivalCount)
 		local parties = {}
 		local usedOwners = {}
 		local searched = {}

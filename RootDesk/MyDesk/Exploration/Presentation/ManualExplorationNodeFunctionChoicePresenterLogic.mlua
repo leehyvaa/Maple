@@ -5,42 +5,42 @@ script ManualExplorationNodeFunctionChoicePresenterLogic extends Logic
 	method void RenderNodeFunctionChoice(table playerParty)
 		-- Shows or hides the yes/no node-function choice popup based solely on the server-projected
 		-- party state. The client never computes availability itself — it only renders the DTO.
-		local facadeView = _ManualExplorationViewRegistryLogic:GetRegisteredView("default")
+		local facadeView = _ManualExplorationViewRegistryLogic:GetContext("default")
 		if facadeView == nil then return end
-		if not isvalid(facadeView.NodeFunctionChoiceRoot) then
+		if not isvalid(facadeView.GetNodeFunctionChoiceRoot()) then
 			return
 		end
 		local dto = _ManualExplorationMapViewPolicyLogic:BuildNodeFunctionChoice(playerParty)
 		if dto.visible ~= true then
-			facadeView.NodeFunctionChoiceRoot.Enable = false
-			facadeView.NodeFunctionChoiceOpen = false
+			facadeView.GetNodeFunctionChoiceRoot().Enable = false
+			facadeView.SetNodeFunctionChoiceOpen( false)
 			return
 		end
 		-- A squad encounter or pending activity presentation outranks the choice popup.
 		if playerParty ~= nil
 			and (playerParty.pendingEncounter ~= nil and playerParty.pendingEncounter.kind == "SQUAD"
 				or playerParty.pendingActivity ~= nil and playerParty.pendingActivity.kind ~= "NONE") then
-			facadeView.NodeFunctionChoiceRoot.Enable = false
-			facadeView.NodeFunctionChoiceOpen = false
+			facadeView.GetNodeFunctionChoiceRoot().Enable = false
+			facadeView.SetNodeFunctionChoiceOpen( false)
 			return
 		end
 		-- Title visibility is owned by Policy DTO (titleVisible); UI default may also be off.
-		if isvalid(facadeView.NodeFunctionChoiceTitle) then
-			facadeView.NodeFunctionChoiceTitle.Entity.Enable = dto.titleVisible == true
+		if isvalid(facadeView.GetNodeFunctionChoiceTitle()) then
+			facadeView.GetNodeFunctionChoiceTitle().Entity.Enable = dto.titleVisible == true
 			if dto.titleVisible == true then
-				facadeView.NodeFunctionChoiceTitle.Text = dto.title or ""
+				facadeView.GetNodeFunctionChoiceTitle().Text = dto.title or ""
 			end
 		end
-		facadeView.NodeFunctionChoiceBody.Text = dto.body
-		facadeView.NodeFunctionChoiceYesButton.Entity.TextGUIRendererComponent.Text =
+		facadeView.GetNodeFunctionChoiceBody().Text = dto.body
+		facadeView.GetNodeFunctionChoiceYesButton().Entity.TextGUIRendererComponent.Text =
 			_PresentationCopyCatalogLogic:Text("ui.manual.node_function_choice_yes")
-		facadeView.NodeFunctionChoiceNoButton.Entity.TextGUIRendererComponent.Text =
+		facadeView.GetNodeFunctionChoiceNoButton().Entity.TextGUIRendererComponent.Text =
 			_PresentationCopyCatalogLogic:Text("ui.manual.node_function_choice_no")
-		facadeView.NodeFunctionChoiceRoot.Enable = true
-		facadeView.NodeFunctionChoiceOpen = true
-		if facadeView.RequestPhase == "IDLE" then
-			facadeView.NodeFunctionChoiceYesButton.Enable = true
-			facadeView.NodeFunctionChoiceNoButton.Enable = true
+		facadeView.GetNodeFunctionChoiceRoot().Enable = true
+		facadeView.SetNodeFunctionChoiceOpen( true)
+		if facadeView.GetRequestPhase() == "IDLE" then
+			facadeView.GetNodeFunctionChoiceYesButton().Enable = true
+			facadeView.GetNodeFunctionChoiceNoButton().Enable = true
 		end
 		log("DE-MANUAL NODE_FUNCTION_CHOICE_PRESENTED party="
 			.. tostring(playerParty ~= nil and playerParty.partyId or "")

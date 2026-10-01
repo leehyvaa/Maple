@@ -177,6 +177,22 @@ script ExplorationRunQueryLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean IsSharedBossNode(table run, string nodeId)
+		-- Roaming boss locations are authoritative; an old graph anchor is not a shared session.
+		if run == nil or nodeId == nil or nodeId == "" then return false end
+		if nodeId == self:GetBossNodeId(run) then return true end
+		if run.rules == nil or run.rules.bossCombatMode ~= "SHARED_INCREMENTAL_V1" then return false end
+		local environment = run.environment or {}
+		for _, kind in ipairs({ "hiddenBoss", "dimensionalBoss" }) do
+			local boss = environment[kind]
+			if boss ~= nil and boss.active == true and boss.defeated ~= true and boss.nodeId == nodeId then
+				return true
+			end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean HasBlockingPartyAtNode(table run, table party, string nodeId)
 		-- Two squads may only share a node while they are allied; every other overlap has to be
 		-- resolved as an encounter. Retreat / pushback destinations therefore skip any node that
@@ -184,7 +200,7 @@ script ExplorationRunQueryLogic extends Logic
 		-- an overlap that no encounter check ever sees.
 		-- The central boss node is the documented exception: it is a shared PvE session with its own
 		-- capacity, and FindOtherPartyAtNode opens no encounter there either.
-		if run == nil or nodeId == nil or nodeId == "" or nodeId == self:GetBossNodeId(run) then
+		if run == nil or nodeId == nil or nodeId == "" or self:IsSharedBossNode(run, nodeId) then
 			return false
 		end
 		local partyId = party ~= nil and (party.partyId or "") or ""
@@ -271,7 +287,7 @@ script ExplorationRunQueryLogic extends Logic
 	method table FindOtherPartyAtNode(table run, table party)
 		-- Finds the lowest stable party ID sharing the node.
 		-- The central boss node is a shared PvE session and never opens a PvP encounter.
-		if party.nodeId == self:GetBossNodeId(run) then
+		if self:IsSharedBossNode(run, party.nodeId) then
 			return nil
 		end
 		for _, partyId in ipairs(run.partyOrder) do

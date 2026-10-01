@@ -1,0 +1,80 @@
+@Logic
+script ExplorationMobilityPolicyLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method integer MultiplyBasisPointsHalfUp(number value, integer multiplierBp)
+		-- Performs multiply basis points half up within the script's declared authority.
+		local denominator = _ExplorationModifierPolicyLogic:BasisPoints()
+		return math.floor((value * multiplierBp + math.floor(denominator / 2)) / denominator)
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method string NormalizeTheme(string themeId)
+		-- Builds theme from validated input without changing authority.
+		return _ExplorationRuleCatalogLogic:NormalizeTheme(themeId)
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method integer GetPartyAverageStat(table snapshots, string statId)
+		-- Returns party average stat for the current caller.
+		local total = 0
+		local count = 0
+		for _, snapshot in ipairs(_PersonalityPolicyLogic:BuildPartyAdjustedSnapshots(snapshots or {})) do
+			local stats = snapshot.stats or {}
+			total += math.max(1, stats[statId] or 1)
+			count += 1
+		end
+		if count <= 0 then
+			return 1
+		end
+		return math.floor(total / count)
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method number GetPartyExplorationModifier(table snapshots, string operationId, string themeId, string targetId)
+		-- Delegates GetPartyExplorationModifier while this class preserves its public compatibility boundary.
+		return _ExplorationModifierPolicyLogic:BuildPartyExplorationModifier(
+			snapshots,
+			operationId,
+			themeId,
+			targetId)
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method table GetThemeRules(string themeId)
+		-- Returns theme rules for the current caller.
+		return _ExplorationRuleCatalogLogic:GetThemeRules(themeId)
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method integer GetPartyMobility(table snapshots, string themeId)
+		-- Applies fixed mobility before the environmental ratio, using deterministic half-up rounding.
+		local averageAgi = self:GetPartyAverageStat(snapshots, "agi")
+		local baseMobility = _ExplorationModifierPolicyLogic:ClampInteger(
+			_ExplorationRuleCatalogLogic:GetInteger("MOBILITY_BASE")
+				+ math.floor((averageAgi - _ExplorationRuleCatalogLogic:GetInteger("MOBILITY_AGI_OFFSET"))
+					/ _ExplorationRuleCatalogLogic:GetInteger("MOBILITY_AGI_STEP"))
+					* _ExplorationRuleCatalogLogic:GetInteger("MOBILITY_STEP_GAIN"),
+			_ExplorationRuleCatalogLogic:GetInteger("MOBILITY_BASE_MIN"),
+			_ExplorationRuleCatalogLogic:GetInteger("MOBILITY_BASE_MAX"))
+		local ratioBp = self:GetThemeRules(themeId).mobilityBp
+		local penaltyDeltaPp = self:GetPartyExplorationModifier(snapshots, "THEME_MOBILITY_PENALTY_PP", themeId, "")
+		ratioBp = _ExplorationModifierPolicyLogic:ClampInteger(ratioBp - _ExplorationModifierPolicyLogic:PercentagePointsToBasisPoints(penaltyDeltaPp),
+			_ExplorationRuleCatalogLogic:GetInteger("MOBILITY_RATIO_MIN_BP"),
+			_ExplorationRuleCatalogLogic:GetInteger("MOBILITY_RATIO_MAX_BP"))
+		local personalityFlat = _PersonalityPolicyLogic:GetDungeonPartyModifiers(snapshots or {}).mobilityFlat or 0
+		local equipmentFlat = self:GetPartyExplorationModifier(snapshots, "PARTY_MOBILITY_FLAT", themeId, "")
+		-- GDD round rule is half-up. Integer basis points keep reconnect/replay results stable.
+		local fixedMobility = baseMobility + personalityFlat + math.floor(equipmentFlat)
+		return _ExplorationModifierPolicyLogic:ClampInteger(self:MultiplyBasisPointsHalfUp(fixedMobility, ratioBp),
+			_ExplorationRuleCatalogLogic:GetInteger("MOBILITY_FINAL_MIN"),
+			_ExplorationRuleCatalogLogic:GetInteger("MOBILITY_FINAL_MAX"))
+	end
+
+
+end

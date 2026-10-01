@@ -18,8 +18,8 @@ class EventEffects(unittest.TestCase):
    'HeadlessCombatDamageResolutionLogic': {'GetTemporaryStatusValueBp','ResolveDamageEffect','ClearScratchTable'},
    'HeadlessCombatVitalEffectLogic': {'ApplyStatusKindEffect'},
    'HeadlessCombatLogic': {'FindNextRelevantBattleTick','EmitBattleSpawnCues'},
-   'SharedBossEncounterDomainLogic': {'AppendPartyUnits'},
-   'PartyStatusHudUILogic': {'BindReplayUnit','MapReplayUnit','ApplyReplayStatusCue','BuildStatusDtos','StatusSlotKey'},
+   'SharedBossEncounterDomainLogic': {'AppendPartyUnits','ApplySharedEntryHp'},
+   'PartyStatusHudUILogic': {'BindReplayUnit','MapReplayUnit','ApplyReplayStatusCue','BuildStatusDtos','StatusSlotKey','BuildPresentationContext'},
    'PartyStatusHudViewPolicyLogic': {'MapUnitIdToSideAndIndex','SortStatusRefs'},
   }.items(): self.h.load_class(name,methods)
   self.lua.execute('''
@@ -149,24 +149,26 @@ class EventEffects(unittest.TestCase):
    _EntityService={GetEntityByPath=function() return slot end}
    local view={SlotStatusIds={},SlotStatusDtos={},StatusHandlers={},HoveredHandlerKey='',
     TooltipRoot={Enable=false},TooltipTitle={Entity={}},TooltipBody={Entity={}}}
+   setmetatable(view,{__index=_PartyStatusHudUILogic})
+   local context=view:BuildPresentationContext()
    local presenter=_PartyStatusHudPresenterLogic
-   presenter:ApplyStatuses('party',0,{{statusId='DAMAGE_DONE_DOWN',magnitudeBp=-1200,remainingTicks=50}},view)
+   presenter:ApplyStatuses('party',0,{{statusId='DAMAGE_DONE_DOWN',magnitudeBp=-1200,remainingTicks=50}},context)
    assert(slot.Enable and icon.Enable and not view.TooltipRoot.Enable)
    slot.events.enter({})
    assert(view.TooltipRoot.Enable and string.find(view.TooltipBody.Text,'-12%%'))
    assert(string.find(view.TooltipBody.Text,'50틱'))
-   presenter:ApplyStatuses('party',0,{{statusId='DAMAGE_DONE_DOWN',magnitudeBp=-875,remainingTicks=49}},view)
+   presenter:ApplyStatuses('party',0,{{statusId='DAMAGE_DONE_DOWN',magnitudeBp=-875,remainingTicks=49}},context)
    assert(string.find(view.TooltipBody.Text,'-8.75%%') and string.find(view.TooltipBody.Text,'49틱'))
    assert(catalog.magnitudeBp==nil and catalog.remainingTicks==nil)
    slot.events.exit({})
    assert(not view.TooltipRoot.Enable)
    slot.events.enter({})
-   presenter:ApplyStatuses('party',0,{schemaVersion=1},view)
+   presenter:ApplyStatuses('party',0,{schemaVersion=1},context)
    assert(not slot.Enable and not icon.Enable and not view.TooltipRoot.Enable)
    assert(view.SlotStatusDtos['party:0:slot1']==nil and view.HoveredHandlerKey=='')
    local permanent=presenter:BuildStatusTooltip('MOBILITY_UP',{amount=2,permanent=true})
    assert(string.find(permanent.body,'+2',1,true) and string.find(permanent.body,'이번 탐험'))
-   presenter:DisconnectStatusHandlers(view)
+   presenter:DisconnectStatusHandlers(context)
    assert(slot.events.enter==nil and slot.events.exit==nil)
   ''')
  def test_shared_boss_owner_mapping_and_signed_effect_removal(self):
@@ -174,14 +176,14 @@ class EventEffects(unittest.TestCase):
    local hud=_PartyStatusHudUILogic
    hud.Owner="MANUAL_REPLAY";hud._T={ObserverPartyId="player"}
    hud.ActiveStatuses={}
-   _PartyStatusHudPresentationCatalogLogic={StatusById={},EnsureLoaded=function() return true end,GetStatus=function() return nil end}
+   _PartyStatusHudPresentationCatalogLogic={StatusById={},EnsureLoaded=function() return true end,GetStatus=function() return nil end,ResolveStatusPresentation=function(_,id,ref) return ref end}
    _PartyStatusHudPresenterLogic={ApplyStatuses=function(_,side,index,dtos) assert(side=="player" and index==2) end}
    hud:BindReplayUnit("joinMine:2","player",2)
    hud:BindReplayUnit("joinOther:2","npc",2)
    assert(hud:MapReplayUnit("joinMine:2",false).index==2)
    assert(hud:MapReplayUnit("joinOther:2",false)==nil)
    hud:ApplyReplayStatusCue("joinMine:2","DAMAGE_DONE_DOWN","ADD","BOSS")
-   assert(hud.ActiveStatuses["player:2"][1]=="DAMAGE_DONE_DOWN")
+   assert(hud.ActiveStatuses["player:2"][1].statusId=="DAMAGE_DONE_DOWN")
    hud:ApplyReplayStatusCue("joinMine:2","EVENT_TEMP_DAMAGE_DONE","DISPEL","BOSS")
    assert(#hud.ActiveStatuses["player:2"]==0)
   ''')

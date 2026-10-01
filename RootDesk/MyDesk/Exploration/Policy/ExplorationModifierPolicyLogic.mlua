@@ -1,0 +1,107 @@
+@Logic
+script ExplorationModifierPolicyLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method integer ClampInteger(integer value, integer minimum, integer maximum)
+		return math.max(minimum, math.min(maximum, value))
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method integer BasisPoints()
+		return _ExplorationRuleCatalogLogic:GetInteger("BASIS_POINTS_FULL")
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method integer PercentFull()
+		return _ExplorationRuleCatalogLogic:GetInteger("PERCENT_FULL")
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method integer BasisPointsPerPercent()
+		return math.floor(self:BasisPoints() / self:PercentFull())
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method integer PercentagePointsToBasisPoints(number value)
+		return math.floor((value or 0) * self:BasisPointsPerPercent())
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method boolean ExplorationEffectMatches(table effect, string themeId, string targetId)
+		if effect == nil then
+			return true
+		end
+		if effect.theme ~= nil and effect.theme ~= ""
+			and _ExplorationRuleCatalogLogic:NormalizeTheme(effect.theme) ~= _ExplorationRuleCatalogLogic:NormalizeTheme(themeId) then
+			return false
+		end
+		if effect.targets ~= nil and #effect.targets > 0 and targetId ~= nil and targetId ~= "" then
+			local normalizedTarget = string.upper(targetId)
+			for _, candidate in ipairs(effect.targets) do
+				if string.upper(candidate or "") == normalizedTarget then
+					return true
+				end
+			end
+			return false
+		end
+		return true
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method number BuildPartyExplorationModifier(table snapshots, string operationId, string themeId, string targetId)
+		-- Equipment and passive skills share the same immutable snapshot bucket. Resolve
+		-- HIGHEST_ONLY and party caps across the full party here, after theme/target filters.
+		local total = 0
+		local highestOnly = nil
+		local positiveCap = nil
+		local negativeCap = nil
+		for _, snapshot in ipairs(snapshots or {}) do
+			local bucket = (snapshot.explorationModifiers or {})[operationId]
+			if type(bucket) == "number" then
+				total += bucket
+			elseif type(bucket) == "table" then
+				local effects = bucket.effects or {}
+				if #effects == 0 then
+					total += bucket.total or 0
+				else
+					for _, effect in ipairs(effects) do
+						if self:ExplorationEffectMatches(effect, themeId, targetId) then
+							local value = effect.value_pp ~= nil and effect.value_pp or (effect.value or 0)
+							if effect.stacking == "HIGHEST_ONLY" then
+								if highestOnly == nil or value > highestOnly then
+									highestOnly = value
+								end
+							else
+								total += value
+							end
+							local cap = effect.party_cap_pp ~= nil and effect.party_cap_pp or effect.party_cap
+							if cap ~= nil and cap >= 0 then
+								positiveCap = positiveCap == nil and cap or math.min(positiveCap, cap)
+							elseif cap ~= nil then
+								negativeCap = negativeCap == nil and cap or math.max(negativeCap, cap)
+							end
+						end
+					end
+				end
+			end
+		end
+		if highestOnly ~= nil then
+			total += highestOnly
+		end
+		if positiveCap ~= nil then
+			total = math.min(total, positiveCap)
+		end
+		if negativeCap ~= nil then
+			total = math.max(total, negativeCap)
+		end
+		return total
+	end
+
+
+end

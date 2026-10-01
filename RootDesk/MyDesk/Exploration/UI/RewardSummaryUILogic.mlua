@@ -69,12 +69,12 @@ script RewardSummaryUILogic extends Logic
 		if not ok or type(summary) ~= "table" then return { ok = false, code = "PAYLOAD_INVALID" } end
 		local validated = _ManualRewardSummaryHandoffLogic:Validate(summary, summary.sourceActionId or "")
 		if not validated.ok then return validated end
-		local manualView = _ManualExplorationMapGraphPresenterLogic:GetRegisteredView("default")
-		local run = manualView ~= nil and manualView.Run or nil
-		if manualView == nil or manualView.SessionActive ~= true or run == nil
+		local manualView = _ManualExplorationMapGraphPresenterLogic:GetContext("default")
+		local run = manualView ~= nil and manualView.GetRun() or nil
+		if manualView == nil or manualView.GetSessionActive() ~= true or run == nil
 			or run.runId ~= summary.runId or run.version ~= summary.version then
 			log_warning("DE-REWARD SESSION_MISMATCH hasView=" .. tostring(manualView ~= nil)
-				.. " active=" .. tostring(manualView ~= nil and manualView.SessionActive or false)
+				.. " active=" .. tostring(manualView ~= nil and manualView.GetSessionActive() or false)
 				.. " runId=" .. tostring(run ~= nil and run.runId or "nil")
 				.. " payloadRunId=" .. tostring(summary.runId)
 				.. " version=" .. tostring(run ~= nil and run.version or "nil")
@@ -180,8 +180,6 @@ script RewardSummaryUILogic extends Logic
 		local icon = row:GetChildByName("Icon", false)
 		if not isvalid(icon) then return end
 		_SkillStoneIconPresentationLogic:Clear(icon)
-		_ItemGradePresentationLogic:ApplyItemStripe(icon,
-			data.kind ~= "SUPPLY" and (data.resourceId or data.templateId or "") or "", data.kind or "", 0)
 		icon.SpriteGUIRendererComponent.ImageRUID = DataRef("")
 		icon.Enable = false
 		local ruid = ""

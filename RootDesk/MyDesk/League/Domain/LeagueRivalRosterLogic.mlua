@@ -71,7 +71,7 @@ script LeagueRivalRosterLogic extends Logic
 				if team.source == "GENERATED" and season.rivalPolicyVersion == "LEAGUE_LOADOUT_V3"
 					and season.rosterGrowthFrozen == true then growth = team.members end
 				local generated = _RivalSquadGenerationLogic:BuildSquad(growth, anchor,
-					_LeagueTeamDomainLogic:DerivedSeed(season.seasonSeed, team.teamId), "generated:league:" .. tostring(season.seasonSeed) .. ":" .. team.teamId)
+					_DeterministicRandomLogic:HashV1(season.seasonSeed, team.teamId), "generated:league:" .. tostring(season.seasonSeed) .. ":" .. team.teamId)
 				if not generated.ok then return generated end
 				if growth == team.members then
 					for slot, snapshot in ipairs(generated.combatants) do
