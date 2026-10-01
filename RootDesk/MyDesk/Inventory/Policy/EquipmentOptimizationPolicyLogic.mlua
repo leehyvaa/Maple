@@ -8,20 +8,21 @@ script EquipmentOptimizationPolicyLogic extends Logic
 	end
 
 
-	method void ApplyProjectionBonus(table item, table entry, integer basisPoints)
+	method void ApplyConfiguredProjectionBonus(table item, table entry, integer basisPoints, integer optimizationBonusBp, integer maxHpBonusBp)
 		-- Pure shared projection on caller-owned data; repeated fresh reads never compound.
 		if (item.optimizedCharacterId or "") == "" then return end
 		local bonuses = item.bonuses
+		local rate = optimizationBonusBp / basisPoints
 		if entry.slot == "WEAPON" then
 			local key = entry.damage_type == "magic" and "magic" or "attack"
-			bonuses[key] = (bonuses[key] or 0) + (entry.attack or 0) * 0.1
+			bonuses[key] = (bonuses[key] or 0) + (entry.attack or 0) * rate
 		elseif entry.slot == "ARMOR" then
 			local basis = basisPoints
-			bonuses.physicalReductionBp = (bonuses.physicalReductionBp or 0) + math.floor((entry.physical_reduction or 0) * basis * 0.1 + 0.5)
-			bonuses.magicReductionBp = (bonuses.magicReductionBp or 0) + math.floor((entry.magic_reduction or 0) * basis * 0.1 + 0.5)
+			bonuses.physicalReductionBp = (bonuses.physicalReductionBp or 0) + math.floor((entry.physical_reduction or 0) * basis * rate + 0.5)
+			bonuses.magicReductionBp = (bonuses.magicReductionBp or 0) + math.floor((entry.magic_reduction or 0) * basis * rate + 0.5)
 		elseif entry.slot == "ACCESSORY" then
 			-- Accessories preserve every original option and add maximum health instead.
-			bonuses.optimizationMaxHpBp = 1000
+			bonuses.optimizationMaxHpBp = maxHpBonusBp
 		end
 	end
 

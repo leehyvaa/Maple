@@ -25,8 +25,8 @@ class UniqueSkillEditParentRegression(unittest.TestCase):
             "BuildCandidates", "HasActiveJob", "Status", "SelectSlot", "SelectStone",
             "TurnPage", "IsHeadquartersSkillEditParent", "CanChange", "MasteryRefundConfirmation", "Apply", "Close",
             "OnUpdate", "OnEndPlay", "DispatchPendingRequest", "RetryPendingRequest"})
-        self.h.load_class("SkillProjectionDomainLogic", {"PreviewMasteryRefundStones",
-            "MasteryRefundPolicyText", "MasteryRefundAmountText", "ProjectedSkillId", "SameProjectedSkill"})
+        self.h.load_class("SkillRulePresentationLogic", {"PreviewMasteryRefundStones",
+            "MasteryRefundPolicyText", "MasteryRefundAmountText", "ProjectedSkillId", "SameProjectedSkill", "SameProjectedSkillAtLevels"})
         render = re.search(r"method void Render\(\)\n(.*?)\n\tend", source, re.S).group(1)
         render = re.sub(r"(\w+)\s*\.\.=\s*", r"\1 = \1 .. ", render)
         self.lua.globals()._SkillLoadoutUILogic.Render = self.lua.eval("function(self)\n" + render + "\nend")
@@ -38,7 +38,8 @@ class UniqueSkillEditParentRegression(unittest.TestCase):
             rows = list(csv.DictReader(stream))
         dataset = self.lua.table_from({"GetRowCount": lambda _: len(rows),
                                       "GetCell": lambda _, index, key: rows[index - 1][key]})
-        self.lua.globals()._DataService = self.lua.table_from({"GetTable": lambda _, name: dataset})
+        previous = self.lua.globals()._DataService.GetTable
+        self.lua.globals()._DataService = self.lua.table_from({"GetTable": lambda owner, name: dataset if name == "UniqueSkillEvolutionData" else previous(owner, name)})
         with (ROOT / "RootDesk/MyDesk/Data/Catalogs/LocaleCharacterData.csv").open(
                 encoding="utf-8-sig", newline="") as stream:
             copy = {row["Key"]: row["ko"] for row in csv.DictReader(stream)}

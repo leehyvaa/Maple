@@ -644,8 +644,13 @@ script CharacterMetaApplicationLogic extends Logic
 				else
 					payload.totalCount = _CharacterGenerationCatalogLogic:PoolCount(native[category]) + (optional and 1 or 0)
 				end
-				payload.page = math.min(page, math.max(1, math.ceil(payload.totalCount / 12)))
-				for ordinal = (payload.page - 1) * 12 + 1, math.min(payload.page * 12, payload.totalCount) do
+				local pageSize = _UIPresentationRuleCatalogLogic:GetInteger("APPEARANCE_PAGE_SIZE")
+				if pageSize < 1 then
+					log_error("DE-APPEARANCE PAGE_POLICY_INVALID")
+					return {operation="AppearancePage", ok=false, code="PAGE_POLICY_INVALID", payloadJson=_HttpService:JSONEncode(payload)}
+				end
+				payload.page = math.min(page, math.max(1, math.ceil(payload.totalCount / pageSize)))
+				for ordinal = (payload.page - 1) * pageSize + 1, math.min(payload.page * pageSize, payload.totalCount) do
 					local index = ordinal - (optional and 1 or 0)
 					local ruid, label, colorHex = "", tostring(index), ""
 					local labelKey = index == 0 and (category == "EAR" and "ui.character.appearance.default_ear"

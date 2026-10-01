@@ -14,7 +14,14 @@ function lua(value) {
 function render(schema = JSON.parse(fs.readFileSync(schemaPath, 'utf8'))) {
   validateContractSchema(schema);
   const lines = ['@Logic', 'script SkillEffectSchemaLogic extends Logic', '', '\t-- Generated from schemas/skill_effect_contract.json; edit the schema and run the generator.'];
-  for (const key of ['root','operations','passives','statFields','unique']) lines.push(`\tproperty table ${key} = ${lua(schema[key])}`);
+  for (const key of ['root','operations','passives','statFields','unique']) {
+    if (key === 'unique') {
+      lines.push(`\tproperty table ${key} = {`);
+      for (const [name, definition] of Object.entries(schema[key]))
+        lines.push(`\t\t[${JSON.stringify(name)}]=${lua(definition)},`);
+      lines.push('\t}');
+    } else lines.push(`\tproperty table ${key} = ${lua(schema[key])}`);
+  }
   return lines.join('\n') + '\nend\n';
 }
 function check() {
@@ -26,7 +33,8 @@ if (require.main === module) {
     : parseGenerationArgs(process.argv.slice(2),{rootDir:root,liveDir:path.dirname(outputPath)});
   const {readExecutionContract,validateUniqueParameters}=require('./lib/skill_effect_contract.cjs');
   const {readCsv}=require('./dataset_generation_support.cjs');
-  const contract=readExecutionContract();
+  // Authoring validates the source contract before replacing an intentionally stale projection.
+  const contract=readExecutionContract(root, {checkProjection: false});
   const rows=readCsv(path.join(root,'RootDesk/MyDesk/Data/Catalogs/UniqueSkillEvolutionData.csv')).rows;
   for(const row of rows) {
     const parameters=JSON.parse(row.parametersJson);

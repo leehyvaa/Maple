@@ -4,7 +4,7 @@ const path = require('node:path');
 const {readRegistry}=require('../../lib/mlua_registry.cjs');
 const {validateContractSchema}=require('./skill_effect_schema_contract.cjs');
 
-function readExecutionContract(root = path.resolve(__dirname, '../../../..')) {
+function readExecutionContract(root = path.resolve(__dirname, '../../../..'), { checkProjection = true } = {}) {
   const domain = path.join(root, 'RootDesk/MyDesk/Combat/Domain');
   const effect = fs.readFileSync(path.join(domain, 'MonsterSkillV2EffectLogic.mlua'), 'utf8');
   const passive = fs.readFileSync(path.join(domain, 'MonsterSkillV2PassiveLogic.mlua'), 'utf8');
@@ -19,7 +19,7 @@ function readExecutionContract(root = path.resolve(__dirname, '../../../..')) {
   if(behaviors.size!==Object.keys(schema.unique).length || [...behaviors].some(key=>!schema.unique[key]))throw Error('Unique behavior schemas and lifecycle registry differ');
   if (operations.size !== Object.keys(schema.operations).length || [...operations].some(op=>!schema.operations[op])
       || passives.size !== Object.keys(schema.passives).length || [...passives].some(p=>!schema.passives[p])) throw Error('Skill effect schemas and registry differ');
-  require('../generate_skill_effect_schema.cjs').check();
+  if (checkProjection) require('../generate_skill_effect_schema.cjs').check();
   return {operations, passives, schema};
 }
 

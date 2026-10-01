@@ -44,7 +44,7 @@ script MonsterSkillV2EffectLogic extends Logic
 		local recipients={target}
 		if op.target == "SELF" then recipients={ctx.source}
 		elseif op.target == "ALLIES" then
-			recipients=_CombatSkillPrimitiveLogic:Targets(ctx.source,ctx.source,ctx.units,op.targets or 3,op.radius or -1,true,false)
+			recipients=_CombatSkillPrimitiveLogic:Targets(ctx.source,ctx.source,ctx.units,op.targets or _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_COOLDOWN_ALLY_TARGETS"),op.radius or -1,true,false)
 		end
 		for _,recipient in ipairs(recipients) do
 			if op.interval == nil or self:Lock(recipient,ctx.id..":CD",ctx.tick,op.interval) then

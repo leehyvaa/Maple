@@ -46,7 +46,15 @@ class GeneralUniqueAcquisition(unittest.TestCase):
     def bind(self, rows):
         dataset = self.lua.table_from({"GetRowCount": lambda _: len(rows),
                                       "GetCell": lambda _, index, key: rows[index-1].get(key, "")})
-        self.lua.globals()._DataService = self.lua.table_from({"GetTable": lambda _, name: dataset})
+        previous = self.lua.globals()._DataService.GetTable
+        with (ROOT / "RootDesk/MyDesk/Data/Catalogs/DataSetManifestData.csv").open(encoding="utf-8-sig", newline="") as stream:
+            manifest_rows = list(csv.DictReader(stream))
+        next(row for row in manifest_rows if row["dataSetName"] == "UniqueSkillEvolutionData")["minRows"] = str(len(rows))
+        manifest = self.lua.table_from({"GetRowCount": lambda _: len(manifest_rows),
+            "GetCell": lambda _, index, key: manifest_rows[index-1].get(key, "")})
+        self.lua.globals()._DataService = self.lua.table_from({
+            "GetTable": lambda owner, name: dataset if name == "UniqueSkillEvolutionData"
+                else manifest if name == "DataSetManifestData" else previous(owner, name)})
         self.catalog.Families = None
 
     def test_birth_and_every_stage_roll_all_candidates_equally_without_family_filter(self):
@@ -62,6 +70,18 @@ class GeneralUniqueAcquisition(unittest.TestCase):
             end
             assert(#catalog:GetSkillIds()==50)
         """)
+
+    def test_client_stage_projection_never_reads_server_progression_or_manifest(self):
+        self.catalog.IsClient = lambda _: True
+        self.catalog.MaximumStage = 0
+        dataset = self.lua.globals()._DataService.GetTable(None, "UniqueSkillEvolutionData")
+        def public_table(_, name):
+            self.assertEqual(name, "UniqueSkillEvolutionData")
+            return dataset
+        self.lua.globals()._DataService = self.lua.table_from({"GetTable": public_table})
+        self.assertTrue(self.catalog.EnsureLoaded(self.catalog))
+        self.assertEqual(self.catalog.GetMaximumStage(self.catalog), 5)
+        self.assertEqual(len(self.catalog.GetSkillIds(self.catalog)), 50)
 
     def test_mixed_history_preserves_selection_and_rejects_unowned_same_stage(self):
         self.lua.execute("""
@@ -158,15 +178,22 @@ class GeneralUniqueAcquisition(unittest.TestCase):
         """)
 
     def test_empty_next_stage_pool_blocks_promotion_without_progress_mutation(self):
-        rows = [dict(row, generationEnabled="false") if row["stage"] == "2" else row for row in self.rows]
-        self.bind(rows)
         self.lua.execute("""
             local ch=newborn(0)
             local before=_HttpService:JSONEncode(ch)
+            catalog.GenerationByStage[2]={}
             local result=_FacilityJobDomainLogic:ClaimJob_HandlePromote({},ch,{jobId='empty',seed=1})
             assert(not result.ok and result.code=='GENERAL_UNIQUE_POOL_EMPTY')
             assert(_HttpService:JSONEncode(ch)==before)
         """)
+
+    def test_empty_authored_stage_rejects_the_whole_catalog(self):
+        rows = [dict(row, generationEnabled="false") if row["stage"] == "2" else row for row in self.rows]
+        self.bind(rows)
+        self.assertFalse(self.catalog.EnsureLoaded(self.catalog))
+        self.assertIsNone(self.catalog.Families)
+        self.assertTrue(any('STAGE_POOL_EMPTY stage=2' in str(line)
+            for line in self.lua.globals().security_error_logs.values()))
 
     def test_legacy_missing_earned_definition_and_unknown_selection_fail_closed(self):
         self.h.load_class('CharacterDomainLogic', {'PreflightCharacterSkills', 'ResolveDefaultUniqueSkillId'})

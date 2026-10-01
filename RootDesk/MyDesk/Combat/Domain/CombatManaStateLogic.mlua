@@ -2,7 +2,6 @@
 script CombatManaStateLogic extends Logic
 
 	property table Tuning = nil
-	property number NaturalRecoveryPerSecond = 0.3
 
 	@ExecSpace("ServerOnly")
 	method table GetTuning()
@@ -11,7 +10,8 @@ script CombatManaStateLogic extends Logic
 		self.Tuning = {
 			maxMp = _CombatRuntimeCatalogLogic:GetInteger("MANA_MAX_MP"),
 			damageDealtGain = _CombatRuntimeCatalogLogic:GetInteger("MANA_DAMAGE_DEALT_GAIN_MILLI") / 1000,
-			damageTakenGain = _CombatRuntimeCatalogLogic:GetInteger("MANA_DAMAGE_TAKEN_GAIN_MILLI") / 1000
+			damageTakenGain = _CombatRuntimeCatalogLogic:GetInteger("MANA_DAMAGE_TAKEN_GAIN_MILLI") / 1000,
+			naturalRecoveryPerSecond = _CombatRuntimeCatalogLogic:GetInteger("MANA_NATURAL_RECOVERY_GAIN_MILLI") / 1000
 		}
 		return self.Tuning
 	end
@@ -104,7 +104,7 @@ script CombatManaStateLogic extends Logic
 			return
 		end
 		local startTick = math.max(previous, unit.naturalManaStopUntil or 0)
-		local rate = self.NaturalRecoveryPerSecond * math.max(0, 10000 + (unit.naturalManaRateBp or 0)) / 10000
+		local rate = self:GetTuning().naturalRecoveryPerSecond * math.max(0, 10000 + (unit.naturalManaRateBp or 0)) / 10000
 		local stepSeconds = _CombatRuntimeCatalogLogic:GetInteger("STEP_MS") / 1000
 		if tick > startTick and rate > 0 and unit.cell ~= nil and (not unit.uniquePassive or unit.monsterManaSkills) then
 			local before=unit.mp or 0

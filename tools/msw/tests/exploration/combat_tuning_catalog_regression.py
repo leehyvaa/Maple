@@ -19,6 +19,11 @@ EXPECTED = {
     'MONSTER_MASTERY_VALUE_CAP_BP': 5000, 'MONSTER_MASTERY_CURSE_CAP_BP': 5000,
     'MONSTER_MASTERY_STORE_RATE_CAP_BP': 10000, 'MONSTER_MASTERY_STORE_CAP_CAP_BP': 10000,
     'PLACEMENT_CHASE_SPEED_BP': 11500,
+    'MANA_NATURAL_RECOVERY_GAIN_MILLI': 300, 'PHYSICAL_DODGE_CAP_BP': 3500,
+    'ATTACK_SPEED_MIN_RATE_BP': 1000, 'PROJECTILE_SPEED_MIN_RATE_BP': 1000,
+    'DEFAULT_COOLDOWN_ALLY_TARGETS': 3, 'MOVEMENT_RANGE_BONUS_MAX_MILLI': 500,
+    'MOVEMENT_RANGE_BONUS_PER_CELL_BP': 1000, 'EQUIPMENT_OPTIMIZATION_BONUS_BP': 1000,
+    'EQUIPMENT_OPTIMIZATION_MAX_HP_BP': 1000,
 }
 
 
@@ -57,7 +62,7 @@ class CombatTuningCatalogRegression(unittest.TestCase):
         self.lua.execute('''
             _HeadlessCombatResultLogic={PushCue=function(self,cues,cue) table.insert(cues,cue) end}
             local function unit(team)
-                return {cell=19,team=team,alive=true,hp=100,maxMp=3,mp=0}
+                return {cell=19,team=team,alive=true,hp=100,maxMp=team=='PARTY' and 3 or 0,mp=0}
             end
             local source,target=unit('PARTY'),unit('MONSTER')
             local mana=_CombatManaStateLogic

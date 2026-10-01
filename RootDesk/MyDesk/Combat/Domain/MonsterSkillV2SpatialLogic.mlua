@@ -56,7 +56,7 @@ script MonsterSkillV2SpatialLogic extends Logic
 		if target.id == ctx.source.id then center=_PlacementCombatGridLogic:NearestEnemy(ctx.units,ctx.source) end
 		if center == nil then return end
 		local cells=op.cells
-		if ctx.rule.rangeBonus then cells=cells+math.min(.5,math.max(0,(ctx.source.rangeCells or 1)-1)*.1) end
+		if ctx.rule.rangeBonus then cells=cells+math.min(_CombatRuntimeCatalogLogic:GetInteger("MOVEMENT_RANGE_BONUS_MAX_MILLI")/1000,math.max(0,(ctx.source.rangeCells or 1)-1)*_CombatRuntimeCatalogLogic:GetInteger("MOVEMENT_RANGE_BONUS_PER_CELL_BP")/10000) end
 		self:Displace(ctx,ctx.source,center,cells,op.kind == "BACKSTEP")
 	end
 
@@ -64,7 +64,7 @@ script MonsterSkillV2SpatialLogic extends Logic
 	method table LineTargets(table ctx, table primary)
 		-- A finite straight corridor, ordered nearest first, never wraps around the board.
 		local origin=ctx.origin or ctx.source
-		local candidates=_CombatSkillPrimitiveLogic:Targets(ctx.source,origin,ctx.units,56,ctx.rule.range or math.max(ctx.source.rangeCells or 1,_CombatSkillRangePolicyLogic:Distance(origin,ctx.source)+1),false,false)
+		local candidates=_CombatSkillPrimitiveLogic:Targets(ctx.source,origin,ctx.units,_CombatGridGeometryLogic.CellCount,ctx.rule.range or math.max(ctx.source.rangeCells or 1,_CombatSkillRangePolicyLogic:Distance(origin,ctx.source)+1),false,false)
 		local result={}
 		local dq,dr=(primary.gridQ or 0)-(origin.gridQ or 0),(primary.gridR or 0)-(origin.gridR or 0)
 		for _,target in ipairs(candidates) do

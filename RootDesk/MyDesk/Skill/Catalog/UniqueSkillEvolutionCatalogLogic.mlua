@@ -1,6 +1,7 @@
 @Logic
 script UniqueSkillEvolutionCatalogLogic extends Logic
 
+	property integer MaximumStage = 0
 	property table Families = nil
 	property table Order = nil
 	property table GenerationOrder = nil
@@ -8,11 +9,58 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 	property table SkillOrder = nil
 	property table GenerationByStage = nil
 
+	method integer GetMaximumStage()
+		-- Server progression is authoritative; the client only projects stages from the public skill table.
+		if self.MaximumStage > 0 then return self.MaximumStage end
+		if self:IsClient() then
+			local skills = _DataService:GetTable("UniqueSkillEvolutionData")
+			if skills == nil or skills:GetRowCount() < 1 then
+				log_error("DE-DATA UNIQUE_STAGE_RULE_INVALID reason=PUBLIC_SKILL_DATA_MISSING") return 0
+			end
+			local maximum = 0
+			for row = 1, skills:GetRowCount() do
+				local stage = tonumber(skills:GetCell(row, "stage"))
+				if stage == nil or stage ~= math.floor(stage) or stage < 1 or stage > skills:GetRowCount() then
+					log_error("DE-DATA UNIQUE_STAGE_RULE_INVALID reason=PUBLIC_STAGE_INVALID") return 0
+				end
+				maximum = math.max(maximum, stage)
+			end
+			self.MaximumStage = maximum
+			return maximum
+		end
+		local data = _DataService:GetTable("PromotionProgressionData")
+		local minimum = _DataSetManifestCatalogLogic:GetDeclaredMinimum("PromotionProgressionData")
+		if data == nil or minimum < 1 or data:GetRowCount() < minimum then
+			log_error("DE-DATA UNIQUE_STAGE_RULE_INVALID reason=PROMOTION_DATA_MISSING")
+			return 0
+		end
+		local seen, maximum = {}, -1
+		for row = 1, data:GetRowCount() do
+			local rank = tonumber(data:GetCell(row, "promotion"))
+			if rank == nil or rank ~= math.floor(rank) or rank < 0 or seen[rank]
+				or data:GetCell(row, "enabled") ~= "true" then
+				log_error("DE-DATA UNIQUE_STAGE_RULE_INVALID reason=PROMOTION_ROW_INVALID")
+				return 0
+			end
+			seen[rank], maximum = true, math.max(maximum, rank)
+		end
+		if maximum + 1 ~= data:GetRowCount() then
+			log_error("DE-DATA UNIQUE_STAGE_RULE_INVALID reason=PROMOTION_GAP")
+			return 0
+		end
+		self.MaximumStage = maximum + 1
+		return self.MaximumStage
+	end
+
 	method boolean EnsureLoaded()
 		-- Validate each dataset row and publish independent unique stages atomically; family IDs remain lookup aliases.
 		if self.Families ~= nil then return true end
+		local maximumStage = self:GetMaximumStage()
+		if maximumStage < 1 then return false end
 		local data = _DataService:GetTable("UniqueSkillEvolutionData")
-		if data == nil or data:GetRowCount() < 5 then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(0) .. " column=catalog reason=MISSING_OR_TOO_SMALL") return false end
+		local minimum = 1
+		if not self:IsClient() then minimum = _DataSetManifestCatalogLogic:GetDeclaredMinimum("UniqueSkillEvolutionData") end
+		if data == nil or minimum < 1 or data:GetRowCount() < minimum then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(0) .. " column=catalog reason=MISSING_OR_TOO_SMALL") return false end
 		local families, stages, orders, familyOrders = {}, {}, {}, {}
 		for row = 1, data:GetRowCount() do
 			local family = data:GetCell(row, "familyId")
@@ -27,7 +75,7 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 			local id = data:GetCell(row, "stageSkillId")
 			local mode = data:GetCell(row, "activationMode")
 			if family == nil or family == "" or _SkillEffectSchemaLogic.unique[behaviorKey]==nil
-				or stage == nil or stage < 1 or stage > 5 or stage ~= math.floor(stage)
+					or stage == nil or stage < 1 or stage > maximumStage or stage ~= math.floor(stage)
 				or order == nil or order < 1 or order ~= math.floor(order)
 				or id ~= "unique_v2_" .. family .. "_s" .. tostring(math.floor(stage))
 				or stages[id] ~= nil or data:GetCell(row, "enabled") ~= "true"
@@ -39,7 +87,7 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 				log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row="..tostring(row).." skill="..id.." column=parametersJson detail="..reason)
 				return false
 			end
-			if (parameters.openingMp or 0)>0 and (stage~=5 or mode=="PASSIVE") then
+			if (parameters.openingMp or 0)>0 and (stage~=maximumStage or mode=="PASSIVE") then
 				log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row="..tostring(row).." skill="..id.." column=parametersJson detail=parameters.openingMp: CAPSTONE_ACTIVE_REQUIRED")
 				return false
 			end
@@ -68,7 +116,7 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 			stages[id] = rule
 		end
 		local dense, generation, orderKeys, skillOrder, generationByStage = {}, {}, {}, {}, {}
-		for stage = 1, 5 do generationByStage[stage] = {} end
+		for stage = 1, self.MaximumStage do generationByStage[stage] = {} end
 		for order, _ in pairs(orders) do table.insert(orderKeys, order) end
 		table.sort(orderKeys)
 		for _, order in ipairs(orderKeys) do
@@ -76,7 +124,7 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 			local family = families[familyId]
 			if family == nil then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(0) .. " column=familyId reason=FAMILY_MISSING") return false end
 			table.insert(dense, familyId)
-			for stage = 1, 5 do
+			for stage = 1, self.MaximumStage do
 				local rule = family[stage]
 				if rule ~= nil then
 					table.insert(skillOrder, rule.stageSkillId)
@@ -87,7 +135,7 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 		end
 		if #dense < 1 then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(0) .. " column=familyId reason=CATALOG_EMPTY") return false end
 		-- Creation and four promotions can reach stages 1..5; each needs a candidate, not a complete family.
-		for stage = 1, 5 do
+		for stage = 1, self.MaximumStage do
 			if #generationByStage[stage] == 0 then
 				log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=0 column=generationEnabled reason=STAGE_POOL_EMPTY stage=" .. tostring(stage))
 				return false
@@ -96,7 +144,7 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 		self.Families, self.Order, self.GenerationOrder, self.Stages = families, dense, generation, stages
 		self.SkillOrder, self.GenerationByStage = skillOrder, generationByStage
 		log("DE-UNIQUE CATALOG_READY generalSkills=" .. tostring(#skillOrder)
-			.. " firstStageCandidates=" .. tostring(#generationByStage[1]) .. " maxStage=5")
+			.. " firstStageCandidates=" .. tostring(#generationByStage[1]) .. " maxStage=" .. tostring(maximumStage))
 		return true
 	end
 
@@ -107,7 +155,7 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 		if stage ~= nil then return _MasterDataValueLogic:CopyValue(stage) end
 		local family = self.Families[id or ""]
 		if family == nil then return nil end
-		return _MasterDataValueLogic:CopyValue(family[math.max(1, math.min(5, math.floor(level or 1)))])
+		return _MasterDataValueLogic:CopyValue(family[math.max(1, math.min(self:GetMaximumStage(), math.floor(level or 1)))])
 	end
 
 	method table GetIds()
@@ -130,7 +178,7 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 
 	method table GetGenerationIdsForStage(integer stage)
 		-- Each promotion rolls only its own stage's enabled candidates; no fixed count or family constraint.
-		if not self:EnsureLoaded() or stage < 1 or stage > 5 then return {} end
+		if not self:EnsureLoaded() or stage < 1 or stage > self:GetMaximumStage() then return {} end
 		return _MasterDataValueLogic:CopyValue(self.GenerationByStage[stage] or {})
 	end
 
@@ -143,16 +191,17 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 
 	method integer GetUnlockedLevel(table character)
 		-- Preserve every previously unlocked stage, including legacy promotion/level mismatches.
-		return math.max(1, math.min(5, math.floor(math.max(tonumber(character.uniqueSkillLevel) or 1,
+		return math.max(1, math.min(self:GetMaximumStage(), math.floor(math.max(tonumber(character.uniqueSkillLevel) or 1,
 			(tonumber(character.promotion) or 0) + 1))))
 	end
 
 	method table GetEquipped(table character)
 		-- Select only an actually owned skill. Legacy saves are read until normalized once.
+		if not self:EnsureLoaded() then return nil end
 		if character == nil then return nil end
 		if character.uniqueSkillsByStage ~= nil then
 			local fallback = nil
-			for stage = 1, 5 do
+			for stage = 1, self.MaximumStage do
 				local id = character.uniqueSkillsByStage["stage" .. tostring(stage)]
 				local rule = self:Get(id or "", 1)
 				if rule ~= nil and rule.stage == stage and rule.stageSkillId == id then
@@ -173,6 +222,7 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 
 	method boolean NormalizeSelection(table character)
 		-- Migrate already earned legacy skills once, then persist exact acquired ids without re-rolling.
+		if not self:EnsureLoaded() then return false end
 		if self:ValidateOwnership(character) ~= "OK" then return false end
 		local equipped = self:GetEquipped(character)
 		if equipped == nil then return false end
@@ -191,7 +241,7 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 				.. " acquiredStages=" .. tostring(unlocked))
 		end
 		local highest = 1
-		for stage = 1, 5 do
+		for stage = 1, self.MaximumStage do
 			if character.uniqueSkillsByStage["stage" .. tostring(stage)] ~= nil then highest = stage end
 		end
 		local firstId = character.uniqueSkillsByStage.stage1
@@ -246,7 +296,7 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 		-- Add at most one rolled skill to the promotion transaction, preserving earlier skills and selection.
 		if self:ValidateOwnership(character) ~= "OK" then return {ok=false, code="UNIQUE_SKILL_HISTORY_INVALID"} end
 		self:NormalizeSelection(character)
-		if character.uniqueSkillsByStage == nil or stage < 2 or stage > 5 then return {ok=false, code="UNIQUE_SKILL_HISTORY_INVALID"} end
+		if character.uniqueSkillsByStage == nil or stage < 2 or stage > self:GetMaximumStage() then return {ok=false, code="UNIQUE_SKILL_HISTORY_INVALID"} end
 		local key = "stage" .. tostring(stage)
 		local previous = character.uniqueSkillsByStage[key]
 		if previous ~= nil then return {ok=true, skillId=previous, duplicate=true} end
@@ -262,10 +312,11 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 
 	method table GetUnlockedSkills(table character)
 		-- Return exact owned ids in acquisition-stage order, without granting monster-skill slots.
+		if not self:EnsureLoaded() then return nil end
 		local result = {}
 		if character == nil then return result end
 		if character.uniqueSkillsByStage ~= nil then
-			for stage = 1, 5 do
+			for stage = 1, self.MaximumStage do
 				local id = character.uniqueSkillsByStage["stage" .. tostring(stage)]
 				local rule = self:Get(id or "", 1)
 				if rule ~= nil and rule.stage == stage and rule.stageSkillId == id then table.insert(result, rule) end

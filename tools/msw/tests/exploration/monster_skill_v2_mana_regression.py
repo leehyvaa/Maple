@@ -15,6 +15,7 @@ class V2Mana(unittest.TestCase):
         self.h.lua.execute('''
             _CombatRuntimeCatalogLogic={GetInteger=function(self,key)
                 if key=='MANA_MAX_MP' then return 3 end
+                if key=='MANA_NATURAL_RECOVERY_GAIN_MILLI' then return 300 end
                 return 100
             end}
             _HeadlessCombatResultLogic={PushCue=function(self,cues,cue) table.insert(cues,cue) end}

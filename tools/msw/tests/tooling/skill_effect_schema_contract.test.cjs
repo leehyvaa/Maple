@@ -14,6 +14,29 @@ test('current complete schema validates before rendering',()=>{
   assert.equal(validateContractSchema(base),base);
   assert.match(render(base),/script SkillEffectSchemaLogic/);
 });
+test('authoring can replace a stale projection while retaining source registry validation',()=>{
+  const path=require('node:path');
+  const {readExecutionContract}=require('../../builders/lib/skill_effect_contract.cjs');
+  const root=path.resolve(__dirname,'../../../..');
+  const projection=path.join(root,'RootDesk/MyDesk/Skill/Policy/SkillEffectSchemaLogic.mlua');
+  const originalRead=fs.readFileSync;
+  try {
+    fs.readFileSync=function(file,...args){
+      if(path.resolve(String(file))===projection) return 'stale generated projection';
+      return originalRead.call(this,file,...args);
+    };
+    assert.throws(()=>readExecutionContract(root),/projection is stale/);
+    assert.doesNotThrow(()=>readExecutionContract(root,{checkProjection:false}));
+    const invalid=structuredClone(base);
+    invalid.operations.UNREGISTERED_OPERATION=structuredClone(Object.values(base.operations)[0]);
+    invalid.operations.UNREGISTERED_OPERATION.fields.op.enum=['UNREGISTERED_OPERATION'];
+    fs.readFileSync=function(file,...args){
+      if(path.resolve(String(file))===schemaPath) return JSON.stringify(invalid);
+      return originalRead.call(this,file,...args);
+    };
+    assert.throws(()=>readExecutionContract(root,{checkProjection:false}),/schemas and registry differ/);
+  } finally { fs.readFileSync=originalRead; }
+});
 test('schema rejects misspelled guard and comparison references',()=>{
   reject(s=>s.unique.venom.constraints.find(c=>c.lteField).when[0].field='harvestBpx',/unique.venom.constraints.*when.*field/);
   reject(s=>s.unique.venom.constraints.find(c=>c.lteField).lteField='stackMak',/lteField/);

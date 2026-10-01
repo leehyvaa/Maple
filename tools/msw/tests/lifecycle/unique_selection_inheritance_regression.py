@@ -37,7 +37,8 @@ class UniqueSelectionInheritance(unittest.TestCase):
             rows = list(csv.DictReader(f))
         data = self.lua.table_from({'GetRowCount': lambda _: len(rows),
                                    'GetCell': lambda _, i, key: rows[i - 1][key]})
-        self.lua.globals()._DataService = self.lua.table_from({'GetTable': lambda _, name: data})
+        previous = self.lua.globals()._DataService.GetTable
+        self.lua.globals()._DataService = self.lua.table_from({'GetTable': lambda owner, name: data if name == 'UniqueSkillEvolutionData' else previous(owner, name)})
         with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/MonsterSkillData.csv').open(encoding='utf-8-sig', newline='') as f:
             monsters = {r['skillId']: {'id': r['skillId'], 'name': r['displayName'], 'grade': r['grade']} for r in csv.DictReader(f)}
         self.lua.globals().monsters = self.lua.table_from(monsters, recursive=True)

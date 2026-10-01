@@ -100,7 +100,7 @@ script UniqueSkillActionEffectLogic extends Logic
 				if charge.stacks>=p.chargeMax then charge.stacks=0 runtime:Damage(ctx,target,p.dischargeBp,"MAGICAL","WIND",0) end
 			end
 			local nextTarget=nil
-			for _, candidate in ipairs(runtime:Enemies(ctx,target.cell,p.radius,56)) do
+			for _, candidate in ipairs(runtime:Enemies(ctx,target.cell,p.radius,_CombatGridGeometryLogic.CellCount)) do
 				if not visited[candidate.id] then nextTarget=candidate break end
 			end
 			target=nextTarget coefficient=math.floor(coefficient*p.falloffBp/10000)
@@ -414,7 +414,7 @@ script UniqueSkillActionEffectLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table SelectEnemy(table runtime, table ctx)
 		-- Ordinary casts require one living hostile target in range.
-		return runtime:Enemies(ctx,ctx.source.cell,ctx.source.rangeCells or 1,56)[1]
+		return runtime:Enemies(ctx,ctx.source.cell,ctx.source.rangeCells or 1,_CombatGridGeometryLogic.CellCount)[1]
 	end
 
 	@ExecSpace("ServerOnly")
@@ -444,7 +444,7 @@ script UniqueSkillActionEffectLogic extends Logic
 	method table SelectVenom(table runtime, table ctx)
 		-- Harvest the largest qualifying stack while retaining stable targeting ties.
 		local unit=ctx.source local state=ctx.state local target=nil local maximum=0
-		for _,candidate in ipairs(runtime:Enemies(ctx,unit.cell,unit.rangeCells or 1,56)) do
+		for _,candidate in ipairs(runtime:Enemies(ctx,unit.cell,unit.rangeCells or 1,_CombatGridGeometryLogic.CellCount)) do
 			local poison=state.owned[candidate.id]
 			if poison~=nil and poison.expire>ctx.tick and poison.stacks>=state.rule.parameters.harvestMin and poison.stacks>maximum then target=candidate maximum=poison.stacks end
 		end
@@ -510,7 +510,7 @@ script UniqueSkillActionEffectLogic extends Logic
 		if (skill.evolutionReplayBp or 0)<=0 or target.hp<=0 then return end
 			local replayBp=p.replayBp
 			-- Stage 4 explicitly replays base power; stage 5 replays the frozen amplified action.
-			if state.rule.stage == 5 then replayBp=replayBp*(skill.evolutionCombinedBoostBp or (10000+(skill.evolutionBoostBp or 0)))/10000 end
+			if state.rule.stage == _UniqueSkillEvolutionCatalogLogic:GetMaximumStage() then replayBp=replayBp*(skill.evolutionCombinedBoostBp or (10000+(skill.evolutionBoostBp or 0)))/10000 end
 			runtime:Schedule(ctx,target,p.replayDelaySec,math.floor((effect.coefficientBp or 10000)*replayBp/10000),
 				effect.damageType or "PHYSICAL",effect.element or "","REPLAY")
 			local event=state.events[#state.events]
