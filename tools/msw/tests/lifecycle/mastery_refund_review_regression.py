@@ -46,7 +46,8 @@ class MasteryRefundReview(unittest.TestCase):
         ''')
 
     def test_real_unique_aliases_preserve_mastery_but_distinct_skills_reset(self):
-        self.h.load_class('SkillDefinitionCatalogLogic', {'CanonicalUniqueSkillId', 'CanonicalSkillId', 'GetUniqueSkill', 'GetSkill'})
+        self.h.load_class('SkillDefinitionCatalogLogic', {'CanonicalUniqueSkillId', 'CanonicalSkillId', 'GetUniqueSkill', 'GetSkill',
+            'CanonicalUniqueSkillIdAtLevel'})
         self.h.load_class('GrowthChoiceLogic', {'ResolveSkillChoice', 'IsOfferedCandidate', 'EnsureSkillSlotMetadata'})
         folder=ROOT / 'RootDesk/MyDesk/Data/Catalogs'
         with (folder/'SkillAliasData.csv').open(encoding='utf-8-sig',newline='') as f:
@@ -369,6 +370,84 @@ class MasteryRefundReview(unittest.TestCase):
             end
             _GameRequestBridgeCharacterLogic:RequestUseMasteryItem(bridge,'c','different-item',{valid},4,'valid-after-errors')
             assert(responses[#responses].code=='REQUEST_CONFLICT' and commits==1)
+        ''')
+
+    def test_mastery_spends_reject_saved_hidden_slots_before_consuming_items(self):
+        self.h.load_class('PlayerInventoryComponent', {'UseMasteryItem','UseMasteryStones','MasterySpendFingerprint'})
+        self.lua.execute('''
+            _SkillGrowthRuleCatalogLogic.GetMaximumSlotCount=function() return 5 end
+            _ItemUseCatalogLogic={Resolve=function() return {enabled=true,useKind='MASTERY',
+                parameterSource='SKILL_SYSTEM_RULE',parameterKey='MASTERY_STONE_EXP'} end}
+            local inv=_PlayerInventoryComponent
+            inv.CreateWorkingCopy=function(self) return _HttpService:JSONDecode(self.PayloadJson) end
+            inv.RestorePayload=function(self,raw) self.PayloadJson=raw end
+            local invalid={'slot01','slot1.0','slot1e0','slot+1','slot 1','slot1 ','slot1.5','slot5e0',
+                'slot0','slot6','unique','slot9007199254740992'}
+            for _,slot in ipairs(invalid) do
+                for _,legacy in ipairs({false,true}) do
+                    local c={characterId='c',promotion=4,skillSlots={[slot]='skill'},
+                        skillSlotMetadata={[slot]={skillId='skill',masteryLevel=1,masteryExp=0}}}
+                    inv.PayloadJson=_HttpService:JSONEncode({dataVersion=4,appliedOps={},stackables={mastery_stone=4}})
+                    local beforeC,beforeI=_HttpService:JSONEncode(c),inv.PayloadJson
+                    local spends={{slot=slot,count=2,expectedSkillId='skill',expectedCharacterVersion=1}}
+                    local r=legacy and inv:UseMasteryStones(c,spends,4,'bad-hidden',1)
+                        or inv:UseMasteryItem(c,'mastery_stone',spends,4,'bad-hidden',1)
+                    assert(not r.ok and r.code=='MASTERY_SPEND_INVALID','hidden slot consumed mastery: '..slot)
+                    assert(_HttpService:JSONEncode(c)==beforeC and inv.PayloadJson==beforeI,'invalid slot changed mastery/receipt/balance')
+                end
+            end
+            for index=1,5 do
+                local slot='slot'..tostring(index)
+                local c={characterId='c',promotion=0,skillSlots={[slot]='skill'},
+                    skillSlotMetadata={[slot]={skillId='skill',masteryLevel=1,masteryExp=0}}}
+                inv.PayloadJson=_HttpService:JSONEncode({dataVersion=4,appliedOps={},stackables={mastery_stone=4}})
+                local spends={{slot=slot,count=1,expectedSkillId='skill',expectedCharacterVersion=1}}
+                local r=inv:UseMasteryItem(c,'mastery_stone',spends,4,'valid-slot',1)
+                assert(r.ok and r.mutated and c.skillSlotMetadata[slot].masteryLevel==2,'canonical carried slot rejected')
+                local after=inv.PayloadJson
+                assert(inv:UseMasteryItem(c,'mastery_stone',spends,4,'valid-slot',2).ok and inv.PayloadJson==after,'receipt replay changed')
+            end
+            local slot='slot1e0' local spends={{slot=slot,count=2,expectedSkillId='skill',expectedCharacterVersion=1}}
+            local fingerprint=inv:MasterySpendFingerprint('mastery_stone',{characterId='c'},spends,4)
+            inv.PayloadJson=_HttpService:JSONEncode({dataVersion=5,appliedOps={old=true},stackables={mastery_stone=2},
+                itemUseBindings={old={fingerprint=fingerprint}}})
+            local before=inv.PayloadJson
+            assert(inv:UseMasteryItem({characterId='c'},'mastery_stone',spends,4,'old',99).ok
+                and inv.PayloadJson==before,'completed historical receipt was retroactively rejected')
+        ''')
+
+    def test_noncanonical_slot_keys_cannot_consume_books_into_hidden_slots(self):
+        self.h.load_class('PlayerInventorySupportLogic', {'BuildApplySkillStone'})
+        self.lua.execute('''
+            local policy=_SkillLoadoutPolicyLogic
+            _SkillGrowthRuleCatalogLogic.GetMaximumSlotCount=function() return 5 end
+            _SkillGrowthRuleCatalogLogic.GetUnlockedSlotCount=function() return 5 end
+            _SkillGrowthRuleCatalogLogic.GetSlotPermission=function(_,index)
+                if index>=1 and index<=5 and index==math.floor(index) then
+                    return {activeAllowed=true,topAllowed=false} end
+            end
+            local skill={id='new',kind='PASSIVE',grade='COMMON'}
+            _SkillDefinitionCatalogLogic={EnsureLoaded=function() return true end,
+                CanonicalSkillId=function(_,id) return id=='new' and id or '' end,
+                GetSkill=function(_,id) return id=='new' and skill or nil end,
+                LegacyAlias=function(_,id) return id end}
+            _UniqueSkillEvolutionCatalogLogic={Get=function() return nil end}
+            policy.MeetsRequirements=function() return {ok=true,skill=skill} end
+            local function check(slot,valid)
+                local c={promotion=4,skillSlots={slot1='',slot2='',slot3='',slot4='',slot5=''},skillSlotMetadata={schemaVersion=1}}
+                local d={dataVersion=3,stackables={['skill_stone.new']=1},appliedOps={}}
+                local beforeC,beforeD=_HttpService:JSONEncode(c),_HttpService:JSONEncode(d)
+                local r=_PlayerInventorySupportLogic:BuildApplySkillStone(d,c,'new',slot,3,'slot-check',nil)
+                if valid then
+                    assert(r.ok and c.skillSlots[slot]=='new' and d.stackables['skill_stone.new']==0)
+                else
+                    assert(not r.ok and r.code=='SKILL_SLOT_INVALID','accepted hidden key '..slot)
+                    assert(_HttpService:JSONEncode(c)==beforeC and _HttpService:JSONEncode(d)==beforeD)
+                end
+            end
+            for _,slot in ipairs({'slot01','slot1.0','slot1e0','slot+1','slot 1','slot1 ','slot1.5','slot5e0',
+                'slot6','slot'..string.rep('9',400)}) do check(slot,false) end
+            for index=1,5 do check('slot'..index,true) end
         ''')
 
 

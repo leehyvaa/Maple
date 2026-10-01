@@ -181,7 +181,7 @@ class EquipmentOptimizationRegression(unittest.TestCase):
             ring.optimizedCharacterId='hero'; ring.boundCharacterId='hero'
             d.items.ring=ring
             d.equippedByCharacter.hero={weapon='',armor='',accessory='ring'}
-            local equipment=_PlayerInventorySupportLogic:BuildEquippedCombatBonuses(d,'hero',_PlayerInventoryComponent)
+            local equipment=_PlayerInventorySupportLogic:BuildEquippedCombatBonuses(d,'hero')
             assert(equipment.maxHp==100 and equipment.optimizationMaxHpBp==1000)
             _CombatFormulaLogic={ComputeMaxHp=function() return 100 end,
                 ComputeAttack=function() return 50 end,ComputeMagic=function() return 60 end}
@@ -196,7 +196,7 @@ class EquipmentOptimizationRegression(unittest.TestCase):
             end
             ring.boundCharacterId=''
             d.equippedByCharacter.hero.accessory=''
-            equipment=_PlayerInventorySupportLogic:BuildEquippedCombatBonuses(d,'hero',_PlayerInventoryComponent)
+            equipment=_PlayerInventorySupportLogic:BuildEquippedCombatBonuses(d,'hero')
             assert((equipment.optimizationMaxHpBp or 0)==0)
         ''')
 

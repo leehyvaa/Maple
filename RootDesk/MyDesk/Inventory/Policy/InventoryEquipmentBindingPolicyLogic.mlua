@@ -1,0 +1,63 @@
+@Logic
+script InventoryEquipmentBindingPolicyLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method string FindEquippedOwner(table data, string itemInstanceId)
+		-- Finds the character currently owning an equipped item.
+		if data == nil or data.equippedByCharacter == nil or itemInstanceId == "" then
+			return ""
+		end
+		for characterId, slots in pairs(data.equippedByCharacter) do
+			if characterId ~= "schemaVersion" and slots ~= nil then
+				if slots.weapon == itemInstanceId or slots.armor == itemInstanceId
+						or slots.accessory == itemInstanceId then
+					return characterId
+				end
+			end
+		end
+		return ""
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method boolean IsValidEquippedItem(table item, string characterId)
+		-- Returns whether the current state satisfies the valid equipped item condition.
+		return item ~= nil and item.kind == "EQUIPMENT" and item.boundCharacterId == characterId
+			and _EquipmentOptimizationPolicyLogic:CanEquip(item, characterId)
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method boolean RepairEquipmentBindings(table data)
+		-- Performs repair equipment bindings within the script's declared authority.
+		if data == nil or data.items == nil or data.equippedByCharacter == nil then
+			return false
+		end
+		local changed = false
+		for characterId, slots in pairs(data.equippedByCharacter) do
+			if characterId ~= "schemaVersion" and slots ~= nil then
+				for field, requiredSlot in pairs({ weapon = "WEAPON", armor = "ARMOR", accessory = "ACCESSORY" }) do
+					local itemId = slots[field] or ""
+					local item = itemId ~= "" and data.items[itemId] or nil
+					if itemId ~= "" and (item == nil or item.kind ~= "EQUIPMENT" or item.slot ~= requiredSlot
+						or not _EquipmentOptimizationPolicyLogic:CanEquip(item, characterId)) then
+						slots[field] = ""
+						changed = true
+					end
+				end
+			end
+		end
+		for itemId, item in pairs(data.items) do
+			if itemId ~= "schemaVersion" and item ~= nil and item.kind == "EQUIPMENT" then
+				local expectedOwner = self:FindEquippedOwner(data, itemId)
+				if (item.boundCharacterId or "") ~= expectedOwner then
+					item.boundCharacterId = expectedOwner
+					changed = true
+				end
+			end
+		end
+		return changed
+	end
+
+
+end

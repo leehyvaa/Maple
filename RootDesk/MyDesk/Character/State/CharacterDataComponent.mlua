@@ -563,13 +563,10 @@ script CharacterDataComponent extends Component
 		for _, entry in ipairs(data.characters or {}) do
 			if entry.characterId == characterId then character = entry break end
 		end
-		local code = _UniqueSkillEvolutionCatalogLogic:ValidateSelection(character, skillId, hasActiveJob)
+		local code = _UniqueSkillEvolutionCatalogLogic:ValidateDedicatedSelection(character, skillId, hasActiveJob)
 		if code ~= "OK" then return { ok = false, code = code, version = data.dataVersion } end
 		if character.equippedUniqueSkillId == skillId then
 			return { ok = true, code = "OK", version = data.dataVersion, mutated = false }
-		end
-		if (character.skillSlots or {}).slot5 == skillId then
-			return { ok = false, code = "SKILL_DUPLICATE", version = data.dataVersion }
 		end
 		character.equippedUniqueSkillId = skillId
 		character.equipmentVersion = (character.equipmentVersion or 0) + 1
@@ -594,7 +591,9 @@ script CharacterDataComponent extends Component
 		end
 		local code = _UniqueSkillEvolutionCatalogLogic:ValidateFifthSlotSelection(character, skillId, hasActiveJob)
 		if code ~= "OK" then return { ok = false, code = code, version = data.dataVersion } end
-		if character.skillSlots.slot5 == skillId then
+		local metadata = (character.skillSlotMetadata or {}).slot5 or {}
+		local existing = _UniqueSkillEvolutionCatalogLogic:Get(character.skillSlots.slot5 or "", metadata.inheritedLevel or 1)
+		if character.skillSlots.slot5 == skillId or (existing ~= nil and existing.stageSkillId == skillId) then
 			return { ok = true, code = "OK", version = data.dataVersion, mutated = false,
 				masteryRefundStones = 0, masteryPreserved = true }
 		end

@@ -230,9 +230,8 @@ script SkillLoadoutUILogic extends Logic
 		return self.Character ~= nil and self.Character.retired ~= true
 			and (self.Character.runLockId or "") == "" and entry ~= nil
 			and entry.locked ~= true and (not entry.isUnique or (self:IsHeadquartersSkillEditParent()
-				and _UniqueSkillEvolutionCatalogLogic:ValidateSelection(self.Character,
-					self.SelectedSkillId, self:HasActiveJob()) == "OK"
-				and (self.Character.skillSlots or {}).slot5 ~= self.SelectedSkillId))
+				and _UniqueSkillEvolutionCatalogLogic:ValidateDedicatedSelection(self.Character,
+					self.SelectedSkillId, self:HasActiveJob()) == "OK"))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -315,7 +314,8 @@ script SkillLoadoutUILogic extends Logic
 		if self.SelectedSlot == 6 then return "" end
 		local entry = self.Entries[self.SelectedSlot] or {}
 		local ownedUnique = _UniqueSkillEvolutionCatalogLogic:Get(self.SelectedSkillId, 1) ~= nil
-		if ownedUnique and _SkillProjectionDomainLogic:SameProjectedSkill(self.Snapshot.skillRules, entry.skillId, self.SelectedSkillId) then
+		if ownedUnique and _SkillProjectionDomainLogic:SameProjectedSkillAtLevels(self.Snapshot.skillRules,
+			entry.skillId, entry.level or 1, self.SelectedSkillId, 1) then
 			return _PresentationCopyCatalogLogic:Text("ui.skillmastery.same_skill")
 		end
 		if not ownedUnique then

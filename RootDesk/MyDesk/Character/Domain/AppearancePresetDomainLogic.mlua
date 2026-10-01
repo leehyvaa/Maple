@@ -7,27 +7,9 @@ script AppearancePresetDomainLogic extends Logic
 	end
 
 	method boolean Validate(table presets)
-		-- Missing presets are compatible with every pre-feature resource save.
-		if presets == nil then return true end
-		if type(presets) ~= "table" or presets.schemaVersion ~= 1 then return false end
-		for key, entry in pairs(presets) do
-			if key ~= "schemaVersion" then
-				if key ~= "1" and key ~= "2" and key ~= "3" then return false end
-				if type(entry) ~= "table" or type(entry.revision) ~= "number"
-					or entry.revision < 1 or entry.revision > 9007199254740991 or entry.revision ~= math.floor(entry.revision)
-					or type(entry.selectionCode) ~= "string" or #entry.selectionCode > 256
-					or type(entry.seed) ~= "number" or entry.seed < 1 or entry.seed > 9007199254740991
-					or entry.seed ~= math.floor(entry.seed)
-					or type(entry.appearanceStyle) ~= "string"
-					or type(entry.wingCosmeticId) ~= "string" or #entry.wingCosmeticId > 100 then return false end
-				for _, field in ipairs({"bodyRuid", "eyeAccessoryRuid", "faceAccessoryRuid"}) do
-					if type(entry[field]) ~= "string" or #entry[field] > 32 then return false end
-				end
-			end
-		end
-		return true
+		-- Delegate the shared contract to its independent owner.
+		return _AppearancePresetPolicyLogic:Validate(presets)
 	end
-
 	method string SelectionCode(table appearance)
 		-- Store editable indices instead of duplicating the catalog's avatar resource IDs.
 		local code = table.concat({tostring(appearance.hairIndex), tostring(appearance.faceIndex),

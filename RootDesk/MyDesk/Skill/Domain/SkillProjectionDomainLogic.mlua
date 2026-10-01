@@ -14,6 +14,17 @@ script SkillProjectionDomainLogic extends Logic
 			and self:ProjectedSkillId(rules, firstId) == self:ProjectedSkillId(rules, secondId)
 	end
 
+	method boolean SameProjectedSkillAtLevels(table rules, string firstId, integer firstLevel, string secondId, integer secondLevel)
+		-- Compare projected aliases at their inherited stage without collapsing distinct stages of one legacy family.
+		if firstId == nil or firstId == "" or secondId == nil or secondId == "" then return false end
+		local first = self:ProjectedSkillId(rules, firstId)
+		local second = self:ProjectedSkillId(rules, secondId)
+		local firstRule = _UniqueSkillEvolutionCatalogLogic:Get(first, firstLevel)
+		local secondRule = _UniqueSkillEvolutionCatalogLogic:Get(second, secondLevel)
+		return (firstRule ~= nil and firstRule.stageSkillId or first)
+			== (secondRule ~= nil and secondRule.stageSkillId or second)
+	end
+
 	@ExecSpace("ServerOnly")
 	method string AttachMasteryRefundResult(string payloadJson, table result)
 		-- Adds response-only feedback after a committed replacement; no receipt or storage schema changes.

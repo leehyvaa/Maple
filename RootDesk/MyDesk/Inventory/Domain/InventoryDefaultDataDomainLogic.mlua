@@ -1,0 +1,124 @@
+@Logic
+script InventoryDefaultDataDomainLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table BuildDefaultStackables()
+		-- Builds default stackables from validated input without changing authority.
+		local values = _InventoryOperationCatalogLogic:BuildDefaultStackables()
+		if values == nil then
+			log_error("DE-DATA INVENTORY_STACKABLE_DEFAULTS_MISSING")
+			return { schemaVersion = 1 }
+		end
+		return values
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method table BuildStarterEquipment()
+		-- Builds starter equipment from validated input without changing authority.
+		local items = {}
+		local assignments = {}
+		if not _CharacterProgressionRepositoryLogic:EnsureLoaded() or not _SkillEconomyCatalogLogic:EnsureLoaded()
+			or not _EquipmentCatalogLogic:EnsureLoaded() then
+			return { items = items, assignments = assignments }
+		end
+		local slots = {
+			{ field = "weapon", templateField = "weapon" },
+			{ field = "armor", templateField = "armor" },
+			{ field = "accessory", templateField = "accessory" }
+		}
+		local starterRoster = _CharacterProgressionRepositoryLogic:GetStarterRoster()
+		for _, starter in ipairs(starterRoster) do
+			local templates = _SkillEconomyCatalogLogic:GetStarterEquipmentTemplates(starter.roleTag)
+			local characterTemplate = _CharacterTemplateCatalogLogic:Get(starter.templateId)
+			local creationGear = characterTemplate ~= nil
+				and _InventoryCreationEquipmentPolicyLogic:ResolveCreationEquipment(characterTemplate) or nil
+			if templates == nil or creationGear == nil then
+				log_error("DE-GDD09 STARTER_EQUIPMENT_ROLE_MISSING role=" .. tostring(starter.roleTag))
+				return { items = {}, assignments = {} }
+			end
+			-- Role data retains its starter accessory; weapon and armor use the creation rule.
+			templates.weapon = creationGear.weapon
+			templates.armor = creationGear.armor
+			local stableStem, replacementCount = string.gsub(starter.characterId or "", "^char%-", "")
+			assignments[starter.characterId] = {}
+			for _, slot in ipairs(slots) do
+				local instanceId = "starter-" .. stableStem .. "-" .. slot.field
+				local item = _EquipmentCatalogLogic:BuildInventoryItem(instanceId, templates[slot.templateField], true)
+				if item == nil then
+					log_error("DE-GDD09 STARTER_EQUIPMENT_TEMPLATE_MISSING id=" .. tostring(templates[slot.templateField]))
+					return { items = {}, assignments = {} }
+				end
+				item.decomposable = false
+				if slot.field == "weapon" then
+					item.bonuses.roleLabel = starter.roleTag
+				end
+				items[instanceId] = item
+				assignments[starter.characterId][slot.field] = instanceId
+			end
+		end
+		return { items = items, assignments = assignments }
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method boolean EnsureStarterEquipment(table data)
+		-- Ensures the starter equipment contract is loaded and valid before use.
+		local starter = self:BuildStarterEquipment()
+		local changed = false
+		for itemId, item in pairs(starter.items) do
+			if data.items[itemId] == nil then
+				data.items[itemId] = item
+				changed = true
+			end
+		end
+		for characterId, wanted in pairs(starter.assignments) do
+			data.equippedByCharacter[characterId] = data.equippedByCharacter[characterId] or { weapon = "",
+				armor = "",
+				accessory = "" }
+			local slots = data.equippedByCharacter[characterId]
+			for field, itemId in pairs(wanted) do
+				if (slots[field] or "") == "" then
+					slots[field] = itemId
+					changed = true
+				end
+			end
+		end
+		return changed
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method table BuildDefaultData()
+		-- Builds default data from validated input without changing authority.
+		_CharacterProgressionRepositoryLogic:EnsureLoaded()
+		local bootstrap = _CharacterProgressionRepositoryLogic:GetInventoryBootstrap()
+		if bootstrap == nil then
+			return nil
+		end
+		local items = { schemaVersion = 1 }
+		local equipped = { schemaVersion = 1 }
+		for instanceId, item in pairs(bootstrap.items) do
+			items[instanceId] = item
+		end
+		for _, characterId in ipairs(bootstrap.characterIds) do
+			equipped[characterId] = { weapon = "", armor = "", accessory = "" }
+		end
+		local data = {
+			schemaVersion = 2,
+			dataVersion = 1,
+			capacity = bootstrap.capacity,
+			items = items,
+			equippedByCharacter = equipped,
+			stackables = self:BuildDefaultStackables(),
+			growthDataVersion = 1,
+			appliedOps = { schemaVersion = 1 },
+			lastActionId = ""
+		}
+		self:EnsureStarterEquipment(data)
+		_InventoryEquipmentBindingPolicyLogic:RepairEquipmentBindings(data)
+		return data
+	end
+
+
+end

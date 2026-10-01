@@ -9,25 +9,11 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 	property table GenerationByStage = nil
 
 	method boolean EnsureLoaded()
-		-- Publish independent general unique skills atomically; legacy family ids are lookup aliases only.
+		-- Validate each dataset row and publish independent unique stages atomically; family IDs remain lookup aliases.
 		if self.Families ~= nil then return true end
 		local data = _DataService:GetTable("UniqueSkillEvolutionData")
 		if data == nil or data:GetRowCount() < 5 then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(0) .. " column=catalog reason=MISSING_OR_TOO_SMALL") return false end
 		local families, stages, orders, familyOrders = {}, {}, {}, {}
-		local behaviorRequired = {
-			vitality={"allowFullHpRefresh","healHpBp","healMagicBp","thresholdBp","regenHpBp","regenSec","durationSec","hpBonusBp","hasteBp","auraBp","lifestealBp","overhealBp","shieldCapBp","radius","targets"},
-			bulwark={"reductionBp","reflectBp","storeBp","storeCapBp","stanceReductionBp","stanceCapBp","durationSec","radius","targets"},
-			flurry={"hasteBp","comboHasteBp","comboMax","comboSec","echoEvery","echoBp","cloneBp","durationSec","cooldownSec"},
-			ignition={"dotBp","durationSec","stackMax","spreadTargets","spreadStacks","radius","explodeBp","fieldBp","fieldSec","cooldownSec","targets"},
-			frost={"secondaryColdEnabled","slowBp","slowSec","coldMax","coldSec","freezeSec","immuneSec","shatterBp","shatterTargets","radius","durationSec","targets"},
-			lightning={"hitBp","targets","radius","falloffBp","chargeMax","chargeSec","dischargeBp","linkTargets","durationSec","cooldownSec"},
-			venom={"dotBp","durationSec","stackMax","weakenBp","healReductionBp","harvestMin","harvestBp","radius","targets"},
-			shadow={"markCapEnabled","durationSec","cooldownSec","ambushBp","pierceBp","markBp","markSec","markCapBp","refundBp"},
-			gravity={"pullEnabled","radius","targets","durationSec","slowBp","pressureBp","pressureMax","explodeBp","pressureDamageBp","pullSec","finishTargets"},
-			resonance={"echoBp","echoCount","echoDelaySec","chargeMax","boostBp","replayBp","replayDelaySec"},
-		}
-		local supportedBehavior = {vitality=true, bulwark=true, flurry=true, ignition=true, frost=true,
-			lightning=true, venom=true, shadow=true, gravity=true, resonance=true}
 		for row = 1, data:GetRowCount() do
 			local family = data:GetCell(row, "familyId")
 			local behaviorKey = data:GetCell(row, "behaviorKey")
@@ -40,7 +26,7 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 			local order = tonumber(data:GetCell(row, "sortOrder"))
 			local id = data:GetCell(row, "stageSkillId")
 			local mode = data:GetCell(row, "activationMode")
-			if family == nil or family == "" or not supportedBehavior[behaviorKey]
+			if family == nil or family == "" or _SkillEffectSchemaLogic.unique[behaviorKey]==nil
 				or stage == nil or stage < 1 or stage > 5 or stage ~= math.floor(stage)
 				or order == nil or order < 1 or order ~= math.floor(order)
 				or id ~= "unique_v2_" .. family .. "_s" .. tostring(math.floor(stage))
@@ -48,25 +34,15 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 				or (mode ~= "ACTIVE" and mode ~= "PASSIVE" and mode ~= "MIXED") then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(row) .. " column=identity reason=ROW_INVALID") return false end
 			local ok, parameters = pcall(function() return _HttpService:JSONDecode(data:GetCell(row, "parametersJson")) end)
 			if not ok or type(parameters) ~= "table" or next(parameters) == nil then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(row) .. " column=parametersJson reason=JSON_INVALID") return false end
-			for _, key in ipairs({"allowFullHpRefresh", "secondaryColdEnabled", "markCapEnabled", "pullEnabled"}) do
-				if parameters[key] ~= nil and parameters[key] ~= 0 and parameters[key] ~= 1 then return false end
+			local reason=_MonsterSkillExecutionPolicyLogic:UniqueDefinitionError(behaviorKey,parameters,mode)
+			if reason~="" then
+				log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row="..tostring(row).." skill="..id.." column=parametersJson detail="..reason)
+				return false
 			end
-			for key, value in pairs(parameters) do
-				if type(key) ~= "string" or type(value) ~= "number" or value < 0 or value ~= value or value == math.huge then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(row) .. " column=parametersJson reason=NUMBER_INVALID") return false end
-				-- Bound content edits before they can create unbounded proc queues or invalid reductions.
-				if string.sub(key,-2)=="Bp" and (value>10000 or value~=math.floor(value)) then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(row) .. " column=parametersJson reason=BASIS_POINTS_INVALID") return false end
-				if string.sub(key,-3)=="Sec" and value>60 then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(row) .. " column=parametersJson reason=DURATION_INVALID") return false end
-				if string.sub(key,-3)=="Max" and (value>56 or value~=math.floor(value)) then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(row) .. " column=parametersJson reason=MAX_COUNT_INVALID") return false end
-				if (key=="targets" or key=="finishTargets" or key=="linkTargets" or key=="spreadTargets" or key=="shatterTargets") and (value>56 or value~=math.floor(value)) then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(row) .. " column=parametersJson reason=TARGETS_INVALID") return false end
-				if key=="echoCount" and (value<1 or value>2 or value~=math.floor(value)) then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(row) .. " column=parametersJson reason=ECHO_COUNT_INVALID") return false end
-					if key=="echoEvery" and (value<1 or value~=math.floor(value)) then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(row) .. " column=parametersJson reason=ECHO_INTERVAL_INVALID") return false end
-					if key=="openingMp" and (value>2 or value~=math.floor(value)
-						or (value>0 and (stage~=5 or mode=="PASSIVE"))) then
-						log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(row) .. " column=parametersJson reason=OPENING_MP_INVALID")
-						return false
-					end
+			if (parameters.openingMp or 0)>0 and (stage~=5 or mode=="PASSIVE") then
+				log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row="..tostring(row).." skill="..id.." column=parametersJson detail=parameters.openingMp: CAPSTONE_ACTIVE_REQUIRED")
+				return false
 			end
-			for _, key in ipairs(behaviorRequired[behaviorKey]) do if parameters[key] == nil then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(row) .. " column=parametersJson reason=REQUIRED_PARAMETER_MISSING") return false end end
 			if familyOrders[family] ~= nil and familyOrders[family] ~= order then log_error("DE-DATA UNIQUESKILLEVOLUTIONDATA_INVALID dataSet=UniqueSkillEvolutionData row=" .. tostring(row) .. " column=sortOrder reason=FAMILY_ORDER_MISMATCH") return false end
 			familyOrders[family] = order
 			for _, key in ipairs({"casterRuid","hitRuid"}) do
@@ -326,6 +302,17 @@ script UniqueSkillEvolutionCatalogLogic extends Logic
 		return {name=rule.name,sourceKind=rule.sourceKind,stageSkillId=rule.stageSkillId,stage=rule.stage,
 			casterRuid=rule.casterRuid,hitRuid=rule.hitRuid,projectileRuid="",casterOriginX=0,
 			coreAction="heal",iconRuid=rule.iconRuid,iconImageRuid=rule.iconRuid}
+	end
+
+	method string ValidateDedicatedSelection(table character, string skillId, boolean hasActiveJob)
+		-- The dedicated slot cannot duplicate slot five, including a legacy inherited family at its stored stage.
+		local code = self:ValidateSelection(character, skillId, hasActiveJob)
+		if code ~= "OK" then return code end
+		local raw = (character.skillSlots or {}).slot5 or ""
+		local metadata = (character.skillSlotMetadata or {}).slot5 or {}
+		local fifth = self:Get(raw, metadata.inheritedLevel or 1)
+		if raw == skillId or (fifth ~= nil and fifth.stageSkillId == skillId) then return "SKILL_DUPLICATE" end
+		return "OK"
 	end
 
 	method string ValidateFifthSlotSelection(table character, string skillId, boolean hasActiveJob)

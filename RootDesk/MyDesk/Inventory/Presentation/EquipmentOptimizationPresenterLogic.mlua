@@ -1,0 +1,39 @@
+@Logic
+script EquipmentOptimizationPresenterLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method string BonusText(table item)
+		-- Preview and completed details share the same slot-specific promise.
+		return self:Copy(item ~= nil and item.slot == "ACCESSORY" and "health_bonus" or "primary_bonus")
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method string Copy(string key)
+		-- Resolve optimization copy through the project's language catalog.
+		return _PresentationCopyCatalogLogic:Text("ui.equipment.optimization." .. key)
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method string Describe(table snapshot, table item)
+		-- Resolve the live name first; preserve a readable owner after retirement/transfer.
+		if item == nil or (item.optimizedCharacterId or "") == "" then return "" end
+		local character = _CharacterRosterValuePolicyLogic:FindCharacter(snapshot, item.optimizedCharacterId)
+		local ownerName = character ~= nil and _CharacterRosterValuePolicyLogic:CharacterDisplayName(character)
+			or (item.optimizedCharacterName or item.optimizedCharacterId)
+		return string.format(self:Copy("detail"), ownerName, self:BonusText(item))
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method void ApplyBadge(Entity entity, boolean optimized)
+		-- Reset reused grid cells as well as equipped slots without changing the E badge.
+		if not isvalid(entity) then return end
+		local content = entity:GetChildByName("MotionContent", false)
+		if not isvalid(content) then content = entity end
+		local badge = content:GetChildByName("OptimizationBadge", false)
+		if isvalid(badge) then badge.Enable = optimized end
+	end
+
+end

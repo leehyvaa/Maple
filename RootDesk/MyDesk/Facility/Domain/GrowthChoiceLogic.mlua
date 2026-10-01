@@ -57,8 +57,8 @@ script GrowthChoiceLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ResolveSkillChoice(table characterIn, string offerId, string selectedSkillId, string replaceSlot, boolean fragmentOther)
-		local character = characterIn
 		-- Performs resolve skill choice within the script's declared authority.
+		local character = characterIn
 		character = _FacilityTrainingDomainLogic:NormalizeCharacter(character)
 		if character.pendingLevelUps == nil or character.pendingLevelUps.offersById == nil then
 			return { ok = false, code = "LEVELUP_OFFER_NOT_FOUND" }
@@ -88,9 +88,11 @@ script GrowthChoiceLogic extends Logic
 		local inheritedUnique = canonical == "" and selectedSkillId == (offer.result.inheritedSkillId or "")
 			and _SkillDefinitionCatalogLogic:GetUniqueSkill(selectedSkillId) ~= nil
 		if not inheritedUnique and (monsterSkill == nil or monsterSkill.grade == "ULTIMATE"
-			or _SkillLoadoutPolicyLogic:PlacementGrade(monsterSkill) == "ULTIMATE") then
+			or _SkillPlacementPolicyLogic:PlacementGrade(monsterSkill) == "ULTIMATE") then
 			return { ok = false, code = "SKILL_CANDIDATE_INVALID" }
 		end
+		local uniqueCanonical = inheritedUnique and _SkillDefinitionCatalogLogic:CanonicalUniqueSkillIdAtLevel(
+			selectedSkillId, offer.result.inheritedSkillLevel or 1) or ""
 		if canonical ~= "" then
 			local placement = _SkillLoadoutPolicyLogic:CanPlaceSkill(character, canonical, replaceSlot, nil)
 			if not placement.ok then
@@ -101,19 +103,31 @@ script GrowthChoiceLogic extends Logic
 			if _SkillLoadoutPolicyLogic:SlotIndex(replaceSlot) > unlocked then
 				return { ok = false, code = "SKILL_SLOT_LOCKED" }
 			end
+			-- Inherited unique skills obey the same slot-kind and active limits before refund or mutation.
+			local unique = _UniqueSkillEvolutionCatalogLogic:Get(selectedSkillId, offer.result.inheritedSkillLevel or 1)
+			local kind = unique ~= nil and unique.activationMode ~= "PASSIVE" and "ACTIVE" or "PASSIVE"
+			local placement = _SkillLoadoutPolicyLogic:EvaluateSlotKindRule(
+				_SkillGrowthRuleCatalogLogic:GetSlotPermission(_SkillLoadoutPolicyLogic:SlotIndex(replaceSlot)), kind, "COMMON")
+			if not placement.ok then return { ok = false, code = placement.code } end
+			if kind == "ACTIVE" and _SkillLoadoutPolicyLogic:CountEquippedKind(character, "ACTIVE", replaceSlot)
+				>= _SkillGrowthRuleCatalogLogic:GetSystemNumber("MAX_EQUIPPED_ACTIVE") then
+				return { ok = false, code = "ACTIVE_SKILL_LIMIT" }
+			end
 			for index = 1, 5 do
 				local slot = "slot" .. tostring(index)
-				if slot ~= replaceSlot and _SkillDefinitionCatalogLogic:CanonicalUniqueSkillId(character.skillSlots[slot] or "")
-					== _SkillDefinitionCatalogLogic:CanonicalUniqueSkillId(selectedSkillId) then
+				local metadata = (character.skillSlotMetadata or {})[slot] or {}
+				if slot ~= replaceSlot and _SkillDefinitionCatalogLogic:CanonicalUniqueSkillIdAtLevel(
+					character.skillSlots[slot] or "", metadata.inheritedLevel or 1) == uniqueCanonical then
 					return { ok = false, code = "SKILL_DUPLICATE" }
 				end
 			end
 		end
 		local replacedSkillId = character.skillSlots[replaceSlot] or ""
-		local uniqueCanonical = inheritedUnique and _SkillDefinitionCatalogLogic:CanonicalUniqueSkillId(selectedSkillId) or ""
-		local sameSkill = replacedSkillId == selectedSkillId or (canonical ~= ""
-			and _SkillDefinitionCatalogLogic:CanonicalSkillId(replacedSkillId) == canonical)
-			or (uniqueCanonical ~= "" and _SkillDefinitionCatalogLogic:CanonicalUniqueSkillId(replacedSkillId) == uniqueCanonical)
+		local replacedMetadata = (character.skillSlotMetadata or {})[replaceSlot] or {}
+		local sameSkill = inheritedUnique and uniqueCanonical ~= "" and _SkillDefinitionCatalogLogic:CanonicalUniqueSkillIdAtLevel(
+			replacedSkillId, replacedMetadata.inheritedLevel or 1) == uniqueCanonical
+			or not inheritedUnique and (replacedSkillId == selectedSkillId or (canonical ~= ""
+				and _SkillDefinitionCatalogLogic:CanonicalSkillId(replacedSkillId) == canonical))
 		-- Priced before the metadata rewrite below, which is what clears the old skill's mastery.
 		-- The count is returned rather than credited here because this layer has no inventory.
 		local masteryRefundStones = not sameSkill and replacedSkillId ~= ""

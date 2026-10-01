@@ -1,5 +1,13 @@
 @Logic
 script SkillMasteryUILogic extends Logic
+	property any MutationRequestPort = nil
+
+	@ExecSpace("ClientOnly")
+	method void RegisterMutationRequestPort(any callback)
+		-- The UI composition root installs the parent visit's mutation correlation callback.
+		self.MutationRequestPort = callback
+	end
+
 
 	property Entity windowPanel = "22430b1f-407e-4af7-be24-7d45c07dc57b"
 
@@ -522,8 +530,9 @@ script SkillMasteryUILogic extends Logic
 		local actionId = "ui-mastery-" .. self.CharacterId .. "-" .. tostring(_UtilLogic:NewGuid())
 		local itemId = self.ItemId
 		if itemId == nil or itemId == "" then itemId = "mastery_stone" end
-		_ExpeditionMaintenanceUILogic:TrackChildSkillMutation("UseMasteryItem", actionId, self.CharacterId,
-			tostring(self._T.parentScreen or ""))
+		local trackMutation = self.MutationRequestPort
+		if trackMutation == nil then log_error("DE-UI MASTERY_OWNER_UNWIRED") return end
+		trackMutation("UseMasteryItem", actionId, self.CharacterId, tostring(self._T.parentScreen or ""))
 		_GameRequestBridgeCharacterLogic:RequestUseMasteryItem(self.bridgeHandle, self.CharacterId,
 			itemId, spends, self.InventoryVersion, actionId)
 		log("DE-UI SKILL_MASTERY_CONFIRM character=" .. self.CharacterId

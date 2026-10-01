@@ -272,6 +272,7 @@ script SkillChoiceUILogic extends Logic
 		self.GeneralSkillIndex = 1
 		self.GeneralSkillId = self.GeneralSkillIds[1] or ""
 		self.InheritedSkillId = payload.inheritedSkillId or ""
+		self._T.inheritedSkillLevel = payload.inheritedSkillLevel or 1
 		self.CharacterSkillSlots = payload.skillSlots or {}
 		self.CharacterSkillMastery = payload.skillMastery or {}
 		self.SkillRules = payload.skillRules
@@ -333,12 +334,23 @@ script SkillChoiceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string GetSkillKind(string skillId)
-		-- Resolves ACTIVE / PASSIVE skill kind for client side validations.
+		-- Match server slot-kind checks, including mixed unique stages and legacy inherited levels.
 		if skillId == nil or skillId == "" then
 			return ""
 		end
 		local rule = self:FindProjectedSkillRule(skillId)
-		return rule ~= nil and (rule.kind or "") or ""
+		if rule ~= nil then return rule.kind or "" end
+		local level = skillId == self.InheritedSkillId and (self._T.inheritedSkillLevel or 1) or 1
+		if skillId ~= self.InheritedSkillId then
+			for slot, id in pairs(self.CharacterSkillSlots or {}) do
+				if id == skillId then
+					level = ((self.CharacterSkillMastery or {})[slot] or {}).inheritedLevel or 1
+					break
+				end
+			end
+		end
+		local unique = _UniqueSkillEvolutionCatalogLogic:Get(skillId, level)
+		return unique ~= nil and (unique.activationMode == "PASSIVE" and "PASSIVE" or "ACTIVE") or ""
 	end
 
 	@ExecSpace("ClientOnly")
@@ -359,7 +371,7 @@ script SkillChoiceUILogic extends Logic
 			return ""
 		end
 		local kind = self:GetSkillKind(skillId)
-		local grade = _SkillLoadoutPolicyLogic:PlacementGrade(self:FindProjectedSkillRule(skillId))
+		local grade = _SkillPlacementPolicyLogic:PlacementGrade(self:FindProjectedSkillRule(skillId))
 		local numbers = {}
 		for index = 1, self.UnlockedSlotCount do
 			local placement = _SkillLoadoutPolicyLogic:EvaluateProjectedSlotPlacement(self.SkillRules,
@@ -369,6 +381,19 @@ script SkillChoiceUILogic extends Logic
 			end
 		end
 		return table.concat(numbers, ", ")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string GetEquippedSkillKind(string slot)
+		-- Equipped legacy IDs use this slot's recorded level, never the incoming teacher candidate's level.
+		local skillId = (self.CharacterSkillSlots or {})[slot] or ""
+		if skillId == "" then return "" end
+		local rule = self:FindProjectedSkillRule(skillId)
+		if rule ~= nil then return rule.kind or "" end
+		local metadata = (self.CharacterSkillMastery or {})[slot] or {}
+		local unique = _UniqueSkillEvolutionCatalogLogic:Get(
+			_SkillProjectionDomainLogic:ProjectedSkillId(self.SkillRules, skillId), metadata.inheritedLevel or 1)
+		return unique ~= nil and (unique.activationMode == "PASSIVE" and "PASSIVE" or "ACTIVE") or ""
 	end
 
 	@ExecSpace("ClientOnly")
@@ -384,7 +409,7 @@ script SkillChoiceUILogic extends Logic
 			if slotKey ~= ignoredSlot then
 				local eqSkillId = self.CharacterSkillSlots[slotKey] or ""
 				if eqSkillId ~= "" then
-					local eqKind = self:GetSkillKind(eqSkillId)
+					local eqKind = self:GetEquippedSkillKind(slotKey)
 					if eqKind == kind then
 						count += 1
 					end
@@ -473,11 +498,14 @@ script SkillChoiceUILogic extends Logic
 			if isvalid(self.SkillConfirmTitle) then
 				self.SkillConfirmTitle.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.066")
 			end
-			local oldName = self:DisplaySkillName(self.PendingReplaceOldSkillId)
+			local mastery = (self.CharacterSkillMastery or {})[self.PendingReplaceSlot] or {}
+			local outgoing = _UniqueSkillEvolutionCatalogLogic:Get(self.PendingReplaceOldSkillId, mastery.inheritedLevel or 1)
+			local oldName = self:DisplaySkillName(outgoing ~= nil and outgoing.stageSkillId or self.PendingReplaceOldSkillId)
 			local newName = self:DisplaySkillName(self.PendingReplaceNewSkillId)
 			local msg = oldName .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.067") .. newName .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.068")
-			local mastery = (self.CharacterSkillMastery or {})[self.PendingReplaceSlot] or {}
-			if _SkillProjectionDomainLogic:SameProjectedSkill(self.SkillRules, self.PendingReplaceOldSkillId, self.PendingReplaceNewSkillId) then
+			local incomingLevel = self.PendingReplaceNewSkillId == self.InheritedSkillId and (self._T.inheritedSkillLevel or 1) or 1
+			if _SkillProjectionDomainLogic:SameProjectedSkillAtLevels(self.SkillRules, self.PendingReplaceOldSkillId,
+				mastery.inheritedLevel or 1, self.PendingReplaceNewSkillId, incomingLevel) then
 				msg = msg .. "\n" .. _PresentationCopyCatalogLogic:Text("ui.skillmastery.same_skill")
 			else
 				local stones = _SkillProjectionDomainLogic:PreviewMasteryRefundStones(self.SkillRules, mastery.level or 1, mastery.exp or 0)
@@ -516,11 +544,13 @@ script SkillChoiceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string DisplaySkillName(string skillId)
-		-- Resolves display text through the shared client-safe presentation catalog.
+		-- Candidate labels use the offered inherited stage; equipped labels pass their own exact stage.
 		if skillId == nil or skillId == "" then
 			return _PresentationCopyCatalogLogic:Text("ui.skillchoice.001")
 		end
-		local displayName = _PresentationAssetCatalogLogic:GetSkillDisplayName(skillId)
+		local level = skillId == self.InheritedSkillId and (self._T.inheritedSkillLevel or 1) or 1
+		local unique = _UniqueSkillEvolutionCatalogLogic:Get(skillId, level)
+		local displayName = _PresentationAssetCatalogLogic:GetSkillDisplayName(unique ~= nil and unique.stageSkillId or skillId)
 		return displayName ~= "" and displayName or _PresentationCopyCatalogLogic:Text("ui.skillchoice.002")
 	end
 
@@ -531,7 +561,9 @@ script SkillChoiceUILogic extends Logic
 		if skillId == "" then
 			return _PresentationCopyCatalogLogic:Text("ui.skillchoice.051")
 		end
-		return self:DisplaySkillName(skillId)
+		local mastery = (self.CharacterSkillMastery or {})["slot" .. tostring(index)] or {}
+		local unique = _UniqueSkillEvolutionCatalogLogic:Get(skillId, mastery.inheritedLevel or 1)
+		return self:DisplaySkillName(unique ~= nil and unique.stageSkillId or skillId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -979,7 +1011,7 @@ script SkillChoiceUILogic extends Logic
 		end
 		local newKind = self:GetSkillKind(self.SelectedSkillId)
 		local placement = _SkillLoadoutPolicyLogic:EvaluateProjectedSlotPlacement(self.SkillRules,
-			tonumber(string.sub(slot, 5)) or 0, newKind, _SkillLoadoutPolicyLogic:PlacementGrade(self:FindProjectedSkillRule(self.SelectedSkillId)))
+			tonumber(string.sub(slot, 5)) or 0, newKind, _SkillPlacementPolicyLogic:PlacementGrade(self:FindProjectedSkillRule(self.SelectedSkillId)))
 		if not placement.ok then
 			self:OpenNoticeAlert(placement.code)
 			return
@@ -993,7 +1025,10 @@ script SkillChoiceUILogic extends Logic
 			end
 		end
 		local existingSkillId = self.CharacterSkillSlots ~= nil and (self.CharacterSkillSlots[slot] or "") or ""
-		if existingSkillId ~= "" and not _SkillProjectionDomainLogic:SameProjectedSkill(self.SkillRules, existingSkillId, self.SelectedSkillId) then
+		local metadata = (self.CharacterSkillMastery or {})[slot] or {}
+		local incomingLevel = self.SelectedSkillId == self.InheritedSkillId and (self._T.inheritedSkillLevel or 1) or 1
+		if existingSkillId ~= "" and not _SkillProjectionDomainLogic:SameProjectedSkillAtLevels(self.SkillRules,
+			existingSkillId, metadata.inheritedLevel or 1, self.SelectedSkillId, incomingLevel) then
 			self:OpenReplaceConfirm(slot, existingSkillId, self.SelectedSkillId)
 			return
 		end

@@ -343,6 +343,15 @@ script SkillDefinitionCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method string CanonicalUniqueSkillIdAtLevel(string skillId, integer inheritedLevel)
+		-- Legacy family IDs identify one inherited stage through their recorded level; exact stage IDs remain exact.
+		local canonical = self:CanonicalUniqueSkillId(skillId)
+		if canonical == "" then return "" end
+		local rule = _UniqueSkillEvolutionCatalogLogic:Get(canonical, inheritedLevel)
+		return rule ~= nil and rule.stageSkillId or canonical
+	end
+
+	@ExecSpace("ServerOnly")
 	method string LegacyAlias(string skillId)
 		-- Returns the explicit persisted compatibility alias for one canonical slot skill.
 		local canonical = self:CanonicalSkillId(skillId)
@@ -453,7 +462,7 @@ script SkillDefinitionCatalogLogic extends Logic
 			local id = self.SlotAliasToSkillId[candidate.candidateId] or candidate.candidateId
 			local live = self.Skills[id]
 			if live ~= nil and live.kind == kind and (excluded == nil or not excluded[id])
-				and (_SkillLoadoutPolicyLogic:PlacementGrade(live) ~= "ULTIMATE" or grade == "ULTIMATE") then
+				and (_SkillPlacementPolicyLogic:PlacementGrade(live) ~= "ULTIMATE" or grade == "ULTIMATE") then
 				table.insert(alternatives, id)
 				if live.grade == grade then table.insert(preferred, id) end
 			end

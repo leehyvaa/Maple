@@ -14,9 +14,12 @@ class MasteryRefundRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.lua = self.h.lua
-        self.h.load_class('SkillGrowthRuleCatalogLogic', {'GetMasteryInvestedExp', 'GetMasteryMaxLevel'})
+        self.h.load_class('SkillGrowthRuleCatalogLogic', {'GetMasteryInvestedExp', 'GetMasteryMaxLevel', 'GetSlotPermission'})
+        self.h.load_class('SkillCatalogCodecLogic', {'CopyValue'})
+        self.h.load_class('SkillDefinitionCatalogLogic', {'CanonicalUniqueSkillIdAtLevel', 'CanonicalUniqueSkillId',
+            'CanonicalSkillId', 'GetUniqueSkill', 'GetSkill'})
         self.h.load_class('SkillProjectionDomainLogic', {'PreviewMasteryRefundStones', 'AttachMasteryRefundResult',
-            'MasteryRefundPolicyText', 'MasteryRefundAmountText', 'ProjectedSkillId', 'SameProjectedSkill'})
+            'MasteryRefundPolicyText', 'MasteryRefundAmountText', 'ProjectedSkillId', 'SameProjectedSkill', 'SameProjectedSkillAtLevels'})
         folder = ROOT / 'RootDesk/MyDesk/Data/Catalogs'
         def rows(name):
             with (folder / name).open(encoding='utf-8-sig', newline='') as stream:
@@ -26,12 +29,15 @@ class MasteryRefundRegression(unittest.TestCase):
                   for r in rows('SkillMasteryRuleData.csv')]
         self.lua.globals().values = self.lua.table_from(values, recursive=True)
         self.lua.globals().levels = self.lua.table_from(levels, recursive=True)
+        self.lua.globals().permissions = self.lua.table_from({int(r['slotCount']):
+            {'activeAllowed': r['activeAllowed']=='true', 'topAllowed': r['topAllowed']=='true'}
+            for r in rows('SkillSlotUnlockData.csv')}, recursive=True)
         self.copy = {r['Key']: r for r in rows('LocaleCharacterData.csv')}
         self.lua.globals()._PresentationCopyCatalogLogic = self.lua.table_from({
             'Text': lambda _, key: self.copy[key]['ko']})
         self.lua.execute('''
             local cat=_SkillGrowthRuleCatalogLogic
-            cat.SystemRules=values cat.MasteryLevels=levels
+            cat.SystemRules=values cat.MasteryLevels=levels cat.SlotPermissions=permissions
             cat.EnsureLoaded=function() return true end
             cat.GetSystemNumber=function(self,id) return values[id] end
             cat.GetMasteryLevel=function(self,lv) return levels[lv] end
@@ -41,6 +47,7 @@ class MasteryRefundRegression(unittest.TestCase):
                 masteryStoneExp=values.MASTERY_STONE_EXP,probabilityBpScale=10000,maxSkillSlots=5}
             Vector2=function(x,y) return {x=x,y=y} end
             _UIScreenRequestSessionLogic={GetOperationsPolicy=function() return {UI_REQUEST_TIMEOUT_SECONDS=12} end}
+            _UniqueSkillEvolutionCatalogLogic={Get=function() return nil end}
         ''')
 
     def handler(self, name, script, handler):
@@ -74,11 +81,13 @@ class MasteryRefundRegression(unittest.TestCase):
         self.h.load_class('GrowthChoiceLogic', {'ResolveSkillChoice', 'IsOfferedCandidate', 'EnsureSkillSlotMetadata'})
         self.lua.execute('''
             _FacilityTrainingDomainLogic={NormalizeCharacter=function(_,c) return c end}
+            _UniqueSkillEvolutionCatalogLogic={Get=function() return nil end}
+            local canonicalAtLevel=_SkillDefinitionCatalogLogic.CanonicalUniqueSkillIdAtLevel
             _SkillDefinitionCatalogLogic={CanonicalSkillId=function(_,id)
                 if id=='unique' then return '' end return id=='alias' and 'monster' or id end,
                 GetSkill=function() return {grade='COMMON'} end,
                 GetUniqueSkill=function(_,id) return id=='unique' and {} or nil end,
-                CanonicalUniqueSkillId=function(_,id) return id end}
+                CanonicalUniqueSkillId=function(_,id) return id end,CanonicalUniqueSkillIdAtLevel=canonicalAtLevel}
             _MonsterSkillCatalogLogic={Get=function(_,id) return id~='' and {grade='COMMON'} or nil end}
             _SkillLoadoutPolicyLogic.PlacementGrade=function(_,s) return s.grade end
             _SkillLoadoutPolicyLogic.CanPlaceSkill=function() return {ok=true} end
@@ -160,9 +169,10 @@ class MasteryRefundRegression(unittest.TestCase):
             local offer={state='SKILL_CHOICE',result={unlockedSlotCount=5,generalSkillId='new'}}
             _ExpeditionMaintenanceGrowthPolicyLogic.FindNextOffer=function() return {offer=offer,offerId='offer'} end
             _ExpeditionMaintenanceGrowthItemPolicyLogic={GetSkillRuleSnapshot=function() return rules end}
-            local c={skillSlots={slot1='old'},skillSlotMetadata={slot1={skillId='old',masteryLevel=7,masteryExp=90}},pendingLevelUps={count=1}}
+            local c={skillSlots={slot1='old'},skillSlotMetadata={slot1={skillId='old',masteryLevel=7,masteryExp=90,inheritedLevel=4}},pendingLevelUps={count=1}}
             local plan=_ExpeditionMaintenanceGrowthPolicyLogic:BuildPendingGrowthPlan({},c,'c',false)
             assert(plan.payload.skillMastery.slot1.level==7 and plan.payload.skillMastery.slot1.exp==90)
+            assert(plan.payload.skillMastery.slot1.inheritedLevel==4)
             local view=_SkillChoiceUILogic
             view.SkillRules=rules view.CharacterSkillMastery=plan.payload.skillMastery
             view.SkillConfirmPopup={Enable=true} view.SkillPopupMode='REPLACE'
