@@ -71,7 +71,7 @@ class SettlementTimeRegression(unittest.TestCase):
         ''')
 
     def test_auto_paused_envelope_survives_pending_reload(self):
-        self.h.load_class("ExplorationSettlementApplicationLogic", {
+        self.h.load_class("ExplorationSettlementServiceLogic", {
             "ClaimAutoSettleClaimableJob", "SupportSimulateAutoSettleJob", "RevertAutoJobToClaimable"})
         self.lua.execute('''
             _AutoSnapshotRetentionLogic={LoadArchive=function() return {combatants={},rivalRoster={}} end}
@@ -87,7 +87,7 @@ class SettlementTimeRegression(unittest.TestCase):
             local data={job=job}
             local raw=nil
             local pending={ReplaceData=function(_,value) raw=_HttpService:JSONEncode(value) end}
-            local app=_ExplorationSettlementApplicationLogic
+            local app=_ExplorationSettlementServiceLogic
             local result=app:ClaimAutoSettleClaimableJob({}, {}, {pending=pending}, data, job,
                 "squad",job.jobId,"claim",{})
             assert(result.result.mutated and raw~=nil)

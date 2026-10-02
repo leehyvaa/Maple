@@ -472,6 +472,10 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		-- Handles alliance-war dispatch and the manual-emergency abandon/claim commands.
 		local context = contextIn
 		if operation == "AllianceWarDispatch" and context.GetDispatchPurpose() == "ALLIANCE_WAR" then
+			local temp = context.GetTemp()
+			if context.GetRequestPhase() ~= "COMMAND:ALLIANCE_WAR"
+				or not _UIScreenRequestSessionLogic:Accept(temp.dispatchSession, operation, envelope.clientActionId) then return true end
+			context.SetRequestPhase("IDLE")
 			if envelope.ok ~= true then
 				context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.085")
 					.. tostring(envelope.code)
@@ -479,7 +483,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			end
 			context.SetDispatchPurpose("")
 			log("DE-DUNGEON-UI RAID_DISPATCH_CONFIRMED")
-			_UIScreenStateLogic:Navigate("SHOW_BASE", "")
+			_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
 			return true
 		end
 		if operation == "ManualCommand" and context.GetRequestPhase() == "COMMAND:ABANDON_MANUAL_EMERGENCY" then
@@ -616,8 +620,12 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 				return
 			end
 			context.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.089")
-			_GameRequestBridgeAllianceLogic:RequestDispatchAllianceWar(bridge, "DungeonExplorers",
-				"alliance-war-dispatch-" .. _UtilLogic:NewGuid())
+			local temp = context.GetTemp()
+			local requestId = "alliance-war-dispatch-" .. _UtilLogic:NewGuid()
+			temp.dispatchSession = temp.dispatchSession or _UIScreenRequestSessionLogic:Begin()
+			if not _UIScreenRequestSessionLogic:Track(temp.dispatchSession, "AllianceWarDispatch", requestId) then return end
+			context.SetRequestPhase("COMMAND:ALLIANCE_WAR")
+			_GameRequestBridgeAllianceLogic:RequestDispatchAllianceWar(bridge, context.GetDispatchAllianceId(), requestId)
 			log("DE-DUNGEON-UI RAID_DISPATCH_REQUESTED count=3")
 			return
 		end

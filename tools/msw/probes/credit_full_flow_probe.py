@@ -254,7 +254,7 @@ def measure_login(codec: CodecMeter) -> dict:
     lua.execute("""
         finish_login()
         assert(writes == 1)
-        assert(table.concat(hook_order, ',') == 'LOGIN_FACT,WELCOME_MAIL,GLOBAL_MAIL,PERSONAL_MAIL')
+        assert(table.concat(hook_order, ',') == 'LOGIN_FACT,MAILBOX_MAINTENANCE,GLOBAL_MAIL,PERSONAL_MAIL')
         probeLoginPayload = outbox.PayloadJson
         probeLoginReceipt = outbox:GetData().pending['login:login-test-user:day:1'] ~= nil
     """)
@@ -279,7 +279,7 @@ def measure_login(codec: CodecMeter) -> dict:
             "cost": transact_cost([row]),
             "finalLogicalSha256": sha_text(logical),
             "attendanceReceiptPresent": bool(lua.globals().probeLoginReceipt),
-            "hookOrder": ["LOGIN_FACT", "WELCOME_MAIL", "GLOBAL_MAIL", "PERSONAL_MAIL"],
+            "hookOrder": ["LOGIN_FACT", "MAILBOX_MAINTENANCE", "GLOBAL_MAIL", "PERSONAL_MAIL"],
         },
         "originalFailure": {
             "injectedStorageCode": 1000001,
@@ -900,7 +900,7 @@ def measure_connected_settlement(codec: CodecMeter, *, login_outbox: str,
                     parties=_HttpService:JSONDecode(_HttpService:JSONEncode(session.run.parties))},
                 settlement={cargo={retainedBp=9000}}}
             pending:ReplaceData(data)
-            local app=_ExplorationSettlementApplicationLogic
+            local app=_ExplorationSettlementServiceLogic
             app:ApplyAutoCharacterMeta(owner,characters,pending,data,job)
             return app:ClaimAutoFinalizeResponse(owner,unit,{pending=pending},data,
                 {ok=true,code='OK',mutated=true,job=job},{mutated=false},id)
@@ -1116,7 +1116,7 @@ def source_contracts() -> dict:
         "persistenceRecovery": ROOT / "RootDesk/MyDesk/Shared/Persistence/PersistenceRecoveryLogic.mlua",
         "facilityJobApplication": ROOT / "RootDesk/MyDesk/Facility/Application/FacilityJobApplicationLogic.mlua",
         "pendingJobSupport": ROOT / "RootDesk/MyDesk/Exploration/State/PendingJobSupportLogic.mlua",
-        "settlementApplication": ROOT / "RootDesk/MyDesk/Exploration/Application/ExplorationSettlementApplicationLogic.mlua",
+        "settlementApplication": ROOT / "RootDesk/MyDesk/Exploration/Application/ExplorationSettlementServiceLogic.mlua",
         "characterMeta": ROOT / "RootDesk/MyDesk/Character/Domain/CharacterMetaDomainLogic.mlua",
         "checkpointStorage": ROOT / "RootDesk/MyDesk/Shared/Storage/ExplorationCheckpointStorageLogic.mlua",
         "sharedStorage": ROOT / "RootDesk/MyDesk/Shared/Storage/SharedEndgameStorageLogic.mlua",

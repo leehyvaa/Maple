@@ -52,8 +52,8 @@ script ExplorationResourceDeltaDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method integer ResolveMobility(table party, string themeId)
 		-- Owns the final mobility projection shared by grants, expiry, and party schema queries.
-		return _DungeonExplorationRulesSupportLogic:ClampInteger(
-			_DungeonExplorationRulesLogic:GetPartyMobility(party.snapshots or {}, themeId)
+		return _ExplorationModifierPolicyLogic:ClampInteger(
+			_ExplorationMobilityPolicyLogic:GetPartyMobility(party.snapshots or {}, themeId)
 			+ self:GetMobilityBonus(party),
 			_ExplorationRuleCatalogLogic:GetInteger("MOBILITY_FINAL_MIN"),
 			_ExplorationRuleCatalogLogic:GetInteger("MOBILITY_FINAL_MAX"))
@@ -107,5 +107,49 @@ script ExplorationResourceDeltaDomainLogic extends Logic
 		run.resourceTraceSequence = party.resourceDeltaSequence or 0
 		return { partyId = party.partyId, supply = party.supply or 0, mobility = party.mobility or 0,
 			sequence = party.resourceDeltaSequence or 0, rows = rows }
+	end
+	@ExecSpace("ServerOnly")
+	method void GrantEventEffect(table run, table party, string effectId, integer valueBp, integer durationTicks)
+		-- Same-kind grants refresh a dungeon-clock deadline instead of stacking charges.
+		party.eventEffects = party.eventEffects or {}
+		party.eventEffectTick = run.elapsedTicks or 0
+		party.eventEffects[effectId] = { valueBp = valueBp,
+			expiresTick = party.eventEffectTick + math.max(1, durationTicks) }
+		log("DE-EVENT EFFECT_GRANT id=" .. effectId .. " expires=" .. tostring(party.eventEffects[effectId].expiresTick))
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ExpireEventEffects(table run, table party)
+		-- Shared by manual, automatic and shared-boss dungeon clock advancement.
+		party.eventEffectTick = run.elapsedTicks or 0
+		for effectId, effect in pairs(party.eventEffects or {}) do
+			if effect.expiresTick <= party.eventEffectTick then
+				party.eventEffects[effectId] = nil
+				log("DE-EVENT EFFECT_EXPIRE id=" .. effectId)
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetEventEffectBp(table party, string effectId)
+		-- Legacy charge flags cannot grant an unlimited effect.
+		local effect = (party.eventEffects or {})[effectId]
+		if effect == nil or effect.expiresTick <= (party.eventEffectTick or 0) then return 0 end
+		return effect.valueBp or 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildEventCombatStatuses(table party)
+		-- Snapshot active dungeon effects; remaining time gates entry, not expiration inside that battle.
+		local result = {}
+		local msPerTick = _ExplorationRuleCatalogLogic:GetInteger("SHARED_BOSS_MS_PER_DUNGEON_TICK")
+		for _, effectId in ipairs({ "TEMP_DAMAGE_DONE", "TEMP_HEALING_DONE", "TEMP_DAMAGE_TAKEN", "MANA_SEAL", "WEAKEN", "SLOW" }) do
+			local effect = (party.eventEffects or {})[effectId]
+			if effect ~= nil and effect.expiresTick > (party.eventEffectTick or 0) then
+				table.insert(result, { id = effectId, valueBp = effect.valueBp, targetIds = effect.targetIds,
+					remainingMs = (effect.expiresTick - (party.eventEffectTick or 0)) * msPerTick })
+			end
+		end
+		return result
 	end
 end

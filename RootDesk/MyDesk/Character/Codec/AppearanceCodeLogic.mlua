@@ -33,6 +33,13 @@ script AppearanceCodeLogic extends Logic
 			code.capeIndex = math.max(0, appearance.capeIndex or 0)
 			code.outfitMode = appearance.outfitMode or "COAT_PANTS"
 		end
+		if appearance.bodyIndex ~= nil or appearance.bodyRuid ~= nil then
+			local editable = appearance.bodyRuid ~= nil
+				and _CharacterGenerationCatalogLogic:GetEditableAppearance(appearance) or appearance
+			for _, key in ipairs({"bodyIndex", "eyeAccessoryIndex", "faceAccessoryIndex", "earAccessoryIndex", "earIndex"}) do
+				if editable[key] ~= nil then code[key] = editable[key] end
+			end
+		end
 		return code
 	end
 
@@ -79,4 +86,89 @@ script AppearanceCodeLogic extends Logic
 		return self:Encode(appearance)
 	end
 
+
+	@ExecSpace("ServerOnly")
+	method table DecodeSelection(string selectionCode)
+		-- Parses the compact fixed-order index contract without accepting client-supplied RUIDs.
+		if type(selectionCode) ~= "string" or #selectionCode > 256 or string.find(selectionCode, "||", 1, true)
+			or string.sub(selectionCode, 1, 1) == "|" or string.sub(selectionCode, -1) == "|" then return nil end
+		local values = {}
+		for token in string.gmatch(selectionCode or "", "[^|]+") do
+			table.insert(values, token)
+		end
+		if #values ~= 11 and #values ~= 13 and #values ~= 16 and #values ~= 18 then
+			return nil
+		end
+		local selection = { hairIndex = tonumber(values[1]), faceIndex = tonumber(values[2]),
+			outfitIndex = tonumber(values[3]), capIndex = tonumber(values[4]),
+			coatIndex = tonumber(values[5]), longcoatIndex = tonumber(values[6]),
+			pantsIndex = tonumber(values[7]), gloveIndex = tonumber(values[8]),
+			shoesIndex = tonumber(values[9]), capeIndex = tonumber(values[10]),
+			outfitMode = string.upper(values[11] or "") }
+		for _, key in ipairs({ "hairIndex", "faceIndex", "outfitIndex", "capIndex", "coatIndex",
+			"longcoatIndex", "pantsIndex", "gloveIndex", "shoesIndex", "capeIndex" }) do
+			local value = selection[key]
+			if value == nil or value ~= value or math.abs(value) > 9007199254740991 or value ~= math.floor(value) then
+				return nil
+			end
+		end
+		if #values >= 16 then
+			for offset, key in ipairs({"bodyIndex", "eyeAccessoryIndex", "faceAccessoryIndex", "earAccessoryIndex", "earIndex"}) do
+				local value = tonumber(values[11 + offset])
+				if value == nil or value ~= value or math.abs(value) > 9007199254740991 or value ~= math.floor(value) then return nil end
+				selection[key] = value
+			end
+		end
+		if #values == 13 or #values == 18 then
+			selection.presetSlot = tonumber(values[#values - 1])
+			selection.presetRevision = tonumber(values[#values])
+			if selection.presetSlot == nil or not (selection.presetSlot >= 1 and selection.presetSlot <= 3 and selection.presetSlot == math.floor(selection.presetSlot))
+				or selection.presetRevision == nil or selection.presetRevision < 1
+				or selection.presetRevision > 9007199254740991
+				or selection.presetRevision ~= math.floor(selection.presetRevision) then return nil end
+		end
+		return selection
+	end
+	@ExecSpace("ServerOnly")
+	method boolean IsSelectionValid(table selection)
+		-- Validate every finite index against its native slot's authoritative pool.
+		if selection == nil or (selection.outfitMode ~= "COAT_PANTS" and selection.outfitMode ~= "LONGCOAT") then
+			return false
+		end
+		local limits = {
+			{ key = "hairIndex", category = "hair", minimum = 1 },
+			{ key = "faceIndex", category = "face", minimum = 1 },
+			{ key = "capIndex", category = "cap", minimum = 0 },
+			{ key = "coatIndex", category = "coat", minimum = 0 },
+			{ key = "longcoatIndex", category = "longcoat", minimum = 0 },
+			{ key = "pantsIndex", category = "pants", minimum = 0 },
+			{ key = "gloveIndex", category = "glove", minimum = 1 },
+			{ key = "shoesIndex", category = "shoes", minimum = 1 },
+			{ key = "capeIndex", category = "cape", minimum = 0 }
+		}
+		for _, limit in ipairs(limits) do
+			local value = selection[limit.key]
+			if type(value) ~= "number" or value ~= math.floor(value) or value < limit.minimum
+				or value > _CharacterGenerationCatalogLogic:PoolCount(limit.category) then
+				return false
+			end
+		end
+		for _, limit in ipairs({{key="bodyIndex",category="body",minimum=1},
+			{key="eyeAccessoryIndex",category="eyeaccessory",minimum=0},
+			{key="faceAccessoryIndex",category="faceaccessory",minimum=0},
+			{key="earAccessoryIndex",category="earaccessory",minimum=0}, {key="earIndex",category="ear",minimum=0}}) do
+			local value = selection[limit.key]
+			if value ~= nil and (type(value) ~= "number" or value ~= math.floor(value)
+				or value < limit.minimum or value > _CharacterGenerationCatalogLogic:PoolCount(limit.category)) then return false end
+		end
+		local outfitCount = _CharacterGenerationCatalogLogic:GetRuleInteger("OUTFIT_VARIANT_COUNT", 1)
+		if type(selection.outfitIndex) ~= "number" or selection.outfitIndex ~= math.floor(selection.outfitIndex)
+			or selection.outfitIndex < 1 or selection.outfitIndex > outfitCount then
+			return false
+		end
+		if selection.outfitMode == "LONGCOAT" and selection.longcoatIndex < 1 then
+			return false
+		end
+		return true
+	end
 end

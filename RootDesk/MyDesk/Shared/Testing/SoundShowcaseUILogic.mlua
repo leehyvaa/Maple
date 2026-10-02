@@ -47,7 +47,7 @@ script SoundShowcaseUILogic extends Logic
 			Repeat=function()
 				self.Repeat = not self.Repeat
 				self.Speaker.Loop = self.Repeat
-				self:Label("/Repeat", self.Repeat and "반복 켜짐" or "반복 꺼짐")
+				self:Label("/Repeat", self.Repeat and _PresentationCopyCatalogLogic:Text("ui.asset.native.902a9d46f49e") or _PresentationCopyCatalogLogic:Text("ui.asset.native.7565f6e1cb96"))
 			end}
 		for name, callback in pairs(actions) do _UIScreenStateLogic:BindClick(self.Handlers, self:Find("/"..name), callback) end
 		for _, category in ipairs({"COMMON","SKILL","MONSTER","BGM"}) do
@@ -66,7 +66,7 @@ script SoundShowcaseUILogic extends Logic
 		end)
 		self._T.volume = self:Find("/Volume"):ConnectEvent(SliderValueChangedEvent,function(event)
 			self.PreviewVolume=math.max(0,math.min(1,event.Value))
-			self:Label("/VolumeLabel","시연 음량 "..tostring(math.floor(self.PreviewVolume*100+0.5)).."%")
+			self:Label("/VolumeLabel",_PresentationCopyCatalogLogic:Text("ui.asset.native.b523f108b825")..tostring(math.floor(self.PreviewVolume*100+0.5)).."%")
 		end)
 		local grid = self:Find("/List").GridViewComponent
 		grid.ItemEntity = self:Find("/List/Template")
@@ -85,7 +85,7 @@ script SoundShowcaseUILogic extends Logic
 		self.Query=""
 		self:Find("/Search").TextGUIRendererInputComponent.Text=""
 		self.Entries=_SoundShowcaseCatalogLogic:Build()
-		self:Label("/Repeat", self.Repeat and "반복 켜짐" or "반복 꺼짐")
+		self:Label("/Repeat", self.Repeat and _PresentationCopyCatalogLogic:Text("ui.asset.native.902a9d46f49e") or _PresentationCopyCatalogLogic:Text("ui.asset.native.7565f6e1cb96"))
 		_BGMStateLogic:BeginAudition()
 		_AudioCueLogic.AuditionActive=true
 		local groups={} for group,_ in pairs(_AudioCueLogic.ActiveWindowsByGroup or {}) do groups[group]=true end
@@ -125,12 +125,12 @@ script SoundShowcaseUILogic extends Logic
 		local grid=self:Find("/List").GridViewComponent
 		grid.TotalCount=#self.Filtered
 		grid:Refresh(true,true)
-		self:Label("/Count",tostring(#self.Filtered).."개의 사운드 · 목록에서 선택 후 재생")
+		self:Label("/Count",_PresentationCopyCatalogLogic:Format("ui.asset.native.9b499481917e", {#self.Filtered}))
 		for _,key in ipairs({"COMMON","SKILL","MONSTER","BGM"}) do
 			self:Find("/Tab"..key).SpriteGUIRendererComponent.Color=key==self.Category and Color(0.18,0.48,0.65,1) or Color(0.2,0.27,0.38,1)
 		end
 		if #self.Filtered>0 then self:Select(1)
-		else self:Label("/Name","검색 결과 없음") self:Label("/Details","검색어 또는 분류를 바꿔 주세요.") end
+		else self:Label("/Name",_PresentationCopyCatalogLogic:Text("ui.skillchoice.showcase.no_results")) self:Label("/Details",_PresentationCopyCatalogLogic:Text("ui.asset.native.c3c3a094799d")) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -157,11 +157,41 @@ script SoundShowcaseUILogic extends Logic
 		self.Selected=(index-1)%#self.Filtered+1
 		local entry=self.Filtered[self.Selected]
 		self:Label("/Name",entry.name)
-		local role="전체"
+		self:RenderSelectionDetails()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderSelectionDetails()
+		-- Redraw the selected entry without restarting its active audition.
+		local entry=self.Filtered[self.Selected]
+		if entry==nil then return end
+		self:Label("/Name",entry.name)
+		local role=_PresentationCopyCatalogLogic:Text("ui.manual.event.scope.party")
 		for _,option in ipairs(self.FilterOptions) do if option.key==entry.subcategory then role=option.label end end
-		self:Label("/Details","원본: "..(entry.source or entry.name).."\n"..role.." · 기본 음량 "
+		self:Label("/Details",_PresentationCopyCatalogLogic:Text("ui.asset.native.2749188409d2")..(entry.source or entry.name).."\n"..role.._PresentationCopyCatalogLogic:Text("ui.asset.native.ec82157d84e7")
 			..tostring(math.floor(entry.volume*100+0.5)).."%\n\n"..entry.key)
 		self:Find("/List").GridViewComponent:Refresh(false,true)
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnLocalizationChanged(UIPresentationEvent event)
+		-- Refresh translated names in place while preserving selection, search, and audio playback.
+		if event.Topic~="LOCALIZATION" or event.Action~="LOCALE_CHANGED" or not self.IsOpen then return end
+		self.Entries=_SoundShowcaseCatalogLogic:Build()
+		local byKey={}
+		for _,entry in ipairs(self.Entries) do byKey[entry.key]=entry end
+		for index,entry in ipairs(self.Filtered) do self.Filtered[index]=byKey[entry.key] or entry end
+		self.FilterOptions=_SoundShowcaseCatalogLogic:Filters(self.Category)
+		for index,option in ipairs(self.FilterOptions) do self:Label("/Sub"..tostring(index),option.label) end
+		self:Label("/Count",_PresentationCopyCatalogLogic:Format("ui.asset.native.9b499481917e", {#self.Filtered}))
+		self:Label("/Repeat", self.Repeat and _PresentationCopyCatalogLogic:Text("ui.asset.native.902a9d46f49e") or _PresentationCopyCatalogLogic:Text("ui.asset.native.7565f6e1cb96"))
+		self:Label("/VolumeLabel",_PresentationCopyCatalogLogic:Text("ui.asset.native.b523f108b825")..tostring(math.floor(self.PreviewVolume*100+0.5)).."%")
+		if #self.Filtered==0 then
+			self:Label("/Name",_PresentationCopyCatalogLogic:Text("ui.skillchoice.showcase.no_results"))
+			self:Label("/Details",_PresentationCopyCatalogLogic:Text("ui.asset.native.c3c3a094799d"))
+		end
+		self:RenderSelectionDetails()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -172,7 +202,7 @@ script SoundShowcaseUILogic extends Logic
 		local entry=self.Filtered[self.Selected]
 		if entry==nil then return end
 		if not _AudioCueLogic.SettingsReady or not _BGMStateLogic.SettingsReady then
-			self:Label("/Playback","음량 설정을 불러오는 중입니다. 잠시 후 재생해 주세요.") return
+			self:Label("/Playback",_PresentationCopyCatalogLogic:Text("ui.asset.native.277b41c3d2e2")) return
 		end
 		self.Age=0
 		if entry.bgm then
@@ -185,7 +215,7 @@ script SoundShowcaseUILogic extends Logic
 			_SoundService:LoadSound(entry.ruid)
 			self.State="LOADING"
 		end
-		self:Label("/Playback",entry.bgm and "배경음악 재생 중" or "사운드 불러오는 중…")
+		self:Label("/Playback",entry.bgm and _PresentationCopyCatalogLogic:Text("ui.asset.native.fd26f6bbe853") or _PresentationCopyCatalogLogic:Text("ui.asset.native.3c440f10d7dd"))
 		log("DE-SOUND-SHOWCASE PLAY key="..entry.key.." bgm="..tostring(entry.bgm))
 	end
 
@@ -196,7 +226,7 @@ script SoundShowcaseUILogic extends Logic
 		_BGMStateLogic:StopAudition()
 		self.State="STOPPED"
 		self.Age=0
-		self:Label("/Playback","정지 · 재생을 눌러 들어보세요.")
+		self:Label("/Playback",_PresentationCopyCatalogLogic:Text("ui.asset.native.e3232d4f1284"))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -218,14 +248,14 @@ script SoundShowcaseUILogic extends Logic
 				self.Speaker:Play()
 				self.State="PLAYING" self.Age=0
 				log("DE-SOUND-SHOWCASE LOADED key="..entry.key.." seconds="..tostring(self.Speaker:GetTotalTime()))
-			elseif self.Age>10 then self:Stop() self:Label("/Playback","사운드를 불러오지 못했습니다. 다시 재생해 주세요.") end
+			elseif self.Age>10 then self:Stop() self:Label("/Playback",_PresentationCopyCatalogLogic:Text("ui.asset.native.3b20884f951a")) end
 			return
 		end
 		if not entry.bgm and self.Age>0.1 and not self.Speaker:IsPlaying() then
-			self.State="STOPPED" self:Label("/Playback","재생 완료 · 다시 재생하거나 다음 소리를 선택하세요.") return
+			self.State="STOPPED" self:Label("/Playback",_PresentationCopyCatalogLogic:Text("ui.asset.native.0125a5e9181a")) return
 		end
-		self:Label("/Playback",output<=0 and "음소거 상태 · 게임 설정과 시연 음량을 확인해 주세요."
-			or string.format("재생 중  %.1f초%s",self.Age,entry.bgm and " · 배경음악" or self.Repeat and " · 반복" or ""))
+		self:Label("/Playback",output<=0 and _PresentationCopyCatalogLogic:Text("ui.asset.native.c407468cdf75")
+			or _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.asset.native.e6a8da0c9ef3"), { self.Age, entry.bgm and _PresentationCopyCatalogLogic:Text("ui.asset.native.b0a70e5cbdb4") or self.Repeat and _PresentationCopyCatalogLogic:Text("ui.asset.native.9bc10d7301fd") or "" }))
 	end
 
 	@ExecSpace("ClientOnly")

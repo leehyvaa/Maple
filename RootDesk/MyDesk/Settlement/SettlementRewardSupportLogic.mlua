@@ -74,7 +74,7 @@ script SettlementRewardSupportLogic extends Logic
 		end)
 		for _, key in ipairs(orderedKeys) do
 			local row = rows[key]
-			if key ~= "schemaVersion" and type(row) == "table" and row.applied ~= true
+			if key ~= "schemaVersion" and type(row) == "table" and row.applied ~= true and row.healed ~= true
 				and (row.severity == "LIGHT" or row.severity == "HEAVY") and _SettlementRewardPolicyLogic:Contains(run.memberIds, row.characterId) then
 				local character = byId[row.characterId or ""]
 				if character ~= nil then
@@ -111,6 +111,13 @@ script SettlementRewardSupportLogic extends Logic
 			return
 		end
 		local party = _SettlementRewardPolicyLogic:GetExplorationParty(run)
+		-- Apply event cures before any injuries suffered after the recovery event.
+		for _, character in ipairs(data.characters or {}) do
+			if party ~= nil and (party.curedInjuryCharacterIds or {})[character.characterId] == true
+				and _SettlementRewardPolicyLogic:Contains(run.memberIds, character.characterId) then
+				character.injury = { severity = "NONE", healCompleteAtUtcMs = 0 }
+			end
+		end
 		local causes = self:FilterLegacyInjuryCauses(run,
 			_SettlementRewardPolicyLogic:GetInjuryCauses(run, party))
 		local resolvedCount = self:SupportApplyResolvedCombatInjuries(run, data, settlement)
@@ -146,7 +153,10 @@ script SettlementRewardSupportLogic extends Logic
 						or _DeterministicRandomLogic:LegacySettlementMultiCauseSaltV1(characterIndex, causeRule.causeIndex)
 					local roll = _SettlementRewardPolicyLogic:BuildInjuryRoll(run.seed or 0,
 						character.characterId, rollSalt)
+					local eventTargets = party ~= nil and party.pendingEventInjuryTargets ~= nil
+						and party.pendingEventInjuryTargets[cause] or nil
 					local injured = cause ~= "NONE" and roll < finalBp
+						and (eventTargets == nil or eventTargets[character.characterId] == true)
 					local severity = character.injury ~= nil and (character.injury.severity or "NONE") or "NONE"
 					if injured then
 						if severity == "LIGHT" then
@@ -299,8 +309,17 @@ script SettlementRewardSupportLogic extends Logic
 			return
 		end
 		local expPerCharacter = settlement.cargo ~= nil and (settlement.cargo.expPerCharacter or 0) or 0
+		-- Slot mastery is a per-run grant, so it lives here rather than in the XP converter that the
+		-- promotion overflow claim also calls. A run with no recorded activity earns none, which also
+		-- keeps practice runs and instantly abandoned expeditions out of it.
+		local experienceReceipt = settlement.cargo ~= nil and settlement.cargo.experienceSettlement or nil
+		local masteryRetainedBp = expPerCharacter > 0 and experienceReceipt ~= nil
+			and (experienceReceipt.retainedBp or 0) or 0
+		local masteryPerSlot = 0
 		for _, character in ipairs(data.characters) do
 			if _SettlementRewardPolicyLogic:Contains(run.memberIds, character.characterId) then
+				local mastery = _SkillMasteryProgressPolicyLogic:GrantRunMasteryExp(character, masteryRetainedBp)
+				masteryPerSlot = mastery.perSlot or 0
 				local applied = _SettlementRewardPolicyLogic:ApplyExperienceToCharacter(character, expPerCharacter, operationId)
 				local gained = applied.gainedLevels
 				if gained > 0 then
@@ -314,7 +333,8 @@ script SettlementRewardSupportLogic extends Logic
 		characters:ReplaceData(data)
 		_SettlementRewardPolicyLogic:AddFact(settlement, "report.experience", { amount = expPerCharacter })
 		log("DE-SETTLEMENT EXPERIENCE_GRANTED settlement=" .. tostring(settlement.settlementId)
-			.. " expPerCharacter=" .. tostring(expPerCharacter))
+			.. " expPerCharacter=" .. tostring(expPerCharacter)
+			.. " masteryPerSlot=" .. tostring(masteryPerSlot))
 	end
 
 	@ExecSpace("ServerOnly")
@@ -575,10 +595,8 @@ script SettlementRewardSupportLogic extends Logic
 				gradeSource = "DUNGEON_NORMAL_MONSTER" })
 		end
 		local themeId = _ManualProgressionCargoSupportLogic:ResolveRunThemeId(run)
-		for index = 1, math.max(0, party.pendingEquipmentRewardRolls or 0) do
-			_SettlementRewardPolicyLogic:AppendEquipmentDropFor({ items = items, run = run, grade = grade,
-				retainedBp = retainedBp, salt = "event-equipment:" .. tostring(index), themeId = themeId, sourceRole = "NORMAL" })
-		end
+		_ManualProgressionCargoSupportLogic:AppendPendingEventEquipment(
+			items, run, party, grade, retainedBp, "event-settlement")
 			local equipmentChance = _DungeonExplorationRulesLogic:GetRareRewardChanceBp(snapshots,
 				math.min(basisPoints, gradeRule.normalEquipmentChanceBp + (party.equipmentBonusBp or 0)))
 			equipmentChance = _ManualProgressionCargoSupportLogic:ApplyMutationDropRateBonusBp(

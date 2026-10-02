@@ -109,7 +109,7 @@ script SkillShowcaseUILogic extends Logic
 		self.Query = ""
 		self.ShowDropInfo = false
 		self:Find("/Search").TextGUIRendererInputComponent.Text = ""
-		self:Find("/Search").TextGUIRendererInputComponent.PlaceHolder = self:S("search_placeholder")
+		self:Find("/Search").TextGUIRendererInputComponent.PlaceHolder = "ui.skillchoice.showcase.search_placeholder"
 		self:Label("/Subtitle", self:S("subtitle"))
 		self:Label("/Footnote", self:S("footnote"))
 		self.IsOpen = true
@@ -123,13 +123,11 @@ script SkillShowcaseUILogic extends Logic
 				skillKind=rule.kind,skillType=rule.skillType,animationCount=2,matchStatus=rule.visualStatus,grade=rule.grade})
 		end
 		self.FamilyIndex, self.Tier = 2, 0
-		for _, id in ipairs(_UniqueSkillEvolutionCatalogLogic:GetIds()) do
-			for stage=1,5 do
-				local rule=_UniqueSkillEvolutionCatalogLogic:Get(id,stage)
+		for _, id in ipairs(_UniqueSkillEvolutionCatalogLogic:GetSkillIds()) do
+				local rule=_UniqueSkillEvolutionCatalogLogic:Get(id,1)
 				table.insert(self.Entries,{evolution=true,sourceSkillKey=rule.stageSkillId,sourceSkillId=rule.stageSkillId,
-					displayName=rule.name,family="UNIQUE",tier=stage,jobBranch=rule.family,
+					displayName=rule.name,family="UNIQUE",tier=rule.stage,jobBranch="GENERAL_UNIQUE",
 					skillKind=rule.activationMode,animationCount=2,matchStatus=rule.visualStatus})
-			end
 		end
 		local actor = self:Find("/Stage/Caster")
 		self.Actor = {entity = actor, avatar = true, dead = false,
@@ -280,7 +278,7 @@ script SkillShowcaseUILogic extends Logic
 		if self:IsEnemyCell(cell) ~= enemy then return false end
 		if enemy then self.TargetCell = cell else self.CasterCell = cell end
 		self:RenderPlacement()
-		self:Label("/Playback", "배치 완료 · 스킬 사용을 눌러 현재 위치에서 시연하세요.")
+		self:Label("/Playback", self:S("placement_ready"))
 		log("DE-SHOWCASE PLACE role=" .. (enemy and "target" or "caster") .. " cell=" .. tostring(cell))
 		return true
 	end
@@ -440,8 +438,8 @@ script SkillShowcaseUILogic extends Logic
 			self:RenderMonsterDetails()
 		end
 		self:RenderList() self:RenderControls()
-		self:Label("/Playback", "배치 준비 · 왼쪽 두 열에 시전자, 오른쪽 두 열에 표적 배치 → 스킬 사용")
-		log("DE-SHOWCASE SELECT key=" .. entry.sourceSkillKey .. " tier=" .. tostring(entry.tier or 1) .. " clips=" .. tostring(#self.Clips))
+		self:Label("/Playback", self:S("placement_hint"))
+		log("DE-SHOWCASE SELECT key=" .. tostring(entry.sourceSkillKey or "") .. " tier=" .. tostring(entry.jobLine or "") .. " clips=" .. tostring(#self.Clips))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -463,7 +461,7 @@ script SkillShowcaseUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RenderControls()
-		self:Label("/Play", "스킬 사용")
+		self:Label("/Play", self:S("cast_skill"))
 		self:Label("/Repeat", self:S(self.CycleMode == 1 and "repeat_on" or "repeat"))
 		self:Label("/Cycle", self:S(self.CycleMode == 2 and "cycle_on" or "cycle"))
 		local clip = (self.Clips or {})[self.ClipIndex]
@@ -599,7 +597,7 @@ script SkillShowcaseUILogic extends Logic
 	handler OnLocalizationChanged(UIPresentationEvent event)
 		-- Repaint translated controls without restarting the selected demonstration.
 		if event.Topic ~= "LOCALIZATION" or event.Action ~= "LOCALE_CHANGED" or not self.IsOpen then return end
-		self:Find("/Search").TextGUIRendererInputComponent.PlaceHolder = self:S("search_placeholder")
+		self:Find("/Search").TextGUIRendererInputComponent.PlaceHolder = "ui.skillchoice.showcase.search_placeholder"
 		self:Label("/Subtitle", self:S("subtitle"))
 		self:Label("/Footnote", self:S("footnote"))
 		self:RenderList()

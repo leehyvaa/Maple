@@ -75,6 +75,16 @@ script EndgameAllianceCommandLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean HasConfirmedWarClaim(table dispatch, string profileCode)
+		if dispatch == nil then return false end
+		local reference = (dispatch.partiesByMember or {})[profileCode]
+		local publicId = type(reference) == "table" and reference.memberPublicId or reference
+		local claim = publicId ~= nil and (dispatch.personalClaims or {})[publicId] or nil
+		return type(claim) == "table" and type(claim.reward) == "number" and claim.reward > 0
+			and type(claim.operationId) == "string" and claim.operationId ~= ""
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ReadAllianceAggregate(string allianceId, string viewerProfileCode)
 		-- Executes prepared read of alliance aggregate and suppresses dissolved tombstones for viewers.
 		local nowUtcMs = DateTime.UtcNow.Elapsed
@@ -116,7 +126,13 @@ script EndgameAllianceCommandLogic extends Logic
 			return _AllianceEconomyDomainLogic:Donate(alliance, memberProfileCode, amount, operationId)
 		end
 		if action == "JOIN" then
-			return _AllianceMemberIdentityDomainLogic:Join(alliance, memberProfileCode, tostring(argument), nowUtcMs)
+			local fingerprint = "JOIN|" .. alliance.allianceId .. "|" .. memberProfileCode .. "|" .. tostring(argument)
+			local state = _AllianceAggregatePolicyLogic:CheckOperationFingerprint(alliance, operationId, fingerprint)
+			if state == "DUPLICATE" then return { ok = true, duplicate = true } end
+			if state ~= "NEW" then return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT" } end
+			local joined = _AllianceMemberIdentityDomainLogic:Join(alliance, memberProfileCode, tostring(argument), nowUtcMs)
+			if joined.ok then _AllianceAggregatePolicyLogic:RememberOperationFingerprint(alliance, operationId, fingerprint) end
+			return joined
 		end
 		if action == "LEAVE" then
 			return _AllianceMemberIdentityDomainLogic:Leave(alliance, memberProfileCode, nowUtcMs, operationId)
@@ -156,10 +172,14 @@ script EndgameAllianceCommandLogic extends Logic
 				argumentValue.warId, argumentValue.nowUtcMs or 0, operationId)
 		end
 		if action == "WAR_CLAIM" then
-			if alliance.status == "DISSOLVED" then return { ok = false, code = "ALLIANCE_DISSOLVED" } end
+			-- Nonmembers may replay only a shared claim already committed before membership ended.
 			local dispatch = alliance.warDispatches[argumentValue.warId]
 			if dispatch == nil then
 				return { ok = false, code = "WAR_NOT_FOUND" }
+			end
+			if (alliance.status == "DISSOLVED" or (alliance.members or {})[memberProfileCode] == nil)
+				and not self:HasConfirmedWarClaim(dispatch, memberProfileCode) then
+				return { ok = false, code = "MEMBER_NOT_FOUND" }
 			end
 			return _AllianceWarDomainLogic:ClaimWarResult(dispatch, memberProfileCode, 0, operationId, false)
 		end

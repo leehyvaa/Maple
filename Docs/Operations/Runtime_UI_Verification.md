@@ -1,5 +1,107 @@
 # 런타임 UI 검증 — 원리와 실측 근거 (DungeonExplorers 전용)
 
+## 일반 탐험의 빈 진입값 처리 (2026-10-02)
+
+OpenWithPurpose의 payloadJson or {} 기본값 처리는 Lua의 빈 문자열에서 작동하지 않아 정상 탐험 진입도 RESULT_PAYLOAD_INVALID context=ALLIANCE_WAR를 기록했다. nil/빈 문자열은 디코딩을 건너뛰고 목적·연맹 ID를 비운다. 비어 있지 않은 JSON 검증과 실제 연맹전 목적은 유지한다. 일반 Open도 이전 연맹 ID를 지운다. 수정 전 회귀에서 빈 값의 잘못된 디코딩을 재현했고 수정 후 탐험 진입 회귀 4건이 통과했다. Maker에서 실제 Navigate(OPEN_DUNGEON_EXPEDITION, 빈 문자열)→홈 복귀를 2회 실행해 VERIFY_DISPATCH_EMPTY_DONE passes=2와 전환 완료를 확인했다. 해당 실행 오류 0, 빌드 오류 0·경고 72건이다. 공통 앵커 검증 fixture도 이제 빈 문자열의 정상 경로를 사용한다.
+
+## MSW 네이티브 로컬라이제이션
+
+현재 Default LocaleDataSet은 8개·4,917키다. `LocalizedUIBindingData` 1,340행 중 STATIC 961행은 컴포넌트에 직접 연결한 Text/PlaceHolder 키이고, DYNAMIC 379행만 실행 초기 문구를 설정한다. 미니게임 테스트 버튼의 빈 문구에는 기존 `ui.minigame.test.title`을 연결했다. ko/en 번역은 유지했고 zh-cn·zh-tw·ja·es 열은 비워 두었다. LanguageOptionData는 6행 중 ko/en만 enabled=true다. 정적 키에는 IsLocalizationKey와 AllowAutomaticTranslation을 함께 적용한다. 이름·계정 코드·입력값은 키·자동번역 대상에서 제외한다. 입력 안내는 별도의 PlaceHolder 키다. Source는 한국어 원문이며 WorldConfig.SourceLanguage=ko다.
+
+### 본부 아이콘·설정·미니게임 문구 복구 (2026-10-02)
+
+#### 다른 화면의 공통 앵커 점검
+
+전체 작성 스크립트의 글자 폭/높이 측정 15곳과 런타임 앵커 변경 경로를 점검했다. 치료소 닫기 버튼은 `AlignmentOption=Center`인데 실제 `AnchorsMin/Max=(0,1)`로 남아 중앙 기준 좌표가 좌측 상단에 더해지고 있었다. 실제 앵커를 Center로 설정한 뒤 의도한 좌표를 다시 대입하면 정상 기준으로 돌아오는 것을 Maker에서 재현했다. 헤더·닫기·창·로딩·Dim·HUD 복원·둘러보기 복제 행의 동일 패턴 15곳을 보완했다.
+
+`shared_ui_anchor_layout_client.lua`는 Navigate로 주요 화면 경로를 17회 방문하고 실제 앵커·피벗·좌표·누적 UIScale로 논리적 안전 영역을 계산한다. 최종 `UI_ANCHOR_DONE routes=17 checked=16 outside=0`, 실행 오류 0을 확인했다. 본부 6개 버튼도 `HOME_SPACING_DONE ... overlap=false`를 재확인했다. 앞선 정비 상세 OVERVIEW/GROWTH/RECORD 반복 검사에서는 12개 아이콘 버튼의 음수 간격이 없었다. 초기 조사에서는 카드 등장 애니메이션과 9분할의 내부 수치 변화, GetWorldCorners와 현재 변환 값의 차이를 영구 배치 오류로 단정하지 않았다. 네이티브 벡터 JSON 직렬화는 검증 스크립트 오류였다. 빈 탐험 payload는 처음에는 검사 입력만 바꾸었으나 정상 진입 경로에서도 발생하는 코드 결함으로 확인되어 아래와 같이 수정했다.
+
+호스트 회귀는 배치 11건·9분할 6건·화면 전환 9건·둘러보기 17건, 총 43건 통과했다. 둘러보기 테스트는 기존 지역화 대역에 없던 FormatLegacy 때문에 초기 실행이 실패하여 실제 PresentationCopyCatalogLogic과 기존 네이티브 포맷 대역으로 연결을 최신화했다. Maker 빌드 오류 0·경고 72건이다. 이 점검은 모든 전투·정산 상태나 모든 기기 해상도의 시각 검증을 의미하지 않는다.
+
+후속 겹침 수정: 위 복구의 최초 검사는 아이콘이 버튼 안에 들어가는지만 확인하여 글자 겹침을 놓쳤다. 이후 엔진 실측에서 정비 -19.26px·탐험 -9.72px 등 음수 간격을 재현했다. `cc81e25b`(9월 29일)의 원래 간격 계산을 유지하면서 중복 Freeze와 확정 후 재개된 글자 측정의 늦은 좌표 쓰기를 차단했다. 임시 추적 로그에서 확정 뒤 이전 글꼴 폭과 확대된 패딩이 섞여 쓰이던 경로를 확인했고 추적 로그는 제거했다.
+
+`home_navigation_spacing_client.lua`는 번역된 문구의 엔진 폭과 최종 아이콘 크기·배율로 간격을 검증한다. Maker에서 일반 5개는 23.84~23.85 UI px, 정비는 13.85 UI px로 기존 24/14 기준을 만족했고 `HOME_SPACING_DONE controls=6 ... overlap=false`를 확인했다. 정비/상점 왕복 8회·41회 배치 샘플 뒤에도 간격 검사를 다시 통과했다. 최초 확정 로그는 1회, LayoutOwnershipRegression 9건 통과, 검사 구간 실행 오류 0·빌드 오류 0·경고 72건이다.
+
+수정 전 Maker에서 임무 버튼의 `Text=ui.p2.home.objectives` 폭은 616.15, 실제 `GetLocalizedText()` 문구 폭은 143.44였다. 아이콘 배치가 전자를 사용하던 문제를 수정했다. 설정·상태 문구는 공통 배치가 Center 앵커로 확정한 뒤에도 화면 진입 코드가 예전 우상단용 (-280,-51)·(-120,-48)을 덮어쓰고 있었다. `LayoutChrome`의 좌표 쓰기를 제거하고 공통 헤더 배치를 유지한다. 미니게임 테스트의 빈 Text에는 기존 정적 번역 키를 복원했다.
+
+`OPEN_PRODUCT_HOME` 전환 완료 뒤 엔진 월드 사각형으로 하단 6개 아이콘의 버튼 내부 포함과 설정/우편함의 상단 정렬을 확인했다. 미니게임 문구는 `미니게임 테스트`, 계산 높이 26.77·버튼 높이 93.77로 표시 영역 안에 있었다. `home_layout_freeze_client.lua`는 설정·상태·미니게임을 포함한 9개 컨트롤을 검사하며 정비/상점 왕복 8회 뒤 `HOMEFREEZE_DONE reason=PASS routes=8 samples=39`를 기록했다. 작성 메서드 기반 LayoutOwnershipRegression 8건 및 지역화 재생성 --check 통과, 검사 구간 실행 오류 0·빌드 오류 0·경고 72건이다. 화면 텍스트를 스크린샷에서 판독한 검증이 아니다.
+
+최초 키 이관 검증에서는 Maker에서 Navigate로 SETTINGS·MANAGEMENT·SOUND_SHOWCASE·SKILL_SHOWCASE·SHOP·MAILBOX의 TRANSITION_DONE을 확인했다. 상점 PACKAGE/CASH/SUPPLY/CHARGE는 실제 버튼 와이어링이 호출하는 SetCategory로 전환했다. 이후 `native_localization_client.lua`는 `VERIFY_NATIVE checked=994 missing=0 overwritten=0 unresolved=0`을 기록했다. GetLocalizedText/GetLocalizedPlaceHolder를 사용한 검사이며, 화면 육안·외국어 줄바꿈 배치 검증을 의미하지 않는다. 네이티브 포맷에서 Attack 12.5%, 사과를, 영어 Translator의 one sound / 2 sounds를 확인했다. 해당 최종 실행 오류 0, 빌드 오류 0·경고 73이다.
+
+최초 키 이관 직후 UIBuilder로 43개 UI의 5,564개 엔티티를 변경 전과 비교해 UUID·좌표·크기·앵커·글꼴이 보존됨을 확인했다. 이후 Maker 저장에는 stretch offset·부동소수 정규화 차이가 포함되므로 현재 파일 전체가 HEAD와 바이트 단위로 같다는 의미는 아니다. 로컬라이제이션 감사와 재생성 --check가 통과했다. 문구·포맷·사운드 언어 갱신·정산 회귀는 실제 작성 메서드를 사용한다. 전체 출시 감사는 별도의 클래스 역할 등록·구조 제한·UI QA·전투 sourcePin/검증 로그 문제로 통과하지 않았다. 전투 pin은 변경 전 HEAD에서도 기록된 pin과 달랐으며, 새 런타임 지문 검증 전에는 기록을 갱신하지 않는다.
+
+상점 호스트 회귀의 분리된 StarterWeapon 선택·재시도 검사는 통과했다. 일반 Shop 요청 소유권 6개는 기존 ProductIconRuid의 선언/종료 들여쓰기 때문에 호스트 작성 메서드 추출에서 실패하므로 통과 수에 포함하지 않는다. Maker의 상점 진입·네 카테고리와 starter 구매 전/후 문구 조회는 정상 실행했다.
+
+게시 전 릴리즈 설정의 ko/en 등록 및 MSW 메뉴 → 월드 언어의 미지원 언어 자동번역 선택을 확인해야 한다. Maker의 번역 조회 성공은 게시 자동번역 서비스나 릴리즈 설정의 확인을 대신하지 않는다.
+
+### 로컬라이제이션 코드 리뷰 후속 검증 (2026-10-02)
+
+언어 변경 시 갱신되지 않던 동적 초기 문구는 마지막 적용값을 기록하고, 현재 값이 같은 경우에만 새 언어로 갱신한다. 플레이어 입력과 이름은 별도로 제외한다. PlayerNameText1 등 Text/숫자 접미사가 붙은 이름 필드는 DYNAMIC·자동번역 제외로 수정했다. 로딩·마법각인 재생성의 Source 내부 식별자 복원과 추가 번역 유실을 막고, UI 재생성은 임시 UIBuilder 검증 뒤 UI·연결 표·manifest를 같은 게시 트랜잭션으로 적용한다.
+
+호스트 검사 30개(Node 11, 네이티브 지역화 메서드 4, 사운드 7, 정산 8)가 통과했다. 준비 언어의 빈 셀 허용과 enabled=true 전환 시 거절, 기존 번역 보존·원문 변경 시 거절, UI 재생성 실패의 원본 보존을 검사했다. 마법각인 생성기는 현재 상품 가격·설명·worldProductId·행 순서도 유지하며, 정제석의 옛 등급 상승 설명을 다시 쓰지 않는다. 로컬라이제이션·phase10 데이터 감사, 연결·로딩·마법각인 재생성 --check도 통과했다.
+
+최종 Maker Refresh/Play의 build Error 0·Warning 72와 PROJECT_READY를 확인했다. Navigate OPEN_SETTINGS의 TRANSITION_DONE 후 fixture는 VERIFY_NATIVE checked=960 missing=0 overwritten=0 unresolved=0을 기록했고 Attack 12.5%·사과를·영어 단복수도 확인했다. 초기 동적 적용은 applied=379 missing=0이다. REVIEW_LANGUAGE는 ko/en enabled=true, zh-cn/zh-tw/ja/es enabled=false를 기록했다. 실제 동적 라벨을 편집한 뒤 RefreshUntouchedDefaults를 실행하여 REVIEW_SAFE_DEFAULT_REFRESH preserved=true pending=4 enabled=2를 확인했다. CSV 원문 폴백은 한 번만 정규화하고 SmartFormat 결과의 따옴표·이스케이프를 그대로 보존하도록 수정한 뒤, 후속 세션의 동일 960개 키 검사와 REVIEW_QUOTED_ARGUMENTS preserved=true를 확인했다. 이 검증 구간의 normal Error는 0이다. gsub의 두 반환값을 명시적으로 받도록 경고를 정리한 최종 빌드는 Error 0·Warning 72이며, 후속 Play의 PROJECT_READY·379개 초기값 적용·960개 키 검사·따옴표 보존 검사도 오류 없이 통과했다. 추가 네 언어의 번역 조회·표시 품질과 게시 릴리즈 언어 등록은 검증 대상이 아니다.
+
+## 2026-10-02 develop ?? ??
+
+?? 42?(???? 20??? 7?CSV 7?UI 6?Python 2)? ????. ??????? ???UI_ERROR? develop? ???? ?? ?? ???? D3vBO? ????. ?? ??? ???? ?? ??? ??? ? ?? ??? ???? ????. ?? ? 10?? equipmentLevel ??? ?? GetRegisteredView ??? ????. ?? ??? UIInteractionFeedbackLogic? ?? ???? ?? ??? ?? ? Unwire??.
+
+?? ?? ?? 27?? ????? ??? ??? ?? ?? ????? ????????? ??? ??? ??? ??? ?? ?? ? ?????. ?? ??? ?? ??? ?????? ??? ?? ???? ?? ??? ???? ??? ???? ???. ?? ?? ??? 0??. UIBuilder 6? ??? ?? 0(?? ??), 765? ???? self ?? ??? ???/?? ??? ??? ??? ????. ??? 4692???? ?? 82??? ??? 645???.
+
+?? Maker Refresh/Play?? build Error 0?Warning 78, normal Error 0? ????. ?? PROJECT_READY? OPEN_PRODUCT_HOME, Navigate? ?? OPEN_MANAGEMENT?OPEN_SOUND_SHOWCASE?OPEN_SKILL_SHOWCASE? TRANSITION_DONE? ????. ??? MODAL/MANAGEMENT ? MANAGEMENT_GALLERY cards=13 ?? ?? ? ????. MERGE_FINAL ??? ??? c57b8ebe33d749499aedb23be21e4d51, ?? ? level=1, ?? RGBA(0.970,0.950,0.900,1.000), ?? ??? ca53dba648f34eef83cafed98c40e71c, UI_ERROR 81122a7025f84ffbb31b3989476ba080? ????. ??? ?? ?? 920???? ?? ?? 201?? ???? Play? ????. ?? ?? ????? ?? ????? ?? ?? ??? ??? ??? ???.
+
+?? ???? ??? ???? ?? ??? ??? ????? ??? audioRuid ? ??? ?? ?? ? ????. ? ?? 0 ??? ? ? ?? ??? ?? ????. ?? ?? ??? ?? ? ??? ??? ?? ?? de-merge-resolve-u5yh77_3? ????? ????? ??? ?? ??? ???? ???.
+
+## UI 둘러보기 검증 상태
+
+### UI 둘러보기 코드 리뷰 수정 상태
+
+현재 목록은 35개 그룹·143개 상태다. 최근 UI 변경으로 낡은 카탈로그를 재생성했고, 교관·빈 대원 목록에 일반 대원 콘텐츠가 함께 표시되는 문제와 스카우트 뒤에 치료소가 남는 문제를 수정했다. 스카우트 영입 연출도 ScoutFocusPanel을 배경으로 사용한다. 상태를 돌아오면 authored 활성 상태부터 다시 복원한다. 누락됐던 UI_TOUR BGM 경로는 HOME으로 등록했다. 기존 축척 보존·예시 내용·동적 스크립트 제거·목록 중첩 방지·단일 자식 화면 포함·중간 컨테이너 표시·실패 재시도 처리도 유지한다.
+
+추가 리뷰에서 본부 리그의 열 템플릿을 독립 격자로 배치해 겹치는 문제와, 원본의 현재 자식 활성 상태가 예시 셀에 남는 문제를 재현·수정했다. 리그 표는 원본 열 좌표·피벗과 54픽셀 행 간격을 사용하는 6개 예시 행으로 구성한다. 정적 자식은 예시 복제 전에 authored Enable로 복원하고 복제 루트는 구성 완료까지 비활성으로 유지한다.
+
+UIBuilder 검사 6개와 작성 메서드 실행 회귀 17개가 통과했다. 회귀는 143개 순회·원본 보존·예시 내용·입력과 스크립트 제거·실패 재시도·대표 하위 창·패널 배타성·리그 열 배치·원본 사용 이력에 따른 자식 숨김·분할 검사의 재개/완료를 검사한다. Maker에서 OPEN_UI_TOUR의 TRANSITION_DONE과 MODAL/UI_TOUR modalCount=1을 확인했고 실행 UIScale은 x/y=0.77999997138977이다. TOUR_VERIFY_SAMPLE populated=true·TOUR_VERIFY_LEAGUE columns=true와 교관/빈 목록·스카우트의 isolated=true를 확인했다.
+
+실제 엔진의 143개 상태는 두 세션으로 나누어 검사했다. 첫 세션은 2026-10-01 17:42~17:47에 1~132번을 검사하여 TOUR_VERIFY_BATCH visited=132 total=143 failures=0을 남긴 뒤 Play가 종료됐다. 새 세션에서는 등록된 진입 완료와 133번 이동을 확인한 후 133~143번의 11개 상태를 같은 검사 본문으로 확인하여 17:53:42에 TOUR_VERIFY_WINDOW_DONE visited=11 failures=0 nextPrevious=true readonly=true를 확보했다. 마지막 상태→처음, 처음→이전→다음도 확인했다. 두 구간의 실행 오류는 0이다. 한 세션에서 143개를 연속 완주한 결과나 모든 화면의 육안·텍스트 배치 정확성을 검증한 결과로 확대하지 않는다.
+
+검증 중 함께 반영된 로케일 참조 생성 방식도 유지했다. 최신성 검사는 생성된 locale 참조 형식과 비교하고 작성 메서드 회귀는 실제 한국어 문구를 포트에 제공한다. 카탈로그만 재생성한 뒤 6+17개 검사를 다시 통과했다. 최신 로케일 통합 후 Maker의 등록된 진입 경로에서 리그 열 위치·54픽셀 행 간격·한국어 예시 이름과 대원 예시 이름의 활성 상태를 재검사하여 18:06:53에 TOUR_LOCALE_INTEGRATION_DONE checks=2 failures=0 sampleVisible=true localizedText=탐험가 루나를 확인했다. 이 후속 검사는 두 화면이며 최신 로케일 버전의 143개 재순회 결과로 확대하지 않는다. 같은 세션의 별도 전투 fault 주입 로그는 UI 검사 결과에 포함하지 않는다.
+
+최신 Maker 빌드 오류는 0·경고는 72이다. 이전 리뷰에서 전체 빌드를 막던 정산 위임 함수 RecordClaimEvidence/RevertAutoJobToClaimable의 void 반환을 제거한 변경은 유지하며, 이번 리뷰에서 추가로 수정하지 않았다.
+
+진입은 메인 운영 버튼 → 운영 제목바의 UI 둘러보기다. 등록된 OPEN_UI_TOUR 전환 완료와 MODAL/UI_TOUR 소유권을 확인한 뒤 tools/msw/fixtures/ui_tour_client.lua를 client에 반복 실행한다. 한 호출은 최대 4개 상태를 검사한다. TOUR_VERIFY_BATCH의 visited가 늘어난 것을 확인한 뒤 다음 호출을 보내며, 미완료 실행을 새 호출로 덮어쓰지 않는다. 세션 종료·새 진입은 진행 상태를 새로 시작하고 외부 화면 이동은 TOUR_VERIFY_INTERRUPTED로 거부한다. TOUR_VERIFY_DONE visited=143 failures=0은 한 세션 전체 순회 완료 기준이다. TOUR_PAGE만으로 시각적 정확성을 판정하지 않는다.
+
+## 본부 복귀 시 버튼 크기 진동 제거 (2026-10-01)
+
+이전 9분할 보정의 복원/재적용과 화면 geometry polling이 본부 재배치와 반복 결합하는 경로를 차단했다. 최초 STARTUP 로딩 공개 직전에 FreezeSessionLayout이 화면·Safe Area 수치와 profile.fixedFactor를 저장하고, 숨겨진 본부 버튼의 배율·글꼴·패딩·아이콘을 FreezeRoot로 확정한다. LayoutFrozen 이후 viewport/geometry polling, 본부 FitHome·본문 배치·PrepareHomeChrome·CenterHomeNavigation과 본부의 9분할 복원/재보정을 생략한다. 본부 사각 버튼의 BestFit/SizeFit도 끈다. 9분할과 기존 서버 조회·화면 소유권 전환은 유지한다.
+
+Maker에서 SESSION_LAYOUT_FROZEN과 HOME_BUTTON_LAYOUT_FROZEN이 STARTUP REVEAL 전에 실행되는 로그를 확인했다. home_layout_freeze_client.lua를 client로 실행하여 실제 OPEN_MANAGEMENT·OPEN_SHOP·OPEN_PRODUCT_HOME 전환 완료를 확인하고 HOMEFREEZE_DONE reason=PASS routes=8 samples=35를 얻었다. 본부 버튼 6개의 RectSize·UIScale·anchoredPosition·FontSize·BestFit와 ThemeIcon의 크기·배율·위치 및 버튼/아이콘 GetWorldCorners를 전환 도중에도 비교했다. 해당 최종 실행 오류는 0, 빌드 오류는 0(기존 경고 71)이다. 첫 수치 전용 검사도 PASS routes=8 samples=38이었다. 픽셀 육안 확인이나 실제 마우스 클릭 시험을 뜻하지 않는다.
+
+관련 authored Lua 회귀 23개가 통과했다. 숨겨진 본부에서의 확정, 복원/보정 및 메인 복귀 100회 동안의 수치 불변, 확정 후 해상도·Safe Area 변경 무시, 공개 전 준비 순서·중복 확정 방지와 기존 로딩 이미지·취소/시간 초과 경계를 확인했다. 새로운 세션은 OnBeginPlay에서 확정 상태를 초기화한다. 아래 이전 9분할 기록의 실행 컨텍스트 제한은 이번 본부 복귀 검증에는 적용되지 않는다.
+
+## 짧은 버튼의 9분할 유지 보정 (2026-10-01)
+
+사각 Blue Soft 버튼 4종은 Sliced를 유지한다. D3vBO 리소스 메타데이터에서 원본 높이 154~156px·사방 border 40px·Bilinear를 확인했다. SlicedButtonPresentationLogic은 짧은 버튼의 내부 높이를 최소 156으로 확보하고 역배율·글꼴 크기·패딩·직접 자식 위치/크기를 보정한다. 테마/배치 변경 전 복원하고 배치 완료 후 가시 트리에 적용하며, 점진/즉시 카드 채움은 내부 버튼까지 복원·보정한다. 기존 아이템 등급 띠와 상세 패널의 표시 높이·하단 여백은 유지한다. SDF 윤곽·그림자 강도는 배율로 변경하지 않는다.
+
+관련 authored Lua 회귀 7건, 버튼 스킨/역할·UI 재생성·등급/상세 구조 Node 검사 6건, 9분할 정책의 반복 저장·좌표/글꼴/자식/Scale 검사에 통과했다. Maker Refresh 후 build 로그 오류 0·경고 72를 확인했다. 여러 Play 요청 뒤에도 maker_get_context_keys는 Not in play mode였고 normal 로그는 0건이었다. 따라서 변경 후 실제 Navigate 경로, 엔진 클릭 범위 및 회색선의 육안 소실은 아직 검증하지 못했다. 실행 컨텍스트가 복구되면 OPEN_OPERATOR_COMMAND·OPEN_WAREHOUSE·OPEN_SHOP 완료와 SLICED_BUTTON_LAYOUT을 확인하고 엔진 WorldCorners 및 글꼴/자식 표시 크기를 비교해야 한다. 이전 아래의 buttonWholeImage=true 기록은 당시 Simple 적용 검증이며 현재 버튼 정책의 증거로 사용하지 않는다.
+
+## 아이템 그리드 전용 등급 하단 띠 검증
+
+최신 1픽셀 내림·중간 투명도 보정은 기본 모드에서도 검증했다. OPEN_WAREHOUSE·OPEN_SHOP 완료와 목록 채움 완료 뒤 `ITEMFRAME_SURFACE screen=WAREHOUSE visible=35 ... bottomInset=5 fainterMiddle=true sameFadeEnd=true`, 소모품 visible=8, 상세 `aligned=true y=-75.0 height=760.0 buttonWholeImage=true bottomPadding=16`, `ITEMFRAME_DONE reason=PASS checks=6 nativeOnly=false`를 확인했다. 아래 진한 구간·맨 위 완전 투명 행은 유지하고 17픽셀 띠의 중간 10번째 행 알파가 0.55 미만인지 실제 PixelGUIRenderer로 검사했다. 기본 모드 검증의 실행 오류는 0, 빌드 오류는 0(기존 경고 71)이다. 실제 사용·구매는 실행하지 않았다. 관련 Python 5개·UIBuilder 3개도 통과했다. 아래의 데이터 로드 오류와 nativeOnly 기록은 이전 보정 당시의 한계이며, 최신 창고·상점 표시 경로는 기본 모드로 다시 확인했다.
+
+최신 미세 조정은 하단 여백을 6→5 UI 픽셀로 내려 위치를 1 UI 픽셀 내리고, 완전 투명의 끝 지점을 유지한 채 smoothstep 잔여 투명도를 제곱하여 중간 부분을 더 흐릿하게 한다. 이전 보정에서 아래 두 모서리에 반지름 6 UI 픽셀과 1픽셀 가장자리 투명도 보정을 적용한다. 소모품·재료·스킬석 상세는 왼쪽 StorageGridPanel의 세로 중심·높이를 따르며 현재 -75·760이다. 사용 버튼의 현재 정책은 위의 Sliced 유지·내부 높이 보정이며 패널 하단 16 UI 픽셀 여백을 유지한다.
+
+둥근 모서리·상세 패널 보정 당시 Maker 검증은 `item_grade_frame_client.lua`의 `nativeOnly=true` 모드에서 진행했다. 등록된 OPEN_WAREHOUSE·OPEN_SHOP 완료 뒤 native 복제 가방 셀에 5등급·빈 셀·크기 변경을 적용하고 `ITEMFRAME_SURFACE screen=NATIVE_BAG ... roundedBottom=true lifted=true fadeUp=true lightenUp=true`, `ITEMFRAME_DETAIL_LAYOUT aligned=true y=-75.0 height=760.0 buttonWholeImage=true bottomPadding=16`, `ITEMFRAME_DONE reason=PASS checks=4 nativeOnly=true`를 확인했다. 실제 사용·구매·게임 상태 변경은 실행하지 않았다. 상세에는 표시용 DTO를 사용했으므로 실제 계정 아이템 로드와 구매 확인창을 검증한 결과가 아니다. 이 UI 검사 시작 뒤 새 실행 오류는 없고 빌드 오류는 0(기존 경고 71)이다. 별도 시작 과정에서는 고유스킬 카탈로그 검증 오류와 row 타입 오류·RPC_APPLICATION_EXCEPTION 때문에 계정 로드가 실패했다. 전체 정상 플레이는 이 오류를 해결한 뒤 기본 모드로 다시 확인해야 한다. 화면의 육안 픽셀 검사도 수행하지 않았다.
+
+최신 관련 검사 10개(등급 렌더러 5·대원 없는 창고 상세 실제 presenter 1·UIBuilder 구조/공개 장비 레벨/상세 패널 3·시각 재생성 1)가 통과했다. 확장 owned_item_catalog_visibility_regression 전체 실행에서는 변경 범위 밖의 늦은 숙련 사용 응답 테스트가 새 HandleChildSkillMutationResult 포트 누락으로 실패했으며, 이를 관련 UI 통과 결과에 포함하지 않는다.
+
+현재 등급 하단 띠는 창고·장비 선택·탐험 가방·마법 각인 장비/주문서 선택·우편 아이템 첨부의 4개 UI, 14개 그리드 원본 셀에만 구성한다. 상점 전체·상세·툴팁·장착 슬롯·보상 행·드래그·전투 드롭·구매 확인·이름 변경권 단일 표시는 제외한다. 셀 좌우에 2 UI 픽셀·아래쪽에 5 UI 픽셀 여백을 두고 높이의 약 15.33%를 정수 픽셀로 반올림한 수평 하단 띠를 슬롯 자체 PixelGUIRenderer로 그린다. 아래 ⅓은 등급색·알파 0.96, 위 ⅔는 smoothstep 잔여 투명도를 제곱한 감소와 최대 70% 밝게 보정하며 맨 위 행은 투명하다. 아래 두 모서리는 반지름 6 UI 픽셀과 1픽셀 투명도 보정으로 다듬으며, 위·좌우 테두리와 과거 다각형 윤곽은 사용하지 않는다. 2026-09-15 커밋 62b675e6의 그라데이션을 현재 사각형 셀에 적용했다. 캔버스는 UI 픽셀당 한 픽셀이고 축별 최대 크기는 256픽셀이며 같은 등급·크기는 다시 그리지 않는다. 원본 아이콘은 틴트하지 않고 테두리는 입력을 받지 않는다. 이전 LineGUIRenderer와 단일 아이콘 GradeSlot은 삭제했다.
+
+수정 전 선 렌더러의 좌표·두께 로그는 실제 픽셀 가시성의 증거가 아니었다. 중첩 폴리곤 시도에서는 비활성 원본의 도형 자식이 런타임과 Maker 저장 결과에서 누락되는 것을 확인해, 자식이 필요 없는 직접 픽셀 렌더러로 교체했다. 잘못된 중간 클라이언트 픽스처 실행 오류는 캡처한 뒤 수정했고 최종 결과로 보고하지 않는다.
+
+이전 직각 하단 그라데이션 버전 검증에서는 `tools/msw/fixtures/item_grade_frame_client.lua`를 client에서 실행했다. 등록된 OPEN_WAREHOUSE·OPEN_SHOP 전환 완료 및 해당 PROGRESSIVE_FILL_DONE을 확인한 뒤 `ITEMFRAME_SURFACE screen=WAREHOUSE visible=35 gridOnly=true bottomOnly=true rectangular=true fadeUp=true lightenUp=true`, `ITEMFRAME_BAG nativeRenderer=true palette=5 emptyCleared=true iconIndependent=true slotResize=true`, `ITEMFRAME_DETAILS gridOnly=true equipmentExcluded=true growthExcluded=true`, `ITEMFRAME_SHOP borderAbsent=true cards=6 entireShopExcluded=true`, `ITEMFRAME_CONFIRM borderAbsent=true purchaseSubmitted=false`, `ITEMFRAME_DONE reason=PASS checks=5`를 확인했다. 실제 PixelGUIRenderer.GetPixel로 하단 색상·위로 감소하는 투명도·밝기 증가·수평 행의 일정한 투명도를 검사하고, RectSize와 anchoredPosition으로 셀 하단에만 띠가 놓이는지 확인했다. 가방은 native 복제 셀을 검사 후 제거했으며 공개 장비 레벨 72종도 클라이언트에서 확인했다. 탐험 시작·아이템 사용·구매를 실행하지 않았다. 해당 실행 로그 오류와 Maker 빌드 오류는 0이었으며 기존 빌드 경고는 71개였다. 화면의 육안 픽셀 검사를 수행한 결과와 구분한다.
+
+관련 Python 회귀 37개와 UIBuilder 구조·공개 장비 레벨 검사 2개가 통과했다. 직각 사각형 버전 변경 뒤 영향받는 등급·가방·우편 21개와 UIBuilder 2개를 재실행해 통과했고 시각 복구 재생성 검사도 통과했다. 최종 하단 그라데이션 변경 후 실제 등급 렌더러 5개 회귀·UIBuilder 2개·시각 복구 재생성 검사를 다시 통과했다. Maker 종료 후 UIBuilder로 원본 템플릿의 하단 띠 위치·높이를 다시 저장하고 구조 검사를 수행한다. 전체 시각 데이터 생성기의 기존 로케일 키 정렬 오류는 이 작업의 검증 통과로 포함하지 않는다.
+
 > **이 문서는 `AGENTS.md`의 "PROJECT RULE — 런타임 UI 검증은 Navigate 경로로만" 절에서
 > 분리된 원리·근거 부분이다.**
 > `AGENTS.md`에는 **결론·액션명 목록·검증 규칙(R1~R5)·기본 스니펫이 그대로 남아 있다.**
@@ -89,7 +191,7 @@ L 뒤로가기는 `UIScreenDismissLogic:Back()` 또는 실제 뒤로가기 버�
 ### 0.1 비동기 전환 완료 뒤 소유권을 판정한다
 
 현재 등록된 일반 Navigate 액션은 크기와 관계없이
-`PREPARING → CROSS_FADING → IDLE` 동시 페이드를 비동기로 거친다. 전환 중에는 이전 시각 루트가 추가로 활성화될 수 있으며 입력은 잠긴다. 완료 뒤 기존 활성 루트 개수 불변식으로 복귀한다. 따라서
+`PREPARING → CROSS_FADING → IDLE` 순차 교체(`CROSS_FADE_BEGIN ... simultaneous=false duration=<초> gated=<bool>`)를 비동기로 거친다. 전환 중에는 이전 시각 루트가 추가로 활성화될 수 있으며 입력은 잠긴다. 완료 뒤 기존 활성 루트 개수 불변식으로 복귀한다. `gated=true`이면 새 화면의 읽기를 기다리는 `DE-UI FADE_GATE_HOLD`가 먼저 나오고, 준비 로그(예: `DISPATCH_RETURN_READY_BEFORE_FADE waited=<초>`) 또는 상한 초과 `FADE_GATE_CAPPED` 뒤에 교체가 진행된다. 정비·창고·상점은 보류하지 않는다(`gated=false`). 카드는 전환 완료 뒤 순차로 채워지므로, 카드 내용을 확인하려면 `TRANSITION_DONE` 다음의 `DE-UI PROGRESSIVE_FILL_DONE owner=<SHOP|MANAGEMENT_GALLERY|WAREHOUSE_EQUIPMENT|WAREHOUSE_STORAGE>`까지 기다린다. 정비 진입은 캐시 미리보기가 있으면 `DE-MAINT CACHED_PREVIEW ... deferred=true`가 route 중에 먼저 나오고, 정비의 Load 조회(`DE-OPT CLIENT_SNAPSHOT_CACHE_HIT|MISS`)는 `TRANSITION_DONE` 뒤에 나온다. 따라서
 `Navigate()` 직후 같은 실행문에서 `CurrentLayer`/`CurrentScreen`을 찍으면 이전 화면을
 관찰할 수 있다. 이는 진입 실패의 증거가 아니다.
 
@@ -113,6 +215,8 @@ L 뒤로가기는 `UIScreenDismissLogic:Back()` 또는 실제 뒤로가기 버�
 `DE-UI TRANSITION_DONE`은 전환 종료와 화면 소유권을 한 로그에서 증명하므로 현재의 기본
 증거다. 타이머 시간을 임의로 가정해 즉시 판정하지 않는다.
 
+`OPEN_CHARACTER_SKILLS`는 등록된 자식 팝업 액션이다. `UITransitionLogic.Request`는 전환 상태가 `IDLE`일 때 이를 즉시 전달하고 부모 화면 소유권을 유지하므로 이 액션 자체의 `TRANSITION_DONE`은 출력하지 않는다. 먼저 `OPEN_MANAGEMENT` 또는 대원 상세의 전환 완료·소유권을 확인한 뒤 `Navigate("OPEN_CHARACTER_SKILLS", JSONEncode({characterId=id}))`로 진입한다. 후속 `SKILL_LOADOUT_OPEN ... parent=...`과 별도 실행에서 `SkillLoadoutUILogic.IsOpen`, `Character`, `Candidates`를 확인한다. 부모 소유권이 바뀌거나 스냅샷 로드가 끝나지 않았다면 보유 목록 검증으로 인정하지 않는다. 팝업 `OpenRoute()`를 직접 호출하는 것은 표준 경로가 아니다.
+
 최초 실행·확정 탐험 출발은 `IllustratedLoadingLogic`이 별도 오버레이를 소유한다. 이 경우 `TRANSITION_DONE`뿐 아니라 `DE-LOADING REVEAL`과 `END reason=DONE`도 확인한다. 수동/자동 출발의 `visibleSeconds`는 4 이상이어야 한다. `ASSETS ready=true`와 콘텐츠 완료를 함께 확인하며, `UITransitionStatusLogic:IsIdle()`은 일러스트 대기도 포함한다.
 
 ### 0.2 활성 모달 개수 불변식을 함께 확인한다
@@ -122,6 +226,7 @@ L 뒤로가기는 `UIScreenDismissLogic:Back()` 또는 실제 뒤로가기 버�
 
 - 기본 화면: `DE-UI OWNER_INVARIANT_OK layer=BASE ... modalCount=0`
 - 독립 모달: `DE-UI OWNER_INVARIANT_OK layer=MODAL ... modalCount=1`
+- 본부 위 화면(본부에서 연 스카우트·우편함·임무·이벤트·설정·원정대 프로필·정비하기·대원 상세·외형·창고·상점): 입력이 막힌 본부가 아래에 남으므로 `modalCount=2`
 
 고정 문자열이 아니라 `CountEnabledModalRoots()`의 실측값이다. 기대값과 다르면
 `DE-UI OWNER_INVARIANT_FAIL`이, 등록 경로를 찾지 못하면 `DE-UI ROOT_MISSING`이 출력된다.
@@ -131,10 +236,10 @@ L 뒤로가기는 `UIScreenDismissLogic:Back()` 또는 실제 뒤로가기 버�
 ## 1. 왜 `Open()` 직접 호출이 화면을 안 바꾸나
 
 실제 버튼 핸들러는 `Open()`을 부르지 않는다. `Navigate`를 부른다
-(`HeadquartersLifecycleSupportLogic.mlua:75`, 본부 컨텍스트 경유):
+(`HeadquartersLifecycleSupportLogic.mlua:75`, 본부 컨텍스트 경유). 본부 루트는 미리 끄지 않고
+전환이 퇴장시킨다:
 
 ```lua
-context.ScreenRoot.Enable = false
 _UIScreenStateLogic:Navigate("OPEN_MANAGEMENT", "")
 ```
 
@@ -267,6 +372,14 @@ _ExpeditionMaintenanceUILogic:Open()              -- 뷰 내용 구성
 - 캐릭터/교관 버튼 왕복 시 `FINAL_TAB_I legacy=false`, `FINAL_TAB_C legacy=false portraits=12`를 두 차례 확인했다. 갱신할 필요 없는 GridView Refresh와 아바타 재적용을 제거했다.
 - 최종 Maker 빌드 오류 0, 기존 경고 16; 초기화한 실행 로그의 오류 0. 외모 카드 화면·갤러리 스크린샷을 확인했다. 변경권 사용·구매·교관 배정의 저장 거래는 실행하지 않았다.
 - 코드 리뷰에서 클릭 가림, 가상화 셀 재사용, 복귀 상태, 요청 소유권·정수 경계·페이지 상한·늦은 응답·캐시 무효화·초기화 취소를 점검했다. `audit_security_hardening.cjs`의 신규 페이지 RPC 항목은 해결됐지만 기존 `Exploration/Testing/MiniGameTestUILogic.Calculate`의 RPC 정책 및 전체 RPC 수 불일치 때문에 전역 검사는 실패 상태다.
+
+### 외형 변경의 추가 복구·방문 기록 검증
+
+완료가 확인된 외형 거래의 Snapshot 재조회는 다른 방문에서 복원한 초안을 보존한다. 현재 모습 비교 중에는 저장 외형만 갱신하며, 변경 후로 돌아오면 편집 초안을 다시 확인할 수 있다. 날개 방문 기록은 `wingCosmeticId`로 새 보유 목록의 위치를 찾고 미보유 ID는 `NONE`으로 복원한다. 기존 ID 없는 방문 기록은 과거 인덱스 호환을 유지한다.
+
+관련 로컬 회귀 59개가 통과했다. Maker에서는 등록된 Navigate와 버튼 콜백으로 `APFIX_HISTORY_WING stableId=true currentComparison=true`, `APFIX_DONE reason=PASS` 및 해당 실행 로그 오류 0을 확인했다. 별도 Maker 전용 `RivalLoadoutFixtureLogic` 자동 진단이 반복적으로 10초 제한에 걸려 외형 확인 시에만 자동 예약을 건너뛰었고, 검증 직후 임시 코드를 제거·Refresh했다. 원복 후 빌드 오류 0, 경고 55였다. 실제 Maker 구매·변경권 차감이나 라이벌 진단의 정상 완료를 검증한 결과는 아니다. 거래 복구와 목록 순서 변경·날개 소유 제거는 작성된 메서드를 실행하는 로컬 회귀로 확인했다.
+
+추가 프리셋 경계 검증에서는 로컬 회귀 62개가 통과했다. 최신 슬롯 응답에서 소스 revision·존재·사용 가능 상태가 무효해지면 이전 미리보기와 로딩을 취소하고 구매·적용을 차단한다. 소스 슬롯 덮어쓰기 응답 시간 초과도 이전 미리보기를 확정에 사용하지 못하게 한다. 정상 슬롯 저장·변경 없는 소스·소스 없는 일반 편집은 유지하며 시간 초과 뒤 서버 재검증으로 복구한다. Maker에서 저장 충돌 응답을 클라이언트 이벤트로 주입하여 `APFIX_PRESET_CONFLICT guarded=true noPaidRequest=true` 및 미리보기 복구 후 `APFIX_DONE reason=PASS`, 해당 최종 실행 로그 오류 0·변경권 수량 유지·빌드 오류 0(경고 54)을 확인했다. 실제 구매나 서버 프리셋 저장 거래를 실행한 검증은 아니다. 이 추가 실행에서는 개발용 진단 소스를 임시 변경하지 않았다.
 
 ### 레거시 독립 소대 편성 제거 검증 (2026-09-29)
 

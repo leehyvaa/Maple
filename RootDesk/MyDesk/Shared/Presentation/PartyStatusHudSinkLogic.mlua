@@ -78,13 +78,13 @@ script PartyStatusHudSinkLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyReplayStatusCue(string unitId, string statusId, string action, string presentationKind)
+	method void ApplyReplayStatusCue(string unitId, string statusId, string action, string presentationKind, table metadata)
 		-- Status add/expire/dispel and shield add/expire all funnel through one action string.
 		local handlers = self.Handlers
 		if handlers == nil or handlers.applyReplayStatusCue == nil then
 			return
 		end
-		handlers.applyReplayStatusCue(unitId, statusId, action, presentationKind)
+		handlers.applyReplayStatusCue(unitId, statusId, action, presentationKind, metadata)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -95,6 +95,13 @@ script PartyStatusHudSinkLogic extends Logic
 			return
 		end
 		handlers.enterManualReplay(contextHint, presentationKind)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BindReplayUnit(string unitId, string partyId, integer memberIndex)
+		-- Publishes shared-boss identity to the current HUD owner through its registered port.
+		local handlers = self.Handlers
+		if handlers ~= nil and handlers.bindReplayUnit ~= nil then handlers.bindReplayUnit(unitId, partyId, memberIndex) end
 	end
 
 	@ExecSpace("ClientOnly")

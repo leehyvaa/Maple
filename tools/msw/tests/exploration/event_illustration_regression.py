@@ -17,7 +17,7 @@ with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/PresentationAssetData.csv').open(enc
     catalog = {r['assetKey']: r for r in csv.DictReader(f)}
 with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/EventData.csv').open(encoding='utf-8-sig', newline='') as f:
     event_ids = [r['eventId'] for r in csv.DictReader(f)]
-assert len(event_ids) == 25
+assert len(event_ids) == 26
 for row in art:
     assert catalog['EVENT.' + row['id'] + '.ILLUSTRATION']['ruid'] == row['ruid']
 h.lua.globals().entries = h.lua.table_from(catalog, recursive=True)
@@ -71,4 +71,4 @@ assert(not p.EventStageFrame.Enable and not p.EventCheckTag.Enable and not p.Eve
 p:SupportStartEventPresentation('default',{eventId='missing'})
 assert(not p.EventIllustration.Entity.Enable and c.EventEffectEntity.Enable)
 ''')
-print('PASS: 25 event choice/result illustrations, catalog parity, altar/missing reset, dungeon window layout')
+print(f'PASS: {len(event_ids)} event choice/result illustrations, catalog parity, altar/missing reset, dungeon window layout')

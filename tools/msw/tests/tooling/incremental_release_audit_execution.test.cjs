@@ -19,6 +19,47 @@ function rootFixture(t, checks = []) {
   return { root, state };
 }
 
+test("selected role audit uses source literals and preserves aliases across constructor keys", t => {
+  const f = rootFixture(t);
+  fs.writeFileSync(path.join(f.root, "RootDesk/MyDesk/Test/AppearancePresetPolicyLogic.mlua"),
+    "@Logic\nscript AppearancePresetPolicyLogic extends Logic\nend\n");
+  const source = path.join(f.root, "RootDesk/MyDesk/Test/ManualExplorationUILogic.mlua");
+  const subject = "AppearancePresetPolicyLogic->ManualExplorationUILogic";
+  fs.writeFileSync(source, `@Logic
+script ManualExplorationUILogic extends Logic
+  method void Begin()
+    local owner = self
+    local options = {owner = nil}
+    _AppearancePresetPolicyLogic:Install("(", owner)
+  end
+end`);
+  let result = select.evaluateStatic(f.root, "ROLE_DEPENDENCY", subject);
+  assert.equal(result.edgePresent, true);
+  assert.equal(result.violates, true);
+  fs.writeFileSync(source, `@Logic
+script ManualExplorationUILogic extends Logic
+  method void Begin()
+    local owner = {}
+    owner, options.value = self, nil
+    owner = _AppearancePresetPolicyLogic:Replace(owner)
+  end
+end`);
+  result = select.evaluateStatic(f.root, "ROLE_DEPENDENCY", subject);
+  assert.equal(result.edgePresent, true);
+  assert.equal(result.violates, true);
+  fs.writeFileSync(source, `@Logic
+script ManualExplorationUILogic extends Logic
+  method void Begin()
+    local presenter = ""
+    _AppearancePresetPolicyLogic:Install({})
+    presenter:Install(self)
+  end
+end`);
+  result = select.evaluateStatic(f.root, "ROLE_DEPENDENCY", subject);
+  assert.equal(result.edgePresent, false);
+  assert.equal(result.violates, false);
+});
+
 test("selected tuning fingerprints scanner helper and dynamic source membership", t => {
   for (const mutation of ["none", "source", "add", "delete", "helper", "retainedHelper", "roles"]) {
     const f = rootFixture(t);

@@ -444,6 +444,9 @@ script SettlementRewardPolicyLogic extends Logic
 	method table GetInjuryCauses(table run, table party)
 		-- Projects the persisted injury ledger into deterministic catalog order while preserving legacy scalars.
 		local selected = { schemaVersion = 1 }
+		for cause, enabled in pairs(party ~= nil and (party.pendingEventInjuryCauses or {}) or {}) do
+			if enabled == true then selected[cause] = true end
+		end
 		local ledger = run ~= nil and run.manual ~= nil and run.manual.pendingInjuryCauses or nil
 		for cause, enabled in pairs(ledger or {}) do
 			if cause ~= "schemaVersion" and enabled == true then selected[cause] = true end
@@ -541,9 +544,6 @@ script SettlementRewardPolicyLogic extends Logic
 		character.pendingLevelUps.offersById = character.pendingLevelUps.offersById or { schemaVersion = 1 }
 		character.pendingLevelUps.count = character.pendingLevelUps.count or 0
 		local gained = 0
-		-- Slot mastery rides the same grant, and it keeps advancing after the character itself
-		-- is capped, so it is applied before the max-level early return rather than after it.
-		_SkillMasteryProgressPolicyLogic:GrantRunMasteryExp(character, math.max(0, expAmount))
 		if character.level >= maxLevel then
 			local overflowPool = character.overflowExp + character.exp + math.max(0, expAmount)
 			character.exp = 0

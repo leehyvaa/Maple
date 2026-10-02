@@ -187,11 +187,38 @@ script HeadlessCombatUnitTargetLogic extends Logic
 		local partyDodgeCapBp = _CombatRuntimeCatalogLogic:GetInteger("PARTY_DODGE_CAP_BP")
 		local partyAgiDodgePerPointBp = _CombatRuntimeCatalogLogic:GetInteger("PARTY_AGI_DODGE_PER_POINT_BP")
 		local defaultCriticalDamageBp = _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_CRITICAL_DAMAGE_BP")
-		self:AppendPartyUnits(units, adjustedSnapshots, encounter, encounterKind, basisPoints,
-			standoffHalfGap, standoffSpacing, entryMinHp, basicAttackDefaultIntervalMs, projectileSpeedMilliPerTick,
-			defaultUnitStat, monsterDefaultDefense, monsterDefaultResist, partyDodgeCapBp, partyAgiDodgePerPointBp,
-			defaultCriticalDamageBp, starts)
-		if not self:AppendMonsterUnits(units, encounter, encounterKind, standoffHalfGap, standoffSpacing, basisPoints) then
+		local appendCharacters = function(target, roster)
+			self:AppendPartyUnits(target, roster, encounter, encounterKind, basisPoints,
+				standoffHalfGap, standoffSpacing, entryMinHp, basicAttackDefaultIntervalMs, projectileSpeedMilliPerTick,
+				defaultUnitStat, monsterDefaultDefense, monsterDefaultResist, partyDodgeCapBp, partyAgiDodgePerPointBp,
+				defaultCriticalDamageBp, starts)
+		end
+		appendCharacters(units, adjustedSnapshots)
+		if encounterKind == "RIVAL" and type(encounter.rivalCombatants) == "table" then
+			local rivals = _PersonalityPolicyLogic:BuildPartyAdjustedSnapshots(encounter.rivalCombatants)
+			for index, snapshot in ipairs(rivals) do
+				if (snapshot.characterId or "") == "" then snapshot.characterId = "rival:S" .. tostring(index) end
+				snapshot.modifiers = _MasterDataValueLogic:CopyValue(snapshot.modifiers or {})
+				if (snapshot.rivalAmbushBonusBp or 0) ~= 0 then
+					snapshot.modifiers.firstStrikeDamageBp = (snapshot.modifiers.firstStrikeDamageBp or 0)
+						+ snapshot.rivalAmbushBonusBp
+				end
+			end
+			local rivalUnits = {}
+			appendCharacters(rivalUnits, rivals)
+			local offset = _CombatRuntimeCatalogLogic:GetInteger("MONSTER_STABLE_INDEX_OFFSET")
+			for index, unit in ipairs(rivalUnits) do
+				local spec = (encounter.monsters or {})[index] or {}
+				unit.id = spec.id or ("M0" .. tostring(index))
+				unit.monsterId = spec.monsterId or ("RIVAL_CHARACTER_" .. tostring(index))
+				unit.team = "MONSTER"
+				unit.isRivalCharacter = true
+				unit.stableIndex = offset + index
+				unit.positionMilli = spec.positionMilli or (standoffHalfGap
+					+ math.floor((2 * index - #rivalUnits - 1) * standoffSpacing / 2))
+				table.insert(units, unit)
+			end
+		elseif not self:AppendMonsterUnits(units, encounter, encounterKind, standoffHalfGap, standoffSpacing, basisPoints) then
 			return nil
 		end
 		table.sort(units, function(a, b) return a.stableIndex < b.stableIndex end)
@@ -316,6 +343,11 @@ script HeadlessCombatUnitTargetLogic extends Logic
 			end
 			local bookLoadout = self:ResolveMonsterBookLoadout(spec)
 			if bookLoadout == nil then return false end
+			if (encounter.monsterAmbushBonusBp or 0) > 0 then
+				bookLoadout.modifiers = _MasterDataValueLogic:CopyValue(bookLoadout.modifiers or {})
+				bookLoadout.modifiers.firstStrikeDamageBp = (bookLoadout.modifiers.firstStrikeDamageBp or 0)
+					+ encounter.monsterAmbushBonusBp
+			end
 			local monsterSkills = bookLoadout.skills
 			local monsterSkillSources = {}
 			for skillIndex = 1, #monsterSkills do
@@ -458,6 +490,27 @@ script HeadlessCombatUnitTargetLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table BuildEventCombatStatuses(table snapshot)
+		-- Admit only effects active at battle entry, then pin them to this battle's lifetime.
+		local result = {}
+		local stepMs = math.max(1, _CombatRuntimeCatalogLogic:GetInteger("STEP_MS"))
+		for _, effect in ipairs(snapshot.eventCombatStatuses or {}) do
+			local duration = math.ceil((effect.remainingMs or 0) / stepMs)
+			if duration > 0 and (effect.targetIds == nil or effect.targetIds[snapshot.characterId or ""] == true) then
+				local key = effect.id
+				if effect.id == "TEMP_DAMAGE_DONE" or effect.id == "TEMP_HEALING_DONE"
+					or effect.id == "TEMP_DAMAGE_TAKEN" then key = "EVENT_" .. effect.id end
+				result[key] = { id = effect.id, valueBp = effect.valueBp or 0, magnitudeBp = effect.valueBp or 0,
+					expireTick = duration, tickInterval = 0, nextTick = duration, amount = 0, eventSource = true }
+			end
+		end
+		if next(result) ~= nil then
+			log("DE-EVENT COMBAT_EFFECT_PINNED character=" .. tostring(snapshot.characterId or ""))
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildPartyUnitEntry(table snapshot, integer index, table profile, table encounter, string encounterKind,
 		integer basisPoints, integer standoffHalfGap, integer standoffSpacing, integer entryMinHp,
 		integer basicAttackDefaultIntervalMs, integer projectileSpeedMilliPerTick, integer defaultUnitStat,
@@ -473,6 +526,9 @@ script HeadlessCombatUnitTargetLogic extends Logic
 		local skillLoadout = skillBundle.skillLoadout
 		local basicSkill = skillBundle.basicSkill
 		local maxHp = snapshot.maxHp or (_CombatFormulaLogic:ComputeMaxHp(snapshot) + (equipment.maxHp or 0))
+		if snapshot.maxHp == nil and (equipment.optimizationMaxHpBp or 0) ~= 0 then
+			maxHp = _EquipmentOptimizationPolicyLogic:ApplyMaxHp(maxHp, equipment)
+		end
 		local startingHp = snapshot.currentHp or math.floor(maxHp * math.max(0,
 			math.min(basisPoints,
 			snapshot.currentHpBp or basisPoints)) / basisPoints)
@@ -485,6 +541,8 @@ script HeadlessCombatUnitTargetLogic extends Logic
 			uniqueSkillId = snapshot.uniqueSkillId or "",
 			uniqueSkillLevel = snapshot.uniqueSkillLevel or 1,
 			inheritedUniqueSkillIds = snapshot.inheritedUniqueSkillIds or {},
+			ownedSlotUniqueSkillIds = snapshot.ownedSlotUniqueSkillIds or {},
+			skillMastery = snapshot.skillMastery or {},
 			displayName = snapshot.displayName or snapshot.baseName or snapshot.name or snapshot.characterId,
 			team = "PARTY", stableIndex = index,
 			rangeCells = 1 + math.max(0, math.floor(equipment.rangeBonusCells or 0)),
@@ -519,7 +577,7 @@ script HeadlessCombatUnitTargetLogic extends Logic
 			hitIFrameTicks = snapshot.hitIFrameTicks or _CombatSpatialCatalogLogic:GetInteger("HIT_IFRAME_TICKS"),
 			knockbackMilli = snapshot.knockbackMilli or _CombatSpatialCatalogLogic:GetInteger("KNOCKBACK_MILLI"),
 			lastHitTick = -1000000, aggroLockUntilTick = 0, aggroLockSourceId = "",
-			statuses = {}, shieldStacks = {}, skill = skillChoice.skill, skillSource = skillChoice.source,
+			statuses = self:BuildEventCombatStatuses(snapshot), shieldStacks = {}, skill = skillChoice.skill, skillSource = skillChoice.source,
 			skills = skillLoadout.skills, skillSources = skillLoadout.sources, cooldownUntil = {},
 			attackIntervalMs = (equipment.attackIntervalMs or 0) > 0 and equipment.attackIntervalMs
 				or _CombatRuntimeCatalogLogic:GetInteger("BASIC_ATTACK_DEFAULT_INTERVAL_MS"),
@@ -583,7 +641,7 @@ script HeadlessCombatUnitTargetLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method integer GetMoveSpeed(table unit)
 		-- Returns move speed for the current caller.
-		local slow = unit.statuses["SLOW"]
+		local slow = _CombatStatusLogic:Bucket(unit,"STATUS")["SLOW"]
 		if slow == nil then
 			return unit.speedPerTick
 		end
@@ -593,8 +651,8 @@ script HeadlessCombatUnitTargetLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean HasStatus(table unit, string statusId)
-		-- Returns whether the current state satisfies the status condition.
-		return unit.statuses[statusId] ~= nil
+		-- Compatibility entry point; the shared manager owns the behavior.
+		return _CombatStatusLogic:Has(unit,statusId)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -615,15 +673,9 @@ script HeadlessCombatUnitTargetLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetUnitById(table units, string unitId)
-		-- Returns unit by id for the current caller.
-		for _, unit in ipairs(units) do
-			if unit.id == unitId then
-				return unit
-			end
-		end
-		return nil
+		-- Delegate the shared contract to its independent owner.
+		return _CombatUnitLookupLogic:GetUnitById(units, unitId)
 	end
-
 	@ExecSpace("ServerOnly")
 	method integer CountAlive(table units, string team)
 		-- Returns alive for the current caller.

@@ -169,6 +169,28 @@ script PartyStatusHudPresentationCatalogLogic extends Logic
 		return self:Copy(self.StatusById[string.upper(statusId or "")])
 	end
 
+	method table ResolveStatusPresentation(string statusId, table metadata)
+		-- Display lookup is separate from the full compound status identity.
+		local dto=self:GetStatus(statusId) or {statusId=statusId,polarity="BUFF",sortOrder=0}
+		dto.statusId=statusId
+		for key,value in pairs(metadata or {}) do dto[key]=value end
+		dto.statusId=statusId
+		local skillId=dto.sourceSkillId or string.match(string.lower(statusId or ""),"^(skill_monster_[^:]+)") or ""
+		dto.sourceSkillId=skillId
+		local shared=self:GetStatus(statusId)
+		if shared == nil and skillId ~= "" then
+			local skill=_MonsterSkillCatalogLogic:GetPresentation(skillId)
+			local rule=_MonsterSkillCatalogLogic:Get(skillId)
+			if skill ~= nil then dto.title=skill.name dto.iconRuid=skill.iconRuid end
+			if rule ~= nil then dto.description=rule.description end
+		end
+		if dto.iconRuid == nil or dto.iconRuid == "" then dto.iconRuid=self:GetStatusIconRuid(statusId) end
+		if dto.iconRuid == nil or dto.iconRuid == "" then
+			dto.iconRuid=_PresentationAssetCatalogLogic:GetRuid(dto.polarity == "DEBUFF" and "STATUS.DEFAULT_DEBUFF.ICON" or "STATUS.DEFAULT.ICON")
+		end
+		return dto
+	end
+
 	method string GetDefaultStatusIconRuid()
 		-- Resolves the shared fallback status icon. The default lives in PresentationAssetData as
 		-- STATUS.DEFAULT.ICON rather than as a code constant, so an operator can change it without a
@@ -180,7 +202,12 @@ script PartyStatusHudPresentationCatalogLogic extends Logic
 	end
 
 	method string GetStatusIconRuid(string statusId)
-		-- Resolves a status icon through PresentationAssetCatalogLogic when available.
+		-- Uses a skill's own art for skill-id statuses; generic effects use shared catalog art.
+		local skillId = string.match(string.lower(statusId or ""), "^(skill_monster_[^:]+)") or string.lower(statusId or "")
+		if string.sub(skillId, 1, 14) == "skill_monster_" then
+			local skill = _MonsterSkillCatalogLogic:GetPresentation(skillId)
+			if skill ~= nil and (skill.iconRuid or "") ~= "" then return skill.iconRuid end
+		end
 		local status = self:GetStatus(statusId)
 		if status == nil or status.iconAssetKey == nil or status.iconAssetKey == "" then
 			return ""

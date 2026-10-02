@@ -68,22 +68,23 @@ script HeadquartersLifecycleSupportLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SupportWireHeadquartersNavigation(string sessionKey, table contextIn)
 		-- Wires the top-bar navigation buttons through context command closures and handles.
+		-- The home root stays enabled: the transition retains it as the leaving screen of the swap.
 		local context = contextIn
 		local handlers = context.GetHandles()
 		handlers.close = context.CloseButton.Entity:ConnectEvent(ButtonClickEvent, context.Back)
 		handlers.management = context.ManagementButton.Entity:ConnectEvent(ButtonClickEvent,
-			function() context.ScreenRoot.Enable = false _UIScreenStateLogic:Navigate("OPEN_MANAGEMENT", "") end)
+			function() _UIScreenStateLogic:Navigate("OPEN_MANAGEMENT", "") end)
 		handlers.manual = context.ManualButton.Entity:ConnectEvent(ButtonClickEvent,
 			function() _HeadquartersExplorationEntryLogic:BeginEntry() end)
 		handlers.transferMarket = context.TransferMarketButton.Entity:ConnectEvent(ButtonClickEvent,
-			function() context.ScreenRoot.Enable = false _UIScreenStateLogic:Navigate("OPEN_TRANSFER_MARKET", "") end)
+			function() _UIScreenStateLogic:Navigate("OPEN_TRANSFER_MARKET", "") end)
 		handlers.shop = context.ShopButton.Entity:ConnectEvent(ButtonClickEvent,
-			function() context.ScreenRoot.Enable = false _UIScreenStateLogic:Navigate("OPEN_SHOP", "") end)
+			function() _UIScreenStateLogic:Navigate("OPEN_SHOP", "") end)
 		handlers.mailbox = context.MailboxButton.Entity:ConnectEvent(ButtonClickEvent,
 			function() _UIScreenStateLogic:Navigate("OPEN_MAILBOX", "") end)
 		handlers.history = context.HistoryButton.Entity:ConnectEvent(ButtonClickEvent, context.OpenHistory)
 		handlers.operations = context.OperationsButton.Entity:ConnectEvent(ButtonClickEvent,
-			function() context.ScreenRoot.Enable = false _UIScreenStateLogic:Navigate("OPEN_LIFECYCLE", "") end)
+			function() _UIScreenStateLogic:Navigate("OPEN_LIFECYCLE", "") end)
 		self:SupportWireHeadquartersFeatureRoutes(context, handlers)
 		handlers.reportPrevious = context.ReportPreviousButton.Entity:ConnectEvent(ButtonClickEvent, context.ReportPrevious)
 		handlers.reportNext = context.ReportNextButton.Entity:ConnectEvent(ButtonClickEvent, context.ReportNext)
@@ -101,7 +102,7 @@ script HeadquartersLifecycleSupportLogic extends Logic
 			MiniGameTestButton = { action = "OPEN_MINIGAME_TEST", developerOnly = true },
 			LiveOpsButton = { action = "OPEN_LIVEOPS", flagId = "EVENT_BOARD_ENABLED" },
 			ObjectivesButton = { action = "OPEN_OBJECTIVES", flagId = "OBJECTIVES_ENABLED" },
-			AdminButton = { action = "OPEN_OPERATIONS_ADMIN", flagId = "OPERATOR_CONSOLE_ENABLED" }
+			AdminButton = { action = "OPEN_OPERATIONS_ADMIN", flagId = "OPERATOR_ADMIN_ENABLED" }
 		}
 		handlers.featureRoutes = {}
 		for buttonName, route in pairs(featureRouteActions) do
@@ -257,12 +258,6 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		if isvalid(context.SettingsButton) then
 			handlers.settings = context.SettingsButton.Entity:ConnectEvent(ButtonClickEvent, context.OpenSettings)
 		end
-		if isvalid(context.LanguageDropdownEntity) then
-			handlers.languageDropdown = context.LanguageDropdownEntity:ConnectEvent(
-				UIDropdownValueChangedEvent, function()
-					context.SelectLanguageOption(context.LanguageDropdownEntity.UIDropdown.SelectedIndex)
-				end)
-		end
 		self:SupportWireHeadquartersAudioSliders(context, handlers)
 		if isvalid(context.ReducedMotionButton) then
 			handlers.reducedMotion = context.ReducedMotionButton.Entity:ConnectEvent(
@@ -320,8 +315,8 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		local visibleCount = 0
 		for _, binding in ipairs(handlers.featureRoutes or {}) do
 			if binding ~= nil and isvalid(binding.entity) then
-				local operatorAuthorized = binding.flagId ~= "OPERATOR_CONSOLE_ENABLED"
-					or _FeatureClientLogic:IsEnabled("OPERATOR_CONSOLE_ENABLED")
+				local operatorAuthorized = binding.flagId ~= "OPERATOR_ADMIN_ENABLED"
+					or _FeatureClientLogic:IsEnabled("OPERATOR_ADMIN_ENABLED")
 				binding.entity.Enable = visible and operatorAuthorized
 					and (binding.developerOnly ~= true or not Environment:IsPublishedPlay())
 				if binding.entity.Enable then visibleCount += 1 end
@@ -473,9 +468,6 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		if handlers.settings ~= nil and isvalid(context.SettingsButton) then
 			context.SettingsButton.Entity:DisconnectEvent(ButtonClickEvent, handlers.settings)
 		end
-		if handlers.languageDropdown ~= nil and isvalid(context.LanguageDropdownEntity) then
-			context.LanguageDropdownEntity:DisconnectEvent(UIDropdownValueChangedEvent, handlers.languageDropdown)
-		end
 		if handlers.volumeSlider ~= nil and isvalid(context.VolumeSliderEntity) then
 			local sliderEntity = context.VolumeSliderEntity:GetChildByName("Slider")
 			if isvalid(sliderEntity) then
@@ -521,12 +513,26 @@ script HeadquartersLifecycleSupportLogic extends Logic
 				or _UIScreenStateLogic.CurrentScreen ~= "PRODUCT_HOME" then return end
 			local bridge = context.GetBridge()
 			if bridge == nil then return end
-			if bridge.CachedSnapshotJson ~= "" then
-				self:WarmEntryAppearances(_HttpService:JSONDecode(bridge.CachedSnapshotJson))
+			-- Coming back to HOME must not redo a finished warm-up: decoding the whole roster read and
+			-- re-preloading the same avatars froze the home for most of a second on every return.
+			local json = bridge.CachedSnapshotJson
+			if json ~= "" and json ~= temp.entryWarmedJson then
+				local maintenance = _ExpeditionMaintenanceUILogic
+				local snapshot = maintenance._T.maintenanceSnapshotJson == json and maintenance.Snapshot or nil
+				-- A warm-up is only a head start; an interrupted one is completed by the screen that needs it.
+				temp.entryWarmedJson = json
+				self:WarmEntryAppearances(snapshot or _HttpService:JSONDecode(json))
 			end
-			local requestId = "entry-warm-" .. _UtilLogic:NewGuid()
-			temp.entryWarmId = requestId
-			_GameRequestBridgeSessionLogic:RequestCachedDispatch(bridge, "DISPATCH_OVERVIEW", requestId)
+			-- The dispatch read is only a head start for the first expedition entry of the session; the
+			-- entry itself reads again once this short-lived cache is stale.
+			local dispatchCache = bridge._T.dispatchCache
+			if dispatchCache ~= nil and dispatchCache.DISPATCH_OVERVIEW ~= nil then
+				log("DE-OPT HOME_ENTRY_WARM_SKIPPED reason=DISPATCH_ALREADY_READ")
+			else
+				local requestId = "entry-warm-" .. _UtilLogic:NewGuid()
+				temp.entryWarmId = requestId
+				_GameRequestBridgeSessionLogic:RequestCachedDispatch(bridge, "DISPATCH_OVERVIEW", requestId)
+			end
 			-- This background is displayed before a dungeon is selected; dungeon-specific art stays lazy.
 			if temp.entryBackgroundReady ~= true and temp.entryBackgroundPending ~= true then
 				temp.entryBackgroundPending = true

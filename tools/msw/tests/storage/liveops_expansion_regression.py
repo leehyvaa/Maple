@@ -20,9 +20,10 @@ class LiveOpsTests(unittest.TestCase):
             _OperatorAuthorizationLogic={HasCapability=function() return allowed end}
             _OperatorAccountFieldCatalogLogic={FeatureOn=function() return true end}
             _UtcSchedulePolicyLogic={NowUtcMs=function() return 1000000 end}
-            _OperatorInspectionPolicyLogic={IsProfileCode=function(_,id) return #id>0 and string.match(id,'^[%w_%-]+$')~=nil end,
-                InspectDomain=function(_,key,raw) return raw and {status='READABLE',data={ownerProfileCode='target',gold=500}} or {status='MISSING'} end}
-            _DiagnosticLogLogic={StorageMetricsSnapshot=function() return {} end}
+            local authoredInspectionPolicy=_OperatorInspectionPolicyLogic
+            _OperatorInspectionPolicyLogic=setmetatable({IsProfileCode=function(_,id) return #id>0 and string.match(id,'^[%w_%-]+$')~=nil end,
+                InspectDomain=function(_,key,raw) return raw and {status='READABLE',data={ownerProfileCode='target',gold=500}} or {status='MISSING'} end},{__index=authoredInspectionPolicy})
+            _DiagnosticLogLogic.StorageMetricsSnapshot=function() return {} end
             _SupportInquiryPolicyLogic={BuildId='test-build'}
             values={PlayerCore='core',Resources='res'}
             _SharedStorageLogic={ReadAccountInspectionKeys=function(_,id,keys) reads=reads+1;return {ok=true,values=values} end}

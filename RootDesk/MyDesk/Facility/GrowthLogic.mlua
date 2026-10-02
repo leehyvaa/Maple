@@ -56,12 +56,27 @@ script GrowthLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean HasGeneralSkill(table character, string skillId)
-		-- Returns whether the current state satisfies the general skill condition.
+		-- Preserve the two-argument compatibility predicate; teacher eligibility uses HasInheritedSkill with its level.
 		local unique = _SkillDefinitionCatalogLogic:CanonicalSkillId(skillId) == ""
 			and _SkillDefinitionCatalogLogic:CanonicalUniqueSkillId(skillId) or ""
 		if unique ~= "" then
 			for _, equipped in pairs(character.skillSlots or {}) do
 				if _SkillDefinitionCatalogLogic:CanonicalUniqueSkillId(equipped) == unique then return true end
+			end
+		end
+		return _SkillLoadoutPolicyLogic:HasSkill(character, skillId, "")
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasInheritedSkill(table character, string skillId, integer inheritedLevel)
+		-- Exclude an already equipped exact stage, resolving legacy inheritance with its recorded level.
+		local unique = _SkillDefinitionCatalogLogic:CanonicalSkillId(skillId) == ""
+			and _SkillDefinitionCatalogLogic:CanonicalUniqueSkillIdAtLevel(skillId, inheritedLevel) or ""
+		if unique ~= "" then
+			for slot, equipped in pairs(character.skillSlots or {}) do
+				local metadata = (character.skillSlotMetadata or {})[slot] or {}
+				if _SkillDefinitionCatalogLogic:CanonicalUniqueSkillIdAtLevel(equipped, metadata.inheritedLevel or 1)
+					== unique then return true end
 			end
 		end
 		return _SkillLoadoutPolicyLogic:HasSkill(character, skillId, "")
@@ -231,6 +246,7 @@ script GrowthLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void ResolvePendingOfferWithInheritanceBonus_ApplySkillOffers(table character, table lifecycle, table offer, table result, string policyKind, integer seed, integer inheritanceBonusBp)
+		-- Generate a teacher offer only when its actual inherited stage is absent from the equipped slots.
 		local generalSkills = self:RollGeneralSkillCandidatesAtLevel(character,
 			seed + _SkillGrowthRuleCatalogLogic:GetSystemNumber("GENERAL_SKILL_OFFER_SEED_SALT"), offer.level,
 			_SkillGrowthRuleCatalogLogic:GetSystemNumber("OFFER_CANDIDATE_COUNT"))
@@ -251,7 +267,7 @@ script GrowthLogic extends Logic
 				result.inheritanceBoosterApplied = true
 				result.inheritanceBonusBp = inheritanceBonusBp
 			end
-			if inheritedSkillId ~= "" and not self:HasGeneralSkill(character, inheritedSkillId)
+			if inheritedSkillId ~= "" and not self:HasInheritedSkill(character, inheritedSkillId, instructor.inheritedSkillLevel or 1)
 				and self:Roll(seed + _SkillGrowthRuleCatalogLogic:GetSystemNumber("INHERITED_SKILL_SEED_SALT"),
 					_SkillGrowthRuleCatalogLogic:GetSystemNumber("PROBABILITY_BP_SCALE")) < chance then
 				result.inheritedSkillId = inheritedSkillId

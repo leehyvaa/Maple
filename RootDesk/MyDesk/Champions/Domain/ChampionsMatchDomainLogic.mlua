@@ -1,4 +1,4 @@
-﻿@Logic
+@Logic
 script ChampionsMatchDomainLogic extends Logic
 
 	property table Tuning = nil
@@ -491,18 +491,35 @@ script ChampionsMatchDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table JoinQueue(table season, string ownerToken, integer nowUtcMs, boolean makerMode)
+	method table JoinQueue(table season, string ownerToken, integer nowUtcMs, boolean makerMode, string clientActionId)
 		local registration = self:FindOwnerRegistration(season, ownerToken)
 		if registration == nil then
 			return { ok = false, code = "CHAMPIONS_NOT_REGISTERED" }
 		end
+		local receiptKey = _ChampionsLeaguePolicyLogic:OperationKey(ownerToken, "JOIN_QUEUE", clientActionId)
+		if receiptKey == "" or #clientActionId > 128 then return { ok = false, code = "OPERATION_ID_INVALID" } end
+		local receipts = registration.queueReceipts or {}
+		local prior = receipts[receiptKey]
+		if prior ~= nil then
+			if prior.seasonId ~= season.seasonId or prior.ownerToken ~= ownerToken
+				or prior.operation ~= "JOIN_QUEUE" or prior.clientActionId ~= clientActionId then
+				return { ok = false, code = "CHAMPIONS_OPERATION_KEY_COLLISION" }
+			end
+			local result = _AsyncSnapshotLogic:CopyValue(prior.result)
+			result.duplicate = true
+			return result
+		end
+		local receiptCount = 0
+		for _, _receipt in pairs(receipts) do receiptCount += 1 end
+		if receiptCount >= _ChampionsLeaguePolicyLogic:GetRuleInteger("MATCH_QUEUE_RECEIPT_MAX") then return { ok = false, code = "CHAMPIONS_QUEUE_RECEIPT_LIMIT" } end
 		local state = season.leagueStates[registration.league]
 		if state == nil or (state.state ~= "PRELIMINARY" and state.state ~= "MAIN_TOURNAMENT" and state.state ~= "FINALS") then
 			return { ok = false, code = "CHAMPIONS_MATCH_PHASE_CLOSED" }
 		end
 		local active = self:FindActiveMatch(season, ownerToken)
 		if active ~= nil then
-			return { ok = true, code = "OK", duplicate = true, match = active }
+			return self:RememberQueueReceipt(season, registration, receiptKey, ownerToken, clientActionId,
+				{ ok = true, code = "OK", duplicate = true, match = active })
 		end
 		if state.state == "PRELIMINARY" then
 			if (registration.prelimMatchesPlayed or 0) >= _ChampionsLeaguePolicyLogic:GetRuleInteger("PRELIM_MATCH_LIMIT") then
@@ -542,14 +559,16 @@ script ChampionsMatchDomainLogic extends Logic
 
 		local resolution = self:TryResolveQueue(season, registration.league, state.state, nowUtcMs, makerMode)
 		if resolution.created == true and resolution.match ~= nil then
-			return { ok = true, code = "OK", match = resolution.match }
+			return self:RememberQueueReceipt(season, registration, receiptKey, ownerToken, clientActionId,
+				{ ok = true, code = "OK", match = resolution.match })
 		end
 
 		local timeoutMs = _ChampionsLeaguePolicyLogic:GetRuleInteger("MATCH_QUEUE_TIMEOUT_MS")
 		local oldestQueuedAt = (#queue > 0) and (queue[1].queuedAtUtcMs or nowUtcMs) or nowUtcMs
 		local remainingMs = math.max(0, timeoutMs - (nowUtcMs - oldestQueuedAt))
 
-		return { ok = true, code = "OK", queued = true, waiting = #queue, queuePhase = state.state, queueWaitRemainingMs = remainingMs }
+		return self:RememberQueueReceipt(season, registration, receiptKey, ownerToken, clientActionId,
+			{ ok = true, code = "OK", queued = true, waiting = #queue, queuePhase = state.state, queueWaitRemainingMs = remainingMs })
 	end
 
 	@ExecSpace("ServerOnly")
@@ -585,7 +604,7 @@ script ChampionsMatchDomainLogic extends Logic
 				end
 			end
 			local canonical = { "BOSS", "MONSTER_HUNT", "TREASURE", "TREASURE_HUNTER", "BALANCE", "PARTY_HUNT" }
-			strategyId = canonical[((slot - 1) % #canonical) + 1]
+			if isAi then strategyId = canonical[((slot - 1) % #canonical) + 1] end
 			strategyPlan = _AutoExplorationPolicyCatalogLogic:TryBuildStrategyPlanFromDirective(strategyId, {
 				schemaVersion = 1, strategyId = strategyId, huntToken = "", avoidToken = "",
 				cooperateTokens = {}, aggressiveFarming = strategyId == "TREASURE" or strategyId == "BALANCE"
@@ -701,24 +720,60 @@ script ChampionsMatchDomainLogic extends Logic
 			end
 		end
 
-		-- Prune oldest replay bundle metadata entries keeping the latest 20
-		local bundleKeys = {}
-		for bKey, b in pairs(season.championshipReplayBundles) do
-			if bKey ~= "schemaVersion" and type(b) == "table" then
-				table.insert(bundleKeys, { key = bKey, createdAt = tonumber(b.createdAtUtcMs) or 0 })
-			end
-		end
-		if #bundleKeys > self:GetTuning().bundleKeep then
-			table.sort(bundleKeys, function(a, b) return a.createdAt < b.createdAt end)
-			for i = 1, (#bundleKeys - self:GetTuning().bundleKeep) do
-				season.championshipReplayBundles[bundleKeys[i].key] = nil
-			end
-		end
+		self:PruneReplayBundles(season)
 
 		season.championshipReplayBundle = bundle
 		log("DE-CHAMPIONS REPLAY_BUNDLE_APPLIED key=" .. cacheKey
 			.. " durable=" .. tostring(durable == true))
 		return { ok = true, code = "OK", cacheKey = cacheKey, durable = durable == true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void PruneReplayBundles(table season)
+		-- A global history cap must not evict another real participant's latest viewable result.
+		local bundles = season.championshipReplayBundles or {}
+		local latest = season.latestChampionshipReplayKeyByOwner or { schemaVersion = 1 }
+		season.latestChampionshipReplayKeyByOwner = latest
+		-- Legacy seasons may have bundles but no usable owner index. Repair it before selecting victims.
+		for key, bundle in pairs(bundles) do
+			if key ~= "schemaVersion" and type(bundle) == "table" then
+				for ownerToken, _ in pairs(bundle.viewers or {}) do
+					if ownerToken ~= "schemaVersion" and string.sub(ownerToken, 1, 3) ~= "AI:" then
+						local current = bundles[latest[ownerToken]]
+						if current == nil or current.viewers == nil or current.viewers[ownerToken] == nil then
+							local newest = self:FindLatestReplayBundleForOwner(season, ownerToken)
+							if newest ~= nil then latest[ownerToken] = newest.cacheKey end
+						end
+					end
+				end
+			end
+		end
+		local protected, protectedCount = {}, 0
+		for ownerToken, key in pairs(latest) do
+			if ownerToken ~= "schemaVersion" and string.sub(ownerToken, 1, 3) ~= "AI:" then
+				local bundle = bundles[key]
+				if bundle ~= nil and bundle.viewers ~= nil and bundle.viewers[ownerToken] ~= nil and not protected[key] then
+					protected[key] = true
+					protectedCount += 1
+				end
+			end
+		end
+		local history = {}
+		for key, bundle in pairs(bundles) do
+			if key ~= "schemaVersion" and type(bundle) == "table" and not protected[key] then
+				table.insert(history, { key = key, createdAt = tonumber(bundle.createdAtUtcMs) or 0 })
+			end
+		end
+		table.sort(history, function(a, b)
+			if a.createdAt ~= b.createdAt then return a.createdAt > b.createdAt end
+			return a.key > b.key
+		end)
+		local keepHistory = math.max(0, self:GetTuning().bundleKeep - protectedCount)
+		for index = keepHistory + 1, #history do bundles[history[index].key] = nil end
+		-- AI seats do not pin history; discard their dangling indices together with discarded history.
+		for ownerToken, key in pairs(latest) do
+			if ownerToken ~= "schemaVersion" and bundles[key] == nil then latest[ownerToken] = nil end
+		end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -937,6 +992,8 @@ script ChampionsMatchDomainLogic extends Logic
 		end
 		for _, player in ipairs(match.players) do
 			local scored = shared.results[player.ownerToken]
+			-- CopyJsonSafe omits empty optional arrays; restore the domain default at first use.
+			player.roundScores = player.roundScores or {}
 			player.roundScores[roundIndex] = scored.score
 			player.totalScore = (player.totalScore or 0) + scored.score
 			player.pendingBossWin = scored.bossWin == true
@@ -1338,6 +1395,17 @@ script ChampionsMatchDomainLogic extends Logic
 		end
 		table.sort(tokens)
 		return tokens
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RememberQueueReceipt(table season, table registration, string receiptKey, string ownerToken,
+		string clientActionId, table result)
+		-- Binds a detached original outcome to this season, owner, operation and exact client ID.
+		registration.queueReceipts = registration.queueReceipts or {}
+		registration.queueReceipts[receiptKey] = { seasonId = season.seasonId, ownerToken = ownerToken,
+			operation = "JOIN_QUEUE", clientActionId = clientActionId,
+			result = _AsyncSnapshotLogic:CopyValue(result) }
+		return result
 	end
 
 end

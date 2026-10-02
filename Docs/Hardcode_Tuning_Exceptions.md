@@ -196,3 +196,9 @@ CSV와 getter가 같은 변경에 포함됐다.
 `tools/msw/fixtures/tuning_line_exceptions.json`은 파일·메서드·공백 정규화 전체 원문·숫자·같은 숫자의 순번·동일 원문의 순번으로만 예외를 지정한다. J1~J5만 허용하며 stale·중복·잘못된 등록은 감사 실패다. 파일/메서드 단위 면제는 없다.
 
 은퇴한 `unique_first_job_*`의 전투 계수·ID 해석은 J3로 보존한다. `CharacterDomainLogic.BackfillCharacterSkills`가 기존 주 고유를 현행 계열로 전환하며 신규 고유 풀은 `UniqueSkillEvolutionCatalogLogic`이다. 구 저장 스냅샷·리플레이·기존 전승 정의의 해석을 바꾸지 않는다. 공유 보스 `PresentationAnchor`는 화면 배치 전용 J1이며 권위 좌표는 `cellResolver(cell)`에서 계산한다. 각인 확률 합과 추첨의 10000은 bp 척도 J2다.
+
+## 정확한 수치 예외 재검사 (2026-10-01)
+
+낡은 파일 경로·메서드·식을 가리킨 등록을 정리한 뒤, 그 오류 때문에 가려졌던 신규 후보 302곳을 다시 검토했다. 실제 밸런스·보관·요청 값은 기존 CSV로 옮기고 기본값을 보존했다. 나머지는 UI 표현, BP/시간/크레딧 단위, 저장 코덱, 유한 입력 검증, 생성 스키마 범위 또는 Maker 시험의 정확한 식·값·발생 순서로 등록했다. J6~J8을 예외 등록하지 않으며 파일/메서드 전체 면제와 기준선 상향을 하지 않는다.
+
+퇴각의 preferred/visited/discovered/unknown 순번은 정렬 비교의 범주 코드(J3)다. 생성 상대의 장비 선택 비용처럼 실제 합산되는 가중치는 SnapshotMatchRuleData로 분리한다. 구형 FragmentStoneRate는 과거 저장 형식 해석에만 남는다. 스킬 효과 스키마의 min/max는 생성된 입력 검증 범위이며 실제 스킬 계수는 UniqueSkillEvolutionData에 남는다.

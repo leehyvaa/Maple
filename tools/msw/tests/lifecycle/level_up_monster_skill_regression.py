@@ -210,8 +210,247 @@ class LevelUpMonsterSkills(unittest.TestCase):
             assert(result.ok)
             assert(ch.skillSlots.slot1=='unique_v2_vitality')
             assert(ch.skillSlotMetadata.slot1.source=='INHERITED' and ch.skillSlotMetadata.slot1.inheritedLevel==4)
-            assert(_GrowthLogic:HasGeneralSkill(ch,'unique_v2_vitality'))
+            assert(_GrowthLogic:HasInheritedSkill(ch,'unique_v2_vitality',4))
             assert(ch.pendingLevelUps.count==0)
+        ''')
+
+    def test_inherited_unique_obeys_slot_kind_and_active_limit_before_refund(self):
+        self.h.load_class('SkillMasteryProgressPolicyLogic')
+        self.h.load_class('FixedPointMathLogic')
+        self.runlua('''
+            _FacilityTrainingDomainLogic={NormalizeCharacter=function(_,ch) return ch end}
+            local function offered(id,level)
+                local ch=character(4)
+                ch.skillSlotMetadata={schemaVersion=1}
+                ch.pendingLevelUps={count=1,offersById={o={state='SKILL_CHOICE',result={
+                    inheritedSkillId=id,inheritedSkillLevel=level,inheritedOriginInstructorId='teacher'}}}}
+                return ch
+            end
+            for _,slot in ipairs({'slot2','slot4'}) do
+                local ch=offered('unique_v2_frost_s4',4)
+                ch.skillSlots[slot]='unique_v2_flurry_s1'
+                ch.skillSlotMetadata[slot]={skillId=ch.skillSlots[slot],source='INHERITED',inheritedLevel=1,
+                    masteryLevel=7,masteryExp=90}
+                local before=_HttpService:JSONEncode(ch)
+                local r=_GrowthChoiceLogic:ResolveSkillChoice(ch,'o','unique_v2_frost_s4',slot,false)
+                assert(not r.ok and r.code=='ACTIVE_SLOT_RESTRICTED','mixed unique accepted in '..slot)
+                assert(_HttpService:JSONEncode(ch)==before,'rejection changed offer/mastery/refund state')
+                ch=offered('unique_v2_frost_s1',1)
+                assert(_GrowthChoiceLogic:ResolveSkillChoice(ch,'o','unique_v2_frost_s1',slot,false).ok)
+            end
+            for _,slot in ipairs({'slot1','slot3','slot5'}) do
+                local ch=offered('unique_v2_frost_s4',4)
+                assert(_GrowthChoiceLogic:ResolveSkillChoice(ch,'o','unique_v2_frost_s4',slot,false).ok)
+            end
+            local ch=offered('unique_v2_gravity_s2',2)
+            for slot,id in pairs({slot2='unique_v2_frost',slot3='unique_v2_shadow_s4',slot5='unique_v2_gravity_s4'}) do
+                ch.skillSlots[slot]=id
+                ch.skillSlotMetadata[slot]={skillId=id,source='INHERITED',inheritedLevel=4,masteryLevel=1,masteryExp=0}
+            end
+            assert(_SkillLoadoutPolicyLogic:CountEquippedKind(ch,'ACTIVE','')==3,
+                'legacy family was classified at first stage rather than inherited level')
+            local before=_HttpService:JSONEncode(ch)
+            local r=_GrowthChoiceLogic:ResolveSkillChoice(ch,'o','unique_v2_gravity_s2','slot1',false)
+            assert(not r.ok and r.code=='ACTIVE_SKILL_LIMIT' and _HttpService:JSONEncode(ch)==before)
+            assert(_GrowthChoiceLogic:ResolveSkillChoice(ch,'o','unique_v2_gravity_s2','slot3',false).ok,
+                'replacing an active incorrectly counted the outgoing skill')
+        ''')
+
+    def test_choice_preflight_classifies_exact_and_legacy_unique_stages(self):
+        self.h.load_class('SkillChoiceUILogic', {'GetSkillKind','FindProjectedSkillRule','EligibleSlotText',
+            'CountProjectedEquippedKind','GetEquippedSkillKind','TrySubmitSkillMode'})
+        self.h.load_class('SkillProjectionDomainLogic', {'ProjectedSkillId'})
+        self.runlua('''
+            local v=_SkillChoiceUILogic
+            local rules={maxSkillSlots=5,slotUnlocks=_SkillGrowthRuleCatalogLogic:GetSlotUnlocks()}
+            rules.skillStoneOptions={}
+            v.SkillRules=rules v.UnlockedSlotCount=5 v.InheritedSkillId='unique_v2_frost'
+            v._T.inheritedSkillLevel=4 v.CharacterSkillSlots={slot1='unique_v2_shadow_s4',slot2='unique_v2_frost'}
+            v.CharacterSkillMastery={slot2={inheritedLevel=4}}
+            assert(v:GetSkillKind('unique_v2_frost_s1')=='PASSIVE')
+            assert(v:GetSkillKind('unique_v2_frost_s4')=='ACTIVE')
+            assert(v:GetSkillKind('unique_v2_frost')=='ACTIVE')
+            assert(v:EligibleSlotText('unique_v2_frost_s4')=='1, 3, 5')
+            assert(v:EligibleSlotText('unique_v2_frost_s1')=='1, 2, 3, 4, 5')
+            v.InheritedSkillId='different'
+            assert(v:CountProjectedEquippedKind('ACTIVE','')==2)
+            assert(v:CountProjectedEquippedKind('ACTIVE','slot1')==1)
+            v.InheritedSkillId='unique_v2_frost' v._T.inheritedSkillLevel=4
+            v.CharacterSkillMastery.slot2.inheritedLevel=1
+            v.CharacterSkillSlots.slot3='unique_v2_gravity_s4'
+            assert(v:GetSkillKind(v.InheritedSkillId)=='ACTIVE' and v:GetEquippedSkillKind('slot2')=='PASSIVE')
+            assert(v:CountProjectedEquippedKind('ACTIVE','slot5')==2,
+                'incoming mixed stage relabeled the old passive stage as active')
+            v.SkillRules.maxEquippedActive=3 v.SelectedSkillId=v.InheritedSkillId v.SkillStep='SLOT'
+            v.SubmitSkillMode=function() submitted=true end
+            v:TrySubmitSkillMode('slot5')
+            assert(submitted,'valid third active was blocked by incoming-stage kind leakage')
+        ''')
+
+    def test_legacy_inheritance_identity_preserves_same_stage_and_resets_other_stage(self):
+        self.h.load_class('SkillMasteryProgressPolicyLogic')
+        self.h.load_class('FixedPointMathLogic')
+        self.runlua('''
+            _FacilityTrainingDomainLogic={NormalizeCharacter=function(_,ch) return ch end}
+            local cases={
+                {'unique_v2_vitality',4,'unique_v2_vitality_s4',4,true},
+                {'unique_v2_vitality_s4',4,'unique_v2_vitality',4,true},
+                {'unique_v2_vitality',2,'unique_v2_vitality',4,false},
+                {'unique_v2_vitality',4,'unique_v2_vitality_s3',3,false}}
+            for _,case in ipairs(cases) do
+                local ch=character(4)
+                local meta={skillId=case[1],source='INHERITED',inheritedLevel=case[2],masteryLevel=7,masteryExp=90}
+                ch.skillSlots.slot1=case[1] ch.skillSlotMetadata={slot1=meta}
+                ch.pendingLevelUps={count=1,offersById={o={state='SKILL_CHOICE',result={
+                    inheritedSkillId=case[3],inheritedSkillLevel=case[4]}}}}
+                local r=_GrowthChoiceLogic:ResolveSkillChoice(ch,'o',case[3],'slot1',false)
+                assert(r.ok and r.masteryPreserved==case[5], 'wrong identity '..case[1]..':'..case[2]..' -> '..case[3]..':'..case[4])
+                if case[5] then
+                    assert(r.masteryRefundStones==0 and ch.skillSlotMetadata.slot1==meta and meta.masteryLevel==7 and meta.masteryExp==90)
+                else
+                    assert(r.masteryRefundStones==10 and ch.skillSlotMetadata.slot1.masteryLevel==1
+                        and ch.skillSlotMetadata.slot1.masteryExp==0 and ch.skillSlotMetadata.slot1.inheritedLevel==case[4])
+                end
+                assert(ch.pendingLevelUps.count==0 and ch.pendingLevelUps.offersById.o.state=='RESOLVED')
+                assert(_GrowthChoiceLogic:ResolveSkillChoice(ch,'o',case[3],'slot1',false).duplicate)
+            end
+        ''')
+
+    def test_legacy_inheritance_duplicates_compare_recorded_stages(self):
+        self.runlua('''
+            _FacilityTrainingDomainLogic={NormalizeCharacter=function(_,ch) return ch end}
+            for _,candidate in ipairs({{'unique_v2_vitality_s4',4,false},{'unique_v2_vitality',2,true}}) do
+                local ch=character(4)
+                ch.skillSlots.slot1='unique_v2_vitality'
+                ch.skillSlotMetadata={slot1={skillId='unique_v2_vitality',source='INHERITED',inheritedLevel=4}}
+                ch.pendingLevelUps={count=1,offersById={o={state='SKILL_CHOICE',result={
+                    inheritedSkillId=candidate[1],inheritedSkillLevel=candidate[2]}}}}
+                local before=_HttpService:JSONEncode(ch)
+                local r=_GrowthChoiceLogic:ResolveSkillChoice(ch,'o',candidate[1],'slot3',false)
+                if candidate[3] then assert(r.ok,'different legacy stage treated as duplicate')
+                else assert(not r.ok and r.code=='SKILL_DUPLICATE' and _HttpService:JSONEncode(ch)==before,
+                    'same stage inherited twice through alias') end
+            end
+        ''')
+
+    def test_instructor_offer_excludes_exact_stage_not_all_legacy_family_stages(self):
+        self.h.load_class('GrowthApplicationLogic', {'ResolveLevelUpMode_ValidateBooster'})
+        self.runlua('''
+            _GrowthLogic.RollGeneralSkillCandidatesAtLevel=function() return {} end
+            _GrowthLogic.InheritedSkillChance=function() return 10000 end
+            for _,candidate in ipairs({{'unique_v2_vitality',2,4,true},{'unique_v2_vitality_s4',4,4,false}}) do
+                local ch=character(4) ch.instructorId='i' ch.skillSlots.slot1='unique_v2_vitality'
+                ch.skillSlotMetadata={slot1={skillId='unique_v2_vitality',source='INHERITED',inheritedLevel=candidate[2]}}
+                local result={}
+                _GrowthLogic:ResolvePendingOfferWithInheritanceBonus_ApplySkillOffers(ch,
+                    {instructors={i={inheritedSkillId=candidate[1],inheritedSkillLevel=candidate[3],grade='LEGENDARY'}}},
+                    {level=2},result,'BALANCED',123,0)
+                assert((result.inheritedSkillId~=nil)==candidate[4],'wrong instructor duplicate suppression')
+                ch.pendingLevelUps={offersById={o={state='PENDING'}}}
+                local resources={CreateWorkingCopy=function() return {appliedOps={}} end,
+                    GetData=function() return {wallet={inheritance_booster=1}} end}
+                local gate=_GrowthApplicationLogic:ResolveLevelUpMode_ValidateBooster({},ch,'o','test',
+                    {instructors={i={inheritedSkillId=candidate[1],inheritedSkillLevel=candidate[3]}}},{resources=resources})
+                assert(gate.ok==candidate[4],'booster eligibility did not use instructor stage')
+            end
+        ''')
+
+    def test_choice_refund_confirmation_uses_recorded_stage_identity(self):
+        self.h.load_class('SkillProjectionDomainLogic', {'ProjectedSkillId','SameProjectedSkillAtLevels',
+            'PreviewMasteryRefundStones','MasteryRefundAmountText','MasteryRefundPolicyText'})
+        self.h.load_class('SkillChoiceUILogic', {'TrySubmitSkillMode','RenderSkillConfirmPopup',
+            'GetSkillKind','FindProjectedSkillRule','CountProjectedEquippedKind','GetEquippedSkillKind'})
+        with (ROOT/'RootDesk/MyDesk/Data/Catalogs/LocaleCharacterData.csv').open(encoding='utf-8-sig',newline='') as f:
+            copy={r['Key']:r['ko'] for r in csv.DictReader(f)}
+        self.h.lua.globals()._PresentationCopyCatalogLogic=self.h.lua.table_from({'Text':lambda _,key:copy[key]})
+        self.runlua('''
+            local v=_SkillChoiceUILogic
+            v.SkillRules={maxEquippedActive=3,slotUnlocks=_SkillGrowthRuleCatalogLogic:GetSlotUnlocks(),
+                skillStoneOptions={},masteryLevels=_SkillGrowthRuleCatalogLogic:GetMasteryLevels(),
+                masterySwapRefundBp=5000,masteryStoneExp=100,probabilityBpScale=10000}
+            v.UnlockedSlotCount=5 v.SkillStep='SLOT' v.InheritedSkillId='unique_v2_vitality'
+            v._T.inheritedSkillLevel=4 v.SelectedSkillId=v.InheritedSkillId
+            v.CharacterSkillSlots={slot1='unique_v2_vitality'}
+            v.CharacterSkillMastery={slot1={inheritedLevel=2,level=7,exp=90}}
+            v.OpenReplaceConfirm=function() confirmations=(confirmations or 0)+1 end
+            v.SubmitSkillMode=function() submissions=(submissions or 0)+1 end
+            v:TrySubmitSkillMode('slot1')
+            assert(confirmations==1 and submissions==nil,'different legacy stages skipped replacement confirmation')
+            v.SkillConfirmPopup={Enable=true} v.SkillPopupMode='REPLACE'
+            v.PendingReplaceSlot='slot1' v.PendingReplaceOldSkillId='unique_v2_vitality' v.PendingReplaceNewSkillId='unique_v2_vitality'
+            v.DisplaySkillName=function(_,id) return id end v.SkillConfirmTitle={} v.SkillConfirmMessage={}
+            v.SkillConfirmButton={Entity={UITransformComponent={},TextGUIRendererComponent={}}}
+            v.SkillCancelButton={Entity={TextGUIRendererComponent={}}}
+            Vector2=function(x,y) return {x=x,y=y} end
+            v:RenderSkillConfirmPopup()
+            assert(string.find(v.SkillConfirmMessage.Text,'10개',1,true)
+                and not string.find(v.SkillConfirmMessage.Text,_PresentationCopyCatalogLogic:Text('ui.skillmastery.same_skill'),1,true))
+            v.CharacterSkillMastery.slot1.inheritedLevel=4 v.SelectedSkillId='unique_v2_vitality_s4'
+            v:TrySubmitSkillMode('slot1')
+            assert(submissions==1 and confirmations==1,'same stage alias requested a destructive confirmation')
+            v.PendingReplaceNewSkillId=v.SelectedSkillId v:RenderSkillConfirmPopup()
+            assert(string.find(v.SkillConfirmMessage.Text,_PresentationCopyCatalogLogic:Text('ui.skillmastery.same_skill'),1,true))
+        ''')
+
+    def test_inherited_loadout_validation_uses_slot_stage_and_permissions(self):
+        self.runlua('''
+            local ch=character(4)
+            ch.skillSlots={slot1='unique_v2_frost',slot2='unique_v2_frost_s2',slot3='',slot4='',slot5=''}
+            ch.skillSlotMetadata={slot1={source='INHERITED',inheritedLevel=4},slot2={source='INHERITED',inheritedLevel=2}}
+            local r=_SkillLoadoutPolicyLogic:ValidateLoadout(ch,{stats={},weaponDamageType='physical',weaponRange=1})
+            assert(r.ok and r.active==1,'valid unique inheritance rejected: '..tostring(r.code))
+            ch.skillSlots.slot3='unique_v2_frost_s4' ch.skillSlotMetadata.slot3={source='INHERITED',inheritedLevel=4}
+            r=_SkillLoadoutPolicyLogic:ValidateLoadout(ch,{})
+            assert(not r.ok and r.code=='SKILL_DUPLICATE','same actual stage was not a duplicate')
+            ch.skillSlots.slot3='' ch.skillSlots.slot2='unique_v2_frost'
+            ch.skillSlotMetadata.slot2={source='INHERITED',inheritedLevel=2}
+            assert(_SkillLoadoutPolicyLogic:ValidateLoadout(ch,{}).ok,'distinct stages collapsed')
+            ch.skillSlotMetadata.slot2.inheritedLevel=4
+            r=_SkillLoadoutPolicyLogic:ValidateLoadout(ch,{})
+            assert(not r.ok and r.code=='ACTIVE_SLOT_RESTRICTED' and r.slot=='slot2','passive-only slot ignored')
+            ch.skillSlots.slot2='' ch.skillSlots.slot5='unique_v2_vitality_s2'
+            ch.skillSlotMetadata.slot5={source='INHERITED',inheritedLevel=2} ch.promotion=0
+            r=_SkillLoadoutPolicyLogic:ValidateLoadout(ch,{})
+            assert(not r.ok and r.code=='SKILL_SLOT_LOCKED' and r.slot=='slot5','locked inherited slot ignored')
+            ch.skillSlots.slot5='missing_unique'
+            assert(_SkillLoadoutPolicyLogic:ValidateLoadout(ch,{}).code=='SKILL_NOT_FOUND')
+        ''')
+
+    def test_choice_names_distinguish_incoming_and_equipped_legacy_stages(self):
+        self.h.load_class('PresentationAssetCatalogLogic', {'GetSkillDisplayName'})
+        self.h.load_class('SkillChoiceUILogic', {'DisplaySkillName','SlotSkillLabel',
+            'RenderSkillConfirmPopup'})
+        self.h.load_class('SkillProjectionDomainLogic', {'ProjectedSkillId','SameProjectedSkillAtLevels',
+            'PreviewMasteryRefundStones','MasteryRefundAmountText','MasteryRefundPolicyText'})
+        with (ROOT/'RootDesk/MyDesk/Data/Catalogs/LocaleCharacterData.csv').open(encoding='utf-8-sig',newline='') as f:
+            copy={r['Key']:r['ko'] for r in csv.DictReader(f)}
+        self.h.lua.globals()._PresentationCopyCatalogLogic=self.h.lua.table_from({'Text':lambda _,key:copy[key]})
+        self.runlua('''
+            local v=_SkillChoiceUILogic local family='unique_v2_frost'
+            v.InheritedSkillId=family v._T.inheritedSkillLevel=4
+            v.CharacterSkillSlots={slot1=family,slot2=family}
+            v.CharacterSkillMastery={slot1={inheritedLevel=2,level=7,exp=90},slot2={inheritedLevel=3}}
+            local oldName=_UniqueSkillEvolutionCatalogLogic:Get(family,2).name
+            local newName=_UniqueSkillEvolutionCatalogLogic:Get(family,4).name
+            assert(oldName~=newName)
+            assert(v:DisplaySkillName(family)==newName,'incoming name displayed first stage')
+            assert(v:SlotSkillLabel(1)==oldName,'outgoing name used incoming or first stage')
+            assert(v:SlotSkillLabel(2)==_UniqueSkillEvolutionCatalogLogic:Get(family,3).name,'slot-specific stage lost')
+            assert(v:DisplaySkillName(family..'_s2')==oldName,'exact stage changed')
+            local monster=_MonsterSkillCatalogLogic:GetAcquisitionIds()[1]
+            assert(v:DisplaySkillName(monster)==_MonsterSkillCatalogLogic:Get(monster).name,'monster display changed')
+            v.SkillRules={masteryLevels=_SkillGrowthRuleCatalogLogic:GetMasteryLevels(),
+                masterySwapRefundBp=5000,masteryStoneExp=100,probabilityBpScale=10000}
+            v.SkillConfirmPopup={Enable=true} v.SkillPopupMode='REPLACE'
+            v.PendingReplaceSlot='slot1' v.PendingReplaceOldSkillId=family v.PendingReplaceNewSkillId=family
+            v.SkillConfirmTitle={} v.SkillConfirmMessage={}
+            v.SkillConfirmButton={Entity={UITransformComponent={},TextGUIRendererComponent={}}}
+            v.SkillCancelButton={Entity={TextGUIRendererComponent={}}}
+            Vector2=function(x,y) return {x=x,y=y} end
+            v:RenderSkillConfirmPopup()
+            local msg=v.SkillConfirmMessage.Text
+            assert(string.find(msg,oldName,1,true) and string.find(msg,newName,1,true),'confirmation names collapsed')
+            assert(string.find(msg,'10개',1,true),'refund preview changed')
         ''')
 
     def test_top_grade_config_and_invalid_final_choices_are_rejected(self):

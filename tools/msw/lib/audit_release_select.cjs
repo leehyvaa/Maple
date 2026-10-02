@@ -425,7 +425,7 @@ function evaluateStatic(root, rule, subject) {
     const classRoles = loadClassRoles(), support = loadSupportContracts(), dependencyRoles = loadRoleDependencies();
     const direct = Boolean(graph.classes.get(edge[0])?.deps.has(edge[1]));
     const injected = graph.classes.has(edge[1])
-      ? extractSelfInjectionSupportEdges(stripMluaForScan(graph.classes.get(edge[1]).text),
+      ? extractSelfInjectionSupportEdges(graph.classes.get(edge[1]).text,
         edge[1], new Set(graph.classes.keys())).has(edge[0] + "->" + edge[1]) : false;
     const fromRole = effectiveRoleOf(edge[0], classRoles, support), toRole = effectiveRoleOf(edge[1], classRoles, support);
     const violates = (direct || injected) && !rules.roleAllows(dependencyRoles.map, fromRole, toRole);

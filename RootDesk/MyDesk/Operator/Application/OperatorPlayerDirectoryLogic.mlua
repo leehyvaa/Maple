@@ -402,5 +402,13 @@ script OperatorPlayerDirectoryLogic extends Logic
 			pcall(function() _OperatorPlayerSummaryStorageLogic:WriteIfNewer(summary) end)
 			self._T.summaryBusy = false
 	end
+	@ExecSpace("ServerOnly")
+	@EventSender("Service", "UserService")
+	handler HandleUserLeave(UserLeaveEvent event)
+		-- Release only this feature's transient state at the native player lifetime boundary.
+		self:ReleaseUser(event.UserId)
+	end
+
+
 end
 

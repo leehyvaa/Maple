@@ -3,6 +3,7 @@ script MagicEngravingPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string FormatOptionTypeName(string optionType)
+		-- Keeps physically and magically distinct options distinguishable in comparisons.
 		local opt = string.upper(optionType or "")
 		if opt == "PHYSICAL_ATTACK_FLAT" or opt == "PHYSICAL_ATTACK" or opt == "PATK" then return _PresentationCopyCatalogLogic:Text("ui.engraving.opt_physical_attack") end
 		if opt == "MAGIC_ATTACK_FLAT" or opt == "MAGIC_ATTACK" or opt == "MATK" then return _PresentationCopyCatalogLogic:Text("ui.engraving.opt_magic_attack") end
@@ -11,7 +12,9 @@ script MagicEngravingPresenterLogic extends Logic
 		if opt == "ACCURACY_BP" or opt == "ACCURACY" or opt == "ACC" then return _PresentationCopyCatalogLogic:Text("ui.engraving.opt_accuracy") end
 		if opt == "ARMOR_FLAT" or opt == "ARMOR" or opt == "DEF" then return _PresentationCopyCatalogLogic:Text("ui.engraving.opt_armor") end
 		if opt == "MAGIC_RESIST_FLAT" or opt == "MAGIC_RESIST" or opt == "MDEF" then return _PresentationCopyCatalogLogic:Text("ui.engraving.opt_magic_resist") end
-		if opt == "DAMAGE_REDUCTION_BP" or opt == "PHYSICAL_REDUCTION" or opt == "MAGIC_REDUCTION" or opt == "DAMAGE_REDUCTION" or opt == "DMG_RED" then return _PresentationCopyCatalogLogic:Text("ui.engraving.opt_damage_reduction") end
+		if opt == "PHYSICAL_REDUCTION" then return _PresentationCopyCatalogLogic:Text("ui.engraving.opt_physical_reduction") end
+		if opt == "MAGIC_REDUCTION" then return _PresentationCopyCatalogLogic:Text("ui.engraving.opt_magic_reduction") end
+		if opt == "DAMAGE_REDUCTION_BP" or opt == "DAMAGE_REDUCTION" or opt == "DMG_RED" then return _PresentationCopyCatalogLogic:Text("ui.engraving.opt_damage_reduction") end
 		if opt == "EVASION_BP" or opt == "EVASION" or opt == "EVA" then return _PresentationCopyCatalogLogic:Text("ui.engraving.opt_evasion") end
 		if opt == "MAX_HP_FLAT" or opt == "MAX_HP" or opt == "HP" then return _PresentationCopyCatalogLogic:Text("ui.engraving.opt_max_hp") end
 		if opt == "STR_FLAT" or opt == "STAT_STR" or opt == "STR" then return _ClientDisplaySettingsLogic:StatLabel("str") end
@@ -105,16 +108,17 @@ script MagicEngravingPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string FormatOptionPoolText(table optionPool)
+		-- Deduplicates option identity, so translated label collisions cannot hide options.
 		if optionPool == nil or #optionPool == 0 then
 			return _PresentationCopyCatalogLogic:Text("ui.engraving.option_pool_title")
 		end
 		local names = {}
 		local seen = {}
 		for _, opt in ipairs(optionPool) do
-			local name = self:FormatOptionTypeName(opt.optionType)
-			if not seen[name] then
-				seen[name] = true
-				table.insert(names, name)
+			local optionId = string.upper(opt.optionType or "")
+			if optionId ~= "" and not seen[optionId] then
+				seen[optionId] = true
+				table.insert(names, self:FormatOptionTypeName(optionId))
 			end
 		end
 		return _PresentationCopyCatalogLogic:Text("ui.engraving.msg_rate_prefix") .. table.concat(names, ", ")
@@ -142,6 +146,9 @@ script MagicEngravingPresenterLogic extends Logic
 
 		-- Line 2: Main Combat Stats
 		local line2Parts = {}
+		if (item.optimizedCharacterId or "") ~= "" then
+			table.insert(line2Parts, _EquipmentOptimizationPresenterLogic:BonusText(item))
+		end
 		if (bonuses.attack or 0) > 0 then
 			table.insert(line2Parts, self:FormatOptionTypeName("PHYSICAL_ATTACK") .. " +" .. tostring(bonuses.attack))
 		end
@@ -248,6 +255,9 @@ script MagicEngravingPresenterLogic extends Logic
 	method void ApplyEquipmentGridEntity(Entity entity, table entry, boolean selected)
 		if not isvalid(entity) then return end
 		local icon = entity:GetChildByName("Icon", false)
+		_ItemGradePresentationLogic:ApplyItemStripe(icon, entry ~= nil and entry.item ~= nil and (entry.item.templateId or "") or "",
+			"EQUIPMENT", entry ~= nil and entry.item ~= nil and (entry.item.equipmentLevel or entry.item.minLevel or 1) or 0)
+		_EquipmentOptimizationPresenterLogic:ApplyBadge(entity, entry ~= nil and entry.item ~= nil and (entry.item.optimizedCharacterId or "") ~= "")
 		local levelSlotText = entity:GetChildByName("LevelSlotText", false)
 		local equippedBadge = entity:GetChildByName("EquippedBadge", false)
 		local highlightBorder = entity:GetChildByName("HighlightBorder", false)

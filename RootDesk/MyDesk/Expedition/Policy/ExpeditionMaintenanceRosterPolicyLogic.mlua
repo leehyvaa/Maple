@@ -256,13 +256,13 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 		if formats[op] ~= nil then
 			local displayed = rateOps[op] and value * 100 or value
 			if op == "THEME_MOBILITY_PENALTY_PP" then displayed = -value end
-			return prefix .. string.format(copy:Text("ui.equipment.effect." .. formats[op]), string.format("%+.12g", displayed))
+			return prefix .. _PresentationCopyCatalogLogic:FormatLegacy(copy:Text("ui.equipment.effect." .. formats[op]), { string.format("%+.12g", displayed) })
 		end
 		if op == "START_MAX_SUPPLY_FLAT" then
-			return string.format(copy:Text("ui.equipment.effect.start_supply"), string.format("%+.12g", value), tostring(option.party_cap))
+			return _PresentationCopyCatalogLogic:FormatLegacy(copy:Text("ui.equipment.effect.start_supply"), { string.format("%+.12g", value), tostring(option.party_cap) })
 		end
 		if op == "PARTY_MOBILITY_FLAT" then
-			local line = string.format(copy:Text("ui.equipment.effect.party_mobility"), string.format("%+.12g", value))
+			local line = _PresentationCopyCatalogLogic:FormatLegacy(copy:Text("ui.equipment.effect.party_mobility"), { string.format("%+.12g", value) })
 			if option.stacking == "HIGHEST_ONLY" then line = line .. copy:Text("ui.equipment.effect.highest_only") end
 			return line
 		end
@@ -274,7 +274,7 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 			for _, target in ipairs(option.targets or {}) do
 				table.insert(targets, copy:Text("ui.equipment.target." .. string.lower(target)))
 			end
-			return string.format(copy:Text("ui.equipment.effect.check"), table.concat(targets, "/"), string.format("%+.12g", option.value_pp or 0))
+			return _PresentationCopyCatalogLogic:FormatLegacy(copy:Text("ui.equipment.effect.check"), { table.concat(targets, "/"), string.format("%+.12g", option.value_pp or 0) })
 		end
 		return ""
 	end
@@ -319,19 +319,13 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string FormatItemSpec(table snapshot, table item)
-		-- Evaluates format item spec without presentation side effects.
-		if item == nil then
-			return _PresentationCopyCatalogLogic:Text("ui.maintenance.133")
-		end
-
-		if item.slot == "WEAPON" then
-			return _PresentationCopyCatalogLogic:Text("ui.maintenance.083") .. self:SlotLabel(item.slot)
-				.. _PresentationCopyCatalogLogic:Text("ui.maintenance.084") .. tostring(item.equipmentLevel or item.minLevel or 1)
-				.. "\n" .. table.concat(self:WeaponStatLines(item), "\n")
-		end
-		return _PresentationCopyCatalogLogic:Text("ui.maintenance.083") .. self:SlotLabel(item.slot or "")
+		-- Preserve optimization ownership text alongside the current slot-specific options.
+		if item == nil then return _PresentationCopyCatalogLogic:Text("ui.maintenance.133") end
+		local optimization = _EquipmentOptimizationPresenterLogic:Describe(snapshot, item)
+		local lines = item.slot == "WEAPON" and self:WeaponStatLines(item) or self:NonWeaponStatLines(item)
+		return (optimization ~= "" and (optimization .. "\n\n") or "") .. _PresentationCopyCatalogLogic:Text("ui.maintenance.083") .. self:SlotLabel(item.slot or "")
 			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.084") .. tostring(item.equipmentLevel or item.minLevel or 1)
-			.. "\n" .. table.concat(self:NonWeaponStatLines(item), "\n")
+			.. "\n" .. table.concat(lines, "\n")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -386,6 +380,7 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 			local entry = { visible = item ~= nil, itemId = itemId or "", ownerName = "",
 				iconRuid = "", equippedBySelectedCharacter = false, selected = itemId == selectedItemId }
 			if item ~= nil then
+				entry.optimized = (item.optimizedCharacterId or "") ~= ""
 				entry.equipmentLevel = item.equipmentLevel or item.minLevel or 1
 				entry.ownerName = self:EquippedOwnerName(snapshot, itemId)
 				entry.isEquipped = self:EquippedOwnerCharacterId(snapshot, itemId) ~= ""
@@ -427,33 +422,14 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table FindCharacter(table snapshot, string characterId)
-		-- Returns character for the current caller.
-		if snapshot == nil or snapshot.characters == nil then
-			return nil
-		end
-		for _, character in ipairs(snapshot.characters) do
-			if character.characterId == characterId then
-				return character
-			end
-		end
-		return nil
+		-- Delegate the shared contract to its independent owner.
+		return _CharacterRosterValuePolicyLogic:FindCharacter(snapshot, characterId)
 	end
-
 	@ExecSpace("ClientOnly")
 	method string CharacterDisplayName(table character)
-		-- Evaluates character base display name without presentation side effects.
-		if character ~= nil then
-			local baseName = character.baseName or character.displayName or ""
-			if baseName ~= "" then
-				return baseName
-			end
-			if character.characterId ~= nil and character.characterId ~= "" then
-				return character.characterId
-			end
-		end
-		return _PresentationCopyCatalogLogic:Text("ui.maintenance.022")
+		-- Delegate the shared contract to its independent owner.
+		return _CharacterRosterValuePolicyLogic:CharacterDisplayName(character)
 	end
-
 	@ExecSpace("ClientOnly")
 	method string CharacterFullDisplayName(table character)
 		-- Evaluates character display name with localized personality prefix for the detail panel.

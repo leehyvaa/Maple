@@ -12,6 +12,7 @@ from mlua_test_harness import create_harness
 class DungeonThemes(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.lua.execute("function Vector2(x,y) return {x=x,y=y} end")
         for name, methods in {
             'PresentationAssetCatalogLogic': {'FindRuid', 'GetRuid', 'Get', 'CopyValue'},
             'ManualExplorationPresentationCatalogLogic': None,
@@ -32,6 +33,7 @@ class DungeonThemes(unittest.TestCase):
             DataRef=function(x) return x end
             ImageType={Simple=0,Sliced=1};PreserveSpriteType={None=0,AspectOnly=1}
             log_warning=function() end
+            _EntityService={GetEntityByPath=function() return nil end}
             a=_PresentationAssetCatalogLogic
             function a:EnsureLoaded() return true end
             a.Entries={}
@@ -46,7 +48,7 @@ class DungeonThemes(unittest.TestCase):
             c.Themes=result.themes;c.OrderedThemes=result.orderedThemes
             _PresentationCopyCatalogLogic={Text=function(_,key) return key end}
             _ExpeditionPresentationUILogic={ReplayOwner='NONE'}
-            _ManualExplorationMapGraphPresenterLogic={GetRegisteredView=function() return {Run={dungeonId='DUN_MID_LAVA'}} end}
+            _ManualExplorationMapGraphPresenterLogic={GetContext=function() return {GetRun=function() return {dungeonId='DUN_MID_LAVA'} end} end}
             nodes={}
             function entity(id)
                 return {Id=id,Enable=true,SpriteGUIRendererComponent={ImageRUID='original',
@@ -64,7 +66,7 @@ class DungeonThemes(unittest.TestCase):
             end
         ''')
 
-    def test_all_twenty_dungeons_share_five_artworks(self):
+    def test_all_twenty_dungeons_use_exact_catalog_art_or_theme_fallback(self):
         self.h.lua.execute('''
             local seen={}
             for _,theme in ipairs({'FOREST','LAVA','RUINS','SNOW','UNDERWATER'}) do
@@ -72,7 +74,9 @@ class DungeonThemes(unittest.TestCase):
                 assert(low~='' and not seen[low]);seen[low]=true
                 for _,grade in ipairs({'LOW','MID','UP','TOP'}) do
                     for _,slot in ipairs({'MAP_BACKDROP','SELECT_BACKGROUND'}) do
-                        assert(a:FindRuid('DUNGEON','DUN_'..grade..'_'..theme,slot)==low)
+                        local key='DUNGEON.DUN_'..grade..'_'..theme..'.'..slot
+                        local exact=a.Entries[key]
+                        assert(a:FindRuid('DUNGEON','DUN_'..grade..'_'..theme,slot)==(exact and exact.ruid or a.Entries['DUNGEON.DUN_LOW_'..theme..'.'..slot].ruid))
                     end
                 end
             end

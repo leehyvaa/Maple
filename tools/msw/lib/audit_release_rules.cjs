@@ -1,7 +1,7 @@
 "use strict";
 
 const path = require("node:path");
-const { collectMethodBlocks } = require("./audit_mlua_extract.cjs");
+const { collectMethodBlocks, stripMluaForScan } = require("./audit_mlua_extract.cjs");
 
 const directWriterWhitelist = new Set([
   "tools/msw/builders/dataset_generation_support.cjs",
@@ -26,6 +26,7 @@ const classBudgets = Object.freeze({
   CODEC:{lines:450,methods:20},UTIL:{lines:250,methods:20},UISHELL:{lines:250,methods:20},
   // Composition roots (dependency-cycle plan 2026-09-27) keep the shell budget; the role must not become a budget escape.
   UI_COMPOSITION:{lines:250,methods:20},BRIDGE_COMPOSITION:{lines:250,methods:20},
+  SERVER_COMPOSITION:{lines:250,methods:20},
 });
 
 const classBudgetOverrides = Object.freeze({
@@ -114,7 +115,7 @@ function directDataServiceViolation(name, text) {
 }
 
 function directDataStorageViolation(name, text) {
-  return text.includes("_DataStorageService") && !/(?:StorageLogic|DBManagerComponent|SaveCoordinatorComponent)$/.test(name);
+  return text.includes("_DataStorageService") && !/(?:Storage(?:Batch)?Logic|DBManagerComponent|SaveCoordinatorComponent)$/.test(name);
 }
 
 function codeTextLiteralViolation(line) {
@@ -159,6 +160,21 @@ function presentationReferencesFromMlua(text, localizedKeys) {
   }
   for (const match of text.matchAll(/["'](ui\.[a-z0-9_.-]+)["']/gi)) {
     if (localizedKeys.has(match[1])) references.add(match[1]);
+  }
+  // Generated preview data stores explicit locale:<key> values and the recursive resolver
+  // consumes that prefix. Credit encoded references only when the matching resolver exists.
+  const code = stripMluaForScan(text);
+  const resolver = collectMethodBlocks(code).find(block => block.name === "ResolveLocaleReferences"
+    && /^table\s+values$/.test(block.params.trim()));
+  const rawBody = resolver ? text.split(/\r?\n/).slice(resolver.bodyStart, resolver.end).join("\n") : "";
+  const codeBody = resolver ? code.split(/\r?\n/).slice(resolver.bodyStart, resolver.end).join("\n") : "";
+  const realPrefixTest = [...rawBody.matchAll(/string\.sub\(value,\s*1,\s*7\)\s*==\s*"locale:"/g)]
+    .some(match => codeBody.slice(match.index, match.index + "string.sub".length) === "string.sub");
+  if (resolver && realPrefixTest
+      && /_PresentationCopyCatalogLogic:Text\(string\.sub\(value,\s*8\)\)/.test(codeBody)) {
+    for (const match of text.matchAll(/"locale:(ui\.[a-z0-9_.-]+)"/gi)) {
+      if (localizedKeys.has(match[1])) references.add(match[1]);
+    }
   }
   // Screen-local copy helpers such as `method string T(string key) return _PresentationCopyCatalogLogic:Text("ui.facility.clinic." .. key)`
   // are the project's standard way to address a key family. A literal call `self:T("available")` is a

@@ -54,7 +54,7 @@ script OperatorCommandLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ExecuteTutorialReset(Entity owner)
 		-- Resets only tutorial progress, preserving every other player aggregate and recruited character.
-		if Environment:IsPublishedPlay() then return { ok = false, code = "PUBLISHED_COMMAND_FORBIDDEN" } end
+		if not Environment:IsMakerPlay() then return { ok = false, code = Environment:IsPublishedPlay() and "PUBLISHED_COMMAND_FORBIDDEN" or "MAKER_COMMAND_FORBIDDEN" } end
 		if not isvalid(owner) then return { ok = false, code = "OWNER_NOT_FOUND" } end
 		local resource = owner:GetComponent("script.PlayerResourceComponent")
 		local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
@@ -83,7 +83,7 @@ script OperatorCommandLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ExecuteIntroReplay(Entity owner)
 		-- Uses the tutorial command's Maker-only owner authorization without changing progression.
-		if Environment:IsPublishedPlay() then return { ok = false, code = "PUBLISHED_COMMAND_FORBIDDEN" } end
+		if not Environment:IsMakerPlay() then return { ok = false, code = Environment:IsPublishedPlay() and "PUBLISHED_COMMAND_FORBIDDEN" or "MAKER_COMMAND_FORBIDDEN" } end
 		if not isvalid(owner) then return { ok = false, code = "OWNER_NOT_FOUND" } end
 		if not _OperationalFlagLogic:IsFeatureEnabled("DIALOG_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
 			_DialogIntroReplayPresentationLogic:RequestIntroReplay(owner.PlayerComponent.UserId)
@@ -94,7 +94,7 @@ script OperatorCommandLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ExecuteLeagueTicketRecharge(Entity owner, table tokens)
 		-- Recharges league passes for developer and QA testing (default 10).
-		if Environment:IsPublishedPlay() then return { ok = false, code = "PUBLISHED_COMMAND_FORBIDDEN" } end
+		if not Environment:IsMakerPlay() then return { ok = false, code = Environment:IsPublishedPlay() and "PUBLISHED_COMMAND_FORBIDDEN" or "MAKER_COMMAND_FORBIDDEN" } end
 		if not isvalid(owner) then return { ok = false, code = "OWNER_NOT_FOUND" } end
 		local leagueComponent = owner:GetComponent("script.PlayerLeagueComponent")
 		local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
@@ -133,10 +133,8 @@ script OperatorCommandLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
-		self.ServerHandlers.ACCOUNT_DIRECTORY = function(tokens, forUserId) return _OperatorDataExplorerLogic:Run(forUserId,tokens) end
 		self.ServerHandlers.OPS_CASE = function(tokens, forUserId) return _OperatorCaseManagementLogic:Execute(forUserId,tokens) end
 		self.ServerHandlers.OPS_RESTRICT = function(tokens, forUserId) return _OperatorRestrictionLogic:Execute(forUserId,tokens) end
-		self.ServerHandlers.OPS_BULK_MAIL = function(tokens, forUserId) return _OperatorBulkMailLogic:Execute(forUserId,tokens) end
 		self.ServerHandlers.OPS_ROLE = function(tokens, forUserId) return self:ManageRole(forUserId,tokens) end
 		-- Registers every allowlisted server-side operator command handler.
 		self.ServerHandlers.ACCOUNT_INSPECT = function(tokens, forUserId)
@@ -170,15 +168,17 @@ script OperatorCommandLogic extends Logic
 	end
 
 	method table Tokenize(string commandText)
-		local tokens, current, quoted = {}, "", false
+		-- Preserve empty quoted arguments so validation cannot shift a later value into their position.
+		local tokens, current, quoted, started = {}, "", false, false
 		for index = 1, string.len(commandText or "") do
 			local char = string.sub(commandText, index, index)
-			if char == "\"" then quoted = not quoted
-			elseif char == " " and not quoted then if current ~= "" then table.insert(tokens, current) current = "" end
-			else current = current .. char end
+			if char == "\"" then quoted = not quoted started = true
+			elseif char == " " and not quoted then
+				if started then table.insert(tokens, current) current = "" started = false end
+			else current = current .. char started = true end
 		end
 		if quoted then return { "__UNTERMINATED_QUOTE__" } end
-		if current ~= "" then table.insert(tokens, current) end
+		if started then table.insert(tokens, current) end
 		return tokens
 	end
 
@@ -218,7 +218,7 @@ script OperatorCommandLogic extends Logic
 		for keyword, command in pairs(_OperatorCatalogLogic.Commands) do
 			local prefixMatch = string.sub(keyword, 1, string.len(normalized)) == normalized
 			for _, alias in ipairs(command.aliases or {}) do if string.sub(alias, 1, string.len(normalized)) == normalized then prefixMatch = true end end
-			local publishedAllowed = not Environment:IsPublishedPlay() or command.isPublishedBuildAllowed
+			local publishedAllowed = Environment:IsMakerPlay() or command.isPublishedBuildAllowed
 			if command.enabled and prefixMatch and publishedAllowed and _OperatorAuthorizationLogic:HasCapability(userId, command.requiredCapability) then
 				table.insert(rows, { keyword = keyword, aliases = command.aliases, description = command.description, helpLocaleKey = command.helpLocaleKey,
 					execSpace = command.execSpace, requiredCapability = command.requiredCapability, isMutation = command.isMutation })
@@ -270,7 +270,8 @@ script OperatorCommandLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetAuthorizedCandidates(string userId, string prefix)
-		if not _OperationalFlagLogic:IsFeatureEnabled("OPERATOR_CONSOLE_ENABLED") then return { ok = false, code = "FEATURE_DISABLED", candidates = _HttpService:JSONDecode("[]") } end
+		-- The button-based workspace is independent of the text command console.
+		if not _OperationalFlagLogic:IsFeatureEnabled("OPERATOR_ADMIN_ENABLED") then return { ok = false, code = "FEATURE_DISABLED", candidates = _HttpService:JSONDecode("[]") } end
 		if not _OperatorAuthorizationLogic:HasCapability(userId, "OPERATOR_READ") then
 			_OperatorAuditStorageLogic:Record(userId, "COMMAND_CATALOG", "REDACTED", false, "FORBIDDEN")
 			return { ok = false, code = "FORBIDDEN", candidates = _HttpService:JSONDecode("[]") }
@@ -280,6 +281,8 @@ script OperatorCommandLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetAuthorizedCandidateRows(string userId, string prefix)
+		-- Text-console discovery is available only inside Maker Play.
+		if not Environment:IsMakerPlay() then return { ok = false, code = "CONSOLE_MAKER_ONLY", candidates = _HttpService:JSONDecode("[]") } end
 		if not _OperationalFlagLogic:IsFeatureEnabled("OPERATOR_CONSOLE_ENABLED") then
 			return { ok = false, code = "FEATURE_DISABLED", candidates = _HttpService:JSONDecode("[]") }
 		end
@@ -292,7 +295,15 @@ script OperatorCommandLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean CanOpenAdmin(string userId)
-		return _OperationalFlagLogic:IsFeatureEnabled("OPERATOR_CONSOLE_ENABLED")
+		-- Exposes the workspace only to an authenticated operator with read capability.
+		return _OperationalFlagLogic:IsFeatureEnabled("OPERATOR_ADMIN_ENABLED")
+			and _OperatorAuthorizationLogic:HasCapability(userId, "OPERATOR_READ")
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean CanOpenConsole(string userId)
+		-- Maker-only direct command entry; a live override cannot expose this tool.
+		return Environment:IsMakerPlay() and _OperationalFlagLogic:IsFeatureEnabled("OPERATOR_CONSOLE_ENABLED")
 			and _OperatorAuthorizationLogic:HasCapability(userId, "OPERATOR_READ")
 	end
 
@@ -303,6 +314,12 @@ script OperatorCommandLogic extends Logic
 		if request.fields ~= nil and type(request.fields) ~= "table" then return { ok = false, code = "ARGUMENT_INVALID" } end
 		local action = request.actionId or ""
 		local fields = request.fields or {}
+		for key, value in pairs(fields) do
+			local kind = type(value)
+			if type(key) ~= "string" or (kind ~= "string" and kind ~= "number" and kind ~= "boolean") then
+				return { ok = false, code = "ARGUMENT_INVALID" }
+			end
+		end
 		local tokens = {}
 		if action == "eventupsert" then tokens = { action, tostring(fields.eventId or ""), tostring(fields.schedule or "") }
 		elseif action == "eventdelete" then tokens = { action, tostring(fields.eventId or "") }
@@ -321,7 +338,7 @@ script OperatorCommandLogic extends Logic
 		else return { ok = false, code = "COMMAND_NOT_ALLOWED" } end
 		-- Omitted trailing arguments stay optional; a missing interior field must not shift its neighbor.
 		while #tokens > 1 and tokens[#tokens] == "" do table.remove(tokens) end
-		return self:ExecuteTokens(userId, tokens)
+		return self:ExecuteAuthorizedTokens(userId, tokens, false)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -332,18 +349,27 @@ script OperatorCommandLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ExecuteTokens(string userId, table tokens)
+		-- Text commands require the console switch even when the workspace is available.
+		return self:ExecuteAuthorizedTokens(userId, tokens, true)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ExecuteAuthorizedTokens(string userId, table tokens, boolean consoleRequest)
 		-- Validates and executes one allowlisted operator command for its authenticated player owner.
-		if not _OperationalFlagLogic:IsFeatureEnabled("OPERATOR_CONSOLE_ENABLED") then return self:Finish(userId, nil, tokens, { ok = false, code = "FEATURE_DISABLED" }) end
+		if consoleRequest and not Environment:IsMakerPlay() then return self:Finish(userId, nil, tokens, { ok = false, code = "CONSOLE_MAKER_ONLY" }) end
+		local flagId = consoleRequest and "OPERATOR_CONSOLE_ENABLED" or "OPERATOR_ADMIN_ENABLED"
+		if not _OperationalFlagLogic:IsFeatureEnabled(flagId) then return self:Finish(userId, nil, tokens, { ok = false, code = "FEATURE_DISABLED" }) end
 		if not _OperatorAuthorizationLogic:IsAuthorized(userId) then return self:Finish(userId, nil, tokens, { ok = false, code = "FORBIDDEN" }) end
 		if not _OperatorCatalogLogic:EnsureLoaded() then return self:Finish(userId, nil, tokens, { ok = false, code = "COMMAND_CATALOG_INVALID" }) end
 		local command = _OperatorCatalogLogic:Resolve(tokens[1] or "")
 		if command == nil or not command.enabled or command.execSpace ~= "SERVER" then return self:Finish(userId, command, tokens, { ok = false, code = "COMMAND_NOT_ALLOWED" }) end
 		if Environment:IsPublishedPlay() and not command.isPublishedBuildAllowed then return self:Finish(userId, command, tokens, { ok = false, code = "PUBLISHED_COMMAND_FORBIDDEN" }) end
+		if not command.isPublishedBuildAllowed and not Environment:IsMakerPlay() then return self:Finish(userId, command, tokens, { ok = false, code = "MAKER_COMMAND_FORBIDDEN" }) end
 		if not self:ValidateArguments(command, tokens) then return self:Finish(userId, command, tokens, { ok = false, code = "ARGUMENT_INVALID" }) end
 		if not _OperatorAuthorizationLogic:HasCapability(userId, command.requiredCapability) then return self:Finish(userId, command, tokens, { ok = false, code = "CAPABILITY_FORBIDDEN" }) end
 		local executor = self.ServerHandlers[command.handlerId]
 		if (command.handlerId == "TUTORIAL_RESET" or command.handlerId == "INTRO_REPLAY" or command.handlerId == "INVASION_NEXT"
-			or command.handlerId == "LEAGUE_TICKET_RECHARGE") and not Environment:IsPublishedPlay() then
+			or command.handlerId == "LEAGUE_TICKET_RECHARGE") and Environment:IsMakerPlay() then
 			local makerResult = executor ~= nil and executor(tokens, userId)
 				or { ok = false, code = "COMMAND_HANDLER_MISSING" }
 			makerResult.auditId = ""
@@ -383,7 +409,7 @@ script OperatorCommandLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ExecuteInvasionNext(Entity owner)
 		-- Persists one Maker-only reservation; repeated commands do not stack charges.
-		if Environment:IsPublishedPlay() then return { ok = false, code = "PUBLISHED_COMMAND_FORBIDDEN" } end
+		if not Environment:IsMakerPlay() then return { ok = false, code = Environment:IsPublishedPlay() and "PUBLISHED_COMMAND_FORBIDDEN" or "MAKER_COMMAND_FORBIDDEN" } end
 		if not isvalid(owner) then return { ok = false, code = "OWNER_NOT_FOUND" } end
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		if resources == nil then return { ok = false, code = "DOMAIN_MISSING" } end
@@ -403,5 +429,19 @@ script OperatorCommandLogic extends Logic
 		log("DE-INVASION TEST_ARMED remaining=1")
 		return { ok = true, code = "OK", remaining = 1 }
 	end
+
+	@ExecSpace("ServerOnly")
+	method void RegisterOperatorDirectoryPort(any callback)
+		-- The composition root supplies this independent use-case command capability.
+		self.ServerHandlers.ACCOUNT_DIRECTORY = callback
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method void RegisterOperatorBulkMailPort(any callback)
+		-- The composition root supplies this independent use-case command capability.
+		self.ServerHandlers.OPS_BULK_MAIL = callback
+	end
+
 
 end

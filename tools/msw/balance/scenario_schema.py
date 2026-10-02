@@ -28,7 +28,7 @@ EV_ROOT_KEYS = {"evidence", "clear_curve", "escape_model", "min_clear_rate", "ma
 EV_PROFILE_KEYS = {"reference_profile_id", "daily_play_minutes", "energy_purchase_bundles_per_day",
                    "daily_crystal_income", "min_clear_rate", "engraving", "escape_base", "monthly_pass_renew",
                    "combat_power_multiplier", "boss_join_attempts", "boss_min_kill_rate", "daily_refine_stones",
-                   "daily_meso", "mining_activities_per_run"}
+                   "daily_meso", "mining_activities_per_run", "farm_materials_while_leveling"}
 
 
 def _curve(value: Any, name: str) -> None:
@@ -172,8 +172,9 @@ def _validate_ev_profile(value: Any, identity: str) -> None:
         _finite(ev["mining_activities_per_run"], f"{identity}.ev_model.mining_activities_per_run", 0, 100)
     if "boss_join_attempts" in ev:
         _finite(ev["boss_join_attempts"], f"{identity}.ev_model.boss_join_attempts", 1, 10)
-    if "monthly_pass_renew" in ev and not isinstance(ev["monthly_pass_renew"], bool):
-        raise InputError(f"{identity}.ev_model.monthly_pass_renew must be boolean")
+    for field in ("monthly_pass_renew", "farm_materials_while_leveling"):
+        if field in ev and not isinstance(ev[field], bool):
+            raise InputError(f"{identity}.ev_model.{field} must be boolean")
     if "engraving" in ev:
         engraving = _object(ev["engraving"], f"{identity}.ev_model.engraving",
                             {"tier", "sockets", "sockets_per_day", "start_day", "evidence"})

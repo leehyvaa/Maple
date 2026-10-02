@@ -29,6 +29,7 @@ ACCOUNT_CLASSES = (
     'SquadRuleCatalogLogic', 'SpecialFormationRulesLogic',
     'CharacterDomainLogic', 'CharacterPersistencePolicyLogic',
     'CharacterMetaDomainLogic', 'EquipmentOptionContractLogic', 'EquipmentCatalogLogic',
+    'EquipmentOptimizationLogic',
     'InventoryOperationCatalogLogic', 'PlayerInventorySupportLogic',
     'SkillProjectionDomainLogic', 'SkillCatalogCodecLogic', 'SkillCompatibilityCatalogLogic', 'FacilityLogic',
     'PendingJobMarketOutboxLogic', 'DurableOutboxPortLogic', 'LeagueTicketPolicyLogic',

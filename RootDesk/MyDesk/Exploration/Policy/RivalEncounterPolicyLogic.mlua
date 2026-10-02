@@ -312,6 +312,9 @@ script RivalEncounterPolicyLogic extends Logic
 			if intel.proximity ~= nil and (intel.proximity.nodeId or "") ~= "" then
 				return intel.proximity.nodeId
 			end
+			if intel.event ~= nil and (intel.event.expiresTick or 0) > (run.elapsedTicks or 0) then
+				return intel.event.nodeId or ""
+			end
 			if intel.trace ~= nil and (intel.trace.toNodeId or "") ~= ""
 				and self:TraceIntelHasDirection(intel.trace.tier or "") then
 				return intel.trace.toNodeId
@@ -401,6 +404,28 @@ script RivalEncounterPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method integer GetDefeatRecoveryHpPercent(table party)
+		-- Recovery completes only when the weakest member has reached the shared camp target.
+		local hp = party.averageMemberHpPercent or party.hpPercent
+			or _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_HP_PERCENT")
+		for _, snapshot in ipairs(party.snapshots or {}) do
+			local memberBp = party.memberHpBp ~= nil and party.memberHpBp[snapshot.characterId or ""] or nil
+			if type(memberBp) == "number" then hp = math.min(hp, math.floor(memberBp / 100)) end
+		end
+		return hp
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsDefeatRecoveryRequired(table run, table party)
+		-- A defeated AI squad puts member recovery ahead of its original exploration strategy.
+		local defeat = party ~= nil and party.lastCombatDefeat or nil
+		return run ~= nil and party ~= nil and party.partyId ~= run.playerPartyId
+			and party.state == "ACTIVE" and defeat ~= nil and defeat.routed ~= true
+			and self:GetDefeatRecoveryHpPercent(party)
+				< _AutoExplorationPolicyCatalogLogic:GetInteger("CAMP_TARGET_HP_PERCENT")
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ChooseEncounterActionDetail(table run, table party, table other, string directive, table situation)
 		-- Scores all feasible encounter actions and resolves the configured deterministic tie window.
 		local scores = self:SupportScoreEncounterActions(run, party, other, directive, situation)
@@ -463,6 +488,12 @@ script RivalEncounterPolicyLogic extends Logic
 		local scores = scoreContext.scores
 		local retreatAvailable = scoreContext.situation ~= nil
 			and scoreContext.situation.retreatNeighborAvailable == true
+		if retreatAvailable and party.lastCombatDefeat ~= nil and self:IsDefeatRecoveryRequired(run, party) then
+			log("DE-AI DEFEAT_RECOVERY_RETREAT party=" .. tostring(party.partyId))
+			return { action = "RETREAT", scores = scores, eligibleActions = { "RETREAT" },
+				weights = { RETREAT = 1 }, roll = 0, totalWeight = 1,
+				powerRatio = scoreContext.powerRatio, reason = "DEFEAT_RECOVERY" }
+		end
 		local eligible = {}
 		local encounterActions = _AutoExplorationPolicyCatalogLogic:GetEncounterActions()
 		for _, action in ipairs(encounterActions) do

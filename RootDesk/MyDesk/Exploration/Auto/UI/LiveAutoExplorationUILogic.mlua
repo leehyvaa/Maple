@@ -11,6 +11,14 @@ script LiveAutoExplorationUILogic extends Logic
 	property boolean StepPaused = false
 	property boolean TakeoverRequested = false
 	property number NextStepAt = 0
+	property integer PresentedNodeSequence = 0
+	property table DeferredNodeResult = nil
+	property string DeferredNodeCommand = ""
+	property string PresentationPhase = ""
+	property number PresentationStartedAt = 0
+	property number PresentationUntil = 0
+	property boolean NodeResultShown = false
+	property number PresentationPausedAt = 0
 	property Entity MapTakeoverButton = "2c5506cd-a193-4455-b5b0-6fbfb647ee56"
 	property Entity CombatTakeoverButton = "fe910f00-7e89-4ff1-b6a5-de34dcee86a0"
 	property table ButtonHandlers = {}
@@ -64,6 +72,11 @@ script LiveAutoExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
 		-- Clears all run-owned handoff/recovery state before a new manual/auto session can reuse this UI logic.
+		self:CloseNodePresentation("default")
+		self.PresentedNodeSequence = 0
+		self.DeferredNodeResult = nil
+		self.PresentationPhase = ""
+		self.PresentationPausedAt = 0
 		self.JobId = ""
 		self.SquadId = ""
 		self.PlayingBattleId = ""
@@ -79,6 +92,7 @@ script LiveAutoExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Configure(table selection)
 		-- A live-job selection opens the shared map without starting a second manual run.
+		self:ResetSession()
 		self.JobId = selection.liveAutoJobId or ""
 		self.SquadId = selection.squadId or ""
 		self.PlayingBattleId = ""
@@ -99,8 +113,7 @@ script LiveAutoExplorationUILogic extends Logic
 			if isvalid(entity) then
 				entity.Enable = self.JobId ~= ""
 				entity.ButtonComponent.Enable = not self.TakeoverRequested
-				entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(
-					self.TakeoverRequested and "ui.auto.takeover_pending" or "ui.auto.takeover")
+				entity.TextGUIRendererComponent.Text = self.TakeoverRequested and "ui.auto.takeover_pending" or "ui.auto.takeover"
 			end
 		end
 		local c = self:GetContext("default")
@@ -128,6 +141,7 @@ script LiveAutoExplorationUILogic extends Logic
 		local c = self:GetContext(sessionKey)
 		if c == nil then return end
 		if command == "AUTO_TAKEOVER" and self.JobId ~= "" then self.DeferredTakeover = true end
+		if self.DeferredNodeResult ~= nil then return end
 		if self.JobId == "" or c.GetRequestPhase() ~= "IDLE" then return end
 		local bridge = c.GetBridge()
 		if bridge == nil then return end
@@ -157,6 +171,7 @@ script LiveAutoExplorationUILogic extends Logic
 		local c = self:GetContext(sessionKey)
 		if c == nil or self.JobId == "" then return false end
 		local now = _UtilLogic.ElapsedSeconds
+		if self:PollNodePresentation(sessionKey) then return true end
 		if c.GetRequestPhase() ~= "IDLE" and c.GetRequestDeadline() > 0 and now >= c.GetRequestDeadline() then
 			c.SetRequestPhase("IDLE")
 			c.SetPendingRequestId("")
@@ -218,8 +233,24 @@ script LiveAutoExplorationUILogic extends Logic
 		-- Applies an accepted live-auto result; split from HandleResult to keep each within budget.
 		local c = self:GetContext(sessionKey)
 		if c == nil then return false end
+		local previous = c.GetPlayerParty()
+		local fromNode = previous ~= nil and (previous.nodeId or "") or ""
 		c.SetRun(result.run)
 		c.SetManual(result.run.manual)
+		local current = c.GetPlayerParty()
+		local toNode = current ~= nil and (current.nodeId or "") or ""
+		if result.liveAuto == true and fromNode ~= "" and toNode ~= "" and fromNode ~= toNode then
+			self:CloseNodePresentation(sessionKey)
+			c.Render()
+			c.AnimatePartyMarker(fromNode, toNode)
+			self.DeferredNodeResult = result
+			self.DeferredNodeCommand = command
+			self.PresentationPhase = "MOVE"
+			self.PresentationUntil = _UtilLogic.ElapsedSeconds
+				+ _ManualExplorationPresentationCatalogLogic:GetSharedWalkReturnSeconds() + 0.1
+			return true
+		end
+		if result.liveAuto == true and self:StartNodePresentation(sessionKey, command, result) then return true end
 		self.StepPaused = false
 		self.RecoveryAt = 0
 		if command ~= "COMMAND:AUTO_LOAD" then self.RecoveryAttempts = 0 end
@@ -227,6 +258,7 @@ script LiveAutoExplorationUILogic extends Logic
 		self.TakeoverRequested = result.takeoverRequested == true
 		if self.TakeoverRequested then self.DeferredTakeover = false end
 		if result.autoSettled == true and (result.settlementPayloadJson or "") ~= "" then
+			self:CloseNodePresentation(sessionKey)
 			self.JobId = ""
 			self:RenderControls()
 			c.SetSessionActive(false)
@@ -235,6 +267,7 @@ script LiveAutoExplorationUILogic extends Logic
 			return true
 		end
 		if result.liveAuto ~= true then
+			self:CloseNodePresentation(sessionKey)
 			self.JobId = ""
 			self:RenderControls()
 			c.Render()
@@ -245,6 +278,7 @@ script LiveAutoExplorationUILogic extends Logic
 		end
 		self:RenderControls()
 		if result.autoFinished == true then
+			self:CloseNodePresentation(sessionKey)
 			local bridge = c.GetBridge()
 			c.SetRequestPhase("COMMAND:AUTO_CLAIM")
 			c.SetPendingRequestId("live-auto-claim-" .. _UtilLogic:NewGuid())
@@ -253,6 +287,7 @@ script LiveAutoExplorationUILogic extends Logic
 			return true
 		end
 		if result.replay ~= nil then
+			self:CloseNodePresentation(sessionKey)
 			if self.DeferredAcknowledgement ~= "" then
 				self:Send(sessionKey, "AUTO_ACK_REPLAY", self.DeferredAcknowledgement)
 			elseif self.PlayingBattleId ~= result.run.pendingBattleId then
@@ -268,6 +303,122 @@ script LiveAutoExplorationUILogic extends Logic
 		c.Render()
 		self:RenderControls()
 		c.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.auto.live_running")
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CloseNodePresentation(string sessionKey)
+		-- Closes the previous node's foreground immediately before movement or screen handoff.
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
+		if isvalid(c.EventRoot) then c.EventRoot.Enable = false end
+		if isvalid(c.ActivityRoot) then c.ActivityRoot.Enable = false end
+		local mapWindow = c.GetMapWindow()
+		if isvalid(mapWindow) then mapWindow.Enable = true end
+		c.HideAltarPresentation()
+		c.SetIsShowingEventResult(false)
+		c.SetPendingEventRewardSummary(nil)
+		c.SetActiveActivity(nil)
+		c.SetActivityActorsEnabled(false, "AUTO_NODE_CLOSE")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void LockNodeControls(string sessionKey)
+		-- Automatic choices are display-only, including the result confirmation button.
+		local c = self:GetContext(sessionKey)
+		if c == nil then return end
+		c.SetRunInteractionEnabled(false)
+		if isvalid(c.EventContinueButton) then c.EventContinueButton.Enable = false end
+		if isvalid(c.EventPassButton) then c.EventPassButton.Enable = false end
+		c.SetAltarInteractionEnabled(false)
+	end
+
+	@ExecSpace("ClientOnly")
+	method table GatheringView(table c)
+		-- Reuses the manual gathering scene without opening its interactive minigame.
+		return { mapWindow = c.GetMapWindow(), activityRoot = c.ActivityRoot,
+			eventRoot = c.EventRoot, miniGamePopup = c.MiniGamePopup, trapNotice = c.TrapNotice,
+			titleText = c.ActivityTitle, logText = c.ActivityLog, ore1 = c.Ore1, ore2 = c.Ore2,
+			ore3 = c.Ore3, sealedChest = c.SealedChest, guardian = c.GatherGuardian,
+			scout = c.GatherScout, mage = c.GatherMage }
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean StartNodePresentation(string sessionKey, string command, table result)
+		-- Holds the authoritative automatic outcome while the shared prompt and result are watched.
+		local entry = result.nodePresentation
+		if entry == nil or (entry.sequence or 0) <= self.PresentedNodeSequence or entry.activity == nil then return false end
+		local c = self:GetContext(sessionKey)
+		local activity = entry.activity
+		if c == nil or (activity.kind ~= "EVENT" and activity.kind ~= "FARMING"
+			and activity.kind ~= "TREASURE_CHEST") then return false end
+		self:CloseNodePresentation(sessionKey)
+		self.PresentedNodeSequence = entry.sequence
+		self.DeferredNodeResult = result
+		self.DeferredNodeCommand = command
+		self.PresentationPhase = activity.kind == "EVENT" and "EVENT" or "GATHER"
+		self.PresentationStartedAt = _UtilLogic.ElapsedSeconds
+		self.PresentationUntil = self.PresentationStartedAt + 5
+		self.NodeResultShown = false
+		self.PresentationPausedAt = 0
+		c.ScreenRoot.Enable = true
+		c.Render()
+		if activity.kind == "EVENT" then
+			c.StartEventPresentation(activity)
+		else
+			c.ClearPresentationTimers()
+			c.SetActiveActivity(activity)
+			c.SetActivityActorsEnabled(true, "AUTO_GATHER")
+			c.ApplyPartyActivityAppearances(sessionKey, "AUTO_GATHER")
+			_ManualExplorationActivityPresenterLogic:ApplyGatheringSceneStart(activity, self:GatheringView(c))
+		end
+		self:LockNodeControls(sessionKey)
+		log("DE-AUTO NODE_PRESENTATION_START kind=" .. activity.kind .. " sequence=" .. tostring(entry.sequence))
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean PollNodePresentation(string sessionKey)
+		-- Pauses only presentation; no new simulation request is issued until the watched scene finishes.
+		if self.DeferredNodeResult == nil then return false end
+		local c = self:GetContext(sessionKey)
+		local now = _UtilLogic.ElapsedSeconds
+		if c == nil or not c.ScreenRoot.Enable or _UIScreenStateLogic.CurrentScreen ~= "MANUAL_DUNGEON" then
+			if self.PresentationPausedAt == 0 then self.PresentationPausedAt = now end
+			return true
+		end
+		if self.PresentationPausedAt > 0 then
+			local paused = now - self.PresentationPausedAt
+			self.PresentationStartedAt += paused
+			self.PresentationUntil += paused
+			self.PresentationPausedAt = 0
+		end
+		local result = self.DeferredNodeResult
+		local elapsed = now - self.PresentationStartedAt
+		if self.PresentationPhase == "EVENT" and elapsed >= 2 and not self.NodeResultShown then
+			self.NodeResultShown = true
+			if result.nodePresentation.eventResult ~= nil then
+				c.ShowEventResultPresentation(result.nodePresentation.eventResult, nil)
+			end
+			self:LockNodeControls(sessionKey)
+			log("DE-AUTO NODE_AUTO_CHOICE sequence=" .. tostring(self.PresentedNodeSequence))
+		elseif self.PresentationPhase == "GATHER" then
+			local activity = result.nodePresentation.activity
+			local frame = _ManualExplorationActivityPresenterLogic:BuildGatheringFrame(activity, elapsed, self.NodeResultShown)
+			if frame.showTrap then self.NodeResultShown = true end
+			_ManualExplorationActivityPresenterLogic:ApplyGatheringFrame(activity, frame, self:GatheringView(c))
+			if frame.complete then
+				c.TrapNotice.Enable = false
+				c.ActivityLog.Text = "ui.auto.node.resolved"
+			end
+		end
+		if now < self.PresentationUntil then return true end
+		local command = self.DeferredNodeCommand
+		self.DeferredNodeResult = nil
+		self.PresentationPhase = ""
+		self.NextStepAt = now
+		-- Keep the result visible during same-node/NPC steps; movement closes it in ApplyLiveResult.
+		self:ApplyLiveResult(sessionKey, command, result)
 		return true
 	end
 

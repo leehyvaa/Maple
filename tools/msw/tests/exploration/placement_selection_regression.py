@@ -25,7 +25,11 @@ class PlacementSelectionRegression(unittest.TestCase):
             function d:HideMarkers() end
             function d:QueueSettle() end
             function d:FinishSettle() end
-            function d:GetFacade() return f end
+            function d:GetFacade() return {
+                GetSelectedPlacementUnit=function() return f.SelectedPlacementUnit end,
+                SetSelectedPlacementUnit=function(value) f.SelectedPlacementUnit=value end,
+                SelectPlacementUnit=function(index) f:SelectPlacementUnit(index) end
+            } end
             function d:GetContext() return {RefreshPlacementHighlights=function() end} end
         ''')
 

@@ -1,0 +1,36 @@
+@Logic
+script EquipmentOptimizationPolicyLogic extends Logic
+
+	method boolean CanEquip(table item, string characterId)
+		-- Permanent optimization ownership is independent of the current equip binding.
+		return item ~= nil and ((item.optimizedCharacterId or "") == ""
+			or item.optimizedCharacterId == characterId)
+	end
+
+
+	method void ApplyConfiguredProjectionBonus(table item, table entry, integer basisPoints, integer optimizationBonusBp, integer maxHpBonusBp)
+		-- Pure shared projection on caller-owned data; repeated fresh reads never compound.
+		if (item.optimizedCharacterId or "") == "" then return end
+		local bonuses = item.bonuses
+		local rate = optimizationBonusBp / basisPoints
+		if entry.slot == "WEAPON" then
+			local key = entry.damage_type == "magic" and "magic" or "attack"
+			bonuses[key] = (bonuses[key] or 0) + (entry.attack or 0) * rate
+		elseif entry.slot == "ARMOR" then
+			local basis = basisPoints
+			bonuses.physicalReductionBp = (bonuses.physicalReductionBp or 0) + math.floor((entry.physical_reduction or 0) * basis * rate + 0.5)
+			bonuses.magicReductionBp = (bonuses.magicReductionBp or 0) + math.floor((entry.magic_reduction or 0) * basis * rate + 0.5)
+		elseif entry.slot == "ACCESSORY" then
+			-- Accessories preserve every original option and add maximum health instead.
+			bonuses.optimizationMaxHpBp = maxHpBonusBp
+		end
+	end
+
+
+	method integer ApplyMaxHp(number maxHp, table equipment)
+		-- Apply the accessory rate once to the completed maximum-health calculation.
+		return math.max(1, math.floor(maxHp * (10000 + (equipment.optimizationMaxHpBp or 0)) / 10000))
+	end
+
+
+end

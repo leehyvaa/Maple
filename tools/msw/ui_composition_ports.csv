@@ -4,7 +4,7 @@ GameRequestBridgeComponent,Result,GameRequestBridgeSupportLogic|GameRequestBridg
 GameRequestBridgeComponent,MailChanged,GameRequestBridgeSupportLogic,GENERAL_MAIL change publish for the NotifyGeneralMailChanged client RPC
 UIScreenDismissLogic,back.*,WarehouseItemDialogLogic,Nested warehouse item dialog consumes Back on any screen first
 UIScreenDismissLogic,back.MEMBER_DETAIL,MaintenanceDetailLayoutLogic,Member detail Back returns to the gallery
-UIScreenDismissLogic,back.APPEARANCE,MaintenanceDetailLayoutLogic,Appearance Back returns to member detail
+UIScreenDismissLogic,back.APPEARANCE,MaintenanceAppearanceLayoutLogic|MaintenanceDetailLayoutLogic,Appearance Back closes preset confirmation before returning to member detail
 UIScreenDismissLogic,back.MANAGEMENT,WarehousePresentationLogic,Open warehouse picker closes first
 UIScreenDismissLogic,back.LIFECYCLE,FacilityClinicUILogic,Open clinic dialog closes first
 UIScreenDismissLogic,back.SCOUT,FacilityClinicUILogic,Open clinic dialog closes first
@@ -26,7 +26,6 @@ UIScreenHistoryStateLogic,DUNGEON_EXPEDITION,ExpeditionDispatchUILogic,L-history
 UIScreenHistoryStateLogic,MANAGEMENT,ExpeditionMaintenanceUILogic|MaintenanceDetailLayoutLogic|MaintenanceInstructorLayoutLogic|WarehousePresentationLogic,L-history adapter (UIScreenHistoryExpeditionAdaptersLogic)
 UIScreenHistoryStateLogic,MEMBER_DETAIL,ExpeditionMaintenanceUILogic|MaintenanceDetailLayoutLogic,L-history adapter (UIScreenHistoryExpeditionAdaptersLogic)
 UIScreenHistoryStateLogic,APPEARANCE,CharacterDetailUILogic|MaintenanceAppearanceLayoutLogic|CharacterAppearanceSelectionSupportLogic,L-history adapter (UIScreenHistoryExpeditionAdaptersLogic)
-UIScreenHistoryStateLogic,SQUAD,ExpeditionPresentationUILogic|ExpeditionFormationPresenterLogic,L-history adapter (UIScreenHistoryExpeditionAdaptersLogic)
 UIScreenHistoryStateLogic,PRODUCT_HOME,HeadquartersUILogic|RunHistoryPresenterLogic,L-history adapter (UIScreenHistoryHubAdaptersLogic)
 UIScreenHistoryStateLogic,SHOP,ShopUILogic,L-history adapter (UIScreenHistoryHubAdaptersLogic)
 UIScreenHistoryStateLogic,TRANSFER_MARKET,TransferMarketUILogic,L-history adapter (UIScreenHistoryHubAdaptersLogic)
@@ -52,8 +51,8 @@ PersistenceHooksLogic,DomainDirty,PlayerSaveCoordinatorComponent,Aggregate Store
 PersistenceHooksLogic,FirstLoginPayloads,AccountInitializationLogic,DB manager bootstrap requests first-login defaults; wired by PersistenceCompositionLogic
 PersistenceHooksLogic,ExpansionPayloads,AccountInitializationLogic,DB manager bootstrap requests defaults for absent domains; wired by PersistenceCompositionLogic
 PersistenceHooksLogic,MigrateDomainPayloads,AccountMigrationLogic,DB manager bootstrap requests login-time migration; wired by PersistenceCompositionLogic
-PersistenceHooksLogic,ClaimFencedManual,ExplorationSettlementApplicationLogic,Save coordinator leave flow settles a fenced manual run; wired by PersistenceCompositionLogic
-PersistenceHooksLogic,ClaimFencedAuto,ExplorationSettlementApplicationLogic,Save coordinator leave flow settles a fenced auto run; wired by PersistenceCompositionLogic
+PersistenceHooksLogic,ClaimFencedManual,ExplorationSettlementServiceLogic,Save coordinator leave flow settles a fenced manual run; wired by PersistenceCompositionLogic
+PersistenceHooksLogic,ClaimFencedAuto,ExplorationSettlementServiceLogic,Save coordinator leave flow settles a fenced auto run; wired by PersistenceCompositionLogic
 PersistenceHooksLogic,AccountChanged,OperatorPlayerDirectoryLogic,Committed atomic write refreshes the operator player summary; wired by PersistenceCompositionLogic
 PersistenceHooksLogic,SaveCoordinatorState,PlayerSaveCoordinatorComponent,DB manager / unit of work / replay persistence reach the save coordinator (SaveCoordinatorState); wired by PersistenceCompositionLogic
 PersistenceHooksLogic,SetAccountLayout,PlayerSaveCoordinatorComponent,DB manager / unit of work / replay persistence reach the save coordinator (SetAccountLayout); wired by PersistenceCompositionLogic
@@ -67,3 +66,13 @@ PersistenceHooksLogic,MarkDomainsDirty,PlayerSaveCoordinatorComponent,DB manager
 PersistenceHooksLogic,IsAnyDomainDirty,PlayerSaveCoordinatorComponent,DB manager / unit of work / replay persistence reach the save coordinator (IsAnyDomainDirty); wired by PersistenceCompositionLogic
 PersistenceHooksLogic,SavePaidCrystal,PlayerSaveCoordinatorComponent,DB manager / unit of work / replay persistence reach the save coordinator (SavePaidCrystal); wired by PersistenceCompositionLogic
 PersistenceHooksLogic,SaveOperatorReceipt,PlayerSaveCoordinatorComponent,DB manager / unit of work / replay persistence reach the save coordinator (SaveOperatorReceipt); wired by PersistenceCompositionLogic
+SharedBossClockSupportLogic,ExternalBossStep,ManualExplorationHiddenBossDomainLogic|ManualExplorationDimensionalBossDomainLogic,Exploration root installs hidden and dimensional boss clock drivers
+SkillMasteryUILogic,MutationRequest,ExpeditionMaintenanceUILogic,UI root installs the maintenance visit mutation correlation callback
+CombatSkillPrimitiveLogic,DamageDispatch,HeadlessCombatHitPipelineLogic,Combat root installs direct and derived hit dispatch
+CombatSkillPrimitiveLogic,OperationDispatch,MonsterSkillV2EffectLogic,Combat root installs recursive child operation dispatch
+HeadlessCombatDamageResolutionLogic,DamageHooks,MonsterSkillV2PassiveLogic,Combat root installs ordered defensive passive callbacks
+PlacementCombatGridLogic,MoveEffect,MonsterSkillV2EffectLogic,Combat root installs committed voluntary movement effects
+LiveOpsJournalStorageLogic,AccountExportRead,AccountExportReadLogic,Persistence root installs allowlisted account snapshot reader
+PlayerBootstrapLogic,BridgeFoundation,PlayerRequestBridgeBootstrapSupportLogic,Server application root installs bridge-specific foundation and leave release
+OperatorCommandLogic,OperatorDirectory,OperatorDataExplorerLogic,Server application root installs authenticated directory command adapter
+OperatorCommandLogic,OperatorBulkMail,OperatorBulkMailLogic,Server application root installs authenticated bulk-mail command adapter

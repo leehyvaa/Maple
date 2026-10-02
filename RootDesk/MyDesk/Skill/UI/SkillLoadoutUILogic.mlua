@@ -10,6 +10,9 @@ script SkillLoadoutUILogic extends Logic
 	property string CharacterId = ""
 	property string ParentScreen = ""
 	property string PendingId = ""
+	property string PendingOperation = ""
+	property number PendingRemaining = 0
+	property boolean PendingRetryReady = false
 	property string SelectedSkillId = ""
 	property integer UnitIndex = 0
 	property integer SelectedSlot = 6
@@ -27,8 +30,8 @@ script SkillLoadoutUILogic extends Logic
 	method void Bind(Entity entity, any callback)
 		-- Keeps subscriptions paired with teardown.
 		if not isvalid(entity) then return end
+		-- Press pop and click cue come from UIButtonFeedbackLogic.
 		table.insert(self.Handlers, { entity = entity, eventHandler = entity:ConnectEvent(ButtonClickEvent, function()
-			_AudioCueLogic:Play("UI_CLICK_PRIMARY")
 			callback()
 		end) })
 	end
@@ -90,22 +93,34 @@ script SkillLoadoutUILogic extends Logic
 		local bridge = player:GetComponent("script.GameRequestBridgeComponent")
 		if not isvalid(bridge) then return end
 		self.PendingId = "skill-loadout-load-" .. _UtilLogic:NewGuid()
+		self.PendingOperation = "Load"
+		self.PendingRemaining = _UIScreenRequestSessionLogic:GetOperationsPolicy().UI_REQUEST_TIMEOUT_SECONDS
+		self.PendingRetryReady = false
+		self:Render()
 			self:Status(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.loading_skills"))
 		bridge:RequestLoadCached(self.PendingId, true)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void AcceptSnapshot(string payloadJson)
+	method boolean AcceptSnapshot(string payloadJson)
 		-- Uses the actual run member order rather than hard-coded starter character IDs.
 		local decoded = _UIPresentationEventBusLogic:DecodeObject(payloadJson, "SKILL_LOADOUT")
-		if decoded == nil then return end
+		if decoded == nil then
+			self:ClearDisplayedCharacter()
+			self:Status(_PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.failed"), { "SNAPSHOT_INVALID" }))
+			return false
+		end
 		local run = decoded.activeRun ~= nil and decoded.activeRun.run or nil
 		local characterId = self.CharacterId
 		if self.ParentScreen == "NODE" then
 			characterId = run ~= nil and run.memberIds ~= nil and run.memberIds[self.UnitIndex] or ""
 		end
 		local character = _ExpeditionMaintenanceRosterPolicyLogic:FindCharacter(decoded, characterId)
-			if character == nil then self:Status(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.character_missing")); return end
+		if character == nil then
+			self:ClearDisplayedCharacter()
+			self:Status(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.character_missing"))
+			return false
+		end
 		self.Snapshot = decoded
 		self.CharacterId = characterId
 		self.Character = character
@@ -118,19 +133,29 @@ script SkillLoadoutUILogic extends Logic
 				and "ui.skillchoice.loadout.locked_during_run" or "ui.skillchoice.loadout.guide"))
 		log("DE-UI SKILL_LOADOUT_OPEN character=" .. self.CharacterId .. " slots=" .. tostring(#self.Entries)
 			.. " stones=" .. tostring(#self.Candidates) .. " parent=" .. self.ParentScreen)
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearDisplayedCharacter()
+		-- A disappeared member or unusable snapshot must not leave a stale editable loadout behind.
+		self.Snapshot, self.Character = nil, nil
+		self.Entries, self.Candidates = {}, {}
+		self.SelectedSkillId, self.Confirming, self.Page = "", false, 1
+		self:Render()
 	end
 
 	@ExecSpace("ClientOnly")
 	method void BuildCandidates()
-		-- Unique skills come from the unlocked lineage; general skills keep the existing stone inventory.
+		-- General unique skills come from acquisition history; monster skills use the existing stone inventory.
 		self.Candidates = {}
 		if self.Character == nil then return end
-		if self.SelectedSlot == 6 then
+		if self.SelectedSlot == 6 or self.SelectedSlot == 5 then
 			for _, rule in ipairs(_UniqueSkillEvolutionCatalogLogic:GetUnlockedSkills(self.Character)) do
 				rule.skillId = rule.stageSkillId
-				table.insert(self.Candidates, { rule = rule, count = 1 })
+				table.insert(self.Candidates, { rule = rule, count = 1, isOwnedUnique = true })
 			end
-			return
+			if self.SelectedSlot == 6 then return end
 		end
 		local stackables = (self.Snapshot.inventory or {}).stackables or {}
 		for _, rule in ipairs((self.Snapshot.skillRules or {}).skillStoneOptions or {}) do
@@ -160,7 +185,7 @@ script SkillLoadoutUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SelectSlot(integer index)
-		-- Switching the slot switches between lineage skills and owned monster skill stones.
+		-- Switching the slot switches between acquired general unique skills and owned monster skill stones.
 		if self.PendingId ~= "" then return end
 		self.SelectedSlot, self.SelectedSkillId, self.Confirming = index, "", false
 		self.Page = 1
@@ -196,10 +221,16 @@ script SkillLoadoutUILogic extends Logic
 	method boolean CanChange()
 		-- Mirrors the existing run lock; server validation remains authoritative.
 		local entry = self.Entries[self.SelectedSlot]
+		local ownedUnique = _UniqueSkillEvolutionCatalogLogic:Get(self.SelectedSkillId, 1)
+		if self.SelectedSlot == 5 and ownedUnique ~= nil then
+			return entry ~= nil and not entry.locked and self:IsHeadquartersSkillEditParent()
+				and _UniqueSkillEvolutionCatalogLogic:ValidateFifthSlotSelection(self.Character,
+					self.SelectedSkillId, self:HasActiveJob()) == "OK"
+		end
 		return self.Character ~= nil and self.Character.retired ~= true
 			and (self.Character.runLockId or "") == "" and entry ~= nil
 			and entry.locked ~= true and (not entry.isUnique or (self:IsHeadquartersSkillEditParent()
-				and _UniqueSkillEvolutionCatalogLogic:ValidateSelection(self.Character,
+				and _UniqueSkillEvolutionCatalogLogic:ValidateDedicatedSelection(self.Character,
 					self.SelectedSkillId, self:HasActiveJob()) == "OK"))
 	end
 
@@ -208,13 +239,11 @@ script SkillLoadoutUILogic extends Logic
 		-- Six persistent rows show the complete skill set, including empty and locked slots.
 			local name = self.Character ~= nil and (self.Character.displayName or self.CharacterId)
 				or _PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.character_fallback")
-			self:Find("Title").TextGUIRendererComponent.Text = string.format(
-				_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.title"), name)
+			self:Find("Title").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.title"), { name })
 		for index = 1, 6 do
 			local entry = self.Entries[index]
 			local row = self:Find("Slot" .. tostring(index))
-				local prefix = index == 6 and string.format(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.unique_slot"),
-					tostring(entry ~= nil and entry.level or 1)) or string.format(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.general_slot"), tostring(index))
+				local prefix = index == 6 and _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.unique_slot"), { tostring(entry ~= nil and entry.level or 1) }) or _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.general_slot"), { tostring(index) })
 				row.TextGUIRendererComponent.Text = prefix .. "\n" .. (entry ~= nil
 					and (entry.locked and _PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.locked") or entry.name)
 					or _PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.loading"))
@@ -234,49 +263,91 @@ script SkillLoadoutUILogic extends Logic
 					.. _PresentationAssetCatalogLogic:GetSkillDisplayName(self.SelectedSkillId)
 				.. "\n" .. _SkillDescriptionPresenterLogic:BuildDescription(rule, 0)
 		end
-		if self.SelectedSlot == 6 and self.SelectedSkillId ~= "" then
+		if self.SelectedSkillId ~= "" and _UniqueSkillEvolutionCatalogLogic:Get(self.SelectedSkillId, 1) ~= nil then
 			detail = _UniqueSkillEvolutionCatalogLogic:Describe(self.SelectedSkillId, 1)
 		end
 		if self.SelectedSlot == 6 and (not self:IsHeadquartersSkillEditParent() or self:HasActiveJob()) then
 				detail ..= "\n" .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.hq_only")
 		end
+		if self.Confirming and self.SelectedSlot ~= 6 then detail = self:MasteryRefundConfirmation() end
 		self:Find("Detail").TextGUIRendererComponent.Text = detail
 		for index = 1, 4 do
 			local candidate = self.Candidates[(self.Page - 1) * 4 + index]
 			local button = self:Find("Stone" .. tostring(index))
+			local icon = button:GetChildByName("Icon", false)
+			_SkillStoneIconPresentationLogic:Clear(icon)
+			if isvalid(icon) then
+				icon.Enable = candidate ~= nil and candidate.isOwnedUnique ~= true
+				if icon.Enable then
+					_SkillStoneIconPresentationLogic:Apply(icon, candidate.rule.itemId or ("skill_stone." .. candidate.rule.skillId))
+				end
+			end
 			button.Enable = candidate ~= nil
 			if candidate ~= nil then
 					button.TextGUIRendererComponent.Text = _PresentationAssetCatalogLogic:GetSkillDisplayName(candidate.rule.skillId)
-						.. (self.SelectedSlot == 6 and (" · " .. string.format(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.grade"), tostring(candidate.rule.stage))
+						.. (candidate.isOwnedUnique and (" · " .. _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.grade"), { tostring(candidate.rule.stage) })
 						.. (candidate.rule.skillId == self.Character.equippedUniqueSkillId and " " .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.equipped") or ""))
 						or "  ×" .. tostring(candidate.count))
 				button.SpriteGUIRendererComponent.Color = candidate.rule.skillId == self.SelectedSkillId
 					and Color(0.20, 0.42, 0.37, 1) or Color(0.12, 0.18, 0.23, 1)
 			end
 		end
-			self:Find("StoneHeading").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(self.SelectedSlot == 6
+			self:Find("StoneHeading").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(self.SelectedSlot == 5
+				and "ui.skillchoice.loadout.heading_fifth" or self.SelectedSlot == 6
 				and "ui.skillchoice.loadout.heading_unique" or #self.Candidates == 0
 				and "ui.skillchoice.loadout.heading_empty" or "ui.skillchoice.loadout.heading_stones")
 		self:Find("Page").TextGUIRendererComponent.Text = tostring(self.Page) .. " / " .. tostring(math.max(1, math.ceil(#self.Candidates / 4)))
 		local apply = self:Find("Apply")
-		apply.ButtonComponent.Enable = self:CanChange() and self.SelectedSkillId ~= "" and self.PendingId == ""
-			apply.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(self.Confirming
-				and (self.SelectedSlot == 6 and "ui.skillchoice.loadout.confirm_unique" or "ui.skillchoice.loadout.confirm_stone")
+		apply.ButtonComponent.Enable = self.PendingRetryReady or (self:CanChange() and self.SelectedSkillId ~= "" and self.PendingId == "")
+			apply.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(self.PendingRetryReady
+				and "ui.skillchoice.retry_request" or self.Confirming
+				and ((self.SelectedSlot == 6 or _UniqueSkillEvolutionCatalogLogic:Get(self.SelectedSkillId, 1) ~= nil)
+					and "ui.skillchoice.loadout.confirm_unique" or "ui.skillchoice.loadout.confirm_stone")
 				or "ui.skillchoice.loadout.review")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string MasteryRefundConfirmation()
+		-- Same owned skill preserves mastery; duplicate books convert by grade without replacing a slot.
+		if self.SelectedSlot == 6 then return "" end
+		local entry = self.Entries[self.SelectedSlot] or {}
+		local ownedUnique = _UniqueSkillEvolutionCatalogLogic:Get(self.SelectedSkillId, 1) ~= nil
+		if ownedUnique and _SkillRulePresentationLogic:SameProjectedSkillAtLevels(self.Snapshot.skillRules,
+			entry.skillId, entry.level or 1, self.SelectedSkillId, 1) then
+			return _PresentationCopyCatalogLogic:Text("ui.skillmastery.same_skill")
+		end
+		if not ownedUnique then
+			for _, id in pairs(self.Character ~= nil and self.Character.skillSlots or {}) do
+				if _SkillRulePresentationLogic:SameProjectedSkill(self.Snapshot.skillRules, id, self.SelectedSkillId) then
+					return _PresentationCopyCatalogLogic:Text("ui.skillmastery.duplicate_book")
+				end
+			end
+		end
+		local rules = self.Snapshot ~= nil and self.Snapshot.skillRules or {}
+		local stones = (entry.skillId or "") ~= "" and _SkillRulePresentationLogic:PreviewMasteryRefundStones(
+			rules, entry.masteryLevel or 1, entry.masteryExp or 0) or 0
+		return _SkillRulePresentationLogic:MasteryRefundAmountText(stones, true)
+			.. "\n" .. _SkillRulePresentationLogic:MasteryRefundPolicyText(rules)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Apply()
 		-- Confirm the selected unique stage or stone, then send its versioned server request.
+		if self.IsOpen and self.PendingId ~= "" then self:RetryPendingRequest() return end
 		if not self.IsOpen or self.PendingId ~= "" or not self:CanChange() or self.SelectedSkillId == "" then return end
 		if not self.Confirming then
 			self.Confirming = true
+			local confirmation = self:MasteryRefundConfirmation()
+			local amountLine = string.match(confirmation, "^[^\n]*") or ""
 				self:Status((self.SelectedSlot == 6 and _PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.unique_slot_short")
-					or string.format(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.slot_short"), tostring(self.SelectedSlot)))
+					or _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.slot_short"), { tostring(self.SelectedSlot) }))
 					.. ": " .. self.Entries[self.SelectedSlot].name .. " → "
 					.. _PresentationAssetCatalogLogic:GetSkillDisplayName(self.SelectedSkillId)
-					.. "\n" .. _PresentationCopyCatalogLogic:Text(self.SelectedSlot == 6
-						and "ui.skillchoice.loadout.confirm_unique_body" or "ui.skillchoice.loadout.confirm_stone_body"))
+					.. "\n" .. _PresentationCopyCatalogLogic:Text(self.SelectedSlot == 5
+						and (_UniqueSkillEvolutionCatalogLogic:Get(self.SelectedSkillId, 1) ~= nil
+							and "ui.skillchoice.loadout.confirm_fifth_unique_body" or "ui.skillchoice.loadout.confirm_fifth_stone_body")
+						or self.SelectedSlot == 6 and "ui.skillchoice.loadout.confirm_unique_body" or "ui.skillchoice.loadout.confirm_stone_body")
+					.. (amountLine ~= "" and (" · " .. amountLine) or ""))
 			self:Render()
 			return
 		end
@@ -284,15 +355,50 @@ script SkillLoadoutUILogic extends Logic
 		local bridge = _UserService.LocalPlayer:GetComponent("script.GameRequestBridgeComponent")
 		if not isvalid(bridge) then return end
 		self.PendingId = "skill-loadout-change-" .. _UtilLogic:NewGuid()
+		self.PendingOperation = self.SelectedSlot == 6 and "EquipUniqueSkill"
+			or self.SelectedSlot == 5 and _UniqueSkillEvolutionCatalogLogic:Get(self.SelectedSkillId, 1) ~= nil
+			and "EquipFifthSlotUniqueSkill" or "UseSkillStone"
+		self._T.pendingSkillRequest = { characterId = self.CharacterId, skillId = self.SelectedSkillId,
+			slot = "slot" .. tostring(self.SelectedSlot), inventoryVersion = self.Snapshot.inventory.dataVersion,
+			characterVersion = self.Snapshot.characterDataVersion }
+		_ExpeditionMaintenanceUILogic:TrackChildSkillMutation(self.PendingOperation, self.PendingId, self.CharacterId, self.ParentScreen)
 			self:Status(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.saving"))
+		self:DispatchPendingRequest()
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean DispatchPendingRequest()
+		-- Reuses captured targets and versions; a recheck cannot become a second purchase or replacement.
+		if not self.IsOpen or self.PendingId == "" or _UIScreenStateLogic.CurrentScreen ~= self.ParentScreen then return false end
+		local player = _UserService.LocalPlayer
+		---@type GameRequestBridgeComponent
+		local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+		if not isvalid(bridge) then return false end
+		self.PendingRemaining = _UIScreenRequestSessionLogic:GetOperationsPolicy().UI_REQUEST_TIMEOUT_SECONDS
+		self.PendingRetryReady = false
 		self:Render()
-		if self.SelectedSlot == 6 then
-			_GameRequestBridgeCharacterLogic:RequestEquipUniqueSkill(bridge, self.CharacterId, self.SelectedSkillId,
-				self.Snapshot.characterDataVersion, self.PendingId)
-			return
+		if self.PendingOperation == "Load" then
+			bridge:RequestLoadCached(self.PendingId, true)
+			return true
 		end
-		_GameRequestBridgeCharacterLogic:RequestUseSkillStone(bridge, self.CharacterId, self.SelectedSkillId,
-			"slot" .. tostring(self.SelectedSlot), self.Snapshot.inventory.dataVersion, self.PendingId)
+		local request = self._T.pendingSkillRequest
+		if request == nil then return false end
+		if self.PendingOperation == "EquipUniqueSkill" then
+			_GameRequestBridgeCharacterLogic:RequestEquipUniqueSkill(bridge, request.characterId, request.skillId, request.characterVersion, self.PendingId)
+		elseif self.PendingOperation == "EquipFifthSlotUniqueSkill" then
+			_GameRequestBridgeCharacterLogic:RequestEquipFifthSlotUniqueSkill(bridge, request.characterId, request.skillId, request.characterVersion, self.PendingId)
+		elseif self.PendingOperation == "UseSkillStone" then
+			_GameRequestBridgeCharacterLogic:RequestUseSkillStone(bridge, request.characterId, request.skillId, request.slot,
+				request.inventoryVersion, request.characterVersion, self.PendingId)
+		else return false end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean RetryPendingRequest()
+		-- Only an explicit press after the response deadline rechecks the original request ID.
+		if not self.PendingRetryReady then return false end
+		return self:DispatchPendingRequest()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -305,29 +411,41 @@ script SkillLoadoutUILogic extends Logic
 			return
 		end
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
-		if envelope == nil or self.PendingId == "" or envelope.clientActionId ~= self.PendingId then return end
+		if envelope == nil or self.PendingId == "" or envelope.clientActionId ~= self.PendingId
+			or event.Action ~= self.PendingOperation then return end
 		self.PendingId = ""
+		self.PendingOperation, self.PendingRemaining, self.PendingRetryReady = "", 0, false
+		self._T.pendingSkillRequest = nil
 		if envelope.ok then
-			self:AcceptSnapshot(envelope.payloadJson)
-			if event.Action == "UseSkillStone" or event.Action == "EquipUniqueSkill" then
-					self:Status(_PresentationCopyCatalogLogic:Text(envelope.code == "DUPLICATE_TO_FRAGMENT"
-						and "ui.skillchoice.loadout.duplicate_fragment" or "ui.skillchoice.loadout.saved"))
+			if not self:AcceptSnapshot(envelope.payloadJson) then return end
+			if event.Action == "UseSkillStone" or event.Action == "EquipUniqueSkill" or event.Action == "EquipFifthSlotUniqueSkill" then
+				local feedback = _PresentationCopyCatalogLogic:Text(envelope.code == "DUPLICATE_TO_FRAGMENT"
+					and "ui.skillchoice.loadout.duplicate_fragment" or "ui.skillchoice.loadout.saved")
+				local response = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, "SKILL_REFUND_RESULT")
+				local refund = response ~= nil and response.masteryRefund or nil
+				if refund ~= nil and refund.duplicate ~= true then
+					feedback = feedback .. "\n" .. (refund.preserved and _PresentationCopyCatalogLogic:Text("ui.skillmastery.same_skill")
+						or _SkillRulePresentationLogic:MasteryRefundAmountText(refund.stones or 0, false))
+				end
+				self:Status(feedback)
 				log("DE-UI SKILL_LOADOUT_SAVED character=" .. self.CharacterId)
 			end
 		else
 			self.Confirming = false
 			self:Render()
-				self:Status(string.format(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.failed"), tostring(envelope.code)))
+				self:Status(_PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.failed"), { tostring(envelope.code) }))
 			if envelope.code == "VERSION_CONFLICT" then self:Reload() end
 		end
 	end
 
 	@ExecSpace("ClientOnly")
-		method void Close()
-			-- Dismisses only this popup so the selected formation cell is preserved.
-			self.IsOpen, self.Confirming = false, false
-			_SkillLoadoutViewStateLogic:SetOpen(false)
-			self.PendingId = ""
+	method void Close()
+		-- Dismisses only this popup so the selected formation cell is preserved.
+		self.IsOpen, self.Confirming = false, false
+		_SkillLoadoutViewStateLogic:SetOpen(false)
+		self.PendingId = ""
+		self.PendingOperation, self.PendingRemaining, self.PendingRetryReady = "", 0, false
+		self._T.pendingSkillRequest = nil
 		if isvalid(self.Root) then self.Root.Enable = false end
 	end
 
@@ -354,7 +472,15 @@ script SkillLoadoutUILogic extends Logic
 		if _UIScreenStateLogic.CurrentScreen ~= self.ParentScreen
 			or (self.ParentScreen == "NODE" and not _PlacementCombatPresenterLogic.Preparing) then
 			self:Close()
+			return
 		end
+		if self.PendingId == "" or self.PendingRetryReady then return end
+		self.PendingRemaining -= math.max(0, delta)
+		if self.PendingRemaining > 0 then return end
+		self.PendingRetryReady = true
+		self:Render()
+		self:Status(_PresentationCopyCatalogLogic:Text("ui.skillchoice.request_timeout"))
+		log("DE-SKILL LOADOUT_RECHECK_READY operation=" .. self.PendingOperation .. " request=" .. self.PendingId)
 	end
 
 	@ExecSpace("ClientOnly")

@@ -12,7 +12,7 @@ script AsyncSnapshotLogic extends Logic
 		-- Projects one public-auto combatant. Championship freeze and Publish share this contract.
 		local fullHealthBp = _SnapshotMatchCatalogLogic:GetRuleInteger("BASIS_POINTS_DENOMINATOR")
 		local source = combatant or {}
-		return { schemaVersion = 2, slotId = "S" .. tostring(index),
+		local result = { schemaVersion = 2, slotId = "S" .. tostring(index),
 			templateId = source.templateId or "", level = source.level or 1,
 			promotion = source.promotion or source.promotionCount or 0,
 			power = source.power or 0,
@@ -20,6 +20,8 @@ script AsyncSnapshotLogic extends Logic
 			roleTag = source.roleTag or "", rangeTag = source.rangeTag or "",
 			generalSkillIds = self:CopyValue(source.generalSkillIds or {}),
 			inheritedUniqueSkillIds = self:CopyValue(source.inheritedUniqueSkillIds or {}),
+			ownedSlotUniqueSkillIds = source.ownedSlotUniqueSkillIds ~= nil and #source.ownedSlotUniqueSkillIds > 0
+				and self:CopyValue(source.ownedSlotUniqueSkillIds) or nil,
 			skillSlots = self:CopyValue(source.skillSlots or {}),
 			-- Carried so a frozen rival fights with the mastery its owner actually trained.
 			skillMastery = self:CopyValue(source.skillMastery or {}),
@@ -28,12 +30,23 @@ script AsyncSnapshotLogic extends Logic
 			injurySeverity = source.injurySeverity or "NONE",
 			injuryPowerBp = source.injuryPowerBp or fullHealthBp,
 			equipmentBonuses = self:CopyValue(source.equipmentBonuses or {}),
+			explorationModifiers = self:CopyValue(source.explorationModifiers or {}),
 			equipmentVersion = source.equipmentVersion or 0,
 			maxHp = source.maxHp or 0, attack = source.attack or 0, magic = source.magic or 0,
 			currentHpBp = source.currentHpBp or fullHealthBp,
 			appearanceCode = self:CopyValue(_AppearanceCodeLogic:EnsureCode(source)),
 			aiProfile = self:CopyValue(source.aiProfile or { roleTag = source.roleTag or "",
 				rangeTag = source.rangeTag or "" }) }
+		-- Finalized passive/personality effects are consumed as-is by combat; projecting only ids loses them.
+		-- Keep optional overrides absent when absent, so combat's equipment/default fallback still runs.
+		for _, key in ipairs({ "modifiers", "personalityTag", "personalityApplied", "personalityModifiers",
+			"appliedPassiveSkillIds", "uniqueSkillEffects", "physicalReductionBp", "magicReductionBp",
+			"dodgeBp", "statusReductionBp", "criticalBp", "criticalDamageBp", "accuracyBp",
+			"elementResistBp", "elementAttackFlat", "injuryResistBp", "defense", "resist",
+			"matchingPowerBreakdown" }) do
+			if source[key] ~= nil then result[key] = self:CopyValue(source[key]) end
+		end
+		return result
 	end
 
 	@ExecSpace("ServerOnly")
@@ -69,11 +82,9 @@ script AsyncSnapshotLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean IsUsable(table snapshot, integer nowUtcMs, integer minVersion)
-		-- Returns whether the current state satisfies the usable condition.
-		return snapshot ~= nil and (snapshot.version or 0) >= minVersion
-			and (snapshot.expiresAtUtcMs or 0) > nowUtcMs and (snapshot.privateUserId or "") == ""
+		-- Delegate the shared contract to its independent owner.
+		return _SnapshotMatchingPolicyLogic:IsUsable(snapshot, nowUtcMs, minVersion)
 	end
-
 	@ExecSpace("ServerOnly")
 	method table BuildMatch(table snapshots, table npcSnapshots, integer nowUtcMs)
 		-- Preserves the Phase 12 contract while the scaled helper serves smaller maps.
@@ -137,13 +148,18 @@ script AsyncSnapshotLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer ComputeCombatantMatchingPower(table combatant)
-		-- Mirrors ApplyCombatantPowerAndAppearance so a generated rival's power is expressed in the
-		-- SAME unit as a real player's matching power: stat points x STAT_POINT score, plus equipment
-		-- power score and unique-skill score. Never read the authored `power` column here - that is a
-		-- different unit and mixing the two is what produced the historical ~17x stat inflation.
+		-- Current snapshots carry finalized matching power, including slots and injury exactly once.
+		-- Its breakdown identifies that unit; legacy NPC catalog `power` uses a different unit.
 		if combatant == nil then
 			return 0
 		end
+		local breakdown = combatant.matchingPowerBreakdown
+		local finalizedPower = tonumber(combatant.power)
+		if type(breakdown) == "table" and breakdown.schemaVersion == 1 and finalizedPower ~= nil then
+			-- Mutation scaling changes this detached runtime power, not the frozen loadout breakdown.
+			return math.max(0, _FixedPointMathLogic:RoundHalfUp(finalizedPower))
+		end
+		-- Keep the old stat-derived conversion only for snapshots without current matching facts.
 		local statPointScore = _SkillGrowthRuleCatalogLogic:GetPowerScore("STAT_POINT", "ANY")
 		local stats = combatant.stats or {}
 		local statSum = 0
@@ -276,35 +292,9 @@ script AsyncSnapshotLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildPowerBandSlots(integer rivalCount)
-		-- Scales the canonical seven-slot 4 lower / 2 similar / 1 stronger mix to smaller maps.
-		local target = math.max(_SnapshotMatchCatalogLogic:GetRuleInteger("RIVAL_COUNT_MIN"),
-			math.min(_SnapshotMatchCatalogLogic:GetRuleInteger("RIVAL_COUNT_MAX"), rivalCount))
-		local pattern = _SnapshotMatchCatalogLogic:GetBandPattern()
-		local highCount = target >= _SnapshotMatchCatalogLogic:GetRuleInteger("HIGH_SLOT_MIN_RIVALS")
-			and _SnapshotMatchCatalogLogic:GetRuleInteger("HIGH_SLOT_COUNT") or 0
-		local similarCount = 0
-		if target >= _SnapshotMatchCatalogLogic:GetRuleInteger("SIMILAR_SLOT_MIN_RIVALS") then
-			similarCount = math.max(_SnapshotMatchCatalogLogic:GetRuleInteger("SIMILAR_SLOT_MIN_COUNT"),
-				math.floor((target * _SnapshotMatchCatalogLogic:GetRuleInteger("SIMILAR_SLOT_WEIGHT")
-					+ math.floor(#pattern / 2)) / #pattern))
-		end
-		local lowCount = target - similarCount - highCount
-		local remaining = { LOW = lowCount, SIMILAR = similarCount, HIGH = highCount }
-		local slots = {}
-		while #slots < target do
-			for _, band in ipairs(pattern) do
-				if remaining[band] > 0 then
-					table.insert(slots, band)
-					remaining[band] -= 1
-					if #slots >= target then
-						break
-					end
-				end
-			end
-		end
-		return { slots = slots, counts = { LOW = lowCount, SIMILAR = similarCount, HIGH = highCount } }
+		-- Delegate the shared contract to its independent owner.
+		return _SnapshotMatchingPolicyLogic:BuildPowerBandSlots(rivalCount)
 	end
-
 	@ExecSpace("ServerOnly")
 	method integer GetBandTargetPower(integer playerPower, string band, integer bandOrdinal)
 		-- Stable targets keep generated replacements safely inside their assigned ranges.
@@ -438,14 +428,14 @@ script AsyncSnapshotLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildDungeonAnchoredMatch(table snapshots, table npcSnapshots, integer nowUtcMs,
-		integer rivalCount, integer userLimit, integer playerPower, integer recommendedPower)
+		integer rivalCount, integer userLimit, integer playerPower, integer recommendedPower, table matchingContext)
 		-- Dungeon rivals are built around the dungeon's recommended power so a low-grade map keeps
 		-- beatable rivals no matter how strong or weak the visiting player is. The player's own power
 		-- is still passed through for reporting ratios only.
-		local anchor = math.max(_SnapshotMatchCatalogLogic:GetRuleInteger("COMBATANT_POWER_MIN"),
-			recommendedPower or 0)
-		return self:BuildAnchoredMatch(snapshots, npcSnapshots, nowUtcMs, rivalCount, userLimit,
-			playerPower, anchor)
+		local context = matchingContext or {}
+		return _DungeonRivalMatchingLogic:BuildMatch({ snapshots = snapshots, nowUtcMs = nowUtcMs,
+			rivalCount = rivalCount, playerPower = playerPower, recommendedPower = recommendedPower,
+			reference = context.reference or {}, ownerId = context.ownerId or "", seed = context.seed or 0 })
 	end
 
 	@ExecSpace("ServerOnly")

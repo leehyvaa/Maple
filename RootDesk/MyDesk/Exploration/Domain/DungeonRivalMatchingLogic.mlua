@@ -1,0 +1,82 @@
+@Logic
+script DungeonRivalMatchingLogic extends Logic
+	@ExecSpace("ServerOnly")
+	method integer TargetPower(integer anchor, string band)
+		-- Dungeon bands are absolute targets, independently of player power.
+		return _FixedPointMathLogic:RoundHalfUp(anchor * _SnapshotMatchCatalogLogic:GetRuleInteger(
+			"DUNGEON_" .. band .. "_POWER_PERCENT") / _SnapshotMatchCatalogLogic:GetRuleInteger("POWER_RATIO_SCALE"))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PickUser(table request, integer target, table usedOwners)
+		-- Selects the closest foreign owner within tolerance without scaling their real loadout.
+		-- Cache session catalog reads only for this invocation; do not evaluate unused branches.
+		local invocationRules1 = {}
+		local function readInvocationRule1(key)
+			if invocationRules1[key] == nil then invocationRules1[key] = _SnapshotMatchCatalogLogic:GetRuleInteger(key) end
+			return invocationRules1[key]
+		end
+		local tolerance = readInvocationRule1("DUNGEON_USER_TOLERANCE_BP")
+		local denominator = readInvocationRule1("BASIS_POINTS_DENOMINATOR")
+		local best = nil
+		local bestDistance = math.huge
+		for _, candidate in ipairs(request.snapshots or {}) do
+			if _RivalSquadGenerationLogic:IsForeignSnapshot(candidate, request.ownerId or "")
+				and not usedOwners[candidate.publicOwnerId]
+				and _SnapshotMatchingPolicyLogic:IsUsable(candidate, request.nowUtcMs,
+					readInvocationRule1("PUBLIC_SNAPSHOT_MIN_VERSION"))
+				and type(candidate.combatants) == "table"
+				and _RivalSquadGenerationLogic:IsValidCombatRoster(candidate.combatants) then
+				local power = 0
+				for _, snapshot in ipairs(candidate.combatants) do power += snapshot.power end
+				local distance = math.abs(power - target)
+				if distance * denominator <= target * tolerance
+					and (distance < bestDistance or (distance == bestDistance
+						and tostring(candidate.snapshotId) < tostring(best.snapshotId))) then
+					best = candidate
+					bestDistance = distance
+				end
+			end
+		end
+		return best ~= nil and _MasterDataValueLogic:CopyValue(best) or nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildMatch(table request)
+		-- Only the first SIMILAR and HIGH slot can use DB squads; the remaining slots are fresh AI.
+		local anchor = math.max(1, math.floor(request.recommendedPower or 0))
+		local plan = _SnapshotMatchingPolicyLogic:BuildPowerBandSlots(request.rivalCount)
+		local parties = {}
+		local usedOwners = {}
+		local searched = {}
+		local users = 0
+		for index, band in ipairs(plan.slots) do
+			local target = self:TargetPower(anchor, band)
+			local copy = nil
+			if (band == "SIMILAR" or band == "HIGH") and not searched[band] then
+				searched[band] = true
+				copy = self:PickUser(request, target, usedOwners)
+			end
+			if copy ~= nil then
+				usedOwners[copy.publicOwnerId] = true
+				copy.sourceKind = "USER_SNAPSHOT"
+				copy.power = 0
+				for _, snapshot in ipairs(copy.combatants) do copy.power += snapshot.power end
+				users += 1
+			else
+				copy = _RivalSquadGenerationLogic:BuildSquad(request.reference or {}, target,
+					(request.seed or 0) + index * 7919, "generated:dungeon:" .. tostring(request.seed or 0) .. ":" .. tostring(index))
+				if not copy.ok then return { ok = false, code = copy.code, parties = {} } end
+			end
+			copy.matchBand = band
+			copy.matchSlot = index
+			copy.bandTargetPower = target
+			copy.matchPowerRatioPercent = _FixedPointMathLogic:RoundHalfUp(copy.power * 100 / anchor)
+			table.insert(parties, copy)
+		end
+		log("DE-MATCH DUNGEON_V3 anchor=" .. tostring(anchor) .. " users=" .. tostring(users) .. " rivals=" .. tostring(#parties))
+		return { ok = true, code = "OK", parties = parties, userCount = users, npcCount = #parties - users,
+			targetCount = #parties, bandCounts = plan.counts, anchorPower = anchor,
+			playerPower = request.playerPower or 0, matchingRule = "DUNGEON_LOADOUT_V3" }
+	end
+end

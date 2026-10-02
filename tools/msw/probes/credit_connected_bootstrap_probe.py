@@ -32,6 +32,8 @@ from credit_capacity_scenario import producer_hashes, PRODUCER_MANIFEST_KIND
 BOOTSTRAP_CLASSES = (
     'SkillCompatibilityCatalogLogic', 'ItemUseCatalogLogic', 'ContentBuildCatalogLogic',
     'EquipmentOptionContractLogic',
+    # Inventory repair and combat max-HP read optimized-equipment bonuses through this logic.
+    'EquipmentOptimizationLogic',
     'StorageRetryBackoffLogic',
     'CharacterRelationshipCatalogLogic', 'MasterDataRepositoryLogic',
     'GrowthPolicyRulesLogic', 'SkillCatalogIntegrityPolicyLogic', 'SkillCatalogSupportLogic',
@@ -288,7 +290,7 @@ def bootstrap_case(stores: dict | None = None, *, profile: str = 'host-connected
         _DiagnosticLogLogic:ConfigureStorageMetrics(true)
         for _,entry in ipairs({
             {_GameplayFactOutboxLogic,'LOGIN_FACT'},
-            {_GeneralMailLogic,'WELCOME_MAIL'},
+            {_GeneralMailLogic,'MAILBOX_MAINTENANCE'},
             {_GlobalMailCampaignLogic,'GLOBAL_MAIL'},
             {_PersonalMailDeliveryLogic,'PERSONAL_MAIL'}}) do
             bootTraceMethod(entry[1],'OnAccountLogin',entry[2])
@@ -544,7 +546,7 @@ def run_mail_enabled_scenario() -> dict:
     first_mail_ids = sorted(key for key in first_mail.get('mails', {}) if key != 'schemaVersion')
     first_login_count = int(first_achievements.get('facts', {}).get('LOGIN', 0))
     first_gold = int(first_resources.get('wallet', {}).get('gold', 0))
-    if first_mail_ids != ['mail:welcome:v1'] or first_login_count != 1:
+    if first_mail_ids != [] or first_login_count != 1:
         raise AssertionError('mail/attendance first-login state unexpected')
 
     g = case.lua.globals()
@@ -573,12 +575,12 @@ def run_mail_enabled_scenario() -> dict:
         raise AssertionError('same-day duplicate login left an unexpected dirty domain')
     cold_profile = _profile_store(cold['_stores'])
     if cold_profile.get('GeneralMail') != stored_mail:
-        raise AssertionError('same-day welcome mail rewrote persisted mailbox')
+        raise AssertionError('same-day mailbox maintenance rewrote persisted mailbox')
     return {
         'firstLogin': public(first),
         'leaveStorage': summarize(leave_events),
         'coldLogin': public(cold),
-        'welcomeMailCount': len(first_mail_ids),
+        'loginMailCount': len(first_mail_ids),
         'attendanceCount': first_login_count,
         'goldBeforeClaim': first_gold,
         'sameDayDuplicateMail': len(cold_mail_ids) - len(first_mail_ids),

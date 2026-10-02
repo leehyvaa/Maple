@@ -57,8 +57,17 @@ script LeagueProjectionSupportLogic extends Logic
 		summary.resourceAmount = self:ReadNumber(cargo.explorationScore)
 		summary.bossDefeated = summary.escaped and tostring(run.winner or "") == "PARTY"
 		local combat = type(run.combat) == "table" and run.combat or {}
-		summary.rivalDefeatCount = self:ReadNumber(combat.rivalDefeatCount)
+		summary.rivalDefeatCount = math.max(self:ReadNumber(combat.rivalDefeatCount),
+			self:ReadNumber(claimResult.rivalDefeatCount))
 		return summary
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ReadPlayerRivalDefeatCount(table run)
+		-- Read only the real player's RAM party, also preserved by auto-to-manual takeover.
+		local party = type(run) == "table" and type(run.parties) == "table"
+			and run.parties[run.playerPartyId or ""] or nil
+		return self:ReadNumber(party ~= nil and party.rivalDefeatCount or 0)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -77,6 +86,7 @@ script LeagueProjectionSupportLogic extends Logic
 		local wallet = type(cargo.walletRewards) == "table" and cargo.walletRewards or {}
 		local report = type(jobResult.report) == "table" and jobResult.report or {}
 		local reportSummary = type(report.summary) == "table" and report.summary or {}
+		summary.rivalDefeatCount = self:ReadNumber(reportSummary.rivalDefeatCount)
 		summary.escaped = tostring(reportSummary.outcomeCode or "") == "SUCCESS"
 		summary.resourceAmount = self:ReadNumber(cargo.explorationScore)
 		-- The manual path reads run.winner, which is only ever "PARTY" on a successful exit; the auto
@@ -119,7 +129,7 @@ script LeagueProjectionSupportLogic extends Logic
 		-- Projects one fixed roster member for the rival roster list.
 		return { memberIndex = rosterMember.memberIndex or 0, displayName = rosterMember.displayName or "",
 			roleTag = rosterMember.roleTag or "", rangeTag = rosterMember.rangeTag or "",
-			level = rosterMember.level or 1, power = rosterMember.power or 1 }
+			level = rosterMember.level or 1, promotion = rosterMember.promotion or 0, power = rosterMember.power or 1 }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -183,6 +193,7 @@ script LeagueProjectionSupportLogic extends Logic
 		for _, character in ipairs(data ~= nil and (data.characters or {}) or {}) do
 			if character.retired ~= true then
 				local eligibility = domains.characters:GetEligibility(character.characterId, domains.pendingJobs)
+				local combatant = domains.characters:BuildCombatantSnapshot(character.characterId, domains.inventory)
 				table.insert(candidates, { characterId = character.characterId,
 					displayName = character.displayName or character.characterId,
 					roleTag = character.roleTag or "",
@@ -190,7 +201,7 @@ script LeagueProjectionSupportLogic extends Logic
 					potential = character.potential or 0,
 					promotion = character.promotion or 0,
 					level = character.level or 1,
-					power = _LeagueTeamDomainLogic:AbilityToPower(character.ability or 0),
+					power = combatant ~= nil and combatant.power or 0,
 					stats = character.stats or {},
 					injurySeverity = character.injury ~= nil and (character.injury.severity or "NONE") or "NONE",
 					equipment = self:BuildCandidateEquipmentView(inventoryData, character.characterId),
@@ -281,6 +292,8 @@ script LeagueProjectionSupportLogic extends Logic
 			schemaVersion = 1,
 			hasSeason = season ~= nil,
 			rosterSize = _LeagueCatalogLogic:GetRuleInteger("ROSTER_SIZE"),
+			diamondRosterRequired = _LeagueRivalRosterLogic:NeedsDiamondRegistration(data),
+			diamondPublicationPending = data.diamondRoster ~= nil and data.diamondRoster.publicationPending == true,
 			profile = { name = profile ~= nil and (profile.name or "") or "",
 				emblemId = profile ~= nil and (profile.emblemId or "") or "",
 				configured = profile ~= nil and profile.configured == true },

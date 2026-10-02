@@ -1,11 +1,17 @@
 """Audition ownership, async playback and search run against authored mLua."""
 import unittest
 import game_audio_integration_regression as audio_fixture
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from native_localization_test_support import install_native_localization
+from shop_request_ownership_regression import load_authored_handler
 
 
 class SoundShowcase(unittest.TestCase):
     def setUp(self):
         audio_fixture.GameAudio.setUp(self)
+        install_native_localization(self.h)
         self.h.load_class('SoundShowcaseUILogic')
         self.h.load_class('SoundShowcaseCatalogLogic')
         self.h.lua.execute('''
@@ -94,11 +100,24 @@ class SoundShowcase(unittest.TestCase):
                     skills=skills+1
                 end
             end
-            assert(n==30 and skills==603)
+            assert(n==38 and skills==603)
             for _,filter in ipairs(_SoundShowcaseCatalogLogic:Filters('COMMON')) do
                 assert(filter.key~='AMBIENT')
             end
             for key in pairs(allowed) do assert(counts[key]>0) end
+        ''')
+
+    def test_language_refresh_preserves_audio_and_selection_state(self):
+        load_authored_handler(self.h, 'SoundShowcaseUILogic', 'OnLocalizationChanged')
+        self.h.lua.execute('''
+            s.Filtered={s.Entries[1]};s.Selected=1;s.Query='advice';s.State='PLAYING';s.Age=3
+            s.Repeat=true;s.PreviewVolume=.5;playing=true
+            local original=s.Entries
+            _SoundShowcaseCatalogLogic.Build=function() return original end
+            s:OnLocalizationChanged({Topic='LOCALIZATION',Action='LOCALE_CHANGED'})
+            assert(s.State=='PLAYING' and playing and plays==0 and s.Age==3)
+            assert(s.Selected==1 and s.Query=='advice' and s.Repeat and s.PreviewVolume==.5)
+            assert(labels['/Count']=='1개의 사운드 · 목록에서 선택 후 재생')
         ''')
 
     def test_loading_timeout_and_recycled_row_selects_current_item(self):

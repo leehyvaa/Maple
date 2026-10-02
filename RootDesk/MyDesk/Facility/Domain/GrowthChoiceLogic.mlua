@@ -57,8 +57,8 @@ script GrowthChoiceLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ResolveSkillChoice(table characterIn, string offerId, string selectedSkillId, string replaceSlot, boolean fragmentOther)
-		local character = characterIn
 		-- Performs resolve skill choice within the script's declared authority.
+		local character = characterIn
 		character = _FacilityTrainingDomainLogic:NormalizeCharacter(character)
 		if character.pendingLevelUps == nil or character.pendingLevelUps.offersById == nil then
 			return { ok = false, code = "LEVELUP_OFFER_NOT_FOUND" }
@@ -88,9 +88,11 @@ script GrowthChoiceLogic extends Logic
 		local inheritedUnique = canonical == "" and selectedSkillId == (offer.result.inheritedSkillId or "")
 			and _SkillDefinitionCatalogLogic:GetUniqueSkill(selectedSkillId) ~= nil
 		if not inheritedUnique and (monsterSkill == nil or monsterSkill.grade == "ULTIMATE"
-			or _SkillLoadoutPolicyLogic:PlacementGrade(monsterSkill) == "ULTIMATE") then
+			or _SkillPlacementPolicyLogic:PlacementGrade(monsterSkill) == "ULTIMATE") then
 			return { ok = false, code = "SKILL_CANDIDATE_INVALID" }
 		end
+		local uniqueCanonical = inheritedUnique and _SkillDefinitionCatalogLogic:CanonicalUniqueSkillIdAtLevel(
+			selectedSkillId, offer.result.inheritedSkillLevel or 1) or ""
 		if canonical ~= "" then
 			local placement = _SkillLoadoutPolicyLogic:CanPlaceSkill(character, canonical, replaceSlot, nil)
 			if not placement.ok then
@@ -101,35 +103,54 @@ script GrowthChoiceLogic extends Logic
 			if _SkillLoadoutPolicyLogic:SlotIndex(replaceSlot) > unlocked then
 				return { ok = false, code = "SKILL_SLOT_LOCKED" }
 			end
+			-- Inherited unique skills obey the same slot-kind and active limits before refund or mutation.
+			local unique = _UniqueSkillEvolutionCatalogLogic:Get(selectedSkillId, offer.result.inheritedSkillLevel or 1)
+			local kind = unique ~= nil and unique.activationMode ~= "PASSIVE" and "ACTIVE" or "PASSIVE"
+			local placement = _SkillLoadoutPolicyLogic:EvaluateSlotKindRule(
+				_SkillGrowthRuleCatalogLogic:GetSlotPermission(_SkillLoadoutPolicyLogic:SlotIndex(replaceSlot)), kind, "COMMON")
+			if not placement.ok then return { ok = false, code = placement.code } end
+			if kind == "ACTIVE" and _SkillLoadoutPolicyLogic:CountEquippedKind(character, "ACTIVE", replaceSlot)
+				>= _SkillGrowthRuleCatalogLogic:GetSystemNumber("MAX_EQUIPPED_ACTIVE") then
+				return { ok = false, code = "ACTIVE_SKILL_LIMIT" }
+			end
 			for index = 1, 5 do
 				local slot = "slot" .. tostring(index)
-				if slot ~= replaceSlot and _SkillDefinitionCatalogLogic:CanonicalUniqueSkillId(character.skillSlots[slot] or "")
-					== _SkillDefinitionCatalogLogic:CanonicalUniqueSkillId(selectedSkillId) then
+				local metadata = (character.skillSlotMetadata or {})[slot] or {}
+				if slot ~= replaceSlot and _SkillDefinitionCatalogLogic:CanonicalUniqueSkillIdAtLevel(
+					character.skillSlots[slot] or "", metadata.inheritedLevel or 1) == uniqueCanonical then
 					return { ok = false, code = "SKILL_DUPLICATE" }
 				end
 			end
 		end
 		local replacedSkillId = character.skillSlots[replaceSlot] or ""
+		local replacedMetadata = (character.skillSlotMetadata or {})[replaceSlot] or {}
+		local sameSkill = inheritedUnique and uniqueCanonical ~= "" and _SkillDefinitionCatalogLogic:CanonicalUniqueSkillIdAtLevel(
+			replacedSkillId, replacedMetadata.inheritedLevel or 1) == uniqueCanonical
+			or not inheritedUnique and (replacedSkillId == selectedSkillId or (canonical ~= ""
+				and _SkillDefinitionCatalogLogic:CanonicalSkillId(replacedSkillId) == canonical))
 		-- Priced before the metadata rewrite below, which is what clears the old skill's mastery.
 		-- The count is returned rather than credited here because this layer has no inventory.
-		local masteryRefundStones = replacedSkillId ~= ""
+		local masteryRefundStones = not sameSkill and replacedSkillId ~= ""
 			and _SkillMasteryProgressPolicyLogic:ComputeSlotSwapRefundStones(character, replaceSlot) or 0
-		character.skillSlots[replaceSlot] = selectedSkillId
-		local metadata = self:EnsureSkillSlotMetadata(character)
-		local inherited = selectedSkillId == (offer.result.inheritedSkillId or "")
-		local selectedDefinition = _SkillDefinitionCatalogLogic:GetSkill(selectedSkillId)
-		metadata[replaceSlot] = {
-			skillId = selectedSkillId,
-			source = inherited and "INHERITED" or "GENERAL",
-			grade = selectedDefinition ~= nil and selectedDefinition.grade or "",
-			inheritedLevel = inherited and math.max(1, math.min(
-				_SkillEconomyCatalogLogic:GetMaximumRetirementLegacyLevel(),
-				offer.result.inheritedSkillLevel or 1)) or 0,
-			originInstructorId = inherited and (offer.result.inheritedOriginInstructorId or "") or "",
-			acquiredOfferId = offerId
-		}
-		-- Appendix 12: replacing the old skill does not grant fragments, and the unselected
-		-- candidate never becomes fragments. Fragments are awarded only by RejectSkillChoice
+		if not sameSkill then
+			character.skillSlots[replaceSlot] = selectedSkillId
+			local metadata = self:EnsureSkillSlotMetadata(character)
+			local inherited = selectedSkillId == (offer.result.inheritedSkillId or "")
+			local selectedDefinition = _SkillDefinitionCatalogLogic:GetSkill(selectedSkillId)
+			metadata[replaceSlot] = {
+				skillId = selectedSkillId,
+				masteryLevel = 1, masteryExp = 0,
+				source = inherited and "INHERITED" or "GENERAL",
+				grade = selectedDefinition ~= nil and selectedDefinition.grade or "",
+				inheritedLevel = inherited and math.max(1, math.min(
+					_SkillEconomyCatalogLogic:GetMaximumRetirementLegacyLevel(),
+					offer.result.inheritedSkillLevel or 1)) or 0,
+				originInstructorId = inherited and (offer.result.inheritedOriginInstructorId or "") or "",
+				acquiredOfferId = offerId
+			}
+		end
+		-- Replacing the old skill and leaving a candidate unselected grant no rejection reward.
+		-- Grade-based mastery stones are awarded only by RejectSkillChoice
 		-- into shared inventory, not onto the character.
 		offer.result.selectedSkillId = selectedSkillId
 		offer.result.replacedSkillId = replacedSkillId
@@ -137,7 +158,7 @@ script GrowthChoiceLogic extends Logic
 		offer.state = "RESOLVED"
 		character.pendingLevelUps.count = math.max(0, character.pendingLevelUps.count - 1)
 		return { ok = true, code = "OK", duplicate = false, offer = offer,
-			masteryRefundStones = masteryRefundStones, skillFragments = character.skillFragments }
+			masteryRefundStones = masteryRefundStones, masteryPreserved = sameSkill, skillFragments = character.skillFragments }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -184,6 +205,10 @@ script GrowthChoiceLogic extends Logic
 		offer.result.fragmentedSkillId = rejectedSkillId
 		offer.result.fragmentGrade = string.upper(bucket)
 		offer.result.fragmentAmount = amount
+		-- Legacy result keys remain readable by saved offers; the reward is a mastery stone.
+		offer.result.rewardItemId = fragmentId
+		offer.result.rewardGrade = rewardGrade
+		offer.result.masteryStoneAmount = amount
 		offer.state = "RESOLVED"
 		character.pendingLevelUps.count = math.max(0, character.pendingLevelUps.count - 1)
 		return { ok = true,
@@ -191,6 +216,8 @@ script GrowthChoiceLogic extends Logic
 			duplicate = false,
 			offer = offer,
 			fragmentId = fragmentId,
+			rewardItemId = fragmentId,
+			masteryStoneAmount = amount,
 			fragmentGrade = string.upper(bucket),
 			fragmentAmount = amount,
 			skillFragments = character.skillFragments or 0 }

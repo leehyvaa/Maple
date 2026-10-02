@@ -6,29 +6,13 @@ const dataDir = path.join(root, "RootDesk/MyDesk/Data/Catalogs");
 const failures = [];
 const check = (condition, message) => { if (!condition) failures.push(message); };
 
-function parseCsvLine(line) {
-  const values = [];
-  let value = "";
-  let quoted = false;
-  for (let index = 0; index < line.length; index += 1) {
-    const char = line[index];
-    if (quoted) {
-      if (char === '"' && line[index + 1] === '"') { value += '"'; index += 1; }
-      else if (char === '"') quoted = false;
-      else value += char;
-    } else if (char === '"') quoted = true;
-    else if (char === ",") { values.push(value); value = ""; }
-    else value += char;
-  }
-  values.push(value);
-  return values;
-}
-
-function readCsv(name) {
-  const lines = fs.readFileSync(path.join(dataDir, `${name}.csv`), "utf8").replace(/^\uFEFF/, "").trim().split(/\r?\n/);
-  const headers = parseCsvLine(lines.shift());
-  return lines.map((line) => Object.fromEntries(parseCsvLine(line).map((value, index) => [headers[index], value])));
-}
+const { readCsv: parseCsv, readManifest } = require("./builders/dataset_generation_support.cjs");
+function readCsv(name) { return parseCsv(path.join(dataDir, `${name}.csv`)).rows; }
+const manifest = readManifest(dataDir);
+const masterRoster = JSON.parse(fs.readFileSync(path.join(root, "master/dungeon_monster_pools.json"), "utf8"));
+const masterSkills = JSON.parse(fs.readFileSync(path.join(root, "master/monster_skills.json"), "utf8"));
+const activeBosses = new Set(masterSkills.filter(s => s.parameters?.bossSkillOrder).map(s => s.monsterId));
+const skillOwners = new Map(masterSkills.map(s => [s.skillId, s]));
 
 function unique(rows, key, label) {
   const result = new Set();
@@ -147,7 +131,13 @@ const expectedCounts = {
 const data = {};
 for (const [name, count] of Object.entries(expectedCounts)) {
   data[name] = readCsv(name);
-  check(data[name].length === count, `${name} expected ${count}, got ${data[name].length}`);
+  // Authored content grows through the manifest; graph geometry remains pinned below.
+  const variable = ["MonsterFullData", "DungeonMonsterPoolData", "MonsterDropData", "EventData", "EventChoiceData", "EventPoolData"].includes(name);
+  const entry = manifest.get(name);
+  const expected = variable ? Number(entry?.minRows) : count;
+  check(Number.isInteger(expected) && expected > 0, `${name} missing cardinality contract`);
+  check(entry?.cardinalityMode === "MINIMUM" && variable ? data[name].length >= expected : data[name].length === expected,
+    `${name} expected ${expected}, got ${data[name].length}`);
 }
 
 const monsters = data.MonsterFullData;
@@ -241,7 +231,8 @@ const baseSkillStoneCoverage = new Set();
 const hiddenSkillStoneCoverage = new Set();
 for (const row of data.MonsterDropData) {
   check(monsterIds.has(row.monsterId), `monster drop missing monster ${row.monsterId}`);
-  check(row.dropContext === "BASE" || row.dropContext === "HIDDEN", `${row.monsterId} invalid drop context ${row.dropContext}`);
+  check(row.dropContext === "BASE" || row.dropContext === "HIDDEN"
+    || (row.dropContext === "DIMENSIONAL" && dimensionalBossMonsterIds.has(row.monsterId)), `${row.monsterId} invalid drop context ${row.dropContext}`);
   check(row.entryId !== "" && row.itemTemplateId !== "" && row.itemKind !== "", `${row.monsterId} incomplete drop entry`);
   strictNumber(row.chanceBp, `${row.monsterId}:${row.entryId}.chanceBp`, { integer: true, min: 0, max: 10000 });
   const minimum = strictNumber(row.minQuantity, `${row.monsterId}:${row.entryId}.minQuantity`, { integer: true, min: 1 });
@@ -276,7 +267,7 @@ for (const row of data.MonsterDropData) {
   if (row.dropContext === "BASE") baseDropCoverage.add(row.monsterId); else hiddenDropCoverage.add(row.monsterId);
   if (row.itemKind === "SKILL_STONE") {
     const skillId = row.itemTemplateId.startsWith("skill_stone.") ? row.itemTemplateId.slice(12) : "";
-    check(canonicalSlotSkillIds.has(skillId) && skillId === `skill_monster_${row.monsterId}`, `${row.monsterId} invalid skill stone ${row.itemTemplateId}`);
+    check(canonicalSlotSkillIds.has(skillId) && skillOwners.get(skillId)?.monsterId === row.monsterId, `${row.monsterId} invalid skill stone ${row.itemTemplateId}`);
     if (row.dropContext === "BASE") baseSkillStoneCoverage.add(row.monsterId);
     else hiddenSkillStoneCoverage.add(row.monsterId);
   }
@@ -296,7 +287,7 @@ for (const monsterId of monsterIds) {
       && Number(row.minQuantity) === quantity && Number(row.maxQuantity) === quantity,
       monsterId + " invasion drop contract invalid");
   }
-  check(baseSkillStoneCoverage.has(monsterId), monsterId + " missing BASE skill stone");
+  check(activeBosses.has(monsterId) || baseSkillStoneCoverage.has(monsterId), monsterId + " missing BASE skill stone");
 }
 for (let grade = 1; grade <= 4; grade++) {
   const roster = monsters.filter(row => row.monsterId.startsWith("invader_g" + grade + "_"));
@@ -340,31 +331,18 @@ for (const dungeon of dungeons) {
 }
 
 const encounterSlots = new Set();
-// Theme chain roster (2026-09-28): every dungeon fields two NORMAL, two ELITE and one BOSS species. A grade's
-// ELITE species are the next grade's NORMAL species (same definition), and each dungeon owns a distinct boss
-// whose source grade equals the dungeon grade.
-const gradeOrderByDungeon = new Map(dungeons.map((row) => [row.dungeonId, Number(row.gradeOrder)]));
-const themeByDungeon = new Map(dungeons.map((row) => [row.dungeonId, row.themeId]));
-const rosterIds = (dungeonId, role) => data.DungeonMonsterPoolData
-  .filter((row) => row.dungeonId === dungeonId && row.monsterRole === role).map((row) => row.monsterId).sort();
-const seenBosses = new Map();
-for (const dungeon of dungeons) {
-  const normals = rosterIds(dungeon.dungeonId, "NORMAL");
-  const elites = rosterIds(dungeon.dungeonId, "ELITE");
-  const bosses = rosterIds(dungeon.dungeonId, "BOSS");
-  check(normals.length === 2 && elites.length === 2 && bosses.length === 1, `${dungeon.dungeonId} chain roster shape invalid`);
-  const gradeOrder = gradeOrderByDungeon.get(dungeon.dungeonId);
-  for (const bossId of bosses) {
-    check(!seenBosses.has(bossId), `${bossId} fielded as normal boss in ${seenBosses.get(bossId)} and ${dungeon.dungeonId}`);
-    seenBosses.set(bossId, dungeon.dungeonId);
-    check(Number(monsterById.get(bossId)?.sourceGradeOrder) === gradeOrder, `${bossId} boss source grade differs from dungeon`);
-  }
-  const next = dungeons.find((row) => themeByDungeon.get(row.dungeonId) === dungeon.themeId
-    && gradeOrderByDungeon.get(row.dungeonId) === gradeOrder + 1);
-  if (next) {
-    check(JSON.stringify(elites) === JSON.stringify(rosterIds(next.dungeonId, "NORMAL")),
-      `${dungeon.dungeonId}:ELITE is not ${next.dungeonId}:NORMAL (chain drift)`);
-  }
+// Explicit authored species reuse supersedes the retired grade-chain roster. Compare every
+// member, role and weight to the authoring source so this is not a count-only exception.
+const canonicalRoster = masterRoster.pools.flatMap(pool => pool.entries.map(entry =>
+  ({dungeonId:pool.dungeon_id,monsterId:entry.monster_id,monsterRole:entry.role,weight:String(entry.weight)})));
+check(JSON.stringify(data.DungeonMonsterPoolData) === JSON.stringify(canonicalRoster), "explicit dungeon roster differs from master source");
+try {
+  require("./builders/lib/monster_skill_drops.cjs").validateMonsterSkillDrops(monsters, masterSkills, data.MonsterDropData);
+} catch (error) { failures.push(error.message); }
+for (const row of data.MonsterDropData.filter(r => r.itemKind === "SKILL_STONE" && activeBosses.has(r.monsterId))) {
+  const skill = skillOwners.get(row.itemTemplateId.slice(12));
+  check(skill && Number(row.chanceBp) === skill.dropChanceBp && Number(row.minQuantity) === 1 && Number(row.maxQuantity) === 1,
+    `${row.monsterId}:${row.entryId} boss skill drop probability/quantity drift`);
 }
 
 for (const row of data.MonsterEncounterPoolData) {
@@ -641,7 +619,7 @@ for (const [graphId, variant] of Object.entries(variants)) {
   const chest = readMlua("RootDesk/MyDesk/Exploration/Catalog/TreasureChestRewardCatalogLogic.mlua");
   const domainIds = [...summary.matchAll(/"([a-z_]+(?:_stone|_ore|_resource))"/g)].map((m) => m[1]);
   const catalogIds = [...chest.matchAll(/([a-z_]+(?:_stone|_ore|_resource))\s*=\s*true/g)].map((m) => m[1]);
-  const domainSet = new Set(domainIds);
+  const domainSet = new Set([...domainIds, ...[...summary.matchAll(/\b(?:resources|recovered)\.([a-z_]+)\s*=/g)].map(m => m[1])]);
   check(catalogIds.length > 0, "treasure chest catalog declares no resource vocabulary");
   for (const id of catalogIds) {
     check(domainSet.has(id), `treasure chest resource ${id} is not in the schema-v2 vocabulary`);

@@ -1,12 +1,32 @@
 @Logic
 script NotificationBadgeProjectionLogic extends Logic
 	@ExecSpace("ServerOnly")
+	method table ReadCachedMailState(Entity owner)
+		-- Project only hydrated mailbox data; the transient sequence rejects older client responses.
+		local component = isvalid(owner) and owner:GetComponent("script.PlayerGeneralMailComponent") or nil
+		if component == nil then return { count = 0, revision = 0 } end
+		local count, now = 0, _UtcSchedulePolicyLogic:NowUtcMs()
+		if _LiveOpsCatalogLogic.IsReady and _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") then
+			local data = component:GetData()
+			for mailId, mail in pairs(data ~= nil and data.mails or {}) do
+				if mailId ~= "schemaVersion" and not mail.claimed and not mail.revoked
+					and (mail.expiresAtUtcMs or 0) > now then count += 1 end
+			end
+		end
+		if component._T.notificationMailCount ~= count then
+			component._T.notificationMailCount = count
+			component._T.notificationMailRevision = (component._T.notificationMailRevision or 0) + 1
+		end
+		return { count = count, revision = component._T.notificationMailRevision or 0 }
+	end
+
+	@ExecSpace("ServerOnly")
 	method string BuildCountsJson(Entity owner)
+		-- Keep existing summary reads; asynchronous mail/board pushes never run the market query.
 		local counts = { MAIL_UNCLAIMED = 0, QUEST_REWARD = 0,
 			MARKET_ACTIVITY = 0, FACILITY_READY = 0, AUTO_EXPLORATION_DONE = 0 }
-		for _, mail in ipairs(_GeneralMailLogic:BuildSnapshot(owner) or {}) do
-			if mail.state ~= "CLAIMED" and mail.state ~= "EXPIRED" and mail.state ~= "REVOKED" then counts.MAIL_UNCLAIMED += 1 end
-		end
+		local mail = self:ReadCachedMailState(owner)
+		counts.MAIL_UNCLAIMED, counts.mailRevision = mail.count, mail.revision
 		local marketResult = _TransferMarketApplicationLogic:QueryMailbox(owner)
 		if marketResult ~= nil and marketResult.ok and marketResult.payloadJson ~= "" then
 			local payload = _HttpService:JSONDecode(marketResult.payloadJson)
@@ -27,4 +47,63 @@ script NotificationBadgeProjectionLogic extends Logic
 		end
 		return _HttpService:JSONEncode(counts)
 	end
+	@ExecSpace("ServerOnly")
+	method table ReadBoardSnapshot()
+		-- One cached projection serves both tracked board reads and notification summaries.
+
+		local catalog = _LiveOpsRuntimeCatalogSupportLogic
+		if not catalog.IsReady or not _LiveOpsCatalogLogic.IsReady then return nil end
+		local now = _UtcSchedulePolicyLogic:NowUtcMs()
+		local eventEnabled = _OperationalFlagLogic:IsFeatureEnabled("EVENT_BOARD_ENABLED")
+		local gmEnabled = _OperationalFlagLogic:IsFeatureEnabled("GM_MESSAGE_ENABLED")
+		local board = _LiveOpsBoardProjectionLogic:BuildBoardPayload(catalog.Events, catalog.Messages, now, eventEnabled, gmEnabled)
+		if board==nil then return nil end
+		return {revision=board.revision,rows=board.rows,payloadJson=_LiveOpsBoardProjectionLogic.BoardJson}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void PushMail(Entity owner)
+		-- A confirmed existing mailbox commit supplies the count; notification failure cannot undo it.
+		local executed = pcall(function()
+			if not isvalid(owner) or owner.PlayerComponent == nil then return end
+			local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+			local component = owner:GetComponent("script.PlayerGeneralMailComponent")
+			if manager == nil or not manager.RequestReady or component == nil then return end
+			local state = self:ReadCachedMailState(owner)
+			if state.revision == component._T.notificationMailPushedRevision then return end
+			self:PublishUpdate("MAIL", tostring(state.count), state.revision, owner.PlayerComponent.UserId)
+			component._T.notificationMailPushedRevision = state.revision
+		end)
+		if not executed then log_warning("DE-UI BADGE_MAIL_PUSH_FAILED") end
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method void PushBoard(string payloadJson, integer revision)
+		-- Fan out one validated in-memory board snapshot; existing catalog refresh owns every DB read.
+		for _, owner in ipairs(_UserService.UserEntities.Values) do
+			local manager = isvalid(owner) and owner:GetComponent("script.PlayerDBManagerComponent") or nil
+			if manager ~= nil and manager.RequestReady and owner.PlayerComponent ~= nil then
+				local executed = pcall(function()
+					self:PublishUpdate("BOARD", payloadJson, revision, owner.PlayerComponent.UserId)
+				end)
+				if not executed then log_warning("DE-UI BADGE_BOARD_PUSH_FAILED") end
+			end
+		end
+	end
+
+
+	@ExecSpace("Client")
+	method void PublishUpdate(string source, string payloadJson, integer revision)
+		-- Deliver one presentation event to the local player without resolving screen-shell logic.
+		local player = _UserService.LocalPlayer
+		if not isvalid(player) then log_error("DE-UI EVENT_DROPPED noLocalPlayer topic=NOTIFICATION_BADGE") return end
+		local event = UIPresentationEvent()
+		event.Topic = "NOTIFICATION_BADGE"
+		event.Action = source
+		event.PayloadJson = "{\"revision\":" .. tostring(revision) .. ",\"data\":" .. payloadJson .. "}"
+		player:SendEvent(event)
+	end
+
+
 end

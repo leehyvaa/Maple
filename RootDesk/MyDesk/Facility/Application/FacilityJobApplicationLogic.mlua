@@ -92,10 +92,11 @@ script FacilityJobApplicationLogic extends Logic
 			return self:Result({ ok = false, code = preflight.code, mutated = false }, "", 0)
 		end
 		local rivalQuery = { ok = true, code = "SKIPPED_DUPLICATE", snapshots = {} }
-		if preflight.duplicate ~= true then
-			rivalQuery = _SharedEndgameStorageLogic:QuerySnapshots(nowUtcMs, "",
-				_SharedStoragePolicyCatalogLogic:GetInteger("SNAPSHOT_QUERY_LIMIT_MAX"),
-				preflight.selectedPower or 0)
+		if preflight.duplicate ~= true and squadId ~= _SquadRuleCatalogLogic:GetLeagueSquadId() then
+			local core = owner:GetComponent("script.PlayerCoreDataComponent")
+			rivalQuery = _SharedEndgameStorageLogic:QueryDungeonSnapshots(nowUtcMs,
+				core ~= nil and core:GetOrCreatePublicOwnerId() or "",
+				(_DungeonCatalogLogic:GetDungeon(dungeonId) or {}).recommendedPower or 0)
 		end
 		local rivalCandidates = rivalQuery.ok and (rivalQuery.snapshots or {}) or {}
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
@@ -188,13 +189,21 @@ script FacilityJobApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetAutoExploration(Entity owner, string squadId)
-			-- Materializes lazy auto-exploration completion and persists the transition once.
+			-- Reads completed ephemeral headers without RAM; only legacy lazy completion can mutate.
 			local nowUtcMs = DateTime.UtcNow.Elapsed
 			---@type PendingJobComponent
 			local pending = owner:GetComponent("script.PendingJobComponent")
 			local currentData = pending ~= nil and pending:GetData() or nil
 			local currentHeader = currentData ~= nil and pending:GetAutoJobFromData(currentData, squadId) or nil
 				if currentHeader ~= nil and _PendingJobSupportLogic:SupportIsEphemeralAutoHeader(currentHeader) then
+					if currentHeader.state == "SETTLEMENT" then
+						local clientJob = pending:ProjectAutoJobForClient(currentHeader, { includeReplay = false })
+						clientJob.squadId = squadId
+						if clientJob.snapshot ~= nil then clientJob.snapshot.squadId = squadId end
+						local payload = { job = clientJob, serverNowUtcMs = nowUtcMs }
+						return self:Result({ ok = true, code = "OK", mutated = false },
+							_HttpService:JSONEncode(payload), currentHeader.version or 0)
+					end
 					local runtime = _PendingJobSupportLogic:SupportGetEphemeralAutoRuntime(pending:BuildSupportHandle(), currentHeader.jobId)
 				if runtime == nil then return self:Result({ ok = false, code = "EPHEMERAL_RUN_NOT_AVAILABLE", mutated = false }, "", currentHeader.version or 0) end
 				local result = { ok = true, code = "OK", mutated = false, job = runtime.job, saveOk = true }
@@ -510,7 +519,7 @@ script FacilityJobApplicationLogic extends Logic
 		if gateLifecycle ~= nil and (gateLifecycle.appliedOps or {})[clientActionId] ~= true then
 			local currentLevel = (gateLifecycle.facilities or {})[facility]
 			local requiredLevel = currentLevel ~= nil
-				and _FacilityLogic:GetFacilityUpgradeRequiredExpeditionLevel(facility, currentLevel) or nil
+				and _FacilityStateDomainLogic:GetFacilityUpgradeRequiredExpeditionLevel(facility, currentLevel) or nil
 			if requiredLevel ~= nil and requiredLevel > 0 then
 				---@type PlayerCoreDataComponent
 				local core = owner:GetComponent("script.PlayerCoreDataComponent")

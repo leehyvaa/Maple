@@ -114,11 +114,8 @@ script OperationalFlagLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean IsFeatureEnabled(string flagId)
-		-- Keeps the audited operator console available in Maker while published worlds still obey the flag.
-		if not Environment:IsPublishedPlay() and (flagId == "OPERATOR_CONSOLE_ENABLED" or flagId == "OPERATOR_PLAYER_DIRECTORY_ENABLED"
-			or flagId == "OPERATOR_ASSET_RECLAIM_ENABLED" or flagId == "OPERATOR_EQUIPMENT_RECLAIM_ENABLED"
-			or flagId == "OPERATOR_EQUIPPED_RECLAIM_ENABLED" or flagId == "OPERATOR_COMPENSATION_MAIL_ENABLED"
-			or flagId == "OPERATOR_RESERVED_ACTION_ENABLED") then return true end
+		-- Every environment obeys the operational switch; operator identity is checked separately.
+		if flagId == "OPERATOR_CONSOLE_ENABLED" and not Environment:IsMakerPlay() then return false end
 		if not _LiveOpsCatalogLogic:EnsureLoaded() then return false end
 		local flag = _LiveOpsCatalogLogic.Flags[flagId]
 		if flag == nil or not flag.enabled then return false end

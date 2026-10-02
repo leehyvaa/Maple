@@ -121,7 +121,7 @@ MANUAL_PRODUCT_CLASSES = (
     "ManualExplorationApplicationLogic",
     "PlayerRunStateSupportLogic",
     "ExplorationBattleReplayPersistenceLogic",
-    "ExplorationSettlementApplicationLogic",
+    "ExplorationSettlementServiceLogic",
     "ExplorationResultCodecLogic",
     "RequestPayloadCodecLogic",
     "PersistenceUnitOfWorkLogic",
@@ -1203,7 +1203,7 @@ def _install_claim_observer(case: Any) -> None:
                 ReplaySegmentThresholdBytes=field(storage,'ReplaySegmentThresholdBytes'),
             }
         end
-        local settlement=_ExplorationSettlementApplicationLogic
+        local settlement=_ExplorationSettlementServiceLogic
         if settlement~=nil and settlement._stage3ClaimObserverInstalled~=true then
             local priorAuto=settlement.ClaimAuto
             if priorAuto~=nil then
@@ -1282,7 +1282,7 @@ SOURCE_STABILITY_PATHS = (
     "RootDesk/MyDesk/Shared/Storage/ExplorationJournalStorageLogic.mlua",
     "RootDesk/MyDesk/Exploration/Application/LiveAutoExplorationApplicationLogic.mlua",
     "RootDesk/MyDesk/Exploration/Application/ManualExplorationApplicationLogic.mlua",
-    "RootDesk/MyDesk/Exploration/Application/ExplorationSettlementApplicationLogic.mlua",
+    "RootDesk/MyDesk/Exploration/Application/ExplorationSettlementServiceLogic.mlua",
     "RootDesk/MyDesk/Data/Catalogs/OperationalFlagData.csv",
 )
 
@@ -1874,7 +1874,7 @@ def _run_ephemeral_manual(case: Any, dispatch: dict[str, Any], *, max_commands: 
         claim_before = len(g.connectedStorageIo)
         explicit_raw = lua.eval(
             'function() '
-            'local claimed=_ExplorationSettlementApplicationLogic:ClaimManual(owner, '
+            'local claimed=_ExplorationSettlementServiceLogic:ClaimManual(owner, '
             'owner.PlayerComponent.ProfileCode, authoredManualRunId, stage3ManualVersion(), '
             '"stage3-manual-claim"); '
             'return _HttpService:JSONEncode({ ok=claimed.ok, code=tostring(claimed.code or ""), '
@@ -3986,7 +3986,7 @@ def run_ic_life(*, corpus: dict[str, Any], max_commands: int = 256) -> dict[str,
     auto_row = auto_history[-1]
 
     def classify(row: dict[str, Any]) -> str:
-        # Mirrors ExplorationSettlementApplicationLogic's history outcome precedence.
+        # Mirrors ExplorationSettlementServiceLogic's history outcome precedence.
         cause = str(row.get("settlementOutcome") or "")
         winner = str(row.get("winner") or "")
         if cause in ("ABANDON_RUN", "CANCEL"):

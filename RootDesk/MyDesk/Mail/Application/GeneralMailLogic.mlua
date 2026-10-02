@@ -331,7 +331,9 @@ script GeneralMailLogic extends Logic
 			if not receipt.ok then _PersistenceUnitOfWorkLogic:Rollback(unit) return { ok = false, code = receipt.code } end
 			commitOptions.operatorReceipt = receipt
 		end
-		return _PersistenceUnitOfWorkLogic:Commit(unit, commitOptions)
+		local committed = _PersistenceUnitOfWorkLogic:Commit(unit, commitOptions)
+		if committed.ok then _NotificationBadgeProjectionLogic:PushMail(owner) end
+		return committed
 	end
 
 	@ExecSpace("ServerOnly")
@@ -383,20 +385,20 @@ script GeneralMailLogic extends Logic
 		end
 		local committed = _PersistenceUnitOfWorkLogic:Commit(unit, commitOptions)
 		if not committed.ok then return committed end
+		_NotificationBadgeProjectionLogic:PushMail(owner)
 		return { ok = true, code = "OK", claimedCount = claimedCount }
 	end
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Registers this application's login responsibility through the ordered lifecycle port.
-		_AccountLoginHookRegistryLogic:RegisterOrdered("WELCOME_MAIL", 200, function(owner) self:OnAccountLogin(owner) end)
+		_AccountLoginHookRegistryLogic:RegisterOrdered("MAILBOX_MAINTENANCE", 200, function(owner) self:OnAccountLogin(owner) end)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void OnAccountLogin(Entity owner)
-		-- Runs only after the account has completed storage recovery.
+		-- Compacts the mailbox after storage recovery without sending a login reward.
 		self:CompactMailbox(owner, "LOGIN")
-		self:DeliverTemplate(owner, "WELCOME_MAIL", "welcome:v1")
 	end
 
 

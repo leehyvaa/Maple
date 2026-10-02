@@ -198,7 +198,8 @@ script HeadlessCombatLoadoutCatalogLogic extends Logic
 		if direct ~= nil then
 			return direct
 		end
-		return { skill = fallback, source = "MASTER_ROLE_FALLBACK" }
+		-- Explicit loadout metadata is authoritative: no equipped active skill means basic attacks only.
+		return { skill = nil, source = "BASIC_ATTACK_ONLY" }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -239,7 +240,7 @@ script HeadlessCombatLoadoutCatalogLogic extends Logic
 				end
 			end
 		end
-		if #skills == 0 and primary ~= nil then
+		if #skills == 0 and primary ~= nil and primary.skill ~= nil then
 			table.insert(skills, primary.skill)
 			table.insert(sources, primary.source)
 		end
@@ -292,4 +293,3 @@ script HeadlessCombatLoadoutCatalogLogic extends Logic
 	end
 
 end
-

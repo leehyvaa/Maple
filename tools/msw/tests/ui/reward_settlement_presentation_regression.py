@@ -1,16 +1,30 @@
 """Run actual settlement presentation methods with controlled asynchronous callbacks."""
 import sys
+import csv
 import unittest
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / 'tools/msw'))
 from mlua_test_harness import create_harness
+sys.path.insert(0, str(ROOT / 'tools/msw/tests'))
+from native_localization_test_support import install_native_localization
 
 class RewardSettlementRegression(unittest.TestCase):
     def setUp(self):
         self.h=create_harness()
         self.h.load_class('RewardSummaryUILogic', None)
         self.h.load_class('ManualRewardSummaryHandoffLogic', {'PresentStaged','Consume'})
+        data = ROOT / 'RootDesk/MyDesk/Data/Catalogs'
+        localized = {}
+        for file in data.glob('Locale*.csv'):
+            with file.open(encoding='utf-8-sig', newline='') as stream:
+                for row in csv.DictReader(stream):
+                    if row.get('ko'):
+                        localized[row.get('Key') or row.get('key')] = row['ko']
+        with (data / 'PresentationAssetData.csv').open(encoding='utf-8-sig', newline='') as stream:
+            assets = {row['assetKey']: row['ruid'] for row in csv.DictReader(stream)}
+        self.h.lua.globals().localized = self.h.lua.table_from(localized)
+        self.h.lua.globals().assetRuids = self.h.lua.table_from(assets)
         self.h.lua.execute('''
             function isvalid(e) return type(e)=='table' and not e.destroyed end
             function Vector2(x,y) return {x=x,y=y} end
@@ -42,7 +56,8 @@ class RewardSettlementRegression(unittest.TestCase):
             _UIMotionOverlayPresenterLogic={PlayReward=function() rewardSounds=rewardSounds+1 end}
             _UIPresentationMotionLogic={Play=function() end}
             _ClientDisplaySettingsLogic={IsReducedMotion=function() return reduced==true end}
-            _PresentationCopyCatalogLogic={Text=function(_,key) return key end}
+            _PresentationCopyCatalogLogic={Text=function(_,key) return localized[key] or key end}
+            _PresentationAssetCatalogLogic={GetRuid=function(_,key) return assetRuids[key] end}
             _ManaStoneSettlementPolicyLogic={IsManaStone=function(_,id) return id:find('mana_stone',1,true)~=nil end}
             _UIScreenStateLogic={Navigate=function(_,action) navigation=navigation+1; lastAction=action end}
             v=_RewardSummaryUILogic
@@ -67,6 +82,8 @@ class RewardSettlementRegression(unittest.TestCase):
                 end
             end
         ''')
+
+        install_native_localization(self.h)
 
     def test_first_press_settles_second_closes_once_without_claim(self):
         self.h.lua.execute('''
@@ -136,7 +153,7 @@ class RewardSettlementRegression(unittest.TestCase):
         self.h.lua.execute('''
             local h=_ManualRewardSummaryHandoffLogic
             local run={runId='R',version=7,state='FINISHED_UNCLAIMED',pendingBattleId='B'}
-            _ManualExplorationMapGraphPresenterLogic={GetRegisteredView=function() return {Run=run} end}
+            _ManualExplorationMapGraphPresenterLogic={GetContext=function() return {GetRun=function() return run end} end}
             _HttpService={JSONEncode=function() return '{}' end}
             h.PendingSummary={sourceKind='BOSS',runId='R',version=7,rows={{quantity=5}}}
             assert(h:PresentStaged() and lastAction=='RESUME_MANUAL' and h.FinalEncounterSummary~=nil)

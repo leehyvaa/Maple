@@ -21,10 +21,12 @@ class UniqueSkillEditParentRegression(unittest.TestCase):
         self.h.load_class("UniqueSkillEvolutionCatalogLogic")
         source = (ROOT / "RootDesk/MyDesk/Skill/UI/SkillLoadoutUILogic.mlua").read_text(encoding="utf-8-sig")
         self.h.load_class("SkillLoadoutUILogic", {
-            "Find", "Bind", "OnBeginPlay", "OpenRoute", "Reload", "AcceptSnapshot",
+            "Find", "Bind", "OnBeginPlay", "OpenRoute", "Reload", "AcceptSnapshot", "ClearDisplayedCharacter",
             "BuildCandidates", "HasActiveJob", "Status", "SelectSlot", "SelectStone",
-            "TurnPage", "IsHeadquartersSkillEditParent", "CanChange", "Apply", "Close",
-            "OnUpdate", "OnEndPlay"})
+            "TurnPage", "IsHeadquartersSkillEditParent", "CanChange", "MasteryRefundConfirmation", "Apply", "Close",
+            "OnUpdate", "OnEndPlay", "DispatchPendingRequest", "RetryPendingRequest"})
+        self.h.load_class("SkillRulePresentationLogic", {"PreviewMasteryRefundStones",
+            "MasteryRefundPolicyText", "MasteryRefundAmountText", "ProjectedSkillId", "SameProjectedSkill", "SameProjectedSkillAtLevels"})
         render = re.search(r"method void Render\(\)\n(.*?)\n\tend", source, re.S).group(1)
         render = re.sub(r"(\w+)\s*\.\.=\s*", r"\1 = \1 .. ", render)
         self.lua.globals()._SkillLoadoutUILogic.Render = self.lua.eval("function(self)\n" + render + "\nend")
@@ -36,17 +38,26 @@ class UniqueSkillEditParentRegression(unittest.TestCase):
             rows = list(csv.DictReader(stream))
         dataset = self.lua.table_from({"GetRowCount": lambda _: len(rows),
                                       "GetCell": lambda _, index, key: rows[index - 1][key]})
-        self.lua.globals()._DataService = self.lua.table_from({"GetTable": lambda _, name: dataset})
+        previous = self.lua.globals()._DataService.GetTable
+        self.lua.globals()._DataService = self.lua.table_from({"GetTable": lambda owner, name: dataset if name == "UniqueSkillEvolutionData" else previous(owner, name)})
+        with (ROOT / "RootDesk/MyDesk/Data/Catalogs/LocaleCharacterData.csv").open(
+                encoding="utf-8-sig", newline="") as stream:
+            copy = {row["Key"]: row["ko"] for row in csv.DictReader(stream)}
+        self.lua.globals()._PresentationCopyCatalogLogic = self.lua.table_from({
+            "Text": lambda _, key: copy[key]})
         self.lua.execute(r"""
             assert(_UniqueSkillEvolutionCatalogLogic:EnsureLoaded())
             view = _SkillLoadoutUILogic
-            uniqueCalls, stoneCalls, loadCalls = {}, {}, 0
+            _SkillLoadoutViewStateLogic = {SetOpen=function() end}
+            _UIScreenRequestSessionLogic={GetOperationsPolicy=function() return {UI_REQUEST_TIMEOUT_SECONDS=12} end}
+            uniqueCalls, fifthCalls, stoneCalls, loadCalls = {}, {}, {}, 0
             function Color(r, g, b, a) return {r=r, g=g, b=b, a=a} end
             widgets = {}
             function view:Find(path)
                 if widgets[path] == nil then
                     widgets[path] = {Enable=true, TextGUIRendererComponent={Text=""},
-                        SpriteGUIRendererComponent={}, ButtonComponent={Enable=false}}
+                        SpriteGUIRendererComponent={}, ButtonComponent={Enable=false},
+                        GetChildByName=function() return nil end}
                 end
                 return widgets[path]
             end
@@ -58,6 +69,7 @@ class UniqueSkillEditParentRegression(unittest.TestCase):
                 skillRules={skillStoneOptions={{skillId="skill_stone_demo", itemId="stone"}}},
                 character={characterId="fixture-character", uniqueSkillId="unique_v2_vitality",
                     uniqueSkillLevel=3, promotion=2, runLockId="", retired=false,
+                    uniqueSkillsByStage={stage1="unique_v2_vitality_s1",stage2="unique_v2_frost_s2",stage3="unique_v2_shadow_s3"},
                     equippedUniqueSkillId="unique_v2_vitality_s1"},
                 activeRun={run={memberIds={"fixture-character"}}}}
             _UIScreenStateLogic = {CurrentScreen="MEMBER_DETAIL"}
@@ -89,18 +101,24 @@ class UniqueSkillEditParentRegression(unittest.TestCase):
                 FindProjectedSkillRule=function() return {skillId="skill_stone_demo"} end}
             _PresentationAssetCatalogLogic = {GetSkillDisplayName=function(_, id) return id end}
             _SkillDescriptionPresenterLogic = {BuildDescription=function() return "desc" end}
+            _SkillStoneIconPresentationLogic = {Clear=function() end, Apply=function() end}
             bridge = {RequestLoadCached=function(_, id, force) loadCalls = loadCalls + 1 end}
             _UserService = {}
             _UserService.LocalPlayer = {GetComponent=function(_, name)
                 if name == "script.GameRequestBridgeComponent" then return bridge end
             end}
             _GameRequestBridgeCharacterLogic = {
+                RequestEquipFifthSlotUniqueSkill=function(_, target, characterId, skillId, version, actionId)
+                    table.insert(fifthCalls, {characterId=characterId, skillId=skillId, version=version, actionId=actionId})
+                end,
                 RequestEquipUniqueSkill=function(_, target, characterId, skillId, version, actionId)
                     table.insert(uniqueCalls, {characterId=characterId, skillId=skillId, version=version, actionId=actionId})
                 end,
-                RequestUseSkillStone=function(_, target, characterId, skillId, slot, version, actionId)
-                    table.insert(stoneCalls, {characterId=characterId, skillId=skillId, slot=slot, version=version, actionId=actionId})
+                RequestUseSkillStone=function(_, target, characterId, skillId, slot, version, characterVersion, actionId)
+                    assert(characterVersion==snapshot.characterDataVersion and type(actionId)=='string')
+                    table.insert(stoneCalls, {characterId=characterId, skillId=skillId, slot=slot, version=version, characterVersion=characterVersion, actionId=actionId})
                 end}
+            _ExpeditionMaintenanceUILogic={TrackChildSkillMutation=function() end}
             function openAndLoad(screen)
                 view:Close()
                 view.PendingId = ""
@@ -112,7 +130,7 @@ class UniqueSkillEditParentRegression(unittest.TestCase):
                 assert(view.ParentScreen == screen and view.PendingId ~= "" and #uniqueCalls == 0)
                 view:Apply()
                 assert(#uniqueCalls == 0 and #stoneCalls == 0)
-                view:OnResult({Topic="REQUEST_RESULT", Action="LoadCached", PayloadJson="{}"})
+                view:OnResult({Topic="REQUEST_RESULT", Action="Load", PayloadJson="{}"})
                 assert(view.PendingId == "" and view.CharacterId == "fixture-character")
             end
             function selectUnique(skillId)
@@ -144,6 +162,40 @@ class UniqueSkillEditParentRegression(unittest.TestCase):
             assert(string.find(uniqueCalls[1].actionId, "skill-loadout-change-", 1, true) == 1)
             view:Apply()
             assert(#uniqueCalls == 1)
+        """)
+
+    def test_missing_member_snapshot_clears_old_skills_and_confirmation(self):
+        self.lua.execute(r"""
+            openAndLoad("MEMBER_DETAIL")
+            view:SelectSlot(1); view:SelectStone(1); view:Apply()
+            assert(view.Confirming and view.Character~=nil and view:CanChange())
+            snapshot.character=nil
+            view.PendingId="owned-member-refresh"; view.PendingOperation="Load"
+            view:OnResult({Topic="REQUEST_RESULT",Action="Load",PayloadJson="{}"})
+            assert(view.Character==nil and view.Snapshot==nil and #view.Entries==0 and #view.Candidates==0)
+            assert(view.SelectedSkillId=="" and not view.Confirming and not view:CanChange())
+            assert(not view:Find("Apply").ButtonComponent.Enable)
+            view.PendingId="owned-change-after-release"; view.PendingOperation="UseSkillStone"
+            view:OnResult({Topic="REQUEST_RESULT",Action="UseSkillStone",PayloadJson="{}"})
+            assert(view:Find("Status").TextGUIRendererComponent.Text==
+                _PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.character_missing"))
+            _UIPresentationEventBusLogic.DecodeObject=function() return nil end
+            assert(not view:AcceptSnapshot("broken-payload"))
+            assert(view.Character==nil and #view.Entries==0 and not view:Find("Apply").ButtonComponent.Enable)
+        """)
+
+    def test_version_conflict_disables_apply_while_reloading(self):
+        self.lua.execute(r"""
+            openAndLoad("MEMBER_DETAIL")
+            view:SelectSlot(1); view:SelectStone(1); view:Apply(); view:Apply()
+            assert(#stoneCalls==1)
+            _UIPresentationEventBusLogic.DecodePresentationEnvelope=function()
+                return {ok=false,code="VERSION_CONFLICT",clientActionId=view.PendingId}
+            end
+            view:OnResult({Topic="REQUEST_RESULT",Action="UseSkillStone",PayloadJson="{}"})
+            assert(view.PendingId~="" and view.PendingOperation=="Load")
+            assert(not view:Find("Apply").ButtonComponent.Enable)
+            view:Apply(); assert(#stoneCalls==1)
         """)
 
     def test_management_allows_and_node_blocks_unique_change(self):
@@ -201,6 +253,28 @@ class UniqueSkillEditParentRegression(unittest.TestCase):
             assert(stoneCalls[1].skillId == "skill_stone_demo")
         """)
 
+    def test_fifth_slot_renders_mixed_candidates_and_free_unique_reset_confirmation(self):
+        self.lua.execute(r"""
+            openAndLoad("MEMBER_DETAIL")
+            snapshot.character.promotion=4 snapshot.character.uniqueSkillLevel=5
+            snapshot.character.uniqueSkillsByStage.stage4='unique_v2_gravity_s4'
+            snapshot.character.uniqueSkillsByStage.stage5='unique_v2_resonance_s5'
+            view:SelectSlot(5)
+            assert(#view.Candidates==6)
+            assert(view.Candidates[5].rule.skillId=='unique_v2_resonance_s5')
+            assert(view.Candidates[6].rule.skillId=='skill_stone_demo')
+            assert(string.find(widgets.StoneHeading.TextGUIRendererComponent.Text,'고유스킬',1,true))
+            view:TurnPage(1) view:SelectStone(1)
+            assert(view.SelectedSkillId=='unique_v2_resonance_s5' and view:CanChange())
+            view:Apply()
+            assert(string.find(widgets.Status.TextGUIRendererComponent.Text,'숙련의 돌',1,true))
+            assert(string.find(widgets.Detail.TextGUIRendererComponent.Text,'Lv1/EXP 0',1,true))
+            assert(string.find(widgets.Apply.TextGUIRendererComponent.Text,'스킬석')==nil)
+            view:Apply()
+            assert(#fifthCalls==1 and fifthCalls[1].skillId=='unique_v2_resonance_s5' and fifthCalls[1].version==4)
+            assert(#stoneCalls==0 and #uniqueCalls==0)
+        """)
+
     def test_late_or_foreign_response_does_not_replace_the_current_selection(self):
         self.lua.execute(r"""
             openAndLoad("MEMBER_DETAIL")
@@ -210,7 +284,7 @@ class UniqueSkillEditParentRegression(unittest.TestCase):
             _UIPresentationEventBusLogic.DecodePresentationEnvelope = function()
                 return {ok=true, clientActionId="someone-else", payloadJson="{}", code="OK"}
             end
-            view:OnResult({Topic="REQUEST_RESULT", Action="LoadCached", PayloadJson="{}"})
+            view:OnResult({Topic="REQUEST_RESULT", Action="Load", PayloadJson="{}"})
             assert(view.SelectedSkillId == selected and view.CharacterId == characterId and view.PendingId == "skill-loadout-load-old")
 
             view.CharacterId = "other-character"
@@ -218,13 +292,13 @@ class UniqueSkillEditParentRegression(unittest.TestCase):
             _UIPresentationEventBusLogic.DecodePresentationEnvelope = function()
                 return {ok=true, clientActionId=view.PendingId, payloadJson="{}", code="OK"}
             end
-            view:OnResult({Topic="REQUEST_RESULT", Action="LoadCached", PayloadJson="{}"})
+            view:OnResult({Topic="REQUEST_RESULT", Action="Load", PayloadJson="{}"})
             assert(view.CharacterId == "other-character" and view.SelectedSkillId == "keep-current")
             assert(view.Character.characterId == "fixture-character")
 
             view.IsOpen = false
             view.PendingId = "skill-loadout-load-closed"
-            view:OnResult({Topic="REQUEST_RESULT", Action="LoadCached", PayloadJson="{}"})
+            view:OnResult({Topic="REQUEST_RESULT", Action="Load", PayloadJson="{}"})
             assert(view.SelectedSkillId == "keep-current" and view.PendingId == "skill-loadout-load-closed")
         """)
 

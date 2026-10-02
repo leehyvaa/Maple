@@ -76,71 +76,19 @@ script LeagueTeamDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildGeneratedMember(table template, integer teamSeed, integer powerPercent, integer varianceBp)
-		-- Builds one fixed rival member by scaling the authored NPC template with a stable offset.
-		local denominator = _LeagueCatalogLogic:GetRuleInteger("BASIS_POINTS_DENOMINATOR")
-		local memberSeed = _DeterministicRandomLogic:NextV1(teamSeed, template.memberIndex)
-		local scaledPower = math.floor(template.power * powerPercent / 100)
-		local spread = math.floor(scaledPower * varianceBp / denominator)
-		local power = math.max(1, scaledPower + self:RollRange(memberSeed, spread))
-		local statScale = powerPercent
-		return {
-			memberIndex = template.memberIndex,
-			displayName = _CharacterGenerationCatalogLogic:GetNameBySeed(memberSeed),
-			roleTag = template.roleTag,
-			rangeTag = template.rangeTag,
-			level = math.max(1, math.floor(template.level * statScale / 100)),
-			power = power,
-			str = math.max(1, math.floor(template.str * statScale / 100)),
-			agi = math.max(1, math.floor(template.agi * statScale / 100)),
-			int = math.max(1, math.floor(template.int * statScale / 100)),
-			vit = math.max(1, math.floor(template.vit * statScale / 100)),
-			sense = math.max(1, math.floor(template.sense * statScale / 100)),
-			luck = math.max(1, math.floor(template.luck * statScale / 100))
-		}
-	end
-
-	@ExecSpace("ServerOnly")
-	method table BuildGeneratedRoster(integer teamSeed, integer powerPercent, integer rosterSize)
-		-- Builds one rival roster that stays fixed for the whole season.
-		local templates = _SnapshotMatchCatalogLogic:GetNpcMembers()
-		if #templates < 1 then
-			return {}
-		end
-		local varianceBp = _LeagueCatalogLogic:GetRuleInteger("MEMBER_POWER_VARIANCE_BP")
-		local members = {}
-		for slot = 1, rosterSize do
-			local template = templates[((slot - 1) % #templates) + 1]
-			local rosterMember = self:BuildGeneratedMember(template, teamSeed, powerPercent, varianceBp)
-			rosterMember.memberIndex = slot
-			table.insert(members, rosterMember)
-		end
-		return members
-	end
-
-	@ExecSpace("ServerOnly")
 	method table BuildGhostRoster(table ghost, integer rosterSize)
-		-- Normalizes one public user snapshot into the fixed league roster shape.
+		-- Preserves the actual public combat loadout of the three Diamond-marked members.
+		if type(ghost.combatants) ~= "table" or not _RivalSquadGenerationLogic:IsValidCombatRoster(ghost.combatants) then return {} end
 		local members = {}
 		for slot = 1, rosterSize do
-			local source = ghost.members ~= nil and ghost.members[slot] or nil
+			local source = ghost.combatants ~= nil and ghost.combatants[slot] or nil
 			if source == nil then
 				return {}
 			end
-			table.insert(members, {
-				memberIndex = slot,
-				displayName = tostring(source.displayName or ""),
-				roleTag = tostring(source.roleTag or "FRONT"),
-				rangeTag = tostring(source.rangeTag or "MELEE"),
-				level = math.max(1, math.floor(tonumber(source.level) or 1)),
-				power = math.max(1, math.floor(tonumber(source.power) or 1)),
-				str = math.max(1, math.floor(tonumber(source.str) or 1)),
-				agi = math.max(1, math.floor(tonumber(source.agi) or 1)),
-				int = math.max(1, math.floor(tonumber(source.int) or 1)),
-				vit = math.max(1, math.floor(tonumber(source.vit) or 1)),
-				sense = math.max(1, math.floor(tonumber(source.sense) or 1)),
-				luck = math.max(1, math.floor(tonumber(source.luck) or 1))
-			})
+			local copied = _MasterDataValueLogic:CopyValue(source)
+			copied.memberIndex = slot
+			copied.characterId = "ghost:" .. ghost.publicOwnerId .. ":S" .. tostring(slot)
+			table.insert(members, copied)
 		end
 		return members
 	end
@@ -275,7 +223,7 @@ script LeagueTeamDomainLogic extends Logic
 		local ghostEmblemId = ""
 		if request.tier.opponentSource == "USER_GHOST" then
 			local ghost = request.ghosts ~= nil and request.ghosts[rivalIndex] or nil
-			if ghost ~= nil then
+			if ghost ~= nil and _RivalSquadGenerationLogic:IsForeignSnapshot(ghost, request.ownerId or "") then
 				members = self:BuildGhostRoster(ghost, rosterSize)
 				if #members == rosterSize then
 					source = "USER_GHOST"
@@ -289,7 +237,10 @@ script LeagueTeamDomainLogic extends Logic
 			end
 		end
 		if #members ~= rosterSize then
-			members = self:BuildGeneratedRoster(teamSeed, request.tier.opponentPowerPercent, rosterSize)
+			local generated = _RivalSquadGenerationLogic:BuildSquad(request.growthReference or {},
+				request.anchorPower, teamSeed, "generated:league:" .. tostring(request.seasonSeed) .. ":" .. self:BuildTeamId(rivalIndex))
+			if not generated.ok then return nil end
+			members = _RivalSquadGenerationLogic:CompactRoster(generated.combatants)
 		end
 		if #members ~= rosterSize then
 			return nil
@@ -301,6 +252,7 @@ script LeagueTeamDomainLogic extends Logic
 			emblemId = ghostEmblemId ~= "" and ghostEmblemId or (emblemId or ""),
 			isPlayer = false,
 			source = source,
+			publicOwnerId = source == "USER_GHOST" and request.ghosts[rivalIndex].publicOwnerId or "",
 			power = self:SumRosterPower(members),
 			members = members
 		}
@@ -342,8 +294,22 @@ script LeagueTeamDomainLogic extends Logic
 		if #emblemIds ~= rivalCount then
 			return { ok = false, code = "LEAGUE_EMBLEM_POOL_UNAVAILABLE", teams = {} }
 		end
+		-- Pack valid foreign members first so a bad/duplicate candidate does not consume a user-team slot.
+		local ghosts = {}
+		local usedOwners = {}
+		for _, ghost in ipairs(request.ghosts or {}) do
+			if type(ghost) == "table" and _RivalSquadGenerationLogic:IsForeignSnapshot(ghost, request.ownerId or "")
+				and ghost.active == true and ghost.leagueTierId == "DIAMOND" and not usedOwners[ghost.publicOwnerId]
+				and type(ghost.combatants) == "table" and _RivalSquadGenerationLogic:IsValidCombatRoster(ghost.combatants) then
+				usedOwners[ghost.publicOwnerId] = true
+				table.insert(ghosts, ghost)
+				if #ghosts >= rivalCount then break end
+			end
+		end
 		local build = { seasonSeed = request.seasonSeed, tier = request.tier, rosterSize = rosterSize,
-			ghosts = request.ghosts, playerPower = request.playerPower }
+			ghosts = ghosts, playerPower = request.playerPower,
+			anchorPower = request.anchorPower or _LeagueRivalRosterLogic:GradeAnchor(request.tier.dungeonGrade),
+			growthReference = request.growthReference or {}, ownerId = request.ownerId or "" }
 		local teams = { self:BuildPlayerTeam(build) }
 		for rivalIndex = 1, rivalCount do
 			local team = self:BuildRivalTeam(build, rivalIndex, teamNameIds[rivalIndex], emblemIds[rivalIndex])

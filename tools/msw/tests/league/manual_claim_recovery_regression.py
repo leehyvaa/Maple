@@ -28,7 +28,7 @@ class ManualClaimRecoveryRegression(unittest.TestCase):
         for name, methods in [
             ("LeagueApplicationLogic", {"Failure", "ResolveProgressMode",
                 "ResolveSettlementTarget", "SettleMatch", "ApplyMatchSettlement"}),
-            ("LeagueApplicationSupportLogic", {"Failure", "ResolveDomains", "ResolveProfile", "ResolveProgressMode",
+            ("LeagueApplicationSupportLogic", {"SettleAutoMatch", "ResolveEntryAfterAbandon", "AbortMatch", "CancelUnstartedEntry", "Failure", "ResolveDomains", "ResolveProfile", "ResolveProgressMode",
                 "ResolveSettlementTarget", "SettleMatch", "PreserveClaimedRunBeforeDispatch",
                 "ApplyMatchSettlement"}),
             ("PlayerLeagueComponent", None),
@@ -36,7 +36,7 @@ class ManualClaimRecoveryRegression(unittest.TestCase):
                 "CommitRunClaim", "RestorePayload", "CreateWorkingCopy", "Success",
                 "BuildClientRun", "ProjectClientManual", "Failure",
                 "IsEphemeralHeader", "GetAuthoritativeRunData"}),
-            ("ExplorationSettlementApplicationLogic", {"ClaimManual"}),
+            ("ExplorationSettlementServiceLogic", {"ClaimManual"}),
             ("SettlementLogic", {"EnsureSettlement", "ResumeAll"}),
             ("LeagueMatchDomainLogic", {"ReadCount", "BuildPerformanceScoreBreakdown"}),
             ("PlayerRunStateClientProjectionSupportLogic", None),
@@ -52,6 +52,8 @@ class ManualClaimRecoveryRegression(unittest.TestCase):
     def setUp(self):
         self.lua.globals().league_rule = lambda key: self.league_rules[key]
         self.lua.execute("""
+            -- This fixture isolates scoring/claim recovery; chest delivery has its own regression suite.
+            _LeagueRewardChestDomainLogic={Roll=function()return nil end}
             _MasterDataValueLogic.CopyJsonSafe = _MasterDataValueLogic.CopyValue
             _PersistenceDomainRegistryLogic.ActiveRunKey = 'ActiveRun'
             _PersistenceDomainRegistryLogic.RunHistoryKey = 'RunHistory'
@@ -66,11 +68,11 @@ class ManualClaimRecoveryRegression(unittest.TestCase):
             _ResourceEconomyCatalogLogic = {GetSettlementNumber=function() return 64 end}
             _ExplorationRunQueryLogic = {IsPlayerTerminalForSettlement=function() return true end}
             _PlayerRunStateClientProjectionSupportLogic.ProjectClientManual = function() return nil end
-            _ExplorationSettlementApplicationLogic.SaveManualReplayArchive =
+            _ExplorationSettlementServiceLogic.SaveManualReplayArchive =
                 function() return {ok=true, storageKey='replay-test'} end
-            _ExplorationSettlementApplicationLogic.ApplyManualCharacterMeta = function() return false end
+            _ExplorationSettlementServiceLogic.ApplyManualCharacterMeta = function() return false end
             -- This fixture ports history; archive/evidence regressions exercise its actual writer.
-            _ExplorationSettlementApplicationLogic.RecordClaimEvidence = function() end
+            _ExplorationSettlementServiceLogic.RecordClaimEvidence = function() end
 	            grants, stages, drains, prepares, prepareFails, prepareThrows, stageFails, dirty, writes, persisted = 0, 0, 0, 0, false, false, false, {}, {}, {}
 	            _GameplayFactOutboxLogic = {
 	                Stage=function() stages=stages+1 return not stageFails end,
@@ -191,7 +193,7 @@ class ManualClaimRecoveryRegression(unittest.TestCase):
                 return {league=league,runState=runState} end
             _LeagueApplicationSupportLogic.ResolveDomains=_LeagueApplicationLogic.ResolveDomains
             function claimNormally()
-                local claim=_ExplorationSettlementApplicationLogic:ClaimManual(
+                local claim=_ExplorationSettlementServiceLogic:ClaimManual(
                     owner,'private-owner','run-league',7,'claim-original')
                 assert(claim.ok and claim.duplicate~=true)
                 assert(grants==1 and resources:GetData().gold==25 and #writes==1)
@@ -250,7 +252,7 @@ class ManualClaimRecoveryRegression(unittest.TestCase):
             local beforeQuest=quests.PayloadJson
             local beforeAchievement=achievements.PayloadJson
             prepareFails=true
-            local result=_ExplorationSettlementApplicationLogic:ClaimManual(
+            local result=_ExplorationSettlementServiceLogic:ClaimManual(
                 owner,'private-owner','run-league',7,'claim-prepare-fails')
             assert(not result.ok and result.code=='FACT_OUTBOX_PREPARE_FAILED')
             assert(#writes==0 and drains==0 and prepares==1)
@@ -268,7 +270,7 @@ class ManualClaimRecoveryRegression(unittest.TestCase):
             local beforeQuest=quests.PayloadJson
             local beforeAchievement=achievements.PayloadJson
             stageFails=true
-            local result=_ExplorationSettlementApplicationLogic:ClaimManual(
+            local result=_ExplorationSettlementServiceLogic:ClaimManual(
                 owner,'private-owner','run-league',7,'claim-stage-fails')
             assert(not result.ok and result.code=='FACT_OUTBOX_STAGE_FAILED')
             assert(#writes==0 and drains==0 and prepares==0 and stages==1)
@@ -282,7 +284,7 @@ class ManualClaimRecoveryRegression(unittest.TestCase):
             local data=runState:GetData()
             data.run.rewardMode='PRACTICE'
             runState:RestorePayload(_HttpService:JSONEncode(data))
-            local result=_ExplorationSettlementApplicationLogic:ClaimManual(
+            local result=_ExplorationSettlementServiceLogic:ClaimManual(
                 owner,'private-owner','run-league',7,'claim-practice')
             assert(result.ok and result.duplicate~=true)
             assert(stages==0 and prepares==0 and drains==1)
@@ -298,7 +300,7 @@ class ManualClaimRecoveryRegression(unittest.TestCase):
             local beforeQuest=quests.PayloadJson
             local beforeAchievement=achievements.PayloadJson
             prepareThrows=true
-            local result=_ExplorationSettlementApplicationLogic:ClaimManual(
+            local result=_ExplorationSettlementServiceLogic:ClaimManual(
                 owner,'private-owner','run-league',7,'claim-prepare-throws')
             assert(not result.ok and result.code=='FACT_OUTBOX_PREPARE_FAILED')
             assert(#writes==0 and drains==0 and prepares==0 and stages==1)
@@ -311,7 +313,7 @@ class ManualClaimRecoveryRegression(unittest.TestCase):
         self.lua.execute("""
             local beforeRun=runState.PayloadJson
             components['script.PlayerQuestProgressComponent']=nil
-            local result=_ExplorationSettlementApplicationLogic:ClaimManual(
+            local result=_ExplorationSettlementServiceLogic:ClaimManual(
                 owner,'private-owner','run-league',7,'claim-missing-quest')
             assert(not result.ok and result.code=='SETTLEMENT_DOMAIN_MISSING')
             assert(#writes==0 and grants==0 and stages==0 and prepares==0 and drains==0)
@@ -328,7 +330,7 @@ class ManualClaimRecoveryRegression(unittest.TestCase):
                     local expected=scoreClaim(normal,'claim-original')
                     reloadClaimBoundary()
                     local savedRun=runState.PayloadJson
-                    local retry=_ExplorationSettlementApplicationLogic:ClaimManual(
+                    local retry=_ExplorationSettlementServiceLogic:ClaimManual(
                         owner,'private-owner','run-league',7,retry_action)
                     assert(retry.ok and retry.duplicate,'completed claim did not accept stale-version retry')
                     assert(retry.cargo==nil,'do not replay public cargo to fix internal League scoring')
@@ -385,7 +387,7 @@ class ManualClaimRecoveryRegression(unittest.TestCase):
     def test_claim_owner_guard_precedes_duplicate_and_league_identity_remains_strict(self):
         self.lua.execute("""
             local normal=claimNormally()
-            local wrongOwner=_ExplorationSettlementApplicationLogic:ClaimManual(
+            local wrongOwner=_ExplorationSettlementServiceLogic:ClaimManual(
                 owner,'different-owner','run-league',7,'claim-retry')
             assert(not wrongOwner.ok and wrongOwner.code=='NOT_OWNER')
             assert(grants==1 and #writes==1)

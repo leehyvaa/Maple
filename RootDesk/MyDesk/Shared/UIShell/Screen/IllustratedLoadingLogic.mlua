@@ -261,12 +261,17 @@ script IllustratedLoadingLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SetProgress(number value)
-		-- The generated crystal strip is resized, retaining an anchored left edge.
-		self.Progress = value
+		-- Keep loading artwork fixed; exclude this strip's transparent side margins from the ratio.
+		local ratio = math.max(0, math.min(1, value))
+		self.Progress = ratio
 		-- Reveal the fixed artwork instead of stretching its transparent margins with progress.
 		_UIViewportLayoutLogic:FitLoadingChrome()
-		self.Bar.FillAmount = math.max(0, math.min(1, value))
-		self.Percent.Text = tostring(math.floor(value * 100)) .. "%"
+		self.Bar.FillAmount = ratio
+		if self.Bar.ImageRUID.DataId == _PresentationAssetCatalogLogic:GetRuid("UI.LOADING.CHROME") then
+			self.Bar.FillAmount = (100 + 1972 * ratio) / 2172
+		end
+		self.Bar.Entity.Enable = ratio > 0
+		self.Percent.Text = tostring(math.floor(ratio * 100)) .. "%"
 	end
 
 	@ExecSpace("ClientOnly")
@@ -416,6 +421,7 @@ script IllustratedLoadingLogic extends Logic
 				return
 			end
 			if _UITransitionStatusLogic:IsBusy("STANDARD") or _UITransitionStatusLogic:IsBusy("STYLE") then return end
+			if self.Mode == "STARTUP" and not _UILargeScreenLayoutLogic:FreezeSessionLayout() then return end
 			self.Revealing = true
 			_UIViewportLayoutLogic:StopLoadingLayout()
 			if self.Mode == "STARTUP" then self.StartupBlackout.Enable = true end

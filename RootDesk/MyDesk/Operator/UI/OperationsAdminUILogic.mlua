@@ -3,6 +3,7 @@ script OperationsAdminUILogic extends Logic
 
 	property table PolicyRules = nil
 
+	@ExecSpace("ClientOnly")
 	method table GetPolicy()
 		-- Cache validated operational limits before processing operator requests.
 		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
@@ -44,6 +45,7 @@ script OperationsAdminUILogic extends Logic
 	property any CloseHandler = nil
 	property table Handlers = {}
 	property string AuthorizationRequestId = ""
+	property number AuthorizationRequestAge = 0
 	property string CurrentTab = "EVENT"
 	property string PendingCommand = ""
 	property string PendingFormAction = ""
@@ -68,7 +70,7 @@ script OperationsAdminUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string FeatureName(string id)
 		local names = { LIVEOPS_ENABLED = true, EVENT_BOARD_ENABLED = true, GM_MESSAGE_ENABLED = true,
-			OBJECTIVES_ENABLED = true, GENERAL_MAIL_ENABLED = true, DIALOG_ENABLED = true, OPERATOR_CONSOLE_ENABLED = true }
+			OBJECTIVES_ENABLED = true, GENERAL_MAIL_ENABLED = true, DIALOG_ENABLED = true, OPERATOR_ADMIN_ENABLED = true, OPERATOR_CONSOLE_ENABLED = true }
 		return names[id] and self:Copy("flag_" .. id) or id
 	end
 
@@ -125,7 +127,7 @@ script OperationsAdminUILogic extends Logic
 		end
 		local toggle = self:Control("Content/Editor/Toggle")
 		toggle.Enable = tab == "EVENT" or tab == "FLAG"
-		toggle.UITransformComponent.anchoredPosition = Vector2(126, tab == "EVENT" and -104 or 132)
+		toggle.UITransformComponent.anchoredPosition = Vector2(126, tab == "EVENT" and -132 or 100)
 		self:SetToggle(true)
 		self.BodyText.Text = self:Copy("guide_" .. tab)
 			self.StatusText.Text = self:Copy("steps_review")
@@ -541,7 +543,7 @@ script OperationsAdminUILogic extends Logic
 			self.StatusText.Text = self:Copy("steps_review")
 		if self.CurrentTab == "MAIL" then
 			local template = self:FindMailTemplate(self.ValueInput.Text)
-				if template ~= nil then summary = summary .. "\n" .. string.format(self:Copy("mail_review_title"), tostring(template.title))
+				if template ~= nil then summary = summary .. "\n" .. _PresentationCopyCatalogLogic:FormatLegacy(self:Copy("mail_review_title"), { tostring(template.title) })
 					.. "\n" .. self:Copy("mail_target_all")
 				.. _OperatorOperationPresenterLogic:MailAttachments(template.attachmentJson) end
 		end
@@ -583,8 +585,7 @@ script OperationsAdminUILogic extends Logic
 		local template = self:FindMailTemplate(self.ValueInput.Text or "")
 			local summary = self:Copy("mail_template_missing")
 			if template ~= nil then
-				summary = string.format(self:Copy("mail_template_summary"), tostring(template.title or ""), tostring(template.sender or ""),
-					tostring(template.retentionDays or ""))
+				summary = _PresentationCopyCatalogLogic:FormatLegacy(self:Copy("mail_template_summary"), { tostring(template.title or ""), tostring(template.sender or ""), tostring(template.retentionDays or "") })
 					.. _OperatorOperationPresenterLogic:MailAttachments(template.attachmentJson) .. "\n" .. tostring(template.message or "")
 		end
 		self:Control("Content/Editor/TemplateSummary").TextGUIRendererComponent.Text = summary
@@ -592,11 +593,13 @@ script OperationsAdminUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RefreshSnapshot()
+		-- Start one bounded read of current workspace authorization and operational data.
 		if self.AuthorizationRequestId ~= "" then return end
 		local bridge = self:GetBridge()
 		if bridge == nil then return end
 		self.SnapshotRefresh = true
 		self.AuthorizationRequestId = "admin-refresh:" .. _UtilLogic:NewGuid()
+		self.AuthorizationRequestAge = 0
 			self.StatusText.Text = self:Copy("refreshing_authorization")
 		_GameRequestBridgeFeatureLogic:RequestGetOperatorCommands(bridge, "", self.AuthorizationRequestId)
 	end
@@ -604,6 +607,7 @@ script OperationsAdminUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OpenCommandConsole(string draft)
 		-- Carries only the draft; the console performs its own tracked server authorization.
+		if not _FeatureClientLogic:IsEnabled("OPERATOR_CONSOLE_ENABLED") then return end
 		local payloadJson = _HttpService:JSONEncode({ draft = draft or "" })
 		_UIScreenStateLogic:Navigate("OPEN_OPERATOR_COMMAND", payloadJson)
 	end
@@ -615,6 +619,7 @@ script OperationsAdminUILogic extends Logic
 		if isvalid(self.ConfirmPopup) then self.ConfirmPopup.Enable = false end
 		self.SnapshotRefresh = false
 		self.AuthorizationRequestId = "admin-auth:" .. _UtilLogic:NewGuid()
+		self.AuthorizationRequestAge = 0
 		local bridge = self:GetBridge()
 		if bridge ~= nil then _GameRequestBridgeFeatureLogic:RequestGetOperatorCommands(bridge, "", self.AuthorizationRequestId)
 		else _UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "") end
@@ -623,6 +628,10 @@ script OperationsAdminUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Close()
 		-- Returns to product home through canonical navigation.
+		self.AuthorizationRequestId = ""
+		self.AuthorizationRequestAge = 0
+		self.SnapshotRefresh = false
+		self.CanInspectAccount = false
 		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
 	end
 
@@ -634,6 +643,7 @@ script OperationsAdminUILogic extends Logic
 		self.PendingCommand = ""
 		self.PendingPlayerCommit = false
 		self.AuthorizationRequestId = ""
+		self.AuthorizationRequestAge = 0
 		self.AccountRequestId = ""
 		self.AccountProfileCode = ""
 		self.CanInspectAccount = false
@@ -677,10 +687,12 @@ script OperationsAdminUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnAuthorizationResult(UIPresentationEvent event)
+		-- Only the current authorization request may reveal or refresh this workspace.
 		if event.Topic ~= "REQUEST_RESULT" or event.Action ~= "GetOperatorCommands" or self.AuthorizationRequestId == "" then return end
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
 		if envelope == nil or envelope.clientActionId ~= self.AuthorizationRequestId then return end
 		self.AuthorizationRequestId = ""
+		self.AuthorizationRequestAge = 0
 		if not envelope.ok then _UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "") return end
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
 		if payload == nil or payload.admin == nil then _UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "") return end
@@ -733,6 +745,19 @@ script OperationsAdminUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
+		-- Bound authorization reads so lost replies cannot leave a hidden or stale workspace pending forever.
+		if self.AuthorizationRequestId ~= "" then
+			self.AuthorizationRequestAge += delta
+			if self.AuthorizationRequestAge > self:GetPolicy().OPS_UI_ACCOUNT_TIMEOUT_SECONDS then
+				self.AuthorizationRequestId = ""
+				self.AuthorizationRequestAge = 0
+				self.SnapshotRefresh = false
+				self.CanInspectAccount = false
+				log_warning("DE-OPS WORKSPACE_AUTH_TIMEOUT")
+				_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+				return
+			end
+		end
 		if self.AccountRequestId ~= "" and _UtilLogic.ElapsedSeconds - self.AccountRequestStarted > self:GetPolicy().OPS_UI_ACCOUNT_TIMEOUT_SECONDS then
 			self.AccountRequestId = ""
 			self.StatusText.Text = self:Copy("account_timeout")

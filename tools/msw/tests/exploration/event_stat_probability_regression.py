@@ -25,11 +25,12 @@ class EventStatProbabilityRegression(unittest.TestCase):
         cls.h = create_harness()
         cls.lua = cls.h.lua
         cls.h.load_class('DungeonEventLogic', {'GetEffectiveStat', 'BuildChoiceCheckPreview',
-            'BuildActivityCheckPreviews', 'ResolveActivity'})
+            'BuildActivityCheckPreviews', 'ValidateChoiceCosts', 'ResolveActivity'})
         cls.h.load_class('DungeonExplorationRulesLogic', {'GetExplorationRequiredStat', 'GetGradeRequiredStat',
             'GetPartyAverageStat', 'GetPartyHighestStat', 'GetMiniGameSenseValue'})
+        cls.h.load_class('DungeonExplorationRulesSupportLogic', {'BasisPoints'})
         cls.h.load_class('PlayerRunStateClientProjectionSupportLogic', {'ProjectClientPendingActivity'})
-        cls.h.load_class('ManualExplorationActivityPresenterLogic', {'BuildEventView', 'BuildEventStatHint',
+        cls.h.load_class('ManualExplorationActivityPresenterLogic', {'BuildEventView', 'BuildEventStatHint', 'BuildEventCheckTag', 'JoinEventCheckTags', 'GetEventChanceBp',
             'GetEventPromptStory', 'GetEventResultStory', 'BuildEventResultView', 'ApplyEventView'})
         cls.h.load_class('ClientDisplaySettingsLogic', {'StatLabel'})
         cls.lua.globals().grades = cls.lua.table_from({r['gradeId']: int(r['requiredStat'])
@@ -166,6 +167,33 @@ class EventStatProbabilityRegression(unittest.TestCase):
             local resultView=_ManualExplorationActivityPresenterLogic:BuildEventResultView({eventId='test',resolution=result})
             assert(resultView.body:find('70.00%',1,true))
             assert(_DungeonEventLogic:ResolveActivity(run,party,activity,false,nil).passed)
+        ''')
+
+    def test_fairy_dialogue_uses_individual_intelligence_and_matching_stories(self):
+        self.lua.execute('''
+            local fairy=nil
+            for _,entry in ipairs(authoredChoices) do
+                if entry.choiceId=='evt_fairy_ring__guard_ring' then fairy=entry end
+            end
+            assert(fairy.stat=='int' and fairy.aggregation=='HIGHEST' and fairy.difficulty=='NORMAL')
+            assert(fairy.displayName=='대화를 시도한다')
+            local p={snapshots={{stats={int=2,sense=999}}, {stats={int=10,sense=1}}, {stats={int=4,sense=999}}}}
+            local check=_DungeonEventLogic:BuildChoiceCheckPreview(run,p,fairy)
+            assert(check.effectiveStat==10 and check.successChanceBp==7000)
+            p.snapshots[2].stats.int=4
+            assert(_DungeonEventLogic:BuildChoiceCheckPreview(run,p,fairy).successChanceBp<check.successChanceBp)
+            p.snapshots[2].stats.int=16
+            assert(_DungeonEventLogic:BuildChoiceCheckPreview(run,p,fairy).successChanceBp>check.successChanceBp)
+            local prompt=_ManualExplorationActivityPresenterLogic:GetEventPromptStory({eventId='evt_fairy_ring'})
+            assert(prompt:find('대화를 시도',1,true) and not prompt:find('고리',1,true))
+            for _,outcome in ipairs({'SUCCESS','FAILURE','PASSED'}) do
+                local result={eventId='evt_fairy_ring',choice=outcome=='PASSED' and 'PASS' or 'CHOICE_1',
+                    resolution={summaryCode='EVENT_'..outcome,success=outcome=='SUCCESS',passed=outcome=='PASSED'}}
+                local story=_ManualExplorationActivityPresenterLogic:GetEventResultStory(result)
+                if outcome=='SUCCESS' then assert(story:find('12% 증가',1,true) and story:find('50틱',1,true))
+                elseif outcome=='FAILURE' then assert(story:find('요정들이 화를',1,true) and story:find('12% 감소',1,true))
+                else assert(story:find('조용히 지나',1,true) and not story:find('12%',1,true)) end
+            end
         ''')
 
 

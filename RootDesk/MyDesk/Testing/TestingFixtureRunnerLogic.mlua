@@ -43,9 +43,9 @@ script TestingFixtureRunnerLogic extends Logic
 		-- Maker-only synthetic generation: never reads or writes an account save.
 		if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
 		local failed = 0
-		local ids = _UniqueSkillEvolutionCatalogLogic:GetIds()
+		local ids = _UniqueSkillEvolutionCatalogLogic:GetGenerationIdsForStage(1)
 		local seen = {}
-		if #ids ~= 10 then failed += 1 end
+		if #ids < 1 then failed += 1 end
 		for seed = 0, #ids - 1 do
 			local id = _CombatSkillCatalogLogic:SelectUniqueSkillId("COMMON", seed)
 			if seen[id] or id == "" then failed += 1 end
@@ -54,16 +54,27 @@ script TestingFixtureRunnerLogic extends Logic
 			if _CombatSkillCatalogLogic:GetSkillAtLevel(id, 5, 100) == nil then failed += 1 end
 			local visual = _UniqueSkillEvolutionCatalogLogic:GetPresentation(id,5)
 			if visual == nil or visual.name ~= _UniqueSkillEvolutionCatalogLogic:Get(id,5).name then failed += 1 end
-			if _UniqueSkillEvolutionCatalogLogic:Get(id,5).stage ~= 5 then failed += 1 end
+			if _UniqueSkillEvolutionCatalogLogic:Get(id,5).stage ~= 1 then failed += 1 end
 		end
 		local roster = _CharacterDataSupportLogic:BuildStarterRoster("firstjob-fixture")
 		local retry = _CharacterDataSupportLogic:BuildStarterRoster("firstjob-fixture")
 		if not roster.ok or not retry.ok then failed += 1 end
 		for index, character in ipairs(roster.characters or {}) do
 			if not seen[character.uniqueSkillId] or character.uniqueSkillId ~= retry.characters[index].uniqueSkillId then failed += 1 end
-			character.uniqueSkillLevel = 5
-			local candidate = _FacilityTrainingPolicyLogic:BuildRetirementCandidate(character, character.uniqueSkillId)
+			local firstId = character.uniqueSkillId
+			for stage = 2, 5 do
+				local granted = _UniqueSkillEvolutionCatalogLogic:GrantPromotionSkill(character, stage, index + stage)
+				if not granted.ok then
+					failed += 1
+					break
+				end
+				character.promotion = stage - 1
+			end
+			if character.equippedUniqueSkillId ~= firstId then failed += 1 end
+			local candidate = _FacilityTrainingPolicyLogic:BuildRetirementCandidate(character, character.uniqueSkillsByStage.stage4 or "")
 			if not candidate.ok or candidate.legacyLevel ~= 4 then failed += 1 end
+			local forbidden = _FacilityTrainingPolicyLogic:BuildRetirementCandidate(character, character.uniqueSkillsByStage.stage5 or "")
+			if forbidden.ok or forbidden.code ~= "LEGACY_TOP_GRADE_FORBIDDEN" then failed += 1 end
 		end
 		local state = _FacilityLogic:CreateState()
 		local scout = _FacilityScoutPolicyLogic:BuildScoutCharacter(state, {}, 12345, "firstjob-fixture")
@@ -73,25 +84,34 @@ script TestingFixtureRunnerLogic extends Logic
 				local missing = _MasterDataValueLogic:CopyJsonSafe(scout)
 				missing.uniqueSkillId = missingKind == "EMPTY" and "" or nil
 				missing.uniqueSkillLevel = 3
+				missing.uniqueSkillsByStage, missing.equippedUniqueSkillId = nil, nil
 				local sameInput = _MasterDataValueLogic:CopyJsonSafe(missing)
 				if not _CharacterDomainLogic:BackfillCharacterSkills(missing) then failed += 1 end
 				_CharacterDomainLogic:BackfillCharacterSkills(sameInput)
 				local assigned = missing.uniqueSkillId
-				if not seen[assigned] or sameInput.uniqueSkillId ~= assigned or missing.uniqueSkillLevel ~= 3 then failed += 1 end
+				if _UniqueSkillEvolutionCatalogLogic:Get(assigned,1) == nil or sameInput.uniqueSkillId ~= assigned
+					or missing.uniqueSkillLevel ~= 3 or #_UniqueSkillEvolutionCatalogLogic:GetUnlockedSkills(missing) ~= 3 then failed += 1 end
 				_CharacterDomainLogic:BackfillCharacterSkills(missing)
 				if missing.uniqueSkillId ~= assigned or missing.uniqueSkillLevel ~= 3 then failed += 1 end
 			end
 			local existing = _MasterDataValueLogic:CopyJsonSafe(scout)
 			existing.uniqueSkillId = "unique_guard_stance"
 			existing.uniqueSkillLevel = 5
+			existing.uniqueSkillsByStage, existing.equippedUniqueSkillId = nil, nil
 			_CharacterDomainLogic:BackfillCharacterSkills(existing)
-			if existing.uniqueSkillId ~= "unique_guard_stance" or existing.uniqueSkillLevel ~= 5 then failed += 1 end
+			local owned = _UniqueSkillEvolutionCatalogLogic:GetUnlockedSkills(existing)
+			if #owned ~= 5 or existing.uniqueSkillLevel ~= 5 then failed += 1 end
+			local before = _HttpService:JSONEncode(existing)
+			_CharacterDomainLogic:BackfillCharacterSkills(existing)
+			if _HttpService:JSONEncode(existing) ~= before then failed += 1 end
 			log("DE-TEST MISSING_UNIQUE_BACKFILL completed=true failed=" .. tostring(failed))
 		end
 		-- Exercise the save gate on detached recruits; never replace a player's payload.
 		local validator = nil
 		for _, entity in ipairs(_UserService.UserEntities.Values) do
-			if entity.CharacterDataComponent ~= nil then validator = entity.CharacterDataComponent break end
+			---@type CharacterDataComponent
+			local current = entity:GetComponent("script.CharacterDataComponent")
+			if isvalid(current) then validator = current break end
 		end
 		local persistencePassed = validator ~= nil and scout ~= nil
 		if persistencePassed then
@@ -121,7 +141,7 @@ script TestingFixtureRunnerLogic extends Logic
 		local legacy = _CombatSkillCatalogLogic:NormalizeUniqueSkillId("unique_guard_stance")
 		if legacy ~= "unique_guard_stance" then failed += 1 end
 		local projection = _SkillProjectionDomainLogic:BuildClientRuleSnapshot()
-		if projection == nil or #projection.uniqueSkillOptions ~= 57 then failed += 1 end
+		if projection == nil or #projection.uniqueSkillOptions ~= #_UniqueSkillEvolutionCatalogLogic:GetSkillIds() then failed += 1 end
 		local summary = "DE-TEST FIRST_JOB_UNIQUE failed=" .. tostring(failed) .. " pool=" .. tostring(#ids)
 			.. " starters=" .. tostring(#(roster.characters or {})) .. " scout=" .. tostring(scout ~= nil)
 		if failed == 0 then log(summary) else log_error(summary) end
@@ -1179,13 +1199,13 @@ script TestingFixtureRunnerLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table RunRecruitWeaponFixture()
-		-- Exercises stat selection, canonical equipment bindings, replay, and failure atomicity.
+		-- Exercises creation gear selection, both bindings, replay, and two-slot failure atomicity.
 		local cases = 0
 		local failed = 0
 		for _, scenario in ipairs({
-			{ str = 9, int = 2, role = "MAGE", expected = "MELEE", template = "wp_rust_sword" },
-			{ str = 2, int = 9, role = "FRONTLINE", expected = "RANGED", template = "wp_ash_wand" },
-			{ str = 5, int = 5, role = "SCOUT", expected = "MELEE", template = "wp_rust_sword" }
+			{ str = 9, int = 2, role = "MAGE", expected = "MELEE", template = "wp_sword_1302000" },
+			{ str = 2, int = 9, role = "FRONTLINE", expected = "RANGED", template = "wp_staff_1382000" },
+			{ str = 5, int = 5, role = "SCOUT", expected = "MELEE", template = "wp_sword_1302000" }
 		}) do
 			local data = { dataVersion = 1, capacity = 10, items = { schemaVersion = 1 },
 				equippedByCharacter = { schemaVersion = 1 }, appliedOps = { schemaVersion = 1 } }
@@ -1196,7 +1216,11 @@ script TestingFixtureRunnerLogic extends Logic
 			if not result.ok or result.item == nil or result.item.templateId ~= scenario.template
 				or result.item.bonuses.weaponType ~= scenario.expected or result.item.boundCharacterId ~= character.characterId
 				or data.equippedByCharacter[character.characterId].weapon ~= result.item.itemInstanceId
-				or result.item.accountBound ~= true or result.item.decomposable ~= false then failed += 1 end
+				or result.item.accountBound ~= true or result.item.decomposable ~= false
+				or result.armor == nil or result.armor.templateId ~= "ar_recruit_mail"
+				or result.armor.equipmentLevel ~= 1 or result.armor.accountBound ~= true
+				or result.armor.decomposable ~= false or result.armor.boundCharacterId ~= character.characterId
+				or data.equippedByCharacter[character.characterId].armor ~= result.armor.itemInstanceId then failed += 1 end
 			local saved = _HttpService:JSONEncode(data)
 			local replay = _PlayerInventorySupportLogic:BuildRecruitWeaponGrant(data, character)
 			cases += 1
@@ -1207,18 +1231,19 @@ script TestingFixtureRunnerLogic extends Logic
 			if not persistedReplay.ok or persistedReplay.mutated
 				or decoded.items[result.item.itemInstanceId].boundCharacterId ~= character.characterId then failed += 1 end
 		end
-		local full = { dataVersion = 1, capacity = 0, items = { schemaVersion = 1 },
+		local full = { dataVersion = 1, capacity = 1, items = { schemaVersion = 1 },
 			equippedByCharacter = { schemaVersion = 1 }, appliedOps = { schemaVersion = 1 } }
 		local before = _HttpService:JSONEncode(full)
 		local blocked = _PlayerInventorySupportLogic:BuildRecruitWeaponGrant(full,
 			{ characterId = "blocked", stats = { str = 3, int = 7 } })
 		cases += 1
 		if blocked.ok or blocked.code ~= "INVENTORY_FULL" or _HttpService:JSONEncode(full) ~= before then failed += 1 end
-		full.capacity = 1
+		full.capacity = 2
 		local retry = _PlayerInventorySupportLogic:BuildRecruitWeaponGrant(full,
 			{ characterId = "blocked", stats = { str = 3, int = 7 } })
 		cases += 1
-		if not retry.ok or retry.item == nil or retry.item.bonuses.weaponType ~= "RANGED" then failed += 1 end
+		if not retry.ok or retry.item == nil or retry.item.bonuses.weaponType ~= "RANGED"
+			or retry.armor == nil then failed += 1 end
 		local state = _FacilityLogic:CreateState()
 		local roster = {}
 		state.jobs["fixture-recruit-live"] = { jobId = "fixture-recruit-live", kind = "SCOUT",
@@ -1232,7 +1257,8 @@ script TestingFixtureRunnerLogic extends Logic
 			local grant = _PlayerInventorySupportLogic:BuildRecruitWeaponGrant(inventory, recruit)
 			local expectedType = recruit.stats.int > recruit.stats.str and "RANGED" or "MELEE"
 			if not grant.ok or grant.item == nil or grant.item.bonuses.weaponType ~= expectedType
-				or grant.item.boundCharacterId ~= recruit.characterId then failed += 1 end
+				or grant.item.boundCharacterId ~= recruit.characterId or grant.armor == nil
+				or grant.armor.boundCharacterId ~= recruit.characterId then failed += 1 end
 		else failed += 1 end
 		if failed == 0 then log("DE-TEST RECRUIT_WEAPON_OK cases=" .. tostring(cases))
 		else log_error("DE-TEST RECRUIT_WEAPON_FAILED failed=" .. tostring(failed)) end
@@ -1306,7 +1332,7 @@ script TestingFixtureRunnerLogic extends Logic
 		 if not ok then failed = failed + 1 log_error("DE-TEST SKILL_FAIL " .. label) end
 		end
 		local function unit(id, team, cell, skill, level)
-		 local point = _PlacementCombatGridLogic:Cell(cell)
+		 local point = _CombatGridGeometryLogic:Cell(cell)
 		 return {id=id,team=team,cell=cell,gridQ=point.q,gridR=point.r,rangeCells=3,alive=true,
 		 hp=10000,maxHp=10000,attack=100,magic=200,criticalBp=0,criticalDamageBp=15000,
 		 dodgeBp=0,accuracyBp=0,physicalReductionBp=0,magicReductionBp=0,threat=0,

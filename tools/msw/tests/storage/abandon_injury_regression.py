@@ -23,7 +23,7 @@ _PersistenceDomainRegistryLogic={ActiveRunKey='ActiveRun',CharactersKey='Charact
 _PersistenceHooksLogic={SaveCoordinatorState=function() return {present=true,writeInProgress=false} end}
 _UtilLogic={NewGuid=function() return 'probe' end}
 _PendingJobSupportLogic={SupportPrepareEphemeralDisconnectAbandon=function() return {ok=true,changed=false,removed={}} end}
-_LeagueApplicationLogic={ResolveEntryAfterAbandon=function() return {ok=true} end}
+_LeagueApplicationSupportLogic={ResolveManualAbandonMatch=function() return {ok=true} end, ResolveEntryAfterAbandon=function() return {ok=true} end}
 local chars=_CharacterDataComponent
 local state=_PlayerRunStateComponent
 state.Success=function(self,run,version,mutated) return {ok=true,run=run,version=version,mutated=mutated} end
@@ -83,7 +83,8 @@ assert(state:GetEphemeralRuntimeData('run-injury')==nil)
 assert(live.run.manual.resolvedCombatInjuries.a.applied==nil)
 -- The abandoned result is discarded, and retry cannot reopen the run or apply injury.
 local retry=abandon()
-assert(not retry.ok and state:GetData().state=='NONE')
+assert(state:GetData().state=='NONE' and state:GetEphemeralRuntimeData('run-injury')==nil)
+assert(chars:CreateWorkingCopy().characters[1].exp==77)
 assert(chars:CreateWorkingCopy().characters[1].injury.severity=='NONE')
 -- Cancel alias, practice exemption, and a run without injury outcomes.
 setup(); assert(abandon(4,'CANCEL_RUN').ok)

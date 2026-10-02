@@ -34,6 +34,7 @@ script LeagueSeasonDomainLogic extends Logic
 		end
 		local teamResult = _LeagueTeamDomainLogic:BuildSeasonTeams({ seasonSeed = request.seasonSeed,
 			tier = request.tier, ghosts = request.ghosts, playerPower = request.playerPower,
+			anchorPower = request.anchorPower, growthReference = request.growthReference, ownerId = request.ownerId,
 			playerEmblemId = request.playerEmblemId or "" })
 		if not teamResult.ok then
 			return { ok = false, code = teamResult.code }
@@ -64,6 +65,9 @@ script LeagueSeasonDomainLogic extends Logic
 			lastMatch = nil,
 			createdAtUtcMs = math.max(0, math.floor(request.nowUtcMs or 0))
 		}
+		season.rivalPolicyVersion = "LEAGUE_LOADOUT_V3"
+		season.rivalAnchorPower = request.anchorPower
+		season.rosterGrowthFrozen = false
 		log("DE-LEAGUE SEASON_CREATED tier=" .. tostring(season.tierId)
 			.. " index=" .. tostring(season.seasonIndex)
 			.. " teams=" .. tostring(#season.teams)
@@ -160,6 +164,18 @@ script LeagueSeasonDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ApplyRegularRound(table season, integer playerScore)
+		-- Preserve the ordinary played-match API and its scoring behavior.
+		return self:ApplyRegularRoundWithOutcome(season, playerScore, false)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyForfeitRegularRound(table season)
+		-- An explicit forfeit advances the usual season path with zero score and last placement.
+		return self:ApplyRegularRoundWithOutcome(season, 0, true)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyRegularRoundWithOutcome(table season, integer playerScore, boolean playerForfeited)
 		-- Resolves the current regular-season round for every team and advances the season cursor.
 		if not self:HasRemainingRound(season) then
 			return { ok = false, code = "LEAGUE_ROUND_UNAVAILABLE" }
@@ -174,6 +190,7 @@ script LeagueSeasonDomainLogic extends Logic
 		local resolved = _LeagueMatchDomainLogic:ResolveRound({ teams = season.teams,
 			playerGroup = groups.playerGroup, otherGroup = groups.otherGroup,
 			playerTeamIndex = season.playerTeamIndex, playerScore = playerScore,
+			playerForfeited = playerForfeited == true,
 			seasonSeed = season.seasonSeed, roundIndex = roundIndex })
 		if not resolved.ok then
 			return resolved
@@ -206,6 +223,18 @@ script LeagueSeasonDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ApplyPlayoffMatch(table season, integer playerScore)
+		-- Preserve the ordinary played-match API and its scoring behavior.
+		return self:ApplyPlayoffMatchWithOutcome(season, playerScore, false)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyForfeitPlayoffMatch(table season)
+		-- An explicit forfeit advances the usual season path with zero score and last placement.
+		return self:ApplyPlayoffMatchWithOutcome(season, 0, true)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyPlayoffMatchWithOutcome(table season, integer playerScore, boolean playerForfeited)
 		-- Resolves one promotion-playoff match and accumulates its score for the final ranking.
 		if season == nil or season.phase ~= "PLAYOFF" or season.playoff == nil then
 			return { ok = false, code = "LEAGUE_PLAYOFF_UNAVAILABLE" }
@@ -220,7 +249,7 @@ script LeagueSeasonDomainLogic extends Logic
 		local beforeStandings = self:BuildStandings(season)
 		local resolved = _LeagueMatchDomainLogic:ResolveMatch({ teams = season.teams,
 			participants = participants, playerTeamIndex = season.playerTeamIndex,
-			playerScore = playerScore, seasonSeed = season.seasonSeed,
+			playerScore = playerScore, playerForfeited = playerForfeited == true, seasonSeed = season.seasonSeed,
 			roundIndex = 1000 + roundIndex })
 		if not resolved.ok then
 			return resolved

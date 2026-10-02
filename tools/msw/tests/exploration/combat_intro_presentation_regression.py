@@ -116,13 +116,13 @@ class ReplayVersionRegression(unittest.TestCase):
                 SetCombatPresentation=function() end,GetBattlePanel=function() return panel end,
                 GetReplayOwner=function() return 'MANUAL' end,GetCombatPresentationKind=function() return 'MONSTER' end,
                 SetReplayComplete=function(value) complete=value end})
-            for _,version in ipairs({currentVersion,'placement-hex-56-inherited-unique-v11'}) do
+            for _,version in ipairs({currentVersion,'placement-hex-56-inherited-unique-v11','placement-hex-56-monster-balance-v12'}) do
                 o:BeginCombatReplay('test',{simRuleVersion=version,winner='PARTY',endTick=80})
                 assert(panel.Enable and not complete)
             end
-            assert(calls.begin==2 and calls.intro==2 and calls.stop==0 and calls.terminal==0)
+            assert(calls.begin==3 and calls.intro==3 and calls.stop==0 and calls.terminal==0)
             o:BeginCombatReplay('test',{simRuleVersion='legacy-v1',winner='PARTY',endTick=80})
-            assert(calls.intro==2 and calls.stop==1 and calls.terminal==1)
+            assert(calls.intro==3 and calls.stop==1 and calls.terminal==1)
         ''')
 
 

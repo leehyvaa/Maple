@@ -16,6 +16,7 @@ class ScheduleTests(unittest.TestCase):
         self.h.load_class('GMMessageScheduleLogic')
         self.h.load_class('GMMessagePublishLogic')
         self.lua.execute('''
+            _NotificationBadgeProjectionLogic={ReadBoardSnapshot=function() return nil end}
             now=0; ready=true; enabled=true; sent={}
             table.clear=function(t)for k in pairs(t)do t[k]=nil end end
             _UtcSchedulePolicyLogic.NowUtcMs=function()return now end

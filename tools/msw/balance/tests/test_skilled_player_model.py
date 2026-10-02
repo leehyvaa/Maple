@@ -48,8 +48,10 @@ class SkilledPlayerModelTests(unittest.TestCase):
     def test_refine_rolls_raise_engraving_power_like_scrolls(self):
         tiers = [(0.7, 10.0), (0.25, 30.0), (0.05, 100.0)]
         base = _expected_drop_engraving_power(tiers, 27, 27)
-        more = _expected_drop_engraving_power(tiers, 54, 27)  # +27 protected refines
+        more = _expected_drop_engraving_power(tiers, 27, 27, refines=27)
         self.assertGreater(more, base)
+        # Once every socket is filled a refine and an extra chaos scroll are the same keep-best reroll.
+        self.assertAlmostEqual(more, _expected_drop_engraving_power(tiers, 54, 27))
 
     def test_daily_refine_stones_schema(self):
         _validate_ev_profile({"daily_refine_stones": 3}, "p")

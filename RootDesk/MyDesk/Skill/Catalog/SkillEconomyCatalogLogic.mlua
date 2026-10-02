@@ -446,15 +446,24 @@ script SkillEconomyCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method integer GetProtectedRefineGoldCost()
-		-- Missing cost cannot silently use an outdated price.
+	method integer GetRefineGoldCost(boolean protectDowngrade)
+		-- Reads the total price for the selected mode; missing prices never fall back to free refinement.
 		if _SkillGrowthRuleCatalogLogic:EnsureLoaded() and _SkillGrowthRuleCatalogLogic.SystemRules ~= nil then
-			local cost = _SkillGrowthRuleCatalogLogic.SystemRules["ENGRAVING_PROTECTED_REFINE_GOLD_COST"]
-			if cost ~= nil and cost > 0 then
+			local ruleId = protectDowngrade == true and "ENGRAVING_PROTECTED_REFINE_GOLD_COST"
+				or "ENGRAVING_REFINE_GOLD_COST"
+			local cost = _SkillGrowthRuleCatalogLogic.SystemRules[ruleId]
+			if type(cost) == "number" and cost == cost and cost > 0
+				and cost < math.huge and cost == math.floor(cost) then
 				return cost
 			end
 		end
 		return 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetProtectedRefineGoldCost()
+		-- Preserves the protected-price snapshot contract; this price includes the basic cost.
+		return self:GetRefineGoldCost(true)
 	end
 
 end

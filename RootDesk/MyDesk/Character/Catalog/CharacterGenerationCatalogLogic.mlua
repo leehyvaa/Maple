@@ -10,6 +10,8 @@ script CharacterGenerationCatalogLogic extends Logic
 	property table Pools = nil
 
 	property table PartEntries = nil
+	property table VariantGroups = nil
+	property table IndexByRuid = nil
 
 	property table OutfitSets = nil
 
@@ -357,6 +359,7 @@ script CharacterGenerationCatalogLogic extends Logic
 			return { ok = false }
 		end
 		return { ok = true, pools = parts.pools, partEntries = parts.partEntries, outfitSets = parts.outfitSets,
+			variantGroups = parts.variantGroups, indexByRuid = parts.indexByRuid,
 			categoryPolicies = categories.categoryPolicies,
 			categoryOrder = categories.categoryOrder, partCount = parts.partCount }
 	end
@@ -422,6 +425,8 @@ script CharacterGenerationCatalogLogic extends Logic
 		self.LegacyNameSet = legacyNameSet
 		self.Pools = pools
 		self.PartEntries = partEntries
+		self.VariantGroups = avatarResult.variantGroups
+		self.IndexByRuid = avatarResult.indexByRuid
 		self.OutfitSets = outfitSets
 		self.CategoryPolicies = categoryPolicies
 		self.CategoryOrder = categoryOrder
@@ -583,6 +588,38 @@ script CharacterGenerationCatalogLogic extends Logic
 			return 0
 		end
 		return #pool
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetPartEntry(string category, integer index)
+		-- Reads an exact catalog entry without wrapping untrusted indices.
+		if not self:EnsureLoaded() then return nil end
+		return (self.PartEntries[string.lower(category or "")] or {})[index]
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetColorOptions(string category, integer index)
+		-- Returns official recolors of the selected style, preserving hair/face shape.
+		local entry = self:GetPartEntry(category, index)
+		if entry == nil then return nil end
+		local groups = (self.VariantGroups or {})[string.lower(category)] or {}
+		return groups[entry.variantGroupId or ""] or { entry }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetEditableAppearance(table appearance)
+		-- Adds indices to old RUID saves in the projection only, retaining their existing look.
+		if appearance == nil or not self:EnsureLoaded() then return appearance end
+		local result = _MasterDataValueLogic:CopyValue(appearance)
+		for _, slot in ipairs({{category="body",field="body"},
+			{category="eyeaccessory",field="eyeAccessory"},
+			{category="faceaccessory",field="faceAccessory"},
+			{category="earaccessory",field="earAccessory"}, {category="ear",field="ear"}}) do
+			local ruid = result[slot.field .. "Ruid"] or ""
+			local indexes = (self.IndexByRuid or {})[slot.category] or {}
+			result[slot.field .. "Index"] = indexes[ruid] or 0
+		end
+		return result
 	end
 
 	@ExecSpace("ServerOnly")

@@ -12,7 +12,9 @@ script ItemGradePresentationLogic extends Logic
 	end
 
 	method string FrameColorHex(string grade)
-		-- Bright, neutral-base frame colors; skill text keeps its existing readable palette.
+		-- Match the HTML game catalog's item-border palette.
+		grade = string.upper(grade or "")
+		if grade == "UNIQUE" then return "#3F8A69" end
 		if grade == "ULTIMATE" then return "#C69B2E" end
 		if grade == "LEGENDARY" then return "#904ECB" end
 		if grade == "EPIC" then return "#347ECC" end
@@ -34,16 +36,16 @@ script ItemGradePresentationLogic extends Logic
 	method string ResolveGrade(string itemId, string kind, number equipmentLevel)
 		-- Resolve identity, never the viewer's dungeon or character level, so all screens agree.
 		local id = itemId or ""
-		if kind == "EQUIPMENT" then
+		local equipment = _PresentationAssetCatalogLogic:GetEquipmentVisual(id)
+		if kind == "EQUIPMENT" or equipment ~= nil then
 			if equipmentLevel > 0 then return self:LevelGrade(equipmentLevel) end
-			local equipment = _EquipmentCatalogLogic:Get(id)
-			return self:LevelGrade(equipment ~= nil and equipment.level or 1)
+			return self:LevelGrade(equipment ~= nil and equipment.equipmentLevel or 1)
 		end
 		if id == "low_mana_stone" then return "COMMON" end
 		if id == "mid_mana_stone" then return "RARE" end
 		if id == "high_mana_stone" then return "EPIC" end
 		if string.sub(id, 1, 12) == "skill_stone." then
-			local skill = _SkillDefinitionCatalogLogic:GetSkill(string.sub(id, 13))
+			local skill = _MonsterSkillCatalogLogic:Get(string.sub(id, 13))
 			return skill ~= nil and skill.grade or "COMMON"
 		end
 		local catalog = _GrowthItemCatalogLogic:GetSnapshot()
@@ -52,36 +54,79 @@ script ItemGradePresentationLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method Entity GetGradeFrame(Entity target)
+		-- Only authored grid frames qualify; never manufacture a frame for a single item.
+		local current = target
+		for depth = 1, 3 do
+			if not isvalid(current) then return nil end
+			local frame = current:GetChildByName("GradeFrame", false)
+			if isvalid(frame) then return frame end
+			local content = current:GetChildByName("MotionContent", false)
+			frame = isvalid(content) and content:GetChildByName("GradeFrame", false) or nil
+			if isvalid(frame) then return frame end
+			current = current.Parent
+		end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ApplyStripe(Entity slot, string grade)
-		-- Keep the lower third saturated and lighten the upper two thirds while fading out.
+		-- Keep the lifted gradient strip straight on top and softly rounded at its two lower corners.
 		if not isvalid(slot) then return end
-		local frame = slot:GetChildByName("GradeFrame", false)
+		local frame = self:GetGradeFrame(slot)
 		if not isvalid(frame) then return end
-		frame.Enable = grade ~= nil and grade ~= ""
+		local raster = frame.PixelGUIRendererComponent
+		if raster == nil then return end
+		frame.Enable = (grade or "") ~= ""
 		if not frame.Enable then return end
-		local color = Color.FromHexCode(self:FrameColorHex(grade))
-		for index = 1, 12 do
-			local band = frame:GetChildByName("Shade" .. tostring(index), false)
-			if isvalid(band) then
-				local u = math.max(0, math.min(1, (index - 4) / 8))
-				local alpha = 0.96 * (1 - u * u * (3 - 2 * u))
-				local tint = 0.7 * u
-				band.PolygonGUIRendererComponent.Color = Color(color.r + (1 - color.r) * tint,
-					color.g + (1 - color.g) * tint, color.b + (1 - color.b) * tint, 1)
-				band.CanvasGroupComponent.GroupAlpha = alpha
-				band.Enable = alpha > 0
+		local owner = frame.Parent
+		if owner.Name == "MotionContent" then owner = owner.Parent end
+		local size = owner.UITransformComponent.RectSize
+		local width, height = math.max(8, size.x - 4), math.max(2, math.floor(size.y * 0.1533168 + 0.5))
+		local bottomY = -size.y / 2 + 5 + height / 2
+		local radius = math.min(6, height / 2, width / 2)
+		local color = Color.FromHexCode(self:FrameColorHex(string.upper(grade)))
+		_UILogic:SetSiblingIndex(frame.UITransformComponent, 1000000)
+		for _, name in ipairs({"LevelBadge", "EquippedBadge", "OptimizationBadge", "Quantity", "EscapeRank"}) do
+			local badge = frame.Parent:GetChildByName(name, false)
+			if isvalid(badge) then _UILogic:SetSiblingIndex(badge.UITransformComponent, 1000000) end
+		end
+		local rect = frame.UITransformComponent.RectSize
+		local cols = math.min(256, math.max(8, math.ceil(width)))
+		local rows = math.min(256, math.max(2, math.ceil(height)))
+		local previous = raster.Width == cols and raster.Height == rows and raster:GetPixel(math.ceil(cols / 2), 1) or nil
+		if previous ~= nil and math.abs(rect.x - width) < 0.001 and math.abs(rect.y - height) < 0.001
+			and math.abs(frame.UITransformComponent.anchoredPosition.y - bottomY) < 0.001
+			and previous.r == color.r and previous.g == color.g and previous.b == color.b and math.abs(previous.a - 0.96) < 0.005 then return end
+		frame.UITransformComponent.RectSize = Vector2(width, height)
+		frame.UITransformComponent.anchoredPosition = Vector2(0, bottomY)
+		local pixels = {}
+		for row = 1, rows do
+			local u = math.max(0, math.min(1, ((row - 1) / (rows - 1) - 1 / 3) * 1.5))
+			-- Square the fade to soften its middle without moving the solid or fully transparent endpoints.
+			local alpha, tint = 0.96 * (1 - u * u * (3 - 2 * u)) ^ 2, 0.7 * u
+			local shade = Color(color.r + (1 - color.r) * tint,
+				color.g + (1 - color.g) * tint, color.b + (1 - color.b) * tint, alpha)
+			for col = 1, cols do
+				local px, py = (col - 0.5) * width / cols, (row - 0.5) * height / rows
+				local coverage = 1
+				if py < radius then
+					local dx = math.max(0, radius - math.min(px, width - px))
+					if dx > 0 then
+						local distance = math.sqrt(dx * dx + (radius - py) * (radius - py))
+						coverage = math.max(0, math.min(1, radius + 0.5 - distance))
+					end
+				end
+				pixels[#pixels + 1] = coverage == 1 and shade or Color(shade.r, shade.g, shade.b, shade.a * coverage)
 			end
 		end
-		_UILogic:SetSiblingIndex(frame.UITransformComponent, 1000000)
-		for _, name in ipairs({ "Quantity", "OwnerLabel", "SlotLabel", "LevelBadge", "EquippedBadge" }) do
-			local label = slot:GetChildByName(name, false)
-			if isvalid(label) then _UILogic:SetSiblingIndex(label.UITransformComponent, 1000000) end
-		end
+		raster:ResetWithColors(cols, rows, pixels)
 		self._T.loggedGrades = self._T.loggedGrades or {}
 		if not self._T.loggedGrades[grade] then
 			self._T.loggedGrades[grade] = true
 			log("DE-ITEM BOTTOM_GRADE_FILL grade=" .. grade .. " hex=" .. self:FrameColorHex(grade)
-				.. " ratio=0.1533168 lift=0.025 solid=1/3 fade=2/3 lighten=0.70 curve=smoothstep canvasAlpha=true topDisabled=true")
+				.. " gridOnly=true bottomOnly=true roundedBottom=true radius=6 ratio=0.1533168 bottomInset=5 solid=1/3 fade=2/3 lighten=0.70 curve=smoothstepSquared"
+				.. " slot=" .. owner.Name .. " size=" .. tostring(size))
 		end
 	end
 

@@ -187,8 +187,6 @@ script HeadquartersUILogic extends Logic
 
 	property string CurrentState = "CLOSED"
 
-	property table LanguageOptionIds = nil
-
 	property boolean IsRefreshingSettingsControls = false
 
 	@ExecSpace("ClientOnly")
@@ -227,6 +225,8 @@ script HeadquartersUILogic extends Logic
 		self:PopulateHeadquartersAllianceCommands(c)
 		self:PopulateHeadquartersChampionsCommands(c)
 		self:PopulateHeadquartersSettingsCommands(c)
+		self:PopulateRegistryContext1(c)
+		self:PopulateRegistryContext2(c)
 		return c
 	end
 
@@ -328,8 +328,6 @@ script HeadquartersUILogic extends Logic
 		c.SetCurrentState = function(value) view.CurrentState = value end
 		c.GetIsRefreshingSettingsControls = function() return view.IsRefreshingSettingsControls end
 		c.SetIsRefreshingSettingsControls = function(value) view.IsRefreshingSettingsControls = value end
-		c.SetLanguageOptionIds = function(value) view.LanguageOptionIds = value end
-		c.GetLanguageOptionIds = function() return view.LanguageOptionIds end
 		c.GetLatestLeague = function() return view.LatestLeague end
 		c.SetLatestLeague = function(value) view.LatestLeague = value end
 		c.GetBridge = function() return view:GetBridge() end
@@ -405,7 +403,6 @@ script HeadquartersUILogic extends Logic
 		local c = cIn
 		c.OpenSettings = function() view:OpenSettings() end
 		c.ToggleReducedMotion = function() view:ToggleReducedMotion() end
-		c.SelectLanguageOption = function(index) view:SelectLanguageOption(index) end
 		c.ApplyResourceHud = function(gold, energy, wallet) view:ApplyResourceHud(gold, energy, wallet) end
 	end
 
@@ -493,6 +490,7 @@ script HeadquartersUILogic extends Logic
 		if bindings.AccountCodeHelp ~= nil then self.AccountCodeHelp = bindings.AccountCodeHelp end
 		if bindings.AccountCodeSelectButton ~= nil then self.AccountCodeSelectButton = bindings.AccountCodeSelectButton end
 		-- UI-BINDING-APPLY:END
+		_HeadquartersAlliancePresenterLogic:EnsureAllianceInput(self:GetPresenterContext())
 		-- EnsureInitialized owns the single binding and handler setup pass.
 		self:EnsureInitialized()
 	end
@@ -502,13 +500,13 @@ script HeadquartersUILogic extends Logic
 		-- Always-on product-home strip: gold, energy, and premium cash.
 		local fields = _ResourceHudPresentationLogic:ParseWalletFields(energy, wallet)
 		if isvalid(self.ResourceHudText) then
-			self.ResourceHudText.Text = tostring(gold or 0)
+			_UIMotionLogic:RollNumber(self.ResourceHudText, math.floor(tonumber(gold) or 0), nil)
 		end
 		if isvalid(self.EnergyHudText) then
 			self.EnergyHudText.Text = tostring(fields.energyCurrent) .. "/" .. tostring(fields.energyMax)
 		end
 		if isvalid(self.DimensionCrystalHudText) then
-			self.DimensionCrystalHudText.Text = tostring(fields.dimensionCrystal)
+			_UIMotionLogic:RollNumber(self.DimensionCrystalHudText, math.floor(tonumber(fields.dimensionCrystal) or 0), nil)
 		end
 		_DimensionCrystalTooltipPresenterLogic:RememberTotal(fields.dimensionCrystal)
 			if isvalid(self.DimensionCrystalIcon) then
@@ -599,7 +597,7 @@ script HeadquartersUILogic extends Logic
 			self:Navigate(self.CurrentScreen, self.CurrentState, false)
 		end
 		if self.CurrentScreen == "CHAMPIONS" then
-			_HeadquartersChampionsPresenterLogic:RefreshStrategySummary(self)
+			_HeadquartersChampionsPresenterLogic:RefreshStrategySummary(self:GetPresenterContext())
 		end
 	end
 
@@ -612,19 +610,8 @@ script HeadquartersUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ToggleReducedMotion()
 		-- Toggles the account reduced-motion preference from the settings screen.
-		if isvalid(self.ReducedMotionButton) then
-			_UIPresentationMotionLogic:Play(self.ReducedMotionButton.Entity, "PRESS")
-		end
 		_ClientDisplaySettingsLogic:SetReducedMotion(not _ClientDisplaySettingsLogic:IsReducedMotion())
 		_HeadquartersSettingsSupportLogic:RefreshScreen("default")
-	end
-
-	@ExecSpace("ClientOnly")
-	method void SelectLanguageOption(integer index)
-		-- Applies a validated locale option and redraws the visible settings screen.
-		if _HeadquartersSettingsSupportLogic:SelectLanguage("default", index) then
-			self:RefreshSettingsScreen()
-		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -686,22 +673,22 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void CreateAlliance()
-		_HeadquartersAlliancePresenterLogic:CreateAlliance(self)
+		_HeadquartersAlliancePresenterLogic:CreateAlliance(self:GetPresenterContext())
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RefreshAlliance()
-		_HeadquartersAlliancePresenterLogic:RefreshAlliance(self)
+		_HeadquartersAlliancePresenterLogic:RefreshAlliance(self:GetPresenterContext())
 	end
 
 	@ExecSpace("ClientOnly")
 	method void JoinAlliance()
-		_HeadquartersAlliancePresenterLogic:JoinAlliance(self)
+		_HeadquartersAlliancePresenterLogic:JoinAlliance(self:GetPresenterContext())
 	end
 
 	@ExecSpace("ClientOnly")
 	method void LeaveAlliance()
-		_HeadquartersAlliancePresenterLogic:LeaveAlliance(self)
+		_HeadquartersAlliancePresenterLogic:LeaveAlliance(self:GetPresenterContext())
 	end
 
 	@ExecSpace("ClientOnly")
@@ -716,8 +703,10 @@ script HeadquartersUILogic extends Logic
 				end
 			end
 		end
-		if isOwnerMulti then
-			_HeadquartersAlliancePresenterLogic:CycleSuccessorCandidate(self)
+		local input = self._T.allianceIdInput
+		local entered = isvalid(input) and (string.match(input.Text or "", "^%s*(.-)%s*$") or "") or ""
+		if isOwnerMulti and (entered == "" or entered == alliance.allianceId) then
+			_HeadquartersAlliancePresenterLogic:CycleSuccessorCandidate(self:GetPresenterContext())
 		else
 			self:CreateAlliance()
 		end
@@ -735,8 +724,10 @@ script HeadquartersUILogic extends Logic
 				end
 			end
 		end
-		if isOwnerMulti then
-			_HeadquartersAlliancePresenterLogic:TransferOwnership(self, "")
+		local input = self._T.allianceIdInput
+		local entered = isvalid(input) and (string.match(input.Text or "", "^%s*(.-)%s*$") or "") or ""
+		if isOwnerMulti and (entered == "" or entered == alliance.allianceId) then
+			_HeadquartersAlliancePresenterLogic:TransferOwnership(self:GetPresenterContext(), "")
 		else
 			self:JoinAlliance()
 		end
@@ -744,67 +735,67 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void TransferAllianceOwnership(string targetMemberPublicId)
-		_HeadquartersAlliancePresenterLogic:TransferOwnership(self, targetMemberPublicId)
+		_HeadquartersAlliancePresenterLogic:TransferOwnership(self:GetPresenterContext(), targetMemberPublicId)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SelectSuccessorCandidate(string targetMemberPublicId)
-		_HeadquartersAlliancePresenterLogic:SelectSuccessorCandidate(self, targetMemberPublicId)
+		_HeadquartersAlliancePresenterLogic:SelectSuccessorCandidate(self:GetPresenterContext(), targetMemberPublicId)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void AttendAlliance()
-		_HeadquartersAlliancePresenterLogic:AttendAlliance(self)
+		_HeadquartersAlliancePresenterLogic:AttendAlliance(self:GetPresenterContext())
 	end
 
 	@ExecSpace("ClientOnly")
 	method void CompleteAllianceMission()
-		_HeadquartersAlliancePresenterLogic:CompleteAllianceMission(self)
+		_HeadquartersAlliancePresenterLogic:CompleteAllianceMission(self:GetPresenterContext())
 	end
 
 	@ExecSpace("ClientOnly")
 	method void PurchaseAllianceShop()
-		_HeadquartersAlliancePresenterLogic:PurchaseAllianceShop(self)
+		_HeadquartersAlliancePresenterLogic:PurchaseAllianceShop(self:GetPresenterContext())
 	end
 
 	@ExecSpace("ClientOnly")
 	method void DispatchAllianceWar()
-		_HeadquartersAlliancePresenterLogic:DispatchAllianceWar(self)
+		_HeadquartersAlliancePresenterLogic:DispatchAllianceWar(self:GetPresenterContext())
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ClaimAllianceWar()
-		_HeadquartersAlliancePresenterLogic:ClaimAllianceWar(self)
+		_HeadquartersAlliancePresenterLogic:ClaimAllianceWar(self:GetPresenterContext())
 	end
 
 	@ExecSpace("ClientOnly")
 	method void DonateAlliance()
-		_HeadquartersAlliancePresenterLogic:DonateAlliance(self)
+		_HeadquartersAlliancePresenterLogic:DonateAlliance(self:GetPresenterContext())
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OpenAllianceSocial()
-		_HeadquartersAlliancePresenterLogic:OpenAllianceSocial(self)
+		_HeadquartersAlliancePresenterLogic:OpenAllianceSocial(self:GetPresenterContext())
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RefreshAllianceSocial()
-		_HeadquartersAlliancePresenterLogic:RefreshAllianceSocial(self)
+		_HeadquartersAlliancePresenterLogic:RefreshAllianceSocial(self:GetPresenterContext())
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SendAllianceChat()
-		_HeadquartersAlliancePresenterLogic:SendAllianceChat(self)
+		_HeadquartersAlliancePresenterLogic:SendAllianceChat(self:GetPresenterContext())
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SetAllianceNotice()
-		_HeadquartersAlliancePresenterLogic:SetAllianceNotice(self)
+		_HeadquartersAlliancePresenterLogic:SetAllianceNotice(self:GetPresenterContext())
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SelectAllianceIdentity(string itemId)
-		_HeadquartersAlliancePresenterLogic:SelectAllianceIdentity(self, itemId)
+		_HeadquartersAlliancePresenterLogic:SelectAllianceIdentity(self:GetPresenterContext(), itemId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -814,12 +805,12 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RenderAllianceDto(table alliance, table result)
-		_HeadquartersAlliancePresenterLogic:RenderAllianceDto(self, alliance, result)
+		_HeadquartersAlliancePresenterLogic:RenderAllianceDto(self:GetPresenterContext(), alliance, result)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RenderAllianceSocial(table alliance)
-		_HeadquartersAlliancePresenterLogic:RenderAllianceSocial(self, alliance)
+		_HeadquartersAlliancePresenterLogic:RenderAllianceSocial(self:GetPresenterContext(), alliance)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -854,17 +845,74 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RefreshSeason()
-		-- Updates client presentation state for refresh season.
+		-- Manual refresh and automatic peer reconciliation share request ownership.
+		self:RequestSeasonRefresh(false)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean BeginChampionsMutation(string operation, string requestId)
+		-- Own one command response until acknowledgement or read-only timeout reconciliation.
+		if self._T.championsCommandUncertain == true then return false end
+		for _, pendingOperation in ipairs({ "RegisterSeason", "JoinChampionsQueue", "SubmitChampionsRound" }) do
+			if (self._T.hqMutationIds or {})[pendingOperation] ~= nil then return false end
+		end
+		self._T.hqReadIds = self._T.hqReadIds or {}
+		self._T.hqReadIds.GetSeason = nil
+		self._T.hqMutationIds = self._T.hqMutationIds or {}
+		self._T.hqMutationScreens = self._T.hqMutationScreens or {}
+		self._T.championsMutationStartedAt = self._T.championsMutationStartedAt or {}
+		self._T.hqMutationIds[operation] = requestId
+		self._T.hqMutationScreens[operation] = "CHAMPIONS"
+		self._T.championsMutationStartedAt[operation] = _UtilLogic.ElapsedSeconds
+		self._T.championsNeedsRefresh = true
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean NeedsSeasonRefresh()
+		-- A lost/failed response still requires reconciliation even when the last DTO was idle.
+		return self._T.championsNeedsRefresh == true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean RequestSeasonRefresh(boolean background)
+		-- Preserve roster drafts and outstanding mutations while refreshing a shared championship.
+		local now = _UtilLogic.ElapsedSeconds
+		local timeout = _UIPresentationRuleCatalogLogic:GetNumber("CHAMPIONS_READ_TIMEOUT_SECONDS")
+		local interval = _UIPresentationRuleCatalogLogic:GetNumber("CHAMPIONS_REFRESH_TICK_SECONDS")
+		if timeout <= 0 or interval <= 0 then return false end
+		local mutations = self._T.hqMutationIds or {}
+		local started = self._T.championsMutationStartedAt or {}
+		for _, operation in ipairs({ "RegisterSeason", "JoinChampionsQueue", "SubmitChampionsRound" }) do
+			if mutations[operation] ~= nil then
+				if started[operation] == nil then started[operation] = now end
+				self._T.championsMutationStartedAt = started
+				if now - started[operation] < timeout then return false end
+				-- Never re-send a timed-out command. Read its durable effect and reject its late response.
+				mutations[operation] = nil
+				if self._T.hqMutationScreens ~= nil then self._T.hqMutationScreens[operation] = nil end
+				started[operation] = nil
+				self._T.championsCommandUncertain = true
+				log("DE-CHAMPIONS COMMAND_RECONCILE operation=" .. operation)
+			end
+		end
+		local pending = (self._T.hqReadIds or {}).GetSeason
+		if pending ~= nil and now - (self._T.championsReadAt or now) < timeout then return false end
+		if background and self._T.championsReadAt ~= nil and now - self._T.championsReadAt < interval then return false end
 		local bridge = self:GetBridge()
 		if bridge ~= nil then
-			self:SetState("LOADING", _PresentationCopyCatalogLogic:Text("ui.headquarters.066"))
+			if not background then self:SetState("LOADING", _PresentationCopyCatalogLogic:Text("ui.headquarters.066")) end
 			local requestId = "season-get-" .. _UtilLogic:NewGuid()
 			self._T.hqReadIds = self._T.hqReadIds or {}
 			self._T.hqReadScreens = self._T.hqReadScreens or {}
 			self._T.hqReadIds.GetSeason = requestId
 			self._T.hqReadScreens.GetSeason = "CHAMPIONS"
+			self._T.championsReadAt = now
+			self._T.championsNeedsRefresh = true
 			_GameRequestBridgeSeasonLogic:RequestGetSeason(bridge, requestId)
+			return true
 		end
+		return false
 	end
 
 	@ExecSpace("ClientOnly")
@@ -901,52 +949,52 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RegisterSeason()
-		_HeadquartersChampionsPresenterLogic:RegisterSeason(self)
+		_HeadquartersChampionsPresenterLogic:RegisterSeason(self:GetPresenterContext())
 	end
 
 	@ExecSpace("ClientOnly")
 	method void JoinChampionsQueue()
-		_HeadquartersChampionsPresenterLogic:JoinQueue(self)
+		_HeadquartersChampionsPresenterLogic:JoinQueue(self:GetPresenterContext())
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SubmitChampionsRound()
 		-- Submits the championship round plan through the shared strategy draft encoder.
-		_HeadquartersChampionsPresenterLogic:SubmitRound(self)
+		_HeadquartersChampionsPresenterLogic:SubmitRound(self:GetPresenterContext())
 	end
 
 	@ExecSpace("ClientOnly")
 	method void CycleChampionsRoster(integer slotIndex)
 		-- Cycles one championship roster slot through eligible characters.
-		_HeadquartersChampionsPresenterLogic:CycleRosterSlot(self, slotIndex)
+		_HeadquartersChampionsPresenterLogic:CycleRosterSlot(self:GetPresenterContext(), slotIndex)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ToggleStrategyFarming()
 		-- Flips aggressive farming in the shared draft and repaints the strategy summary.
-		_StrategyPlanSelectionLogic:ToggleAggressiveFarming(self)
-		_HeadquartersChampionsPresenterLogic:RefreshStrategySummary(self)
+		_StrategyPlanSelectionLogic:ToggleAggressiveFarming(self:EnsureStrategySelection())
+		_HeadquartersChampionsPresenterLogic:RefreshStrategySummary(self:GetPresenterContext())
 	end
 
 	@ExecSpace("ClientOnly")
 	method void CycleStrategyHuntToken()
 		-- Cycles the next public rival into or out of huntTokens and repaints the summary.
-		_StrategyPlanSelectionLogic:CycleHuntToken(self)
-		_HeadquartersChampionsPresenterLogic:RefreshStrategySummary(self)
+		_StrategyPlanSelectionLogic:CycleHuntToken(self:EnsureStrategySelection())
+		_HeadquartersChampionsPresenterLogic:RefreshStrategySummary(self:GetPresenterContext())
 	end
 
 	@ExecSpace("ClientOnly")
 	method void CycleStrategyAvoidToken()
 		-- Cycles the next public rival into or out of avoidTokens and repaints the summary.
-		_StrategyPlanSelectionLogic:CycleAvoidToken(self)
-		_HeadquartersChampionsPresenterLogic:RefreshStrategySummary(self)
+		_StrategyPlanSelectionLogic:CycleAvoidToken(self:EnsureStrategySelection())
+		_HeadquartersChampionsPresenterLogic:RefreshStrategySummary(self:GetPresenterContext())
 	end
 
 	@ExecSpace("ClientOnly")
 	method void CycleStrategyCooperateToken()
 		-- Cycles the next public rival into or out of cooperateTokens and repaints the summary.
-		_StrategyPlanSelectionLogic:CycleCooperateToken(self)
-		_HeadquartersChampionsPresenterLogic:RefreshStrategySummary(self)
+		_StrategyPlanSelectionLogic:CycleCooperateToken(self:EnsureStrategySelection())
+		_HeadquartersChampionsPresenterLogic:RefreshStrategySummary(self:GetPresenterContext())
 	end
 
 	@ExecSpace("ClientOnly")
@@ -973,13 +1021,18 @@ script HeadquartersUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SelectChampionsStrategy(string strategyId)
 		-- Selects one canonical Family D strategy for the next championship round.
-		_HeadquartersChampionsPresenterLogic:SelectStrategy(self, strategyId)
+		_HeadquartersChampionsPresenterLogic:SelectStrategy(self:GetPresenterContext(), strategyId)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Delegates OnEndPlay while this class preserves its public compatibility boundary.
 		_HeadquartersLifecycleSupportLogic:SupportOnEndPlay("default")
+		local input = self._T.allianceIdInput
+		if isvalid(input) then input.Entity:Destroy() end
+		self._T.allianceIdInput = nil
+		local pending = self._T.allianceDonation
+		if pending ~= nil and (pending.timer or 0) > 0 then _TimerService:ClearTimer(pending.timer) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -989,7 +1042,16 @@ script HeadquartersUILogic extends Logic
 			self:SetState("CONTENT", "")
 			return
 		end
+		if operation ~= "GetAlliance" and operation ~= "GetAllianceSocial" then
+			self._T.allianceRevision = (self._T.allianceRevision or 0) + 1
+			self._T.hqReadIds.GetAlliance = nil
+			self._T.hqReadIds.GetAllianceSocial = nil
+		end
+		result._allianceOwned = true
+		result._allianceOperation = operation
 		local alliance = result.alliance
+		local accepted = self._T.allianceAccepted
+		if alliance ~= nil and (accepted == nil or alliance.allianceId ~= accepted.allianceId) then return end
 		self:RenderAllianceDto(alliance, result)
 		if operation == "GetAllianceSocial" or operation == "AllianceChatSend" or operation == "AllianceNoticeSet"
 			or operation == "AllianceIdentity" then
@@ -1002,7 +1064,12 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void HandleHeadquartersSeasonResult(string operation, table result)
-		_HeadquartersChampionsPresenterLogic:CaptureSeasonPayload(self, result)
+		-- Only an accepted authoritative DTO completes request reconciliation.
+		if type(result.season) == "table" then
+			self._T.championsNeedsRefresh = false
+			self._T.championsCommandUncertain = false
+		end
+		_HeadquartersChampionsPresenterLogic:CaptureSeasonPayload(self:GetPresenterContext(), result)
 		local season = result.season or {}
 		local registration = season.playerRegistration or {}
 		local offSeason = (result.calendar ~= nil and result.calendar.state == "OFF_SEASON")
@@ -1046,7 +1113,7 @@ script HeadquartersUILogic extends Logic
 		self:UpdateLeagueButtons()
 		local lines = self:BuildHeadquartersSeasonLines(season, registration, offSeason, result.calendar or season.calendar)
 		self.ChampionsBody.Text = table.concat(lines, "\n")
-		_HeadquartersChampionsPresenterLogic:RefreshStrategySummary(self)
+		_HeadquartersChampionsPresenterLogic:RefreshStrategySummary(self:GetPresenterContext())
 		if (operation == "SubmitChampionsRound" or operation == "GetSeason")
 			and result.championshipJob ~= nil
 			and result.championshipJob.result ~= nil and result.championshipJob.result.replay ~= nil then
@@ -1081,10 +1148,16 @@ script HeadquartersUILogic extends Logic
 		if envelope == nil then
 			return
 		end
-		if not self.ScreenRoot.Enable then
-			return
-		end
 		local operation = event.Action
+		if operation == "DonateAlliance" then
+			local donationResult = envelope.payloadJson ~= nil and envelope.payloadJson ~= "" and
+				_UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation) or nil
+			_HeadquartersAlliancePresenterLogic:FinishDonation(self:GetPresenterContext(), tostring(envelope.clientActionId or ""), donationResult)
+		end
+		if not self.ScreenRoot.Enable then return end
+		if _HeadquartersAlliancePresenterLogic:IsAllianceOperation(operation) then
+			if not _HeadquartersAlliancePresenterLogic:OwnsResponse(self:GetPresenterContext(), operation, tostring(envelope.clientActionId or "")) then return end
+		end
 		if operation == "GetDispatchData" and self.CurrentScreen == "HOME"
 			and (self._T.entryWarmId or "") ~= "" and envelope.clientActionId == self._T.entryWarmId then
 			self._T.entryWarmId = ""
@@ -1161,7 +1234,7 @@ script HeadquartersUILogic extends Logic
 			return
 		end
 		if operation == "GetPriority2Features" then
-			_FeatureClientLogic:ApplySnapshot(result.flags or {}, result.adminAuthorized == true)
+			_FeatureClientLogic:ApplySnapshot(result.flags or {}, result.adminAuthorized == true, result.consoleAuthorized == true)
 			_HeadquartersLifecycleSupportLogic:ApplyFeatureVisibility("default")
 			return
 		end
@@ -1212,8 +1285,103 @@ script HeadquartersUILogic extends Logic
 		-- Clears session-scoped UI state before another screen owns presentation.
 		-- Must not call OnEndPlay: that disconnects every ButtonClickEvent handler and this
 		-- Logic never re-runs OnBeginPlay, which left the whole screen unclickable.
+		self._T.championsSeason = nil
+		self._T.championsNeedsRefresh = false
+		self._T.championsCommandUncertain = false
+		self._T.championsMutationStartedAt = {}
+		self._T.championsRosterBoundary = nil
+		self.ChampionsRosterIds = nil
+		self.ChampionsCandidates = nil
 		_HeadquartersLifecycleSupportLogic:SupportResetSession("default")
 		_HeadquartersEnergyPurchaseUILogic:ResetSession()
+	end
+
+	@ExecSpace("ClientOnly")
+	method table GetSeason()
+		-- Returns the last accepted season payload, including the authoritative current match.
+		return self._T.championsSeason
+	end
+
+	@ExecSpace("ClientOnly")
+	method table EnsureStrategySelection()
+		-- The screen owns its draft; the shared strategy helper receives only the value table.
+		self.StrategySelection = _StrategyPlanSelectionLogic:EnsureSelection(self.StrategySelection)
+		return self.StrategySelection
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PopulateRegistryContext1(table c)
+		-- Exposes only literal capabilities consumed by the installed presenters.
+		local view = self
+		c.BeginChampionsMutation = function(operation, requestId) return view:BeginChampionsMutation(operation, requestId) end
+		c.GetAllianceBody = function() return view.AllianceBody end
+		c.GetChampionsBody = function() return view.ChampionsBody end
+		c.GetChampionsCandidates = function() return view.ChampionsCandidates end
+		c.GetChampionsRosterIds = function() return view.ChampionsRosterIds end
+		c.GetChatFeedText = function() return view.ChatFeedText end
+		c.GetChatInput = function() return view.ChatInput end
+		c.GetDonateAllianceButton = function() return view.DonateAllianceButton end
+		c.GetIdentityText = function() return view.IdentityText end
+		c.GetLatestAlliance = function() return view.LatestAlliance end
+		c.GetNoticeText = function() return view.NoticeText end
+		c.GetSelectedLeague = function() return view.SelectedLeague end
+		c.GetSelectedStrategy = function() return view.SelectedStrategy end
+		c.GetSelectedSuccessorPublicId = function() return view.SelectedSuccessorPublicId end
+		c.GetStrategyAvoidTokenButton = function() return view.StrategyAvoidTokenButton end
+		c.GetStrategyBalanceButton = function() return view.StrategyBalanceButton end
+		c.GetStrategyBossButton = function() return view.StrategyBossButton end
+		c.GetStrategyCooperateTokenButton = function() return view.StrategyCooperateTokenButton end
+		c.GetStrategyFarmToggleButton = function() return view.StrategyFarmToggleButton end
+		c.GetStrategyHuntTokenButton = function() return view.StrategyHuntTokenButton end
+		c.GetStrategyMonsterHuntButton = function() return view.StrategyMonsterHuntButton end
+		c.GetStrategyPartyHuntButton = function() return view.StrategyPartyHuntButton end
+		c.GetStrategyTreasureButton = function() return view.StrategyTreasureButton end
+		c.GetTempAllianceAccepted = function() return view._T.allianceAccepted end
+		c.GetTempAllianceDonation = function() return view._T.allianceDonation end
+		c.GetTempAllianceIdInput = function() return view._T.allianceIdInput end
+		c.GetTempAllianceLookup = function() return view._T.allianceLookup end
+		c.GetTempAllianceRecovery = function() return view._T.allianceRecovery end
+		c.GetTempAllianceRequests = function() return view._T.allianceRequests end
+		c.GetTempAllianceRevision = function() return view._T.allianceRevision end
+		c.GetTempChampionsRosterBoundary = function() return view._T.championsRosterBoundary end
+		c.GetTempChampionsSeason = function() return view._T.championsSeason end
+		c.GetTempHqMutationIds = function() return view._T.hqMutationIds end
+		c.GetTempHqMutationScreens = function() return view._T.hqMutationScreens end
+		c.GetTempHqReadIds = function() return view._T.hqReadIds end
+		c.GetTempHqReadScreens = function() return view._T.hqReadScreens end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PopulateRegistryContext2(table c)
+		-- Exposes only literal capabilities consumed by the installed presenters.
+		local view = self
+		c.SetChampionsCandidates = function(value) view.ChampionsCandidates = value end
+		c.SetChampionsRosterIds = function(value) view.ChampionsRosterIds = value end
+		c.SetLatestAlliance = function(value) view.LatestAlliance = value end
+		c.SetSelectedStrategy = function(value) view.SelectedStrategy = value end
+		c.SetSelectedSuccessorPublicId = function(value) view.SelectedSuccessorPublicId = value end
+		c.SetTempAllianceAccepted = function(value) view._T.allianceAccepted = value end
+		c.SetTempAllianceDonation = function(value) view._T.allianceDonation = value end
+		c.SetTempAllianceIdInput = function(value) view._T.allianceIdInput = value end
+		c.SetTempAllianceLookup = function(value) view._T.allianceLookup = value end
+		c.SetTempAllianceRecovery = function(value) view._T.allianceRecovery = value end
+		c.SetTempAllianceRequests = function(value) view._T.allianceRequests = value end
+		c.SetTempAllianceRevision = function(value) view._T.allianceRevision = value end
+		c.SetTempChampionsRosterBoundary = function(value) view._T.championsRosterBoundary = value end
+		c.SetTempChampionsSeason = function(value) view._T.championsSeason = value end
+		c.SetTempHqMutationIds = function(value) view._T.hqMutationIds = value end
+		c.SetTempHqMutationScreens = function(value) view._T.hqMutationScreens = value end
+		c.SetTempHqReadIds = function(value) view._T.hqReadIds = value end
+		c.SetTempHqReadScreens = function(value) view._T.hqReadScreens = value end
+		c.EnsureStrategySelection = function() return view:EnsureStrategySelection() end
+		c.GetSeason = function() return view:GetSeason() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method table GetPresenterContext()
+		-- Reuse literal live accessors across alliance and championship interactions.
+		if self._T.presenterContext == nil then self._T.presenterContext = self:BuildHeadquartersContext() end
+		return self._T.presenterContext
 	end
 
 end

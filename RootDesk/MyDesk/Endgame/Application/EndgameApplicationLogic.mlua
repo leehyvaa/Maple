@@ -2,13 +2,14 @@
 script EndgameApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
-	method table CreateAlliance(Entity owner, string allianceId)
+	method table CreateAlliance(Entity owner, string allianceId, string clientActionId)
 		-- Creates or re-creates an alliance using CAS loop without exposing shared-storage infrastructure to the RPC adapter.
 		local profileCode = owner.PlayerComponent.ProfileCode
 		if allianceId == nil or allianceId == "" or string.len(allianceId)
 			> _AllianceCatalogLogic:GetRuleInteger("ALLIANCE_ID_MAX_CHARACTERS") then
 			return { ok = false, code = "ALLIANCE_ID_INVALID" }
 		end
+		local fingerprint = "CREATE|" .. allianceId .. "|" .. profileCode
 		local nowUtcMs = DateTime.UtcNow.Elapsed
 		local maxAttempts = _SharedEndgameStorageLogic:GetMaxCasRetries()
 
@@ -19,6 +20,14 @@ script EndgameApplicationLogic extends Logic
 
 			if loaded.ok then
 				_AllianceLogic:EnsureSchema(loaded.alliance)
+				if clientActionId ~= nil and clientActionId ~= "" then
+					local state = _AllianceAggregatePolicyLogic:CheckOperationFingerprint(loaded.alliance, clientActionId, fingerprint)
+					if state == "DUPLICATE" then
+						return _EndgameAllianceCommandLogic:ToAllianceClientResult({ ok = true, duplicate = true,
+							alliance = loaded.alliance, dissolved = loaded.alliance.status == "DISSOLVED" }, profileCode)
+					end
+					if state ~= "NEW" then return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT" } end
+				end
 				if loaded.alliance.status ~= "DISSOLVED" then
 					return { ok = false, code = "ALLIANCE_EXISTS", durable = loaded.durable == true }
 				end
@@ -30,6 +39,7 @@ script EndgameApplicationLogic extends Logic
 				return loaded
 			end
 
+			_AllianceAggregatePolicyLogic:RememberOperationFingerprint(alliance, clientActionId, fingerprint)
 			local saved = _SharedEndgameStorageLogic:CompareAndSwapAlliance(allianceId, expectedToken, alliance)
 			if saved.ok then
 				saved.alliance = alliance
@@ -49,8 +59,48 @@ script EndgameApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetAlliance(Entity owner, string allianceId)
 		-- Queries an alliance through the endgame boundary and returns only the viewer-safe DTO.
+		-- Cache session catalog reads only for this invocation; do not evaluate unused branches.
+		local invocationRules1 = nil
+		local function readInvocationRule1()
+			if invocationRules1 == nil then invocationRules1 = _CalendarRuleCatalogLogic:GetUtcWeekIndex(DateTime.UtcNow.Elapsed) end
+			return invocationRules1
+		end
 		local profileCode = owner.PlayerComponent.ProfileCode
-		return _EndgameAllianceCommandLogic:ToAllianceClientResult(_EndgameAllianceCommandLogic:ReadAllianceAggregate(allianceId, profileCode), profileCode)
+		local result = _EndgameAllianceCommandLogic:ToAllianceClientResult(_EndgameAllianceCommandLogic:ReadAllianceAggregate(allianceId, profileCode), profileCode)
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local data = resources ~= nil and resources:GetData() or nil
+		-- General tombstone queries remain hidden. Recovery exposes only this caller's committed unpaid claim.
+		if result.code == "ALLIANCE_NOT_FOUND" and data ~= nil then
+			local raw = _EndgameAllianceCommandLogic:LoadAllianceAggregateRaw(allianceId)
+			if raw.ok and raw.alliance.status == "DISSOLVED" then
+				local recoveryWars = {}
+				for _, id in ipairs(raw.alliance.warOrder or {}) do
+					local dispatch = raw.alliance.warDispatches[id]
+					local week = tonumber(string.match(id, "^W(%d+)$"))
+					if week ~= nil and week < readInvocationRule1()
+						and (data.appliedOps or {})["alliance-war:" .. allianceId .. ":" .. id] == nil
+						and _EndgameAllianceCommandLogic:HasConfirmedWarClaim(dispatch, profileCode) then
+						table.insert(recoveryWars, { warId = id, isParticipant = true })
+					end
+				end
+				if #recoveryWars > 0 then
+					result = { ok = true, code = "OK", alliance = { allianceId = allianceId, status = "DISSOLVED",
+						viewerRole = "", members = {}, recoveryOnly = true, wars = recoveryWars, claimWarId = recoveryWars[1].warId } }
+				end
+			end
+		end
+		if result.alliance ~= nil and data ~= nil then
+			result.alliance.claimWarId = ""
+			for _, war in ipairs(result.alliance.wars or {}) do
+				local week = tonumber(string.match(war.warId or "", "^W(%d+)$"))
+				if war.isParticipant == true and week ~= nil and week < readInvocationRule1()
+					and (data.appliedOps or {})["alliance-war:" .. allianceId .. ":" .. war.warId] == nil then
+					result.alliance.claimWarId = war.warId
+					break
+				end
+			end
+		end
+		return result
 	end
 
 	@ExecSpace("ServerOnly")
@@ -317,20 +367,52 @@ script EndgameApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ClaimAllianceWar(Entity owner, string allianceId, string clientActionId)
+	method table ClaimAllianceWar(Entity owner, string allianceId, string clientActionId, string requestedWarId)
 		-- Claims the persisted server-computed personal contribution and never accepts a score from the client.
+		-- Cache session catalog reads only for this invocation; do not evaluate unused branches.
+		local invocationRules1 = nil
+		local function readInvocationRule1()
+			if invocationRules1 == nil then invocationRules1 = _CalendarRuleCatalogLogic:GetUtcWeekIndex(DateTime.UtcNow.Elapsed) end
+			return invocationRules1
+		end
 		local profileCode = owner.PlayerComponent.ProfileCode
-		local warId = self:CurrentAllianceWarId()
+		-- Select only persisted participation. Never create a war as a side effect of recovery.
+		local loaded = _EndgameAllianceCommandLogic:LoadAllianceAggregateRaw(allianceId)
+		if not loaded.ok then return _EndgameAllianceCommandLogic:ToAllianceClientResult(loaded, profileCode) end
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		if resources == nil then return { ok = false, code = "ALLIANCE_REWARD_DOMAIN_MISSING", retryable = true } end
+		local resourceData = resources:GetData()
+		if resourceData == nil then return { ok = false, code = "LOAD_NOT_READY", retryable = true } end
+		local receipts = resourceData.appliedOps or {}
+		local warId = requestedWarId or ""
+		local lastParticipantWarId = ""
+		if warId == "" then
+			for _, candidateId in ipairs(loaded.alliance.warOrder or {}) do
+				local candidate = loaded.alliance.warDispatches[candidateId]
+				local week = tonumber(string.match(candidateId, "^W(%d+)$"))
+				if candidate ~= nil and candidate.partiesByMember ~= nil and candidate.partiesByMember[profileCode] ~= nil
+					and week ~= nil and week < readInvocationRule1()
+				then
+					lastParticipantWarId = candidateId
+					if receipts["alliance-war:" .. allianceId .. ":" .. candidateId] == nil then
+						warId = candidateId
+						break
+					end
+				end
+			end
+		end
+		if warId == "" then warId = lastParticipantWarId end
+		local record = loaded.alliance.warDispatches[warId]
+		if record == nil or record.partiesByMember == nil or record.partiesByMember[profileCode] == nil then
+			return { ok = false, code = "WAR_NOT_PARTICIPANT" }
+		end
 		local rawResult = _EndgameAllianceCommandLogic:ExecuteAllianceCommand(allianceId, profileCode,
 			"WAR_CLAIM", { warId = warId }, 0, clientActionId)
 		local result = _EndgameAllianceCommandLogic:ToAllianceClientResult(rawResult, profileCode)
 		if not result.ok then
 			return result
 		end
-		local resources = owner:GetComponent("script.PlayerResourceComponent")
-		if resources == nil then
-			return { ok = false, code = "ALLIANCE_REWARD_DOMAIN_MISSING", retryable = true }
-		end
+		result.warId = warId
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
 		})
@@ -587,7 +669,7 @@ script EndgameApplicationLogic extends Logic
 				return advanced
 			end
 			local command = _ChampionsMatchDomainLogic:JoinQueue(season, ownerToken, nowUtcMs,
-				not _SharedEndgameStorageLogic:IsDurableRelease())
+				not _SharedEndgameStorageLogic:IsDurableRelease(), clientActionId)
 			if not command.ok then
 				return command
 			end

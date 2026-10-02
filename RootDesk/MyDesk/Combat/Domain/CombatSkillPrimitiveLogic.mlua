@@ -1,0 +1,195 @@
+@Logic
+script CombatSkillPrimitiveLogic extends Logic
+	property any DamageDispatchPort = nil
+	property any OperationDispatchPort = nil
+
+	@ExecSpace("ServerOnly")
+	method void RegisterDamageDispatchPort(any callback)
+		-- Combat composition installs the common direct/derived hit pipeline.
+		self.DamageDispatchPort = callback
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RegisterOperationDispatchPort(any callback)
+		-- Recursive child operations retain synchronous ordering through the installed interpreter.
+		self.OperationDispatchPort = callback
+	end
+
+	@ExecSpace("ServerOnly")
+	method void DispatchDamage(table source, table target, table effect, table units, table projectiles, table cues, integer tick, table rng, integer basisPoints)
+		-- The callback keeps every hit on the common pipeline without resolving a concrete executor here.
+		local dispatch = self.DamageDispatchPort
+		if dispatch == nil then error("DE-COMBAT DAMAGE_DISPATCH_UNWIRED") end
+		dispatch(source,target,effect,units,projectiles,cues,tick,rng,basisPoints)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyOperation(table ctx, table target, table operation)
+		-- Nested scheduled/proc operations use the same registered interpreter as a root cast.
+		local dispatch = self.OperationDispatchPort
+		if dispatch == nil then error("DE-COMBAT OPERATION_DISPATCH_UNWIRED") end
+		dispatch(ctx,target,operation)
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method integer Ticks(number seconds)
+		-- All v2 timers use the same fixed simulation clock.
+		return _CombatManaStateLogic:SecondsToTicks(seconds)
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method number Reach(table source, table skill)
+		-- Delegate the shared contract to its independent owner.
+		return _CombatSkillRangePolicyLogic:Reach(source, skill)
+	end
+	@ExecSpace("ServerOnly")
+	method void Initialize(table unit)
+		-- State belongs to this simulation unit, never to the singleton or a later battle.
+		unit.v2Jobs, unit.v2Arms, unit.v2Marks, unit.v2Stacks, unit.v2Locks = {}, {}, {}, {}, {}
+		unit.v2Base = {attack=unit.attack or 0,magic=unit.magic or 0,
+			physicalReductionBp=unit.physicalReductionBp or 0,magicReductionBp=unit.magicReductionBp or 0,
+			rangeCells=unit.rangeCells or 1}
+		unit.v2LastTick = 0
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method number Distance(table a, table b)
+		-- Delegate the shared contract to its independent owner.
+		return _CombatSkillRangePolicyLogic:Distance(a, b)
+	end
+	@ExecSpace("ServerOnly")
+	method table Targets(table source, table center, table units, integer maximum, number radius, boolean allies, boolean excludeSelf)
+		-- Stable distance/id order makes target caps reproducible under scheduler skipping.
+		local selected = {}
+		for _, candidate in ipairs(units) do
+			local related=(candidate.team == source.team) == allies
+			if _SharedBossCombatPolicyLogic ~= nil then
+				if allies then related=candidate.id == source.id or _SharedBossCombatPolicyLogic:IsAlly(source,candidate)
+				else related=_SharedBossCombatPolicyLogic:IsHostile(source,candidate) end
+			end
+			if candidate.alive and candidate.hp > 0 and not candidate.isSkillObstacle
+				and related and (not excludeSelf or candidate.id ~= source.id)
+				and (radius < 0 or self:Distance(center,candidate) <= radius) then table.insert(selected,candidate) end
+		end
+		table.sort(selected,function(a,b)
+			local da,db=self:Distance(center,a),self:Distance(center,b)
+			if da ~= db then return da < db end return a.id < b.id
+		end)
+		while #selected > maximum do table.remove(selected) end
+		return selected
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method void Cue(table ctx, string kind, table target, table extra)
+		-- Emit the normal replay contract with skill identity and deterministic timing.
+		local cue={type=kind,tick=ctx.tick,sourceId=ctx.source.id,unitId=ctx.source.id,targetId=target.id,skillId=ctx.id}
+		if kind == "STATUS_ADD" or kind == "SHIELD_ADD" then cue.unitId=target.id end
+		for key,value in pairs(extra or {}) do cue[key]=value end
+		_HeadlessCombatResultLogic:PushCue(ctx.cues,cue)
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method table Stat(table ctx, table target, string field, number bp, number seconds, string suffix)
+		-- Relative defense/attack changes use battle-start values; rate and probability fields use bp.
+		if _SharedBossCombatPolicyLogic ~= nil and not _SharedBossCombatPolicyLogic:CanReceiveEffect(ctx.source,target,{kind="STAT"}) then return nil end
+		local names={attackSpeed="v2AttackSpeedBp",moveSpeed="v2MoveSpeedBp",projectileSpeed="v2ProjectileSpeedBp",
+			healingReductionBp="v2HealingReductionBp",skillDamageBp="v2SkillDamageBp"}
+		local actual=names[field] or field
+		local value=bp
+		local base=(target.v2Base or {})[field]
+		if base ~= nil then value=base*bp/10000 end
+		if field == "rangeCells" then value=math.max(1,base+value)-base end
+		if _CombatStatusSemanticsLogic:StatKind(actual,value) ~= "" and _MonsterSkillImpactPolicyLogic:OutsideIsolation(ctx.source,target,ctx.tick) then return nil end
+		local key=ctx.id..":"..actual..":"..(suffix or "")
+		local previous=(_CombatStatusLogic:Bucket(target,"BONUS") or {})[key]
+		_CombatStatusLogic:ApplyBonus(target,key,{[actual]=value},ctx.tick+self:Ticks(seconds))
+		local buff=_CombatStatusLogic:Bucket(target,"BONUS")[key]
+		buff.sourceId=ctx.source.id buff.skillId=ctx.id
+		 buff.startedTick=ctx.tick buff.originalExpireTick=buff.expireTick
+		buff.debuffKind=_CombatStatusSemanticsLogic:StatKind(actual,value)
+		self:Cue(ctx,"STATUS_ADD",target,{statusId=key,sourceSkillId=ctx.id,
+			polarity=buff.debuffKind ~= "" and "DEBUFF" or "BUFF",debuffKind=buff.debuffKind,expireTick=buff.expireTick})
+		return buff
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method void Heal(table ctx, table target, number amount)
+		-- Use the shared healing pipeline, including healing reductions and effective credit.
+		if target.hp <= 0 or not target.alive or amount <= 0 then return end
+		_HeadlessCombatVitalEffectLogic:ApplyHealKindEffect(ctx.source,target,{kind="HEAL",baseHeal=amount,intScale=0,
+			coefficientBp=10000},ctx.units,ctx.cues,ctx.tick,10000)
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method boolean Damage(table ctx, table target, number coefficient, table extra)
+		-- Derived pulses stay in the existing hit pipeline and cannot recursively trigger procs.
+		if target == nil or not target.alive or target.hp <= 0 then return false end
+		local effect={kind="DAMAGE",coefficientBp=coefficient,damageType=ctx.rule.damageType or "PHYSICAL",
+			element=ctx.rule.element or "",skillId=ctx.id,monsterV2=true,ignoreHitIFrame=true,
+			monsterDerived=true,evolutionDerived=true,rootActionId=ctx.root,
+			originSkill=_CombatDamageCalculationLogic:CaptureSkillMetadata(ctx.skill or ctx.source.resolvingSkill),actionSkill=ctx.actionSkill}
+		for key,value in pairs(extra or {}) do effect[key]=value end
+		if not effect.monsterDerived then effect.basicAttackId=ctx.impactId end
+		local serial=target.monsterHitSerial or 0
+		self:DispatchDamage(ctx.source,target,effect,ctx.units,ctx.projectiles or {},ctx.cues,ctx.tick,ctx.rng or {},10000)
+		return (target.monsterHitSerial or 0)>serial
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method void Control(table ctx, table target, string kind, number seconds)
+		-- Root blocks movement only; stun/charm/airborne share one bounded action lock.
+		if target.boss or target.controlImmune or not target.alive or target.hp <= 0 then return end
+		if _SharedBossCombatPolicyLogic ~= nil and not _SharedBossCombatPolicyLogic:IsHostile(ctx.source,target) then return end
+		if _MonsterSkillImpactPolicyLogic:OutsideIsolation(ctx.source,target,ctx.tick) then return end
+		local status=kind == "ROOT" and "V2_ROOT" or kind == "MANA_SEAL" and "MANA_SEAL" or "STUN"
+		_CombatStatusLogic:ApplyStatus(ctx.source,target,{statusId=status,magnitudeBp=0,
+			durationTicks=self:Ticks(seconds),skillId=ctx.id},ctx.cues,ctx.tick,10000)
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method void Schedule(table ctx, table target, table operation, number delay)
+		-- Store immutable actions on the source; death handling is explicit for each job kind.
+		ctx.source.v2Jobs=ctx.source.v2Jobs or {}
+		local job={id=ctx.id,root=ctx.root,rule=_MasterDataValueLogic:CopyValue(ctx.rule),
+			targetId=target.id,cell=target.cell,op=_MasterDataValueLogic:CopyValue(operation),tick=ctx.tick+self:Ticks(delay)}
+		table.insert(ctx.source.v2Jobs,_CombatDamageCalculationLogic:CaptureDeferredMetadata(ctx,nil,job))
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method void RunQueuedItem(table owner, string key, table batch, integer index, table ports)
+		-- Consume only this attempt; preserve untouched tail and work appended by its callback on failure.
+		local item=batch[index]
+		local ok,reason=pcall(function() ports.Execute(item) end)
+		if not ok then
+			local queue=owner[key] or {}
+			owner[key]=queue
+			if ports.preserveFailed==true then table.insert(queue,item) end
+			for remaining=index+1,#batch do table.insert(queue,batch[remaining]) end
+			log_error("DE-COMBAT QUEUED_EFFECT_FAILED queue="..key.." source="..tostring(ports.sourceId or "").." reason="..tostring(reason))
+			error(reason)
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer FindNextTick(table unit, integer currentTick, integer maxTicks)
+		-- Dead-source bombs and lingering marks still require a scheduled wake-up.
+		local nextTick=maxTicks+1
+		for _,job in ipairs(unit.v2Jobs or {}) do nextTick=math.min(nextTick,math.max(currentTick+1,job.tick)) end
+		for _,arm in pairs(_CombatStatusLogic:Bucket(unit,"ARM") or {}) do nextTick=math.min(nextTick,math.max(currentTick+1,arm.expireTick)) end
+		for _,mark in pairs(_CombatStatusLogic:Bucket(unit,"MARK") or {}) do nextTick=math.min(nextTick,math.max(currentTick+1,mark.expireTick)) end
+		if unit.obstacleExpireTick ~= nil then nextTick=math.min(nextTick,math.max(currentTick+1,unit.obstacleExpireTick)) end
+		return nextTick
+	end
+
+
+end

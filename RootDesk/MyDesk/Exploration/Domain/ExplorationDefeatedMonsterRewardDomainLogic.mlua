@@ -2,6 +2,21 @@
 script ExplorationDefeatedMonsterRewardDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
+	method integer ResolveEventDropBonusBp(table run, table party, table pending)
+		-- Ordinary elite nodes retain MONSTER as their node-function kind; use the resolved combat tier.
+		local kind = pending.resolvedEncounterKind or pending.encounterKind or ""
+		if kind == "MONSTER" and pending.eventEncounter ~= true then
+			local node = _ExplorationRunQueryLogic:GetNodeForRun(run, pending.nodeId or party.nodeId or "")
+			local encounter = node ~= nil and _ExplorationRunQueryLogic:GetEncounterForRun(run, node.encounterId or "") or nil
+			if encounter ~= nil then kind = encounter.mobTier or kind end
+		end
+		if kind ~= "ELITE" then return 0 end
+		-- New battles freeze both active bonuses and zero; post-entry grants cannot affect this kill.
+		if pending.eventEliteDropBonusBp ~= nil then return pending.eventEliteDropBonusBp end
+		return _ExplorationResourceDeltaDomainLogic:GetEventEffectBp(party, "ELITE_DROP_RATE")
+	end
+
+	@ExecSpace("ServerOnly")
 	method void Record(table party, table battle, table pendingBattle, table run)
 		-- Records one defeated-monster source set at combat resolution time; settlement later consumes the frozen sources.
 		if party == nil or battle == nil then return end
@@ -17,6 +32,7 @@ script ExplorationDefeatedMonsterRewardDomainLogic extends Logic
 		local isHiddenBoss = pending.encounterKind == "HIDDEN_BOSS"
 		local context = isHiddenBoss and "HIDDEN" or "BASE"
 		local rewardBp = pending.repeatRewardBp or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+		local eventDropBonusBp = self:ResolveEventDropBonusBp(run, party, pending)
 		local extraSkillRecorded = false
 		for index, monsterId in ipairs(defeatedMonsterIds) do
 			if _DimensionalInvasionDomainLogic:IsInvadingMonster(monsterId) then
@@ -32,7 +48,7 @@ script ExplorationDefeatedMonsterRewardDomainLogic extends Logic
 			elseif pending.encounterKind ~= "DIMENSIONAL_BOSS" and battle.winner == "PARTY" then
 				table.insert(party.monsterDropSources, { monsterId = monsterId, dropContext = context,
 					encounterKind = pending.encounterKind or "", battleKey = battleKey, sourceIndex = index,
-					rewardBp = rewardBp })
+					rewardBp = rewardBp, eventDropBonusBp = eventDropBonusBp })
 				-- Hidden boss rewards add the ordinary table rather than replacing it; its skill stones
 				-- come from the tier table (one roll per carried skill), not from the authored rows.
 				if isHiddenBoss then

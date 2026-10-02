@@ -84,11 +84,12 @@ script ChampionsSimulationDomainLogic extends Logic
 		if mutationPolicy ~= nil and mutationPolicy.fogEnabled == true then
 			gimmicks.fog = gimmicks.fog or {}
 			gimmicks.fog.enabled = true
-			local fogTurn = _ChampionsLeaguePolicyLogic:GetRuleInteger("FOG_ACTIVATION_TURN_MAX")
-			if fogTurn < 1 then
+			-- The theme environment declaration is the current catalog authority for fog timing.
+			local fogTurn = tonumber(gimmicks.fog.activationTurn)
+			if fogTurn == nil or fogTurn < 0 then
 				return { ok = false, code = "CHAMPIONS_CATALOG_UNAVAILABLE" }
 			end
-			gimmicks.fog.activationTurn = math.min(gimmicks.fog.activationTurn or fogTurn, fogTurn)
+			gimmicks.fog.activationTurn = fogTurn
 		end
 		local layout = _AutoExplorationSimulationLogic:BuildDungeonLayoutSnapshotForSession(
 			seed, dungeon, "champions:" .. tostring(seed))

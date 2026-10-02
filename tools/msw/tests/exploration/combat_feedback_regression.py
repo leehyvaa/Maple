@@ -1,4 +1,5 @@
 """Actual presentation methods: HP trail, pending input and bounded UI shake."""
+import csv
 import sys
 import unittest
 from pathlib import Path
@@ -9,9 +10,15 @@ from mlua_test_harness import create_harness
 class FeedbackRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
-        self.h.load_class('PlacementCombatPresenterLogic', {'Install', 'GetContext', 'GetFacadeContext', 'RenderHealthTrail', 'UpdateHealthTrail', 'RefreshStartButton', 'StartPreparedBattle'})
+        self.h.load_class('PlacementCombatPresenterLogic', {'RenderHealthTrail', 'UpdateHealthTrail', 'RefreshStartButton', 'StartPreparedBattle', 'Install', 'GetContext', 'GetFacadeContext'})
         self.h.load_class('ScreenShakePresenterLogic', {'PlayLocalGated', 'PlayLocal', 'ResolveIntensity', 'ResolveHitShakeKey', 'WouldAccept', 'RememberPlay', 'ResetGate'})
         self.lua = self.h.lua
+        catalog = {}
+        for path in (ROOT / 'RootDesk/MyDesk/Data/Catalogs').glob('Locale*Data.csv'):
+            with path.open(encoding='utf-8-sig', newline='') as stream:
+                catalog.update({row['Key']: row.get('ko') or row['Source'] for row in csv.DictReader(stream)})
+        self.lua.globals().copyText = self.lua.table_from(catalog)
+        self.lua.execute('_PresentationCopyCatalogLogic={Text=function(_,key) return copyText[key] or key end}')
         self.lua.execute('''
             function isvalid(e) return e ~= nil end
             function Vector2(x,y) return {x=x,y=y} end
@@ -33,7 +40,11 @@ class FeedbackRegression(unittest.TestCase):
             function p:Find() return b end
             function p:RefreshPlacementHighlights() end
             view={Run={},RequestPhase='IDLE',SendCommand=function(self) requests=requests+1; self.RequestPhase='PENDING' end}
-            _ManualExplorationMapGraphPresenterLogic={GetRegisteredView=function() return view end}
+            _ManualExplorationMapGraphPresenterLogic={GetContext=function() return {
+                GetRun=function() return view.Run end,
+                GetRequestPhase=function() return view.RequestPhase end,
+                SendCommand=function() requests=requests+1;view.RequestPhase='PENDING' end
+            } end}
             _SkillLoadoutViewStateLogic={IsOpen=function() return false end}; _ExpeditionPresentationUILogic={}
             _PlacementCombatDragLogic={Reset=function() end}
             p:Install("default", {

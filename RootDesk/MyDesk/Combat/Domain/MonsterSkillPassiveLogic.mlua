@@ -80,6 +80,7 @@ script MonsterSkillPassiveLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void BeforeHit(table source, table target, table effect, table result, table units, table cues, integer tick)
+		local beforeGuardAmount = math.max(0, result.amount or 0)
 		if effect.evolutionDerived == true or effect.monsterDerived == true then return end
 		for _, state in ipairs(target.monsterPassives or {}) do
 			local mode, p = state.p.passive, state.p
@@ -88,7 +89,7 @@ script MonsterSkillPassiveLogic extends Logic
 				state.firstShieldPending = true
 				result.amount = math.floor(result.amount * (10000 - p.valueBp) / 10000)
 			elseif mode == "MELEE_GUARD" and tick >= state.ready then
-				local nearby = source.cell ~= nil and _PlacementCombatGridLogic:Distance(source.cell, target.cell) <= 1
+				local nearby = source.cell ~= nil and _CombatGridGeometryLogic:Distance(source.cell, target.cell) <= 1
 					or source.cell == nil and math.abs(source.positionMilli - target.positionMilli) <= 100
 				if nearby then
 					state.ready = tick + self:Ticks(p.intervalSec)
@@ -96,6 +97,11 @@ script MonsterSkillPassiveLogic extends Logic
 					self:Buff(target, state, "TEMP_DAMAGE_REDUCTION", units, cues, tick)
 				end
 			end
+		end
+		-- Only successful defensive hooks reach this boundary; isolation/invalid hits return earlier.
+		if effect.v2Execution ~= true then
+			result.beforeHitPrevented = math.max(0, (result.beforeHitPrevented or 0)
+				+ beforeGuardAmount - math.max(0, result.amount or 0))
 		end
 	end
 
@@ -126,7 +132,7 @@ script MonsterSkillPassiveLogic extends Logic
 				end
 			end
 		end
-		if (source.resolvingSkill or {}).id ~= (source.basicSkill or {}).id then return end
+		if (_CombatDamageCalculationLogic:GetActionSkill(source,effect)).id ~= (source.basicSkill or {}).id then return end
 		for _, state in ipairs(source.monsterPassives or {}) do
 			if state.p.passive == "STORE" and state.stored > 0 and target.hp > 0 then
 				local stored = state.stored
@@ -138,7 +144,7 @@ script MonsterSkillPassiveLogic extends Logic
 					_HeadlessCombatDamageResolutionLogic:ApplyDerivedDamage(source, target, derivedEffect, units, {}, cues, tick, rng, 10000)
 				end
 				self:Cue(source, target, state.id, cues, tick)
-			elseif state.p.passive == "CHASE" and ((target.statuses or {}).SLOW ~= nil or (target.evolutionSlowBp or 0) > 0) then
+			elseif state.p.passive == "CHASE" and ((_CombatStatusLogic:Bucket(target,"STATUS") or {}).SLOW ~= nil or (target.evolutionSlowBp or 0) > 0) then
 					source.monsterChaseUntil = tick + self:Ticks(state.p.chaseSec or self:GetTuning().chaseSeconds)
 				self:Cue(source, target, state.id, cues, tick)
 			end

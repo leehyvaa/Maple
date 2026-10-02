@@ -58,6 +58,7 @@ class MutationGameplayRegression(unittest.TestCase):
             "ScaleCombatantsByPowerPercent", "GetBandTargetPower", "BuildGeneratedBandSnapshot",
         })
         self.h.load_class("MutationDifficultyPolicyLogic")
+        self.h.load_class("DungeonCombatCatalogLogic", {"ApplyEventEncounterOptions"})
         self.h.load_class("ExplorationResourceDeltaDomainLogic")
         tables = {}
         for name in ("MutationDungeonData", "MutationRotationData", "MutationEncounterPoolData",
@@ -131,10 +132,10 @@ class MutationGameplayRegression(unittest.TestCase):
                 return {attack=100,magic=100,defense=100,resist=100,maxHp=1000}
             end
             _DungeonCatalogLogic={GetDungeon=function()return {gradeOrder=5,themeId='FOREST'} end}
-            _DungeonCombatCatalogLogic={BuildDungeonCombatEncounter=function(_,dungeonId,kind,seed,gradeOrder)
+            _DungeonCombatCatalogLogic.BuildDungeonCombatEncounter=function(_,dungeonId,kind,seed,gradeOrder)
                 table.insert(capturedBuilds,{dungeonId=dungeonId,gradeOrder=gradeOrder})
                 return {monsters={baseMonster()}}
-            end}
+            end
             _DungeonExplorationRulesLogic={
                 ApplyRunBossTierForGrade=function(_,encounter,environment,kind,gradeOrder)
                     table.insert(capturedBossTierGrades,gradeOrder);return encounter

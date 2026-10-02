@@ -259,12 +259,18 @@ script ManualExplorationRunDomainLogic extends Logic
 				index))
 			snapshots = _AsyncSnapshotLogic:CopyValue(snapshots or {})
 			if sourceKind == "USER_SNAPSHOT" then
+				-- Public member ids stay anonymous; only this detached run copy gets stable HP keys.
+				for slot, snapshot in ipairs(snapshots) do
+					if (snapshot.characterId or "") == "" then
+						snapshot.characterId = "rival:" .. partyId .. ":S" .. tostring(slot)
+					end
+				end
 				userRivalCount += 1
 			elseif index > 1 then
 				generatedRivalCount += 1
 			end
 			local startNodeId = startNodes[index]
-			local partyMobility = _DungeonExplorationRulesLogic:GetPartyMobility(snapshots, "")
+			local partyMobility = _ExplorationMobilityPolicyLogic:GetPartyMobility(snapshots, "")
 			local displayName = index == 1 and mySquadLabel
 				or (sourceKind == "GENERATED"
 					and _SystemTextCatalogLogic:Format("dungeon.generated_squad_name", { index = index - 1 })
@@ -286,6 +292,12 @@ script ManualExplorationRunDomainLogic extends Logic
 				party.publicOwnerId = rival ~= nil and (rival.publicOwnerId or "") or ""
 				party.ownerToken = rival ~= nil and (rival.ownerToken or rival.teamId or "") or ""
 				party.teamId = rival ~= nil and (rival.teamId or "") or ""
+				party.leagueTeamId = rival ~= nil and (rival.leagueTeamId or "") or ""
+				party.teamNameId = rival ~= nil and (rival.teamNameId or "") or ""
+				if party.leagueTeamId ~= "" then
+					party.emblemId = rival.emblemId or ""
+					if (rival.displayName or "") ~= "" then party.displayName = rival.displayName end
+				end
 				party.directive = _RivalEncounterPolicyLogic:ResolveSnapshotDirective(rival, partyId)
 				party.huntToken = rival ~= nil and (rival.huntToken or "") or ""
 				party.avoidToken = rival ~= nil and (rival.avoidToken or "") or ""
@@ -352,6 +364,12 @@ script ManualExplorationRunDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ConfigureDungeonSession(table runIn, string dungeonId, string themeId, string grade)
 		-- Freezes all dungeon-wide modifiers in the run so reconnects and auto/manual playback stay deterministic.
+		-- Cache session catalog reads only for this invocation; do not evaluate unused branches.
+		local invocationRules1 = {}
+		local function readInvocationRule1(key)
+			if invocationRules1[key] == nil then invocationRules1[key] = _MutationCatalogLogic:GetRequiredRule(key) end
+			return invocationRules1[key]
+		end
 		local run = runIn
 		local requestedDungeonId = dungeonId or ""
 		if requestedDungeonId ~= "" and _DungeonCatalogLogic:GetDungeon(requestedDungeonId) == nil then
@@ -363,7 +381,7 @@ script ManualExplorationRunDomainLogic extends Logic
 		run.dungeonGrade = grade or "LOWER"
 		local dungeon = _DungeonCatalogLogic:GetDungeon(run.dungeonId)
 		local selectedGraph = dungeon ~= nil and _DungeonCatalogLogic:GetGraph(dungeon.nodeMapId or "") or nil
-		if selectedGraph == nil then
+		if selectedGraph == nil or (run.leagueMatch == true and #selectedGraph.startOrder ~= #(run.partyOrder or {})) then
 			selectedGraph = _DungeonCatalogLogic:GetGraphForPartyCount(#(run.partyOrder or {}))
 		end
 		if selectedGraph == nil then
@@ -403,7 +421,7 @@ script ManualExplorationRunDomainLogic extends Logic
 		local weeklyDefaultStartingSupply = _ExplorationRuleCatalogLogic:GetInteger("WEEKLY_DEFAULT_STARTING_SUPPLY")
 		for _, partyId in ipairs(run.partyOrder or {}) do
 			local party = run.parties[partyId]
-			party.mobility = _DungeonExplorationRulesLogic:GetPartyMobility(party.snapshots or {}, run.dungeonTheme)
+			party.mobility = _ExplorationMobilityPolicyLogic:GetPartyMobility(party.snapshots or {}, run.dungeonTheme)
 			party.maxSupply = _DungeonExplorationRulesLogic:CalculateStartingSupply(
 				party.snapshots or {}, run.dungeonTheme)
 			local equipmentStart = _DungeonExplorationRulesLogic:GetPartyExplorationModifier(
@@ -413,12 +431,12 @@ script ManualExplorationRunDomainLogic extends Logic
 			party.supply = math.min(party.maxSupply, weeklyStart + math.floor(equipmentStart))
 				if isMutation then
 				if mutDiff.supplyShortage == true and partyId == run.partyOrder[1] then
-					party.maxSupply = math.min(_MutationCatalogLogic:GetRequiredRule("SUPPLY_SHORTAGE_MAX_SUPPLY"), party.maxSupply)
-					party.supply = math.min(party.maxSupply, _MutationCatalogLogic:GetRequiredRule("SUPPLY_SHORTAGE_START_SUPPLY") + math.floor(equipmentStart))
+					party.maxSupply = math.min(readInvocationRule1("SUPPLY_SHORTAGE_MAX_SUPPLY"), party.maxSupply)
+					party.supply = math.min(party.maxSupply, readInvocationRule1("SUPPLY_SHORTAGE_START_SUPPLY") + math.floor(equipmentStart))
 				end
 					if mutDiff.rivalBuff == true and partyId ~= run.partyOrder[1] then
-						party.mobility = (party.mobility or 1) + _MutationCatalogLogic:GetRequiredRule("RIVAL_BUFF_MOBILITY_FLAT")
-						local scaledRivals = _AsyncSnapshotLogic:ScaleCombatantsByPowerPercent(party.snapshots or {}, _MutationCatalogLogic:GetRequiredRule("RIVAL_BUFF_POWER_PERCENT"))
+						party.mobility = (party.mobility or 1) + readInvocationRule1("RIVAL_BUFF_MOBILITY_FLAT")
+						local scaledRivals = _AsyncSnapshotLogic:ScaleCombatantsByPowerPercent(party.snapshots or {}, readInvocationRule1("RIVAL_BUFF_POWER_PERCENT"))
 						party.snapshots = scaledRivals.combatants
 					end
 			end
@@ -510,7 +528,10 @@ script ManualExplorationRunDomainLogic extends Logic
 		end
 		for _, effectPartyId in ipairs(run.partyOrder or {}) do
 			local effectParty = run.parties[effectPartyId]
-			if effectParty ~= nil then _ExplorationResourceDeltaDomainLogic:ExpireMobility(run, effectParty) end
+			if effectParty ~= nil then
+				_ExplorationResourceDeltaDomainLogic:ExpireMobility(run, effectParty)
+				_ExplorationResourceDeltaDomainLogic:ExpireEventEffects(run, effectParty)
+			end
 		end
 		local hidden = run.environment ~= nil and run.environment.hiddenBoss or nil
 		if hidden ~= nil and hidden.active == true and hidden.defeated ~= true
@@ -528,7 +549,7 @@ script ManualExplorationRunDomainLogic extends Logic
 		if invasion ~= nil and invasion.ok == false then
 			return { ok = false, code = invasion.code, timeout = false }
 		end
-		return { ok = true, timeout = false }
+		return { ok = true, timeout = false, stopReason = invasion ~= nil and invasion.stopReason or "NONE" }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -558,6 +579,10 @@ script ManualExplorationRunDomainLogic extends Logic
 			local advanceResult = self:AdvanceDungeonTick(run)
 			if advanceResult ~= nil and advanceResult.ok == false then
 				return { ok = false, code = advanceResult.code or "DUNGEON_TICK_FAILED", ready = false }
+			end
+			if advanceResult ~= nil and advanceResult.stopReason == "BOSS_SESSION_WAITING" then
+				run.stopReason = advanceResult.stopReason
+				return { ok = true, code = "OK", ready = false, interrupted = true }
 			end
 			if run.state == "TIMEOUT" or (advanceResult ~= nil and advanceResult.timeout == true) then
 				if not Environment:IsPublishedPlay() then log("DE-MANUAL CLOSURE_GAUGE_CUTOFF party=" .. tostring(actingParty.partyId)

@@ -126,6 +126,7 @@ class InspectionClient(unittest.TestCase):
     def setUp(self):
         self.h=create_harness()
         self.h.load_class('MonsterInfoTooltipPresenterLogic')
+        self.h.load_class('SkillStoneIconPresentationLogic', {'Clear'})
         self.h.lua.execute('''
             function isvalid(e) return type(e)=='table' and not e.destroyed end
             function Vector2(x,y) return {x=x,y=y} end

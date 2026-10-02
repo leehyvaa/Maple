@@ -129,7 +129,10 @@ script DungeonDialogUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Next()
 		-- Advances the current node or closes an ended dialog.
-		if isvalid(self.NextButton) then _UIPresentationMotionLogic:Play(self.NextButton.Entity, "PRESS") end
+		-- Keyboard advances pop the button here; a click already popped it on press.
+		if isvalid(self.NextButton) and not _UIMotionLogic:IsPlaying(self.NextButton.Entity) then
+			_UIPresentationMotionLogic:Play(self.NextButton.Entity, "PRESS")
+		end
 		if self.IsTyping then self:CompleteTypewriter() return end
 		if self.CurrentScriptId == "" then self:Close() return end
 		local bridge = self:GetBridge()

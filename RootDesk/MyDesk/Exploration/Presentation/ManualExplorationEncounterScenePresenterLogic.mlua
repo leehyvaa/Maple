@@ -79,8 +79,8 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 		if isvalid(c.EncounterSlash) then
 			c.EncounterSlash.Enable = false
 		end
-		c.ActivityTitle.Text = _PresentationCopyCatalogLogic:Text("ui.manual.153")
-		c.ActivityLog.Text = _PresentationCopyCatalogLogic:Text("ui.manual.154")
+		c.ActivityTitle.Text = "ui.manual.153"
+		c.ActivityLog.Text = "ui.manual.154"
 		local layout = self:SupportComputeSquadApproachLayout(dto)
 		self:SupportStartSquadApproachAnimation(sessionKey, dto, layout, sceneKey)
 	end
@@ -142,7 +142,8 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 			if isvalid(actor) then
 				actor.Enable = true
 				actor.UITransformComponent.anchoredPosition = Vector2(layout.allyStart[index], layout.actorYBase)
-				actor.AvatarGUIRendererComponent.FlipX = false
+				-- UI avatars face left by default; the left squad approaches facing right.
+				actor.AvatarGUIRendererComponent.FlipX = true
 				c.PlayAvatarBodyState(actor, MapleAvatarBodyActionState.Walk, true, walkPlayRate)
 			end
 		end
@@ -151,12 +152,14 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 			if isvalid(actor) then
 				actor.Enable = false
 				actor.UITransformComponent.anchoredPosition = Vector2(layout.rivalStart[index], layout.actorYBase)
-				actor.AvatarGUIRendererComponent.FlipX = true
+				actor.AvatarGUIRendererComponent.FlipX = false
 				appearances[index] = (dto.encounter.memberAppearances or {})[index] or dto.appearance
 				c.PlayAvatarBodyState(actor, MapleAvatarBodyActionState.Walk, true, walkPlayRate)
 			end
 		end
 		self:SupportPreloadRivalAppearances(sessionKey, rivals, appearances, sceneKey)
+		log("DE-GDD10 APPROACH_SCENE_START other=" .. tostring(dto.encounter.otherPartyId)
+			.. " allyFlipX=true rivalFlipX=false")
 		if c.GetEncounterSceneTimerId() > 0 then
 			_TimerService:ClearTimer(c.GetEncounterSceneTimerId())
 		end
@@ -214,7 +217,7 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 				actor.UITransformComponent.anchoredPosition = Vector2(
 					layout.allyStart[index] + (layout.allyTarget[index] - layout.allyStart[index]) * progress,
 					layout.actorYBase)
-				actor.AvatarGUIRendererComponent.FlipX = false
+				actor.AvatarGUIRendererComponent.FlipX = true
 			end
 		end
 		for index, actor in ipairs(rivals) do
@@ -222,7 +225,7 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 				actor.UITransformComponent.anchoredPosition = Vector2(
 					layout.rivalStart[index] + (layout.rivalTarget[index] - layout.rivalStart[index]) * progress,
 					layout.actorYBase)
-				actor.AvatarGUIRendererComponent.FlipX = true
+				actor.AvatarGUIRendererComponent.FlipX = false
 			end
 		end
 		if progress >= 1 then
@@ -241,14 +244,14 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 		for index, actor in ipairs(allies) do
 			if isvalid(actor) then
 				actor.UITransformComponent.anchoredPosition = Vector2(layout.allyTarget[index], layout.actorYBase)
-				actor.AvatarGUIRendererComponent.FlipX = false
+				actor.AvatarGUIRendererComponent.FlipX = true
 				c.PlayAvatarBodyState(actor, MapleAvatarBodyActionState.Stand, false, 1)
 			end
 		end
 		for index, actor in ipairs(rivals) do
 			if isvalid(actor) then
 				actor.UITransformComponent.anchoredPosition = Vector2(layout.rivalTarget[index], layout.actorYBase)
-				actor.AvatarGUIRendererComponent.FlipX = true
+				actor.AvatarGUIRendererComponent.FlipX = false
 				actor.Enable = true
 				c.PlayAvatarBodyState(actor, MapleAvatarBodyActionState.Stand, false, 1)
 			end

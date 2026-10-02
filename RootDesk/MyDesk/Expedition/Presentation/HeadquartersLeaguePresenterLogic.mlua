@@ -63,7 +63,7 @@ script HeadquartersLeaguePresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean CanEnterFromHome(table league)
-		-- HOME's start button must stay clickable for resume paths, not only a fresh ticketed match.
+		-- Keeps entry available for settlement, roster registration and viewing an already open match.
 		if league == nil then
 			return true
 		end
@@ -73,6 +73,7 @@ script HeadquartersLeaguePresenterLogic extends Logic
 		if league.pendingMatchOpen == true then
 			return true
 		end
+		if league.diamondRosterRequired == true or league.diamondPublicationPending == true then return true end
 		local ticket = league.ticket
 		local balance = ticket ~= nil and (ticket.balance or 0) or 0
 		-- Playoff rounds never spend a pass, so an empty balance must not lock a qualified expedition out.
@@ -397,7 +398,14 @@ script HeadquartersLeaguePresenterLogic extends Logic
 		if isvalid(context.LeagueRechargeButton) then
 			local remaining = ticket ~= nil and (ticket.rechargeRemaining or 0) or 0
 			local amount = ticket ~= nil and (ticket.rechargeAmount or 1) or 1
-			context.LeagueRechargeButton.Entity.TextGUIRendererComponent.Text = "+"
+			local recharge = context.LeagueRechargeButton.Entity
+			recharge.TextGUIRendererComponent.Text = ""
+			recharge.TextGUIRendererComponent.Enable = false
+			if isvalid(context.LeagueStartButton) then
+				local startTransform = context.LeagueStartButton.Entity.UITransformComponent
+				local rechargeTransform = recharge.UITransformComponent
+				rechargeTransform.anchoredPosition = Vector2(rechargeTransform.anchoredPosition.x, startTransform.anchoredPosition.y)
+			end
 			context.LeagueRechargeButton.Enable = remaining > 0 and balance + amount <= maximum
 		end
 	end
@@ -419,6 +427,20 @@ script HeadquartersLeaguePresenterLogic extends Logic
 		-- player explicitly enters League, so startup never replaces Headquarters with a modal.
 		if self:PromptProfileIfUnset(context, league) then
 			return
+		end
+		if league ~= nil and league.diamondRosterRequired == true
+			and _UIScreenStateLogic.CurrentScreen == "PRODUCT_HOME"
+			and isvalid(context.ScreenRoot) and context.ScreenRoot.Enable == true then
+			local key = tostring(league.seasonIndex or 0)
+			if self._T.diamondPromptSeason ~= key then
+				_TimerService:SetTimerOnce(function()
+					if _UIScreenStateLogic.CurrentScreen == "PRODUCT_HOME" and isvalid(context.ScreenRoot)
+						and context.ScreenRoot.Enable == true and self._T.diamondPromptSeason ~= key then
+						self._T.diamondPromptSeason = key
+						_UIScreenStateLogic:Navigate("OPEN_LEAGUE_ENTRY", "")
+					end
+				end, 0.1)
+			end
 		end
 		log("DE-LEAGUE HOME_PANEL_RENDERED tier=" .. tostring(league ~= nil and league.tierId or "")
 			.. " rows=" .. tostring(league ~= nil and #(league.standings or {}) or 0)

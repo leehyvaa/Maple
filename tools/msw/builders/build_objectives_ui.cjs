@@ -53,6 +53,7 @@ function buildObjectivesUI() {
  text(W+"/StatusText","",[-165,-342],[1020,50],22,"#26324A");
  btn(W+"/ClaimAllButton","", [545,-342],[320,88]);
  const props={ScreenRoot:"ScreenRoot",CloseButton:W+"/CloseButton",QuestTab:W+"/QuestTab",AchievementTab:W+"/AchievementTab",ClaimAllButton:W+"/ClaimAllButton",ObjectiveRecyclerEntity:list,DailyPanel:W+"/DailyPanel",AchievementSummary:W+"/AchievementSummary",SummaryText:W+"/AchievementSummary/Text",ScoreText:W+"/DailyPanel/Score",StatusText:W+"/StatusText"};
+ require('./lib/objective_progress_bar.cjs').applyObjectiveProgressBar(b);
  b.write("ui/QuestAchievementUI.ui",{bind:{mlua:"RootDesk/MyDesk/Objectives/UI/QuestAchievementUILogic.mlua",props}});
  require("./patch_home_navigation_icons.cjs").patchMissionWindow();
  console.log("objectives popup built", b.listEntities().length);

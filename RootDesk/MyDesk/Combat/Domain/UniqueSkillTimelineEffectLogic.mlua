@@ -1,0 +1,271 @@
+@Logic
+script UniqueSkillTimelineEffectLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void Schedule(table runtime, table ctx, table target, number delay, number coefficient, string damageType, string element, string eventKind)
+		-- A bounded per-owner queue freezes offense and action identity at scheduling time.
+		local state=ctx.state
+		local event={targetId=target.id,tick=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(delay),coefficientBp=coefficient,
+			damageType=damageType,element=element,eventKind=eventKind}
+		table.insert(state.events,runtime:CaptureDeferred(ctx,{attack=ctx.source.attack,magic=ctx.source.magic},event))
+	end
+
+	@ExecSpace("ServerOnly")
+	method void TickOwned(table runtime, table ctx)
+		-- Iterate the stable unit array, not a hash table whose order could alter RNG consumption.
+		local unit,state=ctx.source,ctx.state
+		local rule,p=state.rule,state.rule.parameters
+		for _, target in ipairs(ctx.units) do
+			local status=state.owned[target.id]
+			if status~=nil then
+				if target.hp<=0 or not target.alive then
+					state.owned[target.id]=nil
+				else
+					local execute=self:GetOwnedHandlers()[_UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(rule)]
+					if execute~=nil then execute(runtime,{ctx=ctx,target=target,status=status}) end
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void TickArea(table runtime, table ctx)
+		-- Natural expiry may burst; replacing an area or owner death never follows this path.
+		local state=ctx.state
+		local rule,p=state.rule,state.rule.parameters
+		local area=state.area
+		if area==nil then return end
+		local phases=self:GetAreaHandlers()[_UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(rule)] or {}
+		ctx=runtime:ForDeferred(ctx,area,"",{magic=area.magic})
+		if ctx.tick>=area.nextTick and ctx.tick<=area.expire then
+			area.nextTick=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(1)
+			if phases.Pull~=nil then phases.Pull(runtime,ctx) end
+			for _,target in ipairs(runtime:Enemies(ctx,area.cell,p.radius,p[phases.targetsField] or p.targets)) do
+				if phases.Target~=nil then phases.Target(runtime,ctx,target) end
+			end
+		end
+		if ctx.tick>=area.expire then
+			ctx.rootActionId=(area.rootActionId or ctx.source.id)..":area_end"
+			if phases.Finish~=nil then phases.Finish(runtime,ctx) end
+			state.area=nil
+			for _, owned in pairs(state.owned) do owned.pressure=0 end
+			runtime:Cue(ctx,nil,"AREA_END")
+			ctx.rootActionId=nil
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void TickSchedules(table runtime, table ctx)
+		-- Process insertion order; scheduled hits freeze offense, validate targets and never revive.
+		local unit,state=ctx.source,ctx.state
+		local rule,p=state.rule,state.rule.parameters
+		if _UniqueSkillLifecycleLogic:Hooks(rule).stealth and ctx.tick>=(state.stealthUntil or 0) then unit.evolutionStealth=false end
+		local pending=state.events state.events={}
+		local ports={sourceId=unit.id,Execute=function(event) self:ExecuteSchedule(runtime,ctx,event) end}
+		for index, event in ipairs(pending) do
+			if event.tick>ctx.tick then table.insert(state.events,event)
+			else
+				_CombatSkillPrimitiveLogic:RunQueuedItem(state,"events",pending,index,ports)
+			end
+		end
+		ctx.rootActionId=nil
+		local execute=self:GetScheduleHandlers()[_UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(rule)]
+		if execute~=nil then execute(runtime,ctx,{}, {}) end
+		runtime:TickFieldsAndLinks(ctx)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ExecuteSchedule(table runtime, table ctx, table event)
+		-- One detached event uses its owned metadata; failure handling belongs to the common queue boundary.
+		local unit,state=ctx.source,ctx.state
+		local p=state.rule.parameters
+		local target=_CombatUnitLookupLogic:GetUnitById(ctx.units,event.targetId)
+		if target~=nil and target.hp>0 and (event.eventKind~="REPLAY" or _CombatGridGeometryLogic:Distance(unit.cell,target.cell)<=(unit.rangeCells or 1)) then
+			local shot=runtime:ForDeferred(ctx,event,"",{attack=event.attack,magic=event.magic})
+			local damage=runtime:Damage(shot,target,event.coefficientBp,event.damageType,event.element,0)
+			if event.eventKind=="ECHO" and damage>0 and p.chargeMax>0 and not state.chargeRoots[event.rootActionId] then
+				state.chargeRoots[event.rootActionId]=true state.charge=math.min(p.chargeMax,state.charge+1)
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void TickFieldsAndLinks(table runtime, table ctx)
+		-- Fixed circles and fixed link membership expire without spawning another proc.
+		local state=ctx.state
+		local p=state.rule.parameters
+		local fields=state.fields or {} state.fields={}
+		for index, field in ipairs(fields) do
+			_CombatSkillPrimitiveLogic:RunQueuedItem(state,"fields",fields,index,{sourceId=ctx.source.id,preserveFailed=ctx.tick<field.expire,
+				Execute=function(current) self:TickField(runtime,ctx,current) end})
+		end
+		local link=state.link
+		if link~=nil then
+			local targets={}
+			for _, id in ipairs(link.ids) do
+				local target=_CombatUnitLookupLogic:GetUnitById(ctx.units,id)
+				if target~=nil and target.alive and target.hp>0 then table.insert(targets,target) end
+			end
+			if #targets<2 then state.link=nil return end
+			if ctx.tick>=link.nextTick and ctx.tick<=link.expire then
+				link.nextTick=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(1)
+				local shot=runtime:ForDeferred(ctx,link,":link:"..tostring(ctx.tick),{magic=link.magic})
+				for _, target in ipairs(targets) do runtime:Damage(shot,target,p.hitBp,"MAGICAL","WIND",0) end
+			end
+			if ctx.tick>=link.expire then state.link=nil end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void TickField(table runtime, table ctx, table field)
+		-- Advance before damage so a failed pulse is skipped; remaining lifespan and untouched fields survive.
+		local p=ctx.state.rule.parameters
+		if ctx.tick>=field.nextTick and ctx.tick<=field.expire then
+			field.nextTick=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(1)
+			local shot=runtime:ForDeferred(ctx,field,":field:"..tostring(ctx.tick),{magic=field.magic})
+			shot.effectOverride={v2Dot=true}
+			for _,target in ipairs(runtime:Enemies(shot,field.cell,p.radius,p.targets)) do runtime:Damage(shot,target,p.fieldBp,"MAGICAL","FIRE",0) end
+		end
+		if ctx.tick<field.expire then table.insert(ctx.state.fields,field) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetScheduleHandlers()
+		-- Register behaviors by shared effect family, independently of individual skill ids.
+		if self._T.ScheduleHandlers~=nil then return self._T.ScheduleHandlers end
+		self._T.ScheduleHandlers={
+			vitality=function(runtime,ctx,target,effect) self:ScheduleVitality(runtime,ctx,target,effect) end,
+			bulwark=function(runtime,ctx,target,effect) self:ScheduleBulwark(runtime,ctx,target,effect) end,
+			flurry=function(runtime,ctx,target,effect) self:ScheduleFlurry(runtime,ctx,target,effect) end,
+		}
+		return self._T.ScheduleHandlers
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ScheduleVitality(table runtime, table ctx, table target, table effect)
+		-- Registered schedule behavior; parameters carry the stage differences.
+		if ctx.tick<(ctx.state.nextPulse or 2147483647) then return end
+		local unit=ctx.source
+		local state=ctx.state
+		local rule,p=state.rule,state.rule.parameters
+		local family=_UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(rule)
+		state.nextPulse=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(1)
+		if ctx.tick<=(state.regenUntil or 0) and p.regenHpBp>0 then runtime:Heal(ctx,state.baseHp*p.regenHpBp/10000) end
+		if ctx.tick<=(state.auraUntil or 0) and p.auraBp>0 then
+			local shot=runtime:ForDeferred(ctx,state.auraDamage or {skill=state.auraSkill,rootActionId=state.pulseRoot},":pulse:"..tostring(ctx.tick),{magic=state.auraMagic})
+			for _, target in ipairs(runtime:Enemies(shot,unit.cell,p.radius,p.targets)) do
+				local actual=runtime:Damage(shot,target,p.auraBp,"MAGICAL","",0)
+				runtime:Heal(shot,actual*p.lifestealBp/10000)
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ScheduleBulwark(table runtime, table ctx, table target, table effect)
+		-- Registered schedule behavior; parameters carry the stage differences.
+		local unit=ctx.source
+		local state=ctx.state
+		local rule,p=state.rule,state.rule.parameters
+		local family=_UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(rule)
+		if not (state.stanceUntil~=nil and ctx.tick>=state.stanceUntil) then return end
+		state.stanceUntil=nil state.reductionBp=p.reductionBp
+		local amount=state.stored state.stored=0
+		ctx.rootActionId=(state.stanceRoot or unit.id)..":stance_end"
+		if amount>0 then for _, target in ipairs(runtime:Enemies(ctx,unit.cell,p.radius,p.targets)) do runtime:Damage(ctx,target,0,"PHYSICAL","",amount) end end
+		ctx.rootActionId=nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ScheduleFlurry(table runtime, table ctx, table target, table effect)
+		-- Registered schedule behavior; parameters carry the stage differences.
+		if ctx.state.combo<=0 or ctx.tick<(ctx.state.comboUntil or 0) then return end
+		local unit=ctx.source
+		local state=ctx.state
+		local rule,p=state.rule,state.rule.parameters
+		local family=_UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(rule)
+		unit.uniqueHasteBp=(unit.uniqueHasteBp or 0)-state.combo*p.comboHasteBp state.combo=0
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetOwnedHandlers()
+		-- Stable owner-target iteration is common; only the declared periodic phase varies.
+		if self._T.OwnedHandlers~=nil then return self._T.OwnedHandlers end
+		self._T.OwnedHandlers={
+			ignition=function(runtime,event) self:OwnedDot(runtime,event) end,
+			venom=function(runtime,event) self:OwnedDot(runtime,event) end,
+			shadow=function(runtime,event) self:OwnedMark(runtime,event) end
+		}
+		return self._T.OwnedHandlers
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetAreaHandlers()
+		-- Area entry, pulse targets and natural-end effects are registered independently.
+		if self._T.AreaHandlers~=nil then return self._T.AreaHandlers end
+		self._T.AreaHandlers={
+			gravity={targetsField="finishTargets",Pull=function(runtime,ctx) self:AreaPull(runtime,ctx) end,
+				Target=function(runtime,ctx,target) self:AreaPressure(runtime,ctx,target) end,Finish=function(runtime,ctx) self:AreaBurst(runtime,ctx) end},
+			frost={targetsField="targets",Target=function(runtime,ctx,target) runtime:Cold(ctx,target) end}
+		}
+		return self._T.AreaHandlers
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AreaPull(table runtime, table ctx)
+		-- A delayed pull occurs only on its declared area pulse.
+		local state=ctx.state local p=state.rule.parameters local area=state.area
+		if p.pullEnabled==1 and ctx.tick==area.start+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.pullSec) then runtime:Pull(ctx,area.cell) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AreaPressure(table runtime, table ctx, table target)
+		-- Pressure stacks belong to this area owner's skill instance.
+		local p=ctx.state.rule.parameters local owned=runtime:Owned(ctx,target)
+		if p.pressureBp>0 then owned.pressure=math.min(p.pressureMax,owned.pressure+1) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AreaBurst(table runtime, table ctx)
+		-- Only natural expiry bursts, using the area's original magic and current owned pressure.
+		local state=ctx.state local p=state.rule.parameters local area=state.area
+		if p.explodeBp<=0 then return end
+		local shot=runtime:ForDeferred(ctx,area,":area_end",{magic=area.magic})
+		for _,target in ipairs(runtime:Enemies(shot,area.cell,p.radius,p.finishTargets)) do
+			local pressure=runtime:Owned(shot,target).pressure
+			if pressure>0 then _CombatInspectionProjectionLogic:Proc(shot.cues,shot.tick,shot.source,target,state.rule.stageSkillId,pressure) end
+			runtime:Damage(shot,target,p.explodeBp+runtime:Owned(shot,target).pressure*p.pressureDamageBp,"MAGICAL","",0)
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OwnedDot(table runtime, table event)
+		-- Shared burn/poison periodic work uses registered element/death traits and inclusive expiry.
+		local ctx,target,status=event.ctx,event.target,event.status
+		local unit,state=ctx.source,ctx.state
+		local rule,p=state.rule,state.rule.parameters
+		local hooks=_UniqueSkillLifecycleLogic:Hooks(rule)
+					if status.stacks>0 and _CombatStatusLogic:TickDue(status,ctx.tick,"expire","nextTick",true) then
+						status.nextTick=ctx.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(1)
+						local shot=runtime:ForDeferred(ctx,status,":dot:"..target.id..":"..tostring(ctx.tick),{magic=status.magic or unit.magic})
+						shot.effectOverride={v2Dot=true}
+						runtime:Damage(shot,target,p.dotBp*status.stacks,"MAGICAL",hooks.dotElement,0)
+						if target.hp<=0 and hooks.spreadOnDeath then runtime:SpreadFire(shot,target) end
+					end
+					if ctx.tick>=status.expire then status.stacks=0 end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OwnedMark(table runtime, table event)
+		-- Natural mark expiry consumes its captured real damage exactly once.
+		local ctx,target,status=event.ctx,event.target,event.status
+		local unit,state=ctx.source,ctx.state
+		local rule,p=state.rule,state.rule.parameters
+		ctx=runtime:ForDeferred(ctx,status,":mark",nil)
+		if not status.marked or ctx.tick<status.expire then return end
+					local amount=status.amount or 0
+					status.amount=0
+					if amount>0 then runtime:Damage(ctx,target,0,"PHYSICAL","",amount) end
+					ctx.rootActionId=nil
+					if target.hp<=0 then runtime:ShadowKill(ctx,status) else status.marked=false end
+	end
+end

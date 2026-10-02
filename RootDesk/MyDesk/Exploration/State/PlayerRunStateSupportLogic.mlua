@@ -350,11 +350,13 @@ script PlayerRunStateSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SupportBuildManualRivalMatch(Entity ownerEntity, table snapshots, table dungeon, integer manualSeed,
-			integer nextVersion, table rivalSnapshotCandidates, string squadName)
+			integer nextVersion, table rivalSnapshotCandidates, string squadName, string startActionId)
 		-- Builds the rival roster and public snapshot for a manual run start.
 		local selectedPower = 0
+		local selectedMemberIds = {}
 		for _, selectedSnapshot in ipairs(snapshots) do
 			selectedPower += selectedSnapshot.power or 0
+			table.insert(selectedMemberIds, selectedSnapshot.characterId or "")
 		end
 		local nowUtcMs = DateTime.UtcNow.Elapsed
 		local core = ownerEntity:GetComponent("script.PlayerCoreDataComponent")
@@ -371,16 +373,25 @@ script PlayerRunStateSupportLogic extends Logic
 				table.insert(eligibleRivals, candidate)
 			end
 		end
-		local generatedRivals = _ManualExplorationLogic:BuildGeneratedRivalSnapshots(manualSeed, partyCount - 1)
+		local generatedRivals = {}
 		-- Dungeon rivals anchor to the dungeon's recommended power, not the visiting player's power,
 		-- so a low-grade map stays clearable while a strong player still finds it easy.
-		local matched = _AsyncSnapshotLogic:BuildDungeonAnchoredMatch(eligibleRivals, generatedRivals,
+		local leagueData = {}
+		if squadName == _SquadRuleCatalogLogic:GetLeagueSquadId() then
+			local league = ownerEntity:GetComponent("script.PlayerLeagueComponent")
+			if league ~= nil then leagueData = league:GetData() or {} end
+		end
+		local leagueMatch = _LeagueRivalRosterLogic:ResolveEntryRunMatch(leagueData, publicOwnerId, squadName,
+			{ dungeonId = dungeon ~= nil and dungeon.dungeonId or "", progressMode = "MANUAL",
+				memberIds = selectedMemberIds, clientActionId = startActionId })
+		local matched = leagueMatch or _AsyncSnapshotLogic:BuildDungeonAnchoredMatch(eligibleRivals, generatedRivals,
 			nowUtcMs, partyCount - 1,
 			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_PUBLIC_RIVAL_LIMIT"), selectedPower,
-			dungeon ~= nil and dungeon.recommendedPower or 0)
+			dungeon ~= nil and dungeon.recommendedPower or 0,
+			{ reference = snapshots, ownerId = publicOwnerId, seed = manualSeed })
+		if leagueMatch ~= nil then partyCount = 1 + #(matched.parties or {}) end
 		for _, matchedParty in ipairs(matched.parties or {}) do
-			matchedParty.squadName = nil
-			matchedParty.displayName = nil
+			if leagueMatch == nil then matchedParty.squadName = nil; matchedParty.displayName = nil end
 			matchedParty.appearance = nil
 		end
 		return { ownedPublic = ownedPublic, matched = matched, partyCount = partyCount,
@@ -396,8 +407,8 @@ script PlayerRunStateSupportLogic extends Logic
 			schemaVersion = 1,
 			simRuleVersion = _HeadlessCombatLogic.SimRuleVersion,
 			runRulesVersion = _ExplorationRunVersionLogic.RunRulesVersion,
-			balanceVersion = _ManualExplorationLogic.BalanceVersion,
-			contentVersion = _ManualExplorationLogic.ContentVersion,
+			balanceVersion = _ExplorationRunVersionLogic.BalanceVersion,
+			contentVersion = _ExplorationRunVersionLogic.ContentVersion,
 			contentBundleId = _ContentBuildCatalogLogic:GetContentBundleId(),
 			patchPolicyId = _ContentBuildCatalogLogic:GetPatchPolicyId(),
 			runId = runId,
@@ -490,7 +501,8 @@ script PlayerRunStateSupportLogic extends Logic
 		local manualSeed = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_SELECTION_SEED_OFFSET") + nextVersion
 		local runId = _UtilLogic:NewGuid()
 		local rivalMatch = self:SupportBuildManualRivalMatch(ownerEntity, snapshots, dungeon, manualSeed,
-			nextVersion, rivalSnapshotCandidates, activeSquad.squadId)
+			nextVersion, rivalSnapshotCandidates, activeSquad.squadId, clientActionId)
+		if rivalMatch.matched.ok == false then return runStateHandle:Failure(rivalMatch.matched.code, data.version) end
 		local ownedPublic = rivalMatch.ownedPublic
 		local matched = rivalMatch.matched
 		log("DE-MANUAL MATCH_READY parties=" .. tostring(rivalMatch.partyCount) .. " userRivals=" .. tostring(matched.userCount)
@@ -504,6 +516,7 @@ script PlayerRunStateSupportLogic extends Logic
 		end
 		local manualRun = _ManualExplorationLogic:CreateRunWithRivals(
 			manualSeed, snapshots, matched.parties, rivalMatch.partyCount)
+		manualRun.leagueMatch = matched.matchingRule == "LEAGUE_LOADOUT_V3"
 		manualRun.runId = runId
 		manualRun.carriedRewardsMaterializedVersion = 1
 		local plunderPolicy = _ManualExplorationRivalPlunderPolicyLogic:EnsureRivalPlunderPolicy(manualRun)
@@ -693,6 +706,7 @@ script PlayerRunStateSupportLogic extends Logic
 					if configured ~= nil and configured > 0 then stepSeconds = configured / 1000 end
 				end
 				local liveReplay = {
+					simRuleVersion = _HeadlessCombatLogic.SimRuleVersion,
 					streamMode = "LIVE",
 					presentationKind = "BOSS",
 					boss = true,
@@ -716,6 +730,7 @@ script PlayerRunStateSupportLogic extends Logic
 		if applied.stopReason == "REPLAY" and (data.run.manual.preparedCombat == nil
 			or data.run.manual.preparedCombat.confirmed ~= true) then
 			local encounter = self:SupportBuildManualCombatEncounter(data, applied, playerParty, currentNode, percentFull)
+			if encounter.failureCode ~= nil then return { ok = false, code = encounter.failureCode } end
 			local snapshots = runStateHandle:BuildCurrentBattleSnapshots(playerParty, nil, placementCells)
 			if not snapshots.ok then return snapshots end
 			local state = _HeadlessCombatLogic:InitializeBattleState(snapshots.snapshots, encounter, data.run.seed + data.run.manual.turn)
@@ -758,12 +773,17 @@ script PlayerRunStateSupportLogic extends Logic
 		else
 			local combatEncounter = data.run.manual.preparedCombat ~= nil and data.run.manual.preparedCombat.encounter
 				or self:SupportBuildManualCombatEncounter(data, applied, playerParty, currentNode, percentFull)
+			if combatEncounter.failureCode ~= nil then return { ok = false, code = combatEncounter.failureCode } end
 			local battleSeed = data.run.seed + data.run.manual.turn
 				local snapshotResult = runStateHandle:BuildCurrentBattleSnapshots(playerParty, nil, placementCells)
 			if not snapshotResult.ok then return { ok = false, code = snapshotResult.code, version = data.version } end
 			local prepared = data.run.manual.preparedCombat
 			if prepared ~= nil and prepared.confirmed == true then
 				for index, snapshot in ipairs(snapshotResult.snapshots) do snapshot.placementCell = prepared.cells[index] end
+			end
+			-- Freeze the event reward modifier with the same battle-entry input as combat statuses.
+			if playerParty.pendingNodeBattle ~= nil and playerParty.pendingNodeBattle.eventEliteDropBonusBp == nil then
+				playerParty.pendingNodeBattle.eventEliteDropBonusBp = snapshotResult.eventEliteDropBonusBp or 0
 			end
 			replay = _HeadlessCombatLogic:RunBattle(snapshotResult.snapshots, combatEncounter, battleSeed)
 			if rivalBattleMeta ~= nil then
@@ -775,7 +795,8 @@ script PlayerRunStateSupportLogic extends Logic
 			end
 		end
 		replay.presentationKind = applied.stopReason == "RIVAL_REPLAY" and "RIVAL" or "MONSTER"
-		replay.ambushAgainstPlayer = rivalBattleMeta ~= nil and rivalBattleMeta.ambushAgainstPlayer == true
+		replay.ambushAgainstPlayer = (rivalBattleMeta ~= nil and rivalBattleMeta.ambushAgainstPlayer == true)
+			or (playerParty.pendingNodeBattle ~= nil and playerParty.pendingNodeBattle.ambushSide == "MONSTER")
 		replay.ambushByPlayer = rivalBattleMeta ~= nil and rivalBattleMeta.ambushByPlayer == true
 		replay.preBattleDamageBp = rivalBattleMeta ~= nil and (rivalBattleMeta.preBattleDamageBp or 0) or 0
 		if applied.stopReason ~= "RIVAL_REPLAY" then
@@ -909,6 +930,9 @@ script PlayerRunStateSupportLogic extends Logic
 			local defenderSnapshots = data.run.manual.pendingRivalBattle.defenderSnapshots
 			return _ManualExplorationLogic:BuildRivalCombatEncounter(defenderSnapshots)
 		end
+		if playerParty.pendingNodeBattle ~= nil and playerParty.pendingNodeBattle.eventEncounter == true then
+			encounterKind = pendingBattleKind == "ELITE" and "ELITE" or "NORMAL"
+		end
 		local repositoryKind = encounterKind
 		local dungeonId = data.run.dungeonId or "DUN_LOW_FOREST"
 		local dungeon = _DungeonCatalogLogic:GetDungeon(dungeonId)
@@ -935,6 +959,8 @@ script PlayerRunStateSupportLogic extends Logic
 				dungeon ~= nil and dungeon.themeId or "",
 				hiddenMonsterId,
 				eroded)
+			combatEncounter = _DungeonCombatCatalogLogic:ApplyEventEncounterOptions(
+				combatEncounter, playerParty.pendingNodeBattle, data.run.seed + data.run.manual.turn, effectiveGradeOrder)
 			combatEncounter = _DungeonExplorationRulesLogic:ApplyRunBossTierForGrade(
 				combatEncounter, data.run.manual.environment, encounterKind,
 				effectiveGradeOrder)
@@ -974,6 +1000,9 @@ script PlayerRunStateSupportLogic extends Logic
 				end
 			end
 		end
+		if playerParty.pendingNodeBattle ~= nil then
+			playerParty.pendingNodeBattle.resolvedEncounterKind = combatEncounter.kind
+		end
 		return combatEncounter
 	end
 
@@ -987,6 +1016,8 @@ script PlayerRunStateSupportLogic extends Logic
 		if rivalParty == nil then return { ok = false, code = "RIVAL_PLUNDER_PARTY_MISSING" } end
 		local hpResult = _ExplorationPartyHpDomainLogic:ApplyBattleResult(playerParty, replay, nil)
 		if not hpResult.ok then return hpResult end
+		local rivalHpResult = _ExplorationPartyHpDomainLogic:ApplyRivalBattleResult(rivalParty, replay)
+		if not rivalHpResult.ok then return rivalHpResult end
 		transactionRun.combat = { status = "COMPLETE", winner = replay.winner, resolutionMode = replay.resolutionMode or "HEADLESS_FULL", resolutionRuleVersion = replay.simRuleVersion or "", endTick = replay.endTick, rngDrawIndex = replay.rngDrawIndex }
 		transactionRun.winner = replay.winner
 		local themeResult = _ExplorationResourceDeltaDomainLogic:ApplyThemeActionResult(playerParty, _DungeonExplorationRulesLogic:ApplyThemeAction(playerParty, transactionRun.dungeonTheme or "", "COMBAT_END"))

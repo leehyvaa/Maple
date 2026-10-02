@@ -7,7 +7,7 @@ const stop = sec => ({op:'MANA_STOP',sec});
 const control = (sec,kind='STUN') => ({op:'CONTROL',sec,kind});
 const mana = (amount,recipient='NONE',minimum=0) => ({op:'MANA_DRAIN',amount,recipient,minimum});
 const drainRate = (bp,capBp=10000) => ({op:'MANA_DRAIN',bp,capBp});
-const dot = (bp,sec,element='',extra={}) => ({op:'DOT',bp,sec,element,...extra});
+const dot = (bp,sec,element='',extra={}) => ({op:'DOT',bp,sec,element,debuffKind:element==='FIRE'?'BURN':'BLEED',...extra});
 const arm = (kind,sec,extra={}) => ({op:'ARM',kind,sec,target:'SELF',...extra});
 const move = (cells,kind='APPROACH') => ({op:'MOVE',cells,kind,target:'SELF'});
 const cd = (seconds,bp=0,extra={}) => ({op:'COOLDOWN',seconds,bp,...extra});
@@ -46,7 +46,7 @@ add('mon_manon',0,[stat('attackSpeed',2000,4,'SELF'),stat('attack',1000,4,'SELF'
 add('boss_crimson_balrog',180,[control(1,'AIRBORNE')],{hits:3,damageType:'MAGICAL',element:'FIRE',targets:5,radius:2});
 passive('mon_fire_pyrope','LAST_STAND',{sec:.8,attackBp:1500});
 add('mon_wild_boar',70,[move(1),{op:'PUSH',cells:1},{op:'INTERRUPT',chanceBp:2000,normalOnly:true}]);
-add('mon_fire_boar',60,[dot(500,2,'FIRE'),stat('healingReductionBp',1000,2)]);
+add('mon_fire_boar',60,[dot(500,2,'FIRE'),{...stat('healingReductionBp',1000,2),linkedDot:true}]);
 add('mon_drake',60,[dot(500,2,'',{movementBp:500,movementCapBp:1000})],{hits:2});
 passive('mon_iron_mutt','STORE',{rateBp:800,capHpBp:500,sec:3,releaseBp:5000,interval:6});
 add('mon_fallen_imp',80,[],{debuffBonusBp:800,debuffMax:3});
@@ -63,7 +63,7 @@ add('mon_lava_deep_buffoon_elite',100,[{op:'MANA_DRAIN',bp:1500,capBp:1000,damag
 add('mon_lava_deep_buffoon',90,[stop(.5),cd(-.5,0,{target:'SELF',longest:true})],{damageType:'MAGICAL'});
 add('mon_lava_fire_dog_elite',100,[move(3),dot(800,3,'FIRE')],{targets:4,shape:'LINE'});
 add('mon_lava_pianus_elite',120,[dot(800,3),{op:'BREAK_SHIELD',bp:4000,capAttackBp:10000}]);
-add('invader_g2_scout',0,[dot(800,3,'',{postDeathSec:1})]);
+add('invader_g2_scout',0,[dot(800,3,'',{postDeathSec:1,debuffKind:'DOT'})]);
 add('invader_g2_raider',60,[dot(500,2)],{targets:2,shape:'LINE',range:3,secondaryBp:10500,projectile:true});
 add('invader_g2_elite',0,[{op:'ARM_ALLIES',kind:'NEXT_ACTIVE',sec:4,bp:2000,capAttackBp:4000,targets:3,excludeSelf:true}],{instant:true});
 passive('invader_g4_scout','DOT_HEAL',{reduceBp:2000,healBp:5000,capHpBp:100,interval:1});
@@ -82,7 +82,7 @@ add('mon_cold_eye',0,[cd(.5,0,{interval:6,onlyRunning:true})],{targets:2,shape:'
 add('boss_dimensional_ruins',0,[cd(0,-4000,{target:'ALLIES',targets:3,capSeconds:3,interval:12}),stop(1)],{targets:5,radius:3});
 add('mon_ruins_stone_ball',70,[stat('attackSpeed',800,2,'SELF')],{projectile:true});
 passive('mon_ruins_dark_leatty','DARK_HEAL',{count:3,stackInterval:1,missingHpBp:500,capHpBp:200,interval:8});
-add('mon_ruins_samiho_elite',75,[mana(1,'SELF'),{op:'ALL_HITS_CONTROL',sec:.25,kind:'CHARM'}],{hits:3,damageType:'MAGICAL',projectile:true});
+add('mon_ruins_samiho_elite',75,[mana(1,'SELF'),{op:'ALL_HITS_CONTROL',sec:.25,kind:'CHARM'}],{hits:3,damageType:'MAGICAL',projectile:true,homing:true});
 add('mon_ruins_samiho',60,[move(.5,'BACKSTEP'),stat('attackSpeed',1000,2,'SELF'),stat('dodgeBp',500,2,'SELF')],{projectile:true});
 add('mon_ruins_blin_elite',60,[control(.2)],{targets:2,radius:.75});
 passive('mon_ruins_blin','ALLY_MANA',{bp:800,sec:2,interval:8});
@@ -126,15 +126,19 @@ add('boss_dimensional_underwater',100,[stat('rangedPhysicalReductionBp',1500,3,'
 add('invader_g4_raider',100,[move(2),arm('PIERCE_BASIC',4,{charges:2,ignoreDefenseBp:3000,shieldBypassBp:3000})]);
 
 function buildRows(base, plan) {
+  const {readExecutionContract, validateExecutionRule} = require('./skill_effect_contract.cjs');
+  const contract = readExecutionContract();
   const grades={일반:'COMMON',고급:'RARE',희귀:'EPIC',영웅:'LEGENDARY',전설:'ULTIMATE'};
   const cooldownA={COMMON:8,RARE:10,EPIC:12,LEGENDARY:16,ULTIMATE:20};
   const cooldownU={COMMON:16,RARE:20,EPIC:24,LEGENDARY:28,ULTIMATE:36};
   const entries=new Map(plan.entries.map(e=>[e.monsterId,e]));
   const primary = base.filter(row=>row.skillId==='skill_monster_'+row.monsterId && entries.has(row.monsterId));
-  if(primary.length!==106 || entries.size!==106 || Object.keys(rules).length!==106) throw Error('Expected exactly 106 representative skills');
+  if(entries.size < 1 || primary.length !== entries.size || Object.keys(rules).length !== entries.size)
+    throw Error('Representative skill identities must match base, plan and execution registry');
   const representatives = primary.map(row=>{
     const e=entries.get(row.monsterId), v2=structuredClone(rules[row.monsterId]);
     if(!e || !v2) throw Error('Missing v2 '+row.monsterId);
+    validateExecutionRule(v2,row.monsterId,contract);
     const grade=grades[e.proposedGrade], skillType={P:'PASSIVE',A:'ACTIVE',U:'ULTIMATE'}[e.type];
     if(!grade || !skillType || (e.type==='P')!==Boolean(v2.passive)) throw Error('Invalid type/grade '+row.monsterId);
     const cooldownSec=e.type==='P'?0:v2.cooldownSec??(e.type==='U'?cooldownU:cooldownA)[grade];
@@ -148,7 +152,8 @@ function buildRows(base, plan) {
         ...(row.parameters?.replacesSkillIds ? {replacesSkillIds:row.parameters.replacesSkillIds} : {})}};
   });
   const additions = require('../../../../master/boss_skills.json');
-  if(additions.length!==45) throw Error('Expected 45 additional boss skills');
+  if(!Array.isArray(additions)) throw Error('Boss skill catalog must be an array');
+  for(const row of additions) validateExecutionRule(row.parameters.v2,row.skillId,contract);
   const active = representatives.concat(structuredClone(additions));
   // Retired definitions are replaced during load; only current skills are executable.
   return active;

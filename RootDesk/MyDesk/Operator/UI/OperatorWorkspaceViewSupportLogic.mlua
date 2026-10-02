@@ -28,6 +28,10 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 		-- Sets a control's text when present.
 		local entity = self:Control(path)
 		if isvalid(entity) and entity.TextGUIRendererComponent ~= nil then entity.TextGUIRendererComponent.Text = value or "" end
+		if path == "PageHost/GridPage/SearchLabel" then
+			local input = self:Control("PageHost/GridPage/SearchInput")
+			if isvalid(input) then input.TextGUIRendererInputComponent.PlaceHolder = value or "" end
+		end
 	end
 
 
@@ -62,7 +66,7 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 			local name = "Row" .. tostring(index)
 			local row = host:GetChildByName(name, false)
 			if not isvalid(row) then row = template:Clone(name) end
-			row.UITransformComponent.anchoredPosition = Vector2(0, -72 - (index - 1) * 76)
+			row.UITransformComponent.anchoredPosition = Vector2(0, 114 - (index - 1) * 104)
 			row.Enable = false
 		end
 		template.Enable = false
@@ -92,15 +96,15 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 		-- Positions grid headers and rows for the current page density.
 		local columns = { { "HeadCode", -581 }, { "HeadName", -343 }, { "HeadLevel", -148 }, { "HeadGold", -3 }, { "HeadCrystal", 178 }, { "HeadToken", 345 }, { "HeadMembers", 476 }, { "HeadState", 612 } }
 		local compact = not account and pageId ~= "ACCOUNTS" and pageId ~= "AUDIT"
-		local headY = compact and 250 or 146
-		local rowStart = compact and 180 or 82
+		local headY = 218
+		local rowStart = 114
 		for _, column in ipairs(columns) do
 			local head = self:Control("PageHost/GridPage/" .. column[1])
 			if isvalid(head) and head.UITransformComponent ~= nil then head.UITransformComponent.anchoredPosition = Vector2(column[2], headY) end
 		end
 		for index = 1, visibleRows do
 			local row = self:Control("PageHost/GridPage/Row" .. tostring(index))
-			if isvalid(row) and row.UITransformComponent ~= nil then row.UITransformComponent.anchoredPosition = Vector2(0, rowStart - (index - 1) * 70) end
+			if isvalid(row) and row.UITransformComponent ~= nil then row.UITransformComponent.anchoredPosition = Vector2(0, rowStart - (index - 1) * 104) end
 		end
 	end
 
@@ -327,6 +331,7 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string FlagName(string flagId)
 		-- Localizes an operational flag id.
+		if flagId == "OPERATOR_ADMIN_ENABLED" then return self:W("flag_operator_admin") end
 		if flagId == "OPERATOR_CONSOLE_ENABLED" then return self:W("flag_operator_console") end
 		if flagId == "OPERATOR_PLAYER_DIRECTORY_ENABLED" then return self:W("flag_player_directory") end
 		if flagId == "OPERATOR_ASSET_RECLAIM_ENABLED" then return self:W("flag_asset_reclaim") end

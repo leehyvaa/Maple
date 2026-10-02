@@ -150,6 +150,9 @@ if (fs.existsSync(path.join(root,'ui','SupportInquiryUI.ui'))) {
     owner:'/ui/SupportInquiryUI/ScreenRoot/Window',target:'/ui/SupportInquiryUI/ScreenRoot/Window/Close',
     size:'M',dim:'/ui/SupportInquiryUI/ScreenRoot/Dim'});
 }
+// Skill editing is a child popup: preserve the authored X callback, without adding an outside-dismiss policy.
+entries.unshift({screen:'MANAGEMENT|MEMBER_DETAIL|NODE',owner:'/ui/SkillLoadoutUI/ScreenRoot/Window',
+  target:'/ui/SkillLoadoutUI/ScreenRoot/Window/Close',size:'M',dim:''});
 const ordered=[popups[0],...popups.slice(1),...entries.filter(e=>e.screen==='*'),...entries.filter(e=>e.screen!=='*')];
 for(const e of ordered) for(const field of ['owner','target','alias','home']) if(e[field]) {const parts=e[field].split('/');if(!ui(parts[2]).find(e[field]))throw Error('Invalid '+field+' '+e[field]);}
 const q=JSON.stringify;

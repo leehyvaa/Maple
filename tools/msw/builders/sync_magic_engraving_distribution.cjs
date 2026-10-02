@@ -13,6 +13,7 @@ const {
 const ROOT = path.resolve(__dirname, "../../..");
 const DATA_DIR = path.join(ROOT, "RootDesk/MyDesk/Data/Catalogs");
 const mode = parseGenerationArgs(process.argv.slice(2), { rootDir: ROOT, liveDir: DATA_DIR });
+const { mergeGeneratedLocaleRow, readEnabledLocaleColumns } = require("../lib/locale_catalog.cjs");
 
 function table(name) {
   return readCsv(path.join(DATA_DIR, `${name}.csv`));
@@ -67,7 +68,7 @@ for (const [index, monster] of ordinaryMonsters.entries()) {
   generatedDrops.push({
     ...common,
     entryId: "engraving_targeted",
-    itemTemplateId: targetedScrollIds[index % targetedScrollIds.length],
+    itemTemplateId: "engraving_scroll_chaos",
     chanceBp: String(chance.targeted),
   });
   generatedDrops.push({
@@ -94,27 +95,26 @@ for (const row of nextDrops) {
   invariant(!dropKeys.has(key), `duplicate monster drop key ${key}`);
   dropKeys.add(key);
 }
-invariant(new Set(generatedDrops.filter((row) => row.entryId === "engraving_targeted")
-  .map((row) => row.itemTemplateId)).size === 37, "not every targeted engraving scroll is distributed");
+invariant(generatedDrops.filter(row => row.entryId !== "engraving_refine").every(row => row.itemTemplateId === "engraving_scroll_chaos"), "all scroll drops must be chaos");
 
 const productIds = new Set(["CASH_ENGRAVING_CHAOS", "CASH_ENGRAVING_REFINE"]);
-const nextShop = shop.rows.filter((row) => !productIds.has(row.productId));
-nextShop.push({
+const nextShop = [...shop.rows];
+if (!nextShop.some(row => row.productId === "CASH_ENGRAVING_CHAOS")) nextShop.push({
   productId: "CASH_ENGRAVING_CHAOS", category: "CASH", sortOrder: "46",
   displayName: "혼돈 마법각인 주문서", description: "선택한 장비의 각인 슬롯에 무작위 옵션을 부여합니다.",
-  currencyKey: "dimension_crystal", currencyLabel: "차원 결정", price: "5", grantKind: "ITEM",
+  currencyKey: "dimension_crystal", currencyLabel: "차원 결정", price: "2", grantKind: "ITEM",
   grantItemId: "engraving_scroll_chaos", cosmeticId: "", quantity: "1", maxOrderQuantity: "10",
   grantDurationMs: "0", enabled: "true", grantLabel: "혼돈 마법각인 주문서 1개",
 });
-nextShop.push({
+if (!nextShop.some(row => row.productId === "CASH_ENGRAVING_REFINE")) nextShop.push({
   productId: "CASH_ENGRAVING_REFINE", category: "CASH", sortOrder: "47",
-  displayName: "마법각인 정제석", description: "선택한 각인 옵션을 유지한 채 등급 상승을 시도합니다.",
-  currencyKey: "dimension_crystal", currencyLabel: "차원 결정", price: "6", grantKind: "ITEM",
+  displayName: "마법각인 정제석", description: "선택한 각인 소켓의 옵션은 유지하고 수치를 다시 추첨합니다. 기본 재설정은 10,000메소가 필요하며 수치가 하락할 수 있습니다. 보호 재설정은 총 50,000메소가 필요하며 수치 하락을 방지합니다.",
+  currencyKey: "dimension_crystal", currencyLabel: "차원 결정", price: "1", grantKind: "ITEM",
   grantItemId: "engraving_refine_stone", cosmeticId: "", quantity: "1", maxOrderQuantity: "5",
   grantDurationMs: "0", enabled: "true", grantLabel: "마법각인 정제석 1개",
 });
-nextShop.sort((left, right) => left.category.localeCompare(right.category)
-  || Number(left.sortOrder) - Number(right.sortOrder) || left.productId.localeCompare(right.productId));
+// Preserve authored product order, current prices/descriptions, and world product mappings.
+// Category presentation already uses the catalog's sortOrder contract.
 invariant(!nextShop.some((row) => row.grantItemId.startsWith("engraving_scroll_")
   && row.grantItemId !== "engraving_scroll_chaos"), "targeted engraving scrolls must not be sold in the shop");
 
@@ -127,11 +127,22 @@ const localeRows = [
   ["shop.product.cash_engraving_chaos.description", "SHOP_PRODUCT_CASH_ENGRAVING_CHAOS_DESCRIPTION", "선택한 장비의 각인 슬롯에 무작위 옵션을 부여합니다.", "Engraves a random slot-valid option onto the selected equipment."],
   ["shop.product.cash_engraving_chaos.grant", "SHOP_PRODUCT_CASH_ENGRAVING_CHAOS_GRANT", "혼돈 마법각인 주문서 1개", "Chaos Magic Engraving Scroll x1"],
   ["shop.product.cash_engraving_refine.name", "SHOP_PRODUCT_CASH_ENGRAVING_REFINE_NAME", "마법각인 정제석", "Magic Engraving Refining Stone"],
-  ["shop.product.cash_engraving_refine.description", "SHOP_PRODUCT_CASH_ENGRAVING_REFINE_DESCRIPTION", "선택한 각인 옵션을 유지한 채 등급 상승을 시도합니다.", "Attempts to raise the tier while preserving the selected engraving option."],
+  ["shop.product.cash_engraving_refine.description", "SHOP_PRODUCT_CASH_ENGRAVING_REFINE_DESCRIPTION", "선택한 각인 소켓의 옵션은 유지하고 수치를 다시 추첨합니다. 기본 재설정은 10,000메소가 필요하며 수치가 하락할 수 있습니다. 보호 재설정은 총 50,000메소가 필요하며 수치 하락을 방지합니다.", "Rerolls the value of the selected engraving socket while keeping its option. Basic rerolls cost 10,000 Meso and may lower the value. Protected rerolls cost 50,000 Meso in total and prevent downgrades."],
   ["shop.product.cash_engraving_refine.grant", "SHOP_PRODUCT_CASH_ENGRAVING_REFINE_GRANT", "마법각인 정제석 1개", "Magic Engraving Refining Stone x1"],
   ["shop.wallet.engraving_scroll_chaos", "SHOP_WALLET_ENGRAVING_SCROLL_CHAOS", "혼돈 마법각인 주문서", "Chaos Magic Engraving Scrolls"],
   ["shop.wallet.engraving_refine_stone", "SHOP_WALLET_ENGRAVING_REFINE_STONE", "마법각인 정제석", "Magic Engraving Refining Stones"],
-].map(([Key, Source, ko, en]) => ({ Key, Source, Note: "ShopProductData localization key", ko, en }));
+].map(([Key, Source, ko, en]) => {
+  const current = localeEconomy.rows.find(row => row.Key === Key);
+  const productKey = Key.match(/^shop\.product\.([^.]+)\.(name|description|grant)$/);
+  if (productKey) {
+    const product = nextShop.find(row => row.productId.toLowerCase() === productKey[1]);
+    ko = product[{name:"displayName",description:"description",grant:"grantLabel"}[productKey[2]]];
+  }
+  invariant(!current || current.ko === ko, `LOCALE_SOURCE_REVIEW_REQUIRED:${Key}`);
+  return mergeGeneratedLocaleRow(current,
+    {Key,Source:ko,Note:"ShopProductData localization key",ko,en:current?.en || en},
+    localeEconomy.headers.slice(3), readEnabledLocaleColumns(DATA_DIR) || localeEconomy.headers.slice(3));
+});
 const managedLocaleKeys = new Set(localeRows.map((row) => row.Key));
 const nextLocaleEconomy = [...localeEconomy.rows.filter((row) => !managedLocaleKeys.has(row.Key)), ...localeRows]
   .sort((left, right) => left.Key.localeCompare(right.Key));

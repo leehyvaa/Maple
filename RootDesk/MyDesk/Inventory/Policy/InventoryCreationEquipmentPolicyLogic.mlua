@@ -1,0 +1,16 @@
+@Logic
+script InventoryCreationEquipmentPolicyLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table ResolveCreationEquipment(table stats)
+		-- Selects level-one creation gear from base stats, with swords winning ties.
+		local strength = stats ~= nil and tonumber(stats.str) or nil
+		local intelligence = stats ~= nil and tonumber(stats.int) or nil
+		if strength == nil or intelligence == nil then return nil end
+		local ranged = intelligence > strength
+		return { weapon = ranged and "recruit_ranged" or "recruit_melee",
+			armor = "ar_recruit_mail", weaponType = ranged and "RANGED" or "MELEE" }
+	end
+
+
+end

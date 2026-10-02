@@ -281,7 +281,7 @@ script ChampionsRevampFixtureLogic extends Logic
 		-- 60-second queue timeout must fill the match to six players, and not one tick earlier.
 		local cases = 0
 		local failed = 0
-		local join1 = _ChampionsMatchDomainLogic:JoinQueue(ctx.season, "USER_MAIN", 1000000, false)
+		local join1 = _ChampionsMatchDomainLogic:JoinQueue(ctx.season, "USER_MAIN", 1000000, false, "FIXTURE_MAIN_JOIN")
 		cases += 1
 		if not join1.ok or join1.queued ~= true or join1.waiting ~= 1 then
 			log_error("DE-TEST CHAMPIONS_QUEUE_INITIAL_WAIT_FAILED")
@@ -431,7 +431,7 @@ script ChampionsRevampFixtureLogic extends Logic
 		leaveTestSeason.leagueStates.TRACK_A.state = "PRELIMINARY"
 		local regLeave = _ChampionsRegistrationDomainLogic:BuildRegistration("USER_LEAVE", "TRACK_A", ctx.combatantsUser, 1000000)
 		leaveTestSeason.registrations[regLeave.registrationId] = regLeave
-		_ChampionsMatchDomainLogic:JoinQueue(leaveTestSeason, "USER_LEAVE", 1000000, false)
+		_ChampionsMatchDomainLogic:JoinQueue(leaveTestSeason, "USER_LEAVE", 1000000, false, "FIXTURE_LEAVE_JOIN")
 		local leaveViewBefore = _ChampionsLeagueLogic:BuildOwnerMatchView(leaveTestSeason, "USER_LEAVE", 1000000)
 		cases += 1
 		if leaveViewBefore.queued ~= true or leaveViewBefore.queueWaitingCount ~= 1 or leaveViewBefore.queueWaitRemainingMs <= 0 then
@@ -683,7 +683,7 @@ script ChampionsRevampFixtureLogic extends Logic
 		local prepTestSeason = _ChampionsSeasonDomainLogic:CreateSeasonState("SEASON_PREP_TEST")
 		prepTestSeason.leagueStates.TRACK_A.state = "PRELIMINARY"
 		prepTestSeason.registrations[ctx.regUser1.registrationId] = ctx.regUser1
-		_ChampionsMatchDomainLogic:JoinQueue(prepTestSeason, "USER_MAIN", 1000000, false)
+		_ChampionsMatchDomainLogic:JoinQueue(prepTestSeason, "USER_MAIN", 1000000, false, "FIXTURE_PREP_JOIN")
 		_ChampionsMatchDomainLogic:ProcessExpiredQueues(prepTestSeason, 1060000)
 		local prepMatch = _ChampionsMatchDomainLogic:FindActiveMatch(prepTestSeason, "USER_MAIN")
 		cases += 1

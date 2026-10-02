@@ -107,6 +107,7 @@ script GameRequestBridgeComponent extends Component
 	method void RequestLoadThroughPort(string requestId)
 		-- Sends one Load RPC through the installed session port.
 		self:RunWhenWired(function()
+			self._T.latestSnapshotLoad = { requestId = requestId, epoch = self._T.snapshotLoadEpoch or 0 }
 			local loadPort = self.LoadPort
 			loadPort(requestId)
 		end)
@@ -133,6 +134,8 @@ script GameRequestBridgeComponent extends Component
 		self._T.dispatchCache = {}
 		self._T.dispatchPending = {}
 		self._T.entryCacheEpoch = 0
+		self._T.snapshotLoadEpoch = 0
+		self._T.latestSnapshotLoad = nil
 		self._T.entryDomainStamp = ""
 		self._T.miniGameTestPreview = nil
 		local readyText = _PresentationCopyCatalogLogic:Text("foundation.ready")
@@ -259,13 +262,29 @@ script GameRequestBridgeComponent extends Component
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean AcceptSnapshotLoadCache(string requestId)
+		-- Only the latest dispatched Load from the current invalidation epoch can populate cache.
+		local pending = self._T.latestSnapshotLoad
+		if pending == nil or pending.requestId ~= requestId then return false end
+		self._T.latestSnapshotLoad = nil
+		return pending.epoch == (self._T.snapshotLoadEpoch or 0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void InvalidateLoadSnapshot(string reason)
+		-- Rejects older in-flight Load results without changing static-content or dispatch caches.
+		self._T.snapshotLoadEpoch = (self._T.snapshotLoadEpoch or 0) + 1
+		self.SnapshotCacheValid = false
+		self.CachedSnapshotJson = ""
+		self.CachedSnapshotVersion = 0
+	end
+
+	@ExecSpace("ClientOnly")
 	method void InvalidateSnapshotCache(string reason)
 		-- Drops the presentation snapshot cache after character-meta mutations such as InstantScout.
 		self._T.entryCacheEpoch = (self._T.entryCacheEpoch or 0) + 1
 		self._T.dispatchCache = {}
-		self.SnapshotCacheValid = false
-		self.CachedSnapshotJson = ""
-		self.CachedSnapshotVersion = 0
+		self:InvalidateLoadSnapshot(reason)
 		log("DE-OPT CLIENT_SNAPSHOT_CACHE_INVALIDATE reason=" .. tostring(reason or ""))
 	end
 
@@ -400,12 +419,7 @@ script GameRequestBridgeComponent extends Component
 		-- Invalidates the bridge-owned cache without making the character-meta channel depend on this component.
 		if event.Topic == "CHARACTER_META_RESULT" and event.Action ~= "Snapshot"
 			and event.Action ~= "PreviewAppearance" and event.Action ~= "AppearancePage" then
-			self._T.entryCacheEpoch = (self._T.entryCacheEpoch or 0) + 1
-			self._T.dispatchCache = {}
-			self.SnapshotCacheValid = false
-			self.CachedSnapshotJson = ""
-			self.CachedSnapshotVersion = 0
-			log("DE-OPT CLIENT_SNAPSHOT_CACHE_INVALIDATE reason=CharacterMeta:" .. tostring(event.Action))
+			self:InvalidateSnapshotCache("CharacterMeta:" .. tostring(event.Action))
 		end
 	end
 

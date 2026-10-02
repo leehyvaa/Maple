@@ -76,6 +76,7 @@ script GameRequestBridgeLeagueLogic extends Logic
 		-- Verify caller ownership before reading the supplied component.
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
 		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ settlementId, slotIndex, clientActionId }) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestInteger(slotIndex) then return end
 		local callerUserId = senderUserId
 		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestPickLeagueRewardChest", function()
 			-- Opens one of the pending settlement's pre-rolled reward chests; the server owns the contents.
@@ -90,59 +91,86 @@ script GameRequestBridgeLeagueLogic extends Logic
 	@ExecSpace("Server")
 	method void RequestStartLeagueMatch(GameRequestBridgeComponent s, string rosterJson,
 			boolean autoProgress, string clientActionId)
-		-- Verify caller ownership before reading the supplied component.
+		-- Reuse the registered request boundary for explicit entry intents, retry and exact cancellation.
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
 		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ rosterJson, autoProgress, clientActionId }) then return end
 		local callerUserId = senderUserId
 		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestStartLeagueMatch", function()
-			-- Consumes one league pass, then hands the chosen three members to the progress stack the
-			-- player picked: the auto-exploration dispatch they watch, or a manual node run they drive.
 			local userId = callerUserId
+			local decoded, request = pcall(function() return _HttpService:JSONDecode(rosterJson) end)
+			local operation = decoded and type(request) == "table" and request.entryIntent == "CANCEL_UNSTARTED"
+				and "CancelLeagueEntry" or "StartLeagueMatch"
 			local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 			if authCode ~= "OK" then
-				s:SendTrackedResult("StartLeagueMatch", false, authCode, "error.auth_invalid", "", 0,
-					clientActionId, userId)
+				s:SendTrackedResult(operation, false, authCode, "error.auth_invalid", "", 0, clientActionId, userId)
+				return
+			end
+			if not decoded or type(request) ~= "table" then
+				s:SendTrackedResult("StartLeagueMatch", false, "LEAGUE_PAYLOAD_INVALID", "", "", 0, clientActionId, userId) return
+			end
+			if request.entryIntent == "CANCEL_UNSTARTED" then
+				local context = s._T.leagueEntryContext
+				local answer = { ok = false, code = "LEAGUE_ENTRY_ID_MISMATCH" }
+				if context ~= nil and context.actionId == request.entryActionId and context.autoProgress == true then
+					answer = _LeagueApplicationLogic:CancelUnstartedEntry(s.Entity, request.entryActionId, "AUTO", "AUTO_PREFLIGHT_OR_CLOSE")
+				end
+				s:SendTrackedResult("CancelLeagueEntry", answer.ok, answer.code, "", s:EncodeJsonSafe(answer), 0, clientActionId, userId)
 				return
 			end
 			local begun = _LeagueApplicationLogic:BeginMatch(s.Entity, rosterJson, clientActionId, autoProgress)
 			if not begun.ok then
-				s:SendTrackedResult("StartLeagueMatch", false, begun.code, "", "", 0, clientActionId, userId)
-				return
+				s:SendTrackedResult("StartLeagueMatch", false, begun.code, "", "", 0, clientActionId, userId) return
 			end
+			if begun.registrationOnly == true then
+				s:SendTrackedResult("StartLeagueMatch", true, "OK", "", s:EncodeJsonSafe({ registrationOnly = true }), 0, clientActionId, userId) return
+			end
+			if begun.duplicate ~= true then
+				s._T.leagueEntryContext = { actionId = clientActionId, rosterJson = rosterJson, autoProgress = autoProgress }
+				_LeagueApplicationSupportLogic:RememberEntryContext(s.Entity, s._T.leagueEntryContext)
+			end
+			local payload = { schemaVersion = 1, squadId = begun.squadId, dungeonId = begun.dungeonId,
+				themeId = begun.themeId, phase = begun.phase, roundIndex = begun.roundIndex,
+				progressMode = begun.progressMode, entryActionId = clientActionId, resumed = false }
 			if begun.progressMode == "AUTO" then
-				-- The auto stack owns its own dispatch: the auto screen spends energy and starts the job
-				-- once the player confirms a strategy, so no ActiveRun is created here.
-				local autoPayload = { schemaVersion = 1, squadId = begun.squadId,
-					dungeonId = begun.dungeonId, themeId = begun.themeId, phase = begun.phase,
-					roundIndex = begun.roundIndex, progressMode = "AUTO", resumed = false }
-				s:SendTrackedResult("StartLeagueMatch", true, "OK", "", s:EncodeJsonSafe(autoPayload),
-					begun.expectedVersion or 0, clientActionId, userId)
-				return
+				s:SendTrackedResult("StartLeagueMatch", true, "OK", "", s:EncodeJsonSafe(payload), begun.expectedVersion or 0, clientActionId, userId) return
 			end
-			local run = _ManualExplorationApplicationLogic:StartRun(s.Entity, begun.expectedVersion,
-				clientActionId .. "-run", "LEAGUE", begun.dungeonId, begun.squadId)
-			if not run.ok then
-				_LeagueApplicationLogic:AbortMatch(s.Entity, "RUN_START_" .. tostring(run.code))
-				s:SendTrackedResult("StartLeagueMatch", false, run.code, run.messageKey or "", "",
-					run.version or 0, clientActionId, userId)
-				return
+			local run = nil
+			if begun.duplicate ~= true then
+				run = _ManualExplorationApplicationLogic:StartRun(s.Entity, begun.expectedVersion,
+					clientActionId .. "-run", "LEAGUE", begun.dungeonId, begun.squadId)
+				if not run.ok then
+					local cancelled = _LeagueApplicationLogic:AbortMatch(s.Entity, "RUN_START_" .. tostring(run.code))
+					s:SendTrackedResult("StartLeagueMatch", false, cancelled.ok and run.code or "LEAGUE_RESPONSE_UNCERTAIN",
+						run.messageKey or "", "", run.version or 0, clientActionId, userId) return
+				end
+				-- Once StartRun succeeded, even an invalid response cannot justify refunding this entry.
+				local league = s.Entity:GetComponent("script.PlayerLeagueComponent")
+				local data = league:GetData()
+				if data ~= nil and data.pendingMatch ~= nil and data.pendingMatch.clientActionId == clientActionId then
+					data.pendingMatch.started = true league:Store(data)
+				end
 			end
-			-- StartRun answers with the bridge envelope, so the started run lives inside payloadJson.
-			-- Reading run.run instead would silently ship a payload with no run and strand the entry screen.
-			local runView = self:DecodeStartedRun(run.payloadJson or "")
-			if runView == nil then
-				_LeagueApplicationLogic:AbortMatch(s.Entity, "RUN_PAYLOAD_MISSING")
-				log_error("DE-LEAGUE MATCH_RUN_PAYLOAD_MISSING action=" .. tostring(clientActionId))
-				s:SendTrackedResult("StartLeagueMatch", false, "LEAGUE_RUN_PAYLOAD_MISSING", "", "",
-					run.version or 0, clientActionId, userId)
-				return
+			local authoritative = self:ReadStartedEntryRun(s.Entity, clientActionId, begun)
+			if authoritative == nil then
+				s:SendTrackedResult("StartLeagueMatch", false, "LEAGUE_RUN_PAYLOAD_MISSING", "", "", 0, clientActionId, userId) return
 			end
-			local payload = { schemaVersion = 1, run = runView, squadId = begun.squadId,
-				dungeonId = begun.dungeonId, themeId = begun.themeId, phase = begun.phase,
-				roundIndex = begun.roundIndex, progressMode = "MANUAL", resumed = false }
-			s:SendTrackedResult("StartLeagueMatch", true, "OK", "", s:EncodeJsonSafe(payload),
-				run.version or 0, clientActionId, userId)
+			payload.run = authoritative.run
+			log("DE-LEAGUE ENTRY_RUN_CONFIRMED action=" .. clientActionId .. " duplicate=" .. tostring(begun.duplicate == true))
+			s:SendTrackedResult("StartLeagueMatch", true, "OK", "", s:EncodeJsonSafe(payload), authoritative.version, clientActionId, userId)
 		end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadStartedEntryRun(Entity owner, string clientActionId, table entry)
+		-- Read current same-connection authority; an old saved header never restores a dungeon session.
+		local state = owner:GetComponent("script.PlayerRunStateComponent")
+		local header = state ~= nil and state:GetData() or nil
+		if header == nil or type(header.run) ~= "table" or header.run.startActionId ~= clientActionId .. "-run" then return nil end
+		local data = state:GetAuthoritativeRunData(tostring(header.run.runId or ""))
+		if data == nil or type(data.run) ~= "table" or data.run.startActionId ~= clientActionId .. "-run"
+			or data.run.squadId ~= entry.squadId or data.run.dungeonId ~= entry.dungeonId
+			or data.state == "NONE" or data.state == "CLAIMED" then return nil end
+		return { run = state:BuildClientRun(data.run), version = data.version or data.run.version or 0 }
 	end
 
 	@ExecSpace("ServerOnly")

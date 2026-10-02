@@ -152,7 +152,9 @@ script AutoExplorationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-		method void OnBeginPlay()
+	method void OnBeginPlay()
+		-- Cache the validated request policy once for the client session.
+		self._T.requestTimeoutSeconds = _UIPresentationRuleCatalogLogic:GetNumber("AUTO_REQUEST_TIMEOUT_SECONDS")
 		-- UI-BINDING-APPLY:BEGIN
 		-- The view owns its properties; the resolver only returns UUID-backed references.
 		local bindings = _AutoExplorationUIViewBindingLogic:Resolve()
@@ -191,8 +193,8 @@ script AutoExplorationUILogic extends Logic
 			-- Initializes auto exploration ui logic and its owned runtime resources.
 		self:InitializePresentationCache()
 		self.Handlers = {}
-		_StrategyPlanSelectionLogic:EnsureSelection(self)
-		_StrategyPlanSelectionLogic:SelectStrategy(self, "BOSS")
+		self:EnsureStrategySelection()
+		_StrategyPlanSelectionLogic:SelectStrategy(self:EnsureStrategySelection(), "BOSS")
 		self:ApplyStrategyButtonCaptions()
 		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
 		self.Handlers.monsterHunt = self.MonsterHuntButton.Entity:ConnectEvent(ButtonClickEvent,
@@ -220,28 +222,28 @@ script AutoExplorationUILogic extends Logic
 		if isvalid(self.FarmToggleButton) then
 			self.Handlers.farmToggle = self.FarmToggleButton.Entity:ConnectEvent(ButtonClickEvent,
 				function()
-					_StrategyPlanSelectionLogic:ToggleAggressiveFarming(self)
+					_StrategyPlanSelectionLogic:ToggleAggressiveFarming(self:EnsureStrategySelection())
 					self:RefreshStrategySummary()
 				end)
 		end
 		if isvalid(self.HuntTokenButton) then
 			self.Handlers.huntToken = self.HuntTokenButton.Entity:ConnectEvent(ButtonClickEvent,
 				function()
-					_StrategyPlanSelectionLogic:CycleHuntToken(self)
+					_StrategyPlanSelectionLogic:CycleHuntToken(self:EnsureStrategySelection())
 					self:RefreshStrategySummary()
 				end)
 		end
 		if isvalid(self.AvoidTokenButton) then
 			self.Handlers.avoidToken = self.AvoidTokenButton.Entity:ConnectEvent(ButtonClickEvent,
 				function()
-					_StrategyPlanSelectionLogic:CycleAvoidToken(self)
+					_StrategyPlanSelectionLogic:CycleAvoidToken(self:EnsureStrategySelection())
 					self:RefreshStrategySummary()
 				end)
 		end
 		if isvalid(self.CooperateTokenButton) then
 			self.Handlers.cooperateToken = self.CooperateTokenButton.Entity:ConnectEvent(ButtonClickEvent,
 				function()
-					_StrategyPlanSelectionLogic:CycleCooperateToken(self)
+					_StrategyPlanSelectionLogic:CycleCooperateToken(self:EnsureStrategySelection())
 					self:RefreshStrategySummary()
 				end)
 		end
@@ -410,8 +412,77 @@ script AutoExplorationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void TrackAutoRequest(string operation, string requestId, string jobId)
+		-- Captures request and visit ownership before a synchronous result can arrive.
+		self._T.autoRequests = self._T.autoRequests or {}
+		self._T.autoRequests[operation] = { requestId = requestId, visit = self._T.autoVisit or 0,
+			squadId = self.SelectedSquadId, dungeonId = self.SelectedDungeonId,
+			jobId = jobId or "", ticket = self.LoadingTicket, elapsed = 0,
+			recovery = operation == "GetAuto" and self._T.autoRecovery or nil }
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean RouteOwnedAutoResult(string operation, table owner, string action, string payload)
+		-- A mismatched or expired loading ticket cannot force another screen to navigate.
+		if _IllustratedLoadingLogic.Mode ~= "" then
+			if _IllustratedLoadingLogic.Mode ~= "AUTO" or _IllustratedLoadingLogic.Ticket ~= owner.ticket then return false end
+			return _IllustratedLoadingLogic:Complete("AUTO", owner.ticket, action, payload)
+		end
+		if operation == "StartAuto" then return false end
+		_UIScreenStateLogic:Navigate(action, payload)
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Reconcile uncertain outcomes by reads; never replay a paid start with a new ID.
+		if not self.ScreenRoot.Enable then return end
+		local cancel = self._T.leagueCancel
+		if cancel ~= nil then
+			cancel.elapsed += math.max(0, delta)
+			if cancel.elapsed >= 10 then
+				cancel.elapsed = 0
+				if cancel.retries >= 2 then
+					self._T.leagueCancel = nil
+					self.DirectiveText.Text = self:FormatRequestError("REQUEST_TIMEOUT")
+				else
+					local bridge = self:GetBridge()
+					if bridge ~= nil then
+						cancel.retries += 1
+						_GameRequestBridgeLeagueLogic:RequestStartLeagueMatch(bridge,
+							_HttpService:JSONEncode({ entryIntent = "CANCEL_UNSTARTED", entryActionId = cancel.entryId }), true, cancel.actionId)
+					end
+				end
+			end
+		end
+		for operation, owner in pairs(self._T.autoRequests or {}) do
+			owner.elapsed += math.max(0, delta)
+			if operation == "GetAuto" and owner.elapsed >= self._T.requestTimeoutSeconds and self._T.autoRecovery == nil then self:Refresh() return end
+			if operation ~= "GetAuto" and owner.elapsed >= self._T.requestTimeoutSeconds then
+				self._T.autoRequests[operation] = nil
+				self._T.autoRecovery = owner
+				owner.operation = operation
+				self._T.autoRecoveryElapsed = 0
+				if _IllustratedLoadingLogic.Mode == "AUTO" and _IllustratedLoadingLogic.Ticket == owner.ticket then
+					_IllustratedLoadingLogic:Cancel("REQUEST_TIMEOUT")
+				end
+				self:Refresh()
+				return
+			end
+		end
+		if self._T.autoRecovery ~= nil then
+			self._T.autoRecoveryElapsed = (self._T.autoRecoveryElapsed or 0) + math.max(0, delta)
+			if self._T.autoRecoveryElapsed >= self._T.requestTimeoutSeconds then self:Refresh() end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Open(string payloadJson)
 		-- Opens ordinary auto-exploration state, including an in-progress timer or settlement report.
+		self:ResetSession()
+		self._T.autoHandoff = nil
+		self._T.leagueEntryActionId = ""
+		self._T.leagueCancel = nil
 		if payloadJson ~= nil and payloadJson ~= "" then
 			local selection = _HttpService:JSONDecode(payloadJson)
 			self.SelectedDungeonId = selection.dungeonId or self.SelectedDungeonId
@@ -420,6 +491,7 @@ script AutoExplorationUILogic extends Logic
 			self.SelectedSquadId = selection.squadId or self.SelectedSquadId
 			self.SelectedLoadingTheme = selection.themeId or "FOREST"
 			self.MutationDifficulty = selection.mutationDifficulty
+			self._T.leagueEntryActionId = tostring(selection.leagueEntryActionId or "")
 		end
 		self.StartRequestInFlight = false
 		self.AutoStateReady = false
@@ -455,7 +527,7 @@ script AutoExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ApplyStrategyButtonCaptions()
 		-- Applies locale keys so button labels match the selected strategy meaning.
-		local selection = _StrategyPlanSelectionLogic:EnsureSelection(self)
+		local selection = self:EnsureStrategySelection()
 		self:ApplyStrategySelectionStyle(self.MonsterHuntButton, selection.strategyId == "MONSTER_HUNT")
 		self:ApplyStrategySelectionStyle(self.BalanceButton, selection.strategyId == "BALANCE")
 		self:ApplyStrategySelectionStyle(self.TreasureButton,
@@ -463,10 +535,10 @@ script AutoExplorationUILogic extends Logic
 		self:ApplyStrategySelectionStyle(self.BossButton, selection.strategyId == "BOSS")
 		self:ApplyStrategySelectionStyle(self.PartyHuntButton, selection.strategyId == "PARTY_HUNT")
 		if isvalid(self.MonsterHuntButton) then
-			self:SetButtonText(self.MonsterHuntButton, _PresentationCopyCatalogLogic:Text("ui.auto.076"))
+			_PresentationCopyCatalogLogic:SetButtonKey(self.MonsterHuntButton, "ui.auto.076")
 		end
 		if isvalid(self.BalanceButton) then
-			self:SetButtonText(self.BalanceButton, _PresentationCopyCatalogLogic:Text("ui.auto.077"))
+			_PresentationCopyCatalogLogic:SetButtonKey(self.BalanceButton, "ui.auto.077")
 		end
 		if isvalid(self.TreasureButton) then
 			-- One slot, two treasure trees: the caption names whichever one the toggle currently holds.
@@ -475,10 +547,10 @@ script AutoExplorationUILogic extends Logic
 				or _PresentationCopyCatalogLogic:Text("ui.auto.003"))
 		end
 		if isvalid(self.BossButton) then
-			self:SetButtonText(self.BossButton, _PresentationCopyCatalogLogic:Text("ui.auto.004"))
+			_PresentationCopyCatalogLogic:SetButtonKey(self.BossButton, "ui.auto.004")
 		end
 		if isvalid(self.PartyHuntButton) then
-			self:SetButtonText(self.PartyHuntButton, _PresentationCopyCatalogLogic:Text("ui.auto.078"))
+			_PresentationCopyCatalogLogic:SetButtonKey(self.PartyHuntButton, "ui.auto.078")
 		end
 		if isvalid(self.FarmToggleButton) then
 			self:SetButtonText(self.FarmToggleButton, selection.aggressiveFarming == true
@@ -530,22 +602,58 @@ script AutoExplorationUILogic extends Logic
 			.. " · "
 			.. self.SelectedDungeonName
 			.. _PresentationCopyCatalogLogic:Text("ui.auto.047")
-			.. _StrategyPlanSelectionLogic:FormatSummary(self)
+			.. _StrategyPlanSelectionLogic:FormatSummary(self:EnsureStrategySelection())
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Close()
-		-- Closes the owning client UI surface.
+		-- Reserved league entries cancel before leaving; started jobs retain their ordinary no-refund policy.
+		if self.StartRequestInFlight then return end
+		if (self._T.leagueEntryActionId or "") ~= "" and (self.Job == nil or self.Job.state == "NONE") then
+			self:CancelReservedLeagueEntry(true) return
+		end
 		self:ClearTimer()
 		self.ScreenRoot.Enable = false
 		_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
 	end
 
 	@ExecSpace("ClientOnly")
+	method void CancelReservedLeagueEntry(boolean leaveAfter)
+		-- Send exact-entry cancellation through the existing admitted league mutation endpoint.
+		local entryId = self._T.leagueEntryActionId or ""
+		if entryId == "" or self._T.leagueCancel ~= nil then return end
+		local bridge = self:GetBridge()
+		if bridge == nil then return end
+		local actionId = "league-cancel-" .. _UtilLogic:NewGuid()
+		self._T.leagueCancel = { actionId = actionId, entryId = entryId, visit = self._T.autoVisit or 0,
+			leaveAfter = leaveAfter, squadId = self.SelectedSquadId, dungeonId = self.SelectedDungeonId, elapsed = 0, retries = 0 }
+		_GameRequestBridgeLeagueLogic:RequestStartLeagueMatch(bridge,
+			_HttpService:JSONEncode({ entryIntent = "CANCEL_UNSTARTED", entryActionId = entryId }), true, actionId)
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnReservedLeagueCancelResult(UIPresentationEvent event)
+		-- Only this visit and exact cancellation owner may release the reservation or navigate.
+		if event.Action ~= "CancelLeagueEntry" then return end
+		local owned = self._T.leagueCancel
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if owned == nil or envelope == nil or envelope.clientActionId ~= owned.actionId
+			or owned.visit ~= (self._T.autoVisit or 0) or owned.entryId ~= self._T.leagueEntryActionId
+			or owned.squadId ~= self.SelectedSquadId or owned.dungeonId ~= self.SelectedDungeonId or not self.ScreenRoot.Enable then return end
+		self._T.leagueCancel = nil
+		if envelope.ok ~= true then self.DirectiveText.Text = self:FormatRequestError(envelope.code or "") self:Refresh() return end
+		self._T.leagueEntryActionId = ""
+		self:ClearTimer()
+		self.ScreenRoot.Enable = false
+		_UIScreenStateLogic:Navigate("OPEN_LEAGUE_ENTRY", "")
+	end
+
+	@ExecSpace("ClientOnly")
 	method void SelectDirective(string directive)
 		-- Updates the shared strategy draft and refreshes the dispatch summary.
-		_StrategyPlanSelectionLogic:SelectStrategy(self, directive)
-		local selection = _StrategyPlanSelectionLogic:EnsureSelection(self)
+		_StrategyPlanSelectionLogic:SelectStrategy(self:EnsureStrategySelection(), directive)
+		local selection = self:EnsureStrategySelection()
 		self.SelectedDirective = selection.strategyId
 		self:RefreshStrategySummary()
 		log("DE-AUTO STRATEGY_SELECTED strategy=" .. tostring(selection.strategyId))
@@ -556,7 +664,7 @@ script AutoExplorationUILogic extends Logic
 		-- The dispatch panel has one treasure slot, so this button toggles between the two treasure
 		-- trees: TREASURE farms the ore/resource circuit, TREASURE_HUNTER goes chest-first. The button
 		-- caption follows the current selection so the active tree is always readable.
-		local selection = _StrategyPlanSelectionLogic:EnsureSelection(self)
+		local selection = self:EnsureStrategySelection()
 		local next = selection.strategyId == "TREASURE" and "TREASURE_HUNTER" or "TREASURE"
 		self:SelectDirective(next)
 		self:ApplyStrategyButtonCaptions()
@@ -565,6 +673,8 @@ script AutoExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SubmitAutoDispatch()
 		-- Sends the authoritative dispatch; success returns immediately to the squad board.
+		if self._T.leagueCancel ~= nil then return end
+		if self._T.autoRecovery ~= nil then self:Refresh() return end
 		if not self.AutoStateReady or (self.Job ~= nil and self.Job.state ~= "NONE") then
 			self:Refresh()
 			return
@@ -582,13 +692,15 @@ script AutoExplorationUILogic extends Logic
 		if isvalid(self.DispatchButton) then
 			self.DispatchButton.Enable = false
 		end
-		local actionId = "auto-start-" .. _UtilLogic:NewGuid()
+		local entryId = self._T.leagueEntryActionId or ""
+		local actionId = entryId ~= "" and (entryId .. "-auto") or ("auto-start-" .. _UtilLogic:NewGuid())
 		self.LoadingTicket = actionId
+		self:TrackAutoRequest("StartAuto", actionId, "")
 		_IllustratedLoadingLogic:Begin("AUTO", self.SelectedLoadingTheme, actionId)
 		log("DE-AUTO START_REQUEST_SENT action=" .. actionId
 			.. " squad=" .. tostring(self.SelectedSquadId)
 			.. " dungeon=" .. tostring(self.SelectedDungeonId))
-		local planJson = _StrategyPlanSelectionLogic:EncodePlanJson(_StrategyPlanSelectionLogic:EnsureSelection(self), self.MutationDifficulty)
+		local planJson = _StrategyPlanSelectionLogic:EncodePlanJson(self:EnsureStrategySelection(), self.MutationDifficulty)
 		_GameRequestBridgeExplorationLogic:RequestStartAutoExploration(bridge, self.SelectedSquadId,
 			self.SelectedDungeonId,
 			planJson, _SupportDiagnosticLogic:BeginRequest("StartAuto", actionId, "DUNGEON", self.SelectedDungeonId))
@@ -602,7 +714,10 @@ script AutoExplorationUILogic extends Logic
 		self.DispatchButton.Enable = false
 		local bridge = self:GetBridge()
 		if bridge ~= nil then
-			_GameRequestBridgeExplorationLogic:RequestGetAutoExploration(bridge,self.SelectedSquadId, "auto-get-" .. _UtilLogic:NewGuid())
+			local requestId = "auto-get-" .. _UtilLogic:NewGuid()
+			self:TrackAutoRequest("GetAuto", requestId, "")
+			self._T.autoRecoveryElapsed = 0
+			_GameRequestBridgeExplorationLogic:RequestGetAutoExploration(bridge,self.SelectedSquadId, requestId)
 		end
 	end
 
@@ -612,8 +727,11 @@ script AutoExplorationUILogic extends Logic
 		if self.Job == nil or self.Job.jobId == "" then
 			return
 		end
+		if self._T.autoRecovery ~= nil or (self._T.autoRequests or {}).ClaimAuto ~= nil then return end
+		local requestId = "auto-claim-" .. _UtilLogic:NewGuid()
+		self:TrackAutoRequest("ClaimAuto", requestId, self.Job.jobId)
 		_GameRequestBridgeExplorationLogic:RequestClaimAutoExploration(self:GetBridge(), self.SelectedSquadId,
-			self.Job.jobId, _SupportDiagnosticLogic:BeginRequest("ClaimAuto", "auto-claim-" .. _UtilLogic:NewGuid(), "JOB", self.Job.jobId))
+			self.Job.jobId, _SupportDiagnosticLogic:BeginRequest("ClaimAuto", requestId, "JOB", self.Job.jobId))
 		self.WaitingText.Text = _PresentationCopyCatalogLogic:Text("ui.auto.049")
 	end
 
@@ -623,8 +741,11 @@ script AutoExplorationUILogic extends Logic
 		if self.Job == nil or self.Job.jobId == "" then
 			return
 		end
+		if self._T.autoRecovery ~= nil or (self._T.autoRequests or {}).CancelAuto ~= nil then return end
+		local requestId = "auto-cancel-" .. _UtilLogic:NewGuid()
+		self:TrackAutoRequest("CancelAuto", requestId, self.Job.jobId)
 		_GameRequestBridgeExplorationLogic:RequestCancelAutoExploration(self:GetBridge(),
-			self.SelectedSquadId, self.Job.jobId, "auto-cancel-" .. _UtilLogic:NewGuid())
+			self.SelectedSquadId, self.Job.jobId, requestId)
 		self.WaitingText.Text = _PresentationCopyCatalogLogic:Text("ui.auto.050")
 	end
 
@@ -795,69 +916,41 @@ script AutoExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ReturnToSquad()
-		-- Leaves this modal and restores the squad overview.
-		if self.AutoAckInFlight or self.SettlementHandoffInFlight then
-			log_warning("DE-AUTO RETURN_DUPLICATE_BLOCKED ack=" .. tostring(self.AutoAckInFlight)
-				.. " handoff=" .. tostring(self.SettlementHandoffInFlight))
+		-- Retains the settlement job until the owned ACK or a fresh read confirms release.
+		if self.AutoAckInFlight or self.SettlementHandoffInFlight or self._T.autoRecovery ~= nil then return end
+		if self.PendingLeagueData ~= nil and self.PendingLeagueData.settlement ~= nil
+			and self.PendingLeagueData.settlement.available == true then
+			local handoff = { squadId = self.SelectedSquadId, job = self.Job }
+			self._T.autoHandoff = handoff
+			self.SettlementHandoffInFlight = true
+			local started = _LeagueSettlementFlowLogic:TryStartSettlementFlowWithReturn(self.PendingLeagueData, function()
+				if self._T.autoHandoff ~= handoff or self.SelectedSquadId ~= handoff.squadId then return end
+				local screen = _UIScreenStateLogic.CurrentScreen
+				if screen ~= "LEAGUE_MATCH_SETTLEMENT" then return end
+				_UIScreenStateLogic:Navigate("SHOW_AUTO_SETTLEMENT", _HttpService:JSONEncode({ job = handoff.job }))
+				self.ReturnHomeAfterAutoAck = true
+				self:ReturnToSquad()
+			end, "")
+			if not started then self.SettlementHandoffInFlight = false self._T.autoHandoff = nil end
 			return
 		end
-		if self.PendingLeagueData ~= nil and self.PendingLeagueData.settlement ~= nil
-				and self.PendingLeagueData.settlement.available == true then
-			self.SettlementHandoffInFlight = true
-			local league = self.PendingLeagueData
-			local squadId = self.SelectedSquadId
-			local jobId = self.Job ~= nil and self.Job.jobId or ""
-			local started = _LeagueSettlementFlowLogic:TryStartSettlementFlowWithReturn(league, function()
-				self.ReturnHomeAfterAutoAck = true
-				local bridge = self:GetBridge()
-				if bridge ~= nil and squadId ~= "" and jobId ~= "" then
-					self.AutoAckInFlight = true
-					local actionId = "auto-ack-" .. _UtilLogic:NewGuid()
-					log("DE-AUTO LEAGUE_FLOW_ACK_SENT squad=" .. tostring(squadId)
-						.. " job=" .. tostring(jobId) .. " action=" .. actionId)
-					_GameRequestBridgeExplorationLogic:RequestAcknowledgeAutoExploration(
-						bridge, squadId, jobId, actionId)
-				else
-					log_warning("DE-AUTO LEAGUE_FLOW_ACK_RECOVER bridgeNil=" .. tostring(bridge == nil)
-						.. " squad=" .. tostring(squadId) .. " job=" .. tostring(jobId))
-					self.AutoAckInFlight = false
-					self.SettlementHandoffInFlight = false
-					if self.Job ~= nil then
-						_UIScreenStateLogic:Navigate("SHOW_AUTO_SETTLEMENT", _HttpService:JSONEncode({ job = self.Job }))
-					else
-						_UIScreenStateLogic:Navigate("OPEN_AUTO", _HttpService:JSONEncode({ squadId = squadId }))
-					end
-				end
-			end, "OPEN_PRODUCT_HOME")
-			if started then
-				self.PendingLeagueData = nil
-				self:ClearTimer()
-				self.ScreenRoot.Enable = false
-				log("DE-LEAGUE AUTO_SETTLEMENT_HANDOFF settlementId="
-					.. tostring(league.settlement.settlementId or ""))
-				return
-			else
-				log_error("DE-LEAGUE AUTO_SETTLEMENT_FLOW_START_FAILED settlementId="
-					.. tostring(league.settlement.settlementId or ""))
-				self.SettlementHandoffInFlight = false
-				return
-			end
-		end
 		if self.Job ~= nil and self.Job.state == "SETTLEMENT" and (self.Job.jobId or "") ~= "" then
+			local bridge = self:GetBridge()
+			if bridge == nil then return end
 			self.AutoAckInFlight = true
-			_GameRequestBridgeExplorationLogic:RequestAcknowledgeAutoExploration(self:GetBridge(), self.SelectedSquadId, self.Job.jobId,
-				"auto-ack-" .. _UtilLogic:NewGuid())
+			local requestId = "auto-ack-" .. _UtilLogic:NewGuid()
+			self:TrackAutoRequest("AcknowledgeAuto", requestId, self.Job.jobId)
+			_GameRequestBridgeExplorationLogic:RequestAcknowledgeAutoExploration(bridge, self.SelectedSquadId, self.Job.jobId, requestId)
 			self.WaitingText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.016")
 			return
 		end
-		self:ClearTimer()
-		self.ScreenRoot.Enable = false
-		_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
+		self:Close()
 	end
-
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Releases runtime resources owned by auto exploration ui logic.
+		self:ResetSession()
+		self._T.autoHandoff = nil
 		self:ClearTimer()
 		self.StartRequestInFlight = false
 		self.PendingLeagueData = nil
@@ -893,6 +986,8 @@ script AutoExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OpenAndClaim(string payloadJson)
 		-- Starts the server-side completion transaction for a ready squad card immediately.
+		self:ResetSession()
+		self._T.autoHandoff = nil
 		local selection = _HttpService:JSONDecode(payloadJson)
 		if selection == nil or (selection.jobId or "") == "" then
 			return
@@ -912,12 +1007,15 @@ script AutoExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ShowSettlement(string payloadJson)
 		-- Renders settlement only after the automatic observation replay ends.
+		self:ResetSession()
+		self._T.autoHandoff = nil
 		self.SettlementHandoffInFlight = false
 		self.AutoAckInFlight = false
 		local payload = _HttpService:JSONDecode(payloadJson)
 		if payload == nil or payload.job == nil then
 			return
 		end
+		self.ReturnHomeAfterAutoAck = payload.returnHomeAfterAutoAck == true
 		self.Job = payload.job
 		if self.Job.snapshot ~= nil then
 			self.SelectedSquadId = self.Job.snapshot.squadId or self.SelectedSquadId
@@ -934,8 +1032,8 @@ script AutoExplorationUILogic extends Logic
 			if self.ReturnHomeAfterAutoAck then
 				log("DE-AUTO ACK_RETRY_PRESENTED squad=" .. tostring(self.SelectedSquadId))
 			else
-				-- Resolve pending level-ups immediately after auto settlement presentation.
-				_PostSettlementGrowthQueueLogic:BeginWithLoadWithOptions("OPEN_DUNGEON_EXPEDITION", false)
+				-- Keep the completed job here until ReturnToSquad receives a successful ACK.
+				-- Growth starts after that ACK, so its return cannot bypass slot release.
 			end
 		end
 	end
@@ -956,11 +1054,21 @@ script AutoExplorationUILogic extends Logic
 			and operation ~= "ClaimAuto" and operation ~= "CancelAuto" and operation ~= "AcknowledgeAuto" then
 			return
 		end
+		local owner = (self._T.autoRequests or {})[operation]
+		if owner == nil or tostring(envelope.clientActionId or "") ~= owner.requestId
+			or owner.visit ~= (self._T.autoVisit or 0) or owner.squadId ~= self.SelectedSquadId
+			or owner.dungeonId ~= self.SelectedDungeonId or not self.ScreenRoot.Enable then return end
+		if owner.jobId ~= "" and (self.Job == nil or self.Job.jobId ~= owner.jobId) then return end
+		if _IllustratedLoadingLogic.Mode ~= "" and (_IllustratedLoadingLogic.Mode ~= "AUTO"
+			or _IllustratedLoadingLogic.Ticket ~= owner.ticket) then return end
+		if operation == "StartAuto" and _IllustratedLoadingLogic.Mode == "" then return end
+		self._T.autoRequests[operation] = nil
 		if operation == "StartAuto" then
 			self.StartRequestInFlight = false
 		end
 		if envelope.ok ~= true then
-			if operation == "StartAuto" then _IllustratedLoadingLogic:Cancel("START_FAILED") end
+			if operation == "StartAuto" and _IllustratedLoadingLogic.Mode == "AUTO"
+				and _IllustratedLoadingLogic.Ticket == owner.ticket then _IllustratedLoadingLogic:Cancel("START_FAILED") end
 			if operation == "StartAuto" and isvalid(self.DispatchButton) then
 				self.DispatchButton.Enable = true
 			end
@@ -968,11 +1076,15 @@ script AutoExplorationUILogic extends Logic
 				self.AutoAckInFlight = false
 				self.SettlementHandoffInFlight = false
 				if self.ReturnHomeAfterAutoAck then
-					_UIScreenStateLogic:Navigate("SHOW_AUTO_SETTLEMENT", _HttpService:JSONEncode({ job = self.Job }))
+					_UIScreenStateLogic:Navigate("SHOW_AUTO_SETTLEMENT", _HttpService:JSONEncode({ job = self.Job, returnHomeAfterAutoAck = self.ReturnHomeAfterAutoAck }))
 				end
 			end
 			self.DirectiveText.Text = self:FormatRequestError(envelope.code or "")
 			self.WaitingText.Text = self:FormatRequestError(envelope.code or "")
+			if operation == "StartAuto" and (self._T.leagueEntryActionId or "") ~= "" then
+				-- The server decides whether this failure preceded Job creation; a created Job is never refunded.
+				self:CancelReservedLeagueEntry(false)
+			end
 			if operation == "StartAuto" then
 				-- Start can persist a retryable job before immediate simulation fails.
 				self:Refresh()
@@ -984,9 +1096,16 @@ script AutoExplorationUILogic extends Logic
 		end
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
 		if payload == nil then
+			if operation ~= "GetAuto" then
+				owner.operation = operation
+				self._T.autoRecovery = owner
+				self:Refresh()
+			end
 			self.DirectiveText.Text = self:FormatRequestError("INVALID_PAYLOAD")
 			return
 		end
+		if owner.jobId ~= "" and payload.job ~= nil and payload.job.state ~= "NONE"
+			and tostring(payload.job.jobId or "") ~= owner.jobId then return end
 		if operation == "GetAuto" then
 			local jobSquadId = payload.job ~= nil and (payload.job.squadId
 				or (payload.job.snapshot ~= nil and payload.job.snapshot.squadId)) or ""
@@ -996,6 +1115,18 @@ script AutoExplorationUILogic extends Logic
 			self.AutoStateReady = true
 			log("DE-AUTO STATE_LOADED squad=" .. tostring(jobSquadId)
 				.. " state=" .. tostring(payload.job.state))
+		end
+		if operation == "GetAuto" and owner.recovery ~= nil then
+			if payload.job == nil then return end
+			local recovery = owner.recovery
+			if recovery.jobId ~= "" and payload.job.state ~= "NONE" and payload.job.jobId ~= recovery.jobId then return end
+			self._T.autoRecovery = nil
+			self.StartRequestInFlight = false
+			self.AutoAckInFlight = false
+			self.SettlementHandoffInFlight = false
+			if payload.job.state == "NONE" and (recovery.operation == "AcknowledgeAuto" or recovery.operation == "CancelAuto") then
+				operation = recovery.operation
+			end
 		end
 		self.Job = payload.job
 		if operation == "ClaimAuto" and self.Job ~= nil and self.Job.liveAuto == true then return end
@@ -1007,16 +1138,15 @@ script AutoExplorationUILogic extends Logic
 		if (operation == "StartAuto" or operation == "GetAuto") and self.Job ~= nil
 			and self.Job.liveAuto == true and self.Job.state ~= "SETTLEMENT" then
 			self:ClearTimer()
-			self.ScreenRoot.Enable = false
 			local livePayload = _HttpService:JSONEncode({ liveAutoJobId = self.Job.jobId,
 				squadId = self.Job.snapshot.squadId, dungeonId = self.Job.dungeonId, dungeonName = self.Job.dungeonName })
-			if not _IllustratedLoadingLogic:Complete("AUTO", self.LoadingTicket, "OPEN_MANUAL", livePayload) then
-				_UIScreenStateLogic:Navigate("OPEN_MANUAL", livePayload)
+			if self:RouteOwnedAutoResult(operation, owner, "OPEN_MANUAL", livePayload) then
+				self.ScreenRoot.Enable = false
 			end
 			return
 		end
 		if payload.rivalTokens ~= nil then
-			_StrategyPlanSelectionLogic:SetRivalTokens(self, payload.rivalTokens)
+			_StrategyPlanSelectionLogic:SetRivalTokens(self:EnsureStrategySelection(), payload.rivalTokens)
 			self:RefreshStrategySummary()
 		end
 		if operation == "StartAuto" and self.Job ~= nil then
@@ -1025,13 +1155,12 @@ script AutoExplorationUILogic extends Logic
 				log("DE-AUTO IMMEDIATE_REPLAY squad=" .. tostring(self.SelectedSquadId)
 					.. " job=" .. tostring(self.Job.jobId))
 				self:ClearTimer()
-				self.ScreenRoot.Enable = false
 				local replayPayload = _HttpService:JSONEncode({
 					job = self.Job,
 					league = payload.league
 				})
-				if not _IllustratedLoadingLogic:Complete("AUTO", self.LoadingTicket, "OPEN_AUTO_REPLAY", replayPayload) then
-					_UIScreenStateLogic:Navigate("OPEN_AUTO_REPLAY", replayPayload)
+				if self:RouteOwnedAutoResult(operation, owner, "OPEN_AUTO_REPLAY", replayPayload) then
+					self.ScreenRoot.Enable = false
 				end
 				return
 			end
@@ -1055,7 +1184,7 @@ script AutoExplorationUILogic extends Logic
 				self.ReturnHomeAfterAutoAck = false
 				_PostSettlementGrowthQueueLogic:BeginWithLoadWithOptions("OPEN_PRODUCT_HOME", true)
 			else
-				_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
+				_PostSettlementGrowthQueueLogic:BeginWithLoadWithOptions("OPEN_DUNGEON_EXPEDITION", true)
 			end
 			return
 		end
@@ -1100,11 +1229,24 @@ script AutoExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
-		-- Clears session-scoped UI state before another screen owns presentation.
-		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
-		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.
-		-- Only the session timer is released here; the button wiring stays alive.
+		-- Invalidates ordinary request ownership without disconnecting persistent buttons.
 		self:ClearTimer()
+		self._T.leagueCancel = nil
+		self._T.autoVisit = (self._T.autoVisit or 0) + 1
+		self._T.autoRequests = {}
+		self._T.autoRecovery = nil
+		self._T.autoRecoveryElapsed = 0
+		self.StartRequestInFlight = false
+		self.AutoAckInFlight = false
+		self.SettlementHandoffInFlight = false
+		self.ReturnHomeAfterAutoAck = false
+		self.LoadingTicket = ""
+	end
+	@ExecSpace("ClientOnly")
+	method table EnsureStrategySelection()
+		-- The screen owns its draft; the shared strategy helper receives only the value table.
+		self.StrategySelection = _StrategyPlanSelectionLogic:EnsureSelection(self.StrategySelection)
+		return self.StrategySelection
 	end
 
 end

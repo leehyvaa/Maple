@@ -18,6 +18,8 @@ ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / "tools" / "msw"))
 
 from mlua_test_harness import create_harness  # noqa: E402
+sys.path.insert(0, str(ROOT / "tools/msw/tests"))
+from native_localization_test_support import install_native_localization
 
 
 def load_authored_handler(harness, class_name, handler_name):
@@ -92,6 +94,7 @@ class ShopRequestOwnershipRegressionTests(unittest.TestCase):
                 DecodeObject = function() return _test_payload end
             }
             _UIScreenStateLogic = { Navigate = function() end }
+            _UIProgressiveFillLogic = { Open = function() end, Cancel = function() end }
 
             local view = _ShopUILogic
             view.ScreenRoot = {Enable=false}
@@ -253,6 +256,7 @@ class ShopRequestOwnershipRegressionTests(unittest.TestCase):
 class StarterWeaponOwnershipRegression(unittest.TestCase):
     def test_detached_picker_confirm_retry_and_cleanup_without_shop_facade(self):
         harness = create_harness()
+        install_native_localization(harness)
         harness.load_class("StarterWeaponUILogic")
         harness.load_class("ShopUILogic", {"Refresh"})
         load_authored_handler(harness, "ShopUILogic", "OnStarterWeaponRefreshRequested")
@@ -260,6 +264,7 @@ class StarterWeaponOwnershipRegression(unittest.TestCase):
         harness.lua.execute('''
             local shop = _ShopUILogic
             local picker = _StarterWeaponUILogic
+            local nativeCopy = _PresentationCopyCatalogLogic
             -- Only native event/button/locale/network boundaries are controlled ports.
             _ShopUILogic = nil
             isvalid = function(value) return value ~= nil and value.valid ~= false end
@@ -289,7 +294,7 @@ class StarterWeaponOwnershipRegression(unittest.TestCase):
             _UserService = {LocalPlayer={GetComponent=function(self,name)
                 assert(name == 'script.GameRequestBridgeComponent') return bridge
             end}}
-            _PresentationCopyCatalogLogic = {Text=function(self,key) return key..' %s' end}
+            _PresentationCopyCatalogLogic = setmetatable({Text=function(self,key) return key..' %s' end}, {__index=nativeCopy})
             _GameRequestBridgeCharacterLogic = {RequestClaimStarterWeapon=function(self,input,id,request)
                 assert(input == bridge and id == 'weapon_b' and request ~= '')
                 claims = claims + 1

@@ -127,6 +127,7 @@ class UIRequestOwnershipRegressionTests(unittest.TestCase):
             _IllustratedLoadingLogic = { Complete = function() end }
             _HeadquartersExplorationEntryLogic = { Install = function() end, ResetSession = function() end }
             _UITransitionStatusLogic = { IsIdle = function() return true end }
+            _UIProgressiveFillLogic = { Open = function() end, Cancel = function() end, IsOpen = function() return false end }
             -- Motion playback is outside this request-ownership fixture.
             _UIPresentationMotionLogic = { Cancel = function() end }
             _UIScreenHistoryLogic = { CaptureCurrent = function() end }

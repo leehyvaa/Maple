@@ -1,7 +1,50 @@
 # 유저 시뮬레이터(기대값 모델) 인계서 — 2026-09-27
 
 다른 세션은 이 문서만 읽고 이어서 작업할 수 있어야 한다. 새 세션 첫 지시 예:
-"`Docs/plan/User_Simulator_EV_Handoff_20260927.md`를 읽고 §4 재실행 절차부터 이어서 진행해."
+"`Docs/plan/User_Simulator_EV_Handoff_20260927.md`를 읽고 §0 다음 세션 시작점부터 이어서 진행해."
+
+## 0. 다음 세션 시작점 (2026-09-30 갱신)
+
+### 상태
+
+- 작업 브랜치는 `feature/ui5`다(`develop`에서 분기). 이전 작업 브랜치 `feature/post-ui4-followup`의 코드·데이터는 PR #17로 `develop`에 병합됐고, 이 §0 갱신만 `feature/ui5`에 따로 옮겼다.
+- `tools/msw/balance/runs/`는 Git 제외라 스냅샷·코호트·결과 폴더는 **새 세션으로 넘어가지 않는다.** 아래 "환경 준비"로 다시 만든다(총 약 20분).
+- 최신 결과 요약은 §2 "2026-09-29 (2차 세션)" 절이다. 결정 대기는 §3의 8·9번과 5·6번(승급 속도)이다.
+
+### 환경 준비 (클라우드 컨테이너 기준)
+
+```bash
+pip install lupa                     # Lua 런타임. 없으면 코호트가 ModuleNotFoundError로 멈춘다
+D=$(date +%Y%m%d); SNAP=tools/msw/balance/runs/snapshot_$D
+python -B -m tools.msw.balance capture --source . --out $SNAP
+python -B -m tools.msw.balance cohort --snapshot $SNAP \
+  --scenario tools/msw/probes/ev_pipeline/reference_cohort_mixed_x3.json \
+  --out tools/msw/balance/runs/reference_$D --workers 4          # 18계정, 약 14분
+# 90일 5프로필: 프로필별로 시나리오를 나눠 병렬 실행하면 1~5분
+python -B -m tools.msw.balance good-player --snapshot $SNAP \
+  --scenario tools/msw/probes/ev_pipeline/ev_90d_skilled.json \
+  --reference tools/msw/balance/runs/reference_$D --out tools/msw/balance/runs/ev90d_$D
+```
+
+- 코호트가 도는 동안 `tools/msw/balance/*.py`를 고치지 않는다(도구 해시 계약, §5).
+- 결과 읽는 곳: `good_player_report.json`의 `profiles[].ev_model`(`meso_income_by_source`, `meso_spent_promotion`, `engraving_refine_meso_spent`, `promotion_complete_days`, `grade_first_entry`, `expedition_level_milestones`, `plateaus`).
+
+### 다음 할 일 (우선순위)
+
+1. **메소 과잉 결정(§3-8)을 사용자에게 받는다.** 90일 지출이 수입의 3~18%다. 후보 수치를 모델로 먼저 돌려 비교해 제시한다.
+   - 상위 등급 채광 표 하향(`ManualRewardSummaryDomainLogic.BuildMiningResourceBundleWithDungeon`, 최상급 1회 11,838메소). 채광 표는 아직 Lua 하드코딩이다. 바꿀 때는 몬스터 표처럼 `SettlementRuleData` JSON으로 옮기고 모델도 스냅샷에서 읽게 한다(`DATA_EDIT_HERE.md`: 수치는 CSV).
+   - 정제석 공급 확대(`daily_refine_stones`, 일일임무 80점 보상), 또는 새 메소 소모처.
+   - 모델에 시설 강화(`LifecycleFacilityData.upgradeGold`)·치료 즉시완료·각인 계승 메소와 장비 분해 수입(레벨 × 100)을 넣으면 비교가 정확해진다.
+2. **채광 횟수 표본화(§3-9).** 코호트 호스트가 성향 계획 JSON(`{"schemaVersion":1,"strategyId":...}`)을 `StartAutoExploration`에 넘기도록 고치면(`escape_batch.py`의 `_install_plan` 참고) TREASURE·BALANCE 표본에서 채광 횟수를 직접 잰다. 지금 코호트 TREASURE는 옛 점수 방식이라 실패율 57%, 채광 0.91회다.
+3. **승급 속도(§3-5·6).** 3차가 3~6일로 목표 25~35일보다 빠르고, 4차 후 전투력이 약 7,000~7,150에서 멈춘다. 난이도·정수 드롭률·승급 재료 중 무엇으로 맞출지 사용자 결정이 필요하다.
+4. 365일 실행은 사용자 지시가 있을 때만 한다(`scenarios/ev_profiles_365.json`, 사냥 4종 표본·채광·일일 메소 반영 완료).
+5. 끝나면 `tools/msw/balance/README.md` 측정값 문단과 이 문서 §0·§2를 갱신한다.
+
+### 사용자 결정·선호 (이 세션에서 확정)
+
+- 기준 코호트는 **프로필을 다양하게, 복제본은 적게** 둔다.
+- 몬스터에는 일반/정예 구분이 없다. 정예 노드에서 나왔는지만 다르고, 하급 정예 노드의 종은 중급 던전의 일반 몬스터다. 마나석은 몬스터 등급 표로 자연스럽게 차이 난다. 최상급 정예 노드(5등급)는 중급석 1 확정 + 상급석 4%.
+- 무과금도 정제석 하루 3개 가정 유지. 고래는 에너지 9묶음/일 + T7 각인 하루 1소켓 그대로. 에너지 구매 횟수 제한은 두지 않는다.
 
 ## 1. 목표 (사용자 요구 원문 요약)
 
@@ -301,6 +344,11 @@ python -B tools/msw/probes/ev_pipeline/grade_equivalence.py --snapshot $SNAP --c
   - 정제석, 각인 옵션 종류, 은퇴·교관, 시장은 계산하지 않는다.
   - 사람 라이벌 조우 0.3회/탐험과 수동 조작 2.5초/명령은 선언 가정이다.
 - 기존부터 실패하는 테스트(HEAD와 동일): `auto_decision_cache` 5E, npc 14E, journal 5F+14E. 이번 작업 때문이 아니다.
+  - 2026-09-29 2차 세션에서 변경 전후가 같음을 확인한 실패: `monster_skill_regression` 7E, `abandon_run_experience_regression` 1E, `equipment_option_contract_regression` 1E, `dungeon_catalog_extension_regression` 1F+1E. `test_account_authored_continuation`·`test_first_use_workflow`·`test_growth_branch_continuation`은 `runs/` 아래 로컬 픽스처가 없어서 실패한다.
+- **도구 해시 계약**: 코호트는 시작 시 `tools/msw/balance/*.py`(runs·tests 제외) 해시를 기록하고, 끝날 때 다르면 `INVALIDATED_INPUT_CHANGED_DURING_EXECUTION`으로 결과 전체를 무효로 한다. 해시를 고쳐 수용하지 않고 다시 돌린다.
+- **정산 INVENTORY_FULL**: 장비 60칸 중 여유가 드롭보다 적으면 정산이 막혀 계정이 미완료(`PARTIAL_EXECUTION_ERRORS`)가 된다. 플레이량이 많은 프로필은 `maintenance.auto_dismantle`을 켠다.
+- **백그라운드 대기**: `pgrep -f "<패턴>"`·`pkill -f`는 그 패턴을 담은 자기 셸 명령줄에도 걸린다. 대기 루프는 `pgrep -f "[g]ood-player --snapshot"`처럼 첫 글자를 대괄호로 감싼다(자기 자신을 기다리다 45분 늦은 적이 있다).
+- 마나석 모델 한계: 보물상자·이벤트 마나석은 계산하지 않는다(하급 숲 탐험당 약 50~100메소, 보수적).
 - 기존 실행 폴더 `snapshot_20260927_head3`, `reference_20260927_final`, `ev_profiles_365_20260927`는 구 밸런스다. 새 결과가 나오면 삭제해도 된다.
 
 ## 6. 파일 지도

@@ -33,8 +33,8 @@ const HIT_AREAS = {
     // These three grow downward only: their top edge stays at the button's top so
     // the area does not reach SpecialTab/RaidPanel slots or Gallery/Quick/Appearance.
     ["ScreenRoot/Window/CharacterTab/AvatarPanel/CharacterRecordButton", 0, -12],
-    ["ScreenRoot/Window/Gallery/Instructors/Detail/Assign", 0, -10],
-    ["ScreenRoot/Window/Gallery/Instructors/Detail/Unassign", 0, -10],
+    ["ScreenRoot/Window/Gallery/Instructors/Detail/Assign", 0, 0],
+    ["ScreenRoot/Window/Gallery/Instructors/Detail/Unassign", 0, 0],
   ],
   OperationsAdminUI: [
     ["ScreenRoot/SafeArea/Window/PageHost/ActionPage/TemplatePicker", 0, 0],

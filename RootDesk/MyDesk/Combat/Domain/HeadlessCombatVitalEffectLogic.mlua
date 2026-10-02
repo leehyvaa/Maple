@@ -26,7 +26,7 @@ script HeadlessCombatVitalEffectLogic extends Logic
 			for statName, scale in pairs(effect.bonusStats or {}) do
 				shieldAmount += _FixedPointMathLogic:RoundHalfUp((sourceStats[statName] or 0) * scale)
 			end
-			shieldAmount = math.max(0, math.min(_HeadlessCombatDamageResolutionLogic:GetShieldCapacityRemaining(target), shieldAmount))
+			shieldAmount = math.max(0, math.min(_CombatDamageCalculationLogic:GetShieldCapacityRemaining(target), shieldAmount))
 			if shieldAmount > 0 then
 				table.insert(target.shieldStacks, { amount = shieldAmount, expireTick = tick + effect.durationTicks,
 					sourceId = source.id })
@@ -42,7 +42,7 @@ script HeadlessCombatVitalEffectLogic extends Logic
 			self:ApplyStatusKindEffect(source, target, effect, cues, tick, basisPoints)
 		elseif effect.kind == "TEMP_DAMAGE_DONE" or effect.kind == "TEMP_HEALING_DONE"
 			or effect.kind == "TEMP_DAMAGE_REDUCTION" then
-			_HeadlessCombatDamageResolutionLogic:AddTemporaryStatus(source, target, effect, cues, tick)
+			_CombatDamageCalculationLogic:AddTemporaryStatus(source, target, effect, cues, tick)
 		elseif effect.kind == "DISPEL_ONE" then
 			self:ApplyDispelKindEffect(source, target, effect, cues, tick, basisPoints, rng)
 		end
@@ -50,80 +50,24 @@ script HeadlessCombatVitalEffectLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void ApplyStatusKindEffect(table source, table targetIn, table effect, table cues, integer tick, integer basisPoints)
-		local target = targetIn
-		local duration = _CombatFormulaLogic:ReduceStatusDuration(effect.durationTicks, target)
-			if effect.statusId == "SLOW" then
-				for _, state in ipairs(target.monsterPassives or {}) do
-					if state.p.passive == "LOW_SLOW_RESIST" then
-						if target.hp <= target.maxHp * ((state.p.thresholdBp or self:GetTuning().ghostThreshold) / 10000) then
-							duration=math.max(1,math.floor(duration*(10000-state.p.valueBp)/10000))
-						end
-						break
-					end
-				end
-			end
-		local magnitudeBp = effect.magnitudeBp or 0
-		if effect.statusId == "VULNERABLE" and magnitudeBp <= basisPoints then
-			magnitudeBp = basisPoints + magnitudeBp
-		end
-		local existing = target.statuses[effect.statusId]
-		local hadStatus = existing ~= nil
-		if existing == nil or magnitudeBp >= (existing.magnitudeBp or 0) then
-			target.statuses[effect.statusId] = { id = effect.statusId, expireTick = tick + duration,
-				tickInterval = effect.tickInterval or 0, nextTick = tick + (effect.tickInterval or duration),
-				amount = effect.amount or 0, magnitudeBp = magnitudeBp, sourceId = source.id, skillId = effect.skillId }
-		elseif existing ~= nil then
-			existing.expireTick = math.max(existing.expireTick or tick, tick + duration)
-		end
-		if effect.statusId == "VULNERABLE" then
-			target.vulnerableBp = math.max(target.vulnerableBp or basisPoints, magnitudeBp)
-		end
-		-- Skip presentation-noop re-ADD when the target already carries this statusId.
-		if not hadStatus then
-			_HeadlessCombatResultLogic:PushCue(cues,
-				{ type = "STATUS_ADD",
-				tick = tick,
-				sourceId = source.id,
-				targetId = target.id,
-				statusId = effect.statusId,
-				expireTick = tick + duration })
-		end
+		-- Compatibility entry point; the shared manager owns the behavior.
+		_CombatStatusLogic:ApplyStatus(source,targetIn,effect,cues,tick,basisPoints)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void ApplyDispelKindEffect(table source, table targetIn, table effect, table cues, integer tick, integer basisPoints, table rng)
-		local target = targetIn
-		local harmful = {}
-		for statusKey, status in pairs(target.statuses or {}) do
-			local statusId = status.id or statusKey
-			if statusId == "STUN" or statusId == "SLOW" or statusId == "WEAKEN"
-				or statusId == "BLEED" or statusId == "POISON" or statusId == "VULNERABLE"
-				or statusId == "MANA_SEAL" then
-				table.insert(harmful, statusKey)
-			end
-		end
-		table.sort(harmful)
-		if #harmful > 0 and (_HeadlessCombatResultLogic:NextRandom(rng) % basisPoints) < math.max(0,
-			math.min(basisPoints,
-			effect.rateBp or basisPoints)) then
-			local removedKey = harmful[1]
-			target.statuses[removedKey] = nil
-			if removedKey == "VULNERABLE" then
-				target.vulnerableBp = basisPoints
-			end
-			_HeadlessCombatResultLogic:PushCue(cues,
-				{ type = "STATUS_EXPIRE",
-				tick = tick,
-				targetId = target.id,
-				statusId = removedKey })
-		end
+		-- Compatibility entry point; the shared manager owns the behavior.
+		_CombatStatusLogic:DispelOne(targetIn,cues,tick,rng,basisPoints,effect.rateBp or basisPoints)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void ApplyHealKindEffect(table source, table targetIn, table effect, table units, table cues, integer tick,
 		integer basisPoints)
+		-- Common healing cannot revive finalized deaths or units awaiting this tick's death processing.
 		local target = targetIn
-		if _MonsterSkillV2PassiveLogic:OutsideIsolation(source, target, tick) then return end
+		if target == nil or not target.alive or (target.hp or 0) <= 0 then return end
+		if _SharedBossCombatPolicyLogic ~= nil and not _SharedBossCombatPolicyLogic:CanReceiveEffect(source,target,{kind="HEAL"}) then return end
+		if _MonsterSkillImpactPolicyLogic:OutsideIsolation(source, target, tick) then return end
 		local base = (effect.baseHeal or 0)
 			+ (source.stats ~= nil and source.stats.int
 			or 0) * (effect.intScale
@@ -155,13 +99,13 @@ script HeadlessCombatVitalEffectLogic extends Logic
 		amount += math.floor(target.maxHp * (effect.maxHpRateBp or 0) / basisPoints)
 		amount = _CombatFormulaLogic:MulBp(amount, basisPoints + ((source.modifiers or {}).healingDoneBp or 0))
 		amount = _CombatFormulaLogic:MulBp(amount,
-			basisPoints + _HeadlessCombatDamageResolutionLogic:GetTemporaryStatusValueBp(source,
+			basisPoints + _CombatDamageCalculationLogic:GetTemporaryStatusValueBp(source,
 			"TEMP_HEALING_DONE",
 			""))
-		if _SkillDefinitionCatalogLogic:HasNormalizedTag(source.resolvingSkill, "lucky") then
+		if _SkillDefinitionCatalogLogic:HasNormalizedTag(_CombatDamageCalculationLogic:GetActionSkill(source,effect), "lucky") then
 			amount = _CombatFormulaLogic:MulBp(amount, basisPoints + ((source.modifiers or {}).luckySkillEffectBp or 0))
 		end
-		amount = _CombatFormulaLogic:MulBp(amount, math.max(0, basisPoints - math.max(target.evolutionHealReductionBp or 0,target.monsterHealReductionBp or 0,target.v2HealingReductionBp or 0)))
+		amount = _CombatFormulaLogic:MulBp(amount, math.max(0, basisPoints - _CombatStatusLogic:HealingReduction(target)))
 		local before = target.hp
 		target.hp = math.min(target.maxHp, target.hp + amount)
 		source.healingDone = (source.healingDone or 0) + (target.hp - before)
@@ -181,7 +125,7 @@ script HeadlessCombatVitalEffectLogic extends Logic
 		end
 		local overhealToShieldBp = (source.modifiers or {}).overhealToShieldBp or 0
 		if overheal > 0 and overhealToShieldBp > 0 then
-			local shieldAmount = math.min(_HeadlessCombatDamageResolutionLogic:GetShieldCapacityRemaining(target),
+			local shieldAmount = math.min(_CombatDamageCalculationLogic:GetShieldCapacityRemaining(target),
 				_CombatFormulaLogic:MulBp(overheal,
 				overhealToShieldBp))
 			if shieldAmount > 0 then
@@ -215,7 +159,7 @@ script HeadlessCombatVitalEffectLogic extends Logic
 			if key == "vitality" then
 				local p = rule.parameters
 				if (p.overhealBp or 0) > 0 then
-					local remainingCapacity = _HeadlessCombatDamageResolutionLogic:GetShieldCapacityRemaining(target)
+					local remainingCapacity = _CombatDamageCalculationLogic:GetShieldCapacityRemaining(target)
 					local amount = _UniqueSkillEffectPolicyLogic ~= nil and _UniqueSkillEffectPolicyLogic:CalculateVitalityOverhealAmount(source, state, target, overheal, tick, remainingCapacity)
 						or math.max(0, math.min(math.floor(overheal * p.overhealBp / 10000), math.floor(state.baseHp * p.shieldCapBp / 10000), remainingCapacity))
 						if amount > 0 then

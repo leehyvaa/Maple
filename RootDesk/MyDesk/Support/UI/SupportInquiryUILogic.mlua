@@ -3,6 +3,7 @@ script SupportInquiryUILogic extends Logic
 
 	property table PolicyRules = nil
 
+	@ExecSpace("ClientOnly")
 	method table GetPolicy()
 		-- Reuse the validated public support policy without querying storage or datasets per event.
 		if self.PolicyRules == nil then self.PolicyRules = _SupportPolicyCatalogLogic:GetRules() end
@@ -135,10 +136,10 @@ script SupportInquiryUILogic extends Logic
 		self:Control("Form/CategoryMenu").Enable=self.CategoryExpanded and self.SubmissionJson=="" and self.RequestId==""
 		self:Control("Form/BodyLabel").TextGUIRendererComponent.Text=self:Copy("body_label")
 		self:Control("Form/PrivacyHint").TextGUIRendererComponent.Text=self:Copy("privacy_hint")
-		self:Control("Form/Body").TextGUIRendererInputComponent.PlaceHolder=self:Copy("body_hint")
+		self:Control("Form/Body").TextGUIRendererInputComponent.PlaceHolder="ui.support.body_hint"
 		self:Control("Form/Body").TextGUIRendererInputComponent.Enable=self.SubmissionJson==""
 		self:Control("Form/IncidentLabel").TextGUIRendererComponent.Text=self:Copy("incident_label")
-		self:Control("Form/IncidentTime").TextGUIRendererInputComponent.PlaceHolder=self:Copy("incident_hint")
+		self:Control("Form/IncidentTime").TextGUIRendererInputComponent.PlaceHolder="ui.support.incident_hint"
 		self:Control("Form/IncidentTime").TextGUIRendererInputComponent.Enable=self.SubmissionJson==""
 		self:Control("Form/IncidentGuide").TextGUIRendererComponent.Text=self:Copy("incident_guide")
 		self:Control("Form/Guide").TextGUIRendererComponent.Text=self:Copy("notice")
@@ -210,8 +211,8 @@ script SupportInquiryUILogic extends Logic
 			self:Control("Inbox/Next").TextGUIRendererComponent.Text=self:Copy("next")
 			self:Control("Inbox/Inspect").TextGUIRendererComponent.Text=self:Copy("inspect")
 			self:Control("Inbox/CaseExport").TextGUIRendererComponent.Text=self:Copy("case_export")
-			self:Control("Inbox/Reference").TextGUIRendererInputComponent.PlaceHolder=self:Copy("case_reference")
-			self:Control("Inbox/Purchase").TextGUIRendererInputComponent.PlaceHolder=self:Copy("case_purchase")
+			self:Control("Inbox/Reference").TextGUIRendererInputComponent.PlaceHolder="ui.support.case_reference"
+			self:Control("Inbox/Purchase").TextGUIRendererInputComponent.PlaceHolder="ui.support.case_purchase"
 			for _,key in ipairs({"Back","Prev","Next"}) do self:Control("Inbox/Export/"..key).TextGUIRendererComponent.Text=self:Copy("case_"..string.lower(key)) end
 			self:Request("LIST","")
 		else

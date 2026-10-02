@@ -21,9 +21,33 @@ script UniqueSkillEffectPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean ConsumeBasicProc(table source, table state, table target, table effect, integer tick)
+		-- Integer on-hit effects accrue deterministic efficiency credit per primary hit.
+		if effect.evolutionDerived or effect.monsterDerived then return false end
+		local skill=_CombatActionMetadataPolicyLogic:GetActionSkill(source,effect)
+		if effect.v2BasicHit ~= true and (skill.id == nil or skill.id ~= (source.basicSkill or {}).id) then return false end
+		local key=effect.rootActionId or skill.evolutionRoot or source.id..":"..tostring(tick)..":"..tostring(skill.id)
+		if effect.v2BasicHit then key=key..":"..target.id..":"..tostring(effect.v2HitIndex or 1) end
+		if state.lastBasicProcKey == key then return false end
+		state.lastBasicProcKey=key
+		local credit=(state.basicProcProgressBp or 0)+math.max(0,math.min(10000,effect.v2OnHitBp or 10000))
+		state.basicProcProgressBp=credit%10000
+		return credit>=10000
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ScaleDamagePower(table effect, number rateBp)
+		-- Scale the base term, explicit flat term and later stat-derived term together.
+		local scale=math.max(0,rateBp)/10000
+		effect.coefficientBp=math.floor((effect.coefficientBp or 10000)*scale)
+		effect.flatDamage=(effect.flatDamage or 0)*scale
+		effect.bonusStatsScale=(effect.bonusStatsScale or 1)*scale
+	end
+
+	@ExecSpace("ServerOnly")
 	method void ModifyDamage(table source, table effect)
 		-- Apply each frozen action bonus once, then the shared weaken modifier once.
-		local skill = source.resolvingSkill
+		local skill = _CombatActionMetadataPolicyLogic:GetActionSkill(source,effect)
 		if effect.evolutionDerived ~= true and skill ~= nil then
 			for _, state in ipairs(self:States(source)) do
 				local action = skill.evolutionActions ~= nil and skill.evolutionActions[state.rule.stageSkillId] or skill
@@ -34,12 +58,12 @@ script UniqueSkillEffectPolicyLogic extends Logic
 						effect.ignorePhysicalReductionBp = (effect.ignorePhysicalReductionBp or 0) + p.pierceBp
 					end
 					if self:BehaviorKey(state.rule) == "resonance" and (action.evolutionBoostBp or 0) > 0 then
-						effect.coefficientBp = math.floor((effect.coefficientBp or 10000) * (10000 + action.evolutionBoostBp) / 10000)
+						self:ScaleDamagePower(effect,10000+action.evolutionBoostBp)
 					end
 				end
 			end
 		end
-		effect.coefficientBp = math.floor((effect.coefficientBp or 10000) * (10000 - (source.evolutionWeakenBp or 0)) / 10000)
+		self:ScaleDamagePower(effect,math.max(0,math.min(10000,10000-(source.evolutionWeakenBp or 0))))
 	end
 
 	@ExecSpace("ServerOnly")

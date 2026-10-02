@@ -66,8 +66,9 @@ class GameplayArchitectureTests(unittest.TestCase):
             "GetRowCount": lambda _: len(rows),
             "GetCell": lambda _, index, key: rows[index - 1][key],
         })
+        previous = h.lua.globals()._DataService.GetTable
         h.lua.globals()._DataService = h.lua.table_from({
-            "GetTable": lambda _, name: data_table if name == "UniqueSkillEvolutionData" else None,
+            "GetTable": lambda owner, name: data_table if name == "UniqueSkillEvolutionData" else previous(owner, name),
         })
         h.lua.execute("""
             local grid = _PlacementCombatGridLogic

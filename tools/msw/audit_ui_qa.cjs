@@ -187,11 +187,18 @@ function isDismissBackdrop(builder, entity) {
   // Dimmers intentionally retain translucency while their Button handles outside
   // dismissal. A name alone is insufficient: require full parent coverage and
   // a real input surface without a rendered label.
-  if (!/Dim$|^(Backdrop|Shade)$/.test(entity.name)) return false;
+  const catalog = fs.readFileSync(path.join(__dirname, '../../RootDesk/MyDesk/Shared/UIShell/Screen/UIScreenDismissCatalogLogic.mlua'), 'utf8');
+  const registered = [...catalog.matchAll(/\bdim\s*=\s*"([^"]+)"/g)].some(m=>m[1].split('|').includes(entity.path));
+  const segment = /^DismissOutside(?:Left|Right|Top|Bottom)$/.test(entity.name) && registered;
+  if (!segment && !/Dim$|^(Backdrop|Shade|Dimmer|PopupBack)$/.test(entity.name)) return false;
   const sprite = builder.getComponent(entity.path, SPRITE);
   const text = builder.getComponent(entity.path, 'MOD.Core.TextGUIRendererComponent');
   if (!sprite || sprite.Enable === false || sprite.RaycastTarget !== true
     || (text?.Enable !== false && String(text?.Text ?? '').trim() !== '' && (text?.FontColor?.a ?? 1) > 0.01)) return false;
+  if (segment) {
+    const owner = entity.path.slice(0,entity.path.lastIndexOf('/'));
+    return ['Left','Right','Top','Bottom'].every(side=>builder.hasComponent(owner+'/DismissOutside'+side,'MOD.Core.ButtonComponent'));
+  }
   const rect = siblingRect(builder, entity);
   const parent = builder.getComponent(entity.path.slice(0, entity.path.lastIndexOf('/')), TRANSFORM);
   return rect && parent && ['x', 'y'].every(axis => parent.RectSize[axis] >= 88
@@ -228,12 +235,14 @@ for (const file of selectedFiles) {
   let safeAreaCount = 0;
   let longTextReady = 0;
   for (const entity of entities) {
-    if (entity.kind === "BTN") {
+    // The builder's kind also reflects its original model. Decorative art may keep
+    // a UIButton origin after its ButtonComponent is removed; only actual buttons count.
+    if (builder.hasComponent(entity.path, 'MOD.Core.ButtonComponent')) {
       buttons += 1;
       const hitArea = touchAreaSize(builder, entity);
       const touchSize = effectiveRectSize(builder, entity).map((size, axis) =>
         hitArea && Number.isFinite(hitArea[axis]) ? Math.max(size, hitArea[axis]) : size);
-      if (touchSize.some(size => !Number.isFinite(size) || size < 88 - 0.0001)) {
+      if (!isDismissBackdrop(builder, entity) && touchSize.some(size => !Number.isFinite(size) || size < 88 - 0.0001)) {
         failures.push(`${file}:TOUCH_TARGET:${entity.path}:${touchSize.join("x")}`);
       }
       const sprite = builder.getComponent(entity.path, "MOD.Core.SpriteGUIRendererComponent");

@@ -1,0 +1,376 @@
+@Logic
+script RivalSquadGenerationLogic extends Logic
+	property table EquipmentOptions = nil
+
+	@ExecSpace("ServerOnly")
+	method table StatNames()
+		-- Keeps matching base stats distinct from equipment and passive combat stats.
+		return { "str", "agi", "int", "vit", "sense", "luck" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AllocateStats(table weights, integer total)
+		-- Distributes an integer point budget proportionally, preserving an exact sum.
+		local names = self:StatNames()
+		local result = {}
+		local weightSum = 0
+		for _, key in ipairs(names) do weightSum += math.max(1, weights[key] or 1) end
+		local remaining = math.max(#names, total) - #names
+		local assigned = 0
+		for index, key in ipairs(names) do
+			local points = index == #names and remaining - assigned
+				or math.floor(remaining * math.max(1, weights[key] or 1) / weightSum)
+			result[key] = 1 + points
+			assigned += points
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetEquipmentOptions()
+		-- Caches real catalog items by slot, level and weapon profile, without owned inventory access.
+		if self.EquipmentOptions ~= nil then return self.EquipmentOptions end
+		if not _EquipmentCatalogLogic:EnsureLoaded() then return nil end
+		local result = { WEAPON = {}, ARMOR = {}, ACCESSORY = {} }
+		local seen = {}
+		for _, id in ipairs(_EquipmentCatalogLogic.TemplateOrder) do
+			local definition = _EquipmentCatalogLogic:Get(id)
+			local key = definition.slot .. ":" .. tostring(definition.level)
+			if definition.slot == "WEAPON" then
+				key = key .. ":" .. tostring(definition.damage_type) .. ":" .. tostring(definition.range_bonus_cells or 0)
+			end
+			if not seen[key] then
+				seen[key] = true
+				local item = _EquipmentCatalogLogic:BuildInventoryItem("ai:" .. id, id, true)
+				if item ~= nil then table.insert(result[item.slot], item) end
+			end
+		end
+		self.EquipmentOptions = result
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SelectEquipment(table source, integer budget, integer desired, integer skillScore)
+		-- Solves the catalog-item remainder so base-stat points plus equipment exactly equal the target.
+		local options = self:GetEquipmentOptions()
+		if options == nil then return nil end
+		local statScore = _SkillGrowthRuleCatalogLogic:GetPowerScore("STAT_POINT", "ANY")
+		local maximum = budget - skillScore - #self:StatNames() * statScore
+		local weapons = { { powerScore = 0, templateId = "", bonuses = {}, slot = "WEAPON" } }
+		local armor = { { powerScore = 0, templateId = "", bonuses = {}, slot = "ARMOR" } }
+		local accessories = { { powerScore = 0, templateId = "", bonuses = {}, slot = "ACCESSORY" } }
+		for _, item in ipairs(options.WEAPON) do table.insert(weapons, item) end
+		for _, item in ipairs(options.ARMOR) do table.insert(armor, item) end
+		for _, item in ipairs(options.ACCESSORY) do table.insert(accessories, item) end
+		local weights = {
+			EQUIPMENT_SCORE_ERROR_WEIGHT = _SnapshotMatchCatalogLogic:GetRuleInteger("EQUIPMENT_SCORE_ERROR_WEIGHT"),
+			EQUIPMENT_MISSING_WEAPON_COST = _SnapshotMatchCatalogLogic:GetRuleInteger("EQUIPMENT_MISSING_WEAPON_COST"),
+			EQUIPMENT_MISSING_ARMOR_COST = _SnapshotMatchCatalogLogic:GetRuleInteger("EQUIPMENT_MISSING_ARMOR_COST"),
+			EQUIPMENT_MISSING_ACCESSORY_COST = _SnapshotMatchCatalogLogic:GetRuleInteger("EQUIPMENT_MISSING_ACCESSORY_COST"),
+			EQUIPMENT_MAGIC_MISMATCH_COST = _SnapshotMatchCatalogLogic:GetRuleInteger("EQUIPMENT_MAGIC_MISMATCH_COST"),
+			EQUIPMENT_RANGE_MISMATCH_COST = _SnapshotMatchCatalogLogic:GetRuleInteger("EQUIPMENT_RANGE_MISMATCH_COST")
+		}
+		local best = nil
+		local bestCost = math.huge
+		local magical = (source.stats ~= nil and (source.stats.int or 0) > (source.stats.str or 0))
+		local ranged = source.rangeTag == "RANGED"
+		for _, weapon in ipairs(weapons) do
+			for _, body in ipairs(armor) do
+				for _, accessory in ipairs(accessories) do
+					local score = weapon.powerScore + body.powerScore + accessory.powerScore
+					if score <= maximum and (budget - skillScore - score) % statScore == 0 then
+						local cost = math.abs(score - math.max(0, desired)) * weights.EQUIPMENT_SCORE_ERROR_WEIGHT
+						if weapon.templateId == "" then cost += weights.EQUIPMENT_MISSING_WEAPON_COST end
+						if body.templateId == "" then cost += weights.EQUIPMENT_MISSING_ARMOR_COST end
+						if accessory.templateId == "" then cost += weights.EQUIPMENT_MISSING_ACCESSORY_COST end
+						if weapon.templateId ~= "" then
+							if magical ~= (weapon.bonuses.attackType == "MAGIC") then cost += weights.EQUIPMENT_MAGIC_MISMATCH_COST end
+							if ranged ~= (weapon.bonuses.weaponType == "RANGED") then cost += weights.EQUIPMENT_RANGE_MISMATCH_COST end
+						end
+						if cost < bestCost then
+							bestCost = cost
+							best = { score = score, items = { weapon, body, accessory } }
+						end
+					end
+				end
+			end
+		end
+		return best
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProjectEquipment(table items)
+		-- Projects actual item effects, score, entries and weapon facts into a detached combat snapshot.
+		local result = { powerScore = 0, masterOptions = {}, equipmentEntries = {}, scoutEntries = {},
+			elementResistBp = { FIRE = 0, ICE = 0, WIND = 0, EARTH = 0 },
+			elementAttackFlat = { FIRE = 0, ICE = 0, WIND = 0, EARTH = 0 } }
+		local weaponFields = { "rangeMilli", "preferredRangeMilli", "attackIntervalMs", "weaponType",
+			"weaponReachType", "rangeBonusCells", "attackType", "attackElement", "elementShareBp",
+			"colliderHeightMilli", "spriteSwingWidthPx", "speedPerTick", "roleLabel", "combatSkillId" }
+		for _, item in ipairs(items) do
+			if item.templateId ~= "" then
+				result.powerScore += item.powerScore
+				local entry = { templateId = item.templateId, slot = item.slot, level = item.equipmentLevel }
+				table.insert(result.equipmentEntries, entry)
+				table.insert(result.scoutEntries, entry)
+				for key, value in pairs(item.bonuses or {}) do
+					if type(value) == "number" then result[key] = (result[key] or 0) + value end
+				end
+				for key, value in pairs(item.bonuses.elementResistBp or {}) do result.elementResistBp[key] += value end
+				for _, option in ipairs(item.bonuses.masterOptions or {}) do table.insert(result.masterOptions, option) end
+				if item.slot == "WEAPON" then
+					for _, key in ipairs(weaponFields) do result[key] = item.bonuses[key] end
+					result.weaponTemplateId = item.templateId
+				end
+			end
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildSkills(table character, integer budget, integer equipmentScore, integer uniqueScore, integer seed)
+		-- Equips real skills only in unlocked, permitted slots; every proposed loadout passes the normal gate.
+		local statScore = _SkillGrowthRuleCatalogLogic:GetPowerScore("STAT_POINT", "ANY")
+		local count = _CharacterDomainLogic:GetUnlockedSkillSlotCount(character.promotion)
+		local pool = _SkillDefinitionCatalogLogic:GetSlotSkillIds()
+		local score = 0
+		local weights = character.stats
+		local chosen = {}
+		for slotIndex = 1, count do
+			local key = "slot" .. tostring(slotIndex)
+			local candidates = {}
+			for _, id in ipairs(pool) do
+				local skill = _SkillDefinitionCatalogLogic:GetSkill(id)
+				local points = skill ~= nil and _SkillGrowthRuleCatalogLogic:GetPowerScore("SLOT_GRADE", skill.grade) or 0
+				if skill ~= nil and not chosen[id] and points > 0
+					and budget - equipmentScore - uniqueScore - score - points >= #self:StatNames() * statScore then
+					local trial = _MasterDataValueLogic:CopyValue(character)
+					trial.stats = self:AllocateStats(weights,
+						math.floor((budget - equipmentScore - uniqueScore - score - points) / statScore))
+					local allowed = _SkillLoadoutPolicyLogic:CanPlaceSkill(trial, id, key, nil)
+					if allowed.ok then
+						local stillValid = true
+						for _, currentId in pairs(trial.skillSlots) do
+							if currentId ~= "" and not _SkillLoadoutPolicyLogic:MeetsRequirements(trial, currentId, nil).ok then stillValid = false end
+						end
+						if stillValid then table.insert(candidates, { id = id, points = points, stats = trial.stats }) end
+					end
+				end
+			end
+			-- Prefer affordable grades, varying identities deterministically inside that grade.
+			table.sort(candidates, function(a, b) if a.points ~= b.points then return a.points < b.points end return a.id < b.id end)
+			if #candidates > 0 then
+				local selected = candidates[(math.abs(seed + slotIndex) % #candidates) + 1]
+				character.skillSlots[key] = selected.id
+				character.stats = selected.stats
+				chosen[selected.id] = true
+				score += selected.points
+			end
+		end
+		return _CharacterDataSupportLogic:BuildCombatSkillSlotContext(character)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildMember(table source, integer budget, integer seed, integer slotIndex, string identity)
+		-- Matches level/promotion by slot while rebuilding a fresh catalog-backed AI identity and exact power.
+		local level = math.max(1, math.floor(source.level or 1))
+		local promotion = math.max(0, math.floor(source.promotion or 0))
+		local stage = math.max(1, math.min(_UniqueSkillEvolutionCatalogLogic:GetMaximumStage(), promotion + 1))
+		local uniqueId = _UniqueSkillEvolutionCatalogLogic:RollGeneralUniqueSkill(stage, math.abs(seed))
+		if uniqueId == "" then return nil end
+		local uniqueScore = _SkillGrowthRuleCatalogLogic:GetPowerScore("UNIQUE_LEVEL", tostring(stage))
+		local weights = source.baseStats or source.stats or {}
+		local naturalSum = source.matchingPowerBreakdown ~= nil and source.matchingPowerBreakdown.statSum or 0
+		if naturalSum <= 0 then
+			for _, key in ipairs(self:StatNames()) do naturalSum = naturalSum + (weights[key] or 1) end
+		end
+		local statScore = _SkillGrowthRuleCatalogLogic:GetPowerScore("STAT_POINT", "ANY")
+		local loadout = self:SelectEquipment(source, budget, budget - naturalSum * statScore - uniqueScore, uniqueScore)
+		if loadout == nil then return nil end
+		local equipment = self:ProjectEquipment(loadout.items)
+		local character = { characterId = identity .. ":" .. tostring(slotIndex), level = level, promotion = promotion,
+			templateId = source.templateId or "", roleTag = source.roleTag or "", rangeTag = source.rangeTag or "",
+			personalityTag = "", equipmentVersion = 1, injury = { severity = "NONE" },
+			uniqueSkillId = uniqueId, uniqueSkillLevel = stage, equippedUniqueSkillId = uniqueId,
+			uniqueSkillsByStage = { ["stage" .. tostring(stage)] = uniqueId },
+			skillSlots = { slot1 = "", slot2 = "", slot3 = "", slot4 = "", slot5 = "" },
+			stats = self:AllocateStats(weights, math.floor((budget - loadout.score - uniqueScore) / statScore)),
+			equipmentBonuses = equipment,
+			displayName = _CharacterGenerationCatalogLogic:GetNameBySeed(math.abs(seed)) }
+		local skills = self:BuildSkills(character, budget, loadout.score, uniqueScore, seed)
+		local bp = _CharacterLifecycleCatalogLogic:GetProbabilityScale()
+		local baseStats = _MasterDataValueLogic:CopyValue(character.stats)
+		local practical = {}
+		local statSum = 0
+		for _, key in ipairs(self:StatNames()) do
+			statSum += baseStats[key]
+			practical[key] = baseStats[key] + (equipment[key] or 0)
+		end
+		local power = statSum * statScore + skills.slotSkillScore + uniqueScore + equipment.powerScore
+		if power ~= budget then return nil end
+		local snapshot = _CharacterDataSupportLogic:BuildCombatantSnapshotCore(character, practical, skills, bp)
+		snapshot.baseStats = baseStats
+		snapshot.equipmentBonuses = equipment
+		snapshot.explorationModifiers = self:EquipmentExplorationModifiers(equipment.masterOptions)
+		snapshot.generatedEquipment = {}
+		for _, item in ipairs(loadout.items) do
+			if item.templateId ~= "" then table.insert(snapshot.generatedEquipment,
+				{ templateId = item.templateId, slot = item.slot, level = item.equipmentLevel, powerScore = item.powerScore }) end
+		end
+		snapshot.power = power
+		snapshot.uninjuredPower = power
+		snapshot.matchingPowerBreakdown = { schemaVersion = 1, statSum = statSum, statScore = statSum * statScore,
+			slotSkillScore = skills.slotSkillScore, uniqueSkillScore = uniqueScore, equipmentScore = equipment.powerScore, injuryBp = bp }
+		snapshot.appearanceCode = _AppearanceCodeLogic:Encode(_CharacterGenerationCatalogLogic:BuildAppearance(math.abs(seed), nil, nil, nil))
+		snapshot.slotId = "S" .. tostring(slotIndex)
+		snapshot.generatedRival = true
+		snapshot.currentHpBp = bp
+		return _CharacterDataSupportLogic:FinalizeCombatantCombatStats(character, snapshot, equipment,
+			skills.generalSkillIds, power, bp, bp)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildSquad(table reference, integer targetPower, integer seed, string identity)
+		-- Constructs an isolated three-member squad; displayed power is the sum of its real loadout scores.
+		local members = {}
+		local count = _LeagueCatalogLogic:GetRuleInteger("ROSTER_SIZE")
+		local total = 0
+		for index = 1, count do
+			local source = reference[index] or { level = 1, promotion = 0, stats = { str = 6, agi = 6, int = 6, vit = 6, sense = 6, luck = 6 } }
+			local budget = index == count and targetPower - total or math.floor(targetPower / count)
+			local generatedCombatant = self:BuildMember(source, budget, seed + index * 104729, index, identity)
+			if generatedCombatant == nil then return { ok = false, code = "RIVAL_LOADOUT_BUDGET_UNREACHABLE", combatants = {} } end
+			table.insert(members, generatedCombatant)
+			total += generatedCombatant.power
+		end
+		log("DE-RIVAL GENERATED id=" .. identity .. " target=" .. tostring(targetPower) .. " actual=" .. tostring(total))
+		return { ok = total == targetPower, code = "OK", schemaVersion = 2, sourceKind = "GENERATED",
+			snapshotId = identity, publicOwnerId = "", privateUserId = "", power = total, combatants = members,
+			generationVersion = "DUNGEON_LOADOUT_V3" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsForeignSnapshot(table snapshot, string ownerId)
+		-- Ownership is account-scoped: shared starter character ids must never exclude a different account.
+		local id = snapshot ~= nil and tostring(snapshot.publicOwnerId or "") or ""
+		return ownerId ~= "" and id ~= "" and id ~= ownerId and (snapshot.privateUserId or "") == ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsValidCombatRoster(table combatants)
+		-- Rejects incomplete or corrupt public combat data before it can replace a generated team.
+		if type(combatants) ~= "table" or #combatants ~= _LeagueCatalogLogic:GetRuleInteger("ROSTER_SIZE") then return false end
+		for _, snapshot in ipairs(combatants) do
+			if type(snapshot) ~= "table" or type(snapshot.stats) ~= "table"
+				or not _CoreSchemaLogic:IsFiniteInteger(snapshot.power, 1, 1000000000)
+				or not _CoreSchemaLogic:IsFiniteInteger(snapshot.level, 1, 1000)
+				or not _CoreSchemaLogic:IsFiniteInteger(snapshot.promotion or 0, 0, 100) then return false end
+			for _, key in ipairs(self:StatNames()) do
+				local value = snapshot.stats[key]
+				if type(value) ~= "number" or value ~= value or value < 1 or value > 1000000 then return false end
+			end
+			if snapshot.skillSlots ~= nil and type(snapshot.skillSlots) ~= "table" then return false end
+			if snapshot.equipmentBonuses ~= nil and type(snapshot.equipmentBonuses) ~= "table" then return false end
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CompactMember(table snapshot)
+		-- Stores growth, loadout identities and frozen equipment/power facts without repeating full combat stats.
+		local equipmentIds = {}
+		for _, item in ipairs(snapshot.generatedEquipment or {}) do table.insert(equipmentIds, item.templateId) end
+		return { compactAi = true, memberIndex = tonumber(string.sub(snapshot.slotId or "S1", 2)) or 1,
+			characterId = snapshot.characterId, displayName = snapshot.displayName, templateId = snapshot.templateId,
+			level = snapshot.level, promotion = snapshot.promotion, power = snapshot.power,
+			roleTag = snapshot.roleTag, rangeTag = snapshot.rangeTag,
+			baseStats = _MasterDataValueLogic:CopyValue(snapshot.baseStats),
+			skillSlots = _MasterDataValueLogic:CopyValue(snapshot.skillSlots),
+			uniqueSkillId = snapshot.uniqueSkillId, uniqueSkillLevel = snapshot.uniqueSkillLevel,
+			appearanceCode = snapshot.appearanceCode, equipmentIds = equipmentIds,
+			frozenEquipmentBonuses = _MasterDataValueLogic:CopyValue(snapshot.equipmentBonuses),
+			frozenPowerBreakdown = _MasterDataValueLogic:CopyValue(snapshot.matchingPowerBreakdown) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ExpandMember(table source)
+		-- Restores the same frozen AI loadout through real item effects and the player combat-stat pipeline.
+		if source.compactAi ~= true then return _MasterDataValueLogic:CopyValue(source) end
+		local equipment = _MasterDataValueLogic:CopyValue(source.frozenEquipmentBonuses)
+		if equipment == nil then
+			local items = {}
+			for index, id in ipairs(source.equipmentIds or {}) do
+				local item = _EquipmentCatalogLogic:BuildInventoryItem("ai:restore:" .. tostring(index), id, true)
+				if item == nil then return nil end
+				table.insert(items, item)
+			end
+			equipment = self:ProjectEquipment(items)
+		end
+		local character = _MasterDataValueLogic:CopyValue(source)
+		character.stats = _MasterDataValueLogic:CopyValue(source.baseStats)
+		character.injury = { severity = "NONE" }
+		character.equipmentVersion = 1
+		character.personalityTag = ""
+		character.uniqueSkillsByStage = { ["stage" .. tostring(source.uniqueSkillLevel)] = source.uniqueSkillId }
+		character.equippedUniqueSkillId = source.uniqueSkillId
+		local skills = _CharacterDataSupportLogic:BuildCombatSkillSlotContext(character)
+		local practical = {}
+		local statSum = 0
+		for _, key in ipairs(self:StatNames()) do
+			statSum += source.baseStats[key]
+			practical[key] = source.baseStats[key] + (equipment[key] or 0)
+		end
+		local statScore = statSum * _SkillGrowthRuleCatalogLogic:GetPowerScore("STAT_POINT", "ANY")
+		local uniqueScore = _SkillGrowthRuleCatalogLogic:GetPowerScore("UNIQUE_LEVEL", tostring(source.uniqueSkillLevel))
+		local slotScore = skills.slotSkillScore
+		if source.frozenPowerBreakdown ~= nil then
+			statScore = source.frozenPowerBreakdown.statScore
+			uniqueScore = source.frozenPowerBreakdown.uniqueSkillScore
+			slotScore = source.frozenPowerBreakdown.slotSkillScore
+		end
+		local power = statScore + slotScore + uniqueScore + equipment.powerScore
+		if power ~= source.power then return nil end
+		local bp = _CharacterLifecycleCatalogLogic:GetProbabilityScale()
+		local snapshot = _CharacterDataSupportLogic:BuildCombatantSnapshotCore(character, practical, skills, bp)
+		snapshot.baseStats = _MasterDataValueLogic:CopyValue(source.baseStats)
+		snapshot.equipmentBonuses = equipment
+		snapshot.explorationModifiers = self:EquipmentExplorationModifiers(equipment.masterOptions)
+		snapshot.power = power
+		snapshot.uninjuredPower = power
+		snapshot.currentHpBp = bp
+		snapshot.generatedRival = true
+		snapshot.appearanceCode = source.appearanceCode
+		snapshot.matchingPowerBreakdown = { schemaVersion = 1, statSum = statSum, statScore = statScore,
+			slotSkillScore = slotScore, uniqueSkillScore = uniqueScore, equipmentScore = equipment.powerScore, injuryBp = bp }
+		return _CharacterDataSupportLogic:FinalizeCombatantCombatStats(character, snapshot, equipment,
+			skills.generalSkillIds, power, bp, bp)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CompactRoster(table snapshots)
+		-- Makes a small immutable season roster with one compact record per generated member.
+		local result = {}
+		for _, snapshot in ipairs(snapshots) do table.insert(result, self:CompactMember(snapshot)) end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EquipmentExplorationModifiers(table options)
+		-- Uses the same option aggregation as owned equipment, including highest-only utility effects.
+		local result = {}
+		for _, option in ipairs(options or {}) do
+			local key = option.op or ""
+			if key ~= "" then
+				result[key] = result[key] or { total = 0, enabled = false, effects = {} }
+				local bucket = result[key]
+				local value = option.value_pp ~= nil and option.value_pp or option.value
+				if type(value) == "number" then
+					bucket.total = option.stacking == "HIGHEST_ONLY" and math.max(bucket.total, value) or bucket.total + value
+				elseif value == true then bucket.enabled = true end
+				table.insert(bucket.effects, option)
+			end
+		end
+		return result
+	end
+
+end

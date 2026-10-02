@@ -1,0 +1,28 @@
+@Logic
+script CombatSkillEffectStateLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method boolean Lock(table target, string key, integer tick, number seconds)
+		-- Same-skill reapplication limits are per recipient, independent of the caster.
+		target.v2Locks=target.v2Locks or {}
+		if tick<(target.v2Locks[key] or 0) then return false end
+		target.v2Locks[key]=tick+_CombatSkillPrimitiveLogic:Ticks(seconds)
+		return true
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method void Erode(table target, number seconds, boolean defenseOnly, integer tick)
+		-- Compatibility entry point; the shared manager owns the behavior.
+		_CombatStatusLogic:ErodeOne(target,tick,_CombatSkillPrimitiveLogic:Ticks(seconds),defenseOnly)
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method void EndStatus(table unit, table entry, table cues, integer tick, string reason)
+		-- Compatibility entry point; the shared manager owns the behavior.
+		_CombatStatusLogic:EndPresentation(unit,entry,cues,tick,reason)
+	end
+
+
+end

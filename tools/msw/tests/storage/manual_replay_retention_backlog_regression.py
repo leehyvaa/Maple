@@ -295,7 +295,7 @@ function assertRetainedReplays()
  assert(#_RunHistoryPresenterLogic.Entries==retentionLimit)
  for _,row in ipairs(_RunHistoryPresenterLogic.Entries) do
   assert(row.replayAvailable and row.replayStorageKey=='manual-replay:'..row.runId)
-  local loaded=_ExplorationSettlementApplicationLogic:LoadManualReplay(owner,row.runId)
+  local loaded=_ExplorationSettlementServiceLogic:LoadManualReplay(owner,row.runId)
   assert(loaded.ok and loaded.replay.runId==row.runId)
  end
 end

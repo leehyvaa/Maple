@@ -30,6 +30,7 @@ script ManualProgressionCargoSupportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table BuildOrderedBagRows(table party)
 		-- One canonical type order drives the bag, drag commands and emergency settlement.
+		if party ~= nil then self:EnsureRecoveredItems(party) end
 		local rows = {}; local byKey = {}
 		local recovered = party ~= nil and (party.recoveredResources or {}) or {}
 		for _, resourceId in ipairs(self:GetOrderedResourceIds()) do
@@ -190,12 +191,53 @@ script ManualProgressionCargoSupportLogic extends Logic
 		if party.recoveredItems.rows ~= nil and type(party.recoveredItems.rows) ~= "table" then party.recoveredItems.rows = nil end
 		if type(party.recoveredItems.appliedDropKeys) ~= "table" then party.recoveredItems.appliedDropKeys = { schemaVersion = 1 } end
 		party.recoveredItems.appliedDropKeys.schemaVersion = 1
+		local bag = party.recoveredItems
+		local merged = {}; local chaos = nil; local changed = false
+		for _, row in ipairs(bag.rows or {}) do
+			local targetId = _InventoryOperationCatalogLogic:CanonicalEngravingScrollId(row.templateId or "")
+			if _InventoryOperationCatalogLogic:IsRetiredUnusedMaterial(targetId) then
+				bag.retiredUnusedMaterialRows = bag.retiredUnusedMaterialRows or {}
+				table.insert(bag.retiredUnusedMaterialRows, _AsyncSnapshotLogic:CopyValue(row))
+				changed = true
+			elseif row.kind == "CONSUMABLE" and targetId == "engraving_scroll_chaos" then
+				if row.templateId ~= targetId then
+					bag.legacyEngravingRows = bag.legacyEngravingRows or {}
+					table.insert(bag.legacyEngravingRows, _AsyncSnapshotLogic:CopyValue(row))
+					changed = true
+				end
+				if chaos == nil then
+					chaos = _AsyncSnapshotLogic:CopyValue(row)
+					chaos.templateId = targetId; chaos.itemKey = "CONSUMABLE:" .. targetId; chaos.displayName = ""
+					table.insert(merged, chaos)
+				else
+					chaos.quantity = chaos.quantity + row.quantity
+					changed = true
+				end
+			else table.insert(merged, row) end
+		end
+		if changed then
+			bag.rows = merged
+			local order = {}; local seen = {}
+			for _, key in ipairs(party.cargoOrder or {}) do
+				local nextKey = key
+				if key == "I:MATERIAL:MAT_HIDDEN_SEAL_FRAGMENT" or key == "I:MATERIAL:MAT_SLIME_GEL" then continue end
+				if string.sub(key, 1, 13) == "I:CONSUMABLE:" then
+					nextKey = "I:CONSUMABLE:" .. _InventoryOperationCatalogLogic:CanonicalEngravingScrollId(string.sub(key, 14))
+				end
+				if not seen[nextKey] then table.insert(order, nextKey); seen[nextKey] = true end
+			end
+			if party.cargoOrder ~= nil then party.cargoOrder = order end
+		end
 		return { ok = true, code = "OK", recoveredItems = party.recoveredItems }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table AddRecoveredItem(table party, table item, string dropKey)
 		-- Adds one validated progression item idempotently and allocates rows only when a real item exists.
+		if type(item) == "table" and item.kind == "CONSUMABLE" then
+			item = _AsyncSnapshotLogic:CopyValue(item)
+			item.templateId = _InventoryOperationCatalogLogic:CanonicalEngravingScrollId(item.templateId or "")
+		end
 		local ensured = self:EnsureRecoveredItems(party)
 		if not ensured.ok then return ensured end
 		local quantity = type(item) == "table" and tonumber(item.quantity) or nil
@@ -204,6 +246,10 @@ script ManualProgressionCargoSupportLogic extends Logic
 			return { ok = false, code = "RECOVERED_ITEM_INVALID" }
 		end
 		local bag = ensured.recoveredItems
+		if _InventoryOperationCatalogLogic:IsRetiredUnusedMaterial(item.templateId or "") then
+			if dropKey ~= "" then bag.appliedDropKeys[dropKey] = true end
+			return { ok = true, code = "OK", duplicate = true, itemKey = itemKey, quantity = 0 }
+		end
 		if dropKey ~= "" and bag.appliedDropKeys[dropKey] == true then
 			return { ok = true, code = "OK", duplicate = true, itemKey = itemKey }
 		end
@@ -370,28 +416,97 @@ script ManualProgressionCargoSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table MaterializePendingRewards(table run, table party, string sourceKey)
-		if run == nil or run.manual == nil or run.manual.carriedItemRuleVersion ~= "manual-carried-items-v1" then return { ok = true, code = "OK", added = 0 } end
+	method string ResolveEventEquipmentGrade(table run, string dungeonGrade)
+		-- Mutation event equipment follows the chosen monster tier, like event skill stones.
+		if run == nil then return dungeonGrade end
+		local exploration = run.manual or (run.autoSimulation ~= nil and run.autoSimulation.run) or nil
+		local rawGrade = run.dungeonGrade or (exploration ~= nil and exploration.dungeonGrade) or ""
+		local dungeonId = run.dungeonId or (exploration ~= nil and exploration.dungeonId) or ""
+		if rawGrade ~= "MUTATION" and string.sub(dungeonId, 1, 8) ~= "DUN_MUT_" then
+			return dungeonGrade
+		end
+		local environment = run.manual ~= nil and run.manual.environment or run.environment
+		if environment == nil and exploration ~= nil then environment = exploration.environment end
+		local difficulty = environment ~= nil and environment.mutationDifficulty or nil
+		if difficulty ~= nil and difficulty.monsterTier ~= nil then
+			return _SettlementRewardPolicyLogic:NormalizeProgressionGrade(difficulty.monsterTier)
+		end
+		return dungeonGrade
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AppendPendingEventEquipment(table items, table run, table party, string grade, integer retainedBp, string sourceKey)
+		-- Each vault is an independent best-of batch; other equipment rewards remain independent.
+		grade = self:ResolveEventEquipmentGrade(run, grade)
+		local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")
+		local ordinaryRolls = party.keepHighestEquipmentRoll == true and 0 or (party.pendingEquipmentRewardRolls or 0)
+		local batches = _AsyncSnapshotLogic:CopyValue(party.pendingBestEquipmentRolls or {})
+		if party.keepHighestEquipmentRoll == true then table.insert(batches, party.pendingEquipmentRewardRolls or 0) end
+		for index = 1, math.max(0, ordinaryRolls) do
+			local appended = _SettlementRewardPolicyLogic:AppendEquipmentDropFor({ items = items, run = run, grade = grade,
+				retainedBp = retainedBp, salt = sourceKey .. ":equipment:" .. tostring(index),
+				themeId = self:ResolveRunThemeId(run), sourceRole = "NORMAL" })
+			if retainedBp >= basisPoints and appended ~= true then return { ok = false, code = "PENDING_EQUIPMENT_REWARD_GENERATION_FAILED" } end
+		end
+		for batchIndex, rolls in ipairs(batches) do
+			local candidates = {}
+			local salt = sourceKey .. ":best-equipment:" .. tostring(batchIndex)
+			for index = 1, rolls do
+				local appended = _SettlementRewardPolicyLogic:AppendEquipmentDropFor({ items = candidates, run = run, grade = grade,
+					retainedBp = basisPoints, salt = salt .. ":" .. tostring(index),
+					themeId = self:ResolveRunThemeId(run), sourceRole = "NORMAL" })
+				if retainedBp >= basisPoints and appended ~= true then return { ok = false, code = "PENDING_EQUIPMENT_REWARD_GENERATION_FAILED" } end
+			end
+			local best = nil
+			for _, candidate in ipairs(candidates) do
+				if best == nil or (candidate.itemLevel or 0) > (best.itemLevel or 0) then best = candidate end
+			end
+			if best ~= nil and _SettlementRewardPolicyLogic:RetainDiscreteDrop(run, retainedBp, salt .. ":keep") then
+				table.insert(items, best)
+			end
+		end
+			return { ok = true, code = "OK" }
+	end
+	@ExecSpace("ServerOnly")
+	method table BuildPendingRewardItems(table run, table party, string sourceKey)
+		-- At full in-run retention every promised roll must produce an item before any cargo is stored.
 		local grade = _SettlementRewardPolicyLogic:NormalizeProgressionGrade(run.dungeonGrade or run.manual.dungeonGrade or "LOW")
 		local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS"); local items = {}
 		for index = 1, math.max(0, party.pendingSkillStoneRewards or 0) do
-			_SettlementRewardPolicyLogic:AppendSkillStoneDrop({ items = items, run = run, grade = grade,
+			local appended = _SettlementRewardPolicyLogic:AppendSkillStoneDrop({ items = items, run = run, grade = grade,
 				retainedBp = basisPoints, salt = sourceKey .. ":skill:" .. tostring(index), isBossDrop = false })
+			if appended ~= true then return { ok = false, code = "PENDING_SKILL_STONE_REWARD_GENERATION_FAILED" } end
 		end
 		for index = 1, math.max(0, party.pendingEventSkillStoneRewards or 0) do
-			_SettlementRewardPolicyLogic:AppendSkillStoneDrop({ items = items, run = run, grade = grade,
+			local appended = _SettlementRewardPolicyLogic:AppendSkillStoneDrop({ items = items, run = run, grade = grade,
 				retainedBp = basisPoints, salt = sourceKey .. ":event-skill:" .. tostring(index), isBossDrop = false,
 				gradeSource = "DUNGEON_NORMAL_MONSTER" })
+			if appended ~= true then return { ok = false, code = "PENDING_SKILL_STONE_REWARD_GENERATION_FAILED" } end
 		end
-		for index = 1, math.max(0, party.pendingEquipmentRewardRolls or 0) do
-			_SettlementRewardPolicyLogic:AppendEquipmentDropFor({ items = items, run = run, grade = grade,
-				retainedBp = basisPoints, salt = sourceKey .. ":equipment:" .. tostring(index),
-				themeId = self:ResolveRunThemeId(run), sourceRole = "NORMAL" })
+		local equipment = self:AppendPendingEventEquipment(items, run, party, grade, basisPoints, sourceKey)
+		if not equipment.ok then return equipment end
+		return { ok = true, code = "OK", items = items }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MaterializePendingRewards(table run, table party, string sourceKey)
+		-- Publish cargo and clear promises only after all generation and detached storage succeed.
+		if run == nil or run.manual == nil or run.manual.carriedItemRuleVersion ~= "manual-carried-items-v1" then return { ok = true, code = "OK", added = 0 } end
+		local generatedOk, generated = pcall(function() return self:BuildPendingRewardItems(run, party, sourceKey) end)
+		if not generatedOk then
+			log_error("DE-REWARD PENDING_GENERATION_FAILED source=" .. tostring(sourceKey))
+			return { ok = false, code = "PENDING_REWARD_GENERATION_FAILED" }
 		end
-		local stored = self:StoreCarriedProgressionItems(party, items, sourceKey)
+		if not generated.ok then return generated end
+		local stagedParty = _AsyncSnapshotLogic:CopyValue(party)
+		local storedOk, stored = pcall(function() return self:StoreCarriedProgressionItems(stagedParty, generated.items, sourceKey) end)
+		if not storedOk then return { ok = false, code = "PENDING_REWARD_STORAGE_FAILED" } end
 		if not stored.ok then return stored end
+		party.recoveredItems = stagedParty.recoveredItems
+		party.cargoOrder = stagedParty.cargoOrder
 		party.pendingSkillStoneRewards = 0; party.pendingEventSkillStoneRewards = 0
 		party.pendingEquipmentRewardRolls = 0; party.keepHighestEquipmentRoll = false
+		party.pendingBestEquipmentRolls = nil
 		return stored
 	end
 
@@ -536,6 +651,8 @@ script ManualProgressionCargoSupportLogic extends Logic
 					if context == "HIDDEN" then
 						chanceBp = math.floor(chanceBp * hiddenDropChanceBp / basisPoints)
 					end
+					chanceBp = math.min(basisPoints, math.floor(chanceBp
+						* (basisPoints + (source.eventDropBonusBp or 0)) / basisPoints))
 					chanceBp = self:ApplyMutationDropRateBonusBp(run, chanceBp, basisPoints)
 					if _SettlementRewardPolicyLogic:StableRewardRoll(run, salt, basisPoints) < chanceBp
 					and _SettlementRewardPolicyLogic:RetainDiscreteDrop(run, retainedBp, salt .. ":retain") then
@@ -591,6 +708,39 @@ script ManualProgressionCargoSupportLogic extends Logic
 	method table MaterializeBossRewards(table run)
 		if run == nil or run.manual == nil or run.manual.carriedItemRuleVersion ~= "manual-carried-items-v1" then return { ok = true, code = "OK", added = 0 } end
 		local environment = run.manual.environment or {}
+		-- Shared mode authorizes rewards by the exact boss receipt, never by global summary flags.
+		if (run.manual.rules or {}).bossCombatMode == "SHARED_INCREMENTAL_V1" then
+			local grade = _SettlementRewardPolicyLogic:NormalizeProgressionGrade(run.dungeonGrade or run.manual.dungeonGrade or "LOW")
+			local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")
+			local themeId = self:ResolveRunThemeId(run)
+			local ids, added = {}, 0
+			for id, _ in pairs(environment.bossEncounters or {}) do table.insert(ids, id) end
+			table.sort(ids)
+			for _, id in ipairs(ids) do
+				local receipt = environment.bossEncounters[id].settlementReceipt
+				if receipt ~= nil and receipt.bossInstanceId == id
+					and (receipt.bossKind == "MAIN" or receipt.bossKind == "HIDDEN") then
+					local role = receipt.bossKind == "HIDDEN" and "HIDDEN_BOSS" or "BOSS"
+					for _, row in ipairs(receipt.rows or {}) do
+						local party = (run.manual.parties or {})[row.partyId]
+						if party ~= nil and row.eligible == true then
+							local items = {}
+							local salt = "boss-equipment:" .. id .. ":" .. tostring(row.partyId)
+							_SettlementRewardPolicyLogic:AppendEquipmentDropFor({ items = items, run = run, grade = grade,
+								retainedBp = basisPoints, salt = salt, themeId = themeId, sourceRole = role })
+							if #items > 0 then items[1].dropKey = salt end
+							_SettlementRewardPolicyLogic:AppendBossEssenceDrop({ items = items, run = run, grade = grade,
+								retainedBp = basisPoints, salt = "boss-essence:" .. id .. ":" .. tostring(row.partyId),
+								themeId = themeId, sourceRole = role })
+							local stored = self:StoreCarriedProgressionItems(party, items, "boss:" .. id .. ":" .. tostring(row.partyId))
+							if not stored.ok then return stored end
+							added += stored.added or 0
+						end
+					end
+				end
+			end
+			return { ok = true, code = "OK", added = added }
+		end
 		if environment.bossDefeated ~= true and environment.hiddenBossDefeated ~= true then return { ok = true, code = "OK", added = 0 } end
 		local grade = _SettlementRewardPolicyLogic:NormalizeProgressionGrade(run.dungeonGrade or run.manual.dungeonGrade or "LOW")
 		local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")

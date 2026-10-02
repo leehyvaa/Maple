@@ -8,27 +8,8 @@ script MonsterSkillCatalogLogic extends Logic
 	property table LegacyIds = nil
 
 	method boolean ValidateV2(table rule)
-		-- Refuse unknown executable operations instead of admitting data that silently does nothing.
-		local allowed={STAT=true,CONTROL=true,ALL_HITS_CONTROL=true,MANA_STOP=true,MANA_DRAIN=true,MANA_GAIN=true,
-			COOLDOWN=true,HEAL_ALLIES=true,ALLY_STAT=true,ARM_ALLIES=true,ARM=true,MARK=true,STACK=true,MOVE=true,
-			PUSH=true,PULL=true,OBSTACLE=true,SMOKE=true,AREA=true,ISOLATE=true,PULSE=true,DOT=true,BOMB=true,
-			BREAK_SHIELD=true,STEAL_DEFENSE=true,EXECUTE=true,INTERRUPT=true,ERODE_DEFENSE=true,EXTEND_DEBUFF=true,DIRECT_DAMAGE=true,SHIELD=true}
-		local passives={HIT_SHIELD=true,START_SHIELD=true,CURSE=true,MELEE_DEFENSE=true,LAST_STAND=true,STORE=true,
-			EVADE=true,DOT_HEAL=true,DARK_HEAL=true,ALLY_MANA=true,FROST_STACK=true,HIT_SLOW=true,FIRST_PHYSICAL=true}
-		if type(rule.ops) ~= "table" or type(rule.coefficientBp) ~= "number" or type(rule.hits) ~= "number"
-			or type(rule.targets) ~= "number" or (rule.passive ~= nil and not passives[rule.passive]) then return false end
-		local queue={rule}
-		local index=1
-		while index<=#queue do
-			local entry=queue[index] index=index+1
-			if entry.op ~= nil and not allowed[entry.op] then return false end
-			for _,value in pairs(entry) do
-				if type(value) == "table" then table.insert(queue,value)
-				elseif type(value) == "number" and (value~=value or math.abs(value)>1000000) then return false end
-			end
-			if #queue>256 then return false end
-		end
-		return true
+		-- Compatibility entry point for the shared generated field contract.
+		return _MonsterSkillExecutionPolicyLogic:ValidateRule(rule)
 	end
 
 	method boolean EnsureLoaded()
@@ -86,7 +67,10 @@ script MonsterSkillCatalogLogic extends Logic
 			if kind == "PASSIVE" and not passives[p.passive] and not (p.passive == "V2" and type(p.v2) == "table") then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=parametersJson reason=PASSIVE_INVALID") return false end
 			if kind == "ACTIVE" and (p.cooldownSec < 1 or p.cooldownSec > 60) then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=parametersJson reason=COOLDOWN_INVALID") return false end
 			if p.damageType ~= "PHYSICAL" and p.damageType ~= "MAGICAL" then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=parametersJson reason=DAMAGE_TYPE_INVALID") return false end
-			if p.v2 ~= nil and (type(p.v2) ~= "table" or not self:ValidateV2(p.v2)) then log_error("DE-DATA MONSTERSKILLDATA_INVALID reason=V2_INVALID") return false end
+			if p.v2~=nil then
+				local reason=type(p.v2)=="table" and _MonsterSkillExecutionPolicyLogic:RuleError(p.v2) or "v2: TABLE_REQUIRED"
+				if reason~="" then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row="..tostring(row).." skill="..id.." column=parametersJson reason=V2_INVALID detail="..reason) return false end
+			end
 			local statuses = {[""]=true,WEAKEN=true,SLOW=true,MANA_SEAL=true,STUN=true,VULNERABLE=true}
 			if not statuses[p.status] then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=parametersJson reason=STATUS_INVALID") return false end
 			for _,key in ipairs({"dotBp","dotSec","healReductionBp","hitBonusBp","executeBp","secondaryBp","ignorePhysicalReductionBp"}) do
@@ -248,7 +232,6 @@ script MonsterSkillCatalogLogic extends Logic
 		if rule == nil then return "" end
 		local kind = _PresentationCopyCatalogLogic:Text(rule.kind == "PASSIVE" and "skill.kind.passive_short"
 			or rule.skillType == "ULTIMATE" and "skill.grade.ultimate" or "skill.kind.active_short")
-		return string.format(_PresentationCopyCatalogLogic:Text("skill.monster.describe"), rule.monsterName, kind,
-			rule.description, rule.visualName, rule.synergy)
+		return _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("skill.monster.describe"), { rule.monsterName, kind, rule.description, rule.visualName, rule.synergy })
 	end
 end

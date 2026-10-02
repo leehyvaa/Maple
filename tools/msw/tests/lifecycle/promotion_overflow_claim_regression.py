@@ -34,7 +34,7 @@ selections = {
     "FacilityTrainingPolicyLogic": {"GetPotentialGain"},
     "CharacterDomainLogic": {"ResolveDefaultUniqueSkillId", "MigrateRetiredSlotSkills"},
     "SkillSelectionPolicyLogic": {"ResolveLevelUpSkillId", "ResolveInheritedSkillId", "MigratePendingLevelUpSkills"},
-    "UniqueSkillEvolutionCatalogLogic": {"EnsureLoaded", "Get", "GetIds", "GetGenerationIds", "GetUnlockedLevel", "GetEquipped", "NormalizeSelection"},
+    "UniqueSkillEvolutionCatalogLogic": {"EnsureLoaded", "Get", "GetIds", "GetGenerationIds", "GetUnlockedLevel", "GetEquipped", "NormalizeSelection", 'GetSkillIds', 'GetGenerationIdsForStage', 'RollGeneralUniqueSkill', 'GetUnlockedSkills', 'ValidateOwnership', 'GrantPromotionSkill'},
     "SkillCompatibilityCatalogLogic": {"EnsureLoaded", "ReadLegacyPool", "RejectAliasGraph",
         "IsKnownLegacyUnique", "IsKnownLegacySlot", "GetLegacyUniqueCandidates",
         "GetLegacySlotCandidates", "ResolveLegacyUnique"},
@@ -57,6 +57,8 @@ selections = {
     "FacilityScoutPolicyLogic": {"RollPersonalityTag"},
     "SettlementRewardPolicyLogic": {"ApplyExperienceToCharacter", "RequiredExpForPromotion"},
     "FixedPointMathLogic": {"BasisPointsFull"},
+    "SkillMasteryProgressPolicyLogic": {"GetRunSlotExp", "GrantRunMasteryExp", "CollectTrainableSlots",
+        "ApplySlotMastery", "AdvanceMastery"},
 }
 for name, methods in selections.items():
     extend(name, methods)
@@ -155,6 +157,11 @@ function overflowFixture(rank, amountKind, oldResolved)
     local data = characters:CreateWorkingCopy()
     local character = _CharacterDomainLogic:NormalizeCharacter(data.characters[1])
     character.promotion, character.uniqueSkillLevel = rank, rank + 1
+    -- Build a coherent previously-earned legacy history before running the real overflow producer.
+    character.uniqueSkillsByStage = nil
+    character.uniqueSkillId = "unique_v2_vitality"
+    character.equippedUniqueSkillId = ""
+    _UniqueSkillEvolutionCatalogLogic:NormalizeSelection(character)
     character.skillSlots.slot1 = slotSkillId
     character.skillSlotMetadata = {schemaVersion = 1, slot1 = {
         skillId = slotSkillId, masteryLevel = 1, masteryExp = 0}}
@@ -172,8 +179,14 @@ function overflowFixture(rank, amountKind, oldResolved)
                 level = 2, state = "RESOLVED"}}
         character.pendingLevelUps.count = 0
     end
+    -- Settlement grants run mastery beside the XP converter; the converter itself must not.
+    if sourceExp > 0 then
+        _SkillMasteryProgressPolicyLogic:GrantRunMasteryExp(character, _FixedPointMathLogic:BasisPointsFull())
+    end
+    local masteryBefore = character.skillSlotMetadata.slot1.masteryExp
     local granted = _SettlementRewardPolicyLogic:ApplyExperienceToCharacter(character, sourceExp, "settlement:run-current:experience")
     assert(granted.gainedLevels == 0 and character.exp == 0)
+    assert(character.skillSlotMetadata.slot1.masteryExp == masteryBefore, "XP converter granted mastery")
     expectedCarry = math.min(sourceExp, threshold)
     assert(character.overflowExp == expectedCarry, "real producer did not bound overflow")
     if sourceExp > 0 then
@@ -198,6 +211,12 @@ end
 function assertPromoted()
     local character = characters:FindCharacter(starter.characterId)
     assert(character.promotion == beforeCharacter.promotion + 1)
+	assert(_UniqueSkillEvolutionCatalogLogic:ValidateOwnership(character) == "OK")
+	assert(#_UniqueSkillEvolutionCatalogLogic:GetUnlockedSkills(character) == character.promotion + 1)
+	assert(character.equippedUniqueSkillId == beforeCharacter.equippedUniqueSkillId)
+	for key, id in pairs(beforeCharacter.uniqueSkillsByStage) do
+	    assert(character.uniqueSkillsByStage[key] == id, "promotion rewrote an earned general unique skill")
+	end
     assert(character.overflowExp == 0)
     if expectedCarry < threshold then
         assert(character.level == 1 and character.exp == expectedCarry,

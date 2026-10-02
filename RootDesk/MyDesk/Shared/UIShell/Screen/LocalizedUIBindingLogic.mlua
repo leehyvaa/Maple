@@ -1,22 +1,80 @@
 @Logic
 script LocalizedUIBindingLogic extends Logic
+	property string LastLocaleId = ""
+	property table LastAppliedDefaults = nil
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
+		-- Initialize only mutable default values; static keys are resolved by their native renderers.
+		self.LastLocaleId = _LocalizationService.CurrentLocaleId
+		self.LastAppliedDefaults = {}
 		self:ApplyAll()
 	end
 
 	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Observe the platform language without maintaining a second selectable locale.
+		local localeId = _LocalizationService.CurrentLocaleId
+		if localeId == self.LastLocaleId then return end
+		self.LastLocaleId = localeId
+		_PresentationCopyCatalogLogic:ClearCache()
+		self:RefreshUntouchedDefaults()
+		_UIPresentationEventBusLogic:Publish("LOCALIZATION", "LOCALE_CHANGED", localeId)
+		log("DE-UI PLATFORM_LOCALE_CHANGED locale=" .. localeId)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ApplyAll()
+		-- Retains the startup API while sharing safe default refresh behavior.
+		self:ApplyDefaults(false)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshUntouchedDefaults()
+		-- Translate labels still displaying their initial default without resetting live screen values.
+		self:ApplyDefaults(true)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyDefaults(boolean preserveContent)
+		-- Apply mutable initial copy once, without ever replacing a native localization key.
 		local bindings = _LocalizedUIBindingCatalogLogic:GetBindings()
 		if #bindings == 0 then
 			return
 		end
 		local applied = 0
 		local missing = 0
+		if self.LastAppliedDefaults == nil then self.LastAppliedDefaults = {} end
 		for _, binding in ipairs(bindings) do
 			local entity = _EntityService:GetEntityByPath(binding.uiPath)
-			if isvalid(entity) and isvalid(entity.TextGUIRendererComponent) then
+			if binding.textMode ~= "DYNAMIC" then
+				continue
+			elseif preserveContent then
+				local identity = binding.uiPath .. ":" .. binding.textField
+				local previous = self.LastAppliedDefaults[identity]
+				local current = self:ReadBindingText(entity, binding.textField)
+				if previous == nil or current ~= previous then continue end
+				local leaf = string.match(binding.uiPath, "([^/]+)$") or ""
+				leaf = string.lower(leaf)
+				local withoutText, textSuffixCount = string.gsub(leaf, "text%d*$", "")
+				local withoutIndex, indexSuffixCount = string.gsub(withoutText, "%d+$", "")
+				leaf = withoutIndex
+				if binding.textField == "Text" and (leaf == "name" or leaf == "itemname"
+					or leaf == "charactername" or leaf == "playername" or leaf == "teamname"
+					or leaf == "nickname" or leaf == "accountcode"
+					or (isvalid(entity) and (isvalid(entity.TextGUIRendererInputComponent) or isvalid(entity.TextInputComponent)))) then continue end
+			end
+			if binding.textField == "PlaceHolder" then
+				if isvalid(entity) and isvalid(entity.TextGUIRendererInputComponent) then
+					entity.TextGUIRendererInputComponent.PlaceHolder = _PresentationCopyCatalogLogic:Text(binding.localeKey)
+					applied += 1
+				elseif isvalid(entity) and isvalid(entity.TextInputComponent) then
+					entity.TextInputComponent.PlaceHolder = _PresentationCopyCatalogLogic:Text(binding.localeKey)
+					applied += 1
+				else
+					missing += 1
+				end
+			elseif isvalid(entity) and isvalid(entity.TextGUIRendererComponent) then
 				entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(binding.localeKey)
 				applied += 1
 			elseif isvalid(entity) and isvalid(entity.TextComponent) then
@@ -25,9 +83,22 @@ script LocalizedUIBindingLogic extends Logic
 			else
 				missing += 1
 			end
+			self.LastAppliedDefaults[binding.uiPath .. ":" .. binding.textField] = self:ReadBindingText(entity, binding.textField)
 		end
 		log("DE-UI LOCALIZED_BINDINGS_APPLIED locale=" .. _PresentationCopyCatalogLogic:CurrentLocaleId()
 			.. " applied=" .. tostring(applied) .. " missing=" .. tostring(missing))
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ReadBindingText(Entity entity, string textField)
+		-- Reads the exact owned field; input content and its placeholder remain separate.
+		if not isvalid(entity) then return nil end
+		if textField == "PlaceHolder" then
+			if isvalid(entity.TextGUIRendererInputComponent) then return entity.TextGUIRendererInputComponent.PlaceHolder end
+			if isvalid(entity.TextInputComponent) then return entity.TextInputComponent.PlaceHolder end
+		elseif isvalid(entity.TextGUIRendererComponent) then return entity.TextGUIRendererComponent.Text
+		elseif isvalid(entity.TextComponent) then return entity.TextComponent.Text end
+		return nil
 	end
 
 end

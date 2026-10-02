@@ -44,9 +44,9 @@ class InjuryFacilityCompletionRegression(unittest.TestCase):
             "SkillGrowthRuleCatalogLogic": {"EnsureLoaded", "GetMasteryMaxLevel", "GetUnlockedSlotCount", "GetMaximumSlotCount",
                 "GetMaximumPowerScoreLevel", "ParseSkillPowerScoreData"},
             "SkillSelectionPolicyLogic": {"MigratePendingLevelUpSkills"},
-            "UniqueSkillEvolutionCatalogLogic": {"EnsureLoaded", "Get", "GetIds", "GetGenerationIds", "GetUnlockedLevel", "GetEquipped", "NormalizeSelection"},
+            "UniqueSkillEvolutionCatalogLogic": {"EnsureLoaded", "Get", "GetIds", "GetGenerationIds", "GetUnlockedLevel", "GetEquipped", "NormalizeSelection", 'GetSkillIds', 'GetGenerationIdsForStage', 'RollGeneralUniqueSkill', 'GetUnlockedSkills', 'ValidateOwnership', 'GrantPromotionSkill'},
             "SkillCompatibilityCatalogLogic": None,
-            "MonsterSkillCatalogLogic": {"EnsureLoaded", "ParseSkillIdentity", "Get"},
+            "MonsterSkillCatalogLogic": {"EnsureLoaded", "ParseSkillIdentity", "Get", "ValidateV2"},
             "CharacterGenerationCatalogLogic": {"EnsureLoaded", "GetRuleInteger", "GetRosterBaseCapacity", "GetRosterMaxExtraSlots", "StableHash"},
             "CombatSkillCatalogLogic": {"EnsureLoaded", "SelectUniqueSkillId"},
             "ResourceLedgerCatalogLogic": None,
@@ -174,7 +174,9 @@ class InjuryFacilityCompletionRegression(unittest.TestCase):
                 pending:Hydrate(_HttpService:JSONEncode(data))
                 characters:Hydrate(_HttpService:JSONEncode({schemaVersion = 2, dataVersion = 4,
                     characters = {{characterId = "hero", runLockId = "", retired = false,
-                        level = 1, promotion = 0, potential = 20, uniqueSkillId = "unique_fixture",
+                        level = 1, promotion = 0, potential = 20, uniqueSkillId = "unique_v2_vitality_s1",
+                        uniqueSkillLevel = 1, uniqueSkillsByStage = {stage1 = "unique_v2_vitality_s1"},
+                        equippedUniqueSkillId = "unique_v2_vitality_s1",
                         injury = {severity = severity, healCompleteAtUtcMs = 0},
                         pendingLevelUps = {count = 0, offersById = {schemaVersion = 1}}}}}))
                 resources:Hydrate(_HttpService:JSONEncode({schemaVersion = 1, dataVersion = 2,

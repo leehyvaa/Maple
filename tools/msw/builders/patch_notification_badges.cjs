@@ -16,6 +16,7 @@ const DOTS = {
   ExplorationBadgeRoot: `${HOME}/ManualButton/NotificationBadge`,
   MailBadgeRoot: `${HOME}/MailboxButton/NotificationBadge`,
   QuestBadgeRoot: `${WINDOW}/ObjectivesButton/NotificationBadge`,
+  EventBadgeRoot: `${WINDOW}/LiveOpsButton/NotificationBadge`,
 };
 
 const builder = UIBuilder.read(FILE);

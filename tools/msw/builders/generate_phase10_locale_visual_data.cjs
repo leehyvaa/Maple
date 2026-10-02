@@ -35,7 +35,7 @@ const HEADERS = Object.freeze({
   SkillVisualData: ["skillId", "legacyAlias", "stateKey", "bodyActionStateName", "coreActionCandidate", "effectRuid", "projectileRuid", "rendererContract"],
   MonsterVisualData: ["monsterId", "standRuid", "moveRuid", "hitRuid", "dieRuid", "authoredFacing", "rendererContract", "localeKey", "modelId", "attackSfxRuid", "damageSfxRuid", "dieSfxRuid"],
   AvatarVisualData: ["templateId", "bodyRuid", "hairRuid", "faceRuid", "coatRuid", "pantsRuid", "longcoatRuid", "shoesRuid"],
-  EquipmentVisualData: ["templateId", "legacyAlias", "avatarItemRuid", "avatarSlot", "iconImageRuid", "rendererContract"],
+  EquipmentVisualData: ["templateId", "legacyAlias", "avatarItemRuid", "avatarSlot", "iconImageRuid", "rendererContract", "equipmentLevel"],
   StarterRosterData: ["sortOrder", "characterId", "templateId", "scoutTemplateId", "uniqueSkillId", "roleTag", "attackType", "scoutPolicyTagsCsv", "squadId", "isActive"],
   BalanceTargetData: ["metricId", "minValue", "maxValue", "unit", "adjustmentPriority", "hardGate"],
 });
@@ -250,6 +250,8 @@ function buildCanonicalPhase10Plan() {
     invariant(row, `EquipmentVisualData: missing ${definition.templateId}`);
     invariant(row.legacyAlias === definition.legacyAlias,
       `EquipmentVisualData ${definition.templateId}: legacyAlias drift`);
+    invariant(Number(row.equipmentLevel) === Number(definition.level),
+      `EquipmentVisualData ${definition.templateId}: equipmentLevel drift`);
     assertPlainRuid(row.avatarItemRuid, `EquipmentVisualData ${definition.templateId}.avatarItemRuid`);
     invariant(ALLOWED_AVATAR_SLOTS.has(row.avatarSlot),
       `EquipmentVisualData ${definition.templateId}: invalid avatarSlot ${row.avatarSlot}`);

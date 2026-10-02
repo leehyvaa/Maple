@@ -114,6 +114,56 @@ class LifecycleCancelRefundRegression(unittest.TestCase):
         errors = list(self.lua.globals().security_error_logs.values())
         self.assertTrue(all(e == "DE-PERSIST MUTATION_ACK_FAILED domain=PendingJobs" for e in errors), errors)
 
+    def test_started_promotions_reject_cancel_without_refund_or_save(self):
+        for state in ("RUNNING", "READY"):
+            for promotion in range(4):
+                for refund_rate in (0, 0.9):
+                    with self.subTest(state=state, promotion=promotion, refund_rate=refund_rate):
+                        g = self.lua.globals()
+                        g.promotionState, g.promotionRank, g.promotionRefundRate = state, promotion, refund_rate
+                        self.lua.execute("""
+                            fixture()
+                            local data = pending:CreateWorkingCopy()
+                            local job = data.lifecycle.jobs.JOB_1
+                            local rule = _CharacterProgressionRepositoryLogic:GetLifecycleJob("PROMOTE_" .. tostring(promotionRank))
+                            assert(rule.refundRate == 0)
+                            job.kind, job.characterId, job.state = "PROMOTE", "hero", promotionState
+                            job.costSnapshot, job.goldCostSnapshot = copy(rule.costs), rule.goldCost
+                            job.refundRate = promotionRefundRate
+                            -- A matching request id must not bypass the promotion prohibition.
+                            job.cancelOperationId = "cancel-promotion"
+                            pending:ReplaceData(data)
+                            saved = payloads()
+                            local before = payloads()
+                            local result = cancel("JOB_1", "cancel-promotion")
+                            assert(not result.ok and result.code == "JOB_NOT_CANCELLABLE")
+                            assert(result.mutated ~= true)
+                            assertUnchanged(before)
+                            assert(pending:GetData().lifecycle.jobs.JOB_1.state == promotionState)
+                            assert(attempts == 0 and resources:GetData().gold == 0)
+                            assert(cancel("JOB_2", "cancel-other").ok, "scout cancellation blocked")
+                            assert(resources:GetData().wallet.scout_ticket == 1)
+                        """)
+
+    def test_historical_cancelled_promotion_acknowledges_without_repaying(self):
+        self.lua.execute("""
+            fixture()
+            local data = pending:CreateWorkingCopy()
+            local job = data.lifecycle.jobs.JOB_1
+            job.kind, job.characterId, job.state = "PROMOTE", "hero", "CANCELLED"
+            job.cancelOperationId = "past-cancel"
+            job.refundRate = 0.9
+            job.refundSnapshot = {schemaVersion = 1, MAT_FOREST_ESSENCE_UP = 6}
+            job.goldRefundSnapshot = 108000
+            pending:ReplaceData(data)
+            saved = payloads()
+            local before = payloads()
+            assert(cancel("JOB_1", "past-cancel").ok)
+            assert(cancel("JOB_1", "another-cancel").ok)
+            assertUnchanged(before)
+            assert(attempts == 0 and resources:GetData().gold == 0)
+        """)
+
     def test_two_cancelled_jobs_each_receive_refund(self):
         self.lua.execute("""
             fixture()

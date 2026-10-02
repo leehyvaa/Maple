@@ -12,6 +12,7 @@ from mlua_test_harness import create_harness
 class ProgressPresentationRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.load_class('CharacterAbilityStarPresenterLogic')
         for name in ('CharacterGrowthPresentationLogic', 'FacilityProgressPresentationLogic'):
             self.h.load_class(name, None)
         self.h.load_class('FacilityManagementLifecycleSupportLogic', {'SupportPresentScoutReveal', 'Install', 'GetContext'})

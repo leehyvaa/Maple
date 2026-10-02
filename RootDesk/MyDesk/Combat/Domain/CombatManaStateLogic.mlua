@@ -2,7 +2,6 @@
 script CombatManaStateLogic extends Logic
 
 	property table Tuning = nil
-	property number NaturalRecoveryPerSecond = 0.3
 
 	@ExecSpace("ServerOnly")
 	method table GetTuning()
@@ -11,7 +10,8 @@ script CombatManaStateLogic extends Logic
 		self.Tuning = {
 			maxMp = _CombatRuntimeCatalogLogic:GetInteger("MANA_MAX_MP"),
 			damageDealtGain = _CombatRuntimeCatalogLogic:GetInteger("MANA_DAMAGE_DEALT_GAIN_MILLI") / 1000,
-			damageTakenGain = _CombatRuntimeCatalogLogic:GetInteger("MANA_DAMAGE_TAKEN_GAIN_MILLI") / 1000
+			damageTakenGain = _CombatRuntimeCatalogLogic:GetInteger("MANA_DAMAGE_TAKEN_GAIN_MILLI") / 1000,
+			naturalRecoveryPerSecond = _CombatRuntimeCatalogLogic:GetInteger("MANA_NATURAL_RECOVERY_GAIN_MILLI") / 1000
 		}
 		return self.Tuning
 	end
@@ -43,36 +43,23 @@ script CombatManaStateLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void ApplyTimedBonus(table unit, string key, table bonuses, integer expireTick)
-		-- Recasting replaces the same buff instead of stacking; expiration restores only its delta.
-		unit.uniqueTimedBonuses = unit.uniqueTimedBonuses or {}
-		local previous = unit.uniqueTimedBonuses[key]
-		if previous ~= nil then
-			for field, value in pairs(previous.bonuses) do unit[field] = (unit[field] or 0) - value end
-		end
-		for field, value in pairs(bonuses) do unit[field] = (unit[field] or 0) + value end
-		unit.uniqueTimedBonuses[key] = { bonuses = bonuses, expireTick = expireTick }
+		-- Compatibility entry point; the shared manager owns the behavior.
+		_CombatStatusLogic:ApplyBonus(unit,key,bonuses,expireTick)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RefreshLinkedBonuses(table unit, table cues, integer tick)
+		-- Compatibility entry point; the shared manager owns the behavior.
+		_CombatStatusLogic:RefreshLinked(unit,cues,tick)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void TickPassives(table units, table cues, integer tick)
 		-- Apply regeneration on simulation ticks, bounded by max HP and never resurrecting units.
 		for _, unit in ipairs(units) do
+			self:RefreshLinkedBonuses(unit,cues,tick)
 			self:TickNaturalRecovery(unit, cues, tick)
-			local expired = {}
-			for key, buff in pairs(unit.uniqueTimedBonuses or {}) do
-				if tick >= buff.expireTick then table.insert(expired, key) end
-			end
-			table.sort(expired)
-			for _, key in ipairs(expired) do
-				local previousMaxHp = unit.maxHp
-				for field, value in pairs(unit.uniqueTimedBonuses[key].bonuses) do unit[field] = (unit[field] or 0) - value end
-				unit.uniqueTimedBonuses[key] = nil
-				unit.hp = math.min(unit.hp, unit.maxHp)
-				if previousMaxHp ~= unit.maxHp then
-					_HeadlessCombatResultLogic:PushCue(cues, {type="MAX_HP",tick=tick,unitId=unit.id,maxHp=unit.maxHp,hp=unit.hp})
-				end
-				_HeadlessCombatResultLogic:PushCue(cues, { type = "STATUS_EXPIRE", tick = tick, targetId = unit.id, statusId = key })
-			end
+			_CombatStatusLogic:Expire(unit,"BONUS",cues,tick)
 			if unit.alive and unit.hp > 0 and unit.nextPassiveHealTick ~= nil and tick >= unit.nextPassiveHealTick then
 				unit.nextPassiveHealTick = tick + unit.passiveHealInterval
 				local amount = math.max(0, math.min(unit.passiveHealAmount, unit.maxHp - unit.hp))
@@ -117,7 +104,7 @@ script CombatManaStateLogic extends Logic
 			return
 		end
 		local startTick = math.max(previous, unit.naturalManaStopUntil or 0)
-		local rate = self.NaturalRecoveryPerSecond * math.max(0, 10000 + (unit.naturalManaRateBp or 0)) / 10000
+		local rate = self:GetTuning().naturalRecoveryPerSecond * math.max(0, 10000 + (unit.naturalManaRateBp or 0)) / 10000
 		local stepSeconds = _CombatRuntimeCatalogLogic:GetInteger("STEP_MS") / 1000
 		if tick > startTick and rate > 0 and unit.cell ~= nil and (not unit.uniquePassive or unit.monsterManaSkills) then
 			local before=unit.mp or 0

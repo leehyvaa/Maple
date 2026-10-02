@@ -133,7 +133,7 @@ script CombatInspectionPresenterLogic extends Logic
 		for _,speed in ipairs({0.5,1,2}) do
 			local button=self:Find("/ReplayControls/Speed"..tostring(math.floor(speed*10)))
 			if isvalid(button) then
-				local label=tostring(speed).."배속"
+				local label=tostring(speed).._PresentationCopyCatalogLogic:Text("ui.auto.064")
 				button.TextGUIRendererComponent.Text=_CombatReplayDirectorLogic.Speed==speed and ("["..label.."]") or label
 			end
 		end
@@ -232,8 +232,8 @@ script CombatInspectionPresenterLogic extends Logic
 		local visual=_MonsterSkillCatalogLogic:GetPresentation(id)
 			or _UniqueSkillEvolutionCatalogLogic:GetPresentation(id,1)
 			or _PresentationAssetCatalogLogic:GetSkillVisual(id) or {}
-		local labels={STUN="기절",SLOW="둔화",WEAKEN="공격 약화",VULNERABLE="받는 피해 증가",
-			MANA_SEAL="마나 스킬 봉인",MANA_REGEN_STOP="마나 회복 정지",V2_ROOT="이동 불가",SHIELD="보호막"}
+		local labels={STUN=_PresentationCopyCatalogLogic:Text("skill.desc.status.stun"),SLOW=_PresentationCopyCatalogLogic:Text("skill.desc.status.slow"),WEAKEN=_PresentationCopyCatalogLogic:Text("ui.asset.native.04dcb9aae6e2"),VULNERABLE=_PresentationCopyCatalogLogic:Text("ui.asset.native.e79a917677fe"),
+			MANA_SEAL=_PresentationCopyCatalogLogic:Text("ui.asset.native.e43a38b5c5ee"),MANA_REGEN_STOP=_PresentationCopyCatalogLogic:Text("ui.asset.native.1d34e80ead16"),V2_ROOT=_PresentationCopyCatalogLogic:Text("ui.asset.native.7c2565f7813e"),SHIELD=_PresentationCopyCatalogLogic:Text("ui.autobattler.report.shield")}
 		visual.name=visual.name or labels[id] or id
 		if (visual.iconRuid or "")=="" then
 			local aliases={MANA_REGEN_STOP="MANA_SEAL",V2_ROOT="SLOW"}
@@ -329,16 +329,16 @@ script CombatInspectionPresenterLogic extends Logic
 		panel.Enable=entry~=nil
 		if entry==nil then return end
 		local record=entry.record
-		panel:GetChildByName("Name").TextGUIRendererComponent.Text=record.displayName..(record.dead and " · 사망" or "")
+		panel:GetChildByName("Name").TextGUIRendererComponent.Text=record.displayName..(record.dead and _PresentationCopyCatalogLogic:Text("ui.asset.native.e06e49fdd383") or "")
 		panel:GetChildByName("Vitals").TextGUIRendererComponent.Text="HP "..self:Number(record.hp).." / "..self:Number(record.maxHp)
 			.."\nMP "..self:Number(record.mp).." / "..self:Number(record.maxMp)
 		local fields={
-			{"attack","공격력",false},{"magic","마력",false},{"physicalReductionBp","물리 방어",true},{"magicReductionBp","마법 방어",true},
-			{"criticalBp","치명타 확률",true},{"dodgeBp","회피 확률",true},{"rangeCells","공격 사거리",false},{"attackSpeedBonusBp","공격 속도 증감",true},
-			{"v2MoveSpeedBp","이동 속도 증감",true},{"v2SkillDamageBp","스킬 피해 증감",true},
-			{"naturalManaRateBp","마나 회복 증감",true},{"healingReductionBp","받는 회복 감소",true},{"healingDoneBp","주는 회복 증감",true},
-			{"manaGuardBp","마나 보호",true},{"evolutionWeakenBp","공격 약화",true}}
-		panel:GetChildByName("Stats").TextGUIRendererComponent.Text=entry.data==nil and "상세 기록 없음" or (self.Degraded and "시작 → 현재 · 일부 누락" or "시작 → 현재")
+			{"attack",_PresentationCopyCatalogLogic:Text("ui.ops.tour.copy.f4bfe264ab64"),false},{"magic",_PresentationCopyCatalogLogic:Text("ui.asset.native.8eeb6a9cfbb7"),false},{"physicalReductionBp",_PresentationCopyCatalogLogic:Text("ui.asset.native.5c255f75c403"),true},{"magicReductionBp",_PresentationCopyCatalogLogic:Text("ui.asset.native.828db109d7c5"),true},
+			{"criticalBp",_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.critical_chance"),true},{"dodgeBp",_PresentationCopyCatalogLogic:Text("ui.asset.native.c83e53dbe662"),true},{"rangeCells",_PresentationCopyCatalogLogic:Text("ui.asset.native.41fa8d3b4b8f"),false},{"attackSpeedBonusBp",_PresentationCopyCatalogLogic:Text("ui.asset.native.a2c3406ce6da"),true},
+			{"v2MoveSpeedBp",_PresentationCopyCatalogLogic:Text("ui.asset.native.3c3d28481fd9"),true},{"v2SkillDamageBp",_PresentationCopyCatalogLogic:Text("ui.asset.native.b47094ebf2b6"),true},
+			{"naturalManaRateBp",_PresentationCopyCatalogLogic:Text("ui.asset.native.d285bb21ef5e"),true},{"healingReductionBp",_PresentationCopyCatalogLogic:Text("ui.asset.native.1e2cd719e48c"),true},{"healingDoneBp",_PresentationCopyCatalogLogic:Text("ui.asset.native.5ae855d2f832"),true},
+			{"manaGuardBp",_PresentationCopyCatalogLogic:Text("ui.asset.native.fea2d785052a"),true},{"evolutionWeakenBp",_PresentationCopyCatalogLogic:Text("ui.asset.native.04dcb9aae6e2"),true}}
+		panel:GetChildByName("Stats").TextGUIRendererComponent.Text=entry.data==nil and _PresentationCopyCatalogLogic:Text("ui.asset.native.2a298f8bdff9") or (self.Degraded and _PresentationCopyCatalogLogic:Text("ui.asset.native.310708df7be4") or _PresentationCopyCatalogLogic:Text("ui.asset.native.2515e1d315a9"))
 		for index=1,10 do
 			local row=panel:GetChildByName("StatRow"..tostring(index))
 			local field=fields[(self.StatPages[name]-1)*10+index]
@@ -378,7 +378,7 @@ script CombatInspectionPresenterLogic extends Logic
 		if self.Pages[name]>pages then self.Pages[name]=1 end
 		self:RenderSlots(panel,id,rows,(self.Pages[name]-1)*12+1,12,false)
 		self:RenderSkills(panel,id,skills,(self.Pages[name]-1)*6+1)
-		panel:GetChildByName("Page").TextGUIRendererComponent.Text="스킬 "..tostring(#skills).." · 효과 "..tostring(#rows).." · "..tostring(self.Pages[name]).." / "..tostring(pages)
+		panel:GetChildByName("Page").TextGUIRendererComponent.Text=_PresentationCopyCatalogLogic:Text("ui.asset.native.c5359b6be01e")..tostring(#skills).._PresentationCopyCatalogLogic:Text("ui.asset.native.197316190545")..tostring(#rows).." · "..tostring(self.Pages[name]).." / "..tostring(pages)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -414,28 +414,28 @@ script CombatInspectionPresenterLogic extends Logic
 			local rule=_MonsterSkillCatalogLogic:Get(skill.skillId)
 			local body=rule~=nil and rule.description or _UniqueSkillEvolutionCatalogLogic:Describe(skill.skillId,1)
 			local remaining=math.max(0,(skill.readyTick or 0)-self.Tick)*self.StepSeconds
-			_MonsterInfoTooltipPresenterLogic:Apply(panel,visual.iconRuid,visual.name,"",remaining>0 and (self:Number(remaining).."초 후 사용 가능") or "사용 가능 / 상시 효과",body or "")
+			_MonsterInfoTooltipPresenterLogic:Apply(panel,visual.iconRuid,visual.name,"",remaining>0 and (self:Number(remaining).._PresentationCopyCatalogLogic:Text("ui.asset.native.a264fcf45767")) or _PresentationCopyCatalogLogic:Text("ui.asset.native.8282f5278b8b"),body or "")
 			_MonsterInfoTooltipPresenterLogic:Show(panel)
 			return
 		end
 		local row=slot.effect
 		if row.expireTick>0 and row.expireTick<=self.Tick then panel.Enable=false return end
 		local visual=self:Visual(row.skillId)
-		local kinds={BUFF="버프",DEBUFF="디버프",STACK="스택",PASSIVE="패시브"}
-		panel:GetChildByName("Title").TextGUIRendererComponent.Text=slot.overflow and "다른 효과 보기" or ("["..(kinds[row.kind] or "효과").."] "..visual.name)
+		local kinds={BUFF=_PresentationCopyCatalogLogic:Text("ui.asset.native.7fc055e2f609"),DEBUFF=_PresentationCopyCatalogLogic:Text("ui.asset.native.4aa9ce43f13a"),STACK=_PresentationCopyCatalogLogic:Text("ui.asset.native.c92d1074c636"),PASSIVE=_PresentationCopyCatalogLogic:Text("skill.kind.passive_short")}
+		panel:GetChildByName("Title").TextGUIRendererComponent.Text=slot.overflow and _PresentationCopyCatalogLogic:Text("ui.asset.native.9e1b033a501c") or ("["..(kinds[row.kind] or _PresentationCopyCatalogLogic:Text("ui.asset.native.377d1a0f2e6c")).."] "..visual.name)
 		local source=self.Records[row.sourceId]
-		local body="시전자: "..(source~=nil and source.record.displayName or "기록 없음")
-			.." · "..(row.expireTick==0 and "상시" or self:Number(math.max(0,row.expireTick-self.Tick)*self.StepSeconds).."초 남음")
-			.."\n"..(row.cap>0 and tostring(row.count).." / "..tostring(row.cap).." 스택" or row.count>1 and tostring(row.count).." 중첩" or "단일 효과")
-		if row.kind=="STACK" then body=body..(string.sub(row.key,1,6)=="owned:" and " · 시전자별" or string.sub(row.key,1,6)=="stack:" and " · 같은 스킬 공유" or " · 개별 적용") end
-		local labels={attack="공격력",magic="마력",physicalReductionBp="물리 방어",magicReductionBp="마법 방어",
-			physicalBp="추가 물리 감소",magicBp="추가 마법 감소",
-			naturalManaRateBp="마나 회복 증감",v2HealingReductionBp="회복 감소",healReductionBp="회복 감소",
-			uniqueHasteBp="공격 속도 증가",v2AttackSpeedBp="공격 속도 증감",v2MoveSpeedBp="이동 속도 증감",
-			shield="남은 보호막",stored="저장량",amount="주기 피해",magnitudeBp="적용 강도",dotBp="스택당 주기 피해 계수",
-			weakenBp="공격 약화",slowBp="이동 속도 감소",v2SkillDamageBp="스킬 피해 증가",maxHp="최대 HP 증가",
-			manaGuardBp="마나 보호",dodgeBp="회피 증가",damageBp="추가 피해 계수",bp="적용 계수",rateBp="적용 비율",
-			charges="남은 횟수",stackBp="스택당 감소",uniquePhysicalWeakenBp="물리 공격 약화"}
+		local body=_PresentationCopyCatalogLogic:Text("ui.asset.native.7139279be425")..(source~=nil and source.record.displayName or _PresentationCopyCatalogLogic:Text("ui.runhistory.002"))
+			.." · "..(row.expireTick==0 and _PresentationCopyCatalogLogic:Text("ui.asset.native.8902fb4885bd") or self:Number(math.max(0,row.expireTick-self.Tick)*self.StepSeconds).._PresentationCopyCatalogLogic:Text("ui.asset.native.49e814f953cd"))
+			.."\n"..(row.cap>0 and tostring(row.count).." / "..tostring(row.cap).._PresentationCopyCatalogLogic:Text("ui.asset.native.f56b429de7bf") or row.count>1 and tostring(row.count).._PresentationCopyCatalogLogic:Text("ui.asset.native.ade8ac7912f5") or _PresentationCopyCatalogLogic:Text("ui.asset.native.084443e86666"))
+		if row.kind=="STACK" then body=body..(string.sub(row.key,1,6)=="owned:" and _PresentationCopyCatalogLogic:Text("ui.asset.native.0e9f1131bd37") or string.sub(row.key,1,6)=="stack:" and _PresentationCopyCatalogLogic:Text("ui.asset.native.9fb88d0f8a1d") or _PresentationCopyCatalogLogic:Text("ui.asset.native.c067abb82f40")) end
+		local labels={attack=_PresentationCopyCatalogLogic:Text("ui.ops.tour.copy.f4bfe264ab64"),magic=_PresentationCopyCatalogLogic:Text("ui.asset.native.8eeb6a9cfbb7"),physicalReductionBp=_PresentationCopyCatalogLogic:Text("ui.asset.native.5c255f75c403"),magicReductionBp=_PresentationCopyCatalogLogic:Text("ui.asset.native.828db109d7c5"),
+			physicalBp=_PresentationCopyCatalogLogic:Text("ui.asset.native.bd07bbd53ce7"),magicBp=_PresentationCopyCatalogLogic:Text("ui.asset.native.78d15597730d"),
+			naturalManaRateBp=_PresentationCopyCatalogLogic:Text("ui.asset.native.d285bb21ef5e"),v2HealingReductionBp=_PresentationCopyCatalogLogic:Text("ui.asset.native.3f8c6631d12f"),healReductionBp=_PresentationCopyCatalogLogic:Text("ui.asset.native.3f8c6631d12f"),
+			uniqueHasteBp=_PresentationCopyCatalogLogic:Text("ui.asset.native.b80a6a787309"),v2AttackSpeedBp=_PresentationCopyCatalogLogic:Text("ui.asset.native.a2c3406ce6da"),v2MoveSpeedBp=_PresentationCopyCatalogLogic:Text("ui.asset.native.3c3d28481fd9"),
+			shield=_PresentationCopyCatalogLogic:Text("ui.asset.native.69d4f340bf58"),stored=_PresentationCopyCatalogLogic:Text("ui.asset.native.51df6eb2d6e0"),amount=_PresentationCopyCatalogLogic:Text("ui.asset.native.3b3cbd48853a"),magnitudeBp=_PresentationCopyCatalogLogic:Text("ui.asset.native.c9ff70d9cf23"),dotBp=_PresentationCopyCatalogLogic:Text("ui.asset.native.a3ae9f0169c5"),
+			weakenBp=_PresentationCopyCatalogLogic:Text("ui.asset.native.04dcb9aae6e2"),slowBp=_PresentationCopyCatalogLogic:Text("ui.asset.native.1fe0e3f850ec"),v2SkillDamageBp=_PresentationCopyCatalogLogic:Text("ui.asset.native.b122b88b26a2"),maxHp=_PresentationCopyCatalogLogic:Text("ui.asset.native.a478547a3ce0"),
+			manaGuardBp=_PresentationCopyCatalogLogic:Text("ui.asset.native.fea2d785052a"),dodgeBp=_PresentationCopyCatalogLogic:Text("ui.asset.native.04fbd576b911"),damageBp=_PresentationCopyCatalogLogic:Text("ui.asset.native.e0959cfc0324"),bp=_PresentationCopyCatalogLogic:Text("ui.asset.native.4a5c4011436c"),rateBp=_PresentationCopyCatalogLogic:Text("ui.asset.native.43c8b5a18370"),
+			charges=_PresentationCopyCatalogLogic:Text("ui.asset.native.f4065173fb1b"),stackBp=_PresentationCopyCatalogLogic:Text("ui.asset.native.0b2a4dbeeb09"),uniquePhysicalWeakenBp=_PresentationCopyCatalogLogic:Text("ui.asset.native.5a39cbcf8f47")}
 		local values={}
 		for key,value in pairs(row.values or {}) do
 			if labels[key]~=nil and value~=0 then table.insert(values,{key=key,value=value}) end
@@ -448,9 +448,9 @@ script CombatInspectionPresenterLogic extends Logic
 		end
 		if #values==0 then
 			local rule=_MonsterSkillCatalogLogic:Get(row.skillId)
-			body=body.."\n"..(rule~=nil and rule.description or (row.kind=="DEBUFF" and visual.name.." 적용 중" or "스킬 효과 적용 중"))
+			body=body.."\n"..(rule~=nil and rule.description or (row.kind=="DEBUFF" and visual.name.._PresentationCopyCatalogLogic:Text("ui.asset.native.fec9964e7ec8") or _PresentationCopyCatalogLogic:Text("ui.asset.native.c31ff58b5562")))
 		end
-		if slot.overflow then body="누르면 전투 상세에서 모든 효과를 볼 수 있습니다." end
+		if slot.overflow then body=_PresentationCopyCatalogLogic:Text("ui.asset.native.cca56ed59dbd") end
 		_MonsterInfoTooltipPresenterLogic:Apply(panel,slot.overflow and "" or visual.iconRuid,panel:GetChildByName("Title").TextGUIRendererComponent.Text,"","",body)
 		_MonsterInfoTooltipPresenterLogic:Show(panel)
 	end
@@ -518,7 +518,7 @@ script CombatInspectionPresenterLogic extends Logic
 		transform.anchoredPosition=start effect.Enable=true
 		_UILogic:SetSiblingIndex(transform,1000000)
 		table.insert(self.Bursts,{entity=effect,start=start,finish=finish,elapsed=0,hit=hit,impact=false,procId=id,skillId=cue.skillId or ""})
-		_PlacementCombatEffectsPresenterLogic:ShowCue(cue.targetId,tostring(cue.count).." 스택 발동!",Color(1,.8,.25,1))
+		_PlacementCombatEffectsPresenterLogic:ShowCue(cue.targetId,tostring(cue.count).._PresentationCopyCatalogLogic:Text("ui.asset.native.c9e04e0e9eb8"),Color(1,.8,.25,1))
 		log("DE-INSPECTION STACK_PROC skill="..cue.skillId.." target="..cue.targetId.." count="..tostring(cue.count))
 	end
 

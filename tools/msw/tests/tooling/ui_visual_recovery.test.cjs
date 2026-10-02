@@ -40,16 +40,10 @@ try {
 
   const shop = UIBuilder.read(path.join(ROOT, "ui/ShopUI.ui"));
   require("../../builders/patch_shop_entity_budget.cjs").apply(shop);
-  for (const frame of [...Array.from({ length: 6 }, (_, i) => `ScreenRoot/Window/ProductCard${i + 1}/IconFrame/GradeFrame`), "ScreenRoot/ConfirmPopup/Panel/IconFrame/GradeFrame"]) {
-    const ys = [];
-    for (let i = 1; i <= 12; i++) {
-      const polygon = shop.getComponent(`${frame}/Shade${i}`, "MOD.Core.PolygonGUIRendererComponent");
-      assert(polygon, `${frame}/Shade${i}`);
-      ys.push(...polygon.Points.map(p => p.y));
-    }
-    assert(Math.max(...ys) - Math.min(...ys) > shop.getComponent(frame, "MOD.Core.UITransformComponent").RectSize.y * 0.1,
-      "grade display must cover the full lower band, not a single thin slice");
+  for (const frame of Array.from({ length: 6 }, (_, i) => `ScreenRoot/Window/ProductCard${i + 1}/GradeFrame`)) {
+    assert(!shop.find(frame),`${frame}: shop products must have no grade border`);
   }
+  assert(!shop.find("ScreenRoot/ConfirmPopup/Panel/IconGradeSlot"),"confirmation is not an item grid");
   const home = UIBuilder.read(path.join(ROOT, "ui/HeadquartersUI.ui"));
   require("../../builders/patch_headquarters_entity_budget.cjs").apply(home);
   for (const p of ["AdminButton", "MiniGameTestButton", "SkillShowcaseButton", "ObjectivesButton", "ContentRoot/HOME/LeagueStartButton"]) {
@@ -77,5 +71,5 @@ try {
     translated++;
   }
   console.log = quiet;
-  console.log(`PASS UI visual recovery: four builders, full grade bands, minigame regeneration/order, ${translated} bilingual keys`);
+  console.log(`PASS UI visual recovery: four builders, shop borders excluded, minigame regeneration/order, ${translated} bilingual keys`);
 } finally { console.log = quiet; }

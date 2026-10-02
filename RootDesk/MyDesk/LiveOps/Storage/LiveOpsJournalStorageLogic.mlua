@@ -1,5 +1,13 @@
 @Logic
 script LiveOpsJournalStorageLogic extends Logic
+	property any AccountExportReadPort = nil
+
+	@ExecSpace("ServerOnly")
+	method void RegisterAccountExportReadPort(any callback)
+		-- The archival composition root installs the allowlisted account export reader.
+		self.AccountExportReadPort = callback
+	end
+
 
 	property table PolicyRules = nil
 
@@ -180,7 +188,9 @@ script LiveOpsJournalStorageLogic extends Logic
 		local day=math.floor(_UtcSchedulePolicyLogic:NowUtcMs()/86400000)
 		if self._T.snapshotDay~=day then self._T.snapshotDay=day self._T.snapshotDone={} end
 		if self._T.snapshotDone[profile] then return end
-		local built=_OperatorDataExplorerLogic:BuildAccountExport(profile)
+		local readExport=self.AccountExportReadPort
+		if readExport==nil then error("DE-LIVEOPS EXPORT_READER_UNWIRED") end
+		local built=readExport(profile)
 		if not built.ok then
 			-- A read failure is retried; an unverified identity waits for tomorrow instead of re-reading every pass.
 			if built.code~="ACCOUNT_READ_FAILED" then self._T.snapshotDone[profile]=true end

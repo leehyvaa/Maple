@@ -30,7 +30,7 @@ class ManualReplayIdentityRegression(unittest.TestCase):
             "ExplorationCheckpointCodecLogic": {"SameTableValue"},
 	            "SharedEndgameStorageLogic": {"SaveUserJson", "LoadUserJson"},
             "LiveAutoExplorationApplicationLogic": {"BuildRun"},
-            "ExplorationSettlementApplicationLogic": {
+            "ExplorationSettlementServiceLogic": {
                 "SaveManualReplayArchive", "BuildCompactManualReplay", "ValidateManualReplayArchive",
                 "LoadManualReplay"},
         }.items():
@@ -74,13 +74,13 @@ class ManualReplayIdentityRegression(unittest.TestCase):
                 return {runId=id,seed=7,dungeonId=dungeon,runRulesVersion=version.RunRulesVersion,manual=manual}
             end
             function saveRun(entity,id,dungeon)
-                local result=_ExplorationSettlementApplicationLogic:SaveManualReplayArchive(entity,makeRun(id,dungeon))
+                local result=_ExplorationSettlementServiceLogic:SaveManualReplayArchive(entity,makeRun(id,dungeon))
                 assert(result.ok and result.storageKey=='manual-replay:'..id,result.code)
                 return result.storageKey
             end
             function readWithoutWrites(entity,id)
                 local before=copy(records);local count=writes
-                local result=_ExplorationSettlementApplicationLogic:LoadManualReplay(entity,id)
+                local result=_ExplorationSettlementServiceLogic:LoadManualReplay(entity,id)
                 assert(writes==count,'archive read wrote data')
                 for profile,rows in pairs(before) do
                     for key,raw in pairs(rows) do assert(records[profile][key]==raw,'stored bytes changed') end
@@ -111,7 +111,7 @@ class ManualReplayIdentityRegression(unittest.TestCase):
                 local payload=_HttpService:JSONDecode(result.payloadJson)
                 assert(payload.schemaVersion==1 and payload.replay.runId=='run-a')
                 assert(payload.replay.dungeonId==expected)
-                assert(_ExplorationSettlementApplicationLogic:ValidateManualReplayArchive(payload.replay).ok)
+                assert(_ExplorationSettlementServiceLogic:ValidateManualReplayArchive(payload.replay).ok)
                 assert(reads[#reads].profile==entity.PlayerComponent.ProfileCode)
                 assert(reads[#reads].key=='manual-replay:run-a')
             end
@@ -135,7 +135,7 @@ class ManualReplayIdentityRegression(unittest.TestCase):
                 environment=run.manual.environment,parties=run.manual.parties,partyOrder=run.manual.partyOrder,
                 playerPartyId=run.manual.playerPartyId,decisionTrace=run.manual.decisionTrace}
             local raw=_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(archive))
-            local saved=_ExplorationSettlementApplicationLogic:SaveManualReplayArchive(owner,run)
+            local saved=_ExplorationSettlementServiceLogic:SaveManualReplayArchive(owner,run)
             assert(saved.ok,saved.code)
             local storedRaw=records['manual-owner'][saved.storageKey]
             local stored=_HttpService:JSONDecode(storedRaw)
@@ -171,7 +171,7 @@ class ManualReplayIdentityRegression(unittest.TestCase):
                 table.insert(run.manual.decisionTrace,{command='MOVE',partyId='P1',
                     characterId=ids[(i*13)%50+1],turn=i,result='OK'})
             end
-            local saved=_ExplorationSettlementApplicationLogic:SaveManualReplayArchive(owner,run)
+            local saved=_ExplorationSettlementServiceLogic:SaveManualReplayArchive(owner,run)
             assert(saved.ok,saved.code)
             local storedRaw=records['manual-owner'][saved.storageKey]
             local stored=_HttpService:JSONDecode(storedRaw)
@@ -205,7 +205,7 @@ class ManualReplayIdentityRegression(unittest.TestCase):
             for index=1,100 do
                 table.insert(run.manual.decisionTrace,{command='MOVE',partyId='P1',turn=index,result='OK'})
             end
-            local saved=_ExplorationSettlementApplicationLogic:SaveManualReplayArchive(owner,run)
+            local saved=_ExplorationSettlementServiceLogic:SaveManualReplayArchive(owner,run)
             assert(saved.ok,saved.code)
             local current=readWithoutWrites(owner,'run-legacy')
             assert(current.ok,current.code)
@@ -224,7 +224,7 @@ class ManualReplayIdentityRegression(unittest.TestCase):
             local b=saveRun(owner,'run-b','DUNGEON_B')
             records['manual-owner'][a]=records['manual-owner'][b]
             local stored=_HttpService:JSONDecode(records['manual-owner'][a])
-            assert(stored.runId=='run-b' and _ExplorationSettlementApplicationLogic:ValidateManualReplayArchive(stored).ok)
+            assert(stored.runId=='run-b' and _ExplorationSettlementServiceLogic:ValidateManualReplayArchive(stored).ok)
             assertFailure(readWithoutWrites(owner,'run-a'),'MANUAL_REPLAY_ID_MISMATCH')
             assert(reads[#reads].key==a)
             local matching=readWithoutWrites(owner,'run-b')
@@ -266,7 +266,7 @@ class ManualReplayIdentityRegression(unittest.TestCase):
                         {jobId=id,seed=7,dungeonId='DUNGEON_A',snapshot={squadId=squadId,memberIds={'C1'}}},
                         {run=manual},8)
                     assert(inherited.runId==id and inherited.settlementId=='claim:'..id)
-                    local saved=_ExplorationSettlementApplicationLogic:SaveManualReplayArchive(owner,inherited)
+                    local saved=_ExplorationSettlementServiceLogic:SaveManualReplayArchive(owner,inherited)
                     assert(saved.ok and saved.storageKey=='manual-replay:'..id)
                     local loaded=readWithoutWrites(owner,id)
                     assert(loaded.ok and loaded.replay.runId==id,

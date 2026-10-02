@@ -206,7 +206,8 @@ script SharedEndgameStorageSupportLogic extends Logic
 		local storageObservation = nil
 		pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
 			"SNAPSHOT_QUERY", "BatchGetAndWait", nil, #keys, "", 1) end)
-		local code, pages = storage:BatchGetAndWait(keys)
+		local result = _SharedStorageBatchLogic:ReadGlobal(port.snapshotStorageName, keys)
+		local code, pages = result.code, result.pages
 		pcall(function()
 			_DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, "")
 			_DiagnosticLogLogic:TrackStorageReadPages(storageObservation, pages)
@@ -276,6 +277,234 @@ script SharedEndgameStorageSupportLogic extends Logic
 		log("DE-PUBLIC SNAPSHOT_VALIDATED id=" .. tostring(safeSnapshot.snapshotId)
 			.. " bytes=" .. tostring(string.len(raw)))
 		return { ok = true, code = "OK", raw = raw, snapshot = safeSnapshot }
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method table SupportQueryDungeonSnapshots(table port, integer nowUtcMs, string ownerId, integer recommendedPower)
+		-- Reserves candidates for both real-user slots instead of sampling the broad legacy global pool.
+		-- Cache session catalog reads only for this invocation; do not evaluate unused branches.
+		local invocationRules1 = {}
+		local function readInvocationRule1(key)
+			if invocationRules1[key] == nil then invocationRules1[key] = _SnapshotMatchCatalogLogic:GetRuleInteger(key) end
+			return invocationRules1[key]
+		end
+		if ownerId == "" then return { ok = true, code = "OWNER_UNAVAILABLE", snapshots = {} } end
+		if not port.policyReady then return { ok = false, code = "STORAGE_POLICY_NOT_READY", snapshots = {} } end
+		port.ensureMakerCaches()
+		local denominator = readInvocationRule1("BASIS_POINTS_DENOMINATOR")
+		local tolerance = readInvocationRule1("DUNGEON_USER_TOLERANCE_BP")
+		local perBand = math.max(1, math.floor(port.snapshotQueryLimitMax / 2))
+		local rows = {}
+		if not port.isDurableRelease() then
+			for _, snapshot in pairs(port.makerSnapshots) do
+				if type(snapshot) == "table" then table.insert(rows, snapshot) end
+			end
+		else
+			local index = _EndgameSnapshotStorageLogic:GetPowerIndex(port.snapshotStorageName)
+			if index == nil then return { ok = false, code = "STORAGE_POLICY_NOT_READY", snapshots = {} } end
+			local keys = {}
+			local seen = {}
+			for _, band in ipairs({ "SIMILAR", "HIGH" }) do
+				local target = _FixedPointMathLogic:RoundHalfUp(recommendedPower * readInvocationRule1(
+					"DUNGEON_" .. band .. "_POWER_PERCENT") / readInvocationRule1("POWER_RATIO_SCALE"))
+				port.appendIndexedSnapshotKeys(index, math.ceil(target * (denominator - tolerance) / denominator),
+					math.floor(target * (denominator + tolerance) / denominator), #keys + perBand, keys, seen)
+			end
+			if #keys > 0 then
+				local storage = _EndgameSnapshotStorageLogic:GetSnapshotStorage(port.snapshotStorageName)
+				if storage == nil then return { ok = false, code = "STORAGE_POLICY_NOT_READY", snapshots = {} } end
+				local result = _SharedStorageBatchLogic:ReadGlobal(port.snapshotStorageName, keys)
+				local code, pages = result.code, result.pages
+				if code ~= 0 or pages == nil then return { ok = false, code = "SNAPSHOT_QUERY_" .. tostring(code), snapshots = {} } end
+				local read = _MasterDataValueLogic:ReadStoragePages(pages)
+				if not read.ok then return { ok = false, code = "SNAPSHOT_PAGE_" .. tostring(read.code), snapshots = {} } end
+				for _, item in ipairs(read.items) do
+					local ok, snapshot = pcall(function() return _HttpService:JSONDecode(item.Value) end)
+					if ok and type(snapshot) == "table" then table.insert(rows, snapshot) end
+				end
+			end
+		end
+		local result = {}
+		local included = {}
+		for _, band in ipairs({ "SIMILAR", "HIGH" }) do
+			local target = _FixedPointMathLogic:RoundHalfUp(recommendedPower * readInvocationRule1(
+				"DUNGEON_" .. band .. "_POWER_PERCENT") / readInvocationRule1("POWER_RATIO_SCALE"))
+			local candidates = {}
+			for _, snapshot in ipairs(rows) do
+				local id = tostring(snapshot.publicOwnerId or "")
+				local power = snapshot.power
+				if type(snapshot.snapshotId) == "string" and snapshot.snapshotId ~= ""
+					and type(power) == "number" and power == power and power > 0
+					and type(snapshot.version) == "number" and snapshot.version >= 1
+					and type(snapshot.expiresAtUtcMs) == "number" and snapshot.expiresAtUtcMs > nowUtcMs
+					and id ~= "" and id ~= ownerId and (snapshot.privateUserId or "") == ""
+					and math.abs(power - target) * denominator <= target * tolerance then
+					table.insert(candidates, snapshot)
+				end
+			end
+			table.sort(candidates, function(a, b)
+				local left = math.abs(a.power - target)
+				local right = math.abs(b.power - target)
+				if left ~= right then return left < right end
+				return tostring(a.snapshotId) < tostring(b.snapshotId)
+			end)
+			for position, snapshot in ipairs(candidates) do
+				if position <= perBand and not included[snapshot.snapshotId] then
+					included[snapshot.snapshotId] = true
+					table.insert(result, snapshot)
+				end
+			end
+		end
+		return { ok = true, code = "OK", snapshots = result }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportPackSeasonText(string raw, string prefix, integer maxBytes, table values)
+		-- Stores UTF-8 fragments under fresh immutable keys; only their manifest is published by CAS.
+		local chunkBytes = math.min(4000, maxBytes)
+		if chunkBytes < 4 or #prefix > 80 then return { ok = false, code = "SEASON_PART_POLICY_INVALID" } end
+		local first, count = 1, 0
+		while first <= #raw do
+			local last = math.min(#raw, first + chunkBytes - 1)
+			while last < #raw and string.byte(raw, last + 1) >= 128 and string.byte(raw, last + 1) < 192 do
+				last -= 1
+			end
+			count += 1
+			values[prefix .. ":" .. tostring(count)] = string.sub(raw, first, last)
+			first = last + 1
+		end
+		return { ok = true, prefix = prefix, count = count, bytes = #raw,
+			checksum = _ChampionsReplayArchiveStorageLogic:ComputeArchiveChecksum(raw) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportBuildSeasonStoragePlan(integer maxBytes, table season)
+		-- Separates immutable frozen rosters from growable progress before building a bounded CAS manifest.
+		local safe = _MasterDataValueLogic:CopyJsonSafe(season)
+		if type(safe) ~= "table" then return { ok = false, code = "SEASON_PAYLOAD_INVALID" } end
+		local values = {}
+		local version = "cs:" .. _UtilLogic:NewGuid()
+		for id, registration in pairs(safe.registrations or {}) do
+			if id ~= "schemaVersion" then
+				if type(registration) ~= "table" or type(registration.roster) ~= "table" then
+					return { ok = false, code = "SEASON_ROSTER_INVALID" }
+				end
+				local raw = _HttpService:JSONEncode({ seasonId = safe.seasonId, registrationId = id,
+					ownerToken = registration.ownerToken, roster = registration.roster })
+				local ref = registration.rosterStorageRef
+				if ref == nil or ref.bytes ~= #raw
+					or ref.checksum ~= _ChampionsReplayArchiveStorageLogic:ComputeArchiveChecksum(raw) then
+					ref = self:SupportPackSeasonText(raw, "cs:" .. _UtilLogic:NewGuid() .. ":r", maxBytes, values)
+					if not ref.ok then return ref end
+				end
+				registration.rosterStorageRef = ref
+				registration.roster = nil
+			end
+		end
+		local backup = safe.seasonStorageBackup
+		local legacy = safe.seasonStorageLegacyRaw
+		safe.seasonStorageLegacyRaw = nil
+		if legacy ~= nil and backup == nil then
+			backup = self:SupportPackSeasonText(legacy, version .. ":legacy", maxBytes, values)
+			if not backup.ok then return backup end
+		end
+		safe.seasonStorageBackup = backup
+		local progress = self:SupportPackSeasonText(_HttpService:JSONEncode(safe), version .. ":p", maxBytes, values)
+		if not progress.ok then return progress end
+		local manifest = { storageCodec = "CHAMPIONS_SEASON_PARTS_1", seasonId = safe.seasonId,
+			progress = progress, legacyBackup = backup }
+		local raw = _HttpService:JSONEncode(manifest)
+		if #raw > maxBytes then return { ok = false, code = "SEASON_PAYLOAD_TOO_LARGE" } end
+		return { ok = true, code = "OK", raw = raw, safeValue = manifest, values = values, payloadBytes = #raw }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportWriteSeasonParts(string storageName, boolean durable, table makerValues, table values)
+		-- Preserve the public season-part contract while the native I/O belongs to its storage adapter.
+		return _ChampionsSeasonPartStorageLogic:SupportWriteSeasonParts(storageName, durable, makerValues, values)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportAppendSeasonPartKeys(table ref, table keys)
+		-- Checks persisted reference shape before using it as a bounded list of fragment keys.
+		if type(ref) ~= "table" or type(ref.prefix) ~= "string" or #ref.prefix > 80
+			or string.sub(ref.prefix, 1, 3) ~= "cs:" or type(ref.count) ~= "number"
+			or type(ref.bytes) ~= "number" or ref.count < 1 or ref.count ~= math.floor(ref.count)
+			or ref.count > ref.bytes or ref.bytes < 1 then
+			return { ok = false, code = "SEASON_PART_REF_INVALID" }
+		end
+		for index = 1, ref.count do table.insert(keys, ref.prefix .. ":" .. tostring(index)) end
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportReadSeasonParts(string storageName, boolean durable, table makerValues, table keys)
+		-- Preserve the public season-part contract while the native I/O belongs to its storage adapter.
+		return _ChampionsSeasonPartStorageLogic:SupportReadSeasonParts(storageName, durable, makerValues, keys)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportUnpackSeasonText(table ref, table values)
+		-- Verifies complete bytes and checksum before any JSON is exposed to schema repair.
+		local pieces = {}
+		for index = 1, ref.count do
+			local piece = values[ref.prefix .. ":" .. tostring(index)]
+			if type(piece) ~= "string" then return { ok = false, code = "SEASON_PART_MISSING", retryable = true } end
+			table.insert(pieces, piece)
+		end
+		local raw = table.concat(pieces)
+		if #raw ~= ref.bytes or _ChampionsReplayArchiveStorageLogic:ComputeArchiveChecksum(raw) ~= ref.checksum then
+			return { ok = false, code = "SEASON_PART_CORRUPT" }
+		end
+		local ok, value = pcall(function() return _HttpService:JSONDecode(raw) end)
+		if not ok or type(value) ~= "table" then return { ok = false, code = "SEASON_PART_INVALID" } end
+		return { ok = true, code = "OK", value = value }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportHydrateSeason(string seasonId, table stored, string storageName, boolean durable, table makerValues)
+		-- Reads old flat seasons unchanged, or loads progress plus exactly the referenced frozen rosters.
+		if stored.storageCodec == nil then
+			if stored.seasonId ~= seasonId then return { ok = false, code = "SEASON_ID_MISMATCH" } end
+			stored.seasonStorageLegacyRaw = _HttpService:JSONEncode(stored)
+			return { ok = true, code = "OK", season = stored }
+		end
+		if stored.storageCodec ~= "CHAMPIONS_SEASON_PARTS_1" or stored.seasonId ~= seasonId then
+			return { ok = false, code = "SEASON_PAYLOAD_INVALID" }
+		end
+		local keys = {}
+		local checked = self:SupportAppendSeasonPartKeys(stored.progress, keys)
+		if not checked.ok then return checked end
+		local read = self:SupportReadSeasonParts(storageName, durable, makerValues, keys)
+		if not read.ok then return read end
+		local unpacked = self:SupportUnpackSeasonText(stored.progress, read.values)
+		if not unpacked.ok then return unpacked end
+		local season = unpacked.value
+		if season.seasonId ~= seasonId then return { ok = false, code = "SEASON_ID_MISMATCH" } end
+		keys = {}
+		for id, registration in pairs(season.registrations or {}) do
+			if id ~= "schemaVersion" then
+				checked = self:SupportAppendSeasonPartKeys(registration.rosterStorageRef, keys)
+				if not checked.ok then return checked end
+			end
+		end
+		read = self:SupportReadSeasonParts(storageName, durable, makerValues, keys)
+		if not read.ok then return read end
+		for id, registration in pairs(season.registrations or {}) do
+			if id ~= "schemaVersion" then
+				unpacked = self:SupportUnpackSeasonText(registration.rosterStorageRef, read.values)
+				if not unpacked.ok then return unpacked end
+				local frozen = unpacked.value
+				if frozen.seasonId ~= seasonId or frozen.registrationId ~= id
+					or frozen.ownerToken ~= registration.ownerToken or type(frozen.roster) ~= "table" then
+					return { ok = false, code = "SEASON_ROSTER_REF_MISMATCH" }
+				end
+				registration.roster = frozen.roster
+			end
+		end
+		season.seasonStorageBackup = stored.legacyBackup
+		return { ok = true, code = "OK", season = season }
 	end
 
 end

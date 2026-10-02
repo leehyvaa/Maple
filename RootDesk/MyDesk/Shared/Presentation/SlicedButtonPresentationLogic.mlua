@@ -1,0 +1,197 @@
+@Logic
+script SlicedButtonPresentationLogic extends Logic
+    property table States = nil
+    property table SharedGroupNames = nil
+    property table FrozenEntities = nil
+
+    @ExecSpace("ClientOnly")
+    method void InstallSharedGroups(table groups)
+        -- The theme owner supplies values; retain only detached names needed for visible root scans.
+        local names = {}
+        for _, group in ipairs(groups or {}) do table.insert(names, group.name) end
+        self.SharedGroupNames = names
+    end
+
+    @ExecSpace("ClientOnly")
+    method boolean IsSlicedButton(string ruid)
+        -- These rectangular skins have verified 40px borders and original heights of 154~156px.
+        if ruid == nil or ruid == "" then return false end
+        return ruid == _PresentationAssetCatalogLogic:GetRuid("UI.DISPATCH_ROSTER_CARD.AVAILABLE") or ruid == _PresentationAssetCatalogLogic:GetRuid("UI.NAV_BUTTON.SELECTED")
+            or ruid == _PresentationAssetCatalogLogic:GetRuid("UI.DISPATCH_ROSTER_CARD.SELECTED") or ruid == _PresentationAssetCatalogLogic:GetRuid("UI.NAV_BUTTON.PRESSED")
+    end
+
+    @ExecSpace("ClientOnly")
+    method void RestoreEntity(Entity entity)
+        -- Restore only fields still owned by the presentation adjustment, preserving later view writes.
+        if self.States == nil or not isvalid(entity) then return end
+        local key = tostring(entity.Id)
+        if (self.FrozenEntities or {})[key] then return end
+        local state = self.States[key]
+        if state == nil then return end
+        local rect = entity.UITransformComponent
+        local sameX = math.abs(rect.RectSize.x - state.size.x * state.factor) < 0.01
+        local sameY = math.abs(rect.RectSize.y - state.size.y * state.factor) < 0.01
+        rect.RectSize = Vector2(sameX and state.size.x or rect.RectSize.x, sameY and state.size.y or rect.RectSize.y)
+        if sameX and sameY then
+            -- Preserve an entrance animation's current multiplier as well as its resting scale.
+            rect.UIScale = Vector3(rect.UIScale.x * state.factor, rect.UIScale.y * state.factor, rect.UIScale.z)
+        elseif math.abs(rect.UIScale.x - state.scale.x / state.factor) < 0.001 and math.abs(rect.UIScale.y - state.scale.y / state.factor) < 0.001 then
+            rect.UIScale = state.scale
+        end
+        for _, entry in ipairs(state.texts) do
+            for field, value in pairs(entry.values) do
+                if math.abs(entry.component[field] - value * state.factor) < 0.01 then entry.component[field] = value end
+            end
+            if entry.padding ~= nil then
+                local p, expected = entry.component.Padding, entry.scaledPadding
+                if p.left == expected.left and p.right == expected.right and p.top == expected.top and p.bottom == expected.bottom then
+                    entry.component.Padding = RectOffset(entry.padding.left, entry.padding.right, entry.padding.top, entry.padding.bottom)
+                end
+            end
+        end
+        for _, entry in ipairs(state.children) do
+            if not isvalid(entry.entity) then continue end
+            local child = entry.entity.UITransformComponent
+            local samePositionX = math.abs(child.anchoredPosition.x - entry.position.x * state.factor) < 0.01
+            local samePositionY = math.abs(child.anchoredPosition.y - entry.position.y * state.factor) < 0.01
+            child.anchoredPosition = Vector2(samePositionX and entry.position.x or child.anchoredPosition.x, samePositionY and entry.position.y or child.anchoredPosition.y)
+            local sameScaleX = math.abs(child.UIScale.x - entry.scale.x * state.factor) < 0.001
+            local sameScaleY = math.abs(child.UIScale.y - entry.scale.y * state.factor) < 0.001
+            child.UIScale = Vector3(sameScaleX and entry.scale.x or child.UIScale.x, sameScaleY and entry.scale.y or child.UIScale.y, child.UIScale.z)
+        end
+        self.States[key] = nil
+    end
+
+    @ExecSpace("ClientOnly")
+    method void RestoreAll()
+        -- Layout and theme code always receive their authored coordinate system.
+        if self.States == nil then return end
+        local entities = {}
+        for _, state in pairs(self.States) do table.insert(entities, state.entity) end
+        for _, entity in ipairs(entities) do self:RestoreEntity(entity) end
+        self.States = {}
+    end
+
+    @ExecSpace("ClientOnly")
+    method void NormalizeEntity(Entity entity)
+        -- Keep visible size, text, child icons and hit bounds while giving the sliced center native height.
+        if not isvalid(entity) or entity.ButtonComponent == nil or entity.SpriteGUIRendererComponent == nil then return end
+        self:RestoreEntity(entity)
+        local sprite = entity.SpriteGUIRendererComponent
+        if not self:IsSlicedButton(sprite.ImageRUID.DataId) or sprite.Type == ImageType.Filled or sprite.Type == ImageType.Tiled then return end
+        sprite.Type = ImageType.Sliced
+        if (self.FrozenEntities or {})[tostring(entity.Id)] then return end
+        -- Virtualized item/avatar cells own their size and reuse pipeline independently of action buttons.
+        local content = entity:GetChildByName("MotionContent", false)
+        if isvalid(entity:GetChildByName("GradeFrame", false)) or (isvalid(content) and isvalid(content:GetChildByName("GradeFrame", false))) then return end
+        local rect = entity.UITransformComponent
+        local size, scale = rect.RectSize, rect.UIScale
+        if size.x <= 0 or size.y <= 0 then return end
+        local factor = math.max(1, 156 / size.y, 81 / size.x)
+        if factor <= 1.001 then return end
+        local children = {}
+        for _, child in ipairs(entity.Children:ToTable()) do
+            local transform = child.UITransformComponent
+            if transform == nil then continue end
+            if transform.AnchorsMin.x ~= transform.AnchorsMax.x or transform.AnchorsMin.y ~= transform.AnchorsMax.y then return end
+            table.insert(children, {entity = child, position = Vector2(transform.anchoredPosition.x, transform.anchoredPosition.y), scale = Vector3(transform.UIScale.x, transform.UIScale.y, transform.UIScale.z)})
+        end
+        local texts = {}
+        local text = entity.TextGUIRendererComponent
+        if text ~= nil then
+            local values = {}
+            for _, field in ipairs({"FontSize", "MinSize", "MaxSize"}) do values[field] = text[field] end
+            local p = text.Padding
+            local padding = p ~= nil and {left = p.left, right = p.right, top = p.top, bottom = p.bottom} or nil
+            table.insert(texts, {component = text, values = values, padding = padding})
+        end
+        local legacy = entity.TextComponent
+        if legacy ~= nil then table.insert(texts, {component = legacy, values = {FontSize = legacy.FontSize}}) end
+        self.States = self.States or {}
+        self.States[tostring(entity.Id)] = {entity = entity, size = Vector2(size.x, size.y), scale = Vector3(scale.x, scale.y, scale.z), factor = factor, children = children, texts = texts}
+        rect.RectSize = Vector2(size.x * factor, size.y * factor)
+        rect.UIScale = Vector3(scale.x / factor, scale.y / factor, scale.z)
+        for _, entry in ipairs(texts) do
+            for field, value in pairs(entry.values) do entry.component[field] = value * factor end
+            if entry.padding ~= nil then
+                local p = entry.padding
+                local scaled = {left = math.floor(p.left * factor + 0.5), right = math.floor(p.right * factor + 0.5), top = math.floor(p.top * factor + 0.5), bottom = math.floor(p.bottom * factor + 0.5)}
+                entry.scaledPadding = scaled
+                entry.component.Padding = RectOffset(scaled.left, scaled.right, scaled.top, scaled.bottom)
+            end
+        end
+        for _, entry in ipairs(children) do
+            local child = entry.entity.UITransformComponent
+            child.anchoredPosition = Vector2(entry.position.x * factor, entry.position.y * factor)
+            child.UIScale = Vector3(entry.scale.x * factor, entry.scale.y * factor, entry.scale.z)
+        end
+    end
+
+    @ExecSpace("ClientOnly")
+    method void FreezeRoot(Entity root)
+        -- Finalize hidden HOME controls once, while startup loading still covers the screen.
+        if not isvalid(root) then return end
+        self.FrozenEntities = self.FrozenEntities or {}
+        self.States = self.States or {}
+        self:NormalizeEntity(root)
+        self.FrozenEntities[tostring(root.Id)] = true
+        for _, renderer in ipairs(root:GetChildComponentsByTypeName("MOD.Core.SpriteGUIRendererComponent", true)) do
+            self:NormalizeEntity(renderer.Entity)
+            local label = renderer.Entity.TextGUIRendererComponent
+            if renderer.Entity.ButtonComponent ~= nil and label ~= nil and self:IsSlicedButton(renderer.ImageRUID.DataId) then
+                label.BestFit = false
+                label.SizeFit = false
+            end
+            local key = tostring(renderer.Entity.Id)
+            self.FrozenEntities[key] = true
+            self.States[key] = nil
+        end
+        log("DE-UI HOME_BUTTON_LAYOUT_FROZEN root=" .. root.Name)
+    end
+
+    @ExecSpace("ClientOnly")
+    method void RestoreRoot(Entity root)
+        -- Content refreshes may rewrite labels or dimensions anywhere inside a card subtree.
+        if not isvalid(root) then return end
+        self:RestoreEntity(root)
+        for _, renderer in ipairs(root:GetChildComponentsByTypeName("MOD.Core.SpriteGUIRendererComponent", true)) do
+            self:RestoreEntity(renderer.Entity)
+        end
+    end
+
+    @ExecSpace("ClientOnly")
+    method void NormalizeRoot(Entity root)
+        -- Scan only enabled screen trees at navigation/layout completion, never on every frame.
+        if not isvalid(root) or not root.EnabledInHierarchy then return end
+        self:NormalizeEntity(root)
+        for _, renderer in ipairs(root:GetChildComponentsByTypeName("MOD.Core.SpriteGUIRendererComponent", true)) do
+            if renderer.Entity.EnabledInHierarchy then self:NormalizeEntity(renderer.Entity) end
+        end
+    end
+
+    @ExecSpace("ClientOnly")
+    method void NormalizeVisible()
+        -- Include the current owner, active modal underlays and shared popup/HUD groups.
+        local path = _UIScreenRegistryLogic:ResolvePresentationRootPath(_UIScreenStateLogic.CurrentLayer, _UIScreenStateLogic.CurrentScreen)
+        if path ~= "" then self:NormalizeRoot(_EntityService:GetEntityByPath(path)) end
+        for _, rootPath in pairs(_UIScreenRegistryLogic:GetModalRootMap()) do
+            self:NormalizeRoot(_EntityService:GetEntityByPath(rootPath))
+        end
+        for _, name in ipairs(self.SharedGroupNames or {}) do self:NormalizeRoot(_EntityService:GetEntityByPath("/ui/" .. name)) end
+        local count = 0
+        for _, state in pairs(self.States or {}) do
+            if isvalid(state.entity) and state.entity.EnabledInHierarchy then
+                count += 1
+            end
+        end
+        log("DE-UI SLICED_BUTTON_LAYOUT screen=" .. _UIScreenStateLogic.CurrentScreen .. " adjusted=" .. tostring(count) .. " minNativeHeight=156 geometryPreserved=true")
+    end
+
+    @ExecSpace("ClientOnly")
+    method void OnEndPlay()
+        -- Drop temporary presentation ownership when the client session ends.
+        self.States = nil
+        self.SharedGroupNames = nil
+        self.FrozenEntities = nil
+    end
+end

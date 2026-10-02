@@ -344,7 +344,7 @@ def _extend(case: Any, name: str, methods: set[str] | None = None) -> Any:
 def _install_settlement_products(case: Any) -> None:
     """Load only current authored methods required by ClaimAuto/ACK and settlement stages."""
     selections: dict[str, set[str] | None] = {
-        "ExplorationSettlementApplicationLogic": {
+        "ExplorationSettlementServiceLogic": {
             "ClaimAuto", "ClaimAutoSettleClaimableJob", "SupportSimulateAutoSettleJob",
             "SupportFinalizeAutoSettleJob", "ClaimAutoFinalizeResponse", "ApplyAutoCharacterMeta",
             "RecordClaimEvidence", "RevertAutoJobToClaimable", "AutoEnvelope",
@@ -407,15 +407,15 @@ def _install_exact_account(case: Any, live: dict[str, Any], dispatch: dict[str, 
                            shared_stores: dict[str, dict[str, str]]) -> None:
     lua, g = case.lua, case.lua.globals()
     _install_settlement_products(case)
-    g._ExplorationSettlementApplicationLogic.CombineAutoFactsEnabled = bool(dispatch.get('_combineAutoFacts', True))
+    g._ExplorationSettlementServiceLogic.CombineAutoFactsEnabled = bool(dispatch.get('_combineAutoFacts', True))
     g.owner.GetComponent(g.owner, 'script.PendingJobComponent').CompactSettledCheckpointsEnabled = bool(dispatch.get('_compactSettledCheckpoints', True))
     lua.execute(r'''
         -- Observe product-internal duplicate/mutated flags before their stable RPC
         -- envelopes intentionally omit them. These wrappers call the current methods
         -- unchanged and do not alter any result, payload or persistence decision.
         settlementLastFinalize=nil
-        local settlementActualFinalize=_ExplorationSettlementApplicationLogic.ClaimAutoFinalizeResponse
-        _ExplorationSettlementApplicationLogic.ClaimAutoFinalizeResponse=function(self,entity,unit,domains,data,result,refreshed,jobId)
+        local settlementActualFinalize=_ExplorationSettlementServiceLogic.ClaimAutoFinalizeResponse
+        _ExplorationSettlementServiceLogic.ClaimAutoFinalizeResponse=function(self,entity,unit,domains,data,result,refreshed,jobId)
             settlementLastFinalize={ok=result~=nil and result.ok==true,
                 code=result~=nil and tostring(result.code or '') or '',
                 duplicate=result~=nil and result.duplicate==true,
@@ -621,8 +621,8 @@ def _prepare_initial_durable(case: Any, payloads: dict[str, str], initial_stored
 
 def _claim(case: Any, job_id: str, squad_id: str, action: str) -> Any:
     g = case.lua.globals()
-    return g._ExplorationSettlementApplicationLogic.ClaimAuto(
-        g._ExplorationSettlementApplicationLogic, g.owner, squad_id, job_id, action)
+    return g._ExplorationSettlementServiceLogic.ClaimAuto(
+        g._ExplorationSettlementServiceLogic, g.owner, squad_id, job_id, action)
 
 
 def _ack(case: Any, job_id: str, squad_id: str, action: str) -> Any:

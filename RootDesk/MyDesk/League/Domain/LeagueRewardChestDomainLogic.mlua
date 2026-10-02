@@ -5,6 +5,7 @@ script LeagueRewardChestDomainLogic extends Logic
 
 	property integer MaxSlotCount = 3
 
+
 	property table CachedRewards = nil
 
 	property table CachedRewardsById = nil
@@ -44,7 +45,7 @@ script LeagueRewardChestDomainLogic extends Logic
 		if self.IsReady and self.CachedRewards ~= nil then
 			return true
 		end
-		local handle = _DataService:GetTable(self.DataSetName)
+		local handle = _GameDataRepositoryLogic:GetTable(self.DataSetName)
 		if handle == nil then
 			return self:FailLoad("LEAGUE_REWARD_CHEST_DATASET_MISSING")
 		end
@@ -54,6 +55,8 @@ script LeagueRewardChestDomainLogic extends Logic
 		local rewards = {}
 		local byId = {}
 		local total = 0
+		local maxTokenReward = _LeagueCatalogLogic:GetRuleInteger("REWARD_CHEST_MAX_TOKEN_REWARD")
+		if maxTokenReward < 1 then return self:FailLoad("LEAGUE_REWARD_CHEST_TOKEN_POLICY_INVALID") end
 		for row = 1, handle:GetRowCount() do
 			if handle:GetCell(row, "enabled") == "true" then
 				local reward = {
@@ -73,8 +76,8 @@ script LeagueRewardChestDomainLogic extends Logic
 				if store ~= "GOLD" and store ~= "WALLET" then
 					return self:FailLoad("LEAGUE_REWARD_CHEST_ITEM_STORE_INVALID")
 				end
-				if reward.itemId == "expedition_token" then
-					return self:FailLoad("LEAGUE_REWARD_CHEST_ITEM_FORBIDDEN")
+				if reward.itemId == "expedition_token" and reward.amount > maxTokenReward then
+					return self:FailLoad("LEAGUE_REWARD_CHEST_TOKEN_LIMIT")
 				end
 				reward.store = store
 				total = total + reward.weight
@@ -105,6 +108,12 @@ script LeagueRewardChestDomainLogic extends Logic
 			end
 		end
 		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetMaxExpeditionTokenReward()
+		-- Shared reward validation limit; consumers never depend on another Logic's startup ordering.
+		return _LeagueCatalogLogic:GetRuleInteger("REWARD_CHEST_MAX_TOKEN_REWARD")
 	end
 
 	@ExecSpace("ServerOnly")
@@ -175,6 +184,10 @@ script LeagueRewardChestDomainLogic extends Logic
 		local slots = {}
 		for _, entry in ipairs(chest.slots) do
 			local reward = self.CachedRewardsById ~= nil and self.CachedRewardsById[entry.rewardId or ""] or nil
+			-- Frozen rewards keep their amount even when their catalog row is retired.
+			if reward == nil then
+				reward = self:FindItemPresentation(entry.itemId or "")
+			end
 			table.insert(slots, { slot = entry.slot or 0, rewardId = entry.rewardId or "",
 				itemId = entry.itemId or "", amount = entry.amount or 0,
 				labelKey = reward ~= nil and reward.labelKey or "",

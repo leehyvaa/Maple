@@ -15,6 +15,11 @@ class BasicProjectileRegression(unittest.TestCase):
         self.h.load_class('PlacementCombatEffectsPresenterLogic', {'GetContext',
             'QueueImpact', 'DrainImpacts', 'UpdateImpacts', 'CompleteBasicFlight', 'ResetMonsterPose'})
         self.lua = self.h.lua
+        import csv
+        assets_path = Path(__file__).resolve().parents[4] / 'RootDesk/MyDesk/Data/Catalogs/PresentationAssetData.csv'
+        with assets_path.open(encoding='utf-8-sig', newline='') as stream:
+            assets = {row['assetKey']: row['ruid'] for row in csv.DictReader(stream)}
+        self.lua.globals()._PresentationAssetCatalogLogic = self.lua.table_from({'GetRuid': lambda _, key: assets.get(key, '')})
         self.lua.execute('''
             p=_PlacementCombatEffectsPresenterLogic
             p.ImpactJobs={}; p.ImpactQueues={}; p.ImpactEffects={}
@@ -138,6 +143,11 @@ class BasicMotionReleaseRegression(unittest.TestCase):
             'RequestMotion', 'UpdateMotion', 'ObserveMotion', 'CompleteBasicFlight',
             'QueueImpact', 'DrainImpacts', 'UpdateImpacts', 'ResetMonsterPose'})
         self.lua = self.h.lua
+        import csv
+        assets_path = Path(__file__).resolve().parents[4] / 'RootDesk/MyDesk/Data/Catalogs/PresentationAssetData.csv'
+        with assets_path.open(encoding='utf-8-sig', newline='') as stream:
+            assets = {row['assetKey']: row['ruid'] for row in csv.DictReader(stream)}
+        self.lua.globals()._PresentationAssetCatalogLogic = self.lua.table_from({'GetRuid': lambda _, key: assets.get(key, '')})
         self.lua.execute('''
             local vector={}
             function Vector3(x,y,z) return {x=x,y=y,z=z} end
@@ -249,11 +259,12 @@ class BasicServerMetadataRegression(unittest.TestCase):
         h = create_harness()
         h.load_class('HeadlessCombatEffectLogic', {'ApplyDamageKindEffect'})
         h.load_class('HeadlessCombatHitPipelineLogic')
+        h.load_class('HeadlessCombatDamageResolutionLogic', {'ApplyDerivedDamage', 'ResolveDamageKindModifiers'})
         h.lua.execute('''
             local p=_HeadlessCombatEffectLogic
-            _HeadlessCombatDamageResolutionLogic={ResolveDamageKindModifiers=function() return {hit=false} end}
+            _CombatDamageCalculationLogic={ResolveDamageKindModifiers=function() return {hit=false} end}
             _MonsterSkillV2PassiveLogic={ModifyEffect=function(self,source,effect) return effect end,Miss=function() end}
-            _HeadlessCombatResultLogic={PushCue=function(s,c,q) table.insert(c,q) end}
+            _HeadlessCombatResultLogic={PushCue=function(s,c,q) table.insert(c,q) end, NextRandom=_HeadlessCombatResultLogic.NextRandom}
             local cues={}
             p:ApplyDamageKindEffect({id='s'},{id='t'},
                 {basicAttackId='x'}, {},{},cues,10,{},10000)
@@ -268,7 +279,7 @@ class BasicServerMetadataRegression(unittest.TestCase):
         h.load_class('HeadlessCombatEffectLogic', {'ApplyProjectileKindEffects', 'LandProjectiles'})
         h.lua.execute('''
             _CombatRuntimeCatalogLogic={GetInteger=function(s,k) return 64 end}
-            _CombatSpatialCatalogLogic={GetInteger=function(s,k) return 1000 end}
+            _CombatSpatialCatalogLogic={GetInteger=function(s,k) return 1000 end, GetDeploymentRules=function() return authoredCombatDeployment end}
             _PlacementCombatGridLogic={Distance=function(s,a,b) return 3 end}
             _MonsterSkillCombatLogic={AfterAction=function() end}
             _CombatColliderLogic={
@@ -279,7 +290,7 @@ class BasicServerMetadataRegression(unittest.TestCase):
                     assert(skill.effect.basicAttackId==p.impact.basicAttackId)
                     return {targets={u[2]},interval={minX=0,maxX=3}}
                 end}
-            _HeadlessCombatResultLogic={PushCue=function(s,c,q) table.insert(c,q) end}
+            _HeadlessCombatResultLogic={PushCue=function(s,c,q) table.insert(c,q) end, NextRandom=_HeadlessCombatResultLogic.NextRandom}
             _HeadlessCombatUnitTargetLogic={GetUnitById=function(s,u,id) return u[1] end}
             local effectLogic=_HeadlessCombatEffectLogic
             applied={}

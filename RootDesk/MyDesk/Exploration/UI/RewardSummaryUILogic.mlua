@@ -69,12 +69,12 @@ script RewardSummaryUILogic extends Logic
 		if not ok or type(summary) ~= "table" then return { ok = false, code = "PAYLOAD_INVALID" } end
 		local validated = _ManualRewardSummaryHandoffLogic:Validate(summary, summary.sourceActionId or "")
 		if not validated.ok then return validated end
-		local manualView = _ManualExplorationMapGraphPresenterLogic:GetRegisteredView("default")
-		local run = manualView ~= nil and manualView.Run or nil
-		if manualView == nil or manualView.SessionActive ~= true or run == nil
+		local manualView = _ManualExplorationMapGraphPresenterLogic:GetContext("default")
+		local run = manualView ~= nil and manualView.GetRun() or nil
+		if manualView == nil or manualView.GetSessionActive() ~= true or run == nil
 			or run.runId ~= summary.runId or run.version ~= summary.version then
 			log_warning("DE-REWARD SESSION_MISMATCH hasView=" .. tostring(manualView ~= nil)
-				.. " active=" .. tostring(manualView ~= nil and manualView.SessionActive or false)
+				.. " active=" .. tostring(manualView ~= nil and manualView.GetSessionActive() or false)
 				.. " runId=" .. tostring(run ~= nil and run.runId or "nil")
 				.. " payloadRunId=" .. tostring(summary.runId)
 				.. " version=" .. tostring(run ~= nil and run.version or "nil")
@@ -150,10 +150,14 @@ script RewardSummaryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string LabelText(table row)
+		-- Resource labels reuse the cargo catalog; generic settlement items retain warehouse metadata.
 		if row.kind == "RESOURCE_ITEM" then
 			local presentation = _ManualExplorationPresentationCatalogLogic:GetRecoveredResourcePresentation(
 				row.resourceId or "")
-			return presentation ~= nil and presentation.label or ""
+			if presentation ~= nil then return presentation.label end
+			local catalog = _GrowthItemCatalogLogic:GetSnapshot()
+			return catalog ~= nil and _GrowthItemCatalogLogic:ItemName(catalog, row.resourceId or "")
+				or tostring(row.displayName or row.resourceId or "")
 		end
 		if row.kind == "SUPPLY" then return _PresentationCopyCatalogLogic:Text("ui.reward_summary.supply") end
 		if row.kind == "EQUIPMENT" then return row.displayName or row.templateId or "" end
@@ -162,7 +166,7 @@ script RewardSummaryUILogic extends Logic
 			local prefix = catalog ~= nil and _GrowthItemCatalogLogic:ItemName(catalog, row.templateId or "") or ""
 			return prefix ~= "" and (prefix .. " - " .. tostring(row.displayName or "")) or tostring(row.displayName or row.templateId or "")
 		end
-		if row.kind == "GATHERING_MATERIAL" or row.kind == "MATERIAL" or row.kind == "CONSUMABLE" then
+		if (row.templateId or "") ~= "" then
 			local catalog = _GrowthItemCatalogLogic:GetSnapshot()
 			local name = catalog ~= nil and _GrowthItemCatalogLogic:ItemName(catalog, row.templateId or "") or ""
 			return name ~= "" and name or tostring(row.displayName or row.templateId or "")
@@ -172,28 +176,30 @@ script RewardSummaryUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void BindResourceIcon(Entity row, table data)
-		-- Resource, equipment and growth reward icons use the same grade as warehouse tiles.
+		-- Supply uses the exploration HUD meat; resource and item fallbacks share warehouse metadata.
 		local icon = row:GetChildByName("Icon", false)
 		if not isvalid(icon) then return end
-		_ItemGradePresentationLogic:ApplyItemStripe(icon,
-			data.kind ~= "SUPPLY" and (data.resourceId or data.templateId or "") or "", data.kind or "", 0)
+		_SkillStoneIconPresentationLogic:Clear(icon)
 		icon.SpriteGUIRendererComponent.ImageRUID = DataRef("")
 		icon.Enable = false
 		local ruid = ""
 		local resourceId = tostring(data.resourceId or "")
-		if data.kind == "RESOURCE_ITEM" then
+		if data.kind == "SUPPLY" then
+			ruid = _PresentationAssetCatalogLogic:GetRuid("UI.REWARD_ITEM.SUPPLY")
+		elseif data.kind == "RESOURCE_ITEM" then
 			local presentation = _ManualExplorationPresentationCatalogLogic:GetRecoveredResourcePresentation(resourceId)
 			local assetKey = presentation ~= nil and presentation.assetKey or ""
 			ruid = assetKey ~= "" and _PresentationAssetCatalogLogic:GetRuid(assetKey) or ""
+			if ruid == "" and resourceId ~= "" then
+				local catalog = _GrowthItemCatalogLogic:GetSnapshot()
+				ruid = catalog ~= nil and _GrowthItemCatalogLogic:ItemIconRuid(catalog, resourceId) or ""
+			end
 		elseif data.kind == "EQUIPMENT" then
 			local visual = _PresentationAssetCatalogLogic:GetEquipmentVisual(data.templateId or "")
 			ruid = visual ~= nil and (visual.iconImageRuid or "") or ""
-		elseif data.kind == "SKILL_STONE" or data.kind == "GATHERING_MATERIAL"
-			or data.kind == "MATERIAL" or data.kind == "CONSUMABLE" then
+		elseif (data.templateId or "") ~= "" then
 			local catalog = _GrowthItemCatalogLogic:GetSnapshot()
 			ruid = catalog ~= nil and _GrowthItemCatalogLogic:ItemIconRuid(catalog, data.templateId or "") or ""
-		else
-			return
 		end
 		if ruid == nil or ruid == "" then
 			log_warning("DE-REWARD ICON_MISSING kind=" .. tostring(data.kind) .. " id="
@@ -202,7 +208,12 @@ script RewardSummaryUILogic extends Logic
 		end
 		icon.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid)
 		icon.SpriteGUIRendererComponent.Color = Color.white
+		icon.SpriteGUIRendererComponent.Type = ImageType.Simple
+		icon.SpriteGUIRendererComponent.PreserveSprite = PreserveSpriteType.None
+		icon.SpriteGUIRendererComponent.LocalPosition = Vector2.zero
+		icon.SpriteGUIRendererComponent.LocalScale = Vector2(1, 1)
 		icon.Enable = true
+		_SkillStoneIconPresentationLogic:Apply(icon, data.templateId or "")
 		log("DE-REWARD ICON_BOUND kind=" .. tostring(data.kind) .. " id="
 			.. tostring(data.resourceId or data.templateId or "") .. " ruid=" .. ruid)
 	end
@@ -365,7 +376,7 @@ script RewardSummaryUILogic extends Logic
 			self.SettlementMesoPanel.Enable = true
 		end
 			if isvalid(self.SettlementMesoLabel) then
-				self.SettlementMesoLabel.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.acquired_meso")
+				self.SettlementMesoLabel.Text = "ui.reward_summary.acquired_meso"
 		end
 		if isvalid(self.SettlementMesoAmount) then
 			self.SettlementMesoAmount.Text = "0"
@@ -545,9 +556,8 @@ script RewardSummaryUILogic extends Logic
 		local base = total - bonus - conversion
 		local format = function(value) return _UIMotionSequenceSupportLogic:FormatInteger(value, true) end
 		self.SettlementMesoAmount.Text = format(total)
-			self.SettlementMesoLabel.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.settlement_final_meso")
-			self.SettlementBreakdown.Text = string.format(_PresentationCopyCatalogLogic:Text("ui.reward_summary.settlement_breakdown"),
-				format(base), format(conversion), format(bonus), format(total))
+			self.SettlementMesoLabel.Text = "ui.reward_summary.settlement_final_meso"
+			self.SettlementBreakdown.Text = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.reward_summary.settlement_breakdown"), { format(base), format(conversion), format(bonus), format(total) })
 	end
 
 	@ExecSpace("ClientOnly")
@@ -608,9 +618,6 @@ script RewardSummaryUILogic extends Logic
 			return
 		end
 		self.Confirming = true
-		if isvalid(self.ConfirmButton) then
-			_UIPresentationMotionLogic:Play(self.ConfirmButton.Entity, "PRESS")
-		end
 		if self.ConfirmButton ~= nil then self.ConfirmButton.Enable = false end
 
 		if self.PresentationMode == "FINAL_SETTLEMENT" then

@@ -14,6 +14,9 @@ script LiveOpsEventBoardUILogic extends Logic
 	property table CellBindings = {}
 	property table CellIndexes = {}
 	property integer SelectedIndex = 0
+	property integer BoardRevision = -1
+	property string LatestRequestId = ""
+	property table CachedBoardRows = nil
 
 	@ExecSpace("ClientOnly")
 	method any GetBridge()
@@ -25,6 +28,7 @@ script LiveOpsEventBoardUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Wires the official event-board sample interaction pattern to project navigation.
+		self.BoardRevision, self.LatestRequestId, self.CachedBoardRows = -1, "", nil
 		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
 		self.Handlers.enter = self.EnterButton.Entity:ConnectEvent(ButtonClickEvent, self.EnterSelected)
 		self.EnterButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.p2.liveops.enter")
@@ -37,6 +41,7 @@ script LiveOpsEventBoardUILogic extends Logic
 		self.ScreenRoot.Enable = true
 		self.SelectedIndex = 0
 		self.EnterButton.Entity.Enable = false
+		if self.CachedBoardRows ~= nil then self:ApplyBoard(self.BoardRevision, self.CachedBoardRows) end
 		self:Refresh()
 	end
 
@@ -50,7 +55,10 @@ script LiveOpsEventBoardUILogic extends Logic
 	method void Refresh()
 		-- Requests the server-authored visible-event projection.
 		local bridge = self:GetBridge()
-		if bridge ~= nil then _GameRequestBridgeFeatureLogic:RequestGetLiveOps(bridge, "liveops:" .. _UtilLogic:NewGuid()) end
+		if bridge ~= nil then
+			self.LatestRequestId = "liveops:" .. _UtilLogic:NewGuid()
+			_GameRequestBridgeFeatureLogic:RequestGetLiveOps(bridge, self.LatestRequestId)
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -62,8 +70,8 @@ script LiveOpsEventBoardUILogic extends Logic
 		if self.CellBindings[key] == nil then self.CellBindings[key] = { entity = entity, connection = entity:ConnectEvent(ButtonClickEvent, function() self:Select(self.CellIndexes[key]) end) } end
 		local item = self.Events[index]
 		entity.Enable = item ~= nil
-		if item ~= nil then entity.TextGUIRendererComponent.Text = self:ResolveLocalized(item.titleKey, item.titleKey)
-			.. "  [" .. self:ResolveStatusText(item.status) .. "]" end
+		if item ~= nil then entity.TextGUIRendererComponent.Text = self:ResolveRowTitle(item)
+			.. "  [" .. (item.rowKind == "NOTICE" and self:ResolveLocalized("ui.p2.liveops.notice", "Notice") or self:ResolveStatusText(item.status)) .. "]" end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -72,10 +80,48 @@ script LiveOpsEventBoardUILogic extends Logic
 		local item = self.Events[index]
 		if item == nil then return end
 		self.SelectedIndex = index
-		self.NameText.Text = self:ResolveLocalized(item.titleKey, item.titleKey)
-		self.BodyText.Text = self:ResolveLocalized(item.descriptionKey, item.descriptionKey)
+		self.NameText.Text = self:ResolveRowTitle(item)
+		self.BodyText.Text = item.rowKind == "NOTICE" and (item.message or "") or self:ResolveLocalized(item.descriptionKey, item.descriptionKey)
 		self.TimeText.Text = tostring(item.startUtcMs) .. " ~ " .. tostring(item.endUtcMs)
 		self.EnterButton.Entity.Enable = item.ctaAction ~= nil and item.ctaAction ~= "" and item.status >= 3 and item.status <= 4
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ResolveRowTitle(table item)
+		-- Notices carry operator-authored plain text; event rows retain their localization keys.
+		if item.rowKind == "NOTICE" then return item.message or "" end
+		return self:ResolveLocalized(item.titleKey, item.titleKey)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyBoard(integer revision, table rows)
+		-- Render the exact successful snapshot before acknowledging it; late responses cannot replace newer rows.
+		if revision < self.BoardRevision then return end
+		self.BoardRevision, self.Events, self.SelectedIndex = revision, rows or {}, 0
+		self.CachedBoardRows = self.Events
+		self.EnterButton.Entity.Enable = false
+		self.NameText.Text = self:ResolveLocalized("ui.p2.liveops.select", "Select an item.")
+		self.BodyText.Text, self.TimeText.Text = "", ""
+		self.EventRecyclerEntity.RecycleScrollView:SetTotalCount(#self.Events, false)
+		self.StatusText.Text = tostring(#self.Events)
+		local rowsJson = #self.Events == 0 and "[]" or _HttpService:JSONEncode(self.Events)
+		_UIPresentationEventBusLogic:Publish("NOTIFICATION_BADGE", "BOARD_VIEWED",
+			"{\"revision\":" .. tostring(revision) .. ",\"data\":" .. rowsJson .. "}")
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnBoardUpdate(UIPresentationEvent event)
+		-- Retain fresh rows while closed; an open board renders them without another GetLiveOps request.
+		if event.Topic ~= "NOTIFICATION_BADGE" or event.Action ~= "BOARD" then return end
+		local payload = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
+			event.Action, event.PayloadJson, "NOTIFICATION_BADGE")
+		if payload ~= nil and type(payload.revision) == "number" and type(payload.data) == "table" then
+			local revision = math.floor(payload.revision)
+			if revision < self.BoardRevision then return end
+			self.BoardRevision, self.CachedBoardRows = revision, payload.data
+			if self.ScreenRoot.Enable and _UIScreenStateLogic.CurrentScreen == "LIVEOPS" then self:ApplyBoard(revision, payload.data) end
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -116,6 +162,7 @@ script LiveOpsEventBoardUILogic extends Logic
 	method void ResetSession()
 		-- Clears transient selection when navigation changes owners.
 		self.ScreenRoot.Enable = false
+		self.LatestRequestId = ""
 	end
 
 	@ExecSpace("ClientOnly")
@@ -132,16 +179,18 @@ script LiveOpsEventBoardUILogic extends Logic
 		-- Applies only the event-board request result while this screen owns presentation.
 		if event.Topic ~= "REQUEST_RESULT" or event.Action ~= "GetLiveOps" or not self.ScreenRoot.Enable then return end
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if envelope ~= nil and envelope.clientActionId ~= self.LatestRequestId then return end
+		self.LatestRequestId = ""
 		if envelope == nil or not envelope.ok then
 			self.StatusText.Text = envelope ~= nil and envelope.code or "INVALID_RESPONSE"
 			return
 		end
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
-		self.Events = payload ~= nil and (payload.events or {}) or {}
-		self.SelectedIndex = 0
-		self.EnterButton.Entity.Enable = false
-		self.EventRecyclerEntity.RecycleScrollView:SetTotalCount(#self.Events, false)
-		self.StatusText.Text = tostring(#self.Events)
+		if payload == nil or type(payload.events) ~= "table" or type(payload.boardRevision) ~= "number" then
+			self.StatusText.Text = "INVALID_RESPONSE"
+			return
+		end
+		self:ApplyBoard(math.floor(payload.boardRevision), payload.events)
 	end
 
 end

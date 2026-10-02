@@ -21,6 +21,7 @@ class OperatorWorkspaceTests(unittest.TestCase):
         self.h.load_class("OperatorWorkspaceViewSupportLogic")
         read_contract.bind_handlers(self.h, "OperatorWorkspaceUILogic")
         self.h.lua.execute(r'''
+            _EntityService = _EntityService or {}
             controls = {}
             local WINDOW = "/ui/OperationsAdminUI/ScreenRoot/SafeArea/Window/"
             local function control(path)

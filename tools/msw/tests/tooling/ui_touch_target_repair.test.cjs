@@ -81,8 +81,8 @@ test("UI_QA reviewed repair: baseline -> patch is exact, geometry-only, overlap-
       const file = path.join(dir, `${ui}.ui`);
       fs.copyFileSync(path.join(ROOT, "ui", `${ui}.ui`), file);
       const builder = load(file);
-      for (const [rel, geometry] of Object.entries(BASELINE[ui])) {
-        quiet(() => builder.patchComponent(`/ui/${ui}/${rel}`, TRANSFORM, structuredClone(geometry)));
+      for (const [rel] of TARGETS[ui]) {
+        quiet(() => builder.patchComponent(`/ui/${ui}/${rel}`, TRANSFORM, structuredClone(BASELINE[ui][rel])));
       }
       quiet(() => builder.write(file));
     }

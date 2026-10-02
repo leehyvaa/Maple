@@ -134,8 +134,8 @@ function buildOutputs() {
           } while (existingKeys.has(key));
           const row = new Array(localeHeader.length).fill("");
           row[keyIndex] = key;
-          row[sourceIndex] = sourceIdentifier(prefix, nextNumber - 1);
-          row[noteIndex] = `${className} presentation copy; edit ko/en here`;
+          row[sourceIndex] = korean;
+          row[noteIndex] = `${className} presentation copy; edit every locale column here`;
           row[koIndex] = korean;
           row[enIndex] = korean;
           localeEntries.push(row);
@@ -156,6 +156,11 @@ function buildOutputs() {
   }
 
   localeEntries.sort((left, right) => String(left[keyIndex]).localeCompare(String(right[keyIndex]), "en"));
+  const missingTranslations = localeEntries.flatMap(row => localeCatalog.enabledLocaleColumns
+    .filter(locale => !row[localeHeader.indexOf(locale)])
+    .map(locale => `${row[keyIndex]}:${locale}`));
+  invariant(missingTranslations.length === 0,
+    `LOCALE_TRANSLATION_REQUIRED: fill translations before publishing copy replacements: ${missingTranslations.join(", ")}`);
   const plannedLocaleRows = [localeHeader, ...localeEntries];
   const routeEntries = localeEntries.map((row, index) => ({
     key: row[keyIndex],

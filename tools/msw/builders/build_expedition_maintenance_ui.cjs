@@ -269,7 +269,7 @@ text("ScreenRoot/Window/EquipmentTab/ItemInfoText", "아이템 정보", { pos: [
 text("ScreenRoot/Window/EquipmentTab/DamageReductionText", "피해 감소 계산", { pos: [480, -145], rect_size: [410, 52], size: 24, color: "#55351B", alignment: 3, bestfit: true, min_size: 20, max_size: 24, overflow: 2 });
 button("ScreenRoot/Window/EquipmentTab/EquipButton", "장착", { anchor: "bottom-center", pos: [390, 18], rect_size: [280, 92], image_ruid: R.ok, font_size: 27 });
 button("ScreenRoot/Window/EquipmentTab/UnequipButton", "슬롯 해제", { anchor: "bottom-center", pos: [0, 18], rect_size: [310, 92], font_size: 27 });
-button("ScreenRoot/Window/EquipmentTab/DismantleButton", "장비 분해", { anchor: "bottom-center", pos: [-390, 18], rect_size: [310, 92], font_size: 27 });
+button("ScreenRoot/Window/EquipmentTab/DismantleButton", "장비 판매", { anchor: "bottom-center", pos: [-390, 18], rect_size: [310, 92], font_size: 27 });
 button("ScreenRoot/Window/EquipmentTab/EngravingButton", "마법각인", { anchor: "bottom-center", pos: [-600, 18], rect_size: [210, 92], font_size: 27 });
 
 b.empty("ScreenRoot/Window/GrowthTab", { pos: [0, -90], rect_size: [1460, 560], enable: false });
@@ -558,6 +558,8 @@ b.patch(equipmentContent + "/OwnerLabel", { rect_size: [120, 18], pos: [0, -55] 
 b.patch(equipmentContent + "/EquippedBadge", { rect_size: [32, 24], pos: [-6, -6] });
 b.patch(equipmentContent + "/EquippedBadge/Label", { rect_size: [32, 24], pos: [0, 0] });
 
+require("./lib/equipment_optimization_ui.cjs").applyEquipmentOptimizationUi(b);
+require('./patch_skill_stone_icons.cjs').applySkillStoneIcons(b);
 b.write(OUTPUT, {
   lint: true, strict: true, lint_verbose: true,
     bind: { mlua: "RootDesk/MyDesk/Expedition/UI/ExpeditionMaintenanceUILogic.mlua", props: {

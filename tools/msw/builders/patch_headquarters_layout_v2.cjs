@@ -197,7 +197,10 @@ b.patchComponent(H+'/LeagueRechargeButton', 'MOD.Core.ButtonComponent', {
     NormalColor: { r: 1, g: 1, b: 1, a: 1 },
     HighlightedColor: { r: 1.2, g: 1.2, b: 1.2, a: 1 },
     PressedColor: { r: 0.75, g: 0.75, b: 0.75, a: 1 },
-    DisabledColor: { r: 0.85, g: 0.85, b: 0.85, a: 0.9 }
+    SelectedColor: { r: 1, g: 1, b: 1, a: 1 },
+    DisabledColor: { r: 0.85, g: 0.85, b: 0.85, a: 0.9 },
+    ColorMultiplier: 1,
+    FadeDuration: 0.1
   }
 });
 b.patchComponent(H+'/LeagueRechargeButton', T, {

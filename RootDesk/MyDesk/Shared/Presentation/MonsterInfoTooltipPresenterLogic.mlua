@@ -31,6 +31,7 @@ script MonsterInfoTooltipPresenterLogic extends Logic
 		if not isvalid(tooltip) then return end
 		local icon = tooltip:GetChildByName("Icon")
 		if isvalid(icon) then
+			_SkillStoneIconPresentationLogic:Clear(icon)
 			icon.Enable = (iconRuid or "") ~= ""
 			if icon.Enable then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(iconRuid) end
 		end
@@ -205,6 +206,7 @@ script MonsterInfoTooltipPresenterLogic extends Logic
 		end
 		local resolved = self:ResolveItem(catalog, item)
 		self:Apply(tooltip, resolved.iconRuid, resolved.name, self:ItemKindLabel(item.kind), "", resolved.body)
+		_SkillStoneIconPresentationLogic:Apply(tooltip:GetChildByName("Icon"), item.templateId or "")
 		self:Show(tooltip)
 	end
 

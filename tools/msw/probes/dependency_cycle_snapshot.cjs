@@ -3,6 +3,7 @@
 // Writes or prints the dependency-cycle ratchet fixtures (plan 2026-09-27 P0).
 //   node tools/msw/probes/dependency_cycle_snapshot.cjs            -> print summary only
 //   node tools/msw/probes/dependency_cycle_snapshot.cjs --write    -> refresh current state in both fixtures
+//   node tools/msw/probes/dependency_cycle_snapshot.cjs --write-cycles-only -> tighten cycles without accepting storage changes
 // The immutable P0 ceilings (`p0` blocks) are copied forward unchanged; only `current` moves.
 // Tightening is expected after every phase; loosening above P0 is rejected by the ratchet tests.
 
@@ -50,7 +51,7 @@ function storageState() {
 
 const cycles = cycleState();
 const storage = storageState();
-if (process.argv.includes("--write")) {
+if (process.argv.includes("--write") || process.argv.includes("--write-cycles-only")) {
   const previousCycle = readJson(cycleFixture);
   const previousStorage = readJson(storageFixture);
   const p0Cycle = previousCycle?.p0 || { measuredAt: new Date().toISOString().slice(0, 10), scc: cycles.scc,
@@ -62,7 +63,7 @@ if (process.argv.includes("--write")) {
     note: "Strong class graph of audit_release.cjs. current must equal the live graph; p0 is the immutable ceiling.",
     p0: p0Cycle, current: cycles }, null, 1) + "\n");
   const p0Storage = previousStorage?.p0 || { measuredAt: new Date().toISOString().slice(0, 10), total: storage.total, byApi: storage.byApi };
-  fs.writeFileSync(storageFixture, JSON.stringify({ schemaVersion: 1,
+  if (!process.argv.includes("--write-cycles-only")) fs.writeFileSync(storageFixture, JSON.stringify({ schemaVersion: 1,
     plan: "Docs/plan/DungeonExplorers_Dependency_Cycle_Resolution_Plan_20260927.md section 4.3-1",
     note: "Native DataStorage request sites. current must equal the live inventory (moves are reviewed as a diff); per-API totals may never exceed p0.",
     p0: p0Storage, current: storage }, null, 1) + "\n");

@@ -14,10 +14,12 @@ script ExpeditionDispatchRosterPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ApplyRosterCard(table entry, Entity entity, Entity nameEntity, Entity stateEntity, table starEntities)
+		-- Render continuous ability stars on every cell rebind and retain promotion as an explicit label.
 		if not isvalid(entity) then
 			return
 		end
 		entity.Enable = entry ~= nil
+		_CharacterAbilityStarPresenterLogic:Render(entity:GetChildByName("AbilityRating"), entry ~= nil and entry.character or nil)
 		if entry == nil then
 			for starIndex = 1, 5 do
 				local starEntity = starEntities ~= nil and starEntities[starIndex] or nil
@@ -41,10 +43,13 @@ script ExpeditionDispatchRosterPresenterLogic extends Logic
 		entity.SpriteGUIRendererComponent.Color = entry.lock ~= ""
 			and self:ResolveColor("DISPATCH_LOCKED_CARD") or Color.white
 		entity.ButtonComponent.Enable = true
-		local promotion = math.min(5, math.max(0, entry.promotion or 0))
+		local promotionLabel = entity:GetChildByName("PromotionLabel")
+		if isvalid(promotionLabel) then
+			promotionLabel.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.character.rating.promotion"), { tostring(entry.promotion or 0) })
+		end
 		for starIndex = 1, 5 do
-			local starEntity = starEntities ~= nil and starEntities[starIndex] or nil
-			if isvalid(starEntity) then starEntity.Enable = promotion >= starIndex end
+			local starEntity = entity:GetChildByName("Star" .. tostring(starIndex))
+			if isvalid(starEntity) then starEntity.Enable = false end
 		end
 	end
 
@@ -66,10 +71,14 @@ script ExpeditionDispatchRosterPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ApplyCharacterDetail(table dto, table viewIn)
+		-- Refresh the ability rating together with the selected member detail, including empty selection.
 		local view = viewIn
-		-- Updates client presentation state for apply character detail.
 		if dto == nil or view == nil then
 			return
+		end
+		if isvalid(view.detailNameEntity) then
+			_CharacterAbilityStarPresenterLogic:Render(view.detailNameEntity.Parent:GetChildByName("AbilityRating"),
+				dto.hasCharacter == true and dto.character or nil)
 		end
 		if dto.hasCharacter ~= true then
 			if isvalid(view.detailNameEntity) then

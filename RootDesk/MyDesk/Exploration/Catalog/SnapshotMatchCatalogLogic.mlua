@@ -69,7 +69,17 @@ script SnapshotMatchCatalogLogic extends Logic
 			STAT_VALUE_MIN = { unit = "STAT", minimum = 1, maximum = 1000000 },
 			COMBATANT_LEVEL_MIN = { unit = "LEVEL", minimum = 1, maximum = 1000 },
 			SKILL_LEVEL_MIN = { unit = "LEVEL", minimum = 1, maximum = 1000 },
-			DEFAULT_PROFILE_COMBAT_PERCENT = { unit = "PERCENT", minimum = 100, maximum = 1000 }
+			DEFAULT_PROFILE_COMBAT_PERCENT = { unit = "PERCENT", minimum = 100, maximum = 1000 },
+			DUNGEON_LOW_POWER_PERCENT = { unit = "PERCENT", minimum = 1, maximum = 1000 },
+			DUNGEON_SIMILAR_POWER_PERCENT = { unit = "PERCENT", minimum = 1, maximum = 1000 },
+			DUNGEON_HIGH_POWER_PERCENT = { unit = "PERCENT", minimum = 1, maximum = 1000 },
+			EQUIPMENT_SCORE_ERROR_WEIGHT = { unit = "WEIGHT", minimum = 1, maximum = 100000 },
+			EQUIPMENT_MISSING_WEAPON_COST = { unit = "WEIGHT", minimum = 1, maximum = 100000 },
+			EQUIPMENT_MISSING_ARMOR_COST = { unit = "WEIGHT", minimum = 1, maximum = 100000 },
+			EQUIPMENT_MISSING_ACCESSORY_COST = { unit = "WEIGHT", minimum = 1, maximum = 100000 },
+			EQUIPMENT_MAGIC_MISMATCH_COST = { unit = "WEIGHT", minimum = 1, maximum = 100000 },
+			EQUIPMENT_RANGE_MISMATCH_COST = { unit = "WEIGHT", minimum = 1, maximum = 100000 },
+			DUNGEON_USER_TOLERANCE_BP = { unit = "BASIS_POINTS", minimum = 0, maximum = 1000 }
 		}
 	end
 
@@ -115,7 +125,9 @@ script SnapshotMatchCatalogLogic extends Logic
 			or rules.HIGH_SLOT_MIN_RIVALS.value > rules.RIVAL_COUNT_MAX.value
 			or rules.SIMILAR_SLOT_MIN_RIVALS.value > rules.RIVAL_COUNT_MAX.value
 			or rules.HIGH_SLOT_COUNT.value >= rules.RIVAL_COUNT_MAX.value
-			or rules.GENERATED_SLOT_RESERVE.value > rules.RIVAL_COUNT_MAX.value then
+			or rules.GENERATED_SLOT_RESERVE.value > rules.RIVAL_COUNT_MAX.value
+			or rules.DUNGEON_LOW_POWER_PERCENT.value >= rules.DUNGEON_SIMILAR_POWER_PERCENT.value
+			or rules.DUNGEON_SIMILAR_POWER_PERCENT.value >= rules.DUNGEON_HIGH_POWER_PERCENT.value then
 			return nil
 		end
 		return rules

@@ -141,6 +141,10 @@ script DimensionalInvasionDomainLogic extends Logic
 			log("DE-INVASION START node=" .. nodeId .. " tick=" .. tostring(tick) .. " forced=" .. tostring(forced))
 			local spawnCollision = self.SpawnCollisionPort
 			local collision = spawnCollision(run, env.dimensionalBoss, nodeId, nodeId)
+			if collision == "BOSS_SESSION_WAITING" then
+				run.stopReason = collision
+				return { ok = true, stopReason = collision }
+			end
 			if collision ~= "NONE" and collision ~= "REPLAY" then
 				return { ok = false, code = collision or "INVASION_SPAWN_COMBAT_FAILED" }
 			end

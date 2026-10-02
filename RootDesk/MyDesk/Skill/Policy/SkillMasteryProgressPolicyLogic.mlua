@@ -17,9 +17,9 @@ script SkillMasteryProgressPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method integer GetRunExpShareBp()
-		-- Share of a character's run experience that also flows into slot mastery.
-		return math.max(0, math.floor(_SkillGrowthRuleCatalogLogic:GetSystemNumber("MASTERY_RUN_EXP_SHARE_BP")))
+	method integer GetRunSlotExp()
+		-- Mastery experience each trained slot earns from one fully retained dungeon settlement.
+		return math.max(0, math.floor(_SkillGrowthRuleCatalogLogic:GetSystemNumber("MASTERY_RUN_SLOT_EXP")))
 	end
 
 	@ExecSpace("ServerOnly")
@@ -104,21 +104,17 @@ script SkillMasteryProgressPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table GrantRunMasteryExp(table character, integer characterExpAmount)
-		-- Dungeon runs raise slot mastery alongside the character's own level. The pool is a
-		-- data-authored share of the same run experience, split evenly so a character carrying
-		-- five skills trains each of them more slowly than one carrying a single skill.
-		local shareBp = self:GetRunExpShareBp()
+	method table GrantRunMasteryExp(table character, integer retainedBp)
+		-- Each dungeon settlement gives every trained slot the same flat amount, scaled only by
+		-- the settlement's experience retention. It is deliberately not a share of run
+		-- experience: that made one top-grade run worth dozens of low-grade ones and split a
+		-- full loadout five ways, so the number of runs to a mastery level could not be tuned.
 		local basisPoints = _FixedPointMathLogic:BasisPointsFull()
-		local pool = math.floor(math.max(0, math.floor(characterExpAmount or 0)) * shareBp / basisPoints)
+		local retained = math.max(0, math.min(basisPoints, math.floor(retainedBp or 0)))
+		local perSlot = math.floor(self:GetRunSlotExp() * retained / basisPoints)
 		local slots = self:CollectTrainableSlots(character)
-		if pool <= 0 or #slots == 0 then
-			return { ok = true, code = "OK", pool = pool, perSlot = 0, slots = 0,
-				levelsGained = 0, mutated = false }
-		end
-		local perSlot = math.floor(pool / #slots)
-		if perSlot <= 0 then
-			return { ok = true, code = "OK", pool = pool, perSlot = 0, slots = #slots,
+		if perSlot <= 0 or #slots == 0 then
+			return { ok = true, code = "OK", perSlot = perSlot, slots = #slots,
 				levelsGained = 0, mutated = false }
 		end
 		local levelsGained = 0
@@ -130,7 +126,7 @@ script SkillMasteryProgressPolicyLogic extends Logic
 				mutated = mutated or applied.mutated
 			end
 		end
-		return { ok = true, code = "OK", pool = pool, perSlot = perSlot, slots = #slots,
+		return { ok = true, code = "OK", perSlot = perSlot, slots = #slots,
 			levelsGained = levelsGained, mutated = mutated }
 	end
 
@@ -147,7 +143,7 @@ script SkillMasteryProgressPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table PlanStoneSpend(table character, table spends)
+	method table PlanStoneSpend(table character, table spends, integer currentCharacterVersion)
 		-- Normalizes and validates a confirm-time spend list before anything is debited. Rejecting
 		-- the whole plan on a bad entry is deliberate: a partial apply would charge stones for
 		-- slots the player never saw succeed.
@@ -169,8 +165,11 @@ script SkillMasteryProgressPolicyLogic extends Logic
 				return { ok = false, code = "MASTERY_SPEND_INVALID" }
 			end
 			for key, _ in pairs(spend) do
-				if key ~= "slot" and key ~= "count" then return { ok = false, code = "MASTERY_SPEND_INVALID" } end
+				if key ~= "slot" and key ~= "count" and key ~= "expectedSkillId"
+					and key ~= "expectedCharacterVersion" then return { ok = false, code = "MASTERY_SPEND_INVALID" } end
 			end
+			local index = _SkillLoadoutPolicyLogic:SlotIndex(slot)
+			if index < 1 or index > maxSlots then return { ok = false, code = "MASTERY_SPEND_INVALID" } end
 			if seen[slot] == true then
 				return { ok = false, code = "MASTERY_SPEND_DUPLICATE_SLOT" }
 			end
@@ -178,6 +177,12 @@ script SkillMasteryProgressPolicyLogic extends Logic
 				and character.skillSlotMetadata[slot] or nil
 			local skillId = character ~= nil and character.skillSlots ~= nil
 				and (character.skillSlots[slot] or "") or ""
+			-- Cost-free slot swaps still change Characters; compare the exact viewed skill and version.
+			if type(spend.expectedSkillId) ~= "string" or spend.expectedSkillId == ""
+				or not _CoreSchemaLogic:IsFiniteInteger(spend.expectedCharacterVersion, 0, 9007199254740991)
+				or spend.expectedCharacterVersion ~= currentCharacterVersion or spend.expectedSkillId ~= skillId then
+				return { ok = false, code = "VERSION_CONFLICT" }
+			end
 			if metadata == nil or skillId == "" or metadata.skillId ~= skillId then
 				return { ok = false, code = "MASTERY_SLOT_EMPTY" }
 			end

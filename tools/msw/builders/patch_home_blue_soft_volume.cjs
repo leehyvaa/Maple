@@ -29,6 +29,9 @@ b.patchComponent(W+'/ResourceHudText',T,{BestFit:true,MinSize:20,MaxSize:31,Font
 for(const [name,id] of [['MesoIcon','icon-gold'],['EnergyIcon','icon-energy'],['DimensionCrystalIcon','icon-gem'],['LiveOpsButton','icon-event'],['SettingsButton','icon-settings'],[H+'/MailboxButton','icon-mail']]){
  const p=name.startsWith(H)?name:W+'/'+name;skin(p,id==='icon-event'?'home-ref-icon-event':id,0);b.patchComponent(p,S,{PreserveSprite:1});
 }
+// Currency artwork follows the selected crystal asset when the HOME theme is reapplied.
+const crystal=JSON.parse(fs.readFileSync(path.join(root,'SourceAssets/UI/Shop/DimensionCrystal/manifest.json'),'utf8'));
+b.patchComponent(W+'/DimensionCrystalIcon',S,{ImageRUID:{DataId:crystal.ruid}});
 for(const [name,id] of [['ManagementButton','home-ref-icon-explorer'],['ManualButton','icon-expedition'],['WarehouseButton','icon-chest'],['ShopButton','icon-coins'],['ScoutButton','icon-scout']])button(H+'/'+name,id,36);
 button(W+'/ObjectivesButton','icon-mission',36);
 // Keep each navigation icon and label as one centered group after width scaling.
@@ -43,6 +46,8 @@ for(const name of ['AllianceButton','OperationsButton'])b.patchComponent(H+'/'+n
 for(const [name,id,x,y,width,font] of [['SkillShowcaseButton','icon-skill',405,-42,244,34],['MiniGameTestButton','icon-minigame',405,-150,244,24],['AdminButton','icon-settings',622,-150,158,30]]){
  const p=W+'/'+name;b.patch(p,{pos:[x,y],rect_size:[width,98]});button(p,id,font);
 }
+// The Maker-only shortcut must keep its label when this theme is reapplied.
+b.patchComponent(W+'/MiniGameTestButton',T,{Text:'ui.minigame.test.title',IsLocalizationKey:true,AllowAutomaticTranslation:true,Enable:true});
 // The facility strip is part of the card, with independent content beneath it.
 b.sprite(H+'/FacilityPanel/ThemeHeader',{image_ruid:r['home-ref-facility-header'],sprite_type:0,color:'#FFFFFF',anchor:'top-center',pivot:[.5,.5],pos:[0,-56],rect_size:[448,112],raycast:false});
 b.patch(H+'/FacilityPanel/ThemeHeader',{display_order:0});

@@ -158,7 +158,7 @@ class ManualCommandResponseRegression(unittest.TestCase):
             ephemeral_header = prepared.headerJson
             -- The ephemeral manual terminal branch settles a league entry inside the same command.
             _LeagueApplicationLogic = { SettleMatch = function() return { ok = true, code = "LEAGUE_NO_PENDING_MATCH" } end }
-            _ExplorationSettlementApplicationLogic = { ClaimManual = function(self, owner, profile, runId, version, actionId)
+            _ExplorationSettlementServiceLogic = { ClaimManual = function(self, owner, profile, runId, version, actionId)
                 local data = runState:GetAuthoritativeRunData(runId)
                 return runState:Success(data.run, version, true) end }
             -- Controlled domain effect; all serialization/publication after it uses actual methods.

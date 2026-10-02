@@ -21,6 +21,15 @@ function compensateCloseScale(builder, window = WINDOW) {
   }
   const inverse = { x: 1 / sx, y: 1 / sy, z: 1 };
   builder.patchComponent(button, TRANSFORM, { UIScale: inverse, Scale: { ...inverse } });
+  const icon = `${button}/Icon`;
+  if (builder.find(icon)?.jsonString.enable !== false
+      && builder.getComponent(icon, "MOD.Core.SpriteGUIRendererComponent")?.Enable !== false
+      && builder.getComponent(icon, "MOD.Core.SpriteGUIRendererComponent")) {
+    const t = builder.getComponent(icon, TRANSFORM);
+    builder.patchComponent(icon, TRANSFORM, { RectSize: { x: 88, y: 88 },
+      OffsetMin: {x:t.anchoredPosition.x-88*t.Pivot.x,y:t.anchoredPosition.y-88*t.Pivot.y},
+      OffsetMax: {x:t.anchoredPosition.x+88*(1-t.Pivot.x),y:t.anchoredPosition.y+88*(1-t.Pivot.y)} });
+  }
   return builder;
 }
 

@@ -72,9 +72,16 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method integer SupportEquipmentConfirmGeneration()
+		-- Exposes the confirmation generation owned by this interaction surface.
+		return self._T.equipmentConfirmSerial or 0
+	end
+
+	@ExecSpace("ClientOnly")
 	method void SupportCancelEquipmentConfirm(string sessionKey)
 		-- Closes the reusable confirmation overlay and clears its pending action.
 		local action = self.PendingEquipmentAction
+		self._T.equipmentConfirmSerial = (self._T.equipmentConfirmSerial or 0) + 1
 		if isvalid(self.EquipmentConfirmPopup) then
 			self.EquipmentConfirmPopup.Enable = false
 		end
@@ -97,8 +104,31 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 			context.StatusText.Text = message
 			return
 		end
+		self._T.equipmentConfirmSerial = (self._T.equipmentConfirmSerial or 0) + 1
 		self.PendingEquipmentAction = action
 		self.PendingEquipmentItemId = context.GetSelectedItemId()
+		-- Member detail hides EquipmentTab; use the existing global two-button dialog instead.
+		if not self.EquipmentConfirmPopup.Parent.EnabledInHierarchy then
+			local serial = self._T.equipmentConfirmSerial
+			local itemId = self.PendingEquipmentItemId
+			local screen = _UIScreenStateLogic.CurrentScreen
+			local shown = _NoticePopupLogic:ShowNotice({ message = message, reason = "MAINTENANCE_EQUIPMENT_CONFIRM",
+				dedupKey = "equipment-confirm:" .. tostring(serial),
+				onConfirm = function()
+					if self._T.equipmentConfirmSerial ~= serial or self.PendingEquipmentItemId ~= itemId
+						or self.PendingEquipmentAction ~= action then return end
+					if _UIScreenStateLogic.CurrentScreen ~= screen or not context.ScreenRoot.EnabledInHierarchy then
+						self:SupportCancelEquipmentConfirm(sessionKey); return
+					end
+					self:SupportConfirmEquipmentAction(sessionKey)
+				end,
+				onCancel = function()
+					if self._T.equipmentConfirmSerial == serial then self:SupportCancelEquipmentConfirm(sessionKey) end
+				end })
+			if not shown then self:SupportCancelEquipmentConfirm(sessionKey); context.StatusText.Text = message end
+			log("DE-MAINT EQUIPMENT_CONFIRM_GLOBAL action=" .. tostring(action) .. " shown=" .. tostring(shown))
+			return
+		end
 		self.EquipmentConfirmMessageText.Text = message
 		if isvalid(self.EquipmentConfirmButton) then
 			self.EquipmentConfirmButton.Entity.Enable = true
@@ -139,6 +169,8 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportResetSession(string sessionKey)
+		-- Invalidates queued equipment confirmations when this screen visit ends.
+		self:SupportCancelEquipmentConfirm(sessionKey)
 		_ExpeditionMaintenanceGridPresenterLogic:ResetSession()
 		-- Releases the session timer when another screen takes over presentation.
 		-- Button wiring is owned by the Logic lifetime and must survive routing: this Logic is a
@@ -152,6 +184,7 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		temp.maintenanceLoadQueued = false
 		temp.maintenancePendingPayload = nil
 		temp.maintenanceLoading = false
+		temp.maintenancePreview = false
 		temp.maintenanceRequestIds = {}
 		context.SetPendingReleaseVersion(0)
 		context.SetPendingCharacterAction("")
@@ -171,6 +204,7 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		temp.maintenanceLoadQueued = false
 		temp.maintenancePendingPayload = nil
 		temp.maintenanceLoading = false
+		temp.maintenancePreview = false
 		temp.maintenanceRequestIds = {}
 		context.SetPendingReleaseVersion(0)
 		context.SetPendingCharacterAction("")
@@ -451,6 +485,7 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		temp.maintenanceOpenedAt = _UtilLogic.ElapsedSeconds
 		temp.maintenancePendingPayload = nil
 		temp.maintenanceLoading = true
+		temp.maintenancePreview = false
 		context.BumpSnapshotLoadSerial()
 		context.BumpAvatarApplySerial()
 		if context.GetAvatarSettleTimerId() > 0 then

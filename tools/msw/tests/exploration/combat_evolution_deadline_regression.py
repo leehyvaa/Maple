@@ -36,8 +36,9 @@ class CombatEvolutionDeadlineRegression(unittest.TestCase):
             "GetRowCount": lambda _: len(rows),
             "GetCell": lambda _, index, key: rows[index - 1][key],
         })
+        previous = self.lua.globals()._DataService.GetTable
         self.lua.globals()._DataService = self.lua.table_from({
-            "GetTable": lambda _, name: data_table if name == "UniqueSkillEvolutionData" else None,
+            "GetTable": lambda owner, name: data_table if name == "UniqueSkillEvolutionData" else previous(owner, name),
         })
         with (catalog / "CombatRuntimeRuleData.csv").open(encoding="utf-8-sig", newline="") as stream:
             strings = {row["ruleId"]: row["stringValue"] for row in csv.DictReader(stream)}

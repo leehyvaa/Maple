@@ -1,4 +1,4 @@
-"""Production lineage selection, retirement candidates and skill-choice persistence.
+"""Production legacy migration, owned-skill selection, retirement and persistence.
 
 CSV-backed catalogs and production Lua run in the host harness. Native storage/UI
 are separate Maker checks; these tests do not claim engine coverage.
@@ -37,7 +37,8 @@ class UniqueSelectionInheritance(unittest.TestCase):
             rows = list(csv.DictReader(f))
         data = self.lua.table_from({'GetRowCount': lambda _: len(rows),
                                    'GetCell': lambda _, i, key: rows[i - 1][key]})
-        self.lua.globals()._DataService = self.lua.table_from({'GetTable': lambda _, name: data})
+        previous = self.lua.globals()._DataService.GetTable
+        self.lua.globals()._DataService = self.lua.table_from({'GetTable': lambda owner, name: data if name == 'UniqueSkillEvolutionData' else previous(owner, name)})
         with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/MonsterSkillData.csv').open(encoding='utf-8-sig', newline='') as f:
             monsters = {r['skillId']: {'id': r['skillId'], 'name': r['displayName'], 'grade': r['grade']} for r in csv.DictReader(f)}
         self.lua.globals().monsters = self.lua.table_from(monsters, recursive=True)
@@ -125,11 +126,13 @@ class UniqueSelectionInheritance(unittest.TestCase):
         ''')
 
     def test_promotion_unlocks_next_skill_without_replacing_selection(self):
+        self.h.load_class('CharacterGenerationCatalogLogic', {'StableHash'})
+        self.h.load_class('DeterministicRandomLogic', {'LegacyCharacterHashV1', 'Djb2HashV1', 'Djb2HashFromSeedV1'})
         self.lua.execute('''
             _CharacterLifecycleCatalogLogic={GetLifecycleRule=function() return {promotionPotentialCap=100} end}
             _FacilityTrainingPolicyLogic={GetPotentialGain=function() return 0 end}
             _FacilityScoutPolicyLogic={RollPersonalityTag=function() return 'TEST' end}
-            _DeterministicRandomLogic={LegacyFacilityPersonalitySeedV1=function() return 1 end}
+            _DeterministicRandomLogic.LegacyFacilityPersonalitySeedV1=function() return 1 end
             local ch=character(2) ch.potential=0 ch.overflowExp=0
             ch.equippedUniqueSkillId='unique_v2_vitality_s1'
             assert(_FacilityJobDomainLogic:ClaimJob_HandlePromote({},ch,{jobId='job',seed=1}).ok)
@@ -192,19 +195,32 @@ class UniqueSelectionInheritance(unittest.TestCase):
         ''')
 
     def test_inherited_unique_keeps_exact_stage_when_equipped_and_reinherited(self):
+        self.h.load_class('SkillLoadoutPolicyLogic')
+        self.h.load_class('SkillDefinitionCatalogLogic', {'CanonicalUniqueSkillIdAtLevel'})
+        with (ROOT/'RootDesk/MyDesk/Data/Catalogs/SkillSlotUnlockData.csv').open(encoding='utf-8-sig',newline='') as f:
+            permissions={int(r['slotCount']): {'activeAllowed': r['activeAllowed']=='true',
+                'topAllowed':r['topAllowed']=='true'} for r in csv.DictReader(f)}
+        self.lua.globals().permissions=self.lua.table_from(permissions,recursive=True)
         self.lua.execute('''
             _FacilityTrainingDomainLogic={NormalizeCharacter=function(self,ch) return ch end}
+            local canonicalAtLevel=_SkillDefinitionCatalogLogic.CanonicalUniqueSkillIdAtLevel
             _SkillDefinitionCatalogLogic={CanonicalSkillId=function() return '' end,
                 GetUniqueSkill=function(self,id) return catalog:Get(id,1) end,
-                CanonicalUniqueSkillId=function(self,id) return id end,GetSkill=function() return nil end}
-            _SkillLoadoutPolicyLogic={SlotIndex=function(self,s) return tonumber(string.sub(s,5)) end}
+                CanonicalUniqueSkillId=function(self,id) return id end,GetSkill=function() return nil end,
+                EnsureLoaded=function() return true end,CanonicalUniqueSkillIdAtLevel=canonicalAtLevel}
+            _SkillGrowthRuleCatalogLogic.EnsureLoaded=function() return true end
+            _SkillGrowthRuleCatalogLogic.GetMaximumSlotCount=function() return 5 end
+            _SkillGrowthRuleCatalogLogic.GetSlotPermission=function(_,i) return permissions[i] end
+            _SkillGrowthRuleCatalogLogic.GetSystemNumber=function() return 3 end
             _SkillEconomyCatalogLogic={GetMaximumRetirementLegacyLevel=function() return 4 end}
             local ch=character(3)
             ch.pendingLevelUps={count=1,offersById={offer={state='SKILL_CHOICE',result={
                 inheritedSkillId='unique_v2_frost_s4',inheritedSkillLevel=4,inheritedOriginInstructorId='teacher'}}}}
-            local result=_GrowthChoiceLogic:ResolveSkillChoice(ch,'offer','unique_v2_frost_s4','slot4',true)
-            assert(result.ok and ch.skillSlots.slot4=='unique_v2_frost_s4')
-            assert(ch.skillSlotMetadata.slot4.inheritedLevel==4)
+            local blocked=_GrowthChoiceLogic:ResolveSkillChoice(ch,'offer','unique_v2_frost_s4','slot4',true)
+            assert(not blocked.ok and blocked.code=='ACTIVE_SLOT_RESTRICTED')
+            local result=_GrowthChoiceLogic:ResolveSkillChoice(ch,'offer','unique_v2_frost_s4','slot3',true)
+            assert(result.ok and ch.skillSlots.slot3=='unique_v2_frost_s4')
+            assert(ch.skillSlotMetadata.slot3.inheritedLevel==4)
             local c=_SkillInheritancePolicyLogic:SelectCandidate(ch,'unique_v2_frost_s4')
             assert(c.ok and c.legacyLevel==4 and c.originInstructorId=='teacher')
         ''')

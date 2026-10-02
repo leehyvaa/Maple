@@ -23,13 +23,9 @@ script StrategyPlanSelectionLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table EnsureSelection(any facade)
-		-- Allocates selection state on the hosting UI facade when missing.
-		local facadeView = facade
-		if facadeView.StrategySelection == nil then
-			facadeView.StrategySelection = self:CreateDefaultSelection()
-		end
-		local selection = facadeView.StrategySelection
+	method table EnsureSelection(table selectionIn)
+		-- Allocates selection state on the hosting UI selectionIn when missing.
+		local selection = selectionIn or self:CreateDefaultSelection()
 		if selection.rivalTokens == nil then
 			selection.rivalTokens = {}
 		end
@@ -49,9 +45,9 @@ script StrategyPlanSelectionLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SetRivalTokens(any facade, table rivalTokens)
+	method void SetRivalTokens(table selectionIn, table rivalTokens)
 		-- Replaces the public rival-token cycle list used by hunt/avoid/cooperate toggles.
-		local selection = self:EnsureSelection(facade)
+		local selection = self:EnsureSelection(selectionIn)
 		local tokens = { schemaVersion = 1 }
 		local seen = { schemaVersion = 1 }
 		for _, token in ipairs(rivalTokens or {}) do
@@ -65,19 +61,19 @@ script StrategyPlanSelectionLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SelectStrategy(any facade, string strategyId)
+	method void SelectStrategy(table selectionIn, string strategyId)
 		-- Accepts only the five canonical strategy IDs.
 		if not self:IsCanonicalStrategyId(strategyId) then
 			return
 		end
-		local selection = self:EnsureSelection(facade)
+		local selection = self:EnsureSelection(selectionIn)
 		selection.strategyId = strategyId
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ToggleAggressiveFarming(any facade)
+	method void ToggleAggressiveFarming(table selectionIn)
 		-- Flips incidental farming use vs skip for FARMING/RESOURCE arrivals.
-		local selection = self:EnsureSelection(facade)
+		local selection = self:EnsureSelection(selectionIn)
 		selection.aggressiveFarming = selection.aggressiveFarming ~= true
 	end
 
@@ -113,9 +109,9 @@ script StrategyPlanSelectionLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string CycleTokenList(any facade, string listField)
+	method string CycleTokenList(table selectionIn, string listField)
 		-- Cycles rival tokens and toggles membership in the selected relation array.
-		local selection = self:EnsureSelection(facade)
+		local selection = self:EnsureSelection(selectionIn)
 		local rivals = selection.rivalTokens or {}
 		if #rivals < 1 then
 			selection[listField] = { schemaVersion = 1 }
@@ -134,21 +130,21 @@ script StrategyPlanSelectionLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void CycleHuntToken(any facade)
+	method void CycleHuntToken(table selectionIn)
 		-- Toggles the next public rival into or out of huntTokens.
-		self:CycleTokenList(facade, "huntTokens")
+		self:CycleTokenList(selectionIn, "huntTokens")
 	end
 
 	@ExecSpace("ClientOnly")
-	method void CycleAvoidToken(any facade)
+	method void CycleAvoidToken(table selectionIn)
 		-- Toggles the next public rival into or out of avoidTokens.
-		self:CycleTokenList(facade, "avoidTokens")
+		self:CycleTokenList(selectionIn, "avoidTokens")
 	end
 
 	@ExecSpace("ClientOnly")
-	method void CycleCooperateToken(any facade)
+	method void CycleCooperateToken(table selectionIn)
 		-- Toggles the next public rival into or out of cooperateTokens.
-		self:CycleTokenList(facade, "cooperateTokens")
+		self:CycleTokenList(selectionIn, "cooperateTokens")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -191,9 +187,9 @@ script StrategyPlanSelectionLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string FormatSummary(any facade)
+	method string FormatSummary(table selectionIn)
 		-- One-line summary shown above dispatch / submit.
-		local selection = self:EnsureSelection(facade)
+		local selection = self:EnsureSelection(selectionIn)
 		local farm = selection.aggressiveFarming == true
 			and _PresentationCopyCatalogLogic:Text("ui.auto.079")
 			or _PresentationCopyCatalogLogic:Text("ui.auto.080")

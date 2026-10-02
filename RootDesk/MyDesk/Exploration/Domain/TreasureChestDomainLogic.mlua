@@ -151,11 +151,19 @@ script TreasureChestDomainLogic extends Logic
 		if reward == nil then
 			return { ok = false, code = "TREASURE_CHEST_REWARD_GRADE_MISSING" }
 		end
-		local spent = self:SpendKey(party, activity.nodeId)
+		local stagedParty = _AsyncSnapshotLogic:CopyValue(party)
+		local spent = self:SpendKey(stagedParty, activity.nodeId)
 		if spent.ok ~= true then
 			return spent
 		end
-		local payout = self:SupportApplyPayout(run, party, activity, reward, verifiedScore)
+		local payout = self:SupportApplyPayout(run, stagedParty, activity, reward, verifiedScore)
+		-- Manual and automatic callers share this boundary: no key/chest/resource commit before items exist.
+		local carried = _ManualProgressionCargoSupportLogic:MaterializePendingRewards({ runId = run.runId,
+			seed = run.seed, dungeonId = run.dungeonId, dungeonGrade = run.dungeonGrade, manual = run }, stagedParty,
+			"treasure-chest:" .. tostring(activity.nodeId) .. ":" .. tostring(party.partyId) .. ":" .. tostring(activity.activityToken))
+		if not carried.ok then return carried end
+		for key, _ in pairs(party) do if stagedParty[key] == nil then party[key] = nil end end
+		for key, value in pairs(stagedParty) do party[key] = value end
 		self:MarkChestConsumed(run, activity.nodeId)
 		log("DE-TREASURE CHEST_OPENED party=" .. tostring(party.partyId)
 			.. " node=" .. tostring(activity.nodeId) .. " grade=" .. tostring(grade)

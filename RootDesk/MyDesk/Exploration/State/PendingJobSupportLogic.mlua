@@ -21,10 +21,13 @@ script PendingJobSupportLogic extends Logic
 			bossHp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP"),
 			portOpenTick = _ExplorationRuleCatalogLogic:GetPortOpenTick(dungeon.grade),
 			weeklySeed = weeklySeed, weeklyMutation = _AsyncSnapshotLogic:CopyValue(weeklyMutation) }
+		local frozenRivals = _AsyncSnapshotLogic:CopyValue(matchedRivals)
+		frozenRivals.schemaVersion = 2
+		frozenRivals.targetCount = #(frozenRivals.parties or {})
 		return { schemaVersion = 1, snapshotRuleVersion = "auto-snapshot-v4",
 			userId = publicOwnerId, squadId = active.squadId, memberIds = active.memberIds, combatants = snapshots,
 			partyCount = _ManualExplorationLogic:GetPartyCountForDungeon(dungeon),
-			rivalRoster = matchedRivals.parties,
+			rivalRoster = frozenRivals,
 			rivalMatchSummary = { userCount = matchedRivals.userCount,
 				generatedCount = matchedRivals.npcCount, bandCounts = matchedRivals.bandCounts },
 			dungeonTheme = dungeon.themeId, dungeonGrade = dungeon.grade,
@@ -167,6 +170,7 @@ script PendingJobSupportLogic extends Logic
 		if normalizedPlan ~= nil then normalizedPlan.mutationDifficulty = frozenMutationConfig end
 		local rivalBuild = self:SupportBuildAutoExplorationRivals(ownerEntity, active, snapshots, dungeon, data,
 			nowUtcMs, rivalSnapshotCandidates, directive, normalizedPlan)
+		if rivalBuild.matchedRivals.ok == false then return { ok = false, code = rivalBuild.matchedRivals.code, mutated = false } end
 		local dungeonConvenience = _CommerceEntitlementLogic:GetDungeonModifiers(resourcesHandle:CreateWorkingCopy(), nowUtcMs, false)
 		for _, snapshot in ipairs(snapshots) do
 			snapshot.dungeonConvenience = dungeonConvenience
@@ -174,7 +178,7 @@ script PendingJobSupportLogic extends Logic
 		local weeklySeed = _CalendarRuleCatalogLogic:GetUtcWeekIndex(nowUtcMs)
 		local weeklyMutation = _MutationDifficultyPolicyLogic:BuildEnvironmentMutation(frozenMutationConfig)
 		local jobId = "auto:" .. _UtilLogic:NewGuid()
-		local dungeonLayout = _AutoExplorationLogic:BuildDungeonLayoutSnapshotForSession(rivalBuild.jobSeed, dungeon, jobId)
+		local dungeonLayout = self:SupportBuildAutoDungeonLayout(rivalBuild.jobSeed, dungeon, jobId, rivalBuild.matchedRivals)
 		if dungeonLayout.invalid == true then return { ok = false,
 			code = dungeonLayout.code or "NODE_LAYOUT_INVALID", mutated = false } end
 		dungeonLayout.weeklySeed = weeklySeed
@@ -195,6 +199,7 @@ script PendingJobSupportLogic extends Logic
 		local frozenSnapshot = self:SupportBuildAutoFrozenSnapshot(active, snapshots, rivalBuild.matchedRivals, dungeon,
 			rivalBuild.jobSeed, weeklySeed, weeklyMutation, dungeonLayout, frozenCollapseTick, dungeonConvenience,
 			rivalBuild.publicOwnerId)
+		if rivalBuild.matchedRivals.matchingRule == "LEAGUE_LOADOUT_V3" then frozenSnapshot.partyCount = 1 + #rivalBuild.matchedRivals.parties end
 		frozenSnapshot.strategyPlan = normalizedPlan
 		if frozenMutationConfig ~= nil then
 			frozenSnapshot.environmentSnapshot.mutationDifficulty = _AsyncSnapshotLogic:CopyValue(frozenMutationConfig)
@@ -217,6 +222,24 @@ script PendingJobSupportLogic extends Logic
 		return { ok = true, code = "OK", mutated = true, job = persisted.job, publicSnapshot = rivalBuild.publicSnapshot,
 			payloadJson = persisted.payloadJson, data = persisted.data,
 			ephemeralToken = persisted.ephemeralToken, storageModel = persisted.storageModel }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportBuildAutoDungeonLayout(integer seed, table dungeon, string layoutId, table matchedRivals)
+		-- Uses one start per scheduled league team while preserving the selected dungeon's grade and content.
+		local layoutDungeon = dungeon
+		if matchedRivals.matchingRule == "LEAGUE_LOADOUT_V3" then
+			layoutDungeon = _MasterDataValueLogic:CopyValue(dungeon)
+			local count = 1 + #matchedRivals.parties
+			local graph = _DungeonCatalogLogic:GetGraph(dungeon.nodeMapId)
+			if graph == nil or #graph.startOrder ~= count then graph = _DungeonCatalogLogic:GetGraphForPartyCount(count) end
+			if graph == nil or #graph.startOrder ~= count then
+				return { invalid = true, code = "LEAGUE_GRAPH_MISSING" }
+			end
+			layoutDungeon.nodeMapId = graph.graphId
+			layoutDungeon.partyCount = count
+		end
+		return _AutoExplorationLogic:BuildDungeonLayoutSnapshotForSession(seed, layoutDungeon, layoutId)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -254,8 +277,10 @@ script PendingJobSupportLogic extends Logic
 		local jobSeed = _AutoExplorationPolicyCatalogLogic:GetInteger("AUTO_JOB_SEED_OFFSET")
 			+ (nowUtcMs % _AutoExplorationPolicyCatalogLogic:GetInteger("AUTO_JOB_SEED_MODULUS"))
 		local selectedPower = 0
+		local selectedMemberIds = {}
 		for _, selectedSnapshot in ipairs(snapshots) do
 			selectedPower += selectedSnapshot.power or 0
+			table.insert(selectedMemberIds, selectedSnapshot.characterId or "")
 		end
 		local core = ownerEntity:GetComponent("script.PlayerCoreDataComponent")
 		local publicOwnerId = core ~= nil and core:GetOrCreatePublicOwnerId() or ""
@@ -276,13 +301,21 @@ script PendingJobSupportLogic extends Logic
 		end
 		local partyCount = _ManualExplorationLogic:GetPartyCountForDungeon(dungeon)
 		local rivalCount = partyCount - 1
-		local generatedRivals = _ManualExplorationLogic:BuildGeneratedRivalSnapshots(jobSeed, rivalCount)
+		local generatedRivals = {}
 		-- Dungeon rivals anchor to the dungeon's recommended power (see BuildDungeonAnchoredMatch);
 		-- player-anchored matching stays reserved for Champions League content.
-		local matchedRivals = _AsyncSnapshotLogic:BuildDungeonAnchoredMatch(eligibleRivals, generatedRivals,
+		local leagueData = {}
+		if active.squadId == _SquadRuleCatalogLogic:GetLeagueSquadId() then
+			local league = ownerEntity:GetComponent("script.PlayerLeagueComponent")
+			if league ~= nil then leagueData = league:GetData() or {} end
+		end
+		local matchedRivals = _LeagueRivalRosterLogic:ResolveEntryRunMatch(leagueData, publicOwnerId, active.squadId,
+			{ dungeonId = dungeon ~= nil and dungeon.dungeonId or "", progressMode = "AUTO", memberIds = selectedMemberIds })
+			or _AsyncSnapshotLogic:BuildDungeonAnchoredMatch(eligibleRivals, generatedRivals,
 			nowUtcMs, rivalCount,
 			math.min(_SnapshotMatchCatalogLogic:GetRuleInteger("USER_LIMIT_MAX"), rivalCount), selectedPower,
-			dungeon ~= nil and dungeon.recommendedPower or 0)
+			dungeon ~= nil and dungeon.recommendedPower or 0,
+			{ reference = snapshots, ownerId = publicOwnerId, seed = jobSeed })
 		return { jobSeed = jobSeed, publicOwnerId = publicOwnerId, publicSnapshot = publicSnapshot,
 			matchedRivals = matchedRivals, eligibleRivalCount = #eligibleRivals }
 	end
@@ -444,7 +477,7 @@ script PendingJobSupportLogic extends Logic
 			end
 		end
 		local characters = self:SupportBuildCharacterMap(characterData)
-		-- A failed weapon grant must leave the recruit job claimable, including its decoded cache.
+		-- A failed equipment grant must leave the recruit job claimable, including its decoded cache.
 		if scoutClaimable then lifecycle = _HttpService:JSONDecode(_HttpService:JSONEncode(lifecycle)) end
 		local result = _FacilityLogic:ClaimJob(lifecycle, characters, jobId, DateTime.UtcNow.Elapsed, clientActionId)
 		if not result.ok then

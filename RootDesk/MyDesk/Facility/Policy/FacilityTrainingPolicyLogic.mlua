@@ -135,6 +135,10 @@ script FacilityTrainingPolicyLogic extends Logic
 		if instructor == nil then
 			return { ok = false, code = "INSTRUCTOR_NOT_FOUND", state = state }
 		end
+		if instructor.tendencyResolved == true then
+			if instructor.tendency == tendency then return {ok=true,code="OK",duplicate=true,state=state,tendency=tendency} end
+			return {ok=false,code="INSTRUCTOR_TENDENCY_ALREADY_RESOLVED",state=state}
+		end
 		local candidates = instructor.tendencyCandidates or { instructor.tendency }
 		local valid = false
 		for _, candidate in ipairs(candidates) do

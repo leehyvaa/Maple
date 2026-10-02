@@ -124,7 +124,7 @@ const choiceLabelKo = {
   medical_supply: "의약품 구매",
   interpret: "해석",
   offer: "공물 바치기",
-  guard_ring: "요정 고리 지키기",
+  guard_ring: "대화를 시도한다",
   track: "추적",
   rest: "휴식",
   mine: "채굴",
@@ -320,7 +320,8 @@ const supportedEventOperations = new Set([
   "REVEAL_MAP_FIELDS", "REVEAL_NEXT_NODE_TYPE", "REVEAL_NODES", "ROLL_EQUIPMENT_DROP",
   "ROLL_EQUIPMENT_DROP_KEEP_HIGHEST", "ROLL_INJURY", "RUN_MODIFIER", "START_ELITE_ENCOUNTER",
   "START_MONSTER_ENCOUNTER", "MOBILITY_FLAT", "SUPPLY_FLAT", "TARGET_MAX_HP_DAMAGE_RATE", "WEIGHTED_REWARD",
-  "TRIGGER_EARTHQUAKE", "GRANT_TREASURE_KEY", "EMPOWER_BOSS",
+  "TRIGGER_EARTHQUAKE", "GRANT_TREASURE_KEY", "EMPOWER_BOSS", "PARTY_FULL_RECOVERY",
+  "TIMED_COMBAT_STATUS", "ELITE_DROP_RATE",
 ]);
 function validateEventOperations(operations, label) {
   for (const operation of operations) {
@@ -368,7 +369,7 @@ for (const event of eventsSource) {
       choiceId: `${event.id}__${choice.id}`,
       eventId: event.id,
       actionId: choice.id,
-      displayName: choiceLabelKo[choice.id] || titleFromId(choice.id),
+      displayName: choice.display_name || choiceLabelKo[choice.id] || titleFromId(choice.id),
       sortOrder: index + 1,
       nature: choice.nature,
       stat: check.stat || "",
@@ -395,6 +396,11 @@ for (const choice of choices) assert(eventIds.has(choice.eventId), `${choice.cho
 
 const commonEventIds = events.filter((event) => event.poolKind === "COMMON").map((event) => event.eventId);
 assert(commonEventIds.length > 0, "canonical event catalog must contain at least one common event");
+// Preserve the authored insertion order of added common events; changing this order changes seeded rolls.
+const tailEventIds = eventMaster.pool_tail_event_ids || [];
+assert(Array.isArray(tailEventIds) && new Set(tailEventIds).size === tailEventIds.length,
+  "event pool tail order must be an array of unique common event ids");
+for (const id of tailEventIds) assert(commonEventIds.includes(id), `event pool tail references non-common event ${id}`);
 const eventPoolRows = [];
 for (const dungeon of legacyOrderedDungeons) {
   const themeEvents = events.filter((event) => themeEventIncluded(event, dungeon));
@@ -407,9 +413,12 @@ for (const dungeon of legacyOrderedDungeons) {
   ].map((event) => event.eventId);
   assert(themeEventIds.length > 0, `${dungeon.dungeonId} must contain themed events`);
   const poolId = `event_pool_${dungeon.dungeonId.toLowerCase()}`;
-  commonEventIds.forEach((eventId) => eventPoolRows.push({ poolId, dungeonId: dungeon.dungeonId, themeId: dungeon.themeId, scope: "COMMON", scopeWeight: 60, eventId }));
+  commonEventIds.filter(id => !tailEventIds.includes(id)).forEach((eventId) => eventPoolRows.push({ poolId, dungeonId: dungeon.dungeonId, themeId: dungeon.themeId, scope: "COMMON", scopeWeight: 60, eventId }));
   themeEventIds.forEach((eventId) => eventPoolRows.push({ poolId, dungeonId: dungeon.dungeonId, themeId: dungeon.themeId, scope: "THEME", scopeWeight: 40, eventId }));
 }
+for (const dungeon of legacyOrderedDungeons) for (const eventId of tailEventIds) eventPoolRows.push({
+  poolId: `event_pool_${dungeon.dungeonId.toLowerCase()}`, dungeonId: dungeon.dungeonId,
+  themeId: dungeon.themeId, scope: "COMMON", scopeWeight: 60, eventId });
 requireMinimum(manifest, "EventPoolData", eventPoolRows);
 for (const row of eventPoolRows) assert(eventIds.has(row.eventId), `${row.poolId} references missing event ${row.eventId}`);
 

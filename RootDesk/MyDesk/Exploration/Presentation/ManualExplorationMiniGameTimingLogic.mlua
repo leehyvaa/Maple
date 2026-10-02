@@ -62,8 +62,9 @@ script ManualExplorationMiniGameTimingLogic extends Logic
 		local track = self:FindPart("ProgressTrack")
 		local fill = self:FindPart("ProgressTrack/Fill")
 		if isvalid(track) and isvalid(fill) then
-			fill.UITransformComponent.RectSize = Vector2(math.max(0.01,
-				track.UITransformComponent.RectSize.x * math.max(0, math.min(1, ratio))),
+			local clamped = math.max(0, math.min(1, ratio))
+			fill.Enable = clamped > 0
+			fill.UITransformComponent.RectSize = Vector2(track.UITransformComponent.RectSize.x * clamped,
 				fill.UITransformComponent.RectSize.y)
 		end
 	end

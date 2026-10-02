@@ -157,6 +157,7 @@ script GrowthItemCatalogLogic extends Logic
 			return nil
 		end
 		local id = itemId or ""
+		id = _InventoryOperationCatalogLogic:CanonicalEngravingScrollId(id)
 		local exact = snapshot.entries ~= nil and snapshot.entries[id] or nil
 		if exact ~= nil then
 			return exact
@@ -200,7 +201,20 @@ script GrowthItemCatalogLogic extends Logic
 		if entry == nil then
 			return ""
 		end
+		local stone = self:GetSkillStoneVisual(itemId)
+		if stone ~= nil then return stone.stoneRuid end
 		return entry.iconRuid
+	end
+
+	method table GetSkillStoneVisual(string itemId)
+		-- Public skill definitions own both the stone grade and its inset icon on either side.
+		local id = itemId or ""
+		if string.sub(id, 1, 12) ~= "skill_stone." then return nil end
+		local skill = _MonsterSkillCatalogLogic:Get(string.sub(id, 13))
+		if skill == nil then return nil end
+		return { skillId = skill.skillId, grade = skill.grade,
+			stoneRuid = _PresentationAssetCatalogLogic:GetRuid("UI.SKILL_STONE." .. skill.grade),
+			iconRuid = skill.iconRuid or "" }
 	end
 
 	method number ItemSortOrder(table snapshot, string itemId)

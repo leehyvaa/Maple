@@ -1,0 +1,55 @@
+@Logic
+script CombatStatusSemanticsLogic extends Logic
+
+	property table StatusKinds = {STUN="STUN",SLOW="SLOW",WEAKEN="DAMAGE_DOWN",BLEED="BLEED",POISON="POISON",
+		BURN="BURN",VULNERABLE="VULNERABLE",MANA_SEAL="MANA_SEAL",V2_ROOT="ROOT"}
+	property table NegativeStatKinds = {v2MoveSpeedBp="SLOW",v2AttackSpeedBp="ATTACK_SPEED_DOWN",
+		v2ProjectileSpeedBp="PROJECTILE_SPEED_DOWN",attack="ATTACK_DOWN",magic="MAGIC_DOWN",
+		physicalReductionBp="PHYSICAL_DEFENSE_DOWN",magicReductionBp="MAGIC_DEFENSE_DOWN",
+		v2SkillDamageBp="SKILL_DAMAGE_DOWN",naturalManaRateBp="MANA_REGEN_DOWN",rangeCells="RANGE_DOWN"}
+
+	@ExecSpace("ServerOnly")
+	method string StatKind(string field, number amount)
+		-- Polarity is shared by classification, cleanse, buff erosion and presentation.
+		if field == "v2HealingReductionBp" then return amount>0 and "HEAL_REDUCTION" or "" end
+		if amount>=0 then return "" end
+		return self.NegativeStatKinds[field] or field
+	end
+
+	@ExecSpace("ServerOnly")
+	method string DotKind(table operation)
+		-- Explicit tags take precedence over elemental defaults.
+		return operation.debuffKind or (operation.element == "FIRE" and "BURN" or operation.element == "POISON" and "POISON" or "DOT")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Kinds(string channel, string key, table row)
+		-- A single effect instance may contribute several distinct harmful semantics.
+		local kinds={}
+		if channel == "STATUS" then
+			local id=row.id or key local kind=self.StatusKinds[id]
+			if kind ~= nil then kinds[kind]=true
+			elseif (id == "TEMP_DAMAGE_DONE" or id == "TEMP_HEALING_DONE" or id == "TEMP_DAMAGE_REDUCTION")
+				and (row.valueBp or row.magnitudeBp or 0)<0 then kinds[id]=true
+			elseif id == "TEMP_DAMAGE_TAKEN" and (row.valueBp or row.magnitudeBp or 0)>0 then kinds.VULNERABLE=true end
+		elseif channel == "BONUS" then
+			for field,amount in pairs(row.bonuses or {}) do local kind=self:StatKind(field,amount) if kind ~= "" then kinds[kind]=true end end
+		elseif channel == "MARK" then
+			if row.kind == "DOT" then kinds[self:DotKind(row.op)]=true
+			elseif row.kind == "ALLY_DAMAGE" then kinds.VULNERABLE=true
+			elseif row.kind == "NEXT_ACTIVE_DOWN" or row.kind == "CAST_RECOIL" then kinds[row.kind]=true end
+		end
+		return kinds
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean BeneficialBonus(table row, boolean defenseOnly)
+		-- Mixed harmful/beneficial entries remain indivisible and cannot be eroded as ordinary buffs.
+		local beneficial=false
+		for field,amount in pairs(row.bonuses or {}) do
+			if self:StatKind(field,amount) ~= "" then return false end
+			if amount ~= 0 and (not defenseOnly or field == "physicalReductionBp" or field == "magicReductionBp") then beneficial=true end
+		end
+		return beneficial
+	end
+end

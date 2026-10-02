@@ -23,8 +23,8 @@ class PersonalMailAckRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         for name in ("GeneralMailLogic", "PlayerGeneralMailComponent",
-                     "PersonalMailDeliveryLogic", "PersonalMailQueueStorageLogic", "SharedStorageLogic",
-                     "UtcSchedulePolicyLogic"):
+                     "PersonalMailDeliveryLogic", "PersonalMailQueueStorageLogic", "GlobalMailCampaignLogic", "SharedStorageLogic",
+                     "UtcSchedulePolicyLogic", "GameRequestBridgeNotificationLogic", "NotificationBadgeProjectionLogic"):
             self.h.load_class(name)
         self.lua = self.h.lua
         self.lua.execute("""
@@ -253,7 +253,7 @@ class PersonalMailAckRegression(unittest.TestCase):
             setQueue({first, second})
             assert(personal:DeliverFrozen(owner, first).ok)
             local original = persistedMail
-            _GeneralMailLogic.MaxMailboxEntries = 1
+            _GeneralMailLogic:GetOperationsPolicy().MAILBOX_ENTRIES_MAX = 1
             mail:Hydrate(persistedMail)
             assert(personal:Ingest(owner, 'recipient').ok)
             local state = globalState()
@@ -300,7 +300,7 @@ class PersonalMailAckRegression(unittest.TestCase):
         self.install_frozen_delivery()
         self.lua.execute("""
             setQueue({frozenDelivery('frozen-first'), frozenDelivery('frozen-second')})
-            _GeneralMailLogic.MaxMailboxEntries = 1
+            _GeneralMailLogic:GetOperationsPolicy().MAILBOX_ENTRIES_MAX = 1
             assert(_SharedStorageLogic:ConfigureFailureInjection('CAS', 3))
             local first = personal:Ingest(owner, 'recipient')
             assert(first.ok and first.code == 'DELIVERY_ACK_DEFERRED')
@@ -512,7 +512,7 @@ class PersonalMailAckRegression(unittest.TestCase):
         self.lua.execute("""
             exhaustAck()
             local original = persistedMail
-            _GeneralMailLogic.MaxMailboxEntries = 1
+            _GeneralMailLogic:GetOperationsPolicy().MAILBOX_ENTRIES_MAX = 1
             setQueue({ delivery("first"), delivery("second") })
             personal:Ingest(owner, "recipient")
             local state = globalState()

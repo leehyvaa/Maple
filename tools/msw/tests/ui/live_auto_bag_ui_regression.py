@@ -29,15 +29,21 @@ class LiveAutoBagUIRegression(unittest.TestCase):
     def setUpClass(cls):
         cls.h = create_harness()
         cls.lua = cls.h.lua
+        # Load the production context constructor before any narrower composition selection.
+        context_source = (ROOT / "RootDesk/MyDesk/Exploration/UI/ManualExplorationUILogic.mlua").read_text(encoding="utf-8-sig")
+        context_methods = set(re.findall(r"method void (Populate\w+)\(", context_source))
+        cls.h.load_class("ManualExplorationUILogic", {"Render", "GetPlayerParty", "RefreshInventory", "BuildFacadeContext"} | context_methods)
         cls.h.load_class("MasterDataValueLogic", {"CopyJsonSafe"})
-        cls.h.load_class("ManualProgressionCargoSupportLogic", {"BuildOrderedBagRows", "BuildRecoveredItemKey"})
+        cls.h.load_class("ManualProgressionCargoSupportLogic", {"BuildOrderedBagRows", "BuildRecoveredItemKey",
+            "EnsureRecoveredItems", "CreateRecoveredItems", "GetOrderedResourceIds", "GetEmergencyBagLimit"})
+        cls.h.load_class("PlayerInventorySupportLogic", {"CanonicalEngravingScrollId", "IsRetiredUnusedMaterial"})
         cls.h.load_class("ExplorationCheckpointCodecLogic", {"PendingBattle"})
         cls.h.load_class("ExplorationResultCodecLogic")
         cls.h.load_class("ManualExplorationBagUILogic")
         cls.h.load_class("ManualExplorationInventoryPresentationLogic")
         cls.h.load_class("ManualExplorationApplicationLogic", {"Result", "Failure"})
         cls.server = cls.h.load_class(
-            "LiveAutoExplorationApplicationLogic", {"BuildRun", "PendingBattle", "Response"}
+            "LiveAutoExplorationApplicationLogic", {"BuildRun", "PendingBattle", "Response", "ProjectNodePresentation"}
         )
         cls.run_state = cls.h.load_class(
             "PlayerRunStateComponent", {"BuildClientRun", "ProjectClientManual"}
@@ -54,6 +60,7 @@ class LiveAutoBagUIRegression(unittest.TestCase):
                 "ProjectClientTraceIntel",
                 "ProjectClientManual",
                 "BuildClientPartyProjection",
+                "BuildClientVisitedNodeSet",
             },
         )
         cls.projection_policy = cls.h.load_class(
@@ -67,15 +74,21 @@ class LiveAutoBagUIRegression(unittest.TestCase):
             },
         )
         cls.presenter = cls.h.load_class(
-            "ManualExplorationMapGraphPresenterLogic", {"GetRegisteredView", "SupportRender"}
+            "ManualExplorationMapGraphPresenterLogic", {"GetContext", "SupportRender"}
         )
-        cls.view = cls.h.load_class("ManualExplorationUILogic", {"Render", "GetPlayerParty", "RefreshInventory"})
-        cls.live_ui = cls.h.load_class("LiveAutoExplorationUILogic", {"HandleResult"})
+        context_source = (ROOT / "RootDesk/MyDesk/Exploration/UI/ManualExplorationUILogic.mlua").read_text(encoding="utf-8-sig")
+        context_methods = set(re.findall(r"method void (Populate\w+)\(", context_source))
+        cls.view = cls.h.load_class("ManualExplorationUILogic", {"Render", "GetPlayerParty", "RefreshInventory", "BuildFacadeContext"} | context_methods)
+        cls.live_ui = cls.h.load_class("LiveAutoExplorationUILogic")
         cls.h.load_class("GrowthItemCatalogLogic", {
             "ReadRow", "IsRowValid", "EnsureLoaded", "GetSnapshot", "Resolve",
             "ItemIconRuid", "ItemName", "ItemDescription", "IsPlainRuid",
         })
         source = (ROOT / "RootDesk/MyDesk/Exploration/UI/ManualExplorationUILogic.mlua").read_text(encoding="utf-8-sig")
+        # One preceding declaration has two-tab indentation but a one-tab end. Bind this
+        # actual method independently so the harness cannot swallow it into that unrelated body.
+        body=re.search(r"\tmethod table GetPlayerParty\(\)\n(.*?)\n\tend",source,re.S).group(1)
+        cls.view.GetPlayerParty=cls.lua.eval("function(self)\n"+body+"\nend")
         declared = set(re.findall(r"^\s*(?:property|method)\s+\w+\s+(\w+)", source, re.M))
         cls.lua.globals().declaredViewFields = cls.lua.table_from({key: True for key in declared | {"_T"}})
         with (ROOT / "RootDesk/MyDesk/Data/Catalogs/GrowthItemCatalogData.csv").open(encoding="utf-8-sig", newline="") as data:
@@ -100,15 +113,20 @@ class LiveAutoBagUIRegression(unittest.TestCase):
         self.lua.execute(
             r'''
             _UtilLogic.ElapsedSeconds = 10
+            _ManualProgressionCargoSupportLogic.EmergencyBagLimit=4
             ButtonClickEvent = 'click'
             UITouchDownEvent, UITouchDragEvent = 'touch_down', 'touch_drag'
             UITouchUpEvent, UITouchEndDragEvent = 'touch_up', 'touch_end_drag'
             Color = { FromHexCode=function(hex) return {hex=hex} end }
             function DataRef(ruid) return {DataId=ruid, __type='DataRef'} end
             _ItemGradePresentationLogic = {
+                ApplyItemStripe=function(_,icon,id,kind) icon.gradeId=id;icon.gradeKind=kind end,
                 ResolveGrade=function() return 'COMMON' end,
                 FrameColorHex=function() return '#FFFFFF' end
             }
+            -- Composition overlays are separate presentation ports, covered by skill-stone/frame suites.
+            _SkillStoneIconPresentationLogic={Clear=function()end,Apply=function()end}
+            _GrowthItemCatalogLogic.GetSkillStoneVisual=function()return nil end
             -- Native dataset port; the catalog loader/lookup use the authored CSV and method bodies.
             growthCatalogReads = 0
             _DataService = {GetTable=function(self,name)
@@ -121,14 +139,14 @@ class LiveAutoBagUIRegression(unittest.TestCase):
             growth.IsReady=false; growth.Entries=nil; growth.Prefixes=nil; growth.Fallback=nil
             growth.IsServer=function() return false end
             _ManualExplorationPresentationCatalogLogic = {GetRecoveredResourcePresentation=function(self,id)
-                if id=='gold' or id=='low_mana_stone' then
+                if id=='dimension_crystal' or id=='low_mana_stone' then
                     return {assetKey=id,label=id,description='description:'..id}
                 end
             end}
             -- Equipment/resource art are explicit ports; growth icons come from the real catalog.
             _PresentationAssetCatalogLogic = {
                 GetEquipmentVisual=function() return {iconImageRuid='thumbnail://'..string.rep('e',32)} end,
-                GetRuid=function(self,key) return key=='gold' and string.rep('a',32) or string.rep('b',32) end
+                GetRuid=function(self,key) return key=='dimension_crystal' and string.rep('a',32) or string.rep('b',32) end
             }
             function bagCell()
                 local e={Enable=true,ButtonComponent={Enable=true},callbacks={},children={},siblings={}}
@@ -174,13 +192,13 @@ class LiveAutoBagUIRegression(unittest.TestCase):
             function assertBagContentAboveBackground(cell)
                 local function index(name) return _UILogic:GetSiblingIndex(cell.children[name].UITransformComponent) end
                 assert(index('Inset')<index('Icon'),'opaque bag background covers icon')
-                assert(index('Icon')<index('ExplorationGradeStrip'),'grade strip must stay above item art')
-                assert(index('ExplorationGradeStrip')<index('Quantity'),'quantity must stay above all decorations')
+                assert(not cell.children.ExplorationGradeStrip.Enable,'retired grade strip must stay hidden')
+                assert(index('Icon')<index('Quantity'),'quantity must stay above the framed icon')
             end
             _HeadlessCombatLogic = { SimRuleVersion = 'test-sim' }
             _ManualExplorationLogic = { BalanceVersion = 'test-balance', ContentVersion = 'test-content' }
             _ManualRewardSummaryDomainLogic = {
-                GetOrderedResourceIds = function() return { 'gold', 'low_mana_stone' } end
+                GetOrderedResourceIds = function() return { 'dimension_crystal', 'low_mana_stone' } end
             }
             _TreasureChestDomainLogic = { HasKey = function() return false end }
             _ExplorationJournalDomainLogic = { ProjectFootprints = function() return {} end }
@@ -250,7 +268,7 @@ class LiveAutoBagUIRegression(unittest.TestCase):
                         P01 = {
                             partyId = 'P01', ownerKind = 'PLAYER', sourceKind = 'PLAYER', state = 'ACTIVE',
                             nodeId = 'N01', snapshots = {}, visited = { N01 = true }, discoveredNodeTypes = {},
-                            recoveredResources = { schemaVersion = 2, gold = 3, low_mana_stone = 2 },
+                            recoveredResources = { schemaVersion = 2, dimension_crystal = 3, low_mana_stone = 2 },
                             recoveredItems = { schemaVersion = 1, appliedDropKeys = { schemaVersion = 1 }, rows = {
                                 { itemKey='EQUIPMENT:sword_1', kind='EQUIPMENT', templateId='sword_1',
                                   itemLevel=7, displayName='Sword', quantity=1 },
@@ -270,7 +288,7 @@ class LiveAutoBagUIRegression(unittest.TestCase):
             refreshCalls = 0
             navigations = {}
             local view = _ManualExplorationUILogic
-            rawset(view,'InventoryGrowthCatalog',nil) -- each test starts with a cold view cache
+            _ManualExplorationInventoryPresentationLogic.CachedGrowthCatalog=nil
             view._T = {}
             view.ScreenRoot = { Enable = true, GetChildByName=function() return nil end }
             view.StatusText = { Text = '' }
@@ -291,7 +309,7 @@ class LiveAutoBagUIRegression(unittest.TestCase):
             view.InventoryItemTemplate = {}
             view.InventoryCellHandlers = {}
             view.InventoryRows = {}
-            view.InventoryDetailText = nil
+            view.InventoryDetailText = {Text='',Entity={}}
             view.SelectedInventoryResourceId = ''
             view.InventoryRoot = { Enable = true, GetChildByName=function() return nil end }
             view.RequestPhase = 'IDLE'
@@ -325,7 +343,7 @@ class LiveAutoBagUIRegression(unittest.TestCase):
             _ManualExplorationMapGraphPresenterLogic.SupportPresentSupplyExhaustedPopup = function() end
             _ManualExplorationMapGraphPresenterLogic.SupportPresentEarthquakePopup = function() end
             _ManualExplorationMapGraphPresenterLogic.SupportPresentWorldNotificationPopup = function() end
-            _ManualExplorationMapGraphPresenterLogic.RegisteredViews = { default = view }
+            _ManualExplorationMapGraphPresenterLogic.InstalledContexts = { default = view:BuildFacadeContext() }
 
             _ManualExplorationMapViewPolicyLogic = {
                 GetPlayerParty = function(self, manual)
@@ -363,6 +381,7 @@ class LiveAutoBagUIRegression(unittest.TestCase):
             live.TakeoverRequested = false
             live.NextStepAt = 0
             live.RenderControls = function() end
+            live.CloseNodePresentation = function() end -- non-inventory activity overlay port
             live.ScheduleRecovery = function(self, sessionKey, code) self.StepPaused=true; self._T.lastRecovery=code end
             live.Send = function(self, sessionKey, command, battleId)
                 self._T.sentCommand = command
@@ -383,6 +402,7 @@ class LiveAutoBagUIRegression(unittest.TestCase):
                 ctx.ScreenRoot=v.ScreenRoot; ctx.StatusText=v.StatusText
                 ctx.InventoryRoot=v.InventoryRoot; ctx.InventoryGridView=v.InventoryGridView
                 ctx.InventoryItemTemplate=v.InventoryItemTemplate
+                ctx.InventoryDetailText=v.InventoryDetailText
                 ctx.GetInventoryRows=function() return v.InventoryRows end
                 ctx.SetInventoryRows=function(x) v.InventoryRows=x end
                 ctx.GetInventoryCellHandlers=function() return v.InventoryCellHandlers end
@@ -410,7 +430,8 @@ class LiveAutoBagUIRegression(unittest.TestCase):
             end
             installViewContext(view)
             -- Lua tables otherwise accept missing mLua properties, hiding cannot-set runtime failures.
-            setmetatable(view,{__newindex=function(self,key,value)
+            local originalMeta=getmetatable(view) or {}
+            setmetatable(view,{__index=originalMeta.__index,__newindex=function(self,key,value)
                 assert(declaredViewFields[key], 'cannot set '..key..', no such field')
                 rawset(self,key,value)
             end})
@@ -455,7 +476,7 @@ class LiveAutoBagUIRegression(unittest.TestCase):
         result, payload = self._response()
         party = payload["run"]["manual"]["parties"]["P01"]
         projected = self._rows_by_key(party["cargo"]["rows"])
-        self.assertEqual(projected["gold"]["quantity"], 3)
+        self.assertEqual(projected["dimension_crystal"]["quantity"], 3)
         self.assertEqual(projected["low_mana_stone"]["quantity"], 2)
         self.assertEqual(projected["EQUIPMENT:sword_1"]["quantity"], 1)
         self.assertEqual(projected["SKILL_STONE:skill_stone.fire:LOW"]["quantity"], 1)
@@ -488,7 +509,7 @@ class LiveAutoBagUIRegression(unittest.TestCase):
         self.assertTrue(self._handle(result, "growth-icons"))
         self.lua.execute('''
             local v=_ManualExplorationUILogic
-            local catalog=v.InventoryGrowthCatalog
+            local catalog=_ManualExplorationInventoryPresentationLogic.CachedGrowthCatalog
             assert(catalog~=nil)
             for i,row in ipairs(v.InventoryRows) do
                 if row.templateId~=nil then
@@ -497,13 +518,13 @@ class LiveAutoBagUIRegression(unittest.TestCase):
                         _GrowthItemCatalogLogic:ItemIconRuid(catalog,row.templateId))
                 end
             end
-            v.InventoryDetailText={Text='',Entity={}}
+            v.InventoryDetailText.Text=''
             for _,i in ipairs({3,6}) do
                 v.InventoryGridView.cells[i].callbacks.click()
                 assert(string.find(v.InventoryDetailText.Text,'ui.growthitem.',1,true))
                 assert(v.SelectedInventoryResourceId==v.InventoryRows[i].itemKey)
             end
-            assert(v.InventoryGrowthCatalog==catalog and growthCatalogReads==1)
+            assert(_ManualExplorationInventoryPresentationLogic.CachedGrowthCatalog==catalog and growthCatalogReads==1)
         ''')
 
     def test_recycled_empty_cells_clear_icon_quantity_and_click_handlers(self):
@@ -566,7 +587,7 @@ class LiveAutoBagUIRegression(unittest.TestCase):
         self.assertTrue(self._handle(first, "owned-1"))
         self.lua.execute(
             """
-            session.run.parties.P01.recoveredResources.gold = 8
+            session.run.parties.P01.recoveredResources.dimension_crystal = 8
             session.run.parties.P01.recoveredItems.rows[1].quantity = 2
             job.version = 2
             """
@@ -575,7 +596,7 @@ class LiveAutoBagUIRegression(unittest.TestCase):
         self.assertTrue(self._handle(second, "load-2", "COMMAND:AUTO_LOAD"))
 
         rendered = self._rows_by_key(self._inventory_rows())
-        self.assertEqual(rendered["gold"]["quantity"], 8)
+        self.assertEqual(rendered["dimension_crystal"]["quantity"], 8)
         self.assertEqual(rendered["EQUIPMENT:sword_1"]["quantity"], 2)
         self.assertEqual(self.lua.globals().refreshCalls, 2)
 
@@ -585,7 +606,7 @@ class LiveAutoBagUIRegression(unittest.TestCase):
         before_refresh = self.lua.globals().refreshCalls
         self.lua.execute(
             """
-            session.run.parties.P01.recoveredResources.gold = 11
+            session.run.parties.P01.recoveredResources.dimension_crystal = 11
             session.run.parties.P01.recoveredItems.rows[2].quantity = 3
             session.run.autoBattleReplays = {
                 { replay = { winner='PARTY', cues = { { kind='END', timeMs=100 } } } }
@@ -604,7 +625,7 @@ class LiveAutoBagUIRegression(unittest.TestCase):
         self.assertEqual(ack_payload["run"].get("pendingBattleId", ""), "")
         self.assertTrue(self._handle(ack_result, "ack-3", "COMMAND:AUTO_ACK_REPLAY"))
         rendered = self._rows_by_key(self._inventory_rows())
-        self.assertEqual(rendered["gold"]["quantity"], 11)
+        self.assertEqual(rendered["dimension_crystal"]["quantity"], 11)
         self.assertEqual(rendered["SKILL_STONE:skill_stone.fire:LOW"]["quantity"], 3)
         self.assertEqual(self.lua.globals().refreshCalls, before_refresh + 1)
 
@@ -633,7 +654,7 @@ class LiveAutoBagUIRegression(unittest.TestCase):
         self.assertTrue(self._handle(result, "current-auto"))
         self.assertEqual(self.view.Run.runId, "auto-1")
         rendered = self._rows_by_key(self._inventory_rows())
-        self.assertEqual(rendered["gold"]["quantity"], 3)
+        self.assertEqual(rendered["dimension_crystal"]["quantity"], 3)
         self.assertEqual(self.lua.globals().activeRunReads, 0)
 
 

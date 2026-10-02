@@ -32,11 +32,13 @@ class V2Effects(unittest.TestCase):
                      'CombatSkillCatalogLogic', 'PlacementCombatManaLogic', 'PlacementCombatGridLogic',
                      'HeadlessCombatEffectLogic', 'HeadlessCombatDamageResolutionLogic', 'HeadlessCombatHitPipelineLogic',
                      'HeadlessCombatVitalEffectLogic', 'CombatManaStateLogic', 'MonsterSkillPassiveLogic', 'CombatFormulaLogic',
-                     'FixedPointMathLogic', 'CombatElementKeyLogic', 'HeadlessCombatResultLogic', 'HeadlessCombatEngagementLogic']:
+                     'FixedPointMathLogic', 'CombatElementKeyLogic', 'HeadlessCombatResultLogic', 'HeadlessCombatEngagementLogic',
+                     'UniqueSkillEffectPolicyLogic', 'UniqueSkillEvolutionRuntimeDomainLogic', 'UniqueSkillEvolutionCombatLogic']:
             h.load_class(name)
         h.load_class('CombatColliderLogic')
         h.load_class('SkillLoadoutPolicyLogic', only={'PlacementGrade'})
         h.load_class('HeadlessCombatUnitTargetLogic', only={'GetUnitById','CountAlive'})
+        h.lua.globals().tagCatalog = h.load_class('SkillDefinitionCatalogLogic', only={'HasNormalizedTag'})
         h.lua.execute('''
             _MonsterSkillCatalogLogic.IsServer=function() return true end
             values={BASIS_POINTS=10000,MAX_EFFECT_DEPTH=12,DEFAULT_HEADLESS_TICK_MS=100,STEP_MS=100,
@@ -49,11 +51,10 @@ class V2Effects(unittest.TestCase):
             _CombatRuntimeCatalogLogic={GetInteger=function(self,key) return values[key] or 1 end}
             _CombatDefinitionRepositoryLogic={GetCombatInteger=function(self,key) return values[key] or 1 end}
             _SkillDefinitionCatalogLogic={GetSkill=function(self,id) return _MonsterSkillCatalogLogic:Get(id) end,
-                HasNormalizedTag=function() return false end}
+                HasNormalizedTag=tagCatalog.HasNormalizedTag}
             _SkillGrowthRuleCatalogLogic={GetDefaults=function() return {active_cast_sec=.2,active_recovery_sec=.3} end}
             _HeadlessCombatResultLogic.PushCue=function(self,cues,cue) table.insert(cues,cue) end
             _HeadlessCombatResultLogic.IsBossPatternImpact=function() return false end
-            _UniqueSkillEvolutionCombatLogic={AfterHit=function() end,ModifyDamage=function() end,States=function() return {} end}
             function actor(id,team,cell)
                 local pt=_PlacementCombatGridLogic:Cell(cell)
                 local u={id=id,team=team,alive=true,hp=1000,maxHp=1000,attack=100,magic=100,intStat=0,

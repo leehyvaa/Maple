@@ -5,6 +5,11 @@ script NotificationBadgeLogic extends Logic
 	property Entity ExplorationBadgeRoot = "ac552e4c-ee68-4937-a5fc-5fc71b27c58b"
 	property Entity MailBadgeRoot = "0bd3648a-fed7-4652-9335-7279179740a1"
 	property Entity QuestBadgeRoot = "832fd057-2e50-446e-b122-6bb74f131069"
+	property Entity EventBadgeRoot = "ad882cac-2258-49b0-acb9-2c71cad2275c"
+	property integer MailRevision = -1
+	property integer BoardRevision = -1
+	property table BoardRows = {}
+	property table SeenBoardEntries = {}
 
 	property table Definitions = nil
 	property table SourceCounts = nil
@@ -19,13 +24,16 @@ script NotificationBadgeLogic extends Logic
 		-- Bind button-owned dots; their parent tree owns visibility, fades and render order.
 		self.PlayerDataReady = false
 		self.LatestSummaryRequestId = ""
+		self.MailRevision, self.BoardRevision = -1, -1
+		self.BoardRows, self.SeenBoardEntries = {}, {}
 		self.Definitions = {}
 		self.SourceCounts = {}
 		self.ParentBindings = {
 			MENU_MANAGEMENT = { root = self.ManagementBadgeRoot },
 			MENU_EXPLORATION = { root = self.ExplorationBadgeRoot },
 			MENU_SOCIAL = { root = self.MailBadgeRoot },
-			MENU_QUEST = { root = self.QuestBadgeRoot }
+			MENU_QUEST = { root = self.QuestBadgeRoot },
+			MENU_EVENT = { root = self.EventBadgeRoot }
 		}
 		self.Ready = self:LoadDefinitions()
 		self:RenderAll()
@@ -88,6 +96,58 @@ script NotificationBadgeLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ApplyMailCount(integer revision, integer count)
+		-- A summary requested before delivery must not erase a newer committed-mail push.
+		if not self.Ready or revision < self.MailRevision then return end
+		self.MailRevision = revision
+		self:SetSourceCount("SERVER_SUMMARY", "MAIL_UNCLAIMED", count)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ObserveBoard(integer revision, table rows)
+		-- Session-only seen fingerprints distinguish new/edited items from repeated cache notifications.
+		if not self.Ready or revision < self.BoardRevision then return end
+		self.BoardRevision, self.BoardRows = revision, rows
+		local count = 0
+		for _, row in ipairs(rows or {}) do
+			if row.notificationKey ~= nil and row.notificationStamp ~= nil
+				and self.SeenBoardEntries[row.notificationKey] ~= row.notificationStamp then count += 1 end
+		end
+		self:SetSourceCount("CLIENT_BOARD", "EVENT_BOARD_NEW", count)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void MarkBoardViewed(integer revision, table rows)
+		-- A successful rendered board, not a navigation attempt or failed request, acknowledges its items.
+		if not self.Ready or revision < self.BoardRevision then return end
+		for _, row in ipairs(rows or {}) do
+			if row.notificationKey ~= nil and row.notificationStamp ~= nil then
+				self.SeenBoardEntries[row.notificationKey] = row.notificationStamp
+			end
+		end
+		self:ObserveBoard(revision, rows)
+		if not Environment:IsPublishedPlay() then log("DE-UI BADGE_BOARD_VIEWED revision=" .. tostring(revision)) end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnBadgeUpdate(UIPresentationEvent event)
+		-- Server cache pushes are presentation-only and never start a request or a DB refresh.
+		if event.Topic ~= "NOTIFICATION_BADGE" then return end
+		local payload = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
+			event.Action, event.PayloadJson, "NOTIFICATION_BADGE")
+		if payload == nil or type(payload.revision) ~= "number" then return end
+		local revision = math.floor(payload.revision)
+		if event.Action == "MAIL" and type(payload.data) == "number" then
+			self:ApplyMailCount(revision, math.floor(payload.data))
+		elseif event.Action == "BOARD" and type(payload.data) == "table" then
+			self:ObserveBoard(revision, payload.data)
+		elseif event.Action == "BOARD_VIEWED" and type(payload.data) == "table" then
+			self:MarkBoardViewed(revision, payload.data)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void RequestRefresh(string reason)
 		-- Initial home navigation can precede the successful player Load response.
 		if not self.Ready or not self.PlayerDataReady then return end
@@ -123,7 +183,12 @@ script NotificationBadgeLogic extends Logic
 			if not envelope.ok then log_warning("DE-UI BADGE_SUMMARY_FAILED code=" .. tostring(envelope.code)) return end
 			local counts = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
 			if counts == nil then return end
-			for badgeKey, count in pairs(counts) do self:SetSourceCount("SERVER_SUMMARY", badgeKey, math.floor(tonumber(count) or 0)) end
+			for badgeKey, count in pairs(counts) do
+				if badgeKey ~= "MAIL_UNCLAIMED" and self.Definitions[badgeKey] ~= nil then
+					self:SetSourceCount("SERVER_SUMMARY", badgeKey, math.floor(tonumber(count) or 0))
+				end
+			end
+			self:ApplyMailCount(math.floor(tonumber(counts.mailRevision) or 0), math.floor(tonumber(counts.MAIL_UNCLAIMED) or 0))
 			if not Environment:IsPublishedPlay() then log("DE-UI BADGE_SUMMARY_OK request=" .. tostring(envelope.clientActionId)) end
 			return
 		end

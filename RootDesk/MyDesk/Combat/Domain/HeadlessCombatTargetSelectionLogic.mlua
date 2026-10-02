@@ -10,7 +10,7 @@ script HeadlessCombatTargetSelectionLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean IsBetterTarget(table candidate, table best, table source, string rule)
 		if rule == "SEALED_ENEMY" then
-			local sealed, bestSealed = (candidate.statuses or {}).MANA_SEAL ~= nil, (best.statuses or {}).MANA_SEAL ~= nil
+			local sealed, bestSealed = (_CombatStatusLogic:Bucket(candidate,"STATUS") or {}).MANA_SEAL ~= nil, (_CombatStatusLogic:Bucket(best,"STATUS") or {}).MANA_SEAL ~= nil
 			if sealed ~= bestSealed then return sealed end
 		end
 		-- Compares two alive candidates for one target rule without sorting.
@@ -66,9 +66,9 @@ script HeadlessCombatTargetSelectionLogic extends Logic
 			end
 			return candidate.stableIndex < best.stableIndex
 		end
-		local candidateDistance = source.cell ~= nil and _PlacementCombatGridLogic:Distance(candidate.cell, source.cell)
+		local candidateDistance = source.cell ~= nil and _CombatGridGeometryLogic:Distance(candidate.cell, source.cell)
 			or math.abs(candidate.positionMilli - source.positionMilli)
-		local bestDistance = source.cell ~= nil and _PlacementCombatGridLogic:Distance(best.cell, source.cell)
+		local bestDistance = source.cell ~= nil and _CombatGridGeometryLogic:Distance(best.cell, source.cell)
 			or math.abs(best.positionMilli - source.positionMilli)
 		if candidateDistance < bestDistance then
 			return true

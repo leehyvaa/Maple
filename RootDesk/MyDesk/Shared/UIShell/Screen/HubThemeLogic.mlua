@@ -1,0 +1,138 @@
+@Logic
+script HubThemeLogic extends Logic
+    property boolean DungeonContext = false
+    property table Groups = nil
+
+    @ExecSpace("ClientOnly")
+    method void OnBeginPlay()
+        -- Apply the hub skin before the first home reveal; never change gameplay bindings.
+        self.DungeonContext = false
+        self.Groups = _HubThemeCatalogLogic:GetGroups()
+        self:ApplyShared()
+    end
+
+    @ExecSpace("ClientOnly")
+    method void BeforeRoute(string action)
+        -- Keep dungeon skin through its overlays and settlement until a hub destination opens.
+        if action == "OPEN_MANUAL" or action == "OPEN_AUTO" or action == "OPEN_AUTO_CLAIM"
+            or action == "OPEN_AUTO_REPLAY" or action == "START_MANUAL_REPLAY"
+            or action == "START_AUTO_BATTLE_REPLAY" or action == "RESUME_MANUAL"
+            or action == "RESUME_AUTO_REPLAY" or action == "SHOW_MANUAL_SETTLEMENT"
+            or action == "SHOW_AUTO_SETTLEMENT" or action == "START_MINIGAME_TEST" then
+            self.DungeonContext = true
+        elseif action == "OPEN_PRODUCT_HOME" or action == "OPEN_MANAGEMENT"
+            or action == "OPEN_DUNGEON_EXPEDITION" or action == "OPEN_CHAMPIONS"
+            or action == "OPEN_LEAGUE_ENTRY" or action == "OPEN_WAREHOUSE"
+            or action == "OPEN_SCOUT" or action == "OPEN_LIFECYCLE" then
+            self.DungeonContext = false
+        end
+        self:ApplyShared()
+        log("DE-UI HUB_THEME action=" .. action .. " dungeon=" .. tostring(self.DungeonContext))
+    end
+
+    @ExecSpace("ClientOnly")
+    method Color ReadColor(table value)
+        -- Convert serialized UI colors to native Color values.
+        return Color(value.r, value.g, value.b, value.a)
+    end
+
+    @ExecSpace("ClientOnly")
+    method integer ResolveSpriteType(string ruid, integer requestedType)
+        -- Rectangular glossy controls retain sliced corners; fixed square/green artwork stays simple.
+        if requestedType == 2 or requestedType == 3 then return requestedType end
+        if ruid == _PresentationAssetCatalogLogic:GetRuid("UI.DISPATCH_ROSTER_CARD.AVAILABLE") or ruid == _PresentationAssetCatalogLogic:GetRuid("UI.NAV_BUTTON.SELECTED")
+            or ruid == _PresentationAssetCatalogLogic:GetRuid("UI.DISPATCH_ROSTER_CARD.SELECTED") or ruid == _PresentationAssetCatalogLogic:GetRuid("UI.NAV_BUTTON.PRESSED") then
+            return 1
+        end
+        if ruid == _PresentationAssetCatalogLogic:GetRuid("UI.HUB_SKIN.SQUARE") or ruid == _PresentationAssetCatalogLogic:GetRuid("UI.BLUE_SOFT_STAT.SELECTED") then return 0 end
+        return requestedType
+    end
+
+    @ExecSpace("ClientOnly")
+    method void ApplyShared()
+        -- Navigation-only updates; no polling, entity creation, or event rewiring.
+        _SlicedButtonPresentationLogic:RestoreAll()
+        if self.Groups == nil then self.Groups = _HubThemeCatalogLogic:GetGroups() end
+        _SlicedButtonPresentationLogic:InstallSharedGroups(self.Groups)
+        for _, group in ipairs(self.Groups) do
+            for _, row in ipairs(group.rows) do
+                local entity = _EntityService:GetEntityByPath(row.p)
+                if not isvalid(entity) then continue end
+                local style = self.DungeonContext and row.old or row.hub
+                local rect = entity.UITransformComponent
+                if style.u ~= nil and rect ~= nil then
+                    local u = style.u
+                    rect.AnchorsMin = Vector2(u.min.x,u.min.y)
+                    rect.AnchorsMax = Vector2(u.max.x,u.max.y)
+                    rect.Pivot = Vector2(u.pivot.x,u.pivot.y)
+                    rect.RectSize = Vector2(u.size.x,u.size.y)
+                    rect.UIScale = Vector3(u.scale.x,u.scale.y,u.scale.z)
+                    rect.anchoredPosition = Vector2(u.pos.x,u.pos.y)
+                end
+                if style.recycler ~= nil then
+                    local recycler = entity.RecycleScrollView
+                    if recycler ~= nil then
+                        local v = style.recycler
+                        recycler.ChildAlignmentType = v.alignment
+                        recycler.Padding = Vector4(v.padding.x,v.padding.y,v.padding.z,v.padding.w)
+                        recycler.Spacing = Vector2(v.spacing.x,v.spacing.y)
+                    end
+                end
+                if style.enabled ~= nil then
+                    entity.Enable = style.enabled
+                    if style.enabled then _UILogic:SetSiblingIndex(entity.UITransformComponent, 1) end
+                end
+                local sprite = entity.SpriteGUIRendererComponent
+                if style.s ~= nil and sprite ~= nil then
+                    sprite.ImageRUID = DataRef(style.s.ruid)
+                    sprite.Color = self:ReadColor(style.s.color)
+                    local types = {ImageType.Simple, ImageType.Sliced, ImageType.Tiled, ImageType.Filled}
+                    sprite.Type = types[self:ResolveSpriteType(style.s.ruid, style.s.type) + 1]
+                    if style.s.scale ~= nil then sprite.LocalScale = Vector2(style.s.scale.x,style.s.scale.y) end
+                    if style.s.position ~= nil then sprite.LocalPosition = Vector2(style.s.position.x,style.s.position.y) end
+                    if style.s.outline ~= nil then sprite.Outline = style.s.outline end
+                    if style.s.shadow ~= nil then sprite.DropShadow = style.s.shadow end
+                end
+                local text = entity.TextGUIRendererComponent
+                if style.t ~= nil and text ~= nil then
+                    text.Font = style.t.font
+                    text.FontColor = self:ReadColor(style.t.color)
+                    text.FontSize = style.t.size
+                    text.OutlineWidth = style.t.outline or 0
+                    text.Underlay = style.t.underlay == true
+                    if style.t.horizontal ~= nil then
+                        local horizontal = { [1]=TextHorizontalAlignmentOption.Left, [2]=TextHorizontalAlignmentOption.Center, [4]=TextHorizontalAlignmentOption.Right }
+                        local vertical = { [256]=TextVerticalAlignmentOption.Top, [512]=TextVerticalAlignmentOption.Middle, [1024]=TextVerticalAlignmentOption.Bottom }
+                        if horizontal[style.t.horizontal] ~= nil then text.HorizontalAlignment = horizontal[style.t.horizontal] end
+                        if vertical[style.t.vertical] ~= nil then text.VerticalAlignment = vertical[style.t.vertical] end
+                    end
+                    if style.t.bestfit ~= nil then text.BestFit = style.t.bestfit end
+                    if style.t.min ~= nil then text.MinSize = style.t.min end
+                    if style.t.max ~= nil then text.MaxSize = style.t.max end
+                end
+                local button = entity.ButtonComponent
+                local legacy = entity.TextComponent
+                if style.l ~= nil and legacy ~= nil then
+                    local fonts = {FontType.Default, FontType.Maple, FontType.Bazzi, FontType.Football}
+                    legacy.Font = fonts[style.l.font + 1]
+                    legacy.FontColor = self:ReadColor(style.l.color)
+                    legacy.FontSize = style.l.size
+                    legacy.UseOutLine = style.l.outline == true
+                    legacy.DropShadow = style.l.shadow == true
+                end
+                if style.b ~= nil and button ~= nil then
+                    local transitions = {TransitionType.None, TransitionType.ColorTint, TransitionType.SpriteSwap}
+                    button.Transition = transitions[style.b.transition + 1]
+                    local colors = style.b.colors
+                    if colors ~= nil then
+                        button.Colors.NormalColor = self:ReadColor(colors.NormalColor)
+                        button.Colors.SelectedColor = self:ReadColor(colors.SelectedColor)
+                        button.Colors.HighlightedColor = self:ReadColor(colors.HighlightedColor)
+                        button.Colors.PressedColor = self:ReadColor(colors.PressedColor)
+                        button.Colors.DisabledColor = self:ReadColor(colors.DisabledColor)
+                    end
+                end
+            end
+        end
+    end
+end

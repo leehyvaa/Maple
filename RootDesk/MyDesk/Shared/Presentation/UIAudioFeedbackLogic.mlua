@@ -36,9 +36,8 @@ script UIAudioFeedbackLogic extends Logic
 		end)
 		self:Listen(entity,entry,EntityEndPlayEvent,function(event) self:Unbind(entity.Id) end)
 		if entity.ButtonComponent ~= nil then
-			self:Listen(entity,entry,ButtonClickEvent,function(event)
-				_AudioCueLogic:Play(self:ButtonCue(entity.Name))
-			end)
+			-- The shell owns button press/click feedback; this adapter owns other input sounds.
+			_UIInteractionFeedbackLogic:Wire(entity)
 		end
 		if entity.UITouchReceiveComponent ~= nil or entity.ButtonComponent ~= nil or entity.SliderComponent ~= nil then
 			self:Listen(entity,entry,UITouchEnterEvent,function(event)
@@ -103,6 +102,7 @@ script UIAudioFeedbackLogic extends Logic
 		-- Disconnect only this audio observer’s subscriptions.
 		local entry=self.Bound[id]
 		if entry==nil then return end
+		_UIInteractionFeedbackLogic:Unwire(entry.entity)
 		if isvalid(entry.entity) then
 			for _,binding in ipairs(entry.handlers) do entry.entity:DisconnectEvent(binding.event,binding.subscription) end
 		end

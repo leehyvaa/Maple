@@ -15,7 +15,7 @@ const AVATAR_VISUAL_HEADERS = [
 ];
 
 const EQUIPMENT_HEADERS = [
-  "templateId", "legacyAlias", "avatarItemRuid", "avatarSlot", "iconImageRuid", "rendererContract",
+  "templateId", "legacyAlias", "avatarItemRuid", "avatarSlot", "iconImageRuid", "rendererContract", "equipmentLevel",
 ];
 
 function readCsv(filePath) {

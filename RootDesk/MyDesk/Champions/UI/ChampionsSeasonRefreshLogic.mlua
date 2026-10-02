@@ -1,0 +1,63 @@
+@Logic
+script ChampionsSeasonRefreshLogic extends Logic
+
+	property integer TimerId = 0
+	property string DirtySeasonId = ""
+	property number IdleSeconds = 0
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Each player observes the shared season through their own authenticated server bridge.
+		local interval = _UIPresentationRuleCatalogLogic:GetNumber("CHAMPIONS_REFRESH_TICK_SECONDS")
+		if interval <= 0 then return end
+		self.TimerId = _TimerService:SetTimerRepeat(function() self:Tick() end, interval, interval)
+	end
+
+	@ExecSpace("ServerOnly")
+	@EventSender("Service", "WorldInstanceService")
+	handler OnSeasonChanged(ChampionsSeasonChangedEvent event)
+		-- Forward only an invalidation hint to clients connected to this instance.
+		if event.SeasonId ~= "" then self:InvalidateSeason(event.SeasonId) end
+	end
+
+	@ExecSpace("Client")
+	method void InvalidateSeason(string seasonId)
+		-- No remote event payload is trusted as a match result or roster.
+		local season = _HeadquartersUILogic:GetSeason()
+		if season ~= nil and season.seasonId == seasonId then self.DirtySeasonId = seasonId end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Tick()
+		-- Refresh at most once per five seconds; fifteen-second reconciliation covers dropped hints and deadlines.
+		if _UIScreenStateLogic.CurrentLayer ~= "MODAL" or _UIScreenStateLogic.CurrentScreen ~= "PRODUCT_HOME"
+			or _HeadquartersUILogic.CurrentScreen ~= "CHAMPIONS" then
+			self.IdleSeconds = 0
+			return
+		end
+		local season = _HeadquartersUILogic:GetSeason() or {}
+		local interval = _UIPresentationRuleCatalogLogic:GetNumber("CHAMPIONS_REFRESH_TICK_SECONDS")
+		local reconcile = _UIPresentationRuleCatalogLogic:GetNumber("CHAMPIONS_REFRESH_FALLBACK_SECONDS")
+		if interval <= 0 or reconcile < interval then return end
+		self.IdleSeconds += interval
+		local match = season.playerMatch or {}
+		local active = season.seasonId == nil or match.active == true or match.queued == true
+			or _HeadquartersUILogic:NeedsSeasonRefresh()
+		local dirty = self.DirtySeasonId ~= "" and self.DirtySeasonId == season.seasonId
+		if not dirty and (not active or self.IdleSeconds < reconcile) then return end
+		if _HeadquartersUILogic:RequestSeasonRefresh(true) then
+			self.DirtySeasonId = ""
+			self.IdleSeconds = 0
+			log("DE-CHAMPIONS SHARED_REFRESH season=" .. tostring(season.seasonId) .. " hint=" .. tostring(dirty))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Stop the observer when the client world ends.
+		if self.TimerId > 0 then _TimerService:ClearTimer(self.TimerId) end
+		self.TimerId = 0
+		self.DirtySeasonId = ""
+		self.IdleSeconds = 0
+	end
+end

@@ -29,13 +29,40 @@ script CharacterDomainLogic extends Logic
 				.. " skill=" .. uniqueId)
 			return { ok = false, code = "CONTENT_REFERENCE_UNRESOLVED", skillId = uniqueId }
 		end
+		local ownershipCharacter = character
+		if character.uniqueSkillsByStage == nil then
+			-- Preview the frozen legacy resolution; never change a character during the preflight pass.
+			local resolvedId = _UniqueSkillEvolutionCatalogLogic:Get(uniqueId, 1) ~= nil
+				and uniqueId or self:ResolveDefaultUniqueSkillId(character)
+			ownershipCharacter = { uniqueSkillId = resolvedId,
+				promotion = character.promotion or character.rank or 0,
+				uniqueSkillLevel = character.uniqueSkillLevel,
+				equippedUniqueSkillId = character.equippedUniqueSkillId }
+		end
+		local ownershipCode = _UniqueSkillEvolutionCatalogLogic:ValidateOwnership(ownershipCharacter)
+		if ownershipCode ~= "OK" then return { ok = false, code = ownershipCode, skillId = uniqueId } end
 		for index = 1, 5 do
 			local slot = "slot" .. tostring(index)
 			local previous = character.skillSlots ~= nil and (character.skillSlots[slot] or "") or ""
 			local metadata = character.skillSlotMetadata ~= nil and character.skillSlotMetadata[slot] or nil
+			if metadata ~= nil and metadata.source == "OWNED_UNIQUE" then
+				local code = index == 5 and _UniqueSkillEvolutionCatalogLogic:ValidateFifthSlotSelection(
+					character, previous, false) or "SKILL_SLOT_INVALID"
+				-- Run/job locks restrict commands, not loading already equipped skills.
+				if code == "CHARACTER_RUN_LOCKED" or code == "CHARACTER_RETIRED" then
+					local preview = _MasterDataValueLogic:CopyValue(character)
+					preview.runLockId, preview.retired = "", false
+					code = index == 5 and _UniqueSkillEvolutionCatalogLogic:ValidateFifthSlotSelection(preview, previous, false) or "SKILL_SLOT_INVALID"
+				end
+				if code ~= "OK" then return { ok = false, code = code, skillId = previous } end
+				continue
+			end
 			local inheritedUnique = metadata ~= nil and metadata.source == "INHERITED"
 				and _SkillDefinitionCatalogLogic:CanonicalSkillId(previous) == ""
 				and _SkillDefinitionCatalogLogic:GetUniqueSkill(previous) ~= nil
+			if inheritedUnique and _UniqueSkillEvolutionCatalogLogic:Get(previous, metadata.inheritedLevel or 1) == nil then
+				return { ok = false, code = "CONTENT_REFERENCE_UNRESOLVED", skillId = previous }
+			end
 			if previous ~= "" and not inheritedUnique and _MonsterSkillCatalogLogic:Get(previous) == nil
 				and _MonsterSkillCatalogLogic:Get(_SkillDefinitionCatalogLogic:CanonicalSkillId(previous)) == nil
 				and not _SkillCompatibilityCatalogLogic:IsKnownLegacySlot(previous) then
@@ -117,7 +144,9 @@ script CharacterDomainLogic extends Logic
 		local changed = false
 		local previousUnique = character.uniqueSkillId or ""
 		if _UniqueSkillEvolutionCatalogLogic:Get(previousUnique, 1) == nil
-			and (previousUnique == "" or _SkillCompatibilityCatalogLogic:IsKnownLegacyUnique(previousUnique)) then
+			and (previousUnique == "" or _SkillCompatibilityCatalogLogic:IsKnownLegacyUnique(previousUnique)
+				or _SkillCompatibilityCatalogLogic:IsKnownLegacyUnique(
+					_SkillDefinitionCatalogLogic:CanonicalUniqueSkillId(previousUnique))) then
 			character.uniqueSkillId = self:ResolveDefaultUniqueSkillId(character)
 			changed = character.uniqueSkillId ~= "" or changed
 			log("DE-SKILL UNIQUE_MIGRATED character=" .. tostring(character.characterId or "")
@@ -172,7 +201,8 @@ script CharacterDomainLogic extends Logic
 				and _SkillDefinitionCatalogLogic:CanonicalSkillId(previous) == ""
 				and _SkillDefinitionCatalogLogic:GetUniqueSkill(previous) ~= nil
 			local current = _MonsterSkillCatalogLogic:Get(previous)
-			if previous ~= "" and not inheritedUnique and (current == nil or current.id ~= previous) then
+			if previous ~= "" and not inheritedUnique and (metadata == nil or metadata.source ~= "OWNED_UNIQUE")
+				and (current == nil or current.id ~= previous) then
 				local replacement = _SkillDefinitionCatalogLogic:ResolveRetiredSlotSkill(previous, used)
 				if replacement ~= "" then
 					character.skillSlots[slot] = replacement

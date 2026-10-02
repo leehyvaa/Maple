@@ -18,6 +18,54 @@ const storageFixture = JSON.parse(fs.readFileSync(path.join(root, "tools/msw/fix
 const classes = graph.loadClasses(root);
 const adjacency = graph.adjacencyOf(classes);
 
+test("direct and whole-owner dependency graphs remain acyclic", () => {
+  const { stripMluaForScan, extractSelfInjectionSupportEdges } = require('../../lib/audit_mlua_extract.cjs');
+  const names = new Set(classes.keys());
+  const coupling = graph.adjacencyOf(classes);
+  const ownerEdges = [];
+  for (const [name, entry] of classes) {
+    for (const edge of extractSelfInjectionSupportEdges(entry.text, name, names)) {
+      ownerEdges.push(edge);
+      const [from, to] = edge.split('->');
+      coupling.get(from).add(to);
+    }
+  }
+  assert.deepEqual(graph.stronglyConnected(adjacency), [], 'direct class dependency cycle');
+  assert.deepEqual(graph.stronglyConnected(coupling), [], 'hidden whole-owner dependency cycle');
+  assert.deepEqual(ownerEdges, [], 'pass values or explicit capabilities instead of whole owners');
+  for (const name of ['ManualExplorationViewRegistryLogic', 'ExpeditionPresentationViewRegistryLogic',
+                      'ManualExplorationMapGraphPresenterLogic']) {
+    const source = stripMluaForScan(classes.get(name).text);
+    assert.doesNotMatch(source, /\b(?:RegisterView|GetRegisteredView|RegisteredViews)\b/);
+  }
+});
+
+test("every direct and whole-owner edge obeys the effective role contract", () => {
+  const roles = require('../../lib/audit_roles.cjs');
+  const { roleAllows } = require('../../lib/audit_release_rules.cjs');
+  const { extractSelfInjectionSupportEdges } = require('../../lib/audit_mlua_extract.cjs');
+  const declared = roles.loadClassRoles(), contracts = roles.loadSupportContracts();
+  const allowed = roles.loadRoleDependencies();
+  assert.ok(declared.loaded && contracts.loaded && allowed.loaded);
+  const effective = name => roles.effectiveRoleOf(name, declared, contracts);
+  const coupling = graph.adjacencyOf(classes), names = new Set(classes.keys());
+  for (const [name, entry] of classes) {
+    for (const edge of extractSelfInjectionSupportEdges(entry.text, name, names)) {
+      const [from, to] = edge.split('->');
+      coupling.get(from).add(to);
+    }
+  }
+  const failures = [];
+  for (const [from, dependencies] of coupling) {
+    for (const to of dependencies) {
+      if (!roleAllows(allowed.map, effective(from), effective(to))) {
+        failures.push(`${effective(from)}->${effective(to)}:${from}->${to}`);
+      }
+    }
+  }
+  assert.deepEqual(failures.sort(), []);
+});
+
 test("strong dependency cycles never grow, merge, move, or appear outside a P0 region", () => {
   const components = graph.stronglyConnected(adjacency);
   const failures = [];

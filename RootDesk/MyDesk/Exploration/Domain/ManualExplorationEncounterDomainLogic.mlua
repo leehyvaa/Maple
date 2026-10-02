@@ -569,6 +569,9 @@ script ManualExplorationEncounterDomainLogic extends Logic
 			local profile = _HeadlessCombatLogic:ResolvePartyProfile(snapshot, index)
 			local skillChoice = _HeadlessCombatLogic:ResolvePartySkill(snapshot, index, profile.ownerIndex)
 			local fullMaxHp = snapshot.maxHp or (_CombatFormulaLogic:ComputeMaxHp(snapshot) + (equipment.maxHp or 0))
+			if snapshot.maxHp == nil and (equipment.optimizationMaxHpBp or 0) ~= 0 then
+				fullMaxHp = _EquipmentOptimizationPolicyLogic:ApplyMaxHp(fullMaxHp, equipment)
+			end
 			local currentHpBp = math.max(0, math.min(bpFull, snapshot.currentHpBp or bpFull))
 			-- The combat-entry minimum HP rule is owned by COMBAT_ENTRY_MIN_HP alone; the former
 			-- MANUAL_RIVAL_MIN_CURRENT_HP duplicate was removed in the 8th pass.
@@ -617,7 +620,9 @@ script ManualExplorationEncounterDomainLogic extends Logic
 				appearanceCode = appearanceCode, appearance = appearance,
 				aiProfile = snapshot.aiProfile })
 		end
-		return { kind = "RIVAL", monsters = monsters }
+		-- Keep the character loadout intact for the simulator; monster rows remain for legacy/presentation readers.
+		return { kind = "RIVAL", monsters = monsters,
+			rivalCombatants = _MasterDataValueLogic:CopyValue(rivalSnapshots or {}) }
 	end
 
 end

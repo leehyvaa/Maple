@@ -13,6 +13,8 @@ class TransitionRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.h.load_class('UITransitionLogic')
+        self.h.load_class('UIMotionRunnerSupportLogic', {'Ease'})
+        self.h.load_class('UIScreenShellPortsLogic', {'RegisterTransitionAndKeyPorts'})
         self.lua = self.h.lua
         self.lua.execute('''
             reduced=false; failTimer=false; timers={}; nextId=0; calls={}; busy=false
@@ -23,7 +25,7 @@ class TransitionRegression(unittest.TestCase):
                 ClearTimer=function(_,id) timers[id]=nil end}
             _ClientDisplaySettingsLogic={IsReducedMotion=function()return reduced end}
             _UIPresentationRuleCatalogLogic={GetNumber=function()return 5 end}
-            _UIMotionPresetCatalogLogic={Resolve=function()return {durationSeconds=0.2}end}
+            _UIMotionPresetCatalogLogic={Resolve=function()return {durationSeconds=0.2,delaySeconds=0,fromScale=1,toScale=1}end}
             _UIMotionLogic={Cancel=function()end}
             _UIPresentationMotionLogic={Cancel=function()end}
             _UILargeScreenLayoutLogic={PrepareCurrentLayout=function()end}
@@ -40,16 +42,26 @@ class TransitionRegression(unittest.TestCase):
                 ResolvePresentationRootPath=function(_,layer,screen)return screen end,
                 ResolveModalRootPath=function(_,screen)return screen end,
                 LogOwnershipInvariant=function()end}
+            _UIScreenRegistryLogic={ResolvePresentationRootPath=function(_,layer,screen)return screen end,
+                ResolveModalRootPath=function(_,screen)return screen end}
+            _UIScreenKeyboardRouterLogic={RegisterKeyPort=function()end}
+            _UIScreenHistoryLogic={Pending=nil}
             _UIScreenCoordinatorLogic={RouteImmediate=function(_,action,payload)
                 calls[action]=(calls[action]or 0)+1
                 local screen=action:gsub('OPEN_','')
                 _UIScreenStateLogic.CurrentScreen=screen
                 roots[screen].Enable=true
-                if screen=='PRODUCT_HOME' then _UIScreenStateLogic.ProductHomeUnderlay=false end
+                if screen=='PRODUCT_HOME' then
+                    _UIScreenStateLogic.ProductHomeUnderlay=false
+                    _OperationsAdminUILogic.AuthorizationRequestId=''
+                end
             end}
             view=_UITransitionLogic; view.Ready=true
             view.Routes={OPEN_A={enabled=true},OPEN_B={enabled=true},OPEN_PRODUCT_HOME={enabled=true},
                 OPEN_DUNGEON_EXPEDITION={enabled=true},OPEN_REWARD_SUMMARY={enabled=true},OPEN_OPERATIONS_ADMIN={enabled=true}}
+            view:RegisterRoutePort('dispatch',function(action,payload)_UIScreenCoordinatorLogic:RouteImmediate(action,payload)end)
+            view:RegisterRoutePort('known',function()return true end)
+            _UIScreenShellPortsLogic:RegisterTransitionAndKeyPorts()
             function advance(dt)
                 _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+dt
                 local copy={}; for id,cb in pairs(timers)do copy[id]=cb end
@@ -129,6 +141,31 @@ class TransitionRegression(unittest.TestCase):
             _ExpeditionDispatchUILogic.RequestPhase='LOADING:REFRESH'
             view:Request('OPEN_DUNGEON_EXPEDITION',''); advance(6)
             settled('DUNGEON_EXPEDITION'); assert(calls.OPEN_DUNGEON_EXPEDITION==1)
+        ''')
+
+    def test_admin_transition_timeout_never_reveals_pending_authorization(self):
+        self.lua.execute('''
+            _OperationsAdminUILogic.AuthorizationRequestId='pending'
+            view:Request('OPEN_OPERATIONS_ADMIN',''); advance(0.3)
+            assert(roots.OPERATIONS_ADMIN.CanvasGroupComponent.GroupAlpha==0)
+            advance(6); advance(0.3)
+            assert(_UIScreenStateLogic.CurrentScreen=='PRODUCT_HOME', 'transition recovery revealed an unauthorized workspace')
+            settled('PRODUCT_HOME')
+            assert(not roots.OPERATIONS_ADMIN.Enable and roots.OPERATIONS_ADMIN.CanvasGroupComponent.GroupAlpha==0)
+            assert(_OperationsAdminUILogic.AuthorizationRequestId=='')
+        ''')
+
+    def test_admin_timer_failure_and_reduced_motion_preserve_authorization_gate(self):
+        self.lua.execute('''
+            _OperationsAdminUILogic.AuthorizationRequestId='pending'; failTimer=true
+            view:Request('OPEN_OPERATIONS_ADMIN','')
+            assert(_UIScreenStateLogic.CurrentScreen=='PRODUCT_HOME', 'timer failure revealed an unauthorized workspace')
+            settled('PRODUCT_HOME'); assert(not roots.OPERATIONS_ADMIN.Enable)
+            failTimer=false; reduced=true; _OperationsAdminUILogic.AuthorizationRequestId='pending'
+            view:Request('OPEN_OPERATIONS_ADMIN',''); advance(0.3)
+            assert(roots.OPERATIONS_ADMIN.CanvasGroupComponent.GroupAlpha==0)
+            advance(6); advance(0.3)
+            settled('PRODUCT_HOME'); assert(not roots.OPERATIONS_ADMIN.Enable)
         ''')
 
 

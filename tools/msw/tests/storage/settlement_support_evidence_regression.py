@@ -12,12 +12,12 @@ from mlua_test_harness import create_harness
 class SettlementEvidenceTests(unittest.TestCase):
     def setUp(self):
         self.h=create_harness(); self.lua=self.h.lua
-        self.h.load_class('ExplorationSettlementApplicationLogic', {'ClaimManual','RecordClaimEvidence',
+        self.h.load_class('ExplorationSettlementServiceLogic', {'ClaimManual','RecordClaimEvidence',
             'SupportFinalizeAutoSettleJob','ClaimAutoFinalizeResponse','AutoEnvelope'})
         self.h.load_class('OperatorAccountInspectionLogic')
         self.h.load_class('MasterDataValueLogic')
         self.lua.execute("""
-            app=_ExplorationSettlementApplicationLogic
+            app=_ExplorationSettlementServiceLogic
             components={}; saved={}; attempts=0; failSave=false
             function component(name,data)
                 local c={PayloadJson=_HttpService:JSONEncode(data)}

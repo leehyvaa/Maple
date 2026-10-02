@@ -151,7 +151,7 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 - 로그인 Registry는 DBManager가 전달한 유효성·로드 성공 조건을 실행 시작 전과 각 훅 완료 뒤 확인한다. 훅 저장 실패로 계정이 차단되면 뒤 훅과 autosave 등록·LOAD_OK를 생략하고 원래 terminal 실패를 유지한다. 훅 실행 중 RequestReady=false 자체는 실패가 아니다.
 - ProfileCode 저장소와 UserId 구주소 저장소의 일괄 조회·페이지 조회 오류에는 같은 서버 로드 재시도 정책을 적용한다. 크레딧 소진(1000005), 시도 상한, 비활성 대기 정책은 종료하며 부분 계정·payload 해석 오류를 자동 재시도하지 않는다.
 - setter는 dirty와 SaveGeneration을 증가시킨다.
-- checkpoint와 autosave는 변경된 논리 도메인을 선택한다. Stage3 Ephemeral ACTIVE 진행은 PlayerRunState/PendingJobs의 서버 runtime과 분리되어 dirty 대상이 아니므로 30초 checkpoint와 다른 업무 저장에 진행 본문이 포함되지 않는다. legacy/J2 진행은 기존 선택 저장을 유지한다. PlayerCore+Resources와 QuestProgress+AchievementProgress+GameplayFactOutbox 묶음 안의 미선택 멤버는 마지막 성공 저장본으로 채우며 현재 dirty 메모리를 함께 확정하지 않는다.
+- checkpoint와 autosave는 변경된 논리 도메인을 선택한다. Stage3 Ephemeral ACTIVE 진행은 PlayerRunState/PendingJobs의 서버 runtime과 분리되어 dirty 대상이 아니므로 30초 checkpoint와 다른 업무 저장에 진행 본문이 포함되지 않는다. legacy/J2 진행은 기존 선택 저장을 유지한다. 부분 원자 저장이 QuestProgress·AchievementProgress·GameplayFactOutbox 중 하나를 선택하면 나머지 dirty 사실 도메인도 같은 저장에 선택하여 진행과 ACK를 함께 확정한다. 그 밖의 PlayerCore+Resources 및 사실 묶음 미선택 멤버는 마지막 성공 저장본으로 채우며 관련 없는 dirty 메모리를 함께 확정하지 않는다.
 - 새 수동 `StartRun`은 사전 검증 이후, 이전 CLAIMED run과 연결된 미확인 리그 결과를 `PreserveClaimedRunBeforeDispatch`로 복구·저장한 뒤 ActiveRun을 교체한다. 이미 메모리에서만 복구된 pendingSettlement도 포함하며 보존 저장 실패 시 기존 완료 run을 유지한다. 불확실한 네이티브 저장은 기존 계정 차단·재접속 재로드를 따른다.
 - Client mutation은 `PersistenceUnitOfWorkLogic`으로 참여 payload를 snapshot하고 변경된 논리 도메인을 물리 키로 변환해 원자 저장한 뒤 전체 물리 success key를 확인해야 성공 응답을 보낸다. `atomic`·`saveAll` 선택지는 없으며 유료 영수증은 전용 원자 저장 경로를 사용한다. 독립 dirty autosave는 Batch 경계를 유지한다.
 - `PlayerSaveCoordinatorComponent.CanUseSingleKeyBatch`의 AUTO_STEP/AUTO_ACK_REPLAY/AUTO_TAKEOVER/MANUAL_COMMAND 허용 사유는 legacy/J2 저장 진행에 대한 호환 최적화다. Stage3 Ephemeral 일반 진행과 전환 예약은 저장을 열지 않는다. 실제 Stage3 takeover는 PendingJobs 작은 header 제거·ActiveRun 작은 header·Characters(+필요 참가 제한)의 UoW이며, 정산·지급·입장 비용은 기존 원자 저장과 불확실 결과 차단을 그대로 사용한다.
@@ -222,9 +222,10 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 
 - `HeadlessCombatLogic`과 leaf들이 배치부터 승패까지 유일한 결과 권위다.
 - 클라이언트 입력·로컬 좌표·로컬 감지는 타겟, 피해, 상태, 사망에 영향을 주지 않는다.
-- 리플레이 스키마는 2, `simRuleVersion=placement-hex-56-monster-balance-v12`다. v12는 몬스터 스킬 v2·희귀도/유형 분리·자연 MP 회복·장판·장애물을 포함한다. 고유 슬롯과 전승 고유는 독립 상태와 공유 MP 3을 유지하고, 행동 가능한 시점에 준비된 몬스터 마나 스킬을 우선한다. 기존 몬스터 스킬·패시브 표현 및 모든 고유 효과의 예약·만료 시각을 빈 틱 건너뛰기에 반영한다.
+- 리플레이 스키마는 2, 신규 전투의 `simRuleVersion=placement-hex-56-rival-loadout-v13`이다. v13은 라이벌 대원 전투 구성·고유스킬 발동·사망 회복 차단과 장착 정보가 있는 소대의 실제 액티브 로드아웃을 반영한다. 장착 액티브가 없으면 기본 공격만 사용하고 무료 직업 액티브를 추가하지 않는다. v12의 몬스터 스킬 v2·희귀도/유형 분리·자연 MP 회복·장판·장애물 규칙은 유지한다. 고유 슬롯과 전승 고유는 독립 상태와 공유 MP 3을 유지하고, 행동 가능한 시점에 준비된 몬스터 마나 스킬을 우선한다. 기존 몬스터 스킬·패시브 표현 및 모든 고유 효과의 예약·만료 시각을 빈 틱 건너뛰기에 반영한다.
 - 스키마 2 미만 또는 현재 보드 규칙 버전과 다른 구버전 리플레이는 결과만 표시하며 신규 규칙으로 재시뮬레이션하지 않는다. 스키마가 2라는 이유만으로 현재 보드 재생 호환을 보장하지 않는다.
 - 수동 진행 런은 replay cue 스트림을 저장하지 않는다.
+- 실제 라이벌 대원 전투 결과는 `partyStates` 외에 `rivalStates`(멤버 ID·HP·최대 HP·HP bp)를 기록한다. `ApplyRivalBattleResult`는 기존 멤버 HP 검증·커밋 경계를 재사용하며 수동·자동의 결과 트랜잭션 사본에서 호출한다. 잘못된 상대 ID·누락·중복·HP 범위는 부분 반영 없이 거절한다. 실제 종료 HP 반영 후 기존 패배 회복 하한·약탈·부상을 적용한다. 이 선택 필드가 없는 기존 저장 결과와 NPC 프록시는 기존 동작을 유지하며 재시뮬레이션하지 않는다. 시뮬레이션·cue 규칙과 스키마 버전은 변경하지 않는다.
 - **`PATROL_BEGIN` / `PATROL_STEP` 호환 창은 2026-07-28에 닫혔다.** 서버는 v9부터 발행하지 않고,
   클라이언트의 호환 분기도 `LEGACY_CODEC_SUNSET` 집행과 같은 창에서 제거했다. 지금 이 cue 이름이
   코드에 남아 있는 곳은 `CombatDeterminismFixtureLogic`의 **도달 불가 회귀 가드** 하나뿐이며,
@@ -271,6 +272,8 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 
 ### 배치 좌표 계약
 
+`CombatGridGeometryLogic`의 56칸 육각 좌표·거리·인접 칸이 서버·보드 공통 기준이며, `PlacementCombatGridLogic`은 점유·이동·접근 경로를 소유합니다. `CELL_MOVE`는 정확히 한 칸의 확정 이동이며 클라이언트는 해당 칸 중앙으로 이동시킵니다. 칸 이동은 점유 근거이므로 연출 강등 대상에 넣지 않습니다. 기본 아군·몬스터 이동 간격은 `AI_DECISION_INTERVAL_MS`이며 감속 상태만 간격을 늘립니다. 아군의 공격 사거리는 미장착 1칸 + 장비 `rangeBonusCells`입니다. `EquipmentCatalogLogic → PlayerInventorySupportLogic → equipmentBonuses → HeadlessCombatUnitTargetLogic → rangeCells → SPAWN cue`로 전달되며, 일반 공격의 이동 중단·대상 후보·타격 판정은 같은 칸 수를 사용합니다. 보드 위 적 대상 `ApplyEffect`도 현재 시전자의 `rangeCells`를 상한으로 육각 거리를 검사합니다. 효과 자체의 대상 규칙·조건 검사는 별도로 유지합니다.
+
 `PlacementCombatGridLogic`의 56칸 육각 좌표가 서버·보드 공통 기준입니다. `CELL_MOVE`는 정확히 한 칸의 확정 이동이며 클라이언트는 해당 칸 중앙으로 이동시킵니다. 칸 이동은 점유 근거이므로 연출 강등 대상에 넣지 않습니다. 기본 아군·몬스터 이동 간격은 `AI_DECISION_INTERVAL_MS`이며 감속 상태만 간격을 늘립니다. 아군의 공격 사거리는 미장착 1칸 + 장비 `rangeBonusCells`입니다. 검 +0·창 +1·활 +2·스태프 +3(등급 공통)이며, 저장된 장비도 `EquipmentCatalogLogic:ProjectCurrentItem`을 거쳐 최신 보너스를 사용합니다. `EquipmentCatalogLogic → PlayerInventorySupportLogic → equipmentBonuses → HeadlessCombatUnitTargetLogic → rangeCells → SPAWN cue`로 전달되며, 일반 공격의 이동 중단·대상 후보·타격 판정은 같은 칸 수를 사용합니다. 보드 위 적 대상 `ApplyEffect`도 현재 시전자의 `rangeCells`를 상한으로 육각 거리를 검사합니다. 효과 자체의 대상 규칙·조건 검사는 별도로 유지합니다.
 
 셀 ID는 위에서부터 행마다 왼쪽→오른쪽으로 1~56, 행·열 인덱스는 0부터 시작한다. 홀수 행을 오른쪽으로 이동시킨 육각 보드에서 `gridQ = column - floor(row / 2)`, `gridR = row`로 거리를 계산한다. `positionMilli`는 기존 소비자 호환 필드이며 1차원 거리를 현재 전투 판정에 사용하지 않는다. 기본 아군은 19·27·35(추가 슬롯 11·43), 적 기본 목록은 22·30·38·14·46이다.
@@ -287,7 +290,7 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 
 ### 전투 진입 HP 보정 계약 (8차, D1)
 
-- 전투 진입 시 파티·라이벌 조립 경계에서 `hp = max(COMBAT_ENTRY_MIN_HP, min(maxHp, startingHp))`,
+- 전투 진입 시 파티·라이벌 조립 경계에서 `hp = max(COMBAT_ENTRY_MIN_HP, min(maxHp, startingHp))`, 공통 회복 경계 HeadlessCombatVitalEffectLogic.ApplyHealKindEffect는 HP 0 또는 alive=false인 대상의 회복·초과 회복 보호막·회복 기여도·cue를 생략한다. 같은 틱에서 사망 처리가 아직 끝나지 않은 대상도 되살리지 않으며 살아 있는 대상의 기존 회복량은 유지한다.
   `alive = true`를 적용한다. 현재 HP 0인 캐릭터도 타겟·행동 대상에 포함된다.
 - 이 보정은 **시뮬레이터 경계 전용**이다. 영속 HP(`memberHpBp`, `hpPercent`)를 되돌리지
   않으며, 전투 결과는 `ApplyBattleResultToParty`가 그대로 기록한다.
@@ -315,7 +318,7 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 - 사운드 시연(2026-09-30): Maker 홈의 `사운드 시연` 버튼은 `Navigate("OPEN_SOUND_SHOWCASE")`로 연다. `SoundShowcaseCatalogLogic`은 활성 AudioCueData·MonsterVisualData·BGMTrackData를 읽어 효과음·스킬·몬스터·배경음악 목록을 만든다. 효과음은 버튼·알림(UI), 타격(COMBAT), 속성 마법(MAGIC), 회복·상태(STATUS), 보상·결과(REWARD)로, 스킬은 사용/적중/발동으로, 몬스터는 공격/피격/사망으로 다시 분류한다. 이름·키·원본 음원 이름 검색, 이전·다음, 재생·정지·반복·시연 음량을 제공하고 상세에 원본 음원명을 표시한다. 별도 SoundComponent가 효과음 하나를 재생하고 BGMStateLogic이 배경음악을 단독 소유한다. 시연 중 일반 cue와 배경음악을 중지하며 최종 출력은 기존 master/bgm/sfx 설정에 시연 음량을 곱한다. 선택·분류 변경 및 화면 이탈은 로딩 중인 소리도 취소한다. 홈 복귀는 음악을 복원하고 세션 종료는 재시작하지 않는다. 공개 플레이에서는 진입하지 않는다.
 - `ContextAdviceLogic`의 노출 횟수와 cooldown은 세션 메모리에만 존재한다. `tutorialState`, `grantGeneration`, step order와 도메인 저장을 수정하지 않는다.
 
-무기를 장착한 상대 캐릭터도 `ManualExplorationEncounterDomainLogic.BuildRivalCombatEncounter`에서 `rangeCells`와 `MAGIC → MAGICAL` 공격 타입을 보존합니다. 일반 몬스터는 별도 칸 수가 없으면 기존 1칸을 사용합니다.
+무기를 장착한 상대 캐릭터도 `ManualExplorationEncounterDomainLogic.BuildRivalCombatEncounter`에서 `rangeCells`와 `MAGIC → MAGICAL` 공격 타입을 보존합니다. 일반 몬스터는 별도 칸 수가 없으면 기존 1칸을 사용합니다. 실제 라이벌 조우는 BuildRivalCombatEncounter의 rivalCombatants를 통해 대원용 전투 구성 경로를 재사용한다. 적 진영·배치·M ID는 유지하고 isRivalCharacter로 고유스킬 MP·발동과 원거리 행동을 허용한다. 전체 장착 스킬·숙련도·패시브·성격 보정과 최대 HP/현재 HP를 유지하며 매복 보너스는 원래 보정에 더한다. 일반 몬스터와 해당 필드 없는 구형 조우는 기존 경로를 사용한다.
 
 현재 `MonsterDropData`는 515행이다. 일반·정예 BASE 스킬석은 2%, 일반 보스는 8%이며 기존 테마·기여도·행운 보정을 유지한다. 히든·차원 보스는 친구 브랜치의 신규 5개 스킬을 사용하고, 실제 스킬석 지급은 현재 브랜치의 `BOSS_TIER_SKILL_STONE_CHANCE_BP`로 각각 판정한다. CSV의 신규 보스 스킬석 45행은 소유권·설명 자료이며 해당 정산에서 중복 추첨하지 않는다. 영수증 키는 서로 같은 등급인 스킬도 구별하도록 skillId를 포함한다. 내부 `SKILL_STONE` 분류는 유지하고, 제거한 75종의 보유 스킬·스킬북 ID는 현행 교체 대상으로 전환한다.
 
@@ -334,6 +337,20 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 
 마나 자연 회복은 `CombatManaStateLogic`, v2 피격·회복은 `HeadlessCombatHitPipelineLogic`·`HeadlessCombatDamageResolutionLogic`·`HeadlessCombatVitalEffectLogic`, 투사체·장판 표시는 `PlacementCombatEffectsPresenterLogic`에 연결한다. `PlacementCombatPresenterLogic`은 설치형 화면 컨텍스트와 장애물 액터를 유지한다.
 
+전투 즉시 결산 버그: 서버의 `placement-hex-56-monster-balance-v12`를 화면이 v11 외 구형 기록으로 오판했던 경로를 수정했다. 현재 `ExpeditionCombatSessionOrchestratorLogic.BeginCombatReplay`는 v11·v12·v13의 인트로와 저장 cue를 재생하며 지원 목록 밖의 기록만 결과 화면을 표시한다. 저장 전투를 재계산하거나 보상을 다시 지급하지 않는다. `combat_intro_presentation_regression.py::ReplayVersionRegression`은 서버 생성 버전과 화면 허용 버전·기존 v11/v12 재생 호환을 함께 검사한다.
+
+## 라이벌 V3 계약
+
+`PendingJobSupportLogic.SupportBuildAutoFrozenSnapshot`은 매칭 객체 전체를 분리 복사해 `rivalRoster={schemaVersion=2,parties,targetCount,...}`로 기록한다. `NormalizeRivalRoster`는 이 형식과 이전 dispatch 배열을 실제 팀 수 그대로 복원하며 재생성·7팀 보충·절단을 하지 않는다. 현재 형식의 목록/버전/개수 오류는 `RECOVERY_REQUIRED`이고 `CreateFrozenSession`도 실패를 전파하며 로스터+플레이어 수와 frozen layout의 수를 비교한다. schema 1의 별도 구형 helper 로스터 보충 계약은 유지한다. `SupportBuildAutoDungeonLayout`과 수동 `ConfigureDungeonSession`은 리그 대진의 6팀과 시작점 수가 같도록 그래프를 선택한다. 최상급 던전의 일반 8팀 그래프를 리그에 그대로 사용하지 않으며, 등급·테마·몬스터 풀은 선택한 던전의 값을 유지한다. 전투 cue 및 저장 결과 버전은 바꾸지 않는다.
+
+일반 수동·자동 시작은 던전 권장 전투력 90/100/110%와 실제 장비·스킬 합계의 AI를 사용한다. AI는 선택한 3명의 위치별 레벨·승급을 맞추며 스킬 정책을 우회하지 않는다. 비슷함·강함 각 1팀만 ±2%인 외부 계정 DB 소대를 사용할 수 있다. 본인과 불명 소유자 소대는 제외한다. `QueryDungeonSnapshots`는 비슷함·강함 목표 ±2%를 각 최대 10키로 분리 조회하고 한 BatchGet으로 읽는다. 잘못된 3명 전투 데이터는 AI로 대체하고 root power 대신 실제 대원 합계로 적합성을 판정한다. 공개 전투 투영은 explorationModifiers를 보존한다.
+
+`ManualExplorationRunDomainLogic.SupportBuildRunParties`는 익명 공개 라이벌 복사본에만 누락된 멤버 ID를 `rival:<partyId>:S<slot>`으로 부여한 뒤 멤버 HP를 초기화한다. 수동 생성과 자동 `CreateFrozenSession`은 이 공통 경계를 사용하므로 같은 소대 순서로 복원하면 같은 HP 키를 유지한다. 원본 공개 소대와 플레이어·AI·리그의 기존 ID는 바꾸지 않고 재공개 시 내부 ID를 제거한다. 플레이어 ID 누락·중복 등 기존 HP 검증은 유지한다.
+
+변이 던전의 라이벌 강화는 `AsyncSnapshotLogic.ScaleCombatantsByPowerPercent`에서 확정된 대원 `power` 합계에 125%를 적용한다. `matchingPowerBreakdown.schemaVersion=1`은 현재 매칭 단위를 식별하며 공개 투영에서도 분리 복사한다. 구성 점수는 강화 전 로드아웃 사실로 보존하고 런 복사본의 `power`·실전 스탯·파생 전투 수치를 강화한다. 장비·패시브 적용 후 스탯을 다시 매칭 점수로 환산하거나 장착 스킬·부상을 재적용하지 않는다. 현재 매칭 사실이 없는 구형 NPC의 별도 전투력 단위 변환은 유지한다. 저장된 기존 런·결과는 재산정하지 않는다.
+
+리그 시작은 일반 던전 매칭 대신 pendingMatch 대진에 있는 고정 상대 5팀을 주입한다. AI는 해당 등급 던전 평균 목표를 첫 승인된 출전 편성에 맞춘 후 시즌 동안 유지한다. 입장 거절은 성장 로스터 사본을 폐기하여 고정 상태와 기존 상대를 보존한다. `ResolveEntryRunMatch`가 소대·던전·진행 모드·대원 순서와 수동 시작 action(`pendingMatch.clientActionId .. "-run"`)을 검증한 뒤 고정 상대를 투영한다. 불일치는 비용 차감·run/job 생성 전에 거절한다. 다이아 주력 등록 응답 `registrationOnly=true`는 UI 갱신만 수행하고 탐험을 열지 않는다. 개인 마커·공개 발행·고정 로스터 저장이 끝나야 경기 진입을 허용한다. AI compact는 기본 스탯·장비/스킬 ID 외에 frozenEquipmentBonuses·frozenPowerBreakdown을 보존한다. 시즌 소속의 개인 forceSave 성공 전에는 공개 membership을 바꾸지 않는다. 공개 인덱스 실패는 안정 키의 본문을 보존하고 재시도하며, 등록 재시도는 확정한 시즌 상대 팀을 바꾸지 않는다. 다이아 등록 대원이 삭제·은퇴하면 다음 리그 조회에서 등록 완료를 해제하고 개인 저장 후 공개 후보를 비활성화한다. 등록 intent와 조회한 expectedEntryVersion을 명시한다. MATCH 신청에서 무효 주력이 발견되면 LEAGUE_REGISTRATION_REQUIRED로 거절하고 명시적 REGISTER 신청으로 유효 3명을 재등록한다. 재등록은 진행권을 쓰거나 확정 상대를 바꾸지 않는다. 공개 전투 소대는 확정된 modifiers(몬스터 패시브 포함)·성격과 적용 여부·피해 감소·회피·상태 저항·치명타·속성·방어 보정을 복사한다. 원래 없던 선택 수치는 추가하지 않고 명시적 0은 유지하며, 전투력·스탯을 재산정하거나 개인 대원 ID를 공개하지 않는다. 기존 저장본에 없던 보정은 소급 추정하지 않고 다음 발행부터 반영한다.
+
 몬스터 기본 공격 연출(2026-09-30): `PlacementCombatEffectsPresenterLogic.MonsterPoses`는 전투 칸·서버 좌표를 바꾸지 않고 UI 표시 좌표·크기·회전만 합성한다. 근접은 축소·기울임 준비 → 표적 앞 돌진 → 충돌 확대 → 원위치·원각도 복귀 순서이고 피해 표시는 충돌 시점까지 대기한다. 원거리는 0.2초 몸 흔들기와 발사 반동을 주며 서버 PROJECTILE cue 뒤 투사체를 최소 0.25초 표시한다. 재생 속도·일시정지를 따르고 사망·건너뛰기·화면 종료·감소 모션에서 원래 변환을 복원한다.
 
 전투 즉시 결산 버그: 서버의 `placement-hex-56-monster-balance-v12`를 화면이 v11 외 구형 기록으로 오판했다. `ExpeditionCombatSessionOrchestratorLogic.BeginCombatReplay`는 v11·v12 모두 인트로와 cue를 재생하고 더 오래된 기록만 결과 화면을 표시한다. 저장 전투를 재계산하거나 보상을 다시 지급하지 않는다. `combat_intro_presentation_regression.py::ReplayVersionRegression`은 서버 생성 버전과 화면 허용 버전의 연결을 검사한다.
@@ -345,3 +362,7 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 진행 중 수동 탐험의 `ABANDON_RUN`·`CANCEL_RUN`과 접속 종료는 해당 런의 `resolvedCombatInjuries`·보상·경험치·진행 결과를 폐기하고 출발 전 캐릭터 부상 상태를 유지한다. Characters에는 새 부상을 적용하지 않고 런 잠금만 해제하며, 작은 ActiveRun 헤더 정리와 같은 UoW로 처리한다. 커밋 성공 뒤 RAM을 해제하고 저장 실패 때 헤더·캐릭터·RAM을 보존해 재시도할 수 있게 한다. 재생 확인 전 pendingBattle은 포기할 수 있으며, 최종 전투도 ACK 전이면 동일하다. ACK가 끝난 FINISHED_UNCLAIMED와 CLAIMED는 초기화하지 않고 정상 정산 경로를 따른다. 기존 입장 에너지 미환불 정책은 유지한다.
 
 전투 조작·원거리 기본 공격 수정(2026-10-01): 준비 화면에서 첫 클릭/탭은 대원 선택만 하고, 이어서 원하는 왼쪽 칸을 눌러 이동한다. 선택한 대원을 다시 클릭/탭하면 스킬 창을 연다. 드래그는 원래 선택 상태를 기억해 짧은 첫 탭이 스킬 창 열기로 오인되지 않으며, 놓기·자리 교환은 기존 배치 커밋 경로를 사용한다. 활의 ARROW 기본 공격은 shoot1 Onetime과 화살 클립을, 스태프의 MAGIC 기본 공격은 마법탄을 사용한다. 각 basicAttackId의 PROJECTILE cue에서 한 번 발사하며 아바타 동작 종료 신호를 기다리지 않는다. 피해·사망은 서버 확정 및 최소 0.25초 비행 완료 뒤 반영한다.
+
+### ?? ? ?? ??
+
+?? ??? ?? ??? ???? CombatInspectionProjectionLogic? ?? ??? ?? ??? ????. BasicAttackVisual? projectile?projectileKind ? ??? ???. ?? ?? ??? ??/?? ?????? ?? ??? ???? ????, ???? ??? ?? ? EquipmentOptimizationPolicyLogic? ????. ?? ???????? ??? ?? ??? ???? ????.

@@ -46,6 +46,7 @@ class StatusIcons(unittest.TestCase):
             Vector2=function(x,y) return {x=x,y=y} end
             ImageType={Simple=0};PreserveSpriteType={None=0,AspectOnly=1}
             UITouchEnterEvent='enter';UITouchExitEvent='exit';UITouchUpEvent='up'
+            _UILogic={SetSiblingIndex=function() end}
             local sequence=0
             function entity()
                 sequence=sequence+1
@@ -60,22 +61,23 @@ class StatusIcons(unittest.TestCase):
             function p:Find() return nil end
         ''')
 
-    def test_common_statuses_use_distinct_verified_skill_art_and_matching_variants(self):
-        sources = {r['iconRuid']: r for r in json.loads((ROOT / 'master/skill_icons.json').read_text(encoding='utf-8'))['rows']}
+    def test_common_statuses_use_selected_d3vbo_art_and_matching_variants(self):
+        manifest = json.loads((ROOT / 'Assets/UI/StatusIcons/manifest.json').read_text(encoding='utf-8'))
+        policy = json.loads((ROOT / 'Assets/UI/StatusIcons/icon_policy.json').read_text(encoding='utf-8'))
+        self.assertEqual(manifest['groupCode'], 'D3vBO')
+        sources = {row['id']: row for row in manifest['items']}
         variants = {r['logicalAssetKey']: r for r in rows('PresentationAssetVariantData')}
-        icons = []
-        for key, asset in self.assets.items():
-            if not key.startswith('STATUS.') or not key.endswith('.ICON'):
-                continue
-            icon = asset['ruid']
-            self.assertIn(icon, sources)
-            self.assertEqual(sources[icon]['type'], 'sprite')
-            self.assertEqual(asset['sourcePackId'], sources[icon]['packId'])
+        for icon_id in policy['activeIconIds']:
+            key = 'STATUS.' + icon_id + '.ICON'
+            self.assertEqual(self.assets[key]['ruid'], sources[icon_id]['ruid'])
+            self.assertEqual(sources[icon_id]['type'], 'sprite')
             if key in variants:
-                self.assertEqual((variants[key]['pcRuid'], variants[key]['mobileRuid']), (icon, icon))
-            icons.append(icon)
-        self.assertEqual(len(icons), 13)
-        self.assertEqual(len(set(icons)), 13)
+                self.assertEqual((variants[key]['pcRuid'], variants[key]['mobileRuid']),
+                                 (sources[icon_id]['ruid'], sources[icon_id]['ruid']))
+        for alias in policy['aliases']:
+            key = 'STATUS.' + alias['statusId'] + '.ICON'
+            if key in self.assets:
+                self.assertEqual(self.assets[key]['ruid'], sources[alias['iconId']]['ruid'])
 
     def test_all_catalog_skill_icons_reach_inspection_unchanged(self):
         self.h.lua.execute('''
@@ -169,7 +171,7 @@ class StatusIcons(unittest.TestCase):
             for count=1,7 do
                 rows[count]={skillId='POISON',kind='DEBUFF',count=1,cap=0}
                 p:RenderSlots(strip,'monster',rows,1,5,true)
-                assert(strip.UITransformComponent.RectSize.x==math.min(count,5)*29-2)
+                assert(strip.UITransformComponent.RectSize.x==math.min(count,5)*38-2)
             end
             -- Expected visible tops from the battle presentation: sprite 74px,
             -- fitted avatar 106.53px (159.8px canvas), scaled centered sprite 150px.

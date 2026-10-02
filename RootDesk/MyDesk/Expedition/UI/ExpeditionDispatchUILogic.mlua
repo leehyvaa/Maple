@@ -139,6 +139,8 @@ script ExpeditionDispatchUILogic extends Logic
 
 	property string DispatchPurpose = ""
 
+	property string DispatchAllianceId = ""
+
 	property integer AvatarWarmSerial = 0
 
 	property integer DetailAvatarSerial = 0
@@ -269,6 +271,7 @@ script ExpeditionDispatchUILogic extends Logic
 		c.GetRequestPhase = function() return view.RequestPhase end
 		c.GetSessionActive = function() return view.SessionActive end
 		c.GetDispatchPurpose = function() return view.DispatchPurpose end
+		c.GetDispatchAllianceId = function() return view.DispatchAllianceId end
 		c.GetDungeonPage = function() return view.DungeonPage end
 		c.GetRosterAvatarsReady = function() return view.RosterAvatarsReady end
 		c.GetAvatarRevealTimerId = function() return view.AvatarRevealTimerId end
@@ -404,6 +407,7 @@ script ExpeditionDispatchUILogic extends Logic
 		-- Delegates Open while this class preserves its public compatibility boundary.
 		_ExpeditionDispatchBackgroundSupportLogic:RestoreDefaultBackground()
 		self.DispatchPurpose = ""
+		self.DispatchAllianceId = ""
 		_ExpeditionDispatchLifecycleSupportLogic:SupportOpen("default")
 	end
 
@@ -412,8 +416,15 @@ script ExpeditionDispatchUILogic extends Logic
 		-- Opens a fresh dispatch session after restoring any stale preview background.
 		_ExpeditionDispatchBackgroundSupportLogic:RestoreDefaultBackground()
 		self.DispatchPurpose = ""
-		if string.find(payloadJson or "", "ALLIANCE_WAR", 1, true) ~= nil then
+		self.DispatchAllianceId = ""
+		-- Normal navigation has no payload. Lua treats an empty string as truthy, so `or` cannot default it.
+		local payload = {}
+		if payloadJson ~= nil and payloadJson ~= "" then
+			payload = _UIPresentationEventBusLogic:DecodeObject(payloadJson, "ALLIANCE_WAR")
+		end
+		if payload ~= nil and payload.purpose == "ALLIANCE_WAR" and type(payload.allianceId) == "string" and payload.allianceId ~= "" then
 			self.DispatchPurpose = "ALLIANCE_WAR"
+			self.DispatchAllianceId = payload.allianceId
 		end
 		_ExpeditionDispatchLifecycleSupportLogic:SupportOpen("default")
 	end
@@ -597,7 +608,7 @@ script ExpeditionDispatchUILogic extends Logic
 		if squad == nil or run == nil or squad.squadId ~= self.ManualSquadId then return end
 		self.PendingManualEmergencyRunId = run.runId or ""
 		if self.PendingManualEmergencyRunId == "" then return end
-		self.ManualEmergencyConfirmTitle.Text = _PresentationCopyCatalogLogic:Text("ui.coordinator.014")
+		self.ManualEmergencyConfirmTitle.Text = "ui.coordinator.014"
 		self.ManualEmergencyConfirmBody.Text = _PresentationCopyCatalogLogic:Text("ui.manual.abandon_body")
 		self.ManualEmergencyConfirmYesButton.Entity.TextGUIRendererComponent.Text =
 			_PresentationCopyCatalogLogic:Text("ui.manual.abandon_yes")
@@ -776,12 +787,13 @@ script ExpeditionDispatchUILogic extends Logic
 			buttonIn.Entity.SpriteGUIRendererComponent.Color = colors.NormalColor
 			buttonIn.Entity.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid(
 				selected and "UI.DISPATCH_CHOICE.SELECTED" or "UI.DISPATCH_CHOICE.AVAILABLE"))
-			buttonIn.Entity.SpriteGUIRendererComponent.Type = string.match(buttonIn.Entity.Name, "^Dungeon%dButton$") ~= nil and ImageType.Sliced or ImageType.Simple
+			buttonIn.Entity.SpriteGUIRendererComponent.Type = ImageType.Sliced
 		end
 		if buttonIn.Entity.TextGUIRendererComponent ~= nil then
 			buttonIn.Entity.TextGUIRendererComponent.FontColor =
 				selected and Color(0.12, 0.20, 0.35, 1) or Color.white
 		end
+		if _SlicedButtonPresentationLogic ~= nil then _SlicedButtonPresentationLogic:NormalizeEntity(buttonIn.Entity) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -799,6 +811,12 @@ script ExpeditionDispatchUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RefreshDungeonSelection()
 		-- Synchronizes dungeon markers, recommendation details, and the step confirmation gate.
+		-- Cache session catalog reads only for this invocation; do not evaluate unused branches.
+		local invocationRules1 = {}
+		local function readInvocationRule1(key)
+			if invocationRules1[key] == nil then invocationRules1[key] = _PresentationAssetCatalogLogic:GetRuid(key) end
+			return invocationRules1[key]
+		end
 		_ExpeditionDispatchRosterViewSupportLogic:RenderDungeonPreview("default")
 		self:RefreshGradeSelection()
 		local buttons = { self.Dungeon1Button, self.Dungeon2Button, self.Dungeon3Button, self.Dungeon4Button, self.Dungeon5Button }
@@ -813,7 +831,7 @@ script ExpeditionDispatchUILogic extends Logic
 			if row ~= nil and not available then
 				button.Transition = TransitionType.None
 				button.Entity.SpriteGUIRendererComponent.ImageRUID = DataRef(
-					_PresentationAssetCatalogLogic:GetRuid("UI.DISPATCH_CHOICE.DISABLED"))
+					readInvocationRule1("UI.DISPATCH_CHOICE.DISABLED"))
 				button.Entity.TextGUIRendererComponent.FontColor = Color(0.3, 0.32, 0.36, 1)
 			else
 				button.Transition = TransitionType.ColorTint
@@ -1248,6 +1266,12 @@ script ExpeditionDispatchUILogic extends Logic
 		-- Updates client presentation state for set step.
 		if step == "MEMBERS" and self.CurrentStep ~= "MEMBERS" then self.MemberCascadePlayed = false end
 		if step ~= "MEMBERS" then self:CancelMemberCascade() end
+		local previous = self.CurrentStep
+		-- A step change from the player's own tap turns the page; history restores and routes stay instant.
+		local turning = ((previous == "DUNGEON" and step == "MEMBERS") or (previous == "MEMBERS" and step == "DUNGEON"))
+			and isvalid(self.MembersStep) and isvalid(self.ScreenRoot) and self.ScreenRoot.EnabledInHierarchy
+			and _UITransitionStatusLogic:IsIdle()
+		self:CancelPageTurn()
 		self.CurrentStep = step
 		local background = self.DungeonStep.Parent.SpriteGUIRendererComponent
 		if background ~= nil then background.Color = Color(1, 1, 1, step == "DUNGEON" and 1 or 0) end
@@ -1289,7 +1313,56 @@ script ExpeditionDispatchUILogic extends Logic
 		if step == "MEMBERS" then
 			self:RenderMemberSelection()
 		end
+		if turning then self:PlayPageTurn(step == "MEMBERS") end
+	end
 
+	@ExecSpace("ClientOnly")
+	method void CancelPageTurn()
+		-- Settles an unfinished page turn so a quick back/forward tap starts from authored poses.
+		local turn = self._T.pageTurn
+		self._T.pageTurn = nil
+		if turn ~= nil and turn.timerId > 0 then _TimerService:ClearTimer(turn.timerId) end
+		for _, page in ipairs({ self.DungeonStep, self.MembersStep }) do
+			if isvalid(page) then _UIMotionLogic:Cancel(page) end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlayPageTurn(boolean forward)
+		-- Turns the dispatch book: the old page slides out, the next slides in from the reading side,
+		-- and the dungeon backdrop fades with it (reversed when going back).
+		local outgoing = forward and self.DungeonStep or self.MembersStep
+		local incoming = forward and self.MembersStep or self.DungeonStep
+		for _, page in ipairs({ outgoing, incoming }) do
+			if page.CanvasGroupComponent == nil then page:AddComponent(CanvasGroupComponent) end
+		end
+		local direction = forward and 1 or -1
+		outgoing.Enable = true
+		_UIMotionLogic:HideTuned(outgoing, "PAGE_TURN_OUT", { toOffsetX = -260 * direction })
+		_UIMotionLogic:PlayTuned(incoming, "PAGE_TURN_IN", { fromOffsetX = 300 * direction })
+		local background = self.DungeonStep.Parent.SpriteGUIRendererComponent
+		if background == nil or _ClientDisplaySettingsLogic:IsReducedMotion() then return end
+		local from, to = forward and 1 or 0, forward and 0 or 1
+		local preset = _UIMotionPresetCatalogLogic:Resolve("PAGE_TURN_IN", nil)
+		if preset == nil then
+			-- A required preset missing means the catalog failed boot validation; land on the final tint.
+			background.Color = Color(1, 1, 1, to)
+			return
+		end
+		local duration = preset.delaySeconds + preset.durationSeconds
+		local turn = { elapsed = 0, timerId = 0 }
+		self._T.pageTurn = turn
+		background.Color = Color(1, 1, 1, from)
+		turn.timerId = _TimerService:SetTimerRepeat(function()
+			turn.elapsed += 1 / 60
+			local t = math.min(1, turn.elapsed / duration)
+			background.Color = Color(1, 1, 1, from + (to - from) * t)
+			if t >= 1 then
+				_TimerService:ClearTimer(turn.timerId)
+				if self._T.pageTurn == turn then self._T.pageTurn = nil end
+			end
+		end, 1 / 60)
+		log("DE-DISPATCH PAGE_TURN forward=" .. tostring(forward))
 	end
 
 	@ExecSpace("ClientOnly")

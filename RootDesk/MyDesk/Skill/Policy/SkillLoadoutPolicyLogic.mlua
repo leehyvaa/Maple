@@ -2,12 +2,9 @@
 script SkillLoadoutPolicyLogic extends Logic
 
 	method string PlacementGrade(table skill)
-		-- Slot restrictions follow ultimate type; rarity remains an economy/sorting value.
-		if skill == nil then return "COMMON" end
-		if skill.skillType ~= nil then return skill.skillType == "ULTIMATE" and "ULTIMATE" or "COMMON" end
-		return skill.grade or "COMMON"
+		-- Delegate the shared contract to its independent owner.
+		return _SkillPlacementPolicyLogic:PlacementGrade(skill)
 	end
-
 	@ExecSpace("ServerOnly")
 	method string NormalizeWeaponDamageType(string value)
 		-- Starter attackType uses MAGICAL/PHYSICAL; skill requirements and equipment use magic/physical.
@@ -132,8 +129,14 @@ script SkillLoadoutPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table LookupEquippedSkill(string raw)
-		return _SkillDefinitionCatalogLogic:GetSkill(raw)
+	method table LookupEquippedSkill(string raw, integer inheritedLevel)
+		-- Count exact unique stages and legacy family IDs at their recorded inherited level.
+		local skill = _SkillDefinitionCatalogLogic:GetSkill(raw)
+		if skill ~= nil then return skill end
+		local unique = _UniqueSkillEvolutionCatalogLogic:Get(raw, math.max(1, inheritedLevel))
+		if unique == nil then return nil end
+		return { id = unique.stageSkillId, kind = unique.activationMode == "PASSIVE" and "PASSIVE" or "ACTIVE",
+			grade = "COMMON", skillType = "ACTIVE" }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -156,11 +159,12 @@ script SkillLoadoutPolicyLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer SlotIndex(string slot)
-		-- Converts one slot key to its one-based numeric position.
-		if slot == nil or string.sub(slot, 1, 4) ~= "slot" then
-			return 0
-		end
-		return tonumber(string.sub(slot, 5)) or 0
+		-- Only canonical slot keys may be written; numeric aliases would create hidden storage entries.
+		if type(slot) ~= "string" then return 0 end
+		local digits = string.match(slot, "^slot([1-9][0-9]*)$")
+		local index = digits ~= nil and tonumber(digits) or 0
+		if not _CoreSchemaLogic:IsFiniteInteger(index, 1, 9007199254740991) then return 0 end
+		return math.floor(index)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -176,7 +180,8 @@ script SkillLoadoutPolicyLogic extends Logic
 			local slot = "slot" .. tostring(index)
 			if slot ~= ignoredSlot then
 				local raw = character ~= nil and character.skillSlots ~= nil and (character.skillSlots[slot] or "") or ""
-				local skill = self:LookupEquippedSkill(raw)
+				local metadata = character ~= nil and (character.skillSlotMetadata or {})[slot] or nil
+				local skill = self:LookupEquippedSkill(raw, metadata ~= nil and (metadata.inheritedLevel or 1) or 1)
 				if skill ~= nil and skill.kind == kind then
 					count += 1
 				end
@@ -198,7 +203,8 @@ script SkillLoadoutPolicyLogic extends Logic
 			local slot = "slot" .. tostring(index)
 			if slot ~= ignoredSlot then
 				local raw = character ~= nil and character.skillSlots ~= nil and (character.skillSlots[slot] or "") or ""
-				local skill = self:LookupEquippedSkill(raw)
+				local metadata = character ~= nil and (character.skillSlotMetadata or {})[slot] or nil
+				local skill = self:LookupEquippedSkill(raw, metadata ~= nil and (metadata.inheritedLevel or 1) or 1)
 				if skill ~= nil and self:PlacementGrade(skill) == grade then
 					count += 1
 				end
@@ -306,7 +312,7 @@ script SkillLoadoutPolicyLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ValidateLoadout(table character, table context)
-		-- Validates a complete loadout against authored limits and requirements.
+		-- Validates monster, owned unique, and inherited unique slots at their actual recorded stages.
 		if not _SkillDefinitionCatalogLogic:EnsureLoaded()
 			or not _SkillGrowthRuleCatalogLogic:EnsureLoaded() then
 			return { ok = false, code = "SKILL_DATA_UNAVAILABLE" }
@@ -325,6 +331,28 @@ script SkillLoadoutPolicyLogic extends Logic
 		for index = 1, maximumSlotCount do
 			local rawId = character ~= nil and character.skillSlots ~= nil
 				and (character.skillSlots["slot" .. tostring(index)] or "") or ""
+			local slot = "slot" .. tostring(index)
+			local metadata = character ~= nil and (character.skillSlotMetadata or {})[slot] or nil
+			local unique = _UniqueSkillEvolutionCatalogLogic:Get(rawId, metadata ~= nil and (metadata.inheritedLevel or 1) or 1)
+			if unique ~= nil and metadata ~= nil
+				and (metadata.source == "OWNED_UNIQUE" or metadata.source == "INHERITED") then
+				if metadata.source == "OWNED_UNIQUE" then
+					local code = index == 5 and _UniqueSkillEvolutionCatalogLogic:ValidateFifthSlotSelection(character, rawId, false)
+						or "SKILL_SLOT_INVALID"
+					if code ~= "OK" then return { ok = false, code = code, slot = slot } end
+				else
+					if index > unlocked then return { ok = false, code = "SKILL_SLOT_LOCKED", slot = slot } end
+					local placement = self:EvaluateSlotKindRule(_SkillGrowthRuleCatalogLogic:GetSlotPermission(index),
+						unique.activationMode == "PASSIVE" and "PASSIVE" or "ACTIVE", "COMMON")
+					if not placement.ok then
+						placement.slot, placement.skillId = slot, unique.stageSkillId
+						return placement
+					end
+				end
+				if seen[unique.stageSkillId] then return { ok = false, code = "SKILL_DUPLICATE", skillId = unique.stageSkillId } end
+				seen[unique.stageSkillId] = true
+				continue
+			end
 			local id = _SkillDefinitionCatalogLogic:CanonicalSkillId(rawId)
 			if rawId ~= "" and id == "" then
 				return { ok = false, code = "SKILL_NOT_FOUND", skillId = rawId }

@@ -1,0 +1,72 @@
+@Logic
+script EquipmentOptimizationLogic extends Logic
+
+	method boolean CanEquip(table item, string characterId)
+		-- Delegate the shared contract to its independent owner.
+		return _EquipmentOptimizationPolicyLogic:CanEquip(item, characterId)
+	end
+	@ExecSpace("ServerOnly")
+	method table Apply(table data, table character, string characterId, string itemId, integer expectedVersion, string actionId)
+		-- Binds one owned item once; retries cannot stack the bonus or replace its owner.
+		local version = data ~= nil and (data.dataVersion or 0) or 0
+		local fail = function(code) return { ok = false, code = code, mutated = false, version = version } end
+		if data == nil or data.items == nil then return fail("LOAD_NOT_READY") end
+		if character == nil or characterId == "" or character.characterId ~= characterId then return fail("CHARACTER_NOT_FOUND") end
+		if character.retired == true then return fail("CHARACTER_RETIRED") end
+		if (character.runLockId or "") ~= "" then return fail("CHARACTER_RUN_LOCKED") end
+		local item = data.items[itemId]
+		if item == nil or item.kind ~= "EQUIPMENT" then return fail("ITEM_NOT_FOUND") end
+		if (item.optimizedCharacterId or "") ~= "" then
+			if item.optimizedCharacterId == characterId and item.optimizationActionId == actionId then
+				return { ok = true, code = "OK", mutated = false, version = version }
+			end
+			return fail("ITEM_ALREADY_OPTIMIZED")
+		end
+		if version ~= expectedVersion then return fail("VERSION_CONFLICT") end
+		if actionId == "" then return fail("ACTION_ID_INVALID") end
+		if item.locked == true or _PlayerInventorySupportLogic:HasPendingEngravingChoice(data, itemId) then return fail("ITEM_LOCKED") end
+		local simulation = _PlayerInventorySupportLogic:BuildSimulateEquip(data, character, characterId, itemId)
+		if not simulation.ok then return fail(simulation.code) end
+		if _EquipmentCatalogLogic:Get(item.templateId or "") == nil then return fail("EQUIPMENT_TEMPLATE_NOT_FOUND") end
+		item.optimizedCharacterId = characterId
+		item.optimizedCharacterName = character.baseName or ""
+		if item.optimizedCharacterName == "" then item.optimizedCharacterName = character.displayName or "" end
+		if item.optimizedCharacterName == "" then item.optimizedCharacterName = characterId end
+		item.optimizationActionId = actionId
+		data.dataVersion = version + 1
+		data.lastActionId = actionId
+		return { ok = true, code = "OK", mutated = true, version = data.dataVersion }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyBonus(table item, table entry)
+		-- Delegate the shared contract to its independent owner.
+		_EquipmentOptimizationPolicyLogic:ApplyConfiguredProjectionBonus(item, entry, _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS"),
+			_CombatRuntimeCatalogLogic:GetInteger("EQUIPMENT_OPTIMIZATION_BONUS_BP"),
+			_CombatRuntimeCatalogLogic:GetInteger("EQUIPMENT_OPTIMIZATION_MAX_HP_BP"))
+	end
+	method integer ApplyMaxHp(number maxHp, table equipment)
+		-- Delegate the shared contract to its independent owner.
+		return _EquipmentOptimizationPolicyLogic:ApplyMaxHp(maxHp, equipment)
+	end
+	@ExecSpace("ClientOnly")
+	method string BonusText(table item)
+		-- Delegate the shared contract to its independent owner.
+		return _EquipmentOptimizationPresenterLogic:BonusText(item)
+	end
+	@ExecSpace("ClientOnly")
+	method string Copy(string key)
+		-- Delegate the shared contract to its independent owner.
+		return _EquipmentOptimizationPresenterLogic:Copy(key)
+	end
+	@ExecSpace("ClientOnly")
+	method string Describe(table snapshot, table item)
+		-- Delegate the shared contract to its independent owner.
+		return _EquipmentOptimizationPresenterLogic:Describe(snapshot, item)
+	end
+	@ExecSpace("ClientOnly")
+	method void ApplyBadge(Entity entity, boolean optimized)
+		-- Delegate the shared contract to its independent owner.
+		_EquipmentOptimizationPresenterLogic:ApplyBadge(entity, optimized)
+	end
+end

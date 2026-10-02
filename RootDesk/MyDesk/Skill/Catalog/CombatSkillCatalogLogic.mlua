@@ -78,8 +78,8 @@ script CombatSkillCatalogLogic extends Logic
 		if not self:EnsureLoaded() then
 			return ""
 		end
-		-- Birth rarity stays cosmetic; every evolution family has one equal-weight entry.
-		local pool = _UniqueSkillEvolutionCatalogLogic:GetGenerationIds()
+		-- Birth rarity stays cosmetic; new ordinary characters receive a first-stage general unique skill.
+		local pool = _UniqueSkillEvolutionCatalogLogic:GetGenerationIdsForStage(1)
 		if #pool == 0 then
 			return ""
 		end
@@ -122,7 +122,7 @@ script CombatSkillCatalogLogic extends Logic
 	method integer DurationSecondsToTicks(number durationSec)
 		-- Performs duration seconds to ticks within the script's declared authority.
 		return math.max(1, math.ceil((durationSec or 1)
-			* self:RuntimeInteger("MILLISECONDS_PER_SECOND") / self:RuntimeInteger("DEFAULT_HEADLESS_TICK_MS")))
+			* self:RuntimeInteger("MILLISECONDS_PER_SECOND") / self:RuntimeInteger("STEP_MS")))
 	end
 
 	@ExecSpace("ServerOnly")
@@ -586,7 +586,7 @@ script CombatSkillCatalogLogic extends Logic
 		if #children == 0 then
 			return nil
 		end
-		local runtime = self:BuildRuntimeSkill(definition.id, self:RuntimeInteger("DEFAULT_HEADLESS_TICK_MS"))
+		local runtime = self:BuildRuntimeSkill(definition.id, self:RuntimeInteger("STEP_MS"))
 		runtime.targetRule = self:HeadlessTargetRule(definition.target_selector)
 		for _, sourceEffect in ipairs(definition.effects or {}) do
 			if sourceEffect.op == "PIERCE_DAMAGE" then
@@ -621,11 +621,10 @@ script CombatSkillCatalogLogic extends Logic
 		-- Returns skill for the current caller.
 		local slot = _SkillDefinitionCatalogLogic:GetSkill(skillId)
 		if slot ~= nil then
-			local runtime = self:BuildRuntimeSkill(slot.id, self:RuntimeInteger("DEFAULT_HEADLESS_TICK_MS"))
+			local runtime = self:BuildRuntimeSkill(slot.id, self:RuntimeInteger("STEP_MS"))
 			local headless = self:GetHeadlessSkill(slot.id)
 			if headless ~= nil then
-				runtime.targetRule = headless.targetRule
-				runtime.effect = headless.effect
+				return headless
 			end
 			return runtime
 		end

@@ -1,0 +1,20 @@
+@Logic
+script AccountArchiveCompositionLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- The automatic archival worker reads through an explicit allowlisted export capability.
+		self:InstallLiveOpsJournalStorageLogicPorts()
+		log("DE-LIVEOPS ACCOUNT_EXPORT_PORT_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InstallLiveOpsJournalStorageLogicPorts()
+		-- Automatic archival and authorized operator export use one read implementation.
+		_LiveOpsJournalStorageLogic:RegisterAccountExportReadPort(function(profileCode)
+			return _AccountExportReadLogic:BuildAccountExport(profileCode)
+		end)
+	end
+
+
+end

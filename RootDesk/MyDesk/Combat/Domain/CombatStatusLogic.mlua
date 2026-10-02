@@ -1,0 +1,359 @@
+@Logic
+script CombatStatusLogic extends Logic
+
+	property table ChannelFields = {STATUS="statuses",BONUS="uniqueTimedBonuses",ARM="v2Arms",MARK="v2Marks"}
+
+	@ExecSpace("ServerOnly")
+	method table State(table unit)
+		-- Battle-local buckets own the rows; older field names are aliases of those same objects.
+		local state=unit.combatStatusState
+		if state == nil then state={channels={},owned={}} unit.combatStatusState=state end
+		for channel,field in pairs(self.ChannelFields) do
+			local current=unit[field]
+			if current ~= nil and current ~= state.channels[channel] then state.channels[channel]=current end
+			state.channels[channel]=state.channels[channel] or {}
+			unit[field]=state.channels[channel]
+		end
+		return state
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Bucket(table unit, string channel)
+		-- Every source writes through a registered channel rather than owning a second status store.
+		return self:State(unit).channels[channel]
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Put(table unit, string channel, string key, table row)
+		-- Replacement is explicit; identity and source metadata remain on the actual instance.
+		self:Bucket(unit,channel)[key]=row
+		return row
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Get(table unit, string channel, string key)
+		-- Borrow a live row through the shared storage boundary; phase owners control expiration.
+		return self:Bucket(unit,channel)[key]
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RemoveOwnedInstance(table unit, string channel, string key, string ownerId, string skillId, string instanceId, table cues, integer tick, string reason)
+		-- Consuming one proc never removes a replacement from another skill or cast of the same owner.
+		local row=self:Get(unit,channel,key)
+		if row==nil or instanceId=="" or row.sourceId~=ownerId or row.sourceSkillId~=skillId or row.statusInstanceId~=instanceId then return false end
+		self:Remove(unit,channel,key,cues,tick,reason,false)
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method string NewInstanceId(table unit, string ownerId, string skillId)
+		-- A battle-local target sequence stays unique even when an owner's counter rows are recreated.
+		local state=self:State(unit)
+		state.instanceSequence=(state.instanceSequence or 0)+1
+		return "OWNED:"..ownerId..":"..skillId..":"..unit.id..":"..tostring(state.instanceSequence)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void EndPresentation(table unit, table row, table cues, integer tick, string reason)
+		-- Proc consumption ends only its own visual instance and retains the action's remaining bookkeeping.
+		if row == nil or row.statusId == nil or row.statusCueEnded then return end
+		row.statusCueEnded=true
+		_HeadlessCombatResultLogic:PushCue(cues,{type="STATUS_EXPIRE",tick=tick,unitId=unit.id,targetId=unit.id,
+			sourceId=row.sourceId,skillId=row.id,sourceSkillId=row.id,statusId=row.statusId,
+			statusInstanceId=row.statusInstanceId,expireTick=row.expireTick,reason=reason})
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Remove(table unit, string channel, string key, table cues, integer tick, string reason, boolean emitCue)
+		-- Roll back only this instance's delta; never remove another caster's independent effect.
+		local bucket=self:Bucket(unit,channel) local row=bucket[key]
+		if row == nil then return end
+		if channel == "BONUS" then
+			for field,value in pairs(row.bonuses or {}) do unit[field]=(unit[field] or 0)-value end
+		elseif channel == "STATUS" and (row.id or key) == "VULNERABLE" then
+			unit.vulnerableBp=_CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
+		end
+		bucket[key]=nil
+		if emitCue then
+			if channel == "ARM" or channel == "MARK" then self:EndPresentation(unit,row,cues,tick,reason)
+			else _HeadlessCombatResultLogic:PushCue(cues,{type="STATUS_EXPIRE",tick=tick,targetId=unit.id,statusId=key,reason=reason}) end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyBonus(table unit, string key, table bonuses, integer expireTick)
+		-- Same-key refresh replaces its delta; unrelated skills remain additive.
+		self:Remove(unit,"BONUS",key,{},0,"REPLACED",false)
+		for field,value in pairs(bonuses) do unit[field]=(unit[field] or 0)+value end
+		self:Put(unit,"BONUS",key,{bonuses=bonuses,expireTick=expireTick})
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RefreshLinked(table unit, table cues, integer tick)
+		-- Dependent bonuses follow the exact source instance across refresh, cleanse and expiry.
+		local removed={}
+		for key,row in pairs(self:Bucket(unit,"BONUS")) do
+			if row.linkedDot ~= nil then
+				local mark=self:Bucket(unit,"MARK")[row.linkedDotKey]
+				if mark == row.linkedDot and mark.expireTick>tick then row.expireTick=mark.expireTick
+				else table.insert(removed,key) end
+			end
+		end
+		table.sort(removed)
+		for _,key in ipairs(removed) do self:Remove(unit,"BONUS",key,cues,tick,"DEPENDENCY_ENDED",true) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Expire(table unit, string channel, table cues, integer tick)
+		-- Timing phases choose when to call this; inclusive final DOT pulses execute before mark expiry.
+		local expired={}
+		for key,row in pairs(self:Bucket(unit,channel)) do
+			if row.eventSource ~= true and tick>=(row.expireTick or math.huge) then table.insert(expired,key) end
+		end
+		table.sort(expired)
+		for _,key in ipairs(expired) do
+			local previousMaxHp=unit.maxHp
+			self:Remove(unit,channel,key,cues,tick,"EXPIRED",channel ~= "BONUS")
+			if channel == "BONUS" then
+				unit.hp=math.min(unit.hp,unit.maxHp)
+				if previousMaxHp ~= unit.maxHp then
+					_HeadlessCombatResultLogic:PushCue(cues,{type="MAX_HP",tick=tick,unitId=unit.id,maxHp=unit.maxHp,hp=unit.hp})
+				end
+				_HeadlessCombatResultLogic:PushCue(cues,{type="STATUS_EXPIRE",tick=tick,targetId=unit.id,statusId=key,reason="EXPIRED"})
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Has(table unit, string statusId)
+		-- Boolean status queries are independent of raw storage layout.
+		return self:Bucket(unit,"STATUS")[statusId] ~= nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean CanMove(table unit)
+		-- Root blocks voluntary movement while stun blocks every ordinary action.
+		return not self:Has(unit,"STUN") and not self:Has(unit,"V2_ROOT")
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean CanAttack(table unit)
+		-- Silence does not disable the basic attack.
+		return not self:Has(unit,"STUN")
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean CanUseSkill(table unit)
+		-- All skill casters use the same stun/silence policy.
+		return self:CanAttack(unit) and not self:Has(unit,"MANA_SEAL")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RegisterOwned(table target, string key, table descriptor)
+		-- Special skill counters remain with their owner; common lifetime/semantic queries use this live reference.
+		self:State(target).owned[key]=descriptor
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ClearOwnedReferences(table target)
+		-- Rebuild owner references after a special-skill mutation without copying or changing its counters.
+		self:State(target).owned={}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ProjectOwnedModifiers(table target, table fields, integer tick)
+		-- One stable pass aggregates every declared field, rather than rescanning owners per modifier.
+		for field,_ in pairs(fields) do target[field]=0 end
+		for _,entry in ipairs(self:Entries(target,tick)) do
+			for field,amount in pairs(entry.modifiers or {}) do
+				if fields[field] == "SUM" then target[field]=target[field]+amount
+				elseif fields[field] ~= nil then target[field]=math.max(target[field],amount) end
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method number SlowMagnitude(table unit)
+		-- Preserve strongest ordinary/owned slow; stat movement modifiers remain a separate additive rate.
+		local slow=self:Bucket(unit,"STATUS").SLOW
+		return math.max(slow ~= nil and slow.magnitudeBp or 0,unit.evolutionSlowBp or 0)
+	end
+
+	@ExecSpace("ServerOnly")
+	method number HealingReduction(table unit)
+		-- Every healing source consults the same strongest-reduction policy.
+		return math.max(unit.evolutionHealReductionBp or 0,unit.monsterHealReductionBp or 0,unit.v2HealingReductionBp or 0)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean TickDue(table row, integer tick, string expiryField, string nextField, boolean inclusive)
+		-- DOT adapters share the boundary rule while retaining their declared damage/snapshot policy.
+		local expiry=row[expiryField] or 0
+		return tick>=(row[nextField] or math.huge) and (tick<expiry or (inclusive and tick==expiry))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Entries(table unit, integer tick)
+		-- Normalize every channel once for shared classification, duration editing and removal policies.
+		local state=self:State(unit) local entries={}
+		local prefixes={STATUS="STATUS:",BONUS="STAT:",MARK="DOT:",ARM="ARM:"}
+		for channel,bucket in pairs(state.channels) do
+			for key,row in pairs(bucket) do
+				if row.eventSource == true or (row.expireTick or math.huge)>tick then
+					local op=row.op or row
+					table.insert(entries,{key=prefixes[channel]..key,storageKey=key,channel=channel,row=row,field="expireTick",
+						start=op.startedTick,original=op.originalExpireTick,
+						kinds=_CombatStatusSemanticsLogic:Kinds(channel,key,row),frozen=row.eventSource == true})
+				end
+			end
+		end
+		for key,entry in pairs(state.owned) do
+			local live=entry.ownerAlive ~= false and (entry.row[entry.field] or 0)>tick
+			if live and (not entry.stackRequired or (entry.row.stacks or 0)>0) then
+				entry.key=key entry.channel="OWNED"
+				entry.start=entry.row[entry.startField or "startedTick"] entry.original=entry.row[entry.originalField or "originalExpireTick"]
+				table.insert(entries,entry)
+			else state.owned[key]=nil end
+		end
+		table.sort(entries,function(a,b) return a.key<b.key end)
+		return entries
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DebuffKinds(table unit, integer tick)
+		-- One semantic kind counts once regardless of its caster, storage channel or stack count.
+		local kinds={}
+		for _,entry in ipairs(self:Entries(unit,tick)) do for kind,enabled in pairs(entry.kinds or {}) do if enabled then kinds[kind]=true end end end
+		if (unit.naturalManaStopUntil or 0)>tick then kinds.MANA_REGEN_STOP=true end
+		return kinds
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer CountDebuffKinds(table unit, integer tick)
+		-- Effect definitions consume semantic queries instead of knowing particular skill families.
+		local count=0 for _,_ in pairs(self:DebuffKinds(unit,tick)) do count=count+1 end return count
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ExtendOne(table unit, integer tick, integer extraTicks, number capBp)
+		-- Extend eligible burn/bleed/slow against original duration and preserve linked effect lifetimes.
+		for _,entry in ipairs(self:Entries(unit,tick)) do
+			local kinds=entry.kinds
+			if not entry.frozen and (kinds.BURN or kinds.BLEED or kinds.SLOW) and entry.start ~= nil and entry.original ~= nil then
+				local cap=entry.start+math.floor((entry.original-entry.start)*capBp/10000)
+				entry.row[entry.field]=math.max(entry.row[entry.field],math.min(cap,entry.row[entry.field]+extraTicks))
+				self:RefreshLinked(unit,{},tick)
+				return
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ErodeOne(table unit, integer tick, integer shorterTicks, boolean defenseOnly)
+		-- Shared bonus policy excludes ultimate/protected entries and every harmful or mixed bonus.
+		local keys={}
+		for key,row in pairs(self:Bucket(unit,"BONUS")) do
+			local id=string.match(key,"^(skill_monster_[^:]+)") or key
+			local rule=_MonsterSkillCatalogLogic:Get(id)
+			if (rule == nil or rule.skillType ~= "ULTIMATE") and not row.protected and (row.expireTick or 0)>tick
+				and _CombatStatusSemanticsLogic:BeneficialBonus(row,defenseOnly) then table.insert(keys,key) end
+		end
+		table.sort(keys)
+		if keys[1] ~= nil then local row=self:Bucket(unit,"BONUS")[keys[1]] row.expireTick=math.max(tick,row.expireTick-shorterTicks) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void DispelOne(table unit, table cues, integer tick, table rng, integer basisPoints, number rateBp)
+		-- Preserve the current cleanse selection policy while keeping removal and dependencies centralized.
+		local keys={}
+		local eligible={STUN=true,SLOW=true,WEAKEN=true,BLEED=true,POISON=true,VULNERABLE=true,MANA_SEAL=true}
+		for key,row in pairs(self:Bucket(unit,"STATUS")) do if eligible[row.id or key] then table.insert(keys,key) end end
+		table.sort(keys)
+		local marks={}
+		for key,row in pairs(self:Bucket(unit,"MARK")) do if row.kind == "DOT" and row.expireTick>tick then table.insert(marks,key) end end
+		table.sort(marks) for _,key in ipairs(marks) do table.insert(keys,"V2:"..key) end
+		if #keys == 0 or _HeadlessCombatResultLogic:NextRandom(rng)%basisPoints>=math.max(0,math.min(basisPoints,rateBp)) then return end
+		local key=keys[1]
+		if string.sub(key,1,3) == "V2:" then
+			key=string.sub(key,4) self:Remove(unit,"MARK",key,cues,tick,"DISPEL",false)
+			self:RefreshLinked(unit,cues,tick)
+			_HeadlessCombatResultLogic:PushCue(cues,{type="STATUS_EXPIRE",tick=tick,targetId=unit.id,statusId=string.gsub(key,":DOT$","")})
+		else self:Remove(unit,"STATUS",key,cues,tick,"DISPEL",true) end
+	end
+	@ExecSpace("ServerOnly")
+	method void ApplyStatus(table source, table targetIn, table effect, table cues, integer tick, integer basisPoints)
+		-- Preserve an event's battle lifetime when a combat skill reapplies the same status.
+		-- Cache session catalog reads only for this invocation; do not evaluate unused branches.
+		local invocationRules1 = {}
+		local function readInvocationRule1(key)
+			if invocationRules1[key] == nil then invocationRules1[key] = _CombatRuntimeCatalogLogic:GetInteger(key) end
+			return invocationRules1[key]
+		end
+		local target = targetIn
+		local duration = _CombatFormulaLogic:ReduceStatusDuration(effect.durationTicks, target)
+			if effect.statusId == "SLOW" then
+				for _, state in ipairs(target.monsterPassives or {}) do
+					if state.p.passive == "LOW_SLOW_RESIST" then
+						if target.hp <= target.maxHp * ((state.p.thresholdBp or readInvocationRule1("GHOST_WALK_DEFAULT_THRESHOLD_BP")) / 10000) then
+							duration=math.max(1,math.floor(duration*(10000-state.p.valueBp)/10000))
+						end
+						break
+					end
+				end
+			end
+		local magnitudeBp = effect.magnitudeBp or 0
+		if effect.statusId == "VULNERABLE" and magnitudeBp <= basisPoints then
+			magnitudeBp = basisPoints + magnitudeBp
+		end
+		local existing = target.statuses[effect.statusId]
+		local hadStatus = existing ~= nil
+		if existing == nil or magnitudeBp >= (existing.magnitudeBp or 0) then
+			_CombatStatusLogic:Put(target,"STATUS",effect.statusId,{ id = effect.statusId, expireTick = tick + duration,
+				startedTick=tick,originalExpireTick=tick+duration,
+				tickInterval = effect.tickInterval or 0, nextTick = tick + (effect.tickInterval or duration),
+				amount = effect.amount or 0, magnitudeBp = magnitudeBp, sourceId = source.id,
+				skillId = effect.skillId or (source.resolvingSkill or {}).id,
+				eventSource = existing ~= nil and existing.eventSource == true })
+		elseif existing ~= nil then
+			existing.expireTick = math.max(existing.expireTick or tick, tick + duration)
+		end
+		if effect.statusId == "VULNERABLE" then
+			target.vulnerableBp = math.max(target.vulnerableBp or basisPoints, magnitudeBp)
+		end
+		-- Skip presentation-noop re-ADD when the target already carries this statusId.
+		if not hadStatus then
+			_HeadlessCombatResultLogic:PushCue(cues,
+				{ type = "STATUS_ADD",
+				tick = tick,
+				sourceId = source.id,
+				targetId = target.id,
+				statusId = effect.statusId,
+				expireTick = tick + duration })
+		end
+	end
+	@ExecSpace("ServerOnly")
+	method void ApplyTemporary(table source, table target, table effect, table cues, integer tick)
+		-- Keeps only the strongest copy of one effect id while different effect ids remain additive.
+		local key = effect.kind
+		local duration = _CombatFormulaLogic:ReduceStatusDuration(math.max(1, effect.durationTicks or 1), target)
+		local existing = target.statuses[key]
+		local incomingStrength = math.max(effect.valueBp or 0, effect.physicalBp or 0, effect.magicBp or 0)
+		local existingStrength = existing ~= nil and math.max(existing.valueBp or 0,
+			existing.physicalBp or 0, existing.magicBp or 0) or -1
+		if existing ~= nil and existingStrength > incomingStrength then
+			existing.expireTick = math.max(existing.expireTick or tick, tick + duration)
+			return
+		end
+		self:Put(target,"STATUS",key,{
+			id = effect.kind, expireTick = tick + duration, tickInterval = 0, nextTick = tick + duration,
+			amount = 0, magnitudeBp = effect.valueBp or 0, valueBp = effect.valueBp or 0,
+			physicalBp = effect.physicalBp or effect.valueBp or 0,
+			magicBp = effect.magicBp or effect.valueBp or 0, sourceId = source.id, skillId = effect.skillId })
+		_HeadlessCombatResultLogic:PushCue(cues,
+			{ type = "STATUS_ADD",
+			tick = tick,
+			sourceId = source.id,
+			targetId = target.id,
+			statusId = effect.kind, expireTick = tick + duration })
+	end
+end

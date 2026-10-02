@@ -1,0 +1,122 @@
+"""Boss location/engagement projection, adjacent visibility, cache and pooled badge reset."""
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from mlua_test_harness import create_harness
+
+
+class BossNodeMarkerRegression(unittest.TestCase):
+    def setUp(self):
+        self.h = create_harness()
+        for name, methods in {
+            'PlayerRunStateClientProjectionSupportLogic': {
+                'ProjectClientEnvironment', 'IsBossEngagedForProjection', 'CopyClientSafe'},
+            'ManualExplorationMapViewPolicyLogic': {'BuildBossNodeHealth', 'BuildNodeDTOs'},
+            'ManualExplorationMapGraphPresenterLogic': {'BuildGraphRenderSignature'},
+            'ManualExplorationMapPresenterLogic': {'ApplyBossNodeMarker'},
+        }.items():
+            self.h.load_class(name, methods)
+        self.h.lua.execute("""
+        Vector2=function(x,y) return {x=x,y=y} end
+        Color=setmetatable({white={r=1,g=1,b=1,a=1}},
+            {__call=function(_,r,g,b,a) return {r=r,g=g,b=b,a=a} end})
+        _SystemTextCatalogLogic={Get=function(_,key) return key end}
+        _DimensionalInvasionDomainLogic={IsEroded=function(_,r,id)
+            return (r.environment.erodedNodes or {})[id]~=nil end}
+        _PresentationCopyCatalogLogic={Text=function(_,key)
+            return key=='ui.manual.boss.engaged' and '교전 중' or key end}
+        _PresentationAssetCatalogLogic={GetRuid=function(_,key) return 'boss_portrait' end}
+        _ManualExplorationPresentationCatalogLogic={GetInteger=function() return 30 end,
+            GetColor=function() return {r=1,g=0.2,b=0.2,a=1} end}
+        local policy=_ManualExplorationMapViewPolicyLogic
+        policy.GetPresentationNodes=function(_,r) return r.graph.presentationNodes end
+        policy.GetNodePosition=function() return Vector2(0,0) end
+        policy.GetCanonicalNodeType=function(_,r,id) return r.graph.nodeLayout[id].nodeType end
+        policy.BuildNodeDisplayTypeLabel=function() return '' end
+        function markerRun()
+            return {graph={graphId='qa',bossNodeId='B',hiddenBossNodeId='H',
+                adjacency={A={'B'},B={'A'},C={},H={}},activeNodes={A=true,B=true,C=true,H=true},
+                nodeLayout={A={nodeType='START'},B={nodeType='BOSS'},C={nodeType='REST'},H={nodeType='BOSS'}},
+                presentationNodes={{nodeId='A'},{nodeId='B'},{nodeId='C'},{nodeId='H'}},edgeOrder={}},
+                environment={bossHealth={hpPercent=80,defeated=false,engaged=true},
+                    hiddenBossHealth={hpPercent=75,awakened=false,engaged=true},erodedNodes={}}},
+                {nodeId='A',visited={A=true},discoveredNodeTypes={A='START'}}
+        end
+        function bossDto(r,p,moves)
+            for _,dto in ipairs(policy:BuildNodeDTOs(r,p,moves or {})) do
+                if dto.nodeId=='B' then return dto end
+            end
+        end
+        """)
+
+    def test_current_shared_and_legacy_combat_states_disclose_only_boolean(self):
+        self.h.lua.execute("""
+        local env={bossHp=800,bossMaxHp=1000,bossSession={status='ENGAGED'},
+            bossEncounters={main={bossKind='MAIN',state='ENGAGED',
+                participantsByParty={secret={active=true,state='ENGAGED',privateAccount='hidden'}}},
+                hidden={bossKind='HIDDEN',state='ENGAGED',participantsByParty={old={active=false,state='ENGAGED'}}}},
+            hiddenBoss={active=true,hp=500,maxHp=1000,encounterState='ENGAGED'}}
+        local projector=_PlayerRunStateClientProjectionSupportLogic
+        local p=projector:ProjectClientEnvironment(env)
+        assert(p.bossHealth.engaged and not p.hiddenBossHealth.engaged)
+        assert(p.bossHealth.hpPercent==80 and p.bossEncounters==nil)
+        env.bossEncounters.main.participantsByParty.secret.active=false
+        assert(not projector:ProjectClientEnvironment(env).bossHealth.engaged,
+            'historical/stale legacy participants must not keep shared combat lit')
+        env.bossEncounters=nil
+        assert(projector:ProjectClientEnvironment(env).bossHealth.engaged)
+        env.bossDefeated=true
+        assert(not projector:ProjectClientEnvironment(env).bossHealth.engaged)
+        """)
+
+    def test_adjacent_image_and_combat_show_even_when_movement_is_blocked(self):
+        self.h.lua.execute("""
+        local r,p=markerRun()
+        local dto=bossDto(r,p,{})
+        assert(dto.bossVisible and dto.bossEngaged and not dto.canMove)
+        p.nodeId='B';assert(bossDto(r,p,{}).bossVisible)
+        p.nodeId='C';assert(not bossDto(r,p,{}).bossVisible and not bossDto(r,p,{}).bossEngaged)
+        p.nodeId='A';r.environment.bossHealth.defeated=true
+        dto=bossDto(r,p,{B=true})
+        assert(dto.bossVisible and not dto.bossEngaged and dto.bossDefeated)
+        assert(not _ManualExplorationMapViewPolicyLogic:BuildBossNodeHealth(r,p,'H','BOSS').visible)
+        """)
+
+    def test_engagement_alone_invalidates_graph_cache(self):
+        self.h.lua.execute("""
+        local r,p=markerRun();local presenter=_ManualExplorationMapGraphPresenterLogic
+        local before=presenter:BuildGraphRenderSignature(r,p,{B=true})
+        r.environment.bossHealth.engaged=false
+        assert(before~=presenter:BuildGraphRenderSignature(r,p,{B=true}))
+        """)
+
+    def test_pooled_badge_resets_on_idle_hidden_and_defeated_states(self):
+        self.h.lua.execute("""
+        isvalid=function(v) return v~=nil end
+        DataRef=function(ruid) return {DataId=ruid} end
+        local function entity(children)
+            return {Enable=true,GetChildByName=function(_,name) return (children or {})[name] end}
+        end
+        local badge=entity();badge.TextGUIRendererComponent={Text=''}
+        local portrait=entity();portrait.SpriteGUIRendererComponent={}
+        local fill=entity();fill.UITransformComponent={RectSize=Vector2(92,20)};fill.SpriteGUIRendererComponent={}
+        local hpText=entity();hpText.TextGUIRendererComponent={Text=''}
+        local bar=entity({HpFill=fill,HpText=hpText});bar.UITransformComponent={RectSize=Vector2(92,20)}
+        local marker=entity({CombatBadge=badge,Portrait=portrait,HpBar=bar})
+        local node=entity({BossMarker=marker});local presenter=_ManualExplorationMapPresenterLogic
+        local dto={bossVisible=true,bossEngaged=true,bossHpPercent=80,bossHpText='80%',bossTier='MAIN'}
+        presenter:ApplyBossNodeMarker(node,dto)
+        assert(marker.Enable and portrait.Enable and badge.Enable and badge.TextGUIRendererComponent.Text=='교전 중')
+        dto.bossEngaged=false;presenter:ApplyBossNodeMarker(node,dto)
+        assert(not badge.Enable and badge.TextGUIRendererComponent.Text=='')
+        dto.bossEngaged=true;dto.bossDefeated=true;presenter:ApplyBossNodeMarker(node,dto)
+        assert(not badge.Enable and not bar.Enable)
+        dto.bossVisible=false;presenter:ApplyBossNodeMarker(node,dto)
+        assert(not marker.Enable and not badge.Enable)
+        """)
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

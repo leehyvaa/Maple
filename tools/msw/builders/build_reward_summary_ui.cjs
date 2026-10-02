@@ -115,6 +115,7 @@ b.upsertComponent("ScreenRoot", "MOD.Core.CanvasGroupComponent", {
   GroupAlpha: 1, Interactable: true, BlocksRaycasts: true,
 });
 
+require('./patch_skill_stone_icons.cjs').applySkillStoneIcons(b);
 b.write(OUTPUT, {
   lint: true, strict: true, lint_verbose: true,
   bind: { mlua: "RootDesk/MyDesk/Exploration/UI/RewardSummaryUILogic.mlua", props: {

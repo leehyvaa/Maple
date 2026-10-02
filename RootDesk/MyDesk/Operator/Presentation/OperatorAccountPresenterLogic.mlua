@@ -51,12 +51,12 @@ script OperatorAccountPresenterLogic extends Logic
 		local coverage = payload.coverage or {}
 		local matched = tostring(payload.knownMatchedCount or 0)
 		if coverage.state == "SCAN_IN_PROGRESS" or payload.provisional == true then
-			return string.format(_PresentationCopyCatalogLogic:Text("ui.p2.admin2.account_presenter.coverage_scanning"), matched)
+			return _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.p2.admin2.account_presenter.coverage_scanning"), { matched })
 		end
 		if payload.exactResult == true then
-			return string.format(_PresentationCopyCatalogLogic:Text("ui.p2.admin2.account_presenter.coverage_exact"), matched)
+			return _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.p2.admin2.account_presenter.coverage_exact"), { matched })
 		end
-		return string.format(_PresentationCopyCatalogLogic:Text("ui.p2.admin2.account_presenter.coverage_partial"), matched)
+		return _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.p2.admin2.account_presenter.coverage_partial"), { matched })
 	end
 
 	method string DetailLine(table row)
@@ -65,7 +65,7 @@ script OperatorAccountPresenterLogic extends Logic
 		local name = body.displayName or body.baseName or body.name or body.title or body.expeditionName or ""
 		local id = body.characterId or body.instanceId or body.eventId or row.id or body.profileCode or ""
 		if name == nil or name == "" then
-			return string.format(_PresentationCopyCatalogLogic:Text("ui.p2.admin2.account_presenter.name_unavailable_with_id"), tostring(id))
+			return _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.p2.admin2.account_presenter.name_unavailable_with_id"), { tostring(id) })
 		end
 		return tostring(name) .. "  " .. tostring(id)
 	end

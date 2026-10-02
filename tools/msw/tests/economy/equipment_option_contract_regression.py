@@ -12,6 +12,9 @@ from mlua_test_harness import create_harness
 class EquipmentOptionContract(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.load_class("ExplorationResourceDeltaDomainLogic")
+        self.h.load_class("InventoryOperationCatalogLogic")
+        self.h.load_class("ValidationResultLogic")
         self.h.load_class("EquipmentOptionContractLogic")
         self.h.load_class("CombatElementKeyLogic")
         self.h.load_class("MasterDataValueLogic")
@@ -643,7 +646,7 @@ class EquipmentOptionContract(unittest.TestCase):
             end}
             _CombatSpatialCatalogLogic = { GetDeploymentRules=function() return authoredCombatDeployment end,GetWeaponRuleForTemplate=function() return nil end,
                 GetInteger=function() return 100 end}
-            _SkillProjectionDomainLogic = {NormalizeSkillStoneStackables=function() return false end}
+            _SkillProjectionDomainLogic = {NormalizeSkillStoneStackables=function() return false end, ConvertLegacyFragments=function() return false end}
             _ResourceLedgerDomainLogic = {ReportMisfiledBalances=function() end}
             local inventory = _PlayerInventoryComponent
             inventory.BuildDefaultStackables = function() return {schemaVersion=1} end

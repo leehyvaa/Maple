@@ -25,6 +25,10 @@ script CharacterAvatarPartCatalogSupportLogic extends Logic
 			local presentationTag = partData:GetCell(row, "presentationTag") or ""
 			local outfitSetId = partData:GetCell(row, "outfitSetId") or ""
 			local enabledRaw = partData:GetCell(row, "enabled")
+			local variantGroupId = partData:GetCell(row, "variantGroupId") or ""
+			local colorHex = partData:GetCell(row, "colorHex") or ""
+			local displayName = partData:GetCell(row, "displayName") or ""
+			local colorVariantOnly = partData:GetCell(row, "colorVariantOnly") or ""
 			local orderKey = category .. ":" .. tostring(sortOrder)
 			if categoryPolicies[category] == nil or sortOrder == nil or sortOrder ~= math.floor(sortOrder)
 				or ruid == nil or #ruid ~= rules.AVATAR_PART_RUID_LENGTH
@@ -32,7 +36,10 @@ script CharacterAvatarPartCatalogSupportLogic extends Logic
 				or (presentationTag ~= "MASCULINE" and presentationTag ~= "FEMININE"
 					and presentationTag ~= "NEUTRAL")
 				or not self:IsValidOutfitSet(category, outfitSetId)
-				or (enabledRaw ~= "true" and enabledRaw ~= "false") then
+				or (enabledRaw ~= "true" and enabledRaw ~= "false")
+				or (colorHex ~= "" and string.match(colorHex, "^#[0-9a-fA-F]+$") == nil)
+				or (colorHex ~= "" and #colorHex ~= 7)
+				or (colorVariantOnly ~= "" and colorVariantOnly ~= "true" and colorVariantOnly ~= "false") then
 				log_error("DE-ASSET AVATAR_PART_ROW_INVALID row=" .. tostring(row))
 				return { ok = false }
 			end
@@ -41,7 +48,9 @@ script CharacterAvatarPartCatalogSupportLogic extends Logic
 			if enabledRaw == "true" then
 				partEntries[category] = partEntries[category] or {}
 				table.insert(partEntries[category], { sortOrder = math.floor(sortOrder), ruid = ruid,
-					presentationTag = presentationTag, outfitSetId = outfitSetId })
+					presentationTag = presentationTag, outfitSetId = outfitSetId,
+					variantGroupId = variantGroupId, colorHex = colorHex, displayName = displayName,
+					colorVariantOnly = colorVariantOnly == "true" })
 			end
 		end
 		return { ok = true, partEntries = partEntries }
@@ -51,12 +60,22 @@ script CharacterAvatarPartCatalogSupportLogic extends Logic
 	method table BuildIndexes(table partEntries)
 		local pools = {}
 		local outfitSets = {}
+		local variantGroups = {}
+		local indexByRuid = {}
 		local partCount = 0
 		for category, entries in pairs(partEntries) do
 			table.sort(entries, function(a, b) return a.sortOrder < b.sortOrder end)
 			local values = {}
+			variantGroups[category] = {}
+			indexByRuid[category] = {}
 			for index, entry in ipairs(entries) do
 				entry.poolIndex = index
+				indexByRuid[category][entry.ruid] = index
+				if (entry.variantGroupId or "") ~= "" then
+					local group = variantGroups[category][entry.variantGroupId] or {}
+					table.insert(group, entry)
+					variantGroups[category][entry.variantGroupId] = group
+				end
 				table.insert(values, entry.ruid)
 				if entry.outfitSetId ~= "" then
 					outfitSets[entry.outfitSetId] = outfitSets[entry.outfitSetId] or {}
@@ -67,7 +86,8 @@ script CharacterAvatarPartCatalogSupportLogic extends Logic
 			pools[category] = values
 			partCount += #values
 		end
-		return { pools = pools, outfitSets = outfitSets, partCount = partCount }
+		return { pools = pools, outfitSets = outfitSets, partCount = partCount,
+			variantGroups = variantGroups, indexByRuid = indexByRuid }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -114,7 +134,8 @@ script CharacterAvatarPartCatalogSupportLogic extends Logic
 			return { ok = false }
 		end
 		return { ok = true, pools = indexes.pools, partEntries = parsed.partEntries,
-			outfitSets = indexes.outfitSets, partCount = indexes.partCount }
+			outfitSets = indexes.outfitSets, partCount = indexes.partCount,
+			variantGroups = indexes.variantGroups, indexByRuid = indexes.indexByRuid }
 	end
 
 end

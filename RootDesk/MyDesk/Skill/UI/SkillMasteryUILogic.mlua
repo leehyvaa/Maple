@@ -1,5 +1,13 @@
 @Logic
 script SkillMasteryUILogic extends Logic
+	property any MutationRequestPort = nil
+
+	@ExecSpace("ClientOnly")
+	method void RegisterMutationRequestPort(any callback)
+		-- The UI composition root installs the parent visit's mutation correlation callback.
+		self.MutationRequestPort = callback
+	end
+
 
 	property Entity windowPanel = "22430b1f-407e-4af7-be24-7d45c07dc57b"
 
@@ -10,6 +18,7 @@ script SkillMasteryUILogic extends Logic
 	property TextGUIRendererComponent stoneBalanceText = "91f643d5-696f-487f-a4d2-0c96786906cd"
 
 	property TextGUIRendererComponent refundNoticeText = "821c1663-dfc9-41c0-b4a2-4b3f86fa13a7"
+	property table RefundRules = {}
 
 	property TextGUIRendererComponent emptyText = "9a18d98d-7d25-4234-b718-c5a28a98da0a"
 
@@ -351,7 +360,9 @@ script SkillMasteryUILogic extends Logic
 		local ratio = required > 0 and math.max(0, math.min(1, current / required)) or 1
 		local transform = fill.UITransformComponent
 		local size = transform.RectSize
-		transform.RectSize = Vector2(math.max(1, 300 * ratio), size.y)
+		local width = isvalid(fill.Parent) and fill.Parent.UITransformComponent.RectSize.x or 300
+		transform.RectSize = Vector2(math.max(0, width) * ratio, size.y)
+		fill.Enable = ratio > 0
 	end
 
 	@ExecSpace("ClientOnly")
@@ -360,7 +371,7 @@ script SkillMasteryUILogic extends Logic
 		-- locale change can reapply it without rebuilding the row state.
 		self.titleText.Text = _PresentationCopyCatalogLogic:Text("ui.skillmastery.title")
 		self.headlineText.Text = _PresentationCopyCatalogLogic:Text("ui.skillmastery.headline")
-		self.refundNoticeText.Text = _PresentationCopyCatalogLogic:Text("ui.skillmastery.refund_notice")
+		self.refundNoticeText.Text = _SkillRulePresentationLogic:MasteryRefundPolicyText(self.RefundRules)
 		self.emptyText.Text = _PresentationCopyCatalogLogic:Text("ui.skillmastery.empty")
 		self.confirmButton.Entity.TextGUIRendererComponent.Text =
 			_PresentationCopyCatalogLogic:Text("ui.skillmastery.confirm")
@@ -387,6 +398,7 @@ script SkillMasteryUILogic extends Logic
 		self:ResolveBridge()
 		self.InventoryVersion = math.max(0, math.floor(inventoryVersion or 0))
 		self.CharacterId = characterId or ""
+		self.RefundRules = rules or {}
 		self.Curve = rules ~= nil and rules.masteryLevels or {}
 		self.StoneExp = math.max(1, math.floor(rules ~= nil and (rules.masteryStoneExp or 1) or 1))
 		self.StoneBalance = math.max(0, math.floor(stoneBalance or 0))
@@ -397,6 +409,7 @@ script SkillMasteryUILogic extends Logic
 				and (entry.skillId or "") ~= ""
 			row.trainable = usable
 			row.slot = usable and (entry.slot or ("slot" .. tostring(index))) or ""
+			row.expectedSkillId = usable and entry.skillId or ""
 			row.displayName = usable and (entry.name or "") or ""
 			row.baseLevel = usable and math.max(1, math.floor(entry.masteryLevel or 1)) or 1
 			row.baseExp = usable and math.max(0, math.floor(entry.masteryExp or 0)) or 0
@@ -433,6 +446,8 @@ script SkillMasteryUILogic extends Logic
 		local stackables = inventory.stackables or {}
 		local rules = snapshot.skillRules or {}
 		self.ItemId = itemId
+		self._T.expectedCharacterVersion = snapshot.characterDataVersion or -1
+		self._T.parentScreen = _UIScreenStateLogic.CurrentScreen
 		local balance = math.floor(stackables[itemId] or 0)
 		self:Open(characterId, skillEntries, rules, balance, math.floor(inventory.dataVersion or 0))
 		log("DE-UI SKILL_MASTERY_ITEM item=" .. itemId .. " balance=" .. tostring(balance))
@@ -486,6 +501,7 @@ script SkillMasteryUILogic extends Logic
 		self.CharacterId = ""
 		self.StoneBalance = 0
 		self.InventoryVersion = 0
+		self.RefundRules = {}
 	end
 
 	@ExecSpace("ClientOnly")
@@ -507,12 +523,16 @@ script SkillMasteryUILogic extends Logic
 		local spends = {}
 		for _, row in ipairs(self:RowViews()) do
 			if row.trainable == true and (row.spendCount or 0) > 0 then
-				table.insert(spends, { slot = row.slot, count = row.spendCount })
+				table.insert(spends, { slot = row.slot, count = row.spendCount,
+				expectedSkillId = row.expectedSkillId, expectedCharacterVersion = self._T.expectedCharacterVersion or -1 })
 			end
 		end
 		local actionId = "ui-mastery-" .. self.CharacterId .. "-" .. tostring(_UtilLogic:NewGuid())
 		local itemId = self.ItemId
 		if itemId == nil or itemId == "" then itemId = "mastery_stone" end
+		local trackMutation = self.MutationRequestPort
+		if trackMutation == nil then log_error("DE-UI MASTERY_OWNER_UNWIRED") return end
+		trackMutation("UseMasteryItem", actionId, self.CharacterId, tostring(self._T.parentScreen or ""))
 		_GameRequestBridgeCharacterLogic:RequestUseMasteryItem(self.bridgeHandle, self.CharacterId,
 			itemId, spends, self.InventoryVersion, actionId)
 		log("DE-UI SKILL_MASTERY_CONFIRM character=" .. self.CharacterId

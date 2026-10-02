@@ -29,6 +29,14 @@ script ClientDisplaySettingsLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnLocalizationChanged(UIPresentationEvent event)
+		-- Refresh the compatibility stat-label mode from the platform language owner.
+		if event.Topic ~= "LOCALIZATION" or event.Action ~= "LOCALE_CHANGED" then return end
+		self.StatLabelMode = _PresentationCopyCatalogLogic:CurrentLocaleId() == "en" and "EN" or "KO"
+	end
+
+	@ExecSpace("ClientOnly")
 	method boolean ShouldLogHotPath()
 		-- Gates per-tick presentation and replay diagnostic logs behind operator policy.
 		if self.VerboseHotPathLogs == true then
@@ -159,20 +167,6 @@ script ClientDisplaySettingsLogic extends Logic
 	method boolean IsReducedMotion()
 		-- Returns whether presentation motion should use its reduced variant.
 		return self.ReducedMotion == true
-	end
-
-	@ExecSpace("ClientOnly")
-	method boolean SetLocale(string localeId)
-		-- Applies one supported locale and refreshes localized UI bindings atomically.
-		local changed = _PresentationCopyCatalogLogic:SetLocale(localeId)
-		if not changed then
-			return false
-		end
-		self.StatLabelMode = _PresentationCopyCatalogLogic:CurrentLocaleId() == "en" and "EN" or "KO"
-		_LocalizedUIBindingLogic:ApplyAll()
-		_UIPresentationEventBusLogic:Publish("LOCALIZATION", "LOCALE_CHANGED",
-			_PresentationCopyCatalogLogic:CurrentLocaleId())
-		return true
 	end
 
 	@ExecSpace("ClientOnly")

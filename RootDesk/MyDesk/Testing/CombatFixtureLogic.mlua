@@ -25,9 +25,9 @@ script CombatFixtureLogic extends Logic
 				and unit.basicSkill.effect.damageType == expected
 				and unit.attackIntervalMs == math.floor(entry.base_attack_interval_sec * 1000)
 			for cell = 1, 56 do
-				local point = _PlacementCombatGridLogic:Cell(cell)
+				local point = _CombatGridGeometryLogic:Cell(cell)
 				local target = {alive = true, team = "MONSTER", cell = cell, gridQ = point.q, gridR = point.r}
-				local inside = _PlacementCombatGridLogic:Distance(unit.cell, cell) <= unit.rangeCells
+				local inside = _CombatGridGeometryLogic:Distance(unit.cell, cell) <= unit.rangeCells
 				ok = ok and _CombatColliderLogic:IsTargetInAttackBox(unit, target, unit.basicSkill) == inside
 			end
 			passed = passed and ok
@@ -96,7 +96,7 @@ script CombatFixtureLogic extends Logic
 					moves += 1
 					if teams[cue.unitId] == "PARTY" then partyMoves += 1 else enemyMoves += 1 end
 					if cells[cue.unitId] ~= cue.fromCell
-						or _PlacementCombatGridLogic:Distance(cue.fromCell, cue.cell) ~= 1
+						or _CombatGridGeometryLogic:Distance(cue.fromCell, cue.cell) ~= 1
 						or occupied[cue.cell] ~= nil then pass = false end
 					occupied[cue.fromCell], occupied[cue.cell] = nil, cue.unitId
 					cells[cue.unitId] = cue.cell
@@ -104,7 +104,7 @@ script CombatFixtureLogic extends Logic
 					occupied[cells[cue.unitId]] = nil
 				elseif cue.type == "WINDUP" and teams[cue.sourceId] ~= teams[cue.targetId] then
 					attacks += 1
-					if _PlacementCombatGridLogic:Distance(cells[cue.sourceId], cells[cue.targetId]) ~= 1 then pass = false end
+					if _CombatGridGeometryLogic:Distance(cells[cue.sourceId], cells[cue.targetId]) ~= 1 then pass = false end
 				elseif cue.type == "MOVE_TO" or cue.type == "MOVE_SAMPLE" or cue.type == "FORCED_MOVE"
 					or cue.type == "TELEPORT" or cue.type == "KNOCKBACK" then pass = false end
 			end

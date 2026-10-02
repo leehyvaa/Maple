@@ -528,11 +528,15 @@ class GameAudio(unittest.TestCase):
         ''')
 
     def test_dynamic_ui_buttons_bind_once_and_disconnect(self):
+        self.h.load_class('UIInteractionFeedbackLogic', {'Wire', 'Classify', 'HasWord', 'Unwire', 'OnEndPlay'})
         self.h.lua.execute('''
-            for _,key in ipairs({'EntityAddChildrenEvent','EntityEndPlayEvent','ButtonClickEvent','UITouchEnterEvent',
+            _UIInteractionFeedbackLogic.Wired={};_UIInteractionFeedbackLogic.Handlers={}
+            _UICompoundButtonStyleLogic={GetPressMotionOwnerTypeName=function() return 'compound' end}
+            for _,key in ipairs({'ButtonPressedEvent','EntityAddChildrenEvent','EntityEndPlayEvent','ButtonClickEvent','UITouchEnterEvent',
               'UITouchExitEvent','UITouchDownEvent','UITouchUpEvent','UITouchBeginDragEvent','SliderValueChangedEvent','TextInputSubmitEvent','TextInputEndEditEvent'}) do _G[key]=key end
             function entity(id,button)
                 local e={Id=id,Name=id,Children={ToTable=function(self) return self end},EnabledInHierarchy=true,events={},ButtonComponent=button and {} or nil}
+                function e:GetComponent() return nil end
                 function e:ConnectEvent(kind,fn) self.events[kind]=fn return fn end
                 function e:DisconnectEvent(kind,fn) self.events[kind]=nil end
                 return e
@@ -541,7 +545,7 @@ class GameAudio(unittest.TestCase):
             _EntityService={GetEntityByPath=function() return root end}
             u:OnUpdate(.01);local handler=button.events.ButtonClickEvent;u:BindTree(root)
             assert(button.events.ButtonClickEvent==handler)
-            handler({});a:OnUpdate(.01);assert(lastId()==ruid('UI_BACK'))
+            handler({});a:OnUpdate(.01);assert(lastId()==ruid('UI_CLICK_BACK'))
             local clone=entity('CloneButton',true);root.events.EntityAddChildrenEvent({AddedChildren=clone})
             u:OnUpdate(.01);assert(clone.events.ButtonClickEvent~=nil)
             advance(4);clone.TextInputComponent={Text='before'}

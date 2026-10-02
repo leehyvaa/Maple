@@ -78,10 +78,13 @@ script UIScreenCoordinatorLogic extends Logic
 			_UIScreenStateLogic:OpenExclusive("MANAGEMENT")
 			_ExpeditionMaintenanceUILogic:SelectTab("CHARACTER")
 			_ExpeditionMaintenanceUILogic:Open()
+			_ExpeditionMaintenanceUILogic:TryApplyCachedPreview()
 		end
 		handlers.OPEN_MEMBER_DETAIL = function(payloadJson) _MaintenanceDetailLayoutLogic:OpenDetail(payloadJson) end
 		handlers.OPEN_APPEARANCE = function(payloadJson) _MaintenanceAppearanceLayoutLogic:Open(payloadJson) end
-		handlers.OPEN_WAREHOUSE = function(payloadJson) _UIScreenStateLogic:OpenExclusive("MANAGEMENT"); _ExpeditionMaintenanceUILogic._T.maintenanceLoading = true; _WarehousePresentationLogic:SelectCategory("WEAPON"); _ExpeditionMaintenanceUILogic:Open() end
+		-- Every entry hides the last visit's cards first; a repeat visit keeps its tab and category, so
+		-- nothing else would re-arm the reveal and the old cards would show until the reload.
+		handlers.OPEN_WAREHOUSE = function(payloadJson) _ExpeditionMaintenanceGridPresenterLogic:PrepareEquipmentReveal(); _UIScreenStateLogic:OpenExclusive("MANAGEMENT"); _ExpeditionMaintenanceUILogic._T.maintenanceLoading = true; _WarehousePresentationLogic:SelectCategory("WEAPON"); _ExpeditionMaintenanceUILogic:Open(); _ExpeditionMaintenanceUILogic:TryApplyCachedPreview() end
 		handlers.OPEN_CHARACTER_META = function(payloadJson) _MaintenanceDetailLayoutLogic:OpenDetail(_HttpService:JSONEncode({characterId=payloadJson,tab="RECORD"})) end
 		handlers.SHOW_EXPEDITION_LEVEL_UP = function(payloadJson) _PostSettlementGrowthQueueLogic:ShowLevelUp(payloadJson) end
 		handlers.OPEN_SHOP = function(payloadJson) _UIScreenStateLogic:OpenExclusive("SHOP"); _ShopUILogic:Open() end
@@ -300,6 +303,8 @@ script UIScreenCoordinatorLogic extends Logic
 		else
 			if not self:ResetConflictingUiSession(action) then return end
 		end
+		_PostSettlementGrowthQueueLogic:ObserveRecoveryNavigation(action, payloadJson)
+		_HubThemeLogic:BeforeRoute(action)
 		routeFn(payloadJson)
 		_SupportDiagnosticLogic:ObserveRoute(action,"ROUTE_APPLIED","",0)
 		_BGMStateLogic:ApplyNavigation(action, _UIScreenStateLogic.CurrentScreen)
@@ -311,6 +316,7 @@ script UIScreenCoordinatorLogic extends Logic
 	method void RegisterScreenLifecycles()
 		_UIScreenRegistryLogic:Register("SUPPORT", "/ui/SupportInquiryUI/ScreenRoot", function() _SupportInquiryUILogic:ResetSession() end)
 		_UIScreenRegistryLogic:Register("SUPPORT_INBOX", "/ui/SupportInquiryUI/ScreenRoot", function() _SupportInquiryUILogic:ResetSession() end)
+		_UIScreenRegistryLogic:Register("UI_TOUR", "/ui/UITourUI/ScreenRoot", function() _UITourUILogic:ResetSession() end)
 		_UIScreenRegistryLogic:Register("SKILL_SHOWCASE", "/ui/SkillShowcaseUI/ScreenRoot", function() _SkillShowcaseUILogic:ResetSession() end)
 		_UIScreenRegistryLogic:Register("SOUND_SHOWCASE", "/ui/SoundShowcaseUI/ScreenRoot", function() _SoundShowcaseUILogic:ResetSession() end)
 		_UIScreenRegistryLogic:Register("MINIGAME_TEST", "/ui/MiniGameTestUI/ScreenRoot", function() _MiniGameTestUILogic:ResetSession() end)

@@ -159,10 +159,10 @@ script LiveOpsCatalogLogic extends Logic
 			flags[id] = { flagId = id, valueType = valueType, defaultValue = defaultValue,
 				clientSync = self:ParseBoolean(flagData:GetCell(row, "clientSync")), enabled = self:ParseBoolean(flagData:GetCell(row, "enabled")) }
 		end
-		for _, required in ipairs({ "LIVEOPS_ENABLED", "EVENT_BOARD_ENABLED", "GM_MESSAGE_ENABLED", "OBJECTIVES_ENABLED", "GENERAL_MAIL_ENABLED", "DIALOG_ENABLED", "OPERATOR_CONSOLE_ENABLED" }) do
+		for _, required in ipairs({ "LIVEOPS_ENABLED", "EVENT_BOARD_ENABLED", "GM_MESSAGE_ENABLED", "OBJECTIVES_ENABLED", "GENERAL_MAIL_ENABLED", "DIALOG_ENABLED", "OPERATOR_ADMIN_ENABLED", "OPERATOR_CONSOLE_ENABLED" }) do
 			if flags[required] == nil then return { ok = false, code = "FLAG_REQUIRED_MISSING:" .. required } end
 		end
-		if flags.OPERATOR_CONSOLE_ENABLED.clientSync then return { ok = false, code = "SENSITIVE_FLAG_CLIENT_SYNC" } end
+		if flags.OPERATOR_CONSOLE_ENABLED.clientSync or flags.OPERATOR_ADMIN_ENABLED.clientSync then return { ok = false, code = "SENSITIVE_FLAG_CLIENT_SYNC" } end
 		for row = 1, messageData:GetRowCount() do
 			local id = messageData:GetCell(row, "messageId") or ""
 			local item = { messageId = id, message = messageData:GetCell(row, "message") or "", priority = math.floor(tonumber(messageData:GetCell(row, "priority")) or 0),

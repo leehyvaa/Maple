@@ -130,103 +130,19 @@ class SkillFragmentExchangeRegression(unittest.TestCase):
             end
         ''')
 
-    def test_authored_cost_and_canonical_stone_for_each_exchange_grade(self):
-        for grade in self.grades:
-            for alias in (False, True):
-                with self.subTest(grade=grade, alias=alias):
-                    self.lua.globals().testGrade = grade
-                    target = self.rules[grade]["exchangeSkillId"]
-                    self.lua.globals().testTarget = self.aliases[target] if alias else target
-                    self.lua.execute('''
-                        fixture(testGrade)
-                        local heldInventory, heldCharacter = inventory:GetData(), characters:GetData()
-                        local result = exchange(string.lower(testGrade), testTarget)
-                        assert(result.ok and result.code == "OK" and result.version == 8)
-                        assertSingleExchange()
-                        assert(heldInventory.stackables[rule.fragmentId] == rule.exchangeCost,
-                            "command mutated a held read-cache table")
-                        assert(heldCharacter.dataVersion == 4)
-                        assert(saveAttempts == 1 and saveReason == "SKILL_FRAGMENT_EXCHANGE")
-                        assert(saved.Inventory == inventory.PayloadJson and saved.Characters == characters.PayloadJson)
-                    ''')
-
-    def test_rejections_do_not_charge_grant_or_save(self):
-        cases = (
-            ("stale", "VERSION_CONFLICT"), ("low", "SKILL_FRAGMENT_LOW"),
-            ("unknown_grade", "FRAGMENT_EXCHANGE_INVALID"), ("unknown_skill", "FRAGMENT_EXCHANGE_INVALID"),
-            ("wrong_grade", "FRAGMENT_EXCHANGE_INVALID"), ("unlisted_target", "FRAGMENT_EXCHANGE_INVALID"),
-            ("ultimate", "FRAGMENT_EXCHANGE_INVALID"), ("missing_character", "CHARACTER_NOT_FOUND"),
-            ("busy", "PERSISTENCE_NOT_READY"), ("loading", "PERSISTENCE_NOT_READY"),
-            ("inventory_not_loaded", "LOAD_NOT_READY"))
-        for case, expected in cases:
-            with self.subTest(case=case):
-                self.lua.globals().testCase, self.lua.globals().expectedCode = case, expected
-                self.lua.execute('''
-                    fixture()
-                    local grade, target, version, character = "RARE", skillId, 7, "hero"
-                    if testCase == "low" then
-                        local data = inventory:CreateWorkingCopy()
-                        data.stackables[rule.fragmentId] = rule.exchangeCost - 1
-                        inventory:ReplaceData(data)
-                    elseif testCase == "stale" then version = 6
-                    elseif testCase == "unknown_grade" then grade = "MISSING"
-                    elseif testCase == "unknown_skill" then target = "skill_missing"
-                    elseif testCase == "wrong_grade" then grade = "COMMON"
-                    elseif testCase == "unlisted_target" then target = "skill_watch_magic"
-                    elseif testCase == "ultimate" then grade = "ULTIMATE"
-                    elseif testCase == "missing_character" then character = "missing"
-                    elseif testCase == "busy" then coordinator.WriteInProgress = true
-                    elseif testCase == "loading" then manager.LoadSucceeded = false
-                    elseif testCase == "inventory_not_loaded" then inventory:Hydrate("") end
-                    local before = payloads()
-                    local held = inventory:GetData()
-                    local heldJson = held ~= nil and _HttpService:JSONEncode(held) or ""
-                    local result = exchange(grade, target, version, "fragment-rejected", character)
-                    assert(not result.ok and result.code == expectedCode, result.code)
-                    assertPayloads(before)
-                    assert(saveAttempts == 0)
-                    assert(held == nil or _HttpService:JSONEncode(held) == heldJson)
-                ''')
-
-    def test_prewrite_save_rejection_restores_both_owners_then_retry_commits_once(self):
-        for grade in self.grades:
+    def test_retired_exchange_rejects_every_grade_without_saving(self):
+        for grade in self.rules:
             with self.subTest(grade=grade):
                 self.lua.globals().testGrade = grade
                 self.lua.execute('''
                     fixture(testGrade)
                     local before = payloads()
-                    saveFails = true
-                    local result = exchange()
-                    assert(not result.ok and result.code == "SAVE_FAILED" and result.version == 7)
-                    assertPayloads(before)
-                    for key, value in pairs(before) do assert(saved[key] == value) end
-                    assert(inventory.CachedData == nil and characters.CachedData == nil)
-                    assert(inventory:GetData().appliedOps["fragment-one"] == nil)
-                    saveFails = false
-                    assert(exchange().ok)
-                    assertSingleExchange()
-                    assert(saveAttempts == 2)
-                    reloadSaved()
-                    before = payloads()
-                    assert(exchange().ok)
-                    assertPayloads(before)
-                    assert(saveAttempts == 2)
-                ''')
-
-    def test_completed_replay_with_exhausted_fragments_is_unchanged_after_reload(self):
-        for reload in (False, True):
-            with self.subTest(reload=reload):
-                self.lua.globals().doReload = reload
-                self.lua.execute('''
-                    fixture()
-                    assert(exchange().ok)
-                    assertSingleExchange()
-                    if doReload then reloadSaved() end
-                    local before = payloads()
-                    assert(exchange().ok)
-                    assertPayloads(before)
-                    assertSingleExchange()
-                    assert(saveAttempts == 1)
+                    for _, action in ipairs({"fragment-one", "fragment-retry"}) do
+                        local result = exchange(testGrade, "skill_minor_heal", 7, action)
+                        assert(not result.ok and result.code == "SKILL_FRAGMENT_RETIRED", result.code)
+                        assertPayloads(before)
+                        assert(saveAttempts == 0)
+                    end
                 ''')
 
 

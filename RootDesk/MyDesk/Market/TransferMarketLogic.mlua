@@ -221,7 +221,23 @@ script TransferMarketLogic extends Logic
 			appearance = _CharacterGenerationCatalogLogic:BuildAppearance(seed, nil, nil, nil),
 			injury = { severity = "NONE", healCompleteAtUtcMs = 0 },
 			runLockId = "", instructorId = "", equipmentVersion = 0, retired = false }
+		-- A newly generated promoted member already earned one independent general unique skill per stage.
+		if character.uniqueSkillId == "" then return nil end
+		local unlockedStage = _UniqueSkillEvolutionCatalogLogic:GetUnlockedLevel(character)
+		local owned = { stage1 = character.uniqueSkillId }
+		for stage = 2, unlockedStage do
+			local stageSeed = _CharacterGenerationCatalogLogic:StableHash("market-general-unique:"
+				.. character.characterId .. ":" .. tostring(seed) .. ":" .. tostring(stage))
+			local skillId = _UniqueSkillEvolutionCatalogLogic:RollGeneralUniqueSkill(stage, stageSeed)
+			if skillId == "" then return nil end
+			owned["stage" .. tostring(stage)] = skillId
+		end
+		character.uniqueSkillsByStage = owned
+		character.uniqueSkillLevel = unlockedStage
+		character.equippedUniqueSkillId = owned["stage" .. tostring(unlockedStage)]
 		character.skillSlots = self:BuildMarketNpcSkillSlots(character, archetype, seed)
+		log("DE-MARKET GENERAL_UNIQUE_GENERATED character=" .. character.characterId
+			.. " acquiredStages=" .. tostring(unlockedStage) .. " equipped=" .. character.equippedUniqueSkillId)
 		return character
 	end
 
@@ -337,29 +353,73 @@ script TransferMarketLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean ProcessDueListings(table state, integer nowUtcMs)
-		-- Finalizes expired listings and creates their refund acquisition and mail side effects.
-		local changed = false
+	method void FinalizeListing(table state, string listingId, integer nowUtcMs)
+		-- Move the sole snapshot to the pending right before clearing its terminal source row.
+		local listing = state.listings[listingId]
+		if listing.currentBid > 0 and listing.currentBidderProfileCode ~= "" then
+			listing.state = "AWARDED"
+			listing.awardedAtUtcMs = nowUtcMs
+			self:AddAcquisition(state, listing, nowUtcMs)
+			self:AddTransferMail(state, listing, nowUtcMs)
+			listing.character = nil
+		else
+			listing.state = "DELETED"
+			listing.character = nil
+			listing.deletedReason = "NO_BID_EXPIRED"
+		end
+		listing.version += 1
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer FutureSettlementGrowthBytes(table state)
+		-- Sum positive single-award growth without borrowing savings from another completion/mail eviction.
+		local baseBytes = #_HttpService:JSONEncode(state)
+		local growth = 32
 		for id, listing in pairs(state.listings) do
-			if id ~= "schemaVersion" and (listing.state == "LISTED" or listing.state == "BIDDING") then
-				local deadline = listing.currentBid > 0 and listing.auctionEndsAtUtcMs or listing.acceptUntilUtcMs
-				if nowUtcMs >= deadline then
-					if listing.currentBid > 0 and listing.currentBidderProfileCode ~= "" then
-						listing.state = "AWARDED"
-						listing.awardedAtUtcMs = nowUtcMs
-						self:AddAcquisition(state, listing, nowUtcMs)
-						self:AddTransferMail(state, listing, nowUtcMs)
-					else
-						listing.state = "DELETED"
-						listing.character = nil
-						listing.deletedReason = "NO_BID_EXPIRED"
-					end
-					listing.version += 1
-					changed = true
+			if type(listing) == "table" and (listing.state == "LISTED" or listing.state == "BIDDING")
+				and listing.currentBid > 0 and listing.currentBidderProfileCode ~= "" then
+				local candidate = _MasterDataValueLogic:CopyValue(state)
+				self:FinalizeListing(candidate, id, 9007199254740000)
+				-- Reserve the complete new notification; repeated awards cannot borrow the same oldest-mail eviction.
+				local seller = listing.sellerProfileCode or ""
+				if seller ~= "" then
+					local generated = candidate.mails[seller][#candidate.mails[seller]]
+					candidate.mails[seller] = _MasterDataValueLogic:CopyValue(state.mails[seller] or {})
+					table.insert(candidate.mails[seller], generated)
 				end
+				growth += math.max(0, #_HttpService:JSONEncode(candidate) - baseBytes)
 			end
 		end
-		return changed
+		return growth
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ProcessDueListings(table state, integer nowUtcMs)
+		-- One byte-checked completion per command; other rights remain queryable for draining.
+		local due = {}
+		for id, listing in pairs(state.listings) do
+			if type(listing) == "table" and (listing.state == "LISTED" or listing.state == "BIDDING") then
+				local deadline = listing.currentBid > 0 and listing.auctionEndsAtUtcMs or listing.acceptUntilUtcMs
+				if nowUtcMs >= deadline then table.insert(due, { id = id, deadline = deadline, unpaid = listing.currentBid <= 0 }) end
+			end
+		end
+		table.sort(due, function(a, b)
+			if a.unpaid ~= b.unpaid then return a.unpaid end
+			if a.deadline ~= b.deadline then return a.deadline < b.deadline end
+			return a.id < b.id
+		end)
+		for _, entry in ipairs(due) do
+			local candidate = _MasterDataValueLogic:CopyValue(state)
+			self:FinalizeListing(candidate, entry.id, nowUtcMs)
+			-- Include revision growth before the ordinary 49,968-byte CAS boundary.
+			if #_HttpService:JSONEncode(candidate) + 32 <= 49968 then
+				self:FinalizeListing(state, entry.id, nowUtcMs)
+				log("DE-MARKET LISTING_FINALIZED listing=" .. entry.id)
+				return true
+			end
+		end
+		if #due > 0 then log_warning("DE-MARKET SETTLEMENT_CAPACITY_HELD count=" .. tostring(#due)) end
+		return false
 	end
 
 	@ExecSpace("ServerOnly")
@@ -606,13 +666,25 @@ script TransferMarketLogic extends Logic
 			return { ok = false, code = "MARKET_CATALOG_INVALID", mutated = false, state = rawState }
 		end
 		local state = self:NormalizeState(rawState)
+		if action == "ACK_ENTITLEMENTS" then return self:ApplyAction_HandleAckEntitlements(state, args, false) end
 		if action == "ACK_BID" then return self:AcknowledgeBid(state, args) end
 		if action == "RECONCILE_RELEASES" then return self:ReconcileReleaseReservations(state, args) end
 		-- A bid recovery must not depend on unrelated expiry/daily-listing growth fitting the aggregate.
 		if action == "BID" then return self:ApplyRecordedBid(state, args, nowUtcMs, false) end
-		local mutated = self:ProcessDueListings(state, nowUtcMs)
-		mutated = self:EnsureDailyListings(state, nowUtcMs) or mutated
-		mutated = self:PruneUnbidSystemListings(state) or mutated
+		local mutated = false
+		if action == "REFRESH" then
+			mutated = self:ProcessDueListings(state, nowUtcMs)
+			mutated = self:PruneUnbidSystemListings(state) or mutated
+			local daily = _MasterDataValueLogic:CopyValue(state)
+			if self:EnsureDailyListings(daily, nowUtcMs) then
+				self:PruneUnbidSystemListings(daily)
+				if #_HttpService:JSONEncode(daily) + self:FutureSettlementGrowthBytes(daily) <= 49968 then
+					state, mutated = daily, true
+				else
+					log_warning("DE-MARKET DAILY_CAPACITY_HELD")
+				end
+			end
+		end
 		if action == "REFRESH" then
 			if mutated then
 				state.version += 1

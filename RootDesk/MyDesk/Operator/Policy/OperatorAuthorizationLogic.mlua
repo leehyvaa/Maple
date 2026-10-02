@@ -55,7 +55,7 @@ script OperatorAuthorizationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table LoadEntry(string userId)
 		if userId == nil or userId == "" then return nil end
-		if not Environment:IsPublishedPlay() then return { enabled = true, capabilities = { ALL = true } } end
+		-- Maker and published play both require an authenticated operator roster account.
 		local profileCode = self:GetAuthenticatedProfileCode(userId)
 		if profileCode == "" then return nil end
 		if profileCode == self.BootstrapOwnerProfileCode then
@@ -70,7 +70,7 @@ script OperatorAuthorizationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean IsAuthorized(string userId)
-		-- Maker remains convenient while published play resolves an explicit durable roster entry.
+		-- Every environment resolves an explicit durable operator roster entry.
 		return self:LoadEntry(userId) ~= nil
 	end
 

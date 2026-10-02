@@ -104,9 +104,12 @@ script ManualExplorationApplicationLogic extends Logic
 				_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
 				return self:Failure(preserved.code, "", expectedVersion)
 			end
-			rivalQuery = _SharedEndgameStorageLogic:QuerySnapshots(DateTime.UtcNow.Elapsed, "",
-				_SharedStoragePolicyCatalogLogic:GetInteger("SNAPSHOT_QUERY_LIMIT_MAX"),
-				preflight.selectedPower or 0)
+			if squadId ~= _SquadRuleCatalogLogic:GetLeagueSquadId() then
+				local core = owner:GetComponent("script.PlayerCoreDataComponent")
+				rivalQuery = _SharedEndgameStorageLogic:QueryDungeonSnapshots(DateTime.UtcNow.Elapsed,
+					core ~= nil and core:GetOrCreatePublicOwnerId() or "",
+					(_DungeonCatalogLogic:GetDungeon(dungeonId) or {}).recommendedPower or 0)
+			end
 		end
 			manualStartRequest.rivalSnapshotCandidates = rivalQuery.ok and (rivalQuery.snapshots or {}) or {}
 			local result = runState:StartRun(manualStartRequest)
@@ -196,6 +199,16 @@ script ManualExplorationApplicationLogic extends Logic
 			return self:Failure("DOMAIN_MISSING", "", expectedVersion)
 		end
 			local persisted = runState:GetData()
+			-- Only the exact committed abandon request may read its closure again.
+			local closure = persisted ~= nil and persisted.lastEphemeralClosure or nil
+			if (command == "CANCEL_RUN" or command == "ABANDON_RUN") and persisted ~= nil
+				and persisted.state == "NONE" and persisted.lastActionKind == "EPHEMERAL_ABANDON"
+				and closure ~= nil and closure.kind == "ABANDON" and closure.runId == runId
+				and persisted.ownerProfileCode == player.ProfileCode and persisted.lastActionId == clientActionId then
+				local duplicate = runState:Success(persisted.run, persisted.version, false)
+				duplicate.abandoned, duplicate.refunded, duplicate.ephemeral, duplicate.duplicate = true, false, true, true
+				return self:Result(duplicate)
+			end
 			local ephemeral = runState.IsEphemeralHeader ~= nil and runState:IsEphemeralHeader(persisted) and persisted.run.runId == runId
 			local previous = ephemeral and runState:GetAuthoritativeRunData(runId) or persisted
 			if ephemeral and previous == nil then return self:Failure("EPHEMERAL_RUN_NOT_AVAILABLE", "", persisted.version or expectedVersion) end
@@ -216,14 +229,27 @@ script ManualExplorationApplicationLogic extends Logic
 			end
 			if ephemeral then
 				if command == "CANCEL_RUN" or command == "ABANDON_RUN" then
-					local work = _PersistenceUnitOfWorkLogic:Begin(owner, {
+					local match = _LeagueApplicationSupportLogic:ResolveManualAbandonMatch(owner, previous.run)
+					if not match.ok then return self:Failure(match.code, "", expectedVersion) end
+					local participants = {
 						{ target = runState, domainKey = _PersistenceDomainRegistryLogic.ActiveRunKey },
-						{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey } })
+						{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey } }
+					if match.league ~= nil then
+						table.insert(participants, { target = match.league, domainKey = _PersistenceDomainRegistryLogic.LeagueKey })
+					end
+					local work = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
 					if not work.ok then return self:Failure(work.code, "", expectedVersion) end
 					local abandoned = runState:PrepareEphemeralAbandon(player.ProfileCode, runId, expectedVersion, clientActionId)
 					if not abandoned.ok then _PersistenceUnitOfWorkLogic:Rollback(work); return self:Result(abandoned) end
 					-- Abandon discards run-local outcomes; persisted pre-entry injuries stay unchanged.
 					characters:ClearRunLock(runId)
+					if match.league ~= nil then
+						local forfeited = _LeagueApplicationSupportLogic:ForfeitMatch(owner, "MANUAL_ABANDON")
+						if not forfeited.ok then
+							_PersistenceUnitOfWorkLogic:Rollback(work)
+							return self:Failure(forfeited.code, "", expectedVersion)
+						end
+					end
 					local committed = _PersistenceUnitOfWorkLogic:Commit(work, { reason = "EPHEMERAL_ABANDON", forceSave = false })
 					if not committed.ok then
 						abandoned.ok, abandoned.code, abandoned.mutated = false, "SAVE_FAILED", false
@@ -258,11 +284,11 @@ script ManualExplorationApplicationLogic extends Logic
 				end
 				if result.ok and result.run ~= nil and result.run.state == "FINISHED_UNCLAIMED"
 					and result.pendingBattleId == nil and result.run.pendingBattleId == "" then
-					local settled = _ExplorationSettlementApplicationLogic:ClaimManual(owner, player.ProfileCode, runId,
+					local settled = _ExplorationSettlementServiceLogic:ClaimManual(owner, player.ProfileCode, runId,
 						result.version, "ephemeral-settlement:" .. clientActionId)
 					if not settled.ok then return self:Result(settled) end
 					-- A league entry scores inside the same terminal command; no later resume can settle it.
-					local league = _LeagueApplicationLogic:SettleMatch(owner, runId, {}, clientActionId)
+					local league = _LeagueApplicationSupportLogic:SettleMatch(owner, runId, {}, clientActionId)
 					if not league.ok then
 						log_warning("DE-LEAGUE SETTLE_SKIPPED run=" .. tostring(runId) .. " code=" .. tostring(league.code))
 					end

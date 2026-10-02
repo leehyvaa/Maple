@@ -18,7 +18,8 @@ from manual_replay_identity_regression import ManualReplayIdentityRegression as 
 
 SELECTIONS = {
     "MasterDataValueLogic": {"CopyValue", "CopyJsonSafe"},
-    "ExplorationSettlementApplicationLogic": {"ClaimManual", "RecordClaimEvidence", "SaveManualReplayArchive", "ValidateManualReplayArchive", "LoadManualReplay"},
+    "GameRequestBridgeClientCompositionLogic": {"OnUpdate"},
+    "ExplorationSettlementServiceLogic": {"ClaimManual", "RecordClaimEvidence", "SaveManualReplayArchive", "ValidateManualReplayArchive", "LoadManualReplay"},
     "ExplorationRunVersionLogic": set(), "DeterministicRandomLogic": {"HashV1"},
     "DungeonExplorationRulesSupportLogic": {"BuildNodeLayoutFingerprint", "ValidateManualReplayArchive"},
     "SharedEndgameStorageLogic": {"SaveUserJson", "LoadUserJson"},
@@ -32,10 +33,10 @@ SELECTIONS = {
     "PlayerRunStateClientProjectionSupportLogic": {"ProjectClientManual"},
     "ManualExplorationProjectionPolicyLogic": {"ProjectClientCombatDefeat"},
     "ExpeditionPresentationSupportLogic": {"SupportApplyExpeditionRequestEnvelope"},
-    "ExpeditionPresentationViewRegistryLogic": {"RegisterView", "GetRegisteredView"},
+    "ExpeditionPresentationViewRegistryLogic": {"Install", "GetContext"},
     "UIPresentationBridgeSupportLogic": {"Publish", "RememberSnapshot", "DecodeObject"},
     "ManualRewardSummaryHandoffLogic": {"StageFinalSettlement"},
-    "ExpeditionPresentationUILogic": {"OnResultClaim"}, "RunHistoryPresenterLogic": {"SetEntries"},
+    "ExpeditionPresentationUILogic": {"OnResultClaim", "BuildPresentationContext", "AddPresentationStateAccessors", "PopulateRegistryContext1", "PopulateRegistryContext2"}, "RunHistoryPresenterLogic": {"SetEntries"},
     "PlayerClientSnapshotProjectorLogic": {"CopyValue", "BuildRunHistoryJson"},
     "LiveAutoExplorationApplicationLogic": {"BuildRun"},
 }
@@ -87,8 +88,8 @@ runState:RestorePayload(_HttpService:JSONEncode(data))
 inventory:ReplaceData({schemaVersion=1,dataVersion=1,capacity=1,items={schemaVersion=1},appliedOps={schemaVersion=1}})
 archiveAttempts=0;saveError=0;writeBeforeError=false;throwSave=false
 aggregateAttempts=0;commitError=false;blocked=0;responses={};requestFrames={};growthCalls=0;observedException=''
-local saveArchive=_ExplorationSettlementApplicationLogic.SaveManualReplayArchive
-_ExplorationSettlementApplicationLogic.SaveManualReplayArchive=function(self,entity,run)
+local saveArchive=_ExplorationSettlementServiceLogic.SaveManualReplayArchive
+_ExplorationSettlementServiceLogic.SaveManualReplayArchive=function(self,entity,run)
  lastArchiveResult=saveArchive(self,entity,run)
  return lastArchiveResult
 end
@@ -143,17 +144,24 @@ _PersistenceDomainRegistryLogic.SquadsKey='Squads'
 bridge=setmetatable({Entity=owner,_T={},SecurityReady=true,ResultSequence=0,LastRequestContext='',CachedDomainStamp=''},
  {__index=_GameRequestBridgeComponent})
 components['script.GameRequestBridgeComponent']=bridge
+_UserService.LocalPlayer=owner
+Environment.IsMakerPlay=function() return false end
+_GameRequestBridgeClientCompositionLogic._T.wiredBridge=nil
+_GameRequestBridgeClientCompositionLogic:OnUpdate(0)
 view=setmetatable({SettlementShown=false,LeagueSettlementFlowOwnsResult=false,CurrentRunId='run-league',
  CurrentRunVersion=7,FormationSquadId='',SnapshotJson='{"gold":20}',uiState='',
  GetBridge=function() return bridge end,PlayClick=function() end,
  SetUiState=function(self,state,code) self.uiState=state;self.errorCode=code end,
  ApplyResourceHud=function() end}, {__index=_ExpeditionPresentationUILogic})
-_ExpeditionPresentationViewRegistryLogic.RegisteredViews={}
-_ExpeditionPresentationViewRegistryLogic:RegisterView('claim-check',view)
+_ExpeditionPresentationViewRegistryLogic.InstalledContexts={}
+_ExpeditionPresentationViewRegistryLogic:Install('claim-check',view:BuildPresentationContext())
 _PostSettlementGrowthQueueLogic={Active=false,BeginWithSnapshotWithOptions=function() growthCalls=growthCalls+1 end,
  BeginWithLoadWithOptions=function() growthCalls=growthCalls+1 end}
 _SupportDiagnosticLogic={BeginRequest=function(_,action,id) return id end}
 _ManualRewardSummaryHandoffLogic.PendingFinalSettlement=nil
+-- Operations observations are outside the archive/claim transaction under test.
+_OperatorAccountInspectionLogic={ObserveOperations=function() end,CaseObserveResponse=function(_,prior) return prior end}
+_DimensionCrystalTooltipPresenterLogic={Hide=function() end,Remember=function() end}
 _UIScreenStateLogic={Navigate=function() end}
 _UIPresentationEventBusLogic={DecodeObject=function(_,raw) return _HttpService:JSONDecode(raw) end,
  Publish=function(_,topic,op,raw)
@@ -200,7 +208,7 @@ function assertFlags(available,hasHistory)
   assert(#_RunHistoryPresenterLogic.Entries==1 and _RunHistoryPresenterLogic.Entries[1].runId=='run-league')
  end
  if available then
-  local loaded=_ExplorationSettlementApplicationLogic:LoadManualReplay(owner,'run-league')
+  local loaded=_ExplorationSettlementServiceLogic:LoadManualReplay(owner,'run-league')
   assert(loaded.ok and loaded.replay.runId=='run-league')
  end
 end
@@ -251,7 +259,7 @@ assertReply(sendClaim(requestFrames[1].requestId),true,'OK')
 local stored=_HttpService:JSONDecode(durable.ActiveRun)
 local projected=_HttpService:JSONDecode(_PlayerClientSnapshotProjectorLogic:BuildRunHistoryJson(owner))
 local row=projected.runHistory['private-settlement']
-local loaded=_ExplorationSettlementApplicationLogic:LoadManualReplay(owner,id)
+local loaded=_ExplorationSettlementServiceLogic:LoadManualReplay(owner,id)
 assert(stored.run.manual.replayAvailable and stored.run.manual.replayStorageKey==key,
  'confirmed takeover archive was marked unavailable after retry')
 assert(row.runId==id and row.replayAvailable and row.replayStorageKey==key)
@@ -266,7 +274,7 @@ assert(runState.PayloadJson==initialRun and history.PayloadJson==initialHistory 
 local raw=records['manual-owner']['manual-replay:run-league']
 restoreDomains();commitError=false;saveError=1000004
 assertReply(sendClaim(requestFrames[1].requestId),true,'OK')
-local loaded=_ExplorationSettlementApplicationLogic:LoadManualReplay(owner,'run-league')
+local loaded=_ExplorationSettlementServiceLogic:LoadManualReplay(owner,'run-league')
 local projected=_HttpService:JSONDecode(_PlayerClientSnapshotProjectorLogic:BuildRunHistoryJson(owner))
 local row=projected.runHistory['private-settlement']
 assert(loaded.ok and loaded.replay.runId=='run-league' and records['manual-owner']['manual-replay:run-league']==raw)
@@ -369,6 +377,7 @@ def main():
     ClaimFixture.setUpClass()
     case = ClaimFixture()
     h, lua = case.harness, case.lua
+    h.load_class("PersistencePayloadCodecLogic")
     globals_ = lua.globals()
     actual = {}
     for name, methods in SELECTIONS.items():

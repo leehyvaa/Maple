@@ -385,6 +385,7 @@ script ManualExplorationActivityPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string GetEventResultStory(table eventResult)
+		-- Returns localized success, failure, or safe-pass stories for the resolved event.
 		if eventResult == nil then
 			return _PresentationCopyCatalogLogic:Text("ui.manual.199")
 		end
@@ -394,6 +395,15 @@ script ManualExplorationActivityPresenterLogic extends Logic
 		local isPass = (choice == "PASS" or choice == "CHOICE_2") and (resolution.passed == true or resolution.summaryCode == "EVENT_PASSED")
 		local isSuccess = resolution.success == true or resolution.summaryCode == "EVENT_SUCCESS" or resolution.passed == true
 		local isMajorFail = resolution.majorFail == true
+		if eventId == "evt_life_spring" then
+			local outcome = isPass and "pass" or (isSuccess and "success" or "failure")
+			return _PresentationCopyCatalogLogic:Text("event.life_spring.result." .. outcome)
+		end
+		if eventId == "evt_fairy_ring" then
+			if isPass then return _PresentationCopyCatalogLogic:Text("event.fairy_dialogue.result.pass") end
+			return isSuccess and _PresentationCopyCatalogLogic:Text("ui.manual.217")
+				or _PresentationCopyCatalogLogic:Text("event.fairy_dialogue.result.failure")
+		end
 
 		if isPass then
 			if eventId == "evt_collapsed_mine" then
@@ -437,8 +447,6 @@ script ManualExplorationActivityPresenterLogic extends Logic
 				return _PresentationCopyCatalogLogic:Text("ui.manual.215")
 			elseif eventId == "evt_treasure_key_cache" then
 				return _PresentationCopyCatalogLogic:Text("ui.manual.216")
-			elseif eventId == "evt_fairy_ring" then
-				return _PresentationCopyCatalogLogic:Text("ui.manual.217")
 			elseif eventId == "evt_predator_tracks" then
 				return _PresentationCopyCatalogLogic:Text("ui.manual.218")
 			elseif eventId == "evt_cooling_vent" then
@@ -505,12 +513,9 @@ script ManualExplorationActivityPresenterLogic extends Logic
 		if preview == nil or preview.hasStatCheck ~= true then return "" end
 		local statName = _ClientDisplaySettingsLogic:StatLabel(tostring(preview.stat))
 		local aggregationName = _PresentationCopyCatalogLogic:Text("ui.manual.event.aggregate." .. string.lower(preview.aggregation))
-		return string.format(_PresentationCopyCatalogLogic:Text("ui.manual.event.check.heading"),
-			choiceLabel, preview.successChanceBp / 100)
-			.. "\n" .. string.format(_PresentationCopyCatalogLogic:Text("ui.manual.event.check.stats"),
-			statName, aggregationName, tostring(preview.effectiveStat), tostring(preview.requiredStat))
-			.. "\n" .. string.format(_PresentationCopyCatalogLogic:Text("ui.manual.event.check.bonus"),
-			preview.baseChanceBp / 100, preview.statBonusBp / 100)
+		return _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.manual.event.check.heading"), { choiceLabel, preview.successChanceBp / 100 })
+			.. "\n" .. _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.manual.event.check.stats"), { statName, aggregationName, tostring(preview.effectiveStat), tostring(preview.requiredStat) })
+			.. "\n" .. _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.manual.event.check.bonus"), { preview.baseChanceBp / 100, preview.statBonusBp / 100 })
 	end
 
 	@ExecSpace("ClientOnly")
@@ -519,8 +524,7 @@ script ManualExplorationActivityPresenterLogic extends Logic
 		if preview == nil or preview.hasStatCheck ~= true then return "" end
 		local statName = _ClientDisplaySettingsLogic:StatLabel(tostring(preview.stat))
 		local scopeKey = preview.aggregation == "HIGHEST" and "ui.manual.event.scope.individual" or "ui.manual.event.scope.party"
-		return string.format(_PresentationCopyCatalogLogic:Text("ui.manual.event.check.tag"),
-			statName, _PresentationCopyCatalogLogic:Text(scopeKey))
+		return _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.manual.event.check.tag"), { statName, _PresentationCopyCatalogLogic:Text(scopeKey) })
 	end
 
 	@ExecSpace("ClientOnly")

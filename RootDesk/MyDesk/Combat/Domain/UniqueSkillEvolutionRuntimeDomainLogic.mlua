@@ -3,17 +3,13 @@ script UniqueSkillEvolutionRuntimeDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer Ticks(number seconds)
-		-- Every duration uses the authoritative simulation clock while retaining the legacy fallback.
-		if _CombatManaStateLogic ~= nil then return _CombatManaStateLogic:SecondsToTicks(seconds) end
-		return math.max(1, math.ceil(seconds * 1000 / _CombatRuntimeCatalogLogic:GetInteger("STEP_MS")))
+		-- The common simulation clock owns conversion and its minimum-duration rule.
+		return _CombatManaStateLogic:SecondsToTicks(seconds)
 	end
 
 	method string BehaviorKey(table rule)
-		if _UniqueSkillEffectPolicyLogic ~= nil then return _UniqueSkillEffectPolicyLogic:BehaviorKey(rule) end
-		if rule == nil then return "" end
-		local key = rule.behaviorKey
-		if key == nil or key == "" then return rule.family or "" end
-		return key
+		-- Behavior identity has one policy owner.
+		return _UniqueSkillEffectPolicyLogic:BehaviorKey(rule)
 	end
 
 end

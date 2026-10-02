@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { mergeGeneratedLocaleRow, readEnabledLocaleColumns } = require('../lib/locale_catalog.cjs');
 const { readCsv, serializeCsv, existingTextFormat, parseGenerationArgs, finalizeOutputs,
  invariant, indexBy, csvCell } = require('./dataset_generation_support.cjs');
 const themes = [
@@ -139,7 +140,10 @@ const localePath = path.join(dir, 'LocaleAdventureData.csv');
 const translations = readCsv(localePath);
 invariant(['Key','Source','Note','ko','en'].every(key=>translations.headers.includes(key)), 'Loading locale headers missing');
 const kept = translations.rows.filter(row=>!row.Key.startsWith('ui.loading.'));
-const loadingLocaleRows = locale.map(([Key,ko,en])=>({Key,Source:'LOADING_SCREEN',Note:'Illustrated loading',ko,en}))
+const existingLocaleRows = indexBy(translations.rows, 'Key', 'loading translations');
+const loadingLocaleRows = locale.map(([Key,ko,en])=>mergeGeneratedLocaleRow(existingLocaleRows.get(Key),
+ {Key,Source:ko,Note:'Illustrated loading',ko,en}, translations.headers.slice(3),
+ readEnabledLocaleColumns(dir) || translations.headers.slice(3)))
  .sort((a,b)=>a.Key.localeCompare(b.Key,'en'));
 indexBy([...kept, ...loadingLocaleRows], 'Key', 'loading locale');
 outputs.set('LocaleAdventureData.csv', mergeOwnedCsvRows(localePath, 'Key', key=>key.startsWith('ui.loading.'), loadingLocaleRows));

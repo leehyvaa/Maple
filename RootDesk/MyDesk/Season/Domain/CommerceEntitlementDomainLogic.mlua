@@ -225,6 +225,7 @@ script CommerceEntitlementDomainLogic extends Logic
 		local seenCurrency = {}
 		local seenWallet = {}
 		for _, product in ipairs(self:GetShopCatalog()) do
+			local cosmeticOwned = product.grantKind == "COSMETIC" and (resourceData.convenience.cosmetics or {})[product.cosmeticId] == true
 			local maxPerOrder = self:MaxShopOrderQuantity(product, characterData)
 			local firstPurchaseBonusAvailable = product.category == "CHARGE"
 				and _PaidCrystalLedgerLogic:IsFirstPurchaseAvailable(coreData, product.productId)
@@ -237,8 +238,8 @@ script CommerceEntitlementDomainLogic extends Logic
 				cosmeticId = product.cosmeticId or "",
 				worldProductId = product.worldProductId or "",
 				purchaseAvailable = (product.currencyKey ~= "world_coin" or (product.worldProductId or "") ~= "")
-					and not (product.grantKind == "STARTER" and coreData ~= nil and coreData.starterPackage ~= nil),
-				accountPurchased = product.grantKind == "STARTER" and coreData ~= nil and coreData.starterPackage ~= nil,
+					and not cosmeticOwned and not (product.grantKind == "STARTER" and coreData ~= nil and coreData.starterPackage ~= nil),
+				accountPurchased = cosmeticOwned or (product.grantKind == "STARTER" and coreData ~= nil and coreData.starterPackage ~= nil),
 				firstPurchaseBonusAvailable = firstPurchaseBonusAvailable,
 				firstPurchaseQuantity = firstPurchaseBonusAvailable and product.quantity * 2 or product.quantity,
 				batchable = maxPerOrder > 1, maxPerOrder = maxPerOrder })
@@ -263,7 +264,7 @@ script CommerceEntitlementDomainLogic extends Logic
 		if characterData ~= nil then
 			rosterCapacity = self:ResolveRosterLimits(characterData).capacity
 		end
-		return { ok = true, code = "OK", serverNowUtcMs = nowUtcMs,
+		return { ok = true, code = "OK", serverNowUtcMs = nowUtcMs, resourceDataVersion = resourceData.dataVersion or 1,
 			makerTestBalance = not Environment:IsPublishedPlay(), products = products,
 			balances = balances, balanceRows = balanceRows, inventoryRows = inventoryRows,
 			wallet = resourceData.wallet, rosterCapacity = rosterCapacity,
@@ -306,6 +307,12 @@ script CommerceEntitlementDomainLogic extends Logic
 			self:ShopGrantLabel(product, orderQuantity, totalGrantQuantity))
 		if duplicate ~= nil then
 			return duplicate
+		end
+		-- A completed receipt wins even after the version changes. Without a retained receipt an old
+		-- purchase ID is never interpreted as a new paid order; no unbounded receipt pinning is needed.
+		local expectedVersion = tonumber(string.match(operationId or "", "^shop%-v(%d+):"))
+		if expectedVersion == nil or expectedVersion ~= (resourceData.dataVersion or 1) then
+			return {ok=false,code="SHOP_REQUEST_EXPIRED",mutated=false}
 		end
 		-- Roster limits are resolved here rather than inside the check, so the support half never has
 		-- to call back into this class.

@@ -28,6 +28,50 @@ def rows(name):
 
 
 class CharacterMetaWalletReceiptRegression(unittest.TestCase):
+    def test_completed_customize_replay_ignores_later_character_lock_or_removal(self):
+        for state in ('LOCKED', 'REMOVED'):
+            with self.subTest(state=state):
+                self.setUp()
+                self.lua.globals().replayState=state
+                self.lua.execute('''
+                    assert(request('Customize','finished-appearance',1).ok)
+                    local data=characters:CreateWorkingCopy()
+                    if replayState=='LOCKED' then data.characters[1].runLockId='new-run'
+                    else data.characters={} end
+                    characters:ReplaceData(data)
+                    local beforeC,beforeR,count=characters.PayloadJson,resources.PayloadJson,writes
+                    assert(request('Customize','finished-appearance',1).ok)
+                    assert(characters.PayloadJson==beforeC and resources.PayloadJson==beforeR and writes==count)
+                ''')
+
+    def test_wallet_receipt_replay_does_not_resolve_a_changed_preset(self):
+        self.lua.execute('''
+            assert(request('Customize','retained-appearance',1).ok)
+            local data=characters:CreateWorkingCopy()
+            data.characterMeta.appliedOps['retained-appearance']=nil
+            characters:ReplaceData(data)
+            local original=_AppearancePresetDomainLogic.Resolve
+            _AppearancePresetDomainLogic.Resolve=function()return {ok=false,code='PRESET_CHANGED'}end
+            local beforeC,beforeR,count=characters.PayloadJson,resources.PayloadJson,writes
+            local result=request('Customize','retained-appearance',1,false)
+            _AppearancePresetDomainLogic.Resolve=original
+            assert(result.ok,'completed receipt was rejected by later catalog/preset state')
+            assert(characters.PayloadJson==beforeC and resources.PayloadJson==beforeR and writes==count)
+        ''')
+
+    def test_committed_customize_with_failed_snapshot_retries_without_another_token(self):
+        self.lua.execute('''
+            local app=_CharacterMetaApplicationLogic
+            local original=app.BuildSnapshot
+            app.BuildSnapshot=function()return {ok=false,code='LOAD_NOT_READY'}end
+            local result=request('Customize','projection-failed',1,false)
+            assert(not result.ok and resources:GetData().wallet.appearance_token==99)
+            local payload=_HttpService:JSONDecode(result.payload)
+            assert(payload.operationApplied==true,'lost the committed operation outcome')
+            app.BuildSnapshot=original
+            assert(request('Customize','projection-failed',1).ok)
+            assert(resources:GetData().wallet.appearance_token==99)
+        ''')
     @classmethod
     def setUpClass(cls):
         FIXTURE.LoginHookFailureRegression.setUpClass()
@@ -40,6 +84,7 @@ class CharacterMetaWalletReceiptRegression(unittest.TestCase):
             "CharacterMetaApplicationLogic", "CharacterMetaDomainLogic", "CharacterMetaDomainPolicyLogic",
             "CharacterGenerationCatalogLogic", "CharacterAvatarPartCatalogSupportLogic",
             "CharacterAppearanceGenerationSupportLogic", "DeterministicRandomLogic", "CharacterMetaLogic",
+            "AppearanceCodeLogic", "AppearancePresetDomainLogic",
         ):
             cls.h.load_class(name)
         cls.h.load_class("CharacterDataComponent", {"GetData", "RestorePayload", "ReplaceData", "CreateWorkingCopy"})
@@ -209,6 +254,8 @@ local loaded=_CharacterGenerationCatalogLogic:LoadAvatarPoolCatalog(category_dat
 assert(loaded.ok)
 _CharacterGenerationCatalogLogic.Pools=loaded.pools
 _CharacterGenerationCatalogLogic.PartEntries=loaded.partEntries
+_CharacterGenerationCatalogLogic.VariantGroups=loaded.variantGroups
+_CharacterGenerationCatalogLogic.IndexByRuid=loaded.indexByRuid
 _CharacterGenerationCatalogLogic.OutfitSets=loaded.outfitSets
 local reserved=_CharacterGenerationCatalogLogic:LoadReservedNameRules(name_rules_data);assert(reserved.ok)
 _CharacterGenerationCatalogLogic.ReservedNameRules=reserved.reservedNameRules
@@ -228,6 +275,10 @@ _PersistenceRuntimePolicyCatalogLogic.GetInteger=function(self,key)
  assert(key=='RESOURCE_OPERATION_HISTORY_MAX');return receipt_limit
 end
 _PersistenceDomainRegistryLogic.GetStorageKeys=function() return {'Resources','Characters'} end
+-- These descriptor identities are metadata for the shared save coordinator; this fixture has no objective domains.
+_PersistenceDomainRegistryLogic.QuestProgressKey='QuestProgress'
+_PersistenceDomainRegistryLogic.AchievementProgressKey='AchievementProgress'
+_PersistenceDomainRegistryLogic.GameplayFactOutboxKey='GameplayFactOutbox'
 _ResourceLedgerCatalogLogic={AcceptsIntoStore=function(self,store,key)
  return store=='WALLET' and wallet_ids[key]==true
 end}
@@ -300,7 +351,7 @@ _ProjectReadinessLogic={EnsureReady=function() return true end}
 _GameRequestBridgeSupportLogic._T={};_GameRequestBridgeSupportLogic.AdmitRequest=function() return true end
 owner.Id='meta-receipt-probe';senderUserId=owner.PlayerComponent.UserId;responses={}
 _CharacterMetaLogic.ReceiveMetaResult=function(self,operation,ok,code,payload,user)
- assert(user==senderUserId);table.insert(responses,{ok=ok,code=code,operation=operation})
+ assert(user==senderUserId);table.insert(responses,{ok=ok,code=code,operation=operation,payload=payload})
 end
 function request(kind,action,value,expectOK)
  requestedKind=kind

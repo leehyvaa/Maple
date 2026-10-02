@@ -138,7 +138,8 @@ const formula = normalize(read(path.join(combatDir, "Policy/CombatFormulaLogic.m
 // The damage scratch helpers moved out of HeadlessCombatEffectLogic when that class was split
 // (effect-application dispatch stayed; value resolution became its own class). This gate reads
 // their bodies, so the path has to follow the code or the scratch-field check goes dark.
-const damageResolution = normalize(read(path.join(combatDir, "Domain/HeadlessCombatDamageResolutionLogic.mlua")));
+const damageResolution = normalize(read(path.join(combatDir, "Domain/CombatDamageCalculationLogic.mlua")));
+const compatibilityResolution = normalize(read(path.join(combatDir, "Domain/HeadlessCombatDamageResolutionLogic.mlua")));
 const fixture = normalize(read(fixturePath));
 const runtimeRows = csvRows(read(path.join(root, "RootDesk/MyDesk/Data/Catalogs/CombatRuntimeRuleData.csv")));
 const runtimeHeader = runtimeRows[0];
@@ -164,6 +165,18 @@ const scratchClearBody = methodBody(damageResolution, "ClearScratchTable");
 const defenderFields = fieldSet(damageBody, /\bdefender\.([A-Za-z_][A-Za-z0-9_]*)/g);
 const copiedFields = fieldSet(scratchBody,
   /\bdefender\.([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:\([^=]*?)?target\.\1/g);
+// These fields are derived instead of copied. Pin each derivation separately; a literal zero
+// on physical reduction or vulnerability must still fail the gate.
+if (/defender\.basePhysicalReductionBp\s*=\s*target\.physicalReductionBp/.test(scratchBody)) copiedFields.push("basePhysicalReductionBp");
+if (/defender\.vulnerableBp\s*=\s*_CombatFormulaLogic:MulBp\([\s\S]*target\.vulnerableBp[\s\S]*target\.evolutionPressureBp[\s\S]*self:GetTemporaryStatusValueBp\(target,\s*"TEMP_DAMAGE_TAKEN"/.test(scratchBody)) {
+  copiedFields.push("vulnerableBp");
+  if (/defender\.evolutionPressureBp\s*=\s*0/.test(scratchBody)) copiedFields.push("evolutionPressureBp");
+}
+for (const method of ["ClearScratchTable", "PopulateDamageDefenderScratch", "BuildDamageDefender"]) {
+  if (!methodBody(compatibilityResolution, method).includes(`_CombatDamageCalculationLogic:${method}(`)) {
+    failures.push(`DAMAGE_COMPATIBILITY_OWNER_MISSING:${method}`);
+  }
+}
 for (const field of defenderFields) {
   if (!copiedFields.includes(field)) failures.push(`DEFENDER_FIELD_NOT_COPIED:${field}`);
 }

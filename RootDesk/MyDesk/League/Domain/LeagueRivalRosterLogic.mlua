@@ -1,0 +1,178 @@
+@Logic
+script LeagueRivalRosterLogic extends Logic
+	@ExecSpace("ServerOnly")
+	method boolean NeedsDiamondRegistration(table data)
+		-- Incomplete setup stays separate from a retriable public membership write.
+		return data.season ~= nil and data.season.tierId == "DIAMOND"
+			and (data.diamondRoster == nil or #(data.diamondRoster.memberIds or {}) ~= _LeagueCatalogLogic:GetRuleInteger("ROSTER_SIZE")
+				or data.diamondRoster.setupComplete ~= true)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean NeedsRosterMigration(table season)
+		-- Older compact rosters did not persist their real equipment effects or component scores.
+		if season.rivalPolicyVersion ~= "LEAGUE_LOADOUT_V3" then return true end
+		for _, team in ipairs(season.teams or {}) do
+			if team.isPlayer ~= true and team.source == "GENERATED" then
+				for _, snapshot in ipairs(team.members or {}) do
+					if snapshot.compactAi == true and (snapshot.frozenEquipmentBonuses == nil or snapshot.frozenPowerBreakdown == nil) then return true end
+				end
+			end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GradeAnchor(string grade)
+		-- A fixed season uses the mean recommended squad power of all enabled dungeons in its grade.
+		local total = 0
+		local count = 0
+		for _, dungeon in ipairs(_DungeonCatalogLogic:GetDungeons()) do
+			if dungeon.grade == grade and dungeon.enabled ~= false then
+				total = total + dungeon.recommendedPower
+				count = count + 1
+			end
+		end
+		return count > 0 and _FixedPointMathLogic:RoundHalfUp(total / count) or 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReferenceRoster(table domains, table ids)
+		-- Uses selected league members, falling back to the three strongest owned available growth profiles.
+		local result = {}
+		for _, id in ipairs(ids or {}) do
+			local snapshot = domains.characters:BuildCombatantSnapshot(id, domains.inventory)
+			if snapshot ~= nil then table.insert(result, snapshot) end
+		end
+		if #result == _LeagueCatalogLogic:GetRuleInteger("ROSTER_SIZE") then return result end
+		result = {}
+		for _, character in ipairs(domains.characters:GetData().characters or {}) do
+			if character.retired ~= true then
+				local snapshot = domains.characters:BuildCombatantSnapshot(character.characterId, domains.inventory)
+				if snapshot ~= nil then table.insert(result, snapshot) end
+			end
+		end
+		table.sort(result, function(a, b) if a.power ~= b.power then return a.power > b.power end return a.characterId < b.characterId end)
+		while #result > _LeagueCatalogLogic:GetRuleInteger("ROSTER_SIZE") do table.remove(result) end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RebuildGeneratedTeams(table season, table reference, string ownerId)
+		-- Migrates old generated rosters once, retaining the schedule, team identities and all standings.
+		local tier = _LeagueCatalogLogic:GetTier(season.tierId)
+		local anchor = season.rivalPolicyVersion == "LEAGUE_LOADOUT_V3" and (season.rivalAnchorPower or 0) or 0
+		if anchor <= 0 then anchor = self:GradeAnchor(tier.dungeonGrade) end
+		if anchor <= 0 then return { ok = false, code = "LEAGUE_DUNGEON_POOL_EMPTY" } end
+		local replacements = {}
+		for index, team in ipairs(season.teams) do
+			if team.isPlayer ~= true and (team.source ~= "USER_GHOST" or not _RivalSquadGenerationLogic:IsForeignSnapshot(team, ownerId)) then
+				local growth = reference
+				if team.source == "GENERATED" and season.rivalPolicyVersion == "LEAGUE_LOADOUT_V3"
+					and season.rosterGrowthFrozen == true then growth = team.members end
+				local generated = _RivalSquadGenerationLogic:BuildSquad(growth, anchor,
+					_DeterministicRandomLogic:HashV1(season.seasonSeed, team.teamId), "generated:league:" .. tostring(season.seasonSeed) .. ":" .. team.teamId)
+				if not generated.ok then return generated end
+				if growth == team.members then
+					for slot, snapshot in ipairs(generated.combatants) do
+						snapshot.displayName = team.members[slot].displayName
+						snapshot.characterId = team.members[slot].characterId
+						snapshot.appearanceCode = team.members[slot].appearanceCode
+					end
+				end
+				replacements[index] = generated
+			end
+		end
+		for index, generated in pairs(replacements) do
+			local team = season.teams[index]
+			team.members = _RivalSquadGenerationLogic:CompactRoster(generated.combatants)
+			team.power = generated.power
+			team.source = "GENERATED"
+			team.publicOwnerId = ""
+		end
+		season.rivalPolicyVersion = "LEAGUE_LOADOUT_V3"
+		season.rivalAnchorPower = anchor
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveEntryRunMatch(table data, string ownerId, string squadId, table entry)
+		-- Validates the actual dispatch against the open league contract before creating a run or charging energy.
+		if squadId ~= _SquadRuleCatalogLogic:GetLeagueSquadId() then return nil end
+		local pending = data ~= nil and data.pendingMatch or nil
+		if pending == nil or pending.active ~= true then return { ok = false, code = "LEAGUE_MATCH_NOT_OPEN", parties = {} } end
+		if pending.squadId ~= squadId then return { ok = false, code = "LEAGUE_MATCH_SQUAD_MISMATCH", parties = {} } end
+		if entry == nil or tostring(entry.dungeonId or "") == ""
+			or tostring(pending.dungeonId or "") ~= tostring(entry.dungeonId) then
+			return { ok = false, code = "LEAGUE_MATCH_DUNGEON_MISMATCH", parties = {} }
+		end
+		if (pending.progressMode or "MANUAL") ~= entry.progressMode then
+			return { ok = false, code = "LEAGUE_MATCH_MODE_MISMATCH", parties = {} }
+		end
+		if entry.progressMode == "MANUAL" and (type(pending.clientActionId) ~= "string" or pending.clientActionId == ""
+			or entry.clientActionId ~= pending.clientActionId .. "-run") then
+			return { ok = false, code = "LEAGUE_MATCH_ACTION_MISMATCH", parties = {} }
+		end
+		local ids = entry.memberIds
+		if type(ids) ~= "table" or type(pending.memberIds) ~= "table"
+			or #ids ~= _LeagueCatalogLogic:GetRuleInteger("ROSTER_SIZE") or #ids ~= #pending.memberIds then
+			return { ok = false, code = "LEAGUE_MATCH_ROSTER_MISMATCH", parties = {} }
+		end
+		for slot, id in ipairs(ids) do
+			if type(id) ~= "string" or id == "" or id ~= pending.memberIds[slot] then
+				return { ok = false, code = "LEAGUE_MATCH_ROSTER_MISMATCH", parties = {} }
+			end
+		end
+		return self:ResolveRunMatch(data, ownerId, squadId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveRunMatch(table data, string ownerId, string squadId)
+		-- Injects the scheduled fixed league opponents into the actual manual/auto dungeon encounter roster.
+		-- Cache session catalog reads only for this invocation; do not evaluate unused branches.
+		local invocationRules1 = {}
+		local function readInvocationRule1(key)
+			if invocationRules1[key] == nil then invocationRules1[key] = _LeagueCatalogLogic:GetRuleInteger(key) end
+			return invocationRules1[key]
+		end
+		if squadId ~= _SquadRuleCatalogLogic:GetLeagueSquadId() then return nil end
+		local pending = data ~= nil and data.pendingMatch or nil
+		if pending == nil or pending.active ~= true then return { ok = false, code = "LEAGUE_MATCH_NOT_OPEN", parties = {} } end
+		local season = data.season
+		local participants = nil
+		if pending.phase == "PLAYOFF" then
+			local round = season.playoff.rounds[pending.roundIndex]
+			participants = round ~= nil and _LeagueScheduleDomainLogic:DecodeGroup(round.groupA) or nil
+		else
+			local groups = _LeagueScheduleDomainLogic:ResolveRoundGroups(season.schedule, pending.roundIndex, season.playerTeamIndex)
+			participants = groups ~= nil and groups.playerGroup or nil
+		end
+		if participants == nil then return { ok = false, code = "LEAGUE_ROUND_GROUPS_MISSING", parties = {} } end
+		local parties = {}
+		local users = 0
+		for _, teamIndex in ipairs(participants) do
+			if teamIndex ~= season.playerTeamIndex then
+				local team = season.teams[teamIndex]
+				if team == nil or #(team.members or {}) ~= readInvocationRule1("ROSTER_SIZE")
+					or (team.source == "USER_GHOST" and not _RivalSquadGenerationLogic:IsForeignSnapshot(team, ownerId)) then
+					return { ok = false, code = "LEAGUE_RIVAL_ROSTER_INVALID", parties = {} }
+				end
+				local isUser = team.source == "USER_GHOST"
+				if isUser then users += 1 end
+				local combatants = {}
+				for _, snapshot in ipairs(team.members) do
+					local expanded = _RivalSquadGenerationLogic:ExpandMember(snapshot)
+					if expanded == nil then return { ok = false, code = "LEAGUE_LOADOUT_REFERENCE_MISSING", parties = {} } end
+					table.insert(combatants, expanded)
+				end
+				table.insert(parties, { schemaVersion = 2, sourceKind = isUser and "USER_SNAPSHOT" or "GENERATED",
+					snapshotId = team.teamId, publicOwnerId = team.publicOwnerId or "", power = team.power,
+					combatants = combatants, leagueTeamId = team.teamId, teamId = team.teamId,
+					teamNameId = team.teamNameId or "", displayName = team.displayName or "",
+					expeditionName = team.displayName or "", emblemId = team.emblemId or "" })
+			end
+		end
+		return { ok = true, code = "OK", parties = parties, userCount = users, npcCount = #parties - users,
+			bandCounts = { LOW = 0, SIMILAR = #parties, HIGH = 0 }, matchingRule = "LEAGUE_LOADOUT_V3" }
+	end
+end

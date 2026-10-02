@@ -30,4 +30,5 @@ for(const c of ['ScreenRoot/Window/EquipmentTab/EquipmentGridPanel/EquipmentGrid
  b.text(p+'/Label','Lv.1',{rect_size:[56,28],size:20,bold:true,color:'#FFFFFF',bestfit:true,min_size:16,max_size:20});
  b.patchComponent(p+'/Label',X,{Font:'Maple',IsRichText:false});
 }
+require('./lib/equipment_optimization_ui.cjs').applyEquipmentOptimizationUi(b);
 for(const [name,b]of cache)b.write('ui/'+name+'.ui');console.log('Unified '+targets.length+' back buttons');

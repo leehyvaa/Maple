@@ -1,0 +1,123 @@
+@Logic
+script UniqueSkillLifecycleLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table GetHandlers()
+		-- Reusable behavior phases and traits; no individual skill identity is an executable case.
+		if self._T.Handlers~=nil then return self._T.Handlers end
+		self._T.Handlers={
+			vitality={selfCast=true,Overheal=function(runtime,event) self:OverhealVitality(runtime,event) end,Deadline=function(event) self:DeadlineVitality(event) end},
+			bulwark={selfCast=true,startCue=true,storesPrevention=true,Initialize=function(unit,state) self:InitializeBulwark(unit,state) end,TargetHit=function(runtime,event) self:HitBulwark(runtime,event) end,Deadline=function(event) if event.state.stanceUntil~=nil then self:Consider(event,event.state.stanceUntil) end end},
+			flurry={startCue=true,Initialize=function(unit,state) self:InitializeFlurry(unit,state) end,Deadline=function(event) if event.state.combo>0 then self:Consider(event,event.state.comboUntil) end end},
+			ignition={dotKind="BURN",dotElement="FIRE",spreadOnDeath=true,Deadline=function(event) self:DeadlineDot(event) end},
+			venom={dotKind="POISON",dotElement="EARTH",stackWeakens=true,Deadline=function(event) self:DeadlineDot(event) end},
+			frost={slowOwned=true,OwnerEnd=function(event) self:EndFreeze(event) end,Deadline=function(event) self:DeadlineFrost(event) end},
+			lightning={},
+			shadow={selfCast=true,stealth=true,Deadline=function(event) self:DeadlineShadow(event) end},
+			gravity={areaPressure=true},
+			resonance={combinesBoost=true}
+		}
+		return self._T.Handlers
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Hooks(table rule)
+		-- Catalog validation owns unknown-key rejection; optional phases are deliberately absent.
+		return self:GetHandlers()[_UniqueSkillEvolutionRuntimeDomainLogic:BehaviorKey(rule)] or {}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InitializeBulwark(table unit, table state)
+		-- Permanent armor is additive for every independent equipped instance.
+		local p=state.rule.parameters
+		unit.physicalReductionBp=(unit.physicalReductionBp or 0)+p.reductionBp
+		unit.magicReductionBp=(unit.magicReductionBp or 0)+p.reductionBp
+		state.reductionBp=p.reductionBp
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InitializeFlurry(table unit, table state)
+		-- Permanent haste is separate from this instance's temporary combo delta.
+		unit.uniqueHasteBp=(unit.uniqueHasteBp or 0)+state.rule.parameters.hasteBp
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Consider(table event, number tick)
+		-- Deadline discovery never consumes RNG or mutates skill counters.
+		if tick~=nil then event.nextTick=math.min(event.nextTick,math.max(event.currentTick+1,tick)) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void DeadlineDot(table event)
+		-- Only positive stacks can wake the simulation for another periodic pulse.
+		for _,row in pairs(event.state.owned) do
+			if row.stacks>0 then
+				if row.nextTick<=row.expire then self:Consider(event,row.nextTick) end
+				self:Consider(event,row.expire)
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void DeadlineFrost(table event)
+		-- Slow expiration remains observable even if no cold stack triggers another freeze.
+		for _,row in pairs(event.state.owned) do if (row.slowUntil or 0)>event.currentTick then self:Consider(event,row.slowUntil) end end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void DeadlineShadow(table event)
+		-- Mark detonation and the final stealth frame have separate deadlines.
+		for _,row in pairs(event.state.owned) do if row.marked then self:Consider(event,row.expire) end end
+		if (event.state.stealthUntil or 0)>event.currentTick then self:Consider(event,event.state.stealthUntil) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void DeadlineVitality(table event)
+		-- An ended or disabled aura must not keep empty-tick skipping awake.
+		local state,p=event.state,event.state.rule.parameters
+		if state.nextPulse~=nil and ((p.regenHpBp>0 and state.nextPulse<=(state.regenUntil or 0)) or (p.auraBp>0 and state.nextPulse<=(state.auraUntil or 0))) then self:Consider(event,state.nextPulse) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void EndFreeze(table event)
+		-- Owner cleanup can consume only the exact freeze that this skill applied.
+		for _,target in ipairs(event.units) do
+			local row=event.state.owned[target.id]
+			if row~=nil then _CombatStatusLogic:RemoveOwnedInstance(target,"STATUS","STUN",event.unit.id,event.state.rule.stageSkillId,row.freezeInstanceId or "",event.cues,event.tick,"OWNER_ENDED") end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void HitBulwark(table runtime, table event)
+		-- Store real prevention per equipped stage, then retaliate once with derived damage.
+		local unit,state=event.unit,event.state
+		if unit.hp<=0 then return end
+		local p=state.rule.parameters
+		local prevented=0
+		if event.preventedByStage~=nil then prevented=event.preventedByStage[state.rule.stageSkillId] or 0
+		elseif event.legacyBulwarks==1 then prevented=event.prevented or 0 end
+		local cap=(state.stanceUntil or 0)>event.tick and p.stanceCapBp or p.storeCapBp
+		state.stored=math.min(math.floor(state.baseHp*cap/10000),state.stored+math.floor(prevented*p.storeBp/10000))
+		if p.reflectBp>0 and event.actualHp>0 then
+			local ctx=runtime:ForState(runtime:Context(unit,event.units,event.cues,event.tick,event.rng),state,{})
+			ctx.rootActionId=event.root ctx.reflection=true
+			runtime:Damage(ctx,event.attacker,0,"PHYSICAL","",math.floor(event.actualHp*p.reflectBp/10000))
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OverhealVitality(table runtime, table event)
+		-- Each vitality instance caps only its own shields within the aggregate shield budget.
+		local source,target=event.source,event.target
+		if source.id~=target.id then return end
+		local state=event.state local p=state.rule.parameters
+		if p.overhealBp<=0 or event.overheal<=0 then return end
+		local capacity=_CombatDamageCalculationLogic:GetShieldCapacityRemaining(target)
+		local amount=_UniqueSkillEffectPolicyLogic:CalculateVitalityOverhealAmount(source,state,target,event.overheal,event.tick,capacity)
+		if amount<=0 then return end
+		local expiry=event.tick+_UniqueSkillEvolutionRuntimeDomainLogic:Ticks(p.durationSec)
+		table.insert(target.shieldStacks,{amount=amount,expireTick=expiry,sourceId=source.id,evolutionOwner=source.id,evolutionSkillId=state.rule.stageSkillId})
+		_HeadlessCombatResultLogic:PushCue(event.cues,{type="SHIELD_ADD",tick=event.tick,sourceId=source.id,targetId=target.id,amount=amount,expireTick=expiry,sourceKind="UNIQUE_VITALITY"})
+		_CombatManaStateLogic:PushPassiveCue(source,target,state.rule.stageSkillId,"SHIELD",event.cues,event.tick)
+	end
+end

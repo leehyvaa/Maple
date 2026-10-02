@@ -46,6 +46,15 @@ script HeadlessCombatResultLogic extends Logic
 		return resolvingId ~= basicId
 	end
 
+	method boolean IsBossPatternImpactFor(table source, table effect)
+		-- A launched boss action keeps its presentation classification after a later basic begins.
+		local action=(effect or {}).actionSkill
+		if action==nil then return self:IsBossPatternImpact(source) end
+		if source==nil or source.boss~=true then return false end
+		local id=tostring(action.id or "")
+		return id~="" and id~=tostring((source.basicSkill or {}).id or "")
+	end
+
 	@ExecSpace("ServerOnly")
 	method boolean IsEvidenceOnlyCue(string cueType)
 		-- No replay presenter branch consumes these; they exist purely as desync-debug evidence.

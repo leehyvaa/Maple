@@ -17,38 +17,24 @@ script DungeonExplorationRulesLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method integer RateToBasisPoints(number value)
 		-- Performs rate to basis points within the script's declared authority.
-		return math.floor((value or 0) * _DungeonExplorationRulesSupportLogic:BasisPoints())
+		return math.floor((value or 0) * _ExplorationModifierPolicyLogic:BasisPoints())
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer MultiplyBasisPointsHalfUp(number value, integer multiplierBp)
-		-- Performs multiply basis points half up within the script's declared authority.
-		local denominator = _DungeonExplorationRulesSupportLogic:BasisPoints()
-		return math.floor((value * multiplierBp + math.floor(denominator / 2)) / denominator)
+		-- Delegate the shared contract to its independent owner.
+		return _ExplorationMobilityPolicyLogic:MultiplyBasisPointsHalfUp(value, multiplierBp)
 	end
-
 	@ExecSpace("ServerOnly")
 	method string NormalizeTheme(string themeId)
-		-- Builds theme from validated input without changing authority.
-		return _ExplorationRuleCatalogLogic:NormalizeTheme(themeId)
+		-- Delegate the shared contract to its independent owner.
+		return _ExplorationMobilityPolicyLogic:NormalizeTheme(themeId)
 	end
-
 	@ExecSpace("ServerOnly")
 	method integer GetPartyAverageStat(table snapshots, string statId)
-		-- Returns party average stat for the current caller.
-		local total = 0
-		local count = 0
-		for _, snapshot in ipairs(_PersonalityPolicyLogic:BuildPartyAdjustedSnapshots(snapshots or {})) do
-			local stats = snapshot.stats or {}
-			total += math.max(1, stats[statId] or 1)
-			count += 1
-		end
-		if count <= 0 then
-			return 1
-		end
-		return math.floor(total / count)
+		-- Delegate the shared contract to its independent owner.
+		return _ExplorationMobilityPolicyLogic:GetPartyAverageStat(snapshots, statId)
 	end
-
 	@ExecSpace("ServerOnly")
 	method integer GetPartyHighestStat(table snapshots, string statId)
 		-- Returns party highest stat for the current caller.
@@ -89,14 +75,9 @@ script DungeonExplorationRulesLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method number GetPartyExplorationModifier(table snapshots, string operationId, string themeId, string targetId)
-		-- Delegates GetPartyExplorationModifier while this class preserves its public compatibility boundary.
-		return _DungeonExplorationRulesSupportLogic:BuildPartyExplorationModifier(
-			snapshots,
-			operationId,
-			themeId,
-			targetId)
+		-- Delegate the shared contract to its independent owner.
+		return _ExplorationMobilityPolicyLogic:GetPartyExplorationModifier(snapshots, operationId, themeId, targetId)
 	end
-
 	@ExecSpace("ServerOnly")
 	method boolean HasPartyExplorationFlag(table snapshots, string operationId, string themeId, string targetId)
 		-- Returns whether the current state satisfies the party exploration flag condition.
@@ -118,35 +99,14 @@ script DungeonExplorationRulesLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetThemeRules(string themeId)
-		-- Returns theme rules for the current caller.
-		return _ExplorationRuleCatalogLogic:GetThemeRules(themeId)
+		-- Delegate the shared contract to its independent owner.
+		return _ExplorationMobilityPolicyLogic:GetThemeRules(themeId)
 	end
-
 	@ExecSpace("ServerOnly")
 	method integer GetPartyMobility(table snapshots, string themeId)
-		-- Applies fixed mobility before the environmental ratio, using deterministic half-up rounding.
-		local averageAgi = self:GetPartyAverageStat(snapshots, "agi")
-		local baseMobility = _DungeonExplorationRulesSupportLogic:ClampInteger(
-			_ExplorationRuleCatalogLogic:GetInteger("MOBILITY_BASE")
-				+ math.floor((averageAgi - _ExplorationRuleCatalogLogic:GetInteger("MOBILITY_AGI_OFFSET"))
-					/ _ExplorationRuleCatalogLogic:GetInteger("MOBILITY_AGI_STEP"))
-					* _ExplorationRuleCatalogLogic:GetInteger("MOBILITY_STEP_GAIN"),
-			_ExplorationRuleCatalogLogic:GetInteger("MOBILITY_BASE_MIN"),
-			_ExplorationRuleCatalogLogic:GetInteger("MOBILITY_BASE_MAX"))
-		local ratioBp = self:GetThemeRules(themeId).mobilityBp
-		local penaltyDeltaPp = self:GetPartyExplorationModifier(snapshots, "THEME_MOBILITY_PENALTY_PP", themeId, "")
-		ratioBp = _DungeonExplorationRulesSupportLogic:ClampInteger(ratioBp - _DungeonExplorationRulesSupportLogic:PercentagePointsToBasisPoints(penaltyDeltaPp),
-			_ExplorationRuleCatalogLogic:GetInteger("MOBILITY_RATIO_MIN_BP"),
-			_ExplorationRuleCatalogLogic:GetInteger("MOBILITY_RATIO_MAX_BP"))
-		local personalityFlat = _PersonalityPolicyLogic:GetDungeonPartyModifiers(snapshots or {}).mobilityFlat or 0
-		local equipmentFlat = self:GetPartyExplorationModifier(snapshots, "PARTY_MOBILITY_FLAT", themeId, "")
-		-- GDD round rule is half-up. Integer basis points keep reconnect/replay results stable.
-		local fixedMobility = baseMobility + personalityFlat + math.floor(equipmentFlat)
-		return _DungeonExplorationRulesSupportLogic:ClampInteger(self:MultiplyBasisPointsHalfUp(fixedMobility, ratioBp),
-			_ExplorationRuleCatalogLogic:GetInteger("MOBILITY_FINAL_MIN"),
-			_ExplorationRuleCatalogLogic:GetInteger("MOBILITY_FINAL_MAX"))
+		-- Delegate the shared contract to its independent owner.
+		return _ExplorationMobilityPolicyLogic:GetPartyMobility(snapshots, themeId)
 	end
-
 	@ExecSpace("ServerOnly")
 	method integer GetTerrainSupplyBase(string themeId)
 		-- Supports both active dungeon themes and the reserved terrain categories in the formula appendix.
@@ -161,7 +121,7 @@ script DungeonExplorationRulesLogic extends Logic
 	method integer CalculateStartingSupply(table snapshots, string themeId)
 		-- Returns starting max supply for the current caller.
 		local equipmentFlat = self:GetPartyExplorationModifier(snapshots, "START_MAX_SUPPLY_FLAT", themeId, "")
-		return _DungeonExplorationRulesSupportLogic:ClampInteger(_ExplorationRuleCatalogLogic:GetInteger("START_MAX_SUPPLY_BASE")
+		return _ExplorationModifierPolicyLogic:ClampInteger(_ExplorationRuleCatalogLogic:GetInteger("START_MAX_SUPPLY_BASE")
 			+ math.floor(equipmentFlat),
 			_ExplorationRuleCatalogLogic:GetInteger("START_MAX_SUPPLY_MIN"),
 			_ExplorationRuleCatalogLogic:GetInteger("START_MAX_SUPPLY_MAX"))
@@ -171,7 +131,7 @@ script DungeonExplorationRulesLogic extends Logic
 	method integer GetRetreatMobility(table snapshots, string themeId, integer baseMobility)
 		-- Returns retreat mobility for the current caller.
 		local flat = self:GetPartyExplorationModifier(snapshots, "RETREAT_MOBILITY_FLAT", themeId, "RETREAT")
-		return _DungeonExplorationRulesSupportLogic:ClampInteger(baseMobility + math.floor(flat),
+		return _ExplorationModifierPolicyLogic:ClampInteger(baseMobility + math.floor(flat),
 			_ExplorationRuleCatalogLogic:GetInteger("RETREAT_MOBILITY_MIN"),
 			_ExplorationRuleCatalogLogic:GetInteger("RETREAT_MOBILITY_MAX"))
 	end
@@ -203,7 +163,7 @@ script DungeonExplorationRulesLogic extends Logic
 		local flat = self:GetPartyExplorationModifier(snapshots, "MOVE_SUPPLY_FLAT", themeId, "")
 		flat += self:GetPartyExplorationModifier(snapshots, "MODIFY_MOVE_SUPPLY_FLAT", themeId, "")
 		return math.max(_ExplorationRuleCatalogLogic:GetInteger("MOVE_SUPPLY_MIN"),
-			math.ceil(numerator / _DungeonExplorationRulesSupportLogic:BasisPoints()) + math.floor(flat))
+			math.ceil(numerator / _ExplorationModifierPolicyLogic:BasisPoints()) + math.floor(flat))
 	end
 
 
@@ -223,7 +183,7 @@ script DungeonExplorationRulesLogic extends Logic
 			+ math.floor(self:GetPartyExplorationModifier(snapshots, "PORT_DETECTION_SENSE_FLAT", "", "INFORMATION"))
 		local radius = _ExplorationRuleCatalogLogic:ResolveStatBand("PORT_SENSE_RADIUS", highestSense)
 		radius += math.floor(self:GetPartyExplorationModifier(snapshots, "PORT_DETECTION_RANGE_FLAT", "", "INFORMATION"))
-		return _DungeonExplorationRulesSupportLogic:ClampInteger(radius, _ExplorationRuleCatalogLogic:GetInteger("PORT_RADIUS_MIN"),
+		return _ExplorationModifierPolicyLogic:ClampInteger(radius, _ExplorationRuleCatalogLogic:GetInteger("PORT_RADIUS_MIN"),
 			_ExplorationRuleCatalogLogic:GetInteger("PORT_RADIUS_MAX"))
 	end
 
@@ -269,7 +229,7 @@ script DungeonExplorationRulesLogic extends Logic
 				break
 			end
 		end
-		return order[_DungeonExplorationRulesSupportLogic:ClampInteger(index + math.max(0, levels), 1, #order)]
+		return order[_ExplorationModifierPolicyLogic:ClampInteger(index + math.max(0, levels), 1, #order)]
 	end
 
 	@ExecSpace("ServerOnly")
@@ -505,7 +465,7 @@ script DungeonExplorationRulesLogic extends Logic
 		local hiddenBossDodgeMaxBp = _ExplorationRuleCatalogLogic:GetInteger("HIDDEN_BOSS_DODGE_MAX_BP")
 		local hiddenBossDodgeBonusBp = _ExplorationRuleCatalogLogic:GetInteger("HIDDEN_BOSS_DODGE_BONUS_BP")
 		local hiddenBossPatternCooldownBp = _ExplorationRuleCatalogLogic:GetInteger("HIDDEN_BOSS_PATTERN_COOLDOWN_BP")
-		local basisPoints = _DungeonExplorationRulesSupportLogic:BasisPoints()
+		local basisPoints = _ExplorationModifierPolicyLogic:BasisPoints()
 		for _, monster in ipairs(encounter.monsters or {}) do
 			monster.maxHp = math.max(1, math.floor((monster.maxHp or 1)
 				* hiddenBossHpBp / basisPoints))
@@ -552,7 +512,7 @@ script DungeonExplorationRulesLogic extends Logic
 		if stacks < 1 then
 			return encounter
 		end
-		local basisPoints = _DungeonExplorationRulesSupportLogic:BasisPoints()
+		local basisPoints = _ExplorationModifierPolicyLogic:BasisPoints()
 		local hpBp = _ExplorationRuleCatalogLogic:GetInteger("HIDDEN_BOSS_DEBUFF_STACK_1_HP_BP")
 		local attackBp = _ExplorationRuleCatalogLogic:GetInteger("HIDDEN_BOSS_DEBUFF_STACK_2_ATTACK_BP")
 		local guardBp = _ExplorationRuleCatalogLogic:GetInteger("HIDDEN_BOSS_DEBUFF_STACK_3_GUARD_BP")
@@ -593,7 +553,7 @@ script DungeonExplorationRulesLogic extends Logic
 		local empoweredBossDodgeMaxBp = _ExplorationRuleCatalogLogic:GetInteger("EMPOWERED_BOSS_DODGE_MAX_BP")
 		local empoweredBossDodgeBonusBp = _ExplorationRuleCatalogLogic:GetInteger("EMPOWERED_BOSS_DODGE_BONUS_BP")
 		local empoweredBossPatternCooldownBp = _ExplorationRuleCatalogLogic:GetInteger("EMPOWERED_BOSS_PATTERN_COOLDOWN_BP")
-		local basisPoints = _DungeonExplorationRulesSupportLogic:BasisPoints()
+		local basisPoints = _ExplorationModifierPolicyLogic:BasisPoints()
 		for _, monster in ipairs(encounter.monsters or {}) do
 			if monster.boss == true or monster.isBoss == true or monster.monsterKind == "BOSS" then
 				monster.maxHp = math.max(1, math.floor((monster.maxHp or 1)
@@ -655,7 +615,7 @@ script DungeonExplorationRulesLogic extends Logic
 		local dimBossDodgeMaxBp = _ExplorationRuleCatalogLogic:GetInteger("DIMENSIONAL_BOSS_DODGE_MAX_BP")
 		local dimBossDodgeBonusBp = _ExplorationRuleCatalogLogic:GetInteger("DIMENSIONAL_BOSS_DODGE_BONUS_BP")
 		local dimBossPatternCooldownBp = _ExplorationRuleCatalogLogic:GetInteger("DIMENSIONAL_BOSS_PATTERN_COOLDOWN_BP")
-		local basisPoints = _DungeonExplorationRulesSupportLogic:BasisPoints()
+		local basisPoints = _ExplorationModifierPolicyLogic:BasisPoints()
 		for _, monster in ipairs(encounter.monsters or {}) do
 			monster.maxHp = math.max(1, math.floor((monster.maxHp or 1)
 				* dimBossHpBp / basisPoints))
@@ -712,7 +672,7 @@ script DungeonExplorationRulesLogic extends Logic
 		-- Returns exploration required stat for the current caller.
 		local difficultyRule = _ExplorationRuleCatalogLogic:GetDifficulty(difficulty)
 		local base = math.max(1, self:GetGradeRequiredStat(grade) + difficultyRule.statDelta)
-		return math.ceil(base * self:GetThemeRules(themeId).gimmickDifficultyBp / _DungeonExplorationRulesSupportLogic:BasisPoints())
+		return math.ceil(base * self:GetThemeRules(themeId).gimmickDifficultyBp / _ExplorationModifierPolicyLogic:BasisPoints())
 	end
 
 	@ExecSpace("ServerOnly")
@@ -734,7 +694,7 @@ script DungeonExplorationRulesLogic extends Logic
 		if senseIsPrimary then
 			return 0
 		end
-		return _DungeonExplorationRulesSupportLogic:ClampInteger((self:GetMiniGameSenseValue(snapshots) - requiredStat)
+		return _ExplorationModifierPolicyLogic:ClampInteger((self:GetMiniGameSenseValue(snapshots) - requiredStat)
 			* _ExplorationRuleCatalogLogic:GetInteger("MINIGAME_SENSE_PER_STAT_BP"),
 			_ExplorationRuleCatalogLogic:GetInteger("MINIGAME_SENSE_MIN_BP"),
 			_ExplorationRuleCatalogLogic:GetInteger("MINIGAME_SENSE_MAX_BP"))
@@ -771,7 +731,7 @@ script DungeonExplorationRulesLogic extends Logic
 	method table ResolveExplorationCheck(integer seed, integer turn, string checkKey, integer effectiveStat, string grade, string difficulty, string themeId, integer externalModifierBp)
 		-- Performs resolve exploration check within the script's declared authority.
 		local requiredStat = self:GetExplorationRequiredStat(grade, difficulty, themeId)
-		local successChanceBp = _DungeonExplorationRulesSupportLogic:ClampInteger(_ExplorationRuleCatalogLogic:GetInteger("CHECK_SUCCESS_BASE_BP")
+		local successChanceBp = _ExplorationModifierPolicyLogic:ClampInteger(_ExplorationRuleCatalogLogic:GetInteger("CHECK_SUCCESS_BASE_BP")
 			+ (effectiveStat - requiredStat) * _ExplorationRuleCatalogLogic:GetInteger("CHECK_SUCCESS_PER_STAT_BP")
 			+ externalModifierBp, _ExplorationRuleCatalogLogic:GetInteger("CHECK_SUCCESS_MIN_BP"),
 			_ExplorationRuleCatalogLogic:GetInteger("CHECK_SUCCESS_MAX_BP"))
@@ -792,7 +752,7 @@ script DungeonExplorationRulesLogic extends Logic
 		-- Applies authored yield modifiers inside the canonical 70%-150% mining-efficiency cap.
 		local rate = self:GetPartyExplorationModifier(snapshots, "MINING_YIELD_RATE", "", "RESOURCE")
 		rate += self:GetPartyExplorationModifier(snapshots, "MODIFY_MINING_YIELD_RATE", "", "RESOURCE")
-		return _DungeonExplorationRulesSupportLogic:ClampInteger(_ExplorationRuleCatalogLogic:GetInteger("MINING_EFFICIENCY_BASE_BP")
+		return _ExplorationModifierPolicyLogic:ClampInteger(_ExplorationRuleCatalogLogic:GetInteger("MINING_EFFICIENCY_BASE_BP")
 			+ (self:GetPartyHighestStat(snapshots, "str") - requiredStat)
 				* _ExplorationRuleCatalogLogic:GetInteger("MINING_EFFICIENCY_PER_STAT_BP")
 			+ self:RateToBasisPoints(rate), _ExplorationRuleCatalogLogic:GetInteger("MINING_EFFICIENCY_MIN_BP"),
@@ -803,7 +763,7 @@ script DungeonExplorationRulesLogic extends Logic
 	method integer GetLuckBonusBp(table snapshots)
 		-- Returns luck bonus bp for the current caller.
 		local totalLuck = _PersonalityPolicyLogic:GetPartyLuck(snapshots or {})
-		return _DungeonExplorationRulesSupportLogic:ClampInteger(math.max(0, totalLuck - _ExplorationRuleCatalogLogic:GetInteger("LUCK_BASELINE"))
+		return _ExplorationModifierPolicyLogic:ClampInteger(math.max(0, totalLuck - _ExplorationRuleCatalogLogic:GetInteger("LUCK_BASELINE"))
 			* _ExplorationRuleCatalogLogic:GetInteger("LUCK_BONUS_PER_POINT_BP"), 0,
 			_ExplorationRuleCatalogLogic:GetInteger("LUCK_BONUS_MAX_BP"))
 	end
@@ -818,17 +778,17 @@ script DungeonExplorationRulesLogic extends Logic
 	method integer GetRareRewardChanceBpWithLuckPolicy(table snapshots, integer baseChanceBp, boolean includeLuck)
 		-- A reward flow may consume party luck only once. Callers that already used luck for event
 		-- selection pass includeLuck=false while still retaining authored equipment/skill modifiers.
-		local base = _DungeonExplorationRulesSupportLogic:ClampInteger(baseChanceBp, 0, _DungeonExplorationRulesSupportLogic:BasisPoints())
+		local base = _ExplorationModifierPolicyLogic:ClampInteger(baseChanceBp, 0, _ExplorationModifierPolicyLogic:BasisPoints())
 		local extra = 0
 		if includeLuck then
 			extra = math.min(_ExplorationRuleCatalogLogic:GetInteger("RARE_LUCK_EXTRA_MAX_BP"),
-				math.floor(base * self:GetLuckBonusBp(snapshots) / _DungeonExplorationRulesSupportLogic:BasisPoints()))
+				math.floor(base * self:GetLuckBonusBp(snapshots) / _ExplorationModifierPolicyLogic:BasisPoints()))
 		end
 		local weightRate = self:GetPartyExplorationModifier(snapshots, "RARE_REWARD_WEIGHT_RATE", "", "RESOURCE")
 		weightRate += self:GetPartyExplorationModifier(snapshots, "MODIFY_RARE_REWARD_WEIGHT_RATE", "", "RESOURCE")
 		local farmPp = self:GetPartyExplorationModifier(snapshots, "MODIFY_RARE_FARM_RATE_PP", "", "RESOURCE")
-		return _DungeonExplorationRulesSupportLogic:ClampInteger(base + extra + math.floor(base * weightRate)
-			+ _DungeonExplorationRulesSupportLogic:PercentagePointsToBasisPoints(farmPp), 0, _DungeonExplorationRulesSupportLogic:BasisPoints())
+		return _ExplorationModifierPolicyLogic:ClampInteger(base + extra + math.floor(base * weightRate)
+			+ _ExplorationModifierPolicyLogic:PercentagePointsToBasisPoints(farmPp), 0, _ExplorationModifierPolicyLogic:BasisPoints())
 	end
 
 	@ExecSpace("ServerOnly")
@@ -837,10 +797,10 @@ script DungeonExplorationRulesLogic extends Logic
 		local totalLuck = _PersonalityPolicyLogic:GetPartyLuck(snapshots or {})
 		local extraPp = self:GetPartyExplorationModifier(snapshots, "EXTRA_RESOURCE_RATE_PP", "", "RESOURCE")
 		extraPp += self:GetPartyExplorationModifier(snapshots, "MODIFY_EXTRA_RESOURCE_RATE_PP", "", "RESOURCE")
-		return _DungeonExplorationRulesSupportLogic:ClampInteger(math.max(0,
+		return _ExplorationModifierPolicyLogic:ClampInteger(math.max(0,
 			totalLuck - _ExplorationRuleCatalogLogic:GetInteger("LUCK_BASELINE"))
 			* _ExplorationRuleCatalogLogic:GetInteger("EXTRA_BUNDLE_PER_LUCK_BP")
-			+ _DungeonExplorationRulesSupportLogic:PercentagePointsToBasisPoints(extraPp), 0,
+			+ _ExplorationModifierPolicyLogic:PercentagePointsToBasisPoints(extraPp), 0,
 			_ExplorationRuleCatalogLogic:GetInteger("EXTRA_BUNDLE_MAX_BP"))
 	end
 
@@ -848,7 +808,7 @@ script DungeonExplorationRulesLogic extends Logic
 	method integer GetFarmingRareBaseChanceBp(string grade, integer stage)
 		-- Returns farming rare base chance bp for the current caller.
 		local base = _ExplorationRuleCatalogLogic:GetGrade(grade).rareBaseChanceBp
-		return math.floor(base * self:GetResourceStageRewardBp(grade, stage) / _DungeonExplorationRulesSupportLogic:BasisPoints())
+		return math.floor(base * self:GetResourceStageRewardBp(grade, stage) / _ExplorationModifierPolicyLogic:BasisPoints())
 	end
 
 	@ExecSpace("ServerOnly")
@@ -864,10 +824,10 @@ script DungeonExplorationRulesLogic extends Logic
 			return false
 		end
 		-- Roll eligibility once per run, then reveal it at a deterministic turn. Calling this every turn
-		-- therefore keeps the total expedition probability at <= 1%, instead of compounding 1% per turn.
-		local chance = _DungeonExplorationRulesSupportLogic:ClampInteger(chanceBp, 0,
+		-- therefore keeps the total expedition probability at the authored run chance, without compounding it per turn.
+		local chance = _ExplorationModifierPolicyLogic:ClampInteger(chanceBp, 0,
 			_ExplorationRuleCatalogLogic:GetInteger("INVASION_CHANCE_BP"))
-		local runRoll = self:HashDeterministic(seed, "INVASION_RUN") % _DungeonExplorationRulesSupportLogic:BasisPoints()
+		local runRoll = self:HashDeterministic(seed, "INVASION_RUN") % _ExplorationModifierPolicyLogic:BasisPoints()
 		local triggerTurn = 1 + (self:HashDeterministic(seed, "INVASION_TICK")
 			% _ExplorationRuleCatalogLogic:GetInteger("INVASION_TRIGGER_TICK_RANGE"))
 		return runRoll < chance and turn >= triggerTurn

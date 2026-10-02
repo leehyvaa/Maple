@@ -1,0 +1,52 @@
+@Logic
+script CombatExecutionCompositionLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- One server root installs combat extension points before any battle can execute.
+		self:InstallCombatSkillPrimitiveLogicPorts()
+		self:InstallHeadlessCombatDamageResolutionLogicPorts()
+		self:InstallPlacementCombatGridLogicPorts()
+		log("DE-COMBAT EXECUTION_PORTS_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InstallCombatSkillPrimitiveLogicPorts()
+		-- Concrete hit/operation execution is owned here; lower primitives never resolve those classes.
+		_CombatSkillPrimitiveLogic:RegisterDamageDispatchPort(function(source,target,effect,units,projectiles,cues,tick,rng,basisPoints)
+			if effect.evolutionDerived == true then
+				_HeadlessCombatHitPipelineLogic:ApplyDerivedDamage(source,target,effect,units,projectiles,cues,tick,rng,basisPoints)
+			else
+				_HeadlessCombatHitPipelineLogic:ApplyDirectHit(source,target,effect,units,projectiles,cues,tick,rng,basisPoints)
+			end
+		end)
+		_CombatSkillPrimitiveLogic:RegisterOperationDispatchPort(function(ctx,target,operation)
+			_MonsterSkillV2EffectLogic:Apply(ctx,target,operation)
+		end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InstallHeadlessCombatDamageResolutionLogicPorts()
+		-- Defensive proc hooks remain ordered exactly as in the hit pipeline.
+		_HeadlessCombatDamageResolutionLogic:RegisterDamageHooksPort({
+			BeforeHit = function(source,target,effect,result,units,cues,tick)
+				_MonsterSkillV2PassiveLogic:BeforeHit(source,target,effect,result,units,cues,tick)
+			end,
+			AfterHit = function(source,target,effect,units,cues,tick,rng,lostHp)
+				_MonsterSkillV2PassiveLogic:AfterHit(source,target,effect,units,cues,tick,rng,lostHp)
+			end,
+			PreventDeath = function(target,remaining,tick,units,cues)
+				return _MonsterSkillV2PassiveLogic:PreventDeath(target,remaining,tick,units,cues)
+			end
+		})
+	end
+
+	@ExecSpace("ServerOnly")
+	method void InstallPlacementCombatGridLogicPorts()
+		-- Movement's status response is an explicit extension of committed grid movement.
+		_PlacementCombatGridLogic:RegisterMoveEffectPort(function(unit,units,cues,tick,rng)
+			_MonsterSkillV2EffectLogic:VoluntaryMove(unit,units,cues,tick,rng)
+		end)
+	end
+
+end

@@ -23,6 +23,7 @@ def build_harness():
             'FindNearestEscapeRoute', 'GetKnownEscapeNodes', 'DijkstraFirstStepForRun'},
         'AutoExplorationDecisionLogic': {
             'GetForcedSurvivalTarget', 'BtForcedSurvival', 'BtMoveToward',
+            'FindShelterRoute', 'GetCampRecoveryDecision', 'BtDefeatRecovery', 'ChooseAltarGoal',
             'ChooseNextNode', 'BtPartyListOverlays', 'BtHideAndReapproach'},
         'ExplorationRunQueryLogic': {
             'AreAdjacentForRun', 'IsAvailableMove', 'BuildAvailableMoves',
@@ -85,6 +86,7 @@ def build_harness():
     _ManualExplorationEncounterDomainLogic.UpdateAlliances=function() end
     _DungeonExplorationRulesLogic.ApplyThemeAction=function() return {ok=true} end
     _DimensionalInvasionDomainLogic.HasPendingPlayerBattle=function() return false end
+    _HiddenBossAltarDomainLogic={ChooseAltarGoal=function() return nil end}
     _DimensionalInvasionDomainLogic.ApplyFailureLoss=function() end
     _ManualExplorationRunDomainLogic.PrepareActionGauge=function(_,r,p)
         p.actionGauge=100;return {ok=true} end

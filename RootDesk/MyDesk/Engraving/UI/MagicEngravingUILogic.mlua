@@ -198,6 +198,7 @@ script MagicEngravingUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnEngravingRequestResult(UIPresentationEvent event)
+		-- Applies correlated snapshots and rereads conflicts without replaying paid actions.
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
 			event.Action, event.PayloadJson, "REQUEST_RESULT")
 		if envelope == nil then return end
@@ -226,6 +227,11 @@ script MagicEngravingUILogic extends Logic
 			if isvalid(self.StatusText) then
 				local code = envelope.code or "ERROR"
 				self.StatusText.Text = self:ErrorMessage(code)
+			end
+			if envelope.code == "VERSION_CONFLICT" then
+				self.RequestSession.recovering = true
+				self.RequestSession.retryDelay = 0
+				self:FetchSnapshotAndRefresh()
 			end
 			return
 		end
@@ -293,6 +299,8 @@ script MagicEngravingUILogic extends Logic
 		self:ResetSession()
 		self.RequestSession = _UIScreenRequestSessionLogic:Begin()
 		self.ParentScreen = payload ~= nil and payload.parentScreen or "MANAGEMENT"
+		self._T.parentReturnContext = { characterId = payload ~= nil and payload.selectedCharacterId or "",
+			tab = payload ~= nil and payload.parentDetailTab or "OVERVIEW" }
 		self.SelectedCharacterId = payload ~= nil and payload.selectedCharacterId or ""
 		self.ActionViewMode = ""
 		self.SelectedScrollItemId = ""
@@ -330,12 +338,16 @@ script MagicEngravingUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Close()
 		-- Invalidates the visit before navigating back to its recorded parent.
+		if _UIScreenStateLogic.CurrentScreen ~= "MAGIC_ENGRAVING" or self.RequestSession == nil then return end
+		local parent = self._T.parentReturnContext or {}
 		self:ResetSession()
 		if isvalid(self.ScreenRoot) then
 			self.ScreenRoot.Enable = false
 		end
 		local payload = {
-			parentScreen = self.ParentScreen or "MANAGEMENT"
+			parentScreen = self.ParentScreen or "MANAGEMENT",
+			characterId = parent.characterId or "",
+			tab = parent.tab or "OVERVIEW"
 		}
 		local payloadJson = _HttpService:JSONEncode(payload)
 		_UIScreenStateLogic:Navigate("RETURN_MAGIC_ENGRAVING_PARENT", payloadJson)
@@ -541,7 +553,9 @@ script MagicEngravingUILogic extends Logic
 			end
 			if isvalid(self.EquipmentSlot) then
 				local boundText = (selectedItem.boundCharacterId or "") ~= "" and _PresentationCopyCatalogLogic:Text("ui.engraving.msg_equipped_suffix") or ""
-				self.EquipmentSlot.Text = _PresentationCopyCatalogLogic:Text("ui.engraving.msg_stat_slot_prefix") .. _MagicEngravingPresenterLogic:FormatItemSlotName(selectedItem.slot) .. boundText
+				local optimization = _EquipmentOptimizationPresenterLogic:Describe(self.Snapshot, selectedItem)
+				self.EquipmentSlot.Text = optimization ~= "" and (string.match(optimization, "^[^\n]+") or optimization)
+					or (_PresentationCopyCatalogLogic:Text("ui.engraving.msg_stat_slot_prefix") .. _MagicEngravingPresenterLogic:FormatItemSlotName(selectedItem.slot) .. boundText)
 			end
 			if isvalid(self.EquipmentStats) then
 				self.EquipmentStats.Text = _MagicEngravingPresenterLogic:FormatBaseStats(selectedItem)
@@ -590,14 +604,15 @@ script MagicEngravingUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SyncPendingChaosChoice()
-		if self.Snapshot ~= nil and self.Snapshot.inventory ~= nil and self.Snapshot.inventory.pendingEngravingChoice ~= nil then
-			local pending = self.Snapshot.inventory.pendingEngravingChoice
-			if pending.token ~= nil and pending.token ~= "" then
-				self:OpenChaosChoicePopup(pending.token, pending.previousSocket, pending.candidateSocket)
-			end
+		-- Reconciles the popup and token only when inventory is authoritative.
+		if self.Snapshot == nil or self.Snapshot.inventory == nil then return end
+		local pending = self.Snapshot.inventory.pendingEngravingChoice
+		if pending ~= nil and (pending.token or "") ~= "" then
+			self:OpenChaosChoicePopup(pending.token, pending.previousSocket, pending.candidateSocket)
+		else
+			self:CloseChaosChoicePopup()
 		end
 	end
-
 	@ExecSpace("ClientOnly")
 	method void RefreshActionPanel(table selectedItem)
 		if not isvalid(self.ActionPanel) then return end
@@ -627,7 +642,7 @@ script MagicEngravingUILogic extends Logic
 		end
 
 		if self.ActionViewMode == "CHANGE" then
-			if isvalid(self.ActionHeaderTitle) then self.ActionHeaderTitle.Text = _PresentationCopyCatalogLogic:Text("ui.engraving.action_change_title") end
+			if isvalid(self.ActionHeaderTitle) then self.ActionHeaderTitle.Text = "ui.engraving.action_change_title" end
 			if isvalid(self.OptionChangeGroup) then self.OptionChangeGroup.Enable = true end
 			if isvalid(self.RefineGroup) then self.RefineGroup.Enable = false end
 
@@ -646,7 +661,7 @@ script MagicEngravingUILogic extends Logic
 				if isvalid(self.SelectedScrollIcon) then self.SelectedScrollIcon.Entity.Enable = false end
 			end
 		elseif self.ActionViewMode == "REFINE" then
-			if isvalid(self.ActionHeaderTitle) then self.ActionHeaderTitle.Text = _PresentationCopyCatalogLogic:Text("ui.engraving.action_refine_title") end
+			if isvalid(self.ActionHeaderTitle) then self.ActionHeaderTitle.Text = "ui.engraving.action_refine_title" end
 			if isvalid(self.OptionChangeGroup) then self.OptionChangeGroup.Enable = false end
 			if isvalid(self.RefineGroup) then self.RefineGroup.Enable = true end
 
@@ -756,6 +771,7 @@ script MagicEngravingUILogic extends Logic
 				if isvalid(icon) and entry.info ~= nil then
 						icon.ImageRUID = entry.info.icon or ""
 					icon.Color = Color(1, 1, 1, 1)
+					_ItemGradePresentationLogic:ApplyItemStripe(icon.Entity, entry.itemId or "", "", 0)
 				end
 				if isvalid(name) and entry.info ~= nil then name.Text = entry.info.name end
 				if isvalid(count) then count.Text = "x" .. tostring(entry.count) end

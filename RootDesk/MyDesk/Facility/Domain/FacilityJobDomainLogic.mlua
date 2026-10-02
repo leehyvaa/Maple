@@ -101,8 +101,12 @@ script FacilityJobDomainLogic extends Logic
 			end
 		end
 		local scoutSlotIndex = 0
-		local requestedSlot = math.floor(tonumber(characterId) or 0)
-		if requestedSlot >= 1 and requestedSlot <= config.slots and usedSlots[requestedSlot] ~= true then
+		local requestedSlot = tonumber(characterId)
+		if characterId ~= nil and characterId ~= "" then
+			if not _CoreSchemaLogic:IsRequestInteger(requestedSlot) or requestedSlot < 1 or requestedSlot > config.slots then
+				return {ok=false,code="SCOUT_SLOT_INVALID"}
+			end
+			if usedSlots[requestedSlot] == true then return {ok=false,code="SCOUT_SLOT_OCCUPIED"} end
 			scoutSlotIndex = requestedSlot
 		end
 		if scoutSlotIndex == 0 then
@@ -121,6 +125,7 @@ script FacilityJobDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table StartJob_ValidateKindRequirements(string kind, table character, table state)
+		-- Reject unavailable promotion content before creating a job or spending its cost.
 		if kind == "HEAL_LIGHT" and character.injury.severity ~= "LIGHT" then
 			return { ok = false, code = "INJURY_MISMATCH" }
 		end
@@ -133,6 +138,12 @@ script FacilityJobDomainLogic extends Logic
 			end
 			if character.promotion >= _CharacterLifecycleCatalogLogic:GetMaxPromotion() then
 				return { ok = false, code = "PROMOTION_MAX" }
+			end
+			local maximumUniqueSkillLevel = _SkillGrowthRuleCatalogLogic:GetMaximumPowerScoreLevel("UNIQUE_LEVEL")
+			if maximumUniqueSkillLevel < 1 then return { ok = false, code = "LIFECYCLE_RULE_INVALID" } end
+			local nextStage = math.min(maximumUniqueSkillLevel, character.promotion + 2)
+			if #_UniqueSkillEvolutionCatalogLogic:GetGenerationIdsForStage(nextStage) == 0 then
+				return { ok = false, code = "GENERAL_UNIQUE_POOL_EMPTY" }
 			end
 		end
 		if kind == "RETIRE" and character.level < _CharacterProgressionRepositoryLogic:GetMaxLevel() then
@@ -286,11 +297,17 @@ script FacilityJobDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table CancelJob(table state, string jobId, string operationId)
-		-- Executes the preserved CancelJob contract inside this bounded service.
+		-- Cancels eligible facility jobs; started promotions can only complete or be claimed.
 		state = _FacilityStatePolicyLogic:NormalizeState(state)
 		local job = state.jobs[jobId]
 		if job == nil then
 			return { ok = false, code = "JOB_NOT_FOUND", state = state }
+		end
+		-- Reject legacy promotion snapshots too, regardless of their saved refund rate or request id.
+		-- Historical CANCELLED records remain idempotent acknowledgements and never grant again.
+		if job.kind == "PROMOTE" and job.state ~= "CANCELLED" then
+			log("DE-PROMOTION CANCEL_REJECTED job=" .. tostring(jobId) .. " state=" .. tostring(job.state))
+			return { ok = false, code = "JOB_NOT_CANCELLABLE", state = state, job = job }
 		end
 		if job.cancelOperationId == operationId or job.state == "CANCELLED" then
 			return { ok = true,
@@ -339,14 +356,18 @@ script FacilityJobDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ClaimJob_HandlePromote(table state, table character, table job)
+		-- Grant the next general unique skill within the same idempotent promotion transaction.
 		local lifecycleRule = _CharacterLifecycleCatalogLogic:GetLifecycleRule()
 		local maximumUniqueSkillLevel = _SkillGrowthRuleCatalogLogic:GetMaximumPowerScoreLevel("UNIQUE_LEVEL")
 		if lifecycleRule == nil or maximumUniqueSkillLevel < 1 then
 			return { ok = false, code = "LIFECYCLE_RULE_INVALID" }
 		end
-		_UniqueSkillEvolutionCatalogLogic:NormalizeSelection(character)
-		local unlockedAfterPromotion = math.min(maximumUniqueSkillLevel,
-			math.max(character.uniqueSkillLevel, character.promotion + 2))
+		local acquired = _UniqueSkillEvolutionCatalogLogic:GrantPromotionSkill(character,
+			math.min(maximumUniqueSkillLevel, character.promotion + 2),
+			_CharacterGenerationCatalogLogic:StableHash("general-unique-promotion:"
+				.. tostring(job.jobId or "") .. ":" .. tostring(job.seed or 0) .. ":" .. character.characterId))
+		if not acquired.ok then return { ok = false, code = acquired.code } end
+		local unlockedAfterPromotion = character.uniqueSkillLevel
 		character.promotion += 1
 		character.potential = math.min(lifecycleRule.promotionPotentialCap,
 			character.potential + _FacilityTrainingPolicyLogic:GetPotentialGain(character.potential))
@@ -367,7 +388,8 @@ script FacilityJobDomainLogic extends Logic
 		end
 		character.pendingPersonalityChoice = { schemaVersion = 1, state = "PENDING", promotion = character.promotion,
 			currentTag = character.personalityTag or "", candidateTag = candidateTag, operationId = "" }
-		job.result = { promotion = character.promotion, personalityCandidate = candidateTag }
+		job.result = { promotion = character.promotion, personalityCandidate = candidateTag,
+			generalUniqueSkillId = acquired.skillId, generalUniqueSkillStage = math.min(maximumUniqueSkillLevel, character.promotion + 1) }
 		return { ok = true }
 	end
 

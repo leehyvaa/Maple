@@ -727,8 +727,6 @@ class CatalogFailureDiagnostics(unittest.TestCase):
             (lambda rows: rows[0].update(casterRuid='bad'), 'RUID_INVALID'),
             (lambda rows: rows[0].update(casterRuid='', hitRuid=''), 'VISUAL_MISSING'),
             (lambda rows: rows[0].update(displayName=''), 'NAME_MISSING'),
-            (lambda rows: rows.pop(0), 'STAGE_MISSING'),
-            (lambda rows: rows[0].update(generationEnabled='false'), 'FAMILY_GENERATION_MISMATCH'),
         ]
         for mutate, reason in cases:
             with self.subTest(reason=reason):

@@ -10,13 +10,9 @@ script ExpeditionMaintenanceGridPresenterLogic extends Logic
 	property table EquipmentIndexByItemId = nil
 	property table GrowthVisibleByIndex = nil
 	property boolean EquipmentRevealPending = false
-	property integer EquipmentRevealTimer = 0
-	property integer EquipmentRevealGeneration = 0
-	property integer EquipmentRefreshInFlight = 0
 	property boolean StorageRevealPending = false
-	property integer StorageRevealTimer = 0
-	property integer StorageRevealGeneration = 0
-	property integer StorageRefreshInFlight = 0
+	property boolean EquipmentRootHidden = false
+	property boolean StorageRootHidden = false
 	property table GrowthVisibleIndexByEntityId = nil
 	property integer EquipmentFullRefreshCount = 0
 	property integer GrowthFullRefreshCount = 0
@@ -31,16 +27,17 @@ script ExpeditionMaintenanceGridPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportResetStorageMotion()
-		-- Invalidate delayed callbacks while retaining the original storage presentation.
-		self.StorageRevealGeneration += 1
-		self.StorageRefreshInFlight = 0
-		if self.StorageRevealTimer > 0 then _TimerService:ClearTimer(self.StorageRevealTimer) end
-		self.StorageRevealTimer = 0
+		-- Drops waiting storage fills and returns every visible tile to its authored pose.
 		self.StorageRevealPending = false
+		_UIProgressiveFillLogic:Cancel("WAREHOUSE_STORAGE")
 		if isvalid(self.GrowthItemGridView) then
+			-- The grid hands its cells over on a later frame, so the list stays hidden until the first
+			-- one is staged; until then the last visit's tiles would show at full content.
 			local root = self.GrowthItemGridView.Entity
 			_UIMotionLogic:Cancel(root)
-			if root.CanvasGroupComponent ~= nil then root.CanvasGroupComponent.GroupAlpha = 1 end
+			if root.CanvasGroupComponent == nil then root:AddComponent(CanvasGroupComponent) end
+			root.CanvasGroupComponent.GroupAlpha = 0
+			self.StorageRootHidden = true
 		end
 		for _, entity in pairs(self.GrowthVisibleByIndex or {}) do
 			if isvalid(entity) then _UIMotionLogic:Cancel(entity:GetChildByName("MotionContent", false)) end
@@ -48,62 +45,74 @@ script ExpeditionMaintenanceGridPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportScheduleStorageReveal()
-		if not self.StorageRevealPending or self.StorageRevealTimer > 0 or self.IsStorageActive == nil or not self.IsStorageActive() then return end
-		local root = self.GrowthItemGridView.Entity
-		if root.CanvasGroupComponent == nil then root:AddComponent(CanvasGroupComponent) end
-		root.CanvasGroupComponent.GroupAlpha = 0
-		local generation = self.StorageRevealGeneration
-		self.StorageRevealTimer = _TimerService:SetTimerOnce(function()
-			if generation ~= self.StorageRevealGeneration or not isvalid(root) then return end
-			self.StorageRevealTimer = 0
-			if self.IsStorageActive == nil or not self.IsStorageActive() then return end
-			if self.StorageRefreshInFlight > 0 or not self:SupportRevealCellsReady(self.GrowthItemGridView, self.GrowthVisibleByIndex) then
-				self:SupportScheduleStorageReveal()
-				return
-			end
-			local targets = {}
-			local visibleIndices = {}
-			for index, _ in pairs(self.GrowthVisibleByIndex or {}) do table.insert(visibleIndices, index) end
-			table.sort(visibleIndices)
-			for _, index in ipairs(visibleIndices) do
-				local entity = self.GrowthVisibleByIndex[index]
-				if isvalid(entity) and entity.Enable then
-					local content = entity:GetChildByName("MotionContent", false)
-					if isvalid(content) then table.insert(targets, content) end
-				end
-			end
-			if #targets == 0 then
-				if self.GrowthDto ~= nil and #(self.GrowthDto.slots or {}) == 0 then
-					self.StorageRevealPending = false
-					root.CanvasGroupComponent.GroupAlpha = 1
-				end
-				return
-			end
-			self.StorageRevealPending = false
-			local count = _UIMotionLogic:Cascade(self.GrowthItemGridView.Entity, {
-				targets = targets, columns = self.GrowthItemGridView.FixedCount, rowStaggerSeconds = 0.035,
-				durationSeconds = 0.32, staggerSeconds = 0.035, alphaDurationSeconds = 0.2,
-				easeKind = "OUT_QUAD", fromScale = 1, toScale = 1, riseHeightRatio = 1 / 4 })
-			if generation ~= self.StorageRevealGeneration then return end
-			root.CanvasGroupComponent.GroupAlpha = 1
-			log("DE-MAINT STORAGE_CASCADE slots=" .. tostring(count) .. " category=" .. self.StorageCategory)
-		end, 0.05)
+	method boolean SupportBeginStorageReveal()
+		-- An armed storage list opens its progressive fill right before its tiles are staged, so the
+		-- tiles pop in one small batch at a time once the menu swap has finished.
+		if not self.StorageRevealPending or self.IsStorageActive == nil or not self.IsStorageActive() then return false end
+		self.StorageRevealPending = false
+		_UIProgressiveFillLogic:Open("WAREHOUSE_STORAGE", nil)
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportHideTemplateContent(Entity template)
+		-- GridView clones new cells from its template in the template's current state and may draw a
+		-- clone before handing it over, so the template's content is kept transparent: every cell is born
+		-- hidden, and a cell becomes visible only through staging.
+		if not isvalid(template) then return end
+		local content = template:GetChildByName("MotionContent", false)
+		if not isvalid(content) then return end
+		if content.CanvasGroupComponent == nil then content:AddComponent(CanvasGroupComponent) end
+		content.CanvasGroupComponent.GroupAlpha = 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportRestoreBornHidden(string owner, Entity target)
+		-- Gives a cell born hidden from the template its visible rest pose right before it is staged; a
+		-- cell hidden by its own entrance or waiting in the reveal keeps its pose.
+		if not isvalid(target) then return end
+		local canvas = target.CanvasGroupComponent
+		if canvas == nil or canvas.GroupAlpha > 0 then return end
+		if _UIMotionLogic:IsPlaying(target) or _UIProgressiveFillLogic:IsStaged(owner, target) then return end
+		canvas.GroupAlpha = 1
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportStageGrowthCell(integer slotIndex, Entity entity)
+		-- Fills one storage tile now, or hands it to the open reveal; the fill reads the latest DTO.
+		local content = entity:GetChildByName("MotionContent", false)
+		self:SupportRestoreBornHidden("WAREHOUSE_STORAGE", isvalid(content) and content or entity)
+		_UIProgressiveFillLogic:Stage("WAREHOUSE_STORAGE", isvalid(content) and content or entity, function()
+			if (self.GrowthVisibleIndexByEntityId or {})[tostring(entity.Id)] ~= slotIndex then return end
+			local slots = self.GrowthDto ~= nil and self.GrowthDto.slots or {}
+			_ExpeditionMaintenancePresenterLogic:ApplyGrowthGridEntity(
+				entity, slots[slotIndex], slotIndex == self.GrowthSelectedIndex)
+		end)
+		_UIProgressiveFillLogic:Order("WAREHOUSE_STORAGE", isvalid(content) and content or entity, slotIndex)
+		if self.StorageRootHidden then self:SupportShowStorageRoot() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportShowStorageRoot()
+		-- The grid hands every visible cell over in one pass, so once one is staged (hidden on its own)
+		-- the list frame can show without exposing the others.
+		self.StorageRootHidden = false
+		if not isvalid(self.GrowthItemGridView) then return end
+		local canvas = self.GrowthItemGridView.Entity.CanvasGroupComponent
+		if canvas ~= nil then canvas.GroupAlpha = 1 end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SupportResetEquipmentMotion()
-		-- Hide the old list before restoring any card pose, and invalidate delayed reveals.
-		self.EquipmentRevealGeneration += 1
-		self.EquipmentRefreshInFlight = 0
-		if self.EquipmentRevealTimer > 0 then _TimerService:ClearTimer(self.EquipmentRevealTimer) end
-		self.EquipmentRevealTimer = 0
+		-- Hide the old list before restoring any card pose, and drop fills still waiting for it.
 		self.EquipmentRevealPending = false
+		_UIProgressiveFillLogic:Cancel("WAREHOUSE_EQUIPMENT")
 		if isvalid(self.EquipmentGridView) then
 			local root = self.EquipmentGridView.Entity
 			_UIMotionLogic:Cancel(root)
 			if root.CanvasGroupComponent == nil then root:AddComponent(CanvasGroupComponent) end
 			root.CanvasGroupComponent.GroupAlpha = 0
+			self.EquipmentRootHidden = true
 		end
 		for _, entity in pairs(self.EquipmentVisibleByIndex or {}) do
 			if isvalid(entity) then _UIMotionLogic:Cancel(entity:GetChildByName("MotionContent", false)) end
@@ -111,70 +120,34 @@ script ExpeditionMaintenanceGridPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportScheduleEquipmentReveal()
-		if not self.EquipmentRevealPending or self.EquipmentRevealTimer > 0 or not self:IsEquipmentActive() then return end
-		local root = self.EquipmentGridView.Entity
-		if root.CanvasGroupComponent == nil then root:AddComponent(CanvasGroupComponent) end
-		root.CanvasGroupComponent.GroupAlpha = 0
-		local generation = self.EquipmentRevealGeneration
-		self.EquipmentRevealTimer = _TimerService:SetTimerOnce(function()
-			if generation ~= self.EquipmentRevealGeneration or not isvalid(root) then return end
-			self.EquipmentRevealTimer = 0
-			if not self:IsEquipmentActive() then return end
-			if self.EquipmentRefreshInFlight > 0 or not self:SupportRevealCellsReady(self.EquipmentGridView, self.EquipmentVisibleByIndex) then
-				self:SupportScheduleEquipmentReveal()
-				return
-			end
-			local targets = {}
-			local visibleIndices = {}
-			for index, _ in pairs(self.EquipmentVisibleByIndex or {}) do table.insert(visibleIndices, index) end
-			table.sort(visibleIndices)
-			for _, index in ipairs(visibleIndices) do
-				local entity = self.EquipmentVisibleByIndex[index]
-				if isvalid(entity) and entity.Enable then
-					local content = entity:GetChildByName("MotionContent", false)
-					if isvalid(content) then table.insert(targets, content) end
-				end
-			end
-			if #targets == 0 then
-				if #(self.EquipmentGridSlots or {}) == 0 then
-					self.EquipmentRevealPending = false
-					root.CanvasGroupComponent.GroupAlpha = 1
-				end
-				return
-			end
-			self.EquipmentRevealPending = false
-			local count = _UIMotionLogic:Cascade(self.EquipmentGridView.Entity, {
-				targets = targets, columns = self.EquipmentGridView.FixedCount, rowStaggerSeconds = 0.035,
-				durationSeconds = 0.32, staggerSeconds = 0.035, alphaDurationSeconds = 0.2,
-				easeKind = "OUT_QUAD", fromScale = 1, toScale = 1, riseHeightRatio = 1 / 4 })
-			-- Cascade initializes every card at its hidden starting pose before the grid is revealed.
-			if generation ~= self.EquipmentRevealGeneration then return end
-			root.CanvasGroupComponent.GroupAlpha = 1
-			log("DE-MAINT EQUIPMENT_CASCADE slots=" .. tostring(count) .. " category=" .. self.EquipmentGridCategory)
-		end, 0.05)
+	method boolean SupportBeginEquipmentReveal()
+		-- Opens the progressive fill for an armed equipment list before its cells are staged.
+		if not self.EquipmentRevealPending or not self:IsEquipmentActive() then return false end
+		self.EquipmentRevealPending = false
+		_UIProgressiveFillLogic:Open("WAREHOUSE_EQUIPMENT", nil)
+		return true
 	end
 
 	@ExecSpace("ClientOnly")
-	method boolean SupportRevealCellsReady(GridViewComponent grid, table visible)
-		-- First mount creates cells over several frames. Wait for the viewport, not a timer gap.
-		local total = grid.TotalCount
-		if total == 0 then return true end
-		local columns = math.max(1,grid.FixedCount)
-		local height = grid.Entity.UITransformComponent.RectSize.y - grid.Padding.top - grid.Padding.bottom
-		local rows = math.max(1,math.ceil((height + grid.Spacing.y) / math.max(1,grid.CellSize.y + grid.Spacing.y)))
-		local first = total + 1
-		for index,entity in pairs(visible or {}) do
-			if isvalid(entity) and entity.Enable and index < first then first = index end
-		end
-		if first > total then return false end
-		local last = math.min(total,first + rows * columns - 1)
-		for index=first,last do
-			local entity = visible[index]
-			if not isvalid(entity) or not entity.Enable or not isvalid(entity:GetChildByName("MotionContent",false)) then return false end
-		end
-		log("DE-MAINT REVEAL_CELLS_READY first="..tostring(first).." last="..tostring(last).." total="..tostring(total))
-		return true
+	method void SupportShowEquipmentRoot()
+		-- Every visible cell is hidden on its own once staged, so the list frame itself can show.
+		self.EquipmentRootHidden = false
+		if not isvalid(self.EquipmentGridView) then return end
+		local canvas = self.EquipmentGridView.Entity.CanvasGroupComponent
+		if canvas ~= nil then canvas.GroupAlpha = 1 end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportStageEquipmentCell(integer slotIndex, Entity entity)
+		-- Fills one equipment cell now, or hands it to the open reveal; the fill reads the latest slot.
+		local content = entity:GetChildByName("MotionContent", false)
+		self:SupportRestoreBornHidden("WAREHOUSE_EQUIPMENT", isvalid(content) and content or entity)
+		_UIProgressiveFillLogic:Stage("WAREHOUSE_EQUIPMENT", isvalid(content) and content or entity, function()
+			if (self.EquipmentVisibleIndexByEntityId or {})[tostring(entity.Id)] ~= slotIndex then return end
+			_ExpeditionMaintenancePresenterLogic:ApplyEquipmentGridEntity(entity, (self.EquipmentGridSlots or {})[slotIndex])
+		end)
+		_UIProgressiveFillLogic:Order("WAREHOUSE_EQUIPMENT", isvalid(content) and content or entity, slotIndex)
+		if self.EquipmentRootHidden then self:SupportShowEquipmentRoot() end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -335,6 +308,7 @@ script ExpeditionMaintenanceGridPresenterLogic extends Logic
 		end
 		local sameCategory = self.EquipmentGridSlots ~= nil and self.EquipmentGridCategory == (category or "")
 		local sameLayout = sameCategory and self:SupportGrowthSlotLayoutEquals(self.EquipmentGridSlots, slots or {})
+		self:SupportBeginEquipmentReveal()
 		if sameLayout and self.EquipmentGridView.TotalCount == #(slots or {}) then
 			-- Keep the native recycled cells and scroll offset for count/stat/selection-only updates.
 			self.OnEquipmentSelected = onSelected
@@ -342,11 +316,12 @@ script ExpeditionMaintenanceGridPresenterLogic extends Logic
 			local visibleCount = 0
 			for index, entity in pairs(self.EquipmentVisibleByIndex or {}) do
 				if isvalid(entity) then
-					_ExpeditionMaintenancePresenterLogic:ApplyEquipmentGridEntity(entity, self.EquipmentGridSlots[index])
+					self:SupportStageEquipmentCell(index, entity)
 					visibleCount += 1
 				end
 			end
-			self:SupportScheduleEquipmentReveal()
+			-- Staging a cell shows the list; an empty list has nothing to stage, so show its frame now.
+			if visibleCount == 0 then self:SupportShowEquipmentRoot() end
 			log("DE-MAINT EQUIPMENT_GRID_UPDATED total=" .. tostring(#self.EquipmentGridSlots)
 				.. " visible=" .. tostring(visibleCount) .. " fullRefresh=" .. tostring(self.EquipmentFullRefreshCount))
 			return
@@ -361,21 +336,17 @@ script ExpeditionMaintenanceGridPresenterLogic extends Logic
 				self.EquipmentIndexByItemId[slot.itemId] = index
 			end
 		end
+		self:SupportHideTemplateContent(self.EquipmentGridSlot1.Entity)
 		self.EquipmentGridView.ItemEntity = self.EquipmentGridSlot1.Entity
 		self.EquipmentGridView.OnRefresh = function(index, entity)
-			local generation = self.EquipmentRevealGeneration
-			self.EquipmentRefreshInFlight += 1
 			local slotIndex = index + 1
 			local slot = self.EquipmentGridSlots[slotIndex]
 			if self.EquipmentVisibleIndexByEntityId[tostring(entity.Id)] ~= slotIndex then
 				_UIMotionLogic:Cancel(entity:GetChildByName("MotionContent", false))
 			end
 			self:SupportRegisterVisibleEntity(slotIndex, entity, true)
-			_ExpeditionMaintenancePresenterLogic:ApplyEquipmentGridEntity(entity, slot)
-			if generation ~= self.EquipmentRevealGeneration then return end
 			self:SupportBindGridEntity(entity, slotIndex, slot ~= nil and slot.itemId or "", true)
-			self.EquipmentRefreshInFlight -= 1
-			self:SupportScheduleEquipmentReveal()
+			self:SupportStageEquipmentCell(slotIndex, entity)
 		end
 		self.EquipmentGridView.OnClear = function(index, entity)
 			local slotIndex = index + 1
@@ -387,7 +358,9 @@ script ExpeditionMaintenanceGridPresenterLogic extends Logic
 		self.EquipmentGridView.TotalCount = #self.EquipmentGridSlots
 		self.EquipmentFullRefreshCount += 1
 		self.EquipmentGridView:Refresh(not sameCategory, true)
-		self:SupportScheduleEquipmentReveal()
+		-- The grid stages its cells on a later frame and the first staged cell shows the list; showing it
+		-- here would expose the last visit's cells for that frame. An empty list shows its frame now.
+		if #self.EquipmentGridSlots == 0 then self:SupportShowEquipmentRoot() end
 		log("DE-MAINT EQUIPMENT_GRID_READY total=" .. tostring(#self.EquipmentGridSlots)
 			.. " virtualized=true fullRefresh=" .. tostring(self.EquipmentFullRefreshCount))
 	end
@@ -404,24 +377,19 @@ script ExpeditionMaintenanceGridPresenterLogic extends Logic
 		self.OnGrowthSelected = onSelected
 		self.IsStorageActive = isActive
 		self.StorageCategory = category or ""
+		self:SupportBeginStorageReveal()
+		self:SupportHideTemplateContent(template)
 		self.GrowthItemGridView.ItemEntity = template
 		self.GrowthItemGridView.OnRefresh = function(index, entity)
-			local generation = self.StorageRevealGeneration
-			self.StorageRefreshInFlight += 1
 			local slotIndex = index + 1
 			-- Native layout refreshes the same cell too; only recycling may interrupt its entrance.
 			local previousIndex = (self.GrowthVisibleIndexByEntityId or {})[tostring(entity.Id)]
 			if previousIndex ~= slotIndex then
 				_UIMotionLogic:Cancel(entity:GetChildByName("MotionContent", false))
 			end
-			local slots = self.GrowthDto ~= nil and self.GrowthDto.slots or {}
 			self:SupportRegisterVisibleEntity(slotIndex, entity, false)
-			_ExpeditionMaintenancePresenterLogic:ApplyGrowthGridEntity(
-				entity, slots[slotIndex], slotIndex == self.GrowthSelectedIndex)
-			if generation ~= self.StorageRevealGeneration then return end
 			self:SupportBindGridEntity(entity, slotIndex, "", false)
-			self.StorageRefreshInFlight -= 1
-			self:SupportScheduleStorageReveal()
+			self:SupportStageGrowthCell(slotIndex, entity)
 		end
 		self.GrowthItemGridView.OnClear = function(index, entity)
 			local slotIndex = index + 1
@@ -433,6 +401,7 @@ script ExpeditionMaintenanceGridPresenterLogic extends Logic
 		self.GrowthItemGridView.TotalCount = #(dto.slots or {})
 		self.GrowthFullRefreshCount += 1
 		self.GrowthItemGridView:Refresh(true, true)
+		if self.GrowthItemGridView.TotalCount == 0 then self:SupportShowStorageRoot() end
 		local cell = self.GrowthItemGridView.CellSize
 		local spacing = self.GrowthItemGridView.Spacing
 		log("DE-MAINT GROWTH_ITEM_GRID_READY total=" .. tostring(self.GrowthItemGridView.TotalCount)
@@ -467,12 +436,9 @@ script ExpeditionMaintenanceGridPresenterLogic extends Logic
 		end
 		self.GrowthDto = dto
 		self.GrowthSelectedIndex = dto.selectedSlotIndex or 1
-		local slots = dto.slots or {}
-		local selectedIndex = self.GrowthSelectedIndex
 		for slotIndex, entity in pairs(self.GrowthVisibleByIndex) do
 			if isvalid(entity) then
-				_ExpeditionMaintenancePresenterLogic:ApplyGrowthGridEntity(
-					entity, slots[slotIndex], slotIndex == selectedIndex)
+				self:SupportStageGrowthCell(slotIndex, entity)
 			end
 		end
 	end
@@ -532,12 +498,14 @@ script ExpeditionMaintenanceGridPresenterLogic extends Logic
 		self.OnGrowthSelected = onSelected
 		self.IsStorageActive = isActive
 		self.StorageCategory = category or ""
+		self:SupportBeginStorageReveal()
 		if inPlace then
 			self:SupportApplyVisibleGrowthTiles(dto)
+			-- Visible tiles show the list as they are staged; with none there is only the frame to show.
+			if #(dto.slots or {}) == 0 then self:SupportShowStorageRoot() end
 		else
 			self:SupportConfigureGrowthGrid(template, dto, onSelected, isActive, category)
 		end
-		self:SupportScheduleStorageReveal()
 		return inPlace
 	end
 

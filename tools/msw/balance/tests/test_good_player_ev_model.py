@@ -11,7 +11,9 @@ from tools.msw.balance.good_player_model import (
     _daily_timeline,
     _dungeon_clear_rate,
     _expected_drop_engraving_power,
+    _expected_refine_gold_cost,
     _expedition_required_xp,
+    _minimum_power_band_share,
     _interpolate_curve,
     _plateaus,
     _purchasable_energy_bundles,
@@ -112,6 +114,29 @@ class DropEngravingTests(unittest.TestCase):
         self.assertAlmostEqual(_expected_drop_engraving_power(tiers, 3, 3), 60.0)
         # Two rolls per socket: T2 unless both miss (0.25).
         self.assertAlmostEqual(_expected_drop_engraving_power(tiers, 2, 1), 0.25 * 10 + 0.75 * 30)
+
+    def test_fraction_of_a_scroll_fills_only_that_fraction_of_a_socket(self) -> None:
+        # Regression: 0.5 scroll over 27 sockets used to count every socket as filled (~27 x 10).
+        tiers = [(0.5, 10.0), (0.5, 30.0)]
+        self.assertAlmostEqual(_expected_drop_engraving_power(tiers, 0.5, 27), 0.5 * 20.0)
+        self.assertAlmostEqual(_expected_drop_engraving_power(tiers, 3, 27), 3 * 20.0)
+
+    def test_refine_stones_cannot_fill_empty_sockets(self) -> None:
+        tiers = [(0.5, 10.0), (0.5, 30.0)]
+        self.assertEqual(_expected_drop_engraving_power(tiers, 0, 27, refines=50), 0.0)
+        # One filled socket takes every refine: 1 + 3 keep-best rolls.
+        self.assertAlmostEqual(_expected_drop_engraving_power(tiers, 1, 27, refines=3),
+                               0.5 ** 4 * 10 + (1 - 0.5 ** 4) * 30)
+
+    def test_refine_uses_unprotected_price_only_on_minimum_band(self) -> None:
+        tiers = [(0.2, 10.0), (0.2, 10.0), (0.6, 20.0)]
+        self.assertEqual(_minimum_power_band_share(tiers, 0, 27, 0), 0.0)
+        self.assertAlmostEqual(_minimum_power_band_share(tiers, 27, 27, 0), 0.4)
+        self.assertAlmostEqual(_minimum_power_band_share(tiers, 27, 27, 27), 0.4 ** 2)
+        self.assertAlmostEqual(_expected_refine_gold_cost((10000, 50000), 0.4), 0.4 * 10000 + 0.6 * 50000)
+        self.assertEqual(_expected_refine_gold_cost((10000, 50000), 0.0), 50000)
+        self.assertEqual(_expected_refine_gold_cost((0, 50000), 1.0), 50000)
+        self.assertEqual(_expected_refine_gold_cost((10000, 0), 1.0), 0.0)
 
 
 class ReserveSquadSchemaTests(unittest.TestCase):

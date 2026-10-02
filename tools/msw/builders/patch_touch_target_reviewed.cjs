@@ -6,7 +6,7 @@
 // not an icon-only button whose sprite would stretch. Only UITransform geometry
 // fields are written; scale, rotation, platform flags, components and UUIDs stay.
 //
-// Excluded after review (kept as open UI_QA findings):
+// Historically excluded clusters below are now owned by patch_remaining_ui_qa.cjs:
 // - GrowthTab Primary/Secondary/PolicyPanel stat grids: 88-tall cells overlap the
 //   section headings and footer buttons inside the available band.
 // - Gallery/Quick panels, Instructors Detail Members/Assign/Unassign: no vertical room.
@@ -25,7 +25,6 @@ const TRANSFORM = "MOD.Core.UITransformComponent";
 // [relativePath, width, height, anchoredX, anchoredY]; anchors are fixed and unchanged.
 const TARGETS = {
   ExpeditionDispatchUI: [
-    ["ScreenRoot/Window/Content/DungeonStep/DungeonInfo/EditDifficultyButton", 300, 88, 0, 8],
     ["ScreenRoot/Window/Content/Footer/AutoExploreToggle", 270, 88],
     ["ScreenRoot/Window/Content/Footer/ConfirmMembersButton", 260, 88],
     ["ScreenRoot/Window/Content/Footer/HistoryButton", 240, 88],
@@ -39,21 +38,14 @@ const TARGETS = {
   ],
   OperationsAdminUI: [
     ...[1, 2, 3, 4, 5, 6].map((i) => [`ScreenRoot/SafeArea/Window/Tab${i}`, 248, 88]),
-    ["ScreenRoot/SafeArea/Window/Content/Editor/ApplyButton", 450, 88],
-    ["ScreenRoot/SafeArea/Window/Content/Editor/DeleteButton", 272, 88],
     ["ScreenRoot/SafeArea/Window/Content/Editor/TemplatePicker", 678, 88],
     ["ScreenRoot/SafeArea/Window/New", 302, 88],
-    ["ScreenRoot/SafeArea/Window/PageHost/GridPage/PrevPage", 152, 88],
-    ["ScreenRoot/SafeArea/Window/PageHost/GridPage/NextPage", 152, 88],
     ...[1, 2, 3, 4, 5].map((i) => [`ScreenRoot/SafeArea/Window/CategoryBar/Item${i}`, 274, 88]),
     ["ScreenRoot/SafeArea/Window/PageHost/ResultPage/CancelPending", 348, 88],
   ],
   ExpeditionMaintenanceUI: [
     ...["Balanced", "Offense", "Survival", "Exploration", "Farming"].map((n) =>
       [`ScreenRoot/Window/GrowthTab/PolicyPanel/PresetPanel/${n}PolicyButton`, 184, 88]),
-    ["ScreenRoot/Window/GrowthTab/GrowthPolicyButton", 544, 88],
-    ["ScreenRoot/Window/GrowthTab/InheritanceBoosterButton", 300, 88],
-    ["ScreenRoot/Window/GrowthTab/CustomBackButton", 176, 88],
     ["ScreenRoot/Window/CharacterTab/AvatarPanel/SkillLoadoutButton", 286, 88],
     ["ScreenRoot/Window/EquipmentTab/DismantleButton", 525, 220],
     ["ScreenRoot/Window/EquipmentTab/EngravingButton", 525, 220],
@@ -61,8 +53,6 @@ const TARGETS = {
       .map(([n, w]) => [`ScreenRoot/Window/WarehouseTabs/${n}`, w, 220]),
     ["ScreenRoot/Window/Gallery/Footer/Previous", 88, 88],
     ["ScreenRoot/Window/Gallery/Footer/Next", 88, 88],
-    ["ScreenRoot/Window/Gallery/Instructors/MemberPrevious", 88, 88],
-    ["ScreenRoot/Window/Gallery/Instructors/MemberNext", 88, 88],
     ["ScreenRoot/Window/MemberChrome/Header/Previous", 88, 88],
     ["ScreenRoot/Window/MemberChrome/Header/Next", 88, 88],
     ...[0, 1, 2].map((i) => [`ScreenRoot/Window/MemberChrome/Header/Tab${i}`, 180, 88]),
@@ -75,8 +65,6 @@ const TARGETS = {
     ["ScreenRoot/Window/MemberChrome/InstructorPicker/Next", 88, 88, -215, -130],
     ["ScreenRoot/Window/MemberChrome/InstructorPicker/Assign", null, 88, -78, -130],
     ["ScreenRoot/Window/MemberChrome/InstructorPicker/Unassign", null, 88, 99, -130],
-    ["ScreenRoot/ItemDialogs/Picker/Window/EquipmentDetail/Engrave", 248, 88],
-    ["ScreenRoot/ItemDialogs/Picker/Window/EquipmentDetail/Dismantle", 248, 88],
     ["ScreenRoot/ItemDialogs/Picker/Window/EquipmentDetail/Previous", 88, 88],
     ["ScreenRoot/ItemDialogs/Picker/Window/EquipmentDetail/Next", 88, 88],
     ...[0, 1, 2].map((i) => [`ScreenRoot/ItemDialogs/Picker/Window/EquipmentDetail/Type${i}`, 176, 88]),

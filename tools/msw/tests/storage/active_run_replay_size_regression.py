@@ -38,6 +38,7 @@ class ActiveRunReplaySizeRegression(unittest.TestCase):
 
     def setUp(self):
         responses.ManualCommandResponseRegression.setUp(self)
+        self.lua.execute("_LeagueApplicationSupportLogic={ResolveManualAbandonMatch=function() return {ok=true} end}")
         datasets = {}
         for name in ('DataSetManifestData', 'PersistenceCodecAliasData'):
             with (ROOT / 'RootDesk/MyDesk/Data/Catalogs' / (name + '.csv')).open(

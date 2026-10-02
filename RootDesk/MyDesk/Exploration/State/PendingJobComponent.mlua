@@ -1,4 +1,4 @@
-﻿@Component
+@Component
 script PendingJobComponent extends Component
 
 	property string PayloadJson = ""
@@ -155,7 +155,9 @@ script PendingJobComponent extends Component
 		if lifecycleBefore ~= _HttpService:JSONEncode(data.lifecycle) then
 			changed = true
 		end
-		if _PendingJobMarketOutboxLogic:SupportEnsureBranch(self) then
+		-- Complete the same working copy that holds the job and lifecycle migrations.
+		if data[_PendingJobMarketOutboxLogic.BranchKey] == nil then
+			data[_PendingJobMarketOutboxLogic.BranchKey] = _PendingJobMarketOutboxLogic:BuildDefaultOutbox()
 			changed = true
 		end
 		if changed then
@@ -245,19 +247,19 @@ script PendingJobComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table EnqueueMarketRelease(string listingId, string clientActionId)
 		-- Delegates durable market-release outbox writes to the dedicated leaf.
-		return _PendingJobMarketOutboxLogic:SupportEnqueueMarketRelease(self, listingId, clientActionId)
+		return _PendingJobMarketOutboxLogic:SupportEnqueueMarketRelease(self:BuildSupportHandle(), listingId, clientActionId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetMarketReleaseOutbox()
 		-- Delegates market-release outbox reads to the dedicated leaf.
-		return _PendingJobMarketOutboxLogic:SupportGetMarketReleaseOutbox(self)
+		return _PendingJobMarketOutboxLogic:SupportGetMarketReleaseOutbox(self:BuildSupportHandle())
 	end
 
 	@ExecSpace("ServerOnly")
 	method table AckMarketRelease(string listingId, string clientActionId)
 		-- Delegates market-release outbox acknowledgements to the dedicated leaf.
-		return _PendingJobMarketOutboxLogic:SupportAckMarketRelease(self, listingId, clientActionId)
+		return _PendingJobMarketOutboxLogic:SupportAckMarketRelease(self:BuildSupportHandle(), listingId, clientActionId)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -672,6 +674,7 @@ script PendingJobComponent extends Component
 			GetAutoJobFromData = function(_, data, squadId) return self:GetAutoJobFromData(data, squadId) end,
 			HasActiveJobForCharacter = function(_, characterId) return self:HasActiveJobForCharacter(characterId) end,
 			EnsureLifecycle = function(_) return self:EnsureLifecycle() end,
+			GetData = function(_) return self:GetData() end,
 			CreateWorkingCopy = function(_) return self:CreateWorkingCopy() end,
 			ReplaceData = function(_, data) self:ReplaceData(data) end
 		}

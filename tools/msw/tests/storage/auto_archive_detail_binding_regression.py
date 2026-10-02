@@ -24,12 +24,13 @@ class AutoArchiveDetailBindingRegression(unittest.TestCase):
     def setUp(self):
         archive_fixture.CheckpointArchiveRegression.setUp(self)
         connect_actual_codec(self.h)
+        self.h.load_class("ExplorationResultCodecLogic")
         for name, methods in (
             ("DungeonResultReportLogic", {"PruneRetiredFields"}),
             ("SharedEndgameStorageLogic", {"SaveUserJson", "LoadUserJson", "DeleteUserJson"}),
             ("PendingJobComponent", {"ProjectAutoJobForClient", "RestorePayload"}),
             ("PersistenceUnitOfWorkLogic", {"ChangedEntries"}),
-            ("ExplorationSettlementApplicationLogic", {"ClaimAutoFinalizeResponse", "AutoEnvelope"}),
+            ("ExplorationSettlementServiceLogic", {"ClaimAutoFinalizeResponse", "AutoEnvelope"}),
         ):
             self.lua.globals()["_" + name] = self.h.load_class(name, methods)
         self.lua.execute('''
@@ -64,7 +65,7 @@ class AutoArchiveDetailBindingRegression(unittest.TestCase):
                 local beforeStores=_HttpService:JSONEncode(userRecords)
                 local beforeChunks=_HttpService:JSONEncode(records)
                 local beforeWrites=userWrites
-                local result=_ExplorationSettlementApplicationLogic:ClaimAutoFinalizeResponse(owner,work,
+                local result=_ExplorationSettlementServiceLogic:ClaimAutoFinalizeResponse(owner,work,
                     {pending=pending},data,{ok=true,code='OK',mutated=false,duplicate=true,job=data.jobs['AUTO:S01']},
                     {mutated=false},job.jobId)
                 assert(result.ok and result.code=='OK','completed response must remain available')

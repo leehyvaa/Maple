@@ -7,7 +7,8 @@ script SkillEquipmentApplicationLogic extends Logic
 		return {
 			ok = domainResult.ok, code = domainResult.code,
 			payloadJson = domainResult.ok
-				and owner:GetComponent("script.PlayerDBManagerComponent"):BuildClientSnapshotJson() or "",
+				and _SkillProjectionDomainLogic:AttachMasteryRefundResult(
+					owner:GetComponent("script.PlayerDBManagerComponent"):BuildClientSnapshotJson(), domainResult) or "",
 			version = domainResult.version or 0
 		}
 	end
@@ -49,6 +50,44 @@ script SkillEquipmentApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table EquipFifthSlotUniqueSkill(Entity owner, string characterId, string skillId, integer expectedVersion, string clientActionId)
+		-- Persist the free owned-skill selection and existing mastery refund together.
+		---@type CharacterDataComponent
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		---@type PlayerInventoryComponent
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		local jobs = owner:GetComponent("script.PendingJobComponent")
+		if characters == nil or inventory == nil or jobs == nil then
+			return self:Result(owner, { ok = false, code = "DOMAIN_MISSING", version = expectedVersion })
+		end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
+			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey }
+		})
+		if not unitOfWork.ok then return self:Result(owner, unitOfWork) end
+		local result = characters:EquipFifthSlotUniqueSkill(characterId, skillId, expectedVersion, clientActionId,
+			jobs:HasActiveJobForCharacter(characterId))
+		if result.ok and result.mutated then
+			if (result.refundStones or 0) > 0 then
+				local inventoryData = inventory:CreateWorkingCopy()
+				if inventoryData == nil then
+					_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+					return self:Result(owner, { ok = false, code = "LOAD_NOT_READY", version = expectedVersion })
+				end
+				local itemId = _SkillMasteryProgressPolicyLogic:GetStoneItemId()
+				inventoryData.stackables[itemId] = (inventoryData.stackables[itemId] or 0) + result.refundStones
+				inventoryData.dataVersion += 1
+				inventory:RestorePayload(_HttpService:JSONEncode(inventoryData))
+			end
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, { reason = "FIFTH_SLOT_UNIQUE_EQUIP", forceSave = false })
+			if not committed.ok then return self:Result(owner, { ok = false, code = "SAVE_FAILED", version = expectedVersion }) end
+			log("DE-SKILL FIFTH_SLOT_UNIQUE_EQUIPPED character=" .. characterId .. " skill=" .. skillId
+				.. " masteryLevel=1 masteryExp=0 refund=" .. tostring(result.refundStones or 0))
+		end
+		return self:Result(owner, result)
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildSkillContext(table character, any inventory)
 		local inventoryHandle = inventory
 		-- Builds skill context from validated input without changing authority.
@@ -68,11 +107,22 @@ script SkillEquipmentApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table UseSkillStone(Entity owner, string characterId, string skillId, string replaceSlot, integer expectedInventoryVersion, string clientActionId)
+	method table UseSkillStone(Entity owner, string characterId, string skillId, string replaceSlot, integer expectedInventoryVersion, integer expectedCharacterVersion, string clientActionId)
 		-- Executes use skill stone and returns a stable operation result.
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		local characterData = characters:CreateWorkingCopy()
+		local inventoryData = inventory:GetData()
+		if characterData == nil or inventoryData == nil then
+			return self:Result(owner, { ok = false, code = "LOAD_NOT_READY", version = expectedInventoryVersion })
+		end
+		-- Completed book requests remain repeat-safe even after either aggregate version advances.
+		if (inventoryData.appliedOps or {})[clientActionId] == true then
+			return self:Result(owner, { ok = true, code = "OK", mutated = false, version = inventoryData.dataVersion })
+		end
+		if characterData.dataVersion ~= expectedCharacterVersion then
+			return self:Result(owner, { ok = false, code = "VERSION_CONFLICT", version = inventoryData.dataVersion })
+		end
 		local character = self:FindCharacterInData(characterData, characterId)
 		if character == nil then
 			return self:Result(owner, { ok = false, code = "CHARACTER_NOT_FOUND", version = expectedInventoryVersion })
@@ -236,7 +286,7 @@ script SkillEquipmentApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ApplyEngravingRefine(Entity owner, string itemInstanceId, integer socketIndex, boolean protectDowngrade, integer expectedInventoryVersion, string clientActionId)
-		-- Commits a new refine and its protection cost together; completed actions never spend again.
+		-- Commits refinement and its selected total price together; completed actions never spend again.
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
@@ -244,11 +294,9 @@ script SkillEquipmentApplicationLogic extends Logic
 		local boundCharacterId = itemBefore ~= nil and (itemBefore.boundCharacterId or "") or ""
 		local units = {
 			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
-			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
 		}
-		if protectDowngrade == true then
-			table.insert(units, { target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey })
-		end
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, units)
 		if not unitOfWork.ok then
 			return { ok = false, code = unitOfWork.code, payloadJson = "", version = expectedInventoryVersion }
@@ -262,17 +310,16 @@ script SkillEquipmentApplicationLogic extends Logic
 		if not result.mutated then
 			return self:Result(owner, result)
 		end
-		if protectDowngrade == true then
-			local goldCost = _SkillEconomyCatalogLogic:GetProtectedRefineGoldCost()
-			if goldCost < 1 then
-				_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
-				return self:Result(owner, { ok = false, code = "LOAD_NOT_READY", version = expectedInventoryVersion })
-			end
-			local goldResult = resources:SpendGoldOnce("refine-protect:" .. clientActionId, goldCost)
-			if not goldResult.ok then
-				_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
-				return self:Result(owner, { ok = false, code = "GOLD_LOW", version = expectedInventoryVersion })
-			end
+		local goldCost = _SkillEconomyCatalogLogic:GetRefineGoldCost(protectDowngrade)
+		if goldCost < 1 then
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+			return self:Result(owner, { ok = false, code = "LOAD_NOT_READY", version = expectedInventoryVersion })
+		end
+		local receiptPrefix = protectDowngrade == true and "refine-protect:" or "refine:"
+		local goldResult = resources:SpendGoldOnce(receiptPrefix .. clientActionId, goldCost)
+		if not goldResult.ok then
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+			return self:Result(owner, { ok = false, code = "GOLD_LOW", version = expectedInventoryVersion })
 		end
 		if result.mutated then
 			if boundCharacterId ~= "" then
@@ -287,7 +334,8 @@ script SkillEquipmentApplicationLogic extends Logic
 				result.version = expectedInventoryVersion
 				log_error("DE-GDD09 ENGRAVING_REFINE_SAVE_FAILED item=" .. itemInstanceId)
 			else
-				log("DE-GDD09 ENGRAVING_REFINE_APPLIED item=" .. itemInstanceId .. " socket=" .. tostring(socketIndex))
+				log("DE-GDD09 ENGRAVING_REFINE_APPLIED item=" .. itemInstanceId .. " socket=" .. tostring(socketIndex)
+					.. " protected=" .. tostring(protectDowngrade == true) .. " goldCost=" .. tostring(goldCost))
 			end
 		end
 		return self:Result(owner, result)
@@ -453,56 +501,30 @@ script SkillEquipmentApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table UseMasteryStones(Entity owner, string characterId, table spends,
 		integer expectedInventoryVersion, string clientActionId)
-		-- Executes use mastery stones and returns a stable operation result.
-		local characters = owner:GetComponent("script.CharacterDataComponent")
-		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
-		local data = characters:CreateWorkingCopy()
-		local character = self:FindCharacterInData(data, characterId)
-		if character == nil then
-			return self:Result(owner, { ok = false, code = "CHARACTER_NOT_FOUND", version = expectedInventoryVersion })
-		end
-		if character.retired == true then
-			return self:Result(owner, { ok = false, code = "CHARACTER_RETIRED", version = expectedInventoryVersion })
-		end
-		if (character.runLockId or "") ~= "" then
-			return self:Result(owner, { ok = false, code = "CHARACTER_RUN_LOCKED", version = expectedInventoryVersion })
-		end
-		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
-			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
-			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
-		})
-		if not unitOfWork.ok then
-			return { ok = false, code = unitOfWork.code, payloadJson = "", version = expectedInventoryVersion }
-		end
-		local result = inventory:UseMasteryItem(character, _SkillMasteryProgressPolicyLogic:GetStoneItemId(),
+		-- The legacy RPC uses the same receipt-first application path with the original stone ID.
+		return self:UseMasteryItem(owner, characterId, _SkillMasteryProgressPolicyLogic:GetStoneItemId(),
 			spends, expectedInventoryVersion, clientActionId)
-		if result.ok and result.mutated then
-			data.dataVersion += 1
-			characters:ReplaceData(data)
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				{ reason = "MASTERY_STONE_USE", forceSave = false })
-			if not committed.ok then
-				result.ok = false
-				result.code = "SAVE_FAILED"
-				result.mutated = false
-				result.version = expectedInventoryVersion
-				log_error("DE-SKILL MASTERY_STONE_SAVE_FAILED character=" .. characterId)
-			else
-				log("DE-SKILL MASTERY_STONE_USED character=" .. characterId
-					.. " spent=" .. tostring(result.spent)
-					.. " levelsGained=" .. tostring(result.levelsGained)
-					.. " balance=" .. tostring(result.balance))
-			end
-		end
-		return self:Result(owner, result)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table UseMasteryItem(Entity owner, string characterId, string itemId, table spends,
 		integer expectedInventoryVersion, string clientActionId)
-		-- Same unit of work as the original stone path, spending the requested item id.
+		-- Replays completed receipts before eligibility checks; new usage spends the requested item atomically.
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		if characters == nil or inventory == nil then
+			return self:Result(owner, { ok = false, code = "DOMAIN_MISSING", version = expectedInventoryVersion })
+		end
+		local inventoryData = inventory:GetData()
+		if inventoryData == nil then
+			return self:Result(owner, { ok = false, code = "LOAD_NOT_READY", version = expectedInventoryVersion })
+		end
+		-- Completed usage belongs to its frozen request, even after this member leaves the roster or enters a run.
+		if (inventoryData.appliedOps or {})[clientActionId] == true
+			or type((inventoryData.itemUseBindings or {})[clientActionId]) == "table" then
+			return self:Result(owner, inventory:UseMasteryItem({ characterId = characterId }, itemId,
+				spends, expectedInventoryVersion, clientActionId, 0))
+		end
 		local data = characters:CreateWorkingCopy()
 		local character = self:FindCharacterInData(data, characterId)
 		if character == nil then
@@ -521,7 +543,7 @@ script SkillEquipmentApplicationLogic extends Logic
 		if not unitOfWork.ok then
 			return { ok = false, code = unitOfWork.code, payloadJson = "", version = expectedInventoryVersion }
 		end
-		local result = inventory:UseMasteryItem(character, itemId, spends, expectedInventoryVersion, clientActionId)
+		local result = inventory:UseMasteryItem(character, itemId, spends, expectedInventoryVersion, clientActionId, data.dataVersion)
 		if result.ok and result.mutated then
 			data.dataVersion += 1
 			characters:ReplaceData(data)
@@ -549,7 +571,7 @@ script SkillEquipmentApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table DismantleEquipment(Entity owner, string itemInstanceId, integer expectedInventoryVersion, string clientActionId)
-		-- Executes dismantle equipment and returns a stable operation result.
+		-- Executes equipment sale through the existing idempotent operation contract.
 		---@type PlayerInventoryComponent
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		---@type PlayerResourceComponent
@@ -570,8 +592,7 @@ script SkillEquipmentApplicationLogic extends Logic
 		end
 		local rewardResult = nil
 		if result.rewards ~= nil then
-			-- The ledger routes gold to the scalar and ores to the wallet. The inventory dismantle
-			-- receipt above is the real duplicate guard, so the per-store receipt key shape is free.
+			-- Sale proceeds contain gold only; the inventory receipt remains the duplicate guard.
 			rewardResult = _ResourceLedgerSupportLogic:Grant(resources, inventory,
 				"equipment-dismantle-reward:" .. clientActionId, result.rewards)
 			if rewardResult == nil or not rewardResult.ok then
@@ -660,9 +681,10 @@ script SkillEquipmentApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SwapEquipment(Entity owner, string characterId, string itemInstanceId, integer expectedVersion, string clientActionId)
-		-- Executes an authoritative same-slot equipment swap in one persistence transaction.
+	method table OptimizeEquipment(Entity owner, string characterId, string itemInstanceId, integer expectedVersion, string clientActionId)
+		-- Executes an authoritative permanent equipment optimization in one persistence transaction.
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		---@type CharacterDataComponent
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		if inventory == nil or characters == nil then
 			return { ok = false, code = "DOMAIN_MISSING", payloadJson = "", version = expectedVersion }
@@ -674,9 +696,54 @@ script SkillEquipmentApplicationLogic extends Logic
 		if not unitOfWork.ok then
 			return { ok = false, code = unitOfWork.code, payloadJson = "", version = expectedVersion }
 		end
+		local result = inventory:OptimizeEquipment(characterId, itemInstanceId,
+			expectedVersion, clientActionId, characters)
+		if result.ok and result.mutated then
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+				{ reason = "OPTIMIZE_EQUIPMENT", forceSave = true })
+			if not committed.ok then
+				result.ok = false
+				result.code = "SAVE_FAILED"
+				result.mutated = false
+				result.version = expectedVersion
+				log_error("DE-PH4 OPTIMIZE_EQUIPMENT_SAVE_FAILED item=" .. itemInstanceId)
+			end
+		end
+		log("DE-APP OPTIMIZE_EQUIPMENT item=" .. itemInstanceId
+			.. " from=" .. tostring(result.ownerCharacterId or "")
+			.. " to=" .. characterId .. " code=" .. tostring(result.code)
+			.. " version=" .. tostring(result.version))
+		return self:EquipmentResult(owner, result, characterId)
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method table SwapEquipment(Entity owner, string characterId, string itemInstanceId, integer expectedVersion, string clientActionId)
+		-- Executes an authoritative same-slot equipment swap in one persistence transaction.
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local factOutbox = owner:GetComponent("script.PlayerGameplayFactOutboxComponent")
+		if inventory == nil or characters == nil or factOutbox == nil then
+			return { ok = false, code = "DOMAIN_MISSING", payloadJson = "", version = expectedVersion }
+		end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
+			{ target = factOutbox, domainKey = _PersistenceDomainRegistryLogic.GameplayFactOutboxKey }
+		})
+		if not unitOfWork.ok then
+			return { ok = false, code = unitOfWork.code, payloadJson = "", version = expectedVersion }
+		end
 		local result = inventory:ApplySwapEquipment(characterId, itemInstanceId,
 			expectedVersion, clientActionId, characters)
 		if result.ok and result.mutated then
+			if not _GameplayFactOutboxLogic:Stage(owner, "equip:" .. clientActionId, "EQUIPMENT_EQUIP", 1,
+				_HttpService:JSONEncode({ subjectProfileCode = characterId,
+					dimensions = { itemInstanceId = itemInstanceId }, sourceOperationId = clientActionId,
+					sourceFactOrdinal = 0, sourceVersion = result.version or expectedVersion })) then
+				_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+				return { ok = false, code = "FACT_OUTBOX_STAGE_FAILED", payloadJson = "", version = expectedVersion }
+			end
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
 				{ reason = "SWAP_EQUIPMENT", forceSave = false })
 			if not committed.ok then
@@ -685,6 +752,8 @@ script SkillEquipmentApplicationLogic extends Logic
 				result.mutated = false
 				result.version = expectedVersion
 				log_error("DE-PH4 SWAP_EQUIPMENT_SAVE_FAILED item=" .. itemInstanceId)
+			else
+				_GameplayFactOutboxLogic:Drain(owner)
 			end
 		end
 		log("DE-APP SWAP_EQUIPMENT item=" .. itemInstanceId

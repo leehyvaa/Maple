@@ -19,6 +19,7 @@ class LiveReplayUIRegression(unittest.TestCase):
             live.DeferredAcknowledgement='';live.StepPaused=false
             live.DeferredTakeover=false;live.RecoveryAttempts=0;live.RecoveryAt=0
             live.RenderControls=function()end
+            _HiddenBossAltarPresenterLogic={Hide=function()end}
             requests={};routes={};completions={}
             _UtilLogic.ElapsedSeconds=10
             _GameRequestBridgeExplorationLogic={RequestManualCommand=function(_,bridge,job,command,arg,version,id)
@@ -43,6 +44,7 @@ class LiveReplayUIRegression(unittest.TestCase):
                 GetRequestDeadline=function() return view.RequestDeadline end,
                 SetRequestDeadline=function(value) view.RequestDeadline=value end,
                 GetRun=function() return view.Run end,
+                GetPlayerParty=function() return view.Manual and view.Manual.parties.P01 end,
                 SetRun=function(value) view.Run=value end,
                 SetManual=function(value) view.Manual=value end,
                 GetSessionActive=function() return view.SessionActive end,
@@ -53,6 +55,10 @@ class LiveReplayUIRegression(unittest.TestCase):
                 Render=function() view:Render() end,
                 ClearPollTimer=function() end,
                 SetRunInteractionEnabled=function() end,
+                SetIsShowingEventResult=function()end,
+                SetPendingEventRewardSummary=function()end,
+                SetActiveActivity=function()end,
+                SetActivityActorsEnabled=function()end,
                 PresentPendingActivityIfNeeded=function() end,
             })
             function reply(ok,code,payload)
@@ -181,6 +187,107 @@ class LiveReplayUIRegression(unittest.TestCase):
             local plan=_ManualExplorationRequestViewPolicyLogic:ProcessLoadOperationFailure(
                 'ManualCommand','BATTLE_REPLAY_PENDING',state,{})
             assert(plan.request.kind=='DETAIL' and state.pendingRequestId=='')
+        ''')
+
+    def prepare_node_presentation(self):
+        self.lua.execute('''
+            live.PlayingBattleId='';view.RequestPhase='IDLE';view.ScreenRoot.Enable=true
+            view.Manual={parties={P01={nodeId='N01'}}}
+            shown={};moved={};rendered=0
+            local c=live:GetContext('default')
+            c.EventRoot={Enable=false};c.ActivityRoot={Enable=false}
+            c.EventContinueButton={Enable=true};c.EventPassButton={Enable=true}
+            c.Render=function() rendered=rendered+1 end
+            c.StartEventPresentation=function(activity)
+                c.EventRoot.Enable=true;table.insert(shown,'prompt')
+            end
+            c.ShowEventResultPresentation=function(result)
+                c.EventRoot.Enable=true;table.insert(shown,'result')
+            end
+            c.AnimatePartyMarker=function(a,b)
+                assert(not c.EventRoot.Enable,'event covers movement')
+                table.insert(moved,{a,b})
+            end
+            _ManualExplorationPresentationCatalogLogic={GetSharedWalkReturnSeconds=function()return 1 end}
+            _PresentationCopyCatalogLogic={Text=function(_,key)return key end}
+            function nodeResult(node,sequence)
+                return {liveAuto=true,run={runId='job',version=4,pendingBattleId='',
+                    manual={parties={P01={nodeId=node}}}},
+                    nodePresentation={sequence=sequence,activity={kind='EVENT',nodeId=node,eventId='event'},
+                        eventResult={eventId='event',choice='AUTO'}}}
+            end
+        ''')
+
+    def test_event_auto_result_is_held_until_departure_and_duplicate_does_not_replay(self):
+        self.prepare_node_presentation()
+        self.lua.execute('''
+            local c=live:GetContext('default')
+            assert(live:ApplyLiveResult('default','COMMAND:AUTO_STEP',nodeResult('N01',1)))
+            assert(shown[1]=='prompt' and not c.EventContinueButton.Enable and not c.EventPassButton.Enable)
+            _UtilLogic.ElapsedSeconds=11;live:Poll('default');assert(#shown==1 and #requests==0)
+            _UtilLogic.ElapsedSeconds=12;live:Poll('default');assert(shown[2]=='result' and #requests==0)
+            _UtilLogic.ElapsedSeconds=14.9;live:Poll('default');assert(#requests==0)
+            _UtilLogic.ElapsedSeconds=15;live:Poll('default');assert(c.EventRoot.Enable)
+            live:ApplyLiveResult('default','COMMAND:AUTO_LOAD',nodeResult('N01',1))
+            assert(#shown==2 and c.EventRoot.Enable)
+            live:ApplyLiveResult('default','COMMAND:AUTO_STEP',nodeResult('N02',1))
+            assert(not c.EventRoot.Enable and #moved==1)
+        ''')
+
+    def test_arrival_animation_precedes_event_and_terminal_result_waits(self):
+        self.prepare_node_presentation()
+        self.lua.execute('''
+            local result=nodeResult('N02',1)
+            result.autoSettled=true;result.settlementPayloadJson='{}'
+            live:ApplyLiveResult('default','COMMAND:AUTO_STEP',result)
+            assert(#moved==1 and #shown==0 and #routes==0)
+            _UtilLogic.ElapsedSeconds=11.2;live:Poll('default')
+            assert(#shown==1 and #routes==0)
+            _UtilLogic.ElapsedSeconds=13.2;live:Poll('default');assert(#shown==2 and #routes==0)
+            _UtilLogic.ElapsedSeconds=16.3;live:Poll('default')
+            assert(#routes==1 and routes[1].action=='SHOW_AUTO_SETTLEMENT')
+        ''')
+
+    def test_takeover_during_event_waits_for_presentation(self):
+        self.prepare_node_presentation()
+        self.lua.execute('''
+            live:ApplyLiveResult('default','COMMAND:AUTO_STEP',nodeResult('N01',1))
+            live:Send('default','AUTO_TAKEOVER','')
+            assert(live.DeferredTakeover and #requests==0)
+            _UtilLogic.ElapsedSeconds=15;live:Poll('default');live:Poll('default')
+            assert(#requests==1 and requests[1].command=='AUTO_TAKEOVER')
+        ''')
+
+    def test_gathering_is_display_only_and_reset_cancels_pending_scene(self):
+        self.prepare_node_presentation()
+        self.lua.execute('''
+            local c=live:GetContext('default')
+            c.ActivityLog={Text=''};c.TrapNotice={Enable=false}
+            c.ClearPresentationTimers=function()end
+            _ManualExplorationMapGraphPresenterLogic={SupportApplyPartyActivityAppearances=function()end}
+            _ManualExplorationActivityPresenterLogic={
+                ApplyGatheringSceneStart=function(_,activity,port)port.activityRoot.Enable=true end,
+                BuildGatheringFrame=function(_,activity,elapsed) return {complete=elapsed>=3,completeText='done'} end,
+                ApplyGatheringFrame=function()end}
+            local result=nodeResult('N01',1)
+            result.nodePresentation.activity={kind='FARMING',nodeId='N01',miniGameKind='MINING'}
+            live:ApplyLiveResult('default','COMMAND:AUTO_STEP',result)
+            _UtilLogic.ElapsedSeconds=13;live:Poll('default')
+            assert(c.ActivityRoot.Enable and c.ActivityLog.Text=='ui.auto.node.resolved' and #requests==0)
+            live:ResetSession()
+            assert(not c.ActivityRoot.Enable and live.DeferredNodeResult==nil and live.JobId=='')
+            assert(not live:Poll('default') and #requests==0)
+        ''')
+
+    def test_hidden_scene_time_does_not_consume_reading_time(self):
+        self.prepare_node_presentation()
+        self.lua.execute('''
+            live:ApplyLiveResult('default','COMMAND:AUTO_STEP',nodeResult('N01',1))
+            _UtilLogic.ElapsedSeconds=11;view.ScreenRoot.Enable=false;live:Poll('default')
+            _UtilLogic.ElapsedSeconds=40;view.ScreenRoot.Enable=true;live:Poll('default')
+            assert(#shown==1 and live.DeferredNodeResult~=nil and #requests==0)
+            _UtilLogic.ElapsedSeconds=41;live:Poll('default');assert(shown[2]=='result')
+            _UtilLogic.ElapsedSeconds=44;live:Poll('default');assert(live.DeferredNodeResult==nil)
         ''')
 
 if __name__=='__main__': unittest.main(verbosity=2)

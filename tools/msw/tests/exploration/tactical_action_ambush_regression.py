@@ -11,6 +11,16 @@ ROOT = Path(__file__).resolve().parents[4]
 class TacticalActionAmbushRegression(unittest.TestCase):
     def setUp(self):
         self.h = footprint_harness()
+        # Execute current HP/sensing dependencies while preserving the fixture's unrelated ports.
+        old_resources = self.h.lua.globals()._ExplorationResourceDeltaDomainLogic
+        resources = self.h.load_class('ExplorationResourceDeltaDomainLogic',
+                                     {'BuildEventCombatStatuses', 'GetEventEffectBp'})
+        for key, value in old_resources.items():
+            if resources[key] is None:
+                resources[key] = value
+        self.h.classes.pop('RivalEncounterPolicyLogic', None)
+        self.h.load_class('RivalEncounterPolicyLogic',
+                          {'GetTuning', 'CanSenseAdjacentRival', 'GetKnownRivalNodeId', 'TraceIntelHasDirection'})
         old_query = self.h.lua.globals()._ExplorationRunQueryLogic
         # Arrival intel also walks the run graph for sense-based port detection.
         self.h.load_class('ExplorationRunQueryLogic', {'GetBestSense', 'GetRunNeighbors'})

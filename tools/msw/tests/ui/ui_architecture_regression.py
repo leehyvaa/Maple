@@ -98,6 +98,7 @@ class UIArchitectureRegressionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.harness = create_harness()
+        cls.harness.load_class("HeadquartersAlliancePresenterLogic", {"IsAllianceOperation"})
         cls.lua = cls.harness.lua
         cls.maintenance = cls.harness.load_class("ExpeditionMaintenanceUILogic", {"OnUpdate"})
         load_authored_handler(
@@ -141,6 +142,7 @@ class UIArchitectureRegressionTests(unittest.TestCase):
         # Reset only the transient fields each case owns.
         self.lua.execute(
             """
+            function isvalid(value) return type(value) == "table" and value.destroyed ~= true end
             _test_decode_calls = 0
             _test_maintenance_calls = 0
             _test_request_seen_before_dispatch = false
@@ -153,6 +155,7 @@ class UIArchitectureRegressionTests(unittest.TestCase):
             _PresentationCopyCatalogLogic = { Text = function(self, key) return key end }
             _IllustratedLoadingLogic = { Complete = function() end }
             _HeadquartersExplorationEntryLogic = { ResetSession = function() end }
+            _UITransitionStatusLogic = { IsIdle = function() return true end }
             _ExpeditionMaintenanceInteractionSupportLogic = {
                 SupportCancelEquipmentConfirm = function() end
             }
@@ -234,6 +237,7 @@ class UIArchitectureRegressionTests(unittest.TestCase):
         view.SnapshotLoadSerial = 0
         view.AvatarApplySerial = 0
         view.AvatarSettleTimerId = 0
+        view.EquipmentConfirmPopup = None
         view.CharacterAvatar = None
         view.StatusText = self.lua.table_from({"Text": ""})
         view.Bridge = self.lua.eval(
@@ -262,6 +266,7 @@ class UIArchitectureRegressionTests(unittest.TestCase):
         view._T.maintenanceLoadId = "ui-open-current"
         view.Handlers = self.lua.table_from({"sentinel": "keep"})
         view.AvatarSettleTimerId = 0
+        view.EquipmentConfirmPopup = None
         support = self.maintenance_interaction
         self._install_maint_context(view)
         self.lua.execute(

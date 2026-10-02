@@ -21,6 +21,7 @@ script PlacementCombatPresenterLogic extends Logic
 	property Entity DropRoot = "8226f0bd-e9a2-41c8-ac79-2c6865e4ee83"
 	property Entity DropTemplate = "037ea8b4-cb58-4e81-a626-ddb02ac32402"
 	property table Moves = nil
+	property table Nudges = nil
 	property table ImpactJobs = {}
 	property table ImpactQueues = {}
 	property table ImpactEffects = {}
@@ -42,7 +43,7 @@ script PlacementCombatPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method any GetContext(string sessionKey)
+	method table GetContext(string sessionKey)
 		-- Returns the installed facade context for the given key, or nil when not installed.
 		if self.InstalledContexts == nil then
 			return nil
@@ -51,7 +52,7 @@ script PlacementCombatPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method any GetFacadeContext()
+	method table GetFacadeContext()
 		-- Returns the default facade context so callers read the view only through explicit closures.
 		return self:GetContext("default")
 	end
@@ -76,6 +77,8 @@ script PlacementCombatPresenterLogic extends Logic
 		p.RefreshPlacementHighlights = function() presenter:RefreshPlacementHighlights() end
 		p.WriteActorPosition = function(actor, hpText, cueText, position)
 			presenter:WriteActorPosition(actor, hpText, cueText, position) end
+		p.StartHitNudge = function(record, direction, pixels, seconds)
+			presenter:StartHitNudge(record, direction, pixels, seconds) end
 		p.ApplyCue = function(sessionKey, cue) presenter:ApplyCue(sessionKey, cue) end
 		p.FinishDeath = function(unitId, record) presenter:FinishDeath(unitId, record) end
 		p.FinishOutro = function() presenter:FinishOutro() end
@@ -116,7 +119,7 @@ script PlacementCombatPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method Vector2 GetCellPosition(integer cellIndex)
-		local point = _PlacementCombatGridLogic:Cell(cellIndex)
+		local point = _CombatGridGeometryLogic:Cell(cellIndex)
 		return Vector2(point.x, point.y)
 	end
 
@@ -141,7 +144,7 @@ script PlacementCombatPresenterLogic extends Logic
 			for index = 1, _PlacementCombatGridLogic.CellCount do
 				local cell = surface:GetChildByName("Cell" .. tostring(index), false)
 				if not isvalid(cell) then cell = cellTemplate:Clone("Cell" .. tostring(index)) end
-				local point = _PlacementCombatGridLogic:Cell(index)
+				local point = _CombatGridGeometryLogic:Cell(index)
 				cell.UITransformComponent.anchoredPosition = Vector2(point.x, point.y)
 				cell.Enable = true
 			end
@@ -360,6 +363,10 @@ script PlacementCombatPresenterLogic extends Logic
 		self:RefreshPlacementHighlights()
 		local startButton = self:Find("/StartBattleButton")
 		if isvalid(startButton) then startButton.Enable = false end
+		for _, nudge in pairs(self.Nudges or {}) do
+			if isvalid(nudge.entity) then nudge.entity.UITransformComponent.anchoredPosition = nudge.base end
+		end
+		self.Nudges = {}
 		for _, move in pairs(self.Moves or {}) do
 			self:WriteActorPosition(move.entity, move.hpText, move.cueText, move.target)
 		end
@@ -445,7 +452,7 @@ script PlacementCombatPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void PrepareDrops(table replay)
-		-- Resolve once before the intro; no catalog scan or blocking asset load at a monster's death.
+		-- Resolve melee, magic and arrow assets through the shared two-argument visual contract before the intro.
 		local catalog = _GrowthItemCatalogLogic:GetSnapshot()
 		local preload, seen = {}, {}
 		for _, kind in ipairs({"MELEE", "MAGIC", "ARROW"}) do
@@ -459,8 +466,12 @@ script PlacementCombatPresenterLogic extends Logic
 				for _, item in ipairs(cue.drops) do
 					local ruid = _PlacementCombatEffectsPresenterLogic:ResolveDropIcon(item, catalog)
 					if ruid ~= "" and (item.quantity or 0) > 0 then
-						table.insert(icons, ruid)
+						table.insert(icons, { ruid = ruid, itemId = item.resourceId or item.templateId or "" })
 						if not seen[ruid] then seen[ruid] = true table.insert(preload, ruid) end
+						local stone = _GrowthItemCatalogLogic:GetSkillStoneVisual(item.templateId or "")
+						if stone ~= nil and stone.iconRuid ~= "" and not seen[stone.iconRuid] then
+							seen[stone.iconRuid] = true table.insert(preload, stone.iconRuid)
+						end
 					end
 				end
 				self.DropIcons[cue.unitId] = icons
@@ -474,14 +485,15 @@ script PlacementCombatPresenterLogic extends Logic
 		-- The dedicated sibling layer outlives the corpse; duplicate death cues cannot relaunch it.
 		if record.team ~= "MONSTER" or record.avatar or skipped then return end
 		local icons = self.DropIcons[unitId] or {}
-		local point = record.deathPosition or _PlacementCombatGridLogic:Cell(record.cell)
+		local point = record.deathPosition or _CombatGridGeometryLogic:Cell(record.cell)
 		local origin = Vector2(point.x, point.y + 22)
-		for index, ruid in ipairs(icons) do
+		for index, item in ipairs(icons) do
 			-- 32px icons land almost touching (2px gap), with a narrow shared-origin fan.
 			local offset = (index - (#icons + 1) / 2) * 34
 			local landing = Vector2(point.x + offset, point.y + 16)
-			_UIFloatingIconFxLogic:PlayDrop(self.DropRoot, self.DropRoot, self.DropTemplate, ruid,
+			local sequenceId = _UIFloatingIconFxLogic:PlayDrop(self.DropRoot, self.DropRoot, self.DropTemplate, item.ruid,
 				origin, landing, 3 + index % 2)
+			_UIFloatingIconFxLogic:ApplyDropItemIcon(self.DropRoot, sequenceId, item.itemId)
 		end
 	end
 
@@ -514,15 +526,15 @@ script PlacementCombatPresenterLogic extends Logic
 		-- Submit final cells atomically with the versioned manual command; lock repeated clicks.
 		if not self.Preparing or self.StartPending or _PlacementCombatDragLogic.Drag ~= nil then return end
 		if _SkillLoadoutViewStateLogic:IsOpen() then return end
-		local view = _ManualExplorationMapGraphPresenterLogic:GetRegisteredView("default")
-		if view == nil or view.Run == nil or view.RequestPhase ~= "IDLE" then return end
+		local view = _ManualExplorationMapGraphPresenterLogic:GetContext("default")
+		if view == nil or view.GetRun() == nil or view.GetRequestPhase() ~= "IDLE" then return end
 		local ctx = self:GetFacadeContext()
 		if ctx == nil then return end
 		_PlacementCombatDragLogic:Reset()
 		self.StartPending = true
 		self:RefreshPlacementHighlights()
 		self:RefreshStartButton()
-		view:SendCommand("START_COMBAT", _HttpService:JSONEncode({ctx.GetGuardianPlacementCell(),
+		view.SendCommand("START_COMBAT", _HttpService:JSONEncode({ctx.GetGuardianPlacementCell(),
 			ctx.GetScoutPlacementCell(), ctx.GetMagePlacementCell()}))
 		log("DE-PLACEMENT START_REQUESTED")
 	end
@@ -530,7 +542,7 @@ script PlacementCombatPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Render(table record)
 		-- HP updates must not snap an actor out of an in-flight cell movement.
-		local point = _PlacementCombatGridLogic:Cell(record.cell)
+		local point = _CombatGridGeometryLogic:Cell(record.cell)
 		local position = record.authoritativePosition or Vector2(point.x, point.y)
 		if record.deathPosition ~= nil then
 			position = record.deathPosition
@@ -555,8 +567,13 @@ script PlacementCombatPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void WriteActorPosition(Entity actor, Entity hpText, Entity cueText, Vector2 position)
 		-- Move the actor and its labels as one visual unit in UI coordinates.
-		if isvalid(actor) then position = _PlacementCombatEffectsPresenterLogic:ApplyMonsterPose(actor, position) end
-		if isvalid(actor) then actor.UITransformComponent.anchoredPosition = position end
+		local base = position
+		if isvalid(actor) then position = _PlacementCombatEffectsPresenterLogic:ApplyMonsterPose(actor, base) end
+		local nudge = isvalid(actor) and self.Nudges ~= nil and self.Nudges[actor.Id] or nil
+		if nudge ~= nil then
+			nudge.base = base
+			actor.UITransformComponent.anchoredPosition = position + nudge.offset
+		elseif isvalid(actor) then actor.UITransformComponent.anchoredPosition = position end
 		local head,center = 74,0
 		if isvalid(actor) then
 			local transform = actor.UITransformComponent
@@ -584,14 +601,51 @@ script PlacementCombatPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void StartHitNudge(table record, Vector2 direction, number pixels, number seconds)
+		-- Pushes a struck actor away from its attacker and springs it back to its rest position.
+		if record == nil or not isvalid(record.entity) or record.visualGone == true
+			or _ClientDisplaySettingsLogic:IsReducedMotion() then return end
+		if self.Nudges == nil then self.Nudges = {} end
+		local key = record.entity.Id
+		local current = self.Nudges[key]
+		local base = current ~= nil and current.base or record.entity.UITransformComponent.anchoredPosition
+		self.Nudges[key] = {entity = record.entity, base = Vector2(base.x, base.y), direction = direction,
+			pixels = pixels, seconds = math.max(0.02, seconds), elapsed = 0, offset = Vector2(0, 0)}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UpdateNudges(number delta)
+		-- Snaps out over the first fifth of the nudge, then eases back; a moving actor gets the offset
+		-- through WriteActorPosition instead of a second position write here.
+		for key, nudge in pairs(self.Nudges or {}) do
+			if not isvalid(nudge.entity) then
+				self.Nudges[key] = nil
+				continue
+			end
+			nudge.elapsed += delta
+			local t = math.min(1, nudge.elapsed / nudge.seconds)
+			local back = 1 - math.max(0, t - 0.2) / 0.8
+			local shape = t < 0.2 and t / 0.2 or back * back
+			nudge.offset = nudge.direction * (nudge.pixels * shape)
+			local moving = self.Moves ~= nil and self.Moves[key] ~= nil
+			if t >= 1 then
+				nudge.offset = Vector2(0, 0)
+				self.Nudges[key] = nil
+			end
+			if not moving then nudge.entity.UITransformComponent.anchoredPosition = _PlacementCombatEffectsPresenterLogic:ApplyMonsterPose(nudge.entity, nudge.base) + nudge.offset end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void MoveActor(Entity actor, Entity hpText, Entity cueText, integer cell, boolean replay)
 		-- Adapt Auto Battler UnitAIWanderComponent.Move's linear progress to the UI board.
 		if not isvalid(actor) then return end
 		if self.Moves == nil then self.Moves = {} end
 		local previous = self.Moves[actor.Id]
 		if previous ~= nil and previous.cell == cell then return end
-		local point = _PlacementCombatGridLogic:Cell(cell)
-		local start = _PlacementCombatEffectsPresenterLogic:MonsterBasePosition(actor)
+		local point = _CombatGridGeometryLogic:Cell(cell)
+		local nudge = self.Nudges ~= nil and self.Nudges[actor.Id] or nil
+		local start = nudge ~= nil and nudge.base or _PlacementCombatEffectsPresenterLogic:MonsterBasePosition(actor)
 		if start.x == point.x and start.y == point.y then
 			self.Moves[actor.Id] = nil
 			return
@@ -623,8 +677,14 @@ script PlacementCombatPresenterLogic extends Logic
 					continue
 				end
 				local deathRate = record.boss and record.deathPending and math.min(rate, 1.5) or rate
-				if record.avatar then record.entity.AvatarGUIRendererComponent.PlayRate = rate
-				else record.entity.SpriteGUIRendererComponent.PlayRate = deathRate end
+				local actorRate, actorDeathRate = rate, deathRate
+				if (record.hitStop or 0) > 0 then
+					-- Hit-stop: the struck actor (and its attacker) hold their frame for a beat.
+					record.hitStop = math.max(0, record.hitStop - delta * rate)
+					actorRate, actorDeathRate = 0, 0
+				end
+				if record.avatar then record.entity.AvatarGUIRendererComponent.PlayRate = actorRate
+				else record.entity.SpriteGUIRendererComponent.PlayRate = actorDeathRate end
 				if isvalid(record.chargeEffect) then record.chargeEffect.SpriteGUIRendererComponent.PlayRate = rate end
 				if isvalid(record.skillEffect) then record.skillEffect.SpriteGUIRendererComponent.PlayRate = rate end
 				for _, layer in ipairs(record.passiveLayers or {}) do
@@ -641,10 +701,11 @@ script PlacementCombatPresenterLogic extends Logic
 				self:UpdateDeath(unitId, record, delta * deathRate)
 			end
 			if rate > 0 then _PlacementCombatEffectsPresenterLogic:DrainImpacts(false) end
+			self:UpdateNudges(delta * rate)
 		end
 		if self.Preparing and self.StartPending then
-			local view = _ManualExplorationMapGraphPresenterLogic:GetRegisteredView("default")
-			if view ~= nil and view.RequestPhase == "IDLE" then
+			local view = _ManualExplorationMapGraphPresenterLogic:GetContext("default")
+			if view ~= nil and view.GetRequestPhase() == "IDLE" then
 				self.StartPending = false
 				self:RefreshPlacementHighlights()
 				self:RefreshStartButton()
@@ -682,7 +743,12 @@ script PlacementCombatPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Spawn(string sessionKey, table cue)
+		-- Creates the actor and binds shared-boss party identity before status cues are consumed.
 		local ctx = self:GetContext(sessionKey); if ctx == nil then return end
+		if cue.team == "PARTY" and (cue.partyId or "") ~= "" then
+			local memberIndex = tonumber(string.match(cue.unitId or "", ":(%d+)$")) or 0
+			_PartyStatusHudSinkLogic:BindReplayUnit(cue.unitId or "", cue.partyId, memberIndex)
+		end
 		local slotId = cue.boss == true and 0 or (cue.slotId or cue.bossSlot or 0)
 		local party = cue.team == "PARTY"
 		if slotId > 0 then party = true end
@@ -796,7 +862,7 @@ script PlacementCombatPresenterLogic extends Logic
 		local unitId = cue.unitId or cue.targetId or ""
 		local record = self.Units[unitId]
 		if kind == "CELL_MOVE" and record ~= nil and not record.dead and record.hp > 0 then
-			local right = _PlacementCombatGridLogic:Cell(cue.cell).x >= _PlacementCombatGridLogic:Cell(record.cell).x
+			local right = _CombatGridGeometryLogic:Cell(cue.cell).x >= _CombatGridGeometryLogic:Cell(record.cell).x
 			record.cell = cue.cell
 			record.authoritativePosition=cue.x ~= nil and Vector2(cue.x,cue.y) or nil
 			record.moving = true
@@ -868,7 +934,7 @@ script PlacementCombatPresenterLogic extends Logic
 			or kind == "SHIELD_ADD" or kind == "SHIELD_EXPIRE" then
 			local status = (kind == "SHIELD_ADD" or kind == "SHIELD_EXPIRE") and "SHIELD" or (cue.statusId or "")
 			local action = (kind == "STATUS_ADD" or kind == "SHIELD_ADD") and "ADD" or "EXPIRE"
-			self:PublishReplayStatusCue(sessionKey, unitId, status, action)
+			self:PublishReplayStatusCue(sessionKey, unitId, status, action, cue)
 		elseif kind == "DEATH" and record ~= nil and not record.dead then
 			self:BeginDeath(unitId, record, cue.suppressAudio == true)
 		elseif kind == "END" then
@@ -878,11 +944,11 @@ script PlacementCombatPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void PublishReplayStatusCue(string sessionKey, string unitId, string status, string action)
+	method void PublishReplayStatusCue(string sessionKey, string unitId, string status, string action, table metadata)
 		-- Routes a status/shield cue to the HUD through the installed presentation context.
 		local ctx = self:GetContext(sessionKey)
 		if ctx == nil then return end
-		_PartyStatusHudSinkLogic:ApplyReplayStatusCue(unitId, status, action, ctx.GetCombatPresentationKind())
+		_PartyStatusHudSinkLogic:ApplyReplayStatusCue(unitId, status, action, ctx.GetCombatPresentationKind(), metadata)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -932,8 +998,7 @@ script PlacementCombatPresenterLogic extends Logic
 			if self.DefeatPresentation ~= nil then
 				detail = _ManualCombatOutcomePresenterLogic:InjuryText(self.DefeatPresentation) .. "\n"
 					.. _ManualCombatOutcomePresenterLogic:NextActionText(self.DefeatPresentation)
-				elseif #fallen > 0 then detail = string.format(_PresentationCopyCatalogLogic:Text("ui.combat.placement.fallen_detail"),
-					table.concat(fallen, " · "))
+				elseif #fallen > 0 then detail = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.combat.placement.fallen_detail"), { table.concat(fallen, " · ") })
 				else detail = _PresentationCopyCatalogLogic:Text("ui.combat.placement.record_detail") end
 		end
 		local guide = self:Find("/Guide")
@@ -1036,11 +1101,11 @@ script PlacementCombatPresenterLogic extends Logic
 		transform.AnchorsMin,transform.AnchorsMax,transform.Pivot=Vector2(.5,.5),Vector2(.5,.5),Vector2(.5,.5)
 		transform.RectSize=Vector2(88,85.25)
 		local renderer=entity.SpriteGUIRendererComponent
-		renderer.ImageRUID=DataRef("7cb7abdeb4294018acb6c0565908a0a9")
+		renderer.ImageRUID=DataRef(_PresentationAssetCatalogLogic:GetRuid("COMBAT.OBSTACLE.ROCK"))
 		renderer.PreserveSprite=PreserveSpriteType.AspectOnly renderer.LocalScale=Vector2(1,1)
 		renderer.Color=Color.white renderer.RaycastTarget=false
 		local record={entity=entity,isSkillObstacle=true,cell=cue.cell,team=cue.team,hp=cue.hp,maxHp=cue.maxHp,
-			mp=0,maxMp=0,avatar=false,dead=false,monsterId="",displayName="바위 장애물"}
+			mp=0,maxMp=0,avatar=false,dead=false,monsterId="",displayName=_PresentationCopyCatalogLogic:Text("combat.obstacle.rock")}
 		self.Units[cue.unitId]=record
 		self:Render(record)
 		_UILogic:SetSiblingIndex(transform,1000000)

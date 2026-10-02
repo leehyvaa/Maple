@@ -32,7 +32,7 @@ script ExplorationJournalDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void Append(table run, table party, string nodeId, string kind, table details)
 		-- Persists only the player's witnessed events in the same transaction as the run.
-		if run == nil or party == nil or party.partyId ~= run.playerPartyId or run.autoMode == true then return end
+		if run == nil or party == nil or party.partyId ~= run.playerPartyId then return end
 		party.explorationJournal = party.explorationJournal or {}
 		party.journalSequence = (party.journalSequence or 0) + 1
 		local payload = details or {}
@@ -97,7 +97,7 @@ script ExplorationJournalDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method string RememberTrace(table run, table party, table trace, string tier, string nodeId)
 		-- Remembers each discovered footprint independently, never reconstructing unseen rival routes.
-		if party.partyId ~= run.playerPartyId or run.autoMode == true or tier == "NOT_FOUND" then return "" end
+		if party.partyId ~= run.playerPartyId or tier == "NOT_FOUND" then return "" end
 		party.knownFootprints = party.knownFootprints or {}
 		local key = self:GetTraceKey(trace, nodeId)
 		local previous = party.knownFootprints[key]

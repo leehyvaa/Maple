@@ -14,7 +14,8 @@ script GrowthApplicationLogic extends Logic
 			ok = domainResult.ok,
 			code = domainResult.code,
 			payloadJson = domainResult.ok
-				and owner:GetComponent("script.PlayerDBManagerComponent"):BuildClientSnapshotJson() or "",
+				and _SkillProjectionDomainLogic:AttachMasteryRefundResult(
+					owner:GetComponent("script.PlayerDBManagerComponent"):BuildClientSnapshotJson(), domainResult) or "",
 			version = version or 0
 		}
 	end
@@ -95,7 +96,7 @@ script GrowthApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ResolveLevelUpMode_ValidateBooster(Entity owner, table character, string offerId,
 			string clientActionId, table lifecycle, table domains)
-		-- Validates the booster while the resource Component remains bundled.
+		-- Validate the teacher's exact inherited stage before allowing any booster consumption.
 		local resources = domains.resources
 		if resources == nil then
 			return { ok = true }
@@ -114,7 +115,8 @@ script GrowthApplicationLogic extends Logic
 			and lifecycle.instructors[character.instructorId or ""] or nil
 		local inheritedSkillId = instructor ~= nil
 			and _SkillSelectionPolicyLogic:ResolveInheritedSkillId(instructor.inheritedSkillId or "") or ""
-		if inheritedSkillId == "" or _GrowthLogic:HasGeneralSkill(character, inheritedSkillId) then
+		if inheritedSkillId == "" or _GrowthLogic:HasInheritedSkill(character, inheritedSkillId,
+			instructor ~= nil and (instructor.inheritedSkillLevel or 1) or 1) then
 			return { ok = false, code = "INHERITANCE_NOT_ELIGIBLE" }
 		end
 		if (resources:GetData().wallet.inheritance_booster or 0) < 1 then
@@ -319,6 +321,9 @@ script GrowthApplicationLogic extends Logic
 				result.code = "SAVE_FAILED"
 				result.mutated = false
 				log_error("DE-APP GROWTH_SKILL_CHOICE_SAVE_FAILED character=" .. characterId)
+			else
+				log("DE-SKILL MASTERY_REFUND_DONE character=" .. characterId
+					.. " stones=" .. tostring(refundStones) .. " preserved=" .. tostring(result.masteryPreserved == true))
 			end
 		end
 		return self:Result(owner, result, data.dataVersion)
@@ -378,7 +383,7 @@ script GrowthApplicationLogic extends Logic
 				result.mutated = false
 				log_error("DE-APP GROWTH_SKILL_REJECT_SAVE_FAILED character=" .. characterId)
 			else
-				log("DE-GDD12 FRAGMENT_GRANT_INVENTORY character=" .. characterId
+				log("DE-SKILL REJECT_MASTERY_GRANT character=" .. characterId
 					.. " fragmentId=" .. fragmentId .. " amount=" .. tostring(fragmentAmount))
 			end
 		end

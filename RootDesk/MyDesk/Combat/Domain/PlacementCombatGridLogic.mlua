@@ -1,5 +1,13 @@
 @Logic
 script PlacementCombatGridLogic extends Logic
+	property any MoveEffectPort = nil
+
+	@ExecSpace("ServerOnly")
+	method void RegisterMoveEffectPort(any callback)
+		-- Only committed voluntary AI movement invokes the combat root's effect hook.
+		self.MoveEffectPort = callback
+	end
+
 
 	property table Tuning = nil
 
@@ -16,15 +24,9 @@ script PlacementCombatGridLogic extends Logic
 	property table CoordinateRules = nil
 
 	method table GetCoordinateRules()
-		-- Cache public geometry shared by authoritative positions and replay placement.
-		if self.CoordinateRules == nil then
-			local deployment = _CombatSpatialCatalogLogic:GetDeploymentRules()
-			if deployment == nil then error("DE-DATA COMBAT_GEOMETRY_UNAVAILABLE") end
-			self.CoordinateRules = deployment.geometry
-		end
-		return self.CoordinateRules
+		-- Delegate the shared contract to its independent owner.
+		return _CombatGridGeometryLogic:GetCoordinateRules()
 	end
-
 	property table Distances = nil
 	property table Neighbors = nil
 	property integer CellCount = 56
@@ -32,38 +34,19 @@ script PlacementCombatGridLogic extends Logic
 	property integer TeamColumns = 4
 
 	method void EnsureGeometry()
-		-- Cache the finite board once; pathfinding does not cross reflected methods per edge.
-		if self.Distances ~= nil then return end
-		self.Distances, self.Neighbors = {}, {}
-		local cells = {}
-		for cell = 1, self.CellCount do cells[cell] = self:Cell(cell) end
-		for first = 1, self.CellCount do
-			self.Distances[first], self.Neighbors[first] = {}, {}
-			for second = 1, self.CellCount do
-				local a, b = cells[first], cells[second]
-				local q, r = a.q - b.q, a.r - b.r
-				local distance = math.max(math.abs(q), math.abs(r), math.abs(q + r))
-				self.Distances[first][second] = distance
-				if distance == 1 then table.insert(self.Neighbors[first], second) end
-			end
-		end
+		-- Delegate the shared contract to its independent owner.
+		_CombatGridGeometryLogic:EnsureGeometry()
+		self.Distances = _CombatGridGeometryLogic.Distances
+		self.Neighbors = _CombatGridGeometryLogic.Neighbors
 	end
-
 	method table Cell(integer cell)
-		-- Seven staggered rows of eight hexes: four columns per team.
-		if cell < 1 or cell > self.CellCount then return { q = 0, r = 0, x = 0, y = 0 } end
-		local geometry = self:GetCoordinateRules()
-		local row = math.floor((cell - 1) / self.Columns)
-		local column = (cell - 1) % self.Columns
-		return { q = column - math.floor(row / 2), r = row,
-			x = geometry.originX + column * geometry.columnStep + (row % 2) * geometry.oddRowX, y = geometry.originY - row * geometry.rowStep }
+		-- Delegate the shared contract to its independent owner.
+		return _CombatGridGeometryLogic:Cell(cell)
 	end
-
 	method integer Distance(integer first, integer second)
-		self:EnsureGeometry()
-		return (self.Distances[first] or {})[second] or 1000
+		-- Delegate the shared contract to its independent owner.
+		return _CombatGridGeometryLogic:Distance(first, second)
 	end
-
 	method boolean IsReserved(integer cell)
 		-- The entire right half is reserved for enemy deployment, not just occupied slots.
 		return cell >= 1 and cell <= self.CellCount and (cell - 1) % self.Columns >= self.TeamColumns
@@ -167,12 +150,11 @@ script PlacementCombatGridLogic extends Logic
 	method boolean Approach(table ctx, table unit, table target)
 		-- Both teams advance at most one unoccupied cell per decision interval.
 		if unit.sharedBossAnchored == true then return false end
-		if unit.statuses.V2_ROOT ~= nil then return false end
-		if _MonsterSkillV2CombatLogic:Distance(unit,target) <= (unit.rangeCells or 1) then return false end
+		if not _CombatStatusLogic:CanMove(unit) then return false end
+		if _CombatSkillRangePolicyLogic:Distance(unit,target) <= (unit.rangeCells or 1) then return false end
 		if unit.state ~= "RECOVERY" then ctx.setState(unit, "MOVING", 0) end
 		if ctx.tick < (unit.nextCellMoveTick or 1) then return true end
-		local slow = unit.statuses["SLOW"]
-		local slowBp = math.max(slow ~= nil and slow.magnitudeBp or 0, unit.evolutionSlowBp or 0)
+		local slowBp = _CombatStatusLogic:SlowMagnitude(unit)
 		local speedBp = math.max(1, ctx.basisPoints - slowBp + (unit.v2MoveSpeedBp or 0))
 		if ctx.tick < (unit.monsterChaseUntil or 0) then speedBp = math.floor(speedBp * self:GetTuning().chaseSpeed) end
 		unit.nextCellMoveTick = ctx.tick + math.ceil(ctx.decisionIntervalTicks * ctx.basisPoints / speedBp)
@@ -197,7 +179,9 @@ script PlacementCombatGridLogic extends Logic
 			unit.gridQ, unit.gridR = point.q, point.r
 			unit.positionMilli = math.floor(point.x * 10)
 			ctx.pushCue({type = "CELL_MOVE", tick = ctx.tick, unitId = unit.id, fromCell = fromCell, cell = nextCell})
-			_MonsterSkillV2EffectLogic:VoluntaryMove(unit,ctx.units,ctx.cues,ctx.tick,ctx.rng)
+			local onMove = self.MoveEffectPort
+			if onMove == nil then error("DE-COMBAT MOVE_EFFECT_UNWIRED") end
+			onMove(unit,ctx.units,ctx.cues,ctx.tick,ctx.rng)
 		end
 		return true
 	end

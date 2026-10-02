@@ -798,7 +798,11 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 			-- The admitted damage cue owns sound through GameAudioPresentationLogic.
 		end
 		if outcome ~= "MISS" and outcome ~= "BLOCK" and (cue.amount or 0) > 0 and cue.suppressAudio ~= true then
-			local shakeKey = _ScreenShakePresenterLogic:ResolveHitShakeKey(cue.critical == true, cue.bossImpact == true)
+			local lethal = record.hp <= 0
+			self:PresentImpactWeight(view, record, cue, outcome == "CRITICAL" or lethal or cue.bossImpact == true, lethal)
+			-- The killing blow owns the board shake; a crit or boss hit shakes otherwise.
+			local shakeKey = lethal and "HIT_KILL"
+				or _ScreenShakePresenterLogic:ResolveHitShakeKey(cue.critical == true, cue.bossImpact == true)
 			if shakeKey ~= "" then _ScreenShakePresenterLogic:PlayLocalGated(parent, shakeKey) end
 		end
 		if _DamageNumberPresenterLogic.TraceEnabled then
@@ -810,16 +814,45 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
+	method void PresentImpactWeight(table view, table record, table cue, boolean strong, boolean lethal)
+		-- Gives every landed hit physical weight: a push away from the attacker, a hit-stop freeze on
+		-- strong hits, an ally-hurt cue for party members and a burst plus heavy cue on the kill.
+		local rules = _UIPresentationRuleCatalogLogic
+		local source = (view.GetUnits() or {})[cue.sourceId or ""]
+		local direction = Vector2(record.team == "PARTY" and -1 or 1, 0)
+		if source ~= nil and isvalid(source.entity) and isvalid(record.entity) then
+			local delta = record.entity.UITransformComponent.anchoredPosition - source.entity.UITransformComponent.anchoredPosition
+			local length = math.sqrt(delta.x * delta.x + delta.y * delta.y)
+			if length > 0.001 then direction = Vector2(delta.x / length, delta.y / length) end
+		end
+		local pixels = rules:GetNumber(strong and "COMBAT_STRONG_HIT_NUDGE_PIXELS" or "COMBAT_HIT_NUDGE_PIXELS")
+		if view.StartHitNudge ~= nil then
+			view.StartHitNudge(record, direction, pixels, rules:GetNumber("COMBAT_HIT_NUDGE_SECONDS"))
+		end
+		if strong and not _ClientDisplaySettingsLogic:IsReducedMotion() then
+			local stop = rules:GetNumber(lethal and "COMBAT_KILL_HIT_STOP_SECONDS" or "COMBAT_HIT_STOP_SECONDS")
+			record.hitStop = math.max(record.hitStop or 0, stop)
+			if source ~= nil then source.hitStop = math.max(source.hitStop or 0, stop) end
+		end
+		if record.team == "PARTY" and not lethal then _AudioCueLogic:Play("COMBAT_ALLY_HIT") end
+		if lethal then
+			_AudioCueLogic:Play("COMBAT_KILL_IMPACT")
+			local burst = self:CreateImpactEffect(record, self:BasicAttackVisual(false, "").hitRuid, false)
+			if isvalid(burst) then burst.SpriteGUIRendererComponent.LocalScale = Vector2(1.35, 1.35) end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method table BasicAttackVisual(boolean projectile, string projectileKind)
-		-- Official clips: catalog default arrow, Energy Bolt ball/hit, and Power Strike effect/hit.
+		-- Official animationclip RUIDs: Energy Bolt ball/hit and Power Strike effect/hit.
 		-- Only basic attacks use these profiles; skill catalogs retain their own effects.
 		if projectile and projectileKind == "ARROW" then
 			return {projectileRuid = "81c583edfd514e0d9aa255b20c429097", hitRuid = "dad03b3a528348bf98295b01edd621a4", arrow = true}
 		end
 		if projectile then
-			return {projectileRuid = "d393500fd23f4537a2dd1f65089fc4a1", hitRuid = "6beb8d728a7d4cca92eb7f4d2d9c45f9"}
+			return {projectileRuid = _PresentationAssetCatalogLogic:GetRuid("COMBAT.BASIC_PROJECTILE.FLIGHT"), hitRuid = _PresentationAssetCatalogLogic:GetRuid("COMBAT.BASIC_PROJECTILE.HIT")}
 		end
-		return {projectileRuid = "522793cef4ff4b79bdf73b9eda9386f8", hitRuid = "dad03b3a528348bf98295b01edd621a4"}
+		return {projectileRuid = _PresentationAssetCatalogLogic:GetRuid("COMBAT.BASIC_MELEE.CAST"), hitRuid = _PresentationAssetCatalogLogic:GetRuid("COMBAT.BASIC_MELEE.HIT")}
 	end
 
 	@ExecSpace("ClientOnly")
@@ -867,7 +900,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 		job.start = job.effect.UITransformComponent.anchoredPosition
 		local destination = target.entity.UITransformComponent.anchoredPosition
 		if projectile and cue.landingCell ~= nil then
-			local cell = _PlacementCombatGridLogic:Cell(cue.landingCell)
+			local cell = _CombatGridGeometryLogic:Cell(cue.landingCell)
 			destination = Vector2(cell.x, cell.y)
 		end
 		job.finish = destination + Vector2(0, target.entity.UITransformComponent.RectSize.y * (target.avatar and 0.35 or 0.5))
@@ -904,6 +937,12 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ShowSkillArea(table cue)
+		-- Cache session catalog reads only for this invocation; do not evaluate unused branches.
+		local invocationRules1 = {}
+		local function readInvocationRule1(key)
+			if invocationRules1[key] == nil then invocationRules1[key] = _CombatRuntimeCatalogLogic:GetInteger(key) end
+			return invocationRules1[key]
+		end
 		local view = self:GetContext("default")
 		if view == nil then return end
 		-- Fixed-center zones share replay timing and cleanup with other independent effects.
@@ -914,7 +953,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 		if ruid == "" then ruid=visual.casterRuid or "" end
 		local effect=self:CreateImpactEffect(target,ruid,true)
 		if not isvalid(effect) then return end
-		local point=_PlacementCombatGridLogic:Cell(cue.cell)
+		local point=_CombatGridGeometryLogic:Cell(cue.cell)
 		effect.UITransformComponent.anchoredPosition=Vector2(point.x,point.y)
 		local diameter=math.max(1,2*(cue.radius or 1))
 		effect.UITransformComponent.RectSize=Vector2(137.75*diameter,83.375*diameter)
@@ -922,7 +961,7 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 		effect.SpriteGUIRendererComponent.Color=Color(1,1,1,.4)
 		for _,entry in ipairs(view.GetImpactEffects()) do
 			if entry.entity == effect then
-				entry.remaining=math.max(.05,(cue.expireTick-cue.tick)*_CombatRuntimeCatalogLogic:GetInteger("STEP_MS")/1000)
+				entry.remaining=math.max(.05,(cue.expireTick-cue.tick)*readInvocationRule1("STEP_MS")/1000)
 			end
 		end
 	end

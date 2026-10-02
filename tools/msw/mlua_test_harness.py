@@ -11,9 +11,10 @@ from lupa.lua54 import LuaRuntime, lua_type
 ROOT = Path(__file__).resolve().parents[2]
 
 # Composition roots whose Install<Service>Ports methods wire lower services (dependency-cycle plan P5).
-COMPOSITION_ROOTS = ('ExplorationDomainCompositionLogic', 'PersistenceCompositionLogic')
-# Port registrations and explicit support handles are wiring, not behavior: loaded even when a test selects a method subset.
-_PORT_REGISTRATION = re.compile(r'^(Register\w*Port|BuildSupportHandle)$')
+COMPOSITION_ROOTS = ('ExplorationDomainCompositionLogic', 'PersistenceCompositionLogic', 'UIScreenShellPortsLogic', 'CombatExecutionCompositionLogic', 'AccountArchiveCompositionLogic', 'ServerApplicationCompositionLogic')
+# Port registrations, explicit support handles and the cached operations-policy accessor are wiring,
+# not behavior: loaded even when a test selects a method subset.
+_PORT_REGISTRATION = re.compile(r'^(Register\w*Port|BuildSupportHandle|GetOperationsPolicy|GetBehaviorPorts)$')
 _COMPOSITION_TEXT = {}
 
 
@@ -113,7 +114,7 @@ def lower_continue(body: str) -> str:
 
 
 _COMPOUND_ASSIGN = re.compile(
-    r'([A-Za-z_]\w*(?:\.[A-Za-z_]\w*|\[(?:[^\[\]\n]|\[[^\[\]\n]*\])*\])*)\s*([+*/-])=\s*')
+    r'([A-Za-z_]\w*(?:\.[A-Za-z_]\w*|\[(?:[^\[\]\n]|\[[^\[\]\n]*\])*\])*)\s*(\.\.|[+*/-])=\s*')
 
 
 def _lua_code_tail(text: str) -> str:
@@ -248,23 +249,45 @@ def method_bodies(text: str):
 
 def create_harness():
     lua = LuaRuntime(unpack_returned_tuples=True, max_memory=128 * 1024 * 1024)
+    # Native user inventory is empty until a scenario installs its own player/service port.
+    lua.execute('_UserService = { UserEntities = { Values = {} } }')
     classes = {}
     compiled = 0
 
     def load_class(name, only=None):
         nonlocal compiled
-        if name in classes:
+        existing = name in classes
+        if existing and only is None:
             return classes[name]
         matches = list((ROOT / 'RootDesk/MyDesk').rglob(name + '.mlua'))
         assert len(matches) == 1, (name, matches)
         text = matches[0].read_text(encoding='utf-8-sig')
-        obj = lua.table_from({'_T': lua.table()})
-        lua.globals()['_' + name] = obj
-        classes[name] = obj
-        for field, expression in property_initializers(text):
-            obj[field] = lua.eval(expression.strip())
-        for method, params, body in method_bodies(text):
+        definitions = list(method_bodies(text))
+        if only is not None:
+            # A focused entry point still executes its production self-call helpers.
+            # Follow those local edges instead of requiring each fixture to repeat the list.
+            only = set(only)
+            by_name = {method: body for method, _, body in definitions}
+            pending = list(only)
+            while pending:
+                method = pending.pop()
+                for helper in re.findall(r'\bself\s*:\s*(\w+)\s*\(', by_name.get(method, '')):
+                    if helper in by_name and helper not in only:
+                        only.add(helper)
+                        pending.append(helper)
+            if existing and all(classes[name][method] is not None for method in only):
+                return classes[name]
+        obj = classes[name] if existing else lua.table_from({
+            '_T': lua.table(), 'IsClient': lambda _: False, 'IsServer': lambda _: True})
+        if not existing:
+            lua.globals()['_' + name] = obj
+            classes[name] = obj
+            for field, expression in property_initializers(text):
+                obj[field] = lua.eval(expression.strip())
+        for method, params, body in definitions:
             if only is not None and method not in only and not _PORT_REGISTRATION.match(method):
+                continue
+            if existing and obj[method] is not None:
                 continue
             names = [p.strip().split()[-1] for p in params.split(',') if p.strip()]
             body = lower_compound_assignments(body)
@@ -274,7 +297,8 @@ def create_harness():
             except Exception as exc:
                 raise AssertionError(name + ':' + method + ': ' + str(exc)) from exc
             compiled += 1
-        install_composition_ports(name)
+        if not existing:
+            install_composition_ports(name)
         return obj
 
     def install_composition_ports(name):
@@ -334,7 +358,8 @@ def create_harness():
     ''')
     # Native catalog access is a test port; use the authored mapping instead of weakening UoW ownership.
     with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/PersistenceDomainData.csv').open(encoding='utf-8-sig', newline='') as rows:
-        descriptors = {row['domainKey']: {'componentType': row['componentType']}
+        descriptors = {row['domainKey']: {'componentType': row['componentType'],
+                                        'warnBytes': int(row['warnBytes']), 'maxBytes': int(row['maxBytes'])}
                        for row in csv.DictReader(rows) if row['enabled'] == 'true'}
     lua.globals()._PersistenceDomainRegistryLogic.GetDescriptor = (
         lambda _, key: lua.table_from(descriptors[key]) if key in descriptors else None)
@@ -357,7 +382,7 @@ def create_harness():
         'GetInteger': lambda _, key: squad_values[key]})
     # Public mutation tables are available on clients as well as servers.
     mutation_tables = {}
-    for table_name in ('MutationRotationData', 'MutationDifficultyOptionData', 'MutationRuleData', 'CombatSpatialRuleData', 'SupportPolicyData', 'OperationsPolicyData', 'SkillGradeEconomyData', 'SkillSlotUnlockData'):
+    for table_name in ('MutationRotationData', 'MutationDifficultyOptionData', 'MutationRuleData', 'CombatSpatialRuleData', 'SupportPolicyData', 'OperationsPolicyData', 'SkillGradeEconomyData', 'SkillSlotUnlockData', 'PromotionProgressionData', 'DataSetManifestData', 'UIPresentationRuleData'):
         with (ROOT / 'RootDesk/MyDesk/Data/Catalogs' / (table_name + '.csv')).open(encoding='utf-8-sig', newline='') as stream:
             records = list(csv.DictReader(stream))
         mutation_tables[table_name] = lua.table_from({
@@ -365,8 +390,18 @@ def create_harness():
             'GetCell': lambda _, index, column, rows=records: rows[int(index) - 1][column],
         })
     lua.globals()._DataService = lua.table_from({'GetTable': lambda _, name: mutation_tables.get(name)})
+    load_class('MasterDataValueLogic')
+    load_class('DataSetManifestCatalogLogic')
+    load_class('SharedStorageBatchLogic')
+    load_class('UIPresentationRuleCatalogLogic')
+    load_class('CombatActionMetadataPolicyLogic')
+    for name in ['AppearancePresetPolicyLogic', 'SkillPlacementPolicyLogic', 'EquipmentOptimizationPolicyLogic', 'CharacterRosterValuePolicyLogic', 'EquipmentOptimizationPresenterLogic', 'SnapshotMatchingPolicyLogic', 'ExplorationModifierPolicyLogic', 'ExplorationMobilityPolicyLogic', 'MonsterSkillExecutionPolicyLogic', 'LiveOpsBoardProjectionLogic', 'AccountExportReadLogic', 'CombatGridGeometryLogic', 'CombatUnitLookupLogic', 'MonsterSkillImpactPolicyLogic', 'CombatDamageCalculationLogic', 'CombatSkillPrimitiveLogic', 'CombatSkillEffectStateLogic', 'CombatSkillRangePolicyLogic', 'InventoryEquipmentBindingPolicyLogic', 'InventoryCreationEquipmentPolicyLogic', 'InventoryDefaultDataDomainLogic']:
+        load_class(name)
+    load_class('SkillEffectSchemaLogic')
+    load_class('UniqueSkillLifecycleLogic')
     load_class('SkillInheritanceCatalogLogic')
     lua.execute('assert(_SkillInheritanceCatalogLogic:EnsureLoaded())')
+    load_class('DiagnosticLogLogic')
     load_class('OperationsPolicyCatalogLogic')
     lua.execute('assert(_OperationsPolicyCatalogLogic:EnsureLoaded())')
     load_class('SupportPolicyCatalogLogic')
@@ -378,7 +413,7 @@ def create_harness():
                  'MutationSchedulePolicyLogic', 'UtcSchedulePolicyLogic', 'SkillMasteryProgressPolicyLogic', 'GameRequestBridgeSupportLogic',
                  'GameRequestBridgeComponent', 'PlayerBootstrapLogic', 'PersistenceRuntimePolicyCatalogLogic',
                  'OperatorProfileCodeLogic', 'OperatorInspectionPolicyLogic', 'OperatorActorIdentitySupportLogic', 'OperatorOperationReceiptStorageLogic', 'DimensionCrystalSplitLogic', 'OperatorFeatureGateSupportLogic', 'OperatorRosterStorageLogic', 'TransferMarketLogic', 'TransferMarketStorageLogic',
-                 'TransferMarketApplicationLogic', 'PlayerResourceSupportLogic', 'PlayerResourceComponent',
+                 'TransferMarketApplicationLogic', 'AppearancePresetDomainLogic', 'PlayerResourceSupportLogic', 'PlayerResourceComponent',
                  'PersistenceUnitOfWorkLogic', 'PersistencePayloadCacheLogic', 'PersistenceRecordShapeCodecLogic', 'PersistenceAccountLayoutLogic',
                  'WorldShopEntitlementAdapterLogic', 'WorldShopCrystalDomainLogic',
                  'MonetizationCatalogLogic', 'CommerceApplicationLogic', 'LeagueProjectionSupportLogic',
@@ -388,13 +423,21 @@ def create_harness():
         load_class(path.stem)
     load_class('PaidCrystalLedgerLogic', {'IsCount', 'NewLedger', 'ValidateReceipt', 'AddReceipt', 'CheckReceipt'})
     # Shared combat hooks are production methods, including when an older focused fixture has no v2 state.
+    with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/PresentationAssetData.csv').open(encoding='utf-8-sig', newline='') as stream:
+        presentation_ruids = {row['assetKey']: row['ruid'] for row in csv.DictReader(stream)}
+    lua.globals()._PresentationAssetCatalogLogic = lua.table_from({
+        'GetRuid': lambda _, key: presentation_ruids.get(key, '')})
+    load_class('FixedPointMathLogic')
+    load_class('HeadlessCombatResultLogic')
     load_class('CombatInspectionProjectionLogic')
     load_class('CombatInspectionPresenterLogic')
     load_class('DungeonThemePresentationLogic')
-    for name in ['MonsterSkillV2CombatLogic', 'MonsterSkillV2EffectLogic',
+    for name in ['UniqueSkillStatusAdapterLogic', 'UniqueSkillActionEffectLogic', 'UniqueSkillTimelineEffectLogic', 'CombatStatusSemanticsLogic', 'CombatStatusLogic', 'MonsterSkillV2CombatLogic', 'MonsterSkillV2EffectLogic',
                  'MonsterSkillV2SpatialLogic', 'MonsterSkillV2PassiveLogic']:
         load_class(name)
     load_class('SkillLoadoutPolicyLogic')
+    # Bridge fixtures retain the public entry API while scenarios load/patch the shared implementation.
+    load_class('ExplorationSettlementApplicationLogic')
     load_class('PlayerClientSnapshotProjectorLogic', {'CopyValue', 'ProjectInventory', 'ProjectPendingJobs', 'BuildScreenDataJson', 'BuildJson', 'BuildExpeditionHeader', 'ProjectClinicQuotes'})
     # Aggregates, the save coordinator and the DB manager reach the layers above only through this hub.
     load_class('PersistenceHooksLogic')

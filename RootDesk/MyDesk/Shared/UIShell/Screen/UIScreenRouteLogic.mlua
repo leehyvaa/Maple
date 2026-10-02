@@ -3,10 +3,16 @@ script UIScreenRouteLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Register(table handlers)
+		-- Register user-facing screens and Maker-only inspection tools.
 		handlers.OPEN_SOUND_SHOWCASE = function(payloadJson)
 			if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
 			_UIScreenStateLogic:OpenExclusive("SOUND_SHOWCASE")
 			_SoundShowcaseUILogic:Open()
+		end
+		handlers.OPEN_UI_TOUR = function(payloadJson)
+			if not Environment:IsMakerPlay() or Environment:IsPublishedPlay() then return end
+			_UIScreenStateLogic:OpenExclusive("UI_TOUR")
+			_UITourUILogic:Open()
 		end
 		handlers.OPEN_SUPPORT = function(payloadJson)
 			_UIScreenStateLogic:OpenExclusive("SUPPORT")
@@ -44,7 +50,7 @@ script UIScreenRouteLogic extends Logic
 			_DungeonDialogUILogic:Open(payloadJson)
 		end
 		handlers.OPEN_OPERATIONS_ADMIN = function(payloadJson)
-			if not _FeatureClientLogic:IsEnabled("OPERATOR_CONSOLE_ENABLED") then log("DE-P2 ROUTE_BLOCKED flag=OPERATOR_CONSOLE_ENABLED") return end
+			if not _FeatureClientLogic:IsEnabled("OPERATOR_ADMIN_ENABLED") then log("DE-P2 ROUTE_BLOCKED flag=OPERATOR_ADMIN_ENABLED") return end
 			_UIScreenStateLogic:OpenExclusive("OPERATIONS_ADMIN")
 			local payload=payloadJson ~= "" and _UIPresentationEventBusLogic:DecodeObject(payloadJson,"OPEN_OPERATIONS_ADMIN") or nil
 			_OperationsAdminUILogic.PendingSupportProfile=payload ~= nil and tostring(payload.supportProfile or "") or ""
@@ -102,8 +108,12 @@ script UIScreenRouteLogic extends Logic
 		handlers.RETURN_MAGIC_ENGRAVING_PARENT = function(payloadJson)
 			local payload = payloadJson ~= nil and payloadJson ~= "" and _HttpService:JSONDecode(payloadJson) or {}
 			local parentScreen = payload.parentScreen or "MANAGEMENT"
-			_UIScreenStateLogic:OpenExclusive(parentScreen)
-			if parentScreen == "MANAGEMENT" then
+			if parentScreen == "MEMBER_DETAIL" then
+				-- Reopen the actual detail route contract, including fresh member metadata and the same tab.
+				_MaintenanceDetailLayoutLogic:OpenDetail(_HttpService:JSONEncode({
+					characterId = payload.characterId or "", tab = payload.tab or "OVERVIEW" }))
+			else
+				_UIScreenStateLogic:OpenExclusive("MANAGEMENT")
 				_ExpeditionMaintenanceUILogic:Open()
 			end
 		end

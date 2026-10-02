@@ -1,0 +1,490 @@
+"""Six isolated Lua worlds share only native storage bytes, never tables/entities.
+
+Runs authored season codecs, CAS/application, queue/submission/round application,
+archive and per-owner projections. Combat simulation is a deterministic port:
+this suite tests distributed orchestration, not combat balance or MSW transport.
+"""
+import csv
+import json
+import sys
+import unittest
+import uuid
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / '.builder-work/ui-review-deps'))
+sys.path.insert(0, str(ROOT / 'tools/msw'))
+from mlua_test_harness import create_harness
+
+
+class NativeStorage:
+    def __init__(self):
+        self.values = {}
+        self.counters = {}
+        self.writes = []
+        self.before_update = None
+        self.set_error = 0
+        self.commit_on_error = False
+        self.fail_parts = False
+        self.missing_code = 0  # Maker native GetAndWait observation: success + nil.
+        self.get_error = 0
+
+    def attach(self, h):
+        lua = h.lua
+
+        def global_store(_, name):
+            def get(_s, key):
+                if self.get_error:
+                    return self.get_error, None
+                value = self.values.get((name, key))
+                return (self.missing_code, None) if value is None else (0, value)
+
+            def put(_s, key, value):
+                self.writes.append(('set', name, key))
+                if not self.set_error or self.commit_on_error:
+                    self.values[name, key] = value
+                return self.set_error
+
+            def update(_s, key, expected, value):
+                if self.before_update:
+                    callback, self.before_update = self.before_update, None
+                    callback()
+                previous = self.values.get((name, key))
+                if previous is None:
+                    return 1000002, None  # MSW Update cannot create.
+                if previous != expected:
+                    return 2000000, previous
+                self.values[name, key] = value
+                self.writes.append(('cas', name, key))
+                return 0, value
+
+            def batch_put(_s, values):
+                if self.fail_parts:
+                    return 1000006, lua.table()
+                keys = []
+                for key, value in values.items():
+                    self.values[name, key] = value
+                    keys.append(key)
+                return 0, lua.table_from(keys)
+
+            def batch_get(_s, keys):
+                items = []
+                for _i, key in keys.items():
+                    if (name, key) in self.values:
+                        items.append({'KeyInfo': {'Key': key}, 'Value': self.values[name, key]})
+                return 0, lua.table_from({'IsLastPage': True,
+                    'GetCurrentPageDatas': lambda _p: lua.table_from(items, recursive=True)})
+
+            return lua.table_from({'GetAndWait': get, 'SetAndWait': put,
+                'UpdateAndWait': update, 'BatchSetAndWait': batch_put,
+                'TransactSetAndWait': batch_put, 'BatchGetAndWait': batch_get})
+
+        def sortable_store(_, name):
+            def increase(_s, key, delta):
+                self.counters[name, key] = self.counters.get((name, key), 0) + delta
+                return 0, self.counters[name, key]
+
+            def put(_s, key, value):
+                self.counters[name, key] = value
+                return 0
+            return lua.table_from({'IncreaseAndWait': increase, 'SetAndWait': put})
+
+        lua.globals()._DataStorageService = lua.table_from({
+            'GetGlobalDataStorage': global_store, 'GetSortableDataStorage': sortable_store})
+
+
+def world(db, index):
+    h = create_harness()
+    lua = h.lua
+    for name in ('AsyncSnapshotLogic', 'SharedStoragePolicyCatalogLogic', 'SharedEndgameStorageLogic',
+                 'SharedEndgameStorageSupportLogic', 'ChampionsSeasonPartStorageLogic',
+                 'ChampionsReplayArchiveStorageLogic', 'ChampionsLeagueCatalogLogic',
+                 'ChampionsLeaguePolicyLogic', 'ChampionsRegistrationDomainLogic',
+                 'ChampionsMatchRosterDomainLogic', 'ChampionsBracketDomainLogic',
+                 'ChampionsMatchDomainLogic', 'ChampionsSeasonDomainLogic',
+                 'ChampionsSimulationDomainLogic',
+                 'ChampionsLeagueLogic', 'EndgameApplicationLogic'):
+        h.load_class(name)
+    # Real authored data; the calendar is frozen to a single fixture tournament below.
+    with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/ChampionsRuleData.csv').open(encoding='utf-8-sig') as stream:
+        rules = {row['ruleKey']: int(row['value']) for row in csv.DictReader(stream)}
+    with (ROOT / 'RootDesk/MyDesk/Data/Catalogs/SharedStoragePolicyData.csv').open(encoding='utf-8-sig') as stream:
+        policy = list(csv.DictReader(stream))
+    lua.globals().championRules = lua.table_from(rules)
+    lua.globals().sharedPolicy = lua.table_from({row['policyKey']: row.get('stringValue') or int(row['numberValue']) for row in policy})
+    lua.globals()._UtilLogic.NewGuid = lambda _s: uuid.uuid4().hex
+    lua.globals().actorId = f'U{index}'
+    lua.execute(SETUP)
+    db.attach(h)
+    return h
+
+
+SETUP = r'''
+Environment.IsPublishedPlay=function() return true end
+DateTime.UtcNow.Elapsed=1000
+_UtilLogic.ElapsedSeconds=0
+_TimerService={SetTimerOnce=function() return 1 end, SetTimerRepeat=function() return 2 end, ClearTimer=function() end}
+SendEventRequestResultCode={OK=0}
+ChampionsSeasonChangedEvent=function() return {} end
+notifications={}
+_WorldInstanceService={RequestSendEventToAllWorldInstancesAsync=function(_,event,cb)
+    table.insert(notifications,event.SeasonId); cb(0,event) end}
+_SharedStoragePolicyCatalogLogic.EnsureLoaded=function() return true end
+_SharedStoragePolicyCatalogLogic.GetInteger=function(_,key) return sharedPolicy[key] end
+_SharedStoragePolicyCatalogLogic.GetString=function(_,key) return sharedPolicy[key] end
+_SharedStoragePolicyCatalogLogic.WaitBeforeCasRetry=function() end
+_ChampionsLeaguePolicyLogic.EnsureReady=function() return true end
+_ChampionsLeaguePolicyLogic.GetRuleInteger=function(_,key) assert(championRules[key],key);return championRules[key] end
+_ChampionsLeagueCatalogLogic.GetRuleInteger=_ChampionsLeaguePolicyLogic.GetRuleInteger
+_ChampionsLeaguePolicyLogic.GetLeagueOrder=function() return {{leagueId='TRACK_A'},{leagueId='TRACK_B'}} end
+_ChampionsLeaguePolicyLogic.IsLeague=function(_,id) return id=='TRACK_A' or id=='TRACK_B' end
+_ChampionsLeaguePolicyLogic.BuildSchedule=function() return {schemaVersion=6,registrationEndsAtUtcMs=2000,
+    preliminaryEndsAtUtcMs=10000000,mainEndsAtUtcMs=20000000,finalsEndsAtUtcMs=30000000,endsAtUtcMs=40000000} end
+_ChampionsLeaguePolicyLogic.GetEventConditions=function() return {schemaVersion=4,periodSeed=12} end
+_ChampionsLeaguePolicyLogic.GetWeeklyConditions=_ChampionsLeaguePolicyLogic.GetEventConditions
+_ChampionsLeaguePolicyLogic.BuildWeek=function() return {weekId='TEST',eventId='TEST',active=true} end
+_ChampionsLeaguePolicyLogic.BuildEvent=function() return {eventId='TEST',state='ACTIVE',active=true} end
+_ChampionsLeaguePolicyLogic.GetFairnessRules=function() return {} end
+_ChampionsLeaguePolicyLogic.GetRewardTier=function(_,league,stage,rank) return stage..':'..rank end
+_AutoExplorationPolicyCatalogLogic={IsCanonicalStrategyId=function(_,id) return id=='BOSS' end}
+_AutoExplorationPolicyCatalogLogic.NormalizeStrategyPlan=function(_,plan)
+    if type(plan)~='table' or plan.schemaVersion~=1 or plan.strategyId~='BOSS' then return nil end
+    local p=copy(plan);p.huntTokens=p.huntTokens or {};p.avoidTokens=p.avoidTokens or {};p.cooperateTokens=p.cooperateTokens or {};return p end
+_EndgameApplicationSupportLogic={SupportListAvailableCharacters=function() return {} end,
+    SupportTryGrantChampionsReward=function() return {ok=true,code='RESULTS_PENDING'} end}
+_RequestPayloadCodecLogic={DecodeRequestJson=function(_,raw) return _HttpService:JSONDecode(raw) end}
+_SystemTextCatalogLogic={Get=function(_,key) return key end}
+owner={GetComponent=function(_,name)
+    assert(name=='script.PlayerCoreDataComponent','only this instance local owner may be read')
+    return {GetOrCreatePublicOwnerId=function() return actorId end} end}
+_UserService.UserEntities.Values={owner}
+function registration(id)
+    local roster={}
+    for i=1,9 do roster[i]={sourceCharacterId=id..'C'..i,characterId=id..'C'..i,
+        maxHp=100,attack=10,magic=10,defense=5,magicDefense=5,power=50} end
+    return {schemaVersion=6,registrationId='R'..id,ownerToken=id,league='TRACK_A',
+        rosterSize=9,roster=roster,power=450,prelimMatchesPlayed=0}
+end
+function submitPlan(match)
+    return _HttpService:JSONEncode({matchId=match.matchId,roundIndex=match.roundIndex,
+        memberIds={actorId..'C1',actorId..'C2',actorId..'C3'},strategyId='BOSS',
+        strategyPlan={schemaVersion=1,strategyId='BOSS',huntTokens={},avoidTokens={},cooperateTokens={}}})
+end
+-- Only the expensive combat computation is stubbed. Prepare/submit/apply/archive/CAS are authored.
+_ChampionsSimulationDomainLogic.SimulateSharedChampionshipRound=function(_,squads,league,roundIndex,conditions)
+    local results,jobs,partyMap={},{},{}
+    for i,player in ipairs(squads) do
+        local pid='P0'..i
+        results[player.teamId]={score=100-i,bossWin=false,heavyInjuredIds={}}
+        jobs[player.teamId]={jobId=conditions.matchId..':'..roundIndex..':'..pid,partyId=pid,
+            directive='BOSS',championshipRound=true,rewardMode='PRACTICE'}
+        partyMap[pid]={partyId=pid,snapshots={}}
+    end
+    return {ok=true,results=results,jobs=jobs,replay={schemaVersion=1,parties=partyMap,nodes={},battleReplays={}}}
+end
+'''
+
+
+class CrossInstanceChampions(unittest.TestCase):
+    def setUp(self):
+        self.db = NativeStorage()
+
+    def test_other_matches_cannot_prune_a_players_latest_replay(self):
+        h=world(self.db,1)
+        h.lua.execute(r'''
+            local season=_ChampionsLeagueLogic:CreateSeasonState('TEST')
+            local domain=_ChampionsMatchDomainLogic
+            for i=1,25 do
+                DateTime.UtcNow.Elapsed=i
+                local result=domain:ApplyChampionshipReplayBundle(season,
+                    {replay={},jobs={['U'..i]={jobId='J'..i,partyId='P01'}}},'M'..i,1,'K'..i,true)
+                assert(result.ok)
+            end
+            for i=1,25 do
+                local ref=domain:ResolveOwnerReplayRef(season,'U'..i)
+                assert(ref and ref.cacheKey=='K'..i,'other matches pruned latest replay for U'..i)
+            end
+            local saved=_SharedEndgameStorageLogic:CompareAndSwapSeason('TEST','',season)
+            assert(saved.ok,saved.code)
+        ''')
+        restarted=world(self.db,2)
+        restarted.lua.execute(r'''
+            local loaded=_SharedEndgameStorageLogic:LoadSeasonRecord('TEST');assert(loaded.ok,loaded.code)
+            for i=1,25 do
+                local ref=_ChampionsMatchDomainLogic:ResolveOwnerReplayRef(loaded.season,'U'..i)
+                assert(ref and ref.cacheKey=='K'..i,'persisted latest replay missing')
+            end
+        ''')
+
+    def test_superseded_replay_history_stays_bounded_and_ai_seats_do_not_pin_it(self):
+        h=world(self.db,1)
+        h.lua.execute(r'''
+            local season=_ChampionsLeagueLogic:CreateSeasonState('TEST')
+            local domain=_ChampionsMatchDomainLogic
+            DateTime.UtcNow.Elapsed=1 -- Equal timestamps still need deterministic history pruning.
+            for i=1,40 do
+                assert(domain:ApplyChampionshipReplayBundle(season,{replay={},jobs={
+                    U1={jobId='J'..i,partyId='P01'},['AI:P:'..i]={jobId='A'..i,partyId='P02'}
+                }},'M'..i,1,string.format('K%02d',i),true).ok)
+            end
+            local count=0
+            for key,_ in pairs(season.championshipReplayBundles) do if key~='schemaVersion' then count=count+1 end end
+            assert(count==20,'AI seats or superseded owners pinned every old replay')
+            assert(domain:ResolveOwnerReplayRef(season,'U1').cacheKey=='K40')
+            assert(season.championshipReplayBundles.K20==nil)
+            for owner,key in pairs(season.latestChampionshipReplayKeyByOwner) do
+                if owner~='schemaVersion' then assert(season.championshipReplayBundles[key],'dangling index') end
+            end
+        ''')
+
+    def test_legacy_missing_and_foreign_owner_indices_are_repaired_before_pruning(self):
+        h=world(self.db,1)
+        h.lua.execute(r'''
+            local season={championshipReplayBundles={schemaVersion=1},
+                latestChampionshipReplayKeyByOwner={schemaVersion=1,U1='K2'}}
+            for i=1,25 do
+                season.championshipReplayBundles['K'..i]={cacheKey='K'..i,createdAtUtcMs=i,
+                    roundIndex=1,viewers={['U'..i]={jobId='J'..i}}}
+            end
+            _ChampionsMatchDomainLogic:PruneReplayBundles(season)
+            for i=1,25 do
+                local ref=_ChampionsMatchDomainLogic:ResolveOwnerReplayRef(season,'U'..i)
+                assert(ref and ref.cacheKey=='K'..i,'legacy index dropped another viewer')
+            end
+        ''')
+
+    def test_shared_bundle_is_retained_until_every_real_viewer_has_a_newer_result(self):
+        h=world(self.db,1)
+        h.lua.execute(r'''
+            local season={}
+            local domain=_ChampionsMatchDomainLogic
+            domain:GetTuning().bundleKeep=1
+            local function append(key,viewers)
+                assert(domain:ApplyChampionshipReplayBundle(season,{replay={},jobs=viewers},key,1,key,true).ok)
+            end
+            append('BOTH',{U1={jobId='one'},U2={jobId='two'}})
+            append('NEXT1',{U1={jobId='new-one'}})
+            assert(season.championshipReplayBundles.BOTH,'U2 still needs this shared result')
+            append('NEXT2',{U2={jobId='new-two'}})
+            assert(season.championshipReplayBundles.BOTH==nil,'unreferenced history exceeded budget')
+            assert(domain:ResolveOwnerReplayRef(season,'U1').cacheKey=='NEXT1')
+            assert(domain:ResolveOwnerReplayRef(season,'U2').cacheKey=='NEXT2')
+        ''')
+
+    def test_initial_read_failure_does_not_consume_season_creation(self):
+        h=world(self.db,1)
+        self.db.get_error=1000004
+        h.lua.execute("local r=_SharedEndgameStorageLogic:CompareAndSwapSeason('TEST','',_ChampionsLeagueLogic:CreateSeasonState('TEST'));assert(not r.ok)")
+        self.assertFalse(self.db.counters, 'read failure permanently consumed the only initializer')
+        self.db.get_error=0
+        h.lua.execute("local r=_SharedEndgameStorageLogic:CompareAndSwapSeason('TEST','',_ChampionsLeagueLogic:CreateSeasonState('TEST'));assert(r.ok,r.code)")
+
+    def test_idle_hint_read_lost_response_is_retried(self):
+        h=create_harness()
+        h.load_class('ChampionsSeasonRefreshLogic')
+        h.load_class('HeadquartersUILogic',{'RequestSeasonRefresh','NeedsSeasonRefresh'})
+        h.lua.execute(r'''
+            _UtilLogic.ElapsedSeconds=100
+            _UIScreenStateLogic={CurrentLayer='MODAL',CurrentScreen='PRODUCT_HOME'}
+            local view=_HeadquartersUILogic
+            view.CurrentScreen='CHAMPIONS';view.GetBridge=function() return {} end
+            view.GetSeason=function() return {seasonId='S',playerMatch={}} end
+            local count=0
+            _GameRequestBridgeSeasonLogic={RequestGetSeason=function() count=count+1 end}
+            local sync=_ChampionsSeasonRefreshLogic
+            sync:InvalidateSeason('S');sync:Tick();assert(count==1)
+            _UtilLogic.ElapsedSeconds=131
+            sync:Tick();sync:Tick();sync:Tick()
+            assert(count==2,'idle hint response loss permanently stopped automatic refresh')
+        ''')
+
+    def test_command_timeout_reconciles_without_resending_or_accepting_late_reply(self):
+        sys.path.insert(0, str(ROOT / 'tools/msw/tests/ui'))
+        from ui_request_ownership_regression import load_authored_handler
+        h=create_harness()
+        h.load_class('ChampionsSeasonRefreshLogic')
+        h.load_class('HeadquartersUILogic',{'RequestSeasonRefresh','NeedsSeasonRefresh',
+            'BeginChampionsMutation','GetPresenterContext','HandleHeadquartersSeasonResult'})
+        h.load_class('HeadquartersChampionsPresenterLogic',{'JoinQueue'})
+        load_authored_handler(h,'HeadquartersUILogic','OnHeadquartersRequestResult')
+        h.lua.execute(r'''
+            _UtilLogic.ElapsedSeconds=100
+            _UIScreenStateLogic={CurrentLayer='MODAL',CurrentScreen='PRODUCT_HOME'}
+            local view=_HeadquartersUILogic
+            view.CurrentScreen='CHAMPIONS';view.GetBridge=function() return {} end
+            view.GetSeason=function() return {seasonId='S',playerMatch={}} end
+            view.SetState=function() end
+            _PresentationCopyCatalogLogic={Text=function(_,key) return key end}
+            local reads,commands=0,0
+            _GameRequestBridgeSeasonLogic={RequestGetSeason=function() reads=reads+1 end,
+                RequestJoinChampionsQueue=function() commands=commands+1 end}
+            local context=view:GetPresenterContext()
+            _HeadquartersChampionsPresenterLogic:JoinQueue(context)
+            local commandId=view._T.hqMutationIds.JoinChampionsQueue
+            assert(commandId and commands==1 and view:NeedsSeasonRefresh())
+            _HeadquartersChampionsPresenterLogic:JoinQueue(context)
+            assert(commands==1,'pending command was duplicated')
+            local sync=_ChampionsSeasonRefreshLogic
+            sync:Tick();sync:Tick();sync:Tick();assert(reads==0)
+            _UtilLogic.ElapsedSeconds=131;sync:Tick()
+            assert(reads==1 and commands==1,'timeout must issue only a read')
+            assert(view._T.hqMutationIds.JoinChampionsQueue==nil)
+            _HeadquartersChampionsPresenterLogic:JoinQueue(context)
+            assert(commands==1,'uncertain command allowed another mutation before reconciliation')
+            view.ScreenRoot={Enable=true}
+            _HeadquartersAlliancePresenterLogic={IsAllianceOperation=function() return false end}
+            local payload={season={seasonId='S',playerMatch={},playerRegistration={}}}
+            local envelope={clientActionId=commandId,ok=true,payloadJson='fixture'}
+            local decoded=0
+            _UIPresentationEventBusLogic={DecodePresentationEnvelope=function() return envelope end,
+                DecodeObject=function() decoded=decoded+1;return payload end}
+            view:OnHeadquartersRequestResult({Action='JoinChampionsQueue',Topic='REQUEST_RESULT'})
+            assert(decoded==0 and view:NeedsSeasonRefresh(),'late command was accepted')
+            -- Failed read retains reconciliation even though this player was previously idle.
+            envelope={clientActionId=view._T.hqReadIds.GetSeason,ok=false,code='TEMPORARY'}
+            view.FormatErrorMessage=function() return '' end
+            view:OnHeadquartersRequestResult({Action='GetSeason',Topic='REQUEST_RESULT'})
+            assert(view:NeedsSeasonRefresh())
+            _UtilLogic.ElapsedSeconds=147;sync:Tick();sync:Tick();sync:Tick();assert(reads==2)
+            -- Successful real response handling clears the retry condition; visual ports are inert.
+            _HeadquartersChampionsPresenterLogic.CaptureSeasonPayload=function() end
+            _HeadquartersChampionsPresenterLogic.RefreshStrategySummary=function() end
+            view.UpdateLeagueButtons=function() end
+            view.BuildHeadquartersSeasonLines=function() return {} end
+            view.RegisterSeasonButton=nil;view.JoinChampionsQueueButton=nil;view.SubmitChampionsRoundButton=nil
+            view.ChampionsBody={Text=''}
+            envelope={clientActionId=view._T.hqReadIds.GetSeason,ok=true,payloadJson='fixture'}
+            view:OnHeadquartersRequestResult({Action='GetSeason',Topic='REQUEST_RESULT'})
+            assert(decoded==1 and not view:NeedsSeasonRefresh() and not view._T.championsCommandUncertain)
+            _UtilLogic.ElapsedSeconds=200;for i=1,6 do sync:Tick() end;assert(reads==2)
+        ''')
+
+    def test_notification_transport_exception_is_isolated_after_commit(self):
+        h=world(self.db,1)
+        h.lua.execute(r'''
+            local r=_SharedEndgameStorageLogic:CompareAndSwapSeason('TEST','',_ChampionsLeagueLogic:CreateSeasonState('TEST'))
+            assert(r.ok,r.code)
+            _WorldInstanceService.RequestSendEventToAllWorldInstancesAsync=function() error('transport unavailable') end
+            _ChampionsSeasonPartStorageLogic:FlushSeasonNotifications()
+            assert(_ChampionsSeasonPartStorageLogic.NotificationTimerId==0)
+            assert(_SharedEndgameStorageLogic:LoadSeasonRecord('TEST').ok)
+        ''')
+
+    def test_six_worlds_match_submit_and_reload_results_with_cas_conflict(self):
+        worlds = [world(self.db, i) for i in range(1, 7)]
+        for h in worlds:
+            h.lua.execute("local r=_EndgameApplicationLogic:PersistSeasonRegistration('TEST',registration(actorId),'register-'..actorId,1000);assert(r.ok,r.code)")
+        for h in worlds:
+            h.lua.execute("DateTime.UtcNow.Elapsed=3000; local r=_EndgameApplicationLogic:JoinChampionsQueue(owner,'join-'..actorId);assert(r.ok,r.code)")
+        for h in worlds:
+            h.lua.execute("loaded=_SharedEndgameStorageLogic:LoadSeasonRecord('TEST'); assert(loaded.ok,loaded.code); match=_ChampionsMatchDomainLogic:FindActiveMatch(loaded.season,actorId);assert(match and #match.players==6);for _,p in ipairs(match.players) do assert(not p.isAi) end")
+        ids = [h.lua.globals().match.matchId for h in worlds]
+        self.assertEqual(len(set(ids)), 1)
+        # U2 commits after U1 reads; U1 must re-read and preserve both plans.
+        self.db.before_update = lambda: worlds[1].lua.execute("local r=_EndgameApplicationLogic:SubmitChampionsRound(owner,submitPlan(match),'submit-U2');assert(r.ok,r.code)")
+        worlds[0].lua.execute("local r=_EndgameApplicationLogic:SubmitChampionsRound(owner,submitPlan(match),'submit-U1');assert(r.ok,r.code);assert(r.attempts==2)")
+        for h in worlds[2:]:
+            h.lua.execute("local r=_EndgameApplicationLogic:SubmitChampionsRound(owner,submitPlan(match),'submit-'..actorId);assert(r.ok,r.code)")
+        # Every isolated world, including a completely new process, sees the committed round.
+        restarted = world(self.db, 1)
+        for h in worlds + [restarted]:
+            h.lua.execute("local loaded=_SharedEndgameStorageLogic:LoadSeasonRecord('TEST');assert(loaded.ok,loaded.code);local m=_ChampionsMatchDomainLogic:FindActiveMatch(loaded.season,actorId);assert(m.roundIndex==2);for _,p in ipairs(m.players) do assert(#p.roundScores==1 and p.totalScore>0) end;local job=_ChampionsLeagueLogic:ResolveOwnerChampionshipJob(loaded.season,actorId);assert(job and job.result and job.result.replay,'remote archive result missing')")
+        # Late repeat of round 1 cannot apply to round 2, even after reconnect.
+        worlds[0].lua.execute("local r=_EndgameApplicationLogic:SubmitChampionsRound(owner,submitPlan(match),'submit-U1');assert(r.ok,r.code);local loaded=_SharedEndgameStorageLogic:LoadSeasonRecord('TEST');local m=_ChampionsMatchDomainLogic:FindActiveMatch(loaded.season,actorId);assert(m.roundIndex==2 and m.plans[actorId]==nil)")
+        # Complete the other rounds through each participant's local application entry.
+        for round_index in (2, 3):
+            for h in worlds:
+                h.lua.execute("local loaded=_SharedEndgameStorageLogic:LoadSeasonRecord('TEST');local current=_ChampionsMatchDomainLogic:FindActiveMatch(loaded.season,actorId);local r=_EndgameApplicationLogic:SubmitChampionsRound(owner,submitPlan(current),'round-'..current.roundIndex..'-'..actorId);assert(r.ok,r.code)")
+        for h in worlds + [restarted]:
+            h.lua.execute("local r=_EndgameApplicationLogic:GetSeason(owner);assert(r.ok,r.code);assert(not r.season.playerMatch.active);assert(r.season.playerRegistration.prelimMatchesPlayed==1);assert(r.championshipJob.result.replay.playerPartyId~='');local loaded=_SharedEndgameStorageLogic:LoadSeasonRecord('TEST');local count=0;for id,m in pairs(loaded.season.matches) do if id~='schemaVersion' then count=count+1;assert(m.status=='RESOLVED' and m.roundIndex==4);for _,p in ipairs(m.players) do assert(#p.roundScores==3 and p.totalScore==p.roundScores[1]*3) end end end;assert(count==1)")
+
+    def test_native_missing_key_creation_and_losing_initializer_cannot_overwrite(self):
+        a,b = world(self.db,1),world(self.db,2)
+        for h in (a,b):
+            h.lua.execute("candidate=_ChampionsLeagueLogic:CreateSeasonState('TEST')")
+        a.lua.execute("assert(_SharedEndgameStorageLogic:CompareAndSwapSeason('TEST','',candidate).ok)")
+        committed = self.db.values['DungeonExplorersSeasons','season:TEST']
+        b.lua.execute("local r=_SharedEndgameStorageLogic:CompareAndSwapSeason('TEST','',candidate);assert(not r.ok and r.conflict)")
+        self.assertEqual(self.db.values['DungeonExplorersSeasons','season:TEST'],committed)
+        self.assertEqual(sum(op[0]=='set' for op in self.db.writes),1)
+
+    def test_preexisting_season_without_initializer_seed_is_preserved(self):
+        h=world(self.db,1)
+        self.db.values['DungeonExplorersSeasons','season:TEST']='legacy-authoritative-manifest'
+        h.lua.execute("local r=_SharedEndgameStorageLogic:CompareAndSwapSeason('TEST','',_ChampionsLeagueLogic:CreateSeasonState('TEST'));assert(not r.ok and r.conflict)")
+        self.assertEqual(self.db.values['DungeonExplorersSeasons','season:TEST'],'legacy-authoritative-manifest')
+        self.assertFalse(self.db.writes)
+
+    def test_both_native_absence_shapes_and_empty_corruption(self):
+        h=world(self.db,1)
+        for code in (0,1000002):
+            self.db.missing_code=code
+            h.lua.execute("local r=_SharedEndgameStorageLogic:LoadSeasonRecord('ABSENT');assert(not r.ok and r.missing,r.code)")
+            h.lua.execute("local s=_ChampionsLeagueLogic:CreateSeasonState('MISSING-'..tostring("+str(code)+"));local r=_SharedEndgameStorageLogic:CompareAndSwapSeason(s.seasonId,'',s);assert(r.ok,r.code)")
+        self.db.values['DungeonExplorersSeasons','season:EMPTY']=''
+        h.lua.execute("local r=_SharedEndgameStorageLogic:LoadSeasonRecord('EMPTY');assert(not r.ok and not r.missing and r.code=='SEASON_PAYLOAD_EMPTY')")
+
+    def test_unconfirmed_initialization_never_retries_unconditional_set(self):
+        h=world(self.db,1)
+        self.db.set_error=1000004
+        h.lua.execute("candidate=_ChampionsLeagueLogic:CreateSeasonState('TEST');local r=_SharedEndgameStorageLogic:CompareAndSwapSeason('TEST','',candidate);assert(not r.ok and r.code=='SEASON_INITIALIZATION_UNCONFIRMED')")
+        self.db.set_error=0
+        h.lua.execute("local r=_SharedEndgameStorageLogic:CompareAndSwapSeason('TEST','',candidate);assert(not r.ok and r.code=='SEASON_INITIALIZATION_PENDING')")
+        self.assertEqual(sum(op[0]=='set' for op in self.db.writes),1)
+
+    def test_lost_success_response_is_reconciled_and_quota_rejection_can_retry(self):
+        h=world(self.db,1)
+        self.db.set_error=1000004; self.db.commit_on_error=True
+        h.lua.execute("local r=_SharedEndgameStorageLogic:CompareAndSwapSeason('TEST','',_ChampionsLeagueLogic:CreateSeasonState('TEST'));assert(r.ok and r.reconciled)")
+        self.db.set_error=1000005; self.db.commit_on_error=False
+        h.lua.execute("local r=_SharedEndgameStorageLogic:CompareAndSwapSeason('QUOTA','',_ChampionsLeagueLogic:CreateSeasonState('QUOTA'));assert(not r.ok)")
+        self.db.set_error=0
+        h.lua.execute("local r=_SharedEndgameStorageLogic:CompareAndSwapSeason('QUOTA','',_ChampionsLeagueLogic:CreateSeasonState('QUOTA'));assert(r.ok,r.code)")
+
+    def test_parts_failure_does_not_publish_or_notify(self):
+        h=world(self.db,1); self.db.fail_parts=True
+        h.lua.execute("local r=_SharedEndgameStorageLogic:CompareAndSwapSeason('TEST','',_ChampionsLeagueLogic:CreateSeasonState('TEST'));assert(not r.ok);assert(next(_ChampionsSeasonPartStorageLogic.PendingSeasonNotifications)==nil)")
+        self.assertNotIn(('DungeonExplorersSeasons','season:TEST'),self.db.values)
+
+    def test_notifications_coalesce_and_do_not_change_committed_state(self):
+        h=world(self.db,1)
+        h.lua.execute("local season=_ChampionsLeagueLogic:CreateSeasonState('TEST');local r=_SharedEndgameStorageLogic:CompareAndSwapSeason('TEST','',season);assert(r.ok);local r2=_SharedEndgameStorageLogic:CompareAndSwapSeason('TEST',r.token,season);assert(r2.ok);assert(#notifications==0);_ChampionsSeasonPartStorageLogic:FlushSeasonNotifications();assert(#notifications==1 and notifications[1]=='TEST')")
+
+    def test_visible_observer_and_request_ownership(self):
+        h=create_harness()
+        h.load_class('ChampionsSeasonRefreshLogic')
+        h.load_class('HeadquartersUILogic',{'RequestSeasonRefresh','NeedsSeasonRefresh'})
+        h.lua.execute(r'''
+            _UtilLogic.ElapsedSeconds=100
+            _UIScreenStateLogic={CurrentLayer='MODAL',CurrentScreen='PRODUCT_HOME'}
+            local view=_HeadquartersUILogic
+            view.CurrentScreen='CHAMPIONS'
+            view.GetBridge=function() return {} end
+            view.SetState=function() error('background refresh must not flash loading') end
+            local season={seasonId='S',playerMatch={queued=true}}
+            view.GetSeason=function() return season end
+            local requests=0
+            _GameRequestBridgeSeasonLogic={RequestGetSeason=function() requests=requests+1 end}
+            local sync=_ChampionsSeasonRefreshLogic
+            sync:Tick();sync:Tick();assert(requests==0);sync:Tick();assert(requests==1)
+            sync:InvalidateSeason('S');sync:InvalidateSeason('OTHER');sync:Tick();assert(requests==1,'overlapping request')
+            assert(sync.DirtySeasonId=='S','foreign season erased current invalidation')
+            _UtilLogic.ElapsedSeconds=131;sync:Tick();assert(requests==2,'lost response must recover')
+            view._T.hqReadIds.GetSeason=nil
+            _UtilLogic.ElapsedSeconds=140
+            view._T.hqMutationIds={SubmitChampionsRound='pending'}
+            sync:InvalidateSeason('S');sync:Tick();assert(requests==2,'must preserve pending submit')
+            view._T.hqMutationIds={};sync:Tick();assert(requests==3)
+            view._T.hqReadIds.GetSeason=nil;_UtilLogic.ElapsedSeconds=160
+            _UIScreenStateLogic.CurrentScreen='AUTO_REPLAY';sync:InvalidateSeason('S')
+            for i=1,6 do sync:Tick() end;assert(requests==3,'hidden championship may not steal replay screen')
+            _UIScreenStateLogic.CurrentScreen='PRODUCT_HOME';sync:Tick();assert(requests==4)
+            view._T.hqReadIds.GetSeason=nil;_UtilLogic.ElapsedSeconds=180
+            view._T.championsNeedsRefresh=false -- An accepted server DTO has completed the read.
+            season.playerMatch={};sync:InvalidateSeason('OTHER')
+            for i=1,6 do sync:Tick() end;assert(requests==4,'idle season and foreign hints must not poll')
+        ''')
+
+
+if __name__=='__main__':
+    unittest.main(verbosity=2)

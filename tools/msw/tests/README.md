@@ -435,3 +435,5 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 
 - `economy/tuning_policy_boundary_regression.py`: 보스 추가 등급/계승/치료 가격/침대 가동/비용/환율/에너지/고유 기능의 데이터 소유권과 거부 경계.
 - `tooling/tuning_file_ratchet.test.cjs`: 전체 후보 감소가 다른 파일의 증가를 숨기지 않는 경고, 신규 파일 기준 0, 손상된 기준 파일 거부.
+
+`tooling/role_dependency_boundary_regression.py`는 실제 위임·등록·handler 본문으로 정산 API 호환, 조립 시작 순서, 퇴장 transient 해제, 진단 한도 복사와 widget descriptor를 검사한다. 시즌 파트 IO의 누락·부분 성공·Maker 경로, 공용 배치 경계의 global/user 선택과 네이티브 결과 객체 보존, 행동 메타데이터 정책의 우선순위도 보호한다. `dependency_cycle_ratchet.test.cjs`의 effective role 검사는 전체 직접·소유자 전달 간선의 역할 계약을 보호한다. 설치 callback의 실행 간선은 기존 composition port 검사로 별도 추적한다.

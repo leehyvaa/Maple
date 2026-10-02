@@ -6,6 +6,7 @@
 // Monster attack / hit / death cues are left out on purpose: their RUIDs come from each monster's own resource.
 import fs from 'node:fs';
 import path from 'node:path';
+import {createRequire} from 'node:module';
 import {tryLoad, readText, root, json, sound} from './common.mjs';
 import {linkOf} from './catalog.mjs';
 
@@ -84,14 +85,16 @@ export function buildSounds(warn) {
 
   // Map-level BGM (SoundComponent with Bgm=true) plays on map enter before any screen route picks a state.
   const mapBgm = [];
+  const require = createRequire(import.meta.url);
+  const {MapBuilder} = require(path.join(root, '.agents/skills/msw-general/scripts/map/msw_map_builder.cjs'));
+  const {UIBuilder} = require(path.join(root, 'tools/msw/builders/lib/project_ui_builder.cjs'));
   for (const file of walk(path.join(root, 'map'), '.map')) {
-    const text = readText(file);
-    for (const m of text.matchAll(/"@type":\s*"MOD\.Core\.SoundComponent"([\s\S]*?)\}/g)) {
-      const body = m[1];
-      const ruid = (body.match(/"AudioClipRUID":\s*"([^"]*)"/) || [])[1] || '';
-      const isBgm = /"Bgm":\s*true/.test(body);
-      mapBgm.push({map: path.basename(file, '.map'), file: rel(file), ruid, bgm: isBgm, playOnEnable: /"PlayOnEnable":\s*true/.test(body),
-        volume: Number((body.match(/"Volume":\s*([\d.]+)/) || [])[1] ?? 1), enabled: !/"Enable":\s*false/.test(body),
+    const map = MapBuilder.read(file);
+    for (const entity of map.listEntities().filter(e => e.componentNames.split(',').includes('MOD.Core.SoundComponent'))) {
+      const body = map.component(entity.path, 'MOD.Core.SoundComponent');
+      const ruid = String(body.AudioClipRUID?.DataId || body.AudioClipRUID || '');
+      mapBgm.push({map: path.basename(file, '.map'), file: rel(file), ruid, bgm: body.Bgm === true, playOnEnable: body.PlayOnEnable === true,
+        volume: Number(body.Volume ?? 1), enabled: body.Enable !== false,
         audio: sound(ruid), link: linkOf(ruid, `${path.basename(file)} SoundComponent.AudioClipRUID`)});
     }
   }
@@ -103,10 +106,11 @@ export function buildSounds(warn) {
   const sources = mluaFiles.map(f => ({file: rel(f), lines: readText(f).split('\n')}));
   const calls = []; // {cue, file, line, owner, dynamic}
   for (const {file, lines} of sources) lines.forEach((line, i) => {
+    if (/^\s*--/.test(line)) return;
     const m = line.match(/_AudioCueLogic:(Play|PlayDynamic|PlayDynamicScaled|StartLoop)\((.*)$/);
     if (!m) return;
-    const literals = [...m[2].matchAll(/"([A-Z][A-Z0-9_]*)"/g)].map(x => x[1]);
-    for (const cue of literals) calls.push({cue, file, line: i + 1, owner: ownerAt(lines, i), cls: path.basename(file, '.mlua'), dynamic: m[1] !== 'Play'});
+    const cue = m[2].match(/^\s*"([A-Z][A-Z0-9_]*)"/)?.[1];
+    if (cue) calls.push({cue, file, line: i + 1, owner: ownerAt(lines, i), cls: path.basename(file, '.mlua'), dynamic: m[1] !== 'Play'});
   });
   const presets = tryLoad('UIMotionPresetData.csv', warn).filter(p => p.audioCueKey);
   const presetUsers = id => sources.flatMap(({file, lines}) => lines.map((l, i) => l.includes(`"${id}"`) ? {file, line: i + 1, owner: ownerAt(lines, i), cls: path.basename(file, '.mlua')} : null)).filter(Boolean)
@@ -153,8 +157,15 @@ export function buildSounds(warn) {
       if (m) { const w = widgetMap.get(m[1]) || {ruid: m[1], kinds: new Set(), count: 0}; w.kinds.add(section); w.count++; widgetMap.set(m[1], w); }
     });
   }
-  const uiFiles = walk(path.join(root, 'ui'), '.ui').map(f => readText(f));
-  const widgetInUse = uiFiles.some(t => /UI(Style)?(Switch|CheckBox|RadioButton|Toggle)|UICompoundButton/.test(t))
+  const uiComponents = [];
+  const output = console.log; console.log = () => {};
+  try {
+    for (const file of walk(path.join(root, 'ui'), '.ui')) {
+      const ui = UIBuilder.read(file);
+      for (const entity of ui.listEntities()) uiComponents.push(ui.find(entity.path)?.componentNames || '');
+    }
+  } finally { console.log = output; }
+  const widgetInUse = uiComponents.some(t => /UI(Style)?(Switch|CheckBox|RadioButton|Toggle)|UICompoundButton/.test(t))
     || sources.some(s => s.lines.some(l => /AddComponent\((UI(Style)?(Switch|CheckBox|RadioButton|Toggle)|UICompoundButton)/.test(l)));
   const widgets = [...widgetMap.values()].map(w => ({ruid: w.ruid, kinds: [...w.kinds], count: w.count, inUse: widgetInUse,
     audio: sound(w.ruid), link: linkOf(w.ruid, 'UICompoundButtonStyleLogic SoundRUID')}));

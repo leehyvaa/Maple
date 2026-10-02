@@ -80,7 +80,7 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         # League scoring is exercised by tools/msw/tests/league; these cases only need a no-pending-match port.
         self.lua.execute(r'''
         stage3_league_settle_calls = {}
-        _LeagueApplicationLogic = {
+        _LeagueApplicationSupportLogic = {
             SettleMatch=function(self, owner, runId) table.insert(stage3_league_settle_calls, 'MANUAL:' .. tostring(runId))
                 return {ok=true, code='LEAGUE_NO_PENDING_MATCH'} end,
             SettleAutoMatch=function(self, owner, jobId) table.insert(stage3_league_settle_calls, 'AUTO:' .. tostring(jobId))
@@ -552,7 +552,7 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
             end,
             Failure=function(self, code, key, version) return {ok=false,code=code,version=version,payloadJson=''} end
         }
-        _ExplorationSettlementApplicationLogic = {
+        _ExplorationSettlementServiceLogic = {
             ClaimAuto=function(self, owner, squadId, jobId, actionId)
                 return {ok=true,code='OK',version=3,payloadJson=_HttpService:JSONEncode({job={jobId=jobId,state='SETTLEMENT'}})}
             end
@@ -561,7 +561,7 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
             stage3_pending_terminal:GetEphemeralAutoRuntime('auto:terminal-response').job)}}
         stage3_pending_terminal.CreateWorkingCopy=function() return stage3_pending_terminal_data end
         stage3_pending_terminal.GetAutoJobFromData=function(self, data, squadId) return data.jobs.AUTO end
-        stage3_run_projection = {GetData=function() return {state='NONE',run={runId=''}} end}
+        stage3_run_projection = {GetData=function() return {state='NONE',run={runId=''}} end, BuildClientRun=function(self, run) return run end}
         stage3_owner_terminal={PlayerComponent={ProfileCode='profile'}}
         function stage3_owner_terminal:GetComponent(name)
             if name=='script.PendingJobComponent' then return stage3_pending_terminal end
@@ -830,7 +830,7 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
             Begin=function() return {ok=true} end, Rollback=function() end,
             Commit=function() stage3_login_commits=stage3_login_commits+1; return {ok=true} end
         }
-        _ExplorationSettlementApplicationLogic={ClaimManual=function() stage3_login_claims=stage3_login_claims+1; return {ok=true} end}
+        _ExplorationSettlementServiceLogic={ClaimManual=function() stage3_login_claims=stage3_login_claims+1; return {ok=true} end}
         ''')
         bootstrap.RecoverEphemeralExplorationOnLogin(bootstrap, self.lua.globals().stage3_owner_login)
         self.assertEqual(self.lua.globals().stage3_login_claims, 0)
@@ -844,7 +844,7 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         stage3_active_header={state='FINISHED_UNCLAIMED',version=8,
             run={runId='run-terminal',storageModel='EPHEMERAL_RUN_V1',settlementDraftStorageKey='manual-settlement-draft:run-terminal'}}
         stage3_run_login.PrepareEphemeralDisconnectAbandon=function() return {ok=true,changed=false,preserved=true,runId='run-terminal'} end
-        _ExplorationSettlementApplicationLogic.ClaimManual=function(self, owner, profile, runId, version, action)
+        _ExplorationSettlementServiceLogic.ClaimManual=function(self, owner, profile, runId, version, action)
             stage3_login_claims=stage3_login_claims+1; return {ok=true,code='OK'}
         end
         ''')
@@ -929,6 +929,8 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         _LeagueApplicationSupportLogic = {PreserveClaimedRunBeforeDispatch = function() return {ok = true} end}
         _PersistenceDomainRegistryLogic = {
             PendingJobsKey = 'PendingJobs', ActiveRunKey = 'ActiveRun', CharactersKey = 'Characters',
+            InventoryKey = 'Inventory', ResourcesKey = 'Resources', LeagueKey = 'League', PlayerCoreKey = 'PlayerCore',
+            QuestProgressKey = 'QuestProgress', AchievementProgressKey = 'AchievementProgress', GameplayFactOutboxKey = 'GameplayFactOutbox',
             GetDescriptor = function(_, k)
                 if k == 'PendingJobs' then return {componentType = 'script.PendingJobComponent'} end
                 if k == 'ActiveRun' then return {componentType = 'script.PlayerRunStateComponent'} end
@@ -1093,6 +1095,8 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
 
         _PersistenceDomainRegistryLogic = {
             PendingJobsKey = 'PendingJobs', ActiveRunKey = 'ActiveRun', CharactersKey = 'Characters',
+            InventoryKey = 'Inventory', ResourcesKey = 'Resources', LeagueKey = 'League', PlayerCoreKey = 'PlayerCore',
+            QuestProgressKey = 'QuestProgress', AchievementProgressKey = 'AchievementProgress', GameplayFactOutboxKey = 'GameplayFactOutbox',
             GetStorageKeys = function() return {'PendingJobs', 'ActiveRun', 'Characters'} end,
             GetDescriptor = function(_, k)
                 return {maxBytes = 50000, warnBytes = 30000,
@@ -1300,7 +1304,7 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         self.assertTrue(abandon_result["ok"])
         self.assertFalse(abandon_result["changed"])
 
-        settle_app = self.h.load_class("ExplorationSettlementApplicationLogic", {"ClaimManual"})
+        settle_app = self.h.load_class("ExplorationSettlementServiceLogic", {"ClaimManual"})
         self.lua.globals().stage3_race_run_state = run_state
         self.lua.execute(r'''
         stage3_race_owner = {PlayerComponent = {ProfileCode = 'profile'}}
@@ -1326,7 +1330,7 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
             Begin = function(self, owner, participants) return {ok = true, participants = participants} end,
             Rollback = function() end
         }
-        _ExplorationSettlementApplicationLogic = {
+        _ExplorationSettlementServiceLogic = {
             Result = function(self, v) return v end,
             Failure = function(self, code) return {ok = false, code = code} end
         }
@@ -1377,6 +1381,8 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
         end
         _PersistenceDomainRegistryLogic = {
             PendingJobsKey = 'PendingJobs', ActiveRunKey = 'ActiveRun', CharactersKey = 'Characters',
+            InventoryKey = 'Inventory', ResourcesKey = 'Resources', LeagueKey = 'League', PlayerCoreKey = 'PlayerCore',
+            QuestProgressKey = 'QuestProgress', AchievementProgressKey = 'AchievementProgress', GameplayFactOutboxKey = 'GameplayFactOutbox',
             GetDescriptor = function(_, k)
                 if k == 'PendingJobs' then return {componentType = 'script.PendingJobComponent'} end
                 if k == 'ActiveRun' then return {componentType = 'script.PlayerRunStateComponent'} end
@@ -1389,7 +1395,7 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
             Rollback = function() end,
             Commit = function(self, uow, opt) return {ok = false, code = 'DB_ERROR'} end
         }
-        _ExplorationSettlementApplicationLogic = {ClaimManual = function() return {ok = true} end}
+        _ExplorationSettlementServiceLogic = {ClaimManual = function() return {ok = true} end}
         ''')
         bootstrap.RecoverEphemeralExplorationOnLogin(bootstrap, self.lua.globals().stage3_real_owner)
         self.assertEqual(self.lua.globals().stage3_real_fail_code, "EPHEMERAL_LOGIN_CLEANUP_SAVE_FAILED")

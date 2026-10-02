@@ -2,27 +2,55 @@
 script MonsterSkillV2EffectLogic extends Logic
 
 	@ExecSpace("ServerOnly")
-	method boolean Lock(table target, string key, integer tick, number seconds)
-		-- Same-skill reapplication limits are per recipient, independent of the caster.
-		target.v2Locks=target.v2Locks or {}
-		if tick<(target.v2Locks[key] or 0) then return false end
-		target.v2Locks[key]=tick+_MonsterSkillV2CombatLogic:Ticks(seconds)
-		return true
+	method string StatDebuffKind(string field, number amount)
+		-- Compatibility entry point; the shared manager owns the behavior.
+		return _CombatStatusSemanticsLogic:StatKind(field,amount)
 	end
 
 	@ExecSpace("ServerOnly")
+	method string DotDebuffKind(table operation)
+		-- Compatibility entry point; the shared manager owns the behavior.
+		return _CombatStatusSemanticsLogic:DotKind(operation)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer CountDebuffKinds(table target, table units, integer tick)
+		-- Adapt special counters once, then use the common semantic index.
+		_UniqueSkillEvolutionCombatLogic:RefreshDebuffs(target,units,tick)
+		return _CombatStatusLogic:CountDebuffKinds(target,tick)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ExtendDebuff(table ctx, table target, table op)
+		-- Extension uses the same metadata regardless of the source skill.
+		_UniqueSkillEvolutionCombatLogic:RefreshDebuffs(target,ctx.units,ctx.tick)
+		_CombatStatusLogic:ExtendOne(target,ctx.tick,_CombatSkillPrimitiveLogic:Ticks(op.seconds),op.capBp)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Lock(table target, string key, integer tick, number seconds)
+		-- Delegate the shared contract to its independent owner.
+		return _CombatSkillEffectStateLogic:Lock(target, key, tick, seconds)
+	end
+	@ExecSpace("ServerOnly")
 	method void Cooldown(table ctx, table target, table op)
 		-- Mutate remaining cooldowns only; exclude this cast and every ultimate regardless of rarity.
+		-- Cache session catalog reads only for this invocation; do not evaluate unused branches.
+		local invocationRules1 = {}
+		local function readInvocationRule1(key)
+			if invocationRules1[key] == nil then invocationRules1[key] = _CombatRuntimeCatalogLogic:GetInteger(key) end
+			return invocationRules1[key]
+		end
 		local recipients={target}
 		if op.target == "SELF" then recipients={ctx.source}
 		elseif op.target == "ALLIES" then
-			recipients=_MonsterSkillV2CombatLogic:Targets(ctx.source,ctx.source,ctx.units,op.targets or 3,op.radius or -1,true,false)
+			recipients=_CombatSkillPrimitiveLogic:Targets(ctx.source,ctx.source,ctx.units,op.targets or _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_COOLDOWN_ALLY_TARGETS"),op.radius or -1,true,false)
 		end
 		for _,recipient in ipairs(recipients) do
 			if op.interval == nil or self:Lock(recipient,ctx.id..":CD",ctx.tick,op.interval) then
 				local skills={}
 				for _,skill in ipairs(recipient.skills or {}) do
-					if skill.id ~= ctx.id and _SkillLoadoutPolicyLogic:PlacementGrade(skill) ~= "ULTIMATE"
+					if skill.id ~= ctx.id and _SkillPlacementPolicyLogic:PlacementGrade(skill) ~= "ULTIMATE"
 						and (recipient.cooldownUntil[skill.id] or 0)>ctx.tick then table.insert(skills,skill) end
 				end
 				table.sort(skills,function(a,b)
@@ -32,8 +60,8 @@ script MonsterSkillV2EffectLogic extends Logic
 				for index,skill in ipairs(skills) do
 					if not op.longest or index == 1 then
 						local remaining=recipient.cooldownUntil[skill.id]-ctx.tick
-						local delta=op.seconds*1000/_CombatRuntimeCatalogLogic:GetInteger("STEP_MS")+remaining*(op.bp or 0)/10000
-						if op.capSeconds ~= nil then delta=math.max(-_MonsterSkillV2CombatLogic:Ticks(op.capSeconds),delta) end
+						local delta=op.seconds*1000/readInvocationRule1("STEP_MS")+remaining*(op.bp or 0)/10000
+						if op.capSeconds ~= nil then delta=math.max(-_CombatSkillPrimitiveLogic:Ticks(op.capSeconds),delta) end
 						recipient.cooldownUntil[skill.id]=math.max(ctx.tick,recipient.cooldownUntil[skill.id]+math.ceil(delta))
 					end
 				end
@@ -48,17 +76,17 @@ script MonsterSkillV2EffectLogic extends Logic
 		local removed=math.min(before,op.amount or before*(op.bp or 0)/10000)
 		if op.capBp ~= nil then removed=math.min(removed,(target.maxMp or 0)*op.capBp/10000) end
 		target.mp=math.max(0,before-removed)
-		_MonsterSkillV2CombatLogic:Cue(ctx,"MP",target,{unitId=target.id,mp=target.mp,maxMp=target.maxMp or 0})
+		_CombatSkillPrimitiveLogic:Cue(ctx,"MP",target,{unitId=target.id,mp=target.mp,maxMp=target.maxMp or 0})
 		local receiver=nil
 		if op.recipient == "SELF" then receiver=ctx.source
 		elseif op.recipient == "ALLY" then
-			receiver=_MonsterSkillV2CombatLogic:Targets(ctx.source,ctx.source,ctx.units,1,-1,true,true)[1]
+			receiver=_CombatSkillPrimitiveLogic:Targets(ctx.source,ctx.source,ctx.units,1,-1,true,true)[1]
 		end
 		if receiver ~= nil and removed>0 and removed>=(op.minimum or 0) then
-			_PlacementCombatManaLogic:Gain(receiver,removed,ctx.cues,ctx.tick)
+			_CombatManaStateLogic:Gain(receiver,removed,ctx.cues,ctx.tick)
 		end
 		if removed>0 and op.damagePerMpBp ~= nil then
-			_MonsterSkillV2CombatLogic:Damage(ctx,target,math.min(op.damageCapBp,removed*op.damagePerMpBp),{})
+			_CombatSkillPrimitiveLogic:Damage(ctx,target,math.min(op.damageCapBp,removed*op.damagePerMpBp),{})
 		end
 	end
 
@@ -69,22 +97,22 @@ script MonsterSkillV2EffectLogic extends Logic
 		local stack=target.v2Stacks[ctx.id]
 		if stack == nil or ctx.tick>=stack.expireTick then stack={count=0} target.v2Stacks[ctx.id]=stack end
 		stack.count=math.min(op.count,stack.count+1)
-		stack.expireTick=ctx.tick+_MonsterSkillV2CombatLogic:Ticks(op.sec)
+		stack.expireTick=ctx.tick+_CombatSkillPrimitiveLogic:Ticks(op.sec)
 		stack.sourceId,stack.cap=ctx.source.id,op.count
 		if op.kind == "DEFENSE" then
-			_MonsterSkillV2CombatLogic:Stat(ctx,target,"physicalReductionBp",op.bp*stack.count,op.sec,"")
+			_CombatSkillPrimitiveLogic:Stat(ctx,target,"physicalReductionBp",op.bp*stack.count,op.sec,"")
 		elseif stack.count>=op.count and (op.interval == nil or self:Lock(target,ctx.id..":STACK",ctx.tick,op.interval)) then
 			_CombatInspectionProjectionLogic:Proc(ctx.cues,ctx.tick,ctx.source,target,ctx.id,stack.count)
 			stack.count=0
 			if op.kind == "DECAY" then
-				_MonsterSkillV2CombatLogic:Heal(ctx,ctx.source,ctx.source.maxHp*op.healHpBp/10000)
+				_CombatSkillPrimitiveLogic:Heal(ctx,ctx.source,ctx.source.maxHp*op.healHpBp/10000)
 			elseif op.kind == "SNOW" then
-				_MonsterSkillV2CombatLogic:Damage(ctx,target,op.damageBp,{})
-				_MonsterSkillV2CombatLogic:Control(ctx,target,"STUN",op.controlSec)
-				_MonsterSkillV2CombatLogic:Stat(ctx,target,"naturalManaRateBp",op.rateBp,op.rateSec,"")
+				_CombatSkillPrimitiveLogic:Damage(ctx,target,op.damageBp,{})
+				_CombatSkillPrimitiveLogic:Control(ctx,target,"STUN",op.controlSec)
+				_CombatSkillPrimitiveLogic:Stat(ctx,target,"naturalManaRateBp",op.rateBp,op.rateSec,"")
 			elseif op.kind == "IGNITE" then
 				local amount=math.min(target.maxHp*op.hpBp/10000,ctx.source.attack*op.capAttackBp/10000)
-				_MonsterSkillV2CombatLogic:Damage(ctx,target,0,{flatDamage=amount})
+				_CombatSkillPrimitiveLogic:Damage(ctx,target,0,{flatDamage=amount})
 			end
 		end
 	end
@@ -93,19 +121,19 @@ script MonsterSkillV2EffectLogic extends Logic
 	method void VoluntaryMove(table unit, table units, table cues, integer tick, table rng)
 		-- Only an AI movement step counts; pushes, pulls and teleports never trigger movement bleeding.
 		local keys={}
-		for key,mark in pairs(unit.v2Marks or {}) do
+		for key,mark in pairs(_CombatStatusLogic:Bucket(unit,"MARK") or {}) do
 			if mark.kind == "DOT" and mark.op.movementBp ~= nil and tick<mark.expireTick then table.insert(keys,key) end
 		end
 		table.sort(keys)
 		for _,key in ipairs(keys) do
-			local mark=unit.v2Marks[key] local op=mark.op
-			local caster=_HeadlessCombatUnitTargetLogic:GetUnitById(units,mark.sourceId)
+			local mark=_CombatStatusLogic:Bucket(unit,"MARK")[key] local op=mark.op
+			local caster=_CombatUnitLookupLogic:GetUnitById(units,mark.sourceId)
 			if caster ~= nil and caster.alive and caster.hp>0 then
 				local bp=math.max(0,math.min(op.movementBp,op.movementCapBp-(op.moved or 0)))
 				op.moved=(op.moved or 0)+bp
 				if bp>0 then
 					local ctx=_MonsterSkillV2PassiveLogic:Context(caster,units,cues,tick,rng,mark.id)
-					_MonsterSkillV2CombatLogic:Damage(ctx,unit,bp,{v2Dot=true})
+					_CombatSkillPrimitiveLogic:Damage(ctx,unit,bp,{v2Dot=true})
 				end
 			end
 		end
@@ -113,154 +141,333 @@ script MonsterSkillV2EffectLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void Erode(table target, number seconds, boolean defenseOnly, integer tick)
-		-- Shorten a stable first ordinary buff; ultimate, immortality and protected boss buffs are excluded.
-		local keys={}
-		for key,buff in pairs(target.uniqueTimedBonuses or {}) do
-			local id=string.match(key,"^(skill_monster_[^:]+)") or key
-			local rule=_MonsterSkillCatalogLogic:Get(id)
-			local eligible=(rule == nil or rule.skillType ~= "ULTIMATE") and not buff.protected
-			local beneficial=false
-			for field,amount in pairs(buff.bonuses or {}) do
-				if amount>0 and (not defenseOnly or field == "physicalReductionBp" or field == "magicReductionBp") then beneficial=true end
+		-- Delegate the shared contract to its independent owner.
+		_CombatSkillEffectStateLogic:Erode(target, seconds, defenseOnly, tick)
+	end
+	@ExecSpace("ServerOnly")
+	method void EndStatus(table unit, table entry, table cues, integer tick, string reason)
+		-- Delegate the shared contract to its independent owner.
+		_CombatSkillEffectStateLogic:EndStatus(unit, entry, cues, tick, reason)
+	end
+	@ExecSpace("ServerOnly")
+	method void Apply(table ctx, table victim, table op)
+		-- Execute a reviewed operation; all timing is relative to actual impact or legal instant cast.
+		local combat=_CombatSkillPrimitiveLogic
+		local target=op.target == "SELF" and ctx.source or victim
+		if _SharedBossCombatPolicyLogic ~= nil and not _SharedBossCombatPolicyLogic:CanReceiveEffect(ctx.source,target,{kind="V2_OPERATION"}) then return end
+		local hostile=ctx.source.team ~= target.team
+		if _SharedBossCombatPolicyLogic ~= nil then hostile=_SharedBossCombatPolicyLogic:IsHostile(ctx.source,target) end
+		if hostile and _MonsterSkillImpactPolicyLogic:OutsideIsolation(ctx.source,target,ctx.tick) then return end
+		local execute=self:GetHandlers()[op.op]
+		if execute == nil then log_error("DE-MONSTER-V2 UNKNOWN_OP "..tostring(op.op)) return end
+		execute(ctx,target,op)
+	end
+
+	method table GetHandlers()
+		-- One registry owns dispatch; catalog validation checks this exact executable registration.
+		if self._T.OperationHandlers ~= nil then return self._T.OperationHandlers end
+		local handlers={
+			STAT=function(ctx,target,op) self:ApplyStat(ctx,target,op) end,
+			SHIELD=function(ctx,target,op) self:ApplyShield(ctx,target,op) end,
+			CONTROL=function(ctx,target,op) self:ApplyControl(ctx,target,op) end,
+			ALL_HITS_CONTROL=function(ctx,target,op) self:ApplyAllHitsControl(ctx,target,op) end,
+			MANA_STOP=function(ctx,target,op) self:ApplyManaStop(ctx,target,op) end,
+			MANA_DRAIN=function(ctx,target,op) self:ApplyManaDrain(ctx,target,op) end,
+			MANA_GAIN=function(ctx,target,op) self:ApplyManaGain(ctx,target,op) end,
+			COOLDOWN=function(ctx,target,op) self:ApplyCooldown(ctx,target,op) end,
+			HEAL_ALLIES=function(ctx,target,op) self:ApplyAllies(ctx,target,op) end,
+			ALLY_STAT=function(ctx,target,op) self:ApplyAllies(ctx,target,op) end,
+			ARM_ALLIES=function(ctx,target,op) self:ApplyAllies(ctx,target,op) end,
+			ARM=function(ctx,target,op) self:ApplyArmMark(ctx,target,op) end,
+			MARK=function(ctx,target,op) self:ApplyArmMark(ctx,target,op) end,
+			STACK=function(ctx,target,op) self:ApplyStack(ctx,target,op) end,
+			PUSH=function(ctx,target,op) self:ApplySpatial(ctx,target,op) end,
+			PULL=function(ctx,target,op) self:ApplySpatial(ctx,target,op) end,
+			OBSTACLE=function(ctx,target,op) self:ApplySpatial(ctx,target,op) end,
+			SMOKE=function(ctx,target,op) self:ApplySpatial(ctx,target,op) end,
+			AREA=function(ctx,target,op) self:ApplySpatial(ctx,target,op) end,
+			AREA_TICK=function(ctx,target,op) self:ApplySpatial(ctx,target,op) end,
+			ISOLATE=function(ctx,target,op) self:ApplySpatial(ctx,target,op) end,
+			PULSE=function(ctx,target,op) self:ApplyPulse(ctx,target,op) end,
+			PULSE_TICK=function(ctx,target,op) self:ApplyPulseTick(ctx,target,op) end,
+			DOT=function(ctx,target,op) self:ApplyDot(ctx,target,op) end,
+			DOT_TICK=function(ctx,target,op) self:ApplyDotTick(ctx,target,op) end,
+			DIRECT_DAMAGE=function(ctx,target,op) self:ApplyDirectDamage(ctx,target,op) end,
+			BOMB=function(ctx,target,op) self:ApplyBomb(ctx,target,op) end,
+			BOMB_EXPLODE=function(ctx,target,op) self:ApplyBombExplode(ctx,target,op) end,
+			BREAK_SHIELD=function(ctx,target,op) self:ApplyBreakShield(ctx,target,op) end,
+			STEAL_DEFENSE=function(ctx,target,op) self:ApplyStealDefense(ctx,target,op) end,
+			EXECUTE=function(ctx,target,op) self:ApplyExecute(ctx,target,op) end,
+			INTERRUPT=function(ctx,target,op) self:ApplyInterrupt(ctx,target,op) end,
+			ERODE_DEFENSE=function(ctx,target,op) self:ApplyErodeDefense(ctx,target,op) end,
+			EXTEND_DEBUFF=function(ctx,target,op) self:ApplyExtendDebuff(ctx,target,op) end,
+		}
+		self._T.OperationHandlers=handlers
+		return handlers
+	end
+
+	method boolean HasOperation(string operation)
+		-- Query the independent authored execution contract.
+		return _MonsterSkillExecutionPolicyLogic:HasOperation(operation)
+	end
+	@ExecSpace("ServerOnly")
+	method void ApplyStat(table ctx, table target, table op)
+		-- Execute STAT through the shared operation contract.
+		local combat=_CombatSkillPrimitiveLogic
+		local buff=combat:Stat(ctx,target,op.field,op.bp,op.sec,op.suffix or "")
+		if buff ~= nil and op.linkedDot == true then
+			local key=ctx.id..":DOT" local mark=_CombatStatusLogic:Bucket(target,"MARK")[key]
+			if mark ~= nil and mark.sourceId == ctx.source.id and mark.op.startedTick == ctx.tick then
+				buff.linkedDot=mark buff.linkedDotKey=key buff.expireTick=mark.expireTick
 			end
-			if eligible and beneficial and buff.expireTick>tick then table.insert(keys,key) end
-		end
-		table.sort(keys)
-		if keys[1] ~= nil then
-			local buff=target.uniqueTimedBonuses[keys[1]]
-			buff.expireTick=math.max(tick,buff.expireTick-_MonsterSkillV2CombatLogic:Ticks(seconds))
 		end
 	end
 
 	@ExecSpace("ServerOnly")
-	method void Apply(table ctx, table victim, table op)
-		-- Execute a reviewed operation; all timing is relative to actual impact or legal instant cast.
-		local combat=_MonsterSkillV2CombatLogic
-		local target=op.target == "SELF" and ctx.source or victim
-		if op.op == "STAT" then
-			combat:Stat(ctx,target,op.field,op.bp,op.sec,op.suffix or "")
-		elseif op.op == "SHIELD" then
-			_MonsterSkillV2PassiveLogic:Shield(ctx,target,target.maxHp*op.hpBp/10000,op.sec,nil)
-		elseif op.op == "CONTROL" then combat:Control(ctx,target,op.kind,op.sec)
-		elseif op.op == "ALL_HITS_CONTROL" then
-			if ctx.hitCount == (ctx.rule.hits or 1) then combat:Control(ctx,target,op.kind,op.sec) end
-		elseif op.op == "MANA_STOP" then
-			target.naturalManaStopUntil=math.max(target.naturalManaStopUntil or 0,ctx.tick+combat:Ticks(op.sec))
-			combat:Cue(ctx,"STATUS_ADD",target,{statusId="MANA_REGEN_STOP",expireTick=target.naturalManaStopUntil})
-		elseif op.op == "MANA_DRAIN" then self:Drain(ctx,target,op)
-		elseif op.op == "MANA_GAIN" then
-			_PlacementCombatManaLogic:Gain(target,op.amount or (target.maxMp or 0)*(op.maxMpBp or 0)/10000,ctx.cues,ctx.tick)
-		elseif op.op == "COOLDOWN" then self:Cooldown(ctx,target,op)
-		elseif op.op == "HEAL_ALLIES" or op.op == "ALLY_STAT" or op.op == "ARM_ALLIES" then
-			local allies=combat:Targets(ctx.source,ctx.source,ctx.units,op.targets,op.radius or -1,true,op.excludeSelf == true)
-			for _,ally in ipairs(allies) do
-				if op.op == "HEAL_ALLIES" then combat:Heal(ctx,ally,ally.maxHp*op.hpBp/10000)
-				elseif op.op == "ALLY_STAT" then combat:Stat(ctx,ally,op.field,op.bp,op.sec,"")
-				else local child=_MasterDataValueLogic:CopyValue(op) child.op="ARM" child.target="TARGET" self:Apply(ctx,ally,child) end
-			end
-		elseif op.op == "ARM" or op.op == "MARK" then
-			local entry=_MasterDataValueLogic:CopyValue(op)
-			entry.sourceId,entry.id,entry.expireTick=ctx.source.id,ctx.id,ctx.tick+combat:Ticks(op.sec)
-			entry.charges=op.charges or 1
-			entry.remainingCap=(op.kind == "NEXT_ACTIVE" and target.attack or ctx.source.attack)*(op.capAttackBp or 0)/10000
-			if op.op == "ARM" then target.v2Arms[op.kind]=entry else target.v2Marks[op.kind]=entry end
-			combat:Cue(ctx,"STATUS_ADD",target,{statusId=ctx.id,expireTick=entry.expireTick})
-		elseif op.op == "STACK" then self:Stack(ctx,target,op)
-		elseif op.op == "PUSH" or op.op == "PULL" or op.op == "OBSTACLE" or op.op == "SMOKE" or op.op == "AREA" or op.op == "AREA_TICK" or op.op == "ISOLATE" then
-			_MonsterSkillV2SpatialLogic:Apply(ctx,target,op)
-		elseif op.op == "PULSE" then
-			for index=1,op.count do
-				local child=_MasterDataValueLogic:CopyValue(op)
-				child.op="PULSE_TICK" child.index=index
-				combat:Schedule(ctx,target,child,index*op.interval)
-			end
-		elseif op.op == "PULSE_TICK" then
-			if ctx.source.hp<=0 or target.hp<=0 then return end
-			for _,action in ipairs(op.actions) do
-				local child=_MasterDataValueLogic:CopyValue(action)
-				if op.maxStacks ~= nil and child.op == "STAT" then child.bp=child.bp*math.min(op.index,op.maxStacks) end
-				self:Apply(ctx,target,child)
-			end
-		elseif op.op == "DOT" then
+	method void ApplyShield(table ctx, table target, table op)
+		-- Execute SHIELD through the shared operation contract.
+		local combat=_CombatSkillPrimitiveLogic
+		_MonsterSkillV2PassiveLogic:Shield(ctx,target,target.maxHp*op.hpBp/10000,op.sec,nil)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyControl(table ctx, table target, table op)
+		-- Execute CONTROL through the shared operation contract.
+		local combat=_CombatSkillPrimitiveLogic
+		combat:Control(ctx,target,op.kind,op.sec)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyAllHitsControl(table ctx, table target, table op)
+		-- Execute ALL_HITS_CONTROL through the shared operation contract.
+		local combat=_CombatSkillPrimitiveLogic
+		if ctx.hitCount == (ctx.rule.hits or 1) then combat:Control(ctx,target,op.kind,op.sec) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyManaStop(table ctx, table target, table op)
+		-- Execute MANA_STOP through the shared operation contract.
+		local combat=_CombatSkillPrimitiveLogic
+		target.naturalManaStopUntil=math.max(target.naturalManaStopUntil or 0,ctx.tick+combat:Ticks(op.sec))
+		combat:Cue(ctx,"STATUS_ADD",target,{statusId="MANA_REGEN_STOP",expireTick=target.naturalManaStopUntil})
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyManaDrain(table ctx, table target, table op)
+		-- Execute MANA_DRAIN through the shared operation contract.
+		local combat=_CombatSkillPrimitiveLogic
+		self:Drain(ctx,target,op)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyManaGain(table ctx, table target, table op)
+		-- Execute MANA_GAIN through the shared operation contract.
+		local combat=_CombatSkillPrimitiveLogic
+		_CombatManaStateLogic:Gain(target,op.amount or (target.maxMp or 0)*(op.maxMpBp or 0)/10000,ctx.cues,ctx.tick)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyCooldown(table ctx, table target, table op)
+		-- Execute COOLDOWN through the shared operation contract.
+		local combat=_CombatSkillPrimitiveLogic
+		self:Cooldown(ctx,target,op)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyAllies(table ctx, table target, table op)
+		-- Execute HEAL_ALLIES, ALLY_STAT, ARM_ALLIES through the shared operation contract.
+		local combat=_CombatSkillPrimitiveLogic
+		local allies=combat:Targets(ctx.source,ctx.source,ctx.units,op.targets,op.radius or -1,true,op.excludeSelf == true)
+		for _,ally in ipairs(allies) do
+			if op.op == "HEAL_ALLIES" then combat:Heal(ctx,ally,ally.maxHp*op.hpBp/10000)
+			elseif op.op == "ALLY_STAT" then combat:Stat(ctx,ally,op.field,op.bp,op.sec,"")
+			else local child=_MasterDataValueLogic:CopyValue(op) child.op="ARM" child.target="TARGET" self:Apply(ctx,ally,child) end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyArmMark(table ctx, table target, table op)
+		-- Execute ARM, MARK through the shared operation contract.
+		local combat=_CombatSkillPrimitiveLogic
+		local entry=_MasterDataValueLogic:CopyValue(op)
+		entry.sourceId,entry.id,entry.expireTick=ctx.source.id,ctx.id,ctx.tick+combat:Ticks(op.sec)
+		entry.charges=op.charges or 1
+		entry.remainingCap=(op.kind == "NEXT_ACTIVE" and target.attack or ctx.source.attack)*(op.capAttackBp or 0)/10000
+		local entries=op.op == "ARM" and _CombatStatusLogic:Bucket(target,"ARM") or _CombatStatusLogic:Bucket(target,"MARK")
+		-- Independent third-basic skills retain separate counters; the same skill only refreshes itself.
+		local entryKey=op.kind == "THIRD_BASIC" and ctx.id..":"..op.kind or op.kind
+		self:EndStatus(target,entries[entryKey],ctx.cues,ctx.tick,"REPLACED")
+		target.v2StatusSerial=(target.v2StatusSerial or 0)+1
+		entry.statusId=ctx.id..":"..op.op..":"..op.kind
+		entry.statusInstanceId=target.id..":"..tostring(target.v2StatusSerial)
+		_CombatStatusLogic:Put(target,op.op == "ARM" and "ARM" or "MARK",entryKey,entry)
+		local harmful=op.op == "MARK"
+		combat:Cue(ctx,"STATUS_ADD",target,{statusId=entry.statusId,statusInstanceId=entry.statusInstanceId,
+			sourceSkillId=ctx.id,polarity=harmful and "DEBUFF" or "BUFF",debuffKind=harmful and op.kind or "",
+			expireTick=entry.expireTick})
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyStack(table ctx, table target, table op)
+		-- Execute STACK through the shared operation contract.
+		local combat=_CombatSkillPrimitiveLogic
+		self:Stack(ctx,target,op)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplySpatial(table ctx, table target, table op)
+		-- Execute PUSH, PULL, OBSTACLE, SMOKE, AREA, AREA_TICK, ISOLATE through the shared operation contract.
+		local combat=_CombatSkillPrimitiveLogic
+		_MonsterSkillV2SpatialLogic:Apply(ctx,target,op)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyPulse(table ctx, table target, table op)
+		-- Execute PULSE through the shared operation contract.
+		local combat=_CombatSkillPrimitiveLogic
+		for index=1,op.count do
 			local child=_MasterDataValueLogic:CopyValue(op)
-			child.op="DOT_TICK" child.expireTick=ctx.tick+combat:Ticks(op.sec)
-			child.originalExpireTick=child.expireTick child.startedTick=ctx.tick child.moved=0 child.lastCell=target.cell
-			target.v2Marks[ctx.id..":DOT"]={expireTick=child.expireTick,sourceId=ctx.source.id,op=child,kind="DOT",id=ctx.id}
-			combat:Schedule(ctx,target,child,1)
-		elseif op.op == "DOT_TICK" then
-			local mark=target.v2Marks[ctx.id..":DOT"]
-			if mark == nil or mark.op.startedTick ~= op.startedTick or ctx.tick>mark.expireTick then return end
-			if ctx.source.hp<=0 then
-				if op.postDeathSec == nil then return end
-				local death=ctx.source.v2DeathTick or ctx.tick
-				if ctx.tick>death+combat:Ticks(op.postDeathSec) then return end
+			child.op="PULSE_TICK" child.index=index
+			combat:Schedule(ctx,target,child,index*op.interval)
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyPulseTick(table ctx, table target, table op)
+		-- Execute PULSE_TICK through the shared operation contract.
+		local combat=_CombatSkillPrimitiveLogic
+		if ctx.source.hp<=0 or target.hp<=0 then return end
+		for _,action in ipairs(op.actions) do
+			local child=_MasterDataValueLogic:CopyValue(action)
+			if op.maxStacks ~= nil and child.op == "STAT" then child.bp=child.bp*math.min(op.index,op.maxStacks) end
+			self:Apply(ctx,target,child)
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyDot(table ctx, table target, table op)
+		-- Execute DOT through the shared operation contract.
+		local combat=_CombatSkillPrimitiveLogic
+		local child=_MasterDataValueLogic:CopyValue(op)
+		child.op="DOT_TICK" child.expireTick=ctx.tick+combat:Ticks(op.sec)
+		child.originalExpireTick=child.expireTick child.startedTick=ctx.tick child.moved=0 child.lastCell=target.cell
+		_CombatStatusLogic:Put(target,"MARK",ctx.id..":DOT",{expireTick=child.expireTick,sourceId=ctx.source.id,op=child,kind="DOT",id=ctx.id})
+		combat:Schedule(ctx,target,child,1)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyDotTick(table ctx, table target, table op)
+		-- Execute DOT_TICK through the shared operation contract.
+		local combat=_CombatSkillPrimitiveLogic
+		local mark=_CombatStatusLogic:Bucket(target,"MARK")[ctx.id..":DOT"]
+		if mark == nil or mark.sourceId ~= ctx.source.id or mark.op.startedTick ~= op.startedTick or ctx.tick>mark.expireTick then return end
+		if ctx.source.hp<=0 then
+			if op.postDeathSec == nil then return end
+			local death=ctx.source.v2DeathTick or ctx.tick
+			if ctx.tick>death+combat:Ticks(op.postDeathSec) then return end
+		end
+		combat:Damage(ctx,target,op.bp,{v2Dot=true,element=op.element or ""})
+		if ctx.tick<mark.expireTick then combat:Schedule(ctx,target,op,1) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyDirectDamage(table ctx, table target, table op)
+		-- Execute DIRECT_DAMAGE through the shared operation contract.
+		local combat=_CombatSkillPrimitiveLogic
+		combat:Damage(ctx,target,op.bp,{element=op.element or "",v2Dot=true})
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyBomb(table ctx, table target, table op)
+		-- Execute BOMB through the shared operation contract.
+		local combat=_CombatSkillPrimitiveLogic
+		local child=_MasterDataValueLogic:CopyValue(op) child.op="BOMB_EXPLODE"
+		combat:Schedule(ctx,target,child,op.sec)
+		combat:Cue(ctx,"STATUS_ADD",target,{statusId=ctx.id,expireTick=ctx.tick+combat:Ticks(op.sec)})
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyBombExplode(table ctx, table target, table op)
+		-- Execute BOMB_EXPLODE through the shared operation contract.
+		local combat=_CombatSkillPrimitiveLogic
+		if target.alive and target.hp>0 then combat:Damage(ctx,target,op.bp,{})
+		else
+			for _,nearby in ipairs(combat:Targets(ctx.source,target,ctx.units,op.targets,1,false,false)) do
+				combat:Damage(ctx,nearby,math.floor(op.bp*op.spreadBp/10000),{})
 			end
-			combat:Damage(ctx,target,op.bp,{v2Dot=true,element=op.element or ""})
-			if ctx.tick<mark.expireTick then combat:Schedule(ctx,target,op,1) end
-		elseif op.op == "DIRECT_DAMAGE" then
-			combat:Damage(ctx,target,op.bp,{element=op.element or "",v2Dot=true})
-		elseif op.op == "BOMB" then
-			local child=_MasterDataValueLogic:CopyValue(op) child.op="BOMB_EXPLODE"
-			combat:Schedule(ctx,target,child,op.sec)
-			combat:Cue(ctx,"STATUS_ADD",target,{statusId=ctx.id,expireTick=ctx.tick+combat:Ticks(op.sec)})
-		elseif op.op == "BOMB_EXPLODE" then
-			if target.alive and target.hp>0 then combat:Damage(ctx,target,op.bp,{})
-			else
-				for _,nearby in ipairs(combat:Targets(ctx.source,target,ctx.units,op.targets,1,false,false)) do
-					combat:Damage(ctx,nearby,math.floor(op.bp*op.spreadBp/10000),{})
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyBreakShield(table ctx, table target, table op)
+		-- Execute BREAK_SHIELD through the shared operation contract.
+		local combat=_CombatSkillPrimitiveLogic
+		local total=0
+		for _,shield in ipairs(target.shieldStacks or {}) do if not shield.protected then total=total+shield.amount end end
+		local remaining=math.min(total*op.bp/10000,ctx.source.attack*op.capAttackBp/10000)
+		for _,shield in ipairs(target.shieldStacks or {}) do
+			if not shield.protected then local removed=math.min(remaining,shield.amount) shield.amount=shield.amount-removed remaining=remaining-removed end
+		end
+		_MonsterSkillV2PassiveLogic:ShieldBroken(target,ctx.units,ctx.cues,ctx.tick,ctx.rng)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyStealDefense(table ctx, table target, table op)
+		-- Execute STEAL_DEFENSE through the shared operation contract.
+		local combat=_CombatSkillPrimitiveLogic
+		for _,field in ipairs({"physicalReductionBp","magicReductionBp"}) do
+			local stolen=math.max(0,(target.v2Base[field] or 0)*op.bp/10000)
+			local key=ctx.id..":STEAL:"..field..":"..target.id
+			_CombatManaStateLogic:ApplyTimedBonus(target,key,{[field]=-stolen},ctx.tick+combat:Ticks(op.sec))
+			target.uniqueTimedBonuses[key].sourceId=ctx.source.id
+			target.uniqueTimedBonuses[key].skillId=ctx.id
+			local prefix=ctx.id..":STEAL:"..field..":"
+			local selfKey=prefix..target.id
+			local accumulated=0
+			for buffKey,buff in pairs(_CombatStatusLogic:Bucket(ctx.source,"BONUS") or {}) do
+				if buffKey ~= selfKey and string.sub(buffKey,1,#prefix) == prefix and buff.expireTick>ctx.tick then
+					accumulated=accumulated+(buff.bonuses[field] or 0)
 				end
 			end
-		elseif op.op == "BREAK_SHIELD" then
-			local total=0
-			for _,shield in ipairs(target.shieldStacks or {}) do if not shield.protected then total=total+shield.amount end end
-			local remaining=math.min(total*op.bp/10000,ctx.source.attack*op.capAttackBp/10000)
-			for _,shield in ipairs(target.shieldStacks or {}) do
-				if not shield.protected then local removed=math.min(remaining,shield.amount) shield.amount=shield.amount-removed remaining=remaining-removed end
-			end
-		elseif op.op == "STEAL_DEFENSE" then
-			for _,field in ipairs({"physicalReductionBp","magicReductionBp"}) do
-				local stolen=math.max(0,(target.v2Base[field] or 0)*op.bp/10000)
-				local key=ctx.id..":STEAL:"..field..":"..target.id
-				_PlacementCombatManaLogic:ApplyTimedBonus(target,key,{[field]=-stolen},ctx.tick+combat:Ticks(op.sec))
-				target.uniqueTimedBonuses[key].sourceId=ctx.source.id
-				target.uniqueTimedBonuses[key].skillId=ctx.id
-				local prefix=ctx.id..":STEAL:"..field..":"
-				local selfKey=prefix..target.id
-				local accumulated=0
-				for buffKey,buff in pairs(ctx.source.uniqueTimedBonuses or {}) do
-					if buffKey ~= selfKey and string.sub(buffKey,1,#prefix) == prefix and buff.expireTick>ctx.tick then
-						accumulated=accumulated+(buff.bonuses[field] or 0)
-					end
-				end
-				local amount=math.max(0,math.min((ctx.source.v2Base[field] or 0)*op.capBp/10000-accumulated,stolen))
-				_PlacementCombatManaLogic:ApplyTimedBonus(ctx.source,selfKey,{[field]=amount},ctx.tick+combat:Ticks(op.sec))
-				ctx.source.uniqueTimedBonuses[selfKey].sourceId=ctx.source.id
-				ctx.source.uniqueTimedBonuses[selfKey].skillId=ctx.id
-			end
-		elseif op.op == "EXECUTE" then
-			if target.team == "MONSTER" and not target.boss and (op.elite or not target.elite)
-				and target.hp>0 and target.hp<=target.maxHp*op.hpBp/10000 then
-				combat:Damage(ctx,target,0,{flatDamage=target.hp,damageType="TRUE",v2Execution=true,v2ShieldBypassBp=10000})
-			end
-		elseif op.op == "INTERRUPT" then
-			if target.team == "MONSTER" and not target.boss and not target.elite and target.state == "WINDUP"
-				and _SkillLoadoutPolicyLogic:PlacementGrade(target.pendingSkill) ~= "ULTIMATE"
-				and _HeadlessCombatResultLogic:NextRandom(ctx.rng)%10000<op.chanceBp then
-				target.pendingSkill=nil target.pendingTargetId="" target.state="IDLE" target.stateUntil=ctx.tick
-			end
-		elseif op.op == "ERODE_DEFENSE" then self:Erode(target,op.seconds,true,ctx.tick)
-		elseif op.op == "EXTEND_DEBUFF" then
-			local keys={}
-			for key,mark in pairs(target.v2Marks or {}) do if mark.kind == "DOT" then table.insert(keys,key) end end
-			table.sort(keys)
-			if keys[1] ~= nil then
-				local mark=target.v2Marks[keys[1]] local data=mark.op
-				mark.expireTick=math.min(mark.expireTick+combat:Ticks(op.seconds),data.startedTick+(data.originalExpireTick-data.startedTick)*op.capBp/10000)
-			elseif target.statuses.SLOW ~= nil then
-				local slow=target.statuses.SLOW
-				slow.v2ExtendCap=slow.v2ExtendCap or slow.expireTick+(slow.expireTick-ctx.tick)*.2
-				slow.expireTick=math.min(slow.v2ExtendCap,slow.expireTick+combat:Ticks(op.seconds))
-			end
-		else log_error("DE-MONSTER-V2 UNKNOWN_OP "..tostring(op.op)) end
+			local amount=math.max(0,math.min((ctx.source.v2Base[field] or 0)*op.capBp/10000-accumulated,stolen))
+			_CombatManaStateLogic:ApplyTimedBonus(ctx.source,selfKey,{[field]=amount},ctx.tick+combat:Ticks(op.sec))
+			ctx.source.uniqueTimedBonuses[selfKey].sourceId=ctx.source.id
+			ctx.source.uniqueTimedBonuses[selfKey].skillId=ctx.id
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyExecute(table ctx, table target, table op)
+		-- Execute EXECUTE through the shared operation contract.
+		local combat=_CombatSkillPrimitiveLogic
+		if target.team == "MONSTER" and not target.boss and (op.elite or not target.elite)
+			and target.hp>0 and target.hp<=target.maxHp*op.hpBp/10000 then
+			combat:Damage(ctx,target,0,{flatDamage=target.hp,damageType="TRUE",v2Execution=true,v2ShieldBypassBp=10000})
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyInterrupt(table ctx, table target, table op)
+		-- Execute INTERRUPT through the shared operation contract.
+		local combat=_CombatSkillPrimitiveLogic
+		if target.team == "MONSTER" and not target.boss and not target.elite and target.state == "WINDUP"
+			and _SkillPlacementPolicyLogic:PlacementGrade(target.pendingSkill) ~= "ULTIMATE"
+			and _HeadlessCombatResultLogic:NextRandom(ctx.rng)%10000<op.chanceBp then
+			target.pendingSkill=nil target.pendingTargetId="" target.state="IDLE" target.stateUntil=ctx.tick
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyErodeDefense(table ctx, table target, table op)
+		-- Execute ERODE_DEFENSE through the shared operation contract.
+		local combat=_CombatSkillPrimitiveLogic
+		self:Erode(target,op.seconds,true,ctx.tick)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyExtendDebuff(table ctx, table target, table op)
+		-- Execute EXTEND_DEBUFF through the shared operation contract.
+		local combat=_CombatSkillPrimitiveLogic
+		self:ExtendDebuff(ctx,target,op)
 	end
 end

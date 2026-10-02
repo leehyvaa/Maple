@@ -18,18 +18,15 @@ script FacilityProgressPresentationLogic extends Logic
 			local old = ((oldRules.clinicRules or {})[tostring(fromLevel)] or {}).heavy or {}
 			local new = ((newRules.clinicRules or {})[tostring(toLevel)] or {}).heavy or {}
 			if old.durationMs ~= nil and new.durationMs ~= nil and old.durationMs ~= new.durationMs then
-					return string.format(_PresentationCopyCatalogLogic:Text("ui.facility.progress.clinic_duration"),
-						string.format("%.1f", old.durationMs / 3600000), string.format("%.1f", new.durationMs / 3600000))
+					return _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.facility.progress.clinic_duration"), { string.format("%.1f", old.durationMs / 3600000), string.format("%.1f", new.durationMs / 3600000) })
 			end
 		else
 			local old, new = oldRules.profile or {}, newRules.profile or {}
 			if old.durationMs ~= nil and new.durationMs ~= nil and old.durationMs ~= new.durationMs then
-					return string.format(_PresentationCopyCatalogLogic:Text("ui.facility.progress.scout_duration"),
-						string.format("%.1f", old.durationMs / 3600000), string.format("%.1f", new.durationMs / 3600000))
+					return _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.facility.progress.scout_duration"), { string.format("%.1f", old.durationMs / 3600000), string.format("%.1f", new.durationMs / 3600000) })
 			end
 			if old.slots ~= nil and new.slots ~= nil and old.slots ~= new.slots then
-					return string.format(_PresentationCopyCatalogLogic:Text("ui.facility.progress.scout_slots"),
-						tostring(old.slots), tostring(new.slots))
+					return _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.facility.progress.scout_slots"), { tostring(old.slots), tostring(new.slots) })
 			end
 		end
 			return _PresentationCopyCatalogLogic:Text("ui.facility.progress.applied")

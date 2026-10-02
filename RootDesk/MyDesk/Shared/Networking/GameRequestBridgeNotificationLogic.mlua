@@ -1,5 +1,23 @@
 @Logic
 script GameRequestBridgeNotificationLogic extends Logic
+	@ExecSpace("Client")
+	method void PublishUpdate(string source, string payloadJson, integer revision)
+		-- Existing callers keep the presentation-only RPC; delivery owns the event payload.
+		_NotificationBadgeProjectionLogic:PublishUpdate(source, payloadJson, revision)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void PushMail(Entity owner)
+		-- Keep the bridge API as a compatibility delegate to component-owned delivery.
+		_NotificationBadgeProjectionLogic:PushMail(owner)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void PushBoard(string payloadJson, integer revision)
+		-- Keep the bridge API as a compatibility delegate to component-owned delivery.
+		_NotificationBadgeProjectionLogic:PushBoard(payloadJson, revision)
+	end
+
 	@ExecSpace("Server")
 	method void RequestSummary(GameRequestBridgeComponent bridge, string requestId)
 		-- Verify the engine caller before accessing the client-supplied component reference.
@@ -11,6 +29,8 @@ script GameRequestBridgeNotificationLogic extends Logic
 			-- by DispatchTrackedRead; the closure only projects the payload.
 			_GameRequestBridgeSupportLogic:DispatchTrackedRead(bridge, "NotificationBadgeSummary", callerUserId,
 				requestId, function()
+					local board = _NotificationBadgeProjectionLogic:ReadBoardSnapshot()
+					if board ~= nil then self:PublishUpdate("BOARD", board.payloadJson, board.revision, callerUserId) end
 					return { ok = true, code = "OK",
 						payloadJson = _NotificationBadgeProjectionLogic:BuildCountsJson(bridge.Entity),
 						version = 1 }

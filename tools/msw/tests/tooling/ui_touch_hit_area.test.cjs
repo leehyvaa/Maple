@@ -16,7 +16,7 @@ const test = require("node:test");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { auditFiles, effectiveRectSize, touchAreaSize, siblingRect } = require("../../audit_ui_qa.cjs");
+const { auditFiles, effectiveRectSize, touchAreaSize, siblingRect, isDismissBackdrop } = require("../../audit_ui_qa.cjs");
 const { UIBuilder } = require("../../builders/lib/project_ui_builder.cjs");
 const { HIT_AREAS, apply } = require("../../builders/patch_touch_hit_area.cjs");
 
@@ -77,6 +77,56 @@ function drawnAbove(b, mine, other) {
   if (i >= a.length || i >= c.length) return false;
   const orderOf = (p) => b.find(p)?.jsonString.displayOrder ?? 0;
   return orderOf(c.slice(0, i + 1).join("/")) > orderOf(a.slice(0, i + 1).join("/"));
+}
+
+function alreadyBlockedByModal(b, abs, hit, control) {
+  // A modal's registered full backdrop already intercepts the underlying screen.
+  // Enlarging a child target cannot steal taps that were already intercepted there.
+  const catalog = fs.readFileSync(path.join(ROOT, "RootDesk/MyDesk/Shared/UIShell/Screen/UIScreenDismissCatalogLogic.mlua"), "utf8");
+  const registered = new Set([...catalog.matchAll(/\bdim\s*=\s*"([^"]+)"/g)].flatMap(m => m[1].split("|")));
+  return b.entities.some(e => {
+    const owner = e.path.slice(0, e.path.lastIndexOf("/"));
+    if (!hit.startsWith(owner + "/") || !registered.has(e.path)
+        || !b.hasComponent(e.path, "MOD.Core.ButtonComponent")
+        || !isDismissBackdrop(b, { path: e.path, name: e.jsonString.name })
+        || !drawnAbove(b, control, e.path)) return false;
+    const dim = abs(e.path), target = abs(control);
+    return ["x", "y"].every(axis => dim[axis][0] <= target[axis][0] && dim[axis][1] >= target[axis][1]);
+  });
+}
+
+function exclusiveMaintenanceTabs(mine, other) {
+  const prefix = "/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/";
+  if (!mine.startsWith(prefix) || !other.startsWith(prefix)) return false;
+  const a = mine.slice(prefix.length).split("/")[0], c = other.slice(prefix.length).split("/")[0];
+  const exclusive = ["Gallery", "CharacterTab", "InstructorTab", "EquipmentTab", "GrowthTab", "GrowthItemsTab", "SpecialTab"];
+  if (a === c || !exclusive.includes(a) || !exclusive.includes(c)) return false;
+  // Verify the actual visibility contract before treating sibling tabs as exclusive.
+  const view = fs.readFileSync(path.join(ROOT, "RootDesk/MyDesk/Expedition/UI/ExpeditionMaintenanceUILogic.mlua"), "utf8");
+  const gallery = fs.readFileSync(path.join(ROOT, "RootDesk/MyDesk/Expedition/UI/MaintenanceDetailLayoutLogic.mlua"), "utf8");
+  for (const [field, tab] of [["EquipmentTab", "EQUIPMENT"], ["GrowthTab", "GROWTH"],
+    ["GrowthItemsTab", "GROWTH_ITEMS"], ["SpecialTab", "SPECIAL"]])
+    assert.ok(view.includes(`self.${field}.Enable = tab == "${tab}"`), `changed ${field} visibility contract`);
+  assert.ok(view.includes('self.CharacterTab.Enable = tab == "CHARACTER" and not gallery'));
+  assert.ok(view.includes('self.InstructorTab.Enable = false'));
+  assert.ok(gallery.includes('(view.GetCurrentTab() == "CHARACTER" or instructor) and self.Mode == "GALLERY"'));
+  assert.ok(gallery.includes('gallery.Enable = active'));
+  return true;
+}
+
+function exclusiveOperatorLayouts(mine, other) {
+  const prefix = "/ui/OperationsAdminUI/ScreenRoot/SafeArea/Window/";
+  if (!mine.startsWith(prefix) || !other.startsWith(prefix)) return false;
+  const a = mine.slice(prefix.length).split("/")[0], c = other.slice(prefix.length).split("/")[0];
+  const legacy = ["Content", "OpsCanvas", "LargeScreenSurface", "Intro", "Tutorial", "Invasion", "QuickTitle", "PrimaryAction"];
+  const hidden = a === "PageHost" && legacy.includes(c) ? c : c === "PageHost" && legacy.includes(a) ? a : "";
+  if (hidden === "") return false;
+  const workspace = fs.readFileSync(path.join(ROOT, "RootDesk/MyDesk/Operator/UI/OperatorWorkspaceUILogic.mlua"), "utf8");
+  const owner = fs.readFileSync(path.join(ROOT, "RootDesk/MyDesk/Operator/UI/OperationsAdminUILogic.mlua"), "utf8");
+  assert.ok(owner.includes('_OperatorWorkspaceUILogic:Enter()'));
+  assert.ok(workspace.includes(`_OperatorWorkspaceViewSupportLogic:SetEnabled("${hidden}", false)`));
+  assert.ok(workspace.includes('_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost", true)'));
+  return true;
 }
 
 test("TouchArea: every target is valid and measures >= 88", () => {
@@ -153,7 +203,9 @@ test("TouchArea: never takes taps from another control", () => {
         if (c.path === btn || btn.startsWith(c.path + "/") || c.path.startsWith(btn + "/")) continue;
         const r = abs(c.path);
         if (!overlaps(h, r) || overlaps(bt, r)) continue;
-        assert.ok(drawnAbove(b, hit.path, c.path), `${hit.path} newly covers ${c.path}`);
+        if (exclusiveMaintenanceTabs(hit.path, c.path) || exclusiveOperatorLayouts(hit.path, c.path)) continue;
+        assert.ok(drawnAbove(b, hit.path, c.path) || alreadyBlockedByModal(b, abs, hit.path, c.path),
+          `${hit.path} newly covers ${c.path}`);
       }
     }
   }

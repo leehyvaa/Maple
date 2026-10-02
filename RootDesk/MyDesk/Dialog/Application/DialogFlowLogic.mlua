@@ -146,4 +146,12 @@ script DialogFlowLogic extends Logic
 		self.SessionsByUserId = {}
 	end
 
+	@ExecSpace("ServerOnly")
+	@EventSender("Service", "UserService")
+	handler HandleUserLeave(UserLeaveEvent event)
+		-- Release only this feature's transient state at the native player lifetime boundary.
+		self:Cancel(event.UserId)
+	end
+
+
 end

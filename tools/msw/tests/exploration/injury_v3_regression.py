@@ -27,7 +27,8 @@ class InjuryV3Regression(unittest.TestCase):
             _FixedPointMathLogic={BasisPointsFull=function() return 10000 end}
             _ExplorationPartyHpDomainLogic={BuildMemberHpFloorPlan=function() return {ok=true,commitPlan={}} end,
                 CommitPartyHpPlan=function() return {ok=true} end}
-            _AutoExplorationPathfindingLogic={ChooseVacantRetreatNeighbor=function() return {nodeId='prev'} end}
+            _AutoExplorationPathfindingLogic={ChooseVacantRetreatNeighbor=function() return {nodeId='prev'} end,
+                ChooseBossRetreatNode=function() return {nodeId='prev'} end}
             _AutoExplorationPartyIdentityLogic={TreatAsPlayerParty=function(self,run,party) return party.partyId==run.playerPartyId end}
             _ManualExplorationPartyDomainLogic={ApplyForcedRoutExit=function(self,run,party) party.state='ROUTED';return {ok=true} end,
                 AfterPartyRelocated=function(self,run,party,node) party.nodeId=node end}

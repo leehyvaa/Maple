@@ -49,7 +49,7 @@ script HiddenBossAltarPresenterLogic extends Logic
 		-- Uses only the server's current offering DTO; no client inventory or summon calculation.
 		local state = activity.altar or {}
 		local flower = _PresentationCopyCatalogLogic:Text("ui.growthitem." .. tostring(state.flowerId or "") .. ".name")
-		local flowerLabel = string.gsub(_PresentationCopyCatalogLogic:Text("event.altar.flower"), "{0}", flower)
+		local flowerLabel = _PresentationCopyCatalogLogic:Format("event.altar.flower", { flower })
 		self.AltarBody.Text = _PresentationCopyCatalogLogic:Text("event.altar.body")
 		self:SetChoice(self.FlowerButton, flowerLabel .. "  (" .. tostring(state.flowerCount or 0) .. "/1)", state.flowerEnabled == true)
 		self:SetChoice(self.CrystalButton, _PresentationCopyCatalogLogic:Text("event.altar.crystal")
@@ -63,9 +63,10 @@ script HiddenBossAltarPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Submit(string choice)
 		-- Defends direct calls too; the server repeats every item, location and shared-state check.
-		local view = _ManualExplorationViewRegistryLogic:GetRegisteredView("default")
+		if _LiveAutoExplorationHandoffLogic:HasLiveJob() then return end
+		local view = _ManualExplorationViewRegistryLogic:GetContext("default")
 		if view == nil or not isvalid(self.AltarRoot) or not self.AltarRoot.Enable
-			or view.ActiveActivity == nil or view.ActiveActivity.isAltar ~= true then return end
+			or view.GetActiveActivity() == nil or view.GetActiveActivity().isAltar ~= true then return end
 		if choice == "CHOICE_1" and not self.FlowerButton.Enable then return end
 		if choice == "CHOICE_2" and not self.CrystalButton.Enable then return end
 		if choice == "CHOICE_3" and not self.SkipButton.Enable then return end
@@ -73,6 +74,6 @@ script HiddenBossAltarPresenterLogic extends Logic
 		self.CrystalButton.Enable = false
 		-- Keep the exit available after a stale offering is rejected; SendCommand gates in-flight requests.
 		self.SkipButton.Enable = true
-		view:SendCommand("EVENT_CHOICE", choice)
+		view.SendCommand("EVENT_CHOICE", choice)
 	end
 end

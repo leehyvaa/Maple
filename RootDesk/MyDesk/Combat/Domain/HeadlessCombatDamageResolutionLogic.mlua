@@ -1,5 +1,13 @@
 @Logic
 script HeadlessCombatDamageResolutionLogic extends Logic
+	property table DamageHooks = nil
+
+	@ExecSpace("ServerOnly")
+	method void RegisterDamageHooksPort(table hooks)
+		-- The combat root supplies individual passive hooks rather than an executor object.
+		self.DamageHooks = hooks
+	end
+
 
 	-- Owns combat damage/status value resolution and the reusable defender scratch rows.
 	-- Split out of HeadlessCombatEffectLogic, which keeps effect-application dispatch and
@@ -12,259 +20,58 @@ script HeadlessCombatDamageResolutionLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void ClearScratchTable(table scratch)
-		-- Scratch reuse contract: every borrow must reset all prior keys before repopulating.
-		for key in pairs(scratch) do
-			scratch[key] = nil
-		end
+		-- Delegate the shared contract to its independent owner.
+		_CombatDamageCalculationLogic:ClearScratchTable(scratch)
 	end
-
 	@ExecSpace("ServerOnly")
 	method void PopulateDamageDefenderScratch(table defenderIn, table target, integer temporaryReductionBp)
-		local defender = defenderIn
-		-- Must stay aligned with CombatFormulaLogic.ResolveDamage / ApplyElementResistance reads.
-		self:ClearScratchTable(defender)
-		defender.dodgeBp = target.dodgeBp
-		defender.physicalDodgeBp = target.physicalDodgeBp
-		defender.basePhysicalReductionBp = target.physicalReductionBp
-		defender.physicalReductionBp = (target.physicalReductionBp or 0) + temporaryReductionBp
-		defender.magicReductionBp = (target.magicReductionBp or 0) + temporaryReductionBp
-		defender.vulnerableBp = target.vulnerableBp
-		defender.evolutionPressureBp = target.evolutionPressureBp
-		defender.elementResistBp = target.elementResistBp
-		defender.fireResistBp = target.fireResistBp
-		defender.iceResistBp = target.iceResistBp
-		defender.windResistBp = target.windResistBp or target.electricResistBp
-		defender.earthResistBp = target.earthResistBp or target.poisonResistBp
-		defender.elementDefense = target.elementDefense
-		defender.element = target.element
+		-- Delegate the shared contract to its independent owner.
+		_CombatDamageCalculationLogic:PopulateDamageDefenderScratch(defenderIn, target, temporaryReductionBp)
 	end
-
 	@ExecSpace("ServerOnly")
 	method table ResolveDamageEffect(table sourceIn, table effect)
-		local source = sourceIn
-		-- Performs resolve damage effect within the script's declared authority.
-		if effect == nil or effect.kind ~= "DAMAGE" then
-			return effect
-		end
-		local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
-		local result = self.DamageEffectScratch
-		if result == nil then
-			result = {}
-			self.DamageEffectScratch = result
-		end
-		self:ClearScratchTable(result)
-		for key, value in pairs(effect) do
-			result[key] = value
-		end
-		if (result.element == nil or result.element == "") and source.attackElement ~= nil and source.attackElement ~= "" then
-			result.element = source.attackElement
-			result.elementShareBp = source.elementShareBp or 0
-		end
-		local modifiers = source.modifiers or {}
-		local damageBonusBp = result.damageType == "MAGICAL"
-			and (modifiers.magicDamageBp
-			or 0)
-			or (modifiers.physicalDamageBp
-			or 0)
-		damageBonusBp += modifiers.damageDoneBp or 0
-		damageBonusBp += self:GetTemporaryStatusValueBp(source, "TEMP_DAMAGE_DONE", result.damageType or "PHYSICAL")
-		if _SkillDefinitionCatalogLogic:HasNormalizedTag(source.resolvingSkill, "ambush") then
-			damageBonusBp += modifiers.ambushDamageBp or 0
-		end
-		if _SkillDefinitionCatalogLogic:HasNormalizedTag(source.resolvingSkill, "lucky") then
-			damageBonusBp += modifiers.luckySkillEffectBp or 0
-		end
-		if source.firstStrikeConsumed ~= true and (modifiers.firstStrikeDamageBp or 0) ~= 0 then
-			damageBonusBp += modifiers.firstStrikeDamageBp
-			source.firstStrikeConsumed = true
-		end
-		result.coefficientBp = math.max(0,
-			math.floor((result.coefficientBp or basisPoints) * (basisPoints + damageBonusBp) / basisPoints))
-		if result.precisionStatRateBpPerPoint ~= nil then
-			local stats = source.stats or {}
-			local statBonusBp = ((stats.sense or 0) + (stats.agi or 0)) * result.precisionStatRateBpPerPoint
-			statBonusBp = math.min(result.precisionStatCapBp
-				or _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_PRECISION_STAT_CAP_BP"),
-				statBonusBp)
-			result.hitBonusBp = (result.hitBonusBp or 0) + statBonusBp + (modifiers.precisionHitBp or 0)
-		end
-		if source.dungeonTheme ~= nil and source.dungeonTheme ~= "" and result.element ~= nil and result.element ~= "" then
-			local themeEffectBp = _DungeonExplorationRulesLogic:GetThemeElementEffectBp(source.dungeonTheme, result.element)
-			result.coefficientBp = math.max(0, math.floor(result.coefficientBp * themeEffectBp / basisPoints))
-		end
-		if _UniqueSkillEffectPolicyLogic ~= nil then
-			_UniqueSkillEffectPolicyLogic:ModifyDamage(source, result)
-		end
-		return result
+		-- Delegate the shared contract to its independent owner.
+		return _CombatDamageCalculationLogic:ResolveDamageEffect(sourceIn, effect)
 	end
-
 	@ExecSpace("ServerOnly")
 	method table BuildDamageDefender(table target, integer temporaryReductionBp)
-		-- Reuses one scratch defender row instead of cloning the full unit table per hit.
-		if temporaryReductionBp == 0 then
-			return target
-		end
-		local defender = self.DamageDefenderScratch
-		if defender == nil then
-			defender = {}
-			self.DamageDefenderScratch = defender
-		end
-		self:PopulateDamageDefenderScratch(defender, target, temporaryReductionBp)
-		return defender
+		-- Delegate the shared contract to its independent owner.
+		return _CombatDamageCalculationLogic:BuildDamageDefender(target, temporaryReductionBp)
 	end
-
 	@ExecSpace("ServerOnly")
 	method integer GetTemporaryStatusValueBp(table unit, string statusKind, string damageType)
-		-- Temporary active-skill modifiers stay in the authoritative status map. Reading them
-		-- at formula time avoids mutating permanent equipment/personality modifiers and makes
-		-- expiry/reconnect behavior deterministic.
-		local total = 0
-		for _, status in pairs(unit.statuses or {}) do
-			if status.id == statusKind then
-				if statusKind == "TEMP_DAMAGE_REDUCTION" then
-					if damageType == "MAGICAL" then
-						total += status.magicBp or status.valueBp or 0
-					elseif damageType == "TRUE" then
-						total += 0
-					else
-						total += status.physicalBp or status.valueBp or 0
-					end
-				else
-					total += status.valueBp or status.magnitudeBp or 0
-				end
-			end
-		end
-		return math.max(_CombatRuntimeCatalogLogic:GetInteger("TEMP_STATUS_MIN_BP"),
-			math.min(_CombatRuntimeCatalogLogic:GetInteger("TEMP_STATUS_MAX_BP"),
-			total))
+		-- Delegate the shared contract to its independent owner.
+		return _CombatDamageCalculationLogic:GetTemporaryStatusValueBp(unit, statusKind, damageType)
 	end
-
 	@ExecSpace("ServerOnly")
 	method void AddTemporaryStatus(table source, table target, table effect, table cues, integer tick)
-		-- Keeps only the strongest copy of one effect id while different effect ids remain additive.
-		local key = effect.kind
-		local duration = _CombatFormulaLogic:ReduceStatusDuration(math.max(1, effect.durationTicks or 1), target)
-		local existing = target.statuses[key]
-		local incomingStrength = math.max(effect.valueBp or 0, effect.physicalBp or 0, effect.magicBp or 0)
-		local existingStrength = existing ~= nil and math.max(existing.valueBp or 0,
-			existing.physicalBp or 0, existing.magicBp or 0) or -1
-		if existing ~= nil and existingStrength > incomingStrength then
-			existing.expireTick = math.max(existing.expireTick or tick, tick + duration)
-			return
-		end
-		target.statuses[key] = {
-			id = effect.kind, expireTick = tick + duration, tickInterval = 0, nextTick = tick + duration,
-			amount = 0, magnitudeBp = effect.valueBp or 0, valueBp = effect.valueBp or 0,
-			physicalBp = effect.physicalBp or effect.valueBp or 0,
-			magicBp = effect.magicBp or effect.valueBp or 0, sourceId = source.id, skillId = effect.skillId }
-		_HeadlessCombatResultLogic:PushCue(cues,
-			{ type = "STATUS_ADD",
-			tick = tick,
-			sourceId = source.id,
-			targetId = target.id,
-			statusId = effect.kind, expireTick = tick + duration })
+		-- Delegate the shared contract to its independent owner.
+		_CombatDamageCalculationLogic:AddTemporaryStatus(source, target, effect, cues, tick)
 	end
-
 	@ExecSpace("ServerOnly")
 	method integer GetShieldCapacityRemaining(table target)
-		-- Enforces the documented aggregate shield cap across every active shield source.
-		local current = 0
-		for _, shield in ipairs(target.shieldStacks or {}) do
-			current += math.max(0, shield.amount or 0)
-		end
-		return math.max(0,
-			math.floor((target.maxHp
-				or 0)
-					* _CombatRuntimeCatalogLogic:GetInteger("SHIELD_MAX_HP_BP")
-					/ _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS"))
-					- current)
+		-- Delegate the shared contract to its independent owner.
+		return _CombatDamageCalculationLogic:GetShieldCapacityRemaining(target)
 	end
-
 	@ExecSpace("ServerOnly")
 	method boolean IsCloserAllyToEnemy(table candidate, table source, table units)
-		local candidateDistance = 2147483647
-		local sourceDistance = 2147483647
-		for _, enemy in ipairs(units or {}) do
-			local hostile = enemy.team ~= source.team
-			if _SharedBossCombatPolicyLogic ~= nil and source.bossCombatMode == "SHARED_BOSS" then
-				hostile = _SharedBossCombatPolicyLogic:IsHostile(source, enemy)
-			end
-			if enemy.alive and hostile then
-				candidateDistance = math.min(candidateDistance,
-					candidate.cell ~= nil and _PlacementCombatGridLogic:Distance(candidate.cell, enemy.cell)
-					or math.abs(candidate.positionMilli - enemy.positionMilli))
-				sourceDistance = math.min(sourceDistance,
-					source.cell ~= nil and _PlacementCombatGridLogic:Distance(source.cell, enemy.cell)
-					or math.abs(source.positionMilli - enemy.positionMilli))
-			end
-		end
-		return candidateDistance < sourceDistance
-			or (candidateDistance == sourceDistance and candidate.stableIndex < source.stableIndex)
+		-- Delegate the shared contract to its independent owner.
+		return _CombatDamageCalculationLogic:IsCloserAllyToEnemy(candidate, source, units)
 	end
-
 	@ExecSpace("ServerOnly")
 	method table ResolveDamageKindModifiers(table source, table target, table effect, table rng, integer basisPoints)
-		local damageEffect = self:ResolveDamageEffect(source, effect)
-		local bonusDamage = 0
-		local sourceStats = source.stats or {}
-		for statName, scale in pairs(damageEffect.bonusStats or {}) do
-			bonusDamage += (sourceStats[statName] or 0) * scale
-		end
-		if damageEffect.bonusStatsScale ~= nil then
-			bonusDamage *= damageEffect.bonusStatsScale
-		end
-		damageEffect.flatDamage = (damageEffect.flatDamage or 0)
-			+ _FixedPointMathLogic:RoundHalfUp(bonusDamage)
-		if damageEffect.conditionalFinalRateBp ~= nil then
-			local conditionMet = damageEffect.conditionalCondition == "TARGET_HP_BELOW_35_PERCENT"
-				and target.hp * basisPoints < target.maxHp * _CombatRuntimeCatalogLogic:GetInteger("EXECUTE_TARGET_HP_BP")
-			if conditionMet then
-				damageEffect.coefficientBp = math.floor((damageEffect.coefficientBp or basisPoints)
-				* (basisPoints + damageEffect.conditionalFinalRateBp) / basisPoints)
-			end
-		end
-		if damageEffect.pierceScaleBp ~= nil then
-			local scaleBp = math.max(0, math.min(basisPoints, damageEffect.pierceScaleBp))
-			damageEffect.coefficientBp = _CombatFormulaLogic:MulBp(damageEffect.coefficientBp or basisPoints, scaleBp)
-			damageEffect.flatDamage = _CombatFormulaLogic:MulBp(damageEffect.flatDamage or 0, scaleBp)
-		end
-		local weaken = source.statuses["WEAKEN"]
-		if weaken ~= nil then
-			damageEffect.coefficientBp = math.floor((damageEffect.coefficientBp or basisPoints) * math.max(0,
-				basisPoints - (weaken.magnitudeBp or 0)) / basisPoints)
-		end
-		local temporaryReductionBp = self:GetTemporaryStatusValueBp(target,
-			"TEMP_DAMAGE_REDUCTION",
-			damageEffect.damageType or "PHYSICAL")
-		local defender = self:BuildDamageDefender(target, temporaryReductionBp)
-		local hitRoll = effect.evolutionReflection == true and basisPoints or _HeadlessCombatResultLogic:NextRandom(rng) % basisPoints
-		local critRoll = effect.evolutionReflection == true and basisPoints or _HeadlessCombatResultLogic:NextRandom(rng) % basisPoints
-		local result = _CombatFormulaLogic:ResolveDamage(source, defender, damageEffect, hitRoll, critRoll)
-		result.evolutionPreventedByStage = {}
-		if result.hit then
-			local states = _UniqueSkillEffectPolicyLogic ~= nil and _UniqueSkillEffectPolicyLogic:States(target) or {}
-			for _, state in ipairs(states) do
-				local rule = state.rule
-				local family = _UniqueSkillEffectPolicyLogic ~= nil and _UniqueSkillEffectPolicyLogic:BehaviorKey(rule)
-					or (rule ~= nil and (rule.behaviorKey or rule.family) or "")
-				if family == "bulwark" then
-					local unguarded = _MasterDataValueLogic:CopyValue(defender)
-					local reduction = state.reductionBp or 0
-					unguarded.physicalReductionBp = (unguarded.physicalReductionBp or 0) - reduction
-					unguarded.magicReductionBp = (unguarded.magicReductionBp or 0) - reduction
-					local without = _CombatFormulaLogic:ResolveDamage(source, unguarded, damageEffect, hitRoll, critRoll)
-					result.evolutionPreventedByStage[state.rule.stageSkillId] = math.max(0, without.amount - result.amount)
-				end
-			end
-		end
-		return result
+		-- Delegate the shared contract to its independent owner.
+		return _CombatDamageCalculationLogic:ResolveDamageKindModifiers(source, target, effect, rng, basisPoints)
 	end
-
 	@ExecSpace("ServerOnly")
 	method void ApplyDerivedDamage(table sourceIn, table targetIn, table effect, table units, table projectiles,
 		table cues, integer tick, table rng, integer basisPoints)
+		-- Every derived entry point shares defensive hooks; derived flags still suppress offensive procs.
 		local source = sourceIn
 		local target = targetIn
+		if _SharedBossCombatPolicyLogic ~= nil and not _SharedBossCombatPolicyLogic:CanReceiveEffect(source,target,effect) then return end
+		if _MonsterSkillImpactPolicyLogic:OutsideIsolation(source,target,tick) then return end
+		effect = _MonsterSkillImpactPolicyLogic:ModifyEffect(source,effect,tick)
 		local lastHitTick = target.lastHitTick or -1000000
 		if _SharedBossCombatPolicyLogic ~= nil then
 			lastHitTick = _SharedBossCombatPolicyLogic:ReadLastHitTick(target, source)
@@ -275,11 +82,16 @@ script HeadlessCombatDamageResolutionLogic extends Logic
 			return
 		end
 		local result = self:ResolveDamageKindModifiers(source, target, effect, rng, basisPoints)
+		if effect.v2Execution then result.hit=true result.amount=target.hp result.critical=false end
 		if not result.hit then
 			_HeadlessCombatResultLogic:PushCue(cues, { type = "MISS", tick = tick, sourceId = source.id, targetId = target.id })
 			return
 		end
+		local beforeHp=target.hp
+		self.DamageHooks.BeforeHit(source,target,effect,result,units,cues,tick)
+		if effect.v2Execution and not _MonsterSkillImpactPolicyLogic:OutsideIsolation(source,target,tick) then result.amount=target.hp end
 		self:ApplyDamageKindHitResult(source, target, effect, units, cues, tick, result)
+		self.DamageHooks.AfterHit(source,target,effect,units,cues,tick,rng,math.max(0,beforeHp-target.hp))
 	end
 
 	@ExecSpace("ServerOnly")
@@ -287,10 +99,13 @@ script HeadlessCombatDamageResolutionLogic extends Logic
 		table result)
 		-- Applies resolved damage and credits effective shield absorption to each shield provider.
 		local beforeHp = target.hp or 0
-		if _SharedBossCombatPolicyLogic ~= nil then
-			_SharedBossCombatPolicyLogic:WriteLastHitTick(target, source, tick)
-		else
-			target.lastHitTick = tick
+		-- Periodic and generated hits cannot postpone the next direct attack.
+		if not effect.evolutionDerived and not effect.monsterDerived and not effect.v2Dot then
+			if _SharedBossCombatPolicyLogic ~= nil then
+				_SharedBossCombatPolicyLogic:WriteLastHitTick(target, source, tick)
+			else
+				target.lastHitTick = tick
+			end
 		end
 		local remaining = result.amount
 		local bypass = math.floor(remaining * (effect.v2ShieldBypassBp or 0) / 10000)
@@ -301,7 +116,7 @@ script HeadlessCombatDamageResolutionLogic extends Logic
 				shield.amount -= absorbed
 				remaining -= absorbed
 				result.absorbed += absorbed
-				local provider = _HeadlessCombatUnitTargetLogic:GetUnitById(units, tostring(shield.sourceId or ""))
+				local provider = _CombatUnitLookupLogic:GetUnitById(units, tostring(shield.sourceId or ""))
 				if provider ~= nil then
 					provider.protectionDone = (provider.protectionDone or 0) + absorbed
 				end
@@ -319,13 +134,13 @@ script HeadlessCombatDamageResolutionLogic extends Logic
 			_HeadlessCombatResultLogic:PushCue(cues, { type = "MP", tick = tick, unitId = target.id,
 				mp = target.mp, maxMp = target.maxMp })
 		end
-		remaining = _MonsterSkillV2PassiveLogic:PreventDeath(target,remaining+bypass,tick,units,cues)
+		remaining = self.DamageHooks.PreventDeath(target,remaining+bypass,tick,units,cues)
 		target.hp = math.max(0, target.hp - remaining)
 		local appliedHp = math.max(0, beforeHp - target.hp)
 		if _SharedBossCombatPolicyLogic ~= nil and appliedHp > 0 and target.boss == true then
 			_SharedBossCombatPolicyLogic:RecordMeasuredEvent(source, target, "DAMAGE", appliedHp)
 		elseif _SharedBossCombatPolicyLogic ~= nil and source ~= nil and source.boss == true then
-			_SharedBossCombatPolicyLogic:RecordMeasuredEvent(source, target, "TANK", appliedHp + (result.absorbed or 0))
+			_SharedBossCombatPolicyLogic:RecordMeasuredEvent(source, target, "TANK", appliedHp + (result.absorbed or 0) + (result.beforeHitPrevented or 0))
 		end
 		target.threat = (target.threat or 0) + result.amount
 		source.damageDealt = (source.damageDealt or 0) + remaining
@@ -339,7 +154,7 @@ script HeadlessCombatDamageResolutionLogic extends Logic
 			amount = remaining,
 			absorbed = result.absorbed,
 			critical = result.critical,
-			bossImpact = _HeadlessCombatResultLogic:IsBossPatternImpact(source),
+			bossImpact = _HeadlessCombatResultLogic:IsBossPatternImpactFor(source,effect),
 			remainingHp = target.hp,
 			pierceIndex = effect.pierceIndex,
 			pierceCount = effect.pierceCount,
@@ -349,7 +164,7 @@ script HeadlessCombatDamageResolutionLogic extends Logic
 				_CombatManaStateLogic:OnDamage(source, target, remaining, cues, tick)
 			end
 			if remaining > 0 then
-				local action = source.resolvingSkill or {}
+				local action = _CombatDamageCalculationLogic:GetActionSkill(source,effect)
 				local root = action.evolutionRoot or source.id..":"..tostring(tick)..":"..tostring(action.id or "")
 				target.evolutionManaRoots = target.evolutionManaRoots or {}
 				target.evolutionManaRoots[root] = true
@@ -367,4 +182,3 @@ script HeadlessCombatDamageResolutionLogic extends Logic
 	end
 
 end
-

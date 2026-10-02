@@ -164,6 +164,8 @@ script RuleCodexUILogic extends Logic
 		self.SelectedIndex = 1
 		for index, topic in ipairs(self.Topics) do if topic.topicKey == requested then self.SelectedIndex = index end end
 		self.ScreenRoot.Enable = true
+		-- Theme/layout preparation can resize this viewport after its initialization.
+		if not _HubThemeLogic.DungeonContext then self.TopicRecyclerEntity.RecycleScrollView:SetViewportBounds() end
 		self.TopicRecyclerEntity.RecycleScrollView:SetTotalCount(#self.Topics, true)
 		self:Select(self.SelectedIndex)
 		_AudioCueLogic:Play("UI_CODEX_OPEN")
@@ -211,6 +213,13 @@ script RuleCodexUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SetTopicVisual(Entity entity, boolean selected)
 		-- Keeps selection visible after hover, press and recycled-cell reuse.
+		local template = self.TopicRecyclerEntity:GetChildByName("ItemTemplate", true)
+		if isvalid(template) then
+			-- Recycled cells can survive a hub/dungeon switch; use this visit's authored template.
+			entity.SpriteGUIRendererComponent.ImageRUID = template.SpriteGUIRendererComponent.ImageRUID
+			entity.SpriteGUIRendererComponent.Type = template.SpriteGUIRendererComponent.Type
+			entity.TextGUIRendererComponent.FontColor = template.TextGUIRendererComponent.FontColor
+		end
 		local color = selected and Color(1, 0.82, 0.4, 1) or Color(1, 1, 1, 1)
 		local colors = entity.ButtonComponent.Colors
 		colors.NormalColor = color

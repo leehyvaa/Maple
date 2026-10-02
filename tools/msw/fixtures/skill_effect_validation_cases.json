@@ -1,0 +1,330 @@
+[
+  {
+    "name": "valid signed stat",
+    "valid": true,
+    "ops": [
+      {
+        "op": "STAT",
+        "field": "attack",
+        "bp": -1000,
+        "sec": 3
+      }
+    ]
+  },
+  {
+    "name": "missing stat field",
+    "valid": false,
+    "ops": [
+      {
+        "op": "STAT",
+        "bp": 1000,
+        "sec": 3
+      }
+    ]
+  },
+  {
+    "name": "misspelled stat field",
+    "valid": false,
+    "ops": [
+      {
+        "op": "STAT",
+        "field": "atack",
+        "bp": 1000,
+        "sec": 3
+      }
+    ]
+  },
+  {
+    "name": "numeric string",
+    "valid": false,
+    "ops": [
+      {
+        "op": "DOT",
+        "bp": "oops",
+        "sec": 3
+      }
+    ]
+  },
+  {
+    "name": "negative duration",
+    "valid": false,
+    "ops": [
+      {
+        "op": "DOT",
+        "bp": 1000,
+        "sec": -3
+      }
+    ]
+  },
+  {
+    "name": "negative damage",
+    "valid": false,
+    "ops": [
+      {
+        "op": "DOT",
+        "bp": -1000,
+        "sec": 3
+      }
+    ]
+  },
+  {
+    "name": "unknown element",
+    "valid": false,
+    "ops": [
+      {
+        "op": "DOT",
+        "bp": 1000,
+        "sec": 3,
+        "element": "FLAME"
+      }
+    ]
+  },
+  {
+    "name": "unknown field",
+    "valid": false,
+    "ops": [
+      {
+        "op": "DOT",
+        "bp": 1000,
+        "sec": 3,
+        "duration": 3
+      }
+    ]
+  },
+  {
+    "name": "invalid target enum",
+    "valid": false,
+    "ops": [
+      {
+        "op": "SHIELD",
+        "hpBp": 800,
+        "sec": 3,
+        "target": "EVERYONE"
+      }
+    ]
+  },
+  {
+    "name": "fractional proc count",
+    "valid": false,
+    "ops": [
+      {
+        "op": "ARM",
+        "kind": "THIRD_BASIC",
+        "sec": 3,
+        "count": 2.5,
+        "damageBp": 5000,
+        "targets": 1
+      }
+    ]
+  },
+  {
+    "name": "unknown armed subtype",
+    "valid": false,
+    "ops": [
+      {
+        "op": "ARM",
+        "kind": "UNKNOWN",
+        "sec": 3
+      }
+    ]
+  },
+  {
+    "name": "subtype missing charges",
+    "valid": false,
+    "ops": [
+      {
+        "op": "ARM",
+        "kind": "HIT_BLOCK",
+        "sec": 3
+      }
+    ]
+  },
+  {
+    "name": "unknown marked subtype",
+    "valid": false,
+    "ops": [
+      {
+        "op": "MARK",
+        "kind": "UNKNOWN",
+        "sec": 3,
+        "bp": 1000
+      }
+    ]
+  },
+  {
+    "name": "stack missing damage",
+    "valid": false,
+    "ops": [
+      {
+        "op": "STACK",
+        "kind": "SNOW",
+        "sec": 3,
+        "count": 3,
+        "controlSec": 1,
+        "rateBp": -1000,
+        "rateSec": 2
+      }
+    ]
+  },
+  {
+    "name": "mana gain missing amount",
+    "valid": false,
+    "ops": [
+      {
+        "op": "MANA_GAIN",
+        "target": "SELF"
+      }
+    ]
+  },
+  {
+    "name": "valid signed cooldown",
+    "valid": true,
+    "ops": [
+      {
+        "op": "COOLDOWN",
+        "seconds": -0.5,
+        "bp": -500,
+        "target": "SELF"
+      }
+    ]
+  },
+  {
+    "name": "wrong boolean",
+    "valid": false,
+    "ops": [
+      {
+        "op": "INTERRUPT",
+        "chanceBp": 1000,
+        "normalOnly": 1
+      }
+    ]
+  },
+  {
+    "name": "nested invalid stat",
+    "valid": false,
+    "ops": [
+      {
+        "op": "PULSE",
+        "count": 2,
+        "interval": 1,
+        "actions": [
+          {
+            "op": "STAT",
+            "bp": 1000,
+            "sec": 3
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "nested valid stat",
+    "valid": true,
+    "ops": [
+      {
+        "op": "PULSE",
+        "count": 2,
+        "interval": 1,
+        "actions": [
+          {
+            "op": "STAT",
+            "field": "attackSpeed",
+            "bp": 1000,
+            "sec": 3
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "invalid area stat",
+    "valid": false,
+    "ops": [
+      {
+        "op": "AREA",
+        "radius": 1,
+        "sec": 3,
+        "stats": {
+          "unknown": 1000
+        }
+      }
+    ]
+  },
+  {
+    "name": "hit_block_ignored_damage",
+    "valid": false,
+    "ops": [
+      {
+        "op": "ARM",
+        "kind": "HIT_BLOCK",
+        "sec": 3,
+        "charges": 1,
+        "damageBp": 9000
+      }
+    ]
+  },
+  {
+    "name": "mark_ignored_charge",
+    "valid": false,
+    "ops": [
+      {
+        "op": "MARK",
+        "kind": "ALLY_DAMAGE",
+        "sec": 3,
+        "bp": 1000,
+        "capAttackBp": 2000,
+        "charges": 1
+      }
+    ]
+  },
+  {
+    "name": "stack_ignored_heal",
+    "valid": false,
+    "ops": [
+      {
+        "op": "STACK",
+        "kind": "DEFENSE",
+        "sec": 3,
+        "count": 3,
+        "bp": 1000,
+        "healHpBp": 1000
+      }
+    ]
+  },
+  {
+    "name": "nested_ignored_damage",
+    "valid": false,
+    "ops": [
+      {
+        "op": "PULSE",
+        "count": 2,
+        "interval": 1,
+        "actions": [
+          {
+            "op": "ARM",
+            "kind": "HIT_BLOCK",
+            "sec": 3,
+            "charges": 1,
+            "damageBp": 9000
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "third_basic_optional_fields",
+    "valid": true,
+    "ops": [
+      {
+        "op": "ARM",
+        "kind": "THIRD_BASIC",
+        "sec": 3,
+        "count": 3,
+        "damageBp": 1000,
+        "targets": 3,
+        "radius": 2,
+        "hits": 2
+      }
+    ]
+  }
+]

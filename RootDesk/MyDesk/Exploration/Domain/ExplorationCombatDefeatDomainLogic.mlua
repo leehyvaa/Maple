@@ -265,17 +265,23 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ChooseDefeatPushback(table run, table party, string defeatKind)
+		-- Boss losses use a wider, crowd-aware retreat; ordinary losses keep their previous-node rule.
+		if defeatKind == "BOSS" or defeatKind == "HIDDEN_BOSS" or defeatKind == "DIMENSIONAL_BOSS" then
+			return _AutoExplorationPathfindingLogic:ChooseBossRetreatNode(run, party, party.nodeId)
+		end
+		return _AutoExplorationPathfindingLogic:ChooseVacantRetreatNeighbor(run, party,
+			party.nodeId, party.lastNodeId or "", "")
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildRegularCombatInjuryPlan(table run, table party, string battleKey,
 			string defeatKind, string injuryCause, table plunderSummary, table policy)
 		-- Builds the complete v2 loss transition without mutating HP, injury, location, or ledgers.
 		local hpFloorPlan = _ExplorationPartyHpDomainLogic:BuildMemberHpFloorPlan(party, policy.hpFloorBp)
 		if not hpFloorPlan.ok then return hpFloorPlan end
 		local defeatNodeId = party.nodeId or ""
-		-- The winner keeps the battle node, so the loser is pushed back to the node it came from.
-		-- That destination must be free of non-allied squads: nothing re-runs the encounter check
-		-- after a pushback, so landing on an occupied node would leave two squads stacked silently.
-		local pushback = _AutoExplorationPathfindingLogic:ChooseVacantRetreatNeighbor(run, party,
-			party.nodeId, party.lastNodeId or "", "")
+		local pushback = self:ChooseDefeatPushback(run, party, defeatKind)
 		local destination = pushback.nodeId
 		local preExistingCount = 0
 		local newLight = {}
@@ -376,8 +382,7 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 		local count = math.max(0, math.floor(party.combatDefeatCount or 0)) + 1
 		local routed = count >= policy.defeatLimit
 		local defeatNodeId = party.nodeId or ""
-		local legacyPushback = _AutoExplorationPathfindingLogic:ChooseVacantRetreatNeighbor(run, party,
-			party.nodeId, party.lastNodeId or "", "")
+		local legacyPushback = self:ChooseDefeatPushback(run, party, defeatKind)
 		local destination = routed and defeatNodeId or legacyPushback.nodeId
 		local floorPlan = _ExplorationPartyHpDomainLogic:BuildMemberHpFloorPlan(party, policy.recoveryHpBp)
 		if not floorPlan.ok then return floorPlan end
@@ -493,6 +498,9 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 			run.lastCombatDefeat = _AsyncSnapshotLogic:CopyValue(outcome)
 		end
 		party.lastCombatDefeat = _AsyncSnapshotLogic:CopyValue(outcome)
+		log("DE-COMBAT DEFEAT_RELOCATION kind=" .. plan.defeatKind .. " from=" .. plan.defeatNodeId
+			.. " to=" .. tostring(party.nodeId) .. " routed=" .. tostring(plan.routed)
+			.. " blocked=" .. tostring(plan.pushbackBlocked))
 		table.insert(run.decisionTrace, { turn = run.turn or 0, partyId = party.partyId,
 			command = "COMBAT_DEFEAT", argument = plan.defeatKind, stop = stopReason,
 			reason = plan.routed and (built.version == 3 and "PREEXISTING_HEAVY" or built.version == 2 and "PREEXISTING_INJURY" or "PREEXISTING_OR_LIMIT") or "RECOVERY_PUSHBACK" })

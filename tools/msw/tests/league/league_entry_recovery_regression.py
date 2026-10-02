@@ -29,7 +29,7 @@ class LeagueEntryRecoveryRegression(unittest.TestCase):
         cls.harness = create_harness()
         cls.lua = cls.harness.lua
         for name, methods in [
-            ("LeagueApplicationSupportLogic", {"Failure", "ResolveDomains", "ResolveProfile",
+            ("LeagueApplicationSupportLogic", {"SettleAutoMatch", "ResolveEntryAfterAbandon", "AbortMatch", "CancelUnstartedEntry", "Failure", "ResolveDomains", "ResolveProfile",
                 "ResolveProgressMode", "ResolveSettlementTarget", "SettleMatch", "ApplyMatchSettlement",
                 "PreserveClaimedRunBeforeDispatch", "ForfeitMatch"}),
             ("LeagueApplicationLogic", {"Failure", "ResolveDomains", "ResolveProfile", "ResolveProgressMode",
@@ -87,6 +87,8 @@ class LeagueEntryRecoveryRegression(unittest.TestCase):
                         beforeStandings = {}, afterStandings = {} }
                 end,
                 ApplyPlayoffMatch = function(self, season, score) return self:ApplyRegularRound(season, score) end,
+                ApplyForfeitRegularRound = function(self, season) return self:ApplyRegularRound(season, 0) end,
+                ApplyForfeitPlayoffMatch = function(self, season) return self:ApplyPlayoffMatch(season, 0) end,
             }
             _LeagueMatchDomainLogic = { BuildPerformanceScoreBreakdown = function(_, summary)
                 return { total = (summary ~= nil and summary.score) or 0, resource = 0, token = 0 } end }
@@ -124,7 +126,8 @@ class LeagueEntryRecoveryRegression(unittest.TestCase):
             }
             components['script.PlayerInventoryComponent'] = {}
             components['script.PlayerResourceComponent'] = {}
-            components['script.PendingJobComponent'] = { GetData = function() return { jobs = {} } end }
+            components['script.PendingJobComponent'] = { GetData = function() return { jobs = {} } end,
+                HasAppliedOperation = function() return false end }
             components['script.SquadDataComponent'] = {
                 GetSpecialFormation = function() return { version = 1 } end,
                 SetSpecialFormation = function() return { ok = true } end,
@@ -172,7 +175,7 @@ class LeagueEntryRecoveryRegression(unittest.TestCase):
         self.lua.execute("""
             newLeague(openPayload)
             newRunState()
-            local result = _LeagueApplicationLogic:BeginMatch(owner, '{}', 'stale-start', false)
+            local result = _LeagueApplicationLogic:BeginMatch(owner, '{"entryIntent":"MATCH"}', 'stale-start', false)
             assert(not result.ok and result.code == 'LEAGUE_MATCH_ALREADY_OPEN', tostring(result.code))
             assert(components['script.PlayerLeagueComponent']:GetData().ticket.balance == 3, 'ticket spent on already-open entry')
             assert(rounds == 0, 'already-open entry advanced the season')

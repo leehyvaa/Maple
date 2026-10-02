@@ -24,14 +24,14 @@ script CharacterMetaLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void HandleSnapshot(string userId, string operationId)
 		-- Handles the snapshot event for the owning runtime object.
-		self:DispatchResult(_CharacterMetaApplicationLogic:HandleSnapshot(userId, operationId), userId)
+		self:DispatchAppearanceResult(_CharacterMetaApplicationLogic:HandleSnapshot(userId, operationId), operationId, userId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void HandleRename(string userId, string characterId, string displayName, string operationId)
 		-- Handles the rename event for the owning runtime object.
-		self:DispatchResult(_CharacterMetaApplicationLogic:HandleRename(
-			userId, characterId, displayName, operationId), userId)
+		self:DispatchAppearanceResult(_CharacterMetaApplicationLogic:HandleRename(
+			userId, characterId, displayName, operationId), operationId, userId)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -44,8 +44,9 @@ script CharacterMetaLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void HandleCustomizeParts(string userId, string characterId, string selectionCode,
 		string wingCosmeticId, string operationId)
-		self:DispatchResult(_CharacterMetaApplicationLogic:HandleCustomizeParts(userId, characterId,
-			selectionCode, wingCosmeticId, operationId), userId)
+		-- Round-trip paid-operation identity without changing the application's snapshot contract.
+		self:DispatchAppearanceResult(_CharacterMetaApplicationLogic:HandleCustomizeParts(userId, characterId,
+			selectionCode, wingCosmeticId, operationId), operationId, userId)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -58,8 +59,23 @@ script CharacterMetaLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void HandleAppearancePartsPreview(string userId, string characterId, string selectionCode,
 		string wingCosmeticId, string operationId)
-		self:DispatchResult(_CharacterMetaApplicationLogic:HandleAppearancePartsPreview(userId, characterId,
-			selectionCode, wingCosmeticId, operationId), userId)
+		-- Failed previews also carry identity so an old failure cannot invalidate a newer draft.
+		self:DispatchAppearanceResult(_CharacterMetaApplicationLogic:HandleAppearancePartsPreview(userId, characterId,
+			selectionCode, wingCosmeticId, operationId), operationId, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void DispatchAppearanceResult(table result, string requestId, string userId)
+		-- Adds correlation metadata to both successful snapshot payloads and empty failure payloads.
+		local payload = {}
+		if result ~= nil and (result.payloadJson or "") ~= "" then
+			local decoded, value = pcall(function() return _HttpService:JSONDecode(result.payloadJson) end)
+			if decoded and type(value) == "table" then payload = value end
+		end
+		payload.requestId = requestId
+		if result ~= nil and result.operationApplied ~= nil then payload.operationApplied = result.operationApplied end
+		self:ReceiveMetaResult(result ~= nil and result.operation or "Customize", result ~= nil and result.ok == true,
+			result ~= nil and result.code or "APPLICATION_RESULT_INVALID", _HttpService:JSONEncode(payload), userId)
 	end
 
 
@@ -73,8 +89,8 @@ script CharacterMetaLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void HandleResolveInstructorTendency(string userId, string instructorId, string tendency, string operationId)
 		-- Handles the resolve instructor tendency event for the owning runtime object.
-		self:DispatchResult(_CharacterMetaApplicationLogic:HandleResolveInstructorTendency(
-			userId, instructorId, tendency, operationId), userId)
+		self:DispatchAppearanceResult(_CharacterMetaApplicationLogic:HandleResolveInstructorTendency(
+			userId, instructorId, tendency, operationId), operationId, userId)
 	end
 
 	@ExecSpace("ServerOnly")

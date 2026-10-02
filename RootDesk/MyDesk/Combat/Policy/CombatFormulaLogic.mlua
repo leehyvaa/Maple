@@ -26,7 +26,7 @@ script CombatFormulaLogic extends Logic
 		local basisPoints = _CombatDefinitionRepositoryLogic:GetCombatInteger("BASIS_POINTS")
 		local rawDodgeBp = self:Clamp((defender.dodgeBp or 0)
 			+ ((effect.damageType or "PHYSICAL") == "PHYSICAL" and (defender.physicalDodgeBp or 0) or 0), 0,
-			(defender.physicalDodgeBp or 0)>0 and math.min(3500,dodgeCapBp) or dodgeCapBp)
+			(defender.physicalDodgeBp or 0)>0 and math.min(_CombatRuntimeCatalogLogic:GetInteger("PHYSICAL_DODGE_CAP_BP"),dodgeCapBp) or dodgeCapBp)
 		local evasionIgnoreBp = self:Clamp(effect.targetEvasionIgnoreBp or 0, 0, basisPoints)
 		local ignoredDodgeBp = self:MulBp(rawDodgeBp, evasionIgnoreBp)
 		local generalAccuracyBp = attacker.accuracyBp or 0

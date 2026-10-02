@@ -55,7 +55,7 @@ script HeadlessCombatLogic extends Logic
 		self.MaxUnits = _CombatRuntimeCatalogLogic:GetInteger("MAX_UNITS")
 		self.MaxProjectiles = _CombatRuntimeCatalogLogic:GetInteger("MAX_PROJECTILES")
 		self.MaxEffectDepth = _CombatRuntimeCatalogLogic:GetInteger("MAX_EFFECT_DEPTH")
-		self.SimRuleVersion = "placement-hex-56-monster-balance-v12"
+		self.SimRuleVersion = "placement-hex-56-rival-loadout-v13"
 		local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
 		local units = self:BuildUnits(combatantSnapshots, encounter)
 		if units == nil then return {invalid = true} end
@@ -67,7 +67,7 @@ script HeadlessCombatLogic extends Logic
 			if _PlacementCombatManaLogic ~= nil then
 				_PlacementCombatManaLogic:Initialize(unit)
 			end
-			_MonsterSkillV2CombatLogic:Initialize(unit)
+			_CombatSkillPrimitiveLogic:Initialize(unit)
 		end
 		if #units > self.MaxUnits then
 			return { invalid = true }
@@ -91,7 +91,7 @@ script HeadlessCombatLogic extends Logic
 		}
 		_HeadlessCombatActionLogic:SetCombatConstsScratch(combatConsts)
 		if (encounter.bossCombatMode or "") == "SHARED_BOSS" and _SharedBossCombatPolicyLogic ~= nil then
-			_SharedBossCombatPolicyLogic:PlaceInitialUnits(units, encounter, _PlacementCombatGridLogic ~= nil and function(cell) return _PlacementCombatGridLogic:Cell(cell) end or nil)
+			_SharedBossCombatPolicyLogic:PlaceInitialUnits(units, encounter, _PlacementCombatGridLogic ~= nil and function(cell) return _CombatGridGeometryLogic:Cell(cell) end or nil)
 		end
 		return {
 			basisPoints = basisPoints,
@@ -106,7 +106,8 @@ script HeadlessCombatLogic extends Logic
 			nextTickToProcess = 1,
 			terminal = false,
 			winner = "TIMEOUT",
-			maxTicks = encounter.kind == "BOSS" and self.BossMaxTicks or self.NormalMaxTicks,
+			maxTicks = (encounter.kind == "BOSS" or encounter.kind == "HIDDEN_BOSS"
+				or encounter.kind == "DIMENSIONAL_BOSS") and self.BossMaxTicks or self.NormalMaxTicks,
 			cueBudget = { dropped = 0, damageEvents = 0, degraded = 0, budgetLogged = false, degradeLogged = false },
 			combatConsts = combatConsts,
 			bossCombatMode = encounter.bossCombatMode or "",
@@ -116,8 +117,10 @@ script HeadlessCombatLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void EmitBattleSpawnCues(table units, table cues)
+		-- Publishes spawn then initial statuses, including effects pinned at dungeon battle entry.
 		local defaultMonsterSpeed = math.max(1,
 			_CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_SPEED"))
+		local initialStatuses = {}
 		for _, unit in ipairs(units) do
 			local inspection = _CombatInspectionProjectionLogic:Build(unit, units, unit.spawnTick or 0)
 			unit.inspectionSignature = _CombatInspectionProjectionLogic:Signature(inspection)
@@ -139,7 +142,25 @@ script HeadlessCombatLogic extends Logic
 					skillSource = unit.skillSource or "",
 				bossDetail = unit.boss == true and self:BuildBossSpawnDetail(unit) or nil,
 				appearanceCode = unit.appearanceCode, appearance = unit.appearance })
+			local statusKeys = {}
+			for statusKey, _ in pairs(_CombatStatusLogic:Bucket(unit,"STATUS") or {}) do table.insert(statusKeys, statusKey) end
+			table.sort(statusKeys)
+			for _, statusKey in ipairs(statusKeys) do
+				local status = _CombatStatusLogic:Bucket(unit,"STATUS")[statusKey]
+				local zeroRate = type(status) == "table" and (status.id == "TEMP_DAMAGE_DONE" or status.id == "TEMP_HEALING_DONE" or status.id == "TEMP_DAMAGE_TAKEN")
+					and (status.valueBp or status.magnitudeBp or 0) == 0
+				if type(status) == "table" and not zeroRate then
+					local displayId = status.id or statusKey
+					if (status.valueBp or status.magnitudeBp or 0) < 0 and displayId == "TEMP_DAMAGE_DONE" then displayId = "DAMAGE_DONE_DOWN" end
+					if (status.valueBp or status.magnitudeBp or 0) < 0 and displayId == "TEMP_HEALING_DONE" then displayId = "HEALING_DONE_DOWN" end
+					table.insert(initialStatuses, { type = "STATUS_ADD", tick = unit.spawnTick or 0,
+						sourceId = unit.id, targetId = unit.id, unitId = unit.id, statusId = displayId,
+						expireTick = status.expireTick, eventSource = status.eventSource == true })
+				end
+			end
 		end
+		-- Replay startup consumes the contiguous SPAWN prefix before intro/readiness checks.
+		for _, cue in ipairs(initialStatuses) do _HeadlessCombatResultLogic:PushCue(cues, cue) end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -341,7 +362,7 @@ script HeadlessCombatLogic extends Logic
 		integer moveStepMaxTicks, table barrierTicks)
 		local nextTick = maxTicks + 1
 		for _, unit in ipairs(units) do
-			nextTick=math.min(nextTick,_MonsterSkillV2CombatLogic:FindNextTick(unit,currentTick,maxTicks))
+			nextTick=math.min(nextTick,_CombatSkillPrimitiveLogic:FindNextTick(unit,currentTick,maxTicks))
 			if unit.alive then
 				if unit.nextNaturalManaTick ~= nil then
 					nextTick = math.min(nextTick, math.max(currentTick + 1, unit.nextNaturalManaTick))
@@ -354,7 +375,7 @@ script HeadlessCombatLogic extends Logic
 					nextTick = math.min(nextTick,
 						_MonsterSkillCombatLogic:FindNextRelevantTick(unit, currentTick, maxTicks))
 				end
-				for _, buff in pairs(unit.uniqueTimedBonuses or {}) do
+				for _, buff in pairs(_CombatStatusLogic:Bucket(unit,"BONUS") or {}) do
 					nextTick = math.min(nextTick, math.max(currentTick + 1, buff.expireTick))
 				end
 				if unit.nextPassiveHealTick ~= nil then
@@ -376,11 +397,14 @@ script HeadlessCombatLogic extends Logic
 					nextTick = math.min(nextTick, math.max(currentTick + 1, unit.nextDecisionTick or currentTick + 1))
 					nextTick = math.min(nextTick, math.max(currentTick + 1, unit.nextActionTick or currentTick + 1))
 				end
-				for _, status in pairs(unit.statuses or {}) do
+				for _, status in pairs(_CombatStatusLogic:Bucket(unit,"STATUS") or {}) do
 					if (status.tickInterval or 0) > 0 then
 						nextTick = math.min(nextTick, math.max(currentTick + 1, status.nextTick or currentTick + 1))
 					end
-					nextTick = math.min(nextTick, math.max(currentTick + 1, status.expireTick or currentTick + 1))
+					-- A pinned event deadline must not force one-frame scheduling after it passes.
+					if status.eventSource ~= true then
+						nextTick = math.min(nextTick, math.max(currentTick + 1, status.expireTick or currentTick + 1))
+					end
 				end
 				for _, shield in ipairs(unit.shieldStacks or {}) do
 					nextTick = math.min(nextTick, math.max(currentTick + 1, shield.expireTick or currentTick + 1))
@@ -402,7 +426,7 @@ script HeadlessCombatLogic extends Logic
 	method boolean IsBattleActionStepDue(table units, integer currentTick, integer moveStepMaxTicks)
 		for _, unit in ipairs(units) do
 			if unit.alive then
-				local stunned = unit.statuses["STUN"] ~= nil
+				local stunned = not _CombatStatusLogic:CanAttack(unit)
 				if (stunned and unit.state ~= "STUNNED") or (not stunned and unit.state == "STUNNED") then
 					return true
 				end
@@ -432,6 +456,7 @@ script HeadlessCombatLogic extends Logic
 		table encounter, integer seed, string winner, integer endTick, integer basisPoints, integer maxTicks)
 		-- Builds the server-authoritative public battle summary consumed by replay and report projectors.
 		local partyStates = {}
+		local rivalStates = encounter.rivalCombatants ~= nil and {} or nil
 		local partyDamageDealt = 0
 		local partyDamageTaken = 0
 		local partyPrevented = 0
@@ -462,6 +487,10 @@ script HeadlessCombatLogic extends Logic
 				partyPrevented += unit.prevented or 0
 				partyHealing += unit.healingDone or 0
 				partyProtectionDone += unit.protectionDone or 0
+			elseif unit.team == "MONSTER" and unit.isRivalCharacter == true and not unit.isSkillObstacle then
+				local hpBp = math.floor(math.max(0, unit.hp) * basisPoints / math.max(1, unit.maxHp))
+				table.insert(rivalStates, { characterId = unit.characterId,
+					hp = unit.hp, maxHp = unit.maxHp, hpBp = hpBp })
 			end
 		end
 		local droppedCues = _HeadlessCombatResultLogic:GetDroppedCueCount()
@@ -525,7 +554,8 @@ script HeadlessCombatLogic extends Logic
 			bossUnitCount = bossUnitCount, bossDamageDealt = bossDamageDealt,
 			bossHpRemaining = bossHpRemaining, bossMaxHpTotal = bossMaxHpTotal,
 			bossContributionBp = bossContributionBp,
-			partyStates = partyStates, partyDamageDealt = partyDamageDealt, partyDamageTaken = partyDamageTaken,
+			partyStates = partyStates, rivalStates = rivalStates,
+			partyDamageDealt = partyDamageDealt, partyDamageTaken = partyDamageTaken,
 			partyPrevented = partyPrevented, partyHealing = partyHealing,
 			partyProtectionDone = partyProtectionDone,
 			cues = cues,

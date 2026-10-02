@@ -215,8 +215,23 @@ script AllianceWarDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean IsWarRecruitmentOpen(string warId)
+		-- The persisted war identity uses the same server calendar as application dispatch.
+		return warId == "W" .. tostring(_CalendarRuleCatalogLogic:GetUtcWeekIndex(DateTime.UtcNow.Elapsed))
+	end
+
+	@ExecSpace("ServerOnly")
 	method table SimulateWar(table dispatchIn)
 		local dispatch = dispatchIn
+		-- Settled scores must never change after any payout has been committed.
+		if dispatch.resultFrozen == true then
+			return { ok = false, code = "WAR_ROSTER_LOCKED" }
+		end
+		for claimKey, claimValue in pairs(dispatch.personalClaims or {}) do
+			if claimKey ~= "schemaVersion" and claimValue ~= nil then
+				return { ok = false, code = "WAR_ROSTER_LOCKED" }
+			end
+		end
 		-- Replays deterministic node progress and computes all score categories exclusively on the server.
 		local scoring = _AllianceCatalogLogic:GetWarScoringSnapshot()
 		local bossNodeIndex = _AllianceCatalogLogic:GetRuleInteger("WAR_BOSS_NODE_INDEX")
@@ -240,8 +255,8 @@ script AllianceWarDomainLogic extends Logic
 			self:AddWarEvent(dispatch, "RESOURCE_CONTROL", owner.memberPublicId, owner.score, nodeIndex)
 		end
 		self:SimulateWar_ApplyCooperation(dispatch, scoring)
-		dispatch.status = "RESOLVED"
-		self:AddWarEvent(dispatch, "ALLIANCE_RESOLVED", "ALLIANCE", dispatch.sharedScore, 0)
+		dispatch.status = "RECRUITING"
+		self:AddWarEvent(dispatch, "ALLIANCE_PREVIEW", "ALLIANCE", dispatch.sharedScore, 0)
 		return dispatch
 	end
 
@@ -266,7 +281,13 @@ script AllianceWarDomainLogic extends Logic
 			> _AllianceCatalogLogic:GetRuleInteger("WAR_ID_MAX_CHARACTERS") then
 			return { ok = false, code = "WAR_ID_INVALID" }
 		end
+		if not self:IsWarRecruitmentOpen(warId) then
+			return { ok = false, code = "WAR_RECRUITMENT_CLOSED" }
+		end
 		local dispatch = existing
+		if dispatch ~= nil and dispatch.resultFrozen == true then
+			return { ok = false, code = "WAR_ROSTER_LOCKED" }
+		end
 		if dispatch == nil or (dispatch.schemaVersion or 0) < 2 then
 			dispatch = self:CreateWarDispatch(alliance, warId, nowUtcMs)
 			alliance.warDispatches[warId] = dispatch
@@ -290,14 +311,8 @@ script AllianceWarDomainLogic extends Logic
 		dispatch.updatedAtUtcMs = nowUtcMs
 		self:SimulateWar(dispatch)
 		_AllianceAggregatePolicyLogic:RememberOperation(alliance, operationId)
-		local retained = _AllianceCatalogLogic:GetRuleInteger("WAR_RETAINED")
-		while #alliance.warOrder > retained do
-			local expiredWarId = table.remove(alliance.warOrder, 1)
-			if expiredWarId ~= warId then
-				alliance.warDispatches[expiredWarId] = nil
-			end
-		end
-		log("DE-ALLIANCE WAR_RESOLVED war=" .. warId .. " parties=" .. tostring(#dispatch.parties)
+		-- Retain participation and shared claims for personal-save recovery across week boundaries.
+		log("DE-ALLIANCE WAR_PREVIEW war=" .. warId .. " parties=" .. tostring(#dispatch.parties)
 			.. " score=" .. tostring(dispatch.sharedScore) .. " routeNodes=" .. tostring(#dispatch.routeNodes))
 		return { ok = true, duplicate = false, dispatch = dispatch }
 	end
@@ -322,13 +337,13 @@ script AllianceWarDomainLogic extends Logic
 				memberIds[index],
 				snapshot,
 				warId,
-				0,
+				DateTime.UtcNow.Elapsed,
 				"probe-dispatch:" .. warId .. ":" .. tostring(index))
 			if result.ok then
 				dispatch = result.dispatch
 			end
 		end
-		return dispatch or self:CreateWarDispatch(alliance, warId, 0)
+		return dispatch or self:CreateWarDispatch(alliance, warId, DateTime.UtcNow.Elapsed)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -350,6 +365,14 @@ script AllianceWarDomainLogic extends Logic
 			return { ok = true, duplicate = true, reward = existing.reward, score = existing.score,
 			scoreBreakdown = dispatch.personalScores[publicId] }
 		end
+		local warWeek = tonumber(string.match(dispatch.warId or "", "^W(%d+)$"))
+		local currentWeek = _CalendarRuleCatalogLogic:GetUtcWeekIndex(DateTime.UtcNow.Elapsed)
+		if warWeek == nil or dispatch.warId ~= "W" .. tostring(warWeek) then
+			return { ok = false, code = "WAR_ID_INVALID" }
+		end
+		if warWeek >= currentWeek then
+			return { ok = false, code = "WAR_RECRUITMENT_OPEN" }
+		end
 		if simulateSaveFailure then
 			return { ok = false, code = "PARTIAL_SAVE", retryable = true }
 		end
@@ -359,6 +382,12 @@ script AllianceWarDomainLogic extends Logic
 		end
 		local scoring = _AllianceCatalogLogic:GetWarScoringSnapshot()
 		local reward = math.max(1, math.floor(score.total / scoring.WAR_REWARD_DIVISOR))
+		-- The final roster preview is already server-computed. Freeze it in this same CAS mutation.
+		if dispatch.resultFrozen ~= true then
+			dispatch.resultFrozen = true
+			dispatch.settledAtUtcMs = DateTime.UtcNow.Elapsed
+			self:AddWarEvent(dispatch, "ALLIANCE_RESOLVED", "ALLIANCE", dispatch.sharedScore or 0, 0)
+		end
 		dispatch.personalClaims[publicId] = { operationId = operationId, reward = reward, score = score.total }
 		dispatch.status = "CLAIMING"
 		local claimedCount = 0

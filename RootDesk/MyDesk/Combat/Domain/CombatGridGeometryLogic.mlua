@@ -1,0 +1,58 @@
+@Logic
+script CombatGridGeometryLogic extends Logic
+
+	property table CoordinateRules = nil
+	property table Distances = nil
+	property table Neighbors = nil
+	property integer CellCount = 56
+	property integer Columns = 8
+	property integer TeamColumns = 4
+
+	method table GetCoordinateRules()
+		-- Cache public geometry shared by authoritative positions and replay placement.
+		if self.CoordinateRules == nil then
+			local deployment = _CombatSpatialCatalogLogic:GetDeploymentRules()
+			if deployment == nil then error("DE-DATA COMBAT_GEOMETRY_UNAVAILABLE") end
+			self.CoordinateRules = deployment.geometry
+		end
+		return self.CoordinateRules
+	end
+
+
+	method void EnsureGeometry()
+		-- Cache the finite board once; pathfinding does not cross reflected methods per edge.
+		if self.Distances ~= nil then return end
+		self.Distances, self.Neighbors = {}, {}
+		local cells = {}
+		for cell = 1, self.CellCount do cells[cell] = self:Cell(cell) end
+		for first = 1, self.CellCount do
+			self.Distances[first], self.Neighbors[first] = {}, {}
+			for second = 1, self.CellCount do
+				local a, b = cells[first], cells[second]
+				local q, r = a.q - b.q, a.r - b.r
+				local distance = math.max(math.abs(q), math.abs(r), math.abs(q + r))
+				self.Distances[first][second] = distance
+				if distance == 1 then table.insert(self.Neighbors[first], second) end
+			end
+		end
+	end
+
+
+	method table Cell(integer cell)
+		-- Seven staggered rows of eight hexes: four columns per team.
+		if cell < 1 or cell > self.CellCount then return { q = 0, r = 0, x = 0, y = 0 } end
+		local geometry = self:GetCoordinateRules()
+		local row = math.floor((cell - 1) / self.Columns)
+		local column = (cell - 1) % self.Columns
+		return { q = column - math.floor(row / 2), r = row,
+			x = geometry.originX + column * geometry.columnStep + (row % 2) * geometry.oddRowX, y = geometry.originY - row * geometry.rowStep }
+	end
+
+
+	method integer Distance(integer first, integer second)
+		self:EnsureGeometry()
+		return (self.Distances[first] or {})[second] or 1000
+	end
+
+
+end

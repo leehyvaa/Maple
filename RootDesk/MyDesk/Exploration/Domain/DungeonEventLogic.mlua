@@ -306,7 +306,52 @@ script DungeonEventLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void RevealNearby(table run, table party, string nodeId, integer radius)
+	method void RevealEventNode(table run, table party, string nodeId)
+		-- Reveals fog without granting a visit, rewards, or completion.
+		local node = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
+		if node == nil then return end
+		party.eventRevealedNodes = party.eventRevealedNodes or {}
+		party.discoveredNodeTypes = party.discoveredNodeTypes or {}
+		party.eventRevealedNodes[nodeId] = true
+		party.discoveredNodeTypes[nodeId] = node.nodeType or "UNKNOWN"
+	end
+
+	@ExecSpace("ServerOnly")
+	method string RevealNearestElitePath(table run, table party, string startNodeId)
+		-- Stable breadth-first search chooses the nearest reachable elite through open links.
+		local queue = { startNodeId }
+		local parents = { [startNodeId] = "" }
+		local cursor = 1
+		while cursor <= #queue do
+			local nodeId = queue[cursor]
+			local node = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
+			local encounter = node ~= nil and _ExplorationRunQueryLogic:GetEncounterForRun(run, node.encounterId or "") or nil
+			if nodeId ~= startNodeId and node ~= nil and (node.nodeType == "ELITE"
+				or (encounter ~= nil and encounter.mobTier == "ELITE")) then
+				local pathNodeId = nodeId
+				while pathNodeId ~= "" do
+					self:RevealEventNode(run, party, pathNodeId)
+					pathNodeId = parents[pathNodeId]
+				end
+				log("DE-EVENT ELITE_PATH_REVEAL target=" .. nodeId)
+				return nodeId
+			end
+			local neighbors = _ExplorationRunQueryLogic:BuildAvailableMoves(run, nodeId)
+			table.sort(neighbors)
+			for _, target in ipairs(neighbors) do
+				if parents[target] == nil then
+					parents[target] = nodeId
+					table.insert(queue, target)
+				end
+			end
+			cursor += 1
+		end
+		log("DE-EVENT ELITE_PATH_REVEAL target=NONE")
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RevealNearby(table run, table party, string nodeId, integer radius)
 		-- Reveals node types within a bounded graph radius.
 		local queue = { { nodeId = nodeId, distance = 0 } }
 		local seen = { [nodeId] = true }
@@ -315,7 +360,7 @@ script DungeonEventLogic extends Logic
 			local row = queue[cursor]
 			local node = _ExplorationRunQueryLogic:GetNodeForRun(run, row.nodeId)
 			if node ~= nil then
-				party.discoveredNodeTypes[row.nodeId] = node.nodeType or "UNKNOWN"
+				self:RevealEventNode(run, party, row.nodeId)
 			end
 			if row.distance < radius then
 				for _, target in ipairs(_ExplorationRunQueryLogic:GetRunNeighbors(run, row.nodeId)) do
@@ -326,6 +371,45 @@ script DungeonEventLogic extends Logic
 			end
 			cursor += 1
 		end
+		return seen
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RevealEventOccupancy(table run, table party, table revealed)
+		-- Preserve a bounded last-seen position, never a live tracking feed outside sensing range.
+		party.rivalIntelByPartyId = party.rivalIntelByPartyId or {}
+		local duration = _ExplorationRuleCatalogLogic:GetInteger("EVENT_INTEL_DURATION_TICKS")
+		for _, otherId in ipairs(run.partyOrder or {}) do
+			local other = run.parties[otherId]
+			if other ~= nil and otherId ~= party.partyId and other.state == "ACTIVE" and revealed[other.nodeId] == true then
+				local intel = party.rivalIntelByPartyId[otherId] or {}
+				intel.event = { nodeId = other.nodeId, expiresTick = (run.elapsedTicks or 0) + duration }
+				party.rivalIntelByPartyId[otherId] = intel
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RevealEventTraps(table run, table party)
+		-- Trap existence uses the same immutable seed/node/party roll as the gathering entry.
+		-- Cache session catalog reads only for this invocation; do not evaluate unused branches.
+		local invocationRules1 = {}
+		local function readInvocationRule1(key)
+			if invocationRules1[key] == nil then invocationRules1[key] = _ExplorationRuleCatalogLogic:GetInteger(key) end
+			return invocationRules1[key]
+		end
+		party.eventRevealedTraps = party.eventRevealedTraps or {}
+		if #_DungeonContentRepositoryLogic:GetTrapPool(run.dungeonTheme or "FOREST") == 0 then return end
+		for _, nodeId in ipairs(run.graph.nodeOrder or {}) do
+			local node = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
+			if node ~= nil and _ExplorationRunQueryLogic:GetResourceSiteKind(run, node) ~= "NONE" then
+				local roll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed,
+					"TRAP_EXISTS:" .. nodeId .. ":" .. party.partyId) % readInvocationRule1("MANUAL_TRAP_ROLL_RANGE")
+				if roll < readInvocationRule1("MANUAL_TRAP_TRIGGER_THRESHOLD") then
+					party.eventRevealedTraps[nodeId] = true
+				end
+			end
+		end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -333,7 +417,7 @@ script DungeonEventLogic extends Logic
 		-- Reveals every node type frozen into this run.
 		for _, nodeId in ipairs(run ~= nil and run.graph ~= nil and (run.graph.nodeOrder or {}) or {}) do
 			local node = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
-			party.discoveredNodeTypes[nodeId] = node ~= nil and (node.nodeType or "UNKNOWN") or "UNKNOWN"
+			self:RevealEventNode(run, party, nodeId)
 		end
 	end
 
@@ -398,12 +482,66 @@ script DungeonEventLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ResolveOperationTargets(table run, table party, table activity, table operation, string salt)
+		-- Bind named trap targets once so damage, debuffs and injuries affect the same member.
+		activity.operationTargets = activity.operationTargets or {}
+		if operation.target_ref ~= nil then return activity.operationTargets[operation.target_ref] or {} end
+		local selected = {}
+		local snapshots = party.snapshots or {}
+		if operation.selector == "RANDOM_ALLY" and #snapshots > 0 then
+			local index = 1 + _DungeonExplorationRulesLogic:HashDeterministic(run.seed or 0, salt) % #snapshots
+			selected[snapshots[index].characterId] = true
+		elseif operation.selector == "FRONTMOST_ALLY" and #snapshots > 0 then
+			local best = 1
+			for index, snapshot in ipairs(snapshots) do
+				if (snapshot.positionMilli or -index) > (snapshots[best].positionMilli or -best) then best = index end
+			end
+			selected[snapshots[best].characterId] = true
+		else
+			for _, snapshot in ipairs(snapshots) do selected[snapshot.characterId] = true end
+		end
+		if operation.store_target_as ~= nil then activity.operationTargets[operation.store_target_as] = selected end
+		return selected
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean SupportApplyCanonicalPartyEffectOp(table run, table party, table activity, table operation, table result, string salt, integer bpFull, string op)
-		if op == "PARTY_HEAL_MAX_HP_RATE" then
+		-- Applies party resources, recovery and timed effects in authored order.
+		if op == "PARTY_FULL_RECOVERY" then
+			local recovered = self:RecoverPartyFully(run, party)
+			if not recovered.ok then result.failureCode = recovered.code else result.fullRecovery = true end
+		elseif op == "PARTY_HEAL_MAX_HP_RATE" then
 			local hpResult = _DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(
 				party, math.floor((operation.value or 0) * bpFull))
 			if not hpResult.ok then result.failureCode = hpResult.code end
-		elseif op == "PARTY_MAX_HP_DAMAGE_RATE" or op == "TARGET_MAX_HP_DAMAGE_RATE" then
+		elseif op == "TARGET_MAX_HP_DAMAGE_RATE" then
+			local targets = self:ResolveOperationTargets(run, party, activity, operation, salt)
+			local plan = _ExplorationPartyHpDomainLogic:BuildPartyHpPlan(party, false, nil)
+			if not plan.ok then result.failureCode = plan.code return true end
+			local hp = _AsyncSnapshotLogic:CopyValue(plan.memberHpBp)
+			for characterId, _ in pairs(targets) do
+				local damageBp = -math.floor((operation.value or 0) * bpFull)
+				if (party.eventEffects or {}).TEMP_DAMAGE_TAKEN ~= nil then
+					damageBp = _ExplorationPartyHpDomainLogic:ScaleIncomingHpDeltaBp(party, characterId, damageBp)
+				end
+				hp[characterId] = math.max(0, (hp[characterId] or 0) + damageBp)
+			end
+			local committed = _ExplorationPartyHpDomainLogic:CommitPartyHpPlan(party,
+				_ExplorationPartyHpDomainLogic:BuildCommitPlan(plan, hp))
+			if not committed.ok then result.failureCode = committed.code end
+		elseif op == "PARTY_MAX_HP_DAMAGE_RATE" then
+			if operation.ignore_damage_taken == true then
+				local plan = _ExplorationPartyHpDomainLogic:BuildPartyHpPlan(party, false, nil)
+				if not plan.ok then result.failureCode = plan.code return true end
+				local hp = _AsyncSnapshotLogic:CopyValue(plan.memberHpBp)
+				for _, characterId in ipairs(plan.canonical.orderedIds) do
+					hp[characterId] = math.max(0, hp[characterId] - math.floor(operation.value * bpFull))
+				end
+				local committed = _ExplorationPartyHpDomainLogic:CommitPartyHpPlan(party,
+					_ExplorationPartyHpDomainLogic:BuildCommitPlan(plan, hp))
+				if not committed.ok then result.failureCode = committed.code end
+				return true
+			end
 			local hpResult = _DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(
 				party, 0 - math.floor((operation.value or 0) * bpFull))
 			if not hpResult.ok then result.failureCode = hpResult.code end
@@ -417,30 +555,39 @@ script DungeonEventLogic extends Logic
 			party.pendingEquipmentRewardRolls = (party.pendingEquipmentRewardRolls or 0) + math.max(1,
 				math.floor(operation.count or 1))
 		elseif op == "ROLL_EQUIPMENT_DROP_KEEP_HIGHEST" then
-			party.pendingEquipmentRewardRolls = (party.pendingEquipmentRewardRolls or 0) + math.max(1,
-				math.floor(operation.rolls or 1))
-			party.keepHighestEquipmentRoll = true
+			party.pendingBestEquipmentRolls = party.pendingBestEquipmentRolls or {}
+			table.insert(party.pendingBestEquipmentRolls, math.max(1, math.floor(operation.rolls or 1)))
 		elseif op == "ROLL_INJURY" then
-			party.injuryCause = party.injuryCause or operation.cause or "EVENT_MAJOR_FAILURE"
+			local cause = operation.cause or "EVENT_MAJOR_FAILURE"
+			if cause == "TRAP_MAJOR_FAIL" then cause = "EVENT_MAJOR_FAILURE" end
+			party.pendingEventInjuryCauses = party.pendingEventInjuryCauses or {}
+			party.pendingEventInjuryCauses[cause] = true
+			party.pendingEventInjuryTargets = party.pendingEventInjuryTargets or {}
+			party.pendingEventInjuryTargets[cause] = party.pendingEventInjuryTargets[cause] or {}
+			for characterId, _ in pairs(self:ResolveOperationTargets(run, party, activity, operation, salt)) do
+				party.pendingEventInjuryTargets[cause][characterId] = true
+			end
 		elseif op == "CONSUME_ACTION" then
-			party.actionGauge = math.max(0, (party.actionGauge or 0) - math.floor((operation.value or 1)
+			party.actionGauge = (party.actionGauge or 0) - math.max(0, math.floor((operation.value or 1)
 				* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EVENT_ACTION_GAUGE_UNIT")))
 		elseif op == "MOBILITY_FLAT" then
 			_ExplorationResourceDeltaDomainLogic:GrantMobility(run, party, math.floor(operation.value or 0), math.floor(operation.count or 0))
 		elseif op == "RUN_MODIFIER" then
-			party.expeditionDamageHealingBp = math.max(party.expeditionDamageHealingBp or bpFull,
-				bpFull + math.floor(math.max(operation.damage_done_rate or 0, operation.healing_done_rate or 0) * bpFull))
-		elseif op == "NEXT_COMBAT_START_STATUS" then
-			if operation.status == "MANA_SEAL" then
-				party.nextCombatManaSeal = true
-			elseif operation.status == "WEAKEN" then
-				party.nextCombatWeakened = true
-			else
-				party.nextCombatStartStatuses = party.nextCombatStartStatuses or {} table.insert(party.nextCombatStartStatuses,
-					operation.status)
+			_ExplorationResourceDeltaDomainLogic:GrantEventEffect(run, party, "TEMP_DAMAGE_DONE",
+				math.floor((operation.damage_done_rate or 0) * bpFull), operation.duration_ticks or _ExplorationRuleCatalogLogic:GetInteger("EVENT_EFFECT_DEFAULT_DURATION_TICKS"))
+			_ExplorationResourceDeltaDomainLogic:GrantEventEffect(run, party, "TEMP_HEALING_DONE",
+				math.floor((operation.healing_done_rate or 0) * bpFull), operation.duration_ticks or _ExplorationRuleCatalogLogic:GetInteger("EVENT_EFFECT_DEFAULT_DURATION_TICKS"))
+		elseif op == "TIMED_COMBAT_STATUS" or op == "NEXT_COMBAT_START_STATUS" then
+			local magnitude = operation.magnitude_bp or (operation.status == "WEAKEN" and _ExplorationRuleCatalogLogic:GetInteger("EVENT_WEAKEN_DEFAULT_BP") or 0)
+			if operation.status == "SLOW" and magnitude == 0 then magnitude = _ExplorationRuleCatalogLogic:GetInteger("EVENT_SLOW_DEFAULT_BP") end
+			_ExplorationResourceDeltaDomainLogic:GrantEventEffect(run, party, operation.status,
+				magnitude, operation.duration_ticks or _ExplorationRuleCatalogLogic:GetInteger("EVENT_EFFECT_DEFAULT_DURATION_TICKS"))
+			if operation.selector ~= nil or operation.target_ref ~= nil then
+				party.eventEffects[operation.status].targetIds = self:ResolveOperationTargets(run, party, activity, operation, salt)
 			end
-		elseif op == "NEXT_ELITE_DROP_RATE" then
-			party.eliteDropBonusBp = bpFull + math.floor((operation.value or 0) * bpFull)
+		elseif op == "ELITE_DROP_RATE" or op == "NEXT_ELITE_DROP_RATE" then
+			_ExplorationResourceDeltaDomainLogic:GrantEventEffect(run, party, "ELITE_DROP_RATE",
+				math.floor((operation.value or 0) * bpFull), operation.duration_ticks or _ExplorationRuleCatalogLogic:GetInteger("EVENT_EFFECT_DEFAULT_DURATION_TICKS"))
 		elseif op == "GRANT_TREASURE_KEY" then
 			-- One key per Run: the chest opens once, so a second grant is a no-op rather than a
 			-- stockpile. The key is spent by TreasureChestDomainLogic when the chest is unlocked.
@@ -457,13 +604,19 @@ script DungeonEventLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean SupportApplyCanonicalRevealOp(table run, table party, table activity, table operation, table result, string salt, integer bpFull, string op)
 		if op == "REVEAL_NODES" then
-			self:RevealNearby(run, party, activity.nodeId, math.max(1, math.floor(operation.radius or 1)))
+			local revealed = self:RevealNearby(run, party, activity.nodeId, math.max(1, math.floor(operation.radius or 1)))
+			for _, field in ipairs(operation.fields or {}) do
+				if field == "occupancy" then self:RevealEventOccupancy(run, party, revealed) end
+			end
 		elseif op == "REVEAL_MAP_FIELDS" then
 			self:RevealAll(run, party)
 			party.revealAllLinks = true
+			for _, field in ipairs(operation.fields or {}) do
+				if field == "traps" then self:RevealEventTraps(run, party) end
+			end
 		elseif op == "REVEAL_NEXT_NODE_TYPE" then
 			if operation.node_type == "ELITE" then
-				party.eliteNodeRevealed = true
+				result.revealedEliteNodeId = self:RevealNearestElitePath(run, party, activity.nodeId)
 			end
 		elseif op == "REMOVE_ALL_TRACES" then
 			for nodeId, traces in pairs(run.traces or {}) do
@@ -476,6 +629,12 @@ script DungeonEventLogic extends Logic
 					end
 				end
 			end
+			party.trace = 0
+			for _, viewerId in ipairs(run.partyOrder or {}) do
+				local viewer = run.parties[viewerId]
+				local intel = viewer ~= nil and viewer.rivalIntelByPartyId ~= nil and viewer.rivalIntelByPartyId[party.partyId] or nil
+				if intel ~= nil then intel.trace = nil end
+			end
 		else
 			return false
 		end
@@ -485,16 +644,18 @@ script DungeonEventLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean SupportApplyCanonicalEncounterOp(table run, table party, table activity, table operation, table result, string salt, integer bpFull, string op)
 		if op == "START_MONSTER_ENCOUNTER" then
-			party.pendingNodeBattle = { nodeId = activity.nodeId, encounterKind = "NORMAL",
+			party.pendingNodeBattle = { nodeId = activity.nodeId, encounterKind = "MONSTER", eventEncounter = true, ambushSide = operation.ambush_side or "",
 				repeatRewardBp = bpFull, poolId = operation.pool_id or "" }
 			party.pendingNodeBattle.battleKey = _ExplorationRunVersionLogic:BuildMonsterBattleKeyV1(
 				run, party, party.pendingNodeBattle)
 		elseif op == "START_ELITE_ENCOUNTER" then
-			party.pendingNodeBattle = { nodeId = activity.nodeId, encounterKind = "ELITE", repeatRewardBp = bpFull }
+			party.pendingNodeBattle = { nodeId = activity.nodeId, encounterKind = "ELITE", eventEncounter = true,
+				ambushSide = operation.ambush_side or "", repeatRewardBp = bpFull }
 			party.pendingNodeBattle.battleKey = _ExplorationRunVersionLogic:BuildMonsterBattleKeyV1(
 				run, party, party.pendingNodeBattle)
 		elseif op == "ENVIRONMENT_DAMAGE_IMMUNITY" then
-			party.lavaImmunityActions = math.max(party.lavaImmunityActions or 0, math.floor(operation.action_count or 0))
+			_ExplorationResourceDeltaDomainLogic:GrantEventEffect(run, party, "ENVIRONMENT_IMMUNITY_"
+				.. _ExplorationRuleCatalogLogic:NormalizeTheme(operation.theme or "volcano"), bpFull, operation.duration_ticks or _ExplorationRuleCatalogLogic:GetInteger("EVENT_EFFECT_DEFAULT_DURATION_TICKS"))
 		elseif op == "IGNORE_THEME_MOBILITY_PENALTY" then
 			party.glacierPenaltyImmunityMoves = math.max(party.glacierPenaltyImmunityMoves or 0,
 				math.floor(operation.move_count or 0))
@@ -506,8 +667,8 @@ script DungeonEventLogic extends Logic
 				math.floor(operation.count or 0))
 			party.underwaterPostCombatSupplyExemptions = nil
 		elseif op == "GRANT_FARM_PROFILE_RATE" then
-			party.farmProfileRateBp = math.max(party.farmProfileRateBp or bpFull,
-				math.floor((operation.value or 1) * bpFull))
+			_ExplorationResourceDeltaDomainLogic:GrantEventEffect(run, party, "FARM_RATE",
+				math.floor((operation.value or 1) * bpFull), operation.duration_ticks or _ExplorationRuleCatalogLogic:GetInteger("EVENT_EFFECT_DEFAULT_DURATION_TICKS"))
 		elseif op == "TRIGGER_EARTHQUAKE" then
 			_ManualExplorationEnvironmentDomainLogic:TriggerEarthquake(run)
 		elseif op == "EMPOWER_BOSS" then
@@ -556,6 +717,16 @@ script DungeonEventLogic extends Logic
 						entry.effects or {},
 						result,
 						salt .. ":W" .. tostring(entryIndex))
+					if operation.outcomes ~= nil then
+						result.weightedOutcome = operation.outcomes[string.format("%d", entry.weight)]
+						local successWeight = 0
+						for _, candidate in ipairs(operation.entries) do
+							if operation.outcomes[string.format("%d", candidate.weight)] == "SUCCESS" then
+								successWeight += candidate.weight
+							end
+						end
+						result.weightedSuccessChanceBp = math.floor(successWeight * bpFull / totalWeight)
+					end
 					break
 				end
 			end
@@ -571,6 +742,25 @@ script DungeonEventLogic extends Logic
 		for index, operation in ipairs(operations or {}) do
 			self:ApplyCanonicalOperation(run, party, activity, operation, result, salt .. ":" .. tostring(index))
 			if result.failureCode ~= nil then return { ok = false, code = result.failureCode } end
+		end
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateChoiceCosts(table party, table operations)
+		-- Validate the full ordered cost balance before any cost or reward can mutate the party.
+		local supply = party.supply or 0
+		local resources = {}
+		for id, value in pairs(party.recoveredResources or {}) do resources[id] = value end
+		for _, operation in ipairs(operations or {}) do
+			if operation.op == "SUPPLY_FLAT" then
+				supply += math.floor(operation.value or 0)
+				if supply < 0 then return { ok = false, code = "EVENT_SUPPLY_INSUFFICIENT" } end
+			elseif operation.op == "RESOURCE_FLAT" then
+				local id = operation.resource_id or "low_ore"
+				resources[id] = (resources[id] or 0) + math.floor(operation.value or 0)
+				if resources[id] < 0 then return { ok = false, code = "EVENT_RESOURCE_INSUFFICIENT" } end
+			end
 		end
 		return { ok = true, code = "OK" }
 	end
@@ -607,6 +797,8 @@ script DungeonEventLogic extends Logic
 		end
 		local result = { schemaVersion = 1, eventId = activity.eventId, choiceId = choice.choiceId,
 			resultKind = activity.resultKind, reward = { schemaVersion = 1 }, appliedOps = {} }
+		local affordable = self:ValidateChoiceCosts(party, choice.cost or {})
+		if not affordable.ok then return affordable end
 		local costResult = self:ApplyCanonicalOperations(run, party, activity,
 			choice.cost or {}, result, "COST:" .. choice.choiceId)
 		if not costResult.ok then return costResult end
@@ -638,6 +830,10 @@ script DungeonEventLogic extends Logic
 			end
 		end
 		if not operationResult.ok then return operationResult end
+		if result.weightedOutcome ~= nil then
+			check.success = result.weightedOutcome == "SUCCESS"
+			check.successChanceBp = result.weightedSuccessChanceBp
+		end
 		result.success = check.success
 		result.majorFail = check.majorFail and choice.majorFailEnabled and not check.success
 		result.effectiveStat = effectiveStat
@@ -656,6 +852,35 @@ script DungeonEventLogic extends Logic
 			.. " required=" .. tostring(check.requiredStat) .. " chanceBp=" .. tostring(check.successChanceBp)
 			.. " roll=" .. tostring(check.roll))
 		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RecoverPartyFully(table run, table party)
+		-- Cures current injuries and marks earlier injury facts healed, retaining defeat deduplication history.
+		local recovered = _DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(party,
+			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL"))
+		if not recovered.ok then return recovered end
+		party.curedInjuryCharacterIds = party.curedInjuryCharacterIds or {}
+		local memberIds = {}
+		for _, snapshot in ipairs(party.snapshots or {}) do
+			memberIds[snapshot.characterId] = true
+			party.curedInjuryCharacterIds[snapshot.characterId] = true
+			snapshot.injurySeverity = "NONE"
+		end
+		for _, row in pairs(run.resolvedCombatInjuries or {}) do
+			if type(row) == "table" and memberIds[row.characterId] == true then row.healed = true end
+		end
+		party.pendingEventInjuryCauses = {}
+		party.pendingEventInjuryTargets = {}
+		party.injuryCause = "NONE"
+		party.injurySeverity = "NONE"
+		party.exhaustionInjuryPending = false
+		if _AutoExplorationPartyIdentityLogic:TreatAsPlayerParty(run, party) then
+			run.pendingInjuryCauses = { schemaVersion = 1 }
+		end
+		log("DE-EVENT PARTY_FULL_RECOVERY party=" .. tostring(party.partyId)
+			.. " members=" .. tostring(#(party.snapshots or {})))
+		return { ok = true, code = "OK" }
 	end
 
 	@ExecSpace("ServerOnly")

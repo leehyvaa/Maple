@@ -329,7 +329,7 @@ def _install_action_dependencies(adapter, case, application):
     if application == "FacilityJobApplicationLogic":
         _load_selected(adapter, case, "FacilityTrainingPolicyLogic", {"NormalizeCharacter", "GetPotentialGain"}
                        | _authored_methods(adapter, "FacilityTrainingPolicyLogic", {"ResolveClinicJobRule"}))
-        _load_selected(adapter, case, "ClinicSlotPolicyLogic", {"BuildSlots", "FirstFree"})
+        _load_selected(adapter, case, "ClinicSlotPolicyLogic", {"GetOpenSlotCount", "BuildSlots", "FirstFree"})
         for name in ("PendingJobComponent", "CharacterMetaDomainLogic", "GameplayFactOutboxLogic"):
             _complete_class(adapter, case, name)
     if application == "ObjectiveProgressLogic":
@@ -354,8 +354,9 @@ def _install_action_dependencies(adapter, case, application):
         # The projector's resource view includes the paid/free crystal split.
         _complete_class(adapter, case, "DimensionCrystalSplitLogic")
         _complete_class(adapter, case, "PlayerRunStateClientProjectionSupportLogic")
+        # Scout rules report the open clinic bed count (ClinicSlotPolicyLogic:GetOpenSlotCount).
         for name in ("FacilityPromotionCatalogLogic", "FacilityStateDomainLogic", "FacilityJobDomainLogic",
-                     "FacilityScoutPolicyLogic", "AvatarEquipmentAppearanceLogic", "HeadlessCombatUnitTargetLogic",
+                     "FacilityScoutPolicyLogic", "ClinicSlotPolicyLogic", "AvatarEquipmentAppearanceLogic", "HeadlessCombatUnitTargetLogic",
                      "CharacterDataSupportLogic", "PlayerInventorySupportLogic"):
             _complete_class(adapter, case, name)
 

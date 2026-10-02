@@ -28,127 +28,38 @@ script PlayerInventoryComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table BuildStarterEquipment()
-		-- Builds starter equipment from validated input without changing authority.
-		local items = {}
-		local assignments = {}
-		if not _CharacterProgressionRepositoryLogic:EnsureLoaded() or not _SkillEconomyCatalogLogic:EnsureLoaded()
-			or not _EquipmentCatalogLogic:EnsureLoaded() then
-			return { items = items, assignments = assignments }
-		end
-		local slots = {
-			{ field = "weapon", templateField = "weapon" },
-			{ field = "armor", templateField = "armor" },
-			{ field = "accessory", templateField = "accessory" }
-		}
-		local starterRoster = _CharacterProgressionRepositoryLogic:GetStarterRoster()
-		for _, starter in ipairs(starterRoster) do
-			local templates = _SkillEconomyCatalogLogic:GetStarterEquipmentTemplates(starter.roleTag)
-			if templates == nil then
-				log_error("DE-GDD09 STARTER_EQUIPMENT_ROLE_MISSING role=" .. tostring(starter.roleTag))
-				return { items = {}, assignments = {} }
-			end
-			local stableStem, replacementCount = string.gsub(starter.characterId or "", "^char%-", "")
-			assignments[starter.characterId] = {}
-			for _, slot in ipairs(slots) do
-				local instanceId = "starter-" .. stableStem .. "-" .. slot.field
-				local item = _EquipmentCatalogLogic:BuildInventoryItem(instanceId, templates[slot.templateField], true)
-				if item == nil then
-					log_error("DE-GDD09 STARTER_EQUIPMENT_TEMPLATE_MISSING id=" .. tostring(templates[slot.templateField]))
-					return { items = {}, assignments = {} }
-				end
-				item.decomposable = false
-				if slot.field == "weapon" then
-					item.bonuses.roleLabel = starter.roleTag
-				end
-				items[instanceId] = item
-				assignments[starter.characterId][slot.field] = instanceId
-			end
-		end
-		return { items = items, assignments = assignments }
+		-- Delegate the shared contract to its independent owner.
+		return _InventoryDefaultDataDomainLogic:BuildStarterEquipment()
 	end
-
 	@ExecSpace("ServerOnly")
 	method table GrantRecruitWeapon(table character)
-		-- The lifecycle claim transaction persists this inventory change with the new member.
+		-- The lifecycle claim transaction persists both equipment items with the new member.
 		local data = self:CreateWorkingCopy()
 		local result = _PlayerInventorySupportLogic:BuildRecruitWeaponGrant(data, character)
 		if result.mutated then
 			self:RestorePayload(_HttpService:JSONEncode(data))
-			log("DE-SCOUT WEAPON_GRANTED character=" .. character.characterId
-				.. " template=" .. result.item.templateId .. " type=" .. result.item.bonuses.weaponType)
+			log("DE-SCOUT EQUIPMENT_GRANTED character=" .. character.characterId
+				.. " weapon=" .. result.item.templateId .. " armor=" .. result.armor.templateId
+				.. " type=" .. result.item.bonuses.weaponType)
 		end
 		return result
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildDefaultStackables()
-		-- Builds default stackables from validated input without changing authority.
-		local values = _InventoryOperationCatalogLogic:BuildDefaultStackables()
-		if values == nil then
-			log_error("DE-DATA INVENTORY_STACKABLE_DEFAULTS_MISSING")
-			return { schemaVersion = 1 }
-		end
-		return values
+		-- Delegate the shared contract to its independent owner.
+		return _InventoryDefaultDataDomainLogic:BuildDefaultStackables()
 	end
-
 	@ExecSpace("ServerOnly")
 	method boolean EnsureStarterEquipment(table data)
-		-- Ensures the starter equipment contract is loaded and valid before use.
-		local starter = self:BuildStarterEquipment()
-		local changed = false
-		for itemId, item in pairs(starter.items) do
-			if data.items[itemId] == nil then
-				data.items[itemId] = item
-				changed = true
-			end
-		end
-		for characterId, wanted in pairs(starter.assignments) do
-			data.equippedByCharacter[characterId] = data.equippedByCharacter[characterId] or { weapon = "",
-				armor = "",
-				accessory = "" }
-			local slots = data.equippedByCharacter[characterId]
-			for field, itemId in pairs(wanted) do
-				if (slots[field] or "") == "" then
-					slots[field] = itemId
-					changed = true
-				end
-			end
-		end
-		return changed
+		-- Delegate the shared contract to its independent owner.
+		return _InventoryDefaultDataDomainLogic:EnsureStarterEquipment(data)
 	end
-
 	@ExecSpace("ServerOnly")
 	method table BuildDefaultData()
-		-- Builds default data from validated input without changing authority.
-		_CharacterProgressionRepositoryLogic:EnsureLoaded()
-		local bootstrap = _CharacterProgressionRepositoryLogic:GetInventoryBootstrap()
-		if bootstrap == nil then
-			return nil
-		end
-		local items = { schemaVersion = 1 }
-		local equipped = { schemaVersion = 1 }
-		for instanceId, item in pairs(bootstrap.items) do
-			items[instanceId] = item
-		end
-		for _, characterId in ipairs(bootstrap.characterIds) do
-			equipped[characterId] = { weapon = "", armor = "", accessory = "" }
-		end
-		local data = {
-			schemaVersion = 2,
-			dataVersion = 1,
-			capacity = bootstrap.capacity,
-			items = items,
-			equippedByCharacter = equipped,
-			stackables = self:BuildDefaultStackables(),
-			growthDataVersion = 1,
-			appliedOps = { schemaVersion = 1 },
-			lastActionId = ""
-		}
-		self:EnsureStarterEquipment(data)
-		self:RepairEquipmentBindings(data)
-		return data
+		-- Delegate the shared contract to its independent owner.
+		return _InventoryDefaultDataDomainLogic:BuildDefaultData()
 	end
-
 	@ExecSpace("ServerOnly")
 	method string BuildDefaultPayload()
 		-- Builds default payload from validated input without changing authority.
@@ -159,7 +70,7 @@ script PlayerInventoryComponent extends Component
 	method table MigrateToCurrent()
 		-- Migrates persisted inventory payload to the current schema version.
 		local data = self:CreateWorkingCopy()
-		local result = _PlayerInventorySupportLogic:BuildMigrateToCurrent(data, self)
+		local result = _PlayerInventorySupportLogic:BuildMigrateToCurrent(data)
 		if result.payloadJson ~= nil then
 			self:RestorePayload(result.payloadJson)
 		end
@@ -213,6 +124,9 @@ script PlayerInventoryComponent extends Component
 		if not _ResourceLedgerCatalogLogic:AcceptsIntoStore("STACKABLE", stackableId) then
 			return { ok = false, code = "STACKABLE_KEY_INVALID", mutated = false, version = data.dataVersion }
 		end
+		stackableId = _PlayerInventorySupportLogic:CanonicalEngravingScrollId(stackableId)
+		local stoneRate = _SkillProjectionDomainLogic:LegacyFragmentStoneRate(stackableId)
+		if stoneRate > 0 then stackableId = "mastery_stone"; amount = amount * stoneRate end
 		if data.appliedOps[operationId] == true then
 			return { ok = true,
 				code = "OK",
@@ -223,7 +137,9 @@ script PlayerInventoryComponent extends Component
 		if data.dataVersion ~= expectedVersion then
 			return { ok = false, code = "VERSION_CONFLICT", mutated = false, version = data.dataVersion }
 		end
-		data.stackables[stackableId] = (data.stackables[stackableId] or 0) + amount
+		if not _PlayerInventorySupportLogic:IsRetiredUnusedMaterial(stackableId) then
+			data.stackables[stackableId] = (data.stackables[stackableId] or 0) + amount
+		end
 		data.appliedOps[operationId] = true
 		data.dataVersion += 1
 		data.lastActionId = operationId
@@ -276,8 +192,8 @@ script PlayerInventoryComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table DismantleEquipment(string itemInstanceId, integer expectedVersion, string operationId, any characterData)
-		-- Converts one unequipped, non-starter equipment instance into the canonical
-		-- level-based ore/token yield. Engravings are intentionally never refunded.
+		-- Sells one unequipped, non-starter item for level-based mesos only.
+		-- Legacy receipt keys remain stable so old completed requests cannot pay twice.
 		local data = self:CreateWorkingCopy()
 		if data == nil or data.items == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false, version = 0 }
@@ -358,45 +274,8 @@ script PlayerInventoryComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table ExchangeSkillFragments(table characterIn, string grade, string targetSkillId, integer expectedVersion, string operationId)
-		local character = characterIn
-		-- Performs exchange skill fragments within the script's declared authority.
-		local data = self:CreateWorkingCopy()
-		if data == nil or data.stackables == nil then
-			return { ok = false, code = "LOAD_NOT_READY", mutated = false, version = 0 }
-		end
-		if data.appliedOps[operationId] == true then
-			return { ok = true, code = "OK", mutated = false, version = data.dataVersion }
-		end
-		if data.dataVersion ~= expectedVersion then
-			return { ok = false, code = "VERSION_CONFLICT", mutated = false, version = data.dataVersion }
-		end
-		grade = string.upper(grade or "")
-		local skill = _SkillDefinitionCatalogLogic:GetSkill(targetSkillId)
-		local exchangeRule = _SkillEconomyCatalogLogic:GetGradeEconomyRule(grade)
-		local cost = exchangeRule ~= nil and (exchangeRule.exchangeCost or 0) or 0
-		if skill == nil or skill.grade ~= grade or exchangeRule == nil or cost <= 0
-			or skill.id ~= exchangeRule.exchangeSkillId then
-			return { ok = false, code = "FRAGMENT_EXCHANGE_INVALID", mutated = false, version = data.dataVersion }
-		end
-		local fragmentId = exchangeRule.fragmentId
-		local accountBalance = data.stackables[fragmentId] or 0
-		if accountBalance < cost then
-			return { ok = false, code = "SKILL_FRAGMENT_LOW", mutated = false, version = data.dataVersion }
-		end
-		data.stackables[fragmentId] = accountBalance - cost
-		local canonical = skill.id
-		local stoneId = "skill_stone." .. canonical
-		data.stackables[stoneId] = (data.stackables[stoneId] or 0) + 1
-		data.appliedOps[operationId] = true
-		data.dataVersion += 1
-		data.lastActionId = operationId
-		self:RestorePayload(_HttpService:JSONEncode(data))
-		return { ok = true,
-			code = "OK",
-			mutated = true,
-			version = data.dataVersion,
-			stoneId = stoneId,
-			balance = data.stackables[stoneId] }
+		-- Kept for old RPC clients; fragment exchanges are retired.
+		return { ok = false, code = "SKILL_FRAGMENT_RETIRED", mutated = false }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -454,34 +333,45 @@ script PlayerInventoryComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table UseMasteryStones(table characterIn, table spends, integer expectedVersion, string operationId)
+	method table UseMasteryStones(table characterIn, table spends, integer expectedVersion, string operationId, integer currentCharacterVersion)
 		-- Existing callers spend the original mastery stone id.
 		return self:UseMasteryItem(characterIn, _SkillMasteryProgressPolicyLogic:GetStoneItemId(),
-			spends, expectedVersion, operationId)
+			spends, expectedVersion, operationId, currentCharacterVersion)
 	end
 
 	@ExecSpace("ServerOnly")
-	method string MasterySpendFingerprint(string itemId, table character, table spends)
-		-- Bounded comparison key for one request. It is not a second inventory.
+	method string MasterySpendFingerprint(string itemId, table character, table spends, integer expectedVersion)
+		-- Returns a stable receipt key, or an empty string for malformed rows before field access.
 		local parts = { itemId or "", character ~= nil and (character.characterId or "") or "" }
 		for _, spend in ipairs(spends or {}) do
-			table.insert(parts, tostring(spend.slot or "") .. ":" .. tostring(spend.count or 0))
+			if type(spend) ~= "table" then return "" end
+			local part = tostring(spend.slot or "") .. ":" .. tostring(spend.count or 0)
+			-- Preserve the old completed-receipt format; bind new requests to their viewed target.
+			if spend.expectedSkillId ~= nil or spend.expectedCharacterVersion ~= nil then
+				local skillId = tostring(spend.expectedSkillId or "")
+				part = part .. ":target:" .. tostring(#skillId) .. ":" .. skillId
+					.. ":characters:" .. tostring(spend.expectedCharacterVersion) .. ":inventory:" .. tostring(expectedVersion)
+			end
+			table.insert(parts, part)
 		end
 		return table.concat(parts, "|")
 	end
 
 	@ExecSpace("ServerOnly")
-	method table UseMasteryItem(table characterIn, string itemId, table spends, integer expectedVersion, string operationId)
-		local character = characterIn
+	method table UseMasteryItem(table characterIn, string itemId, table spends, integer expectedVersion, string operationId, integer currentCharacterVersion)
 		-- Spends the requested mastery item. Experience still comes from MASTERY_STONE_EXP.
+		local character = characterIn
 		local data = self:CreateWorkingCopy()
 		if data == nil or data.stackables == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false, version = 0 }
 		end
-		local fingerprint = self:MasterySpendFingerprint(itemId, character, spends)
 		local binding = data.itemUseBindings ~= nil and data.itemUseBindings[operationId] or nil
 		if data.appliedOps[operationId] == true and type(binding) ~= "table" then
 			return { ok = true, code = "OK", mutated = false, version = data.dataVersion }
+		end
+		local fingerprint = self:MasterySpendFingerprint(itemId, character, spends, expectedVersion)
+		if fingerprint == "" then
+			return { ok = false, code = "MASTERY_SPEND_INVALID", mutated = false, version = data.dataVersion }
 		end
 		if type(binding) == "table" then
 			if binding.fingerprint ~= fingerprint then
@@ -500,7 +390,7 @@ script PlayerInventoryComponent extends Component
 			or use.parameterSource ~= "SKILL_SYSTEM_RULE" or use.parameterKey ~= "MASTERY_STONE_EXP" then
 			return { ok = false, code = "ITEM_USE_REJECTED", mutated = false, version = data.dataVersion }
 		end
-		local planned = _SkillMasteryProgressPolicyLogic:PlanStoneSpend(character, spends)
+		local planned = _SkillMasteryProgressPolicyLogic:PlanStoneSpend(character, spends, currentCharacterVersion)
 		if not planned.ok then
 			return { ok = false, code = planned.code, mutated = false, version = data.dataVersion }
 		end
@@ -611,41 +501,14 @@ script PlayerInventoryComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method boolean IsValidEquippedItem(table item, string characterId)
-		-- Returns whether the current state satisfies the valid equipped item condition.
-		return item ~= nil and item.kind == "EQUIPMENT" and item.boundCharacterId == characterId
+		-- Delegate the value-only binding rule to its independent owner.
+		return _InventoryEquipmentBindingPolicyLogic:IsValidEquippedItem(item, characterId)
 	end
-
 	@ExecSpace("ServerOnly")
 	method boolean RepairEquipmentBindings(table data)
-		-- Performs repair equipment bindings within the script's declared authority.
-		if data == nil or data.items == nil or data.equippedByCharacter == nil then
-			return false
-		end
-		local changed = false
-		for characterId, slots in pairs(data.equippedByCharacter) do
-			if characterId ~= "schemaVersion" and slots ~= nil then
-				for field, requiredSlot in pairs({ weapon = "WEAPON", armor = "ARMOR", accessory = "ACCESSORY" }) do
-					local itemId = slots[field] or ""
-					local item = itemId ~= "" and data.items[itemId] or nil
-					if itemId ~= "" and (item == nil or item.kind ~= "EQUIPMENT" or item.slot ~= requiredSlot) then
-						slots[field] = ""
-						changed = true
-					end
-				end
-			end
-		end
-		for itemId, item in pairs(data.items) do
-			if itemId ~= "schemaVersion" and item ~= nil and item.kind == "EQUIPMENT" then
-				local expectedOwner = self:FindEquippedOwner(data, itemId)
-				if (item.boundCharacterId or "") ~= expectedOwner then
-					item.boundCharacterId = expectedOwner
-					changed = true
-				end
-			end
-		end
-		return changed
+		-- Delegate the value-only binding rule to its independent owner.
+		return _InventoryEquipmentBindingPolicyLogic:RepairEquipmentBindings(data)
 	end
-
 	@ExecSpace("ServerOnly")
 	method table GetEquippedStatBonuses(string characterId)
 		-- Returns practical-combat stats, including template stats and 3-socket magic engravings.
@@ -757,7 +620,7 @@ script PlayerInventoryComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table GetEquippedCombatBonuses(string characterId)
 		-- Returns aggregated combat bonuses from equipped items for one character.
-		return _PlayerInventorySupportLogic:BuildEquippedCombatBonuses(self:GetData(), characterId, self)
+		return _PlayerInventorySupportLogic:BuildEquippedCombatBonuses(self:GetData(), characterId)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -875,6 +738,19 @@ script PlayerInventoryComponent extends Component
 		local character = characterDataRows:FindCharacter(characterId)
 		return _PlayerInventorySupportLogic:BuildSimulateEquip(
 			data, character, characterId, itemInstanceId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table OptimizeEquipment(string characterId, string itemInstanceId, integer expectedVersion, string clientActionId, CharacterDataComponent characters)
+		-- Persist a detached inventory draft and invalidate the affected combat cache.
+		local data = self:CreateWorkingCopy()
+		local result = _EquipmentOptimizationLogic:Apply(data, characters:FindCharacter(characterId),
+			characterId, itemInstanceId, expectedVersion, clientActionId)
+		if result.mutated then
+			self:ReplaceData(data)
+			characters:BumpEquipmentVersion(characterId)
+		end
+		return result
 	end
 
 	@ExecSpace("ServerOnly")

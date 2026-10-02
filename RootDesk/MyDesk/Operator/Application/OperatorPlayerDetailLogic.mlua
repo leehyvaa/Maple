@@ -95,5 +95,13 @@ script OperatorPlayerDetailLogic extends Logic
 			.. " total=" .. tostring(page.totalKnownCount) .. " complete=" .. tostring(page.enumerationComplete))
 		return page
 	end
+	@ExecSpace("ServerOnly")
+	@EventSender("Service", "UserService")
+	handler HandleUserLeave(UserLeaveEvent event)
+		-- Release only this feature's transient state at the native player lifetime boundary.
+		self:ReleaseUser(event.UserId)
+	end
+
+
 end
 

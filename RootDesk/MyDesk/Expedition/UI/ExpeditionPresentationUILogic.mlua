@@ -140,8 +140,8 @@ script ExpeditionPresentationUILogic extends Logic
 		_ExpeditionPresentationSinkLogic:RegisterHandlers({
 			releaseCombatPresentation = function(reason) self:ReleaseCombatPresentation(reason) end
 		})
-		_ExpeditionPresentationViewRegistryLogic:RegisterView("default", self)
 		local presentationContext = self:BuildPresentationContext()
+		_ExpeditionPresentationViewRegistryLogic:Install("default", presentationContext)
 		_ExpeditionCombatSessionOrchestratorLogic:Install("default", presentationContext)
 		_PlacementCombatPresenterLogic:Install("default", presentationContext)
 		_ExpeditionPresentationSupportLogic:SupportOnBeginPlay("default")
@@ -154,6 +154,7 @@ script ExpeditionPresentationUILogic extends Logic
 		-- local, so none of them names this view. Split into helpers only to keep each method bounded.
 		local view = self
 		local c = {}
+		c.OfferSettlementRecovery = function(snapshot) _HeadquartersExplorationEntryLogic:OfferSettlementRecovery(snapshot) end
 		c.SetScreen = function(screen) view:SetScreen(screen) end
 		c.SetCombatPresentation = function(active) view:SetCombatPresentation(active) end
 		c.SetUiState = function(state, code) view:SetUiState(state, code) end
@@ -175,6 +176,8 @@ script ExpeditionPresentationUILogic extends Logic
 		c.RefreshPlacementBoard = function() view:RefreshPlacementBoard() end
 		c.SelectPlacementUnit = function(unitIndex) view:SelectPlacementUnit(unitIndex) end
 		self:AddPresentationStateAccessors(c, view)
+		self:PopulateRegistryContext1(c)
+		self:PopulateRegistryContext2(c)
 		return c
 	end
 
@@ -269,12 +272,12 @@ script ExpeditionPresentationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-		method string GetPlacementUnitName(integer unitIndex)
+	method string GetPlacementUnitName(integer unitIndex)
 			if unitIndex == 1 then return _PresentationCopyCatalogLogic:Text("ui.expedition.placement.guardian_name") end
 			if unitIndex == 2 then return _PresentationCopyCatalogLogic:Text("ui.expedition.placement.scout_name") end
 			if unitIndex == 3 then return _PresentationCopyCatalogLogic:Text("ui.expedition.placement.mage_name") end
 			return _PresentationCopyCatalogLogic:Text("ui.expedition.placement.empty")
-		end
+	end
 
 	@ExecSpace("ClientOnly")
 	method string GetPlacementEnemyName(integer cellIndex)
@@ -546,6 +549,7 @@ script ExpeditionPresentationUILogic extends Logic
 	method void OnEndPlay()
 		-- Releases timers, combat actors, buttons, and the replay subscription.
 		self:ReleaseCombatPresentation("END_PLAY")
+		_ExpeditionPresentationViewRegistryLogic:ClearContext("default")
 		if self.Handlers ~= nil then
 			for _, item in ipairs(self.Handlers) do
 				item.button.Entity:DisconnectEvent(ButtonClickEvent, item.connection)
@@ -571,6 +575,61 @@ script ExpeditionPresentationUILogic extends Logic
 	@EventSender("LocalPlayer")
 	handler OnReplayPresentationEvent(UIPresentationEvent event)
 		_ExpeditionCombatSessionOrchestratorLogic:HandleReplayPresentationEvent("default", event)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PopulateRegistryContext1(table c)
+		-- Exposes only literal capabilities consumed by the installed presenters.
+		local view = self
+		c.GetBackdrop = function() return view.Backdrop end
+		c.GetClickSoundRUID = function() return view.ClickSoundRUID end
+		c.GetCurrentRunId = function() return view.CurrentRunId end
+		c.GetCurrentRunVersion = function() return view.CurrentRunVersion end
+		c.GetErrorDismissButton = function() return view.ErrorDismissButton end
+		c.GetErrorOverlay = function() return view.ErrorOverlay end
+		c.GetErrorText = function() return view.ErrorText end
+		c.GetGoldText = function() return view.GoldText end
+		c.GetGuardianPortrait = function() return view.GuardianPortrait end
+		c.GetHandlers = function() return view.Handlers end
+		c.GetHomeScreen = function() return view.HomeScreen end
+		c.GetHomeStartButton = function() return view.HomeStartButton end
+		c.GetInitialMenuOpened = function() return view.InitialMenuOpened end
+		c.GetLeagueSettlementFlowOwnsResult = function() return view.LeagueSettlementFlowOwnsResult end
+		c.GetLoadingOverlay = function() return view.LoadingOverlay end
+		c.GetMagePortrait = function() return view.MagePortrait end
+		c.GetPortraitEmotionTimerId = function() return view.PortraitEmotionTimerId end
+		c.GetReplaySpeed = function() return view.ReplaySpeed end
+		c.GetResultClaimButton = function() return view.ResultClaimButton end
+		c.GetResultScreen = function() return view.ResultScreen end
+		c.GetResultText = function() return view.ResultText end
+		c.GetRewardEffectEntity = function() return view.RewardEffectEntity end
+		c.GetScoutPortrait = function() return view.ScoutPortrait end
+		c.GetSettlementShown = function() return view.SettlementShown end
+		c.GetSnapshotJson = function() return view.SnapshotJson end
+		c.GetSubmittingOverlay = function() return view.SubmittingOverlay end
+		c.GetSystemMenuButton = function() return view.SystemMenuButton end
+		c.SetClickSoundRUID = function(value) view.ClickSoundRUID = value end
+		c.SetCurrentRunId = function(value) view.CurrentRunId = value end
+		c.SetCurrentRunVersion = function(value) view.CurrentRunVersion = value end
+		c.SetHandlers = function(value) view.Handlers = value end
+		c.SetInitialMenuOpened = function(value) view.InitialMenuOpened = value end
+		c.SetLeagueSettlementFlowOwnsResult = function(value) view.LeagueSettlementFlowOwnsResult = value end
+		c.SetPortraitEmotionTimerId = function(value) view.PortraitEmotionTimerId = value end
+		c.SetReplaySpeed = function(value) view.ReplaySpeed = value end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PopulateRegistryContext2(table c)
+		-- Exposes only literal capabilities consumed by the installed presenters.
+		local view = self
+		c.SetSettlementShown = function(value) view.SettlementShown = value end
+		c.SetSnapshotJson = function(value) view.SnapshotJson = value end
+		c.ApplyAssetCatalog = function() return view:ApplyAssetCatalog() end
+		c.ApplyResourceHud = function(gold, energy, wallet) return view:ApplyResourceHud(gold, energy, wallet) end
+		c.OnErrorDismiss = function() return view:OnErrorDismiss() end
+		c.OnHomeStart = function() return view:OnHomeStart() end
+		c.OnResultClaim = function() return view:OnResultClaim() end
+		c.OnSystemMenu = function() return view:OnSystemMenu() end
 	end
 
 end

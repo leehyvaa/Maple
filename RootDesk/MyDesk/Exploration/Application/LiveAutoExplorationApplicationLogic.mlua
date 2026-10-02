@@ -59,9 +59,23 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		local result = _ExplorationResultCodecLogic:Result({ ok = true, code = "OK", run = run,
 			version = job.version, liveAuto = true, takeoverRequested = job.takeoverRequested == true,
 			autoFinished = session.finished == true and battle == nil,
+			nodePresentation = self:ProjectNodePresentation(session.run),
 			replay = battle ~= nil and _PlayerRunStateClientProjectionSupportLogic:CopyClientSafe(battle.replay) or nil })
 		result.updateActiveVersion = false
 		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProjectNodePresentation(table run)
+		-- Publishes only the resolved player's activity through the manual prompt/result projection.
+		local entry = run.liveNodePresentation
+		if entry == nil or entry.activity == nil then return nil end
+		local activity = _PlayerRunStateClientProjectionSupportLogic:ProjectClientPendingActivity(
+			entry.activity, run, run.parties[run.playerPartyId])
+		activity.eventChecks = entry.eventChecks
+		if entry.altar ~= nil then activity.altar = entry.altar end
+		return { sequence = entry.sequence, activity = activity,
+			eventResult = _PlayerRunStateClientProjectionSupportLogic:CopyClientSafe(entry.eventResult) }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -74,8 +88,20 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		-- Batch auto treats the step budget as a terminal simulation boundary. Older live checkpoints
 		-- may already be parked exactly at that boundary; finish them without another simulation step.
 		if session.steps >= maxSteps then session.finished = true; return { ok = true, code = "OK" } end
+		local rewardBefore = _ManualRewardSummaryDomainLogic:CaptureParty(player)
+		local nodeBefore = player.nodeId
+		local presentationBefore = run.livePresentationSequence or 0
 		local step = _AutoExplorationSimulationLogic:SimulateFrozenSnapshotStep(run, session.summary, job.directive, job.dungeonId)
 		if not step.ok then return step end
+		if step.partyId == run.playerPartyId then
+			local kind = _ExplorationJournalDomainLogic:CommandKind(step.command or "", "", { nodeId = nodeBefore }, run)
+			if (run.livePresentationSequence or 0) > presentationBefore then
+				kind = run.liveNodePresentation.activity.kind == "EVENT" and "EVENT" or "MINING"
+			end
+			local current = run.parties[run.playerPartyId]
+			_ExplorationJournalDomainLogic:RecordOutcome(run, current, rewardBefore,
+				step.command == "MOVE_PARTY" and current.nodeId or nodeBefore, kind)
+		end
 		if step.shouldContinue ~= true and run.carriedItemRuleVersion == "manual-carried-items-v1" then
 			-- Global clock/boss completion can stop the scheduler without returning an acting party.
 			local carried = _ManualProgressionCargoSupportLogic:MaterializeAutomaticRewards(run, run.parties[run.playerPartyId])
@@ -94,6 +120,7 @@ script LiveAutoExplorationApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table Execute(Entity owner, string jobId, string command, string argument, integer expectedVersion, string clientActionId)
+		-- Keeps progress in RAM and sends only projected run/league data at terminal settlement.
 		if _RequestPayloadCodecLogic ~= nil then
 			local validation = _RequestPayloadCodecLogic:ValidateExplorationCommand(command, argument)
 			if not validation.ok then
@@ -140,6 +167,7 @@ script LiveAutoExplorationApplicationLogic extends Logic
 						rewardMode = headerJob.rewardMode or "STANDARD", pendingBattleId = "",
 						winner = "PENDING", combat = { status = "COMPLETE" }, resultReport = headerJob.result.report or {}
 					}
+					completedRun = owner:GetComponent("script.PlayerRunStateComponent"):BuildClientRun(completedRun)
 					local complete = _ExplorationResultCodecLogic:Result({ ok = true, code = "OK", run = completedRun,
 						version = headerJob.version or expectedVersion, liveAuto = true, takeoverRequested = false,
 						autoFinished = true })
@@ -210,7 +238,7 @@ script LiveAutoExplorationApplicationLogic extends Logic
 					job.state = "CLAIMABLE"
 					runtime.job, runtime.session = job, session
 					local terminalRun = self:BuildRun(owner, job, session, job.version)
-					local settled = _ExplorationSettlementApplicationLogic:ClaimAuto(owner, input.squadId, jobId,
+					local settled = _ExplorationSettlementServiceLogic:ClaimAuto(owner, input.squadId, jobId,
 						"ephemeral-auto-settle:" .. clientActionId)
 					log("DE-EPHEMERAL AUTO_TERMINAL_SETTLEMENT run=" .. jobId .. " code=" .. tostring(settled.code))
 					if not settled.ok then return settled end
@@ -220,18 +248,25 @@ script LiveAutoExplorationApplicationLogic extends Logic
 						and settledPayload.job or nil
 					if settledJob ~= nil then
 						-- An auto league entry scores inside the same terminal step; there is no later resume.
-						local league = _LeagueApplicationLogic:SettleAutoMatch(owner, jobId, settledJob,
+						local league = _LeagueApplicationSupportLogic:SettleAutoMatch(owner, jobId, settledJob,
 							"ephemeral-auto-settle:" .. clientActionId)
-						if not league.ok then
+						if league.ok and league.league ~= nil then
+							settledPayload.league = league.league
+							settled.payloadJson = _HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(settledPayload))
+							log("DE-LEAGUE AUTO_TERMINAL_ATTACHED job=" .. tostring(jobId))
+						elseif not league.ok then
 							log_warning("DE-LEAGUE AUTO_SETTLE_SKIPPED job=" .. tostring(jobId) .. " code=" .. tostring(league.code))
 						end
 					end
 					terminalRun.state = "CLAIMED"
 					terminalRun.version = settled.version or job.version
 					terminalRun.pendingBattle = nil
+					terminalRun.combat = { status = "COMPLETE" }
+					terminalRun = owner:GetComponent("script.PlayerRunStateComponent"):BuildClientRun(terminalRun)
 					local response = _ExplorationResultCodecLogic:Result({ ok = true, code = settled.code or "OK",
 						run = terminalRun, version = settled.version or job.version, liveAuto = true,
 						autoFinished = true, autoSettled = true,
+						nodePresentation = self:ProjectNodePresentation(session.run),
 						settlementPayloadJson = settled.payloadJson or "" })
 					response.updateActiveVersion = false
 					return response

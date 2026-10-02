@@ -4,6 +4,7 @@ script PartyStatusHudUILogic extends Logic
 	property Entity ScreenRoot = "39ae7d83-dd1f-4852-be6f-6d8ee953a331"
 	property Entity PlayerPartyRoot = "d79e9542-6507-46cb-8a70-089b38b32a04"
 	property Entity RivalPartyRoot = "f17ea706-a6cb-4ec2-bb78-647114e39efc"
+	property Entity CommonStatusRoot = "ce541934-a180-4a84-9e83-58c129ba485a"
 	property Entity TooltipRoot = "22b0a4cb-76c8-4f9d-8cb6-9b92e0c87610"
 	property TextGUIRendererComponent TooltipTitle = "028a497c-0bdc-4d3b-9161-eb3b1b04826f"
 	property TextGUIRendererComponent TooltipBody = "66d32a45-3586-4378-a988-27e34e84bbee"
@@ -13,6 +14,7 @@ script PartyStatusHudUILogic extends Logic
 	property table ActiveStatuses = nil
 	property table StatusHandlers = nil
 	property table SlotStatusIds = nil
+	property table SlotStatusDtos = nil
 	property table RequestedAppearanceSig = nil
 	property string HoveredHandlerKey = ""
 	property any MobilityTextPort = nil
@@ -32,6 +34,7 @@ script PartyStatusHudUILogic extends Logic
 		self.ActiveStatuses = {}
 		self.StatusHandlers = {}
 		self.SlotStatusIds = {}
+		self.SlotStatusDtos = {}
 		self.HoveredHandlerKey = ""
 		self.Owner = ""
 		self.SessionGeneration = 0
@@ -44,7 +47,7 @@ script PartyStatusHudUILogic extends Logic
 		if isvalid(self.RivalPartyRoot) then
 			self.RivalPartyRoot.Enable = false
 		end
-		_PartyStatusHudPresenterLogic:HideTooltip(self)
+		_PartyStatusHudPresenterLogic:HideTooltip(self:BuildPresentationContext())
 		self:BindPresentationSink()
 		if _DiagnosticLogLogic:ShouldLogClient("ARCH") then log("DE-ARCH PARTY_STATUS_HUD_UI_READY") end
 	end
@@ -65,8 +68,11 @@ script PartyStatusHudUILogic extends Logic
 			applyReplayHpCue = function(unitId, currentHp, maxHp, presentationKind)
 				self:ApplyReplayHpCue(unitId, currentHp, maxHp, presentationKind)
 			end,
-			applyReplayStatusCue = function(unitId, statusId, action, presentationKind)
-				self:ApplyReplayStatusCue(unitId, statusId, action, presentationKind)
+			applyReplayStatusCue = function(unitId, statusId, action, presentationKind, metadata)
+				self:ApplyReplayStatusCue(unitId, statusId, action, presentationKind, metadata)
+			end,
+			bindReplayUnit = function(unitId, partyId, memberIndex)
+				self:BindReplayUnit(unitId, partyId, memberIndex)
 			end,
 			enterManualReplay = function(contextHint, presentationKind)
 				self:EnterManualReplay(contextHint, presentationKind)
@@ -87,8 +93,8 @@ script PartyStatusHudUILogic extends Logic
 		-- Release lifetime sink closures before the world session tears down so the
 		-- presentation port cannot retain this ending UI facade.
 		_PartyStatusHudSinkLogic:RegisterHandlers(nil)
-		_PartyStatusHudPresenterLogic:DisconnectStatusHandlers(self)
-		_PartyStatusHudPresenterLogic:HideTooltip(self)
+		_PartyStatusHudPresenterLogic:DisconnectStatusHandlers(self:BuildPresentationContext())
+		_PartyStatusHudPresenterLogic:HideTooltip(self:BuildPresentationContext())
 		_BossStatusCardPresenterLogic:ReleaseBindings()
 	end
 
@@ -112,6 +118,7 @@ script PartyStatusHudUILogic extends Logic
 			return
 		end
 		self.Owner = "MANUAL_MAP"
+		self._T.ObserverPartyId = party.partyId or ""
 		self:ApplyExplorationLayout(true)
 		-- Runtime rendering follows sibling order; GroupOrder alone only changes group metadata.
 		local mapGroup = _EntityService:GetEntityByPath("/ui/ManualExplorationUI")
@@ -133,9 +140,11 @@ script PartyStatusHudUILogic extends Logic
 			self.PlayerPartyRoot.Enable = true
 		end
 		local dto = _PartyStatusHudViewPolicyLogic:BuildManualPresentDto(party)
+		if isvalid(self.CommonStatusRoot) then self.CommonStatusRoot.Enable=#(dto.commonStatusRefs or {})>0 end
+		_PartyStatusHudPresenterLogic:ApplyStatuses("party",0,dto.commonStatusRefs or {schemaVersion=1},self:BuildPresentationContext())
 		local playerRows = dto.playerRows or {}
 		for _, row in ipairs(playerRows) do
-			_PartyStatusHudPresenterLogic:ApplyMemberRow("player", row.memberIndex or 0, row, generation, self)
+			_PartyStatusHudPresenterLogic:ApplyMemberRow("player", row.memberIndex or 0, row, generation, self:BuildPresentationContext())
 			local card = self.PlayerPartyRoot:GetChildByName("Member" .. tostring(row.memberIndex or 0))
 			local name = isvalid(card) and card:GetChildByName("Name") or nil
 			if isvalid(name) then name.TextGUIRendererComponent.Text = row.displayName or "" end
@@ -147,7 +156,7 @@ script PartyStatusHudUILogic extends Logic
 		end
 		if rivalVisible then
 			for _, row in ipairs(rivalRows) do
-				_PartyStatusHudPresenterLogic:ApplyMemberRow("rival", row.memberIndex or 0, row, generation, self)
+				_PartyStatusHudPresenterLogic:ApplyMemberRow("rival", row.memberIndex or 0, row, generation, self:BuildPresentationContext())
 			end
 			if not Environment:IsPublishedPlay() then log("DE-HUD RIVAL visible=true rows=" .. tostring(#rivalRows) .. " scope=SQUAD") end
 		end
@@ -158,7 +167,9 @@ script PartyStatusHudUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void EnterManualReplay(string contextHint, string presentationKind)
 		-- Keeps the player strip owned by MANUAL_REPLAY and clears combat status slots.
+		if isvalid(self.CommonStatusRoot) then self.CommonStatusRoot.Enable=false end
 		self.Owner = "MANUAL_REPLAY"
+		self._T.ReplayUnitSlots = {}
 		self:ApplyExplorationLayout(false)
 		self:InvalidateAsyncEpoch("ENTER_REPLAY")
 		if isvalid(self.ScreenRoot) then
@@ -169,11 +180,12 @@ script PartyStatusHudUILogic extends Logic
 		end
 		self.ActiveStatuses = {}
 		self.SlotStatusIds = {}
+		self.SlotStatusDtos = {}
 		self.HoveredHandlerKey = ""
-		_PartyStatusHudPresenterLogic:HideTooltip(self)
+		_PartyStatusHudPresenterLogic:HideTooltip(self:BuildPresentationContext())
 		_BossStatusCardPresenterLogic:Hide()
 		for index = 1, 3 do
-			_PartyStatusHudPresenterLogic:ApplyStatuses("player", index, { schemaVersion = 1 }, self)
+			_PartyStatusHudPresenterLogic:ApplyStatuses("player", index, { schemaVersion = 1 }, self:BuildPresentationContext())
 		end
 		local rivalReplay = string.upper(presentationKind or "") == "RIVAL"
 		if isvalid(self.RivalPartyRoot) then
@@ -200,10 +212,14 @@ script PartyStatusHudUILogic extends Logic
 			local transform = chip.UITransformComponent
 			if exploration then
 				if self._T.MobilityHome == nil then
-					self._T.MobilityHome = {parent = chip.Parent, anchor = transform.AlignmentOption, pivot = transform.Pivot, position = transform.anchoredPosition}
+					self._T.MobilityHome = {parent = chip.Parent, anchor = transform.AlignmentOption,
+						anchorMin = transform.AnchorsMin, anchorMax = transform.AnchorsMax,
+						pivot = transform.Pivot, position = transform.anchoredPosition}
 				end
 				chip:AttachTo(self.PlayerPartyRoot)
 				transform.AlignmentOption = AlignmentType.TopLeft
+				transform.AnchorsMin = Vector2(0, 1)
+				transform.AnchorsMax = Vector2(0, 1)
 				transform.Pivot = Vector2(0.5, 0.5)
 				transform.anchoredPosition = Vector2(290, -12)
 				_UILogic:SetSiblingIndex(transform, 1000000)
@@ -211,19 +227,21 @@ script PartyStatusHudUILogic extends Logic
 				local home = self._T.MobilityHome
 				if isvalid(home.parent) then chip:AttachTo(home.parent) end
 				transform.AlignmentOption = home.anchor
+				transform.AnchorsMin = home.anchorMin
+				transform.AnchorsMax = home.anchorMax
 				transform.Pivot = home.pivot
 				transform.anchoredPosition = home.position
 			end
 			log("DE-HUD MOBILITY_LAYER exploration=" .. tostring(exploration) .. " parent=" .. chip.Parent.Name .. " position=" .. tostring(transform.anchoredPosition))
 		end
 		if self._T.AuthoredLayout == nil then self._T.AuthoredLayout = {} end
-		local layouts = {{entity = self.PlayerPartyRoot, x = 44, y = -200, w = 340, h = 480}}
+		local layouts = {{entity = self.PlayerPartyRoot, x = 44, y = -200, w = 340, h = 700}}
 		for index = 1, 3 do
 			local card = self.PlayerPartyRoot:GetChildByName("Member" .. tostring(index))
 			if isvalid(card) then
 				local name = card:GetChildByName("Name")
 				if isvalid(name) then name.Enable = exploration end
-				table.insert(layouts, {entity = card, x = 20, y = -20 - (index - 1) * 150, w = 300, h = 140})
+				table.insert(layouts, {entity = card, x = 20, y = -110 - (index - 1) * 190, w = 300, h = 180})
 				table.insert(layouts, {entity = card:GetChildByName("PortraitFrame"), x = 0, y = 0, w = 120, h = 120})
 				table.insert(layouts, {entity = card:GetChildByName("PortraitMask", true), x = 4, y = -4, w = 112, h = 112})
 				table.insert(layouts, {entity = card:GetChildByName("InjuryBadge"), x = 136, y = -34, w = 96, h = 34})
@@ -234,7 +252,7 @@ script PartyStatusHudUILogic extends Logic
 					table.insert(layouts, {entity = hp:GetChildByName("Text"), x = 0, y = 0, w = 164, h = 34})
 					hp:GetChildByName("Fill").SpriteGUIRendererComponent.Type = exploration and ImageType.Sliced or ImageType.Filled
 				end
-				table.insert(layouts, {entity = card:GetChildByName("StatusStrip"), x = 136, y = -112, w = 164, h = 28})
+				table.insert(layouts, {entity = card:GetChildByName("StatusStrip"), x = 136, y = -112, w = 164, h = 60})
 			end
 		end
 		for _, row in ipairs(layouts) do
@@ -242,10 +260,14 @@ script PartyStatusHudUILogic extends Logic
 				local transform = row.entity.UITransformComponent
 				local saved = self._T.AuthoredLayout[row.entity]
 				if saved == nil then
-					saved = {anchor = transform.AlignmentOption, pivot = transform.Pivot, position = transform.anchoredPosition, size = transform.RectSize}
+					saved = {anchor = transform.AlignmentOption, anchorMin = transform.AnchorsMin,
+						anchorMax = transform.AnchorsMax, pivot = transform.Pivot,
+						position = transform.anchoredPosition, size = transform.RectSize}
 					self._T.AuthoredLayout[row.entity] = saved
 				end
 				transform.AlignmentOption = exploration and AlignmentType.TopLeft or saved.anchor
+				transform.AnchorsMin = exploration and Vector2(0, 1) or saved.anchorMin
+				transform.AnchorsMax = exploration and Vector2(0, 1) or saved.anchorMax
 				transform.Pivot = exploration and Vector2(0, 1) or saved.pivot
 				transform.anchoredPosition = exploration and Vector2(row.x, row.y) or saved.position
 				transform.RectSize = exploration and Vector2(row.w, row.h) or saved.size
@@ -279,7 +301,7 @@ script PartyStatusHudUILogic extends Logic
 			injurySeverity = "NONE",
 			appearance = appearance,
 			statusRefs = { schemaVersion = 1 }
-		}, self.SessionGeneration, self)
+		}, self.SessionGeneration, self:BuildPresentationContext())
 		log("DE-HUD RIVAL_SPAWN index=" .. tostring(memberIndex)
 			.. " hpBp=" .. tostring(hpRow.hpBp or 0))
 	end
@@ -295,7 +317,7 @@ script PartyStatusHudUILogic extends Logic
 			return
 		end
 		local rivalMode = string.upper(presentationKind or "") == "RIVAL"
-		local mapped = _PartyStatusHudViewPolicyLogic:MapUnitIdToSideAndIndex(unitId, rivalMode)
+		local mapped = self:MapReplayUnit(unitId, rivalMode)
 		if mapped == nil then
 			if not Environment:IsPublishedPlay() then
 				log_warning("DE-HUD REPLAY_HP_DROPPED reason=UNIT_MAP unit=" .. tostring(unitId)
@@ -319,47 +341,51 @@ script PartyStatusHudUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void BindReplayUnit(string unitId, string partyId, integer memberIndex)
+		-- Binds the observer's shared-boss participation ids without showing another party's effects.
+		if self.Owner ~= "MANUAL_REPLAY" or partyId == "" or partyId ~= (self._T.ObserverPartyId or "") then return end
+		if memberIndex < 1 or memberIndex > 3 then return end
+		self._T.ReplayUnitSlots = self._T.ReplayUnitSlots or {}
+		self._T.ReplayUnitSlots[unitId] = { side = "player", index = memberIndex }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table MapReplayUnit(string unitId, boolean rivalMode)
+		-- Prefers an explicit observer binding, then ordinary C01/M01 replay ids.
+		local bound = self._T.ReplayUnitSlots ~= nil and self._T.ReplayUnitSlots[unitId] or nil
+		return bound or _PartyStatusHudViewPolicyLogic:MapUnitIdToSideAndIndex(unitId, rivalMode)
+	end
+
+	@ExecSpace("ClientOnly")
 	method table BuildStatusDtos(table statusIds)
-		-- Enriches ordered status ids with catalog polarity, locale keys, and sort metadata.
-		local refs = {}
-		for _, statusId in ipairs(statusIds or {}) do
-			if type(statusId) == "string" and statusId ~= "" then
-				table.insert(refs, { statusId = string.upper(statusId) })
-			end
+		-- Keep replay identity and effect metadata together through sorting and display lookup.
+		local refs={}
+		for _,value in ipairs(statusIds or {}) do
+			local ref=type(value) == "table" and value or {statusId=value}
+			if type(ref.statusId) == "string" and ref.statusId ~= "" then table.insert(refs,ref) end
 		end
 		_PartyStatusHudPresentationCatalogLogic:EnsureLoaded()
-		local sorted = _PartyStatusHudViewPolicyLogic:SortStatusRefs(refs,
-			_PartyStatusHudPresentationCatalogLogic.StatusById)
-		local dtos = {}
-		for _, ref in ipairs(sorted) do
-			local catalog = _PartyStatusHudPresentationCatalogLogic:GetStatus(ref.statusId)
-			if catalog ~= nil then
-				table.insert(dtos, catalog)
-			else
-				table.insert(dtos, {
-					statusId = ref.statusId,
-					polarity = "BUFF",
-					titleLocaleKey = "",
-					descriptionLocaleKey = "",
-					sortOrder = 0
-				})
-			end
+		local sorted=_PartyStatusHudViewPolicyLogic:SortStatusRefs(refs,_PartyStatusHudPresentationCatalogLogic.StatusById)
+		local dtos={}
+		for _,ref in ipairs(sorted) do
+			table.insert(dtos,_PartyStatusHudPresentationCatalogLogic:ResolveStatusPresentation(ref.statusId,ref))
 		end
 		return dtos
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyReplayStatusCue(string unitId, string statusId, string action, string presentationKind)
+	method void ApplyReplayStatusCue(string unitId, string statusId, string action, string presentationKind, table metadata)
 		-- Maintains ActiveStatuses and rebuilds the status strip for one replay unit.
 		if self.Owner ~= "MANUAL_REPLAY" then
 			return
 		end
 		local normalizedId = string.upper(statusId or "")
+		if string.sub(normalizedId, 1, 6) == "EVENT_" then normalizedId = string.sub(normalizedId, 7) end
 		if normalizedId == "" then
 			return
 		end
 		local rivalMode = string.upper(presentationKind or "") == "RIVAL"
-		local mapped = _PartyStatusHudViewPolicyLogic:MapUnitIdToSideAndIndex(unitId, rivalMode)
+		local mapped = self:MapReplayUnit(unitId, rivalMode)
 		if mapped == nil then
 			return
 		end
@@ -374,30 +400,32 @@ script PartyStatusHudUILogic extends Logic
 		end
 		local normalizedAction = string.upper(action or "")
 		if normalizedAction == "ADD" then
-			local found = false
-			for _, existingId in ipairs(active) do
-				if existingId == normalizedId then
-					found = true
-					break
-				end
+			local ref={statusId=normalizedId}
+			for field,value in pairs(metadata or {}) do ref[field]=value end
+			ref.statusId=normalizedId
+			local found=false
+			for position,existing in ipairs(active) do
+				local existingId=type(existing) == "table" and existing.statusId or existing
+				if existingId == normalizedId then active[position]=ref found=true break end
 			end
-			if not found then
-				table.insert(active, normalizedId)
-			end
+			if not found then table.insert(active,ref) end
 		elseif normalizedAction == "EXPIRE" or normalizedAction == "DISPEL" then
-			local nextList = {}
-			for _, existingId in ipairs(active) do
-				if existingId ~= normalizedId then
-					table.insert(nextList, existingId)
+			local nextList={}
+			for _,existing in ipairs(active) do
+				local existingId=type(existing) == "table" and existing.statusId or existing
+				local matching=existingId == normalizedId
+					or (normalizedId == "TEMP_DAMAGE_DONE" and existingId == "DAMAGE_DONE_DOWN")
+					or (normalizedId == "TEMP_HEALING_DONE" and existingId == "HEALING_DONE_DOWN")
+				local instance=metadata ~= nil and metadata.statusInstanceId or nil
+				if matching and instance ~= nil then
+					matching=type(existing) == "table" and existing.statusInstanceId == instance
 				end
+				if not matching then table.insert(nextList,existing) end
 			end
-			active = nextList
-			self.ActiveStatuses[key] = active
-		else
-			return
-		end
+			active=nextList self.ActiveStatuses[key]=active
+		else return end
 		local dtos = self:BuildStatusDtos(active)
-		_PartyStatusHudPresenterLogic:ApplyStatuses(mapped.side, mapped.index, dtos, self)
+		_PartyStatusHudPresenterLogic:ApplyStatuses(mapped.side, mapped.index, dtos, self:BuildPresentationContext())
 		log("DE-HUD REPLAY_STATUS unit=" .. tostring(unitId)
 			.. " status=" .. normalizedId
 			.. " action=" .. normalizedAction
@@ -410,17 +438,21 @@ script PartyStatusHudUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ClearCombatStatuses(string reason)
 		-- Clears combat status icons and unlocks map PresentManual after combat release.
+		if isvalid(self.CommonStatusRoot) then self.CommonStatusRoot.Enable=false end
+		self.HoveredHandlerKey=""
+		_PartyStatusHudPresenterLogic:HideTooltip(self:BuildPresentationContext())
 		if self.Owner == "MANUAL_REPLAY" then
 			self:InvalidateAsyncEpoch("CLEAR_COMBAT_" .. tostring(reason or ""))
 			self.Owner = ""
 		end
 		self.ActiveStatuses = {}
+		self.SlotStatusDtos = {}
 		if self.SlotStatusIds ~= nil then
 			self.SlotStatusIds = {}
 		end
 		for index = 1, 3 do
-			_PartyStatusHudPresenterLogic:ApplyStatuses("player", index, { schemaVersion = 1 }, self)
-			_PartyStatusHudPresenterLogic:ApplyStatuses("rival", index, { schemaVersion = 1 }, self)
+			_PartyStatusHudPresenterLogic:ApplyStatuses("player", index, { schemaVersion = 1 }, self:BuildPresentationContext())
+			_PartyStatusHudPresenterLogic:ApplyStatuses("rival", index, { schemaVersion = 1 }, self:BuildPresentationContext())
 		end
 		_BossStatusCardPresenterLogic:Hide()
 		log("DE-HUD CLEAR_COMBAT_STATUSES reason=" .. tostring(reason or ""))
@@ -434,8 +466,8 @@ script PartyStatusHudUILogic extends Logic
 		-- handlers, which are connected lazily by ApplyStatuses during a session rather than once in
 		-- OnBeginPlay. This class registers no OnBeginPlay handler, so nothing that must survive
 		-- routing is torn down here. Lifetime teardown stays in OnEndPlay.
-		_PartyStatusHudPresenterLogic:HideTooltip(self)
-		_PartyStatusHudPresenterLogic:DisconnectStatusHandlers(self)
+		_PartyStatusHudPresenterLogic:HideTooltip(self:BuildPresentationContext())
+		_PartyStatusHudPresenterLogic:DisconnectStatusHandlers(self:BuildPresentationContext())
 		_BossStatusCardPresenterLogic:Hide()
 		-- Cached card handles are transient state, not a subscription: dropping them here is what makes
 		-- the open-cache / close-clear policy true instead of "cache and hope isvalid catches it".
@@ -452,11 +484,36 @@ script PartyStatusHudUILogic extends Logic
 		self.Owner = ""
 		self.ActiveStatuses = {}
 		self.SlotStatusIds = {}
+		self.SlotStatusDtos = {}
 		self.LastAppearanceSig = {}
 		self.RequestedAppearanceSig = {}
 		self.HoveredHandlerKey = ""
 		self.SessionGeneration += 1
 		log("DE-HUD SESSION_RESET reason=" .. tostring(reason or ""))
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildPresentationContext()
+		-- Preload callbacks observe live generation and signatures without retaining the HUD object API.
+		local owner = self
+		return {
+			GetLastAppearanceSig = function() return owner.LastAppearanceSig end,
+			SetLastAppearanceSig = function(value) owner.LastAppearanceSig = value end,
+			GetRequestedAppearanceSig = function() return owner.RequestedAppearanceSig end,
+			SetRequestedAppearanceSig = function(value) owner.RequestedAppearanceSig = value end,
+			GetHoveredHandlerKey = function() return owner.HoveredHandlerKey end,
+			GetSlotStatusDtos = function() return owner.SlotStatusDtos end,
+			GetSlotStatusIds = function() return owner.SlotStatusIds end,
+			GetStatusHandlers = function() return owner.StatusHandlers end,
+			GetTooltipBody = function() return owner.TooltipBody end,
+			GetTooltipRoot = function() return owner.TooltipRoot end,
+			GetTooltipTitle = function() return owner.TooltipTitle end,
+			SetHoveredHandlerKey = function(value) owner.HoveredHandlerKey = value end,
+			SetSlotStatusDtos = function(value) owner.SlotStatusDtos = value end,
+			SetSlotStatusIds = function(value) owner.SlotStatusIds = value end,
+			SetStatusHandlers = function(value) owner.StatusHandlers = value end,
+			GetSessionGeneration = function() return owner.SessionGeneration end
+		}
 	end
 
 end

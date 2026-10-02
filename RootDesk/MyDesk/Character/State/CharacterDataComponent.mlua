@@ -95,6 +95,7 @@ script CharacterDataComponent extends Component
 		if character.equippedUniqueSkillId ~= nil and type(character.equippedUniqueSkillId) ~= "string" then
 			return false
 		end
+		if _UniqueSkillEvolutionCatalogLogic:ValidateOwnership(character) ~= "OK" then return false end
 		if character.baseName ~= nil and type(character.baseName) ~= "string" then
 			return false
 		end
@@ -121,6 +122,14 @@ script CharacterDataComponent extends Component
 			or not self:IsNonNegativeInteger(data.dataVersion) or data.dataVersion < 1
 			or type(data.characters) ~= "table" then
 			return false
+		end
+		if data.marketAcquisitionReceipts ~= nil then
+			if type(data.marketAcquisitionReceipts) ~= "table" or data.marketAcquisitionReceipts.schemaVersion ~= 1 then return false end
+			for id, receipt in pairs(data.marketAcquisitionReceipts) do
+				if id ~= "schemaVersion" and (type(id) ~= "string" or type(receipt) ~= "table"
+					or type(receipt.listingId) ~= "string" or id ~= "acquire:" .. receipt.listingId
+					or type(receipt.characterId) ~= "string" or receipt.characterId == "") then return false end
+			end
 		end
 		local characterIds = {}
 		local marketAssetIds = {}
@@ -264,6 +273,32 @@ script CharacterDataComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method table FindMarketAcquisitionReceipt(string entitlementId)
+		-- This pinned application fact survives removal of the acquired roster row.
+		local data = self:GetData()
+		return data ~= nil and (data.marketAcquisitionReceipts or {})[entitlementId] or nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean AcknowledgeMarketAcquisitions(table ids)
+		-- Release pins only after the shared entitlement ACK has committed.
+		local data = self:CreateWorkingCopy()
+		if data == nil then return false end
+		local changed = false
+		for id, _ in pairs(data.marketAcquisitionReceipts or {}) do
+			if id ~= "schemaVersion" and ids[id] == true then
+				data.marketAcquisitionReceipts[id] = nil
+				changed = true
+			end
+		end
+		if changed then
+			data.dataVersion += 1
+			self:ReplaceData(data)
+		end
+		return changed
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildMarketSnapshot(string characterId)
 		-- Builds market snapshot from validated input without changing authority.
 		local character = self:FindCharacter(characterId)
@@ -315,6 +350,14 @@ script CharacterDataComponent extends Component
 		if targetIndex == 0 then
 			return { ok = false, code = "CHARACTER_NOT_FOUND", mutated = false, version = data.dataVersion }
 		end
+		-- Backfill the deterministic acquisition receipt before removing a legacy market row.
+		local outgoing = data.characters[targetIndex]
+		if (outgoing.marketAssetId or "") ~= "" then
+			data.marketAcquisitionReceipts = data.marketAcquisitionReceipts or { schemaVersion = 1 }
+			local entitlementId = "acquire:" .. outgoing.marketAssetId
+			data.marketAcquisitionReceipts[entitlementId] = data.marketAcquisitionReceipts[entitlementId]
+				or { listingId = outgoing.marketAssetId, characterId = outgoing.characterId }
+		end
 		table.remove(data.characters, targetIndex)
 		data.dataVersion += 1
 		data.lastActionId = clientActionId
@@ -329,9 +372,19 @@ script CharacterDataComponent extends Component
 		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
+		local receipt = self:FindMarketAcquisitionReceipt(clientActionId)
+		if receipt ~= nil then
+			if receipt.listingId ~= listingId then return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT", mutated = false } end
+			return { ok = true, code = "OK", mutated = false, duplicate = true, consumed = true,
+				characterId = receipt.characterId }
+		end
 		local existing = self:FindMarketCharacterByAssetId(listingId)
 		if existing ~= nil then
-			return { ok = true, code = "OK", mutated = false, duplicate = true, characterId = existing.characterId }
+			data.marketAcquisitionReceipts = data.marketAcquisitionReceipts or { schemaVersion = 1 }
+			data.marketAcquisitionReceipts[clientActionId] = { listingId = listingId, characterId = existing.characterId }
+			data.dataVersion += 1
+			self:ReplaceData(data)
+			return { ok = true, code = "OK", mutated = true, duplicate = true, characterId = existing.characterId }
 		end
 		local capacity = self:ValidateRosterCapacity(1)
 		if not capacity.ok then
@@ -347,6 +400,8 @@ script CharacterDataComponent extends Component
 		end
 		character.originCharacterId = marketCharacter.characterId or ""
 		character.characterId = "MARKET_" .. compact
+		data.marketAcquisitionReceipts = data.marketAcquisitionReceipts or { schemaVersion = 1 }
+		data.marketAcquisitionReceipts[clientActionId] = { listingId = listingId, characterId = character.characterId }
 		character.marketAssetId = listingId
 		character.equipmentVersion = 0
 		table.insert(data.characters, character)
@@ -495,7 +550,7 @@ script CharacterDataComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table EquipUniqueSkill(string characterId, string skillId, integer expectedVersion, string clientActionId, boolean hasActiveJob)
-		-- A selection changes neither the lineage nor its unlock history and is versioned with the roster.
+		-- A selection preserves the acquired general unique skills and is versioned with the roster.
 		local data = self:CreateWorkingCopy()
 		if data == nil then return { ok = false, code = "LOAD_NOT_READY", version = 0 } end
 		if data.lastActionId == clientActionId then
@@ -508,7 +563,7 @@ script CharacterDataComponent extends Component
 		for _, entry in ipairs(data.characters or {}) do
 			if entry.characterId == characterId then character = entry break end
 		end
-		local code = _UniqueSkillEvolutionCatalogLogic:ValidateSelection(character, skillId, hasActiveJob)
+		local code = _UniqueSkillEvolutionCatalogLogic:ValidateDedicatedSelection(character, skillId, hasActiveJob)
 		if code ~= "OK" then return { ok = false, code = code, version = data.dataVersion } end
 		if character.equippedUniqueSkillId == skillId then
 			return { ok = true, code = "OK", version = data.dataVersion, mutated = false }
@@ -519,6 +574,41 @@ script CharacterDataComponent extends Component
 		data.lastActionId = clientActionId
 		self:RestorePayload(_HttpService:JSONEncode(data))
 		return { ok = true, code = "OK", version = data.dataVersion, mutated = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EquipFifthSlotUniqueSkill(string characterId, string skillId, integer expectedVersion, string clientActionId, boolean hasActiveJob)
+		-- Replace slot five on a detached roster and discard outgoing mastery only on a real change.
+		local data = self:CreateWorkingCopy()
+		if data == nil then return { ok = false, code = "LOAD_NOT_READY", version = 0 } end
+		if data.lastActionId == clientActionId then
+			return { ok = true, code = "OK", version = data.dataVersion, mutated = false }
+		end
+		if data.dataVersion ~= expectedVersion then return { ok = false, code = "VERSION_CONFLICT", version = data.dataVersion } end
+		local character = nil
+		for _, entry in ipairs(data.characters or {}) do
+			if entry.characterId == characterId then character = entry break end
+		end
+		local code = _UniqueSkillEvolutionCatalogLogic:ValidateFifthSlotSelection(character, skillId, hasActiveJob)
+		if code ~= "OK" then return { ok = false, code = code, version = data.dataVersion } end
+		local metadata = (character.skillSlotMetadata or {}).slot5 or {}
+		local existing = _UniqueSkillEvolutionCatalogLogic:Get(character.skillSlots.slot5 or "", metadata.inheritedLevel or 1)
+		if character.skillSlots.slot5 == skillId or (existing ~= nil and existing.stageSkillId == skillId) then
+			return { ok = true, code = "OK", version = data.dataVersion, mutated = false,
+				masteryRefundStones = 0, masteryPreserved = true }
+		end
+		local refund = (character.skillSlots.slot5 or "") ~= ""
+			and _SkillMasteryProgressPolicyLogic:ComputeSlotSwapRefundStones(character, "slot5") or 0
+		character.skillSlots.slot5 = skillId
+		character.skillSlotMetadata = character.skillSlotMetadata or { schemaVersion = 1 }
+		character.skillSlotMetadata.slot5 = { skillId = skillId, source = "OWNED_UNIQUE",
+			masteryLevel = 1, masteryExp = 0, inheritedLevel = 0, originInstructorId = "", acquiredOperationId = clientActionId }
+		character.equipmentVersion = (character.equipmentVersion or 0) + 1
+		data.dataVersion += 1
+		data.lastActionId = clientActionId
+		self:RestorePayload(_HttpService:JSONEncode(data))
+		return { ok = true, code = "OK", version = data.dataVersion, mutated = true,
+			refundStones = refund, masteryRefundStones = refund, masteryPreserved = false }
 	end
 
 	@ExecSpace("ServerOnly")

@@ -9,6 +9,7 @@ script UILargeScreenLayoutLogic extends Logic
 	property string PollLayoutKey = ""
 	property integer ContentLayoutPasses = 0
 	property table Ports = nil
+	property boolean FreezeInProgress = false
 
 	@ExecSpace("ClientOnly")
 	method void RegisterLayoutPort(string key, any callback)
@@ -30,10 +31,13 @@ script UILargeScreenLayoutLogic extends Logic
 		table.insert(self.Entries, {screen="APPEARANCE|CHARACTER_META", owner="/ui/CharacterDetailUI/ScreenRoot/Window", dim="/ui/CharacterDetailUI/ScreenRoot/Dim"})
 		self.AppliedKey = ""
 		self.PollElapsed = 0
+		self.FreezeInProgress = false
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
+		-- Geometry polling is a startup concern; animations cannot trigger layout after commitment.
+		if _UIViewportLayoutLogic.LayoutFrozen or self.FreezeInProgress then return end
 		self.PollElapsed += delta
 		if self.PollElapsed < 0.1 then return end
 		self.PollElapsed = 0
@@ -68,7 +72,8 @@ script UILargeScreenLayoutLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void PrepareViewport()
-		-- Warm hidden screen geometry during startup loading and on viewport changes.
+		-- Warm hidden screen geometry only while initial loading still owns adaptive layout.
+		if _UIViewportLayoutLogic.LayoutFrozen then return end
 		if self.Entries == nil or _UISafeContentLayoutLogic.Profiles == nil then return end
 		local key = _UIViewportLayoutLogic.ViewportKey
 		if key == "" or key == self.PreparedViewport then return end
@@ -86,15 +91,42 @@ script UILargeScreenLayoutLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean FreezeSessionLayout()
+		-- Finish device fitting and HOME controls before startup loading reveals the game.
+		if _UIViewportLayoutLogic.LayoutFrozen then return true end
+		if self.FreezeInProgress then return false end
+		if self.Entries == nil or _UISafeContentLayoutLogic.Profiles == nil
+			or _UIViewportLayoutLogic.ViewportKey == "" or _UIViewportLayoutLogic.SettlePasses > 0 then return false end
+		self.FreezeInProgress = true
+		_SlicedButtonPresentationLogic:RestoreAll()
+		self:PrepareViewport()
+		_UIViewportLayoutLogic:FitHome()
+		_UISafeContentLayoutLogic:PrepareCurrent("PRODUCT_HOME")
+		self:PrepareHomeChrome()
+		for _, profile in ipairs(_UISafeContentLayoutLogic.Profiles) do profile.fixedFactor = profile.lastFactor end
+		_SlicedButtonPresentationLogic:FreezeRoot(_UIViewportLayoutLogic.HomeWindow)
+		_UIViewportLayoutLogic:FreezeLayout()
+		_SlicedButtonPresentationLogic:NormalizeVisible()
+		self.FreezeInProgress = false
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
 	method void PrepareCurrentLayout()
 		-- One synchronous order, called before incoming opacity is allowed to rise.
+		if self.FreezeInProgress then return end
+		if _UIViewportLayoutLogic.LayoutFrozen and self:GetLayoutScreen() == "PRODUCT_HOME" then return end
+		_SlicedButtonPresentationLogic:RestoreAll()
 		if self.Entries == nil or _UISafeContentLayoutLogic.Profiles == nil then return end
 		if _UIScreenStateLogic.CurrentScreen == "PRODUCT_HOME" then _UIViewportLayoutLogic:FitHome() end
 		self:PrepareCurrent()
 		_UISafeContentLayoutLogic:PrepareCurrent(self:GetLayoutScreen())
 		self:PrepareChrome()
+		-- Native text measurement may yield; a completed HOME freeze owns the final geometry.
+		if self.FreezeInProgress or (_UIViewportLayoutLogic.LayoutFrozen and self:GetLayoutScreen() == "PRODUCT_HOME") then return end
 		local preparePort = (self.Ports or {})["prepare." .. _UIScreenStateLogic.CurrentScreen]
 		if preparePort ~= nil then preparePort() end
+		_SlicedButtonPresentationLogic:NormalizeVisible()
 		self.PollLayoutKey=self:CurrentLayoutKey()
 		self.ContentLayoutPasses+=1
 	end
@@ -133,7 +165,7 @@ script UILargeScreenLayoutLogic extends Logic
 		self:PrepareReferenceChrome(screen)
 		-- Operations owns a compact header and a sidebar back action.
 		if screen == "OPERATIONS_ADMIN" then return end
-		local safe = _UIViewportLayoutLogic.Background.Parent.UITransformComponent.RectSize
+		local safe = _UIViewportLayoutLogic:GetSafeSize()
 		if screen=="PRODUCT_HOME" then self:PrepareHomeChrome() return end
 		for _, entry in ipairs(self.Entries or {}) do
 			local matches=false
@@ -163,6 +195,7 @@ script UILargeScreenLayoutLogic extends Logic
 			if isvalid(header) then
 				local ht=header.UITransformComponent
 				ht.AlignmentOption=AlignmentType.TopCenter
+				ht.AnchorsMin=Vector2(0.5,1) ht.AnchorsMax=Vector2(0.5,1)
 				ht.Pivot=Vector2(0.5,1)
 				ht.anchoredPosition=Vector2(0,0)
 				ht.RectSize=Vector2(safe.x/t.UIScale.x,ht.RectSize.y)
@@ -172,6 +205,7 @@ script UILargeScreenLayoutLogic extends Logic
 				_UILogic:SetSiblingIndex(wh.UITransformComponent, 2)
 				local wt=wh.UITransformComponent
 				wt.AlignmentOption=AlignmentType.TopCenter
+				wt.AnchorsMin=Vector2(0.5,1) wt.AnchorsMax=Vector2(0.5,1)
 				wt.Pivot=Vector2(0.5,1)
 				wt.anchoredPosition=Vector2(0,12)
 				wt.RectSize=Vector2(math.max(2600, (safe.x/t.UIScale.x)*1.35), wt.RectSize.y)
@@ -183,6 +217,7 @@ script UILargeScreenLayoutLogic extends Logic
 					local bt=button.UITransformComponent
 					local inset=name=="DismissHomeButton" and 172 or 72
 					bt.AlignmentOption=AlignmentType.Center
+					bt.AnchorsMin=Vector2(0.5,0.5) bt.AnchorsMax=Vector2(0.5,0.5)
 					bt.Pivot=Vector2(0.5,0.5)
 					local s=math.min(1/t.UIScale.x,1/t.UIScale.y)
 					bt.UIScale=Vector3(s,s,1)
@@ -212,9 +247,39 @@ script UILargeScreenLayoutLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void PrepareScreenTitle(Entity owner, string screen)
 		if screen == "OPERATIONS_ADMIN" then return end
-		local safe=_UIViewportLayoutLogic.Background.Parent.UITransformComponent.RectSize
+		local safe=_UIViewportLayoutLogic:GetSafeSize()
 		local f=math.max(0.01,math.min(1,safe.x/1920,safe.y/1080))
 		local y=safe.y/2-64*f
+		local blueHeader=owner:GetChildByName("BlueSkyHeader")
+		if isvalid(blueHeader) and blueHeader.Enable then
+			-- An inset modal header belongs to its window, not the fullscreen chrome.
+			local rect=owner.UITransformComponent.RectSize
+			local h=blueHeader.UITransformComponent
+			local height=h.RectSize.y
+			local centerY=-6-height/2
+			h.AnchorsMin=Vector2(0.5,1) h.AnchorsMax=Vector2(0.5,1)
+			h.Pivot=Vector2(0.5,1) h.UIScale=Vector3.one
+			h.RectSize=Vector2(rect.x-12,height) h.anchoredPosition=Vector2(0,-6)
+			_UILogic:SetSiblingIndex(blueHeader.UITransformComponent,1)
+			local label=owner:GetChildByName("Title") or owner:GetChildByName("HeaderText")
+			if isvalid(label) then
+				local t=label.UITransformComponent
+				t.AnchorsMin=Vector2(0.5,1) t.AnchorsMax=Vector2(0.5,1)
+				t.Pivot=Vector2(0.5,0.5) t.UIScale=Vector3.one
+				t.RectSize=Vector2(math.max(160,rect.x-240),height-24) t.anchoredPosition=Vector2(0,centerY)
+			end
+			for _,name in ipairs({"CloseButton","Close"}) do
+				local close=owner:GetChildByName(name)
+				if isvalid(close) then
+					local t=close.UITransformComponent
+					t.AnchorsMin=Vector2(1,1) t.AnchorsMax=Vector2(1,1)
+					t.Pivot=Vector2(0.5,0.5) t.UIScale=Vector3.one
+					local size=math.min(88,height-16)
+					t.RectSize=Vector2(size,size) t.anchoredPosition=Vector2(-18-size/2,centerY)
+				end
+			end
+			return
+		end
 		local title=owner:GetChildByName("Title")
 		if not isvalid(title) then title=owner:GetChildByName("HeaderText") end
 		if screen=="SHOP" then title=owner:GetChildByName("HeaderBar"):GetChildByName("Title") end
@@ -264,6 +329,7 @@ script UILargeScreenLayoutLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void PrepareHomeChrome()
 		-- Reserve eight gold digits and keep the capsule outline outside all icons.
+		if _UIViewportLayoutLogic.LayoutFrozen then return end
 		local owner=_UIViewportLayoutLogic.HomeWindow
 		-- Maker can retain an earlier sibling order after workspace refresh.
 		local facility = _EntityService:GetEntityByPath("/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME/FacilityPanel")
@@ -276,7 +342,7 @@ script UILargeScreenLayoutLogic extends Logic
 			local chip=owner:GetChildByName(name)
 			if isvalid(chip) then _UILogic:SetSiblingIndex(chip.UITransformComponent,2) end
 		end
-		local safe=_UIViewportLayoutLogic.Background.Parent.UITransformComponent.RectSize
+		local safe=_UIViewportLayoutLogic:GetSafeSize()
 		local y=safe.y/2-51*owner.UITransformComponent.UIScale.y
 		local left=-safe.x/2
 		local f=owner.UITransformComponent.UIScale.y
@@ -292,9 +358,9 @@ script UILargeScreenLayoutLogic extends Logic
 		for _,item in ipairs({
 			{name="MesoIcon",x=-260,width=46,height=46},
 			{name="ResourceHudText",x=-131,width=190,height=50},
-			{name="EnergyIcon",x=4,width=46,height=46},
-			{name="EnergyHudText",x=104,width=132,height=50},
-			{name="EnergyPurchaseButton",x=196,width=40,height=40},
+			{name="EnergyIcon",x=-16,width=46,height=46},
+			{name="EnergyHudText",x=84,width=132,height=50},
+			{name="EnergyPurchaseButton",x=176,width=40,height=40},
 			{name="DimensionCrystalIcon",x=257,width=46,height=46},
 			{name="DimensionCrystalHudText",x=340,width=100,height=50},
 			{name="CrystalHoverArea",x=300,width=196,height=56}
@@ -316,11 +382,16 @@ script UILargeScreenLayoutLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void CenterHomeNavigation(Entity button)
 		-- Keep labels near the button center with a fixed 24px gap after responsive layout.
+		if _UIViewportLayoutLogic.LayoutFrozen then return end
 		if not isvalid(button) or button.TextGUIRendererComponent == nil then return end
 		local icon = button:GetChildByName("ThemeIcon")
 		if not isvalid(icon) then return end
 		local text = button.TextGUIRendererComponent
-		local width = text:GetPreferredWidth(text.Text) - text.Padding.left - text.Padding.right
+		-- Native localized labels store a key in Text; measure the rendered copy, not that key.
+		local width = text:GetPreferredWidth(text:GetLocalizedText()) - text.Padding.left - text.Padding.right
+		-- A prewarm pass can resume after FreezeRoot has rescaled the text and child icons.
+		-- Never overwrite that committed geometry with measurements started before the freeze.
+		if _UIViewportLayoutLogic.LayoutFrozen then return end
 		if width <= 0 then return end
 		local textCenter = (text.Padding.left - text.Padding.right) / 2
 		local iconOffset = 0
@@ -360,7 +431,7 @@ script UILargeScreenLayoutLogic extends Logic
 		if not isvalid(surface) or not surface.EnabledInHierarchy then return end
 		local t = surface.UITransformComponent
 		local lower = _UILogic:ScreenToLocalUIPosition(Vector2(0,0), t)
-		local upper = _UILogic:ScreenToLocalUIPosition(Vector2(_UILogic.ScreenWidth,_UILogic.ScreenHeight), t)
+		local upper = _UILogic:ScreenToLocalUIPosition(_UIViewportLayoutLogic:GetScreenSize(), t)
 		local width = 2 * math.max(math.abs(lower.x),math.abs(upper.x))
 		local height = 2 * math.max(math.abs(lower.y),math.abs(upper.y))
 		if width > t.RectSize.x or height > t.RectSize.y then
@@ -394,10 +465,10 @@ script UILargeScreenLayoutLogic extends Logic
 		if not isvalid(surface) then return false end
 		local groupPath = string.match(path, "^(/ui/[^/]+)")
 		local group = _EntityService:GetEntityByPath(groupPath)
-		local safe = _UIViewportLayoutLogic.Background.Parent.UITransformComponent.RectSize
+		local safe = _UIViewportLayoutLogic:GetSafeSize()
 		local basis = _UIViewportLayoutLogic.Background.Parent.UITransformComponent
 		local lower = _UILogic:ScreenToLocalUIPosition(Vector2(0,0), basis)
-		local upper = _UILogic:ScreenToLocalUIPosition(Vector2(_UILogic.ScreenWidth,_UILogic.ScreenHeight), basis)
+		local upper = _UILogic:ScreenToLocalUIPosition(_UIViewportLayoutLogic:GetScreenSize(), basis)
 		local center = Vector2(0, 0)
 		local t = owner.UITransformComponent
 		local design = t.RectSize
@@ -430,6 +501,8 @@ script UILargeScreenLayoutLogic extends Logic
 			end
 		end
 		t.AlignmentOption = AlignmentType.Center
+		t.AnchorsMin = Vector2(0.5,0.5)
+		t.AnchorsMax = Vector2(0.5,0.5)
 		t.Pivot = Vector2(0.5,0.5)
 		t.anchoredPosition = center
 		t.UIScale = Vector3(sx,sy,1)

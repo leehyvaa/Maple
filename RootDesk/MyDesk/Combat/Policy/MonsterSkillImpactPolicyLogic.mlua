@@ -1,0 +1,75 @@
+@Logic
+script MonsterSkillImpactPolicyLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method boolean IsBasic(table source, table effect)
+		-- Additional generated hits never become another root basic attack.
+		return not effect.monsterDerived and not effect.evolutionDerived
+			and (effect.v2BasicHit == true or (_CombatActionMetadataPolicyLogic:GetActionSkill(source,effect)).id == (source.basicSkill or {}).id)
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method table ArmKeys(table unit)
+		-- Proc ordering is stable across Lua hash seeds and every replay run.
+		local keys={}
+		for key,_ in pairs(_CombatStatusLogic:Bucket(unit,"ARM") or {}) do table.insert(keys,key) end
+		table.sort(keys)
+		return keys
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method table ModifyEffect(table source, table effect, integer tick)
+		-- Fixed critical multipliers replace the ordinary multiplier; no extra multiplier is added.
+		if not self:IsBasic(source,effect) then return effect end
+		local changed=_MasterDataValueLogic:CopyValue(effect)
+		local crit=(_CombatStatusLogic:Bucket(source,"ARM") or {}).CRITICAL_BASIC
+		if crit ~= nil and tick<crit.expireTick and crit.charges>0 then changed.forcedCriticalBp=crit.forcedCriticalBp end
+		local pierce=(_CombatStatusLogic:Bucket(source,"ARM") or {}).PIERCE_BASIC
+		if pierce ~= nil and tick<pierce.expireTick and pierce.charges>0 then
+			changed.ignoreDefenseRateBp=pierce.ignoreDefenseBp changed.v2ShieldBypassBp=pierce.shieldBypassBp
+		end
+		return changed
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method boolean OutsideIsolation(table source, table target, integer tick)
+		-- Neither outside damage nor outside healing may cross an active duel boundary.
+		for _,unit in ipairs({source,target}) do
+			local duel=unit.v2Isolation
+			if duel ~= nil and tick<duel.expireTick then
+				local other=unit.id == source.id and target.id or source.id
+				if other ~= duel.sourceId and other ~= duel.targetId then return true end
+			end
+		end
+		return false
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method boolean ApplyDamageRates(table source, table target, table effect, table result, integer tick)
+		-- Pure rate adjustments also serve projectile previews without consuming defensive procs.
+		local combat=_CombatSkillRangePolicyLogic
+		if self:OutsideIsolation(source,target,tick) then result.amount=0 return false end
+		if effect.damageType == "PHYSICAL" then
+			local reduction=target.physicalDamageReductionBp or 0
+			if combat:Distance(effect.v2LaunchOrigin or source,target)>1 then reduction=math.max(reduction,target.rangedPhysicalReductionBp or 0) end
+			result.amount=math.floor(result.amount*math.max(0,10000-reduction)/10000)
+		end
+		if not self:IsBasic(source,effect) and not effect.v2Dot and not effect.evolutionReflection then
+			local snapshot=effect.offenseSnapshot or {}
+			local skillDamageBp=snapshot.v2SkillDamageBp
+			if skillDamageBp==nil then skillDamageBp=source.v2SkillDamageBp or 0 end
+			result.amount=math.floor(result.amount*math.max(0,10000+skillDamageBp)/10000)
+		end
+		local pair=(_CombatStatusLogic:Bucket(target,"MARK") or {}).ISOLATION_PAIR
+		if pair ~= nil and tick<pair.expireTick and pair.sourceId == source.id then result.amount=math.floor(result.amount*(10000+pair.bp)/10000) end
+		local reverse=(_CombatStatusLogic:Bucket(source,"MARK") or {}).ISOLATION_PAIR
+		if reverse ~= nil and tick<reverse.expireTick and reverse.sourceId == target.id then result.amount=math.floor(result.amount*(10000+reverse.bp)/10000) end
+		return true
+	end
+
+
+end

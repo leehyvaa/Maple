@@ -112,7 +112,10 @@ script AutoExplorationCombatLogic extends Logic
 			if encounter == nil or encounter.state ~= "ENGAGED" then break end
 			local info = encounter.participantsByParty[party.partyId]
 			if info == nil or info.active ~= true then break end
-			_SharedBossClockSupportLogic:AdvanceAuthority(run, 1000)
+			local advanced = _SharedBossClockSupportLogic:AdvanceAuthority(run, 1000)
+			if advanced == nil or advanced.ok ~= true then
+				return advanced ~= nil and advanced.code or "SHARED_BOSS_CLOCK_FAILED"
+			end
 		end
 		if summary ~= nil then summary.combatCount = (summary.combatCount or 0) + 1 end
 		local encounter = _SharedBossEncounterDomainLogic:GetEncounter(run, bossInstanceId)
@@ -156,6 +159,9 @@ script AutoExplorationCombatLogic extends Logic
 			end
 		end
 		local partyNumber = _AutoExplorationPartyIdentityLogic:ParsePartyNumber(party.partyId, 1)
+		if pendingBattle.eventEncounter == true then
+			encounterKind = pendingBattleKind == "ELITE" and "ELITE" or "NORMAL"
+		end
 		local battleSeed = run.seed
 			+ run.turn * _AutoExplorationPolicyCatalogLogic:GetInteger("MONSTER_BATTLE_TURN_SEED_WEIGHT")
 			+ partyNumber * _AutoExplorationPolicyCatalogLogic:GetInteger("MONSTER_BATTLE_PARTY_SEED_WEIGHT")
@@ -177,6 +183,9 @@ script AutoExplorationCombatLogic extends Logic
 			resolvedDungeonId, repositoryKind, battleSeed,
 			resolvedGradeOrder, resolvedTheme, hiddenMonsterId,
 			eroded)
+		encounter = _DungeonCombatCatalogLogic:ApplyEventEncounterOptions(encounter, pendingBattle, battleSeed, resolvedGradeOrder)
+		if encounter.failureCode ~= nil then return encounter.failureCode end
+		pendingBattle.resolvedEncounterKind = encounter.kind
 		encounter = _DungeonExplorationRulesLogic:ApplyRunBossTierForGrade(
 			encounter, run.environment, encounterKind, resolvedGradeOrder)
 		encounter = _BossSkillLoadoutPolicyLogic:ApplyToEncounter(encounter, encounterKind, run)
@@ -218,6 +227,10 @@ script AutoExplorationCombatLogic extends Logic
 			_ManualExplorationNodeFunctionLedgerSupportLogic:SupportAbortGlobalNodeFunction(run, party,
 				party.nodeId, "MEMBER_HP_INVALID")
 			return "MEMBER_HP_INVALID"
+		end
+		-- Keep a timed event drop modifier through this battle even if its dungeon deadline passes.
+		if pendingBattle.eventEliteDropBonusBp == nil then
+			pendingBattle.eventEliteDropBonusBp = snapshotResult.eventEliteDropBonusBp or 0
 		end
 		local battle = _HeadlessCombatLogic:RunBattle(snapshotResult.snapshots, encounter, battleSeed)
 		local dropBefore = _ManualRewardSummaryDomainLogic:CaptureParty(party)
@@ -268,7 +281,7 @@ script AutoExplorationCombatLogic extends Logic
 		end
 		summary.combatCount += 1
 		if _AutoExplorationPartyIdentityLogic:ShouldCaptureAutoBattleReplay(run, party) then
-			_CombatDropPresentationLogic:Attach(run, party, battle, pendingBattle.battleKey or "", dropBefore)
+			_CombatDropCueDomainLogic:Attach(run, party, battle, pendingBattle.battleKey or "", dropBefore)
 		end
 		_AutoExplorationTraceLogic:AppendAutoTrace(run, party.partyId, "AUTO_MONSTER_BATTLE",
 			encounterKind, battle.winner, "ticks=" .. tostring(battle.endTick))

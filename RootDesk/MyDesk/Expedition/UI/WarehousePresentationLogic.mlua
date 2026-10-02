@@ -178,8 +178,7 @@ script WarehousePresentationLogic extends Logic
 		local ownerName = item ~= nil and _ExpeditionMaintenanceRosterPolicyLogic:EquippedOwnerName(snapshot, selectedItemId) or ""
 		local owner = root:GetChildByName("EquippedOwner")
 		owner.Enable = ownerName ~= ""
-			owner.TextGUIRendererComponent.Text = ownerName ~= "" and string.format(
-				_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.equipped_owner"), ownerName) or ""
+			owner.TextGUIRendererComponent.Text = ownerName ~= "" and _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.warehouse.stat.equipped_owner"), { ownerName }) or ""
 		local stats = root:GetChildByName("StatsScroll")
 		stats.UITransformComponent.anchoredPosition = Vector2(0, 60)
 		stats.UITransformComponent.RectSize = Vector2(400, 180)
@@ -194,6 +193,11 @@ script WarehousePresentationLogic extends Logic
 		ctx.equipmentTitleText.Text = item ~= nil and _ExpeditionMaintenanceRosterPolicyLogic:EquipmentDisplayName(item) or _PresentationCopyCatalogLogic:Text("ui.maintenance.133")
 		local body = root:GetChildByName("StatsScroll"):GetChildByName("Body")
 		local lines = self:EquipmentStatLines(item)
+		local optimization = _EquipmentOptimizationPresenterLogic:Describe(snapshot, item)
+		if optimization ~= "" then
+			for line in string.gmatch(optimization, "[^\n]+") do table.insert(lines, line) end
+		end
+		_EquipmentOptimizationPresenterLogic:ApplyBadge(icon, item ~= nil and (item.optimizedCharacterId or "") ~= "")
 		body.TextGUIRendererComponent.Text = table.concat(lines,"\n")
 		body.UITransformComponent.RectSize = Vector2(390, math.max(175, #lines * 22 + 40))
 		root:GetChildByName("StatsScroll").ScrollLayoutGroupComponent:ResetScrollPosition(UITransformAxis.Vertical)
@@ -210,18 +214,12 @@ script WarehousePresentationLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table EquipmentStatLines(table item)
-		-- Uses a fixed weapon stat contract; armor and accessories keep their own options.
+		-- Share authored slot-specific details without exposing stale weapon fields.
 		if item == nil then return {} end
 		local policy = _ExpeditionMaintenanceRosterPolicyLogic
-		if item.slot == "WEAPON" then
-			local weaponLines = policy:WeaponStatLines(item)
-			table.insert(weaponLines, "")
-			table.insert(weaponLines, item.description or item.descriptionText or (policy:SlotLabel(item.slot) .. _PresentationCopyCatalogLogic:Text("ui.maintenance.150")))
-			return weaponLines
-		end
-		local lines = policy:NonWeaponStatLines(item)
-		table.insert(lines,"")
-		table.insert(lines,item.description or item.descriptionText or (policy:SlotLabel(item.slot or "").._PresentationCopyCatalogLogic:Text("ui.maintenance.150")))
+		local lines = item.slot == "WEAPON" and policy:WeaponStatLines(item) or policy:NonWeaponStatLines(item)
+		table.insert(lines, "")
+		table.insert(lines, item.description or item.descriptionText or (policy:SlotLabel(item.slot or "") .. _PresentationCopyCatalogLogic:Text("ui.maintenance.150")))
 		return lines
 	end
 
