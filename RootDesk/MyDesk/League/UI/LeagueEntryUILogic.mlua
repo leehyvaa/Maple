@@ -338,9 +338,12 @@ script LeagueEntryUILogic extends Logic
 		if not isvalid(self.AutoProgressButton) then
 			return
 		end
-		self.AutoProgressButton.Entity.TextGUIRendererComponent.Text =
-			(self.AutoProgress and "[V] " or "[  ] ")
-			.. _PresentationCopyCatalogLogic:Text("ui.league.036")
+		-- Same box/check marks as the expedition dispatch auto-explore toggle.
+		local button = self.AutoProgressButton.Entity
+		local label = button:GetChildByName("Label", false)
+		local mark = button:GetChildByName("Check", false)
+		if isvalid(label) then label.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.league.036") end
+		if isvalid(mark) then mark.Enable = self.AutoProgress end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -587,7 +590,8 @@ script LeagueEntryUILogic extends Logic
 		for memberIndex = 1, 3 do
 			local rosterMember = rival.members ~= nil and rival.members[memberIndex] or nil
 			lines[memberIndex] = rosterMember ~= nil
-				and (tostring(rosterMember.displayName or "") .. "  " .. tostring(rosterMember.roleTag or "")
+				and (tostring(rosterMember.displayName or "") .. "  "
+					.. _PresentationCopyCatalogLogic:ContentText("role", rosterMember.roleTag or "", rosterMember.roleTag or "")
 					.. "  Lv." .. tostring(rosterMember.level or 1) .. "  " .. tostring(rosterMember.power or 0))
 				or ""
 		end

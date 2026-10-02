@@ -27,7 +27,10 @@ setHook = nil
 readHook = nil
 increaseHook = nil
 _UtcSchedulePolicyLogic = {NowUtcMs=function() return now end}
-_OperatorAuthorizationLogic = {HasCapability=function() return true end}
+allowedCapabilities = nil
+_OperatorAuthorizationLogic = {HasCapability=function(_, _, capability)
+  return allowedCapabilities == nil or allowedCapabilities[capability] == true
+end}
 _OperatorAccountFieldCatalogLogic.FeatureOn = function() return true end
 _OperatorPlayerDirectoryLogic = {ObservedUserId=function() return '' end}
 _SharedStoragePolicyCatalogLogic = {WaitBeforeCasRetry=function() end}
@@ -150,6 +153,7 @@ function resetStore()
   setCalls = 0
   resetCalls = 0
   auditFails = false
+  allowedCapabilities = nil
   ops.Previews = {}
 end
 
@@ -195,6 +199,30 @@ assert(contains(inboxIds('review-cancel'), linked.operationId))
 assert(storage:Read('op:review-cancel-op-1').data.state=='CANCELED')
 assert(audits['INTENT:review-cancel-op-1:'] ~= nil)
 assert(audits['BIND::review-cancel-client-33'] ~= nil or audits['BIND::review-cancel-client-1'] ~= nil)
+
+resetStore()
+local guarded = commitTo('review-auth', 1)
+assert(guarded.ok and guarded.code=='WAITING_TARGET', guarded.code)
+allowedCapabilities = {}
+local deniedRead = ops:GetOperation('actor-user', guarded.operationId)
+local deniedCancel = ops:Cancel('actor-user', guarded.operationId, 'Revoked actor')
+local deniedResume = ops:Resume('actor-user', guarded.operationId)
+assert(not deniedRead.ok and deniedRead.code=='OPERATOR_FORBIDDEN')
+assert(not deniedCancel.ok and deniedCancel.code=='OPERATOR_FORBIDDEN')
+assert(not deniedResume.ok and deniedResume.code=='OPERATOR_FORBIDDEN')
+assert(storage:Read('op:' .. guarded.operationId).data.state=='WAITING_TARGET')
+allowedCapabilities = {OPERATOR_READ=true, OPERATOR_AUDIT_SELF_READ=true}
+assert(ops:GetOperation('actor-user', guarded.operationId).ok)
+local foreignRead = ops:GetOperation('other-user', guarded.operationId)
+assert(not foreignRead.ok and foreignRead.code=='OPERATOR_FORBIDDEN')
+allowedCapabilities.OPERATOR_AUDIT_ALL_READ = true
+assert(ops:GetOperation('other-user', guarded.operationId).ok)
+local readOnlyCancel = ops:Cancel('actor-user', guarded.operationId, 'Read-only actor')
+assert(not readOnlyCancel.ok and readOnlyCancel.code=='OPERATOR_FORBIDDEN')
+assert(storage:Read('op:' .. guarded.operationId).data.state=='WAITING_TARGET')
+allowedCapabilities.ASSET_RECLAIM_CURRENCY = true
+local authorizedCancel = ops:Cancel('actor-user', guarded.operationId, 'Authorized actor')
+assert(authorizedCancel.ok and authorizedCancel.code=='CANCELED', authorizedCancel.code)
 
 resetStore()
 for i=1,32 do

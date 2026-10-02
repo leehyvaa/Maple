@@ -48,19 +48,23 @@ script OperatorOperationRecoveryLogic extends Logic
 	handler OnOperatorHint(LiveOpsRevisionChangedEvent event)
 		-- Hints never carry amounts. The durable job is the only execution source.
 		if event.PolicyKey ~= "OPERATOR_PLAYER_ACTION" or event.TargetUserId == "" then return end
+		if not _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_RESERVED_ACTION_ENABLED") then return end
 		local owner = _UserService:GetUserEntityByUserId(event.TargetUserId)
 		if not isvalid(owner) or owner.PlayerComponent == nil then return end
+		local profileCode = owner.PlayerComponent.ProfileCode or ""
+		if profileCode == "" then return end
 		local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
 		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
 		if manager == nil or not manager.RequestReady or save == nil or save.Closing then return end
-		local inbox = _OperatorOperationStorageLogic:Read(_OperatorOperationStorageLogic:InboxKey(owner.PlayerComponent.ProfileCode))
+		local inbox = _OperatorOperationStorageLogic:Read(_OperatorOperationStorageLogic:InboxKey(profileCode))
 		if not inbox.ok or inbox.missing then return end
 		for _, operationId in ipairs(inbox.data.operationIds or {}) do
 			local loaded = _OperatorOperationStorageLogic:Read(_OperatorOperationStorageLogic:JobKey(operationId))
-			if loaded.ok and not loaded.missing and (loaded.data.state == "READY" or loaded.data.state == "WAITING_TARGET") then
+			if loaded.ok and not loaded.missing and loaded.data.targetProfileCode == profileCode
+				and (loaded.data.state == "READY" or loaded.data.state == "WAITING_TARGET")
+				and _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_RESERVED_ACTION_ENABLED") then
 				_OperatorOperationLogic:ExecuteOnline(owner, loaded.data, loaded.raw)
 			end
 		end
 	end
 end
-

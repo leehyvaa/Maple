@@ -61,6 +61,9 @@ script LeagueSeasonRewardDomainLogic extends Logic
 		end
 		local maxTokenReward = _LeagueRewardChestDomainLogic:GetMaxExpeditionTokenReward()
 		if maxTokenReward < 1 then return self:FailLoad("LEAGUE_SEASON_REWARD_TOKEN_POLICY_INVALID") end
+		local teamCount = _LeagueCatalogLogic:GetRuleInteger("TEAM_COUNT")
+		local tiers = _LeagueCatalogLogic:GetTiers()
+		if teamCount < 1 or #tiers < 1 then return self:FailLoad("LEAGUE_SEASON_REWARD_TIER_CATALOG") end
 		local seasonBands = {}
 		for row = 1, handle:GetRowCount() do
 			if handle:GetCell(row, "enabled") == "true" then
@@ -85,7 +88,7 @@ script LeagueSeasonRewardDomainLogic extends Logic
 				end
 				if kind == "SEASON" then
 					if not _MasterDataValueLogic:IsInteger(minRank) or not _MasterDataValueLogic:IsInteger(maxRank)
-						or minRank < 1 or maxRank < minRank then
+						or minRank < 1 or maxRank < minRank or maxRank > teamCount then
 						return self:FailLoad("LEAGUE_SEASON_REWARD_RANK_INVALID")
 					end
 					seasonBands[tierId] = seasonBands[tierId] or {}
@@ -107,6 +110,16 @@ script LeagueSeasonRewardDomainLogic extends Logic
 					return self:FailLoad("LEAGUE_SEASON_REWARD_KIND_INVALID")
 				end
 			end
+		end
+		for _, tier in ipairs(tiers) do
+			local bands = seasonBands[tier.tierId] or {}
+			table.sort(bands, function(left, right) return left.minRank < right.minRank end)
+			local nextRank = 1
+			for _, band in ipairs(bands) do
+				if band.minRank ~= nextRank then return self:FailLoad("LEAGUE_SEASON_REWARD_RANK_GAP") end
+				nextRank = band.maxRank + 1
+			end
+			if nextRank ~= teamCount + 1 then return self:FailLoad("LEAGUE_SEASON_REWARD_RANK_GAP") end
 		end
 		self.CachedSeasonBands = seasonBands
 		self.IsReady = true
