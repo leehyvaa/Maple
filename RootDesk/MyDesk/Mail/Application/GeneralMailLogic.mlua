@@ -143,26 +143,30 @@ script GeneralMailLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean DeliverTemplate(Entity owner, string templateId, string deliveryId)
-		if not _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") then return false end
+	method table TryDeliverTemplate(Entity owner, string templateId, string deliveryId)
+		if not _OperationalFlagLogic:IsFeatureEnabled("GENERAL_MAIL_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
 		-- Delivers a template once using a durable delivery receipt.
 		local component = owner ~= nil and owner:GetComponent("script.PlayerGeneralMailComponent") or nil
-		if component == nil or deliveryId == "" then return false end
+		if component == nil or deliveryId == "" then return { ok = false, code = "MAIL_DOMAIN_MISSING" } end
 		local data = component:CreateWorkingCopy()
-		if data == nil then return false end
+		if data == nil then return { ok = false, code = "MAIL_DOMAIN_MISSING" } end
 		local compacted = self:CompactData(data, _UtcSchedulePolicyLogic:NowUtcMs())
 		if compacted.changed then component:Store(data) self:LogCompaction(compacted, "DELIVERY") end
 		-- A saved delivery still needs its queue ACK after the template is retired.
-		if data.delivered[deliveryId] ~= nil then return true end
-		if not _MailCatalogLogic:EnsureLoaded() then return false end
+		if data.delivered[deliveryId] ~= nil then return { ok = true, code = "ALREADY_DELIVERED" } end
+		if not _MailCatalogLogic:EnsureLoaded() then return { ok = false, code = "MAIL_CATALOG_UNAVAILABLE" } end
 		local template = _MailCatalogLogic.MailTemplates ~= nil and _MailCatalogLogic.MailTemplates[templateId] or nil
-		if template == nil or not template.enabled then return false end
+		if template == nil then return { ok = false, code = "MAIL_TEMPLATE_MISSING" } end
+		if not template.enabled then return { ok = false, code = "MAIL_TEMPLATE_DISABLED" } end
 		local activeCount = 0
 		local countNow = _UtcSchedulePolicyLogic:NowUtcMs()
 		for mailId, mail in pairs(data.mails) do
 			if mailId ~= "schemaVersion" and not mail.revoked and (mail.expiresAtUtcMs or 0) > countNow then activeCount += 1 end
 		end
-		if activeCount >= self:GetOperationsPolicy().MAILBOX_ENTRIES_MAX then log_warning("DE-P2 MAILBOX_FULL delivery=" .. deliveryId) return false end
+		if activeCount >= self:GetOperationsPolicy().MAILBOX_ENTRIES_MAX then
+			log_warning("DE-P2 MAILBOX_FULL delivery=" .. deliveryId)
+			return { ok = false, code = "MAILBOX_FULL" }
+		end
 		local now = _UtcSchedulePolicyLogic:NowUtcMs()
 		local mailId = "mail:" .. deliveryId
 		data.mails[mailId] = { mailId = mailId, templateId = templateId, title = template.title, message = template.message,
@@ -173,10 +177,15 @@ script GeneralMailLogic extends Logic
 		if not finalCompaction.ok then
 			log_warning("DE-P2 MAILBOX_STORAGE_LIMIT bytes=" .. tostring(finalCompaction.bytes)
 				.. " budget=" .. tostring(finalCompaction.budget))
-			return false
+			return { ok = false, code = "MAILBOX_STORAGE_LIMIT" }
 		end
 		component:Store(data)
-		return true
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean DeliverTemplate(Entity owner, string templateId, string deliveryId)
+		return self:TryDeliverTemplate(owner, templateId, deliveryId).ok
 	end
 
 	@ExecSpace("ServerOnly")
@@ -306,6 +315,11 @@ script GeneralMailLogic extends Logic
 		end
 		if target == nil or target.revoked or target.expiresAtUtcMs <= _UtcSchedulePolicyLogic:NowUtcMs() then return { ok = false, code = "MAIL_NOT_FOUND" } end
 		if target.claimed or data.claimed[mailId] ~= nil then return { ok = true, code = "ALREADY_CLAIMED" } end
+		if string.sub(mailId, 1, 14) == "mail:campaign:" then
+			local campaigns = _GlobalMailCampaignLogic:LoadClaimableCampaigns()
+			if not campaigns.ok then return campaigns end
+			if campaigns.active[mailId] ~= true then return { ok = false, code = "MAIL_NOT_FOUND" } end
+		end
 		local participants = {
 			{ target = component, domainKey = _PersistenceDomainRegistryLogic.GeneralMailKey },
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
@@ -344,6 +358,18 @@ script GeneralMailLogic extends Logic
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		if component == nil or resources == nil then return { ok = false, code = "MAIL_DOMAIN_MISSING" } end
+		local claimableCampaigns = nil
+		local before = component:GetData()
+		for mailId, mail in pairs(before.mails or {}) do
+			if mailId ~= "schemaVersion" and not mail.revoked and not mail.claimed
+				and (mail.expiresAtUtcMs or 0) > _UtcSchedulePolicyLogic:NowUtcMs()
+				and string.sub(mailId, 1, 14) == "mail:campaign:" then
+				local campaigns = _GlobalMailCampaignLogic:LoadClaimableCampaigns()
+				if not campaigns.ok then return campaigns end
+				claimableCampaigns = campaigns.active
+				break
+			end
+		end
 		local participants = {
 			{ target = component, domainKey = _PersistenceDomainRegistryLogic.GeneralMailKey },
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
@@ -360,7 +386,9 @@ script GeneralMailLogic extends Logic
 		if operatorCount > 12 then _PersistenceUnitOfWorkLogic:Rollback(unit) return { ok = false, code = "AUDIT_CAPACITY_EXCEEDED" } end
 		local receipts = {}
 		for mailId, mail in pairs(data.mails) do
-			if mailId ~= "schemaVersion" and not mail.revoked and not mail.claimed and mail.expiresAtUtcMs > now then
+			if mailId ~= "schemaVersion" and not mail.revoked and not mail.claimed and mail.expiresAtUtcMs > now
+				and (string.sub(mailId, 1, 14) ~= "mail:campaign:"
+					or claimableCampaigns ~= nil and claimableCampaigns[mailId] == true) then
 				local attachment = _HttpService:JSONDecode(mail.attachmentJson or "{}")
 				local grant = self:GrantAttachment(owner, attachment, "mail-all:" .. mailId .. ":" .. clientActionId,
 					self:IsOperatorIssued(mail))

@@ -676,6 +676,10 @@ script EndgameApplicationLogic extends Logic
 			local saved = _SharedEndgameStorageLogic:CompareAndSwapSeason(week.weekId,
 				existed and loaded.token or "", season)
 			if saved.ok then
+				-- The command may hold the authoritative match, including other players' unsubmitted plans.
+				-- Only the owner-scoped season projection is sent to the client.
+				command.match = nil
+				command.pendingRound = nil
 				command.season = _ChampionsLeagueLogic:BuildClientView(season, ownerToken)
 				command.season.playerMatch = _ChampionsLeagueLogic:BuildOwnerMatchView(season, ownerToken, nowUtcMs)
 				command.availableCharacters = _EndgameApplicationSupportLogic:SupportListAvailableCharacters(owner)
@@ -745,6 +749,9 @@ script EndgameApplicationLogic extends Logic
 			local saved = _SharedEndgameStorageLogic:CompareAndSwapSeason(week.weekId,
 				existed and loaded.token or "", season)
 			if saved.ok then
+				-- Keep the server's frozen plans in season; exclude the raw match from this response.
+				command.match = nil
+				command.pendingRound = nil
 				command.season = _ChampionsLeagueLogic:BuildClientView(season, ownerToken)
 				command.season.playerMatch = _ChampionsLeagueLogic:BuildOwnerMatchView(season, ownerToken, nowUtcMs)
 				command.availableCharacters = _EndgameApplicationSupportLogic:SupportListAvailableCharacters(owner)
