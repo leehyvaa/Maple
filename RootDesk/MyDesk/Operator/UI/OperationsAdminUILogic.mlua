@@ -543,7 +543,7 @@ script OperationsAdminUILogic extends Logic
 			self.StatusText.Text = self:Copy("steps_review")
 		if self.CurrentTab == "MAIL" then
 			local template = self:FindMailTemplate(self.ValueInput.Text)
-				if template ~= nil then summary = summary .. "\n" .. string.format(self:Copy("mail_review_title"), tostring(template.title))
+				if template ~= nil then summary = summary .. "\n" .. _PresentationCopyCatalogLogic:FormatLegacy(self:Copy("mail_review_title"), { tostring(template.title) })
 					.. "\n" .. self:Copy("mail_target_all")
 				.. _OperatorOperationPresenterLogic:MailAttachments(template.attachmentJson) end
 		end
@@ -585,8 +585,7 @@ script OperationsAdminUILogic extends Logic
 		local template = self:FindMailTemplate(self.ValueInput.Text or "")
 			local summary = self:Copy("mail_template_missing")
 			if template ~= nil then
-				summary = string.format(self:Copy("mail_template_summary"), tostring(template.title or ""), tostring(template.sender or ""),
-					tostring(template.retentionDays or ""))
+				summary = _PresentationCopyCatalogLogic:FormatLegacy(self:Copy("mail_template_summary"), { tostring(template.title or ""), tostring(template.sender or ""), tostring(template.retentionDays or "") })
 					.. _OperatorOperationPresenterLogic:MailAttachments(template.attachmentJson) .. "\n" .. tostring(template.message or "")
 		end
 		self:Control("Content/Editor/TemplateSummary").TextGUIRendererComponent.Text = summary

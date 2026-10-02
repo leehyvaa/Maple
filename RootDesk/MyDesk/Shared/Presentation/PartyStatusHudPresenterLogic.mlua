@@ -443,16 +443,16 @@ script PartyStatusHudPresenterLogic extends Logic
 				local value=string.format("%.2f",dto.magnitudeBp/100)
 				value=string.gsub(value,"0+$",""); value=string.gsub(value,"%.$","")
 				local line=_PresentationCopyCatalogLogic:Text("status.hud.value_percent")
-				body=body.."\n"..string.gsub(line,"%{0%}",value)
+				body=body.."\n".._PresentationCopyCatalogLogic:FormatText(line,{value})
 			elseif type(dto.amount)=="number" and dto.amount~=0 then
 				local line=_PresentationCopyCatalogLogic:Text("status.hud.value_flat")
-				body=body.."\n"..string.gsub(line,"%{0%}",(dto.amount>0 and "+" or "")..tostring(dto.amount))
+				body=body.."\n".._PresentationCopyCatalogLogic:FormatText(line,{(dto.amount>0 and "+" or "")..tostring(dto.amount)})
 			end
 			if dto.permanent==true then
 				body=body.."\n".._PresentationCopyCatalogLogic:Text("status.hud.permanent")
 			elseif type(dto.remainingTicks)=="number" and dto.remainingTicks>0 then
 				local line=_PresentationCopyCatalogLogic:Text("status.hud.remaining_ticks")
-				body=body.."\n"..string.gsub(line,"%{0%}",tostring(math.floor(dto.remainingTicks)))
+				body=body.."\n".._PresentationCopyCatalogLogic:FormatText(line,{tostring(math.floor(dto.remainingTicks))})
 			end
 		end
 		return {title=title,body=body}

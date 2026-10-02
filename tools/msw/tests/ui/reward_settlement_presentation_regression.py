@@ -6,6 +6,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / 'tools/msw'))
 from mlua_test_harness import create_harness
+sys.path.insert(0, str(ROOT / 'tools/msw/tests'))
+from native_localization_test_support import install_native_localization
 
 class RewardSettlementRegression(unittest.TestCase):
     def setUp(self):
@@ -80,6 +82,8 @@ class RewardSettlementRegression(unittest.TestCase):
                 end
             end
         ''')
+
+        install_native_localization(self.h)
 
     def test_first_press_settles_second_closes_once_without_claim(self):
         self.h.lua.execute('''

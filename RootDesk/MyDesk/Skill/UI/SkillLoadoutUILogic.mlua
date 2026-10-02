@@ -107,7 +107,7 @@ script SkillLoadoutUILogic extends Logic
 		local decoded = _UIPresentationEventBusLogic:DecodeObject(payloadJson, "SKILL_LOADOUT")
 		if decoded == nil then
 			self:ClearDisplayedCharacter()
-			self:Status(string.format(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.failed"), "SNAPSHOT_INVALID"))
+			self:Status(_PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.failed"), { "SNAPSHOT_INVALID" }))
 			return false
 		end
 		local run = decoded.activeRun ~= nil and decoded.activeRun.run or nil
@@ -239,13 +239,11 @@ script SkillLoadoutUILogic extends Logic
 		-- Six persistent rows show the complete skill set, including empty and locked slots.
 			local name = self.Character ~= nil and (self.Character.displayName or self.CharacterId)
 				or _PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.character_fallback")
-			self:Find("Title").TextGUIRendererComponent.Text = string.format(
-				_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.title"), name)
+			self:Find("Title").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.title"), { name })
 		for index = 1, 6 do
 			local entry = self.Entries[index]
 			local row = self:Find("Slot" .. tostring(index))
-				local prefix = index == 6 and string.format(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.unique_slot"),
-					tostring(entry ~= nil and entry.level or 1)) or string.format(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.general_slot"), tostring(index))
+				local prefix = index == 6 and _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.unique_slot"), { tostring(entry ~= nil and entry.level or 1) }) or _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.general_slot"), { tostring(index) })
 				row.TextGUIRendererComponent.Text = prefix .. "\n" .. (entry ~= nil
 					and (entry.locked and _PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.locked") or entry.name)
 					or _PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.loading"))
@@ -287,7 +285,7 @@ script SkillLoadoutUILogic extends Logic
 			button.Enable = candidate ~= nil
 			if candidate ~= nil then
 					button.TextGUIRendererComponent.Text = _PresentationAssetCatalogLogic:GetSkillDisplayName(candidate.rule.skillId)
-						.. (candidate.isOwnedUnique and (" · " .. string.format(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.grade"), tostring(candidate.rule.stage))
+						.. (candidate.isOwnedUnique and (" · " .. _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.grade"), { tostring(candidate.rule.stage) })
 						.. (candidate.rule.skillId == self.Character.equippedUniqueSkillId and " " .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.equipped") or ""))
 						or "  ×" .. tostring(candidate.count))
 				button.SpriteGUIRendererComponent.Color = candidate.rule.skillId == self.SelectedSkillId
@@ -342,7 +340,7 @@ script SkillLoadoutUILogic extends Logic
 			local confirmation = self:MasteryRefundConfirmation()
 			local amountLine = string.match(confirmation, "^[^\n]*") or ""
 				self:Status((self.SelectedSlot == 6 and _PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.unique_slot_short")
-					or string.format(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.slot_short"), tostring(self.SelectedSlot)))
+					or _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.slot_short"), { tostring(self.SelectedSlot) }))
 					.. ": " .. self.Entries[self.SelectedSlot].name .. " → "
 					.. _PresentationAssetCatalogLogic:GetSkillDisplayName(self.SelectedSkillId)
 					.. "\n" .. _PresentationCopyCatalogLogic:Text(self.SelectedSlot == 5
@@ -435,7 +433,7 @@ script SkillLoadoutUILogic extends Logic
 		else
 			self.Confirming = false
 			self:Render()
-				self:Status(string.format(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.failed"), tostring(envelope.code)))
+				self:Status(_PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.failed"), { tostring(envelope.code) }))
 			if envelope.code == "VERSION_CONFLICT" then self:Reload() end
 		end
 	end

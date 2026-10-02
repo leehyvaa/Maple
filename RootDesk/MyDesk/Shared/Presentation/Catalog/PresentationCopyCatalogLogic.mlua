@@ -3,39 +3,19 @@ script PresentationCopyCatalogLogic extends Logic
 
 	property table CachedTextByKey = nil
 
-	property string SelectedLocaleId = ""
-
 	@ExecSpace("ClientOnly")
 	method string CurrentLocaleId()
-		if self.SelectedLocaleId == "" then
-			self.SelectedLocaleId =
-				_LanguageOptionCatalogLogic:ResolveLocale(_LocalizationService.CurrentLocaleId)
-		end
-		return self.SelectedLocaleId
-	end
-
-	@ExecSpace("ClientOnly")
-	method boolean SetLocale(string localeId)
-		local option = _LanguageOptionCatalogLogic:GetOption(localeId)
-		if option == nil then
-			return false
-		end
-		local normalized = option.localeId
-		if self.SelectedLocaleId == normalized then
-			return true
-		end
-		self.SelectedLocaleId = normalized
-		self:ClearCache()
-		log("DE-UI LOCALE_CHANGED locale=" .. normalized)
-		return true
+		-- MSW owns language selection, including its unsupported-language automatic translation mode.
+		return _LocalizationService.CurrentLocaleId
 	end
 
 	@ExecSpace("ClientOnly")
 	method string TextForLocale(string localeId, string localeKey)
+		-- Explicit translators are reserved for language names and developer comparison tools.
 		if localeKey == nil or localeKey == "" then
 			return ""
 		end
-		local resolvedLocaleId = _LanguageOptionCatalogLogic:ResolveLocale(localeId)
+		local resolvedLocaleId = localeId or self:CurrentLocaleId()
 		local translator = _LocalizationService:GetTranslatorForLocale(resolvedLocaleId)
 		local localized = translator ~= nil and translator:GetText(localeKey) or ""
 		if localized == nil or localized == "" then
@@ -71,9 +51,71 @@ script PresentationCopyCatalogLogic extends Logic
 		if cached ~= nil then
 			return cached
 		end
-		local normalized = self:TextForLocale(localeId, localeKey)
+		local normalized = _LocalizationService:GetText(localeKey)
+		if normalized == nil or normalized == "" or normalized == localeKey then
+			-- Dynamic renderers supply Korean source text to MSW automatic translation for unsupported locales.
+			normalized = self:TextForLocale("ko", localeKey)
+		else
+			normalized = self:NormalizeText(normalized)
+		end
 		self.CachedTextByKey[cacheKey] = normalized
 		return normalized
+	end
+
+	@ExecSpace("ClientOnly")
+	method string NormalizeText(string text)
+		-- Normalize the CSV transport quotes emitted for legacy whitespace-sensitive cells.
+		text = text or ""
+		if string.len(text) >= 2 and string.sub(text, 1, 1) == "\"" and string.sub(text, -1, -1) == "\"" then
+			text = string.sub(text, 2, -2)
+		end
+		local normalized, count = string.gsub(text, "\\n", "\n")
+		return normalized
+	end
+
+	@ExecSpace("ClientOnly")
+	method string Format(string localeKey, table arguments)
+		-- Native format lookup supports translator argument order, Korean particles and plural forms.
+		arguments = arguments or {}
+		local text = _LocalizationService:GetTextFormat(localeKey, table.unpack(arguments))
+		if text == nil or text == "" or text == localeKey then
+			return self:FormatText(self:Text(localeKey), arguments)
+		end
+		return self:NormalizeText(text)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatText(string template, table arguments)
+		-- Formatting an already selected template still uses the official MSW formatter.
+		arguments = arguments or {}
+		-- This output contains live arguments, not CSV transport: preserve their quotes and escapes.
+		return _LocalizationService:SmartFormat(template or "", table.unpack(arguments))
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatLegacy(string template, table arguments)
+		-- Convert persisted printf templates at the compatibility boundary, then use native SmartFormat.
+		arguments = arguments or {}
+		local values = {}
+		local index = 0
+		local converted, replacementCount = string.gsub(template or "", "%%([-+ #0]*%d*%.?%d*[cdiouxXeEfgGqs%%])", function(spec)
+			if spec == "%" then return "%" end
+			index += 1
+			local value = arguments[index]
+			if value == nil then value = "" end
+			values[index] = string.format("%" .. spec, value)
+			return "{" .. tostring(index - 1) .. "}"
+		end)
+		if index == 0 then return self:FormatText(converted, arguments) end
+		return self:FormatText(converted, values)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetButtonKey(ButtonComponent button, string localeKey)
+		-- Native-key controls receive keys, never translated strings from a mutable-label helper.
+		if isvalid(button) and isvalid(button.Entity.TextGUIRendererComponent) then
+			button.Entity.TextGUIRendererComponent.Text = localeKey
+		end
 	end
 
 	@ExecSpace("ClientOnly")

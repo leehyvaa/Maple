@@ -7,6 +7,47 @@ const { readCsv } = require("../builders/dataset_generation_support.cjs");
 const BASE_HEADERS = Object.freeze(["Key", "Source", "Note"]);
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+function mergeGeneratedLocaleRow(current, desired, localeColumns, requiredLocaleColumns = localeColumns) {
+  const row = { ...current, ...desired, Source: desired.ko };
+  for (const locale of localeColumns) {
+    if (locale === "ko" || locale === "en") continue;
+    if (current && current.ko !== desired.ko && current[locale] && !desired[locale]) {
+      throw new Error(`LOCALE_RETRANSLATION_REQUIRED:${desired.Key}:${locale}`);
+    }
+    if (!row[locale]) {
+      if (requiredLocaleColumns.includes(locale)) throw new Error(`LOCALE_TRANSLATION_REQUIRED:${desired.Key}:${locale}`);
+      row[locale] = "";
+    }
+  }
+  return row;
+}
+
+function localeFormatFailures(row, localeColumns) {
+  const signature = value => ({
+    printf: (value.match(/%(?:[-+ #0]*\d*(?:\.\d+)?[cdiouxXeEfgGqs%])/g) || []).filter(x => x !== "%%"),
+    arguments: [...new Set([...value.matchAll(/\{([A-Za-z_][\w]*|\d+)(?=[:}])/g)].map(m => m[1]))].sort(),
+    tags: value.match(/<\/?(?:b|i|u|s|color|size|sprite|font|alpha|align|voffset|space|cspace|mspace|nobr|br)(?=[=\s/>])[^>]*>/gi) || [],
+    newlines: (value.match(/\\n|\r?\n/g) || []).length,
+  });
+  const expected = signature(row.ko || "");
+  const failures = [];
+  for (const locale of localeColumns) {
+    if (locale === "ko") continue;
+    if (!row[locale]) continue; // Enabled empty cells are rejected by the catalog gate.
+    const actual = signature(row[locale] || "");
+    for (const field of Object.keys(expected)) {
+      // Ordinary prose/native ordinal formats may contain "% of" or "% for".
+      if (field === "printf" && expected.printf.length === 0) continue;
+      // Existing English copy intentionally wraps some lists differently.
+      if (field === "newlines" && locale === "en") continue;
+      if (JSON.stringify(expected[field]) !== JSON.stringify(actual[field])) {
+        failures.push(`LOCALE_FORMAT_MISMATCH:${row.Key}:${locale}:${field}`);
+      }
+    }
+  }
+  return failures;
+}
+
 function relativeLabel(rootDir, filePath) {
   return path.relative(rootDir, filePath).replaceAll("\\", "/");
 }
@@ -32,7 +73,7 @@ function readExpectedCoreVersion(rootDir) {
   return config.CoreVersion;
 }
 
-function readEnabledLocaleColumns(catalogRoot) {
+function readLanguageColumns(catalogRoot, enabledOnly) {
   const languagePath = path.join(catalogRoot, "LanguageOptionData.csv");
   if (!fs.existsSync(languagePath)) return null;
   const languageTable = readCsv(languagePath);
@@ -40,8 +81,12 @@ function readEnabledLocaleColumns(catalogRoot) {
     throw new Error("LOCALE_LANGUAGE_OPTION_SCHEMA:LanguageOptionData.csv");
   }
   return languageTable.rows
-    .filter((row) => String(row.enabled).toLowerCase() === "true")
+    .filter((row) => !enabledOnly || String(row.enabled).toLowerCase() === "true")
     .map((row) => row.localeId);
+}
+
+function readEnabledLocaleColumns(catalogRoot) {
+  return readLanguageColumns(catalogRoot, true);
 }
 
 function loadLocaleCatalog(catalogRoot, options = {}) {
@@ -57,7 +102,8 @@ function loadLocaleCatalog(catalogRoot, options = {}) {
   const expectedCoreVersion = options.expectedCoreVersion === undefined
     ? readExpectedCoreVersion(rootDir)
     : options.expectedCoreVersion;
-  let expectedLocaleColumns = options.expectedLocaleColumns || readEnabledLocaleColumns(resolvedCatalogRoot);
+  let expectedLocaleColumns = options.expectedLocaleColumns || readLanguageColumns(resolvedCatalogRoot, false);
+  const enabledLocaleColumns = options.requiredLocaleColumns || readEnabledLocaleColumns(resolvedCatalogRoot);
   const wrappers = walkFiles(resolvedCatalogRoot, ".localedataset");
 
   if (wrappers.length === 0) diagnostics.push("LOCALE_DATASET_MISSING");
@@ -139,7 +185,7 @@ function loadLocaleCatalog(catalogRoot, options = {}) {
         diagnostics.push(`LOCALE_METADATA_EMPTY:${csvLabel}:row=${rowNumber}:key=${key}`);
       }
       for (const localeColumn of localeColumns) {
-        if ((row[localeColumn] || "") === "") {
+        if ((enabledLocaleColumns || localeColumns).includes(localeColumn) && (row[localeColumn] || "") === "") {
           diagnostics.push(`LOCALE_VALUE_EMPTY:${csvLabel}:row=${rowNumber}:key=${key}:locale=${localeColumn}`);
         }
       }
@@ -167,6 +213,7 @@ function loadLocaleCatalog(catalogRoot, options = {}) {
     catalogRoot: resolvedCatalogRoot,
     expectedCoreVersion,
     localeColumns: expectedLocaleColumns || [],
+    enabledLocaleColumns: enabledLocaleColumns || expectedLocaleColumns || [],
     datasets,
     entries,
     rows: entries.map((entry) => entry.row),
@@ -181,6 +228,8 @@ function loadLocaleCatalog(catalogRoot, options = {}) {
 }
 
 module.exports = {
+  mergeGeneratedLocaleRow,
+  localeFormatFailures,
   BASE_HEADERS,
   walkFiles,
   readExpectedCoreVersion,

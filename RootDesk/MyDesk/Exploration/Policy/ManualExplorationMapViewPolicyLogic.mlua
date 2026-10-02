@@ -11,8 +11,7 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		local mutation = environment ~= nil and environment.weeklyMutation or nil
 		if mutation == nil then return _PresentationCopyCatalogLogic:Text("ui.manual.052") end
 		if mutation.id == "MUTATION" and type(environment.mutationDifficulty) == "table" then
-			return string.format(_PresentationCopyCatalogLogic:Text("ui.manual.mutation.display_name"),
-				tostring(_MutationDifficultyPolicyLogic:ComputeTotalScore(environment.mutationDifficulty)))
+			return _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.manual.mutation.display_name"), { tostring(_MutationDifficultyPolicyLogic:ComputeTotalScore(environment.mutationDifficulty)) })
 		end
 		return _PresentationCopyCatalogLogic:ContentText("modifier", mutation.id, mutation.displayName or mutation.id or "")
 	end
@@ -309,7 +308,7 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 
 		local status = tostring(party.nodeId) .. _PresentationCopyCatalogLogic:Text("ui.manual.173") .. tostring(manual.turn) .. _PresentationCopyCatalogLogic:Text("ui.manual.174")
 		if (party.ambushSenseBonus or 0) > 0 then
-			status ..= " · " .. string.format(_PresentationCopyCatalogLogic:Text("ui.manual.ambush.active"), party.ambushSenseBonus)
+			status ..= " · " .. _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.manual.ambush.active"), { party.ambushSenseBonus })
 		end
 		local gauge = ""
 

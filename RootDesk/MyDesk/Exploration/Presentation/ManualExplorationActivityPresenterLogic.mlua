@@ -513,12 +513,9 @@ script ManualExplorationActivityPresenterLogic extends Logic
 		if preview == nil or preview.hasStatCheck ~= true then return "" end
 		local statName = _ClientDisplaySettingsLogic:StatLabel(tostring(preview.stat))
 		local aggregationName = _PresentationCopyCatalogLogic:Text("ui.manual.event.aggregate." .. string.lower(preview.aggregation))
-		return string.format(_PresentationCopyCatalogLogic:Text("ui.manual.event.check.heading"),
-			choiceLabel, preview.successChanceBp / 100)
-			.. "\n" .. string.format(_PresentationCopyCatalogLogic:Text("ui.manual.event.check.stats"),
-			statName, aggregationName, tostring(preview.effectiveStat), tostring(preview.requiredStat))
-			.. "\n" .. string.format(_PresentationCopyCatalogLogic:Text("ui.manual.event.check.bonus"),
-			preview.baseChanceBp / 100, preview.statBonusBp / 100)
+		return _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.manual.event.check.heading"), { choiceLabel, preview.successChanceBp / 100 })
+			.. "\n" .. _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.manual.event.check.stats"), { statName, aggregationName, tostring(preview.effectiveStat), tostring(preview.requiredStat) })
+			.. "\n" .. _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.manual.event.check.bonus"), { preview.baseChanceBp / 100, preview.statBonusBp / 100 })
 	end
 
 	@ExecSpace("ClientOnly")
@@ -527,8 +524,7 @@ script ManualExplorationActivityPresenterLogic extends Logic
 		if preview == nil or preview.hasStatCheck ~= true then return "" end
 		local statName = _ClientDisplaySettingsLogic:StatLabel(tostring(preview.stat))
 		local scopeKey = preview.aggregation == "HIGHEST" and "ui.manual.event.scope.individual" or "ui.manual.event.scope.party"
-		return string.format(_PresentationCopyCatalogLogic:Text("ui.manual.event.check.tag"),
-			statName, _PresentationCopyCatalogLogic:Text(scopeKey))
+		return _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.manual.event.check.tag"), { statName, _PresentationCopyCatalogLogic:Text(scopeKey) })
 	end
 
 	@ExecSpace("ClientOnly")

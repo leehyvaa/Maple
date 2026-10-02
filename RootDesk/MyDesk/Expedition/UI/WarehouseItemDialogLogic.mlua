@@ -284,8 +284,7 @@ script WarehouseItemDialogLogic extends Logic
 		self:Control("Picker").Enable = false
 		self:Control("Confirm").Enable = true
 		self:Control("Confirm/Window/Message").TextGUIRendererComponent.Text =
-			string.format(_EquipmentOptimizationPresenterLogic:Copy("confirm"),
-				_ExpeditionMaintenanceRosterPolicyLogic:EquipmentDisplayName(item), name, _EquipmentOptimizationPresenterLogic:BonusText(item))
+			_PresentationCopyCatalogLogic:FormatLegacy(_EquipmentOptimizationPresenterLogic:Copy("confirm"), { _ExpeditionMaintenanceRosterPolicyLogic:EquipmentDisplayName(item), name, _EquipmentOptimizationPresenterLogic:BonusText(item) })
 		log("DE-OPTIMIZE CONFIRM target=" .. self.TargetCharacterId .. " item=" .. self.PendingItemId)
 	end
 
@@ -297,15 +296,11 @@ script WarehouseItemDialogLogic extends Logic
 		if self.Mode == "USE" then
 			local slot = self:ResolveUseSlot()
 			if slot == nil or slot.usable ~= true then self:Select(self.SelectedIndex); return end
-				message = string.format(self:Copy("use_question"),
-					_ExpeditionMaintenanceRosterPolicyLogic:CharacterNameById(context.GetSnapshot(), self.TargetCharacterId),
-					slot.name or self.PendingItemId)
+				message = _PresentationCopyCatalogLogic:FormatLegacy(self:Copy("use_question"), { _ExpeditionMaintenanceRosterPolicyLogic:CharacterNameById(context.GetSnapshot(), self.TargetCharacterId), slot.name or self.PendingItemId })
 		else
 			local owner = _ExpeditionMaintenanceRosterPolicyLogic:EquippedOwnerCharacterId(context.GetSnapshot(),self.PendingItemId)
 			if owner == "" or owner == self.TargetCharacterId then self:Commit(); return end
-				message = string.format(self:Copy("swap_question"),
-					_ExpeditionMaintenanceRosterPolicyLogic:CharacterNameById(context.GetSnapshot(), owner),
-					_ExpeditionMaintenanceRosterPolicyLogic:CharacterNameById(context.GetSnapshot(), self.TargetCharacterId))
+				message = _PresentationCopyCatalogLogic:FormatLegacy(self:Copy("swap_question"), { _ExpeditionMaintenanceRosterPolicyLogic:CharacterNameById(context.GetSnapshot(), owner), _ExpeditionMaintenanceRosterPolicyLogic:CharacterNameById(context.GetSnapshot(), self.TargetCharacterId) })
 		end
 		self.Stage = "CONFIRM"
 		self:Control("Picker").Enable = false

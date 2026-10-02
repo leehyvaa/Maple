@@ -122,11 +122,18 @@ forbidSource("RootDesk/MyDesk/Season/UI/ShopUILogic.mlua", /method void (?:Previ
 const headquarters = load("HeadquartersUI.ui");
 const settings = "/ui/HeadquartersUI/SettingsRoot/Window/Content";
 for (const [name, component] of [
-  ["LanguageDropdown", "script.UIDropdown"],
   ["VolumeSlider", "script.UISlider"],
   ["BGMVolumeSlider", "script.UISlider"],
   ["SFXVolumeSlider", "script.UISlider"],
 ]) requireComponent(headquarters, `${settings}/${name}`, component);
+const languageGuide = headquarters.getComponent(`${settings}/LanguageDropdown/Btn`, "MOD.Core.TextGUIRendererComponent");
+if (!languageGuide || languageGuide.Text !== "ui.settings.platform_language"
+    || languageGuide.IsLocalizationKey !== true || languageGuide.AllowAutomaticTranslation !== true) {
+  failures.push("NATIVE_LANGUAGE_GUIDANCE_MISSING");
+}
+if (headquarters.hasComponent(`${settings}/LanguageDropdown`, "script.UIDropdown")) {
+  failures.push("CUSTOM_LANGUAGE_DROPDOWN_REMAINS");
+}
 requireComponent(headquarters, "/ui/HeadquartersUI/ScreenRoot/Window/LoadingSpinner", "script.UILoadingSpinner");
 forbidSource("RootDesk/MyDesk/Expedition/UI/HeadquartersUILogic.mlua", /method void ToggleLanguageDropdown\(/, "headquarters-legacy-dropdown-toggle");
 

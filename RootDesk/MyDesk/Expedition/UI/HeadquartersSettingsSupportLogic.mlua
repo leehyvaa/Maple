@@ -28,7 +28,7 @@ script HeadquartersSettingsSupportLogic extends Logic
 		if context == nil then return end
 		self:RefreshAccountCode(sessionKey)
 		if isvalid(context.SettingsBodyText) then context.SettingsBodyText.Text = _PresentationCopyCatalogLogic:Text("ui.settings.004") end
-		if isvalid(context.LanguageFieldLabel) then context.LanguageFieldLabel.Text = _PresentationCopyCatalogLogic:Text("ui.settings.006") end
+		if isvalid(context.LanguageFieldLabel) then context.LanguageFieldLabel.Text = "ui.settings.006" end
 		self:RefreshLanguageDropdown(context)
 		context.SetIsRefreshingSettingsControls(true)
 		self:RefreshSlider(context.VolumeSliderEntity, _ClientDisplaySettingsLogic.MasterVolume)
@@ -43,37 +43,18 @@ script HeadquartersSettingsSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RefreshLanguageDropdown(table contextIn)
-		-- Rebuilds the data-driven language dropdown option list from the catalog and current locale.
+		-- Language selection belongs to the MSW menu; the legacy dropdown displays guidance only.
 		local context = contextIn
-		local options = _LanguageOptionCatalogLogic:GetOptions()
-		local currentLocaleId = _ClientDisplaySettingsLogic:CurrentLocaleId()
-		local currentOption = _LanguageOptionCatalogLogic:GetOption(currentLocaleId)
-		local currentLabel = currentOption ~= nil
-			and _PresentationCopyCatalogLogic:TextForLocale(currentOption.localeId, currentOption.labelKey)
-			or _PresentationCopyCatalogLogic:Text("ui.settings.010")
-		local optionIds = {}
-		context.SetLanguageOptionIds(optionIds)
-		local dropdown = isvalid(context.LanguageDropdownEntity) and context.LanguageDropdownEntity.UIDropdown or nil
-		if dropdown == nil then return end
-		local dataList = {}
-		local selectedIndex = 0
-		for index, option in ipairs(options or {}) do
-			local label = _PresentationCopyCatalogLogic:TextForLocale(option.localeId, option.labelKey)
-			optionIds[index] = option.localeId
-			dataList[index] = { option.localeId, label }
-			if option.localeId == currentLocaleId then selectedIndex = index end
+		if not isvalid(context.LanguageDropdownEntity) then return end
+		local root = context.LanguageDropdownEntity
+		local dropdown = root:GetComponent("script.UIDropdown")
+		if dropdown ~= nil then dropdown.Enable = false end
+		local button = root:GetChildByName("Btn")
+		if isvalid(button) and isvalid(button.ButtonComponent) then button.ButtonComponent.Enable = false end
+		for _, childName in ipairs({"GridView", "Item", "Img_Outline"}) do
+			local child = root:GetChildByName(childName)
+			if isvalid(child) then child.Enable = false end
 		end
-		dropdown.OnRefreshText = function(index, textComp)
-			local data = dataList[index]
-			textComp.Text = data ~= nil and data[2] or ""
-		end
-		dropdown.OnRefreshButtonText = function(index, textComp)
-			local data = dataList[index]
-			textComp.Text = _PresentationCopyCatalogLogic:Text("ui.settings.009")
-				.. " " .. (data ~= nil and data[2] or currentLabel)
-		end
-		dropdown:SetDataList(dataList)
-		dropdown:SetSelectedIndex(selectedIndex, false)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -92,7 +73,7 @@ script HeadquartersSettingsSupportLogic extends Logic
 			context.AccountCodeSelectButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.settings.017")
 		end
 		if isvalid(context.AccountCodeInput) then
-			context.AccountCodeInput.PlaceHolder = _PresentationCopyCatalogLogic:Text("ui.settings.019")
+			context.AccountCodeInput.PlaceHolder = "ui.settings.019"
 			context.AccountCodeInput.Text = code
 		end
 	end
@@ -120,23 +101,18 @@ script HeadquartersSettingsSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void LayoutChrome(string sessionKey, string screenId)
-		-- Keeps settings entry on HOME while preserving the shared back-action layout elsewhere.
+		-- Own visibility only; the shared layout freezes header geometry before HOME is revealed.
 		local context = self:GetContext(sessionKey)
 		if context == nil or not isvalid(context.SettingsButton) then return end
 		local onHome = screenId == "HOME"
 		context.SettingsButton.Entity.Enable = onHome
 		local transform = context.SettingsButton.Entity.UITransformComponent
 		local stateTransform = isvalid(context.StateText) and context.StateText.Entity.UITransformComponent or nil
-		if onHome then
-			transform.anchoredPosition = Vector2(-280, -51)
-			transform.RectSize = Vector2(88, 88)
-		end
 		if stateTransform ~= nil then
 			if Environment:IsPublishedPlay() then
 				stateTransform.Entity.Enable = false
 			else
 				stateTransform.Entity.Enable = true
-				stateTransform.anchoredPosition = Vector2(-120, -48)
 			end
 		end
 		log("DE-UI SETTINGS_CHROME screen=" .. screenId
@@ -157,19 +133,6 @@ script HeadquartersSettingsSupportLogic extends Logic
 		if isvalid(context.SettingsBackButton) then
 			context.SettingsBackButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.settings.005")
 		end
-	end
-
-	@ExecSpace("ClientOnly")
-	method boolean SelectLanguage(string sessionKey, integer index)
-		-- Applies one catalog-backed locale selection and reports whether it changed successfully.
-		local context = self:GetContext(sessionKey)
-		if context == nil then return false end
-		local optionIds = context.GetLanguageOptionIds()
-		local localeId = optionIds ~= nil and optionIds[index] or ""
-		if localeId == "" or not _ClientDisplaySettingsLogic:SetLocale(localeId) then return false end
-		self:RefreshChrome(sessionKey)
-		log("DE-UI SETTINGS_LANGUAGE_SELECTED locale=" .. localeId)
-		return true
 	end
 
 end

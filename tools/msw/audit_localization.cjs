@@ -1,9 +1,10 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { UIBuilder } = require("../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
-const { loadLocaleCatalog } = require("./lib/locale_catalog.cjs");
+const { loadLocaleCatalog, localeFormatFailures } = require("./lib/locale_catalog.cjs");
 const { evaluateLocaleRoutes } = require("./lib/locale_partition_contract.cjs");
 const { shopCopyFailures } = require("./lib/shop_locale_contract.cjs");
+const { textContractFailures } = require("./lib/ui_localization_contract.cjs");
 
 const root = path.resolve(__dirname, "..", "..");
 const catalogRoot = path.join(root, "RootDesk", "MyDesk", "Data", "Catalogs");
@@ -79,6 +80,10 @@ const deterministicContentCatalogs = [
 const contentKeys = readCsv("ContentLocaleKeys.csv").slice(1)
   .map((row) => row[0]).filter(Boolean);
 const localeByKey = localeCatalog.byKey;
+for (const row of localeRows) {
+  if (row.Source !== row.ko) failures.push(`LOCALE_SOURCE_NOT_KOREAN:${row.Key}`);
+  failures.push(...localeFormatFailures(row, localeCatalog.localeColumns));
+}
 const registeredKeys = new Set(contentKeys);
 for (const key of localeByKey.keys()) {
   if (!registeredKeys.has(key)) failures.push(`LOCALE_KEY_UNREGISTERED:${key}`);
@@ -162,13 +167,18 @@ for (const language of languageRows) {
     if (language.localeId === "en" && /[가-힣]/.test(value)) {
       failures.push(`LOCALE_ENGLISH_CONTAINS_HANGUL:${row.Key}`);
     }
+    if (language.localeId !== "ko" && language.localeId !== "en" && /[가-힣]/.test(value)) {
+      failures.push(`LOCALE_TRANSLATION_CONTAINS_HANGUL:${row.Key}:${language.localeId}`);
+    }
   }
 }
 
 const bindingByPath = new Map();
 for (const binding of bindingRows) {
-  if (bindingByPath.has(binding.uiPath)) failures.push(`LOCALE_UI_PATH_DUPLICATE:${binding.uiPath}`);
-  bindingByPath.set(binding.uiPath, binding.localeKey);
+  const identity = `${binding.uiPath}:${binding.textField || "Text"}`;
+  if (bindingByPath.has(identity)) failures.push(`LOCALE_UI_PATH_DUPLICATE:${identity}`);
+  bindingByPath.set(identity, binding);
+  if (!["STATIC", "DYNAMIC"].includes(binding.textMode)) failures.push(`LOCALE_UI_MODE_INVALID:${identity}`);
   if (!localeByKey.has(binding.localeKey)) {
     failures.push(`LOCALE_UI_KEY_MISSING:${binding.uiPath}:${binding.localeKey}`);
   }
@@ -182,18 +192,24 @@ for (const fileName of fs.readdirSync(path.join(root, "ui")).filter((name) => na
   for (const entity of builder.listEntities()) {
     const renderer = builder.getComponent(entity.path, "MOD.Core.TextGUIRendererComponent")
       || builder.getComponent(entity.path, "MOD.Core.TextComponent");
-    if (!renderer || (renderer.Text || "") === "") continue;
-    uiTextNodes += 1;
-    if (renderer.IsLocalizationKey === true && !bindingByPath.has(entity.path)) failures.push(`LOCALE_UI_BINDING_MISSING:${entity.path}`);
+    if (renderer) {
+      if ((renderer.Text || "") !== "") uiTextNodes += 1;
+      failures.push(...textContractFailures({ path: entity.path, field: "Text", component: renderer },
+        localeByKey, bindingByPath.get(`${entity.path}:Text`)));
+    }
+    const input = builder.getComponent(entity.path, "MOD.Core.TextGUIRendererInputComponent")
+      || builder.getComponent(entity.path, "MOD.Core.TextInputComponent");
+    if (input) failures.push(...textContractFailures({ path: entity.path, field: "PlaceHolder", component: input },
+      localeByKey, bindingByPath.get(`${entity.path}:PlaceHolder`)));
   }
-  for (const uiPath of bindingByPath.keys()) {
+  for (const { uiPath } of bindingByPath.values()) {
     if (uiPath.startsWith(`/ui/${fileName.replace(/\.ui$/, "")}/`) && !paths.has(uiPath)) {
       failures.push(`LOCALE_UI_PATH_MISSING:${uiPath}`);
     }
   }
 }
 
-const directLocalizationAllowlist = new Set(["PresentationCopyCatalogLogic.mlua", "DungeonDialogUILogic.mlua"]);
+const directLocalizationAllowlist = new Set(["PresentationCopyCatalogLogic.mlua", "DungeonDialogUILogic.mlua", "LocalizedUIBindingLogic.mlua"]);
 const mluaRoot = path.join(root, "RootDesk", "MyDesk");
 function walk(directory) {
   const result = [];
@@ -208,7 +224,7 @@ let dynamicUiSurfaces = 0;
 const generatedUiRuntimeReferences = new Set();
 for (const file of walk(mluaRoot)) {
   const text = fs.readFileSync(file, "utf8");
-  for (const match of text.matchAll(/_PresentationCopyCatalogLogic:Text\("(ui\.asset\.[^"]+)"\)/g)) {
+  for (const match of text.matchAll(/_PresentationCopyCatalogLogic:(?:Text|Format)\("(ui\.asset\.[^"]+)"(?=\s*[,\)])/g)) {
     generatedUiRuntimeReferences.add(match[1]);
   }
   if (text.includes("_LocalizationService") && !directLocalizationAllowlist.has(path.basename(file))) {

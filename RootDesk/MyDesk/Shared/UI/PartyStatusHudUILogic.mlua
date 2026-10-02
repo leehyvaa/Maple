@@ -212,10 +212,14 @@ script PartyStatusHudUILogic extends Logic
 			local transform = chip.UITransformComponent
 			if exploration then
 				if self._T.MobilityHome == nil then
-					self._T.MobilityHome = {parent = chip.Parent, anchor = transform.AlignmentOption, pivot = transform.Pivot, position = transform.anchoredPosition}
+					self._T.MobilityHome = {parent = chip.Parent, anchor = transform.AlignmentOption,
+						anchorMin = transform.AnchorsMin, anchorMax = transform.AnchorsMax,
+						pivot = transform.Pivot, position = transform.anchoredPosition}
 				end
 				chip:AttachTo(self.PlayerPartyRoot)
 				transform.AlignmentOption = AlignmentType.TopLeft
+				transform.AnchorsMin = Vector2(0, 1)
+				transform.AnchorsMax = Vector2(0, 1)
 				transform.Pivot = Vector2(0.5, 0.5)
 				transform.anchoredPosition = Vector2(290, -12)
 				_UILogic:SetSiblingIndex(transform, 1000000)
@@ -223,6 +227,8 @@ script PartyStatusHudUILogic extends Logic
 				local home = self._T.MobilityHome
 				if isvalid(home.parent) then chip:AttachTo(home.parent) end
 				transform.AlignmentOption = home.anchor
+				transform.AnchorsMin = home.anchorMin
+				transform.AnchorsMax = home.anchorMax
 				transform.Pivot = home.pivot
 				transform.anchoredPosition = home.position
 			end
@@ -254,10 +260,14 @@ script PartyStatusHudUILogic extends Logic
 				local transform = row.entity.UITransformComponent
 				local saved = self._T.AuthoredLayout[row.entity]
 				if saved == nil then
-					saved = {anchor = transform.AlignmentOption, pivot = transform.Pivot, position = transform.anchoredPosition, size = transform.RectSize}
+					saved = {anchor = transform.AlignmentOption, anchorMin = transform.AnchorsMin,
+						anchorMax = transform.AnchorsMax, pivot = transform.Pivot,
+						position = transform.anchoredPosition, size = transform.RectSize}
 					self._T.AuthoredLayout[row.entity] = saved
 				end
 				transform.AlignmentOption = exploration and AlignmentType.TopLeft or saved.anchor
+				transform.AnchorsMin = exploration and Vector2(0, 1) or saved.anchorMin
+				transform.AnchorsMax = exploration and Vector2(0, 1) or saved.anchorMax
 				transform.Pivot = exploration and Vector2(0, 1) or saved.pivot
 				transform.anchoredPosition = exploration and Vector2(row.x, row.y) or saved.position
 				transform.RectSize = exploration and Vector2(row.w, row.h) or saved.size

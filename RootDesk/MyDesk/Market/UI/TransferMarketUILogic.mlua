@@ -338,7 +338,7 @@ script TransferMarketUILogic extends Logic
 		if not isvalid(panel) then return end
 		_CharacterAbilityStarPresenterLogic:Render(panel:GetChildByName("AbilityRating"), listing ~= nil and listing.character or nil)
 		local avatar = _EntityService:GetEntityByPath("/ui/TransferMarketUI/ScreenRoot/Window/DetailPanel/PortraitFrame/Avatar")
-		self:SetChildText(panel, "PolicyText", _PresentationCopyCatalogLogic:Text("ui.market.policy_compact"))
+		self:SetChildText(panel, "PolicyText", "ui.market.policy_compact")
 		if listing == nil then
 			for _, name in ipairs({"CharacterName", "PowerSummary", "PriceSummary", "TimeSummary"}) do
 				self:SetChildText(panel, name, "")
@@ -538,8 +538,7 @@ script TransferMarketUILogic extends Logic
 		-- Present the owner-only pending summary returned by QueryMarket.
 		local pending = self.PendingAcquisitions or {}
 		if (pending.count or 0) > 0 then
-			self.StatusText.Text = string.format(_PresentationCopyCatalogLogic:Text("ui.market.pending_summary"),
-				pending.count, pending.current or 0, pending.capacity or 0)
+			self.StatusText.Text = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.market.pending_summary"), { pending.count, pending.current or 0, pending.capacity or 0 })
 		end
 	end
 
@@ -548,8 +547,7 @@ script TransferMarketUILogic extends Logic
 		-- Explain preserved recruitment rights and the existing refresh retry action.
 		local pending = self.PendingAcquisitions or {}
 		if (pending.count or 0) <= 0 then return "" end
-		local lines = { string.format(_PresentationCopyCatalogLogic:Text("ui.market.pending_summary"),
-			pending.count, pending.current or 0, pending.capacity or 0) }
+		local lines = { _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.market.pending_summary"), { pending.count, pending.current or 0, pending.capacity or 0 }) }
 		for _, row in ipairs(pending.rows or {}) do
 			local hint = row.reason == "ROSTER_CAPACITY_FULL" and "ui.market.pending_capacity_hint"
 				or (row.reason == "MARKET_ACK_PENDING" and "ui.market.pending_ack_hint" or "ui.market.pending_retry_hint")

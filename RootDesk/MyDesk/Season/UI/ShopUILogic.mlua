@@ -395,12 +395,16 @@ script ShopUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-		method string ProductCopy(table product, string field)
-			if product ~= nil and product.productId == "CASH_STARTER_WEAPON" then
-				if field == "name" then return _PresentationCopyCatalogLogic:Text("ui.shop.starter.name") end
-				if field == "description" then return _PresentationCopyCatalogLogic:Text(product.accountPurchased == true
-					and "ui.shop.starter.description_purchased" or "ui.shop.starter.description_available") end
-				if field == "grant" then return _PresentationCopyCatalogLogic:Text("ui.shop.starter.grant") end
+	method string ProductCopy(table product, string field)
+		-- Resolves starter availability copy and ordinary product fields from the locale catalog.
+		if product ~= nil and product.productId == "CASH_STARTER_WEAPON" then
+			if field == "name" then return _PresentationCopyCatalogLogic:Text("ui.shop.starter.name") end
+			if field == "description" then
+				local localeKey = product.accountPurchased == true
+					and "ui.shop.starter.description_purchased" or "ui.shop.starter.description_available"
+				return _PresentationCopyCatalogLogic:Text(localeKey)
+			end
+			if field == "grant" then return _PresentationCopyCatalogLogic:Text("ui.shop.starter.grant") end
 		end
 		if product == nil or product.productId == nil or product.productId == "" then
 			return ""
@@ -988,7 +992,7 @@ script ShopUILogic extends Logic
 					selected and "UI.BLUE_SOFT_TAB.SELECTED" or "UI.BLUE_SOFT_TAB.AVAILABLE"))
 			tab.Entity.TextGUIRendererComponent.FontColor = selected
 				and Color(0.169, 0.184, 0.227, 1) or Color(1, 0.973, 0.902, 1)
-			tab.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(copyKeys[i])
+			tab.Entity.TextGUIRendererComponent.Text = copyKeys[i]
 		end
 	end
 
@@ -1078,10 +1082,10 @@ script ShopUILogic extends Logic
 				bonusQuantity = tonumber(tostring(product.quantity or 0)) or 0
 			end
 			if isvalid(doubleBadge) then
-				doubleBadge.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.shop.040")
+				doubleBadge.TextGUIRendererComponent.Text = "ui.shop.040"
 			end
 			if isvalid(limitBadge) then
-				limitBadge.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.shop.041")
+				limitBadge.TextGUIRendererComponent.Text = "ui.shop.041"
 			end
 			bonusText.Text = "+" .. tostring(bonusQuantity)
 			if not Environment:IsPublishedPlay() then log("DE-SHOP CHARGE_BONUS slot=" .. tostring(slot)

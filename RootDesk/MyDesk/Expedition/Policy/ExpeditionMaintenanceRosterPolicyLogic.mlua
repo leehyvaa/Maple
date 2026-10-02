@@ -256,13 +256,13 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 		if formats[op] ~= nil then
 			local displayed = rateOps[op] and value * 100 or value
 			if op == "THEME_MOBILITY_PENALTY_PP" then displayed = -value end
-			return prefix .. string.format(copy:Text("ui.equipment.effect." .. formats[op]), string.format("%+.12g", displayed))
+			return prefix .. _PresentationCopyCatalogLogic:FormatLegacy(copy:Text("ui.equipment.effect." .. formats[op]), { string.format("%+.12g", displayed) })
 		end
 		if op == "START_MAX_SUPPLY_FLAT" then
-			return string.format(copy:Text("ui.equipment.effect.start_supply"), string.format("%+.12g", value), tostring(option.party_cap))
+			return _PresentationCopyCatalogLogic:FormatLegacy(copy:Text("ui.equipment.effect.start_supply"), { string.format("%+.12g", value), tostring(option.party_cap) })
 		end
 		if op == "PARTY_MOBILITY_FLAT" then
-			local line = string.format(copy:Text("ui.equipment.effect.party_mobility"), string.format("%+.12g", value))
+			local line = _PresentationCopyCatalogLogic:FormatLegacy(copy:Text("ui.equipment.effect.party_mobility"), { string.format("%+.12g", value) })
 			if option.stacking == "HIGHEST_ONLY" then line = line .. copy:Text("ui.equipment.effect.highest_only") end
 			return line
 		end
@@ -274,7 +274,7 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 			for _, target in ipairs(option.targets or {}) do
 				table.insert(targets, copy:Text("ui.equipment.target." .. string.lower(target)))
 			end
-			return string.format(copy:Text("ui.equipment.effect.check"), table.concat(targets, "/"), string.format("%+.12g", option.value_pp or 0))
+			return _PresentationCopyCatalogLogic:FormatLegacy(copy:Text("ui.equipment.effect.check"), { table.concat(targets, "/"), string.format("%+.12g", option.value_pp or 0) })
 		end
 		return ""
 	end

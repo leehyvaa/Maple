@@ -32,7 +32,7 @@ const CONTRACT = Object.freeze({
       prefixes: Object.freeze([
         "ui.manual.", "ui.minigame.", "ui.auto.", "ui.autobattler.", "ui.expedition.", "ui.dispatch.", "ui.loading.",
         "ui.coordinator.", "ui.report.", "ui.reward_summary.", "ui.runhistory.", "ui.warehouse.",
-        "ui.partyhud.", "ui.combat.", "ui.equipment.optimization.", "ui.monster_info.",
+        "ui.partyhud.", "ui.combat.", "ui.equipment.", "ui.monster_info.",
         "dungeon.", "monster.", "trap.", "modifier.", "event.", "report.",
         "exploration.", "expedition.", "combat.", "replay.", "settlement.",
       ]),
