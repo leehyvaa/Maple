@@ -352,6 +352,13 @@ script LiveAutoExplorationApplicationLogic extends Logic
 			active.run.headerRevision)
 		if not prepared.ok then _PersistenceUnitOfWorkLogic:Rollback(work)
 			return _ExplorationResultCodecLogic:Failure(prepared.code, "", job.version) end
+		if runtime.equipmentReservation ~= nil
+			and not runState:AttachEphemeralEquipmentReservation(prepared.runId, prepared.token,
+				runtime.equipmentReservation) then
+			runState:DiscardEphemeralRuntimeDraft(prepared.runId, prepared.token)
+			_PersistenceUnitOfWorkLogic:Rollback(work)
+			return _ExplorationResultCodecLogic:Failure("EQUIPMENT_RESERVATION_INVALID", "", job.version)
+		end
 		data.jobs[pending:AutoJobKey(draftJob.snapshot.squadId)] = nil
 		data.dataVersion += 1
 		pending:ReplaceData(data)

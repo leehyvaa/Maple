@@ -14,16 +14,26 @@ script EndgameApplicationSupportLogic extends Logic
 			return { ok = false, code = "DONATION_AMOUNT_INVALID" }
 		end
 		local profileCode = owner.PlayerComponent.ProfileCode
-		local current = _EndgameAllianceCommandLogic:ReadAllianceAggregate(allianceId, profileCode)
-		if not current.ok then
-			return _EndgameAllianceCommandLogic:ToAllianceClientResult(current, profileCode)
-		end
-		if current.alliance.members[profileCode] == nil then
-			return { ok = false, code = "MEMBER_NOT_FOUND" }
-		end
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		if resources == nil then
 			return { ok = false, code = "ALLIANCE_RESOURCE_DOMAIN_MISSING", retryable = true }
+		end
+		local financialOperationId = "alliance-donate:" .. clientActionId
+		local fingerprint = "DONATE|" .. allianceId .. "|" .. profileCode .. "|" .. tostring(amount)
+		local resourceData = resources:GetData()
+		local existing = resourceData ~= nil and (resourceData.financialOps or {})[financialOperationId] or nil
+		if existing ~= nil and (type(existing) ~= "table" or existing.fingerprint ~= fingerprint) then
+			return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT", retryable = false }
+		end
+		local recoveringDebit = existing ~= nil and existing.status == "DEBITED"
+		-- A departed member may finish only an exact debit already saved for this alliance.
+		local current = recoveringDebit and _EndgameAllianceCommandLogic:LoadAllianceAggregateRaw(allianceId)
+			or _EndgameAllianceCommandLogic:ReadAllianceAggregate(allianceId, profileCode)
+		if not current.ok then
+			return _EndgameAllianceCommandLogic:ToAllianceClientResult(current, profileCode)
+		end
+		if current.alliance.members[profileCode] == nil and not recoveringDebit then
+			return { ok = false, code = "MEMBER_NOT_FOUND" }
 		end
 		local debitUnitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
@@ -31,11 +41,8 @@ script EndgameApplicationSupportLogic extends Logic
 		if not debitUnitOfWork.ok then
 			return { ok = false, code = "ALLIANCE_RESOURCE_DOMAIN_MISSING", retryable = true }
 		end
-		local financialOperationId = "alliance-donate:" .. clientActionId
-		local fingerprint = "DONATE|" .. allianceId .. "|" .. profileCode .. "|" .. tostring(amount)
 		-- Shared donation fingerprints outlive terminal personal financial receipts.
 		-- A retained DEBITED receipt still follows the existing commit recovery below.
-		local resourceData = resources:GetData()
 		local sharedFingerprint = current.alliance.operationFingerprints[clientActionId]
 		if resourceData ~= nil and (resourceData.financialOps == nil or resourceData.financialOps[financialOperationId] == nil)
 			and sharedFingerprint ~= nil then
@@ -62,9 +69,22 @@ script EndgameApplicationSupportLogic extends Logic
 				return { ok = false, code = "DONATION_DEBIT_SAVE_FAILED", retryable = true, personalSaveOk = false }
 			end
 		end
-		local rawResult = _EndgameAllianceCommandLogic:ExecuteAllianceCommand(allianceId, profileCode,
-			"DONATE_COMMIT", "", amount, clientActionId)
+		local rawResult = nil
+		if recoveringDebit and sharedFingerprint == fingerprint then
+			-- The shared credit is already durable, including after dissolution; finish the personal receipt.
+			rawResult = { ok = true, code = "OK", duplicate = true, alliance = current.alliance,
+				durable = current.durable == true }
+		else
+			rawResult = _EndgameAllianceCommandLogic:ExecuteAllianceCommand(allianceId, profileCode,
+				"DONATE_COMMIT", "", amount, clientActionId)
+		end
 		if not rawResult.ok then
+			-- A failed shared read cannot prove that the debit should be refunded.
+			if type(rawResult.code) == "string" and string.sub(rawResult.code, 1, 14) == "ALLIANCE_LOAD_" then
+				local pending = _EndgameAllianceCommandLogic:ToAllianceClientResult(rawResult, profileCode)
+				pending.personalSaveOk = false
+				return pending
+			end
 			return self:SupportCompensateFailedAllianceDonation(owner, { resources = resources }, financialOperationId,
 				fingerprint, amount, rawResult, profileCode)
 		end

@@ -72,6 +72,52 @@ script PlayerRunStateComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean ReservationBlocksEquipment(table reservation, string itemInstanceId, string targetCharacterId)
+		if type(reservation) ~= "table" or type(reservation.memberIds) ~= "table"
+			or type(reservation.itemIdsByMember) ~= "table" then return false end
+		for _, memberId in ipairs(reservation.memberIds) do
+			if memberId == targetCharacterId then return false end
+		end
+		for _, memberId in ipairs(reservation.memberIds) do
+			for _, reservedId in ipairs(reservation.itemIdsByMember[memberId] or {}) do
+				if reservedId == itemInstanceId then return true end
+			end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CheckExplorationEquipmentReservation(string itemInstanceId, string targetCharacterId)
+		-- Read only: account requests serialize this check with inventory mutations and dispatch.
+		if type(itemInstanceId) ~= "string" or itemInstanceId == ""
+			or type(targetCharacterId) ~= "string" or targetCharacterId == "" then
+			return { ok = false, code = "RESERVATION_QUERY_INVALID" }
+		end
+		local pending = self.Entity:GetComponent("script.PendingJobComponent")
+		if pending == nil then return { ok = false, code = "DOMAIN_MISSING" } end
+		local manualRuns = self._T ~= nil and self._T.ephemeralRuns or nil
+		for _, record in pairs(manualRuns or {}) do
+			local data = record.data
+			local active = type(data) == "table" and (data.state == "ACTIVE"
+				or data.state == "ACTIVE_WAITING_INPUT" or data.state == "FINISHED_UNCLAIMED")
+			if active and self:ReservationBlocksEquipment(record.equipmentReservation,
+				itemInstanceId, targetCharacterId) then
+				return { ok = false, code = "EQUIPMENT_RESERVED_FOR_EXPLORATION" }
+			end
+		end
+		local autoRuns = pending._T ~= nil and pending._T.ephemeralAutoRuns or nil
+		for _, record in pairs(autoRuns or {}) do
+			if type(record.job) == "table"
+				and (record.job.state == "RUNNING" or record.job.state == "CLAIMABLE")
+				and self:ReservationBlocksEquipment(record.equipmentReservation,
+					itemInstanceId, targetCharacterId) then
+				return { ok = false, code = "EQUIPMENT_RESERVED_FOR_EXPLORATION" }
+			end
+		end
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean IsEphemeralHeader(table data)
 		return type(data) == "table" and type(data.run) == "table"
 			and data.run.storageModel == "EPHEMERAL_RUN_V1"
@@ -152,10 +198,19 @@ script PlayerRunStateComponent extends Component
 		if operationId ~= "" then fullData.run.transferOperationId = operationId end
 		local header = self:BuildEphemeralHeader(fullData, currentMode, originMode, operationId, headerRevision or 1)
 		if header == nil then return { ok = false, code = "EPHEMERAL_HEADER_INVALID" } end
+		local reservation = nil
+		if originMode == "MANUAL" then
+			local inventory = self.Entity:GetComponent("script.PlayerInventoryComponent")
+			local captured = _PendingJobSupportLogic:SupportCaptureEquipmentReservation(self.Entity,
+				inventory, fullData.run.memberIds, fullData.run.squadId)
+			if not captured.ok then return { ok = false, code = captured.code } end
+			reservation = captured.reservation
+		end
 		local state = self:EnsureEphemeralRuntimeState()
 		local token = {}
 		state.ephemeralDrafts[fullData.run.runId] = { token = token, data = fullData,
-			mode = currentMode, originMode = originMode, headerRevision = header.run.headerRevision }
+			mode = currentMode, originMode = originMode, headerRevision = header.run.headerRevision,
+			equipmentReservation = reservation }
 		return { ok = true, code = "OK", runId = fullData.run.runId, token = token,
 			header = header, headerJson = _HttpService:JSONEncode(header) }
 	end
@@ -175,6 +230,20 @@ script PlayerRunStateComponent extends Component
 		local state = self:EnsureEphemeralRuntimeState()
 		local draft = state.ephemeralDrafts[runId]
 		if draft ~= nil and (token == nil or draft.token == token) then state.ephemeralDrafts[runId] = nil end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean AttachEphemeralEquipmentReservation(string runId, any token, table reservationIn)
+		local draft = self._T ~= nil and self._T.ephemeralDrafts ~= nil
+			and self._T.ephemeralDrafts[runId] or nil
+		if draft == nil or draft.token ~= token or type(draft.data) ~= "table"
+			or type(draft.data.run) ~= "table" then return false end
+		local run = draft.data.run
+		local reservation = _PendingJobSupportLogic:SupportCopyEquipmentReservation(reservationIn,
+			run.memberIds, run.squadId)
+		if reservation == nil then return false end
+		draft.equipmentReservation = reservation
+		return true
 	end
 
 	@ExecSpace("ServerOnly")

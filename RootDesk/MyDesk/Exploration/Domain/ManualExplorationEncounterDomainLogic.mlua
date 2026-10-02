@@ -316,6 +316,8 @@ script ManualExplorationEncounterDomainLogic extends Logic
 		local preBattleDamageBp = 0
 		local defenderDeltaPlan = nil
 		local rivalPreview = _AsyncSnapshotLogic:CopyValue(rivalParty)
+		local rivalIsAmbushAttacker = ambush and attacker.partyId == rivalParty.partyId
+		local partyIsAmbushAttacker = ambush and attacker.partyId ~= rivalParty.partyId
 		if ambush then
 			ambushBonusBp = _DungeonExplorationRulesLogic:GetThemeAmbushBonusBp(
 				run.dungeonTheme or "", false, false)
@@ -335,9 +337,11 @@ script ManualExplorationEncounterDomainLogic extends Logic
 		local prepared = _ExplorationPartyHpDomainLogic:BuildCombatSnapshots(rivalPreview, nil)
 		if not prepared.ok then return prepared end
 		local rivalSnapshots = prepared.snapshots
-		if ambush and (_AutoExplorationPartyIdentityLogic:IsChampionshipSharedRound(run)
-			or attacker.partyId ~= playerPartyId) then
-			for _, snapshot in ipairs(rivalSnapshots) do snapshot.rivalAmbushBonusBp = ambushBonusBp end
+		if rivalIsAmbushAttacker then
+			for _, snapshot in ipairs(rivalSnapshots) do
+				snapshot.rivalAmbushBonusBp = ambushBonusBp
+				snapshot.ambushCombat = true
+			end
 		end
 		local policyResult = _ManualExplorationRivalPlunderPolicyLogic:EnsureRivalPlunderPolicy(run)
 		if not policyResult.ok then
@@ -347,16 +351,15 @@ script ManualExplorationEncounterDomainLogic extends Logic
 		if defenderDeltaPlan ~= nil then
 			local committed = _ExplorationPartyHpDomainLogic:CommitPartyHpDeltaPlan(defender, defenderDeltaPlan)
 			if not committed.ok then return committed end
-			if _AutoExplorationPartyIdentityLogic:IsChampionshipSharedRound(run)
-				or attacker.partyId == playerPartyId then attacker.ambushBonusBp = ambushBonusBp end
+			if partyIsAmbushAttacker then attacker.ambushBonusBp = ambushBonusBp end
 		end
 		run.pendingRivalBattle = {
 			attackerPartyId = attacker.partyId, defenderPartyId = defender.partyId,
 			rivalPartyId = rivalParty.partyId,
 			battleKey = _ManualExplorationRivalPlunderPolicyLogic:BuildRivalPlunderBattleKey(run, attacker, defender),
 			defenderSnapshots = rivalSnapshots,
-			rivalAmbushBonusBp = ambush and (_AutoExplorationPartyIdentityLogic:IsChampionshipSharedRound(run)
-				or attacker.partyId ~= playerPartyId) and ambushBonusBp or 0,
+			rivalAmbushBonusBp = rivalIsAmbushAttacker and ambushBonusBp or 0,
+			ambushCombatByPartySide = partyIsAmbushAttacker,
 			ambushAgainstPlayer = ambush and (_AutoExplorationPartyIdentityLogic:IsChampionshipSharedRound(run)
 				or defender.partyId == playerPartyId),
 			ambushByPlayer = ambush and (_AutoExplorationPartyIdentityLogic:IsChampionshipSharedRound(run)

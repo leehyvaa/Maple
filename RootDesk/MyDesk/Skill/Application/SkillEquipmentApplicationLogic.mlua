@@ -638,6 +638,44 @@ script SkillEquipmentApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table CheckEquipmentReservation(Entity owner, table inventoryData, string characterId,
+			string itemInstanceId, integer expectedVersion, string clientActionId, boolean isSwap)
+		-- Leave completed receipts, stale versions, and invalid items to the inventory domain.
+		if inventoryData == nil or inventoryData.lastActionId == clientActionId
+			or inventoryData.dataVersion ~= expectedVersion then
+			return { ok = true, code = "OK" }
+		end
+		local item = inventoryData.items ~= nil and inventoryData.items[itemInstanceId] or nil
+		if item == nil or item.kind ~= "EQUIPMENT" then return { ok = true, code = "OK" } end
+		local previousItemId = ""
+		local ownerCharacterId = ""
+		if isSwap then
+			ownerCharacterId = _PlayerInventorySupportLogic:FindEquippedOwner(inventoryData, itemInstanceId)
+			if ownerCharacterId == "" or ownerCharacterId == characterId then
+				return { ok = true, code = "OK" }
+			end
+			local field = _PlayerInventorySupportLogic:EquipmentSlotField(item.slot)
+			if field == "" then return { ok = true, code = "OK" } end
+			local slots = inventoryData.equippedByCharacter ~= nil
+				and inventoryData.equippedByCharacter[characterId] or nil
+			previousItemId = slots ~= nil and (slots[field] or "") or ""
+		end
+		local runs = owner:GetComponent("script.PlayerRunStateComponent")
+		if runs == nil or runs.CheckExplorationEquipmentReservation == nil then
+			return { ok = false, code = "DOMAIN_MISSING" }
+		end
+		local selected = runs:CheckExplorationEquipmentReservation(itemInstanceId, characterId)
+		if selected == nil then return { ok = false, code = "DOMAIN_MISSING" } end
+		if not selected.ok then return selected end
+		if previousItemId ~= "" then
+			local displaced = runs:CheckExplorationEquipmentReservation(previousItemId, ownerCharacterId)
+			if displaced == nil then return { ok = false, code = "DOMAIN_MISSING" } end
+			if not displaced.ok then return displaced end
+		end
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table EquipItem(Entity owner, string characterId, string itemInstanceId, integer expectedVersion, string clientActionId)
 		-- Executes equip item and returns a stable operation result.
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
@@ -653,6 +691,13 @@ script SkillEquipmentApplicationLogic extends Logic
 		})
 		if not unitOfWork.ok then
 			return { ok = false, code = unitOfWork.code, payloadJson = "", version = expectedVersion }
+		end
+		local inventoryData = inventory:GetData()
+		local reservation = self:CheckEquipmentReservation(owner, inventoryData, characterId,
+			itemInstanceId, expectedVersion, clientActionId, false)
+		if not reservation.ok then
+			return self:EquipmentResult(owner, { ok = false, code = reservation.code,
+				version = inventoryData ~= nil and inventoryData.dataVersion or expectedVersion }, characterId)
 		end
 		local result = inventory:ApplyEquip(characterId, itemInstanceId, expectedVersion, clientActionId, characters)
 		if result.ok and result.mutated then
@@ -733,6 +778,13 @@ script SkillEquipmentApplicationLogic extends Logic
 		})
 		if not unitOfWork.ok then
 			return { ok = false, code = unitOfWork.code, payloadJson = "", version = expectedVersion }
+		end
+		local inventoryData = inventory:GetData()
+		local reservation = self:CheckEquipmentReservation(owner, inventoryData, characterId,
+			itemInstanceId, expectedVersion, clientActionId, true)
+		if not reservation.ok then
+			return self:EquipmentResult(owner, { ok = false, code = reservation.code,
+				version = inventoryData ~= nil and inventoryData.dataVersion or expectedVersion }, characterId)
 		end
 		local result = inventory:ApplySwapEquipment(characterId, itemInstanceId,
 			expectedVersion, clientActionId, characters)

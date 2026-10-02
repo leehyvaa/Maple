@@ -775,8 +775,11 @@ script PlayerRunStateSupportLogic extends Logic
 				or self:SupportBuildManualCombatEncounter(data, applied, playerParty, currentNode, percentFull)
 			if combatEncounter.failureCode ~= nil then return { ok = false, code = combatEncounter.failureCode } end
 			local battleSeed = data.run.seed + data.run.manual.turn
-				local snapshotResult = runStateHandle:BuildCurrentBattleSnapshots(playerParty, nil, placementCells)
+			local snapshotResult = runStateHandle:BuildCurrentBattleSnapshots(playerParty, nil, placementCells)
 			if not snapshotResult.ok then return { ok = false, code = snapshotResult.code, version = data.version } end
+			if rivalBattleMeta ~= nil and rivalBattleMeta.ambushCombatByPartySide == true then
+				for _, snapshot in ipairs(snapshotResult.snapshots) do snapshot.ambushCombat = true end
+			end
 			local prepared = data.run.manual.preparedCombat
 			if prepared ~= nil and prepared.confirmed == true then
 				for index, snapshot in ipairs(snapshotResult.snapshots) do snapshot.placementCell = prepared.cells[index] end
@@ -1014,7 +1017,9 @@ script PlayerRunStateSupportLogic extends Logic
 		playerParty = manual.parties[playerParty.partyId]
 		local rivalParty = manual.parties[pending.rivalPartyId or pending.defenderPartyId]
 		if rivalParty == nil then return { ok = false, code = "RIVAL_PLUNDER_PARTY_MISSING" } end
-		local hpResult = _ExplorationPartyHpDomainLogic:ApplyBattleResult(playerParty, replay, nil)
+		local prepared = _ExplorationPartyHpDomainLogic:BuildCombatSnapshots(playerParty, nil)
+		if not prepared.ok then return prepared end
+		local hpResult = _ExplorationPartyHpDomainLogic:ApplyBattleResult(playerParty, replay, prepared)
 		if not hpResult.ok then return hpResult end
 		local rivalHpResult = _ExplorationPartyHpDomainLogic:ApplyRivalBattleResult(rivalParty, replay)
 		if not rivalHpResult.ok then return rivalHpResult end

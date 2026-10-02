@@ -14,10 +14,12 @@ class EphemeralManualDetailRecoveryRegression(unittest.TestCase):
         self.h = create_harness()
         self.lua = self.h.lua
         for name in ('PlayerRunStateClientProjectionSupportLogic',
-                     'ManualExplorationProjectionPolicyLogic', 'CharacterLifecycleCatalogLogic'):
+                      'ManualExplorationProjectionPolicyLogic', 'CharacterLifecycleCatalogLogic'):
             self.h.load_class(name)
+        self.h.load_class('PendingJobSupportLogic', {'SupportCaptureEquipmentReservation'})
         self.h.load_class('PlayerRunStateComponent', {
             'GetData', 'BuildClientData', 'BuildClientRun', 'PrepareEphemeralRuntime',
+            'CheckExplorationEquipmentReservation',
             'PublishEphemeralRuntime', 'CreateEphemeralRuntimeWorkingCopy',
             'ReplaceEphemeralRuntimeData', 'GetAuthoritativeRunData'})
         self.h.load_class('ExplorationBattleReplayPersistenceLogic', {'PrepareEphemeral', 'Load'})
@@ -30,11 +32,18 @@ class EphemeralManualDetailRecoveryRegression(unittest.TestCase):
         _UIPresentationEventBusLogic={DecodeObject=function(self,raw) return _HttpService:JSONDecode(raw) end}
         rs=_PlayerRunStateComponent
         owner={PlayerComponent={ProfileCode='profile'}}
-        function owner:GetComponent(name) if name=='script.PlayerRunStateComponent' then return rs end end
+        inventory={GetData=function() return {items={},equippedByCharacter={}} end}
+        pending={_T={}}
+        function owner:GetComponent(name)
+            if name=='script.PlayerRunStateComponent' then return rs end
+            if name=='script.PlayerInventoryComponent' then return inventory end
+            if name=='script.PendingJobComponent' then return pending end
+        end
+        rs.Entity=owner
         _PlayerDBManagerComponent.Entity=owner
         full={schemaVersion=1,dataVersion=7,version=4,state='ACTIVE_WAITING_INPUT',ownerProfileCode='profile',
           run={runId='run-1',version=4,state='ACTIVE_WAITING_INPUT',ownerProfileCode='profile',
-            memberIds={'c1'},manual={elapsedTicks=1}}}
+            squadId='squad-1',memberIds={'c1'},manual={elapsedTicks=1}}}
         draft=rs:PrepareEphemeralRuntime(full,'MANUAL','MANUAL','',1)
         assert(draft.ok)
         rs.PayloadJson=draft.headerJson

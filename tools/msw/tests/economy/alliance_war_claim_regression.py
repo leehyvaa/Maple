@@ -218,6 +218,85 @@ class AllianceWarClaimRegression(unittest.TestCase):
             end
         """)
 
+    def test_former_member_reads_only_confirmed_unpaid_claim_after_recreation(self):
+        self.lua.execute("""
+            local oldWeek = _CalendarRuleCatalogLogic:GetUtcWeekIndex(DateTime.UtcNow.Elapsed) - 1
+            local oldWar = "W" .. tostring(oldWeek)
+            local aggregate = _HttpService:JSONDecode(shared_durable)
+            aggregate.members = {["new-owner"]={publicId="new-public", role="OWNER"}}
+            aggregate.warOrder = {oldWar}
+            aggregate.warDispatches = {schemaVersion=1, [oldWar]={
+                warId=oldWar, status="SIMULATED",
+                partiesByMember={["login-test-profile"]="public-user"},
+                personalClaims={["public-user"]={reward=10, operationId="frozen-claim"}}
+            }}
+            shared_durable = _HttpService:JSONEncode(aggregate)
+            _AllianceProjectionDomainLogic.BuildClientDto = function(self, data, viewer)
+                return {allianceId=data.allianceId, status=data.status,
+                    viewerRole=data.members[viewer] ~= nil and "MEMBER" or "", wars={}}
+            end
+            local result = _EndgameApplicationLogic:GetAlliance(owner, "probe-alliance")
+            assert(result.ok and result.alliance.recoveryOnly == true)
+            assert(result.alliance.status == "ACTIVE" and result.alliance.viewerRole == "")
+            assert(#result.alliance.members == 0 and #result.alliance.wars == 1)
+            assert(result.alliance.wars[1].warId == oldWar)
+            assert(result.alliance.claimWarId == oldWar)
+            assert(result.alliance.treasury == nil and result.alliance.identity == nil)
+            assert(shared_writes == 0 and writes == 0)
+
+            aggregate.status = "DISSOLVED"
+            shared_durable = _HttpService:JSONEncode(aggregate)
+            local dissolved = _EndgameApplicationLogic:GetAlliance(owner, "probe-alliance")
+            assert(dissolved.ok and dissolved.alliance.recoveryOnly == true)
+            assert(dissolved.alliance.status == "DISSOLVED")
+            aggregate.status = "ACTIVE"
+            shared_durable = _HttpService:JSONEncode(aggregate)
+        """)
+
+    def test_recovery_query_rejects_wrong_owner_unconfirmed_and_paid_claims(self):
+        self.lua.execute("""
+            local currentWeek = _CalendarRuleCatalogLogic:GetUtcWeekIndex(DateTime.UtcNow.Elapsed)
+            local oldWar = "W" .. tostring(currentWeek - 1)
+            local aggregate = _HttpService:JSONDecode(shared_durable)
+            aggregate.members = {["new-owner"]={publicId="new-public", role="OWNER"}}
+            aggregate.warOrder = {oldWar}
+            aggregate.warDispatches = {schemaVersion=1, [oldWar]={
+                warId=oldWar, status="SIMULATED",
+                partiesByMember={["login-test-profile"]="public-user"},
+                personalClaims={["public-user"]={reward=10, operationId="frozen-claim"}}
+            }}
+            _AllianceProjectionDomainLogic.BuildClientDto = function(self, data, viewer)
+                return {allianceId=data.allianceId, status=data.status,
+                    viewerRole=data.members[viewer] ~= nil and "MEMBER" or "", wars={}}
+            end
+            local function read()
+                shared_durable = _HttpService:JSONEncode(aggregate)
+                return _EndgameApplicationLogic:GetAlliance(owner, "probe-alliance")
+            end
+            local other = {PlayerComponent={ProfileCode="wrong-profile"}}
+            other.GetComponent = function() return resources end
+            shared_durable = _HttpService:JSONEncode(aggregate)
+            local wrong = _EndgameApplicationLogic:GetAlliance(other, "probe-alliance")
+            assert(wrong.ok and wrong.alliance.recoveryOnly ~= true and wrong.alliance.claimWarId == "")
+
+            aggregate.warDispatches[oldWar].personalClaims["public-user"] = nil
+            local unconfirmed = read()
+            assert(unconfirmed.ok and unconfirmed.alliance.recoveryOnly ~= true)
+            aggregate.warDispatches[oldWar].personalClaims["public-user"] =
+                {reward=10, operationId="frozen-claim"}
+            aggregate.warOrder = {"W" .. tostring(currentWeek)}
+            local current = read()
+            assert(current.ok and current.alliance.recoveryOnly ~= true)
+            aggregate.warOrder = {oldWar}
+
+            local personal = resources:CreateWorkingCopy()
+            personal.appliedOps["alliance-war:probe-alliance:" .. oldWar] = true
+            resources:ReplaceData(personal)
+            local paid = read()
+            assert(paid.ok and paid.alliance.recoveryOnly ~= true)
+            assert(shared_writes == 0 and writes == 0)
+        """)
+
     def test_current_war_survives_count_trim_and_reload(self):
         self.lua.execute("""
             local first = claim()

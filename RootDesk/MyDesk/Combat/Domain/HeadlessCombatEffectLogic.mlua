@@ -82,7 +82,18 @@ script HeadlessCombatEffectLogic extends Logic
 			local q, r = source.gridQ - target.gridQ, source.gridR - target.gridR
 			if not effect.v2ProjectileImpact and math.max(math.abs(q), math.abs(r), math.abs(q + r)) > _CombatSkillRangePolicyLogic:Reach(source,_CombatDamageCalculationLogic:GetActionSkill(source,effect)) then return end
 		end
-		if effect.condition == "TARGET_NEAREST" then
+		if effect.condition == "TARGET_FRONTMOST" then
+			if target.alive == false or (target.hp or 0) <= 0 then return end
+			for _, ally in ipairs(units) do
+				local sameParty = ally.team == target.team
+				if _SharedBossCombatPolicyLogic ~= nil and target.bossCombatMode == "SHARED_BOSS" then
+					sameParty = _SharedBossCombatPolicyLogic:IsAlly(target, ally)
+				end
+				if sameParty and ally.id ~= target.id and ally.alive ~= false and (ally.hp or 0) > 0
+					and ally.isSkillObstacle ~= true
+					and _CombatDamageCalculationLogic:IsCloserAllyToEnemy(ally, target, units) then return end
+			end
+		elseif effect.condition == "TARGET_NEAREST" then
 			local nearest = _HeadlessCombatEngagementLogic:ResolveEnemyTarget(units, source, tick)
 			if nearest == nil or nearest.id ~= target.id then
 				return
@@ -367,6 +378,10 @@ script HeadlessCombatEffectLogic extends Logic
 		local hitRoll = effect.evolutionReflection == true and basisPoints or _HeadlessCombatResultLogic:NextRandom(rng) % basisPoints
 		local critRoll = effect.evolutionReflection == true and basisPoints or _HeadlessCombatResultLogic:NextRandom(rng) % basisPoints
 		local result = _CombatFormulaLogic:ResolveDamage(source, defender, damageEffect, hitRoll, critRoll)
+		local ambushFinalRateBp = _CombatDamageCalculationLogic:ResolveAmbushFinalRateBp(source, damageEffect)
+		if result.hit and ambushFinalRateBp > 0 then
+			result.amount = _CombatFormulaLogic:MulBp(result.amount, basisPoints + ambushFinalRateBp)
+		end
 		result.evolutionPreventedByStage = {}
 		if result.hit then
 			for _, state in ipairs(_UniqueSkillEvolutionCombatLogic:States(target)) do
@@ -376,6 +391,9 @@ script HeadlessCombatEffectLogic extends Logic
 					unguarded.physicalReductionBp = (unguarded.physicalReductionBp or 0) - reduction
 					unguarded.magicReductionBp = (unguarded.magicReductionBp or 0) - reduction
 					local without = _CombatFormulaLogic:ResolveDamage(source, unguarded, damageEffect, hitRoll, critRoll)
+					if ambushFinalRateBp > 0 then
+						without.amount = _CombatFormulaLogic:MulBp(without.amount, basisPoints + ambushFinalRateBp)
+					end
 					result.evolutionPreventedByStage[state.rule.stageSkillId] = math.max(0, without.amount - result.amount)
 				end
 			end

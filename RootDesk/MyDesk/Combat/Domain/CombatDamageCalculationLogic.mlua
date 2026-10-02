@@ -258,6 +258,14 @@ script CombatDamageCalculationLogic extends Logic
 
 
 	@ExecSpace("ServerOnly")
+	method integer ResolveAmbushFinalRateBp(table source, table damageEffect)
+		if damageEffect.conditionalCondition == "AMBUSH_COMBAT" and source.ambushCombat == true then
+			return math.max(0, damageEffect.conditionalFinalRateBp or 0)
+		end
+		return 0
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ResolveDamageKindModifiers(table source, table target, table effect, table rng, integer basisPoints)
 		local offense = self:BuildOffenseInput(source,effect.offenseSnapshot)
 		local damageEffect = self:ResolveDamageEffectFor(offense,effect,source)
@@ -296,6 +304,10 @@ script CombatDamageCalculationLogic extends Logic
 		local hitRoll = effect.evolutionReflection == true and basisPoints or _HeadlessCombatResultLogic:NextRandom(rng) % basisPoints
 		local critRoll = effect.evolutionReflection == true and basisPoints or _HeadlessCombatResultLogic:NextRandom(rng) % basisPoints
 		local result = _CombatFormulaLogic:ResolveDamage(offense, defender, damageEffect, hitRoll, critRoll)
+		local ambushFinalRateBp = self:ResolveAmbushFinalRateBp(source, damageEffect)
+		if result.hit and ambushFinalRateBp > 0 then
+			result.amount = _CombatFormulaLogic:MulBp(result.amount, basisPoints + ambushFinalRateBp)
+		end
 		result.evolutionPreventedByStage = {}
 		if result.hit then
 			local states = _UniqueSkillEffectPolicyLogic ~= nil and _UniqueSkillEffectPolicyLogic:States(target) or {}
@@ -309,6 +321,9 @@ script CombatDamageCalculationLogic extends Logic
 					unguarded.physicalReductionBp = (unguarded.physicalReductionBp or 0) - reduction
 					unguarded.magicReductionBp = (unguarded.magicReductionBp or 0) - reduction
 					local without = _CombatFormulaLogic:ResolveDamage(offense, unguarded, damageEffect, hitRoll, critRoll)
+					if ambushFinalRateBp > 0 then
+						without.amount = _CombatFormulaLogic:MulBp(without.amount, basisPoints + ambushFinalRateBp)
+					end
 					result.evolutionPreventedByStage[state.rule.stageSkillId] = math.max(0, without.amount - result.amount)
 				end
 			end
