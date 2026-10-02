@@ -187,8 +187,6 @@ script HeadquartersUILogic extends Logic
 
 	property string CurrentState = "CLOSED"
 
-	property table LanguageOptionIds = nil
-
 	property boolean IsRefreshingSettingsControls = false
 
 	@ExecSpace("ClientOnly")
@@ -330,8 +328,6 @@ script HeadquartersUILogic extends Logic
 		c.SetCurrentState = function(value) view.CurrentState = value end
 		c.GetIsRefreshingSettingsControls = function() return view.IsRefreshingSettingsControls end
 		c.SetIsRefreshingSettingsControls = function(value) view.IsRefreshingSettingsControls = value end
-		c.SetLanguageOptionIds = function(value) view.LanguageOptionIds = value end
-		c.GetLanguageOptionIds = function() return view.LanguageOptionIds end
 		c.GetLatestLeague = function() return view.LatestLeague end
 		c.SetLatestLeague = function(value) view.LatestLeague = value end
 		c.GetBridge = function() return view:GetBridge() end
@@ -407,7 +403,6 @@ script HeadquartersUILogic extends Logic
 		local c = cIn
 		c.OpenSettings = function() view:OpenSettings() end
 		c.ToggleReducedMotion = function() view:ToggleReducedMotion() end
-		c.SelectLanguageOption = function(index) view:SelectLanguageOption(index) end
 		c.ApplyResourceHud = function(gold, energy, wallet) view:ApplyResourceHud(gold, energy, wallet) end
 	end
 
@@ -617,14 +612,6 @@ script HeadquartersUILogic extends Logic
 		-- Toggles the account reduced-motion preference from the settings screen.
 		_ClientDisplaySettingsLogic:SetReducedMotion(not _ClientDisplaySettingsLogic:IsReducedMotion())
 		_HeadquartersSettingsSupportLogic:RefreshScreen("default")
-	end
-
-	@ExecSpace("ClientOnly")
-	method void SelectLanguageOption(integer index)
-		-- Applies a validated locale option and redraws the visible settings screen.
-		if _HeadquartersSettingsSupportLogic:SelectLanguage("default", index) then
-			self:RefreshSettingsScreen()
-		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -858,17 +845,74 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RefreshSeason()
-		-- Updates client presentation state for refresh season.
+		-- Manual refresh and automatic peer reconciliation share request ownership.
+		self:RequestSeasonRefresh(false)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean BeginChampionsMutation(string operation, string requestId)
+		-- Own one command response until acknowledgement or read-only timeout reconciliation.
+		if self._T.championsCommandUncertain == true then return false end
+		for _, pendingOperation in ipairs({ "RegisterSeason", "JoinChampionsQueue", "SubmitChampionsRound" }) do
+			if (self._T.hqMutationIds or {})[pendingOperation] ~= nil then return false end
+		end
+		self._T.hqReadIds = self._T.hqReadIds or {}
+		self._T.hqReadIds.GetSeason = nil
+		self._T.hqMutationIds = self._T.hqMutationIds or {}
+		self._T.hqMutationScreens = self._T.hqMutationScreens or {}
+		self._T.championsMutationStartedAt = self._T.championsMutationStartedAt or {}
+		self._T.hqMutationIds[operation] = requestId
+		self._T.hqMutationScreens[operation] = "CHAMPIONS"
+		self._T.championsMutationStartedAt[operation] = _UtilLogic.ElapsedSeconds
+		self._T.championsNeedsRefresh = true
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean NeedsSeasonRefresh()
+		-- A lost/failed response still requires reconciliation even when the last DTO was idle.
+		return self._T.championsNeedsRefresh == true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean RequestSeasonRefresh(boolean background)
+		-- Preserve roster drafts and outstanding mutations while refreshing a shared championship.
+		local now = _UtilLogic.ElapsedSeconds
+		local timeout = _UIPresentationRuleCatalogLogic:GetNumber("CHAMPIONS_READ_TIMEOUT_SECONDS")
+		local interval = _UIPresentationRuleCatalogLogic:GetNumber("CHAMPIONS_REFRESH_TICK_SECONDS")
+		if timeout <= 0 or interval <= 0 then return false end
+		local mutations = self._T.hqMutationIds or {}
+		local started = self._T.championsMutationStartedAt or {}
+		for _, operation in ipairs({ "RegisterSeason", "JoinChampionsQueue", "SubmitChampionsRound" }) do
+			if mutations[operation] ~= nil then
+				if started[operation] == nil then started[operation] = now end
+				self._T.championsMutationStartedAt = started
+				if now - started[operation] < timeout then return false end
+				-- Never re-send a timed-out command. Read its durable effect and reject its late response.
+				mutations[operation] = nil
+				if self._T.hqMutationScreens ~= nil then self._T.hqMutationScreens[operation] = nil end
+				started[operation] = nil
+				self._T.championsCommandUncertain = true
+				log("DE-CHAMPIONS COMMAND_RECONCILE operation=" .. operation)
+			end
+		end
+		local pending = (self._T.hqReadIds or {}).GetSeason
+		if pending ~= nil and now - (self._T.championsReadAt or now) < timeout then return false end
+		if background and self._T.championsReadAt ~= nil and now - self._T.championsReadAt < interval then return false end
 		local bridge = self:GetBridge()
 		if bridge ~= nil then
-			self:SetState("LOADING", _PresentationCopyCatalogLogic:Text("ui.headquarters.066"))
+			if not background then self:SetState("LOADING", _PresentationCopyCatalogLogic:Text("ui.headquarters.066")) end
 			local requestId = "season-get-" .. _UtilLogic:NewGuid()
 			self._T.hqReadIds = self._T.hqReadIds or {}
 			self._T.hqReadScreens = self._T.hqReadScreens or {}
 			self._T.hqReadIds.GetSeason = requestId
 			self._T.hqReadScreens.GetSeason = "CHAMPIONS"
+			self._T.championsReadAt = now
+			self._T.championsNeedsRefresh = true
 			_GameRequestBridgeSeasonLogic:RequestGetSeason(bridge, requestId)
+			return true
 		end
+		return false
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1020,6 +1064,11 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void HandleHeadquartersSeasonResult(string operation, table result)
+		-- Only an accepted authoritative DTO completes request reconciliation.
+		if type(result.season) == "table" then
+			self._T.championsNeedsRefresh = false
+			self._T.championsCommandUncertain = false
+		end
 		_HeadquartersChampionsPresenterLogic:CaptureSeasonPayload(self:GetPresenterContext(), result)
 		local season = result.season or {}
 		local registration = season.playerRegistration or {}
@@ -1237,6 +1286,9 @@ script HeadquartersUILogic extends Logic
 		-- Must not call OnEndPlay: that disconnects every ButtonClickEvent handler and this
 		-- Logic never re-runs OnBeginPlay, which left the whole screen unclickable.
 		self._T.championsSeason = nil
+		self._T.championsNeedsRefresh = false
+		self._T.championsCommandUncertain = false
+		self._T.championsMutationStartedAt = {}
 		self._T.championsRosterBoundary = nil
 		self.ChampionsRosterIds = nil
 		self.ChampionsCandidates = nil
@@ -1261,6 +1313,7 @@ script HeadquartersUILogic extends Logic
 	method void PopulateRegistryContext1(table c)
 		-- Exposes only literal capabilities consumed by the installed presenters.
 		local view = self
+		c.BeginChampionsMutation = function(operation, requestId) return view:BeginChampionsMutation(operation, requestId) end
 		c.GetAllianceBody = function() return view.AllianceBody end
 		c.GetChampionsBody = function() return view.ChampionsBody end
 		c.GetChampionsCandidates = function() return view.ChampionsCandidates end

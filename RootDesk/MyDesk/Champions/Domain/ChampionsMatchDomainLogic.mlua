@@ -720,24 +720,60 @@ script ChampionsMatchDomainLogic extends Logic
 			end
 		end
 
-		-- Prune oldest replay bundle metadata entries keeping the latest 20
-		local bundleKeys = {}
-		for bKey, b in pairs(season.championshipReplayBundles) do
-			if bKey ~= "schemaVersion" and type(b) == "table" then
-				table.insert(bundleKeys, { key = bKey, createdAt = tonumber(b.createdAtUtcMs) or 0 })
-			end
-		end
-		if #bundleKeys > self:GetTuning().bundleKeep then
-			table.sort(bundleKeys, function(a, b) return a.createdAt < b.createdAt end)
-			for i = 1, (#bundleKeys - self:GetTuning().bundleKeep) do
-				season.championshipReplayBundles[bundleKeys[i].key] = nil
-			end
-		end
+		self:PruneReplayBundles(season)
 
 		season.championshipReplayBundle = bundle
 		log("DE-CHAMPIONS REPLAY_BUNDLE_APPLIED key=" .. cacheKey
 			.. " durable=" .. tostring(durable == true))
 		return { ok = true, code = "OK", cacheKey = cacheKey, durable = durable == true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void PruneReplayBundles(table season)
+		-- A global history cap must not evict another real participant's latest viewable result.
+		local bundles = season.championshipReplayBundles or {}
+		local latest = season.latestChampionshipReplayKeyByOwner or { schemaVersion = 1 }
+		season.latestChampionshipReplayKeyByOwner = latest
+		-- Legacy seasons may have bundles but no usable owner index. Repair it before selecting victims.
+		for key, bundle in pairs(bundles) do
+			if key ~= "schemaVersion" and type(bundle) == "table" then
+				for ownerToken, _ in pairs(bundle.viewers or {}) do
+					if ownerToken ~= "schemaVersion" and string.sub(ownerToken, 1, 3) ~= "AI:" then
+						local current = bundles[latest[ownerToken]]
+						if current == nil or current.viewers == nil or current.viewers[ownerToken] == nil then
+							local newest = self:FindLatestReplayBundleForOwner(season, ownerToken)
+							if newest ~= nil then latest[ownerToken] = newest.cacheKey end
+						end
+					end
+				end
+			end
+		end
+		local protected, protectedCount = {}, 0
+		for ownerToken, key in pairs(latest) do
+			if ownerToken ~= "schemaVersion" and string.sub(ownerToken, 1, 3) ~= "AI:" then
+				local bundle = bundles[key]
+				if bundle ~= nil and bundle.viewers ~= nil and bundle.viewers[ownerToken] ~= nil and not protected[key] then
+					protected[key] = true
+					protectedCount += 1
+				end
+			end
+		end
+		local history = {}
+		for key, bundle in pairs(bundles) do
+			if key ~= "schemaVersion" and type(bundle) == "table" and not protected[key] then
+				table.insert(history, { key = key, createdAt = tonumber(bundle.createdAtUtcMs) or 0 })
+			end
+		end
+		table.sort(history, function(a, b)
+			if a.createdAt ~= b.createdAt then return a.createdAt > b.createdAt end
+			return a.key > b.key
+		end)
+		local keepHistory = math.max(0, self:GetTuning().bundleKeep - protectedCount)
+		for index = keepHistory + 1, #history do bundles[history[index].key] = nil end
+		-- AI seats do not pin history; discard their dangling indices together with discarded history.
+		for ownerToken, key in pairs(latest) do
+			if ownerToken ~= "schemaVersion" and bundles[key] == nil then latest[ownerToken] = nil end
+		end
 	end
 
 	@ExecSpace("ServerOnly")

@@ -244,19 +244,13 @@ script HeadquartersChampionsPresenterLogic extends Logic
 		if bridge == nil then
 			return
 		end
+		local requestId = "season-register-" .. _UtilLogic:NewGuid()
+		if not facadeView.BeginChampionsMutation("RegisterSeason", requestId) then return end
 		facadeView.SetState("SUBMITTING",
 			(facadeView.GetSelectedLeague() == "TRACK_A"
 				and _PresentationCopyCatalogLogic:Text("ui.headquarters.074")
 				or _PresentationCopyCatalogLogic:Text("ui.headquarters.075"))
 				.. _PresentationCopyCatalogLogic:Text("ui.headquarters.076"))
-		local requestId = "season-register-" .. _UtilLogic:NewGuid()
-		facadeView.SetTempHqMutationIds( facadeView.GetTempHqMutationIds() or {})
-		facadeView.SetTempHqMutationScreens( facadeView.GetTempHqMutationScreens() or {})
-		-- A read issued before this mutation cannot replace its accepted season state.
-		facadeView.SetTempHqReadIds( facadeView.GetTempHqReadIds() or {})
-		facadeView.GetTempHqReadIds().GetSeason = nil
-		facadeView.GetTempHqMutationIds().RegisterSeason = requestId
-		facadeView.GetTempHqMutationScreens().RegisterSeason = "CHAMPIONS"
 		_GameRequestBridgeSeasonLogic:RequestRegisterChampionsRoster(bridge, facadeView.GetSelectedLeague(),
 			self:EncodeRosterJson(facade), requestId)
 	end
@@ -268,15 +262,9 @@ script HeadquartersChampionsPresenterLogic extends Logic
 		if bridge == nil then
 			return
 		end
-		facadeView.SetState("SUBMITTING", _PresentationCopyCatalogLogic:Text("ui.headquarters.080"))
 		local requestId = "season-queue-" .. _UtilLogic:NewGuid()
-		facadeView.SetTempHqMutationIds( facadeView.GetTempHqMutationIds() or {})
-		facadeView.SetTempHqMutationScreens( facadeView.GetTempHqMutationScreens() or {})
-		-- A read issued before this mutation cannot replace its accepted season state.
-		facadeView.SetTempHqReadIds( facadeView.GetTempHqReadIds() or {})
-		facadeView.GetTempHqReadIds().GetSeason = nil
-		facadeView.GetTempHqMutationIds().JoinChampionsQueue = requestId
-		facadeView.GetTempHqMutationScreens().JoinChampionsQueue = "CHAMPIONS"
+		if not facadeView.BeginChampionsMutation("JoinChampionsQueue", requestId) then return end
+		facadeView.SetState("SUBMITTING", _PresentationCopyCatalogLogic:Text("ui.headquarters.080"))
 		_GameRequestBridgeSeasonLogic:RequestJoinChampionsQueue(bridge, requestId)
 	end
 
@@ -305,15 +293,9 @@ script HeadquartersChampionsPresenterLogic extends Logic
 			seen[id] = true
 		end
 		local plan = _StrategyPlanSelectionLogic:EncodeChampionsSubmitJson(_StrategyPlanSelectionLogic:EnsureSelection(facadeView.EnsureStrategySelection()), memberIds, matchId, roundIndex)
-		facadeView.SetState("SUBMITTING", _PresentationCopyCatalogLogic:Text("ui.headquarters.081"))
 		local requestId = "season-round-" .. _UtilLogic:NewGuid()
-		facadeView.SetTempHqMutationIds( facadeView.GetTempHqMutationIds() or {})
-		facadeView.SetTempHqMutationScreens( facadeView.GetTempHqMutationScreens() or {})
-		-- A read issued before this mutation cannot replace its accepted season state.
-		facadeView.SetTempHqReadIds( facadeView.GetTempHqReadIds() or {})
-		facadeView.GetTempHqReadIds().GetSeason = nil
-		facadeView.GetTempHqMutationIds().SubmitChampionsRound = requestId
-		facadeView.GetTempHqMutationScreens().SubmitChampionsRound = "CHAMPIONS"
+		if not facadeView.BeginChampionsMutation("SubmitChampionsRound", requestId) then return end
+		facadeView.SetState("SUBMITTING", _PresentationCopyCatalogLogic:Text("ui.headquarters.081"))
 		_GameRequestBridgeSeasonLogic:RequestSubmitChampionsRound(bridge, plan, requestId)
 	end
 

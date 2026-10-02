@@ -519,7 +519,7 @@ script SharedEndgameStorageLogic extends Logic
 			"SEASON_READ", "GetAndWait", nil, 1, "", 1) end)
 		local code, raw = storage:GetAndWait(key)
 		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, code, raw) end)
-		if code == 1000002 then
+		if code == 1000002 or (code == 0 and raw == nil) then
 			return { ok = false, code = "SEASON_NOT_FOUND", missing = true, durable = true }
 		end
 		if code ~= 0 then
@@ -567,19 +567,8 @@ script SharedEndgameStorageLogic extends Logic
 			self.MakerSeasonRevisions[key] = revision + 1
 			return { ok = true, code = "OK", token = tostring(revision + 1), durable = false }
 		end
-		local storage = _DataStorageService:GetGlobalDataStorage(self.SeasonStorageName)
-		local storageObservation = nil
-		pcall(function() storageObservation = _DiagnosticLogLogic:BeginStorageObservation(
-			"SEASON_CAS", "UpdateAndWait", { payload.raw }, 1, "", 1) end)
-		local saveCode, updateToken = storage:UpdateAndWait(key, expectedToken or "", payload.raw)
-		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(storageObservation, saveCode, "") end)
-		if saveCode == 0 then
-			return { ok = true, code = "OK", token = updateToken or "", durable = true }
-		end
-		if saveCode == 2000000 then
-			return { ok = false, code = "SEASON_STORAGE_CONFLICT", conflict = true, retryable = true, durable = true }
-		end
-		return { ok = false, code = "SEASON_SAVE_" .. tostring(saveCode), durable = true }
+		return _ChampionsSeasonPartStorageLogic:CommitSeasonManifest(self.SeasonStorageName,
+			seasonId, expectedToken or "", payload.raw)
 	end
 
 	@ExecSpace("ServerOnly")

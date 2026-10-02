@@ -1,6 +1,125 @@
 @Logic
 script ChampionsSeasonPartStorageLogic extends Logic
 
+	property table PendingSeasonNotifications = {}
+	property integer NotificationTimerId = 0
+
+	@ExecSpace("ServerOnly")
+	method table InitializeSeasonManifest(string storageName, string key, string raw)
+		-- Elect only the first writer of this shared game document; never own a player session.
+		if storageName ~= _SharedStoragePolicyCatalogLogic:GetString("SEASON_STORAGE_NAME")
+			or string.sub(key, 1, 7) ~= "season:" or #key <= 7 or #key > 100 then
+			return { ok = false, code = "SEASON_STORAGE_SCOPE_INVALID", durable = true }
+		end
+		local storage = _DataStorageService:GetGlobalDataStorage(storageName)
+		-- Complete fallible reads before consuming the sole creation ticket.
+		local existingCode, existing = storage:GetAndWait(key)
+		if existingCode == 0 and type(existing) == "string" and existing ~= "" then
+			-- Also protect seasons created before this initializer namespace was introduced.
+			return { ok = false, code = "SEASON_STORAGE_CONFLICT", conflict = true, retryable = true, durable = true }
+		end
+		if existingCode ~= 1000002 and not (existingCode == 0 and existing == nil) then
+			return { ok = false, code = "SEASON_INITIALIZATION_READ_" .. tostring(existingCode), durable = true }
+		end
+		local counter = _DataStorageService:GetSortableDataStorage("DE_CHAMPIONS_INIT_V1")
+		local observation = nil
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation("SEASON_INITIALIZE", "IncreaseAndWait", nil, 1, "", 1) end)
+		local code, ticket = counter:IncreaseAndWait(key, 1)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
+		if code ~= 0 then return { ok = false, code = "SEASON_INITIALIZER_" .. tostring(code), durable = true } end
+		if ticket ~= 1 then
+			return { ok = false, code = "SEASON_INITIALIZATION_PENDING", retryable = true, durable = true }
+		end
+		-- UpdateAndWait cannot create a missing key. Only this elected create may use Set.
+		pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation("SEASON_INITIALIZE", "SetAndWait", { raw }, 1, "", 1) end)
+		local saveCode = storage:SetAndWait(key, raw)
+		pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, saveCode, "") end)
+		if saveCode == 0 then
+			log("DE-CHAMPIONS SHARED_SEASON_CREATED key=" .. key)
+			return { ok = true, code = "OK", token = raw, durable = true }
+		end
+		local readCode, current = storage:GetAndWait(key)
+		if readCode == 0 and current == raw then
+			return { ok = true, code = "OK", token = raw, durable = true, reconciled = true }
+		end
+		if readCode == 0 and type(current) == "string" and current ~= "" then
+			return { ok = false, code = "SEASON_STORAGE_CONFLICT", conflict = true, retryable = true, durable = true }
+		end
+		-- A rejected quota request cannot arrive late. An ambiguous timeout must never release the seed.
+		if saveCode == 1000005 and (readCode == 1000002 or (readCode == 0 and current == nil)) then
+			local resetCode = counter:SetAndWait(key, 0)
+			if resetCode ~= 0 then log_warning("DE-CHAMPIONS INIT_RESET_FAILED code=" .. tostring(resetCode)) end
+		end
+		return { ok = false, code = "SEASON_INITIALIZATION_UNCONFIRMED", nativeCode = saveCode,
+			durable = true, retryable = false }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CommitSeasonManifest(string storageName, string seasonId, string expectedToken, string raw)
+		-- Publish one complete season revision shared by every one-player world instance.
+		local key = "season:" .. seasonId
+		if seasonId == "" or #key > 100 or storageName ~= _SharedStoragePolicyCatalogLogic:GetString("SEASON_STORAGE_NAME") then
+			return { ok = false, code = "SEASON_STORAGE_SCOPE_INVALID", durable = true }
+		end
+		if raw == "" or #raw > _SharedStoragePolicyCatalogLogic:GetInteger("MAX_PAYLOAD_BYTES") then
+			return { ok = false, code = "SEASON_PAYLOAD_TOO_LARGE", durable = true }
+		end
+		local result = nil
+		if expectedToken == "" then
+			result = self:InitializeSeasonManifest(storageName, key, raw)
+		else
+			local storage = _DataStorageService:GetGlobalDataStorage(storageName)
+			local observation = nil
+			pcall(function() observation = _DiagnosticLogLogic:BeginStorageObservation("SEASON_CAS", "UpdateAndWait", { raw }, 1, "", 1) end)
+			local code, value = storage:UpdateAndWait(key, expectedToken, raw)
+			pcall(function() _DiagnosticLogLogic:FinishStorageObservation(observation, code, "") end)
+			result = { ok = code == 0, code = code == 0 and "OK" or (code == 2000000 and "SEASON_STORAGE_CONFLICT" or "SEASON_SAVE_" .. tostring(code)),
+				token = value or "", conflict = code == 2000000, retryable = code == 2000000, durable = true }
+		end
+		if result.ok then
+			-- Notification failures cannot change the outcome of an already committed transaction.
+			pcall(function() self:NotifySeasonCommitted(seasonId) end)
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method void NotifySeasonCommitted(string seasonId)
+		-- Coalesce committed changes; the event carries no roster, result or account identity.
+		if not Environment:IsPublishedPlay() then return end
+		self.PendingSeasonNotifications[seasonId] = true
+		if self.NotificationTimerId > 0 then return end
+		self.NotificationTimerId = _TimerService:SetTimerOnce(function() self:FlushSeasonNotifications() end, 1)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void FlushSeasonNotifications()
+		-- Peers use this best-effort hint to re-read the durable manifest, never to apply game state.
+		self.NotificationTimerId = 0
+		local pending = self.PendingSeasonNotifications
+		self.PendingSeasonNotifications = {}
+		for seasonId, _ in pairs(pending) do
+			local event = ChampionsSeasonChangedEvent()
+			event.SeasonId = seasonId
+			local sent = pcall(function()
+				_WorldInstanceService:RequestSendEventToAllWorldInstancesAsync(event, function(code, sentEvent)
+					if code ~= SendEventRequestResultCode.OK then
+						log_warning("DE-CHAMPIONS NOTIFY_FAILED code=" .. tostring(code))
+					end
+				end)
+			end)
+			if not sent then log_warning("DE-CHAMPIONS NOTIFY_FAILED code=EXCEPTION") end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Pending hints are disposable; the committed season remains in DataStorage.
+		if self.NotificationTimerId > 0 then _TimerService:ClearTimer(self.NotificationTimerId) end
+		self.NotificationTimerId = 0
+		self.PendingSeasonNotifications = {}
+	end
+
 	@ExecSpace("ServerOnly")
 	method table SupportWriteSeasonParts(string storageName, boolean durable, table makerValues, table values)
 		-- Requires every part to be acknowledged before the caller may publish any reference.
