@@ -509,6 +509,115 @@ class LayoutOwnershipRegression(unittest.TestCase):
             end
         ''')
 
+    def test_home_icon_measures_resolved_native_label(self):
+        self.lua.execute('''
+            local icon={UITransformComponent={RectSize=Vector2(64,64)}}
+            local copy='임무'
+            local label={Text='ui.p2.home.objectives',Padding={left=48,right=0},
+                GetLocalizedText=function()return copy end,
+                GetPreferredWidth=function(_,value)
+                    assert(value==copy,'measured locale key instead of visible text')
+                    return copy=='임무' and 144 or 192
+                end}
+            local button={Name='ObjectivesButton',TextGUIRendererComponent=label,
+                GetChildByName=function()return icon end}
+            _UILargeScreenLayoutLogic:CenterHomeNavigation(button)
+            near(icon.UITransformComponent.anchoredPosition.x,-80)
+            copy='Missions'
+            _UILargeScreenLayoutLogic:CenterHomeNavigation(button)
+            near(icon.UITransformComponent.anchoredPosition.x,-104)
+        ''')
+
+    def test_dim_repairs_native_anchor_even_when_preset_and_size_look_correct(self):
+        self.h.load_class('UIPopupDimLayoutLogic', {'OnUpdate'})
+        self.lua.execute('''
+            local dim=entity(nil,9,8,7680,4320,1,1,0.5,0.5,0,1)
+            dim.EnabledInHierarchy=true
+            dim.UITransformComponent.AlignmentOption=AlignmentType.Center
+            _EntityService={GetEntityByPath=function()return dim end}
+            _UIPopupDimLayoutLogic.Paths={'dim'}
+            _UIPopupDimLayoutLogic:OnUpdate(0.2)
+            local t=dim.UITransformComponent
+            near(t.AnchorsMin.x,0.5);near(t.AnchorsMin.y,0.5)
+            near(t.AnchorsMax.x,0.5);near(t.AnchorsMax.y,0.5)
+            near(t.anchoredPosition.x,0);near(t.anchoredPosition.y,0)
+        ''')
+
+    def test_party_hud_restores_actual_anchors_after_exploration(self):
+        self.h.load_class('PartyStatusHudUILogic', {'ApplyExplorationLayout'})
+        self.lua.execute('''
+            AlignmentType.TopLeft=4
+            local parent=entity(nil,0,0,1920,1080,1,1,0.5,0.5,0.5,0.5)
+            local party=entity(parent,10,20,1000,200,1,1,0.5,0.5,0.5,0)
+            parent.Name='Original';party.Name='Party'
+            party.SpriteGUIRendererComponent={Enable=false}
+            party.GetChildByName=function()return nil end
+            party.UITransformComponent.AlignmentOption=6
+            local chip=entity(parent,-20,-40,150,40,1,1,0.5,0.5,1,1)
+            chip.UITransformComponent.AlignmentOption=5
+            chip.AttachTo=function(self,newParent)self.Parent=newParent end
+            local label={Entity={Parent=chip}}
+            _UILogic={SetSiblingIndex=function()end}
+            local hud=_PartyStatusHudUILogic
+            hud.PlayerPartyRoot=party
+            hud.MobilityTextPort=function()return label end
+            hud:ApplyExplorationLayout(true)
+            assert(chip.Parent==party)
+            near(chip.UITransformComponent.AnchorsMin.x,0)
+            near(chip.UITransformComponent.AnchorsMax.y,1)
+            near(party.UITransformComponent.AnchorsMin.x,0)
+            near(party.UITransformComponent.AnchorsMax.y,1)
+            hud:ApplyExplorationLayout(false)
+            assert(chip.Parent==parent)
+            near(chip.UITransformComponent.AnchorsMin.x,1)
+            near(chip.UITransformComponent.AnchorsMax.y,1)
+            near(chip.UITransformComponent.anchoredPosition.x,-20)
+            near(party.UITransformComponent.AnchorsMin.x,0.5)
+            near(party.UITransformComponent.AnchorsMax.y,0)
+            near(party.UITransformComponent.anchoredPosition.y,20)
+        ''')
+
+    def test_home_return_preserves_settings_and_status_header_geometry(self):
+        self.h.load_class('HeadquartersSettingsSupportLogic', {'LayoutChrome'})
+        self.lua.execute('''
+            local settings=entity(nil,892,489,88,88,1,1,0.5,0.5,0.5,0.5)
+            local status=entity(nil,490,489,156,40,1,1,0.5,0.5,0.5,0.5)
+            status.UITransformComponent.Entity=status
+            local context={SettingsButton={Entity=settings},
+                StateText={Entity=status},CloseButton={Entity={Enable=false}}}
+            _HeadquartersSettingsSupportLogic.RegisteredContexts={test=context}
+            local published=false
+            Environment={IsPublishedPlay=function()return published end}
+            for _,screen in ipairs({'HOME','SETTINGS','HOME','HOME'})do
+                _HeadquartersSettingsSupportLogic:LayoutChrome('test',screen)
+                assert(settings.Enable==(screen=='HOME'))
+                near(settings.UITransformComponent.anchoredPosition.x,892)
+                near(settings.UITransformComponent.anchoredPosition.y,489)
+                near(status.UITransformComponent.anchoredPosition.x,490)
+                near(status.UITransformComponent.anchoredPosition.y,489)
+            end
+            published=true
+            _HeadquartersSettingsSupportLogic:LayoutChrome('test','HOME')
+            assert(not status.Enable)
+        ''')
+
+    def test_home_measurement_resuming_after_freeze_cannot_overwrite_scaled_icon(self):
+        self.lua.execute('''
+            local icon={UITransformComponent={RectSize=Vector2(64,64),anchoredPosition=Vector2(-100,0)}}
+            local label={Text='ui.asset.260',Padding={left=48,right=0},
+                GetLocalizedText=function()return '정비하기' end,
+                GetPreferredWidth=function()
+                    -- Model a yielded native measurement resuming after another layout pass commits.
+                    _UIViewportLayoutLogic.LayoutFrozen=true
+                    icon.UITransformComponent.anchoredPosition=Vector2(-130,0)
+                    return 180
+                end}
+            local button={Name='ManagementButton',TextGUIRendererComponent=label,
+                GetChildByName=function()return icon end}
+            _UILargeScreenLayoutLogic:CenterHomeNavigation(button)
+            near(icon.UITransformComponent.anchoredPosition.x,-130)
+        ''')
+
     def test_viewport_resize_covers_before_geometry_without_reverse_loading_reference(self):
         self.lua.execute('''
             local layout=_UIViewportLayoutLogic
@@ -558,6 +667,9 @@ class LayoutOwnershipRegression(unittest.TestCase):
             near(t.UIScale.x,0.75);near(t.UIScale.y,0.75)
             assert(t.RectSize.x==88 and t.RectSize.y==96 and t.AlignmentOption==0)
             assert(t.Pivot.x==0.5 and t.Pivot.y==0.5)
+            assert(t.AnchorsMin.x==0.5 and t.AnchorsMin.y==0.5
+                and t.AnchorsMax.x==0.5 and t.AnchorsMax.y==0.5,
+                'runtime AlignmentOption must update native anchors too')
             local foreign=entity(nil,7,8,9,10,1,1,0.5,0.5,0.5,0.5)
             _UIViewportLayoutLogic:PlaceChrome(owner,foreign,100,40,88,96,0.75)
             assert(foreign.UITransformComponent.anchoredPosition.x==7)
@@ -643,7 +755,10 @@ class LayoutOwnershipRegression(unittest.TestCase):
             local calls={};local function mark(s)table.insert(calls,s)end
             large.PrepareViewport=function()mark('prewarm')end
             viewport.FitHome=function()mark('home')end
-            large.PrepareHomeChrome=function()mark('chrome')end
+            large.PrepareHomeChrome=function()
+                mark('chrome')
+                assert(large.FreezeInProgress and not large:FreezeSessionLayout(), 'reentrant freeze')
+            end
             _UISafeContentLayoutLogic={Profiles={{screen='PRODUCT_HOME',lastFactor=1.2},{screen='SHOP',lastFactor=1.4}},
                 PrepareCurrent=function(_,screen)assert(screen=='PRODUCT_HOME');mark('content')end}
             _SlicedButtonPresentationLogic={RestoreAll=function()mark('restore')end,

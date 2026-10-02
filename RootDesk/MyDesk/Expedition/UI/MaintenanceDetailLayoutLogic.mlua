@@ -275,9 +275,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 		self:Control("Gallery/Quick/Personality").ButtonComponent.Enable=#self.Members>0
 			self:Control("Gallery/Empty/Reset").TextGUIRendererComponent.Text = #(view.GetCharacterIds() or {}) == 0
 				and _PresentationCopyCatalogLogic:Text("ui.facility.058") or _PresentationCopyCatalogLogic:Text("ui.maintenance.detail.reset_filter")
-			self:Control("Gallery/Count/Label").TextGUIRendererComponent.Text = string.format(
-				_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.member_count"), tostring(#(view.GetCharacterIds() or {})),
-				tostring(_CharacterDetailUILogic.Snapshot ~= nil and (_CharacterDetailUILogic.Snapshot.rosterCapacity or "-") or "-"))
+			self:Control("Gallery/Count/Label").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.member_count"), { tostring(#(view.GetCharacterIds() or {})), tostring(_CharacterDetailUILogic.Snapshot ~= nil and (_CharacterDetailUILogic.Snapshot.rosterCapacity or "-") or "-") })
 			local sortKeys = {"ui.maintenance.detail.sort_level","ui.maintenance.detail.sort_name",
 				"ui.maintenance.detail.sort_promotion","ui.maintenance.detail.sort_loyalty"}
 			self:Control("Gallery/Sort").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(sortKeys[self.SortIndex])
@@ -374,14 +372,10 @@ script MaintenanceDetailLayoutLogic extends Logic
 		if character == nil then return end
 		local dto = _ExpeditionMaintenanceRosterPolicyLogic:BuildMainView(view.GetSnapshot(),view.GetSelectedCharacterId(),view.GetSelectedItemId(),view.GetCharacterIds(),view.GetCharacterIndex()) or {radarStats=character.stats,appearance=character.appearance,personalityName=_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.retired_member")}
 		self:Control("Gallery/Quick/Name").TextGUIRendererComponent.Text = view.CharacterDisplayName(character)
-		self:Control("Gallery/Quick/Info").TextGUIRendererComponent.Text = string.format(
-			_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.quick_info"), tostring(character.level or 1), tostring(character.promotion or 0))
-		self:Control("Gallery/Quick/Personality").TextGUIRendererComponent.Text = string.format(
-			_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.personality_line"), dto.personalityName or _PresentationCopyCatalogLogic:Text("ui.maintenance.profile.personality_none"))
+		self:Control("Gallery/Quick/Info").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.quick_info"), { tostring(character.level or 1), tostring(character.promotion or 0) })
+		self:Control("Gallery/Quick/Personality").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.personality_line"), { dto.personalityName or _PresentationCopyCatalogLogic:Text("ui.maintenance.profile.personality_none") })
 		local stats = dto.radarStats or {}
-		self:Control("Gallery/Quick/Stats").TextGUIRendererComponent.Text = string.format(
-			_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.stats_grid"), tostring(stats.str or 0), tostring(stats.agi or 0),
-			tostring(stats.int or 0), tostring(stats.vit or 0), tostring(stats.sense or 0), tostring(stats.luck or 0))
+		self:Control("Gallery/Quick/Stats").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.stats_grid"), { tostring(stats.str or 0), tostring(stats.agi or 0), tostring(stats.int or 0), tostring(stats.vit or 0), tostring(stats.sense or 0), tostring(stats.luck or 0) })
 		if dto.appearance ~= nil then _AvatarAppearanceUILogic:ApplyVisible(self:Control("Gallery/Quick/Avatar"),dto.appearance) end
 	end
 
@@ -404,7 +398,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 				local promoText = band:GetChildByName("Promotion").TextGUIRendererComponent
 				promoText.Font = "Maple"
 				promoText.FontColor = Color.FromHexCode("#C7D2EC")
-					promoText.Text = string.format(_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.promotion_card"), tostring(character.promotion or 0))
+					promoText.Text = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.promotion_card"), { tostring(character.promotion or 0) })
 				local levelText = card:GetChildByName("Level").TextGUIRendererComponent
 				levelText.Font = "Maple"
 				levelText.FontColor = Color.FromHexCode("#1E293B")
@@ -598,8 +592,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 		self:Control("MemberChrome/Record").Enable = self.DetailTab == "RECORD"
 		local character = self:SelectedCharacter()
 			self:Control("MemberChrome/Header/Title").TextGUIRendererComponent.Text = character ~= nil
-				and string.format(_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.detail_title"), view.CharacterDisplayName(character),
-					tostring(character.level or 1), tostring(character.promotion or 0))
+				and _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.detail_title"), { view.CharacterDisplayName(character), tostring(character.level or 1), tostring(character.promotion or 0) })
 				or _PresentationCopyCatalogLogic:Text("ui.maintenance.detail.detail_fallback")
 		local locked = view.GetPolicyEditorMode() ~= "PRESET"
 		for _, name in ipairs({"Previous","Next","Close","Tab0","Tab1","Tab2"}) do self:Control("MemberChrome/Header/" .. name).ButtonComponent.Enable = not locked end
@@ -624,8 +617,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 			self:Control("CharacterTab/AvatarPanel/CharacterRecordButton").TextGUIRendererComponent.Text =
 				_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.appearance_change")
 			if character ~= nil then
-				self:Control("CharacterTab/AvatarPanel/Loyalty").TextGUIRendererComponent.Text = string.format(
-					_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.loyalty_line"), tostring(character.loyalty or 0))
+				self:Control("CharacterTab/AvatarPanel/Loyalty").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.loyalty_line"), { tostring(character.loyalty or 0) })
 				local loyaltyBar = self:Control("CharacterTab/AvatarPanel/LoyaltyBar")
 				local loyaltyFill = loyaltyBar:GetChildByName("Fill")
 				local loyaltyRatio = math.max(0, math.min(100, character.loyalty or 0)) / 100
@@ -635,8 +627,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 				local label = _PresentationCopyCatalogLogic:Text("ui.maintenance.detail.instructor_none")
 				for _,item in pairs(view.GetSnapshot().lifecycle ~= nil and view.GetSnapshot().lifecycle.instructors or {}) do
 					if type(item)=="table" and item.assignedCharacterId==character.characterId then
-						label = string.format(_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.instructor_line"),
-							_ExpeditionMaintenanceRosterPolicyLogic:InstructorDisplayName(item,1))
+						label = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.instructor_line"), { _ExpeditionMaintenanceRosterPolicyLogic:InstructorDisplayName(item,1) })
 						break
 					end
 				end

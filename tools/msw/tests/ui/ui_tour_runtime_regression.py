@@ -7,6 +7,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / 'tools/msw'))
 from mlua_test_harness import create_harness
+sys.path.insert(0, str(ROOT / 'tools' / 'msw' / 'tests'))
+from native_localization_test_support import install_native_localization
 
 
 class UITourRegression(unittest.TestCase):
@@ -14,6 +16,7 @@ class UITourRegression(unittest.TestCase):
         self.h = create_harness()
         self.h.load_class('UITourUILogic')
         self.h.load_class('UITourCatalogLogic')
+        install_native_localization(self.h)
         self.lua = self.h.lua
         copies = {}
         for file in sorted((ROOT / 'RootDesk/MyDesk/Data/Catalogs').glob('Locale*Data.csv')):
@@ -31,7 +34,6 @@ class UITourRegression(unittest.TestCase):
             TextGUIRendererInputComponent='MOD.Core.TextGUIRendererInputComponent'
             GridViewComponent='MOD.Core.GridViewComponent';SliderComponent='MOD.Core.SliderComponent'
             AlignmentType={Center=0,TopLeft=4}
-            _PresentationCopyCatalogLogic={Text=function(_,key)return localeCopies[key]or '문구 '..key end}
             _SoundService={PlaySound=function()end}
             _PresentationAssetCatalogLogic={GetRuid=function()return 'click-sound' end}
             _UILogic={SetSiblingIndex=function()end}
@@ -82,7 +84,7 @@ class UITourRegression(unittest.TestCase):
                 nextId=nextId+1
                 local e={Name=name,Id=tostring(nextId),Parent=parent,Enable=true,Visible=true,children={},components={},connections={}}
                 e.Children={ToTable=function()return e.children end}
-                e.UITransformComponent={RectSize=Vector2(500,300),anchoredPosition=Vector2(0,0),UIScale=Vector3(1,1,1),Pivot=Vector2(.5,.5)}
+                e.UITransformComponent={RectSize=Vector2(500,300),anchoredPosition=Vector2(0,0),UIScale=Vector3(1,1,1),Pivot=Vector2(.5,.5),AlignmentOption=0,AnchorsMin=Vector2(.5,.5),AnchorsMax=Vector2(.5,.5)}
                 e.UITransformComponent.Entity=e;e.components['MOD.Core.UITransformComponent']=e.UITransformComponent
                 return setmetatable(e,{__index=function(t,key)
                     if key=='EnabledInHierarchy'then return t.Enable and(not t.Parent or t.Parent.EnabledInHierarchy)end

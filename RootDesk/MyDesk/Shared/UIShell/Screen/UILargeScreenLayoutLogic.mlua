@@ -9,6 +9,7 @@ script UILargeScreenLayoutLogic extends Logic
 	property string PollLayoutKey = ""
 	property integer ContentLayoutPasses = 0
 	property table Ports = nil
+	property boolean FreezeInProgress = false
 
 	@ExecSpace("ClientOnly")
 	method void RegisterLayoutPort(string key, any callback)
@@ -30,12 +31,13 @@ script UILargeScreenLayoutLogic extends Logic
 		table.insert(self.Entries, {screen="APPEARANCE|CHARACTER_META", owner="/ui/CharacterDetailUI/ScreenRoot/Window", dim="/ui/CharacterDetailUI/ScreenRoot/Dim"})
 		self.AppliedKey = ""
 		self.PollElapsed = 0
+		self.FreezeInProgress = false
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
 		-- Geometry polling is a startup concern; animations cannot trigger layout after commitment.
-		if _UIViewportLayoutLogic.LayoutFrozen then return end
+		if _UIViewportLayoutLogic.LayoutFrozen or self.FreezeInProgress then return end
 		self.PollElapsed += delta
 		if self.PollElapsed < 0.1 then return end
 		self.PollElapsed = 0
@@ -92,8 +94,10 @@ script UILargeScreenLayoutLogic extends Logic
 	method boolean FreezeSessionLayout()
 		-- Finish device fitting and HOME controls before startup loading reveals the game.
 		if _UIViewportLayoutLogic.LayoutFrozen then return true end
+		if self.FreezeInProgress then return false end
 		if self.Entries == nil or _UISafeContentLayoutLogic.Profiles == nil
 			or _UIViewportLayoutLogic.ViewportKey == "" or _UIViewportLayoutLogic.SettlePasses > 0 then return false end
+		self.FreezeInProgress = true
 		_SlicedButtonPresentationLogic:RestoreAll()
 		self:PrepareViewport()
 		_UIViewportLayoutLogic:FitHome()
@@ -103,12 +107,14 @@ script UILargeScreenLayoutLogic extends Logic
 		_SlicedButtonPresentationLogic:FreezeRoot(_UIViewportLayoutLogic.HomeWindow)
 		_UIViewportLayoutLogic:FreezeLayout()
 		_SlicedButtonPresentationLogic:NormalizeVisible()
+		self.FreezeInProgress = false
 		return true
 	end
 
 	@ExecSpace("ClientOnly")
 	method void PrepareCurrentLayout()
 		-- One synchronous order, called before incoming opacity is allowed to rise.
+		if self.FreezeInProgress then return end
 		if _UIViewportLayoutLogic.LayoutFrozen and self:GetLayoutScreen() == "PRODUCT_HOME" then return end
 		_SlicedButtonPresentationLogic:RestoreAll()
 		if self.Entries == nil or _UISafeContentLayoutLogic.Profiles == nil then return end
@@ -116,6 +122,8 @@ script UILargeScreenLayoutLogic extends Logic
 		self:PrepareCurrent()
 		_UISafeContentLayoutLogic:PrepareCurrent(self:GetLayoutScreen())
 		self:PrepareChrome()
+		-- Native text measurement may yield; a completed HOME freeze owns the final geometry.
+		if self.FreezeInProgress or (_UIViewportLayoutLogic.LayoutFrozen and self:GetLayoutScreen() == "PRODUCT_HOME") then return end
 		local preparePort = (self.Ports or {})["prepare." .. _UIScreenStateLogic.CurrentScreen]
 		if preparePort ~= nil then preparePort() end
 		_SlicedButtonPresentationLogic:NormalizeVisible()
@@ -187,6 +195,7 @@ script UILargeScreenLayoutLogic extends Logic
 			if isvalid(header) then
 				local ht=header.UITransformComponent
 				ht.AlignmentOption=AlignmentType.TopCenter
+				ht.AnchorsMin=Vector2(0.5,1) ht.AnchorsMax=Vector2(0.5,1)
 				ht.Pivot=Vector2(0.5,1)
 				ht.anchoredPosition=Vector2(0,0)
 				ht.RectSize=Vector2(safe.x/t.UIScale.x,ht.RectSize.y)
@@ -196,6 +205,7 @@ script UILargeScreenLayoutLogic extends Logic
 				_UILogic:SetSiblingIndex(wh.UITransformComponent, 2)
 				local wt=wh.UITransformComponent
 				wt.AlignmentOption=AlignmentType.TopCenter
+				wt.AnchorsMin=Vector2(0.5,1) wt.AnchorsMax=Vector2(0.5,1)
 				wt.Pivot=Vector2(0.5,1)
 				wt.anchoredPosition=Vector2(0,12)
 				wt.RectSize=Vector2(math.max(2600, (safe.x/t.UIScale.x)*1.35), wt.RectSize.y)
@@ -207,6 +217,7 @@ script UILargeScreenLayoutLogic extends Logic
 					local bt=button.UITransformComponent
 					local inset=name=="DismissHomeButton" and 172 or 72
 					bt.AlignmentOption=AlignmentType.Center
+					bt.AnchorsMin=Vector2(0.5,0.5) bt.AnchorsMax=Vector2(0.5,0.5)
 					bt.Pivot=Vector2(0.5,0.5)
 					local s=math.min(1/t.UIScale.x,1/t.UIScale.y)
 					bt.UIScale=Vector3(s,s,1)
@@ -376,7 +387,11 @@ script UILargeScreenLayoutLogic extends Logic
 		local icon = button:GetChildByName("ThemeIcon")
 		if not isvalid(icon) then return end
 		local text = button.TextGUIRendererComponent
-		local width = text:GetPreferredWidth(text.Text) - text.Padding.left - text.Padding.right
+		-- Native localized labels store a key in Text; measure the rendered copy, not that key.
+		local width = text:GetPreferredWidth(text:GetLocalizedText()) - text.Padding.left - text.Padding.right
+		-- A prewarm pass can resume after FreezeRoot has rescaled the text and child icons.
+		-- Never overwrite that committed geometry with measurements started before the freeze.
+		if _UIViewportLayoutLogic.LayoutFrozen then return end
 		if width <= 0 then return end
 		local textCenter = (text.Padding.left - text.Padding.right) / 2
 		local iconOffset = 0
@@ -486,6 +501,8 @@ script UILargeScreenLayoutLogic extends Logic
 			end
 		end
 		t.AlignmentOption = AlignmentType.Center
+		t.AnchorsMin = Vector2(0.5,0.5)
+		t.AnchorsMax = Vector2(0.5,0.5)
 		t.Pivot = Vector2(0.5,0.5)
 		t.anchoredPosition = center
 		t.UIScale = Vector3(sx,sy,1)

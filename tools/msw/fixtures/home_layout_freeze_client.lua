@@ -11,7 +11,8 @@ local function fingerprint()
     local base="/ui/HeadquartersUI/ScreenRoot/Window/"
     local values={}
     for _, path in ipairs({"ContentRoot/HOME/ManagementButton", "ContentRoot/HOME/ManualButton",
-        "ContentRoot/HOME/WarehouseButton", "ContentRoot/HOME/ShopButton", "ContentRoot/HOME/ScoutButton", "ObjectivesButton"}) do
+        "ContentRoot/HOME/WarehouseButton", "ContentRoot/HOME/ShopButton", "ContentRoot/HOME/ScoutButton", "ObjectivesButton",
+        "SettingsButton", "StateText", "MiniGameTestButton"}) do
         local button=_EntityService:GetEntityByPath(base .. path)
         if not isvalid(button) then return "MISSING:" .. path end
         local t=button.UITransformComponent
@@ -46,7 +47,7 @@ probe.timer = _TimerService:SetTimerRepeat(function()
         if not _UIViewportLayoutLogic.LayoutFrozen then finish("NOT_FROZEN");return end
         probe.baseline=fingerprint()
         if string.find(probe.baseline,"MISSING:",1,true) then finish(probe.baseline);return end
-        log("HOMEFREEZE_CAPTURE frozen=true buttons=6 viewport=".._UIViewportLayoutLogic.ViewportKey)
+        log("HOMEFREEZE_CAPTURE frozen=true controls=9 viewport=".._UIViewportLayoutLogic.ViewportKey)
         probe.phase="ROUTES"
     elseif probe.index>0 and _UIScreenStateLogic.CurrentScreen~=expected[actions[probe.index]] then
         finish("OWNER_MISMATCH");return
