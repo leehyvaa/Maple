@@ -89,6 +89,19 @@ script OperatorWorkspaceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
 		-- Reads may be dropped by the RPC limiter. Release only this read, never retry a mutation.
+		if self._T.readTimeouts == nil then self._T.readTimeouts = {} end
+		local reads = { "caseListRequest", "caseReadRequest", "bulkListRequest", "auditDetailRequest", "restrictionRequest", "statusRequest", "deliveryRequest" }
+		for _, key in ipairs(reads) do
+			if _OperatorWorkspaceViewSupportLogic:AdvanceReadTimeout(self._T.readTimeouts, key, self._T[key] or "", delta, self:GetPolicy().OPS_UI_ACCOUNT_TIMEOUT_SECONDS) then
+				self._T[key] = ""
+				self._T.nextGridPage = nil
+				local path = "PageHost/GridPage/Coverage"
+				if key == "restrictionRequest" then path = "PageHost/ActionPage/ErrorText"
+				elseif key == "statusRequest" or key == "deliveryRequest" then path = "PageHost/ResultPage/Body" end
+				_OperatorWorkspaceViewSupportLogic:SetText(path, _OperatorWorkspaceViewSupportLogic:Reason("READ_TIMEOUT"))
+				log_warning("DE-OPS WORKSPACE_READ_TIMEOUT kind=" .. key)
+			end
+		end
 		if self.PageId ~= "ACCOUNT_EXPORT" or (self._T.exportRequest or "") == "" then return end
 		self._T.exportRequestAge = (self._T.exportRequestAge or 0) + delta
 		if self._T.exportRequestAge < self:GetPolicy().OPS_UI_EXPORT_TIMEOUT_SECONDS then return end
@@ -562,6 +575,7 @@ script OperatorWorkspaceUILogic extends Logic
 		self._T.nextGridPage = nil
 		self._T.bulkListRequest = ""
 		self._T.caseListRequest = ""
+		self._T.auditDetailRequest = ""
 		if _OperatorPlayerManagementUILogic ~= nil and _OperatorPlayerManagementUILogic.ClearRequests ~= nil then
 			_OperatorPlayerManagementUILogic:ClearRequests()
 		else
@@ -1254,7 +1268,7 @@ script OperatorWorkspaceUILogic extends Logic
 		if self.PageId ~= "AUDIT" then return end
 		if not ok or payload == nil then
 			self._T.nextGridPage = nil
-			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", tostring(code))
+			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:Reason(code))
 			return
 		end
 		self:AcceptGridRows(payload.rows or {}, payload.nextCursor or "")
@@ -1263,8 +1277,11 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OpenAudit(string operationId)
+		-- The read belongs to this page; a late reply cannot reopen an abandoned asset review.
 		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
 		if bridge == nil then return end
+		self._T.auditDetailPage = self.PageId
+		self._T.auditDetailVisit = self.VisitId
 		self._T.auditDetailRequest = "audit-detail-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
 		_GameRequestBridgeFeatureLogic:RequestGetOperatorAuditDetail(bridge, operationId, self._T.auditDetailRequest)
 	end
@@ -1704,6 +1721,7 @@ script OperatorWorkspaceUILogic extends Logic
 			else self:ApplyCommit(payload, envelope.ok, envelope.code) end
 		elseif event.Action == "GetOperatorAuditDetail" and envelope.clientActionId == self._T.auditDetailRequest then
 			self._T.auditDetailRequest = ""
+			if self._T.auditDetailPage ~= nil and (self.PageId ~= self._T.auditDetailPage or self.VisitId ~= self._T.auditDetailVisit) then return end
 			self:NavigatePage("OPERATION_RESULT")
 			local intent = payload ~= nil and payload.intent or nil
 			local result = payload ~= nil and payload.result or nil

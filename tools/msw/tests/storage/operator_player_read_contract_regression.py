@@ -11,6 +11,8 @@ ROOT = Path(__file__).resolve().parents[4]
 import sys
 sys.path.insert(0, str(ROOT / 'tools/msw'))
 from mlua_test_harness import create_harness, lower_continue
+sys.path.insert(0, str(ROOT / 'tools/msw/tests'))
+from native_localization_test_support import install_native_localization
 
 HANDLER = re.compile(r'^\thandler\s+(\w+)\((.*?)\)\s*\n(.*?)^\tend\s*$', re.M | re.S)
 
@@ -33,7 +35,7 @@ class OperatorPlayerReadContractTests(unittest.TestCase):
         for name in ['OperatorAccountFieldCatalogLogic', 'OperatorInspectionPolicyLogic',
                      'OperatorPlayerDirectoryLogic', 'OperatorPlayerDetailLogic',
                      'OperatorAccountPresenterLogic', 'OperatorPlayerManagementUILogic',
-                     'OperatorWorkspaceUILogic']:
+                     'OperatorWorkspaceUILogic', 'OperatorWorkspaceViewSupportLogic']:
             self.h.load_class(name)
         self.h.load_class('OperationsAdminUILogic', {'SelectRow', 'ResetSession', 'Copy'})
         bind_handlers(self.h, 'OperatorPlayerManagementUILogic')
@@ -48,9 +50,10 @@ class OperatorPlayerReadContractTests(unittest.TestCase):
             db = {}
             stores = {}
             _UtilLogic.ElapsedSeconds = 100
+            Environment.IsMakerPlay = function() return true end
+            _EntityService = { GetEntityByPath = function() return nil end }
             _OperatorAuthorizationLogic = { HasCapability = function() return allowRead end }
             _OperationalFlagLogic.IsFeatureEnabled = function() return true end
-            _PresentationCopyCatalogLogic = { Text = function(_, key) return key end }
             _UIScreenStateLogic = { CurrentScreen = "", TransitionRetainedRoot = nil }
             _UIScreenHistoryLogic = { CaptureCurrent = function() end, Back = function() end }
             _UIPresentationEventBusLogic = {
@@ -119,6 +122,7 @@ class OperatorPlayerReadContractTests(unittest.TestCase):
             admin.AccountDetail = { Text = "" }
             admin.ConfirmPopup = { Enable = false }
             admin.KeyInput = { Text = "" }
+            admin.ValueInput = { Text = "" }
             admin.CanInspectAccount = true
             admin.CurrentTab = "ACCOUNT"
             admin.RefreshSelection = function() end
@@ -262,6 +266,8 @@ class OperatorPlayerReadContractTests(unittest.TestCase):
                 error("list walk did not finish")
             end
         ''')
+
+        install_native_localization(self.h)
 
     def test_confirmed_pages_cover_each_account_once_in_sort_order(self):
         self.h.lua.execute(r'''

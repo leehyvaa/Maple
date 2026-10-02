@@ -13,6 +13,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / "tools/msw"))
 from mlua_test_harness import create_harness
+sys.path.insert(0, str(ROOT / 'tools/msw/tests'))
+from native_localization_test_support import install_native_localization
 
 
 class OperatorFormPayloadTests(unittest.TestCase):
@@ -40,7 +42,6 @@ class OperatorFormPayloadTests(unittest.TestCase):
                 encoding="utf-8-sig", newline="") as stream:
             self.lua.globals().localeCopies = self.lua.table_from({r["Key"]: r["ko"] for r in csv.DictReader(stream)})
         self.lua.execute(r'''
-            _PresentationCopyCatalogLogic = {Text=function(_,key)return localeCopies[key] or key end}
             _DataService = { GetTable = function(_, name)
                 assert(name == "CommandDefinitionData")
                 return { GetRowCount = function() return #commandRows end,
@@ -169,6 +170,8 @@ class OperatorFormPayloadTests(unittest.TestCase):
                 for i, value in ipairs(values) do admin:Field(i-1).Text = value end
             end
         ''')
+
+        install_native_localization(self.h)
 
     def test_restored_notice_editor_preserves_priority_interval_duration_and_literal_text(self):
         self.lua.execute(r'''

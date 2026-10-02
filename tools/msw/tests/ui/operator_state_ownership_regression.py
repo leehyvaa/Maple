@@ -78,7 +78,7 @@ class OperatorStateOwnershipRegression(workspace_base.OperatorWorkspaceTests):
             deliver_workspace("GetOperatorAuditDetail", "audit-detail", {
                 operationId = "reclaim-src-1", intent = { action = "RECLAIM_ASSETS", target = { profileCode = "PROFILE02" } },
                 result = { effectState = "COMMITTED" } })
-            workspace:SetInput("PageHost/ActionPage/Reason", "investigation")
+            _OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Reason", "investigation")
             workspace:ReviewDraft()
             deliver_workspace("PreviewOperatorRestore", restorePreviewId, {
                 previewId = "restore-appr-1", targetProfileCode = "PROFILE02", sourceOperationId = "reclaim-src-1",

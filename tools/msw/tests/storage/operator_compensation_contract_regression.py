@@ -25,6 +25,8 @@ class OperatorCompensationContractRegression(unittest.TestCase):
         self.assertNotIn("OPERATOR_SELF_COMPENSATION_ENABLED", source)
         self.lua = self.h.lua
         self.lua.execute(r"""
+            _PersistenceDomainRegistryLogic = { GeneralMailKey = "GeneralMail",
+                GetDescriptor = function() return { warnBytes = 48000 } end }
             memory, audits, logs, flagReads = {}, {}, {}, {}
             nativeWrites, casWrites, sequence = 0, 0, 0
             hideQueueReads, dropQueueAck = 0, false
@@ -61,7 +63,6 @@ class OperatorCompensationContractRegression(unittest.TestCase):
             _MailCatalogLogic = {EnsureLoaded=function() return true end, MailTemplates={
                 FIXTURE_A={enabled=true, title="fixture A", message="test", sender="test", retentionDays=7, attachmentJson='{"gold":10}'},
                 FIXTURE_B={enabled=true, title="fixture B", message="test", sender="test", retentionDays=7, attachmentJson='{"gold":20}'}}}
-            _DiagnosticLogLogic = {}
             _SharedStoragePolicyCatalogLogic = {WaitBeforeCasRetry=function() end}
             DataStorageKeyInfo = function(key, version, tag) return {Key=key, Tag=tag} end
             function log(message) table.insert(logs, tostring(message)) end

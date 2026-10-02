@@ -232,14 +232,14 @@ class EconomicEvidenceTests(unittest.TestCase):
             _MonetizationCatalogLogic={FindShopProduct=function()return product end}
             local d={schemaVersion=4,dataVersion=1,wallet={meso=1000},appliedOps={schemaVersion=1},
                 appliedOpOrder={},convenience={cosmetics={}}}
-            local r=_CommerceEntitlementDomainLogic:PurchaseShopProductState(d,{}, {},'cosmetic_1',1,'req-1',1000)
+            local r=_CommerceEntitlementDomainLogic:PurchaseShopProductState(d,{}, {},'cosmetic_1',1,'shop-v1:req-1',1000)
             assert(r.ok and d.wallet.meso==900 and #d.supportReceipts==1)
             local receipt=d.supportReceipts[1]
-            assert(receipt.totalPrice==100 and receipt.quantity==1 and receipt.requestId=='req-1')
+            assert(receipt.totalPrice==100 and receipt.quantity==1 and receipt.requestId=='shop-v1:req-1')
             product.price=200
-            r=_CommerceEntitlementDomainLogic:PurchaseShopProductState(d,{}, {},'cosmetic_1',1,'req-1',2000)
+            r=_CommerceEntitlementDomainLogic:PurchaseShopProductState(d,{}, {},'cosmetic_1',1,'shop-v1:req-1',2000)
             assert(r.ok and r.duplicate and #d.supportReceipts==1 and receipt.totalPrice==100 and d.wallet.meso==900)
-            r=_CommerceEntitlementDomainLogic:PurchaseShopProductState(d,{}, {},'cosmetic_1',2,'req-1',2000)
+            r=_CommerceEntitlementDomainLogic:PurchaseShopProductState(d,{}, {},'cosmetic_1',2,'shop-v1:req-1',2000)
             assert(not r.ok and #d.supportReceipts==1)
         ''')
 

@@ -402,10 +402,10 @@ script PlacementCombatEffectsPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ShowPassiveIcon(table record, string skillId, table visual)
-		-- Permanent stat effects keep a small skill icon after their opening clip ends.
+		-- Battle allies use the fixed skill HUD; previews retain their standalone passive icons.
 		if _CombatInspectionPresenterLogic.Active then
 			for _, entry in pairs(_CombatInspectionPresenterLogic.Records) do
-				if entry.record == record and entry.data ~= nil then return end
+				if entry.record == record and (record.team == "PARTY" or entry.data ~= nil) then return end
 			end
 		end
 		record.passiveIcons = record.passiveIcons or {}
