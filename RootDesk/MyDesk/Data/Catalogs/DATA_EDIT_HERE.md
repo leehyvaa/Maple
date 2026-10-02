@@ -337,7 +337,7 @@ BGMTrackData의 19개 상태는 기존 화면 상태에 NODE_DANGER, 5개 THEME_
 7. RUID는 규칙 표가 아니라 `*VisualData.csv`, `PresentationAssetData.csv`, SFX 전용 `AudioCueData.csv`, BGM 전용 `BGMTrackData.csv`, 플랫폼 슬롯 전용 `PresentationAssetVariantData.csv`에 둡니다.
 8. 기존 호환 ID는 삭제하지 않고 `*AliasData.csv`에서 canonical ID로 연결합니다.
 9. `.mlua`에는 한국어 문구를 직접 쓰지 않습니다. 클라이언트 화면 문구는 LocaleDataSet, 서버 DTO·우편 문구는 `SystemTextData.csv`에서 안정 key로 가져옵니다.
-10. `Locale*Data.csv`의 자동 생성된 `en` 값은 한국어 fallback으로 시작할 수 있습니다. 화면에 바로 노출되는 행은 같은 변경에서 실제 영문을 채우고, key와 Source는 바꾸지 않습니다. 수동 탐험 사건 `ui.manual.176` 이후는 영문이 채워진 상태입니다.
+10. `Locale*Data.csv`의 자동 생성된 `en` 값은 한국어 fallback으로 시작할 수 있습니다. 화면에 바로 노출되는 행은 같은 변경에서 실제 영문을 채웁니다. key는 유지하고 Source는 항상 ko와 같은 한국어 원문으로 맞춥니다. 수동 탐험 사건 `ui.manual.176` 이후는 영문이 채워진 상태입니다.
 11. 번역 행은 도메인별 8개 파일로 나뉘어 있고, 어느 파일에 들어갈지는 key prefix가 결정합니다(`ui.manual.` → `LocaleAdventureData`, `ui.shop.` → `LocaleEconomyData` 등). 직접 고르지 말고 `tools/msw/lib/locale_partition_contract.cjs`의 prefix 표를 먼저 확인합니다. 어느 규칙에도 안 맞는 key는 `LOCALE_ROUTE_UNOWNED`로, 잘못된 파일에 넣은 key는 `LOCALE_ROUTE_WRONG_FILE`로 차단됩니다.
 
 ## 새 데이터셋을 추가할 때
@@ -362,7 +362,7 @@ node tools/msw/inventory/hardcode_inventory.cjs --summary
 node tools/msw/inventory/hardcode_inventory.cjs --name=AutoExplorationLogic --all
 ```
 
-첫 명령은 CSV 열 수, UserDataSet·LocaleDataSet UUID, manifest 등록·최소 행·PK 중복, 문구 key 누락·고아, 코드 내 한국어 리터럴, raw RUID, 클래스 순환과 계층 역참조를 함께 검사합니다. 두 번째 명령은 사람이 검토할 DB 인벤토리이고, 세 번째 명령은 데이터로 옮길 후보 숫자·ID·인라인 표를 우선순위로 보여 줍니다. 새 UI 문구를 대량 이관할 때만 `node tools/msw/builders/sync_ui_copy_catalog.cjs`를 실행하고 생성된 `ko`/`en` 행을 검수합니다. 그 다음 Maker에서 Stop → Refresh Workspace → Build Error 0 → Play → runtime Error 0과 `DE-ARCH PROJECT_READY`를 확인합니다.
+첫 명령은 CSV 열 수, UserDataSet·LocaleDataSet UUID, manifest 등록·최소 행·PK 중복, 문구 key 누락·고아, 코드 내 한국어 리터럴, raw RUID, 클래스 순환과 계층 역참조를 함께 검사합니다. 두 번째 명령은 사람이 검토할 DB 인벤토리이고, 세 번째 명령은 데이터로 옮길 후보 숫자·ID·인라인 표를 우선순위로 보여 줍니다. 새 UI 문구를 대량 이관할 때만 `node tools/msw/builders/sync_ui_copy_catalog.cjs`를 실행하고 생성된 `Source`(한국어 원문)·`ko`·`en` 행을 검수합니다. UI를 재생성하거나 번역 연결을 추가한 뒤에는 `node tools/msw/builders/generate_localized_ui_bindings.cjs --publish` → `node tools/msw/audit_localization.cjs`를 실행합니다. 정적 키 라벨을 스크립트 번역문으로 덮어쓰지 않습니다. 이름·입력값·계정 코드는 번역하지 않으며 입력 안내는 PlaceHolder에 별도로 연결합니다. 그 다음 Maker에서 Stop → Refresh Workspace → Build Error 0 → Play → runtime Error 0과 `DE-ARCH PROJECT_READY`를 확인합니다.
 
 전체 클래스 책임과 저장 흐름은 `Docs/Architecture_Guide.md`, 상세 에셋 교체는 `Docs/Asset_Management_Guide.md`, 저장 payload 계약은 `Docs/GDD_Appendices/02_DB_Table_Spec.md`를 봅니다.
 
@@ -430,7 +430,9 @@ WorldShop CHARGE 상품은 판매를 종료할 때 ShopProductData.csv의 enable
 
 로딩 재생성은 기본 dry-run이며 `--publish`를 명시할 때만 저장한다. 공유 번역의 `ui.loading.*` 이외 레코드는 원래 순서와 셀 표현을 보존하고, 공용 CSV 파서가 허용하는 마지막 빈 줄도 유지한다. 변경 후 `node --test tools/msw/tests/tooling/loading_catalog_generation.test.cjs tools/msw/tests/tooling/loading_artwork_integrity.test.cjs`로 재생성 멱등성과 에셋 연결을 확인한다.
 
-협곡은 `themeId`/`routeTag`가 CANYON이어도 기존 `TIP_UNDERWATER_*` 및 `ui.loading.*.underwater*` 식별자를 호환용으로 유지한다. 각 `Locale*Data.csv`는 `Key.localeCompare(otherKey, "en")` 순으로 정렬하고 모든 활성 언어의 번역값을 채운다. 새 번역 키는 같은 변경에서 `ContentLocaleKeys.csv`에도 등록한다. 전체 키 목록의 정규 출력은 `generate_phase10_locale_visual_data.cjs`가 소유하지만, 정렬 오류·빈 번역·등록 누락을 자동으로 고치지는 않고 먼저 거절한다. 입력과 키 집합을 맞춘 뒤 dry-run으로 변경 범위를 확인하고 게시한 후 `audit_phase10_data.cjs`로 검사한다. 이 감사는 `tooling` 및 전체 호스트 검사에도 등록되어 있다.
+협곡은 `themeId`/`routeTag`가 CANYON이어도 기존 `TIP_UNDERWATER_*` 및 `ui.loading.*.underwater*` 식별자를 호환용으로 유지한다. 각 `Locale*Data.csv`는 `Key.localeCompare(otherKey, "en")` 순으로 정렬하고 모든 활성 언어의 번역값을 채운다. 새 번역 키는 같은 변경에서 `ContentLocaleKeys.csv`에도 등록한다. 전체 키 목록의 정규 출력은 `generate_phase10_locale_visual_data.cjs`가 소유하지만, 정렬 오류·활성 언어의 빈 번역·등록 누락을 자동으로 고치지는 않고 먼저 거절한다. 입력과 키 집합을 맞춘 뒤 dry-run으로 변경 범위를 확인하고 게시한 후 `audit_phase10_data.cjs`로 검사한다. 이 감사는 `tooling` 및 전체 호스트 검사에도 등록되어 있다.
+
+로컬라이제이션 열은 8개 표 모두 `Key,Source,Note,ko,en,zh-cn,zh-tw,ja,es` 순서다. 현재 ko/en은 활성이고 간체·번체·일본어·스페인어는 빈 열만 추가했다. LanguageOptionData의 해당 네 행은 enabled=false다. 번역을 채운 후에만 enabled=true로 바꾸며, 빈 셀이 남으면 감사가 실패한다. 릴리즈 지원 언어 등록은 Maker에서 별도로 진행한다. 로딩·마법각인 재생성기는 Source를 한국어로 유지하고 기존 추가 언어의 번역을 보존한다. 이미 번역된 원문을 바꾸면 LOCALE_RETRANSLATION_REQUIRED로 중단하므로 원문과 번역을 함께 검토한다. 마법각인 생성기는 기존 상품의 가격·설명·worldProductId·순서를 유지하며 상품 설명과 기존 한국어 번역이 다르면 LOCALE_SOURCE_REVIEW_REQUIRED로 중단한다. 현재 주문서/정제석 가격은 각각 차원 결정 2/1개이고 정제석은 등급 상승 대신 옵션 수치를 재설정한다. 새 UI 문구 생성도 활성 언어의 번역 누락을 저장 전에 차단한다.
 
 ### 테마별 몬스터 약점 (2026-09-10)
 
@@ -532,7 +534,7 @@ Maker 테스트에서는 운영자 콘솔의 `invasion`(별칭 `invasionnext`, `
 
 ### 운영 관리 화면 문구
 
-현재 운영 화면의 제목·버튼·표 머리글은 `patch_operations_admin_ui.cjs`가 한글 본문으로 넣는다. `IsLocalizationKey`는 꺼 둔다. 이벤트·예약 공지·기능·전체 우편은 `Content/Editor`의 `Label0`~`Label6`과 기존 `ui.p2.admin2.*` 문구를 사용하는 목록/편집기로 연다. 단계 안내와 최종 확인은 콘솔 이동 없이 같은 화면에서 실행하는 흐름을 설명한다. 일정 입력은 한국 시간이며 저장값은 계속 Unix UTC 밀리초다. 예약 공지의 서버 전달 순서는 시작/종료/반복 간격/표시 시간/우선순위/본문이다. 우편 템플릿의 제목·본문·보낸 이·보관 기간은 운영 조회 응답에 포함되며, 전체 우편과 선택 계정 보상에서 템플릿을 골라 사용한다.
+현재 운영 화면의 제목·버튼·표 머리글은 `patch_operations_admin_ui.cjs`가 한글 본문으로 넣는다. 재생성 뒤 `generate_localized_ui_bindings.cjs --publish`가 고정 제목·버튼·표 머리글을 LocaleDataSet 키로 연결하고 `IsLocalizationKey`와 `AllowAutomaticTranslation`을 켠다. 편집 값은 DYNAMIC으로 유지한다. 이벤트·예약 공지·기능·전체 우편은 `Content/Editor`의 `Label0`~`Label6`과 기존 `ui.p2.admin2.*` 문구를 사용하는 목록/편집기로 연다. 단계 안내와 최종 확인은 콘솔 이동 없이 같은 화면에서 실행하는 흐름을 설명한다. 일정 입력은 한국 시간이며 저장값은 계속 Unix UTC 밀리초다. 예약 공지의 서버 전달 순서는 시작/종료/반복 간격/표시 시간/우선순위/본문이다. 우편 템플릿의 제목·본문·보낸 이·보관 기간은 운영 조회 응답에 포함되며, 전체 우편과 선택 계정 보상에서 템플릿을 골라 사용한다.
 
 ### 창고 장비 표시 데이터 (2026-09-14)
 
@@ -617,7 +619,7 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 ### 챔피언스 생성 명단·점수·보관
 
-`ChampionsRuleData.csv`의 `PROCEDURAL_MEMBER_DEFAULT_*`는 제출 명단의 누락 필드, `PROCEDURAL_EMPTY_*`는 모집단이 비었을 때의 기본값입니다. `PROCEDURAL_*_BP`와 `PROCEDURAL_BASE_STAT_MIN`·`PROCEDURAL_POWER_STAT_DIVISOR`가 생성 대원의 역할별 능력치를 결정합니다. `STRATEGY_SCORE_MULTIPLIER_*`, `BOSS_STRATEGY_WIN_MODULUS`, `OTHER_STRATEGY_WIN_MODULUS`는 기존 점수·보스 승 판정, `COMPLETED_MATCH_KEEP_COUNT`·`REPLAY_BUNDLE_KEEP_COUNT`는 각각 보관 개수를 소유합니다. 필수 규칙 누락은 로드 거부이며 `ROUND_PREP_MS`를 읽지 못하면 60초 기본값으로 진행하지 않습니다.
+`ChampionsRuleData.csv`의 `PROCEDURAL_MEMBER_DEFAULT_*`는 제출 명단의 누락 필드, `PROCEDURAL_EMPTY_*`는 모집단이 비었을 때의 기본값입니다. `PROCEDURAL_*_BP`와 `PROCEDURAL_BASE_STAT_MIN`·`PROCEDURAL_POWER_STAT_DIVISOR`가 생성 대원의 역할별 능력치를 결정합니다. `STRATEGY_SCORE_MULTIPLIER_*`, `BOSS_STRATEGY_WIN_MODULUS`, `OTHER_STRATEGY_WIN_MODULUS`는 기존 점수·보스 승 판정, `COMPLETED_MATCH_KEEP_COUNT`는 완료 경기 보관 수를 소유합니다. `REPLAY_BUNDLE_KEEP_COUNT`는 리플레이 메타데이터의 기본 보관 수입니다. 실제 참가자별 최신 번들은 이 수를 넘더라도 보존하며 AI 참조는 보호하지 않습니다. 공동 번들은 모든 실제 참가자에게 더 최신 결과가 생긴 뒤 정리할 수 있습니다. 필수 규칙 누락은 로드 거부이며 `ROUND_PREP_MS`를 읽지 못하면 60초 기본값으로 진행하지 않습니다.
 
 탐험 기본 이동력은 `HIDDEN_BOSS_DEFAULT_MOBILITY`·`DIMENSIONAL_BOSS_DEFAULT_MOBILITY`·`ALTAR_FALLBACK_BOSS_MOBILITY`, 제단 비용/대기 틱은 `ALTAR_CRYSTAL_OFFERING_COUNT`·`ALTAR_SUMMON_DELAY_TICKS`입니다. 채광 경험치 상한·자원 변화 보관·유적 확률·인접 감지·기록 체력 경계·자동 탐색 순위·진행 간격은 `MINING_EXPERIENCE_BONUS_CAP_BP`, `RESOURCE_DELTA_RETAINED`, `RUINS_FARMING_ENCOUNTER_CHANCE_PERCENT`, `ADJACENT_RIVAL_SENSE_DIFFERENCE_MIN`, `JOURNAL_*_PERCENT_MIN`, `FRONTIER_*`, `LIVE_AUTO_STEP_INTERVAL_MS`를 수정합니다. v1 저장본의 붕괴 180턴·경고 30/15턴은 저장 호환 상수이며 현행 v2 tick 설정과 별개입니다.
 
@@ -696,7 +698,7 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 위 값은 기존 구현과 동일하다. CSV 행을 추가/삭제하면 DataSetManifestData의 선언 행수도 함께 바꾼다. 로더는 필수 키·형식·범위를 검증하고 부분 로드를 게시하지 않는다. 설정을 위해 DataStorage를 새로 조회하지 않는다. 문의 업로드 토큰의 유효 시간 검사는 기존 SupportPolicyData.UPLOAD_TTL_MS를 함께 사용한다.
 
-고유 단계의 서버 권위는 서버 전용 PromotionProgressionData다. 공개 스킬 표의 클라이언트 조회를 위해 서버 전용 표를 공개로 바꾸지 않는다. 투어용 ui.ops.tour.* 문구는 LocaleOperationsData가 소유한다. ContentLocaleKeys는 모든 로케일 표의 실제 키 합집합이며 LocalizedUIBindingData는 실제 UI UUID에 연결한다.
+고유 단계의 서버 권위는 서버 전용 PromotionProgressionData다. 공개 스킬 표의 클라이언트 조회를 위해 서버 전용 표를 공개로 바꾸지 않는다. 투어용 ui.ops.tour.* 문구는 LocaleOperationsData가 소유한다. ContentLocaleKeys는 모든 로케일 표의 실제 키 합집합이며 LocalizedUIBindingData는 `uiPath`와 `textField`로 실제 UI Text/PlaceHolder에 연결한다. `textMode=STATIC`은 네이티브 키 저작 색인, `DYNAMIC`은 스크립트 초기값이다. UUID는 UIBuilder가 보존한다. 본부 미니게임 테스트 버튼은 `LocaleAdventureData`의 기존 `ui.minigame.test.title`을 STATIC으로 연결하며, 테마 재생성에서도 빈 문구로 지우지 않는다.
 
 master/events.json의 pool_tail_event_ids는 기존 이벤트 풀 마지막 순서를 보존하는 저작 입력이다. 마스터 manifest에는 boss_skills·monster_skill_balance_v2 참조와 monster_skill_animations·skill_icons 생성 입력도 등록한다. Archive 자료와 런타임 CSV를 임의로 서로 덮어쓰지 않는다.
 
@@ -715,3 +717,7 @@ master/events.json의 pool_tail_event_ids는 기존 이벤트 풀 마지막 순�
 ### ??? ?? ??
 
 EquipmentVisualData? 82? ??? EquipmentCatalogData.level? ??? equipmentLevel? ???. ?? ? 10?? ? ??? ?? ?? ???. ProjectCurrentItem? ?? ???? ?? ????? ???? ? ??? ???? ????. ?? ???? ???????? ??? ????.
+
+### 챔피언십 공유 상태 갱신
+
+UIPresentationRuleData의 CHAMPIONS_REFRESH_TICK_SECONDS(5)는 알림 반영 최소 간격, CHAMPIONS_REFRESH_FALLBACK_SECONDS(15)는 대기·경기 중 재확인 간격, CHAMPIONS_READ_TIMEOUT_SECONDS(30)는 응답 없는 조회 교체와 명령 결과 재확인 시간이다. 명령은 자동 재전송하지 않는다. TICK ≤ FALLBACK ≤ TIMEOUT을 지키며 TICK은 5초 이상이다. 대회 편성 마감·매치 인원·서버 경기 규칙은 이 UI 표로 바꾸지 않는다.

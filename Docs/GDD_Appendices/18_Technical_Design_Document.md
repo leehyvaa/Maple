@@ -442,7 +442,10 @@ LiveOps는 override CAS 성공 뒤 `LiveOpsRevisionChangedEvent(PolicyKey, Revis
 ### 7.2 LocaleDataSet
 
 - 서버는 report.boss_defeated 같은 key와 값만 보낸다.
-- .localedataset + .csv에 Key, Source, Note, 언어 열을 둔다.
+- Default 방식의 .localedataset + .csv 8개에 Key, Source, Note, ko, en, zh-cn, zh-tw, ja, es 열을 둔다. WebSync는 사용하지 않는다. Source는 한국어 원문이며 WorldConfig.SourceLanguage=ko다. ko/en만 번역이 완성된 활성 언어다. 중국어 간체·번체·일본어·스페인어 열은 비어 있으며 LanguageOptionData.enabled=false로 준비한다.
+- 정적 Text/PlaceHolder에는 키를 직접 연결하고 IsLocalizationKey=true, AllowAutomaticTranslation=true로 저작한다. 입력값·이름·계정 코드에는 키 플래그를 켜지 않으며 자동번역도 적용하지 않는다.
+- 인수·수치가 포함된 문구는 ClientOnly GetTextFormat/SmartFormat으로 처리한다. printf 형식의 기존 데이터는 FormatLegacy에서 정밀도를 보존하며 네이티브 포맷으로 넘긴다.
+- 언어는 MSW CurrentLocaleId가 소유한다. 지원 언어 ko/en 등록과 미지원 언어의 자동번역 선택은 릴리즈 설정·MSW 월드 언어 메뉴에서 확인한다. 준비 중인 언어는 8개 표의 번역을 모두 작성하고 enabled=true 및 로컬라이제이션 감사를 통과한 뒤 지원 언어로 등록한다. enabled는 프로젝트 번역 검증·목록 설정이며 MSW 릴리즈 설정을 변경하지 않는다.
 - _LocalizationService는 ClientOnly다.
 - locale key 누락은 출시 검증 실패다.
 
@@ -1321,6 +1324,21 @@ Replay는 서버 event의 시각 재생이다. Client가 reward나 victory를 �
 
 ### 18.3 챔피언십 아카이브 저장 계약
 
+#### 1인 월드 인스턴스 간 챔피언십
+
+- 릴리즈 최대 인원은 1이다. `EndgameApplicationLogic`은 각 요청에서 공용 `season:<seasonId>`를 읽고 등록·대기열·편성·마감 처리를 적용한다. 충돌하면 다시 읽어 명령을 재적용한다. 원격 참가자의 Entity 조회·Room 이동은 없다.
+- `ChampionsSeasonPartStorageLogic.CommitSeasonManifest`는 없는 키에 `UpdateAndWait`를 호출하지 않는다. 최초 생성은 `DE_CHAMPIONS_INIT_V1`의 시즌 키 원자 증가에서 1을 받은 작성자만 `SetAndWait`한다. 이후에는 읽은 manifest 원문과 비교하는 CAS만 허용한다. 초기화는 공용 게임 문서 생성에 한정하며 계정·서버 소유권이나 장애 인계가 아니다. 저장 응답 유실은 재조회로 확인하고 불확실한 Set을 반복하지 않는다. 명백한 크레딧 거절과 키 부재가 함께 확인된 경우에만 초기화 카운터를 되돌린다.
+- 시즌 조각·아카이브를 먼저 저장한 뒤 manifest를 확정하는 기존 순서를 유지한다. 성공한 저장만 `ChampionsSeasonChangedEvent(SeasonId)`를 알린다. 1초 안의 알림을 시즌별로 합치며 알림 오류는 이미 확정된 저장 결과를 실패로 바꾸지 않는다. 이벤트에는 명단·계정 식별자·전투 결과가 없다.
+- `ChampionsSeasonRefreshLogic`은 `MODAL/PRODUCT_HOME`의 `CHAMPIONS`가 열려 있을 때 기존 인증된 `RequestGetSeason` 경로를 사용한다. 알림 기반 조회는 최소 5초 간격, 대기·경기 중 누락/마감 재확인은 15초 간격이며 `UIPresentationRuleData`의 `CHAMPIONS_REFRESH_*`가 소유한다. 리플레이나 다른 화면에서는 조회하지 않는다. 진행 중 명령과 조회의 요청 ID를 보존하고, 30초 무응답 조회는 교체하고 명령 응답 유실은 조회로 재확인한다(`CHAMPIONS_READ_TIMEOUT_SECONDS`). 늦은 이전 응답은 기존 ID 검사에서 제외한다.
+- 서버 작업은 접속자의 요청으로 진행된다. 모든 참가자가 떠난 동안 실행 중인 서버를 자체 유지하지 않으며, 다음 조회에서 공용 UTC 마감 시각을 기준으로 처리한다.
+
+검증은 [릴리즈 런북](../Operations/Release_Runbook.md#챔피언십연맹-장애)에 기록한다. 호스트의 6개 격리 환경은 통신/DB 대역을 사용하며, Maker 네이티브 저장 검사·단일 인스턴스 이벤트 전달 검사와 실제 게시 다중 계정 검증을 구분한다.
+
+리뷰 보완: 최초 manifest의 부재/손상 조회는 생성 카운터 증가 **전에** 끝낸다. 단순 조회 장애로 유일한 생성 기회를 잃지 않게 하며, Set 응답이 불확실할 때 생성권을 임의로 넘기지 않는 보호는 유지한다. 비동기 알림 발송 자체가 예외를 던져도 경고로 격리하고 나머지 시즌 알림을 계속 처리한다. 클라이언트는 성공한 시즌 DTO를 받기 전까지 재확인 필요 상태를 유지한다. `BeginChampionsMutation`으로 등록·대기열·편성 명령을 한 번에 하나만 보내고, 30초간 응답이 없으면 기존 명령 ID를 폐기한 뒤 `GetSeason`만 요청한다. 명령을 자동 재전송하지 않으며 재확인이 성공하기 전에는 새 명령도 보내지 않는다. 일반 조회가 진행 중일 때 사용자가 새 명령을 내리면 기존 조회 ID를 무효화하는 경로는 유지한다.
+
+#### 리플레이 포맷과 보관
+
+- `ChampionsMatchDomainLogic.PruneReplayBundles`는 실제 참가자별 최신 리플레이 메타데이터를 먼저 보호한다. `REPLAY_BUNDLE_KEEP_COUNT`(20)는 기본 이력 보관 수이며 보호할 서로 다른 번들이 더 많으면 그 수까지 보존한다. 공동 번들은 실제 참가자 모두에게 더 최신 결과가 생긴 뒤에만 정리 대상이 된다. AI 참조는 보관을 고정하지 않는다. 기존 시즌의 누락·다른 소유자 참조는 남아 있는 viewer 정보로 복구하고, 제거한 번들의 인덱스도 정리한다. 이미 삭제된 과거 메타데이터를 복원하는 기능은 아니다.
 - 소유자는 `ChampionsReplayArchiveStorageLogic`이다. `BuildChampionshipRawReplay`는 live party의 `lastCombatReplay`를 바꾸지 않고, 아카이브 party에서만 이 중복 필드를 복사하지 않는다. 전투 재생 원본은 `battleReplays`에 유지한다.
 - 저장 포맷 `CHAMPIONS_REPLAY_KEYS_1`은 반복 객체 필드명을 `fields` 사전에 한 번 두고 `payload`에서 별칭으로 참조한다. 숫자·문자열·boolean cue 값은 유지하고 로드 시 원래 키로 복원한다. `CopyJsonSafe`는 객체의 `false`도 보존한다. 이전의 코덱 없는 단일 JSON 아카이브도 읽는다.
 - 기존 root key `championship-replay:<cacheKey>`와 `SEASON_STORAGE_NAME`을 유지한다. 값당 한도는 `min(MAX_PAYLOAD_BYTES, 32768)` byte다. 작은 아카이브는 단일 Set, 큰 아카이브는 UTF-8 경계를 보존한 `championship-replay-part:<cacheKey>:<index>` 조각과 root manifest를 저장한다.

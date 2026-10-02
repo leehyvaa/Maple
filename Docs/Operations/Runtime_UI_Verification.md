@@ -1,5 +1,43 @@
 # 런타임 UI 검증 — 원리와 실측 근거 (DungeonExplorers 전용)
 
+## MSW 네이티브 로컬라이제이션
+
+현재 Default LocaleDataSet은 8개·4,917키다. `LocalizedUIBindingData` 1,340행 중 STATIC 961행은 컴포넌트에 직접 연결한 Text/PlaceHolder 키이고, DYNAMIC 379행만 실행 초기 문구를 설정한다. 미니게임 테스트 버튼의 빈 문구에는 기존 `ui.minigame.test.title`을 연결했다. ko/en 번역은 유지했고 zh-cn·zh-tw·ja·es 열은 비워 두었다. LanguageOptionData는 6행 중 ko/en만 enabled=true다. 정적 키에는 IsLocalizationKey와 AllowAutomaticTranslation을 함께 적용한다. 이름·계정 코드·입력값은 키·자동번역 대상에서 제외한다. 입력 안내는 별도의 PlaceHolder 키다. Source는 한국어 원문이며 WorldConfig.SourceLanguage=ko다.
+
+### 본부 아이콘·설정·미니게임 문구 복구 (2026-10-02)
+
+#### 다른 화면의 공통 앵커 점검
+
+전체 작성 스크립트의 글자 폭/높이 측정 15곳과 런타임 앵커 변경 경로를 점검했다. 치료소 닫기 버튼은 `AlignmentOption=Center`인데 실제 `AnchorsMin/Max=(0,1)`로 남아 중앙 기준 좌표가 좌측 상단에 더해지고 있었다. 실제 앵커를 Center로 설정한 뒤 의도한 좌표를 다시 대입하면 정상 기준으로 돌아오는 것을 Maker에서 재현했다. 헤더·닫기·창·로딩·Dim·HUD 복원·둘러보기 복제 행의 동일 패턴 15곳을 보완했다.
+
+`shared_ui_anchor_layout_client.lua`는 Navigate로 주요 화면 경로를 17회 방문하고 실제 앵커·피벗·좌표·누적 UIScale로 논리적 안전 영역을 계산한다. 최종 `UI_ANCHOR_DONE routes=17 checked=16 outside=0`, 실행 오류 0을 확인했다. 본부 6개 버튼도 `HOME_SPACING_DONE ... overlap=false`를 재확인했다. 앞선 정비 상세 OVERVIEW/GROWTH/RECORD 반복 검사에서는 12개 아이콘 버튼의 음수 간격이 없었다. 초기 조사에서는 카드 등장 애니메이션과 9분할의 내부 수치 변화, GetWorldCorners와 현재 변환 값의 차이를 영구 배치 오류로 단정하지 않았다. 임시 검사에서 발생한 빈 탐험 payload/네이티브 벡터 JSON 직렬화 오류는 검증 스크립트에서 수정했으며 게임 오류로 분류하지 않는다.
+
+호스트 회귀는 배치 11건·9분할 6건·화면 전환 9건·둘러보기 17건, 총 43건 통과했다. 둘러보기 테스트는 기존 지역화 대역에 없던 FormatLegacy 때문에 초기 실행이 실패하여 실제 PresentationCopyCatalogLogic과 기존 네이티브 포맷 대역으로 연결을 최신화했다. Maker 빌드 오류 0·경고 72건이다. 이 점검은 모든 전투·정산 상태나 모든 기기 해상도의 시각 검증을 의미하지 않는다.
+
+후속 겹침 수정: 위 복구의 최초 검사는 아이콘이 버튼 안에 들어가는지만 확인하여 글자 겹침을 놓쳤다. 이후 엔진 실측에서 정비 -19.26px·탐험 -9.72px 등 음수 간격을 재현했다. `cc81e25b`(9월 29일)의 원래 간격 계산을 유지하면서 중복 Freeze와 확정 후 재개된 글자 측정의 늦은 좌표 쓰기를 차단했다. 임시 추적 로그에서 확정 뒤 이전 글꼴 폭과 확대된 패딩이 섞여 쓰이던 경로를 확인했고 추적 로그는 제거했다.
+
+`home_navigation_spacing_client.lua`는 번역된 문구의 엔진 폭과 최종 아이콘 크기·배율로 간격을 검증한다. Maker에서 일반 5개는 23.84~23.85 UI px, 정비는 13.85 UI px로 기존 24/14 기준을 만족했고 `HOME_SPACING_DONE controls=6 ... overlap=false`를 확인했다. 정비/상점 왕복 8회·41회 배치 샘플 뒤에도 간격 검사를 다시 통과했다. 최초 확정 로그는 1회, LayoutOwnershipRegression 9건 통과, 검사 구간 실행 오류 0·빌드 오류 0·경고 72건이다.
+
+수정 전 Maker에서 임무 버튼의 `Text=ui.p2.home.objectives` 폭은 616.15, 실제 `GetLocalizedText()` 문구 폭은 143.44였다. 아이콘 배치가 전자를 사용하던 문제를 수정했다. 설정·상태 문구는 공통 배치가 Center 앵커로 확정한 뒤에도 화면 진입 코드가 예전 우상단용 (-280,-51)·(-120,-48)을 덮어쓰고 있었다. `LayoutChrome`의 좌표 쓰기를 제거하고 공통 헤더 배치를 유지한다. 미니게임 테스트의 빈 Text에는 기존 정적 번역 키를 복원했다.
+
+`OPEN_PRODUCT_HOME` 전환 완료 뒤 엔진 월드 사각형으로 하단 6개 아이콘의 버튼 내부 포함과 설정/우편함의 상단 정렬을 확인했다. 미니게임 문구는 `미니게임 테스트`, 계산 높이 26.77·버튼 높이 93.77로 표시 영역 안에 있었다. `home_layout_freeze_client.lua`는 설정·상태·미니게임을 포함한 9개 컨트롤을 검사하며 정비/상점 왕복 8회 뒤 `HOMEFREEZE_DONE reason=PASS routes=8 samples=39`를 기록했다. 작성 메서드 기반 LayoutOwnershipRegression 8건 및 지역화 재생성 --check 통과, 검사 구간 실행 오류 0·빌드 오류 0·경고 72건이다. 화면 텍스트를 스크린샷에서 판독한 검증이 아니다.
+
+최초 키 이관 검증에서는 Maker에서 Navigate로 SETTINGS·MANAGEMENT·SOUND_SHOWCASE·SKILL_SHOWCASE·SHOP·MAILBOX의 TRANSITION_DONE을 확인했다. 상점 PACKAGE/CASH/SUPPLY/CHARGE는 실제 버튼 와이어링이 호출하는 SetCategory로 전환했다. 이후 `native_localization_client.lua`는 `VERIFY_NATIVE checked=994 missing=0 overwritten=0 unresolved=0`을 기록했다. GetLocalizedText/GetLocalizedPlaceHolder를 사용한 검사이며, 화면 육안·외국어 줄바꿈 배치 검증을 의미하지 않는다. 네이티브 포맷에서 Attack 12.5%, 사과를, 영어 Translator의 one sound / 2 sounds를 확인했다. 해당 최종 실행 오류 0, 빌드 오류 0·경고 73이다.
+
+최초 키 이관 직후 UIBuilder로 43개 UI의 5,564개 엔티티를 변경 전과 비교해 UUID·좌표·크기·앵커·글꼴이 보존됨을 확인했다. 이후 Maker 저장에는 stretch offset·부동소수 정규화 차이가 포함되므로 현재 파일 전체가 HEAD와 바이트 단위로 같다는 의미는 아니다. 로컬라이제이션 감사와 재생성 --check가 통과했다. 문구·포맷·사운드 언어 갱신·정산 회귀는 실제 작성 메서드를 사용한다. 전체 출시 감사는 별도의 클래스 역할 등록·구조 제한·UI QA·전투 sourcePin/검증 로그 문제로 통과하지 않았다. 전투 pin은 변경 전 HEAD에서도 기록된 pin과 달랐으며, 새 런타임 지문 검증 전에는 기록을 갱신하지 않는다.
+
+상점 호스트 회귀의 분리된 StarterWeapon 선택·재시도 검사는 통과했다. 일반 Shop 요청 소유권 6개는 기존 ProductIconRuid의 선언/종료 들여쓰기 때문에 호스트 작성 메서드 추출에서 실패하므로 통과 수에 포함하지 않는다. Maker의 상점 진입·네 카테고리와 starter 구매 전/후 문구 조회는 정상 실행했다.
+
+게시 전 릴리즈 설정의 ko/en 등록 및 MSW 메뉴 → 월드 언어의 미지원 언어 자동번역 선택을 확인해야 한다. Maker의 번역 조회 성공은 게시 자동번역 서비스나 릴리즈 설정의 확인을 대신하지 않는다.
+
+### 로컬라이제이션 코드 리뷰 후속 검증 (2026-10-02)
+
+언어 변경 시 갱신되지 않던 동적 초기 문구는 마지막 적용값을 기록하고, 현재 값이 같은 경우에만 새 언어로 갱신한다. 플레이어 입력과 이름은 별도로 제외한다. PlayerNameText1 등 Text/숫자 접미사가 붙은 이름 필드는 DYNAMIC·자동번역 제외로 수정했다. 로딩·마법각인 재생성의 Source 내부 식별자 복원과 추가 번역 유실을 막고, UI 재생성은 임시 UIBuilder 검증 뒤 UI·연결 표·manifest를 같은 게시 트랜잭션으로 적용한다.
+
+호스트 검사 30개(Node 11, 네이티브 지역화 메서드 4, 사운드 7, 정산 8)가 통과했다. 준비 언어의 빈 셀 허용과 enabled=true 전환 시 거절, 기존 번역 보존·원문 변경 시 거절, UI 재생성 실패의 원본 보존을 검사했다. 마법각인 생성기는 현재 상품 가격·설명·worldProductId·행 순서도 유지하며, 정제석의 옛 등급 상승 설명을 다시 쓰지 않는다. 로컬라이제이션·phase10 데이터 감사, 연결·로딩·마법각인 재생성 --check도 통과했다.
+
+최종 Maker Refresh/Play의 build Error 0·Warning 72와 PROJECT_READY를 확인했다. Navigate OPEN_SETTINGS의 TRANSITION_DONE 후 fixture는 VERIFY_NATIVE checked=960 missing=0 overwritten=0 unresolved=0을 기록했고 Attack 12.5%·사과를·영어 단복수도 확인했다. 초기 동적 적용은 applied=379 missing=0이다. REVIEW_LANGUAGE는 ko/en enabled=true, zh-cn/zh-tw/ja/es enabled=false를 기록했다. 실제 동적 라벨을 편집한 뒤 RefreshUntouchedDefaults를 실행하여 REVIEW_SAFE_DEFAULT_REFRESH preserved=true pending=4 enabled=2를 확인했다. CSV 원문 폴백은 한 번만 정규화하고 SmartFormat 결과의 따옴표·이스케이프를 그대로 보존하도록 수정한 뒤, 후속 세션의 동일 960개 키 검사와 REVIEW_QUOTED_ARGUMENTS preserved=true를 확인했다. 이 검증 구간의 normal Error는 0이다. gsub의 두 반환값을 명시적으로 받도록 경고를 정리한 최종 빌드는 Error 0·Warning 72이며, 후속 Play의 PROJECT_READY·379개 초기값 적용·960개 키 검사·따옴표 보존 검사도 오류 없이 통과했다. 추가 네 언어의 번역 조회·표시 품질과 게시 릴리즈 언어 등록은 검증 대상이 아니다.
+
 ## 2026-10-02 develop ?? ??
 
 ?? 42?(???? 20??? 7?CSV 7?UI 6?Python 2)? ????. ??????? ???UI_ERROR? develop? ???? ?? ?? ???? D3vBO? ????. ?? ??? ???? ?? ??? ??? ? ?? ??? ???? ????. ?? ? 10?? equipmentLevel ??? ?? GetRegisteredView ??? ????. ?? ??? UIInteractionFeedbackLogic? ?? ???? ?? ??? ?? ? Unwire??.

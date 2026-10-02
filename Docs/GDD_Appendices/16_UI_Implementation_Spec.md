@@ -15,7 +15,7 @@
 
 ### 언어 변경 시 편집 상태 보존 (2026-09-26)
 
-`EngravingInheritanceUILogic`, `MutationDifficultyEditUILogic`, `StarterWeaponUILogic`, `SupportInquiryUILogic`, `SkillShowcaseUILogic`은 LocalPlayer의 `LOCALIZATION / LOCALE_CHANGED` 이벤트를 ClientOnly로 받아 열린 화면의 문구를 다시 그린다. 언어 변경만으로 선택·난이도 설정·문의 초안·전송 대기·수령 확인 상태를 초기화하거나 스킬 시연을 재시작하지 않는다. 정적 문구 연결은 현재 엔티티 경로를 사용하는 `LocalizedUIBindingData.csv`가 소유한다. 이 경로의 Maker 런타임 검증은 격리 환경 확보 후 별도로 수행한다.
+`EngravingInheritanceUILogic`, `MutationDifficultyEditUILogic`, `StarterWeaponUILogic`, `SupportInquiryUILogic`, `SkillShowcaseUILogic`, `SoundShowcaseUILogic`은 LocalPlayer의 `LOCALIZATION / LOCALE_CHANGED` 이벤트를 ClientOnly로 받아 열린 화면의 문구를 다시 그린다. 언어 변경만으로 선택·난이도 설정·문의 초안·전송 대기·수령 확인 상태를 초기화하거나 스킬 시연을 재시작하지 않는다. 정적 문구는 컴포넌트에 직접 연결된 키를 MSW가 해석한다. `LocalizedUIBindingData.csv`의 STATIC 행은 저작 색인이며 런타임 대입에서 제외하고, DYNAMIC 행만 초기 문구를 설정한다. `LocalizedUIBindingLogic`은 MSW 언어 변경을 감지해 이벤트를 발행한다. 본부 설정의 이전 언어 드롭다운은 MSW 메뉴 → 월드 언어 안내로 대체한다. 사운드 시연의 검색·선택·재생 상태도 언어 변경으로 초기화하지 않는다.
 
 서버의 `ManualExplorationProjectionPolicyLogic.ProjectClientCombatDefeat`는 이름이 없는 대원의 `displayName`을 생략한다. 서버에서 `_PresentationCopyCatalogLogic`을 호출하지 않으며, `ManualCombatOutcomePresenterLogic.InjuryText`가 클라이언트에서 `ui.manual.projection.member_fallback`을 해석한다. 이름·부상·신규 여부의 기존 DTO 의미는 유지한다.
 
@@ -875,6 +875,12 @@ UI 재생성 시 기존 본부/알림 빌더 이후 `node tools/msw/builders/pat
 `Gallery/RosterGrid/Template/Band`는 버튼 이미지를 사용하지 않는다. 공통 `panel-dark`의 아래 절반을 Vertical Filled(0.5)로 표시하며, Sprite LocalScale=(1,2), LocalPosition=(0,26)으로 164×52 영역을 채운다. 위쪽은 직선으로 잘리고 아래 두 모서리는 둥근 진한 파랑색 이름·승급 띠가 된다. 이름·승급 Text 자식과 카드 선택 이벤트는 유지하며, 장식 Sprite의 RaycastTarget은 false다. 변경 사항은 `patch_maintenance_blue_soft_volume.cjs`에 포함한다.
 
 ### 최초 로딩 후 본부 배치 고정 (2026-10-01)
+
+공용 배치의 기준점 변경은 enum뿐 아니라 실제 `AnchorsMin/AnchorsMax`도 설정한다. 실제 앵커를 먼저 바꾸고 마지막에 의도한 좌표를 대입해야 이전 화면 위치 보존 때문에 생기는 오프셋이 남지 않는다. 헤더·닫기/뒤로가기·로딩/창·팝업 Dim과 UI 둘러보기 복제 행에 적용한다. 탐험 HUD의 임시 좌측 배치는 원래 앵커 벡터를 함께 보관하여 전투 재생 배치로 돌아올 때 복구한다.
+
+`FreezeInProgress`는 최초 확정의 중복 진입과 일반 배치 시작을 막는다. 네이티브 글자 폭 측정에서 재개된 기존 작업은 `LayoutFrozen`을 다시 검사하여, 이미 확정된 9분할 배율의 아이콘 좌표를 옛 좌표계로 덮어쓰지 않는다. 9월 29일 `cc81e25b`의 간격 기준(일반 24 UI px, 정비 아이콘의 10px 보정 후 14 UI px)을 유지한다. 위치 검증은 버튼 내부 포함뿐 아니라 최종 글자 왼쪽과 배율이 적용된 아이콘 오른쪽 사이의 간격까지 확인한다.
+
+`CenterHomeNavigation`은 네이티브 지역화의 `GetLocalizedText()`로 실제 표시 문구의 폭을 측정한다. `Text`에 저장된 번역 키의 폭으로 아이콘을 이동하지 않는다. 설정 버튼·개발 상태 문구의 상단 좌표는 `PrepareHomeChrome`이 소유하며 `HeadquartersSettingsSupportLogic.LayoutChrome`은 가시성만 바꾼다. 홈 복귀 때 예전 우상단 앵커용 좌표를 중앙 기준 좌표에 덮어쓰지 않는다. Maker 전용 미니게임 테스트 버튼에는 기존 `ui.minigame.test.title` 정적 키를 연결하며 테마 재생성에서도 유지한다.
 
 최초 로딩의 화면 공개 직전에 UILargeScreenLayoutLogic.FreezeSessionLayout이 배치를 확정한다. UIViewportLayoutLogic.LayoutFrozen과 FixedMetrics는 최초 화면·안전 영역 수치를 세션 내내 유지하며 이후 해상도/geometry polling을 중단한다. 화면별 본문 배율은 profile.fixedFactor로 고정한다. 본부 버튼은 숨겨진 상태에서도 SlicedButtonPresentationLogic.FreezeRoot로 글꼴·패딩·아이콘 위치/크기·9분할 배율을 한 번 확정하고 BestFit/SizeFit을 끈다. 본부 복귀는 배치·아이콘 재측정·크기 복원/재보정을 수행하지 않는다. 항목 데이터와 가시성, 일반 화면 전환은 기존 경로를 유지한다.
 

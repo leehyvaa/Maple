@@ -351,7 +351,7 @@ Maker의 `invasion` 예약은 다음 수동·자동 탐험 출발 트랜잭션�
 | 화면 전환·배지·BGM·온보딩 | `UITransitionRouteData`, `NotificationBadgeData`, `BGMTrackData`, `TutorialStepData` | `UIPresentationFeatureCatalogLogic` → Transition/Badge/BGM/Tutorial Logic. loadingMode의 NONE/DATA/SCENE은 호환 계약이며 일반 등록 화면은 로컬 페이드가 우선한다 |
 | 도움말·SFX cue·상황 조언 | `HelpTopicData`, `ContextHelpBindingData`, `AudioCueData`, `ContextAdviceData` | `AutoBattlerAdoptionCatalogLogic` → RuleCodex/AudioCue/ContextAdvice. AudioCueData의 soundCategory·sourceLabel은 청음 분류·원본 표시용이다. 전투 리포트는 서버 결과만 투영한다 |
 | 최초 실행·탐험 일러스트 및 팁 | `LoadingScreenData`, `LoadingTipData` | `IllustratedLoadingLogic` → 5개 테마에 고유 이미지 3장(숲10·빙하8·유적10, 화산·협곡은 유적10 임시 공유); 원본 `ruid`·`phoneRuid`·`tabletRuid`로 원본/720p/540p를 자동 선택. COMMON/테마별 팁 50:50 선택. 예전 전환 presenter의 팁 카탈로그 경로는 호환용이다 |
-| UI 문구·번역 | `Locale*Data` 8개(도메인별 분할), `ContentLocaleKeys` | `PresentationCopyCatalogLogic` |
+| UI 문구·번역 | `Locale*Data` 8개(도메인별 분할), `ContentLocaleKeys` | 네이티브 키 컴포넌트 / ClientOnly `PresentationCopyCatalogLogic` |
 | 서버 생성 문구 | `SystemTextData` | `SystemTextCatalogLogic` |
 | 공유·이적시장 GlobalDataStorage 이름, 상태 key·안전 한도 | `SharedStoragePolicyData` | `SharedStoragePolicyCatalogLogic` → `SharedEndgameStorageLogic`, `TransferMarketStorageLogic` |
 | 자동 저장·로드 retry/polling·자동 탐험 snapshot 보존 | `PersistenceRuntimePolicyData` | `PersistenceRuntimePolicyCatalogLogic` → server persistence와 client-safe retry DTO |
@@ -388,7 +388,7 @@ Catalog는 전체 표를 임시 table에 먼저 읽어 필수 열, 엄격한 타
 
 파티 HUD presentation DB도 `serverOnly=false`이며 마스크·아바타·HP 슬롯 치수를 `ruleId`로 소유한다. `PartyStatusHudPresentationCatalogLogic`이 필수 행·범위·정수를 검증한 뒤 cache를 게시한다. 전투 리포트 대원 행은 이 표의 마스크·아바타 값만 행 폭에 맞춰 축소 저작하고, HP 슬롯 규칙은 맵 노드 HUD 전용이다.
 
-공용 UI presentation DB도 `serverOnly=false`이지만 화면 표시·모션·대기 시간·전투 타격감을 위한 37개 값을 소유한다(현재 CSV 실측; manifest는 최소 14행을 검증). `UI_MOTION_PORTRAIT_SECONDS`와 `UI_MOTION_TYPEWRITER_SECONDS`는 대화 초상화·타자 간격이다. 소대 인원은 `snapshot.squadRules`, 입찰 증가율은 market listing DTO, 은퇴 최소 레벨은 `skillRules`, 수동 미니게임 점수 상한은 `ActiveActivity.displayUnits`, 챔피언십 예선 수는 season DTO가 제공한다. 이 서버 규칙은 `UIPresentationRuleData`에 복제하지 않는다. 밀리초·분·시간·일과 basis-point 변환은 조정값이 아닌 측정 단위 계약이므로 `PresentationUnitConversionLogic` 한 곳에 이름 있는 연산으로 둔다.
+공용 UI presentation DB도 `serverOnly=false`이지만 화면 표시·모션·대기 시간·전투 타격감을 위한 49개 값을 소유한다(현재 CSV 실측; manifest는 최소 14행을 검증). `UI_MOTION_PORTRAIT_SECONDS`와 `UI_MOTION_TYPEWRITER_SECONDS`는 대화 초상화·타자 간격이다. 소대 인원은 `snapshot.squadRules`, 입찰 증가율은 market listing DTO, 은퇴 최소 레벨은 `skillRules`, 수동 미니게임 점수 상한은 `ActiveActivity.displayUnits`, 챔피언십 예선 수는 season DTO가 제공한다. 이 서버 규칙은 `UIPresentationRuleData`에 복제하지 않는다. 밀리초·분·시간·일과 basis-point 변환은 조정값이 아닌 측정 단위 계약이므로 `PresentationUnitConversionLogic` 한 곳에 이름 있는 연산으로 둔다.
 
 정적 감사 `node tools/msw/audit_release.cjs`는 CSV 열 수, wrapper/CSV pair, UUID·declared name, manifest 등록·PK·최소 행 수, LocaleDataSet key, 문구 key의 누락·고아, 코드의 한국어 문자열 리터럴과 클래스 의존 방향을 검사한다. 단순히 검사를 통과시키기 위해 `minRows`를 낮추거나 기존 안정 ID를 삭제하지 않는다. 이미 기획상 제거한 행 때문에 `MINIMUM` 하한을 밑도는 경우에만 남은 유효 행과 참조를 확인하고 해당 하한·`maintainerNote`를 함께 갱신한다. 전술행동 통합으로 `GUARDED_REST`·`WATCH_REST`를 제거한 `ExplorationActionRuleData`는 29행·최소 29행을 사용한다. 실제 시작 검증 메서드와 전체 CSV의 계약은 `tools/msw/tests/storage/content_manifest_startup_regression.py`가 `core`·`storage`·전체 호스트 검사에서 보호한다.
 

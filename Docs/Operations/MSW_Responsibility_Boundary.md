@@ -25,6 +25,8 @@
 
 ## 제거한 접근 경로
 
+챔피언십의 `DE_CHAMPIONS_INIT_V1`은 공용 `season:<seasonId>` 문서가 없을 때 단일 최초 작성자를 정하는 게임 데이터 초기화 카운터다. 계정 접속이나 서버 실행 소유권을 갖지 않으며 서버 장애 판정·lease·강제 인계를 추가하지 않는다. 이후 경기 진행은 기존 문서의 CAS로 처리한다.
+
 `PlayerDBManagerComponent`의 SessionToken/SessionOwned와 Acquire 호출, 퇴장 시 Release 호출, SESSION_LOCAL_BUSY 재시도 분기를 제거했다. `SharedStorageLogic.ElectInitializer`는 계정 세션용 저장소를 허용하지 않는다. 기존 `account-session:v1`과 계정 seed는 읽기·쓰기·삭제하지 않는다. 정리하기 위해 계정별로 순회하는 작업도 만들지 않는다.
 
 `PersistenceSessionOwnershipLogic`는 기존 Maker 메타데이터와의 호환용 빈 타입만 남는다. 메서드·상태·수명주기 콜백과 제품 코드의 호출이 없으며, 이 타입에 기능을 다시 넣지 않는다.

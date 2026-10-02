@@ -180,6 +180,16 @@ Maker에서 온보딩을 처음부터 재검증할 때는 본부 HOME 화면 시
 
 ## 챔피언십·연맹 장애
 
+- 추가 리뷰(2026-10-02): 시즌 전체의 최근 20개 제한이 다른 참가자의 최신 리플레이를 제거하던 문제를 25개 결과로 재현했다. `ChampionsMatchDomainLogic.PruneReplayBundles`는 실제 참가자별 최신 참조를 보호하고 남은 이력만 정리한다. 공동 viewer·AI·기존 인덱스 복구·저장 후 신규 환경 재로드를 포함해 전용 회귀 17건 통과. Maker 입력 `tools/msw/fixtures/champions_replay_retention_server.lua`로 `VERIFY_REPLAY_RETENTION owners=25 latestPreserved=25 legacyIndexRepaired=true metadataOnly=true`를 확인했다. 이 입력은 독립 메타데이터만 사용하며 실제 시즌·아카이브·계정을 수정하지 않는다. 검사 구간 실행 오류 0, 빌드 오류 0·경고 72건이다. 기존 리플레이 회귀 1건도 통과했다. 게시 다중 계정 검증은 여전히 별도다.
+- 코드 리뷰 보완: 조회 실패가 시즌 초기화 카운터를 먼저 소비하던 순서를 수정했다. 알림 기반 조회의 응답 유실과 등록/대기열/편성 응답 시간 초과도 자동 조회로 재확인한다. 명령은 자동 재전송하지 않으며 늦은 응답은 폐기한다. Maker UI 입력 `tools/msw/fixtures/champions_shared_refresh_client.lua`는 실제 명령을 보내지 않고 클라이언트 응답 대기 상태만 주입해 중복 차단·시간 초과 후 읽기 전용 복구를 확인한다. `OPEN_CHAMPIONS` 전환과 첫 조회가 끝난 뒤 실행한다.
+- 리뷰 후 검증(2026-10-02): 최초 조회 장애와 idle 화면의 조회 응답 유실을 수정 전 실패로 재현했다. 수정 뒤 전용 회귀 13건·UI 컨텍스트 회귀 5건 통과. Maker에서 `VERIFY_ACK_TIMEOUT duplicateBlocked=true commandRetired=true readOnly=true` 뒤 실제 GetSeason 응답으로 `VERIFY_ACK_RECOVERED needsRefresh=false uncertain=false pending=nil`을 확인했다. 네이티브 시즌 생성·중복/오래된 쓰기 거절 검사도 다시 통과했고 검사 키를 정리했다. 변경 경로 실행 오류 0·빌드 오류 0이며 기존 경고는 75건이다. 게시 다중 계정 검증과 전체 출시 감사의 미통과 항목은 별도로 남는다.
+
+- **릴리즈 최대 플레이어 수는 1명**으로 설정한다. 챔피언십 6인 매칭은 공용 DataStorage의 경기 단위이며 같은 인스턴스 입장을 요구하지 않는다.
+- `ChampionsSeasonPartStorageLogic`은 `DE_CHAMPIONS_INIT_V1`을 시즌 문서 최초 생성에만 사용한다. `SEASON_INITIALIZATION_PENDING/UNCONFIRMED`이면 실제 manifest 존재와 초기화 요청 완료 여부를 먼저 확인한다. 불확실한 Set이 남아 있는 상태에서 카운터를 삭제·재설정하지 않는다. 계정 세션 잠금이나 서버 수명 관리로 확대하지 않는다.
+- 회귀: `python tools/msw/tests/league/champions_cross_instance_regression.py`. Maker 네이티브 저장 확인: `tools/msw/fixtures/champions_shared_storage_server.lua`를 `server_main`에서 실행하고 `VERIFY_NATIVE_SHARED` 및 정리 로그를 확인한다. 이 입력은 Maker에서만 고유한 검사 키를 사용한다.
+- 게시 확인: 최대 인원 1로 접속한 서로 다른 계정의 대기열 합류·동일 경기 ID·편성 제출·자동 결과 갱신·재접속 리플레이를 확인한다. 호스트의 분리 Lua 환경·Maker 단일 인스턴스 검증을 실제 다중 게시 인스턴스 검증으로 보고하지 않는다.
+- 검증 기록(2026-10-02): 전용 회귀 9건 통과. 네이티브 저장소를 대역으로 둔 분리 Lua 환경 6개에서 실제 작성된 매칭·제출·CAS 충돌 재적용·3라운드 종료·신규 환경의 리플레이 조회를 실행했다. 전투 계산 자체는 결정론적 대역이다. 기존 챔피언십 규칙 4건·리플레이 1건도 통과했다. Maker는 `GetAndWait`의 `0 + nil` 부재 반환, 최초 생성·중복 생성 거절·오래된 CAS 거절과 검사 키 정리를 확인했다. `OPEN_CHAMPIONS` 전환 완료 뒤 서비스 이벤트 수신→클라이언트 재조회 경로를 확인했다. 빌드 오류 0이며 실제 게시된 다중 인스턴스 전달·다중 계정 확인은 남아 있다. 전체 출시 감사는 구조 한도·미등록 기존 클래스·전투·UI QA 실패로 미통과다.
+
 - 진행 중 Run과 등록 snapshot의 ruleVersion은 변경하지 않는다.
 - snapshot pool 장애는 개인 13개 도메인 저장을 롤백하거나 수정하지 않는다.
 - 연맹 보상은 사용자별 claim을 독립 재시도하며 전역 ACID/exactly-once를 주장하지 않는다.
@@ -268,3 +278,9 @@ Maker HOME의 미니게임 테스트는 종류 선택→스탯(1~9999 정수)·�
 ## 라이브 운영 확장 도구 (2026-09-21)
 
 [라이브 운영·읽기 전용 분석](LiveOps_Console.md)의 accounts/opscase/opsbulk/opsrestrict/opsrole을 사용한다. 최초 제작자 로그인과 운영 기능 접근으로 `roster:v2`가 자동 생성되는지 확인한 뒤, 제작자가 친구의 ProfileCode에 `SECURITY_ADMIN`을 한 번 부여해 공동 관리자 등록을 끝낸다. 세 번째 보안 관리자부터의 승격과 활성 보안 관리자 해임은 서로 다른 기존 관리자 두 명의 7일 내 승인을 확인한다. `SECURITY_REVOKE`의 운영 역할 보존, `REVOKE`의 전체 해임, 마지막 보안 관리자 보호도 비공개 게시 환경에서 확인한다. 배포는 RELEASE 사건에 buildId·검증 결과·복구 참조를 기록한다. 계정 조회, 제한 정책 전파, 운영 계정의 결과 접근 범위를 확인하며 Maker 데이터와 게시 데이터는 분리한다. 새 관측은 5분 표본/30일 보존이므로 종료 직전 손실과 크레딧 비용을 고려한다. 기존 결제/저장 복구 검증은 유지하며 플랫폼 내부 장애를 임의 재현하는 출시 조건은 추가하지 않는다.
+
+## MSW 언어 배포 확인
+
+Default LocaleDataSet 8개는 ko/en 번역을 제공하며 Source와 WorldConfig.SourceLanguage는 한국어다. zh-cn(간체), zh-tw(번체), ja(일본어), es(스페인어)는 빈 번역 열로 준비했으며 LanguageOptionData.enabled=false다. 번역 완료 전에는 지원 언어로 등록하지 않는다. 고정 문구는 IsLocalizationKey·AllowAutomaticTranslation을 모두 켠다. 숫자 접미사가 붙은 이름 필드를 포함해 이름·계정 코드·입력값은 자동번역 대상에서 제외한다.
+
+릴리즈 설정의 지원 언어에 ko/en을 등록하고, 게시 클라이언트의 MSW 메뉴 → 월드 언어에서 영어 및 미지원 언어 자동번역 선택을 확인한다. 외국 접속 자체가 자동번역 선택을 의미하지 않는다. Maker의 GetText/GetLocalizedText 확인은 게시 자동번역 서비스·릴리즈 언어 등록의 검증을 대신하지 않는다.
