@@ -1,5 +1,9 @@
 # 런타임 UI 검증 — 원리와 실측 근거 (DungeonExplorers 전용)
 
+## 일반 탐험의 빈 진입값 처리 (2026-10-02)
+
+OpenWithPurpose의 payloadJson or {} 기본값 처리는 Lua의 빈 문자열에서 작동하지 않아 정상 탐험 진입도 RESULT_PAYLOAD_INVALID context=ALLIANCE_WAR를 기록했다. nil/빈 문자열은 디코딩을 건너뛰고 목적·연맹 ID를 비운다. 비어 있지 않은 JSON 검증과 실제 연맹전 목적은 유지한다. 일반 Open도 이전 연맹 ID를 지운다. 수정 전 회귀에서 빈 값의 잘못된 디코딩을 재현했고 수정 후 탐험 진입 회귀 4건이 통과했다. Maker에서 실제 Navigate(OPEN_DUNGEON_EXPEDITION, 빈 문자열)→홈 복귀를 2회 실행해 VERIFY_DISPATCH_EMPTY_DONE passes=2와 전환 완료를 확인했다. 해당 실행 오류 0, 빌드 오류 0·경고 72건이다. 공통 앵커 검증 fixture도 이제 빈 문자열의 정상 경로를 사용한다.
+
 ## MSW 네이티브 로컬라이제이션
 
 현재 Default LocaleDataSet은 8개·4,917키다. `LocalizedUIBindingData` 1,340행 중 STATIC 961행은 컴포넌트에 직접 연결한 Text/PlaceHolder 키이고, DYNAMIC 379행만 실행 초기 문구를 설정한다. 미니게임 테스트 버튼의 빈 문구에는 기존 `ui.minigame.test.title`을 연결했다. ko/en 번역은 유지했고 zh-cn·zh-tw·ja·es 열은 비워 두었다. LanguageOptionData는 6행 중 ko/en만 enabled=true다. 정적 키에는 IsLocalizationKey와 AllowAutomaticTranslation을 함께 적용한다. 이름·계정 코드·입력값은 키·자동번역 대상에서 제외한다. 입력 안내는 별도의 PlaceHolder 키다. Source는 한국어 원문이며 WorldConfig.SourceLanguage=ko다.
@@ -10,7 +14,7 @@
 
 전체 작성 스크립트의 글자 폭/높이 측정 15곳과 런타임 앵커 변경 경로를 점검했다. 치료소 닫기 버튼은 `AlignmentOption=Center`인데 실제 `AnchorsMin/Max=(0,1)`로 남아 중앙 기준 좌표가 좌측 상단에 더해지고 있었다. 실제 앵커를 Center로 설정한 뒤 의도한 좌표를 다시 대입하면 정상 기준으로 돌아오는 것을 Maker에서 재현했다. 헤더·닫기·창·로딩·Dim·HUD 복원·둘러보기 복제 행의 동일 패턴 15곳을 보완했다.
 
-`shared_ui_anchor_layout_client.lua`는 Navigate로 주요 화면 경로를 17회 방문하고 실제 앵커·피벗·좌표·누적 UIScale로 논리적 안전 영역을 계산한다. 최종 `UI_ANCHOR_DONE routes=17 checked=16 outside=0`, 실행 오류 0을 확인했다. 본부 6개 버튼도 `HOME_SPACING_DONE ... overlap=false`를 재확인했다. 앞선 정비 상세 OVERVIEW/GROWTH/RECORD 반복 검사에서는 12개 아이콘 버튼의 음수 간격이 없었다. 초기 조사에서는 카드 등장 애니메이션과 9분할의 내부 수치 변화, GetWorldCorners와 현재 변환 값의 차이를 영구 배치 오류로 단정하지 않았다. 임시 검사에서 발생한 빈 탐험 payload/네이티브 벡터 JSON 직렬화 오류는 검증 스크립트에서 수정했으며 게임 오류로 분류하지 않는다.
+`shared_ui_anchor_layout_client.lua`는 Navigate로 주요 화면 경로를 17회 방문하고 실제 앵커·피벗·좌표·누적 UIScale로 논리적 안전 영역을 계산한다. 최종 `UI_ANCHOR_DONE routes=17 checked=16 outside=0`, 실행 오류 0을 확인했다. 본부 6개 버튼도 `HOME_SPACING_DONE ... overlap=false`를 재확인했다. 앞선 정비 상세 OVERVIEW/GROWTH/RECORD 반복 검사에서는 12개 아이콘 버튼의 음수 간격이 없었다. 초기 조사에서는 카드 등장 애니메이션과 9분할의 내부 수치 변화, GetWorldCorners와 현재 변환 값의 차이를 영구 배치 오류로 단정하지 않았다. 네이티브 벡터 JSON 직렬화는 검증 스크립트 오류였다. 빈 탐험 payload는 처음에는 검사 입력만 바꾸었으나 정상 진입 경로에서도 발생하는 코드 결함으로 확인되어 아래와 같이 수정했다.
 
 호스트 회귀는 배치 11건·9분할 6건·화면 전환 9건·둘러보기 17건, 총 43건 통과했다. 둘러보기 테스트는 기존 지역화 대역에 없던 FormatLegacy 때문에 초기 실행이 실패하여 실제 PresentationCopyCatalogLogic과 기존 네이티브 포맷 대역으로 연결을 최신화했다. Maker 빌드 오류 0·경고 72건이다. 이 점검은 모든 전투·정산 상태나 모든 기기 해상도의 시각 검증을 의미하지 않는다.
 

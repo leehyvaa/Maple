@@ -26,7 +26,7 @@ local function box(e)
 end
 local checked=0 local outside=0
 for _,route in ipairs(routes) do
- _UIScreenStateLogic:Navigate(route[1],route[1]=="OPEN_DUNGEON_EXPEDITION" and "{}" or "")
+ _UIScreenStateLogic:Navigate(route[1],"")
  wait(0.1)
  local begin=_UtilLogic.ElapsedSeconds
  while not _UITransitionStatusLogic:IsIdle() and _UtilLogic.ElapsedSeconds-begin<12 do wait(0.1) end
@@ -49,4 +49,3 @@ end
 log("UI_ANCHOR_DONE routes="..#routes.." checked="..checked.." outside="..outside)
 
 assert(outside==0,"navigation control outside logical safe canvas")
-

@@ -9,6 +9,42 @@ from mlua_test_harness import create_harness
 
 
 class DispatchEntryBoundaryRegression(unittest.TestCase):
+    def test_optional_route_payload_does_not_decode_blank_normal_entry(self):
+        h = create_harness()
+        h.load_class('ExpeditionDispatchUILogic', {'OpenWithPurpose', 'Open'})
+        h.load_class('UIPresentationEventBusLogic', {'DecodeObject'})
+        h.load_class('UIPresentationBridgeSupportLogic', {'DecodeObject'})
+        h.lua.execute('''
+            local v=_ExpeditionDispatchUILogic
+            local errors,decodes,opened={},0,0
+            log_error=function(message)table.insert(errors,message)end
+            _HttpService={JSONDecode=function(_,raw)
+                decodes=decodes+1
+                if raw=='{}' then return {} end
+                if raw=='ALLIANCE' then return {purpose='ALLIANCE_WAR',allianceId='A1'} end
+                error('invalid JSON')
+            end}
+            _ExpeditionDispatchBackgroundSupportLogic={RestoreDefaultBackground=function()end}
+            _ExpeditionDispatchLifecycleSupportLogic={SupportOpen=function(_,key)
+                assert(key=='default');opened=opened+1
+            end}
+            v.DispatchPurpose='ALLIANCE_WAR';v.DispatchAllianceId='OLD'
+            v:OpenWithPurpose('')
+            assert(#errors==0 and decodes==0,'blank normal route was decoded as alliance JSON')
+            assert(v.DispatchPurpose=='' and v.DispatchAllianceId=='' and opened==1)
+            v:OpenWithPurpose(nil)
+            assert(#errors==0 and decodes==0 and opened==2)
+            v:OpenWithPurpose('{}')
+            assert(#errors==0 and decodes==1 and v.DispatchPurpose=='')
+            v:OpenWithPurpose('ALLIANCE')
+            assert(decodes==2 and v.DispatchPurpose=='ALLIANCE_WAR' and v.DispatchAllianceId=='A1')
+            v:OpenWithPurpose('broken')
+            assert(#errors==1 and decodes==3,'nonempty malformed payload must still be reported')
+            assert(v.DispatchPurpose=='' and v.DispatchAllianceId=='')
+            v:OpenWithPurpose('ALLIANCE');v:Open()
+            assert(v.DispatchPurpose=='' and v.DispatchAllianceId=='','plain entry retained alliance context')
+        ''')
+
     def test_current_entry_and_active_run_recovery_do_not_need_retired_cards(self):
         h = create_harness()
         h.load_class('ExpeditionDispatchUILogic', {

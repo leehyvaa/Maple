@@ -247,6 +247,7 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 
 ### 4.1 본부 탐험 진입 정리
 
+- `ExpeditionDispatchUILogic.OpenWithPurpose`의 nil/빈 payload는 일반 탐험 진입이며 JSON 디코더를 호출하지 않는다. 비어 있지 않은 전달값만 검사하고 유효한 `purpose=ALLIANCE_WAR`·allianceId가 있을 때 연맹전 모드를 설정한다. 일반 `Open`과 목적별 진입은 이전 목적·연맹 ID를 모두 지운 뒤 시작한다. 잘못된 비어 있지 않은 JSON의 오류 기록은 유지한다.
 - 이어하기 팝업(`ExplorationEntryUI` R1 S 팝업)과 본부 `진행중` 배지·`ResumeCard`는 모두 제거되었다. 세션 내 수동 이탈은 run 액션(포기/정산)으로만 하며 뒤로가기 버튼은 없다.
 - `HeadquartersExplorationEntryLogic`이 `DISPATCH_OVERVIEW`를 한 번 조회한다. 슬롯에 남은 세션 탐험이 있으면 자동으로 정리(대기 replay ACK / 완료 claim / 수동 `ABANDON_RUN` / 자동 ACK 또는 CANCEL)한 뒤 던전 선택을 연다. 없으면 곧바로 `OPEN_DUNGEON_EXPEDITION`으로 이동한다.
 - 접속 종료로 폐기된 판이면 `DISCONNECT_ABANDON` 안내를 세션당 한 번만 표시한 뒤 던전 선택으로 연결한다. 시작 시 대기 전투를 자동으로 다시 열지 않으며 시작 라벨은 `탐험 계속하기`로 표시하지 않는다.

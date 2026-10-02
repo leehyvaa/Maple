@@ -407,6 +407,7 @@ script ExpeditionDispatchUILogic extends Logic
 		-- Delegates Open while this class preserves its public compatibility boundary.
 		_ExpeditionDispatchBackgroundSupportLogic:RestoreDefaultBackground()
 		self.DispatchPurpose = ""
+		self.DispatchAllianceId = ""
 		_ExpeditionDispatchLifecycleSupportLogic:SupportOpen("default")
 	end
 
@@ -416,7 +417,11 @@ script ExpeditionDispatchUILogic extends Logic
 		_ExpeditionDispatchBackgroundSupportLogic:RestoreDefaultBackground()
 		self.DispatchPurpose = ""
 		self.DispatchAllianceId = ""
-		local payload = _UIPresentationEventBusLogic:DecodeObject(payloadJson or "{}", "ALLIANCE_WAR")
+		-- Normal navigation has no payload. Lua treats an empty string as truthy, so `or` cannot default it.
+		local payload = {}
+		if payloadJson ~= nil and payloadJson ~= "" then
+			payload = _UIPresentationEventBusLogic:DecodeObject(payloadJson, "ALLIANCE_WAR")
+		end
 		if payload ~= nil and payload.purpose == "ALLIANCE_WAR" and type(payload.allianceId) == "string" and payload.allianceId ~= "" then
 			self.DispatchPurpose = "ALLIANCE_WAR"
 			self.DispatchAllianceId = payload.allianceId
