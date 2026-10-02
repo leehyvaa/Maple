@@ -157,10 +157,11 @@ script FacilityManagementUILogic extends Logic
 		local window = _EntityService:GetEntityByPath("/ui/FacilityManagementUI/ScreenRoot/Window")
 		if isvalid(window) then
 			local transform = window.UITransformComponent
-			local width = scoutOpen and 1720 or 1920
-			local height = scoutOpen and 900 or 1080
+			-- Scout and clinic share the full-screen L layout (back + home at the top left).
+			local width = 1920
+			local height = 1080
 			transform.UIScale = Vector3(width / transform.RectSize.x, height / transform.RectSize.y, 1)
-			_UIScreenDismissLogic:ApplyFacilityChrome(scoutOpen)
+			_UIScreenDismissLogic:ApplyFacilityChrome(false)
 			-- Keep the panel image aligned with the title and content in both sizes.
 			local backgroundScale = 1
 			window.SpriteGUIRendererComponent.LocalScale = Vector2(backgroundScale, backgroundScale)
@@ -181,6 +182,9 @@ script FacilityManagementUILogic extends Logic
 			self.ScoutFocusPanelEntity.Enable = scoutOpen
 		end
 		self.StatusText.Entity.Enable = not scoutOpen
+		-- Ticket chips sit in the shared header beside facility points, only for the scout page.
+		_FacilityClinicUILogic:Show("ScoutTicketChip", scoutOpen)
+		_FacilityClinicUILogic:Show("ScoutInstantChip", scoutOpen)
 		_FacilityClinicUILogic:Show("Clinic", not scoutOpen)
 		_FacilityClinicUILogic:CloseDialog()
 		_FacilityClinicUILogic.Busy = false

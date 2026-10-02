@@ -133,8 +133,8 @@ script UIScreenDismissLogic extends Logic
 			log("DE-UI DISMISS_HOME_FLOOR")
 			return
 		end
-		if source == "OUTSIDE" and entry.size == "L" and screen ~= "SCOUT" then return end
-		if entry.size == "L" and screen ~= "SCOUT" then
+		if source == "OUTSIDE" and entry.size == "L" then return end
+		if entry.size == "L" then
 			if _UIScreenHistoryLogic:IsRestoring() or _LeagueSettlementFlowLogic.PendingAckActionId ~= "" then return end
 			if entry.target ~= "" then
 				local target = _EntityService:GetEntityByPath(entry.target)
@@ -157,7 +157,7 @@ script UIScreenDismissLogic extends Logic
 			self.InputCooldown = 0.15
 			self:DismissSpecial(entry.action)
 		end
-		local size = entry.screen == "LIFECYCLE|SCOUT" and screen == "SCOUT" and "M" or entry.size
+		local size = entry.size
 		log("DE-UI DISMISS source=" .. source .. " size=" .. size .. " screen=" .. screen .. " owner=" .. entry.owner)
 	end
 
@@ -180,7 +180,7 @@ script UIScreenDismissLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ApplyFacilityChrome(boolean scout)
-		-- The shared facility window changes between full-size L and scout M.
+		-- The shared facility window is a full-size L page for both clinic and scout.
 		local path = "/ui/FacilityManagementUI/ScreenRoot/Window/CloseButton"
 		local entity = _EntityService:GetEntityByPath(path)
 		local window = _EntityService:GetEntityByPath("/ui/FacilityManagementUI/ScreenRoot/Window")
@@ -244,7 +244,7 @@ script UIScreenDismissLogic extends Logic
 		for _, entry in ipairs(self.HomeEntries or {}) do
 			if isvalid(entry.homeEntity) then
 				local visible = idle and foreground == entry and self:IsActive(entry)
-					and _UIScreenStateLogic.CurrentScreen ~= "SCOUT" and _UIScreenHistoryLogic:Depth() > 1
+					and _UIScreenHistoryLogic:Depth() > 1
 				if homeAllowed ~= nil and homeAllowed() ~= true then visible = false end
 				entry.homeEntity.Enable = visible
 				if visible and entry.target ~= "" then

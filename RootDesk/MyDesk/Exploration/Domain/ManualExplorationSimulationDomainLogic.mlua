@@ -101,6 +101,11 @@ script ManualExplorationSimulationDomainLogic extends Logic
 							run.stopReason = "USER_CHOICE"
 						end
 					end
+					if string.sub(run.stopReason or "", 1, 8) == "FAILURE:" then
+						local code = string.sub(run.stopReason, 9)
+						run.stopReason = "SIMULATION_ERROR"
+						return { ok = false, code = code, run = run, stopReason = run.stopReason }
+					end
 					break
 				end
 				local stepResult = self:SupportAdvanceNpcPartyStep(run, npc, partyId, graphSchemaVersion, runRuleVersion, runRulesVersion)
@@ -533,7 +538,8 @@ script ManualExplorationSimulationDomainLogic extends Logic
 			if advanceResult ~= nil and advanceResult.ok == false then
 				return { ok = false, code = advanceResult.code or "DUNGEON_TICK_FAILED" }
 			end
-			if advanceResult ~= nil and advanceResult.stopReason == "BOSS_SESSION_WAITING" then
+			if advanceResult ~= nil and (advanceResult.stopReason == "BOSS_SESSION_WAITING"
+				or advanceResult.stopReason == "REPLAY") then
 				run.stopReason = advanceResult.stopReason
 				return nil
 			end
@@ -589,7 +595,8 @@ script ManualExplorationSimulationDomainLogic extends Logic
 			if advanceResult ~= nil and advanceResult.ok == false then
 				return { ok = false, code = advanceResult.code or "DUNGEON_TICK_FAILED" }
 			end
-			if advanceResult ~= nil and advanceResult.stopReason == "BOSS_SESSION_WAITING" then
+			if advanceResult ~= nil and (advanceResult.stopReason == "BOSS_SESSION_WAITING"
+				or advanceResult.stopReason == "REPLAY") then
 				run.stopReason = advanceResult.stopReason
 				return nil
 			end
@@ -642,7 +649,8 @@ script ManualExplorationSimulationDomainLogic extends Logic
 			if advanceResult ~= nil and advanceResult.ok == false then
 				return { ok = false, code = advanceResult.code or "DUNGEON_TICK_FAILED" }
 			end
-			if advanceResult ~= nil and advanceResult.stopReason == "BOSS_SESSION_WAITING" then
+			if advanceResult ~= nil and (advanceResult.stopReason == "BOSS_SESSION_WAITING"
+				or advanceResult.stopReason == "REPLAY") then
 				run.stopReason = advanceResult.stopReason
 				return nil
 			end

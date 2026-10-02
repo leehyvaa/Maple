@@ -261,7 +261,8 @@ script TransferMarketLogic extends Logic
 			generatedCharacters[slot] = generated
 		end
 		for id, listing in pairs(state.listings) do
-			if id ~= "schemaVersion" and listing.sourceType == "SYSTEM_DAILY" and listing.state ~= "AWARDED" then
+			if id ~= "schemaVersion" and listing.sourceType == "SYSTEM_DAILY" and listing.state == "LISTED"
+				and listing.currentBid == 0 and listing.currentBidderProfileCode == "" then
 				listing.state = "DELETED"
 				listing.character = nil
 				listing.deletedReason = "DAILY_ROTATION"
@@ -517,7 +518,8 @@ script TransferMarketLogic extends Logic
 				and state.listings[listingId]
 				or nil
 			if listing ~= nil and (listing.state == "LISTED" or listing.state == "BIDDING") then
-				table.insert(rows, self:BuildPublicListing(listing, viewerProfileCode, nowUtcMs))
+				local public = self:BuildPublicListing(listing, viewerProfileCode, nowUtcMs)
+				if public.remainingMs > 0 then table.insert(rows, public) end
 			end
 		end
 		table.sort(rows, function(a, b)

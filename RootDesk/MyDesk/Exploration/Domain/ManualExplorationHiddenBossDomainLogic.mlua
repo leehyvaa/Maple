@@ -66,7 +66,14 @@ script ManualExplorationHiddenBossDomainLogic extends Logic
 				and party.nodeId == targetNodeId then
 				local reason = _ManualExplorationNodeDomainLogic:SupportHandleHiddenBossNode(run, party,
 					{ nodeId = targetNodeId })
-				if reason == "REPLAY" and party.partyId == run.playerPartyId then
+				if string.sub(reason or "", 1, 8) == "FAILURE:" then
+					return string.sub(reason, 9)
+				end
+				if reason == "NODE_CONSUMED" then return "NONE" end
+				if reason == "BOSS_SESSION_WAITING" then
+					stopReason = reason
+					run.stopReason = reason
+				elseif reason == "REPLAY" and party.partyId == run.playerPartyId then
 					stopReason = "REPLAY"
 					run.stopReason = "REPLAY"
 					if not Environment:IsPublishedPlay() then log("DE-HIDDEN-BOSS COLLISION_PLAYER party=" .. tostring(party.partyId)
@@ -111,7 +118,7 @@ script ManualExplorationHiddenBossDomainLogic extends Logic
 		local availableMoves = _ExplorationRunQueryLogic:BuildAvailableMoves(run, currentNodeId)
 		local targetNodeId = self:ChooseNextNode(run, hidden, currentNodeId, availableMoves)
 		local stopReason = self:ApplyMoveAndResolveCollision(run, hidden, currentNodeId, targetNodeId)
-		if stopReason ~= "NONE" and stopReason ~= "REPLAY" then
+		if stopReason ~= "NONE" and stopReason ~= "REPLAY" and stopReason ~= "BOSS_SESSION_WAITING" then
 			return { ok = false, code = stopReason, stopReason = "SIMULATION_ERROR" }
 		end
 

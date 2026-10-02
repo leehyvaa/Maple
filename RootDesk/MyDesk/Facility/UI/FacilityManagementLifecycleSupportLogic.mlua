@@ -161,19 +161,68 @@ script FacilityManagementLifecycleSupportLogic extends Logic
 		context.SetScoutJobsBySlot(scoutJobsBySlot)
 		local scoutWalletTextEntity = context.ScoutWalletTextEntity
 		local scoutMessageTextEntity = context.ScoutMessageTextEntity
-		if isvalid(scoutWalletTextEntity) then
-			scoutWalletTextEntity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.facility.068")
-				.. tostring(wallet.scout_ticket
-				or 0)
-				.. _PresentationCopyCatalogLogic:Text("ui.facility.069") .. tostring(wallet.scout_instant_ticket or 0)
-				.. _PresentationCopyCatalogLogic:Text("ui.facility.070") .. tostring(scoutLevel)
-		end
+		if isvalid(scoutWalletTextEntity) then scoutWalletTextEntity.Enable = false end
+		self:SupportRenderScoutOverview(wallet, scoutLevel, scoutRules)
 		if isvalid(scoutMessageTextEntity) then
 			scoutMessageTextEntity.TextGUIRendererComponent.Text = context.StatusText.Text
 		end
 		for slot = 1, 3 do
 			self:SupportRenderScoutSlot(slot, scoutJobsBySlot[slot], slot <= unlockedSlots, scoutRules, wallet,
 				context.ScoutSlotActionEntities, context.ScoutSlotInstantEntities, context.ScoutSlotStatusEntities, context.FormatScoutRemaining)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportRenderScoutOverview(table wallet, integer scoutLevel, table scoutRules)
+		-- Header ticket chips, the level badge, the scout duration chip and the potential-rate bar.
+		local root = "/ui/FacilityManagementUI/ScreenRoot/Window/"
+		local function setText(path, value)
+			local node = _EntityService:GetEntityByPath(root .. path)
+			if isvalid(node) and node.TextGUIRendererComponent ~= nil then node.TextGUIRendererComponent.Text = value end
+		end
+		local panel = _EntityService:GetEntityByPath(root .. "ScoutFocusPanel")
+		local scoutOpen = isvalid(panel) and panel.Enable
+		for _, chip in ipairs({ "ScoutTicketChip", "ScoutInstantChip" }) do
+			local node = _EntityService:GetEntityByPath(root .. chip)
+			if isvalid(node) then node.Enable = scoutOpen end
+		end
+		setText("ScoutTicketChip/ValueText", tostring(wallet.scout_ticket or 0))
+		setText("ScoutInstantChip/ValueText", tostring(wallet.scout_instant_ticket or 0))
+		setText("ScoutFocusPanel/Title/LevelBadge/Value", "Lv." .. tostring(scoutLevel))
+		local policy = _FacilityManagementPresentationPolicyLogic
+		local units = scoutRules.displayUnits
+		local profile = scoutRules.profile or {}
+		setText("ScoutFocusPanel/Title/DurationChip/Value", string.format(_PresentationCopyCatalogLogic:Text("ui.facility.scout.duration"),
+			policy:FormatHours(profile.durationMs or 0, units)))
+		local caption, _ = string.gsub(_PresentationCopyCatalogLogic:Text("ui.facility.090"), "^%s*(.-)%s*$", "%1")
+		setText("ScoutFocusPanel/Rates/Caption", caption)
+		-- Segment widths follow each band's chance; the legend keeps fixed columns so 0.2% stays legible.
+		local bar = _EntityService:GetEntityByPath(root .. "ScoutFocusPanel/Rates/Bar")
+		if not isvalid(bar) then return end
+		local bands = profile.bands or {}
+		local total = 0
+		for _, band in ipairs(bands) do total += band.chanceBp or 0 end
+		local width = bar.UITransformComponent.RectSize.x
+		local x = 0
+		for index = 1, 5 do
+			local band = bands[index]
+			local segment = bar:GetChildByName("Seg" .. tostring(index))
+			local legend = _EntityService:GetEntityByPath(root .. "ScoutFocusPanel/Rates/Legend" .. tostring(index))
+			local share = (band ~= nil and total > 0) and (band.chanceBp or 0) / total or 0
+			if isvalid(segment) then
+				segment.Enable = share > 0
+				segment.UITransformComponent.anchoredPosition = Vector2(x, 0)
+				segment.UITransformComponent.RectSize = Vector2(math.max(share > 0 and 4 or 0, width * share), segment.UITransformComponent.RectSize.y)
+			end
+			x += width * share
+			if isvalid(legend) then
+				legend.Enable = band ~= nil
+				if band ~= nil then
+					-- Range and chance read as one label right after the colour dot.
+					legend:GetChildByName("Range").TextGUIRendererComponent.Text = policy:FormatPotentialRange(band)
+						.. "  <color=#1F3359>" .. policy:FormatBasisPoints(band.chanceBp or 0, units) .. "%</color>"
+				end
+			end
 		end
 	end
 
@@ -218,6 +267,8 @@ script FacilityManagementLifecycleSupportLogic extends Logic
 			if isvalid(action) then
 				action.TextGUIRendererComponent.Text = actionText
 				action.ButtonComponent.Enable = state == "EMPTY" or state == "READY"
+				-- A locked slot shows only its unlock requirement, never a dead button.
+				action.Enable = state ~= "LOCKED"
 			end
 			if isvalid(instant) then
 				instant.Enable = state == "RUNNING"
@@ -226,7 +277,19 @@ script FacilityManagementLifecycleSupportLogic extends Logic
 					or 0)
 				instant.ButtonComponent.Enable = state == "RUNNING" and (wallet.scout_instant_ticket or 0) > 0
 			end
+			self:SupportArrangeScoutButtons(action, instant)
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportArrangeScoutButtons(Entity action, Entity instant)
+		-- One button sits centred; while running, the countdown and instant buttons share the row.
+		if not isvalid(action) or not isvalid(instant) then return end
+		local paired = instant.Enable
+		local at = action.UITransformComponent
+		at.anchoredPosition = Vector2(paired and -103 or 0, at.anchoredPosition.y)
+		at.RectSize = Vector2(paired and 190 or 300, at.RectSize.y)
+		instant.UITransformComponent.anchoredPosition = Vector2(103, instant.UITransformComponent.anchoredPosition.y)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -262,6 +325,7 @@ script FacilityManagementLifecycleSupportLogic extends Logic
 					instant.ButtonComponent.Enable = not ready
 						and ((snapshot.wallet or {}).scout_instant_ticket or 0) > 0
 				end
+				self:SupportArrangeScoutButtons(action, instant)
 			end
 		end
 	end

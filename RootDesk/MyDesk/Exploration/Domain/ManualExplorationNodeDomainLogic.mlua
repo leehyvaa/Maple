@@ -143,12 +143,17 @@ script ManualExplorationNodeDomainLogic extends Logic
 			end
 			if dimensional.defeated == true then return "NODE_CONSUMED" end
 			local joined = _SharedBossEncounterDomainLogic:TryJoinFromLegacy(run, party, "DIMENSIONAL", {})
+			if joined == nil or joined.ok ~= true then
+				return "FAILURE:" .. tostring(joined ~= nil and joined.code or "BOSS_JOIN_FAILED")
+			end
 			if joined.joined == true then
 				party.pendingNodeBattle = nil
 				return "BOSS_SESSION_WAITING"
 			end
 			if joined.code == "BOSS_NODE_CONGESTED" then return "BOSS_NODE_CONGESTED" end
-			return ""
+			if joined.code == "OTHER_BATTLE_ACTIVE" then return "REPLAY" end
+			if joined.code == "BOSS_NOT_JOINABLE" then return "NODE_CONSUMED" end
+			return "FAILURE:" .. tostring(joined.code or "BOSS_JOIN_REJECTED")
 		end
 		local dimensional = run.environment ~= nil and run.environment.dimensionalBoss or nil
 		if dimensional == nil or dimensional.active ~= true
@@ -178,12 +183,17 @@ script ManualExplorationNodeDomainLogic extends Logic
 				return ""
 			end
 			local joined = _SharedBossEncounterDomainLogic:TryJoinFromLegacy(run, party, "HIDDEN", {})
+			if joined == nil or joined.ok ~= true then
+				return "FAILURE:" .. tostring(joined ~= nil and joined.code or "BOSS_JOIN_FAILED")
+			end
 			if joined.joined == true then
 				party.pendingNodeBattle = nil
 				return "BOSS_SESSION_WAITING"
 			end
 			if joined.code == "BOSS_NODE_CONGESTED" then return "BOSS_NODE_CONGESTED" end
-			return ""
+			if joined.code == "OTHER_BATTLE_ACTIVE" then return "REPLAY" end
+			if joined.code == "BOSS_NOT_JOINABLE" then return "NODE_CONSUMED" end
+			return "FAILURE:" .. tostring(joined.code or "BOSS_JOIN_REJECTED")
 		end
 		local hidden = run.environment.hiddenBoss
 		if hidden ~= nil and hidden.nodeId == node.nodeId and hidden.defeated == true then
@@ -337,14 +347,29 @@ script ManualExplorationNodeDomainLogic extends Logic
 			if run.environment.bossDefeated == true then
 				return "USER_CHOICE"
 			end
-			if not _ManualExplorationBossDomainLogic:RegisterBossParticipant(run, party) then
+			local sharedMode = run.rules ~= nil and run.rules.bossCombatMode == "SHARED_INCREMENTAL_V1"
+			local joined = nil
+			if sharedMode then
+				if _SharedBossEncounterDomainLogic == nil then return "FAILURE:SHARED_RUNTIME_MISSING" end
+				joined = _SharedBossEncounterDomainLogic:TryJoinFromLegacy(run, party, "MAIN", {})
+				if joined == nil or joined.ok ~= true then
+					return "FAILURE:" .. tostring(joined ~= nil and joined.code or "BOSS_JOIN_FAILED")
+				end
+				if joined.code == "OTHER_BATTLE_ACTIVE" then return "REPLAY" end
+				if joined.code == "BOSS_NOT_JOINABLE" then return "NODE_CONSUMED" end
+				if joined.joined ~= true and joined.code ~= "BOSS_NODE_CONGESTED" then
+					return "FAILURE:" .. tostring(joined.code or "BOSS_JOIN_REJECTED")
+				end
+			end
+			if (sharedMode and joined.joined ~= true)
+				or (not sharedMode and not _ManualExplorationBossDomainLogic:RegisterBossParticipant(run, party)) then
 				local prevNode = party.nodeId
 				_ManualExplorationPartyDomainLogic:AfterPartyRelocated(run, party, party.lastNodeId or party.nodeId, prevNode)
 				_ExplorationResourceDeltaDomainLogic:SetSupply(party, math.max(0, party.supply
 					- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CONGESTION_SUPPLY_LOSS")))
 				return "BOSS_NODE_CONGESTED"
 			end
-			if run.rules ~= nil and run.rules.bossCombatMode == "SHARED_INCREMENTAL_V1" then
+			if sharedMode then
 				party.pendingNodeBattle = nil
 				return "BOSS_SESSION_WAITING"
 			end

@@ -40,8 +40,9 @@ script UISafeContentLayoutLogic extends Logic
 		for _, profile in ipairs(self.Profiles) do
 			local active = false
 			for name in string.gmatch(profile.screen,"[^|]+") do if name == screen then active = true end end
-			local restore = (profile.screen == "LIFECYCLE" and screen == "SCOUT")
-				or (profile.screen == "APPEARANCE" and screen == "CHARACTER_META")
+			-- Scout shares the clinic's full-screen facility window and its safe-edge profile.
+			if profile.screen == "LIFECYCLE" and screen == "SCOUT" then active = true end
+			local restore = profile.screen == "APPEARANCE" and screen == "CHARACTER_META"
 			if active or restore then self:Layout(profile,restore) end
 		end
 	end
@@ -147,15 +148,28 @@ script UISafeContentLayoutLogic extends Logic
 		if grid ~= nil then
 			-- GridView owns cell rectangles. Spend extra width on columns, preserving card art.
 			if rec.columns == nil then rec.columns=grid.FixedCount end
+			if rec.padding == nil then
+				rec.padding={left=grid.Padding.left,right=grid.Padding.right,top=grid.Padding.top,bottom=grid.Padding.bottom}
+			end
 			local columns = rec.columns
+			local changed = false
 			if grid.FixedType == GridViewFixedType.ColumnCountFixed then
-				columns = math.max(1,math.floor((t.RectSize.x-grid.Padding.left-grid.Padding.right+grid.Spacing.x)
+				local base = rec.padding
+				columns = math.max(1,math.floor((t.RectSize.x-base.left-base.right+grid.Spacing.x)
 					/math.max(1,grid.CellSize.x+grid.Spacing.x)))
+				-- Centre the columns: the leftover width is split so both side gutters match.
+				local used = columns*grid.CellSize.x + (columns-1)*grid.Spacing.x
+				local side = math.max(base.left,math.floor((t.RectSize.x-used)/2))
+				if grid.Padding.left ~= side or grid.Padding.right ~= side then
+					grid.Padding = RectOffset(side,side,base.top,base.bottom)
+					changed = true
+				end
 			end
 			if grid.FixedCount ~= columns then
 				grid.FixedCount=columns
-				table.insert(grids,entity)
+				changed = true
 			end
+			if changed then table.insert(grids,entity) end
 			return
 		end
 		for _, child in ipairs(entity.Children:ToTable()) do self:ResizeTree(child,factor,grids,false) end

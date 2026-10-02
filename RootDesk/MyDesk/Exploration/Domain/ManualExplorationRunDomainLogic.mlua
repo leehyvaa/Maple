@@ -549,7 +549,11 @@ script ManualExplorationRunDomainLogic extends Logic
 		if invasion ~= nil and invasion.ok == false then
 			return { ok = false, code = invasion.code, timeout = false }
 		end
-		return { ok = true, timeout = false, stopReason = invasion ~= nil and invasion.stopReason or "NONE" }
+		local stopReason = summon.stopReason
+		if stopReason == nil or stopReason == "NONE" then
+			stopReason = invasion ~= nil and invasion.stopReason or "NONE"
+		end
+		return { ok = true, timeout = false, stopReason = stopReason }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -580,7 +584,8 @@ script ManualExplorationRunDomainLogic extends Logic
 			if advanceResult ~= nil and advanceResult.ok == false then
 				return { ok = false, code = advanceResult.code or "DUNGEON_TICK_FAILED", ready = false }
 			end
-			if advanceResult ~= nil and advanceResult.stopReason == "BOSS_SESSION_WAITING" then
+			if advanceResult ~= nil and (advanceResult.stopReason == "BOSS_SESSION_WAITING"
+				or advanceResult.stopReason == "REPLAY") then
 				run.stopReason = advanceResult.stopReason
 				return { ok = true, code = "OK", ready = false, interrupted = true }
 			end

@@ -146,15 +146,12 @@ script UILargeScreenLayoutLogic extends Logic
 		if screen == "SCOUT" or screen == "LIFECYCLE" then
 			local root = _EntityService:GetEntityByPath("/ui/FacilityManagementUI/ScreenRoot/Window")
 			local header = root:GetChildByName("ThemeScoutHeader")
-			if isvalid(header) then
-				header.Enable = screen == "SCOUT"
-				_UILogic:SetSiblingIndex(header.UITransformComponent, 1)
-			end
+			-- Both share the full-screen header: the inset scout header and close cross are retired.
+			if isvalid(header) then header.Enable = false end
 			local icon = root:GetChildByName("CloseButton"):GetChildByName("ThemeIcon")
-				if isvalid(icon) then
-					icon.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid(
-						screen == "SCOUT" and "UI.FACILITY_HEADER.SCOUT" or "UI.FACILITY_HEADER.LIFECYCLE"))
-				end
+			if isvalid(icon) then
+				icon.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid("UI.FACILITY_HEADER.LIFECYCLE"))
+			end
 		end
 	end
 
@@ -175,20 +172,14 @@ script UILargeScreenLayoutLogic extends Logic
 			if not isvalid(owner) then return end
 			local t=owner.UITransformComponent
 			if screen=="SCOUT" then
+				-- Scout is a full-screen L page like the clinic: the panel keeps its card and its
+				-- own "스카우트 본부 Lv.N" heading under the shared header title.
 				local panel=owner:GetChildByName("ScoutFocusPanel")
-				local title=owner:GetChildByName("Title")
 				if isvalid(panel) then
-					panel.SpriteGUIRendererComponent.Enable=false
+					panel.SpriteGUIRendererComponent.Enable=true
 					local innerTitle=panel:GetChildByName("Title")
-					if isvalid(title) and isvalid(innerTitle) then
-						title.Enable=true
-							title.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.facility.clinic.scout")
-						title.TextGUIRendererComponent.FontColor=Color(1,1,1,1)
-						self:StyleTitle(owner,title,0,t.RectSize.y/2*t.UIScale.y-42,1)
-						innerTitle.Enable=false
-					end
+					if isvalid(innerTitle) then innerTitle.Enable=true end
 				end
-				return
 			end
 			if screen=="CHARACTER_META" then return end
 			local header=owner:GetChildByName("HeaderBar")
@@ -408,10 +399,10 @@ script UILargeScreenLayoutLogic extends Logic
 			for name in string.gmatch(entry.screen, "[^|]+") do
 				if name == screen then
 					if key == self.AppliedKey and self:GeometryKey(entry.owner) == self.AppliedGeometry then
-						if screen ~= "SCOUT" and screen ~= "CHARACTER_META" then self:EnsureCoverage(entry.owner) end
+						if screen ~= "CHARACTER_META" then self:EnsureCoverage(entry.owner) end
 						return
 					end
-					if self:Apply(entry.owner, screen == "SCOUT" or screen == "CHARACTER_META") then
+					if self:Apply(entry.owner, screen == "CHARACTER_META") then
 						self.AppliedKey = key
 						self.AppliedGeometry = self:GeometryKey(entry.owner)
 					end

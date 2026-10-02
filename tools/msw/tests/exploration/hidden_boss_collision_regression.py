@@ -81,6 +81,49 @@ class HiddenBossCollisionRegression(unittest.TestCase):
             assert(hidden.encounterState=='ENGAGED' and hidden.engagedPartyId=='P01')
         """)
 
+    def test_shared_boss_join_pauses_hidden_boss_simulation(self):
+        self.lua.execute("""
+            player.nodeId='N1';npc.nodeId='N2';run.partyOrder={'P01','P02'}
+            local nodeLogic=_ManualExplorationNodeDomainLogic
+            local original=nodeLogic.SupportHandleHiddenBossNode
+            nodeLogic.SupportHandleHiddenBossNode=function(self,r,p,node)
+                p.bossEngaged=true
+                return 'BOSS_SESSION_WAITING'
+            end
+            local result=_ManualExplorationSimulationDomainLogic:SupportAdvanceHiddenBossStep(
+                run,'P01',8,'fixture','fixture')
+            nodeLogic.SupportHandleHiddenBossNode=original
+            assert(result.ok==true and run.stopReason=='BOSS_SESSION_WAITING')
+            assert(player.bossEngaged==true and #battleCalls==0)
+        """)
+
+    def test_failed_shared_join_is_not_reported_as_an_empty_node(self):
+        self.lua.execute("""
+            run.rules={bossCombatMode='SHARED_INCREMENTAL_V1'}
+            _SharedBossEncounterDomainLogic={TryJoinFromLegacy=function()
+                return {ok=false,code='JOIN_COMMIT_FAILED',joined=false}
+            end}
+            assert(_ManualExplorationNodeDomainLogic:SupportHandleHiddenBossNode(
+                run,npc,{nodeId='N0'})=='FAILURE:JOIN_COMMIT_FAILED')
+            assert(collide()=='JOIN_COMMIT_FAILED')
+            assert(#battleCalls==0 and npc.bossEngaged~=true)
+        """)
+
+    def test_normal_shared_join_rejections_keep_existing_battle_or_consumed_node(self):
+        self.lua.execute("""
+            run.rules={bossCombatMode='SHARED_INCREMENTAL_V1'}
+            _SharedBossEncounterDomainLogic={TryJoinFromLegacy=function()
+                return {ok=true,code=joinCode,joined=false}
+            end}
+            joinCode='OTHER_BATTLE_ACTIVE'
+            assert(_ManualExplorationNodeDomainLogic:SupportHandleHiddenBossNode(
+                run,npc,{nodeId='N0'})=='REPLAY')
+            joinCode='BOSS_NOT_JOINABLE'
+            assert(_ManualExplorationNodeDomainLogic:SupportHandleHiddenBossNode(
+                run,npc,{nodeId='N0'})=='NODE_CONSUMED')
+            assert(collide()=='NONE' and #battleCalls==0)
+        """)
+
     def test_collision_and_node_entry_create_the_same_battle_identity(self):
         self.lua.execute("""
             local referenceRun=copy(run)

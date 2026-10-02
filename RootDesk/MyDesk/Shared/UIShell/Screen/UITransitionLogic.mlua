@@ -207,6 +207,8 @@ script UITransitionLogic extends Logic
 		local fade = { outgoing = self:CaptureFadeRoot(outgoing),
 			homeWasUnderlay = _UIScreenStateLogic.ProductHomeUnderlay }
 		self.CrossFade = fade
+		-- Only a captured root is released by ReleaseCrossFade; one without a CanvasGroup is left to HideModalRoots.
+		if fade.outgoing == nil then outgoing = nil end
 		if isvalid(outgoing) then
 			outgoing.Enable = true
 			_UIScreenStateLogic.TransitionRetainedRoot = outgoing

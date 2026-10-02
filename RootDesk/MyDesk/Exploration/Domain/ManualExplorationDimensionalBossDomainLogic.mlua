@@ -35,6 +35,10 @@ script ManualExplorationDimensionalBossDomainLogic extends Logic
 				and party.nodeId == targetNodeId then
 				local node = _ExplorationRunQueryLogic:GetNodeForRun(run, targetNodeId)
 				local reason = _ManualExplorationNodeDomainLogic:SupportHandleDimensionalBossNode(run, party, node)
+				if string.sub(reason or "", 1, 8) == "FAILURE:" then
+					return string.sub(reason, 9)
+				end
+				if reason == "NODE_CONSUMED" then return "NONE" end
 				if reason == "BOSS_SESSION_WAITING" then
 					-- Join every co-located squad before yielding to the shared authority clock.
 					stopReason = reason
