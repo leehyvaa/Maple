@@ -418,6 +418,30 @@ script PendingJobSupportLogic extends Logic
 			string clientActionId, any characterData, any resources, any inventory)
 		-- Requires one inherited skill, then starts the instructor retirement job.
 		local data = dataIn
+		local lifecycle = pendingJobs:EnsureLifecycle()
+		if lifecycle == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		-- A bounded receipt can expire while the job remains. Bind retries to the
+		-- original selection, not legacySkillId, which a catalog migration may change.
+		local matchedJob = nil
+		for _, job in pairs(lifecycle.jobs or {}) do
+			if type(job) == "table" and job.retirementStartOperationId == clientActionId then
+				if matchedJob ~= nil or job.kind ~= "RETIRE" or job.characterId ~= characterId
+					or job.retirementStartSkillId ~= legacySkillId then
+					return { ok = false, code = "RETIREMENT_REQUEST_CONFLICT", mutated = false }
+				end
+				matchedJob = job
+			end
+		end
+		if matchedJob ~= nil then
+			return { ok = true, code = "OK", mutated = false, lifecycle = lifecycle,
+				job = matchedJob, duplicate = true }
+		end
+		if lifecycle.appliedOps[clientActionId] == true then
+			-- Older receipts have no target binding and cannot prove this retry.
+			return { ok = false, code = "RETIREMENT_RECEIPT_UNBOUND", mutated = false }
+		end
 		local characterDataHandle = characterData
 		local character = characterDataHandle:FindCharacter(characterId)
 		if character == nil then
@@ -433,6 +457,8 @@ script PendingJobSupportLogic extends Logic
 			return result
 		end
 		result.job.retirementRewardKind = "INSTRUCTOR"
+		result.job.retirementStartOperationId = clientActionId
+		result.job.retirementStartSkillId = legacySkillId
 		result.job.legacySkillId = candidate.skillId
 		result.job.legacySkillLevel = candidate.legacyLevel
 		result.job.legacySource = candidate.source

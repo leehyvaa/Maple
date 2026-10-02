@@ -5,6 +5,7 @@ script SkillInheritancePolicyLogic extends Logic
 		-- Both the retirement UI and the server use this list; fifth-grade skills stay visible but disabled.
 		local result = {}
 		if not _SkillInheritanceCatalogLogic:EnsureLoaded() then return result end
+		if not _UniqueSkillEvolutionCatalogLogic:EnsureLoaded() then return result end
 			for _, rule in ipairs(_UniqueSkillEvolutionCatalogLogic:GetUnlockedSkills(character)) do
 				table.insert(result, { skillId = rule.stageSkillId, source = "UNIQUE", legacyLevel = rule.stage,
 					allowed = _SkillInheritanceCatalogLogic:IsAllowedLevel(rule.stage), reason = _SkillInheritanceCatalogLogic:IsAllowedLevel(rule.stage) and "" or "skill.inheritance.reason.unique_grade5",
@@ -38,6 +39,10 @@ script SkillInheritancePolicyLogic extends Logic
 	method table SelectCandidate(table character, string skillId)
 		-- Exact acquired skill identities prevent another ordinary character's roll from being inherited.
 		if (skillId or "") == "" then return { ok = false, code = "LEGACY_SKILL_REQUIRED" } end
+		if not _SkillInheritanceCatalogLogic:EnsureLoaded()
+			or not _UniqueSkillEvolutionCatalogLogic:EnsureLoaded() then
+			return { ok = false, code = "CATALOG_NOT_READY" }
+		end
 		for _, candidate in ipairs(self:BuildCandidates(character)) do
 			if candidate.skillId == skillId then
 				if not candidate.allowed then return { ok = false, code = "LEGACY_TOP_GRADE_FORBIDDEN" } end
