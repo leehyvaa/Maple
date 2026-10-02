@@ -223,6 +223,35 @@ class BossBattleLoop(unittest.TestCase):
             end
         ''')
 
+    def test_hidden_boss_tier_loadout_does_not_require_representative_skill(self):
+        self.h.lua.execute('''
+            for _, monster in ipairs({'boss_hidden_stumpy', 'boss_hidden_faust',
+                'boss_hidden_snow_witch', 'boss_hidden_manon', 'boss_hidden_griffey'}) do
+                local ids = _MonsterSkillCatalogLogic:GetMonsterIds(monster)
+                assert(#ids == 5 and _MonsterSkillCatalogLogic:Get('skill_monster_' .. monster) == nil)
+                local loadout = _HeadlessCombatUnitTargetLogic:ResolveMonsterBookLoadout({
+                    monsterId=monster, bookSkillId='skill_monster_' .. monster,
+                    bossSkillIds=ids, modifiers={}})
+                assert(loadout ~= nil and #loadout.skills == 5 and loadout.skill.id == ids[1], monster)
+            end
+            local normal = _HeadlessCombatUnitTargetLogic:ResolveMonsterBookLoadout({
+                monsterId='boss_mix_golem', bookSkillId='skill_monster_boss_mix_golem', modifiers={}})
+            assert(normal ~= nil and #normal.skills == 1)
+            local dimensionalId = 'boss_dimensional_forest'
+            local dimensional = _HeadlessCombatUnitTargetLogic:ResolveMonsterBookLoadout({
+                monsterId=dimensionalId, bookSkillId='skill_monster_' .. dimensionalId,
+                bossSkillIds=_MonsterSkillCatalogLogic:GetMonsterIds(dimensionalId), modifiers={}})
+            assert(dimensional ~= nil and #dimensional.skills == 5)
+            local forged = _HeadlessCombatUnitTargetLogic:ResolveMonsterBookLoadout({
+                monsterId='boss_hidden_stumpy', bookSkillId='skill_monster_boss_hidden_faust',
+                bossSkillIds=_MonsterSkillCatalogLogic:GetMonsterIds('boss_hidden_stumpy')})
+            assert(forged == nil)
+            local foreignTier = _HeadlessCombatUnitTargetLogic:ResolveMonsterBookLoadout({
+                monsterId='boss_hidden_stumpy', bookSkillId='skill_monster_boss_hidden_stumpy',
+                bossSkillIds=_MonsterSkillCatalogLogic:GetMonsterIds('boss_hidden_faust')})
+            assert(foreignTier == nil)
+        ''')
+
     def test_all_nine_bosses_cast_all_five_additions_deterministically(self):
         for monster in dict.fromkeys(s['monsterId'] for s in ADDITIONS):
             with self.subTest(monster=monster):

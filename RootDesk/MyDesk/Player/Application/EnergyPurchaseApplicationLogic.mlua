@@ -23,7 +23,7 @@ script EnergyPurchaseApplicationLogic extends Logic
 		})
 		if not unit.ok then return self:Failure(owner, unit.code or "ENERGY_PURCHASE_SAVE_UNAVAILABLE", nil) end
 		local purchased = resources:PurchaseEnergy("energy-purchase:" .. clientActionId, bundles,
-			_UtcSchedulePolicyLogic:NowUtcMs())
+			DateTime.UtcNow.Elapsed)
 		if not purchased.ok then
 			_PersistenceUnitOfWorkLogic:Rollback(unit)
 			return self:Failure(owner, purchased.code, purchased)
@@ -44,7 +44,7 @@ script EnergyPurchaseApplicationLogic extends Logic
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local data = resources ~= nil and resources:CreateWorkingCopy() or nil
 		if data == nil then return nil end
-		_PlayerResourceSupportLogic:SupportRefreshEnergy(data, _UtcSchedulePolicyLogic:NowUtcMs())
+		_PlayerResourceSupportLogic:SupportRefreshEnergy(data, DateTime.UtcNow.Elapsed)
 		return { gold = data.gold, energy = data.energy, wallet = data.wallet,
 			crystal = _DimensionCrystalSplitLogic:BuildView(data),
 			energyPurchase = _PlayerClientSnapshotProjectorLogic:BuildEnergyPurchaseRule() }

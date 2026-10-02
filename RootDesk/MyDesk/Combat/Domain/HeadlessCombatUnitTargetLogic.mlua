@@ -237,13 +237,13 @@ script HeadlessCombatUnitTargetLogic extends Logic
 			log_error("DE-MONSTER-SKILL BOOK_LINK_INVALID id=" .. bookId)
 			return nil
 		end
+		if spec.bossSkillIds ~= nil and #spec.bossSkillIds > 0 then
+			return self:BuildBossTierLoadout(spec)
+		end
 		local book = _SkillDefinitionCatalogLogic:GetSkill(bookId)
 		if book == nil or book.monsterId ~= monsterId then
 			log_error("DE-MONSTER-SKILL BOOK_MISSING id=" .. bookId)
 			return nil
-		end
-		if spec.bossSkillIds ~= nil and #spec.bossSkillIds > 0 then
-			return self:BuildBossTierLoadout(spec)
 		end
 		local modifiers = _MasterDataValueLogic:CopyValue(spec.modifiers or {})
 		if book.kind == "PASSIVE" then

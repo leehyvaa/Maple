@@ -33,7 +33,6 @@ script TransferMarketApplicationLogic extends Logic
 	method table ExecuteMarketCommand(string action, table args)
 		-- Application owns domain mutation and retries it against each freshly loaded
 		-- aggregate. The lower storage port only supplies state and an opaque CAS token.
-		local nowUtcMs = DateTime.UtcNow.Elapsed
 		local maxAttempts = _TransferMarketStorageLogic:GetMaxCasRetries()
 		for attempt = 1, maxAttempts do
 			local loaded = _TransferMarketStorageLogic:LoadState(_TransferMarketLogic:CreateState())
@@ -61,6 +60,8 @@ script TransferMarketApplicationLogic extends Logic
 			end
 			-- Archive only terminal facts already committed in the loaded CAS version.
 			local retired = _TransferMarketLogic:PlanRetiredListings(state)
+			-- A yielding storage read must not reopen an auction that closed while it was in flight.
+			local nowUtcMs = DateTime.UtcNow.Elapsed
 			local result = _TransferMarketLogic:ApplyAction(state, action, args, nowUtcMs)
 			result.state = result.state or state
 			result.durable = loaded.durable == true

@@ -357,6 +357,27 @@ class MarketOutboxCreditRegression(unittest.TestCase):
             assert(state.bidOperations['bid-op-deadline'].code=='AUCTION_CLOSED')
         ''')
 
+    def test_storage_read_crossing_deadline_cannot_accept_late_bid(self):
+        self.seed_bid_listing()
+        self.lua.execute(r'''
+            local originalGet = globalStorage.GetAndWait
+            globalStorage.GetAndWait = function(self, key)
+                local code, raw = originalGet(self, key)
+                if key == storage.StateKey then DateTime.UtcNow.Elapsed = bidDeadline end
+                return code, raw
+            end
+            DateTime.UtcNow.Elapsed = bidDeadline - 1
+            local fingerprint = _HttpService:JSONEncode({'bidder', 'listing:deadline', 10})
+            local result = app:ExecuteMarketCommand('BID', {listingId='listing:deadline',
+                bidderProfileCode='bidder', bidderExpeditionName='Bidder', amount=10,
+                expectedDebit=10, operationId='bid-op-read-delay', fingerprint=fingerprint,
+                expectedMarketVersion=1})
+            assert(not result.ok and result.code == 'AUCTION_CLOSED' and result.bidRecorded)
+            local state = globalState()
+            assert(state.listings['listing:deadline'].currentBid == 0)
+            assert(state.bidOperations['bid-op-read-delay'].code == 'AUCTION_CLOSED')
+        ''')
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

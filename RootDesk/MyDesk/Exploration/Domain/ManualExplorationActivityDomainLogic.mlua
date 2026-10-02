@@ -90,8 +90,9 @@ script ManualExplorationActivityDomainLogic extends Logic
 		local siteKind = _ExplorationRunQueryLogic:GetResourceSiteKind(run, node)
 		local senseStats = self:SupportCollectFarmingSenseStats(party)
 		local trapContext = self:SupportResolveFarmingTrapContext(run, party, node)
-		local needsTrapEscape = trapContext.trapTriggered and not trapContext.trapDetected
+		local trapTriggered = trapContext.trapTriggered
 			and (trapContext.trapCheck == nil or trapContext.trapCheck.consumed ~= true)
+		local needsTrapEscape = trapTriggered and not trapContext.trapDetected
 		local baseMiniGameKind = self:SelectFarmingMiniGameKind(siteKind, false, trapContext.trapMiniGameKind)
 		local miniGameKind = self:SelectFarmingMiniGameKind(siteKind, needsTrapEscape, trapContext.trapMiniGameKind)
 		local requiredThemeId = (miniGameKind == "MINING" or miniGameKind == "MINING_TIMING")
@@ -121,7 +122,7 @@ script ManualExplorationActivityDomainLogic extends Logic
 			siteKind = siteKind,
 			phase = needsTrapEscape and "TRAP" or "SITE", miniGameKind = miniGameKind,
 			baseMiniGameKind = baseMiniGameKind, trapMiniGameKind = trapContext.trapMiniGameKind, trapScore = 0,
-			trapTriggered = trapContext.trapTriggered, trapDetected = trapContext.trapDetected,
+			trapTriggered = trapTriggered, trapDetected = trapContext.trapDetected,
 			trapId = trapContext.trapDefinition ~= nil and trapContext.trapDefinition.trapId or "",
 			trapDefinition = trapContext.trapDefinition,
 			bestSense = senseStats.bestSense,
