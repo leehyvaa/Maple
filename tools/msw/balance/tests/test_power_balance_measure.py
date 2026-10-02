@@ -1,11 +1,27 @@
 """Arithmetic/partition checks for paired combat contributions, without mocks of combat."""
+import json
 import unittest
 
-from tools.msw.balance.power_balance_measure import bootstrap_ci, summarize_pairs
+from tools.msw.balance.power_balance_measure import bootstrap_ci, summarize_pairs, effective_parameters, has_status
 from tools.msw.balance.power_balance import scoring, TRAIN_SEEDS, VALIDATION_SEEDS, AUXILIARY_SEEDS
 
 
 class PairedScoreTests(unittest.TestCase):
+    def test_v2_metadata_overrides_stale_legacy_fields(self):
+        row = {"parametersJson": json.dumps({"coefficientBp": 0, "passive": "V2", "v2": {
+            "coefficientBp": 9000, "passive": "CHASE", "ops": [{"op": "PULSE", "actions": [
+                {"op": "CONTROL", "kind": "STUN"}]}]}})}
+        parameters = effective_parameters(row)
+        self.assertEqual(parameters["coefficientBp"], 9000)
+        self.assertEqual(parameters["passive"], "CHASE")
+        self.assertTrue(has_status(parameters, "STUN"))
+        self.assertFalse(has_status(parameters, "SLOW"))
+
+    def test_v2_movement_debuff_and_legacy_status_are_detected(self):
+        self.assertTrue(has_status({"ops": [{"op": "STAT", "field": "moveSpeed", "bp": -2000}]}, "SLOW"))
+        self.assertFalse(has_status({"ops": [{"op": "STAT", "field": "moveSpeed", "bp": 2000}]}, "SLOW"))
+        self.assertTrue(has_status({"status": "MANA_SEAL"}, "MANA_SEAL"))
+
     def test_identical_nonmonotone_profiles_have_zero_contribution(self):
         values = [25, 50, 0, 100] * 6
         curve = {"win_score_pp": sum(values) / len(values), "seed_scores_pp": values,

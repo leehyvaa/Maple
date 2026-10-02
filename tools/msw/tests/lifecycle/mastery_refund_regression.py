@@ -179,7 +179,7 @@ class MasteryRefundRegression(unittest.TestCase):
             view.SkillConfirmPopup={Enable=true} view.SkillPopupMode='REPLACE'
             view.PendingReplaceSlot='slot1' view.PendingReplaceOldSkillId='old' view.PendingReplaceNewSkillId='new'
             view.DisplaySkillName=function(_,id) return id end
-            view.SkillConfirmTitle={} view.SkillConfirmMessage={}
+            view.SkillConfirmTitle={} view.SkillConfirmMessage={} view.RenderReplaceIcons=function() end
             view.SkillConfirmButton={Entity={UITransformComponent={},TextGUIRendererComponent={}}}
             view.SkillCancelButton={Entity={TextGUIRendererComponent={}}}
             view:RenderSkillConfirmPopup() assert(string.find(view.SkillConfirmMessage.Text,'10개'))

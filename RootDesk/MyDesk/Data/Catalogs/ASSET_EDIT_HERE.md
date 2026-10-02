@@ -54,7 +54,17 @@
 | 자동 탐험 지도 진행 아이콘 | `ui/ManualExplorationUI.ui`의 `ScreenRoot/Window/AutoProgress/Icon`을 UIBuilder로 수정. 주황색 순환 화살표 RUID는 `dbf7486b22c1471ba0d68d59d3c637fc` (`sprite`, 그룹 `D3vBO` 등록). 투명 PNG 원본: `Assets/UI/AutoExploration/auto-cycle-orange.png`. `AUTO` 글자는 별도 Label이며 회전하지 않는다 |
 | 수동 탐험 미니게임 장식 | `tools/msw/builders/patch_exploration_minigames_ui.cjs`가 `ui/ManualExplorationUI.ui`의 `MiniGamePopup` 아래 황동 프레임·다이얼·광맥·균열·안전 경로·화살을 Polygon/Line/Sprite GUI로 구성. 플레이어·커서·예고선·바늘 끝·범례는 게임 정보이므로 엔티티 수를 줄이기 위해 삭제하지 않는다. `patch_manual_exploration_entity_budget.cjs`는 시각 요소를 보존하고 안내 16개의 로케일 연결만 적용한다. 전용 생성 이미지나 별도 RUID 등록은 없으며, 공용 패널 skin `2860136c06ab075439721c027de365af`과 진행 fill `f0911af597259044aa624a11332c0595`만 사용 |
 | 실제 월드 맵 배경·타일·오브젝트·NPC·포털 | `map/map01.map`을 Maker 또는 MapBuilder로 수정; 먼저 아래 인벤토리 명령으로 대상 path와 RUID 확인 |
-| 화면 테마 파츠(Blue Soft Volume) 교체 | `Docs/Assets/HomeBlueSoftVolumeAssets.json`의 등록 RUID와 해당 화면 빌더(`patch_home_blue_soft_volume.cjs`, `patch_remaining_blue_soft_volume.cjs`, `patch_member_detail_blue_soft_volume.cjs`, `patch_warehouse_blue_soft_volume.cjs`, `patch_maintenance_blue_soft_volume.cjs`)를 수정하고 UIBuilder로 `.ui`를 갱신. 선택 상태는 색 틴트가 아니라 전용 파츠 RUID로 표현하고, 원본 SVG/PNG는 `SourceAssets/redesign/ui-parts-v1/`에 보존하며 생성 스크립트는 `create_home_reference_surfaces.cjs`다 |
+| 화면 테마 파츠(Blue Soft Volume) 교체 | `Docs/Assets/HomeBlueSoftVolumeAssets.json`의 등록 RUID와 해당 화면 빌더(`patch_home_blue_soft_volume.cjs`, `patch_remaining_blue_soft_volume.cjs`, `patch_member_detail_blue_soft_volume.cjs`, `patch_warehouse_blue_soft_volume.cjs`, `patch_maintenance_blue_soft_volume.cjs`, `patch_mailbox_blue_soft_volume.cjs`, 공용 그룹인 `patch_skill_loadout_blue_soft.cjs`·`patch_skill_choice_blue_soft.cjs`는 실행 뒤 `complete_non_dungeon_blue_sky.cjs --shared-only`로 카탈로그 재생성)를 수정하고 UIBuilder로 `.ui`를 갱신. 선택 상태는 색 틴트가 아니라 전용 파츠 RUID로 표현하고, 원본 SVG/PNG는 `SourceAssets/redesign/ui-parts-v1/`에 보존하며 생성 스크립트는 `create_home_reference_surfaces.cjs`다 |
+| 짧은 사각 블루 버튼(9분할 안전 축소본) 교체 | `SourceAssets/redesign/ui-parts-v1/build-slice-safe-buttons.py`로 64×72 PNG(경계 28px)를 다시 만들고 그룹 `D3vBO`에 등록한 뒤 `HomeBlueSoftVolumeAssets.json`의 `button-*-safe`(원본 `replaces` 포함)와 `PresentationAssetData.csv`의 `UI.BLUE_BUTTON_SAFE.*` RUID를 함께 바꾼다. 사용처 전환·검사는 `node tools/msw/builders/migrate_slice_safe_buttons.cjs [--check]` |
+
+## 던전 UI 스킨 (2026-10-02)
+
+던전 진입부터 탐험 종료까지 쓰는 수동 탐험 HUD 부품이다. 숲·설원·유적·용암·협곡 테마별 14개와 공용 11개(손실 슬롯, 금·적·녹 칩, HP·위험 HP·식량 게이지, 이동 가능·미확인·보스 노드, 바탕 질감)를 합쳐 81개다. 모두 그룹 D3vBO에 `DE_UI_DungeonSkin_<THEME>_<ROLE>` 또는 `DE_UI_DungeonSkin_<ROLE>` 이름으로 등록했다.
+
+- 원본: `Assets/UI/DungeonSkin/parts.mjs`(SVG 정의)를 `export.mjs`로 PNG(`<theme>/`, `generic/`)로 내보낸다. 모서리 금속판·풀 장식은 넣지 않고, 설원만 눈 덮인 테두리를 둔다.
+- RUID 기록: `node Assets/UI/DungeonSkin/record-ruid.mjs UI.DUNGEON_SKIN.<THEME>.<ROLE>=<ruid> ...`로 `manifest.json`에 기록한다. 9분할 border는 `manifest.json`에 있는 값을 `asset_update_resource_storage_info`로 같이 등록한다. 등록할 때 `filter_mode=Bilinear`, `wrap_mode=Clamp`, 피벗 0.5를 쓰고, 질감 타일만 `Repeat`로 둔다.
+- 카탈로그 반영: `node tools/msw/builders/generate_dungeon_ui_skin.cjs`가 `PresentationAssetData.csv`·`PresentationAssetVariantData.csv`의 `UI.DUNGEON_SKIN.*` 행과 `DungeonUISkinCatalogLogic.mlua`(팔레트·역할·바인딩)를 생성한다. 부품이 빠진 테마는 ready 목록에서 제외되고 숲으로 대체된다.
+- 바인딩 대상 경로를 바꾸려면 위 생성기의 `BINDINGS`를 수정한다. 런타임 동작은 부록 16 §6 "던전 UI 스킨"을 따른다.
 
 ## 수동 탐험 반복 배경 (2026-10-01)
 

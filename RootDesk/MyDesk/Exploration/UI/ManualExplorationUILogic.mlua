@@ -855,6 +855,7 @@ script ManualExplorationUILogic extends Logic
 		if self.Run ~= nil and self.Run.dungeonId ~= nil and self.Run.dungeonId ~= "" then
 			dungeonId = tostring(self.Run.dungeonId)
 		end
+		_DungeonUISkinLogic:ApplyForDungeon(tostring(dungeonId or ""))
 		local theme = _ManualExplorationMapViewPolicyLogic:BuildTheme(dungeonId)
 		_ManualExplorationMapPresenterLogic:ApplyTheme(theme, self.ThemeBackdrop, self.ThemeBadge,
 			self.ThemeBadgeText, self.ActivityForest, self.EventForest)
@@ -883,8 +884,12 @@ script ManualExplorationUILogic extends Logic
 				local size = track.UITransformComponent.RectSize
 				fill.UITransformComponent.RectSize = Vector2(math.max(0, size.x - 8) * ratio, math.max(0, size.y - 8))
 				fill.Enable = ratio > 0
-				fill.SpriteGUIRendererComponent.Color = ratio <= 0.35 and Color(0.89, 0.41, 0.25, 1) or Color(0.91, 0.67, 0.25, 1)
+				if not _DungeonUISkinLogic:ApplyFoodFill(fill, ratio <= 0.35) then
+					fill.SpriteGUIRendererComponent.Color = ratio <= 0.35 and Color(0.89, 0.41, 0.25, 1) or Color(0.91, 0.67, 0.25, 1)
+				end
 			end
+			-- The track is reordered above its siblings at runtime; keep the food count readable on top of the gauge.
+			_UILogic:SetSiblingIndex(self.HeaderSupplyText.Entity.UITransformComponent, 1000000)
 		end
 		if isvalid(self.EscapeButton) then
 			if self.NodeFunctionChoiceOpen or (isvalid(self.EncounterRoot) and self.EncounterRoot.Enable) then self.EscapeButton.Entity.Enable = false end

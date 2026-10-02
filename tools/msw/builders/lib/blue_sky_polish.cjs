@@ -71,7 +71,7 @@ function polish(b,name){
   b.patchComponent('ScreenRoot/Window/MesoBalanceText',T,{FontColor:{r:1,g:1,b:1,a:1}});
  }
  if(name==='SkillMasteryUI')b.patch('Window/HeadlineText',{pos:[0,278],rect_size:[820,28]});
- if(name==='SkillLoadoutUI')b.patch('ScreenRoot/Window/Detail',{rect_size:[650,168]});
+ // SkillLoadoutUI geometry is authored by patch_skill_loadout_blue_soft.cjs.
  if(name==='SkillChoiceUI')b.patch('ScreenRoot/Window/GrowthLevel',{pos:[-440,345],rect_size:[260,64]});
  if(name==='OperatorCommandConsoleUI'){
   for(const n of ['CommandInput','ExecuteButton']){const p='ScreenRoot/SafeArea/Window/'+n,u=b.getComponent(p,U);b.patch(p,{pos:[u.anchoredPosition.x,273]});}

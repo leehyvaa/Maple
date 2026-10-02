@@ -15,7 +15,11 @@ for (const asset of blue.assets) {
   if (/^(panel-|header-)/.test(asset.id) || /^button-(secondary|primary|accent|danger)$/.test(asset.id)) surfaces.add(asset.ruid);
 }
 const blueButtons = new Set(blue.assets.filter(a => /^button-/.test(a.id)).map(a => a.ruid));
-const slicedButtons = new Set(blue.assets.filter(a => /^button-(secondary|primary|accent|danger)$/.test(a.id)).map(a => a.ruid));
+const slicedButtons = new Set(blue.assets.filter(a => /^button-(secondary|primary|accent|danger)(-safe)?$/.test(a.id)).map(a => a.ruid));
+// Compact 64x72 copies (28px borders) whose seams are eased: Sliced at any size with
+// no runtime compensation. `safeButtonFor` maps an original button RUID to its copy.
+const safeButtonFor = Object.fromEntries(blue.assets.filter(a => /-safe$/.test(a.id) && a.replaces).map(a => [a.replaces, a.ruid]));
+const safeButtons = new Set(Object.values(safeButtonFor));
 // These are complete, fixed artwork (including the short socket row), not
 // resizable frames. Small target rectangles exposed visible slice seams in Maker.
 const simpleAssets = new Set(blue.assets.filter(a =>
@@ -135,4 +139,4 @@ function applyPolicy(builder) {
   return changes;
 }
 
-module.exports = { SPRITE, TRANSFORM, TEXT, surfaces, blueButtons, slicedButtons, compactPaths, classify, inspect, applyPolicy };
+module.exports = { SPRITE, TRANSFORM, TEXT, surfaces, blueButtons, slicedButtons, safeButtons, safeButtonFor, compactPaths, classify, inspect, applyPolicy };

@@ -1,0 +1,193 @@
+@Logic
+script DungeonUISkinLogic extends Logic
+	property string ThemeId = ""
+	property table Palettes = nil
+	property table Roles = nil
+	property table ReadyThemes = nil
+	property table NodeSkinKeys = nil
+
+	@ExecSpace("ClientOnly")
+	method boolean EnsureLoaded()
+		-- Caches the generated skin catalog; bindings stay in the catalog because they are read once per apply.
+		if self.Roles ~= nil then return true end
+		self.Palettes = _DungeonUISkinCatalogLogic:GetPalettes()
+		self.Roles = _DungeonUISkinCatalogLogic:GetRoles()
+		self.ReadyThemes = {}
+		for _, themeId in ipairs(_DungeonUISkinCatalogLogic:GetReadyThemes()) do
+			self.ReadyThemes[themeId] = true
+		end
+		return self.Roles ~= nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ResolveThemeId(string dungeonId)
+		-- Maps a dungeon id (and its legacy aliases) to one of the five dungeon skin themes.
+		local source = string.upper(dungeonId or "")
+		if string.find(source, "SNOW", 1, true) ~= nil or string.find(source, "GLACIER", 1, true) ~= nil then return "SNOW" end
+		if string.find(source, "RUINS", 1, true) ~= nil then return "RUINS" end
+		if string.find(source, "LAVA", 1, true) ~= nil or string.find(source, "VOLCANO", 1, true) ~= nil then return "LAVA" end
+		if string.find(source, "UNDERWATER", 1, true) ~= nil or string.find(source, "CANYON", 1, true) ~= nil then return "CANYON" end
+		return "FOREST"
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ActiveTheme()
+		-- Falls back to the forest skin until the requested theme's parts are all registered.
+		if not self:EnsureLoaded() then return "FOREST" end
+		if self.ReadyThemes[self.ThemeId] == true then return self.ThemeId end
+		return "FOREST"
+	end
+
+	@ExecSpace("ClientOnly")
+	method string Ruid(string role)
+		-- Resolves a role to the registered sprite of the active theme ("" when the part is not uploaded yet).
+		if not self:EnsureLoaded() then return "" end
+		local meta = self.Roles[role]
+		if meta == nil then return "" end
+		if meta.generic == true then
+			if not _DungeonUISkinCatalogLogic:IsGenericReady() then return "" end
+			return _PresentationAssetCatalogLogic:GetRuid("UI.DUNGEON_SKIN." .. role)
+		end
+		return _PresentationAssetCatalogLogic:GetRuid("UI.DUNGEON_SKIN." .. self:ActiveTheme() .. "." .. role)
+	end
+
+	@ExecSpace("ClientOnly")
+	method Color PaletteColor(string key)
+		-- Reads one palette entry of the active theme as a native Color.
+		if not self:EnsureLoaded() then return Color.white end
+		local palette = self.Palettes[self:ActiveTheme()]
+		local hex = palette ~= nil and palette[key] or nil
+		if hex == nil then return Color.white end
+		return Color.FromHexCode(hex)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyForDungeon(string dungeonId)
+		-- Entry point used from dungeon screens; keeps the skin for the whole run.
+		self:ApplyTheme(self:ResolveThemeId(dungeonId))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyTheme(string themeId)
+		-- Applies role sprites and text colors to every bound entity that currently exists.
+		if not self:EnsureLoaded() then return end
+		self.ThemeId = themeId
+		local applied = 0
+		local missing = 0
+		for _, row in ipairs(_DungeonUISkinCatalogLogic:GetBindings()) do
+			local entity = _EntityService:GetEntityByPath(row.p)
+			-- Some HUD parts are reparented at runtime; the catalog keeps their second home in row.a.
+			if not isvalid(entity) and row.a ~= nil then entity = _EntityService:GetEntityByPath(row.a) end
+			if isvalid(entity) then
+				self:ApplyBinding(entity, row.s, row.t)
+				-- Runtime reordering can lift a background panel above its labels; pin authored depth here.
+				if row.z == "back" then
+					_UILogic:SetSiblingIndex(entity.UITransformComponent, 0)
+				elseif row.z == "front" then
+					_UILogic:SetSiblingIndex(entity.UITransformComponent, 1000000)
+				end
+				applied += 1
+			else
+				missing += 1
+			end
+		end
+		_PartyStatusHudUILogic:RefreshSkin()
+		_ManualExplorationBagUILogic:ReskinInventory("default")
+		log("DE-UI DUNGEON_SKIN theme=" .. themeId .. " active=" .. self:ActiveTheme() .. " applied=" .. tostring(applied) .. " missing=" .. tostring(missing))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyBinding(Entity entity, string spriteRole, string textRole)
+		-- Applies one binding row; either role may be nil.
+		if spriteRole ~= nil then self:ApplySpriteRole(entity, spriteRole) end
+		if textRole ~= nil then self:ApplyTextRole(entity, textRole) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplySpriteRole(Entity entity, string role)
+		-- Swaps the sprite to the role part; fill roles only recolor and CLEAR hides the sprite.
+		local sprite = entity.SpriteGUIRendererComponent
+		if sprite == nil then return end
+		if role == "CLEAR" then
+			sprite.Color = Color(1, 1, 1, 0)
+			return
+		end
+		local fill = _DungeonUISkinCatalogLogic:GetFillRoles()[role]
+		if fill ~= nil then
+			sprite.Color = self:PaletteColor(fill)
+			return
+		end
+		local ruid = self:Ruid(role)
+		if ruid == "" then return end
+		local meta = self.Roles[role]
+		sprite.ImageRUID = DataRef(ruid)
+		if meta.type == "Sliced" then
+			sprite.Type = ImageType.Sliced
+		elseif meta.type == "Tiled" then
+			sprite.Type = ImageType.Tiled
+		else
+			sprite.Type = ImageType.Simple
+		end
+		sprite.Color = Color.white
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyTextRole(Entity entity, string role)
+		-- Sets fill and outline colors so labels stay readable on the dark dungeon panels.
+		local text = entity.TextGUIRendererComponent
+		local keys = _DungeonUISkinCatalogLogic:GetTextRoles()[role]
+		if text == nil or keys == nil then return end
+		text.FontColor = self:PaletteColor(keys[1])
+		text.OutlineColor = self:PaletteColor(keys[2])
+		text.OutlineWidth = 0.2
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplySlot(Entity cell, boolean filled)
+		-- Bag cells come from a recycled GridView, so each refresh re-skins the cell by content.
+		if not isvalid(cell) or self:Ruid("SLOT") == "" then return end
+		self:ApplySpriteRole(cell, filled and "SLOT_ITEM" or "SLOT")
+		local inset = cell:GetChildByName("Inset", false)
+		if isvalid(inset) then self:ApplySpriteRole(inset, "CLEAR") end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyNodeStates(Entity node, boolean boss)
+		-- Pooled map nodes swap their state sprites to the hex tokens once per theme/boss change.
+		if not isvalid(node) then return end
+		if self.NodeSkinKeys == nil then self.NodeSkinKeys = {} end
+		local key = self:ActiveTheme() .. (boss and ":BOSS" or "")
+		if self.NodeSkinKeys[node.Id] == key or self:Ruid("NODE_REACHABLE") == "" then return end
+		self.NodeSkinKeys[node.Id] = key
+		-- Tokens are 96px squares around a ~76x66 hex, so the boxes grow to keep the authored hex footprint.
+		local states = {
+			{ "Visual", boss and "NODE_BOSS" or "NODE_UNKNOWN", 96 },
+			{ "Visited", "NODE_VISITED", 98 },
+			{ "Ready", "NODE_REACHABLE", 104 },
+		}
+		for _, state in ipairs(states) do
+			local child = node:GetChildByName(state[1])
+			if isvalid(child) then
+				self:ApplySpriteRole(child, state[2])
+				child.UITransformComponent.RectSize = Vector2(state[3], state[3])
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ApplyTrashHover(Entity trash, boolean hover)
+		-- Trash turns into the danger button while an item is dragged over it; false keeps the caller's legacy tint.
+		if not isvalid(trash) or self:Ruid("BTN_DANGER") == "" then return false end
+		self:ApplySpriteRole(trash, hover and "BTN_DANGER" or "BTN_SECONDARY")
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ApplyFoodFill(Entity fill, boolean low)
+		-- Food gauge keeps the bar part and tints it red when supplies run low; false keeps the caller's legacy tint.
+		if not isvalid(fill) or self:Ruid("BAR_FOOD") == "" then return false end
+		self:ApplySpriteRole(fill, "BAR_FOOD")
+		if low then fill.SpriteGUIRendererComponent.Color = self:PaletteColor("foodLow") end
+		return true
+	end
+end

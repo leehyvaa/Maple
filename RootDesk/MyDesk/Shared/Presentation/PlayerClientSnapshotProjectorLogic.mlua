@@ -484,7 +484,8 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 		if activeRun == nil then
 			return ""
 		end
-		local stored = runComponent:GetData()
+		local stored = runComponent:GetAuthoritativeRunData(activeRun.run.runId)
+		if stored == nil then return "" end
 		if stored ~= nil and stored.run ~= nil and stored.run.pendingBattle ~= nil then
 			local loaded = _ExplorationBattleReplayPersistenceLogic:Load(owner, stored.run)
 			if not loaded.ok then
@@ -506,10 +507,14 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string BuildManualRunProjectionSignature(Entity owner)
-		-- Cache key of the manual-run detail projection: aggregate dataVersion and run version.
+		-- Ephemeral replay data belongs to current RAM; only legacy detail uses the version cache.
 		local component = owner:GetComponent("script.PlayerRunStateComponent")
 		local data = component ~= nil and component:GetData() or nil
-		return data ~= nil and (tostring(data.dataVersion or 0) .. ":" .. tostring(data.version or 0)) or ""
+		if data == nil then return "" end
+		-- Same-connection replay bytes live outside the run data and can be retired separately.
+		-- Bypass the detail cache so every Ephemeral read validates the current RAM record.
+		if component:IsEphemeralHeader(data) then return "" end
+		return tostring(data.dataVersion or 0) .. ":" .. tostring(data.version or 0)
 	end
 
 	@ExecSpace("ServerOnly")

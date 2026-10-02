@@ -18,6 +18,17 @@ script SlicedButtonPresentationLogic extends Logic
         if ruid == nil or ruid == "" then return false end
         return ruid == _PresentationAssetCatalogLogic:GetRuid("UI.DISPATCH_ROSTER_CARD.AVAILABLE") or ruid == _PresentationAssetCatalogLogic:GetRuid("UI.NAV_BUTTON.SELECTED")
             or ruid == _PresentationAssetCatalogLogic:GetRuid("UI.DISPATCH_ROSTER_CARD.SELECTED") or ruid == _PresentationAssetCatalogLogic:GetRuid("UI.NAV_BUTTON.PRESSED")
+            or self:IsSafeButton(ruid)
+    end
+
+    @ExecSpace("ClientOnly")
+    method boolean IsSafeButton(string ruid)
+        -- Compact 64x72 copies with 28px eased borders; only buttons shorter than 72px need help.
+        if ruid == nil or ruid == "" then return false end
+        for _, key in ipairs({"SECONDARY", "PRIMARY", "ACCENT", "DANGER"}) do
+            if ruid == _PresentationAssetCatalogLogic:GetRuid("UI.BLUE_BUTTON_SAFE." .. key) then return true end
+        end
+        return false
     end
 
     @ExecSpace("ClientOnly")
@@ -87,7 +98,8 @@ script SlicedButtonPresentationLogic extends Logic
         local rect = entity.UITransformComponent
         local size, scale = rect.RectSize, rect.UIScale
         if size.x <= 0 or size.y <= 0 then return end
-        local factor = math.max(1, 156 / size.y, 81 / size.x)
+        local safe = self:IsSafeButton(sprite.ImageRUID.DataId)
+        local factor = math.max(1, (safe and 72 or 156) / size.y, (safe and 57 or 81) / size.x)
         if factor <= 1.001 then return end
         local children = {}
         for _, child in ipairs(entity.Children:ToTable()) do

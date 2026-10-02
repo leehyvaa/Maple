@@ -5,6 +5,7 @@ const {apply,targets,isThemeTarget}=require('./patch_non_dungeon_blue_sky.cjs');
 const {polish,groups:polishGroups}=require('./lib/blue_sky_polish.cjs');
 const {readCsv}=require('./dataset_generation_support.cjs');
 const {assetReferences,resolverMlua}=require('./lib/presentation_asset_refs.cjs');
+const {migrate:useSliceSafeButtons}=require('./migrate_slice_safe_buttons.cjs');
 const root=path.resolve(__dirname,'../../..');
 const S='MOD.Core.SpriteGUIRendererComponent',T='MOD.Core.TextGUIRendererComponent',B='MOD.Core.ButtonComponent';
 const extra=['HeadquartersUI','ExpeditionMaintenanceUI','CharacterDetailUI','ExpeditionDispatchUI','FacilityManagementUI','QuestAchievementUI','ShopUI','TransferMarketUI','OperationsAdminUI'];
@@ -25,14 +26,16 @@ function shape(b,p){
  if(recycler)x.recycler={alignment:recycler.ChildAlignmentType,padding:recycler.Padding||{x:0,y:0,z:0,w:0},spacing:recycler.Spacing||{x:0,y:0}};
  return x;
 }
-function build({polishOnly=false}={}){
- for(const name of [...targets.filter(n=>!shared.includes(n)),...extra]){
+function build({polishOnly=false,sharedOnly=false}={}){
+ // --shared-only regenerates HubThemeCatalogLogic without rewriting any standalone screen.
+ for(const name of sharedOnly?[]:[...targets.filter(n=>!shared.includes(n)),...extra]){
   if(polishOnly&&!polishGroups.includes(name))continue;
   const file=path.join(root,'ui',name+'.ui'),b=UIBuilder.read(file);
   apply(b,isThemeTarget,true);
   if(name==='ShopUI')for(let i=1;i<=6;i++)b.patchComponent('ScreenRoot/Window/ProductCard'+i+'/ProductDesc'+i,T,{Overflow:1});
   if(name==='SkillShowcaseUI')b.patch('ScreenRoot/Details',{rect_size:[1120,132]});
   polish(b,name);
+  useSliceSafeButtons(b);
   b.write(file);
  }
  const groups=[];
@@ -40,6 +43,8 @@ function build({polishOnly=false}={}){
   const file=path.join(root,'ui',name+'.ui'),original=UIBuilder.read(file),b=UIBuilder.read(file);
   apply(b,()=>true);
   polish(b,name);
+  // Short hub buttons use the 64x72 slice-safe art; the dungeon (original) skin is untouched.
+  useSliceSafeButtons(b);
   // Toast end caps retain their original geometry; the central plate owns the theme.
   if(name==='ToastGroup')for(const e of b.listEntities()){
    if(/\/(Left|Right)$/.test(e.path))b.patchComponent(e.path,S,{Color:{r:1,g:1,b:1,a:0}});
@@ -75,5 +80,5 @@ function build({polishOnly=false}={}){
  fs.writeFileSync(path.join(root,'RootDesk/MyDesk/Shared/UIShell/Screen/HubThemeCatalogLogic.mlua'),code);
  console.log('Shared theme catalog: '+groups.reduce((n,g)=>n+g.rows.length,0)+' entries in '+groups.length+' groups.');
 }
-if(require.main===module)build({polishOnly:process.argv.includes('--polish-only')});
+if(require.main===module)build({polishOnly:process.argv.includes('--polish-only'),sharedOnly:process.argv.includes('--shared-only')});
 module.exports={build,extra,shared};

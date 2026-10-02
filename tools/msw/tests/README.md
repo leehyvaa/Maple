@@ -122,6 +122,8 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 
 ### 저장·로그인·요청 수명 — `storage`
 
+`ephemeral_manual_detail_recovery_regression.py`는 같은 접속에서 timeout→Load→DETAIL→재생 경로, warm/cold 조회의 현재 RAM 반영, replay ID 불일치·RAM 부재의 차단과 legacy signature·응답 복사본을 검사한다. `ui/post_settlement_growth_response_regression.py`의 최초 HOME 사례는 작성된 Load 응답·화면 전환·본부 진입·성장 큐 사슬과 초안 우선·중복 큐 방지를 검사한다. 두 검사에서 native 이벤트·엔티티·저장·렌더링은 명시적 포트이며 실제 Maker UI·RPC·영속 저장 합격을 뜻하지 않는다.
+
 탐험 진행은 서버 메모리 전용 runtime(`EPHEMERAL_RUN_V1`)만 사용한다. 구형 체크포인트·저널·리플레이
 세그먼트 writer와 그 회귀는 2026-09-28 제거했고, 신형 헤더·정산 초안·퇴장/로그인 정리는
 `ephemeral_exploration_stage3_regression.py`, 자동 보관 원문 재사용은 `auto_archive_replay_reuse_regression.py`가
@@ -269,11 +271,13 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [loading_resolution_regression.py](ui/loading_resolution_regression.py) | 기능 | 로딩 해상도·공통 배치 소유권·위젯 스타일 계약·출정 배경의 캡처/복원 및 참조 fallback |
 | [live_auto_replay_ui_regression.py](ui/live_auto_replay_ui_regression.py) | 핵심 | 전투 ACK·수동 전환 요청 보존과 실패 복구 |
 | [live_auto_bag_ui_regression.py](ui/live_auto_bag_ui_regression.py) | 핵심 | 자동 가방 Response→HandleResult→Render의 실제 행 갱신, 전투 ACK 후 갱신·요청 소유권 |
+| [dungeon_ui_skin_regression.py](ui/dungeon_ui_skin_regression.py) | 기능 | 던전 UI 스킨 바인딩의 back/front 순서 고정, 재부모 HUD 대체 경로, 레일·가방 재적용, 미등록 테마 숲 대체, 노드 토큰 크기·캐시 |
 | [ui_architecture_regression.py](ui/ui_architecture_regression.py) | 기능 | 화면 수명·상태 초기화 |
 | [growth_facility_presentation_regression.py](ui/growth_facility_presentation_regression.py) | 기능 | 계정 데이터를 바꾸지 않는 기존 성장·시설 표시 검사; 성장 시뮬레이터가 아님 |
 | [reward_settlement_presentation_regression.py](ui/reward_settlement_presentation_regression.py) | 기능 | 기존 정산 보상 표시의 비동기 콜백·수명·결과 전달 검사 |
 | [ui_entry_loading_regression.py](ui/ui_entry_loading_regression.py) | 기능 | 화면 진입·자원 로딩 |
 | [ui_nine_slice_policy_regression.cjs](ui/ui_nine_slice_policy_regression.cjs) | 기능 | 9분할 정책의 표시 크기·텍스트·자식 보정·제외 대상·Scale 복구와 실제 창고 빌더의 반복 실행 멱등성; 메모리에서만 실행하며 .ui 파일을 쓰지 않음 |
+| [slice_safe_button_regression.cjs](ui/slice_safe_button_regression.cjs) | 기능 | 짧은 사각 블루 버튼의 64×72 안전 축소본 등록·`UI.BLUE_BUTTON_SAFE.*` 행·전환 범위와 전체 `.ui` 전환 완료; 메모리에서만 실행하며 .ui 파일을 쓰지 않음 |
 | [promotion_personality_popup_regression.py](ui/promotion_personality_popup_regression.py) | 핵심 | 승급 직후 성격 비교·닫기/ESC/화면 이탈의 기존 유지 확정·숨김 상태 재시도·명시적 선택 요청 보존 |
 | [ui_request_ownership_regression.py](ui/ui_request_ownership_regression.py) | 기능 | 화면 변경 전후 응답 소유권 |
 | [strategy_plan_payload_regression.py](ui/strategy_plan_payload_regression.py) | 기능 | 실제 전략 encoder의 자동/챔피언 소유자 경계·관계/변이 보존·미선언 필드 접근 거부; native JSON은 포트이며 Maker 직렬화를 대체하지 않음 |

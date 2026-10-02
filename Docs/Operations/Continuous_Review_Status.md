@@ -1588,3 +1588,18 @@ Operations 상위 쓰기를 Contract·Control·Status 세 파일로 제한하는
 - 현행 외부 코덱 변경은 기록7메서드34.247초·체크포인트4메서드4.029초 모두PASS(e077ed/session92622/3c94f1)로 직접 확인했고220입력이 실행 전후 같았다. 직전 bootstrap7메서드/22사례는38입력 불변으로 재사용했다. 첫 시도27008의 종료 출력은 identity 복구 후 소유권 오류로 읽지 못했으며 Python 프로세스가 모두 종료됐음을1a05f2에서 확인한 뒤 파일 로그를 남기는 실행으로 검증했다. 그 미확인 실행은 통과 수에 포함하지 않는다.
 - 마감 검사: staged/unstaged/HEAD diffcheck, index/HEAD 보존,9133파일 재해시, 이전106파일 분류,38입력·14지침·Contract/Status 접두부,Control120행/다음행동1개,AST/기존 읽기 클래스,105개 catalog 및 전체 README 연결을 확인했다. 초기 임시 검사기에서 ignored 지침13개를 Git 목록으로만 찾던 오류와 PowerShell 전달 중 한글 표식 손상을 발견했고, 실제 지침 SHA·Unicode 표식 비교로 고친 뒤25항목PASS(568f64/session43326,17:59:44 KST)했다. 최종 기록 저장 후 결과는 [같은 증거의 final_tree_completion](ReviewEvidence/2026-09-19/run_history_bootstrap_owner_copy_verification.json)에 연결한다.
 - 이번 직접 변경은 README/catalog·Control/Status·기존 증거이며 게임 문서 영향 없음이다. 원본·외부 제품/UI/시험 변경을 보존했다. 호스트 전체 스위트·Maker/native JSON/저장/RPC/실제 재접속 검증은 미실행이며,11메서드 통과를 전체 프로젝트 검증으로 확대하지 않는다. 다음8-key 확장 경계 및 기존 보존정책 보류는 변경하지 않았다. 정체0·위임0.
+
+## 2026-10-02 — 인계 후보 R029/R037/R082/R089 로컬 재확인
+
+기준 feature/ui5 HEAD `71e45ff44f546d067b8ea855bb78f80f2e377345`, 시작 clean. 네 독립 세션의 persisted turn_context에서 `gpt-6.1-sol / medium`을 확인했다. 기존 웹 100+45 리뷰와 기존 전체 PASS는 재실행하지 않았다.
+
+- **R037: 작성된 메서드의 격리 사슬 재현·최소 수정, Maker gate 미완료.** timeout→Load→DETAIL에서 thin header/cache가 같은 접속 RAM replay를 누락했다. projector 상세를 권위 RAM 조회로 바꾸고 Ephemeral detail cache만 우회했다. 재사용 회귀 `storage/ephemeral_manual_detail_recovery_regression.py` 3건 exit0, 수정 전 메서드 주입에서 핵심 두 실패 재검출. disconnect 복구·영속 replay·재시뮬레이션·보상 변경 없음.
+- **R089: 격리 재현·최소 수정, 실제 영속 재로그인 미확정.** 최초 HOME은 기존 draft 복구를 우선하고 draft 없는 미결 성장은 기존 큐로 재개한다. 정상 PERIODIC/LEAVE는 저장 포트 기반, 선택 완료·중복·탐험 제한 해제 및 작성된 최초 Load→HOME→성장 route 사슬을 확인했다. 기존 `ui/post_settlement_growth_response_regression.py`에 핵심 회귀 1건 추가, targeted exit0. 부록16·Architecture 관련 사실 갱신.
+- **R082: 이미 해결됨, 수정·문서 영향 없음.** guard 도입 `3fd84bfe87ad230fb2e316b1ea0eaad11849b896`; LOADED/LOCAL_CHANGED loaded=true만 반영한다. 기존 집중 2건과 실제 작성된 correlated 실패 3회 사슬 exit0, readiness/master/sfx·one-shot 출력 포트 보존. 실제 오디오 청취·RPC/저장 장애 주입 결과 아님.
+- **R029: 미확정 차단, 제품 쓰기 없음.** 네이티브 A pending→B 확인창 도달·의미 변경 증거가 없다. 독립 세션의 필수 UI 문서 전문 출력이 잘려 최신 기획 대조는 NOT_RUN이다. 월드 조회는 `MCP tool call requires approval, but approval policy is never`로 거절됐고 재시도·우회하지 않았다. 앞선 정적/과거 대역 자료를 현재 제품 결함 또는 UI PASS로 세지 않는다. 이전 거부된 제품 쓰기 조건은 유지한다.
+
+Maker는 root의 Play 호출 없이 edit→play가 관측되어 외부 사용 가능성이 있다. 격리 계정/저장소 및 단독 사용은 미확인이라 Refresh/Play/Stop/쓰기 RPC/실 저장은 실행하지 않았다. 다음 조건은 격리와 Maker 소유권 확보 후 변경분의 build/logs 및 실제 경로 집중 검증이다. R029는 사람이 실제 입력으로 접근성을 먼저 증명하고 기존 쓰기 승인 조건을 해소해야 한다. R095 보류 유지; commit/push/staging/reset/clean/설치/접근 우회 없음.
+
+명령·전후 hash·diff·원시 로그·9항목 보고서·세션 메타데이터는 시스템 임시 `C:/Users/k05n1/AppData/Local/Temp/de-local-review-20261002-NgG4X6`에 보관했다. 재발 검출만 tests에 남기고 test_catalog/README에 등록했다. 기존 증거·Archive는 보존했다. 이 기록은 실제 Maker UI/RPC/영속 저장 전면 PASS나 기존 수정 수치 갱신이 아니다.
+
+테스트 목록 확인은 `node tools/msw/tests/run_architecture_review.cjs --suite storage --list` exit1: 기존 `tools/msw/tests/combat_inspection_regression.py` 미분류에서 중단됐다. 해당 파일은 작업 시작 전 생성·수정됐고 HEAD 카탈로그에도 등록되지 않았다. 이번 새 R037 등록의 단일성·기능 폴더·파일 존재와 R089 목적 변경은 별도 검증 exit0이다. 기존 미분류 파일은 보존하고 목록 전체 PASS로 세지 않는다.

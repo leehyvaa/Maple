@@ -72,14 +72,25 @@ class ProgressRegression(unittest.TestCase):
             local chip=entity(1,1);chip.children.Track=t
             local label=entity(1,1);label.Parent=chip;v.HeaderSupplyText=label.TextGUIRendererComponent
             v.HeaderSupplyText.Entity=label
+            -- Dungeon skin port: false keeps the legacy tint, true means the skin owns the fill sprite.
+            skinOwnsFill=false;lowFlags={};orders={}
+            _DungeonUISkinLogic={ApplyFoodFill=function(_,fill,low) lowFlags[#lowFlags+1]=low;return skinOwnsFill end}
+            _UILogic={SetSiblingIndex=function(_,transform,index) orders[#orders+1]={transform,index} end}
             for _,s in ipairs({100,0,1,50,120,-1}) do
                 v:UpdateExplorationHudLayout({supply=s,maxSupply=100})
                 local r=math.clamp(s/100,0,1)
                 assert(f.UITransformComponent.RectSize.x==564*r and f.Enable==(r>0))
+                assert(lowFlags[#lowFlags]==(r<=0.35))
+                assert(f.SpriteGUIRendererComponent.Color.g==(r<=0.35 and 0.41 or 0.67))
+                -- The count label is pinned above the gauge on every refresh.
+                assert(orders[#orders][1]==label.UITransformComponent and orders[#orders][2]==1000000)
             end
             t.UITransformComponent.RectSize=Vector2(328,40)
             v:UpdateExplorationHudLayout({supply=50,maxSupply=100})
             assert(f.UITransformComponent.RectSize.x==160 and f.UITransformComponent.RectSize.y==32)
+            skinOwnsFill=true;f.SpriteGUIRendererComponent.Color='SKIN'
+            v:UpdateExplorationHudLayout({supply=10,maxSupply=100})
+            assert(lowFlags[#lowFlags]==true and f.SpriteGUIRendererComponent.Color=='SKIN')
         ''')
 
     def test_manual_party_zero_then_replay_positive_recovers(self):
