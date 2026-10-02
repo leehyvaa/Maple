@@ -151,6 +151,8 @@ class AccountInspectionTests(unittest.TestCase):
             row=next(r for r in csv.DictReader(f) if r['commandId']=='ACCOUNT_INSPECT')
         self.assertEqual((row['requiredCapability'],row['isMutation'],row['isPublishedBuildAllowed']),('ACCOUNT_READ','false','true'))
         self.lua.execute('''
+            Environment={IsMakerPlay=function() return true end, IsPublishedPlay=function() return false end}
+            _OperationalFlagLogic.IsFeatureEnabled=function() return true end
             _OperatorAuthorizationLogic.IsAuthorized=function() return true end
             _OperatorCatalogLogic={EnsureLoaded=function() return true end,Resolve=function()
                 return {enabled=true,execSpace='SERVER',handlerId='ACCOUNT_INSPECT',keyword='accountinspect',
@@ -230,7 +232,7 @@ class AccountInspectionTests(unittest.TestCase):
         self.h.load_class('OperatorAuditStorageLogic')
         self.lua.execute('''
             local audit=_OperatorAuditStorageLogic
-            audit.MaxRecordsPerDay=4; audit.SnapshotDays=1
+            audit.PolicyRules={OPS_AUDIT_RECORDS_PER_DAY_MAX=4, OPS_AUDIT_SNAPSHOT_DAYS=1, OPS_AUDIT_SNAPSHOT_MAX=50}
             local count=0; local failWrite=false; local records={}
             _SharedStoragePolicyCatalogLogic={GetString=function() return 'audit' end}
             _UtcSchedulePolicyLogic.GetCycleStartUtcMs=function() return 123 end

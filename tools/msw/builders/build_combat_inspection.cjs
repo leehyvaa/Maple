@@ -30,7 +30,7 @@ const boardSize=b.getComponent(board,'MOD.Core.UITransformComponent').RectSize;
 b.empty(overlay,{anchor:'middle-center',pivot:[.5,.5],pos:[0,0],rect_size:[boardSize.x,boardSize.y],enable:false});
 for (const name of ['Boss','Selected']) {
  const p=overlay+'/'+name;
- b.sprite(p,{anchor:name==='Boss'?'top-left':'top-right',pivot:name==='Boss'?[0,1]:[1,1],pos:name==='Boss'?[12,-176]:[-12,-176],rect_size:[480,740],image_ruid:skin,sprite_type:1,color:'#FFFFFF',raycast:true,enable:false});
+ b.sprite(p,{anchor:'top-right',pivot:[1,1],pos:[-12,-176],rect_size:[480,740],image_ruid:skin,sprite_type:1,color:'#FFFFFF',raycast:true,enable:false});
  text(p+'/Title',name==='Boss'?'보스 상세':'전투 상세',16,12,300,30,26);
  b.button(p+'/Action',name==='Boss'?'다음':'닫기',{anchor:'top-right',pos:[-12,-10],rect_size:[76,34],font_size:22});
  b.mask(p+'/Portrait',{anchor:'top-left',pivot:[0,1],pos:[16,-50],rect_size:[88,96]});
@@ -54,6 +54,25 @@ for (const name of ['Boss','Selected']) {
 }
 if(b.find(overlay+'/Tooltip/Body'))b.remove(overlay+'/Tooltip/Body');
 authorInfoTooltip(b,overlay+'/Tooltip');
+// Battle allies own a fixed upper-left skill HUD instead of actor-following icons.
+const partyHud=overlay+'/PartySkills';
+b.sprite(partyHud,{anchor:'top-left',pivot:[0,1],pos:[12,-176],rect_size:[480,560],image_ruid:skin,sprite_type:1,color:'#FFFFFF',raycast:true,enable:false});
+text(partyHud+'/Title','스킬',16,20,300,40,28);
+b.button(partyHud+'/NextPage','1 / 1 >',{anchor:'top-right',pivot:[1,1],pos:[-12,-8],rect_size:[88,88],font_size:22,enable:false});
+for(let i=1;i<=3;i++) {
+ const row=partyHud+'/Member'+i;
+ b.sprite(row,{anchor:'top-left',pivot:[0,1],pos:[12,-(100+(i-1)*152)],rect_size:[456,144],image_ruid:assets.assets.find(a=>a.id==='panel-row').ruid,sprite_type:0,color:'#FFFFFF',raycast:false,enable:false});
+ text(row+'/Name','',12,4,432,30,24);
+ for(let j=1;j<=6;j++){
+  const skill=row+'/Skill'+j;
+  slot(skill,12+(j-1)*72,40,64);cooldown(b,skill,60);
+  // Equipped skills have cooldowns; stacks belong to the separate applied-effect row.
+  b.remove(skill+'/CountBackground');b.remove(skill+'/Count');
+ }
+ text(row+'/Missing','',12,40,432,64,22);
+ b.empty(row+'/Effects',{anchor:'top-left',pivot:[0,1],pos:[12,-108],rect_size:[186,36],enable:false});
+ for(let j=1;j<=5;j++)slot(row+'/Effects/Slot'+j,(j-1)*38,0,36);
+}
 // Runtime clones inherit their input receiver and overhead strip from these templates.
 // Remove children left by pre-template branch merges, whose numbered parents no longer exist.
 for(let i=1;i<=5;i++) {
@@ -64,7 +83,9 @@ for(let i=1;i<=5;i++) {
   const old=board+'/GridSurface/MonsterHP'+i+'/InspectionStrip';
   if(b.find(old)) b.remove(old);
 }
-for(const prefix of ['Party','Monster']) {
+const partyStrip=board+'/GridSurface/PartyHPTemplate/InspectionStrip';
+if(b.find(partyStrip))b.remove(partyStrip);
+for(const prefix of ['Monster']) {
   const strip=board+'/GridSurface/'+prefix+'HPTemplate/InspectionStrip';
   b.empty(strip,{anchor:'middle-center',pivot:[.5,0],pos:[0,112],rect_size:[186,36],enable:false});
   for(let j=1;j<=5;j++)slot(strip+'/Slot'+j,(j-1)*38,0,36);
@@ -74,5 +95,6 @@ for(const prefix of ['EnemySlime','RivalAvatar']) {
   b.panel(actor+'/InspectTarget',{anchor:'stretch',color:'#FFFFFF',alpha:0,raycast:true});
   b.addComponent(actor+'/InspectTarget','MOD.Core.UITouchReceiveComponent');
 }
+require('./lib/combat_inspection_direction.cjs').applyInspectionDirections(b);
 b.write(file,{lint:true,strict:true,lint_verbose:true});
 console.log('Combat inspection panels and cloneable actor/HP templates authored.');

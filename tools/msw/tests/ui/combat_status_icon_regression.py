@@ -7,7 +7,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / 'tools/msw'))
+sys.path.insert(0, str(ROOT / 'tools/msw/tests'))
 from mlua_test_harness import create_harness
+from native_localization_test_support import install_native_localization
 
 
 def rows(name):
@@ -18,6 +20,7 @@ def rows(name):
 class StatusIcons(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        install_native_localization(self.h)
         lua = self.h.lua
         self.assets = {r['assetKey']: r for r in rows('PresentationAssetData')}
         self.skills = {r['skillId']: dict(r, name=r['displayName']) for r in rows('MonsterSkillData')}
@@ -44,6 +47,7 @@ class StatusIcons(unittest.TestCase):
             Color=setmetatable({white={r=1,g=1,b=1,a=1}}, {__call=function(_,r,g,b,a) return {r=r,g=g,b=b,a=a} end})
             DataRef=function(v) return v end
             Vector2=function(x,y) return {x=x,y=y} end
+            Vector3=function(x,y,z) return {x=x,y=y,z=z} end
             ImageType={Simple=0};PreserveSpriteType={None=0,AspectOnly=1}
             UITouchEnterEvent='enter';UITouchExitEvent='exit';UITouchUpEvent='up'
             _UILogic={SetSiblingIndex=function() end}
@@ -51,7 +55,7 @@ class StatusIcons(unittest.TestCase):
             function entity()
                 sequence=sequence+1
                 local e={Id=tostring(sequence),Enable=true,EnabledInHierarchy=true,children={},events={},
-                    UITransformComponent={},SpriteGUIRendererComponent={Color={r=.1,g=.1,b=.1,a=.23},Type=1},TextGUIRendererComponent={}}
+                    UITransformComponent={},PolygonGUIRendererComponent={},SpriteGUIRendererComponent={Color={r=.1,g=.1,b=.1,a=.23},Type=1},TextGUIRendererComponent={}}
                 function e:GetChildByName(name) if not self.children[name] then self.children[name]=entity() end;return self.children[name] end
                 function e:ConnectEvent(kind,fn) self.events[kind]=fn;return fn end
                 function e:DisconnectEvent(kind) self.events[kind]=nil end
@@ -103,7 +107,8 @@ class StatusIcons(unittest.TestCase):
                 p.Records[team]={record={team=team,hpText=hp,dead=false},data={effects={effect(1),effect(2),effect(3),effect(4),effect(5),effect(6)}}}
             end
             p:Refresh()
-            for _,entry in pairs(p.Records) do
+            assert(not p.Records.PARTY.record.hpText:GetChildByName('InspectionStrip').Enable,'allied effects moved to fixed HUD')
+            for _,entry in ipairs({p.Records.MONSTER}) do
                 local strip=entry.record.hpText:GetChildByName('InspectionStrip')
                 assert(strip.Enable)
                 local slot=strip:GetChildByName('Slot1')
@@ -193,7 +198,7 @@ class StatusIcons(unittest.TestCase):
             end
         ''')
 
-    def test_passive_strip_deduplicates_battle_but_preserves_preview_and_old_replay(self):
+    def test_passive_strip_deduplicates_allied_battle_including_old_replay_but_preserves_preview(self):
         self.h.load_class('PlacementCombatEffectsPresenterLogic', only={'ShowPassiveIcon'})
         self.h.lua.execute('''
             local effects=_PlacementCombatEffectsPresenterLogic
@@ -205,7 +210,10 @@ class StatusIcons(unittest.TestCase):
             effects:ShowPassiveIcon(record,'test',visual);assert(cloned==0)
             effects:ShowPassiveIcon({team='PARTY'},'test',visual);assert(cloned==1,'preview is not inspection-owned')
             p.Records.party.data=nil
-            effects:ShowPassiveIcon(record,'test',visual);assert(cloned==2,'old replay has no inspection projection')
+            effects:ShowPassiveIcon(record,'test',visual);assert(cloned==1,'old allied replay must not restore overhead skills')
+            local monster={team='MONSTER'}
+            p.Records.monster={record=monster,data=nil}
+            effects:ShowPassiveIcon(monster,'test',visual);assert(cloned==2,'old enemy replay keeps its fallback')
         ''')
 
     def test_applied_status_keeps_skill_identity_through_projection(self):

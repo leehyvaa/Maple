@@ -22,6 +22,7 @@ class OperatorWorkspaceTests(unittest.TestCase):
         read_contract.bind_handlers(self.h, "OperatorWorkspaceUILogic")
         self.h.lua.execute(r'''
             _EntityService = _EntityService or {}
+            _FeatureClientLogic = { IsEnabled = function() return true end }
             controls = {}
             local WINDOW = "/ui/OperationsAdminUI/ScreenRoot/SafeArea/Window/"
             local function control(path)
@@ -86,8 +87,8 @@ class OperatorWorkspaceTests(unittest.TestCase):
                 workspace:SelectSection(1)
                 deliver_detail()
                 workspace:SelectVisibleRow(1)
-                workspace:SetInput("PageHost/ActionPage/Reason", "investigation")
-                workspace:SetInput("PageHost/ActionPage/Quantity", "10")
+                _OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Reason", "investigation")
+                _OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Quantity", "10")
             end
             function preview_envelope(id, target, preview, ok)
                 return { ok = ok ~= false, code = ok == false and "ACCOUNT_READ_FAILED" or "OK",
@@ -122,8 +123,8 @@ class OperatorWorkspaceTests(unittest.TestCase):
             assert(workspace.PageId == "CASE_LIST" and submittedForm.fields.verb == "list")
             deliver_workspace("ExecuteOperatorForm", submittedId, { report = { rows = {}, cursor = "" } })
             workspace:OnAction("CATEGORY3")
-            workspace:SetInput("PageHost/ActionPage/Reason", "QA 사건 | 공백 보존")
-            workspace:SetInput("PageHost/ActionPage/CaseId", "QA reference")
+            _OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Reason", "QA 사건 | 공백 보존")
+            _OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/CaseId", "QA reference")
             workspace:OnAction("PageHost/ActionPage/ReviewButton")
             assert(submittedForm.fields.verb == "create" and submittedForm.fields.arg3 == "QA 사건 | 공백 보존")
             local count = calls
@@ -133,14 +134,14 @@ class OperatorWorkspaceTests(unittest.TestCase):
             assert(workspace.PageId == "CASE_FIELDS" and #workspace.Rows == 10)
             workspace:OnAction("ROW1")
             workspace:OnAction("MAIL_TEMPLATE_PICK")
-            assert(workspace:Input("PageHost/ActionPage/Reason") == "INVESTIGATING")
+            assert(_OperatorWorkspaceViewSupportLogic:Input("PageHost/ActionPage/Reason") == "INVESTIGATING")
             workspace:OnAction("PageHost/ActionPage/ReviewButton")
             assert(submittedForm.fields.arg2 == "1" and submittedForm.fields.arg3 == "status")
             deliver_workspace("ExecuteOperatorForm", submittedId, { report = { id = "case-12345", revision = 2, status = "INVESTIGATING" } })
             assert(workspace._T.caseRecord.revision == 2 and workspace._T.caseRecord.status == "INVESTIGATING")
             workspace:OnAction("PrimaryAction")
             assert(workspace.PageId == "BULK_EDIT")
-            assert(workspace:Input("PageHost/ActionPage/CaseId") == "case-12345")
+            assert(_OperatorWorkspaceViewSupportLogic:Input("PageHost/ActionPage/CaseId") == "case-12345")
         ''')
 
     def test_case_fields_are_all_accessible_with_full_values(self):
@@ -154,8 +155,8 @@ class OperatorWorkspaceTests(unittest.TestCase):
             workspace:OnAction("PageHost/GridPage/NextPage")
             workspace:OnAction("ROW2")
             assert(workspace.PageId == "CASE_EDIT" and workspace._T.caseField == "evidence")
-            assert(workspace:Input("PageHost/ActionPage/Reason") == evidence)
-            assert(workspace:Control("PageHost/ActionPage/Reason").TextGUIRendererInputComponent.CharacterLimit == 1800)
+            assert(_OperatorWorkspaceViewSupportLogic:Input("PageHost/ActionPage/Reason") == evidence)
+            assert(_OperatorWorkspaceViewSupportLogic:Control("PageHost/ActionPage/Reason").TextGUIRendererInputComponent.CharacterLimit == 1800)
             workspace:BeginCase()
             assert(workspace._T.caseRecord == nil, "new case retained previous identity")
         ''')
@@ -170,7 +171,7 @@ class OperatorWorkspaceTests(unittest.TestCase):
             deliver_workspace("ExecuteOperatorForm", old, { report = { rows = {{ id = "old" }}, cursor = "" } })
             assert(workspace.PageId == "CASE_CREATE" and #workspace.Rows == 0)
             workspace.PageId = "CASE_LIST"
-            local cells = workspace:DetailCells({ id = "case-12345", title = "QA", kind = "INCIDENT", status = "INVESTIGATING", severity = "HIGH", revision = 2 })
+            local cells = _OperatorWorkspaceViewSupportLogic:DetailCells(workspace.PageId, { id = "case-12345", title = "QA", kind = "INCIDENT", status = "INVESTIGATING", severity = "HIGH", revision = 2 })
             assert(cells[3] == "장애" and cells[4] == "조사 중" and cells[5] == "높음")
         ''')
 
@@ -189,13 +190,13 @@ class OperatorWorkspaceTests(unittest.TestCase):
             assert(submittedForm.fields.verb == "status" and submittedForm.fields.arg1 == "job1")
             deliver_workspace("ExecuteOperatorForm", submittedId, { report = {
                 id = "job1", templateId = "mail", revision = 4, status = "READY", targets = { { status = "PENDING" } } } })
-            assert(workspace:Control("PageHost/ResultPage/BulkRun").Enable)
+            assert(_OperatorWorkspaceViewSupportLogic:Control("PageHost/ResultPage/BulkRun").Enable)
             workspace:OnAction("PageHost/ResultPage/BulkRun")
             assert(submittedForm.fields.verb == "run" and submittedForm.fields.arg1 == "job1" and submittedForm.fields.arg2 == "4")
             deliver_workspace("ExecuteOperatorForm", submittedId, { report = {
                 id = "job1", templateId = "mail", revision = 5, status = "READY", targets = { { status = "UNKNOWN" } } } })
-            assert(not workspace:Control("PageHost/ResultPage/BulkRun").Enable, "uncertain targets offered blind execution")
-            assert(workspace:Control("PageHost/ResultPage/BulkStatus").Enable)
+            assert(not _OperatorWorkspaceViewSupportLogic:Control("PageHost/ResultPage/BulkRun").Enable, "uncertain targets offered blind execution")
+            assert(_OperatorWorkspaceViewSupportLogic:Control("PageHost/ResultPage/BulkStatus").Enable)
         ''')
 
     def test_bulk_template_selection_preserves_recipients_and_case(self):
@@ -204,15 +205,15 @@ class OperatorWorkspaceTests(unittest.TestCase):
             admin.AdminSnapshot = { mailTemplates = { { templateId = "mail", title = "Mail" } } }
             admin.KeyInput = { Text = "" }
             workspace:BeginBulk()
-            workspace:SetInput("PageHost/ActionPage/Reason", "PROFILE01,PROFILE02")
-            workspace:SetInput("PageHost/ActionPage/CaseId", "case-123")
+            _OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Reason", "PROFILE01,PROFILE02")
+            _OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/CaseId", "case-123")
             workspace:OnAction("MAIL_TEMPLATE_PICK")
             assert(workspace.PageId == "MAIL_TEMPLATE_PICK" and #workspace.Rows == 1)
             workspace:OnAction("ROW1")
             assert(workspace.PageId == "BULK_EDIT")
-            assert(workspace:Input("PageHost/ActionPage/Quantity") == "mail")
-            assert(workspace:Input("PageHost/ActionPage/Reason") == "PROFILE01,PROFILE02")
-            assert(workspace:Input("PageHost/ActionPage/CaseId") == "case-123")
+            assert(_OperatorWorkspaceViewSupportLogic:Input("PageHost/ActionPage/Quantity") == "mail")
+            assert(_OperatorWorkspaceViewSupportLogic:Input("PageHost/ActionPage/Reason") == "PROFILE01,PROFILE02")
+            assert(_OperatorWorkspaceViewSupportLogic:Input("PageHost/ActionPage/CaseId") == "case-123")
         ''')
 
     def test_visible_account_pages_cover_all_rows_including_server_boundaries(self):
@@ -228,7 +229,7 @@ class OperatorWorkspaceTests(unittest.TestCase):
                         seen[code] = true
                         table.insert(shown, code)
                     end
-                    if not workspace:Control("PageHost/GridPage/NextPage").Enable then break end
+                    if not _OperatorWorkspaceViewSupportLogic:Control("PageHost/GridPage/NextPage").Enable then break end
                     click_next()
                     if ui.ListRequestId ~= "" then deliver_list() end
                 end
@@ -261,7 +262,7 @@ class OperatorWorkspaceTests(unittest.TestCase):
             _UtilLogic.ElapsedSeconds = _UtilLogic.ElapsedSeconds + 3
             workspace:OnAction("NavAccounts"); finish_scan()
             assert(visible_codes()[1] == "PROFILE26")
-            assert(not workspace:Control("PageHost/GridPage/PrevPage").Enable)
+            assert(not _OperatorWorkspaceViewSupportLogic:Control("PageHost/GridPage/PrevPage").Enable)
         ''')
 
     def test_detail_buttons_page_details_and_select_the_visible_asset(self):
@@ -337,7 +338,7 @@ class OperatorWorkspaceTests(unittest.TestCase):
     def test_global_template_return_preserves_new_campaign_without_refresh(self):
         self.h.lua.execute(r'''
             install(1, "normal")
-            admin.KeyInput = { Text = "old-campaign" }; admin.ValueInput = { Text = "" }
+            admin.KeyInput.Text = "old-campaign"; admin.ValueInput.Text = ""
             admin.SelectTab = function(self, tab) self.CurrentTab = tab end
             admin.NewEntry = function(self) self.KeyInput.Text = ""; self.ValueInput.Text = "" end
             admin.UpdateTemplateSummary = function() end
@@ -354,7 +355,7 @@ class OperatorWorkspaceTests(unittest.TestCase):
             install(1, "normal"); workspace:OpenAccount("PROFILE01"); deliver_detail()
             workspace:SelectSection(1); deliver_detail()
             local lists, details = listCalls, detailCalls
-            assert(workspace:Control("PageHost/GridPage/Row4").Enable)
+            assert(_OperatorWorkspaceViewSupportLogic:Control("PageHost/GridPage/Row4").Enable)
             assert(listCalls == lists and detailCalls == details)
             workspace:SelectVisibleRow(4)
             assert(workspace.DraftAssetId == "dimension_crystal_fragment")
@@ -449,7 +450,7 @@ class OperatorWorkspaceTests(unittest.TestCase):
             ui:RequestPreview("PROFILE01", "GOLD", "gold", "5", "legacy reason")
             assert(previewRequest.caseId == "" and previewRequest.assets[1].id == "gold" and previewRequest.assets[1].quantity == "5",
                 "legacy reclaim preview compatibility changed")
-            workspace:SetInput("PageHost/ActionPage/CaseId", "case-12345")
+            _OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/CaseId", "case-12345")
             workspace:ReviewDraft()
             assert(previewRequest.caseId == "case-12345", "reclaim preview dropped the operator case id")
         ''')
@@ -514,7 +515,7 @@ class OperatorWorkspaceTests(unittest.TestCase):
             workspace:CommitDraft()
             assert(restoreCommits == 0, "restore reused reclaim approval")
             assert(workspace.ProfileCode == "PROFILE02", "restore retained unrelated selected account")
-            workspace:SetInput("PageHost/ActionPage/Reason", "investigation")
+            _OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Reason", "investigation")
             workspace:ReviewDraft()
             assert(restorePreview.sourceOperationId == "reclaim-source")
             deliver_workspace("PreviewOperatorRestore", restorePreviewId, {
@@ -556,7 +557,7 @@ class OperatorWorkspaceTests(unittest.TestCase):
             assert(lastEnvelope.code == "SNAPSHOT_EXPIRED")
             deliver_detail(); deliver_detail()
             assert(#workspace.PageStack == 0, "fresh snapshot retained old batch history")
-            assert(not workspace:Control("PageHost/GridPage/PrevPage").Enable)
+            assert(not _OperatorWorkspaceViewSupportLogic:Control("PageHost/GridPage/PrevPage").Enable)
         ''')
 
     def test_restriction_and_notice_forms_keep_their_action_kind(self):
@@ -566,13 +567,13 @@ class OperatorWorkspaceTests(unittest.TestCase):
                 submittedForm = _HttpService:JSONDecode(raw)
             end
             workspace:BeginRestriction()
-            workspace:SetInput("PageHost/ActionPage/Reason", "investigation")
-            workspace:SetInput("PageHost/ActionPage/CaseId", "MARKET")
+            _OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Reason", "investigation")
+            _OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/CaseId", "MARKET")
             workspace:ReviewDraft()
             assert(submittedForm.actionId == "opsrestrict" and submittedForm.fields.profileCode == "PROFILE01")
             deliver_workspace("ExecuteOperatorForm", workspace._T.formRequest, { code = "OK" }, true)
             workspace:BeginNotice()
-            workspace:SetInput("PageHost/ActionPage/Reason", "announcement")
+            _OperatorWorkspaceViewSupportLogic:SetInput("PageHost/ActionPage/Reason", "announcement")
             workspace:ReviewDraft()
             assert(submittedForm.actionId == "notice")
         ''')
@@ -596,17 +597,17 @@ class OperatorWorkspaceTests(unittest.TestCase):
             end
             workspace.SearchText = "account-name"
             workspace:OnAction("NavAudit")
-            assert(workspace:Input("PageHost/GridPage/SearchInput") == "")
-            assert(not workspace:Control("PageHost/GridPage/FilterButton").Enable)
-            assert(not workspace:Control("PageHost/GridPage/FilterEditor").Enable)
-            workspace:SetInput("PageHost/GridPage/SearchInput", "operation-42")
+            assert(_OperatorWorkspaceViewSupportLogic:Input("PageHost/GridPage/SearchInput") == "")
+            assert(not _OperatorWorkspaceViewSupportLogic:Control("PageHost/GridPage/FilterButton").Enable)
+            assert(not _OperatorWorkspaceViewSupportLogic:Control("PageHost/GridPage/FilterEditor").Enable)
+            _OperatorWorkspaceViewSupportLogic:SetInput("PageHost/GridPage/SearchInput", "operation-42")
             local lists = listCalls
             workspace:OnAction("PageHost/GridPage/SearchButton")
             assert(auditCalls == 2 and auditPayload.operationId == "operation-42" and listCalls == lists)
             assert(workspace.SearchText == "account-name")
             workspace:Refresh()
             assert(auditPayload.operationId == "operation-42")
-            workspace:SetInput("PageHost/GridPage/SearchInput", "")
+            _OperatorWorkspaceViewSupportLogic:SetInput("PageHost/GridPage/SearchInput", "")
             workspace:OnAction("PageHost/GridPage/SearchButton")
             assert(auditPayload.operationId == "")
         ''')
@@ -674,13 +675,13 @@ class OperatorWorkspaceTests(unittest.TestCase):
             install(1, "normal")
             workspace.PageId = "ACCOUNTS"
             workspace:OnAction("PageHost/GridPage/FilterEditor/ChooseField")
-            workspace:SetInput("PageHost/GridPage/FilterEditor/Value", "0")
+            _OperatorWorkspaceViewSupportLogic:SetInput("PageHost/GridPage/FilterEditor/Value", "0")
             workspace:ApplyFilter()
             assert(#workspace.Filters == 1)
             workspace:OnAction("PageHost/GridPage/FilterEditor/Clear")
-            assert(#workspace.Filters == 0 and workspace:Control("PageHost/GridPage/FilterChip").TextGUIRendererComponent.Text == "")
+            assert(#workspace.Filters == 0 and _OperatorWorkspaceViewSupportLogic:Control("PageHost/GridPage/FilterChip").TextGUIRendererComponent.Text == "")
             workspace.FilterOp = "between"
-            workspace:SetInput("PageHost/GridPage/FilterEditor/Value", "20,10")
+            _OperatorWorkspaceViewSupportLogic:SetInput("PageHost/GridPage/FilterEditor/Value", "20,10")
             workspace:ApplyFilter()
             assert(#workspace.Filters == 0, "invalid interval became an active filter")
         ''')
@@ -695,18 +696,18 @@ class OperatorWorkspaceTests(unittest.TestCase):
             workspace:BeginExport()
             assert(workspace.PageId == "ACCOUNT_EXPORT")
             deliver_workspace("BeginOperatorAccountExport", exportId, { report = { exportId = "export1", page = 1, total = 2, data = "6162" } })
-            assert(workspace:Input("PageHost/ExportPage/Data"):find("6162"))
+            assert(_OperatorWorkspaceViewSupportLogic:Input("PageHost/ExportPage/Data"):find("6162"))
             workspace:OnAction("PageHost/ExportPage/Next")
             assert(partRequest.page == 2 and partRequest.exportId == "export1")
             deliver_workspace("GetOperatorAccountExportPart", exportId, { report = { exportId = "export1", page = 2, total = 2, data = "6364" } })
-            assert(not workspace:Control("PageHost/ExportPage/Next").Enable)
-            assert(workspace:Control("PageHost/ExportPage/Prev").Enable)
+            assert(not _OperatorWorkspaceViewSupportLogic:Control("PageHost/ExportPage/Next").Enable)
+            assert(_OperatorWorkspaceViewSupportLogic:Control("PageHost/ExportPage/Prev").Enable)
             _UtilLogic.ElapsedSeconds = _UtilLogic.ElapsedSeconds + 2
             workspace:OnAction("PageHost/ExportPage/Prev")
             local late = exportId
             workspace:NavigatePage("TOOLS")
             deliver_workspace("GetOperatorAccountExportPart", late, { report = { page = 1, total = 2, data = "bad" } })
-            assert(workspace.PageId == "TOOLS" and not workspace:Input("PageHost/ExportPage/Data"):find("bad"))
+            assert(workspace.PageId == "TOOLS" and not _OperatorWorkspaceViewSupportLogic:Input("PageHost/ExportPage/Data"):find("bad"))
         ''')
 
     def test_export_dropped_read_can_be_retried_without_losing_copy_data(self):
@@ -723,7 +724,7 @@ class OperatorWorkspaceTests(unittest.TestCase):
             workspace:OnAction("PageHost/ExportPage/Next")
             assert(partCalls == 1)
             workspace:OnUpdate(15)
-            assert(workspace._T.exportRequest == "" and workspace:Input("PageHost/ExportPage/Data"):find("keep%-me"))
+            assert(workspace._T.exportRequest == "" and _OperatorWorkspaceViewSupportLogic:Input("PageHost/ExportPage/Data"):find("keep%-me"))
             _UtilLogic.ElapsedSeconds = _UtilLogic.ElapsedSeconds + 16
             workspace:OnAction("PageHost/ExportPage/Next")
             assert(partCalls == 2 and submittedPartId ~= dropped)
@@ -745,7 +746,7 @@ class OperatorWorkspaceTests(unittest.TestCase):
             assert(submittedForm.fields.scope == "read" and submittedForm.fields.hours == nil)
             deliver_workspace("ExecuteOperatorForm", submittedId, { report = { revision = 2, rules = {} } })
             assert(workspace.PageId == "RESTRICT_EDIT" and workspace.DraftKind == "RESTRICT")
-            assert(workspace:Control("PageHost/ActionPage/Body").TextGUIRendererComponent.Text:find("MARKET"))
+            assert(_OperatorWorkspaceViewSupportLogic:Control("PageHost/ActionPage/Body").TextGUIRendererComponent.Text:find("MARKET"))
         ''')
 
     def test_bulk_refresh_queries_bulk_jobs(self):
@@ -774,7 +775,7 @@ class OperatorWorkspaceTests(unittest.TestCase):
             workspace:OnAction("PageHost/ResultPage/CancelPending")
             assert(canceledOperation == nil)
             workspace:ApplyCommit({ operationId = "op2", effectState = "WAITING_TARGET" }, true, "WAITING_TARGET")
-            assert(workspace:Control("PageHost/ResultPage/CancelPending").Enable)
+            assert(_OperatorWorkspaceViewSupportLogic:Control("PageHost/ResultPage/CancelPending").Enable)
             workspace:OnAction("PageHost/ResultPage/CancelPending")
             assert(canceledOperation == "op2")
         ''')
@@ -787,10 +788,10 @@ class OperatorWorkspaceTests(unittest.TestCase):
             deliver_workspace("GetOperatorAuditDetail", "audit-detail", {
                 operationId = "reclaim-source", intent = { action = "RECLAIM_ASSETS", target = { profileCode = "PROFILE01" } },
                 result = { effectState = "COMMITTED" } })
-            assert(workspace:Control("PageHost/ActionPage/Reason").Enable)
-            assert(workspace:Control("PageHost/ActionPage/CommitButton").Enable)
-            assert(not workspace:Control("PageHost/ActionPage/Quantity").Enable)
-            assert(workspace:Input("PageHost/ActionPage/Reason") == "")
+            assert(_OperatorWorkspaceViewSupportLogic:Control("PageHost/ActionPage/Reason").Enable)
+            assert(_OperatorWorkspaceViewSupportLogic:Control("PageHost/ActionPage/CommitButton").Enable)
+            assert(not _OperatorWorkspaceViewSupportLogic:Control("PageHost/ActionPage/Quantity").Enable)
+            assert(_OperatorWorkspaceViewSupportLogic:Input("PageHost/ActionPage/Reason") == "")
         ''')
 
 

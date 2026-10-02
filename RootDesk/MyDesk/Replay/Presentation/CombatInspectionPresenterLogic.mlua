@@ -7,6 +7,8 @@ script CombatInspectionPresenterLogic extends Logic
 	property table Bursts = {}
 	property table Visuals = {}
 	property table SeenProcs = {}
+	property table PartyOrder = {}
+	property integer PartyPage = 1
 	property string SelectedId = ""
 	property string BossId = ""
 	property string HoverSlot = ""
@@ -56,6 +58,17 @@ script CombatInspectionPresenterLogic extends Logic
 			end
 		end
 		self:RefreshSpeedControls()
+		local partyPage=self:Find("/PartySkills/NextPage")
+		if isvalid(partyPage) then
+			local subscription=partyPage:ConnectEvent(ButtonClickEvent,function(event)
+				if not self:CanInspect() then return end
+				self.PartyPage=self.PartyPage%math.max(1,math.ceil(#self.PartyOrder/3))+1
+				self.HoverSlot=""
+				_ExpeditionPresentationUILogic:PlayClick()
+				self:Refresh()
+			end)
+			table.insert(self.Connections,{entity=partyPage,event=ButtonClickEvent,subscription=subscription})
+		end
 		for _,name in ipairs({"Boss","Selected"}) do
 			local panelName=name
 			local action=self:Find("/"..name.."/Action")
@@ -100,8 +113,11 @@ script CombatInspectionPresenterLogic extends Logic
 		self:ClearBursts()
 		local overlay=self:Find("")
 		if isvalid(overlay) then overlay.Enable=false end
+		local partyPanel=self:Find("/PartySkills")
+		if isvalid(partyPanel) then partyPanel.Enable=false end
 		self.Records,self.Connections,self.Slots,self.Visuals={},{},{},{}
 		self.SeenProcs={}
+		self.PartyOrder={} self.PartyPage=1
 		self.Pages={Boss=1,Selected=1}
 		self.StatPages={Boss=1,Selected=1}
 		self._T["portrait:Boss"],self._T["portrait:Selected"]=nil,nil
@@ -112,6 +128,10 @@ script CombatInspectionPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Spawn(table cue, table record)
 		-- The opening snapshot is embedded in SPAWN, preserving the contiguous intro spawn prefix.
+		if record.team=="PARTY" and self.Records[cue.unitId]==nil then
+			table.insert(self.PartyOrder,cue.unitId)
+			log("DE-INSPECTION PARTY_SKILLS unit="..cue.unitId.." skills="..tostring(#((cue.inspection or {}).skills or {})))
+		end
 		self.Records[cue.unitId]={record=record,data=cue.inspection,base=(cue.inspection or {}).stats,
 			appearance=cue.appearance,unitId=cue.unitId}
 		if record.boss and self.BossId=="" then self.BossId=cue.unitId end
@@ -163,7 +183,7 @@ script CombatInspectionPresenterLogic extends Logic
 	method void InspectAt(Vector2 screenPoint)
 		-- Test the visible actor rect, independent of transparent UI touch delivery.
 		if not self:CanInspect() then return end
-		for _,name in ipairs({"Boss","Selected","Tooltip","ReplayControls"}) do
+		for _,name in ipairs({"Boss","Selected","Tooltip","ReplayControls","PartySkills"}) do
 			if self:ContainsPoint(self:Find("/"..name),screenPoint) then return end
 		end
 		local selected,distance="",math.huge
@@ -196,6 +216,7 @@ script CombatInspectionPresenterLogic extends Logic
 		self.SelectedId=id self.Pages.Selected=1 self.HoverSlot=""
 		self:Refresh()
 		log("DE-INSPECTION SELECT unit="..id)
+		log("DE-INSPECTION STATS_CURRENT unit="..id.." attack="..tostring(((entry.data or {}).stats or {}).attack).." direction="..tostring(self:StatDirection(entry,"attack")))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -295,7 +316,9 @@ script CombatInspectionPresenterLogic extends Logic
 				-- Catalog icons are square; discard their corner pivot so art fills the centered slot rect.
 				icon.SpriteGUIRendererComponent.PreserveSprite=PreserveSpriteType.None
 				icon.Enable=not slot.overflow
-				entity.SpriteGUIRendererComponent.Color=row.kind=="DEBUFF" and Color(.7,.2,.3,1) or Color(.15,.5,.7,1)
+				local direction=row.kind=="DEBUFF" and -1 or (row.kind=="BUFF" and 1 or 0)
+				entity.SpriteGUIRendererComponent.Color=direction~=0 and self:StatColor(direction) or Color(.15,.5,.7,1)
+				self:PaintDirection(entity,direction,not slot.overflow)
 				entity:GetChildByName("Count").TextGUIRendererComponent.Text=slot.overflow and ("+"..tostring(#rows-count+1))
 					or ((row.cap>0 or row.count>1) and tostring(row.count) or "")
 				local badge=entity:GetChildByName("CountBackground")
@@ -313,11 +336,39 @@ script CombatInspectionPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string StatLine(table entry, string field, string label, boolean percent)
-		-- Base is the battle-opening value, not unequipped character sheet data.
+		-- Display only the authoritative current value; opening stats are comparison metadata.
 		local current=((entry.data or {}).stats or {})[field] or 0
-		local base=(entry.base or {})[field] or 0
 		local divisor=percent and 100 or 1
-		return label.." "..self:Number(base/divisor).." → "..self:Number(current/divisor)..(percent and "%" or "")
+		return label.." "..self:Number(current/divisor)..(percent and "%" or "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer StatDirection(table entry, string field)
+		-- Net benefit against battle opening; harmful reduction/weakening fields reverse polarity.
+		local current=((entry.data or {}).stats or {})[field]
+		local base=(entry.base or {})[field]
+		if current==nil or base==nil then return 0 end
+		local delta=current-base
+		if field=="healingReductionBp" or field=="evolutionWeakenBp" then delta=-delta end
+		return delta>0 and 1 or (delta<0 and -1 or 0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method Color StatColor(integer direction)
+		-- Shared readable red buff / blue debuff / neutral ink palette on light detail cards.
+		if direction>0 then return Color(.82,.16,.18,1) end
+		if direction<0 then return Color(.16,.38,.8,1) end
+		return Color(24/255,52/255,84/255,1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PaintDirection(Entity entity, integer direction, boolean visible)
+		-- A native polygon arrow avoids font-dependent glyphs and resets when pooled rows are reused.
+		local arrow=entity:GetChildByName("Direction")
+		if not isvalid(arrow) then return end
+		arrow.Enable=visible and direction~=0
+		arrow.PolygonGUIRendererComponent.Color=self:StatColor(direction)
+		arrow.UITransformComponent.UIRotation=Vector3(0,0,direction<0 and 180 or 0)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -346,7 +397,11 @@ script CombatInspectionPresenterLogic extends Logic
 				row.Enable=field~=nil
 				if field~=nil then
 					row:GetChildByName("Label").TextGUIRendererComponent.Text=field[2]
-					row:GetChildByName("Value").TextGUIRendererComponent.Text=entry.data==nil and "—" or string.gsub(self:StatLine(entry,field[1],"",field[3]),"^%s+","")
+					local direction=self:StatDirection(entry,field[1])
+					local value=row:GetChildByName("Value").TextGUIRendererComponent
+					value.Text=entry.data==nil and "—" or string.gsub(self:StatLine(entry,field[1],"",field[3]),"^%s+","")
+					value.FontColor=self:StatColor(direction)
+					self:PaintDirection(row,direction,entry.data~=nil)
 				end
 			end
 		end
@@ -389,6 +444,8 @@ script CombatInspectionPresenterLogic extends Logic
 			if not isvalid(entity) then continue end
 			local skill=skills[start+index-1]
 			entity.Enable=skill~=nil
+			local slot=self.Slots[entity.Id]
+			if skill==nil and slot~=nil then slot.skill,slot.effect,slot.overflow=nil,nil,false end
 			if skill~=nil then
 				self:BindSlot(entity)
 				local slot=self.Slots[entity.Id]
@@ -396,6 +453,43 @@ script CombatInspectionPresenterLogic extends Logic
 				entity:GetChildByName("Icon").SpriteGUIRendererComponent.ImageRUID=DataRef(self:Visual(skill.skillId).iconRuid)
 				local dead=self.Records[id].record.dead
 				_MonsterInfoTooltipPresenterLogic:PaintCooldown(entity,dead and 0 or math.max(0,(skill.readyTick or 0)-self.Tick)*self.StepSeconds,(skill.durationTicks or 0)*self.StepSeconds)
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PartySkills()
+		-- Three stable spawn-order rows per page also cover allies joining a shared boss battle.
+		local panel=self:Find("/PartySkills")
+		if not isvalid(panel) then return end
+		panel.Enable=#self.PartyOrder>0
+		local pages=math.max(1,math.ceil(#self.PartyOrder/3))
+		self.PartyPage=math.max(1,math.min(pages,self.PartyPage))
+		panel:GetChildByName("Title").TextGUIRendererComponent.Text=_PresentationCopyCatalogLogic:Text("ui.asset.native.2a84c94ce347")
+		local nextPage=panel:GetChildByName("NextPage")
+		nextPage.Enable=pages>1
+		nextPage.TextGUIRendererComponent.Text=tostring(self.PartyPage).." / "..tostring(pages).." >"
+		local visible=math.min(3,#self.PartyOrder-(self.PartyPage-1)*3)
+		panel.UITransformComponent.RectSize=Vector2(480,104+math.max(0,visible)*152)
+		for index=1,3 do
+			local row=panel:GetChildByName("Member"..tostring(index))
+			if not isvalid(row) then continue end
+			local id=self.PartyOrder[(self.PartyPage-1)*3+index] or ""
+			local entry=self.Records[id]
+			row.Enable=entry~=nil
+			self:RenderSkills(row,id,(entry~=nil and entry.data or {}).skills or {},1)
+			local effects=row:GetChildByName("Effects")
+			local rows=self:Effects(entry)
+			if isvalid(effects) then
+				effects.Enable=#rows>0
+				self:RenderSlots(effects,id,rows,1,5,true)
+			end
+			if entry~=nil then
+				row:GetChildByName("Name").TextGUIRendererComponent.Text=entry.record.displayName
+					..(entry.record.dead and _PresentationCopyCatalogLogic:Text("ui.asset.native.e06e49fdd383") or "")
+				local missing=row:GetChildByName("Missing")
+				missing.Enable=entry.data==nil
+				missing.TextGUIRendererComponent.Text=_PresentationCopyCatalogLogic:Text("ui.asset.native.2a298f8bdff9")
 			end
 		end
 	end
@@ -412,9 +506,17 @@ script CombatInspectionPresenterLogic extends Logic
 			local skill=slot.skill
 			local visual=self:Visual(skill.skillId)
 			local rule=_MonsterSkillCatalogLogic:Get(skill.skillId)
+			local unique=rule==nil and _UniqueSkillEvolutionCatalogLogic:Get(skill.skillId,1) or nil
 			local body=rule~=nil and rule.description or _UniqueSkillEvolutionCatalogLogic:Describe(skill.skillId,1)
 			local remaining=math.max(0,(skill.readyTick or 0)-self.Tick)*self.StepSeconds
-			_MonsterInfoTooltipPresenterLogic:Apply(panel,visual.iconRuid,visual.name,"",remaining>0 and (self:Number(remaining).._PresentationCopyCatalogLogic:Text("ui.asset.native.a264fcf45767")) or _PresentationCopyCatalogLogic:Text("ui.asset.native.8282f5278b8b"),body or "")
+			local passive=(rule~=nil and rule.kind=="PASSIVE") or (unique~=nil and unique.activationMode=="PASSIVE")
+			local state=remaining>0 and (self:Number(remaining).._PresentationCopyCatalogLogic:Text("ui.asset.native.a264fcf45767"))
+				or _PresentationCopyCatalogLogic:Text(passive and "ui.monster_info.kind_passive" or "ui.asset.native.8282f5278b8b")
+			if self.Records[slot.unitId].record.dead then state=_PresentationCopyCatalogLogic:Text("ui.asset.native.780cdaac1fd7") end
+			local kind=_PresentationCopyCatalogLogic:Text(passive and "ui.monster_info.kind_passive" or "ui.monster_info.kind_active")
+			local duration=(skill.durationTicks or 0)*self.StepSeconds
+			if duration>0 then kind=kind.." · "..self:Number(duration).."s" end
+			_MonsterInfoTooltipPresenterLogic:Apply(panel,visual.iconRuid,visual.name,kind,state,body or "")
 			_MonsterInfoTooltipPresenterLogic:Show(panel)
 			return
 		end
@@ -461,14 +563,17 @@ script CombatInspectionPresenterLogic extends Logic
 		if not self.Active then return end
 		local boss=self.Records[self.BossId]
 		if boss==nil or boss.record.dead then self:NextBoss() end
+		self:PartySkills()
 		self:Panel("Boss",self.BossId) self:Panel("Selected",self.SelectedId)
+		local bossPanel=self:Find("/Boss")
+		if isvalid(bossPanel) and self.Records[self.SelectedId]~=nil then bossPanel.Enable=false end
 		for id,entry in pairs(self.Records) do
 			if isvalid(entry.record.hpText) then
 				local strip=entry.record.hpText:GetChildByName("InspectionStrip")
 				if isvalid(strip) then
 					local rows=self:Effects(entry)
-					strip.Enable=#rows>0 and not entry.record.dead
-					self:RenderSlots(strip,id,rows,1,5,true)
+					strip.Enable=entry.record.team~="PARTY" and #rows>0 and not entry.record.dead
+					if entry.record.team~="PARTY" then self:RenderSlots(strip,id,rows,1,5,true) end
 				end
 			end
 		end

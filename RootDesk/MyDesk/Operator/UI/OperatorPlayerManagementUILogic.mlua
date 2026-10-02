@@ -136,6 +136,32 @@ script OperatorPlayerManagementUILogic extends Logic
 		self.ListRequestId = ""
 		self.DetailRequestId = ""
 		self.AuditRequestId = ""
+		self._T.readTimeouts = {}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Release lost read replies without clearing previews or resubmitting asset mutations.
+		local ctx = self.Context
+		if ctx == nil then return end
+		if self._T.readTimeouts == nil then self._T.readTimeouts = {} end
+		local reads = { list = self.ListRequestId, detail = self.DetailRequestId, audit = self.AuditRequestId }
+		for key, id in pairs(reads) do
+			if _OperatorWorkspaceViewSupportLogic:AdvanceReadTimeout(self._T.readTimeouts, key, id, delta, self:GetPolicy().OPS_UI_ACCOUNT_TIMEOUT_SECONDS) then
+				if key == "list" then
+					self.ListRequestId = ""
+					ctx.ApplyList(nil, false, "READ_TIMEOUT", self._T.listVisit or 0)
+				elseif key == "detail" then
+					self.DetailRequestId = ""
+					ctx.ApplyDetail(nil, false, "READ_TIMEOUT")
+				else
+					self.AuditRequestId = ""
+					ctx.ApplyAudit(nil, false, "READ_TIMEOUT")
+				end
+				ctx.SetStatus(ctx.Copy("account_timeout"))
+				log_warning("DE-OPS PLAYER_READ_TIMEOUT kind=" .. key)
+			end
+		end
 	end
 
 	@ExecSpace("ClientOnly")

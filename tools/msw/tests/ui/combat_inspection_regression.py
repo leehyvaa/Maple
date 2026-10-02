@@ -6,10 +6,11 @@ import sys
 import unittest
 import json
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-sys.path.insert(0, str(Path(__file__).parent))
-sys.path.insert(0, str(Path(__file__).parent / "exploration"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "exploration"))
 from mlua_test_harness import create_harness
+from native_localization_test_support import install_native_localization
 import monster_skill_v2_effect_regression as effects
 import boss_skill_expansion_regression as bosses
 
@@ -125,11 +126,13 @@ class InspectionProjection(unittest.TestCase):
 class InspectionClient(unittest.TestCase):
     def setUp(self):
         self.h=create_harness()
+        install_native_localization(self.h)
         self.h.load_class('MonsterInfoTooltipPresenterLogic')
         self.h.load_class('SkillStoneIconPresentationLogic', {'Clear'})
         self.h.lua.execute('''
             function isvalid(e) return type(e)=='table' and not e.destroyed end
             function Vector2(x,y) return {x=x,y=y} end
+            function Vector3(x,y,z) return {x=x,y=y,z=z} end
             _ClientDisplaySettingsLogic={IsReducedMotion=function() return false end}
             _CombatReplayDirectorLogic={CursorTick=0,Speed=1,SetSpeed=function(self,s) self.Speed=s end}
             _ExpeditionPresentationRuleCatalogLogic={IsReplaySpeedSupported=function(_,s) return s==0.5 or s==1 or s==2 end}
@@ -184,7 +187,7 @@ class InspectionClient(unittest.TestCase):
             function entity()
                 serial=serial+1
                 local e={Id=tostring(serial),Enable=true,EnabledInHierarchy=true,children={},events={},
-                    UITransformComponent={},SpriteGUIRendererComponent={},TextGUIRendererComponent={Text='',GetPreferredHeight=function() return 160 end},AvatarGUIRendererComponent={}}
+                    UITransformComponent={},SpriteGUIRendererComponent={},PolygonGUIRendererComponent={},TextGUIRendererComponent={Text='',GetPreferredHeight=function() return 160 end},AvatarGUIRendererComponent={}}
                 function e:GetChildByName(name)
                     if not self.children[name] then self.children[name]=entity() end
                     return self.children[name]
@@ -228,6 +231,26 @@ class InspectionClient(unittest.TestCase):
             p:Find('/Selected/Page').events.click({});assert(p.Pages.Selected==2)
             p:Apply({type='INSPECTION',unitId='mob',tick=10,inspection={stats={attack=100},effects={}}})
             assert(not slot.Enable and not p:Find('/Tooltip').Enable)
+            local row=p:Find('/Selected'):GetChildByName('StatRow1')
+            local value=row:GetChildByName('Value').TextGUIRendererComponent
+            local arrow=row:GetChildByName('Direction')
+            assert(value.Text=='100' and value.FontColor.b==.8)
+            assert(arrow.Enable and arrow.UITransformComponent.UIRotation.z==180)
+            local buff={key='buff',skillId='test',kind='BUFF',count=1,cap=0,expireTick=0}
+            local debuff={key='debuff',skillId='test',kind='DEBUFF',count=1,cap=0,expireTick=0}
+            p:Apply({type='INSPECTION',unitId='mob',tick=11,inspection={stats={attack=130},effects={buff,debuff}}})
+            assert(value.Text=='130' and value.FontColor.r==.82)
+            assert(arrow.Enable and arrow.UITransformComponent.UIRotation.z==0)
+            local down=slot:GetChildByName('Direction')
+            local up=p:Find('/Selected'):GetChildByName('Slot2'):GetChildByName('Direction')
+            assert(down.Enable and down.UITransformComponent.UIRotation.z==180 and down.PolygonGUIRendererComponent.Color.b==.8)
+            assert(up.Enable and up.UITransformComponent.UIRotation.z==0 and up.PolygonGUIRendererComponent.Color.r==.82)
+            p:Apply({type='INSPECTION',unitId='mob',tick=12,inspection={stats={attack=105},effects={}}})
+            assert(value.Text=='105' and value.FontColor.r==24/255 and not arrow.Enable)
+            local harmful={base={healingReductionBp=0,evolutionWeakenBp=1000},data={stats={healingReductionBp=2000,evolutionWeakenBp=0}}}
+            assert(p:StatDirection(harmful,'healingReductionBp')==-1 and p:StatDirection(harmful,'evolutionWeakenBp')==1)
+            assert(p:StatLine(harmful,'healingReductionBp','',true)==' 20%')
+            assert(p:StatDirection({data={stats={attack=10}}},'attack')==0)
             p:Stop();assert(input.events.up==nil and not p:Find('').Enable)
         ''')
 

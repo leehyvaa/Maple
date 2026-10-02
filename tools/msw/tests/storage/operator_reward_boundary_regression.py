@@ -10,7 +10,7 @@ case.setUp()
 h=case.h
 lua=h.lua
 lua.globals()._MailCatalogLogic=h.classes["MailCatalogLogic"]
-for name in ("PlayerInventoryComponent","OperatorAccountFieldCatalogLogic","OperatorAssetMutationLogic","PlayerSaveCoordinatorComponent","OperatorOperationRecoveryLogic","MailCatalogLogic"):
+for name in ("PlayerInventoryComponent","PlayerInventorySupportLogic","InventoryOperationCatalogLogic","SkillProjectionDomainLogic","OperatorAccountFieldCatalogLogic","OperatorAssetMutationLogic","PlayerSaveCoordinatorComponent","OperatorOperationRecoveryLogic","MailCatalogLogic"):
     h.load_class(name)
 lua.execute("""
 inventory = _PlayerInventoryComponent
@@ -44,7 +44,13 @@ function balanceOf(itemId)
 end
 """)
 rows=list(csv.DictReader((ROOT/"RootDesk/MyDesk/Data/Catalogs/ResourceLedgerData.csv").open(encoding="utf-8-sig",newline="")))
-active=[x for x in rows if x["enabled"]=="true"]
+active=[x for x in rows if x["enabled"]=="true"
+       and not lua.globals()._InventoryOperationCatalogLogic.IsRetiredUnusedMaterial(
+           lua.globals()._InventoryOperationCatalogLogic, x["itemId"])
+       and lua.globals()._SkillProjectionDomainLogic.LegacyFragmentStoneRate(
+           lua.globals()._SkillProjectionDomainLogic, x["itemId"]) == 0
+       and lua.globals()._InventoryOperationCatalogLogic.CanonicalEngravingScrollId(
+           lua.globals()._InventoryOperationCatalogLogic, x["itemId"]) == x["itemId"]]
 all_items={x["itemId"]:3 for x in active}
 skills=list(csv.DictReader((ROOT/"RootDesk/MyDesk/Data/Catalogs/SkillCatalogData.csv").open(encoding="utf-8-sig",newline="")))
 stone="skill_stone."+next(x["skillId"] for x in skills if x["enabled"]=="true")

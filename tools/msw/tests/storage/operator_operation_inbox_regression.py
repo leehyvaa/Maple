@@ -31,7 +31,7 @@ _OperatorAuthorizationLogic = {HasCapability=function() return true end}
 _OperatorAccountFieldCatalogLogic.FeatureOn = function() return true end
 _OperatorPlayerDirectoryLogic = {ObservedUserId=function() return '' end}
 _SharedStoragePolicyCatalogLogic = {WaitBeforeCasRetry=function() end}
-_UserService = {UserEntities={Values={}}}
+_UserService = {UserEntities={Values={}}, GetUserByProfileCode=function() return nil end}
 DataStorageKeyInfo = function(key, version, tag) return {Key=key, Tag=tag} end
 _SharedStorageLogic = {
   Get=function(_, name, key)
@@ -99,6 +99,7 @@ _OperatorAccountAuditStorageLogic = {
     return {ok=true}
   end
 }
+_OperatorActorIdentitySupportLogic.ResolveActor = _OperatorAccountAuditStorageLogic.ResolveActor
 _OperatorOperationReceiptLogic = {
   Key=function(_, id, kind) return kind .. ':' .. id end,
   Read=function(_, profile, key)

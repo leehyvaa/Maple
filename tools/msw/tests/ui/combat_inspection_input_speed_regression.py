@@ -10,12 +10,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / 'tools/msw'))
+sys.path.insert(0, str(ROOT / 'tools/msw/tests'))
 from mlua_test_harness import create_harness
+from native_localization_test_support import install_native_localization
 
 
 class InspectionInputSpeed(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        install_native_localization(self.h)
         self.h.load_class('CombatReplayDirectorLogic')
         self.h.load_class('ExpeditionPresentationRuleCatalogLogic',
                           {'IsReplaySpeedSupported', 'GetNextReplaySpeed'})
@@ -96,7 +99,7 @@ class InspectionInputSpeed(unittest.TestCase):
 
     def test_panels_modal_transition_and_stale_session_block_selection(self):
         self.lua.execute('''
-            for _,name in ipairs({'Boss','Selected','Tooltip','ReplayControls'}) do
+            for _,name in ipairs({'Boss','Selected','Tooltip','ReplayControls','PartySkills'}) do
                 nodes['/'..name]=node(200,150,400,400)
                 right(200,120);assert(p.SelectedId=='')
                 nodes['/'..name]=nil

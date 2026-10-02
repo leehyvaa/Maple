@@ -14,7 +14,7 @@
 
 ## 조회·분석 계약
 
-계정 내보내기는 서버의 `OperatorDataExplorerLogic.ExportAccount`에서 대상 DB를 읽기 전과 읽은 후에 `ACCOUNT_READ` 권한을 확인하고, `ExportPart`도 매 조각 요청마다 같은 권한을 확인한다. 화면 RPC·`accounts` 명령·아카이브 작업에 공통 적용된다. 게시 환경에서는 활성 운영자 명부의 운영자 또는 계정 조회 권한을 위임받은 역할(`READ` 포함)만 허용한다. 일반 사용자·만료/비활성 명부·명부 조회 실패는 거절하고, 권한이 회수되면 해당 호출자의 캐시된 내보내기도 폐기한다. 조각은 생성한 호출자에게만 반환한다. 기존 Maker 개발용 권한 정책은 유지한다.
+계정 내보내기는 서버의 `OperatorDataExplorerLogic.ExportAccount`에서 대상 DB를 읽기 전과 읽은 후에 `ACCOUNT_READ` 권한을 확인하고, `ExportPart`도 매 조각 요청마다 같은 권한을 확인한다. 화면 RPC·`accounts` 명령·아카이브 작업에 공통 적용된다. 게시 환경과 Maker 모두 활성 운영자 명부의 운영자 또는 계정 조회 권한을 위임받은 역할(`READ` 포함)만 허용한다. 일반 사용자·만료/비활성 명부·명부 조회 실패는 거절하고, 권한이 회수되면 해당 호출자의 캐시된 내보내기도 폐기한다. 조각은 생성한 호출자에게만 반환한다. Maker 자체가 계정 읽기 권한을 부여하지 않는다.
 
 공식 `DataStorageService.GetUserDataStoragePagesAndWait` → `UserDataStoragePages.GetCurrentPageDatas` → `LoadNextPageAndWait`/`MoveToNextPageAndWait`를 사용한다. 존재하는 사용자 저장소를 열거하며, MSW 전체 회원 명단을 제공하는 기능은 아니다. 저장소 ID를 ProfileCode로 단정하지 않고 PlayerCore의 소유자와 일치할 때만 확인된 계정으로 표시한다.
 
@@ -147,6 +147,8 @@ READ는 기본 조회, SUPPORT는 문의 변경, OPERATIONS는 문의·우편·�
 
 ## 검증 범위
 
+2026-10-02 첨부 운영자 작업 목록을 기준으로 기존 기능을 점검했다. 운영 조회 응답 유실의 30초 대기 해제·수동 재조회와 화면 이탈 후 감사 상세 응답 차단을 보완했다. 보상·회수·복원 등 변경 명령은 자동 재전송하지 않는다. 호스트 회귀 결과와 실제 Maker·게시 계정 검증의 남은 항목은 [점검 기록](Reviews/2026-10-02/Operations_Admin_Worklist_Audit.md)을 따른다.
+
 2026-09-29 운영 관리 QA의 로컬 실행·수정 결과와 Maker 미검증 항목은 [운영 관리 검증 계획](../plan/Operator_Management_QA_Plan_20260929.md)에 기록한다. 아래 과거 검증 범위를 이번 실기 결과로 간주하지 않는다.
 
 호스트: `tools/msw/tests/storage/liveops_expansion_regression.py`, `operator_account_inspection_regression.py`, `live_release_safety_regression.py`, `tools/msw/liveops/analysis.test.cjs`. 브라우저: `tools/msw/liveops/browser_test.cjs` (외부 임시 Playwright 설치 + 로컬 Edge 사용).
@@ -166,11 +168,11 @@ Maker에서는 실제 계정 목록·13도메인 상세 내보내기와 Navigate
 
 ### 문의 Discord 직접 전송 (2026-09-21)
 
-`SupportDiscordStorageLogic`은 문의 저장 후 MSW 서버의 공식 HttpService에서 Discord로 직접 전송한다. 로컬 수집기·Cloudflare·상시 PC 실행은 이 알림에 필요하지 않다. 웹훅은 서버 전용 GlobalDataStorage `DE_SUPPORT_DISCORD_PRIVATE_V1`의 `config`에 `{enabled:true,worldId:실제월드ID,allowMaker:false,webhook:알림채널비밀URL,exportWebhook:로그채널비밀URL}`로 등록한다. Maker와 게시 저장소는 별개이며 설정을 따로 등록한다. 코드·클라이언트·로그에 URL을 넣지 않는다.
+`SupportDiscordStorageLogic`은 문의 저장 후 MSW 서버의 공식 HttpService에서 Discord로 직접 전송한다. 로컬 수집기·Cloudflare·상시 PC 실행은 이 알림에 필요하지 않다. 웹훅은 서버 전용 GlobalDataStorage `DE_SUPPORT_DISCORD_PRIVATE_V1`의 `config`에 `{enabled:true,worldId:실제월드ID,allowMaker:false,webhook:알림채널비밀URL}`로 등록한다. Maker와 게시 저장소는 별개이며 설정을 따로 등록한다. 코드·클라이언트·로그에 URL을 넣지 않는다. 신규 통합 기록 내보내기는 LiveOps HTTPS 설정의 Oracle 수집 경로를 사용하며 `exportWebhook`은 사용하지 않는다.
 
 새 문의는 안내 버전 7 통합 동의를 요구하고 같은 저장본에 `discord` 상태를 PENDING으로 기록한다. 기존 버전 5·6의 미완료 알림은 계속 재시도하고, 그보다 오래된 안내의 문의는 자동 소급 전송하지 않는다. 10초 주기로 최대 한 건을 처리한다. 메모리 힌트 큐가 비면 운영자 문의함 목록 커서와 분리된 서버 자체 페이지 스캔으로 문의 저장소를 나눠 읽어, SENT/BLOCKED가 아니고 재시도 대기(`nextAttemptAtUtcMs`)에도 걸리지 않은 미발송 문의를 재시작 후 재발견한다. 한 번 전체를 순회하면 5분 뒤 다음 순회를 시작하며, 페이지 읽기 실패는 순회 완료로 처리하지 않고 다음 기회에 다시 시도한다. 비활성/미설정이면 저장된 문의는 그대로 남는다. CAS는 문의 알림에만 적용하고 계정 세션 소유권과 무관하다. PENDING/RETRY → SENDING → SENT이며 일시 실패는 60초부터 지연을 늘려 최대 6회 시도한다. 중단된 SENDING도 120초 후 재시도 대상이다. 한도 초과·확인 가능한 영구 오류는 BLOCKED로 남겨 운영자가 조사한다. 활성 월드 인스턴스가 없으면 실행도 멈추며 다음 인스턴스에서 다시 발견한다. Discord 수신 후 ACK/상태 저장 유실 시 중복 가능성은 있어 문의 번호로 대조한다.
 
-알림 채널 메시지에는 문의 번호·계정 코드·분류·본문·실행 환경만 포함하며 진단 로그는 포함하지 않는다. 통합 기록 내보내기는 로그 채널 전용 `exportWebhook`으로만 전송한다. 전체 계정 DB·서버 근거 원문·비밀 설정은 보내지 않는다. 멘션은 비활성이다. 전체 근거는 기존 운영 문의함에서 읽는다. MSW 문의는 30일 보관하며, 큰 문의의 원문은 분할 저장하고 발송 상태는 18,000바이트 이하 헤더에 보관한다. Discord 사본의 삭제는 운영자 책임이며 MSW 만료 삭제와 연동되지 않는다.
+알림 채널 메시지에는 문의 번호·계정 코드·분류·본문·실행 환경만 포함하며 진단 로그는 포함하지 않는다. 통합 기록은 운영자가 명시적으로 내보낼 때 Oracle로 전송한다. Discord 알림에 전체 계정 DB·서버 근거 원문·비밀 설정은 보내지 않는다. 멘션은 비활성이다. 전체 근거는 기존 운영 문의함에서 읽는다. MSW 문의는 30일 보관하며, 큰 문의의 원문은 분할 저장하고 발송 상태는 18,000바이트 이하 헤더에 보관한다. Discord 사본의 삭제는 운영자 책임이며 MSW 만료 삭제와 연동되지 않는다.
 
 수신 확인에는 `wait=true`의 메시지 ID를 사용한다. 네이티브 API가 HTTP 상태/헤더를 직접 제공하지 않으므로 모든 4xx/429 구분을 보장하지 않는다. JSON 응답으로 제공된 retry_after는 반영한다. Maker의 JSONDecode가 Discord timestamp를 Date 토큰으로 거절하므로, 사용하지 않는 timestamp/edited_timestamp 값을 null로 치환해 해석한다. 실패 예외나 응답 원문은 기록하지 않는다.
 

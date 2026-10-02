@@ -1,5 +1,7 @@
 # MSW 회귀 테스트
 
+`ui/operator_read_timeout_regression.py`는 운영 조회 응답 유실의 30초 만료·수동 재조회·지연 응답 폐기·감사 화면 이탈 및 변경 요청 보존을 검사한다. `ui/combat_inspection_regression.py`는 전투 상세의 현재 스탯·버프/디버프 색상/화살표·툴팁과 배속 계약을 검사한다. `ui/combat_party_skill_hud_regression.py`는 왼쪽 상단 아군 스킬·실제 쿨타임·PC hover/모바일 설명·공유 전투 페이지·머리 위 아이콘 제거·전투 종료 정리를 검사한다. 이 검사들은 실제 작성 mLua와 호스트 포트를 사용하며 Maker 렌더링/게시 저장 검증을 대신하지 않는다.
+
 `economy/engraving_catalog_count_regression.py`는 manifest와 현재 각인 행 수의 일치, 연속 rank·추첨 경계, 슬롯별 비어 있지 않은 활성 옵션을 검사한다. `exploration/combat_deployment_catalog_regression.py`는 실제 공개 공간 규칙과 배치 메서드로 기존 20개 칸·누락/중복/진영 오류 거부·캐시 재사용을 검사한다.
 
 `tooling/event_theme_seal_contract.test.cjs`는 병행 콘텐츠 작업의 테마별 봉인 A/B 공유 ID와 던전 참조, 이벤트 KO/EN 문구를 검사한다. 증분 구조 보수에서는 목록 등록만 보완했으며 해당 테스트 본문·데이터를 수정하거나 실행 성공으로 집계하지 않았다.

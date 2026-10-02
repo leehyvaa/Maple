@@ -164,6 +164,7 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string Reason(string code)
 		-- Maps a server result code to localized operator copy.
+		if code == "READ_TIMEOUT" then return _PresentationCopyCatalogLogic:Text("ui.p2.admin2.account_timeout") end
 		if code == "RATE_LIMITED" then return self:W("reason_rate_limited") end
 		if code == "CASE_REQUIRED" then return self:W("reason_case_required") end
 		if code == "RESOLUTION_REQUIRED" then return self:W("reason_resolution_required") end
@@ -179,6 +180,18 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 		if code == "INSUFFICIENT_ASSET" then return self:W("crystal_grade_insufficient") end
 		if code == nil or code == "" or code == "OK" then return "" end
 		return string.format(self:W("reason_generic"), tostring(code))
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean AdvanceReadTimeout(table ages, string key, string requestId, number delta, number timeout)
+		-- Measures one read correlation independently; a replacement request starts a fresh deadline.
+		if requestId == "" then ages[key] = nil return false end
+		local clock = ages[key]
+		if clock == nil or clock.id ~= requestId then clock = { id = requestId, age = 0 } ages[key] = clock end
+		clock.age += math.max(0, delta)
+		if clock.age < timeout then return false end
+		ages[key] = nil
+		return true
 	end
 
 
