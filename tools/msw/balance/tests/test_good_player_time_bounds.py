@@ -42,7 +42,7 @@ class GoodPlayerTimeBoundsTests(unittest.TestCase):
 
     def project(self, *, minutes=5, days=1, start_minute=540, exchanges=False,
                 windows=None, absent_days=None, weekend_windows=None, start_utc_ms=0,
-                calendar_offset_minutes=540, monthly_pass=False):
+                calendar_offset_minutes=540, monthly_pass=False, ev_model=None):
         profile = {"id": "clock-test", "target_dungeon_id": "DUN_LOW_FOREST",
                    "initial_crystals": 4,
                    "energy_exchanges_per_day": 1 if exchanges else 0,
@@ -60,6 +60,7 @@ class GoodPlayerTimeBoundsTests(unittest.TestCase):
                        "evidence": "SYNTHETIC_CLOCK_REGRESSION_NOT_GAMEPLAY"},
             "profiles": [profile],
             "targets": [],
+            **({"ev_model": ev_model} if ev_model is not None else {}),
             "energy_exchange": {"enabled": exchanges, "mode": "SCENARIO_RULE",
                                 "crystal_cost": 1, "energy_gain": 100,
                                 "evidence": "SYNTHETIC_CLOCK_REGRESSION"},
@@ -80,6 +81,26 @@ class GoodPlayerTimeBoundsTests(unittest.TestCase):
                 patch.object(model, "_session_has_energy", side_effect=bounded_energy_check):
             return model.project_profile(self.snapshot, scenario, scenario["profiles"][0],
                                          self.reference, 0.8, Path("unused-clock-fixture"))
+
+    def test_boss_treatment_closes_session_and_resumes_at_next_login(self) -> None:
+        ev = {"evidence": "SYNTHETIC_TREATMENT_SCHEDULING_NOT_GAMEPLAY",
+              "clear_curve": {"default": [[0, 1], [100, 1]]},
+              "boss_attempt": {"evidence": "SYNTHETIC_RETRY_PROBABILITY",
+                               "kill_curve": {"default": [[0, .5], [100, .5]]},
+                               "min_kill_rate": .5, "failure_recovery_minutes": 120}}
+        jobs = {0: {"gold_cost": 999999, "duration_ms": 0,
+                    "costs": {"MAT_FOREST_ESSENCE": 1000}}}
+        with patch.object(model, "_promotion_level_caps", return_value={0: 1, 1: 50}), \
+                patch.object(model, "_promotion_jobs", return_value=jobs):
+            result = self.project(windows=[{"start_minute": minute, "duration_minutes": 1}
+                                           for minute in (540, 780, 1260)], ev_model=ev)
+        self.assertEqual(result["projected_runs"], 6)
+        self.assertEqual(result["daily_rows"][0]["sessions"], 3)
+        self.assertEqual(result["ev_model"]["boss_failure_recovery_minutes"], 360)
+        self.assertEqual(result["total_playtime_ms"], 30 * model.MINUTE_MS)
+        times = [row["time_ms"] for row in result["run_rows"]]
+        self.assertEqual(times[2], 785 * model.MINUTE_MS)
+        self.assertEqual(times[4], 1265 * model.MINUTE_MS)
 
     def test_regeneration_equal_to_cost_stops_at_observation_end(self) -> None:
         cost = model._player_resource_rule(self.snapshot, "ENERGY_COST_PER_EXPEDITION")

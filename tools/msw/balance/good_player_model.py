@@ -1460,7 +1460,7 @@ def _boss_kill_rate(ev: dict[str, Any], dungeon: dict[str, Any], party_power: fl
         return None
     ratio = _effective_ratio(ev, dungeon, party_power)
     curve = boss["kill_curve"]
-    kill = max(0.0, min(1.0, _dungeon_curve_rate(curve, dungeon['dungeon_id'],
+    kill = max(0.0, min(1.0, _dungeon_curve_rate(curve, dungeon.get('dungeon_id', ''),
                                               _normalized_grade(dungeon['grade']), ratio)))
     joins = max(1.0, float(boss.get("join_attempts", 1) or 1))
     return 1.0 - (1.0 - kill) ** joins
@@ -1474,16 +1474,39 @@ def _boss_attempt_seconds(ev: dict[str, Any], grade: str, kill: float) -> float:
     return kill * float(entry["kill"]) + (1.0 - kill) * float(entry["fail"])
 
 
+def _boss_failure_recovery_minutes(ev: dict[str, Any], kill: float | None) -> float:
+    """Expected calendar wait after a failed boss plan; this is not active play time."""
+    if kill is None:
+        return 0.0
+    duration = float((ev.get("boss_attempt") or {}).get("failure_recovery_minutes", 0))
+    return duration * (1.0 - max(0.0, min(1.0, kill)))
+
+
+def _consume_boss_recovery_hazard(pending_minutes: float, ev: dict[str, Any],
+                                  kill: float | None) -> tuple[float, float]:
+    """Accumulate expected failed plans; one full failure closes a login session for treatment.
+
+    This deterministic EV scheduling approximation avoids an endless session fed by
+    energy regenerating during fractional treatment waits. It does not invent a
+    native battle outcome or claim to model every injury case.
+    """
+    duration = float((ev.get("boss_attempt") or {}).get("failure_recovery_minutes", 0))
+    pending = pending_minutes + _boss_failure_recovery_minutes(ev, kill)
+    if duration > 0 and pending + 1e-9 >= duration:
+        return max(0.0, pending - duration), duration
+    return pending, 0.0
+
+
 def _dungeon_clear_rate(ev: dict[str, Any], dungeon: dict[str, Any], party_power: float) -> float | None:
     """Power-ratio clear factor (escape model or bench curve); None keeps the legacy power gate."""
     ratio = _effective_ratio(ev, dungeon, party_power)
     grade = _normalized_grade(dungeon["grade"])
     if ev.get("escape_model"):
-        return _escape_battle_factor(ev["escape_model"], grade, ratio, dungeon['dungeon_id'])
+        return _escape_battle_factor(ev["escape_model"], grade, ratio, dungeon.get('dungeon_id', ''))
     curve = ev.get("clear_curve")
     if not curve:
         return None
-    return _dungeon_curve_rate(curve, dungeon['dungeon_id'], grade, ratio)
+    return _dungeon_curve_rate(curve, dungeon.get('dungeon_id', ''), grade, ratio)
 
 
 def _dungeon_is_eligible(ev: dict[str, Any], dungeon: dict[str, Any], party_power: float,
@@ -1635,6 +1658,20 @@ def _apply_skilled_player_overrides(ev: dict[str, Any], profile_ev: dict[str, An
     return result
 
 
+def _reference_samples(reference_rows: list[dict[str, Any]], reference_ref: str | list[str],
+                       *, failed_only: bool = False) -> tuple[str, list[dict[str, Any]]]:
+    """Select explicitly named observations without mixing control activity into hunting intensity."""
+    ids = None if reference_ref == "ALL" else (
+        {str(reference_ref)} if isinstance(reference_ref, str) else {str(item) for item in reference_ref})
+    label = reference_ref if isinstance(reference_ref, str) else ",".join(sorted(ids))
+    samples = [row for row in reference_rows if (ids is None or row["profile_id"] in ids)
+               and (not failed_only or str(row.get("outcome_code", "")).upper() == "FAILED")]
+    if not samples:
+        kind = "observed failure" if failed_only else "reference"
+        raise InputError(f"No {kind} expeditions for profile {label}")
+    return label, samples
+
+
 def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile: dict[str, Any],
                     reference_rows: list[dict[str, Any]], safe_escape_probability: float,
                     reference: Path, reference_manifest: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -1643,17 +1680,12 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
     ev = _apply_skilled_player_overrides(ev, profile_ev)
     # One reference profile id, "ALL", or a list of ids (e.g. only the hunting profiles of a mixed cohort).
     reference_ref = profile_ev.get("reference_profile_id", profile["id"])
-    reference_ids = None if reference_ref == "ALL" else (
-        {str(reference_ref)} if isinstance(reference_ref, str) else {str(item) for item in reference_ref})
-    reference_profile_id = reference_ref if isinstance(reference_ref, str) else ",".join(sorted(reference_ids))
-    samples = [row for row in reference_rows
-               if reference_ids is None or row["profile_id"] in reference_ids]
-    if not samples:
-        raise InputError(f"No reference expeditions for profile {reference_profile_id}")
+    reference_profile_id, samples = _reference_samples(reference_rows, reference_ref)
     mean_safe_xp = sum(float(row["safe_exit_xp"]) for row in samples) / len(samples)
-    failure_samples = [row for row in samples if str(row.get("outcome_code", "")).upper() == "FAILED"]
-    if not failure_samples:
-        raise InputError(f"No observed failure expeditions for profile {reference_profile_id}")
+    # A successful hunting cohort measures activity intensity; a separately declared
+    # control cohort can measure real failed-settlement retention without diluting it.
+    failure_ref = profile_ev.get("failure_reference_profile_id", reference_ref)
+    failure_profile_id, failure_samples = _reference_samples(reference_rows, failure_ref, failed_only=True)
     success_samples = [row for row in samples if str(row.get("outcome_code", "")).upper() != "FAILED"]
     mean_failure_xp = sum(float(row["actual_xp"]) for row in failure_samples) / len(failure_samples)
     mean_kills = sum(float(row.get("monster_kills") or 0) for row in samples) / len(samples)
@@ -1681,6 +1713,13 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
     mana_rates = {str(k): int(v) for k, v in _settlement_json_rule(snapshot, "MANA_STONE_EXCHANGE_RATES").items()}
     grade_rules = _grade_rules(snapshot)
     dungeons = _dungeons(snapshot)
+    # Source catalogs and selected receipts are fixed for this projection. Reweight
+    # their activity once per dungeon, rather than deep-copying catalogs every run.
+    uses_activity_xp = _uses_activity_xp(snapshot)
+    activity_xp_by_dungeon = ({row["dungeon_id"]: (
+        _expected_activity_xp(snapshot, row, success_samples or samples),
+        _expected_activity_xp(snapshot, row, failure_samples, retained=True)) for row in dungeons}
+        if uses_activity_xp else {})
     drop_kill_cap = _number_rule(snapshot, "NORMAL_DROP_KILL_CAP")
     projected_eligible_kills = min(float(drop_kill_cap), max(0.0, mean_eligible_kills))
     initial_state = _reference_initial_state(
@@ -1728,6 +1767,8 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
     farm_while_leveling = profile_ev.get("farm_materials_while_leveling") is True
     boss_attempt_runs = 0
     boss_expected_kills = 0.0
+    boss_recovery_minutes = 0.0
+    pending_recovery_minutes = 0.0
     engraving = profile_ev.get("engraving")
     level_milestones = sorted(int(v) for v in ev.get("expedition_level_milestones", [10, 20, 30, 50, 100]))
     run_ms = int(round(float(scenario["timing"]["assumed_run_minutes"]) * MINUTE_MS))
@@ -1746,6 +1787,7 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
     stat_points_gained_total = 0
     growth_members = [dict(row) for row in power_context["growth_members"]]
     skill_distribution: dict[tuple[int, tuple[int, ...]], float] = {(0, (0, 0, 0, 0, 0)): 1.0}
+    slot_skill_power = _expected_slot_skill_power(skill_distribution) * member_count
     run_count = 0
     milestones: dict[str, Any] = {"level2": None, "level5": None, "level9": None, "level10": None}
     account_level_energy_total = 0
@@ -1759,6 +1801,7 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
         monthly_crystals_granted += granted_monthly
     exchange_rule = scenario.get("energy_exchange") or {}
     expected_equipment_counts: dict[tuple[str, str, float], float] = defaultdict(float)
+    static_reward_cache: dict[str, tuple] = {}
     equipment_power = float(initial_equipment_power)
     dungeon_transitions = []
     previous_dungeon = None
@@ -1902,7 +1945,6 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                 # Level and gear power use the same source units as product matching power.
                 stat_power = (power_context["base_stat_power"]
                               + stat_points_gained_total * power_context["stat_point_score"])
-                slot_skill_power = _expected_slot_skill_power(skill_distribution) * member_count
                 engraving_power = max(_engraving_power(snapshot, engraving, day + 1),
                                       _expected_drop_engraving_power(engraving_tiers, engraving_rolls, engraving_sockets,
                                                                      refine_rolls))
@@ -1951,6 +1993,8 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                     run_ms += int(round(_boss_attempt_seconds(ev, dungeon["grade"], boss_kill) * 1000))
                 if mining_plan:
                     run_ms += int(round(mining_plan["activities_per_run"] * mining_plan["seconds_per_activity"] * 1000))
+                next_pending_recovery, recovery_minutes = _consume_boss_recovery_hazard(pending_recovery_minutes, ev, boss_kill)
+                recovery_ms = int(round(recovery_minutes * MINUTE_MS))
                 if current_time + run_ms > horizon_end_ms:
                     today["session_end_reason"] = "HORIZON"
                     break
@@ -1958,6 +2002,7 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                     today["session_end_reason"] = "DAILY_TIME_CAP"
                     break
                 before_energy = energy
+                pending_recovery_minutes = next_pending_recovery
                 energy -= energy_cost
                 run_count += 1
                 session_runs += 1
@@ -1976,35 +2021,40 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                     previous_dungeon = dungeon["dungeon_id"]
                 normalized_grade = GRADE_ALIASES.get(dungeon["grade"].upper(), dungeon["grade"].upper())
                 grade_rule = grade_rules[normalized_grade]
-                loot_projection = _expected_dungeon_loot_projection(
-                    snapshot, dungeon,
-                    observed_reward_eligible_kills=projected_eligible_kills,
-                    observed_monster_battles=mean_battles,
-                    observed_role_kills=observed_role_kills,
-                    grade_exp=grade_exp,
-                )
-                mana_by_source: dict[str, dict[str, float]] = {}
-                target_mana_resources = _expected_target_mana_resources(
-                    snapshot, dungeon,
-                    observed_full_reward_battles=mean_full_reward_battles,
-                    observed_repeat_battles=mean_repeat_battles,
-                    observed_reward_eligible_kills=projected_eligible_kills,
-                    observed_role_kills=observed_role_kills,
-                    observed_repeat_kills=mean_repeat_kills,
-                    mining=mining_plan,
-                    by_source=mana_by_source,
-                )
-                target_resource_xp = sum(target_mana_resources.get(resource_id, 0.0) * weight
-                                         for resource_id, weight in resource_weights.items())
-                equip_xp = projected_eligible_kills * grade_rule["equipment_chance"] \
-                    * _mean_equipment_xp(snapshot, normalized_grade, equipment_exp)
-                safe_xp = (mean_reference_nondungeon_xp + target_resource_xp
-                           + loot_projection["expected_skill_stone_xp"] + equip_xp)
+                dungeon_key = dungeon["dungeon_id"]
+                if dungeon_key not in static_reward_cache:
+                    # Frozen catalogs and reference activity budgets do not change per run.
+                    loot_projection = _expected_dungeon_loot_projection(
+                        snapshot, dungeon,
+                        observed_reward_eligible_kills=projected_eligible_kills,
+                        observed_monster_battles=mean_battles,
+                        observed_role_kills=observed_role_kills,
+                        grade_exp=grade_exp,
+                    )
+                    mana_by_source: dict[str, dict[str, float]] = {}
+                    target_mana_resources = _expected_target_mana_resources(
+                        snapshot, dungeon,
+                        observed_full_reward_battles=mean_full_reward_battles,
+                        observed_repeat_battles=mean_repeat_battles,
+                        observed_reward_eligible_kills=projected_eligible_kills,
+                        observed_role_kills=observed_role_kills,
+                        observed_repeat_kills=mean_repeat_kills,
+                        mining=mining_plan,
+                        by_source=mana_by_source,
+                    )
+                    target_resource_xp = sum(target_mana_resources.get(resource_id, 0.0) * weight
+                                             for resource_id, weight in resource_weights.items())
+                    equip_xp = projected_eligible_kills * grade_rule["equipment_chance"] \
+                        * _mean_equipment_xp(snapshot, normalized_grade, equipment_exp)
+                    safe_xp = (mean_reference_nondungeon_xp + target_resource_xp
+                               + loot_projection["expected_skill_stone_xp"] + equip_xp)
+                    static_reward_cache[dungeon_key] = (loot_projection, target_mana_resources,
+                                                         mana_by_source, safe_xp, target_resource_xp)
+                loot_projection, target_mana_resources, mana_by_source, safe_xp, target_resource_xp = static_reward_cache[dungeon_key]
                 unsafe_xp = mean_failure_xp
-                if _uses_activity_xp(snapshot):
+                if uses_activity_xp:
                     # Escaped runs hunt until the port opens; use escaped samples when the reference has them.
-                    safe_xp = _expected_activity_xp(snapshot, dungeon, success_samples or samples)
-                    unsafe_xp = _expected_activity_xp(snapshot, dungeon, failure_samples, retained=True)
+                    safe_xp, unsafe_xp = activity_xp_by_dungeon[dungeon["dungeon_id"]]
                     if extra_mining > 0:
                         # Declared human mining the reference AI skipped; a failed run keeps the mean retained share.
                         mining_xp = extra_mining * _expected_mining_xp(snapshot, dungeon, mining_plan["score_fraction"])
@@ -2028,6 +2078,8 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                 stat_points_gained_total += _apply_level_stat_points(growth_members, len(gained_levels))
                 for resolved_level in gained_levels:
                     skill_distribution = _advance_skill_state(snapshot, skill_distribution, promotion, resolved_level)
+                if gained_levels:
+                    slot_skill_power = _expected_slot_skill_power(skill_distribution) * member_count
                 for reached_level in gained_levels:
                     key = f"level{reached_level}"
                     if key in milestones and milestones[key] is None:
@@ -2117,7 +2169,7 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                             meso_income["spent_promotion"] += needed_gold
                             for resource_id, amount in needed_materials.items():
                                 materials[resource_id] -= amount
-                            complete_at = current_time + run_ms + int(job["duration_ms"])
+                            complete_at = current_time + run_ms + recovery_ms + int(job["duration_ms"])
                             promotion_started = {"kind": "PROMOTION_START", "promotion_from": promotion,
                                                  "promotion_to": promotion + 1, "day": day + 1,
                                                  "time_ms": current_time + run_ms,
@@ -2159,7 +2211,7 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                     "character_level": char_level, "character_exp": round(char_exp, 6),
                     "character_overflow_exp": round(char_overflow, 6), "promotion": promotion,
                     "expected_equipment_power": round(equipment_power, 3),
-                    "expected_slot_skill_power_party": round(_expected_slot_skill_power(skill_distribution) * member_count, 3),
+                    "expected_slot_skill_power_party": round(slot_skill_power, 3),
                     "expected_gold": round(gold, 3),
                     "energy_before": before_energy, "energy_after": energy,
                     "expedition_level": account_level, "expedition_xp": account_xp,
@@ -2168,11 +2220,13 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                     "clear_rate": None if clear_rate is None else round(clear_rate, 4),
                     "run_escape_probability": round(run_escape_probability, 4),
                     "run_minutes": round(run_ms / MINUTE_MS, 3),
+                    "boss_failure_recovery_minutes": round(recovery_minutes, 3),
                     "engraving_power": round(engraving_power, 3),
                     "energy_bundles_purchased_total": energy_bundles_purchased,
                     "squad": "RESERVE" if reserve_run else "MAIN",
                 })
-                current_time += run_ms
+                current_time += run_ms + recovery_ms
+                boss_recovery_minutes += recovery_minutes
                 playtime_ms += run_ms
                 today["runs"] += 1
                 today["reserve_runs"] = today.get("reserve_runs", 0) + (1 if reserve_run else 0)
@@ -2201,7 +2255,7 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                     today["session_end_reason"] = "PROMOTION_STARTED"
                 # Natural regeneration continues while the player is actively running expeditions.
                 if energy < energy_cap:
-                    recharge_credit_ms += run_ms
+                    recharge_credit_ms += run_ms + recovery_ms
                     gained = recharge_credit_ms // recharge_ms
                     if gained:
                         energy = min(float(energy_cap), energy + gained)
@@ -2209,10 +2263,14 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                         if energy >= energy_cap:
                             recharge_credit_ms = 0
                 previous_time = current_time
+                if recovery_ms > 0:
+                    today["energy_end"] = energy
+                    today["session_end_reason"] = "BOSS_INJURY_RECOVERY"
+                    break
                 if active_promotion_job is not None and reserve_rule is None:
                     break
 
-    final_slot_skill_power = _expected_slot_skill_power(skill_distribution) * member_count
+    final_slot_skill_power = slot_skill_power
     final_stat_power = (power_context["base_stat_power"]
                         + stat_points_gained_total * power_context["stat_point_score"])
     final_party_power = (final_stat_power + _unique_power(snapshot, promotion, member_count)
@@ -2223,6 +2281,9 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
     played_days = [row for row in timeline if row["runs"] > 0]
     ev_summary = {
         "reference_profile_id": reference_profile_id,
+        "reference_expeditions": len(samples),
+        "failure_reference_profile_id": failure_profile_id,
+        "failure_reference_expeditions": len(failure_samples),
         "clear_gate": ("CAMPING_ESCAPE_MODEL" if ev.get("escape_model") else "BENCH_CLEAR_CURVE")
         if _has_clear_gate(ev) else "RECOMMENDED_POWER",
         "min_clear_rate": min_clear if _has_clear_gate(ev) else None,
@@ -2253,6 +2314,7 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
         "boss_join_attempts": float((boss_plan or {}).get("join_attempts", 1) or 1) if boss_plan else None,
         "reserve_squad_runs": reserve_runs if reserve_rule else None,
         "boss_attempt_runs": boss_attempt_runs if boss_plan else None,
+        "boss_failure_recovery_minutes": round(boss_recovery_minutes, 3) if boss_plan else None,
         "boss_expected_kills": round(boss_expected_kills, 3) if boss_plan else None,
         "reserve_squad_power": round(reserve_power, 3) if reserve_rule and reserve_power else None,
         "energy_bundles_purchased": energy_bundles_purchased,
@@ -2338,7 +2400,8 @@ def run_good_player_model(snapshot: CatalogSnapshot, scenario_source: dict[str, 
         "assumption": "GOOD_PLAYER_CONTENT_SIZING_ASSUMPTION",
         "safe_escape_outcome": "100_PERCENT_RETENTION",
         "unsafe_outcome": "REFERENCE_SETTLEMENT_OBSERVED_FAILURE",
-        "injury_downtime_modelled": False,
+        "injury_downtime_modelled": float((scenario.get("ev_model", {}).get("boss_attempt") or {}).get("failure_recovery_minutes", 0)) > 0,
+        "injury_downtime_scope": "BOSS_PLAN_FAILURE_ONLY; successful retries and ordinary-fight injuries remain approximations",
         "combat_replayed_per_projection_run": False,
         "source_reward_numbers_invented": False,
         "notes": [

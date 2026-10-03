@@ -25,7 +25,7 @@ PROFILE_KEYS = {"id", "description", "login_windows", "monthly_pass", "initial_c
 EV_GRADES = {"LOW", "MID", "HIGH", "TOP"}
 EV_ROOT_KEYS = {"evidence", "clear_curve", "escape_model", "min_clear_rate", "material_min_clear_rate", "run_minutes_by_grade",
                 "plateau_days", "plateau_power_pct", "expedition_level_milestones", "reserve_squad", "boss_attempt", "mining"}
-EV_PROFILE_KEYS = {"reference_profile_id", "daily_play_minutes", "energy_purchase_bundles_per_day",
+EV_PROFILE_KEYS = {"reference_profile_id", "failure_reference_profile_id", "daily_play_minutes", "energy_purchase_bundles_per_day",
                    "daily_crystal_income", "min_clear_rate", "engraving", "escape_base", "monthly_pass_renew",
                    "combat_power_multiplier", "boss_join_attempts", "boss_min_kill_rate", "daily_refine_stones",
                    "daily_meso", "mining_activities_per_run", "farm_materials_while_leveling"}
@@ -100,7 +100,7 @@ def _validate_ev_root(value: Any, known_dungeons: set[str] | None = None) -> Non
         _finite(reserve.get("power_ratio", 1), "ev_model.reserve_squad.power_ratio", 0.01, 10)
     if "boss_attempt" in ev:
         boss = _object(ev["boss_attempt"], "ev_model.boss_attempt",
-                       {"kill_curve", "min_kill_rate", "attempt_seconds_by_grade", "failed_escape", "evidence"})
+                       {"kill_curve", "min_kill_rate", "attempt_seconds_by_grade", "failed_escape", "failure_recovery_minutes", "evidence"})
         if not isinstance(boss.get("evidence"), str) or not boss["evidence"].strip():
             raise InputError("ev_model.boss_attempt.evidence must name the boss retry bench")
         curve = _object(boss.get("kill_curve"), "boss_attempt.kill_curve", {"default", "by_grade", "by_dungeon"})
@@ -112,6 +112,7 @@ def _validate_ev_root(value: Any, known_dungeons: set[str] | None = None) -> Non
             _curve(points, f'boss_attempt.kill_curve.by_dungeon.{dungeon}')
         _finite(boss.get("min_kill_rate", 0.5), "boss_attempt.min_kill_rate", 0, 1)
         _finite(boss.get("failed_escape", 0), "boss_attempt.failed_escape", 0, 1)
+        _finite(boss.get("failure_recovery_minutes", 0), "boss_attempt.failure_recovery_minutes", 0, 1440)
         seconds = _object(boss.get("attempt_seconds_by_grade", {}), "boss_attempt.attempt_seconds_by_grade", EV_GRADES)
         for grade, entry in seconds.items():
             _object(entry, f"boss_attempt.attempt_seconds_by_grade.{grade}", {"kill", "fail"})
@@ -154,15 +155,17 @@ def _validate_ev_root(value: Any, known_dungeons: set[str] | None = None) -> Non
 
 def _validate_ev_profile(value: Any, identity: str) -> None:
     ev = _object(value, f"{identity}.ev_model", EV_PROFILE_KEYS)
-    if "reference_profile_id" in ev:
-        reference = ev["reference_profile_id"]
+    for field in ("reference_profile_id", "failure_reference_profile_id"):
+        if field not in ev:
+            continue
+        reference = ev[field]
         if isinstance(reference, list):
             if not 1 <= len(reference) <= 50 or len(set(map(str, reference))) != len(reference):
-                raise InputError(f"{identity}.ev_model.reference_profile_id list must hold 1..50 distinct ids")
+                raise InputError(f"{identity}.ev_model.{field} list must hold 1..50 distinct ids")
             for item in reference:
-                _identifier(item, f"{identity}.ev_model.reference_profile_id entry")
+                _identifier(item, f"{identity}.ev_model.{field} entry")
         else:
-            _identifier(reference, f"{identity}.ev_model.reference_profile_id")
+            _identifier(reference, f"{identity}.ev_model.{field}")
     if "daily_play_minutes" in ev:
         _finite(ev["daily_play_minutes"], f"{identity}.ev_model.daily_play_minutes", 1, 1440)
     for field in ("energy_purchase_bundles_per_day", "daily_crystal_income"):

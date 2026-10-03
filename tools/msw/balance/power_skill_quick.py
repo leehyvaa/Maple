@@ -55,7 +55,8 @@ def install_inspection_boundary(host, *, publish=False):
     body = lower_continue(lower_compound_assignments(body))
     obj["Build"] = host.lua.eval("function(self, " + ", ".join(names) + ")\n" + body + "\nend")
     if not publish:
-        obj["Publish"] = host.lua.eval("function(self, units, cues, tick) end")
+        # Publish now returns the inspection cues for HeadlessCombatResultLogic to push; skipped = none.
+        obj["Publish"] = host.lua.eval("function(self, units, cues, tick) return {} end")
     host.adaptations.append({"script": name, "method": "Build/Publish",
                             "purpose": "projection-only scalar-op guard; skip tick inspection" if not publish else "projection-only scalar-op guard"})
 
