@@ -9,4 +9,10 @@ script OperationalFlagBridgeValidatorLogic extends Logic
 		return _OperationalFlagLogic:BuildClientSnapshot()
 	end
 
+	method boolean IsSnapshotVerified()
+		-- False while the boot read of the operational switches is still pending: every flag then reads
+		-- off, so a client must not treat that snapshot as an operator decision.
+		return _OperationalFlagLogic.LastVerifiedAt > 0
+	end
+
 end

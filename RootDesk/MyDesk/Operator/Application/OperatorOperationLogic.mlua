@@ -167,13 +167,6 @@ script OperatorOperationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table Commit(string userId, table request)
-		local preview = self.Previews[request.previewId or ""]
-		if preview == nil or preview.actorUserId ~= userId or preview.expires < _UtcSchedulePolicyLogic:NowUtcMs() then
-			local stored = 0
-			for key, entry in pairs(self.Previews or {}) do if key ~= nil and entry ~= nil then stored = stored + 1 end end
-			log("DE-OPS PREVIEW_MISS id=" .. tostring(request.previewId) .. " stored=" .. tostring(stored))
-			return { ok = false, code = "PREVIEW_STALE" }
-		end
 		local clientActionId = request.clientActionId or ""
 		if not _OperatorAccountFieldCatalogLogic:IsOperationId(clientActionId) then return { ok = false, code = "ARGUMENT_INVALID" } end
 		local actor = _OperatorActorIdentitySupportLogic:ResolveActor(userId)
@@ -183,8 +176,24 @@ script OperatorOperationLogic extends Logic
 		if not bound.ok then return bound end
 		if not bound.missing and (bound.value or "") ~= "" then
 			local success, data = pcall(function() return _HttpService:JSONDecode(bound.value) end)
-			if success and type(data) == "table" and data.operationId ~= nil then return self:Resume(userId, data.operationId) end
+			if success and type(data) == "table" and data.phase == "BIND" and data.clientActionId == clientActionId
+				and _OperatorAccountFieldCatalogLogic:IsOperationId(data.operationId or "") then
+				local replayPreview = self.Previews[request.previewId or ""]
+				if (data.previewId ~= nil and data.previewId ~= request.previewId)
+					or (replayPreview ~= nil and (replayPreview.actorUserId ~= userId or replayPreview.plan == nil
+						or replayPreview.plan.operationId ~= data.operationId)) then
+					return { ok = false, code = "PREVIEW_STALE" }
+				end
+				return self:Resume(userId, data.operationId)
+			end
 			log("DE-OPS PREVIEW_BIND_REJECT id=" .. tostring(request.previewId))
+			return { ok = false, code = "PREVIEW_STALE" }
+		end
+		local preview = self.Previews[request.previewId or ""]
+		if preview == nil or preview.actorUserId ~= userId or preview.expires < _UtcSchedulePolicyLogic:NowUtcMs() then
+			local stored = 0
+			for key, entry in pairs(self.Previews or {}) do if key ~= nil and entry ~= nil then stored = stored + 1 end end
+			log("DE-OPS PREVIEW_MISS id=" .. tostring(request.previewId) .. " stored=" .. tostring(stored))
 			return { ok = false, code = "PREVIEW_STALE" }
 		end
 		local plan = preview.plan
@@ -199,7 +208,8 @@ script OperatorOperationLogic extends Logic
 		local intentKey = _OperatorAccountAuditStorageLogic:EventKey(operationId, "INTENT", "")
 		local savedIntent = _OperatorAccountAuditStorageLogic:Append(actor.profileCode, intentKey, intent)
 		if not savedIntent.ok then return { ok = false, code = savedIntent.code or "AUDIT_UNAVAILABLE", auditState = "FAILED", nativeCode = savedIntent.nativeCode } end
-		local boundWrite = _OperatorAccountAuditStorageLogic:Append(actor.profileCode, bindKey, { phase = "BIND", operationId = operationId, clientActionId = clientActionId })
+		local boundWrite = _OperatorAccountAuditStorageLogic:Append(actor.profileCode, bindKey, { phase = "BIND", operationId = operationId,
+			clientActionId = clientActionId, previewId = request.previewId })
 		if not boundWrite.ok then return { ok = false, code = "AUDIT_UNAVAILABLE", operationId = operationId } end
 		local job = { kind = "DE_OPERATOR_OPERATION", schemaVersion = 1, id = operationId, action = plan.action, state = "READY",
 			actorUserId = userId, actorProfileCode = actor.profileCode, targetProfileCode = plan.targetProfileCode, plan = plan,
@@ -561,6 +571,9 @@ script OperatorOperationLogic extends Logic
 			if change.kind == "EQUIPMENT" then
 				if type(change.snapshot) ~= "table" or type(inventoryData.items) ~= "table" or inventoryData.items[change.id] ~= nil then
 					return { ok = false, code = "ASSET_NOT_FOUND" }
+				end
+				if inventory:EquipmentItemCount(inventoryData) >= (tonumber(inventoryData.capacity) or 0) then
+					return { ok = false, code = "INVENTORY_FULL" }
 				end
 				local safe = _MasterDataValueLogic:CopyJsonSafe(change.snapshot)
 				local copied, copy = pcall(function() return _HttpService:JSONDecode(_HttpService:JSONEncode(safe)) end)

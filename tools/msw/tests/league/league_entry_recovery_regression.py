@@ -56,6 +56,10 @@ class LeagueEntryRecoveryRegression(unittest.TestCase):
                 GetEntryTierId = function() return 'BRONZE' end,
                 GetTier = function() return { tierId = 'BRONZE', dungeonGrade = 'D', opponentSource = 'FIXED' } end,
             }
+            _LeagueRewardChestDomainLogic = {
+                EnsureLoaded = function() return true end,
+                GetSlotCount = function() return 3 end,
+            }
             _LeagueTicketPolicyLogic = {
                 NormalizeTicketState = function(_, state) return state or { balance = 0 } end,
                 RefreshDailyGrant = function() return { granted = false } end,
@@ -179,6 +183,28 @@ class LeagueEntryRecoveryRegression(unittest.TestCase):
             assert(not result.ok and result.code == 'LEAGUE_MATCH_ALREADY_OPEN', tostring(result.code))
             assert(components['script.PlayerLeagueComponent']:GetData().ticket.balance == 3, 'ticket spent on already-open entry')
             assert(rounds == 0, 'already-open entry advanced the season')
+        """)
+
+    def test_new_match_rejects_unavailable_chest_before_ticket_or_season_change(self):
+        self.lua.globals().openPayload = self._open_match_payload()
+        self.lua.execute("""
+            local value = _HttpService:JSONDecode(openPayload)
+            value.pendingMatch = {active=false}
+            local league = newLeague(_HttpService:JSONEncode(value))
+            newRunState()
+            local before = league.PayloadJson
+            _LeagueRewardChestDomainLogic.EnsureLoaded = function() return false end
+            local missing = _LeagueApplicationLogic:BeginMatch(owner,
+                '{"entryIntent":"MATCH","expectedEntryVersion":1}', 'missing-chest', false)
+            assert(not missing.ok and missing.code == 'LEAGUE_REWARD_CHEST_UNAVAILABLE')
+            assert(league.PayloadJson == before and league:GetData().ticket.balance == 3
+                and rounds == 0, 'catalog failure consumed a ticket or changed the season')
+            _LeagueRewardChestDomainLogic.EnsureLoaded = function() return true end
+            _LeagueRewardChestDomainLogic.GetSlotCount = function() return 0 end
+            local zeroSlots = _LeagueApplicationLogic:BeginMatch(owner,
+                '{"entryIntent":"MATCH","expectedEntryVersion":1}', 'invalid-chest-count', false)
+            assert(not zeroSlots.ok and zeroSlots.code == 'LEAGUE_REWARD_CHEST_UNAVAILABLE')
+            assert(league.PayloadJson == before and league:GetData().ticket.balance == 3)
         """)
 
     def test_forfeit_scores_zero_and_clears_pending_without_refund(self):

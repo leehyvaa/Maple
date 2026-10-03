@@ -26,7 +26,9 @@ script GameRequestBridgeLiveOpsLogic extends Logic
 			local flags = _OperationalFlagBridgeValidatorLogic:BuildClientSnapshot()
 			local adminAuthorized = _OperatorCommandLogic:CanOpenAdmin(userId)
 			local consoleAuthorized = _OperatorCommandLogic:CanOpenConsole(userId)
+			local verified = _OperationalFlagBridgeValidatorLogic:IsSnapshotVerified()
 			return { ok = true, code = "OK", payloadJson = "{\"flags\":" .. self:EncodeObject(flags)
+				.. ",\"verified\":" .. tostring(verified == true)
 				.. ",\"adminAuthorized\":" .. tostring(adminAuthorized == true)
 				.. ",\"consoleAuthorized\":" .. tostring(consoleAuthorized == true) .. "}", version = 2 }
 		end)

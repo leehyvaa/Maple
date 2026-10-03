@@ -315,6 +315,19 @@ assert(store['op:drop-race'] ~= nil)
 resetStore()
 local orphan = commitTo('review-orphan', 1)
 assert(orphan.ok, orphan.code)
+-- A lost Commit response can be replayed after the accepted preview was forgotten.
+local receiptReplay = ops:Commit('actor-user', {previewId='review-orphan-preview-1', clientActionId='review-orphan-client-1'})
+assert(receiptReplay.ok and receiptReplay.operationId==orphan.operationId, receiptReplay.code)
+local wrongPreviewId = ops:Commit('actor-user', {previewId='unrelated-preview', clientActionId='review-orphan-client-1'})
+assert(not wrongPreviewId.ok and wrongPreviewId.code=='PREVIEW_STALE')
+-- A fresh preview must not inherit that old action id's bind, even for the same target.
+ops.Previews['review-orphan-preview-2'] = {actorUserId='actor-user', expires=now+10000,
+  plan={action='RECLAIM_ASSETS', targetProfileCode='review-orphan', operationId='review-orphan-op-2',
+    assets={{kind='GOLD', id='gold', quantity=2}}, reason='Second reviewed operation', caseId='review-case',
+    changes={}, resetEpoch=0, highRisk=false, allowEquipped=false}}
+local reusedId = ops:Commit('actor-user', {previewId='review-orphan-preview-2', clientActionId='review-orphan-client-1'})
+assert(not reusedId.ok and reusedId.code=='PREVIEW_STALE')
+assert(audits['INTENT:review-orphan-op-2:']==nil)
 local without = {}
 for _, id in ipairs(inboxIds('review-orphan')) do if id ~= orphan.operationId then table.insert(without, id) end end
 store['inbox:review-orphan'] = _HttpService:JSONEncode({kind='DE_OPERATOR_INBOX', schemaVersion=1, profileCode='review-orphan', operationIds=without})

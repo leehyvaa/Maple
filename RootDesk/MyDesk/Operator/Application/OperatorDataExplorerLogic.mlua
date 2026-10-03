@@ -343,6 +343,7 @@ script OperatorDataExplorerLogic extends Logic
 			if session.pendingArchiveProfile~=profile then
 				local result=self:ExportAccount(userId,profile)
 				if not result.ok then
+					if result.code=="CAPABILITY_FORBIDDEN" then self.Sessions[userId]=nil return end
 					scan.lastFailure={profileCode=profile,code=result.code}
 					if result.code=="ACCOUNT_READ_FAILED" then scan.pendingReadFailure=profile scan.status="PAUSED" return end
 					local failure={kind="DE_ACCOUNT_EXPORT_FAILURE",schemaVersion=1,eventId=scan.id..":"..profile,
@@ -359,6 +360,7 @@ script OperatorDataExplorerLogic extends Logic
 			if not journal.ok or not journal.complete then scan.lastFailure={code="JOURNAL_ARCHIVE_PENDING"} return end
 			local activity=_LiveOpsJournalStorageLogic:ArchivePage(profile,"opsactivity")
 			if not activity.ok or not activity.complete then scan.lastFailure={code="ACTIVITY_ARCHIVE_PENDING"} return end
+			if not self:Allowed(userId) then self.Sessions[userId]=nil return end
 			local document=_HttpService:JSONDecode(session.exportRaw)
 			if not _LiveOpsTransportStorageLogic:Send(document) then scan.lastFailure={code="ARCHIVE_DEFERRED"} return end
 			scan.exported=scan.exported+1

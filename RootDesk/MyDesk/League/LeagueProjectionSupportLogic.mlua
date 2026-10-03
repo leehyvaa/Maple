@@ -55,7 +55,10 @@ script LeagueProjectionSupportLogic extends Logic
 		local wallet = type(cargo.walletRewards) == "table" and cargo.walletRewards or {}
 		summary.escaped = tostring(run.settlementOutcome or "") == "SUCCESS"
 		summary.resourceAmount = self:ReadNumber(cargo.explorationScore)
-		summary.bossDefeated = summary.escaped and tostring(run.winner or "") == "PARTY"
+		local manual = type(run.manual) == "table" and run.manual or {}
+		local environment = type(manual.environment) == "table" and manual.environment or {}
+		local bossHealth = type(environment.bossHealth) == "table" and environment.bossHealth or {}
+		summary.bossDefeated = bossHealth.defeated == true
 		local combat = type(run.combat) == "table" and run.combat or {}
 		summary.rivalDefeatCount = math.max(self:ReadNumber(combat.rivalDefeatCount),
 			self:ReadNumber(claimResult.rivalDefeatCount))
@@ -87,11 +90,11 @@ script LeagueProjectionSupportLogic extends Logic
 		local report = type(jobResult.report) == "table" and jobResult.report or {}
 		local reportSummary = type(report.summary) == "table" and report.summary or {}
 		summary.rivalDefeatCount = self:ReadNumber(reportSummary.rivalDefeatCount)
+		local exitCode = tostring(reportSummary.exitCode or "")
 		summary.escaped = tostring(reportSummary.outcomeCode or "") == "SUCCESS"
+			and (exitCode == "FORMAL_PORT" or exitCode == "CENTRAL_GATE" or exitCode == "BOSS_DIRECT_EXIT")
 		summary.resourceAmount = self:ReadNumber(cargo.explorationScore)
-		-- The manual path reads run.winner, which is only ever "PARTY" on a successful exit; the auto
-		-- report exposes the same fact as outcomeCode, so both modes score a clear the same way.
-		summary.bossDefeated = summary.escaped
+		summary.bossDefeated = reportSummary.bossDefeated == true
 		return summary
 	end
 
