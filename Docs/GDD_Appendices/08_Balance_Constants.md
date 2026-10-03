@@ -421,7 +421,7 @@
 | `DIMENSIONAL_BOSS_MAGIC_REDUCTION_BONUS_BP` | 1200 | 차원 침략자 마법 피해감소 추가 (+12%p) |
 | `DIMENSIONAL_BOSS_PHYSICAL_PENETRATION_BP` | 1000 | 차원 침략자 물리 관통 (+10%p) |
 | `DIMENSIONAL_BOSS_MAGIC_PENETRATION_BP` | 1000 | 차원 침략자 마법 관통 (+10%p) |
-| `DIMENSIONAL_BOSS_DODGE_MAX_BP` | 1000 | 차원 침략자 최대 회피 상한 (10%p) |
+| `DIMENSIONAL_BOSS_DODGE_MAX_BP` | 3500 | 차원 침략자 최대 회피 상한 (35%) |
 | `DIMENSIONAL_BOSS_DODGE_BONUS_BP` | 500 | 차원 침략자 회피 보너스 (+5%p) |
 | `DIMENSIONAL_BOSS_PATTERN_COOLDOWN_BP` | 8000 | 차원 침략자 패턴 쿨다운 배율 (80%) |
 

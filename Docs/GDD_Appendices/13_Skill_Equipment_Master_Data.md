@@ -628,7 +628,7 @@ Maker Play에서 본부의 **스킬 시연** 버튼으로 같은 씬의 `SkillSh
 
 검증: Maker Play의 서버에서 `_TestingFixtureRunnerLogic:RunUniqueCombatFixture()`를 실행한다. 저장 데이터를 수정하지 않는 합성 유닛으로 29종×Lv1~5, 연타·기존 무적·버프 갱신/만료·광역 대상 제한·사거리 실패 시 MP 보존·포커스·매직 가드·물리 약화·공격/스킬 재사용시간을 검사하며 기존 Lv5 계약의 성공 기준은 `DE-TEST UNIQUE_COMBAT checks=544 failed=0`이다. 기존 `RunFirstJobUniqueSkillFixture()`는 배정·전승·저장 호환을 검사한다.
 
-현재 `MonsterDropData`는 515행이다. 일반·정예 BASE 스킬석은 2%, 일반 보스는 8%이며 기존 테마·기여도·행운 보정을 유지한다. 히든·차원 보스는 친구 브랜치의 신규 5개 스킬을 사용하고, 실제 스킬석 지급은 현재 브랜치의 `BOSS_TIER_SKILL_STONE_CHANCE_BP`로 각각 판정한다. CSV의 신규 보스 스킬석 45행은 소유권·설명 자료이며 해당 정산에서 중복 추첨하지 않는다. 영수증 키는 서로 같은 등급인 스킬도 구별하도록 skillId를 포함한다. 내부 `SKILL_STONE` 분류는 유지하고, 제거한 75종의 보유 스킬·스킬북 ID는 현행 교체 대상으로 전환한다.
+현재 `MonsterDropData`는 519행이다. 일반·정예 BASE 스킬석은 2%, 일반 보스는 8%이며 기존 테마·기여도·행운 보정을 유지한다. 히든·차원 보스는 친구 브랜치의 신규 5개 스킬을 사용하고, 실제 스킬석 지급은 현재 브랜치의 `BOSS_TIER_SKILL_STONE_CHANCE_BP`로 각각 판정한다. CSV의 신규 보스 스킬석 45행은 소유권·설명 자료이며 해당 정산에서 중복 추첨하지 않는다. 영수증 키는 서로 같은 등급인 스킬도 구별하도록 skillId를 포함한다. 내부 `SKILL_STONE` 분류는 유지하고, 제거한 75종의 보유 스킬·스킬북 ID는 현행 교체 대상으로 전환한다.
 
 ### 현행 스킬 아이콘
 

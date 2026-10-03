@@ -241,7 +241,7 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 | `TRANSITIONING` | 0.08s transition timer expires | `SessionGeneration` match | Execute notice callback via `pcall`, dequeue next item if available | `SHOWING` (next) or `IDLE` |
 | `ANY` | Screen route change (`ResetSession(action)`) | Always | Increment `SessionGeneration`, clear transition timer, keep `KEEP_ONCE` records (promoted to `DROP`), discard `DROP` records | `SHOWING` or `IDLE` |
 
-`NoticePopupLogic`의 `dedupKey` 비교 범위는 현재 표시 중인 레코드와 대기열에 남아 있는 레코드까지입니다. 팝업 완료 후 `CurrentNotice`가 비워진 뒤에도 같은 서버 DTO가 polling/재렌더로 재투영될 수 있으므로, 수동 탐험 월드 알림은 `ManualExplorationUILogic.WorldNotificationConsumedKeys`에 `WORLD_NOTIF:<runId>:<turn>:<localeKey>`를 별도로 기록합니다. `ShowNotice()`가 `true`를 반환해 표시 또는 큐 입장이 승인된 뒤에만 키를 소비하며, 같은 `runId`에서는 노드 이동·인벤토리 왕복·조우 복귀·재렌더가 발생해도 같은 키를 다시 입장시키지 않습니다. `runId`가 바뀔 때만 소비 집합을 새로 시작하며, 이 경로는 강화 보스 포효와 히든 보스 봉인 월드 알림에 동일하게 적용됩니다. 자동 탐험 완료 리플레이(`AutoReplayActive`)는 이미 끝난 아카이브를 재생하는 관측자 화면이므로, 진행 중 런을 전제한 공지(폐쇄 경고·침략·보급 고갈·지진·월드 알림)는 `ShowNotice()` 호출 전에 admit 판정에서 차단합니다. 큐 상태 기계 자체는 바뀌지 않고 호출자가 걸러냅니다.
+`NoticePopupLogic`의 `dedupKey` 비교 범위는 현재 표시 중인 레코드와 대기열에 남아 있는 레코드까지입니다. 팝업 완료 후 `CurrentNotice`가 비워진 뒤에도 같은 서버 DTO가 polling/재렌더로 재투영될 수 있으므로, 수동 탐험 월드 알림은 `ManualExplorationUILogic.WorldNotificationConsumedKeys`에 `WORLD_NOTIF:<runId>:<turn>:<localeKey>`를 별도로 기록합니다. `ShowNotice()`가 `true`를 반환해 표시 또는 큐 입장이 승인된 뒤에만 키를 소비하며, 같은 `runId`에서는 노드 이동·인벤토리 왕복·조우 복귀·재렌더가 발생해도 같은 키를 다시 입장시키지 않습니다. `runId`가 바뀔 때만 소비 집합을 새로 시작하며, 이 경로는 강화 보스 포효와 히든 보스 제단 소환 월드 알림(`event.altar.summoning`·`event.altar.awakened`)에 동일하게 적용됩니다. 자동 탐험 완료 리플레이(`AutoReplayActive`)는 이미 끝난 아카이브를 재생하는 관측자 화면이므로, 진행 중 런을 전제한 공지(폐쇄 경고·침략·보급 고갈·지진·월드 알림)는 `ShowNotice()` 호출 전에 admit 판정에서 차단합니다. 큐 상태 기계 자체는 바뀌지 않고 호출자가 걸러냅니다.
 
 ## Empowered Boss State
 
@@ -329,12 +329,33 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 
 `OpenExclusive()` 뒤 `UIScreenFocusPresenterLogic:ApplyOwner(screen, rootPath)`는 `UIScreenFocusPolicyData`에 행이 있는 화면만 `OWNER_DIM`을 적용한다. 현재 행은 `COMBAT_REPORT`·`RULE_CODEX`·`DIALOG`·`REWARD_SUMMARY`다. 미등록 화면은 no-op이며 숨긴 이전 owner를 다시 켜지 않는다. 프레젠터는 정책만 해석하고 dim 적용은 `_UIMotionLogic:Spotlight(dimEntity, dimAlphaBp / 10000, blockDimInput)`이 소유한다 — 어둡기·입력 봉인·`SPOTLIGHT_DIM_IN` 페이드가 한 곳에 모여 있고, 프레젠터가 alpha를 직접 쓰는 경로는 없다.
 
+## 새 대원 계약 연출 (2026-10-03)
+
+`RecruitRevealUILogic` 한 명분의 단계다. 시간은 각 단계 진입부터 잰다. 표시 전용이며 영입·가져오기 저장과 무관하다.
+
+| 현재 단계 | 입력·조건 | 가드 | 부수 효과 | 다음 단계 |
+|---|---|---|---|---|
+| 대기열 | 스카우트 수령·즉시 완료 `Enqueue`, 이적 도착 `TakeArrivals` | `CanBegin`: 화면 확정, 수동 던전·자동 재생·노드·전투·결과 화면 아님, 전환 유휴, 튜토리얼 가림 없음, 첫 진입 안내 카드(`IsIntroBlocking`)·도움말 오버레이(`HelpOpen`) 없음, 아이템 획득 오버레이 닫힘 | 내용 채움·아바타 미리 불러오기. 감소 모션이면 바로 정착 | `ENTER` / `SETTLED` |
+| `ENTER` | 봉투 0.8초·문 0.6초 경과 | 없음 | 착지 흔들림, `RECRUIT_HEARTBEAT` 반복 시작 | 봉투 `WAIT`, 문 `KNOCK` |
+| `KNOCK` | 1.75초 경과 | 문 | 0.35·0.8·1.25초 `RECRUIT_KNOCK` | `WAIT` |
+| `ENTER`·`KNOCK`·`WAIT` | 방식 칩 | 끄는 중 아님 | 같은 대원으로 다른 도입부 처음부터 | `ENTER` |
+| `WAIT` | 끌기 후 손 뗌 | 진행도 ≥ 봉투 0.65·문 0.45 | 끝까지 자동 진행 | `AUTO`(→1) |
+| `WAIT` | 끌기 후 손 뗌 | 문, 0 < 진행도 < 0.45 | 닫히며 `RECRUIT_DOOR_SHUT` | `AUTO`(→0) → `WAIT` |
+| `WAIT`·`AUTO` | 진행도 1 | 없음 | 찢김 완료 또는 문 열림, 손 안내 숨김 | `OPENED` |
+| `OPENED` | 0.38초 경과 | 없음 | 섬광·방사광·입자, `RECRUIT_BURST`, 박동 중지 | `BURST` |
+| `ENTER`~`WAIT` | 건너뛰기·뒤로 가기 | 없음 | 폭발만 재생, 서명·도장 소리 생략 | `BURST` → `SETTLED` |
+| `BURST` | 0.12초 경과 | 없음 | 계약 단계 시작 | `REVEAL` |
+| `REVEAL` | 2.25초 경과, 또는 막·확인·뒤로 가기 | 없음 | 계약서·서명·도장·별·그래프 최종값 | `SETTLED` |
+| `SETTLED` | 막·확인·뒤로 가기 | 없음 | 0.22초 페이드 | `CLOSING` → 닫힘 콜백 1회 → 다음 대기열 |
+
+늦게 끝난 아바타 미리 불러오기는 연출 번호가 다르면 버린다. 실패해도 연출은 정착까지 진행한다. 닫힘 콜백 오류는 `log_error`로 남기고 대기열을 계속 처리한다. 건너뛰기 처리 도중 끼어든 프레임이나 뒤로 가기가 먼저 정착·닫기를 시작했으면 건너뛰기는 그 상태를 되감지 않고, 정착은 한 번만 일어난다.
+
 ## Dialog / Screen Shake / Power Toast
 
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
 | 등록 화면 | `OPEN_DIALOG` | 유효 `dialogId` | 좌·우 참여자, UTF-8 타자, 패널 클릭=`Next()`, 선택지 중 hit area 비활성 | `MODAL/DIALOG` |
-| 신규 계정 HOME | 성공한 Load + 전환 완료 | Resources.introPending=true, 세션 내 미시도 | OPEN_DIALOG/INTRO; 시작 시 플래그 false 저장; 튜토리얼 강조 보류 | MODAL/DIALOG |
+| 신규 계정 HOME | 성공한 Load + 전환 완료 | 기존 introPending 값과 무관 | 안내인 자동 대화 없음; 인트로 대기 해제 후 기존 튜토리얼 진행 | BASE/PRODUCT_HOME |
 | 운영자 콘솔 | intro / intro.play / introreset | Maker, FEATURE_ADMIN | 튜토리얼 상태 보존; HOME 복귀 후 INTRO 재생 | MODAL/DIALOG |
 | 리플레이 피격 | DAMAGE cue | 처치 일격, `bossImpact` 또는 critical | 처치 일격이면 `HIT_KILL`, 아니면 `bossImpact`면 `HIT_BOSS`, 치명타면 `HIT_CRITICAL`. 같은 키 쿨다운·낮은 우선순위는 `MAX_OR_REPLACE`로 거부. 일반 hit는 흔들림 없이 피격 넉백만 적용 | 리플레이 유지 |
 | 플레이어 조작 거부 | 비배경 operation의 REQUEST_RESULT `ok=false` | 전환 IDLE | `UI_ERROR` cue + 현재 화면 루트에 `UI_ERROR_LIGHT` | 화면 유지 |
@@ -517,7 +538,7 @@ The account RPC queue admits at most 16 waiting requests, captures engine caller
 
 ## 탐험 기동력 효과 수명 (2026-09-10)
 
-AI 라이벌은 `ACTIVE + lastCombatDefeat.routed != true + 최소 대원 HP < CAMP_TARGET_HP_PERCENT`에서 회복 우선 행동으로 전환합니다. 이전 목표와 기능 대기를 취소하고 알려진 적·패배 지점에서 벗어난 뒤 휴식 노드 기능 또는 `WAIT` 회복을 선택합니다. 회복 이동은 도착 기능을 자동 실행하지 않습니다. 모든 대원의 HP가 목표(현재 95%) 이상이면 원래 전략으로 돌아가며 이후 HP가 다시 낮아지면 같은 패배 기록을 근거로 회복을 다시 우선합니다. 조우 중 유효한 후퇴가 있으면 `RETREAT`, 없으면 기존 조우 점수 판정을 사용합니다. 중상·폐쇄 임박·보급 고갈에 따른 긴급 탈출과 종결 상태가 우선하며 플레이어 소대에는 적용하지 않습니다.
+AI 라이벌은 `ACTIVE + lastCombatDefeat.routed != true + 최소 대원 HP < CAMP_TARGET_HP_PERCENT`에서 회복 우선 행동으로 전환합니다. 이전 목표와 기능 대기를 취소하고 알려진 적·패배 지점에서 벗어난 뒤 휴식 노드 기능 또는 `WAIT` 회복을 선택합니다. 회복 이동은 도착 기능을 자동 실행하지 않습니다. 모든 대원의 HP가 목표(현재 95%) 이상이면 원래 전략으로 돌아가며 이후 HP가 다시 낮아지면 같은 패배 기록을 근거로 회복을 다시 우선합니다. 조우 중 유효한 후퇴가 있으면 `RETREAT`, 없으면 기존 조우 점수 판정을 사용합니다. 중상·폐쇄 임박·보급 고갈에 따른 긴급 탈출과 종결 상태가 우선하며 플레이어 소대에는 적용하지 않습니다. 조우 상황 조회(`BuildEncounterSituation` → `GetForcedShelterTarget`)는 패배 회복 행동 선택을 호출하지 않는다. 행동 선택(`GetForcedSurvivalTarget`)만 긴급 생존 판정 이후 패배 회복을 평가하므로 pending SQUAD 조우에서도 순환 호출 없이 종료한다(2026-10-03).
 
 `MOBILITY_FLAT` 성공 적용 → 파티별 `mobilityEffects` 활성화 → 현재 기동력 재계산 및 증감 기록. `count > 0`이면 `expiresTick = elapsedTicks + count`로 저장하고 해당 마지막 틱의 행동 게이지 충전 후 제거한다. 동결·전투 중에도 던전 전역 틱이 진행하면 수명은 줄어든다. `count = 0`은 탐험 종료까지 유지하며 다음 Run에는 이월하지 않는다. 효과가 만료되면 남은 효과를 합산하여 재계산하고 실제 기동력 감소만 HUD에 전달한다.
 
@@ -730,7 +751,7 @@ SUPPORT_INBOX의 문의 선택 → 선택 ID/구매 ID 입력 → CASE 생성 �
 
 문의하기(`SUPPORT`)는 임무 패널과 같은 M 팝업으로 홈을 유지하고, 닫을 때 홈을 다시 페이드인하지 않는다. 운영탭(`OPERATIONS_ADMIN`)은 창고와 같은 L 화면·전체 배경·상단 제목·좌상단 뒤로가기를 사용하며 바깥 클릭으로 닫지 않는다. 서버 권한 조회와 레이아웃 준비가 끝난 뒤 운영 화면 페이드를 시작한다. 두 화면의 종료 중 루트 표시 상태는 공통 전환기가 소유한다.
 
-현재 `MonsterDropData`는 515행이다. 일반·정예 BASE 스킬석은 2%, 일반 보스는 8%이며 기존 테마·기여도·행운 보정을 유지한다. 히든·차원 보스는 친구 브랜치의 신규 5개 스킬을 사용하고, 실제 스킬석 지급은 현재 브랜치의 `BOSS_TIER_SKILL_STONE_CHANCE_BP`로 각각 판정한다. CSV의 신규 보스 스킬석 45행은 소유권·설명 자료이며 해당 정산에서 중복 추첨하지 않는다. 영수증 키는 서로 같은 등급인 스킬도 구별하도록 skillId를 포함한다. 내부 `SKILL_STONE` 분류는 유지하고, 제거한 75종의 보유 스킬·스킬북 ID는 현행 교체 대상으로 전환한다.
+현재 `MonsterDropData`는 519행이다. 일반·정예 BASE 스킬석은 2%, 일반 보스는 8%이며 기존 테마·기여도·행운 보정을 유지한다. 히든·차원 보스는 친구 브랜치의 신규 5개 스킬을 사용하고, 실제 스킬석 지급은 현재 브랜치의 `BOSS_TIER_SKILL_STONE_CHANCE_BP`로 각각 판정한다. CSV의 신규 보스 스킬석 45행은 소유권·설명 자료이며 해당 정산에서 중복 추첨하지 않는다. 영수증 키는 서로 같은 등급인 스킬도 구별하도록 skillId를 포함한다. 내부 `SKILL_STONE` 분류는 유지하고, 제거한 75종의 보유 스킬·스킬북 ID는 현행 교체 대상으로 전환한다.
 
 스킬 시연의 몬스터 보기: `OPEN_SKILL_SHOWCASE` 진입 시 전체 151종·빈 검색어·효과 설명으로 시작한다. `획득 정보` ↔ `효과 설명`은 `ShowDropInfo`만 전환하며 선택·재생 상태는 유지한다. 액티브/패시브/궁극 필터와 계열 변경은 효과 설명으로 돌아온다.
 
@@ -820,6 +841,7 @@ SKILL_LOADOUT_POPUP의 최신 조회에서 대원이 사라지거나 snapshot �
 | 상태 | 입력/조건 | 처리 | 다음 상태 |
 |---|---|---|---|
 | 최초 로딩 | 자산·계정 콘텐츠·UI warmup·전환 완료 및 viewport settle 완료 | FreezeSessionLayout으로 최초 기기 수치·화면별 배율·본부 버튼 배치 확정 후 reveal | 배치 고정 |
+| 최초 로딩 | 정상 reveal 전 TIMEOUT·자산 실패로 종료 | Cancel이 FreezeSessionLayout(true)로 같은 배치를 확정한 뒤 종료 | 배치 고정 |
 | 배치 고정 | 정비/상점에서 OPEN_PRODUCT_HOME 또는 홈 방문 복원 | 기존 소유권 전환만 실행; 본부 글꼴·아이콘·크기 재계산 생략 | 배치 고정 |
 | 배치 고정 | 새 게임 세션 시작 | OnBeginPlay에서 확정 상태 초기화; 최초 로딩에서 다시 계산 | 최초 로딩 |
 

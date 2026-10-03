@@ -58,6 +58,7 @@
 | 대원 상세 능력치 레이더의 격자·축선·값 윤곽선 색/두께 | `ExpeditionMaintenancePresenterLogic.RenderRadarStrips`(런타임 스프라이트). 선 이미지는 `PresentationAssetData.csv`의 `UI.SOLID_STRIP.RECT`(불투명 단색 사각형, `UI.HUB_SNAPSHOT.RESOURCE_27`과 같은 RUID)이며 색은 코드의 틴트로 정한다. 네이티브 Line/Polygon GUI 렌더러는 이 월드에서 그려지지 않으므로 그쪽을 고쳐도 화면이 바뀌지 않는다 |
 | 대원 상세 별 등급·눈금 문구·하단 버튼 줄, 갤러리 카드 초상/이름, 교관 정보 패널 배치 | `node tools/msw/builders/patch_member_detail_feedback.cjs` |
 | 짧은 사각 블루 버튼(9분할 안전 축소본) 교체 | `SourceAssets/redesign/ui-parts-v1/build-slice-safe-buttons.py`로 64×72 PNG(경계 28px)를 다시 만들고 그룹 `D3vBO`에 등록한 뒤 `HomeBlueSoftVolumeAssets.json`의 `button-*-safe`(원본 `replaces` 포함)와 `PresentationAssetData.csv`의 `UI.BLUE_BUTTON_SAFE.*` RUID를 함께 바꾼다. 사용처 전환·검사는 `node tools/msw/builders/migrate_slice_safe_buttons.cjs [--check]` |
+| 새 대원 계약 연출 그림(봉투·찢김 띠·밀랍 봉인·문틀·문짝·손잡이·문틈 빛·계약서·초상 틀·등급 리본·도장·서명·손 안내·종이 조각·방사광·속도선 등 22종) 교체 | `SourceAssets/redesign/ui-parts-v1/assets/recruit/src/render_recruit.py`로 `recruit-*.png`를 다시 만들고 그룹 `D3vBO`에 등록한 뒤 `HomeBlueSoftVolumeAssets.json`의 `recruit-*` RUID를 바꾸고 `node tools/msw/builders/build_recruit_reveal_ui.cjs`를 실행한다. 22종 모두 Bilinear·Clamp·중앙 피벗이며 9분할이 없다. 소리 RUID는 `AudioCueData.csv`의 `RECRUIT_*` 행 |
 | 아이템 획득 오버레이 그림(광채 띠·방사광·섬광·카드·카드 후광·리본·반짝임·광택) 교체 | `SourceAssets/redesign/ui-parts-v1/assets/reward/src/render_reward.py`로 `reward-*.png`를 다시 만들고 그룹 `D3vBO`에 등록한 뒤 `HomeBlueSoftVolumeAssets.json`의 `reward-*` RUID를 바꾸고 `node tools/msw/builders/build_reward_acquire_ui.cjs`를 실행한다. `reward-card`만 9분할 경계 48, 나머지는 Bilinear·중앙 피벗 |
 
 ## 던전 UI 스킨 (2026-10-02)
@@ -66,7 +67,7 @@
 
 - 원본: `Assets/UI/DungeonSkin/parts.mjs`(SVG 정의)를 `export.mjs`로 PNG(`<theme>/`, `generic/`)로 내보낸다. 모서리 금속판·풀 장식은 넣지 않고, 설원만 눈 덮인 테두리를 둔다.
 - RUID 기록: `node Assets/UI/DungeonSkin/record-ruid.mjs UI.DUNGEON_SKIN.<THEME>.<ROLE>=<ruid> ...`로 `manifest.json`에 기록한다. 9분할 border는 `manifest.json`에 있는 값을 `asset_update_resource_storage_info`로 같이 등록한다. 등록할 때 `filter_mode=Bilinear`, `wrap_mode=Clamp`, 피벗 0.5를 쓰고, 질감 타일만 `Repeat`로 둔다.
-- 카탈로그 반영: `node tools/msw/builders/generate_dungeon_ui_skin.cjs`가 `PresentationAssetData.csv`·`PresentationAssetVariantData.csv`의 `UI.DUNGEON_SKIN.*` 행과 `DungeonUISkinCatalogLogic.mlua`(팔레트·역할·바인딩)를 생성한다. 부품이 빠진 테마는 ready 목록에서 제외되고 숲으로 대체된다.
+- 카탈로그 반영: `node tools/msw/builders/generate_dungeon_ui_skin.cjs --publish`가 `PresentationAssetData.csv`·`PresentationAssetVariantData.csv`의 `UI.DUNGEON_SKIN.*` 행과 `DungeonUISkinCatalogLogic.mlua`(팔레트·역할·바인딩)를 생성한다. 부품이 빠진 테마는 ready 목록에서 제외되고 숲으로 대체된다.
 - 바인딩 대상 경로를 바꾸려면 위 생성기의 `BINDINGS`를 수정한다. 런타임 동작은 부록 16 §6 "던전 UI 스킨"을 따른다.
 
 ## 수동 탐험 반복 배경 (2026-10-01)
@@ -246,7 +247,7 @@
 
 ### 차원 침략 표시
 
-침략 몬스터 12종(invader_g1~g4_scout/raider/elite)은 `MonsterVisualData.csv`의 별도 리소스 팩을 사용합니다. 제타그레이·플라티안·메카티안 / 바나드그레이·뉴그레이 화이트·울트라그레이 / 뉴그레이 블랙·개조된 허세로이드·원로그레이 / 거대 거미·다크 와이번·검은 켄타우로스 계열입니다. 검증된 검색 결과는 `Docs/plan/invasion-assets.json`을 참조합니다. 스프라이트와 피격·사망 사운드는 해당 행에서 교체합니다. 보라색 노드 침식은 `ManualExplorationMapPresenterLogic`이 `Visual`·`Visited`·`Ready`·`Current` 네 상태 스프라이트에 `Color(0.66,0.28,0.90,1)`을 적용합니다. 파편 아이콘은 `GrowthItemCatalogData.csv`, `PresentationAssetData.csv`, `PresentationAssetVariantData.csv`의 `dimension_crystal_fragment` 매핑에서 관리합니다. 보스 표시명은 차원 침략자이며 `boss_dimensional_*` ID와 기존 보스 자산 연결은 호환을 위해 유지합니다.
+침략 몬스터 12종(invader_g1~g4_scout/raider/elite)은 `MonsterVisualData.csv`의 별도 리소스 팩을 사용합니다. 제타그레이·플라티안·메카티안 / 바나드그레이·뉴그레이 화이트·울트라그레이 / 뉴그레이 블랙·개조된 허세로이드·원로그레이 / 거대 거미·다크 와이번·검은 켄타우로스 계열입니다. 검증된 검색 결과는 `Docs/plan/invasion-assets.json`을 참조합니다. 스프라이트와 피격·사망 사운드는 해당 행에서 교체합니다. 보라색 노드 침식은 `ManualExplorationMapPresenterLogic`이 `Visual`·`Visited`·`Ready`·`Current` 네 상태 스프라이트에 `Color(0.66,0.28,0.90,1)`을 적용합니다. 파편 아이콘은 `GrowthItemCatalogData.csv`, `PresentationAssetData.csv`, `PresentationAssetVariantData.csv`의 `dimension_crystal_fragment` 매핑에서 관리합니다. 출현 보스 4종의 표시명은 스우·데미안·루시드·윌(`MonsterFullData.csv`·`LocaleAdventureData.csv`의 `monster.boss_dimensional_*`)이고 `MonsterVisualData.csv`도 각 보스 공식 팩의 클립을 사용합니다. `boss_dimensional_forest/snow/lava/ruins` ID는 저장 호환을 위해 유지하며, 출현 풀에 없는 예비 행 `boss_dimensional_underwater`만 `차원 침략자 · 하급` 표시명을 유지합니다.
 
 
 원정대 지원 계약 (`CASH_MONTHLY_PASS`)의 상품 카드·구매 확인 아이콘은 `ShopUILogic.ProductIconRuid`에서 `UI.SHOP.MONTHLY_SUPPORT_CONTRACT`의 픽셀 아트 RUID `127ad098a02a433fa7a701383ca38454`를 공용으로 사용한다. 원본은 `Assets/UI/ItemIcons/shop_monthly.png`이며 그룹 `D3vBO` 등록본이다. 대원 정원 확장과 오로라 날개 상품도 전용 `UI.SHOP.ROSTER_SLOT`·`UI.SHOP.WING_AURORA_ANGEL` 아이콘을 사용한다. 세 상품 모두 카드·구매 확인창에서 기본 배율 1로 표시한다. 실제 날개 착용 외형과 월드샵 등록 썸네일은 변경하지 않는다.
@@ -425,3 +426,6 @@ UI.DISPATCH_CHOICE.DISABLED는 비개방 변이 던전의 회색 버튼 표면�
 ### ??? ??? ????
 
 AudioCueData? 645??? ?? ???????? ??? 8?? ????. ? 8?? soundCategory? UI?REWARD?COMBAT? ???? sourceLabel? ?? ???? ???? ????. UI_ERROR? develop? 81122a7025f84ffbb31b3989476ba080? ?? ?? ??? ????. ? ??? ?? ??? ??? ??? ???? ???.
+
+
+에셋 감사 정리: `UI.REWARD.UNKNOWN_ICON`은 기존 보상 대체 이미지를 공통 키로 관리한다. 맵의 기본 패널은 `UI.WARM_BYPASS.COMMON`, 기본 화살과 적중 이미지는 `PROJECTILE.ARROW.DEFAULT`·`COMBAT.BASIC_MELEE.HIT`을 사용한다. 리소스를 새로 등록하지 않고 기존 RUID를 카탈로그에서 조회한다. 던전 스킨 생성기는 기본 dry-run이며 `--check`는 읽기 전용, `--publish`는 검증된 생성물을 원자 반영한다.

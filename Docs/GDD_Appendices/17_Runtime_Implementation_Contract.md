@@ -111,6 +111,11 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 
 ## 7. Headless 전투
 
+- 출시 클라이언트가 직접 읽는 공개 카탈로그는 `.userdataset`의 `serveronly=false`, `UseService=0`, `UsePublish=1`을 함께 유지한다. `CombatSpatialRuleData`를 포함한 공개 엔트리 메타데이터는 데이터 생성 회귀에서 검사하며 Maker 조회 성공만으로 출시 배포를 확인했다고 판단하지 않는다.
+
+- 공유 보스의 메모리 런타임을 복사할 때 빈 전투 컬렉션을 보존한다. `PlayerRunStateComponent`의 ephemeral 준비·작업 복사·교체와 live auto 메모리 복사는 `CopyValue`를 사용한다. JSON용 빈 분기 제거를 메모리 사본에 적용하면 다음 틱의 `shieldStacks` 길이 조회가 실패한다.
+- `TickShields`는 과거 사본의 누락된 `shieldStacks`만 `{}`로 복구한다. 남아 있는 보호막은 원래 수치·만료 틱을 유지하고, 만료 cue는 제거 시 한 번만 생성한다.
+
 | 항목 | 계약 |
 |---|---|
 | 실행 공간 | ServerOnly |
@@ -320,7 +325,7 @@ Maker 경량 시작 검사(2026-09-12): 첫 클라이언트의 `HOME_READY` 이�
 
 무기를 장착한 상대 캐릭터도 `ManualExplorationEncounterDomainLogic.BuildRivalCombatEncounter`에서 `rangeCells`와 `MAGIC → MAGICAL` 공격 타입을 보존합니다. 일반 몬스터는 별도 칸 수가 없으면 기존 1칸을 사용합니다. 실제 라이벌 조우는 BuildRivalCombatEncounter의 rivalCombatants를 통해 대원용 전투 구성 경로를 재사용한다. 적 진영·배치·M ID는 유지하고 isRivalCharacter로 고유스킬 MP·발동과 원거리 행동을 허용한다. 전체 장착 스킬·숙련도·패시브·성격 보정과 최대 HP/현재 HP를 유지하며 매복 보너스는 원래 보정에 더한다. 일반 몬스터와 해당 필드 없는 구형 조우는 기존 경로를 사용한다.
 
-현재 `MonsterDropData`는 515행이다. 일반·정예 BASE 스킬석은 2%, 일반 보스는 8%이며 기존 테마·기여도·행운 보정을 유지한다. 히든·차원 보스는 친구 브랜치의 신규 5개 스킬을 사용하고, 실제 스킬석 지급은 현재 브랜치의 `BOSS_TIER_SKILL_STONE_CHANCE_BP`로 각각 판정한다. CSV의 신규 보스 스킬석 45행은 소유권·설명 자료이며 해당 정산에서 중복 추첨하지 않는다. 영수증 키는 서로 같은 등급인 스킬도 구별하도록 skillId를 포함한다. 내부 `SKILL_STONE` 분류는 유지하고, 제거한 75종의 보유 스킬·스킬북 ID는 현행 교체 대상으로 전환한다.
+현재 `MonsterDropData`는 519행이다. 일반·정예 BASE 스킬석은 2%, 일반 보스는 8%이며 기존 테마·기여도·행운 보정을 유지한다. 히든·차원 보스는 친구 브랜치의 신규 5개 스킬을 사용하고, 실제 스킬석 지급은 현재 브랜치의 `BOSS_TIER_SKILL_STONE_CHANCE_BP`로 각각 판정한다. CSV의 신규 보스 스킬석 45행은 소유권·설명 자료이며 해당 정산에서 중복 추첨하지 않는다. 영수증 키는 서로 같은 등급인 스킬도 구별하도록 skillId를 포함한다. 내부 `SKILL_STONE` 분류는 유지하고, 제거한 75종의 보유 스킬·스킬북 ID는 현행 교체 대상으로 전환한다.
 
 
 ## 활동 경험치 장부와 정산 (2026-09-22)

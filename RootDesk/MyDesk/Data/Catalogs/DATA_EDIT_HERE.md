@@ -1,5 +1,7 @@
 # 게임 데이터 편집 시작점
 
+공개 UserDataSet은 `ContentProto.Json.serveronly=false`와 상위 `UseService=0`, `UsePublish=1`을 함께 유지합니다. 2026-10-03 출시 로그에서 마크·돌연변이 공개 데이터 누락을 확인했고, 정상 공개 엔트리/공식 템플릿과 달랐던 8개 엔트리(CombatSpatialRuleData, ItemUseData, LeagueEmblemData, MutationDifficultyOptionData, MutationRotationData, MutationRuleData, SkillGradeEconomyData, SkillSlotUnlockData)의 `UseService`를 0으로 맞췄습니다. `dataset_generation_regression.cjs`가 공개 엔트리의 메타데이터 일치를 검사합니다. 배포 누락 해소는 Maker 반영·재게시 후 출시 로그로 확인해야 합니다.
+
 `schemas/skill_effect_contract.json.unique`에는 behaviorKey별 고유 효과의 필수 필드·수치 범위·정수 조건 및 조건부 `constraints`를 둡니다. 수확 요구량≤중첩 상한 등은 `activationModes`와 실제 활성 플래그에 맞춰 검사하며, PASSIVE 단계의 미발동 수치는 정상으로 유지합니다. 전체 정의 검증은 `UniqueDefinitionError`/`validateUniqueParameters(..., activationMode)`를 사용하고 `UniqueError`는 호환용 필드 검증입니다. 실행 모듈에는 `ctx.state`/`event.state`를 전달하며 `unit.evolution`/`resolvingSkill`을 임시 교체하지 않습니다. 같은 behaviorKey를 재사용하는 새 스킬은 그 계약과 초기화/피격/사망/DOT/장판 등록을 함께 재사용합니다. 새 동작을 추가할 때는 계약과 `UniqueSkillLifecycleLogic.GetHandlers` 및 필요한 실행 단계 등록을 함께 추가합니다. `generate_skill_effect_schema.cjs --check`는 투영 최신성과 실제 고유스킬 50행을 검증합니다. 런타임 실패는 데이터셋·행·스킬 ID 및 `parameters.radius: RANGE` 같은 정확한 경로·이유를 남깁니다. 냉기 해제는 `CombatStatusLogic.RemoveOwnedInstance`를 사용하며 시전자 ID만으로 기절을 제거하지 않습니다.
 
 효과 필드 계약은 `schemas/skill_effect_contract.json` 한 곳에서 수정합니다. `node tools/msw/builders/generate_skill_effect_schema.cjs --publish`로 게임용 `SkillEffectSchemaLogic.mlua`를 생성하고 기본 실행 또는 `--check`로 원본과 투영의 일치를 검사합니다. 생성된 mLua의 테이블을 직접 수정하지 않습니다. 생성기의 `validateContractSchema`가 계약 자체의 타입·유한 범위·정수 가능 범위·필드/조건/비교 참조·필수/허용 목록·종류/패시브 식별자와 오타 키워드를 먼저 검사합니다. 검증 실패는 투영을 쓰기 전에 중단합니다. activationModes는 고유 정의에서만 사용하며 조건·비교 필드는 선언된 숫자 필드를 가리켜야 합니다. STAT의 스탯 이름·bp·sec, DOT의 피해·기간, ARM/MARK/STACK의 종류별 필수·허용 값과 PULSE의 중첩 actions는 제작/런타임에서 같은 규칙으로 검사합니다. 예를 들어 HIT_BLOCK의 damageBp처럼 실행에서 쓰지 않는 종류별 필드는 거절합니다. `mlua_registry.cjs`는 토큰/테이블 구조로 등록을 읽어 따옴표 키·메서드 참조·콜백 인자 변경·리터럴 항목 추가를 허용하며 중복 키/계산된 동적 등록 키를 거절합니다. 스탯/쿨타임의 음수 보정은 허용하지만 음수 피해·기간, 잘못된 타입·열거·정수 개수·오타 필드는 거절합니다. 공용 실행기에 없는 새 연산을 추가할 때는 실행 등록과 이 계약을 함께 추가합니다. 고유스킬 동작의 재사용은 `GetCastSelectors`·`GetCastHandlers`·`GetBasicHandlers`·`GetScheduleHandlers`에 등록된 behaviorKey를 사용합니다.
@@ -138,6 +140,7 @@ BGMTrackData의 19개 상태는 기존 화면 상태에 NODE_DANGER, 5개 THEME_
 | 규칙 도감 게임 데이터(테마·던전·몬스터·장비·스킬·아이템·상태 효과·사건) | `RuleCodexEntryData.csv`는 **직접 고치지 않는다.** 원본 카탈로그(`ContentThemeData`·`DungeonCatalogData`·`MutationDungeonData`·`MutationRotationData`·`MonsterFullData`·`EquipmentCatalogData`·`SkillCatalogData`·`GrowthItemCatalogData`·`CombatStatusPresentationData`·`EventData`·`EventChoiceData`)를 고친 뒤 `node tools/msw/builders/generate_rule_codex_data.cjs --publish`로 다시 만든다(`--check`는 드리프트 검사, 매니페스트 행·자기 행 수도 함께 갱신). 라벨·값 문구는 `LocaleAdventureData.csv`의 `ui.autobattler.codex.*`. 드롭·사건 가중치·히든 보스 조건은 싣지 않는다 |
 | 화면·결과·조언 → 도감 주제 연결 | `ContextHelpBindingData.csv`: 전투 리포트 1개와 스카우트·자동 탐험 도움말 2개로 총 3개 |
 | UI·결과·조언·몬스터 SFX cue 정책 | `AudioCueData.csv` (RUID 교체는 `ASSET_EDIT_HERE.md`) |
+| 새 대원 계약 연출 소리·문구·그래프 눈금 | 소리는 `AudioCueData.csv`의 `RECRUIT_*` 16행(도입 `RECRUIT_WHOOSH`, 착지 후 반복 `RECRUIT_HEARTBEAT`, 봉투 `RECRUIT_PAPER_TICK_A/B`·`RECRUIT_TEAR_DONE`, 문 `RECRUIT_DOOR_LAND`·`RECRUIT_KNOCK`(3회)·`RECRUIT_DOOR_UNLATCH`·`RECRUIT_DOOR_CREAK`·`RECRUIT_DOOR_SHUT`, 공통 `RECRUIT_BURST`·`RECRUIT_SHIMMER`(4구간 이상)·`RECRUIT_PAPER_UNFOLD`·`RECRUIT_SIGN`·`RECRUIT_STAMP`·`RECRUIT_STAR_POP`)과 3구간 이상의 `UI_REWARD_FANFARE`. 문구는 `LocaleCharacterData.csv`의 `ui.recruit.*` 34행(계약서 입단 줄은 `ui.recruit.contract.join`, 원정대명이 이미 `ui.recruit.contract.noun`으로 끝나면 `ui.recruit.contract.join_named`, 이름이 없으면 `ui.recruit.contract.join_default`). 육각형 그래프 최소 눈금·올림 단위는 `UIPresentationRuleData.csv`의 `RECRUIT_RADAR_SCALE_MIN`·`RECRUIT_RADAR_SCALE_STEP`. 등급대 이름·색은 스카우트 잠재력 구간 순서를 따른다 |
 | 아이템 획득 오버레이 소리·문구 | `AudioCueData.csv`의 `REWARD_OVERLAY_OPEN`(열림)·`REWARD_ITEM_POP`(카드 등장), 최고 등급 EPIC 이상일 때 함께 나는 `UI_REWARD_FANFARE`. 제목·안내 문구는 `LocaleAdventureData.csv`의 `ui.reward_summary.acquire.title`·`.hint`. 연출 시간·카드 수·배치는 `RewardAcquireOverlayLogic` 속성(코드)이다 |
 | 최초 실행·탐험 진입 일러스트와 팁 | `LoadingScreenData.csv`, `LoadingTipData.csv`, `LocaleAdventureData.csv`의 `ui.loading.*`. 아래 로딩 편집 계약 참고 |
 | 구 전환 presenter의 팁 회전 간격(호환) | `UIPresentationRuleData.csv`의 `UI_TRANSITION_TIP_ROTATE_SECONDS`. 현재 IllustratedLoadingLogic은 시작 시 한 팁을 선택하며 이 간격을 사용하지 않음 |
@@ -264,7 +267,7 @@ BGMTrackData의 19개 상태는 기존 화면 상태에 NODE_DANGER, 5개 THEME_
 
 `SquadRuleData.csv`는 일반 탐험 소대 슬롯 수·정원, 리그 3인 편성, RAID/Champions 4인 편성 인원을 한 곳에서 소유합니다. 현재 정확히 6개 필수 행이며 `REGULAR_SQUAD_COUNT=1`입니다. `SquadRuleCatalogLogic`은 정수 범위·정렬 순서뿐 아니라 `REGULAR_MEMBER_REQUIRED = REGULAR_MEMBER_MAX`, `CHAMPIONS_SOURCE_MEMBER_REQUIRED = REGULAR_MEMBER_REQUIRED`, `SPECIAL_MEMBER_REQUIRED = CHAMPIONS_SOURCE_MEMBER_REQUIRED + 1`, `LEAGUE_MEMBER_REQUIRED = REGULAR_MEMBER_REQUIRED` 관계를 모두 통과한 뒤에만 게시합니다. 최초 로그인 대기 소대 ID도 같은 Catalog의 안정 ID 생성기를 사용하되 payload DTO는 상위 bootstrap이 소유합니다. 저장된 `squadId`는 외래키이므로 출시 후 접두사나 형식을 바꾸려면 migration을 먼저 구현합니다.
 
-시설 화면에서만 쓰는 `SCOUT_REVEAL_SETTLE_SECONDS`와 `SCOUT_CLOCK_REFRESH_SECONDS`는 client-safe `FacilityPresentationRuleData.csv`에서 조정합니다. 정찰 선호 해금 레벨·선호 순서·소요 시간·잠재력 구간·확률은 서버의 시설/정찰 Catalog가 소유하고 snapshot DTO로 투영하며, 밀리초·분·시간·basis-point 변환 단위도 같은 DTO 계약으로 전달합니다. 이 도메인 값을 화면 표에 복제하지 않습니다.
+시설 화면 시계 갱신 `SCOUT_CLOCK_REFRESH_SECONDS`와 새 대원 계약 연출(스카우트·이적 도착 공용)의 아바타 대기 `SCOUT_REVEAL_SETTLE_SECONDS`는 client-safe `FacilityPresentationRuleData.csv`에서 조정합니다. 정찰 선호 해금 레벨·선호 순서·소요 시간·잠재력 구간·확률은 서버의 시설/정찰 Catalog가 소유하고 snapshot DTO로 투영하며, 밀리초·분·시간·basis-point 변환 단위도 같은 DTO 계약으로 전달합니다. 이 도메인 값을 화면 표에 복제하지 않습니다.
 
 여러 화면에서 공통으로 관리할 로컬 연출값은 client-safe `UIPresentationRuleData.csv`에서 수정합니다. `DISPATCH_`, `AUTO_`, `HEADQUARTERS_`, `MAINTENANCE_`, `CHARACTER_` 접두사로 화면을 찾고 `value`만 허용 범위 안에서 바꿉니다. 소대 인원·입찰 증가율·은퇴 최소 레벨·미니게임 점수 상한·챔피언십 예선 수는 서버 Catalog가 DTO로 내리는 업무 규칙이므로 이 표에 같은 숫자를 추가하지 않습니다.
 
@@ -458,7 +461,7 @@ WorldShop CHARGE 상품은 판매를 종료할 때 ShopProductData.csv의 enable
 
 ### 숲·불·유적 던전 테스트 로스터 (2026-09-09)
 
-정예에는 역할 배율이 없고(능력치는 `master/monsters.json` 작성값, 최상급 정예는 최상급 위 1단계 가정) 무작위 등장 약화도 없습니다. 모든 던전의 일반/정예/일반 보스 후보는 `DungeonMonsterPoolData.csv`와 `master/dungeon_monster_pools.json`을 함께 고칩니다(`generate_content_datasets.cjs --publish`가 CSV를 생성). 2026-09-28 재구성 후 던전당 일반 2·정예 2·보스 1, 전체 100행(manifest MINIMUM 100)이며, 테마별 10종 사슬에서 한 등급의 정예 2종은 다음 등급 일반 2종과 같은 정의입니다. 몬스터를 추가하면 `master/monsters.json`, `MonsterVisualData.csv`·`MonsterDropData.csv`(스킬석·숙련석, 각인 행은 `sync_magic_engraving_distribution.cjs`)·`LocaleAdventureData.csv`/`ContentLocaleKeys.csv`의 `monster.<id>`(정렬 유지)·`master/monster_skills.json`(+ 연출·아이콘 매핑)을 함께 연결합니다. 풀에서 뺀 정의는 삭제하지 않고 대표 스킬에 `acquisitionEnabled=false`를 둡니다. 상세 로스터는 부록 14 §1.2.2를 따릅니다. 일반 후보 최소 종수는 `CombatRuntimeRuleData.csv`의 `DUNGEON_NORMAL_POOL_MIN_ROWS=2`이며 실제 전투 마릿수와 별개입니다.
+정예에는 역할 배율이 없고(능력치는 `master/monsters.json` 작성값, 최상급 정예는 최상급 위 1단계 가정) 무작위 등장 약화도 없습니다. 모든 던전의 일반/정예/일반 보스 후보는 `DungeonMonsterPoolData.csv`와 `master/dungeon_monster_pools.json`을 함께 고칩니다(`generate_content_datasets.cjs --publish`가 CSV를 생성). 현재 전체 105행(manifest MINIMUM 105)이며 모든 던전에 일반 보스 1행이 있습니다. 하급~상급 숲·화산·유적 9개 던전은 일반 2·정예 2종(승격된 일반 종은 직전 등급 정예 정의의 기본 능력치·패턴을 이어받음), 나머지 11개 던전은 일반 3~4종·정예 1종입니다. 일반 보스는 9종이 20개 던전에 배정되고 히든·차원 보스는 별도 풀입니다. 몬스터를 추가하면 `master/monsters.json`, `MonsterVisualData.csv`·`MonsterDropData.csv`(스킬석·숙련석, 각인 행은 `sync_magic_engraving_distribution.cjs`)·`LocaleAdventureData.csv`/`ContentLocaleKeys.csv`의 `monster.<id>`(정렬 유지)·`master/monster_skills.json`(+ 연출·아이콘 매핑)을 함께 연결합니다. 풀에서 뺀 정의는 삭제하지 않고 대표 스킬에 `acquisitionEnabled=false`를 둡니다. 상세 로스터는 부록 14 §1.2.2를 따릅니다. 일반 후보 최소 종수는 `CombatRuntimeRuleData.csv`의 `DUNGEON_NORMAL_POOL_MIN_ROWS=2`이며 실제 전투 마릿수와 별개입니다.
 
 
 ### 메이플노트 클래식 무기 원본 카탈로그 (2026-09-09)
@@ -592,7 +595,7 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 `CommandDefinitionData.csv`에 accounts/opscase/opsbulk/opsrestrict/opsrole을 추가했다. handlerId·권한·게시 허용·인자 수는 서버 명령 계약이다. `opsrole` 대상은 UserId가 아니라 ProfileCode이며 SECURITY_ADMIN 권한이 필요하다. READ/SUPPORT/OPERATIONS/PLAYER_OPS/AUDITOR는 한 관리자로 지정하고, 첫 공동 SECURITY_ADMIN은 즉시 등록한다. 보안 관리자가 두 명 이상이면 다음 SECURITY_ADMIN과 활성 관리자 해임은 서로 다른 두 관리자가 7일 안에 같은 대상·역할 명령을 해야 확정된다. SECURITY_REVOKE는 관리자 직위만, REVOKE는 모든 역할을 해제하며 마지막 활성 관리자는 보호한다. REVOKE 대상이 아직 roster:v2에 없더라도 enabled=false 행을 저장해 이후 v1 권한 이관을 차단하고 남은 승인 요청을 취소한다. 새 차단 행도 OPS_ROSTER_MAX(현재 64개) 용량을 적용하며 차단 행을 자동 삭제하지 않는다. roster:v2가 있으면 이관 실패·철회 경합·용량 초과에서 v1 권한을 폴백으로 쓰지 않는다. roster:v2가 없는 상태의 v1 읽기 호환은 유지한다. 현재 manifest EXACT 행 수는 22다. helpKey는 `LocaleOperationsData.csv`와 `ContentLocaleKeys.csv`에 함께 등록한다. `tools/msw/liveops/update_catalogs.py`는 이번 5개 명령의 도움말과 행 수를 동기화한다. 보상 작업에 사용 중인 우편 템플릿은 대상 배달 완료 전에 변경하지 않는다.
 
-현재 `MonsterDropData`는 515행이다. 일반·정예 BASE 스킬석은 2%, 일반 보스는 8%이며 기존 테마·기여도·행운 보정을 유지한다. 히든·차원 보스는 친구 브랜치의 신규 5개 스킬을 사용하고, 실제 스킬석 지급은 현재 브랜치의 `BOSS_TIER_SKILL_STONE_CHANCE_BP`로 각각 판정한다. CSV의 신규 보스 스킬석 45행은 소유권·설명 자료이며 해당 정산에서 중복 추첨하지 않는다. 영수증 키는 서로 같은 등급인 스킬도 구별하도록 skillId를 포함한다. 내부 `SKILL_STONE` 분류는 유지하고, 제거한 75종의 보유 스킬·스킬북 ID는 현행 교체 대상으로 전환한다.
+현재 `MonsterDropData`는 519행이다. 일반·정예 BASE 스킬석은 2%, 일반 보스는 8%이며 기존 테마·기여도·행운 보정을 유지한다. 히든·차원 보스는 친구 브랜치의 신규 5개 스킬을 사용하고, 실제 스킬석 지급은 현재 브랜치의 `BOSS_TIER_SKILL_STONE_CHANCE_BP`로 각각 판정한다. CSV의 신규 보스 스킬석 45행은 소유권·설명 자료이며 해당 정산에서 중복 추첨하지 않는다. 영수증 키는 서로 같은 등급인 스킬도 구별하도록 skillId를 포함한다. 내부 `SKILL_STONE` 분류는 유지하고, 제거한 75종의 보유 스킬·스킬북 ID는 현행 교체 대상으로 전환한다.
 
 몬스터 시연 공개 정보: `MonsterSkillData.dropSummary`는 `generate_monster_skills.cjs`가 `MonsterDropData`의 스킬북 행만 읽어 생성하는 표시 전용 요약이다. 직접 편집하지 않는다. 실제 판정은 서버 전용 `MonsterDropData`가 소유한다. 클라이언트 `MonsterSkillCatalogLogic`은 서버 전용 `MonsterFullData`를 읽지 않으며 서버에서만 ID 완전성을 대조한다.
 
@@ -635,7 +638,7 @@ Resources의 선택 필드 `supportReceipts`는 상점/우편의 당시 처리 �
 
 문의 보관·진단 버퍼·첨부/업로드·목록·재시도/처리 주기는 공개 `SupportPolicyData.csv` 41행에서 수정합니다. `SupportPolicyCatalogLogic`은 양쪽에서 한 번 검증·캐시하며 누락·범위 오류·페이지/대기열 관계 오류 시 전체 로드를 거부합니다. 전송 간격은 기존 30초, 일일 한도는 10건, 기록 보관은 30일입니다. `DAILY_LIMIT`은 기존 저장 카운터 스키마 상한 10 이내입니다. `RequestRateLimitData`의 RPC 제한과 별개이며, 저장 분할 크기/원자 저장 구조는 바꾸지 않습니다.
 
-`OperationsPolicyData.csv`는 LiveOps 분석 전송/관측 보관, 카탈로그·운영 플래그 재조정, 활동/저널 처리, 전송 설정 캐시, 개인 우편 조회·영수증 보관, 진단 예산을 소유합니다(98행). `OperationsPolicyCatalogLogic`이 원자 검증하고 소비자가 캐시합니다. 기본값은 기존과 같고 새 DataStorage 설정은 없습니다. OPS_UI_COMMAND_TIMEOUT_SECONDS는 콘솔 명령 결과 대기와 최초 콘솔 권한 조회의 상한(현재 45초), OPS_UI_ACCOUNT_TIMEOUT_SECONDS는 계정 목록·상세·감사, 사건 목록/상세·일괄 작업 목록·감사 상세·경제 제한·작업/우편 상태 및 운영 화면 최초 권한 조회·새로고침의 상한(현재 30초)입니다. 업무 조회 시간 초과는 읽기 ID를 무효화하고 수동 재조회를 허용하며 마지막 목록·선택 계정·변경 요청 ID는 보존합니다. 만료된 응답을 적용하거나 변경 명령을 자동 재전송하지 않습니다. 권한 조회 시간 초과는 요청 ID를 무효화한 뒤 화면을 닫거나 본부로 돌아가며 자동 변경 재시도는 하지 않습니다. 운영 화면 최초 진입은 UIPresentationRuleData의 UI_TRANSITION_TIMEOUT_SECONDS(현재 5초) 전환 복구가 먼저 적용될 수 있으며, 권한 대기 중 복구는 본부로 돌아갑니다. 승인되지 않은 운영 화면을 표시하는 복구는 허용하지 않습니다. FLAG 검증 나이는 재조정 주기 이상, 우편 재조정은 polling 이상, 긴급 관측 전송은 정기 전송 이하이어야 합니다.
+`OperationsPolicyData.csv`는 LiveOps 분석 전송/관측 보관, 카탈로그·운영 플래그 재조정, 활동/저널 처리, 전송 설정 캐시, 개인 우편 조회·영수증 보관, 진단 예산을 소유합니다(103행). `OperationsPolicyCatalogLogic`이 원자 검증하고 소비자가 캐시합니다. 기본값은 기존과 같고 새 DataStorage 설정은 없습니다. OPS_UI_COMMAND_TIMEOUT_SECONDS는 콘솔 명령 결과 대기와 최초 콘솔 권한 조회의 상한(현재 45초), OPS_UI_ACCOUNT_TIMEOUT_SECONDS는 계정 목록·상세·감사, 사건 목록/상세·일괄 작업 목록·감사 상세·경제 제한·작업/우편 상태 및 운영 화면 최초 권한 조회·새로고침의 상한(현재 30초)입니다. 업무 조회 시간 초과는 읽기 ID를 무효화하고 수동 재조회를 허용하며 마지막 목록·선택 계정·변경 요청 ID는 보존합니다. 만료된 응답을 적용하거나 변경 명령을 자동 재전송하지 않습니다. 권한 조회 시간 초과는 요청 ID를 무효화한 뒤 화면을 닫거나 본부로 돌아가며 자동 변경 재시도는 하지 않습니다. 운영 화면 최초 진입은 UIPresentationRuleData의 UI_TRANSITION_TIMEOUT_SECONDS(현재 5초) 전환 복구가 먼저 적용될 수 있으며, 권한 대기 중 복구는 본부로 돌아갑니다. 승인되지 않은 운영 화면을 표시하는 복구는 허용하지 않습니다. FLAG 검증 나이는 재조정 주기 이상, 우편 재조정은 polling 이상, 긴급 관측 전송은 정기 전송 이하이어야 합니다.
 
 운영자 조회/작업 한도는 같은 표의 `OPS_*` 49개 규칙입니다. 필터/페이지 크기·검토 유효시간·회수 수량 상한·명부/승인 대기·감사 보관·문의 근거 조회·UI 요청 시간 제한을 조정합니다. 권한 이름과 저장 ID 형식은 바꾸지 않습니다. 구 frozen 우편의 누락 보관일 7은 저장 호환 해석에 남고 신규 템플릿 기본값은 `OPS_MAIL_RETENTION_DAYS`입니다.
 
@@ -736,10 +739,19 @@ UIPresentationRuleData의 CHAMPIONS_REFRESH_TICK_SECONDS(5)는 알림 반영 최
 
 ### 정예 등장 공격력 디버프 (2026-10-03)
 
-`CombatRuntimeRuleData.DUNGEON_ELITE_ENTRY_ATTACK_BP=7000`은 정예 역할로 등장한 적의 물리·마법 공격력을30% 낮춘다. `DungeonCombatCatalogLogic.BuildDungeonCombatEncounter`에서 기존 던전별 배율을 적용한 뒤 한 번 곱하며 침식/침략 정예를 포함한다. HP·방어·속도·스킬 수치는 이 디버프로 바꾸지 않는다. 다음 등급 일반 역할에는 적용하지 않고 `MonsterFullData` 원본은 유지한다. 하급 숲은 기존80% 난이도 배율과 곱해 정예 공격력이 기존의56%가 된다. 런타임 규칙139행과 manifest EXACT 행 수를 함께 유지한다. 이미 생성된 적은 바꾸지 않고 새 생성부터 적용한다.
+`CombatRuntimeRuleData.DUNGEON_ELITE_ENTRY_ATTACK_BP=5000`은 정예 역할로 등장한 적의 물리·마법 공격력을50% 낮춘다. `DungeonCombatCatalogLogic.BuildDungeonCombatEncounter`에서 기존 던전별 배율을 적용한 뒤 한 번 곱하며 침식/침략 정예를 포함한다. HP·방어·속도·스킬 수치는 이 디버프로 바꾸지 않는다. 다음 등급 일반 역할에는 적용하지 않고 `MonsterFullData` 원본은 유지한다. 하급 숲은 기존80% 난이도 배율과 곱해 정예 공격력이 기존의40%가 된다. 런타임 규칙139행과 manifest EXACT 행 수를 함께 유지한다. 이미 생성된 적은 바꾸지 않고 새 생성부터 적용한다.
 
 ### 던전 테마 난이도 순서 (2026-10-03)
 
 사용자 지정 순서는 FOREST → SNOW → LAVA → CANYON → RUINS다. `master/live_dungeon_catalog.json`의 일반 던전 권장값과 catalogOrder, 변이 던전 저작 배열, `ContentThemeData.sortOrder`, `monster_calibration.py.THEMES`를 함께 맞춘다. UNDERWATER는 협곡의 기존 저장 ID 접미사다. 라이벌 생성/유저 스냅샷 검색은 변경된 권장값을 사용한다.
 
-`CombatRuntimeRuleData.DUNGEON_ROLE_STAT_BP_JSON`은 던전별 NORMAL/ELITE/BOSS/HIDDEN_BOSS/DIMENSIONAL_BOSS의 `{hpBp,attackBp}`를 관리한다(1..50000). 실제 생성 HP와 물리·마법 공격력에 곱하고 기존 정예 공격력70% 디버프와 보스 등급 보정은 별도로 유지한다. 이벤트 전투의 지정 풀은 NORMAL 보정을 적용한다. 공유 종과 스킬 저작 DB는 보존하며 여기서 던전별 스펙을 조정한다. 현재139행 EXACT다. 등급별8시드 평균 HP·기본 DPS 순서를 확인했고 하급 숲의 기존1280·80% 배율과 최종 생성 스펙은 보존됐다. 상세 값/측정 범위는 부록14 §1.1을 따른다.
+`CombatRuntimeRuleData.DUNGEON_ROLE_STAT_BP_JSON`은 던전별 NORMAL/ELITE/BOSS/HIDDEN_BOSS/DIMENSIONAL_BOSS의 `{hpBp,attackBp}`를 관리한다(1..50000). 실제 생성 HP와 물리·마법 공격력에 곱하고 정예 공격력50% 디버프와 보스 등급 보정은 별도로 적용한다. 이벤트 전투의 지정 풀은 NORMAL 보정을 적용한다. 공유 종과 스킬 저작 DB는 보존하며 여기서 던전별 스펙을 조정한다. 현재139행 EXACT다. 역할별 보정 도입 당시 등급별8시드 평균 HP·기본 DPS 순서를 확인했고 하급 숲의1280·80% 배율과 당시 최종 생성 스펙은 보존됐다. 이후 정예 등장 공격력 배율은7000에서5000으로 변경됐다. 상세 값/측정 범위는 부록14 §1.1을 따른다.
+
+### 콘텐츠 소모 속도 보스 보정 (2026-10-03)
+
+`DUNGEON_ROLE_STAT_BP_JSON`의 중급5던전 BOSS `hpBp/attackBp`는 직전 값×0.9, 상급5던전 BOSS는×0.6(정수 반올림)이다. NORMAL/ELITE/HIDDEN_BOSS/DIMENSIONAL_BOSS는 이번 보정으로 바꾸지 않았다. 공유 몬스터·스킬 정본과 XP·승급·에너지 표를 덮어쓰지 않는다.139행 EXACT, 정예7000bp, 하급 숲8000bp와 권장값1280을 유지한다. 변경10개의 실제 bp와 측정 범위는 `SimulationReports/content-pacing-current/monster_stat_changes.csv`·`README.md`를 따른다. 생성/재발행 작업 뒤에도 이 수동 보정 행이 보존됐는지 확인한다.
+
+
+계정 초기화 운영 정책: `OPS_RESET_CASE_ID_MAX=80`, `OPS_RESET_KICK_DELAY_SECONDS=1.5`, `OPS_RESET_FLAG_WAIT_SECONDS=15`, `OPS_RESET_FLAG_POLL_SECONDS=0.2`, `OPS_UI_RESET_TIMEOUT_SECONDS=15`를 `OperationsPolicyData.csv`에서 관리한다. 기존 값과 MSW 퇴장 저장 경계를 유지한다. 카탈로그는 다섯 키를 필수 검증하고 소수 초는 킥 지연·플래그 폴링 키에서만 추가 허용한다.
+
+영입 UI의 `ui.recruit.*` 문구는 `LocaleCharacterData.csv`에 두며 `locale_partition_contract.cjs`의 Character 소유 규칙으로 검증한다. 다른 로케일 파일에 같은 namespace를 분산하지 않는다.

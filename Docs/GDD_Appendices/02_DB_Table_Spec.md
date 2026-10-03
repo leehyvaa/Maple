@@ -136,12 +136,12 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 ### 4.3 영구 결제 증거와 저장 확장
 
 - 기존 ProfileCode UserDataStorage의 13개 논리 도메인을 유지하며 물리 묶음 변환 뒤에는 10개 루트로 저장한다. PlayerCore의 결제 원장은 schema 1 → 2 이관으로 도입했다.
-- `PlayerCore.resetEpoch`는 현재 0이다. 계정 식별자·영구 결제 정보와 진행도를 구분할 기준이며 이를 증가시키는 실행 경로는 없다.
+- `PlayerCore.resetEpoch`는 신규 계정에서 0이다. 계정 식별자·영구 결제 정보와 진행도를 구분할 기준이며, 이를 올리는 유일한 실행 경로는 운영자 계정 초기화(`OperatorAccountResetLogic`, 실행마다 +1)다. 초기화 전에 계획된 운영자 작업은 epoch 불일치로 실행되지 않는다. 계약은 [운영 콘솔 §계정 초기화](../Operations/LiveOps_Console.md#계정-초기화-2026-10-03)에 있다.
 - `paidCrystalLedger`는 schema 1이다. `receiptCount`, `totalBaseQuantity`, `totalBonusQuantity`, `totalGrantedQuantity`에 구매 당시 확정된 수량을 누적한다. 초회 2배의 추가 지급량도 bonus/total에 포함된다. 무료 보상·현재 잔액·재지급 보상은 이 구매 누계에 합산하지 않는다.
 - `Resources.paidDimensionCrystal`(정수, 없으면 0)은 `wallet.dimension_crystal` 총량 중 유료분이다. 무료 = 총량 − 유료이며 별도 저장하지 않는다. 모든 차감 경로와 저장 직전(`PrepareForPersistence`)에 `DimensionCrystalSplitLogic:Settle`이 유료분을 총량 이하로 맞추므로 일반 소비는 무료분부터 줄어든다. 유료분은 월드코인 충전·운영자 FROZEN 우편의 `GrantPaid`로만 늘고, 월정액·스타터 및 유료 전용 상품은 `SpendPaid`로 직접 차감한다. 스타터는 차원결정을 지급하지 않으며 `PlayerCore.starterPackage`에 구매 ID·구매 시각·지불한 유료 가격(`paidPrice`)·무기 수령 여부를 기록한다. 이 값은 구매 누계(`paidCrystalLedger`)와 별개이며, 운영자 유료 보상 우편은 누계에 더하지 않는다. 이 필드 도입 전 잔액은 모두 무료로 취급된다.
 - 운영 회수/복원 자산 행에서 WALLET `dimension_crystal`은 무료분, `paid_dimension_crystal`은 유료분을 뜻한다(`DimensionCrystalSplitLogic:GradedBalance/DebitGraded/CreditGraded`). 유료 회수는 총량·유료분을 함께 줄이고, 무료 회수는 총량만 줄인다(무료분 이하만 허용). 운영 조회 요약 `resources.paidDimensionCrystal`도 함께 내려간다. 대량 우편 작업 데이터에는 `crystalGrade`(PAID/FREE/빈 값)와 `crystalAmount`가 저장된다.
 
-- `benefitEpoch`와 `firstPurchaseClaims["product:" .. productId]`는 상품별 초회 수령 상태다. 현재 epoch는 0이며 영구 영수증과 독립적이다. 향후 이벤트를 다시 열더라도 이전 영수증을 삭제해서는 안 된다.
+- `benefitEpoch`와 `firstPurchaseClaims["product:" .. productId]`는 상품별 초회 수령 상태다. 신규 계정의 epoch는 0이며 운영자 계정 초기화에서 `결제 혜택` 영역을 고를 때만 +1 된다. 영구 영수증과 독립적이다. 향후 이벤트를 다시 열더라도 이전 영수증을 삭제해서는 안 된다.
 - 신규 영수증은 `PaidCrystalV1:*` 건별 키로 영구 보존한다. 일반 autosave 목록과 `Resources.appliedOps` 정리 대상에 넣지 않는다. 건당 4,000 bytes, 키 100 bytes를 넘으면 저장 전에 거부한다.
 - 영수증은 원래 `purchaseId`, `productId`, `ownerProfileCode`, `baseQuantity`, `bonusQuantity`, `grantedQuantity`, `firstPurchaseBonus`, `purchasedAtUtcMs`, `benefitEpoch`, `resetEpoch`를 보관한다. `purchasedAtUtcMs`는 플랫폼 주문 시간이 아니라 서버 지급 처리 시각이다(현재 콜백은 주문 시각을 제공하지 않음).
 - 키는 V1 해시 두 개와 원본 ID 길이를 이용한 조회 인덱스다. 권위는 원본 ID/소유자/상품이 일치하는 영수증이며 해시가 충돌하거나 데이터가 손상되면 덮어쓰기·재지급 없이 거부한다. 키 생성 V1을 변경하거나 ID를 재사용하지 않는다.
@@ -183,6 +183,8 @@ PlayerCore의 64KiB 경고/128KiB 상한은 이전 30KiB 재화 원장에서 확
 GeneralMail의 `REVIEW`는 계정 리셋 정책 분류다. 운영 중 저장 경계는 별도로 고정되어 있다. 활성 우편과 welcome/global campaign 배송 증거는 보존하고, 수령·만료·철회된 표시용 본문은 30일·최대 32건·GeneralMail 24,576바이트 경고 한도 안에서 가장 오래된 항목부터 정리한다. personal/frozen 로컬 배송 영수증은 공유 배송 큐에서 ACK되어 pending 목록에서 빠진 뒤에만 제거한다. 신규 우편이 표시 이력을 정리한 뒤에도 경고 한도를 넘으면 저장 전에 `MAILBOX_STORAGE_LIMIT`로 거절한다.
 
 ### 4.7 향후 리셋 구현 과제 (미구현)
+
+> 단일 계정을 운영자가 영역별로 기본값으로 덮어쓰는 **운영자 계정 초기화**는 구현되어 있다(이적시장 매물·입찰, 개인 우편 큐, 다이아 리그 명단 정리 포함). 아래는 전체 계정 일괄 리셋·성장 변환 규칙 같은 시즌 리셋 과제이며 여전히 미구현이다. 운영자 초기화 계약은 [운영 콘솔 §계정 초기화](../Operations/LiveOps_Console.md#계정-초기화-2026-10-03)를 따른다.
 
 계정/도메인/이력 구분에 더해 `PersistenceRecoveryLogic`가 변경을 저장하는 로그인 마이그레이션 전에 릴리스별 원본을 보관한다. 원본 도메인과 참조 체크포인트·리플레이를 별도 키에 복사하고 재조회한 뒤 manifest를 마지막에 저장한다. 실패하면 계정 마이그레이션은 저장하지 않는다. 전체 계정·오프라인 계정 일괄 적용, 리셋 ID별 진행 원장, 중단 후 재개, 우편 재지급의 중복 방지는 별도 구현 대상이다. `ReadSnapshot`은 복구 검토용 원본을 반환하며, 결제·전역 시장·우편 기록을 대조하지 않고 과거 계정을 덮는 기능은 제공하지 않는다. 절차와 검증 범위는 `Docs/Operations/Live_Release_Hardening.md`를 따른다.
 

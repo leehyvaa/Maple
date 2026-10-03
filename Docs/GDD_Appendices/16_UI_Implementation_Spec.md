@@ -193,6 +193,8 @@ HOME 메인 패널에는 장식용 대원 휴게 광장을 두지 않는다. 그
 - 마크 슬롯은 카탈로그의 **활성** 문장 전체를 보여 준다(현재 13종). 미보유(이벤트 지급 전용) 문장도 흐리게 노출해 목표로 보이게 하고, 누르면 무반응이 아니라 미보유 문구를 띄운다. 각 슬롯 아래에는 96px 판(`EmblemGrid/Plate1`~`Plate22`, 슬롯보다 먼저 그림)을 두며, 현재 마크는 노란 카드 파츠(`UI.BLUE_SOFT_CARD.SELECTED`), 나머지는 밝은 파란 파츠(`AVAILABLE`)다(2026-10-03, `patch_profile_emblem_plates.cjs`). 문장 알파는 선택 1.0 / 보유 0.8 / 미보유 0.2이고, 미보유 판도 같은 알파로 흐린다. 이전처럼 알파만으로 선택을 구분하면 보유 마크가 모두 비활성처럼 보였다.
 - 슬롯 엔티티는 **22개를 저작**하고 남는 슬롯은 런타임에 `Enable=false`가 된다. 활성 문장 수가 아니라 CSV 행 수에 맞춘 것이며(`build_expedition_profile_ui.cjs`의 `SLOT_COUNT`), 현재 비활성 9종은 저장 FK와 검토 기록을 보존하고 이후 새 활성 마크를 추가할 때 화면을 다시 빌드하지 않아도 되게 남겨 둔 여유다. `EMB_JUSTICEEVENT`는 6개 프레임 모두 파란 공지 막대가 포함되어 프레임 교체로 복구할 수 없다. 행이 22개를 넘어가면 `SLOT_COUNT`를 함께 올린다.
 - 저장된 `emblemId`가 비활성 행을 가리키게 되면 화면과 순위표는 폴백 문장으로 그린다(`IsKnownEmblemId`가 false → `ResolveDisplay`/`GetEmblemRuid` 폴백). 빈 칸이나 오류로 남지 않는다.
+- 헤더 `expedition` DTO에는 서버가 해석한 `emblemRuid`를 함께 담는다. 헤더는 이 값을 우선 사용하고, 구 DTO만 클라이언트 카탈로그를 조회한다. 조회 실패의 빈 주소로 기존 마크를 덮어쓰지 않는다.
+- 공용 전투 보드는 좌표·풀 준비 후 입력을 연결하며 연결 완료 전에 완료 플래그를 세우지 않는다. `CombatSpatialCatalogLogic.DeploymentRulesJson`은 검증된 공개 배치·좌표만 서버에서 동기화하며 무기 사거리 규칙은 포함하지 않는다. 옛 `UnitSelector`는 작성 상태부터 비활성이다. 튜토리얼 전용 전투 화면은 사용하지 않는다.
 - 최초 설정은 무료이며 이후 트림한 이름이 기존 이름과 달라질 때 `Resources.wallet.expedition_rename_ticket` 1개를 소비한다. 마크만 변경하거나 같은 이름을 확정하면 무료다. 프로필 응답 전에는 두 안내를 모두 숨기고 확정을 막는다. 설정된 계정에는 최초 안내 대신 `RenameCost`를 표시한다. 변경권 부족은 `RESOURCE_LOW_expedition_rename_ticket`을 현지화해 안내한다.
 - 이름은 서버가 트림·길이(2~12자)·문자·금칙어를 재검증하고, 마크는 보유 여부를 재검증한다. 실패 코드는 `EXPEDITION_NAME_LENGTH_INVALID` / `EXPEDITION_NAME_CHARACTER_INVALID` / `EXPEDITION_NAME_RESERVED` / `EXPEDITION_EMBLEM_LOCKED` / `EXPEDITION_EMBLEM_UNKNOWN`이며, UI는 내부 enum을 그대로 노출하지 않고 대응 로케일 문구를 표시한다.
 - `Confirm`은 `Submitting` 논리 가드와 `ConfirmButton.Enable=false`를 함께 써 중복 요청을 막는다. Get/Set 응답은 Bridge가 원 `clientActionId`를 되돌려 주며, 화면은 현재 `PendingRequestId`와 정확히 일치하는 응답만 적용하고 늦게 도착한 응답은 `DE-PROFILE RESPONSE_IGNORED`로 버린다.
@@ -346,7 +348,7 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 
 대원 별은 승급 표시 대신 0~100 현재능력·잠재력 표시를 사용한다. 별 5개를 항상 배치하며 금색 현재능력과 밝은 잠재력 윤곽은 각각 `clamp((value - (index - 1) * 20) / 20, 0, 1)`로 왼쪽부터 연속 채운다. 1단위 변화를 10단위로 내림하지 않는다. 잠재력을 넘는 영역만 `Unavailable`의 짙은 색 실루엣을 오른쪽부터 채워 표시한다(`FillOrigin=1`). 잠재력 90은 마지막 별의 오른쪽 반쪽만 어둡게 채운다. `Potential`은 밝은 배경에서도 구분되는 회청색 윤곽으로 표시하며 남은 성장 여지의 내부는 비워 둔다. 승급 차수는 별도 문구(`%s차`·`승급 N`)로 표시하지 않으며, `Lv.N`(1~50) 레벨이 차수를 함축한다.
 
-`CharacterAbilityStarPresenterLogic`이 대원 관리 갤러리·빠른 정보·상세, `ExpeditionDispatchUI`·`LeagueEntryUI` 선택 카드·상세, `TransferMarketUI` 목록·상세, `FacilityManagementUI` 스카우트 결과를 공통 렌더링한다. 카드 재사용·선택 변경 때 다섯 칸 모두 갱신하며 대상 또는 능력 데이터가 없으면 `AbilityRating`을 숨긴다. 스카우트 로딩 중에는 이전 영입의 별을 숨기고 결과 본문이 준비된 뒤 함께 노출한다. 별 자식의 입력 감지는 끈다. 상세 숫자는 원본 값을 유지한다. 출정 대원 선택 카드(296×200)는 왼쪽 아바타·오른쪽 이름의 가로 배치라 별을 카드 아래 가운데가 아닌 이름 열 아래(중앙 기준 64, -36)에 둔다(2026-10-03 플레이테스트 "캐릭터 별 위치", `patch_dispatch_member_card_stars.cjs`). 세로 배치인 리그 출전 카드는 아래 가운데를 유지한다.
+`CharacterAbilityStarPresenterLogic`이 대원 관리 갤러리·빠른 정보·상세, `ExpeditionDispatchUI`·`LeagueEntryUI` 선택 카드·상세, `TransferMarketUI` 목록·상세, `RecruitRevealUI` 새 대원 계약 연출(스카우트·이적 도착)을 공통 렌더링한다. 카드 재사용·선택 변경 때 다섯 칸 모두 갱신하며 대상 또는 능력 데이터가 없으면 `AbilityRating`을 숨긴다. 계약 연출은 정보 패널이 들어온 뒤 잠재력 칸을 먼저, 현재 능력 칸을 나중에 차오르게 그리며 금색 별이 하나 찰 때마다 `RECRUIT_STAR_POP`을 낸다. 별 자식의 입력 감지는 끈다. 상세 숫자는 원본 값을 유지한다. 출정 대원 선택 카드(296×200)는 왼쪽 아바타·오른쪽 이름의 가로 배치라 별을 카드 아래 가운데가 아닌 이름 열 아래(중앙 기준 64, -36)에 둔다(2026-10-03 플레이테스트 "캐릭터 별 위치", `patch_dispatch_member_card_stars.cjs`). 세로 배치인 리그 출전 카드는 아래 가운데를 유지한다.
 
 금색과 윤곽은 그룹 D3vBO에 등록한 생성 sprite이며 `PresentationAssetData`의 `UI.CHARACTER_ABILITY.GOLD`·`OUTLINE`으로 교체한다. `Type=Filled`·`FillMethod=Horizontal`·`FillOrigin=0`은 별 그림의 일부를 가리는 용도이며 별 자체의 폭을 줄여 변형하지 않는다. 부분 채움은 PNG의 투명 좌우 여백을 제외한 실제 그림 범위로 FillAmount를 보정한다. 현재 캔버스 폭 1254px·별 좌측 87px·유효 폭 1080px이며, 0은 숨김, 100%는 전체 표시한다. 바 형태의 9-slice 게이지와 별의 그림 채움은 별개다. UI 재생성·테마 패치 후 `node tools/msw/builders/author_character_ability_stars.cjs`를 실행해 공통 계층을 적용한다.
 
@@ -444,7 +446,7 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 - 쇠창살은 출발 칸에서 시작하고 칸 사이 이동도 검사한다. 경로 이탈은 마지막 유효 지점에서 이동을 차단하고 그 지점으로 돌아와야 이어갈 수 있으며, 시작한 드래그를 놓으면 부분 점수로 종료한다.
 - 화살은 여섯 개를 사용하며 시작·재발사마다 실제 충돌 차선에 최소 0.7초 예고선을 표시한다. HUD에는 남은 시간과 현재 회피 점수를 표시한다. 화살과 플레이어의 프레임 사이 이동 구간까지 충돌 검사하고, 피격 후 0.65초 보호와 점멸을 적용하며 6초 회피와 1회당 20점 차감 규칙을 유지한다.
 - 공통 팝업은 회차·남은 시간용 `RoundText`, 조작 평가용 `FeedbackText`, 진행 트랙, 입력 안내를 사용한다. 5칸 진행 표시는 채광·자물쇠에서만 켜고 채광 4회에서는 마지막 칸을 숨긴다.
-- 황동 프레임, 자물쇠 다이얼·성공 호, 광맥 결정과 균열, 쇠창살 12칸 보드, 화살·예고선·플레이어 표식은 `patch_exploration_minigames_ui.cjs`가 Polygon/Line/Sprite GUI로 구성한다. 전용 배경 일러스트를 런타임에 생성하지 않는다.
+- 황동 프레임, 자물쇠 다이얼·성공 호, 광맥 결정과 균열, 쇠창살 12칸 보드, 화살·예고선·플레이어 표식은 `patch_exploration_minigames_ui.cjs`가 Polygon/Line/Sprite GUI로 구성한다. 전용 배경 일러스트를 런타임에 생성하지 않는다. 채광 게이지의 `Target/Max` 라벨(58×42, x=-15)은 크림색 Perfect 구간(x 15~45) 왼쪽 청록 부분에 둔다. 가운데 82×42에 두면 Perfect 띠가 'X'를 덮어 'MA'로 보였다.
 - 함정은 별도 지도 노드가 아니라 자원 채집 이동 중 발생한다.
 - 입력 중 팝업이 touch를 가로채거나 drag 시작 좌표를 잃지 않게 한다.
 
@@ -617,7 +619,7 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 
 본부 HUD의 generic tutorial `Load`가 최신 단계 저장과 경쟁하면 같은 `grantGeneration`의 낮은 단계나 terminal 상태를 되돌리는 snapshot을 적용하지 않고 `DE-TUTORIAL LOAD_STALE_IGNORED`를 남긴다. Maker에서 전체 흐름만 다시 시험할 때는 운영 관리의 운영자 콘솔에서 `tutorialreset`을 실행한다. 이 명령은 출시 환경에서 차단되며 캐릭터·재화·다른 진행을 지우지 않고 `tutorialState`(지급 세대·확인한 첫 진입 카드 포함)만 초기화한다. 온보딩은 더 이상 이용권을 지급하지 않는다.
 
-신규 계정은 최초 bootstrap에서 `Resources.introPending=true`로 시작한다. 성공한 `Load` 이후 메인 HOME 전환이 끝나면 `DungeonDialogUILogic`이 `OPEN_DIALOG/INTRO`를 한 번 요청한다. 인트로 시작 응답을 보내기 전에 서버 `DialogFlowLogic`이 같은 Resources 저장 경로로 플래그를 false로 저장하며, 저장 실패 시 표시를 진행하지 않고 다음 접속에서 재시도한다. 필드가 없는 기존 계정은 자동 재생하지 않는다. 인트로 대기·표시 동안 튜토리얼 강조를 숨기고 닫기·건너뛰기·대화 완료 후 기존 진행을 이어간다. 메인 `GuideButton`은 제거한다. 운영자 콘솔의 Maker 전용 `intro`(별칭 `intro.play`, `introreset`)는 메인으로 돌아와 같은 인트로를 다시 열며 튜토리얼 진행·지급 세대·캐릭터를 초기화하지 않는다.
+신규 계정은 환영 안내인 대화를 자동 재생하지 않고 기존 튜토리얼로 바로 진행한다. `DungeonDialogUILogic.QueueFirstLoginIntro`는 저장된 `Resources.introPending` 값과 무관하게 자동 대기와 튜토리얼 차단을 해제한다. 해당 저장 필드는 호환성을 위해 유지하며 자동 대화 때문에 추가 저장하지 않는다. 메인 `GuideButton`은 없다. 운영자 콘솔의 Maker 전용 `intro`(별칭 `intro.play`, `introreset`)는 명시적인 점검용 재생만 지원하며 튜토리얼 진행·지급 세대·캐릭터를 초기화하지 않는다.
 
 
 알림 표시는 숫자 카운트 없는 주황색 점이다. 기본 배지는 `patch_notification_badges.cjs`의 14×14 PolygonGUI 원이며, 본부는 `patch_home_blue_soft_volume.cjs`가 기존 `NotificationBadge` 엔티티의 PolygonGUI를 끄고 28.6×28.6 `ThemeDot` 이미지 자식을 붙인다. 부모 점은 버튼 우상단 (-14, -12)에 배치하고 이벤트 아이콘에도 같은 자식·UUID 바인딩을 적용한다. 이벤트·공지의 새 ID 또는 내용·일정 변경 시 켜지고, 게시판 목록을 성공적으로 표시하면 해당 행을 접속 중 메모리에서 확인 처리한다. 열린 게시판의 새 행은 서버 캐시 push로 갱신하며 추가 조회·저장을 하지 않는다. 우편 배지는 기존 배송·수령·철회 저장이 확인된 후 cached 미수령 건수 push로 갱신한다. 두 경로의 revision은 이전 응답이 최신 점을 지우지 않도록 보호한다.
@@ -636,7 +638,7 @@ CONTENT → SUBMITTING → CONTENT 또는 ERROR
 본부 배경 복귀: 스카우트·우편함·임무·이벤트·설정·원정대 프로필과 정비하기(대원 상세·외형 포함)·창고·상점, 그리고 모든 M 창(`UIScreenDismissCatalogLogic`에서 자기 루트 안에 size M 행을 가진 화면)은 본부에서 열 때 본부 루트를 켠 채 입력만 막아 아래에 둔다(`ProductHomeUnderlay`). 닫기는 OPEN_PRODUCT_HOME에서 RestoreProductHomeUnderlay를 우선 호출한다. 본부 루트의 Enable·투명도·배율을 건드리지 않고 전면 창만 숨긴 뒤 본부 입력을 복구한다. State가 입력 소유권을 복원한 뒤 Coordinator가 HeadquartersUILogic.Open("HOME")으로 새 조회 방문을 시작한다. 전면 창의 숨김은 FADE_OUT 완료 후 전환 모듈이 소유한다. 뒤로가기(`RESTORE_L_HISTORY`)의 목적지가 `PRODUCT_HOME:HOME`인 경우도 같은 지연 복귀를 쓰므로, 본부 갱신은 전면 창 퇴장이 끝난 뒤 실행된다.
 
 M 창 배경 막(2026-10-03): M 창은 열기 직전 화면 위에 반투명한 검은 막(Dim)을 깔고 그 위에 뜬다. 본부가 아닌 화면에서 열어도 같다. `UIScreenStateLogic.OpenExclusive`는 대상이 M 창이면 직전 MODAL 화면 루트를 `ModalUnderlayRoot`로 켜 둔 채 입력만 막는다(`ResolveModalUnderlayPath`). 예: 탐험하기→자동 탐험, 정비→마법각인·스킬 선택·은퇴·원정대 프로필, 운영실→명령 콘솔·문의함, 자동 재생→자동 정산. M→M 이동과 같은 M 재진입은 첫 underlay를 이어받는다. 수동 탐험 위 보상 팝업에서 연 M 창은 탐험 맵을 이어받는다. 이전에는 본부(`ProductHomeUnderlay`) 외 화면을 모두 숨겨 막 아래에 불투명한 공통 배경(`CommonBackgroundUI`)만 남았고, 반투명 막이 불투명 화면처럼 보였다. 새 M 그룹은 실제 sibling 순서에서 underlay 그룹 바로 위로 올린다. 전환 모듈은 underlay를 퇴장 페이드하지 않는다. 닫기가 그 화면으로 돌아가면 다시 숨기거나 진입 연출을 하지 않고 M 창만 퇴장시킨다. 다른 화면으로 가거나 본부 복귀·`ForceBase`를 하면 underlay를 해제하고 입력 상태를 복원한다. BASE 화면(노드·결과)은 underlay로 남기지 않는다.
-M 창 막 표준: 복원한 전체 Dim은 공통 Dim sprite(`2860136c06ab075439721c027de365af`)를 Sliced·FillCenter로 쓰고 따뜻한 검정 (0.09, 0.07, 0.05) 알파 0.84를 쓴다. 이 값은 M 15종 중 우편함·이벤트·임무·설정·문의·원정대 프로필·운영 콘솔 7종이 쓰는 값이다. 창 바깥 4분할 `DismissOutside*`는 생성기 값인 검정 0.65를 쓴다. 정비 `DetailDim`·`WarehousePickerDim`, 시설 `FacilityDialog/Dim`·`ScoutRevealOverlay`·도움말 카드 바깥 막, 마법각인 `ScrollPickerPopup`·`ChaosChoicePopup`, 운영실 확인 팝업 바깥 막은 블루 소프트 버튼 이미지(`button-secondary`, 알파 1)로 칠해져 있어 불투명했다. 이를 막으로 복원했다(`patch_modal_dim_films.cjs`). 프로젝트 UIBuilder의 write 정책(`lib/ui_modal_film_policy.cjs`)이 등록 dim과 `*Dim`/`Dimmer` 엔티티에 블루 소프트 스킨이 다시 칠해지면 매 저장마다 막으로 되돌린다. UI QA의 `TRANSLUCENT_BUTTON`은 dismiss 카탈로그에 dim으로 등록된 팝업 루트를 예외로 둔다.
+M 창 막 표준: 복원한 전체 Dim은 공통 Dim sprite(`2860136c06ab075439721c027de365af`)를 Sliced·FillCenter로 쓰고 따뜻한 검정 (0.09, 0.07, 0.05) 알파 0.84를 쓴다. 이 값은 M 15종 중 우편함·이벤트·임무·설정·문의·원정대 프로필·운영 콘솔 7종이 쓰는 값이다. 창 바깥 4분할 `DismissOutside*`는 생성기 값인 검정 0.65를 쓴다. 정비 `DetailDim`·`WarehousePickerDim`, 시설 `FacilityDialog/Dim`·`ScoutRevealOverlay`·도움말 카드 바깥 막, 마법각인 `ScrollPickerPopup`·`ChaosChoicePopup`, 운영실 확인 팝업 바깥 막은 블루 소프트 버튼 이미지(`button-secondary`, 알파 1)로 칠해져 있어 불투명했다. 이를 막으로 복원했다(`patch_modal_dim_films.cjs`). 프로젝트 UIBuilder의 write 정책(`lib/ui_modal_film_policy.cjs`)이 등록 dim과 `*Dim`/`Dimmer` 엔티티에 블루 소프트 스킨이 다시 칠해지면 매 저장마다 막으로 되돌린다. UI QA의 `TRANSLUCENT_BUTTON`은 dismiss 카탈로그에 dim으로 등록된 팝업 루트를 예외로 둔다. 이름이 `Dim`으로 끝나지 않아 정책이 보지 못하는 팝업 루트는 `patch_popup_root_films.cjs`가 따로 막으로 되돌린다(2026-10-03 UI 투어). 대상은 마법각인 `InheritanceDialog`, 상점 `StarterWeaponDialog`, 변이 난이도 편집 `Dimmer`다. 마지막 것은 화면 루트 자체가 불투명 `panel-content`였고 Dimmer가 알파 0.24라 창이 회색 판 위에 떠 있었다. 루트는 투명으로, Dimmer는 M 창 막으로 바꿨다. 승급 성격 팝업 루트(`PromotionPersonalityPopup`)와 시설 `ScoutRevealOverlay` 카드는 각각 `build_promotion_personality_popup.cjs`(막)·`build_facility_management_ui.cjs`(`panel-window` 카드)에서 복원한다.
 
 본부 진입 예열(`HeadquartersLifecycleSupportLogic.ScheduleEntryWarmup`)은 이미 예열한 로스터 응답(`CachedSnapshotJson`)이면 다시 디코드·아바타 선로드를 하지 않는다. 정비 화면이 같은 응답을 디코드해 두었으면 그 결과를 재사용한다. 원정 개요 선조회(`entry-warm-*`)는 세션에서 원정 개요를 아직 한 번도 읽지 않았을 때만 보내고, 이후 복귀에서는 `DE-OPT HOME_ENTRY_WARM_SKIPPED reason=DISPATCH_ALREADY_READ`를 남긴다. 원정 진입 자체는 캐시가 오래되면 다시 조회한다.
 
@@ -939,7 +941,7 @@ UI 재생성 시 기존 본부/알림 빌더 이후 `node tools/msw/builders/pat
 
 `CenterHomeNavigation`은 네이티브 지역화의 `GetLocalizedText()`로 실제 표시 문구의 폭을 측정한다. `Text`에 저장된 번역 키의 폭으로 아이콘을 이동하지 않는다. 설정 버튼·개발 상태 문구의 상단 좌표는 `PrepareHomeChrome`이 소유하며 `HeadquartersSettingsSupportLogic.LayoutChrome`은 가시성만 바꾼다. 홈 복귀 때 예전 우상단 앵커용 좌표를 중앙 기준 좌표에 덮어쓰지 않는다. Maker 전용 미니게임 테스트 버튼에는 기존 `ui.minigame.test.title` 정적 키를 연결하며 테마 재생성에서도 유지한다.
 
-최초 로딩의 화면 공개 직전에 UILargeScreenLayoutLogic.FreezeSessionLayout이 배치를 확정한다. UIViewportLayoutLogic.LayoutFrozen과 FixedMetrics는 최초 화면·안전 영역 수치를 세션 내내 유지하며 이후 해상도/geometry polling을 중단한다. 화면별 본문 배율은 profile.fixedFactor로 고정한다. 본부 버튼은 숨겨진 상태에서도 SlicedButtonPresentationLogic.FreezeRoot로 글꼴·패딩·아이콘 위치/크기·9분할 배율을 한 번 확정하고 BestFit/SizeFit을 끈다. 본부 복귀는 배치·아이콘 재측정·크기 복원/재보정을 수행하지 않는다. 항목 데이터와 가시성, 일반 화면 전환은 기존 경로를 유지한다.
+최초 로딩의 화면 공개 직전에 UILargeScreenLayoutLogic.FreezeSessionLayout이 배치를 확정한다. UIViewportLayoutLogic.LayoutFrozen과 FixedMetrics는 최초 화면·안전 영역 수치를 세션 내내 유지하며 이후 해상도/geometry polling을 중단한다. 화면별 본문 배율은 profile.fixedFactor로 고정한다. 본부 버튼은 숨겨진 상태에서도 SlicedButtonPresentationLogic.FreezeRoot로 글꼴·패딩·아이콘 위치/크기·9분할 배율을 한 번 확정하고 BestFit/SizeFit을 끈다. 본부 복귀는 배치·아이콘 재측정·크기 복원/재보정을 수행하지 않는다. 최초 로딩이 정상 공개 없이 끝나도(TIMEOUT·자산 실패) IllustratedLoadingLogic.Cancel이 FreezeSessionLayout(true)로 같은 확정을 수행하므로, 느린 첫 실행에서도 세션이 미고정 상태로 남지 않는다. 고정 전 본문 배치(UISafeContentLayoutLogic.Layout)는 9분할 보정이 걸린 버튼을 먼저 복원해 원본 폭으로 계산하고 다시 보정하며, FreezeRoot로 확정된 컨트롤은 다시 측정하지 않는다(보정된 폭을 원본으로 오인해 본부 하단 버튼이 넓어지던 2026-10-03 첫 실행 버그). 항목 데이터와 가시성, 일반 화면 전환은 기존 경로를 유지한다.
 
 ### 짧은 유광 버튼의 9분할 보정 (2026-10-01)
 
@@ -1117,7 +1119,7 @@ UIBuilder로 UI 41개를 열어 채움·슬라이더·진행률 컴포넌트와 
 
 ### 공통 아이템 획득 연출 (2026-10-03)
 
-아이템을 받는 모든 화면은 같은 반투명 획득 오버레이를 띄운다. `ui/RewardAcquireUI.ui`(GroupOrder 45, `tools/msw/builders/build_reward_acquire_ui.cjs`)를 `RewardAcquireOverlayLogic`(`Shared/UIShell/Motion`, `UISHELL`)이 단독으로 연출한다. 오버레이는 표시만 하고 지급하지 않는다. 호출부가 이미 지급이 확정된 항목만 넘긴다.
+아이템을 받는 모든 화면은 같은 반투명 획득 오버레이를 띄운다. `ui/RewardAcquireUI.ui`(GroupOrder 43, `tools/msw/builders/build_reward_acquire_ui.cjs`)는 `RewardAcquireOverlayLogic`(`Shared/UIShell/Motion`, `UISHELL`)이 큐·입력·수명을 소유하고, 카드 구성(같은 아이템 합치기·등급·`+N` 접기)과 매 프레임 연출은 `RewardAcquireCardPresenterLogic`(`Shared/Presentation`, `PRESENTATION`)이 그린다. 오버레이는 표시만 하고 지급하지 않는다. 호출부가 이미 지급이 확정된 항목만 넘긴다.
 
 | 호출 위치 | 시점 | 항목 출처 |
 |---|---|---|
@@ -1136,6 +1138,28 @@ UIBuilder로 UI 41개를 열어 채움·슬라이더·진행률 컴포넌트와 
 그림 파츠 8종(`reward-glow-band`·`burst`·`flash`·`card`·`card-glow`·`ribbon`·`sparkle`·`shine`)은 `SourceAssets/redesign/ui-parts-v1` Blue Sky 팔레트로 Codex CLI 1회 호출해 생성했고 D3vBO 그룹에 등록했다(`Docs/Assets/HomeBlueSoftVolumeAssets.json`, 카드만 9분할 48).
 
 아직 띄우지 않는 경로: 자동 탐험 수령, 창고 교환·분해(클라이언트가 결과를 읽지 않음), 에너지 구매(아이템 아님), 구매 복구 조회로 확정된 상점 구매. 리그 시즌 보상·최종 정산은 기존 결산 연출을 쓴다.
+
+### 새 대원 계약 연출 (2026-10-03)
+
+새 대원이 들어오면 화면과 무관하게 같은 계약 연출을 띄운다. `ui/RecruitRevealUI.ui`(GroupOrder 43, `tools/msw/builders/build_recruit_reveal_ui.cjs`)는 `RecruitRevealUILogic`(`Character/UI`, `UI`)이 소유한다. 봉투·문 도입부 프레임은 `RecruitRevealIntroPresenterLogic`, 계약서·정보 패널 채우기는 `RecruitRevealContentPresenterLogic`(둘 다 `Character/Presentation`, `PRESENTATION`)이 그린다. 연출은 표시만 한다. 영입·가져오기 저장은 서버 요청이 이미 끝낸 뒤다.
+
+| 진입 경로 | 시점 | 넘기는 내용 |
+|---|---|---|
+| 스카우트 수령·즉시 완료 | 요청 성공 후(`FacilityManagementUILogic.ShowScoutReveal`) | 공개 대원, 시설 규칙의 잠재력 구간(`facilityRules.profile.bands`), 성격 정의. 닫히면 `CloseScoutReveal`이 슬롯을 다시 그리고 시설 상태를 재조회한다. 튜토리얼 `SCOUT_RECRUITED` 신호는 그대로다 |
+| 이적시장 구매 대원 도착 | `TransferMarketApplicationLogic.SyncEntitlements`가 가져오기를 저장·ACK한 뒤 | `RecruitArrivalPresentationLogic.PushArrivals`가 새로 들어온 대원(중복 처리 제외)의 공개 정보와 잠재력 구간을 소유자 클라이언트로 보낸다(`DeliverArrivals` → `TakeArrivals`). 우편으로 대원을 받는 경로는 현재 없다 |
+
+비교용으로 두 도입부를 모두 구현했다. 도입부 오른쪽 위 칩(`StyleChip`)이 봉투↔문을 바꾸고 같은 대원으로 처음부터 다시 재생한다. 하나로 확정하면 다른 쪽의 코드·그림·소리를 지운다.
+
+- 두 도입부 모두 시작할 때 `RECRUIT_WHOOSH`를 내고, 착지하면 화면이 한 번 흔들리며 심장 박동(`RECRUIT_HEARTBEAT` 반복)이 시작된다.
+- 봉투: 서류봉투가 왼쪽에서 호를 그리며 날아와 0.55초에 착지하고 0.8초에 입력을 받는다. 윗단 띠를 왼쪽에서 오른쪽으로 끌어 찢는다(760px = 100%, 8%마다 종이 틱 A/B 교대). 65% 이상에서 손을 떼면 끝까지 자동으로 찢고, 미만이면 찢긴 만큼 남아 이어서 끌 수 있다. 다 찢기면 `RECRUIT_TEAR_DONE`, 종이 조각 6개가 튀고 틈새로 등급색 빛이 샌다.
+- 문: 중세풍 문이 커지며 내려앉아 0.3초에 착지(`RECRUIT_DOOR_LAND`)한 뒤 노크 단계에서 0.35·0.8·1.25초에 세 번 두드리고(`RECRUIT_KNOCK`, 문 흔들림) 손잡이 안내가 뜬다. 손잡이를 왼쪽으로 끌어 연다(380px = 100%, 첫 잡기에 `RECRUIT_DOOR_UNLATCH`, 삐걱 `RECRUIT_DOOR_CREAK`). 45% 이상이면 끝까지 열리고, 미만이면 닫히며 `RECRUIT_DOOR_SHUT`이 난다. 열리면 문틈 빛과 방사광이 쏟아진다.
+- 공통 후반: 0.38초 뒤 섬광·방사광·입자 폭발(`RECRUIT_BURST`, 4구간 이상 `RECRUIT_SHIMMER`) → 왼쪽에 계약서가 펼쳐지고(`RECRUIT_PAPER_UNFOLD`) 아바타·이름·`<원정대명> 원정대 입단`(원정대명은 `ExpeditionHeaderUILogic.ExpeditionName`. 이름이 이미 `ui.recruit.contract.noun`(원정대)으로 끝나면 `<원정대명> 입단`, 이름이 없으면 `원정대 입단`. 제목·조항은 이적이면 이적 문구)·등급 리본이 놓인다 → 서명이 써지고(`RECRUIT_SIGN`) 도장이 찍힌다(`RECRUIT_STAMP`) → 오른쪽 정보 패널에 잠재력·현재 능력 별, 육각형 능력치 그래프, 성격, 고유 스킬(단계), 일반 스킬이 들어온다. 3구간 이상은 `UI_REWARD_FANFARE`를 더한다. 계약 단계(폭발 0.12초 뒤 시작)의 2.05초에 확인 버튼이 나오고 2.25초에 정착한다.
+- 등급색은 스카우트 잠재력 구간 순서(1~5)를 공용 아이템 등급색(COMMON·RARE·EPIC·LEGENDARY·ULTIMATE)에 대응시킨다. 그래프 최대 눈금은 6개 능력치 최댓값을 `RECRUIT_RADAR_SCALE_STEP` 단위로 올린 값이며 `RECRUIT_RADAR_SCALE_MIN`보다 작지 않다. 오목한 육각형도 행마다 두 구간으로 채운다.
+- 입력: 도입부의 건너뛰기·뒤로 가기(`back.overlay` 포트, 아이템 획득 오버레이보다 먼저)는 폭발을 한 번 보여 준 뒤 정착 화면으로 건너뛴다(서명·도장 소리는 생략). 폭발·계약 진행 중의 막 터치·확인·뒤로 가기는 정착 화면으로, 정착 뒤에는 0.22초 페이드로 닫는다. 도입부의 막 터치는 무시한다. 감소 모션은 정착 화면부터 보여 준다.
+- 대기: 화면이 정해지기 전, 수동 던전·자동 재생·노드·전투·결과 화면, 화면 전환 중, 튜토리얼 가림 중, 그 화면의 첫 진입 안내 카드가 남아 있거나 도움말 오버레이가 열려 있는 동안(튜토리얼 안내와 같은 `OnboardingPresentationGateLogic` 기준), 아이템 획득 오버레이가 열려 있는 동안에는 줄에서 기다린다. 여러 명은 차례로 띄운다. 아바타 미리 불러오기가 늦게 끝나면 해당 연출 번호가 아닐 때 버리고, 실패해도 정착은 진행한다. 닫힘 콜백 오류는 `log_error`로 남기고 다음 연출을 막지 않는다.
+- 로그(게시 플레이 제외): `DE-RECRUIT-FX READY/QUEUED/DEFERRED/OPEN/PHASE/KNOCK/RELEASE/GESTURE_DONE/BURST/AVATAR/SETTLED/SETTLE_SKIP/SKIP/STYLE/CLOSE/CLOSED`, 서버 `DE-RECRUIT ARRIVAL_PUSHED`, 클라이언트 `ARRIVAL_RECEIVED`.
+
+그림 22종(`recruit-*`: 봉투 몸통·찢김 띠·찢긴 단면·말린 조각·밀랍 봉인과 광택, 문틀·문짝·손잡이·문 빛·문틈 빛, 계약서·초상 틀·초상 배경·등급 리본·도장·서명, 손 안내·종이 조각·방사광·새는 빛·속도선)은 `SourceAssets/redesign/ui-parts-v1/assets/recruit/src/render_recruit.py`로 Codex CLI 1회 호출해 Blue Sky 팔레트로 만들고 D3vBO 그룹에 등록했다(`Docs/Assets/HomeBlueSoftVolumeAssets.json`). 시설 화면의 기존 `ScoutRevealOverlay`는 더 이상 열리지 않으며, 연출 방식을 확정할 때 함께 정리한다. 회귀: `tools/msw/tests/ui/recruit_reveal_regression.py`.
 
 
 에너지 충전 버튼의 전용 PNG는 D3vBO 그룹 RUID `1195d81029a34acda40032da9f4feab1`이다. 원은 흰색이고 중앙 + 및 원 바깥은 알파 0으로 배경이 비친다. 별도 + 텍스트는 비활성화한다. Simple·비율 유지·흰색 틴트로 표시하며 기존 UUID·40×40 배치·TouchArea·충전창 콜백은 유지한다. `project_ui_builder.cjs`의 `home_energy_button.cjs`가 재생성 시에도 같은 스킨을 적용한다.
@@ -1183,3 +1207,6 @@ UIBuilder로 UI 41개를 열어 채움·슬라이더·진행률 컴포넌트와 
 ### 2026-10-02 UI ??
 
 ???????? ?? ??? develop? ??? ??? ??? ????? ????? ????. ?? ?? ??? ??? ?? ???? ????. ?? ????? ? ?? ???? ?? ?? UI? ??? UI ???????? ?? ?? ??? ?? ????. ?? ?? ??? D3vBO ????? ??? ??/??? ?? ??? ?? ??? ????.
+
+
+감사 수정: 치료 슬롯의 실행/취소는 같은 카드 하단에 가로로 배치해 각각 88px 클릭 높이를 확보한다. 운영 초기화의 두 줄 영역 선택과 동의/확인 버튼도 88px 높이와 겹치지 않는 간격을 갖는다. 작은 시각 버튼은 직접 자식 `TouchArea`의 투명 raycast로 입력을 부모에게 전달하며, 닫기 버튼은 조상 UIScale를 보정한다. 공통 PopupGroup·ToastGroup은 다른 비편집 UIGroup보다 위에 둔다. 본부의 출전 명단·전략·움직임 줄이기 제목은 기존 로케일 키를 사용한다. 제거된 전투 PartySkills 제목의 로케일 바인딩은 제거한다.

@@ -229,6 +229,7 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
   - 감사 이력 조회: `RequestListOperatorAudit(queryJson, requestId)`, `RequestGetOperatorAuditDetail(auditId, requestId)`
   - 폼 실행 (이벤트·공지·우편·기능): `RequestExecuteOperatorForm(formId, actionType, payloadJson, clientActionId)`
   - 계정 내보내기: `RequestBeginOperatorAccountExport(exportConfigJson, clientActionId)`, `RequestGetOperatorAccountExportPart(exportId, partIndex, requestId)`
+  - 계정 초기화 (`ACCOUNT_RESET`, SECURITY_ADMIN 전용): `RequestPreviewOperatorAccountReset(payloadJson, clientActionId)` — `{targetProfileCode, scopes[], reason, caseId}`로 영역별 영향만 계산(RPC 167), `RequestCommitOperatorAccountReset(payloadJson, clientActionId)` — `{previewId, confirmProfileCode, acknowledgeHighRisk}`, 재입력한 ProfileCode가 검토 대상과 같아야 작업을 기록하고 대상의 다음 로그인에 적용(RPC 168). 상태 확인·취소는 위 `RequestResumeOperatorOperation`·`RequestCancelOperatorOperation`이 RESET 작업을 `OperatorAccountResetLogic`으로 넘긴다.
 - 게임 내 고객 문의 접수 및 조회 (`SupportInquiryUI`):
   - `RequestSubmitSupportInquiry(category, content, incidentDetails, consentIntegration, clientActionId)`: 서버 유효성 및 호출 제한(계정당 30초, 분당 2회)을 검증하고 문의를 접수한다.
   - `RequestListSupportInquiries(requestId)`: 내 접수 문의 목록을 조회한다.

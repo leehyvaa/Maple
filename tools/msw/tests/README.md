@@ -359,6 +359,7 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [monster_animation_regression.cjs](tooling/monster_animation_regression.cjs) | 원본 애니메이션·RUID 매핑 |
 | [rule_codex_data.test.cjs](tooling/rule_codex_data.test.cjs) | 규칙 도감 게임 데이터 생성물 드리프트·로케일 키 존재·숨김 수치 비노출 |
 | [help_overlay_steps_regression.py](ui/help_overlay_steps_regression.py) | 도움말 오버레이 단계 진행·다중 대상 합집합 강조·마지막 클릭 닫기; native UI는 포트 |
+| [home_dock_layout_regression.py](ui/home_dock_layout_regression.py) | 본부 하단 버튼 첫 실행 크기: 고정 전 재배치가 9분할 보정 폭을 원본으로 오인하지 않음, 확정 버튼 재측정 금지, STARTUP TIMEOUT 시 배치 고정 |
 | [tutorial_node_guide_regression.py](ui/tutorial_node_guide_regression.py), [tutorial_flow_order_regression.py](ui/tutorial_flow_order_regression.py) | 첫 탐험 온보딩: 하급 숲 던전 선택·노드 이동 메시지·노드 종류별 최초 진입 카드·휴식 노드 2칸 이내 배치, 온보딩 단계 순서 |
 | [help_button_anchor_regression.py](ui/help_button_anchor_regression.py), [maintenance_skill_tooltip_hover_regression.py](ui/maintenance_skill_tooltip_hover_regression.py) | 도움말 버튼 즉시 표시·위치, 정비 대원 상세 스킬 툴팁 |
 | [rule_codex_sections_regression.py](ui/rule_codex_sections_regression.py) | 규칙 도감 분류 구성·머리줄 접기/펴기·데이터 본문 조합·관련 주제 이동; native UI·데이터셋은 포트 |

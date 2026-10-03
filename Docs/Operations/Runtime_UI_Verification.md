@@ -70,6 +70,13 @@ UIBuilder 검사 6개와 작성 메서드 실행 회귀 17개가 통과했다. �
 
 진입은 메인 운영 버튼 → 운영 제목바의 UI 둘러보기다. 등록된 OPEN_UI_TOUR 전환 완료와 MODAL/UI_TOUR 소유권을 확인한 뒤 tools/msw/fixtures/ui_tour_client.lua를 client에 반복 실행한다. 한 호출은 최대 4개 상태를 검사한다. TOUR_VERIFY_BATCH의 visited가 늘어난 것을 확인한 뒤 다음 호출을 보내며, 미완료 실행을 새 호출로 덮어쓰지 않는다. 세션 종료·새 진입은 진행 상태를 새로 시작하고 외부 화면 이동은 TOUR_VERIFY_INTERRUPTED로 거부한다. TOUR_VERIFY_DONE visited=143 failures=0은 한 세션 전체 순회 완료 기준이다. TOUR_PAGE만으로 시각적 정확성을 판정하지 않는다.
 
+## 첫 실행 본부 하단 버튼 확대 (2026-10-03)
+
+증상: 비공개 출시 첫 실행에서만 본부 하단 버튼(탐험하기·창고 등)이 넓게 겹쳐 그려지고, 다른 화면을 다녀오면 정상이었다.
+원인: 고정 전 뷰포트 prewarm(`PrepareViewport`)이 `RestoreAll` 없이 `UISafeContentLayoutLogic.Layout`을 다시 돌렸다. `ResizeTree`는 9분할 보정으로 바뀐 `RectSize`(383×156, scale 0.769)를 새 원본 폭으로 받아들였고, 버튼 표시 폭이 294에서 370으로 커졌다. 화면 전환 경로는 `RestoreAll` 뒤에 배치해 정상으로 돌아왔다. 최초 로딩이 TIMEOUT으로 끝나면 `FreezeSessionLayout`이 실행되지 않아 이 재배치가 세션 내내 열려 있었다.
+수정: `Layout`은 보정된 버튼이 있으면 복원 → 배치 → 재보정 순으로 처리한다. `FreezeRoot`로 확정된 컨트롤은 `ResizeTree`가 건너뛴다. `IllustratedLoadingLogic.Cancel`(STARTUP, SESSION_END 제외)은 `FreezeSessionLayout(true)`로 배치를 확정한다.
+검증: Maker에서 로컬 저장 로드 실패로 STARTUP이 TIMEOUT으로 끝나는 경로를 확인했다. `HOME_BUTTON_LAYOUT_FROZEN`·`SESSION_LAYOUT_FROZEN` 로그가 찍혔고 버튼 5개의 표시 크기는 294×120이었다. 고정 후 prewarm을 강제로 반복해도 294×120이 유지됐다(수정 전 같은 조작은 370). 정상 로딩(계정 로드 복구 후)에서도 `SESSION_LAYOUT_FROZEN`이 `DE-LOADING REVEAL mode=STARTUP` 전에 실행되고 `END reason=DONE`, 본부(MODAL/PRODUCT_HOME) 버튼 5개가 표시 294×120·간격 304로 고르게 배치됨을 확인했다. 고정 전 경로는 `home_dock_layout_regression.py`로 확인했다. 수정을 빼면 같은 370이 재현된다. 비16:9 창과 모바일 실기기는 확인하지 못했다.
+
 ## 본부 복귀 시 버튼 크기 진동 제거 (2026-10-01)
 
 이전 9분할 보정의 복원/재적용과 화면 geometry polling이 본부 재배치와 반복 결합하는 경로를 차단했다. 최초 STARTUP 로딩 공개 직전에 FreezeSessionLayout이 화면·Safe Area 수치와 profile.fixedFactor를 저장하고, 숨겨진 본부 버튼의 배율·글꼴·패딩·아이콘을 FreezeRoot로 확정한다. LayoutFrozen 이후 viewport/geometry polling, 본부 FitHome·본문 배치·PrepareHomeChrome·CenterHomeNavigation과 본부의 9분할 복원/재보정을 생략한다. 본부 사각 버튼의 BestFit/SizeFit도 끈다. 9분할과 기존 서버 조회·화면 소유권 전환은 유지한다.
