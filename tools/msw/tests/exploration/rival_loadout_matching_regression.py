@@ -352,9 +352,9 @@ class RivalLoadoutMatchingTests(unittest.TestCase):
             self.assertTrue(unit.monsterManaSkills)
             self.assertGreater(unit.maxMp,0)
             self.assertEqual(unit.skills[1].id,active)
-            self.h.call('CombatManaStateLogic','Gain',unit,1,{},1)
+            self.h.call('CombatManaStateLogic', 'CombatTimingPolicyLogic','Gain',unit,1,{},1)
             self.assertEqual(unit.mp,1)
-            self.h.call('CombatManaStateLogic','TickNaturalRecovery',unit,{},21)
+            self.h.call('CombatManaStateLogic', 'CombatTimingPolicyLogic','TickNaturalRecovery',unit,{},21)
             self.assertGreater(unit.mp,1)
         g=self.h.lua.globals()
         g.fixtureActiveBattle=battle

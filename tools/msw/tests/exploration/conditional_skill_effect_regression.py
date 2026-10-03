@@ -29,6 +29,30 @@ class ConditionalSkillEffects(unittest.TestCase):
         self.h = self.base.h
         self.h.load_class("SharedBossCombatPolicyLogic")
 
+    def test_weapon_basis_uses_equipped_magic_or_physical_attack(self):
+        authored = slot_effects("skill_hunters_mark")[0]
+        self.assertEqual(authored["basis"], "WEAPON_ATTACK_TYPE")
+        self.h.lua.globals().hunter_source = self.h.lua.table_from(authored)
+        self.h.lua.execute('''
+            fresh()
+            local skill=_CombatSkillCatalogLogic:BuildHeadlessEffect(hunter_source)
+            assert(skill.basis=='WEAPON_ATTACK_TYPE')
+            a.attack=20;a.magic=200;a.criticalBp=0
+            b.dodgeBp=0;b.physicalReductionBp=5000;b.magicReductionBp=0
+            a.basicSkill={effect={damageType='MAGICAL'}}
+            local magical=_CombatDamageCalculationLogic:ResolveDamageEffectFor(a,skill,a)
+            assert(magical.damageType=='MAGICAL')
+            local magicAmount=_CombatFormulaLogic:ResolveDamage(a,b,magical,9999,9999).amount
+            a.basicSkill={effect={damageType='PHYSICAL'}}
+            local physical=_CombatDamageCalculationLogic:ResolveDamageEffectFor(a,skill,a)
+            assert(physical.damageType=='PHYSICAL')
+            local physicalAmount=_CombatFormulaLogic:ResolveDamage(a,b,physical,9999,9999).amount
+            assert(magicAmount>physicalAmount)
+            assert(skill.damageType=='PHYSICAL')
+            a.basicSkill=nil
+            assert(_CombatDamageCalculationLogic:ResolveDamageEffectFor(a,skill,a).damageType=='PHYSICAL')
+        ''')
+
     def test_shadow_final_rate_includes_flat_stats_defense_and_critical(self):
         authored = slot_effects("skill_shadow_attack")[0]
         self.assertEqual(authored["conditional_final_rate"],

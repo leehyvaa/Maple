@@ -7,6 +7,8 @@ script CombatSpatialCatalogLogic extends Logic
 
 	property boolean IsReady = false
 	property table DeploymentRules = nil
+	@Sync
+	property string DeploymentRulesJson = ""
 
 
 
@@ -107,6 +109,11 @@ script CombatSpatialCatalogLogic extends Logic
 	method table GetDeploymentRules()
 		-- Cache once on either side, including fallback rendering of older replay cues.
 		if self.DeploymentRules ~= nil then return self.DeploymentRules end
+		-- Public board geometry is also supplied by the server for published clients.
+		if self:IsClient() and self.DeploymentRulesJson ~= "" then
+			self.DeploymentRules = _HttpService:JSONDecode(self.DeploymentRulesJson)
+			return self.DeploymentRules
+		end
 		local spatial = _DataService:GetTable("CombatSpatialRuleData")
 		local rules = spatial ~= nil and self:LoadSpatialRules(spatial) or nil
 		local deployment = rules ~= nil and self:BuildDeploymentRules(rules) or nil
@@ -211,6 +218,7 @@ script CombatSpatialCatalogLogic extends Logic
 		self.Rules = rules
 		self.DeploymentRules = deployment
 		self.WeaponRules = weaponRules
+		self.DeploymentRulesJson = _HttpService:JSONEncode(deployment)
 		self.IsReady = true
 		return true
 	end

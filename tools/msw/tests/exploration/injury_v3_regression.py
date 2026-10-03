@@ -93,6 +93,46 @@ class InjuryV3Regression(unittest.TestCase):
             assert(not domain:ValidateCombatDefeatPolicy(run.combatDefeatPolicy).ok)
         """)
 
+    def test_old_v2_dimensional_loss_backfill_preserves_frozen_risks(self):
+        self.lua.execute("""
+            fixture('NONE')
+            local policy=run.combatDefeatPolicy
+            policy.schemaVersion=2;policy.algorithm='player-combat-injury-v2'
+            policy.severeChanceBp=nil;policy.baseRiskBp.DIMENSIONAL_BOSS_FAILURE=nil
+            policy.baseRiskBp.MONSTER_DEFEAT=2300;policy.baseRiskBp.BOSS_FAILURE=4700
+            local migrated=domain:MigrateLegacyCombatDefeatState({},run)
+            assert(migrated.ok and migrated.changed)
+            assert(policy.baseRiskBp.DIMENSIONAL_BOSS_FAILURE==5000)
+            assert(policy.baseRiskBp.MONSTER_DEFEAT==2300 and policy.baseRiskBp.BOSS_FAILURE==4700)
+            assert(domain:MigrateLegacyCombatDefeatState({},run).changed==false)
+            forcedRoll=0
+            local loss=domain:ApplyRegularCombatDefeat(run,party,'dimensional-loss',
+                'DIMENSIONAL_BOSS','DIMENSIONAL_BOSS_FAILURE',{})
+            assert(loss.ok and not loss.outcome.routed and loss.outcome.injuryCause=='DIMENSIONAL_BOSS_FAILURE')
+            assert(party.snapshots[1].injurySeverity=='LIGHT')
+            assert(run.processedCombatDefeatKeys['dimensional-loss']~=nil)
+            assert(run.resolvedCombatInjuries['dimensional-loss:hero']~=nil and #run.decisionTrace==1)
+            local receipt=run.processedCombatDefeatKeys['dimensional-loss']
+            local retry=domain:ApplyRegularCombatDefeat(run,party,'dimensional-loss',
+                'DIMENSIONAL_BOSS','DIMENSIONAL_BOSS_FAILURE',{})
+            assert(retry.ok and retry.duplicate and retry.outcome==receipt)
+            assert(run.processedCombatDefeatKeys['dimensional-loss']==receipt)
+            assert(party.snapshots[1].injurySeverity=='LIGHT' and party.state=='ACTIVE')
+            assert(#run.decisionTrace==1 and run.resolvedCombatInjuries['dimensional-loss:hero']~=nil)
+            fixture('NONE')
+            policy=run.combatDefeatPolicy
+            policy.schemaVersion=2;policy.algorithm='player-combat-injury-v2'
+            policy.severeChanceBp=nil;policy.baseRiskBp.DIMENSIONAL_BOSS_FAILURE=3700
+            assert(domain:MigrateLegacyCombatDefeatState({},run).ok)
+            assert(policy.baseRiskBp.DIMENSIONAL_BOSS_FAILURE==3700)
+            fixture('NONE')
+            run.combatDefeatPolicy.baseRiskBp.DIMENSIONAL_BOSS_FAILURE=nil
+            local rejected=domain:MigrateLegacyCombatDefeatState({},run)
+            assert(not rejected.ok and rejected.code=='COMBAT_DEFEAT_POLICY_INVALID')
+            assert(run.combatDefeatPolicy.baseRiskBp.DIMENSIONAL_BOSS_FAILURE==nil)
+            assert(run.processedCombatDefeatKeys==nil)
+        """)
+
     def test_every_combat_cause_uses_the_same_heavy_gate(self):
         self.lua.execute("""
             for kind,cause in pairs({RIVAL='RIVAL_DEFEAT',MONSTER='MONSTER_DEFEAT',BOSS='BOSS_FAILURE',

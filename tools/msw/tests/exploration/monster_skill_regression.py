@@ -9,7 +9,9 @@ import sys
 import unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from mlua_test_harness import create_harness, ROOT
+from native_localization_test_support import install_native_localization
 
 
 def catalog_rows():
@@ -49,18 +51,16 @@ class MonsterSkills(unittest.TestCase):
                      'HeadlessCombatDamageResolutionLogic','CombatColliderLogic','PlacementCombatGridLogic',
                      'HeadlessCombatTargetSelectionLogic','SkillShowcaseUILogic',
                      'HeadlessCombatHitPipelineLogic','HeadlessCombatVitalEffectLogic',
-                     'MonsterSkillPassiveLogic','CombatManaStateLogic','UniqueSkillEffectPolicyLogic']:
+                     'MonsterSkillPassiveLogic','CombatManaStateLogic', 'CombatTimingPolicyLogic','UniqueSkillEffectPolicyLogic']:
             h.load_class(name)
         h.load_class('HeadlessCombatUnitTargetLogic', only={'ResolveMonsterBookLoadout', 'AppendBossExtraSkill', 'BuildBossTierLoadout'})
         h.lua.globals().SKILL_COUNT = SKILL_COUNT
         h.lua.globals().PASSIVE_COUNT = PASSIVE_COUNT
         frozen_ids = json.loads((ROOT / 'tools/msw/fixtures/monster_skill_v1_effects.json').read_text(encoding='utf-8'))
         h.lua.globals().V1_SKILL_IDS = h.lua.table_from(list(frozen_ids))
-        locale = {}
-        for locale_file in (ROOT / 'RootDesk/MyDesk/Data/Catalogs').glob('Locale*Data.csv'):
-            with locale_file.open(encoding='utf-8-sig', newline='') as stream:
-                locale.update({row['Key']: row['ko'].replace('\\n', '\n') for row in csv.DictReader(stream)})
-        h.lua.globals()._PresentationCopyCatalogLogic = h.lua.table_from({'Text': lambda _, key: locale.get(key, key)})
+        # 7cbe359c: copy goes through the authored PresentationCopyCatalogLogic (CSV quote/\n normalization,
+        # FormatLegacy -> SmartFormat); only the native LocalizationService is a port.
+        install_native_localization(h)
         h.lua.execute('''
             _MonsterSkillCatalogLogic.IsServer=function() return true end
             _CombatRuntimeCatalogLogic = {GetInteger=function(self,key)
@@ -77,7 +77,7 @@ class MonsterSkills(unittest.TestCase):
             }
             _SkillGrowthRuleCatalogLogic = {GetDefaults=function() return {active_cast_sec=.2,active_recovery_sec=.3} end}
             _HeadlessCombatResultLogic={PushCue=function(self,cues,cue) table.insert(cues,cue) end,
-                IsBossPatternImpact=function() return false end}
+                IsBossPatternImpact=function() return false end,IsBossPatternImpactFor=function() return false end}
             _PlacementCombatManaLogic={OnDamage=function() end, Gain=function() end}
             _UniqueSkillEvolutionCombatLogic={AfterHit=function() end}
             _HeadlessCombatUnitTargetLogic.GetUnitById=function(self,units,id)
@@ -96,6 +96,8 @@ class MonsterSkills(unittest.TestCase):
             end
             _HeadlessCombatEffectLogic.ResolveDamageKindModifiers=resolveMod
             _HeadlessCombatDamageResolutionLogic.ResolveDamageKindModifiers=resolveMod
+            -- c39b9967: HitPipeline/V2 passives call the shared calculation service directly.
+            _CombatDamageCalculationLogic.ResolveDamageKindModifiers=resolveMod
             function unit(id,team)
                 return {id=id,team=team,alive=true,hp=1000,maxHp=1000,attack=100,magic=100,intStat=0,
                     positionMilli=0,rangeMilli=1000,bodyWidthMilli=10,rangeCells=3,stableIndex=1,
@@ -147,23 +149,27 @@ class MonsterSkills(unittest.TestCase):
                 assert(string.find(labels['/Details'],'Lv1',1,true))
                 assert(string.find(labels['/Status'],'%',1,true) or string.find(labels['/Status'],'신규 드롭 없음',1,true))
             end
-            -- Normal boss: its own BASE row. Hidden boss: the per-dungeon-grade tier table (ULTIMATE = TOP only).
-            ui.Filtered[1]={monster=true,sourceSkillKey='skill_monster_boss_mano'}
+            -- Normal boss: its own BASE row. Hidden/dimensional boss skills (2026-09-29, five per boss):
+            -- the per-dungeon-grade BOSS_TIER_SKILL_STONE_CHANCE_BP column for that skill's grade.
+            ui.Filtered[1]={monster=true,sourceSkillKey='skill_monster_boss_mix_golem'}
             ui.ShowDropInfo=true;ui:RenderMonsterDetails()
             assert(string.find(labels['/Details'],'기본 8% · 1권',1,true))
-            ui.Filtered[1]={monster=true,sourceSkillKey='skill_monster_boss_mix_golem'}
+            -- 2026-10-03 regrade: root_crush is the hidden boss's EPIC (grade 3) skill, rift_slam the
+            -- dimensional boss's RARE (grade 2) skill.
+            ui.Filtered[1]={monster=true,sourceSkillKey='skill_monster_boss_hidden_stumpy__root_crush'}
             ui:RenderMonsterDetails()
-            assert(string.find(labels['/Details'],'최상급 7% · 1권',1,true))
-            ui.Filtered[1]={monster=true,sourceSkillKey='skill_monster_boss_mix_golem_g1'}
+            assert(string.find(labels['/Details'],'상급 20% · 1권',1,true))
+            assert(string.find(labels['/Details'],'최상급 12% · 1권',1,true))
+            ui.Filtered[1]={monster=true,sourceSkillKey='skill_monster_boss_dimensional_forest__rift_slam'}
             ui:RenderMonsterDetails()
-            assert(string.find(labels['/Details'],'하급 20% · 1권',1,true))
-            assert(string.find(labels['/Details'],'최상급 5% · 1권',1,true))
+            assert(string.find(labels['/Details'],'하급 12% · 1권',1,true))
+            assert(string.find(labels['/Details'],'중급 30% · 1권',1,true))
             assert(labels['/Tier4']=='효과 설명')
             Environment={IsMakerPlay=function() return true end,IsPublishedPlay=function() return false end}
             Vector2=function(x,y) return {x=x,y=y} end
             sourceRows={}
             _SkillSourceCatalogLogic={GetAll=function() return sourceRows end}
-            _UniqueSkillEvolutionCatalogLogic={GetIds=function() return {} end}
+            _UniqueSkillEvolutionCatalogLogic={GetIds=function() return {} end,GetSkillIds=function() return {} end}
             local mock={TextGUIRendererInputComponent={Text='old'},GetChildByName=function() return {} end}
             ui.Find=function() return mock end
             ui.ResetSession=function() end;ui.Filter=function() end
@@ -396,8 +402,10 @@ class MonsterSkills(unittest.TestCase):
             ui.Entries={};ui.FamilyIndex=2;ui.Tier=0;ui.Query=''
             for _,id in ipairs(_MonsterSkillCatalogLogic:GetIds()) do
                 local r=_MonsterSkillCatalogLogic:Get(id)
+                -- Same entry shape as SkillShowcaseUILogic:Open() (family key + tier 1).
                 table.insert(ui.Entries,{monster=true,sourceSkillId=id,sourceSkillKey=id,displayName=r.name,
-                    monsterName=r.monsterName,jobLine='1차',family='몬스터 스킬',skillKind=r.kind,grade=r.grade,animationCount=2})
+                    monsterName=r.monsterName,family='MONSTER',tier=1,skillKind=r.kind,skillType=r.skillType,
+                    grade=r.grade,animationCount=2})
             end
             ui:Filter();assert(#ui.Filtered==SKILL_COUNT)
             ui.Tier=2;ui:Filter();assert(#ui.Filtered==PASSIVE_COUNT)
@@ -460,6 +468,8 @@ class MonsterSkills(unittest.TestCase):
                 IsTierBossMonster=function(self,id) return TIER_BOSSES[id]~=nil end}
             _DungeonCatalogLogic={GetDungeon=function() return {dungeonId='DUN_TEST',gradeOrder=4,themeId='FOREST'} end}
             _DungeonExperienceLogic={RecordMonsterBattle=function() end}
+            -- Elite-node drop bonus lookup (ResolveEventDropBonusBp): these runs have no node, so no bonus.
+            _ExplorationRunQueryLogic={GetNodeForRun=function() return nil end,GetEncounterForRun=function() return nil end}
             _DimensionalInvasionCatalogSupportLogic={IsInvadingMonster=function(self,id)
                 return string.sub(id or '',1,8)=='invader_' end}
             _ManualRewardSummaryDomainLogic={AddRecoveredResources=function() end}
@@ -513,21 +523,24 @@ class MonsterSkills(unittest.TestCase):
             local count=0
             for id,groups in pairs(dropState.MonsterDropEntries) do
                 local book=nil
-                for _,entry in ipairs(groups.BASE) do if entry.itemKind=='SKILL_STONE' then
+                for _,entry in ipairs(groups.BASE or {}) do if entry.itemKind=='SKILL_STONE' then
                     assert(book==nil);book=entry
                     assert(entry.itemTemplateId=='skill_stone.skill_monster_'..id)
                 end end
-                assert(book);count=count+1
+                count=count+1
                 local tierRole=TIER_BOSSES[id]
                 local source={monsterId=id,dropContext='BASE',battleKey='test',rewardBp=10000,
                     encounterKind=tierRole or 'MONSTER',skillBooksOnly=true}
                 local party={bossContributionBp=10000,monsterDropSources={source}}
-                testRoll=book.chanceBp-1
+                testRoll=book and book.chanceBp-1 or 0
                 local items={};_ManualProgressionCargoSupportLogic:AppendAuthoredMonsterDrops(items,{},party,10000,10000)
                 if tierRole then
-                    -- Hidden/dimensional boss books come only from the tier source; the authored row never rolls.
+                    -- 2026-09-29 five-skill hidden/dimensional bosses author no BASE book; their stones come only
+                    -- from the tier source, so a non-tier source of the same boss never pays a book.
+                    assert(book==nil,id..' tier boss authored BASE book')
                     assert(#items==0,id..' tier boss authored book rolled')
                 else
+                    assert(book,id)
                     assert(#items==1 and items[1].skillId=='skill_monster_'..id and items[1].quantity==1,id)
                     testRoll=book.chanceBp
                     items={};_ManualProgressionCargoSupportLogic:AppendAuthoredMonsterDrops(items,{},party,10000,10000)
@@ -561,20 +574,37 @@ class MonsterSkills(unittest.TestCase):
         self.runlua('''
             local party={bossContributionBp=10000}
             _SettlementRewardSupportLogic:RecordDefeatedMonsterDrops(party,
-                {winner='PARTY',defeatedMonsterIds={'boss_mix_golem'}},
+                {winner='PARTY',defeatedMonsterIds={'boss_hidden_stumpy'}},
                 {battleKey='hidden',encounterKind='HIDDEN_BOSS'}, {dungeonId='DUN_TEST'})
             assert(#party.monsterDropSources==3)
             for _,s in ipairs(party.monsterDropSources) do s.skillBooksOnly=true end
+            -- 2026-10-03: a hidden boss owns five bossSkillOrder skills, one per grade (slot N = grade N), and
+            -- carries only those up to BOSS_TIER_SKILL_MAX_GRADE_<dungeon grade> (LOW 3, MID 4, HIGH 4, TOP 5),
+            -- in slot order. Each carried skill rolls once with the role x dungeon grade x skill grade rate.
+            local owned=_MonsterSkillCatalogLogic:GetMonsterIds('boss_hidden_stumpy')
+            assert(#owned==5)
+            for slot,id in ipairs(owned) do
+                local rule=_MonsterSkillCatalogLogic:Get(id)
+                assert(rule.parameters.bossSkillOrder==slot,id)
+                assert(rule.grade==({'COMMON','RARE','EPIC','LEGENDARY','ULTIMATE'})[slot],id..' '..rule.grade)
+            end
+            local caps={3,4,4,5}
             for grade=1,4 do
                 _DungeonCatalogLogic.GetDungeon=function() return {dungeonId='DUN_TEST',gradeOrder=grade,themeId='FOREST'} end
                 testRoll=0;local items={}
                 _ManualProgressionCargoSupportLogic:AppendAuthoredMonsterDrops(items,{dungeonId='DUN_TEST'},party,10000,10000)
-                local carried=_BossSkillLoadoutPolicyLogic:ResolveTierSkills('boss_mix_golem',grade)
-                assert(#carried==({3,4,4,5})[grade],'grade '..grade..' carried '..#carried)
+                local carried=_BossSkillLoadoutPolicyLogic:ResolveTierSkills('boss_hidden_stumpy',grade)
+                assert(#carried==caps[grade],'grade '..grade..' carried '..#carried)
                 assert(#items==#carried,'grade '..grade..' items '..#items)
-                local seen={}
+                local seen,expected={},{}
+                for index,entry in ipairs(carried) do
+                    assert(entry.skillId==owned[index] and entry.gradeOrder==index,'grade '..grade..' slot order '..entry.skillId)
+                    assert(entry.gradeOrder<=caps[grade],entry.skillId)
+                    assert(TIER_RATES.HIDDEN_BOSS[tostring(grade)][entry.gradeOrder]>0,entry.skillId)
+                    expected[entry.skillId]=true
+                end
                 for _,item in ipairs(items) do
-                    assert(string.sub(item.skillId,1,#'skill_monster_boss_mix_golem')=='skill_monster_boss_mix_golem',item.skillId)
+                    assert(expected[item.skillId],item.skillId)
                     assert(not seen[item.skillId]);seen[item.skillId]=true
                 end
             end
@@ -668,11 +698,14 @@ class CatalogFailureDiagnostics(unittest.TestCase):
             with path.open(encoding='utf-8-sig', newline='') as stream:
                 self.rows[dataset] = list(csv.DictReader(stream))
         self.original = copy.deepcopy(self.rows)
+        # Loaders also read the authored manifest/promotion tables (minimum rows, max unique stage);
+        # those stay on the harness's authored public-table port instead of being mutated here.
+        authored = self.h.lua.globals()._DataService
 
         def get_table(_, name):
             rows = self.rows.get(name)
             if rows is None:
-                return None
+                return authored.GetTable(authored, name)
             return self.h.lua.table_from({
                 'GetRowCount': lambda _: len(rows),
                 'GetCell': lambda _, row, key: rows[row - 1].get(key, '')})
@@ -695,7 +728,8 @@ class CatalogFailureDiagnostics(unittest.TestCase):
         self.assertIn('dataSet=' + dataset, self.errors[0])
         self.assertIn(' row=', self.errors[0])
         self.assertIn(' column=', self.errors[0])
-        self.assertIn('reason=' + reason, self.errors[0])
+        # Schema-validated parameters report "detail=<field path>: <CODE>" (8e3503dc); other columns keep reason=.
+        self.assertIn(reason if reason.startswith('detail=') else 'reason=' + reason, self.errors[0])
         for field in fields:
             self.assertIsNone(catalog[field], 'failed load published partial ' + field)
 
@@ -716,14 +750,17 @@ class CatalogFailureDiagnostics(unittest.TestCase):
             (lambda rows: rows[0].update(generationEnabled='maybe'), 'BOOLEAN_INVALID'),
             (lambda rows: rows[0].update(stage='6'), 'ROW_INVALID'),
             (lambda rows: rows[0].update(parametersJson='{bad'), 'JSON_INVALID'),
-            (self.set_parameter('invalid', -1), 'NUMBER_INVALID'),
-            (self.set_parameter('testBp', 10001), 'BASIS_POINTS_INVALID'),
-            (self.set_parameter('testSec', 61), 'DURATION_INVALID'),
-            (self.set_parameter('testMax', 57), 'MAX_COUNT_INVALID'),
-            (self.set_parameter('targets', 57), 'TARGETS_INVALID'),
-            (self.set_parameter('echoCount', 3), 'ECHO_COUNT_INVALID'),
-            (self.set_parameter('echoEvery', 0), 'ECHO_INTERVAL_INVALID'),
-            (lambda rows: rows[0].update(parametersJson='{"other":1}'), 'REQUIRED_PARAMETER_MISSING'),
+            # 8e3503dc replaced suffix heuristics (…Bp/…Sec/…Max, echo*) with the generated per-behavior
+            # schema (_SkillEffectSchemaLogic.unique.vitality for row 1): unknown keys are rejected outright.
+            (self.set_parameter('invalid', -1), 'detail=parameters.invalid: UNKNOWN_FIELD'),
+            (self.set_parameter('healHpBp', 'bad'), 'detail=parameters.healHpBp: NUMBER_REQUIRED'),
+            (self.set_parameter('healHpBp', -1), 'detail=parameters.healHpBp: RANGE min=0 max=10000'),
+            (self.set_parameter('healHpBp', 10001), 'detail=parameters.healHpBp: RANGE min=0 max=10000'),
+            (self.set_parameter('durationSec', 61), 'detail=parameters.durationSec: RANGE min=0 max=60'),
+            (self.set_parameter('targets', 57), 'detail=parameters.targets: RANGE min=0 max=56'),
+            (self.set_parameter('targets', 2.5), 'detail=parameters.targets: INTEGER_REQUIRED'),
+            (self.set_parameter('openingMp', 1), 'detail=parameters.openingMp: CAPSTONE_ACTIVE_REQUIRED'),
+            (lambda rows: rows[0].update(parametersJson='{"other":1}'), 'detail=parameters.allowFullHpRefresh: REQUIRED'),
             (lambda rows: rows[0].update(casterRuid='bad'), 'RUID_INVALID'),
             (lambda rows: rows[0].update(casterRuid='', hitRuid=''), 'VISUAL_MISSING'),
             (lambda rows: rows[0].update(displayName=''), 'NAME_MISSING'),

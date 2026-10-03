@@ -672,8 +672,9 @@ script HeadlessCombatEffectLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void TickShields(table units, table cues, integer tick)
-		-- Performs tick shields within the script's declared authority.
+		-- Older pruned runtime copies can omit an empty shield list; restore it before further effects.
 		for _, unit in ipairs(units) do
+			if unit.shieldStacks == nil then unit.shieldStacks = {} end
 			for index = #unit.shieldStacks, 1, -1 do
 				local shield = unit.shieldStacks[index]
 				if shield.amount <= 0 or tick >= shield.expireTick then

@@ -38,7 +38,7 @@ class V2Effects(unittest.TestCase):
                      'MonsterSkillV2EffectLogic', 'MonsterSkillV2SpatialLogic', 'MonsterSkillV2PassiveLogic',
                      'CombatSkillCatalogLogic', 'PlacementCombatManaLogic', 'PlacementCombatGridLogic',
                      'HeadlessCombatEffectLogic', 'HeadlessCombatDamageResolutionLogic', 'HeadlessCombatHitPipelineLogic',
-                     'HeadlessCombatVitalEffectLogic', 'CombatManaStateLogic', 'MonsterSkillPassiveLogic', 'CombatFormulaLogic',
+                     'HeadlessCombatVitalEffectLogic', 'CombatManaStateLogic', 'CombatTimingPolicyLogic', 'MonsterSkillPassiveLogic', 'CombatFormulaLogic',
                      'FixedPointMathLogic', 'CombatElementKeyLogic', 'HeadlessCombatResultLogic', 'HeadlessCombatEngagementLogic',
                      'UniqueSkillEffectPolicyLogic', 'UniqueSkillEvolutionRuntimeDomainLogic', 'UniqueSkillEvolutionCombatLogic']:
             h.load_class(name)
@@ -118,7 +118,8 @@ class V2Effects(unittest.TestCase):
                     for tick=2,71 do advance(tick) end
                 else fresh(rule.monsterId);hit(b,a,10000,1);hit(a,b,10000,2);advance(50) end
             end
-            assert(grades.COMMON==35 and grades.RARE==43 and grades.EPIC==38 and grades.LEGENDARY==27 and grades.ULTIMATE==8)
+            -- 106 representatives (35/28/22/13/8) + 45 hidden/dimensional boss skills (9 per grade, 2026-10-03).
+            assert(grades.COMMON==44 and grades.RARE==37 and grades.EPIC==31 and grades.LEGENDARY==22 and grades.ULTIMATE==17)
             assert(types.PASSIVE==13 and types.ACTIVE==123 and types.ULTIMATE==15)
             assert(#security_error_logs==0,table.concat(security_error_logs,' / '))
         ''')

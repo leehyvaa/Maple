@@ -29,8 +29,12 @@ def boot():
     harness.load_class("HiddenBossAltarDomainLogic", {"AdvanceSummon"})
     harness.lua.execute("""
         -- This fixture supplies routes explicitly; the separately tested NPC AI has no work by default.
-        _ManualExplorationSimulationDomainLogic = { SupportAdvanceNpcPartyStep = function()
-            return { ok = false, code = 'NO_TEST_ROUTE' }
+        -- The clock now propagates NPC step failures (acc09be9), so the default stands in for the
+        -- real AI's minimal successful command: an in-place WAIT that spends one ready gauge.
+        _ManualExplorationSimulationDomainLogic = { SupportAdvanceNpcPartyStep = function(self, runIn, npc)
+            local ready = _ExplorationRuleCatalogLogic:GetInteger('MANUAL_ACTION_GAUGE_READY')
+            npc.actionGauge = math.max(0, (npc.actionGauge or 0) - ready)
+            return { ok = true, code = 'NO_TEST_ROUTE' }
         end }
         function party(id, nodeId)
             return { partyId = id, nodeId = nodeId or 'N1', state = 'ACTIVE', bossEngaged = false,

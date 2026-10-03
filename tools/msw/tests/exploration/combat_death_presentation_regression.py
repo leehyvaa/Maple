@@ -14,7 +14,8 @@ class DeathPresentationRegression(unittest.TestCase):
         self.h.load_class("PlacementCombatPresenterLogic", {
             "BeginDeath", "UpdateDeath", "FinishDeath", "Render", "BuildPresenterContext"})
         self.h.load_class("PlacementCombatEffectsPresenterLogic", {
-            "Install", "GetContext", "ResetHitTint", "QueueImpact", "DrainImpacts", "MonsterState", "ReleasePassiveEffects"})
+            "Install", "GetContext", "ResetHitTint", "QueueImpact", "DrainImpacts", "MonsterState", "ReleasePassiveEffects",
+            "MonsterBasePosition"})
         self.lua = self.h.lua
         self.lua.execute("""
             function isvalid(e) return e ~= nil end

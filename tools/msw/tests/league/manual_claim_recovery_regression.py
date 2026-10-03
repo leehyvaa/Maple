@@ -172,7 +172,7 @@ class ManualClaimRecoveryRegression(unittest.TestCase):
                     ownerProfileCode='private-owner',seed='private-seed',
                     combatantSnapshots={privateMarker='private-combatant'},
                     squadId='squad-league',startActionId='league-entry-run',
-                    memberIds={'C1','C2','C3'},settlementOutcome='SUCCESS',winner='PARTY',
+                    memberIds={'C1','C2','C3'},rewardMode='STANDARD',settlementOutcome='SUCCESS',winner='PARTY',
                     combat={rivalDefeatCount=9},
                     settlement={state='GRANT_CURRENCY',settlementId='private-settlement',
                         claimToken='private-claim-token',
@@ -255,6 +255,19 @@ class ManualClaimRecoveryRegression(unittest.TestCase):
                 and #data.pendingSettlement.rewardChest.slots == 3
                 and data.season.currentRound == 2 and data.lastSettledRunId == 'run-league',
                 'same-session retry did not preserve the original played result')
+        """)
+
+    def test_practice_claim_cannot_settle_open_league_match(self):
+        self.lua.execute("""
+            claimNormally()
+            local claimed = runState:GetData()
+            claimed.run.rewardMode = 'PRACTICE'
+            runState:RestorePayload(_HttpService:JSONEncode(claimed))
+            local before = league.PayloadJson
+            local rejected = _LeagueApplicationLogic:SettleMatch(owner, 'run-league', {}, 'practice-claim')
+            assert(not rejected.ok and rejected.code == 'LEAGUE_MATCH_RUN_MISMATCH')
+            assert(league.PayloadJson == before and league:GetData().pendingMatch.active
+                and #writes == 1 and grants == 1)
         """)
 
     def test_original_claim_uses_current_catalog_score_and_keeps_storage_private(self):

@@ -35,7 +35,8 @@ class EquipmentOptimizationRegression(unittest.TestCase):
             _CombatSpatialCatalogLogic.GetWeaponRuleForTemplate=function() return nil end
             _CombatSpatialCatalogLogic.GetInteger=function() return 1000 end
             templates = {
-                blade={id='blade',slot='WEAPON',level=1,attack=100,damage_type='physical',range=1,options={{op='STAT_FLAT',stat='str',value=2}}},
+                -- Weapons carry no fixed catalog options (ValidateCatalog rejects them); customization is engraving-only.
+                blade={id='blade',slot='WEAPON',level=1,attack=100,damage_type='physical',range=1,options={}},
                 robe={id='robe',slot='ARMOR',level=1,physical_reduction=.2,magic_reduction=.1,options={{op='STAT_FLAT',stat='vit',value=3}}},
                 ring={id='ring',slot='ACCESSORY',level=1,options={{op='MAX_HP_FLAT',value=100},{op='ACTIVE_COOLDOWN_RATE',value=-.1}}}
             }
@@ -98,7 +99,8 @@ class EquipmentOptimizationRegression(unittest.TestCase):
                 local p2=_EquipmentCatalogLogic:ProjectCurrentItem(p)
                 assert(equal(p,p2), "repeat "..id)
                 assert(_HttpService:JSONEncode(item)==before and p.engravingSockets[1].value==9, "source "..id)
-                if id=='blade' then assert(p.bonuses.attack==110 and p.bonuses.str==2, "blade "..tostring(p.bonuses.attack).." str "..tostring(p.bonuses.str)) end
+                -- str stays 0: the occupied STAT_STR engraving (9) is never folded into projected bonuses.
+                if id=='blade' then assert(p.bonuses.attack==110 and p.bonuses.str==0,"blade "..tostring(p.bonuses.attack).." str "..tostring(p.bonuses.str)) end
                 if id=='robe' then assert(p.bonuses.physicalReductionBp==2200 and p.bonuses.magicReductionBp==1100 and p.bonuses.vit==3) end
                 if id=='ring' then assert(p.bonuses.maxHp==100 and p.bonuses.activeCooldownBp==-1000 and p.bonuses.optimizationMaxHpBp==1000 and opt:ApplyMaxHp(500,p.bonuses)==550) end
             end

@@ -95,19 +95,18 @@ script BossSkillLoadoutPolicyLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ResolveTierSkills(string monsterId, integer dungeonGradeOrder)
-		-- Hidden/dimensional bosses carry every owned skill up to the dungeon grade's cap
-		-- (BOSS_TIER_SKILL_MAX_GRADE_<grade>: LOW 3, MID 4, HIGH 4, TOP 5). Strongest first.
-		local authored = _MonsterSkillCatalogLogic:GetMonsterIds(monsterId or "")
-		if #authored > 0 then
-			local first = _MonsterSkillCatalogLogic:Get(authored[1])
-			if first ~= nil and first.parameters.bossSkillOrder ~= nil then return _MonsterSkillCatalogLogic:GetBossTierSkillIds(monsterId) end
-		end
+		-- Hidden/dimensional bosses carry owned skills up to the dungeon grade's cap
+		-- (BOSS_TIER_SKILL_MAX_GRADE_<grade>: LOW 3, MID 4, HIGH 4, TOP 5). Five-skill bosses (slot N = grade N)
+		-- keep their bossSkillOrder rotation order; legacy _g tier rows are listed strongest first.
 		local order = math.max(1, math.min(4, dungeonGradeOrder or 1))
 		local maxGrade = _CombatRuntimeCatalogLogic:GetInteger("BOSS_TIER_SKILL_MAX_GRADE_" .. tostring(order))
 		local result = {}
 		for _, entry in ipairs(_MonsterSkillCatalogLogic:GetBossTierSkillIds(monsterId or "")) do
 			if entry.gradeOrder >= 1 and entry.gradeOrder <= maxGrade then table.insert(result, entry) end
 		end
+		local authored = _MonsterSkillCatalogLogic:GetMonsterIds(monsterId or "")
+		local first = #authored > 0 and _MonsterSkillCatalogLogic:Get(authored[1]) or nil
+		if first ~= nil and first.parameters.bossSkillOrder ~= nil then return result end
 		table.sort(result, function(a, b) return a.gradeOrder > b.gradeOrder end)
 		return result
 	end

@@ -454,7 +454,7 @@ class LeagueMatchIntegrityReview(unittest.TestCase):
             -- ResumeAll completes this same persisted settlement before CommitRunClaim runs.
             local settlement = {state='COMPLETE', cargo={gold=0}, reportFacts={}}
             local claimedRun = {state='FINISHED_UNCLAIMED', runId='run-league', dungeonId='D-LEAGUE', squadId='squad-league',
-                startActionId='league-entry-run', memberIds={'C1','C2','C3'}, settlement=settlement}
+                startActionId='league-entry-run', memberIds={'C1','C2','C3'}, rewardMode='STANDARD', settlement=settlement}
             local claimOwner = setmetatable({
                 EncodeData=function(self, data) return _HttpService:JSONEncode(data) end,
                 Success=function() return {ok=true} end
@@ -505,7 +505,7 @@ class LeagueMatchIntegrityReview(unittest.TestCase):
             local settlement = {state='COMPLETE', cargo={gold=0}, reportFacts={}}
             claimOwner:CommitRunClaim({state='FINISHED_UNCLAIMED', version=1, run={
                 state='FINISHED_UNCLAIMED', runId='run-league', dungeonId='D-LEAGUE',
-                squadId='squad-league', startActionId='league-entry-run', memberIds={'C1','C2','C3'}, settlement=settlement}},
+                squadId='squad-league', startActionId='league-entry-run', memberIds={'C1','C2','C3'}, rewardMode='STANDARD', settlement=settlement}},
                 'claim-league', {ok=true, settlement=settlement})
             local claimedState = _HttpService:JSONDecode(claimOwner.PayloadJson)
             local domains = {league=league, resources=resources, inventory=inventory, runState={GetData=function() return claimedState end,

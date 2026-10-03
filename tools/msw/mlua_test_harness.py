@@ -460,7 +460,7 @@ def create_harness():
                  'MutationSchedulePolicyLogic', 'UtcSchedulePolicyLogic', 'SkillMasteryProgressPolicyLogic', 'GameRequestBridgeSupportLogic',
                  'GameRequestBridgeComponent', 'PlayerBootstrapLogic', 'PersistenceRuntimePolicyCatalogLogic',
                  'OperatorProfileCodeLogic', 'OperatorInspectionPolicyLogic', 'OperatorActorIdentitySupportLogic', 'OperatorOperationReceiptStorageLogic', 'DimensionCrystalSplitLogic', 'OperatorFeatureGateSupportLogic', 'OperatorRosterStorageLogic', 'TransferMarketLogic', 'TransferMarketStorageLogic',
-                 'TransferMarketApplicationLogic', 'AppearancePresetDomainLogic', 'PlayerResourceSupportLogic', 'PlayerResourceComponent',
+                 'TransferMarketApplicationLogic', 'RecruitArrivalPresentationLogic', 'AppearancePresetDomainLogic', 'PlayerResourceSupportLogic', 'PlayerResourceComponent',
                  'PersistenceUnitOfWorkLogic', 'PersistencePayloadCacheLogic', 'PersistenceRecordShapeCodecLogic', 'PersistenceAccountLayoutLogic',
                  'WorldShopEntitlementAdapterLogic', 'WorldShopCrystalDomainLogic',
                  'MonetizationCatalogLogic', 'CommerceApplicationLogic', 'LeagueProjectionSupportLogic',
@@ -477,6 +477,9 @@ def create_harness():
     load_class('FixedPointMathLogic')
     load_class('HeadlessCombatResultLogic')
     load_class('CombatInspectionProjectionLogic')
+    load_class('CombatTimingPolicyLogic')
+    load_class('ExplorationEquipmentReservationDomainLogic')
+    load_class('GlobalMailCampaignStateStorageLogic')
     load_class('CombatInspectionPresenterLogic')
     load_class('CombatSkillCastFeedPresenterLogic')
     load_class('DungeonThemePresentationLogic')

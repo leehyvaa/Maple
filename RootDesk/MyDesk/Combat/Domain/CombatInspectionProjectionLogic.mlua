@@ -43,7 +43,7 @@ script CombatInspectionProjectionLogic extends Logic
 			if id ~= "" and not seen[id] then
 				seen[id] = true
 				table.insert(rows,{skillId=id,readyTick=state.cooldown or 0,
-					durationTicks=_UniqueSkillEvolutionRuntimeDomainLogic:Ticks((rule.parameters or {}).cooldownSec or 0)})
+					durationTicks=_CombatTimingPolicyLogic:SecondsToTicks((rule.parameters or {}).cooldownSec or 0)})
 			end
 		end
 		return rows
@@ -154,18 +154,20 @@ script CombatInspectionProjectionLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void Publish(table units, table cues, integer tick)
+	method table Publish(table units, table cues, integer tick)
 		-- Unchanged HP/MP never add snapshots; existing vital cues already carry those values.
+		local changes = {}
 		for _, unit in ipairs(units) do
 			if not unit.isSkillObstacle then
 				local snapshot=self:Build(unit,units,tick)
 				local signature=self:Signature(snapshot)
 				if signature~=unit.inspectionSignature then
 					unit.inspectionSignature=signature
-					_HeadlessCombatResultLogic:PushCue(cues,{type="INSPECTION",tick=tick,unitId=unit.id,inspection=snapshot})
+					table.insert(changes,{type="INSPECTION",tick=tick,unitId=unit.id,inspection=snapshot})
 				end
 			end
 		end
+		return changes
 	end
 
 	@ExecSpace("ServerOnly")
@@ -175,7 +177,6 @@ script CombatInspectionProjectionLogic extends Logic
 		local cue={type="STACK_PROC",tick=tick,sourceId=source.id,targetId=target.id,
 			skillId=skill,count=count,beforeStacks=count,afterStacks=0,
 			procId=source.id..":"..tostring(source.inspectionProcSequence)}
-		_HeadlessCombatResultLogic:PushCue(cues,cue)
 		return cue
 	end
 end

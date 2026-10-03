@@ -92,6 +92,7 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.lua = self.h.lua
+        self._entity_serial = 0
         self.master = self.h.load_class("MasterDataValueLogic", {"CopyValue", "CopyJsonSafe"})
         self.h.load_class("PendingJobSupportLogic", EPHEMERAL_PENDING_SUPPORT_METHODS)
         self.h.load_class("InventoryEquipmentBindingPolicyLogic", {"IsValidEquippedItem"})
@@ -126,8 +127,11 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
             "script.PlayerRunStateComponent": run_state,
         })
         entity = self.lua.table()
+        self._entity_serial += 1
+        entity["Id"] = "stage3-player-" + str(self._entity_serial)
         entity["GetComponent"] = lambda _, name: components[name]
         run_state["Entity"] = entity
+        run_state.EnsureEphemeralRuntimeState(run_state)
         return run_state
 
     def _manual_full_data(self, state="ACTIVE_WAITING_INPUT", version=4):

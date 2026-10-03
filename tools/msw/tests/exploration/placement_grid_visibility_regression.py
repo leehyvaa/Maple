@@ -44,5 +44,55 @@ class PlacementGridVisibility(unittest.TestCase):
         ''')
 
 
+class PublishedPresentationRecovery(unittest.TestCase):
+    def test_server_geometry_works_without_client_dataset(self):
+        h = create_harness()
+        h.load_class('CombatSpatialCatalogLogic', {'GetDeploymentRules'})
+        h.lua.execute('''
+            c=_CombatSpatialCatalogLogic
+            function c:IsClient() return true end
+            c.DeploymentRules=nil;c.DeploymentRulesJson='server-projection'
+            local projected={geometry={originX=-350,columnStep=100,oddRowX=50,originY=180,rowStep=60},PARTY={1,9,17},MONSTER={8,16,24}}
+            _HttpService={JSONDecode=function(_,s) assert(s=='server-projection');return projected end}
+            _DataService={GetTable=function() error('published client dataset unavailable') end}
+            assert(c:GetDeploymentRules()==projected)
+            assert(c:GetDeploymentRules().geometry.columnStep==100)
+        ''')
+
+    def test_failed_binding_remains_retryable_and_success_binds_once(self):
+        h = create_harness()
+        h.load_class('ExpeditionPresentationUILogic', {'BindPlacementBoard'})
+        h.lua.execute('''
+            v=_ExpeditionPresentationUILogic;v.PlacementBoardBound=false
+            local ready=false;local connected=0
+            _PlacementCombatDragLogic={Bind=function() assert(ready,'geometry unavailable') end}
+            _PlacementCombatPresenterLogic={Find=function() return {ButtonComponent={}} end}
+            function v:ConnectButton() connected=connected+1 end
+            function v:RefreshPlacementBoard() end
+            assert(not pcall(function() v:BindPlacementBoard() end))
+            assert(not v.PlacementBoardBound and connected==0)
+            ready=true;v:BindPlacementBoard();v:BindPlacementBoard()
+            assert(v.PlacementBoardBound and connected==1)
+        ''')
+
+    def test_header_uses_server_mark_and_never_blanks_existing_art(self):
+        h = create_harness()
+        h.load_class('ExpeditionHeaderUILogic', {'Apply'})
+        h.lua.execute('''
+            v=_ExpeditionHeaderUILogic
+            Vector2=function(x,y) return {x=x,y=y} end;DataRef=function(x) return x end
+            v.LevelText={};v.ExperienceFill={};v.NameText={Entity={UITransformComponent={}},GetPreferredWidth=function() return 80 end}
+            v.ProfileButton={Entity={UITransformComponent={}}};v.Emblem={ImageRUID='authored'}
+            function v:UpdateExperienceRing() end
+            _DiagnosticLogLogic={ShouldLogClient=function() return false end}
+            _LeagueEmblemCatalogLogic={GetEmblemRuid=function() error('client catalog must not be needed') end}
+            v:Apply({name='team',emblemId='chosen',emblemRuid='server-mark'})
+            assert(v.Emblem.ImageRUID=='server-mark')
+            _LeagueEmblemCatalogLogic.GetEmblemRuid=function() return '' end
+            v:Apply({name='team',emblemId='chosen'})
+            assert(v.Emblem.ImageRUID=='server-mark')
+        ''')
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

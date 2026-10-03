@@ -32,7 +32,9 @@ class Replacements(unittest.TestCase):
                 assert(catalog.Rules[entry.sourceId] == nil)
                 local skill = catalog:Get(entry.sourceId)
                 assert(skill.id == entry.targetId and skill.grade == entry.grade and skill.kind == entry.kind)
-                assert((_SkillLoadoutPolicyLogic:PlacementGrade(skill) == "ULTIMATE") == (entry.grade == "ULTIMATE"))
+                -- Hidden/dimensional boss ULTIMATE-grade skills keep the ACTIVE slot type (fixture placement=COMMON).
+                local placement = entry.placement or (entry.grade == "ULTIMATE" and "ULTIMATE" or "COMMON")
+                assert(_SkillLoadoutPolicyLogic:PlacementGrade(skill) == placement, entry.targetId)
                 assert(skill.acquisitionEnabled and skill.parameters.v2 ~= nil)
                 assert(_SkillDefinitionCatalogLogic:CanonicalSkillId(entry.sourceId) == entry.targetId)
                 local alias = string.gsub(entry.sourceId, "^skill_monster_", "MONSTER_")
@@ -44,7 +46,7 @@ class Replacements(unittest.TestCase):
     def test_every_owned_skill_and_mastery_migrates_once(self):
         self.h.lua.execute('''
             for _, entry in ipairs(replacements) do
-                local slot = entry.grade == "ULTIMATE" and "slot5" or "slot3"
+                local slot = (entry.placement or entry.grade) == "ULTIMATE" and "slot5" or "slot3"
                 local ch = {characterId="migration", promotion=4, uniqueSkillId="unique_v2_vitality",
                     skillSlots={[slot]=entry.sourceId},
                     skillSlotMetadata={[slot]={skillId=entry.sourceId,masteryLevel=4,masteryExp=77,source="INHERITED"}}}
@@ -69,7 +71,8 @@ class Replacements(unittest.TestCase):
                 assert(_CharacterDomainLogic:MigrateRetiredSlotSkills(ch))
                 assert(ch.skillSlots[currentSlot]==target and ch.skillSlots[oldSlot]~=target)
                 local replacement=_MonsterSkillCatalogLogic:Get(ch.skillSlots[oldSlot])
-                assert(replacement.grade=="RARE" and replacement.skillType=="ACTIVE")
+                -- Same rarity as the converged target (root_crush, EPIC since the 2026-10-03 regrade).
+                assert(replacement.grade=="EPIC" and replacement.skillType=="ACTIVE")
                 assert(not _CharacterDomainLogic:MigrateRetiredSlotSkills(ch))
                 assert(_SkillLoadoutPolicyLogic:ValidateLoadout(ch,{stats={}}).ok)
             end

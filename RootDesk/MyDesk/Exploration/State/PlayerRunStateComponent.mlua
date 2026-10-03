@@ -10,6 +10,7 @@ script PlayerRunStateComponent extends Component
 	method void Hydrate(string payloadJson)
 		-- Loads validated persisted data into the owning component cache.
 		self:RestorePayload(payloadJson or "")
+		self:EnsureEphemeralRuntimeState()
 		if self.PayloadJson == "" then
 			return
 		end
@@ -68,53 +69,30 @@ script PlayerRunStateComponent extends Component
 		if self._T.ephemeralRuns == nil then self._T.ephemeralRuns = {} end
 		if self._T.ephemeralDrafts == nil then self._T.ephemeralDrafts = {} end
 		if self._T.ephemeralSettlementDrafts == nil then self._T.ephemeralSettlementDrafts = {} end
+		if isvalid(self.Entity) then
+			_ExplorationEquipmentReservationDomainLogic:Attach(self.Entity.Id, "MANUAL", self._T.ephemeralRuns)
+		end
 		return self._T
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean ReservationBlocksEquipment(table reservation, string itemInstanceId, string targetCharacterId)
-		if type(reservation) ~= "table" or type(reservation.memberIds) ~= "table"
-			or type(reservation.itemIdsByMember) ~= "table" then return false end
-		for _, memberId in ipairs(reservation.memberIds) do
-			if memberId == targetCharacterId then return false end
-		end
-		for _, memberId in ipairs(reservation.memberIds) do
-			for _, reservedId in ipairs(reservation.itemIdsByMember[memberId] or {}) do
-				if reservedId == itemInstanceId then return true end
-			end
-		end
-		return false
+		-- Preserve the component facade while the read-only reservation rule has one lower owner.
+		return _ExplorationEquipmentReservationDomainLogic:Blocks(reservation, itemInstanceId, targetCharacterId)
 	end
-
 	@ExecSpace("ServerOnly")
 	method table CheckExplorationEquipmentReservation(string itemInstanceId, string targetCharacterId)
-		-- Read only: account requests serialize this check with inventory mutations and dispatch.
+		-- Keep the existing account-serialized caller contract and fail closed if the pending-job owner is absent.
 		if type(itemInstanceId) ~= "string" or itemInstanceId == ""
 			or type(targetCharacterId) ~= "string" or targetCharacterId == "" then
 			return { ok = false, code = "RESERVATION_QUERY_INVALID" }
 		end
+		if not isvalid(self.Entity) then return { ok = false, code = "DOMAIN_MISSING" } end
 		local pending = self.Entity:GetComponent("script.PendingJobComponent")
 		if pending == nil then return { ok = false, code = "DOMAIN_MISSING" } end
-		local manualRuns = self._T ~= nil and self._T.ephemeralRuns or nil
-		for _, record in pairs(manualRuns or {}) do
-			local data = record.data
-			local active = type(data) == "table" and (data.state == "ACTIVE"
-				or data.state == "ACTIVE_WAITING_INPUT" or data.state == "FINISHED_UNCLAIMED")
-			if active and self:ReservationBlocksEquipment(record.equipmentReservation,
-				itemInstanceId, targetCharacterId) then
-				return { ok = false, code = "EQUIPMENT_RESERVED_FOR_EXPLORATION" }
-			end
-		end
-		local autoRuns = pending._T ~= nil and pending._T.ephemeralAutoRuns or nil
-		for _, record in pairs(autoRuns or {}) do
-			if type(record.job) == "table"
-				and (record.job.state == "RUNNING" or record.job.state == "CLAIMABLE")
-				and self:ReservationBlocksEquipment(record.equipmentReservation,
-					itemInstanceId, targetCharacterId) then
-				return { ok = false, code = "EQUIPMENT_RESERVED_FOR_EXPLORATION" }
-			end
-		end
-		return { ok = true, code = "OK" }
+		local state = self:EnsureEphemeralRuntimeState()
+		_ExplorationEquipmentReservationDomainLogic:Attach(self.Entity.Id, "AUTO", pending._T ~= nil and pending._T.ephemeralAutoRuns or {})
+		return _ExplorationEquipmentReservationDomainLogic:Check(self.Entity.Id, itemInstanceId, targetCharacterId)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -187,7 +165,8 @@ script PlayerRunStateComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table PrepareEphemeralRuntime(table fullDataIn, string currentMode, string originMode,
 			string operationId, integer headerRevision)
-		local fullData = _MasterDataValueLogic:CopyJsonSafe(fullDataIn)
+		-- RAM drafts must retain empty combat collections; JSON pruning belongs to the durable header only.
+		local fullData = _MasterDataValueLogic:CopyValue(fullDataIn)
 		if fullData == nil or type(fullData.run) ~= "table" or (fullData.run.runId or "") == "" then
 			return { ok = false, code = "EPHEMERAL_RUNTIME_INVALID" }
 		end
@@ -257,16 +236,18 @@ script PlayerRunStateComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table CreateEphemeralRuntimeWorkingCopy(string runId)
+		-- Keep shield/status/cooldown containers intact across detached runtime commands.
 		local data = self:GetEphemeralRuntimeData(runId)
 		if data == nil then return nil end
-		return _MasterDataValueLogic:CopyJsonSafe(data)
+		return _MasterDataValueLogic:CopyValue(data)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean ReplaceEphemeralRuntimeData(string runId, table dataIn)
+		-- Publish a detached memory copy, preserving empty collections required by the next battle tick.
 		local state = self:EnsureEphemeralRuntimeState()
 		local record = state.ephemeralRuns[runId]
-		local data = _MasterDataValueLogic:CopyJsonSafe(dataIn)
+		local data = _MasterDataValueLogic:CopyValue(dataIn)
 		if record == nil or data == nil or type(data.run) ~= "table" or data.run.runId ~= runId then return false end
 		data.run.storageModel = "EPHEMERAL_RUN_V1"
 		data.run.currentMode = record.mode or data.run.currentMode or "MANUAL"
@@ -1232,4 +1213,9 @@ script PlayerRunStateComponent extends Component
 		return _HttpService:JSONDecode(self.PayloadJson)
 	end
 
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Release the reservation observer when this engine entity goes away.
+		_ExplorationEquipmentReservationDomainLogic:Detach(self.Entity.Id, "MANUAL")
+	end
 end

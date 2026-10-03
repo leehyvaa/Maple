@@ -189,8 +189,8 @@ script LiveAutoExplorationApplicationLogic extends Logic
 			local battle = self:PendingBattle(session)
 			if command == "AUTO_STEP" then
 				if battle ~= nil or session.finished or DateTime.UtcNow.Elapsed < (job.nextStepUtcMs or 0) then return self:Response(owner, job, session) end
-				local beforeStepJob = _MasterDataValueLogic:CopyJsonSafe(job)
-				local beforeStepSession = _MasterDataValueLogic:CopyJsonSafe(session)
+				local beforeStepJob = _MasterDataValueLogic:CopyValue(job)
+				local beforeStepSession = _MasterDataValueLogic:CopyValue(session)
 				local advanced = self:Advance(session, job)
 				if not advanced.ok then
 					if runtime ~= nil and beforeStepJob ~= nil and beforeStepSession ~= nil then
@@ -292,8 +292,8 @@ script LiveAutoExplorationApplicationLogic extends Logic
 		if runtime == nil or runtime.job ~= job or runtime.session ~= session then
 			return _ExplorationResultCodecLogic:Failure("EPHEMERAL_RUNTIME_MISMATCH", "", job.version)
 		end
-		local draftJob = _MasterDataValueLogic:CopyJsonSafe(job)
-		local draftSession = _MasterDataValueLogic:CopyJsonSafe(session)
+		local draftJob = _MasterDataValueLogic:CopyValue(job)
+		local draftSession = _MasterDataValueLogic:CopyValue(session)
 		if draftJob == nil or draftSession == nil then
 			return _ExplorationResultCodecLogic:Failure("EPHEMERAL_RUNTIME_INVALID", "", job.version)
 		end

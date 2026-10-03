@@ -63,6 +63,11 @@ script CombatDamageCalculationLogic extends Logic
 		for key, value in pairs(effect) do
 			result[key] = value
 		end
+		if result.basis == "WEAPON_ATTACK_TYPE" then
+			local basic = owner ~= nil and owner.basicSkill or nil
+			local basicEffect = basic ~= nil and basic.effect or nil
+			result.damageType = basicEffect ~= nil and basicEffect.damageType == "MAGICAL" and "MAGICAL" or "PHYSICAL"
+		end
 		if (result.element == nil or result.element == "") and source.attackElement ~= nil and source.attackElement ~= "" then
 			result.element = source.attackElement
 			result.elementShareBp = source.elementShareBp or 0

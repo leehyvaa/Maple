@@ -915,6 +915,9 @@ script PendingJobSupportLogic extends Logic
 	method table SupportEnsureEphemeralAutoRuntimeState(table pendingJobs)
 		if pendingJobs._T == nil then pendingJobs._T = {} end
 		if pendingJobs._T.ephemeralAutoRuns == nil then pendingJobs._T.ephemeralAutoRuns = {} end
+		if isvalid(pendingJobs.Entity) then
+			_ExplorationEquipmentReservationDomainLogic:Attach(pendingJobs.Entity.Id, "AUTO", pendingJobs._T.ephemeralAutoRuns)
+		end
 		if pendingJobs._T.ephemeralAutoDrafts == nil then pendingJobs._T.ephemeralAutoDrafts = {} end
 		return pendingJobs._T
 	end
@@ -926,7 +929,7 @@ script PendingJobSupportLogic extends Logic
 			return { ok = false, code = "EQUIPMENT_RESERVATION_INVALID" }
 		end
 		local data = inventory:GetData()
-		local runState = ownerEntity:GetComponent("script.PlayerRunStateComponent")
+		local runState = _ExplorationEquipmentReservationDomainLogic:GetViews(ownerEntity.Id)
 		if type(data) ~= "table" or type(data.items) ~= "table"
 			or type(data.equippedByCharacter) ~= "table" or runState == nil then
 			return { ok = false, code = "DOMAIN_MISSING" }
@@ -943,7 +946,7 @@ script PendingJobSupportLogic extends Logic
 				local item = itemId ~= "" and data.items[itemId] or nil
 				if _InventoryEquipmentBindingPolicyLogic:IsValidEquippedItem(item, memberId)
 					and item.bonuses ~= nil then
-					local check = runState:CheckExplorationEquipmentReservation(itemId, memberId)
+					local check = _ExplorationEquipmentReservationDomainLogic:Check(ownerEntity.Id, itemId, memberId)
 					if not check.ok then return { ok = false, code = check.code } end
 					table.insert(ids, itemId)
 				end
@@ -1043,9 +1046,10 @@ script PendingJobSupportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table SupportPrepareEphemeralAutoRuntime(table pendingJobs, table jobIn, table sessionIn,
 			table frozenIn, table reservationIn)
-		local job = _MasterDataValueLogic:CopyJsonSafe(jobIn)
-		local session = _MasterDataValueLogic:CopyJsonSafe(sessionIn)
-		local frozen = _MasterDataValueLogic:CopyJsonSafe(frozenIn)
+		-- These are live RAM copies: keep empty combat collections until the header/storage projection.
+		local job = _MasterDataValueLogic:CopyValue(jobIn)
+		local session = _MasterDataValueLogic:CopyValue(sessionIn)
+		local frozen = _MasterDataValueLogic:CopyValue(frozenIn)
 		if job == nil or session == nil or frozen == nil or session.jobId ~= job.jobId then return { ok = false, code = "EPHEMERAL_AUTO_RUNTIME_INVALID" } end
 		job.storageModel = "EPHEMERAL_RUN_V1" job.originMode = "LIVE_AUTO" job.currentMode = "LIVE_AUTO"
 		job.headerRevision = job.headerRevision or 1

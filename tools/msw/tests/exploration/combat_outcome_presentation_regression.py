@@ -17,10 +17,18 @@ class CombatOutcomeRegression(unittest.TestCase):
         self.h.load_class('PlacementCombatEffectsPresenterLogic', {'Install', 'GetContext', 'QueueImpact', 'ReleasePassiveEffects'})
         self.h.load_class('ManualExplorationProjectionPolicyLogic', {'ProjectClientCombatDefeat'})
         self.h.load_class('ManualRewardSummaryHandoffLogic', {'PresentStaged', 'Consume'})
+        def normalize(text):
+            # Mirrors PresentationCopyCatalogLogic:NormalizeText — whitespace-sensitive
+            # Locale*Data cells keep literal CSV transport quotes that the client strips.
+            text = text or ''
+            if len(text) >= 2 and text[0] == '"' and text[-1] == '"':
+                text = text[1:-1]
+            return text.replace('\\n', '\n')
+
         locale = {}
         for path in (ROOT / 'RootDesk/MyDesk/Data/Catalogs').glob('Locale*Data.csv'):
             with path.open(encoding='utf-8-sig', newline='') as stream:
-                locale.update({row['Key']: row['ko'].replace('\\n', '\n') for row in csv.DictReader(stream)})
+                locale.update({row['Key']: normalize(row['ko']) for row in csv.DictReader(stream)})
         self.h.lua.globals()._PresentationCopyCatalogLogic = self.h.lua.table_from(
             {'Text': lambda _, key: locale.get(key, key)})
         self.h.lua.execute('''
