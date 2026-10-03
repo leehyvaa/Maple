@@ -132,8 +132,10 @@ script FacilityJobDomainLogic extends Logic
 		if kind == "HEAL_HEAVY" and character.injury.severity ~= "HEAVY" then
 			return { ok = false, code = "INJURY_MISMATCH" }
 		end
+		-- Promotion and retirement both need the level cap of the current promotion (Lv10, 20, 30, ...).
+		local levelCap = _CharacterLifecycleCatalogLogic:GetLevelCap(character.promotion)
 		if kind == "PROMOTE" then
-			if character.level < _CharacterProgressionRepositoryLogic:GetMaxLevel() then
+			if levelCap < 1 or character.level < levelCap then
 				return { ok = false, code = "LEVEL_REQUIRED" }
 			end
 			if character.promotion >= _CharacterLifecycleCatalogLogic:GetMaxPromotion() then
@@ -146,7 +148,7 @@ script FacilityJobDomainLogic extends Logic
 				return { ok = false, code = "GENERAL_UNIQUE_POOL_EMPTY" }
 			end
 		end
-		if kind == "RETIRE" and character.level < _CharacterProgressionRepositoryLogic:GetMaxLevel() then
+		if kind == "RETIRE" and (levelCap < 1 or character.level < levelCap) then
 			return { ok = false, code = "RETIRE_LEVEL_REQUIRED" }
 		end
 		return { ok = true }
@@ -154,16 +156,14 @@ script FacilityJobDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer GetClinicInstantGoldCost(table character)
-		-- Prices progression continuously across promotion resets; never consumes clinic materials.
+		-- Prices progression linearly over the continuous level range; never consumes clinic materials.
 		if character == nil then return 0 end
 		local rule = _CharacterLifecycleCatalogLogic:GetLifecycleRule()
 		local maxLevel = _CharacterProgressionRepositoryLogic:GetMaxLevel()
-		local maxPromotion = _CharacterLifecycleCatalogLogic:GetMaxPromotion()
 		if rule == nil or maxLevel < 1 then return 0 end
-		local promotion = math.max(0, math.min(maxPromotion, math.floor(character.promotion or character.rank or 0)))
 		local level = math.max(1, math.min(maxLevel, math.floor(character.level or 1)))
-		local progress = promotion * maxLevel + level - 1
-		local maximum = math.max(1, maxPromotion * maxLevel + maxLevel - 1)
+		local progress = level - 1
+		local maximum = math.max(1, maxLevel - 1)
 		return math.min(rule.clinicInstantMaxGold, rule.clinicInstantBaseGold
 			+ math.ceil((rule.clinicInstantMaxGold - rule.clinicInstantBaseGold) * progress / maximum / rule.clinicInstantStepGold) * rule.clinicInstantStepGold)
 	end
@@ -367,19 +367,12 @@ script FacilityJobDomainLogic extends Logic
 			_CharacterGenerationCatalogLogic:StableHash("general-unique-promotion:"
 				.. tostring(job.jobId or "") .. ":" .. tostring(job.seed or 0) .. ":" .. character.characterId))
 		if not acquired.ok then return { ok = false, code = acquired.code } end
-		local unlockedAfterPromotion = character.uniqueSkillLevel
 		character.promotion += 1
 		character.potential = math.min(lifecycleRule.promotionPotentialCap,
 			character.potential + _FacilityTrainingPolicyLogic:GetPotentialGain(character.potential))
-		character.level = 1
-		character.exp = character.overflowExp or 0
+		-- Promotion keeps the level and only lifts the level cap; EXP gained at the old cap was never banked.
+		character.exp = 0
 		character.overflowExp = 0
-		if character.exp > 0 then
-			-- Overflow already granted run mastery at settlement; only consume the banked character XP.
-			_SettlementRewardPolicyLogic:ApplyExperienceToCharacter(character, 0, "promotion-overflow:" .. job.jobId)
-		end
-		-- Overflow experience can normalize the character again; never unlock twice in that path.
-		character.uniqueSkillLevel = unlockedAfterPromotion
 		local candidateTag = _FacilityScoutPolicyLogic:RollPersonalityTag(
 			_DeterministicRandomLogic:LegacyFacilityPersonalitySeedV1(job.seed, 1))
 		if candidateTag == (character.personalityTag or "") then

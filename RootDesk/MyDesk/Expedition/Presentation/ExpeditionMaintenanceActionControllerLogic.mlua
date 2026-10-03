@@ -415,17 +415,18 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 		if runningId ~= "" then return { mode = "RUNNING", jobId = runningId,
 			canAccelerate = self:CanAcceleratePromotion(snapshot, runningId), characterName = character.displayName or character.name or characterId } end
 		local rules = snapshot.facilityRules ~= nil and snapshot.facilityRules.promotionRules or {}
-		local maxLevel = rules.maxLevel or 0
-		if maxLevel < 1 then return { mode = "INVALID" } end
 		if (character.promotion or 0) >= (rules.maxPromotion or 0) then
 			return { mode = "PROMOTION_MAX", characterName = character.displayName or character.name or characterId }
 		end
 		local promotion = character.promotion or 0
 		local rule = (rules.byPromotion or {})[promotion] or (rules.byPromotion or {})[tostring(promotion)]
 		if rule == nil then return { mode = "INVALID" } end
+		-- Each promotion opens at its own level cap (Lv10, 20, 30, 40).
+		local requiredLevel = rule.requiredLevel or 0
+		if requiredLevel < 1 then return { mode = "INVALID" } end
 
 		local currentLevel = character.level or 1
-		local isLevelSufficient = currentLevel >= maxLevel
+		local isLevelSufficient = currentLevel >= requiredLevel
 
 		local wallet = snapshot.wallet or {}
 		local stackables = snapshot.inventory ~= nil and snapshot.inventory.stackables or {}
@@ -476,7 +477,7 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 			fromPromotion = promotion,
 			toPromotion = promotion + 1,
 			currentLevel = currentLevel,
-			requiredLevel = maxLevel,
+			requiredLevel = requiredLevel,
 			isLevelSufficient = isLevelSufficient,
 			canAfford = canAfford,
 			canPromote = canPromote,

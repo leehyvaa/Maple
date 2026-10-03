@@ -34,19 +34,6 @@ script FacilityPromotionCatalogLogic extends Logic
 		return { itemId = itemId, itemAmount = itemAmount, reductionMs = source.durationMs }
 	end
 
-	@ExecSpace("ServerOnly")
-	method integer GetPromotionRequiredExp(integer level, integer promotion)
-		-- Applies the authored lifecycle growth multiplier to the level-growth row.
-		if not _CharacterProgressionRepositoryLogic:EnsureLoaded() then
-			return 0
-		end
-		local row = _CharacterProgressionRepositoryLogic:GetLevelGrowth(level)
-		if row == nil then
-			return 0
-		end
-		return _CharacterLifecycleCatalogLogic:ComputeRequiredExp(row.requiredExp, promotion)
-	end
-
 	-- `SplitCostEntries` / `SplitPromotionCosts` lived here and answered "which store owns this cost
 	-- id" by asking two catalogs in a fixed order. `ResourceLedgerDomainLogic` now owns that question
 	-- for every counted resource in the game, so keeping a second classifier here would recreate the

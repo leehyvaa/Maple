@@ -1,6 +1,45 @@
 @Logic
 script CharacterDomainLogic extends Logic
 
+	-- levelVersion 2: one continuous level (1~50). Absent: legacy saves where promotion reset level to 1.
+	property integer ContinuousLevelVersion = 2
+
+	@ExecSpace("ServerOnly")
+	method boolean ConvertLegacyLevel(table character)
+		-- One-time shift of a legacy (promotion, 1~10) level onto the continuous scale; marker keeps it idempotent.
+		if character == nil or character.levelVersion == self.ContinuousLevelVersion then
+			return false
+		end
+		if character.level == nil then
+			-- Archived records without a level (old hall of fame) have nothing to shift.
+			character.levelVersion = self.ContinuousLevelVersion
+			return true
+		end
+		local promotion = math.max(0, math.floor(character.promotion or character.rank or 0))
+		local base = 0
+		if promotion > 0 then
+			base = _CharacterLifecycleCatalogLogic:GetLevelCap(promotion - 1)
+			-- Without the promotion catalog the shift is unknown; leave the record for the next load.
+			if base < 1 then return false end
+		end
+		character.level = math.max(1, math.floor(character.level)) + base
+		if character.overflowExp ~= nil then character.overflowExp = 0 end
+		local pending = character.pendingLevelUps
+		if type(pending) == "table" and type(pending.offersById) == "table" then
+			for key, offer in pairs(pending.offersById) do
+				if key ~= "schemaVersion" and type(offer) == "table" and type(offer.level) == "number" then
+					offer.level += base
+				end
+			end
+		end
+		if type(character.career) == "table" then
+			-- Levels never drop on the continuous scale, so the current level is the career best.
+			character.career.maxLevel = character.level
+		end
+		character.levelVersion = self.ContinuousLevelVersion
+		return true
+	end
+
 	@ExecSpace("ServerOnly")
 	method string ResolveDefaultUniqueSkillId(table character)
 		-- Repairs known retired unique skills from the frozen family order.
@@ -104,6 +143,9 @@ script CharacterDomainLogic extends Logic
 		end
 		if character.overflowExp == nil then
 			character.overflowExp = 0
+			changed = true
+		end
+		if self:ConvertLegacyLevel(character) then
 			changed = true
 		end
 		if character.potential == nil then
@@ -476,6 +518,8 @@ script CharacterDomainLogic extends Logic
 			return nil
 		end
 		local copy = _HttpService:JSONDecode(_HttpService:JSONEncode(character))
+		-- Listings saved before continuous levels still carry the per-promotion level.
+		self:ConvertLegacyLevel(copy)
 		copy.displayName = self:ResolveDisplayName(copy)
 		copy.runLockId = ""
 		copy.instructorId = ""

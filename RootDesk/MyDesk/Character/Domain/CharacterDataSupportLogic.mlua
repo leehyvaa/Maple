@@ -215,19 +215,14 @@ script CharacterDataSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer ResolveStarterHighPotentialIndex(string ownerProfileCode)
-		-- Selects one stable high-potential slot independent of authored roster order.
-		local indexed = {}
+		-- Starters have fixed specs: the first authored roster entry (sortOrder 1) always owns the
+		-- high-potential slot, so every account starts with the same three characters.
+		-- ownerProfileCode is kept for the call contract used by probes and the save manager.
 		local starterRoster = _CharacterProgressionRepositoryLogic:GetStarterRoster()
-		for rosterIndex, starter in ipairs(starterRoster) do
-			table.insert(indexed, { rosterIndex = rosterIndex, characterId = starter.characterId or "" })
-		end
-		if #indexed == 0 then
+		if #starterRoster == 0 or ownerProfileCode == nil then
 			return 0
 		end
-		table.sort(indexed, function(a, b) return a.characterId < b.characterId end)
-		local seed = _CharacterGenerationCatalogLogic:StableHash(
-			(ownerProfileCode or "") .. ":starter-potential")
-		return indexed[(seed % #indexed) + 1].rosterIndex
+		return 1
 	end
 
 	@ExecSpace("ServerOnly")
@@ -246,7 +241,18 @@ script CharacterDataSupportLogic extends Logic
 		-- every roster entry. Read once; the per-entry choice between them stays in the loop.
 		local highPotential = _CharacterGenerationCatalogLogic:GetRuleInteger("STARTER_HIGH_POTENTIAL", 0)
 		local standardPotential = _CharacterGenerationCatalogLogic:GetRuleInteger("STARTER_STANDARD_POTENTIAL", 0)
+		-- Starters carry the authored first-stage unique skill so the onboarding skill-stone synergy is
+		-- identical for every account; only first-stage generation skills are accepted.
+		local stageOneSkills = {}
+		for _, skillId in ipairs(_UniqueSkillEvolutionCatalogLogic:GetGenerationIdsForStage(1)) do
+			stageOneSkills[skillId] = true
+		end
 		for starterIndex, starter in ipairs(starterRoster) do
+			if stageOneSkills[starter.uniqueSkillId or ""] ~= true then
+				log_error("DE-DATA STARTER_UNIQUE_SKILL_INVALID id=" .. tostring(starter.characterId)
+					.. " skill=" .. tostring(starter.uniqueSkillId))
+				return { ok = false }
+			end
 			local template = _CharacterTemplateCatalogLogic:Get(starter.templateId)
 			if template == nil then
 				log_error("DE-DATA STARTER_TEMPLATE_MISSING id=" .. starter.templateId)
@@ -270,7 +276,7 @@ script CharacterDataSupportLogic extends Logic
 					generationSeed, nil, nil, nil),
 				level = 1, ability = template.ability,
 				potential = starterIndex == highPotentialIndex and highPotential or standardPotential,
-				uniqueSkillId = _CombatSkillCatalogLogic:SelectUniqueSkillId("COMMON", generationSeed),
+				uniqueSkillId = starter.uniqueSkillId,
 				uniqueSkillLevel = 1,
 				stats = stats,
 				skillSlots = { slot1 = "", slot2 = "", slot3 = "", slot4 = "", slot5 = "" },

@@ -219,6 +219,20 @@ def _max_character_level(snapshot: Any) -> int | None:
     return max(levels) if levels else None
 
 
+def promotion_level_cap(snapshot: Any, promotion: int) -> int | None:
+    """Level a character must reach before promoting from `promotion` (continuous 1..max scale)."""
+    try:
+        for row in snapshot.rows("PromotionProgressionData"):
+            if int(row["promotion"]) == int(promotion) and str(row.get("enabled", "true")).lower() == "true":
+                cap = row.get("levelCap")
+                if cap not in (None, ""):
+                    return int(cap)
+    except (KeyError, TypeError, ValueError):
+        pass
+    # Fixtures without per-tier caps keep the single max-level gate.
+    return _max_character_level(snapshot)
+
+
 def _max_promotion(snapshot: Any) -> int | None:
     try:
         promotions = [int(row["promotion"]) for row in snapshot.rows("PromotionProgressionData")
@@ -1132,7 +1146,8 @@ def plan_maintenance(snapshot: Any, state: dict[str, Any], profile: dict[str, An
             continue
 
         promotion = int(character.get("promotion", character.get("rank", 0)) or 0)
-        if (auto_promote and max_level is not None and int(character.get("level", 0) or 0) >= max_level
+        level_cap = promotion_level_cap(snapshot, promotion) if max_level is not None else None
+        if (auto_promote and level_cap is not None and int(character.get("level", 0) or 0) >= level_cap
                 and (max_promotion is None or promotion < max_promotion)):
             promotion_recipe = promotion_requirements(snapshot, promotion)
             reserves_member = promotion_recipe is not None and promotion_recipe["duration_ms"] > 0

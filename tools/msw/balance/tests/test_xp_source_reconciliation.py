@@ -55,15 +55,12 @@ def _csv_rows(name: str) -> list[dict[str, str]]:
 
 
 class XpSourceReconciliationTests(unittest.TestCase):
-    def test_level9_boundary_uses_authored_1240_requirement_and_moves_surplus_to_overflow(self) -> None:
+    def test_level9_boundary_uses_authored_1240_requirement_and_discards_surplus_at_cap(self) -> None:
         levels = {int(row["level"]): int(row["requiredExp"]) for row in _csv_rows("LevelGrowthData.csv")}
-        promotions = {int(row["promotion"]): int(row["requiredExpMultiplierBp"])
+        level_caps = {int(row["promotion"]): int(row["levelCap"])
                       for row in _csv_rows("PromotionProgressionData.csv") if row["enabled"] == "true"}
-        lifecycle_rule = next(row for row in _csv_rows("CharacterLifecycleRuleData.csv")
-                              if row["enabled"] == "true")
-        scale = int(lifecycle_rule["promotionMultiplierScaleBp"])
-        round_unit = int(lifecycle_rule["promotionRequiredExpRoundUnit"])
         self.assertEqual(levels[9], 1240)
+        self.assertEqual(level_caps[0], 10)
 
         h = create_harness()
         repository = h.lua.table_from({
@@ -72,17 +69,15 @@ class XpSourceReconciliationTests(unittest.TestCase):
             "GetLevelGrowth": lambda _, level: h.lua.table_from({"requiredExp": levels[int(level)]}),
         })
         lifecycle = h.lua.table_from({
-            "GetMaxPromotion": lambda _: max(promotions),
-            "ComputeRequiredExp": lambda _, base, promotion: int(
-                ((int(base) * promotions[int(promotion)] + scale - 1) // scale + round_unit - 1)
-                // round_unit * round_unit),
+            "GetMaxPromotion": lambda _: max(level_caps),
+            "GetLevelCap": lambda _, promotion: level_caps.get(int(promotion), 0),
         })
         h.lua.globals()._CharacterProgressionRepositoryLogic = repository
         h.lua.globals()._CharacterLifecycleCatalogLogic = lifecycle
         h.lua.globals()._SkillMasteryProgressPolicyLogic = h.lua.table_from({
             "GrantRunMasteryExp": lambda *_: None,
         })
-        policy = h.load_class("SettlementRewardPolicyLogic", {"RequiredExpForPromotion", "ApplyExperienceToCharacter"})
+        policy = h.load_class("SettlementRewardPolicyLogic", {"RequiredExpForLevel", "ApplyExperienceToCharacter"})
 
         def character(exp: int):
             return h.lua.table_from({
@@ -103,11 +98,13 @@ class XpSourceReconciliationTests(unittest.TestCase):
         self.assertEqual(int(exact["overflowExp"]), 0)
         self.assertEqual(int(exact["pendingLevelUps"]["count"]), 1)
 
+        # The promotion level cap discards surplus XP instead of banking it.
         surplus = character(1239)
         policy.ApplyExperienceToCharacter(policy, surplus, 101, "lv9-surplus")
         self.assertEqual(int(surplus["level"]), 10)
         self.assertEqual(int(surplus["exp"]), 0)
-        self.assertEqual(int(surplus["overflowExp"]), 100)
+        self.assertEqual(int(surplus["overflowExp"]), 0)
+
     def test_actual_monster_hunt_xp_matches_independent_authored_source_call(self) -> None:
         scratch = tempfile.TemporaryDirectory(prefix="activity-xp-source-")
         self.addCleanup(scratch.cleanup)

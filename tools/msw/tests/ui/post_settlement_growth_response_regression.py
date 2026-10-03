@@ -135,7 +135,9 @@ class PostSettlementGrowthResponseRegression(unittest.TestCase):
             "Request", "RequestPopup", "DispatchPendingRoute", "DispatchRoute", "HasRoute"})
         self.h.load_class("UIScreenCoordinatorLogic", {"SupportRegisterHubScreenHandlers"})
         self.h.load_class("HeadquartersUILogic", {"Open"})
-        self.h.load_class("UIScreenStateLogic", {"Navigate", "OpenExclusive"})
+        self.h.load_class("UIScreenStateLogic", {
+            "Navigate", "OpenExclusive", "ResolveModalUnderlayPath", "IsMediumScreen", "IsPopupRoot",
+            "HideModalRootsExcept", "ReleaseModalUnderlay", "RaiseModalAbove"})
         self.lua.execute("authoredStateNavigate=_UIScreenStateLogic.Navigate; authoredOpenExclusive=_UIScreenStateLogic.OpenExclusive")
         self.lua.execute(
             """
@@ -183,8 +185,11 @@ class PostSettlementGrowthResponseRegression(unittest.TestCase):
             -- Engine entities, event delivery, animation and ancillary HQ reads are ports.
             local transition = _UITransitionLogic
             local hq = _HeadquartersUILogic
-            local home = {Enable=false,Id='home'}
+            local home = {Enable=false,Id='home',CanvasGroupComponent={Interactable=true}}
             local skill = {Enable=false,Id='skill'}
+            -- SKILL_CHOICE is an M window, so opening it from HOME keeps HOME under its dim.
+            _UIScreenDismissCatalogLogic={GetEntries=function() return {
+                {screen='SKILL_CHOICE|RETIREMENT',owner='SKILL_CHOICE/Window',size='M'}} end}
             hq.ScreenRoot=home
             hq.EnsureInitialized=function() end
             hq.Navigate=function(_,section) hq.CurrentScreen=section end
@@ -204,6 +209,7 @@ class PostSettlementGrowthResponseRegression(unittest.TestCase):
             end}
             _UIScreenStateLogic.Find=function(_,path) return _EntityService:GetEntityByPath(path) end
             _UIScreenStateLogic.HideModalRoots=function() home.Enable=false; skill.Enable=false end
+            _UIScreenStateLogic.GetModalRootPaths=function() return {'PRODUCT_HOME','SKILL_CHOICE'} end
             _UIScreenStateLogic.HideLegacyControls=function() end
             _UIScreenStateLogic.SetEnabled=function(_,path,value)
                 local root=_EntityService:GetEntityByPath(path); if root~=nil then root.Enable=value end
@@ -259,6 +265,8 @@ class PostSettlementGrowthResponseRegression(unittest.TestCase):
             assert(initialOpened and fadeTimers>0)
             assert(q.Active and #routes==2 and routes[2].action=='OPEN_SKILL_CHOICE')
             assert(_UIScreenStateLogic.CurrentScreen=='SKILL_CHOICE')
+            assert(home.Enable and skill.Enable and _UIScreenStateLogic.ProductHomeUnderlay)
+            assert(home.CanvasGroupComponent.Interactable==false)
             """
         )
 

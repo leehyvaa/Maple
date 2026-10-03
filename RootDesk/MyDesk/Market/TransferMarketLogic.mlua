@@ -196,9 +196,14 @@ script TransferMarketLogic extends Logic
 		if archetype == nil then
 			return nil
 		end
-		local level = self:RollMarketNpcRange(seed, self:Rule("DAILY_LEVEL_SALT"), archetype.levelMin, archetype.levelMax)
 		local promotion = self:RollMarketNpcRange(seed, self:Rule("DAILY_PROMOTION_SALT"),
 			archetype.promotionMin, archetype.promotionMax)
+		-- Levels are continuous; keep the roll inside the band this promotion can legally hold.
+		local levelCap = _CharacterLifecycleCatalogLogic:GetLevelCap(promotion)
+		local bandFloor = promotion > 0 and _CharacterLifecycleCatalogLogic:GetLevelCap(promotion - 1) or 1
+		local levelLow = math.min(levelCap, math.max(bandFloor, archetype.levelMin))
+		local levelHigh = math.max(levelLow, math.min(levelCap, archetype.levelMax))
+		local level = self:RollMarketNpcRange(seed, self:Rule("DAILY_LEVEL_SALT"), levelLow, levelHigh)
 		local potential = self:RollMarketNpcRange(seed, self:Rule("DAILY_POTENTIAL_SALT"),
 			archetype.potentialMin, archetype.potentialMax)
 		local variance = self:RollMarketNpcRange(seed, self:Rule("DAILY_VARIANCE_SALT"), 0, archetype.abilityVarianceMax)
@@ -211,7 +216,7 @@ script TransferMarketLogic extends Logic
 			displayName = _CharacterGenerationCatalogLogic:GetNameBySeed(seed),
 			roleTag = archetype.roleTag, roleLabel = archetype.roleTag,
 			attackType = archetype.attackType, weaponRange = archetype.weaponRangeMilli / self:Rule("WEAPON_RANGE_DIVISOR"),
-			level = level, exp = 0,
+			level = level, levelVersion = _CharacterDomainLogic.ContinuousLevelVersion, exp = 0,
 			overflowExp = 0, promotion = promotion, potential = potential, ability = ability,
 			stats = self:BuildMarketNpcStats(seed, ability),
 			uniqueSkillId = _CombatSkillCatalogLogic:SelectUniqueSkillId(uniqueGrade, seed),

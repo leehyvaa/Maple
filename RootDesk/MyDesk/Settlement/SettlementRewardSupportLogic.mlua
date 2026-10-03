@@ -459,20 +459,14 @@ script SettlementRewardSupportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table SupportMarkFirstNormalEscapeEligibilityOnce(table resourceData, table run)
 		-- Achievement eligibility is durable account state, not a broad dungeon-clear counter.
+		-- The onboarding "first expedition" reward opens when the first STANDARD run is settled with any
+		-- outcome, so a beginner who retreats or is defeated still reaches the skill-stone tutorial.
+		-- The key name is kept because it is persisted in objectiveEligibility and rewardClaims.
 		if resourceData == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
 		if resourceData.rewardClaims ~= nil and resourceData.rewardClaims.FIRST_NORMAL_ESCAPE == true then
 			return { ok = true, code = "ALREADY_CLAIMED", mutated = false }
 		end
-		if run == nil or run.rewardMode ~= "STANDARD" or run.winner ~= "PARTY"
-			or (run.settlementOutcome ~= nil and run.settlementOutcome ~= "" and run.settlementOutcome ~= "SUCCESS") then
-			return { ok = true, code = "NOT_ELIGIBLE", mutated = false }
-		end
-		local party = _SettlementRewardPolicyLogic:GetExplorationParty(run)
-		local terminalState = party ~= nil and (party.state or "") or ""
-		-- Use the authoritative terminal state. ResolveExitCode also has a bossExitReady presentation
-		-- fallback, which is too broad for entitlement because a routed party may still carry that flag.
-		if terminalState ~= "FINISHED_PORT" and terminalState ~= "FINISHED_CENTRAL_GATE"
-			and terminalState ~= "FINISHED_BOSS" then
+		if run == nil or run.rewardMode ~= "STANDARD" then
 			return { ok = true, code = "NOT_ELIGIBLE", mutated = false }
 		end
 		resourceData.objectiveEligibility = resourceData.objectiveEligibility or { schemaVersion = 1 }

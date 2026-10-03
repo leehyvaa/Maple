@@ -133,8 +133,9 @@ def _theme_drop_multiplier(snapshot: CatalogSnapshot, dungeon: dict[str, Any]) -
 
 def _level_curve(snapshot: CatalogSnapshot) -> dict[int, int]:
     result = {int(row["level"]): int(row["requiredExp"]) for row in snapshot.rows("LevelGrowthData")}
-    if not result or max(result) < 10 or result.get(10) != 0:
-        raise InputError("LevelGrowthData does not expose the expected Lv1..10 curve")
+    if (not result or max(result) < 10 or result.get(max(result)) != 0
+            or sorted(result) != list(range(1, max(result) + 1))):
+        raise InputError("LevelGrowthData does not expose a contiguous Lv1..max curve")
     return result
 
 
@@ -1102,8 +1103,9 @@ def _choose_dungeon(dungeons: list[dict[str, Any]], party_power: float) -> dict[
     return eligible[-1] if eligible else dungeons[0]
 
 
-def _promotion_multipliers(snapshot: CatalogSnapshot) -> dict[int, int]:
-    return {int(row["promotion"]): int(row["requiredExpMultiplierBp"])
+def _promotion_level_caps(snapshot: CatalogSnapshot) -> dict[int, int]:
+    """Level cap unlocked by each promotion tier on the continuous Lv1..max scale."""
+    return {int(row["promotion"]): int(row["levelCap"])
             for row in snapshot.rows("PromotionProgressionData")
             if str(row.get("enabled", "true")).lower() == "true"}
 
@@ -1125,33 +1127,24 @@ def _promotion_jobs(snapshot: CatalogSnapshot) -> dict[int, dict[str, Any]]:
     return result
 
 
-def _promotion_required_exp(base: int, promotion: int, multipliers: dict[int, int]) -> int:
-    return int(math.ceil((base * multipliers[promotion] / 10000.0) / 10.0) * 10)
-
-
 def _apply_expected_character_xp(level: int, exp: float, overflow: float, promotion: int, gain: float,
-                                 level_curve: dict[int, int], multipliers: dict[int, int]) -> tuple[int, float, float, list[int]]:
-    max_promotion = max(multipliers)
+                                 level_curve: dict[int, int], level_caps: dict[int, int]) -> tuple[int, float, float, list[int]]:
+    """Mirror SettlementRewardPolicyLogic: XP at the tier level cap is discarded, never banked."""
+    cap = min(max(level_curve), level_caps[promotion])
     gained_levels = []
-    if level >= 10:
-        if promotion < max_promotion:
-            cap = _promotion_required_exp(level_curve[1], promotion + 1, multipliers)
-            overflow = min(float(cap), overflow + max(0.0, gain))
-        return level, 0.0, overflow, gained_levels
+    if level >= cap:
+        return level, 0.0, 0.0, gained_levels
     exp += max(0.0, gain)
-    while level < 10:
-        required = _promotion_required_exp(level_curve[level], promotion, multipliers)
-        if exp + 1e-9 < required:
+    while level < cap:
+        required = level_curve[level]
+        if required <= 0 or exp + 1e-9 < required:
             break
         exp -= required
         level += 1
         gained_levels.append(level)
-    if level >= 10:
-        if promotion < max_promotion:
-            cap = _promotion_required_exp(level_curve[1], promotion + 1, multipliers)
-            overflow = min(float(cap), overflow + exp)
+    if level >= cap:
         exp = 0.0
-    return level, exp, overflow, gained_levels
+    return level, exp, 0.0, gained_levels
 
 
 def _unique_power(snapshot: CatalogSnapshot, promotion: int, member_count: int) -> int:
@@ -1525,14 +1518,14 @@ def _engraving_power(snapshot: CatalogSnapshot, engraving: dict[str, Any] | None
     return float(min(int(engraving["sockets"]), active_days * int(engraving["sockets_per_day"])) * per_socket)
 
 
-def _growth_bottleneck(*, char_level: int, promotion: int, max_promotion: int, promotion_active: bool,
+def _growth_bottleneck(*, char_level: int, level_cap: int, promotion: int, max_promotion: int, promotion_active: bool,
                        promotion_job: dict[str, Any] | None, gold: float, materials: dict[str, float],
                        member_count: int, dungeons: list[dict[str, Any]], frontier: dict[str, Any],
                        is_material_eligible) -> str:
     """Name what currently stops the next growth step, for the plateau report."""
     if promotion_active:
         return "PROMOTION_WAIT"
-    if char_level < 10:
+    if char_level < level_cap:
         return "CHARACTER_XP"
     if promotion < max_promotion and promotion_job is not None:
         missing = sorted(resource_id for resource_id, amount in promotion_job.get("costs", {}).items()
@@ -1690,7 +1683,7 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
     initial_equipment_power = sum(power_context["initial_slots"]["ARMOR"] + power_context["initial_slots"]["ACCESSORY"]) \
         + sum(row["power"] for row in power_context["weapons"])
     level_curve = _level_curve(snapshot)
-    promotion_multipliers = _promotion_multipliers(snapshot)
+    promotion_level_caps = _promotion_level_caps(snapshot)
     promotion_jobs = _promotion_jobs(snapshot)
     member_count = len((initial_state.get("characters") or {}).get("characters", [])) or 3
     energy_cap = _player_resource_rule(snapshot, "ENERGY_MAX")
@@ -1766,7 +1759,7 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
     active_promotion_job: dict[str, Any] | None = None
     materials: dict[str, float] = defaultdict(float)
     gold = 0.0
-    max_promotion = max(promotion_multipliers)
+    max_promotion = max(promotion_level_caps)
     expected_xp_total = 0.0
     rows = []
     exchange_day = -1
@@ -1808,15 +1801,9 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
         promotion += 1
         for member in growth_members:
             member["potential"] = min(100, int(member["potential"]) + _potential_gain(snapshot, int(member["potential"])))
-        char_level = 1
-        char_exp = char_overflow
-        char_overflow = 0.0
-        char_level, char_exp, char_overflow, overflow_levels = _apply_expected_character_xp(
-            char_level, char_exp, char_overflow, promotion, 0.0, level_curve, promotion_multipliers)
-        career_levelups += len(overflow_levels)
-        stat_points_gained_total += _apply_level_stat_points(growth_members, len(overflow_levels))
-        for resolved_level in overflow_levels:
-            skill_distribution = _advance_skill_state(snapshot, skill_distribution, promotion, resolved_level)
+        # Promotion keeps the continuous level and opens the next tier's cap; no XP was banked.
+        char_exp, char_overflow = 0.0, 0.0
+        overflow_levels: list[int] = []
         promotion_events.append({"kind": "PROMOTION_COMPLETE", "promotion_from": previous_rank,
                                  "promotion_to": promotion, "day": day_number,
                                  "time_ms": at_ms, "playtime_ms": playtime_ms,
@@ -1926,7 +1913,7 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                     dungeon_reason = "RESERVE_SQUAD_DURING_PROMOTION"
                 dungeon = _choose_dungeon_by_clear(dungeons, party_power, ev, min_clear)
                 boss_kill = None
-                if ((char_level >= 10 or farm_while_leveling) and promotion < max_promotion
+                if ((char_level >= promotion_level_caps[promotion] or farm_while_leveling) and promotion < max_promotion
                         and active_promotion_job is None):
                     promotion_job = promotion_jobs.get(promotion)
                     if boss_plan_min_kill is not None:
@@ -2026,10 +2013,10 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                 else:
                     expected_xp_total += run_xp
                     # Every participating member receives the same expected settlement XP.
-                    # Growth uses the authored promotion multiplier and Lv10 overflow contract.
+                    # Growth uses the authored continuous curve; XP at the tier cap is discarded.
                     char_level, char_exp, char_overflow, gained_levels = _apply_expected_character_xp(
                         char_level, char_exp, char_overflow, promotion, run_xp,
-                        level_curve, promotion_multipliers)
+                        level_curve, promotion_level_caps)
                 career_levelups += len(gained_levels)
                 stat_points_gained_total += _apply_level_stat_points(growth_members, len(gained_levels))
                 for resolved_level in gained_levels:
@@ -2108,7 +2095,8 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                         refine_rolls += refines
 
                 promotion_started = None
-                if char_level >= 10 and promotion < max_promotion and active_promotion_job is None:
+                if (promotion < max_promotion and char_level >= promotion_level_caps[promotion]
+                        and active_promotion_job is None):
                     job = promotion_jobs.get(promotion)
                     if job is not None:
                         needed_gold = job["gold_cost"] * member_count
@@ -2137,16 +2125,8 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                                 promotion += 1
                                 for member in growth_members:
                                     member["potential"] = min(100, int(member["potential"]) + _potential_gain(snapshot, int(member["potential"])))
-                                char_level = 1
-                                char_exp = char_overflow
-                                char_overflow = 0.0
-                                char_level, char_exp, char_overflow, overflow_levels = _apply_expected_character_xp(
-                                    char_level, char_exp, char_overflow, promotion, 0.0,
-                                    level_curve, promotion_multipliers)
-                                career_levelups += len(overflow_levels)
-                                stat_points_gained_total += _apply_level_stat_points(growth_members, len(overflow_levels))
-                                for resolved_level in overflow_levels:
-                                    skill_distribution = _advance_skill_state(snapshot, skill_distribution, promotion, resolved_level)
+                                char_exp, char_overflow = 0.0, 0.0
+                                overflow_levels = []
                                 promotion_events.append({"kind": "PROMOTION_COMPLETE",
                                                          "promotion_from": previous_rank,
                                                          "promotion_to": promotion, "day": day + 1,
@@ -2200,7 +2180,8 @@ def project_profile(snapshot: CatalogSnapshot, scenario: dict[str, Any], profile
                     "expedition_level": account_level, "gold": round(gold, 3), "crystals": crystals,
                     "energy_end": energy,
                     "bottleneck": _growth_bottleneck(
-                        char_level=char_level, promotion=promotion, max_promotion=max_promotion,
+                        char_level=char_level, level_cap=promotion_level_caps[promotion],
+                        promotion=promotion, max_promotion=max_promotion,
                         promotion_active=active_promotion_job is not None,
                         promotion_job=promotion_jobs.get(promotion), gold=gold, materials=materials,
                         member_count=member_count, dungeons=dungeons, frontier=frontier,
@@ -2368,7 +2349,7 @@ def run_good_player_model(snapshot: CatalogSnapshot, scenario_source: dict[str, 
             "Profiles with monthly_pass=true receive the authored purchase-day/daily crystal grants until expiry and the authored regular-exploration meso multiplier while active.",
             "Engraving maintenance/upgrade power is not projected by this specialized growth-sizing model; the engraving_budget label therefore does not imply engraving-inclusive matching power.",
             "Promotion costs use three members' authored gold/material requirements; competent-player scheduling assumes the three member jobs share one authored duration in parallel.",
-            "Promotion resets level but preserves accumulated stat growth, increases unique-skill matching power, and consumes bounded Lv10 overflow on completion.",
+            "Promotion keeps the continuous level, opens the next tier level cap, and increases unique-skill matching power; XP earned at a tier cap is discarded.",
         ],
         "profiles": [{k: v for k, v in row.items() if k not in {"run_rows", "daily_rows"}} for row in profiles],
     }

@@ -253,11 +253,12 @@ class GoodPlayerModelTests(unittest.TestCase):
         self.assertAlmostEqual(_expected_run_xp(300, 20, 0.8), 244.0)
         self.assertNotAlmostEqual(_expected_run_xp(300, 20, 0.8), 300 * (0.8 + 0.2 * (20 / 100)))
 
-    def test_level10_overflow_is_bounded_by_next_promotion_entry_requirement(self) -> None:
-        level, exp, overflow, gained = _apply_expected_character_xp(
-            10, 0.0, 0.0, 0, 9999.0, {1: 100, 10: 0}, {0: 10000, 1: 12000})
-        self.assertEqual((level, exp, gained), (10, 0.0, []))
-        self.assertEqual(overflow, 120.0)
+    def test_xp_at_promotion_level_cap_is_discarded_and_next_tier_continues(self) -> None:
+        curve = {level: (0 if level == 20 else 100) for level in range(1, 21)}
+        level, exp, overflow, gained = _apply_expected_character_xp(10, 0.0, 0.0, 0, 9999.0, curve, {0: 10, 1: 20})
+        self.assertEqual((level, exp, overflow, gained), (10, 0.0, 0.0, []))
+        level, exp, overflow, gained = _apply_expected_character_xp(10, 0.0, 0.0, 1, 250.0, curve, {0: 10, 1: 20})
+        self.assertEqual((level, exp, overflow, gained), (12, 50.0, 0.0, [11, 12]))
 
     def test_slot_skill_expected_state_preserves_probability_mass_and_unlock_boundary(self) -> None:
         snapshot = FakeSnapshot(

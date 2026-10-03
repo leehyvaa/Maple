@@ -191,6 +191,80 @@ class PromotionAcceleratorDeadlineRegression(unittest.TestCase):
             assert(saveAttempts == 1)
         """)
 
+    def test_expired_facility_receipt_cannot_reuse_ticket_charge(self):
+        self.h.load_class("FacilityTrainingPolicyLogic", {"AssignInstructor"})
+        self.h.load_class("FacilityJobDomainLogic", {"ClaimJob"})
+        with (ROOT / "RootDesk/MyDesk/Data/Catalogs/LifecycleJobData.csv").open(
+                encoding="utf-8-sig", newline="") as source:
+            promotion_durations = [int(row["durationMs"]) for row in csv.DictReader(source)
+                                   if row["jobKind"] == "PROMOTE"]
+        self.assertTrue(promotion_durations)
+        self.assertLessEqual(max(promotion_durations), self.reduction)
+        self.lua.execute("""
+            _FacilityTrainingPolicyLogic.NormalizeCharacter = function(_, character) return character end
+            _FacilityJobDomainLogic.ClaimJob_HandlePromote = function() return {ok=true} end
+            local function expireFacilityReceipt()
+                local data = pending:CreateWorkingCopy()
+                local lifecycle = data.lifecycle
+                lifecycle.instructors.INST = {instructorId="INST", assignedCharacterId="hero"}
+                lifecycle.assignments.hero = "INST"
+                local characters = {hero={characterId="hero", instructorId="INST", retired=false}}
+                for n=1,63 do
+                    local assigned = _FacilityTrainingPolicyLogic:AssignInstructor(
+                        lifecycle, characters, "INST", "hero", "assign:" .. n)
+                    assert(assigned.ok and not assigned.duplicate)
+                end
+                assert(lifecycle.appliedOps["promotion-speed:speed-one"] == "JOB_1")
+                local assigned = _FacilityTrainingPolicyLogic:AssignInstructor(
+                    lifecycle, characters, "INST", "hero", "assign:64")
+                assert(assigned.ok and not assigned.duplicate)
+                lifecycle = _FacilityStatePolicyLogic:NormalizeState(lifecycle)
+                assert(lifecycle.appliedOps["promotion-speed:speed-one"] == nil)
+                data.lifecycle = lifecycle
+                pending:RestorePayload(_HttpService:JSONEncode(data))
+                assert(resources:GetData().appliedOps["promotion-speed-cost:speed-one"] == true)
+                assert(resources:GetData().wallet.promotion_speed_ticket == 2)
+            end
+
+            -- Synthetic 24h job: receipt eviction leaves the old job RUNNING.
+            fixture(86400000)
+            assert(accelerate().ok)
+            local immediate = payloads()
+            assert(accelerate().ok)
+            assertUnchanged(immediate)
+            assert(saveAttempts == 1)
+            expireFacilityReceipt()
+            local before = payloads()
+            local other = accelerate("JOB_2", "speed-one")
+            assert(not other.ok and other.code == "OPERATION_ID_REUSED")
+            assertUnchanged(before)
+            local old = accelerate("JOB_1", "speed-one")
+            assert(not old.ok and old.code == "OPERATION_ID_REUSED")
+            assertUnchanged(before)
+            assert(saveAttempts == 1)
+
+            -- Current catalog promotions take at most REDUCTION, so an accelerator makes READY.
+            fixture(REDUCTION)
+            local current = pending:CreateWorkingCopy()
+            current.lifecycle.jobs.JOB_2.completeAtUtcMs = 100000 + REDUCTION
+            pending:RestorePayload(_HttpService:JSONEncode(current))
+            assert(accelerate().ok)
+            assert(pending:GetData().lifecycle.jobs.JOB_1.state == "READY")
+            expireFacilityReceipt()
+            before = payloads()
+            other = accelerate("JOB_2", "speed-one")
+            assert(not other.ok and other.code == "OPERATION_ID_REUSED")
+            assertUnchanged(before)
+            old = accelerate("JOB_1", "speed-one")
+            assert(not old.ok and old.code == "JOB_NOT_ACCELERATABLE")
+            assertUnchanged(before)
+            local claimState = pending:CreateWorkingCopy().lifecycle
+            local claim = _FacilityJobDomainLogic:ClaimJob(claimState,
+                {hero={characterId="hero"}}, "JOB_1", 100000, "claim-after-speed")
+            assert(claim.ok and claim.job.state == "CLAIMED")
+            assert(saveAttempts == 1)
+        """)
+
     def test_returned_save_failure_restores_both_payloads_then_retry_charges_once(self):
         self.lua.execute("""
             fixture(86400000)
