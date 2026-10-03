@@ -661,8 +661,8 @@ login/query/claim
 핵심 규칙:
 
 - 6개 능력치
-- 레벨 1~10
-- 승급 최대 4회 (1차~4차 승급, 승급 조건 사전 확인 팝업 지원)
+- 레벨 1~50 연속 (승급 차수별 상한 `PromotionProgressionData.levelCap` 10/20/30/40/50, 상한에서 얻은 경험치는 버림)
+- 승급 최대 4회 (1차~4차 승급, 현재 상한 도달 시 승급 가능·레벨 유지, 승급 조건 사전 확인 팝업 지원)
 - 스킬 슬롯 5개 (승급 차수에 따라 0차 1개, 1차 2개, 2차 3개, 3차 4개, 4차 5개 순차 해금). 해금 차수는 `SkillSlotUnlockData.minPromotion`이 소유하며 레벨과 무관하다
 - 슬롯 성격도 같은 데이터셋이 소유한다: `activeAllowed`가 액티브 허용 여부, `topAllowed`가 궁극 유형 허용 여부다. 현재 저작값은 1·3·5번 `activeAllowed=true`, 5번만 `topAllowed=true`이므로 액티브는 최대 3개, 궁극은 5번 슬롯 1개다
 - 슬롯 성격 위반은 `SkillLoadoutPolicyLogic:EvaluateSlotKindRule`이 서버·클라이언트 공통으로 판정하고 `ACTIVE_SLOT_RESTRICTED` / `TOP_SLOT_RESTRICTED`를 반환한다. 궁극 스킬에 스탯 요구 조건은 없다
@@ -1277,8 +1277,8 @@ CONTENT → SUBMITTING → CONTENT | ERROR
 - 이벤트·공지 알림은 LiveOpsEventLogic.BuildBoardPayload의 검증된 runtime 캐시를 기존 이벤트 시계에서 변경 시에만 push한다. NotificationBadgeProjectionLogic.ReadBoardSnapshot은 UTC 시각을 한 번 읽으며 LiveOpsBoardProjectionLogic은 이벤트·공지의 모든 행을 그 시각으로 계산한다. 이벤트 상태 계산에는 UtcSchedulePolicyLogic.ResolveStatusAt을 사용해 행마다 현재 시각을 다시 읽지 않는다. 운영 데이터는 기존 300초 reconcile/revision 갱신으로 읽으며 배지 전용 DB 조회·저장을 추가하지 않는다. 일반 우편은 기존 배송·수령·철회 저장 성공 뒤 수신자에게 cached count만 보내고, ACK 실패 뒤에도 확정된 우편의 배지를 유지한다. 클라이언트는 우편·게시판 revision을 비교하여 늦은 응답을 거절한다. 게시판에서 성공적으로 표시한 이벤트·공지 fingerprint만 접속 중 메모리에서 확인 처리한다. 재접속 후에는 다시 확인하며, 열린 게시판의 push 갱신은 추가 GetLiveOps 요청을 하지 않는다.
 
 - 프레젠테이션 에셋은 logical key별 `pcRuid`와 `mobileRuid`를 별도 보유한다. 초기에는 동일 에셋을 쓰며 모바일에서 문제가 확인된 키만 교체한다.
-- BGM은 HOME·MANAGEMENT·EXPLORATION·COMBAT·RESULT·SOCIAL·DIALOG·SHOP 의미 상태별 복수 트랙 카탈로그를 사용한다.
-- 첫 온보딩은 스카우트 진입과 `시작 → 즉시완료 → 결과 닫기` 1회, 본부 복귀, 자동 선택된 출정 소대에서 던전·대원 3명 선택 후 수동 탐험 진입까지 10단계로 안내한다. 클릭 자체가 아니라 스카우트·탐험 UI의 성공 신호가 단계 완료를 확정한다. navigation 완료 뒤에는 비동기 target을 `TUTORIAL_TARGET_RETRY_SECONDS` 간격으로 재확인하되 `TUTORIAL_TARGET_TIMEOUT_SECONDS`를 넘으면 진단 로그만 남기고 현재 단계를 유지한다. 저장과 초기 지급은 `GameRequestBridgeTutorialLogic` → `TutorialProgressSupportLogic` 경계를 사용하며, 모든 응답은 request ID로 상관관계를 확인한다. 서버는 `grantGeneration` 불일치, 이전 step order, terminal 상태 회귀를 저장하지 않는다. generic `Load`의 과거 snapshot도 `TutorialFlowLogic:ShouldApplyLoadedSnapshot()`이 거부한다. 진행 상태와 지급 세대는 Resources aggregate의 `tutorialState`에 저장되어 재접속 시 복원된다. Maker 전용 `tutorialreset`은 다른 저장 도메인을 보존한 채 이 상태와 지급 세대만 초기화하고 다음 세대의 스카우트권 1장·즉시완료권 1장을 다시 지급한다.
+- BGM은 HOME·MANAGEMENT·EXPLORATION·COMBAT·RESULT·SOCIAL·DIALOG·SHOP 의미 상태별 복수 트랙 카탈로그를 사용한다. 재생 시 MANAGEMENT·DIALOG·SOCIAL은 HOME 곡을 끊지 않고 이어 가며, SHOP은 전용 트랙(`MAPLE_SHOP`, 재즈풍 피아노)을 재생한다.
+- 첫 온보딩은 시작 즉시 던전·대원 3명 선택 후 수동 탐험, 첫 탐험 종료 대기, 임무 업적에서 첫 탐험 스킬석 수령, 정비에서 마법사에게 장착, 자동 본부 복귀, 스카우트 탭 진입까지 18단계로 안내한다. 초기 저장 단계는 `ENTER_EXPEDITION`이며 과거 저장 단계 `OPEN_SCOUT`·`RETURN_HOME`·폐지된 스카우트 단계는 `ENTER_EXPEDITION`으로 재개한다. 클릭 자체가 아니라 출정·업적 수령·스킬석 장착 UI의 성공 신호가 단계 완료를 확정한다. 기능별 설명은 `FeatureIntroCardLogic`(첫 진입 카드, `seenCards`)과 `HelpOverlayLogic`(? 도움말 오버레이)이 맡고 강제 튜토리얼은 두 레이어와 로딩·전환이 화면을 덮는 동안 숨는다. navigation 완료 뒤에는 비동기 target을 `TUTORIAL_TARGET_RETRY_SECONDS` 간격으로 재확인하되 `TUTORIAL_TARGET_TIMEOUT_SECONDS`를 넘으면 진단 로그만 남기고 현재 단계를 유지한다. 저장과 초기 지급은 `GameRequestBridgeTutorialLogic` → `TutorialProgressSupportLogic` 경계를 사용하며, 모든 응답은 request ID로 상관관계를 확인한다. 서버는 `grantGeneration` 불일치, 이전 step order, terminal 상태 회귀를 저장하지 않는다. generic `Load`의 과거 snapshot도 `TutorialFlowLogic:ShouldApplyLoadedSnapshot()`이 거부한다. 진행 상태와 지급 세대는 Resources aggregate의 `tutorialState`에 저장되어 재접속 시 복원된다. 온보딩 시작 확인(`GrantStarter`)은 더 이상 아이템을 지급하지 않으며, 시작 메소 20,000은 계정 생성(`AccountInitializationLogic`, `STARTING_GOLD`)에서 한 번 준다. 첫 진입 카드 확인은 `RequestMarkIntroCardSeen` → `TutorialProgressSupportLogic.MarkIntroCardSeen`이 같은 `tutorialState.seenCards`에 멱등 저장한다. Maker 전용 `tutorialreset`은 다른 저장 도메인을 보존한 채 이 상태(확인한 카드 포함)와 지급 세대만 초기화한다.
 
 신규 계정은 최초 bootstrap에서 `Resources.introPending=true`로 시작한다. 성공한 `Load` 이후 메인 HOME 전환이 끝나면 `DungeonDialogUILogic`이 `OPEN_DIALOG/INTRO`를 한 번 요청한다. 인트로 시작 응답을 보내기 전에 서버 `DialogFlowLogic`이 같은 Resources 저장 경로로 플래그를 false로 저장하며, 저장 실패 시 표시를 진행하지 않고 다음 접속에서 재시도한다. 필드가 없는 기존 계정은 자동 재생하지 않는다. 인트로 대기·표시 동안 튜토리얼 강조를 숨기고 닫기·건너뛰기·대화 완료 후 기존 진행을 이어간다. 메인 `GuideButton`은 제거한다. 운영자 콘솔의 Maker 전용 `intro`(별칭 `intro.play`, `introreset`)는 메인으로 돌아와 같은 인트로를 다시 열며 튜토리얼 진행·지급 세대·캐릭터를 초기화하지 않는다.
 

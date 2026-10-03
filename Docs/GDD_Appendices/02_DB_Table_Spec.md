@@ -47,7 +47,7 @@ key 이름은 서비스 중 유지하고 구조 변경은 payload 내부 `schema
 | Characters | 보유 대원, 성장, 부상, 성격, 원정대장 충성도와 외형 식별자 |
 | Squads | 탐험용 3인 편성 프리셋 3개 |
 | ActiveRun | 계정당 하나인 수동 탐험과 정산 대기 상태 |
-| Resources | 재화, 차원 결정 상점·원정대 보급 편의권, 월정액·캐릭터 외형 소유 상태, 튜토리얼 `tutorialState`(flow/step/completed/skipped/grantGeneration/rewardGranted), 계정 오디오 `audioSettings`(masterVolume/bgmVolume/sfxVolume), 계정 표시 `displaySettings`(schemaVersion/reducedMotion), 최초 인트로 대기 `introPending`, Maker 다음 탐험 침략 예약 `nextExplorationInvasion`, 월드샵 영수증/중복 지급 방지 기록 |
+| Resources | 재화, 차원 결정 상점·원정대 보급 편의권, 월정액·캐릭터 외형 소유 상태, 튜토리얼 `tutorialState`(flow/step/completed/skipped/grantGeneration/rewardGranted/seenCards), 계정 오디오 `audioSettings`(masterVolume/bgmVolume/sfxVolume), 계정 표시 `displaySettings`(schemaVersion/reducedMotion), 최초 인트로 대기 `introPending`, Maker 다음 탐험 침략 예약 `nextExplorationInvasion`, 월드샵 영수증/중복 지급 방지 기록 |
 | Inventory | 장비·소모품·숙련의 돌 등 보유 상태 |
 | PendingJobs | 소대별 자동 탐험과 스카우트·치료·승급·은퇴 작업. 치료 작업은 `lifecycle.jobs[jobId].clinicSlotIndex`(1~5)를 저장 |
 | RunHistory | 최근 탐험 정산 기록 최대 20건, 저장 바이트 경고선(warnBytes) 이하 유지 |
@@ -200,7 +200,7 @@ GeneralMail의 `REVIEW`는 계정 리셋 정책 분류다. 운영 중 저장 경
 
 - `characterId`는 계정 내에서 고유하다.
 - 일반 고유스킬은 `uniqueSkillsByStage.stage1`~`stage5`에 정확한 단계 ID를 저장한다. 생성 시 1차, 승급 완료마다 다음 차수를 독립 추첨하며 기존 목록과 장착 선택을 보존한다. `uniqueSkillId`는 최초 1차 ID의 호환 필드, `uniqueSkillLevel`은 최고 획득 차수, `equippedUniqueSkillId`는 실제 보유 목록 중 장착 ID다. 서버/클라이언트 스냅샷과 거래 이전도 획득 목록을 보존한다. 구형 목록 부재는 고정 이관으로 채우고, 구형의 획득·장착·전승 정의까지 사전 검사하여 누락되면 저장/이관을 차단한다.
-- 대원은 레벨, 경험치, 잠재력, 어빌리티, 6대 스탯, 스킬, 장비, 부상과 원정대장 충성도 상태를 가진다.
+- 대원은 레벨, 경험치, 잠재력, 어빌리티, 6대 스탯, 스킬, 장비, 부상과 원정대장 충성도 상태를 가진다. 레벨은 승급과 무관한 연속 1~50이며 `levelVersion = 2`로 표시한다. 표식이 없는 구형 저장본(현역·`retiredCareers`·이적 대원)은 한 번 `레벨 + 10 × 승급`으로 변환하고 미결 레벨업 레벨도 같이 옮기며 `overflowExp`는 0으로 비운다(필드는 호환용으로만 유지).
 - `appearance`는 생성 seed, 헤어·얼굴·복장 인덱스 및 `outfitMode(COAT_PANTS|LONGCOAT)`, 17슬롯 RUID를 저장한다. 피부·장식·귀 선택은 `bodyIndex`, `eyeAccessoryIndex`, `faceAccessoryIndex`, `earAccessoryIndex`, `earIndex`를 추가한다. 헤어·눈동자 색은 같은 스타일의 공식 변형에 대응하는 hairIndex·faceIndex에 저장한다. 구 RUID 저장과 추가 필드가 없는 schema 5 선택 코드도 수용하며, 기존 인덱스의 의미와 생성 시드 결과를 유지한다.
 - 슬롯 스킬 숙련도는 `skillSlotMetadata[slotN] = {skillId, masteryLevel, masteryExp}`로 슬롯에 붙는다. 별도 top-level 필드를 두지 않는 이유는 슬롯 해금 재조정이 메타데이터를 스킬과 함께 옮기므로 "교체 시 숙련도 소멸"이 그 경로에서 자연히 성립하기 때문이다. `skillId`가 슬롯의 현재 스킬과 다르면 기록을 초기화한다 — [부록 13 §1.2.1](13_Skill_Equipment_Master_Data.md#121-슬롯-스킬-숙련도-lv110) 참조.
 - 4차 승급 후 `slot5`에는 보유 고유스킬도 장착한다. `source=OWNED_UNIQUE`와 정확한 `stageSkillId`를 저장하고 획득 목록으로 검증한다. 교체는 숙련도 1·경험치 0으로 초기화하며 기존 숙련도 환급과 장착 상태를 Characters·Inventory UoW에서 함께 저장한다. 비동기 전투 스냅샷은 `ownedSlotUniqueSkillIds`와 `skillMastery.slot5`를 보존한다.
@@ -348,7 +348,7 @@ Maker의 `invasion` 예약은 다음 수동·자동 탐험 출발 트랜잭션�
 | 원정대 마크 목록·기본 개방 여부·활성 여부 | `LeagueEmblemData` | `LeagueEmblemCatalogLogic` → 서버는 `emblemId` 보유 검증, 클라이언트는 RUID 해석. `serveronly=false`이며 id/RUID 중복·RUID 길이(32자)·기본 개방 행 존재를 fail-closed 검증한다. **`sortOrder` 연속성은 `enabled=true` 행만 걸러낸 뒤 검사**하므로 비활성 행은 번호를 활성 행 뒤로 몰아야 한다 |
 | 이적시장 시간·가격·입찰·NPC 생성 | `MarketRuleData`, `MarketNpcArchetypeData` | `MarketCatalogLogic` |
 | 공용 에셋·플랫폼 변형 | `PresentationAssetData`, `PresentationAssetVariantData`, `*VisualData`, `AvatarPart*Data` | `PresentationAssetCatalogLogic` → `PresentationAssetVariantCatalogLogic`, 전용 visual catalog |
-| 화면 전환·배지·BGM·온보딩 | `UITransitionRouteData`, `NotificationBadgeData`, `BGMTrackData`, `TutorialStepData` | `UIPresentationFeatureCatalogLogic` → Transition/Badge/BGM/Tutorial Logic. loadingMode의 NONE/DATA/SCENE은 호환 계약이며 일반 등록 화면은 로컬 페이드가 우선한다 |
+| 화면 전환·배지·BGM·온보딩 | `UITransitionRouteData`, `NotificationBadgeData`, `BGMTrackData`, `TutorialStepData`, `FeatureIntroCardData`, `HelpOverlayData` | `UIPresentationFeatureCatalogLogic` → Transition/Badge/BGM/Tutorial/FeatureIntroCard/HelpOverlay Logic. `TutorialStepData` title·body는 locale key, `targetKey=NONE`은 숨은 대기 단계(NAVIGATION 전용), `OBJECTIVES.CLAIM:`/`MANAGEMENT.CARD:`/`LOADOUT.STONE:` 접두 대상은 행·카드·스킬석 id를 받는다. `FeatureIntroCardData`(cardKey·screen·pageOrder·titleKey·bodyKey·enabled)는 화면당 카드 1개, `HelpOverlayData`(screenKey·order·rowKind ANCHOR/NATIVE_BUTTON/CALLOUT·targetPath·titleKey·bodyKey·enabled)는 화면별 ? 버튼 기준점과 강조 대상을 정의한다. loadingMode의 NONE/DATA/SCENE은 호환 계약이며 일반 등록 화면은 로컬 페이드가 우선한다 |
 | 도움말·SFX cue·상황 조언 | `HelpTopicData`, `ContextHelpBindingData`, `AudioCueData`, `ContextAdviceData` | `AutoBattlerAdoptionCatalogLogic` → RuleCodex/AudioCue/ContextAdvice. AudioCueData의 soundCategory·sourceLabel은 청음 분류·원본 표시용이다. 전투 리포트는 서버 결과만 투영한다 |
 | 최초 실행·탐험 일러스트 및 팁 | `LoadingScreenData`, `LoadingTipData` | `IllustratedLoadingLogic` → 5개 테마에 고유 이미지 3장(숲10·빙하8·유적10, 화산·협곡은 유적10 임시 공유); 원본 `ruid`·`phoneRuid`·`tabletRuid`로 원본/720p/540p를 자동 선택. COMMON/테마별 팁 50:50 선택. 예전 전환 presenter의 팁 카탈로그 경로는 호환용이다 |
 | UI 문구·번역 | `Locale*Data` 8개(도메인별 분할), `ContentLocaleKeys` | 네이티브 키 컴포넌트 / ClientOnly `PresentationCopyCatalogLogic` |
@@ -419,7 +419,7 @@ QuestProgress의 `activityDay`는 한국 04:00(UTC 19:00) 게임일의 Unix 시�
 
 `ObjectiveProgressLogic.ApplyCycleReset`은 각 도메인의 `cycleReset.DAY/WEEK`를 따로 비교하여 지난 주기의 행과 marker만 갱신한다. 일반 dirty 저장은 키별 부분 성공을 허용하므로 두 도메인의 marker가 다를 수 있다. 다른 도메인의 오래된 marker 때문에 현재 주기의 진행·`CLAIMED`를 지우거나 최신 marker를 과거로 돌리지 않는다.
 
-**선택형 업적과 첫 정상 탈출(2026-09-17)**: `ObjectiveDefinitionData`의 선택 열은 `eligibilityKey`와 `rewardChoicesJson`이다. 첫 정상 탈출 자격은 공통 정산에서 `Resources.objectiveEligibility.FIRST_NORMAL_ESCAPE=true`로 저장하며, `ACH_FIRST_NORMAL_ESCAPE`는 이를 같은 계정의 일회성 업적으로 투영한다. 기존 `pendingRewards.firstNormalEscape=PENDING`은 미수령 자격으로, `rewardClaims.FIRST_NORMAL_ESCAPE=true`는 기수령 증거로 인정한다. 수령 시 Inventory의 선택 스킬석, AchievementProgress의 CLAIMED/selectedChoiceId, Resources의 자격 제거·기존 수령 flag/선택 ID를 하나의 UoW로 저장한다. 새로운 영구 저장 key는 만들지 않는다.
+**선택형 업적과 첫 탐험(2026-09-17, 2026-10-02 고정 보상으로 개편)**: `ObjectiveDefinitionData`의 선택 열은 `eligibilityKey`와 `rewardChoicesJson`이다. 현재 `ACH_FIRST_NORMAL_ESCAPE`(첫 탐험)는 `rewardChoicesJson=[]`, `rewardJson={"items":{"skill_stone.skill_monster_mon_lava_fire_stone_ball":1}}`인 고정 보상이며 자격은 결과와 무관한 첫 STANDARD 정산에서 저장한다. 고정 보상 수령 시 `rewardClaims.firstNormalEscapeSkillId`에는 지급한 스킬석의 skillId를 기록한다. 첫 탐험 자격은 공통 정산에서 `Resources.objectiveEligibility.FIRST_NORMAL_ESCAPE=true`로 저장하며, `ACH_FIRST_NORMAL_ESCAPE`는 이를 같은 계정의 일회성 업적으로 투영한다. 기존 `pendingRewards.firstNormalEscape=PENDING`은 미수령 자격으로, `rewardClaims.FIRST_NORMAL_ESCAPE=true`는 기수령 증거로 인정한다. 수령 시 Inventory의 선택 스킬석, AchievementProgress의 CLAIMED/selectedChoiceId, Resources의 자격 제거·기존 수령 flag/선택 ID를 하나의 UoW로 저장한다. 새로운 영구 저장 key는 만들지 않는다.
 
 
 ### 메이플노트 클래식 무기 원본 카탈로그 (2026-09-09)

@@ -12,8 +12,8 @@
 | `BASE_STAT_MIN` | 1 | 기본 스탯 최소값 |
 | `BASE_STAT_MAX` | 25 | 기본 스탯 최종 상한 |
 | `GENERATED_SINGLE_STAT_MAX` | 13 | 캐릭터 생성 시 단일 기본 스탯 상한 |
-| `LEVEL_MAX` | 10 | 캐릭터 최대 레벨 |
-| `PROMOTION_MAX` | 4 | 최대 승급 횟수 (1차~4차). 승급 1회당 스킬 슬롯 +1 |
+| `LEVEL_MAX` | 50 | 캐릭터 최대 레벨 (`LevelGrowthData` 최고 행). 승급 차수별 상한은 `PromotionProgressionData.levelCap` 10/20/30/40/50 |
+| `PROMOTION_MAX` | 4 | 최대 승급 횟수 (1차~4차). 승급 1회당 레벨 상한 +10, 스킬 슬롯 +1 |
 | `MAX_SKILL_SLOTS` | 5 | 최대 스킬 슬롯 수 (0차 1칸 → 4차 5칸) |
 | `MAX_EQUIPPED_ACTIVE` | 3 | 최대 액티브 스킬 장착 가능 개수 = `activeAllowed` 슬롯 수 (1·3·5번) |
 | `MAX_EQUIPPED_TOP` | 1 | 최대 궁극 스킬 장착 가능 개수 = `topAllowed` 슬롯 수 (5번) |

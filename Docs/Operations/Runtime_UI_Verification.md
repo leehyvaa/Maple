@@ -209,7 +209,7 @@ L 뒤로가기는 `UIScreenDismissLogic:Back()` 또는 실제 뒤로가기 버�
 
 마법각인 진입 액션은 `OPEN_MAGIC_ENGRAVING`, 복귀는 `RETURN_MAGIC_ENGRAVING_PARENT`다. 진입 payload는 선택적으로 `parentScreen`, `selectedItemId`, `selectedCharacterId`, `itemId`를 받는다. 기대 소유권은 `MODAL/MAGIC_ENGRAVING`이며, 전환 완료 뒤 요청 세션의 대기가 끝나고 Snapshot이 채워졌는지 별도로 확인한다.
 
-현재 추가된 읽기 전용 모달 액션은 `OPEN_COMBAT_REPORT`(기대 `MODAL/COMBAT_REPORT`)와 `OPEN_RULE_CODEX`(기대 `MODAL/RULE_CODEX`)다. 전투 리포트는 먼저 `CombatReportProjectorLogic:Capture()`에 유효한 서버 결과가 있어야 열리며, 도감 payload는 `topicKey` 또는 `contextKey`와 선택적 `returnAction`을 JSON으로 전달한다. 수동 탐험 맵에서 연 도감은 `topicKey=EXPLORATION_ADVICE`, `returnAction=RESUME_MANUAL`을 사용한다. 두 화면도 `Open()` 직접 호출은 가시성 검증으로 인정하지 않는다.
+현재 추가된 읽기 전용 모달 액션은 `OPEN_COMBAT_REPORT`(기대 `MODAL/COMBAT_REPORT`)와 `OPEN_RULE_CODEX`(기대 `MODAL/RULE_CODEX`)다. 전투 리포트는 먼저 `CombatReportProjectorLogic:Capture()`에 유효한 서버 결과가 있어야 열리며, 도감 payload는 `topicKey` 또는 `contextKey`와 선택적 `returnAction`을 JSON으로 전달한다. 수동 탐험 맵의 [도움말]은 2026-10-02부터 도감이 아니라 화면 소유권을 바꾸지 않는 도움말 오버레이(`_HelpOverlayLogic:Toggle()`, 버튼 핸들러와 동일)를 연다. 오버레이·첫 진입 카드는 Navigate 액션이 아니므로 `DE-HELP OVERLAY_OPEN`·`DE-INTRO OPEN` 로그로 확인한다. 두 화면도 `Open()` 직접 호출은 가시성 검증으로 인정하지 않는다.
 4. 같은 normal 로그에서 `TRANSITION_ROUTE_FAILED`, `TRANSITION_RECOVER`, runtime error가 없는지 함께 확인한다.
 
 `DE-UI TRANSITION_DONE`은 전환 종료와 화면 소유권을 한 로그에서 증명하므로 현재의 기본

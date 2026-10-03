@@ -28,23 +28,32 @@
 
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
-| `READY` | Snapshot contains incomplete `FLOW_MAIN` | `rewardGranted != true` | Grant 1 scout ticket and 1 instant-completion ticket once for the current `grantGeneration`, persist grant result | `STEP_OPEN_SCOUT` |
-| `STEP_OPEN_SCOUT` | `OPEN_SCOUT` navigation is observed | Expected action and screen match | Persist next step | `STEP_START_SCOUT_1` |
-| `STEP_START_SCOUT_1` | Scout request succeeds and emits `SCOUT_STARTED` | Current step expects the signal | Persist next step | `STEP_INSTANT_SCOUT_1` |
-| `STEP_INSTANT_SCOUT_1` | Instant completion succeeds and emits `SCOUT_RECRUITED` | Current step expects the signal | Persist next step | `STEP_DISMISS_SCOUT_1` |
-| `STEP_DISMISS_SCOUT_1` | Reveal/result close target is clicked | Current target handler generation matches | Persist next step | `STEP_RETURN_HOME` |
-| `STEP_RETURN_HOME` | Product-home navigation is observed | The single scout result cycle is complete | Persist next step | `STEP_ENTER_EXPEDITION` |
-| `STEP_ENTER_EXPEDITION` | Expedition entry navigation is observed | Expected action matches; the available squad is selected by the dispatch screen | Persist next step | `STEP_SELECT_DUNGEON` |
+| `READY` | Snapshot contains incomplete `FLOW_MAIN` | `rewardGranted != true` | Acknowledge the onboarding start once for the current `grantGeneration` (no items; starting meso comes from account creation), persist | `STEP_ENTER_EXPEDITION` |
+| `STEP_ENTER_EXPEDITION` | Expedition entry navigation is observed | Expected action matches; DUNGEON_SELECT card closed | Persist next step | `STEP_SELECT_DUNGEON` |
 | `STEP_SELECT_DUNGEON` | Dungeon selection emits `DISPATCH_DUNGEON_SELECTED` | Selected dungeon is valid | Persist next step | `STEP_CONFIRM_DUNGEON` |
 | `STEP_CONFIRM_DUNGEON` | Dungeon confirmation emits `DISPATCH_DUNGEON_CONFIRMED` | Dispatch screen is in dungeon phase | Persist next step | `STEP_SELECT_MEMBERS` |
 | `STEP_SELECT_MEMBERS` | Required member count emits `DISPATCH_MEMBERS_READY` | Members are valid and selectable | Persist next step | `STEP_CONFIRM_MEMBERS` |
-| `STEP_CONFIRM_MEMBERS` | Formation is saved and `OPEN_MANUAL` navigation is observed | Manual mode route succeeds | Persist completed state and hide overlay | `COMPLETED` |
+| `STEP_CONFIRM_MEMBERS` | `OPEN_MANUAL` navigation is observed | Manual mode route succeeds | Persist next step | `STEP_FINISH_FIRST_RUN` |
+| `STEP_FINISH_FIRST_RUN` | `SHOW_MANUAL_SETTLEMENT` navigation, or the client is back on `PRODUCT_HOME` | Hidden waiting step (`targetKey=NONE`): never dims the screen | Persist next step | `STEP_OPEN_OBJECTIVES` |
+| `STEP_OPEN_OBJECTIVES` | `OPEN_OBJECTIVES` navigation is observed | Objectives button visible | Persist next step | `STEP_OPEN_ACHIEVEMENTS` |
+| `STEP_OPEN_ACHIEVEMENTS` | Achievement tab clicked | Target handler generation matches | Persist next step | `STEP_CLAIM_FIRST_EXPEDITION` |
+| `STEP_CLAIM_FIRST_EXPEDITION` | Claim success emits `OBJECTIVE_CLAIMED:ACH_FIRST_NORMAL_ESCAPE` | Claim row visible; an already `CLAIMED` row (Claim All) advances immediately | Persist next step | `STEP_CLOSE_OBJECTIVES` |
+| `STEP_CLOSE_OBJECTIVES` | `OPEN_PRODUCT_HOME` navigation is observed | Expected action matches | Persist next step | `STEP_OPEN_MANAGEMENT` |
+| `STEP_OPEN_MANAGEMENT` | `OPEN_MANAGEMENT` navigation is observed | Expected action matches | Persist next step | `STEP_OPEN_MAGE_DETAIL` |
+| `STEP_OPEN_MAGE_DETAIL` | `OPEN_MEMBER_DETAIL` navigation is observed | `char-mage` gallery card visible (select, then tap again) | Persist next step | `STEP_OPEN_SKILL_LOADOUT` |
+| `STEP_OPEN_SKILL_LOADOUT` | `OPEN_CHARACTER_SKILLS` navigation is observed | Skill loadout button visible | Persist next step | `STEP_SELECT_SKILL_SLOT` |
+| `STEP_SELECT_SKILL_SLOT` | Slot 1 clicked | Loadout loaded and no request in flight | Persist next step | `STEP_SELECT_SKILL_STONE` |
+| `STEP_SELECT_SKILL_STONE` | `작열 핵탄` stone row clicked | Stone exists in candidates (the popup turns to its page) | Persist next step | `STEP_EQUIP_SKILL_STONE` |
+| `STEP_EQUIP_SKILL_STONE` | `UseSkillStone` success emits `SKILL_STONE_EQUIPPED` | Apply pressed twice (confirm) | Persist next step | `STEP_RETURN_HOME_AFTER_EQUIP` |
+| `STEP_RETURN_HOME_AFTER_EQUIP` | `OPEN_PRODUCT_HOME` navigation is observed | Hidden step (`targetKey=NONE`); after 1.2 s on `MEMBER_DETAIL` with an idle transition and no loadout request, the tutorial closes the loadout popup and navigates home itself | Persist next step | `STEP_VISIT_SCOUT` |
+| `STEP_VISIT_SCOUT` | `OPEN_SCOUT` navigation is observed | Expected action and screen match (recruiting is not forced) | Persist completed state, hide overlay; the `ui.p2.common.tutorial.complete` notice waits until the SCOUT first-entry card is closed | `COMPLETED` |
+| Any active step | First-entry card open/pending, help overlay open, loading illustration or transition visible | `OnboardingPresentationGateLogic` / `FeatureIntroCardLogic.IsBlockingTutorial` | Hide overlay without mutating progress | Same step |
 | Any active step | Skip button | Flow allows skip | Persist skipped state and hide overlay | `SKIPPED` |
 | Any active step | Target or screen not ready | Required screen ownership or semantic target cannot be resolved yet | Hide overlay without mutating progress; after navigation advancement retry screen ownership and target resolution every 0.2 seconds | Same step |
 | Any active step | Target wait reaches 10 seconds | Target is still unavailable | Log `TARGET_WAITING`; keep waiting without marking completed or skipped | Same step |
 | Any active step | Layout changes or a transition starts | Target and ancestors must be enabled and visible | Track world corners every 0.1 seconds; hide during transitions; place the message within screen bounds | Same step |
 | Any active step | Generic `Load` response arrives after a newer local tutorial advance | Same `grantGeneration` and incoming step order is lower than the current step, or a non-terminal snapshot would replace a terminal state | Log `DE-TUTORIAL LOAD_STALE_IGNORED` and keep current presentation/progress; the in-flight newer save remains authoritative | Same step |
-| Any tutorial state | Maker-only `tutorialreset` | Non-published runtime and valid player owner | Increment `grantGeneration`, reset only `Resources.tutorialState`, navigate home, grant the next 1+1 bundle | `STEP_OPEN_SCOUT` |
+| Any tutorial state | Maker-only `tutorialreset` | Non-published runtime and valid player owner | Increment `grantGeneration`, reset only `Resources.tutorialState` (including `seenCards`, so first-entry cards show again), navigate home | `STEP_OPEN_SCOUT` |
 | Any league state | Maker-only `leagueticket [count]` | Non-published runtime and valid player owner | Grant `count` (default 10) league tickets to `PlayerLeagueComponent`, reset recharge count, commit atomic save, notify client | Same state with recharged balance |
 
 The three characters created by account bootstrap remain intact. The tutorial recruits one additional character. `tutorialreset` never deletes characters or other progression, so repeated development resets intentionally increase both the roster and the granted ticket totals. Developer command `leagueticket` (aliases: `leagueticketrecharge`, `ticketrecharge`, `league.ticket`) grants 10 passes by default for QA testing without deducting dimension crystals.
@@ -300,11 +309,20 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
 | `MODAL/REWARD_SUMMARY` | 하단 [전투 분석] → `OPEN_COMBAT_REPORT` | END cue까지 검증된 report와 전투 종류의 확정 보상 존재 | 결산 payload를 return payload로 보존, 얼굴 초상화·기여 통계 렌더(현재 체력 없음) | `MODAL/COMBAT_REPORT` |
-| `MODAL/MANUAL_DUNGEON` | 던전명 배지 오른쪽 [도움말] → `OPEN_RULE_CODEX` | 활성 수동 탐험 세션, `EXPLORATION_ADVICE` topic 존재 | 탐험 세션 보존, returnAction=`RESUME_MANUAL`, 도감 렌더 | `MODAL/RULE_CODEX` |
 | `MODAL/COMBAT_REPORT` | 상황 조언 [자세히] → `OPEN_RULE_CODEX` | 유효 topic 또는 context fallback | returnAction 보존, 도감 렌더 | `MODAL/RULE_CODEX` |
 | `MODAL/RULE_CODEX` | 닫기 | returnAction=`OPEN_COMBAT_REPORT` | canonical Navigate | `MODAL/COMBAT_REPORT` |
-| `MODAL/RULE_CODEX` | 닫기 | returnAction=`RESUME_MANUAL` | canonical Navigate, 보존된 지도·Run 재렌더 | `MODAL/MANUAL_DUNGEON` |
+| `MODAL/RULE_CODEX` | 닫기 | returnAction=`RESUME_MANUAL`(호환 경로, 현재 진입점 없음) | canonical Navigate, 보존된 지도·Run 재렌더 | `MODAL/MANUAL_DUNGEON` |
 | `MODAL/COMBAT_REPORT` | 닫기 | `returnAction=OPEN_REWARD_SUMMARY`와 유효 결산 payload | 원본 payload 재검증 후 결산 렌더 | `MODAL/REWARD_SUMMARY` |
+
+## Help Overlay / First-Entry Card
+
+| Current state | Trigger | Guard | Side effect | Next state |
+|---|---|---|---|---|
+| `CLOSED` | 공용 ? 버튼(또는 탐험 화면 [도움말] → `ManualExplorationUILogic.OpenRuleCodex`) | 현재 화면에 `HelpOverlayData` callout 존재, 전환·로딩·첫 진입 카드 없음 | 반투명 필름 표시, 보이는 대상만 최대 6개 강조·라벨 배치. 화면 소유권·선택 상태는 바꾸지 않음 | `OPEN` |
+| `OPEN` | 필름 탭, 같은 버튼 재탭, 화면 변경 또는 전환 시작 | 없음 | 필름 숨김 | `CLOSED` |
+| `CARD_IDLE` | 화면이 안정되고 `FeatureIntroCardData`에 미확인 카드가 있음 | 계정 스냅샷의 `tutorialState.seenCards` 수신 완료, 도움말 오버레이 닫힘 | 카드 1쪽 표시, 강제 튜토리얼 오버레이 대기 | `CARD_OPEN` |
+| `CARD_OPEN` | 마지막 쪽 [확인] | 없음 | 로컬 확인 표시 후 `RequestMarkIntroCardSeen` 저장(`TutorialIntroCard` 결과로 서버 상태 병합) | `CARD_IDLE` |
+| `CARD_OPEN` | 화면 이탈 | 없음 | 확인 표시 없이 숨김(다음 방문 때 다시 표시) | `CARD_IDLE` |
 
 `OpenExclusive()` 뒤 `UIScreenFocusPresenterLogic:ApplyOwner(screen, rootPath)`는 `UIScreenFocusPolicyData`에 행이 있는 화면만 `OWNER_DIM`을 적용한다. 현재 행은 `COMBAT_REPORT`·`RULE_CODEX`·`DIALOG`·`REWARD_SUMMARY`다. 미등록 화면은 no-op이며 숨긴 이전 owner를 다시 켜지 않는다. 프레젠터는 정책만 해석하고 dim 적용은 `_UIMotionLogic:Spotlight(dimEntity, dimAlphaBp / 10000, blockDimInput)`이 소유한다 — 어둡기·입력 봉인·`SPOTLIGHT_DIM_IN` 페이드가 한 곳에 모여 있고, 프레젠터가 alpha를 직접 쓰는 경로는 없다.
 
@@ -480,8 +498,8 @@ The account RPC queue admits at most 16 waiting requests, captures engine caller
 | 일일임무 | IN_PROGRESS → COMPLETABLE | 목표 충족 즉시 activityPoints 자동 적립; 별도 수령 불가 |
 | 일일 점수 보상 | IN_PROGRESS → COMPLETABLE → CLAIMED | 40/60/80/100점 충족 후 개별 또는 모두 받기 |
 | 업적 | IN_PROGRESS → COMPLETABLE → CLAIMED | 각 독립 단계 목표 달성 후 보상 저장 성공 |
-| 첫 정상 탈출 업적 | IN_PROGRESS → COMPLETABLE | STANDARD 정상 탈출의 서버 정산에서 수령 자격 저장; 기존 미수령 첫 탈출 offer도 같은 자격으로 투영 |
-| 첫 정상 탈출 업적 | COMPLETABLE → CLAIMED | 업적 행에서 스킬석 후보를 명시 선택하고 인벤토리·수령 기록을 원자 저장. 일괄 수령은 선택 보상을 건너뜀 |
+| 첫 탐험 업적 | IN_PROGRESS → COMPLETABLE | 첫 STANDARD 탐험 정산(결과 무관)에서 수령 자격 저장; 기존 미수령 첫 탈출 offer도 같은 자격으로 투영 |
+| 첫 탐험 업적 | COMPLETABLE → CLAIMED | 개별 수령 또는 모두 받기로 고정 스킬석 `작열 핵탄` 1개와 수령 기록을 원자 저장. 성공 시 클라이언트가 튜토리얼 신호 `OBJECTIVE_CLAIMED:ACH_FIRST_NORMAL_ESCAPE` 발행 |
 | 기존 첫 탈출 수령 기록 | CLAIMED 유지 | 과거 수령 증거와 새 업적을 같은 계정 1회 보상으로 해석, 재접속·새 요청에 중복 지급 없음 |
 | 일일 초기화 | 지난 게임일 임무·점수 보상 → IN_PROGRESS | UTC 19:00(한국시간 04:00), 해당 도메인의 cycleReset.DAY가 지난 경우만 초기화. 다른 도메인의 오래된 marker는 현재 진행·수령 상태에 영향 없음. 로그인 또는 연속 접속 중 60초 주기 확인으로 새 게임일 출석 반영 |
 | 업적 유지 | CLAIMED 유지 | 일일 초기화 및 재접속에도 평생 누적·수령 상태 유지 |
@@ -604,7 +622,7 @@ Stage3 live 작업도 R1 탐험 진입 팝업의 CancelAuto 요청으로 종료�
 
 ### 대원 능력 별의 표시 상태
 
-대원 관리·출전 선택·이적시장·영입 결과의 `AbilityRating`은 현재능력과 잠재력이 있는 대상 선택 시 표시하고, 빈 대상·불완전 데이터·영입 로딩 중에는 숨긴다. 대상 변경과 recycler 재바인딩은 다섯 별의 `Current`·`Potential` 채움 및 활성 여부를 모두 다시 설정한다. 별 1개=20의 공통 0~100 척도에서 1단위로 연속 채우며 금색=현재능력, 밝은 윤곽=잠재력, 짙은 실루엣 채움=잠재력 밖의 구간이다. `Unavailable`은 오른쪽 채움으로 잠재력 경계와 정확히 맞물리고, `Potential`의 회청색 윤곽은 밝은 배경에서도 구분된다. 잠재력 90이면 마지막 별의 오른쪽 반쪽만 어두운 실루엣이다. 별은 새로운 게임 상태나 입력 동작을 만들지 않으며 기존 상세 숫자와 승급차수 문구를 유지한다.
+대원 관리·출전 선택·이적시장·영입 결과의 `AbilityRating`은 현재능력과 잠재력이 있는 대상 선택 시 표시하고, 빈 대상·불완전 데이터·영입 로딩 중에는 숨긴다. 대상 변경과 recycler 재바인딩은 다섯 별의 `Current`·`Potential` 채움 및 활성 여부를 모두 다시 설정한다. 별 1개=20의 공통 0~100 척도에서 1단위로 연속 채우며 금색=현재능력, 밝은 윤곽=잠재력, 짙은 실루엣 채움=잠재력 밖의 구간이다. `Unavailable`은 오른쪽 채움으로 잠재력 경계와 정확히 맞물리고, `Potential`의 회청색 윤곽은 밝은 배경에서도 구분된다. 잠재력 90이면 마지막 별의 오른쪽 반쪽만 어두운 실루엣이다. 별은 새로운 게임 상태나 입력 동작을 만들지 않으며 기존 상세 숫자를 유지한다. 승급차수 문구는 표시하지 않으며 `Lv.N`(1~50)이 차수를 함축한다.
 
 ### 정비 갤러리·대원 상세 (2026-09-15)
 

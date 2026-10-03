@@ -390,5 +390,5 @@ node tools/msw/audit_release.cjs
 | 이적시장 시간·가격·입찰 규칙 | `MarketRuleData.csv` |
 | 자동 탐험 판단·경로·보상·위험 점수 | `AutoExplorationScalarRuleData.csv`, `AutoExplorationBandRuleData.csv`, `AutoExplorationScoreRuleData.csv` |
 | 부상 원인별 확률·저항·기록 제한 | `InjuryOutcomeData.csv`, `CharacterLifecycleRuleData.csv` |
-| 승급 XP 배수 | `PromotionProgressionData.csv` |
+| 승급 차수별 레벨 상한 | `PromotionProgressionData.csv` |
 | 은퇴 성장 점수·시설 포인트 | `RetirementGrowthRuleData.csv`, `RetirementRewardRuleData.csv` |
