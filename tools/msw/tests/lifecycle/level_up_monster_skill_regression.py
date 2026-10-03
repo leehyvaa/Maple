@@ -355,6 +355,89 @@ class LevelUpMonsterSkills(unittest.TestCase):
             end
         ''')
 
+    def test_equipped_native_unique_blocks_same_stage_offer_and_booster(self):
+        self.h.load_class('GrowthApplicationLogic', {'ResolveLevelUpMode_ValidateBooster'})
+        self.runlua('''
+            _GrowthLogic.RollGeneralSkillCandidatesAtLevel=function() return {} end
+            _GrowthLogic.InheritedSkillChance=function() return 10000 end
+            function nativeOwner(selected)
+                local ch=character(1)
+                ch.uniqueSkillId='unique_v2_vitality_s1'
+                ch.uniqueSkillLevel=2
+                ch.uniqueSkillsByStage={stage1='unique_v2_vitality_s1',stage2='unique_v2_vitality_s2'}
+                ch.equippedUniqueSkillId=selected
+                ch.instructorId='teacher'
+                ch.pendingLevelUps={count=1,offersById={o={state='PENDING'}}}
+                return ch
+            end
+            local lifecycle={instructors={teacher={inheritedSkillId='unique_v2_vitality',
+                inheritedSkillLevel=1,grade='COMMON'}}}
+            local same=nativeOwner('unique_v2_vitality_s1')
+            local blocked={}
+            _GrowthLogic:ResolvePendingOfferWithInheritanceBonus_ApplySkillOffers(same,lifecycle,
+                {level=2},blocked,'BALANCED',123,10000)
+            assert(blocked.inheritedSkillId==nil,'equipped native stage was offered again')
+            local resources={CreateWorkingCopy=function() return {appliedOps={}} end,
+                GetData=function() return {wallet={inheritance_booster=1}} end}
+            local gate=_GrowthApplicationLogic:ResolveLevelUpMode_ValidateBooster({},same,'o','same',
+                lifecycle,{resources=resources})
+            assert(not gate.ok and gate.code=='INHERITANCE_NOT_ELIGIBLE')
+            local other=nativeOwner('unique_v2_vitality_s2')
+            local allowed={}
+            _GrowthLogic:ResolvePendingOfferWithInheritanceBonus_ApplySkillOffers(other,lifecycle,
+                {level=2},allowed,'BALANCED',123,10000)
+            assert(allowed.inheritedSkillId=='unique_v2_vitality',
+                'different equipped stage in the same family was suppressed')
+            local unrelated={instructors={teacher={inheritedSkillId='unique_v2_frost',
+                inheritedSkillLevel=1,grade='COMMON'}}}
+            local different={}
+            _GrowthLogic:ResolvePendingOfferWithInheritanceBonus_ApplySkillOffers(same,unrelated,
+                {level=2},different,'BALANCED',123,10000)
+            assert(different.inheritedSkillId=='unique_v2_frost',
+                'same-stage skill from another family was suppressed')
+        ''')
+
+    def test_native_unique_collision_rejects_choice_but_preserves_other_stage_and_retry(self):
+        self.runlua('''
+            _FacilityTrainingDomainLogic={NormalizeCharacter=function(_,ch) return ch end}
+            function choiceOwner(selected)
+                local ch=character(1)
+                ch.uniqueSkillId='unique_v2_vitality_s1'
+                ch.uniqueSkillLevel=2
+                ch.uniqueSkillsByStage={stage1='unique_v2_vitality_s1',stage2='unique_v2_vitality_s2'}
+                ch.equippedUniqueSkillId=selected
+                ch.pendingLevelUps={count=1,offersById={o={state='SKILL_CHOICE',result={
+                    inheritedSkillId='unique_v2_vitality',inheritedSkillLevel=1}}}}
+                return ch
+            end
+            local same=choiceOwner('unique_v2_vitality_s1')
+            local before=_HttpService:JSONEncode(same)
+            local rejected=_GrowthChoiceLogic:ResolveSkillChoice(same,'o','unique_v2_vitality','slot1',false)
+            assert(not rejected.ok and rejected.code=='SKILL_DUPLICATE')
+            assert(_HttpService:JSONEncode(same)==before,'rejected choice changed offer or mastery')
+            local other=choiceOwner('unique_v2_vitality_s2')
+            local accepted=_GrowthChoiceLogic:ResolveSkillChoice(other,'o','unique_v2_vitality','slot1',false)
+            assert(accepted.ok and other.skillSlots.slot1=='unique_v2_vitality')
+            assert(other.skillSlotMetadata.slot1.inheritedLevel==1 and other.pendingLevelUps.count==0)
+            local different=choiceOwner('unique_v2_vitality_s1')
+            different.pendingLevelUps.offersById.o.result.inheritedSkillId='unique_v2_frost'
+            local acceptedFamily=_GrowthChoiceLogic:ResolveSkillChoice(different,'o',
+                'unique_v2_frost','slot2',false)
+            assert(acceptedFamily.ok and different.skillSlots.slot2=='unique_v2_frost',
+                'same-stage skill from another family was rejected')
+            local settled=_HttpService:JSONEncode(other)
+            assert(_GrowthChoiceLogic:ResolveSkillChoice(other,'o','unique_v2_vitality','slot1',false).duplicate)
+            assert(_HttpService:JSONEncode(other)==settled,'resolved offer retry rewrote state')
+            local repeated=choiceOwner('unique_v2_vitality_s2')
+            repeated.skillSlots.slot1='unique_v2_vitality'
+            local metadata={skillId='unique_v2_vitality',source='INHERITED',inheritedLevel=1,
+                masteryLevel=7,masteryExp=90}
+            repeated.skillSlotMetadata={slot1=metadata}
+            local noChange=_GrowthChoiceLogic:ResolveSkillChoice(repeated,'o','unique_v2_vitality','slot1',false)
+            assert(noChange.ok and noChange.masteryPreserved and noChange.masteryRefundStones==0)
+            assert(repeated.skillSlotMetadata.slot1==metadata and metadata.masteryLevel==7)
+        ''')
+
     def test_choice_refund_confirmation_uses_recorded_stage_identity(self):
         self.h.load_class('SkillProjectionDomainLogic', {'ProjectedSkillId','SameProjectedSkillAtLevels',
             'PreviewMasteryRefundStones','MasteryRefundAmountText','MasteryRefundPolicyText'})

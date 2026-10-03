@@ -1408,7 +1408,16 @@ def _interpolate_curve(points: list[list[float]], ratio: float) -> float:
     return ordered[-1][1]
 
 
-def _escape_battle_factor(model: dict[str, Any], grade: str, ratio: float) -> float:
+def _dungeon_curve_rate(curve: dict[str, Any], dungeon_id: str, grade: str, ratio: float) -> float:
+    """Do not promote an unmeasured weak party using a stronger party's first sample."""
+    measured = (curve.get('by_dungeon') or {}).get(dungeon_id)
+    if measured and ratio < float(measured[0][0]):
+        return 0.0
+    points = measured or (curve.get('by_grade') or {}).get(grade) or curve['default']
+    return _interpolate_curve(points, ratio)
+
+
+def _escape_battle_factor(model: dict[str, Any], grade: str, ratio: float, dungeon_id: str = '') -> float:
     """Camping-aware survival factor: every battle starts near full HP after WAIT recovery.
 
     factor = PRODUCT over roles of (1 - loss_failure_share x (1 - full_hp_win(ratio))) ^ battles_per_run
@@ -1424,8 +1433,7 @@ def _escape_battle_factor(model: dict[str, Any], grade: str, ratio: float) -> fl
         curve = (model.get("win_curves") or {}).get(role)
         if not curve or float(count) <= 0:
             continue
-        points = (curve.get("by_grade") or {}).get(grade) or curve["default"]
-        loss = 1.0 - _interpolate_curve(points, ratio)
+        loss = 1.0 - _dungeon_curve_rate(curve, dungeon_id, grade, ratio)
         factor *= max(0.0, 1.0 - share * loss) ** float(count)
     return factor
 
@@ -1452,8 +1460,8 @@ def _boss_kill_rate(ev: dict[str, Any], dungeon: dict[str, Any], party_power: fl
         return None
     ratio = _effective_ratio(ev, dungeon, party_power)
     curve = boss["kill_curve"]
-    points = (curve.get("by_grade") or {}).get(_normalized_grade(dungeon["grade"])) or curve["default"]
-    kill = max(0.0, min(1.0, _interpolate_curve(points, ratio)))
+    kill = max(0.0, min(1.0, _dungeon_curve_rate(curve, dungeon['dungeon_id'],
+                                              _normalized_grade(dungeon['grade']), ratio)))
     joins = max(1.0, float(boss.get("join_attempts", 1) or 1))
     return 1.0 - (1.0 - kill) ** joins
 
@@ -1471,12 +1479,11 @@ def _dungeon_clear_rate(ev: dict[str, Any], dungeon: dict[str, Any], party_power
     ratio = _effective_ratio(ev, dungeon, party_power)
     grade = _normalized_grade(dungeon["grade"])
     if ev.get("escape_model"):
-        return _escape_battle_factor(ev["escape_model"], grade, ratio)
+        return _escape_battle_factor(ev["escape_model"], grade, ratio, dungeon['dungeon_id'])
     curve = ev.get("clear_curve")
     if not curve:
         return None
-    points = (curve.get("by_grade") or {}).get(grade) or curve["default"]
-    return _interpolate_curve(points, ratio)
+    return _dungeon_curve_rate(curve, dungeon['dungeon_id'], grade, ratio)
 
 
 def _dungeon_is_eligible(ev: dict[str, Any], dungeon: dict[str, Any], party_power: float,

@@ -526,6 +526,7 @@ script PlayerRunStateSupportLogic extends Logic
 		if frozenMutationConfig ~= nil then
 			manualRun.environment.mutationDifficulty = frozenMutationConfig
 		end
+		manualRun.tutorialRestNearStart = self:SupportIsGuidedFirstRun(resourcesHandle:GetData())
 		local configured = _ManualExplorationLogic:ConfigureDungeonSession(
 			manualRun, dungeon.dungeonId, dungeon.themeId, dungeon.grade)
 		if configured.ok ~= true then
@@ -547,6 +548,22 @@ script PlayerRunStateSupportLogic extends Logic
 			chargeResult.chargeOperationId)
 		created.result.publicSnapshot = ownedPublic
 		return created.result
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SupportIsGuidedFirstRun(table resourceData)
+		-- True while the onboarding has not yet passed its first dungeon run (FINISH_FIRST_RUN); that run
+		-- is rigged so a rest node sits near the start. Finished or skipped tutorials play normal layouts.
+		local state = resourceData ~= nil and resourceData.tutorialState or nil
+		if type(state) ~= "table" then return false end
+		if state.completed == true or state.skipped == true then return false end
+		local catalog = _UIPresentationFeatureCatalogLogic:BuildTutorialCatalog()
+		if catalog == nil then return false end
+		local flowId = (state.flowId or "") ~= "" and state.flowId or "FLOW_MAIN"
+		local current = catalog.stepIndexById[flowId .. ":" .. tostring(state.stepId or "")]
+		local firstRun = catalog.stepIndexById["FLOW_MAIN:FINISH_FIRST_RUN"]
+		if firstRun == nil then return false end
+		return current == nil or current <= firstRun
 	end
 
 	@ExecSpace("ServerOnly")

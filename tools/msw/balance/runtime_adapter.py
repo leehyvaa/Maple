@@ -336,6 +336,7 @@ class RuntimeAdapter:
         snapshot and keep engine-port shims local to this offline host.
         """
         snapshot_names = {Path(relative).name for relative in self.snapshot.manifest.get("files", {})}
+        self._install_snapshot_dataset_fallback(case)
         for compatibility_class in (
                 "MonsterSkillCatalogLogic", "SkillSelectionPolicyLogic", "LiveOpsJournalStorageLogic",
                 "OperatorOperationReceiptLogic", "MonsterSkillCombatLogic", "LiveOpsAnalyticsLogic"):
@@ -346,6 +347,28 @@ class RuntimeAdapter:
                 compatibility.IsServer = lambda _: True
         if "LiveOpsJournalStorageLogic.mlua" not in snapshot_names:
             return
+        self._install_tagged_storage_compatibility(case)
+
+    def _install_snapshot_dataset_fallback(self, case: Any) -> None:
+        """Supply missing native datasets from this immutable snapshot only."""
+        data_service = case.lua.globals()._DataService
+        if data_service is not None and data_service.GetTable is not None \
+                and data_service['__balanceSnapshotDataFallback'] is None:
+            previous_get_table = data_service.GetTable
+            catalog_names = {Path(relative).stem for relative in self.snapshot.manifest.get('files', {})
+                             if relative.startswith('RootDesk/MyDesk/Data/Catalogs/') and relative.endswith('.csv')}
+
+            def get_table(_service: Any, name: str) -> Any:
+                value = previous_get_table(data_service, name)
+                if value is not None or str(name) not in catalog_names:
+                    return value
+                return self._authored._dataset(case.lua, str(name))
+
+            data_service.GetTable = get_table
+            data_service['__balanceSnapshotDataFallback'] = True
+
+    @staticmethod
+    def _install_tagged_storage_compatibility(case: Any) -> None:
         case.lua.execute(r'''
             if DataStorageKeyInfo == nil then
                 function DataStorageKeyInfo(key, scope, tag)
@@ -632,11 +655,13 @@ class RuntimeAdapter:
             result = original(case, staged_account)
             g = case.lua.globals()
             g.runtimeAdapterDungeonId = dungeon_id
+            g.runtimeAdapterInstallSnapshotCatalogs = lambda: self._install_snapshot_dataset_fallback(case)
             if squad_id is not None:
                 g.authoredDispatchSquadId = squad_id
             case.lua.execute(r'''
                 local runtimeAdapterActualStartAuto=_FacilityJobApplicationLogic.StartAutoExploration
                 _FacilityJobApplicationLogic.StartAutoExploration=function(self,owner,squadId,dungeonId,directive,clientActionId,strategyPlanJson)
+                    runtimeAdapterInstallSnapshotCatalogs()
                     return runtimeAdapterActualStartAuto(self,owner,squadId,runtimeAdapterDungeonId,
                         directive,clientActionId,strategyPlanJson)
                 end
@@ -914,6 +939,8 @@ class RuntimeAdapter:
                 "ManualExplorationActivitySupportLogic",
                 "TreasureChestUnlockSupportLogic",
                 "TreasureChestRewardCatalogLogic",
+                "LeagueRivalRosterLogic",
+                "CombatDropCueDomainLogic",
             ):
                 if name == "DungeonExperienceLogic" and "miningExpMin" not in self.snapshot.rows("SettlementProgressionGradeData")[0]:
                     continue  # Frozen legacy snapshots keep their original loot-XP contract.
@@ -940,6 +967,16 @@ class RuntimeAdapter:
 
         def prepare(case: Any, staged_account: dict[str, Any]) -> dict[str, Any]:
             bridged = original_prepare(case, staged_account)
+            self._install_bootstrap_snapshot_compatibility(case)
+            # The current dispatch resolves an optional league roster even for
+            # regular squads; execute its authored early-return guard too.
+            if case.lua.globals()._LeagueRivalRosterLogic is None:
+                case.h.load_class('LeagueRivalRosterLogic', {'ResolveEntryRunMatch'})
+            for name in ('DungeonRivalMatchingLogic', 'RivalSquadGenerationLogic',
+                         'LeagueCatalogLogic', 'UniqueSkillEvolutionCatalogLogic',
+                         'CharacterGenerationCatalogLogic', 'AppearanceCodeLogic'):
+                if case.lua.globals()['_' + name] is None:
+                    case.h.load_class(name)
             if squad_id is not None:
                 case.lua.globals().authoredDispatchSquadId = squad_id
                 bridged = dict(bridged)

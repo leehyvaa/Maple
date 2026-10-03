@@ -26,6 +26,10 @@ class CharacterLoyaltyRegressionTests(unittest.TestCase):
         self.h.load_class(
             "CharacterMetaDomainSupportLogic", {"ClearRetiredLoyalty", "NormalizeCharacterLoyalty", "ProcessExpeditionMembers"}
         )
+        # Archived careers move legacy per-promotion levels onto the continuous 1~50 scale once.
+        self.h.load_class("CharacterDomainLogic", {"ConvertLegacyLevel"})
+        self.lua.globals()._CharacterLifecycleCatalogLogic = self.lua.table_from(
+            {"GetLevelCap": lambda _, promotion: 10 * (int(promotion) + 1)})
         return self.h.load_class(
             "CharacterMetaDomainLogic",
             {"PreserveRetiredCareer", "NormalizeCareerArchive", "BuildManualFacts", "BuildAutoFacts"},

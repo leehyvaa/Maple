@@ -60,16 +60,19 @@ def _falling_curve(value: Any, name: str) -> None:
         previous = (ratio, share)
 
 
-def _validate_ev_root(value: Any) -> None:
+def _validate_ev_root(value: Any, known_dungeons: set[str] | None = None) -> None:
     ev = _object(value, "ev_model", EV_ROOT_KEYS)
     if not isinstance(ev.get("evidence"), str) or not ev["evidence"].strip():
         raise InputError("ev_model.evidence must name the bench/measurement behind the curve and times")
     if "clear_curve" in ev:
-        curve = _object(ev["clear_curve"], "ev_model.clear_curve", {"metric", "default", "by_grade"})
+        curve = _object(ev["clear_curve"], "ev_model.clear_curve", {"metric", "default", "by_grade", "by_dungeon"})
         _curve(curve.get("default"), "clear_curve.default")
         by_grade = _object(curve.get("by_grade", {}), "clear_curve.by_grade", EV_GRADES)
         for grade, points in by_grade.items():
             _curve(points, f"clear_curve.by_grade.{grade}")
+        for dungeon, points in _object(curve.get('by_dungeon', {}), 'clear_curve.by_dungeon', known_dungeons).items():
+            _identifier(dungeon, 'clear_curve.by_dungeon.id')
+            _curve(points, f'clear_curve.by_dungeon.{dungeon}')
     if "escape_model" in ev:
         model = _object(ev["escape_model"], "ev_model.escape_model",
                         {"win_curves", "battles_per_run", "loss_failure_share", "loss_failure_curve", "evidence"})
@@ -83,10 +86,13 @@ def _validate_ev_root(value: Any) -> None:
             if role not in curves:
                 raise InputError(f"escape_model.win_curves lacks role {role}")
         for role, curve in curves.items():
-            curve = _object(curve, f"escape_model.win_curves.{role}", {"default", "by_grade"})
+            curve = _object(curve, f"escape_model.win_curves.{role}", {"default", "by_grade", "by_dungeon"})
             _curve(curve.get("default"), f"win_curves.{role}.default")
             for grade, points in _object(curve.get("by_grade", {}), f"win_curves.{role}.by_grade", EV_GRADES).items():
                 _curve(points, f"win_curves.{role}.by_grade.{grade}")
+            for dungeon, points in _object(curve.get('by_dungeon', {}), f'win_curves.{role}.by_dungeon', known_dungeons).items():
+                _identifier(dungeon, f'win_curves.{role}.by_dungeon.id')
+                _curve(points, f'win_curves.{role}.by_dungeon.{dungeon}')
     if "reserve_squad" in ev:
         reserve = _object(ev["reserve_squad"], "ev_model.reserve_squad", {"power_ratio", "evidence"})
         if not isinstance(reserve.get("evidence"), str) or not reserve["evidence"].strip():
@@ -97,10 +103,13 @@ def _validate_ev_root(value: Any) -> None:
                        {"kill_curve", "min_kill_rate", "attempt_seconds_by_grade", "failed_escape", "evidence"})
         if not isinstance(boss.get("evidence"), str) or not boss["evidence"].strip():
             raise InputError("ev_model.boss_attempt.evidence must name the boss retry bench")
-        curve = _object(boss.get("kill_curve"), "boss_attempt.kill_curve", {"default", "by_grade"})
+        curve = _object(boss.get("kill_curve"), "boss_attempt.kill_curve", {"default", "by_grade", "by_dungeon"})
         _curve(curve.get("default"), "boss_attempt.kill_curve.default")
         for grade, points in _object(curve.get("by_grade", {}), "boss_attempt.kill_curve.by_grade", EV_GRADES).items():
             _curve(points, f"boss_attempt.kill_curve.by_grade.{grade}")
+        for dungeon, points in _object(curve.get('by_dungeon', {}), 'boss_attempt.kill_curve.by_dungeon', known_dungeons).items():
+            _identifier(dungeon, 'boss_attempt.kill_curve.by_dungeon.id')
+            _curve(points, f'boss_attempt.kill_curve.by_dungeon.{dungeon}')
         _finite(boss.get("min_kill_rate", 0.5), "boss_attempt.min_kill_rate", 0, 1)
         _finite(boss.get("failed_escape", 0), "boss_attempt.failed_escape", 0, 1)
         seconds = _object(boss.get("attempt_seconds_by_grade", {}), "boss_attempt.attempt_seconds_by_grade", EV_GRADES)
@@ -445,7 +454,7 @@ def validate_scenario(source: Any, snapshot: Any = None) -> dict:
         if exchange.get("enabled") and exchange.get("mode") != "SCENARIO_RULE":
             raise InputError("No product energy-exchange entry point is verified; enabled exchange requires SCENARIO_RULE")
     if "ev_model" in source:
-        _validate_ev_root(source["ev_model"])
+        _validate_ev_root(source["ev_model"], known_dungeons)
     if "report_days" in source:
         if not isinstance(source["report_days"], list):
             raise InputError("report_days must be a list")

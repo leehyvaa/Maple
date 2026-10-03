@@ -15,6 +15,36 @@ script DungeonCombatCatalogLogic extends Logic
 	end
 
 	property table DungeonBpMaps = nil
+	property table DungeonRoleStatMaps = nil
+
+	@ExecSpace("ServerOnly")
+	method void ApplyDungeonRoleStats(table monster, string dungeonId, string role)
+		-- Applies authored dungeon/role HP and offense tuning without changing shared species or mechanics.
+		if self.DungeonRoleStatMaps == nil then
+			local ok, decoded = pcall(function()
+				return _HttpService:JSONDecode(_CombatRuntimeCatalogLogic:GetString("DUNGEON_ROLE_STAT_BP_JSON"))
+			end)
+			if not ok or type(decoded) ~= "table" then
+				log_error("DE-DATA DUNGEON_ROLE_STAT_JSON_INVALID")
+				return
+			end
+			self.DungeonRoleStatMaps = decoded
+		end
+		local entry = self.DungeonRoleStatMaps[dungeonId or ""]
+		local stats = type(entry) == "table" and entry[role or ""] or nil
+		if stats == nil then return end
+		if type(stats) ~= "table" or type(stats.hpBp) ~= "number" or type(stats.attackBp) ~= "number"
+			or stats.hpBp ~= math.floor(stats.hpBp) or stats.attackBp ~= math.floor(stats.attackBp)
+			or stats.hpBp < 1 or stats.hpBp > 50000 or stats.attackBp < 1 or stats.attackBp > 50000 then
+			log_error("DE-DATA DUNGEON_ROLE_STAT_INVALID dungeon=" .. dungeonId .. " role=" .. role)
+			return
+		end
+		local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
+		monster.maxHp = math.max(1, math.floor(monster.maxHp * stats.hpBp / basisPoints))
+		if monster.hp ~= nil then monster.hp = monster.maxHp end
+		monster.attack = math.max(1, math.floor(monster.attack * stats.attackBp / basisPoints))
+		monster.magic = math.max(1, math.floor(monster.magic * stats.attackBp / basisPoints))
+	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetDungeonBp(string ruleId, string dungeonId, integer maximumBp)
@@ -590,9 +620,15 @@ script DungeonCombatCatalogLogic extends Logic
 				local count = poolMember.minCount + _DeterministicRandomLogic:HashV1(seed,
 					"EVENT_POOL_COUNT:" .. tostring(slot)) % (poolMember.maxCount - poolMember.minCount + 1)
 				for index = 1, count do
-					table.insert(monsters, self:BuildDungeonMonsterFromDefinition(definition,
+					local monster = self:BuildDungeonMonsterFromDefinition(definition,
 						{ monsterId = poolMember.monsterId, monsterRole = "NORMAL" }, #monsters + 1, gradeOrder,
-						theme ~= nil and (theme.combatElement or "") or ""))
+						theme ~= nil and (theme.combatElement or "") or "")
+					if encounter.dungeonId ~= nil and encounter.dungeonId ~= "" then
+						self:ScaleMonsterByBp(monster, self:GetDungeonBp("DUNGEON_MONSTER_STAT_BP_JSON",
+							encounter.dungeonId, _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")))
+						self:ApplyDungeonRoleStats(monster, encounter.dungeonId, "NORMAL")
+					end
+					table.insert(monsters, monster)
 				end
 			end
 			encounter.monsters = monsters
@@ -672,6 +708,7 @@ script DungeonCombatCatalogLogic extends Logic
 			-- Apply dungeon entry difficulty once to every role, before shared boss tier modifiers.
 			self:ScaleMonsterByBp(monster, self:GetDungeonBp("DUNGEON_MONSTER_STAT_BP_JSON", dungeonId,
 				_CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")))
+			self:ApplyDungeonRoleStats(monster, dungeonId, encounterSelection.monsterRole or role)
 			-- Only the ELITE encounter role receives the permanent entry attack debuff, including invasions.
 			if encounterSelection.monsterRole == "ELITE" then
 				local attackBp = _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_ELITE_ENTRY_ATTACK_BP")

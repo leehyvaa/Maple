@@ -10,6 +10,7 @@ from tools.msw.balance.good_player_model import (
     _choose_dungeon_by_clear,
     _daily_timeline,
     _dungeon_clear_rate,
+    _boss_kill_rate,
     _expected_drop_engraving_power,
     _expected_refine_gold_cost,
     _expedition_required_xp,
@@ -71,6 +72,25 @@ class ClearCurveTests(unittest.TestCase):
         ev = {"clear_curve": {"default": [[0, 0], [2, 1]], "by_grade": {"LOW": [[0, 1], [2, 1]]}}}
         self.assertEqual(_dungeon_clear_rate(ev, DUNGEONS[0], 100), 1)
         self.assertAlmostEqual(_dungeon_clear_rate(ev, DUNGEONS[1], 2000), 0.5)
+
+    def test_dungeon_curves_keep_distinct_theme_gate_and_validate_ids(self) -> None:
+        curve={'default': [[0,0.1],[2,0.1]], 'by_grade': {'LOW': [[0,0.4],[2,0.4]]},
+               'by_dungeon': {'A': [[0,0.8],[2,0.8]]}}
+        ev={'evidence':'current theme bench','clear_curve':curve,
+            'boss_attempt':{'evidence':'current boss retry bench','kill_curve':curve}}
+        self.assertEqual(_dungeon_clear_rate(ev,DUNGEONS[0],1000),0.8)
+        self.assertEqual(_boss_kill_rate(ev,DUNGEONS[0],1000),0.8)
+        self.assertEqual(_dungeon_clear_rate(ev,DUNGEONS[1],2000),0.1)
+        _validate_ev_root(ev,{'A','B'})
+        with self.assertRaises(InputError): _validate_ev_root(ev,{'B'})
+        escape={'loss_failure_share':1,'battles_per_run':{'normal':1},'win_curves':{'normal':curve}}
+        self.assertAlmostEqual(_dungeon_clear_rate({'escape_model':escape},DUNGEONS[0],1000),0.8)
+
+    def test_unmeasured_weak_party_cannot_inherit_entry_party_win_rate(self) -> None:
+        curve={'default':[[0,1],[2,1]],'by_dungeon':{'B':[[.9,.75],[1.2,1]]}}
+        self.assertEqual(_dungeon_clear_rate({'clear_curve':curve},DUNGEONS[1],1000),0)
+        self.assertEqual(_boss_kill_rate({'boss_attempt':{'kill_curve':curve}},DUNGEONS[1],1000),0)
+        self.assertEqual(_dungeon_clear_rate({'clear_curve':curve},DUNGEONS[1],1800),.75)
 
     def test_choice_requires_clear_rate_not_recommended_power(self) -> None:
         # Power 2100 meets B's recommendation, but its 1.05 ratio clears only ~50%.

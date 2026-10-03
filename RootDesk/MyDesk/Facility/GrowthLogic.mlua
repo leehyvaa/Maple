@@ -73,6 +73,8 @@ script GrowthLogic extends Logic
 		local unique = _SkillDefinitionCatalogLogic:CanonicalSkillId(skillId) == ""
 			and _SkillDefinitionCatalogLogic:CanonicalUniqueSkillIdAtLevel(skillId, inheritedLevel) or ""
 		if unique ~= "" then
+			local equippedUnique = _UniqueSkillEvolutionCatalogLogic:GetEquipped(character)
+			if equippedUnique ~= nil and equippedUnique.stageSkillId == unique then return true end
 			for slot, equipped in pairs(character.skillSlots or {}) do
 				local metadata = (character.skillSlotMetadata or {})[slot] or {}
 				if _SkillDefinitionCatalogLogic:CanonicalUniqueSkillIdAtLevel(equipped, metadata.inheritedLevel or 1)

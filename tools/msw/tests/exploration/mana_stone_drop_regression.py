@@ -75,6 +75,33 @@ class ManaStoneDrops(unittest.TestCase):
         self.assertEqual(self.drops(1, 'g1', 1249, 5000), {'low_mana_stone': 1})
         self.assertEqual(self.drops(4, 'g4', 9999, 5000, encounter='ELITE'), {'mid_mana_stone': 1})
 
+    def test_record_uses_resolved_elite_tier_once(self):
+        self.h.load_class('ExplorationDefeatedMonsterRewardDomainLogic')
+        self.h.lua.globals().testGradeOrder = 1
+        self.h.lua.globals().testRoll = 800
+        self.h.lua.execute('''
+            _DungeonExperienceLogic = {RecordMonsterBattle=function() return 0 end}
+            _DimensionalInvasionDomainLogic = {IsInvadingMonster=function() return false end}
+            _ExplorationRuleCatalogLogic = {GetInteger=function() return 10000 end}
+            local battle = {winner="PARTY", defeatedMonsterIds={"g1"}}
+            local run = {dungeonId="D"}
+            local elite = {recoveredResources={schemaVersion=2}}
+            local pending = {battleKey="elite-battle", encounterKind="MONSTER",
+                resolvedEncounterKind="ELITE", eventEliteDropBonusBp=0}
+            _ExplorationDefeatedMonsterRewardDomainLogic:Record(elite, battle, pending, run)
+            _ExplorationDefeatedMonsterRewardDomainLogic:Record(elite, battle, pending, run)
+            eliteTotals = elite.recoveredResources
+            local normal = {recoveredResources={schemaVersion=2}}
+            pending = {battleKey="normal-battle", encounterKind="MONSTER",
+                resolvedEncounterKind="NORMAL"}
+            _ExplorationDefeatedMonsterRewardDomainLogic:Record(normal, battle, pending, run)
+            normalTotals = normal.recoveredResources
+        ''')
+        self.assertEqual(self.h.lua.eval('eliteTotals.low_mana_stone'), 1)
+        self.assertEqual(self.h.lua.eval('eliteTotals.mid_mana_stone'), 1)
+        self.assertEqual(self.h.lua.eval('normalTotals.low_mana_stone'), 1)
+        self.assertIsNone(self.h.lua.eval('normalTotals.mid_mana_stone'))
+
     def test_table_rises_with_tier(self):
         rates = json.loads(mana_tiers())
         meso = {'low_mana_stone': 100, 'mid_mana_stone': 1000, 'high_mana_stone': 10000}

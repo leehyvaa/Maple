@@ -36,6 +36,10 @@ script ManualExplorationCommandDomainLogic extends Logic
 		_ManualExplorationPartyDomainLogic:EnsureDiscoveredNodeTypes(party, run)
 		local currentNode = _ExplorationRunQueryLogic:GetNodeForRun(run, party.nodeId)
 		local bossNodeId = _ExplorationRunQueryLogic:GetBossNodeId(run)
+		if command == "ROUT" and run.autoMode ~= true and partyId == run.playerPartyId
+			and (currentNode == nil or (currentNode.nodeType ~= "BOSS" and currentNode.nodeType ~= "BOSS_GATE")) then
+			return { ok = false, failure = self:Failure("COMMAND_NOT_ALLOWED", run) }
+		end
 		if (command == "OPEN_REST_PORTS" or command == "EMERGENCY_ESCAPE" or command == "USE_CENTRAL_GATE")
 			and _DimensionalInvasionDomainLogic:IsEroded(run, party.nodeId) then
 			return { ok = false, failure = self:Failure("INVASION_ESCAPE_BLOCKED", run) }

@@ -395,6 +395,13 @@ script ManualExplorationRunDomainLogic extends Logic
 				.. " dungeon=" .. tostring(run.dungeonId))
 			return generated
 		end
+		if run.tutorialRestNearStart == true then
+			-- The guided first run teaches the rest node; it has to be reachable within a couple of moves.
+			local maxHops = _ExplorationRuleCatalogLogic:GetInteger("TUTORIAL_REST_MAX_START_HOPS")
+			local restNodeId = _DungeonExplorationRulesLogic:PlaceRestNearStart(generated, maxHops)
+			log("DE-TUTORIAL REST_NEAR_START node=" .. tostring(restNodeId) .. " start="
+				.. tostring(generated.graph.startOrder[1]) .. " maxHops=" .. tostring(maxHops))
+		end
 		local applied = self:SupportApplyGeneratedNodeLayout(run, dungeon, generated)
 		if applied.ok ~= true then return applied end
 		run.environment.earthquakeState = { schemaVersion = 3, cycle = 0, overrides = { schemaVersion = 1 },

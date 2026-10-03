@@ -381,7 +381,8 @@ script AutoExplorationPathfindingLogic extends Logic
 			portOpened = (run.turn or 0) >= portOpenTurn
 		end
 		for nodeId, value in pairs(seen) do
-			if nodeId ~= "schemaVersion" and value == true then
+			local node = nodeId ~= "schemaVersion" and _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId) or nil
+			if value == true and node ~= nil and node.nodeType == "PORT" then
 				local used = run.environment.portsUsed ~= nil and run.environment.portsUsed[nodeId] == true
 				local opened = portOpened
 				local usable = opened or used

@@ -45,13 +45,14 @@ selections = {
     "FacilityScoutPolicyLogic": {"GetScoutConfig"},
     "CharacterDomainLogic": {"NormalizeCharacter", "BackfillCharacter", "BackfillCharacterCoreFields",
         "BackfillCharacterSkills", "MigrateRetiredSlotSkills", "BackfillSlotSkillMastery", "ReconcileSkillSlotUnlocks",
-        "BackfillCharacterLifecycleFields", "BackfillCharacterPendingLevelUps", "GetUnlockedSkillSlotCount"},
+        "BackfillCharacterLifecycleFields", "BackfillCharacterPendingLevelUps", "GetUnlockedSkillSlotCount",
+        "ConvertLegacyLevel"},
     "CharacterProgressionRepositoryLogic": {"EnsureLoaded", "LoadLifecycleFacilityCatalog",
         "GetLifecycleFacility", "GetLifecycleFacilityCount", "GetLifecycleJob", "GetGrowthPolicyCatalog", "GetMaxLevel"},
     "SkillGrowthRuleCatalogLogic": {"EnsureLoaded", "GetMasteryMaxLevel", "GetMaximumSlotCount", "GetUnlockedSlotCount",
         "GetMaximumPowerScoreLevel", "ParseSkillPowerScoreData"},
     "DeterministicRandomLogic": {"LegacyFacilityJobSeedV1"},
-    "CharacterLifecycleCatalogLogic": {"EnsureLoaded", "IsRetirementRewardKind", "NormalizeRetirementRewardKind", "GetRetirementGrowthRule", "GetRetirementRewardRule", "CopyValue", "ParseInteger", "LoadRetirementGrowthRule", "LoadRetirementRewardRules", "ParseEnabledRetirementRewardRow"},
+    "CharacterLifecycleCatalogLogic": {"EnsureLoaded", "IsRetirementRewardKind", "NormalizeRetirementRewardKind", "GetRetirementGrowthRule", "GetRetirementRewardRule", "CopyValue", "ParseInteger", "LoadRetirementGrowthRule", "LoadRetirementRewardRules", "ParseEnabledRetirementRewardRow", "GetPromotionRule", "GetLevelCap"},
     "ResourceLedgerCatalogLogic": None,
     "ResourceLedgerDomainLogic": {"WithGold", "MergeInto", "Classify", "ResolveStore"},
     "ResourceLedgerSupportLogic": {"Spend", "Grant", "CanAfford", "BuildOperationId", "FailWithMutated"},
@@ -95,7 +96,11 @@ starter = {"characterId": "char-guardian", "templateId": "starter_guardian",
            "uniqueSkillId": "unique_v2_vitality"}
 g.starter = lua.table_from(starter)
 unique_data = dataset("UniqueSkillEvolutionData.csv")
-g._DataService = lua.table_from({"GetTable": lambda _, name: unique_data})
+catalog_data = {"UniqueSkillEvolutionData": unique_data,
+    "PromotionProgressionData": dataset("PromotionProgressionData.csv")}
+g._DataService = lua.table_from({"GetTable": lambda _, name: catalog_data.get(name)})
+manifest_minimums = {r["dataSetName"]: int(r["minRows"]) for r in rows("DataSetManifestData.csv")}
+g._DataSetManifestCatalogLogic = lua.table_from({"GetDeclaredMinimum": lambda _, name: manifest_minimums.get(name, 0)})
 g._MonsterSkillCatalogLogic = lua.table_from({"Get": lambda _, skill_id: None})
 assert g._UniqueSkillEvolutionCatalogLogic.EnsureLoaded(g._UniqueSkillEvolutionCatalogLogic)
 
@@ -108,8 +113,11 @@ assert growth.ok and rewards.ok
 life.RetirementGrowthRule = growth.retirementGrowthRule
 life.RetirementRewardRules = rewards.retirementRewardRules
 life.DefaultRetirementRewardKind = "INSTRUCTOR"
-for field in ("InjuryOutcomes", "LifecycleRule", "Promotions"):
+for field in ("InjuryOutcomes", "LifecycleRule"):
     life[field] = lua.table()
+# Retirement requires the current promotion tier's level cap on the continuous 1~50 scale.
+life.Promotions = lua.table_from({int(r["promotion"]): {"promotion": int(r["promotion"]), "levelCap": int(r["levelCap"])}
+    for r in rows("PromotionProgressionData.csv") if r["enabled"] == "true"}, recursive=True)
 life.IsReady = True
 
 lua.execute("""
@@ -209,7 +217,7 @@ function fixture(skipStart)
         squads = {{squadId = "squad-01", memberIds = {starter.characterId, "other-member"}, version = 1}}}))
     characters:Hydrate(_HttpService:JSONEncode({schemaVersion = 2, dataVersion = 1, characters = {
         {characterId = starter.characterId, templateId = starter.templateId, uniqueSkillId = starter.uniqueSkillId,
-            level = _CharacterProgressionRepositoryLogic:GetMaxLevel(), pendingLevelUps = {count = 0},
+            level = _CharacterLifecycleCatalogLogic:GetLevelCap(0), levelVersion = 2, pendingLevelUps = {count = 0},
             potential = 0, promotion = 0, ability = 0, runLockId = "", instructorId = "", retired = false},
         {characterId="reserve-1",retired=false}, {characterId="reserve-2",retired=false}, {characterId="reserve-3",retired=false}
     }}))

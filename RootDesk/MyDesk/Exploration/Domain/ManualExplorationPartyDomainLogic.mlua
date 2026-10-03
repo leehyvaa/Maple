@@ -407,6 +407,14 @@ script ManualExplorationPartyDomainLogic extends Logic
 	method void AfterPartyRelocated(table run, table moverParty, string targetNodeId, string previousNodeId)
 		-- Every actual node change leaves arrival AND departure traces; failed/no-op moves do not.
 		if run == nil or moverParty == nil or targetNodeId == nil or targetNodeId == "" then return end
+		if previousNodeId ~= targetNodeId and moverParty.pendingActivity ~= nil
+			and moverParty.pendingActivity.kind ~= "NONE" then
+			local activity = moverParty.pendingActivity
+			_ManualExplorationNodeFunctionLedgerSupportLogic:SupportReleaseGlobalNodeFunction(
+				run, moverParty, activity.nodeId or previousNodeId or "",
+				activity.claimToken or activity.activityToken or "", "PARTY_RELOCATED")
+			moverParty.pendingActivity = { kind = "NONE" }
+		end
 		moverParty.nodeId = targetNodeId
 		if moverParty.visited == nil then
 			moverParty.visited = { schemaVersion = 1 }

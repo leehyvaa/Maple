@@ -33,7 +33,8 @@ class MarketPricingRegression(unittest.TestCase):
             for level=1,100 do for promotion=0,5 do
                 local c={level=level,promotion=promotion,ability=50,potential=100,
                     uniqueSkillLevel=3,skillSlots={'S1'},stats={str=20}}
-                local score=100*level+500*promotion+500+400+600+150+100
+                local score=marketRules.GROWTH_LEVEL_FACTOR*level+marketRules.GROWTH_PROMOTION_FACTOR*promotion
+                    +500+400+600+150+100
                 local expected=math.max(1500,math.min(200000,1000+5*score))
                 assert(market:ReleasePayout(c)==expected)
                 assert(market:AuctionStartPrice(c)==2*expected)
@@ -45,13 +46,14 @@ class MarketPricingRegression(unittest.TestCase):
             local quote=app:GetReleaseQuote(owner,'C1')
             assert(quote.ok)
             local payload=_HttpService:JSONDecode(quote.payloadJson)
-            assert(payload.releasePayout==2500 and payload.startPrice==5000)
+            -- Lv1 (continuous scale) scores 50 for level plus the other authored terms.
+            assert(payload.releasePayout==2250 and payload.startPrice==4500)
             local args={operationId='price-reserve',listingId='price-listing',
                 sellerProfileCode='seller',sellerExpeditionName='Seller',releaseFingerprint='price-fp',
                 character=characters:BuildMarketSnapshot('C1')}
             local state=market:CreateState()
             local result=market:ApplyAction(state,'RESERVE_RELEASE',args,1000)
-            assert(result.ok and result.listing.releasePayout==2500 and result.listing.startPrice==5000)
+            assert(result.ok and result.listing.releasePayout==2250 and result.listing.startPrice==4500)
             -- An old durable reservation must retain both agreed amounts on replay.
             result.listing.releasePayout=1400;result.listing.startPrice=2500
             local again=market:ApplyAction(state,'RESERVE_RELEASE',args,1001)
