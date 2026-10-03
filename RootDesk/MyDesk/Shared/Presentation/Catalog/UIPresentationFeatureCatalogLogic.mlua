@@ -100,9 +100,14 @@ script UIPresentationFeatureCatalogLogic extends Logic
 			["DISPATCH.MEMBER_LIST"] = true, ["HQ.OBJECTIVES_BUTTON"] = true,
 			["HQ.MANAGEMENT_BUTTON"] = true, ["OBJECTIVES.ACHIEVEMENT_TAB"] = true,
 			["OBJECTIVES.CLOSE"] = true, ["MEMBER.SKILL_LOADOUT"] = true,
-			["LOADOUT.SLOT_1"] = true, ["LOADOUT.APPLY"] = true, NONE = true }
+			["LOADOUT.SLOT_1"] = true, ["LOADOUT.APPLY"] = true, ["MANUAL.JOURNAL"] = true, NONE = true }
 		if fixedTargets[targetKey] == true then return true end
-		for _, prefix in ipairs({ "OBJECTIVES.CLAIM:", "MANAGEMENT.CARD:", "LOADOUT.STONE:" }) do
+		-- `MESSAGE:<target>` shows only the message beside that target: no dimmer, no forced click.
+		if string.sub(targetKey, 1, 8) == "MESSAGE:" then
+			local anchor = string.sub(targetKey, 9)
+			return anchor ~= "NONE" and fixedTargets[anchor] == true
+		end
+		for _, prefix in ipairs({ "OBJECTIVES.CLAIM:", "MANAGEMENT.CARD:", "LOADOUT.STONE:", "DISPATCH.DUNGEON:" }) do
 			if string.sub(targetKey, 1, string.len(prefix)) == prefix and string.len(targetKey) > string.len(prefix) then
 				return true
 			end
@@ -136,6 +141,7 @@ script UIPresentationFeatureCatalogLogic extends Logic
 			if completionMode ~= "TARGET_CLICK" and expectedAction == "" then return nil end
 			if allowedScreens[requiredScreen] ~= true or not self:IsAllowedTutorialTarget(targetKey) then return nil end
 			if targetKey == "NONE" and completionMode ~= "NAVIGATION" then return nil end
+			if string.sub(targetKey, 1, 8) == "MESSAGE:" and completionMode == "TARGET_CLICK" then return nil end
 			if stepIndexById[flowId .. ":" .. stepId] ~= nil then return nil end
 			if lastOrderByFlow[flowId] ~= nil and stepOrder <= lastOrderByFlow[flowId] then return nil end
 			lastOrderByFlow[flowId] = stepOrder
@@ -177,7 +183,15 @@ script UIPresentationFeatureCatalogLogic extends Logic
 			local card = cardsByKey[cardKey]
 			if card == nil then
 				if cardKeyByScreen[screen] ~= nil then return nil end
-				card = { cardKey = cardKey, screen = screen, pages = {}, lastOrder = 0 }
+				-- `SCREEN:TRIGGER` rows never open on screen entry; their screen's owner raises the trigger
+				-- (the dungeon map does so on the first arrival at each node kind).
+				local hostScreen = screen
+				if string.find(screen, ":", 1, true) ~= nil then
+					local host = string.match(screen, "^([^:]+):.+$")
+					if host == nil then return nil end
+					hostScreen = host
+				end
+				card = { cardKey = cardKey, screen = screen, hostScreen = hostScreen, pages = {}, lastOrder = 0 }
 				cardsByKey[cardKey] = card
 				cardKeyByScreen[screen] = cardKey
 			end

@@ -50,6 +50,8 @@ function build({polishOnly=false,sharedOnly=false}={}){
    if(/\/(Left|Right)$/.test(e.path))b.patchComponent(e.path,S,{Color:{r:1,g:1,b:1,a:0}});
    if(e.name==='Middle')b.patchComponent(e.path,S,{ImageRUID:{DataId:r['panel-dark']},Color:{r:1,g:1,b:1,a:1},Type:1});
   }
+  // The 104px GM banner squeezed panel-window's 312px middle ~10x and drew grey notches at both ends.
+  if(name==='GMMessageBannerUI')b.patchComponent('/ui/GMMessageBannerUI/BannerRoot/SafeArea/Frame',S,{ImageRUID:{DataId:r['panel-content-safe']},Type:1});
   const rows=[];
   for(const e of original.listEntities()){
    const before=shape(original,e.path),after=shape(b,e.path);

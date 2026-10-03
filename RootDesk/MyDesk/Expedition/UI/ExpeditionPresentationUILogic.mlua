@@ -174,7 +174,7 @@ script ExpeditionPresentationUILogic extends Logic
 		c.GetPlacementCellPosition = function(cellIndex) return view:GetPlacementCellPosition(cellIndex) end
 		c.SetPlacementCell = function(unitIndex, cellIndex) view:SetPlacementCell(unitIndex, cellIndex) end
 		c.RefreshPlacementBoard = function() view:RefreshPlacementBoard() end
-		c.SelectPlacementUnit = function(unitIndex) view:SelectPlacementUnit(unitIndex) end
+		c.OpenPlacementUnitSkills = function(unitIndex) view:OpenPlacementUnitSkills(unitIndex) end
 		self:AddPresentationStateAccessors(c, view)
 		self:PopulateRegistryContext1(c)
 		self:PopulateRegistryContext2(c)
@@ -229,23 +229,12 @@ script ExpeditionPresentationUILogic extends Logic
 		end
 		self.PlacementBoardBound = true
 		_PlacementCombatPresenterLogic:PrepareBoardGraphics()
-		self:ConnectButton(self.PlacementGuardianButton, function() self:SelectPlacementUnit(1) end)
-		self:ConnectButton(self.PlacementScoutButton, function() self:SelectPlacementUnit(2) end)
-		self:ConnectButton(self.PlacementMageButton, function() self:SelectPlacementUnit(3) end)
+		-- Units move only by drag (PlacementCombatDragLogic); cells and the hidden selector have no click path.
 		_PlacementCombatDragLogic:Bind()
 		local start = _PlacementCombatPresenterLogic:Find("/StartBattleButton")
 		if isvalid(start) then self:ConnectButton(start.ButtonComponent, function() _PlacementCombatPresenterLogic:StartPreparedBattle() end) end
-		for index = 1, _PlacementCombatPresenterLogic:GetCellCount() do
-			local cellIndex = index
-			local cell = _EntityService:GetEntityByPath(
-				"/ui/ExpeditionPresentationUI/SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame/GridSurface/Cell"
-				.. tostring(cellIndex))
-			if isvalid(cell) and cell.ButtonComponent ~= nil then
-				self:ConnectButton(cell.ButtonComponent, function() self:PlaceSelectedUnit(cellIndex) end)
-			end
-		end
 		self:RefreshPlacementBoard()
-		log("DE-PLACEMENT BOARD_BOUND cells=56 selected=" .. tostring(self.SelectedPlacementUnit))
+		log("DE-PLACEMENT BOARD_BOUND cells=56 input=DRAG_ONLY")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -302,24 +291,12 @@ script ExpeditionPresentationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SelectPlacementUnit(integer unitIndex)
+	method void OpenPlacementUnitSkills(integer unitIndex)
+		-- A tap on a unit (press without dragging) opens its skills; tapping never arms a move.
 		if not _PlacementCombatDragLogic:CanInteract() or _PlacementCombatDragLogic.Drag ~= nil then return end
 		if unitIndex < 1 or unitIndex > 3 then return end
-		local alreadySelected = self.SelectedPlacementUnit == unitIndex
-		self.SelectedPlacementUnit = unitIndex
-		self:PlayClick()
-		self:RefreshPlacementBoard()
-		log("DE-PLACEMENT UNIT_SELECTED unit=" .. tostring(unitIndex))
-		-- First tap selects a movable unit; a second tap on that unit opens its skills.
-		if alreadySelected then
-			_UIScreenStateLogic:Navigate("OPEN_CHARACTER_SKILLS", _HttpService:JSONEncode({ unitIndex = unitIndex }))
-		end
-	end
-
-	@ExecSpace("ClientOnly")
-	method void PlaceSelectedUnit(integer cellIndex)
-		-- Tap fallback shares the same atomic swap and placement animation as dragging.
-		_PlacementCombatDragLogic:PlaceUnit(self.SelectedPlacementUnit, cellIndex)
+		log("DE-PLACEMENT UNIT_SKILLS unit=" .. tostring(unitIndex))
+		_UIScreenStateLogic:Navigate("OPEN_CHARACTER_SKILLS", _HttpService:JSONEncode({ unitIndex = unitIndex }))
 	end
 
 	@ExecSpace("ClientOnly")

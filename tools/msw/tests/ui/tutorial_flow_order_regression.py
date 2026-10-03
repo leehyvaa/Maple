@@ -123,6 +123,23 @@ class TutorialFlowOrderRegression(unittest.TestCase):
             assert(#notices == 1, "notice shown once")
         """)
 
+    def test_run_ending_before_the_first_move_passes_the_message_step(self):
+        self.lua.execute("""
+            local flow = _TutorialFlowLogic
+            _UIScreenStateLogic.CurrentScreen = "MANUAL_DUNGEON"
+            flow:ApplySnapshot({ flowId = "FLOW_MAIN", stepId = "MOVE_NODE",
+                grantGeneration = 1, rewardGranted = true })
+            persisted = {}
+            -- Unrelated navigation keeps the message step.
+            flow:ObserveNavigation("OPEN_PRODUCT_HOME", "PRODUCT_HOME")
+            assert(flow.ActiveStepId == "MOVE_NODE" and #persisted == 0)
+            flow:ObserveNavigation("SHOW_MANUAL_SETTLEMENT", "MANUAL_SETTLEMENT")
+            local steps = flow.StepsByFlow.FLOW_MAIN
+            local after = steps[flow.StepIndexById["FLOW_MAIN:FINISH_FIRST_RUN"] + 1].stepId
+            assert(flow.ActiveStepId == after, flow.ActiveStepId)
+            assert(#persisted == 1 and persisted[1] == after, "only the final position is saved")
+        """)
+
     def test_hidden_return_step_from_home_just_advances(self):
         self.lua.execute("""
             local flow = _TutorialFlowLogic

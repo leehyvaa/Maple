@@ -78,10 +78,24 @@ script DungeonDialogUILogic extends Logic
 		if _UIScreenStateLogic.CurrentScreen ~= "PRODUCT_HOME"
 			or _HeadquartersUILogic.CurrentScreen ~= "HOME" then return end
 		if not _FeatureClientLogic:IsEnabled("DIALOG_ENABLED") then
+			if not _FeatureClientLogic.Verified then
+				-- A snapshot from before the server's boot flag read reads every switch off; a brand-new
+				-- account used to lose its intro (and the tutorial behind it) this way (2026-10-03).
+				-- Keep the intro queued and re-read the switches on the grant retry cadence.
+				self._T.introFeatureWait = (self._T.introFeatureWait or 0) + delta
+				local retry = _UIPresentationRuleCatalogLogic:GetNumber("TUTORIAL_GRANT_RETRY_SECONDS")
+				if self._T.introFeatureWait >= retry then
+					self._T.introFeatureWait = 0
+					log("DE-INTRO WAIT_FEATURES reason=UNVERIFIED")
+					_HeadquartersUILogic:RefreshFeatures()
+				end
+				return
+			end
 			self.IntroPending = false
 			log("DE-INTRO DEFERRED reason=FEATURE_DISABLED")
 			return
 		end
+		self._T.introFeatureWait = 0
 		self.IntroPending = false
 		self.IntroAttempted = true
 		log("DE-INTRO START source=" .. (self.IntroReplay and "COMMAND" or "FIRST_LOGIN"))

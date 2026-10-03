@@ -1,0 +1,221 @@
+"""Guided first dungeon: node first-arrival cards, the move-node message step and the rest-node rig.
+
+Runs the authored TutorialStepData / FeatureIntroCardData catalogs, ManualNodeGuideLogic,
+FeatureIntroCardLogic's trigger queue and the server PlaceRestNearStart layout swap in Lua 5.4.
+Card rendering, overlay geometry and real dungeon generation are outside this fixture.
+"""
+import csv
+from pathlib import Path
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / "tools/msw"))
+from mlua_test_harness import create_harness
+
+CATALOGS = ROOT / "RootDesk/MyDesk/Data/Catalogs"
+
+
+def read_rows(name):
+    with (CATALOGS / name).open(encoding="utf-8-sig", newline="") as source:
+        return list(csv.DictReader(source))
+
+
+class TutorialNodeGuideRegression(unittest.TestCase):
+    def setUp(self):
+        self.h = create_harness()
+        self.lua = self.h.lua
+        self.tables = {"TutorialStepData": read_rows("TutorialStepData.csv"),
+                       "FeatureIntroCardData": read_rows("FeatureIntroCardData.csv")}
+        self.install_data()
+        self.h.load_class("UIPresentationFeatureCatalogLogic", {"BuildTutorialCatalog", "BuildIntroCardCatalog"})
+        self.h.load_class("FeatureIntroCardLogic", {"PendingCardKey", "IsShowable", "RaiseTrigger"})
+        self.h.load_class("ManualNodeGuideLogic", {"ObserveNode", "TriggerForNodeType", "ObserveRenderedPayload"})
+        self.lua.execute("""
+            published = {}
+            _UIPresentationEventBusLogic = { Publish = function(_, topic, action, payload)
+                table.insert(published, topic .. ":" .. action .. ":" .. payload) end }
+            _UIScreenStateLogic = { CurrentScreen = "MANUAL_DUNGEON" }
+            local cards = _FeatureIntroCardLogic
+            cards.Catalog = _UIPresentationFeatureCatalogLogic:BuildIntroCardCatalog()
+            assert(cards.Catalog ~= nil, "FeatureIntroCardData failed catalog validation")
+            cards.SeenCards, cards.PendingTriggers = {}, {}
+        """)
+
+    def install_data(self):
+        rows_by_name = self.tables
+        datasets = {name: self.lua.table_from({
+            "GetRowCount": lambda _, rows=rows: len(rows),
+            "GetCell": lambda _, index, column, rows=rows: rows[index - 1].get(column, ""),
+        }) for name, rows in rows_by_name.items()}
+        self.lua.globals()._DataService = self.lua.table_from({"GetTable": lambda _, name: datasets.get(name)})
+
+    def test_first_run_steps_point_at_low_forest_then_only_tell_to_move(self):
+        self.lua.execute("""
+            local catalog = _UIPresentationFeatureCatalogLogic:BuildTutorialCatalog()
+            assert(catalog ~= nil, "TutorialStepData failed catalog validation")
+            local byId = {}
+            for _, step in ipairs(catalog.stepsByFlow.FLOW_MAIN) do byId[step.stepId] = step end
+            local select = byId.SELECT_DUNGEON
+            assert(select.targetKey == "DISPATCH.DUNGEON:DUN_LOW_FOREST", select.targetKey)
+            assert(select.expectedAction == "DISPATCH_DUNGEON_SELECTED:DUN_LOW_FOREST", select.expectedAction)
+            local move = byId.MOVE_NODE
+            assert(move.requiredScreen == "MANUAL_DUNGEON" and move.targetKey == "MESSAGE:MANUAL.JOURNAL")
+            assert(move.completionMode == "SIGNAL" and move.expectedAction == "MANUAL_PARTY_MOVED")
+            assert(catalog.stepIndexById["FLOW_MAIN:MOVE_NODE"] + 1 == catalog.stepIndexById["FLOW_MAIN:FINISH_FIRST_RUN"])
+            assert(catalog.stepIndexById["FLOW_MAIN:CONFIRM_MEMBERS"] + 1 == catalog.stepIndexById["FLOW_MAIN:MOVE_NODE"])
+        """)
+
+    def test_message_anchor_cannot_require_a_click(self):
+        for row in self.tables["TutorialStepData"]:
+            if row["stepId"] == "MOVE_NODE":
+                row["completionMode"] = "TARGET_CLICK"
+        self.lua.execute("""
+            assert(_UIPresentationFeatureCatalogLogic:BuildTutorialCatalog() == nil,
+                "a message-only anchor has nothing to click")
+        """)
+
+    def test_node_cards_are_hosted_by_the_dungeon_and_never_open_on_entry(self):
+        self.lua.execute("""
+            local catalog = _FeatureIntroCardLogic.Catalog
+            local expected = { NODE_RESOURCE = 1, NODE_COOLDOWN = 1, NODE_REST = 3, NODE_MONSTER = 3, NODE_EVENT = 1 }
+            for key, pages in pairs(expected) do
+                local card = catalog.cardsByKey[key]
+                assert(card ~= nil, key)
+                assert(card.hostScreen == "MANUAL_DUNGEON", key .. " host " .. tostring(card.hostScreen))
+                assert(#card.pages == pages, key .. " pages " .. #card.pages)
+            end
+            assert(catalog.cardKeyByScreen["MANUAL_DUNGEON:NODE_FARMING"] == "NODE_RESOURCE")
+            assert(#catalog.cardsByKey.DUNGEON_BASICS.pages == 0, "upfront dungeon card is retired")
+            assert(_FeatureIntroCardLogic:PendingCardKey() == "", "entering the dungeon opens nothing by itself")
+        """)
+
+    def test_malformed_trigger_screen_rejects_the_catalog(self):
+        for row in self.tables["FeatureIntroCardData"]:
+            if row["cardKey"] == "NODE_EVENT":
+                row["screen"] = "MANUAL_DUNGEON:"
+        self.lua.execute("assert(_UIPresentationFeatureCatalogLogic:BuildIntroCardCatalog() == nil)")
+
+    def test_each_node_kind_explains_itself_once_and_moves_signal_the_tutorial(self):
+        self.lua.execute("""
+            local guide, cards = _ManualNodeGuideLogic, _FeatureIntroCardLogic
+            local function arrive(node, kind)
+                guide:ObserveRenderedPayload("run-1|" .. node .. "|" .. kind)
+            end
+            guide:ObserveRenderedPayload("run-1|N03")
+            assert(guide.LastNodeId == "", "a malformed notice is ignored")
+            arrive("N03", "START")
+            assert(#published == 0 and #cards.PendingTriggers == 0, "the start node is not a move")
+            arrive("N27", "ELITE")
+            assert(published[1] == "TUTORIAL:SIGNAL:MANUAL_PARTY_MOVED")
+            assert(cards.PendingTriggers[1] == "NODE_MONSTER" and cards.PendingTriggers[2] == "NODE_COOLDOWN")
+            assert(cards:PendingCardKey() == "NODE_MONSTER")
+            -- Re-rendering the same node is not a move and does not queue twice.
+            arrive("N27", "ELITE")
+            assert(#published == 1 and #cards.PendingTriggers == 2)
+            cards.SeenCards.NODE_MONSTER, cards.SeenCards.NODE_COOLDOWN = true, true
+            cards.PendingTriggers = {}
+            arrive("N36", "MONSTER")
+            assert(#cards.PendingTriggers == 0, "a seen kind stays quiet")
+            for kind, card in pairs({ PORT = "NODE_REST", FARMING = "NODE_RESOURCE", ALTAR = "NODE_EVENT" }) do
+                cards.PendingTriggers = {}
+                arrive("N-" .. kind, kind)
+                assert(cards.PendingTriggers[1] == card and #cards.PendingTriggers == 1, kind)
+            end
+            -- Another screen never shows a dungeon card.
+            _UIScreenStateLogic.CurrentScreen = "PRODUCT_HOME"
+            assert(cards:PendingCardKey() == "")
+            -- A different run's first render is not a move either.
+            local before = #published
+            arrive("N01", "START")
+            guide.LastRunId = "run-1"
+            guide:ObserveNode("run-2", "N01", "START")
+            assert(#published == before + 1, "only the same-run node change above counted")
+        """)
+
+
+class TutorialRestRigRegression(unittest.TestCase):
+    def setUp(self):
+        self.h = create_harness()
+        self.lua = self.h.lua
+        self.h.load_class("DungeonExplorationRulesSupportLogic", {"PlaceRestNearStart"})
+        self.lua.execute("""
+            _DeterministicRandomLogic = { HashV1 = function(_, seed, text) return string.len(text) .. ":" .. text end }
+            _ExplorationRuleCatalogLogic = { GetInteger = function() return 7 end }
+            -- S - A - B - C - D(PORT); A also links to E (hidden boss anchor).
+            function chain()
+                local graph = { startOrder = { "S" }, nodeOrder = { "S", "A", "B", "C", "D", "E" },
+                    adjacency = { S = { "A" }, A = { "S", "B", "E" }, B = { "A", "C" }, C = { "B", "D" }, D = { "C" }, E = { "A" } } }
+                local layout = {
+                    S = { nodeType = "START" }, A = { nodeType = "MONSTER", encounterId = "ENC_A" },
+                    B = { nodeType = "FARMING", resourceSiteKind = "MANA" }, C = { nodeType = "EVENT", encounterId = "EV_C" },
+                    D = { nodeType = "PORT", restDistance = 4 }, E = { nodeType = "ELITE", hiddenBossAnchor = true } }
+                return { graph = graph, nodeLayout = layout, metadata = { nodeLayoutVersion = 3, layoutFingerprint = "old" } }
+            end
+        """)
+
+    def test_far_rest_moves_to_the_farthest_band_within_two_hops(self):
+        self.lua.execute("""
+            local generated = chain()
+            local rest = _DungeonExplorationRulesSupportLogic:PlaceRestNearStart(generated, 2)
+            assert(rest == "B", rest)
+            local layout = generated.nodeLayout
+            assert(layout.B.nodeType == "PORT" and layout.B.restDistance == 4 and layout.B.resourceSiteKind == nil)
+            assert(layout.D.nodeType == "FARMING" and layout.D.resourceSiteKind == "MANA")
+            assert(layout.A.nodeType == "MONSTER" and layout.E.nodeType == "ELITE", "first step and boss anchor untouched")
+            assert(generated.metadata.tutorialRestNodeId == "B")
+            assert(generated.metadata.layoutFingerprint ~= "old" and string.find(generated.metadata.layoutFingerprint, "B|PORT", 1, true))
+        """)
+
+    def test_rest_already_close_is_left_alone(self):
+        self.lua.execute("""
+            local generated = chain()
+            generated.nodeLayout.B.nodeType, generated.nodeLayout.D.nodeType = "PORT", "FARMING"
+            local rest = _DungeonExplorationRulesSupportLogic:PlaceRestNearStart(generated, 2)
+            assert(rest == "B" and generated.metadata.layoutFingerprint == "old")
+            assert(generated.metadata.tutorialRestNodeId == nil)
+        """)
+
+    def test_no_candidate_or_no_rest_returns_empty(self):
+        self.lua.execute("""
+            local generated = chain()
+            generated.nodeLayout.A.nodeType, generated.nodeLayout.B.nodeType = "START", "BOSS"
+            assert(_DungeonExplorationRulesSupportLogic:PlaceRestNearStart(generated, 2) == "")
+            assert(generated.nodeLayout.D.nodeType == "PORT" and generated.metadata.layoutFingerprint == "old")
+            local noRest = chain()
+            noRest.nodeLayout.D.nodeType = "MONSTER"
+            assert(_DungeonExplorationRulesSupportLogic:PlaceRestNearStart(noRest, 2) == "")
+        """)
+
+
+class GuidedFirstRunGateRegression(unittest.TestCase):
+    def setUp(self):
+        self.h = create_harness()
+        self.lua = self.h.lua
+        with (CATALOGS / "TutorialStepData.csv").open(encoding="utf-8-sig", newline="") as source:
+            rows = list(csv.DictReader(source))
+        dataset = self.lua.table_from({
+            "GetRowCount": lambda _: len(rows),
+            "GetCell": lambda _, index, column: rows[index - 1].get(column, ""),
+        })
+        self.lua.globals()._DataService = self.lua.table_from({"GetTable": lambda _, name: dataset})
+        self.h.load_class("UIPresentationFeatureCatalogLogic", {"BuildTutorialCatalog"})
+        self.h.load_class("PlayerRunStateSupportLogic", {"SupportIsGuidedFirstRun"})
+
+    def test_only_runs_up_to_the_first_finish_are_rigged(self):
+        self.lua.execute("""
+            local gate = _PlayerRunStateSupportLogic
+            local function guided(state) return gate:SupportIsGuidedFirstRun({ tutorialState = state }) end
+            assert(guided({ flowId = "FLOW_MAIN", stepId = "CONFIRM_MEMBERS" }))
+            assert(guided({ flowId = "FLOW_MAIN", stepId = "MOVE_NODE" }))
+            assert(guided({ flowId = "FLOW_MAIN", stepId = "FINISH_FIRST_RUN" }))
+            assert(guided({ stepId = "" }), "an unstarted tutorial is still the guided run")
+            assert(not guided({ flowId = "FLOW_MAIN", stepId = "VISIT_SCOUT" }))
+            assert(not guided({ flowId = "FLOW_MAIN", stepId = "MOVE_NODE", completed = true }))
+            assert(not guided({ flowId = "FLOW_MAIN", stepId = "MOVE_NODE", skipped = true }))
+            assert(not gate:SupportIsGuidedFirstRun({}), "accounts without tutorial state play normal layouts")
+        """)
+
+
+if __name__ == "__main__":
+    unittest.main()

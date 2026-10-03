@@ -161,6 +161,15 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 					function() context.ShowSkillTooltip(boxIndex) end)
 				handlers[key .. "Exit"] = button.Entity:ConnectEvent(UITouchExitEvent,
 					function() if context.GetActiveSkillTooltipIndex() == boxIndex then context.HideSkillTooltip() end end)
+				-- The transparent 88px TouchArea child is the topmost raycast graphic over the 80px box and can take
+				-- the pointer before the box; it carries the same hover (2026-10-03: hovering showed no tooltip).
+				local touch = button.Entity:GetChildByName("TouchArea")
+				if isvalid(touch) and touch.UITouchReceiveComponent ~= nil then
+					handlers[key .. "TouchEnter"] = touch:ConnectEvent(UITouchEnterEvent,
+						function() context.ShowSkillTooltip(boxIndex) end)
+					handlers[key .. "TouchExit"] = touch:ConnectEvent(UITouchExitEvent,
+						function() if context.GetActiveSkillTooltipIndex() == boxIndex then context.HideSkillTooltip() end end)
+				end
 				handlers[key .. "Click"] = button.Entity:ConnectEvent(ButtonClickEvent,
 					function()
 						-- Desktop tooltips are hover-only; touch devices keep tap-to-inspect.

@@ -208,6 +208,9 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		end
 		_ExplorationResourceDeltaPresenterLogic:Observe(tostring(view.GetRun() ~= nil and view.GetRun().runId or "manual"), party)
 		view.GetManual().currentNodeType = header.currentNodeType
+		-- Onboarding listens for moves and first arrivals per node kind ("runId|nodeId|nodeType").
+		_UIPresentationEventBusLogic:Publish("MANUAL_MAP", "NODE_RENDERED", tostring(view.GetRun() ~= nil and view.GetRun().runId or "")
+			.. "|" .. tostring(party.nodeId or "") .. "|" .. tostring(header.currentNodeType or ""))
 		_GameAudioPresentationLogic:ObserveManual(view.GetManual(),view.GetRun() ~= nil and (view.GetRun().dungeonId or "") or "",
 			(isvalid(view.GetActivityRoot()) and view.GetActivityRoot().Enable) or (isvalid(view.GetEventRoot()) and view.GetEventRoot().Enable))
 		view.SetMoveTargets( header.moves)

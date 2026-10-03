@@ -367,7 +367,11 @@ script ExpeditionProfileUILogic extends Logic
 		end
 		self:ApplyProfile(result.profile)
 		if operation == "SetExpeditionProfile" then
-			self:ShowStatusKey("ui.profile.010")
+			-- A saved identity finishes the screen: the confirm used to only rewrite the status line, so a new
+			-- account's first setup looked stuck on this screen (2026-10-03). Report it and return home.
+			log("DE-PROFILE SAVED_RETURN configured=" .. tostring(self.Configured))
+			_ToastPresenterLogic:ShowLocalized("ui.profile.010", {}, "INFO", "expedition-profile")
+			self:Close()
 		end
 	end
 

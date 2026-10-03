@@ -3,7 +3,7 @@
 // Onboarding presentation layers: first-entry feature cards, the per-screen help overlay,
 // and the forced tutorial's draw order. Idempotent: re-running reuses existing entity UUIDs.
 //   FeatureIntroCardUI (43) - one card above every screen, shown once per account and screen.
-//   HelpOverlayUI      (44) - shared "?" button plus the tap-to-close film with feature callouts.
+//   HelpOverlayUI      (44) - shared "?" button plus the stepped help film (one feature per tap).
 //   TutorialGroup      (40) - must draw above SkillLoadoutUI (39) for the skill stone steps.
 const path = require('node:path');
 const fs = require('node:fs');
@@ -63,6 +63,8 @@ function buildIntroCard() {
 function buildHelpOverlay() {
   const { builder: b, full } = open('HelpOverlayUI.ui', 'HelpOverlayUI', 44);
   b.empty('ButtonLayer', { anchor: 'stretch', pos: [0, 0] });
+  // The "?" fades in with the arriving screen: HelpOverlayLogic mirrors that screen root's GroupAlpha here.
+  b.upsertComponent('ButtonLayer', 'MOD.Core.CanvasGroupComponent', { Enable: true, GroupAlpha: 1, Interactable: true, BlocksRaycasts: true });
   // Same look as the blue-sky ContextHelpButton beside the back/home buttons: square face + help icon, no text.
   b.button('ButtonLayer/HelpButton', '?', { rect_size: [88, 88], font_size: 40, color: '#FFFFFF', bg_color: WHITE, enable: false });
   b.patch('ButtonLayer/HelpButton', { localize: false });
@@ -92,6 +94,8 @@ function buildHelpOverlay() {
       rect_size: [328, 70], pos: [0, -18] });
   }
   runtimeText(b, 'OverlayRoot/CloseHint', { size: 20, color: INK, anchor: 'bottom-center', pos: [0, 24], rect_size: [640, 36] });
+  // Stepped guide: one larger blue-sky card (Callout1) with page count and next/close cue.
+  require('./patch_help_overlay_steps.cjs').applyHelpOverlaySteps(b);
   b.write(full, { bind: { mlua: path.join(root, 'RootDesk/MyDesk/Help/HelpOverlayLogic.mlua'), props: {
     ButtonLayer: 'ButtonLayer', HelpButton: 'ButtonLayer/HelpButton', OverlayRoot: 'OverlayRoot',
     DimButton: 'OverlayRoot/Dim', CloseHint: 'OverlayRoot/CloseHint' } } });

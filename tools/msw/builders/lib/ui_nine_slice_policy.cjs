@@ -18,8 +18,11 @@ const blueButtons = new Set(blue.assets.filter(a => /^button-/.test(a.id)).map(a
 const slicedButtons = new Set(blue.assets.filter(a => /^button-(secondary|primary|accent|danger)(-safe)?$/.test(a.id)).map(a => a.ruid));
 // Compact 64x72 copies (28px borders) whose seams are eased: Sliced at any size with
 // no runtime compensation. `safeButtonFor` maps an original button RUID to its copy.
-const safeButtonFor = Object.fromEntries(blue.assets.filter(a => /-safe$/.test(a.id) && a.replaces).map(a => [a.replaces, a.ruid]));
+const safeButtonFor = Object.fromEntries(blue.assets.filter(a => /^button-.*-safe$/.test(a.id) && a.replaces).map(a => [a.replaces, a.ruid]));
 const safeButtons = new Set(Object.values(safeButtonFor));
+// Same recipe for the 40px-border panels (build-slice-safe-panels.py): chips and rows shorter or
+// narrower than 80 overlapped the slices and drew cross seams (2026-10-03).
+const safePanelFor = Object.fromEntries(blue.assets.filter(a => /^panel-.*-safe$/.test(a.id) && a.replaces).map(a => [a.replaces, a.ruid]));
 // These are complete, fixed artwork (including the short socket row), not
 // resizable frames. Small target rectangles exposed visible slice seams in Maker.
 const simpleAssets = new Set(blue.assets.filter(a =>
@@ -27,6 +30,8 @@ const simpleAssets = new Set(blue.assets.filter(a =>
 const blueWindow = blue.assets.find(a => a.id === "panel-window").ruid;
 function usesWholeImage(entity, sprite) {
   if (blueButtons.has(sprite.ImageRUID.DataId) && !slicedButtons.has(sprite.ImageRUID.DataId)) return true;
+  // The operations grid row is 1384 wide; whole-image stretching smeared its rounded ends over the first column.
+  if (entity.path === "/ui/OperationsAdminUI/ScreenRoot/SafeArea/Window/PageHost/GridPage/RowTemplate") return false;
   if (entity.path.startsWith('/ui/OperationsAdminUI/')
       && (blueButtons.has(sprite.ImageRUID.DataId)
         || sprite.ImageRUID.DataId === blue.assets.find(a => a.id === 'panel-row').ruid)) return true;
@@ -144,4 +149,4 @@ function applyPolicy(builder) {
   return changes;
 }
 
-module.exports = { SPRITE, TRANSFORM, TEXT, surfaces, blueButtons, slicedButtons, safeButtons, safeButtonFor, compactPaths, classify, inspect, applyPolicy };
+module.exports = { SPRITE, TRANSFORM, TEXT, surfaces, blueButtons, slicedButtons, safeButtons, safeButtonFor, safePanelFor, compactPaths, classify, inspect, applyPolicy };

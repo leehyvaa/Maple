@@ -838,8 +838,13 @@ script PlacementCombatPresenterLogic extends Logic
 			record.visual = _PresentationAssetCatalogLogic:GetMonsterVisual(record.monsterId)
 			_PlacementCombatEffectsPresenterLogic:MonsterState(record, "stand")
 		end
+		-- Pooled actors keep the last battle's flip; allies always face right, opponents left.
+		local facingRight = cue.team == "PARTY"
+		if avatar then entity.AvatarGUIRendererComponent.FlipX = facingRight
+		else entity.SpriteGUIRendererComponent.FlipX = facingRight end
 		self:Render(record)
-		log("DE-PLACEMENT SPAWN id=" .. cue.unitId .. " cell=" .. tostring(record.cell) .. " hp=" .. tostring(record.hp))
+		log("DE-PLACEMENT SPAWN id=" .. cue.unitId .. " cell=" .. tostring(record.cell) .. " hp=" .. tostring(record.hp)
+			.. " facingRight=" .. tostring(facingRight))
 		_CombatInspectionPresenterLogic:Spawn(cue, record)
 	end
 

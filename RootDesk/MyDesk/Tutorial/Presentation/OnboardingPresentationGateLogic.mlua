@@ -7,6 +7,13 @@ script OnboardingPresentationGateLogic extends Logic
 		-- The forced tutorial, first-entry cards and the help overlay draw above most screens, so all three
 		-- wait on this gate instead of each guessing which covering layer is active.
 		if not _UITransitionStatusLogic:IsIdle() then return false end
+		return self:IsScreenUncovered()
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsScreenUncovered()
+		-- True when no loading illustration, startup blackout or first-login intro covers the screen; a running
+		-- menu swap does not count, so chrome that arrives with the screen (the help "?") can fade in with it.
 		if _DungeonDialogUILogic:IsIntroBlockingTutorial() then return false end
 		local loading = _IllustratedLoadingLogic.Root
 		if isvalid(loading) and loading.Enable then return false end

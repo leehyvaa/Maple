@@ -7,7 +7,7 @@ const path = require("node:path");
 const root = path.resolve(__dirname, "../../../..");
 const { UIBuilder } = require("../../builders/lib/project_ui_builder.cjs");
 const { migrate } = require("../../builders/migrate_slice_safe_buttons.cjs");
-const { SPRITE, TRANSFORM, safeButtonFor, slicedButtons } = require("../../builders/lib/ui_nine_slice_policy.cjs");
+const { SPRITE, TRANSFORM, safeButtonFor, safePanelFor, slicedButtons } = require("../../builders/lib/ui_nine_slice_policy.cjs");
 const blue = require("../../../../Docs/Assets/HomeBlueSoftVolumeAssets.json");
 
 // 1. Registry: four copies, each replacing an original and published under UI.BLUE_BUTTON_SAFE.*.
@@ -36,12 +36,30 @@ assert.equal(b.getComponent("Root/Short", SPRITE).ImageRUID.DataId, safeButtonFo
 assert.equal(b.getComponent("Root/Tall", SPRITE).ImageRUID.DataId, original);
 assert.equal(migrate(b).length, 0, "idempotent");
 
-// 3. Every authored screen is already migrated.
+// 2b. Panels: only already-Sliced chips/rows whose middle is squeezed over 2x move to the safe copy.
+const panel = blue.assets.find(a => a.id === "panel-content").ruid;
+for (const key of ["content", "row"]) {
+  const safe = blue.assets.find(a => a.id === `panel-${key}-safe`);
+  assert(safe && safe.replaces === blue.assets.find(a => a.id === `panel-${key}`).ruid, `panel-${key}-safe registered`);
+  assert.equal(safePanelFor[safe.replaces], safe.ruid);
+}
+const p = new UIBuilder("SliceSafePanelProbe");
+p.empty("Root");
+p.sprite("Root/Chip", { image_ruid: panel, sprite_type: 1, rect_size: [150, 72] });
+p.sprite("Root/Card", { image_ruid: panel, sprite_type: 1, rect_size: [400, 200] });
+p.sprite("Root/Whole", { image_ruid: panel, sprite_type: 0, rect_size: [150, 72] });
+p.sprite("Root/Field", { image_ruid: panel, sprite_type: 1, rect_size: [470, 88] });
+assert.deepEqual(migrate(p).map(x => x.split("/").pop()), ["Chip", "Field"]);
+assert.equal(p.getComponent("Root/Chip", SPRITE).ImageRUID.DataId, safePanelFor[panel]);
+
+// 3. Every authored screen is already migrated (ExpeditionPresentationUI is owned by the placement
+// combat session; its 20 inspection stat rows are migrated there).
 const log = console.log;
 const remaining = [];
 try {
   console.log = () => {};
   for (const file of fs.readdirSync(path.join(root, "ui")).filter(f => f.endsWith(".ui"))) {
+    if (file.startsWith("ExpeditionPresentation")) continue;
     remaining.push(...migrate(UIBuilder.read(path.join(root, "ui", file))));
   }
 } finally { console.log = log; }

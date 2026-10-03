@@ -104,6 +104,7 @@ script TutorialFlowLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method Entity ResolveTarget(string targetKey)
 		-- Resolves static and runtime-created tutorial targets through semantic keys.
+		if self:IsMessageTarget(targetKey) then return self:ResolveTarget(string.sub(targetKey, 9)) end
 		local staticTarget = self.Targets ~= nil and self.Targets[targetKey] or nil
 		if isvalid(staticTarget) then return staticTarget end
 		if targetKey == "HQ.SCOUT_BUTTON" then
@@ -135,6 +136,8 @@ script TutorialFlowLogic extends Logic
 			return _SkillLoadoutUILogic:FindTutorialTarget("Slot1")
 		elseif targetKey == "LOADOUT.APPLY" then
 			return _SkillLoadoutUILogic:FindTutorialTarget("Apply")
+		elseif targetKey == "MANUAL.JOURNAL" then
+			return _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/Journal")
 		end
 		local parameter = self:TargetParameter(targetKey, "OBJECTIVES.CLAIM:")
 		if parameter ~= "" then return _QuestAchievementUILogic:FindClaimButton(parameter) end
@@ -142,7 +145,41 @@ script TutorialFlowLogic extends Logic
 		if parameter ~= "" then return _MaintenanceDetailLayoutLogic:FindCardEntity(parameter) end
 		parameter = self:TargetParameter(targetKey, "LOADOUT.STONE:")
 		if parameter ~= "" then return _SkillLoadoutUILogic:FindStoneButton(parameter) end
+		parameter = self:TargetParameter(targetKey, "DISPATCH.DUNGEON:")
+		if parameter ~= "" then return _ExpeditionDispatchUILogic:FindDungeonButtonEntity(parameter) end
 		return nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsMessageTarget(string targetKey)
+		-- `MESSAGE:<target>` steps only talk: the panel sits beside the target with no dimmer or forced click.
+		return string.sub(targetKey or "", 1, 8) == "MESSAGE:"
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean PlaceGuidance(table step, Entity target)
+		-- Lays out the mask around the target. A message step drops the dimmers and frame and sits on top of
+		-- its anchor (a panel the player does not need right now), so nothing interactive is covered.
+		if not self:PositionMask(target) then return false end
+		if not self:IsMessageTarget(step.targetKey) then return true end
+		self:SetMaskElementsEnabled(false)
+		local rootTransform = self.OverlayCoordinateRoot.UITransformComponent
+		local rootSize = self:ResolveOverlaySize(rootTransform)
+		local minimumX, maximumX, minimumY, maximumY = 100000, -100000, 100000, -100000
+		for _, corner in ipairs(target.UITransformComponent:GetWorldCorners()) do
+			local localPoint = rootTransform:ToLocalPoint(Vector3(corner.x, corner.y, 0))
+			minimumX = math.min(minimumX, localPoint.x)
+			maximumX = math.max(maximumX, localPoint.x)
+			minimumY = math.min(minimumY, localPoint.y)
+			maximumY = math.max(maximumY, localPoint.y)
+		end
+		local half = self.MessagePanel.UITransformComponent.RectSize / 2
+		local limitX = math.max(0, rootSize.x / 2 - half.x)
+		local limitY = math.max(0, rootSize.y / 2 - half.y)
+		self.MessagePanel.UITransformComponent.anchoredPosition = Vector2(
+			math.max(-limitX, math.min(limitX, (minimumX + maximumX) / 2)),
+			math.max(-limitY, math.min(limitY, (minimumY + maximumY) / 2)))
+		return true
 	end
 
 	@ExecSpace("ClientOnly")
@@ -248,7 +285,7 @@ script TutorialFlowLogic extends Logic
 		self.BodyText.Text = _OnboardingPresentationGateLogic:LocalizedOrRaw(step.body)
 		local wasVisible = self.TutorialRoot.Enable
 		self.TutorialRoot.Enable = true
-		if not self:PositionMask(target) then
+		if not self:PlaceGuidance(step, target) then
 			self:Hide()
 			self:ScheduleTargetRetry()
 			return
@@ -307,6 +344,15 @@ script TutorialFlowLogic extends Logic
 			if self.GrantRequestElapsed >= self._T.requestTimeoutSeconds then
 				self:RequestStarterGrantRecovery()
 			end
+		elseif self._T.grantRetryIn ~= nil then
+			self._T.grantRetryIn -= delta
+			if self._T.grantRetryIn <= 0 then
+				self._T.grantRetryIn = nil
+				if not self.StarterReady and not self.Completed and not self.Skipped then
+					log("DE-TUTORIAL GRANT_RETRY generation=" .. tostring(self.GrantGeneration))
+					self:RequestStarterGrant()
+				end
+			end
 		end
 		-- Tracks layout changes and hides guidance during transitions without replaying entrance motion.
 		self.LayoutElapsed += delta
@@ -326,7 +372,7 @@ script TutorialFlowLogic extends Logic
 				self:Hide()
 				return
 			end
-			if (target.ButtonComponent ~= nil and not target.ButtonComponent.Enable) or not self:PositionMask(target) then
+			if (target.ButtonComponent ~= nil and not target.ButtonComponent.Enable) or not self:PlaceGuidance(step, target) then
 				self:Hide()
 				self:ScheduleTargetRetry()
 			end
@@ -486,6 +532,18 @@ script TutorialFlowLogic extends Logic
 		-- Advances navigation-owned steps and refreshes the next screen target.
 		if not self.Ready or self.Completed or self.Skipped then return end
 		local step = self:CurrentStep()
+		if step ~= nil and self:IsMessageTarget(step.targetKey) then
+			-- A message step only informs; if the run ends before its signal (e.g. no move at all), the next
+			-- step's navigation passes it in memory so only the final position is persisted below.
+			local steps = self.StepsByFlow[self.ActiveFlowId]
+			local index = self.StepIndexById[self.ActiveFlowId .. ":" .. self.ActiveStepId]
+			local nextStep = index ~= nil and steps[index + 1] or nil
+			if nextStep ~= nil and nextStep.completionMode == "NAVIGATION" and nextStep.expectedAction == action then
+				log("DE-TUTORIAL MESSAGE_PASSED step=" .. tostring(step.stepId) .. " action=" .. tostring(action))
+				self.ActiveStepId = nextStep.stepId
+				step = nextStep
+			end
+		end
 		if step ~= nil and step.completionMode == "NAVIGATION" and step.expectedAction == action then
 			self:Advance(false)
 			-- The route owner can change before the destination UI finishes enabling its
@@ -667,7 +725,13 @@ script TutorialFlowLogic extends Logic
 			self.GrantRequestInFlight = false
 			self.GrantRequestElapsed = 0
 			self.LatestGrantRecoveryRequestId = ""
-			if not envelope.ok then log_warning("DE-TUTORIAL GRANT_FAILED code=" .. tostring(envelope.code)) return end
+			if not envelope.ok then
+				-- The first request of a fresh server can land before its operational switches are read and
+				-- come back FEATURE_DISABLED; a new account then never saw the tutorial (2026-10-03). Retry.
+				log_warning("DE-TUTORIAL GRANT_FAILED code=" .. tostring(envelope.code))
+				self._T.grantRetryIn = _UIPresentationRuleCatalogLogic:GetNumber("TUTORIAL_GRANT_RETRY_SECONDS")
+				return
+			end
 			local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
 			if payload ~= nil and payload.tutorialState ~= nil then self:ApplySnapshot(payload.tutorialState) end
 			return

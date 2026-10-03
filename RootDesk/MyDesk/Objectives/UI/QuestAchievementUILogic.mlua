@@ -162,8 +162,9 @@ script QuestAchievementUILogic extends Logic
 		end
 		self.DailyPanel.Enable = self.Kind == "QUEST"
 		self.AchievementSummary.Enable = self.Kind == "ACHIEVEMENT"
-		self.QuestTab.Entity:GetChildByName("Selected").Enable = self.Kind == "QUEST"
-		self.AchievementTab.Entity:GetChildByName("Selected").Enable = self.Kind == "ACHIEVEMENT"
+		-- The yellow part marks the open tab; the old divider underline read as a grey line across the button.
+		self.QuestTab.Entity:GetChildByName("Selected").Enable = false
+		self.AchievementTab.Entity:GetChildByName("Selected").Enable = false
 		self:ApplyTabLook(self.QuestTab.Entity, self.Kind == "QUEST")
 		self:ApplyTabLook(self.AchievementTab.Entity, self.Kind == "ACHIEVEMENT")
 		self.ScoreText.Text = tostring(score) .. " / 100"
@@ -379,7 +380,7 @@ script QuestAchievementUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ApplyTabLook(Entity tab, boolean picked)
-		-- The 6px underline alone was hard to spot on the blue header; the open tab also takes the yellow part.
+		-- The open tab takes the yellow part with navy text; other tabs keep the secondary part.
 		if not isvalid(tab) then return end
 		tab.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid(
 			picked and "UI.BLUE_BUTTON_SAFE.ACCENT" or "UI.BLUE_BUTTON_SAFE.SECONDARY"))

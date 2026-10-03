@@ -122,7 +122,12 @@ script MiniGameTestUILogic extends Logic
 		self:SetText("Grade", self:Copy("grade_" .. tostring(self.GradeIndex)))
 		self:SetText("Theme", self:Copy("theme_" .. self.Theme))
 		for _, kind in ipairs({ "MINING", "LOCKPICK", "SPIKE_PATH", "ARROW_DODGE" }) do
-			self:Part(kind).TextGUIRendererComponent.FontColor = kind == self.Kind and Color(1, 0.82, 0.35, 1) or Color.white
+			-- Same selected-tab look as the other blue screens: yellow button with navy text.
+			local tab = self:Part(kind)
+			local selected = kind == self.Kind
+			tab.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid(
+				selected and "UI.BLUE_BUTTON_SAFE.ACCENT" or "UI.BLUE_BUTTON_SAFE.SECONDARY"))
+			tab.TextGUIRendererComponent.FontColor = selected and Color.FromHexCode("#20385F") or Color.white
 		end
 	end
 

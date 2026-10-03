@@ -76,7 +76,10 @@ for(const prefix of ['Monster']) {
 }
 for(const prefix of ['EnemySlime','RivalAvatar']) {
   const actor=board+'/GridSurface/'+prefix+'Template';
-  b.panel(actor+'/InspectTarget',{anchor:'stretch',color:'#FFFFFF',alpha:0,raycast:true});
+  // Stretch rect_size is an absolute size: match the actor so the receiver adds no margin.
+  // The 1920x1080 default once covered the whole board above the allies and swallowed placement drags.
+  const actorSize=b.getComponent(actor,'MOD.Core.UITransformComponent').RectSize;
+  b.panel(actor+'/InspectTarget',{anchor:'stretch',pos:[0,0],rect_size:[actorSize.x,actorSize.y],color:'#FFFFFF',alpha:0,raycast:true});
   b.addComponent(actor+'/InspectTarget','MOD.Core.UITouchReceiveComponent');
 }
 require('./lib/combat_inspection_direction.cjs').applyInspectionDirections(b);

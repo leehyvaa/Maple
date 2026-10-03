@@ -518,6 +518,18 @@ script HeadquartersUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RefreshFeatures()
+		-- Reads the public feature switches; also called while the first-login intro waits for a verified snapshot.
+		if type(self._T.hqReadIds) ~= "table" or type(self._T.hqReadScreens) ~= "table" then return end
+		local bridge = self:GetBridge()
+		if bridge == nil then return end
+		local featureId = "features:" .. _UtilLogic:NewGuid()
+		self._T.hqReadIds.GetPriority2Features = featureId
+		self._T.hqReadScreens.GetPriority2Features = ""
+		_GameRequestBridgeFeatureLogic:RequestGetPriority2Features(bridge, featureId)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void RefreshResourceHud()
 		-- Delegates the cached resource request to the headquarters navigation support owner.
 		_HeadquartersNavigationSupportLogic:RefreshResourceHud("default")
@@ -540,13 +552,7 @@ script HeadquartersUILogic extends Logic
 		self:Navigate(screenId, "CONTENT", false)
 		if screenId == "HOME" then
 			self.History = {}
-			local bridge = self:GetBridge()
-			if bridge ~= nil then
-				local featureId = "features:" .. _UtilLogic:NewGuid()
-				self._T.hqReadIds.GetPriority2Features = featureId
-				self._T.hqReadScreens.GetPriority2Features = ""
-				_GameRequestBridgeFeatureLogic:RequestGetPriority2Features(bridge, featureId)
-			end
+			self:RefreshFeatures()
 			self:RefreshResourceHud()
 			self:RefreshLeague()
 			_HeadquartersLifecycleSupportLogic:ScheduleEntryWarmup("default")
@@ -1242,6 +1248,7 @@ script HeadquartersUILogic extends Logic
 		end
 		if operation == "GetPriority2Features" then
 			_FeatureClientLogic:ApplySnapshot(result.flags or {}, result.adminAuthorized == true, result.consoleAuthorized == true)
+			_FeatureClientLogic:MarkVerified(result.verified == true)
 			_HeadquartersLifecycleSupportLogic:ApplyFeatureVisibility("default")
 			return
 		end

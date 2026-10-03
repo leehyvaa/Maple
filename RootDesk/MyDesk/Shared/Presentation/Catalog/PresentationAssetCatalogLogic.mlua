@@ -21,6 +21,8 @@ script PresentationAssetCatalogLogic extends Logic
 
 	property table EquipmentVisualAliases = nil
 
+	property table WeaponTemplateByRuid = nil
+
 	property table AvatarVisuals = nil
 
 	property boolean IsReady = false
@@ -464,6 +466,24 @@ script PresentationAssetCatalogLogic extends Logic
 		end
 		local canonical = self.EquipmentVisuals[templateId] ~= nil and templateId or self.EquipmentVisualAliases[templateId]
 		return canonical ~= nil and self:CopyValue(self.EquipmentVisuals[canonical]) or nil
+	end
+
+	method string GetWeaponTemplateIdByAvatarRuid(string avatarItemRuid)
+		-- Reverse-resolves an equipped weapon costume RUID to its catalog template id.
+		-- Weapon avatar RUIDs are unique (audit_avatar_motion_contract), so the index is one-to-one.
+		if avatarItemRuid == nil or avatarItemRuid == "" or not self:EnsureLoaded() then
+			return ""
+		end
+		if self.WeaponTemplateByRuid == nil then
+			local index = {}
+			for templateId, visual in pairs(self.EquipmentVisuals) do
+				if visual.avatarSlot == "ONE_HANDED_WEAPON" or visual.avatarSlot == "TWO_HANDED_WEAPON" then
+					index[visual.avatarItemRuid] = templateId
+				end
+			end
+			self.WeaponTemplateByRuid = index
+		end
+		return self.WeaponTemplateByRuid[avatarItemRuid] or ""
 	end
 
 	method table GetAvatarVisual(string templateId)

@@ -32,6 +32,24 @@ script SlicedButtonPresentationLogic extends Logic
     end
 
     @ExecSpace("ClientOnly")
+    method string SkinRuid(Entity entity, string assetKey)
+        -- Runtime tab skins point at the 156px originals. On a short Sliced control (local height
+        -- under 140) the squeezed middle smears a cross/horizontal line, so the slice-safe copy is used.
+        local ruid = _PresentationAssetCatalogLogic:GetRuid(assetKey)
+        local safeKeys = { ["UI.BLUE_SOFT_TAB.SELECTED"] = "UI.BLUE_BUTTON_SAFE.ACCENT",
+            ["UI.BLUE_SOFT_TAB.AVAILABLE"] = "UI.BLUE_BUTTON_SAFE.SECONDARY" }
+        local safeKey = safeKeys[assetKey]
+        if safeKey == nil or not isvalid(entity) or entity.SpriteGUIRendererComponent == nil
+            or entity.UITransformComponent == nil or entity.SpriteGUIRendererComponent.Type ~= ImageType.Sliced then
+            return ruid
+        end
+        local state = (self.States or {})[tostring(entity.Id)]
+        local height = state ~= nil and state.size.y or entity.UITransformComponent.RectSize.y
+        if height >= 140 then return ruid end
+        return _PresentationAssetCatalogLogic:GetRuid(safeKey)
+    end
+
+    @ExecSpace("ClientOnly")
     method void RestoreEntity(Entity entity)
         -- Restore only fields still owned by the presentation adjustment, preserving later view writes.
         if self.States == nil or not isvalid(entity) then return end
@@ -86,7 +104,10 @@ script SlicedButtonPresentationLogic extends Logic
     @ExecSpace("ClientOnly")
     method void NormalizeEntity(Entity entity)
         -- Keep visible size, text, child icons and hit bounds while giving the sliced center native height.
-        if not isvalid(entity) or entity.ButtonComponent == nil or entity.SpriteGUIRendererComponent == nil then return end
+        if not isvalid(entity) or entity.SpriteGUIRendererComponent == nil then return end
+        -- Short labels and chips drawn with the safe button parts smear the same way, so they qualify
+        -- without a ButtonComponent; the 156px originals stay limited to real buttons.
+        if entity.ButtonComponent == nil and not self:IsSafeButton(entity.SpriteGUIRendererComponent.ImageRUID.DataId) then return end
         self:RestoreEntity(entity)
         local sprite = entity.SpriteGUIRendererComponent
         if not self:IsSlicedButton(sprite.ImageRUID.DataId) or sprite.Type == ImageType.Filled or sprite.Type == ImageType.Tiled then return end

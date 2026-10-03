@@ -287,27 +287,16 @@ script MaintenanceDetailLayoutLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SetGalleryButton(Entity entity, boolean selected)
-		-- HOME blue-soft-volume secondary button theme; keeps selection underline.
-			entity.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid("UI.BLUE_SOFT_TAB.AVAILABLE"))
+		-- HOME blue-soft-volume tab: the selected tab turns into the yellow part with navy text.
+		-- The old divider underline drew a grey/teal line across the glossy button, so it stays hidden.
+			entity.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid(
+				selected and "UI.BLUE_SOFT_TAB.SELECTED" or "UI.BLUE_SOFT_TAB.AVAILABLE"))
 		entity.SpriteGUIRendererComponent.Color = Color.white
 		entity.ButtonComponent.Transition = TransitionType.None
 		entity.TextGUIRendererComponent.Font = "Maple"
-		entity.TextGUIRendererComponent.FontColor = Color.white
+		entity.TextGUIRendererComponent.FontColor = selected and Color.FromHexCode("#20385F") or Color.white
 		local marker = entity:GetChildByName("Selected")
-		if isvalid(marker) then
-			marker.Enable = selected
-			marker.SpriteGUIRendererComponent.Color = Color.FromHexCode("#47E0B8")
-			if selected and isvalid(entity.Parent) then
-				-- Only a real change of tab glides the underline; repeated renders leave it in place.
-				if self._T.selectedMarkers == nil then self._T.selectedMarkers = {} end
-				local group = tostring(entity.Parent.Id)
-				local previous = self._T.selectedMarkers[group]
-				if previous ~= marker then
-					_UIMotionLogic:SlideMarker(marker, previous)
-					self._T.selectedMarkers[group] = marker
-				end
-			end
-		end
+		if isvalid(marker) then marker.Enable = false end
 	end
 
 	@ExecSpace("ClientOnly")

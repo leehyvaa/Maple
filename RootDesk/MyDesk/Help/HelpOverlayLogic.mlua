@@ -10,10 +10,12 @@ script HelpOverlayLogic extends Logic
 	property table Handlers = {}
 	property string OpenScreen = ""
 	property number PollElapsed = 0
+	property table Steps = {}
+	property integer StepIndex = 0
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		-- Loads per-screen help data and wires the shared help button and the tap-to-close film.
+		-- Loads per-screen help data and wires the shared help button and the tap-to-advance film.
 		self.Screens = _UIPresentationFeatureCatalogLogic:BuildHelpOverlayCatalog()
 		if isvalid(self.OverlayRoot) then self.OverlayRoot.Enable = false end
 		if self.HelpButton ~= nil and isvalid(self.HelpButton.Entity) then
@@ -22,7 +24,7 @@ script HelpOverlayLogic extends Logic
 			self.Handlers.help = self.HelpButton.Entity:ConnectEvent(ButtonClickEvent, function() self:Toggle() end)
 		end
 		if self.DimButton ~= nil and isvalid(self.DimButton.Entity) then
-			self.Handlers.dim = self.DimButton.Entity:ConnectEvent(ButtonClickEvent, function() self:Close() end)
+			self.Handlers.dim = self.DimButton.Entity:ConnectEvent(ButtonClickEvent, function() self:Advance() end)
 		end
 		if self.Screens == nil then log_error("DE-HELP OVERLAY_CATALOG_INVALID") else log("DE-HELP OVERLAY_READY") end
 	end
@@ -32,6 +34,14 @@ script HelpOverlayLogic extends Logic
 		-- True when the screen has at least one help callout (inline legacy help then stays hidden).
 		local screen = self.Screens ~= nil and self.Screens[screenKey or ""] or nil
 		return screen ~= nil and #screen.callouts > 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method string NativeButtonPath(string screenKey)
+		-- The screen's own help button that toggles this overlay ("" when the shared "?" is used).
+		local screen = self.Screens ~= nil and self.Screens[screenKey or ""] or nil
+		if screen == nil then return "" end
+		return screen.nativeButtonPath
 	end
 
 	@ExecSpace("ClientOnly")
@@ -48,22 +58,64 @@ script HelpOverlayLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Open()
-		-- Darkens the current screen and labels each visible feature with a short description.
+		-- Darkens the current screen and walks its visible features one at a time (2026-10-03: stepped
+		-- guide instead of every callout at once). Each tap moves the highlight and text to the next step.
 		local screenKey = _UIScreenStateLogic.CurrentScreen or ""
 		local screen = self.Screens ~= nil and self.Screens[screenKey] or nil
 		if screen == nil or #screen.callouts == 0 or not isvalid(self.OverlayRoot) then return end
 		if not _OnboardingPresentationGateLogic:IsScreenSettled() or _FeatureIntroCardLogic:IsOpen() then return end
-		self.OpenScreen = screenKey
 		self.OverlayRoot.Enable = true
 		-- Nested stretch roots can stay at their authored 100x100; size the film to the real screen first.
 		_UIViewportLayoutLogic:CoverScreen(self.OverlayRoot, 0)
 		if self.DimButton ~= nil and isvalid(self.DimButton.Entity) then _UIViewportLayoutLogic:CoverScreen(self.DimButton.Entity, 64) end
-		self.CloseHint.Text = _PresentationCopyCatalogLogic:Text("ui.p2.common.help.close_hint")
-		local shown = self:LayoutCallouts(screen.callouts)
+		-- Only features shown right now become steps (e.g. the member list waits for the second dispatch step).
+		local steps = {}
+		for _, callout in ipairs(screen.callouts) do
+			if self:TargetRect(callout.targetPath) ~= nil then table.insert(steps, callout) end
+		end
+		if #steps == 0 then
+			self.OverlayRoot.Enable = false
+			return
+		end
+		self.OpenScreen = screenKey
+		self.Steps = steps
+		self.StepIndex = 1
+		self:ShowStep()
 		if self.HelpButton ~= nil and isvalid(self.HelpButton.Entity) then self.HelpButton.Entity.Enable = false end
 		-- Alpha-only reveal: scaling the film would expose the screen edges while it grows.
 		_UIPresentationMotionLogic:Play(self.OverlayRoot, "FADE_IN")
-		log("DE-HELP OVERLAY_OPEN screen=" .. screenKey .. " callouts=" .. tostring(shown))
+		log("DE-HELP OVERLAY_OPEN screen=" .. screenKey .. " steps=" .. tostring(#steps))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Advance()
+		-- A tap on the film shows the next step; the tap on the last step closes the guide.
+		if self.OpenScreen == "" then return end
+		if self.StepIndex >= #self.Steps then
+			self:Close()
+			return
+		end
+		self.StepIndex += 1
+		self:ShowStep()
+		log("DE-HELP OVERLAY_STEP screen=" .. self.OpenScreen .. " step=" .. tostring(self.StepIndex) .. "/" .. tostring(#self.Steps))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowStep()
+		-- Frames the current step's feature and fills the card's text, page count and next/close cue.
+		local callout = self.Steps[self.StepIndex]
+		if callout == nil then return end
+		local last = self.StepIndex >= #self.Steps
+		self.CloseHint.Text = _PresentationCopyCatalogLogic:Text(last and "ui.p2.common.help.close_hint" or "ui.p2.common.help.next_hint")
+		self:LayoutCallouts({ callout })
+		local slot = self.OverlayRoot:GetChildByName("Callout1")
+		local label = isvalid(slot) and slot:GetChildByName("Label") or nil
+		local page = isvalid(label) and label:GetChildByName("Page") or nil
+		if isvalid(page) then page.TextGUIRendererComponent.Text = tostring(self.StepIndex) .. " / " .. tostring(#self.Steps) end
+		local cue = isvalid(label) and label:GetChildByName("Next") or nil
+		if isvalid(cue) then
+			cue.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(last and "ui.p2.common.help.done" or "ui.p2.common.help.next")
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -71,14 +123,77 @@ script HelpOverlayLogic extends Logic
 		-- Removes the film; the screen underneath keeps every selection it had.
 		if self.OpenScreen == "" then return end
 		self.OpenScreen = ""
+		self.Steps = {}
+		self.StepIndex = 0
 		if isvalid(self.OverlayRoot) then self.OverlayRoot.Enable = false end
+	end
+
+	@ExecSpace("ClientOnly")
+	method table TargetRect(string targetPath)
+		-- One step may frame several entities ("/ui/a|/ui/b"): the rect spans every visible one.
+		local union = nil
+		for path in string.gmatch(targetPath or "", "[^|]+") do
+			local entity = _EntityService:GetEntityByPath(path)
+			if isvalid(entity) and entity.EnabledInHierarchy and entity.VisibleInHierarchy then
+				local rect = self:LocalRect(entity, self.OverlayRoot)
+				if rect ~= nil then
+					if union == nil then union = rect
+					else
+						union.minX = math.min(union.minX, rect.minX)
+						union.maxX = math.max(union.maxX, rect.maxX)
+						union.minY = math.min(union.minY, rect.minY)
+						union.maxY = math.max(union.maxY, rect.maxY)
+					end
+				end
+			end
+		end
+		return union
+	end
+
+	@ExecSpace("ClientOnly")
+	method table ChainCorners(Entity target)
+		-- World corners rebuilt from the authored transform chain up to the UI group. The large-screen chrome
+		-- re-anchors back/home buttons on the first visit; GetWorldCorners kept the pre-move rect there, so the
+		-- help button sat under the header until the screen was opened again (2026-10-03). Returns nil when a
+		-- step depends on a stretch parent's RectSize (Maker can leave it at its 100x100 authoring value).
+		local t = target.UITransformComponent
+		local points = {}
+		for _, corner in ipairs({Vector2(0, 0), Vector2(0, 1), Vector2(1, 1), Vector2(1, 0)}) do
+			table.insert(points, Vector2((corner.x - t.Pivot.x) * t.RectSize.x, (corner.y - t.Pivot.y) * t.RectSize.y))
+		end
+		local entity = target
+		local depth = 0
+		while isvalid(entity) and entity.UIGroupComponent == nil and depth < 32 do
+			local parent = entity.Parent
+			if not isvalid(parent) or parent.UITransformComponent == nil then return nil end
+			local ct = entity.UITransformComponent
+			local pt = parent.UITransformComponent
+			local ax = ct.AnchorsMin.x + (ct.AnchorsMax.x - ct.AnchorsMin.x) * ct.Pivot.x - pt.Pivot.x
+			local ay = ct.AnchorsMin.y + (ct.AnchorsMax.y - ct.AnchorsMin.y) * ct.Pivot.y - pt.Pivot.y
+			local stretchParent = pt.AnchorsMin.x ~= pt.AnchorsMax.x or pt.AnchorsMin.y ~= pt.AnchorsMax.y
+			if stretchParent and (math.abs(ax) > 0.0001 or math.abs(ay) > 0.0001) then return nil end
+			local refX, refY = ax * pt.RectSize.x + ct.anchoredPosition.x, ay * pt.RectSize.y + ct.anchoredPosition.y
+			for index, point in ipairs(points) do
+				points[index] = Vector2(refX + point.x * ct.UIScale.x, refY + point.y * ct.UIScale.y)
+			end
+			entity = parent
+			depth += 1
+		end
+		if not isvalid(entity) or entity.UIGroupComponent == nil then return nil end
+		local corners = {}
+		for _, point in ipairs(points) do
+			table.insert(corners, entity.UITransformComponent:ToWorldPoint(Vector3(point.x, point.y, 0)))
+		end
+		return corners
 	end
 
 	@ExecSpace("ClientOnly")
 	method table LocalRect(Entity target, Entity space)
 		-- Projects an entity's world corners into the overlay's center-origin local space.
 		if not isvalid(target) or target.UITransformComponent == nil or not isvalid(space) then return nil end
-		local corners = target.UITransformComponent:GetWorldCorners()
+		local corners = self:ChainCorners(target)
+		self._T.rectFromChain = corners ~= nil
+		if corners == nil then corners = target.UITransformComponent:GetWorldCorners() end
 		if corners == nil or #corners < 4 then return nil end
 		local transform = space.UITransformComponent
 		local rect = { minX = 100000, maxX = -100000, minY = 100000, maxY = -100000 }
@@ -114,21 +229,18 @@ script HelpOverlayLogic extends Logic
 		-- Frames every visible target, then places each label where it covers the fewest other features.
 		local size = self:SpaceSize(self.OverlayRoot)
 		local halfW, halfH = size.x / 2, size.y / 2
-		local padding, border, gap, margin = 8, 4, 14, 12
+		local padding, border, gap, margin = 10, 6, 18, 12
 		local targets = {}
 		for _, callout in ipairs(callouts) do
 			-- Six callout slots exist; later rows are skipped (no `break`, see Maker loop quirk).
-			local entity = #targets < 6 and _EntityService:GetEntityByPath(callout.targetPath) or nil
-			if isvalid(entity) and entity.EnabledInHierarchy and entity.VisibleInHierarchy then
-				local rect = self:LocalRect(entity, self.OverlayRoot)
-				if rect ~= nil and halfW > 0 then
-					rect.minX = math.max(-halfW + margin, rect.minX - padding)
-					rect.maxX = math.min(halfW - margin, rect.maxX + padding)
-					rect.minY = math.max(-halfH + margin, rect.minY - padding)
-					rect.maxY = math.min(halfH - margin, rect.maxY + padding)
-					if rect.maxX > rect.minX and rect.maxY > rect.minY then
-						table.insert(targets, { rect = rect, callout = callout })
-					end
+			local rect = #targets < 6 and self:TargetRect(callout.targetPath) or nil
+			if rect ~= nil and halfW > 0 then
+				rect.minX = math.max(-halfW + margin, rect.minX - padding)
+				rect.maxX = math.min(halfW - margin, rect.maxX + padding)
+				rect.minY = math.max(-halfH + margin, rect.minY - padding)
+				rect.maxY = math.min(halfH - margin, rect.maxY + padding)
+				if rect.maxX > rect.minX and rect.maxY > rect.minY then
+					table.insert(targets, { rect = rect, callout = callout })
 				end
 			end
 		end
@@ -183,10 +295,24 @@ script HelpOverlayLogic extends Logic
 	method boolean ShouldShowButton(table screen)
 		-- The shared button appears only on help-enabled screens that are not already covered.
 		if screen == nil or #screen.callouts == 0 or screen.nativeButtonPath ~= "" then return false end
-		if self.OpenScreen ~= "" or _FeatureIntroCardLogic:IsOpen() then return false end
+		-- A first-entry card about to open counts too, or the "?" would blink in for the swap and out again.
+		if self.OpenScreen ~= "" or _FeatureIntroCardLogic:IsBlockingTutorial() then return false end
 		if isvalid(_NoticePopupLogic.PopupRoot) and _NoticePopupLogic.PopupRoot.Enable then return false end
 		if isvalid(_TutorialFlowLogic.TutorialRoot) and _TutorialFlowLogic.TutorialRoot.Enable then return false end
-		return _OnboardingPresentationGateLogic:IsScreenSettled()
+		-- A running menu swap is fine: the button arrives with the screen at the screen's own opacity.
+		return _OnboardingPresentationGateLogic:IsScreenUncovered()
+	end
+
+	@ExecSpace("ClientOnly")
+	method number ScreenAlpha()
+		-- Opacity of the arriving screen during a menu swap (1 once settled). The back/home buttons fade in as
+		-- part of that screen, so the "?" mirrors it instead of waiting for the swap to end (2026-10-03).
+		if _UITransitionStatusLogic:IsIdle() then return 1 end
+		local root = _EntityService:GetEntityByPath(_UIScreenRegistryLogic:ResolvePresentationRootPath(
+			_UIScreenStateLogic.CurrentLayer, _UIScreenStateLogic.CurrentScreen))
+		if not isvalid(root) or not root.Enable then return 0 end
+		if root.CanvasGroupComponent == nil then return 1 end
+		return root.CanvasGroupComponent.GroupAlpha
 	end
 
 	@ExecSpace("ClientOnly")
@@ -202,12 +328,14 @@ script HelpOverlayLogic extends Logic
 		local half = button.UITransformComponent.RectSize.x / 2
 		local x, y = 0, 0
 		local bestRight = -100000
+		local fromChain = false
 		for _, path in ipairs(screen.anchors) do
 			local anchor = _EntityService:GetEntityByPath(path)
 			if isvalid(anchor) and anchor.EnabledInHierarchy and anchor.VisibleInHierarchy then
 				local rect = self:LocalRect(anchor, self.ButtonLayer)
 				if rect ~= nil and rect.maxX > rect.minX and rect.maxX > bestRight then
 					bestRight = rect.maxX
+					fromChain = self._T.rectFromChain == true
 					x, y = rect.maxX + 16 + half, (rect.minY + rect.maxY) / 2
 				end
 			end
@@ -219,15 +347,22 @@ script HelpOverlayLogic extends Logic
 		self._T.buttonPlaced = true
 		local last = self._T.lastButtonPosition
 		self._T.lastButtonPosition = Vector2(x, y)
-		-- Layout settles a frame after CoverScreen/screen entry; show only once two polls agree.
+		-- A chain-measured anchor is exact at once. Engine corners can lag a frame after CoverScreen/screen
+		-- entry, so that fallback shows only once two polls agree.
+		if fromChain then return true end
 		return last ~= nil and math.abs(last.x - x) < 1 and math.abs(last.y - y) < 1
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
 		-- Follows the current screen: shows or places the button and drops the film when the screen changes.
+		-- Every frame during a menu swap (the button follows the arriving screen's fade and scale) and until a
+		-- pending reveal lands; otherwise a 0.1s poll is enough.
+		local swapping = not _UITransitionStatusLogic:IsIdle()
+		local swapEnded = self._T.swapping == true and not swapping
+		self._T.swapping = swapping
 		self.PollElapsed += delta
-		if self.PollElapsed < 0.1 then return end
+		if self.PollElapsed < 0.1 and not swapping and not swapEnded and self._T.revealPending ~= true then return end
 		self.PollElapsed = 0
 		if self.Screens == nil then return end
 		if self.OpenScreen ~= "" and (self.OpenScreen ~= _UIScreenStateLogic.CurrentScreen
@@ -241,6 +376,14 @@ script HelpOverlayLogic extends Logic
 		-- Settling gates only the first reveal; a visible button keeps following its anchor without blinking.
 		local keep = allowed and self.HelpButton.Entity.Enable and self._T.lastButtonPosition ~= nil and self._T.buttonPlaced == true
 		self.HelpButton.Entity.Enable = settled or keep
+		self._T.revealPending = allowed and not self.HelpButton.Entity.Enable
+		local canvas = isvalid(self.ButtonLayer) and self.ButtonLayer.CanvasGroupComponent or nil
+		if canvas ~= nil then
+			canvas.GroupAlpha = allowed and self:ScreenAlpha() or 1
+			-- Like the screen under it, the button takes input only once the swap has finished.
+			canvas.Interactable = not swapping
+			canvas.BlocksRaycasts = not swapping
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -251,10 +394,7 @@ script HelpOverlayLogic extends Logic
 		if self.HelpButton ~= nil and isvalid(self.HelpButton.Entity) then
 			self.HelpButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.p2.common.help.button")
 		end
-		if self.OpenScreen ~= "" then
-			self:Close()
-			self:Open()
-		end
+		if self.OpenScreen ~= "" then self:ShowStep() end
 	end
 
 	@ExecSpace("ClientOnly")

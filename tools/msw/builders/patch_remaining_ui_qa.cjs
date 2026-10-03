@@ -48,6 +48,10 @@ function repairMaintenance(b){
   for(const n of ['Assign','Unassign']){const t=b.getComponent(d+'/'+n,T);move(b,d+'/'+n,t.anchoredPosition.x,-392);hit(b,d+'/'+n);}
   hit(b,'ScreenRoot/Window/CharacterTab/AvatarPanel/MasteryOpenButton');
   hit(b,'ScreenRoot/Window/CharacterTab/AvatarPanel/SkillBoxContainer/SkillBoxTemplate');
+  // The 88px TouchArea is the topmost raycast graphic over the 80px box, so it also takes the skill
+  // tooltip hover (ExpeditionMaintenanceLifecycleSupportLogic wires Enter/Exit on both).
+  const skillTouch='ScreenRoot/Window/CharacterTab/AvatarPanel/SkillBoxContainer/SkillBoxTemplate/TouchArea';
+  if(!b.hasComponent(skillTouch,'MOD.Core.UITouchReceiveComponent'))b.addComponent(skillTouch,'MOD.Core.UITouchReceiveComponent');
 }
 function repairBoss(b){
   layout(b,'ScreenRoot/BossDetail',{rect_size:[420,504]});

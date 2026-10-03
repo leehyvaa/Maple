@@ -9,6 +9,7 @@ script FeatureIntroCardLogic extends Logic
 	property ButtonComponent NextButton = "10191900-7701-4e9f-9598-a999670a52eb"
 	property table Catalog = nil
 	property table SeenCards = nil
+	property table PendingTriggers = nil
 	property boolean SnapshotReady = false
 	property string OpenCardKey = ""
 	property integer PageIndex = 0
@@ -20,6 +21,7 @@ script FeatureIntroCardLogic extends Logic
 	method void OnBeginPlay()
 		-- Loads the first-entry card catalog; cards wait for the account snapshot before they can open.
 		self.SeenCards = {}
+		self.PendingTriggers = {}
 		self.Catalog = _UIPresentationFeatureCatalogLogic:BuildIntroCardCatalog()
 		if isvalid(self.CardRoot) then self.CardRoot.Enable = false end
 		if self.NextButton ~= nil and isvalid(self.NextButton.Entity) then
@@ -38,11 +40,35 @@ script FeatureIntroCardLogic extends Logic
 	method string PendingCardKey()
 		-- The unseen card that belongs to the current screen, or "" when nothing should open.
 		if self.Catalog == nil then return "" end
-		local cardKey = self.Catalog.cardKeyByScreen[_UIScreenStateLogic.CurrentScreen or ""]
-		if cardKey == nil or self.SeenCards[cardKey] == true then return "" end
+		local screen = _UIScreenStateLogic.CurrentScreen or ""
+		local cardKey = self.Catalog.cardKeyByScreen[screen]
+		if cardKey ~= nil and self:IsShowable(cardKey, screen) then return cardKey end
+		-- Raised trigger cards wait in arrival order for their host screen.
+		for _, triggeredKey in ipairs(self.PendingTriggers or {}) do
+			if self:IsShowable(triggeredKey, screen) then return triggeredKey end
+		end
+		return ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsShowable(string cardKey, string screen)
+		-- An unseen card with at least one enabled page, hosted by the given screen.
+		if self.SeenCards[cardKey] == true then return false end
 		local card = self.Catalog.cardsByKey[cardKey]
-		if card == nil or #card.pages == 0 then return "" end
-		return cardKey
+		return card ~= nil and #card.pages > 0 and card.hostScreen == screen
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RaiseTrigger(string trigger)
+		-- Queues the card authored for `SCREEN:TRIGGER` once; it opens when that screen is settled.
+		if self.Catalog == nil then return end
+		local cardKey = self.Catalog.cardKeyByScreen[trigger or ""]
+		if cardKey == nil or self.SeenCards[cardKey] == true then return end
+		for _, queued in ipairs(self.PendingTriggers) do
+			if queued == cardKey then return end
+		end
+		table.insert(self.PendingTriggers, cardKey)
+		log("DE-INTRO TRIGGER card=" .. cardKey .. " trigger=" .. tostring(trigger))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -63,7 +89,7 @@ script FeatureIntroCardLogic extends Logic
 		self.PollElapsed = 0
 		if self.OpenCardKey ~= "" then
 			local card = self.Catalog.cardsByKey[self.OpenCardKey]
-			if card == nil or card.screen ~= _UIScreenStateLogic.CurrentScreen then self:Hide() end
+			if card == nil or card.hostScreen ~= _UIScreenStateLogic.CurrentScreen then self:Hide() end
 			return
 		end
 		if not self.SnapshotReady or _HelpOverlayLogic:IsOpen() then return end
@@ -114,6 +140,9 @@ script FeatureIntroCardLogic extends Logic
 		end
 		local cardKey = self.OpenCardKey
 		self.SeenCards[cardKey] = true
+		for index = #self.PendingTriggers, 1, -1 do
+			if self.PendingTriggers[index] == cardKey then table.remove(self.PendingTriggers, index) end
+		end
 		self:Hide()
 		self:PersistSeen(cardKey)
 		log("DE-INTRO DONE card=" .. cardKey)
@@ -158,6 +187,7 @@ script FeatureIntroCardLogic extends Logic
 			local reset = _UIPresentationEventBusLogic:DecodeObject(event.PayloadJson, "TUTORIAL_RESET_APPLY")
 			if reset ~= nil and type(reset.tutorialState) == "table" then
 				self.SeenCards = {}
+				self.PendingTriggers = {}
 				self:ApplyTutorialState(reset.tutorialState)
 			end
 			return
