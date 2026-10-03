@@ -63,6 +63,7 @@ script TutorialFlowLogic extends Logic
 			["DISPATCH.CONFIRM"] = self.TargetDispatchConfirm
 		}
 		self.Ready = self:LoadSteps()
+		_OnboardingPresentationGateLogic.TutorialRoot = self.TutorialRoot
 		if isvalid(self.TutorialRoot) then self.TutorialRoot.Enable = false else self.Ready = false end
 		if self.SkipButton ~= nil and isvalid(self.SkipButton.Entity) then
 			self.TargetHandlers.__skip = self.SkipButton.Entity:ConnectEvent(ButtonClickEvent,
@@ -114,7 +115,7 @@ script TutorialFlowLogic extends Logic
 		elseif targetKey == "SCOUT.SLOT_1_INSTANT" then
 			return _EntityService:GetEntityByPath("/ui/FacilityManagementUI/ScreenRoot/Window/ScoutFocusPanel/Slot1/InstantButton")
 		elseif targetKey == "SCOUT.REVEAL_DISMISS" then
-			return _EntityService:GetEntityByPath("/ui/FacilityManagementUI/ScreenRoot/Window/ScoutRevealOverlay/DismissButton")
+			return _EntityService:GetEntityByPath("/ui/RecruitRevealUI/ScreenRoot/Reveal/Confirm")
 		elseif targetKey == "DISPATCH.DUNGEON_1" then
 			local button = _ExpeditionDispatchUILogic ~= nil and _ExpeditionDispatchUILogic.Dungeon1Button or nil
 			return button ~= nil and isvalid(button.Entity) and button.Entity or nil
@@ -193,8 +194,8 @@ script TutorialFlowLogic extends Logic
 	method boolean IsPresentationBlocked()
 		-- First-entry cards and the help overlay own the screen while open; guidance waits behind them.
 		if not _OnboardingPresentationGateLogic:IsScreenSettled() then return true end
-		if _FeatureIntroCardLogic:IsBlockingTutorial() then return true end
-		return _HelpOverlayLogic:IsOpen()
+		if _OnboardingPresentationGateLogic:IsIntroBlocking(_UIScreenStateLogic.CurrentScreen) then return true end
+		return _OnboardingPresentationGateLogic.HelpOpen
 	end
 
 	@ExecSpace("ClientOnly")

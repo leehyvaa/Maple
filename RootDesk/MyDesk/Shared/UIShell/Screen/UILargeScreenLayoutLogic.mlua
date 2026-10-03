@@ -91,12 +91,19 @@ script UILargeScreenLayoutLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method boolean FreezeSessionLayout()
-		-- Finish device fitting and HOME controls before startup loading reveals the game.
+	method boolean FreezeSessionLayout(boolean force)
+		-- Finish device fitting and HOME controls before startup loading reveals the game. `force` is the
+		-- startup loading's exit without a normal reveal (timeout/asset failure): the session must never
+		-- run unfrozen, or later viewport polls keep re-fitting HOME while the player is using it.
 		if _UIViewportLayoutLogic.LayoutFrozen then return true end
 		if self.FreezeInProgress then return false end
+		if force and _UIViewportLayoutLogic.ViewportKey == "" then _UIViewportLayoutLogic:RefreshLayout() end
 		if self.Entries == nil or _UISafeContentLayoutLogic.Profiles == nil
-			or _UIViewportLayoutLogic.ViewportKey == "" or _UIViewportLayoutLogic.SettlePasses > 0 then return false end
+			or _UIViewportLayoutLogic.ViewportKey == "" then
+			if force then log_warning("DE-UI SESSION_LAYOUT_FREEZE_SKIPPED reason=NOT_READY") end
+			return false
+		end
+		if not force and _UIViewportLayoutLogic.SettlePasses > 0 then return false end
 		self.FreezeInProgress = true
 		_SlicedButtonPresentationLogic:RestoreAll()
 		self:PrepareViewport()

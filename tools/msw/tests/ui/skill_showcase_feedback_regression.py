@@ -60,7 +60,10 @@ class ShowcaseFeedback(unittest.TestCase):
             end
             nodes['/SkillIcon']=entity({Cooldown={SpriteGUIRendererComponent={}},CooldownText={TextGUIRendererComponent={}}})
             actor={entity=nodes['/Stage/Caster']}
-            _SkillShowcaseUILogic={Find=function(self,p) return nodes[p] end,Label=function() end}
+            local root=entity({Audio=entity({CAST=nodes['/Audio/CAST'],HIT=nodes['/Audio/HIT']}),
+                Stage=entity({Caster=nodes['/Stage/Caster'],Target=nodes['/Stage/Target']}),SkillIcon=nodes['/SkillIcon']})
+            f:Install(root)
+            _PresentationCopyCatalogLogic={Text=function(_,key) return key end}
             _MonsterSkillCatalogLogic={Get=function(self,id) return rules[id] end}
             _UniqueSkillEvolutionCatalogLogic={Get=function(self,id) return rules[id] end}
             _CombatInspectionPresenterLogic={Visual=function(self,id) return rules[id] end}

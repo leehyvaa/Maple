@@ -37,6 +37,17 @@ function runRegression() {
   const { parseCsvText, parseCsvLine, serializeCsv, existingTextFormat } = support;
   const shape = ({ headers, rows }) => ({ headers, rows });
 
+  test("public dataset wrappers retain client publication metadata", () => {
+    const directory = path.resolve(__dirname, "../../RootDesk/MyDesk/Data/Catalogs");
+    for (const name of fs.readdirSync(directory).filter((entry) => entry.endsWith(".userdataset"))) {
+      const wrapper = JSON.parse(fs.readFileSync(path.join(directory, name), "utf8"));
+      if (wrapper.ContentProto.Json.serveronly === false) {
+        assert.equal(wrapper.UseService, 0, `${name}: public dataset has server-only entry metadata`);
+        assert.equal(wrapper.UsePublish, 1, `${name}: public dataset excluded from publication`);
+      }
+    }
+  });
+
   test("loading builder preserves multiline locales and supports read-only generation", () => {
     execFileSync(process.execPath, ["--test", path.join(__dirname,"tests/tooling/loading_catalog_generation.test.cjs")],
       {encoding:"utf8"});

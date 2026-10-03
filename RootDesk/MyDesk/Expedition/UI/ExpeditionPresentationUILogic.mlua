@@ -145,7 +145,7 @@ script ExpeditionPresentationUILogic extends Logic
 		_ExpeditionCombatSessionOrchestratorLogic:Install("default", presentationContext)
 		_PlacementCombatPresenterLogic:Install("default", presentationContext)
 		_ExpeditionPresentationSupportLogic:SupportOnBeginPlay("default")
-		self:BindPlacementBoard()
+		-- Bind after board graphics are ready at combat entry, not during catalog startup.
 	end
 
 	@ExecSpace("ClientOnly")
@@ -201,6 +201,7 @@ script ExpeditionPresentationUILogic extends Logic
 		c.GetScoutPlacementCell = function() return view.ScoutPlacementCell end
 		c.GetMagePlacementCell = function() return view.MagePlacementCell end
 		c.GetBattlePanel = function() return view.BattlePanel end
+		c.BindPlacementBoard = function() view:BindPlacementBoard() end
 		c.GetMainWindow = function() return view.MainWindow end
 		c.GetNodeScreen = function() return view.NodeScreen end
 	end
@@ -227,13 +228,12 @@ script ExpeditionPresentationUILogic extends Logic
 		if self.PlacementBoardBound then
 			return
 		end
-		self.PlacementBoardBound = true
-		_PlacementCombatPresenterLogic:PrepareBoardGraphics()
 		-- Units move only by drag (PlacementCombatDragLogic); cells and the hidden selector have no click path.
 		_PlacementCombatDragLogic:Bind()
+		self:RefreshPlacementBoard()
 		local start = _PlacementCombatPresenterLogic:Find("/StartBattleButton")
 		if isvalid(start) then self:ConnectButton(start.ButtonComponent, function() _PlacementCombatPresenterLogic:StartPreparedBattle() end) end
-		self:RefreshPlacementBoard()
+		self.PlacementBoardBound = true
 		log("DE-PLACEMENT BOARD_BOUND cells=56 input=DRAG_ONLY")
 	end
 

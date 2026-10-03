@@ -160,7 +160,7 @@ const wrapperPath = path.join(DATA, `${NAME}.userdataset`);
 if (!fs.existsSync(wrapperPath)) {
   const id = randomUUID();
   outputs.set(`${NAME}.userdataset`, `${JSON.stringify({ Id: "", GameId: "", EntryKey: `userdataset://${id}`,
-    ContentType: "x-mod/userdataset", Content: "", Usage: 0, UsePublish: 1, UseService: 1,
+    ContentType: "x-mod/userdataset", Content: "", Usage: 0, UsePublish: 1, UseService: 0,
     CoreVersion: readExpectedCoreVersion(ROOT), StudioVersion: "0.1.0.0", DynamicLoading: 0,
     ContentProto: { Use: "Json", Json: { name: NAME, id, serveronly: false, syncDataSetWebUrl: "", dynamicloading: 0 } } }, null, 2)}\n`);
 }

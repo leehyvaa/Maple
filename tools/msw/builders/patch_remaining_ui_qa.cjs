@@ -147,5 +147,64 @@ function apply(){
   }
   return written;
 }
-module.exports={apply,hit,repairHelp,repairMaintenance,repairBoss,repairDropSkills,repairOperator};
+function repairAuditControls(){
+  // Preserve entity identities and handlers; size controls where an extra hit region would overlap.
+  const targets={
+    ExpeditionDispatchUI:['ScreenRoot/Window/Content/DungeonStep/DungeonInfo/EditDifficultyButton',
+      ...['AutoExploreToggle','ConfirmMembersButton','HistoryButton'].map(n=>'ScreenRoot/Window/Content/Footer/'+n),
+      'ScreenRoot/Window/Content/MembersStep/SquadAnalysis/Equipment'],
+    FacilityManagementUI:['ScreenRoot/Window/ScoutFocusPanel/Preference',
+      ...[1,2,3].flatMap(i=>['ActionButton','InstantButton'].map(n=>`ScreenRoot/Window/ScoutFocusPanel/Slot${i}/${n}`))],
+    SkillChoiceUI:[...['GeneralButton','InheritedButton','RejectButton'].map(n=>'ScreenRoot/Window/Body/'+n),
+      ...Array.from({length:10},(_,i)=>`ScreenRoot/Window/Retirement/Candidate${i+1}/Icon`)],
+    QuestAchievementUI:Array.from({length:4},(_,i)=>`ScreenRoot/SafeArea/Window/DailyPanel/Milestone${i+1}/Claim`),
+  };
+  const names=[...Object.keys(targets),'ExpeditionPresentationUI','ExpeditionMaintenanceUI','OperationsAdminUI','HeadquartersUI'];
+  for(const n of names){
+    const file=`ui/${n}.ui`,b=UIBuilder.read(file);
+    for(const p of targets[n]||[])hit(b,p);
+    if(n==='FacilityManagementUI')for(let i=1;i<=5;i++){
+      const p=`ScreenRoot/Window/Clinic/Slot${i}`;
+      layout(b,p+'/Action',{pos:[-60,-132],rect_size:[108,88]});
+      layout(b,p+'/Cancel',{pos:[60,-132],rect_size:[108,88]});
+      b.patchComponent(p+'/Cancel','MOD.Core.TextGUIRendererComponent',{BestFit:true,SizeFit:true,MinSize:18,MaxSize:22});
+    }
+    if(n==='ExpeditionPresentationUI'){
+      const p='SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame/Inspection';
+      for(const side of ['Boss','Selected'])for(const name of ['Action','Page','StatsNext']){
+        const node=`${p}/${side}/${name}`,t=b.getComponent(node,T);
+        layout(b,node,{rect_size:[Math.max(88,t.RectSize.x),88]});
+        const c=b.getComponent(node,S).Color;b.patchComponent(node,S,{Color:{...c,a:1}});
+      }
+      for(const speed of [5,10,20])hit(b,`${p}/ReplayControls/Speed${speed}`);
+    }
+    if(n==='ExpeditionMaintenanceUI'){
+      const p='ScreenRoot/Window/CharacterTab/AvatarPanel/SkillBoxContainer/SkillBoxTemplate';
+      layout(b,p,{rect_size:[88,88]});
+    }
+    if(n==='QuestAchievementUI')compensateCloseScale(b);
+    if(n==='OperationsAdminUI')require('./patch_operator_account_reset_page.cjs').applyAccountResetPage(b);
+    if(n==='HeadquartersUI')for(const [p,key]of [
+      ['ScreenRoot/Window/ContentRoot/CHAMPIONS/RosterHeading','ui.headquarters.131'],
+      ['ScreenRoot/Window/ContentRoot/CHAMPIONS/StrategyHeading','ui.auto.085'],
+      ['SettingsRoot/Window/Content/MotionLabel','ui.settings.020']])
+      b.patchComponent(p,'MOD.Core.TextGUIRendererComponent',{Text:key,IsLocalizationKey:true,AllowAutomaticTranslation:true});
+    b.write(file);
+  }
+  // System confirmation and toast must remain above every authored screen and tutorial film.
+  const fs=require('node:fs');let order=0,display=0;
+  for(const f of fs.readdirSync('ui').filter(f=>f.endsWith('.ui')&&!['PopupGroup.ui','ToastGroup.ui'].includes(f))){
+    const b=UIBuilder.read('ui/'+f),root=b.listEntities()[0];
+    const group=b.getComponent(root.path,'MOD.Core.UIGroupComponent');
+    if(group?.GroupType===2)continue; // editor-only surfaces do not participate
+    order=Math.max(order,group?.GroupOrder||0);display=Math.max(display,b.find(root.path).jsonString.displayOrder||0);
+  }
+  for(const [i,n]of ['PopupGroup','ToastGroup'].entries()){
+    const b=UIBuilder.read(`ui/${n}.ui`);
+    b.patch(n,{display_order:display+(i+1)*10});
+    b.patchComponent(n,'MOD.Core.UIGroupComponent',{GroupOrder:order+(i+1)*10});b.write(`ui/${n}.ui`);
+  }
+  return names;
+}
+module.exports={apply,hit,repairHelp,repairMaintenance,repairBoss,repairDropSkills,repairOperator,repairAuditControls};
 if(require.main===module)console.log('UI_QA_REPAIR_WRITTEN '+apply().join(','));

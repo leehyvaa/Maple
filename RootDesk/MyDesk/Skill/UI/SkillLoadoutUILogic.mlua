@@ -298,6 +298,7 @@ script SkillLoadoutUILogic extends Logic
 			local name = self.Character ~= nil and (self.Character.displayName or self.CharacterId)
 				or _PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.character_fallback")
 			self:Find("Title").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.title"), { name })
+		local lockedIconRuid = _PresentationAssetCatalogLogic:GetRuid("UI.FACILITY_SLOT.LOCKED")
 		for index = 1, 6 do
 			local entry = self.Entries[index]
 			local row = self:Find("Slot" .. tostring(index))
@@ -313,7 +314,7 @@ script SkillLoadoutUILogic extends Logic
 			if locked and isvalid(icon) then
 				-- Locked slots show the padlock so they never read as an empty, usable slot.
 				icon.Enable = true
-				icon.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid("UI.FACILITY_SLOT.LOCKED"))
+				icon.SpriteGUIRendererComponent.ImageRUID = DataRef(lockedIconRuid)
 			end
 		end
 		self:RenderCompare(self.Entries[self.SelectedSlot])

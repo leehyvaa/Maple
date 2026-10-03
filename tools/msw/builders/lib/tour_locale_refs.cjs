@@ -14,7 +14,10 @@ function appendMissingTitles(folder, titles, rows) {
     const split = ko.match(/^(.+?) \/ (.+)$/);
     const label = split ? split[1] : ko;
     const sibling = rows.find(r => r.ko.startsWith(label + ' / ') && r.en.includes(' / '));
-    const en = sibling && split ? sibling.en.slice(0, sibling.en.indexOf(' / ')) + ' / ' + split[2] : ko;
+    const title = split && split[2] === '기본 화면' ? 'Main Screen' : split?.[2];
+    const en = sibling && split ? sibling.en.slice(0, sibling.en.indexOf(' / ')) + ' / ' + title
+      : split ? label + ' / ' + title : ko;
+    if (/[가-힣]/.test(en)) throw new Error('UI tour title needs an English translation: ' + ko);
     const key = 'ui.ops.tour.title.' + crypto.createHash('sha256').update(ko, 'utf8').digest('hex').slice(0, 12);
     lines.push([key, ko, 'Maker-only preview visit', ko, en, '', '', '', ''].map(csvCell).join(','));
   }

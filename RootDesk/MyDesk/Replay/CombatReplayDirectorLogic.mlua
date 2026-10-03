@@ -64,6 +64,7 @@ script CombatReplayDirectorLogic extends Logic
 			self.Speed = normalSpeed
 		end
 		self.IsPaused = false
+		_GameAudioPresentationLogic.CombatPaused = false
 		_UIPresentationEventBusLogic:Replay("BEGIN", _HttpService:JSONEncode(replay))
 	end
 
@@ -255,6 +256,7 @@ script CombatReplayDirectorLogic extends Logic
 	method void SetPaused(boolean paused)
 		-- Suspends or resumes replay timing without changing authoritative data.
 		self.IsPaused = paused
+		_GameAudioPresentationLogic.CombatPaused = paused
 		if paused then
 			_GameAudioPresentationLogic:StopCombatSounds()
 			if self.TimerId > 0 then
@@ -340,6 +342,7 @@ script CombatReplayDirectorLogic extends Logic
 		self.CueIndex = 1
 		self.CursorTick = 0
 		self.IsPaused = false
+		_GameAudioPresentationLogic.CombatPaused = false
 	end
 
 	@ExecSpace("ClientOnly")

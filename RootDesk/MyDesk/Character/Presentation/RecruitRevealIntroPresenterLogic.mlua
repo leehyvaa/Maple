@@ -1,0 +1,273 @@
+@Logic
+script RecruitRevealIntroPresenterLogic extends Logic
+	-- Draws one frame of the new-member intro: the enlistment envelope that flies in and is torn open, or the
+	-- doorway that knocks three times and swings open. RecruitRevealUILogic owns input, phases and timing and
+	-- passes its bound entities as `view`; entrance methods return the phase they ask for ("" to stay).
+
+	@ExecSpace("ClientOnly")
+	method void ResetEnvelope(table view, table active)
+		-- Rest layout of the envelope: sealed strip, dark slit, band-coloured seal, off screen left.
+		local content = _RecruitRevealContentPresenterLogic
+		view.envelope.UITransformComponent.anchoredPosition = Vector2(-1500, 60)
+		view.envelope.UITransformComponent.ZRotation = 14
+		self:SetScale(view.envelope, 1)
+		self:SetGroupAlpha(view.envelope, 0)
+		self:SetFill(view.strip, 1)
+		self:SetFill(view.torn, 0)
+		self:SetFill(view.leak, 0)
+		self:SetScaleXY(view.leak, 1, 1)
+		content:Tint(view.leak, active.glow, 0)
+		content:Tint(view.rays, active.glow, 0)
+		self:SetScale(view.rays, 0.5)
+		content:Tint(view.seal, active.color, 1)
+		self:SetScale(view.seal, 1)
+		view.curl.Enable = false
+		self:SetSpriteAlpha(view.curl, 1)
+		self:SetSpriteAlpha(view.envelopeHand, 0)
+		self:SetSpriteAlpha(view.trail, 0)
+		for _, scrap in ipairs(view.scraps.Children:ToTable()) do self:SetSpriteAlpha(scrap, 0) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetDoor(table view, table active)
+		-- Rest layout of the door: shut leaf, faint coloured light behind it, rays hidden.
+		local content = _RecruitRevealContentPresenterLogic
+		view.door.UITransformComponent.anchoredPosition = Vector2(0, -20)
+		self:SetScale(view.door, 0.35)
+		self:SetGroupAlpha(view.door, 0)
+		view.leaf.UITransformComponent.anchoredPosition = Vector2(-220, -60)
+		self:SetScaleXY(view.leaf, 1, 1)
+		content:Tint(view.leaf, Color.white, 1)
+		content:Tint(view.doorLight, active.glow, 0.75)
+		self:SetScale(view.doorLight, 1)
+		content:Tint(view.gap, active.glow, 0)
+		content:TintChildren(view.doorRays, active.glow, 0)
+		self:SetScale(view.doorRays, 0.6)
+		self:SetSpriteAlpha(view.doorHand, 0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Land(table active)
+		-- The intro lands: the screen jolts once and a low heartbeat runs until the light bursts out.
+		_AudioCueLogic:StartLoop("RECRUIT_HEARTBEAT", "recruit-reveal", "")
+		active.shakeAt = active.clock
+	end
+
+	@ExecSpace("ClientOnly")
+	method string EnvelopeEnter(table view, table active, number t)
+		-- The envelope flies in from the left on an arc, trailing speed lines, then squashes as it lands.
+		local ease = _UIMotionRunnerSupportLogic
+		local p = math.min(1, t / 0.55)
+		local x = -1500 + 1500 * ease:Ease("OUT_BACK", p)
+		local y = -10 + 70 * (1 - ease:Ease("OUT_QUAD", p))
+		view.envelope.UITransformComponent.anchoredPosition = Vector2(x, y)
+		view.envelope.UITransformComponent.ZRotation = 14 * (1 - ease:Ease("OUT_QUAD", p))
+		self:SetGroupAlpha(view.envelope, math.min(1, t / 0.12))
+		self:SetSpriteAlpha(view.trail, 0.85 * (1 - p))
+		local squash = math.sin(math.pi * math.max(0, math.min(1, (t - 0.55) / 0.25)))
+		self:SetScaleXY(view.envelope, 1 + 0.05 * squash, 1 - 0.07 * squash)
+		if t >= 0.55 and self:Once(active, "land") then self:Land(active) end
+		return t >= 0.8 and "WAIT" or ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void EnvelopeIdle(table view, table active)
+		-- Seal pulse, a band-scaled rattle for strong recruits, a tremble while tearing and the hand hint.
+		local clock = active.clock
+		self:SetScale(view.seal, 1 + 0.035 * math.sin(clock * 5.2))
+		self:EnvelopeProgress(view, active)
+		local strength = math.max(0, active.band - 3) * 1.3
+		local beat = (clock % 1.7) / 0.3
+		local wobble = beat < 1 and math.sin(beat * math.pi * 6) * (1 - beat) or 0
+		local tremble = active.dragging and math.sin(clock * 55) * 2.4 * active.progress or 0
+		view.envelope.UITransformComponent.ZRotation = strength * wobble
+		view.envelope.UITransformComponent.anchoredPosition = Vector2(tremble, -10)
+		self:SetScaleXY(view.envelope, 1, 1)
+		self:HandHint(view.envelopeHand, active, -350, 640, 250)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void EnvelopeProgress(table view, table active)
+		-- The strip shrinks from the left, the torn edge and the light leak follow the tear front.
+		local p = active.progress
+		self:SetFill(view.strip, 1 - p)
+		self:SetFill(view.torn, p)
+		self:SetFill(view.leak, p)
+		self:SetSpriteAlpha(view.leak, math.min(1, 0.35 + p))
+		self:SetSpriteAlpha(view.rays, 0.8 * p)
+		self:SetScale(view.rays, 0.5 + 0.5 * p)
+		local curling = p > 0 and p < 1
+		view.curl.Enable = curling
+		if curling then
+			view.curl.UITransformComponent.anchoredPosition = Vector2(-384 + 768 * p, 258)
+			view.curl.UITransformComponent.ZRotation = -900 * p
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HandHint(Entity hand, table active, number fromX, number travel, number tipY)
+		-- A looping glove demonstrates the gesture until the player starts it.
+		if not isvalid(hand) then return end
+		if active.dragging or active.progress >= 0.3 or active.t < 0.5 then
+			self:SetSpriteAlpha(hand, 0)
+			return
+		end
+		local cycle = ((active.t - 0.5) % 1.6) / 1.6
+		local move = _UIMotionRunnerSupportLogic:Ease("IN_OUT_CUBIC", math.max(0, math.min(1, (cycle - 0.15) / 0.6)))
+		local fade = math.min(1, cycle / 0.12) * math.min(1, (1 - cycle) / 0.15)
+		-- The fingertip sits 46 px left of and 54 px above the glove sprite's centre.
+		hand.UITransformComponent.anchoredPosition = Vector2(fromX + travel * move + 46, tipY - 54)
+		self:SetSpriteAlpha(hand, fade)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string DoorEnter(table view, table active, number t)
+		-- The doorway grows into place and thuds down, shaking the screen once.
+		self:SetScale(view.door, 0.35 + 0.45 * _UIMotionRunnerSupportLogic:Ease("OUT_BACK", math.min(1, t / 0.45)))
+		self:SetGroupAlpha(view.door, math.min(1, t / 0.15))
+		if t >= 0.3 and self:Once(active, "land") then
+			_AudioCueLogic:Play("RECRUIT_DOOR_LAND")
+			self:Land(active)
+		end
+		return t >= 0.6 and "KNOCK" or ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method string Knock(table view, table active, number t)
+		-- Three knocks rattle the leaf and flare the light under the door before the handle is offered.
+		for index, at in ipairs({ 0.35, 0.8, 1.25 }) do
+			if t >= at and self:Once(active, "knock" .. tostring(index)) then
+				_AudioCueLogic:Play("RECRUIT_KNOCK")
+				active.knockAt = active.clock
+				self:Trace("KNOCK serial=" .. tostring(active.serial) .. " n=" .. tostring(index))
+			end
+		end
+		local since = active.knockAt ~= nil and active.clock - active.knockAt or 1
+		local rattle = math.max(0, 1 - since / 0.22)
+		view.leaf.UITransformComponent.anchoredPosition = Vector2(-220 + 7 * math.sin(since * 75) * rattle, -60)
+		self:SetSpriteAlpha(view.gap, 0.2 + 0.6 * rattle)
+		return t >= 1.75 and "WAIT" or ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void DoorIdle(table view, table active)
+		-- Light breathes under the door, strong recruits rattle it, and the hand shows the pull.
+		local clock = active.clock
+		self:DoorProgress(view, active)
+		local beat = (clock % 1.9) / 0.3
+		local strength = math.max(0, active.band - 3) * 2.5
+		local rattle = (active.progress <= 0 and beat < 1) and math.sin(beat * math.pi * 5) * (1 - beat) * strength or 0
+		view.leaf.UITransformComponent.anchoredPosition = Vector2(-220 + rattle, -60)
+		self:SetSpriteAlpha(view.gap, math.min(1, 0.55 + 0.25 * math.sin(clock * 3.2) + active.progress))
+		self:HandHint(view.doorHand, active, 152, -220, -192)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void DoorProgress(table view, table active)
+		-- The leaf swings toward the viewer: its width folds onto the hinge and it darkens as it turns.
+		local o = active.progress
+		local content = _RecruitRevealContentPresenterLogic
+		self:SetScaleXY(view.leaf, math.max(0.06, math.cos(o * math.rad(82))), 1 + 0.05 * o)
+		local shade = 1 - 0.35 * math.max(0, o)
+		content:Tint(view.leaf, Color(shade, shade * 0.97, shade * 0.94, 1), 1)
+		self:SetSpriteAlpha(view.doorLight, 0.75 + 0.25 * o)
+		content:TintChildren(view.doorRays, active.glow, 0.85 * o)
+		self:SetScale(view.doorRays, 0.6 + 0.5 * o)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Open(table view, table active)
+		-- The finished gesture: the door stands open, or the strip rips off and paper scraps burst out.
+		self:SetSpriteAlpha(view.envelopeHand, 0)
+		self:SetSpriteAlpha(view.doorHand, 0)
+		if active.style == "DOOR" then
+			self:DoorProgress(view, active)
+			return
+		end
+		self:EnvelopeProgress(view, active)
+		_AudioCueLogic:Play("RECRUIT_TEAR_DONE")
+		local arcs = { { -300, -260, 520, 380 }, { -180, -120, 640, -260 }, { -60, -40, 560, 300 },
+			{ 60, 50, 600, -340 }, { 180, 150, 620, 280 }, { 300, 280, 500, -400 } }
+		active.scraps = {}
+		for index, arc in ipairs(arcs) do active.scraps[index] = { x = arc[1], vx = arc[2], vy = arc[3], spin = arc[4] } end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Opened(table view, table active, number t)
+		-- A short beat of escaping light (and flying paper) before the burst.
+		if active.style == "DOOR" then
+			local p = math.min(1, t / 0.3)
+			self:SetScale(view.doorLight, 1 + 0.12 * p)
+			_RecruitRevealContentPresenterLogic:TintChildren(view.doorRays, active.glow, 0.85 + 0.15 * p)
+			self:SetScale(view.doorRays, 1.1 + 0.3 * p)
+			self:SetSpriteAlpha(view.gap, 1)
+			return
+		end
+		self:SetScaleXY(view.leak, 1, 1 + 2.4 * math.min(1, t / 0.3))
+		self:SetSpriteAlpha(view.rays, 1)
+		self:SetScale(view.rays, 1 + 0.4 * math.min(1, t / 0.35))
+		local fly = math.min(1, t / 0.3)
+		view.curl.Enable = fly < 1
+		view.curl.UITransformComponent.anchoredPosition = Vector2(384 + 260 * fly, 258 + 180 * fly - 120 * fly * fly)
+		view.curl.UITransformComponent.ZRotation = -900 - 720 * fly
+		self:SetSpriteAlpha(view.curl, 1 - fly)
+		for index, scrap in ipairs(active.scraps or {}) do
+			local piece = view.scraps:GetChildByName("Scrap" .. tostring(index), false)
+			if isvalid(piece) then
+				piece.UITransformComponent.anchoredPosition = Vector2(scrap.x + scrap.vx * t, 236 + scrap.vy * t - 800 * t * t)
+				piece.UITransformComponent.ZRotation = scrap.spin * t
+				self:SetSpriteAlpha(piece, math.max(0, 1 - t / 0.42))
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Once(table active, string key)
+		-- True the first time a one-shot cue is reached in this reveal.
+		if active.cues[key] then return false end
+		active.cues[key] = true
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Trace(string message)
+		-- Maker-verification trace of the intro; published play stays quiet.
+		if not Environment:IsPublishedPlay() then log("DE-RECRUIT-FX " .. message) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetSpriteAlpha(Entity target, number alpha)
+		-- Alpha-only write that keeps the authored or band tint.
+		if not isvalid(target) or target.SpriteGUIRendererComponent == nil then return end
+		local c = target.SpriteGUIRendererComponent.Color
+		target.SpriteGUIRendererComponent.Color = Color(c.r, c.g, c.b, math.max(0, math.min(1, alpha)))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetGroupAlpha(Entity target, number alpha)
+		-- Group fade so children and text outlines fade together.
+		if not isvalid(target) or target.CanvasGroupComponent == nil then return end
+		target.CanvasGroupComponent.GroupAlpha = math.max(0, math.min(1, alpha))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetFill(Entity target, number amount)
+		-- Filled-sprite reveal used by the strip, the torn edge, the light leak and the signature.
+		if not isvalid(target) or target.SpriteGUIRendererComponent == nil then return end
+		target.SpriteGUIRendererComponent.FillAmount = math.max(0, math.min(1, amount))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetScale(Entity target, number value)
+		-- Uniform UI scale around the entity pivot.
+		if not isvalid(target) then return end
+		target.UITransformComponent.UIScale = Vector3(value, value, 1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetScaleXY(Entity target, number x, number y)
+		-- Non-uniform scale for the landing squash, the door swing and the light leak flare.
+		if not isvalid(target) then return end
+		target.UITransformComponent.UIScale = Vector3(x, y, 1)
+	end
+end

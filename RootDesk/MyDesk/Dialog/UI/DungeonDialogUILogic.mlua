@@ -39,17 +39,19 @@ script DungeonDialogUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void QueueFirstLoginIntro(boolean pending)
-		-- Queues the new-account introduction once after an authoritative player load.
-		if not pending or self.IntroAttempted then return end
-		self.IntroPending = true
-		_UIPresentationEventBusLogic:Publish("DIALOG", "INTRO_QUEUED", "")
-		log("DE-INTRO QUEUED source=FIRST_LOGIN")
+		-- First login proceeds directly to the tutorial; legacy introPending saves do not open a dialog.
+		if self.IntroReplay then return end
+		self.IntroPending = false
+		self.IntroAttempted = true
+		self:PublishIntroGate()
+		if pending then log("DE-INTRO AUTO_DISABLED source=FIRST_LOGIN") end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ReceiveIntroReplay()
 		-- Replays the introduction for the authorized operator without resetting tutorial progress.
 		self.IntroPending = true
+		self:PublishIntroGate()
 		self.IntroReplay = true
 		_UIPresentationEventBusLogic:Publish("DIALOG", "INTRO_QUEUED", "")
 		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
@@ -92,11 +94,13 @@ script DungeonDialogUILogic extends Logic
 				return
 			end
 			self.IntroPending = false
+			self:PublishIntroGate()
 			log("DE-INTRO DEFERRED reason=FEATURE_DISABLED")
 			return
 		end
 		self._T.introFeatureWait = 0
 		self.IntroPending = false
+		self:PublishIntroGate()
 		self.IntroAttempted = true
 		log("DE-INTRO START source=" .. (self.IntroReplay and "COMMAND" or "FIRST_LOGIN"))
 		self.IntroReplay = false
@@ -135,6 +139,7 @@ script DungeonDialogUILogic extends Logic
 		self.CurrentScriptId = ""
 		self.CurrentNode = {}
 		self.PendingDialogId = dialogId
+		self:PublishIntroGate()
 		self.PendingRequestId = "dialog:" .. _UtilLogic:NewGuid()
 		local bridge = self:GetBridge()
 		if bridge ~= nil then _GameRequestBridgeFeatureLogic:RequestStartDialog(bridge, dialogId, self.PendingRequestId) end
@@ -380,6 +385,7 @@ script DungeonDialogUILogic extends Logic
 		self:StopTypewriter()
 		self.CurrentScriptId = ""
 		self.PendingDialogId = ""
+		self:PublishIntroGate()
 		self.PendingRequestId = ""
 		_UIScreenStateLogic:Navigate("CLOSE_OVERLAY", "")
 	end
@@ -391,6 +397,7 @@ script DungeonDialogUILogic extends Logic
 		self.ScreenRoot.Enable = false
 		self.CurrentScriptId = ""
 		self.PendingDialogId = ""
+		self:PublishIntroGate()
 		self.PendingRequestId = ""
 		self:StopTypewriter()
 		self.Choices = {}
@@ -432,4 +439,11 @@ script DungeonDialogUILogic extends Logic
 		end
 	end
 
+	@ExecSpace("ClientOnly")
+	method void PublishIntroGate()
+		-- Publish pending and visible intro ownership whenever this dialog changes it.
+		_OnboardingPresentationGateLogic.DialogPending = self.IntroPending
+		_OnboardingPresentationGateLogic.DialogId = self.PendingDialogId
+		_OnboardingPresentationGateLogic.DialogRoot = self.ScreenRoot
+	end
 end

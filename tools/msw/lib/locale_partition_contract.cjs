@@ -58,7 +58,7 @@ const CONTRACT = Object.freeze({
       owner: "Character",
       target: "LocaleCharacterData",
       prefixes: Object.freeze([
-        "ui.character.", "ui.skillchoice.", "ui.skillmastery.", "ui.growthitem.",
+        "ui.character.", "ui.recruit.", "ui.skillchoice.", "ui.skillmastery.", "ui.growthitem.",
         "skill.", "equipment.", "status.", "role.",
         "character.", "inventory.", "growth.", "personality.",
       ]),

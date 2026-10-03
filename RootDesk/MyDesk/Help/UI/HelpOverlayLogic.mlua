@@ -63,7 +63,7 @@ script HelpOverlayLogic extends Logic
 		local screenKey = _UIScreenStateLogic.CurrentScreen or ""
 		local screen = self.Screens ~= nil and self.Screens[screenKey] or nil
 		if screen == nil or #screen.callouts == 0 or not isvalid(self.OverlayRoot) then return end
-		if not _OnboardingPresentationGateLogic:IsScreenSettled() or _FeatureIntroCardLogic:IsOpen() then return end
+		if not _OnboardingPresentationGateLogic:IsScreenSettled() or _OnboardingPresentationGateLogic:IsIntroOpen() then return end
 		self.OverlayRoot.Enable = true
 		-- Nested stretch roots can stay at their authored 100x100; size the film to the real screen first.
 		_UIViewportLayoutLogic:CoverScreen(self.OverlayRoot, 0)
@@ -78,6 +78,7 @@ script HelpOverlayLogic extends Logic
 			return
 		end
 		self.OpenScreen = screenKey
+		_OnboardingPresentationGateLogic.HelpOpen = true
 		self.Steps = steps
 		self.StepIndex = 1
 		self:ShowStep()
@@ -123,6 +124,7 @@ script HelpOverlayLogic extends Logic
 		-- Removes the film; the screen underneath keeps every selection it had.
 		if self.OpenScreen == "" then return end
 		self.OpenScreen = ""
+		_OnboardingPresentationGateLogic.HelpOpen = false
 		self.Steps = {}
 		self.StepIndex = 0
 		if isvalid(self.OverlayRoot) then self.OverlayRoot.Enable = false end
@@ -296,9 +298,9 @@ script HelpOverlayLogic extends Logic
 		-- The shared button appears only on help-enabled screens that are not already covered.
 		if screen == nil or #screen.callouts == 0 or screen.nativeButtonPath ~= "" then return false end
 		-- A first-entry card about to open counts too, or the "?" would blink in for the swap and out again.
-		if self.OpenScreen ~= "" or _FeatureIntroCardLogic:IsBlockingTutorial() then return false end
+		if self.OpenScreen ~= "" or _OnboardingPresentationGateLogic:IsIntroBlocking(_UIScreenStateLogic.CurrentScreen) then return false end
 		if isvalid(_NoticePopupLogic.PopupRoot) and _NoticePopupLogic.PopupRoot.Enable then return false end
-		if isvalid(_TutorialFlowLogic.TutorialRoot) and _TutorialFlowLogic.TutorialRoot.Enable then return false end
+		if _OnboardingPresentationGateLogic:IsTutorialVisible() then return false end
 		-- A running menu swap is fine: the button arrives with the screen at the screen's own opacity.
 		return _OnboardingPresentationGateLogic:IsScreenUncovered()
 	end

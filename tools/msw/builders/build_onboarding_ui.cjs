@@ -96,7 +96,7 @@ function buildHelpOverlay() {
   runtimeText(b, 'OverlayRoot/CloseHint', { size: 20, color: INK, anchor: 'bottom-center', pos: [0, 24], rect_size: [640, 36] });
   // Stepped guide: one larger blue-sky card (Callout1) with page count and next/close cue.
   require('./patch_help_overlay_steps.cjs').applyHelpOverlaySteps(b);
-  b.write(full, { bind: { mlua: path.join(root, 'RootDesk/MyDesk/Help/HelpOverlayLogic.mlua'), props: {
+  b.write(full, { bind: { mlua: path.join(root, 'RootDesk/MyDesk/Help/UI/HelpOverlayLogic.mlua'), props: {
     ButtonLayer: 'ButtonLayer', HelpButton: 'ButtonLayer/HelpButton', OverlayRoot: 'OverlayRoot',
     DimButton: 'OverlayRoot/Dim', CloseHint: 'OverlayRoot/CloseHint' } } });
 }

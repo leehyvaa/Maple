@@ -1,0 +1,75 @@
+@Logic
+script RecruitArrivalPresentationLogic extends Logic
+	-- Carries members that join outside the scout screen (transfer-market entitlements) to the owning
+	-- client so the new-member reveal can play. Presentation only: the import is already committed.
+	property table Pending = nil
+
+	@ExecSpace("ServerOnly")
+	method void PushArrivals(Entity owner, table characters)
+		-- Sends reveal copies of newly imported members; a failure here never touches the commit.
+		local executed = pcall(function()
+			if not isvalid(owner) or owner.PlayerComponent == nil or #(characters or {}) == 0 then return end
+			local reveals = {}
+			for _, character in ipairs(characters) do table.insert(reveals, self:BuildReveal(character)) end
+			local payloadJson = _HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(reveals))
+			self:DeliverArrivals(payloadJson, owner.PlayerComponent.UserId)
+			if not Environment:IsPublishedPlay() then log("DE-RECRUIT ARRIVAL_PUSHED count=" .. tostring(#reveals)) end
+		end)
+		if not executed then log_warning("DE-RECRUIT ARRIVAL_PUSH_FAILED") end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildReveal(table character)
+		-- Only the fields the contract and profile read, plus the scout band the potential falls into.
+		local band = self:ResolveBand(tonumber(character.potential) or 0)
+		return { characterId = character.characterId, displayName = character.displayName, baseName = character.baseName,
+			nameSource = character.nameSource, appearance = character.appearance, stats = character.stats,
+			potential = character.potential, ability = character.ability, personalityTag = character.personalityTag,
+			roleTag = character.roleTag, uniqueSkillId = character.uniqueSkillId, uniqueSkillGrade = character.uniqueSkillGrade,
+			uniqueSkillLevel = character.uniqueSkillLevel, uniqueSkillsByStage = character.uniqueSkillsByStage,
+			equippedUniqueSkillId = character.equippedUniqueSkillId, promotion = character.promotion,
+			skillSlots = character.skillSlots, bandIndex = band.index, bandId = band.bandId }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveBand(number potential)
+		-- The highest scout band whose floor the potential reaches; market members can exceed the top band.
+		local resolved = { index = 1, bandId = "" }
+		for index = 1, _CharacterGenerationCatalogLogic:GetScoutBandCount() do
+			local band = _CharacterGenerationCatalogLogic:GetScoutBand(index)
+			if band ~= nil and (index == 1 or potential >= (tonumber(band.potentialMin) or 0)) then
+				resolved = { index = index, bandId = tostring(band.bandId or "") }
+			end
+		end
+		return resolved
+	end
+
+	@ExecSpace("Client")
+	method void DeliverArrivals(string payloadJson)
+		-- Client half of PushArrivals: decoded copies wait until the reveal can take the screen.
+		local decoded = nil
+		local executed = pcall(function() decoded = _HttpService:JSONDecode(payloadJson) end)
+		if not executed or type(decoded) ~= "table" then
+			log_warning("DE-RECRUIT ARRIVAL_DECODE_FAILED")
+			return
+		end
+		if self.Pending == nil then self.Pending = {} end
+		for _, reveal in ipairs(decoded) do table.insert(self.Pending, reveal) end
+		if not Environment:IsPublishedPlay() then log("DE-RECRUIT ARRIVAL_RECEIVED count=" .. tostring(#decoded)) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method table TakeArrivals()
+		-- Hands every pending arrival to the reveal queue exactly once.
+		local pending = self.Pending
+		if pending == nil or #pending == 0 then return nil end
+		self.Pending = {}
+		return pending
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- A new session never replays a previous login's arrivals.
+		self.Pending = {}
+	end
+end

@@ -231,7 +231,7 @@ for (let index = 1; index <= 3; index++) {
     "MOD.Core.SpriteGUIRendererComponent", { FlipX: false, FlipY: false, Type: 0 });
 }
 b.empty("SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame/UnitSelector", {
-  anchor: "bottom-center", pos: [0, 34], rect_size: [980, 96],
+  anchor: "bottom-center", pos: [0, 34], rect_size: [980, 96], enable: false,
 });
 [
   ["Guardian", -300, "리온 · 가디언", R.selected],

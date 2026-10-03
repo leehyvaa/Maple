@@ -2,15 +2,17 @@
 // Syncs the in-dungeon UI skin (Assets/UI/DungeonSkin) into runtime data:
 //   1. PresentationAssetData/VariantData rows for every uploaded part (UI.DUNGEON_SKIN.*)
 //   2. DungeonUISkinCatalogLogic.mlua: per-theme palette, role metadata and UI role bindings
-// Usage: node tools/msw/builders/generate_dungeon_ui_skin.cjs
+// Usage: node tools/msw/builders/generate_dungeon_ui_skin.cjs --check | --publish | --dry-run
 "use strict";
 
 const fs = require("fs");
 const path = require("path");
 const { pathToFileURL } = require("url");
-const { readCsv, serializeCsv, existingTextFormat } = require("./dataset_generation_support.cjs");
+const { readCsv, serializeCsv, existingTextFormat, parseGenerationArgs, finalizeOutputs } = require("./dataset_generation_support.cjs");
 
 const ROOT = path.resolve(__dirname, "../../..");
+const MODE = parseGenerationArgs(process.argv.slice(2), { rootDir: ROOT, liveDir: path.join(ROOT, "RootDesk/MyDesk") });
+const OUTPUTS = new Map();
 const SKIN_DIR = path.join(ROOT, "Assets/UI/DungeonSkin");
 const ASSET_CSV = path.join(ROOT, "RootDesk/MyDesk/Data/Catalogs/PresentationAssetData.csv");
 const VARIANT_CSV = path.join(ROOT, "RootDesk/MyDesk/Data/Catalogs/PresentationAssetVariantData.csv");
@@ -104,7 +106,7 @@ function upsertRows(table, keyName, rows) {
 
 function writeCsv(file, table) {
   const format = existingTextFormat(file);
-  fs.writeFileSync(file, serializeCsv(table.headers, table.rows, format));
+  OUTPUTS.set(path.relative(path.join(ROOT, "RootDesk/MyDesk"), file), serializeCsv(table.headers, table.rows, format));
 }
 
 function luaJson(value) {
@@ -194,7 +196,10 @@ script DungeonUISkinCatalogLogic extends Logic
 	end
 end
 `;
-  fs.writeFileSync(CATALOG_MLUA, source);
+  OUTPUTS.set(path.relative(path.join(ROOT, "RootDesk/MyDesk"), CATALOG_MLUA), source);
+  const result = finalizeOutputs({ liveDir: path.join(ROOT, "RootDesk/MyDesk"), outputs: OUTPUTS,
+    mode: MODE, label: "dungeon-ui-skin" });
+  console.log(JSON.stringify(result));
   console.log(`dungeon skin: assets +${assetResult.added}/~${assetResult.changed}, variants +${variantResult.added}/~${variantResult.changed}, ready=${readyThemes.join(",") || "-"}, generic=${genericReady}, bindings=${bindings.length}`);
 }
 

@@ -66,6 +66,9 @@ class InspectionInputSpeed(unittest.TestCase):
             _MonsterNodeCombatFSMLogic={Stop=function() end}
             _UIPresentationEventBusLogic={Replay=function() end}
             p=_CombatInspectionPresenterLogic;d=_CombatReplayDirectorLogic
+            p:Install({GetReplaySpeed=function() return d.Speed end,SetReplaySpeed=function(v) d:SetSpeed(v) end,
+                GetReplayCursor=function() return d.CursorTick end,GetStartPending=function() return _PlacementCombatPresenterLogic.StartPending end,
+                GetOutroStarted=function() return _PlacementCombatPresenterLogic.OutroStarted end})
             nodes={['']=node(),['/ReplayControls/Speed5']=node(),['/ReplayControls/Speed10']=node(),['/ReplayControls/Speed20']=node()}
             function p:Find(path) return nodes[path] end
             function p:Refresh() self._T.refreshCount=(self._T.refreshCount or 0)+1 end

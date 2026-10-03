@@ -1,0 +1,369 @@
+"""New-member reveal and item-acquired overlay: phase machine, gestures, callbacks and card frames.
+
+Runs the authored RecruitReveal*/RewardAcquire* methods against entity/table stubs; nothing touches account data.
+"""
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / 'tools/msw'))
+from mlua_test_harness import create_harness
+
+STUBS = r'''
+    Vector2 = setmetatable({}, {__call=function(_,x,y) return {x=x,y=y} end})
+    Vector2.zero = Vector2(0,0)
+    Vector3 = setmetatable({}, {__call=function(_,x,y,z) return {x=x,y=y,z=z} end})
+    Vector3.zero = Vector3(0,0,0); Vector3.one = Vector3(1,1,1)
+    Color = setmetatable({}, {__call=function(_,r,g,b,a) return {r=r,g=g,b=b,a=a} end})
+    Color.white = Color(1,1,1,1)
+    Color.FromHexCode = function(hex) return Color(0.5,0.5,0.5,1) end
+    ButtonClickEvent='click'; UITouchDownEvent='down'; UITouchDragEvent='drag'; UITouchUpEvent='up'; UITouchEndDragEvent='enddrag'
+    entityCount=0
+    function newEntity(name, strict)
+        entityCount=entityCount+1
+        local e={Name=name,Id='e'..entityCount,Enable=true,children={},order={},handlers={},strict=strict,
+            UITransformComponent={anchoredPosition=Vector2(0,0),ZRotation=0,UIScale=Vector3(1,1,1),RectSize=Vector2(240,240)},
+            SpriteGUIRendererComponent={Color=Color(1,1,1,1),FillAmount=1},
+            CanvasGroupComponent={GroupAlpha=1},TextGUIRendererComponent={Text=''},
+            UIBasicParticleComponent={plays=0}}
+        e.UIBasicParticleComponent.Play=function(self) self.plays=self.plays+1 end
+        e.Children={ToTable=function() local list={} for _,c in ipairs(e.order) do if not c.destroyed then table.insert(list,c) end end return list end}
+        function e:AddChild(child) self.children[child.Name]=child; table.insert(self.order,child); child.Parent=self; return child end
+        function e:GetChildByName(n)
+            if self.children[n]==nil and not self.strict then self:AddChild(newEntity(n)) end
+            return self.children[n]
+        end
+        function e:ConnectEvent(kind,fn) self.handlers[kind]=fn; return kind end
+        function e:DisconnectEvent(kind) self.handlers[kind]=nil end
+        return e
+    end
+    cues={}; loops={}; stops=0
+    function count(cue) local n=0 for _,c in ipairs(cues) do if c==cue then n=n+1 end end return n end
+    _AudioCueLogic={Play=function(_,cue) table.insert(cues,cue) return true end,
+        StartLoop=function(_,cue,owner) table.insert(loops,cue) return true end,
+        StopLoop=function() stops=stops+1 end, StopGroups=function() end}
+    _UIMotionRunnerSupportLogic={Ease=function(_,kind,p) return math.max(0,math.min(1,p)) end}
+    _UtilLogic.ElapsedSeconds=100
+    _UILogic={ScreenToLocalUIPosition=function(_,point) return point end, SetSiblingIndex=function() end}
+    _UIPresentationOverlayOrderLogic={EnsureGlobalOrder=function() return true end}
+    _UIScreenStateLogic={CurrentScreen='PRODUCT_HOME'}
+    idle=true; uncovered=true; rewardOpen=false; reduced=false; introBlocking=false
+    _UITransitionStatusLogic={IsIdle=function() return idle end}
+    _OnboardingPresentationGateLogic={IsScreenUncovered=function() return uncovered end,
+        IsIntroBlocking=function(_,screen) return introBlocking end, HelpOpen=false}
+    _RewardAcquireOverlayLogic={IsOpen=function() return rewardOpen end}
+    _ClientDisplaySettingsLogic={IsReducedMotion=function() return reduced end, StatLabel=function(_,k) return string.upper(k) end}
+    _PresentationCopyCatalogLogic={Text=function(_,k) return k end,
+        FormatLegacy=function(_,t,args) return t..':'..table.concat(args,',') end}
+    _ExpeditionHeaderUILogic={ExpeditionName='Blue'}
+    _CharacterPersonalityDisplaySupportLogic={FormatDisplayName=function(_,s,base) return base end,
+        PersonalityNameFromSnapshot=function() return 'bold' end, PersonalityDescriptionFromSnapshot=function() return 'desc' end}
+    preloads={}; applied=0
+    _AvatarAppearanceUILogic={PreloadAppearance=function(_,a,cb) table.insert(preloads,cb) end,
+        Apply=function() applied=applied+1 end, IsApplied=function() return true end}
+    _FacilityPresentationRuleCatalogLogic={GetNumber=function() return 0.08 end}
+    filled={}
+    _RecruitRevealContentPresenterLogic={
+        BandIndex=function(_,reveal) return reveal.bandIndex or 1 end, BandColor=function() return Color(0.6,0.4,0.9,1) end,
+        GlowColor=function(_,c) return c end, RadarMaximum=function() return 20 end, BandId=function() return 'RARE' end,
+        Fill=function(_,view,model) table.insert(filled,model) end, Tint=function() end, TintChildren=function() end,
+        RenderRating=function(_,r,ability,potential,final) return final and 3 or 0 end, RenderRadar=function() end,
+        ResetSession=function() end}
+'''
+
+UI_SETUP = r'''
+    ui=_RecruitRevealUILogic
+    for _,k in ipairs({'ScreenRoot','Dim','Intro','Envelope','EnvelopeTrail','EnvelopeRays','EnvelopeLeak','EnvelopeTorn',
+        'EnvelopeStrip','EnvelopeCurl','EnvelopeSeal','EnvelopeScraps','TearTouch','EnvelopeHand','Door','DoorRays','DoorLight',
+        'DoorLeaf','DoorGap','HandleTouch','DoorHand','HeadlineGroup','PromptGroup','Reveal','Burst','Contract','Avatar',
+        'Ribbon','Lines','Signature','Stamp','Info','Rating','Radar','Confirm','HintGroup','Particle','StyleChip','Skip',
+        'ScreenFlash'}) do ui[k]=newEntity(k) end
+    for i=1,6 do ui.EnvelopeScraps:GetChildByName('Scrap'..i) end
+    ui.HeadlineText={Text=''}; ui.PromptText={Text=''}; ui.HintText={Text=''}
+    ui:OnBeginPlay()
+    function step(dt) _UtilLogic.ElapsedSeconds=_UtilLogic.ElapsedSeconds+dt; ui:OnUpdate(dt) end
+    function runUntil(phase,limit)
+        for i=1,(limit or 400) do
+            if (phase==nil and ui.Active==nil) or (ui.Active~=nil and ui.Active.phase==phase) then return true end
+            step(0.05)
+        end
+        return (phase==nil and ui.Active==nil) or (ui.Active~=nil and ui.Active.phase==phase)
+    end
+    function touch(surface,kind,x) surface.handlers[kind]({TouchPoint=Vector2(x,0)}) end
+    closed=0
+    function reveal(id,band) return {characterId=id,bandIndex=band or 2,potential=86,ability=72,appearance={bodyRuid='b'},
+        stats={str=10,agi=8,int=6,vit=9,sense=7,luck=5},skillSlots={slot1='s1'}} end
+    function enqueue(id,band) return ui:Enqueue(reveal(id,band),{source='SCOUT',onClosed=function() closed=closed+1 end}) end
+'''
+
+
+class RecruitRevealFlowRegression(unittest.TestCase):
+    def setUp(self):
+        self.h = create_harness()
+        self.h.lua.execute(STUBS)
+        self.h.load_class('RecruitRevealIntroPresenterLogic')
+        self.h.load_class('RecruitRevealUILogic')
+        self.h.lua.execute(UI_SETUP)
+
+    def test_envelope_tear_runs_every_phase_once_and_closes(self):
+        self.h.lua.execute('''
+            assert(enqueue('c1',4)); step(0.05)
+            assert(ui.Active.phase=='ENTER' and ui.Active.style=='ENVELOPE' and ui.ScreenRoot.Enable)
+            assert(filled[1].expeditionName=='Blue' and filled[1].bandId=='RARE')
+            assert(runUntil('WAIT') and #loops==1 and loops[1]=='RECRUIT_HEARTBEAT')
+            local heartbeatStops=stops
+            touch(ui.TearTouch,'down',0)
+            for x=20,600,20 do touch(ui.TearTouch,'drag',x) end
+            -- Tearing never moves backwards; one paper tick per 8% notch; the strip follows on the next frame.
+            touch(ui.TearTouch,'drag',500); step(0.05)
+            assert(math.abs(ui.Active.progress-600/760)<1e-6 and ui.EnvelopeStrip.SpriteGUIRendererComponent.FillAmount<0.25)
+            assert(count('RECRUIT_PAPER_TICK_A')+count('RECRUIT_PAPER_TICK_B')==9)
+            touch(ui.TearTouch,'up',500); assert(ui.Active.phase=='AUTO')
+            assert(runUntil('OPENED') and count('RECRUIT_TEAR_DONE')==1 and not ui.StyleChip.Enable)
+            assert(runUntil('BURST') and count('RECRUIT_BURST')==1 and count('RECRUIT_SHIMMER')==1 and stops>heartbeatStops)
+            assert(ui.Particle.UIBasicParticleComponent.plays==1)
+            preloads[1](true); assert(applied==1)
+            assert(runUntil('SETTLED'))
+            assert(count('RECRUIT_STAMP')==1 and count('RECRUIT_SIGN')==1 and count('UI_REWARD_FANFARE')==1)
+            assert(count('RECRUIT_STAR_POP')==1 and ui.Avatar.Enable and ui.Confirm.Enable)
+            assert(ui.Signature.SpriteGUIRendererComponent.FillAmount==1)
+            ui.Confirm.handlers.click(); assert(ui.Active.phase=='CLOSING')
+            assert(runUntil(nil) and closed==1 and not ui.ScreenRoot.Enable)
+        ''')
+
+    def test_door_knocks_three_times_springs_back_then_opens(self):
+        self.h.lua.execute('''
+            ui.Style='DOOR'; assert(enqueue('d1',1)); step(0.05)
+            assert(ui.Active.style=='DOOR' and ui.Door.Enable and not ui.Envelope.Enable)
+            assert(runUntil('KNOCK') and count('RECRUIT_DOOR_LAND')==1)
+            assert(runUntil('WAIT') and count('RECRUIT_KNOCK')==3 and ui.PromptText.Text=='ui.recruit.prompt.door')
+            -- A short pull swings shut again with a thud; the latch sound plays only on the first grab.
+            touch(ui.HandleTouch,'down',0); touch(ui.HandleTouch,'drag',-114)
+            assert(math.abs(ui.Active.progress-0.3)<1e-6 and count('RECRUIT_DOOR_CREAK')==1)
+            touch(ui.HandleTouch,'up',-114); assert(ui.Active.phase=='AUTO' and ui.Active.autoTo==0)
+            assert(runUntil('WAIT') and ui.Active.progress==0 and count('RECRUIT_DOOR_SHUT')==1)
+            touch(ui.HandleTouch,'down',0); touch(ui.HandleTouch,'drag',-200); touch(ui.HandleTouch,'enddrag',-200)
+            assert(count('RECRUIT_DOOR_UNLATCH')==1 and ui.Active.autoTo==1)
+            assert(runUntil('OPENED') and count('RECRUIT_TEAR_DONE')==0)
+            assert(runUntil('SETTLED') and count('RECRUIT_SHIMMER')==0 and count('UI_REWARD_FANFARE')==0)
+        ''')
+
+    def test_skip_back_and_style_switch(self):
+        self.h.lua.execute('''
+            assert(enqueue('s1',3)); step(0.05); assert(runUntil('WAIT'))
+            ui.StyleChip.handlers.click()
+            assert(ui.Style=='DOOR' and ui.Active.style=='DOOR' and ui.Active.phase=='ENTER' and ui.Door.Enable)
+            -- Back during the intro skips straight to the finished contract without its one-shot sounds.
+            assert(ui:HandleBack() and ui.Active.phase=='SETTLED' and not ui.Intro.Enable)
+            assert(count('RECRUIT_STAMP')==0 and count('RECRUIT_SIGN')==0 and count('RECRUIT_BURST')==1)
+            assert(ui:HandleBack() and ui.Active.phase=='CLOSING')
+            assert(runUntil(nil) and closed==1 and not ui:HandleBack())
+        ''')
+
+    def test_frame_inside_a_skip_settles_only_once(self):
+        self.h.lua.execute('''
+            traces={}
+            log=function(m) table.insert(traces,m) end
+            assert(enqueue('k1',2)); step(0.05); assert(runUntil('WAIT'))
+            -- Maker ran a frame in the middle of the skip; that frame settles first and the skip must not settle again.
+            local apply=ui.ApplyReveal
+            ui.ApplyReveal=function(self,active,t)
+                apply(self,active,t)
+                if t==self.SettleAt and not framed then framed=true; ui:OnUpdate(0.05) end
+            end
+            ui.Skip.handlers.click()
+            local settled=0
+            for _,m in ipairs(traces) do if string.find(m,'SETTLED serial=',1,true) then settled=settled+1 end end
+            assert(framed and settled==1 and ui.Active.phase=='SETTLED' and ui.Confirm.Enable)
+        ''')
+
+    def test_reduced_motion_lands_on_the_settled_contract(self):
+        self.h.lua.execute('''
+            reduced=true; assert(enqueue('r1',5)); step(0.05)
+            assert(ui.Active.phase=='SETTLED' and not ui.Intro.Enable and ui.Reveal.Enable)
+            assert(ui.ScreenFlash.SpriteGUIRendererComponent.Color.a==0 and ui.Particle.UIBasicParticleComponent.plays==0)
+        ''')
+
+    def test_waits_for_dungeon_screens_transitions_and_item_overlay(self):
+        self.h.lua.execute('''
+            _UIScreenStateLogic.CurrentScreen='COMBAT'; assert(enqueue('g1')); step(0.05); assert(ui.Active==nil)
+            _UIScreenStateLogic.CurrentScreen='PRODUCT_HOME'; rewardOpen=true; step(0.05); assert(ui.Active==nil)
+            rewardOpen=false; idle=false; step(0.05); assert(ui.Active==nil)
+            idle=true; uncovered=false; step(0.05); assert(ui.Active==nil and ui:IsOpen())
+            -- A first-entry card or the help overlay owns the screen first, as it does for tutorial guidance.
+            uncovered=true; introBlocking=true; step(0.05); assert(ui.Active==nil)
+            introBlocking=false; _OnboardingPresentationGateLogic.HelpOpen=true; step(0.05); assert(ui.Active==nil)
+            _OnboardingPresentationGateLogic.HelpOpen=false; step(0.05)
+            assert(ui.Active~=nil and ui.Active.item.reveal.characterId=='g1')
+        ''')
+
+    def test_back_landing_inside_a_skip_is_not_rewound(self):
+        self.h.lua.execute('''
+            traces={}
+            log=function(m) table.insert(traces,m) end
+            assert(enqueue('b1',2)); step(0.05); assert(runUntil('WAIT'))
+            -- Maker delivered Back while the skip was still inside StartBurst: frames moved the burst on and
+            -- Back settled the contract; the skip's own jump must not rewind it to REVEAL and settle again.
+            local apply=ui.ApplyReveal
+            ui.ApplyReveal=function(self,active,t)
+                apply(self,active,t)
+                if t==0 and not framed then framed=true; ui:OnUpdate(0.1); ui:OnUpdate(0.1); assert(ui:HandleBack()) end
+            end
+            ui.Skip.handlers.click()
+            local settled=0
+            for _,m in ipairs(traces) do if string.find(m,'SETTLED serial=',1,true) then settled=settled+1 end end
+            assert(framed and settled==1 and ui.Active.phase=='SETTLED')
+            assert(ui:HandleBack() and ui.Active.phase=='CLOSING')
+            ui:JumpToSettled(ui.Active); assert(ui.Active.phase=='CLOSING')
+        ''')
+
+    def test_late_avatar_and_failing_callback_never_break_the_queue(self):
+        self.h.lua.execute('''
+            ui:Enqueue(reveal('a1'),{source='SCOUT',onClosed=function() error('caller failed') end})
+            assert(enqueue('a2')); step(0.05)
+            local stale=preloads[1]
+            assert(ui:HandleBack() and ui:HandleBack()); assert(runUntil(nil,40))
+            assert(#security_error_logs==1 and ui:IsOpen())
+            step(0.05); assert(ui.Active.item.reveal.characterId=='a2')
+            stale(true); assert(applied==0 and ui.Active.avatar=='LOADING')
+            preloads[2](false); assert(ui.Active.avatar=='FAILED')
+            assert(ui:HandleBack() and ui:HandleBack()); assert(runUntil(nil,40) and closed==1 and not ui:IsOpen())
+        ''')
+
+
+class RecruitArrivalAndContentRegression(unittest.TestCase):
+    def setUp(self):
+        self.h = create_harness()
+        self.h.lua.execute(STUBS)
+        self.h.lua.execute('''
+            bands={{bandId='LOW',potentialMin=60},{bandId='MID',potentialMin=70},{bandId='HIGH',potentialMin=80},
+                {bandId='RARE',potentialMin=85},{bandId='LEGEND',potentialMin=90}}
+            _CharacterGenerationCatalogLogic={GetScoutBandCount=function() return #bands end,
+                GetScoutBand=function(_,i) return bands[i] end}
+            spawned=0
+            _ExpeditionMaintenancePresenterLogic={RenderRadarStrips=function() end, PlaceRadarStrip=function() end,
+                SpawnRadarStrip=function(_,parent,name) spawned=spawned+1; return parent:AddChild(newEntity(name)) end}
+        ''')
+        self.h.load_class('RecruitArrivalPresentationLogic')
+        self.h.lua.globals()._RecruitRevealContentPresenterLogic = None
+        self.h.load_class('RecruitRevealContentPresenterLogic')
+
+    def test_market_arrival_carries_its_scout_band_to_the_client_once(self):
+        self.h.lua.execute('''
+            local arrival=_RecruitArrivalPresentationLogic
+            arrival:PushArrivals({PlayerComponent={UserId='u1'}},{{characterId='MARKET_1',potential=86,ability=70,
+                stats={str=9},displayName='Mina',ignored='x'},{characterId='MARKET_2',potential=50}})
+            local got=arrival:TakeArrivals()
+            assert(#got==2 and got[1].bandIndex==4 and got[1].bandId=='RARE' and got[1].ignored==nil)
+            assert(got[2].bandIndex==1 and got[2].bandId=='LOW' and arrival:TakeArrivals()==nil)
+            arrival:PushArrivals({},{{characterId='x'}}); assert(arrival:TakeArrivals()==nil)
+        ''')
+
+    def test_join_line_does_not_repeat_the_expedition_noun(self):
+        self.h.lua.execute('''
+            local p=_RecruitRevealContentPresenterLogic
+            local copy={['ui.recruit.contract.noun']='원정대',['ui.recruit.contract.join']='%s 원정대 입단',
+                ['ui.recruit.contract.join_named']='%s 입단',['ui.recruit.contract.join_default']='원정대 입단'}
+            _PresentationCopyCatalogLogic.Text=function(_,k) return copy[k] or k end
+            _PresentationCopyCatalogLogic.FormatLegacy=function(_,t,args) return (string.gsub(t,'%%s',args[1])) end
+            assert(p:JoinLine('푸른별')=='푸른별 원정대 입단')
+            assert(p:JoinLine('튜토리얼원정대')=='튜토리얼원정대 입단' and p:JoinLine('푸른별 원정대')=='푸른별 원정대 입단')
+            assert(p:JoinLine('원정대')=='원정대 입단' and p:JoinLine('')=='원정대 입단')
+            copy['ui.recruit.contract.noun']='Expedition'; copy['ui.recruit.contract.join']='Joins the %s Expedition'
+            copy['ui.recruit.contract.join_named']='Joins %s'
+            assert(p:JoinLine('Blue expedition')=='Joins Blue expedition' and p:JoinLine('Blue')=='Joins the Blue Expedition')
+        ''')
+
+    def test_band_lookup_and_radar_scale(self):
+        self.h.lua.execute('''
+            local p=_RecruitRevealContentPresenterLogic
+            assert(p:BandIndex({potential=86},bands)==4 and p:BandIndex({potential=59},bands)==1)
+            assert(p:BandIndex({potential=95,bandIndex=2},bands)==2 and p:BandIndex({potential=90},bands)==5)
+            assert(p:BandId({},bands,3)=='HIGH' and p:BandId({bandId='rare'},bands,1)=='RARE')
+            assert(p:RadarMaximum({str=7})==20 and p:RadarMaximum({str=21,agi=3})==30)
+        ''')
+
+    def test_concave_hexagon_fill_uses_two_spans_and_reuses_rows(self):
+        self.h.lua.execute('''
+            local p=_RecruitRevealContentPresenterLogic
+            local radar=newEntity('Radar',true); local layer=radar:AddChild(newEntity('Fill',true))
+            local values={str=20,agi=20,int=20,vit=2,sense=20,luck=20}
+            local points={}
+            for i,key in ipairs(p:AxisKeys()) do
+                local a=math.pi/2+(i-1)*math.pi/3; local r=120*values[key]/20
+                points[i]=Vector2(math.cos(a)*r,math.sin(a)*r)
+            end
+            p:FillRadar(radar,points,120,Color(1,0,0,0.4))
+            assert(spawned==96)
+            local doubles=0
+            for row=1,48 do
+                local a=layer.children['Row'..row..'_1']; local b=layer.children['Row'..row..'_2']
+                if a.Enable and b.Enable then doubles=doubles+1 end
+                if b.Enable then assert(a.Enable) end
+            end
+            assert(doubles>0)
+            -- A new session re-finds the authored rows instead of stacking a second set.
+            p:ResetSession(); p:FillRadar(radar,points,120,Color(1,0,0,0.4)); assert(spawned==96)
+        ''')
+
+
+class RewardAcquireOverlayRegression(unittest.TestCase):
+    def setUp(self):
+        self.h = create_harness()
+        self.h.lua.execute(STUBS)
+        self.h.lua.execute('''
+            _RewardIconStripPresenterLogic={FormatAmount=function(_,n) return 'x'..n end, IconRuid=function() return 'icon' end,
+                FallbackIconRuid='fallback', EntriesFromRewardJson=function() return {} end}
+            _GrowthItemCatalogLogic={GetSnapshot=function() return {} end, ItemName=function(_,c,id) return id..'-name' end}
+            _ItemGradePresentationLogic={ResolveGrade=function() return 'RARE' end, GradeColorHex=function() return '#FFFFFF' end}
+            _SkillStoneIconPresentationLogic={Clear=function() end, Apply=function() end}
+            ImageType={Simple=0}; PreserveSpriteType={None=0}
+            function DataRef(v) return v end
+            destroyed=0
+            _EntityService={Destroy=function(_,e) e.destroyed=true; destroyed=destroyed+1 end}
+            _SpawnService={SpawnByEntity=function(_,template,name,pos,parent)
+                local clone=parent:AddChild(newEntity(name))
+                for _,n in ipairs({'Body','Glow','Sparkle','Info'}) do clone:GetChildByName(n) end
+                return clone end}
+        ''')
+        self.h.load_class('RewardAcquireCardPresenterLogic')
+        self.h.load_class('RewardAcquireOverlayLogic')
+        self.h.lua.execute('''
+            o=_RewardAcquireOverlayLogic
+            for _,k in ipairs({'ScreenRoot','Dim','ScreenFlash','Stage','Burst','Band','Flash','Ribbon','Items','Particle'}) do o[k]=newEntity(k) end
+            o.Template=o.Items:AddChild(newEntity('Template'))
+            o.TitleText={Text=''}; o.HintText={Text='',Entity=newEntity('Hint')}
+            o:OnBeginPlay()
+        ''')
+
+    def test_cards_merge_pop_once_and_clear_on_close(self):
+        self.h.lua.execute('''
+            assert(o:Show({{itemId='potion',amount=2},{itemId='potion',amount=3},{itemId='sword',amount=1,kind='EQUIPMENT'},
+                {itemId='sword',amount=1,kind='EQUIPMENT'}},'TEST'))
+            assert(not o:Show({{itemId='none',amount=0}},'EMPTY'))
+            o:OnUpdate(0.05)
+            assert(o.Active~=nil and #o.Active.views==3 and o.ScreenRoot.Enable and count('REWARD_OVERLAY_OPEN')==1)
+            local first=o.Items.children['Card1']
+            assert(first.children['Body'].children['Count'].TextGUIRendererComponent.Text=='x5')
+            for i=1,12 do o:OnUpdate(0.05) end
+            assert(count('REWARD_ITEM_POP')==1 and o.Particle.UIBasicParticleComponent.plays==1)
+            o.Dim.handlers.click(); assert(o.Active.t==_RewardAcquireCardPresenterLogic.InteractiveAt)
+            o.Dim.handlers.click(); assert(o.Active.closing)
+            for i=1,10 do o:OnUpdate(0.05) end
+            assert(o.Active==nil and not o.ScreenRoot.Enable and destroyed==3 and not o.Template.destroyed)
+        ''')
+
+    def test_overflow_folds_into_a_summary_card(self):
+        self.h.lua.execute('''
+            local entries={}
+            for i=1,20 do table.insert(entries,{itemId='item'..i,amount=1}) end
+            o:Show(entries,'BULK'); o:OnUpdate(0.05)
+            assert(#o.Active.views==14)
+            local last=o.Items.children['Card14']
+            assert(last.children['Body'].children['Count'].TextGUIRendererComponent.Text=='+7')
+        ''')
+
+
+if __name__ == '__main__':
+    unittest.main()

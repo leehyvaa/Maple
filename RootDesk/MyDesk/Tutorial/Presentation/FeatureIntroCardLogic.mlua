@@ -21,8 +21,11 @@ script FeatureIntroCardLogic extends Logic
 	method void OnBeginPlay()
 		-- Loads the first-entry card catalog; cards wait for the account snapshot before they can open.
 		self.SeenCards = {}
+		self:PublishGateState()
 		self.PendingTriggers = {}
+		self:PublishGateState()
 		self.Catalog = _UIPresentationFeatureCatalogLogic:BuildIntroCardCatalog()
+		self:PublishGateState()
 		if isvalid(self.CardRoot) then self.CardRoot.Enable = false end
 		if self.NextButton ~= nil and isvalid(self.NextButton.Entity) then
 			self.Handlers.next = self.NextButton.Entity:ConnectEvent(ButtonClickEvent, function() self:NextPage() end)
@@ -92,7 +95,7 @@ script FeatureIntroCardLogic extends Logic
 			if card == nil or card.hostScreen ~= _UIScreenStateLogic.CurrentScreen then self:Hide() end
 			return
 		end
-		if not self.SnapshotReady or _HelpOverlayLogic:IsOpen() then return end
+		if not self.SnapshotReady or _OnboardingPresentationGateLogic.HelpOpen then return end
 		if not _OnboardingPresentationGateLogic:IsScreenSettled() then return end
 		local cardKey = self:PendingCardKey()
 		if cardKey ~= "" then self:Open(cardKey) end
@@ -103,6 +106,7 @@ script FeatureIntroCardLogic extends Logic
 		-- Shows page one of a card above the screen it explains.
 		if not isvalid(self.CardRoot) then return end
 		self.OpenCardKey = cardKey
+		self:PublishGateState()
 		self.PageIndex = 1
 		self.CardRoot.Enable = true
 		-- Nested stretch roots can stay at their authored 100x100; cover the real screen before showing.
@@ -152,6 +156,7 @@ script FeatureIntroCardLogic extends Logic
 	method void Hide()
 		-- Hides the card without marking it seen (leaving the screen early shows it again next visit).
 		self.OpenCardKey = ""
+		self:PublishGateState()
 		self.PageIndex = 0
 		if isvalid(self.CardRoot) then self.CardRoot.Enable = false end
 	end
@@ -177,6 +182,7 @@ script FeatureIntroCardLogic extends Logic
 			end
 		end
 		self.SnapshotReady = true
+		self:PublishGateState()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -187,7 +193,9 @@ script FeatureIntroCardLogic extends Logic
 			local reset = _UIPresentationEventBusLogic:DecodeObject(event.PayloadJson, "TUTORIAL_RESET_APPLY")
 			if reset ~= nil and type(reset.tutorialState) == "table" then
 				self.SeenCards = {}
+				self:PublishGateState()
 				self.PendingTriggers = {}
+				self:PublishGateState()
 				self:ApplyTutorialState(reset.tutorialState)
 			end
 			return
@@ -218,4 +226,10 @@ script FeatureIntroCardLogic extends Logic
 		self.Handlers = {}
 	end
 
+	@ExecSpace("ClientOnly")
+	method void PublishGateState()
+		-- Publish view state immediately; the shared gate never invokes this card owner.
+		_OnboardingPresentationGateLogic.IntroState = { catalog = self.Catalog, seen = self.SeenCards or {},
+			triggers = self.PendingTriggers or {}, ready = self.SnapshotReady, openKey = self.OpenCardKey }
+	end
 end

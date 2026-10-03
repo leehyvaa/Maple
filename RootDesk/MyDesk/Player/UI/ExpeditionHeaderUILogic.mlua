@@ -8,6 +8,8 @@ script ExpeditionHeaderUILogic extends Logic
 	property TextGUIRendererComponent NameText = "dc14a23e-f5af-4352-b468-ba0516986548"
 	property ButtonComponent ProfileButton = "468047c0-16e3-434c-b06f-eba1dd655474"
 	property any ProfileHandler = nil
+	-- Last authoritative expedition name; the new-member contract signs members into it.
+	property string ExpeditionName = ""
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -20,6 +22,7 @@ script ExpeditionHeaderUILogic extends Logic
 	method void ResetSession()
 		-- Header display is hydrated by the next authoritative HUD projection.
 		self.LevelText.Text = "1"
+		self.ExpeditionName = ""
 		self.ExperienceFill.FillAmount = 0
 		self:UpdateExperienceRing(0)
 	end
@@ -45,11 +48,15 @@ script ExpeditionHeaderUILogic extends Logic
 		self.ExperienceFill.FillAmount = math.max(0, math.min(1, progress.fill or 0))
 		self:UpdateExperienceRing(self.ExperienceFill.FillAmount)
 		local name = tostring(expedition.name or "")
+		self.ExpeditionName = name
 		self.NameText.Text = name ~= "" and name or _PresentationCopyCatalogLogic:Text("ui.expeditionheader.001")
 		local width = math.max(24, math.min(212, self.NameText:GetPreferredWidth(self.NameText.Text)))
 		self.NameText.Entity.UITransformComponent.RectSize = Vector2(width, 64)
 		self.ProfileButton.Entity.UITransformComponent.anchoredPosition = Vector2(width - 35, 0)
-		self.Emblem.ImageRUID = DataRef(_LeagueEmblemCatalogLogic:GetEmblemRuid(expedition.emblemId or ""))
+		-- The authoritative HUD supplies the selected mark even if the client catalog is unavailable.
+		local emblemRuid = expedition.emblemRuid or ""
+		if emblemRuid == "" then emblemRuid = _LeagueEmblemCatalogLogic:GetEmblemRuid(expedition.emblemId or "") end
+		if emblemRuid ~= "" then self.Emblem.ImageRUID = DataRef(emblemRuid) end
 		if _DiagnosticLogLogic:ShouldLogClient("UI") then log("DE-EXPEDITION HEADER_RENDER level=" .. self.LevelText.Text
 			.. " fill=" .. tostring(self.ExperienceFill.FillAmount) .. " name=" .. self.NameText.Text) end
 	end

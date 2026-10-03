@@ -1,6 +1,7 @@
 @Logic
 script DungeonThemePresentationLogic extends Logic
 
+	property table Context = nil
 	property table OriginalSprites = {}
 	@ExecSpace("ClientOnly")
 	method void Paint(Entity entity, string ruid, Color tint)
@@ -30,7 +31,7 @@ script DungeonThemePresentationLogic extends Logic
 			end
 		end
 		self.OriginalSprites = {}
-		local lighting = _PlacementCombatPresenterLogic:Find("/GridSurface/ArenaViewport/ThemeLighting")
+		local lighting = self:Find("/GridSurface/ArenaViewport/ThemeLighting")
 		if isvalid(lighting) then lighting.Enable = false end
 	end
 
@@ -44,10 +45,7 @@ script DungeonThemePresentationLogic extends Logic
 			or themeId == "CANYON" or themeId == "UNDERWATER" or themeId == "VOLCANO" or themeId == "GLACIER" then
 			return "DUN_LOW_" .. themeId
 		end
-		if replay.preparation == true or _ExpeditionPresentationUILogic.ReplayOwner == "MANUAL" then
-			local view = _ManualExplorationMapGraphPresenterLogic:GetContext("default")
-			if view ~= nil and view.GetRun() ~= nil then return view.GetRun().dungeonId or "" end
-		end
+		if self.Context ~= nil then return self.Context.GetFallbackDungeonId() end
 		return ""
 	end
 
@@ -73,7 +71,7 @@ script DungeonThemePresentationLogic extends Logic
 				break
 			end
 		end
-		local find = function(suffix) return _PlacementCombatPresenterLogic:Find(suffix) end
+		local find = function(suffix) return self:Find(suffix) end
 		self:Paint(find("/GridSurface/ArenaViewport/Background"), theme.backdropRuid or "", Color.white)
 		local p = palette.map
 		-- Existing inspection labels are dark: preserve a light, nearly opaque reading surface.
@@ -95,5 +93,15 @@ script DungeonThemePresentationLogic extends Logic
 	method void OnEndPlay()
 		-- No visual reference survives a new play session.
 		self:Reset()
+	end
+	@ExecSpace("ClientOnly")
+	method void Install(table context)
+		-- The board supplies only entity lookup and the accepted replay owner's fallback dungeon id.
+		self.Context = context
+	end
+	@ExecSpace("ClientOnly")
+	method Entity Find(string suffix)
+		-- A missing context during world teardown leaves no visual to restore.
+		return self.Context ~= nil and self.Context.Find(suffix) or nil
 	end
 end

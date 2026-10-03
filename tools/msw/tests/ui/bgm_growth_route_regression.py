@@ -11,7 +11,8 @@ from mlua_test_harness import create_harness
 class BGMGrowthRouteRegression(unittest.TestCase):
     def test_growth_summary_uses_result_without_masking_unknown_or_overlay_routes(self):
         h = create_harness()
-        h.load_class('BGMStateLogic', {'BuildRouteStateMaps', 'ResolveState', 'ApplyNavigation'})
+        h.load_class('BGMStateLogic', {'BuildRouteStateMaps', 'ResolveState', 'ApplyNavigation', 'ResolveMusic'})
+        h.load_class('AudioCueLogic', {'SetNavigationScreen'})
         h.lua.execute('''
             local music = _BGMStateLogic
             local warnings = {}

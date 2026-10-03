@@ -1,6 +1,6 @@
 @Logic
 script RewardIconStripPresenterLogic extends Logic
-	property string FallbackIconRuid = "2e4aef301457415d87e86ee41f41e056"
+	property string FallbackIconRuid = ""
 
 	@ExecSpace("ClientOnly")
 	method table EntriesFromRewardJson(string rewardJson, string context)
@@ -33,7 +33,7 @@ script RewardIconStripPresenterLogic extends Logic
 			local visual = _PresentationAssetCatalogLogic:GetEquipmentVisual(itemId or "")
 			ruid = visual ~= nil and (visual.iconImageRuid or "") or ""
 		end
-		if (ruid or "") == "" then ruid = self.FallbackIconRuid end
+		if (ruid or "") == "" then ruid = self:GetFallbackIconRuid() end
 		return ruid
 	end
 
@@ -70,7 +70,7 @@ script RewardIconStripPresenterLogic extends Logic
 					icon.UITransformComponent.anchoredPosition = Vector2(x, icon.UITransformComponent.anchoredPosition.y)
 					if index == 3 and #entries > 3 then
 						_SkillStoneIconPresentationLogic:Clear(icon)
-						icon.SpriteGUIRendererComponent.ImageRUID = DataRef(self.FallbackIconRuid)
+						icon.SpriteGUIRendererComponent.ImageRUID = DataRef(self:GetFallbackIconRuid())
 					elseif entry.iconRuid ~= nil then
 						_SkillStoneIconPresentationLogic:Clear(icon)
 						icon.SpriteGUIRendererComponent.ImageRUID = DataRef(entry.iconRuid)
@@ -91,5 +91,13 @@ script RewardIconStripPresenterLogic extends Logic
 			end
 		end
 		return count
+	end
+	@ExecSpace("ClientOnly")
+	method string GetFallbackIconRuid()
+		-- Resolve the shared unknown-reward icon through the asset catalog.
+		if self.FallbackIconRuid == "" then
+			self.FallbackIconRuid = _PresentationAssetCatalogLogic:GetRuid("UI.REWARD.UNKNOWN_ICON")
+		end
+		return self.FallbackIconRuid
 	end
 end

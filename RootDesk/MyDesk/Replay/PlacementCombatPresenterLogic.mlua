@@ -65,6 +65,8 @@ script PlacementCombatPresenterLogic extends Logic
 		local presenterContext = self:BuildPresenterContext()
 		_PlacementCombatDragLogic:Install("default", presenterContext)
 		_PlacementCombatEffectsPresenterLogic:Install("default", presenterContext)
+		_CombatInspectionPresenterLogic:Install(presenterContext)
+		_DungeonThemePresentationLogic:Install(presenterContext)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -99,6 +101,18 @@ script PlacementCombatPresenterLogic extends Logic
 		p.GetPendingEnd = function() return presenter.PendingEnd end
 		p.SetPendingEnd = function(value) presenter.PendingEnd = value end
 		p.SetApplyingImpact = function(value) presenter.ApplyingImpact = value end
+		p.GetReplaySpeed = function() return _CombatReplayDirectorLogic.Speed end
+		p.SetReplaySpeed = function(rate) _CombatReplayDirectorLogic:SetSpeed(rate) end
+		p.GetReplayCursor = function() return _CombatReplayDirectorLogic.CursorTick end
+		p.BasicAttackVisual = function(magic, kind) return _PlacementCombatEffectsPresenterLogic:BasicAttackVisual(magic, kind) end
+		p.ShowCue = function(id, text, tint) _PlacementCombatEffectsPresenterLogic:ShowCue(id, text, tint) end
+		p.GetFallbackDungeonId = function()
+			local facade = presenter:GetFacadeContext()
+			if facade == nil or facade.GetReplayOwner() ~= "MANUAL" then return "" end
+			local view = _ManualExplorationMapGraphPresenterLogic:GetContext("default")
+			local run = view ~= nil and view.GetRun() or nil
+			return run ~= nil and (run.dungeonId or "") or ""
+		end
 		return p
 	end
 
@@ -400,6 +414,7 @@ script PlacementCombatPresenterLogic extends Logic
 		self.PartyCount, self.MonsterCount = 0, 0
 		ctx.SetReplayComplete(false)
 		self:PrepareBoardGraphics()
+		ctx.BindPlacementBoard()
 		_DungeonThemePresentationLogic:ApplyCombat(replay)
 		_GameAudioPresentationLogic:BeginCombat(replay)
 		self:PrepareDrops(replay)
@@ -854,7 +869,8 @@ script PlacementCombatPresenterLogic extends Logic
 		if not self.Active then return end
 		local kind = string.upper(cue.type or "")
 		if not self.ApplyingImpact and _PlacementCombatEffectsPresenterLogic:QueueImpact(sessionKey, cue) then return end
-		_GameAudioPresentationLogic:OnCue(cue,self.Units)
+		_GameAudioPresentationLogic:OnCue(cue,self.Units,
+			(_CombatInspectionPresenterLogic.Records[cue.unitId or ""] or {}).data)
 		if kind == "INSPECTION" or kind == "STACK_PROC" then _CombatInspectionPresenterLogic:Apply(cue) return end
 		if kind == "SPAWN" then self:Spawn(sessionKey, cue) if cue.boss == true then _PartyStatusHudSinkLogic:PresentBossSpawn(cue) end return end
 		if kind == "OBSTACLE_ADD" then self:SpawnObstacle(cue) return end

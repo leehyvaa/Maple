@@ -1,0 +1,306 @@
+@Logic
+script RecruitRevealContentPresenterLogic extends Logic
+	-- Renders one frame of the new-member reveal content: the contract lines, the profile panel, the
+	-- growing hexagon and the star rating. RecruitRevealUILogic owns the timeline and passes progress.
+	property table FillRows = nil
+
+	@ExecSpace("ClientOnly")
+	method Entity Child(Entity root, string path)
+		-- Walks a slash-separated child path under an authored root.
+		local cursor = root
+		for name in string.gmatch(path or "", "[^/]+") do
+			if not isvalid(cursor) then return nil end
+			cursor = cursor:GetChildByName(name, false)
+		end
+		if not isvalid(cursor) then return nil end
+		return cursor
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetText(Entity root, string path, string value)
+		-- Writes one authored text node when it exists.
+		local node = self:Child(root, path)
+		if node ~= nil and node.TextGUIRendererComponent ~= nil then node.TextGUIRendererComponent.Text = value or "" end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string Copy(string key)
+		-- Client-language copy for a locale key.
+		return _PresentationCopyCatalogLogic:Text(key)
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer BandIndex(table reveal, table bands)
+		-- A server-resolved band wins; otherwise the potential is placed in the published scout band table.
+		local explicit = math.floor(tonumber(reveal.bandIndex) or 0)
+		if explicit >= 1 then return explicit end
+		local potential = tonumber(reveal.potential) or 0
+		local resolved = 1
+		for position, band in ipairs(bands or {}) do
+			if potential >= (tonumber(band.potentialMin) or 0) then resolved = position end
+		end
+		return resolved
+	end
+
+	@ExecSpace("ClientOnly")
+	method string BandId(table reveal, table bands, integer index)
+		-- Ribbon wording key for the band; the five scout bands keep their stable identifiers.
+		if tostring(reveal.bandId or "") ~= "" then return string.upper(reveal.bandId) end
+		local band = (bands or {})[index]
+		if band ~= nil and tostring(band.bandId or "") ~= "" then return string.upper(band.bandId) end
+		local fallback = { "LOW", "MID", "HIGH", "RARE", "LEGEND" }
+		return fallback[math.max(1, math.min(#fallback, index))]
+	end
+
+	@ExecSpace("ClientOnly")
+	method Color BandColor(integer index)
+		-- Band colours follow the shared item palette: grey, green, blue, purple, gold.
+		local palette = { "COMMON", "RARE", "EPIC", "LEGENDARY", "ULTIMATE" }
+		local key = palette[math.max(1, math.min(#palette, index))]
+		return Color.FromHexCode(_ItemGradePresentationLogic:GradeColorHex(key))
+	end
+
+	@ExecSpace("ClientOnly")
+	method Color GlowColor(Color tint)
+		-- Light parts are near-white art multiplied by a lifted band colour so even grey still glows.
+		return Color(0.45 + tint.r * 0.55, 0.45 + tint.g * 0.55, 0.45 + tint.b * 0.55, 1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Tint(Entity target, Color tint, number alpha)
+		-- Sets the sprite colour and alpha together.
+		if not isvalid(target) or target.SpriteGUIRendererComponent == nil then return end
+		target.SpriteGUIRendererComponent.Color = Color(tint.r, tint.g, tint.b, math.max(0, math.min(1, alpha)))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void TintChildren(Entity container, Color tint, number alpha)
+		-- Ray fans are authored as siblings under one rotating container.
+		if not isvalid(container) then return end
+		for _, child in ipairs(container.Children:ToTable()) do self:Tint(child, tint, alpha) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string JoinLine(string expeditionName)
+		-- "Joins the <name> Expedition"; a name that already ends with the expedition noun is not doubled.
+		local name = tostring(expeditionName or "")
+		if name == "" then return self:Copy("ui.recruit.contract.join_default") end
+		local noun = self:Copy("ui.recruit.contract.noun")
+		local named = noun ~= "" and string.len(name) >= string.len(noun)
+			and string.lower(string.sub(name, -string.len(noun))) == string.lower(noun)
+		local key = named and "ui.recruit.contract.join_named" or "ui.recruit.contract.join"
+		return _PresentationCopyCatalogLogic:FormatLegacy(self:Copy(key), { name })
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Fill(table view, table model)
+		-- Writes every static line of the contract and the profile panel; numbers animate separately.
+		local transfer = model.source == "MARKET"
+		local contract = view.contract
+		local info = view.info
+		self:SetText(contract, "Title", self:Copy(transfer and "ui.recruit.contract.title_transfer" or "ui.recruit.contract.title"))
+		self:SetText(contract, "Lines/Name", model.name)
+		self:SetText(contract, "Lines/Join", self:JoinLine(model.expeditionName))
+		self:SetText(contract, "Lines/Clause", self:Copy(transfer and "ui.recruit.contract.clause_transfer" or "ui.recruit.contract.clause"))
+		self:SetText(contract, "SignLabel", self:Copy("ui.recruit.contract.sign_label"))
+		self:SetText(contract, "Stamp/Label", self:Copy(transfer and "ui.recruit.contract.stamp_transfer" or "ui.recruit.contract.stamp"))
+		self:SetText(contract, "Ribbon/Label", self:Copy("ui.recruit.tier." .. string.lower(model.bandId or "LOW")))
+		self:Tint(self:Child(contract, "Ribbon"), model.color, 1)
+		self:SetText(info, "Header/Title", self:Copy("ui.recruit.info.title"))
+		self:SetText(info, "StatsTitle", self:Copy("ui.recruit.info.stats"))
+		self:SetText(info, "Rating/Label", self:Copy("ui.character.rating.label"))
+		self:SetText(info, "Rating/Values", "")
+		self:SetText(info, "Personality/Title", self:Copy("ui.recruit.info.personality"))
+		self:SetText(info, "Personality/Name", model.personalityName)
+		self:SetText(info, "Personality/Desc", model.personalityDesc)
+		self:FillUnique(info, model.character)
+		self:FillGeneral(info, model.character)
+		self:FillAxes(view.radar, model.values)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FillUnique(Entity info, table character)
+		-- The equipped unique skill with its stage, icon and the effect text below the name.
+		self:SetText(info, "Unique/Title", self:Copy("ui.recruit.info.unique"))
+		local icon = self:Child(info, "Unique/Icon")
+		local rule = _UniqueSkillEvolutionCatalogLogic:GetEquipped(character)
+		if rule == nil then
+			self:SetText(info, "Unique/Name", self:Copy("ui.recruit.info.unique_none"))
+			self:SetText(info, "Unique/Stage", "")
+			self:SetText(info, "Unique/Desc", "")
+			if icon ~= nil then icon.Enable = false end
+			return
+		end
+		self:SetText(info, "Unique/Name", tostring(rule.name or ""))
+		self:SetText(info, "Unique/Stage", _PresentationCopyCatalogLogic:FormatLegacy(self:Copy("ui.recruit.info.unique_stage"),
+			{ tostring(rule.stage or 1) }))
+		-- Describe repeats the name and stage on its first line; the panel already shows both.
+		local text = _UniqueSkillEvolutionCatalogLogic:Describe(rule.stageSkillId or rule.id or "", rule.stage or 1)
+		local cut, cutEnd = string.find(text, "\n", 1, true)
+		self:SetText(info, "Unique/Desc", cut ~= nil and string.sub(text, cut + 1) or text)
+		if icon ~= nil then
+			local ruid = tostring(rule.iconRuid or "")
+			icon.Enable = ruid ~= ""
+			if ruid ~= "" then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid) end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FillGeneral(Entity info, table character)
+		-- Up to five learned general skills as chips; a fresh recruit shows the empty line instead.
+		self:SetText(info, "General/Title", self:Copy("ui.recruit.info.general"))
+		local owned = {}
+		local learned = character.skillSlots or {}
+		for index = 1, 5 do
+			local id = tostring(learned["slot" .. tostring(index)] or "")
+			if id ~= "" then table.insert(owned, id) end
+		end
+		local general = self:Child(info, "General")
+		for index = 1, 5 do
+			local chip = self:Child(general, "Chip" .. tostring(index))
+			if chip ~= nil then
+				chip.Enable = owned[index] ~= nil
+				if owned[index] ~= nil then self:FillChip(chip, owned[index]) end
+			end
+		end
+		self:SetText(info, "General/Empty", #owned == 0 and self:Copy("ui.recruit.info.general_none") or "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FillChip(Entity chip, string skillId)
+		-- Inherited unique skills can sit in a general slot, so both catalogs are consulted.
+		local unique = _UniqueSkillEvolutionCatalogLogic:Get(skillId, 1)
+		local visual = _PresentationAssetCatalogLogic:GetSkillVisual(skillId)
+		local name = unique ~= nil and tostring(unique.name or skillId) or _PresentationAssetCatalogLogic:GetSkillDisplayName(skillId)
+		local ruid = unique ~= nil and tostring(unique.iconRuid or "") or (visual ~= nil and tostring(visual.iconRuid or "") or "")
+		self:SetText(chip, "Name", name)
+		local icon = self:Child(chip, "Icon")
+		if icon == nil then return end
+		icon.Enable = ruid ~= ""
+		if ruid ~= "" then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method table AxisKeys()
+		-- Same axis order as the maintenance radar: str at the top, then counter-clockwise.
+		return { "str", "agi", "int", "vit", "sense", "luck" }
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FillAxes(Entity radar, table values)
+		-- Axis captions carry the label and the final value.
+		for index, key in ipairs(self:AxisKeys()) do
+			local value = math.floor(math.max(0, tonumber((values or {})[key]) or 0))
+			self:SetText(radar, "Axis" .. tostring(index), _ClientDisplaySettingsLogic:StatLabel(key) .. " " .. tostring(value))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method number RadarMaximum(table values)
+		-- The grid adapts to this member's strongest axis, stepped by the presentation rule.
+		local best = 0
+		for _, key in ipairs(self:AxisKeys()) do best = math.max(best, tonumber((values or {})[key]) or 0) end
+		local floorValue = _UIPresentationRuleCatalogLogic:GetNumber("RECRUIT_RADAR_SCALE_MIN")
+		local step = math.max(1, _UIPresentationRuleCatalogLogic:GetNumber("RECRUIT_RADAR_SCALE_STEP"))
+		return math.max(floorValue, math.ceil(best / step) * step)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderRadar(Entity radar, table values, number maximum, number progress, Color tint)
+		-- Grid and outline reuse the maintenance strip radar; the band colour fills the hexagon by scan rows.
+		if not isvalid(radar) then return end
+		local ring = radar:GetChildByName("Ring4", false)
+		local radius = isvalid(ring) and ring.UITransformComponent.RectSize.y / 2 or 0
+		local points = {}
+		for index, key in ipairs(self:AxisKeys()) do
+			local ratio = math.min(1, math.max(0, tonumber((values or {})[key]) or 0) / math.max(1, maximum))
+			local angle = math.pi / 2 + (index - 1) * math.pi / 3
+			points[index] = Vector2(math.cos(angle) * radius * ratio * progress, math.sin(angle) * radius * ratio * progress)
+		end
+		_ExpeditionMaintenancePresenterLogic:RenderRadarStrips(radar, points)
+		local layer = radar:GetChildByName("StripLayer", false)
+		local edge = Color(tint.r * 0.75, tint.g * 0.75, tint.b * 0.75, 1)
+		for index = 1, 6 do
+			local strip = isvalid(layer) and layer:GetChildByName("Value" .. tostring(index), false) or nil
+			_ExpeditionMaintenancePresenterLogic:PlaceRadarStrip(strip, points[index], points[index % 6 + 1], 3, edge)
+		end
+		self:FillRadar(radar, points, radius, Color(tint.r, tint.g, tint.b, 0.42))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FillRadar(Entity radar, table points, number radius, Color tint)
+		-- Native polygons do not draw here, so horizontal solid rows cover the (possibly concave) hexagon.
+		local layer = radar:GetChildByName("Fill", false)
+		if not isvalid(layer) or radius <= 0 then return end
+		local rows = self:FillRowsFor(layer)
+		local height = radius * 2 / #rows
+		for row, pair in ipairs(rows) do
+			local y = -radius + (row - 0.5) * height
+			local crossings = {}
+			for corner = 1, 6 do
+				local a, b = points[corner], points[corner % 6 + 1]
+				if (a.y <= y and b.y > y) or (b.y <= y and a.y > y) then
+					table.insert(crossings, a.x + (y - a.y) * (b.x - a.x) / (b.y - a.y))
+				end
+			end
+			table.sort(crossings)
+			for span, strip in ipairs(pair) do
+				local left, right = crossings[span * 2 - 1], crossings[span * 2]
+				strip.Enable = left ~= nil and right ~= nil
+				if strip.Enable then
+					strip.UITransformComponent.anchoredPosition = Vector2((left + right) / 2, y)
+					strip.UITransformComponent.RectSize = Vector2(math.max(0.01, right - left), height + 0.6)
+					strip.SpriteGUIRendererComponent.Color = tint
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method table FillRowsFor(Entity layer)
+		-- Spawns the scan rows once per authored layer (re-finding earlier ones); a concave row can need two spans.
+		if self.FillRows == nil then self.FillRows = {} end
+		local key = tostring(layer.Id)
+		local rows = self.FillRows[key]
+		if rows ~= nil and isvalid(rows[1][1]) then return rows end
+		rows = {}
+		for row = 1, 48 do
+			local pair = {}
+			for span = 1, 2 do
+				local name = "Row" .. tostring(row) .. "_" .. tostring(span)
+				local strip = layer:GetChildByName(name, false)
+				if not isvalid(strip) then strip = _ExpeditionMaintenancePresenterLogic:SpawnRadarStrip(layer, name) end
+				strip.Enable = false
+				table.insert(pair, strip)
+			end
+			table.insert(rows, pair)
+		end
+		self.FillRows[key] = rows
+		return rows
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer RenderRating(Entity rating, number ability, number potential, boolean final)
+		-- Draws the five-star rating at an animated fraction and returns how many gold stars are full.
+		if not isvalid(rating) then return 0 end
+		rating.Enable = true
+		local stars = {}
+		local full = 0
+		for index = 1, 5 do
+			stars[index] = rating:GetChildByName("Star" .. tostring(index), false)
+			if _CharacterAbilityStarPresenterLogic:FillForStar(ability, index) >= 1 then full += 1 end
+		end
+		_CharacterAbilityStarPresenterLogic:RenderStars(stars, ability, potential)
+		if final then
+			self:SetText(rating, "Values", _PresentationCopyCatalogLogic:FormatLegacy(self:Copy("ui.character.rating.values"),
+				{ tostring(math.floor(ability)), tostring(math.floor(potential)) }))
+		end
+		return full
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Spawned scan rows belong to the authored layer and are re-found after a reload.
+		self.FillRows = nil
+	end
+end
