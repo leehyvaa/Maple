@@ -111,7 +111,8 @@ b.patchComponent(D + "/AttachmentGrid", "MOD.Core.GridViewComponent", { CellSize
 const TPL = D + "/AttachmentItemTemplate";
 place(TPL, [0, -132], [104, 104]);
 b.patchComponent(TPL, S, { ImageRUID: { DataId: r["slot-empty"] }, Type: 0, Color: white });
-style(TPL, { size: 18, color: white });
+// The label only shows when an attachment has no icon; it sits on the light slot, so it is navy.
+style(TPL, { size: 18, color: navy });
 sprite(TPL + "/Icon", "icon-chest", [0, 6], [76, 76]);
 label(TPL + "/Quantity", "", [0, -32], [94, 24], { size: 18, color: white, bold: true, h: H.right, overflow: 0, order: 20 });
 b.patchComponent(TPL + "/Quantity", T, { OutlineWidth: 0.25, OutlineColor: { r: 0.05, g: 0.1, b: 0.2, a: 1 } });

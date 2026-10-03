@@ -35,8 +35,13 @@ script HeadquartersSettingsSupportLogic extends Logic
 		self:RefreshSlider(context.BGMVolumeSliderEntity, _ClientDisplaySettingsLogic.BGMVolume)
 		self:RefreshSlider(context.SFXVolumeSliderEntity, _ClientDisplaySettingsLogic.SFXVolume)
 		if isvalid(context.ReducedMotionButton) then
-			local key = _ClientDisplaySettingsLogic:IsReducedMotion() and "ui.settings.015" or "ui.settings.014"
-			context.ReducedMotionButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(key)
+			-- The row label names the option; the chip shows the state, yellow when on and navy when off.
+			local on = _ClientDisplaySettingsLogic:IsReducedMotion()
+			local chip = context.ReducedMotionButton.Entity
+			chip.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(on and "ui.settings.015" or "ui.settings.014")
+			chip.TextGUIRendererComponent.FontColor = on and Color(0.12, 0.2, 0.35, 1) or Color.white
+			local ruid = _PresentationAssetCatalogLogic:GetRuid(on and "UI.BLUE_BUTTON_SAFE.ACCENT" or "UI.BLUE_BUTTON_SAFE.SECONDARY")
+			if ruid ~= nil and ruid ~= "" then chip.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid) end
 		end
 		context.SetIsRefreshingSettingsControls(false)
 	end

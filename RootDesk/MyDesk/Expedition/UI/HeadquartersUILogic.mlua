@@ -939,6 +939,12 @@ script HeadquartersUILogic extends Logic
 				and _PresentationCopyCatalogLogic:Text("ui.headquarters.069")
 				or _PresentationCopyCatalogLogic:Text("ui.headquarters.070")
 		end
+		if isvalid(self.MajorLeagueButton) then
+			_HeadquartersChampionsPresenterLogic:ApplyChoiceStyle(self.MajorLeagueButton.Entity, self.SelectedLeague == "TRACK_A")
+		end
+		if isvalid(self.MinorLeagueButton) then
+			_HeadquartersChampionsPresenterLogic:ApplyChoiceStyle(self.MinorLeagueButton.Entity, self.SelectedLeague == "TRACK_B")
+		end
 		if isvalid(self.RegisterSeasonButton) then
 			self.RegisterSeasonButton.Entity.TextGUIRendererComponent.Text = self.SelectedLeague == "TRACK_A"
 				and _PresentationCopyCatalogLogic:Text("ui.headquarters.071")
@@ -1005,8 +1011,9 @@ script HeadquartersUILogic extends Logic
 		end
 		local buttons = { self.ChampionsRoster1Button }
 		local template = self.ChampionsRoster1Button.Entity
-		local columns = { -280, 0, 280 }
-		local rows = { -86, -150, -214 }
+		-- Same grid as patch_champions_layout.cjs: the roster panel centred at x -370, rows 110 apart.
+		local columns = { -590, -370, -150 }
+		local rows = { -30, -140, -250 }
 		for index = 2, 9 do
 			local clone = template:Clone("Roster" .. tostring(index) .. "Button")
 			clone.UITransformComponent.anchoredPosition = Vector2(columns[((index - 1) % 3) + 1],

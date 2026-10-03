@@ -98,7 +98,10 @@ class SlicedButtonPresentationRegression(unittest.TestCase):
         self.h.lua.execute('''
           local hub=_HubThemeLogic
           hub.Groups={{name='PopupGroup',rows={}},{name='ToastGroup',rows={}}}
+          local refits=0
+          _NoticePopupLogic={RefreshLayout=function()refits=refits+1 end}
           hub:ApplyShared()
+          assert(refits==1,'theme pass must re-fit an open notice')
           assert(#policy.SharedGroupNames==2 and policy.SharedGroupNames[1]=='PopupGroup')
           hub.Groups[1].name='ChangedAfterInstall'
           assert(policy.SharedGroupNames[1]=='PopupGroup','helper retained mutable owner data')

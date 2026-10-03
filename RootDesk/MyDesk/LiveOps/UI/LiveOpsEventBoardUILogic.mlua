@@ -82,7 +82,8 @@ script LiveOpsEventBoardUILogic extends Logic
 		self.SelectedIndex = index
 		self.NameText.Text = self:ResolveRowTitle(item)
 		self.BodyText.Text = item.rowKind == "NOTICE" and (item.message or "") or self:ResolveLocalized(item.descriptionKey, item.descriptionKey)
-		self.TimeText.Text = tostring(item.startUtcMs) .. " ~ " .. tostring(item.endUtcMs)
+		self.TimeText.Text = _OperationsAdminUILogic:FormatDate(item.startUtcMs or 0) .. " ~ "
+			.. _OperationsAdminUILogic:FormatDate(item.endUtcMs or 0) .. " KST"
 		self.EnterButton.Entity.Enable = item.ctaAction ~= nil and item.ctaAction ~= "" and item.status >= 3 and item.status <= 4
 	end
 
@@ -100,10 +101,12 @@ script LiveOpsEventBoardUILogic extends Logic
 		self.BoardRevision, self.Events, self.SelectedIndex = revision, rows or {}, 0
 		self.CachedBoardRows = self.Events
 		self.EnterButton.Entity.Enable = false
-		self.NameText.Text = self:ResolveLocalized("ui.p2.liveops.select", "Select an item.")
+		local empty = #self.Events == 0
+		self.NameText.Text = empty and self:ResolveLocalized("ui.p2.liveops.empty", "There are no events or notices right now.")
+			or self:ResolveLocalized("ui.p2.liveops.select", "Select an item.")
 		self.BodyText.Text, self.TimeText.Text = "", ""
 		self.EventRecyclerEntity.RecycleScrollView:SetTotalCount(#self.Events, false)
-		self.StatusText.Text = tostring(#self.Events)
+		self.StatusText.Text = empty and "" or string.format(self:ResolveLocalized("ui.p2.liveops.count", "%d active items"), #self.Events)
 		local rowsJson = #self.Events == 0 and "[]" or _HttpService:JSONEncode(self.Events)
 		_UIPresentationEventBusLogic:Publish("NOTIFICATION_BADGE", "BOARD_VIEWED",
 			"{\"revision\":" .. tostring(revision) .. ",\"data\":" .. rowsJson .. "}")

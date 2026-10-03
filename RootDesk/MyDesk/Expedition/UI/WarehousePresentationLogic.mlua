@@ -90,12 +90,21 @@ script WarehousePresentationLogic extends Logic
 		window.UITransformComponent.RectSize = active and Vector2(1920,1080) or Vector2(1670,900)
 		local scale = window.UITransformComponent.UIScale
 		local s = math.min(1 / scale.x, 1 / scale.y)
+		-- These are top-left offsets. The large-screen L chrome may already have centred the anchors, and an
+		-- offset written onto centred anchors put back/home in the middle of the warehouse (2026-10-03).
+		local function pinTopLeft(transform, x, y)
+			transform.AlignmentOption = AlignmentType.TopLeft
+			transform.AnchorsMin = Vector2(0, 1)
+			transform.AnchorsMax = Vector2(0, 1)
+			transform.Pivot = Vector2(0.5, 0.5)
+			transform.anchoredPosition = Vector2(x, y)
+		end
 		ctx.closeButton.Entity.UITransformComponent.UIScale = Vector3(s, s, 1)
-		ctx.closeButton.Entity.UITransformComponent.anchoredPosition = Vector2(72 / scale.x, -60 / scale.y)
+		pinTopLeft(ctx.closeButton.Entity.UITransformComponent, 72 / scale.x, -60 / scale.y)
 		local home = self:Control("DismissHomeButton")
 		if isvalid(home) then
 			home.UITransformComponent.UIScale = Vector3(1 / scale.x, 1 / scale.y, 1)
-			home.UITransformComponent.anchoredPosition = Vector2(168 / scale.x, -64 / scale.y)
+			pinTopLeft(home.UITransformComponent, 168 / scale.x, -64 / scale.y)
 		end
 		end
 		self:Control("WarehouseTabs").Enable = active
@@ -187,6 +196,11 @@ script WarehousePresentationLogic extends Logic
 		badge.Enable = attackType == "PHYSICAL" or attackType == "MAGIC"
 		badge.SpriteGUIRendererComponent.Color = attackType == "PHYSICAL" and Color(0.72,0.19,0.17,1) or Color(0.1686,0.2118,0.3137,1)
 		root:GetChildByName("EquipmentLevel").TextGUIRendererComponent.Text = item ~= nil and ("Lv."..tostring(item.equipmentLevel or item.minLevel or 1)) or ""
+		-- With nothing selected (empty category) the level chip, stat scroll and engraving rows drew as an empty
+		-- skeleton under the title; only the title stays.
+		root:GetChildByName("EquipmentLevel").Enable = item ~= nil
+		root:GetChildByName("StatsScroll").Enable = item ~= nil
+		for index=1,3 do root:GetChildByName("Engraving"..tostring(index)).Enable = item ~= nil end
 		badge:GetChildByName("Label").TextGUIRendererComponent.Text = attackType == "PHYSICAL" and "P" or "M"
 		badge:GetChildByName("Tooltip").Enable = false
 		badge:GetChildByName("Tooltip"):GetChildByName("Label").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(attackType == "PHYSICAL" and "ui.warehouse.attack_physical_help" or "ui.warehouse.attack_magic_help")

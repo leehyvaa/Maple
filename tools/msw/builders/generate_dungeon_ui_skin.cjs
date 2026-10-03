@@ -49,8 +49,7 @@ const BINDINGS = [
   [`${MANUAL}/HeaderStatus/MobilityChip`, "CHIP", null, null, `${PARTY}/MobilityChip`],
   [`${MANUAL}/HeaderStatus/MobilityChip/Value`, null, "TEXT", null, `${PARTY}/MobilityChip/Value`],
   [`${MANUAL}/HeaderStatus/PortStatusBadge`, null, "TEXT_GOLD"],
-  [`${MANUAL}/HeaderStatus/SupplyChip/Track`, "TRACK"],
-  [`${MANUAL}/HeaderStatus/SupplyChip/Track/Fill`, "BAR_FOOD"],
+  // The food gauge Track/Fill keep their authored solid strip: the TRACK/BAR_FOOD pill art tapered at both ends.
   [`${MANUAL}/HeaderStatus/SupplyChip/Value`, null, "TEXT"],
   [`${MANUAL}/InventoryRoot`, "PANEL"],
   [`${MANUAL}/InventoryRoot/Title`, null, "TEXT_GOLD"],

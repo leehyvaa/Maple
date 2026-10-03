@@ -149,6 +149,8 @@ script ShopUILogic extends Logic
 
 	property integer Page = 1
 
+	property number LastWheelPageAt = -1
+
 	property any ProductButtons = nil
 
 	property any ProductDoubleBadges = nil
@@ -687,6 +689,36 @@ script ShopUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ShowPurchaseAcquired(string operation, table result)
+		-- Purchases grant one product; item grants use the ledger id, other grants the product art and name.
+		if operation == "WorldShopCrystal" then
+			_RewardAcquireOverlayLogic:Show({ { itemId = "dimension_crystal", amount = result.grantedQuantity or 0 } }, operation)
+			return
+		end
+		local productId = tostring(result.productId or "")
+		local product = nil
+		for _, candidate in ipairs(self.Snapshot ~= nil and (self.Snapshot.products or {}) or {}) do
+			if candidate.productId == productId then product = candidate break end
+		end
+		if product == nil then
+			log_warning("DE-SHOP ACQUIRED_PRODUCT_MISSING productId=" .. productId)
+			return
+		end
+		local itemId = tostring(product.grantItemId or "")
+		if itemId == "" and product.category == "CHARGE" then itemId = "dimension_crystal" end
+		local granted = tonumber(result.totalGrantQuantity) or 0
+		if granted <= 0 then granted = tonumber(result.grantedQuantity) or 0 end
+		local entry = { iconRuid = self:ProductIconRuid(product) }
+		if itemId ~= "" then
+			entry.itemId, entry.amount = itemId, granted
+		else
+			entry.amount = math.max(1, tonumber(result.orderQuantity) or 1)
+			entry.name = self:ProductCopy(product, "name")
+		end
+		_RewardAcquireOverlayLogic:Show({ entry }, operation)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ApplyConfirmIcon(table product)
 		-- Binds the confirm popup icon from the growth-item catalog or a fallback sprite.
 		if not isvalid(self.ConfirmIcon) then
@@ -1012,9 +1044,31 @@ script ShopUILogic extends Logic
 			end
 		end
 		if isvalid(self.PaginationEntity) and self.PaginationEntity.UICenteredPagination ~= nil then
-			self.PaginationEntity.UICenteredPagination:SetPageAndTotalPages(self.Page, self:MaxPage())
+			local pagination = self.PaginationEntity.UICenteredPagination
+			pagination:SetPageAndTotalPages(self.Page, self:MaxPage())
+			-- The widget shows a single page chip, so it carries "current / total" to expose the page count.
+			local item = pagination:GetSelectedItem()
+			local selected = isvalid(item) and item.UIPaginationItem.SelectedEntity or nil
+			if isvalid(selected) and selected.TextGUIRendererComponent ~= nil then
+				selected.TextGUIRendererComponent.Text = tostring(self.Page) .. " / " .. tostring(self:MaxPage())
+			end
 		end
 		self:BringChromeForward()
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("Service", "InputService")
+	handler HandleShopMouseScroll(MouseScrollEvent event)
+		-- A wheel notch over the open shop turns one product page (playtest: paging was arrow-only).
+		if _UIScreenStateLogic.CurrentScreen ~= "SHOP" or not isvalid(self.ScreenRoot) or not self.ScreenRoot.Enable then return end
+		if isvalid(self.ConfirmPopup) and self.ConfirmPopup.Enable then return end
+		local delta = event.ScrollDelta
+		if delta == 0 then return end
+		local now = _UtilLogic.ElapsedSeconds
+		if self.LastWheelPageAt >= 0
+			and now - self.LastWheelPageAt < _UIPresentationRuleCatalogLogic:GetNumber("SHOP_WHEEL_PAGE_COOLDOWN_SECONDS") then return end
+		self.LastWheelPageAt = now
+		self:ChangePage(delta > 0 and -1 or 1)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1222,8 +1276,15 @@ script ShopUILogic extends Logic
 				self.SelectedProductId = ""
 				self.SelectedQuantity = 1
 			end
+			self:ShowPurchaseAcquired(operation, result)
 			elseif operation == "ClaimStarterWeapon" then
 				self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.shop.starter.claimed")
+				local claimed = _StarterWeaponUILogic.ClaimedChoice
+				_StarterWeaponUILogic.ClaimedChoice = nil
+				if claimed ~= nil and (claimed.templateId or "") ~= "" then
+					_RewardAcquireOverlayLogic:Show({ { itemId = claimed.templateId, amount = 1, kind = "EQUIPMENT",
+						name = claimed.name or "" } }, operation)
+				end
 		else
 			self.StatusText.Text = self.Snapshot.makerTestBalance
 				and _PresentationCopyCatalogLogic:Text("ui.shop.036")

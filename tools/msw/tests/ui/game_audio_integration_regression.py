@@ -219,16 +219,25 @@ class GameAudio(unittest.TestCase):
         self.h.lua.execute('''
             b:ApplyState('COMBAT');b:ApplyState('HOME');advance(.1)
             local generation,timer=b.Generation,b.TimerId
-            for _,screen in ipairs({'DIALOG','MANAGEMENT','SHOP','SOCIAL'}) do
+            for _,screen in ipairs({'DIALOG','MANAGEMENT','SOCIAL'}) do
                 b:ApplyState(screen)
                 assert(b.Generation==generation and b.TimerId==timer)
             end
             advance(.2);advance(.3)
             speakerState.position=37
             local count,stops=#music,speakerState.stops
-            for _,screen in ipairs({'DIALOG','MANAGEMENT','SHOP','SOCIAL','HOME'}) do b:ApplyState(screen) end
+            for _,screen in ipairs({'DIALOG','MANAGEMENT','SOCIAL','HOME'}) do b:ApplyState(screen) end
             assert(#music==count and speakerState.stops==stops and speakerState.position==37)
             assert(b.CurrentState=='HOME')
+        ''')
+
+    def test_shop_owns_its_track(self):
+        # Playtest 2026-10-02: the shop no longer folds into the home track.
+        self.h.lua.execute('''
+            b:ApplyState('HOME');advance(.3);advance(.3)
+            local homeRuid=b.CurrentRuid
+            b:ApplyState('SHOP');advance(.3);advance(.3)
+            assert(b.CurrentState=='SHOP' and b.CurrentRuid~=homeRuid)
         ''')
 
     def test_offset_tracks_start_and_repeat_from_requested_position(self):

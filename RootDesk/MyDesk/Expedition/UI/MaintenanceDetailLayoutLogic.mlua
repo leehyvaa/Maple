@@ -352,6 +352,19 @@ script MaintenanceDetailLayoutLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method Entity FindCardEntity(string characterId)
+		-- Resolves the visible gallery card currently bound to one member (onboarding highlight target).
+		for _, binding in pairs(self.CellBindings or {}) do
+			local character = (self.Members or {})[binding.index]
+			if character ~= nil and character.characterId == characterId
+				and isvalid(binding.entity) and binding.entity.EnabledInHierarchy then
+				return binding.entity
+			end
+		end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
 	method void StageCard(integer index, Entity card)
 		-- Binds the cell now and queues its content; the fill reads the cell's index when it runs.
 		local binding=self:BindCard(index, card)
@@ -372,7 +385,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 		if character == nil then return end
 		local dto = _ExpeditionMaintenanceRosterPolicyLogic:BuildMainView(view.GetSnapshot(),view.GetSelectedCharacterId(),view.GetSelectedItemId(),view.GetCharacterIds(),view.GetCharacterIndex()) or {radarStats=character.stats,appearance=character.appearance,personalityName=_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.retired_member")}
 		self:Control("Gallery/Quick/Name").TextGUIRendererComponent.Text = view.CharacterDisplayName(character)
-		self:Control("Gallery/Quick/Info").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.quick_info"), { tostring(character.level or 1), tostring(character.promotion or 0) })
+		self:Control("Gallery/Quick/Info").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.quick_info"), { tostring(character.level or 1) })
 		self:Control("Gallery/Quick/Personality").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.personality_line"), { dto.personalityName or _PresentationCopyCatalogLogic:Text("ui.maintenance.profile.personality_none") })
 		local stats = dto.radarStats or {}
 		self:Control("Gallery/Quick/Stats").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.stats_grid"), { tostring(stats.str or 0), tostring(stats.agi or 0), tostring(stats.int or 0), tostring(stats.vit or 0), tostring(stats.sense or 0), tostring(stats.luck or 0) })
@@ -398,7 +411,8 @@ script MaintenanceDetailLayoutLogic extends Logic
 				local promoText = band:GetChildByName("Promotion").TextGUIRendererComponent
 				promoText.Font = "Maple"
 				promoText.FontColor = Color.FromHexCode("#C7D2EC")
-					promoText.Text = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.promotion_card"), { tostring(character.promotion or 0) })
+				-- Member cards show only the level; the clinic/instructor views reuse this line for their own copy.
+				promoText.Text = ""
 				local levelText = card:GetChildByName("Level").TextGUIRendererComponent
 				levelText.Font = "Maple"
 				levelText.FontColor = Color.FromHexCode("#1E293B")
@@ -592,7 +606,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 		self:Control("MemberChrome/Record").Enable = self.DetailTab == "RECORD"
 		local character = self:SelectedCharacter()
 			self:Control("MemberChrome/Header/Title").TextGUIRendererComponent.Text = character ~= nil
-				and _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.detail_title"), { view.CharacterDisplayName(character), tostring(character.level or 1), tostring(character.promotion or 0) })
+				and _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.detail_title"), { view.CharacterDisplayName(character), tostring(character.level or 1) })
 				or _PresentationCopyCatalogLogic:Text("ui.maintenance.detail.detail_fallback")
 		local locked = view.GetPolicyEditorMode() ~= "PRESET"
 		for _, name in ipairs({"Previous","Next","Close","Tab0","Tab1","Tab2"}) do self:Control("MemberChrome/Header/" .. name).ButtonComponent.Enable = not locked end
@@ -703,10 +717,13 @@ script MaintenanceDetailLayoutLogic extends Logic
 					e.SpriteGUIRendererComponent.ImageRUID=DataRef(_PresentationAssetCatalogLogic:GetRuid(
 						selected and "UI.BLUE_SOFT_STAT.SELECTED" or "UI.BLUE_SOFT_TAB.AVAILABLE"))
 				e.SpriteGUIRendererComponent.Type=ImageType.Simple
-				e.SpriteGUIRendererComponent.Color=Color.white
+				-- Selection is the part swap and the .ui authors no tint transition (a ColorTint disable before this
+				-- render froze grey on every stat button), so an unavailable stat dims itself here.
+				local enabled=not character.retired and not character.runLocked and (kind=="Primary" or (view.GetCustomPrimaryKey()~="" and view.GetCustomPrimaryKey()~=key))
+				e.SpriteGUIRendererComponent.Color=enabled and Color.white or Color(1,1,1,0.45)
 				e.TextGUIRendererComponent.FontColor=Color.white
 				e.ButtonComponent.Transition=TransitionType.None
-				e.ButtonComponent.Enable=not character.retired and not character.runLocked and (kind=="Primary" or (view.GetCustomPrimaryKey()~="" and view.GetCustomPrimaryKey()~=key))
+				e.ButtonComponent.Enable=enabled
 				_SlicedButtonPresentationLogic:NormalizeEntity(e)
 			end
 			local bp=probabilities[key] or 0

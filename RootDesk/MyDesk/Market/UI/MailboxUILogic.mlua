@@ -198,6 +198,36 @@ script MailboxUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table BuildAttachmentRows(table mail)
+		-- The attachment grid shows at most six rows of one mail.
+		local rows = self:BuildAllAttachmentRows(mail)
+		while #rows > 6 do table.remove(rows) end
+		return rows
+	end
+
+	@ExecSpace("ClientOnly")
+	method table CollectClaimedAttachments(table before, table after)
+		-- A claim result carries only the new mailbox, so the grant is every attachment whose mail was
+		-- unclaimed before and is claimed (or gone) now.
+		local afterById = {}
+		for _, mail in ipairs(after or {}) do afterById[mail.mailId or ""] = mail end
+		local entries = {}
+		for _, mail in ipairs(before or {}) do
+			local now = afterById[mail.mailId or ""]
+			if not mail.claimed and (now == nil or now.claimed == true) then
+				for _, row in ipairs(self:BuildAllAttachmentRows(mail)) do
+					local equipment = row.equipment or {}
+					local name = (equipment.localeKey or "") ~= "" and _PresentationCopyCatalogLogic:Text(equipment.localeKey)
+						or tostring(equipment.displayName or "")
+					table.insert(entries, { itemId = row.itemId or row.iconItemId or "", amount = row.amount,
+						kind = row.kind or "", equipmentLevel = row.equipmentLevel or 0, name = name })
+				end
+			end
+		end
+		return entries
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildAllAttachmentRows(table mail)
 		-- Read the validated mailbox DTO; keep nil and legacy attachment compatibility.
 		local rows = {}
 		if mail == nil or mail.attachmentJson == nil or mail.attachmentJson == "" then return rows end
@@ -246,7 +276,6 @@ script MailboxUILogic extends Logic
 				label = _PresentationCopyCatalogLogic:Text("ui.mailbox.017")
 				.. (paid and "paid:dimension_crystal" or "dimension_crystal") .. " x" .. tostring(crystal) })
 		end
-		while #rows > 6 do table.remove(rows) end
 		return rows
 	end
 
@@ -610,6 +639,8 @@ script MailboxUILogic extends Logic
 		end
 		local selected = self.SelectedIndex > 0 and self.Mails[self.SelectedIndex] or nil
 		local selectedId = selected ~= nil and selected.mailId or ""
+		local granted = (operation == "ClaimGeneralMail" or operation == "ClaimAllGeneralMail")
+			and self:CollectClaimedAttachments(self.Mails, payload.mails or {}) or {}
 		if operation == "GetGeneralMail" or operation == "ReadGeneralMail"
 			or operation == "ClaimGeneralMail" or operation == "ClaimAllGeneralMail" then
 			self.Mails = payload.mails or {}
@@ -627,6 +658,7 @@ script MailboxUILogic extends Logic
 			.. _PresentationCopyCatalogLogic:Text("ui.mailbox.009"))
 			or (isvalid(listEmpty) and "" or _PresentationCopyCatalogLogic:Text("ui.mailbox.010"))
 		self:Render()
+		if #granted > 0 then _RewardAcquireOverlayLogic:Show(granted, operation) end
 	end
 
 

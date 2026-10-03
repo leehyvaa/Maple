@@ -186,12 +186,15 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 			if i~=nil then
 				local original=saved[fields[i]] or (i==10 and "NONE" or 0)
 				if i==10 and original=="" then original="NONE" end
-				tab.TextGUIRendererComponent.Text=labels[i]..(values[i]~=original and " ?" or "")
+				-- Changed-part bullet; b53f696f lost it to an encoding round-trip and every edited tab read "헤어 ?".
+				tab.TextGUIRendererComponent.Text=labels[i]..(values[i]~=original and " •" or "")
+				-- Drop the tint transition before toggling Enable: disabling under ColorTint during the first (loading)
+				-- render and switching to None afterwards froze the grey disabled tint on the tab parts.
+				tab.ButtonComponent.Transition=TransitionType.None
 				tab.ButtonComponent.Enable=not busy
 				tab.SpriteGUIRendererComponent.Color=Color.white
 				tab.SpriteGUIRendererComponent.ImageRUID=DataRef(_PresentationAssetCatalogLogic:GetRuid(
 					i==self.Category and "UI.BLUE_SOFT_TAB.SELECTED" or "UI.BLUE_SOFT_TAB.AVAILABLE"))
-				tab.ButtonComponent.Transition=TransitionType.None
 			end
 		end
 		for group,key in ipairs({"basic","clothes","accessories"}) do

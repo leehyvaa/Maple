@@ -175,6 +175,46 @@ script RewardSummaryUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string ResolveIconRuid(table data)
+		-- Supply uses the exploration HUD meat; resources prefer their cargo art, items the warehouse catalog.
+		local resourceId = tostring(data.resourceId or "")
+		if data.kind == "SUPPLY" then
+			return _PresentationAssetCatalogLogic:GetRuid("UI.REWARD_ITEM.SUPPLY")
+		elseif data.kind == "RESOURCE_ITEM" then
+			local presentation = _ManualExplorationPresentationCatalogLogic:GetRecoveredResourcePresentation(resourceId)
+			local assetKey = presentation ~= nil and presentation.assetKey or ""
+			local ruid = assetKey ~= "" and _PresentationAssetCatalogLogic:GetRuid(assetKey) or ""
+			if ruid == "" and resourceId ~= "" then
+				local catalog = _GrowthItemCatalogLogic:GetSnapshot()
+				ruid = catalog ~= nil and _GrowthItemCatalogLogic:ItemIconRuid(catalog, resourceId) or ""
+			end
+			return ruid
+		elseif data.kind == "EQUIPMENT" then
+			local visual = _PresentationAssetCatalogLogic:GetEquipmentVisual(data.templateId or "")
+			return visual ~= nil and (visual.iconImageRuid or "") or ""
+		elseif (data.templateId or "") ~= "" then
+			local catalog = _GrowthItemCatalogLogic:GetSnapshot()
+			return catalog ~= nil and _GrowthItemCatalogLogic:ItemIconRuid(catalog, data.templateId or "") or ""
+		end
+		return ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method table AcquiredEntries(table summary)
+		-- Positive rows of a confirmed immediate summary, in the same names and art as the list.
+		local entries = {}
+		if summary == nil or summary.outcome == "LOSS" then return entries end
+		for _, row in ipairs(summary.rows or {}) do
+			if (row.quantity or 0) > 0 then
+				table.insert(entries, { itemId = tostring(row.resourceId or row.templateId or ""), amount = row.quantity,
+					kind = row.kind == "EQUIPMENT" and "EQUIPMENT" or "", equipmentLevel = row.equipmentLevel or 0,
+					iconRuid = self:ResolveIconRuid(row), name = self:LabelText(row) })
+			end
+		end
+		return entries
+	end
+
+	@ExecSpace("ClientOnly")
 	method void BindResourceIcon(Entity row, table data)
 		-- Supply uses the exploration HUD meat; resource and item fallbacks share warehouse metadata.
 		local icon = row:GetChildByName("Icon", false)
@@ -182,25 +222,7 @@ script RewardSummaryUILogic extends Logic
 		_SkillStoneIconPresentationLogic:Clear(icon)
 		icon.SpriteGUIRendererComponent.ImageRUID = DataRef("")
 		icon.Enable = false
-		local ruid = ""
-		local resourceId = tostring(data.resourceId or "")
-		if data.kind == "SUPPLY" then
-			ruid = _PresentationAssetCatalogLogic:GetRuid("UI.REWARD_ITEM.SUPPLY")
-		elseif data.kind == "RESOURCE_ITEM" then
-			local presentation = _ManualExplorationPresentationCatalogLogic:GetRecoveredResourcePresentation(resourceId)
-			local assetKey = presentation ~= nil and presentation.assetKey or ""
-			ruid = assetKey ~= "" and _PresentationAssetCatalogLogic:GetRuid(assetKey) or ""
-			if ruid == "" and resourceId ~= "" then
-				local catalog = _GrowthItemCatalogLogic:GetSnapshot()
-				ruid = catalog ~= nil and _GrowthItemCatalogLogic:ItemIconRuid(catalog, resourceId) or ""
-			end
-		elseif data.kind == "EQUIPMENT" then
-			local visual = _PresentationAssetCatalogLogic:GetEquipmentVisual(data.templateId or "")
-			ruid = visual ~= nil and (visual.iconImageRuid or "") or ""
-		elseif (data.templateId or "") ~= "" then
-			local catalog = _GrowthItemCatalogLogic:GetSnapshot()
-			ruid = catalog ~= nil and _GrowthItemCatalogLogic:ItemIconRuid(catalog, data.templateId or "") or ""
-		end
+		local ruid = self:ResolveIconRuid(data)
 		if ruid == nil or ruid == "" then
 			log_warning("DE-REWARD ICON_MISSING kind=" .. tostring(data.kind) .. " id="
 				.. tostring(data.resourceId or data.templateId or ""))
@@ -635,10 +657,14 @@ script RewardSummaryUILogic extends Logic
 			return
 		end
 
+		-- Confirming the loot list is the moment of receipt; the overlay waits out the resume transition.
+		local acquired = self:AcquiredEntries(self.CurrentSummary)
+		local sourceKind = tostring(self.CurrentSummary.sourceKind or "")
 		self:CloseView()
 		self.CurrentSummary = nil
-		log("DE-REWARD CONFIRMED")
+		log("DE-REWARD CONFIRMED acquired=" .. tostring(#acquired))
 		_UIScreenStateLogic:Navigate("RESUME_MANUAL", "")
+		if #acquired > 0 then _RewardAcquireOverlayLogic:Show(acquired, "DUNGEON_" .. sourceKind) end
 	end
 
 	@ExecSpace("ClientOnly")

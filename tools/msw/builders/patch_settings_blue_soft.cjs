@@ -1,7 +1,7 @@
 "use strict";
 // Settings popup in the Blue Soft Volume look: a language info row (the MSW menu owns the
-// language, so it reads as guidance rather than a button), the audio panel, a normal-size
-// reduced-motion toggle and the support account-code row.
+// language, so it reads as guidance rather than a button), the audio panel, a reduced-motion row
+// with a compact 켬/끔 chip and the support account-code row.
 // The old compact() 2.5x/0.4 trick lost its 0.4 scale, so every control here is authored at
 // its real size with slice-safe button art. Bound UUIDs (HeadquartersUILogic) are kept.
 // Usage: node tools/msw/builders/patch_settings_blue_soft.cjs
@@ -55,12 +55,18 @@ style(`${C}/LanguageDropdown/Btn`, 21, slate, { h: H.right, fit: true });
 sprite(`${C}/ThemeAudioPanel`, "panel-content", [0, -40], [1250, 264], 1);
 for (const [name, y] of [["VolumeSlider", 46], ["BGMVolumeSlider", -40], ["SFXVolumeSlider", -126]]) place(`${C}/${name}`, [0, y], [1150, 70]);
 
-// Reduced motion: a normal-size toggle button with its icon.
-place(`${C}/ReducedMotionButton`, [0, -222], [560, 72]);
+// Reduced motion (playtest 2026-10-02: the 560-wide button was too big): an ice-blue row like the language row,
+// icon + "화면 움직임 줄이기" on the left and a 240x64 켬/끔 chip on the right, aligned with the code-select button.
+// HeadquartersSettingsSupportLogic swaps the chip between accent (켬) and secondary (끔) art.
+sprite(`${C}/ThemeMotionRow`, "panel-row", [0, -222], [1250, 76], 1);
+sprite(`${C}/ThemeMotionRow/Icon`, "icon-motion", [-570, 0], [48, 48]);
+if (!b.find(`${C}/MotionLabel`)) b.text(`${C}/MotionLabel`, "화면 움직임 줄이기", { pos: [-330, -222], rect_size: [400, 56] });
+place(`${C}/MotionLabel`, [-330, -222], [400, 56]);
+style(`${C}/MotionLabel`, 26, navy, { bold: true, h: H.left });
+place(`${C}/ReducedMotionButton`, [465, -222], [240, 64]);
 b.patchComponent(`${C}/ReducedMotionButton`, S, { ImageRUID: { DataId: r["button-secondary-safe"] }, Type: 1, Color: white });
-style(`${C}/ReducedMotionButton`, 25, white, { bold: true });
-b.patchComponent(`${C}/ReducedMotionButton`, T, { Padding: { left: 60, right: 16, top: 0, bottom: 0 } });
-place(`${C}/ReducedMotionButton/ThemeIcon`, [-232, 0], [44, 44]);
+style(`${C}/ReducedMotionButton`, 23, white, { bold: true });
+b.patch(`${C}/ReducedMotionButton/ThemeIcon`, { enable: false });
 
 // Account code row and help line.
 place(`${C}/AccountCodeLabel`, [-430, -304], [350, 58]);
@@ -72,7 +78,7 @@ place(`${C}/AccountCodeHelp`, [0, -358], [1250, 36]);
 style(`${C}/AccountCodeHelp`, 19, slate, { fit: true });
 
 // Backdrops first so controls stay clickable above them.
-for (const n of ["ThemeLanguageRow", "ThemeAudioPanel"]) b.patch(`${C}/${n}`, { display_order: 1 });
+for (const n of ["ThemeLanguageRow", "ThemeAudioPanel", "ThemeMotionRow"]) b.patch(`${C}/${n}`, { display_order: 1 });
 
 b.write(FILE, { lint: true, strict: true });
 console.log(JSON.stringify({ output: "ui/HeadquartersUI.ui" }));

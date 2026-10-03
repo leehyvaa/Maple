@@ -104,6 +104,8 @@ script UIScreenDismissLogic extends Logic
 	method void Back()
 		-- Shared input gates apply before either a local popup or the L visit stack is dismissed.
 		if self.InputCooldown > 0 or not _UITransitionStatusLogic:IsIdle() or _UIScreenHistoryLogic:IsRestoring() then return end
+		-- A global overlay above every screen (item-acquired celebration) takes Escape before any dialog below it.
+		if self:RunBoolPort("back.overlay") then return end
 		-- Registered child dialogs consume Escape through their own close/cancel button first.
 		local entry = self:GetActiveEntry()
 		if entry ~= nil and entry.size ~= "L" then self:DismissEntry(entry, "ESC"); return end

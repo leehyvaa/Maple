@@ -1,0 +1,411 @@
+@Logic
+script RewardAcquireOverlayLogic extends Logic
+	-- Shared "items acquired" celebration over every screen. Callers pass what was granted; this
+	-- presenter only resolves icons/names/grades and plays the timeline, it never grants anything.
+	property Entity ScreenRoot = "869f5042-b228-407d-a6b8-7c007f49be0d"
+	property Entity Dim = "e6d62e00-59f0-44e0-a433-b830a57b11c0"
+	property Entity ScreenFlash = "b5ed125d-67e5-4878-b270-ceef5bc11c62"
+	property Entity Stage = "1fd53c31-eb90-4842-894f-810ce166ecf1"
+	property Entity Burst = "c2163a41-30ab-4541-b7a5-9dcfeb7c3e8b"
+	property Entity Band = "271afea6-988d-4638-91c7-f38e56abb214"
+	property Entity Flash = "4b58140d-49fa-4b69-96a8-f2adfc6c580f"
+	property Entity Ribbon = "18a6873b-18a6-46ac-8606-1b55905d0386"
+	property TextGUIRendererComponent TitleText = "440ea4f5-7d43-44ac-a2f8-733130a89eb6"
+	property Entity Items = "e9359a7e-7d67-49bc-9183-c2f1937714d2"
+	property Entity Template = "4a7f2040-5bd0-468f-b46b-c38a047cb5ad"
+	property TextGUIRendererComponent HintText = "2875f09b-ac81-40f2-93c0-5fa2290fb5d3"
+	property Entity Particle = "395923c2-73ac-472c-96bb-d8a4e7f03dcf"
+
+	property table Queue = nil
+	property table Active = nil
+	property table Connections = nil
+	property integer Serial = 0
+
+	-- Timeline (seconds from open) and layout; presentation-only values.
+	property number RevealAt = 0.42
+	property number PopSeconds = 0.42
+	property number InteractiveAt = 1.05
+	property number CloseSeconds = 0.2
+	property integer MaxCards = 14
+	property integer CardsPerRow = 7
+	property number CardPitchX = 232
+	property number RowPitchY = 262
+	property number TwoRowLift = 40
+	property integer MaxQueued = 8
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Starts hidden; the dim layer is the single tap target that skips or closes the overlay.
+		self.Queue = {}
+		self.Active = nil
+		self.Connections = {}
+		if isvalid(self.ScreenRoot) then self.ScreenRoot.Enable = false end
+		if isvalid(self.Template) then self.Template.Enable = false end
+		if isvalid(self.Dim) then
+			local connection = self.Dim:ConnectEvent(ButtonClickEvent, function() self:OnDimClicked() end)
+			table.insert(self.Connections, { entity = self.Dim, connection = connection })
+		end
+		log("DE-REWARD-FX READY bound=" .. tostring(isvalid(self.ScreenRoot) and isvalid(self.Template) and isvalid(self.Items)))
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Show(table entries, string sourceKey)
+		-- Queues one acquisition; entries are {itemId, amount, kind?, equipmentLevel?, iconRuid?, name?, localeKey?, amountText?}.
+		return self:ShowDelayed(entries, sourceKey, 0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ShowRewardJson(string rewardJson, string sourceKey)
+		-- Convenience for {items, wallet, stackables} bundles such as objective rewards.
+		return self:Show(_RewardIconStripPresenterLogic:EntriesFromRewardJson(rewardJson or "{}", sourceKey), sourceKey)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ShowDelayed(table entries, string sourceKey, number delaySeconds)
+		-- Lets a caller finish its own in-place reveal before the overlay takes the screen.
+		if self.Queue == nil then self.Queue = {} end
+		local cards = self:BuildCards(entries)
+		if #cards == 0 then
+			log("DE-REWARD-FX SKIPPED_EMPTY source=" .. tostring(sourceKey))
+			return false
+		end
+		local notBefore = _UtilLogic.ElapsedSeconds + math.max(0, delaySeconds or 0)
+		if #self.Queue >= self.MaxQueued then
+			-- A flood of grants folds into the newest queued overlay instead of a long chain of taps.
+			local last = self.Queue[#self.Queue]
+			for _, card in ipairs(cards) do table.insert(last.cards, card) end
+		else
+			table.insert(self.Queue, { cards = cards, source = sourceKey or "", notBefore = notBefore })
+		end
+		log("DE-REWARD-FX QUEUED source=" .. tostring(sourceKey) .. " cards=" .. tostring(#cards)
+			.. " queued=" .. tostring(#self.Queue))
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildCards(table entries)
+		-- Resolves display data once and merges repeated stackable ids (equipment stays one card each).
+		local cards, byKey = {}, {}
+		local catalog = _GrowthItemCatalogLogic:GetSnapshot()
+		for _, entry in ipairs(entries or {}) do
+			local itemId = tostring(entry.itemId or entry.iconItemId or "")
+			local count = math.floor(tonumber(entry.amount) or 0)
+			local label = tostring(entry.amountText or "")
+			if count > 0 or label ~= "" then
+				local kind = tostring(entry.kind or "")
+				local key = (kind == "EQUIPMENT" or itemId == "" or label ~= "") and "" or (kind .. ":" .. itemId)
+				local merged = key ~= "" and byKey[key] or nil
+				if merged ~= nil then
+					merged.count += count
+					merged.label = _RewardIconStripPresenterLogic:FormatAmount(merged.count)
+				else
+					local icon = tostring(entry.iconRuid or "")
+					if icon == "" and itemId ~= "" then icon = _RewardIconStripPresenterLogic:IconRuid(itemId) end
+					local name = tostring(entry.name or "")
+					if name == "" and tostring(entry.localeKey or "") ~= "" then name = _PresentationCopyCatalogLogic:Text(entry.localeKey) end
+					if name == "" and itemId ~= "" and catalog ~= nil then
+						local catalogName = _GrowthItemCatalogLogic:ItemName(catalog, itemId)
+						if catalogName ~= itemId then name = catalogName end
+					end
+					local tier = tostring(entry.grade or "")
+					if tier == "" and itemId ~= "" then
+						tier = _ItemGradePresentationLogic:ResolveGrade(itemId, kind, tonumber(entry.equipmentLevel) or 0)
+					end
+					local card = { itemId = itemId, kind = kind, count = count, icon = icon, name = name,
+						tier = tier ~= "" and tier or "COMMON",
+						label = label ~= "" and label or _RewardIconStripPresenterLogic:FormatAmount(count) }
+					table.insert(cards, card)
+					if key ~= "" then byKey[key] = card end
+				end
+			end
+		end
+		return cards
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsOpen()
+		-- True while an overlay is on screen or waiting in the queue.
+		return self.Active ~= nil or #(self.Queue or {}) > 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean HandleBack()
+		-- Escape behaves like a tap on the dim layer while the overlay owns the screen.
+		if self.Active == nil then return false end
+		self:OnDimClicked()
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Opens the next queued overlay once screen transitions settle, then advances the timeline.
+		if self.Active == nil then
+			local nextItem = (self.Queue or {})[1]
+			if nextItem == nil or _UtilLogic.ElapsedSeconds < nextItem.notBefore then return end
+			if not _UITransitionStatusLogic:IsIdle() then return end
+			table.remove(self.Queue, 1)
+			self:Begin(nextItem)
+			return
+		end
+		local active = self.Active
+		local step = math.max(0, math.min(delta, 0.1))
+		if active.closing then
+			active.closeT += step
+			local p = math.min(1, active.closeT / self.CloseSeconds)
+			self.ScreenRoot.CanvasGroupComponent.GroupAlpha = 1 - p
+			local s = 1 - 0.05 * _UIMotionRunnerSupportLogic:Ease("IN_QUAD", p)
+			self.Stage.UITransformComponent.UIScale = Vector3(s, s, 1)
+			if p >= 1 then self:Finish() end
+			return
+		end
+		active.t += step
+		self:ApplyTimeline(active, active.t)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Begin(table item)
+		-- Lays the cards out in centred rows and arms the entrance timeline.
+		if not isvalid(self.ScreenRoot) or not isvalid(self.Template) or not isvalid(self.Items) then
+			log_warning("DE-REWARD-FX BINDING_MISSING")
+			return
+		end
+		self:ClearCards()
+		self:RaiseToFront()
+		local cards = item.cards
+		if #cards > self.MaxCards then
+			-- The last visible card summarises the rest so the row never overflows the screen.
+			local rest = #cards - (self.MaxCards - 1)
+			local trimmed = {}
+			for index = 1, self.MaxCards - 1 do table.insert(trimmed, cards[index]) end
+			table.insert(trimmed, { itemId = "", kind = "", icon = _RewardIconStripPresenterLogic.FallbackIconRuid,
+				name = "", tier = "COMMON", label = "+" .. tostring(rest) })
+			cards = trimmed
+		end
+		local rows = math.ceil(#cards / self.CardsPerRow)
+		local views, best = {}, "COMMON"
+		for index, card in ipairs(cards) do
+			local row = math.floor((index - 1) / self.CardsPerRow)
+			local inRow = math.min(self.CardsPerRow, #cards - row * self.CardsPerRow)
+			local column = (index - 1) % self.CardsPerRow
+			local x = (column - (inRow - 1) / 2) * self.CardPitchX
+			-- A second row grows downward so the top row never climbs into the title ribbon.
+			local y = (rows > 1 and self.TwoRowLift or 0) - row * self.RowPitchY
+			local view = self:SpawnCard(card, index, Vector2(x, y))
+			if view ~= nil then table.insert(views, view) end
+			if self:TierRank(card.tier) > self:TierRank(best) then best = card.tier end
+		end
+		self.Serial += 1
+		local reduced = _ClientDisplaySettingsLogic:IsReducedMotion()
+		self.Active = { t = reduced and self.InteractiveAt or 0, views = views, closing = false, closeT = 0,
+			revealed = false, reduced = reduced, fadeIn = 0, best = best, source = item.source, serial = self.Serial }
+		self.TitleText.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.acquire.title")
+		self.HintText.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.acquire.hint")
+		self.ScreenRoot.CanvasGroupComponent.GroupAlpha = 1
+		self.Stage.UITransformComponent.UIScale = Vector3.one
+		self.ScreenRoot.Enable = true
+		self:ApplyTimeline(self.Active, self.Active.t)
+		_AudioCueLogic:Play("REWARD_OVERLAY_OPEN")
+		log("DE-REWARD-FX OPEN serial=" .. tostring(self.Serial) .. " source=" .. tostring(item.source)
+			.. " cards=" .. tostring(#views) .. " best=" .. best .. " reduced=" .. tostring(reduced)
+			.. " queued=" .. tostring(#self.Queue))
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer TierRank(string tier)
+		-- Orders visual tiers so the strongest card decides the celebration level.
+		local order = { COMMON = 0, UNIQUE = 1, RARE = 2, EPIC = 3, LEGENDARY = 4, ULTIMATE = 5 }
+		return order[string.upper(tier or "")] or 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method table SpawnCard(table card, integer index, Vector2 position)
+		-- Clones the authored card and binds icon, count, name and the tier-tinted glow.
+		local clone = _SpawnService:SpawnByEntity(self.Template, "Card" .. tostring(index), Vector3.zero, self.Items)
+		if not isvalid(clone) then return nil end
+		clone.UITransformComponent.anchoredPosition = position
+		clone.Enable = true
+		local body = clone:GetChildByName("Body", false)
+		local glow = clone:GetChildByName("Glow", false)
+		local sparkle = clone:GetChildByName("Sparkle", false)
+		local info = clone:GetChildByName("Info", false)
+		local icon = isvalid(body) and body:GetChildByName("Icon", false) or nil
+		local countText = isvalid(body) and body:GetChildByName("Count", false) or nil
+		local mask = isvalid(body) and body:GetChildByName("ShineMask", false) or nil
+		local shine = isvalid(mask) and mask:GetChildByName("Shine", false) or nil
+		local name = isvalid(info) and info:GetChildByName("Name", false) or nil
+		if isvalid(icon) then
+			_SkillStoneIconPresentationLogic:Clear(icon)
+			icon.SpriteGUIRendererComponent.ImageRUID = DataRef(card.icon or "")
+			icon.SpriteGUIRendererComponent.Color = Color.white
+			-- AspectOnly re-positions by the sprite's own pivot, which throws Maple item art off the card.
+			icon.SpriteGUIRendererComponent.Type = ImageType.Simple
+			icon.SpriteGUIRendererComponent.PreserveSprite = PreserveSpriteType.None
+			icon.SpriteGUIRendererComponent.LocalPosition = Vector2.zero
+			icon.SpriteGUIRendererComponent.LocalScale = Vector2(1, 1)
+			if (card.itemId or "") ~= "" then _SkillStoneIconPresentationLogic:Apply(icon, card.itemId) end
+		end
+		if isvalid(countText) then countText.TextGUIRendererComponent.Text = card.label or "" end
+		if isvalid(name) then name.TextGUIRendererComponent.Text = card.name or "" end
+		local tint = Color.FromHexCode(_ItemGradePresentationLogic:GradeColorHex(card.tier))
+		if isvalid(glow) then
+			-- Lift the tier colour toward warm white so even COMMON glows instead of greying out.
+			glow.SpriteGUIRendererComponent.Color = Color(0.55 + tint.r * 0.45, 0.55 + tint.g * 0.45, 0.5 + tint.b * 0.5, 0)
+		end
+		local phase = (index - 1) * 0.37
+		return { entity = clone, body = body, glow = glow, sparkle = sparkle, info = info, shine = shine, phase = phase }
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyTimeline(table active, number t)
+		-- One analytic frame: flash, light band, title ribbon, then every card pops at the same time.
+		local ease = _UIMotionRunnerSupportLogic
+		if active.reduced then
+			-- Reduced motion keeps the final composition and only fades the whole overlay in.
+			active.fadeIn = math.min(1, active.fadeIn + 0.08)
+			self.ScreenRoot.CanvasGroupComponent.GroupAlpha = active.fadeIn
+		end
+		self:SetSpriteAlpha(self.Dim, 0.76 * ease:Ease("OUT_QUAD", t / 0.18))
+		local flashA = t < 0.07 and (t / 0.07) * 0.7 or math.max(0, 0.7 * (1 - (t - 0.07) / 0.3))
+		self:SetSpriteAlpha(self.ScreenFlash, active.reduced and 0 or flashA)
+		local fp = math.min(1, t / 0.5)
+		self:SetScale(self.Flash, 0.3 + 2.1 * ease:Ease("OUT_QUAD", fp))
+		self:SetSpriteAlpha(self.Flash, active.reduced and 0 or (1 - fp))
+		local bp = math.max(0, math.min(1, (t - 0.08) / 0.32))
+		self:SetScaleXY(self.Band, 0.6 + 0.4 * ease:Ease("OUT_QUAD", bp), ease:Ease("OUT_BACK", bp))
+		self:SetSpriteAlpha(self.Band, math.min(1, bp * 2) * (0.92 + 0.08 * math.sin(t * 2.4)))
+		local up = math.max(0, math.min(1, (t - 0.12) / 0.45))
+		self:SetSpriteAlpha(self.Burst, 0.55 * ease:Ease("OUT_QUAD", up))
+		self:SetScale(self.Burst, 0.5 + 0.5 * ease:Ease("OUT_QUAD", up))
+		if isvalid(self.Burst) and not active.reduced then self.Burst.UITransformComponent.UIRotation = Vector3(0, 0, -t * 12) end
+		local rp = math.max(0, math.min(1, (t - 0.14) / 0.36))
+		self:SetScale(self.Ribbon, 1.6 - 0.6 * ease:Ease("OUT_BACK", rp))
+		if isvalid(self.Ribbon) then self.Ribbon.CanvasGroupComponent.GroupAlpha = math.min(1, rp * 2.5) end
+		local cp = math.max(0, math.min(1, (t - self.RevealAt) / self.PopSeconds))
+		if cp > 0 and not active.revealed then self:Reveal(active) end
+		local settled = t - (self.RevealAt + self.PopSeconds)
+		for _, view in ipairs(active.views) do
+			view.entity.CanvasGroupComponent.GroupAlpha = math.min(1, cp / 0.35)
+			self:SetScale(view.body, 0.15 + 0.85 * ease:Ease("OUT_BACK", cp))
+			if settled < 0 then
+				self:SetSpriteAlpha(view.glow, 0.95 * cp)
+				self:SetScale(view.glow, 0.6 + 0.6 * cp)
+			else
+				local wave = math.sin(settled * 3.2 + view.phase)
+				self:SetSpriteAlpha(view.glow, math.max(0.5, 0.95 - settled * 1.5) + 0.2 * wave)
+				self:SetScale(view.glow, 1.0 + 0.05 * wave + math.max(0, 0.2 - settled * 0.6))
+			end
+			if isvalid(view.info) then
+				view.info.CanvasGroupComponent.GroupAlpha = math.max(0, math.min(1, (t - self.RevealAt - 0.25) / 0.25))
+			end
+			if isvalid(view.shine) then
+				local sweep = settled - 0.05 - view.phase * 0.15
+				local cycle = sweep >= 0 and (sweep % 2.8) or -1
+				local on = cycle >= 0 and cycle < 0.55
+				self:SetSpriteAlpha(view.shine, on and 0.85 or 0)
+				if on then view.shine.UITransformComponent.anchoredPosition = Vector2(-150 + 300 * (cycle / 0.55), 0) end
+			end
+			if isvalid(view.sparkle) then
+				local twinkle = settled >= 0 and math.sin(math.pi * (((settled + view.phase) % 1.6) / 1.6)) or 0
+				self:SetScale(view.sparkle, twinkle * twinkle)
+				self:SetSpriteAlpha(view.sparkle, twinkle)
+				view.sparkle.UITransformComponent.UIRotation = Vector3(0, 0, settled * 90)
+			end
+		end
+		local hintGroup = self.HintText ~= nil and self.HintText.Entity.Parent or nil
+		if isvalid(hintGroup) and hintGroup.CanvasGroupComponent ~= nil then
+			local hint = t < self.InteractiveAt and 0 or (0.6 + 0.4 * (0.5 + 0.5 * math.sin((t - self.InteractiveAt) * 3)))
+			hintGroup.CanvasGroupComponent.GroupAlpha = hint
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Reveal(table active)
+		-- The cards' pop shares one sound and one particle burst; strong tiers add the fanfare.
+		active.revealed = true
+		_AudioCueLogic:Play("REWARD_ITEM_POP")
+		if self:TierRank(active.best) >= self:TierRank("EPIC") then _AudioCueLogic:Play("UI_REWARD_FANFARE") end
+		if isvalid(self.Particle) and self.Particle.UIBasicParticleComponent ~= nil and not active.reduced then
+			self.Particle.UIBasicParticleComponent:Play()
+		end
+		log("DE-REWARD-FX REVEAL serial=" .. tostring(active.serial) .. " cards=" .. tostring(#active.views))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnDimClicked()
+		-- First tap during the entrance jumps to the settled frame; a later tap closes.
+		local active = self.Active
+		if active == nil or active.closing then return end
+		if active.t < self.InteractiveAt then
+			active.t = self.InteractiveAt
+			self:ApplyTimeline(active, active.t)
+			log("DE-REWARD-FX SKIP serial=" .. tostring(active.serial))
+			return
+		end
+		active.closing = true
+		active.closeT = 0
+		log("DE-REWARD-FX CLOSE serial=" .. tostring(active.serial))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Finish()
+		-- Releases the clones; the next queued overlay starts on a later frame.
+		local serial = self.Active ~= nil and self.Active.serial or 0
+		self:ClearCards()
+		self.Active = nil
+		if isvalid(self.ScreenRoot) then self.ScreenRoot.Enable = false end
+		log("DE-REWARD-FX CLOSED serial=" .. tostring(serial) .. " queued=" .. tostring(#(self.Queue or {})))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearCards()
+		-- Destroys every spawned card under the row container, keeping the disabled template.
+		if not isvalid(self.Items) then return end
+		for _, child in ipairs(self.Items.Children:ToTable()) do
+			if isvalid(child) and child ~= self.Template then _EntityService:Destroy(child) end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RaiseToFront()
+		-- Sit above every screen but keep shared notices and toasts on top of the celebration.
+		local root = self.ScreenRoot ~= nil and self.ScreenRoot.Parent or nil
+		if not isvalid(root) or not isvalid(root.Parent) then return end
+		local last = #root.Parent.Children:ToTable()
+		_UILogic:SetSiblingIndex(root.UITransformComponent, last)
+		_UIPresentationOverlayOrderLogic:EnsureGlobalOrder()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetSpriteAlpha(Entity target, number alpha)
+		-- Alpha-only write that keeps the authored or tier tint.
+		if not isvalid(target) or target.SpriteGUIRendererComponent == nil then return end
+		local c = target.SpriteGUIRendererComponent.Color
+		target.SpriteGUIRendererComponent.Color = Color(c.r, c.g, c.b, math.max(0, math.min(1, alpha)))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetScale(Entity target, number value)
+		-- Uniform UI scale around the entity pivot.
+		if not isvalid(target) then return end
+		target.UITransformComponent.UIScale = Vector3(value, value, 1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetScaleXY(Entity target, number x, number y)
+		-- Non-uniform scale used by the light band's vertical opening.
+		if not isvalid(target) then return end
+		target.UITransformComponent.UIScale = Vector3(x, y, 1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases the dim connection and any live cards.
+		for _, entry in ipairs(self.Connections or {}) do
+			if isvalid(entry.entity) then entry.entity:DisconnectEvent(ButtonClickEvent, entry.connection) end
+		end
+		self.Connections = {}
+		self:ClearCards()
+		self.Active = nil
+		self.Queue = {}
+	end
+end

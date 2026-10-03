@@ -16,6 +16,12 @@ script UIScreenStateLogic extends Logic
 
 	property boolean ProductHomeWasInteractable = true
 
+	property Entity ModalUnderlayRoot = nil
+
+	property string ModalUnderlayPath = ""
+
+	property boolean ModalUnderlayWasInteractable = true
+
 	property Entity TransitionRetainedRoot = nil
 
 	@ExecSpace("ClientOnly")
@@ -71,6 +77,14 @@ script UIScreenStateLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void HideModalRoots()
 		-- Releases retained popup underlay input locks before hiding modal roots.
+		self:HideModalRootsExcept("")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideModalRootsExcept(string keepPath)
+		-- Same release as HideModalRoots, but leaves one root on so a retained M underlay
+		-- that is about to own the screen again is not switched off and on in one frame.
+		self:ReleaseModalUnderlay()
 		if self.ManualRewardUnderlay then
 			local manual = self:Find(_UIScreenRegistryLogic:ResolveModalRootPath("MANUAL_DUNGEON"))
 			if isvalid(manual) then manual.CanvasGroupComponent.Interactable = self.ManualWasInteractable end
@@ -82,8 +96,94 @@ script UIScreenStateLogic extends Logic
 			self.ProductHomeUnderlay = false
 		end
 		for _, rootPath in ipairs(self:GetModalRootPaths()) do
-			self:SetEnabled(rootPath, false)
+			if rootPath ~= keepPath then self:SetEnabled(rootPath, false) end
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReleaseModalUnderlay()
+		-- Returns input to the screen an M window was laid over; visibility is the caller's call.
+		local root = self.ModalUnderlayRoot
+		if isvalid(root) and root.CanvasGroupComponent ~= nil then
+			root.CanvasGroupComponent.Interactable = self.ModalUnderlayWasInteractable
+		end
+		self.ModalUnderlayRoot = nil
+		self.ModalUnderlayPath = ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsMediumScreen(string screen)
+		-- An M window is a dismiss-catalog entry of size M owned inside the screen's own root.
+		-- (The skill-loadout entry names MANAGEMENT but is owned by another group, so it does not count.)
+		local rootPath = _UIScreenRegistryLogic:ResolveModalRootPath(screen)
+		if rootPath == "" then return false end
+		local prefix = rootPath .. "/"
+		local medium = false
+		for _, entry in ipairs(_UIScreenDismissCatalogLogic:GetEntries()) do
+			if entry.size == "M" and entry.screen ~= "*"
+				and string.sub(entry.owner, 1, string.len(prefix)) == prefix then
+				for name in string.gmatch(entry.screen, "[^|]+") do
+					if name == screen then medium = true end
+				end
+			end
+		end
+		return medium
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsPopupRoot(string rootPath)
+		-- S popups own their whole root ("*" catalog rows); an M window never keeps one underneath.
+		local popup = false
+		for _, entry in ipairs(_UIScreenDismissCatalogLogic:GetEntries()) do
+			if entry.screen == "*" and entry.owner == rootPath then popup = true end
+		end
+		return popup
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ResolveModalUnderlayPath(string screen, string homePath)
+		-- M windows lay a translucent film over the screen they were opened from. Without a
+		-- retained underlay only the opaque common background is left under that film.
+		-- BASE (node/result) screens and the home (ProductHomeUnderlay) keep their own paths.
+		if self.CurrentLayer ~= "MODAL" then return "" end
+		local targetPath = _UIScreenRegistryLogic:ResolveModalRootPath(screen)
+		if targetPath == "" or not self:IsMediumScreen(screen) then return "" end
+		local candidate = ""
+		if self.CurrentScreen == screen or self:IsMediumScreen(self.CurrentScreen) then
+			-- Re-entry and M to M keep whatever the first M window was laid over.
+			candidate = self.ModalUnderlayPath
+		else
+			local currentPath = _UIScreenRegistryLogic:ResolveModalRootPath(self.CurrentScreen)
+			if self:IsPopupRoot(currentPath) then
+				-- A reward/dialog popup over the manual map hands that map down to the M window.
+				if self.ManualRewardUnderlay then candidate = _UIScreenRegistryLogic:ResolveModalRootPath("MANUAL_DUNGEON") end
+			else
+				candidate = currentPath
+			end
+		end
+		if candidate == "" or candidate == targetPath or candidate == homePath then return "" end
+		local root = self:Find(candidate)
+		if not isvalid(root) or not root.Enable or self:Find(targetPath) == root then return "" end
+		return candidate
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RaiseModalAbove(string screen, Entity root, string rootPath, Entity under, string underPath)
+		-- Maker can normalize GroupOrder on import; actual rendering uses sibling order.
+		local underGroup = self:Find(string.match(underPath, "^(/ui/[^/]+)"))
+		local popupGroup = self:Find(string.match(rootPath, "^(/ui/[^/]+)"))
+		if popupGroup == underGroup then
+			underGroup = under
+			popupGroup = root
+		end
+		if not isvalid(underGroup) or not isvalid(popupGroup) then return end
+		local underIndex = _UILogic:GetSiblingIndex(underGroup.UITransformComponent)
+		if _UILogic:GetSiblingIndex(popupGroup.UITransformComponent) <= underIndex then
+			_UILogic:SetSiblingIndex(popupGroup.UITransformComponent, underIndex)
+		end
+		log("DE-UI MODAL_UNDERLAY_ORDER screen=" .. screen .. " underlay=" .. underPath
+			.. " under=" .. tostring(_UILogic:GetSiblingIndex(underGroup.UITransformComponent))
+			.. " popup=" .. tostring(_UILogic:GetSiblingIndex(popupGroup.UITransformComponent)))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -103,11 +203,13 @@ script UIScreenStateLogic extends Logic
 	method void LogOwnershipInvariant(string layer, string screen, integer expectedModalCount)
 		-- Emits a positive result only when measured modal ownership matches the contract.
 		if self.ManualRewardUnderlay then expectedModalCount += 1 end
+		local underlay = self.ModalUnderlayRoot
+		if isvalid(underlay) and underlay.Enable then expectedModalCount += 1 end
 		local actualModalCount = self:CountEnabledModalRoots()
 		local retained = self.TransitionRetainedRoot
 		local owner = self:Find(_UIScreenRegistryLogic:ResolvePresentationRootPath(layer, screen))
 		local home = self:Find(_UIScreenRegistryLogic:ResolveModalRootPath("PRODUCT_HOME"))
-		if isvalid(retained) and retained.Enable and retained ~= owner
+		if isvalid(retained) and retained.Enable and retained ~= owner and retained ~= underlay
 			and not (self.ProductHomeUnderlay and retained == home) then
 			for _, path in ipairs(self:GetModalRootPaths()) do
 				if self:Find(path) == retained then
@@ -176,6 +278,7 @@ script UIScreenStateLogic extends Logic
 		local homePath = _UIScreenRegistryLogic:ResolveModalRootPath("PRODUCT_HOME")
 		local home = self:Find(homePath)
 		if not isvalid(home) or not home.Enable then return false end
+		self:ReleaseModalUnderlay()
 		for _, path in ipairs(self:GetModalRootPaths()) do
 			if path ~= homePath then self:SetEnabled(path, false) end
 		end
@@ -193,16 +296,29 @@ script UIScreenStateLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OpenExclusive(string screen)
 		-- Keeps the manual map visible but non-interactive behind immediate reward popups.
-		local keepManual = (screen == "REWARD_SUMMARY" or screen == "RULE_CODEX") and self.ImmediatePresentation
-			and (self.CurrentScreen == "MANUAL_DUNGEON" or self.ManualRewardUnderlay)
 		local manual = self:Find(_UIScreenRegistryLogic:ResolveModalRootPath("MANUAL_DUNGEON"))
+		local keepManual = (screen == "REWARD_SUMMARY" or screen == "RULE_CODEX") and self.ImmediatePresentation
+			and (self.CurrentScreen == "MANUAL_DUNGEON" or self.ManualRewardUnderlay
+				or (isvalid(manual) and self.ModalUnderlayRoot == manual))
 		-- The home stays mounted under its own full screens as well, so going back only uncovers it
 		-- instead of re-enabling and rebuilding the whole headquarters tree.
-		local keepHome = (screen == "SCOUT" or screen == "MAILBOX" or screen == "OBJECTIVES" or screen == "SUPPORT" or screen == "LIVEOPS" or screen == "SETTINGS" or screen == "EXPEDITION_PROFILE"
-			or screen == "MANAGEMENT" or screen == "MEMBER_DETAIL" or screen == "APPEARANCE" or screen == "SHOP")
-			and self.CurrentLayer == "MODAL"
+		-- Every M window opened from the home keeps it as well, under the M window's translucent film.
+		local keepHome = self.CurrentLayer == "MODAL"
 			and (self.CurrentScreen == "PRODUCT_HOME" or self.ProductHomeUnderlay)
+			and (screen == "SCOUT" or screen == "MAILBOX" or screen == "OBJECTIVES" or screen == "SUPPORT" or screen == "LIVEOPS" or screen == "SETTINGS" or screen == "EXPEDITION_PROFILE"
+				or screen == "MANAGEMENT" or screen == "MEMBER_DETAIL" or screen == "APPEARANCE" or screen == "SHOP"
+				or self:IsMediumScreen(screen))
 		local homePath = _UIScreenRegistryLogic:ResolveModalRootPath("PRODUCT_HOME")
+		local rootPath = _UIScreenRegistryLogic:ResolveModalRootPath(screen)
+		-- Any other M window keeps the screen it was opened from (see ResolveModalUnderlayPath).
+		local previousUnderlay = self.ModalUnderlayRoot
+		local underlayPath = ""
+		if not keepManual then underlayPath = self:ResolveModalUnderlayPath(screen, homePath) end
+		-- Closing back onto the retained screen must not switch it off and on again.
+		local keepPath = underlayPath
+		if keepPath == "" and isvalid(previousUnderlay) and rootPath ~= "" and self:Find(rootPath) == previousUnderlay then
+			keepPath = rootPath
+		end
 		if keepHome then
 			local home = self:Find(homePath)
 			if not self.ProductHomeUnderlay then
@@ -211,11 +327,25 @@ script UIScreenStateLogic extends Logic
 			self.ProductHomeUnderlay = true
 			home.Enable = true
 			home.CanvasGroupComponent.Interactable = false
+			self:ReleaseModalUnderlay()
 			for _, path in ipairs(self:GetModalRootPaths()) do
-				if path ~= homePath then self:SetEnabled(path, false) end
+				if path ~= homePath and path ~= keepPath then self:SetEnabled(path, false) end
 			end
+		elseif keepPath ~= "" then
+			self:HideModalRootsExcept(keepPath)
 		else
 			self:HideModalRoots()
+		end
+		if underlayPath ~= "" then
+			local under = self:Find(underlayPath)
+			self.ModalUnderlayRoot = under
+			self.ModalUnderlayPath = underlayPath
+			under.Enable = true
+			if under.CanvasGroupComponent ~= nil then
+				-- Read after the release above so an M to M hop records the screen's own input state.
+				self.ModalUnderlayWasInteractable = under.CanvasGroupComponent.Interactable
+				under.CanvasGroupComponent.Interactable = false
+			end
 		end
 		if keepManual and isvalid(manual) then
 			self.ManualWasInteractable = manual.CanvasGroupComponent.Interactable
@@ -232,10 +362,11 @@ script UIScreenStateLogic extends Logic
 		self:SetEnabled("/ui/ExpeditionPresentationUI/Backdrop", false)
 		self.CurrentLayer = "MODAL"
 		self.CurrentScreen = screen
-		local rootPath = _UIScreenRegistryLogic:ResolveModalRootPath(screen)
 		if rootPath ~= "" then
 			local root = self:Find(rootPath)
-			if isvalid(root) and root ~= self.TransitionRetainedRoot and not self.ImmediatePresentation then
+			-- A retained underlay is already on screen; staging an entrance would blank it first.
+			if isvalid(root) and root ~= self.TransitionRetainedRoot and root ~= previousUnderlay
+				and not self.ImmediatePresentation then
 				_UIPresentationMotionLogic:PrepareScreenEnter(root)
 			end
 			self:SetEnabled(rootPath, true)
@@ -266,6 +397,9 @@ script UIScreenStateLogic extends Logic
 						.. " home=" .. tostring(_UILogic:GetSiblingIndex(homeGroup.UITransformComponent))
 						.. " popup=" .. tostring(_UILogic:GetSiblingIndex(popupGroup.UITransformComponent)))
 				end
+			end
+			if underlayPath ~= "" then
+				self:RaiseModalAbove(screen, root, rootPath, self.ModalUnderlayRoot, underlayPath)
 			end
 		else
 			log_warning("DE-UI OWNER_ROOT_UNREGISTERED screen=" .. tostring(screen))

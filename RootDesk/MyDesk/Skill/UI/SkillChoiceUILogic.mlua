@@ -706,7 +706,51 @@ script SkillChoiceUILogic extends Logic
 				else self:SubmitRetirementMode("slot1") end
 			end)
 			table.insert(self.RetirementHandlers, { entity = entity, eventHandler = connection })
+			-- The row icon is its own button: clicking selects like the row, hovering shows the skill tooltip.
+			local icon = selected <= 10 and self:RetirementEntity("Candidate" .. tostring(selected) .. "/Icon") or nil
+			if isvalid(icon) then
+				table.insert(self.RetirementHandlers, { entity = icon, eventType = ButtonClickEvent,
+					eventHandler = icon:ConnectEvent(ButtonClickEvent, function() self:SelectRetirementCandidate(selected) end) })
+				table.insert(self.RetirementHandlers, { entity = icon, eventType = UITouchEnterEvent,
+					eventHandler = icon:ConnectEvent(UITouchEnterEvent, function() self:ShowRetirementTooltip(selected) end) })
+				table.insert(self.RetirementHandlers, { entity = icon, eventType = UITouchExitEvent,
+					eventHandler = icon:ConnectEvent(UITouchExitEvent, function() self:HideRetirementTooltip() end) })
+			end
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowRetirementTooltip(integer index)
+		-- Source, grade, any reason it cannot be inherited, and the full effect for one candidate.
+		local tooltip = _EntityService:GetEntityByPath("/ui/SkillChoiceUI/ScreenRoot/SkillTooltip")
+		local candidate = self.Mode == "RETIREMENT" and self.RetirementCandidates ~= nil and self.RetirementCandidates[index] or nil
+		if candidate == nil or not isvalid(tooltip) then self:HideRetirementTooltip() return end
+		local name = candidate.name ~= "" and candidate.name or self:DisplaySkillName(candidate.skillId)
+		self:RenderSkillIcon(tooltip:GetChildByName("Icon"), candidate.skillId)
+		tooltip:GetChildByName("Title").TextGUIRendererComponent.Text = name
+		tooltip:GetChildByName("Grade").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(candidate.source == "UNIQUE"
+			and "ui.skillchoice.retirement.source_unique" or "ui.skillchoice.retirement.source_general")
+			.. " · " .. _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.skillchoice.retirement.grade"), { tostring(candidate.legacyLevel) })
+		tooltip:GetChildByName("Level").TextGUIRendererComponent.Text = candidate.allowed and ""
+			or _PresentationCopyCatalogLogic:Text(candidate.reason)
+		tooltip:GetChildByName("Description").TextGUIRendererComponent.Text = _SkillDescriptionPresenterLogic:BuildDescription(
+			self:FindProjectedSkillRule(candidate.skillId) or { skillId = candidate.skillId }, math.max(1, candidate.legacyLevel or 1))
+		-- Same card layout and pointer placement as the maintenance skill tooltip.
+		_MonsterInfoTooltipPresenterLogic:Layout(tooltip)
+		_UILogic:SetSiblingIndex(tooltip.UITransformComponent, 1000000)
+		tooltip.Enable = true
+		self._T.retirementTooltipOpen = true
+		_ExpeditionMaintenancePresenterLogic:PositionSkillTooltip(tooltip, _InputService:GetCursorPosition())
+		log("DE-RETIRE SKILL_TOOLTIP index=" .. tostring(index) .. " skill=" .. tostring(candidate.skillId))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideRetirementTooltip()
+		-- Hides the candidate tooltip without changing the selection; a no-op unless one was shown.
+		if self._T.retirementTooltipOpen ~= true then return end
+		self._T.retirementTooltipOpen = false
+		local tooltip = _EntityService:GetEntityByPath("/ui/SkillChoiceUI/ScreenRoot/SkillTooltip")
+		if isvalid(tooltip) then tooltip.Enable = false end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -718,6 +762,7 @@ script SkillChoiceUILogic extends Logic
 		_CharacterGrowthPresentationLogic:Clear()
 		-- Opens retirement in the owning client UI surface.
 		self:CloseSkillConfirmPopup()
+		self:HideRetirementTooltip()
 		local character = payload.character or payload
 		self.Mode = "RETIREMENT"
 		self.ParentReturnMode = ""
@@ -932,6 +977,11 @@ script SkillChoiceUILogic extends Logic
 		self.InheritedButton.Entity.Enable = false
 		self.RejectButton.Entity.Enable = false
 		self.GeneralButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.retirement.continue")
+		if self.GrowthLayout then
+			-- The lone continue button sits centred under GrowthStats/Gains; the paired skill position overlapped that line.
+			-- Every mode entry calls ConfigureGrowthLayout, which restores the authored rect before re-placing it.
+			self.GeneralButton.Entity.UITransformComponent.anchoredPosition = Vector2(0, -250)
+		end
 		self.InheritedButton.Entity.TextGUIRendererComponent.Text = ""
 		self.RejectButton.Entity.TextGUIRendererComponent.Text = ""
 		for _, button in ipairs(self:GetSlotButtons()) do
@@ -945,21 +995,33 @@ script SkillChoiceUILogic extends Logic
 		-- Shows every unlocked/equipped candidate, with fifth-grade skills disabled.
 		self.TitleText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.retirement.title")
 		self:RetirementEntity("Guide").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.retirement.guide")
+		local hub = not _HubThemeLogic.DungeonContext
+		local navy = Color(0.12, 0.2, 0.35, 1)
 		for index = 1, 10 do
 			local candidate = self.RetirementCandidates[index]
 			local row = self:RetirementEntity("Candidate" .. tostring(index))
 			row.Enable = candidate ~= nil
 			if candidate ~= nil then
-				local name = candidate.name ~= "" and candidate.name or self:DisplaySkillName(candidate.skillId)
-				row.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(candidate.source == "UNIQUE"
-					and "ui.skillchoice.retirement.source_unique" or "ui.skillchoice.retirement.source_general")
-					.. " · " .. _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.skillchoice.retirement.grade"), { tostring(candidate.legacyLevel) })
-					.. " · " .. name
-					.. (not candidate.allowed and "\n" .. _PresentationCopyCatalogLogic:Text(candidate.reason) or index == self.RetirementIndex
-						and "\n" .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.retirement.selected_mark") or "")
+				-- Icon + name only; source, grade and any block reason live in the icon's hover tooltip.
+				row.TextGUIRendererComponent.Text = candidate.name ~= "" and candidate.name or self:DisplaySkillName(candidate.skillId)
 				row.ButtonComponent.Enable = candidate.allowed and self.PendingRequestId == ""
-				row.SpriteGUIRendererComponent.Color = not candidate.allowed and Color(0.24, 0.24, 0.24, 1)
-					or index == self.RetirementIndex and Color(0.20, 0.42, 0.37, 1) or Color(0.12, 0.18, 0.23, 1)
+				local icon = row:GetChildByName("Icon")
+				self:RenderSkillIcon(icon, candidate.skillId)
+				if isvalid(icon) then
+					-- Blocked rows stay hoverable so the reason can be read; only selection is refused.
+					icon.SpriteGUIRendererComponent.Color = candidate.allowed and Color(1, 1, 1, 1) or Color(1, 1, 1, 0.45)
+				end
+				local picked = candidate.allowed and index == self.RetirementIndex
+				if hub then
+					-- Hub rows keep the glossy blue part; the pick swaps to the yellow selected part like the rule codex.
+					row.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid(
+						picked and "UI.BLUE_BUTTON_SAFE.ACCENT" or "UI.BLUE_BUTTON_SAFE.SECONDARY"))
+					row.TextGUIRendererComponent.FontColor = picked and navy or Color(1, 1, 1, 1)
+					row.SpriteGUIRendererComponent.Color = candidate.allowed and Color(1, 1, 1, 1) or Color(1, 1, 1, 0.45)
+				else
+					row.SpriteGUIRendererComponent.Color = not candidate.allowed and Color(0.24, 0.24, 0.24, 1)
+						or picked and Color(0.20, 0.42, 0.37, 1) or Color(0.12, 0.18, 0.23, 1)
+				end
 			end
 		end
 		local candidate = self.RetirementCandidates[self.RetirementIndex]
@@ -970,6 +1032,10 @@ script SkillChoiceUILogic extends Logic
 		local confirm = self:RetirementEntity("Confirm")
 		confirm.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.retirement.confirm")
 		confirm.ButtonComponent.Enable = self.SelectedSkillId ~= "" and self.PendingRequestId == ""
+		if hub then
+			-- The registration action is the screen's CTA, so it takes the primary part rather than the row part.
+			confirm.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid("UI.BLUE_BUTTON_SAFE.PRIMARY"))
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1195,6 +1261,7 @@ script SkillChoiceUILogic extends Logic
 		self:InvalidatePendingRequest()
 		_CharacterGrowthPresentationLogic:Clear()
 		self:CloseSkillConfirmPopup()
+		self:HideRetirementTooltip()
 		self.ScreenRoot.Enable = false
 		local returnMode = self.ParentReturnMode ~= "" and self.ParentReturnMode or self.Mode
 		_UIScreenStateLogic:Navigate("RETURN_SKILL_PARENT", returnMode)
@@ -1206,7 +1273,7 @@ script SkillChoiceUILogic extends Logic
 			self:InvalidatePendingRequest()
 			_SkillChoicePresentationSinkLogic:RegisterHandlers(nil)
 			for _, record in ipairs(self.RetirementHandlers) do
-			if isvalid(record.entity) then record.entity:DisconnectEvent(ButtonClickEvent, record.eventHandler) end
+			if isvalid(record.entity) then record.entity:DisconnectEvent(record.eventType or ButtonClickEvent, record.eventHandler) end
 		end
 		self.RetirementHandlers = {}
 		-- Releases runtime resources owned by skill choice ui logic.

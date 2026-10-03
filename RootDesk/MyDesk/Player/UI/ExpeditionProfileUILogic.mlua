@@ -49,7 +49,7 @@ script ExpeditionProfileUILogic extends Logic
 	-- tuning stays adjustable and out of the hardcoded-number gate.
 	property number SelectedAlpha = 1.0
 
-	property number UnlockedAlpha = 0.45
+	property number UnlockedAlpha = 0.8
 
 	property number LockedAlpha = 0.2
 
@@ -219,17 +219,27 @@ script ExpeditionProfileUILogic extends Logic
 			local option = self.Options[index]
 			if isvalid(entity) then
 				local sprite = entity.SpriteGUIRendererComponent
+				-- Plates sit under the slots; the current mark gets the yellow card part.
+				local plate = entity.Parent:GetChildByName("Plate" .. tostring(index))
 				if option == nil then
 					entity.Enable = false
+					if isvalid(plate) then plate.Enable = false end
 				else
 					entity.Enable = true
 					local alpha = self.UnlockedAlpha
+					local selected = option.unlocked == true and option.emblemId == self.SelectedEmblemId
 					if option.unlocked ~= true then
 						alpha = self.LockedAlpha
-					elseif option.emblemId == self.SelectedEmblemId then
+					elseif selected then
 						alpha = self.SelectedAlpha
 					end
 					sprite.Color = Color(1, 1, 1, alpha)
+					if isvalid(plate) then
+						plate.Enable = true
+						plate.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid(
+							selected and "UI.BLUE_SOFT_CARD.SELECTED" or "UI.BLUE_SOFT_CARD.AVAILABLE"))
+						plate.SpriteGUIRendererComponent.Color = Color(1, 1, 1, option.unlocked == true and 1 or alpha)
+					end
 				end
 			end
 		end

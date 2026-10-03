@@ -7,7 +7,7 @@ const {localizeTourInventory,resolverMlua}=require('./lib/tour_locale_refs.cjs')
 const excluded = {
   OperationsAdminUI: '운영자 관리', OperatorCommandConsoleUI: '운영자 명령',
   ReferenceUI: '사용되지 않는 스타일 예제', MiniGameTestUI: '개발용 설정 도구',
-  SkillShowcaseUI: '개발용 스킬 도구', UITourUI: '둘러보기 도구 자체',
+  SkillShowcaseUI: '개발용 스킬 도구', SoundShowcaseUI: '개발용 사운드 도구', UITourUI: '둘러보기 도구 자체',
   NotificationBadgeGroup: '빈 배지 호스트; 배지는 본부 화면에서 표시',
 };
 const labels = {
@@ -67,7 +67,7 @@ function inventory(root = process.cwd()) {
   const groups = [], pages = [], files = fs.readdirSync(path.join(root,'ui')).filter(f=>f.endsWith('.ui')).sort();
   const dismiss=fs.readFileSync(path.join(root,'RootDesk/MyDesk/Shared/UIShell/Screen/UIScreenDismissCatalogLogic.mlua'),'utf8');
   const codeOwners=[...dismiss.matchAll(/\{ screen = "([^"]+)", owner = "([^"]+)"[^\n]+size = "([SM])"/g)]
-    .filter(m=>!/SUPPORT_INBOX|OPERATIONS_ADMIN|OPERATOR_COMMAND|MINIGAME_TEST|SKILL_SHOWCASE/.test(m[1])&&!/\/Inbox(?:\/|$)/.test(m[2])).map(m=>m[2]);
+    .filter(m=>!/SUPPORT_INBOX|OPERATIONS_ADMIN|OPERATOR_COMMAND|MINIGAME_TEST|SKILL_SHOWCASE|SOUND_SHOWCASE/.test(m[1])&&!/\/Inbox(?:\/|$)/.test(m[2])).map(m=>m[2]);
   for (const file of files) {
     const key=path.basename(file,'.ui'); if(excluded[key]) continue;
     const b=UIBuilder.read(path.join(root,'ui',file)), prefix='/ui/'+key+'/';
@@ -101,7 +101,7 @@ function inventory(root = process.cwd()) {
   return {groups,pages,excluded,files,scriptTypes:scriptTypes(root)};
 }
 function generate(options = {}) {
-  const data=localizeTourInventory(inventory(),process.cwd()); const folder='RootDesk/MyDesk/Shared/UIShell/Testing';fs.mkdirSync(folder,{recursive:true});
+  const data=localizeTourInventory(inventory(),process.cwd(),{appendMissingTitles:!options.catalogOnly}); const folder='RootDesk/MyDesk/Shared/UIShell/Testing';fs.mkdirSync(folder,{recursive:true});
   const methods=data.groups.map((g,i)=>`\t@ExecSpace("ClientOnly")\n\tmethod table Group${i+1}()\n\t\t-- Generated authored visibility and input removal metadata for ${g.key}.\n\t\treturn self:ResolveLocaleReferences(_HttpService:JSONDecode([=[${JSON.stringify(g)}]=]))\n\tend\n`).join('\n');
   const catalog=`@Logic\nscript UITourCatalogLogic extends Logic\n\n\t@ExecSpace("ClientOnly")\n\tmethod table ScriptTypes()\n\t\t-- All project component types, including scripts attached to runtime-generated UI cells.\n\t\treturn _HttpService:JSONDecode([=[${JSON.stringify({types:data.scriptTypes})}]=]).types\n\tend\n\n\t@ExecSpace("ClientOnly")\n\tmethod table Pages()\n\t\t-- Generated user-facing screen and conditional panel visits; admin branches are excluded.\n\t\treturn self:ResolveLocaleReferences(_HttpService:JSONDecode([=[${JSON.stringify({pages:data.pages})}]=])).pages\n\tend\n\n\t@ExecSpace("ClientOnly")\n\tmethod table Group(string key)\n\t\t-- Load one group's metadata lazily when its preview is needed.\n${data.groups.map((g,i)=>`\t\tif key == "${g.key}" then return self:Group${i+1}() end`).join('\n')}\n\t\treturn nil\n\tend\n\n${methods}\n${resolverMlua}\nend\n`;
   atomicReplace(folder+'/UITourCatalogLogic.mlua',Buffer.from(catalog,'utf8'));
@@ -119,8 +119,10 @@ function generate(options = {}) {
   b.panel('ScreenRoot/Toolbar',{pos:[0,-448],rect_size:[1840,172],color:'#183449',alpha:1});
   b.text('ScreenRoot/Toolbar/Title','UI 둘러보기',{pos:[-365,42],rect_size:[930,46],size:32,color:'#FFFFFF',alignment:3,bestfit:true});
   b.text('ScreenRoot/Toolbar/Source','예시 화면',{pos:[-365,-4],rect_size:[930,40],size:20,color:'#C6DCEC',alignment:3,bestfit:true});
-  b.text('ScreenRoot/Toolbar/Hint','표시 전용 · 이전/다음으로 이동 · 처음/끝에서 순환',{pos:[-365,-48],rect_size:[930,32],size:22,color:'#C6DCEC',alignment:3});
-  for(const [name,label,x]of[['Previous','이전',270],['Next','다음',480],['Close','운영으로',690]])b.button('ScreenRoot/Toolbar/'+name,label,{pos:[x,18],rect_size:[180,88],font_size:28,image_ruid:'ec1990ab72944d96b7d52caa2424fe24',color:'#FFFFFF',bg_color:'#FFFFFF'});
+  b.text('ScreenRoot/Toolbar/Hint','표시 전용 · 이전/다음 페이지 · 화면 묶음 이동 · 처음/끝에서 순환',{pos:[-365,-48],rect_size:[930,32],size:22,color:'#C6DCEC',alignment:3});
+  // One row: screen-group jumps around the page steps, so 150 pages are reachable in a few presses.
+  // patch_ui_tour_toolbar.cjs restyles these with the blue-soft button art after regeneration.
+  for(const [name,label,x]of[['PreviousGroup','◀◀ 화면',180],['Previous','◀ 이전',332],['Next','다음 ▶',484],['NextGroup','화면 ▶▶',636],['Close','운영으로',788]])b.button('ScreenRoot/Toolbar/'+name,label,{pos:[x,18],rect_size:[140,88],font_size:24,image_ruid:'ec1990ab72944d96b7d52caa2424fe24',color:'#FFFFFF',bg_color:'#FFFFFF'});
   b.patch('ScreenRoot/Toolbar',{display_order:10000});
   b.write('ui/UITourUI.ui');
   console.log(JSON.stringify({groups:data.groups.length,pages:data.pages.length,excluded:data.excluded}));

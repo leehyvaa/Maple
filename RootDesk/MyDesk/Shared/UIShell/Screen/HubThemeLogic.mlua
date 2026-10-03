@@ -14,8 +14,8 @@ script HubThemeLogic extends Logic
     @ExecSpace("ClientOnly")
     method void BeforeRoute(string action)
         -- Keep dungeon skin through its overlays and settlement until a hub destination opens.
-        if action == "OPEN_MANUAL" or action == "OPEN_AUTO" or action == "OPEN_AUTO_CLAIM"
-            or action == "OPEN_AUTO_REPLAY" or action == "START_MANUAL_REPLAY"
+        -- The auto dispatch/claim screen uses the blue-sky parts, so its popups keep the hub style.
+        if action == "OPEN_MANUAL" or action == "OPEN_AUTO_REPLAY" or action == "START_MANUAL_REPLAY"
             or action == "START_AUTO_BATTLE_REPLAY" or action == "RESUME_MANUAL"
             or action == "RESUME_AUTO_REPLAY" or action == "SHOW_MANUAL_SETTLEMENT"
             or action == "SHOW_AUTO_SETTLEMENT" or action == "START_MINIGAME_TEST" then
@@ -23,7 +23,8 @@ script HubThemeLogic extends Logic
         elseif action == "OPEN_PRODUCT_HOME" or action == "OPEN_MANAGEMENT"
             or action == "OPEN_DUNGEON_EXPEDITION" or action == "OPEN_CHAMPIONS"
             or action == "OPEN_LEAGUE_ENTRY" or action == "OPEN_WAREHOUSE"
-            or action == "OPEN_SCOUT" or action == "OPEN_LIFECYCLE" then
+            or action == "OPEN_SCOUT" or action == "OPEN_LIFECYCLE"
+            or action == "OPEN_AUTO" or action == "OPEN_AUTO_CLAIM" then
             self.DungeonContext = false
         end
         self:ApplyShared()
@@ -135,5 +136,7 @@ script HubThemeLogic extends Logic
                 end
             end
         end
+        -- Theme rows restore authored transforms; a notice that is already open keeps its fitted size.
+        _NoticePopupLogic:RefreshLayout()
     end
 end

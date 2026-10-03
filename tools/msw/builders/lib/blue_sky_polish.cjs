@@ -49,6 +49,12 @@ function polish(b,name){
  if(name==='RuleCodexUI'){
   const p='ScreenRoot/SafeArea/Window/TopicList';
   b.patchComponent(p,'script.RecycleScrollView',{ChildAlignmentType:1,Padding:{x:28,y:24,z:28,w:24}});
+  // Hub layout fills the 1720x900 window below the 112 header with 60-unit side margins (topics 480, detail 1090).
+  const W='ScreenRoot/SafeArea/Window';
+  b.patch(p,{pos:[-560,-50],rect_size:[480,700]});
+  b.patch(p+'/ItemTemplate',{rect_size:[424,88]});
+  b.patch(W+'/Detail',{pos:[255,-50],rect_size:[1090,700]});
+  for(const [n,y,h] of [['CategoryText',-40,42],['TitleText',-92,60],['BodyText',-160,400]])b.patch(W+'/Detail/'+n,{pos:[0,y],rect_size:[990,h]});
  }
  // Compact close controls outside a Window header (dialog and engraving detail).
  for(const e of b.listEntities().filter(e=>['Close','CloseButton'].includes(e.name))){
@@ -71,8 +77,14 @@ function polish(b,name){
   b.patchComponent('ScreenRoot/Window/MesoBalanceText',T,{FontColor:{r:1,g:1,b:1,a:1}});
  }
  if(name==='SkillMasteryUI')b.patch('Window/HeadlineText',{pos:[0,278],rect_size:[820,28]});
+ // The stage legend kept its dark-board pale ink and vanished on the light stage (2026-10-03).
+ if(name==='SkillShowcaseUI')b.patchComponent('ScreenRoot/Stage/FeedbackHint',T,{FontColor:{r:.36,g:.47,b:.62,a:1}});
  // SkillLoadoutUI geometry is authored by patch_skill_loadout_blue_soft.cjs.
- if(name==='SkillChoiceUI')b.patch('ScreenRoot/Window/GrowthLevel',{pos:[-440,345],rect_size:[260,64]});
+ if(name==='SkillChoiceUI'){
+  b.patch('ScreenRoot/Window/GrowthLevel',{pos:[-440,345],rect_size:[260,64]});
+  // The level reel sits on the blue header band, so the generic navy body text vanished there (2026-10-03).
+  for(const n of ['Current','Next'])b.patchComponent('ScreenRoot/Window/GrowthLevel/'+n,T,{FontColor:{r:1,g:1,b:1,a:1}});
+ }
  if(name==='OperatorCommandConsoleUI'){
   for(const n of ['CommandInput','ExecuteButton']){const p='ScreenRoot/SafeArea/Window/'+n,u=b.getComponent(p,U);b.patch(p,{pos:[u.anchoredPosition.x,273]});}
   b.patch('ScreenRoot/SafeArea/Window/StatusText',{pos:[0,194]});

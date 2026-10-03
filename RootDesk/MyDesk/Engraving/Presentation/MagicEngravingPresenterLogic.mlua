@@ -186,7 +186,7 @@ script MagicEngravingPresenterLogic extends Logic
 		for _, key in ipairs(statKeys) do
 			local val = bonuses[key] or 0
 			if val > 0 then
-				table.insert(line3Parts, string.upper(key) .. " +" .. tostring(val))
+				table.insert(line3Parts, _ClientDisplaySettingsLogic:StatLabel(key) .. " +" .. tostring(val))
 			end
 		end
 		if #line3Parts > 0 then
@@ -272,6 +272,7 @@ script MagicEngravingPresenterLogic extends Logic
 		end
 
 		entity.Enable = true
+		self:ApplyEquipmentFrame(entity, selected == true)
 		if isvalid(icon) then
 			local hasIcon = (entry.iconRuid or "") ~= ""
 			icon.Enable = hasIcon
@@ -292,16 +293,28 @@ script MagicEngravingPresenterLogic extends Logic
 		end
 
 		if isvalid(highlightBorder) then
-			highlightBorder.Enable = selected == true
+			highlightBorder.Enable = false
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyEquipmentFrame(Entity entity, boolean selected)
+		-- Hub selection skin shared with the warehouse grid: the yellow selected tile or the blue tile.
+		-- The authored dungeon item slot and its gold select ring are not hub parts.
+		local sprite = entity.SpriteGUIRendererComponent
+		if sprite == nil then return end
+		sprite.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid(selected and "UI.BLUE_SOFT_CARD.SELECTED" or "UI.BLUE_SOFT_CARD.AVAILABLE"))
+		sprite.Type = ImageType.Sliced
+		sprite.Color = Color(1, 1, 1, 1)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ApplyEquipmentSelectionState(Entity entity, boolean selected)
 		if not isvalid(entity) then return end
+		self:ApplyEquipmentFrame(entity, selected == true)
 		local highlightBorder = entity:GetChildByName("HighlightBorder", false)
 		if isvalid(highlightBorder) then
-			highlightBorder.Enable = selected == true
+			highlightBorder.Enable = false
 		end
 	end
 

@@ -31,9 +31,27 @@ script NoticePopupLogic extends Logic
 
 	property number BurstDedupWindowSeconds = 0.25
 
-	property Vector2 OkAuthoredPosition = Vector2(0, 0)
+	property number PanelWidth = 760
 
-	property Vector2 CancelAuthoredPosition = Vector2(0, 0)
+	property number MessageWidth = 680
+
+	property number MessagePaddingX = 44
+
+	property number MessagePaddingY = 32
+
+	property number MessageMinHeight = 150
+
+	property number MessageMaxHeight = 540
+
+	property number PanelPaddingTop = 44
+
+	property number PanelPaddingBottom = 40
+
+	property number ButtonGap = 32
+
+	property number ButtonSpacing = 24
+
+	property Vector2 ButtonSize = Vector2(300, 100)
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -50,18 +68,12 @@ script NoticePopupLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Initialize()
-		-- Resolves popup entities, caches authored button positions, and connects click handlers.
+		-- Resolves popup entities and connects click handlers.
 		if not isvalid(self.PopupRoot) then
 			self.PopupRoot = _EntityService:GetEntityByPath("/ui/PopupGroup")
 			self.MessageEntity = _EntityService:GetEntityByPath("/ui/PopupGroup/PopupBack/PopupPanel/PopupMessage")
 			self.OkEntity = _EntityService:GetEntityByPath("/ui/PopupGroup/PopupBack/PopupPanel/PopupBtnOK")
 			self.CancelEntity = _EntityService:GetEntityByPath("/ui/PopupGroup/PopupBack/PopupPanel/PopupBtnCancel")
-			if isvalid(self.OkEntity) then
-				self.OkAuthoredPosition = self.OkEntity.UITransformComponent.anchoredPosition
-			end
-			if isvalid(self.CancelEntity) then
-				self.CancelAuthoredPosition = self.CancelEntity.UITransformComponent.anchoredPosition
-			end
 		end
 		if isvalid(self.PopupRoot) and not self.IsShowing then
 			self.PopupRoot.Enable = false
@@ -137,19 +149,13 @@ script NoticePopupLogic extends Logic
 		local isTwoButton = notice ~= nil and notice.onCancel ~= nil
 		if isvalid(self.OkEntity) then
 			if self.OkEntity.ButtonComponent ~= nil then self.OkEntity.ButtonComponent.Enable = true end
-			self.OkEntity.UITransformComponent.anchoredPosition = isTwoButton and self.OkAuthoredPosition
-				or Vector2(0, self.OkAuthoredPosition.y)
 			self.OkEntity.Enable = true
 		end
 		if isvalid(self.CancelEntity) then
 			if self.CancelEntity.ButtonComponent ~= nil then self.CancelEntity.ButtonComponent.Enable = true end
-			if isTwoButton then
-				self.CancelEntity.UITransformComponent.anchoredPosition = self.CancelAuthoredPosition
-				self.CancelEntity.Enable = true
-			else
-				self.CancelEntity.Enable = false
-			end
+			self.CancelEntity.Enable = isTwoButton
 		end
+		self:ApplyLayout(text, isTwoButton)
 
 		if self.PopupRoot.CanvasGroupComponent ~= nil then
 			self.PopupRoot.CanvasGroupComponent.GroupAlpha = 1
@@ -159,6 +165,54 @@ script NoticePopupLogic extends Logic
 		_UIPresentationOverlayOrderLogic:EnsureGlobalOrder()
 		_UIMotionLogic:Show(self.PopupRoot, "FADE_IN")
 		log("DE-UI NOTICE_POPUP_OPEN reason=" .. tostring(notice.reason) .. " depth=" .. tostring(#(self.NoticeQueue or {})))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyLayout(string text, boolean isTwoButton)
+		-- Fits the panel to the measured message so short notices stay compact instead of a fixed tall card.
+		if not isvalid(self.MessageEntity) then return end
+		local panel = self.MessageEntity.Parent
+		local renderer = self.MessageEntity.TextComponent
+		if renderer == nil then renderer = self.MessageEntity.TextGUIRendererComponent end
+		local measured = 0
+		if renderer ~= nil then
+			local padX = math.floor(self.MessagePaddingX)
+			local padY = math.floor(self.MessagePaddingY)
+			renderer.Padding = RectOffset(padX, padX, padY, padY)
+			measured = renderer:GetPreferredHeight(text, self.MessageWidth - padX * 2)
+		end
+		local boxHeight = math.min(self.MessageMaxHeight,
+			math.max(self.MessageMinHeight, math.ceil(measured) + self.MessagePaddingY * 2))
+		local panelHeight = self.PanelPaddingTop + boxHeight + self.ButtonGap + self.ButtonSize.y + self.PanelPaddingBottom
+		if isvalid(panel) then
+			panel.UITransformComponent.RectSize = Vector2(self.PanelWidth, panelHeight)
+			local divider = panel:GetChildByName("deco_line")
+			if isvalid(divider) then divider.Enable = false end
+		end
+		local message = self.MessageEntity.UITransformComponent
+		message.RectSize = Vector2(self.MessageWidth, boxHeight)
+		message.anchoredPosition = Vector2(0, panelHeight / 2 - self.PanelPaddingTop - boxHeight / 2)
+		local offset = isTwoButton and (self.ButtonSize.x + self.ButtonSpacing) / 2 or 0
+		self:PlaceButton(self.OkEntity, -offset)
+		self:PlaceButton(self.CancelEntity, offset)
+		log("DE-UI NOTICE_POPUP_LAYOUT measured=" .. tostring(math.ceil(measured))
+			.. " box=" .. tostring(boxHeight) .. " panel=" .. tostring(panelHeight) .. " twoButton=" .. tostring(isTwoButton))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlaceButton(Entity button, number x)
+		-- Bottom-anchored buttons share one size so single and paired actions line up.
+		if not isvalid(button) then return end
+		button.UITransformComponent.RectSize = self.ButtonSize
+		button.UITransformComponent.anchoredPosition = Vector2(x, self.PanelPaddingBottom)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshLayout()
+		-- Re-fits a visible notice after a theme pass rewrote the authored transforms.
+		local notice = self.CurrentNotice
+		if not self.IsShowing or notice == nil then return end
+		self:ApplyLayout(tostring(notice.message or ""), notice.onCancel ~= nil)
 	end
 
 	@ExecSpace("ClientOnly")

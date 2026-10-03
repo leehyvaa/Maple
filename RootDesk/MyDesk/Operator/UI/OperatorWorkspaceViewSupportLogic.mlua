@@ -66,7 +66,7 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 			local name = "Row" .. tostring(index)
 			local row = host:GetChildByName(name, false)
 			if not isvalid(row) then row = template:Clone(name) end
-			row.UITransformComponent.anchoredPosition = Vector2(0, 114 - (index - 1) * 104)
+			row.UITransformComponent.anchoredPosition = Vector2(0, 72 - (index - 1) * 96)
 			row.Enable = false
 		end
 		template.Enable = false
@@ -96,15 +96,17 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 		-- Positions grid headers and rows for the current page density.
 		local columns = { { "HeadCode", -581 }, { "HeadName", -343 }, { "HeadLevel", -148 }, { "HeadGold", -3 }, { "HeadCrystal", 178 }, { "HeadToken", 345 }, { "HeadMembers", 476 }, { "HeadState", 612 } }
 		local compact = not account and pageId ~= "ACCOUNTS" and pageId ~= "AUDIT"
-		local headY = 218
-		local rowStart = 114
+		-- CategoryBar owns the strip above the search row, so headers and rows sit lower at a 96 pitch
+		-- (patch_operations_admin_category_band.cjs authors the same band).
+		local headY = 160
+		local rowStart = 72
 		for _, column in ipairs(columns) do
 			local head = self:Control("PageHost/GridPage/" .. column[1])
 			if isvalid(head) and head.UITransformComponent ~= nil then head.UITransformComponent.anchoredPosition = Vector2(column[2], headY) end
 		end
 		for index = 1, visibleRows do
 			local row = self:Control("PageHost/GridPage/Row" .. tostring(index))
-			if isvalid(row) and row.UITransformComponent ~= nil then row.UITransformComponent.anchoredPosition = Vector2(0, rowStart - (index - 1) * 104) end
+			if isvalid(row) and row.UITransformComponent ~= nil then row.UITransformComponent.anchoredPosition = Vector2(0, rowStart - (index - 1) * 96) end
 		end
 	end
 

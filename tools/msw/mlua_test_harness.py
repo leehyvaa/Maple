@@ -431,6 +431,7 @@ def create_harness():
     load_class('HeadlessCombatResultLogic')
     load_class('CombatInspectionProjectionLogic')
     load_class('CombatInspectionPresenterLogic')
+    load_class('CombatSkillCastFeedPresenterLogic')
     load_class('DungeonThemePresentationLogic')
     for name in ['UniqueSkillStatusAdapterLogic', 'UniqueSkillActionEffectLogic', 'UniqueSkillTimelineEffectLogic', 'CombatStatusSemanticsLogic', 'CombatStatusLogic', 'MonsterSkillV2CombatLogic', 'MonsterSkillV2EffectLogic',
                  'MonsterSkillV2SpatialLogic', 'MonsterSkillV2PassiveLogic']:

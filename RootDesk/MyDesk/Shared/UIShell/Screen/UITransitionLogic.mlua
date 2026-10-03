@@ -157,7 +157,8 @@ script UITransitionLogic extends Logic
 		for _, key in ipairs({ "outgoing", "incoming" }) do
 			local entry = fade[key]
 			if entry ~= nil and isvalid(entry.root) then
-				local underlay = _UIScreenStateLogic.ProductHomeUnderlay and entry.root == home
+				local underlay = (_UIScreenStateLogic.ProductHomeUnderlay and entry.root == home)
+					or entry.root == _UIScreenStateLogic.ModalUnderlayRoot
 				local visible = entry.root == owner or underlay
 				local canvas = entry.root.CanvasGroupComponent
 				if canvas ~= nil then
@@ -205,7 +206,8 @@ script UITransitionLogic extends Logic
 			_UIScreenStateLogic.CurrentLayer, _UIScreenStateLogic.CurrentScreen)
 		local outgoing = _EntityService:GetEntityByPath(path)
 		local fade = { outgoing = self:CaptureFadeRoot(outgoing),
-			homeWasUnderlay = _UIScreenStateLogic.ProductHomeUnderlay }
+			homeWasUnderlay = _UIScreenStateLogic.ProductHomeUnderlay,
+			underlayRoot = _UIScreenStateLogic.ModalUnderlayRoot }
 		self.CrossFade = fade
 		-- Only a captured root is released by ReleaseCrossFade; one without a CanvasGroup is left to HideModalRoots.
 		if fade.outgoing == nil then outgoing = nil end
@@ -236,7 +238,12 @@ script UITransitionLogic extends Logic
 			self:Finish()
 			return
 		end
-		if not (fade.homeWasUnderlay and self.LocalMotionRoot == home) then
+		-- Closing an M window onto its retained underlay uncovers a screen that never left.
+		local uncoversUnderlay = isvalid(fade.underlayRoot) and self.LocalMotionRoot == fade.underlayRoot
+		if uncoversUnderlay then
+			-- A compatibility Route inside the dispatch may have started SCREEN_ENTER on it; settle it.
+			_UIPresentationMotionLogic:Cancel(self.LocalMotionRoot)
+		elseif not (fade.homeWasUnderlay and self.LocalMotionRoot == home) then
 			fade.incoming = self:CaptureFadeRoot(self.LocalMotionRoot)
 		end
 		if isvalid(outgoing) then outgoing.Enable = true end
@@ -244,6 +251,12 @@ script UITransitionLogic extends Logic
 		if fade.keepHome and fade.outgoing ~= nil then
 			_UIScreenStateLogic.ProductHomeWasInteractable = fade.outgoing.interactable
 		end
+		-- An M window keeps the screen it was opened from: that outgoing root stays put, unfaded.
+		local keepUnderlay = isvalid(outgoing) and outgoing == _UIScreenStateLogic.ModalUnderlayRoot
+		if keepUnderlay and fade.outgoing ~= nil then
+			_UIScreenStateLogic.ModalUnderlayWasInteractable = fade.outgoing.interactable
+		end
+		fade.keepHome = fade.keepHome or keepUnderlay
 		if fade.incoming ~= nil then
 			fade.incoming.root.CanvasGroupComponent.GroupAlpha = 0
 		end
@@ -505,6 +518,10 @@ script UITransitionLogic extends Logic
 			end)
 			if not ok then log_error("DE-UI TRANSITION_RECOVERY_ROUTE_FAILED") end
 		end
+		-- The hub theme restores sliced buttons to authored size before routing; a failed route left the screen
+		-- that stays visible with squashed glossy caps until the next navigation laid it out again.
+		local laidOut = pcall(function() _UILargeScreenLayoutLogic:PrepareCurrentLayout() end)
+		if not laidOut then log_error("DE-UI TRANSITION_RECOVERY_LAYOUT_FAILED") end
 		log_warning("DE-UI TRANSITION_RECOVER reason=" .. reason)
 		self:Finish()
 	end

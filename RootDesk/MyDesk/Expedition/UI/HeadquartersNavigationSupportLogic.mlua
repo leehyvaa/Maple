@@ -94,6 +94,17 @@ script HeadquartersNavigationSupportLogic extends Logic
 		context.HeaderText.Text = names[screenId] or ""
 		context.HeaderText.Entity.Enable = screenId ~= "HOME"
 		_ExpeditionHeaderUILogic.HeaderRoot.Enable = screenId == "HOME"
+		-- The meso/energy/crystal capsule belongs to the main HOME header only; championship and the other
+		-- headquarters tabs show their own title bar without it.
+		local window = context.HeaderText.Entity.Parent
+		if isvalid(window) then
+			for _, name in ipairs({ "ResourceChip", "MesoIcon", "ResourceHudText", "EnergyIcon", "EnergyHudText",
+				"EnergyPurchaseButton", "DimensionCrystalIcon", "DimensionCrystalHudText", "CrystalHoverArea", "CrystalTooltip" }) do
+				local part = window:GetChildByName(name)
+				-- The tooltip opens on hover only, so a navigation always leaves it closed.
+				if isvalid(part) then part.Enable = screenId == "HOME" and name ~= "CrystalTooltip" end
+			end
+		end
 		if Environment:IsPublishedPlay() then
 			context.StateText.Text = ""
 			if isvalid(context.StateText.Entity) then context.StateText.Entity.Enable = false end
@@ -117,6 +128,8 @@ script HeadquartersNavigationSupportLogic extends Logic
 			or resolved == "EMPTY" or resolved == "ERROR" or resolved == "SUBMITTING"
 		if not allowed then resolved = "ERROR" end
 		context.SetCurrentState(resolved)
+		-- Navigate only sets the spinner for the entry state; a screen opened while LOADING kept spinning after CONTENT.
+		if isvalid(context.LoadingSpinnerEntity) then context.LoadingSpinnerEntity.Enable = resolved == "LOADING" end
 		local labels = { CLOSED = _PresentationCopyCatalogLogic:Text("ui.headquarters.010"),
 			LOADING = _PresentationCopyCatalogLogic:Text("ui.headquarters.007"),
 			CONTENT = _PresentationCopyCatalogLogic:Text("ui.headquarters.011"),

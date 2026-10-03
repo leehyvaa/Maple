@@ -190,7 +190,9 @@ function isDismissBackdrop(builder, entity) {
   const catalog = fs.readFileSync(path.join(__dirname, '../../RootDesk/MyDesk/Shared/UIShell/Screen/UIScreenDismissCatalogLogic.mlua'), 'utf8');
   const registered = [...catalog.matchAll(/\bdim\s*=\s*"([^"]+)"/g)].some(m=>m[1].split('|').includes(entity.path));
   const segment = /^DismissOutside(?:Left|Right|Top|Bottom)$/.test(entity.name) && registered;
-  if (!segment && !/Dim$|^(Backdrop|Shade|Dimmer|PopupBack)$/.test(entity.name)) return false;
+  // A popup root registered as its own dim (engraving scroll picker/chaos choice) is a backdrop
+  // too. Flagging it as a translucent button once pushed it to opaque button artwork.
+  if (!segment && !registered && !/Dim$|^(Backdrop|Shade|Dimmer|PopupBack)$/.test(entity.name)) return false;
   const sprite = builder.getComponent(entity.path, SPRITE);
   const text = builder.getComponent(entity.path, 'MOD.Core.TextGUIRendererComponent');
   if (!sprite || sprite.Enable === false || sprite.RaycastTarget !== true

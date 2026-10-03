@@ -15,14 +15,17 @@ class SoundShowcase(unittest.TestCase):
         self.h.load_class('SoundShowcaseUILogic')
         self.h.load_class('SoundShowcaseCatalogLogic')
         self.h.lua.execute('''
-            Color=function(r,g,b,a) return {r=r,g=g,b=b,a=a} end
+            Color=setmetatable({white={r=1,g=1,b=1,a=1}},{__call=function(_,r,g,b,a) return {r=r,g=g,b=b,a=a} end})
+            DataRef=DataRef or function(id) return {DataId=id} end
+            _PresentationAssetCatalogLogic=_PresentationAssetCatalogLogic or {}
+            _PresentationAssetCatalogLogic.GetRuid=_PresentationAssetCatalogLogic.GetRuid or function(_,key) return key end
             s=_SoundShowcaseUILogic
             s.IsOpen=true
             root={Enable=true,EnabledInHierarchy=true}
             grid={Refresh=function() end}
             function s:Find(path)
                 if path=='' then return root end
-                return {GridViewComponent=grid,SpriteGUIRendererComponent={}}
+                return {GridViewComponent=grid,SpriteGUIRendererComponent={},TextGUIRendererComponent={}}
             end
             labels={};function s:Label(path,text) labels[path]=text end
             loaded=false;playing=false;plays=0

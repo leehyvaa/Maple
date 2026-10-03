@@ -44,6 +44,7 @@ function applyAppearanceTouchLayout(b) {
   patchAuthoredLayout(b, `${A}/PageLabel`, { pos: [495, -302], rect_size: [408, 56] });
   patchAuthoredLayout(b, `${A}/Help`, { pos: [495, -382] });
   require("./patch_appearance_presets.cjs").applyAppearancePresets(b);
+  require("./patch_appearance_tab_transitions.cjs").applyAppearanceTabTransitions(b);
   return b;
 }
 module.exports = { applyAppearanceTouchLayout, A, CONTROLS };

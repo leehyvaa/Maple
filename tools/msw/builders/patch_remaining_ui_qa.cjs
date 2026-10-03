@@ -3,6 +3,7 @@ const {UIBuilder}=require('./lib/project_ui_builder.cjs');
 const {patchAuthoredLayout:layout}=require('./lib/patch_authored_layout.cjs');
 const {hitAreaSize}=require('./patch_touch_hit_area.cjs');
 const {compensateCloseScale}=require('./patch_modal_close_scale.cjs');
+const {applyOperationsAdminCategoryBand}=require('./patch_operations_admin_category_band.cjs');
 const T='MOD.Core.UITransformComponent', S='MOD.Core.SpriteGUIRendererComponent';
 function hit(b,p){
   const size=hitAreaSize(b,p);
@@ -102,6 +103,8 @@ function repairOperator(b){
   }
   // Header text no longer needs to share the action footer's click band.
   move(b,w+'/StatusText',128,-514);
+  // The 322/218/114 band above ran through CategoryBar; the category band builder owns the final top band.
+  applyOperationsAdminCategoryBand(b);
 }
 function apply(){
   const names=['AutoExplorationUI','FacilityManagementUI','ExpeditionMaintenanceUI','PartyStatusHudUI','ExpeditionDispatchUI','OperationsAdminUI','HeadquartersUI','TransferMarketUI','LiveOpsEventBoardUI','ShopUI','ManualExplorationUI'];

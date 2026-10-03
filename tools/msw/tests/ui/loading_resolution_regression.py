@@ -61,8 +61,9 @@ class GlobalOverlayOrderRegression(unittest.TestCase):
             notice.PopupRoot=popup;notice.MessageEntity={TextGUIRendererComponent={Text=''}}
             notice.OkEntity={ButtonComponent={},UITransformComponent={}}
             notice.CancelEntity={ButtonComponent={},UITransformComponent={}}
-            notice.OkAuthoredPosition=Vector2(20,-20);notice.CancelAuthoredPosition=Vector2(-20,-20)
             notice.NoticeQueue={};notice.RenderReceipt=function()end
+            -- Text measurement is a native port; overlay ordering is what this test owns.
+            notice.ApplyLayout=function()end
             _UIMotionLogic={Show=function(_,target) ordered();target.Enable=true end}
             _UILogic:SetSiblingIndex(later.UITransformComponent,#children)
             notice:PresentNotice({message='notice'})

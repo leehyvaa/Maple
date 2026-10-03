@@ -30,6 +30,11 @@ function usesWholeImage(entity, sprite) {
   if (entity.path.startsWith('/ui/OperationsAdminUI/')
       && (blueButtons.has(sprite.ImageRUID.DataId)
         || sprite.ImageRUID.DataId === blue.assets.find(a => a.id === 'panel-row').ruid)) return true;
+  // Mission rows and milestone cards are wide frames; whole-image stretching thickened
+  // their rounded sides until icons and buttons looked like they left the row.
+  if (/^\/ui\/QuestAchievementUI\/.*\/(ItemTemplate|Milestone\d)$/.test(entity.path)) return false;
+  // Socket rows are 46 units tall but ~400 wide; whole-image scaling smeared their rounded ends.
+  if (/\/CurrentPanel\/Engraving\d$/.test(entity.path)) return false;
   if (/^\/ui\/(ShopUI|TransferMarketUI|FacilityManagementUI|QuestAchievementUI|ExpeditionDispatchUI)\//.test(entity.path)
       && sprite.ImageRUID.DataId === blue.assets.find(a=>a.id==='panel-row').ruid) return true;
   if (entity.path.startsWith('/ui/HeadquartersUI/SettingsRoot/') && blueButtons.has(sprite.ImageRUID.DataId)) return true;
