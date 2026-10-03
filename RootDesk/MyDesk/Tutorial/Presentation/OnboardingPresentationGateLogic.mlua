@@ -1,0 +1,25 @@
+@Logic
+script OnboardingPresentationGateLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method boolean IsScreenSettled()
+		-- True when no screen transition, loading illustration or first-login intro covers the current screen.
+		-- The forced tutorial, first-entry cards and the help overlay draw above most screens, so all three
+		-- wait on this gate instead of each guessing which covering layer is active.
+		if not _UITransitionStatusLogic:IsIdle() then return false end
+		if _DungeonDialogUILogic:IsIntroBlockingTutorial() then return false end
+		local loading = _IllustratedLoadingLogic.Root
+		if isvalid(loading) and loading.Enable then return false end
+		local blackout = _IllustratedLoadingLogic.StartupBlackout
+		if isvalid(blackout) and blackout.Enable then return false end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method string LocalizedOrRaw(string value)
+		-- Data rows may carry a locale key or literal author text; keys are resolved on the client.
+		if string.sub(value or "", 1, 3) == "ui." then return _PresentationCopyCatalogLogic:Text(value) end
+		return value or ""
+	end
+
+end

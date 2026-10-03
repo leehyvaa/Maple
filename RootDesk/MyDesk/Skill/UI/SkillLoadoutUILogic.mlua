@@ -498,6 +498,9 @@ script SkillLoadoutUILogic extends Logic
 				end
 				self:Status(feedback)
 				log("DE-UI SKILL_LOADOUT_SAVED character=" .. self.CharacterId)
+				if event.Action == "UseSkillStone" then
+					_UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "SKILL_STONE_EQUIPPED")
+				end
 			end
 		else
 			self.Confirming = false
@@ -505,6 +508,30 @@ script SkillLoadoutUILogic extends Logic
 				self:Status(_PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.failed"), { tostring(envelope.code) }))
 			if envelope.code == "VERSION_CONFLICT" then self:Reload() end
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity FindTutorialTarget(string control)
+		-- Onboarding targets exist only once this visit's snapshot is loaded and no request is in flight.
+		if not self.IsOpen or self.PendingId ~= "" or self.Character == nil then return nil end
+		return self:Find(control)
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity FindStoneButton(string skillId)
+		-- Returns the stone row showing one skill, turning to its page first; nil until a stone slot is selected.
+		if not self.IsOpen or self.PendingId ~= "" or self.Character == nil or self.SelectedSlot == 6 then return nil end
+		for index, candidate in ipairs(self.Candidates) do
+			if candidate.isOwnedUnique ~= true and candidate.rule.skillId == skillId then
+				local page = math.floor((index - 1) / 4) + 1
+				if page ~= self.Page then
+					self.Page = page
+					self:Render()
+				end
+				return self:Find("Stone" .. tostring(index - (page - 1) * 4))
+			end
+		end
+		return nil
 	end
 
 	@ExecSpace("ClientOnly")

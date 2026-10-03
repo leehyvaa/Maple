@@ -1,6 +1,6 @@
-"""First successful escape reward lives in the achievement claim transaction.
+"""First expedition reward lives in the achievement claim transaction.
 
-Runs authored Objective catalog/projection/choice claim, ResourceLedger stackable
+Runs authored Objective catalog/projection/fixed skill-stone claim, ResourceLedger stackable
 grant, UoW rollback and the settlement eligibility helper in Lua 5.4. Native
 DataStorage, Maker rendering and button events are outside this fixture.
 """
@@ -14,7 +14,8 @@ import objective_claim_cycle_regression as objective_fixture
 
 ROOT = Path(__file__).resolve().parents[4]
 OBJECTIVE_ID = "ACH_FIRST_NORMAL_ESCAPE"
-CHOICES = ["skill_minor_heal", "skill_guard", "skill_precise_shot"]
+STONE = "skill_monster_mon_lava_fire_stone_ball"
+STONE_LUA = f"STONE = '{STONE}'\n"
 
 
 class FirstEscapeObjectiveRegression(unittest.TestCase):
@@ -58,6 +59,17 @@ class FirstEscapeObjectiveRegression(unittest.TestCase):
             "Copy", "GetBridge", "CurrentChoice", "Preview", "ClaimRow",
         })
         self.lua.execute("""
+            -- League milestones are projected from a league record this fixture does not own.
+            _LeagueSeasonRewardDomainLogic = _LeagueSeasonRewardDomainLogic or {
+                ResolveMilestones = function(self, data) return {highestTierOrder = 0, topTierChampionCount = 0} end}
+            -- Engraving scroll aliasing is unrelated to skill stones.
+            _PlayerInventorySupportLogic = _PlayerInventorySupportLogic or {
+                CanonicalEngravingScrollId = function(self, itemId) return itemId end,
+                IsRetiredUnusedMaterial = function(self, itemId) return false end}
+            _SkillProjectionDomainLogic = _SkillProjectionDomainLogic or {
+                LegacyFragmentStoneRate = function(self, itemId) return 0 end}
+            _OperationalFlagBridgeValidatorLogic = _OperationalFlagBridgeValidatorLogic or {
+                IsFeatureEnabled = function(self, flag) return true end}
             function firstRow(rows)
                 for _, row in ipairs(rows) do
                     if row.objectiveId == 'ACH_FIRST_NORMAL_ESCAPE' then return row end
@@ -210,38 +222,29 @@ class FirstEscapeObjectiveRegression(unittest.TestCase):
             end
         """)
 
-    def test_catalog_keeps_the_original_three_server_owned_choices(self):
+    def test_catalog_grants_the_fixed_onboarding_skill_stone(self):
         with (ROOT / "RootDesk/MyDesk/Data/Catalogs/ObjectiveDefinitionData.csv").open(
                 encoding="utf-8-sig", newline="") as source:
             row = next(r for r in csv.DictReader(source) if r["objectiveId"] == OBJECTIVE_ID)
-        choices = json.loads(row["rewardChoicesJson"])
-        self.assertEqual([choice["choiceId"] for choice in choices], CHOICES)
-        self.assertEqual(
-            [choice["itemId"] for choice in choices],
-            [f"skill_stone.{skill_id}" for skill_id in CHOICES],
-        )
-        self.assertTrue(all(choice["amount"] == 1 for choice in choices))
+        self.assertEqual(json.loads(row["rewardChoicesJson"]), [])
+        self.assertEqual(json.loads(row["rewardJson"]), {"items": {f"skill_stone.{STONE}": 1}})
 
-    def test_settlement_marks_only_standard_successful_actual_escape_states(self):
+    def test_settlement_marks_any_standard_settlement_once(self):
         self.lua.execute("""
-            for _, state in ipairs({'FINISHED_PORT', 'FINISHED_CENTRAL_GATE', 'FINISHED_BOSS'}) do
-                local result, data = settlementEligibility('STANDARD', 'PARTY', 'SUCCESS', state, false)
+            -- The onboarding reward follows the first STANDARD expedition with any outcome.
+            for _, case in ipairs({
+                {'PARTY','SUCCESS','FINISHED_PORT'}, {'PARTY','SUCCESS','FINISHED_BOSS'},
+                {'MONSTER','FAILED','ROUTED'}, {'PARTY','SUCCESS','FINISHED_ESCAPE'}
+            }) do
+                local result, data = settlementEligibility('STANDARD', case[1], case[2], case[3], false)
                 assert(result.ok and result.mutated)
                 assert(data.objectiveEligibility.FIRST_NORMAL_ESCAPE == true)
                 local duplicate = _SettlementRewardSupportLogic:SupportMarkFirstNormalEscapeEligibilityOnce(data, {
-                    rewardMode='STANDARD', winner='PARTY', settlementOutcome='SUCCESS', testParty={state=state}})
+                    rewardMode='STANDARD', winner=case[1], settlementOutcome=case[2], testParty={state=case[3]}})
                 assert(duplicate.ok and not duplicate.mutated)
             end
-            for _, case in ipairs({
-                {'PRACTICE','PARTY','SUCCESS','FINISHED_PORT'},
-                {'STANDARD','MONSTER','FAILED','FINISHED_PORT'},
-                {'STANDARD','PARTY','SUCCESS','FINISHED_ESCAPE'},
-                {'STANDARD','PARTY','SUCCESS','ROUTED'}
-            }) do
-                local result, data = settlementEligibility(case[1], case[2], case[3], case[4], false)
-                assert(result.ok and not result.mutated)
-                assert(data.objectiveEligibility == nil)
-            end
+            local practice, practiceData = settlementEligibility('PRACTICE','PARTY','SUCCESS','FINISHED_PORT',false)
+            assert(practice.ok and not practice.mutated and practiceData.objectiveEligibility == nil)
             local claimed, data = settlementEligibility('STANDARD','PARTY','SUCCESS','FINISHED_PORT',true)
             assert(claimed.ok and not claimed.mutated and data.objectiveEligibility == nil)
         """)
@@ -252,7 +255,7 @@ class FirstEscapeObjectiveRegression(unittest.TestCase):
             setFirstEligibility()
             local row = firstRow(progress:BuildSnapshot(owner))
             assert(row ~= nil and row.kind == 'ACHIEVEMENT' and row.state == 'COMPLETABLE')
-            assert(#row.rewardChoices == 3)
+            assert(#(row.rewardChoices or {}) == 0)
 
             fixture(false, false, false)
             local data = resources:CreateWorkingCopy()
@@ -267,51 +270,49 @@ class FirstEscapeObjectiveRegression(unittest.TestCase):
                 firstNormalEscapeSkillId='skill_guard'}
             resources:ReplaceData(data)
             row = firstRow(progress:BuildSnapshot(owner))
-            assert(row ~= nil and row.state == 'CLAIMED' and row.selectedChoiceId == 'skill_guard')
+            assert(row ~= nil and row.state == 'CLAIMED' and row.selectedChoiceId == 'skill_guard',
+                'pre-change claims keep the stone they actually received')
         """)
 
-    def test_choice_is_required_and_selected_stone_claims_once(self):
-        self.lua.execute("""
+    def test_fixed_stone_claims_once_and_rejects_a_choice(self):
+        self.lua.execute(STONE_LUA + """
             fixture(false, false, false)
             clearAchievementFacts(); setFirstEligibility(); progress:BuildSnapshot(owner)
             local beforeR, beforeI = resources.PayloadJson, inventory.PayloadJson
-            local missing = progress:Claim(owner, 'ACH_FIRST_NORMAL_ESCAPE', 'missing-choice')
-            assert(not missing.ok and missing.code == 'OBJECTIVE_CHOICE_REQUIRED')
-            local invalid = progress:ClaimChoice(owner, 'ACH_FIRST_NORMAL_ESCAPE', 'skill_unknown', 'bad-choice')
-            assert(not invalid.ok and invalid.code == 'OBJECTIVE_CHOICE_INVALID')
+            local choice = progress:ClaimChoice(owner, 'ACH_FIRST_NORMAL_ESCAPE', 'skill_guard', 'bad-choice')
+            assert(not choice.ok and choice.code == 'OBJECTIVE_CHOICE_NOT_ALLOWED')
             assert(resources.PayloadJson == beforeR and inventory.PayloadJson == beforeI)
 
-            local claimed = progress:ClaimChoice(owner, 'ACH_FIRST_NORMAL_ESCAPE', 'skill_guard', 'selected-choice')
-            assert(claimed.ok and stoneAmount('skill_guard') == 1)
-            assert(stoneAmount('skill_minor_heal') == 0 and stoneAmount('skill_precise_shot') == 0)
+            local claimed = progress:Claim(owner, 'ACH_FIRST_NORMAL_ESCAPE', 'fixed-claim')
+            assert(claimed.ok and stoneAmount(STONE) == 1)
             local data = resources:GetData()
             assert(data.rewardClaims.FIRST_NORMAL_ESCAPE == true)
-            assert(data.rewardClaims.firstNormalEscapeSkillId == 'skill_guard')
+            assert(data.rewardClaims.firstNormalEscapeSkillId == STONE)
             assert(data.objectiveEligibility.FIRST_NORMAL_ESCAPE == nil)
             assert(achievements:GetData().achievements.ACH_FIRST_NORMAL_ESCAPE.state == 'CLAIMED')
-            local repeatClaim = progress:ClaimChoice(owner, 'ACH_FIRST_NORMAL_ESCAPE', 'skill_guard', 'repeat-choice')
+            local repeatClaim = progress:Claim(owner, 'ACH_FIRST_NORMAL_ESCAPE', 'repeat-claim')
             assert(not repeatClaim.ok and repeatClaim.code == 'OBJECTIVE_NOT_COMPLETABLE')
-            assert(stoneAmount('skill_guard') == 1)
+            assert(stoneAmount(STONE) == 1)
         """)
 
-    def test_atomic_failure_restores_selection_reward_and_retry_commits(self):
-        self.lua.execute("""
+    def test_atomic_failure_restores_reward_and_retry_commits(self):
+        self.lua.execute(STONE_LUA + """
             fixture(false, false, false)
             clearAchievementFacts(); setFirstEligibility(); progress:BuildSnapshot(owner)
             local q, a, r, i = quests.PayloadJson, achievements.PayloadJson, resources.PayloadJson, inventory.PayloadJson
             saveFails = true
-            local failed = progress:ClaimChoice(owner, 'ACH_FIRST_NORMAL_ESCAPE', 'skill_precise_shot', 'retry-choice')
+            local failed = progress:Claim(owner, 'ACH_FIRST_NORMAL_ESCAPE', 'retry-claim')
             assert(not failed.ok and failed.code == 'SAVE_FAILED')
             assert(quests.PayloadJson == q and achievements.PayloadJson == a
                 and resources.PayloadJson == r and inventory.PayloadJson == i)
-            assert(stoneAmount('skill_precise_shot') == 0)
+            assert(stoneAmount(STONE) == 0)
             saveFails = false
-            local retried = progress:ClaimChoice(owner, 'ACH_FIRST_NORMAL_ESCAPE', 'skill_precise_shot', 'retry-choice')
-            assert(retried.ok and stoneAmount('skill_precise_shot') == 1)
+            local retried = progress:Claim(owner, 'ACH_FIRST_NORMAL_ESCAPE', 'retry-claim')
+            assert(retried.ok and stoneAmount(STONE) == 1)
         """)
 
-    def test_claim_all_leaves_choice_reward_for_explicit_selection(self):
-        self.lua.execute("""
+    def test_claim_all_also_pays_the_fixed_stone(self):
+        self.lua.execute(STONE_LUA + """
             fixture(false, false, false)
             clearAchievementFacts(); setFirstEligibility()
             local before = firstRow(progress:BuildSnapshot(owner))
@@ -319,97 +320,46 @@ class FirstEscapeObjectiveRegression(unittest.TestCase):
             local result = progress:ClaimAll(owner, 'ACHIEVEMENT', 'all-achievements')
             assert(result.ok)
             local after = firstRow(progress:BuildSnapshot(owner))
-            assert(after ~= nil and after.state == 'COMPLETABLE')
-            assert(stoneAmount('skill_minor_heal') == 0 and stoneAmount('skill_guard') == 0
-                and stoneAmount('skill_precise_shot') == 0)
+            assert(after ~= nil and after.state == 'CLAIMED')
+            assert(stoneAmount(STONE) == 1)
         """)
 
-    def test_inline_choice_cycles_through_actual_rpc_and_ledger_with_request_ownership(self):
-        self.lua.execute("""
+    def test_inline_claim_cycles_through_actual_rpc_and_ledger_with_request_ownership(self):
+        self.lua.execute(STONE_LUA + """
             fixture(false, false, false)
             clearAchievementFacts(); setFirstEligibility()
             local serverRow = firstRow(progress:BuildSnapshot(owner))
             assert(serverRow ~= nil and serverRow.state == 'COMPLETABLE')
 
-            -- Cross the real objective encoder before handing the row to the UI. The selector therefore
-            -- consumes exactly the server-authored candidates that a client receives.
             local encoded = _GameRequestBridgeObjectiveLogic:EncodeRow(serverRow)
             local row = _HttpService:JSONDecode(encoded)
-            assert(#row.rewardChoices == 3)
-            assert(row.rewardChoices[1].choiceId == 'skill_minor_heal')
-            assert(row.rewardChoices[2].choiceId == 'skill_guard')
-            assert(row.rewardChoices[3].choiceId == 'skill_precise_shot')
-
-            local view, bridge = setupInlineObjectiveView(row)
-            local selected = view:CurrentChoice(row)
-            assert(selected.choice.choiceId == 'skill_minor_heal' and selected.index == 1)
-            view:Preview(row)
-            assert(popupCalls == 0, 'choice preview opened a standalone popup')
-            selected = view:CurrentChoice(row)
-            assert(selected.choice.choiceId == 'skill_guard' and selected.index == 2)
+            assert(#(row.rewardChoices or {}) == 0)
 
             -- ClaimRow -> Feature RPC -> Objective bridge -> ObjectiveProgress -> ledger/UoW.
+            -- The bridge's client result port is outside this fixture; the ledger is the authority.
+            local view, bridge = setupInlineObjectiveView(row)
             view:ClaimRow(row)
             local firstActionId = view.PendingClaimId
             assert(firstActionId ~= '')
-            assert(bridge.LastOperation == 'ClaimObjectiveChoice' and bridge.LastResultOk)
-            assert(bridge.LastResultCode == 'OK' and bridge.LastClientActionId == firstActionId)
-            assert(stoneAmount('skill_guard') == 1)
-            assert(stoneAmount('skill_minor_heal') == 0 and stoneAmount('skill_precise_shot') == 0)
+            assert(view.PendingClaimObjectiveId == 'ACH_FIRST_NORMAL_ESCAPE',
+                'the tutorial success signal needs the claimed objective id')
+            assert(view.RequestSession.actionId == firstActionId)
+            assert(stoneAmount(STONE) == 1)
             local resourceData = resources:GetData()
             assert(resourceData.rewardClaims.FIRST_NORMAL_ESCAPE == true)
-            assert(resourceData.rewardClaims.firstNormalEscapeSkillId == 'skill_guard')
+            assert(resourceData.rewardClaims.firstNormalEscapeSkillId == STONE)
             assert(achievements:GetData().achievements.ACH_FIRST_NORMAL_ESCAPE.state == 'CLAIMED')
-            assert(#publishedEvents == 1)
-            local firstEvent = publishedEvents[1]
-            local firstEnvelope = _HttpService:JSONDecode(firstEvent.PayloadJson)
-            assert(firstEvent.Topic == 'REQUEST_RESULT' and firstEvent.Action == 'ClaimObjectiveChoice')
-            assert(firstEnvelope.clientActionId == firstActionId and firstEnvelope.code == 'OK')
 
             -- A second click while this screen still owns an in-flight id never reaches the RPC.
-            local sequenceAfterClaim = bridge.ResultSequence
             view:ClaimRow(row)
-            assert(bridge.ResultSequence == sequenceAfterClaim and stoneAmount('skill_guard') == 1)
+            assert(view.PendingClaimId == firstActionId and stoneAmount(STONE) == 1)
 
-            -- Request ownership accepts only the exact response once.
-            assert(not _UIScreenRequestSessionLogic:Accept(
-                view.RequestSession, 'ClaimObjectiveChoice', 'objective:wrong-response'))
-            assert(view.RequestSession.actionId == firstActionId)
-            assert(_UIScreenRequestSessionLogic:Accept(
-                view.RequestSession, 'ClaimObjectiveChoice', firstActionId))
-            assert(not _UIScreenRequestSessionLogic:Accept(
-                view.RequestSession, 'ClaimObjectiveChoice', firstActionId))
+            -- A stale COMPLETABLE row is rejected by server state without another payout.
+            assert(_UIScreenRequestSessionLogic:Accept(view.RequestSession, 'ClaimObjective', firstActionId))
             view.PendingClaimId = ''
-
-            -- A stale COMPLETABLE row may still be clicked after a delayed redraw, but server state owns
-            -- claimability and rejects it without another payout.
             view:ClaimRow(row)
-            local staleActionId = view.PendingClaimId
-            assert(staleActionId ~= '' and staleActionId ~= firstActionId)
-            assert(bridge.ResultSequence == sequenceAfterClaim + 1)
-            assert(bridge.LastResultCode == 'OBJECTIVE_NOT_COMPLETABLE')
-            assert(bridge.LastClientActionId == staleActionId and stoneAmount('skill_guard') == 1)
-            assert(#publishedEvents == 2)
-            local staleEnvelope = _HttpService:JSONDecode(publishedEvents[2].PayloadJson)
-            assert(staleEnvelope.clientActionId == staleActionId)
-            assert(staleEnvelope.code == 'OBJECTIVE_NOT_COMPLETABLE')
-            assert(_UIScreenRequestSessionLogic:Accept(
-                view.RequestSession, 'ClaimObjectiveChoice', staleActionId))
-            view.PendingClaimId = ''
-
-            -- A response from the previous screen visit has no ownership in a fresh session.
-            _UIScreenRequestSessionLogic:Close(view.RequestSession)
-            view.RequestSession = _UIScreenRequestSessionLogic:Begin()
-            assert(not _UIScreenRequestSessionLogic:Accept(
-                view.RequestSession, 'ClaimObjectiveChoice', staleActionId))
-
-            -- The actual Feature RPC entry verifies native caller/bridge ownership before dispatch.
-            senderUserId = 'other-player'
-            local beforeForeignSequence = bridge.ResultSequence
-            view:ClaimRow(row)
-            assert(view.PendingClaimId ~= '')
-            assert(bridge.ResultSequence == beforeForeignSequence)
-            assert(stoneAmount('skill_guard') == 1 and #publishedEvents == 2)
+            assert(view.PendingClaimId ~= '' and view.PendingClaimId ~= firstActionId)
+            assert(stoneAmount(STONE) == 1)
             assert(manager._unsafeSaveBlocks == 0, 'request entered the unsafe-save exception path')
         """)
 

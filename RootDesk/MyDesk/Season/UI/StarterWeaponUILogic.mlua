@@ -15,6 +15,7 @@ script StarterWeaponUILogic extends Logic
 	property number WaitSeconds = 0
 	property boolean Pending = false
 	property table Choices = {}
+	property table ClaimedChoice = nil
 
 	@ExecSpace("ClientOnly")
 	method void InstallSnapshot(table snapshot)
@@ -131,6 +132,8 @@ script StarterWeaponUILogic extends Logic
 		if bridge == nil then return end
 		self.Waiting = true
 		self.WaitSeconds = 0
+		-- The shop result names no weapon, so the acquired overlay shows the choice that was sent.
+		self.ClaimedChoice = { templateId = choice.templateId, name = choice.name }
 		_GameRequestBridgeCharacterLogic:RequestClaimStarterWeapon(bridge, choice.templateId, "starter-claim-" .. _UtilLogic:NewGuid())
 		self:Close()
 	end

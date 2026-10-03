@@ -7,6 +7,8 @@ script UIPresentationFeatureCatalogLogic extends Logic
 			and self:BuildBGMTracks() ~= nil
 			and self:BuildBadgeDefinitions() ~= nil
 			and self:BuildTutorialCatalog() ~= nil
+			and self:BuildIntroCardCatalog() ~= nil
+			and self:BuildHelpOverlayCatalog() ~= nil
 	end
 
 	method table BuildTransitionRoutes()
@@ -89,16 +91,32 @@ script UIPresentationFeatureCatalogLogic extends Logic
 		return definitions
 	end
 
-	method table BuildTutorialCatalog()
-		-- Builds ordered tutorial flows with navigation, target-click, and domain-success completion modes.
-		local dataSet = _DataService:GetTable("TutorialStepData")
-		if dataSet == nil then return nil end
-		local allowedScreens = { PRODUCT_HOME = true, SCOUT = true, DUNGEON_EXPEDITION = true }
-		local allowedTargets = { ["HQ.SCOUT_BUTTON"] = true, ["SCOUT.SLOT_1_ACTION"] = true,
+	method boolean IsAllowedTutorialTarget(string targetKey)
+		-- Fixed semantic targets plus parameterized ones (`PREFIX:<id>`) whose id names a row, card or stone.
+		local fixedTargets = { ["HQ.SCOUT_BUTTON"] = true, ["SCOUT.SLOT_1_ACTION"] = true,
 			["SCOUT.SLOT_1_INSTANT"] = true, ["SCOUT.REVEAL_DISMISS"] = true,
 			["SCOUT.CLOSE"] = true, ["HQ.MANUAL_BUTTON"] = true,
 			["DISPATCH.DUNGEON_1"] = true, ["DISPATCH.CONFIRM"] = true,
-			["DISPATCH.MEMBER_LIST"] = true }
+			["DISPATCH.MEMBER_LIST"] = true, ["HQ.OBJECTIVES_BUTTON"] = true,
+			["HQ.MANAGEMENT_BUTTON"] = true, ["OBJECTIVES.ACHIEVEMENT_TAB"] = true,
+			["OBJECTIVES.CLOSE"] = true, ["MEMBER.SKILL_LOADOUT"] = true,
+			["LOADOUT.SLOT_1"] = true, ["LOADOUT.APPLY"] = true, NONE = true }
+		if fixedTargets[targetKey] == true then return true end
+		for _, prefix in ipairs({ "OBJECTIVES.CLAIM:", "MANAGEMENT.CARD:", "LOADOUT.STONE:" }) do
+			if string.sub(targetKey, 1, string.len(prefix)) == prefix and string.len(targetKey) > string.len(prefix) then
+				return true
+			end
+		end
+		return false
+	end
+
+	method table BuildTutorialCatalog()
+		-- Builds ordered tutorial flows with navigation, target-click, and domain-success completion modes.
+		-- A `NONE` target is a hidden waiting step: it never shows the overlay and only completes by navigation.
+		local dataSet = _DataService:GetTable("TutorialStepData")
+		if dataSet == nil then return nil end
+		local allowedScreens = { PRODUCT_HOME = true, SCOUT = true, DUNGEON_EXPEDITION = true,
+			MANUAL_DUNGEON = true, OBJECTIVES = true, MANAGEMENT = true, MEMBER_DETAIL = true }
 		local stepsByFlow = {}
 		local stepIndexById = {}
 		local lastOrderByFlow = {}
@@ -116,7 +134,8 @@ script UIPresentationFeatureCatalogLogic extends Logic
 					and completionMode ~= "SIGNAL") then return nil end
 			if completionMode == "TARGET_CLICK" and expectedAction ~= "" then return nil end
 			if completionMode ~= "TARGET_CLICK" and expectedAction == "" then return nil end
-			if allowedScreens[requiredScreen] ~= true or allowedTargets[targetKey] ~= true then return nil end
+			if allowedScreens[requiredScreen] ~= true or not self:IsAllowedTutorialTarget(targetKey) then return nil end
+			if targetKey == "NONE" and completionMode ~= "NAVIGATION" then return nil end
 			if stepIndexById[flowId .. ":" .. stepId] ~= nil then return nil end
 			if lastOrderByFlow[flowId] ~= nil and stepOrder <= lastOrderByFlow[flowId] then return nil end
 			lastOrderByFlow[flowId] = stepOrder
@@ -132,9 +151,78 @@ script UIPresentationFeatureCatalogLogic extends Logic
 		end
 		if stepsByFlow.FLOW_MAIN == nil or #stepsByFlow.FLOW_MAIN < 1 then return nil end
 		-- Old saves resume at the equivalent actionable step after the dispatch flow was simplified.
+		-- The opening scout steps moved to the end (2026-10-03); saves parked there start the first run.
 		stepIndexById["FLOW_MAIN:SELECT_SQUAD"] = stepIndexById["FLOW_MAIN:SELECT_DUNGEON"]
 		stepIndexById["FLOW_MAIN:START_MANUAL"] = stepIndexById["FLOW_MAIN:CONFIRM_MEMBERS"]
+		for _, retired in ipairs({ "OPEN_SCOUT", "RETURN_HOME", "START_SCOUT_1", "INSTANT_SCOUT_1", "DISMISS_SCOUT_1" }) do
+			if stepIndexById["FLOW_MAIN:" .. retired] == nil then
+				stepIndexById["FLOW_MAIN:" .. retired] = stepIndexById["FLOW_MAIN:ENTER_EXPEDITION"]
+			end
+		end
 		return { stepsByFlow = stepsByFlow, stepIndexById = stepIndexById }
+	end
+
+	method table BuildIntroCardCatalog()
+		-- First-entry cards: one card per screen, each with ordered localized pages.
+		local dataSet = _DataService:GetTable("FeatureIntroCardData")
+		if dataSet == nil then return nil end
+		local cardsByKey, cardKeyByScreen = {}, {}
+		for row = 1, dataSet:GetRowCount() do
+			local cardKey = dataSet:GetCell(row, "cardKey") or ""
+			local screen = dataSet:GetCell(row, "screen") or ""
+			local pageOrder = math.floor(tonumber(dataSet:GetCell(row, "pageOrder")) or 0)
+			local titleKey = dataSet:GetCell(row, "titleKey") or ""
+			local bodyKey = dataSet:GetCell(row, "bodyKey") or ""
+			if cardKey == "" or screen == "" or pageOrder < 1 or titleKey == "" or bodyKey == "" then return nil end
+			local card = cardsByKey[cardKey]
+			if card == nil then
+				if cardKeyByScreen[screen] ~= nil then return nil end
+				card = { cardKey = cardKey, screen = screen, pages = {}, lastOrder = 0 }
+				cardsByKey[cardKey] = card
+				cardKeyByScreen[screen] = cardKey
+			end
+			if card.screen ~= screen or pageOrder <= card.lastOrder then return nil end
+			card.lastOrder = pageOrder
+			if dataSet:GetCell(row, "enabled") == "true" then
+				table.insert(card.pages, { titleKey = titleKey, bodyKey = bodyKey })
+			end
+		end
+		return { cardsByKey = cardsByKey, cardKeyByScreen = cardKeyByScreen }
+	end
+
+	method table BuildHelpOverlayCatalog()
+		-- Per-screen help overlay: button anchors (or the screen's own help button) and ordered callouts.
+		local dataSet = _DataService:GetTable("HelpOverlayData")
+		if dataSet == nil then return nil end
+		local screens = {}
+		for row = 1, dataSet:GetRowCount() do
+			local screenKey = dataSet:GetCell(row, "screenKey") or ""
+			local order = math.floor(tonumber(dataSet:GetCell(row, "order")) or 0)
+			local rowKind = dataSet:GetCell(row, "rowKind") or ""
+			local targetPath = dataSet:GetCell(row, "targetPath") or ""
+			local titleKey = dataSet:GetCell(row, "titleKey") or ""
+			local bodyKey = dataSet:GetCell(row, "bodyKey") or ""
+			if screenKey == "" or order < 1 or string.sub(targetPath, 1, 4) ~= "/ui/" then return nil end
+			if rowKind == "CALLOUT" and (titleKey == "" or bodyKey == "") then return nil end
+			if rowKind ~= "CALLOUT" and rowKind ~= "ANCHOR" and rowKind ~= "NATIVE_BUTTON" then return nil end
+			local screen = screens[screenKey]
+			if screen == nil then
+				screen = { anchors = {}, callouts = {}, nativeButtonPath = "", lastOrder = 0 }
+				screens[screenKey] = screen
+			end
+			if order <= screen.lastOrder then return nil end
+			screen.lastOrder = order
+			if dataSet:GetCell(row, "enabled") == "true" then
+				if rowKind == "CALLOUT" then
+					table.insert(screen.callouts, { targetPath = targetPath, titleKey = titleKey, bodyKey = bodyKey })
+				elseif rowKind == "ANCHOR" then
+					table.insert(screen.anchors, targetPath)
+				else
+					screen.nativeButtonPath = targetPath
+				end
+			end
+		end
+		return screens
 	end
 
 	method boolean HasTutorialStep(string flowId, string stepId)

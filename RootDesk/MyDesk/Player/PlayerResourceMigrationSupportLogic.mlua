@@ -205,7 +205,7 @@ script PlayerResourceMigrationSupportLogic extends Logic
 			changed = true
 		end
 		if data.tutorialState == nil then
-			data.tutorialState = { schemaVersion = 1, flowId = "FLOW_MAIN", stepId = "OPEN_SCOUT",
+			data.tutorialState = { schemaVersion = 1, flowId = "FLOW_MAIN", stepId = "ENTER_EXPEDITION",
 				completed = false, skipped = false, grantGeneration = 1, rewardGranted = false }
 			changed = true
 		else
@@ -213,14 +213,16 @@ script PlayerResourceMigrationSupportLogic extends Logic
 			if tutorial.completed ~= true and tutorial.skipped ~= true
 				and (tutorial.stepId == "WELCOME_MANUAL" or tutorial.stepId == "SELECT_DUNGEON"
 					or tutorial.stepId == "CONFIRM_DISPATCH") then
-				tutorial.stepId = "OPEN_SCOUT"
+				tutorial.stepId = "ENTER_EXPEDITION"
 				changed = true
 			end
 			if tutorial.completed ~= true and tutorial.skipped ~= true
-				and (tutorial.stepId == "START_SCOUT_2" or tutorial.stepId == "INSTANT_SCOUT_2"
+				and (tutorial.stepId == "START_SCOUT_1" or tutorial.stepId == "INSTANT_SCOUT_1"
+					or tutorial.stepId == "DISMISS_SCOUT_1"
+					or tutorial.stepId == "START_SCOUT_2" or tutorial.stepId == "INSTANT_SCOUT_2"
 					or tutorial.stepId == "DISMISS_SCOUT_2" or tutorial.stepId == "START_SCOUT_3"
 					or tutorial.stepId == "INSTANT_SCOUT_3" or tutorial.stepId == "DISMISS_SCOUT_3") then
-				tutorial.stepId = "RETURN_HOME"
+				tutorial.stepId = "ENTER_EXPEDITION"
 				changed = true
 			end
 			if not _PlayerResourceSupportLogic:SupportIsNonNegativeInteger(tutorial.grantGeneration)
@@ -230,6 +232,11 @@ script PlayerResourceMigrationSupportLogic extends Logic
 			end
 			if type(tutorial.rewardGranted) ~= "boolean" then
 				tutorial.rewardGranted = tutorial.completed == true or tutorial.skipped == true
+				changed = true
+			end
+			-- First-entry feature cards are an optional set of seen card keys; drop any malformed value.
+			if tutorial.seenCards ~= nil and type(tutorial.seenCards) ~= "table" then
+				tutorial.seenCards = nil
 				changed = true
 			end
 		end

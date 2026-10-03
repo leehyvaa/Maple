@@ -13,11 +13,9 @@ script TutorialProgressSupportLogic extends Logic
 			return { ok = false, code = "TUTORIAL_GRANT_STALE", payloadJson = _HttpService:JSONEncode({ tutorialState = state }), version = 1 }
 		end
 		if state.rewardGranted ~= true then
-			local grant = resource:AddWalletOnce("tutorial-starter-grant:" .. tostring(currentGeneration),
-				{ scout_ticket = 1, scout_instant_ticket = 1 })
-			if grant.ok ~= true then resource:RestorePayload(previousPayload) return { ok = false, code = grant.code or "GRANT_FAILED", payloadJson = "{}", version = 1 } end
-			data = resource:CreateWorkingCopy()
-			state = data.tutorialState or state
+			-- The onboarding no longer pays scout tickets: the three fixed starters and the account's
+			-- starting meso cover the first expedition, and scouting is only introduced by a card.
+			-- The flag is still committed so existing clients wait for the same acknowledgement.
 			state.rewardGranted = true
 			state.grantGeneration = currentGeneration
 			data.tutorialState = state
@@ -56,7 +54,8 @@ script TutorialProgressSupportLogic extends Logic
 			return { ok = true, code = "STALE_IGNORED", payloadJson = _HttpService:JSONEncode({ tutorialState = previous }), version = 1 }
 		end
 		local state = { schemaVersion = 1, flowId = flowId, stepId = stepId, completed = completed,
-			skipped = skipped, grantGeneration = serverGeneration, rewardGranted = previous.rewardGranted == true }
+			skipped = skipped, grantGeneration = serverGeneration, rewardGranted = previous.rewardGranted == true,
+			seenCards = type(previous.seenCards) == "table" and previous.seenCards or nil }
 		data.tutorialState = state
 		data.dataVersion = (data.dataVersion or 0) + 1
 		resource:ApplySupportPayload({ payloadJson = _HttpService:JSONEncode(data) })
@@ -69,6 +68,39 @@ script TutorialProgressSupportLogic extends Logic
 			_LiveOpsAnalyticsLogic:RecordCommitted("tutorial_step_committed", owner.PlayerComponent.ProfileCode or "", {
 				flow = flowId, step = stepId, skipped = skipped and 1 or 0, generation = serverGeneration })
 		end)
+		return { ok = true, code = "OK", payloadJson = _HttpService:JSONEncode({ tutorialState = state }), version = 1 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MarkIntroCardSeen(Entity owner, string cardKey)
+		-- Records one first-entry feature card as seen so it is never shown again on any device.
+		-- Only authored card keys are accepted; a repeated key is an idempotent success.
+		local catalog = _UIPresentationFeatureCatalogLogic:BuildIntroCardCatalog()
+		if catalog == nil or catalog.cardsByKey[cardKey or ""] == nil then
+			return { ok = false, code = "INTRO_CARD_INVALID", payloadJson = "{}", version = 1 }
+		end
+		local resource = owner:GetComponent("script.PlayerResourceComponent")
+		local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if resource == nil or save == nil then return { ok = false, code = "DOMAIN_MISSING", payloadJson = "{}", version = 1 } end
+		local previousPayload = resource.PayloadJson
+		local data = resource:CreateWorkingCopy()
+		if data == nil or type(data.tutorialState) ~= "table" then
+			return { ok = false, code = "LOAD_NOT_READY", payloadJson = "{}", version = 1 }
+		end
+		local state = data.tutorialState
+		if type(state.seenCards) ~= "table" then state.seenCards = {} end
+		if state.seenCards[cardKey] == true then
+			return { ok = true, code = "ALREADY_SEEN", payloadJson = _HttpService:JSONEncode({ tutorialState = state }), version = 1 }
+		end
+		state.seenCards[cardKey] = true
+		data.dataVersion = (data.dataVersion or 0) + 1
+		resource:ApplySupportPayload({ payloadJson = _HttpService:JSONEncode(data) })
+		save:MarkDomainDirty(_PersistenceDomainRegistryLogic.ResourcesKey)
+		if not save:SaveAtomicKeysAndWait({ _PersistenceDomainRegistryLogic.ResourcesKey }, "TUTORIAL_INTRO_CARD") then
+			resource:RestorePayload(previousPayload)
+			return { ok = false, code = "SAVE_FAILED", payloadJson = "{}", version = 1 }
+		end
+		log("DE-TUTORIAL INTRO_CARD_SEEN card=" .. cardKey)
 		return { ok = true, code = "OK", payloadJson = _HttpService:JSONEncode({ tutorialState = state }), version = 1 }
 	end
 end

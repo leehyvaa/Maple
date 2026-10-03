@@ -1,0 +1,272 @@
+@Logic
+script HelpOverlayLogic extends Logic
+
+	property Entity ButtonLayer = "ba5baaa9-1e97-4ef7-8a15-a51813431735"
+	property ButtonComponent HelpButton = "03b72f5d-a848-42f9-9814-e0c3c0d436c5"
+	property Entity OverlayRoot = "25f1fb04-d672-4de0-a511-94426718db22"
+	property ButtonComponent DimButton = "5154390d-0080-4ddc-b890-f2a86c293f2f"
+	property TextGUIRendererComponent CloseHint = "424c95a0-cb2d-4cb3-8b1b-0d1544e02e4a"
+	property table Screens = nil
+	property table Handlers = {}
+	property string OpenScreen = ""
+	property number PollElapsed = 0
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Loads per-screen help data and wires the shared help button and the tap-to-close film.
+		self.Screens = _UIPresentationFeatureCatalogLogic:BuildHelpOverlayCatalog()
+		if isvalid(self.OverlayRoot) then self.OverlayRoot.Enable = false end
+		if self.HelpButton ~= nil and isvalid(self.HelpButton.Entity) then
+			self.HelpButton.Entity.Enable = false
+			self.HelpButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.p2.common.help.button")
+			self.Handlers.help = self.HelpButton.Entity:ConnectEvent(ButtonClickEvent, function() self:Toggle() end)
+		end
+		if self.DimButton ~= nil and isvalid(self.DimButton.Entity) then
+			self.Handlers.dim = self.DimButton.Entity:ConnectEvent(ButtonClickEvent, function() self:Close() end)
+		end
+		if self.Screens == nil then log_error("DE-HELP OVERLAY_CATALOG_INVALID") else log("DE-HELP OVERLAY_READY") end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean HasScreen(string screenKey)
+		-- True when the screen has at least one help callout (inline legacy help then stays hidden).
+		local screen = self.Screens ~= nil and self.Screens[screenKey or ""] or nil
+		return screen ~= nil and #screen.callouts > 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsOpen()
+		-- True while the help film covers the current screen.
+		return self.OpenScreen ~= ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Toggle()
+		-- The shared button and a screen's own help button both toggle the same overlay.
+		if self.OpenScreen ~= "" then self:Close() else self:Open() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Open()
+		-- Darkens the current screen and labels each visible feature with a short description.
+		local screenKey = _UIScreenStateLogic.CurrentScreen or ""
+		local screen = self.Screens ~= nil and self.Screens[screenKey] or nil
+		if screen == nil or #screen.callouts == 0 or not isvalid(self.OverlayRoot) then return end
+		if not _OnboardingPresentationGateLogic:IsScreenSettled() or _FeatureIntroCardLogic:IsOpen() then return end
+		self.OpenScreen = screenKey
+		self.OverlayRoot.Enable = true
+		-- Nested stretch roots can stay at their authored 100x100; size the film to the real screen first.
+		_UIViewportLayoutLogic:CoverScreen(self.OverlayRoot, 0)
+		if self.DimButton ~= nil and isvalid(self.DimButton.Entity) then _UIViewportLayoutLogic:CoverScreen(self.DimButton.Entity, 64) end
+		self.CloseHint.Text = _PresentationCopyCatalogLogic:Text("ui.p2.common.help.close_hint")
+		local shown = self:LayoutCallouts(screen.callouts)
+		if self.HelpButton ~= nil and isvalid(self.HelpButton.Entity) then self.HelpButton.Entity.Enable = false end
+		-- Alpha-only reveal: scaling the film would expose the screen edges while it grows.
+		_UIPresentationMotionLogic:Play(self.OverlayRoot, "FADE_IN")
+		log("DE-HELP OVERLAY_OPEN screen=" .. screenKey .. " callouts=" .. tostring(shown))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close()
+		-- Removes the film; the screen underneath keeps every selection it had.
+		if self.OpenScreen == "" then return end
+		self.OpenScreen = ""
+		if isvalid(self.OverlayRoot) then self.OverlayRoot.Enable = false end
+	end
+
+	@ExecSpace("ClientOnly")
+	method table LocalRect(Entity target, Entity space)
+		-- Projects an entity's world corners into the overlay's center-origin local space.
+		if not isvalid(target) or target.UITransformComponent == nil or not isvalid(space) then return nil end
+		local corners = target.UITransformComponent:GetWorldCorners()
+		if corners == nil or #corners < 4 then return nil end
+		local transform = space.UITransformComponent
+		local rect = { minX = 100000, maxX = -100000, minY = 100000, maxY = -100000 }
+		for _, corner in ipairs(corners) do
+			local point = transform:ToLocalPoint(Vector3(corner.x, corner.y, 0))
+			rect.minX = math.min(rect.minX, point.x)
+			rect.maxX = math.max(rect.maxX, point.x)
+			rect.minY = math.min(rect.minY, point.y)
+			rect.maxY = math.max(rect.maxY, point.y)
+		end
+		return rect
+	end
+
+	@ExecSpace("ClientOnly")
+	method Vector2 SpaceSize(Entity space)
+		-- Stretch containers may report RectSize (0,0); measure their rendered extent instead.
+		local rect = self:LocalRect(space, space)
+		if rect == nil then return Vector2.zero end
+		return Vector2(rect.maxX - rect.minX, rect.maxY - rect.minY)
+	end
+
+	@ExecSpace("ClientOnly")
+	method number OverlapArea(table a, table b)
+		-- Overlap area of two axis-aligned rectangles, 0 when they are apart.
+		local width = math.min(a.maxX, b.maxX) - math.max(a.minX, b.minX)
+		local height = math.min(a.maxY, b.maxY) - math.max(a.minY, b.minY)
+		if width <= 0 or height <= 0 then return 0 end
+		return width * height
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer LayoutCallouts(table callouts)
+		-- Frames every visible target, then places each label where it covers the fewest other features.
+		local size = self:SpaceSize(self.OverlayRoot)
+		local halfW, halfH = size.x / 2, size.y / 2
+		local padding, border, gap, margin = 8, 4, 14, 12
+		local targets = {}
+		for _, callout in ipairs(callouts) do
+			-- Six callout slots exist; later rows are skipped (no `break`, see Maker loop quirk).
+			local entity = #targets < 6 and _EntityService:GetEntityByPath(callout.targetPath) or nil
+			if isvalid(entity) and entity.EnabledInHierarchy and entity.VisibleInHierarchy then
+				local rect = self:LocalRect(entity, self.OverlayRoot)
+				if rect ~= nil and halfW > 0 then
+					rect.minX = math.max(-halfW + margin, rect.minX - padding)
+					rect.maxX = math.min(halfW - margin, rect.maxX + padding)
+					rect.minY = math.max(-halfH + margin, rect.minY - padding)
+					rect.maxY = math.min(halfH - margin, rect.maxY + padding)
+					if rect.maxX > rect.minX and rect.maxY > rect.minY then
+						table.insert(targets, { rect = rect, callout = callout })
+					end
+				end
+			end
+		end
+		local placed = {}
+		for index = 1, 6 do
+			local slot = self.OverlayRoot:GetChildByName("Callout" .. tostring(index))
+			local entry = targets[index]
+			if isvalid(slot) then slot.Enable = entry ~= nil end
+			if isvalid(slot) and entry ~= nil then
+				local rect = entry.rect
+				local cx, cy = (rect.minX + rect.maxX) / 2, (rect.minY + rect.maxY) / 2
+				local w, h = rect.maxX - rect.minX, rect.maxY - rect.minY
+				self:SetRect(slot:GetChildByName("Top"), cx, rect.maxY, w, border)
+				self:SetRect(slot:GetChildByName("Bottom"), cx, rect.minY, w, border)
+				self:SetRect(slot:GetChildByName("Left"), rect.minX, cy, border, h)
+				self:SetRect(slot:GetChildByName("Right"), rect.maxX, cy, border, h)
+				local label = slot:GetChildByName("Label")
+				local labelSize = label.UITransformComponent.RectSize
+				local lw, lh = labelSize.x / 2, labelSize.y / 2
+				local candidates = {
+					Vector2(cx, rect.minY - gap - lh), Vector2(cx, rect.maxY + gap + lh),
+					Vector2(rect.maxX + gap + lw, cy), Vector2(rect.minX - gap - lw, cy), Vector2(cx, cy) }
+				local best, bestCost = nil, -1
+				for _, candidate in ipairs(candidates) do
+					local x = math.max(-halfW + margin + lw, math.min(halfW - margin - lw, candidate.x))
+					local y = math.max(-halfH + margin + lh, math.min(halfH - margin - lh, candidate.y))
+					local box = { minX = x - lw, maxX = x + lw, minY = y - lh, maxY = y + lh }
+					local cost = 0
+					for _, other in ipairs(targets) do cost += self:OverlapArea(box, other.rect) end
+					for _, other in ipairs(placed) do cost += self:OverlapArea(box, other) * 2 end
+					-- Strict `<` keeps the earliest (preferred: below, above, right, left) of equal-cost spots.
+					if best == nil or cost < bestCost then best, bestCost = box, cost end
+				end
+				table.insert(placed, best)
+				label.UITransformComponent.anchoredPosition = Vector2((best.minX + best.maxX) / 2, (best.minY + best.maxY) / 2)
+				label:GetChildByName("Title").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(entry.callout.titleKey)
+				label:GetChildByName("Body").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(entry.callout.bodyKey)
+			end
+		end
+		return #targets
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetRect(Entity entity, number x, number y, number width, number height)
+		-- Places one highlight bar in the overlay's center-origin space.
+		if not isvalid(entity) or entity.UITransformComponent == nil then return end
+		entity.UITransformComponent.anchoredPosition = Vector2(x, y)
+		entity.UITransformComponent.RectSize = Vector2(math.max(0, width), math.max(0, height))
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ShouldShowButton(table screen)
+		-- The shared button appears only on help-enabled screens that are not already covered.
+		if screen == nil or #screen.callouts == 0 or screen.nativeButtonPath ~= "" then return false end
+		if self.OpenScreen ~= "" or _FeatureIntroCardLogic:IsOpen() then return false end
+		if isvalid(_NoticePopupLogic.PopupRoot) and _NoticePopupLogic.PopupRoot.Enable then return false end
+		if isvalid(_TutorialFlowLogic.TutorialRoot) and _TutorialFlowLogic.TutorialRoot.Enable then return false end
+		return _OnboardingPresentationGateLogic:IsScreenSettled()
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean PositionButton(table screen)
+		-- Sits just right of the screen's top-left chrome (back/home or title). Returns false while no anchor
+		-- is measurable, so the button is never shown at its authored center or a guessed corner.
+		local button = self.HelpButton.Entity
+		self._T.buttonPlaced = false
+		_UIViewportLayoutLogic:CoverScreen(self.ButtonLayer, 0)
+		local size = self:SpaceSize(self.ButtonLayer)
+		if size.x <= 200 or size.y <= 200 then return false end
+		local halfW, halfH = size.x / 2, size.y / 2
+		local half = button.UITransformComponent.RectSize.x / 2
+		local x, y = 0, 0
+		local bestRight = -100000
+		for _, path in ipairs(screen.anchors) do
+			local anchor = _EntityService:GetEntityByPath(path)
+			if isvalid(anchor) and anchor.EnabledInHierarchy and anchor.VisibleInHierarchy then
+				local rect = self:LocalRect(anchor, self.ButtonLayer)
+				if rect ~= nil and rect.maxX > rect.minX and rect.maxX > bestRight then
+					bestRight = rect.maxX
+					x, y = rect.maxX + 16 + half, (rect.minY + rect.maxY) / 2
+				end
+			end
+		end
+		if bestRight <= -100000 then return false end
+		x = math.max(-halfW + half, math.min(halfW - half, x))
+		y = math.max(-halfH + half, math.min(halfH - half, y))
+		button.UITransformComponent.anchoredPosition = Vector2(x, y)
+		self._T.buttonPlaced = true
+		local last = self._T.lastButtonPosition
+		self._T.lastButtonPosition = Vector2(x, y)
+		-- Layout settles a frame after CoverScreen/screen entry; show only once two polls agree.
+		return last ~= nil and math.abs(last.x - x) < 1 and math.abs(last.y - y) < 1
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Follows the current screen: shows or places the button and drops the film when the screen changes.
+		self.PollElapsed += delta
+		if self.PollElapsed < 0.1 then return end
+		self.PollElapsed = 0
+		if self.Screens == nil then return end
+		if self.OpenScreen ~= "" and (self.OpenScreen ~= _UIScreenStateLogic.CurrentScreen
+			or not _UITransitionStatusLogic:IsIdle()) then self:Close() end
+		if self.HelpButton == nil or not isvalid(self.HelpButton.Entity) then return end
+		local screen = self.Screens[_UIScreenStateLogic.CurrentScreen or ""]
+		-- Place first, then reveal: enabling before placement flashed the button at the screen center.
+		local allowed = self:ShouldShowButton(screen)
+		if not allowed then self._T.lastButtonPosition = nil end
+		local settled = allowed and self:PositionButton(screen)
+		-- Settling gates only the first reveal; a visible button keeps following its anchor without blinking.
+		local keep = allowed and self.HelpButton.Entity.Enable and self._T.lastButtonPosition ~= nil and self._T.buttonPlaced == true
+		self.HelpButton.Entity.Enable = settled or keep
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnLocalizationChanged(UIPresentationEvent event)
+		-- Re-labels an open overlay and the button after a language change.
+		if event.Topic ~= "LOCALIZATION" or event.Action ~= "LOCALE_CHANGED" then return end
+		if self.HelpButton ~= nil and isvalid(self.HelpButton.Entity) then
+			self.HelpButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.p2.common.help.button")
+		end
+		if self.OpenScreen ~= "" then
+			self:Close()
+			self:Open()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases the button and film bindings.
+		if self.Handlers.help ~= nil and self.HelpButton ~= nil and isvalid(self.HelpButton.Entity) then
+			self.HelpButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.help)
+		end
+		if self.Handlers.dim ~= nil and self.DimButton ~= nil and isvalid(self.DimButton.Entity) then
+			self.DimButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.dim)
+		end
+		self.Handlers = {}
+	end
+
+end
