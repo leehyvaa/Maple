@@ -28,12 +28,13 @@
 
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
-| `READY` | Snapshot contains incomplete `FLOW_MAIN` | `rewardGranted != true` | Acknowledge the onboarding start once for the current `grantGeneration` (no items; starting meso comes from account creation), persist | `STEP_ENTER_EXPEDITION` |
+| `READY` | Snapshot contains incomplete `FLOW_MAIN` | `rewardGranted != true` | Acknowledge the onboarding start once for the current `grantGeneration` (no items; starting meso comes from account creation), persist. A failed acknowledgement (e.g. `FEATURE_DISABLED` while the server has not read its operational switches yet) retries after `UIPresentationRuleData.TUTORIAL_GRANT_RETRY_SECONDS` | `STEP_ENTER_EXPEDITION` |
 | `STEP_ENTER_EXPEDITION` | Expedition entry navigation is observed | Expected action matches; DUNGEON_SELECT card closed | Persist next step | `STEP_SELECT_DUNGEON` |
-| `STEP_SELECT_DUNGEON` | Dungeon selection emits `DISPATCH_DUNGEON_SELECTED` | Selected dungeon is valid | Persist next step | `STEP_CONFIRM_DUNGEON` |
+| `STEP_SELECT_DUNGEON` | Selecting `DUN_LOW_FOREST` emits `DISPATCH_DUNGEON_SELECTED:DUN_LOW_FOREST` | Target `DISPATCH.DUNGEON:DUN_LOW_FOREST` is the listed button of that dungeon (LOWER grade tab) | Persist next step | `STEP_CONFIRM_DUNGEON` |
 | `STEP_CONFIRM_DUNGEON` | Dungeon confirmation emits `DISPATCH_DUNGEON_CONFIRMED` | Dispatch screen is in dungeon phase | Persist next step | `STEP_SELECT_MEMBERS` |
 | `STEP_SELECT_MEMBERS` | Required member count emits `DISPATCH_MEMBERS_READY` | Members are valid and selectable | Persist next step | `STEP_CONFIRM_MEMBERS` |
-| `STEP_CONFIRM_MEMBERS` | `OPEN_MANUAL` navigation is observed | Manual mode route succeeds | Persist next step | `STEP_FINISH_FIRST_RUN` |
+| `STEP_CONFIRM_MEMBERS` | `OPEN_MANUAL` navigation is observed | Manual mode route succeeds; the server rigs this guided run so one PORT rest node lies within `ExplorationNumericRuleData.TUTORIAL_REST_MAX_START_HOPS` (2) of the start | Persist next step | `STEP_MOVE_NODE` |
+| `STEP_MOVE_NODE` | The map renders the party on a new node of the same run (`MANUAL_PARTY_MOVED`) | Message-only step (`MESSAGE:MANUAL.JOURNAL`): the panel sits on the journal, no dimmer and no forced click | Persist next step | `STEP_FINISH_FIRST_RUN` |
 | `STEP_FINISH_FIRST_RUN` | `SHOW_MANUAL_SETTLEMENT` navigation, or the client is back on `PRODUCT_HOME` | Hidden waiting step (`targetKey=NONE`): never dims the screen | Persist next step | `STEP_OPEN_OBJECTIVES` |
 | `STEP_OPEN_OBJECTIVES` | `OPEN_OBJECTIVES` navigation is observed | Objectives button visible | Persist next step | `STEP_OPEN_ACHIEVEMENTS` |
 | `STEP_OPEN_ACHIEVEMENTS` | Achievement tab clicked | Target handler generation matches | Persist next step | `STEP_CLAIM_FIRST_EXPEDITION` |
@@ -47,7 +48,7 @@
 | `STEP_EQUIP_SKILL_STONE` | `UseSkillStone` success emits `SKILL_STONE_EQUIPPED` | Apply pressed twice (confirm) | Persist next step | `STEP_RETURN_HOME_AFTER_EQUIP` |
 | `STEP_RETURN_HOME_AFTER_EQUIP` | `OPEN_PRODUCT_HOME` navigation is observed | Hidden step (`targetKey=NONE`); after 1.2 s on `MEMBER_DETAIL` with an idle transition and no loadout request, the tutorial closes the loadout popup and navigates home itself | Persist next step | `STEP_VISIT_SCOUT` |
 | `STEP_VISIT_SCOUT` | `OPEN_SCOUT` navigation is observed | Expected action and screen match (recruiting is not forced) | Persist completed state, hide overlay; the `ui.p2.common.tutorial.complete` notice waits until the SCOUT first-entry card is closed | `COMPLETED` |
-| Any active step | First-entry card open/pending, help overlay open, loading illustration or transition visible | `OnboardingPresentationGateLogic` / `FeatureIntroCardLogic.IsBlockingTutorial` | Hide overlay without mutating progress | Same step |
+| Any active step | First-entry card open/pending (including a raised dungeon node card), help overlay open, loading illustration or transition visible | `OnboardingPresentationGateLogic` / `FeatureIntroCardLogic.IsBlockingTutorial` | Hide overlay without mutating progress | Same step |
 | Any active step | Skip button | Flow allows skip | Persist skipped state and hide overlay | `SKIPPED` |
 | Any active step | Target or screen not ready | Required screen ownership or semantic target cannot be resolved yet | Hide overlay without mutating progress; after navigation advancement retry screen ownership and target resolution every 0.2 seconds | Same step |
 | Any active step | Target wait reaches 10 seconds | Target is still unavailable | Log `TARGET_WAITING`; keep waiting without marking completed or skipped | Same step |
@@ -318,9 +319,11 @@ Settlement materializes schema-v2 recovered resources only through the existing 
 
 | Current state | Trigger | Guard | Side effect | Next state |
 |---|---|---|---|---|
-| `CLOSED` | 공용 ? 버튼(또는 탐험 화면 [도움말] → `ManualExplorationUILogic.OpenRuleCodex`) | 현재 화면에 `HelpOverlayData` callout 존재, 전환·로딩·첫 진입 카드 없음 | 반투명 필름 표시, 보이는 대상만 최대 6개 강조·라벨 배치. 화면 소유권·선택 상태는 바꾸지 않음 | `OPEN` |
-| `OPEN` | 필름 탭, 같은 버튼 재탭, 화면 변경 또는 전환 시작 | 없음 | 필름 숨김 | `CLOSED` |
+| `CLOSED` | 공용 ? 버튼(또는 탐험 화면 [도움말] → `ManualExplorationUILogic.OpenRuleCodex`) | 현재 화면에 `HelpOverlayData` callout 존재, 전환·로딩·첫 진입 카드 없음 | 반투명 필름 표시, 보이는 대상으로 단계 목록을 만들고 1단계 강조·설명 카드 배치. 화면 소유권·선택 상태는 바꾸지 않음 | `OPEN` |
+| `OPEN` | 필름 탭 | 현재 단계 < 전체 단계 | 다음 단계 강조·설명 카드로 교체(`OVERLAY_STEP`) | `OPEN` |
+| `OPEN` | 마지막 단계에서 필름 탭, 같은 버튼 재탭, 화면 변경 또는 전환 시작 | 없음 | 필름 숨김, 단계 초기화 | `CLOSED` |
 | `CARD_IDLE` | 화면이 안정되고 `FeatureIntroCardData`에 미확인 카드가 있음 | 계정 스냅샷의 `tutorialState.seenCards` 수신 완료, 도움말 오버레이 닫힘 | 카드 1쪽 표시, 강제 튜토리얼 오버레이 대기 | `CARD_OPEN` |
+| `CARD_IDLE` | `RaiseTrigger("MANUAL_DUNGEON:NODE_*")` — 탐험 지도가 파티를 그 종류 노드에 처음 그림(`ManualNodeGuideLogic`) | 같은 카드가 미확인이고 대기열에 없음 | 도착 순서대로 대기열에 넣음. 기능 노드는 `NODE_COOLDOWN` 카드도 뒤에 넣음. 호스트 화면(`MANUAL_DUNGEON`)이 안정되면 위 행처럼 표시 | `CARD_IDLE` → `CARD_OPEN` |
 | `CARD_OPEN` | 마지막 쪽 [확인] | 없음 | 로컬 확인 표시 후 `RequestMarkIntroCardSeen` 저장(`TutorialIntroCard` 결과로 서버 상태 병합) | `CARD_IDLE` |
 | `CARD_OPEN` | 화면 이탈 | 없음 | 확인 표시 없이 숨김(다음 방문 때 다시 표시) | `CARD_IDLE` |
 
@@ -834,7 +837,7 @@ SKILL_LOADOUT_POPUP의 최신 조회에서 대원이 사라지거나 snapshot �
 
 테마 처리는 클라이언트 표시 전용이며 전투 상태·배치·피해·보상을 변경하지 않는다. Maker 화면 검증은 남아 있다.
 
-전투 조작·원거리 기본 공격 수정(2026-10-01): 준비 화면에서 첫 클릭/탭은 대원 선택만 하고, 이어서 원하는 왼쪽 칸을 눌러 이동한다. 선택한 대원을 다시 클릭/탭하면 스킬 창을 연다. 드래그는 원래 선택 상태를 기억해 짧은 첫 탭이 스킬 창 열기로 오인되지 않으며, 놓기·자리 교환은 기존 배치 커밋 경로를 사용한다. 활의 ARROW 기본 공격은 shoot1 Onetime과 화살 클립을, 스태프의 MAGIC 기본 공격은 마법탄을 사용한다. 각 basicAttackId의 PROJECTILE cue에서 한 번 발사하며 아바타 동작 종료 신호를 기다리지 않는다. 피해·사망은 서버 확정 및 최소 0.25초 비행 완료 뒤 반영한다.
+전투 조작·원거리 기본 공격 수정(2026-10-01): 준비 화면의 대원 이동은 드래그로만 한다(2026-10-03 갱신: 칸 클릭 이동 폐지). 대원을 눌러 끌면 들어 올려져 따라오고, 빈 왼쪽 칸에 놓으면 이동, 다른 대원 위나 그 칸에 놓으면 자리를 교환한다. 끌지 않고 누른 뒤 떼면 그 대원의 스킬 창을 연다. 놓기·자리 교환은 기존 배치 커밋 경로를 사용한다. 활의 ARROW 기본 공격은 shoot1 Onetime과 화살 클립을, 스태프의 MAGIC 기본 공격은 마법탄을 사용한다. 각 basicAttackId의 PROJECTILE cue에서 한 번 발사하며 아바타 동작 종료 신호를 기다리지 않는다. 피해·사망은 서버 확정 및 최소 0.25초 비행 완료 뒤 반영한다.
 
 ### 2026-10-02 ??? ?? ??
 
