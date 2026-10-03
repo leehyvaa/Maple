@@ -820,7 +820,19 @@ script ManualExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Poll()
 		-- Delegates Poll while this class preserves its public compatibility boundary.
+		self:SyncPartyHudForModals()
 		_ManualExplorationRequestPollSupportLogic:SupportPoll("default")
+	end
+	@ExecSpace("ClientOnly")
+	method void SyncPartyHudForModals()
+		-- The party HUD is its own UI group drawn above this screen, so it cannot sit under the map's modal
+		-- roots; it hides while one of them is open (playtest 2026-10-02: the rail stayed bright over the dim).
+		local open = false
+		for _, root in ipairs({ self.EncounterRoot, self.EventRoot, self.NodeFunctionChoiceRoot,
+			self.AbandonConfirmRoot, self.ActivityRoot }) do
+			if isvalid(root) and root.EnabledInHierarchy then open = true end
+		end
+		_PartyStatusHudUILogic:SetMapHudSuppressed(open)
 	end
 	@ExecSpace("ClientOnly")
 	method void HandleRequestResult(string operation, table resultEnvelope)
@@ -844,9 +856,8 @@ script ManualExplorationUILogic extends Logic
 	end
 	@ExecSpace("ClientOnly")
 	method void OpenRuleCodex()
-		-- Opens the exploration rules without replacing the active run or map-node session.
-		_UIScreenStateLogic:Navigate("OPEN_RULE_CODEX", _HttpService:JSONEncode({
-			topicKey = "EXPLORATION_ADVICE", returnAction = "RESUME_MANUAL" }))
+		-- Toggles the one-screen help overlay; the run and map-node session stay untouched underneath.
+		_HelpOverlayLogic:Toggle()
 	end
 	@ExecSpace("ClientOnly")
 	method void ApplyDungeonTheme()
@@ -884,9 +895,8 @@ script ManualExplorationUILogic extends Logic
 				local size = track.UITransformComponent.RectSize
 				fill.UITransformComponent.RectSize = Vector2(math.max(0, size.x - 8) * ratio, math.max(0, size.y - 8))
 				fill.Enable = ratio > 0
-				if not _DungeonUISkinLogic:ApplyFoodFill(fill, ratio <= 0.35) then
-					fill.SpriteGUIRendererComponent.Color = ratio <= 0.35 and Color(0.89, 0.41, 0.25, 1) or Color(0.91, 0.67, 0.25, 1)
-				end
+				-- The fill stays the authored solid strip; only its tint signals low supplies.
+				fill.SpriteGUIRendererComponent.Color = ratio <= 0.35 and Color(0.89, 0.41, 0.25, 1) or Color(0.91, 0.67, 0.25, 1)
 			end
 			-- The track is reordered above its siblings at runtime; keep the food count readable on top of the gauge.
 			_UILogic:SetSiblingIndex(self.HeaderSupplyText.Entity.UITransformComponent, 1000000)

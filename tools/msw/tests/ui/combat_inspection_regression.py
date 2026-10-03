@@ -50,6 +50,16 @@ class InspectionProjection(unittest.TestCase):
             assert(not find(after.effects,r.key))
         ''')
 
+    def test_move_speed_shows_effective_slow_without_mutating_unit(self):
+        # Playtest 2026-10-02: a slow changed movement but the panel kept the stat value.
+        self.h.lua.execute('''
+            fresh()
+            a.v2MoveSpeedBp=1000;a.statuses={SLOW={magnitudeBp=3000,expireTick=99}};a.evolutionSlowBp=500
+            local state=a.combatStatusState
+            assert(q:Build(a,units,1).stats.v2MoveSpeedBp==-2000)
+            assert(a.combatStatusState==state,'projection must not rebind status buckets')
+        ''')
+
     def test_dead_clear_and_hp_only_dedup_and_stable_signature(self):
         self.h.lua.execute('''
             fresh();q:Publish(units,cues,1);local n=#cues
@@ -234,12 +244,12 @@ class InspectionClient(unittest.TestCase):
             local row=p:Find('/Selected'):GetChildByName('StatRow1')
             local value=row:GetChildByName('Value').TextGUIRendererComponent
             local arrow=row:GetChildByName('Direction')
-            assert(value.Text=='100' and value.FontColor.b==.8)
+            assert(value.Text=='100 (-5)' and value.FontColor.b==.8)
             assert(arrow.Enable and arrow.UITransformComponent.UIRotation.z==180)
             local buff={key='buff',skillId='test',kind='BUFF',count=1,cap=0,expireTick=0}
             local debuff={key='debuff',skillId='test',kind='DEBUFF',count=1,cap=0,expireTick=0}
             p:Apply({type='INSPECTION',unitId='mob',tick=11,inspection={stats={attack=130},effects={buff,debuff}}})
-            assert(value.Text=='130' and value.FontColor.r==.82)
+            assert(value.Text=='130 (+25)' and value.FontColor.r==.82)
             assert(arrow.Enable and arrow.UITransformComponent.UIRotation.z==0)
             local down=slot:GetChildByName('Direction')
             local up=p:Find('/Selected'):GetChildByName('Slot2'):GetChildByName('Direction')

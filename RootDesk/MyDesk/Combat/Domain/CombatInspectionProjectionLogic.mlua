@@ -10,6 +10,11 @@ script CombatInspectionProjectionLogic extends Logic
 			"v2SkillDamageBp", "manaGuardBp", "maxHp", "maxMp"}) do
 			result[key] = unit[key] or 0
 		end
+		-- Movement uses the stat bonus minus the strongest slow (PlacementCombatGridLogic.Approach), so the
+		-- panel shows the same effective rate; a slow then lowers the value and paints it as a debuff.
+		-- Reads the STATUS alias directly: CombatStatusLogic.State would rebind the unit's buckets.
+		local slow=(unit.statuses or {}).SLOW
+		result.v2MoveSpeedBp=(unit.v2MoveSpeedBp or 0)-math.max(slow~=nil and slow.magnitudeBp or 0,unit.evolutionSlowBp or 0)
 		result.healingReductionBp=math.max(unit.v2HealingReductionBp or 0,unit.evolutionHealReductionBp or 0,unit.monsterHealReductionBp or 0)
 		result.healingDoneBp=(unit.modifiers or {}).healingDoneBp or 0
 		result.attackSpeedBonusBp=(unit.uniqueHasteBp or 0)+(unit.v2AttackSpeedBp or 0)
@@ -82,7 +87,7 @@ script CombatInspectionProjectionLogic extends Logic
 				for key, entry in pairs(group.data or {}) do
 					if entry.expireTick>tick and (entry.charges==nil or entry.charges>0 or key=="SKILL_GUARD" or key=="HIT_COUNTER") then
 						local values={}
-						for field,value in pairs(entry.op or entry) do
+						for field,value in pairs(type(entry.op)=="table" and entry.op or entry) do
 							if type(value)=="number" and field~="expireTick" and field~="ready" then values[field]=value end
 						end
 						self:Add(rows,group.name..":"..key,entry.id or key,entry.sourceId,group.kind,

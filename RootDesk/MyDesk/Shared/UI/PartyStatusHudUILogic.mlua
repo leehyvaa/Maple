@@ -74,6 +74,11 @@ script PartyStatusHudUILogic extends Logic
 			bindReplayUnit = function(unitId, partyId, memberIndex)
 				self:BindReplayUnit(unitId, partyId, memberIndex)
 			end,
+			mapReplayUnit = function(unitId, rivalMode)
+				-- Combat skill rows under the portraits use the same slot mapping as HP/status cues.
+				if self.Owner ~= "MANUAL_REPLAY" then return nil end
+				return self:MapReplayUnit(unitId, rivalMode)
+			end,
 			enterManualReplay = function(contextHint, presentationKind)
 				self:EnterManualReplay(contextHint, presentationKind)
 			end,
@@ -162,6 +167,26 @@ script PartyStatusHudUILogic extends Logic
 		end
 		if not Environment:IsPublishedPlay() then log("DE-HUD OWNER=MANUAL_MAP playerRows=" .. tostring(#playerRows)
 			.. " rivalRows=" .. tostring(rivalVisible and #rivalRows or 0)) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetMapHudSuppressed(boolean suppressed)
+		-- Hides the map HUD while a map modal is open and restores only what this call hid.
+		if self.Owner ~= "MANUAL_MAP" or not isvalid(self.ScreenRoot) then
+			self._T.MapHudSuppressed = false
+			return
+		end
+		if suppressed then
+			if self.ScreenRoot.Enable then
+				self.ScreenRoot.Enable = false
+				self._T.MapHudSuppressed = true
+				log("DE-HUD MAP_MODAL suppressed=true")
+			end
+		elseif self._T.MapHudSuppressed == true then
+			self.ScreenRoot.Enable = true
+			self._T.MapHudSuppressed = false
+			log("DE-HUD MAP_MODAL suppressed=false")
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -265,6 +290,9 @@ script PartyStatusHudUILogic extends Logic
 			if isvalid(card) then
 				local name = card:GetChildByName("Name")
 				if isvalid(name) then name.Enable = exploration end
+				-- Combat-only skill row (CombatInspectionPresenterLogic.HudSkills) never shows on the map rail.
+				local skills = card:GetChildByName("Skills")
+				if isvalid(skills) and exploration then skills.Enable = false end
 				table.insert(layouts, {entity = card, x = 20, y = -64 - (index - 1) * 140, w = 304, h = 132})
 				table.insert(layouts, {entity = name, x = 132, y = -12, w = 92, h = 32})
 				table.insert(layouts, {entity = card:GetChildByName("PortraitFrame"), x = 10, y = -10, w = 112, h = 112})

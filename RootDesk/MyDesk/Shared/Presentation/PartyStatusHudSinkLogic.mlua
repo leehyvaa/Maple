@@ -105,6 +105,14 @@ script PartyStatusHudSinkLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table MapReplayUnit(string unitId, boolean rivalMode)
+		-- Resolves a replay unit to its HUD portrait slot {side,index} (observer bindings first), or nil.
+		local handlers = self.Handlers
+		if handlers == nil or handlers.mapReplayUnit == nil then return nil end
+		return handlers.mapReplayUnit(unitId, rivalMode)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ClearCombatStatuses(string reason)
 		-- Combat replay released; the screen decides what "cleared" means for its slots.
 		local handlers = self.Handlers

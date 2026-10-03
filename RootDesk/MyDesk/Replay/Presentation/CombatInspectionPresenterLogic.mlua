@@ -8,7 +8,7 @@ script CombatInspectionPresenterLogic extends Logic
 	property table Visuals = {}
 	property table SeenProcs = {}
 	property table PartyOrder = {}
-	property integer PartyPage = 1
+	property table HudRows = {}
 	property string SelectedId = ""
 	property string BossId = ""
 	property string HoverSlot = ""
@@ -58,17 +58,7 @@ script CombatInspectionPresenterLogic extends Logic
 			end
 		end
 		self:RefreshSpeedControls()
-		local partyPage=self:Find("/PartySkills/NextPage")
-		if isvalid(partyPage) then
-			local subscription=partyPage:ConnectEvent(ButtonClickEvent,function(event)
-				if not self:CanInspect() then return end
-				self.PartyPage=self.PartyPage%math.max(1,math.ceil(#self.PartyOrder/3))+1
-				self.HoverSlot=""
-				_ExpeditionPresentationUILogic:PlayClick()
-				self:Refresh()
-			end)
-			table.insert(self.Connections,{entity=partyPage,event=ButtonClickEvent,subscription=subscription})
-		end
+		_CombatSkillCastFeedPresenterLogic:Begin(overlay)
 		for _,name in ipairs({"Boss","Selected"}) do
 			local panelName=name
 			local action=self:Find("/"..name.."/Action")
@@ -111,13 +101,18 @@ script CombatInspectionPresenterLogic extends Logic
 		end
 		for _,entry in pairs(self.Slots) do if isvalid(entry.entity) then entry.entity.Enable=false end end
 		self:ClearBursts()
+		_CombatSkillCastFeedPresenterLogic:Stop()
 		local overlay=self:Find("")
 		if isvalid(overlay) then overlay.Enable=false end
-		local partyPanel=self:Find("/PartySkills")
-		if isvalid(partyPanel) then partyPanel.Enable=false end
+		-- The HUD portraits outlive the battle (exploration map), so their skill rows are hidden explicitly.
+		for _,row in pairs(self.HudRows) do if isvalid(row) then row.Enable=false end end
+		if isvalid(self._T.tooltipPanel) then self._T.tooltipPanel.Enable=false end
+		self._T.tooltipPanel=nil
+		-- Replay unit ids (C01...) are reused by the next battle with other characters.
+		self._T.castPortraits={}
 		self.Records,self.Connections,self.Slots,self.Visuals={},{},{},{}
 		self.SeenProcs={}
-		self.PartyOrder={} self.PartyPage=1
+		self.PartyOrder={} self.HudRows={}
 		self.Pages={Boss=1,Selected=1}
 		self.StatPages={Boss=1,Selected=1}
 		self._T["portrait:Boss"],self._T["portrait:Selected"]=nil,nil
@@ -183,7 +178,7 @@ script CombatInspectionPresenterLogic extends Logic
 	method void InspectAt(Vector2 screenPoint)
 		-- Test the visible actor rect, independent of transparent UI touch delivery.
 		if not self:CanInspect() then return end
-		for _,name in ipairs({"Boss","Selected","Tooltip","ReplayControls","PartySkills"}) do
+		for _,name in ipairs({"Boss","Selected","Tooltip","ReplayControls"}) do
 			if self:ContainsPoint(self:Find("/"..name),screenPoint) then return end
 		end
 		local selected,distance="",math.huge
@@ -343,6 +338,16 @@ script CombatInspectionPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string StatDelta(table entry, string field, boolean percent)
+		-- Signed change since battle opening; ASCII so it reads in every font (the polygon arrow never drew).
+		local current=((entry.data or {}).stats or {})[field]
+		local base=(entry.base or {})[field]
+		if current==nil or base==nil or current==base then return "" end
+		local delta=(current-base)/(percent and 100 or 1)
+		return " ("..(delta>0 and "+" or "-")..self:Number(math.abs(delta))..(percent and "%" or "")..")"
+	end
+
+	@ExecSpace("ClientOnly")
 	method integer StatDirection(table entry, string field)
 		-- Net benefit against battle opening; harmful reduction/weakening fields reverse polarity.
 		local current=((entry.data or {}).stats or {})[field]
@@ -399,7 +404,7 @@ script CombatInspectionPresenterLogic extends Logic
 					row:GetChildByName("Label").TextGUIRendererComponent.Text=field[2]
 					local direction=self:StatDirection(entry,field[1])
 					local value=row:GetChildByName("Value").TextGUIRendererComponent
-					value.Text=entry.data==nil and "—" or string.gsub(self:StatLine(entry,field[1],"",field[3]),"^%s+","")
+					value.Text=entry.data==nil and "—" or string.gsub(self:StatLine(entry,field[1],"",field[3]),"^%s+","")..self:StatDelta(entry,field[1],field[3])
 					value.FontColor=self:StatColor(direction)
 					self:PaintDirection(row,direction,entry.data~=nil)
 				end
@@ -458,48 +463,135 @@ script CombatInspectionPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void PartySkills()
-		-- Three stable spawn-order rows per page also cover allies joining a shared boss battle.
-		local panel=self:Find("/PartySkills")
-		if not isvalid(panel) then return end
-		panel.Enable=#self.PartyOrder>0
-		local pages=math.max(1,math.ceil(#self.PartyOrder/3))
-		self.PartyPage=math.max(1,math.min(pages,self.PartyPage))
-		panel:GetChildByName("Title").TextGUIRendererComponent.Text=_PresentationCopyCatalogLogic:Text("ui.asset.native.2a84c94ce347")
-		local nextPage=panel:GetChildByName("NextPage")
-		nextPage.Enable=pages>1
-		nextPage.TextGUIRendererComponent.Text=tostring(self.PartyPage).." / "..tostring(pages).." >"
-		local visible=math.min(3,#self.PartyOrder-(self.PartyPage-1)*3)
-		panel.UITransformComponent.RectSize=Vector2(480,104+math.max(0,visible)*152)
-		for index=1,3 do
-			local row=panel:GetChildByName("Member"..tostring(index))
-			if not isvalid(row) then continue end
-			local id=self.PartyOrder[(self.PartyPage-1)*3+index] or ""
-			local entry=self.Records[id]
-			row.Enable=entry~=nil
-			self:RenderSkills(row,id,(entry~=nil and entry.data or {}).skills or {},1)
-			local effects=row:GetChildByName("Effects")
-			local rows=self:Effects(entry)
-			if isvalid(effects) then
-				effects.Enable=#rows>0
-				self:RenderSlots(effects,id,rows,1,5,true)
-			end
-			if entry~=nil then
-				row:GetChildByName("Name").TextGUIRendererComponent.Text=entry.record.displayName
-					..(entry.record.dead and _PresentationCopyCatalogLogic:Text("ui.asset.native.e06e49fdd383") or "")
-				local missing=row:GetChildByName("Missing")
-				missing.Enable=entry.data==nil
-				missing.TextGUIRendererComponent.Text=_PresentationCopyCatalogLogic:Text("ui.asset.native.2a298f8bdff9")
+	method boolean IsActiveSkill(string id)
+		-- Passive monster skills and passive unique stages get neither a HUD icon nor a cast card.
+		local cache=self._T.activeSkills
+		if cache==nil then cache={} self._T.activeSkills=cache end
+		if cache[id]~=nil then return cache[id] end
+		local rule=_MonsterSkillCatalogLogic:Get(id)
+		local unique=rule==nil and _UniqueSkillEvolutionCatalogLogic:Get(id,1) or nil
+		local active=not ((rule~=nil and rule.kind=="PASSIVE") or (unique~=nil and unique.activationMode=="PASSIVE"))
+		cache[id]=active
+		return active
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity HudCard(string id)
+		-- Allied and rival-expedition characters own a portrait card in the shared party HUD.
+		local entry=self.Records[id]
+		if entry==nil or (entry.record.team~="PARTY" and not entry.record.avatar) then return nil end
+		local mapped=_PartyStatusHudSinkLogic:MapReplayUnit(id,entry.record.team~="PARTY")
+		if mapped==nil then return nil end
+		-- Resolved by path (cached) rather than through the HUD presenter, which sits in another dependency region.
+		local path=self:HudPath("/ScreenRoot/"..(mapped.side=="rival" and "RivalPartyRoot" or "PlayerPartyRoot").."/Member"..tostring(mapped.index))
+		local cache=self._T.hudCards
+		if cache==nil then cache={} self._T.hudCards=cache end
+		if not isvalid(cache[path]) then cache[path]=_EntityService:GetEntityByPath(path) end
+		return cache[path]
+	end
+
+	@ExecSpace("ClientOnly")
+	method string HudPath(string suffix)
+		-- Absolute path inside the shared party HUD group.
+		return "/ui/PartyStatusHudUI"..suffix
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HudSkills()
+		-- Active skills sit under each HUD portrait (three per row); the status strip moves below the rows.
+		for id,entry in pairs(self.Records) do
+			local card=self:HudCard(id)
+			local row=isvalid(card) and card:GetChildByName("Skills") or nil
+			if isvalid(row) then
+				self.HudRows[row.Id]=row
+				local skills={}
+				for _,skill in ipairs((entry.data or {}).skills or {}) do
+					if self:IsActiveSkill(skill.skillId or "") then table.insert(skills,skill) end
+				end
+				row.Enable=#skills>0
+				self:RenderSkills(row,id,skills,1)
+				for index=1,6 do
+					local child=row:GetChildByName("Skill"..tostring(index))
+					local slot=isvalid(child) and self.Slots[child.Id] or nil
+					if slot~=nil then slot.hud=true end
+				end
+				local lines=math.min(2,math.ceil(#skills/3))
+				local strip=card:GetChildByName("StatusStrip")
+				if isvalid(strip) then
+					local transform=strip.UITransformComponent
+					transform.anchoredPosition=Vector2(transform.anchoredPosition.x,lines>0 and (-166-lines*46) or -164)
+				end
 			end
 		end
 	end
 
 	@ExecSpace("ClientOnly")
+	method void OnSkillCast(string unitId, string skillId, integer tick)
+		-- Committed active casts become side-feed cards: allies left, monsters/bosses/rival expeditions right.
+		local entry=self.Records[unitId]
+		if not self.Active or entry==nil or skillId=="" or not self:IsActiveSkill(skillId) then return end
+		local record=entry.record
+		local visual=self:Visual(skillId)
+		local name=visual.name
+		if name==skillId then
+			local legacy=_SkillSourceCatalogLogic:GetFirstJobPresentation(skillId)
+			if legacy~=nil and (legacy.name or "")~="" then name=legacy.name end
+		end
+		local card=_CombatSkillCastFeedPresenterLogic:Push({key=unitId..":"..skillId..":"..tostring(tick),
+			side=record.team=="PARTY" and "Party" or "Enemy", unitId=unitId, skillId=skillId,
+			caster=record.displayName or "", skillName=name or "", iconRuid=visual.iconRuid or ""},
+			_ClientDisplaySettingsLogic:IsReducedMotion())
+		if isvalid(card) then self:PaintCastPortrait(card,unitId,entry) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PaintCastPortrait(Entity card, string unitId, table entry)
+		-- Same portrait art as the detail panel: character avatar (still bust) or the monster stand thumbnail.
+		local frame=card:GetChildByName("PortraitFrame")
+		local portrait=isvalid(frame) and frame:GetChildByName("Portrait") or nil
+		if not isvalid(portrait) then return end
+		local record=entry.record
+		local avatar=portrait:GetChildByName("Avatar")
+		local monster=portrait:GetChildByName("Monster")
+		local showAvatar=record.avatar==true and entry.appearance~=nil
+		local stand=(record.visual or {}).stand or ""
+		if isvalid(avatar) then
+			avatar.Enable=showAvatar
+			local cache=self._T.castPortraits
+			if cache==nil then cache={} self._T.castPortraits=cache end
+			-- Pooled cards keep their last costume; reapply only when the caster on this card changes.
+			if showAvatar and cache[card.Id]~=unitId then
+				_AvatarAppearanceUILogic:Apply(avatar,entry.appearance)
+				_AvatarMotionPresenterLogic:PlayBodyActionState(avatar,MapleAvatarBodyActionState.Stand,true,0)
+				cache[card.Id]=unitId
+			end
+		end
+		if isvalid(monster) then
+			monster.Enable=not showAvatar and stand~=""
+			local renderer=monster.SpriteGUIRendererComponent
+			renderer.Type=ImageType.Simple
+			renderer.Color=Color.white
+			renderer.PreserveSprite=PreserveSpriteType.AspectOnly
+			if monster.Enable then renderer.ImageRUID=DataRef("thumbnail://"..stand) end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearSkillCasts()
+		-- Skip jumps past the casts it never publishes, so their cards must not linger.
+		_CombatSkillCastFeedPresenterLogic:Clear("SKIP")
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Tooltip()
 		-- Text uses the applied scalar values, source identity and replay remaining duration.
-		local panel=self:Find("/Tooltip")
-		if not isvalid(panel) then return end
 		local slot=self.Slots[self.HoverSlot]
+		-- HUD portrait icons use the HUD's own skill tooltip so it is never drawn under the portrait cards.
+		local panel=(slot~=nil and slot.hud) and _EntityService:GetEntityByPath(self:HudPath("/ScreenRoot/BossSkillTooltip")) or self:Find("/Tooltip")
+		local previous=self._T.tooltipPanel
+		if isvalid(previous) and previous~=panel then previous.Enable=false end
+		self._T.tooltipPanel=panel
+		if not isvalid(panel) then return end
 		panel.Enable=slot~=nil and isvalid(slot.entity) and slot.entity.EnabledInHierarchy and (slot.effect~=nil or slot.skill~=nil)
 		if not panel.Enable then return end
 		if slot.skill~=nil then
@@ -563,7 +655,7 @@ script CombatInspectionPresenterLogic extends Logic
 		if not self.Active then return end
 		local boss=self.Records[self.BossId]
 		if boss==nil or boss.record.dead then self:NextBoss() end
-		self:PartySkills()
+		self:HudSkills()
 		self:Panel("Boss",self.BossId) self:Panel("Selected",self.SelectedId)
 		local bossPanel=self:Find("/Boss")
 		if isvalid(bossPanel) and self.Records[self.SelectedId]~=nil then bossPanel.Enable=false end
@@ -641,6 +733,10 @@ script CombatInspectionPresenterLogic extends Logic
 		if not self.Active then return end
 		local cursor=_CombatReplayDirectorLogic.CursorTick
 		if cursor>self.Tick then self.Tick=cursor self:Refresh() end
+		-- The cast feed reads in real time (delta here is replay-scaled) and avoids the right detail panel.
+		local boss,selected=self:Find("/Boss"),self:Find("/Selected")
+		_CombatSkillCastFeedPresenterLogic:Update(rate>0 and delta/rate or 0,rate,
+			(isvalid(boss) and boss.Enable) or (isvalid(selected) and selected.Enable),_ClientDisplaySettingsLogic:IsReducedMotion())
 		for index=#self.Bursts,1,-1 do
 			local burst=self.Bursts[index]
 			if not isvalid(burst.entity) then table.remove(self.Bursts,index) continue end

@@ -99,7 +99,7 @@ class InspectionInputSpeed(unittest.TestCase):
 
     def test_panels_modal_transition_and_stale_session_block_selection(self):
         self.lua.execute('''
-            for _,name in ipairs({'Boss','Selected','Tooltip','ReplayControls','PartySkills'}) do
+            for _,name in ipairs({'Boss','Selected','Tooltip','ReplayControls'}) do
                 nodes['/'..name]=node(200,150,400,400)
                 right(200,120);assert(p.SelectedId=='')
                 nodes['/'..name]=nil

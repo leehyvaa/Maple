@@ -32,6 +32,8 @@ class StatusIcons(unittest.TestCase):
         self.h.load_class('MonsterSkillCatalogLogic', only={'GetPresentation'})
         self.h.load_class('UniqueSkillEvolutionCatalogLogic', only={'GetPresentation'})
         self.h.load_class('PartyStatusHudPresenterLogic', only={'ApplyStatuses', 'MemberRootPath', 'SlotKey'})
+        # HUD skill rows map replay units through the sink; with no screen registered it maps nothing.
+        self.h.load_class('PartyStatusHudSinkLogic', only={'MapReplayUnit'})
         self.h.load_class('HeadlessCombatVitalEffectLogic', only={'ApplyStatusKindEffect'})
         self.h.load_class('HeadlessCombatDamageResolutionLogic', only={'AddTemporaryStatus'})
         catalog = self.h.load_class('PartyStatusHudPresentationCatalogLogic')

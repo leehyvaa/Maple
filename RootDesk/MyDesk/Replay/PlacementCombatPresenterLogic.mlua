@@ -176,20 +176,26 @@ script PlacementCombatPresenterLogic extends Logic
 		local ctx = self:GetFacadeContext()
 		if ctx == nil then return end
 		local selected = ctx.GetSelectedPlacementUnit()
-		local show = self.Preparing and not self.StartPending and selected >= 1 and selected <= 3
+		-- The placement grid stays visible for the whole preparation screen (not only while a unit is
+		-- lifted) and disappears once the battle replay starts (Stop/BeginWithCompletion clear Preparing).
+		local show = self.Preparing
 		local neutral = Color(1, 1, 1, 0.65)
 		local available = Color(0.3, 0.92, 0.68, 1)
 		local current = Color(1, 0.78, 0.3, 1)
 		local occupied = Color(0.45, 0.72, 1, 1)
 		for index = 1, _PlacementCombatGridLogic.CellCount do
 			local hex = self:Find("/GridSurface/Cell" .. tostring(index) .. "/HexImage")
-			if isvalid(hex) then hex.SpriteGUIRendererComponent.Color = neutral end
+			if isvalid(hex) then
+				hex.Enable = show
+				hex.SpriteGUIRendererComponent.Color = neutral
+			end
 			local overlay = self:Find("/GridSurface/Cell" .. tostring(index) .. "/PlacementHighlight")
 			if isvalid(overlay) then
 				overlay.Enable = show and not _PlacementCombatGridLogic:IsReserved(index)
 				if overlay.Enable then
 					local occupant = ctx.GetPlacementCellOccupant(index)
-					overlay.SpriteGUIRendererComponent.Color = occupant == selected and current or (occupant == 0 and available or occupied)
+					local lifted = selected >= 1 and selected <= 3 and occupant == selected
+					overlay.SpriteGUIRendererComponent.Color = lifted and current or (occupant == 0 and available or occupied)
 				end
 			end
 		end
@@ -903,6 +909,7 @@ script PlacementCombatPresenterLogic extends Logic
 					or _SkillSourceCatalogLogic:GetFirstJobPresentation(cue.skillId or ""), hits = {}}
 			self.ImpactJobs[key] = job
 			_PlacementCombatEffectsPresenterLogic:RequestMotion(unitId, record, "SKILL", cue.targetId or "", cue.skillId or "", job)
+			if cue.suppressAudio ~= true then _CombatInspectionPresenterLogic:OnSkillCast(unitId, cue.skillId or "", cue.tick or 0) end
 		elseif kind == "WINDUP" or kind == "ATTACK" then
 			local source = self.Units[cue.sourceId]
 			if source ~= nil and not source.dead then
@@ -917,6 +924,8 @@ script PlacementCombatPresenterLogic extends Logic
 				local basic = self.ImpactJobs[cue.basicAttackId or ""]
 				_PlacementCombatEffectsPresenterLogic:RequestMotion(cue.sourceId, source, monster ~= nil and "SKILL" or "ATTACK", cue.targetId or "", monster ~= nil and monster.id or "",
 					basic ~= nil and basic.authoritative and basic or nil)
+				-- Monster-skill swings (monsters, bosses, rival casters and equipped skill stones) feed the cast card once per swing.
+				if monster ~= nil and cue.suppressAudio ~= true then _CombatInspectionPresenterLogic:OnSkillCast(cue.sourceId, monster.id, cue.tick or 0) end
 			end
 		elseif kind == "DAMAGE" or kind == "STATUS_TICK" or kind == "HEAL" then
 			if record ~= nil and not record.dead then

@@ -54,25 +54,9 @@ for (const name of ['Boss','Selected']) {
 }
 if(b.find(overlay+'/Tooltip/Body'))b.remove(overlay+'/Tooltip/Body');
 authorInfoTooltip(b,overlay+'/Tooltip');
-// Battle allies own a fixed upper-left skill HUD instead of actor-following icons.
-const partyHud=overlay+'/PartySkills';
-b.sprite(partyHud,{anchor:'top-left',pivot:[0,1],pos:[12,-176],rect_size:[480,560],image_ruid:skin,sprite_type:1,color:'#FFFFFF',raycast:true,enable:false});
-text(partyHud+'/Title','스킬',16,20,300,40,28);
-b.button(partyHud+'/NextPage','1 / 1 >',{anchor:'top-right',pivot:[1,1],pos:[-12,-8],rect_size:[88,88],font_size:22,enable:false});
-for(let i=1;i<=3;i++) {
- const row=partyHud+'/Member'+i;
- b.sprite(row,{anchor:'top-left',pivot:[0,1],pos:[12,-(100+(i-1)*152)],rect_size:[456,144],image_ruid:assets.assets.find(a=>a.id==='panel-row').ruid,sprite_type:0,color:'#FFFFFF',raycast:false,enable:false});
- text(row+'/Name','',12,4,432,30,24);
- for(let j=1;j<=6;j++){
-  const skill=row+'/Skill'+j;
-  slot(skill,12+(j-1)*72,40,64);cooldown(b,skill,60);
-  // Equipped skills have cooldowns; stacks belong to the separate applied-effect row.
-  b.remove(skill+'/CountBackground');b.remove(skill+'/Count');
- }
- text(row+'/Missing','',12,40,432,64,22);
- b.empty(row+'/Effects',{anchor:'top-left',pivot:[0,1],pos:[12,-108],rect_size:[186,36],enable:false});
- for(let j=1;j<=5;j++)slot(row+'/Effects/Slot'+j,(j-1)*38,0,36);
-}
+// Allied skills live under the PartyStatusHudUI portraits and casts in the side feeds
+// (build_combat_skill_cast_hud.cjs); the old left "스킬" panel must not come back.
+if(b.find(overlay+'/PartySkills'))b.remove(overlay+'/PartySkills');
 // Runtime clones inherit their input receiver and overhead strip from these templates.
 // Remove children left by pre-template branch merges, whose numbered parents no longer exist.
 for(let i=1;i<=5;i++) {
