@@ -1,0 +1,904 @@
+@Logic
+script OperatorAccountResetLogic extends Logic
+
+	property table PolicyRules = nil
+	property table Previews = {}
+	property string Action = "RESET_ACCOUNT"
+	property string EffectKind = "RESET"
+
+	method table GetPolicy()
+		-- Cache validated operational limits before processing operator requests.
+		if self.PolicyRules == nil then self.PolicyRules = _OperationsPolicyCatalogLogic:GetRules() end
+		return self.PolicyRules
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- The reset runs first at login, before mail delivery and other hooks see the account.
+		_AccountLoginHookRegistryLogic:RegisterOrdered("OPERATOR_ACCOUNT_RESET", 10, function(owner) self:OnAccountLogin(owner) end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RequireReset(string userId)
+		-- A dedicated capability: no ordinary operations role can wipe an account.
+		if not _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_ACCOUNT_RESET_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
+		if not _OperatorAuthorizationLogic:HasCapability(userId, "ACCOUNT_RESET") then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method string Trim(string value)
+		return string.match(value or "", "^%s*(.-)%s*$") or ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FindOpenReset(string profileCode)
+		-- Only one reset may wait for a target; a second would apply on top of the first.
+		local storage = _OperatorOperationStorageLogic
+		local inbox = storage:Read(storage:InboxKey(profileCode))
+		if not inbox.ok then return { ok = false, code = "INBOX_READ_FAILED" } end
+		if inbox.missing or type(inbox.data) ~= "table" then return { ok = true, operationId = "" } end
+		for _, operationId in ipairs(inbox.data.operationIds or {}) do
+			local loaded = storage:Read(storage:JobKey(operationId))
+			if not loaded.ok then return { ok = false, code = "INBOX_READ_FAILED" } end
+			if not loaded.missing and loaded.data.action == self.Action and loaded.data.state ~= "CANCELED"
+				and loaded.data.state ~= "COMPLETED" and loaded.data.state ~= "REVIEW_REQUIRED" then
+				return { ok = true, operationId = operationId, state = loaded.data.state }
+			end
+		end
+		return { ok = true, operationId = "" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method string BackupMode()
+		-- Every reset requires a durable collector copy before any account or shared deletion.
+		local config = _LiveOpsTransportStorageLogic:Configuration()
+		if config.enabled == true then return "COLLECTOR" end
+		return "UNAVAILABLE"
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildImpact(table read, table scopes, string profileCode)
+		-- Counts what each checked scope removes, from stored bytes only.
+		local set = _OperatorAccountResetScopeLogic:ScopeSet(scopes)
+		local function data(key)
+			local domain = read.domains[key]
+			return domain ~= nil and domain.status == "READABLE" and type(domain.data) == "table" and domain.data or nil
+		end
+		local function count(collection)
+			local total = 0
+			for key, _ in pairs(type(collection) == "table" and collection or {}) do
+				if key ~= "schemaVersion" then total += 1 end
+			end
+			return total
+		end
+		local core = data("PlayerCore") or {}
+		local resources = data("Resources") or {}
+		local characters = data("Characters") or {}
+		local inventory = data("Inventory") or {}
+		local pending = data("PendingJobs") or {}
+		local run = data("ActiveRun") or {}
+		local mail = data("GeneralMail") or {}
+		local league = data("League") or {}
+		local quests = data("QuestProgress") or {}
+		local achievements = data("AchievementProgress") or {}
+		local history = data("RunHistory") or {}
+		local ledger = type(core.paidCrystalLedger) == "table" and core.paidCrystalLedger or {}
+		local tutorial = type(resources.tutorialState) == "table" and resources.tutorialState or {}
+		local lifecycle = type(pending.lifecycle) == "table" and pending.lifecycle or {}
+		local facilities = type(lifecycle.facilities) == "table" and lifecycle.facilities or {}
+		local impact = { scopes = scopes }
+		if set.TUTORIAL then impact.tutorial = { stepId = tostring(tutorial.stepId or ""), completed = tutorial.completed == true,
+			skipped = tutorial.skipped == true, seenCards = count(tutorial.seenCards) } end
+		if set.PROFILE then
+			local level = 0
+			if type(core.expeditionProgression) == "table" then
+				local projected, value = pcall(function() return _ExpeditionProgressionDomainLogic:Project(core) end)
+				if projected and type(value) == "table" then level = math.floor(tonumber(value.level) or 0) end
+			end
+			impact.profile = { expeditionName = tostring(core.expeditionName or ""), emblemId = tostring(core.emblemId or ""),
+				ownedEmblems = #(core.ownedEmblemIds or {}), level = level }
+		end
+		if set.ROSTER then impact.roster = { characters = count(characters.characters), squads = count(data("Squads") ~= nil and data("Squads").squads or nil) } end
+		if set.INVENTORY then impact.inventory = { equipment = count(inventory.items), stackableKinds = count(inventory.stackables) } end
+		if set.CURRENCY then impact.currency = { gold = math.floor(tonumber(resources.gold) or 0),
+			dimensionCrystal = _DimensionCrystalSplitLogic:Total(resources), paidDimensionCrystal = _DimensionCrystalSplitLogic:Paid(resources),
+			walletKinds = count(resources.wallet), energy = type(resources.energy) == "table" and math.floor(tonumber(resources.energy.current) or 0) or 0 } end
+		if set.PURCHASE then impact.purchase = { receipts = math.floor(tonumber(ledger.receiptCount) or 0),
+			firstPurchaseClaims = count(ledger.firstPurchaseClaims), benefitEpoch = math.floor(tonumber(ledger.benefitEpoch) or 0) } end
+		if set.FACILITY then impact.facility = { scout = facilities.scout or 1, clinic = facilities.clinic or 1, academy = facilities.academy or 1,
+			instructors = count(lifecycle.instructors), points = type(lifecycle.retirementContributions) == "table"
+				and math.floor(tonumber(lifecycle.retirementContributions.totalPoints) or 0) or 0 } end
+		if set.RUNS then impact.runs = { activeRun = tostring(run.state or "NONE"), pendingJobs = count(pending.jobs) } end
+		if set.PROGRESS then impact.progress = { runHistory = count(history.entries or history.runs), quests = count(quests.quests),
+			achievements = count(achievements.achievements) } end
+		if set.MAIL then
+			local observed = _UserService:GetUserByProfileCode(profileCode)
+			local userId = observed ~= nil and observed.ProfileCode == profileCode and (observed.UserId or "") or ""
+			local queued = -1
+			if userId ~= "" then
+				local queue = _PersonalMailQueueStorageLogic:LoadState(userId)
+				if queue.ok then queued = #(queue.data.deliveries or {}) end
+			end
+			impact.mail = { mailbox = count(mail.mails), queued = queued }
+		end
+		if set.LEAGUE then impact.league = { hasSeason = league.hasSeason == true,
+			tierId = type(league.season) == "table" and tostring(league.season.tierId or "") or "",
+			diamondRoster = type(league.diamondRoster) == "table" } end
+		if set.MARKET then
+			local market = _TransferMarketStorageLogic:LoadState(nil)
+			impact.market = market.ok and _OperatorAccountResetScopeLogic:MarketFootprint(market.state, profileCode)
+				or { listings = 0, bids = 0, refunds = 0, acquisitions = 0, mails = 0, unavailable = market.code ~= "MARKET_STORAGE_MISSING" }
+		end
+		local paid = _DimensionCrystalSplitLogic:Paid(resources)
+		local receipts = math.floor(tonumber(ledger.receiptCount) or 0)
+		impact.paidRisk = (set.CURRENCY and paid > 0) or (set.PURCHASE and receipts > 0)
+		impact.online = self:FindOwner(profileCode) ~= nil
+		return impact
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Preview(string userId, table request)
+		-- Server plan only. Nothing is written to the target until the confirmed job runs at its next login.
+		local gate = self:RequireReset(userId)
+		if not gate.ok then return gate end
+		local actor = _OperatorActorIdentitySupportLogic:ResolveActor(userId)
+		if not actor.ok then return actor end
+		local reason = _OperatorAccountFieldCatalogLogic:SanitizeText(request.reason or "", self:GetPolicy().OPS_REASON_MAX)
+		if #reason < self:GetPolicy().OPS_REASON_MIN then return { ok = false, code = "ARGUMENT_INVALID" } end
+		local profileCode = self:Trim(tostring(request.targetProfileCode or ""))
+		if not _OperatorInspectionPolicyLogic:IsProfileCode(profileCode) then return { ok = false, code = "PROFILE_CODE_INVALID" } end
+		local resolved = _OperatorAccountResetScopeLogic:Resolve(request.scopes or {})
+		if not resolved.ok then return resolved end
+		local backupMode = self:BackupMode()
+		if backupMode == "UNAVAILABLE" then return { ok = false, code = "BACKUP_TRANSPORT_DISABLED" } end
+		local read = _OperatorAccountReadAdapterLogic:ReadDomains(profileCode)
+		if not read.ok then return { ok = false, code = read.code } end
+		if not _OperatorAuthorizationLogic:HasCapability(userId, "ACCOUNT_READ") then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
+		local open = self:FindOpenReset(profileCode)
+		if not open.ok then return open end
+		if open.operationId ~= "" then return { ok = false, code = "RESET_ALREADY_PENDING", operationId = open.operationId, effectState = open.state } end
+		local impact = self:BuildImpact(read, resolved.scopes, profileCode)
+		local previewId = _UtilLogic:NewGuid()
+		local operationId = _UtilLogic:NewGuid()
+		local highRisk = impact.paidRisk == true or resolved.all == true
+		local plan = { action = self.Action, targetProfileCode = profileCode, scopes = resolved.scopes, addedScopes = resolved.added,
+			all = resolved.all == true, reason = reason, caseId = _OperatorAccountFieldCatalogLogic:SanitizeText(request.caseId or "", self:GetPolicy().OPS_RESET_CASE_ID_MAX),
+			resetEpoch = read.domains.PlayerCore.data.resetEpoch, operationId = operationId, impact = impact, highRisk = highRisk,
+			backupMode = backupMode }
+		local stored = self.Previews
+		local now = _UtcSchedulePolicyLogic:NowUtcMs()
+		for id, entry in pairs(stored) do
+			if type(entry) == "table" and entry.expires < now then stored[id] = nil end
+		end
+		stored[previewId] = { actorUserId = userId, actorProfileCode = actor.profileCode,
+			expires = now + _OperatorAccountFieldCatalogLogic:PreviewTtlMs(), plan = plan }
+		self.Previews = stored
+		log("DE-OPS RESET_PREVIEW id=" .. previewId .. " scopes=" .. table.concat(resolved.scopes, ",") .. " backup=" .. backupMode)
+		return { ok = true, code = "OK", previewId = previewId, operationId = operationId, expiresAtUtcMs = stored[previewId].expires,
+			targetProfileCode = profileCode, expeditionName = read.domains.PlayerCore.data.expeditionName or "",
+			scopes = resolved.scopes, addedScopes = resolved.added, all = resolved.all == true, impact = impact,
+			highRisk = highRisk, backupMode = backupMode }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Commit(string userId, table request)
+		-- The operator types the target ProfileCode again; a mismatch never reaches storage.
+		local clientActionId = request.clientActionId or ""
+		if not _OperatorAccountFieldCatalogLogic:IsOperationId(clientActionId) then return { ok = false, code = "ARGUMENT_INVALID" } end
+		local gate = self:RequireReset(userId)
+		if not gate.ok then return gate end
+		local actor = _OperatorActorIdentitySupportLogic:ResolveActor(userId)
+		if not actor.ok then return actor end
+		local bindKey = _OperatorAccountAuditStorageLogic:EventKey("", "BIND", clientActionId)
+		local bound = _OperatorAccountAuditStorageLogic:ReadKey(actor.profileCode, bindKey)
+		if not bound.ok then return bound end
+		if not bound.missing and (bound.value or "") ~= "" then
+			local success, data = pcall(function() return _HttpService:JSONDecode(bound.value) end)
+			if success and type(data) == "table" and data.phase == "BIND" and data.clientActionId == clientActionId
+				and data.previewId == request.previewId and _OperatorAccountFieldCatalogLogic:IsOperationId(data.operationId or "") then
+				local storage = _OperatorOperationStorageLogic
+				local existing = storage:Read(storage:JobKey(data.operationId))
+				if not existing.ok then return { ok = false, code = existing.code or "STORAGE_READ_FAILED", operationId = data.operationId } end
+				if existing.missing then return { ok = false, code = "INBOX_LINK_PENDING", operationId = data.operationId } end
+				local job = existing.data
+				if type(job) ~= "table" or job.id ~= data.operationId or job.action ~= self.Action
+					or job.actorUserId ~= userId or job.actorProfileCode ~= actor.profileCode
+					or type(job.plan) ~= "table" or job.plan.operationId ~= data.operationId
+					or job.plan.targetProfileCode ~= job.targetProfileCode then
+					return { ok = false, code = "PREVIEW_STALE" }
+				end
+				if job.state ~= "CANCELED" and job.state ~= "COMPLETED" and job.state ~= "REVIEW_REQUIRED" then
+					local linked = storage:LinkInbox(job.targetProfileCode, job.id)
+					if not linked.ok then return { ok = false, code = linked.code == "AUDIT_CAPACITY_EXCEEDED" and linked.code or "INBOX_LINK_PENDING",
+						operationId = job.id, effectState = job.state } end
+				end
+				return self:Status(userId, data.operationId)
+			end
+			return { ok = false, code = "PREVIEW_STALE" }
+		end
+		local preview = self.Previews[request.previewId or ""]
+		if preview == nil or preview.actorUserId ~= userId or preview.expires < _UtcSchedulePolicyLogic:NowUtcMs() then
+			return { ok = false, code = "PREVIEW_STALE" }
+		end
+		local plan = preview.plan
+		if self:Trim(tostring(request.confirmProfileCode or "")) ~= plan.targetProfileCode then
+			return { ok = false, code = "RESET_CONFIRM_MISMATCH" }
+		end
+		if plan.highRisk and request.acknowledgeHighRisk ~= true then return { ok = false, code = "RESET_RISK_NOT_ACKNOWLEDGED" } end
+		local open = self:FindOpenReset(plan.targetProfileCode)
+		if not open.ok then return open end
+		if open.operationId ~= "" then return { ok = false, code = "RESET_ALREADY_PENDING", operationId = open.operationId, effectState = open.state } end
+		local operationId = plan.operationId
+		local intent = { phase = "INTENT", operationId = operationId, action = plan.action, actor = { profileCode = actor.profileCode, userId = userId,
+			displayName = actor.displayName }, target = { profileCode = plan.targetProfileCode }, reason = { text = plan.reason, caseId = plan.caseId },
+			scopes = plan.scopes, addedScopes = plan.addedScopes, impact = plan.impact, highRisk = plan.highRisk, backupMode = plan.backupMode,
+			resetEpoch = plan.resetEpoch, atUtcMs = _UtcSchedulePolicyLogic:NowUtcMs(),
+			worldId = Environment.WorldId, environment = Environment:IsPublishedPlay() and "PUBLISHED" or "MAKER" }
+		local intentKey = _OperatorAccountAuditStorageLogic:EventKey(operationId, "INTENT", "")
+		local savedIntent = _OperatorAccountAuditStorageLogic:Append(actor.profileCode, intentKey, intent)
+		if not savedIntent.ok then return { ok = false, code = savedIntent.code or "AUDIT_UNAVAILABLE", auditState = "FAILED" } end
+		local boundWrite = _OperatorAccountAuditStorageLogic:Append(actor.profileCode, bindKey, { phase = "BIND", operationId = operationId,
+			clientActionId = clientActionId, previewId = request.previewId })
+		if not boundWrite.ok then return { ok = false, code = "AUDIT_UNAVAILABLE", operationId = operationId } end
+		local job = { kind = "DE_OPERATOR_OPERATION", schemaVersion = 1, id = operationId, action = plan.action, state = "READY",
+			actorUserId = userId, actorProfileCode = actor.profileCode, targetProfileCode = plan.targetProfileCode, plan = plan,
+			intentKey = intentKey, auditState = "INTENT_COMMITTED", revision = 1, shared = {} }
+		local storage = _OperatorOperationStorageLogic
+		local published = storage:WriteNew(storage:JobKey(operationId), "op", job)
+		if not published.ok then return { ok = false, code = published.code, operationId = operationId, effectState = "INTENT_COMMITTED" } end
+		local linked = storage:LinkInbox(plan.targetProfileCode, operationId)
+		if not linked.ok then
+			return { ok = false, code = linked.code == "AUDIT_CAPACITY_EXCEEDED" and linked.code or "INBOX_LINK_PENDING",
+				operationId = operationId, effectState = "READY" }
+		end
+		local stored = self.Previews
+		stored[request.previewId] = nil
+		self.Previews = stored
+		job.state = "WAITING_TARGET"
+		job.revision = 2
+		local waiting = storage:Transition(storage:JobKey(operationId), published.raw, job)
+		local delivery = self:SignalTarget(plan.targetProfileCode)
+		log("DE-OPS RESET_COMMITTED operation=" .. operationId
+			.. " scopes=" .. table.concat(plan.scopes, ",") .. " delivery=" .. delivery .. " published=" .. tostring(waiting.ok))
+		return { ok = true, code = "WAITING_TARGET", operationId = operationId, effectState = "WAITING_TARGET",
+			auditState = "INTENT_COMMITTED", delivery = delivery, scopes = plan.scopes }
+	end
+
+	@ExecSpace("ServerOnly")
+	method Entity FindOwner(string profileCode)
+		for _, owner in ipairs(_UserService.UserEntities.Values) do
+			if isvalid(owner) and owner.PlayerComponent ~= nil and owner.PlayerComponent.ProfileCode == profileCode then return owner end
+		end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method void NotifyOtherInstances(string profileCode)
+		-- The hint carries no reset data; the instance holding the target only sends it back through login.
+		local observed = _UserService:GetUserByProfileCode(profileCode)
+		local userId = observed ~= nil and observed.ProfileCode == profileCode and (observed.UserId or "") or ""
+		if userId == "" then
+			log("DE-OPS RESET_HINT_SKIPPED reason=USER_ID_UNCONFIRMED")
+			return
+		end
+		local sent = pcall(function()
+			local event = LiveOpsRevisionChangedEvent()
+			event.PolicyKey = "OPERATOR_PLAYER_ACTION"
+			event.TargetUserId = userId
+			event.Revision = 1
+			_WorldInstanceService:RequestSendEventToAllWorldInstancesAsync(event, function(code, sentEvent)
+				if code ~= SendEventRequestResultCode.OK then log_warning("DE-OPS RESET_HINT_FAILED code=" .. tostring(code)) end
+			end)
+		end)
+		if not sent then log_warning("DE-OPS RESET_HINT_FAILED code=EXCEPTION") end
+	end
+
+	@ExecSpace("ServerOnly")
+	method string SignalTarget(string profileCode)
+		-- An online target is sent back through login, where the reset runs before any request is accepted.
+		local owner = self:FindOwner(profileCode)
+		if owner ~= nil then return self:KickForReset(owner) end
+		self:NotifyOtherInstances(profileCode)
+		return "NEXT_LOGIN"
+	end
+
+	@ExecSpace("ServerOnly")
+	method string KickForReset(Entity owner)
+		-- Published play disconnects the target shortly after the reply; Maker needs a manual replay.
+		if not isvalid(owner) or owner.PlayerComponent == nil then return "NEXT_LOGIN" end
+		if not Environment:IsPublishedPlay() then
+			log("DE-OPS RESET_RELOGIN_REQUIRED")
+			return "RELOGIN_REQUIRED"
+		end
+		local userId = owner.PlayerComponent.UserId
+		_TimerService:SetTimerOnce(function()
+			_UserService:KickUser(userId, KickReason.WorldContent)
+		end, self:GetPolicy().OPS_RESET_KICK_DELAY_SECONDS)
+		log("DE-OPS RESET_KICK_SCHEDULED")
+		return "KICK_SCHEDULED"
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Status(string userId, string operationId)
+		-- Reports a reset job; completed work is reconciled from the target receipt, never re-run blindly.
+		if not _OperatorAccountFieldCatalogLogic:IsOperationId(operationId) then return { ok = false, code = "ARGUMENT_INVALID" } end
+		if not _OperatorAuthorizationLogic:HasCapability(userId, "ACCOUNT_RESET") then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
+		local storage = _OperatorOperationStorageLogic
+		local loaded = storage:Read(storage:JobKey(operationId))
+		if not loaded.ok then return { ok = false, code = loaded.code } end
+		if loaded.missing then return { ok = false, code = "TARGET_NOT_VERIFIED" } end
+		local job = loaded.data
+		if job.action ~= self.Action then return { ok = false, code = "ARGUMENT_INVALID" } end
+		if job.actorUserId ~= userId and not _OperatorAuthorizationLogic:HasCapability(userId, "OPERATOR_AUDIT_ALL_READ") then
+			return { ok = false, code = "OPERATOR_FORBIDDEN" }
+		end
+		local delivery = ""
+		if job.state == "READY" or job.state == "WAITING_TARGET" then
+			delivery = self:SignalTarget(job.targetProfileCode)
+		elseif job.state == "SHARED_CLEANUP_PENDING" or job.state == "EFFECT_COMMITTED_AUDIT_PENDING" then
+			local receipt = _OperatorOperationReceiptLogic:Read(job.targetProfileCode, _OperatorOperationReceiptLogic:Key(job.id, self.EffectKind))
+			if receipt.ok and not receipt.missing then return self:Finish(nil, job, loaded.raw, receipt.value) end
+		end
+		return { ok = true, code = job.state, operationId = job.id, effectState = job.state, auditState = job.auditState or "PENDING",
+			scopes = job.plan.scopes, shared = job.shared or {}, backup = job.backup or {}, lastError = job.lastError or "", delivery = delivery }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Cancel(string userId, string operationId, string reason)
+		-- Only work that has not started can be withdrawn.
+		local gate = self:RequireReset(userId)
+		if not gate.ok then return gate end
+		local storage = _OperatorOperationStorageLogic
+		local loaded = storage:Read(storage:JobKey(operationId))
+		if not loaded.ok or loaded.missing then return { ok = false, code = loaded.missing and "TARGET_NOT_VERIFIED" or loaded.code } end
+		if loaded.data.action ~= self.Action then return { ok = false, code = "ARGUMENT_INVALID" } end
+		if loaded.data.state ~= "READY" and loaded.data.state ~= "WAITING_TARGET" then
+			return { ok = true, code = loaded.data.state == "COMPLETED" and "OPERATION_ALREADY_APPLIED" or "OPERATION_OUTCOME_UNKNOWN",
+				effectState = loaded.data.state }
+		end
+		loaded.data.state = "CANCELED"
+		loaded.data.revision = (loaded.data.revision or 1) + 1
+		loaded.data.cancelReason = _OperatorAccountFieldCatalogLogic:SanitizeText(reason or "", self:GetPolicy().OPS_REASON_MAX)
+		loaded.data.canceledBy = userId
+		local moved = storage:Transition(storage:JobKey(operationId), loaded.raw, loaded.data)
+		if not moved.ok then return { ok = false, code = moved.uncertain and "OPERATION_OUTCOME_UNKNOWN" or "STORAGE_CONFLICT" } end
+		storage:UnlinkInbox(loaded.data.targetProfileCode, operationId)
+		log("DE-OPS RESET_CANCELED operation=" .. operationId)
+		return { ok = true, code = "CANCELED", operationId = operationId, effectState = "CANCELED" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnAccountLogin(Entity owner)
+		-- Runs before gameplay requests open. A failed step leaves the job waiting for the next login.
+		if not isvalid(owner) or owner.PlayerComponent == nil then return end
+		local enabled = _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_ACCOUNT_RESET_ENABLED")
+		if not enabled and _OperationalFlagLogic.LastVerifiedAt == 0 and _LiveOpsCatalogLogic:EnsureLoaded() then
+			-- Early logins can run before the first flag read; wait for it (bounded) instead of failing closed until the next login.
+			local waited = 0
+			while _OperationalFlagLogic.RefreshInProgress and waited < self:GetPolicy().OPS_RESET_FLAG_WAIT_SECONDS do
+				wait(self:GetPolicy().OPS_RESET_FLAG_POLL_SECONDS)
+				waited += self:GetPolicy().OPS_RESET_FLAG_POLL_SECONDS
+			end
+			if not isvalid(owner) then return end
+			if _OperationalFlagLogic.LastVerifiedAt == 0 and not _OperationalFlagLogic.RefreshInProgress then _OperationalFlagLogic:RefreshCatalog() end
+			enabled = _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_ACCOUNT_RESET_ENABLED")
+		end
+		if not enabled then log("DE-OPS RESET_NEW_WORK_DISABLED verified=" .. tostring(_OperationalFlagLogic.LastVerifiedAt ~= 0)) end
+		local profileCode = owner.PlayerComponent.ProfileCode or ""
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		local storage = _OperatorOperationStorageLogic
+		local inbox = storage:Read(storage:InboxKey(profileCode))
+		if not inbox.ok then
+			log_warning("DE-OPS RESET_LOGIN_BLOCKED reason=INBOX_READ_FAILED code=" .. tostring(inbox.code))
+			if isvalid(manager) then manager:FailLoad("ACCOUNT_RESET_INBOX_UNAVAILABLE") end
+			return
+		end
+		if inbox.missing then return end
+		-- CopyJsonSafe drops empty arrays, so an inbox whose last id was unlinked has no operationIds field.
+		local operationIds = type(inbox.data) == "table" and inbox.data.operationIds or nil
+		if type(inbox.data) ~= "table" or (operationIds ~= nil and type(operationIds) ~= "table") then
+			if isvalid(manager) then manager:FailLoad("ACCOUNT_RESET_INBOX_INVALID") end
+			return
+		end
+		if operationIds == nil or #operationIds == 0 then return end
+		local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if manager == nil or manager.RequestReady or save == nil or save.Closing or save.WriteInProgress or save.OperationInProgress then
+			log_warning("DE-OPS RESET_LOGIN_SKIPPED manager=" .. tostring(manager ~= nil) .. " ready=" .. tostring(manager ~= nil and manager.RequestReady)
+				.. " save=" .. tostring(save ~= nil) .. " closing=" .. tostring(save ~= nil and save.Closing) .. " writing=" .. tostring(save ~= nil and save.WriteInProgress)
+				.. " busy=" .. tostring(save ~= nil and save.OperationInProgress))
+			return
+		end
+		save.OperationInProgress = true
+		local committedCleanupIncomplete = false
+		local executed, failure = pcall(function()
+			for _, operationId in ipairs(operationIds) do
+				local loaded = storage:Read(storage:JobKey(operationId))
+				if not loaded.ok or loaded.missing then committedCleanupIncomplete = true break end
+				if loaded.ok and not loaded.missing and loaded.data.action == self.Action and loaded.data.targetProfileCode == profileCode then
+					local state = loaded.data.state
+					log("DE-OPS RESET_LOGIN_JOB operation=" .. operationId .. " state=" .. tostring(state))
+					if state == "READY" or state == "WAITING_TARGET" or state == "EXECUTION_RESERVED" or state == "UNKNOWN" then
+						if not enabled then
+							local receipt = _OperatorOperationReceiptLogic:Read(profileCode, _OperatorOperationReceiptLogic:Key(operationId, self.EffectKind))
+							if not receipt.ok then committedCleanupIncomplete = true
+							elseif not receipt.missing and not self:Finish(owner, loaded.data, loaded.raw, receipt.value).ok then committedCleanupIncomplete = true end
+						else
+							local result = self:Execute(owner, loaded.data, loaded.raw)
+							if not result.ok then
+								local receipt = _OperatorOperationReceiptLogic:Read(profileCode, _OperatorOperationReceiptLogic:Key(operationId, self.EffectKind))
+								if not receipt.ok or not receipt.missing then committedCleanupIncomplete = true end
+							end
+						end
+					elseif state == "SHARED_CLEANUP_PENDING" or state == "EFFECT_COMMITTED_AUDIT_PENDING" then
+						local receipt = _OperatorOperationReceiptLogic:Read(profileCode, _OperatorOperationReceiptLogic:Key(operationId, self.EffectKind))
+						if not receipt.ok or receipt.missing or not self:Finish(owner, loaded.data, loaded.raw, receipt.value).ok then
+							committedCleanupIncomplete = true
+						end
+					elseif state == "CANCELED" or state == "COMPLETED" or state == "REVIEW_REQUIRED" then
+						-- A fenced reset never runs; the operator reviews a new plan instead.
+						storage:UnlinkInbox(profileCode, operationId)
+					end
+				end
+				if not isvalid(owner) then break end
+			end
+		end)
+		if isvalid(save) then save.OperationInProgress = false end
+		if not executed then log_error("DE-OPS RESET_LOGIN_EXCEPTION error=" .. tostring(failure)) end
+		if (committedCleanupIncomplete or not executed) and isvalid(manager) then manager:FailLoad("ACCOUNT_RESET_INCOMPLETE") end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Execute(Entity owner, table job, string raw)
+		-- Reserve → back up the live copy → overwrite in one atomic transaction with the receipt → shared cleanup.
+		local storage = _OperatorOperationStorageLogic
+		local key = storage:JobKey(job.id)
+		local profileCode = owner.PlayerComponent.ProfileCode
+		if job.state ~= "EXECUTION_RESERVED" then
+			job.state = "EXECUTION_RESERVED"
+			job.revision = (job.revision or 1) + 1
+			local reserved = storage:Transition(key, raw, job)
+			if not reserved.ok then
+				log_warning("DE-OPS RESET_RESERVE_FAILED operation=" .. job.id .. " code=" .. tostring(reserved.code))
+				return { ok = false, code = reserved.uncertain and "OPERATION_OUTCOME_UNKNOWN" or "STORAGE_CONFLICT" }
+			end
+			raw = reserved.raw
+		end
+		local existing = _OperatorOperationReceiptLogic:Read(profileCode, _OperatorOperationReceiptLogic:Key(job.id, self.EffectKind))
+		if not existing.ok then
+			log_warning("DE-OPS RESET_RECEIPT_READ_FAILED operation=" .. job.id .. " code=" .. tostring(existing.code))
+			return { ok = false, code = "OPERATION_OUTCOME_UNKNOWN" }
+		end
+		if not existing.missing then return self:Finish(owner, job, raw, existing.value) end
+		local core = owner:GetComponent("script.PlayerCoreDataComponent")
+		local coreData = core ~= nil and core:GetData() or nil
+		if coreData == nil or coreData.resetEpoch ~= job.plan.resetEpoch then
+			return self:Park(job, raw, "REVIEW_REQUIRED", "TARGET_RESET_EPOCH_CHANGED")
+		end
+		local league = owner:GetComponent("script.PlayerLeagueComponent")
+		local leagueData = league ~= nil and league:GetData() or nil
+		local marker = type(leagueData) == "table" and type(leagueData.diamondRoster) == "table" and leagueData.diamondRoster or nil
+		job.shared = job.shared or {}
+		job.shared.userId = owner.PlayerComponent.UserId or ""
+		job.shared.publicOwnerId = tostring(coreData.publicOwnerId or "")
+		job.shared.diamondVersion = marker ~= nil and math.floor(tonumber(marker.version) or 1) or 0
+		local backup = self:Backup(owner, job)
+		if not backup.ok then return self:Park(job, raw, "WAITING_TARGET", backup.code) end
+		job.backup = { id = backup.backupId, mode = backup.mode }
+		-- The receipt may commit immediately before a crash; persist its shared cleanup identity first.
+		job.revision = (job.revision or 1) + 1
+		local prepared = storage:Transition(key, raw, job)
+		if not prepared.ok then
+			return { ok = false, code = prepared.uncertain and "OPERATION_OUTCOME_UNKNOWN" or (prepared.code or "STORAGE_CONFLICT") }
+		end
+		raw = prepared.raw
+		_OperatorAccountAuditStorageLogic:Append(job.actorProfileCode, _OperatorAccountAuditStorageLogic:EventKey(job.id, "EXECUTION_PREPARED", tostring(job.revision)),
+			{ phase = "EXECUTION_PREPARED", operationId = job.id, scopes = job.plan.scopes, backup = job.backup, atUtcMs = _UtcSchedulePolicyLogic:NowUtcMs() })
+		local applied = self:ApplyAccount(owner, job, coreData)
+		if not applied.ok then
+			local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+			local uncertain = manager ~= nil and manager.UnsafeSession == true
+			return self:Park(job, raw, uncertain and "UNKNOWN" or "WAITING_TARGET", applied.code)
+		end
+		log("DE-OPS RESET_APPLIED operation=" .. job.id .. " scopes=" .. table.concat(job.plan.scopes, ",")
+			.. " epoch=" .. tostring(applied.resetEpoch) .. " backup=" .. backup.mode)
+		return self:Finish(owner, job, raw, applied.receiptRaw)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Park(table job, string raw, string state, string code)
+		-- Records why the job did not finish; WAITING_TARGET retries at the next login.
+		job.state = state
+		job.lastError = code
+		job.revision = (job.revision or 1) + 1
+		_OperatorOperationStorageLogic:Transition(_OperatorOperationStorageLogic:JobKey(job.id), raw, job)
+		log_warning("DE-OPS RESET_PARKED operation=" .. job.id .. " state=" .. state .. " code=" .. tostring(code))
+		return { ok = false, code = code, operationId = job.id, effectState = state }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Backup(Entity owner, table job)
+		-- Sends the exact loaded payloads and the shared rows about to be removed to the operator collector.
+		local mode = self:BackupMode()
+		if mode ~= "COLLECTOR" then return { ok = false, code = "BACKUP_TRANSPORT_DISABLED" } end
+		local domains = {}
+		for _, descriptor in ipairs(_PersistenceDomainRegistryLogic:GetDescriptors()) do
+			local component = owner:GetComponent(descriptor.componentType)
+			if component ~= nil then domains[descriptor.key] = component.PayloadJson or "" end
+		end
+		local profileCode = owner.PlayerComponent.ProfileCode
+		local shared = {}
+		local set = _OperatorAccountResetScopeLogic:ScopeSet(job.plan.scopes)
+		if set.MARKET then
+			local market = _TransferMarketStorageLogic:LoadState(nil)
+			if not market.ok and market.code ~= "MARKET_STORAGE_MISSING" then return { ok = false, code = tostring(market.code) } end
+			if market.ok then
+				shared.market = self:MarketBackupRows(market.state, profileCode)
+			else
+				shared.marketMissing = true
+			end
+		end
+		if set.MAIL then
+			local userId = owner.PlayerComponent.UserId or ""
+			if userId == "" then return { ok = false, code = "USER_ID_UNAVAILABLE" } end
+			local queue = _PersonalMailQueueStorageLogic:LoadState(userId)
+			if not queue.ok or queue.stale == true then return { ok = false, code = queue.code or "PERSONAL_MAIL_STALE" } end
+			shared.mailQueue = queue.data.deliveries
+		end
+		if set.LEAGUE and (job.shared.diamondVersion or 0) > 0 then
+			local diamond = self:ReadDiamondForBackup(job.shared.publicOwnerId or "")
+			if not diamond.ok then return diamond end
+			shared.diamondRoster = diamond.raw
+			shared.diamondRosterMissing = diamond.missing
+		end
+		local backupId = job.id .. ":" .. _UtilLogic:NewGuid()
+		local document = { kind = "DE_ACCOUNT_RESET_BACKUP", schemaVersion = 1, backupId = backupId, operationId = job.id,
+			worldId = Environment.WorldId, environment = Environment:IsPublishedPlay() and "PUBLISHED" or "MAKER",
+			profileCode = profileCode, actorProfileCode = job.actorProfileCode, scopes = job.plan.scopes,
+			resetEpoch = job.plan.resetEpoch, capturedAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs(), domains = domains, shared = shared }
+		local result = _LiveOpsTransportStorageLogic:Request("ingest", document)
+		if result.ok == true and result.ackId == backupId then return { ok = true, mode = mode, backupId = backupId } end
+		return { ok = false, code = result.code == "ARCHIVE_TOO_LARGE" and "BACKUP_TOO_LARGE" or "BACKUP_DEFERRED" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MarketBackupRows(table state, string profileCode)
+		local rows = {}
+		for listingId, listing in pairs(state.listings or {}) do
+			if type(listing) == "table" and ((listing.sellerProfileCode or "") == profileCode
+				or (listing.currentBidderProfileCode or "") == profileCode) then
+				rows[tostring(listingId)] = listing
+			end
+		end
+		return { listings = rows,
+			refunds = type(state.refunds) == "table" and state.refunds[profileCode] or nil,
+			acquisitions = type(state.acquisitions) == "table" and state.acquisitions[profileCode] or nil,
+			mails = type(state.mails) == "table" and state.mails[profileCode] or nil }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BackupShared(table job, string phase, table shared)
+		if self:BackupMode() ~= "COLLECTOR" then return { ok = false, code = "BACKUP_TRANSPORT_DISABLED" } end
+		local backupId = job.id .. ":" .. _UtilLogic:NewGuid()
+		local document = { kind = "DE_ACCOUNT_RESET_BACKUP", schemaVersion = 1, backupId = backupId,
+			operationId = job.id, parentBackupId = job.backup ~= nil and job.backup.id or "", phase = phase,
+			worldId = Environment.WorldId, environment = Environment:IsPublishedPlay() and "PUBLISHED" or "MAKER",
+			profileCode = job.targetProfileCode, actorProfileCode = job.actorProfileCode,
+			scopes = job.plan.scopes, resetEpoch = job.plan.resetEpoch,
+			capturedAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs(), shared = shared }
+		local result = _LiveOpsTransportStorageLogic:Request("ingest", document)
+		if result.ok == true and result.ackId == backupId then return { ok = true, backupId = backupId } end
+		return { ok = false, code = result.code == "ARCHIVE_TOO_LARGE" and "BACKUP_TOO_LARGE" or "BACKUP_DEFERRED" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadDiamondForBackup(string publicOwnerId)
+		if publicOwnerId == "" then return { ok = false, code = "DIAMOND_OWNER_MISSING" } end
+		local key = "snapshot:diamond:" .. publicOwnerId
+		local storage = _DiamondLeagueRosterStorageLogic
+		if not _SharedEndgameStorageLogic:IsDurableRelease() then
+			local snapshot = storage.MakerRosters[key]
+			return { ok = true, raw = snapshot ~= nil and _HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(snapshot)) or "",
+				missing = snapshot == nil }
+		end
+		local loaded = _SharedStorageLogic:Get(storage.StorageName, key)
+		if not loaded.ok or loaded.stale == true then return { ok = false, code = loaded.code or "DIAMOND_STORAGE_STALE" } end
+		local raw = loaded.value or ""
+		if raw ~= "" then
+			local decoded, snapshot = pcall(function() return _HttpService:JSONDecode(raw) end)
+			if not decoded or type(snapshot) ~= "table" or snapshot.publicOwnerId ~= publicOwnerId then
+				return { ok = false, code = "DIAMOND_SNAPSHOT_INVALID" }
+			end
+		end
+		return { ok = true, raw = raw, missing = raw == "" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyAccount(Entity owner, table job, table coreData)
+		-- Rebuilds the checked domains from the first-login defaults and the real migrations, then commits once.
+		local scopeLogic = _OperatorAccountResetScopeLogic
+		local scopes = job.plan.scopes
+		local set = scopeLogic:ScopeSet(scopes)
+		local registry = _PersistenceDomainRegistryLogic
+		local profileCode = owner.PlayerComponent.ProfileCode
+		local components = {}
+		for _, descriptor in ipairs(registry:GetDescriptors()) do
+			components[descriptor.key] = owner:GetComponent(descriptor.componentType)
+			if components[descriptor.key] == nil then return { ok = false, code = "DOMAIN_MISSING_" .. descriptor.key } end
+		end
+		local migrationKeys = { "Characters", "Resources", "Inventory", "Squads", "PendingJobs", "ActiveRun" }
+		local keys = scopeLogic:DomainKeys(scopes)
+		for _, migrationKey in ipairs(migrationKeys) do
+			local present = false
+			for _, existing in ipairs(keys) do if existing == migrationKey then present = true end end
+			if not present then table.insert(keys, migrationKey) end
+		end
+		local participants = {}
+		for _, domainKey in ipairs(keys) do table.insert(participants, { target = components[domainKey], domainKey = domainKey }) end
+		local old = {}
+		for _, domainKey in ipairs(keys) do
+			local ok, decoded = pcall(function() return _HttpService:JSONDecode(components[domainKey].PayloadJson) end)
+			if not ok or type(decoded) ~= "table" then return { ok = false, code = "RESET_SOURCE_INVALID_" .. domainKey } end
+			old[domainKey] = decoded
+		end
+		local fresh = _AccountInitializationLogic:BuildFirstLoginPayloads(owner, profileCode)
+		for _, descriptor in ipairs(registry:GetDescriptors()) do
+			if type(fresh[descriptor.key]) ~= "string" or fresh[descriptor.key] == "" then return { ok = false, code = "RESET_DEFAULTS_UNAVAILABLE" } end
+		end
+		local unit = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
+		if not unit.ok then return { ok = false, code = unit.code or "ACCOUNT_BUSY" } end
+		local needsFresh = { Characters = set.ROSTER, Squads = set.ROSTER, ActiveRun = set.RUNS,
+			Resources = set.CURRENCY or set.TUTORIAL, Inventory = set.INVENTORY or set.ROSTER,
+			PendingJobs = set.RUNS or set.FACILITY or set.MARKET }
+		local migrationInput = {}
+		for _, domainKey in ipairs(migrationKeys) do
+			migrationInput[domainKey] = needsFresh[domainKey] and fresh[domainKey] or components[domainKey].PayloadJson
+		end
+		local applied, failure = pcall(function()
+			local migrated = _AccountMigrationLogic:MigrateDomainPayloads(owner, migrationInput)
+			if not migrated.ok then error("RESET_MIGRATION_" .. tostring(migrated.code)) end
+			local function current(domainKey) return _HttpService:JSONDecode(components[domainKey].PayloadJson) end
+			local function publish(domainKey, data)
+				components[domainKey]:RestorePayload(_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(data)))
+			end
+			if needsFresh.Resources then publish("Resources", scopeLogic:ApplyResources(old.Resources, current("Resources"), scopes)) end
+			if needsFresh.Inventory then
+				local inventory = scopeLogic:ApplyInventory(old.Inventory, current("Inventory"), scopes)
+				if not set.INVENTORY then
+					_InventoryDefaultDataDomainLogic:EnsureStarterEquipment(inventory)
+					_InventoryEquipmentBindingPolicyLogic:RepairEquipmentBindings(inventory)
+				end
+				publish("Inventory", inventory)
+			end
+			if needsFresh.PendingJobs then publish("PendingJobs", scopeLogic:ApplyPendingJobs(old.PendingJobs, current("PendingJobs"), scopes)) end
+			if set.RUNS and not set.ROSTER then publish("Characters", scopeLogic:ReleaseRunLocks(old.Characters)) end
+			if set.PROGRESS then
+				components.RunHistory:Hydrate(fresh.RunHistory)
+				components.QuestProgress:Hydrate(fresh.QuestProgress)
+				components.AchievementProgress:Hydrate(fresh.AchievementProgress)
+				components.GameplayFactOutbox:Hydrate(_HttpService:JSONEncode(scopeLogic:KeepReceipts(old.GameplayFactOutbox,
+					_HttpService:JSONDecode(fresh.GameplayFactOutbox), { "receipts" })))
+			end
+			if set.MAIL then
+				components.GeneralMail:Hydrate(_HttpService:JSONEncode(scopeLogic:KeepReceipts(old.GeneralMail,
+					_HttpService:JSONDecode(fresh.GeneralMail), { "delivered", "claimed" })))
+			end
+			if set.LEAGUE then components.League:Hydrate(fresh.League) end
+			publish("PlayerCore", scopeLogic:ApplyCore(old.PlayerCore, scopes))
+		end)
+		if not applied then
+			_PersistenceUnitOfWorkLogic:Rollback(unit)
+			log_error("DE-OPS RESET_BUILD_FAILED operation=" .. job.id .. " error=" .. tostring(failure))
+			return { ok = false, code = "RESET_BUILD_FAILED" }
+		end
+		for _, domainKey in ipairs(keys) do
+			local descriptor = registry:GetDescriptor(domainKey)
+			local component = components[domainKey]
+			if descriptor ~= nil and descriptor.validate and not component:ValidatePayload() then
+				_PersistenceUnitOfWorkLogic:Rollback(unit)
+				log_error("DE-OPS RESET_PAYLOAD_INVALID operation=" .. job.id .. " key=" .. domainKey)
+				return { ok = false, code = "RESET_PAYLOAD_INVALID_" .. domainKey }
+			end
+		end
+		local nextEpoch = math.floor(tonumber(coreData.resetEpoch) or 0) + 1
+		local receipt = _OperatorOperationReceiptLogic:Build(profileCode, job.id, self.EffectKind, { scopes = scopes,
+			actorProfileCode = job.actorProfileCode, resetEpochBefore = coreData.resetEpoch, resetEpoch = nextEpoch,
+			backupId = job.backup ~= nil and job.backup.id or "", backupMode = job.backup ~= nil and job.backup.mode or "",
+			sharedUserId = job.shared ~= nil and job.shared.userId or "",
+			sharedPublicOwnerId = job.shared ~= nil and job.shared.publicOwnerId or "",
+			sharedDiamondVersion = job.shared ~= nil and job.shared.diamondVersion or 0 })
+		if not receipt.ok then _PersistenceUnitOfWorkLogic:Rollback(unit) return { ok = false, code = receipt.code } end
+		local committed = _PersistenceUnitOfWorkLogic:Commit(unit, { reason = "OPERATOR_ACCOUNT_RESET", operatorReceipt = receipt })
+		if not committed.ok then return { ok = false, code = committed.code or "SAVE_FAILED" } end
+		return { ok = true, code = "OK", receiptRaw = receipt.raw, resetEpoch = nextEpoch }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Finish(Entity owner, table job, string raw, string receiptRaw)
+		-- Shared rows are cleaned after the account commit; each part is retried until it reports done.
+		local decoded, committed = pcall(function() return _HttpService:JSONDecode(receiptRaw) end)
+		if not decoded or type(committed) ~= "table" or committed.kind ~= "DE_OPERATOR_RECEIPT" or committed.operationId ~= job.id
+			or committed.effectKind ~= self.EffectKind or committed.ownerProfileCode ~= job.targetProfileCode
+			or committed.actorProfileCode ~= job.actorProfileCode
+			or type(committed.backupId) ~= "string" or committed.backupId == ""
+			or committed.backupMode ~= "COLLECTOR" then
+			return { ok = false, code = "RECEIPT_INVALID", operationId = job.id }
+		end
+		job.backup = { id = committed.backupId, mode = committed.backupMode }
+		local set = _OperatorAccountResetScopeLogic:ScopeSet(job.plan.scopes)
+		local shared = job.shared or {}
+		if set.MAIL and (type(committed.sharedUserId) ~= "string" or committed.sharedUserId == "") then
+			return { ok = false, code = "RESET_RECOVERY_METADATA_MISSING", operationId = job.id }
+		end
+		if set.LEAGUE and (type(committed.sharedPublicOwnerId) ~= "string"
+			or type(committed.sharedDiamondVersion) ~= "number" or committed.sharedDiamondVersion < 0) then
+			return { ok = false, code = "RESET_RECOVERY_METADATA_MISSING", operationId = job.id }
+		end
+		if set.MAIL and shared.userId ~= nil and shared.userId ~= committed.sharedUserId then
+			return { ok = false, code = "RESET_RECOVERY_METADATA_MISMATCH", operationId = job.id }
+		end
+		if set.LEAGUE and ((shared.publicOwnerId ~= nil and shared.publicOwnerId ~= committed.sharedPublicOwnerId)
+			or (shared.diamondVersion ~= nil and shared.diamondVersion ~= committed.sharedDiamondVersion)) then
+			return { ok = false, code = "RESET_RECOVERY_METADATA_MISMATCH", operationId = job.id }
+		end
+		if set.MAIL then shared.userId = committed.sharedUserId end
+		if set.LEAGUE then
+			shared.publicOwnerId = committed.sharedPublicOwnerId
+			shared.diamondVersion = committed.sharedDiamondVersion
+		end
+		-- A previous OK is not a fence: another writer may have added rows while another scope was pending.
+		if set.MARKET then shared.market = self:PurgeMarket(job, job.targetProfileCode, job.plan.scopes) end
+		if set.MAIL then
+			local userId = owner ~= nil and isvalid(owner) and owner.PlayerComponent ~= nil and owner.PlayerComponent.UserId or (shared.userId or "")
+			shared.mailQueue = userId ~= "" and self:PurgeMailQueue(job, userId) or "USER_ID_UNAVAILABLE"
+		end
+		if set.LEAGUE and shared.diamond ~= "OK" then shared.diamond = self:RetireDiamondRoster(job, shared.publicOwnerId or "", shared.diamondVersion or 0) end
+		job.shared = shared
+		local sharedDone = (not set.MARKET or shared.market == "OK") and (not set.MAIL or shared.mailQueue == "OK")
+			and (not set.LEAGUE or shared.diamond == "OK")
+		local audited = false
+		if sharedDone then
+			local result = { phase = "RESULT", operationId = job.id, action = job.action, effectState = "COMMITTED", scopes = job.plan.scopes,
+				resetEpoch = committed.resetEpoch, backup = { id = committed.backupId, mode = committed.backupMode }, shared = shared,
+				targetReceiptKey = _OperatorOperationReceiptLogic:Key(job.id, self.EffectKind), atUtcMs = _UtcSchedulePolicyLogic:NowUtcMs() }
+			local saved = _OperatorAccountAuditStorageLogic:Append(job.actorProfileCode, _OperatorAccountAuditStorageLogic:EventKey(job.id, "RESULT", self.EffectKind), result)
+			audited = saved.ok or saved.code == "PREVIEW_STALE"
+		end
+		if sharedDone and audited then
+			-- Final fresh reads define the per-store cleanup cutoff after the audit write has yielded.
+			local verified = self:VerifySharedCleanup(job, shared)
+			if set.MARKET and verified.market ~= "OK" then shared.market = verified.market end
+			if set.MAIL and verified.mailQueue ~= "OK" then shared.mailQueue = verified.mailQueue end
+			if set.LEAGUE and verified.diamond ~= "OK" then shared.diamond = verified.diamond end
+			sharedDone = (not set.MARKET or shared.market == "OK") and (not set.MAIL or shared.mailQueue == "OK")
+				and (not set.LEAGUE or shared.diamond == "OK")
+		end
+		job.auditState = audited and "RESULT_COMMITTED" or "RESULT_PENDING"
+		job.state = not sharedDone and "SHARED_CLEANUP_PENDING" or (audited and "COMPLETED" or "EFFECT_COMMITTED_AUDIT_PENDING")
+		job.revision = (job.revision or 1) + 1
+		local storage = _OperatorOperationStorageLogic
+		local moved = storage:Transition(storage:JobKey(job.id), raw, job)
+		if not moved.ok then
+			return { ok = false, code = moved.uncertain and "OPERATION_OUTCOME_UNKNOWN" or (moved.code or "STORAGE_CONFLICT"),
+				operationId = job.id, effectState = "UNKNOWN", shared = shared, backup = job.backup }
+		end
+		if moved.ok and job.state == "COMPLETED" then storage:UnlinkInbox(job.targetProfileCode, job.id) end
+		log("DE-OPS RESET_RESULT operation=" .. job.id .. " state=" .. job.state .. " market=" .. tostring(shared.market)
+			.. " mailQueue=" .. tostring(shared.mailQueue) .. " diamond=" .. tostring(shared.diamond) .. " jobWrite=" .. tostring(moved.ok))
+		return { ok = job.state == "COMPLETED", code = job.state, operationId = job.id, effectState = job.state,
+			auditState = job.auditState, scopes = job.plan.scopes, shared = shared, backup = job.backup or {} }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table VerifySharedCleanup(table job, table shared)
+		local set = _OperatorAccountResetScopeLogic:ScopeSet(job.plan.scopes)
+		local result = { market = "OK", mailQueue = "OK", diamond = "OK" }
+		if set.MARKET then
+			local loaded = _TransferMarketStorageLogic:LoadState(nil)
+			if not loaded.ok and loaded.code ~= "MARKET_STORAGE_MISSING" then result.market = tostring(loaded.code)
+			elseif loaded.ok then
+				local state = _TransferMarketLogic:NormalizeState(_MasterDataValueLogic:CopyValue(loaded.state))
+				local footprint = _OperatorAccountResetScopeLogic:MarketFootprint(state, job.targetProfileCode)
+				if footprint.listings > 0 or footprint.bids > 0 or footprint.mails > 0
+					or (set.CURRENCY and footprint.refunds > 0) or (set.ROSTER and footprint.acquisitions > 0) then
+					result.market = "MARKET_RECHECK_REQUIRED"
+				end
+			end
+		end
+		if set.MAIL then
+			local userId = shared.userId or ""
+			if userId == "" then result.mailQueue = "USER_ID_UNAVAILABLE"
+			else
+				local queue = _PersonalMailQueueStorageLogic:LoadState(userId)
+				if not queue.ok then result.mailQueue = tostring(queue.code)
+				elseif queue.stale == true then result.mailQueue = "PERSONAL_MAIL_STALE"
+				elseif #(queue.data.deliveries or {}) > 0 then result.mailQueue = "MAIL_QUEUE_RECHECK_REQUIRED" end
+			end
+		end
+		if set.LEAGUE and (shared.diamondVersion or 0) > 0 then
+			local diamond = self:ReadDiamondForBackup(shared.publicOwnerId or "")
+			if not diamond.ok then result.diamond = diamond.code
+			elseif diamond.missing then result.diamond = "DIAMOND_RECHECK_REQUIRED"
+			else
+				local snapshot = _HttpService:JSONDecode(diamond.raw)
+				if snapshot.active ~= false or (tonumber(snapshot.version) or 0) <= shared.diamondVersion then
+					result.diamond = "DIAMOND_RECHECK_REQUIRED"
+				end
+			end
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method string PurgeMarket(table job, string profileCode, table scopes)
+		-- Compare-and-swap on the single market document; another server's write is re-read, never overwritten.
+		for attempt = 1, 4 do
+			local loaded = _TransferMarketStorageLogic:LoadState(nil)
+			if not loaded.ok then return loaded.code == "MARKET_STORAGE_MISSING" and "OK" or tostring(loaded.code) end
+			local state = _TransferMarketLogic:NormalizeState(_MasterDataValueLogic:CopyValue(loaded.state))
+			local purged = _OperatorAccountResetScopeLogic:PurgeMarket(state, profileCode, scopes, _UtcSchedulePolicyLogic:NowUtcMs())
+			if not purged.changed then return "OK" end
+			local backup = self:BackupShared(job, "MARKET_PURGE", { market = self:MarketBackupRows(loaded.state, profileCode) })
+			if not backup.ok then return backup.code end
+			local saved = _TransferMarketStorageLogic:CompareAndSwapRecovery(loaded.token, state)
+			if saved.ok then
+				log("DE-OPS RESET_MARKET listings=" .. tostring(purged.removedListings) .. " voidedBids=" .. tostring(purged.voidedBids)
+					.. " refunds=" .. tostring(purged.refundedBidders))
+				return "OK"
+			end
+			if saved.conflict ~= true then return tostring(saved.code) end
+			if attempt < 4 then _SharedStoragePolicyCatalogLogic:WaitBeforeCasRetry(attempt) end
+		end
+		return "MARKET_STORAGE_CONFLICT"
+	end
+
+	@ExecSpace("ServerOnly")
+	method string PurgeMailQueue(table job, string userId)
+		-- Pending deliveries are dropped; delivery receipts stay so nothing is delivered twice later.
+		local queue = _PersonalMailQueueStorageLogic
+		for attempt = 1, 3 do
+			local state = queue:LoadState(userId)
+			if not state.ok then return tostring(state.code) end
+			if state.stale == true then return "PERSONAL_MAIL_STALE" end
+			if state.raw == "" or #(state.data.deliveries or {}) == 0 then return "OK" end
+			local dropped = #state.data.deliveries
+			local backup = self:BackupShared(job, "MAIL_QUEUE_PURGE", { mailQueue = state.data.deliveries })
+			if not backup.ok then return backup.code end
+			local nextState = _MasterDataValueLogic:CopyValue(state.data)
+			nextState.deliveries = {}
+			nextState.revision = math.floor(tonumber(nextState.revision) or 0) + 1
+			local saved = _SharedStorageLogic:CompareAndSwap(queue.StorageName, state.key, state.raw, queue:EncodeState(nextState))
+			if saved.ok then
+				log("DE-OPS RESET_MAIL_QUEUE dropped=" .. tostring(dropped))
+				return "OK"
+			end
+			if saved.retryable == false then return tostring(saved.code) end
+			if attempt < 3 then _SharedStoragePolicyCatalogLogic:WaitBeforeCasRetry(attempt) end
+		end
+		return "PERSONAL_MAIL_CONFLICT"
+	end
+
+	@ExecSpace("ServerOnly")
+	method string RetireDiamondRoster(table job, string publicOwnerId, integer version)
+		-- Republishes the public Diamond roster as inactive so rivals stop matching against the old team.
+		if version <= 0 then return "OK" end
+		if publicOwnerId == "" then return "DIAMOND_OWNER_MISSING" end
+		local current = self:ReadDiamondForBackup(publicOwnerId)
+		if not current.ok then return current.code end
+		local backup = self:BackupShared(job, "DIAMOND_RETIRE", { diamondRoster = current.raw, diamondRosterMissing = current.missing })
+		if not backup.ok then return backup.code end
+		if not current.missing then
+			local prior = _HttpService:JSONDecode(current.raw)
+			version = math.max(version, math.floor(tonumber(prior.version) or 0))
+		end
+		local now = DateTime.UtcNow.Elapsed
+		local snapshot = _AsyncSnapshotLogic:Publish({ publicOwnerId = publicOwnerId, combatants = {}, power = 0,
+			expeditionName = "", emblemId = "" }, now, 253402300799000 - now, version + 1)
+		snapshot.snapshotId = "snapshot:diamond:" .. publicOwnerId
+		snapshot.active = false
+		snapshot.leagueTierId = ""
+		local result = _DiamondLeagueRosterStorageLogic:Publish(snapshot)
+		if result.ok then log("DE-OPS RESET_DIAMOND_RETIRED owner=" .. publicOwnerId) return "OK" end
+		return tostring(result.code)
+	end
+end

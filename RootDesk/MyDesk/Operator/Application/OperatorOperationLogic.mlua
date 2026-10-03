@@ -125,6 +125,7 @@ script OperatorOperationLogic extends Logic
 		if not _OperatorAuthorizationLogic:HasCapability(userId, "OPERATOR_READ") then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
 		local job = _OperatorOperationStorageLogic:Read(_OperatorOperationStorageLogic:JobKey(operationId))
 		if not job.ok then return job end
+		if not job.missing and job.data.action == "RESET_ACCOUNT" then return _OperatorAccountResetLogic:Status(userId, operationId) end
 		if job.missing then
 			local actor = _OperatorActorIdentitySupportLogic:ResolveActor(userId)
 			if not actor.ok then return { ok = false, code = "AUDIT_RESULT_PENDING", operationId = operationId } end
@@ -425,6 +426,7 @@ script OperatorOperationLogic extends Logic
 		if not _OperatorAuthorizationLogic:HasCapability(userId, "OPERATOR_READ") then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
 		local loaded = _OperatorOperationStorageLogic:Read(_OperatorOperationStorageLogic:JobKey(operationId))
 		if not loaded.ok or loaded.missing then return { ok = false, code = loaded.missing and "TARGET_NOT_VERIFIED" or loaded.code } end
+		if loaded.data.action == "RESET_ACCOUNT" then return _OperatorAccountResetLogic:Cancel(userId, operationId, reason) end
 		if loaded.data.actorUserId ~= userId then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
 		local assets = loaded.data.plan and loaded.data.plan.assets
 		if type(assets) ~= "table" or #assets == 0 then return { ok = false, code = "OPERATOR_FORBIDDEN" } end

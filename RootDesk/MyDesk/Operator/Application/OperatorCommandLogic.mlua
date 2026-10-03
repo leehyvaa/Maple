@@ -9,6 +9,7 @@ script OperatorCommandLogic extends Logic
 		return self.PolicyRules
 	end
 	property table ServerHandlers = {}
+	property any OperatorDirectoryInvalidationPort = nil
 
 	@ExecSpace("ServerOnly")
 	method Entity FindOwner(string userId)
@@ -209,7 +210,7 @@ script OperatorCommandLogic extends Logic
 		if not audit.ok then log_error("DE-P2 OPERATOR_AUDIT_PENDING code=" .. tostring(audit.code)) end
 		if command~=nil and command.handlerId=="ACCOUNT_DIRECTORY"
 			and not _OperatorAuthorizationLogic:HasCapability(userId,"ACCOUNT_READ") then
-			_OperatorDataExplorerLogic.Sessions[userId]=nil
+			if self.OperatorDirectoryInvalidationPort ~= nil then self.OperatorDirectoryInvalidationPort(userId) end
 			return {ok=false,code="CAPABILITY_FORBIDDEN",auditId=result.auditId,auditState=result.auditState}
 		end
 		return result
@@ -449,4 +450,9 @@ script OperatorCommandLogic extends Logic
 	end
 
 
+	@ExecSpace("ServerOnly")
+	method void RegisterOperatorDirectoryInvalidationPort(any callback)
+		-- The server root supplies the independent directory use case's authorization cleanup.
+		self.OperatorDirectoryInvalidationPort = callback
+	end
 end

@@ -1,0 +1,264 @@
+@Logic
+script OperatorAccountResetScopeLogic extends Logic
+
+	property table ScopeOrder = { "TUTORIAL", "PROFILE", "ROSTER", "INVENTORY", "CURRENCY", "PURCHASE",
+		"FACILITY", "RUNS", "PROGRESS", "MAIL", "LEAGUE", "MARKET" }
+
+	@ExecSpace("ServerOnly")
+	method boolean IsScope(string scope)
+		-- Accepts only the reviewed scope ids; the checkbox labels never reach the server.
+		for _, id in ipairs(self.ScopeOrder) do
+			if id == scope then return true end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Dependencies()
+		-- A new roster leaves facility assignments, retire jobs and runs pointing at deleted members.
+		-- New inventory leaves runs holding removed equipment. Those scopes are always reset together.
+		return { ROSTER = { "RUNS", "FACILITY" }, INVENTORY = { "RUNS" } }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Resolve(table requested)
+		-- Normalizes the operator's checkbox choice. Dependent scopes are added and reported, never dropped.
+		local chosen = {}
+		local unknown = {}
+		for _, value in ipairs(requested or {}) do
+			local scope = tostring(value or "")
+			if scope == "ALL" then
+				for _, id in ipairs(self.ScopeOrder) do chosen[id] = true end
+			elseif self:IsScope(scope) then
+				chosen[scope] = true
+			else
+				table.insert(unknown, scope)
+			end
+		end
+		if #unknown > 0 then return { ok = false, code = "RESET_SCOPE_INVALID", unknown = unknown } end
+		local requestedSet = {}
+		for id, _ in pairs(chosen) do requestedSet[id] = true end
+		local dependencies = self:Dependencies()
+		local added = {}
+		for _, id in ipairs(self.ScopeOrder) do
+			if requestedSet[id] then
+				for _, dependency in ipairs(dependencies[id] or {}) do
+					if not chosen[dependency] then
+						chosen[dependency] = true
+						table.insert(added, dependency)
+					end
+				end
+			end
+		end
+		local scopes = {}
+		for _, id in ipairs(self.ScopeOrder) do
+			if chosen[id] then table.insert(scopes, id) end
+		end
+		if #scopes == 0 then return { ok = false, code = "RESET_SCOPE_EMPTY" } end
+		return { ok = true, code = "OK", scopes = scopes, added = added, all = #scopes == #self.ScopeOrder }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ScopeSet(table scopes)
+		local set = {}
+		for _, id in ipairs(scopes or {}) do set[id] = true end
+		return set
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DomainKeys(table scopes)
+		-- PlayerCore always changes: every reset advances resetEpoch to fence earlier operator jobs.
+		local set = self:ScopeSet(scopes)
+		local keys = { "PlayerCore" }
+		local function add(key) for _, existing in ipairs(keys) do if existing == key then return end end table.insert(keys, key) end
+		if set.TUTORIAL or set.CURRENCY then add("Resources") end
+		if set.ROSTER then add("Characters") add("Squads") add("Inventory") end
+		if set.INVENTORY then add("Inventory") end
+		if set.RUNS then add("ActiveRun") add("PendingJobs") add("Characters") end
+		if set.FACILITY or set.MARKET then add("PendingJobs") end
+		if set.PROGRESS then add("RunHistory") add("QuestProgress") add("AchievementProgress") add("GameplayFactOutbox") end
+		if set.MAIL then add("GeneralMail") end
+		if set.LEAGUE then add("League") end
+		return keys
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CopyValue(table value)
+		return _MasterDataValueLogic:CopyValue(value)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyCore(table old, table scopes)
+		-- Identity, creation time, owner codes and paid totals survive every scope.
+		local set = self:ScopeSet(scopes)
+		local data = self:CopyValue(old)
+		data.resetEpoch = math.floor(tonumber(old.resetEpoch) or 0) + 1
+		data.dataVersion = math.floor(tonumber(old.dataVersion) or 1) + 1
+		if set.PROFILE then
+			data.expeditionName = nil
+			data.emblemId = nil
+			data.ownedEmblemIds = nil
+			data.expeditionProgression = nil
+		end
+		if set.PURCHASE and type(data.paidCrystalLedger) == "table" then
+			-- First-purchase eligibility is per benefit epoch. Receipts and lifetime totals stay immutable.
+			data.paidCrystalLedger.benefitEpoch = math.floor(tonumber(data.paidCrystalLedger.benefitEpoch) or 0) + 1
+		end
+		return data
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyResources(table old, table fresh, table scopes)
+		-- Starts from the stored aggregate so settings, paid passes and duplicate-grant receipts stay put.
+		local set = self:ScopeSet(scopes)
+		local data = self:CopyValue(old)
+		if set.CURRENCY then
+			data.gold = fresh.gold
+			data.wallet = self:CopyValue(fresh.wallet)
+			data.paidDimensionCrystal = nil
+			data.energy = self:CopyValue(fresh.energy)
+			data.progressionPity = self:CopyValue(fresh.progressionPity)
+		end
+		if set.TUTORIAL then
+			local previous = type(old.tutorialState) == "table" and old.tutorialState or {}
+			local tutorial = self:CopyValue(fresh.tutorialState)
+			tutorial.grantGeneration = math.max(1, math.floor(tonumber(previous.grantGeneration) or 1)) + 1
+			-- The completion reward is granted again only when the assets it gave were reset too.
+			tutorial.rewardGranted = not (set.CURRENCY and set.INVENTORY) and previous.rewardGranted == true
+			data.tutorialState = tutorial
+			data.introPending = true
+		end
+		data.dataVersion = math.floor(tonumber(old.dataVersion) or 1) + 1
+		return data
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyInventory(table old, table fresh, table scopes)
+		-- Roster-only resets keep owned items but unequip removed members and re-issue starter gear.
+		local set = self:ScopeSet(scopes)
+		if set.INVENTORY then
+			local data = self:CopyValue(fresh)
+			data.appliedOps = self:CopyValue(old.appliedOps or fresh.appliedOps)
+			data.dataVersion = math.floor(tonumber(old.dataVersion) or 1) + 1
+			return data
+		end
+		local data = self:CopyValue(old)
+		if set.ROSTER then
+			data.equippedByCharacter = self:CopyValue(fresh.equippedByCharacter)
+			if type(data.items) ~= "table" then data.items = {} end
+			for itemId, item in pairs(fresh.items or {}) do
+				if itemId ~= "schemaVersion" and data.items[itemId] == nil then data.items[itemId] = self:CopyValue(item) end
+			end
+		end
+		data.dataVersion = math.floor(tonumber(old.dataVersion) or 1) + 1
+		return data
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyPendingJobs(table old, table fresh, table scopes)
+		-- appliedOps stays: it is the duplicate-settlement guard for jobs that already paid out.
+		local set = self:ScopeSet(scopes)
+		local data = self:CopyValue(old)
+		if set.RUNS then
+			data.jobs = self:CopyValue(fresh.jobs)
+			data.autoSnapshotArchive = self:CopyValue(fresh.autoSnapshotArchive)
+			data.autoResultHistory = self:CopyValue(fresh.autoResultHistory)
+		end
+		if set.FACILITY then data.lifecycle = self:CopyValue(fresh.lifecycle) end
+		if set.MARKET then data.marketReleaseOutbox = self:CopyValue(fresh.marketReleaseOutbox) end
+		data.dataVersion = math.floor(tonumber(old.dataVersion) or 1) + 1
+		return data
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReleaseRunLocks(table characters)
+		-- Without the runs there is nothing left to hold members; clear every run lock.
+		local data = self:CopyValue(characters)
+		for _, character in ipairs(_OperatorAssetMutationLogic:CharacterRows(data)) do
+			if (character.runLockId or "") ~= "" then character.runLockId = "" end
+		end
+		data.dataVersion = math.floor(tonumber(characters.dataVersion) or 1) + 1
+		return data
+	end
+
+	@ExecSpace("ServerOnly")
+	method table KeepReceipts(table old, table fresh, table fields)
+		-- Delivery and claim receipts keep a reset account from receiving the same grant twice.
+		local data = self:CopyValue(fresh)
+		for _, field in ipairs(fields) do
+			if type(old[field]) == "table" then data[field] = self:CopyValue(old[field]) end
+		end
+		return data
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PurgeMarket(table state, string profileCode, table scopes, integer nowUtcMs)
+		-- Removes the target's listings and open bids from the shared market without stranding other players.
+		local set = self:ScopeSet(scopes)
+		local removedListings = 0
+		local voidedBids = 0
+		local refundedBidders = 0
+		for listingId, listing in pairs(state.listings or {}) do
+			if type(listing) == "table" and (listing.state == "RELEASE_PENDING" or listing.state == "LISTED" or listing.state == "BIDDING") then
+				local bidder = listing.currentBidderProfileCode or ""
+				local bid = math.floor(tonumber(listing.currentBid) or 0)
+				if (listing.sellerProfileCode or "") == profileCode then
+					if bid > 0 and bidder ~= "" and bidder ~= profileCode then
+						_TransferMarketLogic:AddRefund(state, bidder, listingId, bid)
+						refundedBidders += 1
+					end
+					listing.state = "DELETED"
+					listing.character = nil
+					listing.deletedReason = "OPERATOR_ACCOUNT_RESET"
+					listing.deletedAtUtcMs = nowUtcMs
+					listing.version = math.floor(tonumber(listing.version) or 1) + 1
+					removedListings += 1
+				elseif bidder == profileCode and bid > 0 then
+					-- The reset bid is void. The target keeps the coins back unless its currency was reset too.
+					if not set.CURRENCY then _TransferMarketLogic:AddRefund(state, profileCode, listingId, bid) end
+					listing.currentBid = 0
+					listing.currentBidderProfileCode = ""
+					listing.currentBidderExpeditionName = ""
+					if listing.state == "BIDDING" then listing.state = "LISTED" end
+					listing.version = math.floor(tonumber(listing.version) or 1) + 1
+					voidedBids += 1
+				end
+			end
+		end
+		local droppedRefunds = 0
+		if set.CURRENCY and type(state.refunds) == "table" and state.refunds[profileCode] ~= nil then
+			droppedRefunds = #state.refunds[profileCode]
+			state.refunds[profileCode] = nil
+		end
+		local droppedAcquisitions = 0
+		if set.ROSTER and type(state.acquisitions) == "table" and state.acquisitions[profileCode] ~= nil then
+			droppedAcquisitions = #state.acquisitions[profileCode]
+			state.acquisitions[profileCode] = nil
+		end
+		local droppedMails = 0
+		if type(state.mails) == "table" and state.mails[profileCode] ~= nil then
+			droppedMails = #state.mails[profileCode]
+			state.mails[profileCode] = nil
+		end
+		local changed = removedListings + voidedBids + droppedRefunds + droppedAcquisitions + droppedMails > 0
+		if changed then state.version = math.floor(tonumber(state.version) or 0) + 1 end
+		return { changed = changed, removedListings = removedListings, voidedBids = voidedBids, refundedBidders = refundedBidders,
+			droppedRefunds = droppedRefunds, droppedAcquisitions = droppedAcquisitions, droppedMails = droppedMails }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MarketFootprint(table state, string profileCode)
+		-- Read-only count for the preview; the purge itself re-reads the latest market at execution time.
+		local listings = 0
+		local bids = 0
+		for _, listing in pairs(type(state) == "table" and state.listings or {}) do
+			if type(listing) == "table" and (listing.state == "RELEASE_PENDING" or listing.state == "LISTED" or listing.state == "BIDDING") then
+				if (listing.sellerProfileCode or "") == profileCode then listings += 1
+				elseif (listing.currentBidderProfileCode or "") == profileCode and (tonumber(listing.currentBid) or 0) > 0 then bids += 1 end
+			end
+		end
+		local function rows(map) return type(map) == "table" and type(map[profileCode]) == "table" and #map[profileCode] or 0 end
+		return { listings = listings, bids = bids, refunds = rows(type(state) == "table" and state.refunds or nil),
+			acquisitions = rows(type(state) == "table" and state.acquisitions or nil), mails = rows(type(state) == "table" and state.mails or nil) }
+	end
+end

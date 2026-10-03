@@ -316,7 +316,7 @@ script GeneralMailLogic extends Logic
 		if target == nil or target.revoked or target.expiresAtUtcMs <= _UtcSchedulePolicyLogic:NowUtcMs() then return { ok = false, code = "MAIL_NOT_FOUND" } end
 		if target.claimed or data.claimed[mailId] ~= nil then return { ok = true, code = "ALREADY_CLAIMED" } end
 		if string.sub(mailId, 1, 14) == "mail:campaign:" then
-			local campaigns = _GlobalMailCampaignLogic:LoadClaimableCampaigns()
+			local campaigns = _GlobalMailCampaignStateStorageLogic:LoadClaimableCampaigns()
 			if not campaigns.ok then return campaigns end
 			if campaigns.active[mailId] ~= true then return { ok = false, code = "MAIL_NOT_FOUND" } end
 		end
@@ -364,7 +364,7 @@ script GeneralMailLogic extends Logic
 			if mailId ~= "schemaVersion" and not mail.revoked and not mail.claimed
 				and (mail.expiresAtUtcMs or 0) > _UtcSchedulePolicyLogic:NowUtcMs()
 				and string.sub(mailId, 1, 14) == "mail:campaign:" then
-				local campaigns = _GlobalMailCampaignLogic:LoadClaimableCampaigns()
+				local campaigns = _GlobalMailCampaignStateStorageLogic:LoadClaimableCampaigns()
 				if not campaigns.ok then return campaigns end
 				claimableCampaigns = campaigns.active
 				break

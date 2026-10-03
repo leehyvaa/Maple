@@ -12,7 +12,9 @@ const {evaluateLocaleRoutes}=require("./lib/locale_partition_contract.cjs");
 const releaseRules=require("./lib/audit_release_rules.cjs");
 const incrementalAudit=require("./lib/audit_release_select.cjs");
 const root=process.cwd();
-const incrementalArgs=process.argv.slice(2);
+const codeOnly=process.argv.includes("--code-only");
+const incrementalArgs=process.argv.slice(2).filter(arg=>arg!=="--code-only");
+if(codeOnly&&incrementalArgs.length)throw new Error("--code-only is a full audit profile and cannot be combined with incremental selection");
 const incrementalSelection=incrementalAudit.parseArgs(incrementalArgs);
 if(incrementalSelection){
   const result=incrementalAudit.main(incrementalArgs,{rootDir:root});
@@ -849,7 +851,9 @@ for(const [script,failureCode] of regressionScripts){
   const scriptPath=path.join(root,"tools","msw",script);
   if(!fs.existsSync(scriptPath)){failures.push(`REGRESSION_SCRIPT_MISSING:${script}`);continue;}
   try{
-    execFileSync(process.execPath,[scriptPath, ...(/^audit_priority[12]_adoption\.cjs$/.test(script) ? ["--skip-integration"] : [])],{cwd:root,stdio:"pipe"});
+    const scriptArgs=/^audit_priority[12]_adoption\.cjs$/.test(script) ? ["--skip-integration"] : [];
+    if(codeOnly&&script==="combat_regression.cjs")scriptArgs.push("--backend","host");
+    execFileSync(process.execPath,[scriptPath,...scriptArgs],{cwd:root,stdio:"pipe"});
   }catch(error){
     failures.push(failureCode);
   }
@@ -862,6 +866,7 @@ for(const [script,failureCode] of regressionScripts){
 const logTier=runLogTierAudit(root);
 
 const result={ok:failures.length===0,serverRpcCount,mluaFiles:mlua.length,codeBlockFiles:codeblocks.length,uiFiles:ui.length,userDataSets:datasets.length,localeDataSets:localeDatasets.length,csvFiles:csv.length,manifestRows,
+  verification:{profile:codeOnly?"code-only":"release",combatBackend:codeOnly?"host-lua54":"maker",makerEvidenceRequired:!codeOnly},
   localization:{keys:localeCatalog.entries.length,datasets:localeCatalog.datasets.length,routing:{layout:localeRoutes.layout,assigned:localeRoutes.assigned,plannedTargets:localeRoutes.plannedTargets}},
   architecture:{classes:classes.size,edges:[...classes.values()].reduce((sum,entry)=>sum+entry.deps.size,0),mutual:mutual.length,scc:scc.length,applicationPeerEdges:applicationPeerEdges.length,layerViolations:[...new Set(layerViolations)].length,facadeBackReferences:[...new Set(facadeBackReferences)].length,oversizedClasses:[...new Set(oversized)].length,
     augmentedEdges:[...augmentedAdjacency.values()].reduce((sum,deps)=>sum+deps.size,0),augmentedMutual:augmentedMutual.length,augmentedScc:augmentedScc.length,

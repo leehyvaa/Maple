@@ -383,7 +383,7 @@ script TransferMarketApplicationLogic extends Logic
 	method table SyncEntitlements(Entity owner, table query)
 		-- Apply account rights and their pins atomically; never ACK a rolled-back grant.
 		local entitlements = query.entitlements or { refunds = {}, acquisitions = {} }
-		local ids, mutated = {}, false
+		local ids, mutated, arrived = {}, false, {}
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
@@ -423,6 +423,7 @@ script TransferMarketApplicationLogic extends Logic
 				end
 				ids[acquisition.entitlementId] = true
 				mutated = result.mutated or slots.mutated or mutated
+				if result.mutated and result.duplicate ~= true then table.insert(arrived, result.characterId) end
 			else
 				log_warning("DE-MARKET ACQUISITION_HELD listing=" .. acquisition.listingId .. " code=" .. capacity.code)
 			end
@@ -433,6 +434,13 @@ script TransferMarketApplicationLogic extends Logic
 		if not committed.ok then return { ok = false, code = committed.code, mutated = false, claimedIds = {} } end
 		local ack = self:AcknowledgeEntitlements(owner, ids)
 		log("DE-MARKET ENTITLEMENTS_COMMITTED ack=" .. tostring(ack.ok))
+		-- Newly imported members get the new-member reveal on their owner's client once the import is durable.
+		local arrivals = {}
+		for _, characterId in ipairs(arrived) do
+			local character = characters:FindCharacter(characterId)
+			if character ~= nil then table.insert(arrivals, character) end
+		end
+		_RecruitArrivalPresentationLogic:PushArrivals(owner, arrivals)
 		return { ok = true, code = ack.ok and "OK" or "MARKET_ACK_PENDING", mutated = mutated,
 			claimedIds = ids, ackPending = not ack.ok }
 	end

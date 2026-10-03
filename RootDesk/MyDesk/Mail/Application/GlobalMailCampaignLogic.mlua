@@ -16,21 +16,8 @@ script GlobalMailCampaignLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table LoadCampaignState()
-		-- Loads the bounded global-mail campaign registry through the project storage adapter.
-		local loaded = _SharedStorageLogic:Get(self.StorageName, self.StorageKey)
-		if not loaded.ok then return { ok = false, code = loaded.code, raw = "", data = nil,
-			nativeCode = loaded.nativeCode, resourceExhausted = loaded.resourceExhausted, retryable = loaded.retryable } end
-		if loaded.value == "" then return { ok = true, code = "OK", raw = "", stale = loaded.stale == true,
-			nativeCode = loaded.nativeCode, resourceExhausted = loaded.resourceExhausted, retryable = loaded.retryable,
-			data = { schemaVersion = 1, revision = 0, campaigns = {} } } end
-		local ok, decoded = pcall(function() return _HttpService:JSONDecode(loaded.value) end)
-		if not ok or decoded == nil or decoded.schemaVersion ~= 1 or type(decoded.campaigns) ~= "table" then
-			_SharedStorageLogic:RecordCorrupt(self.StorageName, self.StorageKey, loaded.value, "MAIL_CAMPAIGN_SCHEMA_INVALID")
-			return { ok = false, code = "MAIL_CAMPAIGN_SCHEMA_INVALID", raw = loaded.value, data = nil }
-		end
-		decoded.revision = decoded.revision or 0
-		return { ok = true, code = "OK", raw = loaded.value, stale = loaded.stale == true, data = decoded,
-			nativeCode = loaded.nativeCode, resourceExhausted = loaded.resourceExhausted, retryable = loaded.retryable }
+		-- Delivery orchestration and claim validation share the same fail-closed storage reader.
+		return _GlobalMailCampaignStateStorageLogic:LoadCampaignState()
 	end
 
 	@ExecSpace("ServerOnly")
@@ -41,14 +28,8 @@ script GlobalMailCampaignLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table LoadClaimableCampaigns()
-		-- A peer's revision hint can be lost. A campaign payout checks the authoritative registry.
-		local state = self:LoadCampaignState()
-		if not state.ok or state.stale then return { ok = false, code = state.stale and "MAIL_CAMPAIGN_STALE" or state.code } end
-		local active = {}
-		for _, campaign in ipairs(state.data.campaigns) do
-			if not campaign.revoked then active["mail:campaign:" .. campaign.campaignId] = true end
-		end
-		return { ok = true, active = active }
+		-- Keep the public compatibility method while mailbox claims use the lower reader directly.
+		return _GlobalMailCampaignStateStorageLogic:LoadClaimableCampaigns()
 	end
 
 	@ExecSpace("ServerOnly")

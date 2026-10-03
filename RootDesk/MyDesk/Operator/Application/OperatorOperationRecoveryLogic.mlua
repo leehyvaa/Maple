@@ -23,7 +23,9 @@ script OperatorOperationRecoveryLogic extends Logic
 		pcall(function()
 			for _, operationId in ipairs(inbox.data.operationIds) do
 				local loaded = _OperatorOperationStorageLogic:Read(_OperatorOperationStorageLogic:JobKey(operationId))
-				if loaded.ok and not loaded.missing and loaded.data.targetProfileCode == profileCode then
+				-- Account resets share the inbox but run in their own earlier login hook.
+				if loaded.ok and not loaded.missing and loaded.data.targetProfileCode == profileCode
+					and loaded.data.action ~= "RESET_ACCOUNT" then
 					local state = loaded.data.state
 					if state == "READY" or state == "WAITING_TARGET" then
 						if _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_RESERVED_ACTION_ENABLED") then
@@ -61,9 +63,13 @@ script OperatorOperationRecoveryLogic extends Logic
 		for _, operationId in ipairs(inbox.data.operationIds or {}) do
 			local loaded = _OperatorOperationStorageLogic:Read(_OperatorOperationStorageLogic:JobKey(operationId))
 			if loaded.ok and not loaded.missing and loaded.data.targetProfileCode == profileCode
-				and (loaded.data.state == "READY" or loaded.data.state == "WAITING_TARGET")
-				and _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_RESERVED_ACTION_ENABLED") then
-				_OperatorOperationLogic:ExecuteOnline(owner, loaded.data, loaded.raw)
+				and (loaded.data.state == "READY" or loaded.data.state == "WAITING_TARGET") then
+				if loaded.data.action == "RESET_ACCOUNT" then
+					-- A reset never applies to a live session; the target is sent back through login.
+					_OperatorAccountResetLogic:KickForReset(owner)
+				elseif _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_RESERVED_ACTION_ENABLED") then
+					_OperatorOperationLogic:ExecuteOnline(owner, loaded.data, loaded.raw)
+				end
 			end
 		end
 	end

@@ -56,6 +56,7 @@ class OperatorPlayerReadContractTests(unittest.TestCase):
             _OperationalFlagLogic.IsFeatureEnabled = function() return true end
             _UIScreenStateLogic = { CurrentScreen = "", TransitionRetainedRoot = nil }
             _UIScreenHistoryLogic = { CaptureCurrent = function() end, Back = function() end }
+            _OperatorAccountResetUILogic = { PageId = "OPS_ACCOUNT_RESET", SetVisible = function() end, Enter = function() end }
             _UIPresentationEventBusLogic = {
                 DecodePresentationEnvelope = function(_, topic, action, raw, expected)
                     return _HttpService:JSONDecode(raw)

@@ -304,6 +304,9 @@ script OperatorWorkspaceUILogic extends Logic
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ResultPage/CancelPending", false)
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ActionPage/ReadRestriction", pageId == "RESTRICT_EDIT")
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ToolsPage", pageId == "TOOLS" or pageId == "TEST_TOOLS")
+		local resetPage = pageId == _OperatorAccountResetUILogic.PageId
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ResetPage", resetPage)
+		_OperatorAccountResetUILogic:SetVisible(resetPage)
 		local account = string.sub(pageId, 1, 8) == "ACCOUNT_" and pageId ~= "ACCOUNT_EXPORT"
 		local list = pageId == "ACCOUNTS"
 		for index = 0, 9 do _OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/GridPage/Section" .. tostring(index), account) end
@@ -354,6 +357,12 @@ script OperatorWorkspaceUILogic extends Logic
 		_OperatorWorkspaceViewSupportLogic:PlaceGrid(self.PageId, self.VisibleRows, account)
 		self:ApplyCategories(pageId)
 		if editor then self.AdminContext.SelectTab(editorTabs[pageId]) end
+		-- Entering or restoring the reset page always starts unchecked and unapproved.
+		if resetPage then
+			_OperatorWorkspaceViewSupportLogic:SetText("PageTitle", _OperatorWorkspaceViewSupportLogic:W("title_account_reset"))
+			_OperatorWorkspaceViewSupportLogic:SetText("Breadcrumb", string.format(_OperatorWorkspaceViewSupportLogic:W("breadcrumb_ops"), _OperatorWorkspaceViewSupportLogic:W("title_account_reset")))
+			_OperatorAccountResetUILogic:Enter()
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -434,6 +443,7 @@ script OperatorWorkspaceUILogic extends Logic
 			if action == "PageHost/ToolsPage/Flags" then self.AdminContext.OpenCommandConsole("") return end
 			if action == "PageHost/ToolsPage/GlobalMail" then self:NavigatePage("CASE_LIST") self:RequestCases("") return end
 			if action == "PageHost/ToolsPage/Tests" then self.AdminContext.OpenCommandConsole("accounts archive 1000") return end
+			if action == "PageHost/ToolsPage/Roles" then self:NavigatePage(_OperatorAccountResetUILogic.PageId) return end
 		end
 		if action == "PageHost/GridPage/SearchExact" then self.SearchMode = "exact" self:ApplyCategories(self.PageId) _OperatorWorkspaceViewSupportLogic:SetText("PageHint", _OperatorWorkspaceViewSupportLogic:W("search_exact_hint")) return end
 		if action == "PageHost/GridPage/SearchName" then self.SearchMode = "name" self:ApplyCategories(self.PageId) _OperatorWorkspaceViewSupportLogic:SetText("PageHint", _OperatorWorkspaceViewSupportLogic:W("search_name_hint")) return end
@@ -1306,7 +1316,7 @@ script OperatorWorkspaceUILogic extends Logic
 		if string.sub(pageId, 1, 5) == "CASE_" then group = "CASES"
 		elseif pageId == "EVENTS" or pageId == "ANNOUNCEMENTS" or pageId == "NOTICE_EDIT" then group = "EVENTS"
 		elseif pageId == "GLOBAL_MAIL" or pageId == "MAIL_TEMPLATE_PICK" or pageId == "BULK_EDIT" or pageId == "BULK_JOBS" then group = "MAIL"
-		elseif pageId == "TOOLS" or pageId == "TEST_TOOLS" or pageId == "FLAGS" or pageId == "ROLE_EDIT" then group = "TOOLS"
+		elseif pageId == "TOOLS" or pageId == "TEST_TOOLS" or pageId == "FLAGS" or pageId == "ROLE_EDIT" or pageId == _OperatorAccountResetUILogic.PageId then group = "TOOLS"
 		elseif pageId == "AUDIT" or pageId == "OPERATION_RESULT" then group = "AUDIT" end
 		self._T.category = group
 		local tabs = {

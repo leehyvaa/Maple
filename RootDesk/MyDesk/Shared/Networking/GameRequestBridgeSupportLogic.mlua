@@ -368,6 +368,7 @@ script GameRequestBridgeSupportLogic extends Logic
 		end
 		queue = { items = { entry }, dropped = 0 }
 		self._T.requestQueues[key] = queue
+		local retryPolicy = _PersistenceRuntimePolicyCatalogLogic:GetClientLoadPollPolicy()
 		while #queue.items > 0 do
 			local work = table.remove(queue.items, 1)
 			local executed = pcall(function()
@@ -393,7 +394,6 @@ script GameRequestBridgeSupportLogic extends Logic
 						if not invoked and type(result) == "table" and result.code == "ACCOUNT_BUSY"
 							and work.loadRequestId ~= nil and work.loadRequestId ~= ""
 							and not coordinator.Closing and self:IsCallerBridge(work.bridge, work.userId) then
-							local retryPolicy = _PersistenceRuntimePolicyCatalogLogic:GetClientLoadPollPolicy()
 							local retryPayload = retryPolicy ~= nil and _HttpService:JSONEncode({ retryPolicy = retryPolicy }) or ""
 							work.bridge:SendTrackedResult("Load", false, "LOAD_NOT_READY", "error.load_not_ready",
 								retryPayload, 0, work.loadRequestId, work.userId)

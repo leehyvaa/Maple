@@ -93,6 +93,8 @@ script OperatorOperationStorageLogic extends Logic
 		if data.id ~= operationId or data.targetProfileCode ~= profileCode then return false end
 		if data.state == "CANCELED" then return true end
 		if data.state == "COMPLETED" and data.auditState == "RESULT_COMMITTED" then return true end
+		-- A fenced account reset never runs; the operator reviews a new plan instead.
+		if data.action == "RESET_ACCOUNT" and data.state == "REVIEW_REQUIRED" then return true end
 		return false
 	end
 

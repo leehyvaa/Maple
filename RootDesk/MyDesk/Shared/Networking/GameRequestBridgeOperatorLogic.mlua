@@ -123,6 +123,27 @@ script GameRequestBridgeOperatorLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method void PreviewAccountReset(GameRequestBridgeComponent bridge, string userId, string payloadJson, string clientActionId)
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
+		if authCode ~= "OK" then bridge:SendTrackedResult("PreviewOperatorAccountReset", false, authCode, "", "", 0, clientActionId, userId) return end
+		local request = _GameRequestBridgeSupportLogic:DecodeRequestJson(payloadJson)
+		if request == nil then bridge:SendTrackedResult("PreviewOperatorAccountReset", false, "ARGUMENT_INVALID", "", "", 0, clientActionId, userId) return end
+		local result = _OperatorAccountResetLogic:Preview(userId, request)
+		bridge:SendTrackedResult("PreviewOperatorAccountReset", result.ok == true, result.code or "UNKNOWN", "", bridge:EncodeJsonSafe(result), 1, clientActionId, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void CommitAccountReset(GameRequestBridgeComponent bridge, string userId, string payloadJson, string clientActionId)
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
+		if authCode ~= "OK" then bridge:SendTrackedResult("CommitOperatorAccountReset", false, authCode, "", "", 0, clientActionId, userId) return end
+		local request = _GameRequestBridgeSupportLogic:DecodeRequestJson(payloadJson)
+		if request == nil then bridge:SendTrackedResult("CommitOperatorAccountReset", false, "ARGUMENT_INVALID", "", "", 0, clientActionId, userId) return end
+		request.clientActionId = clientActionId
+		local result = _OperatorAccountResetLogic:Commit(userId, request)
+		bridge:SendTrackedResult("CommitOperatorAccountReset", result.ok == true, result.code or "UNKNOWN", "", bridge:EncodeJsonSafe(result), 1, clientActionId, userId)
+	end
+
+	@ExecSpace("ServerOnly")
 	method void GetOperation(GameRequestBridgeComponent bridge, string userId, string operationId, string requestId)
 		local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(bridge, userId, requestId)
 		if authCode ~= "OK" then bridge:SendTrackedResult("GetOperatorOperation", false, authCode, "", "", 0, requestId, userId) return end
