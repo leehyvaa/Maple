@@ -117,6 +117,9 @@ def _install_localization_host_port(case: Any) -> None:
             local rows=authoredLocaleTables[localeId] or authoredLocaleTables.ko
             return {GetText=function(_,key)return rows[key] or '' end}
         end
+        function _LocalizationService:GetText(key)
+            return self:GetTranslatorForLocale(self.CurrentLocaleId):GetText(key)
+        end
     ''')
 
 

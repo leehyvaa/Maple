@@ -187,6 +187,28 @@ def _needs_compound_continuation(expression: str, next_line: str) -> bool:
     return stripped.startswith(('or ', 'and ', '/', '..', '%', '+', '*'))
 
 
+def _split_compound_block_endings(expression: str) -> tuple[str, str]:
+    """Keep enclosing inline block ends outside the RHS, including nested callbacks."""
+    stack = []
+    for token in _LUA_WORDS.finditer(expression):
+        word = token.group('word')
+        if word in ('for', 'while', 'if', 'function', 'repeat'):
+            stack.append({'kind': word, 'has_do': False})
+        elif word == 'do':
+            if stack and stack[-1]['kind'] in ('for', 'while') and not stack[-1]['has_do']:
+                stack[-1]['has_do'] = True
+            else:
+                stack.append({'kind': 'do', 'has_do': True})
+        elif word == 'until' and stack and stack[-1]['kind'] == 'repeat':
+            stack.pop()
+        elif word == 'end':
+            if stack:
+                stack.pop()
+            elif re.fullmatch(r'end(?:\s+end)*\s*', expression[token.start():]):
+                return expression[:token.start()].rstrip(), ' ' + expression[token.start():].rstrip()
+    return expression, ''
+
+
 def lower_compound_assignments(body: str) -> str:
     """Lower mLua +=, -=, *= and /=, including an RHS that continues on later lines.
 
@@ -206,10 +228,7 @@ def lower_compound_assignments(body: str) -> str:
             pieces.append(line[:match.start()])
             lhs, operator = match.group(1), match.group(2)
             expression, separator, comment = line[match.end():].partition('--')
-            ending = ''
-            if expression.rstrip().endswith(' end'):
-                expression = expression.rstrip()[:-4]
-                ending = ' end'
+            expression, ending = _split_compound_block_endings(expression)
             following = re.fullmatch(
                 r'\s*([+-]?\d+(?:\.\d+)?)(\s+[A-Za-z_]\w*\s*=\s*[^=].*)', expression)
             if following:
@@ -223,6 +242,8 @@ def lower_compound_assignments(body: str) -> str:
                     expression = expression.rstrip() + ' ' + extra.strip()
                     if extra_separator and not separator:
                         separator, comment = extra_separator, extra_comment
+            expression, trailing = _split_compound_block_endings(expression)
+            ending = trailing + ending
             pieces.append(lhs + ' = ' + lhs + ' ' + operator + ' (' + expression.rstrip() + ')')
             line = ending + (' --' + comment if separator else '')
             if _COMPOUND_ASSIGN.search(line) is None:
@@ -234,17 +255,43 @@ def lower_compound_assignments(body: str) -> str:
 
 
 def method_bodies(text: str):
-    """Read indented authored methods, matching each end to its declaration indent.
+    """Match actual Lua block endings independently of indentation.
 
-    Whitespace is not mLua syntax. Do not silently omit valid double-tab/space
-    declarations or let an inner Lua block terminate the enclosing method.
+    A loop can legally share its method's indentation. Strings and comments
+    cannot open or close blocks; callbacks and repeat/until remain nested.
     """
-    pattern = re.compile(
-        r'^(?P<indent>[ \t]*)method[ \t]+\w+[ \t]+(?P<name>\w+)'
-        r'\((?P<params>[^)]*)\)[ \t]*\r?\n(?P<body>.*?)'
-        r'^(?P=indent)end[ \t]*\r?$', re.M | re.S)
-    for match in pattern.finditer(text):
-        yield match.group('name'), match.group('params'), match.group('body')
+    declarations = re.compile(
+        r'^[ \t]*method[ \t]+\w+[ \t]+(?P<name>\w+)'
+        r'\((?P<params>[^)]*)\)[ \t]*\r?\n', re.M)
+    cursor = 0
+    while (declaration := declarations.search(text, cursor)) is not None:
+        start = declaration.end()
+        stack = []
+        for token in _LUA_WORDS.finditer(text, start):
+            word = token.group('word')
+            if word in ('if', 'function', 'repeat', 'for', 'while'):
+                stack.append([word, word in ('for', 'while')])
+            elif word == 'do':
+                if stack and stack[-1][1]:
+                    stack[-1][1] = False
+                else:
+                    stack.append(['do', False])
+            elif word == 'until':
+                if not stack or stack[-1][0] != 'repeat':
+                    raise AssertionError('Unbalanced repeat: ' + declaration.group('name'))
+                stack.pop()
+            elif word == 'end':
+                if not stack:
+                    yield declaration.group('name'), declaration.group('params'), text[start:token.start()]
+                    cursor = token.end()
+                    break
+                if stack[-1][0] == 'repeat':
+                    raise AssertionError('Missing until: ' + declaration.group('name'))
+                stack.pop()
+            elif word == 'method':
+                raise AssertionError('Unclosed method: ' + declaration.group('name'))
+        else:
+            raise AssertionError('Unclosed method: ' + declaration.group('name'))
 
 
 def create_harness():

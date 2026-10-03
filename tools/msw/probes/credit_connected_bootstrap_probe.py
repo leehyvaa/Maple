@@ -239,21 +239,7 @@ def bootstrap_case(stores: dict | None = None, *, profile: str = 'host-connected
                    engine_context: dict[str, Any] | None = None):
     case = account_case()
     for name in BOOTSTRAP_CLASSES:
-        if name == 'ObjectiveProgressLogic':
-            source = (ROOT / 'RootDesk/MyDesk/Objectives/Application/ObjectiveProgressLogic.mlua').read_text(encoding='utf-8')
-            methods = set(re.findall(r'^\tmethod\s+\w+\s+(\w+)\(', source, re.M))
-            _reload(case, name, methods - {'ApplyConditionValue'})
-            match = re.search(r'^\tmethod integer ApplyConditionValue\(table row, table fact, table condition\)\s*\n(.*?)^\tend\s*$',
-                              source, re.M | re.S)
-            if match is None or match.group(1).count('count += 1') != 1:
-                raise AssertionError('current ObjectiveProgress inline increment source changed')
-            # The shared host loader mistakes `+= 1 end end` for a RHS with an
-            # `end` in it. Lower ONLY that authored scalar increment, unchanged.
-            body = match.group(1).replace('count += 1', 'count = count + 1')
-            case.lua.globals()._ObjectiveProgressLogic.ApplyConditionValue = case.lua.eval(
-                'function(self,row,fact,condition)\n' + body + '\nend')
-        else:
-            _reload(case, name)
+        _reload(case, name)
     g = case.lua.globals()
     # Engine Component/Logic base methods, not application acceptance stubs.
     for target in case.h.classes.values():
