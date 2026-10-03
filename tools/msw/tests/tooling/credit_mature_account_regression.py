@@ -183,8 +183,10 @@ class MaturePhysicalAccountRegression(unittest.TestCase):
             local data=characters:CreateWorkingCopy()
             for _,row in ipairs(data.characters) do
                 local required=0
-                for level=row.level,_CharacterProgressionRepositoryLogic:GetMaxLevel()-1 do
-                    required=required+_SettlementRewardPolicyLogic:RequiredExpForPromotion(level,row.promotion)
+                local cap=math.min(_CharacterProgressionRepositoryLogic:GetMaxLevel(),
+                    _CharacterLifecycleCatalogLogic:GetLevelCap(row.promotion))
+                for level=row.level,cap-1 do
+                    required=required+_SettlementRewardPolicyLogic:RequiredExpForLevel(level)
                 end
                 assert(required > 0)
                 local result=_SettlementRewardPolicyLogic:ApplyExperienceToCharacter(row,required,'mature-growth-input')

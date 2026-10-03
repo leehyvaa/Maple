@@ -596,6 +596,9 @@ script PlayerRunStateSupportLogic extends Logic
 			if not charge.ok then
 				return { ok = false, result = runStateHandle:Failure(charge.code, dataVersion) }
 			end
+			if charge.mutated ~= true then
+				return { ok = false, result = runStateHandle:Failure("ACTION_ID_REUSED", dataVersion) }
+			end
 		end
 		if not characterDataRows:SetRunLock(activeSquad.memberIds, runId) then
 			if rewardMode == "STANDARD" then

@@ -21,6 +21,8 @@ class RequestLifecycleRegression(unittest.TestCase):
         cls.h = create_harness()
         cls.lua = cls.h.lua
         cls.h.load_class("PlayerSaveCoordinatorComponent", {"RunAccountOperation", "RunSerializedSave", "IncludeBufferedExploration"})
+        cls.h.load_class("GameRequestBridgeSessionLogic", {"RequestLoad"})
+        cls.h.load_class("GameRequestBridgeComponent", {"ScheduleLoadRetry"})
 
     def setUp(self):
         self.lua.execute("""
@@ -85,6 +87,131 @@ class RequestLifecycleRegression(unittest.TestCase):
                 assert(coroutine.status(running) == 'dead')
                 assert(next(support._T.requestQueues) == nil, 'completed request leaked its account queue')
             end
+        """)
+
+    def test_load_busy_response_retries_same_request_id_then_succeeds(self):
+        self.lua.execute("""
+            senderUserId = 'review-user'
+            loadResponses = {}
+            fields.SendTrackedResult = function(self, operation, ok, code, message, payload, version, id, user)
+                assert(operation == 'Load' and user == 'review-user')
+                table.insert(loadResponses, {ok=ok, code=code, payload=payload, id=id})
+            end
+            manager.LoadComplete, manager.LoadSucceeded = true, true
+            manager.BuildBootstrapClientSnapshotJson = function() return '{"ready":true}' end
+            _TransferMarketApplicationLogic = {
+                ReconcileBids=function() end, ReconcileReleaseOutbox=function() end
+            }
+            _PersistenceRuntimePolicyCatalogLogic.GetClientLoadPollPolicy = function()
+                return {maxAttempts=20, delayMs=500, millisecondsPerSecond=1000}
+            end
+            support.AuthorizeBootstrap = function() return 'OK' end
+            local originalGetComponent = owner.GetComponent
+            owner.GetComponent = function(self, name)
+                if name == 'script.PlayerRunStateComponent' then
+                    return {GetData=function() return {version=7} end}
+                end
+                return originalGetComponent(self, name)
+            end
+            local requestId = 'load-busy-0001'
+            coordinator.OperationInProgress = true
+            wait = function() end
+            _GameRequestBridgeSessionLogic:RequestLoad(bridge, requestId, false)
+            assert(#loadResponses == 1 and not loadResponses[1].ok)
+            assert(loadResponses[1].code == 'LOAD_NOT_READY' and loadResponses[1].id == requestId)
+            local policy = _HttpService:JSONDecode(loadResponses[1].payload).retryPolicy
+            assert(policy.maxAttempts == 20 and policy.delayMs == 500)
+            assert(not coordinator.WriteInProgress and next(support._T.requestQueues) == nil)
+
+            local timer
+            _TimerService = {SetTimerOnce=function(self, callback, seconds)
+                assert(seconds == 0.5)
+                timer = callback
+                return 1
+            end}
+            local client = setmetatable({_T={}, RequestLoadThroughPort=function(self, id)
+                _GameRequestBridgeSessionLogic:RequestLoad(bridge, id, false)
+            end}, {__index=_GameRequestBridgeComponent})
+            assert(client:ScheduleLoadRetry(requestId, policy) and timer ~= nil)
+            coordinator.OperationInProgress = false
+            timer()
+            assert(#loadResponses == 2 and loadResponses[2].ok and loadResponses[2].code == 'OK')
+            assert(loadResponses[2].id == requestId)
+            assert(not coordinator.OperationInProgress and next(support._T.requestQueues) == nil)
+            assert(blocked == 0)
+        """)
+
+    def test_load_normal_and_invoked_failure_never_gain_busy_reply(self):
+        self.lua.execute("""
+            senderUserId = 'review-user'
+            local responses = {}
+            fields.SendTrackedResult = function(self, operation, ok, code, message, payload, version, id, user)
+                table.insert(responses, {operation=operation, ok=ok, code=code, id=id})
+            end
+            manager.LoadComplete, manager.LoadSucceeded = true, true
+            manager.BuildBootstrapClientSnapshotJson = function() return '{"ready":true}' end
+            _TransferMarketApplicationLogic = {
+                ReconcileBids=function() end, ReconcileReleaseOutbox=function() end
+            }
+            support.AuthorizeBootstrap = function() return 'OK' end
+            local originalGetComponent = owner.GetComponent
+            owner.GetComponent = function(self, name)
+                if name == 'script.PlayerRunStateComponent' then
+                    return {GetData=function() return {version=7} end}
+                end
+                return originalGetComponent(self, name)
+            end
+            _GameRequestBridgeSessionLogic:RequestLoad(bridge, 'load-normal-0001', false)
+            assert(#responses == 1 and responses[1].ok and responses[1].id == 'load-normal-0001')
+            manager.LoadComplete = false
+            _GameRequestBridgeSessionLogic:RequestLoad(bridge, 'load-not-ready-0001', false)
+            assert(#responses == 2 and not responses[2].ok)
+            assert(responses[2].code == 'LOAD_NOT_READY' and responses[2].id == 'load-not-ready-0001')
+            manager.LoadComplete = true
+            _TransferMarketApplicationLogic.ReconcileBids = function() error('injected post-invoke failure') end
+            _GameRequestBridgeSessionLogic:RequestLoad(bridge, 'load-failed-0001', false)
+            assert(#responses == 2, 'executed failure must not fabricate an ACCOUNT_BUSY response')
+            assert(blocked == 1 and not manager.RequestReady)
+        """)
+
+    def test_load_busy_after_bridge_destroy_sends_no_stale_result(self):
+        self.lua.execute("""
+            senderUserId = 'review-user'
+            local responses = 0
+            fields.SendTrackedResult = function() responses = responses + 1 end
+            manager.LoadComplete, manager.LoadSucceeded = true, true
+            coordinator.OperationInProgress = true
+            local waited = false
+            wait = function()
+                if not waited then destroyed, waited = true, true end
+            end
+            _GameRequestBridgeSessionLogic:RequestLoad(bridge, 'load-stale-0001', false)
+            assert(waited and responses == 0 and blocked == 0)
+            assert(next(support._T.requestQueues) == nil)
+        """)
+
+    def test_load_busy_after_session_replacement_and_other_rpc_send_no_load_result(self):
+        self.lua.execute("""
+            senderUserId = 'review-user'
+            local responses, invoked = 0, false
+            fields.SendTrackedResult = function() responses = responses + 1 end
+            manager.LoadComplete, manager.LoadSucceeded = true, true
+            coordinator.OperationInProgress = true
+            wait = function() end
+            support:RunRequest(bridge, 'review-user', 'RequestSetSquad', function()
+                invoked = true
+            end)
+            assert(not invoked and responses == 0)
+            local moved = false
+            wait = function()
+                if not moved then
+                    moved = true
+                    _UserService.GetUserEntityByUserId = function() return {Id='new-session'} end
+                end
+            end
+            _GameRequestBridgeSessionLogic:RequestLoad(bridge, 'load-replaced-0001', false)
+            assert(moved and responses == 0 and blocked == 0)
+            assert(next(support._T.requestQueues) == nil)
         """)
 
     def test_disconnect_after_yield_releases_queue_without_dereferencing_dead_bridge(self):

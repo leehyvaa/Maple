@@ -196,6 +196,9 @@ script PendingJobSupportLogic extends Logic
 			energyOperationId = "auto-energy:" .. clientActionId
 			local energy = resourcesHandle:ConsumeEnergy(energyOperationId, nowUtcMs)
 			if not energy.ok then return { ok = false, code = energy.code, mutated = false } end
+			if energy.mutated ~= true then
+				return { ok = false, code = "ACTION_ID_REUSED", mutated = false }
+			end
 		end
 		local dispatchStorageKey = "auto-dispatch:" .. jobId
 		local frozenSnapshot = self:SupportBuildAutoFrozenSnapshot(active, snapshots, rivalBuild.matchedRivals, dungeon,
@@ -836,6 +839,9 @@ script PendingJobSupportLogic extends Logic
 		local spent = resourcesHandle:SpendWalletOnce("promotion-speed-cost:" .. clientActionId, cost)
 		if not spent.ok then
 			return { ok = false, code = spent.code, mutated = false, job = job }
+		end
+		if spent.mutated ~= true then
+			return { ok = false, code = "OPERATION_ID_REUSED", mutated = false, job = job }
 		end
 		job.completeAtUtcMs = math.max(nowUtcMs, (job.completeAtUtcMs or nowUtcMs) - acceleration.reductionMs)
 		if job.completeAtUtcMs <= nowUtcMs then

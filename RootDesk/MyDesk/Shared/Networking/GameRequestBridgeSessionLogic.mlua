@@ -25,7 +25,7 @@ script GameRequestBridgeSessionLogic extends Logic
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(bridgeIn, senderUserId) then return end
 		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ requestId }) then return end
 		local callerUserId = senderUserId
-		_GameRequestBridgeSupportLogic:RunRequest(bridgeIn, callerUserId, "RequestLoad", function()
+		_GameRequestBridgeSupportLogic:RunRequestWithLoadId(bridgeIn, callerUserId, "RequestLoad", function()
 			local bridge = bridgeIn
 			-- Authenticates and builds the bootstrap client snapshot for one player session.
 			local userId = callerUserId
@@ -56,7 +56,7 @@ script GameRequestBridgeSessionLogic extends Logic
 				and manager:BuildClientSnapshotJson() or manager:BuildBootstrapClientSnapshotJson()
 			log("DE-PH1 RPC_OK operation=Load")
 			bridge:SendTrackedResult("Load", true, "OK", "", payloadJson, runState.version, requestId, userId)
-		end)
+		end, requestId)
 	end
 
 	@ExecSpace("Server")

@@ -349,12 +349,18 @@ script GameRequestBridgeSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void RunRequest(GameRequestBridgeComponent bridge, string userId, string functionName, any invoke)
+		self:RunRequestWithLoadId(bridge, userId, functionName, invoke, "")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RunRequestWithLoadId(GameRequestBridgeComponent bridge, string userId, string functionName, any invoke, string loadRequestId)
 		-- Serialize one account across yielding application calls; keep a bounded FIFO of waiting UI requests.
 		if not self:AdmitRequest(bridge.Entity, functionName) then return end
 		self._T.requestQueues = self._T.requestQueues or {}
 		local key = bridge.Entity.Id
 		local queue = self._T.requestQueues[key]
-		local entry = { bridge = bridge, owner = bridge.Entity, userId = userId, functionName = functionName, invoke = invoke }
+		local entry = { bridge = bridge, owner = bridge.Entity, userId = userId, functionName = functionName,
+			invoke = invoke, loadRequestId = functionName == "RequestLoad" and loadRequestId or "" }
 		if queue ~= nil then
 			if #queue.items >= self:GetOperationsPolicy().REQUEST_QUEUE_MAX then queue.dropped = queue.dropped + 1 return end
 			table.insert(queue.items, entry)
@@ -378,10 +384,20 @@ script GameRequestBridgeSupportLogic extends Logic
 					if targetOwned then
 						work.invoke()
 					elseif manager ~= nil and manager.RequestReady and coordinator ~= nil then
-						coordinator:RunAccountOperation(work.functionName, true, function()
+						local invoked = false
+						local result = coordinator:RunAccountOperation(work.functionName, true, function()
+							invoked = true
 							work.invoke()
 							return { ok = true }
 						end)
+						if not invoked and type(result) == "table" and result.code == "ACCOUNT_BUSY"
+							and work.loadRequestId ~= nil and work.loadRequestId ~= ""
+							and not coordinator.Closing and self:IsCallerBridge(work.bridge, work.userId) then
+							local retryPolicy = _PersistenceRuntimePolicyCatalogLogic:GetClientLoadPollPolicy()
+							local retryPayload = retryPolicy ~= nil and _HttpService:JSONEncode({ retryPolicy = retryPolicy }) or ""
+							work.bridge:SendTrackedResult("Load", false, "LOAD_NOT_READY", "error.load_not_ready",
+								retryPayload, 0, work.loadRequestId, work.userId)
+						end
 					else
 						-- Bootstrap reads may reply NOT_READY; ordinary RPCs fail their readiness gate.
 						work.invoke()

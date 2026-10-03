@@ -262,8 +262,10 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			treasureKeyHeld = _TreasureChestDomainLogic:HasKey(party),
 			treasureChestClears = party.treasureChestClears or 0,
 			visited = party.visited or { schemaVersion = 1 },
-			eventRevealedNodes = party.eventRevealedNodes or {},
-			eventRevealedTraps = party.eventRevealedTraps or {},
+			-- Nil when empty: JSONEncode rejects nested empty tables (LEA-3001 UnknownType), which failed the
+			-- whole run-detail read once a party had no revealed traps. Client readers already treat nil as none.
+			eventRevealedNodes = _MasterDataValueLogic:CopyJsonSafe(party.eventRevealedNodes),
+			eventRevealedTraps = _MasterDataValueLogic:CopyJsonSafe(party.eventRevealedTraps),
 			discoveredNodeTypes = self:ProjectClientDiscoveredNodeTypes(party),
 			traceIntel = self:ProjectClientTraceIntel(party.lastTraceIntel),
 			knownFootprints = #knownFootprints > 0 and knownFootprints or nil,

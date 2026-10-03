@@ -59,7 +59,7 @@ class MutationEntryContracts(unittest.TestCase):
             energyCalls=0
             resources={GetData=function()return resourceData end,
                 CreateWorkingCopy=function()return copy(resourceData) end,
-                ConsumeEnergy=function()energyCalls=energyCalls+1;return {ok=true}end}
+                ConsumeEnergy=function()energyCalls=energyCalls+1;return {ok=true,mutated=true}end}
             runData={version=4,state='NONE',run={}}
             _PlayerRunStateComponent.GetData=function()return runData end
             runState={Failure=function(_,code,version)return {ok=false,code=code,version=version}end,
@@ -162,6 +162,108 @@ class MutationEntryContracts(unittest.TestCase):
             local auto=_PendingJobSupportLogic:SupportStartAutoExploration(data,owner,pending,'S',
                 'DUN_MUT_FOREST','BOSS','new',nil,nil,nil,resources,'STANDARD',{},nil)
             assert(auto.ok and not auto.mutated and auto.job.jobId=='prior' and energyCalls==0)
+        """)
+
+    def test_auto_charge_receipt_survives_pending_operation_eviction(self):
+        self.h.load_class("PendingJobSupportLogic", {"SupportStartAutoExploration", "SupportNormalizeAppliedOperations"})
+        self.h.load_class("PendingJobComponent", {"AutoJobKey", "HasAppliedOperation",
+                                                   "MarkAppliedOperation", "CancelAutoExploration"})
+        self.h.load_class("PlayerResourceSupportLogic", {"SupportConsumeEnergy"})
+        self.lua.execute("""
+            local support = _PendingJobSupportLogic
+            local resourceSupport = _PlayerResourceSupportLogic
+            local pending = _PendingJobComponent
+            _PersistenceRuntimePolicyCatalogLogic = {GetInteger=function(_, key)
+                assert(key == 'CHARACTER_OPERATION_HISTORY_MAX')
+                return 64
+            end}
+            _ResourceEconomyCatalogLogic = {GetNumber=function(_, key)
+                assert(key == 'ENERGY_COST_PER_EXPEDITION')
+                return 1
+            end}
+            resourceSupport.SupportRefreshEnergy = function() return {ok=true} end
+            resourceSupport.SupportIndexAppliedOperation = function(_, data, id, value)
+                data.appliedOps[id] = value
+                return 0
+            end
+            _CommerceEntitlementLogic = {GetAutoSlotStatus=function() return {available=1} end,
+                GetDungeonModifiers=function() return {} end}
+            _CalendarRuleCatalogLogic = {GetUtcWeekIndex=function() return 1 end}
+            _ExplorationRuleCatalogLogic.GetCollapseTick = function() return 72 end
+            _AutoExplorationLogic = {BuildDungeonLayoutSnapshotForSession=function()
+                return {environmentGimmicks={}}
+            end}
+            _ExplorationTestOverrideLogic = {ConsumeInvasion=function() end}
+            support.SupportValidateAutoExplorationSquad = function()
+                return {ok=true, active={squadId='S', memberIds={'A'}}, snapshots={{power=1}}}
+            end
+            support.SupportBuildAutoExplorationRivals = function()
+                return {jobSeed=1, matchedRivals={parties={}, bandCounts={}},
+                    publicOwnerId='p', eligibleRivalCount=0}
+            end
+            support.SupportBuildAutoFrozenSnapshot = function()
+                return {environmentSnapshot={}}
+            end
+            local persisted = 0
+            support.SupportPersistAutoJob = function(_, owner, jobs, data, frozen, jobId, key,
+                    actionId, energyId)
+                persisted = persisted + 1
+                local job = {jobId=jobId, state='RUNNING', liveAuto=true,
+                    entryEnergyOperationId=energyId}
+                data.jobs[jobs:AutoJobKey('S')] = job
+                jobs:MarkAppliedOperation(data, actionId)
+                return {ok=true, job=job, data=data, payloadJson='fixture'}
+            end
+            local function freshLedger()
+                return {energy={current=1, max=1, nextRechargeAtUtcMs=0, rechargeIntervalMs=1000},
+                    appliedOps={schemaVersion=1}, energySpendAmounts={schemaVersion=1}, dataVersion=1}
+            end
+            local ledger = freshLedger()
+            local jobs = {jobs={}, appliedOps={schemaVersion=1, entries={schemaVersion=1}},
+                appliedOpOrder={'__ORDER_SENTINEL__'}}
+            pending.CreateWorkingCopy = function() return jobs end
+            pending.RestorePayload = function(_, raw) jobs = _HttpService:JSONDecode(raw) end
+            local resources = {
+                GetData=function() return ledger end,
+                CreateWorkingCopy=function() return ledger end,
+                ConsumeEnergy=function(_, id, now)
+                    return resourceSupport:SupportConsumeEnergy(ledger, id, now)
+                end,
+            }
+            local function start(action)
+                return support:SupportStartAutoExploration(jobs, owner, pending, 'S',
+                    'DUN_LOW_FOREST', 'BOSS', action, nil, nil, nil, resources, 'STANDARD', {}, nil)
+            end
+            local first = start('A')
+            assert(first.ok and first.mutated and ledger.energy.current == 0)
+            assert(ledger.appliedOps['auto-energy:A'] == true and persisted == 1)
+            local sameJob = start('A')
+            assert(sameJob.ok and not sameJob.mutated and sameJob.job.jobId == first.job.jobId)
+            assert(persisted == 1 and ledger.energy.current == 0)
+            local cancelled = pending:CancelAutoExploration('S', first.job.jobId, 'cancel-original')
+            assert(cancelled.ok and cancelled.mutated and cancelled.entryEnergyOperationId == '')
+            for n=1,62 do
+                local empty = pending:CancelAutoExploration('S', '', 'cancel-empty:' .. n)
+                assert(empty.ok and empty.mutated)
+            end
+            assert(pending:HasAppliedOperation(jobs, 'A'))
+            local lastEmpty = pending:CancelAutoExploration('S', '', 'cancel-empty:63')
+            assert(lastEmpty.ok and lastEmpty.mutated)
+            assert(not pending:HasAppliedOperation(jobs, 'A'))
+            assert(ledger.appliedOps['auto-energy:A'] == true)
+            local reused = start('A')
+            assert(not reused.ok and reused.code == 'ACTION_ID_REUSED')
+            assert(persisted == 1 and jobs.jobs[pending:AutoJobKey('S')] == nil)
+            assert(ledger.energy.current == 0)
+            local fresh = start('Z')
+            assert(not fresh.ok and fresh.code == 'ENERGY_EMPTY')
+            -- A failed UOW restores both domain snapshots; the same request can spend once on retry.
+            ledger = freshLedger()
+            jobs = {jobs={}, appliedOps={schemaVersion=1, entries={schemaVersion=1}},
+                appliedOpOrder={'__ORDER_SENTINEL__'}}
+            local retried = start('A')
+            assert(retried.ok and retried.mutated and persisted == 2)
+            assert(ledger.energy.current == 0 and ledger.appliedOps['auto-energy:A'] == true)
         """)
 
     def test_strategy_normalization_keeps_config_without_changing_legacy_discriminator(self):
