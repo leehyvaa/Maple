@@ -110,6 +110,136 @@ class DungeonCatalogExtension(unittest.TestCase):
         self.assertEqual(g.unrelated.code, "STATE_INVALID")
         self.assertEqual(g.catalogReads, 1)
 
+    def test_manual_charge_receipt_cannot_start_a_second_run(self):
+        h = create_harness()
+        h.load_class("PlayerRunStateSupportLogic", only={"SupportStartRun", "SupportChargeAndLockStartRun"})
+        h.load_class("PlayerResourceSupportLogic", only={"SupportConsumeEnergy", "SupportRefundConsumedEnergy"})
+        h.lua.execute("""
+            local support = _PlayerRunStateSupportLogic
+            local resourceSupport = _PlayerResourceSupportLogic
+            resourceSupport.SupportRefreshEnergy = function() return {ok=true} end
+            resourceSupport.SupportIndexAppliedOperation = function(_, data, id, value)
+                data.appliedOps[id] = value
+                return 0
+            end
+            _ResourceEconomyCatalogLogic = {GetNumber=function(_, key)
+                if key == "ENERGY_COST_PER_EXPEDITION" then return 1 end
+                if key == "ENERGY_HOLD_MAX" then return 1 end
+                error(key)
+            end}
+            _DungeonCatalogLogic = {GetDungeon=function(_, id)
+                return {dungeonId=id, grade="LOWER", enabled=true}
+            end}
+            _ExplorationRuleCatalogLogic = {GetInteger=function() return 1 end}
+            local nextRun = 0
+            _UtilLogic = {NewGuid=function()
+                nextRun = nextRun + 1
+                return "run-" .. nextRun
+            end}
+            _CommerceEntitlementLogic = {GetDungeonModifiers=function() return {} end}
+            _ManualExplorationRivalPlunderPolicyLogic = {EnsureRivalPlunderPolicy=function()
+                return {ok=true}
+            end}
+            _ManualExplorationLogic = {
+                CreateRunWithRivals=function() return {environment={}} end,
+                ConfigureDungeonSession=function() return {ok=true} end,
+            }
+            _ExplorationTestOverrideLogic = {ConsumeInvasion=function() end}
+            support.SupportValidateStartRunSquad = function()
+                return {ok=true, activeSquad={squadId="S", memberIds={"A"}},
+                    activeMemberIds={"A"}, snapshots={{characterId="A"}}}
+            end
+            support.SupportBuildManualRivalMatch = function()
+                return {ownedPublic={}, matched={ok=true, parties={}, userCount=0, npcCount=0,
+                    bandCounts={LOW=0, SIMILAR=0, HIGH=0}}, partyCount=1,
+                    eligibleRivalCount=0, nowUtcMs=100}
+            end
+            local created = 0
+            support.SupportCreateManualRunRecord = function(_, data, runState, profile, version, action,
+                    runId, seed, squad, members, dungeon, manual, mode, chargeId)
+                created = created + 1
+                data.version, data.state, data.lastActionId = version, "ACTIVE", action
+                data.run = {runId=runId, entryChargeOperationId=chargeId}
+                return {result=runState:Success(data.run, version, true)}
+            end
+            local function freshLedger()
+                return {energy={current=1, max=1, nextRechargeAtUtcMs=0, rechargeIntervalMs=1000},
+                    appliedOps={schemaVersion=1}, energySpendAmounts={schemaVersion=1},
+                    energyRefunds={schemaVersion=1}, dataVersion=1}
+            end
+            local function scenario(kind)
+                local ledger = freshLedger()
+                local state = {version=3, state="NONE", lastActionId="", run={runId=""}}
+                local locked = nil
+                local resources = {
+                    GetData=function() return ledger end,
+                    ConsumeRewardCharge=function(_, id, now)
+                        return resourceSupport:SupportConsumeEnergy(ledger, id, now)
+                    end,
+                    RefundConsumedRewardCharge=function(_, consumeId, refundId, now)
+                        return resourceSupport:SupportRefundConsumedEnergy(ledger, consumeId, refundId, now)
+                    end,
+                }
+                local characters = {SetRunLock=function(_, members, id)
+                    locked = id
+                    return true
+                end}
+                local runState = {
+                    Failure=function(_, code, version) return {ok=false, code=code, version=version} end,
+                    Success=function(_, run, version, mutated)
+                        return {ok=true, code="OK", run=run, version=version, mutated=mutated}
+                    end,
+                }
+                local function start(action, expectedVersion)
+                    return support:SupportStartRun(state, nil, runState, "profile",
+                        expectedVersion or state.version, action,
+                        "DUN01", "S", nil, characters, nil, nil, resources, "STANDARD", {}, nil)
+                end
+                local createdBefore = created
+                local first = start("X")
+                assert(first.ok and first.mutated and ledger.energy.current == 0)
+                assert(created == createdBefore + 1)
+                assert(ledger.appliedOps["manual-charge:X"] == true and locked == "run-" .. nextRun)
+                local firstRunId = state.run.runId
+                local immediate = start("X")
+                assert(immediate.ok and immediate.mutated == false and immediate.run.runId == firstRunId)
+                assert(start("X", 3).code == "VERSION_CONFLICT")
+                assert(ledger.energy.current == 0 and created == createdBefore + 1)
+                if kind == "rollback" then
+                    -- A failed UOW restores both domain snapshots before the same request is retried.
+                    ledger = freshLedger()
+                    state = {version=3, state="NONE", lastActionId="", run={runId=""}}
+                    locked = nil
+                    local retried = start("X")
+                    assert(retried.ok and retried.mutated and state.run.runId ~= firstRunId)
+                    assert(ledger.energy.current == 0 and ledger.appliedOps["manual-charge:X"] == true)
+                    return
+                end
+                if kind == "cancel" then
+                    local refund = resources:RefundConsumedRewardCharge("manual-charge:X",
+                        "manual-charge-cancel:" .. firstRunId, 100)
+                    assert(refund.ok and refund.mutated and ledger.energy.current == 1)
+                end
+                -- ABANDON and CANCEL both close the old run and replace lastActionId with Y.
+                state.version, state.state, state.lastActionId = state.version + 1, "NONE", "Y"
+                state.run, locked = {runId=""}, nil
+                local beforeCreated = created
+                local reused = start("X")
+                assert(not reused.ok and reused.code == "ACTION_ID_REUSED")
+                assert(state.state == "NONE" and created == beforeCreated and locked == nil)
+                assert(ledger.energy.current == (kind == "cancel" and 1 or 0))
+                local fresh = start("Z")
+                if kind == "cancel" then
+                    assert(fresh.ok and fresh.mutated and ledger.energy.current == 0)
+                else
+                    assert(not fresh.ok and fresh.code == "ENERGY_EMPTY")
+                end
+            end
+            scenario("abandon")
+            scenario("cancel")
+            scenario("rollback")
+        """)
+
     def test_extra_dungeon_is_listed_selected_and_started_by_its_own_id(self):
         h = create_harness()
         h.load_class("ExpeditionDispatchUILogic", only={"LoadCatalog", "StartManual"})

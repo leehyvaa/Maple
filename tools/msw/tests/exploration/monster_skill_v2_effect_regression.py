@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from mlua_test_harness import create_harness, ROOT
+from skill_mechanics_scalar_cases import controlled_strengths
 
 
 class V2Effects(unittest.TestCase):
@@ -21,7 +22,13 @@ class V2Effects(unittest.TestCase):
 
     def setUp(self):
         self.h = h = create_harness()
-        rows = [{**r, 'parametersJson': json.dumps(r['parameters'], ensure_ascii=False)} for r in self.rules]
+        # Numeric examples stay fixed while the current live mechanic graph is exercised.
+        # The complete-catalog smoke test deliberately uses actual live strengths.
+        runtime_rules = self.rules if self._testMethodName in {
+            'test_all_151_data_and_execution_branches',
+            'test_all_active_cooldowns_match_live_clock_and_explicit_projection',
+        } else controlled_strengths(self.rules)
+        rows = [{**r, 'parametersJson': json.dumps(r['parameters'], ensure_ascii=False)} for r in runtime_rules]
         def data(_, name):
             values = rows if name == 'MonsterSkillData' else [{'monsterId': r['monsterId']} for r in rows]
             return h.lua.table_from({'GetRowCount': lambda _: len(values),

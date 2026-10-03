@@ -7,6 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import monster_skill_v2_effect_regression as fixture
+from skill_mechanics_scalar_cases import controlled_strengths
 
 
 class SkillSynergyContract(unittest.TestCase):
@@ -19,13 +20,15 @@ class SkillSynergyContract(unittest.TestCase):
         cls.unique_rules = {r['stageSkillId']: {
             'stageSkillId': r['stageSkillId'], 'family': r['familyId'], 'behaviorKey': r['behaviorKey'],
             'stage': int(r['stage']), 'activationMode': r['activationMode'], 'parameters': json.loads(r['parametersJson'])
-        } for r in rows}
+        } for r in controlled_strengths(rows)}
 
     def setUp(self):
         fixture.V2Effects.setUp(self)
         for name in ['UniqueSkillEvolutionRuntimeDomainLogic', 'UniqueSkillEvolutionCombatLogic', 'SharedBossCombatPolicyLogic']:
             self.h.load_class(name)
         self.h.lua.globals().uniqueRules = self.h.lua.table_from(self.unique_rules, recursive=True)
+        maximum = self.h.load_class('UniqueSkillEvolutionCatalogLogic', only={'GetMaximumStage'})
+        maximum['MaximumStage'] = max(rule['stage'] for rule in self.unique_rules.values())
         self.h.lua.execute('''
             values.STEP_MS=50 -- Retain the legacy DEFAULT_HEADLESS_TICK_MS=100 deliberately.
             values.PROJECTILE_SIZE_BP=10000
@@ -42,16 +45,19 @@ class SkillSynergyContract(unittest.TestCase):
         self.h.lua.execute(code)
 
     def test_all_active_cooldowns_match_live_clock_and_explicit_projection(self):
+        red_seconds = float(next(row['cooldownSec'] for row in self.rules if row['skillId'] == 'skill_monster_mon_red_drake'))
+        self.h.lua.globals().expectedRedTicks = int(red_seconds * 1000 / 50)
+        self.h.lua.globals().expectedLegacyRedTicks = int(red_seconds * 1000 / 100)
         self.runlua('''
             -- Initialize through the public catalog; its storage is intentionally private.
             local red=_CombatSkillCatalogLogic:GetHeadlessSkill('skill_monster_mon_red_drake')
-            assert(red.cooldownTicks==160,red.cooldownTicks)
+            assert(red.cooldownTicks==expectedRedTicks,red.cooldownTicks)
             local channel=_CombatSkillCatalogLogic:GetHeadlessSkill('skill_monster_mon_martian')
             assert(channel.windupTicks==10,channel.windupTicks)
             assert(_CombatSkillCatalogLogic:GetSkill(channel.id).windupTicks==10)
             assert(_CombatSkillCatalogLogic:DurationSecondsToTicks(2)==40)
             local legacy=_CombatSkillCatalogLogic:BuildRuntimeSkill(red.id,100)
-            assert(legacy.cooldownTicks==80)
+            assert(legacy.cooldownTicks==expectedLegacyRedTicks)
         ''')
         active = [r for r in self.rules if r['kind'] == 'ACTIVE']
         self.assertEqual(len(active), 138)
@@ -244,7 +250,11 @@ class SkillSynergyContract(unittest.TestCase):
         sys.path.insert(0, str(fixture.ROOT))
         from tools.msw.balance.power_host import PowerHost
         from tools.msw.balance.power_simulator import base_build
-        host = PowerHost(fixture.ROOT, gates={}, verify_each_snapshot=False)
+        class MechanicHost(PowerHost):
+            def rows(self, name):
+                rows = super().rows(name)
+                return controlled_strengths(rows) if name in ('MonsterSkillData', 'UniqueSkillEvolutionData') else rows
+        host = MechanicHost(fixture.ROOT, gates={}, verify_each_snapshot=False)
         host.lua.execute((fixture.ROOT / 'tools/msw/fixtures/skill_synergy_full_clock.lua').read_text(encoding='utf-8'))
         build = base_build('physical')
         build['character']['uniqueSkillId'] = 'unique_v2_venom'

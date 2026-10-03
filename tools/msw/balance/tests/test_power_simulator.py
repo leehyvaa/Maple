@@ -80,6 +80,24 @@ class AuthoredPowerTests(unittest.TestCase):
         self.assertEqual({u["id"] for u in result["units"]},{"C01","C02","C03","R01","R02","R03"})
         self.assertTrue(any(u["casts"]>0 for u in result["units"] if u["team"]=="MONSTER"))
 
+    def test_character_opponents_keep_native_rival_classification(self):
+        host = PowerHost(ROOT)
+        snapshot = host.snapshot(base_build("physical"))
+        host.lua.globals().powerBackground = host.table(snapshot)
+        host.lua.execute('''
+            local run = _HeadlessCombatLogic.RunBattleTickLoop
+            _HeadlessCombatLogic.RunBattleTickLoop = function(self, state)
+                powerTestDuelState = state
+                return run(self, state)
+            end
+        ''')
+        for size in (1, 3):
+            host.duel(snapshot, snapshot, 1701, size)
+            units = host.plain(host.lua.globals().powerTestDuelState.units)
+            opponents = [unit for unit in units if unit["team"] == "MONSTER"]
+            self.assertEqual(len(opponents), size)
+            self.assertTrue(all(unit.get("isRivalCharacter") is True for unit in opponents))
+
     def test_fresh_host_repeats_and_timeout_is_not_enemy_victory(self):
         s=self.host.snapshot(base_build("physical"))
         fresh=PowerHost(ROOT)

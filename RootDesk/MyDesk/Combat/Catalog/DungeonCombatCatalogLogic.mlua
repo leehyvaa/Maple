@@ -669,6 +669,16 @@ script DungeonCombatCatalogLogic extends Logic
 				and not _DimensionalInvasionCatalogSupportLogic:IsInvadingMonster(selection.monsterId) then
 				self:ApplyEliteDebuff(monster, dungeonId)
 			end
+			-- Apply dungeon entry difficulty once to every role, before shared boss tier modifiers.
+			self:ScaleMonsterByBp(monster, self:GetDungeonBp("DUNGEON_MONSTER_STAT_BP_JSON", dungeonId,
+				_CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")))
+			-- Only the ELITE encounter role receives the permanent entry attack debuff, including invasions.
+			if encounterSelection.monsterRole == "ELITE" then
+				local attackBp = _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_ELITE_ENTRY_ATTACK_BP")
+				local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
+				monster.attack = math.max(1, math.floor(monster.attack * attackBp / basisPoints))
+				monster.magic = math.max(1, math.floor(monster.magic * attackBp / basisPoints))
+			end
 			monster.elementDefense = _MasterDataValueLogic:CopyValue(themeDefense)
 				monster.elementResistBp = {}
 				monster.element = ""

@@ -1,6 +1,10 @@
 # 성장·경제·플레이타임 분석 도구
 
-최신 스킬 측정은 조정된 장비를 고정한 [현재 스킬 조사](../../../SimulationReports/skill-current-audit/index.html)를 따른다. `power_skill_survey --modes 1 3 --all-packages --out <결과 폴더>`는 두 모드의 단독·조합을 별도 개발8/검증24시드로 평가하고, 201개 전체 항목의 진행률·개별 결과·등급 평균을 자동 갱신한다. 실행에는 별도의 `--work <프로젝트 밖 작업 폴더>`가 필요하다. RUNNING 결과를 완료나 밸런스 합격으로 취급하지 않는다. 상세 방법·후보 범위·미재현 고점 처리는 [POWER_BALANCE.md](POWER_BALANCE.md)의 현재 스킬 조사 절을 따른다.
+현재 스킬 반복 조정은 [진행 보고서](../../../SimulationReports/skill-iterative-audit/index.html)와 `power_skill_iterative`를 따른다. 원본 쿨타임의0.5–2배와 타수·중첩·대상 수·범위·활성 기믹을 보존해 수치 후보를 측정한다. 고정 원본 목표와 별도 개발/검증 시드를 사용하며 게임 데이터 발행은 별도 저작/생성 검사 후 진행한다. 아래 빠른 선별은 이 작업의 이전 단계이며 탐색 결과는 최종 합격이 아니다.
+
+기믹 회귀의 기존 수치 예제는 `tools/msw/fixtures/skill_mechanics_scalar_cases.json`으로 통제한다. 현행 효과 그래프·타수·대상 수·중첩/발동 조건·활성 기능은 복원하지 않으며, 현재151종 전체 실행 검사는 실제 신규 수치를 그대로 사용한다. 고정 예제 회귀를 현재 수치의 밸런스 합격으로 합산하지 않는다. Maker 카탈로그 전달과 별도 시드 전투 측정도 따로 검증한다.
+
+최신 스킬 조정은 [빠른1차 선별](../../../SimulationReports/skill-quick-audit/index.html)을 따른다. `power_skill_quick --reference-work <이전 동결 조사 폴더> --work <새 프로젝트 밖 작업 폴더> --out <결과 폴더>`는 2시드·대표 문맥으로 전체201개를 먼저 선별한다. 승점과 남은 체력 기여를 나누고 큰 후보를 확인·보정·재측정한 뒤 최종 후보의 정밀 검증으로 넘어간다. 2026-10-02 첫 선별은99초·새36,298전·오류0으로 끝났다. 선별 완료는±20% 최종 합격이 아니다. 기존 [정밀 조사](../../../SimulationReports/skill-current-audit/index.html)는21개 결과를 보존하고 중단했다. 상세 조건·호스트 범위·판정 한계는 [POWER_BALANCE.md](POWER_BALANCE.md)의 현재 스킬 조정 순서를 따른다.
 
 현재 장비 밸런싱 정책은 [POWER_BALANCE.md](POWER_BALANCE.md)와 `SimulationReports/equipment-current-audit/`를 따른다. **수치 가치70%·1대1/3대3 전투 기여30%**로 이전 슬롯·레벨 목표 대비±20%를 검사하고 사거리·공격 간격을 고정한다. 2026-10-02 승인28종의 실제 수치를 반영했으며 공개 `EQUIPMENT_<SLOT>_LEVEL` 점수표·캐시는 보존했다. 새 실측 평균으로 표시를 재교정했다고 취급하지 않는다. 과거 수학 예산 단독 fitting으로 새 승인 수치를 다시 덮어쓰지 않는다. 테마 유틸의활성가치/2 회계와 스킬 단독70%·시너지30% 및1.5배성장 검증은 별도다. 개별 평가값은 프론트에서 공개하지 않는다.
 
