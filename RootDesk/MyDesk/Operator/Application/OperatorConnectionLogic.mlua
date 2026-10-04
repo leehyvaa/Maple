@@ -1,0 +1,110 @@
+@Logic
+script OperatorConnectionLogic extends Logic
+	-- A credential entered here may only be sent to the existing collector, never to a client-supplied URL.
+	property string CollectorOrigin = "https://dungeonexplorers-liveops.duckdns.org"
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		self._T.busy = false self._T.nextRequest = 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method string CurrentEnvironment()
+		return Environment:IsPublishedPlay() and "PUBLISHED" or "MAKER"
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Authorized(string userId)
+		return self:AuthorizationCode(userId) == "OK"
+	end
+
+	@ExecSpace("ServerOnly")
+	method string AuthorizationCode(string userId)
+		-- A disabled/unverified feature is not evidence that the operator lacks a role.
+		if not _OperationalFlagLogic:IsSnapshotVerified() then return "OPERATOR_AUTH_UNAVAILABLE" end
+		if not _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_ADMIN_ENABLED") then return "FEATURE_DISABLED" end
+		local resolved = _OperatorAuthorizationLogic:ResolveCapability(userId, "SECURITY_ADMIN")
+		if not resolved.ok then return resolved.code == "FORBIDDEN" and "OPERATOR_FORBIDDEN" or "OPERATOR_AUTH_UNAVAILABLE" end
+		return "OK"
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AuthorizationFailure(string code)
+		log("DE-OPS CONNECTION_DENIED environment=" .. self:CurrentEnvironment() .. " code=" .. code)
+		return { ok = false, code = code, environment = self:CurrentEnvironment(), origin = self.CollectorOrigin }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidToken(string token)
+		return #token >= 32 and #token <= 512 and string.find(token, "%s") == nil and string.find(token, "%c") == nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Execute(string userId, table fields)
+		local authCode = self:AuthorizationCode(userId)
+		if authCode ~= "OK" then return self:AuthorizationFailure(authCode) end
+		local verb = fields.verb
+		if verb ~= "STATUS" and verb ~= "CHECK" and verb ~= "SAVE" then return { ok = false, code = "ARGUMENT_INVALID" } end
+		if fields.token ~= nil and type(fields.token) ~= "string" then return { ok = false, code = "ARGUMENT_INVALID" } end
+		if self._T.busy then return { ok = false, code = "CONNECTION_BUSY" } end
+		if _UtilLogic.ElapsedSeconds < (self._T.nextRequest or 0) then return { ok = false, code = "RATE_LIMITED" } end
+		self._T.nextRequest = _UtilLogic.ElapsedSeconds + 2
+		self._T.busy = true
+		local executed, result = pcall(function() return self:ExecuteBody(userId, verb, fields.token or "") end)
+		self._T.busy = false
+		-- Exception text may contain HTTP headers or storage values. Never forward or log it.
+		if not executed then result = { ok = false, code = "CONNECTION_FAILED" } end
+		log("DE-OPS CONNECTION verb=" .. verb .. " environment=" .. self:CurrentEnvironment() .. " code=" .. result.code)
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ExecuteBody(string userId, string verb, string inputToken)
+		local loaded = _OperatorConnectionStorageLogic:Read()
+		if not loaded.ok then return { ok = false, code = "CONNECTION_STORAGE_READ_FAILED" } end
+		local raw = loaded.raw
+		local decoded, existing = pcall(function() return _HttpService:JSONDecode(raw) end)
+		if not decoded or type(existing) ~= "table" then existing = {} end
+		local environment = self:CurrentEnvironment()
+		local configured = existing.enabled == true and existing.worldId == Environment.WorldId
+			and type(existing.url) == "string" and string.gsub(existing.url, "/$", "") == self.CollectorOrigin
+			and type(existing.token) == "string" and self:ValidToken(existing.token)
+			and (environment == "PUBLISHED" or existing.allowMaker == true)
+		local result = { ok = true, code = configured and "CONNECTION_CONFIGURED" or "CONNECTION_NOT_CONFIGURED",
+			environment = environment, origin = self.CollectorOrigin, configured = configured, verified = false }
+		local authCode = self:AuthorizationCode(userId)
+		if authCode ~= "OK" then return self:AuthorizationFailure(authCode) end
+		if verb == "STATUS" then return result end
+		local token = verb == "SAVE" and inputToken or ""
+		if token == "" and configured then token = existing.token end
+		if not self:ValidToken(token) then return { ok = false, code = "CONNECTION_TOKEN_REQUIRED" } end
+		-- Existing authenticated read endpoint: checks HTTPS and ingest credentials without sending player data.
+		local document = { worldId = Environment.WorldId, environment = environment,
+			scanId = "connection-check-" .. _UtilLogic:NewGuid(), profileCode = "" }
+		local httpOk, reply = pcall(function()
+			return _HttpService:JSONDecode(_HttpService:PostAndWait(self.CollectorOrigin .. "/checkpoint",
+				_HttpService:JSONEncode(document), HttpContentType.ApplicationJson, { Authorization = "Bearer " .. token }))
+		end)
+		if not httpOk or type(reply) ~= "table" or reply.ok ~= true or type(reply.present) ~= "boolean"
+			or type(reply.count) ~= "number" or type(reply.failed) ~= "number" then
+			return { ok = false, code = "CONNECTION_CHECK_FAILED" }
+		end
+		authCode = self:AuthorizationCode(userId)
+		if authCode ~= "OK" then return self:AuthorizationFailure(authCode) end
+		if verb == "SAVE" then
+			local audit = _OperatorAuditStorageLogic:Record(userId, "CONNECTION_SAVE", environment, true, "VALIDATED")
+			if not audit.ok then return { ok = false, code = "CONNECTION_AUDIT_FAILED" } end
+			authCode = self:AuthorizationCode(userId)
+			if authCode ~= "OK" then return self:AuthorizationFailure(authCode) end
+			local encoded = _HttpService:JSONEncode({ enabled = true, worldId = Environment.WorldId,
+				allowMaker = environment == "MAKER", url = self.CollectorOrigin, token = token })
+			if not _OperatorConnectionStorageLogic:Save(raw, encoded) then return { ok = false, code = "CONNECTION_SAVE_UNCONFIRMED" } end
+			result.configured = true
+		end
+		authCode = self:AuthorizationCode(userId)
+		if authCode ~= "OK" then return self:AuthorizationFailure(authCode) end
+		result.verified = true
+		result.code = verb == "SAVE" and "CONNECTION_SAVED" or "CONNECTION_VERIFIED"
+		return result
+	end
+end

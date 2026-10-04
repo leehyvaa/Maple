@@ -2,6 +2,7 @@
 script UIScreenStateLogic extends Logic
 
 	property boolean Ready = false
+	property boolean AccountMaintenanceBlocked = false
 	property boolean ImmediatePresentation = false
 	property boolean ManualRewardUnderlay = false
 	property boolean ManualWasInteractable = true
@@ -418,6 +419,7 @@ script UIScreenStateLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Navigate(string action, string payloadJson)
 		-- Publishes a navigation intent without referencing a parent coordinator.
+		if self.AccountMaintenanceBlocked then return end
 		_UIPresentationEventBusLogic:Navigate(action, payloadJson)
 	end
 

@@ -354,15 +354,44 @@ script GameRequestBridgeSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void RunRequestWithLoadId(GameRequestBridgeComponent bridge, string userId, string functionName, any invoke, string loadRequestId)
+		-- Preserve bootstrap correlation while ordinary gameplay keeps its existing dispatch contract.
+		self:RunQueuedRequest(bridge, userId, functionName, invoke, loadRequestId, "", "")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RunOperatorRequest(GameRequestBridgeComponent bridge, string userId, string functionName, string requestId, any invoke)
+		-- Operator UI requests need an explicit reply if rejected before application execution.
+		local operation = string.sub(functionName, 8)
+		self:RunQueuedRequest(bridge, userId, functionName, invoke, "", operation, requestId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RejectQueuedOperator(GameRequestBridgeComponent bridge, string userId, string operation, string requestId, string code)
+		-- Never reply through a departed or foreign bridge, and never imply that an effect executed.
+		if operation == nil or operation == "" or requestId == nil or requestId == "" or not self:IsCallerBridge(bridge, userId) then return end
+		bridge:SendTrackedResult(operation, false, code, "", "", 0, requestId, userId)
+		log_warning("DE-OPS REQUEST_NOT_STARTED operation=" .. operation .. " code=" .. code)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RunQueuedRequest(GameRequestBridgeComponent bridge, string userId, string functionName, any invoke, string loadRequestId, string replyOperation, string replyRequestId)
 		-- Serialize one account across yielding application calls; keep a bounded FIFO of waiting UI requests.
-		if not self:AdmitRequest(bridge.Entity, functionName) then return end
+		if not self:AdmitRequest(bridge.Entity, functionName) then
+			self:RejectQueuedOperator(bridge, userId, replyOperation, replyRequestId, "RATE_LIMITED")
+			return
+		end
 		self._T.requestQueues = self._T.requestQueues or {}
 		local key = bridge.Entity.Id
 		local queue = self._T.requestQueues[key]
 		local entry = { bridge = bridge, owner = bridge.Entity, userId = userId, functionName = functionName,
-			invoke = invoke, loadRequestId = functionName == "RequestLoad" and loadRequestId or "" }
+			invoke = invoke, loadRequestId = functionName == "RequestLoad" and loadRequestId or "",
+			replyOperation = replyOperation, replyRequestId = replyRequestId }
 		if queue ~= nil then
-			if #queue.items >= self:GetOperationsPolicy().REQUEST_QUEUE_MAX then queue.dropped = queue.dropped + 1 return end
+			if #queue.items >= self:GetOperationsPolicy().REQUEST_QUEUE_MAX then
+				queue.dropped = queue.dropped + 1
+				self:RejectQueuedOperator(bridge, userId, replyOperation, replyRequestId, "ACCOUNT_BUSY")
+				return
+			end
 			table.insert(queue.items, entry)
 			return
 		end
@@ -381,6 +410,7 @@ script GameRequestBridgeSupportLogic extends Logic
 					-- These applications enter the TARGET account boundary themselves. Holding the
 					-- actor boundary here deadlocks self-service and reciprocal operator requests.
 					local targetOwned = work.functionName == "RequestCommitOperatorAction" or work.functionName == "RequestCommitOperatorRestore"
+						or work.functionName == "RequestCommitOperatorAccountReset"
 						or work.functionName == "RequestResumeOperatorOperation"
 					if targetOwned then
 						work.invoke()
@@ -391,6 +421,10 @@ script GameRequestBridgeSupportLogic extends Logic
 							work.invoke()
 							return { ok = true }
 						end)
+						if not invoked then
+							self:RejectQueuedOperator(work.bridge, work.userId, work.replyOperation, work.replyRequestId,
+								type(result) == "table" and result.code or "ACCOUNT_BUSY")
+						end
 						if not invoked and type(result) == "table" and result.code == "ACCOUNT_BUSY"
 							and work.loadRequestId ~= nil and work.loadRequestId ~= ""
 							and not coordinator.Closing and self:IsCallerBridge(work.bridge, work.userId) then

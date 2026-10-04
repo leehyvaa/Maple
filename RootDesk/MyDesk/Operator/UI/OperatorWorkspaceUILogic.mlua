@@ -185,6 +185,7 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
+		_OperatorConnectionUILogic:ResetSession()
 		-- Invalidates the current workspace visit without disconnecting lifetime handlers or resubmitting mutations.
 		self:Invalidate()
 	end
@@ -307,6 +308,9 @@ script OperatorWorkspaceUILogic extends Logic
 		local resetPage = pageId == _OperatorAccountResetUILogic.PageId
 		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ResetPage", resetPage)
 		_OperatorAccountResetUILogic:SetVisible(resetPage)
+		local connectionPage = pageId == "OPS_CONNECTION"
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ConnectionPage", connectionPage)
+		_OperatorConnectionUILogic:SetVisible(connectionPage)
 		local account = string.sub(pageId, 1, 8) == "ACCOUNT_" and pageId ~= "ACCOUNT_EXPORT"
 		local list = pageId == "ACCOUNTS"
 		for index = 0, 9 do _OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/GridPage/Section" .. tostring(index), account) end
@@ -352,7 +356,6 @@ script OperatorWorkspaceUILogic extends Logic
 		if pageId == "TOOLS" and not _FeatureClientLogic:IsEnabled("OPERATOR_CONSOLE_ENABLED") then
 			_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ToolsPage/Flags", false)
 			_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ToolsPage/Tests", false)
-			_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/ToolsPage/Console", false)
 		end
 		_OperatorWorkspaceViewSupportLogic:PlaceGrid(self.PageId, self.VisibleRows, account)
 		self:ApplyCategories(pageId)
@@ -363,6 +366,7 @@ script OperatorWorkspaceUILogic extends Logic
 			_OperatorWorkspaceViewSupportLogic:SetText("Breadcrumb", string.format(_OperatorWorkspaceViewSupportLogic:W("breadcrumb_ops"), _OperatorWorkspaceViewSupportLogic:W("title_account_reset")))
 			_OperatorAccountResetUILogic:Enter()
 		end
+		if connectionPage then _OperatorConnectionUILogic:Enter() end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -420,7 +424,10 @@ script OperatorWorkspaceUILogic extends Logic
 		if action == "PageHost/ResultPage/BulkPause" then self:BulkAction("pause") return end
 		if action == "PageHost/ResultPage/BulkStatus" then self:BulkAction("status") return end
 		if action == "BackButton" then _UIScreenHistoryLogic:Back() return end
-		if action == "NavAccounts" then self:NavigatePage("ACCOUNTS") self:RequestAccounts("") return end
+		if action == "NavAccounts" then
+			if self.PageId == "ACCOUNTS" then return end
+			self:NavigatePage("ACCOUNTS") self:RequestAccounts("") return
+		end
 		if action == "NavCases" then self:NavigatePage("CASE_LIST") self:RequestCases("") return end
 		if action == "NavEvents" then self:ShowCatalog("EVENTS") return end
 		if action == "NavMail" then self:ShowCatalog("GLOBAL_MAIL") return end
@@ -437,6 +444,7 @@ script OperatorWorkspaceUILogic extends Logic
 		end
 		if self.PageId == "TEST_TOOLS" then self:RunTool(action) return end
 		if self.PageId == "TOOLS" then
+			if action == "PageHost/ToolsPage/Console" then self:NavigatePage("OPS_CONNECTION") return end
 			if action == "PageHost/ToolsPage/Events" then self:ShowCatalog("FLAGS") return end
 			if action == "PageHost/ToolsPage/Notices" then self:BeginRole() return end
 			if action == "PageHost/ToolsPage/NoticeNow" then self:NavigatePage("TEST_TOOLS") return end
@@ -516,9 +524,9 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Refresh()
-		self.Cursor = ""
-		if self.PageId == "ACCOUNTS" then self:RequestAccounts("")
-		elseif self.PageId == "ACCOUNT_EXPORT" then self:BeginExport()
+		-- Keep the last account page while its replacement is being read.
+		if self.PageId == "ACCOUNTS" then self:RequestAccounts("") return end
+		if self.PageId == "ACCOUNT_EXPORT" then self:BeginExport()
 		elseif string.sub(self.PageId, 1, 8) == "ACCOUNT_" then self:RequestSection(self.Section, "")
 		elseif self.PageId == "AUDIT" then self:RequestAudit("")
 		elseif self.PageId == "CASE_LIST" then self:RequestCases("")
@@ -562,6 +570,7 @@ script OperatorWorkspaceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void PreviousPage()
 		if self:GridRequestPending() then return end
+		if self.PageId == "ACCOUNTS" and (self._T.accountScanCursor or "") ~= "" then return end
 		if self.RowOffset > 0 then
 			self.RowOffset = math.max(0, self.RowOffset - self.VisibleRows)
 		else
@@ -577,6 +586,11 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ResetGrid()
+		-- Leaving the query discards its presentation cache and continuation together.
+		self._T.accountQueryKey = ""
+		self._T.accountScanCursor = ""
+		self._T.auditQueryText = nil
+		self._T.detailQueryKey = ""
 		self.Rows = {}
 		self.RowOffset = 0
 		self.Cursor = ""
@@ -623,15 +637,20 @@ script OperatorWorkspaceUILogic extends Logic
 	method void BindGrid()
 		if self.PageId == "ACCOUNTS" or self.PageId == "ACCOUNT_OVERVIEW" then self:BindAccountRows(self.Rows)
 		else self:BindDetailRows(self.Rows) end
-		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/GridPage/Empty", #self.Rows == 0 and not self:GridRequestPending())
+		local scanning = self.PageId == "ACCOUNTS" and (self._T.accountScanCursor or "") ~= ""
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/GridPage/Empty", #self.Rows == 0 and not self:GridRequestPending() and not scanning)
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/PageCount", #self.Rows == 0 and "" or (tostring(self.RowOffset + 1) .. "–" .. tostring(math.min(self.RowOffset + self.VisibleRows, #self.Rows))))
-		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/GridPage/PrevPage", self.RowOffset > 0 or #self.PageStack > 0)
-		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/GridPage/NextPage", self.RowOffset + self.VisibleRows < #self.Rows or #self.ForwardPages > 0 or self.Cursor ~= "")
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/GridPage/PrevPage", not scanning and (self.RowOffset > 0 or #self.PageStack > 0))
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("PageHost/GridPage/NextPage", scanning or self.RowOffset + self.VisibleRows < #self.Rows or #self.ForwardPages > 0 or self.Cursor ~= "")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void NextPage()
 		if self:GridRequestPending() then return end
+		if self.PageId == "ACCOUNTS" and (self._T.accountScanCursor or "") ~= "" then
+			self:RequestAccounts(self._T.accountScanCursor)
+			return
+		end
 		if self.RowOffset + self.VisibleRows < #self.Rows then
 			self.RowOffset = self.RowOffset + self.VisibleRows
 			self:BindGrid()
@@ -658,25 +677,51 @@ script OperatorWorkspaceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string AccountQueryKey()
+		-- Only the same search/sort/filter can retain its previously confirmed rows.
+		local parts = { self.SearchMode, self.SearchText, self.SortField, self.SortDirection }
+		for _, filter in ipairs(self.Filters) do table.insert(parts, _HttpService:JSONEncode(filter)) end
+		return _HttpService:JSONEncode(parts)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void RequestAccounts(string cursor)
 		-- A scan cursor continues discovery. It is not a confirmed account page.
 		if self.PageId ~= "ACCOUNTS" then return end
 		if not self.AdminContext.CanInspect() then return end
 		local nextCursor = cursor or ""
-		if nextCursor == "" then self:ResetGrid() end
+		local queryKey = self:AccountQueryKey()
+		local sameQuery = self._T.accountQueryKey == queryKey
+		if sameQuery and _OperatorPlayerManagementUILogic.ListRequestId ~= "" then return end
+		if nextCursor == "" then
+			if not sameQuery then self:ResetGrid() end
+			self._T.nextGridPage = nil
+			self._T.accountQueryKey = queryKey
+			self._T.accountScanCursor = ""
+		end
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W("accounts_scanning"))
 		_OperatorPlayerManagementUILogic:RequestDirectory(self.SearchMode, self.SearchText, nextCursor, self.Filters, self.SortField, self.SortDirection, self.VisitId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RetainGridAfterReadFailure(string code)
+		-- Keep a previous result on transient failures, but discard it after confirmed access loss.
+		self._T.nextGridPage = nil
+		if code == "FORBIDDEN" or code == "OPERATOR_FORBIDDEN" or code == "FEATURE_DISABLED" then self:ResetGrid()
+		else self:BindGrid() end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ApplyList(table payload, boolean ok, string code, integer visit)
 		if visit ~= self.VisitId or self.PageId ~= "ACCOUNTS" then return end
 		if not ok or payload == nil then
-			self._T.nextGridPage = nil
+			self:RetainGridAfterReadFailure(code)
 			if tostring(code) == "SNAPSHOT_EXPIRED" then
 				self.Cursor = ""
 				self.PageStack = {}
+				self._T.accountScanCursor = ""
 			end
+			self:BindGrid()
 			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W("list_failed") .. " " .. _OperatorWorkspaceViewSupportLogic:Reason(code))
 			return
 		end
@@ -684,11 +729,15 @@ script OperatorWorkspaceUILogic extends Logic
 		local scanning = payload.provisional == true
 		if payload.coverage ~= nil and payload.coverage.state == "SCAN_IN_PROGRESS" then scanning = true end
 		if scanning then
-			self:AcceptGridRows({}, payload.nextCursor or "")
+			self._T.accountScanCursor = payload.nextCursor or ""
+			self.Cursor = self._T.accountScanCursor
+			self._T.nextGridPage = nil
+			self:BindGrid()
 			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorAccountPresenterLogic:Coverage(payload))
-			log("DE-OPS GRID_BIND rows=0 page=ACCOUNTS provisional=true matched=" .. tostring(payload.knownMatchedCount))
+			log("DE-OPS GRID_BIND rows=" .. tostring(#self.Rows) .. " page=ACCOUNTS provisional=true matched=" .. tostring(payload.knownMatchedCount))
 			return
 		end
+		self._T.accountScanCursor = ""
 		self:AcceptGridRows(payload.rows or {}, payload.nextCursor or "")
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorAccountPresenterLogic:Coverage(payload))
 		log("DE-OPS GRID_BIND rows=" .. tostring(#self.Rows) .. " page=ACCOUNTS provisional=false")
@@ -753,7 +802,13 @@ script OperatorWorkspaceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RequestSection(string section, string cursor)
 		if self.ProfileCode == "" then return end
-		if (cursor or "") == "" then self:ResetGrid() end
+		local queryKey = self.ProfileCode .. ":" .. self.PageId .. ":" .. section
+		if self._T.detailQueryKey == queryKey and _OperatorPlayerManagementUILogic.DetailRequestId ~= "" then return end
+		if (cursor or "") == "" then
+			if self._T.detailQueryKey ~= queryKey then self:ResetGrid() end
+			self._T.nextGridPage = nil
+		end
+		self._T.detailQueryKey = queryKey
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W("account_loading"))
 		if _OperatorPlayerManagementUILogic ~= nil and _OperatorPlayerManagementUILogic.RequestDetailWithContext ~= nil then
 			_OperatorPlayerManagementUILogic:RequestDetailWithContext(self.ProfileCode, section == "resources" and "summary" or section, cursor or "", self.VisitId, self.PageId)
@@ -1266,7 +1321,11 @@ script OperatorWorkspaceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RequestAudit(string cursor)
-		if (cursor or "") == "" then self:ResetGrid() end
+		-- Retain the displayed audit batch during refresh; only a changed search clears it.
+		if self._T.auditQueryText == self.AuditSearchText and _OperatorPlayerManagementUILogic.AuditRequestId ~= "" then return end
+		if (cursor or "") == "" and self._T.auditQueryText ~= self.AuditSearchText then self:ResetGrid() end
+		self._T.auditQueryText = self.AuditSearchText
+		if (cursor or "") == "" then self._T.nextGridPage = nil end
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W("audit_loading"))
 		_OperatorWorkspaceViewSupportLogic:SetText("StatusText", "")
 		local mode = self.AuditSearchText == "" and "" or ("operation:" .. self.AuditSearchText)
@@ -1277,7 +1336,7 @@ script OperatorWorkspaceUILogic extends Logic
 	method void ApplyAudit(table payload, boolean ok, string code)
 		if self.PageId ~= "AUDIT" then return end
 		if not ok or payload == nil then
-			self._T.nextGridPage = nil
+			self:RetainGridAfterReadFailure(code)
 			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:Reason(code))
 			return
 		end
@@ -1316,7 +1375,7 @@ script OperatorWorkspaceUILogic extends Logic
 		if string.sub(pageId, 1, 5) == "CASE_" then group = "CASES"
 		elseif pageId == "EVENTS" or pageId == "ANNOUNCEMENTS" or pageId == "NOTICE_EDIT" then group = "EVENTS"
 		elseif pageId == "GLOBAL_MAIL" or pageId == "MAIL_TEMPLATE_PICK" or pageId == "BULK_EDIT" or pageId == "BULK_JOBS" then group = "MAIL"
-		elseif pageId == "TOOLS" or pageId == "TEST_TOOLS" or pageId == "FLAGS" or pageId == "ROLE_EDIT" or pageId == _OperatorAccountResetUILogic.PageId then group = "TOOLS"
+		elseif pageId == "TOOLS" or pageId == "TEST_TOOLS" or pageId == "FLAGS" or pageId == "ROLE_EDIT" or pageId == "OPS_CONNECTION" or pageId == _OperatorAccountResetUILogic.PageId then group = "TOOLS"
 		elseif pageId == "AUDIT" or pageId == "OPERATION_RESULT" then group = "AUDIT" end
 		self._T.category = group
 		local tabs = {
@@ -1328,12 +1387,19 @@ script OperatorWorkspaceUILogic extends Logic
 			AUDIT = { _OperatorWorkspaceViewSupportLogic:W("nav_execution_history"), "", "", "", _OperatorWorkspaceViewSupportLogic:W("refresh") }
 		}
 		local labels = tabs[group]
+		_OperatorWorkspaceViewSupportLogic:SetEnabled("CategoryBar/OwnRole", group == "TOOLS")
+		_OperatorWorkspaceViewSupportLogic:RenderOwnRole()
+		local ownRole = _OperatorWorkspaceViewSupportLogic:Control("CategoryBar/OwnRole")
+		if isvalid(ownRole) and ownRole.UITransformComponent ~= nil then
+			ownRole.UITransformComponent.anchoredPosition = Vector2(0, pageId == "TOOLS" and 0 or -48)
+		end
 		local selected = { CASE_LIST = 2, CASE_FIELDS = 2, CASE_EDIT = 2, CASE_CREATE = 3, ACCOUNTS = 1, EVENTS = 1, ANNOUNCEMENTS = 2, NOTICE_EDIT = 3, GLOBAL_MAIL = 1,
 			BULK_EDIT = 2, BULK_JOBS = 3, FLAGS = 1, ROLE_EDIT = 2, TEST_TOOLS = 3, TOOLS = 5, AUDIT = 1 }
 		for index = 1, 5 do
 			local visible = labels[index] ~= ""
 			if group == "TOOLS" and index == 3 then visible = Environment:IsMakerPlay() end
 			if group == "TOOLS" and index == 4 then visible = _FeatureClientLogic:IsEnabled("OPERATOR_CONSOLE_ENABLED") end
+			if pageId == "TOOLS" then visible = false end
 			_OperatorWorkspaceViewSupportLogic:SetEnabled("CategoryBar/Item" .. tostring(index), visible)
 			_OperatorWorkspaceViewSupportLogic:SetText("CategoryBar/Item" .. tostring(index), labels[index])
 			_OperatorWorkspaceViewSupportLogic:MarkButton("CategoryBar/Item" .. tostring(index), selected[pageId] == index)
@@ -1364,7 +1430,7 @@ script OperatorWorkspaceUILogic extends Logic
 			else self:NavigatePage("TOOLS") end
 		elseif group == "AUDIT" then self:NavigatePage("AUDIT") self:RequestAudit("")
 		elseif group == "ACCOUNTS" then
-			if index == 1 then self:NavigatePage("ACCOUNTS") self:RequestAccounts("") return end
+			if index == 1 then self:OnAction("NavAccounts") return end
 			if index == 5 then self:Refresh() return end
 			if self.ProfileCode == "" then _OperatorWorkspaceViewSupportLogic:SetText("StatusText", _OperatorWorkspaceViewSupportLogic:W("select_account_first")) return end
 			if index == 2 then self:BeginCompensation() elseif index == 3 then self:BeginRestriction() elseif index == 4 then self:BeginExport() end
@@ -1413,9 +1479,10 @@ script OperatorWorkspaceUILogic extends Logic
 	method void RequestCases(string cursor)
 		-- Lists real case records through the same authorized form RPC as the console.
 		if self.PageId ~= "CASE_LIST" then return end
+		if (self._T.caseListRequest or "") ~= "" then return end
+		if (cursor or "") == "" then self._T.nextGridPage = nil end
 		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
 		if bridge == nil then return end
-		if cursor == "" then self:ResetGrid() end
 		self._T.caseListRequest = "case-list-" .. _UtilLogic:NewGuid()
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W("case_list_loading"))
 		_GameRequestBridgeFeatureLogic:RequestExecuteOperatorForm(bridge, _HttpService:JSONEncode({ actionId = "opscase",
@@ -1532,9 +1599,10 @@ script OperatorWorkspaceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RequestBulkJobs(string cursor)
 		if self.PageId ~= "BULK_JOBS" then return end
+		if (self._T.bulkListRequest or "") ~= "" then return end
+		if (cursor or "") == "" then self._T.nextGridPage = nil end
 		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
 		if bridge == nil then return end
-		if cursor == "" then self:ResetGrid() end
 		self._T.bulkListRequest = "bulk-list-" .. _UtilLogic:NewGuid()
 		_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W("bulk_jobs_loading"))
 		_GameRequestBridgeFeatureLogic:RequestExecuteOperatorForm(bridge, _HttpService:JSONEncode({
@@ -1642,7 +1710,10 @@ script OperatorWorkspaceUILogic extends Logic
 			self._T.caseListRequest = ""
 			if self.PageId ~= "CASE_LIST" then return end
 			local report = payload ~= nil and payload.report or nil
-			if not envelope.ok or report == nil then _OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:Reason(envelope.code)) return end
+			if not envelope.ok or report == nil then
+				self:RetainGridAfterReadFailure(envelope.code)
+				_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:Reason(envelope.code)) return
+			end
 			self:AcceptGridRows(report.rows or {}, report.cursor or "")
 			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W("case_select_hint"))
 		elseif event.Action == "ExecuteOperatorForm" and envelope.clientActionId == self._T.caseReadRequest then
@@ -1667,7 +1738,10 @@ script OperatorWorkspaceUILogic extends Logic
 			self._T.bulkListRequest = ""
 			if self.PageId ~= "BULK_JOBS" then return end
 			local report = payload ~= nil and payload.report or nil
-			if not envelope.ok or report == nil then _OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:Reason(envelope.code)) return end
+			if not envelope.ok or report == nil then
+				self:RetainGridAfterReadFailure(envelope.code)
+				_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:Reason(envelope.code)) return
+			end
 			self:AcceptGridRows(report.rows or {}, report.cursor or "")
 			_OperatorWorkspaceViewSupportLogic:SetText("PageHost/GridPage/Coverage", _OperatorWorkspaceViewSupportLogic:W("operation_select_hint"))
 		elseif event.Action == "PreviewOperatorRestore" and envelope.clientActionId == self._T.restorePreviewRequest then
@@ -1717,6 +1791,7 @@ script OperatorWorkspaceUILogic extends Logic
 			self:ApplyCommit(payload, envelope.ok, envelope.code)
 		elseif event.Action == "ExecuteOperatorForm" and envelope.clientActionId == self._T.formRequest then
 			self._T.formRequest = ""
+			if self._T.formAction == "opsrole" and envelope.ok then self.AdminContext.RefreshSnapshot() end
 			if self._T.formAction == "opscase" and envelope.ok and payload ~= nil and payload.report ~= nil then
 				local record = payload.report.record
 				if record == nil and self._T.caseRecord ~= nil and payload.report.id == self._T.caseRecord.id then

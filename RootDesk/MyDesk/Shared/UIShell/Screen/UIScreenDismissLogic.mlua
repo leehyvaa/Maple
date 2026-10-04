@@ -102,6 +102,8 @@ script UIScreenDismissLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Back()
+		-- A server-owned account operation cannot be dismissed with Escape/back.
+		if _UIScreenStateLogic.AccountMaintenanceBlocked then return end
 		-- Shared input gates apply before either a local popup or the L visit stack is dismissed.
 		if self.InputCooldown > 0 or not _UITransitionStatusLogic:IsIdle() or _UIScreenHistoryLogic:IsRestoring() then return end
 		-- A global overlay above every screen (item-acquired celebration) takes Escape before any dialog below it.

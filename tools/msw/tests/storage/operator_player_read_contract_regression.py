@@ -52,11 +52,15 @@ class OperatorPlayerReadContractTests(unittest.TestCase):
             _UtilLogic.ElapsedSeconds = 100
             Environment.IsMakerPlay = function() return true end
             _EntityService = { GetEntityByPath = function() return nil end }
-            _OperatorAuthorizationLogic = { HasCapability = function() return allowRead end }
+            _OperatorAuthorizationLogic = {
+                HasCapability = function() return allowRead end,
+                ResolveCapability = function() return {ok=allowRead,code=allowRead and 'OK' or 'FORBIDDEN'} end
+            }
             _OperationalFlagLogic.IsFeatureEnabled = function() return true end
             _UIScreenStateLogic = { CurrentScreen = "", TransitionRetainedRoot = nil }
             _UIScreenHistoryLogic = { CaptureCurrent = function() end, Back = function() end }
             _OperatorAccountResetUILogic = { PageId = "OPS_ACCOUNT_RESET", SetVisible = function() end, Enter = function() end }
+            _OperatorConnectionUILogic = {SetVisible=function()end, ResetSession=function()end}
             _UIPresentationEventBusLogic = {
                 DecodePresentationEnvelope = function(_, topic, action, raw, expected)
                     return _HttpService:JSONDecode(raw)
@@ -269,6 +273,29 @@ class OperatorPlayerReadContractTests(unittest.TestCase):
         ''')
 
         install_native_localization(self.h)
+
+    def test_roster_unavailable_is_not_reported_as_revoked_account_access(self):
+        self.h.lua.execute(r'''
+            install(1, "normal")
+            local request={searchField='profileCode',searchValue='PROFILE01'}
+            _OperatorAuthorizationLogic.ResolveCapability=function()return {ok=false,code='OPERATOR_AUTH_UNAVAILABLE'}end
+            local result=directory:List('operator',request)
+            assert(result.code=='OPERATOR_AUTH_UNAVAILABLE' and readCount==0)
+            result=detail:Get('operator',{targetProfileCode='PROFILE01',section='summary'})
+            assert(result.code=='OPERATOR_AUTH_UNAVAILABLE' and readCount==0)
+            local checks=0
+            _OperatorAuthorizationLogic.ResolveCapability=function()
+                checks=checks+1
+                return {ok=checks==1,code=checks==1 and 'OK' or 'OPERATOR_AUTH_UNAVAILABLE'}
+            end
+            result=directory:List('operator',request)
+            assert(result.code=='OPERATOR_AUTH_UNAVAILABLE' and result.rows==nil)
+            checks=0
+            result=detail:Get('operator',{targetProfileCode='PROFILE01',section='summary'})
+            assert(result.code=='OPERATOR_AUTH_UNAVAILABLE' and result.rows==nil)
+            _OperatorAuthorizationLogic.ResolveCapability=function()return {ok=false,code='FORBIDDEN'}end
+            assert(directory:List('operator',request).code=='OPERATOR_FORBIDDEN')
+        ''')
 
     def test_confirmed_pages_cover_each_account_once_in_sort_order(self):
         self.h.lua.execute(r'''

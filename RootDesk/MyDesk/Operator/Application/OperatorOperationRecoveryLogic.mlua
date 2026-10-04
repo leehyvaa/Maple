@@ -49,9 +49,19 @@ script OperatorOperationRecoveryLogic extends Logic
 	@EventSender("Service", "WorldInstanceService")
 	handler OnOperatorHint(LiveOpsRevisionChangedEvent event)
 		-- Hints never carry amounts. The durable job is the only execution source.
-		if event.PolicyKey ~= "OPERATOR_PLAYER_ACTION" or event.TargetUserId == "" then return end
-		if not _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_RESERVED_ACTION_ENABLED") then return end
-		local owner = _UserService:GetUserEntityByUserId(event.TargetUserId)
+		if event.PolicyKey == "OPERATOR_RESET_PROGRESS" then
+			_OperatorAccountResetPreparationLogic:ReceiveHint(event)
+			return
+		end
+		if event.PolicyKey ~= "OPERATOR_PLAYER_ACTION" then return end
+		if not _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_RESERVED_ACTION_ENABLED")
+			and not _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_ACCOUNT_RESET_ENABLED") then return end
+		local owner = nil
+		if (event.TargetProfileCode or "") ~= "" and (event.OperationId or "") ~= "" then
+			owner = _OperatorAccountResetLogic:FindOwner(event.TargetProfileCode)
+		elseif (event.TargetUserId or "") ~= "" then
+			owner = _UserService:GetUserEntityByUserId(event.TargetUserId)
+		end
 		if not isvalid(owner) or owner.PlayerComponent == nil then return end
 		local profileCode = owner.PlayerComponent.ProfileCode or ""
 		if profileCode == "" then return end
@@ -63,10 +73,13 @@ script OperatorOperationRecoveryLogic extends Logic
 		for _, operationId in ipairs(inbox.data.operationIds or {}) do
 			local loaded = _OperatorOperationStorageLogic:Read(_OperatorOperationStorageLogic:JobKey(operationId))
 			if loaded.ok and not loaded.missing and loaded.data.targetProfileCode == profileCode
-				and (loaded.data.state == "READY" or loaded.data.state == "WAITING_TARGET") then
+				and (loaded.data.state == "READY" or loaded.data.state == "WAITING_TARGET"
+					or loaded.data.state == "BACKUP_PENDING" or loaded.data.state == "BACKUP_FAILED") then
 				if loaded.data.action == "RESET_ACCOUNT" then
-					-- A reset never applies to a live session; the target is sent back through login.
-					_OperatorAccountResetLogic:KickForReset(owner)
+					-- The owning instance backs up its stable account before asking MSW to disconnect it.
+					if event.OperationId == loaded.data.id and loaded.data.state ~= "BACKUP_FAILED" then
+						_OperatorAccountResetPreparationLogic:Start(loaded.data)
+					end
 				elseif _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_RESERVED_ACTION_ENABLED") then
 					_OperatorOperationLogic:ExecuteOnline(owner, loaded.data, loaded.raw)
 				end

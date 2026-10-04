@@ -40,6 +40,17 @@ script FeatureClientLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ApplyAccessSnapshot(table snapshot)
+		-- Preserve only entry-point visibility during an inconclusive read. Server authorization still runs for every request.
+		self.Values = snapshot.flags or {}
+		self.Verified = snapshot.verified == true
+		if snapshot.operatorAccessVerified == true then
+			self.AdminAuthorized = snapshot.adminAuthorized == true
+			self.ConsoleAuthorized = snapshot.consoleAuthorized == true
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method boolean IsEnabled(string flagId)
 		if flagId == "EVENT_BOARD_ENABLED" then
 			return self.Values.LIVEOPS_ENABLED == true and self.Values.EVENT_BOARD_ENABLED == true

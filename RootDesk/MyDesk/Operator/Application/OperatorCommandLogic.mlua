@@ -218,6 +218,13 @@ script OperatorCommandLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetCandidateRows(string userId, string prefix)
+		local resolved = _OperatorAuthorizationLogic:ResolveCapability(userId, "OPERATOR_READ")
+		if not resolved.ok then return _HttpService:JSONDecode("[]") end
+		return self:BuildCandidateRows(resolved.entry.capabilities, prefix)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildCandidateRows(table capabilities, string prefix)
 		local rows = _HttpService:JSONDecode("[]")
 		if not _OperatorCatalogLogic:EnsureLoaded() then return rows end
 		local normalized = string.lower(prefix or "")
@@ -225,7 +232,7 @@ script OperatorCommandLogic extends Logic
 			local prefixMatch = string.sub(keyword, 1, string.len(normalized)) == normalized
 			for _, alias in ipairs(command.aliases or {}) do if string.sub(alias, 1, string.len(normalized)) == normalized then prefixMatch = true end end
 			local publishedAllowed = Environment:IsMakerPlay() or command.isPublishedBuildAllowed
-			if command.enabled and prefixMatch and publishedAllowed and _OperatorAuthorizationLogic:HasCapability(userId, command.requiredCapability) then
+			if command.enabled and prefixMatch and publishedAllowed and (capabilities.ALL == true or capabilities[command.requiredCapability] == true) then
 				table.insert(rows, { keyword = keyword, aliases = command.aliases, description = command.description, helpLocaleKey = command.helpLocaleKey,
 					execSpace = command.execSpace, requiredCapability = command.requiredCapability, isMutation = command.isMutation })
 			end
@@ -277,12 +284,30 @@ script OperatorCommandLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetAuthorizedCandidates(string userId, string prefix)
 		-- The button-based workspace is independent of the text command console.
+		if not _OperationalFlagLogic:IsSnapshotVerified() then return { ok = false, code = "OPERATOR_AUTH_UNAVAILABLE" } end
 		if not _OperationalFlagLogic:IsFeatureEnabled("OPERATOR_ADMIN_ENABLED") then return { ok = false, code = "FEATURE_DISABLED", candidates = _HttpService:JSONDecode("[]") } end
-		if not _OperatorAuthorizationLogic:HasCapability(userId, "OPERATOR_READ") then
-			_OperatorAuditStorageLogic:Record(userId, "COMMAND_CATALOG", "REDACTED", false, "FORBIDDEN")
-			return { ok = false, code = "FORBIDDEN", candidates = _HttpService:JSONDecode("[]") }
-		end
-		return { ok = true, code = "OK", candidates = self:GetCandidateRows(userId, prefix), admin = self:GetAdminSnapshot(userId) }
+		local resolved = _OperatorAuthorizationLogic:ResolveCapability(userId, "OPERATOR_READ")
+		if not resolved.ok then return { ok = false, code = resolved.code } end
+		local admin = self:GetAdminSnapshot(userId)
+		if admin == nil then return { ok = false, code = "OPERATOR_AUTH_UNAVAILABLE" } end
+		-- Data reads may yield. Revalidate once before replying, not once for every command row.
+		local confirmed = _OperatorAuthorizationLogic:ResolveCapability(userId, "OPERATOR_READ")
+		if not confirmed.ok then return { ok = false, code = confirmed.code } end
+		if not _OperationalFlagLogic:IsSnapshotVerified() then return { ok = false, code = "OPERATOR_AUTH_UNAVAILABLE" } end
+		if not _OperationalFlagLogic:IsFeatureEnabled("OPERATOR_ADMIN_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
+		admin.ownRole = _OperatorAuthorizationLogic:ProjectOwnRoles(confirmed.entry)
+		return { ok = true, code = "OK", candidates = self:BuildCandidateRows(confirmed.entry.capabilities, prefix), admin = admin }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetAccessSnapshot(string userId)
+		if not _OperationalFlagLogic:IsSnapshotVerified() then return { verified = false } end
+		local admin = _OperationalFlagLogic:IsFeatureEnabled("OPERATOR_ADMIN_ENABLED")
+		local console = Environment:IsMakerPlay() and _OperationalFlagLogic:IsFeatureEnabled("OPERATOR_CONSOLE_ENABLED")
+		if not admin and not console then return { verified = true, adminAuthorized = false, consoleAuthorized = false } end
+		local resolved = _OperatorAuthorizationLogic:ResolveCapability(userId, "OPERATOR_READ")
+		if not resolved.ok then return { verified = resolved.code == "FORBIDDEN", adminAuthorized = false, consoleAuthorized = false } end
+		return { verified = _OperationalFlagLogic:IsSnapshotVerified(), adminAuthorized = admin, consoleAuthorized = console }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -320,6 +345,8 @@ script OperatorCommandLogic extends Logic
 		if request.fields ~= nil and type(request.fields) ~= "table" then return { ok = false, code = "ARGUMENT_INVALID" } end
 		local action = request.actionId or ""
 		local fields = request.fields or {}
+		-- Dedicated secret-bearing form. Never convert its credential into console tokens or audit text.
+		if action == "opsconnection" then return _OperatorConnectionLogic:Execute(userId, fields) end
 		for key, value in pairs(fields) do
 			local kind = type(value)
 			if type(key) ~= "string" or (kind ~= "string" and kind ~= "number" and kind ~= "boolean") then

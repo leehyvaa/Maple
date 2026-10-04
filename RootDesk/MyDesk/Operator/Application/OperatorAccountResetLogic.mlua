@@ -21,8 +21,14 @@ script OperatorAccountResetLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table RequireReset(string userId)
 		-- A dedicated capability: no ordinary operations role can wipe an account.
+		if not _OperationalFlagLogic:IsSnapshotVerified() then return { ok = false, code = "OPERATOR_AUTH_UNAVAILABLE" } end
 		if not _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_ACCOUNT_RESET_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
-		if not _OperatorAuthorizationLogic:HasCapability(userId, "ACCOUNT_RESET") then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
+		local resolved = _OperatorAuthorizationLogic:ResolveCapability(userId, "ACCOUNT_RESET")
+		if not resolved.ok then
+			local code = resolved.code == "FORBIDDEN" and "OPERATOR_FORBIDDEN" or "OPERATOR_AUTH_UNAVAILABLE"
+			log_warning("DE-OPS RESET_AUTH_REJECTED capability=ACCOUNT_RESET code=" .. code)
+			return { ok = false, code = code }
+		end
 		return { ok = true, code = "OK" }
 	end
 
@@ -152,12 +158,27 @@ script OperatorAccountResetLogic extends Logic
 		if not resolved.ok then return resolved end
 		local backupMode = self:BackupMode()
 		if backupMode == "UNAVAILABLE" then return { ok = false, code = "BACKUP_TRANSPORT_DISABLED" } end
-		local read = _OperatorAccountReadAdapterLogic:ReadDomains(profileCode)
-		if not read.ok then return { ok = false, code = read.code } end
-		if not _OperatorAuthorizationLogic:HasCapability(userId, "ACCOUNT_READ") then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
+		-- An existing job needs no account scan; show its status before reading large domains.
 		local open = self:FindOpenReset(profileCode)
 		if not open.ok then return open end
 		if open.operationId ~= "" then return { ok = false, code = "RESET_ALREADY_PENDING", operationId = open.operationId, effectState = open.state } end
+		local keys = _OperatorAccountResetScopeLogic:DomainKeys(resolved.scopes)
+		local hasResources = false
+		for _, key in ipairs(keys) do if key == "Resources" then hasResources = true end end
+		if not hasResources then table.insert(keys, "Resources") end
+		local read = _OperatorAccountReadAdapterLogic:ReadDomainKeys(profileCode, keys)
+		if not read.ok then
+			local core = type(read.domains) == "table" and read.domains.PlayerCore or nil
+			log_warning("DE-OPS RESET_PREVIEW_REJECTED code=" .. tostring(read.code)
+				.. " coreStatus=" .. tostring(core ~= nil and core.status or "UNAVAILABLE"))
+			return { ok = false, code = read.code == "TARGET_NOT_VERIFIED" and "RESET_ACCOUNT_NOT_VERIFIED" or read.code }
+		end
+		local readAccess = _OperatorAuthorizationLogic:ResolveCapability(userId, "ACCOUNT_READ")
+		if not readAccess.ok then
+			local code = readAccess.code == "FORBIDDEN" and "OPERATOR_FORBIDDEN" or "OPERATOR_AUTH_UNAVAILABLE"
+			log_warning("DE-OPS RESET_AUTH_REJECTED capability=ACCOUNT_READ code=" .. code)
+			return { ok = false, code = code }
+		end
 		local impact = self:BuildImpact(read, resolved.scopes, profileCode)
 		local previewId = _UtilLogic:NewGuid()
 		local operationId = _UtilLogic:NewGuid()
@@ -241,7 +262,7 @@ script OperatorAccountResetLogic extends Logic
 		local boundWrite = _OperatorAccountAuditStorageLogic:Append(actor.profileCode, bindKey, { phase = "BIND", operationId = operationId,
 			clientActionId = clientActionId, previewId = request.previewId })
 		if not boundWrite.ok then return { ok = false, code = "AUDIT_UNAVAILABLE", operationId = operationId } end
-		local job = { kind = "DE_OPERATOR_OPERATION", schemaVersion = 1, id = operationId, action = plan.action, state = "READY",
+		local job = { kind = "DE_OPERATOR_OPERATION", schemaVersion = 1, id = operationId, action = plan.action, state = "BACKUP_PENDING", preDisconnectRequired = true,
 			actorUserId = userId, actorProfileCode = actor.profileCode, targetProfileCode = plan.targetProfileCode, plan = plan,
 			intentKey = intentKey, auditState = "INTENT_COMMITTED", revision = 1, shared = {} }
 		local storage = _OperatorOperationStorageLogic
@@ -255,14 +276,8 @@ script OperatorAccountResetLogic extends Logic
 		local stored = self.Previews
 		stored[request.previewId] = nil
 		self.Previews = stored
-		job.state = "WAITING_TARGET"
-		job.revision = 2
-		local waiting = storage:Transition(storage:JobKey(operationId), published.raw, job)
-		local delivery = self:SignalTarget(plan.targetProfileCode)
-		log("DE-OPS RESET_COMMITTED operation=" .. operationId
-			.. " scopes=" .. table.concat(plan.scopes, ",") .. " delivery=" .. delivery .. " published=" .. tostring(waiting.ok))
-		return { ok = true, code = "WAITING_TARGET", operationId = operationId, effectState = "WAITING_TARGET",
-			auditState = "INTENT_COMMITTED", delivery = delivery, scopes = plan.scopes }
+		log("DE-OPS RESET_COMMITTED operation=" .. operationId .. " state=BACKUP_PENDING")
+		return _OperatorAccountResetPreparationLogic:Start(job)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -274,18 +289,13 @@ script OperatorAccountResetLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void NotifyOtherInstances(string profileCode)
-		-- The hint carries no reset data; the instance holding the target only sends it back through login.
-		local observed = _UserService:GetUserByProfileCode(profileCode)
-		local userId = observed ~= nil and observed.ProfileCode == profileCode and (observed.UserId or "") or ""
-		if userId == "" then
-			log("DE-OPS RESET_HINT_SKIPPED reason=USER_ID_UNCONFIRMED")
-			return
-		end
+	method void NotifyOtherInstances(string profileCode, string operationId)
+		-- Route by the stored target profile; a local UserService miss is not proof of being offline.
 		local sent = pcall(function()
 			local event = LiveOpsRevisionChangedEvent()
 			event.PolicyKey = "OPERATOR_PLAYER_ACTION"
-			event.TargetUserId = userId
+			event.TargetProfileCode = profileCode
+			event.OperationId = operationId
 			event.Revision = 1
 			_WorldInstanceService:RequestSendEventToAllWorldInstancesAsync(event, function(code, sentEvent)
 				if code ~= SendEventRequestResultCode.OK then log_warning("DE-OPS RESET_HINT_FAILED code=" .. tostring(code)) end
@@ -295,27 +305,19 @@ script OperatorAccountResetLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method string SignalTarget(string profileCode)
-		-- An online target is sent back through login, where the reset runs before any request is accepted.
-		local owner = self:FindOwner(profileCode)
-		if owner ~= nil then return self:KickForReset(owner) end
-		self:NotifyOtherInstances(profileCode)
-		return "NEXT_LOGIN"
-	end
-
-	@ExecSpace("ServerOnly")
 	method string KickForReset(Entity owner)
-		-- Published play disconnects the target shortly after the reply; Maker needs a manual replay.
+		-- Preparation has just released its operation without yielding; leave-save may run normally.
 		if not isvalid(owner) or owner.PlayerComponent == nil then return "NEXT_LOGIN" end
+		local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if not isvalid(save) or save._T.resetBackupReady ~= true then return "BACKUP_REQUIRED" end
 		if not Environment:IsPublishedPlay() then
 			log("DE-OPS RESET_RELOGIN_REQUIRED")
 			return "RELOGIN_REQUIRED"
 		end
 		local userId = owner.PlayerComponent.UserId
-		_TimerService:SetTimerOnce(function()
-			_UserService:KickUser(userId, KickReason.WorldContent)
-		end, self:GetPolicy().OPS_RESET_KICK_DELAY_SECONDS)
-		log("DE-OPS RESET_KICK_SCHEDULED")
+		if not isvalid(owner) or save.Closing or _UserService:GetUserEntityByUserId(userId) ~= owner then return "NEXT_LOGIN" end
+		_UserService:KickUser(userId, KickReason.WorldContent)
+		log("DE-OPS RESET_KICK_AFTER_BACKUP")
 		return "KICK_SCHEDULED"
 	end
 
@@ -323,7 +325,8 @@ script OperatorAccountResetLogic extends Logic
 	method table Status(string userId, string operationId)
 		-- Reports a reset job; completed work is reconciled from the target receipt, never re-run blindly.
 		if not _OperatorAccountFieldCatalogLogic:IsOperationId(operationId) then return { ok = false, code = "ARGUMENT_INVALID" } end
-		if not _OperatorAuthorizationLogic:HasCapability(userId, "ACCOUNT_RESET") then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
+		local access = _OperatorAuthorizationLogic:ResolveCapability(userId, "ACCOUNT_RESET")
+		if not access.ok then return { ok = false, code = access.code == "FORBIDDEN" and "OPERATOR_FORBIDDEN" or "OPERATOR_AUTH_UNAVAILABLE" } end
 		local storage = _OperatorOperationStorageLogic
 		local loaded = storage:Read(storage:JobKey(operationId))
 		if not loaded.ok then return { ok = false, code = loaded.code } end
@@ -334,8 +337,8 @@ script OperatorAccountResetLogic extends Logic
 			return { ok = false, code = "OPERATOR_FORBIDDEN" }
 		end
 		local delivery = ""
-		if job.state == "READY" or job.state == "WAITING_TARGET" then
-			delivery = self:SignalTarget(job.targetProfileCode)
+		if job.state == "READY" or job.state == "WAITING_TARGET" or job.state == "BACKUP_PENDING" or job.state == "BACKUP_FAILED" then
+			return _OperatorAccountResetPreparationLogic:Start(job)
 		elseif job.state == "SHARED_CLEANUP_PENDING" or job.state == "EFFECT_COMMITTED_AUDIT_PENDING" then
 			local receipt = _OperatorOperationReceiptLogic:Read(job.targetProfileCode, _OperatorOperationReceiptLogic:Key(job.id, self.EffectKind))
 			if receipt.ok and not receipt.missing then return self:Finish(nil, job, loaded.raw, receipt.value) end
@@ -353,7 +356,7 @@ script OperatorAccountResetLogic extends Logic
 		local loaded = storage:Read(storage:JobKey(operationId))
 		if not loaded.ok or loaded.missing then return { ok = false, code = loaded.missing and "TARGET_NOT_VERIFIED" or loaded.code } end
 		if loaded.data.action ~= self.Action then return { ok = false, code = "ARGUMENT_INVALID" } end
-		if loaded.data.state ~= "READY" and loaded.data.state ~= "WAITING_TARGET" then
+		if loaded.data.state ~= "READY" and loaded.data.state ~= "WAITING_TARGET" and loaded.data.state ~= "BACKUP_PENDING" and loaded.data.state ~= "BACKUP_FAILED" then
 			return { ok = true, code = loaded.data.state == "COMPLETED" and "OPERATION_ALREADY_APPLIED" or "OPERATION_OUTCOME_UNKNOWN",
 				effectState = loaded.data.state }
 		end
@@ -411,6 +414,7 @@ script OperatorAccountResetLogic extends Logic
 		end
 		save.OperationInProgress = true
 		local committedCleanupIncomplete = false
+		local appliedJob = nil
 		local executed, failure = pcall(function()
 			for _, operationId in ipairs(operationIds) do
 				local loaded = storage:Read(storage:JobKey(operationId))
@@ -418,13 +422,24 @@ script OperatorAccountResetLogic extends Logic
 				if loaded.ok and not loaded.missing and loaded.data.action == self.Action and loaded.data.targetProfileCode == profileCode then
 					local state = loaded.data.state
 					log("DE-OPS RESET_LOGIN_JOB operation=" .. operationId .. " state=" .. tostring(state))
-					if state == "READY" or state == "WAITING_TARGET" or state == "EXECUTION_RESERVED" or state == "UNKNOWN" then
+					if state == "READY" or state == "WAITING_TARGET" or state == "BACKUP_PENDING" or state == "EXECUTION_RESERVED" or state == "UNKNOWN" then
 						if not enabled then
 							local receipt = _OperatorOperationReceiptLogic:Read(profileCode, _OperatorOperationReceiptLogic:Key(operationId, self.EffectKind))
 							if not receipt.ok then committedCleanupIncomplete = true
 							elseif not receipt.missing and not self:Finish(owner, loaded.data, loaded.raw, receipt.value).ok then committedCleanupIncomplete = true end
 						else
-							local result = self:Execute(owner, loaded.data, loaded.raw)
+							save._T.resetBackupPreparing = {}
+							_OperatorAccountResetPreparationLogic:Notify(loaded.data, "BACKUP_IN_PROGRESS", "")
+							local gate = _OperatorAccountResetPreparationLogic:RequireStoredActor(loaded.data)
+							local result = gate.ok and self:Execute(owner, loaded.data, loaded.raw)
+								or self:Park(loaded.data, loaded.raw, "BACKUP_FAILED", gate.code)
+							if result.accountApplied then
+								appliedJob = loaded.data
+								_OperatorAccountResetPreparationLogic:Notify(loaded.data,
+									Environment:IsPublishedPlay() and "RESET_FINISHED" or "RESET_FINISHED_MAKER", "")
+							else
+								_OperatorAccountResetPreparationLogic:Notify(loaded.data, "BACKUP_FAILED", result.code or "RESET_FAILED")
+							end
 							if not result.ok then
 								local receipt = _OperatorOperationReceiptLogic:Read(profileCode, _OperatorOperationReceiptLogic:Key(operationId, self.EffectKind))
 								if not receipt.ok or not receipt.missing then committedCleanupIncomplete = true end
@@ -443,7 +458,17 @@ script OperatorAccountResetLogic extends Logic
 				if not isvalid(owner) then break end
 			end
 		end)
+		if appliedJob ~= nil and Environment:IsPublishedPlay() and isvalid(owner) and isvalid(manager) then
+			-- This login never opens gameplay or later login rewards before the reset disconnect.
+			manager._T.accountResetDisconnectPending = true
+			wait(self:GetPolicy().OPS_RESET_KICK_DELAY_SECONDS)
+		end
 		if isvalid(save) then save.OperationInProgress = false end
+		if appliedJob ~= nil and Environment:IsPublishedPlay() and isvalid(owner) and isvalid(save) then
+			save._T.resetBackupReady = true
+			self:KickForReset(owner)
+		end
+		if isvalid(save) then save._T.resetBackupPreparing = nil save._T.resetBackupReady = nil end
 		if not executed then log_error("DE-OPS RESET_LOGIN_EXCEPTION error=" .. tostring(failure)) end
 		if (committedCleanupIncomplete or not executed) and isvalid(manager) then manager:FailLoad("ACCOUNT_RESET_INCOMPLETE") end
 	end
@@ -483,7 +508,7 @@ script OperatorAccountResetLogic extends Logic
 		job.shared.publicOwnerId = tostring(coreData.publicOwnerId or "")
 		job.shared.diamondVersion = marker ~= nil and math.floor(tonumber(marker.version) or 1) or 0
 		local backup = self:Backup(owner, job)
-		if not backup.ok then return self:Park(job, raw, "WAITING_TARGET", backup.code) end
+		if not backup.ok then return self:Park(job, raw, job.preDisconnectRequired == true and "BACKUP_FAILED" or "WAITING_TARGET", backup.code) end
 		job.backup = { id = backup.backupId, mode = backup.mode }
 		-- The receipt may commit immediately before a crash; persist its shared cleanup identity first.
 		job.revision = (job.revision or 1) + 1
@@ -502,7 +527,11 @@ script OperatorAccountResetLogic extends Logic
 		end
 		log("DE-OPS RESET_APPLIED operation=" .. job.id .. " scopes=" .. table.concat(job.plan.scopes, ",")
 			.. " epoch=" .. tostring(applied.resetEpoch) .. " backup=" .. backup.mode)
-		return self:Finish(owner, job, raw, applied.receiptRaw)
+		local finished, result = pcall(function() return self:Finish(owner, job, raw, applied.receiptRaw) end)
+		if not finished then result = { ok = false, code = "OPERATION_OUTCOME_UNKNOWN", operationId = job.id } end
+		-- A failed shared/audit follow-up must not expose the freshly reset in-memory account to play.
+		result.accountApplied = true
+		return result
 	end
 
 	@ExecSpace("ServerOnly")

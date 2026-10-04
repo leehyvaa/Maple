@@ -81,6 +81,38 @@ class DurableTests(unittest.TestCase):
             assert(_LiveOpsActivityStorageLogic:RecordDay(owner,0));assert(writes==1)
         ''')
 
+    def test_activity_archive_identity_survives_account_recreation_on_same_day(self):
+        self.lua.execute('''
+            local j=_LiveOpsJournalStorageLogic
+            local created=0
+            local sentBodies={}
+            _LiveOpsTransportStorageLogic.Configuration=function()return {enabled=true}end
+            _LiveOpsTransportStorageLogic.Send=function(_,bundle)
+                local doc=bundle.documents[1]
+                local raw=_HttpService:JSONEncode(doc)
+                assert(sentBodies[doc.eventId]==nil or sentBodies[doc.eventId]==raw,'identity collision')
+                sentBodies[doc.eventId]=raw
+                return true
+            end
+            storage.GetPagesAndWait=function()
+                return 0,{IsLastPage=true,GetCurrentPageDatas=function()
+                    return {{KeyInfo={Key='opsactivity:10'},Value=_HttpService:JSONEncode({
+                        kind='DE_ACCOUNT_ACTIVITY',schemaVersion=1,eventId='profile:10',
+                        profileCode='profile',dayUtc=10,createdAtUtcMs=created})}}
+                end}
+            end
+            storage.BatchDeleteAndWait=function()error('current marker must remain stored')end
+            assert(j:ArchivePage('profile','opsactivity').ok)
+            assert(j:ArchivePage('profile','opsactivity').ok)
+            created=1234567890123
+            assert(j:ArchivePage('profile','opsactivity').ok)
+            assert(j:ArchivePage('profile','opsactivity').ok)
+            local count=0;for _ in pairs(sentBodies)do count=count+1 end
+            assert(count==2)
+            assert(sentBodies['activity:v2:profile:10:0']~=nil)
+            assert(sentBodies['activity:v2:profile:10:1234567890123']~=nil)
+        ''')
+
     def test_transport_disabled_and_wrong_ack_are_not_success(self):
         self.lua.execute('''local t=_LiveOpsTransportStorageLogic
             t.Configuration=function()return {}end

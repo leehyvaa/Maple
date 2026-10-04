@@ -46,6 +46,8 @@ script OperationsAdminUILogic extends Logic
 	property table Handlers = {}
 	property string AuthorizationRequestId = ""
 	property number AuthorizationRequestAge = 0
+	property number AuthorizationRetryDelay = 0
+	property integer AuthorizationRetryCount = 0
 	property string CurrentTab = "EVENT"
 	property string PendingCommand = ""
 	property string PendingFormAction = ""
@@ -598,6 +600,8 @@ script OperationsAdminUILogic extends Logic
 		local bridge = self:GetBridge()
 		if bridge == nil then return end
 		self.SnapshotRefresh = true
+		self.AuthorizationRetryDelay = 0
+		_OperatorWorkspaceViewSupportLogic:SetOwnRoleState("loading")
 		self.AuthorizationRequestId = "admin-refresh:" .. _UtilLogic:NewGuid()
 		self.AuthorizationRequestAge = 0
 			self.StatusText.Text = self:Copy("refreshing_authorization")
@@ -618,6 +622,9 @@ script OperationsAdminUILogic extends Logic
 		self.ScreenRoot.Enable = false
 		if isvalid(self.ConfirmPopup) then self.ConfirmPopup.Enable = false end
 		self.SnapshotRefresh = false
+		self.AuthorizationRetryDelay = 0
+		self.AuthorizationRetryCount = 0
+		_OperatorWorkspaceViewSupportLogic:SetOwnRoleState("loading")
 		self.AuthorizationRequestId = "admin-auth:" .. _UtilLogic:NewGuid()
 		self.AuthorizationRequestAge = 0
 		local bridge = self:GetBridge()
@@ -627,6 +634,7 @@ script OperationsAdminUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Close()
+		self.AuthorizationRetryDelay = 0
 		-- Returns to product home through canonical navigation.
 		self.AuthorizationRequestId = ""
 		self.AuthorizationRequestAge = 0
@@ -637,6 +645,10 @@ script OperationsAdminUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
+		self._T.authUnavailable = false
+		self.AuthorizationRetryDelay = 0
+		self.AuthorizationRetryCount = 0
+		_OperatorWorkspaceViewSupportLogic:SetOwnRole({})
 		-- Hides the operator modal without disconnecting lifetime handlers.
 		if self.ScreenRoot ~= _UIScreenStateLogic.TransitionRetainedRoot then self.ScreenRoot.Enable = false end
 		self.ConfirmPopup.Enable = false
@@ -657,6 +669,8 @@ script OperationsAdminUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
+		self.AuthorizationRetryDelay = 0
+		self.AuthorizationRetryCount = 0
 		-- Releases the operator shell close handler.
 		if self.CloseHandler ~= nil then self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.CloseHandler) end
 		self.EventTab.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.event)
@@ -685,6 +699,38 @@ script OperationsAdminUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ShowAuthorizationPending()
+		-- The transition timeout may reveal a neutral shell, never cached account data or a server grant.
+		self.CanInspectAccount = false
+		self.ScreenRoot.Enable = true
+		_OperatorWorkspaceUILogic:Enter()
+		_OperatorWorkspaceViewSupportLogic:SetOwnRoleState("loading")
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHint", _PresentationCopyCatalogLogic:Text("ui.p2.admin2.own_role.pending_hint"))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AuthorizationUnavailable()
+		-- An inconclusive read is not a revocation. Keep the last confirmed client view; the server rechecks every operation.
+		self.AuthorizationRequestId = ""
+		self.AuthorizationRequestAge = 0
+		self.SnapshotRefresh = false
+		self._T.authUnavailable = true
+		if not self.ScreenRoot.Enable then
+			self.ScreenRoot.Enable = true
+			_OperatorWorkspaceUILogic:Enter()
+		end
+		local page = _OperatorWorkspaceUILogic.PageId
+		if page == "EVENTS" or page == "ANNOUNCEMENTS" or page == "FLAGS" or page == "GLOBAL_MAIL" then
+			-- ShowCatalog hid this content while waiting. A failed refresh must reveal the retained snapshot again.
+			_OperatorWorkspaceUILogic:Show(page)
+		end
+		_OperatorWorkspaceViewSupportLogic:SetOwnRoleState("unavailable")
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHint", _PresentationCopyCatalogLogic:Text("ui.p2.admin2.own_role.retry_hint"))
+		if self.AuthorizationRetryCount < 3 then self.AuthorizationRetryDelay = self:GetPolicy().OPS_UI_ACCOUNT_TIMEOUT_SECONDS end
+		log_warning("DE-OPS AUTH_READ_UNAVAILABLE retained=true")
+	end
+
+	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnAuthorizationResult(UIPresentationEvent event)
 		-- Only the current authorization request may reveal or refresh this workspace.
@@ -693,10 +739,23 @@ script OperationsAdminUILogic extends Logic
 		if envelope == nil or envelope.clientActionId ~= self.AuthorizationRequestId then return end
 		self.AuthorizationRequestId = ""
 		self.AuthorizationRequestAge = 0
-		if not envelope.ok then _UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "") return end
+		if not envelope.ok then
+			if envelope.code == "FORBIDDEN" or envelope.code == "FEATURE_DISABLED" then
+				_FeatureClientLogic.AdminAuthorized = false
+				_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+			else self:AuthorizationUnavailable() end
+			return
+		end
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
-		if payload == nil or payload.admin == nil then _UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "") return end
+		if payload == nil or payload.admin == nil then self:AuthorizationUnavailable() return end
+		self.AuthorizationRetryDelay = 0
+		self.AuthorizationRetryCount = 0
 		self.AdminSnapshot = payload.admin
+		_OperatorWorkspaceViewSupportLogic:SetOwnRole(payload.admin.ownRole)
+		if self._T.authUnavailable then
+			self._T.authUnavailable = false
+			_OperatorWorkspaceViewSupportLogic:SetText("PageHint", _PresentationCopyCatalogLogic:Text("ui.p2.admin2.own_role.recovered_hint"))
+		end
 		self.AuthorizedCommandCandidates = payload.candidates or {}
 		local allowed = {}
 		for _, candidate in ipairs(self.AuthorizedCommandCandidates) do allowed[candidate.keyword] = true end
@@ -746,15 +805,21 @@ script OperationsAdminUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
 		-- Bound authorization reads so lost replies cannot leave a hidden or stale workspace pending forever.
+		if self.AuthorizationRetryDelay > 0 then
+			self.AuthorizationRetryDelay = math.max(0, self.AuthorizationRetryDelay - delta)
+			if self.AuthorizationRetryDelay == 0 then
+				self.AuthorizationRetryCount += 1
+				self:RefreshSnapshot()
+			end
+		end
 		if self.AuthorizationRequestId ~= "" then
 			self.AuthorizationRequestAge += delta
 			if self.AuthorizationRequestAge > self:GetPolicy().OPS_UI_ACCOUNT_TIMEOUT_SECONDS then
 				self.AuthorizationRequestId = ""
 				self.AuthorizationRequestAge = 0
 				self.SnapshotRefresh = false
-				self.CanInspectAccount = false
 				log_warning("DE-OPS WORKSPACE_AUTH_TIMEOUT")
-				_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+				self:AuthorizationUnavailable()
 				return
 			end
 		end

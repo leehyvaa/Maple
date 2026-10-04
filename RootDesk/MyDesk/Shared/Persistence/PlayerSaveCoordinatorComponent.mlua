@@ -192,6 +192,7 @@ script PlayerSaveCoordinatorComponent extends Component
 		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
 		local elapsed = 0
 		while self.OperationInProgress or self.WriteInProgress or (manager ~= nil
+			and not (manager._T ~= nil and manager._T.accountResetDisconnectPending)
 			and (manager.IsLoading or (manager.LoadSucceeded and not manager.RequestReady))) do
 			if elapsed >= 30 then
 				log_error("DE-PERSIST LEAVE_DRAIN_TIMEOUT")

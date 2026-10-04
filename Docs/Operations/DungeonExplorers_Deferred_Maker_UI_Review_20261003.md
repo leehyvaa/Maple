@@ -162,3 +162,15 @@
 - **정적 확인:** 선택 MARKET/MAIL 읽기 실패는 백업을 중단하고 정상 시장 부재만 별도 처리한다. 시장 우편을 백업에 포함한다. 공유 데이터 삭제는 최신 대상 행의 추가 백업 ACK 뒤 CAS로 수행하고 충돌 시 다시 읽고 백업한다. 계정 저장 전에 공유 정리 식별자와 백업 ID를 작업에 저장하며 RESET 영수증에도 복구 정보를 둔다. 영수증 재개는 이 정보를 검증한다. 결과 감사 뒤 공유 저장소를 새로 읽어 잔여 대상이나 읽기 실패가 있으면 `SHARED_CLEANUP_PENDING`으로 남긴다. 기능 플래그가 꺼져도 확정된 영수증의 정리를 재개하며, inbox·작업 읽기 실패는 로그인 준비를 차단한다.
 - **inbox 실패 복구:** 작업 본문 저장 뒤 inbox 연결 실패 시 동일 `clientActionId` 재요청은 바인딩된 기존 작업 ID·작성자·계획 대상을 확인하고 `LinkInbox`를 재시도한다. 새 작업을 만들지 않는다. 집중 fixture는 첫 연결 실패, 같은 액션 재시도, 기존 ID가 inbox에 들어간 뒤 대상 로그인에서 발견되는 흐름을 단언한다.
 - **미실행·잔여 경계:** Python 호스트 fixture, Maker, 실제 계정 초기화·수집기 전송·공유 삭제는 **NOT_RUN**이다. 최종 공유 조회와 작업 완료 기록 사이의 새 행은 분산 원자성 범위 밖이며, 이는 최종 조회 당시 이미 존재하던 삭제 대상의 누락과 구분한다. 게시 전에는 허용된 환경에서 런타임 경로와 장애 주입 결과를 별도로 확인해야 한다.
+
+### 계정 초기화 준비 단계의 수동 재시도·UI 동작 후속 확인 (2026-10-03)
+
+- **현재 구현의 정적 경로:** `OperatorAccountResetPreparationLogic:Start`는 접속 중 대상의 `RunAccountOperation` 안에서 미저장 변경을 확정하고 수집기 백업 ACK와 작업의 `preDisconnectBackup` 저장을 확인한 뒤 연결 종료를 요청한다. 백업 실패는 `BACKUP_FAILED`로 보류한다. 다음 로그인 훅은 `BACKUP_FAILED`를 자동 재실행하지 않는다. 운영자 명시적 재요청의 `ResumeOffline`은 같은 작업을 CAS로 `BACKUP_PENDING`에 재설정하며, 취소된 작업을 재활성화하지 않는다. 계정 초기화의 실제 적용은 별도의 최신 원본 백업과 영수증 검사를 거친다. 이 설명은 제품의 정적 읽기 결과이며 런타임 성공 판정이 아니다.
+- **UI 명칭과 실제 동작:** 운영자 화면의 `StatusButton`은 `status` 문구를 표시하지만 `RequestStatus → RequestResumeOperatorOperation → OperatorOperationLogic:Resume → OperatorAccountResetLogic:Status → OperatorAccountResetPreparationLogic:Start`를 호출한다. 따라서 “상태 확인”을 누르면 `BACKUP_FAILED` 작업의 백업 재시도와 후속 연결 종료가 시작될 수 있다. 읽기 전용 조회로 이해할 수 있는 버튼 명칭·안내와 실제 변경 동작이 일치하지 않는다. UI·표현 수정은 다른 AI 소유이므로 이 세션에서 수정하지 않았다.
+- **정책·검증 상태:** 자동 재시도에서 운영자 수동 재시도로 바뀐 정책에 대한 사용자의 새로운 명시적 승인은 확인되지 않았다. 외부 운영 문서의 현행 서술이나 다른 세션의 Maker 관찰을 승인 또는 이 세션의 실행 증거로 간주하지 않는다. 실제 초기화·수집기 전송·공유 삭제·Maker 검증은 이 세션에서 **NOT_RUN**이며, 수동 재시도와 취소 경합의 제품 동작은 별도 승인·검증이 필요하다.
+
+### 권한 철회 경계의 미해결 정적 발견 (2026-10-03)
+
+- **검토 기준:** 외부 WIP인 `OperatorAccountResetLogic.mlua` SHA-256 `8B56565ECF87F5DE47E97D2C5CDCCFCABF8684FC3E7F07A5C125F07029622B44`, `OperatorAccountResetPreparationLogic.mlua` SHA-256 `4505162FEFFB6C4DAFEB44A17A4713D1CAA7E7C44BF17BA07748C34B234E877C`를 읽기 전용으로 검토했다. 아래 두 경계는 해당 해시에서 **미해결**이며 앞의 과거 검토 이력과 구분한다.
+- **새 초기화 직전 권한:** 준비 초기에 `RequireStoredActor`로 운영자 권한을 확인하지만, 백업 ACK와 운영자 안내 대기 후에는 작업 상태·백업 ID만 재확인하고 `Execute`를 호출한다. 대기 중 권한이 철회되어도 성공 조건이 충족되면 새 계정 초기화와 RESET 영수증 커밋까지 진행할 수 있다. 최종 실행 직전 권한 재검증이 필요하다.
+- **확정 영수증 복구:** 계정 UOW와 RESET 영수증이 커밋된 뒤 작업 상태가 완료로 넘어가기 전에 중단되고 운영자 권한이 철회되면, 다음 로그인은 `Execute`의 확정 영수증 조회 전에 `RequireStoredActor`에서 거절되어 작업을 `BACKUP_FAILED`로 둔다. 이후 확정된 공유 정리 `Finish`에 도달하지 못하고 로그인 준비가 차단될 수 있다. 새 초기화의 승인과 이미 확정된 영수증의 일관성 복구를 구분해야 한다. 이 경로의 실제 권한 철회 경합·초기화·전송·삭제·Maker 검증은 **NOT_RUN**이다.

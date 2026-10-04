@@ -73,7 +73,7 @@ function applyAccountResetPage(b) {
   const input = (p, pos, size, limit) => {
     b.textInput(p, { pos, rect_size: size, font_size: 23, placeholder: '', char_limit: limit, color: INK, bg_color: WHITE });
     rect(p, pos, size); skin(p, 'panel-row', 0); font(p, 23, INK);
-    b.patchComponent(p, I, { Text: '', AutoClear: false, LineType: 0, CharacterLimit: limit });
+    b.patchComponent(p, I, { Text: '', AutoClear: false, LineType: 0, CharacterLimit: limit, IsLocalizationKey: false, AllowAutomaticTranslation: false });
     b.patchComponent(p, T, { Padding: { left: 16, right: 16, top: 0, bottom: 0 } });
   };
 

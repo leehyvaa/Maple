@@ -180,7 +180,9 @@ script TransferMarketStorageLogic extends Logic
 		if code ~= 0 and code ~= missingCode then
 			return { ok = false, code = "MARKET_STORAGE_LOAD_" .. tostring(code), retryable = true, durable = true }
 		end
-		if code == missingCode then
+		-- Published reads can report an unwritten key as OK plus an empty value.
+		-- Keep real I/O failures above separate; never initialize over a nonempty payload.
+		if code == missingCode or raw == nil or raw == "" then
 			if initialState == nil then
 				return { ok = false, code = "MARKET_STORAGE_MISSING", durable = true }
 			end

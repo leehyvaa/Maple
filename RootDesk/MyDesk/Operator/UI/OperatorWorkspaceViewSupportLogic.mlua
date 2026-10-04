@@ -1,5 +1,34 @@
 @Logic
 script OperatorWorkspaceViewSupportLogic extends Logic
+	property table OwnRole = {}
+	property string OwnRoleState = "loading"
+
+	@ExecSpace("ClientOnly")
+	method void SetOwnRole(table summary)
+		self.OwnRole = summary or {}
+		self.OwnRoleState = self.OwnRole.verified == true and "ready" or "unavailable"
+		self:RenderOwnRole()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetOwnRoleState(string state)
+		self.OwnRoleState = state
+		self:RenderOwnRole()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderOwnRole()
+		local prefix = "ui.p2.admin2.own_role."
+		local names = {}
+		local allowed = { SECURITY_ADMIN = true, OPERATIONS = true, PLAYER_OPS = true, SUPPORT = true, AUDITOR = true, READ = true, LEGACY = true }
+		if self.OwnRoleState == "ready" then
+			for _, role in ipairs(self.OwnRole.roles or {}) do
+				if allowed[role] then table.insert(names, _PresentationCopyCatalogLogic:Text(prefix .. role)) end
+			end
+		end
+		local value = #names > 0 and table.concat(names, " / ") or _PresentationCopyCatalogLogic:Text(prefix .. (self.OwnRoleState == "loading" and "loading" or "unavailable"))
+		self:SetText("CategoryBar/OwnRole", _PresentationCopyCatalogLogic:Text(prefix .. "label") .. value)
+	end
 
 	@ExecSpace("ClientOnly")
 	method Entity Control(string path)
@@ -48,8 +77,8 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 		-- Swaps a nav button sprite between the selected and available states.
 		local entity = self:Control(path)
 		if isvalid(entity) and entity.SpriteGUIRendererComponent ~= nil then
-				entity.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid(
-					selected and "UI.NAV_BUTTON.SELECTED" or "UI.NAV_BUTTON.AVAILABLE"))
+				entity.SpriteGUIRendererComponent.ImageRUID = DataRef(_SlicedButtonPresentationLogic:SkinRuid(entity,
+					selected and "UI.BLUE_SOFT_TAB.SELECTED" or "UI.BLUE_SOFT_TAB.AVAILABLE"))
 		end
 	end
 
@@ -131,7 +160,11 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 		elseif pageId == "BULK_JOBS" then heads = { self:W("head_operation_id"), self:W("head_template"), self:W("head_registered_count"), "", "", "", "", self:W("head_status") }
 		elseif pageId == "COMPENSATION_PICK" or pageId == "MAIL_TEMPLATE_PICK" then heads = { self:W("head_template_id"), self:W("head_mail_title"), self:W("head_retention_days"), "", "", "", "", self:W("head_sender") } end
 		local names = { "HeadCode", "HeadName", "HeadLevel", "HeadGold", "HeadCrystal", "HeadToken", "HeadMembers", "HeadState" }
-		for index, name in ipairs(names) do self:SetText("PageHost/GridPage/" .. name, heads[index] or "") end
+		for index, name in ipairs(names) do
+			local label = heads[index] or ""
+			self:SetText("PageHost/GridPage/" .. name, label)
+			self:SetEnabled("PageHost/GridPage/" .. name, label ~= "")
+		end
 	end
 
 
@@ -154,7 +187,7 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 		local testing = pageId == "TEST_TOOLS"
 		local names = { "Events", "Notices", "NoticeNow", "Flags", "GlobalMail", "Tests", "Roles", "Console" }
 		local labels = testing and { self:W("tool_intro"), self:W("tool_tutorial"), self:W("tool_invasion"), self:W("tool_league_ticket"), self:W("tool_reload_catalog"), self:W("tool_settings") }
-			or { self:W("tool_flags"), self:W("tool_roles"), self:W("tool_tests"), self:W("tool_console"), self:W("tool_cases"), self:W("tool_export"), self:W("tool_account_reset") }
+			or { self:W("tool_flags"), self:W("tool_roles"), self:W("tool_tests"), self:W("tool_console"), self:W("tool_cases"), self:W("tool_export"), self:W("tool_account_reset"), _PresentationCopyCatalogLogic:Text("ui.p2.admin2.connection.title") }
 		for index, name in ipairs(names) do
 			self:SetEnabled("PageHost/ToolsPage/" .. name, labels[index] ~= nil)
 			self:SetText("PageHost/ToolsPage/" .. name, labels[index] or "")
@@ -166,6 +199,7 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string Reason(string code)
 		-- Maps a server result code to localized operator copy.
+		if code == "OPERATOR_AUTH_UNAVAILABLE" then return _PresentationCopyCatalogLogic:Text("ui.p2.admin2.connection.OPERATOR_AUTH_UNAVAILABLE") end
 		if code == "READ_TIMEOUT" then return _PresentationCopyCatalogLogic:Text("ui.p2.admin2.account_timeout") end
 		if code == "RATE_LIMITED" then return self:W("reason_rate_limited") end
 		if code == "CASE_REQUIRED" then return self:W("reason_case_required") end
@@ -303,8 +337,11 @@ script OperatorWorkspaceViewSupportLogic extends Logic
 			cells[8] = cell(body.sender)
 		elseif pageId == "AUDIT" then
 			cells[1] = cell(body.operationId or row.operationId or row.id)
+			if #cells[1] > 12 then cells[1] = string.sub(cells[1], 1, 10) .. "…" end
 			cells[2] = cell(body.action)
+			if cells[2] == "RESET_ACCOUNT" then cells[2] = self:W("tool_account_reset") end
 			cells[3] = cell(body.effectState or body.code or body.status)
+			if cells[3] == "COMMITTED" then cells[3] = self:W("audit_effect_committed") end
 			cells[8] = cell(body.target or body.ok)
 		else
 			cells[1] = cell(body.characterId or body.instanceId or body.templateId or body.operationId or row.id)

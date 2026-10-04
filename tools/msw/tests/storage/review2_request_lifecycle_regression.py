@@ -67,6 +67,9 @@ class RequestLifecycleRegression(unittest.TestCase):
                 return {maxCalls=100, refillPerSecond=100}
             end
             _PersistenceRuntimePolicyCatalogLogic.GetInteger = function() return 100 end
+            _PersistenceRuntimePolicyCatalogLogic.GetClientLoadPollPolicy = function()
+                return {maxAttempts=20, delayMs=500, millisecondsPerSecond=1000}
+            end
             start_request = function(throws)
                 running = coroutine.create(function()
                     support:RunRequest(bridge, 'review-user', 'first', function()
@@ -87,6 +90,57 @@ class RequestLifecycleRegression(unittest.TestCase):
                 assert(coroutine.status(running) == 'dead')
                 assert(next(support._T.requestQueues) == nil, 'completed request leaked its account queue')
             end
+        """)
+
+    def test_operator_admission_failure_replies_without_executing(self):
+        self.lua.execute("""
+            local replies, calls = {}, 0
+            fields.SendTrackedResult = function(self, operation, ok, code, message, payload, version, id, user)
+                table.insert(replies, {operation=operation, ok=ok, code=code, id=id, user=user})
+            end
+            _PersistenceRuntimePolicyCatalogLogic.GetRequestRateLimitSpec = function()
+                return {maxCalls=0, refillPerSecond=1}
+            end
+            for _, name in ipairs({'RequestListOperatorPlayers','RequestListOperatorAudit',
+                'RequestExecuteOperatorForm','RequestCommitOperatorAccountReset','RequestExecuteOperatorCommand'}) do
+                support:RunOperatorRequest(bridge, 'review-user', name, 'op-request', function() calls=calls+1 end)
+                local r=replies[#replies]
+                assert(r.operation==string.sub(name,8) and r.code=='RATE_LIMITED' and not r.ok)
+                assert(r.id=='op-request' and r.user=='review-user')
+            end
+            assert(#replies==5 and calls==0 and blocked==0)
+        """)
+
+    def test_operator_queue_full_and_account_busy_reply_to_exact_request(self):
+        self.lua.execute("""
+            local replies, calls = {}, 0
+            fields.SendTrackedResult = function(self, operation, ok, code, message, payload, version, id, user)
+                assert(operation=='ListOperatorPlayers' and not ok and code=='ACCOUNT_BUSY' and user=='review-user')
+                table.insert(replies,id)
+            end
+            local queued={}
+            for i=1,support:GetOperationsPolicy().REQUEST_QUEUE_MAX do queued[i]={} end
+            support._T.requestQueues={[owner.Id]={items=queued,dropped=0}}
+            support:RunOperatorRequest(bridge,'review-user','RequestListOperatorPlayers','queue-full',function()calls=calls+1 end)
+            assert(#replies==1 and replies[1]=='queue-full')
+            support._T.requestQueues={}
+            coordinator.RunAccountOperation=function() return {ok=false,code='ACCOUNT_BUSY'} end
+            support:RunOperatorRequest(bridge,'review-user','RequestListOperatorPlayers','account-busy',function()calls=calls+1 end)
+            assert(#replies==2 and replies[2]=='account-busy' and calls==0 and blocked==0)
+            assert(next(support._T.requestQueues)==nil)
+        """)
+
+    def test_operator_busy_reply_does_not_target_departed_bridge_or_repeat_success(self):
+        self.lua.execute("""
+            local replies=0
+            fields.SendTrackedResult=function()replies=replies+1 end
+            support:RunOperatorRequest(bridge,'review-user','RequestListOperatorPlayers','normal',function()
+                fields.SendTrackedResult()
+            end)
+            assert(replies==1)
+            coordinator.RunAccountOperation=function() destroyed=true;return {ok=false,code='ACCOUNT_BUSY'}end
+            support:RunOperatorRequest(bridge,'review-user','RequestListOperatorPlayers','departed',function()error('not entered')end)
+            assert(replies==1 and next(support._T.requestQueues)==nil)
         """)
 
     def test_load_busy_response_retries_same_request_id_then_succeeds(self):
@@ -273,7 +327,7 @@ class RequestLifecycleRegression(unittest.TestCase):
 
     def test_operator_self_reclaim_and_restore_enter_target_boundary_once(self):
         self.lua.execute("""
-            for _, request in ipairs({'RequestCommitOperatorAction', 'RequestCommitOperatorRestore', 'RequestResumeOperatorOperation'}) do
+            for _, request in ipairs({'RequestCommitOperatorAction', 'RequestCommitOperatorRestore', 'RequestCommitOperatorAccountReset', 'RequestResumeOperatorOperation'}) do
                 local applied = false
                 support:RunRequest(bridge, 'review-user', request, function()
                     assert(not coordinator.OperationInProgress, 'actor lock must not nest target lock')

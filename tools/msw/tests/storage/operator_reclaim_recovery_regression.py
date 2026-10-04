@@ -32,7 +32,10 @@ class OperatorReclaimRecoveryTests(unittest.TestCase):
             saveCalls, resultWrites = 0, 0
             crashAfterCommit, failCompletion, failResult, failResultRead = false, false, false, false
             _UtcSchedulePolicyLogic = {NowUtcMs=function() return now end}
-            _OperatorAuthorizationLogic = {HasCapability=function() return true end}
+            _OperatorAuthorizationLogic = {
+                HasCapability=function() return true end,
+                ResolveCapability=function() return {ok=true, code='OK'} end
+            }
             DataStorageKeyInfo = function(key, version, tag) return {Key=key, Tag=tag} end
             _SharedStorageLogic = {
                 MissingCode=function() return 1000002 end,
@@ -181,6 +184,23 @@ class OperatorReclaimRecoveryTests(unittest.TestCase):
                     assert(not auditRead.ok and not auditRead.missing)
                 end
             end
+        ''')
+
+    def test_resume_distinguishes_roster_failure_from_permission_denial(self):
+        self.h.lua.execute(r'''
+            seed(false)
+            local reads = 0
+            jobs.Read = function() reads = reads + 1; error('unauthorized storage read') end
+            for _, code in ipairs({'OPERATOR_AUTH_UNAVAILABLE', 'FORBIDDEN'}) do
+                _OperatorAuthorizationLogic.ResolveCapability = function(_, userId, capability)
+                    assert(userId == 'actor-user' and capability == 'OPERATOR_READ')
+                    return {ok=false, code=code}
+                end
+                local result = ops:Resume('actor-user', 'reclaim-test-1')
+                local expected = code == 'FORBIDDEN' and 'OPERATOR_FORBIDDEN' or 'OPERATOR_AUTH_UNAVAILABLE'
+                assert(not result.ok and result.code == expected, result.code)
+            end
+            assert(reads == 0 and saveCalls == 0)
         ''')
 
     def test_manual_reconcile_never_reapplies_an_uncertain_effect(self):

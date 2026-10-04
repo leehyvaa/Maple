@@ -14,7 +14,8 @@ h.load_class('MasterDataValueLogic', {'CopyValue', 'CopyJsonSafe'})
 h.load_class('OperatorAccountFieldCatalogLogic')
 h.load_class('OperatorOperationStorageLogic')
 h.load_class('OperatorAccountResetScopeLogic')
-h.load_class('OperatorAccountResetLogic', {'Preview', 'Commit', 'Cancel', 'OnAccountLogin', 'BuildImpact'})
+h.load_class('OperatorAccountResetLogic', {'Preview', 'Commit', 'Cancel', 'OnAccountLogin', 'BuildImpact', 'NotifyOtherInstances'})
+h.load_class('OperatorAccountResetPreparationLogic')
 h.load_class('OperatorOperationRecoveryLogic', {'OnAccountLogin'})
 h.lua.execute(r'''
 local function contains(list, value)
@@ -39,14 +40,21 @@ transportEnabled = false
 refunds = {}
 _UtcSchedulePolicyLogic = {NowUtcMs=function() return now end}
 _OperatorFeatureGateSupportLogic = {IsEnabled=function(_, key) return flags[key] == true end}
-_OperationalFlagLogic = {LastVerifiedAt=1}
+authFailure, flagVerified = '', true
+_OperationalFlagLogic = {LastVerifiedAt=1, IsSnapshotVerified=function() return flagVerified end}
 _OperatorAuthorizationLogic = {HasCapability=function(_, _, capability) return capabilities[capability] == true end}
+_OperatorAuthorizationLogic.ResolveCapability=function(_, _, capability)
+  if authFailure == 'ALL' or authFailure == capability then return {ok=false,code='OPERATOR_AUTH_UNAVAILABLE'} end
+  return {ok=capabilities[capability] == true,code='FORBIDDEN'}
+end
+_OperatorAuthorizationLogic.CapabilitiesForEntry=function(_,entry)return entry.capabilities end
+_OperatorRosterStorageLogic={Resolve=function()return {ok=true,entry={capabilities=capabilities}}end}
 _OperatorAccountFieldCatalogLogic.FeatureOn = function() return true end
 _OperatorActorIdentitySupportLogic = {ResolveActor=function() return {ok=true, profileCode='ops-actor', displayName='ops'} end}
 _OperatorInspectionPolicyLogic = {IsProfileCode=function(_, code) return type(code) == 'string' and string.match(code, '^[%w]+$') ~= nil and #code >= 4 end}
 _OperatorPlayerDirectoryLogic = {ObservedUserId=function() return '' end}
 _SharedStoragePolicyCatalogLogic = {WaitBeforeCasRetry=function() end}
-_UserService = {UserEntities={Values={}}, GetUserByProfileCode=function() return nil end}
+_UserService = {UserEntities={Values={}}, GetUserByProfileCode=function() return nil end, GetUserEntityByUserId=function() return nil end}
 _LiveOpsTransportStorageLogic = {Configuration=function() return {enabled=transportEnabled} end}
 _TransferMarketStorageLogic = {LoadState=function() return {ok=false, code='MARKET_STORAGE_MISSING'} end}
 _TransferMarketLogic = {AddRefund=function(_, state, profile, listingId, amount)
@@ -95,8 +103,12 @@ domains = {
     paidCrystalLedger={receiptCount=0, benefitEpoch=0, firstPurchaseClaims={}}}},
   Resources={status='READABLE', data={gold=500, tutorialState={stepId='S3'}}},
 }
-_OperatorAccountReadAdapterLogic = {ReadDomains=function(_, code)
+accountReads = 0
+_OperatorAccountReadAdapterLogic = {ReadDomainKeys=function(_, code, keys)
+  accountReads = accountReads + 1
+  lastReadKeys = keys
   if code == 'missing1' then return {ok=false, code='ACCOUNT_NOT_FOUND'} end
+  if code == 'unverified1' then return {ok=false, code='TARGET_NOT_VERIFIED', domains={PlayerCore={status='MISSING'}}} end
   return {ok=true, domains=domains}
 end}
 
@@ -181,6 +193,12 @@ assert(currencyMarket.refunds.TARGET == nil and currencyMarket.acquisitions.TARG
 
 -- 7. Preview / commit gating ---------------------------------------------------------
 local request = {targetProfileCode='TARGET1', scopes={'TUTORIAL'}, reason='retest from tutorial', caseId=''}
+flagVerified = false
+assert(reset:Preview('actor-user', request).code == 'OPERATOR_AUTH_UNAVAILABLE')
+flagVerified = true
+authFailure = 'ALL'
+assert(reset:Preview('actor-user', request).code == 'OPERATOR_AUTH_UNAVAILABLE', 'roster I/O is not revoked access')
+authFailure = ''
 flags.OPERATOR_ACCOUNT_RESET_ENABLED = false
 assert(reset:Preview('actor-user', request).code == 'FEATURE_DISABLED')
 flags.OPERATOR_ACCOUNT_RESET_ENABLED = true
@@ -194,8 +212,17 @@ assert(reset:Preview('actor-user', request).code == 'BACKUP_TRANSPORT_DISABLED',
 Environment.IsPublishedPlay = function() return false end
 assert(reset:Preview('actor-user', request).code == 'BACKUP_TRANSPORT_DISABLED', 'Maker also needs a verified backup')
 transportEnabled = true
+authFailure = 'ACCOUNT_READ'
+assert(reset:Preview('actor-user', request).code == 'OPERATOR_AUTH_UNAVAILABLE', 'post-read authority failure stays unknown')
+authFailure = ''
+capabilities.ACCOUNT_READ = false
+assert(reset:Preview('actor-user', request).code == 'OPERATOR_FORBIDDEN', 'confirmed denial still fails closed')
+capabilities.ACCOUNT_READ = true
+assert(reset:Preview('actor-user', {targetProfileCode='unverified1', scopes={'ALL'}, reason='full reset'}).code == 'RESET_ACCOUNT_NOT_VERIFIED',
+  'account preview failure must not be reported as a missing operation')
 local preview = reset:Preview('actor-user', request)
 assert(preview.ok, preview.code)
+assert(same(lastReadKeys, {'PlayerCore','Resources'}), 'tutorial review must not decode roster/history/inventory')
 assert(preview.backupMode == 'COLLECTOR' and preview.highRisk == false and same(preview.scopes, {'TUTORIAL'}))
 assert(preview.impact.tutorial.stepId == 'S3' and preview.impact.currency == nil)
 assert(next(store) == nil, 'preview writes nothing')
@@ -205,15 +232,17 @@ assert(mismatch.code == 'RESET_CONFIRM_MISMATCH' and next(store) == nil)
 assert(reset:Commit('other-user', {previewId=preview.previewId, clientActionId='reset-commit-0002', confirmProfileCode='TARGET1'}).code == 'PREVIEW_STALE')
 assert(reset:Commit('actor-user', {previewId=preview.previewId, clientActionId='bad:id', confirmProfileCode='TARGET1'}).code == 'ARGUMENT_INVALID')
 local committed = reset:Commit('actor-user', {previewId=preview.previewId, clientActionId='reset-commit-0003', confirmProfileCode=' TARGET1 '})
-assert(committed.ok and committed.code == 'WAITING_TARGET' and committed.delivery == 'NEXT_LOGIN', committed.code)
+assert(committed.ok and committed.code == 'BACKUP_PENDING' and committed.delivery == 'NEXT_LOGIN', committed.code)
 local job = _OperatorOperationStorageLogic:Read('op:' .. committed.operationId)
-assert(job.ok and job.data.action == 'RESET_ACCOUNT' and job.data.state == 'WAITING_TARGET' and job.data.plan.resetEpoch == 2)
+assert(job.ok and job.data.action == 'RESET_ACCOUNT' and job.data.state == 'BACKUP_PENDING' and job.data.plan.resetEpoch == 2)
 -- The same client action id replays the bound operation instead of creating a second job.
 local replay = reset:Commit('actor-user', {previewId=preview.previewId, clientActionId='reset-commit-0003', confirmProfileCode='TARGET1'})
 assert(replay.operationId == committed.operationId, tostring(replay.code))
 -- A second reset for the same target is refused while the first waits.
+local beforePendingRead = accountReads
 local second = reset:Preview('actor-user', request)
 assert(second.code == 'RESET_ALREADY_PENDING' and second.operationId == committed.operationId)
+assert(accountReads == beforePendingRead, 'pending work must bypass the full account read')
 
 -- 8. High-risk plans need the extra acknowledgement ----------------------------------
 local risky = reset:Preview('actor-user', {targetProfileCode='TARGET9', scopes={'ALL'}, reason='full reset'})
@@ -221,8 +250,8 @@ assert(risky.ok and risky.highRisk == true)
 assert(reset:Commit('actor-user', {previewId=risky.previewId, clientActionId='reset-commit-0004', confirmProfileCode='TARGET9'}).code == 'RESET_RISK_NOT_ACKNOWLEDGED')
 
 -- 9. Login: the reserved-action recovery leaves reset jobs to the reset hook ---------
-local save = {Closing=false, WriteInProgress=false, OperationInProgress=false}
-local manager = {RequestReady=false}
+local save = {_T={}, Closing=false, WriteInProgress=false, OperationInProgress=false}
+local manager = {_T={}, RequestReady=false}
 local currentEpoch = 5
 local owner = {PlayerComponent={ProfileCode='TARGET1', UserId='target-user'}, GetComponent=function(_, name)
   if name == 'script.PlayerSaveCoordinatorComponent' then return save end
@@ -233,7 +262,7 @@ end}
 applyReservedCalls = 0
 _OperatorOperationLogic = {ApplyReserved=function() applyReservedCalls = applyReservedCalls + 1 end}
 _OperatorOperationRecoveryLogic:OnAccountLogin(owner)
-assert(applyReservedCalls == 0 and _OperatorOperationStorageLogic:Read('op:' .. committed.operationId).data.state == 'WAITING_TARGET')
+assert(applyReservedCalls == 0 and _OperatorOperationStorageLogic:Read('op:' .. committed.operationId).data.state == 'BACKUP_PENDING')
 
 -- 10. Login: a reset planned before another epoch change is fenced and unlinked -------
 reset:OnAccountLogin(owner)
@@ -264,7 +293,7 @@ transportEnabled = false
 reset:OnAccountLogin(owner)
 Environment.IsPublishedPlay = function() return false end
 local waiting = _OperatorOperationStorageLogic:Read('op:' .. parked.operationId).data
-assert(waiting.state == 'WAITING_TARGET' and waiting.lastError == 'BACKUP_TRANSPORT_DISABLED', waiting.state .. ':' .. tostring(waiting.lastError))
+assert(waiting.state == 'BACKUP_FAILED' and waiting.lastError == 'BACKUP_TRANSPORT_DISABLED', waiting.state .. ':' .. tostring(waiting.lastError))
 
 -- 13. A bound job whose first inbox link failed is re-linked by the same action, not duplicated --
 transportEnabled = true
@@ -282,7 +311,7 @@ end
 local unlinked = reset:Commit('actor-user', linkAction)
 assert(not unlinked.ok and unlinked.code == 'INBOX_LINK_PENDING')
 local unlinkedJob = _OperatorOperationStorageLogic:Read(_OperatorOperationStorageLogic:JobKey(unlinked.operationId))
-assert(unlinkedJob.ok and not unlinkedJob.missing and unlinkedJob.data.state == 'READY')
+assert(unlinkedJob.ok and not unlinkedJob.missing and unlinkedJob.data.state == 'BACKUP_PENDING')
 local relinked = reset:Commit('actor-user', linkAction)
 assert(relinked.ok and relinked.operationId == unlinked.operationId and linkAttempts == 2)
 local linkedInbox = _OperatorOperationStorageLogic:Read(_OperatorOperationStorageLogic:InboxKey('TARGET8'))
@@ -290,7 +319,7 @@ assert(linkedInbox.ok and contains(linkedInbox.data.operationIds, unlinked.opera
 local discovered = ''
 local normalExecute = reset.Execute
 reset.Execute = function(_, target, job) discovered = job.id return {ok=true} end
-local linkSave = {Closing=false, WriteInProgress=false, OperationInProgress=false}
+local linkSave = {_T={}, Closing=false, WriteInProgress=false, OperationInProgress=false}
 local linkManager = {RequestReady=false}
 local linkOwner = {PlayerComponent={ProfileCode='TARGET8', UserId='target-user-8'}, GetComponent=function(_, name)
   if name == 'script.PlayerSaveCoordinatorComponent' then return linkSave end
@@ -299,7 +328,7 @@ local linkOwner = {PlayerComponent={ProfileCode='TARGET8', UserId='target-user-8
 end}
 reset:OnAccountLogin(linkOwner)
 assert(discovered == unlinked.operationId and linkSave.OperationInProgress == false,
-  'target login must discover the original READY job')
+  'target login must discover the original BACKUP_PENDING job')
 reset.Execute = normalExecute
 _OperatorOperationStorageLogic.LinkInbox = originalLinkInbox
 

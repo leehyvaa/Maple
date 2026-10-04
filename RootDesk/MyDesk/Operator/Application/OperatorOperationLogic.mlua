@@ -122,7 +122,10 @@ script OperatorOperationLogic extends Logic
 	method table Resume(string userId, string operationId)
 		-- Resume an approved job; uncertain effects are reconciled from receipts only.
 		if not _OperatorAccountFieldCatalogLogic:IsOperationId(operationId) then return { ok = false, code = "ARGUMENT_INVALID" } end
-		if not _OperatorAuthorizationLogic:HasCapability(userId, "OPERATOR_READ") then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
+		local access = _OperatorAuthorizationLogic:ResolveCapability(userId, "OPERATOR_READ")
+		if not access.ok then
+			return { ok = false, code = access.code == "FORBIDDEN" and "OPERATOR_FORBIDDEN" or "OPERATOR_AUTH_UNAVAILABLE" }
+		end
 		local job = _OperatorOperationStorageLogic:Read(_OperatorOperationStorageLogic:JobKey(operationId))
 		if not job.ok then return job end
 		if not job.missing and job.data.action == "RESET_ACCOUNT" then return _OperatorAccountResetLogic:Status(userId, operationId) end
