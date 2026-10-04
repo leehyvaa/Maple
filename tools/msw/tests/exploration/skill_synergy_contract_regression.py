@@ -271,10 +271,11 @@ class SkillSynergyContract(unittest.TestCase):
             self.assertEqual(haste['firstDotCap'], 74)
         host.verify()
 
-    def test_resonance_does_not_consume_charge_on_ultimate_with_ordinary_rarity(self):
+    def test_resonance_does_not_consume_charge_on_ultimate_grade(self):
+        # Ultimate is grade-owned (2026-10-04); skillType no longer decides the exemption.
         self.runlua('''
             fresh();unique(a,'resonance',5);a.evolution.charge=3
-            local skill={id='ULT',grade='RARE',skillType='ULTIMATE',effect={kind='DAMAGE',coefficientBp=10000}}
+            local skill={id='ULT',grade='ULTIMATE',skillType='ACTIVE',effect={kind='DAMAGE',coefficientBp=10000}}
             _UniqueSkillEvolutionCombatLogic:BeginAction(a,skill,1)
             assert(a.evolution.charge==3,a.evolution.charge)
             assert(skill.evolutionBoostBp==nil and skill.evolutionReplayBp==nil)

@@ -32,8 +32,8 @@ class Replacements(unittest.TestCase):
                 assert(catalog.Rules[entry.sourceId] == nil)
                 local skill = catalog:Get(entry.sourceId)
                 assert(skill.id == entry.targetId and skill.grade == entry.grade and skill.kind == entry.kind)
-                -- Hidden/dimensional boss ULTIMATE-grade skills keep the ACTIVE slot type (fixture placement=COMMON).
-                local placement = entry.placement or (entry.grade == "ULTIMATE" and "ULTIMATE" or "COMMON")
+                -- Ultimate is grade-owned (2026-10-04): every ULTIMATE-grade target needs the top slot.
+                local placement = entry.grade == "ULTIMATE" and "ULTIMATE" or "COMMON"
                 assert(_SkillLoadoutPolicyLogic:PlacementGrade(skill) == placement, entry.targetId)
                 assert(skill.acquisitionEnabled and skill.parameters.v2 ~= nil)
                 assert(_SkillDefinitionCatalogLogic:CanonicalSkillId(entry.sourceId) == entry.targetId)
@@ -46,7 +46,7 @@ class Replacements(unittest.TestCase):
     def test_every_owned_skill_and_mastery_migrates_once(self):
         self.h.lua.execute('''
             for _, entry in ipairs(replacements) do
-                local slot = (entry.placement or entry.grade) == "ULTIMATE" and "slot5" or "slot3"
+                local slot = entry.grade == "ULTIMATE" and "slot5" or "slot3"
                 local ch = {characterId="migration", promotion=4, uniqueSkillId="unique_v2_vitality",
                     skillSlots={[slot]=entry.sourceId},
                     skillSlotMetadata={[slot]={skillId=entry.sourceId,masteryLevel=4,masteryExp=77,source="INHERITED"}}}

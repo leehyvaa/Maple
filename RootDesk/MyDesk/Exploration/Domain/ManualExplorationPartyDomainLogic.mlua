@@ -70,6 +70,22 @@ script ManualExplorationPartyDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method void EraseOwnTraces(table run, table party)
+		-- Tactical trace removal erases this squad's route without touching any rival's evidence.
+		for nodeId, traces in pairs(run.traces or {}) do
+			if type(traces) == "table" then
+				local kept = {}
+				for _, trace in ipairs(traces) do
+					if trace.partyId == party.partyId then
+						_ExplorationJournalDomainLogic:SyncTraceLifetime(run, trace, nodeId, run.turn or 0)
+					else table.insert(kept, trace) end
+				end
+				run.traces[nodeId] = kept
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
 	method void ReduceOwnTrace(table run, table party, integer turns)
 		-- Ordinary cleanup affects only this squad's traces at its current node.
 		local nodeTraces = run.traces ~= nil and run.traces[party.nodeId or ""] or nil

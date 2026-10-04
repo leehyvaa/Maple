@@ -80,7 +80,8 @@ class LevelUpMonsterSkills(unittest.TestCase):
             drops = {r['itemTemplateId'] for r in csv.DictReader(stream) if r['itemKind']=='SKILL_STONE'}
         rows = [r for r in self.rows['MonsterSkillData'] if r.get('acquisitionEnabled') != 'false']
         self.assertEqual(Counter(r['grade'] for r in rows),
-                         {'COMMON':35,'RARE':43,'EPIC':38,'LEGENDARY':27,'ULTIMATE':8})
+                         # 106 representatives + 45 hidden/dimensional boss skills (one per grade, 2026-10-03).
+                         {'COMMON':44,'RARE':37,'EPIC':31,'LEGENDARY':22,'ULTIMATE':17})
         for row in rows:
             if row['monsterId'].startswith('boss_dimensional_') and '__' not in row['skillId']:
                 continue  # Previous representatives remain readable; only the new five drop.
@@ -347,7 +348,7 @@ class LevelUpMonsterSkills(unittest.TestCase):
                     {level=2},result,'BALANCED',123,0)
                 assert((result.inheritedSkillId~=nil)==candidate[4],'wrong instructor duplicate suppression')
                 ch.pendingLevelUps={offersById={o={state='PENDING'}}}
-                local resources={CreateWorkingCopy=function() return {appliedOps={}} end,
+                local resources={CreateWorkingCopy=function() return {appliedOps={},wallet={inheritance_booster=1}} end,
                     GetData=function() return {wallet={inheritance_booster=1}} end}
                 local gate=_GrowthApplicationLogic:ResolveLevelUpMode_ValidateBooster({},ch,'o','test',
                     {instructors={i={inheritedSkillId=candidate[1],inheritedSkillLevel=candidate[3]}}},{resources=resources})
@@ -377,7 +378,7 @@ class LevelUpMonsterSkills(unittest.TestCase):
             _GrowthLogic:ResolvePendingOfferWithInheritanceBonus_ApplySkillOffers(same,lifecycle,
                 {level=2},blocked,'BALANCED',123,10000)
             assert(blocked.inheritedSkillId==nil,'equipped native stage was offered again')
-            local resources={CreateWorkingCopy=function() return {appliedOps={}} end,
+            local resources={CreateWorkingCopy=function() return {appliedOps={},wallet={inheritance_booster=1}} end,
                 GetData=function() return {wallet={inheritance_booster=1}} end}
             local gate=_GrowthApplicationLogic:ResolveLevelUpMode_ValidateBooster({},same,'o','same',
                 lifecycle,{resources=resources})

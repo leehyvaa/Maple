@@ -120,7 +120,12 @@ class V2Effects(unittest.TestCase):
             end
             -- 106 representatives (35/28/22/13/8) + 45 hidden/dimensional boss skills (9 per grade, 2026-10-03).
             assert(grades.COMMON==44 and grades.RARE==37 and grades.EPIC==31 and grades.LEGENDARY==22 and grades.ULTIMATE==17)
-            assert(types.PASSIVE==13 and types.ACTIVE==123 and types.ULTIMATE==15)
+            -- Ultimate is grade-owned (2026-10-04): ACTIVE skillType ULTIMATE <=> grade ULTIMATE (17 rows).
+            assert(types.PASSIVE==13 and types.ACTIVE==121 and types.ULTIMATE==17)
+            for _,id in ipairs(ids) do
+                local rule=_MonsterSkillCatalogLogic:Get(id)
+                if rule.kind=='ACTIVE' then assert((rule.skillType=='ULTIMATE')==(rule.grade=='ULTIMATE'),id) end
+            end
             assert(#security_error_logs==0,table.concat(security_error_logs,' / '))
         ''')
 
@@ -164,12 +169,15 @@ class V2Effects(unittest.TestCase):
             advance(9);hit(b,a,20000,10);assert(a.hp==0)
         ''')
 
-    def test_cooldown_changes_exclude_ultimate_after_grade_demotion(self):
+    def test_cooldown_changes_exclude_ultimate_grade_only(self):
+        # Ultimate exemption follows grade (2026-10-04); a lower-grade ULTIMATE-typed skill is normal.
         self.runlua('''
-            a.skills={{id='normal',skillType='ACTIVE'},{id='ultimate',grade='RARE',skillType='ULTIMATE'}}
-            a.cooldownUntil={normal=100,ultimate=100};cast('mon_stige',10)
+            a.skills={{id='normal',skillType='ACTIVE'},{id='ultimate',grade='ULTIMATE',skillType='ACTIVE'},
+                {id='formerType',grade='RARE',skillType='ULTIMATE'}}
+            a.cooldownUntil={normal=100,ultimate=100,formerType=100};cast('mon_stige',10)
             assert(a.cooldownUntil.normal==96,a.cooldownUntil.normal)
             assert(a.cooldownUntil.ultimate==100)
+            assert(a.cooldownUntil.formerType==96,a.cooldownUntil.formerType)
         ''')
 
     def test_dot_expiry_and_no_recursive_proc(self):

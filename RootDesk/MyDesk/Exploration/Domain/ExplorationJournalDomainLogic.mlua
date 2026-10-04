@@ -204,4 +204,31 @@ script ExplorationJournalDomainLogic extends Logic
 		table.sort(result, function(a, b) return a.noticeId < b.noticeId end)
 		return result
 	end
+
+	@ExecSpace("ServerOnly")
+	method table ProjectOwnFootprints(table run, table party)
+		-- Project only this squad's live movement evidence; clearing the source removes its visible marks.
+		local result = {}
+		if run == nil or party == nil then return result end
+		for nodeId, traces in pairs(run.traces or {}) do
+			if type(traces) == "table" then
+				for _, trace in ipairs(traces) do
+					if trace.partyId == party.partyId and trace.action == "MOVE"
+						and trace.fromNodeId == nodeId and trace.fromNodeId ~= trace.toNodeId
+						and (trace.expiresTurn or 0) > (run.turn or 0) then
+						table.insert(result, {isOwn=true, noticeId=0, nodeId=nodeId,
+							fromNodeId=trace.fromNodeId, toNodeId=trace.toNodeId,
+							tier="EXACT_AGE_AND_DIRECTION", age=math.max(0,(run.turn or 0)-(trace.createdTurn or 0)),
+							freshness="RECENT"})
+					end
+				end
+			end
+		end
+		table.sort(result, function(a,b)
+			local ak = a.nodeId .. ":" .. (a.toNodeId or "") .. ":" .. tostring(a.age)
+			local bk = b.nodeId .. ":" .. (b.toNodeId or "") .. ":" .. tostring(b.age)
+			return ak < bk
+		end)
+		return result
+	end
 end

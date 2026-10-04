@@ -866,10 +866,12 @@ script SharedBossEncounterDomainLogic extends Logic
 		actionContext.chargeAction = false
 		actionContext.manageNode = false
 		if actionContext.bossKind == "MAIN" then
+			local fixedNode = _ExplorationRunQueryLogic:GetBossNodeId(run)
+			if fixedNode ~= "" and party.nodeId ~= fixedNode then return {ok=false,code="BOSS_NODE_MISMATCH"} end
 			actionContext.tier = run.environment ~= nil and (run.environment.bossTier or "STANDARD") or "STANDARD"
 			actionContext.hp = run.environment ~= nil and run.environment.bossHp or nil
 			actionContext.maxHp = run.environment ~= nil and run.environment.bossMaxHp or nil
-			actionContext.nodeId = party.nodeId
+			actionContext.nodeId = fixedNode ~= "" and fixedNode or party.nodeId
 			if actionContext.monsterId == nil or actionContext.monsterId == "" then
 				local dungeonId = run ~= nil and (run.dungeonId or (run.manual ~= nil and run.manual.dungeonId)) or "DUN_LOW_FOREST"
 				local pool = _DungeonContentRepositoryLogic ~= nil and _DungeonContentRepositoryLogic:GetDungeonMonsterPool(dungeonId, "BOSS") or nil

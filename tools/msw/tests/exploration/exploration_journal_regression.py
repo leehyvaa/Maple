@@ -652,6 +652,27 @@ class ExplorationJournalRegression(unittest.TestCase):
 
 
 class FootprintContractRegression(unittest.TestCase):
+    def test_own_trail_masks_rival_art_but_keeps_both_descriptions_and_erases(self):
+        h = footprint_harness()
+        h.lua.execute('''
+            local p=setupPresenter(); local run,viewer=scenario()
+            local own=rawTrace(viewer.partyId,6,20,'N1','N2');own.action='MOVE'
+            local rival=rawTrace('P02',8,20,'N2','N1');rival.action='MOVE'
+            run.traces={N1={own,rival}}
+            scan(run,viewer,'N1')
+            local traces=_ExplorationJournalDomainLogic:ProjectFootprints(run,viewer)
+            for _,t in ipairs(_ExplorationJournalDomainLogic:ProjectOwnFootprints(run,viewer)) do table.insert(traces,t) end
+            p:RenderFootprints(run,viewer,traces)
+            local edge=p.Markers['EDGE_N1:N2_1']
+            assert(edge~=nil and #edge.traces==2)
+            assert(edge.entity.SpriteGUIRendererComponent.Color.r==0.65)
+            local text=p:TraceGroupText(edge.traces)
+            assert(string.find(text,'trace.own',1,true) and string.find(text,'trace.rival',1,true))
+            _ManualExplorationPartyDomainLogic:EraseOwnTraces(run,viewer)
+            assert(#_ExplorationJournalDomainLogic:ProjectOwnFootprints(run,viewer)==0)
+            assert(#run.traces.N1==1 and run.traces.N1[1].partyId=='P02')
+        ''')
+
     def test_empty_initial_and_final_lists_do_not_encode_empty_tables(self):
         h = footprint_harness()
         h.lua.execute('''

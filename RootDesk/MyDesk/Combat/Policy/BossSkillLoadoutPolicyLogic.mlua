@@ -29,7 +29,7 @@ script BossSkillLoadoutPolicyLogic extends Logic
 	method table BaseCandidates(integer gradeOrder)
 		-- Normal bosses carry one monster skill one grade above their dungeon grade (LOW→RARE, MID→EPIC,
 		-- HIGH→LEGENDARY, ACTIVE only). Invasion-only skills and hidden/dimensional boss skills are excluded.
-		-- TOP bosses draw from the authored ultimate pool.
+		-- TOP bosses draw from the authored ultimate pool: ULTIMATE-grade ACTIVE normal-boss representatives only.
 		self.CandidateCache = self.CandidateCache or {}
 		local cached = self.CandidateCache[gradeOrder]
 		if cached ~= nil then return cached end
@@ -37,7 +37,9 @@ script BossSkillLoadoutPolicyLogic extends Logic
 		if self:ExtraSkillGrade(gradeOrder) == "ULTIMATE" then
 			for id in string.gmatch(_CombatRuntimeCatalogLogic:GetString("BOSS_EXTRA_SKILL_TOP_POOL"), "[^,]+") do
 				local rule = _MonsterSkillCatalogLogic:Get(id)
-				if rule ~= nil and rule.kind == "ACTIVE" then
+				if rule ~= nil and rule.kind == "ACTIVE" and rule.grade == "ULTIMATE" and rule.tierGrade == nil
+					and rule.parameters.bossSkillOrder == nil and id == "skill_monster_" .. tostring(rule.monsterId)
+					and not _DungeonContentRepositoryLogic:IsTierBossMonster(rule.monsterId or "") then
 					table.insert(ids, id)
 				else
 					log_error("DE-MONSTER-SKILL BOSS_EXTRA_POOL_INVALID id=" .. tostring(id))

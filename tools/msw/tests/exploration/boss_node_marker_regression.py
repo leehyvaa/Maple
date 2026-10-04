@@ -8,8 +8,18 @@ from mlua_test_harness import create_harness
 
 
 class BossNodeMarkerRegression(unittest.TestCase):
+    def test_main_boss_cannot_join_a_different_node(self):
+        self.h.load_class('ExplorationRunQueryLogic', {'GetBossNodeId'})
+        self.h.load_class('SharedBossEncounterDomainLogic', {'TryJoinFromLegacy'})
+        self.h.lua.execute('''
+            local run={graph={bossNodeId='B'},environment={}}
+            local result=_SharedBossEncounterDomainLogic:TryJoinFromLegacy(run,{nodeId='A'},'MAIN',{})
+            assert(not result.ok and result.code=='BOSS_NODE_MISMATCH')
+        ''')
+
     def setUp(self):
         self.h = create_harness()
+        self.h.lua.execute("Vector2=function(x,y) return {x=x,y=y} end")
         for name, methods in {
             'PlayerRunStateClientProjectionSupportLogic': {
                 'ProjectClientEnvironment', 'IsBossEngagedForProjection', 'CopyClientSafe'},
@@ -77,7 +87,7 @@ class BossNodeMarkerRegression(unittest.TestCase):
         local dto=bossDto(r,p,{})
         assert(dto.bossVisible and dto.bossEngaged and not dto.canMove)
         p.nodeId='B';assert(bossDto(r,p,{}).bossVisible)
-        p.nodeId='C';assert(not bossDto(r,p,{}).bossVisible and not bossDto(r,p,{}).bossEngaged)
+        p.nodeId='C';assert(bossDto(r,p,{}).bossVisible and bossDto(r,p,{}).bossEngaged)
         p.nodeId='A';r.environment.bossHealth.defeated=true
         dto=bossDto(r,p,{B=true})
         assert(dto.bossVisible and not dto.bossEngaged and dto.bossDefeated)

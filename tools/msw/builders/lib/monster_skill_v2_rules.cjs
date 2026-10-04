@@ -140,7 +140,9 @@ function buildRows(base, plan) {
     const e=entries.get(row.monsterId), v2=structuredClone(rules[row.monsterId]);
     if(!e || !v2) throw Error('Missing v2 '+row.monsterId);
     validateExecutionRule(v2,row.monsterId,contract);
-    const grade=grades[e.proposedGrade], skillType={P:'PASSIVE',A:'ACTIVE',U:'ULTIMATE'}[e.type];
+    // Plan type U only selects the long cooldown band below; ultimate is grade-owned (2026-10-04),
+    // so an active skill is ULTIMATE type exactly when its grade is ULTIMATE.
+    const grade=grades[e.proposedGrade], skillType=e.type==='P'?'PASSIVE':(e.type==='A'||e.type==='U')?(grade==='ULTIMATE'?'ULTIMATE':'ACTIVE'):'';
     if(!grade || !skillType || (e.type==='P')!==Boolean(v2.passive)) throw Error('Invalid type/grade '+row.monsterId);
     const cooldownSec=e.type==='P'?0:v2.cooldownSec??(e.type==='U'?cooldownU:cooldownA)[grade];
     v2.damageType=v2.damageType||'PHYSICAL';
@@ -156,6 +158,11 @@ function buildRows(base, plan) {
   if(!Array.isArray(additions)) throw Error('Boss skill catalog must be an array');
   for(const row of additions) validateExecutionRule(row.parameters.v2,row.skillId,contract);
   const active = representatives.concat(structuredClone(additions));
+  for(const row of active){
+    const type=row.parameters.skillType;
+    if((type==='PASSIVE')!==(row.kind==='PASSIVE') || row.kind==='ACTIVE' && (type==='ULTIMATE')!==(row.grade==='ULTIMATE'))
+      throw Error('skillType must follow kind and ULTIMATE grade: '+row.skillId);
+  }
   // Retired definitions are replaced during load; only current skills are executable.
   return active;
 }

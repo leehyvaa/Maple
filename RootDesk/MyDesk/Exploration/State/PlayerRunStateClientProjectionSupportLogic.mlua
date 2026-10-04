@@ -189,6 +189,9 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			return nil
 		end
 		local knownFootprints = _ExplorationJournalDomainLogic:ProjectFootprints(manual, party)
+		for _, trace in ipairs(_ExplorationJournalDomainLogic:ProjectOwnFootprints(manual, party)) do
+			table.insert(knownFootprints, trace)
+		end
 		local explorationJournal = party.explorationJournal or {}
 		local percentCap = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
 		local supplyDefault = _ExplorationRuleCatalogLogic:GetInteger("START_MAX_SUPPLY_BASE")

@@ -54,6 +54,8 @@ script MonsterSkillCatalogLogic extends Logic
 			local skillType = p.skillType or (kind == "PASSIVE" and "PASSIVE" or grade == "ULTIMATE" and "ULTIMATE" or "ACTIVE")
 			if skillType ~= "ACTIVE" and skillType ~= "PASSIVE" and skillType ~= "ULTIMATE" then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row or 0) .. " column=identity reason=ROW_INVALID") return false end
 			if (skillType == "PASSIVE") ~= (kind == "PASSIVE") then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row or 0) .. " column=identity reason=ROW_INVALID") return false end
+			-- Ultimate is grade-owned: an active skill is ULTIMATE type exactly when its grade is ULTIMATE.
+			if kind == "ACTIVE" and (skillType == "ULTIMATE") ~= (grade == "ULTIMATE") then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row or 0) .. " column=identity reason=ROW_INVALID") return false end
 			if kind ~= "ACTIVE" and kind ~= "PASSIVE" then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row or 0) .. " column=kind reason=KIND_INVALID") return false end
 			if grade ~= "COMMON" and grade ~= "RARE" and grade ~= "EPIC"
 				and grade ~= "LEGENDARY" and grade ~= "ULTIMATE" then log_error("DE-DATA MONSTERSKILLDATA_INVALID dataSet=MonsterSkillData row=" .. tostring(row) .. " column=grade reason=GRADE_INVALID") return false end
