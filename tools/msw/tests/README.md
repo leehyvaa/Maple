@@ -1,5 +1,13 @@
 # MSW 회귀 테스트
 
+`ui/scout_confirmation_regression.py`는 실제 시설 UI 메서드와 네이티브 UI·RPC 포트로 확인 전/취소 시 요청 없음, 예 이후 기존 요청 1회, 작업 교체·자연 완료·권 잔액·지역 정책 재검사, 빈 슬롯과 단일 빨간 즉시완료 버튼을 검사한다. 2026-10-04 호스트 4건 통과. 기존 지역 정책 회귀의 countdown 사례 1건과 `tooling/facility_action_touch.test.cjs`의 중앙 대체 버튼·간격·터치·UUID·치료소 가상 목록 보존 사례 1건도 통과했다. Maker에서는 실제 버튼 콜백의 팝업·취소와 격리한 클라이언트 작업의 탐색 표시를 확인했고 실제 계정 권 소비·저장은 실행하지 않았다.
+
+`storage/ephemeral_snapshot_cache_regression.py`는 실제 서버 전체·부트스트랩 JSON 캐시와 RAM 탐험 요약을 연결해 노드·보급·전투 변경, 버전 증가 없는 tick 진행, RAM 제거, 영속 캐시 재사용·무효화와 Ephemeral 진입을 검사한다. native JSON/엔티티 및 비탐험 투영·정적 콘텐츠는 명시적 호스트 포트이며 Python 실행은 NOT_RUN이다. Maker·RPC 전달·저장·재접속 검증을 대신하지 않는다.
+
+2026-10-04 증분 등록: `storage/operator_feature_access_regression.py`는 운영 workspace·console gate와 COMMAND_ATTEMPT 감사 저장 뒤 역할 강등/호출자 퇴장 시 핸들러 차단, READ 유지·권한 복원·감사 기록 보존을 검사한다. roster/storage·전송·위젯·시계는 명시 포트다. 기존 fixture에 추가한 두 메서드는 정적으로 검토했으며 등록은 실행 성공을 뜻하지 않는다.
+
+같은 회차의 `storage/operator_detail_capability_regression.py`는 운영 상세 조회 대기 중 진단 권한 회수·명부 실패·취소와 일반 ACCOUNT_READ 요약·캐시 재사용을 검사한다. `exploration/status_reduction_snapshot_regression.py`는 실제 장비 스냅샷→공개 투영→양팀 전투 초기화→상태 적용에서 감각·장비 지속 감소 합산, 명시 override·구형 필드 부재·패시브·80% 상한을 검사한다. 세 fixture의 Python/호스트 mLua 실행과 Maker 검증은 NOT_RUN이며 정적 독립 검토와 구분한다.
+
 `ui/operator_read_timeout_regression.py`는 운영 조회 응답 유실의 30초 만료·수동 재조회·지연 응답 폐기·감사 화면 이탈 및 변경 요청 보존을 검사한다. `ui/combat_inspection_regression.py`는 전투 상세의 현재 스탯·버프/디버프 색상/화살표·툴팁과 배속 계약을 검사한다. `ui/combat_party_skill_hud_regression.py`는 왼쪽 상단 아군 스킬·실제 쿨타임·PC hover/모바일 설명·공유 전투 페이지·머리 위 아이콘 제거·전투 종료 정리를 검사한다. 이 검사들은 실제 작성 mLua와 호스트 포트를 사용하며 Maker 렌더링/게시 저장 검증을 대신하지 않는다.
 
 `economy/engraving_catalog_count_regression.py`는 manifest와 현재 각인 행 수의 일치, 연속 rank·추첨 경계, 슬롯별 비어 있지 않은 활성 옵션을 검사한다. `exploration/combat_deployment_catalog_regression.py`는 실제 공개 공간 규칙과 배치 메서드로 기존 20개 칸·누락/중복/진영 오류 거부·캐시 재사용을 검사한다.
@@ -21,6 +29,8 @@
 전투 지문 gate의 현재 기대값은 사용자 승인된 `placement-hex-56-inherited-unique-v11` Maker 실측이다. `fixtures/combat_determinism_runtime.log`의 6개 시나리오별 2회 실행·전체 cue 일치·28개 계약 성공과 실행 전후 동일한 sourcePin을 근거로 갱신했으며, 기대값 변경은 보호 검사나 한도 완화를 뜻하지 않는다.
 
 테스트는 기능별 하위 폴더에 두고 [test_catalog.json](test_catalog.json)에서 기능과 실행 우선순위를 관리한다.
+
+`exploration/shared_boss_preparation_regression.py`는 공유 보스 첫 입장·난입의 배치 대기와 `START_COMBAT` 참가, 기존 HP·위치·RNG 보존, 오른쪽 슬롯 배치·보스 칸 거절, 준비 확인 이후 LIVE 큐·종료·수신 ID 필터, 빈 고유스킬 상태의 RAM 발행·구형 복구를 검사한다. 로스터 생산자의 규칙 버전이 현재 재생 분기로 전달되고 준비 DTO는 LIVE가 아니며, 늦은 참가 틱 900을 유지하는지도 검사한다. `boss_node_marker_regression.py`는 직접 인접 관측·처치 후 숨김·실제 이동 연출의 도착 전 비공개를, `boss_retreat_regression.py`는 공유 보스 사망·시간 상한 패배의 두 연결 후퇴·잔여 HP 보존을 검사한다. 서버 시계와 피해 계산은 명시 포트이며 Maker 실계정의 전투 종료 검증을 대체하지 않는다. `shared_boss_clock_integration_regression.py`의 시계 전용 사례는 성공하는 idle NPC 포트를 사용하고 NPC 행동·실패 사례는 해당 포트를 별도로 교체한다.
 이 목록은 실행기의 기준이다. 새 테스트가 분류에서 빠지거나 등록 파일이 사라지면 실행 전에 실패한다. `tests/` 안의 파일은 등록한 기능 폴더와 실제 위치가 다르거나 상위에 놓여 있어도 실행 전에 실패한다.
 
 ```text
@@ -147,6 +157,7 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [operator_reclaim_recovery_regression.py](storage/operator_reclaim_recovery_regression.py) | 핵심 | 실제 회수·영수증·감사·UoW·로그인 복구의 대상 커밋 후 중단, 실제 잔액/장비 스냅샷, 감사 후 작업 CAS 유실·시각 변경·동일 결과 재사용·오염/조회 실패 보존; native 저장·최종 트랜잭션은 포트 |
 | [operator_audit_grouping_regression.py](storage/operator_audit_grouping_regression.py) | 기능 | 실제 감사 목록의 INTENT/BIND/RESULT 순서·분할 페이지 병합, 최종 상태·대상·기간 필터, 25행 결과 페이지·조회 실패 커서 보존·개별 기록 조회 호환; native 저장 페이지/JSON은 포트 |
 | [operator_restore_capability_regression.py](storage/operator_restore_capability_regression.py) | 핵심 | 확정 회수 영수증의 자산별 복원 권한·혼합 자산 권한 부족 시 무지급·미리보기 확정 경로·완료 복원의 멱등 재조회; native 저장·계정 실행은 메모리 포트 |
+| [operator_restore_time_accelerator_regression.py](storage/operator_restore_time_accelerator_regression.py) | 핵심 | 실제 운영 복원→구형 시간 가속권의 현행 wallet 복구·무료 우선 즉시 승급 가속, 저장 거절 복원·동일 binding 재시도·권한 거절·감사/영수증/유료 수정 출처 보존; native 저장·계정 스케줄·카탈로그는 포트, 하위 PendingJobs 소비만 검증·실행 NOT_RUN |
 | [operator_player_management_regression.py](storage/operator_player_management_regression.py) | 기능 | 계정 요약의 누락 재화·범위 필터·정렬 동점, 회수 전 장착·탐험 보존과 감사 기간 필터; native 저장은 포트 |
 | [operator_player_read_contract_regression.py](storage/operator_player_read_contract_regression.py) | 기능 | 목록 스캔 중 확정 행을 소비하지 않고 완료 후 정렬 페이지를 중복 없이 반환, 상세 스냅샷은 발급 계정에만 재사용하고 만료는 1회 재조회; 화면 선택·응답 처리와 native 저장은 포트 |
 | [operator_directory_input_regression.py](storage/operator_directory_input_regression.py) | 핵심 | 실제 JSON 해석·운영자 계정 목록·요청 큐에서 잘못된 필터를 ARGUMENT_INVALID로 반환하며 예외/저장차단/조회 시작이 없고 정상 필터·조회 흐름은 보존; native JSON·엔티티·저장 페이지는 포트 |
@@ -179,6 +190,8 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [alliance_donation_regression.py](economy/alliance_donation_regression.py) | 핵심 | 완료 기부 영수증 정리 후 동일 요청의 재차감·변경 금액의 충돌을 각각 검증, 개인 차감·확정·보상과 공유 저장 실패·재로드 |
 | [campaign_revoke_regression.py](economy/campaign_revoke_regression.py) | 핵심 | 전체 우편 철회와 조회 실패 |
 | [engraving_refine_regression.py](economy/engraving_refine_regression.py) | 핵심 | 정제 보호 비용 중복 차감 |
+| [random_consumable_origin_regression.py](economy/random_consumable_origin_regression.py) | 핵심 | 무료·유료 소모품 구분, 차감 거절·롤백·중복 재시도와 지급 출처; 호스트 fixture, NOT_RUN |
+| [supply_exhaustion_reset_regression.py](exploration/supply_exhaustion_reset_regression.py) | 핵심 | 보급 회복의 고갈 초기화·이벤트/휴식/동맹·실패 복원; 독립 정적 검토 완료, 실행 NOT_RUN·전체 통합 검증 아님 |
 | [engraving_inheritance_regression.py](economy/engraving_inheritance_regression.py) | 핵심 | 각인 전승 비용·저장 실패 복원 및 재시도 |
 | [inventory_dismantle_regression.py](economy/inventory_dismantle_regression.py) | 핵심 | 분해 보상 중복 지급 |
 | [mail_working_copy_regression.py](economy/mail_working_copy_regression.py) | 핵심 | 구형 우편 데이터 처리 |
@@ -187,6 +200,7 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [objective_claim_cycle_regression.py](economy/objective_claim_cycle_regression.py) | 핵심 | 일일·주간 목표 보상 초기화 |
 | [personal_mail_ack_regression.py](economy/personal_mail_ack_regression.py) | 핵심 | 개인 우편 영수증·ACK 재시도, 온라인 계정 작업 소유권·busy/미로드 무조회, 알림 중복/유실/조회 중 도착·30초 빈 큐/기한 polling·5초 조회 합치기, 명시 갱신 실패/stale·cooldown 오류 유지와 durable 후 ACK 지연 구분, UTC 역행·정지·급증에도 경과 시간 조회 간격 및 UTC 배송·만료 판정 보존; native JSON/IO/알림/시계는 포트 |
 | [market_outbox_credit_regression.py](economy/market_outbox_credit_regression.py) | 핵심 | 시장 방출 outbox의 1000005 읽기 실패 보존·선택 ACK·계정 ACK 저장 실패 복원·중복 방출과 서버 마감 판정; JSON/저장/일부 계정 지급·시계는 포트 |
+| [market_query_json_regression.py](economy/market_query_json_regression.py) | 핵심 | 시장 두 번째 REFRESH의 빈 목록·미동기 수령권·잔액·가격·false·원본 보존; native JSON/저장/계정 효과는 대역, Python/mLua·Maker 실행 NOT_RUN |
 | [market_pricing_regression.py](economy/market_pricing_regression.py) | 기능 | 기존 가격·상한·카탈로그 및 과거 확정 예약 금액의 재시도 보존; 전체 실행 누락을 막는 등록이며 경제 수치 변경이 아님 |
 | [skill_fragment_exchange_regression.py](economy/skill_fragment_exchange_regression.py) | 핵심 | 스킬 조각 교환 비용·복구 |
 | [first_escape_objective_regression.py](economy/first_escape_objective_regression.py) | 핵심 | 첫 정상 탈출 보상을 업적에서 선택·수령, 기존 미수령/기수령 호환, 원자 지급·재시도 및 무선택 일괄 수령 방지 |
@@ -212,8 +226,11 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [retirement_claim_retry_regression.py](lifecycle/retirement_claim_retry_regression.py) | 핵심 | 은퇴 보상 재수령 |
 | [scout_instant_deadline_regression.py](lifecycle/scout_instant_deadline_regression.py) | 핵심 | 스카우트 완료 시점의 티켓 소모 |
 | [scout_instant_job_binding_regression.py](lifecycle/scout_instant_job_binding_regression.py) | 핵심 | 즉시완료 요청의 작업별 연결 |
+| [scout_regional_policy_regression.py](lifecycle/scout_regional_policy_regression.py) | 핵심 | 스카우트 유료 무작위 정책, 무료·유료 티켓 출처·환불·재시도와 콜백 수명; 정책 단위 호스트 fixture, 성공 저장 통합 증거 아님, 실행 NOT_RUN |
 | [character_loyalty_regression.py](lifecycle/character_loyalty_regression.py) | 기능 | 충성도 이전·정리와 탐험 입력 |
 | [growth_settlement_review_regression.py](lifecycle/growth_settlement_review_regression.py) | 핵심 | 성장·분대 규칙 |
+| [mastery_refund_regression.py](lifecycle/mastery_refund_regression.py) | 핵심 | 숙련도 교체 환급 계산·동일 스킬 보존·성공 응답과 확인 안내; GetEquipped 호스트 대역, Python/mLua·Maker 실행 NOT_RUN |
+| [roster_expansion_scout_claim_regression.py](lifecycle/roster_expansion_scout_claim_regression.py) | 기능 | 인원 슬롯 구매→막힌 스카우트 수령, 수량·잔액·상한, 구매/수령 저장 실패 복원과 영수증 재시도; 경제 독립 검토 중, native 결제·영속 저장·재접속·Maker 제외, 실행 NOT_RUN |
 
 ### 리그·정산·재생 — `league`
 
@@ -224,6 +241,7 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [manual_claim_recovery_regression.py](league/manual_claim_recovery_regression.py) | 핵심 | 수동 탐험 수령·리그 복구 |
 | [review2_league_match_integrity.py](league/review2_league_match_integrity.py) | 핵심 | 경기와 정산 대상 일치 |
 | [champions_replay_review_regression.py](league/champions_replay_review_regression.py) | 기능 | 재생 지도 정보 유지 |
+| [league_season_reward_outbox_rollover_regression.py](league/league_season_reward_outbox_rollover_regression.py) | 핵심 | 실제 ACK→시즌 rollover·outbox 지급, wallet/stack 부분 실패 영수증·reload 재시도, 3도메인 저장 거절 복원·중복 ACK·이력 축약 뒤 구시즌 보상; 완료/실패 입력·저장/native·투영 포트, fixture 무수정·실행 NOT_RUN |
 
 ### 탐험·NPC·미니게임·전투 — `exploration`
 
@@ -232,8 +250,11 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [abandon_run_experience_regression.py](exploration/abandon_run_experience_regression.py) | 핵심 | 탐험 포기 시 경험치 제외 |
 | [monster_skill_duration_regression.py](exploration/monster_skill_duration_regression.py) | 핵심 | 실제 전투 런타임 CSV의 50ms 시뮬레이션 틱에 맞춘 초 단위 스킬·상태 지속시간과 재제어 간격, 100ms 스킬 투영 기본값과의 구분 |
 | [auto_manual_reward_parity_regression.py](exploration/auto_manual_reward_parity_regression.py) | 핵심 | 같은 탐험 run의 수동·자동 정산 보상 동일성·마나석 환전 |
+| [mana_settlement_pipeline_regression.py](exploration/mana_settlement_pipeline_regression.py) | 핵심 | 실제 전투·채광 획득→마나 정수 보존·환산→자원 영수증 지급·이력, 원자 저장 거절 복원·reload 재시도·중복 stage; GRANT_RESOURCES 집중, 저장/native 포트·Python/mLua·Maker NOT_RUN |
 | [combat_healing_liveness_regression.py](exploration/combat_healing_liveness_regression.py) | 핵심 | 라이벌의 같은 틱 치명타 뒤 단일·광역 회복에 의한 부활 차단, 정상 회복·초과 회복 보호막 보존 |
 | [combat_evolution_deadline_regression.py](exploration/combat_evolution_deadline_regression.py) | 핵심 | 실제 CSV·시전·피해와 정수 틱 기준 실행을 대조해 진화 예약·만료 시각, 재시전·사망 취소·빈 틱 건너뛰기와 구버전 결과 보존 검증 |
+| [unique_projectile_impact_regression.py](exploration/unique_projectile_impact_regression.py) | 핵심 | CSV 기반 기본 공격 발사→투사체 실제 충돌의 그림자 표식·빙결·방벽 효과; 제한된 호스트 전투 fixture, 전체 전투·저장 통합 증거 아님, 실행 NOT_RUN |
+| [projectile_reflection_first_strike_regression.py](exploration/projectile_reflection_first_strike_regression.py) | 핵심 | CSV ARM·BOLD 기반 실제 반사→파생 피해·직접 타격의 첫 공격 보존/기소비 유지, 원 투사체 첫 공격 소비·비BOLD 보존; native·카탈로그는 포트, 전체 발사/비행·스냅샷·전투 루프 제외·실행 NOT_RUN |
 | [hidden_boss_collision_regression.py](exploration/hidden_boss_collision_regression.py) | 핵심 | 히든 보스의 NPC 충돌 전투 연결, 입력된 전투 결과의 대원·보스 HP 반영, 기존 조우 보존·처치 후 중단·양방향 오류 전달; 전투 완료는 포트 |
 | [dimensional_boss_step_regression.py](exploration/dimensional_boss_step_regression.py) | 핵심 | 차원 보스 예약 이동→전투→상위 진행의 오류 전달, 정상 승패·자동 플레이어·수동 재생 대기·기존 조우 보존; 전투 완료는 포트, 최초 출현은 범위 밖 |
 | [dimensional_spawn_failure_regression.py](exploration/dimensional_spawn_failure_regression.py) | 핵심 | 최초 소환 충돌→틱/게이지/행동 선택 및 명령 후 환경 갱신의 오류 전달, 실패 복사본 미게시·자동 step 중단·정상 소환/승패/재생 대기·현재 풀이 없는 동결 던전 참조; 전투 완료·날씨/시계는 포트 |
@@ -255,6 +276,9 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 | [gameplay_architecture_regression.py](exploration/gameplay_architecture_regression.py) | 핵심 | 공통 게임 동작 |
 | [gameplay_domain_review_combat_range_regression.py](exploration/gameplay_domain_review_combat_range_regression.py) | 기능 | 장착 무기의 전투 사거리 |
 | [gameplay_domain_review_exploration_projection_regression.py](exploration/gameplay_domain_review_exploration_projection_regression.py) | 기능 | 탐험 보스 체력 전달 |
+| [event_combat_consumer_regression.py](exploration/event_combat_consumer_regression.py) | 핵심 | 이벤트 실패 상태의 전투 입장 투영·마나 봉인·발신 회복 약화·일반 상태 및 방패 보존; 확률·전체 전투·저장은 제외, Python/mLua·Maker 실행 NOT_RUN |
+| [v2_mastery_snapshot_job_regression.py](exploration/v2_mastery_snapshot_job_regression.py) | 핵심 | CSV 숙련도 스냅샷·잠긴 슬롯·V2 예약 값과 원래 메타데이터·중복 소비 보존; 피해 전달은 관측 대역, 전체 전투·저장 제외, Python/mLua·Maker 실행 NOT_RUN |
+| [earthquake_shared_clock_expiry_regression.py](exploration/earthquake_shared_clock_expiry_regression.py) | 핵심 | 실제 이벤트 op→공유 시계→지진 만료→이동 조회의 정확·초과 기한, 실패 복원·재시도·timeout 우선순위; 전투 독립 검토 중, Python/mLua·Maker 실행 NOT_RUN |
 | [minigame_projection_regression.py](exploration/minigame_projection_regression.py) | 기능 | 미니게임 요청 정보 전달 |
 | [npc_command_normalization_regression.py](exploration/npc_command_normalization_regression.py) | 기능 | NPC 명령 의미 유지 |
 
@@ -269,6 +293,7 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 `StarterWeaponOwnershipRegression`은 상점 전역 객체 없이 선택창의 detached DTO·실제 버튼 콜백·2단계 확인·중복 차단·12초 재조회 의도·화면 이탈 구독 해제를 검증한다. 네트워크는 명시적 포트이며 실제 지급을 실행하지 않는다. `tooling/dataset_param_allowlist.test.cjs`의 정확한 이름 선택은 UserDataSet 예외의 읽기 표면을 확인하고 쓰기·다른 멤버·stale 항목·미등록 객체를 거절한다.
 | [operator_workspace_regression.py](ui/operator_workspace_regression.py) | 핵심 | 운영 표의 실제 세 행과 선택·이전/다음 버튼으로 전체 서버 배치·상세·감사·재화·이벤트를 조회, 현재 대상/작성에만 회수·보상·복원 승인 적용, 이탈·늦은 응답·검토 실패·동일 요청 재시도 보호; native UI/저장/전송은 명시적 포트 |
 | [loading_resolution_regression.py](ui/loading_resolution_regression.py) | 기능 | 로딩 해상도·공통 배치 소유권·위젯 스타일 계약·출정 배경의 캡처/복원 및 참조 fallback |
+| [dispatch_preview_hover_regression.py](ui/dispatch_preview_hover_regression.py) | 기능 | 실제 Lv10 preview·출정 DTO·툴팁 소비, 보호 정제 비용·카드 경계·등급 문구·hover hide 취소; catalog·장비→전투·native UI 포트, 기존 fixture 무수정·실행 NOT_RUN |
 | [live_auto_replay_ui_regression.py](ui/live_auto_replay_ui_regression.py) | 핵심 | 전투 ACK·수동 전환 요청 보존과 실패 복구 |
 | [live_auto_bag_ui_regression.py](ui/live_auto_bag_ui_regression.py) | 핵심 | 자동 가방 Response→HandleResult→Render의 실제 행 갱신, 전투 ACK 후 갱신·요청 소유권 |
 | [dungeon_ui_skin_regression.py](ui/dungeon_ui_skin_regression.py) | 기능 | 던전 UI 스킨 바인딩의 back/front 순서 고정, 재부모 HUD 대체 경로, 레일·가방 재적용, 미등록 테마 숲 대체, 노드 토큰 크기·캐시 |
@@ -449,3 +474,7 @@ Maker 스니펫은 자동 실행하지 않고 결과의 `makerNotRun`에 표시�
 - `tooling/tuning_file_ratchet.test.cjs`: 전체 후보 감소가 다른 파일의 증가를 숨기지 않는 경고, 신규 파일 기준 0, 손상된 기준 파일 거부.
 
 `tooling/role_dependency_boundary_regression.py`는 실제 위임·등록·handler 본문으로 정산 API 호환, 조립 시작 순서, 퇴장 transient 해제, 진단 한도 복사와 widget descriptor를 검사한다. 시즌 파트 IO의 누락·부분 성공·Maker 경로, 공용 배치 경계의 global/user 선택과 네이티브 결과 객체 보존, 행동 메타데이터 정책의 우선순위도 보호한다. `dependency_cycle_ratchet.test.cjs`의 effective role 검사는 전체 직접·소유자 전달 간선의 역할 계약을 보호한다. 설치 callback의 실행 간선은 기존 composition port 검사로 별도 추적한다.
+
+2026-10-04 정비·창고 선택 회귀: `ui/owned_item_catalog_visibility_regression.py MaintenanceBrowseSelection`의 4건은 실제 작성 메서드로 최초 미선택·탭 이동·장비 분류 변경·직접 선택 ID 보존·삭제 시 해제·구형 방문 선택 무시를 검사한다. 신규 4건과 Maker 진입/선택/왕복/뒤로가기 상태 검증은 통과했다. 파일 전체의 기존 3건은 테스트 대역 누락으로 HEAD 유지보수 소스 대조에서도 동일하게 실패하므로 전체 통과로 집계하지 않는다.
+
+2026-10-04 등록: exploration/live_trace_age_regression.py는 실제 관측·live age 갱신·AI 불확실성/경쟁 페널티와 과거 일지 보존, 식별키·생성시각 누락 및 만료의 비추정 경계를 검사한다. exploration/core에 1회 등록했다. 독립 전투 검토 중이며 호스트 fixture는 **NOT_RUN**이다. sensing·route·catalog·native 포트를 사용하므로 전체 NPC 턴·Maker·UI·저장 통합 검증을 뜻하지 않는다.

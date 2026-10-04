@@ -77,14 +77,14 @@
 | `SCOUT_PREFERENCE_UNLOCK_LEVEL` | 7 |
 | `SCOUT_PREFERENCE_WEIGHT_LV7_9` | +20% 상대 가중치 |
 | `SCOUT_PREFERENCE_WEIGHT_LV10` | +35% 상대 가중치 |
-| `SCOUT_ABILITY_MIN` | 30 |
+| `SCOUT_ABILITY_MIN` | 34 |
 
-| 건물 레벨 | 60~69 | 70~79 | 80~84 | 85~89 | 90 |
-|-----------|------:|------:|------:|------:|---:|
-| Lv1~3 | 55% | 37% | 5.5% | 2.3% | 0.2% |
-| Lv4~6 | 48% | 42% | 7.0% | 2.7% | 0.3% |
-| Lv7~9 | 42% | 45% | 9.0% | 3.5% | 0.5% |
-| Lv10 | 38% | 47% | 10.5% | 4.0% | 0.5% |
+| 건물 레벨 | 60~69 | 70~79 | 80~84 | 85~90 |
+|-----------|------:|------:|------:|------:|
+| Lv1~3 | 55% | 37% | 5.5% | 2.5% |
+| Lv4~6 | 48% | 42% | 7.0% | 3.0% |
+| Lv7~9 | 42% | 45% | 9.0% | 4.0% |
+| Lv10 | 38% | 47% | 10.5% | 4.5% |
 ## 스킬/장비
 
 | 키 | 값 |
@@ -159,7 +159,12 @@
 | `FOREST_AMBUSH_BONUS` | +30% |
 | `TACTICAL_AMBUSH_HP_HEAL_BP` | 500 bp (5%) |
 | `TACTICAL_AMBUSH_SENSE_FLAT` | 감지 +10 (현재 노드 한정·중첩 불가) |
-| `TACTICAL_REMOVE_TRACE_TURNS` | 3턴 (현재 노드) |
+| `REMOVE_TRACE` | 현재 노드에 연결된 자기 흔적 즉시 삭제 (양 끝 보관 기록, 먼 구간 보존) |
+| `TRACE_BASE_TICKS` | 30틱 |
+| `TRACE_MIN_TICKS` | 20틱 (테마 보정 전) |
+| `EXHAUSTED_TRACE_BONUS_TICKS` | +10틱 |
+| `TRACE_RECENT_TICKS` | 20틱 이하 선명, 21틱 이상 흐릿 |
+| `TRACE_LEGACY_TURN_TICKS` | 기존 행동·테마·스킬 선언 1단위 = 10틱 |
 | `WATCH_MAGIC_DAMAGE_REDUCTION` | 5% |
 | `STATUS_EFFECT_TYPES` | 기절/마나봉인/약화/취약/둔화 |
 | `STATUS_DEFENSE_MODE` | 지속시간 감소 |
@@ -429,7 +434,7 @@
 
 | 키 | 값 |
 |----|----|
-| `FOREST_TRACE_DURATION_BONUS` | +1턴 |
+| `FOREST_TRACE_DURATION_BONUS` | +10틱 |
 | `VOLCANO_HP_DAMAGE_PER_ACTION` | 최대 HP 3% |
 | `VOLCANO_REST_RECOVERY_RATE` | 25% |
 | `RUINS_MECHANIC_DIFFICULTY_MOD` | +15% |

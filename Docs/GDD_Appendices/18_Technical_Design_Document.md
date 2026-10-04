@@ -705,7 +705,7 @@ CharacterData가 권위 상태다. 전투 진입 시 CombatantSnapshotData로 �
 ### 11.6 차원 결정 상점·원정대 보급·차원 결정 충전
 
 - 상품 ID, 탭, 가격, 통화, 지급 종류와 수량은 ServerOnly 카탈로그가 소유한다. Client는 `productId`와 action ID만 보낸다.
-- 차원 결정 상점은 `dimension_crystal`, 원정대 토큰 상점(`SUPPLY`)은 `expedition_token`을 사용하며(토큰 결제는 이 탭만 허용) 스카우트권·스카우트 즉시완료권·전승 보조제·외형 변경권을 제공한다. 스카우트권은 결정 1개당 유료권 `scout_ticket` 1개, 토큰 1,200개당 무료권 `scout_ticket_free` 1개로 분리한다. `PaidRandomPolicyLogic`이 서버 API를 조회하고 `ArePaidRandomItemsRestricted == true` 확인 시에만 유료 확률 소모품 구매·사용을 제한한다. false·조회 중·nil·오류에는 지역 제한을 적용하지 않는다. 스카우트권·스카우트/승급 즉시완료권·전승 보조제·혼돈 주문서·정제석은 기존 ID와 무료 `_free` ID를 나누고 무료분을 먼저 사용한다. 정책 제한은 스카우트권·전승 보조제·혼돈 주문서·정제석 네 품목에만 적용한다. 시간 단축용 즉시완료권은 유·무료 모두 허용하며, true 유저의 기존 유료 스카우트 작업 수령·가속은 원래 뽑기 출처로 차단한다. 경상·중상 치료제는 판매·신규 지급·표시·사용을 폐지하고 기존 저장 ID만 호환용으로 보존한다.
+- 차원 결정 상점은 `dimension_crystal`, 원정대 토큰 상점(`SUPPLY`)은 `expedition_token`을 사용하며(토큰 결제는 이 탭만 허용) 스카우트권·시간가속기·전승 보조제·외형 변경권을 제공한다. 스카우트권은 결정 1개당 유료권 `scout_ticket` 1개, 토큰 1,000개당 무료권 `scout_ticket_free` 1개로 분리한다. `PaidRandomPolicyLogic`이 서버 API를 조회하고 `ArePaidRandomItemsRestricted == true` 확인 시에만 유료 확률 소모품 구매·사용을 제한한다. false·조회 중·nil·오류에는 지역 제한을 적용하지 않는다. 스카우트권·시간가속기·전승 보조제·혼돈 주문서·정제석은 기존 ID와 무료 `_free` ID를 나누고 무료분을 먼저 사용한다. 정책 제한은 스카우트권·전승 보조제·혼돈 주문서·정제석 네 품목에만 적용한다. 시간 단축용 즉시완료권은 유·무료 모두 허용하며, true 유저의 기존 유료 스카우트 작업 수령·가속은 원래 뽑기 출처로 차단한다. 경상·중상 치료제는 판매·신규 지급·표시·사용을 폐지하고 기존 저장 ID만 호환용으로 보존한다.
 - `dimension_crystal`은 유료 충전과 게임 내 무료 획득이 같은 지갑 잔액을 사용한다. 차원 침략자 보스 처치의 결정 총량은 1개이고, 자격 파티의 기여도 최대잔여법으로 한 파티가 받는다. 창고에서는 `dimension_crystal_fragment` 100개를 1개로 교환한다. 무료 획득·교환은 유료 구매 영수증을 생성하지 않는다.
 - 월정액과 대원 정원 확장도 같은 카탈로그에서 보유 여부와 상한을 서버가 검사한다.
 - 유료 차원 결정은 `WorldShopService.SetProcessPurchaseCallback` → `WorldShopEntitlementAdapterLogic` → `CommerceApplicationLogic.ApplyWorldShopCrystalPurchase` 서버 경계로만 지급한다. `ApplyTrustedEntitlement`는 별도의 서버 전용 권리 지급 경계다.
@@ -872,8 +872,10 @@ return delta + version
 
 elapsedTicks + 1
 → UpdateDungeonGlobalClocks (폐쇄·보스 세션 시계, TIMEOUT이면 즉시 반환)
+→ UpdateEarthquake (지진 임시 폐쇄 만료)
+→ HiddenBossAltarDomainLogic.AdvanceSummon (실패 시 즉시 반환)
 → 활동 가능 소대 게이지 충전
-→ 소대 기동력 효과 만료
+→ 소대 기동력·이벤트 효과 만료
 → 교전 중이 아닌 히든/차원 침략자 보스 게이지 충전
 → DimensionalInvasionDomainLogic.Advance
 ~~~
@@ -2089,7 +2091,7 @@ SpawnByModelId parent는 nil이 아니다.
 - 런타임 교체 자산은 `PresentationAssetData`의 안정 `assetKey`로 논리/default 계약을 조회하고, `PresentationAssetVariantData`가 같은 logical key의 `pcRuid`/`mobileRuid`를 최종 해석한다. `displayName`은 바꿀 수 있지만 이미 사용 중인 키는 바꾸지 않는다.
 - 캐릭터 조립 파츠, 장비 착용 RUID/아이콘, 몬스터 동작 세트는 각각 전용 시각 데이터셋에서 관리한다.
 - UI 아이콘의 `avataritem`·`skeleton`·`animationclip`은 `thumbnail://<RUID>`, Costume 장착과 월드 렌더러는 plain RUID를 사용한다.
-- `background` 타입은 `SpriteGUIRendererComponent.ImageRUID`가 아니라 현재 맵 루트 또는 직계 `Background` 자식의 `BackgroundComponent:ChangeBackgroundByTemplateRUID()`에 전달하며, 던전 선택 배경은 `DUNGEON.<dungeonId>.SELECT_BACKGROUND` asset key로 조회한다. 현재 배경 타입은 적용 게이트가 아니며, 적용 전 타입별 원본 값을 캡처해 화면 이탈 시 대응 API로 복구한다.
+- `background` 타입은 `SpriteGUIRendererComponent.ImageRUID`가 아니라 현재 맵 루트 또는 직계 `Background` 자식의 `BackgroundComponent:ChangeBackgroundByTemplateRUID()`에 전달하며, 던전 선택 배경은 `DUNGEON.<dungeonId>.MAP_BACKDROP` asset key로 조회한다. 현재 배경 타입은 적용 게이트가 아니며, 적용 전 타입별 원본 값을 캡처해 화면 이탈 시 대응 API로 복구한다.
 - 같은 몬스터의 stand/move/hit/die는 가능하면 같은 resource pack에서 선택하고, 스킬 효과와 projectile은 `skillId`·`projectileKind`로 연결한다.
 
 ### 37.2 교체 절차

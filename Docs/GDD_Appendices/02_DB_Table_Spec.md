@@ -341,7 +341,7 @@ Maker의 `invasion` 예약은 다음 수동·자동 탐험 출발 트랜잭션�
 | 여러 화면의 로컬 타이밍·표시 행 수·빠른 실행 기본량·대화 초상화/타자 시간 | `UIPresentationRuleData` | `UIPresentationRuleCatalogLogic` → Dispatch/Auto/HQ/Maintenance/Character/Dialog UI facade |
 | 현재 owner 화면 내부 딤 정책 | `UIScreenFocusPolicyData` | `UIScreenFocusPolicyCatalogLogic` → `UIScreenFocusPresenterLogic` → `UIMotionLogic:Spotlight()`. 미등록 화면은 `OpenExclusive()` 기본값 |
 | UI 모션 preset 수치·모션 자체 색 | `UIMotionPresetData`, `UIMotionColorData` | `UIMotionPresetCatalogLogic` → `UIMotionLogic` / `UIMotionComponent` / Runner·Sequence·TransitionStyle·OverlayPresenter. 채널·easing 화이트리스트와 범위를 fail-closed 검증하며 코드가 참조하는 preset이 빠지면 publish를 거부한다 |
-| 카메라 흔들림 키·강도·쿨다운 | `ScreenShakeData` | `ScreenShakeCatalogLogic` → `ScreenShakePresenterLogic`. 처치 일격 > 보스 충격 > 치명타 순 선택, 같은 키 쿨다운·낮은 우선순위 거부 |
+| 카메라 흔들림 키·강도·쿨다운 | `ScreenShakeData` | `ScreenShakeCatalogLogic` → `ScreenShakePresenterLogic`. 처치 일격 > 보스 충격 > 치명타 순 선택, 같은 키 쿨다운·낮은 우선순위 거부. 새 대원 봉투 개봉은 `RecruitRevealIntroPresenterLogic`·`RecruitRevealUILogic`이 보라 `RECRUIT_OPEN_RARE`·영웅 `RECRUIT_OPEN_HERO`를 쓴다 |
 | 선택형 대화 좌·우 참여자 | `DialogParticipantData` | `DialogCatalogLogic`. 같은 `dialogId`의 LEFT·RIGHT를 모두 활성화해야 2인 모듈이 켜진다. 현재 `INTRO`는 둘 다 비활성이다. 대사의 화자 슬롯은 `DialogScriptData.speakerSlot` |
 | 장비 판매 보상·인벤토리 작업 보존 정책 | `EquipmentDismantleRewardData`, `InventoryOperationRuleData` | `InventoryOperationCatalogLogic` → `PlayerInventoryComponent` |
 | 전투 런타임·장비 투영·피해 공식·snapshot 기본 스탯·던전/월드 몬스터·월드 공격·역할 분류 | `CombatRuntimeRuleData`, `CombatRoleAliasData` | `CombatRuntimeCatalogLogic` → headless/world combat, equipment, dungeon catalogs |
@@ -447,9 +447,9 @@ QuestProgress의 `activityDay`는 한국 04:00(UTC 19:00) 게임일의 Unix 시�
 
 ### 수동 탐험 기록과 발자국 관측
 
-플레이어 party의 `explorationJournal`은 `sequence / nodeId / turn / kind / details` 행을 시간순 보존하며 `journalSequence`가 증가합니다. `details.rows`는 실제 자원·아이템·식량의 부호 있는 증감입니다. `knownFootprints`는 상대/발견 노드/생성 턴/이동 구간으로 구분한 서버 전용 관측 사전입니다. 클라이언트에는 상대 식별자 없이 `noticeId / nodeId / tier / freshness`와 허용 등급의 `age / fromNodeId / toNodeId`만 투영합니다. 기존 저장본의 누락 필드는 빈 목록으로 취급하며, 고정 압축 별칭 순서는 변경하지 않습니다. 활동 기록은 ActiveRun 저장 성공과 함께 확정되고 실패한 명령은 기록하지 않습니다.
+플레이어 party의 `explorationJournal`은 `sequence / nodeId / turn / kind / details` 행을 시간순 보존하며 `journalSequence`가 증가합니다. `details.rows`는 실제 자원·아이템·식량의 부호 있는 증감입니다. `knownFootprints`는 상대/발견 노드/생성 틱/이동 구간으로 구분한 서버 전용 관측 사전입니다. 클라이언트에는 상대 식별자 없이 `noticeId / nodeId / tier / freshness`와 허용 등급의 `ageTicks / fromNodeId / toNodeId`를 투영합니다. 발견한 모든 흔적에는 노드 ID 순으로 정렬한 `segmentFromNodeId / segmentToNodeId`와 `directionKnown`을 전달해 간선 표시와 실제 이동 방향 공개를 분리합니다. 상대 식별자는 전달하지 않습니다. 기존 저장본의 누락 필드는 빈 목록으로 취급하며, 고정 압축 별칭 순서는 변경하지 않습니다. 활동 기록은 ActiveRun 저장 성공과 함께 확정되고 실패한 명령은 기록하지 않습니다.
 
-복수 흔적 발견은 한 노드 해석당 기록 하나의 `details.traces`에 공개 정보의 스냅샷을 저장합니다. 단일 흔적과 기존 기록은 평평한 `details` 형태를 유지합니다. `footprintSequence`는 묶음 기록의 `journalSequence`와 독립적으로 `noticeId`를 발급하며, 기존 저장본에서는 현재 `journalSequence` 이상에서 시작하고 등급 상승 시 기존 ID를 유지합니다. 관측 사전의 합성 키 형식은 변경하지 않습니다. 표식의 존재·수명은 원본 `run.traces`와 합성 키로 대조하므로 예전 저장본의 만료 복사값이 낡았어도 삭제된 흔적을 재표시하지 않습니다. 관측 당시 체력·부상 및 기록은 재계산하지 않습니다. `rivalIntelByPartyId[*].trace.sourceTraceKey`와 `lastTraceIntel.sourceTraceKey`는 수명 동기화를 위한 서버 전용 참조이며 클라이언트에 보내지 않습니다. 선택적 `multipleParties` 불리언만 발견된 유효 흔적들이 여러 탐험대에서 왔는지 전달하고 탐험대 식별자·대원·정확한 전력은 추가 공개하지 않습니다.
+복수 흔적 발견은 한 노드 해석당 기록 하나의 `details.traces`에 공개 정보의 스냅샷을 저장합니다. 단일 흔적과 기존 기록은 평평한 `details` 형태를 유지합니다. `footprintSequence`는 묶음 기록의 `journalSequence`와 독립적으로 `noticeId`를 발급하며, 기존 저장본에서는 현재 `journalSequence` 이상에서 시작하고 등급 상승 시 기존 ID를 유지합니다. 새 원본 흔적은 createdTick/expiresTick을 사용하고 합성 키의 생성 시점은 T<틱>으로 구분합니다. 구형 원본은 최초 처리 시 남은 턴과 경과 턴을 10틱 단위로 한 번 환산하되 legacyKeyBirth/createdTurn/expiresTurn 원본을 보존해 기존 관측 키를 유지합니다. 정확한 구형 생성 틱을 복원하는 것은 아니며 legacyTickEstimate로 구분합니다. 표식의 존재·수명은 원본 `run.traces`와 합성 키로 대조하므로 예전 저장본의 만료 복사값이 낡았어도 삭제된 흔적을 재표시하지 않습니다. 관측 당시 체력·부상 및 기록은 재계산하지 않습니다. `rivalIntelByPartyId[*].trace.sourceTraceKey`와 `lastTraceIntel.sourceTraceKey`는 수명 동기화를 위한 서버 전용 참조이며 클라이언트에 보내지 않습니다. 선택적 `multipleParties` 불리언만 발견된 유효 흔적들이 여러 탐험대에서 왔는지 전달하고 탐험대 식별자·대원·정확한 전력은 추가 공개하지 않습니다.
 
 ### 발자국의 과거 체력·부상 정보
 

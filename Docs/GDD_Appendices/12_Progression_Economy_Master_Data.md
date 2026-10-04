@@ -440,7 +440,7 @@ PRACTICE = 에너지 미소비
 
 - 승급 준비 중에는 탐험·치료·은퇴·교관 전환을 할 수 없습니다. 승급 시작 후에는 진행 중이거나 완료 수령을 기다리는 상태 모두 취소·환불이 불가합니다. 신청 전 확인 팝업의 취소는 팝업을 닫는 동작만 수행합니다.
 - 승급 완료 시 기존 장비·스탯·획득 스킬과 고유 슬롯의 장착 선택과 레벨을 유지하고 경험치 0·레벨 상한 +10·잠재력 상승을 적용합니다. 은퇴도 승급과 같은 현재 차수 레벨 상한(4승급은 Lv50)을 요구합니다. 일반 고유스킬은 다음 차수 후보에서 하나를 독립 추첨하여 추가하며 같은 승급 수령 재시도에서 다시 추첨하지 않습니다.
-- 승급 즉시완료권(`promotion_speed_ticket`) 1장으로 진행 중인 승급을 즉시 완료합니다(`PROMOTION_ACCELERATOR.durationMs`=12시간 단축으로 최장 4차 승급까지 덮음). 원정대 토큰 상점 `SUPPLY_PROMOTION_SPEED` 200토큰(무료 `promotion_speed_ticket_free` 지급, 일일임무 기본 수입 100토큰·리그 보상 별도), 차원결정 상점 `CASH_PROMOTION_SPEED` 1개에 판매합니다. 비용·기간의 권위는 `LifecycleJobData.csv`의 `PROMOTE_0`~`PROMOTE_3`·`PROMOTION_ACCELERATOR`, 가격은 `ShopProductData.csv`입니다.
+- 시간가속기(`promotion_speed_ticket`) 1개로 진행 중인 승급 또는 스카우트 1건을 남은 시간에 관계없이 즉시 완료합니다. 원정대 토큰 상품 `SUPPLY_PROMOTION_SPEED`는 2,000토큰, 차원결정 상품 `CASH_PROMOTION_SPEED`는 결정 2개입니다. 지급·소모량은 `LifecycleJobData.csv` 및 `ShopProductData.csv`를 따릅니다.
 
 ### 2.9 시설 업그레이드 비용 기준
 
@@ -546,25 +546,24 @@ PRACTICE = 에너지 미소비
 | 차원 결정 상품 | 가격(`dimension_crystal`) | 지급 |
 |---|---:|---|
 | 유료 스카우트권 | 1 | `scout_ticket` 1 |
-| 스카우트 즉시완료권 | 5 | `scout_instant_ticket` 1 |
+| 시간가속기 | 2 | `promotion_speed_ticket` 1 |
 | 전승 보조제 | 4 | `inheritance_booster` 1 |
 | 숙련의 돌 묶음 | 20 | `mastery_stone` 5 |
 | 혼돈 마법각인 주문서 | 2 | `engraving_scroll_chaos` 1 (1회 주문 최대 10) |
 | 마법각인 정제석 | 1 | `engraving_refine_stone` 1 (1회 주문 최대 5) |
-| 외형 변경권 | 3 | `appearance_token` 1 |
+| 외형 변경권 | 10 | `appearance_token` 1 |
 | 이름 변경권 | 3 | `rename_token` 1 |
 | 오로라 엔젤 날개 | 16 | 영구 꾸미기 소유권 |
-| 대원 정원 확장 | 12 | +1, 전체 최대 30 |
+| 대원 정원 확장 | 5 | +1, 전체 최대 30 |
 
 원정대 토큰 상점(`SUPPLY` 탭) 상품입니다.
 
-차원결정의 무료·유료 잔액은 소모품 출처 분류에 영향을 주지 않습니다. 아래 여섯 품목은 차원결정 구매·결제 보너스에 기존 ID를 쓰고, 순수 플레이 보상·원정대 토큰 구매에는 `_free` ID를 씁니다. 이 중 스카우트권·전승 보조제·혼돈 주문서·정제석 네 품목만 서버 API `ArePaidRandomItemsRestricted == true`가 확인되면 유료분 구매·사용을 차단합니다. false·조회 중·nil·오류에는 지역 제한을 적용하지 않습니다. 시간 단축용 스카우트/승급 즉시완료권은 별도 제한 대상이 아니며 유·무료 모두 사용할 수 있습니다. 단, true 유저의 기존 유료 스카우트 작업은 즉시완료권 종류와 무관하게 수령·가속을 차단합니다.
+차원결정의 무료·유료 잔액은 소모품 출처 분류에 영향을 주지 않습니다. 아래 다섯 품목은 차원결정 구매·결제 보너스에 기존 ID를 쓰고, 순수 플레이 보상·원정대 토큰 구매에는 `_free` ID를 씁니다. 이 중 스카우트권·전승 보조제·혼돈 주문서·정제석 네 품목만 서버 API `ArePaidRandomItemsRestricted == true`가 확인되면 유료분 구매·사용을 차단합니다. false·조회 중·nil·오류에는 지역 제한을 적용하지 않습니다. 시간가속기는 별도 제한 대상이 아니며 유·무료 모두 사용할 수 있습니다. 단, true 유저의 기존 유료 스카우트 작업은 즉시완료권 종류와 무관하게 수령·가속을 차단합니다.
 
 | 품목 | 유료/출처 미확인 ID | 무료 ID |
 |---|---|---|
 | 스카우트권 | `scout_ticket` | `scout_ticket_free` |
-| 스카우트 즉시완료권 | `scout_instant_ticket` | `scout_instant_ticket_free` |
-| 승급 즉시완료권 | `promotion_speed_ticket` | `promotion_speed_ticket_free` |
+| 시간가속기 | `promotion_speed_ticket` | `promotion_speed_ticket_free` |
 | 전승 보조제 | `inheritance_booster` | `inheritance_booster_free` |
 | 혼돈 마법각인 주문서 | `engraving_scroll_chaos` | `engraving_scroll_chaos_free` |
 | 마법각인 정제석 | `engraving_refine_stone` | `engraving_refine_stone_free` |
@@ -573,10 +572,10 @@ PRACTICE = 에너지 미소비
 
 | 아이템샵 상품 | 가격(`expedition_token`) | 지급 |
 |---|---:|---|
-| 무료 스카우트권 | 1,200 | `scout_ticket_free` 1 |
-| 무료 스카우트 즉시완료권 | 850 | `scout_instant_ticket_free` 1 |
+| 스카우트권 | 1,000 | `scout_ticket_free` 1 |
+| 시간가속기 | 2,000 | `promotion_speed_ticket_free` 1 |
 | 무료 전승 보조제 | 650 | `inheritance_booster_free` 1 |
-| 외형 변경권 | 800 | `appearance_token` 1 |
+| 외형 변경권 | 5,000 | `appearance_token` 1 |
 | 이름 변경권 | 800 | `rename_token` 1 |
 | 숙련의 돌 | 300 | `mastery_stone` 1 |
 
@@ -599,7 +598,7 @@ PRACTICE = 에너지 미소비
 
 ### 원정대 레벨업 에너지 (2026-09-10)
 
-원정대 레벨 상승마다 현재 에너지에 100을 추가한다(30 → 130, 한 번에 두 레벨 상승 시 +200). 단 보유 상한 `ENERGY_HOLD_MAX=1000`을 넘는 부분은 지급하지 않는다(950에서 레벨업하면 1000). PlayerCore·Resources·결산 영수증을 같은 UoW로 저장하며 중복 결산·팝업 재확인으로는 추가 지급하지 않는다. ENERGY_MAX=100은 자연회복 상한이며 보유 상한(1000)과 다르다. 100 이상에서는 회복 시간을 누적하지 않고, 소비 후 100 미만이 된 시점부터 기존 6분당 1 회복을 재개한다. 저장·재접속·취소 환급은 초과분을 보존한다.
+원정대 레벨 상승마다 현재 에너지에 100을 추가한다(30 → 130, 한 번에 두 레벨 상승 시 +200). 단 보유 상한 `ENERGY_HOLD_MAX=1000`을 넘는 부분은 지급하지 않는다(950에서 레벨업하면 1000). 같은 결산에서 레벨당 무료 스카우트권(`scout_ticket_free`) 1장과 무료 차원결정 1개(`dimension_crystal` 총량만 증가, `paidDimensionCrystal` 불변)도 지급한다(`SCOUT_TICKET_FREE_PER_LEVEL`·`DIMENSION_CRYSTAL_FREE_PER_LEVEL`, `ExpeditionProgressionDomainLogic.ApplyLevelItems`). 레벨업 안내 카드는 세 보상을 우편함식 아이콘 슬롯으로 보여 주고, `획득하기`를 누르면 확인 레벨을 저장한 뒤 공용 획득 연출(`RewardAcquireOverlayLogic`)을 재생한다. 지급은 결산 시점에 이미 끝났으므로 카드는 표시·확인만 한다. PlayerCore·Resources·결산 영수증을 같은 UoW로 저장하며 중복 결산·팝업 재확인으로는 추가 지급하지 않는다. ENERGY_MAX=100은 자연회복 상한이며 보유 상한(1000)과 다르다. 100 이상에서는 회복 시간을 누적하지 않고, 소비 후 100 미만이 된 시점부터 기존 6분당 1 회복을 재개한다. 저장·재접속·취소 환급은 초과분을 보존한다.
 
 ### 출시 무기 드롭 풀 (2026-09-10)
 

@@ -1,5 +1,57 @@
 # 런타임 UI 검증 — 원리와 실측 근거 (DungeonExplorers 전용)
 
+## 정예 등장 방어·마법저항 50% 약화 (2026-10-05)
+
+정예 생성 경로의 기존 공격력50% 약화에 `DUNGEON_ELITE_ENTRY_DEFENSE_BP=5000`을 추가했다. 실제 피해 계산에 쓰이는 물리 방어율·마법 저항률과 구형 방어/저항 메타데이터를 절반으로 낮추며, 0은 유지하고 정수 내림한다. 역할이 ELITE인 적에게만 한 번 적용하며 침략 정예도 같은 경로를 사용한다. 런타임 규칙의 필수 키·bp 범위 및 manifest140행을 함께 갱신했다.
+
+호스트 회귀2건은 정예·일반 부하·일반/보스 역할·침략 정예의 적용 경계, 공격력 약화 유지, 소수 bp 내림·0 방어 유지 및 HP·속도·상태이상 저항 보존을 검사했다. Maker 서버에서 실제 `BuildDungeonCombatEncounter`와 정의 DB를 사용해05:36:12 정예의 물리2400→1200bp·마법1200→600bp,05:36:13 일반의200/1000bp 유지,05:36:34 침략 정예의1200/1000→600/500bp를 확인했다. `ELITE_DEFENSE_NATIVE_PASS checked=7 defenseBp=5000`이 완료됐고 빌드 오류0을 확인했다. 이는 분리된 조우 생성 검사이며 실계정의 전투 승률 측정은 아니다.
+
+## 공유 보스 배치 진입과 owned 누락 복구 (2026-10-04)
+
+### 보스 승리 후 잘못된 패배·부상 안내 (2026-10-05)
+
+사용자 플레이의 05:03:17 `DE-OUTRO BEGIN winner=PARTY boss=true` 직후 05:03:18 `DE-LOSS INJURY_NOTICE`를 확인했다. `StageCommand`가 승패 없는 보스 미리보기·LIVE 로스터를 패배로 예약하고, 최종 승리에도 `ArmReturn`이 이를 해제한 것이 원인이다. 배치 미리보기와 미확정 유한 결과는 제외하며, LIVE는 최종 END를 소비한 `BeginOutro`→`ResolveReplayOutcome`에서만 확정한다. 승리는 예약을 폐기하고 실제 패배만 맵 복귀에서 최신 부상 투영을 읽는다. 확정된 일반/라이벌 패배와 서명된 손실 요약은 유지한다.
+
+수정 전 배치 미리보기의 잘못된 패배 예약을 회귀로 재현했다. 기존 마감·손실 검사에 미리보기 제외, 미확정 종료 제외, 실제 승리 outro 후 알림 없음, LIVE 패배의 이전 부상 배제·새 투영 반영·중복 방지, 확정된 유한 패배 보존을 추가했다. Maker에서 05:11:06 `BOSS_NOTICE_PENDING_PASS unresolved=true ready=false`와 05:11:07 `TRANSITION_DONE action=START_MANUAL_REPLAY layer=BASE screen=NODE`를 확인했다. 네이티브 LIVE 재생에 END/PARTY를 추가한 뒤 05:12:15 `DE-LOSS OUTCOME_DISCARDED winner=PARTY`·보스 승리 outro, 05:12:54 `BOSS_NOTICE_VICTORY_PASS pending=false notice=false`를 확인했다. 이 검증은 분리된 보스 DTO와 임시 presenter context를 사용하며 실제 계정 전투·부상 계산이나 보상 지급을 변경하지 않았다. 실계정의 보스 격파 전체 재현은 별도로 확인하지 않았다.
+
+수동 플레이어의 보스 노드 진입은 `pendingSharedBoss`·`preparedCombat`을 만들고 실제 참가를 `START_COMBAT`까지 미룬다. 첫 입장과 난입 미리보기는 분리된 Run에서 구성하며 현재 보스 HP·기존 참가자의 위치·HP를 표시한다. 실제 합류는 최신 슬롯 여유와 최종 세 칸을 검증하며 기존 전투 HP·RNG를 초기화하지 않는다. 오른쪽·아래쪽 참가 슬롯도 내 세 대원의 배치 입력을 사용하며, 공유 보스 배치는 일반 전투의 적 진영 절반 제한 대신 보스 칸을 제외한다.
+
+`ApplyManualCommand`의 임시 Run 발행은 JSON 전송본을 다시 읽지 않고 RAM 초안을 복사한다. JSON에서 빠질 수 있는 빈 owned/events/chargeRoots는 구형 상태 조회에서도 복구하며 기존 효과·쿨타임·누적값을 보존한다. 복사로 분리된 evolution·bossUnit 별칭도 실제 상태/유닛에 다시 연결한다. 새 전투 큐는 플레이어의 LIVE 재생 준비 확인 이후에만 전달하고 Run·보스·전투 ID를 대조한다.
+
+Maker의 21:51:28 `TRANSITION_DONE action=START_MANUAL_REPLAY layer=BASE screen=NODE` 뒤 21:51:48 `BOSS_NATIVE_UI_PASS ... preparing=true actors=10 localActors=3 uniqueEntities=true startEnabled=true timer=0`을 확인했다. 이 검사는 합성 스폰 DTO로 실제 배치 UI 풀·버튼·타이머를 확인한 것이다. 서버의 21:55:09 `BOSS_NATIVE_OWNED_PASS restored=true tickOwned=true effectsRetained=true`는 누락된 컨테이너를 복구하고 실제 TickOwned를 실행한 근거다. 호스트 회귀는 첫 입장·난입의 권위 불변, 오른쪽 최종 배치, 보스 칸 거절, 중복 참가 방지, 준비 전 큐 보류·커서 진행·최종 END, JSON 역복사 방지와 수신 ID 필터를 검사한다. Maker build Error 0을 확인했다.
+
+후속 조사에서 실계정의 22:25:02 `REPLAY_BEGIN ... rule=nil` → `DE-OUTRO BEGIN winner=nil` → `LEGACY_RESULT_ONLY`를 확인했다. `BuildRosterReplay`에 `simRuleVersion`이 빠져 현재 보스전도 결과 전용 분기로 들어갔다. 런타임·체크포인트·로스터에 규칙 버전을 유지하고 초기 기본값을 현재 v13으로 지정했다. 배치 미리보기는 LIVE가 아니며, 난입 재생 커서는 현재 공유 틱에서 시작한다.
+
+22:53:59 서버의 실제 `BuildRosterReplay`가 만든 분리된 검사 DTO(v13, SPAWN 4개)를 `Navigate`로 전달했다. 22:55:18 배치 진입 및 22:55:43 LIVE 진입의 `TRANSITION_DONE action=START_MANUAL_REPLAY layer=BASE screen=NODE` 뒤 `WAITING_FOR_CHUNK`를 확인했다. 실제 `ReceiveSharedBossReplay` RPC로 DAMAGE를 보낸 뒤 22:57:15 `BOSS_CURRENT_LIVE_PASS ... active=true cues=5 bossHp=590 waiting=true`를 확인했다(초기 HP 600). 22:57:17 서버 END 수신 뒤에만 `DE-OUTRO BEGIN winner=MONSTER boss=true`가 시작됐다. 이는 현재 로스터 생산→화면 재생→네이티브 RPC 수신→종료 큐 처리 검증이며 실계정의 보스 AI 전체 전투 재현은 아니다.
+
+23:00:45 네이티브 정책 검사에서 `BOSS_NATIVE_VISIBILITY_PASS remote=false walking=false arrived=true legacyActionsHidden=true`를 확인했다. 지도 초상화는 보스 노드·직접 인접 노드에서만 공개하고, 이동 중에는 출발 노드를 관측 기준으로 유지한다. 처치한 보스 초상화는 숨기며 수동 공략·틱 버튼을 제거했다. 호스트 회귀는 실제 공유 보스 사망·시간 상한의 패배 처리에서 두 연결 후퇴와 보스 잔여 HP 보존, 이동 완료 전 비공개, 현재 규칙의 재생 진입과 난입 틱 900을 검사한다. 후속 범위 50건 통과 및 Maker build Error 0을 확인했다.
+
+실계정의 보스 입장→배치 확정→서버 전투 종료→후퇴 전체 경로는 검증하지 못했다. 초기 시도에서는 같은 Maker를 사용하는 다른 작업이 Play를 종료하거나 NODE 이후 화면 소유권을 바꿨다. 분리된 전체 전투 초기화 probe도 완료 로그가 없어 통과로 간주하지 않는다. 초기 시작 버튼 probe는 실 Run이 없는 합성 UI에서 방어 조건에 막혔으며 실제 명령 성공으로 보고하지 않는다. 기존 combat_intro 회귀의 OnboardingPresentationGateLogic 미연결 1건은 이번 수정의 통과 검사에 포함하지 않는다.
+
+## 탐험 발자국 복제 이름 오류 (2026-10-04)
+
+사용자 로그의 `Footprint_EDGE_N27:N28_1`·`Footprint_EDGE_N28:N29_1`·`Footprint_EDGE_N14:N29_1`은 경로 키를 그대로 Entity.Clone 이름에 넣어 LEA-3021이 발생한 경로다. 내부 경로 키와 툴팁·캐시 결속은 유지하고, 엔티티 이름만 `MarkerSerial`로 발급한 `Footprint_<순번>`으로 바꿨다. 순번은 ResetSession 이후에도 증가한다.
+
+안전한 복제 이름만 허용하는 테스트 더블을 추가하여 수정 전 `Footprint_EDGE_N1:N2_1` 실패를 재현했다. 보고된 간선 세 개·역방향·구분 문자가 다른 키의 이름 충돌 방지, 같은 키 재사용·좌표/회전 갱신·원래 키의 hover 결속·ResetSession 후 새 이름을 검사한다. 이동 회귀의 EMPTY 노드 픽스처에는 현재 공용 보스 판정 포트도 명시했다.
+
+Maker Refresh의 build Error 0과 20:41:37의 `JOURNAL_SAFE_CLONE_PASS keys=4 unique=true reuse=true native=true cleanup=true`를 확인했다. 기존 UI 템플릿을 바인딩한 뒤 콜론이 있는 경로 키 네 개로 실제 네이티브 표식을 생성·재사용하고 검사 표식만 해제했다. 이 결과는 Clone·이름·이벤트 정리 검증이며 실계정의 전체 노드 이동·전투 왕복 재현이나 화면 육안 검증으로 확대하지 않는다.
+
+## 시간가속기 통합·상점 가격 (2026-10-04)
+
+승급·스카우트 즉시완료권을 시간가속기로 통합했다. 저장 ID는 `promotion_speed_ticket`·`promotion_speed_ticket_free`를 유지하며 구 스카우트 권을 출처별로 1:1 합산한다. 구 우편·상품 지급 ID도 같은 공용 잔액으로 연결하고, 지급 전의 이름·아이콘 조회도 공용 품목을 사용한다. 두 사용처 모두 1개를 소모하며 승급은 남은 시간과 무관하게 READY가 된다. 아이콘은 기존 승급권 RUID다. 현행 가격은 시간가속기 결정 2/토큰 2,000, 토큰 스카우트권 1,000, 외형 변경권 결정 10/토큰 5,000, 정원 확장 결정 5다.
+
+작성 메서드 기반 승급·마이그레이션·구 지급/표시 호환 13건, 스카우트 완료 6건·확인 팝업 4건·정책 및 구매 9건·추가 수령 정책 7건·작업 영수증 결속 4건이 통과했다(중복 실행 제외 43건). UIBuilder에서 ScoutInstantChip/ThemeIcon의 기존 승급권 RUID를 확인했고 lint Error는 0이다. Maker 최종 build Error 0을 확인했다. 20:16:31의 `TIME_ACCELERATOR_SERVER_PASS merged=11 idempotent=true originPreserved=true prices=6 cashGrant=1 tokenGrant=1 detached=true`는 분리된 서버 데이터로 합산 재실행·출처 보존·6개 가격·각 구매 1개 지급을 확인한 결과이며 실제 계정 구매를 실행한 검증은 아니다. 계정 로드의 `TIME_ACCELERATOR_MERGED amount=5`도 확인했다.
+
+Navigate(OPEN_SCOUT)의 TRANSITION_DONE은 확인했으나 후속 검사 전에 화면 소유권이 바뀌거나 Play가 종료돼 UI 실화면 검증은 완료하지 못했다. 초기 분리 구매 검사에서 정책 차단 코드에 잘못 전달한 OK는 빈 문자열로 정정한 후 위 성공 로그를 확보했다. 전체 로케일 감사·재생성 --check는 다른 로케일 파일의 기존 정렬·영문 빈 값·경로 문제로 통과하지 않았으며 변경한 품목/키에 해당하는 감사 오류는 0이다. 이 결과를 전체 출시 감사나 실계정 소비·보상 검증으로 확대하지 않는다.
+
+## 배치 준비 → 전투 시작의 배경 유지 (2026-10-04)
+
+같은 NODE 화면에 대한 ForceBase/SetScreen 재진입이 공통 Backdrop을 다시 켜고, BeginWithCompletion의 Stop/ApplyCombat이 던전 배경을 복원·재적용하던 경로를 제거했다. 준비 세션의 보드와 테마는 유지하며 이전 재생 작업·타이머만 정리한다. 실제 화면 이탈·다른 세션·다른 테마는 기존 해제와 초기화를 유지한다.
+
+작성 메서드 기반 시작·인트로·세션 해제 회귀 8건과 테마 유지·보스 조명 교체·기본 렌더러 복원 회귀 4건이 통과했다. 전체 기존 파일 실행에서는 별도 튜토리얼 게이트 포트와 던전 선택 BackgroundClip 변경을 반영하지 않은 테스트 픽스처 실패가 있어 전체 통과로 보고하지 않는다.
+
+Maker Refresh 후 build Error 0을 확인했다. 합성 준비 preview와 replay를 실제 Navigate(START_MANUAL_REPLAY) 경로로 전달하고 BASE/NODE의 TRANSITION_DONE을 확인했다. 19:37:21의 `CHK-PREPARED-HANDOFF-STABLE DONE samples=120 failures=0 enableChanges=0 active=true preparing=false layer=BASE screen=NODE`는 전환 전후 NodeScreen·PlacementBoardRoot의 활성 상태, 공통 Backdrop 비활성, 동일 배경 ImageRUID를 확인한 결과다. `PREPARED_SCENE_REUSED`와 `COMBAT_RETAINED`도 확인했고 해당 구간 실행 Error는 0이었다. 실제 계정의 START_COMBAT·전투 계산·보상 지급을 실행한 검증이나 육안 프레임 녹화는 아니다. 첫 합성 replay는 인트로 이후 첫 cue가 END라 즉시 종료돼 표본 구간에 지도 복귀가 포함되었으며, 유지 판정에는 CELL_MOVE 뒤 늦은 END를 둔 후속 실행만 사용했다.
+
 ## 스카우트 무료권·지역 정책 (2026-10-03)
 
 `scout_regional_policy_regression.py` 9건과 `scout_regional_claim_regression.py`의 신규 4건은 실제 작성 메서드로 무료 우선·차원결정 출처 무관 유료 지급·토큰 무료 지급·TRUE/nil/예외 차단·늦은 콜백·중복·환불·저장 실패 복구·자연 수령·가속 차단·시간 갱신 버튼 상태를 검증한다. 기존 시작 비용 5건과 완료 시각 4건도 통과했다. 호스트 PolicyService 응답은 명시적인 대역이다.
@@ -414,3 +466,140 @@ _ExpeditionMaintenanceUILogic:Open()              -- 뷰 내용 구성
 ### 정비·던전 선택 배치 보정 검증
 
 OPEN_MANAGEMENT 완료 후 탭 TouchArea와 필터의 월드 좌표 간격은 12.2505로 양수였다. OPEN_DUNGEON_EXPEDITION 완료 후 안내문과 첫 행 간격은 45.5719로 양수, 일반 행은 이름과 지형·권장 전투력만 표시했다. MUTATION 선택에서 비개방 1·2·5번은 Button.Enable=false, 비개방 요일만 표시, 이름 빈 문자열·요약 비활성, SelectDungeon 호출 뒤 선택 불변이었다. 회색 표면 RUID는 d3c485285afd4d8b9b2c0cbbfd8bd88c였다. 개방 DUN_MUT_SNOW 선택 후 난이도 편집은 active=true·inside=true, 설명과의 간격 8.8204였다. 설명의 엔진 계산 높이 98.13이 확보한 108 안에 들어가 fits=true를 확인했다. 최종 Maker 빌드 오류 0(경고 48), 해당 새 실행 로그 오류 0. 물리 마우스 입력과 스크린샷 육안 검사는 수행하지 않았다. dispatch_closed_day_regression.py는 비개방/개방/일반 행 재사용·클릭 거부·초기 nil 목록을 검증한다.
+
+## 정비 갤러리 프로필·음악 재배정 검증 (2026-10-04)
+
+`patch_maintenance_gallery_profile.cjs`는 좌측 카드의 아바타·잠재력 별을 1.3배로 확대하고 이름 글자를 28로 키운다. 처음에는 자식 초상화만 옮겨 부모의 120 높이 마스크가 하체를 잘랐다. 최종 배치는 부모 마스크를 139로 확장하고 위 경계를 유지하며 초상화 전체를 이름 띠 위에 둔다. UIBuilder 재적용 경로에도 같은 패치를 연결했다.
+
+Maker에서 Navigate(OPEN_MANAGEMENT)의 MODAL/MANAGEMENT 전환 완료 뒤 `MAINTMASK_FINAL_DONE checked=8 pass=true owner=MODAL/MANAGEMENT`를 확인했다. 8개 가상화 카드의 실제 GetWorldCorners로 초상화 사각형의 마스크 내부 포함과 이름 띠 위 배치를 검사했으며, 같은 검증 구간의 실행 오류는 0이다. 앞선 검사 스크립트에는 Name 자식을 중복 조회한 오류가 한 번 있었고, 경로를 바로잡은 재실행 결과만 최종 근거로 사용했다. 이는 픽셀 단위 육안 판독이나 물리 클릭 증거가 아니다.
+
+우측 퀵 패널은 `name=신중한 케라`, 생성 이름 `대담한 Hael`, 개명 상태 `Hael`, 성격·외모 버튼 숨김, 숫자 스탯 숨김, 육각형 스트립 36개를 로그로 확인했다. 좌측 8개 카드 이름은 접두사 없이 표시됐고 글자 28·아바타/별 배율 약 1.3·별 y −93을 확인했다. 레벨 앵커는 좌측 상단 (0,1)이다. 이름 표시는 기존 nameSource=CUSTOM을 재사용하며 검증에서 실제 이름 변경 거래를 실행하지 않았다.
+
+음악은 HOME=MAPLE_HOME(기존 관리 곡 `8d329b0f7c38425ea3865dd805facea9`), APPEARANCE=APPEARANCE_CHUCHU_LOBBY(이전 홈 곡 `6b68d1ba391643fab60cd5f726cad64c`)이다. Navigate(OPEN_APPEARANCE) 완료 후 해당 상태·RUID, Navigate(OPEN_MANAGEMENT) 완료 후 HOME 복귀 로그를 확인했다. 실제 가청 청취를 완료했다는 의미는 아니다.
+
+관련 호스트 회귀 6건(음악 경로 1, 이름 표시 1, 신규 음악/카탈로그 2, 레이더/마스크 2)과 UIBuilder lint의 오류 없는 쓰기를 확인했다. 최종 Maker 빌드 오류 0·경고 74다. 전체 game_audio_integration_regression의 별도 7개 실패는 BGMStateLogic·UIPresentationFeatureCatalogLogic·BGMTrackData를 변경 전 HEAD 내용으로 읽는 대조에서도 동일하게 재현됐으며, 이번 음악 재배정의 통과 근거와 구분한다.
+
+
+### 후속 갤러리 크기·상세 진입 보정
+
+카드 이름은 28에서 23.8로 15% 축소했고 레벨은 좌측 상단 앵커·피벗 (0,1), 위치 (10,-6)으로 옮겼다. 우측 초상화·별·이름·레이더·상세 보기 버튼은 모두 직전 배치보다 20px 위로 이동했다. 상세 보기 버튼의 직렬화 Scale/UIScale은 0.4를 유지한다. 안전 영역 가로 확장 전 표시는 370×68, 입력 영역 높이는 88이며 가로 확장 후에도 버튼/패널 폭 비율은 370/430이다.
+
+Maker Navigate(OPEN_MANAGEMENT)의 완료 로그 뒤 `GALLERYFINAL2_BUTTON`은 panel=543.8919, visual=468×68, ratio=0.8604651, scale=0.4, enabled=true를 확인했다. Avatar y=253, AbilityRating y=106, Name y=40, Radar y=-150, Detail y=-359와 카드 글자 약 23.8·레벨 위치 (10,-6)·입력 높이 88을 로그로 확인했다. `GALLERYFINAL3_CARD_STAYS ... screen=MANAGEMENT`는 같은 카드에 ButtonClickEvent를 두 번 전달한 뒤의 결과다. 우측 Detail의 ButtonClickEvent만 전달한 뒤 `TRANSITION_DONE action=OPEN_MEMBER_DETAIL layer=MODAL screen=MEMBER_DETAIL immediate=true`와 `GALLERYFINAL3_END ... mode=DETAIL tab=OVERVIEW`를 확인했다. 두 검증 구간의 실행 오류는 0이다. 콜백 및 상태 검증이며 물리 마우스 입력이나 픽셀 육안 판독 증거는 아니다.
+
+첫 안내의 OPEN_MAGE_DETAIL은 `MANAGEMENT.DETAIL:char-mage`를 사용해 마법사 선택 후 우측 상세 보기 버튼으로 강조와 바인딩을 옮긴다. 한국어·영어 안내도 같은 경로로 바꿨다. 실제 신규 계정의 전체 안내를 플레이한 검증은 아니며, 해당 선택·대상 전환·상세 진입은 작성된 메서드의 호스트 회귀로 검증했다. 갤러리 기하 회귀 3건과 온보딩 순서·진입 회귀 6건 통과, 최종 Maker 빌드 오류 0·기존 경고 74를 확인했다.
+
+
+### 정비·창고의 미선택 진입 (2026-10-04)
+
+등록된 OPEN_MANAGEMENT/OPEN_WAREHOUSE 진입, MANAGEMENT 내부 탭·창고 분류 변경 및 ManagementAdapter의 방문 복귀는 대원/장비/성장 아이템 선택과 상세 DTO를 비운다. BuildDynamicSelections와 SelectEquipmentCategory는 첫 항목·장착 장비를 자동 선택하지 않는다. SelectedGrowthSlotIndex=0은 미선택이며 같은 탭의 데이터 갱신은 직접 선택했던 아이템 ID만 유지하고 그 아이템이 사라지면 비운다. 명시 대원을 전달하는 MEMBER_DETAIL/외모 편집의 대상은 유지한다.
+
+Maker Navigate의 MODAL/MANAGEMENT 완료 뒤 BROWSE_EMPTY_GALLERY는 id=빈 값·quick=false·members=8·loading=false, 카드 ButtonClickEvent 뒤 BROWSE_EMPTY_PICKED는 선택 ID·quick=true였다. 교관/캐릭터 버튼 왕복과 홈/정비 재진입은 각각 BROWSE_EMPTY_TAB_RETURN/BROWSE_EMPTY_REENTER에서 id=빈 값·quick=false였다. 우측 Detail 버튼으로 MEMBER_DETAIL 진입 후 실제 Back 콜백의 RESTORE_L_HISTORY와 HISTORY_RESTORED location=MANAGEMENT 완료를 확인했고 BROWSE_HISTORY_RETURN은 id=빈 값·quick=false·loading=false였다.
+
+창고는 BROWSE_WAREHOUSE_ENTRY에서 item=빈 값·panel=false, 실제 SelectItem 콜백 뒤 panel=true였다. WEAPON→ARMOR→WEAPON은 CATEGORY_RETURN item=빈 값·panel=false였다. CONSUMABLE 진입은 count=2·selected=0·panel=false였고 SelectGrowthSlot(1) 뒤 selected=1·panel=true, MATERIAL→CONSUMABLE 복귀는 selected=0·panel=false였다. 홈에서 창고 재진입한 REENTER도 item=빈 값·selectedGrowth=0·panel=false·storagePanel=false였으며 세 Maker 검증 구간의 실행 오류는 0, 최종 빌드 오류 0·기존 경고 74다. 버튼 이벤트/등록 콜백·엔진 상태 확인이며 물리 마우스 클릭 검증은 아니다.
+
+owned_item_catalog_visibility_regression.py의 MaintenanceBrowseSelection 신규 4건은 미선택 유지·직접 선택 보존·탭 이동·장비 분류·아이템 재정렬/제거·구형 방문 선택 무시를 검사하여 통과했다. 전체 파일의 기존 3건은 테스트 대역의 _SlicedButtonPresentationLogic/HandleChildSkillMutationResult/_InventoryOperationCatalogLogic 누락으로 실패하며, 변경한 7개 유지보수 소스를 HEAD로 읽는 대조에서도 같은 3건이 재현됐다. 신규 선택 회귀와 Maker 결과를 전체 파일 통과로 확대하지 않는다.
+
+
+### 흰색 상세 바탕 유지·카드 아바타 추가 이동
+
+미선택 진입의 의도는 바탕 숨김이 아닌 내용 비움이다. `SetQuickContentVisible`은 정비 Quick 루트와 흰색 배경을 유지하고 초상화·이름·레벨·별·그래프·상세 버튼만 선택 여부로 표시한다. Quick 전체를 순차 채움/등장 대상으로 올리지 않는다. 창고 CurrentPanel과 GrowthItemTooltip도 루트/배경을 유지하며 이름·아이콘·능력치·각인·설명·작업 버튼만 숨긴다. 텍스트와 배경을 공유하는 GrowthItemTooltip에서는 TextGUIRendererComponent만 선택 여부로 켜고 SpriteGUIRendererComponent는 유지한다.
+
+왼쪽 카드의 Portrait 위치는 y 1.5→-4.5로 6px(확대 높이 130의 약 5%) 내렸다. 부모 마스크는 그대로 유지하며 초상화 중심은 카드 기준 y 34, 발 기준선은 이름 띠 상단 y -31이다. 빌더의 재적용 경로도 같은 위치를 보존한다. 기하 회귀 3건과 미선택/흰색 바탕 회귀 5건이 통과했고 UIBuilder lint 오류 0을 확인했다.
+
+Maker OPEN_MANAGEMENT 완료 뒤 FRAME_GALLERY2_EMPTY는 frame=true·sprite=true, name/avatar/radar/detail=false·선택 ID 빈 값이었다. 카드 이벤트 뒤에도 frame=true를 유지하면서 name/radar=true였고 Portrait y=-4.5·scale 약 1.3을 확인했다. OPEN_WAREHOUSE 완료 뒤 FRAME_WAREHOUSE2_EMPTY는 frame/sprite=true, title/icon/stats/engraving/dismantle=false였고 아이템 선택 뒤 frame=true·title/icon=true였다. 별도 FRAME_STORAGE3는 소유권 MANAGEMENT·GROWTH_ITEMS에서 frame/sprite=true, name/icon/desc/action=false를 확인하고 아이템 선택 뒤 frame=true·name/desc=true 및 DONE을 기록했다. 정비·소모품 최종 검증 구간 실행 오류 0, 빌드 오류 0·기존 경고 74다. 첫 검사 스크립트는 Quick에 없는 CanvasGroupComponent를 조회해 중단됐으며 nil을 확인한 재실행만 성공 근거로 사용했다. 실제 마우스 클릭과 픽셀 육안 판독 증거는 아니다.
+
+
+### 2026-10-04 스카우트 확인창·임무 배경 입력 검증
+
+`Navigate("OPEN_SCOUT", "")`의 16:18:23 `TRANSITION_DONE layer=MODAL screen=SCOUT` 이후 `SCOUT_FINAL_OWNER=SCOUT`을 확인했다. 16:18:27 실제 시작 버튼의 ButtonClickEvent 콜백은 `SCOUT_CONFIRM`과 `스카우트를 보내시겠습니까? / 스카우트권 / 1장이 소모됩니다.`를 표시하고, 아니오 콜백 뒤 `pending=false`였다. 빈 슬롯은 `icon=false`, 안내 문구 한 줄, y −12였다. 16:12:30 시작 확인창의 ScoutPanel=true·기존 Panel=false와 상단 권 아이콘 일치를 확인했다.
+
+16:13:24 격리한 클라이언트 작업 `SCOUT_UI_VERIFY`로 탐색 UI를 검사했다. 대원 아이콘=true·시작 버튼=false·즉시완료 버튼=true, x=0, `대원을 탐색중입니다.` 다음 줄 남은 시간이었다. 실제 즉시완료 버튼 콜백이 `대원 탐색을 즉시 완료하시겠습니까? / 즉시완료권 / 1장이 소모됩니다.`와 상단 즉시완료권 아이콘을 표시했다. 취소 뒤 원본 snapshot과 슬롯을 복구했고 PendingInstantScoutJobId는 빈 값이었다. DataRef 객체의 직접 동등 비교는 RUID 일치 판정에 쓰지 않았다. 16:14:08 ImageRUID.DataId를 읽어 빨간 안전 버튼 `580795061026453ab8799b90fd1acbb4`를 확인했다. 시작 질문·권 이름·소모 문구의 네이티브 텍스트 필요 너비/높이는 각 Rect보다 작았다. 계정의 예/권 소비·서버 저장은 실행하지 않았고, 기존 요청 연결과 확인 시점 재검사는 호스트 회귀 4건으로 검증했다. 기존 지역 정책 countdown 회귀도 1건 통과했다.
+
+임무 창은 15:46:47 `Navigate("OPEN_OBJECTIVES", "")` 완료 후 `OBJECTIVE_BG_STATE owner=OBJECTIVES windowButton=false catchesInput=true`를 확인했다. 탭·닫기 버튼은 유지했고 AchievementTab→ACHIEVEMENT·QuestTab→QUEST 콜백 로그가 남았다. 배경 자체에는 버튼 색상 전환이 없다. UIBuilder 정적 검사에서 슬롯 버튼 너비 300/터치 높이 88·기존 시설 Panel UUID 보존·ScoutPanel 무버튼 배경·임무 Window RaycastTarget=true를 확인했다.
+
+Maker 빌드 오류 0건(경고 74건). 이번 스카우트 키 8개는 공식 로케일 라우팅의 LocaleEconomyData에 등록했으며 해당 키·본부/경제 카탈로그의 번역 검사 실패는 없다. 전체 로케일 감사에는 다른 화면의 기존 정렬·미번역 등 87개 실패가 남아 전체 통과로 보고하지 않는다. 확인 스크립트의 초기 화면 소유권 불일치 관찰과 잘못된 GetPreferredWidth/Height 무인자 호출 결과는 근거에서 제외했다.
+
+
+### 2026-10-04 소모품 출처 접두사 제거·제한 사용자 상세 수량
+
+무료/유료 ID 쌍은 스카우트권·스카우트 즉시완료권·승급 즉시완료권·전승 보조제·혼돈 주문서·정제석 6종이다. `_free` GrowthItemCatalogData의 이름/설명은 기본 ID 행과 동일한 키를 쓰고, 기존 RuleCodexEntryData ITEM 6행은 그 두 필드만 투영했다. 일반 상점/지갑/상품 지급/Entitlement/호환 free_name 문구도 접두사 없이 표시한다. ResourceLedgerData·드롭 CSV 해시·PaidRandomConsumablePolicyLogic 해시와 가격·실제 grantItemId·지급량·기타 경제 필드가 작업 전과 동일함을 호스트로 확인했다. 기준 자료는 시스템 임시 폴더의 `codex-neutral-consumable-before-20261004.json`이며 영구 근거로 강제 추가하지 않았다.
+
+17:25:09~10 Maker의 실제 GrowthItemCatalogLogic 이름/설명 조회에서 6종의 기본/무료 이름·기능 설명이 동일했고, RewardAcquireCardPresenterLogic.BuildCards의 6개 무료 ID 이름에도 접두사가 없었다. CountsText는 정상 정책에서 `보유 5개 / 보유 9개`, 확정된 제한 상태에서 `무료 3 · 유료 2 / 무료 5 · 유료 4`였다. SelectCost의 합성 입력 결과 free=3·paid=1로 무료 우선 계획을 확인했으며 실제 권을 차감하지 않았다.
+
+초기 실제 화면 probe는 HoverArea가 없어 LEA-2007을 냈다. UIBuilder로 기존 툴팁 부품 8개를 복구하고 프로젝트 빌더 정책에서 누락 시 자동 복구하도록 했다. 이어 발견된 권 툴팁의 `차원결정` 잘못된 명칭은 BuildTicketText의 `ui.random.tooltip_paid/free` 2개 전용 키로 수정했다. 이 두 실패 관찰은 완료 근거에서 제외한다.
+
+최종 로그는 `ITEM_DISPLAY_FINAL_BEGIN`(17:32:50)과 Navigate OPEN_SCOUT의 TRANSITION_DONE layer=MODAL screen=SCOUT, `ITEM_DISPLAY_FINAL_OWNER=SCOUT`(17:32:53) 이후를 사용한다. 정상 상태(paidAllowed=true)는 두 칩의 hover=false·tooltip=false, API true에 대응하는 READY+paidAllowed=false 합성 상태는 hover=true·tooltip=true와 `유료 2개\n무료 3개` / `유료 4개\n무료 5개`였다. 17:32:54 6종의 중립 이름 equal=true·상태 복구 restored=true를 확인했다. 최종 구간 Error는 없고 Maker 빌드 오류 0건·경고 74건이다. 물리 마우스 이벤트·실제 API 호출 국가 판정·계정 권 소비·저장 검증으로 확대하여 주장하지 않는다.
+
+관련 기존 정책 UI 호스트 회귀 7건 통과 후, 명칭 수정이 닿는 hover/tap/갱신/해제 사례를 추가 재실행해 1건 통과했다. 빌더 메모리 검사에서 부품 제거 후 복구·기존 칩 UUID 유지·숨김 기본값·재적용의 동일성을 확인했다. 전체 도감 생성기는 다른 LocaleOperationsData/LocaleAdventureData의 기존 정렬·EN 누락으로 실행 전 차단되었으므로 전체 생성/도감 검사를 통과했다고 보고하지 않는다. 이번 경제 이름·설명·KO source·키 등록 감사 실패는 0건이고 전체 로케일 감사의 다른 87개 실패는 별도 작업으로 남는다.
+
+
+### 2026-10-04 던전 테마 BGM 음원 공유
+
+BGMTrackData의 THEME_FOREST/SNOW/LAVA/RUINS/CANYON 5행은 협곡 음원 `7586bf26fa90474fa04bf5d4204c30ce`·시작 0초를 사용한다. 5개의 stateKey·trackId와 테마 선택 코드는 유지했고, 유적의 이전 시작 10초만 새 음원에 맞춰 0초로 바꿨다. 테마 외 행·음량·가중치·활성화 여부를 보존했다.
+
+Maker 18:33:53 `THEME_MUSIC_BEGIN ready=true states=20`과 5개 `THEME_MUSIC_SLOT`에서 서로 다른 MAPLE_THEME_* ID·동일 RUID·start=0을 확인했다. 18:33:54 THEME_FOREST 재생 선택 로그 이후 18:33:56 5개 `THEME_MUSIC_SELECTED`의 CurrentState가 각 테마로 바뀌며 CurrentRuid·PlaybackStartSeconds는 동일했고 기존 HOME을 복구했다. UI 화면을 직접 열거나 실제 던전 진행·가청 청취를 검증했다고 주장하지 않는다. 관련 호스트 3개 사례(시작 위치/반복의 향후 개별 설정 지원, 잘못된 시작 위치 거절·5행 보존, 로딩 종료 후 5테마 선택) 통과·Maker 빌드 오류 0건이다. 초기 로딩 사례의 호스트가 전역 화면/로딩 필드만 바꾸고 명시적인 BGM 포트를 보내지 않아 실패했으며, 현재 Coordinator/Loading 생산자와 같은 ApplyNavigation/SetLoadingMode 입력을 연결한 뒤 재실행했다.
+
+
+### 2026-10-04 초기 로딩 95% 부근 막대의 중간값 제거
+
+SetProgress가 FillAmount=ratio를 쓴 다음 ImageRUID/카탈로그 조회를 거쳐 `(100+1972*ratio)/2172`를 다시 쓰고 있었다. ratio=0.95의 보정 전 값은 실제 본체에서 `(2172*0.95-100)/1972=0.9956389`에 해당한다. 렌더러 속성 setter와 조회 사이의 상태를 관찰하는 회귀가 수정 전 `renderer saw 2 fills for one update`로 실패했고, 지역 변수에서 계산한 뒤 최종 값을 한 번만 쓰게 변경한 후 통과했다. 화면에서 발생한 0.5초의 실제 중간 프레임까지 포착했다고 주장하지 않는다.
+
+관련 호스트 4건 통과: 한 갱신의 보정 전 값 비노출·95/99/100 및 다른 그림, 낮은 후속 값의 진행률 되돌림 금지, 마지막 레이아웃 준비 전 99% 유지, 그림 여백/퍼센트/진행률 일치. Maker 빌드 오류 0건·경고 74건. 실제 Play의 STARTUP 로그는 19:02:35 FINISH_START 약 97.02%→REVEAL/암전으로 완료했다. 부착 시점에는 첫 로딩이 끝나 연속 tail sampler의 samples=0 결과는 성공 근거로 쓰지 않았다. 초기 Play 전환 중 unavailable 실행은 미실행으로 구분했다.
+
+19:04:16 네이티브 바에 95/99/100을 순서대로 전달한 격리 검사에서 FillAmount는 0.90856355/0.94488031/0.95395947, 본체 진행률은 0.95000002/0.99000001/0.99999998, 텍스트는 95%/99%/100%였다. anchoredPosition.x=0·RectSize.x=1824는 세 값에서 동일했다. 이 검사는 초기 로딩이 끝난 뒤 숨은 부품의 수치 검사이며 시각적 프레임 재현으로 확대하지 않는다. 원래 진행률·FillAmount·텍스트·바 활성 상태를 복구했다.
+
+
+### 2026-10-04 버튼 호버 효과음 비활성화
+
+AudioCueData의 `UI_HOVER`(짧은 UI 클릭음, RUID `1fa0de3717d94d6392bf15890ef5f2e7`) 한 행의 enabled만 false로 변경했다. 같은 cue를 쓰는 pointer enter/휠 요청은 기존 AudioCueLogic.enabled 게이트에서 재생하지 않으며 이벤트 상태 추적·툴팁·클릭/드래그/확정 소리는 유지한다. 다른 cue 행·필드는 동일하다.
+
+기존 동적 버튼 연결/중복 방지/구독 해제 호스트 회귀 1건 통과. 별도 실제 authored UIAudioFeedbackLogic.BindTree의 합성 엔티티 hover 콜백을 실행해 소리 0회·UI_HOVER 직접 요청 false·UI_CLICK_PRIMARY 1회·해제 후 구독 없음도 확인했다. 실제 청취나 물리 마우스 검증으로 확대하지 않는다.
+
+Maker Refresh의 Build Console에는 이번 CSV 수정과 별개인 MonsterSkillCatalogLogic.PreviewNumber의 nested string.gsub 타입 오류(LEA-1103, string/integer) 2건이 나타나 추가 런타임 검증을 중단했다. 해당 별도 카탈로그 작업은 변경하지 않았고 Maker를 edit 상태로 돌려 놓았다. 이번 작업에서 빌드 오류 0건을 주장하지 않는다.
+
+
+### 2026-10-04 테마별 전투 바닥 교체
+
+전투 대기·전투의 COMBAT_BACKDROP를 숲 A_claude/02_forest.png(cd4c79afc9174f04bd8c54215ce5ccc6), 협곡 A_claude/01_canyon.png(f6cc23f540b04d9c94944b942805f784), 용암 사용자 지정 B_codex/02_forest.png(6b9700273e284db8ae6896caf2490288)로 등록했다. 모두 D3vBO 그룹 저장소에 원본 PNG를 업로드했다. 노드 탐험 MAP_BACKDROP는 보존하며 전용 전투 행이 없는 테마는 기존 배경을 쓴다.
+
+작성 메서드 기반 회귀 4건(전 등급·테마 별칭·대기/전투 공유, 준비 장면 유지, 보스 조명, 종료 복원)이 통과했다. 전체 테마 회귀의 기존 던전 선택 취소 픽스처 실패는 이전 BackgroundClip 변경과 불일치하며 전체 통과로 보고하지 않는다. 최신 Maker Refresh는 Stop 직후 Play가 다시 켜져 unavailable을 반복 반환했다. 이전 공용 숲 단계의 COMBAT_APPLIED 로그는 최종 테마별 변경의 실행 증거로 사용하지 않는다. 후속 아래 명령 응답 경로 검증에서 최신 Refresh와 숲 준비→재생 배경 유지, 협곡·용암 준비 화면의 엔진 ImageRUID 확인을 완료했다.
+
+
+### 2026-10-04 명령 응답 경로의 준비 보드 유지
+
+직접 Navigate 검증에 앞선 실제 SupportPresentCommandResult의 REPLAY 응답 분기가 ReleaseCombatPresentation을 호출해 준비 보드·NODE·테마를 해제하던 경로를 수정했다. 지도 활동 정리는 유지하며 새 준비/재생의 보드 초기화는 기존 재생 시작부가 판단한다. 정산 등 실제 이탈의 해제도 유지한다. 작성 메서드 회귀의 신규 명령 응답 검사는 수정 전 prepared screen teardown으로 실패했고 수정 후 기존 시작·인트로·세션 검사를 포함해 9건 통과했다.
+
+Maker Refresh 빌드 오류 0. START_MANUAL_REPLAY 준비 진입의 BASE/NODE 전환 완료 뒤, 원래 설치된 지도 context를 복사하고 요청 phase/bridge 포트만 격리해 합성 START_COMBAT 응답을 실제 SupportPresentCommandResult로 전달했다. 20:50:41 REPLAY_STAGE_HANDOFF·PREPARED_SCENE_REUSED·COMBAT_RETAINED·TRANSITION_DONE·INTRO_COMPLETE에 이어 20:50:43 COMMAND_CHECK samples=120 failures=0 art=cd4c79afc9174f04bd8c54215ce5ccc6 active=true preparing=false layer=BASE screen=NODE를 확인했다. 엔진 활성/가시성 계층, 배경 RUID, 조상 CanvasGroup 알파를 전환 전후로 검사했고 원래 context는 즉시 복원했다. 해당 최종 구간 실행 오류 0이며 실제 계정 START_COMBAT 요청·저장·보상 지급이나 픽셀 녹화 검증은 아니다.
+
+첫 검사에서 NodeScreen에 없는 CanvasGroup을 직접 읽은 오류와, 합성 replay의 빈 drops 배열 재인코딩 오류는 성공 근거에서 제외했다. 검사 타이머는 Play 종료로 정리했고, CanvasGroup이 존재하는 조상만 검사하며 빈 drops 필드를 생략한 재실행만 최종 증거로 사용했다.
+
+20:52:08 협곡 준비 Navigate 완료 후 20:52:34 CANYON_ART layer=BASE screen=NODE art=f6cc23f540b04d9c94944b942805f784 visible=true, 20:52:35 용암 준비 Navigate 완료 후 20:52:57 LAVA_ART layer=BASE screen=NODE art=6b9700273e284db8ae6896caf2490288 visible=true를 확인했다. 세 테마 카탈로그의 실제 반영 확인이며 협곡·용암의 실전 전투·육안 이미지 품질 검증은 아니다. 최종 빌드 Error 0, 20:50:40 이후 최종 검증 구간 실행 Error 0이다.
+
+### 2026-10-04 던전 지도 대원 체력 연출
+
+좌측 카드의 Sliced 체력바에 기존 UIFilledProgressBar 회복/피해 잔상을 연결하고, 표시용 currentHp/maxHp 차이를 전투의 DamageNumberPresenterLogic 글꼴·상승·축소·페이드로 표시한다. 최초 기준값·최대 체력 변경은 숫자를 만들지 않으며 반복 snapshot과 세션 종료를 정리한다. 관련 호스트 회귀 7건(지도 회복/피해/연속 변경·종료, 실제 서버→클라이언트 표시 DTO, 기존 전투 회복, 공용 게이지 복구)이 통과했다. Maker 최신 빌드 Error 0.
+
+21:58:32 OPEN_MANUAL의 MODAL/MANUAL_DUNGEON 전환 완료 뒤, 읽기 응답 context만 일시 격리하고 합성 체력 DTO를 실제 PresentManual 포트에 전달했다. 21:59:13~14의 MAP_HP_NATIVE 로그에서 최초 50% 폭 77, 초록 +22(RGBA 0.35/1/0.6), 빨간 -32(1/0.35/0.28), 피해 잔상 폭 110.88→94.54→61.60, 중복 표시의 숫자 추가 없음, ClearMapHpPresentation 뒤 숫자 없음·애니메이션 비활성화를 확인했다. context는 DONE restored=true로 복원됐고 이 검사 구간 실행 Error 0이다. 회복의 첫 네이티브 관찰은 이미 최종 폭 110.88이므로 중간 프레임 확인으로 주장하지 않으며 회복 곡선은 호스트 회귀로 확인했다. 실제 야영/이벤트 계정 명령·저장·픽셀 영상 검증은 아니다. 이후 회복 중간값 추가 실행은 Maker가 편집 모드여서 unavailable로 미실행됐으며 성공 근거에서 제외한다.
+
+### 2026-10-04 조우 잠금 경고와 발자국 방향·밀도·문구
+
+유휴 잠금 복구가 SQUAD 조우와 LiveAuto JobId의 정상 입력 잠금을 오인하지 않도록 제외했다. 노드 배지는 최근 공개 구간 방향으로 회전하고 핏방울은 역회전으로 똑바로 유지한다. 긴 간선 띠의 12개 제한을 제거했으며 회색 띠는 내 최근 이동 방향을 우선한다. 툴팁 첫 문장은 내 흔적/상대 선명·흐릿·시기 미상을 간결하게 구분한다. 미감지 경로는 추가 공개하지 않는다.
+
+호스트 journal 회귀 40건과 live trace age 2건의 최종 사례별 검사가 통과했다. 최초 전체 실행의 기존 대역 누락(Publish/ObserveManual) 6건 및 후속 실행의 BloodDrop UITransform 대역 누락 1건은 대역 보완 후 실패한 사례를 재실행해 통과했다. 다른 게임 구현을 바꿔 우회하지 않았다. Maker Refresh 및 Play 후 Build Error 0.
+
+22:40:44 OPEN_MANUAL 전환 완료 뒤 격리된 실제 SupportPoll에서 22:43:10 ENCOUNTER_LOCK polls=5 recovered=0, 조우 해제 후 STALE_LOCK recovered=1을 확인했다. 이후 Maker 종료로 첫 발자국 검사는 중단됐으며 성공 근거에서 제외한다. 다시 22:46:43 MODAL/MANUAL_DUNGEON 전환 완료 후 공개 그래프·흔적 합성 DTO를 실제 RenderFootprints에 전달했다. 22:47:48 RED nodeRotation=-225 edgeRotation=-45 steps=28 bloodRotation=225, GREY rotation=-45 color=RGBA(0.650,0.650,0.650,1.000) traces=3 및 네 종류의 한국어 문장을 확인했다. SECOND_DONE ok=true restored=true error=nil 뒤 표식 세션을 정리했다. 해당 구간 실행 Error 0이며 실제 계정 조우 명령·저장·물리 hover·픽셀 영상 검증은 아니다. 메이커는 편집 모드로 종료했다.
+
+
+### 2026-10-05 발자국 공용 틱·무방향 간선 표시·연결 구간 삭제
+
+createdTick/expiresTick과 ageTicks로 공용 elapsedTicks를 사용한다. 기본 30틱, 최저 20틱(테마 전), 기존 행동·고갈·테마·스킬 단위는 10틱으로 환산하며 0~20틱은 RECENT, 21틱부터 OLD다. 매 AdvanceDungeonTick에서 원본과 intel을 정리하고 RAM 경계 실패 시 참조까지 복원한다. 발견한 무방향 segment 끝점은 정렬해 전달하며 실제 from/to는 등급으로 제한한다. REMOVE_TRACE는 현재 노드에 연결된 자기 구간의 양 끝 원본만 지운다. UI는 24×40, 보폭 기준 64, 간선 옆 오프셋 0, 최대 12개를 사용하며 반복 구간의 중복 노드 발자국 이미지를 숨긴다.
+
+호스트 최종 사례별 회귀 49건(journal 40, live tick age 2, 신규 tick/표시/삭제/호환/롤백/설명 7)과 저장 코덱 19항목이 통과했다. 최초 48건 실행은 신규 presence 입력에 hiderSense가 빠져 방향 등급이 된 1건만 실패했고 입력 보완 후 해당 실제 메서드 재검사가 통과했다. 스킬 설명의 서버 전용 GetInteger를 클라이언트에서 읽어 0틱이 된 실행을 발견해 public ExpeditionPresentationRuleData 환산으로 수정했다. 이후 public/server 환산 일치 및 -10/-20틱 설명 회귀를 추가했다. 최신 Maker Refresh/Play 후 Build Error 0.
+
+05:56:13 서버 합성 run의 TRACE_TICK_NATIVE 로그에서 move=30/combat=50/farm=40/exhaustedForest=50, PRESENCE canonical=N1:N2/directionKnown=false, birth=100/expiry=130/recentThrough=120/oldAt=121/turn=999/historyPreserved=true, LOCAL_CLEANUP incidentRemoved/distantPreserved/rivalPreserved 및 SERVER_DONE을 확인했다. 실제 계정 명령·저장 없이 작성 도메인을 실행한 검사다.
+
+05:57:38 OPEN_MANUAL의 MODAL/MANUAL_DUNGEON 전환 완료 뒤 실제 RenderFootprints에 합성 DTO를 전달했다. 05:59:30 UI_UNKNOWN count=4/width=24/rotation=-63.43495/first=(48,24)/stride=53.66563/nodeFootprint=false와 방향 미상 한국어 문구, UI_AGE의 21틱 전, UI_CAP=12, CLIENT_DONE ok=true/restored=true/error=nil을 확인했다. 클라이언트 스킬 설명도 UI_SCALE=10 및 SKILL_FIXED=-10틱으로 확인했다. 이 최종 구간 실행 Error 0. 픽셀 영상·물리 hover·실전 이동을 확인했다고 확대하지 않는다. 원래 요청 context와 표시 세션을 복원·정리했고 Maker는 Stop으로 편집 모드에 돌렸다.
+
+### 발자국 노드 겹침 방지 검증 (2026-10-05)
+
+호스트 탐험일지 회귀 40건과 틱·발자국 기하 회귀 9건을 통과했다. Maker Refresh 후 Build Error 0. 실제 네이티브 NodePrefab(92×88)과 Vector2를 사용하는 FootprintPositions를 가로·세로·사분면 대각선·장거리·짧은 간선·중간 노드 9개 조건으로 실행했으며 FOOTPRINT_EDGE_ONLY NATIVE_DONE cases=9 markers=24 nodeSize=92x88 overlap=0 shortAndCrossing=omitted, RESTORED ok=true error=nil 로그를 확인했다. 장거리 12개 제한과 노드 여백을 확인한 기하 검증이며 실제 화면/포인터 검증과 구분한다. OPEN_MANUAL 화면 전환 시도는 외부 Play 종료로 완료 로그를 확인하지 못했고 화면 검증 결과로 인정하지 않았다.
