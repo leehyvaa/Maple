@@ -165,6 +165,41 @@ class OperatorCompensationContractRegression(unittest.TestCase):
             assert(described.stage == "QUEUED")
         """)
 
+    def test_payload_save_rechecks_authority_before_new_queue_registration(self):
+        for boundary, expected in (("REVOKE", "OPERATOR_FORBIDDEN"),
+                                   ("DISABLE", "FEATURE_DISABLED")):
+            with self.subTest(boundary=boundary):
+                self.lua.globals().lateBoundary = boundary
+                self.lua.globals().lateExpected = expected
+                self.lua.execute(r'''
+                    resetPorts()
+                    local originalOpen = _DataStorageService.GetGlobalDataStorage
+                    local originalCapability = _OperatorAuthorizationLogic.HasCapability
+                    _DataStorageService.GetGlobalDataStorage = function(service, name)
+                        local storage = originalOpen(service, name)
+                        local originalSet = storage.SetByInfoAndWait
+                        storage.SetByInfoAndWait = function(target, key, raw)
+                            local code = originalSet(target, key, raw)
+                            if lateBoundary == "REVOKE" then
+                                _OperatorAuthorizationLogic.HasCapability = function() return false end
+                            else
+                                flags.OPERATOR_COMPENSATION_MAIL_ENABLED = false
+                            end
+                            return code
+                        end
+                        return storage
+                    end
+                    local result = command("operator-user", "recipient-user", "FIXTURE_A", "review-late-authority-1")
+                    assert(not result.ok and result.code == lateExpected)
+                    assert(result.effectState == "UNCONFIRMED" and result.operationId == "review-operation-1")
+                    assert(nativeWrites == 1 and casWrites == 0 and confirmed() == 0)
+                    assert(#queueState("recipient-user").data.deliveries == 0)
+                    assert(not operations:Read(operations:MailKey(result.operationId)).missing)
+                    assert(#audits == 2 and audits[2].effectState == "UNCONFIRMED")
+                    _DataStorageService.GetGlobalDataStorage = originalOpen
+                    _OperatorAuthorizationLogic.HasCapability = originalCapability
+                ''')
+
     def test_identical_retry_and_key_order_converge_on_the_original_operation(self):
         self.lua.execute(r"""
             resetPorts()

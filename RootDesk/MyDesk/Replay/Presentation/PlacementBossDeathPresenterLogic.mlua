@@ -1,0 +1,85 @@
+@Logic
+script PlacementBossDeathPresenterLogic extends Logic
+	-- Boss collapse on the placement board: chained blasts over the body on a fixed beat, a hot flicker that
+	-- speeds up, a slight swell and one board-wide final shake before the fade. PlacementCombatPresenterLogic
+	-- owns the death clock (hold/fade from UIPresentationRuleData) and calls in here every frame.
+
+	@ExecSpace("ClientOnly")
+	method void Begin(table record, Entity board)
+		-- Arms the collapse state on the dying boss record.
+		if record == nil or not isvalid(record.entity) then return end
+		local rules = _UIPresentationRuleCatalogLogic
+		record.bossDeath = {fired = 0, finalFired = false, board = board, baseScale = record.entity.UITransformComponent.UIScale,
+			interval = math.max(0.05, rules:GetNumber("BOSS_DEATH_BLAST_INTERVAL_SECONDS")),
+			blastScale = rules:GetNumber("BOSS_DEATH_BLAST_SCALE"), reduced = _ClientDisplaySettingsLogic:IsReducedMotion()}
+		if not Environment:IsPublishedPlay() then
+			log("DE-DEATH BOSS_BEGIN hold=" .. tostring(record.deathHold) .. " interval=" .. tostring(record.bossDeath.interval))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Update(table record, number alpha)
+		-- Blasts land on a fixed beat through the hold; the last and largest one lands just before the fade.
+		local state = record.bossDeath
+		if state == nil or not isvalid(record.entity) then return end
+		local elapsed = record.deathElapsed or 0
+		local hold = record.deathHold or 0
+		local finalAt = math.max(0, hold - state.interval)
+		while not state.finalFired and state.interval * (state.fired + 1) < finalAt and elapsed >= state.interval * (state.fired + 1) do
+			state.fired += 1
+			self:Blast(record, state, state.blastScale * (0.8 + 0.08 * state.fired), false)
+		end
+		if not state.finalFired and elapsed >= finalAt then
+			state.finalFired = true
+			self:Blast(record, state, state.blastScale * 1.6, true)
+		end
+		local progress = hold > 0 and math.min(1, elapsed / hold) or 1
+		local tint = Color(1, 0.95, 0.88, alpha)
+		if state.reduced then
+			tint = Color(1, 1, 1, alpha)
+		elseif elapsed < hold then
+			-- The flicker speeds up as the collapse builds.
+			local hot = math.sin(elapsed * (7 + 9 * progress) * math.pi * 2) > 0
+			tint = hot and Color(1, 0.38, 0.32, alpha) or Color(1, 0.93, 0.86, alpha)
+		end
+		record.entity.SpriteGUIRendererComponent.Color = tint
+		local swell = 1 + 0.06 * progress + (elapsed > hold and 0.14 * (1 - alpha) or 0)
+		if state.reduced then swell = 1 end
+		local base = state.baseScale
+		record.entity.UITransformComponent.UIScale = Vector3(base.x * swell, base.y * swell, base.z)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Blast(table record, table state, number scale, boolean final)
+		-- One burst on a fixed spot of the body so a replayed kill always looks the same.
+		if not isvalid(record.entity) then return end
+		local effects = _PlacementCombatEffectsPresenterLogic
+		local transform = record.entity.UITransformComponent
+		local size = transform.RectSize
+		local spots = {Vector2(-0.28, 0.3), Vector2(0.3, 0.62), Vector2(-0.16, 0.86), Vector2(0.24, 0.24), Vector2(-0.3, 0.6)}
+		local spot = final and Vector2(0, 0.5) or spots[((state.fired - 1) % #spots) + 1]
+		local visual = effects:BasicAttackVisual(state.fired % 2 == 0 and not final, "")
+		local burst = effects:CreateImpactEffect(record, visual.hitRuid, false)
+		if isvalid(burst) then
+			burst.UITransformComponent.anchoredPosition = transform.anchoredPosition + Vector2(size.x * spot.x, size.y * spot.y)
+			burst.SpriteGUIRendererComponent.LocalScale = Vector2(scale, scale)
+		end
+		_AudioCueLogic:Play("COMBAT_KILL_IMPACT")
+		if not state.reduced and isvalid(state.board) then
+			_ScreenShakePresenterLogic:PlayLocal(state.board, final and "BOSS_DEATH" or "HIT_BOSS")
+		end
+		if not Environment:IsPublishedPlay() then
+			log("DE-DEATH BOSS_BLAST index=" .. tostring(state.fired) .. " final=" .. tostring(final))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Finish(table record)
+		-- Restores the authored scale on the hidden boss so a reused board starts clean.
+		local state = record.bossDeath
+		record.bossDeath = nil
+		if state == nil or not isvalid(record.entity) then return end
+		record.entity.UITransformComponent.UIScale = state.baseScale
+		record.entity.SpriteGUIRendererComponent.Color = Color(1, 1, 1, 0)
+	end
+end

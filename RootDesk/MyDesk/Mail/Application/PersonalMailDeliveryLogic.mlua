@@ -32,8 +32,13 @@ script PersonalMailDeliveryLogic extends Logic
 		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
 		local coordinator = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
 		if manager == nil or not manager.RequestReady or coordinator == nil then return end
-		if coordinator._T.globalMailReconcilePending == true then
-			if not _GlobalMailCampaignLogic:TryReconcileOnline(owner) then return end
+		if coordinator._T.globalMailReconcilePending == true
+			and _UtilLogic.ElapsedSeconds >= (coordinator._T.globalMailRetryAtElapsedSeconds or 0) then
+			local catalogRevision = coordinator._T.globalMailWaitCatalogRevision
+			if catalogRevision ~= nil then _MailCatalogLogic:EnsureLoaded() end
+			if catalogRevision == nil or _MailCatalogLogic.Revision ~= catalogRevision then
+				if not _GlobalMailCampaignLogic:TryReconcileOnline(owner) then return end
+			end
 		end
 		if not self:ShouldRefresh(owner, false) then return end
 		coordinator:RunAccountOperation("PERSONAL_MAIL_INGEST", false, function()

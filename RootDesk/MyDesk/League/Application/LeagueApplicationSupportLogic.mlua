@@ -61,6 +61,14 @@ script LeagueApplicationSupportLogic extends Logic
 		-- Explicit forfeits never use the ordinary failed-expedition scoring path.
 		local pending = data.pendingMatch
 		local forfeited = summary ~= nil and summary.forfeited == true
+		-- A played match must freeze its chest before any round, reward, or receipt is advanced.
+		local rewardChest = nil
+		if not forfeited then
+			rewardChest = _LeagueRewardChestDomainLogic:Roll()
+			if rewardChest == nil then
+				return self:Failure("LEAGUE_REWARD_CHEST_UNAVAILABLE")
+			end
+		end
 		local scoreBreakdown = _LeagueMatchDomainLogic:BuildPerformanceScoreBreakdown(summary)
 		local score = scoreBreakdown.total
 		local season = data.season
@@ -94,10 +102,6 @@ script LeagueApplicationSupportLogic extends Logic
 			.. ":R" .. tostring(applied.roundIndex or 1)
 		-- A played match earns one chest pick; the contents are fixed now and stored with the settlement.
 		-- An abandoned entry (forfeit) scores zero and earns no chest, so leaving cannot farm rewards.
-		local rewardChest = nil
-		if not forfeited then
-			rewardChest = _LeagueRewardChestDomainLogic:Roll()
-		end
 		local settlement = {
 			active = true,
 			schemaVersion = 1,
@@ -171,6 +175,7 @@ script LeagueApplicationSupportLogic extends Logic
 		local expectedStartActionId = pending ~= nil and tostring(pending.clientActionId or "") .. "-run" or ""
 		local matches = runId ~= nil and runId ~= "" and runData ~= nil and run ~= nil
 			and runData.state == "CLAIMED" and run.state == "CLAIMED" and tostring(run.runId or "") == runId
+			and run.rewardMode == "STANDARD"
 			and type(run.settlement) == "table" and run.settlement.state == "COMPLETE"
 			and type(run.settlement.cargo) == "table"
 			and tostring(run.squadId or "") == tostring(pending.squadId or "")
@@ -250,6 +255,8 @@ script LeagueApplicationSupportLogic extends Logic
 			and tostring(run.startActionId or "") == tostring(pending.clientActionId or "") .. "-run" then
 			local recovered = self:SettleMatch(owner, run.runId, {}, runData.lastActionId or "")
 			if not recovered.ok then
+				-- A catalog failure leaves this claimed runtime available for an exact retry.
+				if recovered.code == "LEAGUE_REWARD_CHEST_UNAVAILABLE" then return recovered end
 				-- The claimed runtime is gone (new session); the entry counts as a scoreless match.
 				recovered = self:ForfeitMatch(owner, "CLAIMED_RUNTIME_LOST")
 				if not recovered.ok then return recovered end

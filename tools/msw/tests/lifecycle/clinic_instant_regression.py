@@ -157,5 +157,59 @@ class ClinicInstantRegression(InjuryFacilityCompletionRegression):
         """)
 
 
+    def test_full_beds_keep_failed_claim_reserved_until_successful_retry(self):
+        self.lua.execute("""
+            fixture('HEAVY','');stageFails=false
+            DateTime.UtcNow.Elapsed=100000
+            local beds=_ClinicSlotPolicyLogic:GetOpenSlotCount()
+            local data=characters:CreateWorkingCopy()
+            local source=data.characters[1]
+            for i=1,beds+1 do
+                data.characters[i]=copy(source);data.characters[i].characterId='patient-'..i
+            end
+            characters:ReplaceData(data)
+            for i=1,beds do
+                local result=app:StartLifecycleJob(owner,'HEAL_HEAVY','patient-'..i,'bed-start-'..i)
+                assert(result.ok,result.code)
+            end
+            local before=payloads();local attempts=saveAttempts
+            local function overflow()
+                return app:StartLifecycleJob(owner,'HEAL_HEAVY','patient-'..(beds+1),'overflow-start')
+            end
+            assert(overflow().code=='CLINIC_FULL');assertUnchanged(before)
+            assert(saveAttempts==attempts and _ClinicSlotPolicyLogic:FirstFree(pending:GetData().lifecycle)==0)
+            assert(app:ClaimLifecycleJob(owner,'JOB_1','bed-claim').code=='JOB_NOT_READY')
+            assertUnchanged(before)
+            assert(pending:HasActiveJobForCharacter('patient-1'))
+            DateTime.UtcNow.Elapsed=healJob().completeAtUtcMs
+            saveFails=true
+            assert(app:ClaimLifecycleJob(owner,'JOB_1','bed-claim').code=='SAVE_FAILED')
+            assertUnchanged(before)
+            assert(_ClinicSlotPolicyLogic:FirstFree(pending:GetData().lifecycle)==0)
+            assert(pending:HasActiveJobForCharacter('patient-1'))
+            saveFails=false
+            local resourceBefore=resources.PayloadJson
+            assert(app:ClaimLifecycleJob(owner,'JOB_1','bed-claim').ok)
+            assert(healJob().state=='CLAIMED' and resources.PayloadJson==resourceBefore)
+            local members=characters:GetData().characters
+            assert(#members==beds+1)
+            for _,member in ipairs(members) do
+                assert(member.injury.severity==(member.characterId=='patient-1' and 'NONE' or 'HEAVY'))
+            end
+            assert(saved.PendingJobs==pending.PayloadJson and saved.Characters==characters.PayloadJson)
+            assert(not pending:HasActiveJobForCharacter('patient-1'))
+            assert(_ClinicSlotPolicyLogic:FirstFree(pending:GetData().lifecycle)==1)
+            local after=payloads();attempts=saveAttempts
+            assert(app:ClaimLifecycleJob(owner,'JOB_1','bed-claim').ok);assertUnchanged(after)
+            assert(saveAttempts==attempts)
+            assert(overflow().ok)
+            local admitted=pending:GetData().lifecycle.jobs['JOB_'..(beds+1)]
+            assert(admitted.characterId=='patient-'..(beds+1) and admitted.clinicSlotIndex==1)
+            assert(_ClinicSlotPolicyLogic:FirstFree(pending:GetData().lifecycle)==0)
+            after=payloads();attempts=saveAttempts
+            assert(overflow().ok);assertUnchanged(after);assert(saveAttempts==attempts)
+        """)
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

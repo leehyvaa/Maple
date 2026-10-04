@@ -253,6 +253,19 @@ class BasicMotionReleaseRegression(unittest.TestCase):
             launch('bow'); assert(job.started and job.effect.UITransformComponent.UIRotation~=nil)
         ''')
 
+    def test_melee_physical_basic_does_not_forward_arrow_kind(self):
+        # The server gives every non-magical basic skill projectileKind=ARROW, including melee
+        # swords. Only authoritative projectile shots may forward it, or swords play the bow shot.
+        self.lua.execute('''
+            p:BeginBasicImpact({type='WINDUP',basicAttackId='sword',basicProjectile=false,
+                projectileKind='ARROW',skillId='BASIC_ATTACK',sourceId='s',targetId='a'})
+            local job=p.ImpactJobs.sword
+            assert(job.authoritative==false and job.projectileKind=='ARROW')
+            lastProjectileKind=nil
+            p:RequestMotion('s',source,'ATTACK','a','',job)
+            assert(lastProjectileKind=='')
+        ''')
+
 
 class BasicServerMetadataRegression(unittest.TestCase):
     def test_derived_skill_effect_does_not_inherit_basic_presentation(self):

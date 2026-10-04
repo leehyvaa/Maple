@@ -47,7 +47,7 @@ key 이름은 서비스 중 유지하고 구조 변경은 payload 내부 `schema
 | Characters | 보유 대원, 성장, 부상, 성격, 원정대장 충성도와 외형 식별자 |
 | Squads | 탐험용 3인 편성 프리셋 3개 |
 | ActiveRun | 계정당 하나인 수동 탐험과 정산 대기 상태 |
-| Resources | 재화, 차원 결정 상점·원정대 보급 편의권, 월정액·캐릭터 외형 소유 상태, 튜토리얼 `tutorialState`(flow/step/completed/skipped/grantGeneration/rewardGranted), 계정 오디오 `audioSettings`(masterVolume/bgmVolume/sfxVolume), 계정 표시 `displaySettings`(schemaVersion/reducedMotion), 최초 인트로 대기 `introPending`, Maker 다음 탐험 침략 예약 `nextExplorationInvasion`, 월드샵 영수증/중복 지급 방지 기록 |
+| Resources | 재화, 차원 결정 상점·원정대 보급 편의권, 월정액·캐릭터 외형 소유 상태, 튜토리얼 `tutorialState`(flow/step/completed/skipped/grantGeneration/rewardGranted/seenCards), 계정 오디오 `audioSettings`(masterVolume/bgmVolume/sfxVolume), 계정 표시 `displaySettings`(schemaVersion/reducedMotion), 최초 인트로 대기 `introPending`, Maker 다음 탐험 침략 예약 `nextExplorationInvasion`, 월드샵 영수증/중복 지급 방지 기록 |
 | Inventory | 장비·소모품·숙련의 돌 등 보유 상태 |
 | PendingJobs | 소대별 자동 탐험과 스카우트·치료·승급·은퇴 작업. 치료 작업은 `lifecycle.jobs[jobId].clinicSlotIndex`(1~5)를 저장 |
 | RunHistory | 최근 탐험 정산 기록 최대 20건, 저장 바이트 경고선(warnBytes) 이하 유지 |
@@ -136,12 +136,12 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 ### 4.3 영구 결제 증거와 저장 확장
 
 - 기존 ProfileCode UserDataStorage의 13개 논리 도메인을 유지하며 물리 묶음 변환 뒤에는 10개 루트로 저장한다. PlayerCore의 결제 원장은 schema 1 → 2 이관으로 도입했다.
-- `PlayerCore.resetEpoch`는 현재 0이다. 계정 식별자·영구 결제 정보와 진행도를 구분할 기준이며 이를 증가시키는 실행 경로는 없다.
+- `PlayerCore.resetEpoch`는 신규 계정에서 0이다. 계정 식별자·영구 결제 정보와 진행도를 구분할 기준이며, 이를 올리는 유일한 실행 경로는 운영자 계정 초기화(`OperatorAccountResetLogic`, 실행마다 +1)다. 초기화 전에 계획된 운영자 작업은 epoch 불일치로 실행되지 않는다. 계약은 [운영 콘솔 §계정 초기화](../Operations/LiveOps_Console.md#계정-초기화-2026-10-03)에 있다.
 - `paidCrystalLedger`는 schema 1이다. `receiptCount`, `totalBaseQuantity`, `totalBonusQuantity`, `totalGrantedQuantity`에 구매 당시 확정된 수량을 누적한다. 초회 2배의 추가 지급량도 bonus/total에 포함된다. 무료 보상·현재 잔액·재지급 보상은 이 구매 누계에 합산하지 않는다.
 - `Resources.paidDimensionCrystal`(정수, 없으면 0)은 `wallet.dimension_crystal` 총량 중 유료분이다. 무료 = 총량 − 유료이며 별도 저장하지 않는다. 모든 차감 경로와 저장 직전(`PrepareForPersistence`)에 `DimensionCrystalSplitLogic:Settle`이 유료분을 총량 이하로 맞추므로 일반 소비는 무료분부터 줄어든다. 유료분은 월드코인 충전·운영자 FROZEN 우편의 `GrantPaid`로만 늘고, 월정액·스타터 및 유료 전용 상품은 `SpendPaid`로 직접 차감한다. 스타터는 차원결정을 지급하지 않으며 `PlayerCore.starterPackage`에 구매 ID·구매 시각·지불한 유료 가격(`paidPrice`)·무기 수령 여부를 기록한다. 이 값은 구매 누계(`paidCrystalLedger`)와 별개이며, 운영자 유료 보상 우편은 누계에 더하지 않는다. 이 필드 도입 전 잔액은 모두 무료로 취급된다.
 - 운영 회수/복원 자산 행에서 WALLET `dimension_crystal`은 무료분, `paid_dimension_crystal`은 유료분을 뜻한다(`DimensionCrystalSplitLogic:GradedBalance/DebitGraded/CreditGraded`). 유료 회수는 총량·유료분을 함께 줄이고, 무료 회수는 총량만 줄인다(무료분 이하만 허용). 운영 조회 요약 `resources.paidDimensionCrystal`도 함께 내려간다. 대량 우편 작업 데이터에는 `crystalGrade`(PAID/FREE/빈 값)와 `crystalAmount`가 저장된다.
 
-- `benefitEpoch`와 `firstPurchaseClaims["product:" .. productId]`는 상품별 초회 수령 상태다. 현재 epoch는 0이며 영구 영수증과 독립적이다. 향후 이벤트를 다시 열더라도 이전 영수증을 삭제해서는 안 된다.
+- `benefitEpoch`와 `firstPurchaseClaims["product:" .. productId]`는 상품별 초회 수령 상태다. 신규 계정의 epoch는 0이며 운영자 계정 초기화에서 `결제 혜택` 영역을 고를 때만 +1 된다. 영구 영수증과 독립적이다. 향후 이벤트를 다시 열더라도 이전 영수증을 삭제해서는 안 된다.
 - 신규 영수증은 `PaidCrystalV1:*` 건별 키로 영구 보존한다. 일반 autosave 목록과 `Resources.appliedOps` 정리 대상에 넣지 않는다. 건당 4,000 bytes, 키 100 bytes를 넘으면 저장 전에 거부한다.
 - 영수증은 원래 `purchaseId`, `productId`, `ownerProfileCode`, `baseQuantity`, `bonusQuantity`, `grantedQuantity`, `firstPurchaseBonus`, `purchasedAtUtcMs`, `benefitEpoch`, `resetEpoch`를 보관한다. `purchasedAtUtcMs`는 플랫폼 주문 시간이 아니라 서버 지급 처리 시각이다(현재 콜백은 주문 시각을 제공하지 않음).
 - 키는 V1 해시 두 개와 원본 ID 길이를 이용한 조회 인덱스다. 권위는 원본 ID/소유자/상품이 일치하는 영수증이며 해시가 충돌하거나 데이터가 손상되면 덮어쓰기·재지급 없이 거부한다. 키 생성 V1을 변경하거나 ID를 재사용하지 않는다.
@@ -184,6 +184,8 @@ GeneralMail의 `REVIEW`는 계정 리셋 정책 분류다. 운영 중 저장 경
 
 ### 4.7 향후 리셋 구현 과제 (미구현)
 
+> 단일 계정을 운영자가 영역별로 기본값으로 덮어쓰는 **운영자 계정 초기화**는 구현되어 있다(이적시장 매물·입찰, 개인 우편 큐, 다이아 리그 명단 정리 포함). 아래는 전체 계정 일괄 리셋·성장 변환 규칙 같은 시즌 리셋 과제이며 여전히 미구현이다. 운영자 초기화 계약은 [운영 콘솔 §계정 초기화](../Operations/LiveOps_Console.md#계정-초기화-2026-10-03)를 따른다.
+
 계정/도메인/이력 구분에 더해 `PersistenceRecoveryLogic`가 변경을 저장하는 로그인 마이그레이션 전에 릴리스별 원본을 보관한다. 원본 도메인과 참조 체크포인트·리플레이를 별도 키에 복사하고 재조회한 뒤 manifest를 마지막에 저장한다. 실패하면 계정 마이그레이션은 저장하지 않는다. 전체 계정·오프라인 계정 일괄 적용, 리셋 ID별 진행 원장, 중단 후 재개, 우편 재지급의 중복 방지는 별도 구현 대상이다. `ReadSnapshot`은 복구 검토용 원본을 반환하며, 결제·전역 시장·우편 기록을 대조하지 않고 과거 계정을 덮는 기능은 제공하지 않는다. 절차와 검증 범위는 `Docs/Operations/Live_Release_Hardening.md`를 따른다.
 
 사용자가 제시한 잠재력 상한 90·어빌 총합 50 재분배·성장/스킬 초기화·외형/성격/고유특성/교관 보존은 향후 변환 규칙으로 적용한다. 새 스탯이 생겼을 때 분배 대상도 명시해야 한다. 과금 환급은 잔액 대신 검증된 누적 **실지급량**을 기준으로 계산하고, 환급 우편은 다시 과금 누계에 더하지 않는다.
@@ -200,7 +202,7 @@ GeneralMail의 `REVIEW`는 계정 리셋 정책 분류다. 운영 중 저장 경
 
 - `characterId`는 계정 내에서 고유하다.
 - 일반 고유스킬은 `uniqueSkillsByStage.stage1`~`stage5`에 정확한 단계 ID를 저장한다. 생성 시 1차, 승급 완료마다 다음 차수를 독립 추첨하며 기존 목록과 장착 선택을 보존한다. `uniqueSkillId`는 최초 1차 ID의 호환 필드, `uniqueSkillLevel`은 최고 획득 차수, `equippedUniqueSkillId`는 실제 보유 목록 중 장착 ID다. 서버/클라이언트 스냅샷과 거래 이전도 획득 목록을 보존한다. 구형 목록 부재는 고정 이관으로 채우고, 구형의 획득·장착·전승 정의까지 사전 검사하여 누락되면 저장/이관을 차단한다.
-- 대원은 레벨, 경험치, 잠재력, 어빌리티, 6대 스탯, 스킬, 장비, 부상과 원정대장 충성도 상태를 가진다.
+- 대원은 레벨, 경험치, 잠재력, 어빌리티, 6대 스탯, 스킬, 장비, 부상과 원정대장 충성도 상태를 가진다. 레벨은 승급과 무관한 연속 1~50이며 `levelVersion = 2`로 표시한다. 표식이 없는 구형 저장본(현역·`retiredCareers`·이적 대원)은 한 번 `레벨 + 10 × 승급`으로 변환하고 미결 레벨업 레벨도 같이 옮기며 `overflowExp`는 0으로 비운다(필드는 호환용으로만 유지).
 - `appearance`는 생성 seed, 헤어·얼굴·복장 인덱스 및 `outfitMode(COAT_PANTS|LONGCOAT)`, 17슬롯 RUID를 저장한다. 피부·장식·귀 선택은 `bodyIndex`, `eyeAccessoryIndex`, `faceAccessoryIndex`, `earAccessoryIndex`, `earIndex`를 추가한다. 헤어·눈동자 색은 같은 스타일의 공식 변형에 대응하는 hairIndex·faceIndex에 저장한다. 구 RUID 저장과 추가 필드가 없는 schema 5 선택 코드도 수용하며, 기존 인덱스의 의미와 생성 시드 결과를 유지한다.
 - 슬롯 스킬 숙련도는 `skillSlotMetadata[slotN] = {skillId, masteryLevel, masteryExp}`로 슬롯에 붙는다. 별도 top-level 필드를 두지 않는 이유는 슬롯 해금 재조정이 메타데이터를 스킬과 함께 옮기므로 "교체 시 숙련도 소멸"이 그 경로에서 자연히 성립하기 때문이다. `skillId`가 슬롯의 현재 스킬과 다르면 기록을 초기화한다 — [부록 13 §1.2.1](13_Skill_Equipment_Master_Data.md#121-슬롯-스킬-숙련도-lv110) 참조.
 - 4차 승급 후 `slot5`에는 보유 고유스킬도 장착한다. `source=OWNED_UNIQUE`와 정확한 `stageSkillId`를 저장하고 획득 목록으로 검증한다. 교체는 숙련도 1·경험치 0으로 초기화하며 기존 숙련도 환급과 장착 상태를 Characters·Inventory UoW에서 함께 저장한다. 비동기 전투 스냅샷은 `ownedSlotUniqueSkillIds`와 `skillMastery.slot5`를 보존한다.
@@ -339,7 +341,7 @@ Maker의 `invasion` 예약은 다음 수동·자동 탐험 출발 트랜잭션�
 | 여러 화면의 로컬 타이밍·표시 행 수·빠른 실행 기본량·대화 초상화/타자 시간 | `UIPresentationRuleData` | `UIPresentationRuleCatalogLogic` → Dispatch/Auto/HQ/Maintenance/Character/Dialog UI facade |
 | 현재 owner 화면 내부 딤 정책 | `UIScreenFocusPolicyData` | `UIScreenFocusPolicyCatalogLogic` → `UIScreenFocusPresenterLogic` → `UIMotionLogic:Spotlight()`. 미등록 화면은 `OpenExclusive()` 기본값 |
 | UI 모션 preset 수치·모션 자체 색 | `UIMotionPresetData`, `UIMotionColorData` | `UIMotionPresetCatalogLogic` → `UIMotionLogic` / `UIMotionComponent` / Runner·Sequence·TransitionStyle·OverlayPresenter. 채널·easing 화이트리스트와 범위를 fail-closed 검증하며 코드가 참조하는 preset이 빠지면 publish를 거부한다 |
-| 카메라 흔들림 키·강도·쿨다운 | `ScreenShakeData` | `ScreenShakeCatalogLogic` → `ScreenShakePresenterLogic`. 처치 일격 > 보스 충격 > 치명타 순 선택, 같은 키 쿨다운·낮은 우선순위 거부 |
+| 카메라 흔들림 키·강도·쿨다운 | `ScreenShakeData` | `ScreenShakeCatalogLogic` → `ScreenShakePresenterLogic`. 처치 일격 > 보스 충격 > 치명타 순 선택, 같은 키 쿨다운·낮은 우선순위 거부. 새 대원 봉투 개봉은 `RecruitRevealIntroPresenterLogic`·`RecruitRevealUILogic`이 보라 `RECRUIT_OPEN_RARE`·영웅 `RECRUIT_OPEN_HERO`를 쓴다 |
 | 선택형 대화 좌·우 참여자 | `DialogParticipantData` | `DialogCatalogLogic`. 같은 `dialogId`의 LEFT·RIGHT를 모두 활성화해야 2인 모듈이 켜진다. 현재 `INTRO`는 둘 다 비활성이다. 대사의 화자 슬롯은 `DialogScriptData.speakerSlot` |
 | 장비 판매 보상·인벤토리 작업 보존 정책 | `EquipmentDismantleRewardData`, `InventoryOperationRuleData` | `InventoryOperationCatalogLogic` → `PlayerInventoryComponent` |
 | 전투 런타임·장비 투영·피해 공식·snapshot 기본 스탯·던전/월드 몬스터·월드 공격·역할 분류 | `CombatRuntimeRuleData`, `CombatRoleAliasData` | `CombatRuntimeCatalogLogic` → headless/world combat, equipment, dungeon catalogs |
@@ -348,8 +350,8 @@ Maker의 `invasion` 예약은 다음 수동·자동 탐험 출발 트랜잭션�
 | 원정대 마크 목록·기본 개방 여부·활성 여부 | `LeagueEmblemData` | `LeagueEmblemCatalogLogic` → 서버는 `emblemId` 보유 검증, 클라이언트는 RUID 해석. `serveronly=false`이며 id/RUID 중복·RUID 길이(32자)·기본 개방 행 존재를 fail-closed 검증한다. **`sortOrder` 연속성은 `enabled=true` 행만 걸러낸 뒤 검사**하므로 비활성 행은 번호를 활성 행 뒤로 몰아야 한다 |
 | 이적시장 시간·가격·입찰·NPC 생성 | `MarketRuleData`, `MarketNpcArchetypeData` | `MarketCatalogLogic` |
 | 공용 에셋·플랫폼 변형 | `PresentationAssetData`, `PresentationAssetVariantData`, `*VisualData`, `AvatarPart*Data` | `PresentationAssetCatalogLogic` → `PresentationAssetVariantCatalogLogic`, 전용 visual catalog |
-| 화면 전환·배지·BGM·온보딩 | `UITransitionRouteData`, `NotificationBadgeData`, `BGMTrackData`, `TutorialStepData` | `UIPresentationFeatureCatalogLogic` → Transition/Badge/BGM/Tutorial Logic. loadingMode의 NONE/DATA/SCENE은 호환 계약이며 일반 등록 화면은 로컬 페이드가 우선한다 |
-| 도움말·SFX cue·상황 조언 | `HelpTopicData`, `ContextHelpBindingData`, `AudioCueData`, `ContextAdviceData` | `AutoBattlerAdoptionCatalogLogic` → RuleCodex/AudioCue/ContextAdvice. AudioCueData의 soundCategory·sourceLabel은 청음 분류·원본 표시용이다. 전투 리포트는 서버 결과만 투영한다 |
+| 화면 전환·배지·BGM·온보딩 | `UITransitionRouteData`, `NotificationBadgeData`, `BGMTrackData`, `TutorialStepData`, `FeatureIntroCardData`, `HelpOverlayData` | `UIPresentationFeatureCatalogLogic` → Transition/Badge/BGM/Tutorial/FeatureIntroCard/HelpOverlay Logic. `TutorialStepData` title·body는 locale key, `targetKey=NONE`은 숨은 대기 단계(NAVIGATION 전용), `OBJECTIVES.CLAIM:`/`MANAGEMENT.CARD:`/`LOADOUT.STONE:`/`DISPATCH.DUNGEON:` 접두 대상은 행·카드·스킬석·던전 id를 받고, `MESSAGE:<고정 대상>`은 강조 없이 메시지만 그 대상에 붙인다(TARGET_CLICK 불가). `FeatureIntroCardData`(cardKey·screen·pageOrder·titleKey·bodyKey·enabled)는 화면당 카드 1개이며, screen이 `SCREEN:TRIGGER`(예: `MANUAL_DUNGEON:NODE_REST`)인 행은 그 화면이 트리거를 올릴 때 여는 카드다. `HelpOverlayData`(screenKey·order·rowKind ANCHOR/NATIVE_BUTTON/CALLOUT·targetPath·titleKey·bodyKey·enabled)는 화면별 ? 버튼 기준점과 강조 대상을 정의한다. loadingMode의 NONE/DATA/SCENE은 호환 계약이며 일반 등록 화면은 로컬 페이드가 우선한다 |
+| 도움말·SFX cue·상황 조언 | `HelpTopicData`, `ContextHelpBindingData`, `AudioCueData`, `ContextAdviceData`, `RuleCodexEntryData` | `AutoBattlerAdoptionCatalogLogic` → RuleCodex/AudioCue/ContextAdvice. `RuleCodexEntryData`는 규칙 도감 게임 데이터 분류용 생성 데이터셋(`generate_rule_codex_data.cjs`)이며 `RuleCodexCatalogLogic`이 읽는다. AudioCueData의 soundCategory·sourceLabel은 청음 분류·원본 표시용이다. 전투 리포트는 서버 결과만 투영한다 |
 | 최초 실행·탐험 일러스트 및 팁 | `LoadingScreenData`, `LoadingTipData` | `IllustratedLoadingLogic` → 5개 테마에 고유 이미지 3장(숲10·빙하8·유적10, 화산·협곡은 유적10 임시 공유); 원본 `ruid`·`phoneRuid`·`tabletRuid`로 원본/720p/540p를 자동 선택. COMMON/테마별 팁 50:50 선택. 예전 전환 presenter의 팁 카탈로그 경로는 호환용이다 |
 | UI 문구·번역 | `Locale*Data` 8개(도메인별 분할), `ContentLocaleKeys` | 네이티브 키 컴포넌트 / ClientOnly `PresentationCopyCatalogLogic` |
 | 서버 생성 문구 | `SystemTextData` | `SystemTextCatalogLogic` |
@@ -419,7 +421,7 @@ QuestProgress의 `activityDay`는 한국 04:00(UTC 19:00) 게임일의 Unix 시�
 
 `ObjectiveProgressLogic.ApplyCycleReset`은 각 도메인의 `cycleReset.DAY/WEEK`를 따로 비교하여 지난 주기의 행과 marker만 갱신한다. 일반 dirty 저장은 키별 부분 성공을 허용하므로 두 도메인의 marker가 다를 수 있다. 다른 도메인의 오래된 marker 때문에 현재 주기의 진행·`CLAIMED`를 지우거나 최신 marker를 과거로 돌리지 않는다.
 
-**선택형 업적과 첫 정상 탈출(2026-09-17)**: `ObjectiveDefinitionData`의 선택 열은 `eligibilityKey`와 `rewardChoicesJson`이다. 첫 정상 탈출 자격은 공통 정산에서 `Resources.objectiveEligibility.FIRST_NORMAL_ESCAPE=true`로 저장하며, `ACH_FIRST_NORMAL_ESCAPE`는 이를 같은 계정의 일회성 업적으로 투영한다. 기존 `pendingRewards.firstNormalEscape=PENDING`은 미수령 자격으로, `rewardClaims.FIRST_NORMAL_ESCAPE=true`는 기수령 증거로 인정한다. 수령 시 Inventory의 선택 스킬석, AchievementProgress의 CLAIMED/selectedChoiceId, Resources의 자격 제거·기존 수령 flag/선택 ID를 하나의 UoW로 저장한다. 새로운 영구 저장 key는 만들지 않는다.
+**선택형 업적과 첫 탐험(2026-09-17, 2026-10-02 고정 보상으로 개편)**: `ObjectiveDefinitionData`의 선택 열은 `eligibilityKey`와 `rewardChoicesJson`이다. 현재 `ACH_FIRST_NORMAL_ESCAPE`(첫 탐험)는 `rewardChoicesJson=[]`, `rewardJson={"items":{"skill_stone.skill_monster_mon_lava_fire_stone_ball":1}}`인 고정 보상이며 자격은 결과와 무관한 첫 STANDARD 정산에서 저장한다. 고정 보상 수령 시 `rewardClaims.firstNormalEscapeSkillId`에는 지급한 스킬석의 skillId를 기록한다. 첫 탐험 자격은 공통 정산에서 `Resources.objectiveEligibility.FIRST_NORMAL_ESCAPE=true`로 저장하며, `ACH_FIRST_NORMAL_ESCAPE`는 이를 같은 계정의 일회성 업적으로 투영한다. 기존 `pendingRewards.firstNormalEscape=PENDING`은 미수령 자격으로, `rewardClaims.FIRST_NORMAL_ESCAPE=true`는 기수령 증거로 인정한다. 수령 시 Inventory의 선택 스킬석, AchievementProgress의 CLAIMED/selectedChoiceId, Resources의 자격 제거·기존 수령 flag/선택 ID를 하나의 UoW로 저장한다. 새로운 영구 저장 key는 만들지 않는다.
 
 
 ### 메이플노트 클래식 무기 원본 카탈로그 (2026-09-09)
@@ -445,9 +447,9 @@ QuestProgress의 `activityDay`는 한국 04:00(UTC 19:00) 게임일의 Unix 시�
 
 ### 수동 탐험 기록과 발자국 관측
 
-플레이어 party의 `explorationJournal`은 `sequence / nodeId / turn / kind / details` 행을 시간순 보존하며 `journalSequence`가 증가합니다. `details.rows`는 실제 자원·아이템·식량의 부호 있는 증감입니다. `knownFootprints`는 상대/발견 노드/생성 턴/이동 구간으로 구분한 서버 전용 관측 사전입니다. 클라이언트에는 상대 식별자 없이 `noticeId / nodeId / tier / freshness`와 허용 등급의 `age / fromNodeId / toNodeId`만 투영합니다. 기존 저장본의 누락 필드는 빈 목록으로 취급하며, 고정 압축 별칭 순서는 변경하지 않습니다. 활동 기록은 ActiveRun 저장 성공과 함께 확정되고 실패한 명령은 기록하지 않습니다.
+플레이어 party의 `explorationJournal`은 `sequence / nodeId / turn / kind / details` 행을 시간순 보존하며 `journalSequence`가 증가합니다. `details.rows`는 실제 자원·아이템·식량의 부호 있는 증감입니다. `knownFootprints`는 상대/발견 노드/생성 틱/이동 구간으로 구분한 서버 전용 관측 사전입니다. 클라이언트에는 상대 식별자 없이 `noticeId / nodeId / tier / freshness`와 허용 등급의 `ageTicks / fromNodeId / toNodeId`를 투영합니다. 발견한 모든 흔적에는 노드 ID 순으로 정렬한 `segmentFromNodeId / segmentToNodeId`와 `directionKnown`을 전달해 간선 표시와 실제 이동 방향 공개를 분리합니다. 상대 식별자는 전달하지 않습니다. 기존 저장본의 누락 필드는 빈 목록으로 취급하며, 고정 압축 별칭 순서는 변경하지 않습니다. 활동 기록은 ActiveRun 저장 성공과 함께 확정되고 실패한 명령은 기록하지 않습니다.
 
-복수 흔적 발견은 한 노드 해석당 기록 하나의 `details.traces`에 공개 정보의 스냅샷을 저장합니다. 단일 흔적과 기존 기록은 평평한 `details` 형태를 유지합니다. `footprintSequence`는 묶음 기록의 `journalSequence`와 독립적으로 `noticeId`를 발급하며, 기존 저장본에서는 현재 `journalSequence` 이상에서 시작하고 등급 상승 시 기존 ID를 유지합니다. 관측 사전의 합성 키 형식은 변경하지 않습니다. 표식의 존재·수명은 원본 `run.traces`와 합성 키로 대조하므로 예전 저장본의 만료 복사값이 낡았어도 삭제된 흔적을 재표시하지 않습니다. 관측 당시 체력·부상 및 기록은 재계산하지 않습니다. `rivalIntelByPartyId[*].trace.sourceTraceKey`와 `lastTraceIntel.sourceTraceKey`는 수명 동기화를 위한 서버 전용 참조이며 클라이언트에 보내지 않습니다. 선택적 `multipleParties` 불리언만 발견된 유효 흔적들이 여러 탐험대에서 왔는지 전달하고 탐험대 식별자·대원·정확한 전력은 추가 공개하지 않습니다.
+복수 흔적 발견은 한 노드 해석당 기록 하나의 `details.traces`에 공개 정보의 스냅샷을 저장합니다. 단일 흔적과 기존 기록은 평평한 `details` 형태를 유지합니다. `footprintSequence`는 묶음 기록의 `journalSequence`와 독립적으로 `noticeId`를 발급하며, 기존 저장본에서는 현재 `journalSequence` 이상에서 시작하고 등급 상승 시 기존 ID를 유지합니다. 새 원본 흔적은 createdTick/expiresTick을 사용하고 합성 키의 생성 시점은 T<틱>으로 구분합니다. 구형 원본은 최초 처리 시 남은 턴과 경과 턴을 10틱 단위로 한 번 환산하되 legacyKeyBirth/createdTurn/expiresTurn 원본을 보존해 기존 관측 키를 유지합니다. 정확한 구형 생성 틱을 복원하는 것은 아니며 legacyTickEstimate로 구분합니다. 표식의 존재·수명은 원본 `run.traces`와 합성 키로 대조하므로 예전 저장본의 만료 복사값이 낡았어도 삭제된 흔적을 재표시하지 않습니다. 관측 당시 체력·부상 및 기록은 재계산하지 않습니다. `rivalIntelByPartyId[*].trace.sourceTraceKey`와 `lastTraceIntel.sourceTraceKey`는 수명 동기화를 위한 서버 전용 참조이며 클라이언트에 보내지 않습니다. 선택적 `multipleParties` 불리언만 발견된 유효 흔적들이 여러 탐험대에서 왔는지 전달하고 탐험대 식별자·대원·정확한 전력은 추가 공개하지 않습니다.
 
 ### 발자국의 과거 체력·부상 정보
 

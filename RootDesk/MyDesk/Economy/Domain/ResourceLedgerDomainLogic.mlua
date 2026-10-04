@@ -150,7 +150,12 @@ script ResourceLedgerDomainLogic extends Logic
 						gold += amount
 						hasGold = true
 					elseif store == "WALLET" then
-						wallet[itemId] = (wallet[itemId] or 0) + amount
+						local walletId = _PaidRandomConsumablePolicyLogic:StorageId(itemId)
+						local combined = (wallet[walletId] or 0) + amount
+						if not _CoreSchemaLogic:IsFiniteInteger(combined, 0, 9007199254740991) then
+							return { ok = false, code = "LEDGER_AMOUNT_INVALID", itemId = itemId }
+						end
+						wallet[walletId] = combined
 						hasWallet = true
 					else
 						stackable[itemId] = (stackable[itemId] or 0) + amount

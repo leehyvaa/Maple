@@ -51,7 +51,8 @@ script MonetizationCatalogLogic extends Logic
 				stringValue = ruleDataRows:GetCell(row, "stringValue") or "" }
 		end
 		local requiredPositiveRules = { "AUTO_SLOT_BASE_COUNT", "CHAMPIONS_CLAIM_HISTORY_LIMIT",
-			"MONTHLY_MESO_MULTIPLIER_BP", "MONTHLY_DAILY_CRYSTAL_QUANTITY" }
+			"MONTHLY_MESO_MULTIPLIER_BP", "MONTHLY_DAILY_CRYSTAL_QUANTITY",
+			"PAID_RANDOM_POLICY_RETRY_MS", "PAID_RANDOM_LOGIN_PRIORITY" }
 		for _, ruleId in ipairs(requiredPositiveRules) do
 			if rules[ruleId] == nil or rules[ruleId].integerValue < 1 then
 				log_error("DE-MONETIZATION-CATALOG RULE_MISSING_OR_INVALID id=" .. ruleId)
@@ -138,7 +139,8 @@ script MonetizationCatalogLogic extends Logic
 				-- create a `wallet.<itemId>` nothing reads and then licence a reward row to pay into
 				-- it -- the welcome mail's `wallet.gold` failure, one layer up.
 				if entitlementProducts[productKind] ~= nil or (entitlementKind == "WALLET" and walletKey == "")
-					or (walletKey ~= "" and _ResourceLedgerCatalogLogic:GetStore(walletKey) ~= "WALLET") then
+					or (walletKey ~= "" and _ResourceLedgerCatalogLogic:GetStore(walletKey) ~= "WALLET")
+					or _PaidRandomConsumablePolicyLogic:IsFree(walletKey) then
 					log_error("DE-MONETIZATION-CATALOG ENTITLEMENT_DUPLICATE_OR_TARGET_INVALID id=" .. productKind)
 					return { ok = false }
 				end
@@ -212,6 +214,10 @@ script MonetizationCatalogLogic extends Logic
 			-- other tab may take tokens. This is the only place tokens can be spent by players.
 			if (category == "SUPPLY") ~= (currencyKey == "expedition_token") then
 				log_error("DE-MONETIZATION-CATALOG SHOP_TOKEN_CATEGORY_INVALID id=" .. productId)
+				return { ok = false }
+			end
+			if _PaidRandomConsumablePolicyLogic:IsFree(grantItemId) and currencyKey ~= "expedition_token" then
+				log_error("DE-MONETIZATION-CATALOG FREE_SCOUT_PAID_SOURCE id=" .. productId)
 				return { ok = false }
 			end
 			seenShopIds[productId] = true
@@ -488,4 +494,3 @@ script MonetizationCatalogLogic extends Logic
 	end
 
 end
-

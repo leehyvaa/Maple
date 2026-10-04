@@ -5,9 +5,9 @@ script ExplorationJournalFixtureLogic extends Logic
 	method table Run()
 		-- Exercises privacy, deduplication, tier upgrades, expiry, signed loot, and save round-trips.
 		local domain = _ExplorationJournalDomainLogic
-		local run = { playerPartyId = "P01", turn = 8 }
+		local run = { playerPartyId = "P01", turn = 8, elapsedTicks=80 }
 		local party = { partyId = "P01", nodeId = "N17", supply = 10 }
-		local trace = { partyId = "SECRET_RIVAL", fromNodeId = "N16", toNodeId = "N17", createdTurn = 5, expiresTurn = 15 }
+		local trace = { partyId = "SECRET_RIVAL", fromNodeId = "N16", toNodeId = "N17", createdTick = 50, expiresTick = 150 }
 		run.traces = { N17 = { trace } }
 		local failed = 0
 		domain:ObserveTrace(run, party, trace, "PRESENCE_ONLY", "N17")
@@ -17,10 +17,10 @@ script ExplorationJournalFixtureLogic extends Logic
 		if #party.explorationJournal ~= 1 then failed += 1 end
 		domain:ObserveTrace(run, party, trace, "EXACT_AGE_AND_DIRECTION", "N17")
 		known = domain:ProjectFootprints(run, party)
-		if #party.explorationJournal ~= 2 or known[1].fromNodeId ~= "N16" or known[1].age ~= 3 then failed += 1 end
+		if #party.explorationJournal ~= 2 or known[1].fromNodeId ~= "N16" or known[1].ageTicks ~= 30 then failed += 1 end
 		local json = _HttpService:JSONEncode(known)
 		if string.find(json, "SECRET_RIVAL", 1, true) ~= nil or known[1].injuryVisible ~= nil then failed += 1 end
-		local another = { partyId = "SECRET_RIVAL", fromNodeId = "N17", toNodeId = "N19", createdTurn = 8, expiresTurn = 15 }
+		local another = { partyId = "SECRET_RIVAL", fromNodeId = "N17", toNodeId = "N19", createdTick = 80, expiresTick = 150 }
 		run.traces.N19 = { another }
 		domain:ObserveTrace(run, party, another, "APPROXIMATE_AGE", "N19")
 		if #party.explorationJournal ~= 3 or #domain:ProjectFootprints(run, party) ~= 2 then failed += 1 end
@@ -38,7 +38,7 @@ script ExplorationJournalFixtureLogic extends Logic
 		if #party.explorationJournal ~= 5 then failed += 1 end
 		local decoded = _HttpService:JSONDecode(_HttpService:JSONEncode(party))
 		if decoded.journalSequence ~= 5 or #decoded.explorationJournal ~= 5 then failed += 1 end
-		run.turn = 15
+		run.elapsedTicks = 150
 		if #domain:ProjectFootprints(run, decoded) ~= 0 or #decoded.explorationJournal ~= 5 then failed += 1 end
 		domain:Append(run, party, "N33", "REST", {})
 		local emptyOk = pcall(function() return _HttpService:JSONEncode({ explorationJournal = party.explorationJournal }) end)
@@ -55,7 +55,7 @@ script ExplorationJournalFixtureLogic extends Logic
 		rival.memberHpBp.R1 = 7001 rival.snapshots[1].injurySeverity = "NONE"
 		if domain:CaptureCondition(rival).health ~= "HEALTHY" or domain:CaptureCondition(rival).injuryEvidence then failed += 1 end
 		local observer = { partyId="P01" }
-		local historical = {partyId="RIVAL", createdTurn=15,expiresTurn=20,condition=frozen}
+		local historical = {partyId="RIVAL", createdTick=150,expiresTick=200,condition=frozen}
 		run.traces.N01 = { historical }
 		domain:ObserveTrace(run, observer, historical, "EXACT_AGE_AND_DIRECTION", "N01")
 		local projected = domain:ProjectFootprints(run, observer)[1]
@@ -65,7 +65,7 @@ script ExplorationJournalFixtureLogic extends Logic
 		if projected.health ~= "EXHAUSTED" or projected.injuryEvidence ~= true then failed += 1 end
 		local saved = _HttpService:JSONDecode(_HttpService:JSONEncode(observer))
 		if domain:ProjectFootprints(run, saved)[1].health ~= "EXHAUSTED" or saved.explorationJournal[2].details.injuryEvidence ~= true then failed += 1 end
-		historical = {partyId="RIVAL", createdTurn=16,expiresTurn=20}
+		historical = {partyId="RIVAL", createdTick=160,expiresTick=200}
 		run.traces.N02 = { historical }
 		domain:ObserveTrace(run, observer, historical, "DIRECTION_AGE_AND_INJURY", "N02")
 		if domain:ProjectFootprints(run, observer)[2].health ~= nil then failed += 1 end

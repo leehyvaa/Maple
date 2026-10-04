@@ -8,6 +8,12 @@ script AccountInitializationLogic extends Logic
 		if roster.ok ~= true then
 			return {}
 		end
+		-- The starting meso is an economy rule; a missing rule aborts creation instead of granting 0.
+		local startingGold = _ResourceEconomyCatalogLogic:GetNumber("STARTING_GOLD")
+		if startingGold < 0 then
+			log_error("DE-DATA STARTING_GOLD_RULE_MISSING")
+			return {}
+		end
 		local values = {}
 		values[_PersistenceDomainRegistryLogic.PlayerCoreKey] = _HttpService:JSONEncode({
 			schemaVersion = 2,
@@ -48,7 +54,7 @@ script AccountInitializationLogic extends Logic
 		values[_PersistenceDomainRegistryLogic.ResourcesKey] = _HttpService:JSONEncode({
 			schemaVersion = 1,
 			dataVersion = 1,
-			gold = 0,
+			gold = math.floor(startingGold),
 			introPending = true,
 			appliedOps = { schemaVersion = 1 }
 		})

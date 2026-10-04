@@ -39,25 +39,38 @@ class InspectionProjection(unittest.TestCase):
     def test_actual_stats_source_expiry_and_no_aliasing(self):
         self.h.lua.execute('''
             fresh();cast('boss_dimensional_snow__war_roar')
+            local expectedAttack,expectedRecovery=a.attack,a.naturalManaRateBp
+            assert(expectedAttack>100 and expectedRecovery>0)
             local s=q:Build(a,units,1)
-            assert(s.stats.attack==130 and s.stats.naturalManaRateBp==3000)
+            assert(s.stats.attack==expectedAttack and s.stats.naturalManaRateBp==expectedRecovery)
             local r=find(s.effects,'bonus:skill_monster_boss_dimensional_snow__war_roar:attack:')
-            assert(r and r.values.attack==30 and r.sourceId==a.id and r.expireTick==41)
+            -- war_roar attack bp 3515 (2026-10-03) is not binary-exact: 100*1.3515-100 ~= 35.15.
+            assert(r and math.abs(r.values.attack-(expectedAttack-100))<1e-9 and r.sourceId==a.id and r.expireTick==41)
             advance(41)
             local after=q:Build(a,units,41)
             assert(after.stats.attack==100 and after.stats.naturalManaRateBp==0)
-            assert(s.stats.attack==130 and r.values.attack==30,'snapshot must not alias engine state')
+            assert(s.stats.attack==expectedAttack and math.abs(r.values.attack-(expectedAttack-100))<1e-9,'snapshot must not alias engine state')
             assert(not find(after.effects,r.key))
+        ''')
+
+    def test_move_speed_shows_effective_slow_without_mutating_unit(self):
+        # Playtest 2026-10-02: a slow changed movement but the panel kept the stat value.
+        self.h.lua.execute('''
+            fresh()
+            a.v2MoveSpeedBp=1000;a.statuses={SLOW={magnitudeBp=3000,expireTick=99}};a.evolutionSlowBp=500
+            local state=a.combatStatusState
+            assert(q:Build(a,units,1).stats.v2MoveSpeedBp==-2000)
+            assert(a.combatStatusState==state,'projection must not rebind status buckets')
         ''')
 
     def test_dead_clear_and_hp_only_dedup_and_stable_signature(self):
         self.h.lua.execute('''
-            fresh();q:Publish(units,cues,1);local n=#cues
-            a.hp=a.hp-10;a.mp=.3;q:Publish(units,cues,2);assert(#cues==n)
+            fresh();_HeadlessCombatResultLogic:EvaluateWinner(units,cues,1);local n=#cues
+            a.hp=a.hp-10;a.mp=.3;_HeadlessCombatResultLogic:EvaluateWinner(units,cues,2);assert(#cues==n)
             assert(q:Signature({b=2,a=1})==q:Signature({a=1,b=2}))
-            cast('boss_hidden_stumpy__sap_barrier');q:Publish(units,cues,3)
+            cast('boss_hidden_stumpy__sap_barrier');_HeadlessCombatResultLogic:EvaluateWinner(units,cues,3)
             assert(#q:Build(a,units,3).effects>0)
-            a.hp=0;a.alive=false;q:Publish(units,cues,4)
+            a.hp=0;a.alive=false;_HeadlessCombatResultLogic:EvaluateWinner(units,cues,4)
             assert(#q:Build(a,units,4).effects==0)
         ''')
 
@@ -70,11 +83,11 @@ class InspectionProjection(unittest.TestCase):
             local before=q:Build(a,units,21)
             assert(#before.skills==2 and before.skills[1].readyTick==81)
             assert(before.skills[1].durationTicks==60 and before.skills[2].readyTick==101)
-            q:Publish(units,cues,21);local n=#cues
-            q:Publish(units,cues,22);assert(#cues==n,'idle countdown must not emit snapshots')
+            _HeadlessCombatResultLogic:EvaluateWinner(units,cues,21);local n=#cues
+            _HeadlessCombatResultLogic:EvaluateWinner(units,cues,22);assert(#cues==n,'idle countdown must not emit snapshots')
             a.cooldownUntil.active=61
             a.evolutions[1].cooldown=91
-            q:Publish(units,cues,23);assert(#cues>n,'refund must emit new deadline')
+            _HeadlessCombatResultLogic:EvaluateWinner(units,cues,23);assert(#cues>n,'refund must emit new deadline')
             assert(before.skills[1].readyTick==81 and before.skills[2].readyTick==101)
             local after=q:Build(a,units,23)
             assert(after.skills[1].readyTick==61 and after.skills[2].readyTick==91)
@@ -142,6 +155,11 @@ class InspectionClient(unittest.TestCase):
             _SkillLoadoutViewStateLogic={IsOpen=function() return _SkillLoadoutUILogic.IsOpen end}
             _PlacementCombatPresenterLogic={}
             p=_CombatInspectionPresenterLogic;p.Active=true
+            p:Install({GetReplaySpeed=function() return _CombatReplayDirectorLogic.Speed end,
+                SetReplaySpeed=function(v) _CombatReplayDirectorLogic:SetSpeed(v) end,
+                GetReplayCursor=function() return _CombatReplayDirectorLogic.CursorTick end,
+                GetStartPending=function() return _PlacementCombatPresenterLogic.StartPending end,
+                GetOutroStarted=function() return _PlacementCombatPresenterLogic.OutroStarted end})
             function p:Find() return nil end
             function sprite()
                 return {UITransformComponent={},SpriteGUIRendererComponent={},Destroy=function(self) self.destroyed=true end}
@@ -234,12 +252,12 @@ class InspectionClient(unittest.TestCase):
             local row=p:Find('/Selected'):GetChildByName('StatRow1')
             local value=row:GetChildByName('Value').TextGUIRendererComponent
             local arrow=row:GetChildByName('Direction')
-            assert(value.Text=='100' and value.FontColor.b==.8)
+            assert(value.Text=='100 (-5)' and value.FontColor.b==.8)
             assert(arrow.Enable and arrow.UITransformComponent.UIRotation.z==180)
             local buff={key='buff',skillId='test',kind='BUFF',count=1,cap=0,expireTick=0}
             local debuff={key='debuff',skillId='test',kind='DEBUFF',count=1,cap=0,expireTick=0}
             p:Apply({type='INSPECTION',unitId='mob',tick=11,inspection={stats={attack=130},effects={buff,debuff}}})
-            assert(value.Text=='130' and value.FontColor.r==.82)
+            assert(value.Text=='130 (+25)' and value.FontColor.r==.82)
             assert(arrow.Enable and arrow.UITransformComponent.UIRotation.z==0)
             local down=slot:GetChildByName('Direction')
             local up=p:Find('/Selected'):GetChildByName('Slot2'):GetChildByName('Direction')
@@ -264,7 +282,7 @@ class InspectionBattleContract(unittest.TestCase):
         with_projection=json.loads(run('boss_dimensional_ruins'))
         self.lua.execute('''
             savedPublish=_CombatInspectionProjectionLogic.Publish
-            _CombatInspectionProjectionLogic.Publish=function() end
+            _CombatInspectionProjectionLogic.Publish=function() return {} end
         ''')
         without=json.loads(run('boss_dimensional_ruins'))
         self.lua.execute('_CombatInspectionProjectionLogic.Publish=savedPublish')

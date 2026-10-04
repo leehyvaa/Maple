@@ -75,21 +75,9 @@ script FacilityManagementUILogic extends Logic
 
 	property table ScoutJobsBySlot = nil
 
-	property any ScoutRevealOverlayEntity = nil
-
-	property any ScoutRevealAvatarEntity = nil
-
-	property any ScoutRevealStatsEntity = nil
-
-	property any ScoutRevealCloseEntity = nil
-
 	property string PendingScoutClaimJobId = ""
 
 	property string PendingInstantScoutJobId = ""
-
-	property integer ScoutRevealSerial = 0
-
-	property integer ScoutRevealTimerId = 0
 
 	@ExecSpace("ClientOnly")
 	method any GetBridge()
@@ -111,13 +99,6 @@ script FacilityManagementUILogic extends Logic
 		self.ScoutFocusPanelEntity = _EntityService:GetEntityByPath(root .. "/ScoutFocusPanel")
 		self.ScoutWalletTextEntity = _EntityService:GetEntityByPath(root .. "/ScoutFocusPanel/WalletText")
 		self.ScoutMessageTextEntity = _EntityService:GetEntityByPath(root .. "/ScoutFocusPanel/MessageText")
-		self.ScoutRevealOverlayEntity = _EntityService:GetEntityByPath(root .. "/ScoutRevealOverlay")
-		self.ScoutRevealAvatarEntity = _EntityService:GetEntityByPath(root .. "/ScoutRevealOverlay/Avatar")
-		self.ScoutRevealStatsEntity = _EntityService:GetEntityByPath(root .. "/ScoutRevealOverlay/StatsText")
-		self.ScoutRevealCloseEntity = _EntityService:GetEntityByPath(root .. "/ScoutRevealOverlay/DismissButton")
-		if not isvalid(self.ScoutRevealCloseEntity) then
-			self.ScoutRevealCloseEntity = _EntityService:GetEntityByPath(root .. "/ScoutRevealOverlay/CloseButton")
-		end
 		for slot = 1, 3 do
 			local slotIndex = slot
 			local slotPath = root .. "/ScoutFocusPanel/Slot" .. tostring(slotIndex)
@@ -130,22 +111,18 @@ script FacilityManagementUILogic extends Logic
 				self.Handlers["scoutAction" .. tostring(slotIndex)] = _UIScreenStateLogic:BindClick(self.Handlers,
 					action,
 					function()
-						-- Invokes HandleScoutSlotAction with the value captured for this button.
-						self:HandleScoutSlotAction(slotIndex)
+						-- Opens the start confirmation or claims the completed slot captured for this button.
+						self:OpenScoutSlotAction(slotIndex)
 					end)
 			end
 			if isvalid(instant) then
 				self.Handlers["scoutInstant" .. tostring(slotIndex)] = _UIScreenStateLogic:BindClick(self.Handlers,
 					instant,
 					function()
-						-- Invokes HandleScoutSlotInstant with the value captured for this button.
-						self:HandleScoutSlotInstant(slotIndex)
+						-- Opens the instant-completion confirmation for the slot captured for this button.
+						self:OpenScoutSlotInstant(slotIndex)
 					end)
 			end
-		end
-		if isvalid(self.ScoutRevealCloseEntity) then
-			self.Handlers.closeReveal = _UIScreenStateLogic:BindClick(self.Handlers, self.ScoutRevealCloseEntity,
-				self.CloseScoutReveal)
 		end
 	end
 
@@ -157,10 +134,11 @@ script FacilityManagementUILogic extends Logic
 		local window = _EntityService:GetEntityByPath("/ui/FacilityManagementUI/ScreenRoot/Window")
 		if isvalid(window) then
 			local transform = window.UITransformComponent
-			local width = scoutOpen and 1720 or 1920
-			local height = scoutOpen and 900 or 1080
+			-- Scout and clinic share the full-screen L layout (back + home at the top left).
+			local width = 1920
+			local height = 1080
 			transform.UIScale = Vector3(width / transform.RectSize.x, height / transform.RectSize.y, 1)
-			_UIScreenDismissLogic:ApplyFacilityChrome(scoutOpen)
+			_UIScreenDismissLogic:ApplyFacilityChrome(false)
 			-- Keep the panel image aligned with the title and content in both sizes.
 			local backgroundScale = 1
 			window.SpriteGUIRendererComponent.LocalScale = Vector2(backgroundScale, backgroundScale)
@@ -181,17 +159,18 @@ script FacilityManagementUILogic extends Logic
 			self.ScoutFocusPanelEntity.Enable = scoutOpen
 		end
 		self.StatusText.Entity.Enable = not scoutOpen
+		-- Ticket chips sit in the shared header beside facility points, only for the scout page.
+		_FacilityClinicUILogic:Show("ScoutTicketChip", scoutOpen)
+		_FacilityClinicUILogic:Show("ScoutInstantChip", scoutOpen)
 		_FacilityClinicUILogic:Show("Clinic", not scoutOpen)
 		_FacilityClinicUILogic:CloseDialog()
 		_FacilityClinicUILogic.Busy = false
-		if not scoutOpen and isvalid(self.ScoutRevealOverlayEntity) then
-			self.ScoutRevealOverlayEntity.Enable = false
-		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OpenAllFacilities()
 		-- Returns from scout focus to the complete facility-management view.
+		_DimensionCrystalTooltipPresenterLogic:HideScoutTooltips()
 		self:SetOpenMode("ALL")
 		self:Refresh()
 	end
@@ -213,11 +192,68 @@ script FacilityManagementUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void OpenScoutSlotAction(integer slotIndex)
+		-- Empty slots ask before spending; completed jobs retain their normal claim/refund path.
+		local job = (self.ScoutJobsBySlot or {})[slotIndex]
+		if job ~= nil then self:HandleScoutSlotAction(slotIndex); return end
+		if _RandomConsumablePresentationLogic:NotifyBlocked(self.Snapshot, "scout_ticket") then return end
+		if not self:CanConfirmScoutAction("START", slotIndex, "") then return end
+		_FacilityClinicUILogic:OpenScoutConfirmation("START", slotIndex, "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenScoutSlotInstant(integer slotIndex)
+		-- Capture the exact running job before showing the one-ticket confirmation.
+		local job = (self.ScoutJobsBySlot or {})[slotIndex]
+		if job == nil then return end
+		if _RandomConsumablePresentationLogic:IsRestricted(self.Snapshot) and not _ScoutTicketPolicyLogic:IsFreeJob(job) then
+			_RandomConsumablePresentationLogic:NotifyPolicy(self.Snapshot); return
+		end
+		if not self:CanConfirmScoutAction("INSTANT", slotIndex, job.jobId or "") then return end
+		_FacilityClinicUILogic:OpenScoutConfirmation("INSTANT", slotIndex, job.jobId or "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean CanConfirmScoutAction(string action, integer slotIndex, string jobId)
+		-- Revalidate the visit, current slot identity, deadline and usable ticket origin at confirmation.
+		if not self.ScreenRoot.Enable or self.OpenMode ~= "SCOUT" or self.Snapshot == nil then return false end
+		local rules = self.Snapshot.facilityRules or {}
+		if slotIndex < 1 or slotIndex > ((rules.profile or {}).slots or 0) then return false end
+		local job = (self.ScoutJobsBySlot or {})[slotIndex]
+		if action == "START" then
+			local pending = (self._T.scoutStarts or {})[slotIndex]
+			return job == nil and (pending == nil or pending.retryReady == true)
+				and _PaidRandomConsumablePolicyLogic:Available(self.Snapshot, "scout_ticket") > 0
+		end
+		if action ~= "INSTANT" or job == nil or job.jobId ~= jobId or job.state ~= "RUNNING"
+			or DateTime.UtcNow.Elapsed >= (job.completeAtUtcMs or 0) or self.PendingInstantScoutJobId ~= "" then return false end
+		if _RandomConsumablePresentationLogic:IsRestricted(self.Snapshot) and not _ScoutTicketPolicyLogic:IsFreeJob(job) then return false end
+		return _PaidRandomConsumablePolicyLogic:Available(self.Snapshot, "promotion_speed_ticket") > 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ConfirmScoutAction(string action, integer slotIndex, string jobId)
+		-- Only an accepted confirmation reaches the existing ticket-spending request methods.
+		if not self:CanConfirmScoutAction(action, slotIndex, jobId) or self:GetBridge() == nil then return false end
+		if action == "START" then self:StartJob("SCOUT", tostring(slotIndex))
+		else self:HandleScoutSlotInstant(slotIndex) end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
 	method void HandleScoutSlotAction(integer slotIndex)
-		-- Starts an empty scout slot or claims that exact completed slot.
+		-- Starts/claims the exact slot; blocked paid jobs expose an explicit refund action.
 		local job = self.ScoutJobsBySlot ~= nil and self.ScoutJobsBySlot[slotIndex] or nil
 		if job == nil then
 			self:StartJob("SCOUT", tostring(slotIndex))
+			return
+		end
+		if _RandomConsumablePresentationLogic:IsRestricted(self.Snapshot) and not _ScoutTicketPolicyLogic:IsFreeJob(job) then
+			local bridge = self:GetBridge()
+			if bridge ~= nil then
+				_GameRequestBridgeFacilityLogic:RequestCancelLifecycleJob(bridge, job.jobId,
+					self:NewFacilityRequest("CancelLifecycleJob", "scout-cancel-"))
+			end
 			return
 		end
 		local ready = job.state == "READY"
@@ -244,8 +280,11 @@ script FacilityManagementUILogic extends Logic
 		if job == nil or job.state ~= "RUNNING" then
 			return
 		end
-		local wallet = self.Snapshot ~= nil and self.Snapshot.wallet or {}
-		if (wallet.scout_instant_ticket or 0) <= 0 then
+		if _RandomConsumablePresentationLogic:IsRestricted(self.Snapshot) and not _ScoutTicketPolicyLogic:IsFreeJob(job) then
+			_RandomConsumablePresentationLogic:NotifyPolicy(self.Snapshot)
+			return
+		end
+		if _PaidRandomConsumablePolicyLogic:Available(self.Snapshot, "promotion_speed_ticket") <= 0 then
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.006")
 			return
 		end
@@ -260,18 +299,9 @@ script FacilityManagementUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void CloseScoutReveal()
-		-- Closes the reveal, keeps the locally reset slot visible, and silently reconciles with the server.
-		self.ScoutRevealSerial += 1
-		if self.ScoutRevealTimerId > 0 then
-			_TimerService:ClearTimer(self.ScoutRevealTimerId)
-			self.ScoutRevealTimerId = 0
-		end
-		if isvalid(self.ScoutRevealAvatarEntity) then
-			self.ScoutRevealAvatarEntity.Enable = false
-		end
-		if isvalid(self.ScoutRevealOverlayEntity) then
-			self.ScoutRevealOverlayEntity.Enable = false
-		end
+		-- Runs once the shared recruit reveal closes: keeps the locally reset slot visible and silently
+		-- reconciles with the server while this screen is still open.
+		if not self.ScreenRoot.Enable then return end
 		self:RenderScoutSlots()
 		local bridge = self:GetBridge()
 		if bridge ~= nil then
@@ -280,36 +310,16 @@ script FacilityManagementUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ShowScoutReveal(table reveal)
-		-- Keeps a bounded loading state, then reveals the confirmed recruit and abilities together.
-		if reveal == nil or not isvalid(self.ScoutRevealOverlayEntity) then
-			return
-		end
-		self.ScoutRevealSerial += 1
-		local requestSerial = self.ScoutRevealSerial
-		self._T.scoutRevealFinished = 0
-		self.ScoutRevealOverlayEntity.Enable = true
-		if isvalid(self.ScoutRevealStatsEntity) then
-			self.ScoutRevealStatsEntity.Enable = true
-			self.ScoutRevealStatsEntity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.facility.scout_revealing")
-			_CharacterAbilityStarPresenterLogic:Render(self.ScoutRevealStatsEntity:GetChildByName("AbilityRating"), nil)
-		end
-		if self.ScoutRevealTimerId > 0 then _TimerService:ClearTimer(self.ScoutRevealTimerId) end
-		self.ScoutRevealTimerId = _TimerService:SetTimerOnce(function()
-			self:PresentScoutReveal(reveal, requestSerial, false)
-		end, 3)
-		if isvalid(self.ScoutRevealAvatarEntity) then
-			self.ScoutRevealAvatarEntity.Enable = false
-		end
-		_AvatarAppearanceUILogic:PreloadAppearance(reveal.appearance, function(loaded)
-			self:PresentScoutReveal(reveal, requestSerial, loaded)
-		end)
-	end
-
-	@ExecSpace("ClientOnly")
-	method void PresentScoutReveal(table reveal, integer requestSerial, boolean loaded)
-		-- Delegates PresentScoutReveal while this class preserves its public compatibility boundary.
-		_FacilityManagementLifecycleSupportLogic:SupportPresentScoutReveal("default", reveal, requestSerial, loaded)
+	method void ShowScoutReveal(table reveal, table personalityDefinitions)
+		-- Hands the confirmed recruit to the shared new-member reveal with this screen's scout bands; the
+		-- reveal owns timing, avatar readiness and dismissal, then calls back for the slot reconcile.
+		if reveal == nil then return end
+		local rules = self.Snapshot ~= nil and self.Snapshot.facilityRules or nil
+		local profile = rules ~= nil and rules.profile or nil
+		local view = self
+		_RecruitRevealUILogic:Enqueue(reveal, { source = "SCOUT", bands = profile ~= nil and profile.bands or nil,
+			personalityDefinitions = personalityDefinitions, onClosed = function() view:CloseScoutReveal() end })
+		log("DE-SCOUT REVEAL_QUEUED character=" .. tostring(reveal.characterId or ""))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -320,7 +330,7 @@ script FacilityManagementUILogic extends Logic
 		end
 		local job = snapshot.lifecycle.jobs ~= nil and snapshot.lifecycle.jobs[jobId] or nil
 		if job ~= nil and job.kind == "SCOUT" and job.result ~= nil then
-			self:ShowScoutReveal(job.result)
+			self:ShowScoutReveal(job.result, snapshot.personalityDefinitions)
 		end
 	end
 
@@ -341,23 +351,16 @@ script FacilityManagementUILogic extends Logic
 		context.ScoutSlotActionEntities = self.ScoutSlotActionEntities
 		context.ScoutSlotInstantEntities = self.ScoutSlotInstantEntities
 		context.ScoutSlotStatusEntities = self.ScoutSlotStatusEntities
-		context.ScoutRevealOverlayEntity = self.ScoutRevealOverlayEntity
-		context.ScoutRevealAvatarEntity = self.ScoutRevealAvatarEntity
-		context.ScoutRevealStatsEntity = self.ScoutRevealStatsEntity
 		context.GetSnapshot = function() return view.Snapshot end
+		context.GetScoutFailure = function() return view._T.scoutFailure end
 		context.GetOpenMode = function() return view.OpenMode end
 		context.ScreenRootEnabled = function() return view.ScreenRoot.Enable end
 		context.GetScoutJobsBySlot = function() return view.ScoutJobsBySlot end
-		context.GetScoutRevealSerial = function() return view.ScoutRevealSerial end
-		context.GetScoutRevealTimerId = function() return view.ScoutRevealTimerId end
-		context.GetRevealFinished = function() return view._T.scoutRevealFinished end
 		context.SetReadyJobId = function(value) view.ReadyJobId = value end
 		context.SetActiveJobId = function(value) view.ActiveJobId = value end
 		context.SetActivePromotionJobId = function(value) view.ActivePromotionJobId = value end
 		context.SetActiveScoutJobId = function(value) view.ActiveScoutJobId = value end
 		context.SetScoutJobsBySlot = function(value) view.ScoutJobsBySlot = value end
-		context.SetScoutRevealTimerId = function(value) view.ScoutRevealTimerId = value end
-		context.SetRevealFinished = function(value) view._T.scoutRevealFinished = value end
 		context.FindSelectedCharacter = function() return view:FindSelectedCharacter() end
 		context.FormatScoutRemaining = function(remainMs) return view:FormatScoutRemaining(remainMs) end
 		context.RenderScoutSlots = function() view:RenderScoutSlots() end
@@ -376,6 +379,8 @@ script FacilityManagementUILogic extends Logic
 		context.GetOpenMode = function() return view.OpenMode end
 		context.GetHandlers = function() return view.Handlers end
 		context.GetBridge = function() return view:GetBridge() end
+		context.CanConfirmScoutAction = function(action, slot, jobId) return view:CanConfirmScoutAction(action, slot, jobId) end
+		context.ConfirmScoutAction = function(action, slot, jobId) return view:ConfirmScoutAction(action, slot, jobId) end
 		context.TrackRequest = function(operation, requestId)
 			view:TrackFacilityRequest(operation, requestId)
 			local owner = (view._T.facilityRequests or {})[operation]
@@ -399,7 +404,7 @@ script FacilityManagementUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void WireFacilityControls()
-		-- Binds facility controls and keeps the reveal avatar covered until its appearance is assembled.
+		-- Binds facility, scout and clinic controls once; recruit reveals play on the shared overlay.
 		self.Handlers = {}
 		self.CharacterIds = {}
 		self.ScoutSlotActionEntities = {}
@@ -407,9 +412,6 @@ script FacilityManagementUILogic extends Logic
 		self.ScoutSlotStatusEntities = {}
 		self.ScoutJobsBySlot = {}
 		self:BindScoutRuntimeUI()
-		if isvalid(self.ScoutRevealAvatarEntity) then
-			self.ScoutRevealAvatarEntity.Enable = false
-		end
 		log("DE-SCOUT UI_READY slots=3")
 		self.Handlers.close = _UIScreenStateLogic:BindClick(self.Handlers, self.CloseButton.Entity, function()
 			if self.OpenMode == "SCOUT" then self:Close() else _UIScreenDismissLogic:Back() end
@@ -465,22 +467,11 @@ script FacilityManagementUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Close()
-		-- Invalidates pending reveal callbacks before closing the facility modal.
+		-- Stops the scout clock and closes the facility modal; an open recruit reveal finishes on its own.
 		if _FacilityClinicUILogic:CloseDialog() then return end
-		self.ScoutRevealSerial += 1
-		if self.ScoutRevealTimerId > 0 then
-			_TimerService:ClearTimer(self.ScoutRevealTimerId)
-			self.ScoutRevealTimerId = 0
-		end
 		if self.ScoutClockTimerId > 0 then
 			_TimerService:ClearTimer(self.ScoutClockTimerId)
 			self.ScoutClockTimerId = 0
-		end
-		if isvalid(self.ScoutRevealAvatarEntity) then
-			self.ScoutRevealAvatarEntity.Enable = false
-		end
-		if isvalid(self.ScoutRevealOverlayEntity) then
-			self.ScoutRevealOverlayEntity.Enable = false
 		end
 		if self.OpenMode ~= "SCOUT" then self.ScreenRoot.Enable = false end
 		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
@@ -633,6 +624,7 @@ script FacilityManagementUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void StartJob(string kind, string characterId)
 		-- Starts job and records its owned runtime state.
+		if kind == "SCOUT" and _RandomConsumablePresentationLogic:NotifyBlocked(self.Snapshot, "scout_ticket") then return end
 		if kind ~= "SCOUT" and characterId == "" then
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.028")
 			return
@@ -692,11 +684,9 @@ script FacilityManagementUILogic extends Logic
 		if bridge == nil then
 			return
 		end
-		if self.ActivePromotionJobId ~= "" and (wallet[acceleration.itemId or ""] or 0) >= (acceleration.itemAmount or 1) then
+		if self.ActivePromotionJobId ~= "" and _PaidRandomConsumablePolicyLogic:Available(self.Snapshot,
+			acceleration.itemId or "") >= (acceleration.itemAmount or 1) then
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.037")
-				.. self:FormatReduction(acceleration.reductionMs
-				or 0)
-				.. _PresentationCopyCatalogLogic:Text("ui.facility.038")
 			_GameRequestBridgeFacilityLogic:RequestAcceleratePromotionJob(bridge, self.ActivePromotionJobId,
 				self:NewFacilityRequest("AcceleratePromotion", "promotion-speed-"))
 			return
@@ -751,18 +741,27 @@ script FacilityManagementUILogic extends Logic
 			if self.Snapshot ~= nil then
 				self.Snapshot.characters = instantSnapshot.characters or self.Snapshot.characters
 				self.Snapshot.wallet = self.Snapshot.wallet or {}
-				self.Snapshot.wallet.scout_instant_ticket = instantSnapshot.scoutInstantTickets
-					or self.Snapshot.wallet.scout_instant_ticket
+				self.Snapshot.wallet.promotion_speed_ticket = instantSnapshot.scoutInstantTickets
+					or self.Snapshot.wallet.promotion_speed_ticket
+				self.Snapshot.wallet.promotion_speed_ticket_free = instantSnapshot.scoutInstantFreeTickets
+					or self.Snapshot.wallet.promotion_speed_ticket_free
 			end
 			self:RebuildCharacterIds()
 			self:Render()
 			log("DE-SCOUT SLOT_RESET_LOCAL job=" .. tostring(completedJobId))
-			self:ShowScoutReveal(instantSnapshot.reveal)
+			self:ShowScoutReveal(instantSnapshot.reveal, instantSnapshot.personalityDefinitions)
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.043")
 			_UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "SCOUT_RECRUITED")
 		else
 			self.PendingInstantScoutJobId = ""
-			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.044") .. tostring(envelope.code)
+			if _RandomConsumablePresentationLogic:NotifyFailure(envelope.code, self.Snapshot) then
+				self.StatusText.Text = ""
+				self._T.scoutFailure = nil
+			else
+				self.StatusText.Text = _CharacterPersonalityDisplaySupportLogic:CodeMessage(envelope.code)
+				self._T.scoutFailure = self.StatusText.Text
+			end
+			self:RenderScoutSlots()
 		end
 	end
 
@@ -823,10 +822,6 @@ script FacilityManagementUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Clears client timers and disconnects every facility handler at session end.
-		if self.ScoutRevealTimerId > 0 then
-			_TimerService:ClearTimer(self.ScoutRevealTimerId)
-			self.ScoutRevealTimerId = 0
-		end
 		if self.ScoutClockTimerId > 0 then
 			_TimerService:ClearTimer(self.ScoutClockTimerId)
 			self.ScoutClockTimerId = 0
@@ -900,12 +895,23 @@ script FacilityManagementUILogic extends Logic
 			and _FacilityClinicUILogic:OwnsResult(operation, envelope)
 		if envelope.ok ~= true then
 			if clinicOwnsResult then _FacilityClinicUILogic:OnResult(false) end
+			if _RandomConsumablePresentationLogic:NotifyFailure(envelope.code, self.Snapshot) then
+				self.StatusText.Text = ""
+				self._T.scoutFailure = nil
+				if self.OpenMode == "SCOUT" then self:RenderScoutSlots() end
+				return
+			end
 			local failure = envelope.code == "FACILITY_POINTS_LOW"
 					and _PresentationCopyCatalogLogic:Text("ui.facility.points.low")
 					or envelope.code == "EXPEDITION_LEVEL_LOW"
 					and _PresentationCopyCatalogLogic:Text("ui.facility.expedition_level.low")
 					or (_PresentationCopyCatalogLogic:Text("ui.facility.045") .. tostring(envelope.code))
 			self.StatusText.Text = failure
+			if self.OpenMode == "SCOUT" then
+				self._T.scoutFailure = _CharacterPersonalityDisplaySupportLogic:CodeMessage(envelope.code)
+				self.StatusText.Text = self._T.scoutFailure
+				self:RenderScoutSlots()
+			end
 			if clinicOwnsResult then
 				_FacilityClinicUILogic:Text("FacilityDialog/Panel/Summary", self.StatusText.Text)
 			end
@@ -925,6 +931,7 @@ script FacilityManagementUILogic extends Logic
 		if operation == "ClaimLifecycleJob" then self.PendingScoutClaimJobId = "" end
 		if payload.scoutOnly == true and self.OpenMode ~= "SCOUT" then return end
 		self.Snapshot = payload
+		self._T.scoutFailure = nil
 		if operation == "GetLifecycle" then
 			self:ResolveScoutStarts(payload)
 			_FacilityClinicUILogic:RecoverSnapshot(envelope, payload)
@@ -970,30 +977,30 @@ script FacilityManagementUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnScoutPolicyChanged(UIPresentationEvent event)
+		-- Policy callbacks refresh through the same correlated read as the screen's refresh button.
+		if event.Topic == "COMMERCE" and event.Action == "POLICY_CHANGED"
+			and self.ScreenRoot.Enable then self:Refresh() end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ResetSession()
 		-- Invalidates pending presentation when screen ownership changes.
+		_DimensionCrystalTooltipPresenterLogic:HideScoutTooltips()
+		self._T.scoutFailure = nil
 		self._T.scoutStarts = {}
 		self.PendingScoutClaimJobId = ""
 		self._T.facilityRequests = {}
+		self.PendingInstantScoutJobId = ""
 		self._T.facilityEpoch = (self._T.facilityEpoch or 0) + 1
 		_FacilityClinicUILogic:ResetSession()
-		if isvalid(self.ScoutRevealOverlayEntity) then self.ScoutRevealOverlayEntity.Enable = false end
-		if isvalid(self.ScoutRevealAvatarEntity) then
-			self.ScoutRevealAvatarEntity.Enable = false
-			_UIPresentationMotionLogic:Cancel(self.ScoutRevealAvatarEntity)
-		end
-		if isvalid(self.ScoutRevealStatsEntity) then _UIPresentationMotionLogic:Cancel(self.ScoutRevealStatsEntity) end
 		self.PendingUpgradeId = "" self.PendingUpgradeFacility = "" self.PendingUpgradeSnapshot = nil
-		self.ScoutRevealSerial += 1
 		_FacilityProgressPresentationLogic:Clear()
 		-- Clears session-scoped UI state before another screen owns presentation.
 		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
 		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.
 		-- Only the session timers are released here; the button wiring stays alive.
-		if self.ScoutRevealTimerId > 0 then
-			_TimerService:ClearTimer(self.ScoutRevealTimerId)
-			self.ScoutRevealTimerId = 0
-		end
 		if self.ScoutClockTimerId > 0 then
 			_TimerService:ClearTimer(self.ScoutClockTimerId)
 			self.ScoutClockTimerId = 0

@@ -73,6 +73,8 @@ script OperatorRestrictionLogic extends Logic
 			local initial=_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(loaded.all))
 			local seeded=_SharedStorageLogic:SetOnce(self.StorageName,"policies:v1",initial)
 			if not seeded.ok then return {ok=false,code="RESTRICTION_INITIALIZATION_UNCONFIRMED"} end
+			-- Finish the elected empty seed, then recheck authority before applying any restriction.
+			if not _OperatorAuthorizationLogic:HasCapability(userId,"GAMEPLAY_RESTRICT") then return {ok=false,code="CAPABILITY_FORBIDDEN"} end
 			loaded.raw=initial
 		end
 		local now=_UtcSchedulePolicyLogic:NowUtcMs()

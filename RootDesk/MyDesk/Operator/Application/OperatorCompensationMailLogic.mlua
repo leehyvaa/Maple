@@ -176,6 +176,12 @@ script OperatorCompensationMailLogic extends Logic
 		if not intent.ok then return { ok = false, code = "AUDIT_UNAVAILABLE" } end
 		local stored = self:StorePayload(operationId, payload, resolvedProfile, recipientUserId)
 		if not stored.ok then return { ok = false, code = stored.code, operationId = operationId, effectState = "INTENT_COMMITTED" } end
+		-- Audit and payload persistence may yield before this new delivery becomes queued.
+		authority = self:RequireMailAuthority(operatorUserId)
+		if not authority.ok then
+			self:RecordUnconfirmed(actor, operationId, deliveryId, authority.code)
+			return { ok = false, code = authority.code, operationId = operationId, effectState = "UNCONFIRMED", deliveryId = deliveryId }
+		end
 		local queued = _PersonalMailQueueStorageLogic:QueueFrozen(recipientUserId, operationId, deliveryId, resolvedProfile, _UtcSchedulePolicyLogic:NowUtcMs())
 		if queued.ok and queued.operationId == operationId and (queued.code == "OK" or queued.code == "ALREADY_QUEUED") then
 			local result = _OperatorAccountAuditStorageLogic:Append(actor.profileCode, _OperatorAccountAuditStorageLogic:EventKey(operationId, "RESULT", "QUEUE"),

@@ -10,6 +10,7 @@ script UITourUILogic extends Logic
 	property integer Index = 1
 	property boolean IsOpen = false
 	property boolean Busy = false
+	property number BusySince = 0
 	property table ScriptTypes = nil
 
 	@ExecSpace("ClientOnly")
@@ -29,6 +30,8 @@ script UITourUILogic extends Logic
 		end
 		self:Wire(self:Control("Toolbar/Previous"), function() self:Move(-1) end)
 		self:Wire(self:Control("Toolbar/Next"), function() self:Move(1) end)
+		self:Wire(self:Control("Toolbar/PreviousGroup"), function() self:MoveGroup(-1) end)
+		self:Wire(self:Control("Toolbar/NextGroup"), function() self:MoveGroup(1) end)
 		self:Wire(self:Control("Toolbar/Close"), function() self:Close() end)
 		log("DE-UI TOUR_READY maker=" .. tostring(Environment:IsMakerPlay()))
 	end
@@ -72,10 +75,41 @@ script UITourUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean IsBlocked()
+		-- A first clone of a large group was seen to abandon Show mid-way (2026-10-03); after 20s
+		-- the stale lock is dropped and the half-built preview is rebuilt so the toolbar never stays dead.
+		if not self.Busy then return false end
+		if _UtilLogic.ElapsedSeconds - self.BusySince < 20 then return true end
+		log_warning("DE-UI TOUR_STALE_BUSY index=" .. tostring(self.Index))
+		self.Busy = false
+		self:ClearPreview()
+		return false
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Move(integer delta)
 		-- Cycle through every visit, including last-to-first and first-to-last.
-		if not self.IsOpen or self.Busy or self.Pages == nil or #self.Pages == 0 then return end
+		if not self.IsOpen or self:IsBlocked() or self.Pages == nil or #self.Pages == 0 then return end
 		self:Show(((self.Index - 1 + delta) % #self.Pages) + 1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void MoveGroup(integer delta)
+		-- Jump to the first page of the previous/next UI group (cyclic); pages of one group are contiguous.
+		if not self.IsOpen or self:IsBlocked() or self.Pages == nil or #self.Pages == 0 then return end
+		local count = #self.Pages
+		local current = self.Pages[self.Index].group
+		local index = ((self.Index - 1 + delta) % count) + 1
+		local steps = 1
+		-- A while condition instead of break: compiled method loops ignored the early exit at runtime.
+		while steps < count and self.Pages[index].group == current do
+			index = ((index - 1 + delta) % count) + 1
+			steps += 1
+		end
+		-- Moving backwards lands on the target group's last page; rewind to its first page.
+		local target = self.Pages[index].group
+		while index > 1 and self.Pages[index - 1].group == target do index -= 1 end
+		self:Show(index)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -129,6 +163,8 @@ script UITourUILogic extends Logic
 			if not isvalid(clone) then error("TOUR_CLONE_FAILED " .. path) end
 			clone.Enable = false
 			if not clone:AttachTo(host) then clone:Destroy() error("TOUR_ATTACH_FAILED " .. path) end
+			-- The source root may carry the runtime large-screen scale; the preview must fit above the toolbar.
+			if clone.UITransformComponent ~= nil then clone.UITransformComponent.UIScale = Vector3(1, 1, 1) end
 			table.insert(self.Roots, clone)
 			self:StripScripts(clone)
 			self:IndexTree(clone, path)
@@ -151,11 +187,12 @@ script UITourUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Show(integer index)
 		-- Restore authored states, reveal a conditional UI and keep the tour toolbar above all previews.
-		if not self.IsOpen or self.Busy or self.Pages == nil then return end
+		if not self.IsOpen or self:IsBlocked() or self.Pages == nil then return end
 		local page = self.Pages[index]
 		if page == nil then return end
 		self.Index = index
 		self.Busy = true
+		self.BusySince = _UtilLogic.ElapsedSeconds
 		local ok, problem = pcall(function()
 			if self.GroupKey ~= page.group then self:LoadGroup(page.group) end
 			if not isvalid(self.Entities[page.focus]) then error("TOUR_FOCUS_MISSING " .. page.focus) end
@@ -236,8 +273,11 @@ script UITourUILogic extends Logic
 			local base = "ScreenRoot/Window/"
 			local scout = string.find(page.focus, base .. "ScoutFocusPanel", 1, true) == 1
 				or string.find(page.focus, base .. "ScoutRevealOverlay", 1, true) == 1
+			-- The clinic is the default landing panel; it would cover the facility/job panels it replaces live.
+			local replaced = string.find(page.focus, base .. "FacilityPanel", 1, true) == 1
+				or string.find(page.focus, base .. "JobPanel", 1, true) == 1
 			local clinic = self.Entities[base .. "Clinic"]
-			if isvalid(clinic) then clinic.Enable = not scout end
+			if isvalid(clinic) then clinic.Enable = not scout and not replaced end
 			if scout then self:Reveal(base .. "ScoutFocusPanel") end
 		end
 		if page.group == "PopupGroup" then

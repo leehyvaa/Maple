@@ -26,11 +26,13 @@ class ManualCommandResponseRegression(unittest.TestCase):
         cls.h.load_class("ExplorationResultCodecLogic")
         cls.h.load_class("ManualExplorationApplicationLogic")
         cls.h.load_class("ExplorationBattleReplayPersistenceLogic")
+        cls.h.load_class("PendingJobSupportLogic", {"SupportCaptureEquipmentReservation"})
         cls.h.load_class("PlayerRunStateComponent", {"BuildSupportHandle",
             "ApplyManualCommand", "ChooseNode", "CreateWorkingCopy", "RestorePayload", "GetData",
             "EncodeData", "BuildPersistenceData", "Success", "Failure", "BuildClientRun", "BuildClientData", "ProjectClientManual",
             "EnsureEphemeralRuntimeState", "IsEphemeralHeader", "BuildEphemeralHeader",
             "PrepareEphemeralRuntime", "PublishEphemeralRuntime", "GetEphemeralRuntimeData",
+            "CheckExplorationEquipmentReservation",
             "CreateEphemeralRuntimeWorkingCopy", "ReplaceEphemeralRuntimeData", "GetAuthoritativeRunData",
         })
         cls.h.load_class("PlayerRunStateSupportLogic", {"SupportApplyManualCommand", "SupportBuildManualCommandResult",
@@ -113,18 +115,22 @@ class ManualCommandResponseRegression(unittest.TestCase):
                 { __index = _PlayerRunStateComponent })
             runState.ReconcileMemberIdentities = function() return { ok = true, changed = false } end
             resources, characters = {}, {}
+            inventory = {GetData = function() return {items={}, equippedByCharacter={}} end}
+            pending = {_T={}}
             local components = {
                 ["script.PlayerDBManagerComponent"] = manager,
                 ["script.PlayerSaveCoordinatorComponent"] = coordinator,
                 ["script.PlayerRunStateComponent"] = runState,
                 ["script.PlayerResourceComponent"] = resources,
                 ["script.CharacterDataComponent"] = characters,
+                ["script.PlayerInventoryComponent"] = inventory,
+                ["script.PendingJobComponent"] = pending,
             }
             owner.GetComponent = function(self, name) return components[name] end
             initial = { schemaVersion = 1, dataVersion = 1, state = "ACTIVE_WAITING_INPUT",
                 version = 4, lastActionId = "previous-action",
                 run = { runId = "run-1", version = 4, state = "ACTIVE_WAITING_INPUT",
-                    ownerProfileCode = "private-owner-profile", seed = 912345,
+                    ownerProfileCode = "private-owner-profile", squadId = "squad-1", seed = 912345,
                     settlement = { hiddenLedger = "private-ledger" },
                     memberIds = { "C001", "C002", "C003" },
                     manual = { schemaVersion = 1, turn = 1, playerPartyId = "P01",

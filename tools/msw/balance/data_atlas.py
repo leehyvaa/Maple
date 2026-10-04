@@ -224,17 +224,20 @@ def arithmetic_checks(snapshot: CatalogSnapshot) -> list[dict]:
     except (InputError, ValueError, ZeroDivisionError) as exc:
         checks.append({"id": "ENERGY_SUPPLY_ARITHMETIC", "status": "INVALID_INPUT", "detail": str(exc)})
     try:
-        xp = [int(r["requiredExp"]) for r in snapshot.rows("LevelGrowthData") if int(r["level"]) < 10]
-        xp_rows = []
-        for row in snapshot.rows("PromotionProgressionData"):
+        xp = {int(r["level"]): int(r["requiredExp"]) for r in snapshot.rows("LevelGrowthData")}
+        xp_rows, floor = [], 1
+        for row in sorted(snapshot.rows("PromotionProgressionData"), key=lambda r: int(r["promotion"])):
             if row.get("enabled") == "false":
                 continue
-            bp = int(row["requiredExpMultiplierBp"])
-            costs = [((base * bp + 99999) // 100000) * 10 for base in xp]
-            xp_rows.append({"promotion": int(row["promotion"]), "level_step_costs": costs, "total_xp": sum(costs)})
+            # Each promotion tier earns the continuous levels from the previous cap up to its own cap.
+            cap = int(row["levelCap"])
+            costs = [xp[level] for level in range(floor, cap)]
+            xp_rows.append({"promotion": int(row["promotion"]), "level_from": floor, "level_cap": cap,
+                            "level_step_costs": costs, "total_xp": sum(costs)})
+            floor = cap
         jobs = [r for r in snapshot.rows("LifecycleJobData") if r["ruleId"].startswith("PROMOTE_")]
         checks.append({"id": "CHARACTER_GROWTH_ARITHMETIC", "status": "DERIVED_NOT_COMPLETION_TIME",
-                       "xp_by_promotion": xp_rows, "total_xp_without_overflow_loss": sum(r["total_xp"] for r in xp_rows),
+                       "xp_by_promotion": xp_rows, "total_xp_to_max_level": sum(r["total_xp"] for r in xp_rows),
                        "promotion_gold_per_character": sum(int(r["goldCost"]) for r in jobs),
                        "base_serial_preparation_hours_per_character": sum(int(r["durationMs"]) for r in jobs) / 3600000,
                        "note": "Preparation excludes farming, concurrency and collection delays."})

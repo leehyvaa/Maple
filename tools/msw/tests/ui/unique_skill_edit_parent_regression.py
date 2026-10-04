@@ -24,7 +24,8 @@ class UniqueSkillEditParentRegression(unittest.TestCase):
             "Find", "Bind", "OnBeginPlay", "OpenRoute", "Reload", "AcceptSnapshot", "ClearDisplayedCharacter",
             "BuildCandidates", "HasActiveJob", "Status", "SelectSlot", "SelectStone",
             "TurnPage", "IsHeadquartersSkillEditParent", "CanChange", "MasteryRefundConfirmation", "Apply", "Close",
-            "OnUpdate", "OnEndPlay", "DispatchPendingRequest", "RetryPendingRequest"})
+            "OnUpdate", "OnEndPlay", "DispatchPendingRequest", "RetryPendingRequest",
+            "SkillIconRuid", "RenderSkillIcon", "RenderCard", "CardText", "RenderCompare"})
         self.h.load_class("SkillRulePresentationLogic", {"PreviewMasteryRefundStones",
             "MasteryRefundPolicyText", "MasteryRefundAmountText", "ProjectedSkillId", "SameProjectedSkill", "SameProjectedSkillAtLevels"})
         render = re.search(r"method void Render\(\)\n(.*?)\n\tend", source, re.S).group(1)
@@ -47,6 +48,10 @@ class UniqueSkillEditParentRegression(unittest.TestCase):
             "Text": lambda _, key: copy[key]})
         self.lua.execute(r"""
             assert(_UniqueSkillEvolutionCatalogLogic:EnsureLoaded())
+            _PresentationCopyCatalogLogic.FormatLegacy = function(_, text, args)
+                local index = 0
+                return (string.gsub(text, "%%s", function() index = index + 1 return tostring(args[index]) end))
+            end
             view = _SkillLoadoutUILogic
             _SkillLoadoutViewStateLogic = {SetOpen=function() end}
             _UIScreenRequestSessionLogic={GetOperationsPolicy=function() return {UI_REQUEST_TIMEOUT_SECONDS=12} end}
@@ -99,7 +104,11 @@ class UniqueSkillEditParentRegression(unittest.TestCase):
                     return entries
                 end,
                 FindProjectedSkillRule=function() return {skillId="skill_stone_demo"} end}
-            _PresentationAssetCatalogLogic = {GetSkillDisplayName=function(_, id) return id end}
+            _PresentationAssetCatalogLogic = {GetSkillDisplayName=function(_, id) return id end,
+                GetSkillVisual=function() return nil end, GetRuid=function(_, key) return key end}
+            _HubThemeLogic = {DungeonContext=false}
+            DataRef = DataRef or function(value) return value end
+            ImageType = ImageType or {Sliced=1}
             _SkillDescriptionPresenterLogic = {BuildDescription=function() return "desc" end}
             _SkillStoneIconPresentationLogic = {Clear=function() end, Apply=function() end}
             bridge = {RequestLoadCached=function(_, id, force) loadCalls = loadCalls + 1 end}

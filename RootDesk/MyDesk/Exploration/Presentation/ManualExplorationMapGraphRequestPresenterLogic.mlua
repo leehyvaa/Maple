@@ -247,7 +247,13 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 			or plan.rewardSummaryDispatched == true
 		if leavesMapScreen then
 			c.ResetTransientPresentation("COMMAND_" .. tostring(plan.action))
-			_ExpeditionPresentationSinkLogic:ReleaseCombatPresentation("MANUAL_COMMAND_" .. tostring(plan.action))
+			if plan.action == "REPLAY" then
+				-- Replay startup owns replacing a fresh stage or reusing its prepared board.
+				-- Releasing here hides NODE and restores the default backdrop before BEGIN.
+				log("DE-MANUAL REPLAY_STAGE_HANDOFF retainUntilBegin=true")
+			else
+				_ExpeditionPresentationSinkLogic:ReleaseCombatPresentation("MANUAL_COMMAND_" .. tostring(plan.action))
+			end
 			c.ScreenRoot.Enable = false
 			c.SetPendingRivalOrigins(nil)
 			log("DE-MANUAL RENDER_SKIPPED reason=STALE_SNAPSHOT action=" .. tostring(plan.action))

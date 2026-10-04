@@ -12,10 +12,16 @@ script UIPresentationOverlayOrderLogic extends Logic
 			return false
 		end
 		local last = #popup.Parent.Children:ToTable()
-		if _UILogic:GetSiblingIndex(popup.UITransformComponent) ~= last - 1
-			or _UILogic:GetSiblingIndex(toast.UITransformComponent) ~= last then
+		local maintenance = _EntityService:GetEntityByPath("/ui/AccountResetOverlayUI")
+		local blocked = _UIScreenStateLogic.AccountMaintenanceBlocked and isvalid(maintenance)
+			and maintenance.Parent == popup.Parent
+		local top = blocked and last - 1 or last
+		if _UILogic:GetSiblingIndex(popup.UITransformComponent) ~= top - 1
+			or _UILogic:GetSiblingIndex(toast.UITransformComponent) ~= top
+			or (blocked and _UILogic:GetSiblingIndex(maintenance.UITransformComponent) ~= last) then
 			_UILogic:SetSiblingIndex(popup.UITransformComponent, last)
 			_UILogic:SetSiblingIndex(toast.UITransformComponent, last)
+			if blocked then _UILogic:SetSiblingIndex(maintenance.UITransformComponent, last) end
 			log("DE-UI GLOBAL_OVERLAY_ORDER popup=" .. tostring(_UILogic:GetSiblingIndex(popup.UITransformComponent))
 				.. " toast=" .. tostring(_UILogic:GetSiblingIndex(toast.UITransformComponent)))
 		end

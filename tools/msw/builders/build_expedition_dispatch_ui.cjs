@@ -325,6 +325,7 @@ if (b.find("ScreenRoot/Window/Content/MembersStep/ConfirmMembersButton")) {
 require("./patch_dispatch_two_step_flow.cjs").apply(b);
 require("./patch_dispatch_five_dungeons.cjs").apply(b);
 require("./patch_dispatch_selection_layout.cjs").apply(b);
+require("./patch_dispatch_background_clip.cjs").apply(b);
 
 require('./patch_skill_stone_icons.cjs').applySkillStoneIcons(b);
 b.write("ui/ExpeditionDispatchUI.ui", {

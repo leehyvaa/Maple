@@ -149,6 +149,7 @@ class OperatorAssetRestoreTests(unittest.TestCase):
                      'OperatorOperationReceiptLogic', 'OperatorOperationLogic',
                      'PersistenceUnitOfWorkLogic', 'OperatorAssetMutationLogic']:
             self.h.load_class(name)
+        self.h.load_class('PlayerInventoryComponent', {'EquipmentItemCount'})
         self.h.lua.execute(r'''
             -- Copy/localization is isolated; this suite verifies restore, audit and durable receipts.
             _PresentationCopyCatalogLogic={Text=function(_,key)return key end}
@@ -191,7 +192,8 @@ class OperatorAssetRestoreTests(unittest.TestCase):
                 }
             end
             resources = component({ gold = 10, wallet = { token = 2 }, dataVersion = 1 })
-            inventory = component({ items = {}, stackables = { ore = 3 }, dataVersion = 1 })
+            inventory = component({ items = {}, stackables = { ore = 3 }, capacity = 60, dataVersion = 1 })
+            inventory.EquipmentItemCount = _PlayerInventoryComponent.EquipmentItemCount
             manager = {
                 LoadComplete = true, LoadSucceeded = true, UnsafeSession = false,
                 MarkDomainsDirty = function() end,
@@ -370,6 +372,50 @@ class OperatorAssetRestoreTests(unittest.TestCase):
             assert(stores['actor-profile'][audit:EventKey('', 'BIND', 'restore-reclaim-source-1')] == nil)
         ''')
 
+    def _check_restore_authority_after_receipt_read(self, disabled_feature):
+        self.h.load_class('OperatorOperationReceiptStorageLogic')
+        self.h.lua.globals().disabledFeature = disabled_feature
+        self.h.lua.execute(r'''
+            local allowed, featureAllowed = true, true
+            _OperatorAuthorizationLogic.HasCapability = function() return allowed end
+            _OperatorFeatureGateSupportLogic = { IsEnabled = function() return featureAllowed end }
+            seedReclaim({ { kind = 'GOLD', id = 'gold', quantity = 5 } })
+            local resourceRaw, inventoryRaw = resources.PayloadJson, inventory.PayloadJson
+            local getStorage = _DataStorageService.GetUserDataStorage
+            local withdrawOnRead, withdrawalCount = true, 0
+            _DataStorageService.GetUserDataStorage = function(service, profile)
+                local storage = getStorage(service, profile)
+                local read = storage.GetAndWait
+                storage.GetAndWait = function(self, key)
+                    local code, value = read(self, key)
+                    if withdrawOnRead and profile == 'target-profile' and string.find(key, ':RESTORE', 1, true) then
+                        withdrawalCount = withdrawalCount + 1
+                        if disabledFeature then featureAllowed = false else allowed = false end
+                    end
+                    return code, value
+                end
+                return storage
+            end
+            local blocked = restore()
+            local expected = disabledFeature and 'FEATURE_DISABLED' or 'OPERATOR_FORBIDDEN'
+            assert(not blocked.ok and blocked.code == expected, blocked.code)
+            assert(withdrawalCount == 1 and saveCalls == 0 and gold() == 10)
+            assert(resources.PayloadJson == resourceRaw and inventory.PayloadJson == inventoryRaw)
+            local operationId = restoreBinding()
+            assert(stores['target-profile'][receipt:Key(operationId, 'RESTORE')] == nil)
+            allowed, featureAllowed, withdrawOnRead = true, true, false
+            local retried = restore()
+            assert(retried.ok and retried.operationId == operationId, retried.code)
+            assert(gold() == 15 and saveCalls == 1)
+            assert(restore().idempotent and gold() == 15 and saveCalls == 1)
+        ''')
+
+    def test_restore_rejects_role_withdrawn_during_final_receipt_read(self):
+        self._check_restore_authority_after_receipt_read(False)
+
+    def test_restore_rejects_feature_disabled_during_final_receipt_read(self):
+        self._check_restore_authority_after_receipt_read(True)
+
     def test_waiting_retry_rechecks_receipt_inside_the_account_operation(self):
         self.h.lua.execute(r'''
             local changes = { { kind = 'GOLD', id = 'gold', quantity = 5 } }
@@ -380,7 +426,7 @@ class OperatorAssetRestoreTests(unittest.TestCase):
             failSave = false; saveCalls = 0
             save.RunAccountOperation = function(_, reason, waitForTurn, invoke)
                 -- The prior request commits after the outer read but before this queued callback runs.
-                local prior = ops:ApplyRestore(target, operationId, 'actor-profile', changes)
+                local prior = ops:ApplyRestore(target, operationId, 'actor-profile', changes, 'actor-user')
                 assert(prior.ok and prior.code == 'COMPLETED', prior.code)
                 return invoke()
             end

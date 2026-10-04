@@ -22,6 +22,12 @@ script MonsterSkillImpactPolicyLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ModifyEffect(table source, table effect, integer tick)
 		-- Fixed critical multipliers replace the ordinary multiplier; no extra multiplier is added.
+		-- Weapon-basis hits carry the same resolved type through formula and defensive hooks.
+		if effect.basis == "WEAPON_ATTACK_TYPE" then
+			effect = _MasterDataValueLogic:CopyValue(effect)
+			local basicEffect = (source.basicSkill or {}).effect or {}
+			effect.damageType = basicEffect.damageType == "MAGICAL" and "MAGICAL" or "PHYSICAL"
+		end
 		if not self:IsBasic(source,effect) then return effect end
 		local changed=_MasterDataValueLogic:CopyValue(effect)
 		local crit=(_CombatStatusLogic:Bucket(source,"ARM") or {}).CRITICAL_BASIC

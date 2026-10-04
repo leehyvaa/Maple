@@ -13,6 +13,7 @@ script ServerApplicationCompositionLogic extends Logic
 	method void InstallOperatorCommandLogicPorts()
 		-- Install independent operator use cases without making the dispatcher name peer Applications.
 		_OperatorCommandLogic:RegisterOperatorDirectoryPort(function(tokens, forUserId) return _OperatorDataExplorerLogic:Run(forUserId, tokens) end)
+		_OperatorCommandLogic:RegisterOperatorDirectoryInvalidationPort(function(forUserId) _OperatorDataExplorerLogic.Sessions[forUserId] = nil end)
 		_OperatorCommandLogic:RegisterOperatorBulkMailPort(function(tokens, forUserId) return _OperatorBulkMailLogic:Execute(forUserId, tokens) end)
 	end
 

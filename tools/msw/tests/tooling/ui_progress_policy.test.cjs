@@ -25,5 +25,6 @@ for(const file of fs.readdirSync('ui').filter(n=>n.endsWith('.ui'))) {
     if(role(e.path)==='slider') assert.equal(b.getComponent(e.path,'MOD.Core.SliderComponent').FillRectImageRUID.DataId,SOLID_RUID);
   }
 }
-assert(files>=41);assert.equal(checked,25);
+// 28 earlier surfaces + skill mastery exp bars (10), achievement summary bar (2), scout rate track (1).
+assert(files>=41);assert.equal(checked,41);
 console.log(`PASS ${files} UI files, ${checked} progress surfaces, geometry preserved, theme repair idempotent`);

@@ -19,6 +19,7 @@ class DungeonThemes(unittest.TestCase):
             'ManualExplorationMapViewPolicyLogic': {'BuildTheme'},
             'ManualExplorationMapPresenterLogic': {'ApplyTheme'},
             'ExpeditionDispatchBackgroundSupportLogic': None,
+            'DungeonThemePresentationLogic': None,
         }.items():
             self.h.load_class(name, methods)
         lua = self.h.lua
@@ -59,6 +60,10 @@ class DungeonThemes(unittest.TestCase):
                 return nodes[path]
             end}
             p=_DungeonThemePresentationLogic
+            p:Install({Find=function(path) return _PlacementCombatPresenterLogic:Find(path) end,
+                GetFallbackDungeonId=function()
+                    return _ExpeditionPresentationUILogic.ReplayOwner=='MANUAL' and 'DUN_MID_LAVA' or ''
+                end})
             bg='/GridSurface/ArenaViewport/Background'
             light='/GridSurface/ArenaViewport/ThemeLighting'
             function replay(id,boss)
@@ -119,6 +124,31 @@ class DungeonThemes(unittest.TestCase):
             assert(backdrop.SpriteGUIRendererComponent.PreserveSprite==PreserveSpriteType.None)
         ''')
 
+    def test_combat_theme_floor_is_shared_by_preparation_and_replay(self):
+        self.h.lua.execute('''
+            for _,grade in ipairs({'LOW','MID','UP','TOP'}) do
+                for suffix,ruid in pairs({FOREST='cd4c79afc9174f04bd8c54215ce5ccc6',
+                    LAVA='6b9700273e284db8ae6896caf2490288',
+                    VOLCANO='6b9700273e284db8ae6896caf2490288',
+                    UNDERWATER='f6cc23f540b04d9c94944b942805f784',
+                    CANYON='f6cc23f540b04d9c94944b942805f784'}) do
+                    local id='DUN_'..grade..'_'..suffix
+                    local data=replay(id)
+                    data.preparation=true
+                    p:ApplyCombat(data)
+                    assert(nodes[bg].SpriteGUIRendererComponent.ImageRUID==ruid)
+                    data.preparation=false
+                    p:ApplyCombat(data)
+                    assert(nodes[bg].SpriteGUIRendererComponent.ImageRUID==ruid)
+                end
+                for _,suffix in ipairs({'SNOW','RUINS'}) do
+                    local id='DUN_'..grade..'_'..suffix
+                    p:ApplyCombat(replay(id))
+                    assert(nodes[bg].SpriteGUIRendererComponent.ImageRUID==a:FindRuid('DUNGEON',id,'MAP_BACKDROP'))
+                end
+            end
+        ''')
+
     def test_combat_boss_lighting_keeps_map_art_and_light_panels(self):
         self.h.lua.execute('''
             local expected=a:FindRuid('DUNGEON','DUN_TOP_RUINS','MAP_BACKDROP')
@@ -149,12 +179,31 @@ class DungeonThemes(unittest.TestCase):
             assert(nodes['/Inspection/Tooltip'].SpriteGUIRendererComponent.Color.r==.2)
         ''')
 
+    def test_prepared_battle_keeps_renderers_until_theme_changes(self):
+        self.h.lua.execute('''
+            p:ApplyCombat(replay('DUN_MID_FOREST'))
+            local background=nodes[bg].SpriteGUIRendererComponent.ImageRUID
+            local tint=nodes[light].SpriteGUIRendererComponent.Color
+            local resets,paints=0,0
+            local reset,paint=p.Reset,p.Paint
+            function p:Reset() resets=resets+1;return reset(self) end
+            function p:Paint(...) paints=paints+1;return paint(self,...) end
+            p:ApplyCombat(replay('DUN_MID_FOREST'))
+            assert(resets==0 and paints==0,'prepared scene must not briefly restore authored art')
+            assert(nodes[bg].SpriteGUIRendererComponent.ImageRUID==background)
+            assert(nodes[light].Enable and nodes[light].SpriteGUIRendererComponent.Color==tint)
+            p:ApplyCombat(replay('DUN_MID_FOREST','boss_dimensional_forest'))
+            assert(resets==1 and paints>0,'authoritative boss lighting still replaces a different theme')
+            p:Reset()
+            assert(nodes[bg].SpriteGUIRendererComponent.ImageRUID=='original' and p.ActiveThemeKey=='')
+        ''')
+
     def test_legacy_manual_fallback_does_not_leak_into_other_modes(self):
         self.h.lua.execute('''
             assert(p:ResolveDungeonId({})=='')
             assert(p:ResolveDungeonId({themeId='CANYON'})=='DUN_LOW_CANYON')
             assert(p:ResolveDungeonId({themeId='UNKNOWN'})=='')
-            assert(p:ResolveDungeonId({preparation=true})=='DUN_MID_LAVA')
+            assert(p:ResolveDungeonId({preparation=true})=='')
             _ExpeditionPresentationUILogic.ReplayOwner='MANUAL'
             assert(p:ResolveDungeonId({})=='DUN_MID_LAVA')
             assert(p:ResolveDungeonId({dungeonId='DUN_TOP_SNOW'})=='DUN_TOP_SNOW')

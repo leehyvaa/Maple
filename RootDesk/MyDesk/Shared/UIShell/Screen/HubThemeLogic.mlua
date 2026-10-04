@@ -14,8 +14,8 @@ script HubThemeLogic extends Logic
     @ExecSpace("ClientOnly")
     method void BeforeRoute(string action)
         -- Keep dungeon skin through its overlays and settlement until a hub destination opens.
-        if action == "OPEN_MANUAL" or action == "OPEN_AUTO" or action == "OPEN_AUTO_CLAIM"
-            or action == "OPEN_AUTO_REPLAY" or action == "START_MANUAL_REPLAY"
+        -- The auto dispatch/claim screen uses the blue-sky parts, so its popups keep the hub style.
+        if action == "OPEN_MANUAL" or action == "OPEN_AUTO_REPLAY" or action == "START_MANUAL_REPLAY"
             or action == "START_AUTO_BATTLE_REPLAY" or action == "RESUME_MANUAL"
             or action == "RESUME_AUTO_REPLAY" or action == "SHOW_MANUAL_SETTLEMENT"
             or action == "SHOW_AUTO_SETTLEMENT" or action == "START_MINIGAME_TEST" then
@@ -23,11 +23,19 @@ script HubThemeLogic extends Logic
         elseif action == "OPEN_PRODUCT_HOME" or action == "OPEN_MANAGEMENT"
             or action == "OPEN_DUNGEON_EXPEDITION" or action == "OPEN_CHAMPIONS"
             or action == "OPEN_LEAGUE_ENTRY" or action == "OPEN_WAREHOUSE"
-            or action == "OPEN_SCOUT" or action == "OPEN_LIFECYCLE" then
+            or action == "OPEN_SCOUT" or action == "OPEN_LIFECYCLE"
+            or action == "OPEN_AUTO" or action == "OPEN_AUTO_CLAIM" then
             self.DungeonContext = false
         end
         self:ApplyShared()
         log("DE-UI HUB_THEME action=" .. action .. " dungeon=" .. tostring(self.DungeonContext))
+    end
+
+    @ExecSpace("ClientOnly")
+    method boolean UsesDungeonSkin(string groupName)
+        -- The wood skin is retired for growth screens: level-up and skill choice open right after
+        -- a dungeon settlement but always keep the blue-sky hub skin.
+        return self.DungeonContext and groupName ~= "SkillChoiceUI"
     end
 
     @ExecSpace("ClientOnly")
@@ -41,7 +49,8 @@ script HubThemeLogic extends Logic
         -- Rectangular glossy controls retain sliced corners; fixed square/green artwork stays simple.
         if requestedType == 2 or requestedType == 3 then return requestedType end
         if ruid == _PresentationAssetCatalogLogic:GetRuid("UI.DISPATCH_ROSTER_CARD.AVAILABLE") or ruid == _PresentationAssetCatalogLogic:GetRuid("UI.NAV_BUTTON.SELECTED")
-            or ruid == _PresentationAssetCatalogLogic:GetRuid("UI.DISPATCH_ROSTER_CARD.SELECTED") or ruid == _PresentationAssetCatalogLogic:GetRuid("UI.NAV_BUTTON.PRESSED") then
+            or ruid == _PresentationAssetCatalogLogic:GetRuid("UI.DISPATCH_ROSTER_CARD.SELECTED") or ruid == _PresentationAssetCatalogLogic:GetRuid("UI.NAV_BUTTON.PRESSED")
+            or _SlicedButtonPresentationLogic:IsSafeButton(ruid) then
             return 1
         end
         if ruid == _PresentationAssetCatalogLogic:GetRuid("UI.HUB_SKIN.SQUARE") or ruid == _PresentationAssetCatalogLogic:GetRuid("UI.BLUE_SOFT_STAT.SELECTED") then return 0 end
@@ -55,10 +64,11 @@ script HubThemeLogic extends Logic
         if self.Groups == nil then self.Groups = _HubThemeCatalogLogic:GetGroups() end
         _SlicedButtonPresentationLogic:InstallSharedGroups(self.Groups)
         for _, group in ipairs(self.Groups) do
+            local dungeon = self:UsesDungeonSkin(group.name)
             for _, row in ipairs(group.rows) do
                 local entity = _EntityService:GetEntityByPath(row.p)
                 if not isvalid(entity) then continue end
-                local style = self.DungeonContext and row.old or row.hub
+                local style = dungeon and row.old or row.hub
                 local rect = entity.UITransformComponent
                 if style.u ~= nil and rect ~= nil then
                     local u = style.u
@@ -134,5 +144,7 @@ script HubThemeLogic extends Logic
                 end
             end
         end
+        -- Theme rows restore authored transforms; a notice that is already open keeps its fitted size.
+        _NoticePopupLogic:RefreshLayout()
     end
 end

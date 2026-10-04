@@ -8,7 +8,7 @@ test('gallery filters and sort choices preserve scaled skins and virtual roster 
   const b=UIBuilder.read('ui/ExpeditionMaintenanceUI.ui');
   const before=structuredClone(b.build());
   const targets=[G,`${G}/Instructors`].flatMap(group=>['Filter0','Filter1','Filter2','Sort'].map(n=>`${group}/${n}`));
-  targets.push(...[0,1,2,3].map(i=>`${G}/SortMenu/Option${i}`),`${G}/Empty/Reset`);
+  targets.push(...[0,1].map(i=>`${G}/SortMenu/Option${i}`),`${G}/Empty/Reset`);
   const allowed=new Set([...targets,`${G}/SortMenu`].map(p=>`/ui/ExpeditionMaintenanceUI/${p}`));
   applyGalleryFilterTouch(b);
   const after=structuredClone(b.build());
@@ -27,7 +27,10 @@ test('gallery filters and sort choices preserve scaled skins and virtual roster 
     for(let i=1;i<3;i++) assert.ok(rect(`${group}/Filter${i}`).x[0]-rect(`${group}/Filter${i-1}`).x[1]>=16-1e-7);
     assert.ok(rect(`${group}/Filter0`).y[0]-rect(`${group}/RosterGrid`).y[1]>=16-1e-7);
   }
-  for(let i=1;i<4;i++) assert.ok(rect(`${G}/SortMenu/Option${i-1}`).y[0]-rect(`${G}/SortMenu/Option${i}`).y[1]>=16);
+  assert.ok(rect(`${G}/SortMenu/Option0`).y[0]-rect(`${G}/SortMenu/Option1`).y[1]>=16);
+  // Name and promotion sorting were removed; only level and loyalty remain.
+  assert.ok(!row(`${G}/SortMenu/Option2`)&&!row(`${G}/SortMenu/Option3`));
+  assert.equal(b.getComponent(`${G}/SortMenu/Option1`,'MOD.Core.TextGUIRendererComponent').Text,'ui.maintenance.detail.sort_loyalty');
   assert.ok(rect(`${G}/Sort`).y[0]-rect(`${G}/SortMenu`).y[1]>=16);
   assert.ok(rect(`${G}/Empty/Message`).y[0]-rect(`${G}/Empty/Reset`).y[1]>=16);
   applyGalleryFilterTouch(b); assert.deepEqual(b.build(),after);

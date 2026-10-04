@@ -27,7 +27,8 @@ class GeneralUniqueAcquisition(unittest.TestCase):
         self.lua.execute("""
             catalog = _UniqueSkillEvolutionCatalogLogic
             _CombatSkillCatalogLogic.EnsureLoaded = function() return true end
-            _CharacterLifecycleCatalogLogic = {GetLifecycleRule=function() return {promotionPotentialCap=100} end}
+            _CharacterLifecycleCatalogLogic = {GetLifecycleRule=function() return {promotionPotentialCap=100} end,
+                GetLevelCap=function(_,promotion) return 10*(promotion+1) end}
             _SkillGrowthRuleCatalogLogic = {GetMaximumPowerScoreLevel=function() return 5 end}
             _FacilityTrainingPolicyLogic = {GetPotentialGain=function() return 0 end}
             _FacilityScoutPolicyLogic = {RollPersonalityTag=function() return 'TEST' end}
@@ -238,7 +239,10 @@ class GeneralUniqueAcquisition(unittest.TestCase):
             market.BuildMarketNpcSkillSlots=function() return {} end
             _CharacterGenerationCatalogLogic.GetNameBySeed=function() return 'market-fixture' end
             _CharacterGenerationCatalogLogic.BuildAppearance=function() return {} end
+            _CharacterDomainLogic = _CharacterDomainLogic or {ContinuousLevelVersion=2}
             local ch=market:BuildDailyCharacter(7,1)
+            -- Promotion 3 rolls inside its own continuous band (Lv30~40), clamped by the archetype range.
+            assert(ch.level==30 and ch.promotion==3 and ch.levelVersion==2, tostring(ch.level))
             assert(ch~=nil and ch.uniqueSkillsByStage~=nil, 'market bypassed acquisition history')
             assert(catalog:ValidateOwnership(ch)=='OK' and #catalog:GetUnlockedSkills(ch)==4)
             assert(catalog:GetEquipped(ch).stage==4)

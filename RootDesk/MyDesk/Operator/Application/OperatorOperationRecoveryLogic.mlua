@@ -23,7 +23,9 @@ script OperatorOperationRecoveryLogic extends Logic
 		pcall(function()
 			for _, operationId in ipairs(inbox.data.operationIds) do
 				local loaded = _OperatorOperationStorageLogic:Read(_OperatorOperationStorageLogic:JobKey(operationId))
-				if loaded.ok and not loaded.missing and loaded.data.targetProfileCode == profileCode then
+				-- Account resets share the inbox but run in their own earlier login hook.
+				if loaded.ok and not loaded.missing and loaded.data.targetProfileCode == profileCode
+					and loaded.data.action ~= "RESET_ACCOUNT" then
 					local state = loaded.data.state
 					if state == "READY" or state == "WAITING_TARGET" then
 						if _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_RESERVED_ACTION_ENABLED") then
@@ -47,20 +49,41 @@ script OperatorOperationRecoveryLogic extends Logic
 	@EventSender("Service", "WorldInstanceService")
 	handler OnOperatorHint(LiveOpsRevisionChangedEvent event)
 		-- Hints never carry amounts. The durable job is the only execution source.
-		if event.PolicyKey ~= "OPERATOR_PLAYER_ACTION" or event.TargetUserId == "" then return end
-		local owner = _UserService:GetUserEntityByUserId(event.TargetUserId)
+		if event.PolicyKey == "OPERATOR_RESET_PROGRESS" then
+			_OperatorAccountResetPreparationLogic:ReceiveHint(event)
+			return
+		end
+		if event.PolicyKey ~= "OPERATOR_PLAYER_ACTION" then return end
+		if not _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_RESERVED_ACTION_ENABLED")
+			and not _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_ACCOUNT_RESET_ENABLED") then return end
+		local owner = nil
+		if (event.TargetProfileCode or "") ~= "" and (event.OperationId or "") ~= "" then
+			owner = _OperatorAccountResetLogic:FindOwner(event.TargetProfileCode)
+		elseif (event.TargetUserId or "") ~= "" then
+			owner = _UserService:GetUserEntityByUserId(event.TargetUserId)
+		end
 		if not isvalid(owner) or owner.PlayerComponent == nil then return end
+		local profileCode = owner.PlayerComponent.ProfileCode or ""
+		if profileCode == "" then return end
 		local save = owner:GetComponent("script.PlayerSaveCoordinatorComponent")
 		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
 		if manager == nil or not manager.RequestReady or save == nil or save.Closing then return end
-		local inbox = _OperatorOperationStorageLogic:Read(_OperatorOperationStorageLogic:InboxKey(owner.PlayerComponent.ProfileCode))
+		local inbox = _OperatorOperationStorageLogic:Read(_OperatorOperationStorageLogic:InboxKey(profileCode))
 		if not inbox.ok or inbox.missing then return end
 		for _, operationId in ipairs(inbox.data.operationIds or {}) do
 			local loaded = _OperatorOperationStorageLogic:Read(_OperatorOperationStorageLogic:JobKey(operationId))
-			if loaded.ok and not loaded.missing and (loaded.data.state == "READY" or loaded.data.state == "WAITING_TARGET") then
-				_OperatorOperationLogic:ExecuteOnline(owner, loaded.data, loaded.raw)
+			if loaded.ok and not loaded.missing and loaded.data.targetProfileCode == profileCode
+				and (loaded.data.state == "READY" or loaded.data.state == "WAITING_TARGET"
+					or loaded.data.state == "BACKUP_PENDING" or loaded.data.state == "BACKUP_FAILED") then
+				if loaded.data.action == "RESET_ACCOUNT" then
+					-- The owning instance backs up its stable account before asking MSW to disconnect it.
+					if event.OperationId == loaded.data.id and loaded.data.state ~= "BACKUP_FAILED" then
+						_OperatorAccountResetPreparationLogic:Start(loaded.data)
+					end
+				elseif _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_RESERVED_ACTION_ENABLED") then
+					_OperatorOperationLogic:ExecuteOnline(owner, loaded.data, loaded.raw)
+				end
 			end
 		end
 	end
 end
-

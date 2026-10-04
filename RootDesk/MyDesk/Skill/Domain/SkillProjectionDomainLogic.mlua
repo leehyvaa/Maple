@@ -135,6 +135,109 @@ script SkillProjectionDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean IsMisplacedUltimateSlot(table character, integer index)
+		-- True when a non-top slot holds a grade-ULTIMATE slot skill (ultimate is grade-owned since 2026-10-04).
+		local slot = "slot" .. tostring(index)
+		local raw = character ~= nil and character.skillSlots ~= nil and (character.skillSlots[slot] or "") or ""
+		if raw == "" then return false end
+		local metadata = character.skillSlotMetadata ~= nil and character.skillSlotMetadata[slot] or nil
+		if metadata ~= nil and (metadata.source == "INHERITED" or metadata.source == "OWNED_UNIQUE") then return false end
+		local permission = _SkillGrowthRuleCatalogLogic:GetSlotPermission(index)
+		if permission == nil or permission.topAllowed == true then return false end
+		local skill = _SkillDefinitionCatalogLogic:GetSkill(raw)
+		return skill ~= nil and _SkillPlacementPolicyLogic:PlacementGrade(skill) == "ULTIMATE"
+	end
+
+	@ExecSpace("ServerOnly")
+	method table NormalizeCharacterUltimateSlots(table character, table stackables)
+		-- Moves each misplaced ULTIMATE skill to an unlocked empty top slot with its mastery record; otherwise
+		-- unequips it, returns its skill stone and credits the existing replacement mastery refund.
+		local result = { changed = false, moved = 0, unequipped = 0 }
+		local unlocked = _SkillGrowthRuleCatalogLogic:GetUnlockedSlotCount(math.max(0, math.floor(character.promotion or 0)))
+		local maximum = _SkillGrowthRuleCatalogLogic:GetMaximumSlotCount()
+		for index = 1, maximum do
+			if self:IsMisplacedUltimateSlot(character, index) then
+				local slot = "slot" .. tostring(index)
+				local raw = character.skillSlots[slot]
+				local skill = _SkillDefinitionCatalogLogic:GetSkill(raw)
+				character.skillSlotMetadata = character.skillSlotMetadata or { schemaVersion = 1 }
+				local original = character.skillSlotMetadata[slot]
+				-- Migration source: the exact pre-normalization slot entry is kept on the character.
+				character.ultimateSlotMigration = character.ultimateSlotMigration or { schemaVersion = 1, entries = {} }
+				local entry = { fromSlot = slot, skillId = raw, metadata = _AsyncSnapshotLogic:CopyValue(original), toSlot = "" }
+				-- Vacate before probing so the skill does not collide with itself in the duplicate check.
+				character.skillSlots[slot] = ""
+				local target = ""
+				for topIndex = 1, math.min(unlocked, maximum) do
+					local topSlot = "slot" .. tostring(topIndex)
+					local permission = _SkillGrowthRuleCatalogLogic:GetSlotPermission(topIndex)
+					if permission ~= nil and permission.topAllowed == true and (character.skillSlots[topSlot] or "") == ""
+						and _SkillLoadoutPolicyLogic:CanPlaceSkill(character, raw, topSlot, nil).ok then
+						target = topSlot
+						break
+					end
+				end
+				if target ~= "" then
+					character.skillSlots[target] = raw
+					character.skillSlotMetadata[target] = original
+					character.skillSlotMetadata[slot] = nil
+					entry.action, entry.toSlot = "MOVED", target
+					result.moved += 1
+					log("DE-SKILL ULTIMATE_SLOT_MIGRATED character=" .. tostring(character.characterId or "")
+						.. " skill=" .. tostring(raw) .. " from=" .. slot .. " to=" .. target)
+				else
+					-- Same refund as a replacement (mastery stones), plus the skill itself back as its stone.
+					local refund = _SkillMasteryProgressPolicyLogic:CreditSwapRefund(stackables, character, slot)
+					local stoneId = "skill_stone." .. skill.id
+					stackables[stoneId] = (stackables[stoneId] or 0) + 1
+					character.skillSlotMetadata[slot] = nil
+					entry.action, entry.returnedItemId, entry.masteryRefundStones = "UNEQUIPPED", stoneId, refund
+					result.unequipped += 1
+					log("DE-SKILL ULTIMATE_SLOT_UNEQUIPPED character=" .. tostring(character.characterId or "")
+						.. " skill=" .. tostring(raw) .. " slot=" .. slot .. " returned=" .. stoneId
+						.. " masteryRefund=" .. tostring(refund))
+				end
+				table.insert(character.ultimateSlotMigration.entries, entry)
+				result.changed = true
+			end
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean NormalizeUltimateSlotPlacements(table characterData, table inventoryData)
+		-- Login migration for saves made under the old type rule. Deterministic and idempotent: a normalized
+		-- roster has no misplaced ULTIMATE skill, so a repeat load changes nothing and stages no write.
+		if characterData == nil or inventoryData == nil or type(inventoryData.stackables) ~= "table" then
+			return false
+		end
+		if not _SkillDefinitionCatalogLogic:EnsureLoaded() or not _SkillGrowthRuleCatalogLogic:EnsureLoaded() then
+			return false
+		end
+		local moved, unequipped, deferred = 0, 0, 0
+		for _, character in ipairs(characterData.characters or {}) do
+			if character.retired ~= true and character.skillSlots ~= nil then
+				if (character.runLockId or "") ~= "" then
+					-- A running member keeps its frozen run snapshot; combat masks the slot and the next load migrates it.
+					for index = 1, _SkillGrowthRuleCatalogLogic:GetMaximumSlotCount() do
+						if self:IsMisplacedUltimateSlot(character, index) then deferred += 1 end
+					end
+				else
+					local result = self:NormalizeCharacterUltimateSlots(character, inventoryData.stackables)
+					moved += result.moved
+					unequipped += result.unequipped
+				end
+			end
+		end
+		if deferred > 0 then
+			log("DE-GDD09 ULTIMATE_SLOT_MIGRATION_DEFERRED runLocked=" .. tostring(deferred))
+		end
+		if moved + unequipped == 0 then return false end
+		log("DE-GDD09 ULTIMATE_SLOT_MIGRATION_OK moved=" .. tostring(moved) .. " unequipped=" .. tostring(unequipped))
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildClientSkillOptions(table gradeEconomy)
 		-- Projects the client-safe slot and unique option lists that back read-only tooltips.
 		-- Split out of BuildClientRuleSnapshot so that method stays inside the line budget.

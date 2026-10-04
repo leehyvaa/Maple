@@ -177,7 +177,7 @@ script GameRequestBridgeFeatureLogic extends Logic
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
 		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ commandText, clientActionId }) then return end
 		local callerUserId = senderUserId
-		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestExecuteOperatorCommand", function()
+		_GameRequestBridgeSupportLogic:RunOperatorRequest(s, callerUserId, "RequestExecuteOperatorCommand", clientActionId, function()
 			-- Executes one allowlisted operator command through the authenticated mutation path.
 			local userId = callerUserId
 			_GameRequestBridgeOperatorLogic:ExecuteCommand(s, userId, commandText, clientActionId)
@@ -190,7 +190,7 @@ script GameRequestBridgeFeatureLogic extends Logic
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
 		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ prefix, requestId }) then return end
 		local callerUserId = senderUserId
-		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestGetOperatorCommands", function()
+		_GameRequestBridgeSupportLogic:RunOperatorRequest(s, callerUserId, "RequestGetOperatorCommands", requestId, function()
 			-- Returns client-safe autocomplete metadata from the server catalog.
 			local userId = callerUserId
 			_GameRequestBridgeOperatorLogic:GetCommands(s, userId, prefix, requestId)
@@ -203,7 +203,7 @@ script GameRequestBridgeFeatureLogic extends Logic
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
 		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ prefix, requestId }) then return end
 		local callerUserId = senderUserId
-		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestGetOperatorCandidates", function()
+		_GameRequestBridgeSupportLogic:RunOperatorRequest(s, callerUserId, "RequestGetOperatorCandidates", requestId, function()
 			local userId = callerUserId
 			_GameRequestBridgeOperatorLogic:GetCandidates(s, userId, prefix, requestId)
 		end)
@@ -215,7 +215,7 @@ script GameRequestBridgeFeatureLogic extends Logic
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
 		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ payloadJson, requestId }) then return end
 		local callerUserId = senderUserId
-		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestListOperatorPlayers", function()
+		_GameRequestBridgeSupportLogic:RunOperatorRequest(s, callerUserId, "RequestListOperatorPlayers", requestId, function()
 			_GameRequestBridgeOperatorLogic:ListPlayers(s, callerUserId, payloadJson, requestId)
 		end)
 	end
@@ -226,7 +226,7 @@ script GameRequestBridgeFeatureLogic extends Logic
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
 		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ payloadJson, requestId }) then return end
 		local callerUserId = senderUserId
-		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestGetOperatorPlayerDetail", function()
+		_GameRequestBridgeSupportLogic:RunOperatorRequest(s, callerUserId, "RequestGetOperatorPlayerDetail", requestId, function()
 			_GameRequestBridgeOperatorLogic:GetPlayerDetail(s, callerUserId, payloadJson, requestId)
 		end)
 	end
@@ -237,7 +237,7 @@ script GameRequestBridgeFeatureLogic extends Logic
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
 		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ payloadJson, clientActionId }) then return end
 		local callerUserId = senderUserId
-		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestPreviewOperatorAssetAction", function()
+		_GameRequestBridgeSupportLogic:RunOperatorRequest(s, callerUserId, "RequestPreviewOperatorAssetAction", clientActionId, function()
 			_GameRequestBridgeOperatorLogic:PreviewReclaim(s, callerUserId, payloadJson, clientActionId)
 		end)
 	end
@@ -248,8 +248,30 @@ script GameRequestBridgeFeatureLogic extends Logic
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
 		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ payloadJson, clientActionId }) then return end
 		local callerUserId = senderUserId
-		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestCommitOperatorAction", function()
+		_GameRequestBridgeSupportLogic:RunOperatorRequest(s, callerUserId, "RequestCommitOperatorAction", clientActionId, function()
 			_GameRequestBridgeOperatorLogic:CommitReclaim(s, callerUserId, payloadJson, clientActionId)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestPreviewOperatorAccountReset(GameRequestBridgeComponent s, string payloadJson, string clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ payloadJson, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunOperatorRequest(s, callerUserId, "RequestPreviewOperatorAccountReset", clientActionId, function()
+			_GameRequestBridgeOperatorLogic:PreviewAccountReset(s, callerUserId, payloadJson, clientActionId)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestCommitOperatorAccountReset(GameRequestBridgeComponent s, string payloadJson, string clientActionId)
+		-- Verify the engine caller before accessing the client-supplied component reference.
+		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
+		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ payloadJson, clientActionId }) then return end
+		local callerUserId = senderUserId
+		_GameRequestBridgeSupportLogic:RunOperatorRequest(s, callerUserId, "RequestCommitOperatorAccountReset", clientActionId, function()
+			_GameRequestBridgeOperatorLogic:CommitAccountReset(s, callerUserId, payloadJson, clientActionId)
 		end)
 	end
 
@@ -259,7 +281,7 @@ script GameRequestBridgeFeatureLogic extends Logic
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
 		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ operationId, requestId }) then return end
 		local callerUserId = senderUserId
-		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestGetOperatorOperation", function()
+		_GameRequestBridgeSupportLogic:RunOperatorRequest(s, callerUserId, "RequestGetOperatorOperation", requestId, function()
 			_GameRequestBridgeOperatorLogic:GetOperation(s, callerUserId, operationId, requestId)
 		end)
 	end
@@ -270,7 +292,7 @@ script GameRequestBridgeFeatureLogic extends Logic
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
 		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ operationId, requestId }) then return end
 		local callerUserId = senderUserId
-		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestResumeOperatorOperation", function()
+		_GameRequestBridgeSupportLogic:RunOperatorRequest(s, callerUserId, "RequestResumeOperatorOperation", requestId, function()
 			_GameRequestBridgeOperatorLogic:ResumeOperation(s, callerUserId, operationId, requestId)
 		end)
 	end
@@ -281,7 +303,7 @@ script GameRequestBridgeFeatureLogic extends Logic
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
 		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ operationId, reason, clientActionId }) then return end
 		local callerUserId = senderUserId
-		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestCancelOperatorOperation", function()
+		_GameRequestBridgeSupportLogic:RunOperatorRequest(s, callerUserId, "RequestCancelOperatorOperation", clientActionId, function()
 			_GameRequestBridgeOperatorLogic:CancelOperation(s, callerUserId, operationId, reason, clientActionId)
 		end)
 	end
@@ -292,7 +314,7 @@ script GameRequestBridgeFeatureLogic extends Logic
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
 		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ payloadJson, requestId }) then return end
 		local callerUserId = senderUserId
-		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestListOperatorAudit", function()
+		_GameRequestBridgeSupportLogic:RunOperatorRequest(s, callerUserId, "RequestListOperatorAudit", requestId, function()
 			_GameRequestBridgeOperatorLogic:ListAudit(s, callerUserId, payloadJson, requestId)
 		end)
 	end
@@ -303,7 +325,7 @@ script GameRequestBridgeFeatureLogic extends Logic
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
 		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ payloadJson, clientActionId }) then return end
 		local callerUserId = senderUserId
-		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestRestoreOperatorAssets", function()
+		_GameRequestBridgeSupportLogic:RunOperatorRequest(s, callerUserId, "RequestRestoreOperatorAssets", clientActionId, function()
 			_GameRequestBridgeOperatorLogic:RestoreAssets(s, callerUserId, payloadJson, clientActionId)
 		end)
 	end
@@ -336,7 +358,7 @@ script GameRequestBridgeFeatureLogic extends Logic
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
 		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ requestId }) then return end
 		local callerUserId = senderUserId
-		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestGetOperatorWorkbench", function()
+		_GameRequestBridgeSupportLogic:RunOperatorRequest(s, callerUserId, "RequestGetOperatorWorkbench", requestId, function()
 			_GameRequestBridgeOperatorLogic:GetWorkbench(s, callerUserId, requestId)
 		end)
 	end
@@ -347,7 +369,7 @@ script GameRequestBridgeFeatureLogic extends Logic
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
 		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ payloadJson, clientActionId }) then return end
 		local callerUserId = senderUserId
-		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestPreviewOperatorCompensation", function()
+		_GameRequestBridgeSupportLogic:RunOperatorRequest(s, callerUserId, "RequestPreviewOperatorCompensation", clientActionId, function()
 			_GameRequestBridgeOperatorLogic:PreviewCompensation(s, callerUserId, payloadJson, clientActionId)
 		end)
 	end
@@ -358,7 +380,7 @@ script GameRequestBridgeFeatureLogic extends Logic
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
 		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ payloadJson, clientActionId }) then return end
 		local callerUserId = senderUserId
-		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestCommitOperatorCompensation", function()
+		_GameRequestBridgeSupportLogic:RunOperatorRequest(s, callerUserId, "RequestCommitOperatorCompensation", clientActionId, function()
 			_GameRequestBridgeOperatorLogic:CommitCompensation(s, callerUserId, payloadJson, clientActionId)
 		end)
 	end
@@ -369,7 +391,7 @@ script GameRequestBridgeFeatureLogic extends Logic
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
 		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ payloadJson, requestId }) then return end
 		local callerUserId = senderUserId
-		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestGetOperatorCompensationStatus", function()
+		_GameRequestBridgeSupportLogic:RunOperatorRequest(s, callerUserId, "RequestGetOperatorCompensationStatus", requestId, function()
 			_GameRequestBridgeOperatorLogic:CompensationStatus(s, callerUserId, payloadJson, requestId)
 		end)
 	end
@@ -380,7 +402,7 @@ script GameRequestBridgeFeatureLogic extends Logic
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
 		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ payloadJson, clientActionId }) then return end
 		local callerUserId = senderUserId
-		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestPreviewOperatorRestore", function()
+		_GameRequestBridgeSupportLogic:RunOperatorRequest(s, callerUserId, "RequestPreviewOperatorRestore", clientActionId, function()
 			_GameRequestBridgeOperatorLogic:PreviewRestore(s, callerUserId, payloadJson, clientActionId)
 		end)
 	end
@@ -391,7 +413,7 @@ script GameRequestBridgeFeatureLogic extends Logic
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
 		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ payloadJson, clientActionId }) then return end
 		local callerUserId = senderUserId
-		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestCommitOperatorRestore", function()
+		_GameRequestBridgeSupportLogic:RunOperatorRequest(s, callerUserId, "RequestCommitOperatorRestore", clientActionId, function()
 			_GameRequestBridgeOperatorLogic:CommitRestore(s, callerUserId, payloadJson, clientActionId)
 		end)
 	end
@@ -402,7 +424,7 @@ script GameRequestBridgeFeatureLogic extends Logic
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
 		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ operationId, requestId }) then return end
 		local callerUserId = senderUserId
-		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestGetOperatorAuditDetail", function()
+		_GameRequestBridgeSupportLogic:RunOperatorRequest(s, callerUserId, "RequestGetOperatorAuditDetail", requestId, function()
 			_GameRequestBridgeOperatorLogic:AuditDetail(s, callerUserId, operationId, requestId)
 		end)
 	end
@@ -413,7 +435,7 @@ script GameRequestBridgeFeatureLogic extends Logic
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
 		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ payloadJson, clientActionId }) then return end
 		local callerUserId = senderUserId
-		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestExecuteOperatorForm", function()
+		_GameRequestBridgeSupportLogic:RunOperatorRequest(s, callerUserId, "RequestExecuteOperatorForm", clientActionId, function()
 			_GameRequestBridgeOperatorLogic:ExecuteForm(s, callerUserId, payloadJson, clientActionId)
 		end)
 	end
@@ -424,7 +446,7 @@ script GameRequestBridgeFeatureLogic extends Logic
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
 		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ payloadJson, requestId }) then return end
 		local callerUserId = senderUserId
-		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestBeginOperatorAccountExport", function()
+		_GameRequestBridgeSupportLogic:RunOperatorRequest(s, callerUserId, "RequestBeginOperatorAccountExport", requestId, function()
 			_GameRequestBridgeOperatorLogic:BeginExport(s, callerUserId, payloadJson, requestId)
 		end)
 	end
@@ -435,7 +457,7 @@ script GameRequestBridgeFeatureLogic extends Logic
 		if not _GameRequestBridgeSupportLogic:IsCallerBridge(s, senderUserId) then return end
 		if not _GameRequestBridgeSupportLogic:IsRequestEnvelope({ payloadJson, requestId }) then return end
 		local callerUserId = senderUserId
-		_GameRequestBridgeSupportLogic:RunRequest(s, callerUserId, "RequestGetOperatorAccountExportPart", function()
+		_GameRequestBridgeSupportLogic:RunOperatorRequest(s, callerUserId, "RequestGetOperatorAccountExportPart", requestId, function()
 			_GameRequestBridgeOperatorLogic:ExportPart(s, callerUserId, payloadJson, requestId)
 		end)
 	end

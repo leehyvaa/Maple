@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from mlua_test_harness import create_harness, ROOT
+from skill_mechanics_scalar_cases import controlled_strengths
 
 
 class V2Effects(unittest.TestCase):
@@ -21,7 +22,13 @@ class V2Effects(unittest.TestCase):
 
     def setUp(self):
         self.h = h = create_harness()
-        rows = [{**r, 'parametersJson': json.dumps(r['parameters'], ensure_ascii=False)} for r in self.rules]
+        # Numeric examples stay fixed while the current live mechanic graph is exercised.
+        # The complete-catalog smoke test deliberately uses actual live strengths.
+        runtime_rules = self.rules if self._testMethodName in {
+            'test_all_151_data_and_execution_branches',
+            'test_all_active_cooldowns_match_live_clock_and_explicit_projection',
+        } else controlled_strengths(self.rules)
+        rows = [{**r, 'parametersJson': json.dumps(r['parameters'], ensure_ascii=False)} for r in runtime_rules]
         def data(_, name):
             values = rows if name == 'MonsterSkillData' else [{'monsterId': r['monsterId']} for r in rows]
             return h.lua.table_from({'GetRowCount': lambda _: len(values),
@@ -31,7 +38,7 @@ class V2Effects(unittest.TestCase):
                      'MonsterSkillV2EffectLogic', 'MonsterSkillV2SpatialLogic', 'MonsterSkillV2PassiveLogic',
                      'CombatSkillCatalogLogic', 'PlacementCombatManaLogic', 'PlacementCombatGridLogic',
                      'HeadlessCombatEffectLogic', 'HeadlessCombatDamageResolutionLogic', 'HeadlessCombatHitPipelineLogic',
-                     'HeadlessCombatVitalEffectLogic', 'CombatManaStateLogic', 'MonsterSkillPassiveLogic', 'CombatFormulaLogic',
+                     'HeadlessCombatVitalEffectLogic', 'CombatManaStateLogic', 'CombatTimingPolicyLogic', 'MonsterSkillPassiveLogic', 'CombatFormulaLogic',
                      'FixedPointMathLogic', 'CombatElementKeyLogic', 'HeadlessCombatResultLogic', 'HeadlessCombatEngagementLogic',
                      'UniqueSkillEffectPolicyLogic', 'UniqueSkillEvolutionRuntimeDomainLogic', 'UniqueSkillEvolutionCombatLogic']:
             h.load_class(name)
@@ -111,8 +118,14 @@ class V2Effects(unittest.TestCase):
                     for tick=2,71 do advance(tick) end
                 else fresh(rule.monsterId);hit(b,a,10000,1);hit(a,b,10000,2);advance(50) end
             end
-            assert(grades.COMMON==35 and grades.RARE==43 and grades.EPIC==38 and grades.LEGENDARY==27 and grades.ULTIMATE==8)
-            assert(types.PASSIVE==13 and types.ACTIVE==123 and types.ULTIMATE==15)
+            -- 106 representatives (35/28/22/13/8) + 45 hidden/dimensional boss skills (9 per grade, 2026-10-03).
+            assert(grades.COMMON==44 and grades.RARE==37 and grades.EPIC==31 and grades.LEGENDARY==22 and grades.ULTIMATE==17)
+            -- Ultimate is grade-owned (2026-10-04): ACTIVE skillType ULTIMATE <=> grade ULTIMATE (17 rows).
+            assert(types.PASSIVE==13 and types.ACTIVE==121 and types.ULTIMATE==17)
+            for _,id in ipairs(ids) do
+                local rule=_MonsterSkillCatalogLogic:Get(id)
+                if rule.kind=='ACTIVE' then assert((rule.skillType=='ULTIMATE')==(rule.grade=='ULTIMATE'),id) end
+            end
             assert(#security_error_logs==0,table.concat(security_error_logs,' / '))
         ''')
 
@@ -156,12 +169,15 @@ class V2Effects(unittest.TestCase):
             advance(9);hit(b,a,20000,10);assert(a.hp==0)
         ''')
 
-    def test_cooldown_changes_exclude_ultimate_after_grade_demotion(self):
+    def test_cooldown_changes_exclude_ultimate_grade_only(self):
+        # Ultimate exemption follows grade (2026-10-04); a lower-grade ULTIMATE-typed skill is normal.
         self.runlua('''
-            a.skills={{id='normal',skillType='ACTIVE'},{id='ultimate',grade='RARE',skillType='ULTIMATE'}}
-            a.cooldownUntil={normal=100,ultimate=100};cast('mon_stige',10)
+            a.skills={{id='normal',skillType='ACTIVE'},{id='ultimate',grade='ULTIMATE',skillType='ACTIVE'},
+                {id='formerType',grade='RARE',skillType='ULTIMATE'}}
+            a.cooldownUntil={normal=100,ultimate=100,formerType=100};cast('mon_stige',10)
             assert(a.cooldownUntil.normal==96,a.cooldownUntil.normal)
             assert(a.cooldownUntil.ultimate==100)
+            assert(a.cooldownUntil.formerType==96,a.cooldownUntil.formerType)
         ''')
 
     def test_dot_expiry_and_no_recursive_proc(self):

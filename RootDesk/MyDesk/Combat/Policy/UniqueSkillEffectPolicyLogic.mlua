@@ -16,8 +16,16 @@ script UniqueSkillEffectPolicyLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table States(table unit)
-		-- Keep single-state fixtures and older in-memory combatants compatible.
-		return unit.evolutions or (unit.evolution ~= nil and {unit.evolution} or {})
+		-- Restore empty collections omitted by legacy JSON transport without resetting live effects.
+		local states = unit.evolutions or (unit.evolution ~= nil and {unit.evolution} or {})
+		for _, state in ipairs(states) do
+			state.owned = state.owned or {}
+			state.events = state.events or {}
+			state.chargeRoots = state.chargeRoots or {}
+		end
+		-- Structural copies deserialize the compatibility alias as a separate table.
+		if unit.evolutions ~= nil then unit.evolution = states[1] end
+		return states
 	end
 
 	@ExecSpace("ServerOnly")

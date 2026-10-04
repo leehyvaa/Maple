@@ -1,0 +1,223 @@
+@Logic
+script RecruitRevealIntroPresenterLogic extends Logic
+	-- Draws one frame of the new-member intro: the enlistment envelope that flies in and is torn open.
+	-- RecruitRevealUILogic owns input, phases and timing and passes its bound entities as `view`; the entrance
+	-- returns the phase it asks for ("" to stay).
+
+	@ExecSpace("ClientOnly")
+	method table BandStyle(integer band)
+		-- How strongly each band reads. The light through the tear grows from a pale glimmer (grey) to a flood
+		-- (purple); from purple the finished tear also jolts and flashes the screen, and the hero band above it
+		-- (orange) does that harder and holds the beat longer. `hold` is the opened beat before the burst.
+		local styles = {
+			{ rays = 0.4, spread = 0.7, pulse = 0, sway = 0, rattle = 0, flash = 0, hold = 0.38, sparkle = 1, shake = "" },
+			{ rays = 0.55, spread = 0.8, pulse = 0, sway = 0, rattle = 0, flash = 0, hold = 0.38, sparkle = 1.2, shake = "" },
+			{ rays = 0.7, spread = 0.9, pulse = 0, sway = 0, rattle = 0, flash = 0, hold = 0.38, sparkle = 1.4, shake = "",
+				fanfare = true },
+			{ rays = 0.85, spread = 1.05, pulse = 0.1, sway = 3, rattle = 1.3, flash = 0.45, hold = 0.42, sparkle = 2,
+				shake = "RECRUIT_OPEN_RARE", openCues = { "REWARD_OVERLAY_OPEN" }, fanfare = true, shimmer = true },
+			{ rays = 1, spread = 1.25, pulse = 0.18, sway = 6, rattle = 2.6, flash = 0.8, hold = 0.62, sparkle = 3,
+				shake = "RECRUIT_OPEN_HERO", openCues = { "REWARD_OVERLAY_OPEN", "RECRUIT_STAMP" }, fanfare = true,
+				shimmer = true, aftershock = true } }
+		return styles[math.max(1, math.min(#styles, band))]
+	end
+
+	@ExecSpace("ClientOnly")
+	method Color LightColor(Color tint, number p)
+		-- White through a narrow tear; the band colour takes over as it widens and recedes as it closes.
+		local mix = math.max(0, math.min(1, (p - 0.15) / 0.7))
+		mix = 0.8 * mix * mix * (3 - 2 * mix)
+		return Color(1 + (tint.r - 1) * mix, 1 + (tint.g - 1) * mix, 1 + (tint.b - 1) * mix, 1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetEnvelope(table view, table active)
+		-- Rest layout of the envelope: sealed strip, dark slit, plain red wax seal (the band only shows in the
+		-- light once the tear starts), off screen left.
+		local content = _RecruitRevealContentPresenterLogic
+		view.envelope.UITransformComponent.anchoredPosition = Vector2(-1500, 60)
+		view.envelope.UITransformComponent.ZRotation = 14
+		self:SetScale(view.envelope, 1)
+		self:SetGroupAlpha(view.envelope, 0)
+		self:SetFill(view.strip, 1)
+		self:SetFill(view.torn, 0)
+		self:SetFill(view.leak, 0)
+		self:SetScaleXY(view.leak, 1, 1)
+		content:Tint(view.leak, Color.white, 0)
+		content:Tint(view.rays, Color.white, 0)
+		self:SetScale(view.rays, 0.5)
+		view.rays.UITransformComponent.ZRotation = 0
+		content:Tint(view.seal, Color(0.74, 0.24, 0.2, 1), 1)
+		self:SetScale(view.seal, 1)
+		view.curl.Enable = false
+		self:SetSpriteAlpha(view.curl, 1)
+		self:SetSpriteAlpha(view.envelopeHand, 0)
+		self:SetSpriteAlpha(view.trail, 0)
+		for _, scrap in ipairs(view.scraps.Children:ToTable()) do self:SetSpriteAlpha(scrap, 0) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Land(table active)
+		-- The intro lands: the screen jolts once and a low heartbeat runs until the light bursts out.
+		_AudioCueLogic:StartLoop("RECRUIT_HEARTBEAT", "recruit-reveal", "")
+		active.shakeAt = active.clock
+	end
+
+	@ExecSpace("ClientOnly")
+	method string EnvelopeEnter(table view, table active, number t)
+		-- The envelope flies in from the left on an arc, trailing speed lines, then squashes as it lands.
+		local ease = _UIMotionRunnerSupportLogic
+		local p = math.min(1, t / 0.55)
+		local x = -1500 + 1500 * ease:Ease("OUT_BACK", p)
+		local y = -10 + 70 * (1 - ease:Ease("OUT_QUAD", p))
+		view.envelope.UITransformComponent.anchoredPosition = Vector2(x, y)
+		view.envelope.UITransformComponent.ZRotation = 14 * (1 - ease:Ease("OUT_QUAD", p))
+		self:SetGroupAlpha(view.envelope, math.min(1, t / 0.12))
+		self:SetSpriteAlpha(view.trail, 0.85 * (1 - p))
+		local squash = math.sin(math.pi * math.max(0, math.min(1, (t - 0.55) / 0.25)))
+		self:SetScaleXY(view.envelope, 1 + 0.05 * squash, 1 - 0.07 * squash)
+		if t >= 0.55 and self:Once(active, "land") then self:Land(active) end
+		return t >= 0.8 and "WAIT" or ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void EnvelopeIdle(table view, table active)
+		-- Seal pulse, a rattle for purple and hero recruits, a tremble while tearing and the hand hint.
+		local clock = active.clock
+		self:SetScale(view.seal, 1 + 0.035 * math.sin(clock * 5.2))
+		self:EnvelopeProgress(view, active)
+		local strength = self:BandStyle(active.band).rattle
+		local beat = (clock % 1.7) / 0.3
+		local wobble = beat < 1 and math.sin(beat * math.pi * 6) * (1 - beat) or 0
+		local tremble = active.dragging and math.sin(clock * 55) * 2.4 * active.progress or 0
+		view.envelope.UITransformComponent.ZRotation = strength * wobble
+		view.envelope.UITransformComponent.anchoredPosition = Vector2(tremble, -10)
+		self:SetScaleXY(view.envelope, 1, 1)
+		self:HandHint(view.envelopeHand, active, -350, 640, 250)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void EnvelopeProgress(table view, table active)
+		-- The strip shrinks from the left and the torn edge follows the tear front. The light is as strong as
+		-- the envelope is open, so pulling the tear shut dims it again; purple and hero light breathes and sways.
+		local p = active.progress
+		local style = self:BandStyle(active.band)
+		local content = _RecruitRevealContentPresenterLogic
+		local light = self:LightColor(active.color, p)
+		local breath = 1 + style.pulse * math.sin(active.clock * 7)
+		self:SetFill(view.strip, 1 - p)
+		self:SetFill(view.torn, p)
+		self:SetFill(view.leak, p)
+		content:Tint(view.leak, light, math.min(1, 0.35 + p))
+		content:Tint(view.rays, light, style.rays * p * breath)
+		self:SetScale(view.rays, 0.5 + 0.5 * style.spread * p)
+		view.rays.UITransformComponent.ZRotation = style.sway * p * math.sin(active.clock * 2.4)
+		local curling = p > 0 and p < 1
+		view.curl.Enable = curling
+		if curling then
+			view.curl.UITransformComponent.anchoredPosition = Vector2(-384 + 768 * p, 258)
+			view.curl.UITransformComponent.ZRotation = -900 * p
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HandHint(Entity hand, table active, number fromX, number travel, number tipY)
+		-- A looping glove demonstrates the gesture until the player starts it.
+		if not isvalid(hand) then return end
+		if active.dragging or active.progress >= 0.3 or active.t < 0.5 then
+			self:SetSpriteAlpha(hand, 0)
+			return
+		end
+		local cycle = ((active.t - 0.5) % 1.6) / 1.6
+		local move = _UIMotionRunnerSupportLogic:Ease("IN_OUT_CUBIC", math.max(0, math.min(1, (cycle - 0.15) / 0.6)))
+		local fade = math.min(1, cycle / 0.12) * math.min(1, (1 - cycle) / 0.15)
+		-- The fingertip sits 46 px left of and 54 px above the glove sprite's centre.
+		hand.UITransformComponent.anchoredPosition = Vector2(fromX + travel * move + 46, tipY - 54)
+		self:SetSpriteAlpha(hand, fade)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Open(table view, table active)
+		-- The finished gesture: the strip rips off and paper scraps burst out. From purple the screen also jolts
+		-- and flashes in the band colour with an extra cue; the hero band hits harder.
+		local style = self:BandStyle(active.band)
+		self:SetSpriteAlpha(view.envelopeHand, 0)
+		self:EnvelopeProgress(view, active)
+		_AudioCueLogic:Play("RECRUIT_TEAR_DONE")
+		for _, cue in ipairs(style.openCues or {}) do _AudioCueLogic:Play(cue) end
+		if style.flash > 0 then _RecruitRevealContentPresenterLogic:Tint(view.flash, active.glow, style.flash) end
+		if style.shake ~= "" then _ScreenShakePresenterLogic:PlayLocalGated(view.screen, style.shake) end
+		local arcs = { { -300, -260, 520, 380 }, { -180, -120, 640, -260 }, { -60, -40, 560, 300 },
+			{ 60, 50, 600, -340 }, { 180, 150, 620, 280 }, { 300, 280, 500, -400 } }
+		active.scraps = {}
+		for index, arc in ipairs(arcs) do active.scraps[index] = { x = arc[1], vx = arc[2], vy = arc[3], spin = arc[4] } end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Opened(table view, table active, number t)
+		-- A beat of escaping band light and flying paper before the burst; the opening flash fades meanwhile.
+		local style = self:BandStyle(active.band)
+		if style.flash > 0 then self:SetSpriteAlpha(view.flash, style.flash * math.max(0, 1 - t / 0.3)) end
+		self:SetScaleXY(view.leak, 1, 1 + 2.4 * math.min(1, t / 0.3))
+		self:SetSpriteAlpha(view.rays, math.min(1, style.rays * 1.2))
+		self:SetScale(view.rays, (0.5 + 0.5 * style.spread) * (1 + 0.4 * math.min(1, t / 0.35)))
+		view.rays.UITransformComponent.ZRotation = style.sway * math.sin(active.clock * 2.4)
+		local fly = math.min(1, t / 0.3)
+		view.curl.Enable = fly < 1
+		view.curl.UITransformComponent.anchoredPosition = Vector2(384 + 260 * fly, 258 + 180 * fly - 120 * fly * fly)
+		view.curl.UITransformComponent.ZRotation = -900 - 720 * fly
+		self:SetSpriteAlpha(view.curl, 1 - fly)
+		for index, scrap in ipairs(active.scraps or {}) do
+			local piece = view.scraps:GetChildByName("Scrap" .. tostring(index), false)
+			if isvalid(piece) then
+				piece.UITransformComponent.anchoredPosition = Vector2(scrap.x + scrap.vx * t, 236 + scrap.vy * t - 800 * t * t)
+				piece.UITransformComponent.ZRotation = scrap.spin * t
+				self:SetSpriteAlpha(piece, math.max(0, 1 - t / 0.42))
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Once(table active, string key)
+		-- True the first time a one-shot cue is reached in this reveal.
+		if active.cues[key] then return false end
+		active.cues[key] = true
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetSpriteAlpha(Entity target, number alpha)
+		-- Alpha-only write that keeps the authored or band tint.
+		if not isvalid(target) or target.SpriteGUIRendererComponent == nil then return end
+		local c = target.SpriteGUIRendererComponent.Color
+		target.SpriteGUIRendererComponent.Color = Color(c.r, c.g, c.b, math.max(0, math.min(1, alpha)))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetGroupAlpha(Entity target, number alpha)
+		-- Group fade so children and text outlines fade together.
+		if not isvalid(target) or target.CanvasGroupComponent == nil then return end
+		target.CanvasGroupComponent.GroupAlpha = math.max(0, math.min(1, alpha))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetFill(Entity target, number amount)
+		-- Filled-sprite reveal used by the strip, the torn edge, the light leak and the signature.
+		if not isvalid(target) or target.SpriteGUIRendererComponent == nil then return end
+		target.SpriteGUIRendererComponent.FillAmount = math.max(0, math.min(1, amount))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetScale(Entity target, number value)
+		-- Uniform UI scale around the entity pivot.
+		if not isvalid(target) then return end
+		target.UITransformComponent.UIScale = Vector3(value, value, 1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetScaleXY(Entity target, number x, number y)
+		-- Non-uniform scale for the landing squash and the light leak flare.
+		if not isvalid(target) then return end
+		target.UITransformComponent.UIScale = Vector3(x, y, 1)
+	end
+end

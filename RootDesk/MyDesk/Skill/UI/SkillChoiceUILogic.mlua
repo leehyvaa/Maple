@@ -515,6 +515,7 @@ script SkillChoiceUILogic extends Logic
 			if isvalid(self.SkillConfirmMessage) then
 				self.SkillConfirmMessage.Text = msg
 			end
+			self:RenderReplaceIcons(true)
 			if isvalid(self.SkillConfirmButton) then
 				self.SkillConfirmButton.Entity.Enable = true
 				self.SkillConfirmButton.Entity.UITransformComponent.anchoredPosition = Vector2(-130, 25)
@@ -531,6 +532,7 @@ script SkillChoiceUILogic extends Logic
 			if isvalid(self.SkillConfirmMessage) then
 				self.SkillConfirmMessage.Text = self:NoticeMessage()
 			end
+			self:RenderReplaceIcons(false)
 			if isvalid(self.SkillConfirmButton) then
 				self.SkillConfirmButton.Entity.Enable = true
 				self.SkillConfirmButton.Entity.UITransformComponent.anchoredPosition = Vector2(0, 25)
@@ -539,6 +541,115 @@ script SkillChoiceUILogic extends Logic
 			if isvalid(self.SkillCancelButton) then
 				self.SkillCancelButton.Entity.Enable = false
 			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderReplaceIcons(boolean replace)
+		-- Outgoing → incoming icons above the replace question; notices keep the message centered.
+		if not isvalid(self.SkillConfirmMessage) then return end
+		local panel = self.SkillConfirmMessage.Entity.Parent
+		local mastery = (self.CharacterSkillMastery or {})[self.PendingReplaceSlot] or {}
+		local outgoing = replace and _UniqueSkillEvolutionCatalogLogic:Get(self.PendingReplaceOldSkillId, mastery.inheritedLevel or 1) or nil
+		self:RenderSkillIcon(panel:GetChildByName("OldIcon", false), not replace and ""
+			or outgoing ~= nil and outgoing.stageSkillId or self.PendingReplaceOldSkillId)
+		self:RenderSkillIcon(panel:GetChildByName("NewIcon", false), replace and self:StageSkillId(self.PendingReplaceNewSkillId) or "")
+		local arrow = panel:GetChildByName("Arrow", false)
+		if isvalid(arrow) then arrow.Enable = replace end
+		self.SkillConfirmMessage.Entity.UITransformComponent.anchoredPosition = Vector2(0, replace and -24 or 40)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderSkillIcon(Entity icon, string skillId)
+		-- Optional authored icon child; hidden for empty or unknown skills.
+		if not isvalid(icon) then return end
+		local visual = skillId ~= "" and _PresentationAssetCatalogLogic:GetSkillVisual(skillId) or nil
+		local ruid = visual ~= nil and (visual.iconRuid or "") or ""
+		icon.Enable = ruid ~= ""
+		if icon.Enable then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string StageSkillId(string skillId)
+		-- Exact stage id for icons; candidates use the offered inherited stage like DisplaySkillName.
+		if skillId == nil or skillId == "" then return "" end
+		local level = skillId == self.InheritedSkillId and (self._T.inheritedSkillLevel or 1) or 1
+		local unique = _UniqueSkillEvolutionCatalogLogic:Get(skillId, level)
+		return unique ~= nil and unique.stageSkillId or skillId
+	end
+
+	@ExecSpace("ClientOnly")
+	method string SlotSkillId(integer index)
+		-- Equipped stage id per slot, matching SlotSkillLabel.
+		local skillId = self.CharacterSkillSlots ~= nil and (self.CharacterSkillSlots["slot" .. tostring(index)] or "") or ""
+		if skillId == "" then return "" end
+		local mastery = (self.CharacterSkillMastery or {})["slot" .. tostring(index)] or {}
+		local unique = _UniqueSkillEvolutionCatalogLogic:Get(skillId, mastery.inheritedLevel or 1)
+		return unique ~= nil and unique.stageSkillId or skillId
+	end
+
+	@ExecSpace("ClientOnly")
+	method string SkillMetaText(string skillId)
+		-- Kind · grade · eligible slots, so the placement rule is visible before choosing a slot.
+		local parts = {}
+		local kind = self:GetSkillKind(skillId)
+		if kind ~= "" then
+			table.insert(parts, _PresentationCopyCatalogLogic:Text(kind == "PASSIVE" and "skill.kind.passive_short" or "skill.kind.active_short"))
+		end
+		local grade = self:GetSkillGrade(skillId)
+		if grade ~= "" then table.insert(parts, _PresentationCopyCatalogLogic:Text("skill.grade." .. string.lower(grade))) end
+		local eligible = self:EligibleSlotText(skillId)
+		table.insert(parts, _PresentationCopyCatalogLogic:Text("ui.skillchoice.075")
+			.. (eligible ~= "" and eligible or _PresentationCopyCatalogLogic:Text("ui.skillchoice.078")))
+		return table.concat(parts, "  ·  ")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string SkillSummaryText(string skillId)
+		-- First two effect lines of the shared tooltip body; its headline repeats the meta line.
+		local level = skillId == self.InheritedSkillId and (self._T.inheritedSkillLevel or 1) or 0
+		local body = _SkillDescriptionPresenterLogic:BuildDescription(self:FindProjectedSkillRule(skillId) or { skillId = skillId }, level)
+		local lines = {}
+		for line in string.gmatch(body or "", "[^\n]+") do table.insert(lines, line) end
+		if #lines > 2 then table.remove(lines, 1) end
+		return (lines[1] or "") .. (lines[2] ~= nil and ("\n" .. lines[2]) or "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderNewSkillCard()
+		-- The skill being learned: icon, name, kind/grade/eligible slots and what it does.
+		local card = _EntityService:GetEntityByPath("/ui/SkillChoiceUI/ScreenRoot/Window/Body/NewSkillCard")
+		if not isvalid(card) then return end
+		card.Enable = self.Mode == "SKILL" and self.SelectedSkillId ~= ""
+		if not card.Enable then return end
+		local id = self.SelectedSkillId
+		local name, meta, desc = card:GetChildByName("Name", false), card:GetChildByName("Meta", false), card:GetChildByName("Desc", false)
+		if isvalid(name) then name.TextGUIRendererComponent.Text = self:DisplaySkillName(id) end
+		if isvalid(meta) then meta.TextGUIRendererComponent.Text = self:SkillMetaText(id) end
+		if isvalid(desc) then desc.TextGUIRendererComponent.Text = self:SkillSummaryText(id) end
+		self:RenderSkillIcon(card:GetChildByName("Icon", false), self:StageSkillId(id))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderSlotCards(boolean choosing)
+		-- Current loadout stays visible while deciding; while choosing, slots that reject the
+		-- new skill are dimmed but still clickable so the alert explains the rule.
+		local eligible = {}
+		if choosing then
+			for number in string.gmatch(self:EligibleSlotText(self.SelectedSkillId), "%d+") do eligible[tonumber(number)] = true end
+		end
+		for i, button in ipairs(self:GetSlotButtons()) do
+			local unlocked = i <= self.UnlockedSlotCount
+			local entity = button.Entity
+			entity.Enable = true
+			entity.TextGUIRendererComponent.Text = unlocked and self:SlotSkillLabel(i)
+				or _PresentationCopyCatalogLogic:Text("ui.skillchoice.026")
+			self:RenderSkillIcon(entity:GetChildByName("SkillIcon", false), unlocked and self:SlotSkillId(i) or "")
+			local dim = not unlocked or (choosing and not eligible[i])
+			if not _HubThemeLogic:UsesDungeonSkin("SkillChoiceUI") then
+				entity.SpriteGUIRendererComponent.Color = Color(1, 1, 1, dim and 0.45 or 1)
+			end
+			entity.TextGUIRendererComponent.FontColor = Color(1, 1, 1, dim and 0.6 or 1)
 		end
 	end
 
@@ -595,7 +706,51 @@ script SkillChoiceUILogic extends Logic
 				else self:SubmitRetirementMode("slot1") end
 			end)
 			table.insert(self.RetirementHandlers, { entity = entity, eventHandler = connection })
+			-- The row icon is its own button: clicking selects like the row, hovering shows the skill tooltip.
+			local icon = selected <= 10 and self:RetirementEntity("Candidate" .. tostring(selected) .. "/Icon") or nil
+			if isvalid(icon) then
+				table.insert(self.RetirementHandlers, { entity = icon, eventType = ButtonClickEvent,
+					eventHandler = icon:ConnectEvent(ButtonClickEvent, function() self:SelectRetirementCandidate(selected) end) })
+				table.insert(self.RetirementHandlers, { entity = icon, eventType = UITouchEnterEvent,
+					eventHandler = icon:ConnectEvent(UITouchEnterEvent, function() self:ShowRetirementTooltip(selected) end) })
+				table.insert(self.RetirementHandlers, { entity = icon, eventType = UITouchExitEvent,
+					eventHandler = icon:ConnectEvent(UITouchExitEvent, function() self:HideRetirementTooltip() end) })
+			end
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowRetirementTooltip(integer index)
+		-- Source, grade, any reason it cannot be inherited, and the full effect for one candidate.
+		local tooltip = _EntityService:GetEntityByPath("/ui/SkillChoiceUI/ScreenRoot/SkillTooltip")
+		local candidate = self.Mode == "RETIREMENT" and self.RetirementCandidates ~= nil and self.RetirementCandidates[index] or nil
+		if candidate == nil or not isvalid(tooltip) then self:HideRetirementTooltip() return end
+		local name = candidate.name ~= "" and candidate.name or self:DisplaySkillName(candidate.skillId)
+		self:RenderSkillIcon(tooltip:GetChildByName("Icon"), candidate.skillId)
+		tooltip:GetChildByName("Title").TextGUIRendererComponent.Text = name
+		tooltip:GetChildByName("Grade").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(candidate.source == "UNIQUE"
+			and "ui.skillchoice.retirement.source_unique" or "ui.skillchoice.retirement.source_general")
+			.. " · " .. _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.skillchoice.retirement.grade"), { tostring(candidate.legacyLevel) })
+		tooltip:GetChildByName("Level").TextGUIRendererComponent.Text = candidate.allowed and ""
+			or _PresentationCopyCatalogLogic:Text(candidate.reason)
+		tooltip:GetChildByName("Description").TextGUIRendererComponent.Text = _SkillDescriptionPresenterLogic:BuildDescription(
+			self:FindProjectedSkillRule(candidate.skillId) or { skillId = candidate.skillId }, math.max(1, candidate.legacyLevel or 1))
+		-- Same card layout and pointer placement as the maintenance skill tooltip.
+		_MonsterInfoTooltipPresenterLogic:Layout(tooltip)
+		_UILogic:SetSiblingIndex(tooltip.UITransformComponent, 1000000)
+		tooltip.Enable = true
+		self._T.retirementTooltipOpen = true
+		_ExpeditionMaintenancePresenterLogic:PositionSkillTooltip(tooltip, _InputService:GetCursorPosition())
+		log("DE-RETIRE SKILL_TOOLTIP index=" .. tostring(index) .. " skill=" .. tostring(candidate.skillId))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideRetirementTooltip()
+		-- Hides the candidate tooltip without changing the selection; a no-op unless one was shown.
+		if self._T.retirementTooltipOpen ~= true then return end
+		self._T.retirementTooltipOpen = false
+		local tooltip = _EntityService:GetEntityByPath("/ui/SkillChoiceUI/ScreenRoot/SkillTooltip")
+		if isvalid(tooltip) then tooltip.Enable = false end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -607,6 +762,7 @@ script SkillChoiceUILogic extends Logic
 		_CharacterGrowthPresentationLogic:Clear()
 		-- Opens retirement in the owning client UI surface.
 		self:CloseSkillConfirmPopup()
+		self:HideRetirementTooltip()
 		local character = payload.character or payload
 		self.Mode = "RETIREMENT"
 		self.ParentReturnMode = ""
@@ -773,41 +929,29 @@ script SkillChoiceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RenderSkillMode()
 		-- Updates client presentation state for render skill mode.
-		local slots = self:GetSlotButtons()
 		local queueCount = self.PendingSkillQueue ~= nil and #self.PendingSkillQueue or 0
 		local progress = queueCount > 0
 			and (_PresentationCopyCatalogLogic:Text("ui.skillchoice.056") .. tostring(self.PendingSkillIndex)
 				.. "/" .. tostring(queueCount)) or ""
 		self.TitleText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.016")
+		-- The new-skill card carries name, kind, grade and eligible slots; the guide is one question.
+		self:RenderSlotCards(self.SkillStep == "SLOT")
 		if self.SkillStep == "SLOT" then
-			local eligible = self:EligibleSlotText(self.SelectedSkillId)
 			self.GuideText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.057")
 				.. self:DisplaySkillName(self.SelectedSkillId)
 				.. _PresentationCopyCatalogLogic:Text("ui.skillchoice.058")
-				.. "\n" .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.075")
-				.. (eligible ~= "" and eligible or _PresentationCopyCatalogLogic:Text("ui.skillchoice.078"))
-				.. "\n" .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.017")
 			self.GeneralButton.Entity.Enable = false
 			self.InheritedButton.Entity.Enable = true
 			self.RejectButton.Entity.Enable = false
 			self.GeneralButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.059")
 			self.InheritedButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.060")
 			self.RejectButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.022")
-			for i, button in ipairs(slots) do
-				local unlocked = i <= self.UnlockedSlotCount
-				button.Entity.Enable = unlocked
-				button.Entity.TextGUIRendererComponent.Text = unlocked and self:SlotSkillLabel(i)
-					or _PresentationCopyCatalogLogic:Text("ui.skillchoice.026")
-			end
-			self.SelectedText.Text = progress .. "  ·  " .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.027")
-				.. (self.SelectedSkillId ~= "" and self:DisplaySkillName(self.SelectedSkillId)
-					or _PresentationCopyCatalogLogic:Text("ui.skillchoice.028"))
+			self.SelectedText.Text = queueCount > 1 and progress or ""
 		else
 			local skillName = self:DisplaySkillName(self.SelectedSkillId)
 			self.GuideText.Text = self.SelectedSkillId ~= ""
 				and (_PresentationCopyCatalogLogic:Text("ui.skillchoice.061") .. skillName
-					.. _PresentationCopyCatalogLogic:Text("ui.skillchoice.062")
-					.. "\n" .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.017"))
+					.. _PresentationCopyCatalogLogic:Text("ui.skillchoice.062"))
 				or _PresentationCopyCatalogLogic:Text("ui.skillchoice.017")
 			self.GeneralButton.Entity.Enable = self.SelectedSkillId ~= ""
 			self.InheritedButton.Entity.Enable = self.SelectedSkillId ~= ""
@@ -818,20 +962,7 @@ script SkillChoiceUILogic extends Logic
 			self.RejectButton.Entity.TextGUIRendererComponent.Text = self:AreUnlockedSlotsFull()
 				and _PresentationCopyCatalogLogic:Text("ui.skillchoice.022")
 				or _PresentationCopyCatalogLogic:Text("ui.skillchoice.023")
-			for i, button in ipairs(slots) do
-				button.Entity.Enable = false
-				button.Entity.TextGUIRendererComponent.Text = i <= self.UnlockedSlotCount and self:SlotSkillLabel(i)
-					or _PresentationCopyCatalogLogic:Text("ui.skillchoice.026")
-			end
-			self.SelectedText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.018")
-				.. (#self.GeneralSkillIds > 0 and self:DisplaySkillName(self.GeneralSkillIds[1])
-					or _PresentationCopyCatalogLogic:Text("ui.skillchoice.019"))
-				.. "  ·  " .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.020")
-				.. (self.InheritedSkillId ~= "" and self:DisplaySkillName(self.InheritedSkillId)
-					or _PresentationCopyCatalogLogic:Text("ui.skillchoice.021"))
-				.. (self.SelectedSkillId ~= "" and ("  ·  "
-					.. _PresentationCopyCatalogLogic:Text("ui.skillchoice.064") .. skillName)
-					or ("  ·  " .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.028")))
+			self.SelectedText.Text = queueCount > 1 and progress or ""
 		end
 	end
 
@@ -846,6 +977,11 @@ script SkillChoiceUILogic extends Logic
 		self.InheritedButton.Entity.Enable = false
 		self.RejectButton.Entity.Enable = false
 		self.GeneralButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.retirement.continue")
+		if self.GrowthLayout then
+			-- The lone continue button sits centred under GrowthStats/Gains; the paired skill position overlapped that line.
+			-- Every mode entry calls ConfigureGrowthLayout, which restores the authored rect before re-placing it.
+			self.GeneralButton.Entity.UITransformComponent.anchoredPosition = Vector2(0, -250)
+		end
 		self.InheritedButton.Entity.TextGUIRendererComponent.Text = ""
 		self.RejectButton.Entity.TextGUIRendererComponent.Text = ""
 		for _, button in ipairs(self:GetSlotButtons()) do
@@ -859,21 +995,33 @@ script SkillChoiceUILogic extends Logic
 		-- Shows every unlocked/equipped candidate, with fifth-grade skills disabled.
 		self.TitleText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.retirement.title")
 		self:RetirementEntity("Guide").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.retirement.guide")
+		local hub = not _HubThemeLogic:UsesDungeonSkin("SkillChoiceUI")
+		local navy = Color(0.12, 0.2, 0.35, 1)
 		for index = 1, 10 do
 			local candidate = self.RetirementCandidates[index]
 			local row = self:RetirementEntity("Candidate" .. tostring(index))
 			row.Enable = candidate ~= nil
 			if candidate ~= nil then
-				local name = candidate.name ~= "" and candidate.name or self:DisplaySkillName(candidate.skillId)
-				row.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(candidate.source == "UNIQUE"
-					and "ui.skillchoice.retirement.source_unique" or "ui.skillchoice.retirement.source_general")
-					.. " · " .. _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.skillchoice.retirement.grade"), { tostring(candidate.legacyLevel) })
-					.. " · " .. name
-					.. (not candidate.allowed and "\n" .. _PresentationCopyCatalogLogic:Text(candidate.reason) or index == self.RetirementIndex
-						and "\n" .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.retirement.selected_mark") or "")
+				-- Icon + name only; source, grade and any block reason live in the icon's hover tooltip.
+				row.TextGUIRendererComponent.Text = candidate.name ~= "" and candidate.name or self:DisplaySkillName(candidate.skillId)
 				row.ButtonComponent.Enable = candidate.allowed and self.PendingRequestId == ""
-				row.SpriteGUIRendererComponent.Color = not candidate.allowed and Color(0.24, 0.24, 0.24, 1)
-					or index == self.RetirementIndex and Color(0.20, 0.42, 0.37, 1) or Color(0.12, 0.18, 0.23, 1)
+				local icon = row:GetChildByName("Icon")
+				self:RenderSkillIcon(icon, candidate.skillId)
+				if isvalid(icon) then
+					-- Blocked rows stay hoverable so the reason can be read; only selection is refused.
+					icon.SpriteGUIRendererComponent.Color = candidate.allowed and Color(1, 1, 1, 1) or Color(1, 1, 1, 0.45)
+				end
+				local picked = candidate.allowed and index == self.RetirementIndex
+				if hub then
+					-- Hub rows keep the glossy blue part; the pick swaps to the yellow selected part like the rule codex.
+					row.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid(
+						picked and "UI.BLUE_BUTTON_SAFE.ACCENT" or "UI.BLUE_BUTTON_SAFE.SECONDARY"))
+					row.TextGUIRendererComponent.FontColor = picked and navy or Color(1, 1, 1, 1)
+					row.SpriteGUIRendererComponent.Color = candidate.allowed and Color(1, 1, 1, 1) or Color(1, 1, 1, 0.45)
+				else
+					row.SpriteGUIRendererComponent.Color = not candidate.allowed and Color(0.24, 0.24, 0.24, 1)
+						or picked and Color(0.20, 0.42, 0.37, 1) or Color(0.12, 0.18, 0.23, 1)
+				end
 			end
 		end
 		local candidate = self.RetirementCandidates[self.RetirementIndex]
@@ -884,6 +1032,10 @@ script SkillChoiceUILogic extends Logic
 		local confirm = self:RetirementEntity("Confirm")
 		confirm.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.retirement.confirm")
 		confirm.ButtonComponent.Enable = self.SelectedSkillId ~= "" and self.PendingRequestId == ""
+		if hub then
+			-- The registration action is the screen's CTA, so it takes the primary part rather than the row part.
+			confirm.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid("UI.BLUE_BUTTON_SAFE.PRIMARY"))
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -894,12 +1046,22 @@ script SkillChoiceUILogic extends Logic
 		if isvalid(body) then body.Enable = self.Mode ~= "RETIREMENT" end
 		if isvalid(retirement) then retirement.Enable = self.Mode == "RETIREMENT" end
 		self:DispatchModeAction("render", nil)
+		self:RenderNewSkillCard()
+		if not _HubThemeLogic:UsesDungeonSkin("SkillChoiceUI") then
+			-- The primary decision (예 / 계속 / 다시 시도) is the yellow call to action in the hub;
+			-- dungeon routes restore the authored skin from HubThemeCatalogLogic.
+			self.GeneralButton.Entity.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid("UI.BLUE_BUTTON_SAFE.ACCENT"))
+			self.GeneralButton.Entity.TextGUIRendererComponent.FontColor = Color(0.12, 0.2, 0.35, 1)
+		end
 		local available = self.PendingRequestId == ""
 		self.GeneralButton.Enable = available
 		self.InheritedButton.Enable = available
 		self.RejectButton.Enable = available
 		self.SkillConfirmButton.Enable = available
-		for _, button in ipairs(self:GetSlotButtons()) do button.Enable = available end
+		-- Slots are a read-only loadout preview until the player accepts and picks a slot.
+		for i, button in ipairs(self:GetSlotButtons()) do
+			button.Enable = available and (self.Mode ~= "SKILL" or self.SkillStep == "SLOT" and i <= self.UnlockedSlotCount)
+		end
 		if self.PendingRetryReady then
 			if self.Mode == "RETIREMENT" then
 				local confirm = self:RetirementEntity("Confirm")
@@ -1099,6 +1261,7 @@ script SkillChoiceUILogic extends Logic
 		self:InvalidatePendingRequest()
 		_CharacterGrowthPresentationLogic:Clear()
 		self:CloseSkillConfirmPopup()
+		self:HideRetirementTooltip()
 		self.ScreenRoot.Enable = false
 		local returnMode = self.ParentReturnMode ~= "" and self.ParentReturnMode or self.Mode
 		_UIScreenStateLogic:Navigate("RETURN_SKILL_PARENT", returnMode)
@@ -1110,7 +1273,7 @@ script SkillChoiceUILogic extends Logic
 			self:InvalidatePendingRequest()
 			_SkillChoicePresentationSinkLogic:RegisterHandlers(nil)
 			for _, record in ipairs(self.RetirementHandlers) do
-			if isvalid(record.entity) then record.entity:DisconnectEvent(ButtonClickEvent, record.eventHandler) end
+			if isvalid(record.entity) then record.entity:DisconnectEvent(record.eventType or ButtonClickEvent, record.eventHandler) end
 		end
 		self.RetirementHandlers = {}
 		-- Releases runtime resources owned by skill choice ui logic.
@@ -1151,6 +1314,18 @@ script SkillChoiceUILogic extends Logic
 		local targets = {body, self.GuideText.Entity, self.GeneralButton.Entity, self.InheritedButton.Entity,
 			self.RejectButton.Entity, self.SelectedText.Entity, self.StatusText.Entity}
 		for _, button in ipairs(self:GetSlotButtons()) do table.insert(targets, button.Entity) end
+		local card = body:GetChildByName("NewSkillCard", false)
+		local cardParts = {}
+		if isvalid(card) then
+			table.insert(targets, card)
+			for _, name in ipairs({"Icon", "Name", "Meta", "Desc"}) do
+				local part = card:GetChildByName(name, false)
+				if isvalid(part) then
+					cardParts[name] = part
+					table.insert(targets, part)
+				end
+			end
+		end
 		if self.OriginalGrowthLayout == nil then
 			self.OriginalGrowthLayout = {}
 			for _, entity in ipairs(targets) do
@@ -1177,13 +1352,21 @@ script SkillChoiceUILogic extends Logic
 			t.RectSize=Vector2(w,h) t.anchoredPosition=Vector2(x,y)
 		end
 		place(body,230,-35,720,610)
-		place(self.GuideText.Entity,0,185,640,140)
-		place(self.GeneralButton.Entity,-170,-236,300,88)
-		place(self.InheritedButton.Entity,170,-236,300,88)
-		place(self.RejectButton.Entity,0,-140,340,88)
-		place(self.SelectedText.Entity,0,88,640,65)
-		place(self.StatusText.Entity,0,-295,680,35)
-		for i, button in ipairs(self:GetSlotButtons()) do place(button.Entity,(i-1)%3*220-220,5-math.floor((i-1)/3)*96,210,88) end
+		if isvalid(card) then
+			place(card,0,232,680,128)
+			local parts = {Icon={-282,0,92,92}, Name={40,30,560,38}, Meta={40,-2,560,26}, Desc={40,-38,560,40}}
+			for name, part in pairs(cardParts) do
+				local p = parts[name]
+				place(part,p[1],p[2],p[3],p[4])
+			end
+		end
+		place(self.SelectedText.Entity,250,280,160,24)
+		place(self.GuideText.Entity,0,140,680,40)
+		place(self.GeneralButton.Entity,-170,-170,300,76)
+		place(self.InheritedButton.Entity,170,-170,300,76)
+		place(self.RejectButton.Entity,0,-246,340,64)
+		place(self.StatusText.Entity,0,-292,680,26)
+		for i, button in ipairs(self:GetSlotButtons()) do place(button.Entity,(i-1)%3*220-220,58-math.floor((i-1)/3)*118,210,110) end
 	end
 
 	@ExecSpace("ClientOnly")

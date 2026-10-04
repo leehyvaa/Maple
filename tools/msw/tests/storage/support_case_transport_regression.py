@@ -29,7 +29,8 @@ class TransportTests(unittest.TestCase):
                 Request=function(_,route,doc) return {ok=true,exportId=doc.exportId,ticketId=doc.ticketId,
                     downloadToken='abc.def',expiresAtMs=300000} end,
                 Send=function(_,document) deliveredDocument=document return transportResult end}
-            _UtcSchedulePolicyLogic={NowUtcMs=function() return 1000 end}
+            now=1000
+            _UtcSchedulePolicyLogic={NowUtcMs=function() return now end}
             Environment={WorldId='ce68c2b7c6484eaa9b7651ffbf40fccb',IsPublishedPlay=function() return false end}
         ''')
 
@@ -88,6 +89,211 @@ class TransportTests(unittest.TestCase):
             assert(view.caseExport.state=='STORED' and view.caseExport.sent==1 and view.caseExport.total==1)
             assert(view.caseExport.downloadUrl=='https://archive.example/support/download#abc.def')
             assert(not sender:Status('operator','ticket:y',first.caseExport.id).ok)
+        ''')
+
+    def test_queue_expiry_during_configuration_and_authorization_creates_no_job(self):
+        self.lua.execute('''
+            local configuration=_LiveOpsTransportStorageLogic.Configuration
+            for _, stage in ipairs({'configuration', 'authorization'}) do
+                now=1000; sender._T.jobs=nil
+                local accessCalls=0
+                _OperatorAuthorizationLogic.CanReadSupportCase=function(_,user)
+                    accessCalls=accessCalls+1
+                    if stage=='authorization' and accessCalls==2 then now=1001 end
+                    return user=='operator'
+                end
+                _LiveOpsTransportStorageLogic.Configuration=function(...)
+                    if stage=='configuration' then now=1001 end
+                    return configuration(...)
+                end
+                local result=sender:Queue('operator','ticket:x','{}',1001)
+                assert(not result.ok and result.code=='CASE_EXPIRED',stage)
+                assert(next(sender._T.jobs or {})==nil,stage)
+            end
+        ''')
+
+    def test_process_expiry_during_configuration_and_authorization_never_calls_send(self):
+        self.lua.execute('''
+            local configuration=_LiveOpsTransportStorageLogic.Configuration
+            for _, stage in ipairs({'configuration', 'authorization'}) do
+                now=1000; sender._T.jobs=nil
+                _LiveOpsTransportStorageLogic.Configuration=configuration
+                _OperatorAuthorizationLogic.CanReadSupportCase=function(_,user) return user=='operator' end
+                local result=sender:Queue('operator','ticket:x','{}',1001)
+                local job=sender._T.jobs[result.caseExport.id]
+                local accessCalls=0
+                _OperatorAuthorizationLogic.CanReadSupportCase=function(_,user)
+                    accessCalls=accessCalls+1
+                    if stage=='authorization' and accessCalls==2 then now=1001 end
+                    return user=='operator'
+                end
+                _LiveOpsTransportStorageLogic.Configuration=function(...)
+                    if stage=='configuration' then now=1001 end
+                    return configuration(...)
+                end
+                local sends,links=0,0
+                _LiveOpsTransportStorageLogic.Send=function() sends=sends+1 return true end
+                _LiveOpsTransportStorageLogic.Request=function() links=links+1 return {ok=false} end
+                sender:Process(job)
+                assert(job.state=='FAILED' and job.code=='EXPIRED_OR_FORBIDDEN' and job.raw==nil,stage)
+                assert(sends==0 and links==0 and job.downloadUrl==nil,stage)
+            end
+        ''')
+
+    def install_authored_transport_with_mock_http(self):
+        # Only the native HTTP and configuration ports are replaced. No external call occurs.
+        self.h.load_class('LiveOpsTransportStorageLogic', {'Request', 'Send'})
+        self.lua.execute('''
+            configurationCalls=0; expireAtConfigurationCall=0; revokeAtConfigurationCall=0
+            operatorAllowed=true
+            _OperatorAuthorizationLogic.CanReadSupportCase=function(_,user)
+                return operatorAllowed and user=='operator'
+            end
+            ingestPosts=0; linkPosts=0; mockLinkReady=true
+            HttpContentType={ApplicationJson=1}
+            _LiveOpsTransportStorageLogic.Configuration=function()
+                configurationCalls=configurationCalls+1
+                if configurationCalls==expireAtConfigurationCall then now=1001 end
+                if configurationCalls==revokeAtConfigurationCall then operatorAllowed=false end
+                return {enabled=true,url='https://archive.example',token='fixture-only-token'}
+            end
+            _HttpService.PostAndWait=function(_,url,raw,contentType,headers)
+                assert(contentType==HttpContentType.ApplicationJson)
+                assert(headers.Authorization=='Bearer fixture-only-token')
+                local document=_HttpService:JSONDecode(raw)
+                assert(document.caseActorUserId==nil, 'server actor must never enter archive wire data')
+                if string.sub(url,-7)=='/ingest' then
+                    ingestPosts=ingestPosts+1
+                    return _HttpService:JSONEncode({ok=true,ackId=document.exportId or document.eventId})
+                end
+                assert(string.sub(url,-21)=='/support/exports/link')
+                linkPosts=linkPosts+1
+                if not mockLinkReady then return _HttpService:JSONEncode({ok=false}) end
+                return _HttpService:JSONEncode({ok=true,exportId=document.exportId,ticketId=document.ticketId,
+                    downloadToken='abc.def',expiresAtMs=now+1000})
+            end
+        ''')
+
+    def test_actual_request_blocks_expiry_during_ingest_and_link_configuration(self):
+        self.install_authored_transport_with_mock_http()
+        self.lua.execute('''
+            for _, configurationCall in ipairs({3,4}) do
+                now=1000; sender._T.jobs=nil; configurationCalls=0
+                ingestPosts=0; linkPosts=0; expireAtConfigurationCall=configurationCall
+                local result=sender:Queue('operator','ticket:x','{}',1001)
+                local job=sender._T.jobs[result.caseExport.id]
+                sender:Process(job)
+                assert(job.state=='FAILED' and job.code=='EXPIRED_OR_FORBIDDEN' and job.raw==nil)
+                assert(job.downloadUrl==nil and linkPosts==0)
+                assert(ingestPosts==(configurationCall==3 and 0 or 1))
+            end
+        ''')
+
+    def test_actual_request_blocks_revocation_during_ingest_and_link_configuration(self):
+        self.install_authored_transport_with_mock_http()
+        self.lua.execute('''
+            for _, configurationCall in ipairs({3,4}) do
+                now=1000; sender._T.jobs=nil; configurationCalls=0; operatorAllowed=true
+                ingestPosts=0; linkPosts=0; revokeAtConfigurationCall=configurationCall
+                local result=sender:Queue('operator','ticket:x','{}',9999999)
+                local job=sender._T.jobs[result.caseExport.id]
+                sender:Process(job)
+                assert(now<job.expires, 'revocation must be tested before expiry')
+                assert(job.state=='FAILED' and job.code=='EXPIRED_OR_FORBIDDEN' and job.raw==nil)
+                assert(job.downloadUrl==nil and linkPosts==0)
+                assert(ingestPosts==(configurationCall==3 and 0 or 1))
+            end
+        ''')
+
+    def test_actual_request_requires_case_actor_and_preserves_normal_case_send(self):
+        self.install_authored_transport_with_mock_http()
+        self.lua.execute('''
+            local document={kind='DE_SUPPORT_CASE_EXPORT',exportId='fixture',expiresAtUtcMs=9999999}
+            assert(_LiveOpsTransportStorageLogic:Request('ingest',document).code=='FORBIDDEN')
+            for _, actor in ipairs({'','intruder',42}) do
+                document.caseActorUserId=actor
+                assert(_LiveOpsTransportStorageLogic:Request('ingest',document).code=='FORBIDDEN')
+            end
+            assert(ingestPosts==0 and linkPosts==0)
+            document.caseActorUserId='operator'
+            assert(_LiveOpsTransportStorageLogic:Send(document))
+            assert(ingestPosts==1 and linkPosts==0)
+            assert(document.caseActorUserId=='operator', 'transport must not mutate its input')
+        ''')
+
+    def test_actual_request_rechecks_case_expiry_after_final_authorization_wait(self):
+        self.install_authored_transport_with_mock_http()
+        self.lua.execute('''
+            _OperatorAuthorizationLogic.CanReadSupportCase=function(_,user)
+                now=1001
+                return user=='operator'
+            end
+            local result=_LiveOpsTransportStorageLogic:Request('ingest',
+                {kind='DE_SUPPORT_CASE_EXPORT',exportId='fixture',caseActorUserId='operator',expiresAtUtcMs=1001})
+            assert(not result.ok and result.code=='CASE_EXPIRED')
+            assert(ingestPosts==0 and linkPosts==0)
+        ''')
+
+    def test_actual_request_normal_duplicate_and_archived_link_retry(self):
+        self.install_authored_transport_with_mock_http()
+        self.lua.execute('''
+            local first=sender:Queue('operator','ticket:x','{}',9999999)
+            local duplicate=sender:Queue('operator','ticket:x','{}',9999999)
+            assert(first.ok and duplicate.caseExport.id==first.caseExport.id)
+            local job=sender._T.jobs[first.caseExport.id]
+            mockLinkReady=false
+            sender:Process(job)
+            assert(job.archived and job.state=='SENDING' and ingestPosts==1 and linkPosts==1)
+            assert(sender:Queue('operator','ticket:x','{}',9999999).caseExport.id==first.caseExport.id)
+            mockLinkReady=true
+            sender:Process(job)
+            assert(job.state=='STORED' and job.raw==nil and job.downloadUrl~=nil)
+            assert(ingestPosts==1 and linkPosts==2)
+        ''')
+
+    def test_actual_request_case_deadline_is_fail_closed_and_other_archives_are_preserved(self):
+        self.install_authored_transport_with_mock_http()
+        self.lua.execute('''
+            for _, expiresAt in ipairs({'invalid',0,1000,0/0,math.huge,-math.huge}) do
+                local result=_LiveOpsTransportStorageLogic:Request('ingest',
+                    {kind='DE_SUPPORT_CASE_EXPORT',exportId='fixture',caseActorUserId='operator',expiresAtUtcMs=expiresAt})
+                assert(not result.ok and result.code=='CASE_EXPIRED')
+            end
+            assert(_LiveOpsTransportStorageLogic:Request('ingest',
+                {kind='DE_SUPPORT_CASE_EXPORT',exportId='fixture'}).code=='CASE_EXPIRED')
+            assert(_LiveOpsTransportStorageLogic:Request('support/exports/link',
+                {exportId='fixture',ticketId='ticket:x'}).code=='CASE_EXPIRED')
+            assert(ingestPosts==0 and linkPosts==0)
+            assert(_LiveOpsTransportStorageLogic:Send({kind='DE_LIVEOPS_EVENT',eventId='fixture-event'}))
+            assert(ingestPosts==1 and linkPosts==0)
+        ''')
+
+    def test_duplicate_queue_expired_during_configuration_is_rejected(self):
+        self.lua.execute('''
+            local first=sender:Queue('operator','ticket:x','{}',1001)
+            local job=sender._T.jobs[first.caseExport.id]
+            local configuration=_LiveOpsTransportStorageLogic.Configuration
+            _LiveOpsTransportStorageLogic.Configuration=function(...)
+                now=1001; return configuration(...)
+            end
+            local duplicate=sender:Queue('operator','ticket:x','{}',1001)
+            assert(not duplicate.ok and duplicate.code=='CASE_EXPIRED')
+            assert(sender._T.jobs[first.caseExport.id]==job and job.state=='QUEUED')
+        ''')
+
+    def test_final_authorization_wait_cannot_publish_an_expired_link(self):
+        self.lua.execute('''
+            local result=sender:Queue('operator','ticket:x','{}',1001)
+            local job=sender._T.jobs[result.caseExport.id]
+            local accessCalls=0
+            _OperatorAuthorizationLogic.CanReadSupportCase=function()
+                accessCalls=accessCalls+1
+                if accessCalls==4 then now=1001 end
+                return true
+            end
+            sender:Process(job)
+            assert(job.state=='FAILED' and job.code=='EXPIRED_OR_FORBIDDEN' and job.raw==nil)
+            assert(job.downloadUrl==nil)
         ''')
 
     def test_permission_revoked_during_upload_never_issues_link(self):

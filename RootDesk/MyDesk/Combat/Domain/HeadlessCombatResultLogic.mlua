@@ -158,7 +158,9 @@ script HeadlessCombatResultLogic extends Logic
 	method string EvaluateWinner(table units, table cues, integer tick)
 		-- Resolve deaths first so the winner reflects effects applied on this simulation tick.
 		self:MarkDeaths(units, cues, tick)
-		_CombatInspectionProjectionLogic:Publish(units, cues, tick)
+		for _, inspectionCue in ipairs(_CombatInspectionProjectionLogic:Publish(units, cues, tick)) do
+			self:PushCue(cues, inspectionCue)
+		end
 		local partyAlive = 0
 		local monsterAlive = 0
 		for _, unit in ipairs(units) do
@@ -286,4 +288,11 @@ script HeadlessCombatResultLogic extends Logic
 			.. ":" .. tostring(#result.cues) .. ":" .. tostring(result.effectCoverage)
 	end
 
+	@ExecSpace("ServerOnly")
+	method table EmitInspectionProc(table cues, integer tick, table source, table target, string skill, number count)
+		-- Cue ownership stays here; the inspection projection only constructs the public proc DTO.
+		local cue = _CombatInspectionProjectionLogic:Proc(cues, tick, source, target, skill, count)
+		self:PushCue(cues, cue)
+		return cue
+	end
 end

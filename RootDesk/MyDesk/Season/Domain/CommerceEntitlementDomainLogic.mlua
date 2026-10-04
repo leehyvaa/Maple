@@ -276,7 +276,7 @@ script CommerceEntitlementDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table PurchaseShopProductState(table resourceDataIn, table characterDataIn, table inventoryDataIn, string productId, integer orderQuantity, string operationId, integer nowUtcMs)
+	method table PurchaseShopProductState(table resourceDataIn, table characterDataIn, table inventoryDataIn, string productId, integer orderQuantity, string operationId, integer nowUtcMs, string policyBlockCode)
 		local resourceData = resourceDataIn
 		local characterData = characterDataIn
 		local inventoryData = inventoryDataIn
@@ -307,6 +307,9 @@ script CommerceEntitlementDomainLogic extends Logic
 			self:ShopGrantLabel(product, orderQuantity, totalGrantQuantity))
 		if duplicate ~= nil then
 			return duplicate
+		end
+		if policyBlockCode ~= nil and policyBlockCode ~= "" then
+			return { ok = false, code = policyBlockCode, mutated = false }
 		end
 		-- A completed receipt wins even after the version changes. Without a retained receipt an old
 		-- purchase ID is never interpreted as a new paid order; no unbounded receipt pinning is needed.

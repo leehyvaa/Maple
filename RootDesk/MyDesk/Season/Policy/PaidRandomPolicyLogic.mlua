@@ -1,0 +1,91 @@
+@Logic
+script PaidRandomPolicyLogic extends Logic
+	property table Entries = {}
+
+	@ExecSpace("ServerOnly")
+	method void RegisterChangedPort(table port)
+		-- Presentation subscribes without the server policy cache depending on a UI or application.
+		self._T.changedPort = port.changed
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Preload MSW policy after account loading; actions also query lazily without yielding.
+		self.Entries = {}
+		_AccountLoginHookRegistryLogic:RegisterOrdered("PAID_RANDOM_POLICY",
+			_MonetizationCatalogLogic:GetRuleInteger("PAID_RANDOM_LOGIN_PRIORITY"), function(owner)
+			self:GetView(owner)
+		end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetView(Entity owner)
+		-- MSW alone determines regional restrictions. Only the literal API value true blocks paid randomness.
+		if not isvalid(owner) or owner.PlayerComponent == nil then
+			return { state = "UNAVAILABLE", paidAllowed = true, code = "OK" }
+		end
+		local userId = owner.PlayerComponent.UserId
+		local now = DateTime.UtcNow.Elapsed
+		local entry = self.Entries[userId]
+		if entry == nil or entry.owner ~= owner or (entry.state ~= "READY" and now >= entry.retryAtUtcMs) then
+			local retryMs = _MonetizationCatalogLogic:GetRuleInteger("PAID_RANDOM_POLICY_RETRY_MS")
+			if retryMs < 1 then return {state="UNAVAILABLE",paidAllowed=true,code="OK"} end
+			entry = { owner = owner, state = "PENDING", paidAllowed = true, retryAtUtcMs = now + retryMs }
+			self.Entries[userId] = entry
+			local requested = pcall(function()
+				_PolicyService:GetPolicyInfoForUserAsync(userId, function(info)
+					-- A late callback must never authorize a replacement player entity or another request.
+					if self.Entries[userId] ~= entry or not isvalid(owner) then return end
+					entry.state = info ~= nil and "READY" or "UNAVAILABLE"
+					entry.paidAllowed = not (info ~= nil and info.ArePaidRandomItemsRestricted == true)
+					log("DE-POLICY PAID_RANDOM state=" .. entry.state .. " allowed=" .. tostring(entry.paidAllowed))
+					if self._T.changedPort ~= nil then self._T.changedPort(userId) end
+				end)
+			end)
+			if not requested and entry.state == "PENDING" then
+				entry.state = "UNAVAILABLE"
+				entry.paidAllowed = true
+				log_warning("DE-POLICY PAID_RANDOM request_failed")
+			end
+		end
+		local restricted = entry.state == "READY" and entry.paidAllowed == false
+		return {state=entry.state,paidAllowed=not restricted,code=restricted and "PAID_RANDOM_RESTRICTED" or "OK"}
+	end
+
+	@ExecSpace("ServerOnly")
+	method string CheckPaid(Entity owner)
+		-- Shared server gate; no permission value is accepted from a client request.
+		return self:GetView(owner).code
+	end
+
+	@ExecSpace("ServerOnly")
+	method string CheckScoutJob(Entity owner, table job, boolean accelerate)
+		-- Gate the scout draw's source; shortening an allowed job never creates a separate paid draw.
+		if job == nil or job.kind ~= "SCOUT" or job.state == "CLAIMED" or job.state == "CANCELLED" then return "OK" end
+		if _ScoutTicketPolicyLogic:IsFreeJob(job) then return "OK" end
+		return self:CheckPaid(owner)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ShopBlockCode(Entity owner, table product)
+		-- Only proven free identities bypass the paid-random purchase gate.
+		if product == nil or not _PaidRandomConsumablePolicyLogic:IsPaid(product.grantItemId) then return "" end
+		if not _PaidRandomConsumablePolicyLogic:RequiresPaidRandomPolicy(product.grantItemId) then return "" end
+		local code = self:CheckPaid(owner)
+		return code ~= "OK" and code or ""
+	end
+
+	@ExecSpace("ServerOnly")
+	@EventSender("Service", "UserService")
+	handler OnUserLeave(UserLeaveEvent event)
+		-- Policy is an ephemeral API cache, never account/session ownership or persistent state.
+		self.Entries[event.UserId] = nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Invalidate outstanding callbacks when the world session ends.
+		self.Entries = {}
+		self._T.changedPort = nil
+	end
+end

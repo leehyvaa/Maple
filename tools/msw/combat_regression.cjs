@@ -4,12 +4,14 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
+const { execFileSync } = require("node:child_process");
 const { extractDependencies } = require("./lib/audit_mlua_extract.cjs");
 
 const root = path.resolve(__dirname, "../..");
 const combatDir = path.join(root, "RootDesk/MyDesk/Combat");
 const fixturePath = path.join(combatDir, "Fixture/CombatDeterminismFixtureLogic.mlua");
 const expectedPath = path.join(root, "tools/msw/fixtures/combat_expected_fingerprints.json");
+const hostExpectedPath = path.join(root, "tools/msw/fixtures/combat_expected_host_fingerprints.json");
 const committedRuntimeLog = path.join(root, "tools/msw/fixtures/combat_determinism_runtime.log");
 const scenarioIds = ["MIXED_ATTRIBUTES", "TEMP_REDUCTION", "BOSS", "MANY_UNITS", "RIVAL", "ZERO_HP_ENTRY"];
 
@@ -134,6 +136,8 @@ function computeSourcePin() {
 }
 
 const failures = [];
+const executionBackend = argumentValue("--backend", "maker");
+if (!["maker", "host"].includes(executionBackend)) throw new Error("Unknown combat backend: " + executionBackend);
 const formula = normalize(read(path.join(combatDir, "Policy/CombatFormulaLogic.mlua")));
 // The damage scratch helpers moved out of HeadlessCombatEffectLogic when that class was split
 // (effect-application dispatch stayed; value resolution became its own class). This gate reads
@@ -199,12 +203,14 @@ const simRuleVersion = headlessSource.match(/self\.SimRuleVersion\s*=\s*"([^"]+)
 
 let expected = null;
 try {
-  expected = JSON.parse(read(path.resolve(argumentValue("--expected", expectedPath))));
+  expected = JSON.parse(read(path.resolve(argumentValue("--expected", executionBackend === "host" ? hostExpectedPath : expectedPath))));
 } catch {
   failures.push("EXPECTED_FINGERPRINT_FIXTURE_MISSING_OR_INVALID");
 }
 const expectedById = new Map();
 if (expected) {
+  if (executionBackend === "host" && expected.executionBackend !== "host-lua54") failures.push("EXPECTED_EXECUTION_BACKEND_MISMATCH");
+  if (executionBackend === "maker" && expected.executionBackend && expected.executionBackend !== "maker") failures.push("EXPECTED_EXECUTION_BACKEND_MISMATCH");
   if (!expected.reason || !expected.updatedAt) failures.push("EXPECTED_FINGERPRINT_AUDIT_FIELDS_MISSING");
   if (expected.simRuleVersion !== simRuleVersion || expected.sourcePin !== sourcePin) {
     failures.push("RUNTIME_LOG_STALE:EXPECTED_METADATA");
@@ -225,9 +231,20 @@ if (expected) {
 
 const runtimeLogPath = path.resolve(argumentValue("--runtime-log", committedRuntimeLog));
 const runtimeFingerprints = new Map();
-if (!fs.existsSync(runtimeLogPath)) failures.push("RUNTIME_LOG_MISSING");
-else {
-  const logText = read(runtimeLogPath);
+let logText = null;
+if (executionBackend === "host" && !process.argv.includes("--runtime-log")) {
+  try {
+    logText = execFileSync(process.env.MSW_PYTHON || "python",
+      ["-X", "utf8", path.join(root, "tools/msw/tests/exploration/combat_fixture_host_runner.py")],
+      { cwd: root, encoding: "utf8", timeout: 180000, maxBuffer: 8 * 1024 * 1024 });
+  } catch (error) { failures.push("HOST_COMBAT_EXECUTION_FAILED"); }
+} else if (!fs.existsSync(runtimeLogPath)) failures.push("RUNTIME_LOG_MISSING");
+else logText = read(runtimeLogPath);
+if (logText !== null) {
+  const observedBackend = logText.match(/DE-COMBAT-FIXTURE EXECUTION backend=(\S+)/)?.[1];
+  if (executionBackend === "host" && observedBackend !== "host-lua54") failures.push("RUNTIME_EXECUTION_BACKEND_MISMATCH");
+  // Preserve legacy Maker logs without a marker, but never accept an explicitly tagged host run as Maker.
+  if (executionBackend === "maker" && observedBackend && observedBackend !== "maker") failures.push("RUNTIME_EXECUTION_BACKEND_MISMATCH");
   if (/DE-COMBAT CUE_BUDGET_EXHAUSTED/.test(logText)
     || /budgetOk=false/.test(logText)
     || [...logText.matchAll(/\bdropped=(\d+)/g)].some((match) => Number(match[1]) > 0)) {
@@ -281,6 +298,8 @@ else {
 const result = {
   ok: failures.length === 0,
   gate: "mLua-runtime-fingerprint-drift-gate",
+  executionBackend: executionBackend === "host" ? "host-lua54" : "maker",
+  makerEvidenceRequired: executionBackend === "maker",
   simRuleVersion,
   sourcePin,
   authoredPin,

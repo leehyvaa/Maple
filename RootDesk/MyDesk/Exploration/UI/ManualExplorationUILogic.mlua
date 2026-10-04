@@ -24,6 +24,8 @@ script ManualExplorationUILogic extends Logic
 	property ButtonComponent Action1Button = "96dd5557-9a5f-416d-85a5-9097c9a114d3"
 	property TextGUIRendererComponent Action1CooldownText = "bda33573-1c37-4ec0-b3e0-2cdfd8d6c345"
 	property boolean Action1ContextVisible = true
+
+	property boolean HideCombatContextActions = false
 	property boolean Action1ContextEnabled = true
 	property ButtonComponent Action2Button = "dbe1172e-d871-4bab-811d-513c8b58031c"
 	property TextGUIRendererComponent Action2CooldownText = "d2be82b4-b699-47a8-b441-42b2f0418fbb"
@@ -820,7 +822,19 @@ script ManualExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Poll()
 		-- Delegates Poll while this class preserves its public compatibility boundary.
+		self:SyncPartyHudForModals()
 		_ManualExplorationRequestPollSupportLogic:SupportPoll("default")
+	end
+	@ExecSpace("ClientOnly")
+	method void SyncPartyHudForModals()
+		-- The party HUD is its own UI group drawn above this screen, so it cannot sit under the map's modal
+		-- roots; it hides while one of them is open (playtest 2026-10-02: the rail stayed bright over the dim).
+		local open = false
+		for _, root in ipairs({ self.EncounterRoot, self.EventRoot, self.NodeFunctionChoiceRoot,
+			self.AbandonConfirmRoot, self.ActivityRoot }) do
+			if isvalid(root) and root.EnabledInHierarchy then open = true end
+		end
+		_PartyStatusHudUILogic:SetMapHudSuppressed(open)
 	end
 	@ExecSpace("ClientOnly")
 	method void HandleRequestResult(string operation, table resultEnvelope)
@@ -844,9 +858,8 @@ script ManualExplorationUILogic extends Logic
 	end
 	@ExecSpace("ClientOnly")
 	method void OpenRuleCodex()
-		-- Opens the exploration rules without replacing the active run or map-node session.
-		_UIScreenStateLogic:Navigate("OPEN_RULE_CODEX", _HttpService:JSONEncode({
-			topicKey = "EXPLORATION_ADVICE", returnAction = "RESUME_MANUAL" }))
+		-- Toggles the one-screen help overlay; the run and map-node session stay untouched underneath.
+		_HelpOverlayLogic:Toggle()
 	end
 	@ExecSpace("ClientOnly")
 	method void ApplyDungeonTheme()
@@ -855,6 +868,9 @@ script ManualExplorationUILogic extends Logic
 		if self.Run ~= nil and self.Run.dungeonId ~= nil and self.Run.dungeonId ~= "" then
 			dungeonId = tostring(self.Run.dungeonId)
 		end
+		_DungeonUISkinLogic:ApplyForDungeon(tostring(dungeonId or ""))
+		_PartyStatusHudUILogic:RefreshSkin()
+		_ManualExplorationBagUILogic:ReskinInventory("default")
 		local theme = _ManualExplorationMapViewPolicyLogic:BuildTheme(dungeonId)
 		_ManualExplorationMapPresenterLogic:ApplyTheme(theme, self.ThemeBackdrop, self.ThemeBadge,
 			self.ThemeBadgeText, self.ActivityForest, self.EventForest)
@@ -883,8 +899,11 @@ script ManualExplorationUILogic extends Logic
 				local size = track.UITransformComponent.RectSize
 				fill.UITransformComponent.RectSize = Vector2(math.max(0, size.x - 8) * ratio, math.max(0, size.y - 8))
 				fill.Enable = ratio > 0
+				-- The fill stays the authored solid strip; only its tint signals low supplies.
 				fill.SpriteGUIRendererComponent.Color = ratio <= 0.35 and Color(0.89, 0.41, 0.25, 1) or Color(0.91, 0.67, 0.25, 1)
 			end
+			-- The track is reordered above its siblings at runtime; keep the food count readable on top of the gauge.
+			_UILogic:SetSiblingIndex(self.HeaderSupplyText.Entity.UITransformComponent, 1000000)
 		end
 		if isvalid(self.EscapeButton) then
 			if self.NodeFunctionChoiceOpen or (isvalid(self.EncounterRoot) and self.EncounterRoot.Enable) then self.EscapeButton.Entity.Enable = false end
@@ -1079,6 +1098,7 @@ script ManualExplorationUILogic extends Logic
 		-- Updates client presentation state for render context actions.
 		local dto = _ManualExplorationMapViewPolicyLogic:BuildContextActions(self.Manual, nodeType)
 		self.Action1ContextVisible = dto.firstVisible ~= false
+		self.HideCombatContextActions = dto.hideCombatActions == true
 		self.Action1ContextEnabled = dto.firstEnabled ~= false and dto.firstVisible ~= false
 		self.Action2ContextEnabled = dto.secondEnabled ~= false
 		self.EscapeContextVisible = dto.portEscapeVisible == true
@@ -1353,10 +1373,11 @@ script ManualExplorationUILogic extends Logic
 		local interactionEnabled = enabled and not self.InventoryOpen and not self.NodeFunctionChoiceOpen and not self.AbandonConfirmOpen and not encounterPending
 		self:SetNodeButtonsEnabled(interactionEnabled)
 		if isvalid(self.Action1Button) and isvalid(self.Action1Button.Entity) then
-			self.Action1Button.Entity.Enable = true
+			self.Action1Button.Entity.Enable = not self.HideCombatContextActions
 			self.Action1Button.Enable = interactionEnabled and self.Action1ContextEnabled and self.Action1ContextVisible ~= false
 		end
 		if isvalid(self.Action2Button) and isvalid(self.Action2Button.Entity) then
+			self.Action2Button.Entity.Enable = not self.HideCombatContextActions
 			self.Action2Button.Enable = interactionEnabled and self.Action2ContextEnabled
 		end
 		if isvalid(self.AbandonButton) and isvalid(self.AbandonButton.Entity) then

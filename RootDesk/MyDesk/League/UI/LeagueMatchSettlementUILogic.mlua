@@ -528,6 +528,16 @@ script LeagueMatchSettlementUILogic extends Logic
 		local chest = settlement.rewardChest or {}
 		log("DE-LEAGUE REWARD_CHEST_REVEALED id=" .. tostring(settlement.settlementId)
 			.. " picked=" .. tostring(chest.pickedSlot) .. " slots=" .. tostring(#(chest.slots or {})))
+		if expected then
+			-- Let the in-place chest reveal read first, then celebrate only the picked chest.
+			for _, entry in ipairs(chest.slots or {}) do
+				if entry.picked == true then
+					local label = (entry.labelKey or "") ~= "" and _PresentationCopyCatalogLogic:Text(entry.labelKey) or ""
+					_RewardAcquireOverlayLogic:ShowDelayed({ { itemId = entry.itemId or "", amount = entry.amount or 0,
+						iconRuid = entry.iconRuid or "", name = label } }, "LEAGUE_CHEST", 0.6)
+				end
+			end
+		end
 	end
 
 	@ExecSpace("ClientOnly")

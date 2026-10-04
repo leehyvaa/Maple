@@ -1,5 +1,6 @@
 @Logic
 script GameAudioPresentationLogic extends Logic
+	property boolean CombatPaused = false
 	property string CombatMusic = ""
 	property string NodeMusic = "THEME_FOREST"
 	property boolean NodeDanger = false
@@ -45,6 +46,7 @@ script GameAudioPresentationLogic extends Logic
 		-- Release battle audio ownership when the stage closes.
 		self:StopCombatSounds()
 		self.CombatMusic="" self.Seen={} self.SeenOrder={}
+		self.CombatPaused = false
 	end
 
 	@ExecSpace("ClientOnly")
@@ -56,17 +58,13 @@ script GameAudioPresentationLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string ResolveMusic(string base, string screen)
 		-- Refine the screen music state using its active encounter or expedition.
-		local loading = _IllustratedLoadingLogic.Mode
-		if loading == "MANUAL" or loading == "AUTO" then return "EXPLORATION" end
-		if screen=="NODE" or base=="COMBAT" then return self.CombatMusic~="" and self.CombatMusic or base end
-		if screen=="MANUAL_DUNGEON" or screen=="AUTO_REPLAY" then return self.NodeMusic end
-		return base
+		return _BGMStateLogic:ResolveMusic(base, screen)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RefreshMusic()
 		-- Reconcile the current navigation screen with its scene audio state.
-		_BGMStateLogic:ApplyNavigation("",_UIScreenStateLogic.CurrentScreen)
+		_BGMStateLogic:SetSceneMusic(self.CombatMusic, self.NodeMusic)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -101,9 +99,9 @@ script GameAudioPresentationLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OnCue(table cue, table units)
+	method void OnCue(table cue, table units, table previousInspection)
 		-- Play admitted authoritative cues after skip, pause and impact gates.
-		if cue.suppressAudio==true or _CombatReplayDirectorLogic.IsPaused then return end
+		if cue.suppressAudio==true or self.CombatPaused then return end
 		local kind=string.upper(cue.type or "")
 		local skill=cue.visualSkillId or cue.skillId or ""
 		local source=units[cue.sourceId or cue.unitId or ""]
@@ -131,7 +129,7 @@ script GameAudioPresentationLogic extends Logic
 			end
 		elseif kind=="HEAL" and (cue.amount or 0)>0 then
 			if not self:SkillSound("HIT",skill) then _AudioCueLogic:Play("HEAL_BUFF") end
-		elseif kind=="INSPECTION" then self:InspectionSound(cue)
+		elseif kind=="INSPECTION" then self:InspectionSound(cue, previousInspection)
 		elseif kind=="STATUS_DISPEL" then
 			if not self:SkillSound("HIT",skill) then _AudioCueLogic:Play("HEAL_BUFF") end
 		elseif kind=="UNIQUE_EFFECT" and cue.eventKind=="CAST" then
@@ -140,11 +138,10 @@ script GameAudioPresentationLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void InspectionSound(table cue)
+	method void InspectionSound(table cue, table previousInspection)
 		-- Sound only newly applied effects or increased stacks.
-		local entry=_CombatInspectionPresenterLogic.Records[cue.unitId or ""]
-		if entry==nil or entry.data==nil then return end
-		local old={} for _,row in ipairs(entry.data.effects or {}) do old[row.key]=row.count end
+		if previousInspection == nil then return end
+		local old={} for _,row in ipairs(previousInspection.effects or {}) do old[row.key]=row.count end
 		for _,row in ipairs((cue.inspection or {}).effects or {}) do
 			if old[row.key]==nil or row.count>(old[row.key] or 0) then
 				if row.kind=="STACK" then _AudioCueLogic:PlayDynamicScaled("BUFF_APPLY","",.25)
@@ -158,7 +155,7 @@ script GameAudioPresentationLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ProcSound(string id, string skill, boolean impact)
 		-- Separate one stack-proc launch from its visual impact.
-		if _CombatReplayDirectorLogic.IsPaused or not self:Once((impact and "proc-hit:" or "proc:" )..id) then return end
+		if self.CombatPaused or not self:Once((impact and "proc-hit:" or "proc:" )..id) then return end
 		if impact then
 			if not self:SkillSound("PROC",skill) then _AudioCueLogic:Play("FIRE_BURST") end
 		elseif not self:SkillSound("CAST",skill) then _AudioCueLogic:Play("MAGIC_RELEASE") end

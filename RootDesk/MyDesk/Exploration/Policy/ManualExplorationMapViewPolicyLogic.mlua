@@ -346,6 +346,13 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		if manual == nil or party == nil or nodeId == nil or nodeId == "" then return invisible end
 		local graph = manual.graph or {}
 		local environment = manual.environment or {}
+		-- Discovery remains remembered; the boss portrait is only disclosed at the observation node.
+		local observationNodeId = manual.presentationObservationNodeId or party.nodeId
+		local nearby = observationNodeId == nodeId
+		for _,neighborId in ipairs((graph.adjacency or {})[observationNodeId] or {}) do
+			if neighborId == nodeId then nearby = true break end
+		end
+		if not nearby then return invisible end
 		local invader = environment.dimensionalInvader
 		if invader ~= nil and invader.active == true and invader.defeated ~= true and invader.nodeId == nodeId then
 			return { visible = true, hpPercent = invader.hpPercent or 0, defeated = false,
@@ -395,7 +402,7 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 				and (manual.graph.adjacency[party.nodeId] or {}) or {}) do
 				if neighborId == nodeId then isAdjacent = true break end
 			end
-			local bossVisible = active and bossHealth.visible == true and (isAdjacent or isCurrent)
+			local bossVisible = active and bossHealth.visible == true and bossHealth.defeated ~= true
 			table.insert(result, { nodeId = nodeId, key = presentation.presentationKey or nodeId, active = active,
 				position = self:GetNodePosition(manual, nodeId), isCurrent = isCurrent, canMove = canMove,
 				wasVisited = wasVisited, discoveredType = discoveredType,
@@ -685,10 +692,9 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 			firstVisible = true
 			firstEnabled = true
 		elseif party ~= nil and party.bossEngaged == true then
-			first = _PresentationCopyCatalogLogic:Text("ui.manual.086")
-			second = _PresentationCopyCatalogLogic:Text("ui.manual.087")
-			firstVisible = true
-			firstEnabled = true
+			-- Shared combat is played on the battle screen; there are no manual combat-tick buttons.
+			return {first="",second="",firstVisible=false,firstEnabled=false,secondVisible=false,
+				secondEnabled=false,hideCombatActions=true,portEscapeVisible=false,portEscapeEnabled=false}
 		elseif nodeType == "PORT" or nodeType == "REST" then
 			first = _PresentationCopyCatalogLogic:Text("ui.manual.action_rest")
 			second = _PresentationCopyCatalogLogic:Text("ui.manual.089")
@@ -791,7 +797,7 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		end
 		if actionIndex == 1 then
 			if party ~= nil and party.bossEngaged == true then
-				return { command = "RESOLVE_BOSS_TICK", argument = "" }
+				return { enabled=false,command="",argument="" }
 			end
 			if party ~= nil and party.deferredNodeFunction == true then
 				return { command = "USE_NODE", argument = "" }
@@ -817,7 +823,7 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 			return { command = "WAIT", argument = "" }
 		end
 		if party ~= nil and party.bossEngaged == true then
-			return { command = "RESOLVE_BOSS_TICK", argument = "" }
+			return { enabled=false,command="",argument="" }
 		end
 		if party ~= nil and party.deferredNodeFunction == true then
 			return { command = "SKIP_NODE", argument = "" }

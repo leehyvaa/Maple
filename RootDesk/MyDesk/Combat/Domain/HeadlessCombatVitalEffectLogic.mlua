@@ -105,6 +105,10 @@ script HeadlessCombatVitalEffectLogic extends Logic
 		if _SkillDefinitionCatalogLogic:HasNormalizedTag(_CombatDamageCalculationLogic:GetActionSkill(source,effect), "lucky") then
 			amount = _CombatFormulaLogic:MulBp(amount, basisPoints + ((source.modifiers or {}).luckySkillEffectBp or 0))
 		end
+		local weaken = _CombatStatusLogic:Get(source,"STATUS","WEAKEN")
+		if weaken ~= nil and weaken.eventSource == true then
+			amount = _CombatFormulaLogic:MulBp(amount, math.max(0, basisPoints - (weaken.magnitudeBp or 0)))
+		end
 		amount = _CombatFormulaLogic:MulBp(amount, math.max(0, basisPoints - _CombatStatusLogic:HealingReduction(target)))
 		local before = target.hp
 		target.hp = math.min(target.maxHp, target.hp + amount)

@@ -1,7 +1,6 @@
 @Logic
 script PlacementCombatDragLogic extends Logic
 
-	property table Connections = {}
 	property table Cells = {}
 	property table Drag = nil
 		property table Settles = {}
@@ -44,36 +43,79 @@ script PlacementCombatDragLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Bind()
-			-- Use the authored raycast target; never also bind a click that fires after a drag.
-			if #self.Connections > 0 then return end
-			local facade = self:GetFacade()
-			if facade == nil then return end
-			self.Cells = {}
+		-- Input arrives through the InputService handlers below; only the cell geometry is cached here.
+		self.Cells = {}
 		for index = 1, _PlacementCombatGridLogic.CellCount do
 			local cell = _CombatGridGeometryLogic:Cell(index)
-			cell.reserved = _PlacementCombatGridLogic:IsReserved(index)
+			cell.reserved = self:IsReservedCell(index)
 			self.Cells[index] = cell
 		end
-		for index = 1, 3 do
-			local unitIndex = index
-				local actor = facade.GetPlacementAvatar(index)
-			local target = isvalid(actor) and actor:GetChildByName("SelectButton") or nil
-			if not isvalid(target) then continue end
-			local down = target:ConnectEvent(UITouchDownEvent, function(event)
-				self:BeginDrag(unitIndex, event.TouchId, event.TouchPoint)
-			end)
-			local move = target:ConnectEvent(UITouchDragEvent, function(event)
-				self:MoveDrag(event.TouchId, event.TouchPoint)
-			end)
-			local up = target:ConnectEvent(UITouchUpEvent, function(event)
-				self:EndDrag(event.TouchId, event.TouchPoint)
-			end)
-			local finish = target:ConnectEvent(UITouchEndDragEvent, function(event)
-				self:EndDrag(event.TouchId, event.TouchPoint)
-			end)
-			table.insert(self.Connections, {entity = target, down = down, move = move, up = up, finish = finish})
+		log("DE-PLACEMENT DRAG_BOUND mode=SCREEN_TOUCH cells=" .. tostring(#self.Cells))
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("Service", "InputService")
+	handler OnPlacementTouch(ScreenTouchEvent event)
+		-- Screen input still arrives when a transparent UI receiver covers an ally, so pick by actor rect.
+		if self.Drag ~= nil or _InputService:IsKeyPressed(KeyboardKey.Mouse1) or not self:CanInteract() then return end
+		local index = self:FindActorAt(event.TouchPoint, 0)
+		if index > 0 then self:BeginDrag(index, event.TouchId, event.TouchPoint) end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("Service", "InputService")
+	handler OnPlacementHold(ScreenTouchHoldEvent event)
+		-- Hold events carry the pointer for every frame of the press, inside or outside the actor.
+		self:MoveDrag(event.TouchId, event.TouchPoint)
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("Service", "InputService")
+	handler OnPlacementRelease(ScreenTouchReleaseEvent event)
+		-- Release is the only drop; there is no tap-a-cell placement path.
+		self:EndDrag(event.TouchId, event.TouchPoint)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ContainsPoint(Entity entity, Vector2 screenPoint)
+		-- Hit-test a visible UI rect in its own local space, including responsive parent scaling.
+		if not isvalid(entity) or not entity.EnabledInHierarchy then return false end
+		local transform = entity.UITransformComponent
+		local point = _UILogic:ScreenToLocalUIPosition(screenPoint, transform)
+		local size, pivot = transform.RectSize, transform.Pivot
+		return point.x >= -size.x * pivot.x and point.x <= size.x * (1 - pivot.x)
+			and point.y >= -size.y * pivot.y and point.y <= size.y * (1 - pivot.y)
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer FindActorAt(Vector2 screenPoint, integer ignoreIndex)
+		-- Returns the ally whose body is under the pointer, nearest body center first; panels above the board win.
+		local facade = self:GetFacade()
+		local presenter = self:GetContext("default")
+		if facade == nil or presenter == nil then return 0 end
+		for _, name in ipairs({"/StartBattleButton", "/Inspection/Boss", "/Inspection/Selected", "/Inspection/Tooltip"}) do
+			if self:ContainsPoint(presenter.Find(name), screenPoint) then return 0 end
 		end
-		log("DE-PLACEMENT DRAG_BOUND count=" .. tostring(#self.Connections))
+		local best, distance = 0, math.huge
+		for index = 1, 3 do
+			local actor = facade.GetPlacementAvatar(index)
+			if index == ignoreIndex or not self:ContainsPoint(actor, screenPoint) then continue end
+			local transform = actor.UITransformComponent
+			local point = _UILogic:ScreenToLocalUIPosition(screenPoint, transform)
+			local x = point.x - transform.RectSize.x * (0.5 - transform.Pivot.x)
+			local y = point.y - transform.RectSize.y * (0.5 - transform.Pivot.y)
+			if x * x + y * y < distance then best, distance = index, x * x + y * y end
+		end
+		return best
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer TargetCell(Vector2 screenPoint)
+		-- Dropping onto another ally's body swaps with that ally even when the feet land on a neighbor cell.
+		local drag = self.Drag
+		local other = self:FindActorAt(screenPoint, drag.index)
+		if other > 0 then return self:GetFacade().GetPlacementCell(other) end
+		return self:FindCell(drag.ground)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -118,7 +160,7 @@ script PlacementCombatDragLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void BeginDrag(integer index, integer touchId, Vector2 screenPoint)
 		-- Capture one pointer and its grip offset without changing the submitted formation.
-		if not self:CanInteract() or self.Drag ~= nil or touchId < -1 then return end
+		if not self:CanInteract() or self.Drag ~= nil then return end
 		if index < 1 or index > 3 then return end
 			local facade = self:GetFacade()
 			if facade == nil then return end
@@ -133,7 +175,6 @@ script PlacementCombatDragLogic extends Logic
 		transform.anchoredPosition = origin
 		local point = self:LocalPoint(screenPoint)
 		self.Drag = {index = index, touchId = touchId, actor = actor, origin = cell,
-			previousSelection = facade.GetSelectedPlacementUnit(),
 			press = point, ground = origin, offset = Vector2(origin.x - point.x, origin.y - point.y),
 			scale = transform.UIScale, order = _UILogic:GetSiblingIndex(transform), moved = false, elapsed = 0}
 		facade.SetSelectedPlacementUnit( index)
@@ -158,7 +199,7 @@ script PlacementCombatDragLogic extends Logic
 		local dx, dy = point.x - drag.press.x, point.y - drag.press.y
 		if dx * dx + dy * dy >= 100 then drag.moved = true end
 		drag.ground = Vector2(point.x + drag.offset.x, point.y + drag.offset.y)
-		self:ShowTarget(self:FindCell(drag.ground))
+		self:ShowTarget(drag.moved and self:TargetCell(screenPoint) or drag.origin)
 		self:RenderHeld()
 	end
 
@@ -185,8 +226,8 @@ script PlacementCombatDragLogic extends Logic
 		if drag == nil or not isvalid(drag.actor) then return end
 		local reduced = _ClientDisplaySettingsLogic:IsReducedMotion()
 		local t = math.min(1, drag.elapsed / 0.1)
-		local lift = reduced and 0 or (Environment:IsMobilePlatform() and 42 or 24) * (1 - (1 - t) ^ 2)
-		local scale = reduced and 1 or 1 + 0.08 * t
+		local lift = reduced and 0 or (Environment:IsMobilePlatform() and 56 or 40) * (1 - (1 - t) ^ 2)
+		local scale = reduced and 1 or 1 + 0.12 * t
 		drag.actor.UITransformComponent.anchoredPosition = Vector2(drag.ground.x, drag.ground.y + lift)
 		drag.actor.UITransformComponent.UIScale = Vector3(drag.scale.x * scale, drag.scale.y * scale, drag.scale.z)
 	end
@@ -198,23 +239,31 @@ script PlacementCombatDragLogic extends Logic
 		if drag == nil or drag.touchId ~= touchId then return end
 		if not self:CanInteract() then self:Reset() return end
 		self:MoveDrag(touchId, screenPoint)
-		local cell = drag.moved and self:FindCell(drag.ground) or drag.origin
+		local cell = drag.moved and self:TargetCell(screenPoint) or drag.origin
 		self.Drag = nil
 		self:HideMarkers()
+		local facade = self:GetFacade()
+		-- Selection only marks the held unit; nothing stays selected after release.
+		if facade ~= nil then facade.SetSelectedPlacementUnit(0) end
 		self:QueueSettle(drag.index, drag.scale, drag.order)
 		if cell > 0 and cell ~= drag.origin then self:PlaceUnit(drag.index, cell)
 		else
-			self:GetContext("default").RefreshPlacementHighlights()
+			if facade ~= nil then facade.RefreshPlacementBoard() end
 			log("DE-PLACEMENT DRAG_RETURN unit=" .. tostring(drag.index))
 		end
-			if not drag.moved then
-				self:FinishSettle(drag.index)
-				local facade = self:GetFacade()
-				if facade ~= nil then
-					facade.SetSelectedPlacementUnit(drag.previousSelection)
-					facade.SelectPlacementUnit(drag.index)
-				end
-			end
+		if not drag.moved then
+			-- A press without movement is a tap: it opens that unit's skills, never a placement mode.
+			self:FinishSettle(drag.index)
+			if facade ~= nil then facade.OpenPlacementUnitSkills(drag.index) end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsReservedCell(integer cell)
+		-- Shared preparation uses its boss cell; ordinary fights retain the enemy-half restriction.
+		local presenter = self:GetContext("default")
+		if presenter ~= nil and presenter.IsReservedCell ~= nil then return presenter.IsReservedCell(cell) end
+		return _PlacementCombatGridLogic:IsReserved(cell)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -222,7 +271,7 @@ script PlacementCombatDragLogic extends Logic
 		-- Swap both local cells atomically; START_COMBAT remains the only server submission.
 		if not self:CanInteract() or self.Drag ~= nil then return false end
 		if index < 1 or index > 3 or cell < 1 or cell > _PlacementCombatGridLogic.CellCount
-			or _PlacementCombatGridLogic:IsReserved(cell) then return false end
+			or self:IsReservedCell(cell) then return false end
 			local facade = self:GetFacade()
 			if facade == nil then return false end
 		local origin = facade.GetPlacementCell(index)
@@ -295,7 +344,11 @@ script PlacementCombatDragLogic extends Logic
 		-- Screen exit, request start, and replay reuse restore scale/order and discard capture.
 		local drag = self.Drag
 		self.Drag = nil
-		if drag ~= nil then self:QueueSettle(drag.index, drag.scale, drag.order) end
+		if drag ~= nil then
+			self:QueueSettle(drag.index, drag.scale, drag.order)
+			local facade = self:GetFacade()
+			if facade ~= nil then facade.SetSelectedPlacementUnit(0) end
+		end
 		for index = 1, 3 do self:FinishSettle(index) end
 		self:HideMarkers()
 	end
@@ -330,15 +383,7 @@ script PlacementCombatDragLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
-		-- Disconnect every native input subscription when the world session ends.
+		-- InputService handlers are engine-managed; only the held preview needs restoring.
 		self:Reset()
-		for _, entry in ipairs(self.Connections) do
-			if not isvalid(entry.entity) then continue end
-			entry.entity:DisconnectEvent(UITouchDownEvent, entry.down)
-			entry.entity:DisconnectEvent(UITouchDragEvent, entry.move)
-			entry.entity:DisconnectEvent(UITouchUpEvent, entry.up)
-			entry.entity:DisconnectEvent(UITouchEndDragEvent, entry.finish)
-		end
-		self.Connections = {}
 	end
 end

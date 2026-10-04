@@ -48,24 +48,49 @@ script OperatorAuthorizationLogic extends Logic
 				"OPERATOR_AUDIT_SELF_READ", "OPERATOR_AUDIT_ALL_READ", "ACCOUNT_RAW_READ" }) do
 				capabilities[capability] = true
 			end
+			-- Wiping a player account is held back from every delegated role, including PLAYER_OPS.
+			capabilities.ACCOUNT_RESET = true
 		end
 		return capabilities
 	end
 
 	@ExecSpace("ServerOnly")
 	method table LoadEntry(string userId)
-		if userId == nil or userId == "" then return nil end
+		local resolved = self:ResolveCapability(userId, "")
+		return resolved.ok and resolved.entry or nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveCapability(string userId, string capability)
+		if userId == nil or userId == "" then return { ok = false, code = "FORBIDDEN" } end
 		-- Maker and published play both require an authenticated operator roster account.
 		local profileCode = self:GetAuthenticatedProfileCode(userId)
-		if profileCode == "" then return nil end
+		if profileCode == "" then return { ok = false, code = "FORBIDDEN" } end
+		local resolved = nil
 		if profileCode == self.BootstrapOwnerProfileCode then
 			local bootstrap = _OperatorRosterStorageLogic:EnsureBootstrap(profileCode)
-			if not bootstrap.ok then return nil end
+			if not bootstrap.ok then return { ok = false, code = "OPERATOR_AUTH_UNAVAILABLE" } end
+			if bootstrap.document ~= nil then resolved = _OperatorRosterStorageLogic:ResolveDocument(userId, profileCode, bootstrap.document) end
 		end
-		local entry = _OperatorRosterStorageLogic:Load(userId, profileCode)
-		if entry == nil then return nil end
+		if resolved == nil then resolved = _OperatorRosterStorageLogic:Resolve(userId, profileCode) end
+		if not resolved.ok then return resolved end
+		local entry = resolved.entry
 		entry.capabilities = self:CapabilitiesForEntry(entry)
-		return entry
+		if capability ~= "" and entry.capabilities.ALL ~= true and entry.capabilities[capability] ~= true then
+			return { ok = false, code = "FORBIDDEN" }
+		end
+		return { ok = true, code = "OK", entry = entry }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProjectOwnRoles(table entry)
+		-- Only fixed role identifiers for this authenticated account; never the roster or its audit fields.
+		local roles = {}
+		for _, role in ipairs({ "SECURITY_ADMIN", "OPERATIONS", "PLAYER_OPS", "SUPPORT", "AUDITOR", "READ", "LEGACY" }) do
+			if entry.roles ~= nil and entry.roles[role] == true then table.insert(roles, role) end
+		end
+		if #roles == 0 and type(entry.capabilities) == "table" then table.insert(roles, type(entry.roles) == "table" and "READ" or "LEGACY") end
+		return { verified = true, roles = roles }
 	end
 
 	@ExecSpace("ServerOnly")

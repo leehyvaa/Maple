@@ -197,6 +197,15 @@ script DamageNumberPresenterLogic extends Logic
 	method boolean PlayFloatingText(Entity target, Entity template, Entity parent, string label, Color color)
 		-- Result text reuses the damage rise/scale/fade curves and board-owned cleanup.
 		if not isvalid(target) or not isvalid(template) or not isvalid(parent) then return false end
+		local spreadX = ((self.Sequence % 5) - 2) * self:Rule("DAMAGE_TEXT_SPREAD_X")
+		local position = target.UITransformComponent.anchoredPosition + Vector2(spreadX, self:Rule("DAMAGE_TEXT_Y_OFFSET"))
+		return self:PlayFloatingTextAt(template, parent, label, color, position)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean PlayFloatingTextAt(Entity template, Entity parent, string label, Color color, Vector2 position)
+		-- HUDs supply their own local anchor while reusing combat typography and rise/scale/fade.
+		if not isvalid(template) or not isvalid(parent) then return false end
 		self.Sequence += 1
 		local clone = _SpawnService:SpawnByEntity(template, "DamageOutcome" .. tostring(self.Sequence), Vector3(0, 0, 0), parent, false)
 		if not isvalid(clone) or clone.TextGUIRendererComponent == nil then
@@ -208,8 +217,6 @@ script DamageNumberPresenterLogic extends Logic
 		transform.AnchorsMin, transform.AnchorsMax = Vector2(0.5, 0.5), Vector2(0.5, 0.5)
 		transform.Pivot = Vector2(0.5, 0.5)
 		transform.RectSize = Vector2(240, 48)
-		local spreadX = (((self.Sequence - 1) % 5) - 2) * self:Rule("DAMAGE_TEXT_SPREAD_X")
-		local position = target.UITransformComponent.anchoredPosition + Vector2(spreadX, self:Rule("DAMAGE_TEXT_Y_OFFSET"))
 		transform.anchoredPosition = position
 		local renderer = clone.TextGUIRendererComponent
 		renderer.Enable = true

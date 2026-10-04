@@ -5,11 +5,11 @@ DungeonBenchHost. The host chooses only legal growth states and candidate stat f
 
 Ladder (design guideline, 2026-09-28):
 - The entry state of a grade is a party that fully farmed the previous grade: the promotion
-  that grade's bosses unlock, level 10, the previous grade's top drop level on every slot, and
+  that grade's bosses unlock, its retained absolute entry level, the previous grade's top drop level on every slot, and
   the modal level-up skill grade of that promotion with one slot one grade higher.
 - That entry state's matching power is the grade's FOREST recommended power; the other four
   themes split the gap to the next grade's FOREST in fifths. TOP uses the end state (promotion 4,
-  level 10, level 10 gear, ultimate + legendary skills) as its upper bound.
+  level 50, level 10 gear, ultimate + legendary skills) as its upper bound.
 
 Targets:
 - NORMAL: 3-monster encounters back to back without healing; mean cleared about 2.5
@@ -30,14 +30,14 @@ from typing import Any
 
 from .dungeon_combat_bench import DungeonBenchHost, FULL_HP_BP, STAT_KEYS
 
-THEMES = ("FOREST", "RUINS", "SNOW", "LAVA", "UNDERWATER")
+THEMES = ("FOREST", "SNOW", "LAVA", "UNDERWATER", "RUINS")
 GRADES = ("LOW", "MID", "UP", "TOP")
 GRADE_ORDER = {"LOW": 1, "MID": 2, "UP": 3, "TOP": 4}
 GRADE_PREFIX = {"LOW": "DUN_LOW_", "MID": "DUN_MID_", "UP": "DUN_UP_", "TOP": "DUN_TOP_"}
 # promotion, level, gear level on every slot, slot grades (slot1..n).
 # LifecycleJobData: PROMOTE_0 (0->1) costs only gold and is instant, so it happens inside the LOW
 # grade. PROMOTE_1/2/3 need the LOW/MID/UP boss essences, so MID/UP/TOP are entered right after
-# promotion 2/3/4 at level 1. Each grade is a list of segments (one promotion each): starting
+# promotion 2/3/4 at retained levels 20/30/40. Each grade is a list of segments (one promotion each): starting
 # slots, the grade's modal level-up skills to grow toward, and the gear level reached by its end.
 # Entry slots = the farming promotion's modal grade with one slot a grade higher (design guideline).
 GRADE_SEGMENTS = {
@@ -51,9 +51,9 @@ GRADE_SEGMENTS = {
              "grow_slots": ["ULTIMATE"] + ["LEGENDARY"] * 4, "gear_end": 10}],
 }
 ENTRY_GEAR = {"LOW": 1, "MID": 3, "UP": 6, "TOP": 8}
-ENTRY = {grade: {"promotion": segs[0]["promotion"], "level": 1, "gear": ENTRY_GEAR[grade],
+ENTRY = {grade: {"promotion": segs[0]["promotion"], "level": max(1, segs[0]["promotion"] * 10), "gear": ENTRY_GEAR[grade],
                  "slots": list(segs[0]["slots"])} for grade, segs in GRADE_SEGMENTS.items()}
-ENTRY["END"] = {"promotion": 4, "level": 10, "gear": 10, "slots": ["ULTIMATE"] + ["LEGENDARY"] * 4}
+ENTRY["END"] = {"promotion": 4, "level": 50, "gear": 10, "slots": ["ULTIMATE"] + ["LEGENDARY"] * 4}
 GRADE_RANK = {"COMMON": 1, "RARE": 2, "EPIC": 3, "LEGENDARY": 4, "ULTIMATE": 5}
 INJURY_SEQUENCE = ("NONE", "LIGHT", "HEAVY")
 
@@ -71,19 +71,28 @@ class CalibrationHost(DungeonBenchHost):
         lifecycle = self.rows("CharacterLifecycleRuleData")[0]
         self.potential_cap = int(lifecycle["promotionPotentialCap"])
         self.dungeon_rows = {d["dungeon_id"]: d for d in self.dungeons()}
+        self.level_caps = {int(r['promotion']): int(r['levelCap'])
+                           for r in self.rows('PromotionProgressionData') if r['enabled'] == 'true'}
 
     # ---- growth state -------------------------------------------------------------------------
     def _gain(self, potential: int) -> int:
         return next((g for lo, hi, g in self.potential_gain if lo <= potential < hi), 0)
 
-    def ability(self, char: dict[str, Any], promotion: int, level: int) -> int:
+    def ability(self, char: dict[str, Any], promotion: int, level: int) -> tuple[int, int]:
         """Stat sum after the product's +2 per level (capped by potential) and promotion potential gains."""
         ability = int(char.get("ability") or sum(int(v) for v in char["stats"].values()))
         potential = int(char.get("potential", ability))
-        for _ in range(promotion):
-            ability = min(potential, ability + 2 * 9)
+        previous_level = int(char.get('level', 1))
+        initial_promotion = int(char.get('promotion', 0))
+        entry_level = self.level_caps[promotion - 1] if promotion else 1
+        if promotion < initial_promotion or not max(previous_level, entry_level) <= level <= self.level_caps[promotion]:
+            raise ValueError(f'Unreachable continuous growth state: promotion={promotion}, level={level}')
+        for stage in range(initial_promotion, promotion):
+            cap = self.level_caps[stage]
+            ability = min(potential, ability + 2 * (cap - previous_level))
             potential = min(self.potential_cap, potential + self._gain(potential))
-        return min(potential, ability + 2 * (level - 1)), potential
+            previous_level = cap
+        return min(potential, ability + 2 * (level - previous_level)), potential
 
     def slot_permissions(self, promotion: int) -> list[dict[str, bool]]:
         result = []
@@ -348,7 +357,7 @@ def bisect_factor(metric, target, lo=0.3, hi=3.0, steps=7, decreasing=True):
 
 def upgrade_path(host: CalibrationHost, grade: str) -> list[dict[str, Any]]:
     """Legal in-grade progression from this grade's entry to just before the gating promotion.
-    Per promotion segment: levels 1->10, gear toward the segment's end level, skills toward the
+    Per promotion segment: absolute retained entry level -> current cap, gear toward the segment's end level, skills toward the
     promotion's modal grade; the three tracks advance interleaved in proportion to their length."""
     chars = [c["characterId"] for c in host.initial["characters"]["characters"]]
     gear_level = ENTRY_GEAR[grade]
@@ -356,9 +365,11 @@ def upgrade_path(host: CalibrationHost, grade: str) -> list[dict[str, Any]]:
     path: list[dict[str, Any]] = []
     for segment in GRADE_SEGMENTS[grade]:
         slots = list(segment["slots"]) + [""] * (len(segment["grow_slots"]) - len(segment["slots"]))
-        current = {"promotion": segment["promotion"], "level": 1, "gear": gear_level,
+        promotion = segment['promotion']
+        entry_level = host.level_caps[promotion - 1] if promotion else 1
+        current = {"promotion": promotion, "level": entry_level, "gear": gear_level,
                    "gear_by_char": json.loads(json.dumps(gear_by_char)), "slots": [s for s in slots if s]}
-        tracks: dict[str, list] = {"level": list(range(2, 11)), "gear": [], "skill": []}
+        tracks: dict[str, list] = {"level": list(range(entry_level + 1, host.level_caps[promotion] + 1)), "gear": [], "skill": []}
         for level in range(gear_level + 1, segment["gear_end"] + 1):
             for slot in ("weapon", "armor", "accessory"):
                 for cid in chars:

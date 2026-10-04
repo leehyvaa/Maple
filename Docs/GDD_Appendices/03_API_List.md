@@ -157,7 +157,7 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 - 스카우트, 치료, 승급, 은퇴 작업
 - 치료소 슬롯 지정은 기존 `RequestStartLifecycleJob(bridge, kind, characterId, clientActionId)`을 사용한다. `kind=HEAL_HEAVY:1`처럼 1~5 자리 번호를 전달하며, 접미사 없는 기존 요청은 첫 빈 슬롯을 선택한다. 서버가 부상·대원 점유·비용을 재검사하고 전체 만석은 `CLINIC_FULL`, 지정 슬롯 점유는 `CLINIC_SLOT_OCCUPIED`로 거절한다. 수령·취소는 선택 슬롯의 `jobId`로 기존 `RequestClaimLifecycleJob`·`RequestCancelLifecycleJob`을 호출한다.
 - 각 시설 업그레이드는 `RequestUpgradeLifecycleFacility(bridge, facility, clientActionId)`의 `facility=scout/clinic`을 사용한다. 팝업 비용은 서버 `facilityRules.facilityUpgrades[facility][현재 레벨 문자열]`, 치료 무료 등록·기간은 `clinicRules[레벨 문자열].heavy`, 즉시완료 견적은 작업의 `instantGoldCost`를 표시한다. 서버가 비용·레벨·저장 성공을 확정한다.
-- 성장 선호는 스카우트 화면에서 `RequestSetScoutPreference`로 변경한다. `RequestAcceleratePromotionJob`은 RUNNING 승급에 승급 즉시완료권 1장을 소비해 완료 시각을 당기고 PendingJobs·Resources를 한 번에 원자 저장한다(보유 부족 시 무차감 거절). 교관 해제 API는 남아 있으나 치료소에는 해당 버튼이 없다.
+- 성장 선호는 스카우트 화면에서 `RequestSetScoutPreference`로 변경한다. `RequestAcceleratePromotionJob`은 RUNNING 승급에 시간가속기 1장을 소비해 완료 시각을 당기고 PendingJobs·Resources를 한 번에 원자 저장한다(보유 부족 시 무차감 거절). 교관 해제 API는 남아 있으나 치료소에는 해당 버튼이 없다.
 - 승급 성격 선택: `RequestResolvePromotionChoice(characterId, decision, clientActionId)`로 승급 완료 후 추첨된 성격 후보에 대해 기존 성격 유지(`KEEP`) 또는 새 성격 적용(`APPLY`)을 확정한다. 팝업은 `PromotionPersonalityPopup`이 소유한다.
 - 보유 스킬 조회 및 슬롯 변경: `OPEN_CHARACTER_SKILLS` 화면 라우트로 `SkillLoadoutUI`를 열고, 일반 슬롯 스킬석 장착은 `RequestUseSkillStone(characterId, skillId, targetSlot, clientActionId)`을 호출한다. 정비하기 대원 상세의 고유 슬롯 교체(무료)는 `RequestEquipUniqueSkill(characterId, skillId, clientActionId)`을 호출하며, 전투 준비 화면의 고유 슬롯은 조회만 가능하다.
 - 5번 슬롯의 보유 고유스킬 무료 장착은 `RequestEquipFifthSlotUniqueSkill(bridge, characterId, skillId, expectedVersion, clientActionId)`을 호출한다. 서버는 4차 승급·보유 여부·중복·버전·탐험/시설 작업 잠금을 검증하고 실제 교체만 숙련도를 초기화한다. 기존 환급은 Inventory와 Characters를 함께 저장하며 실패하면 함께 되돌린다.
@@ -229,6 +229,7 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
   - 감사 이력 조회: `RequestListOperatorAudit(queryJson, requestId)`, `RequestGetOperatorAuditDetail(auditId, requestId)`
   - 폼 실행 (이벤트·공지·우편·기능): `RequestExecuteOperatorForm(formId, actionType, payloadJson, clientActionId)`
   - 계정 내보내기: `RequestBeginOperatorAccountExport(exportConfigJson, clientActionId)`, `RequestGetOperatorAccountExportPart(exportId, partIndex, requestId)`
+  - 계정 초기화 (`ACCOUNT_RESET`, SECURITY_ADMIN 전용): `RequestPreviewOperatorAccountReset(payloadJson, clientActionId)` — `{targetProfileCode, scopes[], reason, caseId}`로 영역별 영향만 계산(RPC 167), `RequestCommitOperatorAccountReset(payloadJson, clientActionId)` — `{previewId, confirmProfileCode, acknowledgeHighRisk}`, 재입력한 ProfileCode가 검토 대상과 같아야 작업을 기록하고 대상의 다음 로그인에 적용(RPC 168). 상태 확인·취소는 위 `RequestResumeOperatorOperation`·`RequestCancelOperatorOperation`이 RESET 작업을 `OperatorAccountResetLogic`으로 넘긴다.
 - 게임 내 고객 문의 접수 및 조회 (`SupportInquiryUI`):
   - `RequestSubmitSupportInquiry(category, content, incidentDetails, consentIntegration, clientActionId)`: 서버 유효성 및 호출 제한(계정당 30초, 분당 2회)을 검증하고 문의를 접수한다.
   - `RequestListSupportInquiries(requestId)`: 내 접수 문의 목록을 조회한다.
@@ -241,8 +242,9 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 
 - `RequestGetObjectives(requestId)`: 일일 점수·구간 보상·업적의 서버 진행도를 조회한다. 조회 중 출석 처리의 저장 장애로 계정 준비 상태가 해제되면 목표 스냅샷을 생성하지 않고 `LOAD_NOT_READY`를 반환한다.
 - `RequestClaimObjective(objectiveId, clientActionId)`: 수령 가능한 개별 보상을 한 번 지급한다. 일일임무 자체의 점수 적립에는 수령 요청이 필요 없다.
-- `RequestClaimObjectiveChoice(objectiveId, choiceId, clientActionId)`: 선택형 업적 보상을 개별 수령한다. 현재 첫 정상 탈출 업적의 세 후보 중 하나를 임무 행에서 고른다. 서버는 후보 ID·아이템·수량을 카탈로그로 검증하고 실제 지급과 업적·기존 수령 기록을 같은 UoW로 저장한다. 누락/허용되지 않은 선택은 `OBJECTIVE_CHOICE_REQUIRED`/`OBJECTIVE_CHOICE_INVALID`이며 클라이언트가 지급량을 정하지 않는다. 별도 첫 탈출 보상 팝업/RPC를 복구하지 않는다.
+- `RequestClaimObjectiveChoice(objectiveId, choiceId, clientActionId)`: 선택형 업적 보상을 개별 수령한다. 현재 선택형 업적은 없으며(첫 탐험 업적은 2026-10-02부터 고정 보상이라 `RequestClaimObjective`·일괄 수령으로 받고, 선택을 보내면 `OBJECTIVE_CHOICE_NOT_ALLOWED`) 데이터에 후보가 생기면 임무 행에서 고른다. 서버는 후보 ID·아이템·수량을 카탈로그로 검증하고 실제 지급과 업적·기존 수령 기록을 같은 UoW로 저장한다. 누락/허용되지 않은 선택은 `OBJECTIVE_CHOICE_REQUIRED`/`OBJECTIVE_CHOICE_INVALID`이며 클라이언트가 지급량을 정하지 않는다. 별도 첫 탈출 보상 팝업/RPC를 복구하지 않는다.
 - `RequestClaimAllObjectives(kind, clientActionId)`: 현재 탭의 수령 가능 항목을 검증하고 성공분을 한 번의 UoW로 저장한다. 개별 검증 실패는 부분 성공으로 반환하지만 최종 저장 실패는 전체 롤백·수령 0건이다.
+- `RequestMarkIntroCardSeen(cardKey, requestId)` (`GameRequestBridgeTutorialLogic`): 첫 진입 카드의 마지막 쪽을 닫았음을 `Resources.tutorialState.seenCards[cardKey]=true`로 저장한다. `FeatureIntroCardData`에 없는 카드는 거부하고, 이미 저장된 카드는 `ALREADY_SEEN`으로 성공 응답한다. 결과 Action은 `TutorialIntroCard`이며 rate limit 행은 `RequestRateLimitData.RequestMarkIntroCardSeen`이다.
 - 선택이 필요한 업적은 일괄 수령에서 건너뛰며, 자동으로 후보를 선택해 지급하지 않는다. 조회 DTO는 `rewardChoices`와 `selectedChoiceId`를 제공한다.
 - `RequestGetExpeditionProfile(requestId)` / `RequestSetExpeditionProfile(...)`: 계정 이름·마크 조회와 변경이다.
 - `RequestAcknowledgeExpeditionLevel(level, clientActionId)`: 서버가 이미 부여한 레벨의 안내 확인만 저장한다. XP·레벨·에너지를 추가 지급하지 않는다.

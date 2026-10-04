@@ -5,7 +5,7 @@ import copy
 import json
 import statistics as st
 
-from .power_balance_measure import CONTEXTS, stripped_build
+from .power_balance_measure import CONTEXTS, stripped_build, effective_parameters, has_status
 from .power_sampling import Designer
 from .power_simulator import GRADES
 
@@ -20,8 +20,9 @@ PACKAGES = {
 
 
 class BalanceDesign:
-    def __init__(self, host):
+    def __init__(self, host, package_definitions=None):
         self.host = host
+        self.packages = package_definitions if package_definitions is not None else PACKAGES
         self.designer = Designer(host, {"design_seed": 20260927})
         self.rows = {name: host.rows(name) for name in ("EquipmentCatalogData", "MonsterSkillData", "UniqueSkillEvolutionData")}
         self.targets = []
@@ -46,8 +47,8 @@ class BalanceDesign:
             if target["slot"] == "ARMOR": return ("tempo", "sustain")
             if target["slot"] == "ACCESSORY": return ("sustain", "spell")
             return ("spell", "sustain") if row["damageType"] == "magic" else ("tempo", "control")
-        p = json.loads(row["parametersJson"])
-        if p.get("passive") in ("CHASE", "CURSE") or p.get("status") in ("SLOW", "STUN", "MANA_SEAL"):
+        p = effective_parameters(row)
+        if p.get("passive") in ("CHASE", "CURSE") or any(has_status(p, status) for status in ("SLOW", "STUN", "MANA_SEAL")):
             return ("control", "tempo")
         if p.get("passive") in ("SUPPORT_SHIELD", "LOW_HEAL", "LOW_HEAL_SHIELD", "STORE") or p.get("support"):
             return ("sustain", "spell")
@@ -68,7 +69,7 @@ class BalanceDesign:
             if b is None: raise ValueError("Target cannot be legally equipped: " + target["id"])
             target_slot = next(k for k, v in b["character"]["skillSlots"].items() if v == target["id"])
         if package != "solo":
-            family, supports = PACKAGES[package]
+            family, supports = self.packages[package]
             if kind != "unique":
                 unique = f"unique_v2_{family}_s3"
                 b["character"].update(uniqueSkillId=unique, uniqueSkillLevel=5, equippedUniqueSkillId=unique)

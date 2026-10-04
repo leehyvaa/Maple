@@ -151,7 +151,9 @@ script EndgameAllianceCommandLogic extends Logic
 		end
 		if action == "MISSION" then
 			if alliance.status == "DISSOLVED" then return { ok = false, code = "ALLIANCE_DISSOLVED" } end
-			return _AllianceSocialDomainLogic:CompleteMission(alliance, memberProfileCode, argumentValue.canonicalId, argumentValue.score)
+			-- Keep the call aligned with the current server-only contract.
+			return _AllianceSocialDomainLogic:CompleteMissionForResolvedWeek(alliance, memberProfileCode,
+				argumentValue.canonicalId, argumentValue.score, argumentValue.weekId)
 		end
 		if action == "SHOP" then
 			if alliance.status == "DISSOLVED" then return { ok = false, code = "ALLIANCE_DISSOLVED" } end
@@ -280,6 +282,5 @@ script EndgameAllianceCommandLogic extends Logic
 	end
 
 end
-
 
 

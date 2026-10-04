@@ -517,8 +517,8 @@ script SettlementRewardPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method integer RequiredExpForPromotion(integer level, integer promotion)
-		-- A single typed lifecycle policy owns the multiplier and rounding contract.
+	method integer RequiredExpForLevel(integer level)
+		-- LevelGrowthData stores the final EXP needed to leave each absolute level.
 		if not _CharacterProgressionRepositoryLogic:EnsureLoaded() then
 			return 0
 		end
@@ -526,37 +526,32 @@ script SettlementRewardPolicyLogic extends Logic
 		if row == nil then
 			return 0
 		end
-		return _CharacterLifecycleCatalogLogic:ComputeRequiredExp(row.requiredExp, promotion)
+		return row.requiredExp
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ApplyExperienceToCharacter(table characterIn, integer expAmount, string operationId)
 		local character = characterIn
-		-- Converts XP to ordered level-up offers and stores only bounded Lv10 overflow.
-		local maxLevel = _CharacterProgressionRepositoryLogic:GetMaxLevel()
+		-- Converts XP to ordered level-up offers; at the promotion's level cap EXP is discarded, not banked.
+		local levelCap = math.min(_CharacterProgressionRepositoryLogic:GetMaxLevel(),
+			_CharacterLifecycleCatalogLogic:GetLevelCap(character.promotion or 0))
 		character.level = character.level or 1
 		character.promotion = character.promotion or 0
 		character.exp = character.exp or 0
-		character.overflowExp = character.overflowExp or 0
+		character.overflowExp = 0
 		character.pendingLevelUps = character.pendingLevelUps or { schemaVersion = 1,
 			count = 0,
 			offersById = { schemaVersion = 1 } }
 		character.pendingLevelUps.offersById = character.pendingLevelUps.offersById or { schemaVersion = 1 }
 		character.pendingLevelUps.count = character.pendingLevelUps.count or 0
 		local gained = 0
-		if character.level >= maxLevel then
-			local overflowPool = character.overflowExp + character.exp + math.max(0, expAmount)
+		if character.level >= levelCap then
 			character.exp = 0
-			if character.promotion < _CharacterLifecycleCatalogLogic:GetMaxPromotion() then
-				character.overflowExp = math.min(self:RequiredExpForPromotion(1, character.promotion + 1), overflowPool)
-			else
-				character.overflowExp = 0
-			end
-			return { gainedLevels = 0, overflowExp = character.overflowExp }
+			return { gainedLevels = 0 }
 		end
 		character.exp += math.max(0, expAmount)
-		while character.level < maxLevel do
-			local requiredExp = self:RequiredExpForPromotion(character.level, character.promotion)
+		while character.level < levelCap do
+			local requiredExp = self:RequiredExpForLevel(character.level)
 			if requiredExp <= 0 or character.exp < requiredExp then
 				break
 			end
@@ -570,16 +565,10 @@ script SettlementRewardPolicyLogic extends Logic
 				character.pendingLevelUps.count += 1
 			end
 		end
-		if character.level >= maxLevel then
-			local overflowPool = character.overflowExp + character.exp
+		if character.level >= levelCap then
 			character.exp = 0
-			if character.promotion < _CharacterLifecycleCatalogLogic:GetMaxPromotion() then
-				character.overflowExp = math.min(self:RequiredExpForPromotion(1, character.promotion + 1), overflowPool)
-			else
-				character.overflowExp = 0
-			end
 		end
-		return { gainedLevels = gained, overflowExp = character.overflowExp }
+		return { gainedLevels = gained }
 	end
 
 end

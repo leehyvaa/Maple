@@ -36,6 +36,10 @@ script ManualExplorationCommandDomainLogic extends Logic
 		_ManualExplorationPartyDomainLogic:EnsureDiscoveredNodeTypes(party, run)
 		local currentNode = _ExplorationRunQueryLogic:GetNodeForRun(run, party.nodeId)
 		local bossNodeId = _ExplorationRunQueryLogic:GetBossNodeId(run)
+		if command == "ROUT" and run.autoMode ~= true and partyId == run.playerPartyId
+			and (currentNode == nil or (currentNode.nodeType ~= "BOSS" and currentNode.nodeType ~= "BOSS_GATE")) then
+			return { ok = false, failure = self:Failure("COMMAND_NOT_ALLOWED", run) }
+		end
 		if (command == "OPEN_REST_PORTS" or command == "EMERGENCY_ESCAPE" or command == "USE_CENTRAL_GATE")
 			and _DimensionalInvasionDomainLogic:IsEroded(run, party.nodeId) then
 			return { ok = false, failure = self:Failure("INVASION_ESCAPE_BLOCKED", run) }
@@ -229,8 +233,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 			local waitRecovery = _ManualExplorationPartyDomainLogic:ApplyWaitRecovery(run, party)
 			if not waitRecovery.ok then return { ok = false, code = waitRecovery.code } end
 		elseif command == "REMOVE_TRACE" then
-			_ManualExplorationPartyDomainLogic:ReduceOwnTrace(run, party,
-				_ExplorationRuleCatalogLogic:GetInteger("MANUAL_REMOVE_TRACE_TURN_REDUCTION"))
+			_ManualExplorationPartyDomainLogic:EraseOwnTraces(run, party)
 			party.trace = math.max(0, party.trace
 				- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_REMOVE_TRACE_IMMEDIATE_REDUCTION"))
 		elseif command == "ENCOUNTER_CHOICE" then

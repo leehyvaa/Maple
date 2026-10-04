@@ -7,6 +7,9 @@ const { applySolidStripPolicy } = require("./ui_solid_strip_policy.cjs");
 const { applyItemGradeFrames } = require("./item_grade_frame_policy.cjs");
 const { applyWarehouseDetailLayout } = require("./warehouse_detail_layout.cjs");
 const { applyHomeEnergyButton, applyLeagueRechargeButton } = require("./home_energy_button.cjs");
+const { applyModalFilmPolicy } = require("./ui_modal_film_policy.cjs");
+const { applyObjectiveBackgroundInput } = require("./objective_background_input.cjs");
+const { applyScoutConfirmationUI } = require("./scout_confirmation_ui.cjs");
 
 class UIBuilder extends native.UIBuilder {
   static load(filepath) {
@@ -16,6 +19,8 @@ class UIBuilder extends native.UIBuilder {
   }
   static read(filepath) { return UIBuilder.load(filepath); }
   write(filepath, options) {
+    applyScoutConfirmationUI(this);
+    applyModalFilmPolicy(this);
     applyPolicy(this);
     applyProgressPolicy(this);
     applySolidStripPolicy(this);
@@ -23,6 +28,7 @@ class UIBuilder extends native.UIBuilder {
     applyWarehouseDetailLayout(this);
     applyHomeEnergyButton(this);
     applyLeagueRechargeButton(this);
+    applyObjectiveBackgroundInput(this);
     return super.write(filepath, options);
   }
 }

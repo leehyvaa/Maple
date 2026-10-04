@@ -9,6 +9,54 @@ from mlua_test_harness import create_harness
 
 
 class EntryLoadingRegression(unittest.TestCase):
+    def test_headquarters_group_stays_closed_until_loading_then_home_navigation(self):
+        self.h.load_class("HeadquartersUILogic", {"InitializeGroupVisibility", "Open"})
+        self.h.load_class("UIScreenCoordinatorLogic", {"OnUpdate"})
+        self.lua.execute("""
+            local home,settings={Enable=true},{Enable=true}
+            local activated,covered=false,false
+            local group=setmetatable({GetChildByName=function(_,name)
+                return name=='ScreenRoot' and home or settings
+            end},{__newindex=function(_,key,value)
+                assert(key=='Enable')
+                if value then
+                    assert(covered and not settings.Enable,
+                        'group became visible before loading covered startup')
+                end
+                activated=value
+            end})
+            _EntityService={GetEntityByPath=function(_,path)
+                assert(path=='/ui/HeadquartersUI'); return group
+            end}
+            local view=_HeadquartersUILogic
+            view:InitializeGroupVisibility()
+            assert(not activated and not home.Enable and not settings.Enable)
+            view.ScreenRoot=home
+            view.EnsureInitialized=function()end
+            view.Navigate=function()end
+            view.RefreshFeatures=function()end
+            view.RefreshResourceHud=function()end
+            view.RefreshLeague=function()end
+            _HeadquartersEnergyPurchaseUILogic={Close=function()end}
+            _HeadquartersLifecycleSupportLogic={ScheduleEntryWarmup=function()end}
+            _UIScreenStateLogic={Ready=true}
+            _IllustratedLoadingLogic={Begin=function(_,mode)
+                assert(mode=='STARTUP' and not activated)
+                covered=true
+            end}
+            local coordinator=_UIScreenCoordinatorLogic
+            coordinator.StartupPending=true
+            coordinator.Route=function(_,action)
+                assert(action=='OPEN_PRODUCT_HOME' and covered)
+                view:Open('HOME')
+            end
+            coordinator:OnUpdate(0.016)
+            assert(activated and home.Enable and not settings.Enable)
+            -- Settings remains available for later normal navigation.
+            settings.Enable=true
+            assert(settings.Enable)
+        """)
+
     def setUp(self):
         self.h = create_harness()
         self.lua = self.h.lua
@@ -480,6 +528,82 @@ class EntryLoadingRegression(unittest.TestCase):
             assert(bus:DecodeObject(merged,'Load').dungeons[1].id == 'd1')
         """)
 
+
+    def test_claim_snapshot_restores_cached_rules_for_existing_skill_choice(self):
+        # Server DTOs/JSON are ports; merge and the downstream growth plan are authored methods.
+        for name, methods in {
+            "UIPresentationBridgeSupportLogic": {"RememberSnapshot"},
+            "ExpeditionMaintenanceGrowthPolicyLogic": {"BuildPendingGrowthPlan"},
+            "ExpeditionMaintenanceGrowthItemPolicyLogic": {"GetSkillRuleSnapshot", "ResolveUnlockedSkillSlotCount"},
+            "SkillLoadoutPolicyLogic": {"ResolveProjectedUnlockedSlotCount"},
+        }.items():
+            self.h.load_class(name, methods)
+        self.lua.execute("""
+            local support = _GameRequestBridgeSupportLogic
+            local bootstrap = _HttpService:JSONEncode({characters={}, activeRun={version=1},
+                dungeons={{dungeonId='d1'}}, skillRules={maxSkillSlots=5,
+                    slotUnlocks={{minPromotion=0,slotCount=3}}},
+                growthPolicyRules={version=1}, squadRules={regularMemberCount=3}})
+            bridge.CachedStaticContentJson = ''
+            assert(support:MergeSnapshotStaticContent(bridge,bootstrap)==bootstrap)
+            bridge.SnapshotCacheValid,bridge.CachedSnapshotJson=true,bootstrap
+            local cachedStatic=bridge.CachedStaticContentJson
+            local character={characterId='waiting-member',promotion=0,
+                skillSlots={slot1='existing-skill'},
+                skillSlotMetadata={slot1={skillId='existing-skill',masteryLevel=3,masteryExp=7}},
+                pendingLevelUps={count=1,offersById={choice={state='SKILL_CHOICE',level=2,
+                    result={generalSkillId='offered-skill'}}}}}
+            local claim={ok=true,code='OK',version=7,duplicate=false,
+                requestId='claim-once',cargo={gold=12},league={status='SETTLED'},
+                snapshot={characters={character},activeRun={version=7},gold=44}}
+            local original=_HttpService:JSONEncode(claim)
+            local merged=support:MergeSnapshotStaticContent(bridge,original)
+            local result=_HttpService:JSONDecode(merged)
+            assert(result.ok and result.code=='OK' and result.version==7 and not result.duplicate)
+            assert(result.requestId=='claim-once' and result.cargo.gold==12 and result.league.status=='SETTLED')
+            assert(result.characters==nil and result.skillRules==nil, 'claim envelope became a snapshot')
+            assert(result.snapshot.activeRun.version==7 and result.snapshot.gold==44)
+            assert(result.snapshot.dungeons[1].dungeonId=='d1')
+            assert(result.snapshot.growthPolicyRules.version==1 and result.snapshot.squadRules.regularMemberCount==3)
+            local plan=_ExpeditionMaintenanceGrowthPolicyLogic:BuildPendingGrowthPlan(
+                result.snapshot,result.snapshot.characters[1],'waiting-member',false)
+            assert(plan.kind=='SKILL_CHOICE', 'catalogue loss suppressed the existing choice')
+            assert(plan.payload.offerId=='choice' and plan.payload.unlockedSlotCount==3)
+            assert(plan.payload.skillSlots.slot1=='existing-skill' and plan.payload.skillSlots.slot5=='')
+            assert(plan.payload.skillRules.maxSkillSlots==5 and plan.payload.skillMastery.slot1.level==3)
+            assert(bridge.CachedStaticContentJson==cachedStatic and bridge.CachedSnapshotJson==bootstrap)
+            assert(_HttpService:JSONEncode(claim)==original, 'producer fixture mutated')
+            local remembered=_UIPresentationBridgeSupportLogic._T.snapshotObject
+            assert(remembered.characters[1].characterId=='waiting-member' and remembered.snapshot==nil)
+            result.snapshot.skillRules.maxSkillSlots=99
+            assert(remembered.skillRules.maxSkillSlots==5)
+            assert(bridge.CachedStaticContentJson==cachedStatic)
+        """)
+
+    def test_nested_snapshot_without_cache_or_shape_stays_opaque_and_full_bundle_updates_cache(self):
+        self.h.load_class("UIPresentationBridgeSupportLogic", {"RememberSnapshot"})
+        self.lua.execute("""
+            local support=_GameRequestBridgeSupportLogic
+            bridge.SnapshotCacheValid=false;bridge.CachedStaticContentJson=''
+            local partial=' {"code":"OK","snapshot":{"characters":[],"activeRun":{"version":8}}} '
+            assert(support:MergeSnapshotStaticContent(bridge,partial)==partial,
+                'missing catalogues must not invent rules or rewrite the envelope')
+            for _,raw in ipairs({'{"snapshot":{"gold":2},"code":"DENIED"}',
+                    '{"snapshot":"opaque","mailbox":{"mails":[]}}',
+                    '{"snapshot":{"characters":false,"activeRun":{}}}',
+                    '{"snapshot":{"characters":[],"activeRun":"opaque"}}',
+                    '{"mails":[],"requestId":"mail-read"}'}) do
+                assert(support:MergeSnapshotStaticContent(bridge,raw)==raw)
+            end
+            local complete=_HttpService:JSONEncode({requestId='claim-with-bundle',snapshot={
+                characters={},activeRun={version=9},dungeons={{dungeonId='new'}},
+                skillRules={maxSkillSlots=4},growthPolicyRules={version=2},squadRules={version=2}}})
+            assert(support:MergeSnapshotStaticContent(bridge,complete)==complete)
+            local static=_HttpService:JSONDecode(bridge.CachedStaticContentJson)
+            assert(static.skillRules.maxSkillSlots==4 and static.dungeons[1].dungeonId=='new')
+            local remembered=_UIPresentationBridgeSupportLogic._T.snapshotObject
+            assert(remembered.activeRun.version==9 and remembered.snapshot==nil)
+        """)
 
     def install_progressive_fill_double(self):
         # Records the frame-first contract: a reveal opens one window per list and every visible

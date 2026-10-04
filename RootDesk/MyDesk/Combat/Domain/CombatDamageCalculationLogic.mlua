@@ -63,6 +63,11 @@ script CombatDamageCalculationLogic extends Logic
 		for key, value in pairs(effect) do
 			result[key] = value
 		end
+		if result.basis == "WEAPON_ATTACK_TYPE" then
+			local basic = owner ~= nil and owner.basicSkill or nil
+			local basicEffect = basic ~= nil and basic.effect or nil
+			result.damageType = basicEffect ~= nil and basicEffect.damageType == "MAGICAL" and "MAGICAL" or "PHYSICAL"
+		end
 		if (result.element == nil or result.element == "") and source.attackElement ~= nil and source.attackElement ~= "" then
 			result.element = source.attackElement
 			result.elementShareBp = source.elementShareBp or 0
@@ -82,7 +87,7 @@ script CombatDamageCalculationLogic extends Logic
 		if _SkillDefinitionCatalogLogic:HasNormalizedTag(originSkill, "lucky") then
 			damageBonusBp += modifiers.luckySkillEffectBp or 0
 		end
-		if owner.firstStrikeConsumed ~= true and (modifiers.firstStrikeDamageBp or 0) ~= 0 then
+		if effect.evolutionReflection ~= true and owner.firstStrikeConsumed ~= true and (modifiers.firstStrikeDamageBp or 0) ~= 0 then
 			damageBonusBp += modifiers.firstStrikeDamageBp
 			owner.firstStrikeConsumed = true
 		end
@@ -258,6 +263,14 @@ script CombatDamageCalculationLogic extends Logic
 
 
 	@ExecSpace("ServerOnly")
+	method integer ResolveAmbushFinalRateBp(table source, table damageEffect)
+		if damageEffect.conditionalCondition == "AMBUSH_COMBAT" and source.ambushCombat == true then
+			return math.max(0, damageEffect.conditionalFinalRateBp or 0)
+		end
+		return 0
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ResolveDamageKindModifiers(table source, table target, table effect, table rng, integer basisPoints)
 		local offense = self:BuildOffenseInput(source,effect.offenseSnapshot)
 		local damageEffect = self:ResolveDamageEffectFor(offense,effect,source)
@@ -296,6 +309,10 @@ script CombatDamageCalculationLogic extends Logic
 		local hitRoll = effect.evolutionReflection == true and basisPoints or _HeadlessCombatResultLogic:NextRandom(rng) % basisPoints
 		local critRoll = effect.evolutionReflection == true and basisPoints or _HeadlessCombatResultLogic:NextRandom(rng) % basisPoints
 		local result = _CombatFormulaLogic:ResolveDamage(offense, defender, damageEffect, hitRoll, critRoll)
+		local ambushFinalRateBp = self:ResolveAmbushFinalRateBp(source, damageEffect)
+		if result.hit and ambushFinalRateBp > 0 then
+			result.amount = _CombatFormulaLogic:MulBp(result.amount, basisPoints + ambushFinalRateBp)
+		end
 		result.evolutionPreventedByStage = {}
 		if result.hit then
 			local states = _UniqueSkillEffectPolicyLogic ~= nil and _UniqueSkillEffectPolicyLogic:States(target) or {}
@@ -309,6 +326,9 @@ script CombatDamageCalculationLogic extends Logic
 					unguarded.physicalReductionBp = (unguarded.physicalReductionBp or 0) - reduction
 					unguarded.magicReductionBp = (unguarded.magicReductionBp or 0) - reduction
 					local without = _CombatFormulaLogic:ResolveDamage(offense, unguarded, damageEffect, hitRoll, critRoll)
+					if ambushFinalRateBp > 0 then
+						without.amount = _CombatFormulaLogic:MulBp(without.amount, basisPoints + ambushFinalRateBp)
+					end
 					result.evolutionPreventedByStage[state.rule.stageSkillId] = math.max(0, without.amount - result.amount)
 				end
 			end

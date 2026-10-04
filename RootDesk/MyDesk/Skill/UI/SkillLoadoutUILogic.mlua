@@ -235,21 +235,89 @@ script SkillLoadoutUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string SkillIconRuid(string skillId)
+		-- Monster and unique stage skills share the skill visual catalog; empty when unknown.
+		if skillId == nil or skillId == "" then return "" end
+		local visual = _PresentationAssetCatalogLogic:GetSkillVisual(skillId)
+		return visual ~= nil and (visual.iconRuid or "") or ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderSkillIcon(Entity icon, string skillId)
+		-- Optional authored icon child; hidden for empty, locked or unknown skills.
+		if not isvalid(icon) then return end
+		local ruid = self:SkillIconRuid(skillId)
+		icon.Enable = ruid ~= ""
+		if icon.Enable then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderCard(Entity card, boolean selected, boolean dimmed)
+		-- Hub: yellow selected / navy idle glossy cards. Dungeon runs keep the carved skin with tints.
+		local sprite = card.SpriteGUIRendererComponent
+		if _HubThemeLogic.DungeonContext then
+			sprite.Color = selected and Color(0.20, 0.42, 0.37, 1) or Color(0.12, 0.18, 0.23, 1)
+			return
+		end
+		sprite.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid(selected
+			and "UI.BLUE_BUTTON_SAFE.ACCENT" or "UI.BLUE_BUTTON_SAFE.SECONDARY"))
+		sprite.Type = ImageType.Sliced
+		sprite.Color = Color(1, 1, 1, dimmed and 0.5 or 1)
+		card.TextGUIRendererComponent.FontColor = selected and Color(0.12, 0.2, 0.35, 1) or Color(1, 1, 1, dimmed and 0.65 or 1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string CardText(string caption, string name, boolean selected)
+		-- Small muted caption over the bold skill name.
+		local tint = _HubThemeLogic.DungeonContext and "B9C7C2" or (selected and "4A5A78" or "C6D6F2")
+		return "<size=18><color=#" .. tint .. ">" .. caption .. "</color></size>\n" .. name
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderCompare(table entry)
+		-- Current slot skill → chosen candidate, so a replacement is never a blind swap.
+		local panel = self:Find("ComparePanel")
+		if not isvalid(panel) then return end
+		local fromName, toName = panel:GetChildByName("FromName", false), panel:GetChildByName("ToName", false)
+		local current = entry ~= nil and (entry.locked and _PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.locked") or entry.name) or ""
+		if isvalid(fromName) then fromName.TextGUIRendererComponent.Text = current end
+		self:RenderSkillIcon(panel:GetChildByName("FromIcon", false), entry ~= nil and not entry.locked and (entry.skillId or "") or "")
+		local picked = self.SelectedSkillId ~= ""
+		if isvalid(toName) then
+			toName.TextGUIRendererComponent.Text = picked and _PresentationAssetCatalogLogic:GetSkillDisplayName(self.SelectedSkillId)
+				or _PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.compare_pick")
+		end
+		self:RenderSkillIcon(panel:GetChildByName("ToIcon", false), self.SelectedSkillId)
+		local arrow = panel:GetChildByName("Arrow", false)
+		if isvalid(arrow) then arrow.SpriteGUIRendererComponent.Color = Color(1, 1, 1, picked and 1 or 0.35) end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Render()
 		-- Six persistent rows show the complete skill set, including empty and locked slots.
 			local name = self.Character ~= nil and (self.Character.displayName or self.CharacterId)
 				or _PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.character_fallback")
 			self:Find("Title").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.title"), { name })
+		local lockedIconRuid = _PresentationAssetCatalogLogic:GetRuid("UI.FACILITY_SLOT.LOCKED")
 		for index = 1, 6 do
 			local entry = self.Entries[index]
 			local row = self:Find("Slot" .. tostring(index))
 				local prefix = index == 6 and _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.unique_slot"), { tostring(entry ~= nil and entry.level or 1) }) or _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.general_slot"), { tostring(index) })
-				row.TextGUIRendererComponent.Text = prefix .. "\n" .. (entry ~= nil
+				local selected = index == self.SelectedSlot
+				row.TextGUIRendererComponent.Text = self:CardText(prefix, entry ~= nil
 					and (entry.locked and _PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.locked") or entry.name)
-					or _PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.loading"))
-			row.SpriteGUIRendererComponent.Color = index == self.SelectedSlot
-				and Color(0.20, 0.42, 0.37, 1) or Color(0.12, 0.18, 0.23, 1)
+					or _PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.loading"), selected)
+			local locked = entry ~= nil and entry.locked == true
+			self:RenderCard(row, selected, locked)
+			local icon = row:GetChildByName("SkillIcon", false)
+			self:RenderSkillIcon(icon, entry ~= nil and not locked and (entry.skillId or "") or "")
+			if locked and isvalid(icon) then
+				-- Locked slots show the padlock so they never read as an empty, usable slot.
+				icon.Enable = true
+				icon.SpriteGUIRendererComponent.ImageRUID = DataRef(lockedIconRuid)
+			end
 		end
+		self:RenderCompare(self.Entries[self.SelectedSlot])
 		local entry = self.Entries[self.SelectedSlot]
 		local detail = entry ~= nil and entry.detail or ""
 			if self.SelectedSlot == 6 then detail ..= "\n" .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.unique_detail")
@@ -269,7 +337,12 @@ script SkillLoadoutUILogic extends Logic
 		if self.SelectedSlot == 6 and (not self:IsHeadquartersSkillEditParent() or self:HasActiveJob()) then
 				detail ..= "\n" .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.hq_only")
 		end
-		if self.Confirming and self.SelectedSlot ~= 6 then detail = self:MasteryRefundConfirmation() end
+		if self.Confirming and self.SelectedSlot ~= 6 then
+			detail = self:MasteryRefundConfirmation()
+			if _UniqueSkillEvolutionCatalogLogic:Get(self.SelectedSkillId,1) == nil then
+				detail = _PresentationCopyCatalogLogic:Text("ui.skillstone.use_notice") .. "\n" .. detail
+			end
+		end
 		self:Find("Detail").TextGUIRendererComponent.Text = detail
 		for index = 1, 4 do
 			local candidate = self.Candidates[(self.Page - 1) * 4 + index]
@@ -283,13 +356,15 @@ script SkillLoadoutUILogic extends Logic
 				end
 			end
 			button.Enable = candidate ~= nil
+			-- Owned unique stages have no stone, so they show their own skill icon instead.
+			self:RenderSkillIcon(button:GetChildByName("SkillIcon", false),
+				candidate ~= nil and candidate.isOwnedUnique == true and candidate.rule.skillId or "")
 			if candidate ~= nil then
 					button.TextGUIRendererComponent.Text = _PresentationAssetCatalogLogic:GetSkillDisplayName(candidate.rule.skillId)
 						.. (candidate.isOwnedUnique and (" · " .. _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.grade"), { tostring(candidate.rule.stage) })
 						.. (candidate.rule.skillId == self.Character.equippedUniqueSkillId and " " .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.equipped") or ""))
 						or "  ×" .. tostring(candidate.count))
-				button.SpriteGUIRendererComponent.Color = candidate.rule.skillId == self.SelectedSkillId
-					and Color(0.20, 0.42, 0.37, 1) or Color(0.12, 0.18, 0.23, 1)
+				self:RenderCard(button, candidate.rule.skillId == self.SelectedSkillId, false)
 			end
 		end
 			self:Find("StoneHeading").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(self.SelectedSlot == 5
@@ -429,6 +504,9 @@ script SkillLoadoutUILogic extends Logic
 				end
 				self:Status(feedback)
 				log("DE-UI SKILL_LOADOUT_SAVED character=" .. self.CharacterId)
+				if event.Action == "UseSkillStone" then
+					_UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "SKILL_STONE_EQUIPPED")
+				end
 			end
 		else
 			self.Confirming = false
@@ -436,6 +514,30 @@ script SkillLoadoutUILogic extends Logic
 				self:Status(_PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.skillchoice.loadout.failed"), { tostring(envelope.code) }))
 			if envelope.code == "VERSION_CONFLICT" then self:Reload() end
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity FindTutorialTarget(string control)
+		-- Onboarding targets exist only once this visit's snapshot is loaded and no request is in flight.
+		if not self.IsOpen or self.PendingId ~= "" or self.Character == nil then return nil end
+		return self:Find(control)
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity FindStoneButton(string skillId)
+		-- Returns the stone row showing one skill, turning to its page first; nil until a stone slot is selected.
+		if not self.IsOpen or self.PendingId ~= "" or self.Character == nil or self.SelectedSlot == 6 then return nil end
+		for index, candidate in ipairs(self.Candidates) do
+			if candidate.isOwnedUnique ~= true and candidate.rule.skillId == skillId then
+				local page = math.floor((index - 1) / 4) + 1
+				if page ~= self.Page then
+					self.Page = page
+					self:Render()
+				end
+				return self:Find("Stone" .. tostring(index - (page - 1) * 4))
+			end
+		end
+		return nil
 	end
 
 	@ExecSpace("ClientOnly")

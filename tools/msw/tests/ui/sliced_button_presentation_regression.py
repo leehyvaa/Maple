@@ -10,6 +10,8 @@ class SlicedButtonPresentationRegression(unittest.TestCase):
     def setUp(self):
         self.h=create_harness()
         self.h.load_class('SlicedButtonPresentationLogic')
+        self.h.load_class('UIMotionLogic', only={'Cancel'})
+        self.h.load_class('UIMotionRunnerSupportLogic', only={'Cancel', 'Capture', 'Restore', 'ReleasePending', 'ClearKey', 'EnsureLedger', 'ResolveCanvas'})
         self.h.load_class('HubThemeLogic',only={'ResolveSpriteType'})
         self.h.lua.execute('''
           Vector2=function(x,y)return{x=x,y=y}end
@@ -20,7 +22,7 @@ class SlicedButtonPresentationRegression(unittest.TestCase):
             local child={UITransformComponent={anchoredPosition=Vector2(32,0),UIScale=Vector3(1,1,1),RectSize=Vector2(24,24),AnchorsMin=Vector2(.5,.5),AnchorsMax=Vector2(.5,.5)}}
             local children={child}
             local button={Id='test',ButtonComponent={},SpriteGUIRendererComponent={Type=0,ImageRUID={DataId='ec1990ab72944d96b7d52caa2424fe24'}},
-              UITransformComponent={RectSize=Vector2(350,88),UIScale=Vector3(1,1,1)},
+              UITransformComponent={RectSize=Vector2(350,88),UIScale=Vector3(1,1,1),anchoredPosition=Vector2(0,0)},
               TextGUIRendererComponent={FontSize=26,MinSize=10,MaxSize=40,Padding=RectOffset(24,0,0,0),OutlineWidth=.1,UnderlayOffsetX=1,UnderlayOffsetY=-1,UnderlayDilate=0,UnderlaySoftness=0},
               Children={ToTable=function()return children end},child=child}
             function button:GetChildByName()return nil end
@@ -64,6 +66,26 @@ class SlicedButtonPresentationRegression(unittest.TestCase):
           assert(math.abs(b.UITransformComponent.UIScale.x-1.05)<.0001,'preserve animation multiplier')
         ''')
 
+    def test_press_capture_is_canceled_before_repeated_layout_rebase(self):
+        self.h.lua.execute('''
+          local b=makeButton();local runner=_UIMotionRunnerSupportLogic
+          runner:EnsureLedger()
+          local cleared=0
+          _TimerService={ClearTimer=function()cleared=cleared+1 end}
+          for i=1,30 do
+            policy:NormalizeEntity(b)
+            runner.Captured.test=runner:Capture(b,nil,{channels={SCALE=true}})
+            runner.Timers.test=i
+            b.UITransformComponent.UIScale.x=b.UITransformComponent.UIScale.x*.94
+            b.UITransformComponent.UIScale.y=b.UITransformComponent.UIScale.y*.94
+            policy:RestoreAll()
+            assert(runner.Timers.test==nil and runner.Captured.test==nil)
+            assert(math.abs(b.UITransformComponent.UIScale.x-1)<.0001)
+            assert(b.UITransformComponent.RectSize.x==350 and b.TextGUIRendererComponent.FontSize==26)
+          end
+          assert(cleared==30)
+        ''')
+
     def test_fixed_art_filled_and_item_cells_keep_their_size(self):
         self.h.lua.execute('''
           local b=makeButton();b.SpriteGUIRendererComponent.Type=3
@@ -98,7 +120,10 @@ class SlicedButtonPresentationRegression(unittest.TestCase):
         self.h.lua.execute('''
           local hub=_HubThemeLogic
           hub.Groups={{name='PopupGroup',rows={}},{name='ToastGroup',rows={}}}
+          local refits=0
+          _NoticePopupLogic={RefreshLayout=function()refits=refits+1 end}
           hub:ApplyShared()
+          assert(refits==1,'theme pass must re-fit an open notice')
           assert(#policy.SharedGroupNames==2 and policy.SharedGroupNames[1]=='PopupGroup')
           hub.Groups[1].name='ChangedAfterInstall'
           assert(policy.SharedGroupNames[1]=='PopupGroup','helper retained mutable owner data')

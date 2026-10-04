@@ -160,7 +160,7 @@ class MasteryRefundReview(unittest.TestCase):
             v.SkillRules=rules v.CharacterSkillMastery={slot1={level=7,exp=90}}
             v.SkillConfirmPopup={Enable=true} v.SkillPopupMode='REPLACE'
             v.PendingReplaceSlot='slot1' v.PendingReplaceOldSkillId='SK_UNIQUE_01' v.PendingReplaceNewSkillId='unique_guard_stance'
-            v.DisplaySkillName=function(_,id) return id end v.SkillConfirmTitle={} v.SkillConfirmMessage={}
+            v.DisplaySkillName=function(_,id) return id end v.SkillConfirmTitle={} v.SkillConfirmMessage={} v.RenderReplaceIcons=function() end
             v.SkillConfirmButton={Entity={UITransformComponent={},TextGUIRendererComponent={}}}
             v.SkillCancelButton={Entity={TextGUIRendererComponent={}}}
             v:RenderSkillConfirmPopup()

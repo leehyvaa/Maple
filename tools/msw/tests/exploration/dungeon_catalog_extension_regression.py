@@ -110,6 +110,136 @@ class DungeonCatalogExtension(unittest.TestCase):
         self.assertEqual(g.unrelated.code, "STATE_INVALID")
         self.assertEqual(g.catalogReads, 1)
 
+    def test_manual_charge_receipt_cannot_start_a_second_run(self):
+        h = create_harness()
+        h.load_class("PlayerRunStateSupportLogic", only={"SupportStartRun", "SupportChargeAndLockStartRun"})
+        h.load_class("PlayerResourceSupportLogic", only={"SupportConsumeEnergy", "SupportRefundConsumedEnergy"})
+        h.lua.execute("""
+            local support = _PlayerRunStateSupportLogic
+            local resourceSupport = _PlayerResourceSupportLogic
+            resourceSupport.SupportRefreshEnergy = function() return {ok=true} end
+            resourceSupport.SupportIndexAppliedOperation = function(_, data, id, value)
+                data.appliedOps[id] = value
+                return 0
+            end
+            _ResourceEconomyCatalogLogic = {GetNumber=function(_, key)
+                if key == "ENERGY_COST_PER_EXPEDITION" then return 1 end
+                if key == "ENERGY_HOLD_MAX" then return 1 end
+                error(key)
+            end}
+            _DungeonCatalogLogic = {GetDungeon=function(_, id)
+                return {dungeonId=id, grade="LOWER", enabled=true}
+            end}
+            _ExplorationRuleCatalogLogic = {GetInteger=function() return 1 end}
+            local nextRun = 0
+            _UtilLogic = {NewGuid=function()
+                nextRun = nextRun + 1
+                return "run-" .. nextRun
+            end}
+            _CommerceEntitlementLogic = {GetDungeonModifiers=function() return {} end}
+            _ManualExplorationRivalPlunderPolicyLogic = {EnsureRivalPlunderPolicy=function()
+                return {ok=true}
+            end}
+            _ManualExplorationLogic = {
+                CreateRunWithRivals=function() return {environment={}} end,
+                ConfigureDungeonSession=function() return {ok=true} end,
+            }
+            _ExplorationTestOverrideLogic = {ConsumeInvasion=function() end}
+            support.SupportValidateStartRunSquad = function()
+                return {ok=true, activeSquad={squadId="S", memberIds={"A"}},
+                    activeMemberIds={"A"}, snapshots={{characterId="A"}}}
+            end
+            support.SupportBuildManualRivalMatch = function()
+                return {ownedPublic={}, matched={ok=true, parties={}, userCount=0, npcCount=0,
+                    bandCounts={LOW=0, SIMILAR=0, HIGH=0}}, partyCount=1,
+                    eligibleRivalCount=0, nowUtcMs=100}
+            end
+            local created = 0
+            support.SupportCreateManualRunRecord = function(_, data, runState, profile, version, action,
+                    runId, seed, squad, members, dungeon, manual, mode, chargeId)
+                created = created + 1
+                data.version, data.state, data.lastActionId = version, "ACTIVE", action
+                data.run = {runId=runId, entryChargeOperationId=chargeId}
+                return {result=runState:Success(data.run, version, true)}
+            end
+            local function freshLedger()
+                return {energy={current=1, max=1, nextRechargeAtUtcMs=0, rechargeIntervalMs=1000},
+                    appliedOps={schemaVersion=1}, energySpendAmounts={schemaVersion=1},
+                    energyRefunds={schemaVersion=1}, dataVersion=1}
+            end
+            local function scenario(kind)
+                local ledger = freshLedger()
+                local state = {version=3, state="NONE", lastActionId="", run={runId=""}}
+                local locked = nil
+                local resources = {
+                    GetData=function() return ledger end,
+                    ConsumeRewardCharge=function(_, id, now)
+                        return resourceSupport:SupportConsumeEnergy(ledger, id, now)
+                    end,
+                    RefundConsumedRewardCharge=function(_, consumeId, refundId, now)
+                        return resourceSupport:SupportRefundConsumedEnergy(ledger, consumeId, refundId, now)
+                    end,
+                }
+                local characters = {SetRunLock=function(_, members, id)
+                    locked = id
+                    return true
+                end}
+                local runState = {
+                    Failure=function(_, code, version) return {ok=false, code=code, version=version} end,
+                    Success=function(_, run, version, mutated)
+                        return {ok=true, code="OK", run=run, version=version, mutated=mutated}
+                    end,
+                }
+                local function start(action, expectedVersion)
+                    return support:SupportStartRun(state, nil, runState, "profile",
+                        expectedVersion or state.version, action,
+                        "DUN01", "S", nil, characters, nil, nil, resources, "STANDARD", {}, nil)
+                end
+                local createdBefore = created
+                local first = start("X")
+                assert(first.ok and first.mutated and ledger.energy.current == 0)
+                assert(created == createdBefore + 1)
+                assert(ledger.appliedOps["manual-charge:X"] == true and locked == "run-" .. nextRun)
+                local firstRunId = state.run.runId
+                local immediate = start("X")
+                assert(immediate.ok and immediate.mutated == false and immediate.run.runId == firstRunId)
+                assert(start("X", 3).code == "VERSION_CONFLICT")
+                assert(ledger.energy.current == 0 and created == createdBefore + 1)
+                if kind == "rollback" then
+                    -- A failed UOW restores both domain snapshots before the same request is retried.
+                    ledger = freshLedger()
+                    state = {version=3, state="NONE", lastActionId="", run={runId=""}}
+                    locked = nil
+                    local retried = start("X")
+                    assert(retried.ok and retried.mutated and state.run.runId ~= firstRunId)
+                    assert(ledger.energy.current == 0 and ledger.appliedOps["manual-charge:X"] == true)
+                    return
+                end
+                if kind == "cancel" then
+                    local refund = resources:RefundConsumedRewardCharge("manual-charge:X",
+                        "manual-charge-cancel:" .. firstRunId, 100)
+                    assert(refund.ok and refund.mutated and ledger.energy.current == 1)
+                end
+                -- ABANDON and CANCEL both close the old run and replace lastActionId with Y.
+                state.version, state.state, state.lastActionId = state.version + 1, "NONE", "Y"
+                state.run, locked = {runId=""}, nil
+                local beforeCreated = created
+                local reused = start("X")
+                assert(not reused.ok and reused.code == "ACTION_ID_REUSED")
+                assert(state.state == "NONE" and created == beforeCreated and locked == nil)
+                assert(ledger.energy.current == (kind == "cancel" and 1 or 0))
+                local fresh = start("Z")
+                if kind == "cancel" then
+                    assert(fresh.ok and fresh.mutated and ledger.energy.current == 0)
+                else
+                    assert(not fresh.ok and fresh.code == "ENERGY_EMPTY")
+                end
+            end
+            scenario("abandon")
+            scenario("cancel")
+            scenario("rollback")
+        """)
+
     def test_extra_dungeon_is_listed_selected_and_started_by_its_own_id(self):
         h = create_harness()
         h.load_class("ExpeditionDispatchUILogic", only={"LoadCatalog", "StartManual"})
@@ -267,11 +397,13 @@ class DungeonCatalogExtension(unittest.TestCase):
         self.assertEqual(saved.manual.parties.P.nodeId, "N0")
         self.assertEqual(saved.currentNodeId, "N0")
 
-    def test_request_start_run_charges_energy_saves_dispatch_and_cold_recovers_disabled_dungeon(self):
-        """DUN01/DUN06: authored RequestStartRun, squad validation, energy, MANUAL_DISPATCH, cold layout.
+    def test_request_start_run_defers_thin_header_and_cold_abandons_without_resimulation(self):
+        """DUN01/DUN06: dispatch, RAM/header separation, deferred keys and cold cleanup.
 
-        Catalog rows and DataStorage are host ports. Product entry, validation, charge, lock,
-        unit-of-work and checkpoint decode methods are the authored implementations.
+        Catalog/layout and native storage are host ports. Entry, charge, lock, UoW,
+        RAM publication, header hydration and disconnect-abandon are authored methods.
+        Onboarding is skipped to isolate catalog dispatch. This case does not execute
+        periodic/leave flushing, login bootstrap, combat or Maker.
         """
         import csv
         root = Path(__file__).resolve().parents[4]
@@ -282,12 +414,15 @@ class DungeonCatalogExtension(unittest.TestCase):
             "ExplorationResultCodecLogic": {"Failure", "Result"},
             "PlayerRunStateComponent": {"BuildSupportHandle", 
                 "Hydrate", "GetData", "CreateWorkingCopy", "RestorePayload", "ReplaceData",
-                "EncodeData", "Success", "Failure", "PreflightStartRun", "StartRun",
+                "EncodeData", "BuildPersistenceData", "Success", "Failure", "PreflightStartRun", "StartRun",
+                "EnsureEphemeralRuntimeState", "IsEphemeralHeader", "BuildEphemeralHeader",
+                "PrepareEphemeralRuntime", "PublishEphemeralRuntime", "DiscardEphemeralRuntimeDraft",
+                "GetEphemeralRuntimeData", "GetAuthoritativeRunData", "PrepareEphemeralDisconnectAbandon",
                 "MigrateToCurrent", "HasCompleteFrozenManualLayout", "ValidatePayload", "ValidateRunMemberIds",
                 "IsNonNegativeInteger", "BuildClientRun",
                 "ProjectClientManual"},
             "PlayerRunStateSupportLogic": {
-                "SupportStartRun", "SupportValidateStartRunSquad", "SupportChargeAndLockStartRun",
+                "SupportStartRun", "SupportIsGuidedFirstRun", "SupportValidateStartRunSquad", "SupportChargeAndLockStartRun",
                 "SupportBuildManualRivalMatch", "SupportCreateManualRunRecord"},
             "CharacterDataComponent": {
                 "GetData", "CreateWorkingCopy", "RestorePayload", "ReplaceData", "FindCharacter",
@@ -301,6 +436,7 @@ class DungeonCatalogExtension(unittest.TestCase):
             "CharacterAvatarPartCatalogSupportLogic": None,
             "DeterministicRandomLogic": None,
             "SquadDataComponent": {"GetData", "FindSquad", "ResolveDispatchSquad"},
+            "SquadRuleCatalogLogic": None,
             "PendingJobComponent": {"GetData", "CreateWorkingCopy", "HasActiveJobForCharacter"},
             "PlayerInventoryComponent": {
                 "GetData", "GetEquippedStatBonuses", "GetEquippedCombatBonuses",
@@ -317,6 +453,9 @@ class DungeonCatalogExtension(unittest.TestCase):
             "PersistenceDomainRegistryLogic": None,
             "PersistenceDomainRegistrySupportLogic": None,
             "LeagueApplicationLogic": {"PreserveClaimedRunBeforeDispatch"},
+            "LeagueApplicationSupportLogic": {"PreserveClaimedRunBeforeDispatch"},
+            "LeagueRivalRosterLogic": {"ResolveEntryRunMatch"},
+            "PendingJobSupportLogic": {"SupportCaptureEquipmentReservation"},
             "ManualExplorationLogic": {"GetPartyCountForDungeon", "BuildGeneratedRivalSnapshots",
                 "CreateRunWithRivals", "ConfigureDungeonSession", "EnsureActivityToken"},
             "ManualExplorationActivityDomainLogic": None,
@@ -447,7 +586,7 @@ class DungeonCatalogExtension(unittest.TestCase):
                 HasPartyExplorationFlag=function() return false end
             }
             _MutationDifficultyPolicyLogic = _MutationDifficultyPolicyLogic or {}
-            _SharedEndgameStorageLogic = {QuerySnapshots=function() return {ok=true, code="EMPTY", snapshots={}} end,
+            _SharedEndgameStorageLogic = {QueryDungeonSnapshots=function() return {ok=true, code="EMPTY", snapshots={}} end,
                 PublishSnapshot=function() return {ok=true, code="PORT"} end}
             _SharedStoragePolicyCatalogLogic = {GetInteger=function() return 1 end}
             _ExplorationTestOverrideLogic = {ConsumeInvasion=function() end}
@@ -486,7 +625,7 @@ class DungeonCatalogExtension(unittest.TestCase):
                 energyRefunds={schemaVersion=1},
                 progressionPity={schemaVersion=1, midPromotionSealFailures=0, highAscensionCoreFailures=0},
                 tutorialState={schemaVersion=1, flowId="INTRO", stepId="START", completed=false,
-                    skipped=false, grantGeneration=1, rewardGranted=false},
+                    skipped=true, grantGeneration=1, rewardGranted=false},
                 audioSettings={schemaVersion=1, masterVolume=1, bgmVolume=1, sfxVolume=1},
                 displaySettings={schemaVersion=1, reducedMotion=false},
                 convenience={schemaVersion=1, monthlyPass={expiresAtUtcMs=0, lastDailyGrantDay=-1},
@@ -495,13 +634,13 @@ class DungeonCatalogExtension(unittest.TestCase):
             local runJson = _HttpService:JSONEncode({schemaVersion=1, ownerProfileCode="profile-1",
                 version=3, state="NONE", dataVersion=1, run={runId=""}})
             local pendingJson = _HttpService:JSONEncode({schemaVersion=1, jobs={schemaVersion=1}})
-            local inventoryJson = _HttpService:JSONEncode({schemaVersion=1, equippedByCharacter={}})
+            local inventoryJson = _HttpService:JSONEncode({schemaVersion=1, items={}, equippedByCharacter={}})
             characters = setmetatable({PayloadJson=characterJson, CachedJson="", CachedData=nil},
                 {__index=_CharacterDataComponent})
             squads = setmetatable({PayloadJson=squadJson, CachedJson="", CachedData=nil}, {__index=_SquadDataComponent})
             resources = setmetatable({PayloadJson=resourceJson, CachedJson="", CachedData=nil},
                 {__index=_PlayerResourceComponent})
-            runState = setmetatable({PayloadJson=runJson, CachedJson="", CachedData=nil},
+            runState = setmetatable({PayloadJson=runJson, CachedJson="", CachedData=nil, _T={}},
                 {__index=_PlayerRunStateComponent})
             pending = setmetatable({PayloadJson=pendingJson, CachedJson="", CachedData=nil},
                 {__index=_PendingJobComponent})
@@ -547,9 +686,11 @@ class DungeonCatalogExtension(unittest.TestCase):
                 return id == "user-1" and owner or nil end}
             senderUserId = "user-1"
             stored = {}
+            nativeWriteCalls = 0
             saveReasons = {}
             storage = {
                 BatchSetAndWait=function(_, values)
+                    nativeWriteCalls = nativeWriteCalls + 1
                     local keys = {}
                     for key, raw in pairs(values) do stored[key] = raw; table.insert(keys, key) end
                     return 0, keys
@@ -582,31 +723,76 @@ class DungeonCatalogExtension(unittest.TestCase):
             startedPayload = bridge.LastPayloadJson
             afterEnergy = resources:CreateWorkingCopy().energy.current
             active = runState:GetData()
+            runtime = runState:GetEphemeralRuntimeData(active.run.runId)
+            assert(runtime ~= nil and runtime.run.manual ~= nil)
+            headerValid = runState:ValidatePayload()
+            headerModel = active.run.storageModel
+            headerHasProgress = active.run.manual ~= nil or active.run.seed ~= nil or active.run.pendingBattle ~= nil
+            dirtyKeys = coordinator:GetDirtyKeys()
+            deferredKeys = table.concat(dirtyKeys, ",")
             savedRunId = active.run and active.run.dungeonId or nil
             savedRunActualId = active.run and active.run.runId or nil
             savedLocks = {}
             for _, character in ipairs(characters:GetData().characters or {}) do
                 table.insert(savedLocks, character.runLockId)
             end
-            savedNode = active.run and active.run.currentNodeId or nil
-            savedManualNode = active.run and active.run.manual
-                and active.run.manual.parties[active.run.manual.playerPartyId].nodeId or nil
+            savedNode = runtime.run.currentNodeId
+            savedManualNode = runtime.run.manual.parties[runtime.run.manual.playerPartyId].nodeId
             savedBytes = runState.PayloadJson
-            dispatchReasons = {}
-            -- Re-read the native save log from the storage values written by the authored coordinator.
+            -- A deferred dispatch must still leave its exact changed aggregates dirty.
             wroteActive = stored.ActiveRun ~= nil
+            dispatchWriteCalls = nativeWriteCalls
+            dispatchBlocked = manager.blocked
             dungeon.enabled = false
-            local cold = setmetatable({PayloadJson="", CachedJson="", CachedData=nil},
+            -- A fresh Entity has no RAM record. Migration and active-header cleanup
+            -- must not invoke the replay/simulation ports used by recovery.
+            resimulationCalls = 0
+            local function forbiddenSimulation()
+                resimulationCalls = resimulationCalls + 1
+                error("Stage3 cold active header must not simulate or replay")
+            end
+            _HeadlessCombatLogic.RunBattle = forbiddenSimulation
+            _HeadlessCombatLogic.InitializeBattleState = forbiddenSimulation
+            _AutoExplorationSimulationLogic = {SimulateWithFrozenSnapshot=forbiddenSimulation,
+                CreateInitialLiveSession=forbiddenSimulation, AdvanceLiveSession=forbiddenSimulation}
+            local cold = setmetatable({PayloadJson="", CachedJson="", CachedData=nil, _T={}},
                 {__index=_PlayerRunStateComponent})
+            cold.Entity = {Id="cold-owner-1"}
             cold:Hydrate(savedBytes)
             local migrated = cold:MigrateToCurrent()
             local coldData = cold:GetData()
             coldDungeon = coldData.run and coldData.run.dungeonId or nil
             coldNode = coldData.run and coldData.run.manual
                 and coldData.run.manual.parties[coldData.run.manual.playerPartyId].nodeId or nil
+            coldHasRuntime = cold:GetAuthoritativeRunData(savedRunActualId) ~= nil
+            coldReward = coldData.run.rewardAmount
+            local energyBeforeCleanup = resources:CreateWorkingCopy().energy.current
+            local walletBeforeCleanup = resources.PayloadJson
+            coldAbandoned = cold:PrepareEphemeralDisconnectAbandon()
+            coldClosed = cold:GetData()
+            coldClosureKind = coldClosed.lastEphemeralClosure.kind
+            coldState = coldClosed.state
+            coldRunId = coldClosed.run.runId
+            coldCleanupChangedWallet = resources.PayloadJson ~= walletBeforeCleanup
+            coldCleanupRefund = resources:CreateWorkingCopy().energy.current - energyBeforeCleanup
             coldBytes = cold.PayloadJson
+            local duplicateCleanup = cold:PrepareEphemeralDisconnectAbandon()
+            coldCleanupDuplicateChanged = duplicateCleanup.changed
+            coldCleanupDuplicateUnchanged = cold.PayloadJson == coldBytes
+            -- A synthetic terminal fence isolates the preservation gate; this case does not write/recover the draft.
+            local fencedHeader = _HttpService:JSONDecode(savedBytes)
+            fencedHeader.state = "FINISHED_UNCLAIMED"
+            fencedHeader.run.state = "FINISHED_UNCLAIMED"
+            fencedHeader.run.settlementDraftStorageKey = "manual-settlement-draft:exact-run"
+            local terminalCold = setmetatable({PayloadJson="", CachedJson="", CachedData=nil, _T={}},
+                {__index=_PlayerRunStateComponent})
+            terminalCold.Entity = {Id="cold-terminal-owner"}
+            terminalCold:Hydrate(_HttpService:JSONEncode(fencedHeader))
+            local fencedBytes = terminalCold.PayloadJson
+            terminalPreserved = terminalCold:PrepareEphemeralDisconnectAbandon()
+            terminalBytesUnchanged = terminalCold.PayloadJson == fencedBytes
             local freshJson = runJson
-            local fresh = setmetatable({PayloadJson=freshJson, CachedJson="", CachedData=nil},
+            local fresh = setmetatable({PayloadJson=freshJson, CachedJson="", CachedData=nil, _T={}},
                 {__index=_PlayerRunStateComponent})
             runState = fresh
             fresh.Entity = owner
@@ -620,9 +806,26 @@ class DungeonCatalogExtension(unittest.TestCase):
             energySpent = beforeEnergy - afterEnergy
             refusalSpent = energyBeforeRefusal - energyAfterRefusal
             migrateOk = migrated.ok
+            -- Control the UoW save-failure boundary independently of the deferred RPC:
+            -- forceSave must override deferKeys and restore the captured payload on failure.
+            local guardTarget = {PayloadJson="changed",
+                RestorePayload=function(self, value) self.PayloadJson=value end}
+            forcedSaveCalls = 0
+            forcedDirtyKeys = nil
+            local guardManager = {
+                MarkDomainsDirty=function(_, keys) forcedDirtyKeys=keys end,
+                SaveDomainsAtomicAndWait=function(_, keys, reason)
+                    forcedSaveCalls = forcedSaveCalls + 1
+                    assert(#keys == 1 and keys[1] == "Resources" and reason == "FIXTURE_FORCE_SAVE")
+                    return false
+                end}
+            forcedResult = _PersistenceUnitOfWorkLogic:Commit({ok=true, manager=guardManager,
+                entries={{target=guardTarget, domainKey="Resources", payloadJson="before"}}},
+                {reason="FIXTURE_FORCE_SAVE", forceSave=true, deferKeys={"Resources"}})
+            forcedPayloadAfter = guardTarget.PayloadJson
             dispatchLogged = false
             for _, line in ipairs(observedLogs) do
-                if string.find(line, "MANUAL_DISPATCH", 1, true) then dispatchLogged = true end
+                if string.find(line, "COMMIT_DEFERRED reason=MANUAL_DISPATCH", 1, true) then dispatchLogged = true end
             end
         """)
         g = h.lua.globals()
@@ -633,15 +836,45 @@ class DungeonCatalogExtension(unittest.TestCase):
         self.assertEqual(g.savedNode, "N0")
         self.assertEqual(g.savedManualNode, "N0")
         self.assertEqual(g.energySpent, g.energyCost)
-        self.assertTrue(g.wroteActive)
+        self.assertFalse(g.wroteActive)
+        self.assertEqual(g.dispatchWriteCalls, 0)
+        self.assertIsNone(g.dispatchBlocked)
+        self.assertTrue(g.headerValid)
+        self.assertEqual(g.headerModel, "EPHEMERAL_RUN_V1")
+        self.assertFalse(g.headerHasProgress)
+        self.assertEqual(set(g.deferredKeys.split(",")), {"ActiveRun", "Characters", "Resources"})
+        self.assertEqual(len(g.dirtyKeys), 3)
         self.assertTrue(g.dispatchLogged)
         self.assertTrue(g.migrateOk)
         self.assertEqual(g.coldDungeon, "DUN_LOW_FOREST_B")
-        self.assertEqual(g.coldNode, "N0")
+        self.assertIsNone(g.coldNode)
+        self.assertFalse(g.coldHasRuntime)
+        self.assertEqual(g.coldReward, 0)
+        self.assertTrue(g.coldAbandoned.ok)
+        self.assertTrue(g.coldAbandoned.changed)
+        self.assertEqual(g.coldAbandoned.runId, g.savedRunActualId)
+        self.assertEqual(g.coldClosureKind, "DISCONNECT_ABANDON")
+        self.assertEqual(g.coldState, "NONE")
+        self.assertEqual(g.coldRunId, "")
+        self.assertFalse(g.coldCleanupChangedWallet)
+        self.assertEqual(g.coldCleanupRefund, 0)
+        self.assertFalse(g.coldCleanupDuplicateChanged)
+        self.assertTrue(g.coldCleanupDuplicateUnchanged)
+        self.assertEqual(g.resimulationCalls, 0)
+        self.assertTrue(g.terminalPreserved.ok)
+        self.assertTrue(g.terminalPreserved.preserved)
+        self.assertFalse(g.terminalPreserved.changed)
+        self.assertTrue(g.terminalBytesUnchanged)
         self.assertFalse(g.refusedOk)
         self.assertEqual(g.refusedCode, "DUNGEON_INVALID")
         self.assertEqual(g.refusalSpent, 0)
         self.assertTrue(g.coldUnchanged)
+        self.assertEqual(g.nativeWriteCalls, 0)
+        self.assertFalse(g.forcedResult.ok)
+        self.assertEqual(g.forcedResult.code, "SAVE_FAILED")
+        self.assertEqual(g.forcedSaveCalls, 1)
+        self.assertEqual([g.forcedDirtyKeys[i] for i in range(1, 2)], ["Resources"])
+        self.assertEqual(g.forcedPayloadAfter, "before")
 
 
 if __name__ == "__main__":

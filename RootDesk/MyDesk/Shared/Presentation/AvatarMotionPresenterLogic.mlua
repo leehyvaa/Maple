@@ -1,6 +1,8 @@
 @Logic
 script AvatarMotionPresenterLogic extends Logic
 
+	property table AttackOrdinals = nil
+
 	@ExecSpace("ClientOnly")
 	method number NormalizePlayRate(number playRate)
 		-- Clamps invalid play rates to the engine-safe default of 1.
@@ -97,17 +99,78 @@ script AvatarMotionPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string ResolveEquippedWeaponType(Entity avatarEntity)
+		-- Classifies the rendered weapon costume with the same template keywords as combat reach rules.
+		if not isvalid(avatarEntity) or avatarEntity.CostumeManagerComponent == nil then
+			return "UNARMED"
+		end
+		local costume = avatarEntity.CostumeManagerComponent
+		local twoHandRuid = costume.CustomTwoHandedWeaponEquip or ""
+		local ruid = twoHandRuid ~= "" and twoHandRuid or (costume.CustomOneHandedWeaponEquip or "")
+		if ruid == "" then
+			return "UNARMED"
+		end
+		local templateId = _PresentationAssetCatalogLogic:GetWeaponTemplateIdByAvatarRuid(ruid)
+		local weaponType = _CombatSpatialCatalogLogic:ResolveWeaponType(templateId, "MELEE")
+		if weaponType == "DEFAULT_MELEE" then
+			-- Unnamed blades keep the grip of the slot the costume occupies.
+			return twoHandRuid ~= "" and "DEFAULT_TWO_HAND" or "DEFAULT_ONE_HAND"
+		end
+		return weaponType
+	end
+
+	@ExecSpace("ClientOnly")
+	method table GetWeaponAttackActions(string weaponType)
+		-- MSW's Attack preset loops alert for every weapon, so attacks name the weapon's sprite actions.
+		if weaponType == "BOW" then
+			return { "shoot1" }
+		elseif weaponType == "DAGGER" then
+			return { "stabO1", "stabO2" }
+		elseif weaponType == "SPEAR" then
+			return { "stabT1", "stabT2" }
+		elseif weaponType == "GREATSWORD" or weaponType == "HAMMER" or weaponType == "DEFAULT_TWO_HAND" then
+			return { "swingT1", "swingT2", "swingT3" }
+		end
+		-- One-handed swords, maces, magic weapons and bare hands share the one-handed swing set.
+		return { "swingO1", "swingO2", "swingO3" }
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ResolveAttackAction(Entity avatarEntity, string projectileKind)
+		-- Rotates the equipped weapon's actions per actor; an unarmed arrow shooter keeps the bow shot.
+		local weaponType = self:ResolveEquippedWeaponType(avatarEntity)
+		if weaponType == "UNARMED" and projectileKind == "ARROW" then
+			weaponType = "BOW"
+		end
+		local actions = self:GetWeaponAttackActions(weaponType)
+		if self.AttackOrdinals == nil then
+			self.AttackOrdinals = {}
+		end
+		local key = isvalid(avatarEntity) and tostring(avatarEntity.Id) or ""
+		local ordinal = (self.AttackOrdinals[key] or 0) + 1
+		self.AttackOrdinals[key] = ordinal
+		local action = actions[((ordinal - 1) % #actions) + 1]
+		if _ClientDisplaySettingsLogic:ShouldLogHotPath() then
+			log("DE-AVATAR MOTION_WEAPON weapon=" .. weaponType .. " action=" .. action)
+		end
+		return action
+	end
+
+	@ExecSpace("ClientOnly")
 	method boolean PlayBasicAttack(Entity avatarEntity, string projectileKind, integer ignoredAttackOrdinal, number playRate)
-		-- A bow must shoot on every ranged basic attack; the native Attack preset can also swing.
-		if projectileKind == "ARROW" then
-			return self:PlayCustomAction(avatarEntity, "shoot1", "shoot1", SpriteAnimClipPlayType.Onetime, playRate)
+		-- Basic attacks play the equipped weapon's one-shot action (projectileKind is "" for melee).
+		local action = self:ResolveAttackAction(avatarEntity, projectileKind)
+		return self:PlayCustomAction(avatarEntity, action, action, SpriteAnimClipPlayType.Onetime, playRate)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean PlaySkillAction(Entity avatarEntity, string coreAction, number playRate)
+		-- Casting poses (heal) stay as authored; weapon skills follow the equipped weapon like basic attacks.
+		local action = coreAction or ""
+		if action ~= "" and action ~= "heal" then
+			action = self:ResolveAttackAction(avatarEntity, action == "shoot1" and "ARROW" or "")
 		end
-		local ok = self:PlayBodyActionState(avatarEntity,
-			MapleAvatarBodyActionState.Attack, true, playRate)
-		if ok and _ClientDisplaySettingsLogic:ShouldLogHotPath() then
-			log("DE-AVATAR MOTION_BASIC state=Attack source=MSW_WEAPON_PRESET")
-		end
-		return ok
+		return self:PlayCustomAction(avatarEntity, action, action, SpriteAnimClipPlayType.Onetime, playRate)
 	end
 
 	@ExecSpace("ClientOnly")

@@ -63,6 +63,37 @@ script ExpeditionProgressionDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table LevelRewardPerLevel()
+		-- Authored per-level grant; the scout ticket and crystal are the free (gameplay-only) identities.
+		return {
+			energy = math.max(0, math.floor(_ResourceEconomyCatalogLogic:GetNumber("ENERGY_PER_LEVEL"))),
+			scout_ticket_free = math.max(0, math.floor(_ResourceEconomyCatalogLogic:GetNumber("SCOUT_TICKET_FREE_PER_LEVEL"))),
+			dimension_crystal = math.max(0, math.floor(_ResourceEconomyCatalogLogic:GetNumber("DIMENSION_CRYSTAL_FREE_PER_LEVEL")))
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyLevelItems(table resources, table progression)
+		-- Adds the per-level wallet grants. Raising `dimension_crystal` without touching `paidDimensionCrystal`
+		-- keeps the new crystals in the free share (DimensionCrystalSplitLogic).
+		local granted = {}
+		local levels = progression.changed and math.max(0, progression.level - progression.fromLevel) or 0
+		if levels == 0 or resources == nil or resources.wallet == nil then return granted end
+		local perLevel = self:LevelRewardPerLevel()
+		for _, key in ipairs({ "scout_ticket_free", "dimension_crystal" }) do
+			local amount = levels * perLevel[key]
+			if amount > 0 then
+				resources.wallet[key] = math.max(0, math.floor(tonumber(resources.wallet[key]) or 0)) + amount
+				granted[key] = amount
+			end
+		end
+		if next(granted) ~= nil then
+			resources.dataVersion = (resources.dataVersion or 1) + 1
+		end
+		return granted
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean Acknowledge(table data, integer level)
 		local current = self:Project(data)
 		if level <= current.acknowledgedLevel or level > current.level then return false end

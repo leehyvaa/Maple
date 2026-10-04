@@ -514,6 +514,46 @@ script DungeonExplorationRulesSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method string PlaceRestNearStart(table generated, integer maxHops)
+		-- The guided first run must meet a rest node early: swap one PORT role onto a movable node within
+		-- `maxHops` of the player start (farthest band first, so the very first step still shows something
+		-- else), then refresh the fingerprint over the adjusted frozen layout. Returns the rest node id.
+		local graph = generated.graph
+		local nodeLayout = generated.nodeLayout
+		local startId = graph.startOrder ~= nil and graph.startOrder[1] or ""
+		if startId == "" or maxHops < 1 then return "" end
+		local distances = self:BuildNodeLayoutDistanceIndex(graph, { startId })[startId] or {}
+		local portIds, candidatesByHop = {}, {}
+		for _, nodeId in ipairs(graph.nodeOrder or {}) do
+			local node = nodeLayout[nodeId]
+			local hops = distances[nodeId]
+			if node ~= nil and node.nodeType == "PORT" then
+				if hops ~= nil and hops <= maxHops then return nodeId end
+				table.insert(portIds, nodeId)
+			elseif node ~= nil and hops ~= nil and hops >= 1 and hops <= maxHops and node.hiddenBossAnchor ~= true
+				and (node.nodeType == "MONSTER" or node.nodeType == "ELITE" or node.nodeType == "FARMING"
+					or node.nodeType == "EVENT" or node.nodeType == "TREASURE") then
+				candidatesByHop[hops] = candidatesByHop[hops] or {}
+				table.insert(candidatesByHop[hops], nodeId)
+			end
+		end
+		if #portIds == 0 then return "" end
+		local targetId = ""
+		for hops = maxHops, 1, -1 do
+			local band = candidatesByHop[hops]
+			if targetId == "" and band ~= nil and #band > 0 then targetId = band[1] end
+		end
+		if targetId == "" then return "" end
+		local portId = portIds[1]
+		for _, key in ipairs({ "nodeType", "encounterId", "resourceSiteKind", "restDistance" }) do
+			nodeLayout[portId][key], nodeLayout[targetId][key] = nodeLayout[targetId][key], nodeLayout[portId][key]
+		end
+		generated.metadata.tutorialRestNodeId = targetId
+		generated.metadata.layoutFingerprint = self:BuildNodeLayoutFingerprint(graph, nodeLayout, generated.metadata)
+		return targetId
+	end
+
+	@ExecSpace("ServerOnly")
 	method integer BuildHiddenBossTriggerNodeCount(table run)
 		-- Counts the two data-authored seal trigger IDs. Legacy node sets remain readable for
 		-- diagnostics but can no longer open the seal by themselves.

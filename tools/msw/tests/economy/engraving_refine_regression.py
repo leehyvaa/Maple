@@ -19,6 +19,7 @@ class EngravingRefineRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
         self.h.load_class("SkillEquipmentApplicationLogic", {"ApplyEngravingRefine", "Result"})
+        self.h.load_class("SkillProjectionDomainLogic", {"AttachMasteryRefundResult"})
         self.h.load_class("PlayerInventoryComponent", {
             "ApplyEngravingRefine", "FindItem", "GetData", "Hydrate",
             "CreateWorkingCopy", "RestorePayload", "ReplaceData"})

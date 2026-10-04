@@ -65,7 +65,7 @@ script FacilityManagementLifecycleSupportLogic extends Logic
 		local wallet = snapshot.wallet or {}
 		local scoutRules = snapshot.facilityRules or {}
 		local acceleration = scoutRules.promotionAcceleration or {}
-		local acceleratorOwned = wallet[acceleration.itemId or ""] or 0
+		local acceleratorOwned = _PaidRandomConsumablePolicyLogic:Available(snapshot, acceleration.itemId or "")
 		local summary = _FacilityManagementPresentationPolicyLogic:BuildFacilitySummary(
 			lifecycle, wallet, scoutRules, acceleratorOwned)
 		context.AcademyUpgradeButton.Entity.TextGUIRendererComponent.Text = summary.preferenceButtonText
@@ -79,9 +79,6 @@ script FacilityManagementLifecycleSupportLogic extends Logic
 				.. _FacilityManagementPresentationPolicyLogic:CharacterDisplayName(selected)
 				.. "  Lv."
 				.. tostring(selected.level)
-					.. _PresentationCopyCatalogLogic:Text("ui.facility.107")
-					.. tostring(selected.promotion
-					or 0)
 					.. _PresentationCopyCatalogLogic:Text("ui.facility.108")
 					.. tostring(selected.potential)
 					.. _PresentationCopyCatalogLogic:Text("ui.facility.109")
@@ -161,15 +158,12 @@ script FacilityManagementLifecycleSupportLogic extends Logic
 		context.SetScoutJobsBySlot(scoutJobsBySlot)
 		local scoutWalletTextEntity = context.ScoutWalletTextEntity
 		local scoutMessageTextEntity = context.ScoutMessageTextEntity
-		if isvalid(scoutWalletTextEntity) then
-			scoutWalletTextEntity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.facility.068")
-				.. tostring(wallet.scout_ticket
-				or 0)
-				.. _PresentationCopyCatalogLogic:Text("ui.facility.069") .. tostring(wallet.scout_instant_ticket or 0)
-				.. _PresentationCopyCatalogLogic:Text("ui.facility.070") .. tostring(scoutLevel)
-		end
+		if isvalid(scoutWalletTextEntity) then scoutWalletTextEntity.Enable = false end
+		self:SupportRenderScoutOverview(wallet, scoutLevel, scoutRules)
 		if isvalid(scoutMessageTextEntity) then
-			scoutMessageTextEntity.TextGUIRendererComponent.Text = context.StatusText.Text
+			local failure = context.GetScoutFailure ~= nil and context.GetScoutFailure() or nil
+			scoutMessageTextEntity.TextGUIRendererComponent.Text = failure or ""
+			scoutMessageTextEntity.Enable = failure ~= nil and failure ~= ""
 		end
 		for slot = 1, 3 do
 			self:SupportRenderScoutSlot(slot, scoutJobsBySlot[slot], slot <= unlockedSlots, scoutRules, wallet,
@@ -178,16 +172,73 @@ script FacilityManagementLifecycleSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void SupportRenderScoutOverview(table wallet, integer scoutLevel, table scoutRules)
+		-- Header ticket chips, the level badge, the scout duration chip and the potential-rate bar.
+		_DimensionCrystalTooltipPresenterLogic:RememberScoutWallet(wallet, scoutRules.paidRandomPolicy)
+		local root = "/ui/FacilityManagementUI/ScreenRoot/Window/"
+		local function setText(path, value)
+			local node = _EntityService:GetEntityByPath(root .. path)
+			if isvalid(node) and node.TextGUIRendererComponent ~= nil then node.TextGUIRendererComponent.Text = value end
+		end
+		local panel = _EntityService:GetEntityByPath(root .. "ScoutFocusPanel")
+		local scoutOpen = isvalid(panel) and panel.Enable
+		for _, chip in ipairs({ "ScoutTicketChip", "ScoutInstantChip" }) do
+			local node = _EntityService:GetEntityByPath(root .. chip)
+			if isvalid(node) then node.Enable = scoutOpen end
+		end
+		setText("ScoutTicketChip/ValueText", tostring((wallet.scout_ticket_free or 0) + (wallet.scout_ticket or 0)))
+		setText("ScoutInstantChip/ValueText", tostring(_PaidRandomConsumablePolicyLogic:Counts(wallet, "promotion_speed_ticket").total))
+		setText("ScoutFocusPanel/Title/LevelBadge/Value", "Lv." .. tostring(scoutLevel))
+		local policy = _FacilityManagementPresentationPolicyLogic
+		local units = scoutRules.displayUnits
+		local profile = scoutRules.profile or {}
+		setText("ScoutFocusPanel/Title/DurationChip/Value", string.format(_PresentationCopyCatalogLogic:Text("ui.facility.scout.duration"),
+			policy:FormatHours(profile.durationMs or 0, units)))
+		local caption, _ = string.gsub(_PresentationCopyCatalogLogic:Text("ui.facility.090"), "^%s*(.-)%s*$", "%1")
+		setText("ScoutFocusPanel/Rates/Caption", caption)
+		-- Segment widths follow each band's chance; the legend keeps fixed columns so 0.2% stays legible.
+		local bar = _EntityService:GetEntityByPath(root .. "ScoutFocusPanel/Rates/Bar")
+		if not isvalid(bar) then return end
+		local bands = profile.bands or {}
+		local total = 0
+		for _, band in ipairs(bands) do total += band.chanceBp or 0 end
+		local width = bar.UITransformComponent.RectSize.x
+		local x = 0
+		for index = 1, 5 do
+			local band = bands[index]
+			local segment = bar:GetChildByName("Seg" .. tostring(index))
+			local legend = _EntityService:GetEntityByPath(root .. "ScoutFocusPanel/Rates/Legend" .. tostring(index))
+			local share = (band ~= nil and total > 0) and (band.chanceBp or 0) / total or 0
+			if isvalid(segment) then
+				segment.Enable = share > 0
+				segment.UITransformComponent.anchoredPosition = Vector2(x, 0)
+				segment.UITransformComponent.RectSize = Vector2(math.max(share > 0 and 4 or 0, width * share), segment.UITransformComponent.RectSize.y)
+			end
+			x += width * share
+			if isvalid(legend) then
+				legend.Enable = band ~= nil
+				if band ~= nil then
+					-- Range and chance read as one label right after the colour dot.
+					legend:GetChildByName("Range").TextGUIRendererComponent.Text = policy:FormatPotentialRange(band)
+						.. "  <color=#1F3359>" .. policy:FormatBasisPoints(band.chanceBp or 0, units) .. "%</color>"
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void SupportRenderScoutSlot(integer slot, table job, boolean unlocked, table scoutRules, table wallet,
 		table actionEntities, table instantEntities, table statusEntities, any formatRemaining)
 		-- Renders one scout slot (lock, countdown, action and instant ticket) from its authoritative job.
+		local snapshot = {wallet=wallet,facilityRules=scoutRules}
 		do
 			local action = actionEntities[slot]
 			local instant = instantEntities[slot]
 			local status = statusEntities[slot]
 			local slotIcon = isvalid(action) and action.Parent:GetChildByName("ThemeSlotIcon") or nil
 			if isvalid(slotIcon) then
-					slotIcon.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid(
+				slotIcon.Enable = not unlocked or job ~= nil
+				slotIcon.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid(
 						unlocked and "UI.FACILITY_SLOT.UNLOCKED" or "UI.FACILITY_SLOT.LOCKED"))
 			end
 			local state = "EMPTY"
@@ -208,130 +259,74 @@ script FacilityManagementLifecycleSupportLogic extends Logic
 					actionText = _PresentationCopyCatalogLogic:Text("ui.facility.077")
 				else
 					state = "RUNNING"
-					statusText = _PresentationCopyCatalogLogic:Text("ui.facility.078") .. formatRemaining(remain)
+					statusText = _PresentationCopyCatalogLogic:Text("ui.facility.078") .. "\n" .. formatRemaining(remain)
 					actionText = _PresentationCopyCatalogLogic:Text("ui.facility.079")
 				end
 			end
+			local paidAllowed = not _RandomConsumablePresentationLogic:IsRestricted(snapshot)
+			local available = (wallet.scout_ticket_free or 0) + (paidAllowed and (wallet.scout_ticket or 0) or 0)
+			local paidJobBlocked = job ~= nil and not _ScoutTicketPolicyLogic:IsFreeJob(job) and not paidAllowed
+			if state == "EMPTY" and available < 1 then
+				statusText = _PresentationCopyCatalogLogic:Text(paidAllowed and "ui.scout.ticket_required" or "ui.scout.free_required")
+			elseif paidJobBlocked then
+				statusText = _PresentationCopyCatalogLogic:Text("ui.scout.paid_job_blocked")
+				actionText = _PresentationCopyCatalogLogic:Text("ui.scout.cancel_refund")
+			end
 			if isvalid(status) then
 				status.TextGUIRendererComponent.Text = statusText
+				local position = status.UITransformComponent.anchoredPosition
+				status.UITransformComponent.anchoredPosition = Vector2(position.x, state == "EMPTY" and -12 or -36)
 			end
 			if isvalid(action) then
 				action.TextGUIRendererComponent.Text = actionText
-				action.ButtonComponent.Enable = state == "EMPTY" or state == "READY"
+				action.ButtonComponent.Enable = (state == "EMPTY" and (available > 0
+					or _RandomConsumablePresentationLogic:CanExplainRestriction(snapshot, "scout_ticket"))) or state == "READY" or paidJobBlocked
+				-- A locked slot shows only its unlock requirement, never a dead button.
+				action.Enable = state ~= "LOCKED" and (state ~= "RUNNING" or paidJobBlocked)
 			end
 			if isvalid(instant) then
-				instant.Enable = state == "RUNNING"
-				instant.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.facility.080")
-					.. tostring(wallet.scout_instant_ticket
-					or 0)
-				instant.ButtonComponent.Enable = state == "RUNNING" and (wallet.scout_instant_ticket or 0) > 0
+				instant.Enable = state == "RUNNING" and not paidJobBlocked
+				local instantCounts = _PaidRandomConsumablePolicyLogic:Counts(wallet, "promotion_speed_ticket")
+				local usableInstant = instantCounts.total
+				instant.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.scout.instant_action")
+				instant.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid("UI.BLUE_BUTTON_SAFE.DANGER"))
+				instant.ButtonComponent.Enable = state == "RUNNING" and (paidJobBlocked or usableInstant > 0
+					or _RandomConsumablePresentationLogic:CanExplainRestriction(snapshot, "promotion_speed_ticket"))
 			end
+			self:SupportArrangeScoutButtons(action, instant)
 		end
 	end
 
 	@ExecSpace("ClientOnly")
+	method void SupportArrangeScoutButtons(Entity action, Entity instant)
+		-- The running slot replaces Send Scout with one centred red instant-completion button.
+		if not isvalid(action) or not isvalid(instant) then return end
+		local at = action.UITransformComponent
+		at.anchoredPosition = Vector2(0, at.anchoredPosition.y)
+		at.RectSize = Vector2(300, at.RectSize.y)
+		instant.UITransformComponent.anchoredPosition = Vector2(0, instant.UITransformComponent.anchoredPosition.y)
+		instant.UITransformComponent.RectSize = Vector2(300, instant.UITransformComponent.RectSize.y)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void SupportRefreshScoutCountdowns(string sessionKey)
-		-- Updates only countdown-dependent controls; authoritative slot composition stays cached.
+		-- Reuse the slot renderer so timer ticks cannot undo regional gates or refund labels.
 		local context = self:GetContext(sessionKey)
 		if context == nil then return end
 		local scoutJobsBySlot = context.GetScoutJobsBySlot()
 		if scoutJobsBySlot == nil then return end
 		local snapshot = context.GetSnapshot()
-		local actionEntities = context.ScoutSlotActionEntities
-		local instantEntities = context.ScoutSlotInstantEntities
-		local statusEntities = context.ScoutSlotStatusEntities
+		if snapshot == nil then return end
+		local rules = snapshot.facilityRules or {}
+		local unlockedSlots = (rules.profile or {}).slots or 0
 		for slot = 1, 3 do
 			local job = scoutJobsBySlot[slot]
-			local status = statusEntities[slot]
-			if job ~= nil and isvalid(status) then
-				local remain = math.max(0, (job.completeAtUtcMs or 0) - DateTime.UtcNow.Elapsed)
-				local ready = job.state == "READY" or remain <= 0
-				status.TextGUIRendererComponent.Text = ready
-					and _PresentationCopyCatalogLogic:Text("ui.facility.076")
-					or (_PresentationCopyCatalogLogic:Text("ui.facility.078") .. context.FormatScoutRemaining(remain))
-				local action = actionEntities[slot]
-				if isvalid(action) then
-					action.TextGUIRendererComponent.Text = ready
-						and _PresentationCopyCatalogLogic:Text("ui.facility.077")
-						or _PresentationCopyCatalogLogic:Text("ui.facility.079")
-					action.ButtonComponent.Enable = ready
-				end
-				local instant = instantEntities[slot]
-				if isvalid(instant) then
-					instant.Enable = not ready
-					instant.ButtonComponent.Enable = not ready
-						and ((snapshot.wallet or {}).scout_instant_ticket or 0) > 0
-				end
+			if job ~= nil then
+				self:SupportRenderScoutSlot(slot, job, slot <= unlockedSlots, rules, snapshot.wallet or {},
+					context.ScoutSlotActionEntities, context.ScoutSlotInstantEntities,
+					context.ScoutSlotStatusEntities, context.FormatScoutRemaining)
 			end
 		end
-	end
-
-	@ExecSpace("ClientOnly")
-	method void SupportPresentScoutReveal(string sessionKey, table reveal, integer requestSerial, boolean loaded)
-		-- Reveals only the latest fully cached recruit and never exposes a partially dressed avatar.
-		local context = self:GetContext(sessionKey)
-		if context == nil then return end
-		local revealAvatarEntity = context.ScoutRevealAvatarEntity
-		local revealStatsEntity = context.ScoutRevealStatsEntity
-		local revealOverlayEntity = context.ScoutRevealOverlayEntity
-		if requestSerial ~= context.GetScoutRevealSerial() or not context.ScreenRootEnabled() then
-			return
-		end
-		if context.GetRevealFinished() == requestSerial then return end
-		context.SetRevealFinished(requestSerial)
-		if context.GetScoutRevealTimerId() > 0 then _TimerService:ClearTimer(context.GetScoutRevealTimerId()) end
-		context.SetScoutRevealTimerId(0)
-		revealOverlayEntity.Enable = true
-		if isvalid(revealStatsEntity) then revealStatsEntity.Enable = false end
-		if isvalid(revealAvatarEntity) then
-			revealAvatarEntity.Enable = false
-			if loaded then _AvatarAppearanceUILogic:Apply(revealAvatarEntity, reveal.appearance) end
-		end
-		if requestSerial ~= context.GetScoutRevealSerial() or not context.ScreenRootEnabled() then return end
-		local stats = reveal.stats or {}
-		local rawName = reveal.baseName or reveal.displayName or _PresentationCopyCatalogLogic:Text("ui.facility.009")
-		local tag = reveal.personalityTag or ""
-		local localizedPersonality = tag ~= "" and _PresentationCopyCatalogLogic:Text("personality." .. string.lower(tag) .. ".name") or "-"
-		local localizedPrefix = tag ~= "" and _PresentationCopyCatalogLogic:Text("personality." .. string.lower(tag) .. ".prefix") or ""
-		local name = (localizedPrefix ~= "" and (localizedPrefix .. " " .. rawName)) or rawName
-		local lines = {
-			name,
-			_PresentationCopyCatalogLogic:Text("ui.facility.010") .. tostring(reveal.potential or 0),
-			_PresentationCopyCatalogLogic:Text("ui.facility.011") .. tostring(reveal.ability or 0),
-			_ClientDisplaySettingsLogic:FormatStatPair("str", stats.str, "agi", stats.agi),
-			_ClientDisplaySettingsLogic:FormatStatPair("int", stats.int, "vit", stats.vit),
-			_ClientDisplaySettingsLogic:FormatStatPair("sense", stats.sense, "luck", stats.luck),
-			_PresentationCopyCatalogLogic:Text("ui.facility.013")
-				.. localizedPersonality,
-			_PresentationCopyCatalogLogic:Text("ui.facility.015")
-				.. tostring(reveal.uniqueSkillId or "-")
-				.. "  ["
-				.. tostring(reveal.uniqueSkillGrade or "-")
-				.. "]",
-			_PresentationCopyCatalogLogic:Text("ui.facility.016") .. tostring(reveal.uniqueSkillLevel or 1)
-		}
-		if isvalid(revealStatsEntity) then
-			revealStatsEntity.TextGUIRendererComponent.Text = table.concat(lines, "\n")
-			_CharacterAbilityStarPresenterLogic:Render(revealStatsEntity:GetChildByName("AbilityRating"), reveal)
-		end
-		local settleSeconds = loaded and _FacilityPresentationRuleCatalogLogic:GetNumber("SCOUT_REVEAL_SETTLE_SECONDS") or 0
-		context.SetScoutRevealTimerId(_TimerService:SetTimerOnce(function()
-			-- Exposes the identity and abilities together after costume application has settled.
-			if requestSerial ~= context.GetScoutRevealSerial() or not context.ScreenRootEnabled() then return end
-			context.SetScoutRevealTimerId(0)
-			local ready = loaded and isvalid(revealAvatarEntity)
-				and _AvatarAppearanceUILogic:IsApplied(revealAvatarEntity, reveal.appearance)
-			if isvalid(revealAvatarEntity) then revealAvatarEntity.Enable = ready end
-			if isvalid(revealStatsEntity) then
-				revealStatsEntity.Enable = true
-				_UIPresentationMotionLogic:Play(revealStatsEntity, "POP_IN")
-				if ready then _UIPresentationMotionLogic:Play(revealAvatarEntity, "POP_IN") end
-					if not ready then revealStatsEntity.TextGUIRendererComponent.Text = revealStatsEntity.TextGUIRendererComponent.Text
-						.. "\n" .. _PresentationCopyCatalogLogic:Text("ui.facility.scout_avatar_failed") end
-			end
-			log("DE-SCOUT REVEAL_READY character=" .. tostring(reveal.characterId or "") .. " avatar=" .. tostring(ready))
-		end, math.max(0.01, settleSeconds)))
-		log("DE-SCOUT REVEAL_OPEN character=" .. tostring(reveal.characterId or "") .. " name=" .. name)
 	end
 
 end

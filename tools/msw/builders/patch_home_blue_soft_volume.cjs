@@ -72,7 +72,8 @@ skin(ring,'node-ring',0);b.patchComponent(ring,S,{Color:{r:.62,g:.74,b:.92,a:1}}
 skin(ring+'/Fill','node-ring',3);b.patchComponent(ring+'/Fill',S,{Color:{r:.45,g:1,b:.77,a:1},FillMethod:4,FillOrigin:2,FillClockWise:true,FillAmount:0});
 for(const e of b.listEntities().filter(e=>e.name==='NotificationBadge'&&e.path.includes('/ScreenRoot/Window/'))){
  b.patchComponent(e.path,'MOD.Core.PolygonGUIRendererComponent',{Enable:false});
- b.patch(e.path,{pos:[-14,-12]});
+ const headerBadge=e.path===W+'/LiveOpsButton/NotificationBadge'||e.path===H+'/MailboxButton/NotificationBadge';
+ b.patch(e.path,{pos:[-14,headerBadge?-30:-12]});
  icon(e.path+'/ThemeDot','notification-dot',0,0,28.6);
 }
 // Decorative leaves never participate in input or navigation.

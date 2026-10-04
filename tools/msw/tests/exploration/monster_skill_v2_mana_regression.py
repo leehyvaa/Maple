@@ -70,11 +70,14 @@ class V2Mana(unittest.TestCase):
             _PlacementCombatManaLogic:TickPassives({u},cues,100);assert(u.mp==0)
         ''')
 
-    def test_ultimate_type_survives_lower_rarity(self):
+    def test_ultimate_band_is_grade_owned(self):
+        # 2026-10-04 user rule: only ULTIMATE grade is ultimate, regardless of skillType or kind.
         self.runlua('''
-            assert(_SkillLoadoutPolicyLogic:PlacementGrade({skillType='ULTIMATE',grade='RARE'})=='ULTIMATE')
-            assert(_SkillLoadoutPolicyLogic:PlacementGrade({skillType='ACTIVE',grade='ULTIMATE'})=='COMMON')
+            assert(_SkillLoadoutPolicyLogic:PlacementGrade({skillType='ULTIMATE',grade='RARE'})=='COMMON')
+            assert(_SkillLoadoutPolicyLogic:PlacementGrade({skillType='ACTIVE',grade='ULTIMATE'})=='ULTIMATE')
+            assert(_SkillLoadoutPolicyLogic:PlacementGrade({kind='PASSIVE',skillType='PASSIVE',grade='ULTIMATE'})=='ULTIMATE')
             assert(_SkillLoadoutPolicyLogic:PlacementGrade({grade='ULTIMATE'})=='ULTIMATE')
+            assert(_SkillLoadoutPolicyLogic:PlacementGrade({grade='LEGENDARY'})=='COMMON')
         ''')
 
     def test_full_mana_requires_target_range_and_legal_action(self):

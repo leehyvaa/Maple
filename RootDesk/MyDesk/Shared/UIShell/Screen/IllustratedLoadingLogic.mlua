@@ -191,7 +191,7 @@ script IllustratedLoadingLogic extends Logic
 		local generation = self.Generation
 		self.BlackoutReached = false
 		self.Mode = mode
-		if mode == "MANUAL" or mode == "AUTO" then _GameAudioPresentationLogic:RefreshMusic() end
+		_BGMStateLogic:SetLoadingMode(mode)
 		self.Ticket = ticket
 		self.Theme = self:NormalizeTheme(theme)
 		if mode == "STARTUP" then
@@ -200,6 +200,8 @@ script IllustratedLoadingLogic extends Logic
 		end
 		self.Elapsed = 0
 		self.VisibleElapsed = 0
+		-- Monotonic progress belongs to this loading ticket, not the previous completed overlay.
+		self.Progress = 0
 		self.FadeElapsed = 0
 		self.FinishStartedAt = -1
 		self.FinishStartProgress = 0
@@ -240,7 +242,7 @@ script IllustratedLoadingLogic extends Logic
 			log("DE-LOADING ARTWORK_READY tier=" .. self.ArtworkTier .. " ruid=" .. artworkRuid)
 		end)
 		log("DE-LOADING BEGIN mode=" .. mode .. " theme=" .. self.Theme .. " pool=" .. self.TipPool
-			.. " tip=" .. self.TipKey .. " ticket=" .. ticket)
+			.. " tip=" .. self.TipKey .. " ticket=" .. ticket .. " progress=" .. tostring(self.Progress))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -263,13 +265,16 @@ script IllustratedLoadingLogic extends Logic
 	method void SetProgress(number value)
 		-- Keep loading artwork fixed; exclude this strip's transparent side margins from the ratio.
 		local ratio = math.max(0, math.min(1, value))
+		if self.Mode ~= "" then ratio = math.max(self.Progress, ratio) end
 		self.Progress = ratio
 		-- Reveal the fixed artwork instead of stretching its transparent margins with progress.
 		_UIViewportLayoutLogic:FitLoadingChrome()
-		self.Bar.FillAmount = ratio
+		local fill = ratio
 		if self.Bar.ImageRUID.DataId == _PresentationAssetCatalogLogic:GetRuid("UI.LOADING.CHROME") then
-			self.Bar.FillAmount = (100 + 1972 * ratio) / 2172
+			fill = (100 + 1972 * ratio) / 2172
 		end
+		-- Resolve artwork compensation before publishing; native lookups can expose an intermediate frame.
+		self.Bar.FillAmount = fill
 		self.Bar.Entity.Enable = ratio > 0
 		self.Percent.Text = tostring(math.floor(ratio * 100)) .. "%"
 	end
@@ -407,7 +412,9 @@ script IllustratedLoadingLogic extends Logic
 			if self.Mode == "STARTUP" then
 				local ready = self.AssetsReady and self.ContentReady and self.UIWarmReady
 					and not _UITransitionStatusLogic:IsBusy("STANDARD") and not _UITransitionStatusLogic:IsBusy("STYLE")
-				self:SetProgress(self:AdvanceStartupProgress(delta, ready))
+				local nextProgress = self:AdvanceStartupProgress(delta, ready)
+				local layoutReady = nextProgress >= 1 and _UILargeScreenLayoutLogic:FreezeSessionLayout(false)
+				self:SetProgress(layoutReady and nextProgress or math.min(0.99,nextProgress))
 				if self.Progress < 1 then return end
 			else
 				self:SetProgress(math.min(0.95, self.VisibleElapsed / hold * 0.9) + (self.ContentReady and 0.03 or 0))
@@ -421,7 +428,7 @@ script IllustratedLoadingLogic extends Logic
 				return
 			end
 			if _UITransitionStatusLogic:IsBusy("STANDARD") or _UITransitionStatusLogic:IsBusy("STYLE") then return end
-			if self.Mode == "STARTUP" and not _UILargeScreenLayoutLogic:FreezeSessionLayout() then return end
+			if self.Mode == "STARTUP" and not _UILargeScreenLayoutLogic:FreezeSessionLayout(false) then return end
 			self.Revealing = true
 			_UIViewportLayoutLogic:StopLoadingLayout()
 			if self.Mode == "STARTUP" then self.StartupBlackout.Enable = true end
@@ -462,6 +469,11 @@ script IllustratedLoadingLogic extends Logic
 		local recoveryAction = (reason == "TIMEOUT" or reason == "ASSET_FAILED") and self.QueuedAction or ""
 		local recoveryPayload = self.QueuedPayload
 		log("DE-LOADING END mode=" .. self.Mode .. " reason=" .. reason)
+		if self.Mode == "STARTUP" and reason ~= "SESSION_END" then
+			-- A slow first launch can end here by timeout before the normal reveal froze the layout.
+			-- Commit the device geometry now, before the home screen becomes visible.
+			_UILargeScreenLayoutLogic:FreezeSessionLayout(true)
+		end
 		self.Generation += 1
 		self.Mode = ""
 		self.Ticket = ""
@@ -474,7 +486,7 @@ script IllustratedLoadingLogic extends Logic
 		_UITransitionStatusLogic:SetBusy("ILLUSTRATED", false)
 		if recoveryAction ~= "" then _UIScreenStateLogic:Navigate(recoveryAction, recoveryPayload) end
 		if expeditionLoading and reason ~= "SESSION_END" and reason ~= "SUPERSEDED" then
-			_GameAudioPresentationLogic:RefreshMusic()
+			_BGMStateLogic:SetLoadingMode("")
 		end
 	end
 

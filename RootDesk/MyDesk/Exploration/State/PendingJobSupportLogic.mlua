@@ -44,7 +44,7 @@ script PendingJobSupportLogic extends Logic
 	method table SupportPersistAutoJob(Entity ownerEntity, table pendingJobs, table data,
 			table frozenSnapshot, string jobId, string dispatchStorageKey, string clientActionId, string energyOperationId,
 			integer nowUtcMs, string squadId, table active, table dungeon, string directive, string rewardMode,
-			integer jobSeed, table matchedRivals, integer eligibleRivalCount, any resources)
+			integer jobSeed, table matchedRivals, integer eligibleRivalCount, any resources, table equipmentReservation)
 		local resourcesHandle = resources
 		-- Stores the frozen snapshot and registers the claimable auto job.
 		local profileCode = ownerEntity.PlayerComponent ~= nil and (ownerEntity.PlayerComponent.ProfileCode or "") or ""
@@ -91,7 +91,8 @@ script PendingJobSupportLogic extends Logic
 		local jobKey = pendingJobs:AutoJobKey(squadId)
 		data.lastEphemeralClosure = nil
 		-- Live auto progress (regular and league) is RAM-only; the owner document keeps only a small header.
-		local ephemeral = self:SupportPrepareEphemeralAutoRuntime(pendingJobs, jsonSafeJob, session, jsonSafeFrozenSnapshot)
+		local ephemeral = self:SupportPrepareEphemeralAutoRuntime(pendingJobs, jsonSafeJob, session,
+			jsonSafeFrozenSnapshot, equipmentReservation)
 		if not ephemeral.ok then return { ok = false, code = ephemeral.code, mutated = false } end
 		data.jobs[jobKey] = ephemeral.header
 		log("DE-EPHEMERAL AUTO_HEADER_PREPARED run=" .. tostring(jsonSafeJob.jobId))
@@ -160,6 +161,7 @@ script PendingJobSupportLogic extends Logic
 		end
 		local active = squadValidation.active
 		local snapshots = squadValidation.snapshots
+		local equipmentReservation = squadValidation.equipmentReservation
 		-- Discriminator: only an explicit schema-v1 plan enables Family D. Raw catalog
 		-- BOSS/TREASURE (GetDirective ~= nil) must stay plan-less legacy scorers.
 		local normalizedPlan = _AutoExplorationPolicyCatalogLogic:NormalizeStrategyPlan(strategyPlan)
@@ -194,6 +196,9 @@ script PendingJobSupportLogic extends Logic
 			energyOperationId = "auto-energy:" .. clientActionId
 			local energy = resourcesHandle:ConsumeEnergy(energyOperationId, nowUtcMs)
 			if not energy.ok then return { ok = false, code = energy.code, mutated = false } end
+			if energy.mutated ~= true then
+				return { ok = false, code = "ACTION_ID_REUSED", mutated = false }
+			end
 		end
 		local dispatchStorageKey = "auto-dispatch:" .. jobId
 		local frozenSnapshot = self:SupportBuildAutoFrozenSnapshot(active, snapshots, rivalBuild.matchedRivals, dungeon,
@@ -217,7 +222,8 @@ script PendingJobSupportLogic extends Logic
 		_ExplorationTestOverrideLogic:ConsumeInvasion(invasionResources, frozenSnapshot.environmentSnapshot)
 		local persisted = self:SupportPersistAutoJob(ownerEntity, pendingJobs, data, frozenSnapshot, jobId,
 			dispatchStorageKey, clientActionId, energyOperationId, nowUtcMs, squadId, active, dungeon, directive,
-			rewardMode, rivalBuild.jobSeed, rivalBuild.matchedRivals, rivalBuild.eligibleRivalCount, resourcesHandle)
+			rewardMode, rivalBuild.jobSeed, rivalBuild.matchedRivals, rivalBuild.eligibleRivalCount,
+			resourcesHandle, equipmentReservation)
 		if not persisted.ok then return persisted end
 		return { ok = true, code = "OK", mutated = true, job = persisted.job, publicSnapshot = rivalBuild.publicSnapshot,
 			payloadJson = persisted.payloadJson, data = persisted.data,
@@ -267,7 +273,12 @@ script PendingJobSupportLogic extends Logic
 			end
 			table.insert(snapshots, snapshot)
 		end
-		return { ok = true, active = active, snapshots = snapshots }
+		local captured = self:SupportCaptureEquipmentReservation(pendingJobs.Entity, inventory,
+			activeMemberIds, active.squadId)
+		if not captured.ok then
+			return { ok = false, result = { ok = false, code = captured.code, mutated = false } }
+		end
+		return { ok = true, active = active, snapshots = snapshots, equipmentReservation = captured.reservation }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -373,6 +384,17 @@ script PendingJobSupportLogic extends Logic
 		if rule == nil then
 			return { ok = false, code = "JOB_KIND_INVALID", mutated = false }
 		end
+		local scoutCosts = nil
+		if kind == "SCOUT" and lifecycle.appliedOps[clientActionId] ~= true then
+			local policy = _PaidRandomPolicyLogic:GetView(pendingJobs.Entity)
+			local resourceData = resourcesHandle ~= nil and resourcesHandle:GetData() or nil
+			if resourceData == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+			local selected = _ScoutTicketPolicyLogic:SelectCost(resourceData.wallet, rule.costs, policy.paidAllowed)
+			if not selected.ok then
+				return { ok = false, code = selected.code, mutated = false }
+			end
+			scoutCosts = selected.costs
+		end
 		local result = _FacilityLogic:StartJob(lifecycle,
 			characters,
 			kind,
@@ -382,6 +404,7 @@ script PendingJobSupportLogic extends Logic
 		if not result.ok or result.duplicate then
 			return { ok = result.ok, code = result.code, mutated = false, lifecycle = lifecycle, job = result.job }
 		end
+		if scoutCosts ~= nil then result.job.costSnapshot = scoutCosts end
 		-- Each new job owns its full cost, even after the bounded start receipt expires.
 		-- This used to be three classify-then-charge blocks with three rollbacks; the ledger decides
 		-- routing and proves affordability across every store before it writes, so there is one
@@ -418,6 +441,30 @@ script PendingJobSupportLogic extends Logic
 			string clientActionId, any characterData, any resources, any inventory)
 		-- Requires one inherited skill, then starts the instructor retirement job.
 		local data = dataIn
+		local lifecycle = pendingJobs:EnsureLifecycle()
+		if lifecycle == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		-- A bounded receipt can expire while the job remains. Bind retries to the
+		-- original selection, not legacySkillId, which a catalog migration may change.
+		local matchedJob = nil
+		for _, job in pairs(lifecycle.jobs or {}) do
+			if type(job) == "table" and job.retirementStartOperationId == clientActionId then
+				if matchedJob ~= nil or job.kind ~= "RETIRE" or job.characterId ~= characterId
+					or job.retirementStartSkillId ~= legacySkillId then
+					return { ok = false, code = "RETIREMENT_REQUEST_CONFLICT", mutated = false }
+				end
+				matchedJob = job
+			end
+		end
+		if matchedJob ~= nil then
+			return { ok = true, code = "OK", mutated = false, lifecycle = lifecycle,
+				job = matchedJob, duplicate = true }
+		end
+		if lifecycle.appliedOps[clientActionId] == true then
+			-- Older receipts have no target binding and cannot prove this retry.
+			return { ok = false, code = "RETIREMENT_RECEIPT_UNBOUND", mutated = false }
+		end
 		local characterDataHandle = characterData
 		local character = characterDataHandle:FindCharacter(characterId)
 		if character == nil then
@@ -433,6 +480,8 @@ script PendingJobSupportLogic extends Logic
 			return result
 		end
 		result.job.retirementRewardKind = "INSTRUCTOR"
+		result.job.retirementStartOperationId = clientActionId
+		result.job.retirementStartSkillId = legacySkillId
 		result.job.legacySkillId = candidate.skillId
 		result.job.legacySkillLevel = candidate.legacyLevel
 		result.job.legacySource = candidate.source
@@ -464,6 +513,9 @@ script PendingJobSupportLogic extends Logic
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
 		local requestedJob = lifecycle.jobs ~= nil and lifecycle.jobs[jobId] or nil
+		local policyCode = requestedJob ~= nil and requestedJob.kind == "SCOUT"
+			and _PaidRandomPolicyLogic:CheckScoutJob(ownerEntity, requestedJob, false) or "OK"
+		if policyCode ~= "OK" then return { ok = false, code = policyCode, mutated = false, lifecycle = lifecycle } end
 		local scoutClaimable = requestedJob ~= nil and requestedJob.kind == "SCOUT"
 				and (requestedJob.state == "READY"
 				or (requestedJob.state == "RUNNING"
@@ -794,20 +846,21 @@ script PendingJobSupportLogic extends Logic
 		if resourceData == nil or resourceData.wallet == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
-		if (resourceData.wallet[acceleration.itemId] or 0) < acceleration.itemAmount then
-			return { ok = false, code = "RESOURCE_LOW_" .. acceleration.itemId, mutated = false, job = job }
-		end
-		local cost = {}
-		cost[acceleration.itemId] = acceleration.itemAmount
-		local spent = resourcesHandle:SpendWalletOnce("promotion-speed-cost:" .. clientActionId, cost)
+		local cost = _PaidRandomConsumablePolicyLogic:SelectCost(resourceData.wallet,
+			acceleration.itemId, acceleration.itemAmount, true)
+		if not cost.ok then return {ok=false,code=cost.code,mutated=false,job=job} end
+		local spent = resourcesHandle:SpendWalletOnce("promotion-speed-cost:" .. clientActionId, cost.costs)
 		if not spent.ok then
 			return { ok = false, code = spent.code, mutated = false, job = job }
 		end
-		job.completeAtUtcMs = math.max(nowUtcMs, (job.completeAtUtcMs or nowUtcMs) - acceleration.reductionMs)
-		if job.completeAtUtcMs <= nowUtcMs then
-			job.state = "READY"
+		if spent.mutated ~= true then
+			return { ok = false, code = "OPERATION_ID_REUSED", mutated = false, job = job }
 		end
+		-- One Time Accelerator completes the job, regardless of its remaining duration.
+		job.completeAtUtcMs = nowUtcMs
+		job.state = "READY"
 		job.promotionAcceleratorUses = (job.promotionAcceleratorUses or 0) + 1
+		job.promotionAcceleratorCostSnapshot = cost.costs
 		lifecycle.appliedOps[operationKey] = jobId
 		data.lifecycle = lifecycle
 		data.dataVersion = (data.dataVersion or 1) + 1
@@ -875,8 +928,68 @@ script PendingJobSupportLogic extends Logic
 	method table SupportEnsureEphemeralAutoRuntimeState(table pendingJobs)
 		if pendingJobs._T == nil then pendingJobs._T = {} end
 		if pendingJobs._T.ephemeralAutoRuns == nil then pendingJobs._T.ephemeralAutoRuns = {} end
+		if isvalid(pendingJobs.Entity) then
+			_ExplorationEquipmentReservationDomainLogic:Attach(pendingJobs.Entity.Id, "AUTO", pendingJobs._T.ephemeralAutoRuns)
+		end
 		if pendingJobs._T.ephemeralAutoDrafts == nil then pendingJobs._T.ephemeralAutoDrafts = {} end
 		return pendingJobs._T
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportCaptureEquipmentReservation(Entity ownerEntity, PlayerInventoryComponent inventory,
+			table memberIds, string squadId)
+		if ownerEntity == nil or inventory == nil or type(memberIds) ~= "table" or squadId == "" then
+			return { ok = false, code = "EQUIPMENT_RESERVATION_INVALID" }
+		end
+		local data = inventory:GetData()
+		local runState = _ExplorationEquipmentReservationDomainLogic:GetViews(ownerEntity.Id)
+		if type(data) ~= "table" or type(data.items) ~= "table"
+			or type(data.equippedByCharacter) ~= "table" or runState == nil then
+			return { ok = false, code = "DOMAIN_MISSING" }
+		end
+		local reservation = { squadId = squadId, memberIds = {}, itemIdsByMember = {} }
+		for _, memberId in ipairs(memberIds) do
+			if type(memberId) ~= "string" or memberId == "" then
+				return { ok = false, code = "EQUIPMENT_RESERVATION_INVALID" }
+			end
+			table.insert(reservation.memberIds, memberId)
+			local ids = {}
+			local slots = data.equippedByCharacter[memberId] or {}
+			for _, itemId in ipairs({ slots.weapon or "", slots.armor or "", slots.accessory or "" }) do
+				local item = itemId ~= "" and data.items[itemId] or nil
+				if _InventoryEquipmentBindingPolicyLogic:IsValidEquippedItem(item, memberId)
+					and item.bonuses ~= nil then
+					local check = _ExplorationEquipmentReservationDomainLogic:Check(ownerEntity.Id, itemId, memberId)
+					if not check.ok then return { ok = false, code = check.code } end
+					table.insert(ids, itemId)
+				end
+			end
+			reservation.itemIdsByMember[memberId] = ids
+		end
+		return { ok = true, code = "OK", reservation = reservation }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportCopyEquipmentReservation(table reservation, table memberIds, string squadId)
+		if type(reservation) ~= "table" or reservation.squadId ~= squadId
+			or type(reservation.memberIds) ~= "table" or type(reservation.itemIdsByMember) ~= "table"
+			or type(memberIds) ~= "table" or #reservation.memberIds ~= #memberIds then return nil end
+		local copy = { squadId = squadId, memberIds = {}, itemIdsByMember = {} }
+		local seen = {}
+		for index, memberId in ipairs(memberIds) do
+			local ids = reservation.itemIdsByMember[memberId]
+			if type(memberId) ~= "string" or memberId == "" or seen[memberId]
+				or reservation.memberIds[index] ~= memberId or type(ids) ~= "table" then return nil end
+			seen[memberId] = true
+			table.insert(copy.memberIds, memberId)
+			local copiedIds = {}
+			for _, itemId in ipairs(ids) do
+				if type(itemId) ~= "string" or itemId == "" then return nil end
+				table.insert(copiedIds, itemId)
+			end
+			copy.itemIdsByMember[memberId] = copiedIds
+		end
+		return copy
 	end
 
 	@ExecSpace("ServerOnly")
@@ -944,10 +1057,12 @@ script PendingJobSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportPrepareEphemeralAutoRuntime(table pendingJobs, table jobIn, table sessionIn, table frozenIn)
-		local job = _MasterDataValueLogic:CopyJsonSafe(jobIn)
-		local session = _MasterDataValueLogic:CopyJsonSafe(sessionIn)
-		local frozen = _MasterDataValueLogic:CopyJsonSafe(frozenIn)
+	method table SupportPrepareEphemeralAutoRuntime(table pendingJobs, table jobIn, table sessionIn,
+			table frozenIn, table reservationIn)
+		-- These are live RAM copies: keep empty combat collections until the header/storage projection.
+		local job = _MasterDataValueLogic:CopyValue(jobIn)
+		local session = _MasterDataValueLogic:CopyValue(sessionIn)
+		local frozen = _MasterDataValueLogic:CopyValue(frozenIn)
 		if job == nil or session == nil or frozen == nil or session.jobId ~= job.jobId then return { ok = false, code = "EPHEMERAL_AUTO_RUNTIME_INVALID" } end
 		job.storageModel = "EPHEMERAL_RUN_V1" job.originMode = "LIVE_AUTO" job.currentMode = "LIVE_AUTO"
 		job.headerRevision = job.headerRevision or 1
@@ -955,10 +1070,14 @@ script PendingJobSupportLogic extends Logic
 		job.liveCheckpoint = nil job.dispatchStorageKey = ""
 		local header = self:SupportBuildEphemeralAutoHeader(job)
 		if header == nil then return { ok = false, code = "EPHEMERAL_AUTO_HEADER_INVALID" } end
+		local reservation = self:SupportCopyEquipmentReservation(reservationIn,
+			job.snapshot.memberIds, job.snapshot.squadId)
+		if reservation == nil then return { ok = false, code = "EQUIPMENT_RESERVATION_INVALID" } end
 		local state = self:SupportEnsureEphemeralAutoRuntimeState(pendingJobs)
 		local token = {}
 		state.ephemeralAutoDrafts[job.jobId] = { token = token, job = job, session = session,
-			frozen = frozen, mode = "LIVE_AUTO", takeoverRequested = false }
+			frozen = frozen, mode = "LIVE_AUTO", takeoverRequested = false,
+			equipmentReservation = reservation }
 		return { ok = true, code = "OK", token = token, header = header }
 	end
 

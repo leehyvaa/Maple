@@ -210,6 +210,10 @@ script SkillGrowthRuleCatalogLogic extends Logic
 			if rule.slotCount ~= index or rule.slotCount > systemRules.MAX_SKILL_SLOTS then
 				return _ValidationResultLogic:FailFalse("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSlotUnlockData", 0, "")
 			end
+			-- The top slot is universal: an ULTIMATE-grade active skill can only live there.
+			if rule.topAllowed and not rule.activeAllowed then
+				return _ValidationResultLogic:FailFalse("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSlotUnlockData", 0, "")
+			end
 			slotPermissions[index] = { slotIndex = index,
 				activeAllowed = rule.activeAllowed, topAllowed = rule.topAllowed }
 			if rule.activeAllowed then

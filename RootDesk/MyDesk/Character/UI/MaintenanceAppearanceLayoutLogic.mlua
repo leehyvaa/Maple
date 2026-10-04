@@ -186,19 +186,22 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 			if i~=nil then
 				local original=saved[fields[i]] or (i==10 and "NONE" or 0)
 				if i==10 and original=="" then original="NONE" end
-				tab.TextGUIRendererComponent.Text=labels[i]..(values[i]~=original and " ?" or "")
+				-- Changed-part bullet; b53f696f lost it to an encoding round-trip and every edited tab read "헤어 ?".
+				tab.TextGUIRendererComponent.Text=labels[i]..(values[i]~=original and " •" or "")
+				-- Drop the tint transition before toggling Enable: disabling under ColorTint during the first (loading)
+				-- render and switching to None afterwards froze the grey disabled tint on the tab parts.
+				tab.ButtonComponent.Transition=TransitionType.None
 				tab.ButtonComponent.Enable=not busy
 				tab.SpriteGUIRendererComponent.Color=Color.white
-				tab.SpriteGUIRendererComponent.ImageRUID=DataRef(_PresentationAssetCatalogLogic:GetRuid(
+				tab.SpriteGUIRendererComponent.ImageRUID=DataRef(_SlicedButtonPresentationLogic:SkinRuid(tab,
 					i==self.Category and "UI.BLUE_SOFT_TAB.SELECTED" or "UI.BLUE_SOFT_TAB.AVAILABLE"))
-				tab.ButtonComponent.Transition=TransitionType.None
 			end
 		end
 		for group,key in ipairs({"basic","clothes","accessories"}) do
 			local button=self:Control("AppearanceLayout/CategoryGroups/Group"..tostring(group))
 			button.TextGUIRendererComponent.Text=_PresentationCopyCatalogLogic:Text("ui.character.appearance.group."..key)
 			button.SpriteGUIRendererComponent.Color=Color.white
-			button.SpriteGUIRendererComponent.ImageRUID=DataRef(_PresentationAssetCatalogLogic:GetRuid(
+			button.SpriteGUIRendererComponent.ImageRUID=DataRef(_SlicedButtonPresentationLogic:SkinRuid(button,
 				group==self.CategoryGroup and "UI.BLUE_SOFT_TAB.SELECTED" or "UI.BLUE_SOFT_TAB.AVAILABLE"))
 			button.ButtonComponent.Transition=TransitionType.None
 			button.ButtonComponent.Enable=not busy
@@ -210,7 +213,7 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 			local button=self:Control("AppearanceLayout/"..name)
 			local selected=(name=="Current")==self.CurrentPreview
 			button.SpriteGUIRendererComponent.Color=Color.white
-			button.SpriteGUIRendererComponent.ImageRUID=DataRef(_PresentationAssetCatalogLogic:GetRuid(
+			button.SpriteGUIRendererComponent.ImageRUID=DataRef(_SlicedButtonPresentationLogic:SkinRuid(button,
 				selected and "UI.BLUE_SOFT_TAB.SELECTED" or "UI.BLUE_SOFT_TAB.AVAILABLE"))
 			button.ButtonComponent.Transition=TransitionType.None
 			button.ButtonComponent.Enable=not busy
@@ -366,7 +369,7 @@ script MaintenanceAppearanceLayoutLogic extends Logic
 			button.TextGUIRendererComponent.Text=_PresentationCopyCatalogLogic:Text("ui.character.preset.slot")
 				..tostring(slot).."\n".._PresentationCopyCatalogLogic:Text(entry==nil and "ui.character.preset.empty"
 					or (entry.available==true and "ui.character.preset.saved" or "ui.character.preset.unavailable"))
-			button.SpriteGUIRendererComponent.ImageRUID=DataRef(_PresentationAssetCatalogLogic:GetRuid(
+			button.SpriteGUIRendererComponent.ImageRUID=DataRef(_SlicedButtonPresentationLogic:SkinRuid(button,
 				slot==self.PresetSlot and "UI.BLUE_SOFT_TAB.SELECTED" or "UI.BLUE_SOFT_TAB.AVAILABLE"))
 			button.ButtonComponent.Enable=not busy
 		end

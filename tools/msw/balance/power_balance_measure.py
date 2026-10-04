@@ -33,6 +33,29 @@ def stripped_build(style, budget):
     return b
 
 
+def effective_parameters(row):
+    """Read authored V2 combat metadata without falling back to stale fields."""
+    parameters = json.loads(row["parametersJson"])
+    return {**parameters, **parameters.get("v2", {})}
+
+
+def has_status(parameters, status):
+    """Find a legacy status or an authored, possibly nested V2 operation."""
+    if parameters.get("status") == status:
+        return True
+    def visit(value):
+        if isinstance(value, list):
+            return any(visit(child) for child in value)
+        if not isinstance(value, dict):
+            return False
+        if value.get("op") == "CONTROL" and value.get("kind") == status:
+            return True
+        if status == "SLOW" and value.get("op") == "STAT" and value.get("field") == "moveSpeed" and value.get("bp", 0) < 0:
+            return True
+        return any(visit(child) for child in value.values() if isinstance(child, (list, dict)))
+    return visit(parameters.get("ops", []))
+
+
 class CapacityMeter:
     def __init__(self, source, work):
         self.source = Path(source)
@@ -60,33 +83,37 @@ class CapacityMeter:
         self.prepared = {}
         self.reference_specs = {}
         designer = Designer(self.host, {"design_seed": 20260927})
-        skills = [(r, json.loads(r["parametersJson"])) for r in designer.skills
+        skills = [(r, effective_parameters(r)) for r in designer.skills
                   if r["kind"] == "ACTIVE" and r["grade"] in ("COMMON", "RARE", "EPIC")]
 
-        def threat_build(style, budget, predicate):
-            available = sorted((r for r, p in skills if predicate(p)), key=lambda r: r["skillId"])
+        def threat_build(style, budget, element=""):
+            damage_type = "PHYSICAL" if style == "physical" else "MAGICAL"
+            status = "STUN" if style == "physical" else "SLOW"
+            candidates = [(r, p) for r, p in skills
+                          if p.get("damageType") == damage_type and p.get("coefficientBp", 0) > 0]
+            available = sorted(candidates, key=lambda pair: (
+                budget == 20 and not has_status(pair[1], status),
+                bool(element) and pair[1].get("element", "") != element,
+                pair[0]["skillId"]))
             if not available: raise ValueError(f"Missing authored threat fixture: {style}/{budget}")
-            result = designer.place(stripped_build(style, budget), available[0]["skillId"])
-            if result is None: raise ValueError("Illegal threat fixture: " + available[0]["skillId"])
-            return result, available[0]["skillId"]
+            for row, parameters in available:
+                result = designer.place(stripped_build(style, budget), row["skillId"])
+                if result is None:
+                    continue
+                if element and parameters.get("element", "") != element:
+                    weapons = [r for r in self.host.rows("EquipmentCatalogData") if r["enabled"] == "true"
+                               and r["slot"] == "WEAPON" and r["element"] == element.lower()]
+                    if not weapons: raise ValueError("No authored elemental weapon threat: " + element)
+                    weapon = min(weapons, key=lambda r: (r["damageType"] != style, int(r["level"]), r["templateId"]))
+                    result["equipment"]["weapon"] = weapon["templateId"]
+                return result, row["skillId"]
+            raise ValueError("No legal authored threat fixture")
 
         for style, budget in CONTEXTS:
             context = f"{style}-{budget}"
             element = {10: "FIRE", 20: "ICE", 30: "WIND" if style == "physical" else "EARTH"}[budget]
-            physical, physical_id = threat_build("physical", budget,
-                lambda p: p.get("damageType") == "PHYSICAL" and p.get("coefficientBp", 0) > 0
-                          and (budget != 20 or p.get("status") == "STUN"))
-            magical, magic_id = threat_build("magic", budget,
-                lambda p: p.get("damageType") == "MAGICAL" and p.get("element") == ("" if element == "EARTH" else element)
-                          and p.get("coefficientBp", 0) > 0 and (budget != 20 or p.get("status") == "SLOW"))
-            if element == "EARTH":
-                # No authored monster strike has EARTH in this source. Exercise
-                # that resistance with an existing EARTH weapon, not an invented skill.
-                weapons = [r for r in self.host.rows("EquipmentCatalogData") if r["enabled"] == "true"
-                           and r["slot"] == "WEAPON" and r["element"] == "earth"]
-                if not weapons: raise ValueError("No authored EARTH weapon threat")
-                weapon = min(weapons, key=lambda r: (r["damageType"] != "magic", int(r["level"]), r["templateId"]))
-                magical["equipment"]["weapon"] = weapon["templateId"]
+            physical, physical_id = threat_build("physical", budget)
+            magical, magic_id = threat_build("magic", budget, element)
             self.companions[context] = [self.host.freeze(b, omit_unique=True) for b in (physical, magical)]
             self.threats[context] = {"physical": physical_id, "magical": magic_id, "element": element,
                                     "magical_weapon": magical["equipment"]["weapon"]}

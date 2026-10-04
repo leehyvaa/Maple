@@ -56,6 +56,7 @@ script MagicEngravingUILogic extends Logic
 	property ButtonComponent ScrollSlotButton = "6f364b52-eec4-43e4-8a62-09f260ef32c8"
 	property SpriteGUIRendererComponent SelectedScrollIcon = "ad98410b-95ef-462a-83a7-3d3bfdb6b6fc"
 	property TextGUIRendererComponent SelectedScrollName = "fbb2e73b-4ee9-499a-b9ba-7edb150ec629"
+	property TextGUIRendererComponent SelectedScrollOwnedText = "bdce40fa-5ce0-4db0-9dfd-e14f21a02ac2"
 	property TextGUIRendererComponent SelectedScrollDesc = "1aa63194-d813-4a6e-904f-bb3467a837c8"
 	property ButtonComponent ExecuteChangeButton = "8f05f7f2-6365-406b-bc4c-a4b1384aef35"
 
@@ -224,6 +225,10 @@ script MagicEngravingUILogic extends Logic
 		end
 
 		if envelope.ok ~= true then
+			if _RandomConsumablePresentationLogic:NotifyFailure(envelope.code, self.Snapshot) then
+				if isvalid(self.StatusText) then self.StatusText.Text = "" end
+				return
+			end
 			if isvalid(self.StatusText) then
 				local code = envelope.code or "ERROR"
 				self.StatusText.Text = self:ErrorMessage(code)
@@ -261,6 +266,9 @@ script MagicEngravingUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string ErrorMessage(string code)
+		-- A server-side policy refusal takes precedence over ordinary resource shortage copy.
+		if code == "PAID_RANDOM_FREE_REQUIRED" then return _PresentationCopyCatalogLogic:Text("ui.random.free_required") end
+		if code == "PAID_RANDOM_POLICY_UNAVAILABLE" then return _PresentationCopyCatalogLogic:Text("ui.random.policy_unavailable") end
 		if code == "INHERIT_ITEM_BUSY" then return _PresentationCopyCatalogLogic:Text("ui.engraving.inherit.error_item_busy")
 		elseif code == "INHERIT_EMPTY" then return _PresentationCopyCatalogLogic:Text("ui.engraving.inherit.error_empty")
 		elseif code == "INHERIT_LEVEL_OR_SLOT" then return _PresentationCopyCatalogLogic:Text("ui.engraving.inherit.error_level_or_slot")
@@ -319,7 +327,7 @@ script MagicEngravingUILogic extends Logic
 		end
 
 		if payload ~= nil and (payload.itemId or "") ~= "" then
-			local itemKind = string.lower(payload.itemId)
+			local itemKind = _PaidRandomConsumablePolicyLogic:BaseId(string.lower(payload.itemId))
 			if itemKind == "engraving_refine_stone" then
 				self.PendingItemKind = "REFINE"
 			else
@@ -361,6 +369,14 @@ script MagicEngravingUILogic extends Logic
 			if not _UIScreenRequestSessionLogic:Track(self.RequestSession, "GetEngravingData", actionId) then return end
 			_GameRequestBridgeSessionLogic:RequestScreenData(bridge, "ENGRAVING", actionId)
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnRandomPolicyChanged(UIPresentationEvent event)
+		-- Retry through the screen's existing correlated read after asynchronous policy resolution.
+		if event.Topic == "COMMERCE" and event.Action == "POLICY_CHANGED"
+			and isvalid(self.ScreenRoot) and self.ScreenRoot.Enable then self:FetchSnapshotAndRefresh() end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -488,10 +504,11 @@ script MagicEngravingUILogic extends Logic
 		end
 		local stackables = self.Snapshot.inventory.stackables
 		local skillRules = self.Snapshot.skillRules or {}
-		if (stackables["engraving_scroll_chaos"] or 0) > 0 then
+		local chaosCount = _PaidRandomConsumablePolicyLogic:Counts(stackables, "engraving_scroll_chaos").total
+		if chaosCount > 0 then
 			table.insert(list, {
 				itemId = "engraving_scroll_chaos",
-				count = stackables["engraving_scroll_chaos"],
+				count = chaosCount,
 				info = _MagicEngravingPresenterLogic:FormatScrollInfo("engraving_scroll_chaos", skillRules)
 			})
 		end
@@ -642,20 +659,29 @@ script MagicEngravingUILogic extends Logic
 		end
 
 		if self.ActionViewMode == "CHANGE" then
+			if isvalid(self.ExecuteChangeButton) then
+				self.ExecuteChangeButton.Enable = selectedItem ~= nil
+					and (_PaidRandomConsumablePolicyLogic:Available(self.Snapshot, "engraving_scroll_chaos") > 0
+						or _RandomConsumablePresentationLogic:CanExplainRestriction(self.Snapshot, "engraving_scroll_chaos"))
+			end
 			if isvalid(self.ActionHeaderTitle) then self.ActionHeaderTitle.Text = "ui.engraving.action_change_title" end
 			if isvalid(self.OptionChangeGroup) then self.OptionChangeGroup.Enable = true end
 			if isvalid(self.RefineGroup) then self.RefineGroup.Enable = false end
 
 			if (self.SelectedScrollItemId or "") ~= "" then
 				local scrollInfo = _MagicEngravingPresenterLogic:FormatScrollInfo(self.SelectedScrollItemId, skillRules)
-				if isvalid(self.SelectedScrollName) then self.SelectedScrollName.Text = scrollInfo.name end
+				if isvalid(self.SelectedScrollName) then self.SelectedScrollName.Text = _PresentationCopyCatalogLogic:Text("ui.random.consume_one") end
 				if isvalid(self.SelectedScrollDesc) then self.SelectedScrollDesc.Text = scrollInfo.desc end
+				if isvalid(self.SelectedScrollOwnedText) then
+					self.SelectedScrollOwnedText.Text = _RandomConsumablePresentationLogic:CountsText(self.Snapshot, self.SelectedScrollItemId)
+				end
 				if isvalid(self.SelectedScrollIcon) then
 					self.SelectedScrollIcon.ImageRUID = scrollInfo.icon or ""
 					self.SelectedScrollIcon.Color = Color(1, 1, 1, 1)
 					self.SelectedScrollIcon.Entity.Enable = true
 				end
 			else
+				if isvalid(self.SelectedScrollOwnedText) then self.SelectedScrollOwnedText.Text = "" end
 				if isvalid(self.SelectedScrollName) then self.SelectedScrollName.Text = _PresentationCopyCatalogLogic:Text("ui.engraving.scroll_select_prompt") end
 				if isvalid(self.SelectedScrollDesc) then self.SelectedScrollDesc.Text = _PresentationCopyCatalogLogic:Text("ui.engraving.scroll_select_desc") end
 				if isvalid(self.SelectedScrollIcon) then self.SelectedScrollIcon.Entity.Enable = false end
@@ -664,10 +690,15 @@ script MagicEngravingUILogic extends Logic
 			if isvalid(self.ActionHeaderTitle) then self.ActionHeaderTitle.Text = "ui.engraving.action_refine_title" end
 			if isvalid(self.OptionChangeGroup) then self.OptionChangeGroup.Enable = false end
 			if isvalid(self.RefineGroup) then self.RefineGroup.Enable = true end
+			self:RenderRefineCost()
 
-			local stoneBalance = self.Snapshot.inventory ~= nil and self.Snapshot.inventory.stackables ~= nil and (self.Snapshot.inventory.stackables["engraving_refine_stone"] or 0) or 0
+			local stoneBalance = _PaidRandomConsumablePolicyLogic:Available(self.Snapshot, "engraving_refine_stone")
+			if isvalid(self.ExecuteRefineButton) then
+				self.ExecuteRefineButton.Enable = selectedItem ~= nil and formatted.occupied == true
+					and (stoneBalance > 0 or _RandomConsumablePresentationLogic:CanExplainRestriction(self.Snapshot, "engraving_refine_stone"))
+			end
 			if isvalid(self.StoneCountText) then
-				self.StoneCountText.Text = _PresentationCopyCatalogLogic:Text("ui.engraving.scroll_refine_name") .. ": 1 / " .. tostring(stoneBalance)
+				self.StoneCountText.Text = _RandomConsumablePresentationLogic:CountsText(self.Snapshot, "engraving_refine_stone")
 			end
 			if isvalid(self.StoneIcon) then
 				self.StoneIcon.Color = Color(1, 1, 1, 1)
@@ -731,11 +762,23 @@ script MagicEngravingUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RenderRefineCost()
+		-- Show the selected server-projected price next to the Meso icon, including protection changes.
+		local label = _EntityService:GetEntityByPath("/ui/MagicEngravingUI/ScreenRoot/Window/ActionPanel/RefineGroup/GoldCostText")
+		if not isvalid(label) then return end
+		local rules = self.Snapshot ~= nil and self.Snapshot.skillRules or {}
+		local key = self.ProtectDowngrade and "protectedRefineGoldCost" or "refineGoldCost"
+		local cost = rules[key]
+		label.TextGUIRendererComponent.Text = type(cost) == "number" and tostring(math.floor(cost)) or ""
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ToggleProtectCheckbox()
 		self.ProtectDowngrade = not self.ProtectDowngrade
 		if isvalid(self.ProtectCheckmark) then
 			self.ProtectCheckmark.Entity.Enable = (self.ProtectDowngrade == true)
 		end
+		self:RenderRefineCost()
 	end
 
 	@ExecSpace("ClientOnly")

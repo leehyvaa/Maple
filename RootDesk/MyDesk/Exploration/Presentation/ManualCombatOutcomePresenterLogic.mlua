@@ -90,13 +90,19 @@ script ManualCombatOutcomePresenterLogic extends Logic
 		self:UseRun(runId)
 		self:CaptureOrigins(c)
 		self.Pending = nil
-		if result.replay.winner == "PARTY" then return end
+		if result.replay.preparation == true or result.replay.winner == "PARTY" then return end
+		local live = result.replay.streamMode == "LIVE"
+		local lost = result.replay.winner == "MONSTER" or result.replay.winner == "RIVAL"
+		if not live and not lost then return end
 		local manual = c.GetManual()
-		local defeat = manual ~= nil and manual.combatDefeat ~= nil and manual.combatDefeat.latest or nil
+		-- A live roster has no result yet; its current projection can describe an older battle.
+		local defeat = not live and manual ~= nil and manual.combatDefeat ~= nil and manual.combatDefeat.latest or nil
 		local party = c.GetPlayerParty()
 		local key = plan.ownedClientActionId or ""
 		if key == "" then key = "defeat:" .. tostring(party ~= nil and party.journalSequence or 0) end
-		self.Pending = { key = key, runId = runId, defeat = defeat, rows = {}, ready = false }
+		self.Pending = { key = key, runId = runId, defeat = defeat, rows = {}, ready = false,
+			live = live, confirmed = lost }
+		if live then return end
 		local payload = _HttpService:JSONDecode(plan.payloadJson)
 		if payload ~= nil and payload.replay ~= nil then
 			payload.replay.defeatPresentation = defeat
@@ -105,9 +111,24 @@ script ManualCombatOutcomePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ResolveReplayOutcome(table cue)
+		-- Confirms feedback only from the final END consumed by the current combat outro.
+		local pending = self.Pending
+		if pending == nil or pending.ready == true then return end
+		local lost = cue.winner == "MONSTER" or cue.winner == "RIVAL"
+		if not lost then
+			self.Pending = nil
+			log("DE-LOSS OUTCOME_DISCARDED winner=" .. tostring(cue.winner))
+			return
+		end
+		pending.confirmed = true
+		log("DE-LOSS OUTCOME_CONFIRMED winner=" .. tostring(cue.winner))
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ArmReturn()
 		-- Only the completed replay handoff releases the pending map feedback.
-		if self.Pending ~= nil then self.Pending.ready = true end
+		if self.Pending ~= nil and self.Pending.confirmed == true then self.Pending.ready = true end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -206,6 +227,11 @@ script ManualCombatOutcomePresenterLogic extends Logic
 			self.Pending = nil
 			if self.Seen[pending.key] ~= true then
 				self.Seen[pending.key] = true
+				if pending.live == true then
+					-- RESUME_MANUAL has now loaded the committed outcome of this live defeat.
+					local manual = c.GetManual()
+					pending.defeat = manual ~= nil and manual.combatDefeat ~= nil and manual.combatDefeat.latest or nil
+				end
 				if isvalid(self.Notice) then
 					local text = pending.defeat ~= nil and self:InjuryText(pending.defeat)
 						or _PresentationCopyCatalogLogic:Text("ui.manual.combat_outcome.loss_log")

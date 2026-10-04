@@ -11,7 +11,8 @@ from mlua_test_harness import create_harness
 class BGMGrowthRouteRegression(unittest.TestCase):
     def test_growth_summary_uses_result_without_masking_unknown_or_overlay_routes(self):
         h = create_harness()
-        h.load_class('BGMStateLogic', {'BuildRouteStateMaps', 'ResolveState', 'ApplyNavigation'})
+        h.load_class('BGMStateLogic', {'BuildRouteStateMaps', 'ResolveState', 'ApplyNavigation', 'ResolveMusic'})
+        h.load_class('AudioCueLogic', {'SetNavigationScreen'})
         h.lua.execute('''
             local music = _BGMStateLogic
             local warnings = {}
@@ -21,7 +22,11 @@ class BGMGrowthRouteRegression(unittest.TestCase):
             assert(music:ResolveState('OPEN_LEVEL_UP_SUMMARY', 'SKILL_CHOICE') == 'RESULT')
             assert(music:ResolveState('SHOW_EXPEDITION_LEVEL_UP', 'SKILL_CHOICE') == 'RESULT')
             assert(music:ResolveState('OPEN_REWARD_SUMMARY', 'REWARD_SUMMARY') == 'RESULT')
-            assert(music:ResolveState('OPEN_APPEARANCE', 'APPEARANCE') == 'MANAGEMENT')
+            assert(music:ResolveState('OPEN_APPEARANCE', 'APPEARANCE') == 'APPEARANCE')
+            music.CurrentState = 'APPEARANCE'
+            assert(music:ResolveState('OPEN_MEMBER_DETAIL', 'MEMBER_DETAIL') == 'MANAGEMENT')
+            assert(music:ResolveState('OPEN_MANAGEMENT', 'MANAGEMENT') == 'MANAGEMENT')
+            music.CurrentState = 'MANAGEMENT'
             assert(music:ResolveState('OPEN_RULE_CODEX', 'RULE_CODEX') == 'MANAGEMENT')
             assert(#warnings == 0)
             local applied = {}

@@ -1,0 +1,582 @@
+@Logic
+script OperatorAccountResetUILogic extends Logic
+	-- Display order of the checkbox grid. The server owns the canonical scope list and rejects unknown ids.
+	property table ScopeOrder = { "TUTORIAL", "PROFILE", "ROSTER", "INVENTORY", "CURRENCY", "PURCHASE",
+		"FACILITY", "RUNS", "PROGRESS", "MAIL", "LEAGUE", "MARKET" }
+	property string PageId = "OPS_ACCOUNT_RESET"
+	property string Root = "PageHost/ResetPage/"
+	property number RequestTimeoutSeconds = 0
+	property table Handlers = {}
+	property table Selected = {}
+	property boolean RiskAcknowledged = false
+	property string PreviewId = ""
+	property string ReviewedSignature = ""
+	property string ReviewedTarget = ""
+	property boolean HighRisk = false
+	property string OperationId = ""
+	property string PreviewRequest = ""
+	property string CommitRequest = ""
+	property string StatusRequest = ""
+	property string CancelRequest = ""
+	property number RequestAge = 0
+	property boolean Visible = false
+	property Entity AccountBlocker = "140552b5-db30-40e7-a2a9-3a93e8f267f6"
+	property TextGUIRendererComponent AccountBlockerText = "cf4b96de-1eca-4b8b-b633-f7c17889ae88"
+	property string BlockedOperationId = ""
+
+	@ExecSpace("ClientOnly")
+	method string C(string key)
+		-- Localized copy for the reset page.
+		return _PresentationCopyCatalogLogic:Text("ui.p2.admin2.reset." .. key)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string SafeId(string prefix)
+		-- Commit ids must pass the server operation-id rule: no colons.
+		return prefix .. "-" .. (string.gsub(_UtilLogic:NewGuid(), ":", ""))
+	end
+
+	@ExecSpace("ClientOnly")
+	method table Dependencies()
+		-- Mirrors the server rule so the checkboxes show what will be reset together. The server re-resolves.
+		return { ROSTER = { "RUNS", "FACILITY" }, INVENTORY = { "RUNS" } }
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Wire()
+		-- Connects the page buttons once per play session.
+		self.RequestTimeoutSeconds = _OperationsPolicyCatalogLogic:GetRules().OPS_UI_RESET_TIMEOUT_SECONDS
+		if next(self.Handlers) ~= nil then return end
+		local names = { "ReviewButton", "CommitButton", "StatusButton", "CancelButton", "RiskAck", "ScopeALL" }
+		for _, scope in ipairs(self.ScopeOrder) do table.insert(names, "Scope" .. scope) end
+		local handlers = {}
+		for _, name in ipairs(names) do
+			local entity = _OperatorWorkspaceViewSupportLogic:Control(self.Root .. name)
+			if isvalid(entity) then
+				local captured = name
+				handlers[name] = { entity = entity, connection = entity:ConnectEvent(ButtonClickEvent, function() self:OnAction(captured) end) }
+			end
+		end
+		self.Handlers = handlers
+		log("DE-OPS RESET_UI_WIRED controls=" .. tostring(#names))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- The reset blocker belongs to this connection, never a later play session.
+		_UIScreenStateLogic.AccountMaintenanceBlocked = false
+		self.BlockedOperationId = ""
+		if isvalid(self.AccountBlocker) then self.AccountBlocker.Enable = false end
+		for _, binding in pairs(self.Handlers) do
+			if binding ~= nil and isvalid(binding.entity) then binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection) end
+		end
+		self.Handlers = {}
+		self:ResetSession()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- A new session cannot inherit a target, approval, request or commit retry from its predecessor.
+		self.Selected = {}
+		self.RiskAcknowledged = false
+		self:ClearApproval()
+		self.OperationId = ""
+		self.PreviewRequest, self.CommitRequest, self.StatusRequest, self.CancelRequest = "", "", "", ""
+		self.RequestAge = 0
+		self.Visible = false
+		self._T.progressOperationId, self._T.progressStage = "", ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- A dropped reply only releases the button. A commit retried later reuses its id, so it cannot run twice.
+		if self.PreviewRequest == "" and self.CommitRequest == "" and self.StatusRequest == "" and self.CancelRequest == "" then return end
+		self.RequestAge += math.max(0, delta)
+		if self.RequestAge < self.RequestTimeoutSeconds then return end
+		self.RequestAge = 0
+		self.PreviewRequest = ""
+		self.StatusRequest = ""
+		self.CancelRequest = ""
+		if self.CommitRequest ~= "" then self._T.commitRetryId = self.CommitRequest end
+		self.CommitRequest = ""
+		self:SetError(self:C("timeout"))
+		self:Render()
+		log_warning("DE-OPS RESET_UI_TIMEOUT")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Enter()
+		-- Every visit starts unchecked and unapproved; a restored page never restores an approval.
+		self:Wire()
+		self._T.progressOperationId, self._T.progressStage = "", ""
+		self.Selected = {}
+		self.RiskAcknowledged = false
+		self:ClearApproval()
+		self.OperationId = ""
+		for _, name in ipairs({ "Target", "Reason", "CaseId", "Confirm" }) do _OperatorWorkspaceViewSupportLogic:SetInput(self.Root .. name, "") end
+		_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "TargetLabel", self:C("field_target"))
+		_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "ReasonLabel", self:C("field_reason"))
+		_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "CaseLabel", self:C("field_case"))
+		_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "ScopeLabel", self:C("field_scopes"))
+		_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "ConfirmLabel", self:C("field_confirm"))
+		_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "ReviewButton", self:C("review"))
+		_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "CommitButton", self:C("commit"))
+		_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "StatusButton", self:C("status"))
+		_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "CancelButton", self:C("cancel"))
+		_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "Body", self:C("idle_body"))
+		_OperatorWorkspaceViewSupportLogic:SetText("PageHint", self:C("hint"))
+		self:SetError("")
+		self:Render()
+		log("DE-OPS RESET_UI_ENTER")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetVisible(boolean visible)
+		-- The workspace reports page changes so this page never names its facade back.
+		self.Visible = visible
+	end
+
+	@ExecSpace("Client")
+	method void ReceiveProgress(string operationId, string profileCode, string stage, string code)
+		-- Server-only progress carries no account payload; a matching page retains its request correlation.
+		if self.RequestTimeoutSeconds <= 0 then
+			self.RequestTimeoutSeconds = _OperationsPolicyCatalogLogic:GetRules().OPS_UI_RESET_TIMEOUT_SECONDS
+		end
+		local labels = { BACKUP_IN_PROGRESS = "backup_in_progress", BACKUP_READY = "backup_ready",
+			BACKUP_READY_MAKER = "backup_ready_maker", BACKUP_FAILED = "backup_failed", PREPARATION_UNKNOWN = "preparation_unknown",
+			RESET_FINISHED = "reset_finished", RESET_FINISHED_MAKER = "reset_finished_maker" }
+		local key = labels[stage]
+		if key == nil then return end
+		local message = self:C(key)
+		if stage == "BACKUP_FAILED" and code ~= "" then message = message .. "\n" .. code end
+		local matching = self.OperationId == operationId or (self.CommitRequest ~= "" and self.ReviewedTarget == profileCode)
+		if self:IsVisible() and matching then
+			self.OperationId = operationId
+			self._T.progressOperationId, self._T.progressStage = operationId, stage
+			self.RequestAge = 0
+			_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "Body", message)
+			self:SetError("")
+		end
+		local player = _UserService.LocalPlayer
+		if isvalid(player) and player.PlayerComponent.ProfileCode == profileCode then
+			self:PresentAccountBlock(operationId, stage, message)
+			-- A reset success must not wait behind older toast messages before the disconnect delay.
+			_ToastPresenterLogic:Clear()
+			_ToastPresenterLogic:ShowText(message, {}, stage == "BACKUP_FAILED" and "ERROR" or "INFO",
+				"reset:" .. operationId .. ":" .. stage, stage == "BACKUP_IN_PROGRESS" and self.RequestTimeoutSeconds or 5)
+		end
+		log("DE-OPS RESET_UI_PROGRESS stage=" .. stage)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PresentAccountBlock(string operationId, string stage, string message)
+		-- Only server-addressed target progress controls this full-screen input barrier.
+		if stage == "BACKUP_IN_PROGRESS" then self.BlockedOperationId = operationId end
+		if self.BlockedOperationId ~= operationId then return end
+		local blocked = stage ~= "BACKUP_FAILED" and stage ~= "RESET_FINISHED_MAKER"
+		_UIScreenStateLogic.AccountMaintenanceBlocked = blocked
+		if isvalid(self.AccountBlocker) then self.AccountBlocker.Enable = blocked end
+		if isvalid(self.AccountBlockerText) then self.AccountBlockerText.Text = message end
+		_UIPresentationOverlayOrderLogic:EnsureGlobalOrder()
+		if not blocked then self.BlockedOperationId = "" end
+		log("DE-OPS RESET_INPUT_BLOCK active=" .. tostring(blocked) .. " stage=" .. stage)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsVisible()
+		return self.Visible
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean HasPendingRequest()
+		-- A reviewed plan and its in-flight request remain immutable until the reply or timeout.
+		return self.PreviewRequest ~= "" or self.CommitRequest ~= "" or self.StatusRequest ~= "" or self.CancelRequest ~= ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearApproval()
+		-- Any change after review discards the server plan; the next commit needs a new review.
+		self.PreviewId = ""
+		self.ReviewedSignature = ""
+		self.ReviewedTarget = ""
+		self.HighRisk = false
+		self._T.commitRetryId = ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetError(string text)
+		_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "ErrorText", text or "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string Field(string name)
+		local value = _OperatorWorkspaceViewSupportLogic:Input(self.Root .. name)
+		return string.match(value or "", "^%s*(.-)%s*$") or ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method table Forced()
+		-- Scopes pulled in by a checked parent.
+		local forced = {}
+		local dependencies = self:Dependencies()
+		for parent, children in pairs(dependencies) do
+			if self.Selected[parent] == true then
+				for _, child in ipairs(children) do forced[child] = true end
+			end
+		end
+		return forced
+	end
+
+	@ExecSpace("ClientOnly")
+	method table ChosenScopes()
+		local scopes = {}
+		for _, scope in ipairs(self.ScopeOrder) do
+			if self.Selected[scope] == true then table.insert(scopes, scope) end
+		end
+		return scopes
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean AllSelected()
+		for _, scope in ipairs(self.ScopeOrder) do
+			if self.Selected[scope] ~= true then return false end
+		end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method string Signature()
+		-- What the server plan was built from. Commit is refused locally when it no longer matches.
+		return self:Field("Target") .. "|" .. table.concat(self:ChosenScopes(), ",") .. "|" .. self:Field("Reason") .. "|" .. self:Field("CaseId")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ScopeNames(table scopes)
+		local names = {}
+		for _, scope in ipairs(scopes or {}) do table.insert(names, self:C("scope_" .. string.lower(tostring(scope)))) end
+		return table.concat(names, ", ")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PaintChoice(string name, boolean selected)
+		-- Preserve this page's slice-safe skin instead of replacing it with the navigation skin.
+		local entity = _OperatorWorkspaceViewSupportLogic:Control(self.Root .. name)
+		if not isvalid(entity) then return end
+		entity.SpriteGUIRendererComponent.Color = selected and Color(0.65, 0.85, 1, 1) or Color.white
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetActionAvailable(string name, boolean available)
+		-- Keep the action and its label visible while disabling only input until its prerequisite exists.
+		local entity = _OperatorWorkspaceViewSupportLogic:Control(self.Root .. name)
+		if not isvalid(entity) then return end
+		entity.Enable = true
+		entity.ButtonComponent.Enable = available
+		entity.SpriteGUIRendererComponent.Color = available and Color.white or Color(0.6, 0.6, 0.6, 1)
+		entity.TextGUIRendererComponent.FontColor = available and Color.white or Color(0.85, 0.85, 0.85, 1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Render()
+		-- Paints checkbox state; dependency-added scopes are marked as automatic.
+		local busy = self:HasPendingRequest()
+		local forced = self:Forced()
+		for _, scope in ipairs(self.ScopeOrder) do
+			local on = self.Selected[scope] == true or forced[scope] == true
+			local label = self:C("scope_" .. string.lower(scope))
+			if forced[scope] == true and self.Selected[scope] ~= true then label = label .. self:C("auto_suffix") end
+			_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "Scope" .. scope, (on and self:C("box_on") or self:C("box_off")) .. label)
+			self:PaintChoice("Scope" .. scope, on)
+			local choice = _OperatorWorkspaceViewSupportLogic:Control(self.Root .. "Scope" .. scope)
+			if isvalid(choice) and choice.ButtonComponent ~= nil then choice.ButtonComponent.Enable = not busy end
+		end
+		local all = self:AllSelected()
+		_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "ScopeALL", (all and self:C("box_on") or self:C("box_off")) .. self:C("scope_all"))
+		self:PaintChoice("ScopeALL", all)
+		local allChoice = _OperatorWorkspaceViewSupportLogic:Control(self.Root .. "ScopeALL")
+		if isvalid(allChoice) and allChoice.ButtonComponent ~= nil then allChoice.ButtonComponent.Enable = not busy end
+		for _, name in ipairs({ "Target", "Reason", "CaseId", "Confirm" }) do
+			local input = _OperatorWorkspaceViewSupportLogic:Control(self.Root .. name)
+			if isvalid(input) and input.TextGUIRendererInputComponent ~= nil then input.TextGUIRendererInputComponent.Enable = not busy end
+		end
+		local reviewed = self.PreviewId ~= ""
+		_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "RiskAck", not reviewed and self:C("need_review") or self.HighRisk
+			and ((self.RiskAcknowledged and self:C("box_on") or self:C("box_off")) .. self:C("risk_ack")) or self:C("risk_none"))
+		self:SetActionAvailable("RiskAck", reviewed and self.HighRisk and not busy)
+		if reviewed and self.HighRisk then self:PaintChoice("RiskAck", self.RiskAcknowledged) end
+		self:SetActionAvailable("ReviewButton", not busy)
+		self:SetActionAvailable("CommitButton", reviewed and not busy)
+		self:SetActionAvailable("StatusButton", self.OperationId ~= "" and not busy)
+		self:SetActionAvailable("CancelButton", self.OperationId ~= "" and not busy)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnAction(string name)
+		if not self:IsVisible() then return end
+		if self:HasPendingRequest() then return end
+		if name == "ScopeALL" then
+			local all = self:AllSelected()
+			for _, scope in ipairs(self.ScopeOrder) do self.Selected[scope] = not all end
+			self:OnSelectionChanged()
+			return
+		end
+		if string.sub(name, 1, 5) == "Scope" then
+			local scope = string.sub(name, 6)
+			self.Selected[scope] = self.Selected[scope] ~= true
+			self:OnSelectionChanged()
+			return
+		end
+		if name == "RiskAck" then
+			if self.HighRisk then self.RiskAcknowledged = not self.RiskAcknowledged end
+			self:Render()
+			return
+		end
+		if name == "ReviewButton" then self:Review() return end
+		if name == "CommitButton" then self:Commit() return end
+		if name == "StatusButton" then self:RequestStatus() return end
+		if name == "CancelButton" then self:RequestCancel() return end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnSelectionChanged()
+		-- A different checkbox set is a different plan.
+		if self.PreviewId ~= "" then
+			self:ClearApproval()
+			_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "Body", self:C("changed_after_review"))
+		end
+		self.RiskAcknowledged = false
+		self:SetError("")
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Review()
+		-- Asks the server for the plan and per-scope impact. Nothing is written here.
+		if self:HasPendingRequest() then self:SetError(self:C("pending")) return end
+		local target = self:Field("Target")
+		if target == "" then self:SetError(self:C("need_target")) return end
+		local scopes = self:ChosenScopes()
+		if #scopes == 0 then self:SetError(self:C("need_scope")) return end
+		if self:Field("Reason") == "" then self:SetError(self:C("need_reason")) return end
+		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
+		if bridge == nil then return end
+		self:ClearApproval()
+		self.RiskAcknowledged = false
+		self._T.pendingSignature = self:Signature()
+		self.PreviewRequest = self:SafeId("resetpv")
+		self.RequestAge = 0
+		self:SetError("")
+		_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "Body", self:C("reviewing"))
+		self:Render()
+		_GameRequestBridgeFeatureLogic:RequestPreviewOperatorAccountReset(bridge, _HttpService:JSONEncode({
+			targetProfileCode = target, scopes = scopes, reason = self:Field("Reason"), caseId = self:Field("CaseId") }), self.PreviewRequest)
+		log("DE-OPS RESET_UI_REVIEW scopes=" .. table.concat(scopes, ","))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Commit()
+		-- The typed ProfileCode is the confirmation; the server compares it again with its own plan.
+		if self:HasPendingRequest() then self:SetError(self:C("pending")) return end
+		if self.PreviewId == "" then self:SetError(self:C("need_review")) return end
+		if self:Signature() ~= self.ReviewedSignature then
+			self:ClearApproval()
+			self:Render()
+			self:SetError(self:C("changed_after_review"))
+			return
+		end
+		if self:Field("Confirm") ~= self.ReviewedTarget then self:SetError(self:C("confirm_mismatch")) return end
+		if self.HighRisk and not self.RiskAcknowledged then self:SetError(self:C("need_risk")) return end
+		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
+		if bridge == nil then return end
+		local retry = self._T.commitRetryId or ""
+		self.CommitRequest = retry ~= "" and retry or self:SafeId("reset")
+		self._T.commitRetryId = ""
+		self.RequestAge = 0
+		self:SetError(self:C("backup_preparing"))
+		self:Render()
+		_GameRequestBridgeFeatureLogic:RequestCommitOperatorAccountReset(bridge, _HttpService:JSONEncode({
+			previewId = self.PreviewId, confirmProfileCode = self:Field("Confirm"), acknowledgeHighRisk = self.HighRisk and self.RiskAcknowledged }), self.CommitRequest)
+		log("DE-OPS RESET_UI_COMMIT_SENT")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequestStatus()
+		if self.OperationId == "" or self:HasPendingRequest() then return end
+		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
+		if bridge == nil then return end
+		self.StatusRequest = self:SafeId("resetst")
+		self.RequestAge = 0
+		self:Render()
+		_GameRequestBridgeFeatureLogic:RequestResumeOperatorOperation(bridge, self.OperationId, self.StatusRequest)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequestCancel()
+		-- The server cancels only a job that has not started on the target.
+		if self.OperationId == "" or self:HasPendingRequest() then return end
+		local bridge = _OperatorWorkspaceViewSupportLogic:Bridge()
+		if bridge == nil then return end
+		self.CancelRequest = self:SafeId("resetcx")
+		self.RequestAge = 0
+		self:Render()
+		_GameRequestBridgeFeatureLogic:RequestCancelOperatorOperation(bridge, self.OperationId, self:C("cancel_reason"), self.CancelRequest)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string YesNo(boolean value)
+		return value and self:C("yes") or self:C("no")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string DescribeImpact(table impact)
+		-- One line per checked scope, from the server's read of stored data.
+		local lines = {}
+		local n = function(value) return tostring(math.floor(tonumber(value) or 0)) end
+		local add = function(key, ...) table.insert(lines, string.format(self:C(key), ...)) end
+		if type(impact.tutorial) == "table" then add("impact_tutorial", tostring(impact.tutorial.stepId), self:YesNo(impact.tutorial.completed == true)) end
+		if type(impact.profile) == "table" then add("impact_profile", tostring(impact.profile.expeditionName), n(impact.profile.level), n(impact.profile.ownedEmblems)) end
+		if type(impact.roster) == "table" then add("impact_roster", n(impact.roster.characters), n(impact.roster.squads)) end
+		if type(impact.inventory) == "table" then add("impact_inventory", n(impact.inventory.equipment), n(impact.inventory.stackableKinds)) end
+		if type(impact.currency) == "table" then add("impact_currency", n(impact.currency.gold), n(impact.currency.dimensionCrystal),
+			n(impact.currency.paidDimensionCrystal), n(impact.currency.walletKinds)) end
+		if type(impact.purchase) == "table" then add("impact_purchase", n(impact.purchase.receipts), n(impact.purchase.firstPurchaseClaims)) end
+		if type(impact.facility) == "table" then add("impact_facility", n(impact.facility.scout), n(impact.facility.clinic), n(impact.facility.academy), n(impact.facility.instructors)) end
+		if type(impact.runs) == "table" then add("impact_runs", tostring(impact.runs.activeRun), n(impact.runs.pendingJobs)) end
+		if type(impact.progress) == "table" then add("impact_progress", n(impact.progress.runHistory), n(impact.progress.quests), n(impact.progress.achievements)) end
+		if type(impact.mail) == "table" then
+			local queued = tonumber(impact.mail.queued) or -1
+			add("impact_mail", n(impact.mail.mailbox), queued < 0 and self:C("unknown") or n(queued))
+		end
+		if type(impact.league) == "table" then add("impact_league", self:YesNo(impact.league.hasSeason == true), self:YesNo(impact.league.diamondRoster == true)) end
+		if type(impact.market) == "table" then
+			if impact.market.unavailable == true then add("impact_market_unavailable")
+			else add("impact_market", n(impact.market.listings), n(impact.market.bids), n(impact.market.refunds), n(impact.market.acquisitions)) end
+		end
+		return table.concat(lines, "\n")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowPreview(table payload)
+		local impact = type(payload.impact) == "table" and payload.impact or {}
+		local lines = { string.format(self:C("preview_head"), tostring(payload.targetProfileCode), tostring(payload.expeditionName), self:ScopeNames(payload.scopes)) }
+		if type(payload.addedScopes) == "table" and #payload.addedScopes > 0 then
+			table.insert(lines, string.format(self:C("preview_added"), self:ScopeNames(payload.addedScopes)))
+		end
+		table.insert(lines, self:DescribeImpact(impact))
+		table.insert(lines, self:C(payload.backupMode == "COLLECTOR" and "backup_collector" or "backup_skipped") .. " " .. self:C(impact.online == true and "target_online" or "target_offline"))
+		if impact.paidRisk == true then table.insert(lines, self:C("paid_risk")) end
+		_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "Body", table.concat(lines, "\n"))
+	end
+
+	@ExecSpace("ClientOnly")
+	method string Reason(string code, table payload)
+		local known = { RESET_ALREADY_PENDING = true, BACKUP_TRANSPORT_DISABLED = true, PROFILE_CODE_INVALID = true, RESET_CONFIRM_MISMATCH = true,
+			RESET_RISK_NOT_ACKNOWLEDGED = true, PREVIEW_STALE = true, RESET_SCOPE_EMPTY = true, RESET_SCOPE_INVALID = true,
+			OPERATOR_FORBIDDEN = true, ACCOUNT_NOT_FOUND = true, TARGET_NOT_VERIFIED = true, RESET_ACCOUNT_NOT_VERIFIED = true }
+		if known[code] then
+			local text = self:C("reason_" .. string.lower(code))
+			if code == "RESET_ALREADY_PENDING" and payload ~= nil then text = string.format(text, tostring(payload.operationId or "")) end
+			return text
+		end
+		return _OperatorWorkspaceViewSupportLogic:Reason(code)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowOperation(table payload, boolean ok, string code)
+		-- Shows the job state as stored on the server; it never infers completion locally.
+		if payload ~= nil and (payload.operationId or "") ~= "" then self.OperationId = payload.operationId end
+		local stage = self._T.progressStage or ""
+		if code == "BACKUP_PENDING" and self._T.progressOperationId == self.OperationId
+			and (stage == "BACKUP_READY" or stage == "BACKUP_READY_MAKER" or stage == "BACKUP_FAILED" or stage == "PREPARATION_UNKNOWN"
+				or stage == "RESET_FINISHED" or stage == "RESET_FINISHED_MAKER") then
+			self:Render()
+			return
+		end
+		local state = payload ~= nil and tostring(payload.effectState or code or "") or tostring(code or "")
+		local states = { READY = true, BACKUP_PENDING = true, BACKUP_FAILED = true, WAITING_TARGET = true, EXECUTION_RESERVED = true, UNKNOWN = true, REVIEW_REQUIRED = true,
+			SHARED_CLEANUP_PENDING = true, EFFECT_COMMITTED_AUDIT_PENDING = true, COMPLETED = true, CANCELED = true }
+		local lines = { string.format(self:C("result_head"), self.OperationId, states[state] and self:C("state_" .. string.lower(state)) or state) }
+		local deliveries = { KICK_SCHEDULED = true, RELOGIN_REQUIRED = true, NEXT_LOGIN = true }
+		if payload ~= nil and deliveries[payload.delivery or ""] then table.insert(lines, self:C("delivery_" .. string.lower(payload.delivery))) end
+		if state == "WAITING_TARGET" and payload ~= nil and type(payload.backup) == "table" and (payload.backup.id or "") ~= ""
+			and (payload.delivery == "KICK_SCHEDULED" or payload.delivery == "RELOGIN_REQUIRED") then
+			table.insert(lines, self:C(payload.delivery == "RELOGIN_REQUIRED" and "backup_ready_maker" or "backup_ready"))
+		end
+		if payload ~= nil and type(payload.scopes) == "table" then table.insert(lines, string.format(self:C("result_scopes"), self:ScopeNames(payload.scopes))) end
+		if payload ~= nil and (payload.lastError or "") ~= "" then table.insert(lines, string.format(self:C("result_error"), tostring(payload.lastError))) end
+		if not ok then table.insert(lines, self:Reason(code, payload)) end
+		_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "Body", table.concat(lines, "\n"))
+		self:SetError("")
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnResetResult(UIPresentationEvent event)
+		-- Matches only this page's outstanding ids; the workspace handles its own on the same topic.
+		if event.Topic ~= "REQUEST_RESULT" then return end
+		local expected = { PreviewOperatorAccountReset = self.PreviewRequest, CommitOperatorAccountReset = self.CommitRequest,
+			ResumeOperatorOperation = self.StatusRequest, CancelOperatorOperation = self.CancelRequest }
+		local fields = { PreviewOperatorAccountReset = "PreviewRequest", CommitOperatorAccountReset = "CommitRequest",
+			ResumeOperatorOperation = "StatusRequest", CancelOperatorOperation = "CancelRequest" }
+		local field = fields[event.Action]
+		local id = expected[event.Action] or ""
+		if field == nil or id == "" then return end
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil or envelope.clientActionId ~= id then return end
+		if field == "PreviewRequest" then self.PreviewRequest = ""
+		elseif field == "CommitRequest" then self.CommitRequest = ""
+		elseif field == "StatusRequest" then self.StatusRequest = ""
+		else self.CancelRequest = "" end
+		self.RequestAge = 0
+		local payload = nil
+		if envelope.payloadJson ~= nil and envelope.payloadJson ~= "" then payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action) end
+		log("DE-OPS RESET_UI_RESULT action=" .. event.Action .. " ok=" .. tostring(envelope.ok) .. " code=" .. tostring(envelope.code))
+		if not self:IsVisible() then return end
+		-- Re-enable controls on every matched reply, including early stale-signature/error returns.
+		self:Render()
+		if field == "PreviewRequest" then
+			if envelope.ok and payload ~= nil and (payload.previewId or "") ~= "" then
+				if self:Signature() ~= self._T.pendingSignature then
+					_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "Body", self:C("changed_after_review"))
+					return
+				end
+				self.PreviewId = payload.previewId
+				self.ReviewedSignature = self._T.pendingSignature
+				self.ReviewedTarget = tostring(payload.targetProfileCode or "")
+				self.HighRisk = payload.highRisk == true
+				self:ShowPreview(payload)
+				self:SetError(self:C("confirm_hint"))
+			else
+				if payload ~= nil and envelope.code == "RESET_ALREADY_PENDING" and (payload.operationId or "") ~= "" then self.OperationId = payload.operationId end
+				_OperatorWorkspaceViewSupportLogic:SetText(self.Root .. "Body", self:Reason(envelope.code, payload))
+				self:SetError("")
+			end
+			self:Render()
+			return
+		end
+		if field == "CommitRequest" then
+			if envelope.ok then
+				self:ClearApproval()
+				self.RiskAcknowledged = false
+				_OperatorWorkspaceViewSupportLogic:SetInput(self.Root .. "Confirm", "")
+				self:ShowOperation(payload, true, envelope.code)
+			elseif envelope.code == "PREVIEW_STALE" or envelope.code == "RESET_ALREADY_PENDING" then
+				self:ClearApproval()
+				if payload ~= nil and (payload.operationId or "") ~= "" then self.OperationId = payload.operationId end
+				self:SetError(self:Reason(envelope.code, payload))
+				self:Render()
+			else
+				if payload ~= nil and (payload.operationId or "") ~= "" then
+					self:ClearApproval()
+					self:ShowOperation(payload, false, envelope.code)
+					return
+				end
+				self:SetError(self:Reason(envelope.code, payload))
+				self:Render()
+			end
+			return
+		end
+		self:ShowOperation(payload, envelope.ok == true, envelope.code)
+	end
+end

@@ -76,15 +76,15 @@ script UIScreenHistoryExpeditionAdaptersLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table ManagementAdapter()
-		-- Management restores tab, selections, gallery/instructor pages and both scroll positions.
+		-- Restore list navigation only; a new gallery/warehouse visit requires an explicit selection.
 		local history = _UIScreenHistoryStateLogic
 		return {
 			capture = function()
 				local view = _ExpeditionMaintenanceUILogic
 				if view._T.maintenanceLoading then return nil end
 				local gallery, instructor = _MaintenanceDetailLayoutLogic, _MaintenanceInstructorLayoutLogic
-				local state = {tab = view.CurrentTab, character = view.SelectedCharacterId, item = view.SelectedItemId,
-					slot = view.SelectedSlot, storage = view.StorageCategory, growthSlot = view.SelectedGrowthSlotIndex,
+				local state = {tab = view.CurrentTab,
+					slot = view.SelectedSlot, storage = view.StorageCategory,
 					instructor = view.SelectedInstructorId, editor = view.PolicyEditorMode, customCharacter = view.CustomCharacterId,
 					primary = view.CustomPrimaryKey, secondary = history:Copy(view.CustomSecondaryKeys), groups = history:Copy(view.CustomGroups)}
 				state.galleryFilter=gallery.Filter
@@ -109,7 +109,7 @@ script UIScreenHistoryExpeditionAdaptersLogic extends Logic
 				local view = _ExpeditionMaintenanceUILogic
 				if view._T.maintenanceLoading then return false end
 				local gallery, instructor = _MaintenanceDetailLayoutLogic, _MaintenanceInstructorLayoutLogic
-				view.SelectedCharacterId = state.character
+				view:ClearBrowseSelection()
 				gallery.Mode="GALLERY"
 				local galleryFilter = state.galleryFilter
 				if galleryFilter ~= "ALL" and galleryFilter ~= "AVAILABLE" and galleryFilter ~= "INJURED" then
@@ -122,11 +122,9 @@ script UIScreenHistoryExpeditionAdaptersLogic extends Logic
 				instructor.Filter=state.instructorFilter or "ALL"
 				instructor.Page=state.instructorPage or 1
 				instructor.Ascending=state.instructorAscending==true
-				view.SelectedItemId = state.item
 				view.SelectedSlot = state.slot
 				view.EquipmentBrowseSlot = state.slot
 				view.StorageCategory = state.storage
-				view.SelectedGrowthSlotIndex = state.growthSlot
 				view.SelectedInstructorId = state.instructor
 				view.PolicyEditorMode = state.editor
 				view.CustomCharacterId = state.customCharacter

@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tools.msw.balance.power_skill_survey import summarize
+from tools.msw.balance.power_skill_survey import summarize, combine_modes, publish_progress
 
 
 class SkillSurveyAccountingTests(unittest.TestCase):
@@ -17,7 +17,7 @@ class SkillSurveyAccountingTests(unittest.TestCase):
     def add(self, identifier, tier, score, reproduced=True, identity="fixture"):
         target = {"id": identifier, "kind": "unique", "tier": tier}
         record = {"identity": identity, "target": target, "summary": {
-            "id": identifier, "kind": "unique", "tier": tier, "score": score,
+            "id": identifier, "kind": "unique", "tier": tier, "score": score, "standalone": score,
             "high_reproduced": reproduced, "new_battles": 7}}
         (self.work / "results" / (identifier + ".json")).write_text(json.dumps(record), encoding="utf-8")
         return target
@@ -53,6 +53,36 @@ class SkillSurveyAccountingTests(unittest.TestCase):
         target = self.add("foreign", 1, 1, identity="different")
         with self.assertRaises(ValueError):
             summarize(self.work, "fixture", [target])
+
+    def test_modes_have_equal_weight_and_unreproduced_high_is_retained_raw_only(self):
+        modes = {"1": {"standalone": 10, "high": 20, "score": 13, "selected": "tempo",
+                       "score_seed_blocks": [13, 13], "reproducible_score_seed_blocks": [10, 10]},
+                 "3": {"standalone": 30, "high": 40, "score": 33, "selected": "spell",
+                       "score_seed_blocks": [33, 33], "reproducible_score_seed_blocks": [33, 33]}}
+        score, raw, accepted = combine_modes(modes)
+        self.assertEqual(score["score"], 23)
+        self.assertEqual(raw, [23, 23])
+        self.assertEqual(accepted, [21.5, 21.5])
+        modes["3"]["score_seed_blocks"].pop()
+        with self.assertRaises(ValueError):
+            combine_modes(modes)
+
+    def test_running_report_does_not_certify_partial_population(self):
+        target = self.add("one", 1, 2)
+        path = self.work / "results/one.json"
+        record = json.loads(path.read_text(encoding="utf-8"))
+        record["summary"].update(name="one", reproducible_score=2)
+        path.write_text(json.dumps(record), encoding="utf-8")
+        (self.work / "survey-manifest.json").write_text(json.dumps({"identity": "fixture"}), encoding="utf-8")
+        targets = [target, {"id": "pending", "kind": "unique", "tier": 1}]
+        out = self.work / "published"
+        report = publish_progress(out, self.work, "fixture", targets)
+        self.assertEqual(report["status"], "RUNNING")
+        self.assertEqual(report["completed"], 1)
+        self.assertIsNone(report["items"][0]["grade_mean_deviation_percent"])
+        self.assertIsNone(report["items"][0]["growth_target_deviation_percent"])
+        self.assertFalse(report["grade_means"][0]["complete_population"])
+        self.assertTrue((out / "index.html").exists())
 
 
 if __name__ == "__main__":

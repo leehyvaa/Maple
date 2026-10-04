@@ -382,6 +382,8 @@ script GameRequestBridgeComponent extends Component
 			return "NOT_OWNER"
 		end
 		if requireLoad then
+			local save = self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent")
+			if save ~= nil and save._T ~= nil and save._T.resetBackupPreparing ~= nil then return "ACCOUNT_RESET_IN_PROGRESS" end
 			local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
 			if manager == nil or not manager.LoadComplete or not manager.LoadSucceeded or not manager.RequestReady then
 				return "LOAD_NOT_READY"

@@ -121,6 +121,56 @@ class FifthSlotUniqueRegression(existing.UniqueSelectionInheritance):
             assert(persisted.dataVersion==10 and (ch.skillSlots.slot5 or '')=='')
         ''')
 
+    def test_dedicated_reselection_rejects_same_inherited_stage_in_general_slot(self):
+        self.lua.execute('''
+            local ch=character(4) catalog:NormalizeSelection(ch)
+            ch.equippedUniqueSkillId='unique_v2_vitality_s1'
+            ch.skillSlots.slot1='unique_v2_vitality'
+            ch.skillSlotMetadata.slot1={skillId='unique_v2_vitality',source='INHERITED',
+                inheritedLevel=4,masteryLevel=7,masteryExp=90}
+            persisted={dataVersion=10,characters={ch}}
+            local before=_HttpService:JSONEncode(persisted)
+            local rejected=component:EquipUniqueSkill('test-character','unique_v2_vitality_s4',10,
+                'native-collision',false)
+            assert(not rejected.ok and rejected.code=='SKILL_DUPLICATE')
+            assert(_HttpService:JSONEncode(persisted)==before,'duplicate changed roster or mastery')
+            local accepted=component:EquipUniqueSkill('test-character','unique_v2_vitality_s3',10,
+                'other-stage',false)
+            assert(accepted.ok and accepted.mutated and persisted.dataVersion==11)
+            assert(persisted.characters[1].skillSlotMetadata.slot1.masteryLevel==7)
+            local settled=_HttpService:JSONEncode(persisted)
+            local retry=component:EquipUniqueSkill('test-character','unique_v2_vitality_s3',10,
+                'other-stage',false)
+            assert(retry.ok and not retry.mutated and _HttpService:JSONEncode(persisted)==settled)
+            for _,case in ipairs({{'slot2','frost'},{'slot3','vitality'},
+                {'slot4','frost'}}) do
+                local ch=character(4)
+                ch.uniqueSkillId='unique_v2_'..case[2]
+                catalog:NormalizeSelection(ch)
+                ch.equippedUniqueSkillId='unique_v2_'..case[2]..'_s2'
+                ch.skillSlots[case[1]]='unique_v2_'..case[2]
+                ch.skillSlotMetadata[case[1]]={skillId=ch.skillSlots[case[1]],
+                    source='INHERITED',inheritedLevel=1,masteryLevel=7,masteryExp=90}
+                persisted={dataVersion=10,characters={ch}}
+                local before=_HttpService:JSONEncode(persisted)
+                local r=component:EquipUniqueSkill('test-character',
+                    'unique_v2_'..case[2]..'_s1',10,'collision-'..case[1],false)
+                assert(not r.ok and r.code=='SKILL_DUPLICATE',case[1])
+                assert(_HttpService:JSONEncode(persisted)==before,case[1]..' changed state')
+            end
+            local different=character(4) catalog:NormalizeSelection(different)
+            different.equippedUniqueSkillId='unique_v2_vitality_s2'
+            different.skillSlots.slot2='unique_v2_frost'
+            different.skillSlotMetadata.slot2={skillId='unique_v2_frost',source='INHERITED',
+                inheritedLevel=1,masteryLevel=7,masteryExp=90}
+            persisted={dataVersion=10,characters={different}}
+            local unrelated=component:EquipUniqueSkill('test-character',
+                'unique_v2_vitality_s1',10,'different-family',false)
+            assert(unrelated.ok and unrelated.mutated and persisted.dataVersion==11,
+                'same-stage skill from another family was rejected')
+            assert(persisted.characters[1].skillSlotMetadata.slot2.masteryLevel==7)
+        ''')
+
     def test_snapshot_and_public_freeze_include_fifth_stage_and_mask_locked_slot(self):
         self.lua.execute('''
             assert(equip('unique_v2_vitality_s5',10,'equip').ok)

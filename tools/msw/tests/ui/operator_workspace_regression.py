@@ -19,6 +19,7 @@ class OperatorWorkspaceTests(unittest.TestCase):
         self.h = fixture.h
         self.h.load_class("OperatorOperationPresenterLogic")
         self.h.load_class("OperatorWorkspaceViewSupportLogic")
+        self.h.load_class("OperatorConnectionUILogic")
         read_contract.bind_handlers(self.h, "OperatorWorkspaceUILogic")
         self.h.lua.execute(r'''
             _EntityService = _EntityService or {}
@@ -28,7 +29,9 @@ class OperatorWorkspaceTests(unittest.TestCase):
             local function control(path)
                 if controls[path] == nil then
                     controls[path] = { Enable = true, TextGUIRendererComponent = { Text = "" },
-                        TextGUIRendererInputComponent = { Text = "" } }
+                        TextGUIRendererInputComponent = { Text = "" }, ButtonComponent = { Enable = true },
+                        ConnectEvent = function(_, event, callback) return callback end,
+                        DisconnectEvent = function() end }
                 end
                 return controls[path]
             end
@@ -54,7 +57,7 @@ class OperatorWorkspaceTests(unittest.TestCase):
             function finish_scan()
                 for attempt = 1, 30 do
                     if ui.ListRequestId ~= "" then deliver_list() end
-                    if #workspace.Rows > 0 or workspace.Cursor == "" then return end
+                    if (workspace._T.accountScanCursor or "") == "" and (#workspace.Rows > 0 or workspace.Cursor == "") then return end
                     click_next()
                 end
                 error("scan failed to finish")
@@ -260,7 +263,9 @@ class OperatorWorkspaceTests(unittest.TestCase):
             click_next(); deliver_list()
             assert(visible_codes()[1] == "PROFILE01")
             _UtilLogic.ElapsedSeconds = _UtilLogic.ElapsedSeconds + 3
-            workspace:OnAction("NavAccounts"); finish_scan()
+            workspace:OnAction("NavAccounts")
+            assert(visible_codes()[1] == "PROFILE01", "selected navigation must not restart the list")
+            workspace:Refresh(); finish_scan()
             assert(visible_codes()[1] == "PROFILE26")
             assert(not _OperatorWorkspaceViewSupportLogic:Control("PageHost/GridPage/PrevPage").Enable)
         ''')
@@ -527,6 +532,87 @@ class OperatorWorkspaceTests(unittest.TestCase):
             workspace._T.restoreInFlight = false
             workspace:CommitDraft()
             assert(restoreCommits == 2 and restoreCommitId == id and restoreCommit.previewId == "restore-approved")
+        ''')
+
+    def test_account_reclick_does_not_clear_rows_or_request_again(self):
+        self.h.lua.execute(r'''
+            install(1, "normal"); workspace:RequestAccounts(""); finish_scan()
+            local before = table.concat(visible_codes(), ",")
+            local calls = listCalls
+            workspace:OnAction("NavAccounts")
+            workspace:OnAction("NavAccounts")
+            workspace._T.category = "ACCOUNTS"
+            workspace:CategoryAction(1)
+            assert(listCalls == calls and table.concat(visible_codes(), ",") == before)
+        ''')
+
+    def test_other_operator_list_refreshes_keep_rows_and_coalesce_reads(self):
+        self.h.lua.execute(r'''
+            for _, page in ipairs({"AUDIT", "CASE_LIST", "BULK_JOBS"}) do
+                workspace:NavigatePage(page)
+                if page == "AUDIT" then workspace._T.auditQueryText = workspace.AuditSearchText end
+                workspace:AcceptGridRows({{operationId="old", id="old", title="kept"}}, "")
+                local calls=0
+                _GameRequestBridgeFeatureLogic.RequestExecuteOperatorForm=function()calls=calls+1 end
+                _GameRequestBridgeFeatureLogic.RequestListOperatorAudit=function()calls=calls+1 end
+                workspace:Refresh(); workspace:Refresh()
+                assert(#workspace.Rows==1 and calls==1,page..' refresh cleared rows or repeated the read')
+            end
+        ''')
+
+    def test_account_refresh_failure_and_timeout_keep_confirmed_rows(self):
+        self.h.lua.execute(r'''
+            install(1, "normal"); workspace:RequestAccounts(""); finish_scan()
+            local before = table.concat(visible_codes(), ",")
+            for _, code in ipairs({"RATE_LIMITED", "ACCOUNT_READ_FAILED", "READ_TIMEOUT"}) do
+                workspace:Refresh()
+                assert(table.concat(visible_codes(), ",") == before, "refresh cleared confirmed rows")
+                local calls, id = listCalls, ui.ListRequestId
+                workspace:Refresh()
+                assert(listCalls == calls and ui.ListRequestId == id, "duplicate refresh replaced the request")
+                lastEnvelope = {ok=false, code=code, clientActionId=id, payloadJson="{}"}
+                deliver_list()
+                assert(table.concat(visible_codes(), ",") == before, code)
+            end
+            _UtilLogic.ElapsedSeconds = _UtilLogic.ElapsedSeconds + 3
+            workspace:Refresh(); deliver_list()
+            assert(table.concat(visible_codes(), ",") == before and ui.ListRequestId == "")
+        ''')
+
+    def test_account_refresh_scan_retains_rows_until_confirmed_result(self):
+        self.h.lua.execute(r'''
+            install(1, "normal"); workspace:RequestAccounts(""); finish_scan()
+            local before = table.concat(visible_codes(), ",")
+            workspace:Refresh()
+            lastEnvelope = {ok=true, code="OK", clientActionId=ui.ListRequestId,
+                payloadJson=_HttpService:JSONEncode({provisional=true,querySnapshotId="scan-new",nextCursor="SCAN:scan-new:1",rows={}})}
+            deliver_list()
+            assert(table.concat(visible_codes(), ",") == before)
+            assert(not controls['PageHost/GridPage/Empty'].Enable)
+            assert(controls['PageHost/GridPage/NextPage'].Enable)
+            workspace:NextPage()
+            assert(ui.ListRequestId ~= "")
+            lastEnvelope = {ok=true, code="OK", clientActionId=ui.ListRequestId,
+                payloadJson=_HttpService:JSONEncode({provisional=false,querySnapshotId="scan-new",nextCursor="",rows={}})}
+            deliver_list()
+            assert(#workspace.Rows == 0 and controls['PageHost/GridPage/Empty'].Enable)
+        ''')
+
+    def test_changed_account_query_and_confirmed_denial_drop_old_rows(self):
+        self.h.lua.execute(r'''
+            install(1, "normal"); workspace:RequestAccounts(""); finish_scan()
+            workspace.SearchText = "different account"
+            workspace:RequestAccounts("")
+            assert(#visible_codes() == 0, "old query leaked under new search")
+            ui.ListRequestId = ""
+            workspace.SearchText = ""
+            _UtilLogic.ElapsedSeconds = _UtilLogic.ElapsedSeconds + 3
+            workspace:RequestAccounts(""); deliver_list()
+            assert(#visible_codes() == 1)
+            workspace:Refresh()
+            lastEnvelope = {ok=false, code="OPERATOR_FORBIDDEN", clientActionId=ui.ListRequestId, payloadJson="{}"}
+            deliver_list()
+            assert(#visible_codes() == 0, "confirmed revocation retained account rows")
         ''')
 
     def test_failed_next_page_preserves_the_visible_batch_for_retry(self):

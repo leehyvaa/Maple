@@ -541,23 +541,54 @@ script PostSettlementGrowthQueueLogic extends Logic
 		local progress = expedition ~= nil and expedition.progression or nil
 		if progress == nil then return false end
 		local level = progress.level or 1
-		if level <= math.max(progress.acknowledgedLevel or 1, self.PresentedLevel) then return false end
+		local fromLevel = math.max(progress.acknowledgedLevel or 1, self.PresentedLevel)
+		if level <= fromLevel then return false end
 		_UIScreenStateLogic:Navigate("SHOW_EXPEDITION_LEVEL_UP", _HttpService:JSONEncode({
-			level = level, returnAction = returnAction, navigateAfter = navigateAfter }))
+			level = level, fromLevel = fromLevel, levelReward = progress.levelReward or {},
+			returnAction = returnAction, navigateAfter = navigateAfter }))
 		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildLevelRewards(table payload)
+		-- Energy, free scout tickets and free crystals already granted at settlement, scaled by the levels gained.
+		local perLevel = payload.levelReward or {}
+		local levels = math.max(1, (payload.level or 1) - (payload.fromLevel or ((payload.level or 1) - 1)))
+		local rewards = {}
+		local function add(itemId, amount, iconRuid, name)
+			amount = math.floor((tonumber(amount) or 0) * levels)
+			if amount > 0 then
+				table.insert(rewards, { itemId = itemId, amount = amount, iconRuid = iconRuid, name = name })
+			end
+		end
+		local catalog = _GrowthItemCatalogLogic:GetSnapshot()
+		add("energy", perLevel.energy, _PresentationAssetCatalogLogic:GetRuid("UI.RESOURCE.ENERGY"),
+			_PresentationCopyCatalogLogic:Text("ui.expeditionheader.005"))
+		add("scout_ticket_free", perLevel.scout_ticket_free, nil, _GrowthItemCatalogLogic:ItemName(catalog, "scout_ticket_free"))
+		add("dimension_crystal", perLevel.dimension_crystal, nil, _GrowthItemCatalogLogic:ItemName(catalog, "dimension_crystal"))
+		return rewards
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ShowLevelUp(string payloadJson)
 		local payload = _HttpService:JSONDecode(payloadJson)
 		local level = payload.level or 1
+		local rewards = self:BuildLevelRewards(payload)
 		local shown = _NoticePopupLogic:ShowNotice({
-			message = _PresentationCopyCatalogLogic:Text("ui.expeditionheader.002") .. "\n" .. tostring(level),
+			message = _PresentationCopyCatalogLogic:Text("ui.expeditionheader.002"),
+			levelUp = { level = level, rewards = rewards },
 			reason = "EXPEDITION_LEVEL_UP", dedupKey = "expedition-level-" .. tostring(level),
 			resetPolicy = "KEEP_ONCE", onConfirm = function()
 				self.PendingAckLevel = level
 				self:SendAcknowledgement()
 				if payload.navigateAfter then _UIScreenStateLogic:Navigate(payload.returnAction, "") end
+				-- The overlay waits for the return transition to settle before it takes the screen.
+				local entries = {}
+				for _, reward in ipairs(rewards) do
+					table.insert(entries, { itemId = reward.itemId, amount = reward.amount,
+						iconRuid = reward.iconRuid, name = reward.name })
+				end
+				_RewardAcquireOverlayLogic:Show(entries, "EXPEDITION_LEVEL_UP")
 			end })
 		if shown then
 			self.PresentedLevel = math.max(self.PresentedLevel, level)

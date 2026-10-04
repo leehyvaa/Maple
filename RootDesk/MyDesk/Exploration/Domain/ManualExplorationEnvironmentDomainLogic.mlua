@@ -348,7 +348,9 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 		for traceNodeId, nodeTraces in pairs(run.traces or {}) do
 			if type(nodeTraces) == "table" then
 				for traceIndex = #nodeTraces, 1, -1 do
-					if (nodeTraces[traceIndex].expiresTurn or 0) <= run.turn then
+					_ExplorationJournalDomainLogic:EnsureTraceClock(run, nodeTraces[traceIndex])
+					if nodeTraces[traceIndex].expiresTick <= (run.elapsedTicks or 0) then
+						_ExplorationJournalDomainLogic:SyncTraceLifetime(run, nodeTraces[traceIndex], traceNodeId, run.elapsedTicks or 0)
 						table.remove(nodeTraces, traceIndex)
 					end
 				end

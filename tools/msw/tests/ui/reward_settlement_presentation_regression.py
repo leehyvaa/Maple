@@ -13,6 +13,7 @@ class RewardSettlementRegression(unittest.TestCase):
     def setUp(self):
         self.h=create_harness()
         self.h.load_class('RewardSummaryUILogic', None)
+        self.h.load_class('RewardRowPresenterLogic', None)
         self.h.load_class('ManualRewardSummaryHandoffLogic', {'PresentStaged','Consume'})
         data = ROOT / 'RootDesk/MyDesk/Data/Catalogs'
         localized = {}
@@ -60,6 +61,10 @@ class RewardSettlementRegression(unittest.TestCase):
             _PresentationAssetCatalogLogic={GetRuid=function(_,key) return assetRuids[key] end}
             _ManaStoneSettlementPolicyLogic={IsManaStone=function(_,id) return id:find('mana_stone',1,true)~=nil end}
             _UIScreenStateLogic={Navigate=function(_,action) navigation=navigation+1; lastAction=action end}
+            _ManualExplorationPresentationCatalogLogic={GetRecoveredResourcePresentation=function(_,id) return {label=id,assetKey=''} end}
+            _GrowthItemCatalogLogic={GetSnapshot=function() return nil end}
+            acquired={}
+            _RewardAcquireOverlayLogic={Show=function(_,entries,source) table.insert(acquired,{entries=entries,source=source}) end}
             v=_RewardSummaryUILogic
             for _,key in ipairs({'ScreenRoot','TitleText','SubtitleText','RewardWindow','ConfirmButton','CombatReportButton','EmptyText',
                 'SettlementMesoPanel','SettlementMesoLabel','SettlementMesoAmount','SettlementFxRoot','FloatingCoinTemplate','FlyingCoinTemplate',
@@ -96,6 +101,8 @@ class RewardSettlementRegression(unittest.TestCase):
             assert(v.SettlementBreakdown.Text:find('기본 200 + 마나석 변환 400',1,true))
             v:Confirm();assert(complete==0)
             advance(0.2);v:Confirm();v:Confirm();assert(complete==1 and navigation==0)
+            -- Kept settlement cargo reaches the acquired overlay once, after the in-run summary closes.
+            assert(#acquired==1 and acquired[1].source=='DUNGEON_SETTLEMENT' and #acquired[1].entries==2)
         ''')
 
     def test_many_rows_finish_under_two_seconds(self):

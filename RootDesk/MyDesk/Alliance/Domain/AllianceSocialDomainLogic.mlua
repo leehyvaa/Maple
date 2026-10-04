@@ -44,18 +44,31 @@ script AllianceSocialDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table CompleteMission(table alliance, string memberId, string missionId, integer score)
-		-- Applies a fixed server-catalogue score once per member and mission inside the current weekly record.
+		-- Retains the existing server-only facade for callers without a frozen command context.
+		local weekId = "W" .. tostring(_CalendarRuleCatalogLogic:GetUtcWeekIndex(DateTime.UtcNow.Elapsed))
+		return self:CompleteMissionForResolvedWeek(alliance, memberId, missionId, score, weekId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CompleteMissionForResolvedWeek(table alliance, string memberId, string missionId,
+			integer score, string weekId)
+		-- Bind the mission to the server week resolved before the yielding shared aggregate read.
 		_AllianceAggregatePolicyLogic:EnsureSchema(alliance)
 		local mission = _AllianceCatalogLogic:GetMissionByCanonicalId(missionId)
 		if alliance.members[memberId] == nil or mission == nil or score ~= mission.score then
 			return { ok = false, code = "MISSION_INVALID" }
 		end
-		local weekId = "W" .. tostring(_CalendarRuleCatalogLogic:GetUtcWeekIndex(DateTime.UtcNow.Elapsed))
+		if type(weekId) ~= "string" or string.match(weekId, "^W%d+$") == nil then
+			return { ok = false, code = "MISSION_WEEK_INVALID" }
+		end
 		local weekClaims = alliance.weeklyMissionClaims[weekId]
 		if weekClaims == nil then
 			weekClaims = {}
 			alliance.weeklyMissionClaims[weekId] = weekClaims
 			table.insert(alliance.missionWeekOrder, weekId)
+			table.sort(alliance.missionWeekOrder, function(a, b)
+				return (tonumber(string.sub(a, 2)) or 0) < (tonumber(string.sub(b, 2)) or 0)
+			end)
 			local retained = _AllianceCatalogLogic:GetRuleInteger("MISSION_WEEK_RETAINED")
 			if retained <= 0 then
 				error("DE-DATA ALLIANCE_MISSION_RULE_UNAVAILABLE")
@@ -63,6 +76,9 @@ script AllianceSocialDomainLogic extends Logic
 			while #alliance.missionWeekOrder > retained do
 				local expiredWeekId = table.remove(alliance.missionWeekOrder, 1)
 				alliance.weeklyMissionClaims[expiredWeekId] = nil
+			end
+			if alliance.weeklyMissionClaims[weekId] == nil then
+				return { ok = false, code = "MISSION_WEEK_EXPIRED" }
 			end
 		end
 		weekClaims[memberId] = weekClaims[memberId] or {}

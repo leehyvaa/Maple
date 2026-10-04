@@ -149,6 +149,8 @@ script ShopUILogic extends Logic
 
 	property integer Page = 1
 
+	property number LastWheelPageAt = -1
+
 	property any ProductButtons = nil
 
 	property any ProductDoubleBadges = nil
@@ -607,6 +609,10 @@ script ShopUILogic extends Logic
 		if product == nil then
 			return
 		end
+		if (product.policyBlockCode or "") ~= "" then
+			_RandomConsumablePresentationLogic:NotifyFailure(product.policyBlockCode, self.Snapshot)
+			return
+		end
 		self.SelectedProductId = product.productId
 		self.SelectedQuantity = 1
 		if isvalid(self.ConfirmPopup) then
@@ -687,6 +693,36 @@ script ShopUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ShowPurchaseAcquired(string operation, table result)
+		-- Purchases grant one product; item grants use the ledger id, other grants the product art and name.
+		if operation == "WorldShopCrystal" then
+			_RewardAcquireOverlayLogic:Show({ { itemId = "dimension_crystal", amount = result.grantedQuantity or 0 } }, operation)
+			return
+		end
+		local productId = tostring(result.productId or "")
+		local product = nil
+		for _, candidate in ipairs(self.Snapshot ~= nil and (self.Snapshot.products or {}) or {}) do
+			if candidate.productId == productId then product = candidate break end
+		end
+		if product == nil then
+			log_warning("DE-SHOP ACQUIRED_PRODUCT_MISSING productId=" .. productId)
+			return
+		end
+		local itemId = tostring(product.grantItemId or "")
+		if itemId == "" and product.category == "CHARGE" then itemId = "dimension_crystal" end
+		local granted = tonumber(result.totalGrantQuantity) or 0
+		if granted <= 0 then granted = tonumber(result.grantedQuantity) or 0 end
+		local entry = { iconRuid = self:ProductIconRuid(product) }
+		if itemId ~= "" then
+			entry.itemId, entry.amount = itemId, granted
+		else
+			entry.amount = math.max(1, tonumber(result.orderQuantity) or 1)
+			entry.name = self:ProductCopy(product, "name")
+		end
+		_RewardAcquireOverlayLogic:Show({ entry }, operation)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ApplyConfirmIcon(table product)
 		-- Binds the confirm popup icon from the growth-item catalog or a fallback sprite.
 		if not isvalid(self.ConfirmIcon) then
@@ -757,6 +793,10 @@ script ShopUILogic extends Logic
 						or _PresentationCopyCatalogLogic:Text("ui.shop.starter.confirm_available"))
 		end
 		self:ApplyConfirmIcon(product)
+		if (product.policyBlockCode or "") ~= "" then
+			self.ConfirmPrice.Text = _PresentationCopyCatalogLogic:Text("ui.scout.purchase_blocked")
+			self.ConfirmPrompt.Text = self:ErrorMessage(product.policyBlockCode)
+		end
 		if isvalid(self.ConfirmQuantityRow) then
 			self.ConfirmQuantityRow.Enable = not isWorldShop
 		end
@@ -877,6 +917,10 @@ script ShopUILogic extends Logic
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.shop.002")
 			return
 		end
+		if (product.policyBlockCode or "") ~= "" then
+			_RandomConsumablePresentationLogic:NotifyFailure(product.policyBlockCode, self.Snapshot)
+			return
+		end
 		local maximum = self:MaximumQuantity(product)
 		if maximum < 1 then
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.shop.007")
@@ -910,6 +954,8 @@ script ShopUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string ErrorMessage(string code)
 		-- Updates client presentation state for error message.
+		if code == "PAID_RANDOM_RESTRICTED" then return _PresentationCopyCatalogLogic:Text("ui.random.restricted") end
+		if code == "PAID_RANDOM_POLICY_UNAVAILABLE" then return _PresentationCopyCatalogLogic:Text("ui.random.policy_unavailable") end
 		local prefix = "RESOURCE_LOW_"
 		if string.sub(code or "", 1, #prefix) == prefix and self.Snapshot ~= nil then
 			local walletKey = string.sub(code, #prefix + 1)
@@ -988,7 +1034,8 @@ script ShopUILogic extends Logic
 		for i, tab in ipairs(tabs) do
 			local selected = self.Category == categories[i]
 			tab.Entity.SpriteGUIRendererComponent.Color = Color.white
-				tab.Entity.SpriteGUIRendererComponent.ImageRUID = DataRef(_PresentationAssetCatalogLogic:GetRuid(
+				-- 88px Sliced tabs take the slice-safe copy; the squeezed 156px original smeared a line across them.
+				tab.Entity.SpriteGUIRendererComponent.ImageRUID = DataRef(_SlicedButtonPresentationLogic:SkinRuid(tab.Entity,
 					selected and "UI.BLUE_SOFT_TAB.SELECTED" or "UI.BLUE_SOFT_TAB.AVAILABLE"))
 			tab.Entity.TextGUIRendererComponent.FontColor = selected
 				and Color(0.169, 0.184, 0.227, 1) or Color(1, 0.973, 0.902, 1)
@@ -1012,9 +1059,31 @@ script ShopUILogic extends Logic
 			end
 		end
 		if isvalid(self.PaginationEntity) and self.PaginationEntity.UICenteredPagination ~= nil then
-			self.PaginationEntity.UICenteredPagination:SetPageAndTotalPages(self.Page, self:MaxPage())
+			local pagination = self.PaginationEntity.UICenteredPagination
+			pagination:SetPageAndTotalPages(self.Page, self:MaxPage())
+			-- The widget shows a single page chip, so it carries "current / total" to expose the page count.
+			local item = pagination:GetSelectedItem()
+			local selected = isvalid(item) and item.UIPaginationItem.SelectedEntity or nil
+			if isvalid(selected) and selected.TextGUIRendererComponent ~= nil then
+				selected.TextGUIRendererComponent.Text = tostring(self.Page) .. " / " .. tostring(self:MaxPage())
+			end
 		end
 		self:BringChromeForward()
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("Service", "InputService")
+	handler HandleShopMouseScroll(MouseScrollEvent event)
+		-- A wheel notch over the open shop turns one product page (playtest: paging was arrow-only).
+		if _UIScreenStateLogic.CurrentScreen ~= "SHOP" or not isvalid(self.ScreenRoot) or not self.ScreenRoot.Enable then return end
+		if isvalid(self.ConfirmPopup) and self.ConfirmPopup.Enable then return end
+		local delta = event.ScrollDelta
+		if delta == 0 then return end
+		local now = _UtilLogic.ElapsedSeconds
+		if self.LastWheelPageAt >= 0
+			and now - self.LastWheelPageAt < _UIPresentationRuleCatalogLogic:GetNumber("SHOP_WHEEL_PAGE_COOLDOWN_SECONDS") then return end
+		self.LastWheelPageAt = now
+		self:ChangePage(delta > 0 and -1 or 1)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1072,6 +1141,9 @@ script ShopUILogic extends Logic
 		priceText.Text = product.purchaseAvailable == false
 			and _PresentationCopyCatalogLogic:Text("ui.shop.monthly_pending_short")
 			or (self:CurrencyCopy(product.currencyKey) .. " " .. tostring(product.price))
+		if (product.policyBlockCode or "") ~= "" then
+			priceText.Text = _PresentationCopyCatalogLogic:Text("ui.scout.purchase_blocked")
+		end
 		if isvalid(button.Entity.TextGUIRendererComponent) then
 			button.Entity.TextGUIRendererComponent.Text = ""
 		end
@@ -1172,7 +1244,11 @@ script ShopUILogic extends Logic
 				self.PurchaseInFlight = false
 			end
 			self:CloseConfirmPopup()
-			self.StatusText.Text = self:ErrorMessage(envelope.code or "")
+			if _RandomConsumablePresentationLogic:NotifyFailure(envelope.code, self.Snapshot) then
+				self.StatusText.Text = ""
+			else
+				self.StatusText.Text = self:ErrorMessage(envelope.code or "")
+			end
 			self:Render()
 			return
 		end
@@ -1222,8 +1298,15 @@ script ShopUILogic extends Logic
 				self.SelectedProductId = ""
 				self.SelectedQuantity = 1
 			end
+			self:ShowPurchaseAcquired(operation, result)
 			elseif operation == "ClaimStarterWeapon" then
 				self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.shop.starter.claimed")
+				local claimed = _StarterWeaponUILogic.ClaimedChoice
+				_StarterWeaponUILogic.ClaimedChoice = nil
+				if claimed ~= nil and (claimed.templateId or "") ~= "" then
+					_RewardAcquireOverlayLogic:Show({ { itemId = claimed.templateId, amount = 1, kind = "EQUIPMENT",
+						name = claimed.name or "" } }, operation)
+				end
 		else
 			self.StatusText.Text = self.Snapshot.makerTestBalance
 				and _PresentationCopyCatalogLogic:Text("ui.shop.036")

@@ -27,6 +27,9 @@ function applyAppearanceTouchLayout(b) {
   for (let i = 1; i <= 12; i++) {
     const card = `${A}/Cards/Card${i}`;
     b.sprite(`${card}/ColorSwatch`, { pos: [80, 28], rect_size: [24, 24], color: "#FFFFFF", enable: false, raycast: false });
+    // Avatar thumbnails draw about 1.45x the box height (AspectOnly keeps the item's own padding),
+    // so the box stays small enough that hair and caps end inside the card and above the label.
+    patchAuthoredLayout(b, `${card}/Icon`, { pos: [0, 14], rect_size: [84, 54] });
     patchAuthoredLayout(b, `${card}/Label`, { pos: [0, -40], rect_size: [184, 34] });
     b.patchComponent(`${card}/Label`, T, { BestFit: true, MinSize: 20, MaxSize: 22, FontSize: 22, Overflow: 1, SizeFit: false });
   }
@@ -44,6 +47,7 @@ function applyAppearanceTouchLayout(b) {
   patchAuthoredLayout(b, `${A}/PageLabel`, { pos: [495, -302], rect_size: [408, 56] });
   patchAuthoredLayout(b, `${A}/Help`, { pos: [495, -382] });
   require("./patch_appearance_presets.cjs").applyAppearancePresets(b);
+  require("./patch_appearance_tab_transitions.cjs").applyAppearanceTabTransitions(b);
   return b;
 }
 module.exports = { applyAppearanceTouchLayout, A, CONTROLS };

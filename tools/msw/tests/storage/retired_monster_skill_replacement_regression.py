@@ -32,7 +32,9 @@ class Replacements(unittest.TestCase):
                 assert(catalog.Rules[entry.sourceId] == nil)
                 local skill = catalog:Get(entry.sourceId)
                 assert(skill.id == entry.targetId and skill.grade == entry.grade and skill.kind == entry.kind)
-                assert((_SkillLoadoutPolicyLogic:PlacementGrade(skill) == "ULTIMATE") == (entry.grade == "ULTIMATE"))
+                -- Ultimate is grade-owned (2026-10-04): every ULTIMATE-grade target needs the top slot.
+                local placement = entry.grade == "ULTIMATE" and "ULTIMATE" or "COMMON"
+                assert(_SkillLoadoutPolicyLogic:PlacementGrade(skill) == placement, entry.targetId)
                 assert(skill.acquisitionEnabled and skill.parameters.v2 ~= nil)
                 assert(_SkillDefinitionCatalogLogic:CanonicalSkillId(entry.sourceId) == entry.targetId)
                 local alias = string.gsub(entry.sourceId, "^skill_monster_", "MONSTER_")
@@ -69,7 +71,8 @@ class Replacements(unittest.TestCase):
                 assert(_CharacterDomainLogic:MigrateRetiredSlotSkills(ch))
                 assert(ch.skillSlots[currentSlot]==target and ch.skillSlots[oldSlot]~=target)
                 local replacement=_MonsterSkillCatalogLogic:Get(ch.skillSlots[oldSlot])
-                assert(replacement.grade=="RARE" and replacement.skillType=="ACTIVE")
+                -- Same rarity as the converged target (root_crush, EPIC since the 2026-10-03 regrade).
+                assert(replacement.grade=="EPIC" and replacement.skillType=="ACTIVE")
                 assert(not _CharacterDomainLogic:MigrateRetiredSlotSkills(ch))
                 assert(_SkillLoadoutPolicyLogic:ValidateLoadout(ch,{stats={}}).ok)
             end

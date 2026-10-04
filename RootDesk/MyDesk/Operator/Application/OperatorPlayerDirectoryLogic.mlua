@@ -43,8 +43,17 @@ script OperatorPlayerDirectoryLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean Allowed(string userId)
-		return _OperatorAuthorizationLogic:HasCapability(userId, "ACCOUNT_READ")
-			and _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_PLAYER_DIRECTORY_ENABLED")
+		-- Compatibility boolean for callers that do not return an operator error envelope.
+		return self:ReadAccessCode(userId) == "OK"
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ReadAccessCode(string userId)
+		-- A failed roster read must not masquerade as an account-read revocation.
+		local access = _OperatorAuthorizationLogic:ResolveCapability(userId, "ACCOUNT_READ")
+		if not access.ok then return access.code == "FORBIDDEN" and "OPERATOR_FORBIDDEN" or "OPERATOR_AUTH_UNAVAILABLE" end
+		if not _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_PLAYER_DIRECTORY_ENABLED") then return "FEATURE_DISABLED" end
+		return "OK"
 	end
 
 	@ExecSpace("ServerOnly")
@@ -278,8 +287,8 @@ script OperatorPlayerDirectoryLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table List(string userId, table request)
 		-- An unfinished scan keeps its cursor and returns no confirmed rows. Pages start after one sort.
-		if not _OperatorAuthorizationLogic:HasCapability(userId, "ACCOUNT_READ") then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
-		if not _OperatorFeatureGateSupportLogic:IsEnabled("OPERATOR_PLAYER_DIRECTORY_ENABLED") then return { ok = false, code = "FEATURE_DISABLED" } end
+		local accessCode = self:ReadAccessCode(userId)
+		if accessCode ~= "OK" then return { ok = false, code = accessCode } end
 		if type(request) ~= "table" then return { ok = false, code = "ARGUMENT_INVALID" } end
 		if request.filters ~= nil then
 			if type(request.filters) ~= "table" or #request.filters > _OperatorAccountFieldCatalogLogic:MaxFilters() then
@@ -332,9 +341,6 @@ script OperatorPlayerDirectoryLogic extends Logic
 				query.pages = listing.pages
 				self:ScanBudget(query, self:GetPolicy().OPS_DIRECTORY_SCAN_BUDGET)
 			end
-		elseif not self:Allowed(userId) then
-			self.Queries[userId] = nil
-			return { ok = false, code = "OPERATOR_FORBIDDEN" }
 		elseif continuingScan then
 			if cursor ~= query.scanCursor or query.complete then return { ok = false, code = "SNAPSHOT_EXPIRED" } end
 			self:ScanBudget(query, self:GetPolicy().OPS_DIRECTORY_SCAN_BUDGET)
@@ -360,7 +366,8 @@ script OperatorPlayerDirectoryLogic extends Logic
 		end
 		if query.complete then query.pages = nil end
 		self.NextScanAt[userId] = now + 2
-		if not self:Allowed(userId) then self.Queries[userId] = nil return { ok = false, code = "OPERATOR_FORBIDDEN" } end
+		accessCode = self:ReadAccessCode(userId)
+		if accessCode ~= "OK" then self.Queries[userId] = nil return { ok = false, code = accessCode } end
 		local rows = {}
 		local nextCursor = ""
 		local provisional = not query.complete
@@ -411,4 +418,3 @@ script OperatorPlayerDirectoryLogic extends Logic
 
 
 end
-

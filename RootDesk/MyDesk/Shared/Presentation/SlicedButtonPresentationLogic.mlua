@@ -18,6 +18,35 @@ script SlicedButtonPresentationLogic extends Logic
         if ruid == nil or ruid == "" then return false end
         return ruid == _PresentationAssetCatalogLogic:GetRuid("UI.DISPATCH_ROSTER_CARD.AVAILABLE") or ruid == _PresentationAssetCatalogLogic:GetRuid("UI.NAV_BUTTON.SELECTED")
             or ruid == _PresentationAssetCatalogLogic:GetRuid("UI.DISPATCH_ROSTER_CARD.SELECTED") or ruid == _PresentationAssetCatalogLogic:GetRuid("UI.NAV_BUTTON.PRESSED")
+            or self:IsSafeButton(ruid)
+    end
+
+    @ExecSpace("ClientOnly")
+    method boolean IsSafeButton(string ruid)
+        -- Compact 64x72 copies with 28px eased borders; only buttons shorter than 72px need help.
+        if ruid == nil or ruid == "" then return false end
+        for _, key in ipairs({"SECONDARY", "PRIMARY", "ACCENT", "DANGER"}) do
+            if ruid == _PresentationAssetCatalogLogic:GetRuid("UI.BLUE_BUTTON_SAFE." .. key) then return true end
+        end
+        return false
+    end
+
+    @ExecSpace("ClientOnly")
+    method string SkinRuid(Entity entity, string assetKey)
+        -- Runtime tab skins point at the 156px originals. On a short Sliced control (local height
+        -- under 140) the squeezed middle smears a cross/horizontal line, so the slice-safe copy is used.
+        local ruid = _PresentationAssetCatalogLogic:GetRuid(assetKey)
+        local safeKeys = { ["UI.BLUE_SOFT_TAB.SELECTED"] = "UI.BLUE_BUTTON_SAFE.ACCENT",
+            ["UI.BLUE_SOFT_TAB.AVAILABLE"] = "UI.BLUE_BUTTON_SAFE.SECONDARY" }
+        local safeKey = safeKeys[assetKey]
+        if safeKey == nil or not isvalid(entity) or entity.SpriteGUIRendererComponent == nil
+            or entity.UITransformComponent == nil or entity.SpriteGUIRendererComponent.Type ~= ImageType.Sliced then
+            return ruid
+        end
+        local state = (self.States or {})[tostring(entity.Id)]
+        local height = state ~= nil and state.size.y or entity.UITransformComponent.RectSize.y
+        if height >= 140 then return ruid end
+        return _PresentationAssetCatalogLogic:GetRuid(safeKey)
     end
 
     @ExecSpace("ClientOnly")
@@ -28,6 +57,9 @@ script SlicedButtonPresentationLogic extends Logic
         if (self.FrozenEntities or {})[key] then return end
         local state = self.States[key]
         if state == nil then return end
+        -- A press tween captured the compensated scale. Stop it before changing coordinate
+        -- systems, or its next frame writes that obsolete scale back into the restored layout.
+        _UIMotionLogic:Cancel(entity)
         local rect = entity.UITransformComponent
         local sameX = math.abs(rect.RectSize.x - state.size.x * state.factor) < 0.01
         local sameY = math.abs(rect.RectSize.y - state.size.y * state.factor) < 0.01
@@ -75,7 +107,10 @@ script SlicedButtonPresentationLogic extends Logic
     @ExecSpace("ClientOnly")
     method void NormalizeEntity(Entity entity)
         -- Keep visible size, text, child icons and hit bounds while giving the sliced center native height.
-        if not isvalid(entity) or entity.ButtonComponent == nil or entity.SpriteGUIRendererComponent == nil then return end
+        if not isvalid(entity) or entity.SpriteGUIRendererComponent == nil then return end
+        -- Short labels and chips drawn with the safe button parts smear the same way, so they qualify
+        -- without a ButtonComponent; the 156px originals stay limited to real buttons.
+        if entity.ButtonComponent == nil and not self:IsSafeButton(entity.SpriteGUIRendererComponent.ImageRUID.DataId) then return end
         self:RestoreEntity(entity)
         local sprite = entity.SpriteGUIRendererComponent
         if not self:IsSlicedButton(sprite.ImageRUID.DataId) or sprite.Type == ImageType.Filled or sprite.Type == ImageType.Tiled then return end
@@ -87,7 +122,8 @@ script SlicedButtonPresentationLogic extends Logic
         local rect = entity.UITransformComponent
         local size, scale = rect.RectSize, rect.UIScale
         if size.x <= 0 or size.y <= 0 then return end
-        local factor = math.max(1, 156 / size.y, 81 / size.x)
+        local safe = self:IsSafeButton(sprite.ImageRUID.DataId)
+        local factor = math.max(1, (safe and 72 or 156) / size.y, (safe and 57 or 81) / size.x)
         if factor <= 1.001 then return end
         local children = {}
         for _, child in ipairs(entity.Children:ToTable()) do

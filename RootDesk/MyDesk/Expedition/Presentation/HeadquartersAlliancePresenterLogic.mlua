@@ -278,7 +278,11 @@ script HeadquartersAlliancePresenterLogic extends Logic
 	method void RefreshAllianceSocial(table facade)
 		local facadeView = facade
 		local allianceId = self:ResolveTarget(facade, "MEMBER")
-		if allianceId == "" then return end
+		if allianceId == "" then
+			-- Without a membership no request is sent; leaving the LOADING entry state kept the spinner turning forever.
+			facadeView.SetState("EMPTY", "")
+			return
+		end
 		local bridge = facadeView.GetBridge()
 		if bridge == nil then
 			facadeView.SetState("ERROR", _PresentationCopyCatalogLogic:Text("ui.headquarters.021"))
@@ -509,6 +513,10 @@ script HeadquartersAlliancePresenterLogic extends Logic
 		if not isvalid(view.GetChatInput()) or not isvalid(view.GetAllianceBody()) then return end
 		local entity = view.GetChatInput().Entity:Clone("AllianceIdInput")
 		view.GetAllianceBody().Entity.Parent:AttachChild(entity)
+		-- The chat input template is bottom-left anchored; the ID field is centred under the status text.
+		entity.UITransformComponent.AnchorsMin = Vector2(0.5, 0.5)
+		entity.UITransformComponent.AnchorsMax = Vector2(0.5, 0.5)
+		entity.UITransformComponent.Pivot = Vector2(0.5, 0.5)
 		entity.UITransformComponent.anchoredPosition = Vector2(0, 140)
 		entity.UITransformComponent.RectSize = Vector2(640, 88)
 		entity.Enable = true

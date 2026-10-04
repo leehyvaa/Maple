@@ -4,6 +4,7 @@ script FeatureClientLogic extends Logic
 	property table Values = {}
 	property boolean AdminAuthorized = false
 	property boolean ConsoleAuthorized = false
+	property boolean Verified = false
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -11,6 +12,7 @@ script FeatureClientLogic extends Logic
 		self.Values = {}
 		self.AdminAuthorized = false
 		self.ConsoleAuthorized = false
+		self.Verified = false
 	end
 
 	@ExecSpace("ClientOnly")
@@ -19,6 +21,14 @@ script FeatureClientLogic extends Logic
 		self.Values = {}
 		self.AdminAuthorized = false
 		self.ConsoleAuthorized = false
+		self.Verified = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void MarkVerified(boolean verified)
+		-- A snapshot built before the server's boot flag read reports every switch off; only a verified
+		-- one is an operator decision (the first-login intro waits for it).
+		self.Verified = verified == true
 	end
 
 	@ExecSpace("ClientOnly")
@@ -27,6 +37,17 @@ script FeatureClientLogic extends Logic
 		self.Values = flags or {}
 		self.AdminAuthorized = adminAuthorized == true
 		self.ConsoleAuthorized = consoleAuthorized == true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyAccessSnapshot(table snapshot)
+		-- Preserve only entry-point visibility during an inconclusive read. Server authorization still runs for every request.
+		self.Values = snapshot.flags or {}
+		self.Verified = snapshot.verified == true
+		if snapshot.operatorAccessVerified == true then
+			self.AdminAuthorized = snapshot.adminAuthorized == true
+			self.ConsoleAuthorized = snapshot.consoleAuthorized == true
+		end
 	end
 
 	@ExecSpace("ClientOnly")

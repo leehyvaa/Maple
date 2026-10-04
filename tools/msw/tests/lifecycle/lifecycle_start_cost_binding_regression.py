@@ -37,7 +37,8 @@ selections = {
     "FacilityScoutPolicyLogic": {"GetScoutConfig"},
     "CharacterDomainLogic": {"NormalizeCharacter", "BackfillCharacter", "ResolveDefaultUniqueSkillId", "BackfillCharacterCoreFields",
         "BackfillCharacterSkills", "MigrateRetiredSlotSkills", "BackfillSlotSkillMastery", "ReconcileSkillSlotUnlocks",
-        "BackfillCharacterLifecycleFields", "BackfillCharacterPendingLevelUps", "GetUnlockedSkillSlotCount"},
+        "BackfillCharacterLifecycleFields", "BackfillCharacterPendingLevelUps", "GetUnlockedSkillSlotCount",
+        "ConvertLegacyLevel"},
     "SkillSelectionPolicyLogic": {"MigratePendingLevelUpSkills"},
     "UniqueSkillEvolutionCatalogLogic": {"EnsureLoaded", "Get", "GetIds", "GetGenerationIds", "GetUnlockedLevel", "GetEquipped", "NormalizeSelection", 'GetSkillIds', 'GetGenerationIdsForStage', 'RollGeneralUniqueSkill', 'GetUnlockedSkills', 'ValidateOwnership', 'GrantPromotionSkill'},
     "SkillCompatibilityCatalogLogic": None,
@@ -100,8 +101,11 @@ catalog_data = {
     "SkillAliasData": dataset("SkillAliasData.csv"),
     "SkillCompatibilityData": dataset("SkillCompatibilityData.csv"),
     "SkillLegacyPoolData": dataset("SkillLegacyPoolData.csv"),
+    "PromotionProgressionData": dataset("PromotionProgressionData.csv"),
 }
 g._DataService = lua.table_from({"GetTable": lambda _, name: catalog_data.get(name)})
+manifest_minimums = {r["dataSetName"]: int(r["minRows"]) for r in rows("DataSetManifestData.csv")}
+g._DataSetManifestCatalogLogic = lua.table_from({"GetDeclaredMinimum": lambda _, name: manifest_minimums.get(name, 0)})
 unique = g._UniqueSkillEvolutionCatalogLogic
 assert unique.EnsureLoaded(unique)
 monster = g._MonsterSkillCatalogLogic

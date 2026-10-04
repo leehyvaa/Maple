@@ -1,6 +1,7 @@
 """Run the actual operator audit scan/merge/filter code across native page boundaries.
 
-Only DataStorage pages and JSON transport are host ports; no live account is read.
+Storage pages, authorization, authenticated actor and JSON are host ports.
+ListAudit, GetAuditDetail and storage reads use production methods; no live account is read.
 The stored phase shapes match INTENT/BIND/RESULT producers in OperatorOperationLogic.
 """
 import sys
@@ -231,6 +232,213 @@ class OperatorAuditGroupingTests(unittest.TestCase):
             assert(#unrelated == 0)
         ''')
 
+
+
+    def install_audit_access_driver(self):
+        self.h.load_class('OperatorOperationLogic', {'ListAudit', 'GetAuditDetail'})
+        self.h.lua.execute(r'''
+            actorProfile = 'review-actor'
+            auditCapabilities = {OPERATOR_AUDIT_SELF_READ=true, OPERATOR_AUDIT_ALL_READ=true}
+            auditAuthUnavailable = false
+            _OperatorActorIdentitySupportLogic = {ResolveActor=function(_, user)
+                assert(user == 'reviewer')
+                return {ok=true, code='OK', profileCode=actorProfile}
+            end}
+            _OperatorAuthorizationLogic = {
+                HasCapability=function(_, user, capability)
+                    assert(user == 'reviewer')
+                    return not auditAuthUnavailable and auditCapabilities[capability] == true
+                end,
+                ResolveCapability=function(_, user, capability)
+                    assert(user == 'reviewer' and capability == '')
+                    if auditAuthUnavailable then return {ok=false, code='OPERATOR_AUTH_UNAVAILABLE'} end
+                    return {ok=true, code='OK', entry={capabilities=auditCapabilities}}
+                end
+            }
+        ''')
+
+    def test_audit_list_drops_rows_after_authority_is_removed_during_initial_read(self):
+        self.install_audit_access_driver()
+        self.h.lua.execute(r'''
+            seed({{phase('op-1', 'INTENT', 1000)}})
+            local getStorage = _DataStorageService.GetUserDataStorage
+            _DataStorageService.GetUserDataStorage = function(service, profile)
+                local storage = getStorage(service, profile)
+                local getPages = storage.GetPagesAndWait
+                storage.GetPagesAndWait = function(native, tag)
+                    local code, result = getPages(native, tag)
+                    auditCapabilities = {}
+                    return code, result
+                end
+                return storage
+            end
+            local result = _OperatorOperationLogic:ListAudit('reviewer', {})
+            assert(not result.ok and result.code == 'OPERATOR_FORBIDDEN')
+            assert(result.rows == nil and result.nextCursor == nil and result.knownCount == nil)
+            assert(nativeReads == 1)
+        ''')
+
+    def test_audit_continuation_drops_rows_after_self_read_is_removed_during_page_load(self):
+        self.install_audit_access_driver()
+        self.h.lua.execute(r'''
+            auditCapabilities = {OPERATOR_AUDIT_SELF_READ=true}
+            seed({{phase('op-1', 'INTENT', 1000)}, {phase('op-1', 'RESULT', 2000)}})
+            local first = _OperatorOperationLogic:ListAudit('reviewer', {groupByOperation=true})
+            assert(first.ok and #first.rows == 0 and first.nextCursor ~= '')
+            local loadNext = pages.LoadNextPageAndWait
+            pages.LoadNextPageAndWait = function(native)
+                local code = loadNext(native)
+                auditCapabilities = {}
+                return code
+            end
+            local result = _OperatorOperationLogic:ListAudit('reviewer', {cursor=first.nextCursor})
+            assert(not result.ok and result.code == 'OPERATOR_FORBIDDEN' and result.rows == nil)
+            assert(nativeLoads == 1)
+        ''')
+
+    def test_other_actor_page_requires_all_read_after_downgrade_to_self(self):
+        self.install_audit_access_driver()
+        self.h.lua.execute(r'''
+            actorProfile = 'another-actor'
+            seed({{phase('op-1', 'INTENT', 1000)}})
+            local getStorage = _DataStorageService.GetUserDataStorage
+            _DataStorageService.GetUserDataStorage = function(service, profile)
+                local storage = getStorage(service, profile)
+                local getPages = storage.GetPagesAndWait
+                storage.GetPagesAndWait = function(native, tag)
+                    local code, result = getPages(native, tag)
+                    auditCapabilities = {OPERATOR_AUDIT_SELF_READ=true}
+                    return code, result
+                end
+                return storage
+            end
+            local result = _OperatorOperationLogic:ListAudit('reviewer', {actorProfileCode='review-actor'})
+            assert(not result.ok and result.code == 'OPERATOR_FORBIDDEN' and result.rows == nil)
+        ''')
+
+    def test_current_self_access_preserves_masked_last_page_and_auth_failure_hides_it(self):
+        self.install_audit_access_driver()
+        self.h.lua.execute(r'''
+            auditCapabilities = {OPERATOR_AUDIT_SELF_READ=true}
+            seed({{phase('op-1', 'INTENT', 1000), phase('op-1', 'RESULT', 2000)}})
+            local result = _OperatorOperationLogic:ListAudit('reviewer', {groupByOperation=true})
+            assert(result.ok and result.enumerationComplete and result.nextCursor == '' and #result.rows == 1)
+            expectCommitted(result.rows[1], 'op-1')
+            assert(result.rows[1].target == nil and result.rows[1].reason == nil)
+            seed({{}})
+            local getStorage = _DataStorageService.GetUserDataStorage
+            _DataStorageService.GetUserDataStorage = function(service, profile)
+                local storage = getStorage(service, profile)
+                local getPages = storage.GetPagesAndWait
+                storage.GetPagesAndWait = function(native, tag)
+                    local code, result = getPages(native, tag)
+                    auditAuthUnavailable = true
+                    return code, result
+                end
+                return storage
+            end
+            result = _OperatorOperationLogic:ListAudit('reviewer', {})
+            assert(not result.ok and result.code == 'OPERATOR_AUTH_UNAVAILABLE' and result.rows == nil)
+        ''')
+
+
+    def install_audit_detail_driver(self):
+        self.install_audit_access_driver()
+        self.h.lua.execute(r'''
+            _SharedStorageLogic = {MissingCode=function() return 1000002 end}
+            function seedDetail()
+                detailId = 'detail-review-001'
+                detailReads = 0
+                detailReadHook = nil
+                auditAuthUnavailable = false
+                auditCapabilities = {OPERATOR_AUDIT_SELF_READ=true}
+                detailRecords = {}
+                local intent = phase(detailId, 'INTENT', 1000)
+                intent.actor = {profileCode='review-actor', userId='reviewer'}
+                detailRecords[audit:EventKey(detailId, 'INTENT', '')] = intent
+                detailRecords[audit:EventKey(detailId, 'EXECUTION_PREPARED', '1')] =
+                    phase(detailId, 'EXECUTION_PREPARED', 1500)
+                detailRecords[audit:EventKey(detailId, 'RESULT', 'RECLAIM')] =
+                    phase(detailId, 'RESULT', 2000)
+                _DataStorageService = {GetUserDataStorage=function(_, profile)
+                    assert(profile == 'review-actor', 'detail must use the authenticated actor ledger')
+                    return {GetAndWait=function(_, key)
+                        detailReads = detailReads + 1
+                        local record = detailRecords[key]
+                        local raw = record ~= nil and _HttpService:JSONEncode(record) or ''
+                        if detailReadHook ~= nil then detailReadHook(key) end
+                        return record ~= nil and 0 or 1000002, raw
+                    end}
+                end}
+            end
+            function expectDeniedDetail(result, code)
+                assert(not result.ok and result.code == code)
+                assert(result.intent == nil and result.prepared == nil and result.result == nil)
+                assert(result.operationId == nil and result.scope == nil)
+            end
+        ''')
+
+    def test_audit_detail_drops_every_phase_after_revocation_during_each_native_read(self):
+        self.install_audit_detail_driver()
+        self.h.lua.execute(r'''
+            for _, phaseName in ipairs({'INTENT', 'EXECUTION_PREPARED', 'RESULT'}) do
+                seedDetail()
+                local suffix = phaseName == 'EXECUTION_PREPARED' and '1'
+                    or (phaseName == 'RESULT' and 'RECLAIM' or '')
+                local revokeKey = audit:EventKey(detailId, phaseName, suffix)
+                detailReadHook = function(key)
+                    if key == revokeKey then auditCapabilities = {} end
+                end
+                expectDeniedDetail(_OperatorOperationLogic:GetAuditDetail('reviewer', detailId),
+                    'OPERATOR_FORBIDDEN')
+                assert(detailReads == 3, 'fixture must traverse the production phase reads')
+            end
+        ''')
+
+    def test_audit_detail_preserves_self_and_all_access_and_existing_metadata(self):
+        self.install_audit_detail_driver()
+        self.h.lua.execute(r'''
+            for _, capability in ipairs({'OPERATOR_AUDIT_SELF_READ', 'OPERATOR_AUDIT_ALL_READ'}) do
+                seedDetail()
+                auditCapabilities = {[capability]=true}
+                local result = _OperatorOperationLogic:GetAuditDetail('reviewer', detailId)
+                assert(result.ok and result.scope == 'ACTOR_LEDGER' and result.operationId == detailId)
+                assert(result.intent.actor.profileCode == 'review-actor')
+                assert(result.intent.target.profileCode == 'review-target')
+                assert(result.intent.reason.text == 'controlled regression')
+                assert(result.prepared.phase == 'EXECUTION_PREPARED')
+                assert(result.result.effectState == 'COMMITTED' and detailReads == 3)
+            end
+            seedDetail()
+            auditCapabilities = {OPERATOR_AUDIT_ALL_READ=true}
+            detailReadHook = function() auditCapabilities = {OPERATOR_AUDIT_SELF_READ=true} end
+            assert(_OperatorOperationLogic:GetAuditDetail('reviewer', detailId).ok,
+                'all-to-self downgrade still permits this actor own ledger')
+        ''')
+
+    def test_audit_detail_auth_failure_after_last_read_returns_no_metadata(self):
+        self.install_audit_detail_driver()
+        self.h.lua.execute(r'''
+            seedDetail()
+            detailReadHook = function(key)
+                if key == audit:EventKey(detailId, 'RESULT', 'RECLAIM') then
+                    auditAuthUnavailable = true
+                end
+            end
+            expectDeniedDetail(_OperatorOperationLogic:GetAuditDetail('reviewer', detailId),
+                'OPERATOR_AUTH_UNAVAILABLE')
+            assert(detailReads == 3)
+        ''')
+
+    def test_audit_detail_rejects_without_native_reads_when_authority_is_already_absent(self):
+        self.install_audit_detail_driver()
+        self.h.lua.execute(r'''
+            seedDetail()
+            auditCapabilities = {}
+            expectDeniedDetail(_OperatorOperationLogic:GetAuditDetail('reviewer', detailId),
+                'OPERATOR_FORBIDDEN')
+            assert(detailReads == 0)
+        ''')
 
 if __name__ == '__main__':
     unittest.main()

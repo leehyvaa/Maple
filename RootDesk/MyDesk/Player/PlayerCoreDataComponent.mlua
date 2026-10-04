@@ -82,11 +82,19 @@ script PlayerCoreDataComponent extends Component
 		local result = _ExpeditionProgressionDomainLogic:ApplySettlement(data, settlement, rewardMode)
 		if result.changed then
 			local energyGranted = _ExpeditionProgressionDomainLogic:ApplyLevelEnergy(resourceData, result, DateTime.UtcNow.Elapsed)
+			local itemsGranted = _ExpeditionProgressionDomainLogic:ApplyLevelItems(resourceData, result)
 			if energyGranted > 0 then
-				resources:ReplaceData(resourceData)
 				settlement.expeditionProgression.energyGranted = energyGranted
 				log("DE-EXPEDITION LEVEL_ENERGY amount=" .. tostring(energyGranted)
 					.. " current=" .. tostring(resourceData.energy.current))
+			end
+			if next(itemsGranted) ~= nil then
+				settlement.expeditionProgression.itemsGranted = itemsGranted
+				log("DE-EXPEDITION LEVEL_ITEMS scoutFree=" .. tostring(itemsGranted.scout_ticket_free or 0)
+					.. " crystalFree=" .. tostring(itemsGranted.dimension_crystal or 0))
+			end
+			if energyGranted > 0 or next(itemsGranted) ~= nil then
+				resources:ReplaceData(resourceData)
 			end
 			self:ReplaceData(data)
 			log("DE-EXPEDITION LEVEL_XP from=" .. tostring(result.fromLevel)

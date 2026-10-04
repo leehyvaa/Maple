@@ -58,7 +58,7 @@ class CampaignRevokeRegression(unittest.TestCase):
             accountWrites, globalReads, casCalls, notifications, timers, personalHooks = 0, 0, 0, 0, 0, 0
             _OperationalFlagLogic = { IsFeatureEnabled = function() return enabled end }
             _MailCatalogLogic = { FindInvalidEquipmentAttachment = _MailCatalogLogic.FindInvalidEquipmentAttachment,
-                EnsureLoaded = function() return true end, MailTemplates = {
+                EnsureLoaded = function() return true end, Revision = 1, MailTemplates = {
                 TEST = { enabled = true, title = "Campaign", message = "Original", sender = "System",
                     attachmentJson = '{"items":{"gold":25}}', retentionDays = 7 } } }
             _SharedStoragePolicyCatalogLogic = { EnsureLoaded = function() return true end,
@@ -295,6 +295,211 @@ class CampaignRevokeRegression(unittest.TestCase):
             assert(enabledResult.ok and enabledResult.code == "OK" and casCalls == 1)
             assert(#_HttpService:JSONDecode(globalRaw).campaigns == 2)
             assert(storedMail().mails["mail:campaign:enabled-second"] ~= nil)
+        """)
+
+    def test_full_mailbox_keeps_online_campaign_pending_until_entries_expire(self):
+        self.h.load_class("PersonalMailDeliveryLogic")
+        self.lua.execute("""
+            _PersonalMailDeliveryLogic.ShouldRefresh = function() return false end
+            local draft = mail:CreateWorkingCopy()
+            for index = 1, 100 do
+                local id = "mail:personal:fill-" .. tostring(index)
+                draft.mails[id] = {mailId = id, createdAtUtcMs = now,
+                    expiresAtUtcMs = now + 10000, claimed = false, revoked = false}
+            end
+            mail:Store(draft)
+            persisted.GeneralMail = mail.PayloadJson
+            coordinator:Initialize()
+            _UtilLogic.ElapsedSeconds = 0
+            local registered = campaign:Register("TEST", "second")
+            assert(registered.ok and registered.code == "OK")
+            assert(coordinator._T.globalMailReconcilePending == true)
+            assert(coordinator._T.globalMailRetryAtElapsedSeconds == 30)
+            assert(mail:GetData().delivered["campaign:second"] == nil)
+            assert(accountWrites == 0, "unchanged full mailbox should not be rewritten")
+
+            now = now + 20000
+            DateTime.UtcNow.Elapsed = now + _UtcSchedulePolicyLogic.UnixEpochOffsetMs
+            _UtilLogic.ElapsedSeconds = 20
+            local reads = globalReads
+            _PersonalMailDeliveryLogic:TryIngestOnline(owner, "recipient")
+            assert(globalReads == reads and mail:GetData().delivered["campaign:second"] == nil)
+
+            _UtilLogic.ElapsedSeconds = 30
+            _PersonalMailDeliveryLogic:TryIngestOnline(owner, "recipient")
+            assert(not coordinator._T.globalMailReconcilePending)
+            assert(mail:GetData().delivered["campaign:second"] ~= nil)
+            assert(storedMail().mails["mail:campaign:second"] ~= nil)
+            assert(accountWrites == 1)
+        """)
+
+    def test_full_mailbox_on_login_stays_playable_and_marks_campaign_retry(self):
+        self.lua.execute("""
+            local draft = mail:CreateWorkingCopy()
+            for index = 1, 100 do
+                local id = "mail:personal:fill-" .. tostring(index)
+                draft.mails[id] = {mailId = id, createdAtUtcMs = now,
+                    expiresAtUtcMs = now + 10000, claimed = false, revoked = false}
+            end
+            persisted.GeneralMail = _HttpService:JSONEncode(draft)
+            globalRaw = _HttpService:JSONEncode({schemaVersion=1, revision=2, campaigns={
+                {campaignId="first", templateId="TEST", createdAtUtcMs=now, revoked=false},
+                {campaignId="second", templateId="TEST", createdAtUtcMs=now, revoked=false}}})
+            _UtilLogic.ElapsedSeconds = 0
+            finishLogin()
+            assert(manager.RequestReady and coordinator._T.globalMailReconcilePending)
+            assert(coordinator._T.globalMailRetryAtElapsedSeconds == 30)
+            assert(mail:GetData().delivered["campaign:second"] == nil)
+
+            local registry = _HttpService:JSONDecode(globalRaw)
+            registry.campaigns[1].revoked = true
+            registry.revision = 3
+            globalRaw = _HttpService:JSONEncode(registry)
+            _UtilLogic.ElapsedSeconds = 1
+            local claim = coordinator:RunAccountOperation("CLAIM_GENERAL_MAIL", false, function()
+                local checked = campaign:RefreshPendingWithinOperation(owner)
+                if not checked.ok then return checked end
+                return _GeneralMailLogic:Claim(owner, "mail:campaign:first", "after-revoke")
+            end)
+            assert(not claim.ok and claim.code == "MAIL_NOT_FOUND")
+            assert(mail:GetData().mails["mail:campaign:first"].revoked)
+        """)
+
+    def test_peer_revoke_without_hint_blocks_claim_and_claim_all(self):
+        self.lua.execute("""
+            assert(_GeneralMailLogic:DeliverTemplate(owner, "TEST", "personal:extra"))
+            local registry = _HttpService:JSONDecode(globalRaw)
+            registry.campaigns[1].revoked = true
+            registry.revision = 2
+            globalRaw = _HttpService:JSONEncode(registry)
+            assert(coordinator._T.globalMailReconcilePending ~= true)
+            local denied = _GeneralMailLogic:Claim(owner, "mail:campaign:first", "peer-revoked")
+            assert(not denied.ok and denied.code == "MAIL_NOT_FOUND" and balance() == 0)
+            local other = _GeneralMailLogic:ClaimAll(owner, "personal-only")
+            assert(other.ok and other.claimedCount == 1 and balance() == 25)
+            assert(not mail:GetData().mails["mail:campaign:first"].claimed)
+        """)
+
+    def test_campaign_claim_read_failure_blocks_payout_before_account_write(self):
+        self.lua.execute("""
+            assert(_GeneralMailLogic:DeliverTemplate(owner, "TEST", "personal:extra"))
+            _SharedStorageLogic.LastKnownGood = {}
+            readCode = 1000004
+            local single = _GeneralMailLogic:Claim(owner, "mail:campaign:first", "unverified")
+            assert(not single.ok and single.code == "STORAGE_READ_FAILED")
+            local all = _GeneralMailLogic:ClaimAll(owner, "unverified-all")
+            assert(not all.ok and all.code == "STORAGE_READ_FAILED")
+            assert(balance() == 0 and accountWrites == 0)
+            readCode = 0
+            assert(_GeneralMailLogic:Claim(owner, "mail:personal:extra", "personal-only").ok)
+            assert(balance() == 25)
+        """)
+
+    def advance_clock_during_claim_registry_read(self, after_deadline_ms):
+        self.lua.globals().afterDeadlineMs = after_deadline_ms
+        self.lua.execute("""
+            local data = mail:CreateWorkingCopy()
+            claimDeadline = now + 2
+            data.mails["mail:campaign:first"].expiresAtUtcMs = claimDeadline
+            mail:Store(data)
+            beforeClaimMail, beforeClaimResources = mail.PayloadJson, resources.PayloadJson
+            local nativeRead = globalStore.GetAndWait
+            globalStore.GetAndWait = function(storage, key)
+                local code, raw = nativeRead(storage, key)
+                now = claimDeadline + afterDeadlineMs
+                DateTime.UtcNow.Elapsed = now + _UtcSchedulePolicyLogic.UnixEpochOffsetMs
+                return code, raw
+            end
+        """)
+
+    def test_campaign_single_claim_rechecks_expiry_after_registry_read(self):
+        self.advance_clock_during_claim_registry_read(0)
+        self.lua.execute("""
+            local result = _GeneralMailLogic:Claim(owner, "mail:campaign:first", "at-deadline")
+            assert(not result.ok and result.code == "MAIL_NOT_FOUND")
+            assert(globalReads == 1 and accountWrites == 0 and balance() == 0)
+            assert(mail.PayloadJson == beforeClaimMail and resources.PayloadJson == beforeClaimResources)
+            assert(not mail:GetData().mails["mail:campaign:first"].claimed)
+        """)
+
+    def test_campaign_single_claim_rejects_after_deadline_and_bulk_skips_expired(self):
+        self.advance_clock_during_claim_registry_read(1)
+        self.lua.execute("""
+            local result = _GeneralMailLogic:Claim(owner, "mail:campaign:first", "after-deadline")
+            assert(not result.ok and result.code == "MAIL_NOT_FOUND")
+            assert(globalReads == 1 and accountWrites == 0 and balance() == 0)
+            local bulk = _GeneralMailLogic:ClaimAll(owner, "expired-bulk")
+            assert(bulk.ok and bulk.claimedCount == 0 and balance() == 0)
+            assert(not mail:GetData().mails["mail:campaign:first"].claimed)
+        """)
+
+    def test_campaign_single_claim_before_deadline_still_pays_exactly_once(self):
+        self.advance_clock_during_claim_registry_read(-1)
+        self.lua.execute("""
+            assert(_GeneralMailLogic:Claim(owner, "mail:campaign:first", "before-deadline").ok)
+            assert(globalReads == 1 and accountWrites == 1 and balance() == 25)
+            assert(_GeneralMailLogic:Claim(owner, "mail:campaign:first", "same-mail-retry").code == "ALREADY_CLAIMED")
+            assert(accountWrites == 1 and balance() == 25)
+        """)
+
+    def test_missed_revision_hint_reconciles_once_per_instance_interval(self):
+        self.lua.execute("""
+            local registry = _HttpService:JSONDecode(globalRaw)
+            registry.campaigns[1].revoked = true
+            registry.revision = 2
+            globalRaw = _HttpService:JSONEncode(registry)
+            local reads = globalReads
+            campaign:OnUpdate(299)
+            assert(globalReads == reads and not mail:GetData().mails["mail:campaign:first"].revoked)
+            campaign:OnUpdate(1)
+            assert(globalReads > reads and mail:GetData().mails["mail:campaign:first"].revoked)
+            assert(campaign.LastObservedRevision == 2)
+            reads = globalReads
+            local writes = accountWrites
+            campaign:OnUpdate(300)
+            assert(globalReads == reads + 1 and accountWrites == writes)
+        """)
+
+    def test_peer_revision_hint_reads_registry_before_revoking(self):
+        self.lua.execute("""
+            campaign:HandleCampaignRevision("OTHER_POLICY", 100)
+            assert(campaign.LastObservedRevision == 0)
+            campaign:HandleCampaignRevision("GLOBAL_MAIL_CAMPAIGNS", 100)
+            assert(campaign.LastObservedRevision == 1)
+            assert(not mail:GetData().mails["mail:campaign:first"].revoked)
+            local registry = _HttpService:JSONDecode(globalRaw)
+            registry.campaigns[1].revoked = true
+            registry.revision = 2
+            globalRaw = _HttpService:JSONEncode(registry)
+            campaign:HandleCampaignRevision("GLOBAL_MAIL_CAMPAIGNS", 2)
+            assert(campaign.LastObservedRevision == 2)
+            assert(mail:GetData().mails["mail:campaign:first"].revoked)
+        """)
+
+    def test_disabled_accepted_template_waits_for_catalog_revision(self):
+        self.h.load_class("PersonalMailDeliveryLogic")
+        self.lua.execute("""
+            _PersonalMailDeliveryLogic.ShouldRefresh = function() return false end
+            local registry = _HttpService:JSONDecode(globalRaw)
+            table.insert(registry.campaigns, {campaignId="later", templateId="TEST",
+                createdAtUtcMs=now, revoked=false})
+            registry.revision = 2
+            globalRaw = _HttpService:JSONEncode(registry)
+            _MailCatalogLogic.MailTemplates.TEST.enabled = false
+            _UtilLogic.ElapsedSeconds = 0
+            assert(campaign:TryReconcileOnline(owner))
+            assert(coordinator._T.globalMailReconcilePending)
+            assert(coordinator._T.globalMailWaitCatalogRevision == 1)
+            local reads = globalReads
+            _UtilLogic.ElapsedSeconds = 30
+            _PersonalMailDeliveryLogic:TryIngestOnline(owner, "recipient")
+            assert(globalReads == reads)
+            _MailCatalogLogic.MailTemplates.TEST.enabled = true
+            _MailCatalogLogic.Revision = 2
+            _UtilLogic.ElapsedSeconds = 35
+            _PersonalMailDeliveryLogic:TryIngestOnline(owner, "recipient")
+            assert(not coordinator._T.globalMailReconcilePending)
+            assert(storedMail().mails["mail:campaign:later"] ~= nil)
         """)
 
     def test_revocation_scan_is_linear_and_preserves_mail_identity_and_terminal_states(self):

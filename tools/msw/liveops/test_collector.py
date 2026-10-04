@@ -73,6 +73,20 @@ class CollectorTests(unittest.TestCase):
         self.archive.export(destination, 'w', 'PUBLISHED')
         self.assertEqual(json.loads(destination.read_text(encoding='utf-8')), doc)
 
+    def test_account_reset_backup_is_acknowledged_once(self):
+        backup_id = 'op-1:' + 'a' * 36
+        doc = dict(kind='DE_ACCOUNT_RESET_BACKUP', schemaVersion=1, backupId=backup_id, operationId='op-1',
+                   profileCode='p', worldId='w', environment='PUBLISHED', scopes=['TUTORIAL'],
+                   domains={'PlayerCore': '{"resetEpoch":0}'}, shared={})
+        self.assertEqual(self.archive.ingest(doc), {'ok': True, 'ackId': backup_id})
+        self.assertEqual(self.archive.ingest(dict(doc)), {'ok': True, 'ackId': backup_id})
+        with self.archive.connect() as db:
+            rows = db.execute("SELECT profile, body FROM documents WHERE kind='DE_ACCOUNT_RESET_BACKUP'").fetchall()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(json.loads(rows[0][1])['domains'], doc['domains'])
+        with self.assertRaises(ValueError):
+            self.archive.ingest(dict(doc, domains={}))
+
     def test_stream_export_rejects_source_path_before_truncating_the_archive(self):
         for alias in (False, True):
             with self.subTest(alias=alias):

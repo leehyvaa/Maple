@@ -29,13 +29,33 @@ script LiveOpsTransportStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method void InvalidateConfiguration()
+		self._T.config = nil self._T.nextConfig = 0
+	end
+
+	@ExecSpace("ServerOnly")
 	method table Request(string route, table document)
 		-- The configured receiver accepts archives/checkpoints only, never game commands or DB writes.
 		if route~="ingest" and route~="checkpoint" and route~="support/exports/link" then return {ok=false,code="ROUTE_INVALID"} end
 		local config=self:Configuration()
 		if config.enabled~=true then return {ok=false,code="TRANSPORT_DISABLED"} end
-		local raw=_HttpService:JSONEncode(_MasterDataValueLogic:CopyJsonSafe(document))
+		local caseRequest=document.kind=="DE_SUPPORT_CASE_EXPORT" or route=="support/exports/link"
+		local expiresAt=document.expiresAtUtcMs
+		if caseRequest and (type(expiresAt)~="number" or expiresAt~=expiresAt or math.abs(expiresAt)==math.huge) then
+			return {ok=false,code="CASE_EXPIRED"}
+		end
+		local payload=_MasterDataValueLogic:CopyJsonSafe(document)
+		-- The CASE actor is server-only authorization context, never archive wire data.
+		if caseRequest then payload.caseActorUserId=nil end
+		local raw=_HttpService:JSONEncode(payload)
 		if #raw>2100000 then return {ok=false,code="ARCHIVE_TOO_LARGE"} end
+		-- Configuration may yield; recheck the server-bound CASE actor before any POST.
+		if caseRequest and (type(document.caseActorUserId)~="string" or document.caseActorUserId==""
+			or not _OperatorAuthorizationLogic:CanReadSupportCase(document.caseActorUserId)) then
+			return {ok=false,code="FORBIDDEN"}
+		end
+		-- Authorization may also yield; evaluate the deadline after that final check.
+		if caseRequest and _UtcSchedulePolicyLogic:NowUtcMs()>=expiresAt then return {ok=false,code="CASE_EXPIRED"} end
 		local ok,result=pcall(function()
 			local response=_HttpService:PostAndWait(config.url.."/"..route,raw,HttpContentType.ApplicationJson,{Authorization="Bearer "..config.token})
 			return _HttpService:JSONDecode(response)

@@ -183,6 +183,13 @@ script PersonalityPolicyLogic extends Logic
 		if snapshot.magic ~= nil then
 			adjusted.magic = snapshot.magic + (stats.int - originalStats.int) * offenseMultiplier
 		end
+		if snapshot.statusReductionBp ~= nil and stats.sense ~= originalStats.sense then
+			-- Preserve the published base total while adding only the aura's actual stat gain.
+			adjusted.statusReductionBp = math.min(
+				_CombatDefinitionRepositoryLogic:GetCombatInteger("STATUS_REDUCTION_CAP_BP"),
+				snapshot.statusReductionBp + (stats.sense - originalStats.sense)
+					* _CombatRuntimeCatalogLogic:GetInteger("SENSE_STATUS_MULTIPLIER"))
+		end
 		if snapshot.maxHp ~= nil then
 			adjusted.maxHp = snapshot.maxHp + (stats.vit - originalStats.vit) * hpMultiplier
 		end

@@ -1,0 +1,28 @@
+@Logic
+script OperatorConnectionStorageLogic extends Logic
+	@ExecSpace("ServerOnly")
+	method table Read()
+		local storage = _DataStorageService:GetGlobalDataStorage("DE_LIVEOPS_TRANSPORT_PRIVATE_V1")
+		local code, raw = storage:GetAndWait("config")
+		return { ok = code == 0 or code == 1000002, raw = raw or "" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Save(string expected, string encoded)
+		-- Raw secret values stay within server-only methods and are not sent through diagnostic observers.
+		local storage = _DataStorageService:GetGlobalDataStorage("DE_LIVEOPS_TRANSPORT_PRIVATE_V1")
+		local code = 0
+		if expected == "" then
+			-- First registrations have only credentials verified against the same collector.
+			code = storage:SetAndWait("config", encoded)
+		else
+			local updated = ""
+			code, updated = storage:UpdateAndWait("config", expected, encoded)
+			if code == 0 and updated ~= encoded then code = -1 end
+		end
+		_LiveOpsTransportStorageLogic:InvalidateConfiguration()
+		if code ~= 0 then return false end
+		local verifyCode, saved = storage:GetAndWait("config")
+		return verifyCode == 0 and saved == encoded
+	end
+end

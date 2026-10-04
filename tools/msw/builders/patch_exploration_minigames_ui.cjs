@@ -136,7 +136,8 @@ function patchMinigames(b) {
   for(let i=0;i<=20;i++) box(`MiningPanel/Gauge/Tick${i+1}`,[-330+i*33,0],[2,36],'#627A80',2,{alpha:i%5===0?1:.4});
   box('MiningPanel/Gauge/Target',[285,0],[90,54],'#359985',3);
   box('MiningPanel/Gauge/Target/Perfect',[30,0],[30,54],C.cream,4);
-  label('MiningPanel/Gauge/Target/Max','MAX',[0,0],[82,42],20,C.deep,{bold:true,enable:true});
+  // The cream Perfect band (x 15..45) draws over the label, so MAX sits in the teal part to its left.
+  label('MiningPanel/Gauge/Target/Max','MAX',[-15,0],[58,42],20,C.deep,{bold:true,enable:true});
   box('MiningPanel/Gauge/Needle',[-330,0],[7,82],C.warning,10);
   poly('MiningPanel/Gauge/Needle/Head',[[-9,8],[0,-7],[9,8]],C.cream,11,{pos:[0,49],rect_size:[24,24]});
   label('MiningPanel/Hint','MAX에 가깝게 타격할수록 채광 점수가 높아집니다',[0,-165],[900,44],23,C.muted);

@@ -150,8 +150,8 @@ class CombatEvolutionDeadlineRegression(unittest.TestCase):
         result = self.assert_matches_integer_ticks("vitality", 2, "cast", 109)
         pulses = [(cue["tick"], cue["amount"]) for cue in result["cues"]
                   if cue["type"] == "HEAL" and cue["tick"] > 0]
-        self.assertEqual(pulses, [(20, 10), (40, 10), (60, 10), (80, 10), (100, 10)])
-        self.assertEqual(result["units"][0]["hp"], 610)
+        self.assertEqual(pulses, [(20, 6), (40, 6), (60, 6), (80, 6), (100, 6)])
+        self.assertEqual(result["units"][0]["hp"], 531)
 
     def test_echo_and_replay_keep_the_authored_subsecond_deadlines(self):
         for mode, stage, expected in (("hit", 2, [0, 4, 8]), ("replay", 4, [0, 12])):

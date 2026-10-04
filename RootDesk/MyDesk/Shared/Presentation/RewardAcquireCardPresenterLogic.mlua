@@ -1,0 +1,263 @@
+@Logic
+script RewardAcquireCardPresenterLogic extends Logic
+	-- Builds the item-acquired cards and draws one analytic frame of the celebration: flash, light band, burst,
+	-- title ribbon, then every card pops together. RewardAcquireOverlayLogic owns the queue, input and close and
+	-- passes its bound stage entities as `view`. Display only; it never grants anything.
+
+	-- Timeline (seconds from open) and layout; presentation-only values.
+	property number RevealAt = 0.42
+	property number PopSeconds = 0.42
+	property number InteractiveAt = 1.05
+	-- Up to FullSizeMaxCards stay at full size in one row; more cards shrink to CompactScale and wrap every
+	-- CompactPerRow cards, at most MaxRows rows. CompactTopY keeps the top row's glow under the title ribbon.
+	property integer FullSizeMaxCards = 7
+	property integer CompactPerRow = 10
+	property integer MaxRows = 3
+	property number CompactScale = 0.75
+	property number CompactTopY = 114
+	property number CardPitchX = 232
+	property number RowPitchY = 262
+
+	@ExecSpace("ClientOnly")
+	method table BuildCards(table entries)
+		-- Resolves display data once and merges repeated stackable ids (equipment stays one card each).
+		local cards, byKey = {}, {}
+		local catalog = _GrowthItemCatalogLogic:GetSnapshot()
+		for _, entry in ipairs(entries or {}) do
+			local itemId = tostring(entry.itemId or entry.iconItemId or "")
+			local count = math.floor(tonumber(entry.amount) or 0)
+			local label = tostring(entry.amountText or "")
+			if count > 0 or label ~= "" then
+				local kind = tostring(entry.kind or "")
+				local key = (kind == "EQUIPMENT" or itemId == "" or label ~= "") and "" or (kind .. ":" .. itemId)
+				local merged = key ~= "" and byKey[key] or nil
+				if merged ~= nil then
+					merged.count += count
+					merged.label = _RewardIconStripPresenterLogic:FormatAmount(merged.count)
+				else
+					local icon = tostring(entry.iconRuid or "")
+					if icon == "" and itemId ~= "" then icon = _RewardIconStripPresenterLogic:IconRuid(itemId) end
+					local name = tostring(entry.name or "")
+					if name == "" and tostring(entry.localeKey or "") ~= "" then name = _PresentationCopyCatalogLogic:Text(entry.localeKey) end
+					if name == "" and itemId ~= "" and catalog ~= nil then
+						local catalogName = _GrowthItemCatalogLogic:ItemName(catalog, itemId)
+						if catalogName ~= itemId then name = catalogName end
+					end
+					local tier = tostring(entry.grade or "")
+					if tier == "" and itemId ~= "" then
+						tier = _ItemGradePresentationLogic:ResolveGrade(itemId, kind, tonumber(entry.equipmentLevel) or 0)
+					end
+					local card = { itemId = itemId, kind = kind, count = count, icon = icon, name = name,
+						tier = tier ~= "" and tier or "COMMON",
+						label = label ~= "" and label or _RewardIconStripPresenterLogic:FormatAmount(count) }
+					table.insert(cards, card)
+					if key ~= "" then byKey[key] = card end
+				end
+			end
+		end
+		-- Strongest tier first so a folded "+N" card only ever hides the weakest rewards; ties keep caller order.
+		for index, card in ipairs(cards) do card.order = index end
+		table.sort(cards, function(a, b)
+			local ra, rb = self:TierRank(a.tier), self:TierRank(b.tier)
+			if ra ~= rb then return ra > rb end
+			return a.order < b.order
+		end)
+		return cards
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer TierRank(string tier)
+		-- Orders visual tiers so the strongest card decides the celebration level.
+		local order = { COMMON = 0, UNIQUE = 1, RARE = 2, EPIC = 3, LEGENDARY = 4, ULTIMATE = 5 }
+		return order[string.upper(tier or "")] or 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method table Layout(table view, table cards)
+		-- Lays the cards out in centred rows; returns the spawned card views and the strongest tier.
+		local maxCards = self.CompactPerRow * self.MaxRows
+		if #cards > maxCards then
+			-- The last visible card summarises the rest so the rows never overflow the screen.
+			local rest = #cards - (maxCards - 1)
+			local trimmed = {}
+			for index = 1, maxCards - 1 do table.insert(trimmed, cards[index]) end
+			table.insert(trimmed, { itemId = "", kind = "", icon = _RewardIconStripPresenterLogic.FallbackIconRuid,
+				name = "", tier = "COMMON", label = "+" .. tostring(rest) })
+			cards = trimmed
+		end
+		local compact = #cards > self.FullSizeMaxCards
+		local scale = compact and self.CompactScale or 1
+		local perRow = compact and self.CompactPerRow or self.FullSizeMaxCards
+		local pitchX, pitchY = self.CardPitchX * scale, self.RowPitchY * scale
+		local rows = math.ceil(#cards / perRow)
+		-- Rows centre on the stage, shifted down only when the top row would reach the title ribbon.
+		local topY = (rows - 1) * pitchY / 2
+		topY = math.min(topY, self.CompactTopY)
+		local views, best = {}, "COMMON"
+		for index, card in ipairs(cards) do
+			local row = math.floor((index - 1) / perRow)
+			local inRow = math.min(perRow, #cards - row * perRow)
+			local column = (index - 1) % perRow
+			local x = (column - (inRow - 1) / 2) * pitchX
+			local y = topY - row * pitchY
+			local spawned = self:SpawnCard(view, card, index, Vector2(x, y), scale)
+			if spawned ~= nil then table.insert(views, spawned) end
+			if self:TierRank(card.tier) > self:TierRank(best) then best = card.tier end
+		end
+		return { views = views, best = best }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table SpawnCard(table view, table card, integer index, Vector2 position, number scale)
+		-- Clones the authored card and binds icon, count, name and the tier-tinted glow.
+		local clone = _SpawnService:SpawnByEntity(view.template, "Card" .. tostring(index), Vector3.zero, view.items)
+		if not isvalid(clone) then return nil end
+		clone.UITransformComponent.anchoredPosition = position
+		-- The root is never animated (only its children are), so a dense layout scales the whole card here.
+		clone.UITransformComponent.UIScale = Vector3(scale, scale, 1)
+		clone.Enable = true
+		local body = clone:GetChildByName("Body", false)
+		local glow = clone:GetChildByName("Glow", false)
+		local sparkle = clone:GetChildByName("Sparkle", false)
+		local info = clone:GetChildByName("Info", false)
+		local icon = isvalid(body) and body:GetChildByName("Icon", false) or nil
+		local countText = isvalid(body) and body:GetChildByName("Count", false) or nil
+		local mask = isvalid(body) and body:GetChildByName("ShineMask", false) or nil
+		local shine = isvalid(mask) and mask:GetChildByName("Shine", false) or nil
+		local name = isvalid(info) and info:GetChildByName("Name", false) or nil
+		if isvalid(icon) then
+			_SkillStoneIconPresentationLogic:Clear(icon)
+			icon.SpriteGUIRendererComponent.ImageRUID = DataRef(card.icon or "")
+			icon.SpriteGUIRendererComponent.Color = Color.white
+			-- AspectOnly re-positions by the sprite's own pivot, which throws Maple item art off the card.
+			icon.SpriteGUIRendererComponent.Type = ImageType.Simple
+			icon.SpriteGUIRendererComponent.PreserveSprite = PreserveSpriteType.None
+			icon.SpriteGUIRendererComponent.LocalPosition = Vector2.zero
+			icon.SpriteGUIRendererComponent.LocalScale = Vector2(1, 1)
+			if (card.itemId or "") ~= "" then _SkillStoneIconPresentationLogic:Apply(icon, card.itemId) end
+		end
+		if isvalid(countText) then countText.TextGUIRendererComponent.Text = card.label or "" end
+		if isvalid(name) then name.TextGUIRendererComponent.Text = card.name or "" end
+		local tint = Color.FromHexCode(_ItemGradePresentationLogic:GradeColorHex(card.tier))
+		if isvalid(glow) then
+			-- Lift the tier colour toward warm white so even COMMON glows instead of greying out.
+			glow.SpriteGUIRendererComponent.Color = Color(0.55 + tint.r * 0.45, 0.55 + tint.g * 0.45, 0.5 + tint.b * 0.5, 0)
+		end
+		local phase = (index - 1) * 0.37
+		return { entity = clone, body = body, glow = glow, sparkle = sparkle, info = info, shine = shine, phase = phase }
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyFrame(table view, table active, number t)
+		-- One analytic frame: flash, light band, burst and title ribbon, then the cards and the close hint.
+		local ease = _UIMotionRunnerSupportLogic
+		if active.reduced then
+			-- Reduced motion keeps the final composition and only fades the whole overlay in.
+			active.fadeIn = math.min(1, active.fadeIn + 0.08)
+			view.screenRoot.CanvasGroupComponent.GroupAlpha = active.fadeIn
+		end
+		self:SetSpriteAlpha(view.dim, 0.76 * ease:Ease("OUT_QUAD", t / 0.18))
+		local flashA = t < 0.07 and (t / 0.07) * 0.7 or math.max(0, 0.7 * (1 - (t - 0.07) / 0.3))
+		self:SetSpriteAlpha(view.screenFlash, active.reduced and 0 or flashA)
+		local fp = math.min(1, t / 0.5)
+		self:SetScale(view.flash, 0.3 + 2.1 * ease:Ease("OUT_QUAD", fp))
+		self:SetSpriteAlpha(view.flash, active.reduced and 0 or (1 - fp))
+		local bp = math.max(0, math.min(1, (t - 0.08) / 0.32))
+		self:SetScaleXY(view.band, 0.6 + 0.4 * ease:Ease("OUT_QUAD", bp), ease:Ease("OUT_BACK", bp))
+		self:SetSpriteAlpha(view.band, math.min(1, bp * 2) * (0.92 + 0.08 * math.sin(t * 2.4)))
+		local up = math.max(0, math.min(1, (t - 0.12) / 0.45))
+		self:SetSpriteAlpha(view.burst, 0.55 * ease:Ease("OUT_QUAD", up))
+		self:SetScale(view.burst, 0.5 + 0.5 * ease:Ease("OUT_QUAD", up))
+		if isvalid(view.burst) and not active.reduced then view.burst.UITransformComponent.UIRotation = Vector3(0, 0, -t * 12) end
+		local rp = math.max(0, math.min(1, (t - 0.14) / 0.36))
+		self:SetScale(view.ribbon, 1.6 - 0.6 * ease:Ease("OUT_BACK", rp))
+		if isvalid(view.ribbon) then view.ribbon.CanvasGroupComponent.GroupAlpha = math.min(1, rp * 2.5) end
+		local cp = math.max(0, math.min(1, (t - self.RevealAt) / self.PopSeconds))
+		if cp > 0 and not active.revealed then self:Reveal(view, active) end
+		self:ApplyCards(active, t, cp)
+		if isvalid(view.hint) and view.hint.CanvasGroupComponent ~= nil then
+			local hint = t < self.InteractiveAt and 0 or (0.6 + 0.4 * (0.5 + 0.5 * math.sin((t - self.InteractiveAt) * 3)))
+			view.hint.CanvasGroupComponent.GroupAlpha = hint
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyCards(table active, number t, number cp)
+		-- Every card pops at the same time, then its glow breathes, the sheen sweeps and the sparkle twinkles.
+		local ease = _UIMotionRunnerSupportLogic
+		local settled = t - (self.RevealAt + self.PopSeconds)
+		for _, card in ipairs(active.views) do
+			card.entity.CanvasGroupComponent.GroupAlpha = math.min(1, cp / 0.35)
+			self:SetScale(card.body, 0.15 + 0.85 * ease:Ease("OUT_BACK", cp))
+			if settled < 0 then
+				self:SetSpriteAlpha(card.glow, 0.95 * cp)
+				self:SetScale(card.glow, 0.6 + 0.6 * cp)
+			else
+				local wave = math.sin(settled * 3.2 + card.phase)
+				self:SetSpriteAlpha(card.glow, math.max(0.5, 0.95 - settled * 1.5) + 0.2 * wave)
+				self:SetScale(card.glow, 1.0 + 0.05 * wave + math.max(0, 0.2 - settled * 0.6))
+			end
+			if isvalid(card.info) then
+				card.info.CanvasGroupComponent.GroupAlpha = math.max(0, math.min(1, (t - self.RevealAt - 0.25) / 0.25))
+			end
+			if isvalid(card.shine) then
+				local sweep = settled - 0.05 - card.phase * 0.15
+				local cycle = sweep >= 0 and (sweep % 2.8) or -1
+				local on = cycle >= 0 and cycle < 0.55
+				self:SetSpriteAlpha(card.shine, on and 0.85 or 0)
+				if on then card.shine.UITransformComponent.anchoredPosition = Vector2(-150 + 300 * (cycle / 0.55), 0) end
+			end
+			if isvalid(card.sparkle) then
+				local twinkle = settled >= 0 and math.sin(math.pi * (((settled + card.phase) % 1.6) / 1.6)) or 0
+				self:SetScale(card.sparkle, twinkle * twinkle)
+				self:SetSpriteAlpha(card.sparkle, twinkle)
+				card.sparkle.UITransformComponent.UIRotation = Vector3(0, 0, settled * 90)
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Reveal(table view, table active)
+		-- The cards' pop shares one sound and one particle burst; strong tiers add the fanfare.
+		active.revealed = true
+		_AudioCueLogic:Play("REWARD_ITEM_POP")
+		if self:TierRank(active.best) >= self:TierRank("EPIC") then _AudioCueLogic:Play("UI_REWARD_FANFARE") end
+		if isvalid(view.particle) and view.particle.UIBasicParticleComponent ~= nil and not active.reduced then
+			view.particle.UIBasicParticleComponent:Play()
+		end
+		if not Environment:IsPublishedPlay() then
+			log("DE-REWARD-FX REVEAL serial=" .. tostring(active.serial) .. " cards=" .. tostring(#active.views))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearCards(table view)
+		-- Destroys every spawned card under the row container, keeping the disabled template.
+		if view == nil or not isvalid(view.items) then return end
+		for _, child in ipairs(view.items.Children:ToTable()) do
+			if isvalid(child) and child ~= view.template then _EntityService:Destroy(child) end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetSpriteAlpha(Entity target, number alpha)
+		-- Alpha-only write that keeps the authored or tier tint.
+		if not isvalid(target) or target.SpriteGUIRendererComponent == nil then return end
+		local c = target.SpriteGUIRendererComponent.Color
+		target.SpriteGUIRendererComponent.Color = Color(c.r, c.g, c.b, math.max(0, math.min(1, alpha)))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetScale(Entity target, number value)
+		-- Uniform UI scale around the entity pivot.
+		if not isvalid(target) then return end
+		target.UITransformComponent.UIScale = Vector3(value, value, 1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetScaleXY(Entity target, number x, number y)
+		-- Non-uniform scale used by the light band's vertical opening.
+		if not isvalid(target) then return end
+		target.UITransformComponent.UIScale = Vector3(x, y, 1)
+	end
+end

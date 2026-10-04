@@ -22,6 +22,7 @@ script UIScreenShellPortsLogic extends Logic
 		_UITransitionLogic:RegisterRoutePort("fadeGate.OPERATIONS_ADMIN", {
 			begin = function() return _OperationsAdminUILogic.AuthorizationRequestId ~= "" end,
 			pending = function() return _OperationsAdminUILogic.AuthorizationRequestId ~= "" end,
+			recover = function() _OperationsAdminUILogic:ShowAuthorizationPending() end,
 			timeoutAction = "OPEN_PRODUCT_HOME",
 			readyLog = "DE-UI ADMIN_READY_BEFORE_FADE" })
 		-- MANAGEMENT has no gate on purpose: its frame swaps in at once and the roster cards fill
@@ -43,6 +44,9 @@ script UIScreenShellPortsLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RegisterDismissBackPorts()
 		-- Back/Escape: a nested dialog of any screen first, then the current screen's own rule.
+		_UIScreenDismissLogic:RegisterDismissPort("back.overlay", function()
+			return _RecruitRevealUILogic:HandleBack() or _RewardAcquireOverlayLogic:HandleBack()
+				or _BossVictoryOverlayLogic:HandleBack() end)
 		_UIScreenDismissLogic:RegisterDismissPort("back.*", function() return _WarehouseItemDialogLogic:Back() end)
 		_UIScreenDismissLogic:RegisterDismissPort("back.MEMBER_DETAIL", function() _MaintenanceDetailLayoutLogic:Back() return true end)
 		_UIScreenDismissLogic:RegisterDismissPort("back.APPEARANCE", function()

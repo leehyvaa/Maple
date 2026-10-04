@@ -31,6 +31,8 @@ function skin(b,p,id){b.patchComponent(p,S,{ImageRUID:{DataId:r[id]},Color:white
   Type:/^panel-(window|content|dark|inset)$/.test(id)?1:0,PreserveSprite:0,Outline:false,DropShadow:false});}
 function isThemeTarget(e) {
   if (/\/ManualEmergencyConfirmRoot(?:\/|$)/.test(e.path)) return false;
+  // Skill icon cooldown sweeps and stack badges are tinted flat masks (lib/skill_icon_ui.cjs), not skins.
+  if (/\/(?:Cooldown|CountBackground)$/.test(e.path)) return false;
   // Headquarters also contains the approved home reference. Only these separate
   // screens may be migrated; never recolor their shared home/window ancestors.
   if (/^\/ui\/HeadquartersUI(?:\/|$)/.test(e.path)) {

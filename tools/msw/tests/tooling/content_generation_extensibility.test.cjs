@@ -37,7 +37,11 @@ const before = fs.readFileSync(livePath);
 
 const loaded = loadLiveDungeonCatalog(livePath, { themeRows: themes, localeKeys });
 assert.equal(loaded.dungeons.length, 20);
-assert.deepEqual(loaded.dungeons.map((dungeon) => dungeon.dungeonId).slice(0, 2), ["DUN_LOW_FOREST", "DUN_LOW_RUINS"]);
+// The loader keeps catalogOrder (1..N, no gaps); the onboarding dungeon stays first. The order inside a
+// grade is design data (DungeonCatalogData.csv, checked against the loader below), not pinned here.
+assert.equal(loaded.dungeons[0].dungeonId, "DUN_LOW_FOREST");
+assert.deepEqual(loaded.dungeons.map((dungeon) => dungeon.catalogOrder),
+  loaded.dungeons.map((_, index) => index + 1));
 
 const extension = JSON.parse(before.toString("utf8"));
 const sample = { ...extension.dungeons[0] };

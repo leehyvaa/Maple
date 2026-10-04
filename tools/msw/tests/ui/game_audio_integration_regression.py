@@ -96,7 +96,21 @@ class GameAudio(unittest.TestCase):
             entry=cue[f'SKILL_HIT:unique_v2_{family}_s1']
             self.assertEqual(verified[entry['ruid']]['type'],'effect')
             self.assertNotIn(verified[entry['ruid']]['path'],['_audio/Loop','_audio/End'])
-        self.h.lua.execute("assert(_AutoBattlerAdoptionCatalogLogic:EnsureAudioLoaded());assert(b:StateCount()==19)")
+        self.h.lua.execute("assert(_AutoBattlerAdoptionCatalogLogic:EnsureAudioLoaded());assert(b:StateCount()==20)")
+
+    def test_appearance_owns_former_home_track_and_detail_return_restores_home(self):
+        self.h.lua.execute('''
+            b:ApplyNavigation('OPEN_PRODUCT_HOME','PRODUCT_HOME')
+            assert(b.CurrentState=='HOME' and b.CurrentRuid=='8d329b0f7c38425ea3865dd805facea9')
+            b:ApplyNavigation('OPEN_APPEARANCE','APPEARANCE');advance(.3);advance(.3)
+            assert(b.CurrentState=='APPEARANCE' and b.CurrentRuid=='6b68d1ba391643fab60cd5f726cad64c')
+            local count=#music
+            b:ApplyNavigation('OPEN_RULE_CODEX','RULE_CODEX');assert(#music==count)
+            b:ApplyNavigation('OPEN_MEMBER_DETAIL','MEMBER_DETAIL');advance(.3);advance(.3)
+            assert(b.CurrentState=='HOME' and b.CurrentRuid=='8d329b0f7c38425ea3865dd805facea9')
+            count=#music
+            b:ApplyNavigation('OPEN_MANAGEMENT','MANAGEMENT');assert(#music==count)
+        ''')
 
     def test_skill_healing_proc_launch_and_element_impacts_keep_their_identity(self):
         self.h.lua.execute('''
@@ -219,20 +233,31 @@ class GameAudio(unittest.TestCase):
         self.h.lua.execute('''
             b:ApplyState('COMBAT');b:ApplyState('HOME');advance(.1)
             local generation,timer=b.Generation,b.TimerId
-            for _,screen in ipairs({'DIALOG','MANAGEMENT','SHOP','SOCIAL'}) do
+            for _,screen in ipairs({'DIALOG','MANAGEMENT','SOCIAL'}) do
                 b:ApplyState(screen)
                 assert(b.Generation==generation and b.TimerId==timer)
             end
             advance(.2);advance(.3)
             speakerState.position=37
             local count,stops=#music,speakerState.stops
-            for _,screen in ipairs({'DIALOG','MANAGEMENT','SHOP','SOCIAL','HOME'}) do b:ApplyState(screen) end
+            for _,screen in ipairs({'DIALOG','MANAGEMENT','SOCIAL','HOME'}) do b:ApplyState(screen) end
             assert(#music==count and speakerState.stops==stops and speakerState.position==37)
             assert(b.CurrentState=='HOME')
         ''')
 
+    def test_shop_owns_its_track(self):
+        # Playtest 2026-10-02: the shop no longer folds into the home track.
+        self.h.lua.execute('''
+            b:ApplyState('HOME');advance(.3);advance(.3)
+            local homeRuid=b.CurrentRuid
+            b:ApplyState('SHOP');advance(.3);advance(.3)
+            assert(b.CurrentState=='SHOP' and b.CurrentRuid~=homeRuid)
+        ''')
+
     def test_offset_tracks_start_and_repeat_from_requested_position(self):
         self.h.lua.execute('''
+            -- Keep verifying future per-theme seek support with an explicit fixture override.
+            b.TracksByState.THEME_RUINS[1].startSeconds=10
             for state,offset in pairs({EXPLORATION=16,NODE_DANGER=5,THEME_RUINS=10}) do
                 b:ApplyState(state);advance(.3);advance(.3)
                 assert(speakerState.position==offset and not b.Speaker.Loop)
@@ -339,7 +364,11 @@ class GameAudio(unittest.TestCase):
             local tracks=_UIPresentationFeatureCatalogLogic:BuildBGMTracks()
             assert(tracks.EXPLORATION[1].startSeconds==16)
             assert(tracks.NODE_DANGER[1].startSeconds==5)
-            assert(tracks.THEME_RUINS[1].startSeconds==10)
+            for _,theme in ipairs({'FOREST','SNOW','LAVA','RUINS','CANYON'}) do
+                local track=tracks['THEME_'..theme][1]
+                assert(track.startSeconds==0 and track.ruid==tracks.THEME_CANYON[1].ruid)
+                assert(track.trackId=='MAPLE_THEME_'..theme)
+            end
         ''')
 
     def test_four_dimensional_boss_tracks_and_generic_boss(self):
@@ -364,23 +393,29 @@ class GameAudio(unittest.TestCase):
             _ManualExplorationPresentationCatalogLogic.GetThemeForDungeon=function(_,id) return {themeId=id} end
             for _,theme in ipairs({'FOREST','SNOW','LAVA','RUINS','CANYON'}) do
                 _UIScreenStateLogic.CurrentScreen='DUNGEON_EXPEDITION'
+                -- Native navigation/loading producers supply their explicit music ports.
+                b:ApplyNavigation('', 'DUNGEON_EXPEDITION')
                 g:RefreshMusic();advance(.3);advance(.3)
                 assert(b.CurrentState=='EXPLORATION')
                 loading.Mode='MANUAL';loading.QueuedAction=''
+                b:SetLoadingMode('MANUAL')
                 _UIScreenStateLogic.CurrentScreen='MANUAL_DUNGEON'
+                b:ApplyNavigation('', 'MANUAL_DUNGEON')
                 g:ObserveManual({environment={}},theme,false)
                 assert(b.CurrentState=='EXPLORATION','theme must wait until overlay closes')
                 loading:Cancel('DONE');advance(.3);advance(.3)
                 assert(b.CurrentState=='THEME_'..theme)
+                assert(b.CurrentRuid==b.TracksByState.THEME_CANYON[1].ruid and b.PlaybackStartSeconds==0)
                 local count=#music
                 g:SetActivity(true);g:SetActivity(false);g:ObserveManual({environment={}},theme,false)
                 assert(#music==count and b.CurrentState=='THEME_'..theme)
             end
-            loading.Mode='AUTO';g:RefreshMusic();assert(b.CurrentState=='EXPLORATION')
+            loading.Mode='AUTO';b:SetLoadingMode('AUTO');g:RefreshMusic();assert(b.CurrentState=='EXPLORATION')
             _UIScreenStateLogic.CurrentScreen='AUTO_REPLAY'
+            b:ApplyNavigation('', 'AUTO_REPLAY')
             g:ObserveManual({environment={}},'RUINS',false)
             loading:Cancel('DONE');advance(.3);advance(.3)
-            assert(b.CurrentState=='THEME_RUINS' and speakerState.position==10)
+            assert(b.CurrentState=='THEME_RUINS' and b.PlaybackStartSeconds==0)
         ''')
 
     def test_mute_during_fade_and_restore_use_live_music_bus(self):

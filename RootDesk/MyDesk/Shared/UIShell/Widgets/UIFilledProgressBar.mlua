@@ -1,5 +1,40 @@
 @Component
 script UIFilledProgressBar extends UIProgressBar
+	property boolean UseWidthResize = false
+	property number FullWidth = 0
+	property number FullHeight = 0
+
+	@ExecSpace("ClientOnly")
+	method void StopAnimation()
+		-- Stop the old curve before replacing it or moving this gauge to another layout.
+		if isvalid(self.Tweener) then
+			self.Tweener:Stop()
+			self.Tweener:Destroy()
+		end
+		self.Tweener = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method number ReadImageRatio(SpriteGUIRendererComponent image)
+		-- Sliced bars express progress as width; filled bars retain their original UV contract.
+		if self.UseWidthResize then
+			return self.FullWidth > 0 and image.Entity.UITransformComponent.RectSize.x / self.FullWidth or 0
+		end
+		return image.FillAmount
+	end
+
+	@ExecSpace("ClientOnly")
+	method void WriteImageRatio(SpriteGUIRendererComponent image, number value)
+		-- The same heal/front and damage/trail curves can resize a sliced fill without clipping borders.
+		local ratio = math.max(0, math.min(1, value))
+		if self.UseWidthResize then
+			image.FillAmount = 1
+			image.Entity.UITransformComponent.RectSize = Vector2(self.FullWidth * ratio, self.FullHeight)
+		else
+			image.FillAmount = ratio
+		end
+		image.Entity.Enable = ratio > 0
+	end
 
 	@ExecSpace("ClientOnly")
 	method void UpdateImage()
@@ -15,8 +50,9 @@ script UIFilledProgressBar extends UIProgressBar
 		end
 		
 		local ratio = self:GetPercentValue()
-		imgValue.FillAmount = ratio
-		imgValue.Entity.Enable = ratio > 0
+		self:StopAnimation()
+		self:WriteImageRatio(imgValue, ratio)
+		if isvalid(self.Img_BackValue) then self:WriteImageRatio(self.Img_BackValue, ratio) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -37,17 +73,15 @@ script UIFilledProgressBar extends UIProgressBar
 		end
 		
 		local duration = self.AnimationDuration
-		local curValue = imgValue.FillAmount
-		local curBackValue = imgBackValue.FillAmount
+		local curValue = self:ReadImageRatio(imgValue)
+		local curBackValue = self:ReadImageRatio(imgBackValue)
 		local nextValue = self:GetPercentValue()
 
 		if nextValue <= curValue then
-			imgValue.FillAmount = nextValue
-			imgValue.Entity.Enable = nextValue > 0
+			self:WriteImageRatio(imgValue, nextValue)
 			tweener = _TweenLogic:MakeTween(curBackValue, nextValue, duration, EaseType.Linear, self.TweenBackValueFunc)
 		else
-			imgBackValue.FillAmount = nextValue
-			imgBackValue.Entity.Enable = nextValue > 0
+			self:WriteImageRatio(imgBackValue, nextValue)
 			tweener = _TweenLogic:MakeTween(curValue, nextValue, duration, EaseType.Linear, self.TweenValueFunc)
 		end
 		
@@ -71,8 +105,7 @@ script UIFilledProgressBar extends UIProgressBar
 			return
 		end
 		
-		imgValue.FillAmount = value
-		imgValue.Entity.Enable = value > 0
+		self:WriteImageRatio(imgValue, value)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -86,8 +119,7 @@ script UIFilledProgressBar extends UIProgressBar
 			return
 		end
 		
-		imgBackValue.FillAmount = value
-		imgBackValue.Entity.Enable = value > 0
+		self:WriteImageRatio(imgBackValue, value)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -95,6 +127,12 @@ script UIFilledProgressBar extends UIProgressBar
 		if isvalid(self) then
 			self.Tweener = nil
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- A gauge cannot retain a live tween after its owning HUD is destroyed.
+		self:StopAnimation()
 	end
 
 end

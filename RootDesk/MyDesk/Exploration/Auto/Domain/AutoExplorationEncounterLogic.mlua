@@ -184,6 +184,9 @@ script AutoExplorationEncounterLogic extends Logic
 			else
 				local prepared = _AutoExplorationCombatLogic:BuildContinuousCombatSnapshots(replayParty)
 				if not prepared.ok then return prepared end
+				if pendingBattle.ambushCombatByPartySide == true then
+					for _, snapshot in ipairs(prepared.snapshots) do snapshot.ambushCombat = true end
+				end
 				local encounter = _ManualExplorationEncounterDomainLogic:BuildRivalCombatEncounter(
 					pendingBattle.defenderSnapshots)
 				encounter.themeId = run.dungeonTheme or ""

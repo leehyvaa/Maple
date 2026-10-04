@@ -15,7 +15,9 @@
    ```
 
 4. 기존 TLS 역방향 프록시의 전용 HTTPS 도메인을 `127.0.0.1:8765`로 연결한다. 본문 상한은 2,100,000바이트 이상이어야 한다. Authorization 헤더·요청 본문을 접근 로그에 기록하지 않는다. 프로세스 재시작은 호스트의 서비스 관리 기능에 맡긴다. 이 작업에서 공개 서버나 Discord 채널을 생성하지 않았다.
-5. Maker/공식 운영 도구에서 HTTP 사용을 허용하고, 해당 환경의 GlobalDataStorage `DE_LIVEOPS_TRANSPORT_PRIVATE_V1`의 `config`에 아래 형식을 등록한다. 실제 토큰은 호스트 환경 변수와 일치시킨다. 비밀 값은 서버 전용 `_T` 캐시에만 두며 운영 콘솔 RPC에 반환하지 않는다. 설정 재조회는 300초 간격이다.
+5. 게임의 **운영 관리 → 설정·도구 → 서버 연결 설정**에서 SECURITY_ADMIN이 수집용 인증 토큰을 입력하고 **연결 확인 후 저장**을 누른다. `OperatorConnectionLogic`이 기존 Oracle HTTPS 원점의 인증된 `/checkpoint` 읽기에 성공한 뒤 현재 환경의 GlobalDataStorage `DE_LIVEOPS_TRANSPORT_PRIVATE_V1/config`에 아래 형식을 저장한다. 주소와 월드 ID·환경은 서버가 정하며 클라이언트가 지정할 수 없다. HTTP 실패는 기존 설정을 변경하지 않는다. 입력은 마스킹하고 전송 직후·페이지 이탈 시 비우며, 저장된 토큰은 RPC로 반환하지 않는다. 저장한 인스턴스는 설정 캐시를 즉시 비우고 다른 인스턴스는 기존 300초 재조회 주기에 반영한다.
+
+   이 PC에서 `CopyConnectionToken.cmd`를 실행하면 기존 SSH 키와 등록된 호스트 키로 Oracle의 수집용 토큰만 클립보드에 복사한다. 채팅·화면·파일에 토큰을 출력하지 않는다. 게임 입력란에 붙여넣은 뒤 클립보드를 비운다. SSH 키 위치가 다르면 `copy-connection-token.ps1 -IdentityFile <경로>`를 사용한다. 분석 반출 토큰이나 문의 다운로드 토큰은 수집용 토큰을 대신할 수 없다.
 
    ```json
    {"enabled":true,"worldId":"실제 월드 ID","allowMaker":false,"url":"https://전용-수집기-도메인","token":"호스트에서 생성한 수집 전용 비밀 토큰"}
@@ -25,9 +27,13 @@
 
 ## 자동 수집과 재개
 
+현재 운영 PC의 `analytics-remote.json`·`support-remote.json`과 Oracle의 `DE_LIVEOPS_EXPORT_ENVIRONMENT`는 `PUBLISHED`를 조회하도록 설정했다. 기존 PC Maker 설정은 같은 폴더의 `analytics-remote-maker.json`·`support-remote-maker.json`으로 보존한다. 서버 분석 반출은 한 환경으로 제한되므로 Maker 분석을 다시 받을 때는 PC 파일 선택뿐 아니라 서버 허용 환경도 함께 전환해야 한다. 개발용 DB 행은 유지되며 수집은 계속 `worldId + environment`로 구분한다. 라이브 연결 등록 전에는 정상 다운로드 결과도 빈 자료일 수 있다.
+
 운영 콘솔에서 `accounts archive 1000 release-check-20260921`을 실행한다. `ACCOUNT_READ` 권한·감사 경로를 거쳐 최대 1,000개 저장소를 30초 간격으로 순차 처리한다. 외부 ACK 후에만 진행한다. `accounts scan-status`로 성공/실패/상태를 확인하고 `accounts cancel`로 중단한다. 상한 도달 후 `accounts scan-more <scanId> <1..1000>`으로 늘릴 수 있다.
 
 콘솔 또는 서버 재시작 후 **같은 scanId와 원하는 총 상한**으로 `accounts archive`를 다시 실행한다. 네이티브 목록은 처음부터 열거하지만 수집기에 이미 확인된 계정의 상세 DB는 다시 읽지 않는다. 현재 스캔 범위를 새로 관측하려면 새 scanId를 쓴다. 읽기 실패는 PAUSED로 남는다. 재시도는 같은 명령, 명시적 제외는 `accounts scan-skip <scanId> <scanned>`이다. 소유자 불명 등 검증 실패와 명시적 제외는 `DE_ACCOUNT_EXPORT_FAILURE`로 남으며 성공 계정 수에 포함하지 않는다. 목록 완료가 모든 계정의 정상 저장을 뜻하지 않는다. 진행 도중 가입/저장이 가능하므로 원자 스냅샷은 아니다.
+
+운영자 계정 초기화는 적용 직전 `DE_ACCOUNT_RESET_BACKUP`(식별자 `backupId`, 대상 `profileCode`, 13개 도메인 원본 `domains`, 삭제될 시장·우편 큐 행 `shared`)을 보낸다. 같은 문서의 재전송은 같은 ACK를 받고 본문이 다르면 거절된다. 게시 환경에서는 이 ACK가 없으면 초기화를 적용하지 않으므로 초기화 전에 수집기 연결을 켜 둔다. 복원 도구는 없으며 `documents` 테이블에서 조사용으로 꺼낸다.
 
 저장된 scanId와 알림 상태는 다음으로 조회한다.
 
@@ -202,7 +208,7 @@ python tools/msw/liveops/verify_analytics.py --suite core
 
 ## 더블클릭 실행
 
-루트에는 GameCatalog.cmd와 StartAnalytics.cmd만 둡니다. 개발자용 일괄 문의 실행기는 tools/msw/liveops/StartSupportExports.cmd입니다. 분석·일괄 문의 도구는 launch.py를 사용합니다. 최초 실행은 수집 서버 주소·월드 ID·환경·다운로드 전용 토큰을 입력받아 사용자 LocalAppData/DungeonExplorers/LiveOps의 analytics-remote.json 또는 support-remote.json에 저장합니다. 기존 문의 설정은 그대로 사용합니다. 토큰 입력은 숨김이며 게임 저장소에 저장하지 않습니다.
+루트에는 GameCatalog.cmd, StartAnalytics.cmd, CopyConnectionToken.cmd를 둡니다. 개발자용 일괄 문의 실행기는 tools/msw/liveops/StartSupportExports.cmd입니다. 분석·일괄 문의 도구는 launch.py를 사용합니다. 최초 실행은 수집 서버 주소·월드 ID·환경·다운로드 전용 토큰을 입력받아 사용자 LocalAppData/DungeonExplorers/LiveOps의 analytics-remote.json 또는 support-remote.json에 저장합니다. 기존 문의 설정은 그대로 사용합니다. 토큰 입력은 숨김이며 게임 저장소에 저장하지 않습니다.
 
 StartAnalytics.cmd는 최신 패키지를 내려받아 검증·DB 추출 후 해당 자료로 화면을 엽니다. 기본 저장 위치는 tools/msw/liveops/data/downloads/의 서버·월드·환경·프로필별 하위 폴더입니다. 실패하면 기존 DB를 유지하고 기존 자료를 열지 선택받습니다. 화면 위에 다운로드 시각과 기존 자료 여부를 표시합니다. tools/msw/liveops/StartSupportExports.cmd는 문의를 증분 다운로드하고 SupportExports 폴더를 엽니다. 실패하면 성공으로 표시하지 않으며 기존 폴더 열기를 선택할 수 있습니다.
 

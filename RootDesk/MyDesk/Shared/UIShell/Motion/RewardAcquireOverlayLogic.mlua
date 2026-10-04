@@ -1,0 +1,200 @@
+@Logic
+script RewardAcquireOverlayLogic extends Logic
+	-- Shared "items acquired" celebration over every screen. Callers pass what was granted; this overlay owns the
+	-- queue, input and lifetime while RewardAcquireCardPresenterLogic builds the cards and draws each frame.
+	-- It never grants anything.
+	property Entity ScreenRoot = "869f5042-b228-407d-a6b8-7c007f49be0d"
+	property Entity Dim = "e6d62e00-59f0-44e0-a433-b830a57b11c0"
+	property Entity ScreenFlash = "b5ed125d-67e5-4878-b270-ceef5bc11c62"
+	property Entity Stage = "1fd53c31-eb90-4842-894f-810ce166ecf1"
+	property Entity Burst = "c2163a41-30ab-4541-b7a5-9dcfeb7c3e8b"
+	property Entity Band = "271afea6-988d-4638-91c7-f38e56abb214"
+	property Entity Flash = "4b58140d-49fa-4b69-96a8-f2adfc6c580f"
+	property Entity Ribbon = "18a6873b-18a6-46ac-8606-1b55905d0386"
+	property TextGUIRendererComponent TitleText = "440ea4f5-7d43-44ac-a2f8-733130a89eb6"
+	property Entity Items = "e9359a7e-7d67-49bc-9183-c2f1937714d2"
+	property Entity Template = "4a7f2040-5bd0-468f-b46b-c38a047cb5ad"
+	property TextGUIRendererComponent HintText = "2875f09b-ac81-40f2-93c0-5fa2290fb5d3"
+	property Entity Particle = "395923c2-73ac-472c-96bb-d8a4e7f03dcf"
+
+	property table Queue = nil
+	property table Active = nil
+	property table Connections = nil
+	-- Bound stage entities handed to RewardAcquireCardPresenterLogic, which builds the cards and draws each frame.
+	property table View = nil
+	property integer Serial = 0
+	property number CloseSeconds = 0.2
+	property integer MaxQueued = 8
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Starts hidden; the dim layer is the single tap target that skips or closes the overlay.
+		self.Queue = {}
+		self.Active = nil
+		self.Connections = {}
+		self.View = { screenRoot = self.ScreenRoot, dim = self.Dim, screenFlash = self.ScreenFlash, burst = self.Burst,
+			band = self.Band, flash = self.Flash, ribbon = self.Ribbon, items = self.Items, template = self.Template,
+			particle = self.Particle, hint = self.HintText ~= nil and self.HintText.Entity.Parent or nil }
+		if isvalid(self.ScreenRoot) then self.ScreenRoot.Enable = false end
+		if isvalid(self.Template) then self.Template.Enable = false end
+		if isvalid(self.Dim) then
+			local connection = self.Dim:ConnectEvent(ButtonClickEvent, function() self:OnDimClicked() end)
+			table.insert(self.Connections, { entity = self.Dim, connection = connection })
+		end
+		log("DE-REWARD-FX READY bound=" .. tostring(isvalid(self.ScreenRoot) and isvalid(self.Template) and isvalid(self.Items)))
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Show(table entries, string sourceKey)
+		-- Queues one acquisition; entries are {itemId, amount, kind?, equipmentLevel?, iconRuid?, name?, localeKey?, amountText?}.
+		return self:ShowDelayed(entries, sourceKey, 0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ShowRewardJson(string rewardJson, string sourceKey)
+		-- Convenience for {items, wallet, stackables} bundles such as objective rewards.
+		return self:Show(_RewardIconStripPresenterLogic:EntriesFromRewardJson(rewardJson or "{}", sourceKey), sourceKey)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ShowDelayed(table entries, string sourceKey, number delaySeconds)
+		-- Lets a caller finish its own in-place reveal before the overlay takes the screen.
+		if self.Queue == nil then self.Queue = {} end
+		local cards = _RewardAcquireCardPresenterLogic:BuildCards(entries)
+		if #cards == 0 then
+			log("DE-REWARD-FX SKIPPED_EMPTY source=" .. tostring(sourceKey))
+			return false
+		end
+		local notBefore = _UtilLogic.ElapsedSeconds + math.max(0, delaySeconds or 0)
+		if #self.Queue >= self.MaxQueued then
+			-- A flood of grants folds into the newest queued overlay instead of a long chain of taps.
+			local last = self.Queue[#self.Queue]
+			for _, card in ipairs(cards) do table.insert(last.cards, card) end
+		else
+			table.insert(self.Queue, { cards = cards, source = sourceKey or "", notBefore = notBefore })
+		end
+		log("DE-REWARD-FX QUEUED source=" .. tostring(sourceKey) .. " cards=" .. tostring(#cards)
+			.. " queued=" .. tostring(#self.Queue))
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsOpen()
+		-- True while an overlay is on screen or waiting in the queue.
+		return self.Active ~= nil or #(self.Queue or {}) > 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean HandleBack()
+		-- Escape behaves like a tap on the dim layer while the overlay owns the screen.
+		if self.Active == nil then return false end
+		self:OnDimClicked()
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Opens the next queued overlay once screen transitions settle, then advances the timeline.
+		if self.Active == nil then
+			local nextItem = (self.Queue or {})[1]
+			if nextItem == nil or _UtilLogic.ElapsedSeconds < nextItem.notBefore then return end
+			if not _UITransitionStatusLogic:IsIdle() then return end
+			table.remove(self.Queue, 1)
+			self:Begin(nextItem)
+			return
+		end
+		local active = self.Active
+		local step = math.max(0, math.min(delta, 0.1))
+		if active.closing then
+			active.closeT += step
+			local p = math.min(1, active.closeT / self.CloseSeconds)
+			self.ScreenRoot.CanvasGroupComponent.GroupAlpha = 1 - p
+			local s = 1 - 0.05 * _UIMotionRunnerSupportLogic:Ease("IN_QUAD", p)
+			self.Stage.UITransformComponent.UIScale = Vector3(s, s, 1)
+			if p >= 1 then self:Finish() end
+			return
+		end
+		active.t += step
+		_RewardAcquireCardPresenterLogic:ApplyFrame(self.View, active, active.t)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Begin(table item)
+		-- Lays the cards out in centred rows and arms the entrance timeline.
+		if not isvalid(self.ScreenRoot) or not isvalid(self.Template) or not isvalid(self.Items) then
+			log_warning("DE-REWARD-FX BINDING_MISSING")
+			return
+		end
+		local presenter = _RewardAcquireCardPresenterLogic
+		presenter:ClearCards(self.View)
+		self:RaiseToFront()
+		local layout = presenter:Layout(self.View, item.cards)
+		self.Serial += 1
+		local reduced = _ClientDisplaySettingsLogic:IsReducedMotion()
+		self.Active = { t = reduced and presenter.InteractiveAt or 0, views = layout.views, closing = false, closeT = 0,
+			revealed = false, reduced = reduced, fadeIn = 0, best = layout.best, source = item.source, serial = self.Serial }
+		self.TitleText.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.acquire.title")
+		self.HintText.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.acquire.hint")
+		self.ScreenRoot.CanvasGroupComponent.GroupAlpha = 1
+		self.Stage.UITransformComponent.UIScale = Vector3.one
+		self.ScreenRoot.Enable = true
+		presenter:ApplyFrame(self.View, self.Active, self.Active.t)
+		_AudioCueLogic:Play("REWARD_OVERLAY_OPEN")
+		if not Environment:IsPublishedPlay() then
+			log("DE-REWARD-FX OPEN serial=" .. tostring(self.Serial) .. " source=" .. tostring(item.source)
+				.. " cards=" .. tostring(#layout.views) .. " best=" .. layout.best .. " reduced=" .. tostring(reduced)
+				.. " queued=" .. tostring(#self.Queue))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnDimClicked()
+		-- First tap during the entrance jumps to the settled frame; a later tap closes.
+		local active = self.Active
+		if active == nil or active.closing then return end
+		local presenter = _RewardAcquireCardPresenterLogic
+		if active.t < presenter.InteractiveAt then
+			active.t = presenter.InteractiveAt
+			presenter:ApplyFrame(self.View, active, active.t)
+			log("DE-REWARD-FX SKIP serial=" .. tostring(active.serial))
+			return
+		end
+		active.closing = true
+		active.closeT = 0
+		log("DE-REWARD-FX CLOSE serial=" .. tostring(active.serial))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Finish()
+		-- Releases the clones; the next queued overlay starts on a later frame.
+		local serial = self.Active ~= nil and self.Active.serial or 0
+		_RewardAcquireCardPresenterLogic:ClearCards(self.View)
+		self.Active = nil
+		if isvalid(self.ScreenRoot) then self.ScreenRoot.Enable = false end
+		if not Environment:IsPublishedPlay() then
+			log("DE-REWARD-FX CLOSED serial=" .. tostring(serial) .. " queued=" .. tostring(#(self.Queue or {})))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RaiseToFront()
+		-- Sit above every screen but keep shared notices and toasts on top of the celebration.
+		local root = self.ScreenRoot ~= nil and self.ScreenRoot.Parent or nil
+		if not isvalid(root) or not isvalid(root.Parent) then return end
+		local last = #root.Parent.Children:ToTable()
+		_UILogic:SetSiblingIndex(root.UITransformComponent, last)
+		_UIPresentationOverlayOrderLogic:EnsureGlobalOrder()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases the dim connection and any live cards.
+		for _, entry in ipairs(self.Connections or {}) do
+			if isvalid(entry.entity) then entry.entity:DisconnectEvent(ButtonClickEvent, entry.connection) end
+		end
+		self.Connections = {}
+		_RewardAcquireCardPresenterLogic:ClearCards(self.View)
+		self.Active = nil
+		self.Queue = {}
+	end
+end

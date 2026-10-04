@@ -11,11 +11,11 @@ function fitLabel(b, path) {
     MaxSize: Math.max(20, text.FontSize), Overflow: 1, SizeFit: false });
 }
 function applyFacilityActionTouch(b) {
-  // Put both actions side by side; taller stacked buttons collide with status and footer.
+  // The state renderer shows only one action at a time, centred within the slot.
   for (let i = 1; i <= 3; i++) {
-    for (const [name, x] of [["ActionButton", -92.5], ["InstantButton", 92.5]]) {
+    for (const name of ["ActionButton", "InstantButton"]) {
       const path = `${S}/Slot${i}/${name}`;
-      patchAuthoredLayout(b, path, { pos: [x, -117], rect_size: [169, 88] });
+      patchAuthoredLayout(b, path, { pos: [0, -117], rect_size: [300, 88] });
       fitLabel(b, path);
     }
   }

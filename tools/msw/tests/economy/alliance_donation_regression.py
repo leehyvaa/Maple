@@ -191,6 +191,80 @@ assert(balances().personal_writes==saved.personal_writes and balances().shared_w
 """)
                 self.assert_state(100, 30, "COMPENSATED")
 
+    def test_departure_after_debit_keeps_failed_refund_retryable(self):
+        self.lua.execute(r"""
+local alliance=_HttpService:JSONDecode(shared_durable)
+alliance.members["other-owner"]={publicId="M002",displayName="Other",contribution=0}
+alliance.ownerId="other-owner"
+shared_durable=_HttpService:JSONEncode(alliance)
+depart_after_debit=true
+stage_modes.COMPENSATED="ERROR"
+local failed=donate()
+assert(failed and not failed.ok and failed.code=="DONATION_COMPENSATION_SAVE_FAILED")
+assert(_HttpService:JSONDecode(shared_durable).members["login-test-profile"]==nil)
+assert(_HttpService:JSONDecode(durable).gold==90)
+assert(_HttpService:JSONDecode(durable).financialOps[financial_key].status=="DEBITED")
+fresh_load();stage_modes={}
+shared_read_mode="ERROR"
+local unavailable=donate()
+assert(unavailable and not unavailable.ok and _HttpService:JSONDecode(durable).gold==90)
+shared_read_mode="OK"
+local wrong=donate(nil,11)
+assert(wrong and not wrong.ok and wrong.code=="OPERATION_FINGERPRINT_CONFLICT")
+local otherAlliance=donate(nil,10,"other-alliance")
+assert(otherAlliance and not otherAlliance.ok and otherAlliance.code=="OPERATION_FINGERPRINT_CONFLICT")
+local other=donate("new-action-0002",10)
+assert(other and not other.ok and other.code=="MEMBER_NOT_FOUND")
+local retried=donate()
+assert(retried and not retried.ok and retried.code=="DONATION_COMPENSATED")
+local personal=_HttpService:JSONDecode(durable)
+local shared=_HttpService:JSONDecode(shared_durable)
+assert(personal.gold==100 and personal.financialOps[financial_key].status=="COMPENSATED")
+assert(shared.treasury==1000 and shared.operationFingerprints["donation-action-0001"]==nil)
+""")
+
+    def test_second_shared_read_failure_keeps_debit_for_retry(self):
+        self.lua.execute(r"""
+shared_read_mode="SECOND_ERROR"
+local failed=donate()
+assert(failed and not failed.ok and failed.code=="ALLIANCE_LOAD_1000001")
+assert(failed.payload.retryable and not failed.payload.personalSaveOk)
+local personal=_HttpService:JSONDecode(durable)
+local shared=_HttpService:JSONDecode(shared_durable)
+assert(shared_reads==2 and shared_writes==0)
+assert(personal.gold==90 and personal.financialOps[financial_key].status=="DEBITED")
+assert(shared.treasury==1000 and shared.operationFingerprints["donation-action-0001"]==nil)
+fresh_load();shared_read_mode="OK"
+local retried=donate()
+assert(retried and retried.ok and retried.payload.personalSaveOk)
+local saved=balances()
+assert(saved.wallet==90 and saved.contribution==40 and saved.treasury==1010)
+assert(saved.receipt=="COMMITTED" and shared_writes==1)
+assert(donate().ok and balances().personal_writes==saved.personal_writes
+ and balances().shared_writes==saved.shared_writes)
+""")
+
+    def test_departure_after_shared_credit_finishes_personal_receipt(self):
+        self.lua.execute(r"""
+local original=_HttpService:JSONDecode(shared_durable)
+original.ownerId="login-test-profile"
+shared_durable=_HttpService:JSONEncode(original)
+stage_modes.COMMITTED="ERROR"
+local failed=donate()
+assert(failed and not failed.ok and failed.code=="DONATION_COMMIT_SAVE_FAILED")
+local shared=_HttpService:JSONDecode(shared_durable)
+shared.status="DISSOLVED"
+shared.dissolvedAtUtcMs=DateTime.UtcNow.Elapsed
+shared_durable=_HttpService:JSONEncode(shared)
+local writesBefore=shared_writes
+fresh_load();stage_modes={}
+local retried=donate()
+assert(retried and retried.ok and retried.payload.personalSaveOk)
+local personal=_HttpService:JSONDecode(durable)
+assert(personal.gold==90 and personal.financialOps[financial_key].status=="COMMITTED")
+assert(shared_writes==writesBefore,"confirmed credit was written again")
+""")
+
     def test_shared_outcomes_and_retry(self):
         for mode in ("ERROR", "CONFLICT", "EXCEPTION", "EXCEPTION_COMMITTED", "ACK_COMMITTED"):
             with self.subTest(mode=mode):
@@ -257,7 +331,7 @@ _AllianceLogic:EnsureSchema(shared_state)
 shared_durable=_HttpService:JSONEncode(shared_state)
 shared_before=shared_durable
 shared_writes,shared_reads=0,0
-shared_mode="OK";stage_modes={};events={}
+shared_mode="OK";shared_read_mode="OK";stage_modes={};events={};depart_after_debit=false
 financial_key="alliance-donate:donation-action-0001"
 _SharedEndgameStorageLogic.EnsurePolicy=function() return true end
 _SharedEndgameStorageLogic.EnsureMakerCaches=function() end
@@ -285,6 +359,9 @@ _DataStorageService.GetGlobalDataStorage=function(self,name)
   GetAndWait=function(self,key)
    assert(key=="alliance:probe-alliance")
    shared_reads=shared_reads+1
+   if shared_read_mode=="ERROR" or (shared_read_mode=="SECOND_ERROR" and shared_reads==2) then
+    return 1000001,nil
+   end
    return 0,shared_durable
   end,
   UpdateAndWait=function(self,key,expected,nextValue)
@@ -327,6 +404,12 @@ _DataStorageService.GetUserDataStorage=function(self,profile)
   if selected=="EXCEPTION" then error("injected personal exception before commit") end
   if selected=="ERROR" then return 1000001,nil end
   durable=values.Resources
+  if stage=="DEBITED" and depart_after_debit then
+   local alliance=_HttpService:JSONDecode(shared_durable)
+   alliance.members["login-test-profile"]=nil
+   shared_durable=_HttpService:JSONEncode(alliance)
+   depart_after_debit=false
+  end
   if selected=="EXCEPTION_COMMITTED" then error("injected personal exception after commit") end
   if selected=="ERROR_COMMITTED" then return 1000001,nil end
   if selected=="ACK_COMMITTED" then return 0,{} end
@@ -348,9 +431,9 @@ bridge.SendTrackedResult=function(self,operation,ok,code,msg,raw,version,action,
  assert(operation=="DonateAlliance" and user==senderUserId)
  table.insert(responses,{ok=ok,code=code,raw=raw,action=action})
 end
-function donate(action,amount)
+function donate(action,amount,allianceId)
  local count=#responses
- _GameRequestBridgeAllianceLogic:RequestDonateAlliance(bridge,"probe-alliance",amount or 10,action or "donation-action-0001")
+ _GameRequestBridgeAllianceLogic:RequestDonateAlliance(bridge,allianceId or "probe-alliance",amount or 10,action or "donation-action-0001")
  assert(not coordinator.OperationInProgress and not coordinator.WriteInProgress)
  if #responses==count then return nil end
  assert(#responses==count+1,"extra response")

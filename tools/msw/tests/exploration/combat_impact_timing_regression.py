@@ -11,11 +11,12 @@ from mlua_test_harness import create_harness
 class ImpactTimingRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
-        self.h.load_class("PlacementCombatPresenterLogic", {
-            "QueueImpact", "DrainImpacts", "UpdateImpacts", "StartImpact"})
+        self.h.load_class("PlacementCombatEffectsPresenterLogic", {
+            "Install", "QueueImpact", "DrainImpacts", "UpdateImpacts", "StartImpact"})
         self.lua = self.h.lua
         self.lua.execute("""
-            p = _PlacementCombatPresenterLogic
+            p = _PlacementCombatEffectsPresenterLogic
+            _CombatReplayDirectorLogic = {IsPaused=false, ReplayStepSeconds=0.05}
             p.ImpactJobs = {}; p.ImpactQueues = {}; p.ImpactEffects = {}
             p.Units = {a={hp=100}, b={hp=100}}; applied={}; effects=0
             function p:CreateImpactEffect(target, ruid, loop) effects=effects+1 end
@@ -23,6 +24,24 @@ class ImpactTimingRegression(unittest.TestCase):
                 table.insert(applied, cue)
                 if cue.remainingHp then self.Units[cue.targetId].hp=cue.remainingHp end
             end
+            -- The production service receives board state through its installed context.
+            -- Native actor effects and the final board sink remain explicit output ports.
+            function p:ResetMonsterPose(record) end
+            p:Install('default', {
+                GetUnits=function() return p.Units end,
+                GetImpactJobs=function() return p.ImpactJobs end,
+                GetImpactQueues=function() return p.ImpactQueues end,
+                GetImpactEffects=function() return p.ImpactEffects end,
+                GetOutroStarted=function() return false end,
+                GetPendingEnd=function() return p.PendingEnd end,
+                SetPendingEnd=function(value) p.PendingEnd=value end,
+                SetApplyingImpact=function(value) p.ApplyingImpact=value end,
+                ApplyCue=function(sessionKey, value) p:ApplyCue(sessionKey, value) end,
+                FinishDeath=function(unitId, record) record.deathPending=false end,
+                FinishOutro=function() end,
+                GetGeneration=function() return 1 end,
+                GetBasicProjectileMinSeconds=function() return 0.25 end
+            })
             function job(key, ready)
                 local j={sourceId=key,targetId='a',elapsed=0,hits={},ready=ready}
                 p.ImpactJobs[key..':1']=j; return j

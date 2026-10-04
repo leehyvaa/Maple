@@ -261,7 +261,8 @@ script FacilityTrainingPolicyLogic extends Logic
 		local character = characterIn
 		-- Executes the preserved ApplyLevelUp contract inside this bounded service.
 		character = self:NormalizeCharacter(character)
-		if character.level >= _CharacterProgressionRepositoryLogic:GetMaxLevel() then
+		if character.level >= math.min(_CharacterProgressionRepositoryLogic:GetMaxLevel(),
+			_CharacterLifecycleCatalogLogic:GetLevelCap(character.promotion or 0)) then
 			return { ok = false, code = "LEVEL_MAX", character = character }
 		end
 		local policy = self:GetPolicy(policyKind)

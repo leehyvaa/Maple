@@ -82,7 +82,8 @@ class MasteryRefundRegression(unittest.TestCase):
         self.h.load_class('GrowthChoiceLogic', {'ResolveSkillChoice', 'IsOfferedCandidate', 'EnsureSkillSlotMetadata'})
         self.lua.execute('''
             _FacilityTrainingDomainLogic={NormalizeCharacter=function(_,c) return c end}
-            _UniqueSkillEvolutionCatalogLogic={Get=function() return nil end}
+            _UniqueSkillEvolutionCatalogLogic={Get=function() return nil end,
+                GetEquipped=function() return nil end}
             local canonicalAtLevel=_SkillDefinitionCatalogLogic.CanonicalUniqueSkillIdAtLevel
             _SkillDefinitionCatalogLogic={CanonicalSkillId=function(_,id)
                 if id=='unique' then return '' end return id=='alias' and 'monster' or id end,
@@ -179,7 +180,7 @@ class MasteryRefundRegression(unittest.TestCase):
             view.SkillConfirmPopup={Enable=true} view.SkillPopupMode='REPLACE'
             view.PendingReplaceSlot='slot1' view.PendingReplaceOldSkillId='old' view.PendingReplaceNewSkillId='new'
             view.DisplaySkillName=function(_,id) return id end
-            view.SkillConfirmTitle={} view.SkillConfirmMessage={}
+            view.SkillConfirmTitle={} view.SkillConfirmMessage={} view.RenderReplaceIcons=function() end
             view.SkillConfirmButton={Entity={UITransformComponent={},TextGUIRendererComponent={}}}
             view.SkillCancelButton={Entity={TextGUIRendererComponent={}}}
             view:RenderSkillConfirmPopup() assert(string.find(view.SkillConfirmMessage.Text,'10개'))

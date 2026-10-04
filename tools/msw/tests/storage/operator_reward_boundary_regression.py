@@ -114,6 +114,11 @@ body=re.search(r"handler OnOperatorHint\(LiveOpsRevisionChangedEvent event\)\s*\
 lua.globals().hintBody=lua.eval("function(self,event)\n"+body+"\nend")
 lua.execute("""
 remoteReads, remoteExecutions = 0, 0
+reservedActionEnabled = true
+remoteJobProfile = 'remote-profile'
+_OperatorFeatureGateSupportLogic={IsEnabled=function(_,flag)
+    return flag=='OPERATOR_RESERVED_ACTION_ENABLED' and reservedActionEnabled
+end}
 remoteSave = _PlayerSaveCoordinatorComponent
 remoteManager = {RequestReady=true}
 remoteOwner = {PlayerComponent={UserId="remote-user",ProfileCode="remote-profile"},
@@ -127,7 +132,7 @@ _OperatorOperationStorageLogic={
     Read=function(_,key)
         remoteReads=remoteReads+1
         if key=="inbox:remote-profile" then return {ok=true,data={operationIds={"remote-op"}}} end
-        return {ok=true,data={state="WAITING_TARGET",targetProfileCode="remote-profile"},raw="fixture"}
+        return {ok=true,data={state="WAITING_TARGET",targetProfileCode=remoteJobProfile},raw="fixture"}
     end}
 _OperatorOperationLogic={ExecuteOnline=function() remoteExecutions=remoteExecutions+1 end}
 hint={PolicyKey="OPERATOR_PLAYER_ACTION",TargetUserId="remote-user"}
@@ -149,6 +154,17 @@ assert(remoteExecutions==1 and remoteReads==2)
 hint.PolicyKey='OPERATOR_PLAYER_ACTION'
 """)
 record("hint_rejects_unready_closing_or_unrelated",{"pass":True})
+lua.execute("""
+reservedActionEnabled=false
+hintBody(_OperatorOperationRecoveryLogic,hint)
+assert(remoteReads==2 and remoteExecutions==1)
+reservedActionEnabled=true
+remoteJobProfile='different-profile'
+hintBody(_OperatorOperationRecoveryLogic,hint)
+assert(remoteReads==4 and remoteExecutions==1)
+remoteJobProfile='remote-profile'
+""")
+record("hint_respects_feature_gate_and_bound_target",{"pass":True})
 # Reject malformed equipment before either catalog publication or any reward mutation.
 lua.execute("""
 _DataService={GetTable=function()

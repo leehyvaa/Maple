@@ -9,7 +9,7 @@ from mlua_test_harness import create_harness
 class HealingPresentation(unittest.TestCase):
     def setUp(self):
         self.h=create_harness()
-        self.h.load_class('DamageNumberPresenterLogic',{'PlayHealAt','PlayOutcomeText','PlayFloatingText','Animate','ReleaseVisual','CancelParent','ResolveOutcome'})
+        self.h.load_class('DamageNumberPresenterLogic',{'PlayHealAt','PlayOutcomeText','PlayFloatingText','PlayFloatingTextAt','Animate','ReleaseVisual','CancelParent','ResolveOutcome'})
         self.lua=self.h.lua
         self.lua.execute('''
             function isvalid(e) return type(e)=='table' and not e.destroyed end

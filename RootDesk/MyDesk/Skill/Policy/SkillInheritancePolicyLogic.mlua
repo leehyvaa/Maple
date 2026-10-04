@@ -5,6 +5,7 @@ script SkillInheritancePolicyLogic extends Logic
 		-- Both the retirement UI and the server use this list; fifth-grade skills stay visible but disabled.
 		local result = {}
 		if not _SkillInheritanceCatalogLogic:EnsureLoaded() then return result end
+		if not _UniqueSkillEvolutionCatalogLogic:EnsureLoaded() then return result end
 			for _, rule in ipairs(_UniqueSkillEvolutionCatalogLogic:GetUnlockedSkills(character)) do
 				table.insert(result, { skillId = rule.stageSkillId, source = "UNIQUE", legacyLevel = rule.stage,
 					allowed = _SkillInheritanceCatalogLogic:IsAllowedLevel(rule.stage), reason = _SkillInheritanceCatalogLogic:IsAllowedLevel(rule.stage) and "" or "skill.inheritance.reason.unique_grade5",
@@ -22,7 +23,9 @@ script SkillInheritancePolicyLogic extends Logic
 					or unique ~= nil and unique.stage or (metadata.inheritedLevel or 0)
 				local inherited = metadata.source == "INHERITED"
 				local ultimate = monster ~= nil and _SkillPlacementPolicyLogic:PlacementGrade(monster) == "ULTIMATE"
-				local allowed = _SkillInheritanceCatalogLogic:IsAllowedLevel(level) and not ultimate and (monster ~= nil or inherited)
+				-- Reserve skills (acquisitionEnabled=false) stay usable by their owner but are never passed on.
+				local reserve = monster ~= nil and monster.acquisitionEnabled == false
+				local allowed = _SkillInheritanceCatalogLogic:IsAllowedLevel(level) and not ultimate and not reserve and (monster ~= nil or inherited)
 					table.insert(result, { skillId = unique ~= nil and unique.stageSkillId or id,
 						ownedSkillId = id, source = inherited and "INHERITED" or "SLOT", legacyLevel = level,
 						allowed = allowed, reason = allowed and "" or ultimate and "skill.inheritance.reason.ultimate" or level > 0 and not _SkillInheritanceCatalogLogic:IsAllowedLevel(level)
@@ -38,6 +41,10 @@ script SkillInheritancePolicyLogic extends Logic
 	method table SelectCandidate(table character, string skillId)
 		-- Exact acquired skill identities prevent another ordinary character's roll from being inherited.
 		if (skillId or "") == "" then return { ok = false, code = "LEGACY_SKILL_REQUIRED" } end
+		if not _SkillInheritanceCatalogLogic:EnsureLoaded()
+			or not _UniqueSkillEvolutionCatalogLogic:EnsureLoaded() then
+			return { ok = false, code = "CATALOG_NOT_READY" }
+		end
 		for _, candidate in ipairs(self:BuildCandidates(character)) do
 			if candidate.skillId == skillId then
 				if not candidate.allowed then return { ok = false, code = "LEGACY_TOP_GRADE_FORBIDDEN" } end

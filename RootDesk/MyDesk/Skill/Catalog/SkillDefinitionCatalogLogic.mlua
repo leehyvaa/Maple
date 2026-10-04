@@ -461,7 +461,8 @@ script SkillDefinitionCatalogLogic extends Logic
 		for _, candidate in ipairs(_SkillCompatibilityCatalogLogic:GetLegacySlotCandidates()) do
 			local id = self.SlotAliasToSkillId[candidate.candidateId] or candidate.candidateId
 			local live = self.Skills[id]
-			if live ~= nil and live.kind == kind and (excluded == nil or not excluded[id])
+			-- Reserve skills (acquisitionEnabled=false) are never handed out as a conversion result.
+			if live ~= nil and live.kind == kind and (excluded == nil or not excluded[id]) and live.acquisitionEnabled ~= false
 				and (_SkillPlacementPolicyLogic:PlacementGrade(live) ~= "ULTIMATE" or grade == "ULTIMATE") then
 				table.insert(alternatives, id)
 				if live.grade == grade then table.insert(preferred, id) end

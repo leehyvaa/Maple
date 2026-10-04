@@ -11,8 +11,11 @@ function applyGalleryFilterTouch(b) {
       patchAuthoredLayout(b,p,{pos:[i < 3 ? -626 + i * 192 : 148,326],rect_size:[176/sx,88/sy]});
     }
   }
-  patchAuthoredLayout(b,`${G}/SortMenu`,{pos:[148,48],rect_size:[248,448]});
-  for(let i=0;i<4;i++) patchAuthoredLayout(b,`${G}/SortMenu/Option${i}`,{pos:[0,156-i*104],rect_size:[216,88]});
+  // Roster sort offers level and loyalty only; the menu keeps its top edge under the Sort button.
+  for (const i of [2, 3]) if (b.find(`${G}/SortMenu/Option${i}`)) b.remove(`${G}/SortMenu/Option${i}`);
+  patchAuthoredLayout(b,`${G}/SortMenu`,{pos:[148,152],rect_size:[248,240]});
+  for(let i=0;i<2;i++) patchAuthoredLayout(b,`${G}/SortMenu/Option${i}`,{pos:[0,52-i*104],rect_size:[216,88]});
+  b.patchComponent(`${G}/SortMenu/Option1`,'MOD.Core.TextGUIRendererComponent',{Text:'ui.maintenance.detail.sort_loyalty'});
   patchAuthoredLayout(b,`${G}/Empty/Reset`,{pos:[0,-50],rect_size:[300,88]});
   return b;
 }

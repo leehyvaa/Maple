@@ -3,8 +3,8 @@
 The behavioral cases exercise the lower-level PendingJobs path through a test-local UoW
 wrapper that mirrors the Application transaction boundary. A separate test calls the
 authored Application directly and verifies the enabled instant-complete contract (one
-ticket, one shared save). The reduction per ticket is read from LifecycleJobData
-(PROMOTION_ACCELERATOR.durationMs). JSON, entity, clock, CSV hydration, snapshot and
+Time Accelerator, one shared save). The shared item and cost are read from LifecycleJobData;
+one use now finishes any remaining duration. JSON, entity, clock, CSV hydration, snapshot and
 atomic storage are local ports. This is not a Maker/native storage or RPC timing test.
 """
 from pathlib import Path
@@ -137,13 +137,33 @@ class PromotionAcceleratorDeadlineRegression(unittest.TestCase):
             fixture(86400000)
             local result = app:AcceleratePromotionJob(owner, "JOB_1", "speed-one")
             assert(result.ok, "application accelerate failed: " .. tostring(result.code))
-            assertOneCharge(math.max(100000, 100000 + 86400000 - REDUCTION))
+            assertOneCharge(100000)
             assert(saveAttempts == 1)
             local before = payloads()
             assert(app:AcceleratePromotionJob(owner, "JOB_1", "speed-one").ok)
             assertUnchanged(before)
             assert(saveAttempts == 1)
         """)
+
+    def test_acceleration_allows_both_sources_and_free_first_rollback(self):
+        self.lua.execute('''
+            fixture(43200000)
+            _PaidRandomPolicyLogic.GetView=function() return {paidAllowed=false} end
+            local before=payloads()
+            assert(accelerate().ok)
+            assert(resources:GetData().wallet.promotion_speed_ticket==2)
+            fixture(43200000)
+            local d=resources:CreateWorkingCopy();d.wallet.promotion_speed_ticket_free=1
+            resources:ReplaceData(d);before=payloads()
+            saveFails=true
+            assert(accelerate().code=='SAVE_FAILED');assertUnchanged(before)
+            saveFails=false
+            assert(accelerate().ok)
+            assert(resources:GetData().wallet.promotion_speed_ticket_free==0)
+            assert(resources:GetData().wallet.promotion_speed_ticket==3)
+            assert(pending:GetData().lifecycle.jobs.JOB_1.promotionAcceleratorCostSnapshot.promotion_speed_ticket_free==1)
+            before=payloads();assert(accelerate().ok);assertUnchanged(before)
+        ''')
 
     def test_ticket_covers_longest_promotion(self):
         self.assertGreaterEqual(self.reduction, 43200000)
@@ -169,7 +189,7 @@ class PromotionAcceleratorDeadlineRegression(unittest.TestCase):
                 self.lua.execute("""
                     fixture(offset)
                     assert(accelerate().ok)
-                    local expectedDeadline = math.max(100000, 100000 + offset - REDUCTION)
+                    local expectedDeadline = 100000
                     assertOneCharge(expectedDeadline)
                     local job = pending:GetData().lifecycle.jobs.JOB_1
                     assert(job.state == (expectedDeadline <= 100000 and "READY" or "RUNNING"))
@@ -191,6 +211,82 @@ class PromotionAcceleratorDeadlineRegression(unittest.TestCase):
             assert(saveAttempts == 1)
         """)
 
+    def test_expired_facility_receipt_cannot_reuse_ticket_charge(self):
+        # Empty unrelated monster catalog; this scenario only exercises promotion receipt eviction.
+        self.lua.execute('_MonsterSkillCatalogLogic={Get=function() return nil end}')
+        self.h.load_class("FacilityTrainingPolicyLogic", {"AssignInstructor"})
+        self.h.load_class("FacilityJobDomainLogic", {"ClaimJob"})
+        with (ROOT / "RootDesk/MyDesk/Data/Catalogs/LifecycleJobData.csv").open(
+                encoding="utf-8-sig", newline="") as source:
+            promotion_durations = [int(row["durationMs"]) for row in csv.DictReader(source)
+                                   if row["jobKind"] == "PROMOTE"]
+        self.assertTrue(promotion_durations)
+        self.assertLessEqual(max(promotion_durations), self.reduction)
+        self.lua.execute("""
+            _FacilityTrainingPolicyLogic.NormalizeCharacter = function(_, character) return character end
+            _FacilityJobDomainLogic.ClaimJob_HandlePromote = function() return {ok=true} end
+            local function expireFacilityReceipt()
+                local data = pending:CreateWorkingCopy()
+                local lifecycle = data.lifecycle
+                lifecycle.instructors.INST = {instructorId="INST", assignedCharacterId="hero"}
+                lifecycle.assignments.hero = "INST"
+                local characters = {hero={characterId="hero", instructorId="INST", retired=false}}
+                for n=1,63 do
+                    local assigned = _FacilityTrainingPolicyLogic:AssignInstructor(
+                        lifecycle, characters, "INST", "hero", "assign:" .. n)
+                    assert(assigned.ok and not assigned.duplicate)
+                end
+                assert(lifecycle.appliedOps["promotion-speed:speed-one"] == "JOB_1")
+                local assigned = _FacilityTrainingPolicyLogic:AssignInstructor(
+                    lifecycle, characters, "INST", "hero", "assign:64")
+                assert(assigned.ok and not assigned.duplicate)
+                lifecycle = _FacilityStatePolicyLogic:NormalizeState(lifecycle)
+                assert(lifecycle.appliedOps["promotion-speed:speed-one"] == nil)
+                data.lifecycle = lifecycle
+                pending:RestorePayload(_HttpService:JSONEncode(data))
+                assert(resources:GetData().appliedOps["promotion-speed-cost:speed-one"] == true)
+                assert(resources:GetData().wallet.promotion_speed_ticket == 2)
+            end
+
+            -- Even a synthetic 24h job is READY; an expired facility receipt cannot charge it again.
+            fixture(86400000)
+            assert(accelerate().ok)
+            local immediate = payloads()
+            assert(accelerate().ok)
+            assertUnchanged(immediate)
+            assert(saveAttempts == 1)
+            expireFacilityReceipt()
+            local before = payloads()
+            local other = accelerate("JOB_2", "speed-one")
+            assert(not other.ok and other.code == "OPERATION_ID_REUSED")
+            assertUnchanged(before)
+            local old = accelerate("JOB_1", "speed-one")
+            assert(not old.ok and old.code == "JOB_NOT_ACCELERATABLE")
+            assertUnchanged(before)
+            assert(saveAttempts == 1)
+
+            -- Current catalog promotions take at most REDUCTION, so an accelerator makes READY.
+            fixture(REDUCTION)
+            local current = pending:CreateWorkingCopy()
+            current.lifecycle.jobs.JOB_2.completeAtUtcMs = 100000 + REDUCTION
+            pending:RestorePayload(_HttpService:JSONEncode(current))
+            assert(accelerate().ok)
+            assert(pending:GetData().lifecycle.jobs.JOB_1.state == "READY")
+            expireFacilityReceipt()
+            before = payloads()
+            other = accelerate("JOB_2", "speed-one")
+            assert(not other.ok and other.code == "OPERATION_ID_REUSED")
+            assertUnchanged(before)
+            old = accelerate("JOB_1", "speed-one")
+            assert(not old.ok and old.code == "JOB_NOT_ACCELERATABLE")
+            assertUnchanged(before)
+            local claimState = pending:CreateWorkingCopy().lifecycle
+            local claim = _FacilityJobDomainLogic:ClaimJob(claimState,
+                {hero={characterId="hero"}}, "JOB_1", 100000, "claim-after-speed")
+            assert(claim.ok and claim.job.state == "CLAIMED")
+            assert(saveAttempts == 1)
+        """)
+
     def test_returned_save_failure_restores_both_payloads_then_retry_charges_once(self):
         self.lua.execute("""
             fixture(86400000)
@@ -202,7 +298,7 @@ class PromotionAcceleratorDeadlineRegression(unittest.TestCase):
             for key, value in pairs(saved) do assert(value == before[key]) end
             saveFails = false
             assert(accelerate().ok)
-            assertOneCharge(100000 + 86400000 - REDUCTION)
+            assertOneCharge(100000)
             before = payloads()
             assert(accelerate().ok)
             assertUnchanged(before)
@@ -223,6 +319,98 @@ class PromotionAcceleratorDeadlineRegression(unittest.TestCase):
                     assertUnchanged(before)
                     assert(saveAttempts == 0)
                 """)
+
+
+class TimeAcceleratorMergeRegression(unittest.TestCase):
+    def setUp(self):
+        self.h = create_harness()
+        self.h.load_class('PaidRandomConsumablePolicyLogic')
+        self.h.load_class('InventoryOperationCatalogLogic', {'CanonicalTimeAcceleratorId', 'CanonicalEngravingScrollId'})
+        self.h.load_class('PlayerResourceMigrationSupportLogic', {'SupportMergeTimeAcceleratorWallet'})
+        self.h.load_class('ResourceLedgerDomainLogic', {'Classify', 'ResolveStore'})
+        self.lua = self.h.lua
+
+    def test_existing_stock_merges_once_without_changing_origin(self):
+        self.lua.execute('''
+            local wallet={promotion_speed_ticket=3,promotion_speed_ticket_free=4,
+                scout_instant_ticket=5,scout_instant_ticket_free=6,scout_ticket=7}
+            local m=_PlayerResourceMigrationSupportLogic
+            local first=m:SupportMergeTimeAcceleratorWallet(wallet)
+            assert(first.ok and first.changed and first.moved==11)
+            assert(wallet.promotion_speed_ticket==8 and wallet.promotion_speed_ticket_free==10)
+            assert(wallet.scout_instant_ticket==0 and wallet.scout_instant_ticket_free==0 and wallet.scout_ticket==7)
+            local second=m:SupportMergeTimeAcceleratorWallet(wallet)
+            assert(second.ok and not second.changed and wallet.promotion_speed_ticket==8)
+            local paid=_PaidRandomConsumablePolicyLogic
+            local cost=paid:SelectCost(wallet,'promotion_speed_ticket',1,false)
+            assert(cost.ok and cost.costs.promotion_speed_ticket_free==1)
+            assert(paid:SelectCost({promotion_speed_ticket=1},'promotion_speed_ticket',1,false).ok)
+            assert(paid:StorageId('scout_instant_ticket_free')=='promotion_speed_ticket_free')
+            assert(paid:IsFree('scout_instant_ticket_free') and paid:IsPaid('scout_instant_ticket'))
+        ''')
+
+    def test_invalid_legacy_balance_refuses_entire_merge(self):
+        self.lua.execute('''
+            local m=_PlayerResourceMigrationSupportLogic
+            for _,bad in ipairs({-1,0.5,9007199254740992}) do
+                local wallet={scout_instant_ticket=2,promotion_speed_ticket=3,
+                    scout_instant_ticket_free=bad,promotion_speed_ticket_free=4}
+                assert(not m:SupportMergeTimeAcceleratorWallet(wallet).ok)
+                assert(wallet.scout_instant_ticket==2 and wallet.promotion_speed_ticket==3)
+            end
+            local wallet={scout_instant_ticket=1,promotion_speed_ticket=9007199254740991}
+            assert(not m:SupportMergeTimeAcceleratorWallet(wallet).ok)
+            assert(wallet.scout_instant_ticket==1 and wallet.promotion_speed_ticket==9007199254740991)
+        ''')
+
+    def test_legacy_attachments_and_grants_target_shared_balance(self):
+        self.h.load_class('PlayerResourceSupportLogic', {'SupportAddWalletOnce'})
+        self.lua.execute('''
+            _ResourceLedgerCatalogLogic={GetStore=function() return 'WALLET' end}
+            local plan=_ResourceLedgerDomainLogic:Classify({scout_instant_ticket=2,
+                promotion_speed_ticket=3,scout_instant_ticket_free=4})
+            assert(plan.ok and plan.wallet.promotion_speed_ticket==5 and plan.wallet.promotion_speed_ticket_free==4)
+            assert(plan.wallet.scout_instant_ticket==nil)
+            local s=_PlayerResourceSupportLogic
+            function s:SupportIsWalletKey() return true end
+            function s:SupportIndexAppliedOperation(data,key) data.appliedOps[key]=true end
+            function s:SupportEncodePayload(data) return _HttpService:JSONEncode(data) end
+            local data={dataVersion=1,wallet={promotion_speed_ticket=1},appliedOps={}}
+            local granted=s:SupportAddWalletOnce(data,'legacy-mail',{scout_instant_ticket=2,scout_instant_ticket_free=1})
+            assert(granted.ok and data.wallet.promotion_speed_ticket==3 and data.wallet.promotion_speed_ticket_free==1)
+            assert(data.wallet.scout_instant_ticket==nil)
+            assert(not s:SupportAddWalletOnce(data,'legacy-mail',{scout_instant_ticket=2}).mutated)
+            assert(data.wallet.promotion_speed_ticket==3)
+        ''')
+
+    def test_shop_prices_item_identity_and_icon(self):
+        def rows(name, key):
+            with (ROOT / 'RootDesk/MyDesk/Data/Catalogs' / name).open(encoding='utf-8-sig', newline='') as source:
+                return {r[key]: r for r in csv.DictReader(source)}
+        products = rows('ShopProductData.csv', 'productId')
+        expected = {'CASH_PROMOTION_SPEED': 2, 'SUPPLY_PROMOTION_SPEED': 2000,
+                    'SUPPLY_SCOUT_TICKET': 1000, 'CASH_APPEARANCE_TOKEN': 10,
+                    'SUPPLY_APPEARANCE_TOKEN': 5000, 'CASH_ROSTER_SLOT': 5}
+        for key, price in expected.items():
+            self.assertEqual(int(products[key]['price']), price)
+        self.assertNotIn('CASH_SCOUT_INSTANT', products)
+        self.assertNotIn('SUPPLY_SCOUT_INSTANT', products)
+        for key in ('CASH_PROMOTION_SPEED', 'SUPPLY_PROMOTION_SPEED'):
+            self.assertEqual(products[key]['displayName'], '시간가속기')
+            self.assertEqual(products[key]['quantity'], '1')
+        self.assertEqual(products['CASH_PROMOTION_SPEED']['grantItemId'], 'promotion_speed_ticket')
+        self.assertEqual(products['SUPPLY_PROMOTION_SPEED']['grantItemId'], 'promotion_speed_ticket_free')
+        items = rows('GrowthItemCatalogData.csv', 'itemId')
+        self.assertNotIn('scout_instant_ticket', items)
+        for key in ('promotion_speed_ticket', 'promotion_speed_ticket_free'):
+            self.assertEqual(items[key]['iconImageRuid'], '77f6bf5cb7824eca90e471183794947c')
+        self.h.load_class('GrowthItemCatalogLogic', {'Resolve'})
+        self.lua.execute('''
+            local canonical={itemId='promotion_speed_ticket',iconRuid='77f6bf5cb7824eca90e471183794947c'}
+            local snapshot={entries={promotion_speed_ticket=canonical},prefixes={},fallback={itemId='fallback'}}
+            assert(_GrowthItemCatalogLogic:Resolve(snapshot,'scout_instant_ticket')==canonical,
+                'old unclaimed mail must display the accelerator name and icon before claim')
+        ''')
 
 
 if __name__ == "__main__":

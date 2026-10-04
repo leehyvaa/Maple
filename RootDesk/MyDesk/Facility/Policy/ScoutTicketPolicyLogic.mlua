@@ -1,0 +1,22 @@
+@Logic
+script ScoutTicketPolicyLogic extends Logic
+	method table SelectCost(table wallet, table authoredCosts, boolean paidAllowed)
+		-- A ticket has a stable origin class. Always exhaust gameplay tickets before paid tickets.
+		local costs = {}
+		for key, value in pairs(authoredCosts or {}) do costs[key] = value end
+		local quantity = costs.scout_ticket or 0
+		if quantity < 1 then return { ok = false, code = "SCOUT_COST_INVALID" } end
+		local free = math.min(quantity, (wallet or {}).scout_ticket_free or 0)
+		local paid = quantity - free
+		if paid > 0 and paidAllowed == false then return { ok = false, code = "SCOUT_FREE_TICKET_REQUIRED" } end
+		costs.scout_ticket = paid > 0 and paid or nil
+		costs.scout_ticket_free = free > 0 and free or nil
+		return { ok = true, code = "OK", costs = costs }
+	end
+
+	method boolean IsFreeJob(table job)
+		-- Old jobs lack free-ticket proof and keep their original paid/unknown classification.
+		local costs = job ~= nil and job.costSnapshot or nil
+		return costs ~= nil and (costs.scout_ticket_free or 0) > 0 and (costs.scout_ticket or 0) == 0
+	end
+end

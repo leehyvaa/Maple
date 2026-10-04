@@ -299,5 +299,51 @@ class SharedBossRuntimePersistenceRegression(unittest.TestCase):
         """)
 
 
+class SharedBossEmptyRuntimeCollections(unittest.TestCase):
+    def test_memory_working_copy_preserves_empty_shields_and_expiry(self):
+        h = create_harness()
+        h.load_class('MasterDataValueLogic', {'CopyValue', 'CopyJsonSafe'})
+        h.load_class('PlayerRunStateComponent', {'GetEphemeralRuntimeData',
+            'CreateEphemeralRuntimeWorkingCopy', 'ReplaceEphemeralRuntimeData'})
+        h.load_class('HeadlessCombatEffectLogic', {'TickShields'})
+        h.lua.execute('''
+            r=_PlayerRunStateComponent
+            local original={run={runId='shield-repro',manual={runtime={units={
+                {id='empty',shieldStacks={},statuses={},cooldownUntil={}},
+                {id='shielded',shieldStacks={{amount=10,expireTick=3},{amount=20,expireTick=8}}}
+            }}}}}
+            local memory={ephemeralRuns={['shield-repro']={data=original,mode='MANUAL',originMode='MANUAL'}}}
+            function r:EnsureEphemeralRuntimeState() return memory end
+            _HeadlessCombatResultLogic={PushCue=function(_,c,q) table.insert(c,q) end}
+            local cues={}
+            for tick=1,8 do
+                local draft=r:CreateEphemeralRuntimeWorkingCopy('shield-repro')
+                local units=draft.run.manual.runtime.units
+                assert(type(units[1].shieldStacks)=='table','RAM copy erased empty shieldStacks')
+                assert(type(units[1].statuses)=='table' and type(units[1].cooldownUntil)=='table')
+                _HeadlessCombatEffectLogic:TickShields(units,cues,tick)
+                assert(r:ReplaceEphemeralRuntimeData('shield-repro',draft))
+                units[1].shieldStacks[1]={amount=999,expireTick=999}
+                assert(#r:GetEphemeralRuntimeData('shield-repro').run.manual.runtime.units[1].shieldStacks==0,'draft alias leaked')
+            end
+            assert(#cues==2 and cues[1].tick==3 and cues[2].tick==8)
+            assert(#original.run.manual.runtime.units[2].shieldStacks==2,'source mutated')
+        ''')
+
+    def test_legacy_missing_shields_are_restored_before_expiry(self):
+        h = create_harness()
+        h.load_class('HeadlessCombatEffectLogic', {'TickShields'})
+        h.lua.execute('''
+            _HeadlessCombatResultLogic={PushCue=function(_,c,q) table.insert(c,q) end}
+            local units={{id='legacy'},{id='current',shieldStacks={{amount=0,expireTick=9}}}}
+            local cues={}
+            _HeadlessCombatEffectLogic:TickShields(units,cues,1)
+            assert(type(units[1].shieldStacks)=='table' and #units[1].shieldStacks==0)
+            assert(#cues==1 and cues[1].targetId=='current')
+            _HeadlessCombatEffectLogic:TickShields(units,cues,2)
+            assert(#cues==1,'expiry duplicated')
+        ''')
+
+
 if __name__ == "__main__":
     unittest.main()

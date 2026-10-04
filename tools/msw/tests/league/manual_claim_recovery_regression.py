@@ -52,8 +52,10 @@ class ManualClaimRecoveryRegression(unittest.TestCase):
     def setUp(self):
         self.lua.globals().league_rule = lambda key: self.league_rules[key]
         self.lua.execute("""
-            -- This fixture isolates scoring/claim recovery; chest delivery has its own regression suite.
-            _LeagueRewardChestDomainLogic={Roll=function()return nil end}
+            -- This fixture isolates scoring/claim recovery; use a valid frozen chest for played matches.
+            _LeagueRewardChestDomainLogic={Roll=function() return {grantOperationId='league-chest:claim',
+                pickedSlot=0, slots={{slot=1,itemId='gold',amount=1},
+                    {slot=2,itemId='gold',amount=2}, {slot=3,itemId='gold',amount=3}}} end}
             _MasterDataValueLogic.CopyJsonSafe = _MasterDataValueLogic.CopyValue
             _PersistenceDomainRegistryLogic.ActiveRunKey = 'ActiveRun'
             _PersistenceDomainRegistryLogic.RunHistoryKey = 'RunHistory'
@@ -170,7 +172,7 @@ class ManualClaimRecoveryRegression(unittest.TestCase):
                     ownerProfileCode='private-owner',seed='private-seed',
                     combatantSnapshots={privateMarker='private-combatant'},
                     squadId='squad-league',startActionId='league-entry-run',
-                    memberIds={'C1','C2','C3'},settlementOutcome='SUCCESS',winner='PARTY',
+                    memberIds={'C1','C2','C3'},rewardMode='STANDARD',settlementOutcome='SUCCESS',winner='PARTY',
                     combat={rivalDefeatCount=9},
                     settlement={state='GRANT_CURRENCY',settlementId='private-settlement',
                         claimToken='private-claim-token',
@@ -228,6 +230,44 @@ class ManualClaimRecoveryRegression(unittest.TestCase):
                 end
                 assert(claim.run.settlement==nil and claim.payloadJson==nil)
             end
+        """)
+
+    def test_claimed_dispatch_retries_chest_failure_without_forfeiting_played_score(self):
+        self.lua.execute("""
+            claimNormally()
+            local before = league.PayloadJson
+            local claimed = runState.PayloadJson
+            _LeagueRewardChestDomainLogic.Roll = function() return nil end
+            local failed = _LeagueApplicationSupportLogic:PreserveClaimedRunBeforeDispatch(owner)
+            assert(not failed.ok and failed.code == 'LEAGUE_REWARD_CHEST_UNAVAILABLE')
+            assert(league.PayloadJson == before and runState.PayloadJson == claimed
+                and league:GetData().pendingMatch.active and #writes == 1 and grants == 1,
+                'chest catalog failure forfeited the played match or repeated its dungeon grant')
+
+            _LeagueRewardChestDomainLogic.Roll = function() return {
+                grantOperationId='league-chest:claim-retry', pickedSlot=0,
+                slots={{slot=1,itemId='gold',amount=1}, {slot=2,itemId='gold',amount=2},
+                    {slot=3,itemId='gold',amount=3}}} end
+            local recovered = _LeagueApplicationSupportLogic:PreserveClaimedRunBeforeDispatch(owner)
+            local data = league:GetData()
+            assert(recovered.ok and #writes == 2 and grants == 1 and resources:GetData().gold == 25)
+            assert(not data.pendingMatch.active and data.pendingSettlement.active
+                and #data.pendingSettlement.rewardChest.slots == 3
+                and data.season.currentRound == 2 and data.lastSettledRunId == 'run-league',
+                'same-session retry did not preserve the original played result')
+        """)
+
+    def test_practice_claim_cannot_settle_open_league_match(self):
+        self.lua.execute("""
+            claimNormally()
+            local claimed = runState:GetData()
+            claimed.run.rewardMode = 'PRACTICE'
+            runState:RestorePayload(_HttpService:JSONEncode(claimed))
+            local before = league.PayloadJson
+            local rejected = _LeagueApplicationLogic:SettleMatch(owner, 'run-league', {}, 'practice-claim')
+            assert(not rejected.ok and rejected.code == 'LEAGUE_MATCH_RUN_MISMATCH')
+            assert(league.PayloadJson == before and league:GetData().pendingMatch.active
+                and #writes == 1 and grants == 1)
         """)
 
     def test_original_claim_uses_current_catalog_score_and_keeps_storage_private(self):

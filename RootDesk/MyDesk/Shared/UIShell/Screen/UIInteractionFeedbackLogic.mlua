@@ -141,7 +141,8 @@ script UIInteractionFeedbackLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method table SuccessCues()
 		-- Server-confirmed outcomes that deserve their own sound; the click cue already played on tap.
-		return { PurchaseShopProduct = "UI_PURCHASE", PurchaseAllianceShop = "UI_PURCHASE", PurchaseEnergy = "UI_PURCHASE",
+		-- Keys are REQUEST_RESULT operation names; a shop order reports "PurchaseShop".
+		return { PurchaseShop = "UI_PURCHASE", PurchaseAllianceShop = "UI_PURCHASE", PurchaseEnergy = "UI_PURCHASE",
 			EquipItem = "UI_EQUIP", SwapEquipment = "UI_EQUIP", OptimizeEquipment = "UI_EQUIP",
 			EquipUniqueSkill = "UI_EQUIP", EquipFifthSlotUniqueSkill = "UI_EQUIP",
 			ResolveLevelUp = "UI_LEVEL_UP", ResolveLevelUpWithBooster = "UI_LEVEL_UP" }
@@ -150,12 +151,28 @@ script UIInteractionFeedbackLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method boolean IsBackgroundOperation(string operation)
 		-- Reads, persistence and warm-ups fail quietly; only a player's own action gets error feedback.
+		if operation == "SupportInquiryLIST" or operation == "SupportInquiryREAD" then return true end
 		for _, prefix in ipairs({ "Get", "Load", "Query", "List", "Read", "Preview", "Calculate", "Notification",
 			"CharacterMetaSnapshot", "CharacterAppearance", "ScreenData", "Summary", "Persist", "StartupSmoke",
 			"Publish", "Acknowledge", "SetAudioSettings", "SetDisplaySettings", "Placement" }) do
 			if string.sub(operation, 1, #prefix) == prefix then return true end
 		end
 		return false
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ShouldShakeRejection(string operation, string code)
+		-- Operations reads/status failures are shown inline. Shake only a rejected user action.
+		if self:IsBackgroundOperation(operation) then return false end
+		if _UIScreenStateLogic.CurrentScreen ~= "OPERATIONS_ADMIN" then return true end
+		if operation == "BeginOperatorAccountExport"
+			or operation == "ResumeOperatorOperation" then return false end
+		local rejected = { ARGUMENT_INVALID = true, PROFILE_CODE_INVALID = true, OPERATOR_FORBIDDEN = true,
+			FORBIDDEN = true, CAPABILITY_FORBIDDEN = true, FEATURE_DISABLED = true,
+			RESET_CONFIRM_MISMATCH = true, RESET_RISK_NOT_ACKNOWLEDGED = true, RESET_SCOPE_EMPTY = true,
+			RESET_SCOPE_INVALID = true, CASE_REQUIRED = true, RESOLUTION_REQUIRED = true,
+			INSUFFICIENT_AVAILABLE = true, INSUFFICIENT_ASSET = true }
+		return rejected[code] == true
 	end
 
 	@ExecSpace("ClientOnly")
@@ -174,7 +191,7 @@ script UIInteractionFeedbackLogic extends Logic
 			if successCue ~= nil then _AudioCueLogic:Play(successCue) end
 			return
 		end
-		if self:IsBackgroundOperation(operation) then return end
+		if not self:ShouldShakeRejection(operation, envelope.code or "") then return end
 		_AudioCueLogic:Play("UI_ERROR")
 		local root = _EntityService:GetEntityByPath(_UIScreenRegistryLogic:ResolvePresentationRootPath(
 			_UIScreenStateLogic.CurrentLayer, _UIScreenStateLogic.CurrentScreen))

@@ -123,6 +123,12 @@ script DungeonEventLogic extends Logic
 			run.eventHistory.consumed = { schemaVersion = 1 }
 		end
 		local dungeonId = run.dungeonId or ""
+		if string.sub(dungeonId, 1, 8) == "DUN_MUT_" then
+			local difficulty = run.environment ~= nil and run.environment.mutationDifficulty or nil
+			if difficulty == nil or difficulty.monsterTier == nil then return nil end
+			dungeonId = _MutationDifficultyPolicyLogic:ResolveEncounterDungeonId(dungeonId, difficulty.monsterTier)
+			if dungeonId == nil or dungeonId == "" then return nil end
+		end
 		local weights = _DungeonContentRepositoryLogic:GetEventPoolWeights(dungeonId)
 		local poolRoll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn
 			* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EVENT_POOL_TURN_SALT"),
@@ -623,7 +629,7 @@ script DungeonEventLogic extends Logic
 				if type(traces) == "table" then
 					for index = #traces, 1, -1 do
 						if traces[index].partyId == party.partyId then
-							_ExplorationJournalDomainLogic:SyncTraceLifetime(run, traces[index], nodeId, run.turn or 0)
+							_ExplorationJournalDomainLogic:SyncTraceLifetime(run, traces[index], nodeId, run.elapsedTicks or 0)
 							table.remove(traces, index)
 						end
 					end

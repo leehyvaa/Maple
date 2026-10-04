@@ -15,7 +15,6 @@ class ProgressPresentationRegression(unittest.TestCase):
         self.h.load_class('CharacterAbilityStarPresenterLogic')
         for name in ('CharacterGrowthPresentationLogic', 'FacilityProgressPresentationLogic'):
             self.h.load_class(name, None)
-        self.h.load_class('FacilityManagementLifecycleSupportLogic', {'SupportPresentScoutReveal', 'Install', 'GetContext'})
         self.h.load_class('ExpeditionMaintenanceLifecycleSupportLogic',
                           {'SupportConfirmRelease', 'SupportCancelRelease', 'SupportHandleCharacterActionResult', 'Install', 'GetContext'})
         self.h.load_class('FacilityManagementUILogic', {'Upgrade', 'OnFacilityPresentationResult'})
@@ -61,10 +60,9 @@ class ProgressPresentationRegression(unittest.TestCase):
                 stats={str=11,agi=8,int=7,vit=6,sense=5,luck=4}} end
             f=_FacilityProgressPresentationLogic
             for _,k in ipairs({'Banner','Background','LevelRoll','FacilityName','EffectText'}) do f[k]=entity() end
-            v={_T={},ScreenRoot=entity(),ScoutRevealSerial=1,ScoutRevealTimerId=0,
+            v={_T={},ScreenRoot=entity(),
                 PendingReleaseVersion=0,PendingCharacterAction='',SelectedCharacterId='a'}
-            for _,k in ipairs({'ScoutRevealAvatarEntity','ScoutRevealOverlayEntity','ScoutRevealStatsEntity',
-                'StatusText','ReleaseTitleText','ReleaseQuoteText','ReleaseConfirm','ReleaseConfirmButton','ReleaseCancelButton'}) do v[k]=entity() end
+            for _,k in ipairs({'StatusText','ReleaseTitleText','ReleaseQuoteText','ReleaseConfirm','ReleaseConfirmButton','ReleaseCancelButton'}) do v[k]=entity() end
             v.Bridge={RequestLoadCached=function() end}
             r=_ExpeditionMaintenanceLifecycleSupportLogic
             local maintContext={
@@ -88,19 +86,6 @@ class ProgressPresentationRegression(unittest.TestCase):
                 RefreshDynamicSelections=function() end,
             }
             r:Install('default', maintContext)
-            scout=_FacilityManagementLifecycleSupportLogic
-            local scoutContext={
-                ScoutRevealAvatarEntity=v.ScoutRevealAvatarEntity,
-                ScoutRevealStatsEntity=v.ScoutRevealStatsEntity,
-                ScoutRevealOverlayEntity=v.ScoutRevealOverlayEntity,
-                ScreenRootEnabled=function() return v.ScreenRoot.Enable end,
-                GetScoutRevealSerial=function() return v.ScoutRevealSerial end,
-                GetScoutRevealTimerId=function() return v.ScoutRevealTimerId end,
-                SetScoutRevealTimerId=function(value) v.ScoutRevealTimerId=value end,
-                GetRevealFinished=function() return v._T.scoutRevealFinished end,
-                SetRevealFinished=function(value) v._T.scoutRevealFinished=value end
-            }
-            scout:Install('default', scoutContext)
         ''')
 
     def test_graph_uses_fixed_scale_and_settles_exactly(self):
@@ -135,20 +120,6 @@ class ProgressPresentationRegression(unittest.TestCase):
             _FacilityManagementUILogic.ScreenRoot.Enable=false;f:OnUpdate(.1)
             assert(not f.Running and not f.Banner.Enable)
             f:Show('clinic',4,4,{},{});assert(not f.Running)
-        ''')
-
-    def test_recruit_readiness_failure_and_stale_callback(self):
-        self.h.lua.execute('''
-            scout:SupportPresentScoutReveal('default',{characterId='a',appearance={}},1,true)
-            assert(not v.ScoutRevealAvatarEntity.Enable and not v.ScoutRevealStatsEntity.Enable)
-            flush();assert(v.ScoutRevealAvatarEntity.Enable and v.ScoutRevealStatsEntity.Enable)
-            v.ScoutRevealSerial=2
-            scout:SupportPresentScoutReveal('default',{characterId='b'},2,false);flush()
-            assert(not v.ScoutRevealAvatarEntity.Enable and v.ScoutRevealStatsEntity.Enable)
-            scout:SupportPresentScoutReveal('default',{characterId='b',appearance={}},2,true)
-            flush();assert(not v.ScoutRevealAvatarEntity.Enable and applied==1)
-            v.ScoutRevealSerial=3;scout:SupportPresentScoutReveal('default',{appearance={}},3,true)
-            v.ScoutRevealSerial=4;flush();assert(not v.ScoutRevealAvatarEntity.Enable)
         ''')
 
     def test_release_farewell_then_existing_receipt_without_second_grant(self):

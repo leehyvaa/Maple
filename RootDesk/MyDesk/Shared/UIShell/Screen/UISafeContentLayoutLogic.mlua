@@ -40,8 +40,9 @@ script UISafeContentLayoutLogic extends Logic
 		for _, profile in ipairs(self.Profiles) do
 			local active = false
 			for name in string.gmatch(profile.screen,"[^|]+") do if name == screen then active = true end end
-			local restore = (profile.screen == "LIFECYCLE" and screen == "SCOUT")
-				or (profile.screen == "APPEARANCE" and screen == "CHARACTER_META")
+			-- Scout shares the clinic's full-screen facility window and its safe-edge profile.
+			if profile.screen == "LIFECYCLE" and screen == "SCOUT" then active = true end
+			local restore = profile.screen == "APPEARANCE" and screen == "CHARACTER_META"
 			if active or restore then self:Layout(profile,restore) end
 		end
 	end
@@ -60,11 +61,23 @@ script UISafeContentLayoutLogic extends Logic
 		local factor = restore and 1 or (_UIViewportLayoutLogic.LayoutFrozen and profile.fixedFactor)
 			or math.max(0.1,available/math.max(0.01,t.UIScale.x)/profile.width)
 		local grids = {}
+		-- Sliced-button normalization rewrites RectSize/UIScale. A layout pass that runs over normalized
+		-- buttons (viewport prewarm has no RestoreAll) adopted the normalized width as authored and grew the
+		-- HOME dock buttons on every pass, so such a pass restores first and re-normalizes afterwards.
+		local normalized = next(_SlicedButtonPresentationLogic.States or {}) ~= nil
+		local resized = {}
 		for name in string.gmatch(profile.names,"[^|]+") do
 			local entity = root:GetChildByName(name)
-			if isvalid(entity) then self:ResizeTree(entity,factor,grids,false) end
+			if isvalid(entity) then
+				if normalized then _SlicedButtonPresentationLogic:RestoreRoot(entity) end
+				self:ResizeTree(entity,factor,grids,false)
+				table.insert(resized, entity)
+			end
 		end
 		for _, gridEntity in ipairs(grids) do gridEntity.GridViewComponent:Refresh(false,true) end
+		if normalized then
+			for _, entity in ipairs(resized) do _SlicedButtonPresentationLogic:NormalizeRoot(entity) end
+		end
 		if profile.lastFactor == nil or math.abs(profile.lastFactor-factor)>0.001 then
 			profile.lastFactor = factor
 			log("DE-UI SAFE_CONTENT screen=" .. _UIScreenStateLogic.CurrentScreen
@@ -78,6 +91,8 @@ script UISafeContentLayoutLogic extends Logic
 		-- Resize layout rectangles and offsets, never glyph or character transforms.
 		local t = entity.UITransformComponent
 		if t == nil then return end
+		-- Controls committed by the startup freeze own their final geometry; a later pass must not re-measure them.
+		if (_SlicedButtonPresentationLogic.FrozenEntities or {})[tostring(entity.Id)] then return end
 		local name = entity.Name
 		-- HOME navigation icons are positioned beside measured text by CenterHomeNavigation.
 		-- Resizing them here moves the retained HOME underlay during modal close.
@@ -147,15 +162,28 @@ script UISafeContentLayoutLogic extends Logic
 		if grid ~= nil then
 			-- GridView owns cell rectangles. Spend extra width on columns, preserving card art.
 			if rec.columns == nil then rec.columns=grid.FixedCount end
+			if rec.padding == nil then
+				rec.padding={left=grid.Padding.left,right=grid.Padding.right,top=grid.Padding.top,bottom=grid.Padding.bottom}
+			end
 			local columns = rec.columns
+			local changed = false
 			if grid.FixedType == GridViewFixedType.ColumnCountFixed then
-				columns = math.max(1,math.floor((t.RectSize.x-grid.Padding.left-grid.Padding.right+grid.Spacing.x)
+				local base = rec.padding
+				columns = math.max(1,math.floor((t.RectSize.x-base.left-base.right+grid.Spacing.x)
 					/math.max(1,grid.CellSize.x+grid.Spacing.x)))
+				-- Centre the columns: the leftover width is split so both side gutters match.
+				local used = columns*grid.CellSize.x + (columns-1)*grid.Spacing.x
+				local side = math.max(base.left,math.floor((t.RectSize.x-used)/2))
+				if grid.Padding.left ~= side or grid.Padding.right ~= side then
+					grid.Padding = RectOffset(side,side,base.top,base.bottom)
+					changed = true
+				end
 			end
 			if grid.FixedCount ~= columns then
 				grid.FixedCount=columns
-				table.insert(grids,entity)
+				changed = true
 			end
+			if changed then table.insert(grids,entity) end
 			return
 		end
 		for _, child in ipairs(entity.Children:ToTable()) do self:ResizeTree(child,factor,grids,false) end

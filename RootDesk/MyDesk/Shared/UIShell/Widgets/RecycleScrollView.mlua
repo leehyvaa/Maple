@@ -25,6 +25,9 @@ script RecycleScrollView extends Component
 	@Description("Sets the sensitivity of the scroll wheel.")
 	property number ScrollSensitivity = 1
 
+	@Description("Minimum UI units moved per wheel notch; authored sensitivities below it (the sample's 1) crawl.")
+	property number MinWheelStep = 96
+
 	@Description("Sets the horizontal scroll bar.")
 	property any HorizontalBar = nil
 
@@ -850,11 +853,13 @@ script RecycleScrollView extends Component
 			return
 		end
 		
+		-- A wheel notch reports about 1, so the step is clamped up to roughly one list row (playtest: lists scrolled far too slowly).
+		local step = math.max(self.ScrollSensitivity, self.MinWheelStep)
 		local dir = Vector2.zero
 		if self.ScrollingType == _ScrollingType.Horizontal then
-			dir.x = ScrollDelta * self.ScrollSensitivity
+			dir.x = ScrollDelta * step
 		elseif self.ScrollingType == _ScrollingType.Vertical then
-			dir.y = -ScrollDelta * self.ScrollSensitivity
+			dir.y = -ScrollDelta * step
 		end
 		
 		self:OnDrag(dir)

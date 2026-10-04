@@ -15,7 +15,6 @@ function applyInspectionDirections(b) {
       authorDirection(b, e.path, 15, 36);
       b.patch(e.path + '/Value', {pos: [30,-25], rect_size: [182,22]});
     } else if (/\/Inspection\/(Boss|Selected)\/Slot\d+$/.test(e.path)
-        || /\/Inspection\/PartySkills\/Member\d+\/Effects\/Slot\d+$/.test(e.path)
         || /\/(Party|Monster)HPTemplate\/InspectionStrip\/Slot\d+$/.test(e.path)) {
       authorDirection(b, e.path, e.size[0] - 7, 10);
     }

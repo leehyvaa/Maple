@@ -71,7 +71,7 @@ function patchJournal(b) {
   b.text(journal+'/RowTemplate','',{rect_size:[1264,26],size:20,color:'#EBDDC5',alignment:0,overflow:1,enable:false});
   b.patchComponent(journal+'/RowTemplate','MOD.Core.TextGUIRendererComponent',{Font:'Maple',IsRichText:false});
   b.empty(graph+'/FootprintLayer',{anchor:'stretch',rect_size:[1320,590],display_order:850});
-  b.sprite(graph+'/FootprintLayer/Template',{rect_size:[32,40],image_ruid:'dfed2717bb6944e880a4c982925f3c8b',sprite_type:0,color:'#F3D495',alpha:0.85,raycast:true,enable:false});
+  b.sprite(graph+'/FootprintLayer/Template',{rect_size:[24,40],image_ruid:'dfed2717bb6944e880a4c982925f3c8b',sprite_type:0,color:'#F3D495',alpha:0.85,raycast:true,enable:false});
   b.upsertComponent(graph+'/FootprintLayer/Template','MOD.Core.UITouchReceiveComponent',{Enable:true});
   b.sprite(graph+'/FootprintLayer/Template/Glow',{rect_size:[50,58],image_ruid:'dfed2717bb6944e880a4c982925f3c8b',sprite_type:0,color:'#FFF7CF',alpha:1,raycast:false,enable:false});
   b.upsertComponent(graph+'/FootprintLayer/Template/Glow','MOD.Core.CanvasGroupComponent',{GroupAlpha:0,BlocksRaycasts:false,Interactable:false});

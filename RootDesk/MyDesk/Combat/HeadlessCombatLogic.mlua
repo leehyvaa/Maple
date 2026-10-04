@@ -15,7 +15,7 @@ script HeadlessCombatLogic extends Logic
 
 	property integer MaxEffectDepth = 0
 
-	property string SimRuleVersion = ""
+	property string SimRuleVersion = "placement-hex-56-rival-loadout-v13"
 
 	property boolean IsReady = false
 
@@ -95,6 +95,7 @@ script HeadlessCombatLogic extends Logic
 		end
 		return {
 			basisPoints = basisPoints,
+			simRuleVersion = self.SimRuleVersion,
 			units = units,
 			rng = rng,
 			cues = cues,
@@ -219,7 +220,9 @@ script HeadlessCombatLogic extends Logic
 		local encounter = state.encounter or {}
 		local maxTicks = state.maxTicks
 		if maxTicks == nil then
-			maxTicks = encounter.kind == "BOSS" and self.BossMaxTicks or self.NormalMaxTicks
+			local isBoss = encounter.kind == "BOSS" or encounter.kind == "HIDDEN_BOSS"
+				or encounter.kind == "DIMENSIONAL_BOSS"
+			maxTicks = isBoss and self.BossMaxTicks or self.NormalMaxTicks
 			state.maxTicks = maxTicks
 		end
 		if state.terminal == true then
@@ -280,7 +283,9 @@ script HeadlessCombatLogic extends Logic
 		local coverage = state.coverage or {}
 		local rng = state.rng or { state = 1, drawIndex = 0 }
 		local encounter = state.encounter or {}
-		local maxTicks = encounter.kind == "BOSS" and self.BossMaxTicks or self.NormalMaxTicks
+		local isBoss = encounter.kind == "BOSS" or encounter.kind == "HIDDEN_BOSS"
+			 or encounter.kind == "DIMENSIONAL_BOSS"
+		local maxTicks = state.maxTicks or (isBoss and self.BossMaxTicks or self.NormalMaxTicks)
 		local moveStepMaxTicks = math.max(1, _CombatSpatialCatalogLogic:GetInteger("MOVE_STEP_MAX_TICKS"))
 		local winner = "TIMEOUT"
 		local endTick = maxTicks

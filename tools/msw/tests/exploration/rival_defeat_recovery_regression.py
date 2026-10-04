@@ -109,6 +109,18 @@ class RivalDefeatRecoveryRegression(unittest.TestCase):
         assert(not _RivalEncounterPolicyLogic:IsDefeatRecoveryRequired(r,p))
         """)
 
+    def test_pending_rival_after_defeat_observes_shelter_without_recursive_choice(self):
+        self.h.lua.execute("""
+        local r,p=recoveryRun()
+        p.pendingEncounter={kind='SQUAD',otherPartyId='P'}
+        local situation=_AutoExplorationDecisionLogic:BuildEncounterSituation(r,p)
+        assert(situation.schemaVersion==1 and situation.retreatNeighborAvailable==true)
+        local decision=_AutoExplorationDecisionLogic:GetForcedSurvivalTarget(r,p)
+        assert(decision.forced==false and decision.recoveryChoice~=nil)
+        assert(decision.recoveryChoice.command=='ENCOUNTER_CHOICE')
+        assert(decision.recoveryChoice.encounterAction=='RETREAT')
+        """)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

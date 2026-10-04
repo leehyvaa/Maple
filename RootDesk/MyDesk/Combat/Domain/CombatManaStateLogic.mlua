@@ -24,7 +24,7 @@ script CombatManaStateLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method integer SecondsToTicks(number seconds)
 		-- Use the simulation clock for every buff and regeneration interval.
-		return math.max(1, math.ceil(seconds * 1000 / _CombatRuntimeCatalogLogic:GetInteger("STEP_MS")))
+		return _CombatTimingPolicyLogic:SecondsToTicks(seconds)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -77,6 +77,8 @@ script CombatManaStateLogic extends Logic
 	method void Gain(table unit, number amount, table cues, integer tick)
 		if unit == nil or unit.cell == nil or not unit.alive or unit.hp <= 0
 			or (unit.uniquePassive and not unit.monsterManaSkills) or (unit.maxMp or 0) <= 0 then return end
+		local seal = _CombatStatusLogic:Get(unit,"STATUS","MANA_SEAL")
+		if seal ~= nil and seal.eventSource == true then return end
 		local before = unit.mp or 0
 		unit.mp = math.min(unit.maxMp, math.floor((before + amount) * 1000000 + 0.5) / 1000000)
 		if unit.mp ~= before then
@@ -99,6 +101,11 @@ script CombatManaStateLogic extends Logic
 		if unit.naturalManaLastTick == nil then return end
 		local previous = unit.naturalManaLastTick
 		unit.naturalManaLastTick = tick
+		local seal = _CombatStatusLogic:Get(unit,"STATUS","MANA_SEAL")
+		if seal ~= nil and seal.eventSource == true then
+			unit.nextNaturalManaTick = nil
+			return
+		end
 		if not unit.alive or unit.hp <= 0 or (unit.maxMp or 0) <= 0 then
 			unit.nextNaturalManaTick = nil
 			return

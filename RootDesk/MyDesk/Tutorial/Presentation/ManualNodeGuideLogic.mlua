@@ -1,0 +1,57 @@
+@Logic
+script ManualNodeGuideLogic extends Logic
+
+	property string LastRunId = ""
+	property string LastNodeId = ""
+
+	@ExecSpace("ClientOnly")
+	method string TriggerForNodeType(string nodeType)
+		-- Groups dungeon node kinds under the first-arrival card that explains them ("" when none does).
+		if nodeType == "FARMING" or nodeType == "RESOURCE" then return "NODE_FARMING" end
+		if nodeType == "MONSTER" or nodeType == "ELITE" or nodeType == "BOSS" then return "NODE_MONSTER" end
+		if nodeType == "EVENT" or nodeType == "ALTAR" then return "NODE_EVENT" end
+		if nodeType == "PORT" or nodeType == "REST" then return "NODE_REST" end
+		return ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ObserveNode(string runId, string nodeId, string nodeType)
+		-- A new node inside the same run is a move; every node kind explains itself once per account.
+		local moved = runId ~= "" and runId == self.LastRunId and nodeId ~= "" and nodeId ~= self.LastNodeId
+		self.LastRunId = runId
+		self.LastNodeId = nodeId
+		if moved then
+			_UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "MANUAL_PARTY_MOVED")
+		end
+		local trigger = self:TriggerForNodeType(nodeType)
+		if trigger == "" then return end
+		_FeatureIntroCardLogic:RaiseTrigger("MANUAL_DUNGEON:" .. trigger)
+		-- Every node with a function shares the cooldown rule; it follows whichever kind is met first.
+		_FeatureIntroCardLogic:RaiseTrigger("MANUAL_DUNGEON:NODE_COOLDOWN")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ObserveRenderedPayload(string payload)
+		-- Splits the map's "runId|nodeId|nodeType" render notice; malformed notices are ignored.
+		local parts = {}
+		for part in string.gmatch((payload or "") .. "|", "([^|]*)|") do table.insert(parts, part) end
+		if #parts < 3 then return end
+		self:ObserveNode(parts[1], parts[2], parts[3])
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnManualMapEvent(UIPresentationEvent event)
+		-- Receives the dungeon map's render notice without the map knowing about onboarding.
+		if event.Topic ~= "MANUAL_MAP" or event.Action ~= "NODE_RENDERED" then return end
+		self:ObserveRenderedPayload(event.PayloadJson)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Forgets the last observed node so a later session never reports a stale move.
+		self.LastRunId = ""
+		self.LastNodeId = ""
+	end
+
+end

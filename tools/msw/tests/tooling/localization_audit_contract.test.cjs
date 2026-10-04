@@ -29,3 +29,9 @@ test("support Discord copy belongs to operations without opening unrelated prefi
   assert(evaluateLocaleRoutes([entry("support.discord.incident_time", "LocaleCoreExperienceData")]).diagnostics.some(x => x.startsWith("LOCALE_ROUTE_WRONG_FILE:")));
   assert(evaluateLocaleRoutes([entry("support.unknown", "LocaleOperationsData")]).diagnostics.some(x => x.startsWith("LOCALE_ROUTE_UNOWNED:")));
 });
+
+test("recruitment copy has one character owner", () => {
+  const entry = datasetName => ({ key: "ui.recruit.contract.title", datasetName, csvLabel: "fixture.csv", rowNumber: 2 });
+  assert.deepEqual(evaluateLocaleRoutes([entry("LocaleCharacterData")]).diagnostics, []);
+  assert(evaluateLocaleRoutes([entry("LocaleOperationsData")]).diagnostics.some(x => x.startsWith("LOCALE_ROUTE_WRONG_FILE:")));
+});

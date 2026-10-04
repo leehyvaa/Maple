@@ -44,6 +44,8 @@ script TutorialFlowLogic extends Logic
 	property boolean Ready = false
 	property boolean StarterReady = false
 	property number LayoutElapsed = 0
+	property integer ReturnHomeTimerId = 0
+	property boolean CompletionNoticePending = false
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -61,6 +63,7 @@ script TutorialFlowLogic extends Logic
 			["DISPATCH.CONFIRM"] = self.TargetDispatchConfirm
 		}
 		self.Ready = self:LoadSteps()
+		_OnboardingPresentationGateLogic.TutorialRoot = self.TutorialRoot
 		if isvalid(self.TutorialRoot) then self.TutorialRoot.Enable = false else self.Ready = false end
 		if self.SkipButton ~= nil and isvalid(self.SkipButton.Entity) then
 			self.TargetHandlers.__skip = self.SkipButton.Entity:ConnectEvent(ButtonClickEvent,
@@ -102,6 +105,7 @@ script TutorialFlowLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method Entity ResolveTarget(string targetKey)
 		-- Resolves static and runtime-created tutorial targets through semantic keys.
+		if self:IsMessageTarget(targetKey) then return self:ResolveTarget(string.sub(targetKey, 9)) end
 		local staticTarget = self.Targets ~= nil and self.Targets[targetKey] or nil
 		if isvalid(staticTarget) then return staticTarget end
 		if targetKey == "HQ.SCOUT_BUTTON" then
@@ -111,7 +115,7 @@ script TutorialFlowLogic extends Logic
 		elseif targetKey == "SCOUT.SLOT_1_INSTANT" then
 			return _EntityService:GetEntityByPath("/ui/FacilityManagementUI/ScreenRoot/Window/ScoutFocusPanel/Slot1/InstantButton")
 		elseif targetKey == "SCOUT.REVEAL_DISMISS" then
-			return _EntityService:GetEntityByPath("/ui/FacilityManagementUI/ScreenRoot/Window/ScoutRevealOverlay/DismissButton")
+			return _EntityService:GetEntityByPath("/ui/RecruitRevealUI/ScreenRoot/Reveal/Confirm")
 		elseif targetKey == "DISPATCH.DUNGEON_1" then
 			local button = _ExpeditionDispatchUILogic ~= nil and _ExpeditionDispatchUILogic.Dungeon1Button or nil
 			return button ~= nil and isvalid(button.Entity) and button.Entity or nil
@@ -119,8 +123,87 @@ script TutorialFlowLogic extends Logic
 			return _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/Footer/ConfirmMembersButton")
 		elseif targetKey == "DISPATCH.MEMBER_LIST" then
 			return _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/MemberScroll")
+		elseif targetKey == "HQ.OBJECTIVES_BUTTON" then
+			return _EntityService:GetEntityByPath("/ui/HeadquartersUI/ScreenRoot/Window/ObjectivesButton")
+		elseif targetKey == "HQ.MANAGEMENT_BUTTON" then
+			return _EntityService:GetEntityByPath("/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME/ManagementButton")
+		elseif targetKey == "OBJECTIVES.ACHIEVEMENT_TAB" then
+			return isvalid(_QuestAchievementUILogic.AchievementTab) and _QuestAchievementUILogic.AchievementTab.Entity or nil
+		elseif targetKey == "OBJECTIVES.CLOSE" then
+			return isvalid(_QuestAchievementUILogic.CloseButton) and _QuestAchievementUILogic.CloseButton.Entity or nil
+		elseif targetKey == "MEMBER.SKILL_LOADOUT" then
+			return isvalid(_SkillLoadoutUILogic.ManagementButton) and _SkillLoadoutUILogic.ManagementButton.Entity or nil
+		elseif targetKey == "LOADOUT.SLOT_1" then
+			return _SkillLoadoutUILogic:FindTutorialTarget("Slot1")
+		elseif targetKey == "LOADOUT.APPLY" then
+			return _SkillLoadoutUILogic:FindTutorialTarget("Apply")
+		elseif targetKey == "MANUAL.JOURNAL" then
+			return _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/Journal")
 		end
+		local parameter = self:TargetParameter(targetKey, "OBJECTIVES.CLAIM:")
+		if parameter ~= "" then return _QuestAchievementUILogic:FindClaimButton(parameter) end
+		parameter = self:TargetParameter(targetKey, "MANAGEMENT.CARD:")
+		if parameter ~= "" then return _MaintenanceDetailLayoutLogic:FindCardEntity(parameter) end
+		parameter = self:TargetParameter(targetKey, "MANAGEMENT.DETAIL:")
+		if parameter ~= "" then
+			local selected = _MaintenanceDetailLayoutLogic:SelectedCharacter()
+			if selected == nil or selected.characterId ~= parameter then
+				return _MaintenanceDetailLayoutLogic:FindCardEntity(parameter)
+			end
+			return _EntityService:GetEntityByPath("/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/Gallery/Quick/Detail")
+		end
+		parameter = self:TargetParameter(targetKey, "LOADOUT.STONE:")
+		if parameter ~= "" then return _SkillLoadoutUILogic:FindStoneButton(parameter) end
+		parameter = self:TargetParameter(targetKey, "DISPATCH.DUNGEON:")
+		if parameter ~= "" then return _ExpeditionDispatchUILogic:FindDungeonButtonEntity(parameter) end
 		return nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsMessageTarget(string targetKey)
+		-- `MESSAGE:<target>` steps only talk: the panel sits beside the target with no dimmer or forced click.
+		return string.sub(targetKey or "", 1, 8) == "MESSAGE:"
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean PlaceGuidance(table step, Entity target)
+		-- Lays out the mask around the target. A message step drops the dimmers and frame and sits on top of
+		-- its anchor (a panel the player does not need right now), so nothing interactive is covered.
+		if not self:PositionMask(target) then return false end
+		if not self:IsMessageTarget(step.targetKey) then return true end
+		self:SetMaskElementsEnabled(false)
+		local rootTransform = self.OverlayCoordinateRoot.UITransformComponent
+		local rootSize = self:ResolveOverlaySize(rootTransform)
+		local minimumX, maximumX, minimumY, maximumY = 100000, -100000, 100000, -100000
+		for _, corner in ipairs(target.UITransformComponent:GetWorldCorners()) do
+			local localPoint = rootTransform:ToLocalPoint(Vector3(corner.x, corner.y, 0))
+			minimumX = math.min(minimumX, localPoint.x)
+			maximumX = math.max(maximumX, localPoint.x)
+			minimumY = math.min(minimumY, localPoint.y)
+			maximumY = math.max(maximumY, localPoint.y)
+		end
+		local half = self.MessagePanel.UITransformComponent.RectSize / 2
+		local limitX = math.max(0, rootSize.x / 2 - half.x)
+		local limitY = math.max(0, rootSize.y / 2 - half.y)
+		self.MessagePanel.UITransformComponent.anchoredPosition = Vector2(
+			math.max(-limitX, math.min(limitX, (minimumX + maximumX) / 2)),
+			math.max(-limitY, math.min(limitY, (minimumY + maximumY) / 2)))
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method string TargetParameter(string targetKey, string prefix)
+		-- Splits a parameterized semantic target (`PREFIX:<id>`) and returns the id, or "".
+		if string.sub(targetKey or "", 1, string.len(prefix)) ~= prefix then return "" end
+		return string.sub(targetKey, string.len(prefix) + 1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsPresentationBlocked()
+		-- First-entry cards and the help overlay own the screen while open; guidance waits behind them.
+		if not _OnboardingPresentationGateLogic:IsScreenSettled() then return true end
+		if _OnboardingPresentationGateLogic:IsIntroBlocking(_UIScreenStateLogic.CurrentScreen) then return true end
+		return _OnboardingPresentationGateLogic.HelpOpen
 	end
 
 	@ExecSpace("ClientOnly")
@@ -132,7 +215,7 @@ script TutorialFlowLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ApplySnapshot(table tutorialState)
-		-- Applies persisted progress and grants the one-cycle onboarding tickets before showing step one.
+		-- Applies persisted progress and acknowledges the onboarding start before showing step one.
 		local state = tutorialState or {}
 		local incomingGeneration = math.max(1, math.floor(tonumber(state.grantGeneration) or 1))
 		if incomingGeneration ~= self.GrantGeneration or state.rewardGranted == true
@@ -165,11 +248,27 @@ script TutorialFlowLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ShowIfScreenMatches()
 		-- Shows the current step when its owning screen and semantic target are both ready.
-		if _DungeonDialogUILogic:IsIntroBlockingTutorial() then self:Hide() return end
-		if not self.StarterReady or self.Completed or self.Skipped or not _UITransitionStatusLogic:IsIdle() then self:Hide() return end
+		if not self.StarterReady or self.Completed or self.Skipped or self:IsPresentationBlocked() then self:Hide() return end
 		local step = self:CurrentStep()
+		if step ~= nil and step.targetKey == "NONE" then
+			-- Hidden step: never dims the screen. Reaching home completes it (a dropped connection ends
+			-- a run without the settlement route). A hidden OPEN_PRODUCT_HOME step sends the player home.
+			self:Hide()
+			self:ClearTargetRetry()
+			local here = _UIScreenStateLogic.CurrentScreen
+			if here == "PRODUCT_HOME" then self:Advance(false) return end
+			if step.expectedAction == "OPEN_PRODUCT_HOME" and here == step.requiredScreen then self:ScheduleReturnHome() end
+			return
+		end
 		if step == nil or not step.enabled or step.requiredScreen ~= _UIScreenStateLogic.CurrentScreen then
 			self:Hide()
+			return
+		end
+		local claimId = self:TargetParameter(step.targetKey, "OBJECTIVES.CLAIM:")
+		if claimId ~= "" and _QuestAchievementUILogic:IsObjectiveClaimed(claimId) then
+			-- The reward was already taken (Claim All or an earlier visit); its claim step has nothing to teach.
+			log("DE-TUTORIAL CLAIM_ALREADY_DONE step=" .. tostring(step.stepId))
+			self:Advance(false)
 			return
 		end
 		local target = self:ResolveTarget(step.targetKey)
@@ -191,11 +290,11 @@ script TutorialFlowLogic extends Logic
 		self:ClearTargetRetry()
 		self.UnavailableStepId = ""
 		self:BindTarget(step.targetKey, target)
-		self.TitleText.Text = step.title
-		self.BodyText.Text = step.body
+		self.TitleText.Text = _OnboardingPresentationGateLogic:LocalizedOrRaw(step.title)
+		self.BodyText.Text = _OnboardingPresentationGateLogic:LocalizedOrRaw(step.body)
 		local wasVisible = self.TutorialRoot.Enable
 		self.TutorialRoot.Enable = true
-		if not self:PositionMask(target) then
+		if not self:PlaceGuidance(step, target) then
 			self:Hide()
 			self:ScheduleTargetRetry()
 			return
@@ -203,6 +302,27 @@ script TutorialFlowLogic extends Logic
 		if not wasVisible then _UIPresentationMotionLogic:Play(self.MessagePanel, "POP_IN") end
 		log("DE-TUTORIAL STEP flow=" .. step.flowId .. " step=" .. step.stepId
 			.. " target=" .. step.targetKey)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ScheduleReturnHome()
+		-- Leaves a short beat to see the finished action, then takes the canonical HOME route once.
+		if self.ReturnHomeTimerId > 0 then return end
+		local stepId = self.ActiveStepId
+		self.ReturnHomeTimerId = _TimerService:SetTimerOnce(function()
+			self.ReturnHomeTimerId = 0
+			local step = self:CurrentStep()
+			if self.Completed or self.Skipped or step == nil or step.stepId ~= stepId
+				or _UIScreenStateLogic.CurrentScreen ~= step.requiredScreen then return end
+			if not _UITransitionStatusLogic:IsIdle() or _SkillLoadoutUILogic.PendingId ~= "" then
+				self:ScheduleReturnHome()
+				return
+			end
+			-- The loadout popup is not owned by the screen route; close it the way its Close button does.
+			if _SkillLoadoutUILogic.IsOpen then _SkillLoadoutUILogic:Close() end
+			log("DE-TUTORIAL RETURN_HOME step=" .. stepId)
+			_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+		end, 1.2)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -233,14 +353,26 @@ script TutorialFlowLogic extends Logic
 			if self.GrantRequestElapsed >= self._T.requestTimeoutSeconds then
 				self:RequestStarterGrantRecovery()
 			end
+		elseif self._T.grantRetryIn ~= nil then
+			self._T.grantRetryIn -= delta
+			if self._T.grantRetryIn <= 0 then
+				self._T.grantRetryIn = nil
+				if not self.StarterReady and not self.Completed and not self.Skipped then
+					log("DE-TUTORIAL GRANT_RETRY generation=" .. tostring(self.GrantGeneration))
+					self:RequestStarterGrant()
+				end
+			end
 		end
 		-- Tracks layout changes and hides guidance during transitions without replaying entrance motion.
 		self.LayoutElapsed += delta
 		if self.LayoutElapsed < 0.1 then return end
 		self.LayoutElapsed = 0
+		if self.CompletionNoticePending and not self:IsPresentationBlocked() then
+			self.CompletionNoticePending = false
+			_NoticePopupLogic:Show(_PresentationCopyCatalogLogic:Text("ui.p2.common.tutorial.complete"), "TUTORIAL_COMPLETE")
+		end
 		if not self.Ready or self.Completed or self.Skipped then return end
-		if not _UITransitionStatusLogic:IsIdle() then self:Hide() return end
-		if _DungeonDialogUILogic:IsIntroBlockingTutorial() then self:Hide() return end
+		if self:IsPresentationBlocked() then self:Hide() return end
 		if self.TutorialRoot.Enable then
 			local step = self:CurrentStep()
 			local target = step ~= nil and self:ResolveTarget(step.targetKey) or nil
@@ -249,7 +381,8 @@ script TutorialFlowLogic extends Logic
 				self:Hide()
 				return
 			end
-			if (target.ButtonComponent ~= nil and not target.ButtonComponent.Enable) or not self:PositionMask(target) then
+			if (self.TargetEntities or {})[step.targetKey] ~= target then self:BindTarget(step.targetKey, target) end
+			if (target.ButtonComponent ~= nil and not target.ButtonComponent.Enable) or not self:PlaceGuidance(step, target) then
 				self:Hide()
 				self:ScheduleTargetRetry()
 			end
@@ -409,6 +542,18 @@ script TutorialFlowLogic extends Logic
 		-- Advances navigation-owned steps and refreshes the next screen target.
 		if not self.Ready or self.Completed or self.Skipped then return end
 		local step = self:CurrentStep()
+		if step ~= nil and self:IsMessageTarget(step.targetKey) then
+			-- A message step only informs; if the run ends before its signal (e.g. no move at all), the next
+			-- step's navigation passes it in memory so only the final position is persisted below.
+			local steps = self.StepsByFlow[self.ActiveFlowId]
+			local index = self.StepIndexById[self.ActiveFlowId .. ":" .. self.ActiveStepId]
+			local nextStep = index ~= nil and steps[index + 1] or nil
+			if nextStep ~= nil and nextStep.completionMode == "NAVIGATION" and nextStep.expectedAction == action then
+				log("DE-TUTORIAL MESSAGE_PASSED step=" .. tostring(step.stepId) .. " action=" .. tostring(action))
+				self.ActiveStepId = nextStep.stepId
+				step = nextStep
+			end
+		end
 		if step ~= nil and step.completionMode == "NAVIGATION" and step.expectedAction == action then
 			self:Advance(false)
 			-- The route owner can change before the destination UI finishes enabling its
@@ -460,6 +605,8 @@ script TutorialFlowLogic extends Logic
 			self:Persist()
 			self:Hide()
 			log("DE-TUTORIAL COMPLETE flow=" .. self.ActiveFlowId .. " skipped=" .. tostring(skipped))
+			-- One closing line names the core loop; it waits until the final screen's first-entry card is read.
+			self.CompletionNoticePending = not skipped
 			return
 		end
 		self.ActiveStepId = steps[index + 1].stepId
@@ -469,7 +616,7 @@ script TutorialFlowLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RequestStarterGrant()
-		-- Requests one scout and one instant-completion ticket once per reset generation.
+		-- Acknowledges the onboarding start once per reset generation (no items are granted any more).
 		if self.GrantRequestInFlight then return end
 		local player = _UserService.LocalPlayer
 		local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
@@ -505,6 +652,7 @@ script TutorialFlowLogic extends Logic
 		self.LatestGrantRequestId = ""
 		self.LatestGrantRecoveryRequestId = ""
 		self.GrantRequestElapsed = 0
+		self.CompletionNoticePending = false
 		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
 		self:ApplySnapshot(tutorialState)
 		log("DE-TUTORIAL RESET_APPLIED generation=" .. tostring(self.GrantGeneration))
@@ -587,7 +735,13 @@ script TutorialFlowLogic extends Logic
 			self.GrantRequestInFlight = false
 			self.GrantRequestElapsed = 0
 			self.LatestGrantRecoveryRequestId = ""
-			if not envelope.ok then log_warning("DE-TUTORIAL GRANT_FAILED code=" .. tostring(envelope.code)) return end
+			if not envelope.ok then
+				-- The first request of a fresh server can land before its operational switches are read and
+				-- come back FEATURE_DISABLED; a new account then never saw the tutorial (2026-10-03). Retry.
+				log_warning("DE-TUTORIAL GRANT_FAILED code=" .. tostring(envelope.code))
+				self._T.grantRetryIn = _UIPresentationRuleCatalogLogic:GetNumber("TUTORIAL_GRANT_RETRY_SECONDS")
+				return
+			end
 			local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
 			if payload ~= nil and payload.tutorialState ~= nil then self:ApplySnapshot(payload.tutorialState) end
 			return
@@ -622,6 +776,8 @@ script TutorialFlowLogic extends Logic
 		self.LatestGrantRecoveryRequestId = ""
 		self.GrantRequestElapsed = 0
 		if self.AdvanceTimerId > 0 then _TimerService:ClearTimer(self.AdvanceTimerId) end
+		if self.ReturnHomeTimerId > 0 then _TimerService:ClearTimer(self.ReturnHomeTimerId) end
+		self.ReturnHomeTimerId = 0
 		self:ClearTargetRetry()
 		for targetKey, connection in pairs(self.TargetHandlers or {}) do
 			if targetKey == "__skip" then

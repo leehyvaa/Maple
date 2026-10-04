@@ -189,6 +189,9 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			return nil
 		end
 		local knownFootprints = _ExplorationJournalDomainLogic:ProjectFootprints(manual, party)
+		for _, trace in ipairs(_ExplorationJournalDomainLogic:ProjectOwnFootprints(manual, party)) do
+			table.insert(knownFootprints, trace)
+		end
 		local explorationJournal = party.explorationJournal or {}
 		local percentCap = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
 		local supplyDefault = _ExplorationRuleCatalogLogic:GetInteger("START_MAX_SUPPLY_BASE")
@@ -262,8 +265,10 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 			treasureKeyHeld = _TreasureChestDomainLogic:HasKey(party),
 			treasureChestClears = party.treasureChestClears or 0,
 			visited = party.visited or { schemaVersion = 1 },
-			eventRevealedNodes = party.eventRevealedNodes or {},
-			eventRevealedTraps = party.eventRevealedTraps or {},
+			-- Nil when empty: JSONEncode rejects nested empty tables (LEA-3001 UnknownType), which failed the
+			-- whole run-detail read once a party had no revealed traps. Client readers already treat nil as none.
+			eventRevealedNodes = _MasterDataValueLogic:CopyJsonSafe(party.eventRevealedNodes),
+			eventRevealedTraps = _MasterDataValueLogic:CopyJsonSafe(party.eventRevealedTraps),
 			discoveredNodeTypes = self:ProjectClientDiscoveredNodeTypes(party),
 			traceIntel = self:ProjectClientTraceIntel(party.lastTraceIntel),
 			knownFootprints = #knownFootprints > 0 and knownFootprints or nil,
@@ -429,6 +434,7 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 		if tier == "APPROXIMATE_AGE" or tier == "EXACT_AGE_AND_DIRECTION"
 			or tier == "DIRECTION_AGE_AND_INJURY" then
 			result.age = intel.age or 0
+			result.ageTicks = intel.ageTicks or result.age
 		end
 		if tier == "EXACT_AGE_AND_DIRECTION" or tier == "DIRECTION_AGE_AND_INJURY" then
 			result.fromNodeId = intel.fromNodeId or ""
@@ -545,9 +551,21 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 						_AppearanceCodeLogic:Decode(appearanceCode), snapshot.templateId or "",
 						equipment.weaponTemplateId or snapshot.weaponTemplateId or "")
 				end
+				local maximum = nil
+				local current = nil
+				if type(snapshot) == "table" then
+					local equipment = snapshot.equipmentBonuses or {}
+					maximum = snapshot.maxHp or (_CombatFormulaLogic:ComputeMaxHp(snapshot) + (equipment.maxHp or 0))
+					if snapshot.maxHp == nil and (equipment.optimizationMaxHpBp or 0) ~= 0 then
+						maximum = _EquipmentOptimizationPolicyLogic:ApplyMaxHp(maximum, equipment)
+					end
+					maximum = math.max(1, math.floor(maximum))
+					current = math.floor(maximum * math.max(0, math.min(10000, hpRow.hpBp or 0)) / 10000)
+				end
 				table.insert(rows, {memberIndex=memberIndex,
 					displayName=type(snapshot)=="table" and (snapshot.displayName or snapshot.baseName or snapshot.name or "") or "",
 					hpBp=math.floor(hpRow.hpBp or 0), hpPercent=hpRow.hpPercent or 0,
+					currentHp=current, maxHp=maximum,
 					injurySeverity=injurySeverity, appearance=appearance, statusRefs=statusRefs})
 			end
 		end
@@ -717,7 +735,7 @@ script PlayerRunStateClientProjectionSupportLogic extends Logic
 				if source ~= nil then
 					nodeLayout[nodeId] = { nodeId = nodeId,
 						nodeType = visitedNodes[nodeId] == true and (source.nodeType or "UNKNOWN") or "UNKNOWN",
-						resourceSiteKind = source.resourceSiteKind or "NONE",
+						resourceSiteKind = visitedNodes[nodeId] == true and (source.resourceSiteKind or "NONE") or "NONE",
 						x = source.x or 0, y = source.y or 0, presentationOrder = source.presentationOrder or 0,
 						presentationKey = source.presentationKey or nodeId }
 				end

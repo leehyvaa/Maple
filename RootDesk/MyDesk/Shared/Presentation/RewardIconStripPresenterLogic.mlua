@@ -1,0 +1,103 @@
+@Logic
+script RewardIconStripPresenterLogic extends Logic
+	property string FallbackIconRuid = ""
+
+	@ExecSpace("ClientOnly")
+	method table EntriesFromRewardJson(string rewardJson, string context)
+		-- Merges items / wallet / stackables of one reward grant into sorted {itemId, amount} rows.
+		local reward = _UIPresentationEventBusLogic:DecodeObject(rewardJson or "{}", context) or {}
+		local totals = {}
+		for _, sourceKey in ipairs({ "items", "wallet", "stackables" }) do
+			for id, amount in pairs(reward[sourceKey] or {}) do
+				if id ~= "schemaVersion" and type(amount) == "number" then totals[id] = (totals[id] or 0) + amount end
+			end
+		end
+		local entries = {}
+		for id, amount in pairs(totals) do table.insert(entries, { itemId = id, amount = amount }) end
+		-- Currency first, then catalog order, so gold never hides behind materials.
+		local snapshot = _GrowthItemCatalogLogic:GetSnapshot()
+		table.sort(entries, function(a, b)
+			if (a.itemId == "gold") ~= (b.itemId == "gold") then return a.itemId == "gold" end
+			local orderA, orderB = _GrowthItemCatalogLogic:ItemSortOrder(snapshot, a.itemId), _GrowthItemCatalogLogic:ItemSortOrder(snapshot, b.itemId)
+			if orderA ~= orderB then return orderA < orderB end
+			return a.itemId < b.itemId
+		end)
+		return entries
+	end
+
+	@ExecSpace("ClientOnly")
+	method string IconRuid(string itemId)
+		-- Growth items (incl. meso) use the item catalog; equipment uses its visual; unknown ids fall back.
+		local ruid = _GrowthItemCatalogLogic:ItemIconRuid(_GrowthItemCatalogLogic:GetSnapshot(), itemId or "")
+		if (ruid or "") == "" then
+			local visual = _PresentationAssetCatalogLogic:GetEquipmentVisual(itemId or "")
+			ruid = visual ~= nil and (visual.iconImageRuid or "") or ""
+		end
+		if (ruid or "") == "" then ruid = self:GetFallbackIconRuid() end
+		return ruid
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatAmount(number amount)
+		-- "x5", "x13,000"; thousands grouped so wide meso grants stay legible under a small icon.
+		local value = math.max(0, math.floor(amount or 0))
+		local text = tostring(value)
+		local reversed, _ = string.gsub(string.reverse(text), "(%d%d%d)", "%1,")
+		local grouped = string.reverse(reversed)
+		if string.sub(grouped, 1, 1) == "," then grouped = string.sub(grouped, 2) end
+		return "x" .. grouped
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer Render(Entity container, table entries, number spacing)
+		-- Fills authored Icon1..3 / Amount1..3 children centred on the container; see RenderAt.
+		return self:RenderAt(container, entries, spacing, 0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer RenderAt(Entity container, table entries, number spacing, number originX)
+		-- Fills authored Icon1..3 / Amount1..3 children as a row centred on originX; extra grants fold into "+N".
+		if not isvalid(container) then return 0 end
+		local count = math.min(3, #(entries or {}))
+		for index = 1, 3 do
+			local icon = container:GetChildByName("Icon" .. tostring(index), false)
+			local amount = container:GetChildByName("Amount" .. tostring(index), false)
+			local entry = index <= count and entries[index] or nil
+			if isvalid(icon) then
+				icon.Enable = entry ~= nil
+				if entry ~= nil then
+					local x = originX + (index - (count + 1) / 2) * spacing
+					icon.UITransformComponent.anchoredPosition = Vector2(x, icon.UITransformComponent.anchoredPosition.y)
+					if index == 3 and #entries > 3 then
+						_SkillStoneIconPresentationLogic:Clear(icon)
+						icon.SpriteGUIRendererComponent.ImageRUID = DataRef(self:GetFallbackIconRuid())
+					elseif entry.iconRuid ~= nil then
+						_SkillStoneIconPresentationLogic:Clear(icon)
+						icon.SpriteGUIRendererComponent.ImageRUID = DataRef(entry.iconRuid)
+					elseif not _SkillStoneIconPresentationLogic:Apply(icon, entry.itemId or "") then
+						icon.SpriteGUIRendererComponent.ImageRUID = DataRef(self:IconRuid(entry.itemId))
+					end
+					icon.SpriteGUIRendererComponent.Color = Color.white
+				end
+			end
+			if isvalid(amount) then
+				amount.Enable = entry ~= nil
+				if entry ~= nil then
+					amount.UITransformComponent.anchoredPosition = Vector2(originX + (index - (count + 1) / 2) * spacing, amount.UITransformComponent.anchoredPosition.y)
+					local label = entry.amountText or self:FormatAmount(entry.amount or 1)
+					if index == 3 and #entries > 3 then label = "+" .. tostring(#entries - 2) end
+					amount.TextGUIRendererComponent.Text = label
+				end
+			end
+		end
+		return count
+	end
+	@ExecSpace("ClientOnly")
+	method string GetFallbackIconRuid()
+		-- Resolve the shared unknown-reward icon through the asset catalog.
+		if self.FallbackIconRuid == "" then
+			self.FallbackIconRuid = _PresentationAssetCatalogLogic:GetRuid("UI.REWARD.UNKNOWN_ICON")
+		end
+		return self.FallbackIconRuid
+	end
+end

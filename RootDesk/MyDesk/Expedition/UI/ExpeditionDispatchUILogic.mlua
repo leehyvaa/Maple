@@ -459,6 +459,15 @@ script ExpeditionDispatchUILogic extends Logic
 					environmentSummary = dungeon.environmentSummary or "" })
 			end
 		end
+		-- Ordinary dungeon rows progress by recommended power within each grade, independent of theme order.
+		for _, grade in ipairs({ "LOWER", "INTERMEDIATE", "UPPER", "HIGHEST" }) do
+			table.sort(self.CatalogByGrade[grade], function(left, right)
+				if left.recommendedPower == right.recommendedPower then
+					return left.dungeonId < right.dungeonId
+				end
+				return left.recommendedPower < right.recommendedPower
+			end)
+		end
 		return true
 	end
 
@@ -716,6 +725,20 @@ script ExpeditionDispatchUILogic extends Logic
 		_ExpeditionDispatchBackgroundSupportLogic:ApplyDungeonSelectionBackground(self.SelectedDungeon ~= nil and (self.SelectedDungeon.dungeonId or "") or "")
 		log("DE-DISPATCH DUNGEON_VISUAL dungeon=" .. tostring(dungeon.dungeonId))
 		_UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "DISPATCH_DUNGEON_SELECTED")
+		_UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "DISPATCH_DUNGEON_SELECTED:" .. tostring(dungeon.dungeonId))
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity FindDungeonButtonEntity(string dungeonId)
+		-- The tutorial points at one named dungeon; its button depends on the grade tab currently listed.
+		local buttons = { self.Dungeon1Button, self.Dungeon2Button, self.Dungeon3Button, self.Dungeon4Button, self.Dungeon5Button }
+		for index, button in ipairs(buttons) do
+			local row = self.VisibleDungeons ~= nil and self.VisibleDungeons[index] or nil
+			if row ~= nil and row.dungeonId == dungeonId and button ~= nil and isvalid(button.Entity) then
+				return button.Entity
+			end
+		end
+		return nil
 	end
 
 	@ExecSpace("ClientOnly")

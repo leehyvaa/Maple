@@ -580,6 +580,7 @@ b.upsertComponent("ScreenRoot", "MOD.Core.CanvasGroupComponent", {
 });
 
 require("./lib/equipment_optimization_ui.cjs").applyEquipmentOptimizationUi(b);
+require('./lib/engraving_refine_cost.cjs').applyEngravingRefineCost(b);
 b.write(UI_PATH, {
   lint: true,
   strict: true,

@@ -350,5 +350,169 @@ class OwnedItemVisibility(unittest.TestCase):
         self.assertEqual(g.requests, 0)
 
 
+class MaintenanceBrowseSelection(unittest.TestCase):
+    def test_white_frames_stay_visible_while_selection_contents_toggle(self):
+        h = create_harness()
+        h.load_class('MaintenanceDetailLayoutLogic', {'SetQuickContentVisible'})
+        h.load_class('ExpeditionMaintenancePresenterLogic', {'ApplyGrowthItemDetailCard'})
+        h.lua.execute('''
+            local root={Enable=false,CanvasGroupComponent={GroupAlpha=0},SpriteGUIRendererComponent={Enable=true}}
+            local controls={['Gallery/Quick']=root}
+            for _,name in ipairs({'Avatar','Name','Info','AbilityRating','Radar','Detail'}) do
+                controls['Gallery/Quick/'..name]={Enable=true,TextGUIRendererComponent={Text='old'},ButtonComponent={Enable=true}}
+            end
+            local layout=_MaintenanceDetailLayoutLogic
+            layout.Control=function(_,path)return controls[path]end
+            layout:SetQuickContentVisible(false)
+            assert(root.Enable and root.CanvasGroupComponent.GroupAlpha==1 and root.SpriteGUIRendererComponent.Enable)
+            assert(not controls['Gallery/Quick/Avatar'].Enable and not controls['Gallery/Quick/Radar'].Enable)
+            assert(not controls['Gallery/Quick/Detail'].ButtonComponent.Enable and controls['Gallery/Quick/Name'].TextGUIRendererComponent.Text=='')
+            layout:SetQuickContentVisible(true)
+            assert(root.Enable and controls['Gallery/Quick/Radar'].Enable and controls['Gallery/Quick/Detail'].ButtonComponent.Enable)
+            layout:SetQuickContentVisible(false);assert(root.Enable and not controls['Gallery/Quick/Radar'].Enable)
+
+            local action={Enable=true,TextGUIRendererComponent={Text='use'}}
+            local children={IconBox={Enable=true},DescText={Enable=true},UseActionButton=action}
+            local storage={Enable=false,SpriteGUIRendererComponent={Enable=true},GetChildByName=function(_,n)return children[n]end}
+            local view={tooltipRoot=storage,tooltipNameText={Text='old',Enable=true},useDetailText={Text='old'},
+                useActionButton={Entity=action,Enable=true}}
+            _SlicedButtonPresentationLogic={NormalizeEntity=function()end}
+            _PresentationCopyCatalogLogic={Text=function(_,key)return key end}
+            local presenter=_ExpeditionMaintenancePresenterLogic
+            presenter:ApplyGrowthItemDetailCard(view,nil)
+            assert(storage.Enable and storage.SpriteGUIRendererComponent.Enable and not children.IconBox.Enable)
+            assert(not action.Enable and not view.tooltipNameText.Enable and view.useDetailText.Text=='')
+            presenter:ApplyGrowthItemDetailCard(view,{name='potion',detail='description',kind='CONSUMABLE',usable=true,count=1})
+            assert(storage.Enable and children.IconBox.Enable and children.DescText.Enable and action.Enable)
+            assert(view.tooltipNameText.Enable and view.tooltipNameText.Text=='potion')
+            presenter:ApplyGrowthItemDetailCard(view,nil)
+            assert(storage.Enable and not children.DescText.Enable and view.tooltipNameText.Text=='')
+        ''')
+
+    def test_snapshot_refresh_never_chooses_a_first_member_or_item(self):
+        h = create_harness()
+        h.load_class('ExpeditionMaintenanceRosterPolicyLogic', {'BuildDynamicSelections'})
+        h.lua.execute('''
+            local policy = _ExpeditionMaintenanceRosterPolicyLogic
+            local snapshot = {characters={{characterId='a'},{characterId='b'},{characterId='retired',retired=true}},
+                inventory={items={w={kind='EQUIPMENT',slot='WEAPON'},a={kind='EQUIPMENT',slot='ARMOR'}}}}
+            for _,ids in ipairs({{'',''},{'missing','gone'},{'retired','gone'}}) do
+                local dto=policy:BuildDynamicSelections(snapshot,ids[1],ids[2],'ARMOR')
+                assert(#dto.characterIds==2 and #dto.itemIdsBySlot.WEAPON==1)
+                assert(dto.selectedCharacterId=='' and dto.characterIndex==0 and dto.selectedItemId=='')
+                assert(dto.selectedSlot=='ARMOR','browsing a category is not selecting an item')
+            end
+            local dto=policy:BuildDynamicSelections(snapshot,'b','w','ARMOR')
+            assert(dto.selectedCharacterId=='b' and dto.characterIndex==2 and dto.selectedItemId=='w')
+            assert(dto.selectedSlot=='WEAPON')
+            snapshot.characters={};snapshot.inventory.items={}
+            dto=policy:BuildDynamicSelections(snapshot,'b','w','WEAPON')
+            assert(dto.selectedCharacterId=='' and dto.selectedItemId=='','removed selections clear')
+        ''')
+
+    def test_entry_and_tab_change_clear_details_but_same_tab_keeps_explicit_selection(self):
+        h = create_harness()
+        h.load_class('ExpeditionMaintenanceUILogic', {'ClearBrowseSelection','SelectTab','SelectEquipmentCategory'})
+        h.lua.execute('''
+            local view=_ExpeditionMaintenanceUILogic
+            local quick={Enable=true}
+            local clears, cancelled=0,0
+            _UIProgressiveFillLogic={Cancel=function(_,owner) assert(owner=='MANAGEMENT_GALLERY');cancelled=cancelled+1 end}
+            _MaintenanceDetailLayoutLogic={Mode='GALLERY',Control=function()return quick end,ArmGalleryReveal=function()end,
+                SetQuickContentVisible=function(_,visible)quick.Enable=true;quick.content=visible end}
+            _ExpeditionMaintenancePresenterLogic={ApplyGrowthItemDetailCard=function(_,_,slot)assert(slot==nil);clears=clears+1 end}
+            _WarehousePresentationLogic={RenderEquipmentDetail=function()end}
+            _ExpeditionMaintenanceGridPresenterLogic={PrepareEquipmentReveal=function()end}
+            _ExpeditionMaintenanceInteractionSupportLogic={SupportCancelEquipmentConfirm=function()end}
+            _SupportDiagnosticLogic={ObserveTab=function()end}
+            _UIScreenHistoryLogic={CaptureCurrent=function()end}
+            _UIScreenStateLogic={CurrentScreen='MANAGEMENT'}
+            view.BuildGrowthItemDetailPresenterView=function()return {} end
+            view.Render=function()end
+            view.CharacterTab={};view.InstructorTab={};view.CharacterRail={}
+            view.CurrentTab='INSTRUCTOR';view.SelectedCharacterId='a';view.SelectedItemId='w'
+            view.SelectedGrowthSlotIndex=2;view.GrowthSlotDtos={slots={{itemId='p'}}}
+            view._T.characterRenderedSnapshot={};view._T.characterRenderedId='a'
+            view:SelectTab('CHARACTER')
+            assert(view.SelectedCharacterId=='' and view.SelectedItemId=='' and view.SelectedGrowthSlotIndex==0)
+            assert(view.GrowthSlotDtos==nil and view._T.characterRenderedSnapshot==nil and quick.Enable and not quick.content)
+            assert(clears==1 and cancelled==1)
+            view.SelectedCharacterId='b';view:SelectTab('CHARACTER')
+            assert(view.SelectedCharacterId=='b' and clears==1,'same active tab is not a new visit')
+            view:ClearBrowseSelection()
+            assert(view.SelectedCharacterId=='' and clears==2)
+            view.Snapshot={inventory={items={w={slot='WEAPON'},a={slot='ARMOR'}},
+                equippedByCharacter={b={weapon='w',armor='a'}}}}
+            view.ItemIdsBySlot={WEAPON={'w'},ARMOR={'a'}};view.EquipmentBrowseSlot='WEAPON'
+            view:SelectEquipmentCategory('WEAPON');assert(view.SelectedItemId=='')
+            view.SelectedItemId='w';view:SelectEquipmentCategory('WEAPON');assert(view.SelectedItemId=='w')
+            view:SelectEquipmentCategory('ARMOR');assert(view.SelectedItemId=='','category change does not pick equipped item')
+        ''')
+
+    def test_growth_list_refresh_preserves_identity_only_after_a_click(self):
+        h = create_harness()
+        h.load_class('ExpeditionMaintenanceLifecycleSupportLogic', {'SupportRenderGrowthItems'})
+        h.load_class('ExpeditionMaintenanceUILogic', {'SelectGrowthSlot'})
+        h.lua.execute('''
+            local view=_ExpeditionMaintenanceUILogic
+            local selected=0
+            local nextSlots={{itemId='a',count=1},{itemId='b',count=1}}
+            view.SelectedGrowthSlotIndex=0;view.CurrentTab='GROWTH_ITEMS'
+            view.BuildGrowthItemDetailPresenterView=function()return {} end
+            _ExpeditionMaintenancePresenterLogic={ApplyGrowthItems=function(_,dto)
+                selected=dto.selectedSlotIndex end,
+                ApplyGrowthItemDetailCard=function(_,_,slot)selected=slot.itemId end}
+            _ExpeditionMaintenanceGrowthItemPolicyLogic={BuildGrowthItemView=function()return {slots=nextSlots} end}
+            _ExpeditionMaintenanceGridPresenterLogic={UpdateGrowth=function()return true end,
+                SupportRefreshGrowthGrid=function()end,GrowthFullRefreshCount=0}
+            local ctx={GetSnapshot=function()return {} end,FindCharacter=function()return nil end,
+                GetSelectedCharacterId=function()return '' end,GetSelectedItemId=function()return '' end,
+                GetStorageCategory=function()return 'MATERIAL' end,GetCurrentTab=function()return 'GROWTH_ITEMS' end,
+                GetGrowthSlotDtos=function()return view.GrowthSlotDtos end,SetGrowthSlotDtos=function(dto)view.GrowthSlotDtos=dto end,
+                GetSelectedGrowthSlotIndex=function()return view.SelectedGrowthSlotIndex end,
+                SetSelectedGrowthSlotIndex=function(i)view.SelectedGrowthSlotIndex=i end,
+                GrowthItemSlot1={Entity={}},ScreenRoot={Enable=true},SelectGrowthSlot=function(i)view:SelectGrowthSlot(i)end,
+                BuildGrowthItemsPresenterView=function()return {} end}
+            local support=_ExpeditionMaintenanceLifecycleSupportLogic
+            support.GetContext=function()return ctx end
+            support:SupportRenderGrowthItems('default');assert(selected==0)
+            view:SelectGrowthSlot(2);assert(selected=='b' and view.SelectedGrowthSlotIndex==2)
+            view:SelectGrowthSlot(0);view:SelectGrowthSlot(99);assert(view.SelectedGrowthSlotIndex==2)
+            nextSlots={{itemId='b',count=1},{itemId='a',count=1}}
+            support:SupportRenderGrowthItems('default');assert(selected==1,'selected identity follows reordered list')
+            nextSlots={{itemId='a',count=1}}
+            support:SupportRenderGrowthItems('default');assert(selected==0,'removed selection does not choose another item')
+        ''')
+
+    def test_old_history_selections_are_ignored_on_return(self):
+        h = create_harness()
+        h.load_class('UIScreenHistoryExpeditionAdaptersLogic', {'ManagementAdapter'})
+        h.lua.execute('''
+            UITransformAxis={Vertical=1}
+            local scroll={GetScrollNormalizedPosition=function()return 0.4 end,SetScrollNormalizedPosition=function()end}
+            local function control()return {GridViewComponent=scroll}end
+            _UIScreenHistoryStateLogic={Copy=function(_,v)return v end}
+            _MaintenanceDetailLayoutLogic={Mode='GALLERY',Filter='ALL',SortIndex=1,Ascending=false,Page=1,Control=control}
+            _MaintenanceInstructorLayoutLogic={Filter='ALL',Page=1,Ascending=false,Control=control}
+            _WarehousePresentationLogic={IsWarehouse=function()return true end}
+            local view={_T={},CurrentTab='EQUIPMENT',SelectedCharacterId='a',SelectedItemId='w',SelectedGrowthSlotIndex=1,
+                SelectedSlot='WEAPON',StorageCategory='MATERIAL',SelectedInstructorId='',PolicyEditorMode='PRESET'}
+            _ExpeditionMaintenanceUILogic=view
+            function view:ClearBrowseSelection()self.SelectedCharacterId='';self.SelectedItemId='';self.SelectedGrowthSlotIndex=0 end
+            function view:RefreshDynamicSelections()end
+            function view:SelectTab(tab)self.CurrentTab=tab end
+            function view:Render()end
+            local adapter=_UIScreenHistoryExpeditionAdaptersLogic:ManagementAdapter()
+            local state,location=adapter.capture()
+            assert(state.character==nil and state.item==nil and state.growthSlot==nil)
+            assert(location=='MANAGEMENT:WAREHOUSE')
+            -- Old history entries still containing selections must also open empty.
+            state.character='a';state.item='w';state.growthSlot=1
+            assert(adapter.apply(state,{sameScreen=true}))
+            assert(view.SelectedCharacterId=='' and view.SelectedItemId=='' and view.SelectedGrowthSlotIndex==0)
+            assert(view.CurrentTab=='EQUIPMENT' and view.StorageCategory=='MATERIAL')
+        ''')
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

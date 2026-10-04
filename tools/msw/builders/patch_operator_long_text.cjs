@@ -14,6 +14,19 @@ function applyOperatorLongText(builder) {
       Overflow: 1, SizeFit: false,
     });
   }
+  const grid = 'ScreenRoot/SafeArea/Window/PageHost/GridPage';
+  for (const name of ['Code', 'Name', 'Level', 'Gold', 'Crystal', 'Token', 'Members', 'State']) {
+    builder.patchComponent(grid + '/Head' + name, TEXT, {
+      FontSize: 20, BestFit: true, MinSize: 16, MaxSize: 20, SizeFit: false, Overflow: 1,
+    });
+    // RowTemplate is cloned at runtime; older full-row layouts are also supported by the authoring chain.
+    for (const row of ['RowTemplate', 'Row1', 'Row2', 'Row3', 'Row4', 'Row5']) {
+      const path = grid + '/' + row + '/' + name;
+      if (builder.find(path)) builder.patchComponent(path, TEXT, {
+        FontSize: 22, BestFit: true, MinSize: 16, MaxSize: 22, SizeFit: false, Overflow: 1,
+      });
+    }
+  }
   return builder;
 }
 module.exports = { applyOperatorLongText, TARGETS };

@@ -27,6 +27,8 @@ def boot():
         "FixedPointMathLogic",
         "ExplorationPartyHpDomainLogic",
         "ExplorationCombatDefeatDomainLogic",
+        # BuildCombatSnapshots reads active dungeon event effects (3ce6983c, 5a517c9c).
+        "ExplorationResourceDeltaDomainLogic",
     ):
         harness.load_class(name)
     harness.load_class("HeadlessCombatLogic", {
@@ -139,6 +141,10 @@ def boot():
         _AutoExplorationPathfindingLogic = {
             ChooseVacantRetreatNeighbor = function(self, run, party, nodeId, lastNodeId, reason)
                 return { nodeId = "SAFE_RETREAT" }
+            end,
+            -- Boss defeats use the wider crowd-aware retreat (ChooseDefeatPushback, 3ce6983c).
+            ChooseBossRetreatNode = function(self, run, party, nodeId)
+                return { nodeId = "SAFE_RETREAT", blocked = false }
             end
         }
 

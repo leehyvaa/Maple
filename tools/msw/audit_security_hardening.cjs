@@ -31,7 +31,7 @@ for (const file of walk(path.join(root,'RootDesk/MyDesk')).filter(p=>p.endsWith(
     demand(params[0]?.type==='GameRequestBridgeComponent','RPC must receive an owned bridge: '+block.name);
     demand(text.includes('IsCallerBridge('),'missing first ownership guard: '+block.name);
     demand(text.includes('IsRequestEnvelope('),'missing bounded envelope guard: '+block.name);
-    const call=text.indexOf(':RunRequest(');
+    const call=text.search(/:(?:RunRequest|RunRequestWithLoadId|RunOperatorRequest)\s*\(/);
     demand(call>text.indexOf('IsCallerBridge(') && call>text.indexOf('IsRequestEnvelope('),'account serialization must follow ingress validation: '+block.name);
     demand(!text.slice(call).includes('senderUserId'),'reserved caller identity accessed inside deferred request: '+block.name);
     for (const param of params.filter(p=>p.type==='integer')) demand(text.includes('IsRequestInteger('+param.name+')'),'integer coercion boundary missing: '+block.name+':'+param.name);
@@ -62,7 +62,18 @@ demand(rateSetup.includes('SetTotalServerFunctionRateLimit') && rateSetup.includ
   && body(serverComposition,'OnBeginPlay').includes('self:InstallPlayerBootstrapLogicPorts()'),
   'total RPC budget/one-time registration missing');
 const support=read('RootDesk/MyDesk/Shared/Networking/GameRequestBridgeSupportLogic.mlua');
-demand(body(support,'RunRequest').includes(':AdmitRequest('),'application RPC token bucket missing');
+const requestWrapper=body(support,'RunRequest');
+const requestCore=body(support,'RunQueuedRequest');
+demand(requestWrapper.includes('self:RunRequestWithLoadId(bridge, userId, functionName, invoke, "")')
+  && body(support,'RunRequestWithLoadId').includes('self:RunQueuedRequest(bridge, userId, functionName, invoke, loadRequestId, "", "")')
+  && body(support,'RunOperatorRequest').includes('self:RunQueuedRequest(bridge, userId, functionName, invoke, "", operation, requestId)')
+  && requestCore.includes(':AdmitRequest(')
+  && requestCore.indexOf(':AdmitRequest(')<requestCore.indexOf('self._T.requestQueues')
+  && requestCore.includes(':RunAccountOperation('),'application RPC token bucket missing');
+const operatorReject=body(support,'RejectQueuedOperator');
+demand(operatorReject.includes(':IsCallerBridge(') && operatorReject.includes(':SendTrackedResult(')
+  && operatorReject.indexOf(':IsCallerBridge(')<operatorReject.indexOf(':SendTrackedResult('),
+  'operator pre-execution replies must validate the live owning bridge');
 const admit=body(support,'AdmitRequest');
 demand(admit.includes('spec == nil') && admit.includes('buckets.total') && admit.includes('buckets.functions'),'fallback must deny missing policy and enforce total/per-function budgets');
 demand(body(playerBootstrap,'OnUserLeave').includes('self.BridgeFoundationPort.Release(playerEntity)')

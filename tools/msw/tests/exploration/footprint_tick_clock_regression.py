@@ -1,0 +1,213 @@
+"""Authored tick lifetime, undirected projection, local cleanup and native UI ports."""
+import sys
+import unittest
+import csv
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from exploration_journal_regression import footprint_harness
+
+
+class FootprintTickClockRegression(unittest.TestCase):
+    def test_rotated_footprints_and_discovery_glow_clear_all_node_rectangles(self):
+        h = footprint_harness()
+        h.lua.execute('''
+            local p=setupPresenter(); local run,viewer=scenario()
+            for _,target in ipairs({{240,0},{0,240},{240,120},{-240,120},{-240,-120},{240,-120}}) do
+                run.graph.nodeLayout={N1={x=0,y=0},N2={x=target[1],y=target[2]}}
+                run.graph.edgeOrder={{fromNodeId='N1',toNodeId='N2'}}
+                p:RenderFootprints(run,viewer,{{nodeId='N1',noticeId=target[1]..':'..target[2],
+                    segmentFromNodeId='N1',segmentToNodeId='N2',tier='PRESENCE',freshness='RECENT'}})
+                local count=0
+                for key,entry in pairs(p.Markers) do
+                    if entry.entity.Enable and string.find(key,'EDGE_',1,true)==1 then
+                        count=count+1
+                        local tr=entry.entity.UITransformComponent
+                        local angle=math.rad(tr.UIRotation.z)
+                        local hx=math.abs(math.cos(angle))*12+math.abs(math.sin(angle))*20
+                        local hy=math.abs(math.sin(angle))*12+math.abs(math.cos(angle))*20
+                        for _,node in pairs(run.graph.nodeLayout) do
+                            assert(math.abs(tr.anchoredPosition.x-node.x)>=46+hx+3
+                                or math.abs(tr.anchoredPosition.y-node.y)>=44+hy+3)
+                        end
+                        local glow=entry.entity.children.Glow
+                        if glow.Enable then assert(glow.UITransformComponent.RectSize.x==24
+                            and glow.UITransformComponent.RectSize.y==40) end
+                    end
+                end
+                assert(count>0 and count<=12)
+                assert(not p.Markers.NODE_N1.entity.SpriteGUIRendererComponent.Enable)
+                assert(not p.Markers.NODE_N1.entity.children.Glow.Enable)
+            end
+        ''')
+
+    def test_short_edges_and_intermediate_nodes_never_get_fallback_footprints(self):
+        h = footprint_harness()
+        h.lua.execute('''
+            local p=setupPresenter(); local run,viewer=scenario()
+            run.graph.nodeLayout={N1={x=0,y=0},N2={x=100,y=0}}
+            local trace={nodeId='N1',segmentFromNodeId='N1',segmentToNodeId='N2',tier='PRESENCE'}
+            p:RenderFootprints(run,viewer,{trace})
+            for key,e in pairs(p.Markers) do
+                assert(not e.entity.Enable or not e.entity.SpriteGUIRendererComponent.Enable)
+            end
+            run.graph.nodeLayout.N2.x=240;run.graph.nodeLayout.N3={x=120,y=0}
+            assert(#p:FootprintPositions(run,'N1','N2')==0,'middle node blocks every whole footprint')
+            run.graph.nodeLayout.N3=nil
+            _ManualExplorationMapPresenterLogic.NodeTemplate.UITransformComponent.UIScale=Vector3(2,2,1)
+            local positions=p:FootprintPositions(run,'N1','N2')
+            assert(#positions==1 and positions[1].x==120,'scaled nodes leave only the middle slot')
+            run.graph.edgeOrder={};p:RenderFootprints(run,viewer,{trace})
+            assert(not p.Markers.NODE_N1.entity.SpriteGUIRendererComponent.Enable)
+        ''')
+
+    def test_skill_description_uses_client_safe_tick_scale_matching_server(self):
+        root=Path(__file__).resolve().parents[4]
+        def rows(name):
+            with (root/'RootDesk/MyDesk/Data/Catalogs'/name).open(encoding='utf-8-sig',newline='') as f:
+                return list(csv.DictReader(f))
+        public=next(r for r in rows('ExpeditionPresentationRuleData.csv') if r['ruleId']=='TRACE_LEGACY_UNIT_TICKS')
+        server=next(r for r in rows('ExplorationNumericRuleData.csv') if r['ruleId']=='TRACE_LEGACY_TURN_TICKS')
+        self.assertEqual(float(public['value']),float(server['value']))
+        h=footprint_harness()
+        h.load_class('SkillDescriptionPresenterLogic',{'FormatAmount'})
+        h.lua.globals().publicTickScale=float(public['value'])
+        h.lua.execute('''
+            _ExpeditionPresentationRuleCatalogLogic={GetNumber=function(self,key)
+                assert(key=='TRACE_LEGACY_UNIT_TICKS');return publicTickScale end}
+            _PresentationCopyCatalogLogic={Text=function(self,key)
+                assert(key=='skill.desc.unit.ticks');return '틱' end}
+            assert(_SkillDescriptionPresenterLogic:FormatAmount('TRACE_DURATION_FLAT',{value=-1},1)=='-10틱')
+            assert(_SkillDescriptionPresenterLogic:FormatAmount('TRACE_DURATION_FLAT',{value=-2},1)=='-20틱')
+        ''')
+
+    def test_thirty_tick_base_and_scaled_catalog_modifiers(self):
+        h = footprint_harness()
+        h.lua.globals()._DungeonExplorationRulesLogic.GetTraceDurationForTheme = None
+        h.load_class('DungeonExplorationRulesLogic', {'GetTraceDurationForTheme'})
+        h.lua.execute('''
+            local p=_DungeonExplorationRulesLogic
+            p.GetPartyHighestStat=function(self,rows,key) return rows[1].sense end
+            p.GetPartyExplorationModifier=function(self,rows) return rows[1].duration or 0 end
+            p.GetThemeRules=function(self,theme) return {traceBonusTurns=theme=='FOREST' and 1 or 0} end
+            _ExplorationRuleCatalogLogic.ResolveStatBand=function(self,band,sense)
+                assert(band=='TRACE_CONCEALMENT'); return sense>=25 and 2 or (sense>=15 and 1 or 0) end
+            _ExplorationRuleCatalogLogic.GetAction=function(self,action)
+                return {traceBonusTurns=(action=='COMBAT' or action=='EMERGENCY_ESCAPE') and 2
+                    or (action=='FARM' and 1 or 0)} end
+            assert(p:GetTraceDurationForTheme({{sense=10}},'MOVE',false,'DEFAULT')==30)
+            assert(p:GetTraceDurationForTheme({{sense=10}},'COMBAT',false,'DEFAULT')==50)
+            assert(p:GetTraceDurationForTheme({{sense=10}},'FARM',false,'DEFAULT')==40)
+            assert(p:GetTraceDurationForTheme({{sense=10}},'MOVE',true,'FOREST')==50)
+            assert(p:GetTraceDurationForTheme({{sense=15}},'MOVE',false,'DEFAULT')==20)
+            assert(p:GetTraceDurationForTheme({{sense=25,duration=-2}},'MOVE',false,'FOREST')==30)
+        ''')
+
+    def test_tick_only_age_twenty_boundary_and_history_roundtrip(self):
+        h = footprint_harness()
+        h.lua.execute('''
+            local run,viewer=scenario()
+            local trace={partyId='P02',createdTick=80,expiresTick=110,fromNodeId='N1',toNodeId='N2'}
+            run.traces={N1={trace}}
+            scan(run,viewer,'N1')
+            local history=_HttpService:JSONEncode(viewer.explorationJournal)
+            run.turn=999
+            assert(projected(run,viewer)[1].ageTicks==0)
+            run.elapsedTicks=100
+            assert(projected(run,viewer)[1].freshness=='RECENT')
+            run.elapsedTicks=101
+            assert(projected(run,viewer)[1].ageTicks==21 and projected(run,viewer)[1].freshness=='OLD')
+            local decoded=_HttpService:JSONDecode(_HttpService:JSONEncode(run))
+            assert(projected(decoded,decoded.parties.P01)[1].ageTicks==21)
+            run.elapsedTicks=110
+            _ManualExplorationEnvironmentDomainLogic:SupportExpireEnvironmentTraces(run)
+            assert(#projected(run,viewer)==0 and viewer.lastTraceIntel==nil)
+            assert(_HttpService:JSONEncode(viewer.explorationJournal)==history)
+        ''')
+
+    def test_presence_discloses_only_canonical_segment_and_centered_wider_stride(self):
+        h = footprint_harness()
+        h.lua.execute('''
+            local run,viewer=scenario(); viewer.sense=10
+            local source={partyId='P02',createdTick=80,expiresTick=110,fromNodeId='N2',toNodeId='N1',hiderSense=10}
+            run.traces={N1={source}}; scan(run,viewer,'N1')
+            local traces=projected(run,viewer)
+            assert(#traces==1 and traces[1].fromNodeId=='' and traces[1].toNodeId=='')
+            assert(traces[1].segmentFromNodeId=='N1' and traces[1].segmentToNodeId=='N2')
+            assert(traces[1].directionKnown==false and traces[1].ageTicks==nil)
+            local p=setupPresenter(); p:RenderFootprints(run,viewer,traces)
+            local first=p.Markers['EDGE_N1:N2_1'].entity
+            local second=p.Markers['EDGE_N1:N2_2'].entity
+            assert(first.UITransformComponent.UIRotation.z==-90)
+            assert(first.UITransformComponent.anchoredPosition.y==0)
+            assert(first.UITransformComponent.RectSize.x==24)
+            assert(second.UITransformComponent.anchoredPosition.x-first.UITransformComponent.anchoredPosition.x>=64)
+            assert(not p.Markers.NODE_N1.entity.SpriteGUIRendererComponent.Enable)
+            local text=p:TraceText(traces[1])
+            assert(string.find(text,'trace.direction_unknown',1,true) and not string.find(text,' → ',1,true))
+            run.graph.edgeOrder={};p:RenderFootprints(run,viewer,traces)
+            assert(not first.Enable and not p.Markers.NODE_N1.entity.SpriteGUIRendererComponent.Enable)
+        ''')
+
+    def test_cleanup_erases_incident_passages_at_both_ends_but_keeps_remote_and_rival(self):
+        h = footprint_harness()
+        h.lua.execute('''
+            local run,viewer=scenario()
+            local function t(owner,a,b) return {partyId=owner,createdTick=80,expiresTick=110,
+                fromNodeId=a,toNodeId=b,action='MOVE'} end
+            run.traces={N1={t('P01','N1','N2'),t('P02','N1','N2')},
+                N2={t('P01','N1','N2'),t('P01','N2','N3')},N3={t('P01','N2','N3')}}
+            _ManualExplorationPartyDomainLogic:EraseOwnTraces(run,viewer)
+            assert(#run.traces.N1==1 and run.traces.N1[1].partyId=='P02')
+            assert(#run.traces.N2==1 and run.traces.N2[1].toNodeId=='N3')
+            assert(#run.traces.N3==1)
+            local own=_ExplorationJournalDomainLogic:ProjectOwnFootprints(run,viewer)
+            assert(#own==1 and own[1].fromNodeId=='N2' and own[1].toNodeId=='N3')
+        ''')
+
+    def test_legacy_clock_conversion_preserves_source_key_original_and_history(self):
+        h = footprint_harness()
+        h.lua.execute('''
+            local run,viewer=scenario()
+            local trace={partyId='P02',createdTurn=7,expiresTurn=10,fromNodeId='N1',toNodeId='N2'}
+            local key=_ExplorationJournalDomainLogic:GetTraceKey(trace,'N1')
+            _ExplorationJournalDomainLogic:EnsureTraceClock(run,trace)
+            assert(trace.createdTick==70 and trace.expiresTick==100 and trace.legacyTickEstimate)
+            assert(trace.createdTurn==7 and trace.expiresTurn==10)
+            assert(_ExplorationJournalDomainLogic:GetTraceKey(trace,'N1')==key)
+            run.elapsedTicks=90;run.turn=999
+            _ExplorationJournalDomainLogic:EnsureTraceClock(run,trace)
+            assert(trace.createdTick==70 and trace.expiresTick==100,'migration must not extend expiry')
+        ''')
+
+    def test_dungeon_tick_expires_traces_without_actions_and_boundary_failure_restores_them(self):
+        h = footprint_harness()
+        h.load_class('ManualExplorationRunDomainLogic', {'AdvanceDungeonTick'})
+        h.load_class('SharedBossClockSupportLogic', {'ApplyDungeonBoundary'})
+        h.lua.execute('''
+            _ManualExplorationEnvironmentDomainLogic.UpdateDungeonGlobalClocks=function() return {ok=true} end
+            _ManualExplorationEnvironmentDomainLogic.UpdateEarthquake=function() end
+            _HiddenBossAltarDomainLogic={AdvanceSummon=function() return {ok=true} end}
+            _DimensionalInvasionDomainLogic={Advance=function() return {ok=true} end}
+            _ManualExplorationPartyDomainLogic.IsGaugeFrozen=function() return false end
+            _ExplorationResourceDeltaDomainLogic.ExpireMobility=function() end
+            _ExplorationResourceDeltaDomainLogic.ExpireEventEffects=function() end
+            local run,viewer=scenario()
+            local trace={partyId='P02',createdTick=80,expiresTick=110,fromNodeId='N1',toNodeId='N2'}
+            run.traces={N1={trace}};scan(run,viewer,'N1')
+            local history=_HttpService:JSONEncode(viewer.explorationJournal)
+            run.elapsedTicks=109; run.clock={drive=true}
+            _SharedBossClockSupportLogic.ResolveExternalRoutes=function() return {ok=false,code='TEST_ROLLBACK'} end
+            local result=_SharedBossClockSupportLogic:ApplyDungeonBoundary(run)
+            assert(not result.ok and run.elapsedTicks==109 and run.traces.N1[1]==trace)
+            assert(viewer.lastTraceIntel~=nil and viewer.rivalIntelByPartyId.P02.trace~=nil)
+            run.clock.inAuthorityAdvance=true
+            assert(_ManualExplorationRunDomainLogic:AdvanceDungeonTick(run).ok)
+            assert(run.elapsedTicks==110 and run.turn==8 and run.traces.N1==nil)
+            assert(viewer.lastTraceIntel==nil and viewer.rivalIntelByPartyId.P02.trace==nil)
+            assert(_HttpService:JSONEncode(viewer.explorationJournal)==history)
+        ''')
+
+
+if __name__ == '__main__':
+    unittest.main()

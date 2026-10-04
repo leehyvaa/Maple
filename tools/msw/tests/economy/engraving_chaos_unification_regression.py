@@ -10,6 +10,7 @@ from mlua_test_harness import create_harness
 class ChaosScrollRegression(unittest.TestCase):
     def setUp(self):
         self.h = create_harness()
+        self.h.load_class('InventoryOperationCatalogLogic', {'CanonicalEngravingScrollId', 'IsRetiredUnusedMaterial'})
         self.h.load_class('PlayerInventorySupportLogic', {'CanonicalEngravingScrollId', 'ConsolidateEngravingScrolls', 'IsRetiredUnusedMaterial'})
 
     def test_quantity_backup_and_idempotence(self):
@@ -37,10 +38,10 @@ class ChaosScrollRegression(unittest.TestCase):
                 return list(csv.DictReader(f))
         drops=[r for r in rows('MonsterDropData.csv') if r['itemTemplateId'].startswith('engraving_scroll_')]
         self.assertTrue(drops)
-        self.assertEqual({r['itemTemplateId'] for r in drops},{'engraving_scroll_chaos'})
+        self.assertEqual({r['itemTemplateId'] for r in drops},{'engraving_scroll_chaos_free'})
         for name in ['GrowthItemCatalogData.csv','ItemUseData.csv']:
             active=[r['itemId'] for r in rows(name) if r['itemId'].startswith('engraving_scroll_') and r['enabled']=='true']
-            self.assertEqual(active,['engraving_scroll_chaos'])
+            self.assertEqual(active,['engraving_scroll_chaos','engraving_scroll_chaos_free'])
 
     def test_bag_merge_preserves_priority_and_drop_receipt(self):
         self.h.load_class('MasterDataValueLogic', {'CopyValue'})

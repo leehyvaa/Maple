@@ -446,8 +446,10 @@ script PlayerInventoryComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table ApplyEngravingRefine(string itemInstanceId, integer socketIndex, boolean protectDowngrade, integer expectedVersion, string operationId)
 		local data = self:CreateWorkingCopy()
+		local cost = self:SelectRandomConsumable(data, "engraving_refine_stone", operationId)
+		if not cost.ok then return cost end
 		local result = _PlayerInventorySupportLogic:BuildApplyEngravingRefine(
-			data, itemInstanceId, socketIndex, protectDowngrade, expectedVersion, operationId)
+			data, itemInstanceId, socketIndex, protectDowngrade, expectedVersion, operationId, cost.itemId)
 		if result.mutated then
 			self:RestorePayload(_HttpService:JSONEncode(data))
 		end
@@ -457,12 +459,34 @@ script PlayerInventoryComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table PrepareChaosEngraving(string itemInstanceId, integer socketIndex, integer expectedVersion, string operationId)
 		local data = self:CreateWorkingCopy()
+		local cost = self:SelectRandomConsumable(data, "engraving_scroll_chaos", operationId)
+		if not cost.ok then return cost end
 		local result = _PlayerInventorySupportLogic:BuildPrepareChaosEngraving(
-			data, itemInstanceId, socketIndex, expectedVersion, operationId)
+			data, itemInstanceId, socketIndex, expectedVersion, operationId, cost.itemId)
 		if result.mutated then
 			self:RestorePayload(_HttpService:JSONEncode(data))
 		end
 		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SelectRandomConsumable(table data, string itemId, string operationId)
+		-- Gate the authoritative aggregate entry before any roll. Completed requests only replay.
+		if data == nil then return {ok=false,code="LOAD_NOT_READY",mutated=false,version=0} end
+		if (data.appliedOps or {})[operationId] == true
+			or (itemId == "engraving_scroll_chaos" and data.pendingEngravingChoice ~= nil) then
+			return {ok=true,itemId=itemId}
+		end
+		local policy = _PaidRandomPolicyLogic:GetView(self.Entity)
+		local cost = _PaidRandomConsumablePolicyLogic:SelectCost(data.stackables, itemId, 1, policy.paidAllowed)
+		if not cost.ok then
+			local code = cost.code
+			if code == "RESOURCE_LOW_" .. itemId then
+				code = itemId == "engraving_refine_stone" and "REFINE_STONE_LOW" or "ENGRAVING_SCROLL_LOW"
+			end
+			return {ok=false,code=code,mutated=false,version=data.dataVersion}
+		end
+		return {ok=true,itemId=cost.free > 0 and _PaidRandomConsumablePolicyLogic:FreeId(itemId) or itemId}
 	end
 
 	@ExecSpace("ServerOnly")

@@ -24,7 +24,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .player_policies import resource_amount
+from .player_policies import promotion_level_cap, resource_amount
 
 
 DEFAULT_MIN_CLEAR_SAMPLES = 3
@@ -139,10 +139,13 @@ def _promotion_targets(snapshot: Any, state: dict[str, Any]) -> list[dict[str, A
     targets = []
     for character in _characters(state):
         character_id = str(character.get("characterId", ""))
-        if (not character_id or character.get("retired") is True or character_id in active
-                or _int(character.get("level")) < 10 or not _pending_growth_resolved(character)):
-            continue
         promotion = _int(character.get("promotion", character.get("rank", 0)))
+        # Snapshots without level data keep the first-tier Lv10 gate.
+        level_cap = promotion_level_cap(snapshot, promotion) or 10
+        if (not character_id or character.get("retired") is True or character_id in active
+                or _int(character.get("level")) < level_cap
+                or not _pending_growth_resolved(character)):
+            continue
         recipe = _promotion_recipe(snapshot, promotion)
         if recipe is None:
             continue
