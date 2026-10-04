@@ -207,6 +207,47 @@ class OperatorRosterMigrationTests(unittest.TestCase):
             assert(document().pendingAdminGrants.target.requestedByProfileCode=='joint')
         ''')
 
+    def _check_first_vote_is_not_revived_after_reappointment(self, approval_role):
+        self.lua.globals().approvalRole = approval_role
+        self.lua.execute('''
+            local data=document()
+            for _,id in ipairs({'joint','third'}) do
+                data.entries[id]={enabled=true,roles={SECURITY_ADMIN=true},expiresAtUtcMs=0}
+            end
+            stored['roster:v2']=_HttpService:JSONEncode(data)
+            local subject=approvalRole=='SECURITY_ADMIN' and 'target' or 'third'
+            local pendingMap=approvalRole=='SECURITY_ADMIN' and 'pendingAdminGrants' or 'pendingAdminRevokes'
+            assert(roster:ApplyRoleChange('admin',subject,approvalRole,'old first vote').approvalPending)
+            assert(document()[pendingMap][subject].requestedByProfileCode=='admin')
+            assert(roster:ApplyRoleChange('joint','admin','REVOKE','remove first approver').approvalPending)
+            assert(roster:ApplyRoleChange('third','admin','REVOKE','confirm first approver removal').ok)
+            assert(not document().entries.admin.enabled)
+            assert(document()[pendingMap][subject]==nil,'withdrawal must cancel its old first vote in the same CAS')
+            now=now+100
+            assert(roster:ApplyRoleChange('joint','admin','SECURITY_ADMIN','reappoint removed admin').approvalPending)
+            assert(roster:ApplyRoleChange('third','admin','SECURITY_ADMIN','confirm reappointment').ok)
+            assert(document().entries.admin.enabled and document().entries.admin.roles.SECURITY_ADMIN)
+            assert(document()[pendingMap][subject]==nil,'old vote survived first approver removal and reappointment')
+            local fresh=roster:ApplyRoleChange('joint',subject,approvalRole,'new first vote')
+            assert(fresh.ok and fresh.approvalPending, fresh.code)
+            assert(document()[pendingMap][subject].requestedByProfileCode=='joint')
+            if approvalRole=='SECURITY_ADMIN' then
+                assert(document().entries.target==nil)
+            else
+                assert(document().entries.third.roles.SECURITY_ADMIN)
+            end
+            local approved=roster:ApplyRoleChange('third',subject,approvalRole,'new second vote')
+            assert(approved.ok and not approved.approvalPending, approved.code)
+            assert(document().entries[subject].requestedByProfileCode=='joint')
+            assert(document().entries[subject].approvedByProfileCode=='third')
+        ''')
+
+    def test_old_admin_grant_vote_is_not_revived_after_approver_reappointment(self):
+        self._check_first_vote_is_not_revived_after_reappointment('SECURITY_ADMIN')
+
+    def test_old_admin_revoke_vote_is_not_revived_after_approver_reappointment(self):
+        self._check_first_vote_is_not_revived_after_reappointment('SECURITY_REVOKE')
+
     def test_role_write_failure_leaves_persisted_authority_unchanged(self):
         self.lua.execute('''
             casFailure=true

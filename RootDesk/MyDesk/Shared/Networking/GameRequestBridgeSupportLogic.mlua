@@ -309,8 +309,18 @@ script GameRequestBridgeSupportLogic extends Logic
 		-- Static catalogue DTOs are sent once per session and reattached locally for legacy screens
 		-- that still consume the unified snapshot shape.
 		local payload = _HttpService:JSONDecode(payloadJson)
-		if type(payload) ~= "table" or payload.characters == nil or payload.activeRun == nil then
-			return payloadJson
+		if type(payload) ~= "table" then return payloadJson end
+		if payload.characters == nil or payload.activeRun == nil then
+			-- ClaimResult wraps the same partial projection; reattach its catalogues before growth consumes it.
+			local snapshot = payload.snapshot
+			if type(snapshot) ~= "table" or type(snapshot.characters) ~= "table" or type(snapshot.activeRun) ~= "table" then
+				return payloadJson
+			end
+			local snapshotJson = _HttpService:JSONEncode(snapshot)
+			local mergedSnapshotJson = self:MergeSnapshotStaticContent(bridge, snapshotJson)
+			if mergedSnapshotJson == snapshotJson then return payloadJson end
+			payload.snapshot = _HttpService:JSONDecode(mergedSnapshotJson)
+			return _HttpService:JSONEncode(payload)
 		end
 		if payload.dungeons ~= nil and payload.skillRules ~= nil
 			and payload.growthPolicyRules ~= nil and payload.squadRules ~= nil then

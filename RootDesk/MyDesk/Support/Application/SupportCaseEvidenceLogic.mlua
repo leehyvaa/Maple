@@ -98,12 +98,13 @@ script SupportCaseEvidenceLogic extends Logic
 			local read=_SupportInquiryStorageLogic:Read(input.ticketId)
 			if not self:Allowed(userId) then return {ok=false,code="FORBIDDEN"} end
 			if not read.ok then return read end
-			if read.ticket==nil or read.ticket.expiresAtUtcMs<=now then return {ok=false,code="NOT_FOUND"} end
+			if read.ticket==nil or read.ticket.expiresAtUtcMs<=_UtcSchedulePolicyLogic:NowUtcMs() then return {ok=false,code="NOT_FOUND"} end
 			if not _OperatorAccountInspectionLogic:IsProfileCode(read.ticket.profileCode or "")
 				or string.sub(input.ticketId,1,#read.ticket.profileCode+8)~="ticket:"..read.ticket.profileCode..":" then return {ok=false,code="INVALID_STORAGE"} end
 			if input.mode~=nil and input.mode~="SUBMISSION" then return {ok=false,code="INVALID_INPUT"} end
 			local bundle=input.mode=="SUBMISSION" and self:BuildSubmission(read.ticket) or self:Build(read.ticket,reference,purchaseId)
 			if not self:Allowed(userId) then return {ok=false,code="FORBIDDEN"} end
+			if read.ticket.expiresAtUtcMs<=_UtcSchedulePolicyLogic:NowUtcMs() then return {ok=false,code="NOT_FOUND"} end
 			local raw=_OperatorAccountInspectionLogic:CaseEncode(bundle)
 			if input.delivery=="ORACLE" or input.delivery=="DISCORD" then
 				return _SupportCaseDiscordStorageLogic:Queue(userId,input.ticketId,raw,read.ticket.expiresAtUtcMs)
@@ -122,6 +123,7 @@ script SupportCaseEvidenceLogic extends Logic
 			session.supportCase=cached
 			log("DE-SUPPORT CASE_READY pages="..tostring(#pages).." records="..tostring(#(bundle.serverEvidence.records or {})))
 		end
+		if cached.expires<=_UtcSchedulePolicyLogic:NowUtcMs() then session.supportCase=nil return {ok=false,code="CASE_EXPIRED"} end
 		if page>#cached.pages then return {ok=false,code="INVALID_INPUT"} end
 		return {ok=true,code="OK",casePage={ticketId=cached.ticketId,token=cached.token,page=page,total=#cached.pages,text=cached.pages[page]}}
 	end

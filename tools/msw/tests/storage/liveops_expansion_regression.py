@@ -141,6 +141,51 @@ class LiveOpsTests(unittest.TestCase):
             assert(x:Check('target','RequestPlaceTransferBid')=='OK')
         ''')
 
+    def test_restriction_initialization_rechecks_authority_after_election_and_seed(self):
+        self.lua.execute('''
+            local x=_OperatorRestrictionLogic
+            for _,phase in ipairs({'election','seed'}) do
+                allowed=true
+                local raw='';local cas=0;local seeds=0;local elections=0
+                _SharedStorageLogic.Get=function()return {ok=true,value=raw}end
+                _SharedStorageLogic.ElectInitializer=function()
+                    elections=elections+1
+                    if phase=='election' then allowed=false end
+                    return {ok=true}
+                end
+                _SharedStorageLogic.SetOnce=function(_,storage,key,value)
+                    assert(storage==x.StorageName and key=='policies:v1')
+                    seeds=seeds+1;raw=value
+                    if phase=='seed' then allowed=false end
+                    return {ok=true}
+                end
+                _SharedStorageLogic.CompareAndSwap=function()cas=cas+1;return {ok=true}end
+                local result=x:Execute('op',{'opsrestrict','target','MARKET','1','case-verified-1234'})
+                assert(not result.ok and result.code=='CAPABILITY_FORBIDDEN' and result.report==nil)
+                assert(elections==1 and seeds==1 and cas==0,phase)
+                local saved=_HttpService:JSONDecode(raw)
+                assert(saved.profiles==nil or next(saved.profiles)==nil)
+            end
+        ''')
+
+    def test_restriction_initialization_and_later_authorized_release_keep_cas_contract(self):
+        self.lua.execute('''
+            local x=_OperatorRestrictionLogic
+            local raw='';local cas=0;local seeds=0;local elections=0
+            _SharedStorageLogic.Get=function()return {ok=true,value=raw}end
+            _SharedStorageLogic.ElectInitializer=function()elections=elections+1;return {ok=true}end
+            _SharedStorageLogic.SetOnce=function(_,storage,key,value)seeds=seeds+1;raw=value;return {ok=true}end
+            _SharedStorageLogic.CompareAndSwap=function(_,storage,key,expected,value)
+                assert(expected==raw);cas=cas+1;raw=value;return {ok=true}
+            end
+            assert(x:Execute('op',{'opsrestrict','target','MARKET','1','case-verified-1234'}).ok)
+            assert(elections==1 and seeds==1 and cas==1)
+            assert(x:Check('target','RequestPlaceTransferBid')=='GAMEPLAY_RESTRICTED')
+            assert(x:Execute('op',{'opsrestrict','target','MARKET','0','case-verified-1234'}).ok)
+            assert(elections==1 and seeds==1 and cas==2)
+            assert(x:Check('target','RequestPlaceTransferBid')=='OK')
+        ''')
+
     def test_case_rejects_writes_without_write_capability(self):
         self.lua.execute('''_OperatorAuthorizationLogic.HasCapability=function(_,id,cap)return cap=='SUPPORT_READ' end
             assert(_OperatorCaseManagementLogic:Execute('op',{'opscase','create','INCIDENT','ref','title'}).code=='CAPABILITY_FORBIDDEN')

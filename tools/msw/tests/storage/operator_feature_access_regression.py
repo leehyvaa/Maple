@@ -149,6 +149,46 @@ class OperatorFeatureAccessTests(unittest.TestCase):
             assert(notice('operator').code=='FEATURE_DISABLED'); assert(#notices==0)
         ''')
 
+    def test_attempt_audit_authority_downgrade_prevents_privileged_handlers(self):
+        self.lua.execute('''
+            local effects=0
+            _OperationalFlagLogic.SetValue=function()effects=effects+1;return true end
+            _GlobalMailCampaignLogic={
+                Register=function()effects=effects+1;return {ok=true,code='OK'}end,
+                Revoke=function()effects=effects+1;return {ok=true,code='OK'}end}
+            _OperatorAuditStorageLogic.Record=function(_,user,action)
+                assert(user=='operator');table.insert(audits,action)
+                if action=='COMMAND_ATTEMPT' then entries['operator-profile'].roles={READ=true} end
+                return {ok=true,recordId='audit'}
+            end
+            for _,tokens in ipairs({{'notice','notice'}, {'flag','GENERAL_MAIL_ENABLED','false'},
+                {'mailglobal','template','campaign'}, {'mailrevoke','campaign'}}) do
+                entries['operator-profile'].roles={OPERATIONS=true};audits={}
+                local result=command:ExecuteAuthorizedTokens('operator',tokens,false)
+                assert(not result.ok and result.code=='CAPABILITY_FORBIDDEN' and result.auditState=='COMMITTED')
+                assert(#audits==2 and audits[1]=='COMMAND_ATTEMPT' and audits[2]=='COMMAND_RESULT')
+                assert(effects==0 and #notices==0,tokens[1])
+                assert(command:CanOpenAdmin('operator'),'ordinary read authority must survive the downgrade')
+            end
+            _OperatorAuditStorageLogic.Record=function(_,user,action)
+                table.insert(audits,action);return {ok=true,recordId='audit'}
+            end
+            entries['operator-profile'].roles={OPERATIONS=true}
+            assert(notice('operator').ok and #notices==1)
+        ''')
+
+    def test_attempt_audit_actor_departure_prevents_notice(self):
+        self.lua.execute('''
+            _OperatorAuditStorageLogic.Record=function(_,user,action)
+                table.insert(audits,action)
+                if action=='COMMAND_ATTEMPT' then players.operator=nil end
+                return {ok=true,recordId='audit'}
+            end
+            local result=notice('operator')
+            assert(not result.ok and result.code=='CAPABILITY_FORBIDDEN' and #notices==0)
+            assert(#audits==2 and audits[2]=='COMMAND_RESULT')
+        ''')
+
     def test_client_operator_access_is_separate_from_public_flags(self):
         self.lua.execute('''
             local client=_FeatureClientLogic

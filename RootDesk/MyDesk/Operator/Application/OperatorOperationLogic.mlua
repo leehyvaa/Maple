@@ -554,17 +554,20 @@ script OperatorOperationLogic extends Logic
 			-- Storage waits cannot retain a revoked authorization.
 			gate = self:RequireReclaim(userId, sourceReceipt.data.changes)
 			if not gate.ok then return gate end
-			return self:ApplyRestore(owner, operationId, actor.profileCode, sourceReceipt.data.changes)
+			return self:ApplyRestore(owner, operationId, actor.profileCode, sourceReceipt.data.changes, userId)
 		end)
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ApplyRestore(Entity owner, string operationId, string actorProfileCode, table changes)
+	method table ApplyRestore(Entity owner, string operationId, string actorProfileCode, table changes, string userId)
 		-- Reinserts the audited snapshot. An instance that is already present stops the whole correction.
 		-- Recheck inside account serialization: another queued retry may have committed while this one waited.
 		local existing = self:ReadEffectReceipt(owner.PlayerComponent.ProfileCode, operationId, "RESTORE", actorProfileCode)
 		if not existing.ok then return existing end
 		if not existing.missing then return self:FinishRestore(actorProfileCode, operationId, true) end
+		-- The final receipt read may yield after the caller authorization check.
+		local gate = self:RequireReclaim(userId, changes)
+		if not gate.ok then return gate end
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		if resources == nil or inventory == nil then return { ok = false, code = "ACCOUNT_READ_FAILED" } end
@@ -596,7 +599,8 @@ script OperatorOperationLogic extends Logic
 					local credited = _DimensionCrystalSplitLogic:CreditGraded(resourceData, change.id, change.quantity or 0)
 					if not credited.ok then return { ok = false, code = credited.code } end
 				else
-					resourceData.wallet[change.id] = (resourceData.wallet[change.id] or 0) + (change.quantity or 0)
+					local walletId = _PaidRandomConsumablePolicyLogic:StorageId(change.id)
+					resourceData.wallet[walletId] = (resourceData.wallet[walletId] or 0) + (change.quantity or 0)
 				end
 				touchedResources = true
 			elseif change.kind == "STACKABLE" then
@@ -717,7 +721,17 @@ script OperatorOperationLogic extends Logic
 		if not own and not all then return { ok = false, code = "OPERATOR_FORBIDDEN" } end
 		local actor = _OperatorActorIdentitySupportLogic:ResolveActor(userId)
 		if not actor.ok then return actor end
-		return _OperatorAccountAuditStorageLogic:ReadOperation(actor.profileCode, operationId)
+		local result = _OperatorAccountAuditStorageLogic:ReadOperation(actor.profileCode, operationId)
+		-- Phase reads may yield while the actor loses authority to inspect this ledger.
+		local access = _OperatorAuthorizationLogic:ResolveCapability(userId, "")
+		if not access.ok then return { ok = false, code = access.code == "FORBIDDEN"
+			and "OPERATOR_FORBIDDEN" or "OPERATOR_AUTH_UNAVAILABLE" } end
+		local capabilities = access.entry.capabilities
+		if capabilities.ALL ~= true and capabilities.OPERATOR_AUDIT_SELF_READ ~= true
+			and capabilities.OPERATOR_AUDIT_ALL_READ ~= true then
+			return { ok = false, code = "OPERATOR_FORBIDDEN" }
+		end
+		return result
 	end
 
 	@ExecSpace("ServerOnly")
@@ -734,7 +748,17 @@ script OperatorOperationLogic extends Logic
 			if not _OperatorInspectionPolicyLogic:IsProfileCode(request.actorProfileCode) then return { ok = false, code = "PROFILE_CODE_INVALID" } end
 			profileCode = request.actorProfileCode
 		end
-		return _OperatorAccountAuditStorageLogic:List(profileCode, request)
+		local result = _OperatorAccountAuditStorageLogic:List(profileCode, request)
+		-- Native page reads may yield while this actor loses self or all-audit authority.
+		local access = _OperatorAuthorizationLogic:ResolveCapability(userId, "")
+		if not access.ok then return { ok = false, code = access.code == "FORBIDDEN"
+			and "OPERATOR_FORBIDDEN" or "OPERATOR_AUTH_UNAVAILABLE" } end
+		local capabilities = access.entry.capabilities
+		if capabilities.ALL ~= true and capabilities.OPERATOR_AUDIT_ALL_READ ~= true
+			and (profileCode ~= actor.profileCode or capabilities.OPERATOR_AUDIT_SELF_READ ~= true) then
+			return { ok = false, code = "OPERATOR_FORBIDDEN" }
+		end
+		return result
 	end
 
 	@ExecSpace("ServerOnly")

@@ -198,11 +198,16 @@ script OperatorRosterStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void ExpirePendingAdminGrants(table data, integer nowUtcMs)
+		-- Withdrawn first votes must not become valid again when their requester is reappointed.
 		for subject, request in pairs(data.pendingAdminGrants) do
-			if (request.expiresAtUtcMs or 0) <= nowUtcMs then data.pendingAdminGrants[subject] = nil end
+			local requester = data.entries[request.requestedByProfileCode or ""]
+			if (request.expiresAtUtcMs or 0) <= nowUtcMs or not self:IsActiveEntry(requester, nowUtcMs)
+				or requester.roles.SECURITY_ADMIN ~= true then data.pendingAdminGrants[subject] = nil end
 		end
 		for subject, request in pairs(data.pendingAdminRevokes) do
-			if (request.expiresAtUtcMs or 0) <= nowUtcMs then data.pendingAdminRevokes[subject] = nil end
+			local requester = data.entries[request.requestedByProfileCode or ""]
+			if (request.expiresAtUtcMs or 0) <= nowUtcMs or not self:IsActiveEntry(requester, nowUtcMs)
+				or requester.roles.SECURITY_ADMIN ~= true then data.pendingAdminRevokes[subject] = nil end
 		end
 	end
 
@@ -363,6 +368,7 @@ script OperatorRosterStorageLogic extends Logic
 					currentActive, reason, nowUtcMs, adminCount)
 			end
 			if not outcome.ok or outcome.save ~= true then outcome.save = nil return outcome end
+			self:ExpirePendingAdminGrants(data, nowUtcMs)
 			data.revision = math.floor(data.revision or 0) + 1
 			local raw = self:EncodeDocument(data)
 			local saved = _SharedStorageLogic:CompareAndSwap(self.StorageName, self.RosterKey, loaded.raw, raw)

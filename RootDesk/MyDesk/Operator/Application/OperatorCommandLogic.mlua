@@ -412,6 +412,8 @@ script OperatorCommandLogic extends Logic
 		end
 		local intentAudit = _OperatorAuditStorageLogic:Record(userId, "COMMAND_ATTEMPT", self:BuildAuditTarget(command, tokens), true, "AUTHORIZED")
 		if not intentAudit.ok then return { ok = false, code = "AUDIT_UNAVAILABLE", auditState = "FAILED" } end
+		-- The durable attempt audit can yield while this command authority is revoked.
+		if not _OperatorAuthorizationLogic:HasCapability(userId, command.requiredCapability) then return self:Finish(userId, command, tokens, { ok = false, code = "CAPABILITY_FORBIDDEN" }) end
 		local result = executor ~= nil and executor(tokens, userId) or { ok = false, code = "COMMAND_HANDLER_MISSING" }
 		return self:Finish(userId, command, tokens, result)
 	end

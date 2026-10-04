@@ -1592,5 +1592,133 @@ class EphemeralExplorationStage3Regression(unittest.TestCase):
             self.assertIsNone(active_data.get("run", {}).get("manual"))
 
 
+
+class EphemeralAutoFinalizationIdentityRegression(unittest.TestCase):
+    """Real finalization/header/UOW bodies; account save, facts and draft IO are ports.
+
+    These cases start at a valid persisted CLAIMABLE header on a fresh owner,
+    after exact draft simulation/settlement supplied its result. They do not
+    execute rewards, Bootstrap recovery, native storage or replay simulation.
+    """
+
+    def setUp(self):
+        self.h = _create_harness()
+        self.lua = self.h.lua
+        for name, methods in (
+            ("MasterDataValueLogic", {"CopyValue", "CopyJsonSafe"}),
+            ("PendingJobSupportLogic", {"SupportIsEphemeralAutoHeader",
+                "SupportValidateEphemeralAutoHeader", "SupportBuildEphemeralAutoHeader"}),
+            ("PendingJobComponent", {"AutoJobKey", "ProjectAutoJobForClient",
+                "RestorePayload", "ReplaceData", "CreateWorkingCopy"}),
+            ("PersistenceUnitOfWorkLogic", {"ChangedEntries", "Rollback", "Commit", "CanBufferExploration"}),
+            ("ExplorationSettlementServiceLogic", {"ClaimAutoFinalizeResponse", "AutoEnvelope"}),
+        ):
+            self.h.load_class(name, methods)
+        self.lua.execute(r'''
+            saveCalls=0; dirtyCalls=0; deleteCalls=0; rollbackCalls=0; runtimeRemovals=0
+            saveSucceeds=true; deleteSucceeds=true; persistedRaw=nil
+            _ExplorationRuleCatalogLogic={GetInteger=function(_,key)
+                assert(key=='MANUAL_RUN_SQUAD_MEMBER_COUNT'); return 3 end}
+            _LiveOpsObservationLogic={ObserveCommit=function()end}
+            _LiveOpsAnalyticsLogic={ObserveCommit=function()end}
+            _GameplayFactOutboxLogic={Stage=function()return true end,Drain=function()end}
+            _AutoSnapshotRetentionLogic={LoadArchive=function()return nil end}
+            _SharedEndgameStorageLogic={DeleteUserJson=function(_,entity,key)
+                assert(key=='auto-settlement-draft:cold-job'); deleteCalls=deleteCalls+1
+                assert(saveCalls==1 and persistedRaw~=nil,'draft removed before confirmed account save')
+                return {ok=deleteSucceeds} end}
+            local master=_MasterDataValueLogic
+            support=_PendingJobSupportLogic; pending=_PendingJobComponent
+            owner={PlayerComponent={ProfileCode='profile'},Id='fresh-cold-owner'}
+            pending.Entity=owner; pending._T={}
+            support.SupportRemoveEphemeralAutoRuntime=function(_,handle,id)
+                assert(id=='cold-job'); runtimeRemovals=runtimeRemovals+1 end
+            local rawJob={schemaVersion=1,jobId='cold-job',jobType='AUTO_EXPLORATION',liveAuto=true,
+                storageModel='EPHEMERAL_RUN_V1',state='CLAIMABLE',version=3,
+                dungeonId='DUN_LOW_FOREST',squadId='squad-1',startedAtUtcMs=25,
+                snapshot={schemaVersion=1,squadId='squad-1',memberIds={'c1','c2','c3'}},
+                result={status='PENDING'},settlementDraftStorageKey='auto-settlement-draft:cold-job'}
+            local header=support:SupportBuildEphemeralAutoHeader(rawJob)
+            assert(support:SupportValidateEphemeralAutoHeader(header))
+            assert(header.memberIds==nil,'cold header must not gain top-level members')
+            priorData={schemaVersion=1,dataVersion=2,jobs={['AUTO:squad-1']=header}}
+            priorRaw=_HttpService:JSONEncode(priorData); pending:RestorePayload(priorRaw)
+            data=master:CopyValue(priorData); job=data.jobs['AUTO:squad-1']
+            assert(job.memberIds==nil and next(pending._T)==nil,'fixture must start without RAM runtime')
+            sourceSnapshot=job.snapshot
+            job.state='SETTLEMENT'; job.snapshotStorageKey='auto-snapshot:cold-job'
+            job.settlementDraftStorageKey=nil
+            job.result={status='COMPLETE',settlement={settlementAtUtcMs=50},
+                replay={schemaVersion=1,memberIds={'c1','c2','c3'},detailMarker='exact-draft-result'}}
+            manager={Entity=owner,MarkDomainsDirty=function(_,keys)
+                assert(#keys==1 and keys[1]=='PendingJobs'); dirtyCalls=dirtyCalls+1 end,
+                SaveDomainsAtomicAndWait=function(_,keys,reason)
+                    saveCalls=saveCalls+1; assert(reason=='AUTO_SETTLEMENT')
+                    assert(#keys==1 and keys[1]=='PendingJobs')
+                    if saveSucceeds then persistedRaw=pending.PayloadJson end
+                    return saveSucceeds end}
+            unit={ok=true,owner=owner,manager=manager,entries={{target=pending,domainKey='PendingJobs',payloadJson=priorRaw}}}
+            local originalRollback=_PersistenceUnitOfWorkLogic.Rollback
+            _PersistenceUnitOfWorkLogic.Rollback=function(self,work)
+                rollbackCalls=rollbackCalls+1; return originalRollback(self,work) end
+            result={ok=true,code='OK',mutated=true,job=job,
+                settlementDraftStorageKey='auto-settlement-draft:cold-job'}
+            function finish()
+                return _ExplorationSettlementServiceLogic:ClaimAutoFinalizeResponse(owner,unit,
+                    {pending=pending},data,result,{mutated=false},'cold-job')
+            end
+            function assertCompleted(response)
+                assert(response.ok and response.code=='OK')
+                local stored=pending:CreateWorkingCopy().jobs['AUTO:squad-1']
+                assert(support:SupportValidateEphemeralAutoHeader(stored))
+                assert(stored.state=='SETTLEMENT' and stored.result.status=='COMPLETE')
+                assert(stored.memberIds==nil and stored.result.replay==nil)
+                assert(table.concat(stored.snapshot.memberIds,',')=='c1,c2,c3')
+                assert(stored.snapshotStorageKey=='auto-snapshot:cold-job')
+                local delivered=_HttpService:JSONDecode(response.payloadJson).job
+                assert(table.concat(delivered.snapshot.memberIds,',')=='c1,c2,c3')
+                assert(delivered.result.replay.detailMarker=='exact-draft-result')
+                assert(saveCalls==1 and dirtyCalls==1 and deleteCalls==1 and rollbackCalls==0)
+                assert(runtimeRemovals==1 and sourceSnapshot.memberIds[1]=='c1')
+                sourceSnapshot.memberIds[1]='changed-after-finalization'
+                assert(pending:CreateWorkingCopy().jobs['AUTO:squad-1'].snapshot.memberIds[1]=='c1')
+            end
+        ''')
+
+    def test_cold_header_finalizes_and_deletes_draft_after_one_account_save(self):
+        self.lua.execute("assertCompleted(finish())")
+
+    def test_account_save_failure_rolls_back_without_draft_delete_or_success_payload(self):
+        self.lua.execute(r'''
+            saveSucceeds=false
+            local response=finish()
+            assert(not response.ok and response.code=='SAVE_FAILED' and response.payloadJson=='')
+            assert(saveCalls==1 and deleteCalls==0 and rollbackCalls==1 and runtimeRemovals==0)
+            assert(pending.PayloadJson==priorRaw and persistedRaw==nil)
+            assert(pending:CreateWorkingCopy().jobs['AUTO:squad-1'].state=='CLAIMABLE')
+        ''')
+
+    def test_draft_delete_failure_keeps_completed_account_header(self):
+        self.lua.execute("deleteSucceeds=false;assertCompleted(finish())")
+
+    def test_missing_original_members_are_not_invented(self):
+        self.lua.execute(r'''
+            job.snapshot.memberIds=nil
+            local response=finish()
+            assert(not response.ok and response.code=='EPHEMERAL_AUTO_HEADER_INVALID')
+            assert(saveCalls==0 and deleteCalls==0 and rollbackCalls==1 and runtimeRemovals==0)
+            assert(pending.PayloadJson==priorRaw)
+        ''')
+
+    def test_warm_job_members_do_not_override_frozen_snapshot_members(self):
+        self.lua.execute(r'''
+            job.memberIds={'current1','current2','current3'}
+            job.seed=123; job.liveCheckpoint={volatileMarker='must-not-persist'}
+            assertCompleted(finish())
+            local stored=pending:CreateWorkingCopy().jobs['AUTO:squad-1']
+            assert(stored.memberIds==nil and stored.seed==nil and stored.liveCheckpoint==nil)
+        ''')
+
+
 if __name__ == "__main__":
     unittest.main()

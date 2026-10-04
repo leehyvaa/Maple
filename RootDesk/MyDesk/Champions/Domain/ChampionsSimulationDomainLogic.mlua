@@ -246,6 +246,12 @@ script ChampionsSimulationDomainLogic extends Logic
 		local nodeLayout = { schemaVersion = 1 }
 		local frozenLayout = frozen ~= nil and frozen.dungeonLayout ~= nil and frozen.dungeonLayout.nodes or nil
 		local byId = {}
+		-- Frozen dispatch nodes are an ordered array; retain their session-assigned roles.
+		for _, node in ipairs(frozenLayout or {}) do
+			if type(node) == "table" and (node.nodeId or "") ~= "" then
+				byId[node.nodeId] = node
+			end
+		end
 		for _, node in ipairs(simulationRun ~= nil and simulationRun.graph ~= nil and simulationRun.graph.nodes or {}) do
 			if node ~= nil and node.nodeId ~= nil and node.nodeId ~= "" then
 				byId[node.nodeId] = node
@@ -263,6 +269,9 @@ script ChampionsSimulationDomainLogic extends Logic
 			local source = frozenLayout ~= nil and frozenLayout[nodeId] or nil
 			if source == nil then
 				source = byId[nodeId]
+			end
+			if source == nil then
+				source = simulationRun ~= nil and (simulationRun.frozenNodeLayout or {})[nodeId] or nil
 			end
 			if source == nil then
 				source = _DungeonCatalogLogic:GetNode(nodeId)
