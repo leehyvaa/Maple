@@ -97,6 +97,7 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 			local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 			if inventory == nil then return "" end
 			result = { gold = resources:GetData().gold, inventory = self:ProjectInventory(inventory:GetData()),
+				paidRandomPolicy = _PaidRandomPolicyLogic:GetView(owner),
 				skillRules = _SkillProjectionDomainLogic:BuildClientRuleSnapshot() }
 		else
 			return ""
@@ -264,15 +265,19 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 		local level = lifecycle.facilities ~= nil and (lifecycle.facilities.scout or 1) or 1
 		local rules = _FacilityScoutPolicyLogic:BuildClientScoutRuleSnapshot(
 			level, lifecycle.scoutPreference or "BALANCED")
+		rules.paidRandomPolicy = _PaidRandomPolicyLogic:GetView(owner)
 		local wallet = resourceData.wallet or {}
 		-- The upgrade dialog compares gold and expedition level, so the scout-only read carries both.
 		---@type PlayerCoreDataComponent
 		local core = owner:GetComponent("script.PlayerCoreDataComponent")
 		local progression = core ~= nil and core:GetExpeditionProgression() or nil
 		local result = { scoutOnly = true, lifecycle = lifecycle, facilityRules = rules,
+			paidRandomPolicy = rules.paidRandomPolicy,
 			gold = resourceData.gold or 0,
 			expeditionLevel = progression ~= nil and (progression.level or 1) or 1,
 			wallet = { scout_ticket = wallet.scout_ticket or 0,
+				scout_ticket_free = wallet.scout_ticket_free or 0,
+				scout_instant_ticket_free = wallet.scout_instant_ticket_free or 0,
 				expedition_token = wallet.expedition_token or 0,
 				low_ore = wallet.low_ore or 0, high_ore = wallet.high_ore or 0,
 				rare_resource = wallet.rare_resource or 0,
@@ -318,6 +323,7 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 			return ""
 		end
 		local combatDetails = { schemaVersion = 1 }
+		facilityRules.paidRandomPolicy = _PaidRandomPolicyLogic:GetView(owner)
 		local projectedInventory = self:ProjectInventory(inventoryData)
 		local reductionCapBp = _CombatDefinitionRepositoryLogic:GetCombatInteger("DAMAGE_REDUCTION_CAP_BP")
 		local projectedCharacters = self:SupportProjectCharacterRoster({
@@ -348,6 +354,7 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 				completed = false, skipped = false, grantGeneration = 1, rewardGranted = false }),
 			inventory = projectedInventory, combatDetails = combatDetails,
 			facilityRules = facilityRules,
+			paidRandomPolicy = facilityRules.paidRandomPolicy,
 			pendingJobs = self:ProjectPendingJobs(pendingJobData.jobs or {}),
 			lifecycle = self:ProjectClinicQuotes(self:CopyValue(pendingJobData.lifecycle or {}), characterData.characters),
 		}

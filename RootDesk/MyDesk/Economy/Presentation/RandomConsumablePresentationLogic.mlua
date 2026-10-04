@@ -1,0 +1,50 @@
+@Logic
+script RandomConsumablePresentationLogic extends Logic
+	@ExecSpace("ClientOnly")
+	method boolean IsRestricted(table snapshot)
+		-- Split labels are shown only for an explicit restricted API result, not a pending lookup.
+		local policy = (snapshot or {}).paidRandomPolicy or (((snapshot or {}).facilityRules or {}).paidRandomPolicy or {})
+		return policy.state == "READY" and policy.paidAllowed == false
+	end
+	@ExecSpace("ClientOnly")
+	method boolean CanExplainRestriction(table snapshot, string itemId)
+		-- A held paid balance keeps the action reachable for explanation, never for a debit.
+		if not _PaidRandomConsumablePolicyLogic:RequiresPaidRandomPolicy(itemId) then return false end
+		local counts = _PaidRandomConsumablePolicyLogic:SnapshotCounts(snapshot, itemId)
+		return self:IsRestricted(snapshot) and counts.free < 1 and counts.paid > 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method void NotifyPolicy(table snapshot)
+		-- No local region inference and no nil/pending/error restriction notice.
+		if not self:IsRestricted(snapshot) then return end
+		_NoticePopupLogic:Show(_PresentationCopyCatalogLogic:Text("ui.random.restricted"), "PAID_RANDOM_POLICY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean NotifyBlocked(table snapshot, string itemId)
+		-- Returns before any RPC when only unusable paid stock is held.
+		if not self:CanExplainRestriction(snapshot, itemId) then return false end
+		self:NotifyPolicy(snapshot)
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean NotifyFailure(string code, table snapshot)
+		-- Late server refusals also use the modal notice rather than a footer error.
+		if code ~= "PAID_RANDOM_RESTRICTED" and code ~= "PAID_RANDOM_FREE_REQUIRED"
+			and code ~= "SCOUT_FREE_TICKET_REQUIRED" then return false end
+		self:NotifyPolicy({paidRandomPolicy={state="READY",paidAllowed=false}})
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method string CountsText(table snapshot, string itemId)
+		-- One item card exposes both balances without merging their saved identities.
+		local counts = _PaidRandomConsumablePolicyLogic:SnapshotCounts(snapshot, itemId)
+		if not self:IsRestricted(snapshot) then
+			return string.format(_PresentationCopyCatalogLogic:Text("ui.random.total_count"), counts.total)
+		end
+		return string.format(_PresentationCopyCatalogLogic:Text("ui.random.counts"), counts.free, counts.paid)
+	end
+end

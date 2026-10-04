@@ -352,6 +352,10 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		if context == nil then return true end
 		local temp = context.GetTemp()
 		if envelope.ok ~= true then
+			if _RandomConsumablePresentationLogic:NotifyFailure(envelope.code, context.GetSnapshot()) then
+				context.StatusText.Text = ""
+				return true
+			end
 			if operation == "MarketReleaseQuote" or operation == "ReleaseCharacter" then
 				context.ReleaseConfirmButton.Entity.Enable = true
 			end

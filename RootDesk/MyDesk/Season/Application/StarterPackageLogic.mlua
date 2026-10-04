@@ -18,7 +18,7 @@ script StarterPackageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table Claim(Entity owner, string templateId)
-		-- Commits the weapon and its claim flag together; failures retain the unclaimed entitlement.
+		-- Commit the weapon and claim flag together, then return the owner's regional shop view.
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		local core = owner:GetComponent("script.PlayerCoreDataComponent")
 		local work = _PersistenceUnitOfWorkLogic:Begin(owner, {
@@ -40,7 +40,7 @@ script StarterPackageLogic extends Logic
 		local snapshot = _CommerceEntitlementDomainLogic:BuildShopSnapshot(resources:CreateWorkingCopy(),
 			characters:GetData(), items, DateTime.UtcNow.Elapsed, data)
 		return { ok = snapshot.ok, code = snapshot.code,
-			payloadJson = _HttpService:JSONEncode({ shop = _CommerceShopPresentationLogic:BuildClientShopSnapshot(snapshot) }),
+			payloadJson = _HttpService:JSONEncode({ shop = _CommerceShopPresentationLogic:BuildClientShopSnapshot(snapshot, owner) }),
 			version = tonumber(tostring(resources:CreateWorkingCopy().dataVersion or 0)) or 0 }
 	end
 

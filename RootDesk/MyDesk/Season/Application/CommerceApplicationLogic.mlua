@@ -147,8 +147,9 @@ script CommerceApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildClientShopSnapshot(table snapshot)
-		return _CommerceShopPresentationLogic:BuildClientShopSnapshot(snapshot)
+	method table BuildClientShopSnapshot(table snapshot, Entity owner)
+		-- Every shop response carries its owner through the same server policy projection.
+		return _CommerceShopPresentationLogic:BuildClientShopSnapshot(snapshot, owner)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -175,7 +176,7 @@ script CommerceApplicationLogic extends Logic
 			characters:GetData(), inventory ~= nil and inventory:GetData() or nil, DateTime.UtcNow.Elapsed,
 			owner:GetComponent("script.PlayerCoreDataComponent"):GetData())
 		return { ok = snapshot.ok, code = snapshot.code,
-			payloadJson = _HttpService:JSONEncode({ shop = self:BuildClientShopSnapshot(snapshot) }),
+			payloadJson = _HttpService:JSONEncode({ shop = self:BuildClientShopSnapshot(snapshot, owner) }),
 			version = tonumber(tostring(resources:CreateWorkingCopy().dataVersion or 0)) or 0 }
 	end
 
@@ -222,7 +223,8 @@ script CommerceApplicationLogic extends Logic
 			end
 		else
 			result = _CommerceEntitlementDomainLogic:PurchaseShopProductState(resourceData, characterData,
-				inventoryData, productId, orderQuantity, clientActionId, DateTime.UtcNow.Elapsed)
+				inventoryData, productId, orderQuantity, clientActionId, DateTime.UtcNow.Elapsed,
+				_PaidRandomPolicyLogic:ShopBlockCode(owner, shopProduct))
 		end
 		if result.ok and result.mutated then
 			resources:ReplaceData(resourceData)
@@ -251,7 +253,7 @@ script CommerceApplicationLogic extends Logic
 			characters:GetData(), inventory ~= nil and inventory:GetData() or nil, DateTime.UtcNow.Elapsed,
 			owner:GetComponent("script.PlayerCoreDataComponent"):GetData())
 		return { ok = result.ok, code = result.code,
-			payloadJson = _HttpService:JSONEncode({ shop = self:BuildClientShopSnapshot(snapshot),
+			payloadJson = _HttpService:JSONEncode({ shop = self:BuildClientShopSnapshot(snapshot, owner),
 				result = self:BuildClientResult(result) }),
 			version = tonumber(tostring(resources:CreateWorkingCopy().dataVersion or 0)) or 0 }
 	end
@@ -401,7 +403,7 @@ script CommerceApplicationLogic extends Logic
 			local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 			local snapshot = _CommerceEntitlementDomainLogic:BuildShopSnapshot(resources:CreateWorkingCopy(),
 				characters:GetData(), inventory ~= nil and inventory:GetData() or nil, DateTime.UtcNow.Elapsed, coreData)
-			result.payloadJson = _HttpService:JSONEncode({ shop = self:BuildClientShopSnapshot(snapshot),
+			result.payloadJson = _HttpService:JSONEncode({ shop = self:BuildClientShopSnapshot(snapshot, owner),
 				result = self:BuildClientResult(result) })
 			result.version = tonumber(tostring(resources:GetData().dataVersion or 0)) or 0
 		end

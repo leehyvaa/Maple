@@ -170,6 +170,7 @@ script FacilityManagementUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OpenAllFacilities()
 		-- Returns from scout focus to the complete facility-management view.
+		_DimensionCrystalTooltipPresenterLogic:HideScoutTooltips()
 		self:SetOpenMode("ALL")
 		self:Refresh()
 	end
@@ -192,10 +193,18 @@ script FacilityManagementUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void HandleScoutSlotAction(integer slotIndex)
-		-- Starts an empty scout slot or claims that exact completed slot.
+		-- Starts/claims the exact slot; blocked paid jobs expose an explicit refund action.
 		local job = self.ScoutJobsBySlot ~= nil and self.ScoutJobsBySlot[slotIndex] or nil
 		if job == nil then
 			self:StartJob("SCOUT", tostring(slotIndex))
+			return
+		end
+		if _RandomConsumablePresentationLogic:IsRestricted(self.Snapshot) and not _ScoutTicketPolicyLogic:IsFreeJob(job) then
+			local bridge = self:GetBridge()
+			if bridge ~= nil then
+				_GameRequestBridgeFacilityLogic:RequestCancelLifecycleJob(bridge, job.jobId,
+					self:NewFacilityRequest("CancelLifecycleJob", "scout-cancel-"))
+			end
 			return
 		end
 		local ready = job.state == "READY"
@@ -222,8 +231,11 @@ script FacilityManagementUILogic extends Logic
 		if job == nil or job.state ~= "RUNNING" then
 			return
 		end
-		local wallet = self.Snapshot ~= nil and self.Snapshot.wallet or {}
-		if (wallet.scout_instant_ticket or 0) <= 0 then
+		if _RandomConsumablePresentationLogic:IsRestricted(self.Snapshot) and not _ScoutTicketPolicyLogic:IsFreeJob(job) then
+			_RandomConsumablePresentationLogic:NotifyPolicy(self.Snapshot)
+			return
+		end
+		if _PaidRandomConsumablePolicyLogic:Available(self.Snapshot, "scout_instant_ticket") <= 0 then
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.006")
 			return
 		end
@@ -291,6 +303,7 @@ script FacilityManagementUILogic extends Logic
 		context.ScoutSlotInstantEntities = self.ScoutSlotInstantEntities
 		context.ScoutSlotStatusEntities = self.ScoutSlotStatusEntities
 		context.GetSnapshot = function() return view.Snapshot end
+		context.GetScoutFailure = function() return view._T.scoutFailure end
 		context.GetOpenMode = function() return view.OpenMode end
 		context.ScreenRootEnabled = function() return view.ScreenRoot.Enable end
 		context.GetScoutJobsBySlot = function() return view.ScoutJobsBySlot end
@@ -560,6 +573,7 @@ script FacilityManagementUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void StartJob(string kind, string characterId)
 		-- Starts job and records its owned runtime state.
+		if kind == "SCOUT" and _RandomConsumablePresentationLogic:NotifyBlocked(self.Snapshot, "scout_ticket") then return end
 		if kind ~= "SCOUT" and characterId == "" then
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.028")
 			return
@@ -619,7 +633,8 @@ script FacilityManagementUILogic extends Logic
 		if bridge == nil then
 			return
 		end
-		if self.ActivePromotionJobId ~= "" and (wallet[acceleration.itemId or ""] or 0) >= (acceleration.itemAmount or 1) then
+		if self.ActivePromotionJobId ~= "" and _PaidRandomConsumablePolicyLogic:Available(self.Snapshot,
+			acceleration.itemId or "") >= (acceleration.itemAmount or 1) then
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.037")
 				.. self:FormatReduction(acceleration.reductionMs
 				or 0)
@@ -680,6 +695,8 @@ script FacilityManagementUILogic extends Logic
 				self.Snapshot.wallet = self.Snapshot.wallet or {}
 				self.Snapshot.wallet.scout_instant_ticket = instantSnapshot.scoutInstantTickets
 					or self.Snapshot.wallet.scout_instant_ticket
+				self.Snapshot.wallet.scout_instant_ticket_free = instantSnapshot.scoutInstantFreeTickets
+					or self.Snapshot.wallet.scout_instant_ticket_free
 			end
 			self:RebuildCharacterIds()
 			self:Render()
@@ -689,7 +706,14 @@ script FacilityManagementUILogic extends Logic
 			_UIPresentationEventBusLogic:Publish("TUTORIAL", "SIGNAL", "SCOUT_RECRUITED")
 		else
 			self.PendingInstantScoutJobId = ""
-			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.044") .. tostring(envelope.code)
+			if _RandomConsumablePresentationLogic:NotifyFailure(envelope.code, self.Snapshot) then
+				self.StatusText.Text = ""
+				self._T.scoutFailure = nil
+			else
+				self.StatusText.Text = _CharacterPersonalityDisplaySupportLogic:CodeMessage(envelope.code)
+				self._T.scoutFailure = self.StatusText.Text
+			end
+			self:RenderScoutSlots()
 		end
 	end
 
@@ -823,12 +847,23 @@ script FacilityManagementUILogic extends Logic
 			and _FacilityClinicUILogic:OwnsResult(operation, envelope)
 		if envelope.ok ~= true then
 			if clinicOwnsResult then _FacilityClinicUILogic:OnResult(false) end
+			if _RandomConsumablePresentationLogic:NotifyFailure(envelope.code, self.Snapshot) then
+				self.StatusText.Text = ""
+				self._T.scoutFailure = nil
+				if self.OpenMode == "SCOUT" then self:RenderScoutSlots() end
+				return
+			end
 			local failure = envelope.code == "FACILITY_POINTS_LOW"
 					and _PresentationCopyCatalogLogic:Text("ui.facility.points.low")
 					or envelope.code == "EXPEDITION_LEVEL_LOW"
 					and _PresentationCopyCatalogLogic:Text("ui.facility.expedition_level.low")
 					or (_PresentationCopyCatalogLogic:Text("ui.facility.045") .. tostring(envelope.code))
 			self.StatusText.Text = failure
+			if self.OpenMode == "SCOUT" then
+				self._T.scoutFailure = _CharacterPersonalityDisplaySupportLogic:CodeMessage(envelope.code)
+				self.StatusText.Text = self._T.scoutFailure
+				self:RenderScoutSlots()
+			end
 			if clinicOwnsResult then
 				_FacilityClinicUILogic:Text("FacilityDialog/Panel/Summary", self.StatusText.Text)
 			end
@@ -848,6 +883,7 @@ script FacilityManagementUILogic extends Logic
 		if operation == "ClaimLifecycleJob" then self.PendingScoutClaimJobId = "" end
 		if payload.scoutOnly == true and self.OpenMode ~= "SCOUT" then return end
 		self.Snapshot = payload
+		self._T.scoutFailure = nil
 		if operation == "GetLifecycle" then
 			self:ResolveScoutStarts(payload)
 			_FacilityClinicUILogic:RecoverSnapshot(envelope, payload)
@@ -893,8 +929,18 @@ script FacilityManagementUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnScoutPolicyChanged(UIPresentationEvent event)
+		-- Policy callbacks refresh through the same correlated read as the screen's refresh button.
+		if event.Topic == "COMMERCE" and event.Action == "POLICY_CHANGED"
+			and self.ScreenRoot.Enable then self:Refresh() end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ResetSession()
 		-- Invalidates pending presentation when screen ownership changes.
+		_DimensionCrystalTooltipPresenterLogic:HideScoutTooltips()
+		self._T.scoutFailure = nil
 		self._T.scoutStarts = {}
 		self.PendingScoutClaimJobId = ""
 		self._T.facilityRequests = {}

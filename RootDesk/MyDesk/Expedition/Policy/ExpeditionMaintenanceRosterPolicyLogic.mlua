@@ -522,6 +522,10 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method integer StackableCount(table snapshot, string itemId)
+		-- Paired consumables are one display row while their persisted balances remain separate.
+		if _PaidRandomConsumablePolicyLogic:IsPaid(itemId) then
+			return _PaidRandomConsumablePolicyLogic:SnapshotCounts(snapshot, itemId).total
+		end
 		-- Evaluates stackable count without presentation side effects.
 		local stackables = snapshot ~= nil and snapshot.inventory ~= nil and snapshot.inventory.stackables or nil
 		return stackables ~= nil and (stackables[itemId] or 0) or 0

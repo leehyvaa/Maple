@@ -384,6 +384,17 @@ script PendingJobSupportLogic extends Logic
 		if rule == nil then
 			return { ok = false, code = "JOB_KIND_INVALID", mutated = false }
 		end
+		local scoutCosts = nil
+		if kind == "SCOUT" and lifecycle.appliedOps[clientActionId] ~= true then
+			local policy = _PaidRandomPolicyLogic:GetView(pendingJobs.Entity)
+			local resourceData = resourcesHandle ~= nil and resourcesHandle:GetData() or nil
+			if resourceData == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+			local selected = _ScoutTicketPolicyLogic:SelectCost(resourceData.wallet, rule.costs, policy.paidAllowed)
+			if not selected.ok then
+				return { ok = false, code = selected.code, mutated = false }
+			end
+			scoutCosts = selected.costs
+		end
 		local result = _FacilityLogic:StartJob(lifecycle,
 			characters,
 			kind,
@@ -393,6 +404,7 @@ script PendingJobSupportLogic extends Logic
 		if not result.ok or result.duplicate then
 			return { ok = result.ok, code = result.code, mutated = false, lifecycle = lifecycle, job = result.job }
 		end
+		if scoutCosts ~= nil then result.job.costSnapshot = scoutCosts end
 		-- Each new job owns its full cost, even after the bounded start receipt expires.
 		-- This used to be three classify-then-charge blocks with three rollbacks; the ledger decides
 		-- routing and proves affordability across every store before it writes, so there is one
@@ -501,6 +513,9 @@ script PendingJobSupportLogic extends Logic
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
 		local requestedJob = lifecycle.jobs ~= nil and lifecycle.jobs[jobId] or nil
+		local policyCode = requestedJob ~= nil and requestedJob.kind == "SCOUT"
+			and _PaidRandomPolicyLogic:CheckScoutJob(ownerEntity, requestedJob, false) or "OK"
+		if policyCode ~= "OK" then return { ok = false, code = policyCode, mutated = false, lifecycle = lifecycle } end
 		local scoutClaimable = requestedJob ~= nil and requestedJob.kind == "SCOUT"
 				and (requestedJob.state == "READY"
 				or (requestedJob.state == "RUNNING"
@@ -831,12 +846,10 @@ script PendingJobSupportLogic extends Logic
 		if resourceData == nil or resourceData.wallet == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
-		if (resourceData.wallet[acceleration.itemId] or 0) < acceleration.itemAmount then
-			return { ok = false, code = "RESOURCE_LOW_" .. acceleration.itemId, mutated = false, job = job }
-		end
-		local cost = {}
-		cost[acceleration.itemId] = acceleration.itemAmount
-		local spent = resourcesHandle:SpendWalletOnce("promotion-speed-cost:" .. clientActionId, cost)
+		local cost = _PaidRandomConsumablePolicyLogic:SelectCost(resourceData.wallet,
+			acceleration.itemId, acceleration.itemAmount, true)
+		if not cost.ok then return {ok=false,code=cost.code,mutated=false,job=job} end
+		local spent = resourcesHandle:SpendWalletOnce("promotion-speed-cost:" .. clientActionId, cost.costs)
 		if not spent.ok then
 			return { ok = false, code = spent.code, mutated = false, job = job }
 		end
@@ -848,6 +861,7 @@ script PendingJobSupportLogic extends Logic
 			job.state = "READY"
 		end
 		job.promotionAcceleratorUses = (job.promotionAcceleratorUses or 0) + 1
+		job.promotionAcceleratorCostSnapshot = cost.costs
 		lifecycle.appliedOps[operationKey] = jobId
 		data.lifecycle = lifecycle
 		data.dataVersion = (data.dataVersion or 1) + 1

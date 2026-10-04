@@ -86,7 +86,7 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 		local rules = self:GetSkillRuleSnapshot(snapshot)
 		for _, option in ipairs(rules ~= nil and rules.engravingScrollOptions or {}) do
 			local payload = self:BuildEngravingActionPayload(snapshot, selectedCharacterId, selectedItemId, option)
-			if payload ~= nil and _ExpeditionMaintenanceRosterPolicyLogic:StackableCount(snapshot, option.itemId or "") > 0 then
+			if payload ~= nil and _PaidRandomConsumablePolicyLogic:Available(snapshot, option.itemId or "") > 0 then
 				return payload
 			end
 		end
@@ -274,7 +274,7 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 			local itemId = option.itemId or ""
 			local count = _ExpeditionMaintenanceRosterPolicyLogic:StackableCount(snapshot, itemId)
 			local actionPayload = self:BuildEngravingActionPayload(snapshot, selectedCharacterId, selectedItemId, option)
-			local usable = count > 0
+			local usable = _PaidRandomConsumablePolicyLogic:Available(snapshot, itemId) > 0
 			local disabledReason = ""
 			if not usable then
 				disabledReason = _PresentationCopyCatalogLogic:Text("ui.maintenance.060")
@@ -362,6 +362,10 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 	method integer OwnedCount(table snapshot, table entry)
 		-- Reads the balance from the source the display row names.
 		local itemId = entry.itemId or ""
+		if _PaidRandomConsumablePolicyLogic:IsFree(itemId) then return 0 end
+		if _PaidRandomConsumablePolicyLogic:IsPaid(itemId) then
+			return _PaidRandomConsumablePolicyLogic:SnapshotCounts(snapshot, itemId).total
+		end
 		if entry.quantitySource == "WALLET" then return (snapshot.wallet or {})[itemId] or 0 end
 		return _ExpeditionMaintenanceRosterPolicyLogic:StackableCount(snapshot, itemId)
 	end
@@ -438,6 +442,11 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 			end
 		end
 		self:DecorateGrowthSlots(catalog, slots)
+		for _, slot in ipairs(slots) do
+			if _PaidRandomConsumablePolicyLogic:IsPaid(slot.itemId) then
+				slot.detail = slot.detail .. "\n" .. _RandomConsumablePresentationLogic:CountsText(snapshot, slot.itemId)
+			end
+		end
 		local engravingSummaryText = _PresentationCopyCatalogLogic:Text("ui.maintenance.060")
 		if engraving ~= nil then
 			local kind = string.upper(engraving.kind or "LEGACY")

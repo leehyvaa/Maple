@@ -145,6 +145,26 @@ class PromotionAcceleratorDeadlineRegression(unittest.TestCase):
             assert(saveAttempts == 1)
         """)
 
+    def test_acceleration_allows_both_sources_and_free_first_rollback(self):
+        self.lua.execute('''
+            fixture(43200000)
+            _PaidRandomPolicyLogic.GetView=function() return {paidAllowed=false} end
+            local before=payloads()
+            assert(accelerate().ok)
+            assert(resources:GetData().wallet.promotion_speed_ticket==2)
+            fixture(43200000)
+            local d=resources:CreateWorkingCopy();d.wallet.promotion_speed_ticket_free=1
+            resources:ReplaceData(d);before=payloads()
+            saveFails=true
+            assert(accelerate().code=='SAVE_FAILED');assertUnchanged(before)
+            saveFails=false
+            assert(accelerate().ok)
+            assert(resources:GetData().wallet.promotion_speed_ticket_free==0)
+            assert(resources:GetData().wallet.promotion_speed_ticket==3)
+            assert(pending:GetData().lifecycle.jobs.JOB_1.promotionAcceleratorCostSnapshot.promotion_speed_ticket_free==1)
+            before=payloads();assert(accelerate().ok);assertUnchanged(before)
+        ''')
+
     def test_ticket_covers_longest_promotion(self):
         self.assertGreaterEqual(self.reduction, 43200000)
 
@@ -192,6 +212,8 @@ class PromotionAcceleratorDeadlineRegression(unittest.TestCase):
         """)
 
     def test_expired_facility_receipt_cannot_reuse_ticket_charge(self):
+        # Empty unrelated monster catalog; this scenario only exercises promotion receipt eviction.
+        self.lua.execute('_MonsterSkillCatalogLogic={Get=function() return nil end}')
         self.h.load_class("FacilityTrainingPolicyLogic", {"AssignInstructor"})
         self.h.load_class("FacilityJobDomainLogic", {"ClaimJob"})
         with (ROOT / "RootDesk/MyDesk/Data/Catalogs/LifecycleJobData.csv").open(

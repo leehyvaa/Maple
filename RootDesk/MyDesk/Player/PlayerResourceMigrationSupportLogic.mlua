@@ -49,7 +49,9 @@ script PlayerResourceMigrationSupportLogic extends Logic
 		data.wallet = data.wallet or defaults
 		for key, amount in pairs(defaults) do
 			if data.wallet[key] == nil then
-				data.wallet[key] = amount
+				-- New accounts receive the authored free starter tickets when the wallet is created.
+				-- Existing balances have no source proof: do not convert or duplicate their old tickets.
+				data.wallet[key] = key == "scout_ticket_free" and 0 or amount
 				changed = true
 			end
 		end

@@ -9,12 +9,13 @@ script MagicEngravingActionControllerLogic extends Logic
 			if statusText ~= nil then statusText.Text = _PresentationCopyCatalogLogic:Text("ui.engraving.select_equipment") end
 			return { handled = false }
 		end
-		local normalizedScroll = string.lower(scrollItemId or "")
+		local normalizedScroll = _PaidRandomConsumablePolicyLogic:BaseId(string.lower(scrollItemId or ""))
 		if normalizedScroll == "" then
 			if statusText ~= nil then statusText.Text = _PresentationCopyCatalogLogic:Text("ui.engraving.msg_pick_scroll_first") end
 			return { handled = false }
 		end
-		local scrollBalance = snapshot.inventory ~= nil and snapshot.inventory.stackables ~= nil and (snapshot.inventory.stackables[normalizedScroll] or 0) or 0
+		local scrollBalance = _PaidRandomConsumablePolicyLogic:Available(snapshot, normalizedScroll)
+		if _RandomConsumablePresentationLogic:NotifyBlocked(snapshot, normalizedScroll) then return {handled=false} end
 		if scrollBalance < 1 then
 			if statusText ~= nil then statusText.Text = _PresentationCopyCatalogLogic:Text("ui.engraving.scroll_low") end
 			return { handled = false }
@@ -59,7 +60,8 @@ script MagicEngravingActionControllerLogic extends Logic
 			return { handled = false }
 		end
 		local stoneId = "engraving_refine_stone"
-		local stoneBalance = snapshot.inventory ~= nil and snapshot.inventory.stackables ~= nil and (snapshot.inventory.stackables[stoneId] or 0) or 0
+		local stoneBalance = _PaidRandomConsumablePolicyLogic:Available(snapshot, stoneId)
+		if _RandomConsumablePresentationLogic:NotifyBlocked(snapshot, stoneId) then return {handled=false} end
 		if stoneBalance < 1 then
 			if statusText ~= nil then statusText.Text = _PresentationCopyCatalogLogic:Text("ui.engraving.stone_low") end
 			return { handled = false }

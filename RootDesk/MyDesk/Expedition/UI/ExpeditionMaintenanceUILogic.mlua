@@ -1277,6 +1277,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ToggleInheritanceBooster()
 		-- Updates client presentation state for toggle inheritance booster.
+		if not self.UseInheritanceBooster and _RandomConsumablePresentationLogic:NotifyBlocked(self.Snapshot, "inheritance_booster") then return end
 		local result = _ExpeditionMaintenanceGrowthPolicyLogic:ToggleInheritanceBooster(
 			self.Snapshot, self.UseInheritanceBooster)
 		if not result.ok then
@@ -1635,6 +1636,10 @@ script ExpeditionMaintenanceUILogic extends Logic
 				self._T.maintenanceLoading = false
 				self._T.maintenancePreview = false
 			end
+			if _RandomConsumablePresentationLogic:NotifyFailure(envelope.code, self.Snapshot) then
+				self.StatusText.Text = ""
+				return
+			end
 			if operation == "SwapEquipment" or operation == "DismantleEquipment" then
 				_ExpeditionMaintenanceInteractionSupportLogic:SupportCancelEquipmentConfirm("default")
 			end
@@ -1692,6 +1697,16 @@ script ExpeditionMaintenanceUILogic extends Logic
 			self.Bridge:RequestLoadCached(requestId, false)
 		end
 	end
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnRandomPolicyChanged(UIPresentationEvent event)
+		-- Reconcile through the owned Load request once any active editor or mutation has settled.
+		if event.Topic == "COMMERCE" and event.Action == "POLICY_CHANGED"
+			and isvalid(self.ScreenRoot) and self.ScreenRoot.Enable then
+			self._T.maintenanceNeedsReload = true
+		end
+	end
+
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnLocalizationChanged(UIPresentationEvent event)

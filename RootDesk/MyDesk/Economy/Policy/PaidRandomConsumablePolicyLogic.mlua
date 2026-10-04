@@ -1,0 +1,85 @@
+@Logic
+script PaidRandomConsumablePolicyLogic extends Logic
+	-- Persisted identity pairs, not tunable rewards. The existing ID remains paid/unknown.
+	property table FreeIds = {
+		scout_ticket = "scout_ticket_free",
+		scout_instant_ticket = "scout_instant_ticket_free",
+		promotion_speed_ticket = "promotion_speed_ticket_free",
+		inheritance_booster = "inheritance_booster_free",
+		engraving_scroll_chaos = "engraving_scroll_chaos_free",
+		engraving_refine_stone = "engraving_refine_stone_free"
+	}
+
+	method string BaseId(string itemId)
+		-- Preserve every unrelated item identity; only the explicit pairs are interchangeable in presentation.
+		for paidId, freeId in pairs(self.FreeIds) do
+			if itemId == freeId then return paidId end
+		end
+		return itemId or ""
+	end
+
+	method string FreeId(string itemId)
+		-- A free identity is proof of a gameplay-only grant and is never inferred from currency balance.
+		return self.FreeIds[self:BaseId(itemId)] or ""
+	end
+
+	method boolean IsFree(string itemId)
+		-- Unknown IDs never acquire a free classification.
+		return itemId ~= nil and itemId ~= "" and self:FreeId(itemId) == itemId
+	end
+
+	method boolean IsPaid(string itemId)
+		-- Existing tracked IDs include all old balances whose origin cannot be established.
+		return self.FreeIds[itemId or ""] ~= nil
+	end
+
+	method boolean RequiresPaidRandomPolicy(string itemId)
+		-- Time-only accelerators preserve their saved balances but are not a separate random purchase.
+		local base = self:BaseId(itemId)
+		return base == "scout_ticket" or base == "inheritance_booster"
+			or base == "engraving_scroll_chaos" or base == "engraving_refine_stone"
+	end
+
+	method table Counts(table balances, string itemId)
+		-- Read both balances without changing their persisted storage or double-counting a free identity.
+		local base = self:BaseId(itemId)
+		local paid = (balances or {})[base] or 0
+		local free = (balances or {})[self:FreeId(base)] or 0
+		return {paid=paid, free=free, total=paid+free}
+	end
+
+	method table SelectCost(table balances, string itemId, integer quantity, boolean paidAllowed)
+		-- Plan a free-first debit. A restricted request cannot silently fall back to paid stock.
+		local base = self:BaseId(itemId)
+		local freeId = self:FreeId(base)
+		if freeId == "" or quantity < 1 then return {ok=false,code="RANDOM_CONSUMABLE_INVALID"} end
+		local counts = self:Counts(balances, base)
+		local free = math.min(counts.free, quantity)
+		local paid = quantity-free
+		if paid > 0 and paidAllowed == false and self:RequiresPaidRandomPolicy(base) then
+			return {ok=false,code="PAID_RANDOM_FREE_REQUIRED"}
+		end
+		if paid > counts.paid then return {ok=false,code="RESOURCE_LOW_" .. base} end
+		local costs = {}
+		if free > 0 then costs[freeId] = free end
+		if paid > 0 then costs[base] = paid end
+		return {ok=true,code="OK",costs=costs,free=free,paid=paid}
+	end
+
+	method table SnapshotCounts(table snapshot, string itemId)
+		-- Clients see the same two physical balances that the server debits.
+		local base = self:BaseId(itemId)
+		local stackable = base == "engraving_scroll_chaos" or base == "engraving_refine_stone"
+		local balances = stackable and (((snapshot or {}).inventory or {}).stackables or {}) or ((snapshot or {}).wallet or {})
+		return self:Counts(balances, base)
+	end
+
+	method integer Available(table snapshot, string itemId)
+		-- Mirrors server eligibility for display; it never authorizes a mutation.
+		local counts = self:SnapshotCounts(snapshot, itemId)
+		if not self:RequiresPaidRandomPolicy(itemId) then return counts.total end
+		local policy = (snapshot or {}).paidRandomPolicy or (((snapshot or {}).facilityRules or {}).paidRandomPolicy or {})
+		local restricted = policy.state == "READY" and policy.paidAllowed == false
+		return counts.free + (not restricted and counts.paid or 0)
+	end
+end

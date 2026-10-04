@@ -399,6 +399,7 @@ script CharacterMetaApplicationLogic extends Logic
 				wingCosmetics = cosmetics.wingCosmeticOptions
 			},
 			scoutInstantTickets = refreshed.resourceData.wallet.scout_instant_ticket or 0,
+			scoutInstantFreeTickets = refreshed.resourceData.wallet.scout_instant_ticket_free or 0,
 			personalityDefinitions = _PersonalityPolicyLogic:GetClientProjectionMap() }
 	end
 
@@ -843,6 +844,7 @@ script CharacterMetaApplicationLogic extends Logic
 			else
 				local data = pending:CreateWorkingCopy()
 				local job = data ~= nil and data.lifecycle ~= nil and data.lifecycle.jobs[jobId] or nil
+				local scoutPolicyCode = _PaidRandomPolicyLogic:CheckScoutJob(owner, job, false)
 				if job == nil or job.kind ~= "SCOUT" then
 					code = "SCOUT_JOB_NOT_FOUND"
 				elseif job.state == "CLAIMED" then
@@ -850,6 +852,8 @@ script CharacterMetaApplicationLogic extends Logic
 					code = "OK"
 				elseif job.state ~= "RUNNING" and job.state ~= "READY" then
 					code = "SCOUT_JOB_STATE_INVALID"
+				elseif scoutPolicyCode ~= "OK" then
+					code = scoutPolicyCode
 				else
 					local capacity = _CharacterMetaDomainLogic:ValidateRosterCapacityData(characters:CreateWorkingCopy(), 1)
 					if not capacity.ok then
@@ -858,14 +862,17 @@ script CharacterMetaApplicationLogic extends Logic
 						local nowUtcMs = DateTime.UtcNow.Elapsed
 						-- A queued request may arrive after the wait ends but before READY is refreshed.
 						if job.state == "RUNNING" and nowUtcMs < job.completeAtUtcMs then
-							local spent = resources:SpendWalletOnce("scout-instant:" .. operationId,
-								{ scout_instant_ticket = 1 })
+							local cost = _PaidRandomConsumablePolicyLogic:SelectCost(resources:GetData().wallet,
+								"scout_instant_ticket", 1, true)
+							local spent = cost
+							if cost.ok then spent = resources:SpendWalletOnce("scout-instant:" .. operationId, cost.costs) end
 							if not spent.ok then
 								code = spent.code
 							elseif spent.mutated ~= true then
 								-- A retained cost receipt cannot finish another waiting job.
 								code = "OPERATION_ID_REUSED"
 							else
+								job.instantCostSnapshot = cost.costs
 								job.completeAtUtcMs = nowUtcMs
 								job.state = "READY"
 								job.version = (job.version or 1) + 1

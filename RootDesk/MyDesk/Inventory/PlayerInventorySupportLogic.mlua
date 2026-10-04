@@ -378,7 +378,7 @@ script PlayerInventorySupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildApplyEngravingRefine(table data, string itemInstanceId, integer socketIndex, boolean protectDowngrade, integer expectedVersion, string operationId)
+	method table BuildApplyEngravingRefine(table data, string itemInstanceId, integer socketIndex, boolean protectDowngrade, integer expectedVersion, string operationId, string consumableId)
 		-- Rerolls only the tier of an occupied socket. If protectDowngrade is true, never downgrades its existing tier.
 		if data == nil or data.stackables == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false, version = 0 }
@@ -400,7 +400,10 @@ script PlayerInventorySupportLogic extends Logic
 		if item.locked == true or self:HasPendingEngravingChoice(data, itemInstanceId) then
 			return { ok = false, code = "ITEM_LOCKED", mutated = false, version = data.dataVersion }
 		end
-		local stoneId = "engraving_refine_stone"
+		local stoneId = consumableId or "engraving_refine_stone"
+		if stoneId ~= "engraving_refine_stone" and stoneId ~= "engraving_refine_stone_free" then
+			return {ok=false,code="RANDOM_CONSUMABLE_INVALID",mutated=false}
+		end
 		if (data.stackables[stoneId] or 0) < 1 then
 			return { ok = false, code = "REFINE_STONE_LOW", mutated = false, version = data.dataVersion }
 		end
@@ -462,7 +465,7 @@ script PlayerInventorySupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildPrepareChaosEngraving(table data, string itemInstanceId, integer socketIndex, integer expectedVersion, string operationId)
+	method table BuildPrepareChaosEngraving(table data, string itemInstanceId, integer socketIndex, integer expectedVersion, string operationId, string consumableId)
 		if data == nil or data.stackables == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false, version = 0 }
 		end
@@ -492,7 +495,10 @@ script PlayerInventorySupportLogic extends Logic
 		if item.locked == true then
 			return { ok = false, code = "ITEM_LOCKED", mutated = false, version = data.dataVersion }
 		end
-		local scrollId = "engraving_scroll_chaos"
+		local scrollId = consumableId or "engraving_scroll_chaos"
+		if scrollId ~= "engraving_scroll_chaos" and scrollId ~= "engraving_scroll_chaos_free" then
+			return {ok=false,code="RANDOM_CONSUMABLE_INVALID",mutated=false}
+		end
 		if (data.stackables[scrollId] or 0) < 1 then
 			return { ok = false, code = "ENGRAVING_SCROLL_LOW", mutated = false, version = data.dataVersion }
 		end
@@ -532,6 +538,7 @@ script PlayerInventorySupportLogic extends Logic
 			itemInstanceId = itemInstanceId,
 			socketIndex = socketIndex,
 			prepareOperationId = operationId,
+			costSnapshot = { [scrollId] = 1 },
 			previousSocket = previous,
 			candidateSocket = candidate,
 			createdInventoryVersion = data.dataVersion

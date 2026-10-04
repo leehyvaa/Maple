@@ -258,6 +258,8 @@ script InventoryOperationCatalogLogic extends Logic
 	end
 
 	method string CanonicalEngravingScrollId(string itemId)
+		-- Free variants must never be folded into the legacy paid/unknown balance.
+		if _PaidRandomConsumablePolicyLogic:IsFree(itemId) then return itemId end
 		-- Maps retired engraving scroll identifiers to the sole active scroll.
 		if string.sub(itemId or "", 1, 17) == "engraving_scroll_" then return "engraving_scroll_chaos" end
 		return itemId
