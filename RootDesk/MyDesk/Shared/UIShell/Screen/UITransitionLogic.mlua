@@ -505,7 +505,12 @@ script UITransitionLogic extends Logic
 		local fade = self.CrossFade
 		local gate = fade ~= nil and fade.waitGate or nil
 		local timeoutAction = gate ~= nil and gate.timeoutAction or nil
-		if gate ~= nil and gate.pending() == true and type(timeoutAction) == "string" and self:HasRoute(timeoutAction) then
+		local recoveredGate = false
+		if gate ~= nil and gate.pending() == true and gate.recover ~= nil then
+			-- A registered screen may show its neutral loading shell while its authorization request continues.
+			recoveredGate = pcall(function() gate.recover() end)
+		end
+		if not recoveredGate and gate ~= nil and gate.pending() == true and type(timeoutAction) == "string" and self:HasRoute(timeoutAction) then
 			-- A privileged screen must never be revealed by ordinary loading-state recovery.
 			log_warning("DE-UI AUTH_GATE_RECOVER reason=" .. reason .. " action=" .. timeoutAction)
 			self:Request(timeoutAction, "")

@@ -57,6 +57,9 @@ script SlicedButtonPresentationLogic extends Logic
         if (self.FrozenEntities or {})[key] then return end
         local state = self.States[key]
         if state == nil then return end
+        -- A press tween captured the compensated scale. Stop it before changing coordinate
+        -- systems, or its next frame writes that obsolete scale back into the restored layout.
+        _UIMotionLogic:Cancel(entity)
         local rect = entity.UITransformComponent
         local sameX = math.abs(rect.RectSize.x - state.size.x * state.factor) < 0.01
         local sameY = math.abs(rect.RectSize.y - state.size.y * state.factor) < 0.01

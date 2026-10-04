@@ -263,6 +263,7 @@ script IllustratedLoadingLogic extends Logic
 	method void SetProgress(number value)
 		-- Keep loading artwork fixed; exclude this strip's transparent side margins from the ratio.
 		local ratio = math.max(0, math.min(1, value))
+		if self.Mode ~= "" then ratio = math.max(self.Progress, ratio) end
 		self.Progress = ratio
 		-- Reveal the fixed artwork instead of stretching its transparent margins with progress.
 		_UIViewportLayoutLogic:FitLoadingChrome()
@@ -407,7 +408,9 @@ script IllustratedLoadingLogic extends Logic
 			if self.Mode == "STARTUP" then
 				local ready = self.AssetsReady and self.ContentReady and self.UIWarmReady
 					and not _UITransitionStatusLogic:IsBusy("STANDARD") and not _UITransitionStatusLogic:IsBusy("STYLE")
-				self:SetProgress(self:AdvanceStartupProgress(delta, ready))
+				local nextProgress = self:AdvanceStartupProgress(delta, ready)
+				local layoutReady = nextProgress >= 1 and _UILargeScreenLayoutLogic:FreezeSessionLayout(false)
+				self:SetProgress(layoutReady and nextProgress or math.min(0.99,nextProgress))
 				if self.Progress < 1 then return end
 			else
 				self:SetProgress(math.min(0.95, self.VisibleElapsed / hold * 0.9) + (self.ContentReady and 0.03 or 0))

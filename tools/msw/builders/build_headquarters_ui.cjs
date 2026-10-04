@@ -10,13 +10,13 @@ const LEAGUE_ROW_COUNT = 12;
 
 const b = UIBuilder.read("ui/HeadquartersUI.ui");
 b.patchComponent("/", "MOD.Core.UIGroupComponent", {
-  // The global controller toggles ScreenRoot, so the group itself must stay
-  // active. DefaultType avoids treating the headquarters shell as an
-  // auto-open popup while preserving the exclusive-screen coordinator flow.
-  DefaultShow: true,
+  // The external HeadquartersUILogic keeps the group hidden throughout bootstrap.
+  // Its Open route activates it only after startup loading has begun.
+  DefaultShow: false,
   GroupOrder: 12,
   GroupType: 1,
 });
+b.patch("/", { enable: false });
 
 function text(path, value, options = {}) {
   const size = options.size || 26;

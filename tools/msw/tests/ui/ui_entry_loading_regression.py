@@ -9,6 +9,54 @@ from mlua_test_harness import create_harness
 
 
 class EntryLoadingRegression(unittest.TestCase):
+    def test_headquarters_group_stays_closed_until_loading_then_home_navigation(self):
+        self.h.load_class("HeadquartersUILogic", {"InitializeGroupVisibility", "Open"})
+        self.h.load_class("UIScreenCoordinatorLogic", {"OnUpdate"})
+        self.lua.execute("""
+            local home,settings={Enable=true},{Enable=true}
+            local activated,covered=false,false
+            local group=setmetatable({GetChildByName=function(_,name)
+                return name=='ScreenRoot' and home or settings
+            end},{__newindex=function(_,key,value)
+                assert(key=='Enable')
+                if value then
+                    assert(covered and not settings.Enable,
+                        'group became visible before loading covered startup')
+                end
+                activated=value
+            end})
+            _EntityService={GetEntityByPath=function(_,path)
+                assert(path=='/ui/HeadquartersUI'); return group
+            end}
+            local view=_HeadquartersUILogic
+            view:InitializeGroupVisibility()
+            assert(not activated and not home.Enable and not settings.Enable)
+            view.ScreenRoot=home
+            view.EnsureInitialized=function()end
+            view.Navigate=function()end
+            view.RefreshFeatures=function()end
+            view.RefreshResourceHud=function()end
+            view.RefreshLeague=function()end
+            _HeadquartersEnergyPurchaseUILogic={Close=function()end}
+            _HeadquartersLifecycleSupportLogic={ScheduleEntryWarmup=function()end}
+            _UIScreenStateLogic={Ready=true}
+            _IllustratedLoadingLogic={Begin=function(_,mode)
+                assert(mode=='STARTUP' and not activated)
+                covered=true
+            end}
+            local coordinator=_UIScreenCoordinatorLogic
+            coordinator.StartupPending=true
+            coordinator.Route=function(_,action)
+                assert(action=='OPEN_PRODUCT_HOME' and covered)
+                view:Open('HOME')
+            end
+            coordinator:OnUpdate(0.016)
+            assert(activated and home.Enable and not settings.Enable)
+            -- Settings remains available for later normal navigation.
+            settings.Enable=true
+            assert(settings.Enable)
+        """)
+
     def setUp(self):
         self.h = create_harness()
         self.lua = self.h.lua

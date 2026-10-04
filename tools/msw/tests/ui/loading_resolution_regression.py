@@ -279,6 +279,7 @@ class LoadingResolutionRegression(unittest.TestCase):
             'AdvanceInitialLoadingLayout', 'StopLoadingLayout'})
         self.lua = self.h.lua
         self.lua.execute('''
+            _BGMStateLogic={SetLoadingMode=function()end}
             function DataRef(id) return {DataId=id} end
             function Vector2(x,y) return {x=x,y=y} end
             PreloadResultStatus={Success=1,Failure=2}
@@ -327,6 +328,29 @@ class LoadingResolutionRegression(unittest.TestCase):
                 _UILogic.ScreenWidth=width;_UILogic.ScreenHeight=height
                 a:TickArtworkResolution(delta or 0.2,width,height)
             end
+        ''')
+
+    def test_progress_does_not_rebound_after_a_later_lower_update(self):
+        self.lua.execute('''
+            a.Mode='STARTUP';a.Progress=0
+            a:SetProgress(0.99);a:SetProgress(0.96)
+            assert(a.Progress==0.99 and a.Percent.Text=='99%')
+            a:SetProgress(1);a:SetProgress(0.98)
+            assert(a.Progress==1 and a.Percent.Text=='100%')
+        ''')
+
+    def test_startup_stays_at_99_until_final_layout_is_ready(self):
+        self.lua.execute('''
+            a.Mode='STARTUP';a.Elapsed=3.99;a.VisibleElapsed=3.99;a.Progress=0.95
+            a.AssetsReady=true;a.ContentReady=true;a.UIWarmReady=true
+            a.TickStartupWarmup=function()end;a.TickArtworkResolution=function()end
+            local ready=false
+            _UILargeScreenLayoutLogic={FreezeSessionLayout=function()return ready end}
+            _UIViewportLayoutLogic.InitialLayoutPending=false
+            a:OnUpdate(0.02)
+            assert(a.Progress==0.99 and not a.Revealing)
+            ready=true;a:OnUpdate(0.02)
+            assert(a.Progress==1 and a.Revealing)
         ''')
 
     def test_lower_resolution_preference_hysteresis_and_minimized_window(self):

@@ -407,7 +407,22 @@ script HeadquartersUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void InitializeGroupVisibility()
+		-- Keep the whole group hidden until navigation opens HOME behind the startup loading cover.
+		local group = _EntityService:GetEntityByPath("/ui/HeadquartersUI")
+		if not isvalid(group) then return end
+		group.Enable = false
+		for _, name in ipairs({"ScreenRoot", "SettingsRoot"}) do
+			local surface = group:GetChildByName(name)
+			if isvalid(surface) then surface.Enable = false end
+		end
+		log("DE-UI HQ_GROUP_READY groupHidden=true surfacesHidden=true")
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
+		-- Bootstrap must not reveal the group before the coordinator starts illustrated loading.
+		self:InitializeGroupVisibility()
 		-- UI-BINDING-APPLY:BEGIN
 		-- The view owns its properties; the resolver only returns UUID-backed references.
 		local bindings = _HeadquartersUIViewBindingLogic:Resolve()
@@ -547,6 +562,8 @@ script HeadquartersUILogic extends Logic
 		self:EnsureInitialized()
 		-- A purchase popup left open before navigating away must not reappear on return.
 		_HeadquartersEnergyPurchaseUILogic:Close("HQ_OPEN")
+		local group = _EntityService:GetEntityByPath("/ui/HeadquartersUI")
+		if isvalid(group) then group.Enable = true end
 		self.ScreenRoot.Enable = true
 		-- Establish the visit before issuing reads, including any synchronous response path.
 		self:Navigate(screenId, "CONTENT", false)
@@ -1247,8 +1264,7 @@ script HeadquartersUILogic extends Logic
 			return
 		end
 		if operation == "GetPriority2Features" then
-			_FeatureClientLogic:ApplySnapshot(result.flags or {}, result.adminAuthorized == true, result.consoleAuthorized == true)
-			_FeatureClientLogic:MarkVerified(result.verified == true)
+			_FeatureClientLogic:ApplyAccessSnapshot(result)
 			_HeadquartersLifecycleSupportLogic:ApplyFeatureVisibility("default")
 			return
 		end
