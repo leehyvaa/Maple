@@ -22,7 +22,11 @@ class BGMGrowthRouteRegression(unittest.TestCase):
             assert(music:ResolveState('OPEN_LEVEL_UP_SUMMARY', 'SKILL_CHOICE') == 'RESULT')
             assert(music:ResolveState('SHOW_EXPEDITION_LEVEL_UP', 'SKILL_CHOICE') == 'RESULT')
             assert(music:ResolveState('OPEN_REWARD_SUMMARY', 'REWARD_SUMMARY') == 'RESULT')
-            assert(music:ResolveState('OPEN_APPEARANCE', 'APPEARANCE') == 'MANAGEMENT')
+            assert(music:ResolveState('OPEN_APPEARANCE', 'APPEARANCE') == 'APPEARANCE')
+            music.CurrentState = 'APPEARANCE'
+            assert(music:ResolveState('OPEN_MEMBER_DETAIL', 'MEMBER_DETAIL') == 'MANAGEMENT')
+            assert(music:ResolveState('OPEN_MANAGEMENT', 'MANAGEMENT') == 'MANAGEMENT')
+            music.CurrentState = 'MANAGEMENT'
             assert(music:ResolveState('OPEN_RULE_CODEX', 'RULE_CODEX') == 'MANAGEMENT')
             assert(#warnings == 0)
             local applied = {}

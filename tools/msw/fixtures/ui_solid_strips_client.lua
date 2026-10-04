@@ -6,7 +6,6 @@ local border = sprite.Border
 assert(border.x == 0 and border.y == 0 and border.z == 0 and border.w == 0)
 log("SOLID_RESOURCE_LOADED width=64 height=64 border=0")
 local paths = {
-    "/ui/CharacterDetailUI/ScreenRoot/PersonalityTooltip/Divider",
     "/ui/CombatReportUI/ScreenRoot/SafeArea/Window/MemberList/ItemTemplate/DamageBar",
     "/ui/CombatReportUI/ScreenRoot/SafeArea/Window/MemberList/ItemTemplate/DamageBar/Fill",
     "/ui/CombatReportUI/ScreenRoot/SafeArea/Window/MemberList/ItemTemplate/SupportBar",
@@ -32,7 +31,6 @@ local paths = {
     "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/SquadAnalysis/Stat5/Bar/Fill",
     "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/SquadAnalysis/Stat6/Bar",
     "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/SquadAnalysis/Stat6/Bar/Fill",
-    "/ui/ExpeditionMaintenanceUI/ScreenRoot/SkillTooltip/Divider",
     "/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/CharacterTab/AvatarPanel/LoyaltyBar",
     "/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/CharacterTab/AvatarPanel/LoyaltyBar/Fill",
     "/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/Gallery/Filter0/Selected",
@@ -51,15 +49,7 @@ local paths = {
     "/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/TabBar/InstructorTabButton/Selected",
     "/ui/ExpeditionPresentationUI/SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame/GridSurface/PartyHPTemplate/MPBar",
     "/ui/ExpeditionPresentationUI/SafeArea/NodeScreen/BattlePanel/PlacementBoardRoot/BoardFrame/GridSurface/PartyHPTemplate/MPBar/Fill",
-    "/ui/FacilityManagementUI/ScreenRoot/Window/Clinic/Slot1/ThemeDivider",
-    "/ui/FacilityManagementUI/ScreenRoot/Window/Clinic/Slot2/ThemeDivider",
-    "/ui/FacilityManagementUI/ScreenRoot/Window/Clinic/Slot3/ThemeDivider",
-    "/ui/FacilityManagementUI/ScreenRoot/Window/Clinic/Slot4/ThemeDivider",
-    "/ui/FacilityManagementUI/ScreenRoot/Window/Clinic/Slot5/ThemeDivider",
-    "/ui/FacilityManagementUI/ScreenRoot/Window/ScoutFocusPanel/ThemeDivider",
     "/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/HOME/FacilityPanel/Divider",
-    "/ui/HeadquartersUI/ScreenRoot/Window/CrystalTooltip/Accent",
-    "/ui/LeagueMatchSettlementUI/ScreenRoot/Window/PlayerSummary/BreakdownPanel/Divider",
     "/ui/ManualExplorationUI/ScreenRoot/ActivityRoot/MiniGamePopup/MiningPanel/Gauge",
     "/ui/ManualExplorationUI/ScreenRoot/ActivityRoot/MiniGamePopup/MiningPanel/Gauge/Inset",
     "/ui/ManualExplorationUI/ScreenRoot/ActivityRoot/MiniGamePopup/ProgressTrack",
@@ -90,7 +80,6 @@ local paths = {
     "/ui/PopupGroup/PopupBack/PopupPanel/deco_line",
     "/ui/QuestAchievementUI/ScreenRoot/SafeArea/Window/AchievementTab/Selected",
     "/ui/QuestAchievementUI/ScreenRoot/SafeArea/Window/QuestTab/Selected",
-    "/ui/ShopUI/ScreenRoot/Window/HeaderBar/CrystalTooltip/Accent",
     "/ui/SkillChoiceUI/ScreenRoot/Window/GrowthStats/Radar/Grid1_0",
     "/ui/SkillChoiceUI/ScreenRoot/Window/GrowthStats/Radar/Grid1_1",
     "/ui/SkillChoiceUI/ScreenRoot/Window/GrowthStats/Radar/Grid1_2",
@@ -120,6 +109,21 @@ local paths = {
     "/ui/SkillMasteryUI/Window/RowContainer/Row5/ExpBarBg",
     "/ui/SkillMasteryUI/Window/RowContainer/Row5/ExpBarBg/ExpBarFill",
 }
+-- Tooltip/panel dividers keep the tapered de-blue-divider art; only tab/selection indicators are flat.
+local tapered = "6a379e281f664c8992b6cac142b2e798"
+local keptDividers = {
+    "/ui/CharacterDetailUI/ScreenRoot/PersonalityTooltip/Divider",
+    "/ui/ExpeditionMaintenanceUI/ScreenRoot/SkillTooltip/Divider",
+    "/ui/FacilityManagementUI/ScreenRoot/Window/Clinic/Slot1/ThemeDivider",
+    "/ui/FacilityManagementUI/ScreenRoot/Window/Clinic/Slot2/ThemeDivider",
+    "/ui/FacilityManagementUI/ScreenRoot/Window/Clinic/Slot3/ThemeDivider",
+    "/ui/FacilityManagementUI/ScreenRoot/Window/Clinic/Slot4/ThemeDivider",
+    "/ui/FacilityManagementUI/ScreenRoot/Window/Clinic/Slot5/ThemeDivider",
+    "/ui/FacilityManagementUI/ScreenRoot/Window/ScoutFocusPanel/ThemeDivider",
+    "/ui/HeadquartersUI/ScreenRoot/Window/CrystalTooltip/Accent",
+    "/ui/LeagueMatchSettlementUI/ScreenRoot/Window/PlayerSummary/BreakdownPanel/Divider",
+    "/ui/ShopUI/ScreenRoot/Window/HeaderBar/CrystalTooltip/Accent",
+}
 local failures = 0
 for _, path in ipairs(paths) do
     local e = _EntityService:GetEntityByPath(path)
@@ -128,4 +132,10 @@ for _, path in ipairs(paths) do
         and e.SpriteGUIRendererComponent.PreserveSprite == PreserveSpriteType.None
     if not ok then failures = failures + 1; log_error("SOLID_STRIP_MISSING " .. path) end
 end
-log("SOLID_STRIPS_ALL_DONE checks=" .. tostring(#paths) .. " failures=" .. tostring(failures))
+for _, path in ipairs(keptDividers) do
+    local e = _EntityService:GetEntityByPath(path)
+    if not (isvalid(e) and e.SpriteGUIRendererComponent.ImageRUID.DataId == tapered) then
+        failures = failures + 1; log_error("TAPERED_DIVIDER_CHANGED " .. path)
+    end
+end
+log("SOLID_STRIPS_ALL_DONE checks=" .. tostring(#paths + #keptDividers) .. " failures=" .. tostring(failures))

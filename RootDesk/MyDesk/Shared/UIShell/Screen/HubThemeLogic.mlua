@@ -32,6 +32,13 @@ script HubThemeLogic extends Logic
     end
 
     @ExecSpace("ClientOnly")
+    method boolean UsesDungeonSkin(string groupName)
+        -- The wood skin is retired for growth screens: level-up and skill choice open right after
+        -- a dungeon settlement but always keep the blue-sky hub skin.
+        return self.DungeonContext and groupName ~= "SkillChoiceUI"
+    end
+
+    @ExecSpace("ClientOnly")
     method Color ReadColor(table value)
         -- Convert serialized UI colors to native Color values.
         return Color(value.r, value.g, value.b, value.a)
@@ -57,10 +64,11 @@ script HubThemeLogic extends Logic
         if self.Groups == nil then self.Groups = _HubThemeCatalogLogic:GetGroups() end
         _SlicedButtonPresentationLogic:InstallSharedGroups(self.Groups)
         for _, group in ipairs(self.Groups) do
+            local dungeon = self:UsesDungeonSkin(group.name)
             for _, row in ipairs(group.rows) do
                 local entity = _EntityService:GetEntityByPath(row.p)
                 if not isvalid(entity) then continue end
-                local style = self.DungeonContext and row.old or row.hub
+                local style = dungeon and row.old or row.hub
                 local rect = entity.UITransformComponent
                 if style.u ~= nil and rect ~= nil then
                     local u = style.u

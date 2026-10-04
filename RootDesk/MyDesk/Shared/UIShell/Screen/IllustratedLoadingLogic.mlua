@@ -200,6 +200,8 @@ script IllustratedLoadingLogic extends Logic
 		end
 		self.Elapsed = 0
 		self.VisibleElapsed = 0
+		-- Monotonic progress belongs to this loading ticket, not the previous completed overlay.
+		self.Progress = 0
 		self.FadeElapsed = 0
 		self.FinishStartedAt = -1
 		self.FinishStartProgress = 0
@@ -240,7 +242,7 @@ script IllustratedLoadingLogic extends Logic
 			log("DE-LOADING ARTWORK_READY tier=" .. self.ArtworkTier .. " ruid=" .. artworkRuid)
 		end)
 		log("DE-LOADING BEGIN mode=" .. mode .. " theme=" .. self.Theme .. " pool=" .. self.TipPool
-			.. " tip=" .. self.TipKey .. " ticket=" .. ticket)
+			.. " tip=" .. self.TipKey .. " ticket=" .. ticket .. " progress=" .. tostring(self.Progress))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -267,10 +269,12 @@ script IllustratedLoadingLogic extends Logic
 		self.Progress = ratio
 		-- Reveal the fixed artwork instead of stretching its transparent margins with progress.
 		_UIViewportLayoutLogic:FitLoadingChrome()
-		self.Bar.FillAmount = ratio
+		local fill = ratio
 		if self.Bar.ImageRUID.DataId == _PresentationAssetCatalogLogic:GetRuid("UI.LOADING.CHROME") then
-			self.Bar.FillAmount = (100 + 1972 * ratio) / 2172
+			fill = (100 + 1972 * ratio) / 2172
 		end
+		-- Resolve artwork compensation before publishing; native lookups can expose an intermediate frame.
+		self.Bar.FillAmount = fill
 		self.Bar.Entity.Enable = ratio > 0
 		self.Percent.Text = tostring(math.floor(ratio * 100)) .. "%"
 	end

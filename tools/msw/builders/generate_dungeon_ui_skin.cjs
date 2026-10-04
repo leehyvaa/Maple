@@ -24,6 +24,7 @@ const THEME_ORDER = ["forest", "snow", "ruins", "lava", "canyon"];
 // FILL_* roles only recolor the existing sprite from the theme palette; CLEAR hides the sprite.
 const MANUAL = "/ui/ManualExplorationUI/ScreenRoot/Window";
 const PARTY = "/ui/PartyStatusHudUI/ScreenRoot/PlayerPartyRoot";
+const ENCOUNTER = "/ui/ManualExplorationUI/ScreenRoot/EncounterRoot/Window";
 const BINDINGS = [
   [`${MANUAL}`, "FILL_PAGE"],
   [`${MANUAL}/LargeScreenSurface`, "FILL_PAGE"],
@@ -67,6 +68,13 @@ const BINDINGS = [
   [`${MANUAL}/Journal/Title`, null, "TEXT_GOLD"],
   [`${MANUAL}/Journal/RowTemplate`, null, "TEXT"],
   [`${MANUAL}/Journal/Latest`, "BTN_SECONDARY", "TEXT_ON_SECONDARY"],
+  // Rival-squad encounter: the retired wood popup takes the dungeon panel; attack/cooperate/retreat map to danger/primary/secondary.
+  [`${ENCOUNTER}`, "PANEL"],
+  [`${ENCOUNTER}/Title`, null, "TEXT_GOLD"],
+  [`${ENCOUNTER}/Body`, null, "TEXT"],
+  [`${ENCOUNTER}/AttackButton`, "BTN_DANGER", "TEXT_ON_DANGER"],
+  [`${ENCOUNTER}/CooperateButton`, "BTN_PRIMARY", "TEXT_ON_PRIMARY"],
+  [`${ENCOUNTER}/RetreatButton`, "BTN_SECONDARY", "TEXT_ON_SECONDARY"],
   // Party rail: the root sprite is only enabled on the exploration map; member cards are skinned by
   // PartyStatusHudUILogic.ApplyCardSkin because combat replay keeps them transparent.
   [`${PARTY}`, "PANEL"],

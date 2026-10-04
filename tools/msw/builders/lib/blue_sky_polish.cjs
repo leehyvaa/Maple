@@ -81,9 +81,12 @@ function polish(b,name){
  if(name==='SkillShowcaseUI')b.patchComponent('ScreenRoot/Stage/FeedbackHint',T,{FontColor:{r:.36,g:.47,b:.62,a:1}});
  // SkillLoadoutUI geometry is authored by patch_skill_loadout_blue_soft.cjs.
  if(name==='SkillChoiceUI'){
-  b.patch('ScreenRoot/Window/GrowthLevel',{pos:[-440,345],rect_size:[260,64]});
-  // The level reel sits on the blue header band, so the generic navy body text vanished there (2026-10-03).
-  for(const n of ['Current','Next'])b.patchComponent('ScreenRoot/Window/GrowthLevel/'+n,T,{FontColor:{r:1,g:1,b:1,a:1}});
+  // The level reel sits on the navy LevelBadge atop the portrait arch (patch_skill_choice_growth_stage.cjs);
+  // the generic navy body text would vanish on it, so the reel stays white.
+  b.patch('ScreenRoot/Window/GrowthLevel',{pos:[-440,211],rect_size:[180,60]});
+  for(const n of ['Current','Next'])b.patchComponent('ScreenRoot/Window/GrowthLevel/'+n,T,{FontColor:{r:1,g:1,b:1,a:1},FontSize:40,FontStyle:1});
+  // The member name rides the blue NameRibbon sibling, which the ancestor-based ink rule cannot see.
+  b.patchComponent('ScreenRoot/Window/GrowthPortrait/Name',T,{FontColor:{r:1,g:1,b:1,a:1}});
  }
  if(name==='OperatorCommandConsoleUI'){
   for(const n of ['CommandInput','ExecuteButton']){const p='ScreenRoot/SafeArea/Window/'+n,u=b.getComponent(p,U);b.patch(p,{pos:[u.anchoredPosition.x,273]});}
