@@ -168,7 +168,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	property ButtonComponent UseActionButton = "482491cf-b1af-49ab-a6c3-a0a087348ef0"
 
-	property integer SelectedGrowthSlotIndex = 1
+	property integer SelectedGrowthSlotIndex = 0
 
 	property table GrowthSlotDtos = nil
 
@@ -659,6 +659,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 			setSelectedGrowthSlotIndex = function(value) self.SelectedGrowthSlotIndex = value end,
 			selectEquipmentCategory = function(slot) self:SelectEquipmentCategory(slot) end,
 			selectTab = function(tab) self:SelectTab(tab) end,
+			clearBrowseSelection = function() self:ClearBrowseSelection() end,
 			closeButton = self.CloseButton,
 			equipButton = self.EquipButton,
 			unequipButton = self.UnequipButton,
@@ -666,8 +667,26 @@ script ExpeditionMaintenanceUILogic extends Logic
 			growthItemsTabButton = self.GrowthItemsTabButton,
 			characterRail = self.CharacterRail,
 			equipmentTitleText = self.EquipmentTitleText,
-			engravingButton = self.EngravingButton
+			engravingButton = self.EngravingButton,
+			dismantleButton = self.DismantleButton
 		}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearBrowseSelection()
+		-- New gallery/warehouse visits start empty, including queued detail fills and old item identities.
+		_UIProgressiveFillLogic:Cancel("MANAGEMENT_GALLERY")
+		self.SelectedCharacterId = ""
+		self.CharacterIndex = 0
+		self.SelectedItemId = ""
+		self.SelectedGrowthSlotIndex = 0
+		self.GrowthSlotDtos = nil
+		self._T.characterRenderedSnapshot = nil
+		self._T.characterRenderedId = nil
+		_MaintenanceDetailLayoutLogic:SetQuickContentVisible(false)
+		_ExpeditionMaintenancePresenterLogic:ApplyGrowthItemDetailCard(self:BuildGrowthItemDetailPresenterView(), nil)
+		_WarehousePresentationLogic:RenderEquipmentDetail()
+		log("DE-MAINT BROWSE_SELECTION_CLEARED tab=" .. tostring(self.CurrentTab))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -728,6 +747,9 @@ script ExpeditionMaintenanceUILogic extends Logic
 		_SupportDiagnosticLogic:ObserveTab("MANAGEMENT",tab)
 		-- Preserve the previous management or warehouse visit before changing its contents.
 		_UIScreenHistoryLogic:CaptureCurrent()
+		if tab ~= self.CurrentTab and _UIScreenStateLogic.CurrentScreen == "MANAGEMENT" then
+			self:ClearBrowseSelection()
+		end
 		if _MaintenanceDetailLayoutLogic.Mode == "GALLERY" and (tab == "CHARACTER" or tab == "INSTRUCTOR") then
 			if self.CurrentTab~=tab then _MaintenanceDetailLayoutLogic:ArmGalleryReveal(tab=="INSTRUCTOR") end
 			self.CurrentTab=tab
@@ -1101,7 +1123,8 @@ script ExpeditionMaintenanceUILogic extends Logic
 		if target == self.StorageCategory then return end
 		_ExpeditionMaintenanceGridPresenterLogic:PrepareStorageReveal()
 		self.StorageCategory = target
-		self.SelectedGrowthSlotIndex = 1
+		self.SelectedGrowthSlotIndex = 0
+		self.GrowthSlotDtos = nil
 		self:Render()
 	end
 
@@ -1127,10 +1150,10 @@ script ExpeditionMaintenanceUILogic extends Logic
 		local previousIndex = self.SelectedGrowthSlotIndex
 		local slots = self.GrowthSlotDtos ~= nil and self.GrowthSlotDtos.slots or nil
 		local total = slots ~= nil and #slots or 0
-		self.SelectedGrowthSlotIndex = total > 0 and math.max(1, math.min(index, total)) or 1
-		if self.GrowthSlotDtos == nil then
+		if index < 1 or index > total then
 			return
 		end
+		self.SelectedGrowthSlotIndex = index
 		self.GrowthSlotDtos.selectedSlotIndex = self.SelectedGrowthSlotIndex
 		_ExpeditionMaintenanceGridPresenterLogic:SupportRefreshGrowthGrid( previousIndex, self.SelectedGrowthSlotIndex)
 		local selectedSlot = slots ~= nil and slots[self.SelectedGrowthSlotIndex] or nil
@@ -1738,9 +1761,11 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SelectEquipmentCategory(string slot)
+		-- Keep an explicit selection only within its category; never select the first/equipped item.
 		local category = slot ~= "" and slot or "WEAPON"
 		if self.EquipmentBrowseSlot ~= category then
 			_ExpeditionMaintenanceGridPresenterLogic:PrepareEquipmentReveal()
+			self.SelectedItemId = ""
 		end
 		local ids = self.ItemIdsBySlot ~= nil and self.ItemIdsBySlot[category] or {}
 		self.EquipmentBrowseSlot = category
@@ -1749,12 +1774,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 		local selectedItem = self.Snapshot ~= nil and self.Snapshot.inventory ~= nil
 			and self.Snapshot.inventory.items ~= nil and self.Snapshot.inventory.items[self.SelectedItemId] or nil
 		if selectedItem == nil or selectedItem.slot ~= category then
-			local equippedField = category == "WEAPON" and "weapon" or (category == "ARMOR" and "armor" or "accessory")
-			local slots = self.Snapshot ~= nil and self.Snapshot.inventory ~= nil
-				and self.Snapshot.inventory.equippedByCharacter ~= nil
-				and self.Snapshot.inventory.equippedByCharacter[self.SelectedCharacterId] or nil
-			local equippedId = slots ~= nil and (slots[equippedField] or "") or ""
-			self.SelectedItemId = equippedId ~= "" and equippedId or (ids[1] or "")
+			self.SelectedItemId = ""
 		end
 		if #ids == 0 then
 			self.SelectedItemId = ""

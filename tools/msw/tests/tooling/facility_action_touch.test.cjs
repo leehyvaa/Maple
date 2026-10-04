@@ -42,8 +42,9 @@ test("facility actions keep touch size gaps containment identities and virtual r
   for (let i = 1; i <= 3; i++) {
     const slot = `${S}/Slot${i}`;
     const a = rect(slot + "/ActionButton"), z = rect(slot + "/InstantButton");
-    assert.equal(z.x[0] - a.x[1], 16);
-    assert.equal(rect(slot + "/StatusText").y[0] - a.y[1], 38);
+    assert.deepEqual(z.x, a.x);
+    assert.deepEqual(a.x, [-150,150]);
+    assert.equal(rect(slot + "/StatusText").y[0] - a.y[1], 5);
     for (const name of ["ActionButton", "InstantButton"]) {
       const child = rect(slot + "/" + name);
       assert.ok(child.x[0] >= -193 + 16 && child.x[1] <= 193 - 16);

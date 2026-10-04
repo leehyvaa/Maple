@@ -30,33 +30,49 @@ script RecruitRevealContentPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table ScoutPalette()
+		-- Scout bands in order take the shared item palette: grey, green, blue, purple (85~90 is the top band).
+		return { "COMMON", "RARE", "EPIC", "LEGENDARY" }
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsHero(table reveal)
+		-- Hero members (every unique-skill stage fixed per hero) will carry a hero id; none can be recruited yet.
+		return tostring(reveal.heroId or "") ~= ""
+	end
+
+	@ExecSpace("ClientOnly")
 	method integer BandIndex(table reveal, table bands)
-		-- A server-resolved band wins; otherwise the potential is placed in the published scout band table.
+		-- Heroes sit one band above every scout band. Others take the server-resolved band, else their potential
+		-- placed in the published scout band table.
+		local scoutBands = #self:ScoutPalette()
+		if self:IsHero(reveal) then return scoutBands + 1 end
 		local explicit = math.floor(tonumber(reveal.bandIndex) or 0)
-		if explicit >= 1 then return explicit end
+		if explicit >= 1 then return math.min(explicit, scoutBands) end
 		local potential = tonumber(reveal.potential) or 0
 		local resolved = 1
 		for position, band in ipairs(bands or {}) do
 			if potential >= (tonumber(band.potentialMin) or 0) then resolved = position end
 		end
-		return resolved
+		return math.min(resolved, scoutBands)
 	end
 
 	@ExecSpace("ClientOnly")
 	method string BandId(table reveal, table bands, integer index)
-		-- Ribbon wording key for the band; the five scout bands keep their stable identifiers.
+		-- Ribbon wording key: HERO for heroes, otherwise the band's stable scout identifier.
+		if self:IsHero(reveal) then return "HERO" end
 		if tostring(reveal.bandId or "") ~= "" then return string.upper(reveal.bandId) end
 		local band = (bands or {})[index]
 		if band ~= nil and tostring(band.bandId or "") ~= "" then return string.upper(band.bandId) end
-		local fallback = { "LOW", "MID", "HIGH", "RARE", "LEGEND" }
+		local fallback = { "LOW", "MID", "HIGH", "RARE" }
 		return fallback[math.max(1, math.min(#fallback, index))]
 	end
 
 	@ExecSpace("ClientOnly")
 	method Color BandColor(integer index)
-		-- Band colours follow the shared item palette: grey, green, blue, purple, gold.
-		local palette = { "COMMON", "RARE", "EPIC", "LEGENDARY", "ULTIMATE" }
-		local key = palette[math.max(1, math.min(#palette, index))]
+		-- Scout bands use the shared item palette (grey, green, blue, purple); the hero band above them is orange.
+		local palette = self:ScoutPalette()
+		local key = index > #palette and "ULTIMATE" or palette[math.max(1, index)]
 		return Color.FromHexCode(_ItemGradePresentationLogic:GradeColorHex(key))
 	end
 

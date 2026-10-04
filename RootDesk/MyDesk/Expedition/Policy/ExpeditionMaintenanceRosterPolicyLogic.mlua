@@ -11,16 +11,14 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 			end
 		end
 		table.sort(characterIds)
-		local characterIndex = 1
+		local characterIndex = 0
 		for index, characterId in ipairs(characterIds) do
 			if characterId == selectedCharacterId then
 				characterIndex = index
 				break
 			end
 		end
-		if #characterIds > 0 then
-			selectedCharacterId = characterIds[characterIndex]
-		end
+		selectedCharacterId = characterIndex > 0 and characterIds[characterIndex] or ""
 		local itemIdsBySlot = { WEAPON = {}, ARMOR = {}, ACCESSORY = {} }
 		local inventory = snapshot ~= nil and snapshot.inventory or nil
 		for itemId, item in pairs(inventory ~= nil and inventory.items or {}) do
@@ -43,20 +41,12 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 			end)
 		end
 		local selected = inventory ~= nil and inventory.items ~= nil and inventory.items[selectedItemId] or nil
-		if selected ~= nil and itemIdsBySlot[selected.slot] ~= nil then
+		if selected ~= nil and selected.kind == "EQUIPMENT" and itemIdsBySlot[selected.slot] ~= nil then
 			selectedSlot = selected.slot
-		elseif #itemIdsBySlot.WEAPON > 0 then
-			selectedSlot = "WEAPON"
-			selectedItemId = itemIdsBySlot.WEAPON[1]
-		elseif #itemIdsBySlot.ARMOR > 0 then
-			selectedSlot = "ARMOR"
-			selectedItemId = itemIdsBySlot.ARMOR[1]
-		elseif #itemIdsBySlot.ACCESSORY > 0 then
-			selectedSlot = "ACCESSORY"
-			selectedItemId = itemIdsBySlot.ACCESSORY[1]
 		else
 			selectedItemId = ""
 		end
+		if itemIdsBySlot[selectedSlot] == nil then selectedSlot = "WEAPON" end
 		return { characterIds = characterIds, characterIndex = characterIndex,
 			selectedCharacterId = selectedCharacterId, selectedItemId = selectedItemId,
 			selectedSlot = selectedSlot, itemIdsBySlot = itemIdsBySlot }

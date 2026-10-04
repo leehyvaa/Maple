@@ -50,14 +50,17 @@ script WarehousePresentationLogic extends Logic
 		-- Routes a warehouse tab pick through the installed screen commands and setters.
 		local ctx = self.Context
 		self.PickerOpen = false
-		if category == "WEAPON" or category == "ARMOR" or category == "ACCESSORY" then
+		local equipment = category == "WEAPON" or category == "ARMOR" or category == "ACCESSORY"
+		local current = ctx.getCurrentTab() == "EQUIPMENT" and ctx.getEquipmentBrowseSlot() or ctx.getStorageCategory()
+		if not self:IsWarehouse() or current ~= category then ctx.clearBrowseSelection() end
+		if equipment then
 			ctx.selectEquipmentCategory(category)
 			ctx.selectTab("EQUIPMENT")
 		else
 			if ctx.getStorageCategory() ~= category then
 				_ExpeditionMaintenanceGridPresenterLogic:PrepareStorageReveal()
 				ctx.setStorageCategory(category)
-				ctx.setSelectedGrowthSlotIndex(1)
+				ctx.setSelectedGrowthSlotIndex(0)
 			end
 			ctx.selectTab("GROWTH_ITEMS")
 		end
@@ -181,6 +184,9 @@ script WarehousePresentationLogic extends Logic
 		local inventory = snapshot ~= nil and snapshot.inventory or {}
 		local item = inventory.items ~= nil and inventory.items[selectedItemId] or nil
 		local root = self:Control("EquipmentTab/CurrentPanel")
+		root.Enable = true
+		root:GetChildByName("Title").Enable = item ~= nil
+		root:GetChildByName("EquipmentText").Enable = false
 		local icon = root:GetChildByName("ItemIcon")
 		icon.Enable = item ~= nil
 		if item ~= nil then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(_ExpeditionMaintenanceRosterPolicyLogic:EquipmentIconRuid(item)) end
@@ -197,14 +203,14 @@ script WarehousePresentationLogic extends Logic
 		badge.SpriteGUIRendererComponent.Color = attackType == "PHYSICAL" and Color(0.72,0.19,0.17,1) or Color(0.1686,0.2118,0.3137,1)
 		root:GetChildByName("EquipmentLevel").TextGUIRendererComponent.Text = item ~= nil and ("Lv."..tostring(item.equipmentLevel or item.minLevel or 1)) or ""
 		-- With nothing selected (empty category) the level chip, stat scroll and engraving rows drew as an empty
-		-- skeleton under the title; only the title stays.
+		-- skeleton under the title; only the white background stays.
 		root:GetChildByName("EquipmentLevel").Enable = item ~= nil
 		root:GetChildByName("StatsScroll").Enable = item ~= nil
 		for index=1,3 do root:GetChildByName("Engraving"..tostring(index)).Enable = item ~= nil end
 		badge:GetChildByName("Label").TextGUIRendererComponent.Text = attackType == "PHYSICAL" and "P" or "M"
 		badge:GetChildByName("Tooltip").Enable = false
 		badge:GetChildByName("Tooltip"):GetChildByName("Label").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(attackType == "PHYSICAL" and "ui.warehouse.attack_physical_help" or "ui.warehouse.attack_magic_help")
-		ctx.equipmentTitleText.Text = item ~= nil and _ExpeditionMaintenanceRosterPolicyLogic:EquipmentDisplayName(item) or _PresentationCopyCatalogLogic:Text("ui.maintenance.133")
+		ctx.equipmentTitleText.Text = item ~= nil and _ExpeditionMaintenanceRosterPolicyLogic:EquipmentDisplayName(item) or ""
 		local body = root:GetChildByName("StatsScroll"):GetChildByName("Body")
 		local lines = self:EquipmentStatLines(item)
 		local optimization = _EquipmentOptimizationPresenterLogic:Describe(snapshot, item)
@@ -223,6 +229,8 @@ script WarehousePresentationLogic extends Logic
 		ctx.equipButton.Entity.Enable = false
 		ctx.unequipButton.Entity.Enable = false
 		ctx.engravingButton.Enable = item ~= nil
+		ctx.engravingButton.Entity.Enable = item ~= nil
+		if isvalid(ctx.dismantleButton) then ctx.dismantleButton.Entity.Enable = item ~= nil end
 		log("DE-WAREHOUSE DETAIL item="..selectedItemId.." lines="..tostring(#lines).." sockets=3 owner="..ownerName)
 	end
 

@@ -75,11 +75,11 @@ script MaintenanceDetailLayoutLogic extends Logic
 		self.Connections = {}
 		local dim=self:Control("DetailDim")
 		table.insert(self.Connections,{entity=dim,connection=dim:ConnectEvent(ButtonClickEvent,function() self:Back() end)})
-		for i=1,4 do
+		for i=1,2 do
 			local index=i
 			local e=self:Control("Gallery/SortMenu/Option"..tostring(i-1))
 			table.insert(self.Connections,{entity=e,connection=e:ConnectEvent(ButtonClickEvent,function()
-				if self.SortIndex==index then self.Ascending=not self.Ascending else self.SortIndex=index; self.Ascending=index==2 end
+				if self.SortIndex==index then self.Ascending=not self.Ascending else self.SortIndex=index; self.Ascending=false end
 				self.Page=1; self:Control("Gallery/SortMenu").Enable=false; self:Render()
 			end)})
 		end
@@ -119,9 +119,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 			["Gallery/Footer/Next"] = function() self:CyclePage(1) end,
 			["Gallery/Empty/Reset"] = function() if #(self:GetContext("maintenance").GetCharacterIds() or {})==0 then _UIScreenStateLogic:Navigate("OPEN_SCOUT","") else self.Filter = "ALL"; self.Page = 1; self:Render() end end,
 			["Gallery/Sort"] = function() local menu=self:Control("Gallery/SortMenu"); menu.Enable=not menu.Enable; _UILogic:SetSiblingIndex(menu.UITransformComponent,1000000) end,
-			["Gallery/Quick/Detail"] = function() self:NavigateDetail("OVERVIEW") end,
-			["Gallery/Quick/Personality"] = function() self:NavigateDetail("RECORD") end,
-			["Gallery/Quick/Appearance"] = function() _UIScreenStateLogic:Navigate("OPEN_APPEARANCE", self:GetContext("maintenance").GetSelectedCharacterId()) end
+			["Gallery/Quick/Detail"] = function() self:NavigateDetail("OVERVIEW") end
 		}
 		for path, action in pairs(actions) do
 			local e = self:Control(path)
@@ -139,11 +137,11 @@ script MaintenanceDetailLayoutLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SelectCard(integer index)
-		-- A second tap on the selected card opens its detail without changing roster order.
+		-- Cards only select a member; the quick panel's Detail button owns detail navigation.
 		local character = (self.Members or {})[index]
 		if character == nil then return end
 		local view = self:GetContext("maintenance")
-		if character.characterId == view.GetSelectedCharacterId() then self:NavigateDetail("OVERVIEW"); return end
+		if character.characterId == view.GetSelectedCharacterId() then return end
 		view.SelectCharacter(character.characterId)
 		log("DE-MAINT GALLERY_SELECTED character=" .. character.characterId)
 	end
@@ -160,10 +158,12 @@ script MaintenanceDetailLayoutLogic extends Logic
 				or (self.Filter == "AVAILABLE" and not retired and not character.runLocked and not injured)
 				or (self.Filter == "INJURED" and not retired and injured) then table.insert(list, character) end
 		end
-		local key = ({"level", "displayName", "promotion", "loyalty"})[self.SortIndex]
+		-- Roster order offers level and loyalty only.
+		if self.SortIndex ~= 1 and self.SortIndex ~= 2 then self.SortIndex = 1 end
+		local key = ({"level", "loyalty"})[self.SortIndex]
 		table.sort(list,function(a,b)
-			local av = a[key] or (key == "displayName" and "" or 0)
-			local bv = b[key] or (key == "displayName" and "" or 0)
+			local av = a[key] or 0
+			local bv = b[key] or 0
 			if av == bv then return a.characterId < b.characterId end
 			if self.Ascending then return av < bv end
 			return av > bv
@@ -263,21 +263,14 @@ script MaintenanceDetailLayoutLogic extends Logic
 		local gridCanvas = self:Control("Gallery/RosterGrid").CanvasGroupComponent
 		if gridCanvas ~= nil then gridCanvas.GroupAlpha = 1 end
 		local character = self:SelectedCharacter()
-		local quick = self:Control("Gallery/Quick")
-		quick.Enable = character ~= nil
-		if character ~= nil then
-			_UIProgressiveFillLogic:Stage("MANAGEMENT_GALLERY", quick, function() self:RenderQuickPanel() end)
-			_UIProgressiveFillLogic:WaitFor("MANAGEMENT_GALLERY", quick, self:Control("Gallery/Quick/Avatar"))
-			-- The panel is staged before the grid mounts its cells; it appears with the first card instead.
-			_UIProgressiveFillLogic:RevealWithFirst("MANAGEMENT_GALLERY", quick)
-		end
-		self:Control("Gallery/Quick/Appearance").ButtonComponent.Enable=character~=nil and not character.retired and #self.Members>0
-		self:Control("Gallery/Quick/Personality").ButtonComponent.Enable=#self.Members>0
+		self:SetQuickContentVisible(character ~= nil)
+		if character ~= nil then self:RenderQuickPanel() end
+		self:Control("Gallery/Quick/Appearance").Enable=false
+		self:Control("Gallery/Quick/Personality").Enable=false
 			self:Control("Gallery/Empty/Reset").TextGUIRendererComponent.Text = #(view.GetCharacterIds() or {}) == 0
 				and _PresentationCopyCatalogLogic:Text("ui.facility.058") or _PresentationCopyCatalogLogic:Text("ui.maintenance.detail.reset_filter")
 			self:Control("Gallery/Count/Label").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.member_count"), { tostring(#(view.GetCharacterIds() or {})), tostring(_CharacterDetailUILogic.Snapshot ~= nil and (_CharacterDetailUILogic.Snapshot.rosterCapacity or "-") or "-") })
-			local sortKeys = {"ui.maintenance.detail.sort_level","ui.maintenance.detail.sort_name",
-				"ui.maintenance.detail.sort_promotion","ui.maintenance.detail.sort_loyalty"}
+			local sortKeys = {"ui.maintenance.detail.sort_level","ui.maintenance.detail.sort_loyalty"}
 			self:Control("Gallery/Sort").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(sortKeys[self.SortIndex])
 				.. (self.Ascending and " ↑" or " ↓")
 		self.Rendering = false
@@ -366,6 +359,22 @@ script MaintenanceDetailLayoutLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void SetQuickContentVisible(boolean selected)
+		-- Keep the white frame in place; selection owns only its text, avatar, graph and action.
+		local quick = self:Control("Gallery/Quick")
+		quick.Enable = true
+		if quick.CanvasGroupComponent ~= nil then quick.CanvasGroupComponent.GroupAlpha = 1 end
+		for _, name in ipairs({"Avatar", "Name", "Info", "AbilityRating", "Radar", "Detail"}) do
+			self:Control("Gallery/Quick/" .. name).Enable = selected
+		end
+		self:Control("Gallery/Quick/Detail").ButtonComponent.Enable = selected
+		if not selected then
+			self:Control("Gallery/Quick/Name").TextGUIRendererComponent.Text = ""
+			self:Control("Gallery/Quick/Info").TextGUIRendererComponent.Text = ""
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void RenderQuickPanel()
 		-- Fills the selected member's quick panel, including its avatar, from the latest selection.
 		local view = self:GetContext("maintenance")
@@ -373,12 +382,22 @@ script MaintenanceDetailLayoutLogic extends Logic
 		_CharacterAbilityStarPresenterLogic:Render(self:Control("Gallery/Quick/AbilityRating"), character)
 		if character == nil then return end
 		local dto = _ExpeditionMaintenanceRosterPolicyLogic:BuildMainView(view.GetSnapshot(),view.GetSelectedCharacterId(),view.GetSelectedItemId(),view.GetCharacterIds(),view.GetCharacterIndex()) or {radarStats=character.stats,appearance=character.appearance,personalityName=_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.retired_member")}
-		self:Control("Gallery/Quick/Name").TextGUIRendererComponent.Text = view.CharacterDisplayName(character)
+		self:Control("Gallery/Quick/Name").TextGUIRendererComponent.Text = _ExpeditionMaintenanceRosterPolicyLogic:CharacterFullDisplayName(character)
 		self:Control("Gallery/Quick/Info").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.quick_info"), { tostring(character.level or 1) })
-		self:Control("Gallery/Quick/Personality").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.personality_line"), { dto.personalityName or _PresentationCopyCatalogLogic:Text("ui.maintenance.profile.personality_none") })
 		local stats = dto.radarStats or {}
-		self:Control("Gallery/Quick/Stats").TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:FormatLegacy(_PresentationCopyCatalogLogic:Text("ui.maintenance.detail.stats_grid"), { tostring(stats.str or 0), tostring(stats.agi or 0), tostring(stats.int or 0), tostring(stats.vit or 0), tostring(stats.sense or 0), tostring(stats.luck or 0) })
+		local radar = self:Control("Gallery/Quick/Radar")
+		local maximum = math.max(1, dto.radarScaleMax or 20)
+		_ExpeditionMaintenancePresenterLogic:RenderRadarSurface(radar, stats, maximum)
+		for index, key in ipairs({"str", "agi", "int", "vit", "sense", "luck"}) do
+			radar:GetChildByName("Axis" .. tostring(index), false).TextGUIRendererComponent.Text =
+				_ClientDisplaySettingsLogic:StatLabel(key) .. " " .. tostring(math.floor(tonumber(stats[key]) or 0))
+		end
+		radar:GetChildByName("ScaleLabel", false).TextGUIRendererComponent.Text =
+			_PresentationCopyCatalogLogic:Text("ui.maintenance.profile.radar_scale_prefix") .. tostring(maximum)
+			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.profile.radar_scale_suffix")
 		if dto.appearance ~= nil then _AvatarAppearanceUILogic:ApplyVisible(self:Control("Gallery/Quick/Avatar"),dto.appearance) end
+		log("DE-MAINT QUICK_PROFILE character=" .. tostring(character.characterId)
+			.. " customName=" .. tostring(character.nameSource == "CUSTOM") .. " radarScale=" .. tostring(maximum))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -456,6 +475,7 @@ script MaintenanceDetailLayoutLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void PrepareShell(boolean detail)
 		if not detail then self:ArmGalleryReveal(false) end
+		if not detail then self:SetQuickContentVisible(false) end
 		-- Stage visibility and sibling order before the screen root can become visible.
 		local view = self:GetContext("maintenance")
 		local window = self:Control("Gallery").Parent

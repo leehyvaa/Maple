@@ -1,9 +1,9 @@
 "use strict";
-// New-member reveal overlay (2026-10-03). Two comparable intros share one screen: an enlistment envelope
-// whose top strip the player tears open, and a medieval door that knocks three times and is pulled open by
-// its ring handle. Both end in a light burst, a signed contract on the left and the member profile on the
-// right (star rating, stat hexagon, personality, unique and general skills).
-// Art: the 22 `recruit-*` parts plus blue-sky skins in Docs/Assets/HomeBlueSoftVolumeAssets.json (group D3vBO).
+// New-member reveal overlay (2026-10-03). An enlistment envelope flies in and the player tears its top strip
+// open; light bursts out, then a signed contract lands on the left and the member profile on the right
+// (star rating, stat hexagon, personality, unique and general skills). The door intro that was compared with
+// it was dropped on 2026-10-04; this builder deletes its entities and the comparison chip from older files.
+// Art: the 17 `recruit-*` parts plus blue-sky skins in Docs/Assets/HomeBlueSoftVolumeAssets.json (group D3vBO).
 // RecruitRevealUILogic owns all motion; this file only authors the resting layout. Idempotent.
 // Usage: node tools/msw/builders/build_recruit_reveal_ui.cjs
 const fs = require("node:fs");
@@ -105,20 +105,8 @@ b.empty(`${E}/Scraps`, { rect_size: [800, 520] });
 for (let i = 1; i <= 6; i += 1) art(`${E}/Scraps/Scrap${i}`, "recruit-paper-scrap", { pos: [0, 236], rect_size: [44, 44], alpha: 0 });
 touchSurface(`${E}/TearTouch`, [0, 30], [1000, 640]);
 art(`${E}/Hand`, "recruit-hand-hint", { pos: [-304, 196], rect_size: [150, 150], alpha: 0 });
-
-// ---- Intro: door (scaled to 0.8 at runtime) -------------------------------------------------------
-const D = "ScreenRoot/Intro/Door";
-b.empty(D, { pos: [0, -20], rect_size: [760, 960] });
-canvas(D);
-fans(`${D}/Rays`, [0, -60], 1024);
-art(`${D}/Light`, "recruit-door-light", { pos: [0, -60], rect_size: [440, 720] });
-// The leaf hinges on its left edge: pivot (0, 0.5) so a width squash folds it onto the hinge.
-art(`${D}/Leaf`, "recruit-door-leaf", { pivot: [0, 0.5], pos: [-220, -60], rect_size: [440, 720] });
-art(`${D}/Leaf/Handle`, "recruit-door-handle", { pos: [152, -108], rect_size: [160, 160] });
-art(`${D}/Frame`, "recruit-door-frame", { rect_size: [760, 960] });
-art(`${D}/Gap`, "recruit-door-gap-glow", { pos: [0, -410], rect_size: [520, 96], alpha: 0 });
-touchSurface(`${D}/HandleTouch`, [0, -60], [600, 800]);
-art(`${D}/Hand`, "recruit-hand-hint", { pos: [198, -246], rect_size: [150, 150], alpha: 0 });
+// Retired door intro and its comparison chip; upserts never delete, so older files drop them here.
+for (const retired of ["ScreenRoot/Intro/Door", "ScreenRoot/StyleChip"]) if (b.find(retired)) b.remove(retired);
 
 b.empty("ScreenRoot/Intro/HeadlineGroup", { pos: [0, 452], rect_size: [1000, 90] });
 canvas("ScreenRoot/Intro/HeadlineGroup");
@@ -228,8 +216,7 @@ b.basicParticle(`${R}/Particle`, {
   particle_size: 1.4, particle_count: 1.4,
 });
 
-// Comparison and skip controls sit above both intros; the logic hides them once light bursts out.
-button("ScreenRoot/StyleChip", "button-secondary-safe", [700, 352], [380, 88], 24);
+// The skip control sits above the intro; the logic hides it once light bursts out.
 button("ScreenRoot/Skip", "button-secondary-safe", [800, -470], [220, 88], 26);
 b.sprite("ScreenRoot/ScreenFlash", { rect_size: [7680, 4320], image_ruid: SQUARE, sprite_type: 1, color: { r: 1, g: 1, b: 1, a: 0 }, raycast: false });
 
@@ -241,14 +228,13 @@ b.write(FILE, {
       ScreenRoot: "ScreenRoot", Dim: "ScreenRoot/Dim", Intro: "ScreenRoot/Intro", Envelope: E,
       EnvelopeTrail: `${E}/Trail`, EnvelopeRays: `${E}/Rays`, EnvelopeLeak: `${E}/Leak`, EnvelopeTorn: `${E}/Torn`,
       EnvelopeStrip: `${E}/Strip`, EnvelopeCurl: `${E}/Curl`, EnvelopeSeal: `${E}/Seal`, EnvelopeScraps: `${E}/Scraps`,
-      TearTouch: `${E}/TearTouch`, EnvelopeHand: `${E}/Hand`, Door: D, DoorRays: `${D}/Rays`, DoorLight: `${D}/Light`,
-      DoorLeaf: `${D}/Leaf`, DoorGap: `${D}/Gap`, HandleTouch: `${D}/HandleTouch`, DoorHand: `${D}/Hand`,
+      TearTouch: `${E}/TearTouch`, EnvelopeHand: `${E}/Hand`,
       HeadlineGroup: "ScreenRoot/Intro/HeadlineGroup", HeadlineText: "ScreenRoot/Intro/HeadlineGroup/Headline",
       PromptGroup: "ScreenRoot/Intro/PromptGroup", PromptText: "ScreenRoot/Intro/PromptGroup/Prompt",
       Reveal: R, Burst: `${R}/Burst`, Contract: C, Avatar: `${C}/Portrait/Avatar`, Ribbon: `${C}/Ribbon`, Lines: `${C}/Lines`,
       Signature: `${C}/Signature`, Stamp: `${C}/Stamp`, Info: I, Rating: `${I}/Rating`, Radar: `${I}/Radar`,
       Confirm: `${R}/Confirm`, HintGroup: `${R}/HintGroup`, HintText: `${R}/HintGroup/Hint`, Particle: `${R}/Particle`,
-      StyleChip: "ScreenRoot/StyleChip", Skip: "ScreenRoot/Skip", ScreenFlash: "ScreenRoot/ScreenFlash",
+      Skip: "ScreenRoot/Skip", ScreenFlash: "ScreenRoot/ScreenFlash",
     },
   },
 });

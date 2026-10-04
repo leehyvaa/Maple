@@ -6,7 +6,7 @@ const X = "MOD.Core.UITransformComponent", T = "MOD.Core.TextGUIRendererComponen
 
 function apply(b) {
   // A dedicated band above Content keeps the guide clear of the 88-high first row.
-  patch(b, `${D}/Guide`, { anchor: "top-center", pivot: [0.5, 1], pos: [-235, 52], rect_size: [930, 44] });
+  patch(b, `${D}/Guide`, { anchor: "top-center", pivot: [0.5, 1], pos: [-235, 54], rect_size: [930, 44] });
   for (let i = 1; i <= 5; i++) {
     const p = `${D}/Dungeon${i}Button`, t = b.getComponent(p, X);
     const sx = Math.abs(t.UIScale.x), sy = Math.abs(t.UIScale.y);
@@ -30,6 +30,9 @@ function apply(b) {
   for (let i = 1; i <= 12; i++) patch(b, `${info}/Monster${i}`, {
     pos: [-156 + ((i - 1) % 4) * 104, 62 - Math.floor((i - 1) / 4) * 58], rect_size: [84, 52],
   });
+  for(const name of ['Boss',...Array.from({length:12},(_,i)=>'Monster'+(i+1))]) {
+    b.patchComponent(`${info}/${name}`,'MOD.Core.SpriteGUIRendererComponent',{Type:0,PreserveSprite:1});
+  }
   patch(b, `${info}/Description`, { pos: [0, -148], rect_size: [414, 108] });
   b.patchComponent(`${info}/Description`, T, { BestFit: true, MinSize: 18, MaxSize: 22, Overflow: 1 });
   patch(b, `${info}/EditDifficultyButton`, { anchor: "bottom-center", pivot: [0.5, 0],

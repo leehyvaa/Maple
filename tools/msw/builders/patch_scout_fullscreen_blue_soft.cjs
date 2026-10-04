@@ -22,8 +22,8 @@ const navy = { r: 0.12, g: 0.2, b: 0.35, a: 1 }, slate = { r: 0.28, g: 0.38, b: 
 const unit = { x: 1, y: 1, z: 1 };
 // Potential bands from common to rare.
 const BAND_COLORS = ["#8FA3BF", "#5CC48E", "#4C9BE8", "#A879E8", "#F2B33D"];
-// Item catalog icons for the two scout tickets (GrowthItemCatalogData scout_ticket / scout_instant_ticket).
-const TICKET_ICON = "097a215b206e470b9c10bfe89cf0e0aa", INSTANT_ICON = "aa1eddc2549749cd96299aec3621f31a";
+// Item catalog icons for the two scout tickets (GrowthItemCatalogData scout_ticket / promotion_speed_ticket).
+const TICKET_ICON = "097a215b206e470b9c10bfe89cf0e0aa", INSTANT_ICON = "77f6bf5cb7824eca90e471183794947c";
 
 const b = UIBuilder.read(FILE);
 
@@ -110,10 +110,10 @@ for (let i = 1; i <= 3; i++) {
   place(`${slot}/ThemeSlotIcon`, [0, 40], [96, 96]);
   place(`${slot}/StatusText`, [0, -36], [400, 64]);
   style(`${slot}/StatusText`, 23, navy, { fit: true });
-  // Centred by SupportArrangeScoutButtons; paired with the instant button only while running.
+  // The running slot replaces the send action with one centred instant-completion action.
   place(`${slot}/ActionButton`, [0, -104], [300, 68]);
   style(`${slot}/ActionButton`, 24, white, { bold: true, fit: true });
-  place(`${slot}/InstantButton`, [103, -104], [190, 68]);
+  place(`${slot}/InstantButton`, [0, -104], [300, 68]);
   style(`${slot}/InstantButton`, 21, white, { bold: true, fit: true });
 }
 

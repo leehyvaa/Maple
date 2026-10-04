@@ -690,6 +690,7 @@ script MagicEngravingUILogic extends Logic
 			if isvalid(self.ActionHeaderTitle) then self.ActionHeaderTitle.Text = "ui.engraving.action_refine_title" end
 			if isvalid(self.OptionChangeGroup) then self.OptionChangeGroup.Enable = false end
 			if isvalid(self.RefineGroup) then self.RefineGroup.Enable = true end
+			self:RenderRefineCost()
 
 			local stoneBalance = _PaidRandomConsumablePolicyLogic:Available(self.Snapshot, "engraving_refine_stone")
 			if isvalid(self.ExecuteRefineButton) then
@@ -761,11 +762,23 @@ script MagicEngravingUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RenderRefineCost()
+		-- Show the selected server-projected price next to the Meso icon, including protection changes.
+		local label = _EntityService:GetEntityByPath("/ui/MagicEngravingUI/ScreenRoot/Window/ActionPanel/RefineGroup/GoldCostText")
+		if not isvalid(label) then return end
+		local rules = self.Snapshot ~= nil and self.Snapshot.skillRules or {}
+		local key = self.ProtectDowngrade and "protectedRefineGoldCost" or "refineGoldCost"
+		local cost = rules[key]
+		label.TextGUIRendererComponent.Text = type(cost) == "number" and tostring(math.floor(cost)) or ""
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ToggleProtectCheckbox()
 		self.ProtectDowngrade = not self.ProtectDowngrade
 		if isvalid(self.ProtectCheckmark) then
 			self.ProtectCheckmark.Entity.Enable = (self.ProtectDowngrade == true)
 		end
+		self:RenderRefineCost()
 	end
 
 	@ExecSpace("ClientOnly")

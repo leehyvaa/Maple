@@ -8,6 +8,7 @@ const color={r:0.28,g:0.38,b:0.52,a:1};
 function place(p,x,y,w,h){b.patch(p,{anchor:'top-center',pivot:[0.5,1],pos:[x,y],rect_size:[w,h]});}
 function small(p){b.patchComponent(p,T,{FontSize:16,MinSize:13,MaxSize:16,BestFit:true,FontColor:color,HorizontalAlignment:2,VerticalAlignment:512});}
 const c=P+'/OptionChangeGroup',r=P+'/RefineGroup';
+require('./lib/engraving_refine_cost.cjs').applyEngravingRefineCost(b);
 place(c+'/ScrollSlotButton',-58,-8,64,64);
 place(c+'/SelectedScrollIcon',-58,-12,56,56);
 place(c+'/SelectedScrollName',36,-23,156,32);

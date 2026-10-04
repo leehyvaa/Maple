@@ -38,8 +38,9 @@ STUBS = r'''
         function e:DisconnectEvent(kind) self.handlers[kind]=nil end
         return e
     end
-    cues={}; loops={}; stops=0
+    cues={}; loops={}; stops=0; shakes={}
     function count(cue) local n=0 for _,c in ipairs(cues) do if c==cue then n=n+1 end end return n end
+    _ScreenShakePresenterLogic={PlayLocalGated=function(_,target,key) table.insert(shakes,key) return true end}
     _AudioCueLogic={Play=function(_,cue) table.insert(cues,cue) return true end,
         StartLoop=function(_,cue,owner) table.insert(loops,cue) return true end,
         StopLoop=function() stops=stops+1 end, StopGroups=function() end}
@@ -67,7 +68,8 @@ STUBS = r'''
     _RecruitRevealContentPresenterLogic={
         BandIndex=function(_,reveal) return reveal.bandIndex or 1 end, BandColor=function() return Color(0.6,0.4,0.9,1) end,
         GlowColor=function(_,c) return c end, RadarMaximum=function() return 20 end, BandId=function() return 'RARE' end,
-        Fill=function(_,view,model) table.insert(filled,model) end, Tint=function() end, TintChildren=function() end,
+        Fill=function(_,view,model) table.insert(filled,model) end, TintChildren=function() end,
+        Tint=function(_,e,c,a) e.SpriteGUIRendererComponent.Color=Color(c.r,c.g,c.b,a) end,
         RenderRating=function(_,r,ability,potential,final) return final and 3 or 0 end, RenderRadar=function() end,
         ResetSession=function() end}
 '''
@@ -75,10 +77,9 @@ STUBS = r'''
 UI_SETUP = r'''
     ui=_RecruitRevealUILogic
     for _,k in ipairs({'ScreenRoot','Dim','Intro','Envelope','EnvelopeTrail','EnvelopeRays','EnvelopeLeak','EnvelopeTorn',
-        'EnvelopeStrip','EnvelopeCurl','EnvelopeSeal','EnvelopeScraps','TearTouch','EnvelopeHand','Door','DoorRays','DoorLight',
-        'DoorLeaf','DoorGap','HandleTouch','DoorHand','HeadlineGroup','PromptGroup','Reveal','Burst','Contract','Avatar',
-        'Ribbon','Lines','Signature','Stamp','Info','Rating','Radar','Confirm','HintGroup','Particle','StyleChip','Skip',
-        'ScreenFlash'}) do ui[k]=newEntity(k) end
+        'EnvelopeStrip','EnvelopeCurl','EnvelopeSeal','EnvelopeScraps','TearTouch','EnvelopeHand','HeadlineGroup',
+        'PromptGroup','Reveal','Burst','Contract','Avatar','Ribbon','Lines','Signature','Stamp','Info','Rating','Radar',
+        'Confirm','HintGroup','Particle','Skip','ScreenFlash'}) do ui[k]=newEntity(k) end
     for i=1,6 do ui.EnvelopeScraps:GetChildByName('Scrap'..i) end
     ui.HeadlineText={Text=''}; ui.PromptText={Text=''}; ui.HintText={Text=''}
     ui:OnBeginPlay()
@@ -109,20 +110,26 @@ class RecruitRevealFlowRegression(unittest.TestCase):
     def test_envelope_tear_runs_every_phase_once_and_closes(self):
         self.h.lua.execute('''
             assert(enqueue('c1',4)); step(0.05)
-            assert(ui.Active.phase=='ENTER' and ui.Active.style=='ENVELOPE' and ui.ScreenRoot.Enable)
+            assert(ui.Active.phase=='ENTER' and ui.ScreenRoot.Enable and count('RECRUIT_WHOOSH')==1)
             assert(filled[1].expeditionName=='Blue' and filled[1].bandId=='RARE')
             assert(runUntil('WAIT') and #loops==1 and loops[1]=='RECRUIT_HEARTBEAT')
+            assert(ui.PromptText.Text=='ui.recruit.prompt.envelope')
             local heartbeatStops=stops
             touch(ui.TearTouch,'down',0)
             for x=20,600,20 do touch(ui.TearTouch,'drag',x) end
-            -- Tearing never moves backwards; one paper tick per 8% notch; the strip follows on the next frame.
+            -- Dragging back pulls the tear shut again; a paper tick for every 8% notch crossed either way, and
+            -- the strip follows on the next frame.
             touch(ui.TearTouch,'drag',500); step(0.05)
-            assert(math.abs(ui.Active.progress-600/760)<1e-6 and ui.EnvelopeStrip.SpriteGUIRendererComponent.FillAmount<0.25)
-            assert(count('RECRUIT_PAPER_TICK_A')+count('RECRUIT_PAPER_TICK_B')==9)
+            assert(math.abs(ui.Active.progress-500/760)<1e-6 and ui.EnvelopeStrip.SpriteGUIRendererComponent.FillAmount<0.4)
+            assert(count('RECRUIT_PAPER_TICK_A')+count('RECRUIT_PAPER_TICK_B')==10)
             touch(ui.TearTouch,'up',500); assert(ui.Active.phase=='AUTO')
-            assert(runUntil('OPENED') and count('RECRUIT_TEAR_DONE')==1 and not ui.StyleChip.Enable)
+            assert(runUntil('OPENED') and count('RECRUIT_TEAR_DONE')==1)
+            -- Purple: the finished tear jolts the screen once and flashes it in the band colour with a sparkle.
+            assert(#shakes==1 and shakes[1]=='RECRUIT_OPEN_RARE' and count('REWARD_OVERLAY_OPEN')==1)
+            assert(ui.ScreenFlash.SpriteGUIRendererComponent.Color.a>0.3)
             assert(runUntil('BURST') and count('RECRUIT_BURST')==1 and count('RECRUIT_SHIMMER')==1 and stops>heartbeatStops)
-            assert(ui.Particle.UIBasicParticleComponent.plays==1)
+            assert(#shakes==1 and ui.Particle.UIBasicParticleComponent.plays==1)
+            assert(ui.Particle.UIBasicParticleComponent.ParticleCount==2)
             preloads[1](true); assert(applied==1)
             assert(runUntil('SETTLED'))
             assert(count('RECRUIT_STAMP')==1 and count('RECRUIT_SIGN')==1 and count('UI_REWARD_FANFARE')==1)
@@ -132,28 +139,64 @@ class RecruitRevealFlowRegression(unittest.TestCase):
             assert(runUntil(nil) and closed==1 and not ui.ScreenRoot.Enable)
         ''')
 
-    def test_door_knocks_three_times_springs_back_then_opens(self):
+    def test_short_tear_stays_and_resumes_from_where_it_stopped(self):
         self.h.lua.execute('''
-            ui.Style='DOOR'; assert(enqueue('d1',1)); step(0.05)
-            assert(ui.Active.style=='DOOR' and ui.Door.Enable and not ui.Envelope.Enable)
-            assert(runUntil('KNOCK') and count('RECRUIT_DOOR_LAND')==1)
-            assert(runUntil('WAIT') and count('RECRUIT_KNOCK')==3 and ui.PromptText.Text=='ui.recruit.prompt.door')
-            -- A short pull swings shut again with a thud; the latch sound plays only on the first grab.
-            touch(ui.HandleTouch,'down',0); touch(ui.HandleTouch,'drag',-114)
-            assert(math.abs(ui.Active.progress-0.3)<1e-6 and count('RECRUIT_DOOR_CREAK')==1)
-            touch(ui.HandleTouch,'up',-114); assert(ui.Active.phase=='AUTO' and ui.Active.autoTo==0)
-            assert(runUntil('WAIT') and ui.Active.progress==0 and count('RECRUIT_DOOR_SHUT')==1)
-            touch(ui.HandleTouch,'down',0); touch(ui.HandleTouch,'drag',-200); touch(ui.HandleTouch,'enddrag',-200)
-            assert(count('RECRUIT_DOOR_UNLATCH')==1 and ui.Active.autoTo==1)
-            assert(runUntil('OPENED') and count('RECRUIT_TEAR_DONE')==0)
+            assert(enqueue('t1',1)); step(0.05); assert(runUntil('WAIT'))
+            -- Below the 65% commit point the torn part stays put; the next grab carries on from there.
+            touch(ui.TearTouch,'down',0); touch(ui.TearTouch,'drag',304); touch(ui.TearTouch,'up',304)
+            assert(ui.Active.phase=='WAIT' and math.abs(ui.Active.progress-0.4)<1e-6)
+            step(0.05); step(0.05); assert(ui.Active.phase=='WAIT' and math.abs(ui.Active.progress-0.4)<1e-6)
+            touch(ui.TearTouch,'down',0); touch(ui.TearTouch,'drag',200); touch(ui.TearTouch,'enddrag',200)
+            assert(ui.Active.phase=='AUTO' and ui.Active.autoFrom>0.65 and ui.Active.autoFrom<0.7)
+            -- The rest of the strip rips off by itself; a grab meanwhile does not take it back.
+            touch(ui.TearTouch,'down',0); assert(not ui.Active.dragging)
+            assert(runUntil('OPENED') and ui.Active.progress==1 and count('RECRUIT_TEAR_DONE')==1)
+            -- Grey opens quietly: no jolt, no coloured flash, no sparkle or fanfare, the fewest burst particles.
+            assert(#shakes==0 and count('REWARD_OVERLAY_OPEN')==0 and ui.ScreenFlash.SpriteGUIRendererComponent.Color.a==0)
             assert(runUntil('SETTLED') and count('RECRUIT_SHIMMER')==0 and count('UI_REWARD_FANFARE')==0)
+            assert(#shakes==0 and ui.Particle.UIBasicParticleComponent.ParticleCount==1)
         ''')
 
-    def test_skip_back_and_style_switch(self):
+    def test_light_follows_how_far_the_envelope_is_open(self):
+        self.h.lua.execute('''
+            assert(enqueue('l1',4)); step(0.05); assert(runUntil('WAIT'))
+            local leak=ui.EnvelopeLeak.SpriteGUIRendererComponent
+            local rays=ui.EnvelopeRays.SpriteGUIRendererComponent
+            -- The seal is plain red wax, so nothing shows the band before the tear starts.
+            local seal=ui.EnvelopeSeal.SpriteGUIRendererComponent.Color
+            assert(seal.r>0.7 and seal.g<0.3 and seal.b<0.3)
+            touch(ui.TearTouch,'down',0); touch(ui.TearTouch,'drag',76); step(0.05)
+            -- A narrow tear lets out white light.
+            assert(leak.Color.r>0.99 and leak.Color.g>0.99 and leak.Color.b>0.99 and rays.Color.a>0)
+            local narrow=rays.Color.a
+            touch(ui.TearTouch,'drag',684); step(0.05)
+            -- Opened wide, the band colour (stub purple 0.6/0.4/0.9) takes over and the light grows.
+            assert(math.abs(leak.Color.r-0.68)<1e-6 and math.abs(leak.Color.g-0.52)<1e-6 and math.abs(leak.Color.b-0.92)<1e-6)
+            assert(rays.Color.a>narrow*5 and math.abs(rays.Color.r-0.68)<1e-6)
+            -- Pulled shut again, the light goes out; letting go keeps the envelope waiting.
+            touch(ui.TearTouch,'drag',-50); step(0.05)
+            assert(ui.Active.progress==0 and leak.FillAmount==0 and rays.Color.a==0)
+            touch(ui.TearTouch,'up',-50); assert(ui.Active.phase=='WAIT' and #shakes==0)
+        ''')
+
+    def test_hero_band_hits_harder_and_holds_the_beat(self):
+        self.h.lua.execute('''
+            assert(enqueue('h1',5)); step(0.05); assert(runUntil('WAIT'))
+            -- One full drag finishes the tear at once; the hero opening jolts harder with a heavier cue.
+            touch(ui.TearTouch,'down',0); touch(ui.TearTouch,'drag',760)
+            assert(ui.Active.phase=='OPENED' and #shakes==1 and shakes[1]=='RECRUIT_OPEN_HERO')
+            assert(count('REWARD_OVERLAY_OPEN')==1 and count('RECRUIT_STAMP')==1)
+            assert(ui.ScreenFlash.SpriteGUIRendererComponent.Color.a>0.7)
+            for i=1,10 do step(0.05) end
+            assert(ui.Active.phase=='OPENED')
+            -- The burst jolts the screen a second time and throws the most sparkle.
+            assert(runUntil('BURST') and #shakes==2 and shakes[2]=='RECRUIT_OPEN_HERO')
+            assert(count('RECRUIT_SHIMMER')==1 and ui.Particle.UIBasicParticleComponent.ParticleCount==3)
+        ''')
+
+    def test_back_skips_the_intro_then_closes(self):
         self.h.lua.execute('''
             assert(enqueue('s1',3)); step(0.05); assert(runUntil('WAIT'))
-            ui.StyleChip.handlers.click()
-            assert(ui.Style=='DOOR' and ui.Active.style=='DOOR' and ui.Active.phase=='ENTER' and ui.Door.Enable)
             -- Back during the intro skips straight to the finished contract without its one-shot sounds.
             assert(ui:HandleBack() and ui.Active.phase=='SETTLED' and not ui.Intro.Enable)
             assert(count('RECRUIT_STAMP')==0 and count('RECRUIT_SIGN')==0 and count('RECRUIT_BURST')==1)
@@ -183,6 +226,7 @@ class RecruitRevealFlowRegression(unittest.TestCase):
             reduced=true; assert(enqueue('r1',5)); step(0.05)
             assert(ui.Active.phase=='SETTLED' and not ui.Intro.Enable and ui.Reveal.Enable)
             assert(ui.ScreenFlash.SpriteGUIRendererComponent.Color.a==0 and ui.Particle.UIBasicParticleComponent.plays==0)
+            assert(#shakes==0)
         ''')
 
     def test_waits_for_dungeon_screens_transitions_and_item_overlay(self):
@@ -238,7 +282,7 @@ class RecruitArrivalAndContentRegression(unittest.TestCase):
         self.h.lua.execute(STUBS)
         self.h.lua.execute('''
             bands={{bandId='LOW',potentialMin=60},{bandId='MID',potentialMin=70},{bandId='HIGH',potentialMin=80},
-                {bandId='RARE',potentialMin=85},{bandId='LEGEND',potentialMin=90}}
+                {bandId='RARE',potentialMin=85}}
             _CharacterGenerationCatalogLogic={GetScoutBandCount=function() return #bands end,
                 GetScoutBand=function(_,i) return bands[i] end}
             spawned=0
@@ -253,10 +297,13 @@ class RecruitArrivalAndContentRegression(unittest.TestCase):
         self.h.lua.execute('''
             local arrival=_RecruitArrivalPresentationLogic
             arrival:PushArrivals({PlayerComponent={UserId='u1'}},{{characterId='MARKET_1',potential=86,ability=70,
-                stats={str=9},displayName='Mina',ignored='x'},{characterId='MARKET_2',potential=50}})
+                stats={str=9},displayName='Mina',ignored='x'},{characterId='MARKET_2',potential=50},
+                {characterId='MARKET_3',potential=90}})
             local got=arrival:TakeArrivals()
-            assert(#got==2 and got[1].bandIndex==4 and got[1].bandId=='RARE' and got[1].ignored==nil)
+            assert(#got==3 and got[1].bandIndex==4 and got[1].bandId=='RARE' and got[1].ignored==nil)
             assert(got[2].bandIndex==1 and got[2].bandId=='LOW' and arrival:TakeArrivals()==nil)
+            -- Potential 90 is part of the purple 85~90 band.
+            assert(got[3].bandIndex==4 and got[3].bandId=='RARE')
             arrival:PushArrivals({},{{characterId='x'}}); assert(arrival:TakeArrivals()==nil)
         ''')
 
@@ -278,9 +325,16 @@ class RecruitArrivalAndContentRegression(unittest.TestCase):
     def test_band_lookup_and_radar_scale(self):
         self.h.lua.execute('''
             local p=_RecruitRevealContentPresenterLogic
-            assert(p:BandIndex({potential=86},bands)==4 and p:BandIndex({potential=59},bands)==1)
-            assert(p:BandIndex({potential=95,bandIndex=2},bands)==2 and p:BandIndex({potential=90},bands)==5)
+            assert(p:BandIndex({potential=86},bands)==4 and p:BandIndex({potential=90},bands)==4)
+            assert(p:BandIndex({potential=59},bands)==1 and p:BandIndex({potential=95,bandIndex=2},bands)==2)
+            -- A band index above the scout table stays purple; only a hero id reaches the orange band.
+            assert(p:BandIndex({potential=90,bandIndex=5},bands)==4 and p:BandIndex({potential=70,heroId='hero_1'},bands)==5)
+            assert(p:BandId({heroId='hero_1'},bands,5)=='HERO' and p:BandId({},bands,9)=='RARE')
             assert(p:BandId({},bands,3)=='HIGH' and p:BandId({bandId='rare'},bands,1)=='RARE')
+            local grades={}
+            _ItemGradePresentationLogic={GradeColorHex=function(_,key) table.insert(grades,key) return '#FFFFFF' end}
+            p:BandColor(1); p:BandColor(4); p:BandColor(5)
+            assert(grades[1]=='COMMON' and grades[2]=='LEGENDARY' and grades[3]=='ULTIMATE')
             assert(p:RadarMaximum({str=7})==20 and p:RadarMaximum({str=21,agi=3})==30)
         ''')
 

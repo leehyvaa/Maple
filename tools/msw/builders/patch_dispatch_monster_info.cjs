@@ -9,7 +9,7 @@ const { authorInfoTooltip, authorSkillSlot } = require("./lib/monster_info_toolt
 const { D } = require("./patch_dispatch_choice_touch.cjs");
 
 const POPUP = `${D}/DropPopup`;
-const LIST = { pos: [0, -105], rect_size: [438, 330] };
+const LIST = { pos: [0, -88], rect_size: [466, 282] };
 const LABEL_COLOR = { r: 0.12, g: 0.2, b: 0.35, a: 1 };
 
 function applyDispatchMonsterInfo(b) {
@@ -42,6 +42,29 @@ function applyDispatchMonsterInfo(b) {
   });
 
   authorInfoTooltip(b, `${D}/InfoTooltip`);
+  b.patch(POPUP,{rect_size:[520,570]});
+  b.patch(`${POPUP}/Title`,{pos:[-22,238],rect_size:[396,40]});
+  b.patch(`${POPUP}/Close`,{pos:[214,238],rect_size:[64,64]});
+  b.patch(`${POPUP}/SkillsLabel`,{pos:[-166,184]});
+  b.patch(`${POPUP}/Skills`,{pos:[0,134],rect_size:[466,64]});
+  for(let i=1;i<=6;i++) {
+    const slot=`${POPUP}/Skills/Slot${i}`;
+    b.patch(slot,{pos:[-175+(i-1)*70,0]});
+    b.upsertComponent(slot,'MOD.Core.UITouchReceiveComponent',{Enable:true});
+    if(b.find(slot+'/TouchArea')) {
+      // Match the visible slot; overlapping 88px receivers hide adjacent 56px skill targets.
+      b.patch(slot+'/TouchArea',{rect_size:[56,56]});
+      b.upsertComponent(slot+'/TouchArea','MOD.Core.UITouchReceiveComponent',{Enable:true});
+    }
+  }
+  b.patch(row,{rect_size:[456,56]});
+  b.patch(`${row}/Icon`,{pos:[-200,0],rect_size:[40,40]});
+  b.patch(`${row}/Name`,{pos:[28,0],rect_size:[370,48]});
+  b.patchComponent(`${row}/Name`,'MOD.Core.TextGUIRendererComponent',{FontSize:22});
+  b.upsertComponent(row,'MOD.Core.UITouchReceiveComponent',{Enable:true});
+  b.patchComponent(`${POPUP}/List`,'MOD.Core.ScrollLayoutGroupComponent',{CellSize:{x:456,y:56},Spacing:4});
+  b.patchComponent(`${D}/InfoTooltip`,'MOD.Core.SpriteGUIRendererComponent',{RaycastTarget:true});
+  b.upsertComponent(`${D}/InfoTooltip`,'MOD.Core.UITouchReceiveComponent',{Enable:true});
   return b;
 }
 

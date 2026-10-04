@@ -1,7 +1,8 @@
 @Logic
 script RecruitRevealUILogic extends Logic
-	-- New-member reveal over every screen. An envelope tear or a door pull builds anticipation in the
-	-- recruit's band colour, light bursts out, then a signed contract and the member profile land.
+	-- New-member reveal over every screen. Tearing open an enlistment envelope lets out white light that turns
+	-- into the recruit's band colour the wider it opens; light bursts out, then a signed contract and the member
+	-- profile land. Effects grow with the band (RecruitRevealIntroPresenterLogic.BandStyle).
 	-- Display only: callers own the recruit and get context.onClosed once the player dismisses it.
 	property Entity ScreenRoot = "8c0aedcd-39ed-4614-9b53-4f824595fdb5"
 	property Entity Dim = "77681702-da72-4a76-ad53-c5233181fc51"
@@ -17,13 +18,6 @@ script RecruitRevealUILogic extends Logic
 	property Entity EnvelopeScraps = "2d07883e-b7c7-47c6-afb9-c96e16d17985"
 	property Entity TearTouch = "5286ca2a-fdec-4fbc-9851-a3c535c56f2f"
 	property Entity EnvelopeHand = "a542dd5e-c9be-47e6-9c17-302c0a9b4398"
-	property Entity Door = "0af33835-8009-4ab4-8ec1-f6c653305a24"
-	property Entity DoorRays = "08e2014b-2f92-43bb-ad35-543de1e1ef64"
-	property Entity DoorLight = "4f649ba6-4ba2-49e3-a94f-01ba04bcfbc4"
-	property Entity DoorLeaf = "318569cf-cb3d-4f73-8bc3-47e9101752e9"
-	property Entity DoorGap = "9f58577e-ecab-4294-b6a3-b01192d2380e"
-	property Entity HandleTouch = "18403fa3-c675-46be-8aea-9d0b96270b3a"
-	property Entity DoorHand = "b4ffa287-b275-4bdb-81e6-6502e220f6d4"
 	property Entity HeadlineGroup = "b3ad0a99-71f3-4277-934b-5bc3ba7ffbd2"
 	property TextGUIRendererComponent HeadlineText = "f2eafbce-086c-4b4d-85d6-895294024c93"
 	property Entity PromptGroup = "0e528864-d3a4-4a8f-a52e-0603420793c1"
@@ -43,7 +37,6 @@ script RecruitRevealUILogic extends Logic
 	property Entity HintGroup = "441db168-31a1-454f-b4f9-1a2eaafa4414"
 	property TextGUIRendererComponent HintText = "e773e9ee-56fd-41dc-9099-b97bc59bf10d"
 	property Entity Particle = "1a5ea5f9-2b2c-4cdd-98bc-c7f31b1d85e3"
-	property Entity StyleChip = "493b45f8-7923-4da0-846f-035c5efd8a06"
 	property Entity Skip = "51c8f839-0225-4105-ae77-1bc3749a5f9d"
 	property Entity ScreenFlash = "1d0af19e-7675-457c-9bf8-e4a41ef12281"
 
@@ -53,33 +46,27 @@ script RecruitRevealUILogic extends Logic
 	property table LastBands = nil
 	-- Bound intro entities handed to RecruitRevealIntroPresenterLogic each frame.
 	property table IntroView = nil
-	-- Session-only comparison switch; the designer keeps one style and the other is removed later.
-	property string Style = "ENVELOPE"
 	property integer Serial = 0
 	property number DeferredLogAt = 0
 	property number SettleAt = 2.25
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		-- Starts hidden and wires the dim, the buttons and both drag surfaces once.
+		-- Starts hidden and wires the dim, the buttons and the tear surface once.
 		self:ResetSession()
 		self.Connections = {}
 		self.IntroView = { envelope = self.Envelope, trail = self.EnvelopeTrail, rays = self.EnvelopeRays,
 			leak = self.EnvelopeLeak, torn = self.EnvelopeTorn, strip = self.EnvelopeStrip, curl = self.EnvelopeCurl,
-			seal = self.EnvelopeSeal, scraps = self.EnvelopeScraps, envelopeHand = self.EnvelopeHand, door = self.Door,
-			doorRays = self.DoorRays, doorLight = self.DoorLight, leaf = self.DoorLeaf, gap = self.DoorGap,
-			doorHand = self.DoorHand }
+			seal = self.EnvelopeSeal, scraps = self.EnvelopeScraps, envelopeHand = self.EnvelopeHand,
+			screen = self.ScreenRoot, flash = self.ScreenFlash }
 		local bindings = {
 			{ self.Dim, ButtonClickEvent, function() self:Advance() end },
 			{ self.Confirm, ButtonClickEvent, function() self:Advance() end },
 			{ self.Skip, ButtonClickEvent, function() self:OnSkipClicked() end },
-			{ self.StyleChip, ButtonClickEvent, function() self:OnStyleClicked() end } }
-		for _, surface in ipairs({ self.TearTouch, self.HandleTouch }) do
-			table.insert(bindings, { surface, UITouchDownEvent, function(event) self:OnGrab(event.TouchPoint) end })
-			table.insert(bindings, { surface, UITouchDragEvent, function(event) self:OnDrag(event.TouchPoint) end })
-			table.insert(bindings, { surface, UITouchUpEvent, function(event) self:OnRelease() end })
-			table.insert(bindings, { surface, UITouchEndDragEvent, function(event) self:OnRelease() end })
-		end
+			{ self.TearTouch, UITouchDownEvent, function(event) self:OnGrab(event.TouchPoint) end },
+			{ self.TearTouch, UITouchDragEvent, function(event) self:OnDrag(event.TouchPoint) end },
+			{ self.TearTouch, UITouchUpEvent, function(event) self:OnRelease() end },
+			{ self.TearTouch, UITouchEndDragEvent, function(event) self:OnRelease() end } }
 		for _, binding in ipairs(bindings) do
 			if isvalid(binding[1]) then
 				local connection = binding[1]:ConnectEvent(binding[2], binding[3])
@@ -87,7 +74,7 @@ script RecruitRevealUILogic extends Logic
 			end
 		end
 		self:Trace("READY bound=" .. tostring(isvalid(self.ScreenRoot) and isvalid(self.Contract)
-			and isvalid(self.Info) and isvalid(self.TearTouch) and isvalid(self.HandleTouch)))
+			and isvalid(self.Info) and isvalid(self.TearTouch)))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -147,7 +134,7 @@ script RecruitRevealUILogic extends Logic
 		if active.clock < 0.3 then self:SetSpriteAlpha(self.Dim, 0.82 * math.min(1, active.clock / 0.25)) end
 		self:TickAvatar(active)
 		local phase = active.phase
-		if phase == "ENTER" or phase == "KNOCK" or phase == "WAIT" then self:TickIntro(active)
+		if phase == "ENTER" or phase == "WAIT" then self:TickIntro(active)
 		elseif phase == "AUTO" then self:TickAuto(active)
 		elseif phase == "OPENED" then self:TickOpened(active)
 		elseif phase == "CLOSING" then self:TickClosing(active)
@@ -183,7 +170,7 @@ script RecruitRevealUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Begin(table item)
-		-- Resolves band colour and content once, then plays the chosen intro (or the settled card when reduced).
+		-- Resolves band colour and content once, then plays the envelope intro (or the settled card when reduced).
 		if not isvalid(self.ScreenRoot) or not isvalid(self.Contract) or not isvalid(self.Info) then
 			log_warning("DE-RECRUIT-FX BINDING_MISSING")
 			self:RunClosed(item)
@@ -194,8 +181,9 @@ script RecruitRevealUILogic extends Logic
 		local band = presenter:BandIndex(reveal, item.bands)
 		local color = presenter:BandColor(band)
 		self.Serial += 1
-		local active = { item = item, serial = self.Serial, style = self.Style, phase = "ENTER", t = 0, clock = 0,
+		local active = { item = item, serial = self.Serial, phase = "ENTER", t = 0, clock = 0,
 			progress = 0, ticks = 0, band = band, color = color, glow = presenter:GlowColor(color), cues = {},
+			style = _RecruitRevealIntroPresenterLogic:BandStyle(band),
 			reduced = _ClientDisplaySettingsLogic:IsReducedMotion(), avatar = "LOADING", values = reveal.stats or {},
 			ability = tonumber(reveal.ability) or 0, potential = tonumber(reveal.potential) or 0 }
 		active.radarMax = presenter:RadarMaximum(active.values)
@@ -210,7 +198,7 @@ script RecruitRevealUILogic extends Logic
 		if active.reduced then self:StartBurst(active, true) else self:StartIntro(active) end
 		self:Trace("OPEN serial=" .. tostring(active.serial) .. " source=" .. tostring(item.source)
 			.. " character=" .. tostring(reveal.characterId or "") .. " band=" .. tostring(band)
-			.. " style=" .. active.style .. " reduced=" .. tostring(active.reduced))
+			.. " reduced=" .. tostring(active.reduced))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -239,8 +227,6 @@ script RecruitRevealUILogic extends Logic
 		self.HintText.Text = copy:Text("ui.recruit.hint_close")
 		self.Confirm.TextGUIRendererComponent.Text = copy:Text("ui.recruit.confirm")
 		self.Skip.TextGUIRendererComponent.Text = copy:Text("ui.recruit.skip")
-		self.StyleChip.TextGUIRendererComponent.Text = copy:Text(self.Style == "DOOR"
-			and "ui.recruit.style.to_envelope" or "ui.recruit.style.to_door")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -297,7 +283,7 @@ script RecruitRevealUILogic extends Logic
 	method boolean IsIntro(table active)
 		-- Phases before the light burst, while the gesture is still pending.
 		local phase = active.phase
-		return phase == "ENTER" or phase == "KNOCK" or phase == "WAIT" or phase == "AUTO" or phase == "OPENED"
+		return phase == "ENTER" or phase == "WAIT" or phase == "AUTO" or phase == "OPENED"
 	end
 
 	@ExecSpace("ClientOnly")
@@ -316,41 +302,26 @@ script RecruitRevealUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SetPhase(table active, string phase)
-		-- Phase clock restarts; the instruction line follows the step the player is on.
+		-- Phase clock restarts; the tear instruction appears once the envelope waits for the player.
 		active.phase = phase
 		active.t = 0
-		local key = ""
-		if phase == "KNOCK" then key = "ui.recruit.prompt.knock"
-		elseif phase == "WAIT" then key = active.style == "DOOR" and "ui.recruit.prompt.door" or "ui.recruit.prompt.envelope" end
-		if key ~= "" then self.PromptText.Text = _PresentationCopyCatalogLogic:Text(key) end
-		self:Trace("PHASE serial=" .. tostring(active.serial) .. " phase=" .. phase .. " style=" .. active.style)
+		if phase == "WAIT" then self.PromptText.Text = _PresentationCopyCatalogLogic:Text("ui.recruit.prompt.envelope") end
+		self:Trace("PHASE serial=" .. tostring(active.serial) .. " phase=" .. phase)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void StartIntro(table active)
-		-- Resets both intros, shows only the active style and arms its entrance.
-		local door = active.style == "DOOR"
+		-- Puts the sealed envelope off screen and arms its entrance.
 		self.Intro.Enable = true
 		self:SetGroupAlpha(self.Intro, 1)
 		self:SetScale(self.Intro, 1)
 		self.Intro.UITransformComponent.anchoredPosition = Vector2.zero
 		self.Reveal.Enable = false
-		self.Envelope.Enable = not door
-		self.Door.Enable = door
-		active.progress = 0
-		active.ticks = 0
-		active.dragging = false
-		active.unlatched = false
-		active.creaked = false
-		active.cues = {}
-		active.shakeAt = nil
-		active.knockAt = nil
 		_RecruitRevealIntroPresenterLogic:ResetEnvelope(self.IntroView, active)
-		_RecruitRevealIntroPresenterLogic:ResetDoor(self.IntroView, active)
 		self:SetGroupAlpha(self.HeadlineGroup, 0)
 		self:SetGroupAlpha(self.PromptGroup, 0)
-		self:SetSpriteAlpha(self.ScreenFlash, 0)
-		self.StyleChip.Enable = true
+		-- A purple or hero opening tints the flash; every reveal starts from a clear white one.
+		_RecruitRevealContentPresenterLogic:Tint(self.ScreenFlash, Color.white, 0)
 		self.Skip.Enable = true
 		self:SetPhase(active, "ENTER")
 		_AudioCueLogic:StopLoop("recruit-reveal")
@@ -359,17 +330,13 @@ script RecruitRevealUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void TickIntro(table active)
-		-- One intro frame for the active style, plus the banner, the instruction line and the landing jolt.
+		-- One envelope frame, plus the banner, the instruction line and the landing jolt.
 		local intro = _RecruitRevealIntroPresenterLogic
-		local view = self.IntroView
 		local nextPhase = ""
-		if active.phase == "ENTER" and active.style == "DOOR" then nextPhase = intro:DoorEnter(view, active, active.t)
-		elseif active.phase == "ENTER" then nextPhase = intro:EnvelopeEnter(view, active, active.t)
-		elseif active.phase == "KNOCK" then nextPhase = intro:Knock(view, active, active.t)
-		elseif active.style == "DOOR" then intro:DoorIdle(view, active)
-		else intro:EnvelopeIdle(view, active) end
+		if active.phase == "ENTER" then nextPhase = intro:EnvelopeEnter(self.IntroView, active, active.t)
+		else intro:EnvelopeIdle(self.IntroView, active) end
 		local prompt = 0
-		if active.phase == "KNOCK" or active.phase == "WAIT" then
+		if active.phase == "WAIT" then
 			prompt = math.min(1, active.t / 0.25) * (0.8 + 0.2 * math.sin(active.clock * 3))
 		end
 		self:SetGroupAlpha(self.PromptGroup, prompt)
@@ -383,50 +350,36 @@ script RecruitRevealUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method number LocalX(Vector2 point)
 		-- Gesture distance in the intro's own units, so every screen size tears at the same speed.
-		local surface = self.Active ~= nil and self.Active.style == "DOOR" and self.HandleTouch or self.TearTouch
-		return _UILogic:ScreenToLocalUIPosition(point, surface.UITransformComponent).x
+		return _UILogic:ScreenToLocalUIPosition(point, self.TearTouch.UITransformComponent).x
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnGrab(Vector2 point)
-		-- A gesture starts only while the intro waits; grabbing a springing door catches it.
+		-- A tear starts only while the envelope waits; a partial tear carries on from where it stopped.
 		local active = self.Active
-		if active == nil or (active.phase ~= "WAIT" and not (active.phase == "AUTO" and active.autoTo == 0)) then return end
-		if active.phase == "AUTO" then self:SetPhase(active, "WAIT") end
-		active.progress = math.max(0, math.min(1, active.progress))
+		if active == nil or active.phase ~= "WAIT" then return end
 		active.dragging = true
 		active.lastX = self:LocalX(point)
-		if active.style == "DOOR" and not active.unlatched then
-			active.unlatched = true
-			_AudioCueLogic:Play("RECRUIT_DOOR_UNLATCH")
-		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnDrag(Vector2 point)
-		-- Tearing only moves forward; the door follows the hand both ways while held.
+		-- Dragging right tears the strip open and dragging back pulls it shut again (the light follows);
+		-- 760 units span the whole strip.
 		local active = self.Active
 		if active == nil or not active.dragging or active.phase ~= "WAIT" then return end
 		local x = self:LocalX(point)
 		local dx = x - active.lastX
 		active.lastX = x
-		if active.style == "DOOR" then self:SetProgress(active, active.progress - dx / 380)
-		else self:SetProgress(active, active.progress + math.max(0, dx) / 760) end
+		self:SetProgress(active, active.progress + dx / 760)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SetProgress(table active, number value)
-		-- Paper ticks every few percent of the tear; the door creaks once it starts to swing.
+		-- Paper ticks whenever the tear crosses a few-percent notch either way; a full tear finishes the gesture.
 		active.progress = math.max(0, math.min(1, value))
-		if active.style == "DOOR" then
-			if active.progress > 0.15 and not active.creaked then
-				active.creaked = true
-				_AudioCueLogic:Play("RECRUIT_DOOR_CREAK")
-			end
-			return
-		end
 		local notch = math.floor(active.progress / 0.08)
-		if notch > active.ticks then
+		if notch ~= active.ticks then
 			active.ticks = notch
 			_AudioCueLogic:Play(notch % 2 == 0 and "RECRUIT_PAPER_TICK_A" or "RECRUIT_PAPER_TICK_B")
 		end
@@ -435,62 +388,48 @@ script RecruitRevealUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnRelease()
-		-- Past the commit point the gesture finishes by itself; a short door pull swings shut again.
+		-- Past the commit point the tear finishes by itself; a shorter tear stays where it stopped.
 		local active = self.Active
 		if active == nil or not active.dragging then return end
 		active.dragging = false
 		if active.phase ~= "WAIT" then return end
-		local commit = active.style == "DOOR" and 0.45 or 0.65
-		if active.progress >= commit then self:StartAuto(active, 1)
-		elseif active.style == "DOOR" and active.progress > 0 then self:StartAuto(active, 0) end
+		if active.progress >= 0.65 then self:StartAuto(active) end
 		self:Trace("RELEASE serial=" .. tostring(active.serial) .. " progress=" .. string.format("%.2f", active.progress))
 	end
 
 	@ExecSpace("ClientOnly")
-	method void StartAuto(table active, number target)
-		-- Animates the rest of the gesture toward fully open (1) or shut (0).
+	method void StartAuto(table active)
+		-- Animates the rest of the tear from where the player let go.
 		active.autoFrom = active.progress
-		active.autoTo = target
 		active.phase = "AUTO"
 		active.t = 0
 	end
 
 	@ExecSpace("ClientOnly")
 	method void TickAuto(table active)
-		-- Finishing tears or swings quickly; a door that springs back overshoots and thuds shut.
-		local closing = active.autoTo < active.autoFrom
-		local p = math.min(1, active.t / (closing and 0.26 or 0.2))
-		local e = _UIMotionRunnerSupportLogic:Ease(closing and "OUT_BACK" or "OUT_QUAD", p)
-		active.progress = active.autoFrom + (active.autoTo - active.autoFrom) * e
-		if active.style == "DOOR" then _RecruitRevealIntroPresenterLogic:DoorProgress(self.IntroView, active)
-		else _RecruitRevealIntroPresenterLogic:EnvelopeProgress(self.IntroView, active) end
-		if p < 1 then return end
-		if active.autoTo >= 1 then
-			self:CompleteGesture(active)
-			return
-		end
-		active.progress = 0
-		if active.autoFrom > 0.15 then _AudioCueLogic:Play("RECRUIT_DOOR_SHUT") end
-		active.creaked = false
-		self:SetPhase(active, "WAIT")
+		-- The rest of the strip rips off quickly, then the gesture completes.
+		local p = math.min(1, active.t / 0.2)
+		active.progress = active.autoFrom + (1 - active.autoFrom) * _UIMotionRunnerSupportLogic:Ease("OUT_QUAD", p)
+		_RecruitRevealIntroPresenterLogic:EnvelopeProgress(self.IntroView, active)
+		if p >= 1 then self:CompleteGesture(active) end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void CompleteGesture(table active)
-		-- The gesture is done: the intro presenter plays the opening flourish while the burst is armed.
+		-- The tear is done: the intro presenter plays the opening flourish while the burst is armed.
 		active.progress = 1
 		active.dragging = false
 		self:SetPhase(active, "OPENED")
-		self.StyleChip.Enable = false
 		_RecruitRevealIntroPresenterLogic:Open(self.IntroView, active)
-		self:Trace("GESTURE_DONE serial=" .. tostring(active.serial) .. " style=" .. active.style)
+		self:Trace("GESTURE_DONE serial=" .. tostring(active.serial) .. " band=" .. tostring(active.band)
+			.. " shake=" .. tostring(active.style.shake))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void TickOpened(table active)
-		-- A short beat of escaping light (and flying paper) before the burst.
+		-- A short beat of escaping light (and flying paper) before the burst; the hero band holds it longer.
 		_RecruitRevealIntroPresenterLogic:Opened(self.IntroView, active, active.t)
-		if active.t >= 0.38 then self:StartBurst(active, false) end
+		if active.t >= active.style.hold then self:StartBurst(active, false) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -500,16 +439,20 @@ script RecruitRevealUILogic extends Logic
 		active.fxStart = active.clock
 		self.Reveal.Enable = true
 		self:SetGroupAlpha(self.Reveal, 1)
-		self.StyleChip.Enable = false
 		self.Skip.Enable = false
 		self.Stamp.UITransformComponent.ZRotation = -12
 		self:ApplyReveal(active, 0)
 		_AudioCueLogic:StopLoop("recruit-reveal")
 		_AudioCueLogic:Play("RECRUIT_BURST")
-		if active.band >= 4 then _AudioCueLogic:Play("RECRUIT_SHIMMER") end
+		if active.style.shimmer then _AudioCueLogic:Play("RECRUIT_SHIMMER") end
+		-- The hero band's screen jolts a second time as the light bursts out of a torn envelope.
+		if active.style.aftershock and not skipped then
+			_ScreenShakePresenterLogic:PlayLocalGated(self.ScreenRoot, active.style.shake)
+		end
 		local particle = isvalid(self.Particle) and self.Particle.UIBasicParticleComponent or nil
 		if particle ~= nil and not active.reduced then
 			particle.Color = active.glow
+			particle.ParticleCount = active.style.sparkle
 			particle:Play()
 		end
 		self:Trace("BURST serial=" .. tostring(active.serial) .. " band=" .. tostring(active.band)
@@ -619,7 +562,7 @@ script RecruitRevealUILogic extends Logic
 			_AudioCueLogic:Play("RECRUIT_STAMP")
 			active.stampAt = active.clock
 		end
-		if t >= 1.85 and active.band >= 3 and self:Once(active, "fanfare") then _AudioCueLogic:Play("UI_REWARD_FANFARE") end
+		if t >= 1.85 and active.style.fanfare and self:Once(active, "fanfare") then _AudioCueLogic:Play("UI_REWARD_FANFARE") end
 		local ready = math.max(0, math.min(1, (t - 2.05) / 0.2))
 		self.Confirm.Enable = ready > 0
 		self:SetGroupAlpha(self.Confirm, ready)
@@ -679,18 +622,6 @@ script RecruitRevealUILogic extends Logic
 		if active == nil or not self:IsIntro(active) then return end
 		self:Trace("SKIP serial=" .. tostring(active.serial) .. " phase=" .. active.phase)
 		self:StartBurst(active, true)
-	end
-
-	@ExecSpace("ClientOnly")
-	method void OnStyleClicked()
-		-- Comparison switch: replays this reveal's intro in the other style and keeps it for the session.
-		local active = self.Active
-		if active == nil or active.dragging or (active.phase ~= "ENTER" and active.phase ~= "KNOCK" and active.phase ~= "WAIT") then return end
-		self.Style = self.Style == "DOOR" and "ENVELOPE" or "DOOR"
-		active.style = self.Style
-		self:ApplyLabels(active.item)
-		self:StartIntro(active)
-		self:Trace("STYLE serial=" .. tostring(active.serial) .. " style=" .. self.Style)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -762,13 +693,6 @@ script RecruitRevealUILogic extends Logic
 		-- Uniform UI scale around the entity pivot.
 		if not isvalid(target) then return end
 		target.UITransformComponent.UIScale = Vector3(value, value, 1)
-	end
-
-	@ExecSpace("ClientOnly")
-	method void SetScaleXY(Entity target, number x, number y)
-		-- Non-uniform scale for landing squash, the door swing and the light leak flare.
-		if not isvalid(target) then return end
-		target.UITransformComponent.UIScale = Vector3(x, y, 1)
 	end
 
 	@ExecSpace("ClientOnly")

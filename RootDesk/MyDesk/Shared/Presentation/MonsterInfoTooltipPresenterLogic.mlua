@@ -1,5 +1,6 @@
 @Logic
 script MonsterInfoTooltipPresenterLogic extends Logic
+	property table SkillReferenceDescriptions = {}
 	-- Fills the shared monster-info tooltip (Icon / Title / Grade / Level / Description children, the same
 	-- shape as the maintenance skill tooltip) for monster skills, drop items and boss stats. Used by the
 	-- dispatch dungeon preview and the in-dungeon boss card. Client-only presentation; reads catalogs only.
@@ -50,9 +51,8 @@ script MonsterInfoTooltipPresenterLogic extends Logic
 	method void Layout(Entity tooltip)
 		-- Collapse empty metadata rows and fit larger body text with a small bottom margin.
 		if not isvalid(tooltip) then return end
-		-- Tooltip cards use dark ink on a light surface. Inline rarity colors were chosen for dark
-		-- screens and would override FontColor, so remove only color tags at this presentation boundary.
-		for _,name in ipairs({"Title","Grade","Level","Description"}) do
+		-- Keep header ink readable on the light card; retain intentional grade colors in the body.
+		for _,name in ipairs({"Title","Grade","Level"}) do
 			local text = tooltip:GetChildByName(name).TextGUIRendererComponent
 			local withoutStart = string.gsub(text.Text or "", "<color=[^>]*>", "")
 			local plainText = string.gsub(withoutStart, "</color>", "")
@@ -116,15 +116,26 @@ script MonsterInfoTooltipPresenterLogic extends Logic
 		local upper = _UILogic:ScreenToLocalUIPosition(Vector2(_UILogic.ScreenWidth, _UILogic.ScreenHeight), parent)
 		local transform = tooltip.UITransformComponent
 		local size = transform.RectSize
+		-- The parent is the usable panel area; exclude its header/footer and screen edges alike.
+		local parentSize, pivot = parent.RectSize, parent.Pivot
+		if parentSize ~= nil and pivot ~= nil then
+			lower = Vector2(math.max(lower.x,-parentSize.x*pivot.x),math.max(lower.y,-parentSize.y*pivot.y))
+			upper = Vector2(math.min(upper.x,parentSize.x*(1-pivot.x)),math.min(upper.y,parentSize.y*(1-pivot.y)))
+		end
 		local scale = math.max(0.1, math.min(1, (upper.x - lower.x - 24) / size.x, (upper.y - lower.y - 24) / size.y))
 		transform.UIScale = Vector3(scale, scale, 1)
+		transform.AnchorsMin = Vector2(0.5,0.5)
+		transform.AnchorsMax = Vector2(0.5,0.5)
+		transform.Pivot = Vector2(0,1)
 		local width, height = size.x * scale, size.y * scale
 		local x, y = point.x + 18, point.y - 22
 		if x + width > upper.x - 12 then x = point.x - width - 18 end
 		if y - height < lower.y + 12 then y = point.y + height + 22 end
 		x = math.max(lower.x + 12, math.min(x, upper.x - width - 12))
 		y = math.max(lower.y + height + 12, math.min(y, upper.y - 12))
-		transform.anchoredPosition = Vector2(x, y)
+		local center = parentSize ~= nil and pivot ~= nil
+			and Vector2(parentSize.x*(0.5-pivot.x),parentSize.y*(0.5-pivot.y)) or Vector2.zero
+		transform.anchoredPosition = Vector2(x-center.x, y-center.y)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -134,15 +145,34 @@ script MonsterInfoTooltipPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string BaseSkillDescription(table rule)
+		-- Use the server-computed comparison preview; keep a truthful base-level fallback for older DTOs.
+		local preview = self.SkillReferenceDescriptions[rule.id or rule.skillId or ""]
+		local body = preview ~= nil and preview.description or (rule.description or "")
+		-- Cooldown is a separate spec line; remove older embedded prose without removing effect durations.
+		body = string.gsub(body,"재사용%s+%d+%.?%d*초[,%.]?%s*","")
+		body = string.gsub(body,"%s+$","")
+		body = string.gsub(body,",$",".")
+		local cooldown = preview ~= nil and (preview.cooldownSec or 0)
+			or (rule.cooldown_sec or (rule.parameters ~= nil and rule.parameters.cooldownSec) or 0)
+		if cooldown > 0 then
+			body = body .. "\n" .. _SkillDescriptionPresenterLogic:Fill(
+				_PresentationCopyCatalogLogic:Text("ui.monster_info.cooldown"),_SkillDescriptionPresenterLogic:Num(cooldown),"","")
+		end
+		return body .. "\n\n" .. _SkillDescriptionPresenterLogic:Fill(
+			_PresentationCopyCatalogLogic:Text("ui.monster_info.mastery_reference"),tostring(preview ~= nil and preview.level or 1),"","")
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ShowSkill(Entity tooltip, string skillId, string note)
-		-- Monster skill: grade, active/passive line and the Lv1 description, plus an optional usage note.
+		-- Monster skill: grade, active/passive line and the reference description, plus an optional note.
 		local rule = _MonsterSkillCatalogLogic:Get(skillId or "")
 		if rule == nil then
 			self:Hide(tooltip)
 			return
 		end
 		local kindKey = rule.kind == "PASSIVE" and "ui.monster_info.kind_passive" or "ui.monster_info.kind_active"
-		local body = rule.description or ""
+		local body = self:BaseSkillDescription(rule)
 		if (note or "") ~= "" then body = body .. "\n\n" .. note end
 		self:Apply(tooltip, self:SkillIconRuid(skillId), _SkillDescriptionPresenterLogic:ColorizeName(rule.name, rule.grade),
 			self:GradeLine(rule.grade), _PresentationCopyCatalogLogic:Text(kindKey), body)
@@ -188,10 +218,11 @@ script MonsterInfoTooltipPresenterLogic extends Logic
 			if skill ~= nil then
 				name = name .. " · " .. skill.name
 				if (ruid or "") == "" then ruid = self:SkillIconRuid(skillId) end
+				local gradeName = _PresentationCopyCatalogLogic:Text("skill.grade." .. string.lower(skill.grade or "common"))
 				body = body .. "\n\n" .. _SkillDescriptionPresenterLogic:Fill(
 					_PresentationCopyCatalogLogic:Text("ui.monster_info.stone_teaches"),
-					_SkillDescriptionPresenterLogic:ColorizeName(skill.name, skill.grade), "", "")
-					.. "\n" .. (skill.description or "")
+					skill.name .. " " .. _SkillDescriptionPresenterLogic:ColorizeName("(" .. gradeName .. ")", skill.grade), "", "")
+					.. "\n" .. self:BaseSkillDescription(skill)
 			end
 		end
 		return { name = name, iconRuid = ruid or "", body = body }
