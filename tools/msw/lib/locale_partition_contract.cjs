@@ -68,7 +68,7 @@ const CONTRACT = Object.freeze({
       owner: "Economy",
       target: "LocaleEconomyData",
       prefixes: Object.freeze([
-        "ui.shop.", "ui.market.", "ui.mailbox.", "ui.p2.mail.", "ui.crystal.",
+        "ui.shop.", "ui.market.", "ui.mailbox.", "ui.p2.mail.", "ui.crystal.", "ui.scout.", "ui.random.",
         "shop.", "entitlement.", "market.", "mail.", "currency.",
       ]),
     }),

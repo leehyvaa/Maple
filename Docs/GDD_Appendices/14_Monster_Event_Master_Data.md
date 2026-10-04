@@ -101,14 +101,14 @@
 두 보스는 서로 다른 축으로 배정됩니다. 위 표는 몬스터 마스터 데이터이고, 어느 던전에 무엇이 나오는지는
 아래 계약과 두 풀 CSV가 권위입니다.
 
-- **히든 보스 = 테마별 1종, 등급 무관**: 일반 보스와 별도로 숲 스텀피 `boss_hidden_stumpy`, 유적 파우스트 `boss_hidden_faust`, 빙하 설산의 마녀 `boss_hidden_snow_witch`, 화산 마뇽 `boss_hidden_manon`, 협곡 그리프 `boss_hidden_griffey`를 배정했다. `DungeonHiddenBossPoolData.csv`는 던전당 1행(5테마 × 4등급 = 20행)이며 전용 스킬은 각 RARE 3 + EPIC 2개다.
+- **히든 보스 = 테마별 1종, 등급 무관**: 일반 보스와 별도로 숲 스텀피 `boss_hidden_stumpy`, 유적 파우스트 `boss_hidden_faust`, 빙하 설산의 마녀 `boss_hidden_snow_witch`, 화산 마뇽 `boss_hidden_manon`, 협곡 그리프 `boss_hidden_griffey`를 배정했다. `DungeonHiddenBossPoolData.csv`는 던전당 1행(5테마 × 4등급 = 20행)이며 전용 스킬은 일반~궁극 등급별 1개씩 5개다(던전 등급 상한까지만 사용, §1.3.0.1).
 - **차원 침략자 = 등급별 1종, 테마 무관**: 하급 `boss_dimensional_forest`,
   중급 `boss_dimensional_snow`, 상급 `boss_dimensional_lava`, 최상급 `boss_dimensional_ruins`.
   `DungeonDimensionalBossPoolData.csv`도 던전당 1행(20행)이며 `boss_dimensional_underwater`는
   현재 어느 풀에도 편성되지 않은 예비 스탯 행입니다.
 - 두 풀 모두 키당 후보가 1개이므로 런타임은 추첨하지 않고 그 행을 그대로 사용합니다.
 - **차원 보스 배역 구현(2026-09-29):** 차원 침략자 배역은 던전 등급 순으로 **하급 스우 → 중급 데미안 → 상급 루시드 → 최상급 윌**이다. 검은 마법사 세력으로 설정하며 전기·중력 / 마검·낙인 / 꿈·나비 / 거울·거미줄 테마를 사용한다. 기존 boss_dimensional_forest/snow/lava/ruins ID와 스킬 ID는 호환용으로 유지한다. 런타임 외형·표시 이름·스킬 테마를 연결했으며 Maker 실제 재생 검증은 남아 있다.
-- 일반 보스는 `DungeonMonsterPoolData.csv`의 기존 20개 던전 배정을 유지합니다. 히든은 중급·상급 스킬 5개, 차원은 상급·최상급 스킬 5개를 사용하며 던전 등급과 스킬 등급은 구분합니다. 최신 45개 효과·RUID·이전 계획은 [보스 수정 기획](../plan/Boss_Skill_Expansion_20260929.md)을 따릅니다.
+- 일반 보스는 `DungeonMonsterPoolData.csv`의 기존 20개 던전 배정을 유지합니다. 히든·차원 보스는 일반~궁극 등급별 1개씩 스킬 5개를 소유하고 던전 등급 상한(하급 3·중급 4·상급 4·최상급 5등급)까지만 사용합니다(2026-10-03, §1.3.0.1). 최신 45개 효과·RUID·이전 계획은 [보스 수정 기획](../plan/Boss_Skill_Expansion_20260929.md)을 따릅니다.
 
 #### 1.2.2 던전 출현 로스터
 
@@ -157,17 +157,18 @@
 
 #### 1.3.0 일반 보스 추가 스킬·2페이즈 (2026-09-28)
 
-- 일반 보스는 자기 고유 스킬(대표 스킬북) 외에 추가 스킬 1개를 들고 나옵니다. 추가 스킬은 던전 등급보다 한 단계 위 몬스터 액티브 스킬(하급→희귀, 중급→영웅, 상급→전설, 침공 전용·자기 스킬 제외) 중 하나이며, 최상급은 `BOSS_EXTRA_SKILL_TOP_POOL`의 궁극 9종(스켈레곤·스노우맨·주니어발록·레비아탄·물의정령·차원 숲/설원/용암/협곡) 중 하나입니다.
+- 일반 보스는 자기 고유 스킬(대표 스킬북) 외에 추가 스킬 1개를 들고 나옵니다. 추가 스킬은 던전 등급보다 한 단계 위 몬스터 액티브 스킬(하급→희귀, 중급→영웅, 상급→전설, 침공 전용·자기 스킬 제외) 중 하나이며, 최상급은 `BOSS_EXTRA_SKILL_TOP_POOL`의 궁극 등급 일반 보스 대표 액티브 6종(크림슨발록·스켈레곤·파풀라투스·자쿰·혼테일·레비아탄, 2026-10-04) 중 자기 스킬을 뺀 하나입니다. 히든·차원 보스 스킬은 넣지 않으며, 로더(`BossSkillLoadoutPolicyLogic.BaseCandidates`)가 ULTIMATE 등급·액티브·일반 보스 대표 행이 아닌 항목을 `BOSS_EXTRA_POOL_INVALID`로 거부합니다. 현재 최상급 던전 후보 수는 숲 6종(보스 믹스골렘은 풀 밖)·설원·용암·해저·유적 각 5종입니다.
 - 선택은 `(런 던전, 던전 등급, 런 seed)` 해시로 결정해 같은 런에서는 전투·재도전·보상이 모두 같은 스킬을 봅니다. 저장 필드는 추가하지 않았습니다(`BossSkillLoadoutPolicyLogic`).
 - 추가 스킬은 보스 HP가 `BOSS_PHASE_TWO_HP_BP`(50%) 이하인 2페이즈에서만 사용하며, 준비되면 고유 스킬보다 먼저 선택됩니다. 강화 보스도 같은 규칙입니다. 히든·차원 보스에는 적용하지 않습니다.
 - 처치 시 추가 스킬의 스킬석을 5%로 별도 판정합니다(부록 12 §2.4). 탐험하기 던전 미리보기의 보스 보유 스킬 줄에 "?" 칸(등급·2페이즈 규칙 툴팁)과 드롭 목록의 무작위 추가 스킬석 칸으로 표시합니다(부록 16).
-- 재구성 후 일반 보스는 모두 던전 등급 스킬만 가지므로, 궁극 스킬석은 최상급 추가 스킬(5%)과 히든·차원 보스의 5단계 스킬로만 나옵니다.
+- 재구성 후 일반 보스는 모두 던전 등급 스킬만 가지므로, 궁극 스킬석은 최상급 추가 스킬(5%)과 최상급 던전 히든·차원 보스의 궁극 등급 스킬(보정 전 히든 7%·차원 10%)로만 나옵니다.
 
-#### 1.3.0.1 히든·차원 보스 등급별 스킬 (2026-09-28)
+#### 1.3.0.1 히든·차원 보스 등급별 스킬 (2026-09-28 설계, 2026-10-03 복원)
 
-- 히든 보스 5종(믹스골렘·파풀라투스·자쿰·크림슨발록·다크 와이번)은 대표 궁극 스킬 외에 `skill_monster_<id>_g1`..`_g4`(일반·희귀·영웅·전설) 4개를 가집니다. 차원 침략자는 자기 등급까지만 저작합니다(숲 g1–g3, 설원·용암 g1–g4, 유적 g1–g4 + 대표 궁극).
-- 전투에서 들고 나오는 단계는 던전 등급별 상한 `BOSS_TIER_SKILL_MAX_GRADE_1..4`=3/4/4/5(`CombatRuntimeRuleData`)이며 강한 스킬부터 씁니다(`BossSkillLoadoutPolicyLogic:ResolveTierSkills`).
-- 처치 시 각 스킬의 스킬석을 `BOSS_TIER_SKILL_STONE_CHANCE_BP`(`SettlementRuleData`, 부록 12 §2.4)로 따로 판정합니다. 저작된 SKILL_STONE 행은 이 경로로 대체됩니다.
+- 히든 보스 5종(스텀피·파우스트·설산의 마녀·마뇽·그리프)과 차원 침략자 4종(스우 `boss_dimensional_forest`·데미안 `_snow`·루시드 `_lava`·윌 `_ruins`)은 각각 `skill_monster_<monsterId>__<이름>` 5개를 일반·희귀·영웅·전설·궁극 등급별 1개씩 소유합니다. `parameters.bossSkillOrder` N이 등급 N이며 순환 순서도 이 슬롯 순서입니다(`MonsterSkillCatalogLogic:GetBossTierSkillIds`).
+- 전투에서 들고 나오는 스킬은 던전 등급별 상한 `BOSS_TIER_SKILL_MAX_GRADE_1..4`=3/4/4/5(`CombatRuntimeRuleData`, 하급 1~3·중급 1~4·상급 1~4·최상급 1~5등급)까지이며 슬롯 순서대로 씁니다(`BossSkillLoadoutPolicyLogic:ResolveTierSkills`). 차원 침략자는 등급 고정이라 스우는 1~3, 데미안·루시드는 1~4, 윌은 1~5등급을 씁니다. 스우의 전설·궁극 행은 향후 강화 재등장용으로 데이터에만 남아 있습니다.
+- 처치 시 지닌 스킬마다 스킬석을 `BOSS_TIER_SKILL_STONE_CHANCE_BP`(`SettlementRuleData`, 역할×던전 등급×스킬 등급, 부록 12 §2.4)로 따로 판정합니다. `MonsterDropData`의 `boss_skill_*` SKILL_STONE 45행은 소유권·설명 자료이며 추첨하지 않습니다.
+- 궁극 등급 보스 스킬 9종은 `skillType` ULTIMATE이며(2026-10-04 등급 기준 궁극), 5번(최상위) 슬롯에만 장착하고 궁극 면제(쿨타임 단축·초기화, 재연, 패시브 발동, 상태 보호) 규칙을 따릅니다. 챔피언스 리그 `TRACK_B` 등록의 궁극 스킬 보유 판정(`EndgameApplicationSupportLogic.SupportHasTopSkill`)에 포함되고 전승(`SkillSelectionPolicyLogic.ResolveInheritedSkillId`)은 막힙니다.
 - 단계 스킬(`tierGrade` 행)과 히든·차원 보스의 스킬은 레벨업 후보·보스 추가 스킬 후보에서 제외됩니다(`SkillSelectionPolicyLogic.BuildLevelUpCandidates`, `DungeonContentRepositoryLogic:IsTierBossMonster`). 스킬석으로만 얻습니다.
 
 #### 1.3.1 히든 보스 던전 등급 디버프

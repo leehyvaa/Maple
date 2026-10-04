@@ -391,6 +391,14 @@ def create_harness():
     -- Operational storage is a port for unrelated use-case fixtures. Live-release tests
     -- replace it with the authored flag implementation and failing storage responses.
     _OperationalFlagLogic = { IsFeatureEnabled = function() return true end }
+    -- Regional policy is an explicit permission port for unrelated fixtures. Dedicated policy tests
+    -- replace this with the authored cache and a controlled native PolicyService callback.
+    _PaidRandomPolicyLogic = {
+        GetView = function() return {state="READY", paidAllowed=true, code="OK"} end,
+        CheckPaid = function() return "OK" end,
+        CheckScoutJob = function() return "OK" end,
+        ShopBlockCode = function() return "" end
+    }
     -- Audio is an output port for non-audio fixtures; audio integration tests load the authored classes.
     _AudioCueLogic = {Play=function() return false end, PlayDynamic=function() return false end,
         PlayDynamicScaled=function() return false end}
@@ -442,6 +450,9 @@ def create_harness():
     load_class('SharedStorageBatchLogic')
     load_class('UIPresentationRuleCatalogLogic')
     load_class('CombatActionMetadataPolicyLogic')
+    load_class('ScoutTicketPolicyLogic')
+    load_class('PaidRandomConsumablePolicyLogic')
+    load_class('RandomConsumablePresentationLogic')
     for name in ['AppearancePresetPolicyLogic', 'SkillPlacementPolicyLogic', 'EquipmentOptimizationPolicyLogic', 'CharacterRosterValuePolicyLogic', 'EquipmentOptimizationPresenterLogic', 'SnapshotMatchingPolicyLogic', 'ExplorationModifierPolicyLogic', 'ExplorationMobilityPolicyLogic', 'MonsterSkillExecutionPolicyLogic', 'LiveOpsBoardProjectionLogic', 'AccountExportReadLogic', 'CombatGridGeometryLogic', 'CombatUnitLookupLogic', 'MonsterSkillImpactPolicyLogic', 'CombatDamageCalculationLogic', 'CombatSkillPrimitiveLogic', 'CombatSkillEffectStateLogic', 'CombatSkillRangePolicyLogic', 'InventoryEquipmentBindingPolicyLogic', 'InventoryCreationEquipmentPolicyLogic', 'InventoryDefaultDataDomainLogic']:
         load_class(name)
     load_class('SkillEffectSchemaLogic')

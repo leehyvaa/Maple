@@ -187,7 +187,7 @@
 
 #### 후보 선택 규칙
 
-1. 위 표로 등급을 먼저 뽑고, `MonsterSkillData`에서 그 등급의 비궁극 몬스터 드롭 스킬만 조회합니다. v2 희귀도 분포는 35·28·22·13·8종이며, 궁극 유형 15종은 등급과 무관하게 후보에서 제외합니다.
+1. 위 표로 등급을 먼저 뽑고, `MonsterSkillData`에서 그 등급의 비궁극 몬스터 드롭 스킬만 조회합니다. v2 희귀도 분포는 35·28·22·13·8종이며, 궁극은 `ULTIMATE` 등급으로만 판정해 그 등급만 후보에서 제외합니다(2026-10-04). 히든·차원 보스 스킬·단계 스킬·획득 비활성 행도 빠지므로 현재 레벨업 후보는 일반 35·희귀 28·영웅 22·전설 11종입니다.
 2. 현재 캐릭터가 장착 조건을 충족하고, **해금된 슬롯 중 그 스킬을 받을 수 있는 슬롯이 하나라도 있는** 스킬만 후보로 둡니다.
 3. 이미 보유한 스킬은 제외합니다.
 4. 해당 등급 안에서는 모든 유효 스킬을 같은 확률로 뽑습니다. 무기·성장방침 선호 가중치는 적용하지 않습니다.
@@ -210,9 +210,9 @@
 | `rare_resource` | 차원 결정 | 고급 각인·최상위 시설 | 경험치 30 |
 | `expedition_token` | 원정대 토큰 | 원정대 토큰 상점(`SUPPLY` 탭) 구매 전용. 획득은 일일 60점 보상(100개)·리그 선택 상자(20~100개)·정규 시즌 순위 보상(10~300개)·운영자 우편이며 던전에서 회수하지 않음 | 경험치 없음 |
 | `mastery_stone` | 숙련의 돌 | 스킬 거부·중복 스킬석 보상 및 숙련도 성장 | 사용 시 숙련도 경험치 100 |
-| `engraving_scroll_chaos` | 혼돈의 마법각인 주문서 | 장비 소켓 무작위 옵션·수치 각인 (캐시샵 + 사냥 드롭) | 획득 시 경험치 없음 |
+| `engraving_scroll_chaos` / `engraving_scroll_chaos_free` | 혼돈의 마법각인 주문서 | 장비 소켓 무작위 옵션·수치 각인 (차원결정 구매 유료 / 사냥 드롭 무료) | 획득 시 경험치 없음 |
 | `engraving_scroll_{slot}_{option}` | 구형 지정 주문서 (신규 획득·사용 중단) | 보유 수량을 혼돈의 마법각인 주문서로 1:1 이관 | 획득 시 경험치 없음 |
-| `engraving_refine_stone` | 마법 각인 정제석 | 장비 소켓 옵션 유지 수치 리롤 (레이드/변이 보상 + 캐시샵) | 획득 시 경험치 없음 |
+| `engraving_refine_stone` / `engraving_refine_stone_free` | 마법 각인 정제석 | 장비 소켓 옵션 유지 수치 리롤 (플레이 보상 무료 / 차원결정 구매 유료) | 획득 시 경험치 없음 |
 
 
 ### 2.2 던전 등급별 평균 회수 목표
@@ -351,8 +351,8 @@ PRACTICE = 에너지 미소비
 | `dt_boss_high` | 하급 20~28, 상급 14~20 | 2~3 | 65% | 75% | 없음 |
 | `dt_boss_top` | 하급 28~36, 상급 24~32 | 4~6 | 80% | 장비 1개 확정 | 없음 |
 
-- 2026-09-18 대표 스킬북 연결: 몬스터 106종 모두 `skill_stone.skill_monster_<monsterId>`를 드롭한다. BASE는 위 표의 종류와 `sourceGradeOrder` 기준 확률로 1권을 판정한다. 별도 확률이 없던 침공 12종·차원 보스 5종도 동일 기준을 적용한다. HIDDEN의 기존 확률·수량·등급 제한은 유지하되 같은 대표 책을 지급한다. 최상급 히든은 BASE+HIDDEN 2행으로 최대 3권이다. 행운·기여도·히든 배율·회수 보존을 적용한 최종 확률과 구분한다. 상세는 `Docs/plan/Monster_Skill_Implementation.md`를 따른다.
-- **2026-09-28 스킬석 확률 교체:** 위 표의 스킬석 열은 폐지 전 기준입니다. 현재 `MonsterDropData` BASE 스킬석은 일반·정예 2%(역할·등급 무관), 보스 종류 정의 8%(자기 고유 스킬)입니다. 일반 보스는 런마다 정해지는 +1단계 추가 스킬(최상급은 궁극 9종 풀)의 스킬석을 5%로 별도 판정합니다(`SettlementRuleData.BOSS_EXTRA_SKILL_STONE_CHANCE_BP`). 모든 스킬석 확률에 던전 테마 배율 `THEME_DROP_RATE_BP`(숲 1.00 ~ 협곡 1.20)를 곱하며, 보스 기여도·행운·재처치 보정은 그 전에 기존대로 적용합니다. 히든·차원 보스는 저작된 SKILL_STONE 행 대신 들고 나온 등급별 스킬(던전 등급별 상한 3/4/4/5단계)마다 `BOSS_TIER_SKILL_STONE_CHANCE_BP`로 따로 판정합니다(하급 히든 20/8/3%, 최상급 히든 5/8/12/20/7%, 차원은 약 1.5배 — 부록 14 §1.3.0.1).
+- 2026-09-18 대표 스킬북 연결: 몬스터 106종 모두 `skill_stone.skill_monster_<monsterId>`를 드롭한다. BASE는 위 표의 종류와 `sourceGradeOrder` 기준 확률로 1권을 판정한다. 별도 확률이 없던 침공 12종·차원 보스 5종도 동일 기준을 적용한다. HIDDEN의 기존 확률·수량·등급 제한은 유지하되 같은 대표 책을 지급한다. 당시 최상급 히든은 BASE+HIDDEN 2행으로 최대 3권이었으나, 현재 히든·차원 보스 스킬석은 아래 2026-09-28 항목의 티어 표 판정으로 대체됐다. 행운·기여도·히든 배율·회수 보존을 적용한 최종 확률과 구분한다. 상세는 `Docs/plan/Monster_Skill_Implementation.md`를 따른다.
+- **2026-09-28 스킬석 확률 교체:** 위 표의 스킬석 열은 폐지 전 기준입니다. 현재 `MonsterDropData` BASE 스킬석은 일반·정예 2%(역할·등급 무관), 보스 종류 정의 8%(자기 고유 스킬)입니다. 일반 보스는 런마다 정해지는 +1단계 추가 스킬(최상급은 궁극 등급 일반 보스 대표 6종 풀, 2026-10-04)의 스킬석을 5%로 별도 판정합니다(`SettlementRuleData.BOSS_EXTRA_SKILL_STONE_CHANCE_BP`). 모든 스킬석 확률에 던전 테마 배율 `THEME_DROP_RATE_BP`(숲 1.00 ~ 협곡 1.20)를 곱하며, 보스 기여도·행운·재처치 보정은 그 전에 기존대로 적용합니다. 히든·차원 보스는 저작된 SKILL_STONE 행 대신 들고 나온 등급별 스킬(던전 등급별 상한 3/4/4/5단계)마다 `BOSS_TIER_SKILL_STONE_CHANCE_BP`로 따로 판정합니다(하급 히든 20/8/3%, 최상급 히든 5/8/12/20/7%, 차원은 약 1.5배 — 부록 14 §1.3.0.1).
 - 위 스킬석 확률은 `MonsterDropData.csv`의 개별 몬스터 `SKILL_STONE` 행에 직접 기록하는 기본 저작 기준입니다. 실제 스킬 ID도 `skill_stone.<canonical skillId>`로 같은 행이 소유합니다.
 - `SettlementProgressionGradeData.csv`는 몬스터 스킬석 확률을 소유하지 않습니다. `normalSkillStoneChanceBp`/`bossSkillStoneChanceBp`는 호환 스키마상 0으로 유지하며, 장비의 `normalEquipmentChanceBp`/`bossEquipmentChanceBp`, 슬롯·레벨 가중치는 계속 공통 규칙으로 사용합니다.
 - 보물상자 스킬석 당첨 후 등급은 던전 일반 몬스터의 스킬 등급 92% / 바로 다음 등급 8%입니다. 변이 던전은 선택한 몬스터 티어의 기반 던전을 사용하며, LEGENDARY를 상한으로 궁극 스킬석을 제외합니다. `SettlementRewardPolicyLogic:RollSkillStoneGrade`가 결정적 추첨을 담당하고, 기존 `skillStoneWeightsJson`과 `BOSS_SKILL_GRADE_BOOST_DIVISOR`는 이 추첨에 사용하지 않습니다. 이벤트 선택지 스킬석은 승급 없이 일반 몬스터 등급을 따릅니다.
@@ -402,9 +402,9 @@ PRACTICE = 에너지 미소비
 
 | 아이템 구분 | 주요 용도 | 획득처 | 상점 판매 여부 | 거래소 등록 |
 | --- | --- | --- | :---: | :---: |
-| **혼돈의 마법각인 주문서**<br>(`engraving_scroll_chaos`) | 선택한 소켓에 **[옵션 랜덤 + 수치 랜덤]** 각인 | 캐시샵(BM) + 몬스터 사냥 드롭 | ✅ 판매 | ❌ 불가 (귀속) |
+| **혼돈의 마법각인 주문서**<br>(`engraving_scroll_chaos` / 무료 `engraving_scroll_chaos_free`) | 선택한 소켓에 **[옵션 랜덤 + 수치 랜덤]** 각인 | 캐시샵(BM) + 몬스터 사냥 드롭 | ✅ 판매 | ❌ 불가 (귀속) |
 | **구형 특정 옵션 주문서** | 혼돈의 마법각인 주문서로 수량 합산 | 신규 드롭은 혼돈 주문서 | 판매 중단 | 기존 귀속 유지 |
-| **마법 각인 정제석**<br>(`engraving_refine_stone`) | 선택한 소켓의 **[옵션 유지 + 수치만 9분위 리롤]** | 고난도 레이드 / 변이 던전 보상 + 캐시샵 | ✅ 판매 (수량 제한) | ❌ 불가 (귀속) |
+| **마법 각인 정제석**<br>(`engraving_refine_stone` / 무료 `engraving_refine_stone_free`) | 선택한 소켓의 **[옵션 유지 + 수치만 9분위 리롤]** | 고난도 레이드 / 변이 던전 보상 + 캐시샵 | ✅ 판매 (수량 제한) | ❌ 불가 (귀속) |
 
 현재 `ShopProductData` 초깃값은 혼돈 주문서 1개를 차원 결정 2개(1회 주문 최대 10개), 정제석 1개를 차원 결정 1개(1회 주문 최대 5개)에 판매합니다. 기존 특정 옵션 주문서는 보유분을 혼돈 주문서로 합산하며 신규 획득·사용하지 않습니다.
 
@@ -423,7 +423,7 @@ PRACTICE = 에너지 미소비
 - **장비 각인 계승**: 같은 부위·동급 이상 레벨 장비에 각인 3칸(빈 칸 포함)을 그대로 이동한다. 원본 장비는 소모되고 대상의 기존 각인은 모두 교체된다. 양쪽 미장착·미잠금·각인 선택 대기 없음 조건이며 비용은 `ENGRAVING_INHERIT_GOLD_COST` 10,000 메소다. 원본 귀속 상태는 대상에 전파한다. 장비 변경과 메소 차감은 한 원자 저장으로 확정한다.
 - 보호 비용은 새 정제와 같은 원자 저장으로 확정합니다. 인벤토리에 완료 기록이 남은 요청은 재화 영수증 정리나 보호 옵션 변경 뒤 재전송되어도 추가 차감하지 않습니다. 비용 부족·저장 실패는 참여 상태를 복원합니다.
 - 각인 부여 주문서는 혼돈의 마법각인 주문서 한 종류이며 사냥·상점에서 획득합니다.
-- `MonsterDropData`의 기존 지정 주문서 판정과 혼돈 판정은 확률·수량·영수증 키를 유지하고 결과 아이템만 모두 `engraving_scroll_chaos`로 통합합니다. 두 판정이 함께 성공하면 각각의 수량을 합산합니다. 정제석 드롭은 변경하지 않습니다.
+- `MonsterDropData`의 기존 지정 주문서 판정과 혼돈 판정은 확률·수량·영수증 키를 유지하고 결과 아이템을 무료 `engraving_scroll_chaos_free`로 통합합니다. 두 판정이 함께 성공하면 각각의 수량을 합산합니다. 정제석 드롭도 확률·수량은 유지하고 ID만 무료 `engraving_refine_stone_free`로 지급합니다.
 - 기존 보유 중인 레거시 주문서(`engraving_scroll_low/mid/high_*`)는 사용 시 각각 T2/T5/T7 이상의 바닥 보정을 제공하는 레거시 소비 경로로 안전하게 소진됩니다.
 
 ### 2.8 승급 재화·기간
@@ -440,7 +440,7 @@ PRACTICE = 에너지 미소비
 
 - 승급 준비 중에는 탐험·치료·은퇴·교관 전환을 할 수 없습니다. 승급 시작 후에는 진행 중이거나 완료 수령을 기다리는 상태 모두 취소·환불이 불가합니다. 신청 전 확인 팝업의 취소는 팝업을 닫는 동작만 수행합니다.
 - 승급 완료 시 기존 장비·스탯·획득 스킬과 고유 슬롯의 장착 선택과 레벨을 유지하고 경험치 0·레벨 상한 +10·잠재력 상승을 적용합니다. 은퇴도 승급과 같은 현재 차수 레벨 상한(4승급은 Lv50)을 요구합니다. 일반 고유스킬은 다음 차수 후보에서 하나를 독립 추첨하여 추가하며 같은 승급 수령 재시도에서 다시 추첨하지 않습니다.
-- 승급 즉시완료권(`promotion_speed_ticket`) 1장으로 진행 중인 승급을 즉시 완료합니다(`PROMOTION_ACCELERATOR.durationMs`=12시간 단축으로 최장 4차 승급까지 덮음). 원정대 토큰 상점 `SUPPLY_PROMOTION_SPEED` 200토큰(일일임무 기본 수입 100토큰, 리그 보상 별도), 차원결정 상점 `CASH_PROMOTION_SPEED` 1개에 판매합니다. 비용·기간의 권위는 `LifecycleJobData.csv`의 `PROMOTE_0`~`PROMOTE_3`·`PROMOTION_ACCELERATOR`, 가격은 `ShopProductData.csv`입니다.
+- 승급 즉시완료권(`promotion_speed_ticket`) 1장으로 진행 중인 승급을 즉시 완료합니다(`PROMOTION_ACCELERATOR.durationMs`=12시간 단축으로 최장 4차 승급까지 덮음). 원정대 토큰 상점 `SUPPLY_PROMOTION_SPEED` 200토큰(무료 `promotion_speed_ticket_free` 지급, 일일임무 기본 수입 100토큰·리그 보상 별도), 차원결정 상점 `CASH_PROMOTION_SPEED` 1개에 판매합니다. 비용·기간의 권위는 `LifecycleJobData.csv`의 `PROMOTE_0`~`PROMOTE_3`·`PROMOTION_ACCELERATOR`, 가격은 `ShopProductData.csv`입니다.
 
 ### 2.9 시설 업그레이드 비용 기준
 
@@ -545,7 +545,7 @@ PRACTICE = 에너지 미소비
 
 | 차원 결정 상품 | 가격(`dimension_crystal`) | 지급 |
 |---|---:|---|
-| 스카우트 뽑기권 | 6 | `scout_ticket` 1 |
+| 유료 스카우트권 | 1 | `scout_ticket` 1 |
 | 스카우트 즉시완료권 | 5 | `scout_instant_ticket` 1 |
 | 전승 보조제 | 4 | `inheritance_booster` 1 |
 | 숙련의 돌 묶음 | 20 | `mastery_stone` 5 |
@@ -558,11 +558,24 @@ PRACTICE = 에너지 미소비
 
 원정대 토큰 상점(`SUPPLY` 탭) 상품입니다.
 
+차원결정의 무료·유료 잔액은 소모품 출처 분류에 영향을 주지 않습니다. 아래 여섯 품목은 차원결정 구매·결제 보너스에 기존 ID를 쓰고, 순수 플레이 보상·원정대 토큰 구매에는 `_free` ID를 씁니다. 이 중 스카우트권·전승 보조제·혼돈 주문서·정제석 네 품목만 서버 API `ArePaidRandomItemsRestricted == true`가 확인되면 유료분 구매·사용을 차단합니다. false·조회 중·nil·오류에는 지역 제한을 적용하지 않습니다. 시간 단축용 스카우트/승급 즉시완료권은 별도 제한 대상이 아니며 유·무료 모두 사용할 수 있습니다. 단, true 유저의 기존 유료 스카우트 작업은 즉시완료권 종류와 무관하게 수령·가속을 차단합니다.
+
+| 품목 | 유료/출처 미확인 ID | 무료 ID |
+|---|---|---|
+| 스카우트권 | `scout_ticket` | `scout_ticket_free` |
+| 스카우트 즉시완료권 | `scout_instant_ticket` | `scout_instant_ticket_free` |
+| 승급 즉시완료권 | `promotion_speed_ticket` | `promotion_speed_ticket_free` |
+| 전승 보조제 | `inheritance_booster` | `inheritance_booster_free` |
+| 혼돈 마법각인 주문서 | `engraving_scroll_chaos` | `engraving_scroll_chaos_free` |
+| 마법각인 정제석 | `engraving_refine_stone` | `engraving_refine_stone_free` |
+
+수량은 기존 지갑 또는 스택 재고 안에서 두 ID로 저장합니다. 기존 잔액·미수령 보상은 출처를 추정해 무료로 바꾸지 않습니다. 몬스터 드롭·일일/업적·리그 신규 보상은 무료 ID를 지급합니다. 무료분 우선 소비 후 부족분은 정책상 허용된 유료분으로만 채웁니다. 취소·환불은 원래 비용 ID를 유지하며 저장 실패 복구에서도 두 잔액을 함께 원복합니다. 개별 아이템마다 무제한 이력을 쌓지 않고 비용 스냅샷과 기존 작업 영수증을 사용합니다.
+
 | 아이템샵 상품 | 가격(`expedition_token`) | 지급 |
 |---|---:|---|
-| 스카우트 뽑기권 | 1,200 | `scout_ticket` 1 |
-| 스카우트 즉시완료권 | 850 | `scout_instant_ticket` 1 |
-| 전승 보조제 | 650 | `inheritance_booster` 1 |
+| 무료 스카우트권 | 1,200 | `scout_ticket_free` 1 |
+| 무료 스카우트 즉시완료권 | 850 | `scout_instant_ticket_free` 1 |
+| 무료 전승 보조제 | 650 | `inheritance_booster_free` 1 |
 | 외형 변경권 | 800 | `appearance_token` 1 |
 | 이름 변경권 | 800 | `rename_token` 1 |
 | 숙련의 돌 | 300 | `mastery_stone` 1 |

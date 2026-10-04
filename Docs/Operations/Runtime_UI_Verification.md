@@ -1,5 +1,21 @@
 # 런타임 UI 검증 — 원리와 실측 근거 (DungeonExplorers 전용)
 
+## 스카우트 무료권·지역 정책 (2026-10-03)
+
+`scout_regional_policy_regression.py` 9건과 `scout_regional_claim_regression.py`의 신규 4건은 실제 작성 메서드로 무료 우선·차원결정 출처 무관 유료 지급·토큰 무료 지급·TRUE/nil/예외 차단·늦은 콜백·중복·환불·저장 실패 복구·자연 수령·가속 차단·시간 갱신 버튼 상태를 검증한다. 기존 시작 비용 5건과 완료 시각 4건도 통과했다. 호스트 PolicyService 응답은 명시적인 대역이다.
+
+Maker에서 `SCOUT_POLICY_SERVER_PASS price=1 crystalOrigins=3 freeTokenGrant=true restrictedGuards=true duplicate=true playerUnchanged=true`, `SCOUT_POLICY_LATEST_GUARD_PASS closed=true retryMs=30000`를 확인했다. 서버 픽스처는 분리된 작업용 복사본과 임시 정책 캐시로 판정하며 실제 계정 잔액·저장을 변경하지 않는다. 네이티브 Maker 조회는 `UNAVAILABLE allowed=false`였다. 이 결과를 게시 환경 TRUE/FALSE 조회 검증으로 해석하지 않는다.
+
+`Navigate(OPEN_SCOUT)`의 MODAL/SCOUT 전환 완료 뒤 `scout_regional_policy_client.lua`가 무료 시작·유료 대체 차단·취소 환불 버튼·가속 차단·미확인 차단·엔진 계산 안내문 높이를 확인했다. 최초 재실행에서 시간 갱신이 환불 문구를 덮어쓰는 문제를 발견해 `SupportRefreshScoutCountdowns`도 같은 슬롯 렌더러로 통일했다. 갱신 호출을 포함한 재검증은 `SCOUT_POLICY_UI_PASS ... messageFits=true`였다. 실제 계정 동작을 실행한 것이 아니라 원복되는 화면 데이터 시험이며 물리 클릭 검증은 아니다.
+
+상점도 Navigate(OPEN_SHOP)의 MODAL/SHOP 확인 후 실제 버튼 콜백인 SetCategory/OpenPurchaseConfirm을 사용해 `SCOUT_POLICY_SHOP_UI_PASS blocked=true price=1 visible=true`와 미확인 정책 안내를 확인했다. 구매 확정은 호출하지 않았다. 빌드 오류0·기존 경고72다. 전역 출시 감사는 작업 범위 밖의 운영 연결 역할/로케일 및 기존 구조·UI/전투 검사 때문에 전체 통과로 보고하지 않는다. 월드 전체 설문 YES는 다른 유료 확률 경로와 게시 환경 API 확인이 남아 있다.
+
+## 계정 초기화 입력·버튼 표시 수정 (2026-10-03)
+
+`ResetPage`를 상단 분류 메뉴 아래로 배치하고 대상·사유 입력과 하단 코드 재입력·작업 버튼을 분리했다. 초기화 예약·진행 상태 확인·실행 전 취소는 엔티티를 숨기지 않고 ButtonComponent만 비활성화하며, 조회 전 위험 안내는 먼저 서버 영향을 확인하라는 문구다. 선택 표시는 전용 9분할 스킨을 보존한다.
+
+Maker에서 계정 로딩 전 첫 운영 진입은 권한 스냅샷 미도착으로 거절됐고, 정상 스냅샷 도착 후 Navigate(OPEN_OPERATIONS_ADMIN)의 OPERATIONS_ADMIN 전환 완료를 확인했다. 실제 내부 버튼 콜백으로 TOOLS → OPS_ACCOUNT_RESET에 진입한 뒤 `EnabledInHierarchy`·`VisibleInHierarchy`·GetWorldCorners로 입력·버튼 22개의 표시, 본문 포함, 상호 및 메뉴 겹침 없음을 확인했다(`RESET_UI_VERIFIED controls=22 failures=0`). 전체 선택은 all=true·skinStable=true, 빈 대상 검증은 emptyTarget=true·requestEmpty=true였다. 검토/작업 ID를 임시로 넣은 클라이언트 표시 시험에서 세 버튼 활성화와 위험 확인 선택을 검사한 뒤 원상복구했다(`commitVisible=true commitEnabled=false noCommit=true`). 이 임시 표시 시험은 서버 검토·예약 성공 증거가 아니다. 빌드 오류 0·경고 72, 실행 오류 0이며 실제 초기화와 물리 마우스 클릭은 수행하지 않았다.
+
 ## 일반 탐험의 빈 진입값 처리 (2026-10-02)
 
 OpenWithPurpose의 payloadJson or {} 기본값 처리는 Lua의 빈 문자열에서 작동하지 않아 정상 탐험 진입도 RESULT_PAYLOAD_INVALID context=ALLIANCE_WAR를 기록했다. nil/빈 문자열은 디코딩을 건너뛰고 목적·연맹 ID를 비운다. 비어 있지 않은 JSON 검증과 실제 연맹전 목적은 유지한다. 일반 Open도 이전 연맹 ID를 지운다. 수정 전 회귀에서 빈 값의 잘못된 디코딩을 재현했고 수정 후 탐험 진입 회귀 4건이 통과했다. Maker에서 실제 Navigate(OPEN_DUNGEON_EXPEDITION, 빈 문자열)→홈 복귀를 2회 실행해 VERIFY_DISPATCH_EMPTY_DONE passes=2와 전환 완료를 확인했다. 해당 실행 오류 0, 빌드 오류 0·경고 72건이다. 공통 앵커 검증 fixture도 이제 빈 문자열의 정상 경로를 사용한다.

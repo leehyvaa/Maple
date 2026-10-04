@@ -130,7 +130,7 @@
 
 ### 1.2 기존 일반 슬롯 스킬 39종
 
-현재 `MonsterSkillData`는 151행(대표 106·보스 전용 45)이다. `parameters.skillType`은 희귀도와 별개이며 궁극 유형은 궁극 슬롯을 사용한다. 레벨업은 현행 승급별 `SkillGradeRollData`를 유지하고 궁극·히든·차원 보스 스킬을 제외한다. 옛 75종의 보유 ID는 현행 스킬로 교체하고 장착 슬롯의 숙련도는 유지한다. 미결 레벨업 후보도 해당 제외 규칙을 적용하며, 교체 후 두 선택지가 같은 스킬이 되지 않도록 정리한다.
+현재 `MonsterSkillData`는 151행(대표 106·보스 전용 45)이다. 궁극은 `ULTIMATE` 등급으로만 정한다(2026-10-04 사용자 규칙). ULTIMATE 등급은 액티브·패시브와 관계없이 5번(`topAllowed`) 슬롯에만 장착하고 전승·레벨업 후보에서 빠지며, 일반~전설 등급은 1~4번 슬롯의 액티브·패시브 규칙을 따르고 5번 공용 슬롯에도 들어간다. `parameters.skillType`은 이 등급을 따라 액티브 행에서 `ULTIMATE` ⇔ 등급 ULTIMATE로 맞추며 로더(`MonsterSkillCatalogLogic`)와 생성기가 어긋난 행을 거부한다. 그래서 RARE·EPIC·LEGENDARY였던 옛 궁극 유형 7행(믹스골렘·주니어발록·스노우맨·물의정령·차원 협곡/숲/설원 대표)은 일반 액티브이고, 히든·차원 보스의 ULTIMATE 등급 9종은 궁극 슬롯·궁극 면제 규칙을 따른다. 레벨업은 현행 승급별 `SkillGradeRollData`를 유지하고 궁극·히든·차원 보스 스킬을 제외한다. 옛 75종의 보유 ID는 현행 스킬로 교체하고 장착 슬롯의 숙련도는 유지한다. 미결 레벨업 후보도 해당 제외 규칙을 적용하며, 교체 후 두 선택지가 같은 스킬이 되지 않도록 정리한다.
 
 현재 신규 전투의 **몬스터 실제 사용 스킬 = 드롭 스킬북의 습득 대상 = 플레이어 장착 스킬**이다. `bookSkillId`로 같은 정의를 읽고 액티브는 공통 시전 해석기, 패시브는 공통 효과 해석기를 사용한다. 이전에 저장된 run은 원래의 별도 패턴 명세를 유지한다. 획득 스킬들의 선행 상태와 후속 효과로 이루어진 시너지 연계와 Maker 실전투 검증은 남아 있다. 사용자 명칭은 스킬북이고, 기존 `SKILL_STONE` 저장 ID 재사용/이행은 별도 호환성 작업이다. [수정 기획](../plan/Monster_Drop_Skills_and_Synergies_Proposal.md)과 [현 구현 기록](../plan/Monster_Skill_Implementation.md)을 참조한다. 장착 정보가 있는 현재 대원·라이벌은 실제 장착한 액티브 스킬만 전투 목록에 넣는다. 패시브만 장착했거나 액티브가 없으면 기본 공격만 사용하며 미장착 직업 기본 액티브를 추가하지 않는다. 장착 정보가 없는 구형 소대는 기존 직업 기본 스킬 fallback을 유지한다. 패시브 고유스킬과 장착한 몬스터 액티브는 기존 MP 공유·회복·소비 규칙을 사용한다.
 
@@ -628,7 +628,7 @@ Maker Play에서 본부의 **스킬 시연** 버튼으로 같은 씬의 `SkillSh
 
 검증: Maker Play의 서버에서 `_TestingFixtureRunnerLogic:RunUniqueCombatFixture()`를 실행한다. 저장 데이터를 수정하지 않는 합성 유닛으로 29종×Lv1~5, 연타·기존 무적·버프 갱신/만료·광역 대상 제한·사거리 실패 시 MP 보존·포커스·매직 가드·물리 약화·공격/스킬 재사용시간을 검사하며 기존 Lv5 계약의 성공 기준은 `DE-TEST UNIQUE_COMBAT checks=544 failed=0`이다. 기존 `RunFirstJobUniqueSkillFixture()`는 배정·전승·저장 호환을 검사한다.
 
-현재 `MonsterDropData`는 519행이다. 일반·정예 BASE 스킬석은 2%, 일반 보스는 8%이며 기존 테마·기여도·행운 보정을 유지한다. 히든·차원 보스는 친구 브랜치의 신규 5개 스킬을 사용하고, 실제 스킬석 지급은 현재 브랜치의 `BOSS_TIER_SKILL_STONE_CHANCE_BP`로 각각 판정한다. CSV의 신규 보스 스킬석 45행은 소유권·설명 자료이며 해당 정산에서 중복 추첨하지 않는다. 영수증 키는 서로 같은 등급인 스킬도 구별하도록 skillId를 포함한다. 내부 `SKILL_STONE` 분류는 유지하고, 제거한 75종의 보유 스킬·스킬북 ID는 현행 교체 대상으로 전환한다.
+현재 `MonsterDropData`는 519행이다. 일반·정예 BASE 스킬석은 2%, 일반 보스는 8%이며 기존 테마·기여도·행운 보정을 유지한다. 히든·차원 보스는 등급별 1개씩인 신규 5개 스킬 중 던전 등급 상한까지 지닌 스킬마다 `BOSS_TIER_SKILL_STONE_CHANCE_BP`(역할×던전 등급×스킬 등급)로 각각 판정한다. 궁극 등급 보스 스킬석은 최상급에서만 나온다(테마·기여도 보정 전 히든 7%·차원 10%). CSV의 신규 보스 스킬석 45행은 소유권·설명 자료이며 해당 정산에서 중복 추첨하지 않는다. 영수증 키는 서로 같은 등급인 스킬도 구별하도록 skillId를 포함한다. 내부 `SKILL_STONE` 분류는 유지하고, 제거한 75종의 보유 스킬·스킬북 ID는 현행 교체 대상으로 전환한다.
 
 ### 현행 스킬 아이콘
 
@@ -643,3 +643,7 @@ Maker Play에서 본부의 **스킬 시연** 버튼으로 같은 씬의 `SkillSh
 2026-09-29 사용자 결정: 기존 보유 스킬도 현행 기획으로 교체한다. 제거한 75종은 기존 등급·액티브/패시브·궁극 슬롯 구분을 유지하는 현행 스킬에 명시적으로 연결한다. 같은 조건에서 테마·효과가 가까운 대상을 우선했다. 이미 장착한 현행 스킬과 겹치면 같은 등급·종류·궁극 구분의 미보유 스킬을 결정적으로 선택한다. `CharacterDomainLogic.MigrateRetiredSlotSkills`는 슬롯 메타데이터의 skillId만 교체해 숙련도·출처를 보존한다. `SkillProjectionDomainLogic.NormalizeSkillStoneStackables`는 옛 스킬북 수량을 현행 스킬북에 합산한다. `FacilityStatePolicyLogic.MigrateRetiredMonsterSkills`는 교관 전승과 진행 중 은퇴 선택을 전환하며, 미결 레벨업 후보도 기존 이관 경로에서 전환한다. 완료된 선택·은퇴 이력과 고유 스킬은 이 교체 대상이 아니다. 재접속 시 같은 데이터를 다시 교체하거나 스킬북을 중복 합산하지 않는다. 옛 ID 목록은 저장 데이터를 현행 ID로 바꾸는 표일 뿐, 옛 효과를 실행하는 스킬 정의가 아니다.
 
 검증: `equipment_optimization_regression.py` 8건과 기존 `injury_v3_regression.py` 5건 통과. UI 빌더는 두 화면에서 재적용해도 변화가 없고 lint 오류가 없음을 확인했습니다. Maker에서 `OPTIMIZATION_SERVER_PASS attack=18.7 repeated=18.7 hpBefore=280 hpAfter=308 ownerPreserved=true otherBlocked=true`, Navigate 완료 후 `OPTIMIZATION_CLIENT_PASS confirmationCancelled=true badgeShown=true badgeReset=true screen=MANAGEMENT`를 확인했습니다. 저장 실패·재시도는 실제 UoW 메서드를 사용한 로컬 저장 포트 테스트이며, Maker 입력은 분리된 인벤토리와 취소 경로만 사용해 기존 소유 장비를 영구 변경하지 않았습니다. 재사용 입력은 `tools/msw/fixtures/equipment_optimization_{server,client}.lua`입니다. 전체 보안 검사는 수정 대상 밖 `RequestPickLeagueRewardChest:slotIndex`의 기존 정수 변환 경계 검사 1건으로 실패하며, 최적화 RPC 등록·속도 제한 행은 일치합니다.
+
+### 확률 재료의 획득 출처
+
+혼돈 주문서와 정제석의 플레이 보상 ID는 `engraving_scroll_chaos_free`·`engraving_refine_stone_free`다. 차원결정 구매와 기존 출처 미확인 재고는 기존 ID를 유지한다. 무료 재료를 먼저 사용하고, 서버 API `ArePaidRandomItemsRestricted == true`가 확인된 경우에만 무료분으로 제한한다. true 유저의 무료 잔액이 부족하면 추첨·메소 차감 전에 거절하며 유료 재고로 자동 보충하지 않는다. false·조회 중·nil·오류에는 지역 제한을 적용하지 않는다. 혼돈 각인은 후보를 만들 때 실제 소비 ID를 costSnapshot에 저장하고, 이미 생성된 후보의 유지/적용은 추가 재료나 새 추첨 없이 완료한다.

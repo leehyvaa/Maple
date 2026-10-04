@@ -664,7 +664,7 @@ login/query/claim
 - 레벨 1~50 연속 (승급 차수별 상한 `PromotionProgressionData.levelCap` 10/20/30/40/50, 상한에서 얻은 경험치는 버림)
 - 승급 최대 4회 (1차~4차 승급, 현재 상한 도달 시 승급 가능·레벨 유지, 승급 조건 사전 확인 팝업 지원)
 - 스킬 슬롯 5개 (승급 차수에 따라 0차 1개, 1차 2개, 2차 3개, 3차 4개, 4차 5개 순차 해금). 해금 차수는 `SkillSlotUnlockData.minPromotion`이 소유하며 레벨과 무관하다
-- 슬롯 성격도 같은 데이터셋이 소유한다: `activeAllowed`가 액티브 허용 여부, `topAllowed`가 궁극 유형 허용 여부다. 현재 저작값은 1·3·5번 `activeAllowed=true`, 5번만 `topAllowed=true`이므로 액티브는 최대 3개, 궁극은 5번 슬롯 1개다
+- 슬롯 성격도 같은 데이터셋이 소유한다: `activeAllowed`가 액티브 허용 여부, `topAllowed`가 궁극(`ULTIMATE` 등급, 액티브·패시브 무관) 허용 여부다. 패시브는 모든 슬롯에 들어간다. 현재 저작값은 1·3·5번 `activeAllowed=true`, 5번만 `topAllowed=true`이므로 액티브는 최대 3개, 궁극은 5번 슬롯 1개다. 5번은 궁극·추가 보유 고유·전승·일반~전설 액티브/패시브를 모두 받는 공용 슬롯이며, 로더는 `topAllowed` 슬롯이 `activeAllowed`가 아니면 거부한다
 - 슬롯 성격 위반은 `SkillLoadoutPolicyLogic:EvaluateSlotKindRule`이 서버·클라이언트 공통으로 판정하고 `ACTIVE_SLOT_RESTRICTED` / `TOP_SLOT_RESTRICTED`를 반환한다. 궁극 스킬에 스탯 요구 조건은 없다
 - 스킬 장착/교체: 기장착 슬롯 선택 시 교체 확인 팝업 모달, 슬롯 성격 위반 시 장착 제한 알림 모달
 - 잠재력 cap과 성장 정책
@@ -705,7 +705,7 @@ CharacterData가 권위 상태다. 전투 진입 시 CombatantSnapshotData로 �
 ### 11.6 차원 결정 상점·원정대 보급·차원 결정 충전
 
 - 상품 ID, 탭, 가격, 통화, 지급 종류와 수량은 ServerOnly 카탈로그가 소유한다. Client는 `productId`와 action ID만 보낸다.
-- 차원 결정 상점은 `dimension_crystal`, 원정대 토큰 상점(`SUPPLY`)은 `expedition_token`을 사용하며(토큰 결제는 이 탭만 허용) 스카우트권·스카우트 즉시완료권·전승 보조제·외형 변경권을 제공한다. 경상·중상 치료제는 판매·신규 지급·표시·사용을 폐지하고 기존 저장 ID만 호환용으로 보존한다.
+- 차원 결정 상점은 `dimension_crystal`, 원정대 토큰 상점(`SUPPLY`)은 `expedition_token`을 사용하며(토큰 결제는 이 탭만 허용) 스카우트권·스카우트 즉시완료권·전승 보조제·외형 변경권을 제공한다. 스카우트권은 결정 1개당 유료권 `scout_ticket` 1개, 토큰 1,200개당 무료권 `scout_ticket_free` 1개로 분리한다. `PaidRandomPolicyLogic`이 서버 API를 조회하고 `ArePaidRandomItemsRestricted == true` 확인 시에만 유료 확률 소모품 구매·사용을 제한한다. false·조회 중·nil·오류에는 지역 제한을 적용하지 않는다. 스카우트권·스카우트/승급 즉시완료권·전승 보조제·혼돈 주문서·정제석은 기존 ID와 무료 `_free` ID를 나누고 무료분을 먼저 사용한다. 정책 제한은 스카우트권·전승 보조제·혼돈 주문서·정제석 네 품목에만 적용한다. 시간 단축용 즉시완료권은 유·무료 모두 허용하며, true 유저의 기존 유료 스카우트 작업 수령·가속은 원래 뽑기 출처로 차단한다. 경상·중상 치료제는 판매·신규 지급·표시·사용을 폐지하고 기존 저장 ID만 호환용으로 보존한다.
 - `dimension_crystal`은 유료 충전과 게임 내 무료 획득이 같은 지갑 잔액을 사용한다. 차원 침략자 보스 처치의 결정 총량은 1개이고, 자격 파티의 기여도 최대잔여법으로 한 파티가 받는다. 창고에서는 `dimension_crystal_fragment` 100개를 1개로 교환한다. 무료 획득·교환은 유료 구매 영수증을 생성하지 않는다.
 - 월정액과 대원 정원 확장도 같은 카탈로그에서 보유 여부와 상한을 서버가 검사한다.
 - 유료 차원 결정은 `WorldShopService.SetProcessPurchaseCallback` → `WorldShopEntitlementAdapterLogic` → `CommerceApplicationLogic.ApplyWorldShopCrystalPurchase` 서버 경계로만 지급한다. `ApplyTrustedEntitlement`는 별도의 서버 전용 권리 지급 경계다.

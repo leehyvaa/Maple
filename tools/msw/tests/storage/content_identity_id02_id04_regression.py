@@ -111,7 +111,7 @@ class IdentityResolution(unittest.TestCase):
         authored = next(row for row in read_rows("SkillCatalogData") if row["skillId"] == LEGACY_SLOT)
         self.assertEqual((authored["kind"], authored["grade"]), ("ACTIVE", "COMMON"))
         # Keep frozen order, but evaluate the current definition after the explicit development
-        # replacement. Old rarity/type values must not equip a newly-ultimate skill in a normal slot.
+        # replacement. Old rarity values must not equip a newly-ultimate (ULTIMATE grade) skill in a normal slot.
         import json
         current = {row['skillId']: row for row in read_rows('MonsterSkillData')}
         replacements = {old: row['skillId'] for row in current.values()
@@ -122,7 +122,7 @@ class IdentityResolution(unittest.TestCase):
             skill_id = replacements.get(row['candidateId'], row['candidateId'])
             skill = current.get(skill_id)
             if (skill and skill['kind'] == authored['kind'] and skill['grade'] == authored['grade']
-                    and json.loads(skill['parametersJson']).get('skillType') != 'ULTIMATE'):
+                    and skill['grade'] != 'ULTIMATE'):
                 slot_pool.append(skill_id)
         self.assertGreater(len(slot_pool), 0)
         slot_seed = historical_hash("monster-skill-migration:" + LEGACY_SLOT)
